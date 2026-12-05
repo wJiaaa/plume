@@ -34,30 +34,40 @@ func AboutBrandLogoBitmap() *ui.Bitmap {
 	return aboutBrandLogo
 }
 
+func (a *view) updateProgressRatio() float32 {
+	if a.host.UpdateProgressRatio == nil {
+		return 0
+	}
+	return a.host.UpdateProgressRatio()
+}
+
 func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages) {
-	curVersion := a.Bus.AppVersionString()
+	curVersion := ""
+	if a.host.AppVersionString != nil {
+		curVersion = a.host.AppVersionString()
+	}
 	loc := strings.ToLower(strings.TrimSpace(c.Locale()))
 	isZH := loc == "" || strings.HasPrefix(loc, "zh")
 	statusDesc := m.SettingsAboutVersionBase(curVersion)
-	switch a.Upd.Status {
+	switch a.Host.Upd.Status {
 	case state.UpdateChecking:
 		statusDesc += " · " + m.SettingsAboutStatusChecking()
 	case state.UpdateUpToDate:
 		statusDesc += " · " + m.SettingsAboutStatusUpToDate()
 	case state.UpdateAvailable:
-		statusDesc += " · " + m.SettingsAboutStatusAvailable(a.Upd.Version)
+		statusDesc += " · " + m.SettingsAboutStatusAvailable(a.Host.Upd.Version)
 	case state.UpdateDownloading:
-		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
-		statusDesc += " · " + m.SettingsAboutStatusDownloading(a.Upd.Version, pct)
+		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
+		statusDesc += " · " + m.SettingsAboutStatusDownloading(a.Host.Upd.Version, pct)
 	case state.UpdatePaused:
-		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
+		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
 		if isZH {
-			statusDesc += fmt.Sprintf(" · 已暂停下载 v%s（%d%%）", a.Upd.Version, pct)
+			statusDesc += fmt.Sprintf(" · 已暂停下载 v%s（%d%%）", a.Host.Upd.Version, pct)
 		} else {
-			statusDesc += fmt.Sprintf(" · Paused v%s (%d%%)", a.Upd.Version, pct)
+			statusDesc += fmt.Sprintf(" · Paused v%s (%d%%)", a.Host.Upd.Version, pct)
 		}
 	case state.UpdateReady:
-		statusDesc += " · " + m.SettingsAboutStatusReady(a.Upd.Version)
+		statusDesc += " · " + m.SettingsAboutStatusReady(a.Host.Upd.Version)
 	case state.UpdateUnsupported:
 		statusDesc += " · " + m.SettingsAboutStatusUnsupported()
 	case state.UpdateError:
@@ -75,23 +85,29 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 			})
 		})
 		kit.SettingsRow(c, m.SettingsAboutVersionTitle(), statusDesc, p, func() {
-			switch a.Upd.Status {
+			switch a.Host.Upd.Status {
 			case state.UpdateChecking:
 				kit.SettingsButton(c, "update-checking", m.SettingsAboutButtonChecking(), p, func() {})
 			case state.UpdateAvailable:
-				kit.SettingsButton(c, "update-install", m.SettingsAboutButtonInstall(), p, a.Bus.InstallPendingUpdate)
+				kit.SettingsButton(c, "update-install", m.SettingsAboutButtonInstall(), p, func() {
+					if a.host.InstallPendingUpdate != nil {
+						a.host.InstallPendingUpdate()
+					}
+				})
 			case state.UpdateDownloading:
 				pauseLbl := "Pause"
 				if isZH {
 					pauseLbl = "暂停"
 				}
 				ui.Row(c).Gap(6).Children(func() {
-					if a.Bus.PausePendingUpdate != nil {
-						kit.SettingsButton(c, "update-pause", pauseLbl, p, a.Bus.PausePendingUpdate)
+					if a.host.PausePendingUpdate != nil {
+						kit.SettingsButton(c, "update-pause", pauseLbl, p, a.host.PausePendingUpdate)
 					}
 					kit.SettingsButton(c, "update-cancel", m.SettingsAboutButtonCancel(), p, func() {
-						if a.Bus.CancelPendingUpdate != nil {
-							a.Bus.CancelPendingUpdate()
+						if a.host.CancelPendingUpdate != nil {
+							a.host.CancelPendingUpdate()
+						} else if a.Host.Upd.Cancel != nil {
+							a.Host.Upd.Cancel()
 						}
 					})
 				})
@@ -101,26 +117,36 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 					resumeLbl = "继续"
 				}
 				ui.Row(c).Gap(6).Children(func() {
-					if a.Bus.ResumePendingUpdate != nil {
-						kit.SettingsButton(c, "update-resume", resumeLbl, p, a.Bus.ResumePendingUpdate)
+					if a.host.ResumePendingUpdate != nil {
+						kit.SettingsButton(c, "update-resume", resumeLbl, p, a.host.ResumePendingUpdate)
 					}
 					kit.SettingsButton(c, "update-cancel-paused", m.SettingsAboutButtonCancel(), p, func() {
-						if a.Bus.CancelPendingUpdate != nil {
-							a.Bus.CancelPendingUpdate()
+						if a.host.CancelPendingUpdate != nil {
+							a.host.CancelPendingUpdate()
+						} else if a.Host.Upd.Cancel != nil {
+							a.Host.Upd.Cancel()
 						}
 					})
 				})
 			case state.UpdateReady:
-				kit.SettingsButton(c, "update-relaunch", m.SettingsAboutButtonRelaunch(), p, a.Bus.RelaunchForUpdate)
+				kit.SettingsButton(c, "update-relaunch", m.SettingsAboutButtonRelaunch(), p, func() {
+					if a.host.RelaunchForUpdate != nil {
+						a.host.RelaunchForUpdate()
+					}
+				})
 			default:
-				kit.SettingsButton(c, "update-check", m.SettingsAboutButtonCheck(), p, func() { a.Bus.CheckForUpdates(true) })
+				kit.SettingsButton(c, "update-check", m.SettingsAboutButtonCheck(), p, func() {
+					if a.host.CheckForUpdates != nil {
+						a.host.CheckForUpdates(true)
+					}
+				})
 			}
 		})
 
-		if a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdatePaused {
-			ratio := a.Bus.UpdateProgressRatio()
+		if a.Host.Upd.Status == state.UpdateDownloading || a.Host.Upd.Status == state.UpdatePaused {
+			ratio := a.updateProgressRatio()
 			barCol := p.Accent
-			if a.Upd.Status == state.UpdatePaused {
+			if a.Host.Upd.Status == state.UpdatePaused {
 				barCol = p.Warning
 			}
 			ui.Box(c.Key("update-progress-track")).FillWidth().Height(4).Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -130,19 +156,19 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 				}
 			})
 		}
-		if a.Upd.Status == state.UpdateError && a.Upd.ErrText != "" {
-			ui.Text(c, a.Upd.ErrText).FontSize(12).TextColor(p.Danger)
+		if a.Host.Upd.Status == state.UpdateError && a.Host.Upd.ErrText != "" {
+			ui.Text(c, a.Host.Upd.ErrText).FontSize(12).TextColor(p.Danger)
 		}
-		if a.Upd.Notes != "" && (a.Upd.Status == state.UpdateAvailable || a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdatePaused || a.Upd.Status == state.UpdateReady) {
-			notesText := SelectAboutReleaseNotes(a.Upd.Notes, c.Locale())
-			if a.Bus.LocalizedUpdateNotes != nil {
-				if localized := strings.TrimSpace(a.Bus.LocalizedUpdateNotes(a.Upd.Notes, c.Locale())); localized != "" {
+		if a.Host.Upd.Notes != "" && (a.Host.Upd.Status == state.UpdateAvailable || a.Host.Upd.Status == state.UpdateDownloading || a.Host.Upd.Status == state.UpdatePaused || a.Host.Upd.Status == state.UpdateReady) {
+			notesText := SelectAboutReleaseNotes(a.Host.Upd.Notes, c.Locale())
+			if a.host.LocalizedUpdateNotes != nil {
+				if localized := strings.TrimSpace(a.host.LocalizedUpdateNotes(a.Host.Upd.Notes, c.Locale())); localized != "" {
 					notesText = localized
 				}
 			}
 			ui.Column(c.Key("update-notes")).FillWidth().Padding(10, 12).Gap(4).Radius(p.RBtn).
 				Background(p.Card).Border(1, p.LineSoft).Children(func() {
-				ui.Text(c, m.SettingsAboutNotesTitle(a.Upd.Version)).FontSize(12.5).FontWeight(600).TextColor(p.Ink)
+				ui.Text(c, m.SettingsAboutNotesTitle(a.Host.Upd.Version)).FontSize(12.5).FontWeight(600).TextColor(p.Ink)
 				ui.Text(c, notesText).FontSize(12).LineHeight(1.5).TextColor(p.InkMuted)
 			})
 		}

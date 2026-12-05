@@ -44,7 +44,7 @@ func TestMemorySettingsHostPassesAvailableModels(t *testing.T) {
 func TestGeneralTitleModelUsesSharedModelPicker(t *testing.T) {
 	v := &view{
 		App: &state.App{
-			SettingsUIState: state.SettingsUIState{
+			Settings: state.SettingsUIState{
 				SettingsOpen:    true,
 				SettingsSection: state.SecGeneral,
 			},

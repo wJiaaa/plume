@@ -105,70 +105,76 @@ func PopulateLineageScratchDirs(mgr *scratch.Manager, store *session.Store, cach
 }
 
 // MarkHumanTurnStart 记录人类直接触发新一轮对话，解除会话停止态并清零连续自动唤醒计数。
-func MarkHumanTurnStart(a *state.App, sessionID string) {
-	if a == nil {
+func MarkHumanTurnStart(rt *state.Runtime, sessionID string) {
+	if rt == nil {
 		return
 	}
-	a.AgentRuntime.EnsureCollabRuntime()
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	a.AgentRuntime.TurnCauses.SetCause(sid, delivery.TurnCause{By: delivery.CauseHuman})
-	a.AgentRuntime.CollabHub.SetStopped(sid, false)
-	a.AgentRuntime.CollabHub.RecordHumanTurn(sid)
+	if rt.TurnCauses != nil {
+		rt.TurnCauses.SetCause(sid, delivery.TurnCause{By: delivery.CauseHuman})
+	}
+	if rt.CollabHub != nil {
+		rt.CollabHub.SetStopped(sid, false)
+		rt.CollabHub.RecordHumanTurn(sid)
+	}
 }
 
 // MarkHumanSteer 在人类发出运行中插话或提升排队项为 Steer 时，将当前轮次升格为 CauseHuman 并复位自动唤醒计数。
-func MarkHumanSteer(a *state.App, sessionID string) {
-	if a == nil {
+func MarkHumanSteer(rt *state.Runtime, sessionID string) {
+	if rt == nil {
 		return
 	}
-	a.AgentRuntime.EnsureCollabRuntime()
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	a.AgentRuntime.TurnCauses.PromoteHuman(sid)
-	a.AgentRuntime.CollabHub.SetStopped(sid, false)
-	a.AgentRuntime.CollabHub.RecordHumanTurn(sid)
+	if rt.TurnCauses != nil {
+		rt.TurnCauses.PromoteHuman(sid)
+	}
+	if rt.CollabHub != nil {
+		rt.CollabHub.SetStopped(sid, false)
+		rt.CollabHub.RecordHumanTurn(sid)
+	}
 }
 
-// EnsureTurnCauseForStart 在启动单轮前确保协作运行时就绪：若调用方尚未预设非人类触发源，则按人类轮次记账。
-func EnsureTurnCauseForStart(a *state.App, sessionID string) {
-	if a == nil {
+// EnsureTurnCauseForStart 在启动单轮前核对轮次触发源：若尚未预设非人类触发源，则按人类轮次记账。
+func EnsureTurnCauseForStart(rt *state.Runtime, sessionID string) {
+	if rt == nil {
 		return
 	}
-	a.AgentRuntime.EnsureCollabRuntime()
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	if cur, ok := a.AgentRuntime.TurnCauses.Current(sid); ok && !cur.IsHuman() {
-		return
+	if rt.TurnCauses != nil {
+		if cur, ok := rt.TurnCauses.Current(sid); ok && !cur.IsHuman() {
+			return
+		}
 	}
-	MarkHumanTurnStart(a, sid)
+	MarkHumanTurnStart(rt, sid)
 }
 
 // MarkBackgroundWakeCause 在后台任务或定时唤醒触发会话续跑时解析触发来源（沿用自有等待态或落为 CauseReport，绝不提权为 human）。
-func MarkBackgroundWakeCause(a *state.App, sessionID string) {
-	if a == nil {
+func MarkBackgroundWakeCause(rt *state.Runtime, sessionID string) {
+	if rt == nil || rt.TurnCauses == nil {
 		return
 	}
-	a.AgentRuntime.EnsureCollabRuntime()
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	a.AgentRuntime.TurnCauses.ConsumeForWake(sid, delivery.TurnCause{By: delivery.CauseReport})
+	rt.TurnCauses.ConsumeForWake(sid, delivery.TurnCause{By: delivery.CauseReport})
 }
 
 // MarkTurnFinishedCause 在单轮结束时清退当前触发来源，保留等待自有后台子任务返回时的继承快照。
-func MarkTurnFinishedCause(a *state.App, sessionID string) {
-	if a == nil || a.AgentRuntime.TurnCauses == nil || strings.TrimSpace(sessionID) == "" {
+func MarkTurnFinishedCause(rt *state.Runtime, sessionID string) {
+	if rt == nil || rt.TurnCauses == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	a.AgentRuntime.TurnCauses.FinishTurn(strings.TrimSpace(sessionID))
+	rt.TurnCauses.FinishTurn(strings.TrimSpace(sessionID))
 }
 
 // IsHiddenSubsession 判断会话是否为不应在侧栏和主舞台单独打开的隐藏真子会话（sidechat / subagent）。
@@ -249,8 +255,8 @@ func PrepareSessionSwitch(a *state.App, sessionID string) {
 	a.LeavePluginRailPage()
 	a.CloseTransientPopovers()
 	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
-	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != sessionID {
-		a.RevertConfirm = nil
+	if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID != sessionID {
+		a.Overlays.RevertConfirm = nil
 	}
 	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != sessionID {
 		a.AgentRuntime.Workflow.RevertModal = nil
@@ -261,24 +267,30 @@ func PrepareSessionSwitch(a *state.App, sessionID string) {
 }
 
 // PrepareTurnWorktree 在新会话首轮发送前触发 Worktree 建树，或在已有会话发下轮前自动恢复缺失工作树目录，
-// 并原地更新本轮作用域工作目录。
-func PrepareTurnWorktree(a *state.App, sessionID, projectID, fallbackCWD string, isNew bool, scopeCWD *string) string {
-	if a == nil || strings.TrimSpace(sessionID) == "" {
+// 并原地更新本轮作用域工作目录（纯回调驱动，零 *state.App 依赖，可直接在后台协程调用）。
+func PrepareTurnWorktree(
+	prepare func(sessionID, projectID, fallbackCWD string) (string, error),
+	restore func(sessionID string) (string, error),
+	sessionID, projectID, fallbackCWD string,
+	isNew bool,
+	scopeCWD *string,
+) string {
+	if strings.TrimSpace(sessionID) == "" {
 		return ""
 	}
 	var wtCWD string
 	if isNew {
-		if a.Bus.PrepareSessionWorktreeBeforeSend == nil || projectID == "" || fallbackCWD == "" {
+		if prepare == nil || projectID == "" || fallbackCWD == "" {
 			return ""
 		}
-		if next, err := a.Bus.PrepareSessionWorktreeBeforeSend(sessionID, projectID, fallbackCWD); err == nil {
+		if next, err := prepare(sessionID, projectID, fallbackCWD); err == nil {
 			wtCWD = strings.TrimSpace(next)
 		}
 	} else {
-		if a.Bus.RestoreSessionWorktreeIfNeeded == nil {
+		if restore == nil {
 			return ""
 		}
-		if next, err := a.Bus.RestoreSessionWorktreeIfNeeded(sessionID); err == nil {
+		if next, err := restore(sessionID); err == nil {
 			wtCWD = strings.TrimSpace(next)
 		}
 	}

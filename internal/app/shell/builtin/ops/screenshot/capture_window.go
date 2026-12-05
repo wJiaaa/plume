@@ -84,32 +84,21 @@ func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
 		Content:       ui.View(func(c *ui.Context) { p.buildCaptureOverlayView(c, sess) }),
 	}
 
-	p.mu.Lock()
-	factory := p.winFactory
-	if factory == nil {
-		factory = defaultWindowFactory
-	}
-	p.activeCapture = sess
-	p.mu.Unlock()
+	factory := p.resolveWinFactory()
+	p.activeCapture.Store(sess)
 
 	win := factory(opts)
 	if win == nil {
-		p.mu.Lock()
-		p.activeCapture = nil
-		p.mu.Unlock()
+		p.activeCapture.CompareAndSwap(sess, nil)
 		p.capturing.Store(false)
 		return
 	}
-	p.mu.Lock()
-	p.captureWin = win
-	p.mu.Unlock()
+	ref := &windowHandleRef{win: win}
+	p.captureWin.Store(ref)
 	win.OnClosed(func() {
-		p.mu.Lock()
-		if p.captureWin == win {
-			p.captureWin = nil
-			p.activeCapture = nil
+		if p.captureWin.CompareAndSwap(ref, nil) {
+			p.activeCapture.CompareAndSwap(sess, nil)
 		}
-		p.mu.Unlock()
 		p.capturing.Store(false)
 	})
 	if sb, ok := win.(interface{ SetBounds(mygo.Rectangle) }); ok {
@@ -121,14 +110,11 @@ func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
 }
 
 func (p *Plugin) closeCaptureWindow() {
-	p.mu.Lock()
-	w := p.captureWin
-	p.captureWin = nil
-	p.activeCapture = nil
-	p.mu.Unlock()
+	old := p.captureWin.Swap(nil)
+	p.activeCapture.Store(nil)
 	p.capturing.Store(false)
-	if w != nil {
-		w.Close()
+	if old != nil && old.win != nil {
+		old.win.Close()
 	}
 }
 

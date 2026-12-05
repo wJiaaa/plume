@@ -42,30 +42,31 @@ func TestBubbleImageAnnotateInsertsIntoComposer(t *testing.T) {
 	writeSamplePNGFile(t, imgPath)
 
 	app := &state.App{DataDir: dir, CurrentID: "sess-1"}
-	Open(app, imgPath, true, "sess-1")
-	if !HasOpen(app) {
+	h := &Host{}
+	Open(app, h, imgPath, true, "sess-1")
+	if !HasOpen(h) {
 		t.Fatal("expected annotate modal open")
 	}
-	sess := Active(app)
+	sess := Active(h)
 	sess.Doc.AddItem(eng.Item{Kind: eng.ToolRect, Start: eng.Point{X: 4, Y: 4}, End: eng.Point{X: 40, Y: 30}})
 
 	// 验证真渲染不 panic
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
 	tester := ui.NewTester(func(c *ui.Context) {
-		BuildOverlay(app, c, p)
+		BuildOverlay(app, h, c, p)
 	}, 900, 640)
 	tester.Frame()
 
 	// 提交气泡内标注 -> 必须以「标注图.png」回填至输入框附件
 	m := locales.In("zh-Hans")
-	if err := CommitInsertToComposer(app, m); err != nil {
+	if err := CommitInsertToComposer(app, h, m); err != nil {
 		t.Fatalf("commit insert failed: %v", err)
 	}
-	if HasOpen(app) {
+	if HasOpen(h) {
 		t.Fatal("expected annotate modal closed after commit")
 	}
-	if len(app.Attachments) != 1 || app.Attachments[0].Name != "标注图.png" || !app.Attachments[0].IsImage {
-		t.Fatalf("expected 标注图.png attachment in composer, got %+v", app.Attachments)
+	if len(app.Composer.Attachments) != 1 || app.Composer.Attachments[0].Name != "标注图.png" || !app.Composer.Attachments[0].IsImage {
+		t.Fatalf("expected 标注图.png attachment in composer, got %+v", app.Composer.Attachments)
 	}
 }
 
@@ -76,11 +77,12 @@ func TestExternalImageAnnotateSavesOriginal(t *testing.T) {
 	before, _ := os.ReadFile(imgPath)
 
 	app := &state.App{DataDir: dir}
-	Open(app, imgPath, false, "")
-	sess := Active(app)
+	h := &Host{}
+	Open(app, h, imgPath, false, "")
+	sess := Active(h)
 	sess.Doc.AddItem(eng.Item{Kind: eng.ToolLine, Color: eng.PresetColors[0], StrokeWidth: 4, Start: eng.Point{X: 2, Y: 2}, End: eng.Point{X: 60, Y: 40}})
 
-	if err := CommitSaveOriginal(app, locales.In("zh-Hans")); err != nil {
+	if err := CommitSaveOriginal(app, h, locales.In("zh-Hans")); err != nil {
 		t.Fatalf("commit save original failed: %v", err)
 	}
 	after, err := os.ReadFile(imgPath)
@@ -101,16 +103,19 @@ func TestAnnotateSaveAsCancelKeepsModalAndSuccessCloses(t *testing.T) {
 	canceled := make(chan struct{})
 	app := &state.App{
 		DataDir: dir,
-		SaveFileDialog: func(mygo.SaveDialogOptions) (string, error) {
-			close(canceled)
-			return "", nil
+		Host: state.HostBridgeState{
+			SaveFileDialog: func(mygo.SaveDialogOptions) (string, error) {
+				close(canceled)
+				return "", nil
+			},
 		},
 	}
-	Open(app, imgPath, false, "")
-	sess := Active(app)
+	h := &Host{}
+	Open(app, h, imgPath, false, "")
+	sess := Active(h)
 	sess.Doc.AddItem(eng.Item{Kind: eng.ToolRect, Start: eng.Point{X: 2, Y: 2}, End: eng.Point{X: 30, Y: 20}})
 
-	if err := CommitSaveAs(app, locales.In("zh-Hans")); err != nil {
+	if err := CommitSaveAs(app, h, locales.In("zh-Hans")); err != nil {
 		t.Fatalf("CommitSaveAs cancel err: %v", err)
 	}
 	select {
@@ -118,21 +123,25 @@ func TestAnnotateSaveAsCancelKeepsModalAndSuccessCloses(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待保存对话框超时")
 	}
-	if !HasOpen(app) || len(Active(app).Doc.Items) != 1 {
+	if !HasOpen(h) || len(Active(h).Doc.Items) != 1 {
 		t.Fatal("保存框取消后必须保持标注弹窗打开且不丢标注")
 	}
 
 	// 2. 系统保存框确认且写盘成功：写入文件并关闭弹窗。
 	outPath := filepath.Join(dir, "out.png")
 	done := make(chan struct{})
-	app.SaveFileDialog = func(mygo.SaveDialogOptions) (string, error) {
+	app.Host.SaveFileDialog = func(mygo.SaveDialogOptions) (string, error) {
 		return outPath, nil
 	}
-	app.Update = func(fn func()) {
-		fn()
-		close(done)
-	}
-	if err := CommitSaveAs(app, locales.In("zh-Hans")); err != nil {
+	app.RT = state.NewRuntime(state.RuntimeOptions{
+		DataDir: dir,
+		Dispatch: func(fn func()) {
+			fn()
+			close(done)
+		},
+	})
+	t.Cleanup(func() { app.RT.Close(time.Second, nil, nil) })
+	if err := CommitSaveAs(app, h, locales.In("zh-Hans")); err != nil {
 		t.Fatalf("CommitSaveAs confirm err: %v", err)
 	}
 	select {
@@ -140,7 +149,7 @@ func TestAnnotateSaveAsCancelKeepsModalAndSuccessCloses(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待另存为完成回调超时")
 	}
-	if HasOpen(app) {
+	if HasOpen(h) {
 		t.Fatal("另存为写盘成功后应自动关闭标注弹窗")
 	}
 	if _, err := os.Stat(outPath); err != nil {
@@ -158,24 +167,24 @@ func TestAnnotateTextBoxDeleteCmdZAndApplyComposerDraft(t *testing.T) {
 	app := &state.App{
 		DataDir:   dir,
 		CurrentID: "sess-left",
-		Bus: state.Bus{
-			ApplyComposerDraft: func(sid, _ string, _ bool, attachPaths []string) {
-				draftSID = sid
-				if len(attachPaths) > 0 {
-					draftAttachName = filepath.Base(attachPaths[0])
-				}
-			},
+	}
+	h := &Host{
+		ApplyComposerDraft: func(sid, _ string, _ bool, attachPaths []string) {
+			draftSID = sid
+			if len(attachPaths) > 0 {
+				draftAttachName = filepath.Base(attachPaths[0])
+			}
 		},
 	}
-	Open(app, imgPath, true, "sess-right")
-	sess := Active(app)
+	Open(app, h, imgPath, true, "sess-right")
+	sess := Active(h)
 	added := sess.Doc.AddItem(eng.Item{Kind: eng.ToolText, Text: "标注文字", TextWidth: 120, Start: eng.Point{X: 10, Y: 10}})
 	sess.Doc.SelectedID = added.ID
 
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
 	focusInput := false
 	tester := ui.NewTester(func(c *ui.Context) {
-		BuildOverlay(app, c, p)
+		BuildOverlay(app, h, c, p)
 		if focusInput {
 			focusInput = false
 			sess.Canvas.TextHandle.Focus(c)
@@ -203,8 +212,8 @@ func TestAnnotateTextBoxDeleteCmdZAndApplyComposerDraft(t *testing.T) {
 		t.Fatalf("选中文字框且未聚焦输入框时按 Delete 应删除文字框：items=%d editing=%d", len(sess.Doc.Items), sess.Canvas.EditingTextID)
 	}
 
-	// 3. 提交回填应走 Bus.ApplyComposerDraft 并携带目标分屏会话 ID 与「标注图.png」。
-	if err := CommitInsertToComposer(app, locales.In("zh-Hans")); err != nil {
+	// 3. 提交回填应走 Host.ApplyComposerDraft 并携带目标分屏会话 ID 与「标注图.png」。
+	if err := CommitInsertToComposer(app, h, locales.In("zh-Hans")); err != nil {
 		t.Fatalf("CommitInsertToComposer failed: %v", err)
 	}
 	if draftSID != "sess-right" || draftAttachName != "标注图.png" {

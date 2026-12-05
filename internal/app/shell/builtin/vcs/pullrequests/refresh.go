@@ -15,7 +15,7 @@ import (
 // syncPageVisibleFromUI 仅在 UI 主线程同步当前拉取请求页可见态至原子位，
 // 供后台 45s 定时刷新协程无竞态读取。
 func (p *Plugin) syncPageVisibleFromUI() {
-	visible := p.app != nil && p.app.ActivePluginRailPage == domain.RailPageID && !p.app.SettingsOpen
+	visible := p.app != nil && p.app.Overlays.ActivePluginRailPage == domain.RailPageID && !p.app.Settings.SettingsOpen
 	p.pageVisible.Store(visible)
 }
 
@@ -41,10 +41,7 @@ func (p *Plugin) runRefreshLoop(ctx context.Context, done chan struct{}) {
 				continue
 			}
 			// 仅当拉取请求页可见，或上次刷新曾失败等待网络恢复时后台轮询刷新。
-			p.uiMu.Lock()
-			retryNet := p.lastNetworkErr
-			p.uiMu.Unlock()
-			if p.isPRPageVisible() || retryNet {
+			if p.isPRPageVisible() || p.lastNetworkErr.Load() {
 				p.triggerRefreshAsync(false)
 			}
 		}
@@ -56,8 +53,8 @@ func (p *Plugin) observePageVisibilityAndFocus() {
 	p.syncPageVisibleFromUI()
 	now := p.now()
 	focused := true
-	if p.app != nil && p.app.IsWindowFocused != nil {
-		focused = p.app.IsWindowFocused()
+	if p.app != nil && p.app.Host.IsWindowFocused != nil {
+		focused = p.app.Host.IsWindowFocused()
 	}
 
 	svc := p.Service()
@@ -66,14 +63,12 @@ func (p *Plugin) observePageVisibilityAndFocus() {
 	}
 	snap := svc.Snapshot()
 
-	p.uiMu.Lock()
 	prevFocused := p.wasFocused
 	p.wasFocused = focused
-	hadNetErr := p.lastNetworkErr
+	hadNetErr := p.lastNetworkErr.Load()
 	firstOpen := p.lastVisibleAt.IsZero()
 	p.lastVisibleAt = now
-	busy := p.refreshing
-	p.uiMu.Unlock()
+	busy := p.refreshing.Load()
 
 	if busy {
 		return
@@ -85,7 +80,7 @@ func (p *Plugin) observePageVisibilityAndFocus() {
 	}
 }
 
-// triggerRefreshAsync 触发防重入的异步 PR 列表刷新；无头测试（Update == nil）同步执行便于确定性断言。
+// triggerRefreshAsync 触发防重入的异步 PR 列表刷新；无头测试未绑定异步调度器时同步执行便于确定性断言。
 func (p *Plugin) triggerRefreshAsync(force bool) {
 	if !p.enabled.Load() {
 		return
@@ -94,22 +89,17 @@ func (p *Plugin) triggerRefreshAsync(force bool) {
 	if svc == nil {
 		return
 	}
-	p.uiMu.Lock()
-	if p.refreshing {
-		p.uiMu.Unlock()
+	if !p.refreshing.CompareAndSwap(false, true) {
 		return
 	}
-	p.refreshing = true
-	p.uiMu.Unlock()
 
 	run := func() {
 		snap := svc.RefreshAll(p.activeCtx())
 		now := p.now()
 
 		p.dispatchUI(func() {
-			p.uiMu.Lock()
-			p.refreshing = false
-			p.lastNetworkErr = len(snap.AccountErrors) > 0
+			p.refreshing.Store(false)
+			p.lastNetworkErr.Store(len(snap.AccountErrors) > 0)
 			for k := range snap.UpdatedKeys {
 				p.highlightUntil[k] = now.Add(rowHighlightDuration)
 			}
@@ -123,12 +113,11 @@ func (p *Plugin) triggerRefreshAsync(force bool) {
 				// 手动刷新时同步失效当前选中详情缓存以便重拉最新评论与检查
 				delete(p.details, p.selectedKey)
 			}
-			p.uiMu.Unlock()
 			p.requestRepaint()
 		})
 	}
 
-	if p.app != nil && p.app.Update != nil {
+	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
 		go run()
 		return
 	}
@@ -143,25 +132,20 @@ func (p *Plugin) loadPRDetailAsync(pr forge.PRSummary, force bool) {
 	}
 	key := pr.Key()
 
-	p.uiMu.Lock()
 	if !force {
 		if existing, ok := p.details[key]; ok && (existing.loading || existing.detail != nil) {
-			p.uiMu.Unlock()
 			return
 		}
 	}
 	p.detailGen++
 	gen := p.detailGen
 	p.details[key] = &detailCacheEntry{loading: true, gen: gen}
-	p.uiMu.Unlock()
 
 	run := func() {
 		det, err := svc.LoadDetail(p.activeCtx(), pr.AccountID, pr.RepoFullName, pr.Number, true, true)
 		p.dispatchUI(func() {
-			p.uiMu.Lock()
 			cur := p.details[key]
 			if cur == nil || cur.gen != gen {
-				p.uiMu.Unlock()
 				return
 			}
 			cur.loading = false
@@ -182,12 +166,11 @@ func (p *Plugin) loadPRDetailAsync(pr forge.PRSummary, force bool) {
 					}
 				}
 			}
-			p.uiMu.Unlock()
 			p.requestRepaint()
 		})
 	}
 
-	if p.app != nil && p.app.Update != nil {
+	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
 		go run()
 		return
 	}

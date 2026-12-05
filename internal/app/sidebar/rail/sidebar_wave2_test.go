@@ -14,7 +14,6 @@ import (
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/session"
-	"plume/internal/core/skinstudio"
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
@@ -35,24 +34,26 @@ func TestRailNumericBadgeCapsAndHidesWhenActive(t *testing.T) {
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
 
 	a := &state.App{
-		AgentRuntime: state.AgentRuntimeState{Plugins: reg},
+		RT: &state.Runtime{Plugins: reg},
 	}
 	a.AgentRuntime.PendingHooks.SyncWorkspace("/tmp/ws", "/tmp/ws/.claude/settings.json", []hooks.ResolvedHook{
 		{Event: hooks.EventPreToolUse, Fingerprint: "fp-1"},
 		{Event: hooks.EventPostToolUse, Fingerprint: "fp-2"},
 	})
-	a.Bus.ToggleCmdK = func(*ui.Context) {}
-	a.Bus.UnreadNotificationCount = func() int { return 0 }
-	a.Bus.HasUpdateIndicator = func() bool { return false }
-	a.Bus.EffectiveDarkTarget = func(*ui.Context) bool { return false }
-	a.Bus.ActiveStudioSkin = func() (skinstudio.StudioSkin, bool) { return skinstudio.StudioSkin{}, false }
+	h := &Host{
+		ToggleCmdK:              func(*ui.Context) {},
+		UnreadNotificationCount: func() int { return 0 },
+		HasUpdateIndicator:      func() bool { return false },
+		EffectiveDarkTarget:     func(*ui.Context) bool { return false },
+		HasActiveStudioSkin:     func() bool { return false },
+	}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
-		BuildRail(a, c, p, 0)
+		BuildRail(a, h, c, p, 0)
 	}, 80, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -137,23 +138,28 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 			{ID: "s-bg", Title: "后台命令会话", MessageCount: 1, CreatedAt: now - 2000, UpdatedAt: now - 2000},
 			{ID: "s-active", Title: "主动推理会话", MessageCount: 1, CreatedAt: now - 1000, UpdatedAt: now - 1000},
 		},
-		SessionList:  sidebarsess.NewSessionListState(),
-		AgentRuntime: state.AgentRuntimeState{BgJobs: mgr},
+		SessionList: sidebarsess.NewSessionListState(),
+		RT:          &state.Runtime{BgJobs: mgr},
 	}
-	a.Bus.HasAnyOverlayOpen = func() bool { return false }
-	a.Bus.IsSessionHighlightedInSidebar = func(string) bool { return false }
-	a.Bus.HasPendingApprovalForSession = func(string) bool { return false }
+	sessHost := &sidebarsess.Host{
+		HasAnyOverlayOpen:            func() bool { return false },
+		HasPendingApprovalForSession: func(string) bool { return false },
+	}
+	h := &Host{
+		Sessions:                      sessHost,
+		IsSessionHighlightedInSidebar: func(string) bool { return false },
+	}
 
 	// 1. 仅常驻 monitor 不计入 RunningCount。
-	if st := sidebarsess.SessionStatusRollup(a, "s-mon"); st.RunningCount != 0 || st.BackgroundCount != 0 {
+	if st := sidebarsess.SessionStatusRollup(a, sessHost, "s-mon"); st.RunningCount != 0 || st.BackgroundCount != 0 {
 		t.Fatalf("常驻 RunningMonitorsCount 不应计入运行中状态点：got=%+v", st)
 	}
 	// 2. 一次性后台命令仅命中 BackgroundCount，不命中 ActiveRunCount。
-	if st := sidebarsess.SessionStatusRollup(a, "s-bg"); st.RunningCount != 1 || st.ActiveRunCount != 0 || st.BackgroundCount != 1 {
+	if st := sidebarsess.SessionStatusRollup(a, sessHost, "s-bg"); st.RunningCount != 1 || st.ActiveRunCount != 0 || st.BackgroundCount != 1 {
 		t.Fatalf("后台任务会话应区分 ActiveRunCount=0 与 BackgroundCount=1：got=%+v", st)
 	}
 	// 3. 直接推理轮次命中 ActiveRunCount。
-	if st := sidebarsess.SessionStatusRollup(a, "s-active"); st.RunningCount != 1 || st.ActiveRunCount != 1 {
+	if st := sidebarsess.SessionStatusRollup(a, sessHost, "s-active"); st.RunningCount != 1 || st.ActiveRunCount != 1 {
 		t.Fatalf("主动推理会话应命中 ActiveRunCount=1：got=%+v", st)
 	}
 
@@ -162,7 +168,7 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 	p.Reduced = true
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Width(260).Height(320).Children(func() {
-			BuildSidebar(a, c, p, 260, 1)
+			BuildSidebar(a, h, c, p, 260, 1)
 		})
 	}, 280, 360)
 	tester.SetLocale("zh-Hans")
@@ -195,20 +201,22 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
 	var stepped []int
 	a := &state.App{
-		SidebarOpen:          true,
-		ActivePluginRailPage: "scheduled",
-		History:              []string{"", "s1"},
-		HistoryIdx:           1,
-		Sessions:             []session.Summary{{ID: "s1", Title: "会话一", MessageCount: 1}},
+		SidebarOpen: true,
+		Overlays:    state.OverlayUIState{ActivePluginRailPage: "scheduled"},
+		History:     []string{"", "s1"},
+		HistoryIdx:  1,
+		Sessions:    []session.Summary{{ID: "s1", Title: "会话一", MessageCount: 1}},
 	}
-	a.Bus.StepHistory = func(delta int) { stepped = append(stepped, delta) }
-	a.Bus.ToggleSidebarClean = func() {}
+	h := &Host{
+		StepHistory:        func(delta int) { stepped = append(stepped, delta) },
+		ToggleSidebarClean: func() {},
+	}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Width(420).Height(60).Children(func() {
-			BuildTopToolbarForPage(a, c, p, 12, 40, false, func() {
+			BuildTopToolbarForPage(a, h, c, p, 12, 40, false, func() {
 				ui.Text(c, "PAGE-TOOLBAR-SLOT").FontSize(12).TextColor(p.Ink)
 			})
 		})
@@ -232,7 +240,7 @@ func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
 	if err := tester.Click(m.ToolbarBack()); err != nil {
 		t.Fatalf("点击后退按钮失败: %v", err)
 	}
-	if a.ActivePluginRailPage != "" || len(stepped) != 1 || stepped[0] != -1 {
-		t.Fatalf("在独立页点击后退应退出独立页并步进历史：page=%q stepped=%v", a.ActivePluginRailPage, stepped)
+	if a.Overlays.ActivePluginRailPage != "" || len(stepped) != 1 || stepped[0] != -1 {
+		t.Fatalf("在独立页点击后退应退出独立页并步进历史：page=%q stepped=%v", a.Overlays.ActivePluginRailPage, stepped)
 	}
 }

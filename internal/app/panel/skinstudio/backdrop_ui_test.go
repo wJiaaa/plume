@@ -56,17 +56,17 @@ func TestSkinStudioBackdropCardAndLayerRender(t *testing.T) {
 			},
 		},
 	}
-	app.Bus.NotifyPopoutWindows = func() {}
-	InitSkinStudio(app)
+	h := &Host{NotifyPopoutWindows: func() {}}
+	InitSkinStudio(app, h)
 
 	// 验证面板卡片与 3 个作用域背景层均可无错真渲染
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c.Key("root")).Fill().Children(func() {
-			BuildBackdropLayer(app, c, p, "outer")
-			BuildBackdropLayer(app, c, p, "new_chat")
-			BuildBackdropLayer(app, c, p, "in_chat")
-			BuildSkinStudioPane(app, c, &state.PanelTab{Id: 1, Kind: state.PanelSkinStudio}, p)
+			BuildBackdropLayer(app, h, c, p, "outer")
+			BuildBackdropLayer(app, h, c, p, "new_chat")
+			BuildBackdropLayer(app, h, c, p, "in_chat")
+			BuildSkinStudioPane(app, h, c, &state.PanelTab{Id: 1, Kind: state.PanelSkinStudio}, p)
 		})
 	}, 420, 640)
 	tester.Frame()
@@ -166,61 +166,51 @@ func TestBackdropGenGuardAndApplyNilClearsCache(t *testing.T) {
 			},
 		},
 	}
+	syncHost := &Host{}
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
 	ui.NewTester(func(c *ui.Context) {
-		BuildBackdropLayer(syncApp, c, p, "new_chat")
+		BuildBackdropLayer(syncApp, syncHost, c, p, "new_chat")
 	}, 200, 200).Frame()
 
-	rt := backdropRuntimeFor(syncApp)
-	rt.mu.Lock()
+	rt := syncHost.ensureBackdropRuntime()
 	beforeLen := rt.cache.Len()
-	beforeGen := rt.gen
-	rt.mu.Unlock()
+	beforeGen := rt.gen.Load()
 	if beforeLen == 0 {
 		t.Fatal("渲染背景后离屏缓存应至少包含 1 条烘焙纹理")
 	}
-	ApplySkinStudioID(syncApp, nil)
-	rt.mu.Lock()
+	ApplySkinStudioID(syncApp, syncHost, nil)
 	afterLen := rt.cache.Len()
-	afterGen := rt.gen
-	rt.mu.Unlock()
+	afterGen := rt.gen.Load()
 	if afterLen != 0 || afterGen <= beforeGen {
 		t.Fatalf("外观重置调用 ApplySkinStudioID(nil) 应清空缓存并递增世代号：len=%d gen=%d->%d", afterLen, beforeGen, afterGen)
 	}
 
 	// 2. 验证并发异步加载期间调用 ClearBackdropCache，旧加载结果绝不回写进新世代缓存。
-	updateCalled := make(chan struct{}, 8)
+	uiQueue := make(chan func(), 8)
 	asyncApp := &state.App{
 		DataDir: dir,
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) {
-				fn()
-				select {
-				case updateCalled <- struct{}{}:
-				default:
-				}
-			},
-		},
+		RT:      &state.Runtime{},
 	}
-	asyncRT := backdropRuntimeFor(asyncApp)
+	asyncApp.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
+	asyncHost := &Host{}
+	asyncRT := asyncHost.ensureBackdropRuntime()
 	eff := background.EffectiveLayer{
 		CacheKey: "global:" + savedFile,
 		FilePath: filepath.Join(background.Dir(dir), savedFile),
 		Effect:   background.EffectDither,
 	}
-	v := &view{App: asyncApp}
+	v := &view{App: asyncApp, host: asyncHost}
 	v.loadBackdropResource(asyncRT, eff, backdrop.Effect(eff.Effect))
 	// 立刻清空缓存，递增世代号
-	ClearBackdropCache(asyncApp)
+	ClearBackdropCache(asyncHost)
 	// 若旧加载尚未退出，给其完成机会，验证不会把旧图写回新世代缓存
 	select {
-	case <-updateCalled:
+	case fn := <-uiQueue:
+		fn()
 	case <-time.After(150 * time.Millisecond):
 	}
-	asyncRT.mu.Lock()
 	finalLen := asyncRT.cache.Len()
 	finalLoading := len(asyncRT.loading)
-	asyncRT.mu.Unlock()
 	if finalLen != 0 || finalLoading != 0 {
 		t.Fatalf("ClearBackdropCache 后的过期后台加载绝不可回写旧缓存或残留 loading：len=%d loading=%d", finalLen, finalLoading)
 	}

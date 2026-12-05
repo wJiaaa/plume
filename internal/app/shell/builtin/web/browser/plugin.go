@@ -1,13 +1,11 @@
 // Package browser 实现 plume.browser（内置浏览器，CanDisable: false）的 L3 原生桌面插件适配器：
-// 挂载 a.Bus.OpenURL 分流、5 个 browser_* 工具与内置技能、右侧多标签面板、快捷键、设置页与会话清理。
-// plugin.go 定义 Plugin 主结构体、Manifest、生命周期 Activate/Deactivate、OpenURL 挂接与事件订阅。
+// 提供 OpenURL 外链分流、5 个 browser_* 工具与内置技能、右侧多标签面板、快捷键、设置页与会话清理。
+// plugin.go 定义 Plugin 主结构体、Host 契约、Manifest、生命周期 Activate/Deactivate、OpenURL 分流与事件订阅。
 package browser
 
 import (
 	"context"
-	"reflect"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -35,27 +33,43 @@ var (
 	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
 )
 
+// Host 定义内置浏览器插件对主壳层的显式回调依赖。
+type Host struct {
+	MainWindow                         func() *mygo.Window
+	OpenExternal                       func(rawURL, sessionID string, forceExternal bool) error
+	PushDraftToSessionWindow           func(sessionID, text string)
+	SyncCurrentSessionPanelPersistence func()
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
+type browserLifecycle struct {
+	host      stateplugins.HostContext
+	runCtx    context.Context
+	runCancel context.CancelFunc
+}
+
 // Plugin 是 plume.browser 内置插件的 L3 原生宿主适配器（不可停用）。
 type Plugin struct {
-	app      *state.App
-	settings *domain.SettingsStore
-	driver   *MyGoDriver
-	mgr      *domain.Manager
-	syncer   *domain.ChromeSyncer
-	tools    []agent.Tool
-	hooks    []agent.Hook
-	batchSC  *domain.BatchShortCircuit
+	app       *state.App
+	shellHost *Host
+	settings  *domain.SettingsStore
+	driver    *MyGoDriver
+	mgr       *domain.Manager
+	syncer    *domain.ChromeSyncer
+	tools     []agent.Tool
+	hooks     []agent.Hook
+	batchSC   *domain.BatchShortCircuit
 
-	mu             sync.RWMutex
-	host           stateplugins.HostContext
-	runCtx         context.Context
-	runCancel      context.CancelFunc
-	enabled        atomic.Bool
-	fallbackOpenFn func(rawURL, sessionID string, forceExternal bool) error
-	wiredOpenURLFn func(rawURL, sessionID string, forceExternal bool) error
-	openURLWired   bool
+	life    atomic.Pointer[browserLifecycle]
+	enabled atomic.Bool
 
-	uiMu             sync.Mutex
+	// 以下均为 UI 主线程独占状态（零锁）。
 	addrDrafts       map[string]string // sessionID -> 地址栏输入草稿
 	addrFocused      map[string]bool
 	pendingNewTab    map[string]bool // sessionID -> ⌘T/+ 新建标签待回车以 newTab=true 打开
@@ -71,14 +85,16 @@ type Plugin struct {
 }
 
 // New 构造绑定指定共享应用内核的 plume.browser 插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
 	dataDir := ""
 	if a != nil {
 		dataDir = a.DataDir
 	}
+	sh := h.orEmpty()
 	st := domain.NewSettingsStore(dataDir)
 	p := &Plugin{
 		app:              a,
+		shellHost:        sh,
 		settings:         st,
 		addrDrafts:       map[string]string{},
 		addrFocused:      map[string]bool{},
@@ -87,7 +103,7 @@ func New(a *state.App) *Plugin {
 		emptyAddrHandles: map[string]*ui.Handle{},
 		popoutState:      map[int]bool{},
 	}
-	p.driver = NewMyGoDriver(a, p.openBackgroundTab, p.requestRepaint)
+	p.driver = NewMyGoDriver(a, sh.MainWindow, p.openBackgroundTab, p.requestRepaint)
 	p.mgr = domain.NewManager(p.driver, st)
 	p.mgr.SetOnChange(p.requestRepaint)
 	p.mgr.SetRevokeCallbacks(RevokeLocalHTMLByTab, RevokeLocalHTMLBySession, RevokeAllLocalHTML)
@@ -129,24 +145,23 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 // Priority 返回确定性贡献派发顺序。
 func (p *Plugin) Priority() int { return browserPluginPriority }
 
-// Activate 激活内置浏览器：创建插件独立运行上下文、加载配置、启动可选 Chrome Cookie 同步、注册工具与钩子并挂接 OpenURL 分流。
+// Activate 激活内置浏览器：创建插件独立运行上下文、加载配置、启动可选 Chrome Cookie 同步并注册工具与钩子。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	baseCtx := context.Background()
 	if ctx != nil && ctx.Context() != nil {
 		baseCtx = ctx.Context()
-	} else if p.app != nil && p.app.LifeCtx != nil {
-		baseCtx = p.app.LifeCtx
+	} else if p.app != nil && p.app.RT != nil && p.app.RT.LifeCtx != nil {
+		baseCtx = p.app.RT.LifeCtx
 	}
 	runCtx, runCancel := context.WithCancel(baseCtx)
 
-	p.mu.Lock()
-	oldCancel := p.runCancel
-	p.host = ctx
-	p.runCtx = runCtx
-	p.runCancel = runCancel
-	p.mu.Unlock()
-	if oldCancel != nil {
-		oldCancel()
+	old := p.life.Swap(&browserLifecycle{
+		host:      ctx,
+		runCtx:    runCtx,
+		runCancel: runCancel,
+	})
+	if old != nil && old.runCancel != nil {
+		old.runCancel()
 	}
 
 	if ctx != nil && strings.TrimSpace(ctx.DataDir()) != "" && p.settings.Path() == "" {
@@ -164,7 +179,6 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		}
 	}
 	p.enabled.Store(true)
-	p.WireOpenURL()
 
 	if cur.ChromeCookieSync {
 		go func() {
@@ -180,22 +194,9 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 停用并立即取消插件运行上下文、释放后台同步协程、吊销全部本地令牌与关闭 WebView 句柄。
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
-	p.mu.Lock()
-	cancel := p.runCancel
-	p.runCancel = nil
-	p.host = nil
-	if p.app != nil && p.openURLWired && p.fallbackOpenFn != nil {
-		if p.wiredOpenURLFn == nil || p.app.Bus.OpenURL == nil ||
-			reflect.ValueOf(p.app.Bus.OpenURL).Pointer() == reflect.ValueOf(p.wiredOpenURLFn).Pointer() {
-			p.app.Bus.OpenURL = p.fallbackOpenFn
-		}
-		p.openURLWired = false
-		p.wiredOpenURLFn = nil
-	}
-	p.mu.Unlock()
-
-	if cancel != nil {
-		cancel()
+	old := p.life.Swap(nil)
+	if old != nil && old.runCancel != nil {
+		old.runCancel()
 	}
 	p.syncer.Stop()
 	p.mgr.CloseAll()
@@ -204,37 +205,8 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	return nil
 }
 
-// WireOpenURL 幂等挂接 a.Bus.OpenURL：支持主壳重调 wireBus() 后重新挂载且绝不形成自身递归嵌套。
-func (p *Plugin) WireOpenURL() {
-	if p == nil || p.app == nil || !p.enabled.Load() {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	cur := p.app.Bus.OpenURL
-	if p.wiredOpenURLFn != nil && cur != nil &&
-		reflect.ValueOf(cur).Pointer() == reflect.ValueOf(p.wiredOpenURLFn).Pointer() {
-		return
-	}
-	if cur != nil {
-		p.fallbackOpenFn = cur
-	} else if p.fallbackOpenFn == nil {
-		p.fallbackOpenFn = func(rawURL, _ string, _ bool) error {
-			if p.app.OpenExternalURL != nil {
-				return p.app.OpenExternalURL(rawURL)
-			}
-			return mygo.Shell.OpenExternal(rawURL)
-		}
-	}
-	wrapped := func(rawURL, sessionID string, forceExternal bool) error {
-		return p.handleOpenURL(rawURL, sessionID, forceExternal)
-	}
-	p.wiredOpenURLFn = wrapped
-	p.openURLWired = true
-	p.app.Bus.OpenURL = wrapped
-}
-
-func (p *Plugin) handleOpenURL(rawURL, sessionID string, forceExternal bool) error {
+// OpenURL 统一处理外链与本地 .html 分流：强制校验 scheme 白名单，按设置与 forceExternal 在内置浏览器与外部浏览器间分流。
+func (p *Plugin) OpenURL(rawURL, sessionID string, forceExternal bool) error {
 	// 强制协议白名单：严禁将 file://、smb://、UNC \\host\share、javascript:、data: 等非 http/https 交给 OpenExternal。
 	_, isLocalCandidate, err := domain.ValidateOpenURLScheme(rawURL)
 	if err != nil {
@@ -245,20 +217,19 @@ func (p *Plugin) handleOpenURL(rawURL, sessionID string, forceExternal bool) err
 		sid = p.app.ActiveSessionID()
 	}
 	if isLocalCandidate {
-		if forceExternal {
+		if forceExternal || !p.enabled.Load() {
 			return &domain.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
 		}
 		return p.OpenURLInPanel(sid, rawURL, true)
 	}
 
-	p.mu.RLock()
-	fallback := p.fallbackOpenFn
-	p.mu.RUnlock()
-
 	st := p.settings.Get()
-	if !domain.ShouldRouteExternalLinkInApp(rawURL, st, forceExternal) {
-		if fallback != nil {
-			return fallback(rawURL, sessionID, forceExternal)
+	if !p.enabled.Load() || !domain.ShouldRouteExternalLinkInApp(rawURL, st, forceExternal) {
+		if p.shellHost.OpenExternal != nil {
+			return p.shellHost.OpenExternal(rawURL, sessionID, forceExternal)
+		}
+		if p.app != nil && p.app.OpenExternalURL != nil {
+			return p.app.OpenExternalURL(rawURL)
 		}
 		return mygo.Shell.OpenExternal(rawURL)
 	}
@@ -327,52 +298,42 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		p.mgr.OnSessionDeleted(ev.SessionID)
 		RevokeLocalHTMLBySession(ev.SessionID)
 		p.driver.ClearSessionFactory(ev.SessionID)
-		p.uiMu.Lock()
 		delete(p.addrDrafts, ev.SessionID)
 		delete(p.addrFocused, ev.SessionID)
 		delete(p.pendingNewTab, ev.SessionID)
 		delete(p.addrHandles, ev.SessionID)
 		delete(p.emptyAddrHandles, ev.SessionID)
-		p.uiMu.Unlock()
 	}
 }
 
 func (p *Plugin) lifeCtx() context.Context {
-	p.mu.RLock()
-	runCtx := p.runCtx
-	h := p.host
-	p.mu.RUnlock()
-	if runCtx != nil {
-		return runCtx
+	if st := p.life.Load(); st != nil {
+		if st.runCtx != nil {
+			return st.runCtx
+		}
+		if st.host != nil && st.host.Context() != nil {
+			return st.host.Context()
+		}
 	}
-	if h != nil && h.Context() != nil {
-		return h.Context()
-	}
-	if p.app != nil && p.app.LifeCtx != nil {
-		return p.app.LifeCtx
+	if p.app != nil && p.app.RT != nil && p.app.RT.LifeCtx != nil {
+		return p.app.RT.LifeCtx
 	}
 	return context.Background()
 }
 
 func (p *Plugin) requestRepaint() {
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	if h != nil {
-		h.RequestRepaint()
+	if st := p.life.Load(); st != nil && st.host != nil {
+		st.host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil && p.app.RT != nil {
+		p.app.RT.PostUI(func() {})
 	}
 }
 
 func (p *Plugin) notifyToast(text string, isErr bool) {
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	if h != nil {
-		h.NotifyToast(text, isErr)
+	if st := p.life.Load(); st != nil && st.host != nil {
+		st.host.NotifyToast(text, isErr)
 		return
 	}
 	if p.app != nil {
@@ -380,6 +341,8 @@ func (p *Plugin) notifyToast(text string, isErr bool) {
 		if isErr {
 			tp = "error"
 		}
-		p.app.PushToast(ui.Toast{Title: text, Type: tp})
+		p.app.RT.PostUI(func() {
+			p.app.PushToast(ui.Toast{Title: text, Type: tp})
+		})
 	}
 }

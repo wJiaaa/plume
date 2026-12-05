@@ -24,7 +24,7 @@ const (
 // openSkinStudioPanel 单实例打开或聚焦右侧「换肤工坊」面板；若已弹出为独立窗口则直接聚焦它。
 func (a *view) openSkinStudioPanel(c *ui.Context) {
 	a.ClosePanelAddMenu()
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelSkinStudio && pw.Win != nil {
 			pw.Win.Focus()
 			return
@@ -32,22 +32,22 @@ func (a *view) openSkinStudioPanel(c *ui.Context) {
 	}
 	if existing := a.FindPanelTabByKind(state.PanelSkinStudio); existing != nil {
 		a.DropActiveStartTab()
-		a.PanelOpen = true
-		a.ActivePanelTabID = existing.Id
-		a.Bus.SyncCurrentSessionPanelPersistence()
+		a.Panels.PanelOpen = true
+		a.Panels.ActivePanelTabID = existing.Id
+		a.host.SyncCurrentSessionPanelPersistence()
 		if c != nil {
 			c.Invalidate()
 		}
 		return
 	}
-	a.NextPanelTabID++
+	a.Panels.NextPanelTabID++
 	tab := &state.PanelTab{
-		Id:   a.NextPanelTabID,
+		Id:   a.Panels.NextPanelTabID,
 		Kind: state.PanelSkinStudio,
 	}
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	a.InsertPanelTab(tab)
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	a.host.SyncCurrentSessionPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -83,8 +83,8 @@ func (a *view) buildSkinStudioPane(c *ui.Context, _ *state.PanelTab, p theme.Pal
 			scrollW = sc.Bounds().W
 		},
 	}, func() {
-		if scrollW <= 0 && a.PanelRect.W > 0 {
-			scrollW = a.PanelRect.W
+		if scrollW <= 0 && a.Panels.PanelRect.W > 0 {
+			scrollW = a.Panels.PanelRect.W
 		}
 		cols := SkinStudioGridCols(scrollW)
 		ui.Column(c.Key("skin-studio-content")).FillWidth().Padding(12, skinStudioContentPadX, 28, skinStudioContentPadX).Gap(12).Children(func() {

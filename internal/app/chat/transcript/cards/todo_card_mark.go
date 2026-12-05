@@ -120,36 +120,37 @@ func resolveTodoCarryOnPrompt(st todoStepState, unfinished int) string {
 	}
 }
 
-func triggerTodoAction(a *state.App, c *ui.Context, sessionID string, st todoStepState, unfinished int) {
-	popoutPane := activePopoutPane(a)
+func triggerTodoAction(a *state.App, h *Host, c *ui.Context, sessionID string, st todoStepState, unfinished int) {
+	host := h.orEmpty()
+	popoutPane := activePopoutPane(c)
 	if st.Running {
-		if sessionID != "" && a.Bus.StopSession != nil {
-			a.Bus.StopSession(sessionID)
-		} else if a.Bus.StopCurrent != nil {
-			a.Bus.StopCurrent()
+		if sessionID != "" && host.StopSession != nil {
+			host.StopSession(sessionID)
+		} else if host.StopCurrent != nil {
+			host.StopCurrent()
 		}
 		return
 	}
 	prompt := resolveTodoCarryOnPrompt(st, unfinished)
-	if sessionID != "" && a.Bus.CarryOnSession != nil {
-		a.Bus.CarryOnSession(sessionID, prompt)
+	if sessionID != "" && host.CarryOnSession != nil {
+		host.CarryOnSession(sessionID, prompt)
 		return
 	}
-	if st.Failed && a.Bus.RetryTurnFromTodo != nil {
+	if st.Failed && host.RetryTurnFromTodo != nil {
 		markConfirmTargetForPane(a, popoutPane, sessionID)
-		a.Bus.RetryTurnFromTodo(c)
+		host.RetryTurnFromTodo(c)
 		return
 	}
-	if sessionID != "" && a.Bus.ContinueSession != nil {
-		a.Bus.ContinueSession(sessionID)
-	} else if a.Bus.ContinueCurrent != nil {
-		a.Bus.ContinueCurrent()
+	if sessionID != "" && host.ContinueSession != nil {
+		host.ContinueSession(sessionID)
+	} else if host.ContinueCurrent != nil {
+		host.ContinueCurrent()
 	}
 }
 
 // buildTodoHeadActionButton 渲染对齐 Electron IconButton(size="xs") 的安静透明动作钮：
 // 平时无底色 + ink-faint，悬停出 card-hover + ink，按下升至 elevated。
-func buildTodoHeadActionButton(a *state.App, c *ui.Context, key, sessionID string, act todoActionSpec, st todoStepState, unfinished int, p theme.Palette) {
+func buildTodoHeadActionButton(a *state.App, h *Host, c *ui.Context, key, sessionID string, act todoActionSpec, st todoStepState, unfinished int, p theme.Palette) {
 	btn := ui.ButtonBase(c.Key(key)).Size(todoHeadActSize, todoHeadActSize).Radius(p.RSM).Shrink(0).
 		Center().Cursor(ui.CursorPointer).Label(act.Tip).Tooltip(act.Tip)
 	bg := ui.Transparent
@@ -166,13 +167,14 @@ func buildTodoHeadActionButton(a *state.App, c *ui.Context, key, sessionID strin
 	btn.Children(func() {
 		p.Hover(ui.Icon(c, act.Icon).Size(todoHeadIconSize, todoHeadIconSize).TextColor(fg))
 	})
-	btn.OnClick(func() { triggerTodoAction(a, c, sessionID, st, unfinished) })
+	btn.OnClick(func() { triggerTodoAction(a, h, c, sessionID, st, unfinished) })
 }
 
 // buildTodoLeadingMark 在固定 13×13 格子里渲染 6 态行记号；
 // 对进行中且可操作的条目始终挂载 13×13 透明按钮，悬停 1000ms 后原地切换为动作图标，零排版跳动。
 func buildTodoLeadingMark(
 	a *state.App,
+	h *Host,
 	c *ui.Context,
 	sid, sessionID string,
 	idx int,
@@ -200,7 +202,7 @@ func buildTodoLeadingMark(
 			}
 			renderTodoMarkGlyph(c, it, st, reduced, p, m)
 		})
-		btn.OnClick(func() { triggerTodoAction(a, c, sessionID, st, unfinished) })
+		btn.OnClick(func() { triggerTodoAction(a, h, c, sessionID, st, unfinished) })
 		return
 	}
 

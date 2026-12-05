@@ -53,8 +53,8 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 			"s-sub": {Id: "s-sub", Messages: sv.Messages},
 		},
 	}
-	a.AgentRuntime.Plugins = reg
-	v := &view{App: a}
+	a.RT = &state.Runtime{Plugins: reg}
+	v := newView(a, nil)
 	p := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-top"
@@ -97,12 +97,12 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 	}
 	tt.KeyDown(ui.KeyTab)
 	tt.Frame()
-	if a.Input != "顺便补充单元测试" {
-		t.Fatalf("按 Tab 后应将幽灵建议填入输入框，got=%q", a.Input)
+	if a.Composer.Input != "顺便补充单元测试" {
+		t.Fatalf("按 Tab 后应将幽灵建议填入输入框，got=%q", a.Composer.Input)
 	}
 
 	// 3. 热停用插件后清空输入框也不再展示幽灵建议。
-	a.Input = ""
+	a.Composer.Input = ""
 	if err := reg.SetEnabled("plume.native-ui", false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("disable: %v", err)
 	}

@@ -41,7 +41,6 @@ func (p *Plugin) buildToolbar(
 		loading = handle.IsLoading()
 	}
 
-	p.uiMu.Lock()
 	draft, hasDraft := p.addrDrafts[sessionID]
 	if !hasDraft {
 		draft = curURL
@@ -59,7 +58,6 @@ func (p *Plugin) buildToolbar(
 	}
 	inspectOn := p.inspectActive
 	vpOpen := p.viewportMenuOpen
-	p.uiMu.Unlock()
 
 	ui.Row(c.Key("browser-toolbar-"+sessionID)).FillWidth().Height(40).Shrink(0).
 		Padding(0, theme.Space8).Gap(theme.Space4).AlignItems(ui.Center).
@@ -130,9 +128,7 @@ func (p *Plugin) buildToolbar(
 			addrHandle.Focus(c)
 		}
 		if draftCopy != draft {
-			p.uiMu.Lock()
 			p.addrDrafts[sessionID] = draftCopy
-			p.uiMu.Unlock()
 		}
 
 		// 收藏书签星标按钮。
@@ -164,9 +160,7 @@ func (p *Plugin) buildToolbar(
 			Size: theme.HeightSM, IconSize: 13.5, Active: vpOpen, Disabled: activeTab == nil,
 			ShrinkZero: true, Handle: &p.viewportAnchor,
 			OnClick: func() {
-				p.uiMu.Lock()
 				p.viewportMenuOpen = !p.viewportMenuOpen
-				p.uiMu.Unlock()
 				c.Invalidate()
 			},
 		})
@@ -254,9 +248,7 @@ func (p *Plugin) buildViewportPopover(
 		HandleEscape: true,
 		Label:        m.BrowserViewportLabel(),
 		OnClose: func() {
-			p.uiMu.Lock()
 			p.viewportMenuOpen = false
-			p.uiMu.Unlock()
 			c.Invalidate()
 		},
 		Body: func(_ ui.Element) {
@@ -280,9 +272,7 @@ func (p *Plugin) buildViewportPopover(
 							Preset: pr,
 							Zoom:   curVP.Zoom,
 						}, false)
-						p.uiMu.Lock()
 						p.viewportMenuOpen = false
-						p.uiMu.Unlock()
 						c.Invalidate()
 					},
 				})
@@ -316,10 +306,8 @@ func (p *Plugin) buildViewportPopover(
 }
 
 func (p *Plugin) consumePendingNewTab(sessionID string) bool {
-	p.uiMu.Lock()
 	openNew := p.pendingNewTab[sessionID]
 	delete(p.pendingNewTab, sessionID)
-	p.uiMu.Unlock()
 	return openNew
 }
 
@@ -343,23 +331,19 @@ func (p *Plugin) navigateFromOmnibox(c *ui.Context, m locales.Messages, sessionI
 		p.notifyToast(err.Error(), true)
 		return
 	}
-	p.uiMu.Lock()
 	p.addrDrafts[sessionID] = info.URL
-	p.uiMu.Unlock()
 	if c != nil {
 		c.Invalidate()
 	}
 }
 
 func (p *Plugin) toggleInspectMode(c *ui.Context, sessionID string, handle domain.PageHandle) {
-	p.uiMu.Lock()
 	next := !p.inspectActive
 	p.inspectActive = next
 	p.inspectSession = sessionID
 	if !next {
 		p.inspectCard = nil
 	}
-	p.uiMu.Unlock()
 	if mp, ok := handle.(*mygoPage); ok {
 		mp.SetInspectMode(next)
 	}

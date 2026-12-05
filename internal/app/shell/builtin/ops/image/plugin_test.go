@@ -28,11 +28,13 @@ func TestImagePluginCardsGalleryLineageAndActions(t *testing.T) {
 	var openedSession, stoppedSession string
 	var attached []string
 	app := &state.App{DataDir: dir}
-	app.Bus.OpenSession = func(sid string) { openedSession = sid }
-	app.Bus.StopSession = func(sid string) { stoppedSession = sid }
-	app.Bus.AttachFilePaths = func(paths []string) { attached = append(attached, paths...) }
+	host := &Host{
+		OpenSession:     func(sid string) { openedSession = sid },
+		StopSession:     func(sid string) { stoppedSession = sid },
+		AttachFilePaths: func(paths []string) { attached = append(attached, paths...) },
+	}
 
-	plg := New(app)
+	plg := New(app, host)
 	reg := stateplugins.NewRegistry()
 	if err := reg.Register(plg); err != nil {
 		t.Fatalf("register: %v", err)
@@ -124,14 +126,14 @@ func TestImagePluginCardsGalleryLineageAndActions(t *testing.T) {
 
 	// 验证改图草稿回送、跳回对话定位与停止会话
 	plg.sendEditDraftToSession(m, rec2, "make sky purple")
-	if openedSession != "sess-main" || app.PendingDraft != "make sky purple" || len(attached) != 1 {
-		t.Fatalf("unexpected edit draft handoff: sess=%q draft=%q att=%v", openedSession, app.PendingDraft, attached)
+	if openedSession != "sess-main" || app.Composer.PendingDraft != "make sky purple" || len(attached) != 1 {
+		t.Fatalf("unexpected edit draft handoff: sess=%q draft=%q att=%v", openedSession, app.Composer.PendingDraft, attached)
 	}
 	plg.locateInTranscript(rec2)
-	if app.ActivePluginRailPage != "" {
+	if app.Overlays.ActivePluginRailPage != "" {
 		t.Fatal("expected gallery page closed after locateInTranscript")
 	}
-	if app.Bus.StopSession("sess-main"); stoppedSession != "sess-main" {
+	if host.StopSession("sess-main"); stoppedSession != "sess-main" {
 		t.Fatal("expected StopSession invoked")
 	}
 
@@ -149,15 +151,16 @@ func TestImagePluginResolveModelAndSessionMetaZeroRace(t *testing.T) {
 
 	app := &state.App{
 		DataDir: t.TempDir(),
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) {
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) {
 				select {
 				case uiQueue <- fn:
 				case <-stopUI:
 				}
 			},
-		},
+		}),
 	}
+	t.Cleanup(func() { app.RT.Close(0, nil, nil) })
 
 	go func() {
 		defer close(uiDone)
@@ -187,7 +190,7 @@ func TestImagePluginResolveModelAndSessionMetaZeroRace(t *testing.T) {
 		}
 	}()
 
-	plg := New(app)
+	plg := New(app, nil)
 	actDone := make(chan error, 1)
 	uiQueue <- func() { actDone <- plg.Activate(nil) }
 	if err := <-actDone; err != nil {
@@ -242,9 +245,8 @@ func TestImagePluginDownloadAtomicAndApplyComposerDraft(t *testing.T) {
 
 	app := &state.App{
 		DataDir: dataDir,
-		Input:   "原主屏草稿",
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) {
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) {
 				fn()
 				select {
 				case <-doneCh:
@@ -252,17 +254,21 @@ func TestImagePluginDownloadAtomicAndApplyComposerDraft(t *testing.T) {
 					close(doneCh)
 				}
 			},
+		}),
+		Host: state.HostBridgeState{
 			SaveFileDialog: func(mygo.SaveDialogOptions) (string, error) {
 				return dstPath, nil
 			},
 		},
 	}
-	app.Bus.ApplyComposerDraft = func(sessionID, text string, appendMode bool, attachPaths []string) {
-		gotSID, gotText, gotAppend = sessionID, text, appendMode
-		gotAttach = append([]string(nil), attachPaths...)
-	}
-
-	plg := New(app)
+	app.Composer.Input = "原主屏草稿"
+	t.Cleanup(func() { app.RT.Close(0, nil, nil) })
+	plg := New(app, &Host{
+		ApplyComposerDraft: func(sessionID, text string, appendMode bool, attachPaths []string) {
+			gotSID, gotText, gotAppend = sessionID, text, appendMode
+			gotAttach = append([]string(nil), attachPaths...)
+		},
+	})
 	m := locales.In("zh-Hans")
 	rec := domain.Record{ID: "r1", SessionID: "sess-right", Prompt: "sunset", MediaPath: "pic.png"}
 
@@ -287,13 +293,13 @@ func TestImagePluginDownloadAtomicAndApplyComposerDraft(t *testing.T) {
 		}
 	}
 
-	// 2. 验证 sendEditDraftToSession 改走 Bus.ApplyComposerDraft(sid, draftText, false, attachPaths)
+	// 2. 验证 sendEditDraftToSession 改走 Host.ApplyComposerDraft(sid, draftText, false, attachPaths)
 	plg.sendEditDraftToSession(m, rec, "把天空改成极光")
 	wantFull := filepath.Join(mediaDir, "pic.png")
 	if gotSID != "sess-right" || gotText != "把天空改成极光" || gotAppend || len(gotAttach) != 1 || gotAttach[0] != wantFull {
 		t.Fatalf("ApplyComposerDraft 参数异常：sid=%q text=%q append=%v attach=%v", gotSID, gotText, gotAppend, gotAttach)
 	}
-	if app.Input != "原主屏草稿" {
-		t.Fatalf("走 ApplyComposerDraft 时不应篡改单屏 app.Input，实际=%q", app.Input)
+	if app.Composer.Input != "原主屏草稿" {
+		t.Fatalf("走 ApplyComposerDraft 时不应篡改单屏 app.Composer.Input，实际=%q", app.Composer.Input)
 	}
 }

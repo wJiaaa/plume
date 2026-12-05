@@ -7,6 +7,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	chatfilelink "plume/internal/app/chat/filelink"
+	deskmedia "plume/internal/app/desktop/media"
+	deskwin "plume/internal/app/desktop/windows"
+	setstorage "plume/internal/app/settings/storage"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/storage/prefs"
@@ -16,45 +22,45 @@ func TestRefreshProjectConfigForDedupesInFlightCWD(t *testing.T) {
 	h := newHarness(t)
 	dir := t.TempDir()
 
-	h.app.refreshProjectConfigFor(dir)
-	if h.app.ProjectCfgCWD != dir {
-		t.Fatalf("入口应立即登记 projectCfgCWD=%q，实际 %q", dir, h.app.ProjectCfgCWD)
+	sidebarproj.RefreshProjectConfigFor(&h.app.App, &h.app.sidebar.projects, dir)
+	if h.app.Workspace.ProjectCfgCWD != dir {
+		t.Fatalf("入口应立即登记 projectCfgCWD=%q，实际 %q", dir, h.app.Workspace.ProjectCfgCWD)
 	}
-	if h.app.ProjectCfgLoaded {
+	if h.app.Workspace.ProjectCfgLoaded {
 		t.Fatal("后台读盘完成前 projectCfgLoaded 应为 false")
 	}
-	gen := h.app.ProjectCfgGen
+	gen := h.app.Workspace.ProjectCfgGen
 	// 模拟连续多帧 UI 检查逻辑：因 projectCfgCWD 已等于 dir，不应再次触发刷新。
 	for range 10 {
-		if dir != "" && h.app.ProjectCfgCWD != dir {
-			h.app.refreshProjectConfigFor(dir)
+		if dir != "" && h.app.Workspace.ProjectCfgCWD != dir {
+			sidebarproj.RefreshProjectConfigFor(&h.app.App, &h.app.sidebar.projects, dir)
 		}
 	}
-	if h.app.ProjectCfgGen != gen {
-		t.Fatalf("同一目录进行中不应重复派发刷新：gen=%d, want %d", h.app.ProjectCfgGen, gen)
+	if h.app.Workspace.ProjectCfgGen != gen {
+		t.Fatalf("同一目录进行中不应重复派发刷新：gen=%d, want %d", h.app.Workspace.ProjectCfgGen, gen)
 	}
-	h.applyUntil("加载项目配置", func() bool { return h.app.ProjectCfgLoaded })
+	h.applyUntil("加载项目配置", func() bool { return h.app.Workspace.ProjectCfgLoaded })
 }
 
 func TestCleanupSessionPanelsClosesAllPopoutWindows(t *testing.T) {
 	h := newHarness(t)
 	fw1, fw2, fw3, fwOther := &fakePopoutWindow{}, &fakePopoutWindow{}, &fakePopoutWindow{}, &fakePopoutWindow{}
-	h.app.PanelWindows = []*panelPopoutWindow{
+	h.app.Panels.PanelWindows = []*state.PanelPopoutWindow{
 		{Id: 1, OwnerSessionID: "s1", Win: fw1},
 		{Id: 2, OwnerSessionID: "s1", Win: fw2},
 		{Id: 3, OwnerSessionID: "s1", Win: fw3},
 		{Id: 4, OwnerSessionID: "s2", Win: fwOther},
 	}
 
-	h.app.cleanupSessionPanels("s1")
+	deskwin.CleanupSessionPanels(&h.app.App, &h.app.desktop.windows, "s1")
 
 	for idx, fw := range []*fakePopoutWindow{fw1, fw2, fw3} {
 		if !fw.closed {
 			t.Errorf("同会话第 %d 个弹出面板窗口未被关闭", idx+1)
 		}
 	}
-	if fwOther.closed || len(h.app.PanelWindows) != 1 || h.app.PanelWindows[0].OwnerSessionID != "s2" {
-		t.Fatalf("其它会话面板窗口不应受影响：closed=%v remaining=%d", fwOther.closed, len(h.app.PanelWindows))
+	if fwOther.closed || len(h.app.Panels.PanelWindows) != 1 || h.app.Panels.PanelWindows[0].OwnerSessionID != "s2" {
+		t.Fatalf("其它会话面板窗口不应受影响：closed=%v remaining=%d", fwOther.closed, len(h.app.Panels.PanelWindows))
 	}
 }
 
@@ -63,29 +69,29 @@ func TestDeleteAllArchivedCleansPopoutPanelsAndCancelsRunning(t *testing.T) {
 	s := seedTestSession(t, h, "待清空已归档", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}},
 	})
-	if _, err := h.app.Store.SetArchived(context.Background(), s.ID, true); err != nil {
+	if _, err := h.app.RT.Store.SetArchived(context.Background(), s.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	h.app.reloadSessions()
+	h.app.sessions.ReloadSessions()
 	h.applyUntil("加载归档状态", func() bool {
 		return len(h.app.Sessions) == 1 && h.app.Sessions[0].Archived
 	})
 
 	var canceled atomic.Bool
 	h.app.CurrentID = s.ID
-	h.app.Views[s.ID] = &sessionView{
+	h.app.Views[s.ID] = &state.SessionView{
 		Id:     s.ID,
 		Cancel: func() { canceled.Store(true) },
 	}
 	sw := &fakePopoutWindow{}
 	pw1, pw2 := &fakePopoutWindow{}, &fakePopoutWindow{}
-	h.app.SessionWindows[s.ID] = &sessionPopoutWindow{SessionID: s.ID, Win: sw}
-	h.app.PanelWindows = []*panelPopoutWindow{
+	h.app.Panels.SessionWindows[s.ID] = &state.SessionPopoutWindow{SessionID: s.ID, Win: sw}
+	h.app.Panels.PanelWindows = []*state.PanelPopoutWindow{
 		{Id: 10, OwnerSessionID: s.ID, Win: pw1},
 		{Id: 11, OwnerSessionID: s.ID, Win: pw2},
 	}
 
-	h.app.deleteAllArchivedSessions()
+	setstorage.DeleteAllArchivedSessions(&h.app.App, &h.app.settings.storage)
 	h.applyUntil("完成清空已归档会话", func() bool { return len(h.app.Sessions) == 0 })
 
 	if !canceled.Load() {
@@ -102,17 +108,17 @@ func TestDeleteAllArchivedCleansPopoutPanelsAndCancelsRunning(t *testing.T) {
 func TestAppCloseDrainsWritersAndCancelsViews(t *testing.T) {
 	dataDir := t.TempDir()
 	projDir := t.TempDir()
-	a := newApp(dataDir, nil, defaultPreferences(), func(fn func()) { fn() })
+	a := newApp(dataDir, nil, state.DefaultPreferences(), func(fn func()) { fn() })
 
 	var viewCanceled, updCanceled atomic.Bool
-	a.Views["running"] = &sessionView{Id: "running", Cancel: func() { viewCanceled.Store(true) }}
-	a.Upd.Cancel = func() { updCanceled.Store(true) }
+	a.Views["running"] = &state.SessionView{Id: "running", Cancel: func() { viewCanceled.Store(true) }}
+	a.Host.Upd.Cancel = func() { updCanceled.Store(true) }
 
 	a.Prefs.WideChat = true
 	a.SavePreferences()
 	if p, err := project.New(projDir, "demo"); err == nil {
 		a.Projects = []project.Project{p}
-		a.saveProjects()
+		sidebarproj.SaveProjects(&a.App)
 	}
 
 	// close 必须幂等且等待后台写盘全部落盘返回。
@@ -139,12 +145,12 @@ func TestAttachmentSizeGuardWorkspaceLinkAndMultiStepQueueReorder(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(maxImageAttachmentBytes + 1024); err != nil {
+	if err := f.Truncate(deskmedia.MaxImageAttachmentBytes + 1024); err != nil {
 		_ = f.Close()
 		t.Fatal(err)
 	}
 	_ = f.Close()
-	hugeAtt, err := h.app.loadFileAttachment(hugePath)
+	hugeAtt, err := deskmedia.LoadFileAttachment(&h.app.App, hugePath)
 	if err != nil {
 		t.Fatalf("超过 10 MiB 的普通文件应降级为 Bodiless 附件而非报错：%v", err)
 	}
@@ -156,17 +162,17 @@ func TestAttachmentSizeGuardWorkspaceLinkAndMultiStepQueueReorder(t *testing.T) 
 	ws := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "secret.txt")
 	_ = os.WriteFile(outside, []byte("x"), 0o600)
-	if ref := h.app.parseWorkspaceFileRef(ws, "file://"+outside); ref.Ok {
+	if ref := chatfilelink.ParseWorkspaceFileRef(&h.app.App, &h.app.chat.filelink, ws, "file://"+outside); ref.Ok {
 		t.Fatalf("工作区外 file:// 链接不应被识别为可打开工作区文件：%+v", ref)
 	}
-	if !isAppBundlePath("/Applications/Calculator.app") || isAppBundlePath("/tmp/docs") {
+	if !chatfilelink.IsAppBundlePath("/Applications/Calculator.app") || chatfilelink.IsAppBundlePath("/tmp/docs") {
 		t.Fatal("isAppBundlePath 判定异常")
 	}
 
 	// 3. selectWorkspaceProject 丢弃运行中草稿前必须先调用 cancel()。
 	var draftCanceled atomic.Bool
-	h.app.Draft = &sessionView{Cancel: func() { draftCanceled.Store(true) }}
-	h.app.selectWorkspaceProject("")
+	h.app.Draft = &state.SessionView{Cancel: func() { draftCanceled.Store(true) }}
+	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, "")
 	if !draftCanceled.Load() {
 		t.Fatal("selectWorkspaceProject 丢弃运行中草稿前应调用 cancel()")
 	}
@@ -175,19 +181,19 @@ func TestAttachmentSizeGuardWorkspaceLinkAndMultiStepQueueReorder(t *testing.T) 
 	s := seedTestSession(t, h, "队列拖拽", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}},
 	})
-	view := &sessionView{Id: s.ID}
+	view := &state.SessionView{Id: s.ID}
 	h.app.Views[s.ID] = view
-	h.app.enqueueToView(view, "A", nil)
-	h.app.enqueueToView(view, "B", nil)
-	h.app.enqueueToView(view, "C", nil)
+	h.app.turns.EnqueueToView(view, "A", nil)
+	h.app.turns.EnqueueToView(view, "B", nil)
+	h.app.turns.EnqueueToView(view, "C", nil)
 	firstID := view.Queue[0].ID
-	h.app.moveQueueItem(view, firstID, 2)
+	h.app.turns.MoveQueueItem(view, firstID, 2)
 	if len(view.Queue) != 3 || view.Queue[0].Text != "B" || view.Queue[1].Text != "C" || view.Queue[2].Text != "A" {
 		t.Fatalf("内存多步拖拽顺序错误：%+v", view.Queue)
 	}
 	// 关闭队列写盘器确保串行队列全部落盘后核对 SQLite 顺序。
-	h.app.closeQueueDBWriter()
-	dbItems, err := h.app.Store.ListQueue(context.Background(), s.ID)
+	h.app.RT.FlushDB()
+	dbItems, err := h.app.RT.Store.ListQueue(context.Background(), s.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

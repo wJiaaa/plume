@@ -21,7 +21,7 @@ import (
 func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.Store.Create(context.Background())
+	sess, err := h.app.RT.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	h.app.setGateway(testGateway)
 	cwd := t.TempDir()
 
-	sess, err := h.app.Store.Create(context.Background())
+	sess, err := h.app.RT.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	}
 	_ = h.tester.Click("file5.go")
 	h.tester.Frame()
-	if h.app.PanelOpen {
+	if h.app.Panels.PanelOpen {
 		t.Fatal("收起动画途中多余文件行不应接收点击并打开审核面板")
 	}
 	h.tester.Advance(300 * time.Millisecond)
@@ -241,7 +241,7 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 	}
 	h.app.ModelIdx = 0
 	h.settle()
-	h.app.ContextMenuOpen = true
+	h.app.Overlays.ContextMenuOpen = true
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)
 		h.tester.Frame()

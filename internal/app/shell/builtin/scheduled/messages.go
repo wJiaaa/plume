@@ -220,8 +220,8 @@ func textForUI(c *ui.Context, m locales.Messages) uiText {
 }
 
 func textForApp(a *state.App) uiText {
-	if a != nil && a.ChosenLocale != nil {
-		if loc := strings.TrimSpace(a.ChosenLocale()); loc != "" {
+	if a != nil && a.Host.ChosenLocale != nil {
+		if loc := strings.TrimSpace(a.Host.ChosenLocale()); loc != "" {
 			if isEnglishLocaleTag(loc) {
 				return enText
 			}

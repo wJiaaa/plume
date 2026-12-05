@@ -46,11 +46,11 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 		}
 	}
 	if len(calls) == 0 {
-		if tailLiveThink != nil && a.Bus.BuildThinkingBlock != nil {
-			prev := a.RenderPane
-			a.RenderPane = cp
-			a.Bus.BuildThinkingBlock(c, view, tailLiveThink, true, p)
-			a.RenderPane = prev
+		if tailLiveThink != nil && a.host.BuildThinkingBlock != nil {
+			prev := a.Overlays.RenderPane
+			a.Overlays.RenderPane = cp
+			a.host.BuildThinkingBlock(c, view, tailLiveThink, true, p)
+			a.Overlays.RenderPane = prev
 		}
 		return
 	}
@@ -257,11 +257,11 @@ func (a *view) buildInlineGroupThought(c *ui.Context, view *state.SessionView, c
 		box.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
 	}
 	box.Children(func() {
-		if a.Bus.BuildThinkingBlock != nil {
-			prev := a.RenderPane
-			a.RenderPane = cp
-			a.Bus.BuildThinkingBlock(c, view, m, live, p)
-			a.RenderPane = prev
+		if a.host.BuildThinkingBlock != nil {
+			prev := a.Overlays.RenderPane
+			a.Overlays.RenderPane = cp
+			a.host.BuildThinkingBlock(c, view, m, live, p)
+			a.Overlays.RenderPane = prev
 		}
 	})
 }
@@ -336,14 +336,14 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 		if expandable {
 			var detailShown float32
 			row.OnClick(func() {
-				if bgLiveJobID != "" && a.Bus.OpenTasksPanel != nil {
-					a.Bus.OpenTasksPanel(c, bgLiveJobID)
+				if bgLiveJobID != "" && a.host.OpenTasksPanel != nil {
+					a.host.OpenTasksPanel(c, bgLiveJobID)
 					if cp != nil && cp.IsPopout() {
-						if a.Update != nil {
-							a.Update(func() {})
+						if a.RT.HasDispatch() {
+							a.RT.Dispatch(func() {})
 						}
-						if a.FocusMainWindow != nil {
-							a.FocusMainWindow()
+						if a.Host.FocusMainWindow != nil {
+							a.Host.FocusMainWindow()
 						}
 					}
 					return

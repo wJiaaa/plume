@@ -37,7 +37,8 @@ func TestNativeUIPluginLifecycleToolFilterAndSessionCleanup(t *testing.T) {
 		t.Fatalf("save state: %v", err)
 	}
 
-	app := &state.App{Store: store}
+	app := &state.App{RT: state.NewRuntime(state.RuntimeOptions{Store: store})}
+	t.Cleanup(func() { app.RT.Close(0, nil, nil) })
 	plug := New(app)
 	reg := stateplugins.NewRegistry()
 	if err := reg.Register(plug); err != nil {
@@ -55,11 +56,8 @@ func TestNativeUIPluginLifecycleToolFilterAndSessionCleanup(t *testing.T) {
 		t.Fatalf("子会话应隐藏 ui_help")
 	}
 
-	// 2. 坏块诊断经 state.Bus 写入。
-	if app.Bus.RecordNativeUIDiagnostic == nil {
-		t.Fatalf("Activate 应挂载 Bus.RecordNativeUIDiagnostic")
-	}
-	app.Bus.RecordNativeUIDiagnostic(mainSum.ID, "seq:1:idx:0", "unknown tag <Foo>")
+	// 2. 坏块诊断经 RecordDiagnostic 显式入口写入。
+	plug.RecordDiagnostic(mainSum.ID, "seq:1:idx:0", "unknown tag <Foo>")
 	if got := plug.Diagnostics().PeekCount(mainSum.ID); got != 1 {
 		t.Fatalf("应记录 1 条诊断，实际=%d", got)
 	}
@@ -84,8 +82,8 @@ func TestNativeUIPluginLifecycleToolFilterAndSessionCleanup(t *testing.T) {
 		t.Fatalf("删除会话后应清空 SQLite 原生界面块状态，len=%d err=%v", len(states), err)
 	}
 
-	// 4. 热停用后拒绝 ui_help 并清空诊断，重启用后恢复。
-	app.Bus.RecordNativeUIDiagnostic(mainSum.ID, "seq:2:idx:0", "limit exceeded")
+	// 4. 热停用后拒绝 ui_help 并清空诊断，停用态写诊断应被忽略，重启用后恢复。
+	plug.RecordDiagnostic(mainSum.ID, "seq:2:idx:0", "limit exceeded")
 	if err := reg.SetEnabled(domain.PluginID, false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("deactivate: %v", err)
 	}
@@ -94,6 +92,10 @@ func TestNativeUIPluginLifecycleToolFilterAndSessionCleanup(t *testing.T) {
 	}
 	if got := plug.Diagnostics().PeekCount(mainSum.ID); got != 0 {
 		t.Fatalf("插件停用后应清空全部诊断，实际=%d", got)
+	}
+	plug.RecordDiagnostic(mainSum.ID, "seq:3:idx:0", "should ignore when disabled")
+	if got := plug.Diagnostics().PeekCount(mainSum.ID); got != 0 {
+		t.Fatalf("插件停用后写入诊断应被忽略，实际=%d", got)
 	}
 	if err := reg.SetEnabled(domain.PluginID, true, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("reactivate: %v", err)

@@ -11,7 +11,6 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
-	"strings"
 	"time"
 )
 
@@ -235,6 +234,8 @@ type SessionView struct {
 	LastToolFinishedAt time.Time
 	// turnRun 承载当前活跃回合的运行行速率、心电图与静默计时状态。
 	TurnRun TurnRunMetrics
+	// PermOverride 保存本会话因计划批准而获得的会话级权限覆写（零值表示沿用全局偏好），纯主线程读写，零锁。
+	PermOverride agent.PermissionMode
 	// touchedFiles 记录本会话工具访问过的文件路径，供 Markdown 文件芯片快路径判定。
 	TouchedFiles map[string]bool
 	// transcriptCache 按轻量签名缓存 buildTranscriptItems 结果，避免每帧全量扫描历史消息与重算回合统计。
@@ -358,43 +359,4 @@ func CloseThinkingTimer(msg *ChatMessage) {
 	if msg != nil && !msg.ThinkingStartedAt.IsZero() && msg.ThinkingDurationMs == 0 {
 		msg.ThinkingDurationMs = max(int64(1), time.Since(msg.ThinkingStartedAt).Milliseconds())
 	}
-}
-
-// ResolveDesktopNotifySessionID 将系统桌面通知会话折回到未归档顶层父会话；独立插件会话或找不到有效父会话时返回 false。
-func (a *App) ResolveDesktopNotifySessionID(sessionID string) (string, bool) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || a == nil {
-		return "", false
-	}
-	s, ok := a.FindSession(sid)
-	if !ok {
-		return sid, true
-	}
-	target := s
-	if s.IsChild() || s.IsSubsession() {
-		seen := map[string]bool{s.ID: true}
-		cur := s
-		for cur.IsChild() || cur.IsSubsession() {
-			pid := strings.TrimSpace(cur.ParentSessionID)
-			if pid == "" || seen[pid] {
-				return "", false
-			}
-			seen[pid] = true
-			parent, found := a.FindSession(pid)
-			if !found {
-				return "", false
-			}
-			cur = parent
-		}
-		target = cur
-	}
-	if target.Archived || strings.TrimSpace(target.Owner) != "" {
-		return "", false
-	}
-	return target.ID, true
-}
-
-// DrawActionSpinner 绘制动作按钮与状态条的统一旋转指示器，并自动遵循当前减弱动效偏好。
-func (a *App) DrawActionSpinner(c *ui.Context, size float32, col ui.Color) {
-	anim.DrawActionSpinner(c, size, col, a.ReduceMotion(c))
 }

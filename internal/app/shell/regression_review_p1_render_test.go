@@ -2,6 +2,10 @@
 package shell
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,12 +14,32 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	chatcomposer "plume/internal/app/chat/composer"
+	chatmd "plume/internal/app/chat/markdown"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
+
+func encodeSolidPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, color.RGBA{R: 40, G: 120, B: 220, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
 
 // P1-1：同帧两条消息共享 mdOptionBinding，点击第一条消息的块级图片必须拿到第一条消息的 msgID（及其图片集）。
 func TestMarkdownBlockImageClickUsesOwnMsgID(t *testing.T) {
@@ -36,7 +60,7 @@ func TestMarkdownBlockImageClickUsesOwnMsgID(t *testing.T) {
 			h.app.Sessions[i].CWD = cwd
 		}
 	}
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载图片测试会话", func() bool { return !h.app.CurrentView().Loading })
 
 	// 等待异步图片解码完成并使按钮渲染就绪。
@@ -44,21 +68,21 @@ func TestMarkdownBlockImageClickUsesOwnMsgID(t *testing.T) {
 	for time.Now().Before(deadline) {
 		h.tester.Frame()
 		if _, ok := h.tester.Find("首条图甲"); ok {
-			if err := h.tester.Click("首条图甲"); err == nil && h.app.Lightbox != nil {
+			if err := h.tester.Click("首条图甲"); err == nil && h.app.Overlays.Lightbox != nil {
 				break
 			}
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if h.app.Lightbox == nil {
+	if h.app.Overlays.Lightbox == nil {
 		t.Fatal("点击第一条消息的块级图片后未打开灯箱")
 	}
 	// 第一条消息有 2 张图（m1a.png、m1b.png）；若误串读第二条消息的 msgID，则只会收集 1 张（或 m2.png）。
-	if len(h.app.Lightbox.Images) != 2 {
-		t.Fatalf("点击第一条消息块级图片应收集第一条消息的 2 张图，而非串读后续消息：got=%+v", h.app.Lightbox.Images)
+	if len(h.app.Overlays.Lightbox.Images) != 2 {
+		t.Fatalf("点击第一条消息块级图片应收集第一条消息的 2 张图，而非串读后续消息：got=%+v", h.app.Overlays.Lightbox.Images)
 	}
-	if filepath.Base(h.app.Lightbox.Images[0].Path) != "m1a.png" || filepath.Base(h.app.Lightbox.Images[1].Path) != "m1b.png" {
-		t.Fatalf("灯箱图片归属错误：got=%+v", h.app.Lightbox.Images)
+	if filepath.Base(h.app.Overlays.Lightbox.Images[0].Path) != "m1a.png" || filepath.Base(h.app.Overlays.Lightbox.Images[1].Path) != "m1b.png" {
+		t.Fatalf("灯箱图片归属错误：got=%+v", h.app.Overlays.Lightbox.Images)
 	}
 }
 
@@ -88,60 +112,60 @@ func TestAutocompleteCacheInvalidatesOnSameLengthAndEmptyWorkspace(t *testing.T)
 		}
 	}
 
-	h.app.openSession(sA.ID)
-	h.app.ensureWorkspaceFilesLoaded()
-	h.applyUntil("目录A扫描完成", func() bool { return !h.app.Ac.FileCacheLoading && len(h.app.Ac.Files) == 1 })
-	h.app.Ac.CachedItemsValid = true
-	genAfterA := h.app.Ac.FileCacheGen
+	h.app.sessions.OpenSession(sA.ID)
+	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
+	h.applyUntil("目录A扫描完成", func() bool { return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) == 1 })
+	h.app.Composer.Ac.CachedItemsValid = true
+	genAfterA := h.app.Composer.Ac.FileCacheGen
 
 	// 切换到目录 B（文件数同样为 1），触发扫描并在完成前把 cachedItemsValid 标为 true 模拟热缓存。
-	h.app.openSession(sB.ID)
-	h.app.ensureWorkspaceFilesLoaded()
-	h.app.Ac.CachedItemsValid = true
+	h.app.sessions.OpenSession(sB.ID)
+	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
+	h.app.Composer.Ac.CachedItemsValid = true
 	h.applyUntil("目录B扫描完成", func() bool {
-		return !h.app.Ac.FileCacheLoading && len(h.app.Ac.Files) == 1 && h.app.Ac.Files[0].Rel == "beta.go"
+		return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) == 1 && h.app.Composer.Ac.Files[0].Rel == "beta.go"
 	})
-	if h.app.Ac.CachedItemsValid {
+	if h.app.Composer.Ac.CachedItemsValid {
 		t.Fatal("扫描完成回写新文件列表后必须使 cachedItemsValid 失效，即使条目数相等")
 	}
-	if h.app.Ac.FileCacheGen <= genAfterA+1 {
-		t.Fatalf("扫描启动与完成两阶段均应递增 fileCacheGen：before=%d after=%d", genAfterA, h.app.Ac.FileCacheGen)
+	if h.app.Composer.Ac.FileCacheGen <= genAfterA+1 {
+		t.Fatalf("扫描启动与完成两阶段均应递增 fileCacheGen：before=%d after=%d", genAfterA, h.app.Composer.Ac.FileCacheGen)
 	}
 
 	// 切到无工作区会话时，即使有在途扫描也必须递增版本、清 loading 与清缓存。
-	h.app.Ac.FileCacheLoading = true
-	h.app.Ac.CachedItemsValid = true
-	genBeforeEmpty := h.app.Ac.FileCacheGen
-	h.app.openSession(sEmpty.ID)
-	h.app.ensureWorkspaceFilesLoaded()
-	if h.app.Ac.FileCacheLoading || h.app.Ac.CachedItemsValid || h.app.Ac.FileCacheGen == genBeforeEmpty || len(h.app.Ac.Files) != 0 {
+	h.app.Composer.Ac.FileCacheLoading = true
+	h.app.Composer.Ac.CachedItemsValid = true
+	genBeforeEmpty := h.app.Composer.Ac.FileCacheGen
+	h.app.sessions.OpenSession(sEmpty.ID)
+	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
+	if h.app.Composer.Ac.FileCacheLoading || h.app.Composer.Ac.CachedItemsValid || h.app.Composer.Ac.FileCacheGen == genBeforeEmpty || len(h.app.Composer.Ac.Files) != 0 {
 		t.Fatalf("切无工作区会话应递增 fileCacheGen 并清空 loading/files/cachedItemsValid：loading=%v valid=%v gen=%d->%d files=%d",
-			h.app.Ac.FileCacheLoading, h.app.Ac.CachedItemsValid, genBeforeEmpty, h.app.Ac.FileCacheGen, len(h.app.Ac.Files))
+			h.app.Composer.Ac.FileCacheLoading, h.app.Composer.Ac.CachedItemsValid, genBeforeEmpty, h.app.Composer.Ac.FileCacheGen, len(h.app.Composer.Ac.Files))
 	}
 }
 
 // P1-3：最小合法三栏窗口（760px 同时开侧栏与面板）触发 Level 3 退让且发送按钮严格留在卡片内不溢出。
 func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
-	tight := composerFitMetrics{
+	tight := chatcomposer.ComposerFitMetrics{
 		InnerW:              214,
 		PermFullW:           112,
 		PermIconW:           28,
 		HasMeter:            true,
 		HasModel:            true,
 		ModelNameW:          180,
-		ModelChromeW:        composerModelChromeWidth,
-		ModelCompactChromeW: composerModelCompactChromeWidth,
+		ModelChromeW:        chatcomposer.ComposerModelChromeWidth,
+		ModelCompactChromeW: chatcomposer.ComposerModelCompactChromeWidth,
 		ThinkingW:           78,
-		ThinkingIconW:       composerBarButtonSize,
+		ThinkingIconW:       chatcomposer.ComposerBarButtonSize,
 	}
-	if got := composerFitSettle(tight); got != composerFitNoThinkLabel {
+	if got := chatcomposer.ComposerFitSettle(tight); got != chatcomposer.ComposerFitNoThinkLabel {
 		t.Fatalf("极窄三栏应退让到 Level 3（composerFitNoThinkLabel），实际 %d", got)
 	}
 
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
-	h.app.Models = []composerModel{{
+	h.app.Models = []state.ComposerModel{{
 		Id:               "deepseek/deepseek-reasoner-extremely-long",
 		Name:             "deepseek-reasoner-extremely-long-v3",
 		Provider:         "DeepSeek",
@@ -153,12 +177,12 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 	h.app.ModelIdx = 0
 	h.app.Prefs.ThinkingEffort = string(llm.ThinkingHigh)
 	h.app.SidebarOpen = true
-	h.app.PanelOpen = true
+	h.app.Panels.PanelOpen = true
 	h.app.Prefs.PanelWidth = 260
 	// 使用已建会话并设为 760×450（工作区净高 < 单屏上下排 414px 门限），验证 760px 最小三栏横排下推理强度钮退让为 28×28 纯图标且发送不溢出。
-	h.app.Views["s-narrow-3col"] = &sessionView{
+	h.app.Views["s-narrow-3col"] = &state.SessionView{
 		Id:       "s-narrow-3col",
-		Messages: []*chatMessage{{Id: 1, Seq: 0, Mine: true, Text: "hi", Done: true}},
+		Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "hi", Done: true}},
 	}
 	h.app.CurrentID = "s-narrow-3col"
 	h.tester.SetSize(760, 450)
@@ -195,8 +219,8 @@ func TestMarkdownTableMeasureCacheInvalidatesOnCodeSizeImageRevAndCWD(t *testing
 	var seenCWD string
 	var seenImgRev uint64
 	tester := ui.NewTester(func(c *ui.Context) {
-		p := h.app.resolvedThemePalette(c)
-		th := h.app.replyMarkdownTheme(p)
+		p := panelskinstudio.ResolvedThemePalette(&h.app.App, &h.app.panels.skinstudio, c)
+		th := chatmd.ReplyMarkdownTheme(&h.app.App, p)
 		th.CodeSize = codeSize
 		var opts markdown.Options
 		opts.Theme = th
@@ -206,7 +230,7 @@ func TestMarkdownTableMeasureCacheInvalidatesOnCodeSizeImageRevAndCWD(t *testing
 				return false
 			}
 			box := ui.Box(bc.Key("tbl-wrap")).FillWidth()
-			mc := h.app.measureMarkdownTable(bc, box, d, idx, th, 8, 18, cwd, imageRev)
+			mc := chatmd.MeasureMarkdownTable(&h.app.App, &h.app.chat.markdown, bc, box, d, idx, th, 8, 18, cwd, imageRev)
 			widths = append([]float32(nil), mc.ColWidths...)
 			seenCWD = mc.Cwd
 			seenImgRev = mc.ImageRev
@@ -262,13 +286,13 @@ func TestPopoverEscapeClosesContextMenuAndSettingsPopovers(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secModels
-	h.app.SettingsModels.TransferMenuOpen = true
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecModels
+	h.app.Settings.SettingsModels.TransferMenuOpen = true
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
-	if h.app.SettingsModels.TransferMenuOpen {
+	if h.app.Settings.SettingsModels.TransferMenuOpen {
 		t.Fatal("模型设置更多浮层按 Escape 应关闭")
 	}
 }
@@ -279,7 +303,7 @@ func TestSidebarHoverCardCancelClearsStatsLoading(t *testing.T) {
 	s := seedTestSession(t, h, "悬停取消回归", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: time.Now().UnixMilli() - 1000},
 	})
-	_, _, _, loaded := h.app.ensureSessionCardStats(s)
+	_, _, _, loaded := sidebarsess.EnsureSessionCardStats(&h.app.App, s)
 	if loaded {
 		t.Fatal("首次调用应触发异步加载而非同步完成")
 	}
@@ -291,7 +315,7 @@ func TestSidebarHoverCardCancelClearsStatsLoading(t *testing.T) {
 	})
 
 	// 再次悬停同一会话应能成功重新加载并拿到 stats。
-	h.app.ensureSessionCardStats(s)
+	sidebarsess.EnsureSessionCardStats(&h.app.App, s)
 	h.applyUntil("二次悬停加载完成", func() bool {
 		c, ok := h.app.SessionList.HoverCard.StatsCache[s.ID]
 		return ok && c.Loaded
@@ -307,7 +331,7 @@ func TestQuestionNavKeyboardFocusRetainsHighlightWithoutHover(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "第二个问题内容"}}, Timestamp: time.Now().UnixMilli() - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "第二段回复"}}, Timestamp: time.Now().UnixMilli() - 1000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载多轮会话", func() bool { return !h.app.CurrentView().Loading })
 	h.settle()
 

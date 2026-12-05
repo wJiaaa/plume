@@ -121,9 +121,9 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 		SkillsLen:     len(ac.Skills),
 	}
 	var items []state.AcItem
-	hasDynamicPlugins := a.AgentRuntime.Plugins != nil &&
-		((trig.Kind == state.TriggerAt && len(a.AgentRuntime.Plugins.MentionContributors()) > 0) ||
-			(trig.Kind == state.TriggerSlash && len(a.AgentRuntime.Plugins.CommandContributors()) > 0))
+	hasDynamicPlugins := a.RT != nil && a.RT.Plugins != nil &&
+		((trig.Kind == state.TriggerAt && len(a.RT.Plugins.MentionContributors()) > 0) ||
+			(trig.Kind == state.TriggerSlash && len(a.RT.Plugins.CommandContributors()) > 0))
 	if !hasDynamicPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
 		items = ac.Items
 	} else {

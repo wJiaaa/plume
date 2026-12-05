@@ -159,8 +159,8 @@ func (p *Plugin) ResetSettingsOverlays() {
 }
 
 func (p *Plugin) trashPath(path string) error {
-	if p != nil && p.app != nil && p.app.TrashPathFn != nil {
-		return p.app.TrashPathFn(path)
+	if p != nil && p.app != nil && p.app.Host.TrashPathFn != nil {
+		return p.app.Host.TrashPathFn(path)
 	}
 	return mygo.Shell.TrashItem(path)
 }
@@ -217,10 +217,10 @@ var defaultFallbackTools = []domain.ToolOption{
 }
 
 func (p *Plugin) availableToolOptions() []domain.ToolOption {
-	if p == nil || p.app == nil || p.app.Agent == nil || p.app.Agent.Registry() == nil {
+	if p == nil || p.app == nil || p.app.RT.Agent == nil || p.app.RT.Agent.Registry() == nil {
 		return slices.Clone(defaultFallbackTools)
 	}
-	metas := p.app.Agent.Registry().ToolMetas()
+	metas := p.app.RT.Agent.Registry().ToolMetas()
 	out := make([]domain.ToolOption, 0, len(metas))
 	seen := map[string]bool{}
 	for _, tm := range metas {

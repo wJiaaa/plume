@@ -15,17 +15,20 @@ func TestDailyQuotePluginLifecycleAndWelcomeContributor(t *testing.T) {
 	var repaints atomic.Int32
 	repainted := make(chan struct{}, 2)
 	app := &state.App{
-		Update: func(fn func()) {
-			repaints.Add(1)
-			if fn != nil {
-				fn()
-			}
-			select {
-			case repainted <- struct{}{}:
-			default:
-			}
-		},
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) {
+				repaints.Add(1)
+				if fn != nil {
+					fn()
+				}
+				select {
+				case repainted <- struct{}{}:
+				default:
+				}
+			},
+		}),
 	}
+	t.Cleanup(func() { app.RT.Close(0, nil, nil) })
 	plg := New(app)
 	plg.SetOptionsForTest(domain.Options{
 		Fetcher: func(context.Context, string) (string, error) {

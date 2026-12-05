@@ -170,8 +170,8 @@ func (p *Plugin) buildSingleGeneratedTile(c *ui.Context, pal theme.Palette, m lo
 			Cursor(ui.CursorPointer).Label(m.ImgGenMenuView())
 		clickArea.Children(func() {
 			var bmp *ui.Bitmap
-			if p.app != nil && p.app.Bus.MediaThumbBitmapState != nil {
-				bmp, _ = p.app.Bus.MediaThumbBitmapState(rec.MediaPath, 800)
+			if p.shellHost.MediaThumbBitmapState != nil {
+				bmp, _ = p.shellHost.MediaThumbBitmapState(rec.MediaPath, 800)
 			}
 			if bmp != nil {
 				ui.Image(c, bmp).Absolute().Fill().Fit(ui.Cover)
@@ -214,8 +214,6 @@ func hoverOverlayBtn(c *ui.Context, pal theme.Palette, key string, ic *ui.SVG, t
 }
 
 func (p *Plugin) checkCardFlash(now time.Time, callID string, recs []domain.Record) (flashing, needScroll bool) {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
 	if p.flashUntil.IsZero() || now.After(p.flashUntil) {
 		return false, false
 	}

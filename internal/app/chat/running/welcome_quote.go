@@ -39,10 +39,10 @@ func (a *view) resolveWelcomeLine(c *ui.Context, m locales.Messages, sid string)
 		}
 	}
 
-	if a.AgentRuntime.Plugins == nil {
+	if a.RT == nil || a.RT.Plugins == nil {
 		return welcomeLineState{key: fallbackKey, text: fallbackText, allowFadeY: true}
 	}
-	wc := a.AgentRuntime.Plugins.ActiveWelcomeLineContributor()
+	wc := a.RT.Plugins.ActiveWelcomeLineContributor()
 	if wc == nil {
 		return welcomeLineState{key: fallbackKey, text: fallbackText, allowFadeY: true}
 	}
@@ -50,7 +50,7 @@ func (a *view) resolveWelcomeLine(c *ui.Context, m locales.Messages, sid string)
 	locale := c.Locale()
 	text, ready := wc.CurrentWelcomeLine(locale)
 	if !ready {
-		lifeCtx := a.LifeCtx
+		lifeCtx := a.RT.LifeCtx
 		if lifeCtx == nil {
 			lifeCtx = context.Background()
 		}

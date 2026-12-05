@@ -198,8 +198,8 @@ func (p *Plugin) TransferQueueItemToSideChat(c *ui.Context, parentSessionID, ite
 			if it.ID == itemID {
 				cp := it
 				picked = &cp
-				if p.app.Bus.RemoveQueueItem != nil {
-					p.app.Bus.RemoveQueueItem(v, itemID)
+				if p.shellHost.RemoveQueueItem != nil {
+					p.shellHost.RemoveQueueItem(v, itemID)
 				} else {
 					v.Queue = append(v.Queue[:i], v.Queue[i+1:]...)
 				}
@@ -207,13 +207,13 @@ func (p *Plugin) TransferQueueItemToSideChat(c *ui.Context, parentSessionID, ite
 			}
 		}
 	}
-	if picked == nil && p.app.Store != nil {
-		if items, err := p.app.Store.ListQueue(context.Background(), pid); err == nil {
+	if picked == nil && p.app.RT.Store != nil {
+		if items, err := p.app.RT.Store.ListQueue(context.Background(), pid); err == nil {
 			for _, it := range items {
 				if it.ID == itemID {
 					cp := it
 					picked = &cp
-					_ = p.app.Store.RemoveQueueItem(context.Background(), pid, itemID)
+					_ = p.app.RT.Store.RemoveQueueItem(context.Background(), pid, itemID)
 					break
 				}
 			}
@@ -287,11 +287,9 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 		return
 	}
 	tr := msgFor(c, m)
-	p.mu.RLock()
 	curModel := p.prefs.DefaultModelID
 	confirmClose := p.prefs.confirmCloseEnabled()
 	menuOpen := p.settingsModelOpen
-	p.mu.RUnlock()
 	reduced := p.app != nil && p.app.ReduceMotion(c)
 
 	ui.Column(c.Key("sidechat-settings")).FillWidth().Gap(theme.Space12).Children(func() {
@@ -310,9 +308,7 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 				Open:   menuOpen,
 				Anchor: &p.settingsModelBtn,
 				OnClick: func() {
-					p.mu.Lock()
 					p.settingsModelOpen = !p.settingsModelOpen
-					p.mu.Unlock()
 					c.Invalidate()
 				},
 			})
@@ -326,11 +322,9 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 				ui.Text(c, tr.SettingsConfirmCloseHint()).FontSize(theme.FontLabel).TextColor(pal.InkFaint)
 			})
 			form.Switch(c, pal, "sidechat-settings-confirm-sw", tr.SettingsConfirmCloseLabel(), confirmClose, reduced, func(on bool) {
-				p.mu.Lock()
 				v := on
 				p.prefs.ConfirmCloseTab = &v
-				p.savePrefsLocked()
-				p.mu.Unlock()
+				p.savePrefs()
 			})
 		})
 
@@ -346,8 +340,6 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 
 // HasSettingsOverlay 报告侧边聊天设置页默认模型下拉框当前是否展开（用于宿主 Esc 拦截与外侧点击屏蔽）。
 func (p *Plugin) HasSettingsOverlay() bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
 	return p.settingsModelOpen
 }
 
@@ -357,29 +349,21 @@ func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m local
 		return
 	}
 	tr := msgFor(c, m)
-	p.mu.RLock()
 	curModel := p.prefs.DefaultModelID
-	p.mu.RUnlock()
 	p.buildModelPickerPopover(c, pal, "sidechat-settings-model-pop", p.settingsModelBtn, curModel, tr.SettingsModelFollowMain(), func(id string) {
-		p.mu.Lock()
 		p.prefs.DefaultModelID = id
 		p.settingsModelOpen = false
-		p.savePrefsLocked()
-		p.mu.Unlock()
+		p.savePrefs()
 		c.Invalidate()
 	}, func() {
-		p.mu.Lock()
 		p.settingsModelOpen = false
-		p.mu.Unlock()
 		c.Invalidate()
 	})
 }
 
 // ResetSettingsOverlays 在设置窗关闭或切换页签时收起侧边聊天设置页全部瞬态浮层。
 func (p *Plugin) ResetSettingsOverlays() {
-	p.mu.Lock()
 	p.settingsModelOpen = false
-	p.mu.Unlock()
 }
 
 func buildKeycapHint(c *ui.Context, pal theme.Palette, label, keys string) {

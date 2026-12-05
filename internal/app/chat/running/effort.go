@@ -52,12 +52,12 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 		return
 	}
 	m := locales.In(c.Locale())
-	model, ok := modelmenu.ModelForPane(a.App, cp)
+	model, ok := modelmenu.ModelForPane(a.App, a.host.ModelMenu, cp)
 	if !ok {
 		model = a.CurrentComposerModel(a.ModelIdx)
 	}
 	options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-	opt := options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, cp), options)]
+	opt := options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, a.host.ModelMenu, cp), options)]
 	optLabel := opt.Label(m)
 	tip := m.EffortTriggerTooltip(optLabel)
 	var btn ui.Element
@@ -72,9 +72,9 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 		btn.Bind(&cp.ThinkingBtnHandle)
 	}
 	if cp == nil || a.IsLegacyPrimaryPane(cp) {
-		btn.Bind(&a.ThinkingBtnHandle)
+		btn.Bind(&a.Overlays.ThinkingBtnHandle)
 	}
-	menuOpenHere := a.ThinkingMenuOpen && (a.AnchorPaneID == "" || cp == nil || a.AnchorPaneID == cp.ID)
+	menuOpenHere := a.Overlays.ThinkingMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
 	bg := ui.Transparent
 	if menuOpenHere || btn.Hovered() {
 		bg = p.CardHover
@@ -99,10 +99,10 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 		open := !menuOpenHere
 		a.CloseTransientPopovers()
 		if open {
-			a.ThinkingMenuOpen = true
-			a.ThinkingHelpOpen = false
+			a.Overlays.ThinkingMenuOpen = true
+			a.Overlays.ThinkingHelpOpen = false
 			a.SetAnchorPane(cp)
-			a.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, cp), options))
+			a.Overlays.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, a.host.ModelMenu, cp), options))
 		} else {
 			a.ClearAnchorPane()
 		}
@@ -111,28 +111,28 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 
 // buildThinkingMenu 画点开推理强度按钮后的点阵滑杆弹层。
 func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
-	if !a.ThinkingMenuOpen {
+	if !a.Overlays.ThinkingMenuOpen {
 		return
 	}
 	if len(a.Models) == 0 {
-		a.ThinkingMenuOpen = false
+		a.Overlays.ThinkingMenuOpen = false
 		return
 	}
 	m := locales.In(c.Locale())
 	targetPane := state.AnchorPane(a.App)
-	model, ok := modelmenu.ModelForPane(a.App, targetPane)
+	model, ok := modelmenu.ModelForPane(a.App, a.host.ModelMenu, targetPane)
 	if !ok {
 		model = a.CurrentComposerModel(a.ModelIdx)
 	}
 	options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-	curIdx := kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, targetPane), options)
+	curIdx := kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, a.host.ModelMenu, targetPane), options)
 	curOpt := options[curIdx]
 	maxIdx := len(options) - 1
 	atMax := len(options) > 1 && curIdx == maxIdx
 
 	// 滑杆绑定持久化字段 a.thinkingSliderVal；若档位从外部（如设置页）改动则先对齐。
-	if int(math.Round(a.ThinkingSliderVal)) != curIdx {
-		a.ThinkingSliderVal = float64(curIdx)
+	if int(math.Round(a.Overlays.ThinkingSliderVal)) != curIdx {
+		a.Overlays.ThinkingSliderVal = float64(curIdx)
 	}
 
 	roll := anim.VerticalRollTransition()
@@ -153,7 +153,7 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 		}
 	}
 
-	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ThinkingBtnHandle }, a.ThinkingBtnHandle)
+	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ThinkingBtnHandle }, a.Overlays.ThinkingBtnHandle)
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "thinking-menu",
 		AnchorHandle: anchorBtn,
@@ -165,8 +165,8 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 		Role:         ui.RoleGroup,
 		Label:        m.EffortTitle(),
 		OnClose: func() {
-			a.ThinkingMenuOpen = false
-			a.ThinkingHelpOpen = false
+			a.Overlays.ThinkingMenuOpen = false
+			a.Overlays.ThinkingHelpOpen = false
 			a.ClearAnchorPane()
 		},
 		Body: func(_ ui.Element) {
@@ -190,9 +190,9 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 						Size:     22,
 						IconSize: 13,
 						Radius:   p.RBtn,
-						Active:   a.ThinkingHelpOpen,
+						Active:   a.Overlays.ThinkingHelpOpen,
 						OnClick: func() {
-							a.ThinkingHelpOpen = !a.ThinkingHelpOpen
+							a.Overlays.ThinkingHelpOpen = !a.Overlays.ThinkingHelpOpen
 						},
 					})
 				})
@@ -214,7 +214,7 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 				})
 
 				// 可折叠的各档位说明（点击右上角「?」展开/收起）。
-				anim.PlumeCollapsibleBlock(c, "effort-help", a.ThinkingHelpOpen, a.ReduceMotion(c), func() {
+				anim.PlumeCollapsibleBlock(c, "effort-help", a.Overlays.ThinkingHelpOpen, a.ReduceMotion(c), func() {
 					ui.Column(c).FillWidth().Margin(10, 0, 0, 0).Padding(10, 0, 0, 0).
 						BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Gap(4).Children(func() {
 						for _, entry := range options {
@@ -237,7 +237,7 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 }
 
 func (a *view) buildEffortDotSlider(c *ui.Context, m locales.Messages, targetPane *state.ChatPane, curIdx, maxIdx int, atMax bool, options []kit.ThinkingOption, p theme.Palette) {
-	slider := ui.SliderBase(c.Key("effort-slider"), &a.ThinkingSliderVal, 0, float64(maxIdx)).
+	slider := ui.SliderBase(c.Key("effort-slider"), &a.Overlays.ThinkingSliderVal, 0, float64(maxIdx)).
 		Step(1).FillWidth().Height(24).Padding(0, 8).
 		Cursor(ui.CursorPointer).Label(m.EffortSliderLabel())
 
@@ -309,11 +309,11 @@ func (a *view) buildEffortDotSlider(c *ui.Context, m locales.Messages, targetPan
 	})
 
 	slider.OnChange(func() {
-		nextIdx := min(max(0, int(math.Round(a.ThinkingSliderVal))), maxIdx)
-		a.ThinkingSliderVal = float64(nextIdx)
+		nextIdx := min(max(0, int(math.Round(a.Overlays.ThinkingSliderVal))), maxIdx)
+		a.Overlays.ThinkingSliderVal = float64(nextIdx)
 		nextEffort := options[nextIdx].Value
-		if modelmenu.ThinkingEffortForPane(a.App, targetPane) != nextEffort {
-			modelmenu.ChooseThinkingEffortForPane(a.App, targetPane, nextEffort)
+		if modelmenu.ThinkingEffortForPane(a.App, a.host.ModelMenu, targetPane) != nextEffort {
+			modelmenu.ChooseThinkingEffortForPane(a.App, a.host.ModelMenu, targetPane, nextEffort)
 		}
 	})
 }

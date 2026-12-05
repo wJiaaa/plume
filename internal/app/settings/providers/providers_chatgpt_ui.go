@@ -62,19 +62,19 @@ func (a *view) startChatGPTOAuth() {
 	if src == nil || src.OAuth() == nil {
 		return
 	}
-	a.SettingsModels.ChatgptAuthorizing = true
+	a.Settings.SettingsModels.ChatgptAuthorizing = true
 	oauth := src.OAuth()
-	parentCtx := a.LifeCtx
+	parentCtx := a.RT.LifeCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		ctx, cancel := context.WithTimeout(parentCtx, 3*time.Minute)
 		defer cancel()
 		st, err := oauth.Authorize(ctx)
 		update(func() {
-			a.SettingsModels.ChatgptAuthorizing = false
+			a.Settings.SettingsModels.ChatgptAuthorizing = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				return
@@ -116,7 +116,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 			a.buildProviderTestButton(c, prov.ID, testing, hasTestRes, testRes, p, m, nil)
 			if prov.Route == llm.ProviderRouteChatGPTPlan {
 				switchLabel := m.ProviderChatGPTSwitchAccount()
-				if a.SettingsModels.ChatgptAuthorizing {
+				if a.Settings.SettingsModels.ChatgptAuthorizing {
 					switchLabel = m.ProviderChatGPTConnecting()
 				}
 				action.Button(c, p, action.ButtonSpec{
@@ -143,11 +143,11 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 }
 
 func (a *view) chatGPTBusy() bool {
-	return a.SettingsModels.ChatgptAuthorizing || a.SettingsModels.ChatgptDeleting
+	return a.Settings.SettingsModels.ChatgptAuthorizing || a.Settings.SettingsModels.ChatgptDeleting
 }
 
 func (a *view) updateChatGPTProvider(mutate func(*llm.ProviderConfig)) {
-	if a.SettingsModels.ChatgptDeleting {
+	if a.Settings.SettingsModels.ChatgptDeleting {
 		return
 	}
 	src := a.ensureChatGPTSource()
@@ -161,16 +161,16 @@ func (a *view) updateChatGPTProvider(mutate func(*llm.ProviderConfig)) {
 	cand := list[0]
 	mutate(&cand)
 	if err := src.Save(cand); err != nil {
-		a.SettingsModels.SaveError = err.Error()
+		a.Settings.SettingsModels.SaveError = err.Error()
 		return
 	}
-	a.SettingsModels.SaveError = ""
+	a.Settings.SettingsModels.SaveError = ""
 	a.refreshChatGPTProviders()
 	a.rebuildModels()
 }
 
 func (a *view) saveChatGPTModel(next llm.ProviderModel, origModelID string) string {
-	if a.SettingsModels.ChatgptDeleting {
+	if a.Settings.SettingsModels.ChatgptDeleting {
 		return locales.ProviderNotFound()
 	}
 	src := a.ensureChatGPTSource()
@@ -211,7 +211,7 @@ func (a *view) saveChatGPTModel(next llm.ProviderModel, origModelID string) stri
 }
 
 func (a *view) deleteChatGPTModels(modelIDs []string) {
-	if a.SettingsModels.ChatgptDeleting {
+	if a.Settings.SettingsModels.ChatgptDeleting {
 		return
 	}
 	src := a.ensureChatGPTSource()
@@ -235,10 +235,10 @@ func (a *view) deleteChatGPTModels(modelIDs []string) {
 	}
 	cand.Models = kept
 	if err := src.Save(cand); err != nil {
-		a.SettingsModels.SaveError = err.Error()
+		a.Settings.SettingsModels.SaveError = err.Error()
 		return
 	}
-	a.SettingsModels.SaveError = ""
+	a.Settings.SettingsModels.SaveError = ""
 	a.refreshChatGPTProviders()
 	a.rebuildModels()
 }
@@ -251,16 +251,16 @@ func (a *view) deleteChatGPTProvider() {
 	if src == nil {
 		return
 	}
-	a.SettingsModels.ChatgptDeleting = true
-	a.SettingsModels.SaveError = ""
-	parentCtx := a.LifeCtx
+	a.Settings.SettingsModels.ChatgptDeleting = true
+	a.Settings.SettingsModels.SaveError = ""
+	parentCtx := a.RT.LifeCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
 	applyResult := func(err error) {
-		a.SettingsModels.ChatgptDeleting = false
+		a.Settings.SettingsModels.ChatgptDeleting = false
 		if err != nil {
-			a.SettingsModels.SaveError = err.Error()
+			a.Settings.SettingsModels.SaveError = err.Error()
 			return
 		}
 		a.clearProviderTestResult(providers.ChatGPTProviderID)
@@ -268,16 +268,16 @@ func (a *view) deleteChatGPTProvider() {
 		a.refreshChatGPTProviders()
 		a.rebuildModels()
 		// 仅当用户当前仍停留在 ChatGPT 供应商时才切选下一项，绝不强抢已切走编辑的其它供应商草稿。
-		if a.SettingsModels.SelectedID == providers.ChatGPTProviderID {
+		if a.Settings.SettingsModels.SelectedID == providers.ChatGPTProviderID {
 			next := ""
 			if all := a.allDisplayProviders(); len(all) > 0 {
 				next = all[0].ID
 			}
 			a.selectSettingsProvider(next)
 		}
-		a.Bus.NotifyPopoutWindows()
+		a.notifyPopoutWindows()
 	}
-	update := a.Update
+	update := a.RT.DispatchFn()
 	if update == nil {
 		ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 		defer cancel()

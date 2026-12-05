@@ -63,7 +63,7 @@ func (a *view) buildToastViewportAt(c *ui.Context, p theme.Palette, topPad float
 			}
 			count := 0
 			if t.ID != "" {
-				count = a.ToastCounts[t.ID]
+				count = a.Overlays.ToastCounts[t.ID]
 			}
 			feedback.ToastCard(c, p, feedback.ToastCardSpec{
 				Key:          "toast-card-" + keyID,
@@ -99,13 +99,13 @@ func toastActionIcon(label string) *ui.SVG {
 }
 
 // PushTroubleshootErrorToast 发送一条带「排查」图标按钮的错误 Toast；仅在调用方显式请求排查入口时展示，避免对通用报错强行注入关闭设置页的按钮。
-func PushTroubleshootErrorToast(a *state.App, c *ui.Context, id, title, detail string) {
+func PushTroubleshootErrorToast(a *state.App, h *Host, c *ui.Context, id, title, detail string) {
 	if a == nil || !hasReadableToastError(ui.Toast{Title: title, Description: detail}) {
 		return
 	}
 	t := ui.Toast{ID: id, Title: title, Description: detail, Type: "error", Action: "排查此错误"}
 	t.OnAction = func() {
-		(&view{App: a}).openToastTroubleshootDraft(c, t)
+		(&view{App: a, host: h.orEmpty()}).openToastTroubleshootDraft(c, t)
 	}
 	a.PushToast(t)
 }
@@ -151,31 +151,31 @@ func (a *view) openToastTroubleshootDraft(c *ui.Context, t ui.Toast) {
 			a.SavePreferences()
 		}
 	}
-	a.SettingsOpen = false
-	a.CmdKOpen = false
+	a.Settings.SettingsOpen = false
+	a.Overlays.CmdKOpen = false
 	a.CloseTransientPopovers()
 	a.LeavePluginRailPage()
 	a.AgentRuntime.LeaveExtensions()
-	if a.Bus.OpenSession != nil {
-		a.Bus.OpenSession("")
+	if a.host.OpenSession != nil {
+		a.host.OpenSession("")
 	} else {
 		a.CurrentID = ""
 	}
-	a.Input = draft
+	a.Composer.Input = draft
 	if a.Drafts == nil {
 		a.Drafts = map[string]state.SessionDraft{}
 	}
 	a.Drafts[""] = state.SessionDraft{Text: draft}
 	a.SessionUIEntryFor("").Draft = state.SessionDraft{Text: draft}
-	if a.Panes.IsSplit() {
-		if ap := a.Panes.Active(); ap != nil {
+	if a.Composer.Panes.IsSplit() {
+		if ap := a.Composer.Panes.Active(); ap != nil {
 			ap.Composer.Input = draft
 		}
 	}
 	if c != nil {
-		a.InputHandle.Focus(c)
+		a.Composer.InputHandle.Focus(c)
 	}
-	if a.FocusMainWindow != nil {
-		a.FocusMainWindow()
+	if a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
 	}
 }

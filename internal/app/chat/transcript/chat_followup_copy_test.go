@@ -62,6 +62,7 @@ func TestFollowupVisibilityAndCopyFormatting(t *testing.T) {
 		},
 	}
 	app := &state.App{
+		RT:        &state.Runtime{Plugins: reg},
 		CurrentID: "top-1",
 		Sessions: []session.Summary{
 			{ID: "top-1", Kind: session.SessionKindTop},
@@ -69,8 +70,7 @@ func TestFollowupVisibilityAndCopyFormatting(t *testing.T) {
 		},
 		Views: map[string]*state.SessionView{"top-1": sessView},
 	}
-	app.AgentRuntime.Plugins = reg
-	v := &view{App: app}
+	v := newView(app, nil)
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "top-1"
 
@@ -166,12 +166,12 @@ func TestNativeUICopyWithToolCallsSparseIndexAndChildPaneFollowup(t *testing.T) 
 		Text:      "说明\n```ui\n<Card title=\"工具卡\"><Text text=\"完成\" /></Card>\n```\n:followup[保持原样]",
 	}
 	app := &state.App{
+		RT:        &state.Runtime{Plugins: reg},
 		CurrentID: "top-sparse",
 		Sessions:  []session.Summary{{ID: "top-sparse", Kind: session.SessionKindTop}},
 		Views:     map[string]*state.SessionView{"top-sparse": sv},
 	}
-	app.AgentRuntime.Plugins = reg
-	v := &view{App: app}
+	v := newView(app, nil)
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "top-sparse"
 

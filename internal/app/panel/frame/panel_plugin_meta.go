@@ -18,11 +18,11 @@ func (a *view) currentPanelSessionID() string {
 	if a == nil || a.App == nil {
 		return ""
 	}
-	if a.RenderPane != nil {
-		return strings.TrimSpace(a.RenderPane.SessionID)
+	if a.Overlays.RenderPane != nil {
+		return strings.TrimSpace(a.Overlays.RenderPane.SessionID)
 	}
-	if a.AgentRuntime.Plugins != nil {
-		if sid := strings.TrimSpace(a.AgentRuntime.Plugins.ActiveStageSessionID()); sid != "" {
+	if a.RT != nil && a.RT.Plugins != nil {
+		if sid := strings.TrimSpace(a.RT.Plugins.ActiveStageSessionID()); sid != "" {
 			return sid
 		}
 	}
@@ -76,10 +76,10 @@ func (a *view) canOpenPanelKind(c *ui.Context, kind state.PanelTabKind) bool {
 }
 
 func (a *view) panelTabMeta(tab *state.PanelTab, m locales.Messages) (stateplugins.PanelTabMeta, bool) {
-	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || a.AgentRuntime.Plugins == nil {
+	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
 		return stateplugins.PanelTabMeta{}, false
 	}
-	return a.AgentRuntime.Plugins.PanelTabMeta(tab.Id, string(tab.Kind), m)
+	return a.RT.Plugins.PanelTabMeta(tab.Id, string(tab.Kind), m)
 }
 
 func (a *view) panelTabUnread(tab *state.PanelTab, m locales.Messages) bool {
@@ -103,20 +103,20 @@ func (a *view) buildPanelTabIconWithBadge(c *ui.Context, tab *state.PanelTab, fg
 }
 
 func (a *view) interceptPluginPanelClose(c *ui.Context, tab *state.PanelTab) bool {
-	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || a.AgentRuntime.Plugins == nil {
+	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
 		return false
 	}
 	tabID := tab.Id
-	return a.AgentRuntime.Plugins.InterceptClosePanelTab(c, tabID, string(tab.Kind), func(confirmCtx *ui.Context) {
+	return a.RT.Plugins.InterceptClosePanelTab(c, tabID, string(tab.Kind), func(confirmCtx *ui.Context) {
 		a.forceClosePanelTab(confirmCtx, tabID)
 	})
 }
 
 func (a *view) buildPluginPanelOverlays(c *ui.Context, p theme.Palette) {
-	if a == nil || a.App == nil || a.AgentRuntime.Plugins == nil || c == nil {
+	if a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) || c == nil {
 		return
 	}
-	a.AgentRuntime.Plugins.BuildPanelTabOverlays(c, p, locales.In(c.Locale()))
+	a.RT.Plugins.BuildPanelTabOverlays(c, p, locales.In(c.Locale()))
 }
 
 // focusActivePaneComposer 将焦点归还当前激活窗格的输入框（单屏兼容主窗格或无窗格时回落 a.InputHandle）。
@@ -128,15 +128,15 @@ func (a *view) focusActivePaneComposer(c *ui.Context) {
 		cp.Composer.InputHandle.Focus(c)
 		return
 	}
-	a.InputHandle.Focus(c)
+	a.Composer.InputHandle.Focus(c)
 }
 
 // pruneDisabledSessionPanelTabs 同步清理全部历史会话持久化面板态中已停用插件的残余标签，防止切回会话时幽灵标签复现。
 func (a *view) pruneDisabledSessionPanelTabs() {
-	if a == nil || a.App == nil || len(a.SessionPanels) == 0 {
+	if a == nil || a.App == nil || len(a.Panels.SessionPanels) == 0 {
 		return
 	}
-	for _, st := range a.SessionPanels {
+	for _, st := range a.Panels.SessionPanels {
 		if st == nil || len(st.Tabs) == 0 {
 			continue
 		}
@@ -144,7 +144,7 @@ func (a *view) pruneDisabledSessionPanelTabs() {
 		removedActive := false
 		for _, tab := range st.Tabs {
 			if tab == nil || isBuiltinPanelKind(tab.Kind) ||
-				(a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil) {
+				(a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil) {
 				kept = append(kept, tab)
 				continue
 			}
@@ -194,14 +194,10 @@ func extractPopoutWebViewFactory(win state.PopoutWindow) func(mygo.WebViewOption
 
 func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, ownerSessionID string, popout bool, windowID string, newWebView func(mygo.WebViewOptions) *mygo.WebView) {
 	var matchedPW *state.PanelPopoutWindow
-	if a.RenderPanelPopout != nil && a.RenderPanelPopout.Tab == tab {
-		matchedPW = a.RenderPanelPopout
-	} else {
-		for _, pw := range a.PanelWindows {
-			if pw != nil && pw.Tab == tab {
-				matchedPW = pw
-				break
-			}
+	for _, pw := range a.Panels.PanelWindows {
+		if pw != nil && pw.Tab == tab {
+			matchedPW = pw
+			break
 		}
 	}
 	if matchedPW != nil {
@@ -221,11 +217,11 @@ func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, owner
 			windowID = fmt.Sprintf("panel-tab-%d", tabID)
 		}
 	}
-	if sessionID == "" && a.RenderPane != nil && a.RenderPane.SessionID != "" {
-		sessionID = a.RenderPane.SessionID
+	if sessionID == "" && a.Overlays.RenderPane != nil && a.Overlays.RenderPane.SessionID != "" {
+		sessionID = a.Overlays.RenderPane.SessionID
 	}
-	if sessionID == "" && a.AgentRuntime.Plugins != nil {
-		sessionID = a.AgentRuntime.Plugins.ActiveStageSessionID()
+	if sessionID == "" && a.RT != nil && a.RT.Plugins != nil {
+		sessionID = a.RT.Plugins.ActiveStageSessionID()
 	}
 	if sessionID == "" {
 		sessionID = a.ActiveSessionID()
@@ -233,22 +229,22 @@ func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, owner
 	if !popout {
 		ownerSessionID = sessionID
 		windowID = "main"
-		newWebView = wrapWebViewFactory(a.NewWebView)
+		newWebView = wrapWebViewFactory(a.Host.NewWebView)
 	}
 	return sessionID, ownerSessionID, popout, windowID, newWebView
 }
 
 // pruneDisabledPopoutPanelWindows 遍历关闭已停用插件对应的独立弹出面板窗并清理其句柄与标签资源。
 func (a *view) pruneDisabledPopoutPanelWindows(c *ui.Context) bool {
-	if a == nil || a.App == nil || len(a.PanelWindows) == 0 {
+	if a == nil || a.App == nil || len(a.Panels.PanelWindows) == 0 {
 		return false
 	}
 	var stale []*state.PanelPopoutWindow
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw == nil || pw.Closing || pw.Tab == nil || isBuiltinPanelKind(pw.Tab.Kind) {
 			continue
 		}
-		if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.PanelTabContributorFor(string(pw.Tab.Kind), locales.Messages{}) != nil {
+		if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(string(pw.Tab.Kind), locales.Messages{}) != nil {
 			continue
 		}
 		stale = append(stale, pw)
@@ -260,24 +256,22 @@ func (a *view) pruneDisabledPopoutPanelWindows(c *ui.Context) bool {
 		if c != nil && pw.Tab != nil {
 			pw.Tab.Handle.CancelFocus(c)
 		}
-		if a.Bus.ClosePanelWindow != nil {
-			a.Bus.ClosePanelWindow(pw, true)
+		if a.host != nil && a.host.ClosePanelWindow != nil {
+			a.host.ClosePanelWindow(pw, true)
 			continue
 		}
-		next := a.PanelWindows[:0]
-		for _, cur := range a.PanelWindows {
+		next := a.Panels.PanelWindows[:0]
+		for _, cur := range a.Panels.PanelWindows {
 			if cur != pw {
 				next = append(next, cur)
 			}
 		}
-		a.PanelWindows = next
+		a.Panels.PanelWindows = next
 		pw.Closing = true
 		if pw.Win != nil {
 			pw.Win.Close()
 		}
-		if a.Bus.CleanupPanelTab != nil {
-			a.Bus.CleanupPanelTab(pw.Tab)
-		}
+		a.cleanupPanelTab(pw.Tab)
 	}
 	return true
 }

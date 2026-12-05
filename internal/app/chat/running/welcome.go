@@ -217,7 +217,7 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 
 	winW, winH := c.Size()
 	compact := winW > 0 && winW < kit.CompactWindowWidth
-	if a.Panes.IsSplit() && cp != nil {
+	if a.Composer.Panes.IsSplit() && cp != nil {
 		paneW := cp.StageW
 		if paneW <= 0 {
 			paneW = cp.PaneHandle.Bounds(c).W
@@ -239,8 +239,8 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 	}
 	topGap := max(float32(16), winH*0.40-150)
 
-	welcomeShown := a.WelcomeShown
-	welcomeScroll := &a.WelcomeScroll
+	welcomeShown := a.Composer.WelcomeShown
+	welcomeScroll := &a.Composer.WelcomeScroll
 	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
 		welcomeShown = cp.Composer.WelcomeShown
 		welcomeScroll = &cp.Composer.WelcomeScroll
@@ -271,8 +271,8 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 			ui.Box(paneKey(cp, c, "welcome-composer-wrap")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).Children(func() {
 				if buildComposer != nil {
 					buildComposer()
-				} else if a.Bus.BuildComposer != nil {
-					a.Bus.BuildComposer(c, p, true)
+				} else if a.host.BuildComposer != nil {
+					a.host.BuildComposer(c, p, true)
 				}
 			})
 
@@ -365,9 +365,9 @@ func (a *view) buildWelcomePromptChip(c *ui.Context, cp *state.ChatPane, index i
 				cp.Composer.InputHandle.Focus(c)
 				return
 			}
-			a.PendingDraft = prompt
-			a.PendingFocusEnd = true
-			a.InputHandle.Focus(c)
+			a.Composer.PendingDraft = prompt
+			a.Composer.PendingFocusEnd = true
+			a.Composer.InputHandle.Focus(c)
 		})
 	})
 }

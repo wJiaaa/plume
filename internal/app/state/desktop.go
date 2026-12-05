@@ -71,17 +71,15 @@ type OverlayUIState struct {
 	EnvCard             envview.State
 
 	// 多窗格锚定弹层、确认弹窗目标归属与当前渲染窗格栈（双分屏/子窗格防串台）。
-	AnchorPaneID                  string
-	AnchorPaneRef                 *ChatPane
-	TargetPaneID, TargetSessionID string
-	RenderPane                    *ChatPane
-	RenderPopout                  *SessionPopoutWindow
-	RenderPanelPopout             *PanelPopoutWindow
-	ActivePluginRailPage          string
+	AnchorPaneID         string
+	AnchorPaneRef        *ChatPane
+	TargetPaneID         string
+	TargetSessionID      string
+	RenderPane           *ChatPane
+	ActivePluginRailPage string
 
-	// 独立弹出窗聚焦原子态，供后台协程/跨线程无锁查询 HasFocusedPopoutWindow。
-	popoutFocusMu    sync.RWMutex
-	focusedPopouts   map[any]struct{}
+	// 独立弹出窗聚焦原子态，供后台协程/跨线程无锁查询 HasFocusedPopoutAtomic（零 sync.Mutex）。
+	focusedPopouts   sync.Map
 	focusedPopoutCnt atomic.Int32
 }
 
@@ -126,14 +124,19 @@ type AppUpdater interface {
 }
 
 type UpdateState struct {
-	Status                  UpdateStatus
-	Version, Notes, ErrText string
-	Downloaded, Total       int64
-	CheckedAt               time.Time
-	Release                 UpdateRelease
-	Cancel                  context.CancelFunc
-	Paused                  bool
-	OpGen                   uint64
+	Status      UpdateStatus
+	Version     string
+	Notes       string
+	ErrText     string
+	Downloaded  int64
+	Total       int64
+	CheckedAt   time.Time
+	Release     UpdateRelease
+	Cancel      context.CancelFunc
+	Paused      bool
+	OpGen       uint64
+	DialogOpen  bool
+	NotesScroll ui.ScrollState
 }
 
 // popoutWindow 抽象独立窗口句柄，生产环境由 *mygo.Window 实现，测试中可注入轻量替身。
@@ -230,20 +233,20 @@ var (
 
 // IsCompactWindow 报告主窗口当前是否处于窄屏紧凑形态（< 760px，与 Electron layoutMode=="compact" 对齐）。
 func (a *App) IsCompactWindow() bool {
-	return a != nil && a.LastWinW > 0 && a.LastWinW < kit.CompactWindowWidth
+	return a != nil && a.Overlays.LastWinW > 0 && a.Overlays.LastWinW < kit.CompactWindowWidth
 }
 
 // SetConfirmTarget 记录当前确认弹窗的目标窗格与目标会话，避免双分屏确认动作误落到另一屏。
 func (a *App) SetConfirmTarget(paneID, sessionID string) {
 	if a != nil {
-		a.TargetPaneID, a.TargetSessionID = paneID, sessionID
+		a.Overlays.TargetPaneID, a.Overlays.TargetSessionID = paneID, sessionID
 	}
 }
 
 // ClearConfirmTarget 清空当前确认弹窗的目标窗格与会话归属。
 func (a *App) ClearConfirmTarget() {
 	if a != nil {
-		a.TargetPaneID, a.TargetSessionID = "", ""
+		a.Overlays.TargetPaneID, a.Overlays.TargetSessionID = "", ""
 	}
 }
 
@@ -279,10 +282,10 @@ func (a *App) PaneAtPoint(x, y float32) *ChatPane {
 
 // IsLegacyPrimaryPane 报告目标窗格是否为单屏主窗格（兼容既有直接读写 App 顶层输入框与句柄的路径）。
 func (a *App) IsLegacyPrimaryPane(cp *ChatPane) bool {
-	if a == nil || cp == nil || cp.IsChild() || a.Panes.IsSplit() {
+	if a == nil || cp == nil || cp.IsChild() || a.Composer.Panes.IsSplit() {
 		return false
 	}
-	return a.Panes.Primary != nil && cp == a.Panes.Primary
+	return a.Composer.Panes.Primary != nil && cp == a.Composer.Panes.Primary
 }
 
 // IsActivePane 报告目标窗格当前是否为获得焦点的主舞台窗格（双分屏快捷键与横幅门控）。
@@ -293,10 +296,10 @@ func (a *App) IsActivePane(cp *ChatPane) bool {
 	if cp.IsChild() || cp.IsPopout() {
 		return false
 	}
-	if !a.Panes.IsSplit() {
-		return a.Panes.Primary == nil || cp == a.Panes.Primary || cp.ID == a.Panes.ActiveID
+	if !a.Composer.Panes.IsSplit() {
+		return a.Composer.Panes.Primary == nil || cp == a.Composer.Panes.Primary || cp.ID == a.Composer.Panes.ActiveID
 	}
-	active := a.Panes.Active()
+	active := a.Composer.Panes.Active()
 	return active != nil && (cp == active || cp.ID == active.ID)
 }
 
@@ -306,16 +309,16 @@ func (a *App) SetAnchorPane(cp *ChatPane) {
 		return
 	}
 	if cp == nil {
-		a.AnchorPaneID, a.AnchorPaneRef = "", nil
+		a.Overlays.AnchorPaneID, a.Overlays.AnchorPaneRef = "", nil
 		return
 	}
-	a.AnchorPaneID, a.AnchorPaneRef = cp.ID, cp
+	a.Overlays.AnchorPaneID, a.Overlays.AnchorPaneRef = cp.ID, cp
 }
 
 // ClearAnchorPane 清空当前锚定弹层的来源窗格记录。
 func (a *App) ClearAnchorPane() {
 	if a != nil {
-		a.AnchorPaneID, a.AnchorPaneRef = "", nil
+		a.Overlays.AnchorPaneID, a.Overlays.AnchorPaneRef = "", nil
 	}
 }
 
@@ -324,12 +327,12 @@ func AnchorPane(a *App) *ChatPane {
 	if a == nil {
 		return nil
 	}
-	if a.AnchorPaneID != "" {
-		if cp := a.Panes.PaneByID(a.AnchorPaneID); cp != nil {
+	if a.Overlays.AnchorPaneID != "" {
+		if cp := a.Composer.Panes.PaneByID(a.Overlays.AnchorPaneID); cp != nil {
 			return cp
 		}
-		if a.AnchorPaneRef != nil && a.AnchorPaneRef.ID == a.AnchorPaneID {
-			return a.AnchorPaneRef
+		if a.Overlays.AnchorPaneRef != nil && a.Overlays.AnchorPaneRef.ID == a.Overlays.AnchorPaneID {
+			return a.Overlays.AnchorPaneRef
 		}
 	}
 	return a.ActivePane()
@@ -340,7 +343,7 @@ func AnchorPaneHandle(a *App) ui.Handle {
 	if a == nil {
 		return ui.Handle{}
 	}
-	if a.AnchorPaneID != "" || a.Panes.IsSplit() {
+	if a.Overlays.AnchorPaneID != "" || a.Composer.Panes.IsSplit() {
 		if cp := AnchorPane(a); cp != nil && cp.PaneHandle != (ui.Handle{}) {
 			return cp.PaneHandle
 		}
@@ -351,7 +354,7 @@ func AnchorPaneHandle(a *App) ui.Handle {
 // AnchorButtonHandle 返回当前锚定弹层来源窗格上的触发按钮句柄，未绑定时平滑回落全局句柄。
 func AnchorButtonHandle(a *App, pick func(*ChatPane) ui.Handle, fallback ui.Handle) ui.Handle {
 	if a != nil && pick != nil {
-		if cp := AnchorPane(a); cp != nil && (a.Panes.IsSplit() || cp.IsChild() || cp.IsPopout() || a.AnchorPaneID != "") {
+		if cp := AnchorPane(a); cp != nil && (a.Composer.Panes.IsSplit() || cp.IsChild() || cp.IsPopout() || a.Overlays.AnchorPaneID != "") {
 			if h := pick(cp); h != (ui.Handle{}) {
 				return h
 			}
@@ -371,25 +374,23 @@ func AnchorSessionID(a *App) string {
 	return a.ActiveSessionID()
 }
 
-// SetPopoutWindowFocused 幂等同步独立弹出窗的聚焦集合与原子计数，供跨线程无锁读取。
+// SetPopoutWindowFocused 幂等同步独立弹出窗的聚焦集合与原子计数，供跨线程无锁读取（零 Mutex）。
 func (a *App) SetPopoutWindowFocused(key any, focused bool) {
 	if a == nil || key == nil {
 		return
 	}
-	a.popoutFocusMu.Lock()
 	if focused {
-		if a.focusedPopouts == nil {
-			a.focusedPopouts = map[any]struct{}{}
+		if _, loaded := a.Overlays.focusedPopouts.LoadOrStore(key, struct{}{}); !loaded {
+			a.Overlays.focusedPopoutCnt.Add(1)
 		}
-		a.focusedPopouts[key] = struct{}{}
-	} else {
-		delete(a.focusedPopouts, key)
+		return
 	}
-	a.focusedPopoutCnt.Store(int32(len(a.focusedPopouts)))
-	a.popoutFocusMu.Unlock()
+	if _, loaded := a.Overlays.focusedPopouts.LoadAndDelete(key); loaded {
+		a.Overlays.focusedPopoutCnt.Add(-1)
+	}
 }
 
 // HasFocusedPopoutAtomic 线程安全报告当前是否存在任意聚焦中的独立弹出窗（绝不访问 SessionWindows/PanelWindows）。
 func (a *App) HasFocusedPopoutAtomic() bool {
-	return a != nil && a.focusedPopoutCnt.Load() > 0
+	return a != nil && a.Overlays.focusedPopoutCnt.Load() > 0
 }

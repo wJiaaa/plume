@@ -17,7 +17,7 @@ import (
 
 func TestSidebarMenuDoubleHighlightAndNoExtraEntries(t *testing.T) {
 	h := newSplitTestHarness(t)
-	h.app.LastWinW = 1200
+	h.app.Overlays.LastWinW = 1200
 	m := locales.In("zh-Hans")
 	pal := theme.Compute(false, ui.Hex("#339cff"), 0.6)
 
@@ -64,7 +64,7 @@ func TestSidebarMenuDoubleHighlightAndNoExtraEntries(t *testing.T) {
 
 func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	h := newSplitTestHarness(t)
-	h.app.LastWinW = 1200
+	h.app.Overlays.LastWinW = 1200
 
 	// 1. 打开分屏（s1 左非焦点、s2 右焦点），通过窗口顶行关闭按钮关闭左屏，保留右屏 s2 且光标回到输入框。
 	h.plugin.OpenSplit(nil, "s2")
@@ -88,25 +88,25 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	// 点击左屏顶行关闭按钮（X 在左屏右端，靠近 x=576, y=20）。
 	tester.ClickAt(576, 20)
 	tester.Frame()
-	if h.plugin.IsStageActive() || h.app.Panes.IsSplit() || h.app.CurrentID != "s2" {
+	if h.plugin.IsStageActive() || h.app.Composer.Panes.IsSplit() || h.app.CurrentID != "s2" {
 		t.Fatalf("closing unfocused left pane must keep s2 single-pane: active=%v split=%v cur=%q",
-			h.plugin.IsStageActive(), h.app.Panes.IsSplit(), h.app.CurrentID)
+			h.plugin.IsStageActive(), h.app.Composer.Panes.IsSplit(), h.app.CurrentID)
 	}
-	if !h.app.ComposerDraftState.PendingFocus {
+	if !h.app.Composer.ComposerDraftState.PendingFocus {
 		t.Fatal("closing pane must restore composer focus (aligned with Electron closeScreen)")
 	}
 
 	// 2. 重开分屏（s2 左非焦点、s1 右焦点），点击右屏顶行关闭按钮关闭焦点屏，扶正左屏 s2。
-	h.app.ComposerDraftState.PendingFocus = false
+	h.app.Composer.ComposerDraftState.PendingFocus = false
 	h.plugin.OpenSplit(nil, "s1")
 	tester.Frame()
 	tester.ClickAt(1176, 20)
 	tester.Frame()
-	if h.plugin.IsStageActive() || h.app.Panes.IsSplit() || h.app.CurrentID != "s2" {
+	if h.plugin.IsStageActive() || h.app.Composer.Panes.IsSplit() || h.app.CurrentID != "s2" {
 		t.Fatalf("closing focused right pane must promote s2: active=%v split=%v cur=%q",
-			h.plugin.IsStageActive(), h.app.Panes.IsSplit(), h.app.CurrentID)
+			h.plugin.IsStageActive(), h.app.Composer.Panes.IsSplit(), h.app.CurrentID)
 	}
-	if !h.app.ComposerDraftState.PendingFocus {
+	if !h.app.Composer.ComposerDraftState.PendingFocus {
 		t.Fatal("closing focused pane must restore composer focus on surviving session")
 	}
 
@@ -117,9 +117,9 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 		SessionID: "s2",
 		Archived:  true,
 	})
-	if h.plugin.IsStageActive() || h.app.Panes.IsSplit() || h.app.CurrentID != "s1" {
+	if h.plugin.IsStageActive() || h.app.Composer.Panes.IsSplit() || h.app.CurrentID != "s1" {
 		t.Fatalf("archiving unfocused s2 must collapse split keeping s1: active=%v split=%v cur=%q",
-			h.plugin.IsStageActive(), h.app.Panes.IsSplit(), h.app.CurrentID)
+			h.plugin.IsStageActive(), h.app.Composer.Panes.IsSplit(), h.app.CurrentID)
 	}
 
 	h.plugin.OpenSplit(nil, "s3") // s1 left unfocused, s3 right focused
@@ -128,9 +128,9 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 		SessionID: "s3",
 		Deleted:   true,
 	})
-	if !h.plugin.IsStageActive() || h.app.Panes.Active().SessionID != "" || h.plugin.Controller().State().OtherSessionID != "s1" {
+	if !h.plugin.IsStageActive() || h.app.Composer.Panes.Active().SessionID != "" || h.plugin.Controller().State().OtherSessionID != "s1" {
 		t.Fatalf("deleting focused s3 must clear active pane and preserve s1: active=%v paneSess=%q state=%+v",
-			h.plugin.IsStageActive(), h.app.Panes.Active().SessionID, h.plugin.Controller().State())
+			h.plugin.IsStageActive(), h.app.Composer.Panes.Active().SessionID, h.plugin.Controller().State())
 	}
 
 	// 4. 模拟宿主 openSession 直接切焦到另一屏（发 EventPaneFocusChanged）：控制器同步切焦且不双开同会话。
@@ -138,7 +138,7 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	h.app.CurrentID = "s1"
 	h.plugin.OpenSplit(nil, "s2") // s1 left unfocused, s2 right focused
 	h.app.CurrentID = "s1"
-	h.app.Panes.SetActive(pane.PrimaryID)
+	h.app.Composer.Panes.SetActive(pane.PrimaryID)
 	h.reg.PublishEvent(stateplugins.SessionEvent{
 		Kind:      stateplugins.EventPaneFocusChanged,
 		SessionID: "s1",
@@ -152,9 +152,9 @@ func TestCloseLeftRightDeleteArchiveAndHotDisable(t *testing.T) {
 	if err := h.reg.SetEnabled(splitdomain.PluginID, false, nil); err != nil {
 		t.Fatalf("hot disable failed: %v", err)
 	}
-	if h.plugin.IsStageActive() || h.app.Panes.IsSplit() || h.app.CurrentID != "s1" || h.app.Panes.Primary.SessionID != "s1" {
+	if h.plugin.IsStageActive() || h.app.Composer.Panes.IsSplit() || h.app.CurrentID != "s1" || h.app.Composer.Panes.Primary.SessionID != "s1" {
 		t.Fatalf("hot disable must collapse to active s1 cleanly: stage=%v split=%v cur=%q primary=%q",
-			h.plugin.IsStageActive(), h.app.Panes.IsSplit(), h.app.CurrentID, h.app.Panes.Primary.SessionID)
+			h.plugin.IsStageActive(), h.app.Composer.Panes.IsSplit(), h.app.CurrentID, h.app.Composer.Panes.Primary.SessionID)
 	}
 	if deskwin.IsSessionHighlightedInSidebar(h.app, "s2") {
 		t.Fatal("hot disable must unregister extra visibility check for s2")

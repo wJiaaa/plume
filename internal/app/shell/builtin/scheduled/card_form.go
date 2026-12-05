@@ -32,8 +32,6 @@ type taskCardDraft struct {
 }
 
 func (p *Plugin) beginNewTaskDraft() {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
 	p.creatingNew = true
 	if p.newDraft == nil {
 		p.newDraft = &taskCardDraft{
@@ -51,8 +49,6 @@ func (p *Plugin) beginNewTaskDraft() {
 }
 
 func (p *Plugin) draftForTask(task domain.Task) *taskCardDraft {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
 	if p.drafts == nil {
 		p.drafts = map[string]*taskCardDraft{}
 	}
@@ -341,10 +337,8 @@ func (p *Plugin) commitNewTaskDraft(c *ui.Context, t uiText, draft *taskCardDraf
 		c.Invalidate()
 		return
 	}
-	p.uiMu.Lock()
 	p.creatingNew = false
 	p.newDraft = nil
-	p.uiMu.Unlock()
 	c.Invalidate()
 }
 

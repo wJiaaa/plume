@@ -192,18 +192,18 @@ func (a *view) moveOrCopyFilePaths(c *ui.Context, st *state.FilesPanelState, src
 		}
 		if !overwrite {
 			if _, err := os.Lstat(dst); err == nil {
-				a.FileConflictConfirm = &state.FileConflictConfirmState{
+				a.Overlays.FileConflictConfirm = &state.FileConflictConfirmState{
 					St:     st,
 					Srcs:   append([]string(nil), srcs...),
 					DstDir: dstDir,
 					Cut:    cut,
 					Name:   filepath.Base(dst),
 				}
-				if a.Update != nil {
-					a.Update(func() {})
+				if a.RT.HasDispatch() {
+					a.RT.Dispatch(func() {})
 				}
-				if a.FocusMainWindow != nil {
-					a.FocusMainWindow()
+				if a.Host.FocusMainWindow != nil {
+					a.Host.FocusMainWindow()
 				}
 				return true
 			}
@@ -312,21 +312,21 @@ func (a *view) requestPermanentDeleteFiles(st *state.FilesPanelState, paths []st
 	if len(valid) == 0 {
 		return
 	}
-	a.FileDeleteConfirm = &state.FileDeleteConfirmState{St: st, Paths: valid}
-	if a.Update != nil {
-		a.Update(func() {})
+	a.Overlays.FileDeleteConfirm = &state.FileDeleteConfirmState{St: st, Paths: valid}
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
 	}
-	if a.FocusMainWindow != nil {
-		a.FocusMainWindow()
+	if a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
 	}
 }
 
 func (a *view) confirmPermanentDeleteFiles(c *ui.Context) {
-	dc := a.FileDeleteConfirm
+	dc := a.Overlays.FileDeleteConfirm
 	if dc == nil {
 		return
 	}
-	a.FileDeleteConfirm = nil
+	a.Overlays.FileDeleteConfirm = nil
 	roots := a.allowedFilesRoots(dc.St)
 	valid := make([]string, 0, len(dc.Paths))
 	for _, p := range dc.Paths {

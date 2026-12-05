@@ -55,26 +55,48 @@ func (h sshPromptHook) DynamicPromptSections(ctx agent.PromptHookContext) []prom
 	return []prompt.Section{{ID: "ssh-ops-live-sessions", Text: b.String()}}
 }
 
+func (p *Plugin) loadAssistantID() string {
+	if ptr := p.assistantID.Load(); ptr != nil {
+		return *ptr
+	}
+	return ""
+}
+
+func (p *Plugin) storeAssistantID(sid string) {
+	if sid == "" {
+		p.assistantID.Store(nil)
+		return
+	}
+	cp := sid
+	p.assistantID.Store(&cp)
+}
+
+func (p *Plugin) clearAssistantIDIf(sid string) {
+	for {
+		cur := p.assistantID.Load()
+		if cur == nil || *cur != sid {
+			return
+		}
+		if p.assistantID.CompareAndSwap(cur, nil) {
+			return
+		}
+	}
+}
+
 func (p *Plugin) isAssistantSession(sessionID string) bool {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return false
 	}
-	p.mu.RLock()
-	cur := p.assistantID
-	p.mu.RUnlock()
-	if cur != "" && cur == sid {
+	if cur := p.loadAssistantID(); cur != "" && cur == sid {
 		return true
 	}
 	// AllowToolForSession 可能在后台 Agent 协程并发调用，严禁无锁遍历主线程切片 p.app.Sessions，
-	// 仅允许通过线程安全的 Store.Get 校验归属并缓存至受 p.mu 保护的 p.assistantID。
-	if p.app != nil && p.app.Store != nil {
-		if sum, err := p.app.Store.Get(context.Background(), sid); err == nil && sum.Owner == domain.AssistantOwnerID {
-			p.mu.Lock()
-			if p.assistantID == "" {
-				p.assistantID = sid
-			}
-			p.mu.Unlock()
+	// 仅允许通过线程安全的 RT.Store.Get 校验归属并缓存至原子指针 p.assistantID。
+	if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil {
+		if sum, err := p.app.RT.Store.Get(context.Background(), sid); err == nil && sum.Owner == domain.AssistantOwnerID {
+			cp := sid
+			p.assistantID.CompareAndSwap(nil, &cp)
 			return true
 		}
 	}
@@ -83,18 +105,13 @@ func (p *Plugin) isAssistantSession(sessionID string) bool {
 
 // EnsureAssistantSession 惰性创建或复用本插件专属的独立 AI 运维助手会话（Kind="sidechat" + Owner="plume.ssh"，绝不进主侧栏列表）。
 func (p *Plugin) EnsureAssistantSession() string {
-	p.mu.RLock()
-	cur := p.assistantID
-	p.mu.RUnlock()
-	if cur != "" {
+	if cur := p.loadAssistantID(); cur != "" {
 		return cur
 	}
 	if p.app != nil {
 		for _, s := range p.app.Sessions {
 			if s.Owner == domain.AssistantOwnerID {
-				p.mu.Lock()
-				p.assistantID = s.ID
-				p.mu.Unlock()
+				p.storeAssistantID(s.ID)
 				p.ensureAssistantView(s.ID)
 				return s.ID
 			}
@@ -108,8 +125,8 @@ func (p *Plugin) EnsureAssistantSession() string {
 		}
 	}
 	var created session.Summary
-	if p.app != nil && p.app.Store != nil {
-		sum, err := p.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil {
+		sum, err := p.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 			Owner: domain.AssistantOwnerID,
 			Kind:  "sidechat", // 复用 sidebar IsHiddenSubsession 机制，严格不进入主侧栏列表
 			Model: modelID,
@@ -135,9 +152,7 @@ func (p *Plugin) EnsureAssistantSession() string {
 		p.app.Sessions = append(p.app.Sessions, created)
 		p.ensureAssistantView(created.ID)
 	}
-	p.mu.Lock()
-	p.assistantID = created.ID
-	p.mu.Unlock()
+	p.storeAssistantID(created.ID)
 	return created.ID
 }
 
@@ -183,8 +198,8 @@ func (p *Plugin) AskAIFromActiveTerminal(c *ui.Context, selectedOverride string)
 
 	if p.app != nil && sid != "" {
 		v := p.ensureAssistantView(sid)
-		if p.app.Bus.SendMessageToViewWithDelivery != nil && v != nil {
-			p.app.Bus.SendMessageToViewWithDelivery(v, false, msgText, nil, nil, commands.DeliveryDefault, false)
+		if p.shellHost.SendMessageToViewWithDelivery != nil && v != nil {
+			p.shellHost.SendMessageToViewWithDelivery(v, false, msgText, nil, nil, commands.DeliveryDefault, false)
 		} else if p.childPane != nil {
 			if cp := p.childPane.Pane(sshChildPaneID); cp != nil {
 				cp.Composer.Input = msgText

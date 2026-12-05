@@ -7,7 +7,6 @@ package ssh
 import (
 	"context"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
@@ -16,11 +15,26 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
+	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+// Host 声明 plume.ssh 与桌面壳层的最小显式回调契约。
+type Host struct {
+	ChildChat                     *childchat.Host
+	HasAnyWindowFocused           func() bool
+	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
 
 const (
 	sshPluginPriority = 45
@@ -38,22 +52,26 @@ var (
 	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
 )
 
+type sshLifecycle struct {
+	host      stateplugins.HostContext
+	pool      *domain.Pool
+	gate      *domain.ApprovalGate
+	poller    *domain.MetricsPoller
+	runCtx    context.Context
+	runCancel context.CancelFunc
+}
+
 // Plugin 是 plume.ssh SSH/SFTP 三栏运维台与 AI 运维助手的 L3 原生宿主适配器。
 type Plugin struct {
-	app *state.App
+	app       *state.App
+	shellHost *Host
 
-	mu            sync.RWMutex
-	host          stateplugins.HostContext
-	store         *domain.Store
-	pool          *domain.Pool
-	gate          *domain.ApprovalGate
-	poller        *domain.MetricsPoller
-	runCtx        context.Context
-	runCancel     context.CancelFunc
+	life          atomic.Pointer[sshLifecycle]
+	store         atomic.Pointer[domain.Store]
+	assistantID   atomic.Pointer[string] // 本插件独立运维助手会话 ID，仅对该会话放行 ssh_sessions / ssh_run
 	enabled       atomic.Bool
 	onSSHPage     atomic.Bool
 	windowFocused atomic.Bool
-	assistantID   string // 本插件独立运维助手会话 ID，仅对该会话放行 ssh_sessions / ssh_run
 
 	// 三栏界面与会话交互态（仅主线程访问）
 	tabs          []*sshTab
@@ -82,12 +100,14 @@ type Plugin struct {
 	batchModal  *batchExecModal
 }
 
-// New 构造绑定应用共享状态内核的 SSH 运维台内置插件实例。
-func New(a *state.App) *Plugin {
+// New 构造绑定应用共享状态内核与最小显式宿主回调的 SSH 运维台内置插件实例。
+func New(a *state.App, h *Host) *Plugin {
+	sh := h.orEmpty()
 	p := &Plugin{
 		app:            a,
+		shellHost:      sh,
 		rightOpen:      true,
-		childPane:      childchat.New(),
+		childPane:      childchat.New(sh.ChildChat),
 		approvalDrafts: map[string]string{},
 	}
 	p.windowFocused.Store(true)
@@ -122,8 +142,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	baseCtx := context.Background()
 	if ctx != nil && ctx.Context() != nil {
 		baseCtx = ctx.Context()
-	} else if p.app != nil && p.app.LifeCtx != nil {
-		baseCtx = p.app.LifeCtx
+	} else if p.app != nil && p.app.RT != nil && p.app.RT.LifeCtx != nil {
+		baseCtx = p.app.RT.LifeCtx
 	}
 	runCtx, cancel := context.WithCancel(baseCtx)
 	pool := domain.NewPool(st)
@@ -132,32 +152,32 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		p.onMetricsUpdate(sessionID, snap)
 	})
 	poller.SetActiveProbe(func() bool {
-		// 后台监控协程仅允许读取原子焦点快照，严禁跨线程调用 Bus.HasAnyWindowFocused 迭代宿主窗口 map。
+		// 后台监控协程仅允许读取原子焦点快照，严禁跨线程调用宿主 HasAnyWindowFocused 迭代窗口 map。
 		return p.enabled.Load() && p.onSSHPage.Load() && p.windowFocused.Load()
 	})
 
-	p.mu.Lock()
-	oldCancel, oldPoller, oldPool, oldGate := p.runCancel, p.poller, p.pool, p.gate
-	p.host = ctx
-	p.store = st
-	p.pool = pool
-	p.gate = gate
-	p.poller = poller
-	p.runCtx = runCtx
-	p.runCancel = cancel
-	p.mu.Unlock()
-
-	if oldGate != nil {
-		oldGate.DenyAll("ssh plugin reactivated")
-	}
-	if oldPoller != nil {
-		oldPoller.Stop()
-	}
-	if oldCancel != nil {
-		oldCancel()
-	}
-	if oldPool != nil {
-		oldPool.CloseAll()
+	p.store.Store(st)
+	old := p.life.Swap(&sshLifecycle{
+		host:      ctx,
+		pool:      pool,
+		gate:      gate,
+		poller:    poller,
+		runCtx:    runCtx,
+		runCancel: cancel,
+	})
+	if old != nil {
+		if old.gate != nil {
+			old.gate.DenyAll("ssh plugin reactivated")
+		}
+		if old.poller != nil {
+			old.poller.Stop()
+		}
+		if old.runCancel != nil {
+			old.runCancel()
+		}
+		if old.pool != nil {
+			old.pool.CloseAll()
+		}
 	}
 
 	p.enabled.Store(true)
@@ -179,20 +199,24 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.onSSHPage.Store(false)
 	p.windowFocused.Store(false)
 
-	p.mu.Lock()
-	cancel, poller, pool, gate, host := p.runCancel, p.poller, p.pool, p.gate, p.host
-	p.runCancel, p.runCtx, p.poller, p.pool, p.gate, p.host = nil, nil, nil, nil, nil, nil
-	p.mu.Unlock()
-
-	if gate != nil {
-		gate.DenyAll("ssh plugin deactivated")
-	}
-	if poller != nil {
-		poller.SetActive(false)
-		poller.Stop()
-	}
-	if cancel != nil {
-		cancel()
+	old := p.life.Swap(nil)
+	var (
+		pool *domain.Pool
+		host stateplugins.HostContext
+	)
+	if old != nil {
+		pool = old.pool
+		host = old.host
+		if old.gate != nil {
+			old.gate.DenyAll("ssh plugin deactivated")
+		}
+		if old.poller != nil {
+			old.poller.SetActive(false)
+			old.poller.Stop()
+		}
+		if old.runCancel != nil {
+			old.runCancel()
+		}
 	}
 	p.closeAllTabs()
 	p.sftpOpen = false
@@ -216,23 +240,30 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 
 // Store 返回当前已打开的加密主机库（供单测与内部组件访问）。
 func (p *Plugin) Store() *domain.Store {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.store
+	return p.store.Load()
 }
 
 // Pool 返回当前活跃的 SSH 连接池。
 func (p *Plugin) Pool() *domain.Pool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.pool
+	if st := p.life.Load(); st != nil {
+		return st.pool
+	}
+	return nil
 }
 
 // Gate 返回 ssh_run 强制审批门禁。
 func (p *Plugin) Gate() *domain.ApprovalGate {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.gate
+	if st := p.life.Load(); st != nil {
+		return st.gate
+	}
+	return nil
+}
+
+func (p *Plugin) metricsPoller() *domain.MetricsPoller {
+	if st := p.life.Load(); st != nil {
+		return st.poller
+	}
+	return nil
 }
 
 // --- RailPageContributor ---
@@ -278,7 +309,7 @@ func (p *Plugin) NotificationItems(pal theme.Palette, m locales.Messages) []stat
 	if len(pending) == 0 {
 		return nil
 	}
-	onSSHPage := p.app != nil && p.app.ActivePluginRailPage == domain.RailPageID
+	onSSHPage := p.app != nil && p.app.Overlays.ActivePluginRailPage == domain.RailPageID
 	items := make([]stateplugins.NotificationItem, 0, len(pending))
 	for _, req := range pending {
 		r := req
@@ -293,7 +324,7 @@ func (p *Plugin) NotificationItems(pal theme.Palette, m locales.Messages) []stat
 			OnClick: func(c *ui.Context) {
 				if p.app != nil {
 					p.app.OpenPluginRailPage(domain.RailPageID)
-					p.app.NotifyMenuOpen = false
+					p.app.Overlays.NotifyMenuOpen = false
 				}
 				p.rightOpen = true
 				p.requestRepaint()
@@ -310,15 +341,14 @@ func (p *Plugin) NotificationItems(pal theme.Palette, m locales.Messages) []stat
 
 // AgentTools 注册 ssh_sessions 与 ssh_run 两个运维工具。
 func (p *Plugin) AgentTools() []agent.Tool {
-	p.mu.RLock()
-	st, pool, gate := p.store, p.pool, p.gate
-	p.mu.RUnlock()
-	if st == nil || pool == nil || gate == nil {
+	st := p.store.Load()
+	life := p.life.Load()
+	if st == nil || life == nil || life.pool == nil || life.gate == nil {
 		return nil
 	}
 	return []agent.Tool{
-		domain.NewSessionsTool(st, pool),
-		domain.NewRunTool(st, pool, gate),
+		domain.NewSessionsTool(st, life.pool),
+		domain.NewRunTool(st, life.pool, life.gate),
 	}
 }
 
@@ -357,11 +387,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		p.dispatchUI(p.syncMetricsActive)
 	case stateplugins.EventSessionDeleted:
 		if p.isAssistantSession(ev.SessionID) {
-			p.mu.Lock()
-			if p.assistantID == ev.SessionID {
-				p.assistantID = ""
-			}
-			p.mu.Unlock()
+			p.clearAssistantIDIf(ev.SessionID)
 		}
 	}
 }

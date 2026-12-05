@@ -32,7 +32,7 @@ func TestMoveSessionToProjectRejectsWhenHiddenSubsessionRunning(t *testing.T) {
 	}
 
 	// 1. 主会话空闲，但隐藏子会话正在运行：应拒绝移动并弹错误提示。
-	MoveSessionToProject(a, "parent-1", "p2")
+	MoveSessionToProject(a, nil, "parent-1", "p2")
 	if a.Sessions[0].ProjectID != "p1" {
 		t.Fatalf("存在运行中隐藏子会话时应拒绝移动项目，实际 ProjectID=%q", a.Sessions[0].ProjectID)
 	}
@@ -43,7 +43,7 @@ func TestMoveSessionToProjectRejectsWhenHiddenSubsessionRunning(t *testing.T) {
 	// 2. 隐藏子会话结束后，允许移动并更新 ProjectID 与 CWD。
 	delete(a.Views, "sub-run")
 	a.PendingToasts = nil
-	MoveSessionToProject(a, "parent-1", "p2")
+	MoveSessionToProject(a, nil, "parent-1", "p2")
 	if a.Sessions[0].ProjectID != "p2" || a.Sessions[0].CWD != "/tmp/p2" {
 		t.Fatalf("隐藏子会话结束后应成功移至项目乙：got proj=%q cwd=%q", a.Sessions[0].ProjectID, a.Sessions[0].CWD)
 	}
@@ -51,19 +51,21 @@ func TestMoveSessionToProjectRejectsWhenHiddenSubsessionRunning(t *testing.T) {
 
 func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 	a := &state.App{
-		Projects:      []project.Project{{ID: "p1", Name: "Plume", Path: "/tmp/plume"}},
-		CurrentID:     "s1",
-		Sessions:      []session.Summary{{ID: "s1", Title: "测试", ProjectID: "p1", CWD: "/tmp/plume"}},
-		GitStatusPath: "/tmp/plume",
-		GitStatus:     &gitutil.Status{IsRepo: true, Branch: "main", Added: 3, Removed: 1, Changes: []gitutil.FileChange{{Path: "a.go"}, {Path: "b.go"}}},
+		Projects:  []project.Project{{ID: "p1", Name: "Plume", Path: "/tmp/plume"}},
+		CurrentID: "s1",
+		Sessions:  []session.Summary{{ID: "s1", Title: "测试", ProjectID: "p1", CWD: "/tmp/plume"}},
+		Workspace: state.WorkspaceUIState{
+			GitStatusPath: "/tmp/plume",
+			GitStatus:     &gitutil.Status{IsRepo: true, Branch: "main", Added: 3, Removed: 1, Changes: []gitutil.FileChange{{Path: "a.go"}, {Path: "b.go"}}},
+		},
 	}
-	a.Bus.OpenGitPanel = func(*ui.Context) {}
+	h := &Host{OpenGitPanel: func(*ui.Context) {}}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Width(600).Height(60).Children(func() {
-			BuildComposerWorkspaceBar(a, c, p)
+			BuildComposerWorkspaceBar(a, h, c, p)
 		})
 	}, 640, 80)
 	tester.SetLocale("zh-Hans")

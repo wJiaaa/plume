@@ -75,15 +75,18 @@ func TestGitPanelImageDiffAndRenameSubtitle(t *testing.T) {
 
 	uiQueue := make(chan func(), 32)
 	a := &state.App{
-		HostBridgeState: state.HostBridgeState{Update: func(fn func()) { uiQueue <- fn }},
+		RT: &state.Runtime{},
 	}
-	a.Bus.PlumeEditorTheme = func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} }
+	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
+	h := &Host{
+		PlumeEditorTheme: func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} },
+	}
 	st := &state.GitPanelState{
 		Cwd:    repo,
 		Status: status,
 	}
 	st.EnsureMaps()
-	v := &view{App: a}
+	v := &view{App: a, host: h}
 	tab := &state.PanelTab{Id: 7, Kind: state.PanelGit, Git: st}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -133,11 +136,13 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	defer DiffCommentStore().Clear(repo)
 
 	a := &state.App{CurrentID: "sess-1"}
-	a.Bus.PlumeEditorTheme = func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} }
 	var sentSession, sentPrompt string
 	var sentPopout bool
-	a.Bus.SendDiffCommentsToAgent = func(sessionID, prompt string, fromPopout bool) {
-		sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
+	h := &Host{
+		PlumeEditorTheme: func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} },
+		SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
+			sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
+		},
 	}
 
 	st := &state.GitPanelState{
@@ -176,9 +181,9 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 		Body:       "请改用结构化日志",
 	})
 
-	v := &view{App: a}
+	v := &view{App: a, host: h}
 	tab := &state.PanelTab{Id: 9, Kind: state.PanelGit, Git: st}
-	a.PanelWindows = []*state.PanelPopoutWindow{{Tab: tab}} // 模拟弹出窗场景
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{{Tab: tab}} // 模拟弹出窗场景
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
@@ -245,7 +250,7 @@ func TestGitPanelRiskyRepoBannerAndSilentFetchCancel(t *testing.T) {
 	st.SilentFetchCancel = func() { canceled = true }
 
 	a := &state.App{}
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 	tab := &state.PanelTab{Id: 11, Kind: state.PanelGit, Git: st}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -275,11 +280,13 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	defer DiffCommentStore().Clear(repo)
 
 	a := &state.App{CurrentID: "sess-current"}
-	a.Bus.PlumeEditorTheme = func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} }
 	var sentSession, sentPrompt string
 	var sentPopout bool
-	a.Bus.SendDiffCommentsToAgent = func(sessionID, prompt string, fromPopout bool) {
-		sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
+	h := &Host{
+		PlumeEditorTheme: func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} },
+		SendDiffCommentsToAgent: func(sessionID, prompt string, fromPopout bool) {
+			sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
+		},
 	}
 
 	st := &state.GitPanelState{
@@ -347,9 +354,9 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	}
 
 	// 2. 渲染验证 staged / unstaged 各自仅显示本作用域的 1 条 Annotation（绝不串行）
-	v := &view{App: a}
+	v := &view{App: a, host: h}
 	tab := &state.PanelTab{Id: 19, Kind: state.PanelGit, Git: st}
-	a.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, OwnerSessionID: "sess-popout-owner", Tab: tab}}
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, OwnerSessionID: "sess-popout-owner", Tab: tab}}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 

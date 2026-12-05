@@ -22,7 +22,7 @@ import (
 )
 
 func (a *view) buildMagpieManagedEditor(c *ui.Context, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	reduced := a.ReduceMotion(c)
 
 	winW, _ := c.Size()
@@ -75,7 +75,7 @@ func (a *view) buildMagpieManagedEditor(c *ui.Context, prov llm.ProviderConfig, 
 }
 
 func (a *view) buildMagpieHeading(c *ui.Context, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	ui.Row(c.Key("magpie-heading")).FillWidth().Wrap().GapX(theme.Space12).GapY(theme.Space8).AlignItems(ui.Center).Children(func() {
 		buildProviderAvatar(c, prov.Name, 36, !prov.Enabled, p)
 		ui.Column(c).Grow(1).Basis(160).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space2).Children(func() {
@@ -128,7 +128,7 @@ func (a *view) buildMagpieHeading(c *ui.Context, prov llm.ProviderConfig, p them
 
 		if a.Gateway.Connected {
 			kit.SettingsSwitch(c, "magpie-enable", m.ProviderEnable(), a.Gateway.IsEnabled(), a.ReduceMotion(c), p, func(on bool) {
-				setproviders.ToggleMagpieEnabled(a.App, on)
+				setproviders.ToggleMagpieEnabled(a.App, a.host.Providers, on)
 			})
 			action.IconButton(c, p, action.IconSpec{
 				Key: "magpie-rename-icon", Icon: icons.Pencil, Label: m.ProviderRename(),
@@ -151,7 +151,7 @@ func (a *view) buildMagpieHeading(c *ui.Context, prov llm.ProviderConfig, p them
 }
 
 func (a *view) buildMagpieConnectionCard(c *ui.Context, prov llm.ProviderConfig, reduced bool, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	testing := st.TestingProviders[prov.ID]
 	testRes, hasTestRes := st.ProviderTestResults[prov.ID]
 
@@ -263,7 +263,7 @@ func (a *view) buildMagpieConnectionCard(c *ui.Context, prov llm.ProviderConfig,
 							Tone: action.TonePrimary, Size: action.SizeLG, OnClick: commitKey,
 						})
 					}
-					setproviders.BuildProviderTestButton(a.App, c, prov.ID, testing, hasTestRes, testRes, p, m, func() {
+					setproviders.BuildProviderTestButton(a.App, a.host.Providers, c, prov.ID, testing, hasTestRes, testRes, p, m, func() {
 						if strings.TrimSpace(st.DraftAPIKey) != "" {
 							commitKey()
 						}
@@ -274,7 +274,7 @@ func (a *view) buildMagpieConnectionCard(c *ui.Context, prov llm.ProviderConfig,
 						Icon:    icons.Trash2,
 						Tone:    action.ToneDangerOutline,
 						Size:    action.SizeLG,
-						OnClick: func() { setproviders.DisconnectMagpie(a.App) },
+						OnClick: func() { setproviders.DisconnectMagpie(a.App, a.host.Providers) },
 					})
 				})
 			})
@@ -287,8 +287,8 @@ func (a *view) applyMagpieGatewayUpdate(next magpie.Gateway) {
 	next.Connected = true
 	a.Gateway = next
 	a.GatewayError = ""
-	a.SettingsModels.SaveError = ""
-	setproviders.RebuildModels(a.App)
+	a.Settings.SettingsModels.SaveError = ""
+	setproviders.RebuildModels(a.App, a.providersHost())
 }
 
 func (a *view) updateMagpieGateway(mutate func(*magpie.Gateway)) {
@@ -303,7 +303,7 @@ func (a *view) updateMagpieGateway(mutate func(*magpie.Gateway)) {
 	}
 	if a.DataDir != "" {
 		if err := magpie.Write(a.DataDir, next); err != nil {
-			a.SettingsModels.SaveError = err.Error()
+			a.Settings.SettingsModels.SaveError = err.Error()
 			return
 		}
 	}

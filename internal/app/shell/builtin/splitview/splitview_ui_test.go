@@ -53,34 +53,38 @@ func newSplitTestHarness(t *testing.T) *splitTestHarness {
 			"s2": {Id: "s2"},
 			"s3": {Id: "s3"},
 		},
-		Drafts:        map[string]state.SessionDraft{},
-		SessionPanels: map[string]*state.SessionPanelState{},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
+		Drafts: map[string]state.SessionDraft{},
+		Panels: state.PanelHostState{
+			SessionPanels: map[string]*state.SessionPanelState{},
 		},
-		HostBridgeState: state.HostBridgeState{
+		RT: &state.Runtime{
+			Plugins:     reg,
 			PrefsWriter: writer,
 		},
 	}
 	a.Prefs.ReduceMotion = "on"
 	h := &splitTestHarness{app: a, reg: reg, dir: dir}
 
-	a.Bus.ResetPanelHeaderTransient = func() {}
-	a.Bus.CleanupPanelTab = func(*state.PanelTab) { h.cleanedTabs++ }
-	a.Bus.SyncOpenPanelsWorkspace = func(bool) { h.workspaceRef++ }
-	a.Bus.SessionTitleByID = func(id string) string {
-		if s, ok := a.FindSession(id); ok {
-			return s.Title
-		}
-		return ""
-	}
-	a.Bus.ShowSession = func(id string) {
-		if id != "" && a.Views[id] == nil {
-			a.Views[id] = &state.SessionView{Id: id}
-		}
-	}
-
-	plg := New(a)
+	plg := New(a, &Host{
+		RestoreSessionPanelState: func(sid string) {
+			deskwin.RestoreSessionPanelState(a, &deskwin.Host{
+				CleanupPanelTab:           func(*state.PanelTab) { h.cleanedTabs++ },
+				ResetPanelHeaderTransient: func() {},
+			}, sid)
+		},
+		SyncOpenPanelsWorkspace: func(bool) { h.workspaceRef++ },
+		SessionTitleByID: func(id string) string {
+			if s, ok := a.FindSession(id); ok {
+				return s.Title
+			}
+			return ""
+		},
+		ShowSession: func(id string) {
+			if id != "" && a.Views[id] == nil {
+				a.Views[id] = &state.SessionView{Id: id}
+			}
+		},
+	})
 	h.plugin = plg
 	if err := reg.Register(plg); err != nil {
 		t.Fatal(err)
@@ -101,13 +105,13 @@ func newSplitTestHarness(t *testing.T) *splitTestHarness {
 
 func TestSplitViewRenderDualTitlesVeilFocusSwitchAndNoRemount(t *testing.T) {
 	h := newSplitTestHarness(t)
-	h.app.LastWinW = 1200
+	h.app.Overlays.LastWinW = 1200
 
 	// 为 s1 预先挂一个常驻终端标签，验证切焦保存/恢复面板态且绝不销毁 PTY。
 	termTab := &state.PanelTab{Id: 1, Kind: state.PanelTerminal, Number: 1}
-	h.app.PanelOpen = true
-	h.app.PanelTabs = []*state.PanelTab{termTab}
-	h.app.ActivePanelTabID = 1
+	h.app.Panels.PanelOpen = true
+	h.app.Panels.PanelTabs = []*state.PanelTab{termTab}
+	h.app.Panels.ActivePanelTabID = 1
 
 	if !h.plugin.OpenSplit(nil, "s2") {
 		t.Fatal("OpenSplit(s2) should succeed on 1200px")
@@ -115,8 +119,8 @@ func TestSplitViewRenderDualTitlesVeilFocusSwitchAndNoRemount(t *testing.T) {
 	if h.cleanedTabs != 0 {
 		t.Fatalf("opening split must never destroy background terminal tabs, cleaned=%d", h.cleanedTabs)
 	}
-	if h.app.CurrentID != "s2" || !h.app.Panes.IsSplit() {
-		t.Fatalf("unexpected state after OpenSplit: cur=%q split=%v", h.app.CurrentID, h.app.Panes.IsSplit())
+	if h.app.CurrentID != "s2" || !h.app.Composer.Panes.IsSplit() {
+		t.Fatalf("unexpected state after OpenSplit: cur=%q split=%v", h.app.CurrentID, h.app.Composer.Panes.IsSplit())
 	}
 
 	dark := false
@@ -127,7 +131,7 @@ func TestSplitViewRenderDualTitlesVeilFocusSwitchAndNoRemount(t *testing.T) {
 		p := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
 		p.Reduced = true
 		w, hh := c.Size()
-		h.app.LastWinW = w
+		h.app.Overlays.LastWinW = w
 		ui.Column(c.Key("ui-test-root")).Fill().Children(func() {
 			ui.Row(c.Key("ui-test-top")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().Children(func() {
 				h.plugin.BuildStageTopRow(c, p, w, hh-kit.MainToolbarHeight, 10, 10, nil)
@@ -181,9 +185,9 @@ func TestSplitViewRenderDualTitlesVeilFocusSwitchAndNoRemount(t *testing.T) {
 	if mounts[pane.PrimaryID] != 1 || mounts[pane.SecondaryID] != 1 {
 		t.Fatalf("focus switch must not remount panes: mounts=%+v", mounts)
 	}
-	if !h.app.PanelOpen || len(h.app.PanelTabs) != 1 || h.app.PanelTabs[0] != termTab || h.cleanedTabs != 0 {
+	if !h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 1 || h.app.Panels.PanelTabs[0] != termTab || h.cleanedTabs != 0 {
 		t.Fatalf("focusing back to s1 must restore live terminal tab intact: open=%v tabs=%d cleaned=%d",
-			h.app.PanelOpen, len(h.app.PanelTabs), h.cleanedTabs)
+			h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs), h.cleanedTabs)
 	}
 	if len(h.focusEvents) == 0 || h.focusEvents[len(h.focusEvents)-1].SessionID != "s1" {
 		t.Fatalf("expected EventPaneFocusChanged for s1, got %+v", h.focusEvents)
@@ -203,7 +207,7 @@ func TestSplitViewRenderDualTitlesVeilFocusSwitchAndNoRemount(t *testing.T) {
 
 func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 	h := newSplitTestHarness(t)
-	h.app.LastWinW = 1200
+	h.app.Overlays.LastWinW = 1200
 	if !h.plugin.OpenSplit(nil, "s2") {
 		t.Fatal("OpenSplit(s2) failed")
 	}
@@ -213,7 +217,7 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
 		p.Reduced = true
 		w, hh := c.Size()
-		h.app.LastWinW = w
+		h.app.Overlays.LastWinW = w
 		h.plugin.BuildStageBody(c, p, w, hh, func(req stateplugins.PaneRenderReq) {
 			ui.Box(c.Key("drag-pane-" + req.PaneID)).Fill()
 		})
@@ -251,11 +255,11 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 	if h.app.Prefs.ChatSplitRatio != 0 {
 		t.Fatalf("aligned with Electron: drag share must stay in-memory without writing Prefs.ChatSplitRatio, got %v", h.app.Prefs.ChatSplitRatio)
 	}
-	h.app.PrefsWriter.Close()
+	h.app.RT.PrefsWriter.Close()
 	if rawPrefs, err := os.ReadFile(prefstore.Path(h.dir)); err == nil && strings.Contains(string(rawPrefs), `"chatSplitRatio"`) {
 		t.Fatalf("aligned with Electron: chatSplitRatio must not be persisted on disk: raw=%s", string(rawPrefs))
 	}
-	h.app.PrefsWriter = prefstore.NewWriter(h.dir, nil)
+	h.app.RT.PrefsWriter = prefstore.NewWriter(h.dir, nil)
 
 	// 3. 拖拽中途触发 PressCanceled：立即清态并回滚至起点比例，不卡死。
 	shareBeforeCancel := h.plugin.Controller().Share()
@@ -308,7 +312,7 @@ func TestNarrowRejectDegradeRestoreAndSettingsForm(t *testing.T) {
 	m := locales.In("zh-Hans")
 
 	// 1. 窄屏 < 760px 拒开并弹警告 Toast。
-	h.app.LastWinW = 700
+	h.app.Overlays.LastWinW = 700
 	if h.plugin.OpenSplit(nil, "s2") {
 		t.Fatal("OpenSplit must fail on 700px window")
 	}
@@ -317,7 +321,7 @@ func TestNarrowRejectDegradeRestoreAndSettingsForm(t *testing.T) {
 	}
 
 	// 2. 宽屏打开分屏后缩窄工作区到 800px（< 841）：临时退化单屏，拉宽回 1200px 自动恢复且聚焦右屏不重挂。
-	h.app.LastWinW = 1200
+	h.app.Overlays.LastWinW = 1200
 	if !h.plugin.OpenSplit(nil, "s2") {
 		t.Fatal("OpenSplit should succeed on 1200px")
 	}

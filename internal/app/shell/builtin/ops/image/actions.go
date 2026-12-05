@@ -101,8 +101,8 @@ func (p *Plugin) copyRecordImage(c *ui.Context, m locales.Messages, rec domain.R
 	if p.app == nil || strings.TrimSpace(rec.MediaPath) == "" {
 		return
 	}
-	if p.app.Bus.CopyImageToClipboard != nil && c != nil {
-		if err := p.app.Bus.CopyImageToClipboard(c.Services(), rec.MediaPath); err != nil {
+	if p.shellHost.CopyImageToClipboard != nil && c != nil {
+		if err := p.shellHost.CopyImageToClipboard(c.Services(), rec.MediaPath); err != nil {
 			p.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			return
 		}
@@ -115,7 +115,7 @@ func (p *Plugin) copyRecordImage(c *ui.Context, m locales.Messages, rec domain.R
 		p.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return
 	}
-	writer := p.app.WriteClipboardImage
+	writer := p.app.Host.WriteClipboardImage
 	if writer == nil {
 		writer = mygo.Clipboard.WriteImage
 	}
@@ -136,11 +136,11 @@ func (p *Plugin) downloadRecordImage(m locales.Messages, rec domain.Record) {
 		p.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return
 	}
-	saveDlg := p.app.SaveFileDialog
+	saveDlg := p.app.Host.SaveFileDialog
 	if saveDlg == nil {
 		saveDlg = mygo.Dialog.Save
 	}
-	update := p.app.Update
+	rt := p.app.RT
 	defName := filepath.Base(rec.MediaPath)
 	go func() {
 		dst, dlgErr := saveDlg(mygo.SaveDialogOptions{
@@ -151,18 +151,13 @@ func (p *Plugin) downloadRecordImage(m locales.Messages, rec domain.Record) {
 			return
 		}
 		wErr := writeFileAtomic(dst, raw, 0o644)
-		notify := func() {
+		rt.PostUI(func() {
 			if wErr != nil {
 				p.app.PushToast(ui.Toast{Title: wErr.Error(), Type: "error"})
 				return
 			}
 			p.app.PushToast(ui.Toast{Title: m.ImgGenSavedToast(filepath.Base(dst)), Type: "success"})
-		}
-		if update != nil {
-			update(notify)
-		} else {
-			notify()
-		}
+		})
 	}()
 }
 
@@ -173,9 +168,9 @@ func (p *Plugin) sendEditDraftToSession(m locales.Messages, rec domain.Record, i
 	}
 	sid := strings.TrimSpace(rec.SessionID)
 	if sid != "" {
-		p.app.ActivePluginRailPage = ""
-		if p.app.Bus.OpenSession != nil {
-			p.app.Bus.OpenSession(sid)
+		p.app.Overlays.ActivePluginRailPage = ""
+		if p.shellHost.OpenSession != nil {
+			p.shellHost.OpenSession(sid)
 		}
 	}
 	draftText := strings.TrimSpace(instruction)
@@ -187,17 +182,17 @@ func (p *Plugin) sendEditDraftToSession(m locales.Messages, rec domain.Record, i
 		full := filepath.Join(domain.MediaDir(p.resolveDataDir(nil)), filepath.Base(rec.MediaPath))
 		attachPaths = []string{full}
 	}
-	if p.app.Bus.ApplyComposerDraft != nil {
-		p.app.Bus.ApplyComposerDraft(sid, draftText, false, attachPaths)
+	if p.shellHost.ApplyComposerDraft != nil {
+		p.shellHost.ApplyComposerDraft(sid, draftText, false, attachPaths)
 	} else {
-		if len(attachPaths) > 0 && p.app.Bus.AttachFilePaths != nil {
-			p.app.Bus.AttachFilePaths(attachPaths)
+		if len(attachPaths) > 0 && p.shellHost.AttachFilePaths != nil {
+			p.shellHost.AttachFilePaths(attachPaths)
 		}
-		p.app.Input = draftText
-		p.app.PendingDraft = draftText
-		p.app.PendingDraftSet = true
-		p.app.PendingFocusEnd = true
-		p.app.PendingFocus = true
+		p.app.Composer.Input = draftText
+		p.app.Composer.PendingDraft = draftText
+		p.app.Composer.PendingDraftSet = true
+		p.app.Composer.PendingFocusEnd = true
+		p.app.Composer.PendingFocus = true
 	}
 	p.app.PushToast(ui.Toast{Title: m.ImgGenEditDraftSent(), Type: "success"})
 }
@@ -243,16 +238,14 @@ func (p *Plugin) locateInTranscript(rec domain.Record) {
 	if p.app == nil {
 		return
 	}
-	p.uiMu.Lock()
 	p.flashCallID = rec.ToolCallID
 	p.flashMedia = rec.MediaPath
 	p.flashUntil = time.Now().Add(2200 * time.Millisecond)
 	p.scrolledCall = ""
-	p.uiMu.Unlock()
 
-	p.app.ActivePluginRailPage = ""
-	if strings.TrimSpace(rec.SessionID) != "" && p.app.Bus.OpenSession != nil {
-		p.app.Bus.OpenSession(rec.SessionID)
+	p.app.Overlays.ActivePluginRailPage = ""
+	if strings.TrimSpace(rec.SessionID) != "" && p.shellHost.OpenSession != nil {
+		p.shellHost.OpenSession(rec.SessionID)
 	}
 	p.requestRepaint()
 }
@@ -261,11 +254,9 @@ func (p *Plugin) openInGallery(rec domain.Record) {
 	if p.app == nil {
 		return
 	}
-	p.uiMu.Lock()
 	p.selectedID = rec.ID
 	p.editDraft = ""
-	p.uiMu.Unlock()
 	p.app.AgentRuntime.LeaveExtensions()
-	p.app.ActivePluginRailPage = galleryRailPageID
+	p.app.Overlays.ActivePluginRailPage = galleryRailPageID
 	p.requestRepaint()
 }

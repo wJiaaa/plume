@@ -126,7 +126,7 @@ func pendingPlanForSession(a *state.App, sessionID string) *state.PendingApprova
 	if a == nil {
 		return nil
 	}
-	for _, pa := range a.Approvals {
+	for _, pa := range a.Overlays.Approvals {
 		if pa != nil && pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
 			if sessionID == "" || pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
 				return pa

@@ -67,7 +67,7 @@ func TestMathAndMermaidRenderAndFallbackSafely(t *testing.T) {
 	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, c, pal, "", "sess-math", 1, KindReply)
+		opts := OptionsForSession(app, nil, c, pal, "", "sess-math", 1, KindReply)
 		ui.Column(c).Width(760).Padding(16).Children(func() {
 			uimd.View(c.Key("rich-md"), md, opts)
 		})
@@ -120,26 +120,26 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 	var savedKey string
 	var savedRaw json.RawMessage
 	app := &state.App{
+		RT:        &state.Runtime{Plugins: reg},
 		CurrentID: "sess-ui",
 		Sessions:  []session.Summary{{ID: "sess-ui"}},
 		Views:     map[string]*state.SessionView{"sess-ui": view},
-		Bus: state.Bus{
-			SendNativeUIMessage: func(_ *ui.Context, _, _, disp, model string) bool {
-				gotDisp = disp
-				gotModel = model
-				return true
-			},
-			SaveNativeUIState: func(_, key string, raw json.RawMessage) {
-				savedKey = key
-				savedRaw = append(json.RawMessage(nil), raw...)
-			},
+	}
+	host := &Host{
+		SendNativeUIMessage: func(_ *ui.Context, _, _, disp, model string) bool {
+			gotDisp = disp
+			gotModel = model
+			return true
+		},
+		SaveNativeUIState: func(_, key string, raw json.RawMessage) {
+			savedKey = key
+			savedRaw = append(json.RawMessage(nil), raw...)
 		},
 	}
-	app.AgentRuntime.Plugins = reg
 	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, c, pal, "", "sess-ui", 2, KindReply)
+		opts := OptionsForSession(app, host, c, pal, "", "sess-ui", 2, KindReply)
 		ui.Column(c).Width(760).Padding(16).Children(func() {
 			uimd.View(c.Key("ui-md"), uiMD, opts)
 		})
@@ -199,27 +199,27 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 		CurrentID: "sess-guard",
 		Sessions:  []session.Summary{{ID: "sess-guard"}},
 		Views:     map[string]*state.SessionView{"sess-guard": view},
-		Bus: state.Bus{
-			RecordNativeUIDiagnostic: func(_, _, msg string) {
-				diags = append(diags, msg)
-			},
-			SendNativeUIMessage: func(_ *ui.Context, _, _, _, _ string) bool {
-				sentCount++
-				return true
-			},
+	}
+	host := &Host{
+		RecordNativeUIDiagnostic: func(_, _, msg string) {
+			diags = append(diags, msg)
+		},
+		SendNativeUIMessage: func(_ *ui.Context, _, _, _, _ string) bool {
+			sentCount++
+			return true
 		},
 	}
 	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Width(760).Gap(12).Children(func() {
-			optsBad := OptionsForSession(app, c, pal, "", "sess-guard", 10, KindReply)
+			optsBad := OptionsForSession(app, host, c, pal, "", "sess-guard", 10, KindReply)
 			uimd.View(c.Key("bad"), badMD, optsBad)
 
-			optsStop := OptionsForSession(app, c, pal, "", "sess-guard", 11, KindReply)
+			optsStop := OptionsForSession(app, host, c, pal, "", "sess-guard", 11, KindReply)
 			uimd.View(c.Key("stopped"), validMD, optsStop)
 
-			optsUser := OptionsForSession(app, c, pal, "", "sess-guard", 12, KindBubble)
+			optsUser := OptionsForSession(app, host, c, pal, "", "sess-guard", 12, KindBubble)
 			uimd.View(c.Key("user"), validMD, optsUser)
 		})
 	}, 840, 900)
@@ -280,18 +280,22 @@ func TestNativeUIBlockSQLitePersistenceCap200AndReload(t *testing.T) {
 		},
 	}
 	updateCh := make(chan func(), 4)
+	rt := state.NewRuntime(state.RuntimeOptions{
+		Store: store,
+		Dispatch: func(fn func()) {
+			updateCh <- fn
+		},
+	})
+	defer rt.Close(time.Second, nil, nil)
 	app := &state.App{
-		Store:     store,
+		RT:        rt,
 		CurrentID: sid,
 		Sessions:  []session.Summary{{ID: sid}},
 		Views:     map[string]*state.SessionView{sid: view},
-		Update: func(fn func()) {
-			updateCh <- fn
-		},
 	}
 	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
 	tt := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, c, pal, "", sid, 1, KindReply)
+		opts := OptionsForSession(app, nil, c, pal, "", sid, 1, KindReply)
 		uimd.View(c.Key("reload-md"), view.Messages[0].Text, opts)
 	}, 800, 400)
 
@@ -360,14 +364,14 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 		CurrentID: "s-diag",
 		Sessions:  []session.Summary{{ID: "s-diag"}},
 		Views:     map[string]*state.SessionView{"s-diag": sv},
-		Bus: state.Bus{
-			RecordNativeUIDiagnostic: func(_, blockKey, _ string) {
-				seenKeys[blockKey]++
-			},
+	}
+	host := &Host{
+		RecordNativeUIDiagnostic: func(_, blockKey, _ string) {
+			seenKeys[blockKey]++
 		},
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, c, lightPal, "", "s-diag", msg.Id, KindReply)
+		opts := OptionsForSession(app, host, c, lightPal, "", "s-diag", msg.Id, KindReply)
 		uimd.View(c.Key("diag-dedup"), msg.Text, opts)
 	}, 720, 320)
 	tt.Frame()

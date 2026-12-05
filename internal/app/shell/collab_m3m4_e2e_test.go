@@ -23,8 +23,8 @@ import (
 func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
-	reg := h.app.AgentRuntime.Plugins
-	agentReg := h.app.Agent.Registry()
+	reg := h.app.RT.Plugins
+	agentReg := h.app.RT.Agent.Registry()
 
 	// 1. 校验 shellbuiltin.Init 默认注册并激活全部 17 个内置插件。
 	wantPlugins := []string{
@@ -64,8 +64,8 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 
 	// 2. 打开「设置 › 插件」，确认全部 7 个内置插件均渲染呈现且无崩溃。
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = state.SecPlugins
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecPlugins
 	h.settle()
 	for _, id := range wantPlugins {
 		name := catByID[id]
@@ -75,7 +75,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 
 	// 2b. 切到「设置 › 智能体」独立页，确认对齐 Electron 的子智能体工具栏、内置分组与 640px 编辑器弹窗正常工作且按 Esc 不误关设置弹窗。
-	h.app.SettingsSection = state.SecAgents
+	h.app.Settings.SettingsSection = state.SecAgents
 	h.settle()
 	for _, want := range []string{"智能体", "已安装", "内置智能体", "general", "plan-review", "新建"} {
 		if !h.tester.HasText(want) {
@@ -94,13 +94,13 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	if h.tester.HasText("新建子智能体") {
 		t.Fatal("按 Escape 应关闭子智能体编辑器弹窗")
 	}
-	if !h.app.SettingsOpen {
+	if !h.app.Settings.SettingsOpen {
 		t.Fatal("按 Escape 关闭子智能体编辑器时绝不能误关外层设置弹窗")
 	}
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 
-	// 3. 校验全部 15 个协作工具均注册至 a.Agent.Registry()，且会话级过滤器严格区分顶层与子会话资格。
+	// 3. 校验全部 15 个协作工具均注册至 a.RT.Agent.Registry()，且会话级过滤器严格区分顶层与子会话资格。
 	top := seedTestSession(t, h, "顶层主会话", nil)
 	sideChild, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{
 		ParentID: top.ID,
@@ -128,7 +128,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 	for _, name := range all15 {
 		if _, ok := agentReg.Lookup(name); !ok {
-			t.Fatalf("a.Agent.Registry() 缺少已注册协作工具 %q", name)
+			t.Fatalf("a.RT.Agent.Registry() 缺少已注册协作工具 %q", name)
 		}
 	}
 	for _, name := range topTools {
@@ -162,7 +162,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		{"plume.review", top.ID, "review_brief"},
 	}
 	for _, tc := range toggleChecks {
-		if err := shellbuiltin.SetPluginEnabled(&h.app.App, tc.pluginID, false); err != nil {
+		if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, tc.pluginID, false); err != nil {
 			t.Fatalf("热停用 %s 失败: %v", tc.pluginID, err)
 		}
 		if _, ok := agentReg.LookupFor(tc.sessionID, tc.toolName, filter); ok {
@@ -170,7 +170,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		}
 		h.settle()
 
-		if err := shellbuiltin.SetPluginEnabled(&h.app.App, tc.pluginID, true); err != nil {
+		if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, tc.pluginID, true); err != nil {
 			t.Fatalf("热重启用 %s 失败: %v", tc.pluginID, err)
 		}
 		if _, ok := agentReg.LookupFor(tc.sessionID, tc.toolName, filter); !ok {
@@ -186,18 +186,18 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 func TestCollabM3M4ReviewDynamicDelegateDiscoveryAndDegradation(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	s1 := seedTestSession(t, h, "代码审阅会话", nil)
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 
 	var capturedPrompts []string
-	h.app.Bus.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+	h.app.builtinHost.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
 		capturedPrompts = append(capturedPrompts, rawText)
 	}
 
 	// 1. plume.subagents 启用时：/review 应动态发现 Kind=="delegate" 的 task 工具（绝非 stop_subagent）。
 	draft := "/review HEAD~1 --effort high"
-	h.app.Input = draft
-	h.app.submitComposer(draft, false, func(next string) { draft = next })
+	h.app.Composer.Input = draft
+	h.app.turns.SubmitComposer(draft, false, func(next string) { draft = next })
 	if draft != "" {
 		t.Fatalf("执行 /review 后应清空输入框草稿，got=%q", draft)
 	}
@@ -213,21 +213,21 @@ func TestCollabM3M4ReviewDynamicDelegateDiscoveryAndDegradation(t *testing.T) {
 	}
 
 	// 2. 热停用 plume.subagents 后：对齐 Electron 策略，/review 拒绝单会话自审并引导开启子智能体，不发送伪审阅提示词。
-	if err := shellbuiltin.SetPluginEnabled(&h.app.App, "plume.subagents", false); err != nil {
+	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, "plume.subagents", false); err != nil {
 		t.Fatalf("停用 plume.subagents 失败: %v", err)
 	}
 	draft = "/review HEAD~1 --effort high"
-	h.app.Input = draft
-	h.app.submitComposer(draft, false, func(next string) { draft = next })
+	h.app.Composer.Input = draft
+	h.app.turns.SubmitComposer(draft, false, func(next string) { draft = next })
 	if len(capturedPrompts) != 1 {
 		t.Fatalf("停用 subagents 后 /review 不应单会话自审投递提示词，got=%d", len(capturedPrompts))
 	}
 
 	// 3. 重新启用 plume.subagents 后立即恢复 delegate 动态发现。
-	if err := shellbuiltin.SetPluginEnabled(&h.app.App, "plume.subagents", true); err != nil {
+	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, "plume.subagents", true); err != nil {
 		t.Fatalf("重启用 plume.subagents 失败: %v", err)
 	}
-	h.app.submitComposer("/review HEAD~1 --effort medium", false, nil)
+	h.app.turns.SubmitComposer("/review HEAD~1 --effort medium", false, nil)
 	if len(capturedPrompts) != 2 || !strings.Contains(capturedPrompts[1], "Delegated via `task`") {
 		t.Fatalf("重启用 subagents 后 /review 应重新发现 task 工具，got count=%d", len(capturedPrompts))
 	}
@@ -237,11 +237,11 @@ func TestCollabM3M4SlashCommandsBtwAndReviewEndToEnd(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 	s1 := seedTestSession(t, h, "斜杠命令测试会话", nil)
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 
 	hasSlashItem := func(query, wantTitle string) bool {
-		items := chatcomposer.BuildAutocompleteItems(&h.app.App, m, state.ComposerTrigger{
+		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, m, state.ComposerTrigger{
 			Kind:  state.TriggerSlash,
 			Query: query,
 		}, time.Now())
@@ -260,13 +260,13 @@ func TestCollabM3M4SlashCommandsBtwAndReviewEndToEnd(t *testing.T) {
 	if !hasSlashItem("rev", "/review") {
 		t.Fatal("斜杠补全菜单应包含插件命令 /review")
 	}
-	if err := shellbuiltin.SetPluginEnabled(&h.app.App, "plume.side-chat", false); err != nil {
+	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, "plume.side-chat", false); err != nil {
 		t.Fatal(err)
 	}
 	if hasSlashItem("btw", "/btw") {
 		t.Fatal("停用 plume.side-chat 后斜杠补全菜单应立即隐藏 /btw")
 	}
-	if err := shellbuiltin.SetPluginEnabled(&h.app.App, "plume.side-chat", true); err != nil {
+	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, "plume.side-chat", true); err != nil {
 		t.Fatal(err)
 	}
 	if !hasSlashItem("btw", "/btw") {
@@ -275,21 +275,21 @@ func TestCollabM3M4SlashCommandsBtwAndReviewEndToEnd(t *testing.T) {
 
 	// 2. 通过主输入框 submitComposer 执行 /btw：自动打开侧边聊天右侧面板并建立子会话，同时清空草稿。
 	var sentSidePrompt string
-	h.app.Bus.SendMessageToViewWithDelivery = func(v *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+	h.app.builtinHost.SendMessageToViewWithDelivery = func(v *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
 		if v != nil && v.Id != s1.ID {
 			sentSidePrompt = rawText
 		}
 	}
 	draft := "/btw 顺便检查下错误码定义"
-	h.app.Input = draft
-	h.app.submitComposer(draft, false, func(next string) { draft = next })
+	h.app.Composer.Input = draft
+	h.app.turns.SubmitComposer(draft, false, func(next string) { draft = next })
 	h.settle()
 
 	if draft != "" {
 		t.Fatalf("执行 /btw 后应清空主输入框草稿，got=%q", draft)
 	}
-	if !h.app.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("side-chat") {
-		t.Fatalf("执行 /btw 应打开并激活 side-chat 右侧面板，open=%v active=%+v", h.app.PanelOpen, h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("side-chat") {
+		t.Fatalf("执行 /btw 应打开并激活 side-chat 右侧面板，open=%v active=%+v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
 	if sentSidePrompt != "顺便检查下错误码定义" {
 		t.Fatalf("执行 /btw 应向侧边聊天子会话发送参数问题，got=%q", sentSidePrompt)
@@ -321,17 +321,17 @@ func TestCollabM3M4DynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	s2 := seedTestSession(t, h, "分屏右对照会话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "右侧对话内容"}}, Timestamp: now - 1000},
 	})
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 
 	// 1. 通过侧栏「打开方式 › 分屏」激活双会话分屏（对齐 Electron 入口）。
 	openSplitViaSidebarMenu(t, h, m, s2.ID)
-	if !h.app.Panes.IsSplit() {
+	if !h.app.Composer.Panes.IsSplit() {
 		t.Fatal("通过侧栏「打开方式 › 分屏」应开启双会话分屏")
 	}
 
 	// 2. 验证动态右侧面板目录包含 subagents 与 side-chat，且在右侧开始页渲染可见。
-	specs := h.app.AgentRuntime.Plugins.PanelSpecs(m)
+	specs := h.app.RT.Plugins.PanelSpecs(m)
 	specTitles := map[string]string{}
 	for _, sp := range specs {
 		specTitles[sp.Kind] = sp.Title
@@ -340,10 +340,10 @@ func TestCollabM3M4DynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 		t.Fatalf("动态面板目录应同时包含 subagents 与 side-chat，实际 specs=%+v", specs)
 	}
 
-	h.app.PanelOpen = true
-	h.app.PanelTabs = []*state.PanelTab{{Id: 1, Kind: state.PanelStart}}
-	h.app.ActivePanelTabID = 1
-	h.app.NextPanelTabID = 1
+	h.app.Panels.PanelOpen = true
+	h.app.Panels.PanelTabs = []*state.PanelTab{{Id: 1, Kind: state.PanelStart}}
+	h.app.Panels.ActivePanelTabID = 1
+	h.app.Panels.NextPanelTabID = 1
 	h.settle()
 	if !h.tester.HasText(specTitles["subagents"]) || !h.tester.HasText(specTitles["side-chat"]) {
 		t.Fatalf("右侧面板开始页应呈现子 Agent 与侧边聊天入口，画面=%q", h.tester.Texts())
@@ -352,40 +352,40 @@ func TestCollabM3M4DynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	// 3. 通过全局快捷键 ⌥⌘U 打开 AgentsPanel，再按 ⌥⌘S 打开 SideChatPanel，与 split-view 明暗双主题同屏共存不崩溃。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyU)
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("subagents") {
-		t.Fatalf("按 ⌥⌘U 应打开 subagents 面板，open=%v active=%+v", h.app.PanelOpen, h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("subagents") {
+		t.Fatalf("按 ⌥⌘U 应打开 subagents 面板，open=%v active=%+v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
-	if !h.app.Panes.IsSplit() {
+	if !h.app.Composer.Panes.IsSplit() {
 		t.Fatal("打开 subagents 面板不应破坏双会话分屏")
 	}
 
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("side-chat") {
-		t.Fatalf("按 ⌥⌘S 应打开 side-chat 面板，open=%v active=%+v", h.app.PanelOpen, h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("side-chat") {
+		t.Fatalf("按 ⌥⌘S 应打开 side-chat 面板，open=%v active=%+v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
-	if !h.app.Panes.IsSplit() {
+	if !h.app.Composer.Panes.IsSplit() {
 		t.Fatal("打开 side-chat 面板不应破坏双会话分屏")
 	}
 
 	// 切换暗色主题渲染数帧，验证明暗双主题与分屏+协作面板同屏无崩溃。
 	h.app.Prefs.Theme = "dark"
 	h.settle()
-	if !h.app.Panes.IsSplit() || !h.app.PanelOpen {
+	if !h.app.Composer.Panes.IsSplit() || !h.app.Panels.PanelOpen {
 		t.Fatal("暗色主题切换后双分屏与右侧协作面板应持续保持稳定")
 	}
 	h.app.Prefs.Theme = "light"
 	h.settle()
 
 	// 4. 分屏与右侧面板同开时热停用 subagents 与 side-chat，优雅退场不崩溃且分屏保持完好。
-	if err := shellbuiltin.SetPluginEnabled(&h.app.App, "plume.subagents", false); err != nil {
+	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, "plume.subagents", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := shellbuiltin.SetPluginEnabled(&h.app.App, "plume.side-chat", false); err != nil {
+	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, "plume.side-chat", false); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.Panes.IsSplit() {
+	if !h.app.Composer.Panes.IsSplit() {
 		t.Fatal("热停用协作面板插件后双会话分屏应继续正常工作")
 	}
 	_ = s2

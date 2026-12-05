@@ -19,33 +19,35 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	nonGitDir := t.TempDir()
 
 	a := &state.App{
+		RT: state.NewRuntime(state.RuntimeOptions{Dispatch: func(func()) {}}),
 		Projects: []project.Project{
 			{ID: "p-git", Name: "GitProj", Path: gitDir},
 			{ID: "p-plain", Name: "PlainProj", Path: nonGitDir},
 		},
-		WorkspaceCache: map[string]*state.WorkspaceCacheEntry{
-			gitDir:    {HasGit: true, GitStatus: gitutil.Status{IsRepo: true, Root: gitDir, Branch: "main"}},
-			nonGitDir: {HasGit: true, GitStatus: gitutil.Status{IsRepo: false}},
-		},
-		HostBridgeState: state.HostBridgeState{
-			Update: func(func()) {},
+		Workspace: state.WorkspaceUIState{
+			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{
+				gitDir:    {HasGit: true, GitStatus: gitutil.Status{IsRepo: true, Root: gitDir, Branch: "main"}},
+				nonGitDir: {HasGit: true, GitStatus: gitutil.Status{IsRepo: false}},
+			},
+			GitStatusPath: gitDir,
+			GitStatus:     &gitutil.Status{IsRepo: true, Root: gitDir, Branch: "main"},
 		},
 	}
 	a.Prefs.SelectedProjectID = "p-git"
-	a.GitStatusPath = gitDir
-	a.GitStatus = &gitutil.Status{IsRepo: true, Root: gitDir, Branch: "main"}
 
 	barDelegated := false
 	var delegatedSID string
-	a.Bus.BuildWorktreeComposerBar = func(c *ui.Context, p theme.Palette, sid string) {
-		barDelegated = true
-		delegatedSID = sid
-		ui.Text(c, "wt-chip-delegated-"+sid)
+	host := &Host{
+		BuildWorktreeComposerBar: func(c *ui.Context, p theme.Palette, sid string) {
+			barDelegated = true
+			delegatedSID = sid
+			ui.Text(c, "wt-chip-delegated-"+sid)
+		},
 	}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	v := &view{App: a}
+	v := &view{App: a, host: host}
 
 	// 1. 新对话首条前 Git 项目展示 Worktree 开关，点击切换并写入偏好记忆。
 	tester := ui.NewTester(func(c *ui.Context) {
@@ -67,7 +69,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 		t.Fatalf("非 Git 项目不应展示工作树开关，texts=%v", tester.Texts())
 	}
 
-	// 3. 已有会话应委托 Bus.BuildWorktreeComposerBar 并传入当前会话 ID。
+	// 3. 已有会话应委托 Host.BuildWorktreeComposerBar 并传入当前会话 ID。
 	a.Prefs.SelectedProjectID = "p-git"
 	a.CurrentID = "sess-existing"
 	tester.Frame()

@@ -36,6 +36,7 @@ type ptyTerm interface {
 
 // ExecutorOptions 允许测试自定义哨兵轮询周期、Shell 方言探测与终端实例构造器。
 type ExecutorOptions struct {
+	Host          *Host
 	PollInterval  time.Duration
 	DetectDialect func() bgjobs.TerminalShellDialect
 	CreateTerm    func(dir string, extraEnv map[string]string) (ptyTerm, error)
@@ -44,6 +45,7 @@ type ExecutorOptions struct {
 // Executor 维护托管终端标签元数据并实现 bgjobs.TerminalExecutor（全方法并发安全，零 cgo）。
 type Executor struct {
 	app           *state.App
+	host          *Host
 	pollInterval  time.Duration
 	detectDialect func() bgjobs.TerminalShellDialect
 	createTerm    func(dir string, extraEnv map[string]string) (ptyTerm, error)
@@ -76,8 +78,8 @@ type managedTermTab struct {
 }
 
 // NewExecutor 创建绑定到 state.App 的默认终端执行器。
-func NewExecutor(a *state.App) *Executor {
-	return NewExecutorWithOptions(a, ExecutorOptions{})
+func NewExecutor(a *state.App, h *Host) *Executor {
+	return NewExecutorWithOptions(a, ExecutorOptions{Host: h})
 }
 
 // NewExecutorWithOptions 创建带可注入选项的终端执行器（常用于测试与自定义方言探测）。
@@ -92,6 +94,7 @@ func NewExecutorWithOptions(a *state.App, opts ExecutorOptions) *Executor {
 	}
 	return &Executor{
 		app:           a,
+		host:          opts.Host.orEmpty(),
 		pollInterval:  poll,
 		detectDialect: detect,
 		createTerm:    opts.CreateTerm,
@@ -328,28 +331,19 @@ func (e *Executor) runOnUI(ctx context.Context, fn func()) error {
 	if err := e.lifeErr(); err != nil {
 		return err
 	}
-	if e.app != nil && e.app.Update != nil {
-		done := make(chan struct{})
-		var canceled atomic.Bool
-		e.app.Update(func() {
-			defer close(done)
-			if canceled.Load() {
-				return
-			}
-			fn()
-		})
-		select {
-		case <-done:
-			return nil
-		case <-ctx.Done():
-			canceled.Store(true)
-			return ctx.Err()
-		case <-e.lifeDone():
-			canceled.Store(true)
-			return e.lifeErr()
-		}
+	if e.app == nil {
+		fn()
+		return nil
 	}
-	fn()
+	if !e.app.RT.CallUI(ctx, fn) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := e.lifeErr(); err != nil {
+			return err
+		}
+		return context.Canceled
+	}
 	return nil
 }
 
@@ -357,23 +351,23 @@ func (e *Executor) postOnUI(fn func()) {
 	if fn == nil || e.lifeErr() != nil {
 		return
 	}
-	if e.app != nil && e.app.Update != nil {
-		e.app.Update(fn)
+	if e.app != nil {
+		e.app.RT.PostUI(fn)
 		return
 	}
 	fn()
 }
 
 func (e *Executor) lifeDone() <-chan struct{} {
-	if e.app != nil && e.app.LifeCtx != nil {
-		return e.app.LifeCtx.Done()
+	if e.app != nil && e.app.RT != nil && e.app.RT.LifeCtx != nil {
+		return e.app.RT.LifeCtx.Done()
 	}
 	return nil
 }
 
 func (e *Executor) lifeErr() error {
-	if e.app != nil && e.app.LifeCtx != nil {
-		return e.app.LifeCtx.Err()
+	if e.app != nil && e.app.RT != nil && e.app.RT.LifeCtx != nil {
+		return e.app.RT.LifeCtx.Err()
 	}
 	return nil
 }

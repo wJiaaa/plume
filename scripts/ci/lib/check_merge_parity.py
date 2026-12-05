@@ -19,7 +19,7 @@ DEFAULT_SENTINEL_FILES = {
     "internal/app/state/prefs/preferences.go",
     "internal/app/state/kit/layout.go",
     "internal/ui/tokens/theme/palette.go",
-    "internal/app/shell/app_runtime.go",
+    "internal/app/shell/runtime_ui.go",
 }
 
 DEFAULT_SENTINEL_PATTERNS = re.compile(

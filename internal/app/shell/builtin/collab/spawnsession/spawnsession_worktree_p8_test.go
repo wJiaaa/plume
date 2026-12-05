@@ -51,7 +51,7 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 			{ID: "s-git", Title: "GitSub", CWD: subDir, ProjectID: "proj-mono"},
 		},
 	}
-	pl := New(a)
+	pl := New(a, nil)
 	if err := pl.Activate(nil); err != nil {
 		t.Fatal(err)
 	}

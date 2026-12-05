@@ -10,38 +10,39 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func newAppearanceTestApp(darkTarget *bool) (*state.App, *[]bool) {
+func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 	var fontSmoothCalls []bool
 	a := &state.App{
 		Prefs: state.DefaultPreferences(),
 	}
-	a.SetFontSmoothing = func(on bool) {
+	a.Host.SetFontSmoothing = func(on bool) {
 		fontSmoothCalls = append(fontSmoothCalls, on)
 	}
-	a.Bus.ActiveStudioSkin = func() (skinstudio.StudioSkin, bool) { return skinstudio.StudioSkin{}, false }
-	a.Bus.ActiveSkinOverride = func() *theme.SkinOverride { return nil }
-	a.Bus.ApplySkinStudioID = func(*string) bool { return false }
-	a.Bus.ResolvedDarkTarget = func(*ui.Context) bool { return *darkTarget }
-	a.Bus.SetThemeSource = func(src mygo.ThemeSource) { a.Prefs.Theme = string(src) }
-	a.Bus.NotifyPopoutWindows = func() {}
-	a.Bus.SetFontSmoothingPreference = func(on bool, _ string) {
-		a.Prefs.FontSmoothing = state.BoolPtr(on)
-		a.SetFontSmoothing(on)
+	host := &Host{
+		ActiveStudioSkinInfo: func(locales.Messages) (string, string, bool) { return "", "", false },
+		ActiveSkinOverride:   func() *theme.SkinOverride { return nil },
+		ApplySkinStudioID:    func(*string) bool { return false },
+		ResolvedDarkTarget:   func(*ui.Context) bool { return *darkTarget },
+		SetThemeSource:       func(src mygo.ThemeSource) { a.Prefs.Theme = string(src) },
+		NotifyPopoutWindows:  func() {},
+		SetFontSmoothingPreference: func(on bool, _ string) {
+			a.Prefs.FontSmoothing = state.BoolPtr(on)
+			a.Host.SetFontSmoothing(on)
+		},
+		SetWindowVibrancy: func(on bool) {
+			a.Prefs.Vibrancy = state.BoolPtr(on)
+		},
 	}
-	a.Bus.SetWindowVibrancy = func(on bool) {
-		a.Prefs.Vibrancy = state.BoolPtr(on)
-	}
-	return a, &fontSmoothCalls
+	return a, host, &fontSmoothCalls
 }
 
 func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testing.T) {
 	darkMode := false
-	a, fontSmoothCalls := newAppearanceTestApp(&darkMode)
+	a, host, fontSmoothCalls := newAppearanceTestApp(&darkMode)
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	m := locales.In("zh-Hans")
@@ -50,7 +51,7 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 		c.Root().Background(p.Shell)
 		ui.Scroll(c.Key("test-app-scroll")).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(16).Gap(16).Children(func() {
-				BuildAppearancePage(a, c, p, m)
+				BuildAppearancePage(a, host, c, p, m)
 			})
 		})
 	}, 960, 2200)
@@ -114,7 +115,7 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	// 且 FontSmoothing 恢复为 false 并调用 SetFontSmoothing(false)。
 	resetAppliedSkinNil := false
 	bgClearedBeforeSkinClear := false
-	a.Bus.ApplySkinStudioID = func(id *string) bool {
+	host.ApplySkinStudioID = func(id *string) bool {
 		if id == nil {
 			resetAppliedSkinNil = true
 			bgClearedBeforeSkinClear = a.Prefs.ChatBackground == nil && !a.Prefs.GrainEnabled()

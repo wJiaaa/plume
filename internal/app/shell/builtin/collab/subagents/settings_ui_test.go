@@ -159,7 +159,7 @@ func TestSettingsScopeFilteringOverridesAndModelThinking(t *testing.T) {
 func TestSettingsEditorCreateEditRestoreDeleteAndDrafts(t *testing.T) {
 	h := newUITestHarness(t)
 	var trashed []string
-	h.app.TrashPathFn = func(path string) error {
+	h.app.Host.TrashPathFn = func(path string) error {
 		trashed = append(trashed, path)
 		return os.Remove(path)
 	}

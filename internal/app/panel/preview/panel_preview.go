@@ -33,17 +33,17 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 	}
 	clean := filepath.Clean(filePath)
 	a.ClosePanelAddMenu()
-	wasOpen := a.PanelOpen
-	prevActiveID := a.ActivePanelTabID
-	prevTabCount := len(a.PanelTabs)
-	a.PanelOpen = true
-	for _, tab := range a.PanelTabs {
+	wasOpen := a.Panels.PanelOpen
+	prevActiveID := a.Panels.ActivePanelTabID
+	prevTabCount := len(a.Panels.PanelTabs)
+	a.Panels.PanelOpen = true
+	for _, tab := range a.Panels.PanelTabs {
 		if tab.Kind == state.PanelPreview && tab.Preview != nil && filepath.Clean(tab.Preview.Path) == clean {
 			st := tab.Preview
 			prevShowSource := st.ShowSource
 			a.DropActiveStartTab()
-			a.ActivePanelTabID = tab.Id
-			a.PanelHeader.RevealActiveTab = true
+			a.Panels.ActivePanelTabID = tab.Id
+			a.Panels.PanelHeader.RevealActiveTab = true
 			if line > 0 {
 				st.TargetLine = line
 				st.RevealLine = line
@@ -78,8 +78,8 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 					a.refreshPreviewIfChanged(st)
 				}
 			}
-			if !wasOpen || prevActiveID != tab.Id || len(a.PanelTabs) != prevTabCount || st.ShowSource != prevShowSource {
-				a.Bus.SyncCurrentSessionPanelPersistence()
+			if !wasOpen || prevActiveID != tab.Id || len(a.Panels.PanelTabs) != prevTabCount || st.ShowSource != prevShowSource {
+				a.host.SyncCurrentSessionPanelPersistence()
 			}
 			if c != nil {
 				c.Invalidate()
@@ -88,7 +88,7 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 		}
 	}
 	rel := a.previewRelPath(clean)
-	a.NextPanelTabID++
+	a.Panels.NextPanelTabID++
 	st := &state.PreviewPanelState{
 		Path:       clean,
 		RelPath:    rel,
@@ -99,13 +99,13 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 		ShowSource: line > 0,
 	}
 	tab := &state.PanelTab{
-		Id:      a.NextPanelTabID,
+		Id:      a.Panels.NextPanelTabID,
 		Kind:    state.PanelPreview,
 		Preview: st,
 	}
 	a.InsertPanelTab(tab)
 	a.loadFilePreview(st)
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	a.host.SyncCurrentSessionPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -114,19 +114,19 @@ func (a *view) openFilePreviewAtLine(c *ui.Context, filePath string, line int) {
 // focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。
 func (a *view) focusPreviewPanel(c *ui.Context) {
 	a.ClosePanelAddMenu()
-	for i := len(a.PanelTabs) - 1; i >= 0; i-- {
-		if a.PanelTabs[i].Kind == state.PanelPreview {
-			target := a.PanelTabs[i]
+	for i := len(a.Panels.PanelTabs) - 1; i >= 0; i-- {
+		if a.Panels.PanelTabs[i].Kind == state.PanelPreview {
+			target := a.Panels.PanelTabs[i]
 			a.DropActiveStartTab()
-			a.PanelOpen = true
-			a.ActivePanelTabID = target.Id
+			a.Panels.PanelOpen = true
+			a.Panels.ActivePanelTabID = target.Id
 			if c != nil {
 				c.Invalidate()
 			}
 			return
 		}
 	}
-	a.Bus.OpenFilesPanel(c)
+	a.host.OpenFilesPanel(c)
 }
 
 type previewLoadOpts struct {
@@ -200,12 +200,12 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts prev
 		return
 	}
 	update := func(fn func()) {
-		if a.Update == nil {
+		if !a.RT.HasDispatch() {
 			return
 		}
-		a.Update(func() {
+		a.RT.Dispatch(func() {
 			fn()
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		})
 	}
 	commit := func(onStale, apply func()) {

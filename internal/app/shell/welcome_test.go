@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state/kit"
 )
 
@@ -31,7 +32,7 @@ func TestWelcomeGreetingBuckets(t *testing.T) {
 	}
 	for _, tc := range cases {
 		at := time.Date(2026, 11, 30, tc.hour, 15, 0, 0, time.Local)
-		if got := greeting(at); got != tc.want {
+		if got := chatrun.Greeting(at); got != tc.want {
 			t.Errorf("hour=%d: greeting=%q, want %q", tc.hour, got, tc.want)
 		}
 	}
@@ -46,7 +47,7 @@ func TestWelcomeLayoutTitleAndMascot(t *testing.T) {
 	if !h.tester.HasText("想聊点什么？") {
 		t.Fatalf("已接 Magpie 时欢迎页副标题应为「想聊点什么？」，画面上是 %q", h.tester.Texts())
 	}
-	for _, item := range welcomePrompts {
+	for _, item := range chatrun.WelcomePrompts {
 		if _, ok := h.tester.Find(item.Label); !ok {
 			t.Fatalf("找不到欢迎页建议芯片 %q，画面上是 %q", item.Label, h.tester.Texts())
 		}
@@ -62,7 +63,7 @@ func TestWelcomeLayoutTitleAndMascot(t *testing.T) {
 	}
 
 	// 左对齐与居中宽度：问候、副标题、输入框、首个建议芯片左缘对齐，且输入框宽度不超过 672px。
-	greetRect, ok := h.tester.Find(greeting(h.tester.Now()))
+	greetRect, ok := h.tester.Find(chatrun.Greeting(h.tester.Now()))
 	if !ok {
 		t.Fatal("找不到欢迎页问候语")
 	}
@@ -74,7 +75,7 @@ func TestWelcomeLayoutTitleAndMascot(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到输入框")
 	}
-	chip0, ok := h.tester.Find(welcomePrompts[0].Label)
+	chip0, ok := h.tester.Find(chatrun.WelcomePrompts[0].Label)
 	if !ok {
 		t.Fatal("找不到首个建议芯片")
 	}
@@ -157,14 +158,14 @@ func TestWelcomeLayoutTitleAndMascot(t *testing.T) {
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.tester.SetSize(640, 620)
 	h.settle()
-	compactGreet, ok := h.tester.Find(greeting(h.tester.Now()))
+	compactGreet, ok := h.tester.Find(chatrun.Greeting(h.tester.Now()))
 	if !ok {
 		t.Fatal("窄窗下找不到问候语")
 	}
 	if compactGreet.H >= greetRect.H {
 		t.Fatalf("compact 档问候字号应小于常规档：regularH=%.1f compactH=%.1f", greetRect.H, compactGreet.H)
 	}
-	for _, item := range welcomePrompts {
+	for _, item := range chatrun.WelcomePrompts {
 		r, ok := h.tester.Find(item.Label)
 		if !ok {
 			t.Fatalf("窄窗下找不到建议芯片 %q", item.Label)
@@ -181,37 +182,37 @@ func TestWelcomePromptChipFillCaretUndoAndSend(t *testing.T) {
 	h.settle()
 
 	// 点击第一个建议芯片：填入草稿、不自动发送、聚焦输入框且光标落在末尾。
-	if err := h.tester.Click(welcomePrompts[0].Label); err != nil {
+	if err := h.tester.Click(chatrun.WelcomePrompts[0].Label); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Frame()
 	if h.app.CurrentView() != nil {
 		t.Fatal("点击建议芯片应只填入草稿，不应直接发送")
 	}
-	if h.app.Input != welcomePrompts[0].Prompt {
-		t.Fatalf("点击「%s」后草稿应为 %q，实际 %q", welcomePrompts[0].Label, welcomePrompts[0].Prompt, h.app.Input)
+	if h.app.Composer.Input != chatrun.WelcomePrompts[0].Prompt {
+		t.Fatalf("点击「%s」后草稿应为 %q，实际 %q", chatrun.WelcomePrompts[0].Label, chatrun.WelcomePrompts[0].Prompt, h.app.Composer.Input)
 	}
 
 	// 紧接着直接打字应追加在末尾（证明焦点已回到输入框且光标位于末尾，而非开头）。
 	h.tester.Type(" 补充")
 	h.tester.Frame()
-	wantEdited := welcomePrompts[0].Prompt + " 补充"
-	if h.app.Input != wantEdited {
-		t.Fatalf("点完芯片后继续输入应追加到末尾：got %q, want %q", h.app.Input, wantEdited)
+	wantEdited := chatrun.WelcomePrompts[0].Prompt + " 补充"
+	if h.app.Composer.Input != wantEdited {
+		t.Fatalf("点完芯片后继续输入应追加到末尾：got %q, want %q", h.app.Composer.Input, wantEdited)
 	}
 
 	// 点击另一个建议芯片替换草稿，按 Cmd+Z 可撤销回上一份草稿。
-	if err := h.tester.Click(welcomePrompts[3].Label); err != nil {
+	if err := h.tester.Click(chatrun.WelcomePrompts[3].Label); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Frame()
-	if h.app.Input != welcomePrompts[3].Prompt {
-		t.Fatalf("点击「%s」应替换草稿，实际 %q", welcomePrompts[3].Label, h.app.Input)
+	if h.app.Composer.Input != chatrun.WelcomePrompts[3].Prompt {
+		t.Fatalf("点击「%s」应替换草稿，实际 %q", chatrun.WelcomePrompts[3].Label, h.app.Composer.Input)
 	}
 	h.tester.Key(ui.Cmd, ui.KeyZ)
 	h.tester.Frame()
-	if h.app.Input != wantEdited {
-		t.Fatalf("Cmd+Z 应撤销回点击芯片前的草稿：got %q, want %q", h.app.Input, wantEdited)
+	if h.app.Composer.Input != wantEdited {
+		t.Fatalf("Cmd+Z 应撤销回点击芯片前的草稿：got %q, want %q", h.app.Composer.Input, wantEdited)
 	}
 
 	// 按回车发出后进入对话并显示顶行标题；再按 Cmd+N 回到欢迎页并清空顶行标题。
@@ -220,13 +221,13 @@ func TestWelcomePromptChipFillCaretUndoAndSend(t *testing.T) {
 	close(h.model.next)
 	h.applyUntil("回复答完", func() bool { return h.app.CurrentView().Cancel == nil })
 	h.applyUntil("侧栏拿到标题", func() bool { return len(h.app.Sessions) == 1 })
-	if !h.app.hasActiveChatTitle() {
+	if !h.app.sessions.HasActiveChatTitle() {
 		t.Fatal("进入会话后顶行应显示标题")
 	}
 
 	h.tester.Key(ui.Cmd, ui.KeyN)
 	h.settle()
-	if h.app.hasActiveChatTitle() {
+	if h.app.sessions.HasActiveChatTitle() {
 		t.Fatal("Cmd+N 回到欢迎页后顶行不应显示标题")
 	}
 	if !h.tester.HasText("想聊点什么？") {
@@ -240,28 +241,28 @@ func TestWelcomeScrollAndReduceMotion(t *testing.T) {
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	// 很矮的窗口 + 多行草稿：欢迎页可滚动，滚到底部仍能看到建议芯片。
 	h.tester.SetSize(1000, 380)
-	h.app.Input = strings.Repeat("多行测试输入用来撑高输入框。\n", 9)
+	h.app.Composer.Input = strings.Repeat("多行测试输入用来撑高输入框。\n", 9)
 	h.tester.Frame()
 
-	if h.app.WelcomeScroll.MaxY <= 0 {
-		t.Fatalf("矮窗下多行输入时欢迎页应允许纵向滚动，MaxY=%.1f", h.app.WelcomeScroll.MaxY)
+	if h.app.Composer.WelcomeScroll.MaxY <= 0 {
+		t.Fatalf("矮窗下多行输入时欢迎页应允许纵向滚动，MaxY=%.1f", h.app.Composer.WelcomeScroll.MaxY)
 	}
 	// 在欢迎页空白处向下滚（避开多行文本域自身的滚动区），确认建议芯片滚入视口。
 	h.tester.Scroll(kit.RailWidth+kit.SidebarDefaultWidth+40, kit.MainToolbarHeight+40, 0, 400)
 	h.tester.Frame()
-	if h.app.WelcomeScroll.Y <= 0 {
-		t.Fatalf("向下滚动欢迎页应更新滚动偏移，Y=%.1f MaxY=%.1f", h.app.WelcomeScroll.Y, h.app.WelcomeScroll.MaxY)
+	if h.app.Composer.WelcomeScroll.Y <= 0 {
+		t.Fatalf("向下滚动欢迎页应更新滚动偏移，Y=%.1f MaxY=%.1f", h.app.Composer.WelcomeScroll.Y, h.app.Composer.WelcomeScroll.MaxY)
 	}
-	chip, ok := h.tester.Find(welcomePrompts[0].Label)
+	chip, ok := h.tester.Find(chatrun.WelcomePrompts[0].Label)
 	if !ok || chip.Y+chip.H > 380 {
 		t.Fatalf("滚到底部后建议芯片应在视口内可见：ok=%v rect=%v", ok, chip)
 	}
 
 	// 回到新对话时重置欢迎页滚动位置。
-	h.app.openSession("dummy")
-	h.app.openSession("")
-	if h.app.WelcomeScroll.Y != 0 {
-		t.Fatalf("切回新对话应重置欢迎页滚动偏移，实际 %.1f", h.app.WelcomeScroll.Y)
+	h.app.sessions.OpenSession("dummy")
+	h.app.sessions.OpenSession("")
+	if h.app.Composer.WelcomeScroll.Y != 0 {
+		t.Fatalf("切回新对话应重置欢迎页滚动偏移，实际 %.1f", h.app.Composer.WelcomeScroll.Y)
 	}
 }
 

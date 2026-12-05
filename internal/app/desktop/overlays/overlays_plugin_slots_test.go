@@ -72,23 +72,21 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "sess-active",
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT:        &state.Runtime{Plugins: reg},
 	}
-	a.Bus.ProjectNameForSession = func(session.Summary) string { return "" }
+	h := &Host{ProjectNameForSession: func(session.Summary) string { return "" }}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill().Children(func() {
-			(&view{App: a}).buildCmdKOverlay(c, p)
+			(&view{App: a, host: h}).buildCmdKOverlay(c, p)
 		})
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
 
 	// 1. 打开 Cmd+K 并按插件自定义关键字过滤，点击执行。
-	a.CmdKOpen = true
-	a.CmdKQuery = "dual-pane"
+	a.Overlays.CmdKOpen = true
+	a.Overlays.CmdKQuery = "dual-pane"
 	tester.Frame()
 	tester.Frame()
 	if stub.lastSID != "sess-active" {
@@ -101,21 +99,21 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 		t.Fatalf("点击插件 Cmd+K 条目失败: %v", err)
 	}
 	tester.Frame()
-	if stub.ran != 1 || a.CmdKOpen {
-		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：ran=%d open=%v", stub.ran, a.CmdKOpen)
+	if stub.ran != 1 || a.Overlays.CmdKOpen {
+		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：ran=%d open=%v", stub.ran, a.Overlays.CmdKOpen)
 	}
 
 	// 2. 再次打开 Cmd+K，通过回车执行聚焦条目。
-	a.CmdKOpen = true
-	a.CmdKQuery = "splitview"
-	a.CmdKActive = 0
+	a.Overlays.CmdKOpen = true
+	a.Overlays.CmdKQuery = "splitview"
+	a.Overlays.CmdKActive = 0
 	tester.Frame()
 	tester.Frame()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if stub.ran != 2 || a.CmdKOpen {
-		t.Fatalf("回车应执行插件 Cmd+K 条目并关闭面板：ran=%d open=%v", stub.ran, a.CmdKOpen)
+	if stub.ran != 2 || a.Overlays.CmdKOpen {
+		t.Fatalf("回车应执行插件 Cmd+K 条目并关闭面板：ran=%d open=%v", stub.ran, a.Overlays.CmdKOpen)
 	}
 }
 
@@ -132,7 +130,7 @@ func TestNotificationSuppressesSplitVisibleSessions(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "s-left",
-		LastWinW:  1280,
+		Overlays:  state.OverlayUIState{LastWinW: 1280},
 		Sessions: []session.Summary{
 			{ID: "s-left", Title: "左屏会话", MessageCount: 1},
 			{ID: "s-right", Title: "右屏会话", MessageCount: 1},
@@ -145,29 +143,29 @@ func TestNotificationSuppressesSplitVisibleSessions(t *testing.T) {
 				"s-bg":    state.ActivityDone,
 			},
 		},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT: &state.Runtime{Plugins: reg},
 	}
-	a.Bus.HasPendingApprovalForSession = func(string) bool { return false }
-	a.Bus.IsSessionVisible = func(sid string) bool { return sid == a.CurrentID }
+	h := &Host{
+		HasPendingApprovalForSession: func(string) bool { return false },
+		IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
+	}
 
 	m := locales.In("zh-Hans")
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 
 	// 双分屏中左右两屏均可见，未读结果仅统计后台会话 s-bg。
-	if got := UnreadNotificationCount(a); got != 1 {
+	if got := UnreadNotificationCount(a, h); got != 1 {
 		t.Fatalf("双分屏可见会话不应计入未读结果数，want=1 got=%d", got)
 	}
-	entries := NotificationEntries(a, m, p)
+	entries := NotificationEntries(a, h, m, p)
 	if len(entries) != 1 || entries[0].SessionID != "s-bg" {
 		t.Fatalf("通知菜单应仅展示不可见的后台完成会话，实际 %+v", entries)
 	}
 
 	// 窄屏退化期间 VisibleSessionIDs 仅保留当前焦点屏，隐藏的 s-right 恢复显示未读失败提醒。
 	stub.stageVis = []string{"s-left"}
-	a.LastWinW = 700
-	if got := UnreadNotificationCount(a); got != 2 {
+	a.Overlays.LastWinW = 700
+	if got := UnreadNotificationCount(a, h); got != 2 {
 		t.Fatalf("退化隐藏副屏后应恢复提示其未读失败，want=2 got=%d", got)
 	}
 }
@@ -241,22 +239,20 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"sess-1": {Id: "sess-1"},
 		},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT: &state.Runtime{Plugins: reg},
 	}
-	a.Bus.OpenSession = func(string) {}
-	a.EnvCard.SectionsMenu = false
+	h := &Host{OpenSession: func(string) {}}
+	a.Overlays.EnvCard.SectionsMenu = false
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill().Children(func() {
 			if !open {
-				BuildEnvironmentToggle(a, c, p)
+				BuildEnvironmentToggle(a, h, c, p)
 				return
 			}
-			BuildEnvironmentCard(a, c, a.Views["sess-1"], 1040, p)
-			BuildEnvironmentOverlays(a, c, p)
+			BuildEnvironmentCard(a, h, c, a.Views["sess-1"], 1040, p)
+			BuildEnvironmentOverlays(a, h, c, p)
 		})
 	}, 1040, 640)
 	tester.SetLocale("zh-Hans")
@@ -355,23 +351,23 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 				"sub-orphan": state.ActivityFailed,
 			},
 		},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT: &state.Runtime{Plugins: reg},
 	}
-	a.Bus.HasPendingApprovalForSession = func(sid string) bool { return sid == "sub-child" }
-	a.Bus.IsSessionVisible = func(sid string) bool { return sid == a.CurrentID }
-	a.Bus.OpenSession = func(sid string) { opened = append(opened, sid) }
+	h := &Host{
+		HasPendingApprovalForSession: func(sid string) bool { return sid == "sub-child" },
+		IsSessionVisible:             func(sid string) bool { return sid == a.CurrentID },
+		OpenSession:                  func(sid string) { opened = append(opened, sid) },
+	}
 
 	m := locales.In("zh-Hans")
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 
 	// 未读角标计数 = 1（归并到 parent-top 的 sub-child 审批） + 1（插件未读 cron-alert）= 2。
-	if got := UnreadNotificationCount(a); got != 2 {
+	if got := UnreadNotificationCount(a, h); got != 2 {
 		t.Fatalf("未读角标应合并子会话归并与插件未读项，want=2 got=%d", got)
 	}
 
-	entries := NotificationEntries(a, m, p)
+	entries := NotificationEntries(a, h, m, p)
 	// 预期 3 条：priority -2 插件 cron-alert、priority -1 归并至 parent-top（压过 parent-top 自身 running 优先级 2）、priority 5 插件 sub-msg（SessionID 也归一化至 parent-top）。
 	if len(entries) != 3 {
 		t.Fatalf("通知条目数不符，want=3 got=%+v", entries)
@@ -386,11 +382,11 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 	}
 
 	// 渲染通知菜单并分别点击插件通知项与归并后的父会话通知项。
-	a.NotifyMenuOpen = true
+	a.Overlays.NotifyMenuOpen = true
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill().Children(func() {
-			ui.Box(c.Key("notify-btn")).Size(28, 28).Bind(&a.NotifyBtnHandle)
-			(&view{App: a}).buildNotifyMenu(c, p)
+			ui.Box(c.Key("notify-btn")).Size(28, 28).Bind(&a.Overlays.NotifyBtnHandle)
+			(&view{App: a, host: h}).buildNotifyMenu(c, p)
 		})
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")
@@ -403,7 +399,7 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 		t.Fatalf("带 OnClick 的插件通知项应调用自定义回调：clicked=%d opened=%v", plug.pluginClicked, opened)
 	}
 
-	a.NotifyMenuOpen = true
+	a.Overlays.NotifyMenuOpen = true
 	tester.Frame()
 	if err := tester.Click("父顶层会话 · " + m.NotifyStatusApproval()); err != nil {
 		t.Fatalf("点击子会话归并后的父会话通知项失败: %v", err)

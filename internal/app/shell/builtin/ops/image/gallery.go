@@ -40,10 +40,8 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 	}
 	reduced := p.app != nil && p.app.ReduceMotion(c)
 
-	p.uiMu.Lock()
 	query := p.searchQuery
 	selectedID := p.selectedID
-	p.uiMu.Unlock()
 
 	st := p.Store()
 	groups := st.ListTopLevelByDay(query)
@@ -124,16 +122,12 @@ func (p *Plugin) buildGalleryHeader(c *ui.Context, pal theme.Palette, m locales.
 		ui.Text(c, m.GalleryCountLabel(total)).FontSize(theme.FontCaption).TextColor(pal.InkFaint)
 		ui.Spacer(c)
 
-		p.uiMu.Lock()
 		q := p.searchQuery
-		p.uiMu.Unlock()
 		inp := ui.TextInput(c.Key("gallery-search"), &q).Width(220).Height(30).Padding(0, 10).
 			Radius(pal.RBtn).Background(pal.Input).Border(1, pal.Line).TextColor(pal.Ink).
 			FontSize(theme.FontCaption).Placeholder(m.GallerySearchPlaceholder())
 		if inp.Changed() {
-			p.uiMu.Lock()
 			p.searchQuery = q
-			p.uiMu.Unlock()
 		}
 	})
 }
@@ -150,8 +144,8 @@ func (p *Plugin) buildGalleryGridCard(c *ui.Context, pal theme.Palette, m locale
 		ui.Column(c).FillWidth().Children(func() {
 			ui.Box(c).FillWidth().Height(148).Background(pal.Elevated).Clip().Center().Children(func() {
 				var bmp *ui.Bitmap
-				if p.app != nil && p.app.Bus.MediaThumbBitmapState != nil {
-					bmp, _ = p.app.Bus.MediaThumbBitmapState(rec.MediaPath, 800)
+				if p.shellHost.MediaThumbBitmapState != nil {
+					bmp, _ = p.shellHost.MediaThumbBitmapState(rec.MediaPath, 800)
 				}
 				if bmp != nil {
 					ui.Image(c, bmp).Absolute().Fill().Fit(ui.Cover)
@@ -166,10 +160,8 @@ func (p *Plugin) buildGalleryGridCard(c *ui.Context, pal theme.Palette, m locale
 		})
 	})
 	card.OnClick(func() {
-		p.uiMu.Lock()
 		p.selectedID = rec.ID
 		p.editDraft = ""
-		p.uiMu.Unlock()
 	})
 }
 
@@ -193,9 +185,7 @@ func (p *Plugin) buildGalleryDetailPane(c *ui.Context, pal theme.Palette, m loca
 				ui.Icon(c, icons.Close).Size(14, 14).TextColor(pal.InkMuted)
 			})
 			closeBtn.OnClick(func() {
-				p.uiMu.Lock()
 				p.selectedID = ""
-				p.uiMu.Unlock()
 			})
 		})
 
@@ -208,8 +198,8 @@ func (p *Plugin) buildGalleryDetailPane(c *ui.Context, pal theme.Palette, m loca
 					Radius(pal.RCard).Background(pal.Card).Border(1, pal.Line).Clip().Center().Cursor(ui.CursorPointer).Label(m.ImgGenMenuView())
 				previewBtn.Children(func() {
 					var bmp *ui.Bitmap
-					if p.app != nil && p.app.Bus.MediaThumbBitmapState != nil {
-						bmp, _ = p.app.Bus.MediaThumbBitmapState(rec.MediaPath, 800)
+					if p.shellHost.MediaThumbBitmapState != nil {
+						bmp, _ = p.shellHost.MediaThumbBitmapState(rec.MediaPath, 800)
 					}
 					if bmp != nil {
 						ui.Image(c, bmp).Absolute().Fill().Fit(ui.Contain)
@@ -230,13 +220,13 @@ func (p *Plugin) buildGalleryDetailPane(c *ui.Context, pal theme.Palette, m loca
 							OnClick: func() { p.locateInTranscript(rec) },
 						})
 					}
-					if sessRunning && p.app != nil && p.app.Bus.StopSession != nil {
+					if sessRunning && p.shellHost.StopSession != nil {
 						action.Button(c, pal, action.ButtonSpec{
 							Key:     "gallery-stop-" + rec.ID,
 							Label:   m.GalleryStopTurn(),
 							Tone:    action.ToneDanger,
 							Size:    action.SizeXS,
-							OnClick: func() { p.app.Bus.StopSession(rec.SessionID) },
+							OnClick: func() { p.shellHost.StopSession(rec.SessionID) },
 						})
 					}
 					action.Button(c, pal, action.ButtonSpec{
@@ -281,18 +271,14 @@ func (p *Plugin) buildGalleryDetailPane(c *ui.Context, pal theme.Palette, m loca
 }
 
 func (p *Plugin) buildGalleryInlineEditBox(c *ui.Context, pal theme.Palette, m locales.Messages, rec domain.Record) {
-	p.uiMu.Lock()
 	draft := p.editDraft
-	p.uiMu.Unlock()
 	ui.Column(c.Key("gallery-inline-edit")).FillWidth().Gap(6).Padding(10).
 		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
 		inp := ui.TextInput(c.Key("gallery-edit-input-"+rec.ID), &draft).FillWidth().Height(32).
 			Padding(0, 8).Radius(pal.RBtn).Background(pal.Input).Border(1, pal.Line).
 			TextColor(pal.Ink).FontSize(theme.FontCaption).Placeholder(m.GalleryEditPlaceholder()).Bind(&p.editHandle)
 		if inp.Changed() {
-			p.uiMu.Lock()
 			p.editDraft = draft
-			p.uiMu.Unlock()
 		}
 		action.Button(c, pal, action.ButtonSpec{
 			Key:   "gallery-edit-send-" + rec.ID,
@@ -301,9 +287,7 @@ func (p *Plugin) buildGalleryInlineEditBox(c *ui.Context, pal theme.Palette, m l
 			Size:  action.SizeXS,
 			OnClick: func() {
 				p.sendEditDraftToSession(m, rec, draft)
-				p.uiMu.Lock()
 				p.editDraft = ""
-				p.uiMu.Unlock()
 			},
 		})
 	})
@@ -342,9 +326,7 @@ func (p *Plugin) buildLineageRow(c *ui.Context, pal theme.Palette, kind string, 
 		})
 	})
 	btn.OnClick(func() {
-		p.uiMu.Lock()
 		p.selectedID = rec.ID
-		p.uiMu.Unlock()
 	})
 }
 

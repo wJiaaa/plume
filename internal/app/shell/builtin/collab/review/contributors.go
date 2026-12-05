@@ -149,21 +149,21 @@ func (p *Plugin) resolveTargetSessionID(sessionID string) string {
 }
 
 func (p *Plugin) sessionToolMetas(sessionID string) []prompt.ToolMeta {
-	if p.app == nil || p.app.Agent == nil || p.app.Agent.Registry() == nil {
+	if p.app == nil || p.app.RT.Agent == nil || p.app.RT.Agent.Registry() == nil {
 		return nil
 	}
 	var filter agent.SessionToolFilter
-	if p.app.AgentRuntime.Plugins != nil {
-		filter = p.app.AgentRuntime.Plugins.SessionToolFilter()
+	if p.app.RT.Plugins != nil {
+		filter = p.app.RT.Plugins.SessionToolFilter()
 	}
-	return p.app.Agent.Registry().ToolMetasForSession(sessionID, p.isTopLevelSession(sessionID), filter)
+	return p.app.RT.Agent.Registry().ToolMetasForSession(sessionID, p.isTopLevelSession(sessionID), filter)
 }
 
 func (p *Plugin) sessionScratchDir(sessionID string) string {
-	if p.app == nil || p.app.AgentRuntime.ScratchMgr == nil || strings.TrimSpace(sessionID) == "" {
+	if p.app == nil || p.app.RT.ScratchMgr == nil || strings.TrimSpace(sessionID) == "" {
 		return ""
 	}
-	dir, err := p.app.AgentRuntime.ScratchMgr.SessionDir(sessionID)
+	dir, err := p.app.RT.ScratchMgr.SessionDir(sessionID)
 	if err != nil {
 		return ""
 	}
@@ -181,12 +181,12 @@ func (p *Plugin) deliverReviewPrompt(sessionID, promptText string) bool {
 	if view == nil {
 		view = p.app.CurrentView()
 	}
-	if p.app.Bus.SendMessageToViewWithDelivery != nil {
-		p.app.Bus.SendMessageToViewWithDelivery(view, true, promptText, nil, nil, commands.DeliveryDefault, false)
+	if p.shellHost.SendMessageToViewWithDelivery != nil {
+		p.shellHost.SendMessageToViewWithDelivery(view, true, promptText, nil, nil, commands.DeliveryDefault, false)
 		return true
 	}
-	if p.app.Bus.SubmitComposer != nil {
-		p.app.Bus.SubmitComposer(promptText, false, nil)
+	if p.shellHost.SubmitComposer != nil {
+		p.shellHost.SubmitComposer(promptText, false, nil)
 		return true
 	}
 	return false

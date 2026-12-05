@@ -2,7 +2,6 @@
 package windows
 
 import (
-	"sync"
 	"testing"
 
 	"plume/internal/app/state"
@@ -15,7 +14,7 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	var expandingAtCallStart bool
 
 	a := &state.App{
-		Agent: &agent.Agent{},
+		RT: &state.Runtime{Agent: &agent.Agent{}},
 		Views: map[string]*state.SessionView{
 			"s1": {Id: "s1"},
 		},
@@ -25,21 +24,23 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	}
 	sw.EnsurePane().Composer.Input = "/hello"
 
-	a.Bus.ModelForSession = func(string) (state.ComposerModel, bool) {
-		return state.ComposerModel{Id: "m1"}, true
-	}
-	a.Bus.SaveCurrentDraft = func() {}
-	a.Bus.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-		sent = append(sent, rawText)
-	}
-	a.Bus.ExpandComposerForSessionAsync = func(_ string, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
-		expandingAtCallStart = sw.Expanding
-		// 模拟异步回调在 ExpandComposerForSessionAsync 返回 async=true 前即完成（快速调度/重入场景）。
-		onDone("expanded:"+raw, "", "")
-		return "", "", "", true
+	h := &Host{
+		ModelForSession: func(string) (state.ComposerModel, bool) {
+			return state.ComposerModel{Id: "m1"}, true
+		},
+		SaveCurrentDraft: func() {},
+		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+			sent = append(sent, rawText)
+		},
+		ExpandComposerForSessionAsync: func(_ string, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+			expandingAtCallStart = sw.Expanding
+			// 模拟异步回调在 ExpandComposerForSessionAsync 返回 async=true 前即完成（快速调度/重入场景）。
+			onDone("expanded:"+raw, "", "")
+			return "", "", "", true
+		},
 	}
 
-	SubmitSessionWindowComposer(a, sw, "/hello", false, nil)
+	SubmitSessionWindowComposer(a, h, sw, "/hello", false, nil)
 	if !expandingAtCallStart {
 		t.Fatalf("调用 ExpandComposerForSessionAsync 之前 sw.Expanding 必须已置为 true，以保证 happens-before 顺序")
 	}
@@ -52,13 +53,13 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 
 	// 验证二次发送未被锁死，且同步分支（async=false）返回后同样正确清零 sw.Expanding。
 	sw.EnsurePane().Composer.Input = "plain follow-up"
-	a.Bus.ExpandComposerForSessionAsync = func(_ string, raw string, _ func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+	h.ExpandComposerForSessionAsync = func(_ string, raw string, _ func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
 		if !sw.Expanding {
 			t.Errorf("进入同步展开分支前 sw.Expanding 也应已置为 true")
 		}
 		return raw, "", "", false
 	}
-	SubmitSessionWindowComposer(a, sw, "plain follow-up", false, nil)
+	SubmitSessionWindowComposer(a, h, sw, "plain follow-up", false, nil)
 	if sw.Expanding {
 		t.Fatalf("同步展开分支结束后 sw.Expanding 未清零")
 	}
@@ -67,11 +68,14 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	}
 }
 
-func TestExtraSessionVisibilityCheckAndConcurrentReads(t *testing.T) {
+// TestExtraSessionVisibilityCheckMainThreadOwnership 验证分屏可见性钩子（主线程独占，零锁）注册、命中与注销行为。
+func TestExtraSessionVisibilityCheckMainThreadOwnership(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-primary",
-		SessionWindows: map[string]*state.SessionPopoutWindow{
-			"sess-popout": {SessionID: "sess-popout"},
+		Panels: state.PanelHostState{
+			SessionWindows: map[string]*state.SessionPopoutWindow{
+				"sess-popout": {SessionID: "sess-popout"},
+			},
 		},
 	}
 	if !IsSessionVisible(a, "sess-primary") || !IsSessionVisible(a, "sess-popout") {
@@ -90,22 +94,6 @@ func TestExtraSessionVisibilityCheckAndConcurrentReads(t *testing.T) {
 		t.Fatal("注册双屏可见性检查钩子后，副屏会话应同时判定可见且侧栏高亮")
 	}
 
-	// 并发读写检查钩子在 -race 下必须零数据竞争。
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			_ = IsSessionVisible(a, "sess-secondary")
-			_ = IsSessionHighlightedInSidebar(a, "sess-secondary")
-		}()
-		go func() {
-			defer wg.Done()
-			SetExtraSessionVisibilityCheck(a, func(sid string) bool { return sid == "sess-secondary" })
-		}()
-	}
-	wg.Wait()
-
 	SetExtraSessionVisibilityCheck(a, nil)
 	if IsSessionVisible(a, "sess-secondary") {
 		t.Fatal("传入 nil 解除注册后不应继续命中旧可见性钩子")
@@ -118,7 +106,7 @@ func TestSubmitSessionWindowComposerCarriesAttachmentsAndQuotes(t *testing.T) {
 	var gotQuotes []state.DraftQuote
 
 	a := &state.App{
-		Agent: &agent.Agent{},
+		RT: &state.Runtime{Agent: &agent.Agent{}},
 		Views: map[string]*state.SessionView{
 			"s-att": {Id: "s-att"},
 		},
@@ -128,21 +116,128 @@ func TestSubmitSessionWindowComposerCarriesAttachmentsAndQuotes(t *testing.T) {
 	cp.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "shot.png", IsImage: true}}
 	cp.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "参考内容", From: "assistant"}}
 
-	a.Bus.ModelForSession = func(string) (state.ComposerModel, bool) {
-		return state.ComposerModel{Id: "m1"}, true
-	}
-	a.Bus.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, rawText string, atts []state.PendingAttachment, qs []state.DraftQuote, _ commands.Delivery, _ bool) {
-		gotText = rawText
-		gotAtts = atts
-		gotQuotes = qs
+	h := &Host{
+		ModelForSession: func(string) (state.ComposerModel, bool) {
+			return state.ComposerModel{Id: "m1"}, true
+		},
+		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, atts []state.PendingAttachment, qs []state.DraftQuote, _ commands.Delivery, _ bool) {
+			gotText = rawText
+			gotAtts = atts
+			gotQuotes = qs
+		},
 	}
 
 	// 允许空文本但携带附件/引文直接发送，发送后清空独立窗格附件与引文。
-	SubmitSessionWindowComposer(a, sw, "", false, nil)
+	SubmitSessionWindowComposer(a, h, sw, "", false, nil)
 	if gotText != "" || len(gotAtts) != 1 || gotAtts[0].Name != "shot.png" || len(gotQuotes) != 1 || gotQuotes[0].Id != "q-1" {
 		t.Fatalf("独立窗发送应完整透传附件与引文：text=%q atts=%+v quotes=%+v", gotText, gotAtts, gotQuotes)
 	}
 	if len(cp.Composer.Attachments) != 0 || len(cp.Composer.Quotes) != 0 {
 		t.Fatalf("独立窗发送后应清空待发附件与引文：atts=%d quotes=%d", len(cp.Composer.Attachments), len(cp.Composer.Quotes))
+	}
+}
+
+func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *testing.T) {
+	var sent []string
+	var pendingDone func(string, commands.Delivery, string)
+
+	a := &state.App{
+		RT:    &state.Runtime{Agent: &agent.Agent{}},
+		Views: map[string]*state.SessionView{"s-async": {Id: "s-async"}},
+	}
+	sw := &state.SessionPopoutWindow{SessionID: "s-async"}
+	cp := sw.EnsurePane()
+	cp.Composer.Input = "/cmd"
+	cp.Composer.Attachments = []state.PendingAttachment{{Id: "a1", Name: "first.png", IsImage: true}}
+	cp.Composer.Quotes = []state.DraftQuote{{Id: "q1", Text: "quote 1", From: "assistant"}}
+
+	h := &Host{
+		ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+			sent = append(sent, rawText)
+		},
+		ExpandComposerForSessionAsync: func(_ string, _ string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+			pendingDone = onDone
+			return "", "", "", true
+		},
+	}
+
+	// 仅修改附件（正文不变）：异步展开回调到达时不得清空新附件或发送旧内容。
+	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
+	cp.Composer.Attachments = []state.PendingAttachment{{Id: "a2", Name: "second.png", IsImage: true}}
+	pendingDone("expanded", "", "")
+	if sw.Expanding || len(sent) != 0 || len(cp.Composer.Attachments) != 1 || cp.Composer.Attachments[0].Id != "a2" {
+		t.Fatalf("独立窗异步展开期间附件被改后应中止发送并保留新附件：expanding=%v sent=%v atts=%+v", sw.Expanding, sent, cp.Composer.Attachments)
+	}
+
+	// 仅修改引用（正文不变）：同样应中止发送并保留新引用。
+	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
+	cp.Composer.Quotes = []state.DraftQuote{{Id: "q2", Text: "quote 2", From: "user"}}
+	pendingDone("expanded", "", "")
+	if sw.Expanding || len(sent) != 0 || len(cp.Composer.Quotes) != 1 || cp.Composer.Quotes[0].Id != "q2" {
+		t.Fatalf("独立窗异步展开期间引用被改后应中止发送并保留新引用：expanding=%v sent=%v quotes=%+v", sw.Expanding, sent, cp.Composer.Quotes)
+	}
+}
+
+func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s-shared",
+		Drafts: map[string]state.SessionDraft{
+			"s-shared": {
+				Text:        "hello",
+				Attachments: []state.PendingAttachment{{Id: "att-old", Name: "old.png", IsImage: true}},
+				Quotes:      []state.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}},
+			},
+		},
+		RT:    &state.Runtime{Agent: &agent.Agent{}},
+		Views: map[string]*state.SessionView{"s-shared": {Id: "s-shared"}},
+		Panels: state.PanelHostState{
+			SessionWindows: map[string]*state.SessionPopoutWindow{},
+		},
+	}
+	a.Composer.Input = "hello"
+	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-old", Name: "old.png", IsImage: true}}
+	a.Composer.Quotes = []state.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}}
+
+	sw := &state.SessionPopoutWindow{SessionID: "s-shared"}
+	cp := sw.EnsurePane()
+	cp.Composer.Input = "hello"
+	cp.Composer.Attachments = []state.PendingAttachment{{Id: "att-old", Name: "old.png", IsImage: true}}
+	cp.Composer.Quotes = []state.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}}
+	a.Panels.SessionWindows["s-shared"] = sw
+
+	// 1. 独立窗发送后清空输入：即使主窗正展示同一会话，也不得将主窗旧附件/引用回写到草稿，并应同步清空主窗媒体。
+	h := &Host{
+		ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+		ExpandComposerForSessionAsync: func(_ string, raw string, _ func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+			return raw, "", "", false
+		},
+		SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []state.PendingAttachment, []state.DraftQuote, commands.Delivery, bool) {
+		},
+	}
+	SubmitSessionWindowComposer(a, h, sw, "hello", false, nil)
+	if _, exists := a.Drafts["s-shared"]; exists {
+		t.Fatalf("独立窗发送清空后 a.Drafts 不得保留已发送附件或引文：got=%+v", a.Drafts["s-shared"])
+	}
+	if len(a.Composer.Attachments) != 0 || len(a.Composer.Quotes) != 0 {
+		t.Fatalf("主窗正显示同一会话时，独立窗发送后必须同步清空主窗已发附件与引文：atts=%+v quotes=%+v", a.Composer.Attachments, a.Composer.Quotes)
+	}
+
+	// 2. 反向同步：主窗同数量替换附件与引用（len 均为 1）且正文不变时，必须准确同步到独立窗。
+	a.Composer.Input = "same text"
+	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "a.png", IsImage: true}}
+	a.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "quote A", From: "user"}}
+	cp.Composer.Input = "same text"
+	cp.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "a.png", IsImage: true}}
+	cp.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "quote A", From: "user"}}
+
+	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-2", Name: "b.png", IsImage: true}}
+	a.Composer.Quotes = []state.DraftQuote{{Id: "q-2", Text: "quote B", From: "assistant"}}
+	PushDraftToSessionWindow(a, "s-shared", "same text")
+	if len(cp.Composer.Attachments) != 1 || cp.Composer.Attachments[0].Id != "att-2" {
+		t.Fatalf("同数量替换附件后独立窗未同步更新：got=%+v", cp.Composer.Attachments)
+	}
+	if len(cp.Composer.Quotes) != 1 || cp.Composer.Quotes[0].Id != "q-2" {
+		t.Fatalf("同数量替换引用后独立窗未同步更新：got=%+v", cp.Composer.Quotes)
 	}
 }

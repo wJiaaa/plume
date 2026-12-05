@@ -32,7 +32,7 @@ func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *
 			if !m.Done || m.Pace != nil {
 				m.Streamed = true
 			}
-			chatmd.ConfigureMarkdownOptionsForPane(a.App, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
+			chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
 			now := c.Now()
 			shown, wake := m.ReplyPrefix(now, a.ReduceMotion(c))
 			paced := shown < len(m.Text)
@@ -187,7 +187,7 @@ func (a *view) buildThinkingBlockFor(c *ui.Context, view *state.SessionView, cp 
 								LineHeight(1.5).TextColor(p.InkFaint).Selectable()
 						})
 					} else {
-						thinkMD := chatmd.OptionsForPane(a.App, c, cp, p, cwd, m.Id, chatmd.KindThinking)
+						thinkMD := chatmd.OptionsForPane(a.App, a.host.Markdown, c, cp, p, cwd, m.Id, chatmd.KindThinking)
 						markdown.View(paneKey(cp, c, "think-md-"+stateKey), m.Thinking, thinkMD)
 					}
 				})

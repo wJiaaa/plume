@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	panelframe "plume/internal/app/panel/frame"
+	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -33,7 +35,7 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	h.app.Sessions = []session.Summary{{ID: "s-rsz", ProjectID: "p-rsz", CWD: root, Title: "rsz-test"}}
 	h.app.CurrentID = "s-rsz"
 
-	h.app.openFilePreview(nil, bannerPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, bannerPath)
 	h.applyUntil("大图加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewImage && tab.Preview.Bitmap != nil
@@ -52,7 +54,7 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	origFitted := st.ImgView.FittedScale
 
 	// 1. 一键全屏放大面板（窗口宽度不变），验证 Services.Invalidate 驱动 1 帧后底栏百分比与 LastViewW 同步收敛且停止重绘。
-	h.app.setPanelMaximized(nil, true)
+	panelframe.SetPanelMaximized(&h.app.App, nil, true)
 	for range 6 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -115,7 +117,7 @@ func TestPreviewRevealHighlightClearsOnTailSlice(t *testing.T) {
 	h.app.CurrentID = "s-big"
 
 	// 跳行打开 >4 MiB 大文件（进入 PreviewSliceHead），先确认第 12 行被高亮。
-	h.app.openFilePreviewAtLine(nil, bigPath, 12)
+	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, nil, bigPath, 12)
 	h.applyUntil("大文件首段加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode && tab.Preview.TextTruncated && tab.Preview.Ed != nil
@@ -165,7 +167,7 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 	h.app.Sessions = []session.Summary{{ID: "s-srch", ProjectID: "p-srch", CWD: root, Title: "srch-test"}}
 	h.app.CurrentID = "s-srch"
 
-	h.app.openFilePreview(nil, fileA)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, fileA)
 	h.applyUntil("alpha.go 加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode
@@ -237,7 +239,7 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 	h.app.CurrentID = "s-md"
 
 	// 同时打开未改动对照文件与 Markdown 渲染态文件。
-	h.app.openFilePreview(nil, stillPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, stillPath)
 	h.applyUntil("unchanged.go 加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode
@@ -245,7 +247,7 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 	stillSt := h.app.ActivePanelTab().Preview
 	stillGen := stillSt.LoadGen
 
-	h.app.openFilePreview(nil, mdPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, mdPath)
 	h.applyUntil("notes.md 渲染态加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewMarkdown && !tab.Preview.ShowSource

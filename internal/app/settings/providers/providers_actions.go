@@ -41,16 +41,16 @@ func providerTestKey(providerID, targetModelID string) string {
 }
 
 func (a *view) testStore() *providerTestStore {
-	if s, ok := a.SettingsModels.ActiveTests.(*providerTestStore); ok && s != nil {
+	if s, ok := a.Settings.SettingsModels.ActiveTests.(*providerTestStore); ok && s != nil {
 		return s
 	}
 	s := &providerTestStore{runs: map[string]*providerTestRun{}}
-	a.SettingsModels.ActiveTests = s
+	a.Settings.SettingsModels.ActiveTests = s
 	return s
 }
 
 func (a *view) activeTestRun(providerID, targetModelID string) *providerTestRun {
-	s, ok := a.SettingsModels.ActiveTests.(*providerTestStore)
+	s, ok := a.Settings.SettingsModels.ActiveTests.(*providerTestStore)
 	if !ok || s == nil {
 		return nil
 	}
@@ -59,7 +59,7 @@ func (a *view) activeTestRun(providerID, targetModelID string) *providerTestRun 
 
 func (a *view) cancelProviderTest(providerID, targetModelID string) {
 	key := providerTestKey(providerID, targetModelID)
-	if s, ok := a.SettingsModels.ActiveTests.(*providerTestStore); ok && s != nil {
+	if s, ok := a.Settings.SettingsModels.ActiveTests.(*providerTestStore); ok && s != nil {
 		if run, exists := s.runs[key]; exists {
 			delete(s.runs, key)
 			if run.cancel != nil {
@@ -68,18 +68,18 @@ func (a *view) cancelProviderTest(providerID, targetModelID string) {
 		}
 	}
 	if targetModelID == "" {
-		delete(a.SettingsModels.TestingProviders, providerID)
+		delete(a.Settings.SettingsModels.TestingProviders, providerID)
 	} else {
-		delete(a.SettingsModels.TestingModels, key)
+		delete(a.Settings.SettingsModels.TestingModels, key)
 	}
 }
 
 // clearProviderTestResult 在连接参数变更、清密钥或删除/断开供应商时清理过时的测试状态，并取消进行中的旧探测。
 func (a *view) clearProviderTestResult(providerID string) {
 	a.cancelProviderTest(providerID, "")
-	delete(a.SettingsModels.ProviderTestResults, providerID)
+	delete(a.Settings.SettingsModels.ProviderTestResults, providerID)
 	prefix := providerID + "/"
-	if s, ok := a.SettingsModels.ActiveTests.(*providerTestStore); ok && s != nil {
+	if s, ok := a.Settings.SettingsModels.ActiveTests.(*providerTestStore); ok && s != nil {
 		for key, run := range s.runs {
 			if strings.HasPrefix(key, prefix) {
 				delete(s.runs, key)
@@ -89,14 +89,14 @@ func (a *view) clearProviderTestResult(providerID string) {
 			}
 		}
 	}
-	for key := range a.SettingsModels.TestingModels {
+	for key := range a.Settings.SettingsModels.TestingModels {
 		if strings.HasPrefix(key, prefix) {
-			delete(a.SettingsModels.TestingModels, key)
+			delete(a.Settings.SettingsModels.TestingModels, key)
 		}
 	}
-	for key := range a.SettingsModels.ModelTestResults {
+	for key := range a.Settings.SettingsModels.ModelTestResults {
 		if strings.HasPrefix(key, prefix) {
-			delete(a.SettingsModels.ModelTestResults, key)
+			delete(a.Settings.SettingsModels.ModelTestResults, key)
 		}
 	}
 }
@@ -137,14 +137,14 @@ func formatProviderTestToast(m locales.Messages, providerName, target string, re
 }
 
 func (a *view) runProviderTest(providerID, targetModelID string) {
-	if providerID == providers.ChatGPTProviderID && a.SettingsModels.ChatgptDeleting {
+	if providerID == providers.ChatGPTProviderID && a.Settings.SettingsModels.ChatgptDeleting {
 		return
 	}
 	p := a.findDisplayProvider(providerID)
 	if p == nil {
 		return
 	}
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	key := providerTestKey(providerID, targetModelID)
 	if targetModelID == "" {
 		if st.TestingProviders == nil {
@@ -187,23 +187,8 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 		target:    target,
 	}
 
-	update := a.Update
-	if update != nil {
-		go func() {
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-probeCtx.Done():
-					return
-				case <-ticker.C:
-					update(func() {})
-				}
-			}
-		}()
-	}
-
-	go func() {
+	rt := a.RT
+	run := func(async bool) {
 		defer cancel()
 		res := ops.TestProviderConnection(probeCtx, snap, targetModelID, client)
 		finish := func() {
@@ -218,27 +203,44 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 				a.rebuildModels()
 			}
 			if targetModelID == "" {
-				delete(a.SettingsModels.TestingProviders, providerID)
-				if a.SettingsModels.ProviderTestResults == nil {
-					a.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{}
+				delete(a.Settings.SettingsModels.TestingProviders, providerID)
+				if a.Settings.SettingsModels.ProviderTestResults == nil {
+					a.Settings.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{}
 				}
-				a.SettingsModels.ProviderTestResults[providerID] = res
+				a.Settings.SettingsModels.ProviderTestResults[providerID] = res
 			} else {
-				delete(a.SettingsModels.TestingModels, key)
-				if a.SettingsModels.ModelTestResults == nil {
-					a.SettingsModels.ModelTestResults = map[string]llm.ProviderTestResult{}
+				delete(a.Settings.SettingsModels.TestingModels, key)
+				if a.Settings.SettingsModels.ModelTestResults == nil {
+					a.Settings.SettingsModels.ModelTestResults = map[string]llm.ProviderTestResult{}
 				}
-				a.SettingsModels.ModelTestResults[key] = res
+				a.Settings.SettingsModels.ModelTestResults[key] = res
 			}
 			m := locales.In(i18n.Locale())
 			a.PushToast(formatProviderTestToast(m, snap.Name, target, res))
 		}
-		if update != nil {
-			update(finish)
-		} else {
-			finish()
+		if async {
+			rt.Dispatch(finish)
+			return
+		}
+		finish()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-probeCtx.Done():
+				return
+			case <-ticker.C:
+				rt.Dispatch(func() {})
+			}
 		}
 	}()
+	rt.Spawn(func() { run(true) })
 }
 
 func (a *view) runProviderFetchModels(providerID string) {
@@ -246,7 +248,7 @@ func (a *view) runProviderFetchModels(providerID string) {
 	if p == nil || p.ManagedBy != "" {
 		return
 	}
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	if st.FetchingProviders == nil {
 		st.FetchingProviders = map[string]bool{}
 	}
@@ -261,26 +263,26 @@ func (a *view) runProviderFetchModels(providerID string) {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		res := ops.FetchProviderModels(context.Background(), snap, client)
 		update(func() {
-			delete(a.SettingsModels.FetchingProviders, providerID)
+			delete(a.Settings.SettingsModels.FetchingProviders, providerID)
 			if !res.OK {
-				if a.SettingsModels.SelectedID == providerID {
-					a.SettingsModels.FetchError = res.Error
+				if a.Settings.SettingsModels.SelectedID == providerID {
+					a.Settings.SettingsModels.FetchError = res.Error
 				}
 				return
 			}
-			if a.SettingsOpen && a.SettingsSection == state.SecModels && a.SettingsModels.SelectedID == providerID {
-				a.SettingsModels.OpenFetchModal(providerID, res.Models)
+			if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecModels && a.Settings.SettingsModels.SelectedID == providerID {
+				a.Settings.SettingsModels.OpenFetchModal(providerID, res.Models)
 			}
 		})
 	}()
 }
 
 func (a *view) exportProvidersFile() {
-	if a.SaveFileDialog == nil || len(a.Providers) == 0 {
+	if a.Host.SaveFileDialog == nil || len(a.Providers) == 0 {
 		return
 	}
 	body, containsSecrets, err := transfer.SerializeProviderBundle(a.Providers)
@@ -288,7 +290,7 @@ func (a *view) exportProvidersFile() {
 		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return
 	}
-	saveFn, update := a.SaveFileDialog, a.Update
+	saveFn, update := a.Host.SaveFileDialog, a.RT.Dispatch
 	count := len(a.Providers)
 	go func() {
 		path, err := saveFn(mygo.SaveDialogOptions{
@@ -316,10 +318,10 @@ func (a *view) exportProvidersFile() {
 }
 
 func (a *view) openProviderImportPicker() {
-	if a.OpenFileDialog == nil {
+	if a.Host.OpenFileDialog == nil {
 		return
 	}
-	openFn, update := a.OpenFileDialog, a.Update
+	openFn, update := a.Host.OpenFileDialog, a.RT.Dispatch
 	existing := append([]llm.ProviderConfig(nil), a.Providers...)
 	go func() {
 		paths, err := openFn(mygo.OpenDialogOptions{
@@ -340,8 +342,8 @@ func (a *view) openProviderImportPicker() {
 				a.PushToast(ui.Toast{Title: ProviderImportProblemText(preview.Problem), Type: "error"})
 				return
 			}
-			if a.SettingsOpen && a.SettingsSection == state.SecModels {
-				a.SettingsModels.OpenImportModal(preview)
+			if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecModels {
+				a.Settings.SettingsModels.OpenImportModal(preview)
 			}
 		})
 	}()
@@ -358,9 +360,9 @@ func (a *view) confirmProviderImport(chosen []llm.ProviderConfig) {
 	}
 	a.Providers = providers
 	a.rebuildModels()
-	a.SettingsModels.ImportModal = nil
-	if cur := a.findDisplayProvider(a.SettingsModels.SelectedID); cur != nil {
-		a.SettingsModels.SyncEditorDraft(cur)
+	a.Settings.SettingsModels.ImportModal = nil
+	if cur := a.findDisplayProvider(a.Settings.SettingsModels.SelectedID); cur != nil {
+		a.Settings.SettingsModels.SyncEditorDraft(cur)
 	} else if len(a.Providers) > 0 {
 		a.selectSettingsProvider(a.Providers[0].ID)
 	}

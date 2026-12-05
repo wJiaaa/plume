@@ -33,13 +33,10 @@ type sftpUIState struct {
 const sftpTransferTimeout = 30 * time.Minute
 
 func (p *Plugin) pluginBaseCtx() context.Context {
-	p.mu.RLock()
-	base := p.runCtx
-	p.mu.RUnlock()
-	if base == nil {
-		return context.Background()
+	if st := p.life.Load(); st != nil && st.runCtx != nil {
+		return st.runCtx
 	}
-	return base
+	return context.Background()
 }
 
 func (p *Plugin) cancelSFTPOperation() {
@@ -169,10 +166,10 @@ func (p *Plugin) selectedSFTPEntry() (domain.SFTPEntry, bool) {
 }
 
 func (p *Plugin) pickAndUploadSFTP(m locales.Messages) {
-	if p.app == nil || p.app.OpenFileDialog == nil {
+	if p.app == nil || p.app.Host.OpenFileDialog == nil {
 		return
 	}
-	openFn := p.app.OpenFileDialog
+	openFn := p.app.Host.OpenFileDialog
 	go func() {
 		paths, err := openFn(mygo.OpenDialogOptions{Title: m.SshSftpUpload(), Multiple: true})
 		if err != nil || len(paths) == 0 {

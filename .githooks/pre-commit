@@ -152,7 +152,7 @@ launch() {
 }
 
 run_pkg_vet() {
-	(cd pkg && go vet ./...)
+	(cd pkg && CGO_ENABLED=0 go vet ./...)
 }
 
 run_pkg_tests() {
@@ -176,14 +176,14 @@ run_non_shell_full() {
 
 if [ "${PLUME_PRECOMMIT_FULL:-0}" = "1" ]; then
 	echo "pre-commit: [FULL] 并行执行双模块 vet + 全量单测（shell 分片并发，-p ${TEST_P}）"
-	launch "root-vet" go vet ./...
+	launch "root-vet" env CGO_ENABLED=0 go vet ./...
 	launch "pkg-vet" run_pkg_vet
 	launch "pkg-tests" run_pkg_tests
 	launch "root-tests" run_non_shell_full
 	launch "shell-sharded" python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell
 else
 	echo "pre-commit: 并行执行 go vet + 暂存子包增量单测（-p ${TEST_P}，缓存复用）"
-	launch "root-vet" go vet ./...
+	launch "root-vet" env CGO_ENABLED=0 go vet ./...
 	if [ "$pkg_touched" -eq 1 ]; then
 		launch "pkg-vet" run_pkg_vet
 	fi

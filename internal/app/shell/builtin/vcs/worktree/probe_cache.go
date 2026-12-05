@@ -12,6 +12,26 @@ import (
 
 const probeTTL = 10 * time.Second
 
+func (p *Plugin) updateSnaps(fn func(next map[string]sessionSnapshot)) {
+	for {
+		cur := p.snaps.Load()
+		size := 0
+		if cur != nil {
+			size = len(*cur)
+		}
+		next := make(map[string]sessionSnapshot, size+1)
+		if cur != nil {
+			for k, v := range *cur {
+				next[k] = v
+			}
+		}
+		fn(next)
+		if p.snaps.CompareAndSwap(cur, &next) {
+			return
+		}
+	}
+}
+
 func (p *Plugin) reloadConfigAndRecords() {
 	if p.engine == nil {
 		return
@@ -24,23 +44,30 @@ func (p *Plugin) reloadConfigAndRecords() {
 	if err != nil {
 		all = map[string]wt.SessionRecord{}
 	}
-	p.mu.Lock()
-	p.cfg = cfg
-	next := make(map[string]sessionSnapshot, len(all))
-	for sid, rec := range all {
-		prev := p.snaps[sid]
-		prev.Record = rec
-		next[sid] = prev
+	cfgCopy := cfg
+	p.cfg.Store(&cfgCopy)
+	for {
+		cur := p.snaps.Load()
+		next := make(map[string]sessionSnapshot, len(all))
+		for sid, rec := range all {
+			var prev sessionSnapshot
+			if cur != nil {
+				prev = (*cur)[sid]
+			}
+			prev.Record = rec
+			next[sid] = prev
+		}
+		if p.snaps.CompareAndSwap(cur, &next) {
+			return
+		}
 	}
-	p.snaps = next
-	p.mu.Unlock()
 }
 
 func (p *Plugin) currentConfig() wt.Config {
-	p.mu.RLock()
-	cfg := p.cfg
-	p.mu.RUnlock()
-	return cfg.Normalize()
+	if cfg := p.cfg.Load(); cfg != nil {
+		return cfg.Normalize()
+	}
+	return wt.DefaultConfig()
 }
 
 func (p *Plugin) snapshotOf(sessionID string) (sessionSnapshot, bool) {
@@ -48,10 +75,11 @@ func (p *Plugin) snapshotOf(sessionID string) (sessionSnapshot, bool) {
 	if sid == "" {
 		return sessionSnapshot{}, false
 	}
-	p.mu.RLock()
-	snap, ok := p.snaps[sid]
-	p.mu.RUnlock()
-	return snap, ok
+	if cur := p.snaps.Load(); cur != nil {
+		snap, ok := (*cur)[sid]
+		return snap, ok
+	}
+	return sessionSnapshot{}, false
 }
 
 func (p *Plugin) setRecordSnapshot(sessionID string, rec wt.SessionRecord, probe *wt.ProbeStatus) {
@@ -59,15 +87,16 @@ func (p *Plugin) setRecordSnapshot(sessionID string, rec wt.SessionRecord, probe
 	if sid == "" {
 		return
 	}
-	p.mu.Lock()
-	snap := p.snaps[sid]
-	snap.Record = rec
-	if probe != nil {
-		snap.Probe = *probe
-		snap.ProbedAt = time.Now()
-	}
-	p.snaps[sid] = snap
-	p.mu.Unlock()
+	now := time.Now()
+	p.updateSnaps(func(next map[string]sessionSnapshot) {
+		snap := next[sid]
+		snap.Record = rec
+		if probe != nil {
+			snap.Probe = *probe
+			snap.ProbedAt = now
+		}
+		next[sid] = snap
+	})
 }
 
 func (p *Plugin) removeSnapshot(sessionID string) {
@@ -75,22 +104,22 @@ func (p *Plugin) removeSnapshot(sessionID string) {
 	if sid == "" {
 		return
 	}
-	p.mu.Lock()
-	delete(p.snaps, sid)
-	delete(p.probing, sid)
-	p.mu.Unlock()
-	p.uiMu.Lock()
-	for k := range p.composer.menuAnchors {
-		if k == sid || strings.HasSuffix(k, ":"+sid) {
-			delete(p.composer.menuAnchors, k)
+	p.updateSnaps(func(next map[string]sessionSnapshot) {
+		delete(next, sid)
+	})
+	p.probing.Delete(sid)
+	p.runUI(func() {
+		for k := range p.composer.menuAnchors {
+			if k == sid || strings.HasSuffix(k, ":"+sid) {
+				delete(p.composer.menuAnchors, k)
+			}
 		}
-	}
-	if p.composer.menuSessionID == sid {
-		p.composer.menuOpen = false
-		p.composer.menuSessionID = ""
-		p.composer.menuSlotKey = ""
-	}
-	p.uiMu.Unlock()
+		if p.composer.menuSessionID == sid {
+			p.composer.menuOpen = false
+			p.composer.menuSessionID = ""
+			p.composer.menuSlotKey = ""
+		}
+	})
 }
 
 func (p *Plugin) refreshProbeAsync(sessionID string) {
@@ -98,36 +127,28 @@ func (p *Plugin) refreshProbeAsync(sessionID string) {
 	if sid == "" || p.engine == nil || !p.enabled.Load() {
 		return
 	}
-	p.mu.Lock()
-	if p.probing[sid] {
-		p.mu.Unlock()
-		return
-	}
-	snap, ok := p.snaps[sid]
+	snap, ok := p.snapshotOf(sid)
 	if !ok || !snap.Record.HasActiveWorktree() {
-		p.mu.Unlock()
 		return
 	}
-	p.probing[sid] = true
+	if _, already := p.probing.LoadOrStore(sid, struct{}{}); already {
+		return
+	}
 	rec := snap.Record
-	p.mu.Unlock()
 
 	go func() {
-		defer func() {
-			p.mu.Lock()
-			delete(p.probing, sid)
-			p.mu.Unlock()
-		}()
+		defer p.probing.Delete(sid)
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 5*time.Second)
 		defer cancel()
 		st := wt.ProbeSession(ctx, rec)
-		p.mu.Lock()
-		if cur, exists := p.snaps[sid]; exists {
-			cur.Probe = st
-			cur.ProbedAt = time.Now()
-			p.snaps[sid] = cur
-		}
-		p.mu.Unlock()
+		now := time.Now()
+		p.updateSnaps(func(next map[string]sessionSnapshot) {
+			if cur, exists := next[sid]; exists {
+				cur.Probe = st
+				cur.ProbedAt = now
+				next[sid] = cur
+			}
+		})
 		p.requestRepaint()
 	}()
 }
@@ -175,8 +196,8 @@ func (p *Plugin) collectSessionIDs(ctx context.Context, snapExisting, snapActive
 	if p.app == nil {
 		return existing, active, false
 	}
-	if p.app.Store != nil {
-		if list, err := p.app.Store.List(ctx); err == nil {
+	if p.app.RT != nil && p.app.RT.Store != nil {
+		if list, err := p.app.RT.Store.List(ctx); err == nil {
 			for _, s := range list {
 				existing[s.ID] = true
 				if !s.Archived {
@@ -242,41 +263,34 @@ func (p *Plugin) refreshManagedListWithSnapshot(activeSnap map[string]bool) {
 	if p.engine == nil {
 		return
 	}
-	p.uiMu.Lock()
-	if p.settings.loadingList {
-		p.uiMu.Unlock()
+	if !p.loadingList.CompareAndSwap(false, true) {
 		return
 	}
-	p.settings.loadingList = true
-	p.uiMu.Unlock()
 
 	go func() {
+		defer p.loadingList.Store(false)
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 10*time.Second)
 		defer cancel()
 		_, active, ok := p.collectSessionIDs(ctx, nil, activeSnap)
 		if !ok {
-			p.uiMu.Lock()
-			p.settings.loadingList = false
-			p.uiMu.Unlock()
 			p.requestRepaint()
 			return
 		}
 		list, err := p.engine.ListManaged(ctx, active)
-		p.mu.Lock()
 		if err == nil {
-			p.managed = list
-			for _, item := range list {
-				p.snaps[item.SessionID] = sessionSnapshot{
-					Record:   item.Record,
-					Probe:    item.Probe,
-					ProbedAt: time.Now(),
+			cp := append([]wt.ManagedWorktree(nil), list...)
+			p.managed.Store(&cp)
+			now := time.Now()
+			p.updateSnaps(func(next map[string]sessionSnapshot) {
+				for _, item := range list {
+					next[item.SessionID] = sessionSnapshot{
+						Record:   item.Record,
+						Probe:    item.Probe,
+						ProbedAt: now,
+					}
 				}
-			}
+			})
 		}
-		p.mu.Unlock()
-		p.uiMu.Lock()
-		p.settings.loadingList = false
-		p.uiMu.Unlock()
 		p.requestRepaint()
 	}()
 }
@@ -300,15 +314,22 @@ func (p *Plugin) SyncProjectSnapshotsOnUI() {
 			enabled[clean] = on
 		}
 	}
-	runInit := p.app.Bus.RunWorktreeInit
-
-	p.mu.Lock()
-	p.projEnabledSnap = enabled
-	p.projRootSnap = roots
-	if runInit != nil {
-		p.runInitSnap = runInit
+	runInit := p.shellHost.RunWorktreeInit
+	for {
+		cur := p.projSnap.Load()
+		mergedInit := runInit
+		if mergedInit == nil && cur != nil {
+			mergedInit = cur.runInit
+		}
+		next := &wtProjectSnapshots{
+			enabled: enabled,
+			roots:   roots,
+			runInit: mergedInit,
+		}
+		if p.projSnap.CompareAndSwap(cur, next) {
+			return
+		}
 	}
-	p.mu.Unlock()
 }
 
 func (p *Plugin) recordProjectPrefSnapshot(pid string, wtEnabled bool, projRoot string, runInit func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)) {
@@ -316,31 +337,46 @@ func (p *Plugin) recordProjectPrefSnapshot(pid string, wtEnabled bool, projRoot 
 	if clean == "" {
 		return
 	}
-	p.mu.Lock()
-	if p.projEnabledSnap == nil {
-		p.projEnabledSnap = map[string]bool{}
+	for {
+		cur := p.projSnap.Load()
+		enabled := map[string]bool{}
+		roots := map[string]string{}
+		var nextInit func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+		if cur != nil {
+			for k, v := range cur.enabled {
+				enabled[k] = v
+			}
+			for k, v := range cur.roots {
+				roots[k] = v
+			}
+			nextInit = cur.runInit
+		}
+		enabled[clean] = wtEnabled
+		if projRoot != "" {
+			roots[clean] = projRoot
+		}
+		if runInit != nil {
+			nextInit = runInit
+		}
+		if p.projSnap.CompareAndSwap(cur, &wtProjectSnapshots{
+			enabled: enabled,
+			roots:   roots,
+			runInit: nextInit,
+		}) {
+			return
+		}
 	}
-	if p.projRootSnap == nil {
-		p.projRootSnap = map[string]string{}
-	}
-	p.projEnabledSnap[clean] = wtEnabled
-	if projRoot != "" {
-		p.projRootSnap[clean] = projRoot
-	}
-	if runInit != nil {
-		p.runInitSnap = runInit
-	}
-	p.mu.Unlock()
 }
 
 func (p *Plugin) lookupProjectPrefSnapshot(pid string) (wtEnabled bool, hasSnap bool, projRoot string, runInit func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)) {
 	clean := strings.TrimSpace(pid)
-	p.mu.RLock()
-	if clean != "" {
-		wtEnabled, hasSnap = p.projEnabledSnap[clean]
-		projRoot = p.projRootSnap[clean]
+	cur := p.projSnap.Load()
+	if cur == nil {
+		return false, false, "", nil
 	}
-	runInit = p.runInitSnap
-	p.mu.RUnlock()
-	return wtEnabled, hasSnap, projRoot, runInit
+	if clean != "" {
+		wtEnabled, hasSnap = cur.enabled[clean]
+		projRoot = cur.roots[clean]
+	}
+	return wtEnabled, hasSnap, projRoot, cur.runInit
 }

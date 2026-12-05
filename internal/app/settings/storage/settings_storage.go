@@ -1,4 +1,4 @@
-// settings_storage.go 负责存储空间统计清理与关于页（含 Plume 品牌 Logo 与应用更新状态）。
+// settings_storage.go 负责存储空间统计与按时间/范围批量清理逻辑及页面渲染。
 package storage
 
 import (
@@ -17,21 +17,21 @@ import (
 )
 
 func (a *view) refreshStorageInfo() {
-	if a.Store == nil || a.StorageLoading {
+	if (a.RT == nil || a.RT.Store == nil) || a.Settings.StorageLoading {
 		return
 	}
-	a.StorageLoading = true
-	store, update := a.Store, a.Update
+	a.Settings.StorageLoading = true
+	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		stats, err := store.StorageInfo(context.Background())
 		update(func() {
-			a.StorageLoading = false
+			a.Settings.StorageLoading = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.SettingsStorageLoadFailed(err.Error()), Type: "error"})
 				return
 			}
-			a.StorageStats = stats
-			a.StorageLoaded = true
+			a.Settings.StorageStats = stats
+			a.Settings.StorageLoaded = true
 		})
 	}()
 }
@@ -46,25 +46,25 @@ func (a *view) cleanupDeletedSessions(ids []string) {
 	for _, id := range ids {
 		idSet[id] = true
 		if view := a.Views[id]; view != nil {
-			a.Bus.DisposeSessionView(view)
+			a.host.DisposeSessionView(view)
 			delete(a.Views, id)
 		}
 		delete(a.Drafts, id)
-		delete(a.SessionUIStore, id)
-		a.Bus.SetSessionActivity(id, state.ActivityNone)
+		delete(a.Composer.SessionUIStore, id)
+		a.host.SetSessionActivity(id, state.ActivityNone)
 		if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == id {
 			a.CloseSessionMenu()
 		}
-		if a.RevertConfirm != nil && a.RevertConfirm.SessionID == id {
-			a.RevertConfirm = nil
+		if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID == id {
+			a.Overlays.RevertConfirm = nil
 		}
-		a.Bus.OnSessionArchivedOrDeleted(id, true, false)
-		a.Bus.PruneHistorySession(id)
+		a.host.OnSessionArchivedOrDeleted(id, true, false)
+		a.host.PruneHistorySession(id)
 		if a.CurrentID == id {
 			currentRemoved = true
 		}
 	}
-	a.Bus.RemoveCollapsedThread(ids...)
+	a.host.RemoveCollapsedThread(ids...)
 	kept := a.Sessions[:0]
 	for _, s := range a.Sessions {
 		if !idSet[s.ID] {
@@ -74,37 +74,37 @@ func (a *view) cleanupDeletedSessions(ids []string) {
 	a.Sessions = kept
 	if currentRemoved {
 		a.CurrentID = ""
-		a.WelcomeShown++
-		a.Bus.RestoreDraft("")
-		a.Bus.RestoreSessionPanelState("")
-		a.Bus.OnWorkspaceChanged()
-		a.Bus.SyncSessionModelAndEffortOnSwitch()
+		a.Composer.WelcomeShown++
+		a.host.RestoreDraft("")
+		a.host.RestoreSessionPanelState("")
+		a.host.OnWorkspaceChanged()
+		a.host.SyncSessionModelAndEffortOnSwitch()
 	}
 	a.SyncKeepAwake()
-	if a.RefreshTray != nil {
-		a.RefreshTray()
+	if a.Host.RefreshTray != nil {
+		a.Host.RefreshTray()
 	}
 }
 
 func (a *view) purgeSessionsOlderThan(days int) {
-	if a.Store == nil || a.StoragePurgeBusy {
+	if (a.RT == nil || a.RT.Store == nil) || a.Settings.StoragePurgeBusy {
 		return
 	}
-	a.StoragePurgeBusy = true
+	a.Settings.StoragePurgeBusy = true
 	cutoff := time.Now().AddDate(0, 0, -days).UnixMilli()
-	store, update := a.Store, a.Update
+	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		ids, err := store.PurgeBeforeIDs(context.Background(), cutoff)
 		update(func() {
-			a.StoragePurgeBusy = false
+			a.Settings.StoragePurgeBusy = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
 				return
 			}
 			a.cleanupDeletedSessions(ids)
-			a.Bus.ForgetSessionScratchAsync(ids...)
-			a.Bus.GarbageCollectMediaAsync()
-			a.Bus.ReloadSessions()
+			a.host.ForgetSessionScratchAsync(ids...)
+			a.host.GarbageCollectMediaAsync()
+			a.host.ReloadSessions()
 			a.refreshStorageInfo()
 			if len(ids) == 0 {
 				a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeNone(days)})
@@ -116,10 +116,10 @@ func (a *view) purgeSessionsOlderThan(days int) {
 }
 
 func (a *view) deleteAllArchivedSessions() {
-	if a.Store == nil || a.ArchivedClearBusy {
+	if (a.RT == nil || a.RT.Store == nil) || a.Settings.ArchivedClearBusy {
 		return
 	}
-	a.ArchivedClearBusy = true
+	a.Settings.ArchivedClearBusy = true
 	for _, s := range a.Sessions {
 		if s.Archived {
 			if view := a.Views[s.ID]; view != nil && view.Cancel != nil {
@@ -127,20 +127,20 @@ func (a *view) deleteAllArchivedSessions() {
 			}
 		}
 	}
-	store, update := a.Store, a.Update
+	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		ids, err := store.DeleteAllArchived(context.Background())
 		update(func() {
-			a.ArchivedClearBusy = false
+			a.Settings.ArchivedClearBusy = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.SettingsArchivedClearFailed(err.Error()), Type: "error"})
 				return
 			}
 			a.cleanupDeletedSessions(ids)
-			a.Bus.ForgetSessionScratchAsync(ids...)
-			a.Bus.GarbageCollectMediaAsync()
-			a.ArchivedSelectMode = false
-			clear(a.ArchivedSelected)
+			a.host.ForgetSessionScratchAsync(ids...)
+			a.host.GarbageCollectMediaAsync()
+			a.Settings.ArchivedSelectMode = false
+			clear(a.Settings.ArchivedSelected)
 			a.refreshStorageInfo()
 			if len(ids) > 0 {
 				a.PushToast(ui.Toast{Title: locales.SettingsArchivedClearDone(len(ids)), Type: "success"})
@@ -163,9 +163,9 @@ func formatBytes(n int64) string {
 }
 
 func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messages) {
-	stats := a.StorageStats
+	stats := a.Settings.StorageStats
 	summary := m.SettingsStorageLoading()
-	if a.StorageLoaded {
+	if a.Settings.StorageLoaded {
 		summary = m.SettingsStorageSummary(formatBytes(stats.SizeBytes), stats.SessionCount, stats.ArchivedCount, stats.MessageCount)
 	}
 	kit.SettingsSectionBlock(c, m.SettingsStorageRecordsGroup(), p, func() {
@@ -178,7 +178,7 @@ func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messag
 			})
 		})
 		kit.SettingsRow(c, m.SettingsStorageUsageTitle(), summary, p, func() {
-			kit.SettingsButton(c, "storage-export-all", m.SettingsStorageExportAll(), p, a.Bus.ExportAllSQLite)
+			kit.SettingsButton(c, "storage-export-all", m.SettingsStorageExportAll(), p, a.host.ExportAllSQLite)
 		})
 	})
 
@@ -196,12 +196,12 @@ func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messag
 		ui.Box(c).FillWidth().Padding(0, 16, 14, 16).Children(func() {
 			form.DateRangePicker(c, p, form.DateRangeSpec{
 				Key:        "storage-date-range",
-				Start:      &a.StorageDateStart,
-				End:        &a.StorageDateEnd,
+				Start:      &a.Settings.StorageDateStart,
+				End:        &a.Settings.StorageDateEnd,
 				StartLabel: m.SettingsStorageDateStart(),
 				EndLabel:   m.SettingsStorageDateEnd(),
-				ErrorText:  a.StorageDateErr,
-				OnChange:   func() { a.StorageDateErr = "" },
+				ErrorText:  a.Settings.StorageDateErr,
+				OnChange:   func() { a.Settings.StorageDateErr = "" },
 				Presets: []form.DateRangePreset{
 					{Key: "7d", Label: m.SettingsStorageDatePreset(7), Days: 7},
 					{Key: "30d", Label: m.SettingsStorageDatePreset(30), Days: 30},
@@ -213,29 +213,29 @@ func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messag
 }
 
 func (a *view) purgeSessionsInDateRange() {
-	if a.Store == nil || a.StorageRangeBusy {
+	if (a.RT == nil || a.RT.Store == nil) || a.Settings.StorageRangeBusy {
 		return
 	}
-	startMs, endMs, ok := form.ParseDateRange(a.StorageDateStart, a.StorageDateEnd)
+	startMs, endMs, ok := form.ParseDateRange(a.Settings.StorageDateStart, a.Settings.StorageDateEnd)
 	if !ok {
-		a.StorageDateErr = locales.SettingsStorageDateInvalid()
+		a.Settings.StorageDateErr = locales.SettingsStorageDateInvalid()
 		return
 	}
-	a.StorageDateErr = ""
-	a.StorageRangeBusy = true
-	store, update := a.Store, a.Update
+	a.Settings.StorageDateErr = ""
+	a.Settings.StorageRangeBusy = true
+	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		ids, err := store.PurgeBetweenIDs(context.Background(), startMs, endMs)
 		update(func() {
-			a.StorageRangeBusy = false
+			a.Settings.StorageRangeBusy = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
 				return
 			}
 			a.cleanupDeletedSessions(ids)
-			a.Bus.ForgetSessionScratchAsync(ids...)
-			a.Bus.GarbageCollectMediaAsync()
-			a.Bus.ReloadSessions()
+			a.host.ForgetSessionScratchAsync(ids...)
+			a.host.GarbageCollectMediaAsync()
+			a.host.ReloadSessions()
 			a.refreshStorageInfo()
 			if len(ids) == 0 {
 				a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeRangeNone()})

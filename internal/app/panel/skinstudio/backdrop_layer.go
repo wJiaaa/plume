@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 
@@ -18,46 +18,40 @@ import (
 )
 
 type backdropRuntime struct {
-	mu      sync.Mutex
-	gen     uint64
+	gen     atomic.Uint64
 	cache   *backdrop.Cache
 	loading map[string]bool
 	failed  map[string]bool
 }
 
-var (
-	backdropRuntimesMu sync.Mutex
-	backdropRuntimes   = map[*state.App]*backdropRuntime{}
-)
-
-func backdropRuntimeFor(a *state.App) *backdropRuntime {
-	backdropRuntimesMu.Lock()
-	defer backdropRuntimesMu.Unlock()
-	if rt, ok := backdropRuntimes[a]; ok && rt != nil {
-		return rt
+func (h *Host) ensureBackdropRuntime() *backdropRuntime {
+	if h.backdrop == nil {
+		h.backdrop = &backdropRuntime{
+			cache:   backdrop.NewCache(12),
+			loading: map[string]bool{},
+			failed:  map[string]bool{},
+		}
 	}
-	rt := &backdropRuntime{
-		cache:   backdrop.NewCache(12),
-		loading: map[string]bool{},
-		failed:  map[string]bool{},
-	}
-	backdropRuntimes[a] = rt
-	return rt
+	return h.backdrop
 }
 
-// ClearBackdropCache 释放指定应用实例的背景离屏烘焙缓存并递增世代号（防止后台加载竞态回写旧图）。
-func ClearBackdropCache(a *state.App) {
-	if a == nil {
+func (a *view) notifyPopout() {
+	if a.host != nil && a.host.NotifyPopoutWindows != nil {
+		a.host.NotifyPopoutWindows()
+	}
+}
+
+// ClearBackdropCache 释放指定 Host 持有的背景离屏烘焙缓存并递增世代号（防止后台加载竞态回写旧图）。
+func ClearBackdropCache(h *Host) {
+	if h == nil {
 		return
 	}
-	rt := backdropRuntimeFor(a)
-	rt.mu.Lock()
-	rt.gen++
+	rt := h.ensureBackdropRuntime()
+	rt.gen.Add(1)
 	oldCache := rt.cache
 	rt.cache = backdrop.NewCache(12)
 	clear(rt.loading)
 	clear(rt.failed)
-	rt.mu.Unlock()
 	if oldCache != nil {
 		oldCache.Clear()
 	}
@@ -112,12 +106,9 @@ func (a *view) buildBackdropLayer(c *ui.Context, p theme.Palette, scope string) 
 		return
 	}
 
-	rt := backdropRuntimeFor(a.App)
+	rt := a.host.ensureBackdropRuntime()
 	engineEff := backdrop.Effect(eff.Effect)
-	rt.mu.Lock()
-	cache := rt.cache
-	rt.mu.Unlock()
-	src, bmp, _, _, ok := cache.Lookup(eff.CacheKey, engineEff)
+	src, bmp, _, _, ok := rt.cache.Lookup(eff.CacheKey, engineEff)
 	if !ok {
 		src, bmp = a.loadBackdropResource(rt, eff, engineEff)
 	}
@@ -186,15 +177,12 @@ func readSafeGlobalBackdropFile(dataDir, filePath string) ([]byte, error) {
 
 func (a *view) loadBackdropResource(rt *backdropRuntime, eff background.EffectiveLayer, engineEff backdrop.Effect) (ui.ImageSource, *ui.Bitmap) {
 	entryKey := backdrop.EntryKey(eff.CacheKey, engineEff)
-	rt.mu.Lock()
 	if rt.failed[entryKey] || rt.loading[entryKey] {
-		rt.mu.Unlock()
 		return nil, nil
 	}
 	rt.loading[entryKey] = true
-	gen := rt.gen
+	gen := rt.gen.Load()
 	cache := rt.cache
-	rt.mu.Unlock()
 
 	dataDir := a.DataDir
 	readRaw := func() ([]byte, error) {
@@ -206,60 +194,45 @@ func (a *view) loadBackdropResource(rt *backdropRuntime, eff background.Effectiv
 	}
 
 	// 无头测试或未接入异步更新器时同步加载，保证单测首帧确定性。
-	if a.Update == nil {
+	update := a.RT.DispatchFn()
+	if update == nil {
 		raw, err := readRaw()
 		var (
 			src ui.ImageSource
 			bmp *ui.Bitmap
 		)
-		rt.mu.Lock()
-		stale := rt.gen != gen
-		rt.mu.Unlock()
-		if stale {
-			return nil, nil
-		}
 		if err == nil {
 			src, bmp, err = cache.Prepare(eff.CacheKey, engineEff, raw)
 		}
-		rt.mu.Lock()
-		if rt.gen != gen {
-			rt.mu.Unlock()
-			cache.Clear()
-			return nil, nil
-		}
 		delete(rt.loading, entryKey)
 		if err != nil {
 			rt.failed[entryKey] = true
 		}
-		rt.mu.Unlock()
 		return src, bmp
 	}
 
-	update := a.Update
 	go func() {
 		raw, err := readRaw()
-		rt.mu.Lock()
-		if rt.gen != gen {
-			rt.mu.Unlock()
+		if rt.gen.Load() != gen {
 			return
 		}
-		rt.mu.Unlock()
-
 		if err == nil {
 			_, _, err = cache.Prepare(eff.CacheKey, engineEff, raw)
 		}
-		rt.mu.Lock()
-		if rt.gen != gen {
-			rt.mu.Unlock()
+		if rt.gen.Load() != gen {
 			cache.Clear()
 			return
 		}
-		delete(rt.loading, entryKey)
-		if err != nil {
-			rt.failed[entryKey] = true
-		}
-		rt.mu.Unlock()
-		update(func() {})
+		update(func() {
+			if rt.gen.Load() != gen {
+				cache.Clear()
+				return
+			}
+			delete(rt.loading, entryKey)
+			if err != nil {
+				rt.failed[entryKey] = true
+			}
+		})
 	}()
 	return nil, nil
 }
@@ -274,9 +247,9 @@ func (a *view) applyGlobalBackgroundFile(fileName string) {
 		}
 	}
 	a.Prefs.ChatBackground.File = fileName
-	ClearBackdropCache(a.App)
+	ClearBackdropCache(a.host)
 	a.SavePreferences()
-	a.Bus.NotifyPopoutWindows()
+	a.notifyPopout()
 	if dataDir := strings.TrimSpace(a.DataDir); dataDir != "" {
 		keep := fileName
 		go func() { _, _ = background.PruneOrphans(dataDir, keep) }()
@@ -285,9 +258,9 @@ func (a *view) applyGlobalBackgroundFile(fileName string) {
 
 func (a *view) clearGlobalBackground() {
 	a.Prefs.ChatBackground = nil
-	ClearBackdropCache(a.App)
+	ClearBackdropCache(a.host)
 	a.SavePreferences()
-	a.Bus.NotifyPopoutWindows()
+	a.notifyPopout()
 	if dataDir := strings.TrimSpace(a.DataDir); dataDir != "" {
 		go func() { _, _ = background.PruneOrphans(dataDir) }()
 	}

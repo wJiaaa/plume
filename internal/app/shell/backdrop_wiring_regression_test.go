@@ -53,7 +53,7 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 	// 1. 像素级真渲染验证：将 new_chat 背景层涂成纯红，若背景层错挂在前景之后会盖住欢迎页深色/白色控件；
 	// 正确前置到底层后，输入框卡片（白色/卡片底色）中心像素保持卡片色而非被纯红盖掉。
 	var scopes []string
-	h.app.Bus.BuildBackdropLayer = func(c *ui.Context, _ theme.Palette, scope string) {
+	h.app.buildBackdropLayer = func(c *ui.Context, _ theme.Palette, scope string) {
 		scopes = append(scopes, scope)
 		if scope == "new_chat" {
 			ui.Box(c.Key("spy-backdrop-" + scope)).Absolute().Fill().Background(ui.RGB(230, 30, 30)).IgnoreInput(true)
@@ -84,7 +84,7 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
-	h.app.AgentRuntime.Plugins = reg
+	h.app.RT.Plugins = reg
 	h.app.CurrentID = "empty-sess"
 	h.app.Views["empty-sess"] = &state.SessionView{Id: "empty-sess"}
 	h.app.Views["busy-sess"] = &state.SessionView{
@@ -93,7 +93,7 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 	}
 
 	scopes = nil
-	h.app.Bus.BuildBackdropLayer = func(_ *ui.Context, _ theme.Palette, scope string) {
+	h.app.buildBackdropLayer = func(_ *ui.Context, _ theme.Palette, scope string) {
 		scopes = append(scopes, scope)
 	}
 	h.settle()

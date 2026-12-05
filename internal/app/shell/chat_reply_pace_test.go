@@ -17,7 +17,7 @@ func TestReplyPaceLifecycleAndReducedMotion(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "开始"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: strings.Repeat("历史回复内容", 300)}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("打开历史会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -26,7 +26,7 @@ func TestReplyPaceLifecycleAndReducedMotion(t *testing.T) {
 	if v.Messages[1].Pace != nil {
 		t.Fatal("打开历史回复不应为每个字保留播放时间线")
 	}
-	m := h.app.newMessage(false, "上一批，", h.tester.Now())
+	m := h.app.turns.NewMessage(false, "上一批，", h.tester.Now())
 	v.Messages = append(v.Messages, m)
 	v.Cancel = func() {}
 	h.tester.Frame()

@@ -158,13 +158,13 @@ func (a *view) invalidateAutocompleteCaches() {
 		ac.Skills = nil
 		ac.CachedItemsValid = false
 	}
-	resetAc(&a.Ac)
+	resetAc(&a.Composer.Ac)
 	for _, cp := range a.VisiblePanes() {
 		if cp != nil {
 			resetAc(&cp.Composer.Ac)
 		}
 	}
-	for _, sw := range a.SessionWindows {
+	for _, sw := range a.Panels.SessionWindows {
 		if sw != nil && sw.Pane != nil {
 			resetAc(&sw.Pane.Composer.Ac)
 		}
@@ -188,7 +188,7 @@ func (a *view) computeAtAutocompleteSigs(pc paneComposer) (sessionsSig, touchedS
 		sessionsSig = kit.FnvMixString(sessionsSig, s.Title)
 		sessionsSig = kit.FnvMixUint64(sessionsSig, uint64(s.UpdatedAt))
 	}
-	if reg := a.AgentRuntime.Plugins; reg != nil {
+	if reg := a.RT.Plugins; reg != nil {
 		sessionsSig = kit.FnvMixUint64(sessionsSig, uint64(len(reg.MentionContributors())))
 	}
 	if sv := a.ViewForPane(pc.cp); sv != nil {
@@ -201,10 +201,10 @@ func (a *view) computeAtAutocompleteSigs(pc paneComposer) (sessionsSig, touchedS
 
 // appendPluginMentionItems 接入内置插件 MentionItems 扩展槽（Plugins 为空或无贡献时零开销）。
 func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, query string, out []state.AcItem) []state.AcItem {
-	reg := a.AgentRuntime.Plugins
-	if reg == nil {
+	if a.RT == nil || a.RT.Plugins == nil {
 		return out
 	}
+	reg := a.RT.Plugins
 	mentions := reg.MentionItems(stateplugins.MentionQuery{
 		PaneID:    pc.cp.ID,
 		SessionID: pc.sid,
@@ -247,10 +247,10 @@ func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, que
 }
 
 func (a *view) mcpManager() *mcp.Manager {
-	if a.AgentRuntime.ExtBundle == nil {
+	if a.RT == nil || a.RT.ExtBundle == nil {
 		return nil
 	}
-	return a.AgentRuntime.ExtBundle.MCP
+	return a.RT.ExtBundle.MCP
 }
 
 // mcpPromptsSignature 计算当前已连接 MCP 服务器 prompt 列表的内容签名，用于斜杠补全缓存失效判定。
@@ -276,10 +276,10 @@ func (a *view) mcpPromptsSignature(kind state.ComposerTriggerKind) uint64 {
 }
 
 func (a *view) skillManager() *skills.SkillManager {
-	if a.AgentRuntime.ExtBundle == nil {
+	if a.RT == nil || a.RT.ExtBundle == nil {
 		return nil
 	}
-	return a.AgentRuntime.ExtBundle.Skills
+	return a.RT.ExtBundle.Skills
 }
 
 // appendMCPPromptAcItems 将当前已连接 MCP 服务器暴露的 /mcp:<srv>:<prompt> 命令并入 / 补全菜单。

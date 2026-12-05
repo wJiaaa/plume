@@ -162,22 +162,24 @@ func (p *Plugin) resolveDataDir(ctx stateplugins.HostContext) string {
 	if ctx != nil && strings.TrimSpace(ctx.DataDir()) != "" {
 		return ctx.DataDir()
 	}
-	if p.app != nil && strings.TrimSpace(p.app.DataDir) != "" {
-		return p.app.DataDir
+	if p.app != nil {
+		if p.app.RT != nil && strings.TrimSpace(p.app.RT.DataDir) != "" {
+			return p.app.RT.DataDir
+		}
+		if strings.TrimSpace(p.app.DataDir) != "" {
+			return p.app.DataDir
+		}
 	}
 	return "."
 }
 
 func (p *Plugin) requestRepaint() {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.RequestRepaint()
+	if st := p.life.Load(); st != nil && st.host != nil {
+		st.host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil {
+		p.app.RT.PostUI(func() {})
 	}
 }
 
@@ -185,19 +187,16 @@ func (p *Plugin) dispatchUI(fn func()) {
 	if fn == nil {
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(fn)
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
 		return
 	}
 	fn()
 }
 
 func (p *Plugin) notifyToast(text string, isError bool) {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.NotifyToast(text, isError)
+	if st := p.life.Load(); st != nil && st.host != nil {
+		st.host.NotifyToast(text, isError)
 		return
 	}
 	if p.app != nil {
@@ -205,7 +204,9 @@ func (p *Plugin) notifyToast(text string, isError bool) {
 		if isError {
 			kind = "error"
 		}
-		p.app.PushToast(ui.Toast{Title: text, Type: kind})
+		p.dispatchUI(func() {
+			p.app.PushToast(ui.Toast{Title: text, Type: kind})
+		})
 	}
 }
 

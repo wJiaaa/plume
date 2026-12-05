@@ -15,11 +15,11 @@ import (
 )
 
 func (a *view) confirmModelSwitchAndResend() {
-	st := a.ModelSwitchConfirm
+	st := a.Overlays.ModelSwitchConfirm
 	if st == nil {
 		return
 	}
-	a.ModelSwitchConfirm = nil
+	a.Overlays.ModelSwitchConfirm = nil
 	idx := a.ModelIndexByID(st.ModelID)
 	if idx < 0 {
 		return
@@ -28,7 +28,7 @@ func (a *view) confirmModelSwitchAndResend() {
 		a.ModelIdx = idx
 	}
 	if st.SessionID == "" {
-		a.DraftModelID = st.ModelID
+		a.Composer.DraftModelID = st.ModelID
 	} else {
 		a.persistSessionModelOrEffort(st.SessionID, st.ModelID, "")
 	}
@@ -108,20 +108,19 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 		}
 		view.Messages = view.Messages[:cutIdx]
 	}
-	if view.Id == "" || a.Store == nil || req.Seq < 0 {
+	if view.Id == "" || (a.RT == nil || a.RT.Store == nil) || req.Seq < 0 {
 		trimLastUserTurn()
-		a.Bus.StartTurn(view, req.Text, req.Images, false, model)
+		a.host.StartTurn(view, req.Text, req.Images, false, model)
 		return
 	}
 	view.Truncating = true
-	if a.Agent != nil && view.Id != "" {
-		a.Agent.DeliveryBus().CancelIdle(view.Id)
+	if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
+		a.RT.Agent.DeliveryBus().CancelIdle(view.Id)
 	}
-	store, update, sid, seq := a.Store, a.Update, view.Id, req.Seq
-	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
+	rt := a.RT
+	store, update, sid, seq := rt.Store, rt.DispatchFn(), view.Id, req.Seq
+	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
+	rt.Spawn(func() {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
 		}
@@ -149,18 +148,18 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 					view.ContextEstimate = nil
 				}
 				view.LastStop = updated.Stop
-				a.Bus.ReplaceSessionSummary(updated)
-				if a.Bus.NotifyPopoutWindows != nil {
-					a.Bus.NotifyPopoutWindows()
+				a.host.ReplaceSessionSummary(updated)
+				if a.host.NotifyPopoutWindows != nil {
+					a.host.NotifyPopoutWindows()
 				}
-				a.Bus.StartTurn(view, req.Text, req.Images, false, model)
+				a.host.StartTurn(view, req.Text, req.Images, false, model)
 			})
 		}
-	}()
+	})
 }
 
 func (a *view) buildModelSwitchConfirmDialog(c *ui.Context, p theme.Palette) {
-	st := a.ModelSwitchConfirm
+	st := a.Overlays.ModelSwitchConfirm
 	if st == nil {
 		return
 	}
@@ -176,7 +175,7 @@ func (a *view) buildModelSwitchConfirmDialog(c *ui.Context, p theme.Palette) {
 		ConfirmKey:   "mswitch-confirm",
 		ConfirmLabel: m.ModelSwitchResendConfirm(),
 		ConfirmTone:  kit.DialogTonePrimary,
-		OnCancel:     func() { a.ModelSwitchConfirm = nil },
+		OnCancel:     func() { a.Overlays.ModelSwitchConfirm = nil },
 		OnConfirm:    a.confirmModelSwitchAndResend,
 	})
 }

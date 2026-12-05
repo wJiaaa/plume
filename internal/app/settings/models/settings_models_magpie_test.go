@@ -38,23 +38,24 @@ func TestMagpieBidirectionalEditingWritesCredentialsOnly(t *testing.T) {
 	}
 	a := &state.App{
 		DataDir: dataDir,
+		RT:      &state.Runtime{},
 		Prefs:   state.DefaultPreferences(),
 		Gateway: gw,
 	}
-	a.SettingsOpen = true
-	a.SettingsSection = state.SecModels
-	a.SettingsModels.SelectedID = setproviders.MagpieVirtualProviderID
-	a.Bus.NotifyPopoutWindows = func() {}
-	a.Update = func(fn func()) { fn() }
+	a.Settings.SettingsOpen = true
+	a.Settings.SettingsSection = state.SecModels
+	a.Settings.SettingsModels.SelectedID = setproviders.MagpieVirtualProviderID
+	a.RT.BindDispatch(func(fn func()) { fn() })
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	m := locales.In("zh-Hans")
 
+	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
-		BuildModelsPage(a, c, p, m)
-		BuildSettingsModelsOverlays(a, c, p)
+		BuildModelsPage(a, host, c, p, m)
+		BuildSettingsModelsOverlays(a, host, c, p)
 	}, 1024, 860)
 	tester.Frame()
 
@@ -83,13 +84,13 @@ func TestMagpieBidirectionalEditingWritesCredentialsOnly(t *testing.T) {
 		t.Fatalf("点击添加模型按钮失败：%v", err)
 	}
 	tester.Frame()
-	if a.SettingsModels.ModelModal == nil {
+	if a.Settings.SettingsModels.ModelModal == nil {
 		t.Fatal("点击添加模型应打开模型编辑弹窗")
 	}
-	a.SettingsModels.ModelModal.ModelID = "org/m2"
-	a.SettingsModels.ModelModal.Name = "Model 2"
-	a.SettingsModels.ModelModal.ContextWindow = "256000"
-	a.SettingsModels.ModelModal.MaxOutputTokens = "16384"
+	a.Settings.SettingsModels.ModelModal.ModelID = "org/m2"
+	a.Settings.SettingsModels.ModelModal.Name = "Model 2"
+	a.Settings.SettingsModels.ModelModal.ContextWindow = "256000"
+	a.Settings.SettingsModels.ModelModal.MaxOutputTokens = "16384"
 	tester.Frame()
 	if err := tester.Click(m.CommonSave()); err != nil {
 		t.Fatalf("点击保存新模型失败：%v", err)
@@ -116,13 +117,13 @@ func TestMagpieBidirectionalEditingWritesCredentialsOnly(t *testing.T) {
 
 	// 5. 拉取刷新模型：连接测试服务验证异步拉取并写回 credentials.json。
 	doneCh := make(chan struct{}, 1)
-	a.Update = func(fn func()) {
+	a.RT.BindDispatch(func(fn func()) {
 		fn()
 		select {
 		case doneCh <- struct{}{}:
 		default:
 		}
-	}
+	})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data": []map[string]any{
@@ -157,11 +158,12 @@ func TestModelEditorThinkingLevelsWrapInNarrowEnglishDialog(t *testing.T) {
 	for _, winW := range []int{480, 760} {
 		a := &state.App{
 			DataDir: t.TempDir(),
+			RT:      &state.Runtime{},
 			Prefs:   state.DefaultPreferences(),
 		}
-		a.SettingsOpen = true
-		a.SettingsSection = state.SecModels
-		a.SettingsModels.ModelModal = &state.ModelEditorModalState{
+		a.Settings.SettingsOpen = true
+		a.Settings.SettingsSection = state.SecModels
+		a.Settings.SettingsModels.ModelModal = &state.ModelEditorModalState{
 			ProviderID:       setproviders.MagpieVirtualProviderID,
 			ModelID:          "claude-opus-4-6",
 			Name:             "Claude Opus 4.6",
@@ -175,11 +177,11 @@ func TestModelEditorThinkingLevelsWrapInNarrowEnglishDialog(t *testing.T) {
 
 		tester := ui.NewTester(func(c *ui.Context) {
 			c.Root().Background(p.Shell)
-			BuildSettingsModelsOverlays(a, c, p)
+			BuildSettingsModelsOverlays(a, nil, c, p)
 		}, winW, 900)
 		tester.SetLocale("en")
 		tester.Frame()
-		a.SettingsModels.ModelModal.BodyScroll.Y = 260
+		a.Settings.SettingsModels.ModelModal.BodyScroll.Y = 260
 		tester.Frame()
 		tester.Frame()
 

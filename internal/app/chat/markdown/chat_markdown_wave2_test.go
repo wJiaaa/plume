@@ -31,7 +31,7 @@ func TestReplyAndDocumentLocalImagesWithAbsolutePathAndSymlink(t *testing.T) {
 	}
 
 	a := &state.App{}
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 	loader := v.replyImageLoader(workDir)
 
 	if src, err := loader(extImg); err != nil || src == nil {
@@ -43,11 +43,22 @@ func TestReplyAndDocumentLocalImagesWithAbsolutePathAndSymlink(t *testing.T) {
 	if _, err := loader("/dev/null"); err == nil {
 		t.Fatalf("/dev/null 等非安全路径必须被拒绝")
 	}
+	secretDir := filepath.Join(extDir, ".ssh")
+	if err := os.MkdirAll(secretDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secretFile := filepath.Join(secretDir, "id_rsa")
+	if err := os.WriteFile(secretFile, []byte(testSampleSVG), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loader(secretFile); err == nil {
+		t.Fatalf("敏感凭据路径 %q 必须被正文图片加载器拒绝", secretFile)
+	}
 }
 
 func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 	a := &state.App{}
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
 
 	// 1. 对话回复选项禁止远程图自动拉取，文档预览选项开启远程 HTTPS 拉取。
@@ -126,7 +137,7 @@ func TestFetchSafeHTTPSImageBlocksPrivateAndLoopbackSSRF(t *testing.T) {
 
 func TestCodeStylePreferencesConsumedByMarkdownTheme(t *testing.T) {
 	a := &state.App{}
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
 
 	thOff := v.replyMarkdownTheme(p)

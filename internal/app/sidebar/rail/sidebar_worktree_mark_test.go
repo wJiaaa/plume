@@ -21,23 +21,25 @@ func TestSidebarSessionRowWorktreeMark(t *testing.T) {
 			{ID: "s-conflict", Title: "Conflict WT", UpdatedAt: time.Now().UnixMilli()},
 		},
 	}
-	a.Bus.SessionWorktreeMark = func(sid string) (string, bool, bool, bool) {
-		queried[sid]++
-		switch sid {
-		case "s-active":
-			return "plume/session-11111111", false, false, true
-		case "s-detached":
-			return "plume/session-22222222", true, false, true
-		case "s-conflict":
-			return "plume/session-33333333", false, true, true
-		default:
-			return "", false, false, false
-		}
+	host := &Host{
+		SessionWorktreeMark: func(sid string) (string, bool, bool, bool) {
+			queried[sid]++
+			switch sid {
+			case "s-active":
+				return "plume/session-11111111", false, false, true
+			case "s-detached":
+				return "plume/session-22222222", true, false, true
+			case "s-conflict":
+				return "plume/session-33333333", false, true, true
+			default:
+				return "", false, false, false
+			}
+		},
 	}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	v := &view{App: a}
+	v := &view{App: a, host: host}
 	now := time.Now()
 
 	tester := ui.NewTester(func(c *ui.Context) {
@@ -52,7 +54,7 @@ func TestSidebarSessionRowWorktreeMark(t *testing.T) {
 
 	for _, id := range []string{"s-active", "s-detached", "s-conflict"} {
 		if queried[id] == 0 {
-			t.Fatalf("侧栏空闲态会话行 %q 应调用 Bus.SessionWorktreeMark 渲染 ⑂ 标记", id)
+			t.Fatalf("侧栏空闲态会话行 %q 应调用 Host.SessionWorktreeMark 渲染 ⑂ 标记", id)
 		}
 	}
 }

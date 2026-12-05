@@ -7,6 +7,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/composer"
+	chatmd "plume/internal/app/chat/markdown"
+	chatrun "plume/internal/app/chat/running"
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
@@ -15,52 +19,100 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type view struct {
-	*state.App
+// CardsHost 复用 cards.Host 契约（经 transcript 转发，满足 shell 导入白名单）。
+type CardsHost = cards.Host
+
+// Host 声明 transcript 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。
+type Host struct {
+	Composer *composer.Host
+	Markdown *chatmd.Host
+	Running  *chatrun.Host
+	Tools    *chattools.Host
+	Cards    *cards.Host
+
+	AddQuote                func(c *ui.Context, rawText, from string)
+	SyncSessionWindowDraft  func(sessionID string)
+	HasModalBackdropOpen    func() bool
+	HasAnyOverlayOpen       func() bool
+	AttachFilePathsFor      func(cp *pane.ChatPane, paths []string)
+	AttachFilePaths         func(paths []string)
+	BuildBackdropLayer      func(c *ui.Context, p theme.Palette, scope string)
+	BuildEnvironmentCard    func(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette)
+	OpenSession             func(id string)
+	ContinueSession         func(sessionID string)
+	ContinueCurrent         func()
+	RequestRevertMessageFor func(c *ui.Context, sessionID string, m *state.ChatMessage, isLastUser bool)
+	RequestRevertMessage    func(c *ui.Context, m *state.ChatMessage, isLastUser bool)
+	BeginInlineEditFor      func(c *ui.Context, sessionID string, m *state.ChatMessage)
+	BeginInlineEdit         func(c *ui.Context, m *state.ChatMessage)
+	ForkAtMessageFor        func(sessionID string, m *state.ChatMessage)
+	ForkAtMessage           func(m *state.ChatMessage)
+	OpenHookRunsModal       func(sessionID string)
+	MediaThumbBitmapState   func(path string, maxSide int) (*ui.Bitmap, bool)
+	SubmitInlineEditFor     func(sessionID string, m *state.ChatMessage)
+	SubmitInlineEdit        func(m *state.ChatMessage)
+	CancelInlineEdit        func(m *state.ChatMessage)
+	StopSteward             func()
 }
 
-// BuildChatPane 为当前激活窗格渲染主对话区（等价于 BuildChatPaneFor(a, c, p, a.ActivePane())）。
-func BuildChatPane(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildChatPaneFor(c, p, a.ActivePane())
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
+type view struct {
+	*state.App
+	host *Host
+}
+
+func newView(a *state.App, h *Host) *view {
+	return &view{App: a, host: h.orEmpty()}
+}
+
+// BuildChatPane 为当前激活窗格渲染主对话区（等价于 BuildChatPaneFor(a, h, c, p, a.ActivePane())）。
+func BuildChatPane(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	newView(a, h).buildChatPaneFor(c, p, a.ActivePane())
 }
 
 // BuildChatPaneFor 为指定 ChatPane 渲染会话与键完全隔离的对话主窗格（供单屏、M1 双分屏与 M2 子会话复用）。
-func BuildChatPaneFor(a *state.App, c *ui.Context, p theme.Palette, cp *pane.ChatPane) {
-	(&view{App: a}).buildChatPaneFor(c, p, cp)
+func BuildChatPaneFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, cp *pane.ChatPane) {
+	newView(a, h).buildChatPaneFor(c, p, cp)
 }
 
-// BuildThinkingBlock 为当前渲染窗格（优先 a.RenderPane，回落 ActivePane）绘制思考过程块。
-func BuildThinkingBlock(a *state.App, c *ui.Context, sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
-	cp := a.RenderPane
+// BuildThinkingBlock 为当前渲染窗格（优先 a.Overlays.RenderPane，回落 ActivePane）绘制思考过程块。
+func BuildThinkingBlock(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
+	cp := a.Overlays.RenderPane
 	if cp == nil {
 		cp = a.ActivePane()
 	}
-	(&view{App: a}).buildThinkingBlockFor(c, sv, cp, m, live, p)
+	newView(a, h).buildThinkingBlockFor(c, sv, cp, m, live, p)
 }
 
 // BuildThinkingBlockFor 为指定 ChatPane 绘制可折叠思考过程块。
-func BuildThinkingBlockFor(a *state.App, c *ui.Context, sv *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
-	(&view{App: a}).buildThinkingBlockFor(c, sv, cp, m, live, p)
+func BuildThinkingBlockFor(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
+	newView(a, h).buildThinkingBlockFor(c, sv, cp, m, live, p)
 }
 
 // BuildTranscript 为当前激活窗格渲染消息流列表。
-func BuildTranscript(a *state.App, c *ui.Context, sv *state.SessionView, p theme.Palette) {
-	(&view{App: a}).buildTranscriptFor(c, sv, a.ActivePane(), p)
+func BuildTranscript(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, p theme.Palette) {
+	newView(a, h).buildTranscriptFor(c, sv, a.ActivePane(), p)
 }
 
 // BuildTranscriptFor 为指定 ChatPane 渲染会话与键隔离的消息流列表。
-func BuildTranscriptFor(a *state.App, c *ui.Context, sv *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
-	(&view{App: a}).buildTranscriptFor(c, sv, cp, p)
+func BuildTranscriptFor(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
+	newView(a, h).buildTranscriptFor(c, sv, cp, p)
 }
 
 // ObserveSelectionQuoteRootInput 将根指针事件分发到所有可见窗格的划词引用状态机。
 func ObserveSelectionQuoteRootInput(a *state.App, ev ui.InputEvent) {
-	(&view{App: a}).observeSelectionQuoteRootInput(ev)
+	newView(a, nil).observeSelectionQuoteRootInput(ev)
 }
 
 // ObserveSelectionQuotePopoutInput 将独立会话窗口的根指针事件分发到该窗口的划词引用状态机。
 func ObserveSelectionQuotePopoutInput(a *state.App, sw *state.SessionPopoutWindow, ev ui.InputEvent) {
-	(&view{App: a}).observeSelectionQuotePopoutInput(sw, ev)
+	newView(a, nil).observeSelectionQuotePopoutInput(sw, ev)
 }
 
 // ApplyCompactionProgressToView 将压缩阶段进度事件实时合入 SessionView.CompactionRuns（经 transcript 转发，满足 shell 导入白名单）。
@@ -118,8 +170,8 @@ func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
 
 func (a *view) addQuoteForPane(c *ui.Context, cp *pane.ChatPane, rawText, from string) {
 	if cp == nil || a.IsLegacyPrimaryPane(cp) {
-		if a.Bus.AddQuote != nil {
-			a.Bus.AddQuote(c, rawText, from)
+		if a.host.AddQuote != nil {
+			a.host.AddQuote(c, rawText, from)
 		}
 		return
 	}
@@ -136,8 +188,8 @@ func (a *view) addQuoteForPane(c *ui.Context, cp *pane.ChatPane, rawText, from s
 	if c != nil {
 		cp.Composer.InputHandle.Focus(c)
 	}
-	if cp.IsPopout() && cp.SessionID != "" && a.Bus.SyncSessionWindowDraft != nil {
-		a.Bus.SyncSessionWindowDraft(cp.SessionID)
+	if cp.IsPopout() && cp.SessionID != "" && a.host.SyncSessionWindowDraft != nil {
+		a.host.SyncSessionWindowDraft(cp.SessionID)
 	}
 }
 

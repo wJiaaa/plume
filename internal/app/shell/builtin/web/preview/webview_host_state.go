@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/app/state"
 	domain "plume/internal/plugin/builtin/web/preview"
 )
 
@@ -30,9 +31,10 @@ type windowFactoryEntry struct {
 
 // SetActive 在插件 Activate 时复位宿主停用标记。
 func (h *WebViewHost) SetActive(active bool) {
-	h.mu.Lock()
-	h.disposed = !active
-	h.mu.Unlock()
+	h.mutate(func(next *hostState) bool {
+		next.disposed = !active
+		return true
+	})
 }
 
 // BindPage 将原生 *mygo.Page 强绑定到指定快照 ID（及是否离屏预检页）。
@@ -40,9 +42,11 @@ func (h *WebViewHost) BindPage(snapID string, pg *mygo.Page, isCheck bool) {
 	if pg == nil || strings.TrimSpace(snapID) == "" {
 		return
 	}
-	h.mu.Lock()
-	h.boundPages[pg] = boundPageInfo{snapshotID: strings.TrimSpace(snapID), isCheck: isCheck}
-	h.mu.Unlock()
+	id := strings.TrimSpace(snapID)
+	h.mutate(func(next *hostState) bool {
+		next.boundPages[pg] = boundPageInfo{snapshotID: id, isCheck: isCheck}
+		return true
+	})
 }
 
 // UnbindPage 解除指定 *mygo.Page 的快照绑定。
@@ -50,9 +54,13 @@ func (h *WebViewHost) UnbindPage(pg *mygo.Page) {
 	if pg == nil {
 		return
 	}
-	h.mu.Lock()
-	delete(h.boundPages, pg)
-	h.mu.Unlock()
+	h.mutate(func(next *hostState) bool {
+		if _, ok := next.boundPages[pg]; !ok {
+			return false
+		}
+		delete(next.boundPages, pg)
+		return true
+	})
 }
 
 // AuthorizeCallerPage 校验 plume-preview:// 请求来源页是否属于 snapID 绑定的页面；
@@ -61,12 +69,11 @@ func (h *WebViewHost) AuthorizeCallerPage(snapID string, caller *mygo.Page, forS
 	if caller == nil || strings.TrimSpace(snapID) == "" {
 		return false
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.disposed {
+	st := h.loadState()
+	if st.disposed {
 		return false
 	}
-	info, ok := h.boundPages[caller]
+	info, ok := st.boundPages[caller]
 	if !ok || info.snapshotID != snapID {
 		return false
 	}
@@ -74,7 +81,7 @@ func (h *WebViewHost) AuthorizeCallerPage(snapID string, caller *mygo.Page, forS
 		if info.isCheck {
 			return false
 		}
-		if rt := h.cards[snapID]; rt != nil && rt.checkingCount > 0 {
+		if rt, exists := st.cards[snapID]; exists && rt.checkingCount > 0 {
 			return false
 		}
 	}
@@ -92,31 +99,41 @@ func (h *WebViewHost) MarkUserGestureAt(snapID string, at time.Time) {
 	if id == "" {
 		return
 	}
-	h.mu.Lock()
-	rt := h.ensureCardLocked(id)
-	rt.lastUserGestureAt = at
-	h.mu.Unlock()
+	h.mutate(func(next *hostState) bool {
+		rt := next.ensureCard(id)
+		rt.lastUserGestureAt = at
+		next.cards[id] = rt
+		return true
+	})
 }
 
 // ConsumeRecentUserGesture 原子校验并一次性消费指定快照在最近有效窗口（2s）内的 Go 原生侧真实用户手势；
 // 命中后立即清零时间戳防止单次点击被恶意连发多条消息，处于 check:true 离屏预检或超时则返回 false。
 func (h *WebViewHost) ConsumeRecentUserGesture(snapID string, now time.Time) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	rt := h.cards[strings.TrimSpace(snapID)]
-	if rt == nil || rt.checkingCount > 0 || rt.lastUserGestureAt.IsZero() {
+	id := strings.TrimSpace(snapID)
+	if id == "" {
 		return false
 	}
-	elapsed := now.Sub(rt.lastUserGestureAt)
-	if elapsed < 0 {
-		return false
-	}
-	if elapsed > userGestureWindow {
+	var ok bool
+	h.mutate(func(next *hostState) bool {
+		ok = false
+		rt, exists := next.cards[id]
+		if !exists || rt.checkingCount > 0 || rt.lastUserGestureAt.IsZero() {
+			return false
+		}
+		elapsed := now.Sub(rt.lastUserGestureAt)
+		if elapsed < 0 {
+			return false
+		}
 		rt.lastUserGestureAt = time.Time{}
-		return false
-	}
-	rt.lastUserGestureAt = time.Time{}
-	return true
+		next.cards[id] = rt
+		if elapsed > userGestureWindow {
+			return true
+		}
+		ok = true
+		return true
+	})
+	return ok
 }
 
 // BeginCheck / EndCheck 维护快照的离屏预检计数（预检期间完全禁止 plume.send）。
@@ -125,10 +142,12 @@ func (h *WebViewHost) BeginCheck(snapID string) {
 	if id == "" {
 		return
 	}
-	h.mu.Lock()
-	rt := h.ensureCardLocked(id)
-	rt.checkingCount++
-	h.mu.Unlock()
+	h.mutate(func(next *hostState) bool {
+		rt := next.ensureCard(id)
+		rt.checkingCount++
+		next.cards[id] = rt
+		return true
+	})
 }
 
 // EndCheck 减少指定快照的离屏预检计数。
@@ -137,11 +156,15 @@ func (h *WebViewHost) EndCheck(snapID string) {
 	if id == "" {
 		return
 	}
-	h.mu.Lock()
-	if rt := h.cards[id]; rt != nil && rt.checkingCount > 0 {
+	h.mutate(func(next *hostState) bool {
+		rt, ok := next.cards[id]
+		if !ok || rt.checkingCount <= 0 {
+			return false
+		}
 		rt.checkingCount--
-	}
-	h.mu.Unlock()
+		next.cards[id] = rt
+		return true
+	})
 }
 
 // SyncPanelFactory 绑定右侧面板所在窗口的 WebView 工厂（支持独立弹出窗 req.NewWebView 与 WindowID 身份）；
@@ -153,7 +176,7 @@ func (h *WebViewHost) SyncPanelFactory(
 	reqFactory func(mygo.WebViewOptions) *mygo.WebView,
 	snapIDs []string,
 ) bool {
-	return h.syncWindowFactory(h.panelFactories, true, sessionID, popout, windowID, reqFactory, snapIDs)
+	return h.syncWindowFactory(true, sessionID, popout, windowID, reqFactory, snapIDs)
 }
 
 // SyncChatFactory 绑定对话流卡片所在窗口的 WebView 工厂（支持独立会话窗 req.NewWebView 与 WindowID 身份）；
@@ -165,11 +188,10 @@ func (h *WebViewHost) SyncChatFactory(
 	reqFactory func(mygo.WebViewOptions) *mygo.WebView,
 	snapIDs []string,
 ) bool {
-	return h.syncWindowFactory(h.chatFactories, false, sessionID, popout, windowID, reqFactory, snapIDs)
+	return h.syncWindowFactory(false, sessionID, popout, windowID, reqFactory, snapIDs)
 }
 
 func (h *WebViewHost) syncWindowFactory(
-	table map[string]windowFactoryEntry,
 	isPanel bool,
 	sessionID string,
 	popout bool,
@@ -195,39 +217,51 @@ func (h *WebViewHost) syncWindowFactory(
 		}
 	}
 
-	var toDestroy []wvHandle
-	h.mu.Lock()
-	prev, seen := table[sid]
-	changed := seen && isWindowFactoryChanged(prev, popout, winID, ptr)
-	ver := prev.version
-	if changed || !seen {
-		ver++
-	}
-	table[sid] = windowFactoryEntry{
-		popout:     popout,
-		windowID:   winID,
-		factoryPtr: ptr,
-		version:    ver,
-		create:     wrapped,
-	}
-	if changed {
-		for _, id := range snapIDs {
-			rt := h.cards[id]
-			if rt == nil {
-				continue
-			}
-			if isPanel {
-				if rt.panelWV != nil {
-					toDestroy = append(toDestroy, rt.panelWV)
-					rt.panelWV = nil
+	var (
+		changed   bool
+		toDestroy []wvHandle
+	)
+	h.mutate(func(next *hostState) bool {
+		changed = false
+		toDestroy = toDestroy[:0]
+		table := next.chatFactories
+		if isPanel {
+			table = next.panelFactories
+		}
+		prev, seen := table[sid]
+		changed = seen && isWindowFactoryChanged(prev, popout, winID, ptr)
+		ver := prev.version
+		if changed || !seen {
+			ver++
+		}
+		table[sid] = windowFactoryEntry{
+			popout:     popout,
+			windowID:   winID,
+			factoryPtr: ptr,
+			version:    ver,
+			create:     wrapped,
+		}
+		if changed {
+			for _, id := range snapIDs {
+				rt, ok := next.cards[id]
+				if !ok {
+					continue
 				}
-			} else if rt.chatWV != nil {
-				toDestroy = append(toDestroy, rt.chatWV)
-				rt.chatWV = nil
+				if isPanel {
+					if rt.panelWV != nil {
+						toDestroy = append(toDestroy, rt.panelWV)
+						rt.panelWV = nil
+						next.cards[id] = rt
+					}
+				} else if rt.chatWV != nil {
+					toDestroy = append(toDestroy, rt.chatWV)
+					rt.chatWV = nil
+					next.cards[id] = rt
+				}
 			}
 		}
-	}
-	h.mu.Unlock()
+		return true
+	})
 
 	for _, wv := range toDestroy {
 		h.destroyHandle(wv)
@@ -251,22 +285,29 @@ func (h *WebViewHost) ClearSessionFactory(sessionID string) {
 	if sid == "" {
 		return
 	}
-	h.mu.Lock()
-	delete(h.panelFactories, sid)
-	delete(h.chatFactories, sid)
-	h.mu.Unlock()
+	h.mutate(func(next *hostState) bool {
+		_, hasP := next.panelFactories[sid]
+		_, hasC := next.chatFactories[sid]
+		if !hasP && !hasC {
+			return false
+		}
+		delete(next.panelFactories, sid)
+		delete(next.chatFactories, sid)
+		return true
+	})
 }
 
-func (h *WebViewHost) panelFactoryForLocked(sessionID string) (func(mygo.WebViewOptions) (*mygo.WebView, error), uint64) {
-	return h.resolveWindowFactoryLocked(h.panelFactories, sessionID)
+func (s *hostState) panelFactoryFor(a *state.App, sessionID string) (func(mygo.WebViewOptions) (*mygo.WebView, error), uint64) {
+	return resolveWindowFactory(s.panelFactories, a, sessionID)
 }
 
-func (h *WebViewHost) chatFactoryForLocked(sessionID string) (func(mygo.WebViewOptions) (*mygo.WebView, error), uint64) {
-	return h.resolveWindowFactoryLocked(h.chatFactories, sessionID)
+func (s *hostState) chatFactoryFor(a *state.App, sessionID string) (func(mygo.WebViewOptions) (*mygo.WebView, error), uint64) {
+	return resolveWindowFactory(s.chatFactories, a, sessionID)
 }
 
-func (h *WebViewHost) resolveWindowFactoryLocked(
+func resolveWindowFactory(
 	table map[string]windowFactoryEntry,
+	a *state.App,
 	sessionID string,
 ) (func(mygo.WebViewOptions) (*mygo.WebView, error), uint64) {
 	sid := strings.TrimSpace(sessionID)
@@ -277,65 +318,64 @@ func (h *WebViewHost) resolveWindowFactoryLocked(
 		if entry.create != nil {
 			return entry.create, entry.version
 		}
-		if h.app != nil && h.app.NewWebView != nil {
-			return h.app.NewWebView, entry.version
+		if a != nil && a.Host.NewWebView != nil {
+			return a.Host.NewWebView, entry.version
 		}
 		return nil, entry.version
 	}
-	if h.app != nil && h.app.NewWebView != nil {
-		return h.app.NewWebView, 0
+	if a != nil && a.Host.NewWebView != nil {
+		return a.Host.NewWebView, 0
 	}
 	return nil, 0
 }
 
 // IsAppBlurred 判断全部应用窗口（主窗与全部独立弹出窗）是否均已失焦：
-// 优先经 a.Bus.HasAnyWindowFocused 判断，避免独立弹出窗聚焦时误把交互预览切入失焦停帧。
+// 优先经宿主注入的 hasAnyWindowFocused 判断，避免独立弹出窗聚焦时误把交互预览切入失焦停帧。
 func (h *WebViewHost) IsAppBlurred() bool {
-	if h.app == nil {
-		return false
+	if h.hasAnyWindowFocused != nil {
+		return !h.hasAnyWindowFocused()
 	}
-	if h.app.Bus.HasAnyWindowFocused != nil {
-		return !h.app.Bus.HasAnyWindowFocused()
-	}
-	if h.app.IsWindowFocused != nil {
-		return !h.app.IsWindowFocused()
+	if h.app != nil && h.app.Host.IsWindowFocused != nil {
+		return !h.app.Host.IsWindowFocused()
 	}
 	return false
 }
 
 // ResolveDebouncedWidth 实现 0.14s（domain.ResizeDebounce）拖宽防抖重排状态机。
 func (h *WebViewHost) ResolveDebouncedWidth(snapID string, inPanel bool, width float32, now time.Time) (effective float32, waiting bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	rt := h.ensureCardLocked(snapID)
-	st := &rt.chatResize
-	if inPanel {
-		st = &rt.panelResize
-	}
-	if width <= 0 {
-		return st.committedW, false
-	}
-	if st.committedW <= 0 {
-		st.committedW = width
-		st.pendingW = width
-		st.debouncing = false
-		return width, false
-	}
-	if math.Abs(float64(width-st.committedW)) < 1.0 {
-		st.pendingW = width
-		st.debouncing = false
-		return st.committedW, false
-	}
-	if !st.debouncing || math.Abs(float64(width-st.pendingW)) >= 1.0 {
-		st.pendingW = width
-		st.changedAt = now
-		st.debouncing = true
-		return st.committedW, true
-	}
-	if now.Sub(st.changedAt) >= domain.ResizeDebounce {
-		st.committedW = st.pendingW
-		st.debouncing = false
-		return st.committedW, false
-	}
-	return st.committedW, true
+	h.mutate(func(next *hostState) bool {
+		rt := next.ensureCard(snapID)
+		st := &rt.chatResize
+		if inPanel {
+			st = &rt.panelResize
+		}
+		if width <= 0 {
+			effective, waiting = st.committedW, false
+			return false
+		}
+		if st.committedW <= 0 {
+			st.committedW = width
+			st.pendingW = width
+			st.debouncing = false
+			effective, waiting = width, false
+		} else if math.Abs(float64(width-st.committedW)) < 1.0 {
+			st.pendingW = width
+			st.debouncing = false
+			effective, waiting = st.committedW, false
+		} else if !st.debouncing || math.Abs(float64(width-st.pendingW)) >= 1.0 {
+			st.pendingW = width
+			st.changedAt = now
+			st.debouncing = true
+			effective, waiting = st.committedW, true
+		} else if now.Sub(st.changedAt) >= domain.ResizeDebounce {
+			st.committedW = st.pendingW
+			st.debouncing = false
+			effective, waiting = st.committedW, false
+		} else {
+			effective, waiting = st.committedW, true
+		}
+		next.cards[snapID] = rt
+		return true
+	})
+	return effective, waiting
 }

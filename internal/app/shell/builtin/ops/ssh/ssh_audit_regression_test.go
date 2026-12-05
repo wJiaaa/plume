@@ -49,8 +49,8 @@ func TestAllowToolForSessionNoRaceWithAppSessionsMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app := &state.App{DataDir: t.TempDir(), Store: st}
-	plug := New(app)
+	app := &state.App{DataDir: t.TempDir(), RT: state.NewRuntime(state.RuntimeOptions{Store: st})}
+	plug := New(app, nil)
 	if err := plug.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestDeactivateCleanupOverlayContributorImportGenAndMetricsFocus(t *testing.
 	dialogStarted := make(chan struct{})
 	releaseDialog := make(chan struct{})
 	uiDone := make(chan struct{}, 4)
-	var uiMu sync.Mutex
+	var dispatchMu sync.Mutex
 	tmpDir := t.TempDir()
 	tplPath := filepath.Join(tmpDir, "tpl.xlsx")
 	if err := domain.ExportTemplate(tplPath); err != nil {
@@ -103,27 +103,29 @@ func TestDeactivateCleanupOverlayContributorImportGenAndMetricsFocus(t *testing.
 	}
 
 	app := &state.App{
-		DataDir:              tmpDir,
-		ActivePluginRailPage: domain.RailPageID,
-		Update: func(fn func()) {
-			uiMu.Lock()
-			fn()
-			uiMu.Unlock()
-			select {
-			case uiDone <- struct{}{}:
-			default:
-			}
-		},
-		Bus: state.Bus{
-			HasAnyWindowFocused: func() bool { return focused.Load() },
-		},
-		OpenFileDialog: func(_ mygo.OpenDialogOptions) ([]string, error) {
-			close(dialogStarted)
-			<-releaseDialog
-			return []string{tplPath}, nil
-		},
+		DataDir: tmpDir,
+		RT: state.NewRuntime(state.RuntimeOptions{
+			DataDir: tmpDir,
+			Dispatch: func(fn func()) {
+				dispatchMu.Lock()
+				fn()
+				dispatchMu.Unlock()
+				select {
+				case uiDone <- struct{}{}:
+				default:
+				}
+			},
+		}),
 	}
-	plug := New(app)
+	app.Overlays.ActivePluginRailPage = domain.RailPageID
+	app.Host.OpenFileDialog = func(_ mygo.OpenDialogOptions) ([]string, error) {
+		close(dialogStarted)
+		<-releaseDialog
+		return []string{tplPath}, nil
+	}
+	plug := New(app, &Host{
+		HasAnyWindowFocused: func() bool { return focused.Load() },
+	})
 	if err := plug.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -143,41 +145,41 @@ func TestDeactivateCleanupOverlayContributorImportGenAndMetricsFocus(t *testing.
 	// 2. openImportDialog 世代防复活：打开后用户立刻关闭弹窗，迟到的文件解析回调绝不可复活弹窗。
 	plug.openImportDialog(nil, locales.In("zh-Hans"))
 	<-dialogStarted
-	uiMu.Lock()
+	dispatchMu.Lock()
 	plug.importGen++
 	plug.importModal = nil
-	uiMu.Unlock()
+	dispatchMu.Unlock()
 	close(releaseDialog)
 	select {
 	case <-uiDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待导入解析回调派发超时")
 	}
-	uiMu.Lock()
+	dispatchMu.Lock()
 	resurrected := plug.importModal != nil
-	uiMu.Unlock()
+	dispatchMu.Unlock()
 	if resurrected {
 		t.Fatal("关闭导入弹窗后后台回调复活了 importModal")
 	}
 
 	// 3. 监控探针仅读原子焦点快照，UI 焦点事件与切离 SSH 页同步暂停监控；closeTab 拒绝审批并清理草稿。
 	plug.syncMetricsActive()
-	if !plug.poller.IsActive() || !plug.windowFocused.Load() {
+	if !plug.metricsPoller().IsActive() || !plug.windowFocused.Load() {
 		t.Fatal("聚焦且在 SSH 页时监控应活跃")
 	}
 	focused.Store(false)
 	plug.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventPaneFocusChanged})
-	if plug.poller.IsActive() || plug.windowFocused.Load() {
+	if plug.metricsPoller().IsActive() || plug.windowFocused.Load() {
 		t.Fatal("窗口失焦并经 UI 事件同步后监控必须立即暂停且 windowFocused=false")
 	}
 	focused.Store(true)
 	plug.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventPaneFocusChanged})
-	if !plug.poller.IsActive() || !plug.windowFocused.Load() {
+	if !plug.metricsPoller().IsActive() || !plug.windowFocused.Load() {
 		t.Fatal("窗口恢复聚焦后监控应恢复活跃")
 	}
-	app.ActivePluginRailPage = ""
+	app.Overlays.ActivePluginRailPage = ""
 	_ = plug.RailPages(locales.In("zh-Hans"))
-	if plug.poller.IsActive() || plug.windowFocused.Load() {
+	if plug.metricsPoller().IsActive() || plug.windowFocused.Load() {
 		t.Fatal("切离 SSH 页后 RailPages 同步必须立即暂停监控并置 windowFocused=false")
 	}
 
@@ -233,26 +235,34 @@ func TestDeactivateCleanupOverlayContributorImportGenAndMetricsFocus(t *testing.
 }
 
 func TestSFTPRenameTraversalGuardCancelChainAndTofuNoOverwrite(t *testing.T) {
-	var uiMu sync.Mutex
+	var dispatchMu sync.Mutex
 	dlDone := make(chan struct{}, 2)
+	dir := t.TempDir()
 	app := &state.App{
-		DataDir:              t.TempDir(),
-		ActivePluginRailPage: domain.RailPageID,
-		Update: func(fn func()) {
-			uiMu.Lock()
-			fn()
-			uiMu.Unlock()
-			select {
-			case dlDone <- struct{}{}:
-			default:
-			}
-		},
+		DataDir: dir,
+		RT: state.NewRuntime(state.RuntimeOptions{
+			DataDir: dir,
+			Dispatch: func(fn func()) {
+				dispatchMu.Lock()
+				fn()
+				dispatchMu.Unlock()
+				select {
+				case dlDone <- struct{}{}:
+				default:
+				}
+			},
+		}),
 	}
-	plug := New(app)
+	app.Overlays.ActivePluginRailPage = domain.RailPageID
+	plug := New(app, nil)
 	if err := plug.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = plug.Deactivate(context.Background()) }()
+	defer func() {
+		dispatchMu.Lock()
+		_ = plug.Deactivate(context.Background())
+		dispatchMu.Unlock()
+	}()
 
 	// 1. TOFU 弹窗确认链路使用 TrustHostKeyIfAbsent：并发已存在不同指纹时绝不覆写。
 	if err := plug.Store().TrustHostKeyIfAbsent("10.9.9.9:22", "ssh-ed25519", "SHA256:original"); err != nil {
@@ -323,19 +333,19 @@ func TestSFTPRenameTraversalGuardCancelChainAndTofuNoOverwrite(t *testing.T) {
 	}
 
 	// 触发下载 -> opCancel 必须非空且 transferring=true -> 取消后立刻结束且传输协程退出。
-	uiMu.Lock()
+	dispatchMu.Lock()
 	plug.downloadSFTPEntryAsync(domain.SFTPEntry{Name: "big.bin", Path: "/home/ops/big.bin"})
 	isTrans := plug.sftpState.transferring
 	hasCancel := plug.sftpState.opCancel != nil
-	uiMu.Unlock()
+	dispatchMu.Unlock()
 	if !isTrans || !hasCancel {
 		t.Fatal("downloadSFTPEntryAsync 必须将 cancel 写入 sftpState.opCancel 并置 transferring=true")
 	}
-	uiMu.Lock()
+	dispatchMu.Lock()
 	plug.cancelSFTPOperation()
 	afterTrans := plug.sftpState.transferring
 	afterCancel := plug.sftpState.opCancel != nil
-	uiMu.Unlock()
+	dispatchMu.Unlock()
 	if afterTrans || afterCancel {
 		t.Fatal("cancelSFTPOperation 后应清空传输状态")
 	}
@@ -411,18 +421,22 @@ func TestConnectHostAsyncClosesSessionWhenDeactivatedBeforeUIApply(t *testing.T)
 	releaseUI := make(chan struct{})
 	appliedUI := make(chan struct{})
 	var uiOnce sync.Once
+	dir := t.TempDir()
 	app := &state.App{
-		DataDir: t.TempDir(),
-		Update: func(fn func()) {
-			uiOnce.Do(func() {
-				close(enteredUI)
-				<-releaseUI
-				fn()
-				close(appliedUI)
-			})
-		},
+		DataDir: dir,
+		RT: state.NewRuntime(state.RuntimeOptions{
+			DataDir: dir,
+			Dispatch: func(fn func()) {
+				uiOnce.Do(func() {
+					close(enteredUI)
+					<-releaseUI
+					fn()
+					close(appliedUI)
+				})
+			},
+		}),
 	}
-	plug := New(app)
+	plug := New(app, nil)
 	if err := plug.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -462,21 +476,20 @@ func TestR2L204_MetricsProbeReadsAtomicFocusWithoutOffUIWindowMapRace(t *testing
 	windows := map[string]bool{"main": true}
 	var focusCalls atomic.Int32
 	app := &state.App{
-		DataDir:              t.TempDir(),
-		ActivePluginRailPage: domain.RailPageID,
-		Bus: state.Bus{
-			HasAnyWindowFocused: func() bool {
-				focusCalls.Add(1)
-				for _, f := range windows {
-					if f {
-						return true
-					}
-				}
-				return false
-			},
-		},
+		DataDir: t.TempDir(),
 	}
-	plug := New(app)
+	app.Overlays.ActivePluginRailPage = domain.RailPageID
+	plug := New(app, &Host{
+		HasAnyWindowFocused: func() bool {
+			focusCalls.Add(1)
+			for _, f := range windows {
+				if f {
+					return true
+				}
+			}
+			return false
+		},
+	})
 	if !plug.windowFocused.Load() {
 		t.Fatal("New 初始化 windowFocused 初始值应为 true")
 	}
@@ -484,7 +497,7 @@ func TestR2L204_MetricsProbeReadsAtomicFocusWithoutOffUIWindowMapRace(t *testing
 		t.Fatal(err)
 	}
 	defer func() { _ = plug.Deactivate(context.Background()) }()
-	if !plug.windowFocused.Load() || !plug.poller.IsActive() {
+	if !plug.windowFocused.Load() || !plug.metricsPoller().IsActive() {
 		t.Fatal("首次激活且位于聚焦 SSH 页时监控应活跃且 windowFocused=true")
 	}
 
@@ -499,8 +512,9 @@ func TestR2L204_MetricsProbeReadsAtomicFocusWithoutOffUIWindowMapRace(t *testing
 			case <-stop:
 				return
 			default:
-				_ = plug.poller.IsActive()
-				_ = plug.poller.PollOnce(context.Background())
+				poller := plug.metricsPoller()
+				_ = poller.IsActive()
+				_ = poller.PollOnce(context.Background())
 			}
 		}
 	}()
@@ -515,14 +529,14 @@ func TestR2L204_MetricsProbeReadsAtomicFocusWithoutOffUIWindowMapRace(t *testing
 	wg.Wait()
 
 	if got := focusCalls.Load(); got != callsBeforeBg {
-		t.Fatalf("后台监控探针严禁调用 Bus.HasAnyWindowFocused：before=%d after=%d", callsBeforeBg, got)
+		t.Fatalf("后台监控探针严禁调用 Host.HasAnyWindowFocused：before=%d after=%d", callsBeforeBg, got)
 	}
 
 	// UI 主线程失焦同步必须将 windowFocused 置 false 并暂停监控。
 	clear(windows)
 	windows["main"] = false
 	plug.syncMetricsActive()
-	if plug.windowFocused.Load() || plug.poller.IsActive() {
+	if plug.windowFocused.Load() || plug.metricsPoller().IsActive() {
 		t.Fatal("UI 同步失焦后 windowFocused 与 poller.IsActive 必须为 false")
 	}
 
@@ -534,13 +548,13 @@ func TestR2L204_MetricsProbeReadsAtomicFocusWithoutOffUIWindowMapRace(t *testing
 		plug.BuildRailPage(c, pal, locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
 	}, 1280, 760)
 	tester.Frame()
-	if !plug.windowFocused.Load() || !plug.poller.IsActive() {
+	if !plug.windowFocused.Load() || !plug.metricsPoller().IsActive() {
 		t.Fatal("BuildRailPage 同步恢复聚焦后 windowFocused 与 poller.IsActive 应为 true")
 	}
 
-	app.ActivePluginRailPage = ""
+	app.Overlays.ActivePluginRailPage = ""
 	plug.syncMetricsActive()
-	if plug.windowFocused.Load() || plug.poller.IsActive() {
+	if plug.windowFocused.Load() || plug.metricsPoller().IsActive() {
 		t.Fatal("离开 SSH 页后 windowFocused 与 poller.IsActive 必须为 false")
 	}
 }

@@ -15,6 +15,12 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	chatrun "plume/internal/app/chat/running"
+	panelframe "plume/internal/app/panel/frame"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarrail "plume/internal/app/sidebar/rail"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
@@ -75,23 +81,23 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { store.Close() })
 	h := &harness{t: t, store: store, model: &scriptedModel{next: make(chan string)}, updates: make(chan func(), 256)}
-	h.app = newApp(dataDir, store, defaultPreferences(), func(fn func()) { h.updates <- fn })
-	h.app.AgentRuntime.MarketClient = nil
-	h.app.ReadClipboardFiles = nil
+	h.app = newApp(dataDir, store, state.DefaultPreferences(), func(fn func()) { h.updates <- fn })
+	h.app.RT.MarketClient = nil
+	h.app.Host.ReadClipboardFiles = nil
 	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model {
 		h.usedIDs = append(h.usedIDs, modelID)
 		return h.model
 	}
-	h.app.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+	h.app.Panels.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
 		opts.Command = []string{"/bin/sh"}
 		opts.Dir = dataDir
 		opts.ShellIntegration = false
 		return terminal.New(opts)
 	}
-	t.Cleanup(h.app.closeAllTerminals)
+	t.Cleanup(func() { panelframe.CloseAllTerminals(&h.app.App) })
 	t.Cleanup(h.app.close)
 	h.tester = ui.NewTester(h.app.view, 1240, 760)
-	h.app.ApplyThemeSource = func(source mygo.ThemeSource) {
+	h.app.Host.ApplyThemeSource = func(source mygo.ThemeSource) {
 		switch source {
 		case mygo.ThemeLight:
 			h.tester.SetDark(false)
@@ -128,7 +134,7 @@ func (h *harness) sendByEnter(text string) {
 	h.tester.Type(text)
 	h.tester.Key(0, ui.KeyEnter)
 	if view := h.app.CurrentView(); view == nil || view.Cancel == nil {
-		h.t.Fatalf("按 Enter 没有发出去，输入框里是 %q", h.app.Input)
+		h.t.Fatalf("按 Enter 没有发出去，输入框里是 %q", h.app.Composer.Input)
 	}
 }
 
@@ -146,8 +152,8 @@ func TestWithoutMagpie(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.SettingsOpen || h.app.SettingsSection != secModels || h.tester.HasText(magpie.AgentDir(h.app.DataDir)) {
-		t.Errorf("应打开设置的模型页且不再渲染 Magpie 插件目录说明，open=%v sec=%v 画面上是 %q", h.app.SettingsOpen, h.app.SettingsSection, h.tester.Texts())
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecModels || h.tester.HasText(magpie.AgentDir(h.app.DataDir)) {
+		t.Errorf("应打开设置的模型页且不再渲染 Magpie 插件目录说明，open=%v sec=%v 画面上是 %q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.tester.Texts())
 	}
 }
 
@@ -185,19 +191,19 @@ func TestSendFromWelcome(t *testing.T) {
 
 	// 回到新对话，再从侧栏点回来：消息从会话库里读。
 	sessionID := h.app.CurrentID
-	h.app.openSession("")
+	h.app.sessions.OpenSession("")
 	h.tester.Frame()
-	if !h.tester.HasText(greeting(h.tester.Now())) {
+	if !h.tester.HasText(chatrun.Greeting(h.tester.Now())) {
 		t.Errorf("新对话应是欢迎页，画面上是 %q", h.tester.Texts())
 	}
 	delete(h.app.Views, sessionID)
-	h.app.openSession(sessionID)
+	h.app.sessions.OpenSession(sessionID)
 	h.applyUntil("读出会话", func() bool { return !h.app.CurrentView().Loading })
 	h.settle()
 	if !h.tester.HasText("第一句话") || len(h.app.CurrentView().Messages) != 2 {
 		t.Errorf("重新打开的会话，画面上是 %q", h.tester.Texts())
 	}
-	h.app.stepHistory(-1)
+	h.app.sessions.StepHistory(-1)
 	if h.app.CurrentID != "" {
 		t.Errorf("后退应回到新对话，现在是 %q", h.app.CurrentID)
 	}
@@ -302,7 +308,7 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 func TestGatewayModelChoice(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	h.app.chooseModel(h.app.ModelIndexByID("magpie/company/a"))
+	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, h.app.ModelIndexByID("magpie/company/a"))
 
 	// Magpie 没换默认模型时，重读网关不会把人选的盖回去。
 	h.app.setGateway(testGateway)
@@ -325,8 +331,8 @@ func TestGatewayModelChoice(t *testing.T) {
 	// 偏好按顺序写盘。
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		raw, _ := os.ReadFile(preferencesPath(h.app.DataDir))
-		var saved preferences
+		raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+		var saved state.Preferences
 		if json.Unmarshal(raw, &saved) == nil && saved.MagpieDefault == "company/a" && saved.Model == "magpie/company/a" {
 			break
 		}
@@ -345,12 +351,12 @@ func TestSidebarResize(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			saved, err := loadPreferences(h.app.DataDir)
+			saved, err := state.LoadPreferences(h.app.DataDir)
 			if err == nil && saved.SidebarWidth == want {
 				return
 			}
 			if time.Now().After(deadline) {
-				raw, _ := os.ReadFile(preferencesPath(h.app.DataDir))
+				raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
 				t.Fatalf("落盘侧栏宽度应为 %v，文件是 %s", want, raw)
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -409,7 +415,7 @@ func TestSidebarResize(t *testing.T) {
 	if h.app.Prefs.SidebarWidth != 400 {
 		t.Fatalf("窗口缩窄不应改写偏好宽度，实际 %v", h.app.Prefs.SidebarWidth)
 	}
-	if shown, _ := h.app.sidebarWidthFor(760); shown != 292 {
+	if shown, _ := sidebarrail.SidebarWidthFor(&h.app.App, 760); shown != 292 {
 		t.Fatalf("760px 窗口下扣除 48px 活动栏后侧栏显示宽度应夹到 292，实际 %v", shown)
 	}
 	h.tester.Move(kit.RailWidth+292, 300)
@@ -467,7 +473,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 72})
 	h.app.Sessions = []session.Summary{{ID: "s1", Title: "外壳测试会话", UpdatedAt: time.Now().UnixMilli()}}
-	h.app.Views["s1"] = &sessionView{Id: "s1"}
+	h.app.Views["s1"] = &state.SessionView{Id: "s1"}
 	h.app.CurrentID = "s1"
 	h.settle()
 
@@ -557,10 +563,10 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	if err := h.tester.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
-	if !h.app.SettingsOpen {
+	if !h.app.Settings.SettingsOpen {
 		t.Fatal("点击活动栏设置按钮应打开设置弹窗")
 	}
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 
 	// 展开侧栏途中：顶行 20px 分隔线越过按钮区后即与下方卡片 1px 分隔线同列同步显出，不延迟到滑完后再淡入。
@@ -588,7 +594,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 
 	// 回到新对话（无顶行标题）：顶行 20px 分隔线隐藏，下方卡片内 1px 分隔线保留。
 	h.settle()
-	h.app.openSession("")
+	h.app.sessions.OpenSession("")
 	h.settle()
 	welcomeImg := h.tester.Image()
 	dividerX := int(kit.RailWidth + kit.SidebarDefaultWidth - 1)
@@ -607,7 +613,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	h.app.setGateway(testGateway)
 
 	// 准备一段足够长、可滚多屏的对话，使列表初始停在底部。
-	view := &sessionView{Id: "long-chat"}
+	view := &state.SessionView{Id: "long-chat"}
 	base := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
 	for i := range 24 {
 		mine := i%2 == 0
@@ -618,7 +624,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 		if i == 23 {
 			text = "最新一条消息"
 		}
-		view.Messages = append(view.Messages, &chatMessage{
+		view.Messages = append(view.Messages, &state.ChatMessage{
 			Id:        i + 1,
 			Mine:      mine,
 			Text:      text,
@@ -792,7 +798,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	}
 }
 
-func (h *harness) waitTerminalText(tab *panelTab, substr string) {
+func (h *harness) waitTerminalText(tab *state.PanelTab, substr string) {
 	h.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -824,8 +830,8 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 	h := newHarness(t)
 	h.settle()
 
-	if h.app.PanelOpen || len(h.app.PanelTabs) != 0 {
-		t.Fatalf("初始面板应关闭且未启动终端：open=%v tabs=%d", h.app.PanelOpen, len(h.app.PanelTabs))
+	if h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 0 {
+		t.Fatalf("初始面板应关闭且未启动终端：open=%v tabs=%d", h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs))
 	}
 	toggleClosed, ok := h.tester.Find("打开面板")
 	if !ok {
@@ -837,8 +843,8 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.PanelOpen || len(h.app.PanelTabs) != 1 || h.app.ActivePanelTab().Kind != panelStart {
-		t.Fatalf("首次打开面板应展示开始页：open=%v tabs=%d active=%+v", h.app.PanelOpen, len(h.app.PanelTabs), h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 1 || h.app.ActivePanelTab().Kind != state.PanelStart {
+		t.Fatalf("首次打开面板应展示开始页：open=%v tabs=%d active=%+v", h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 	toggleOpen, ok := h.tester.Find("收起面板")
 	if !ok || toggleOpen.X != toggleClosed.X || toggleOpen.Y != toggleClosed.Y {
@@ -859,8 +865,8 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if len(h.app.PanelTabs) != 1 || h.app.ActivePanelTab().Kind != panelTerminal || h.app.ActivePanelTab().Number != 1 {
-		t.Fatalf("从开始页启动终端应原地替换为终端 1：tabs=%d active=%+v", len(h.app.PanelTabs), h.app.ActivePanelTab())
+	if len(h.app.Panels.PanelTabs) != 1 || h.app.ActivePanelTab().Kind != state.PanelTerminal || h.app.ActivePanelTab().Number != 1 {
+		t.Fatalf("从开始页启动终端应原地替换为终端 1：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 	if !h.tester.HasText("终端 1") || h.tester.HasText("关闭开始") {
 		t.Fatalf("顶行应显示终端 1 且不残留开始页，画面上是 %q", h.tester.Texts())
@@ -874,16 +880,16 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 	// ⌃` 收起面板：保留后台终端，再按一次恢复同一终端和已有输出。
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
-	if h.app.PanelOpen {
+	if h.app.Panels.PanelOpen {
 		t.Fatal("按 Ctrl+` 应收起面板")
 	}
-	if len(h.app.PanelTabs) != 1 || tab1.Term == nil {
-		t.Fatalf("收起面板不应销毁后台终端：tabs=%d term=%v", len(h.app.PanelTabs), tab1.Term)
+	if len(h.app.Panels.PanelTabs) != 1 || tab1.Term == nil {
+		t.Fatalf("收起面板不应销毁后台终端：tabs=%d term=%v", len(h.app.Panels.PanelTabs), tab1.Term)
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab() != tab1 {
-		t.Fatalf("重新打开应恢复原终端：open=%v active=%v", h.app.PanelOpen, h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() != tab1 {
+		t.Fatalf("重新打开应恢复原终端：open=%v active=%v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
 	if !strings.Contains(tab1.Term.Text(), "plume-term-ok") {
 		t.Fatalf("重新打开后原终端输出应保留，实际 %q", tab1.Term.Text())
@@ -894,18 +900,18 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.PanelAddMenuOpen {
+	if !h.app.Panels.PanelAddMenuOpen {
 		t.Fatal("点击 + 按钮应打开添加面板弹窗")
 	}
 	if err := h.tester.Click("终端"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.PanelAddMenuOpen {
+	if h.app.Panels.PanelAddMenuOpen {
 		t.Fatal("从添加面板弹窗选择后应关闭弹窗")
 	}
-	if len(h.app.PanelTabs) != 2 || h.app.ActivePanelTab().Number != 2 {
-		t.Fatalf("通过添加面板弹窗新建后应切到终端 2：tabs=%d active=%+v", len(h.app.PanelTabs), h.app.ActivePanelTab())
+	if len(h.app.Panels.PanelTabs) != 2 || h.app.ActivePanelTab().Number != 2 {
+		t.Fatalf("通过添加面板弹窗新建后应切到终端 2：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 	if err := h.tester.Click("终端 1"); err != nil {
 		t.Fatal(err)
@@ -918,15 +924,15 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.tester.Frame()
-	if len(h.app.PanelTabs) != 1 || !h.app.PanelOpen {
-		t.Fatalf("关闭终端 2 后应保留终端 1 且面板仍开着：tabs=%d open=%v", len(h.app.PanelTabs), h.app.PanelOpen)
+	if len(h.app.Panels.PanelTabs) != 1 || !h.app.Panels.PanelOpen {
+		t.Fatalf("关闭终端 2 后应保留终端 1 且面板仍开着：tabs=%d open=%v", len(h.app.Panels.PanelTabs), h.app.Panels.PanelOpen)
 	}
 	if err := h.tester.Click("关闭终端 1"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if len(h.app.PanelTabs) != 0 || h.app.PanelOpen {
-		t.Fatalf("关掉最后一个终端标签后应收起面板：tabs=%d open=%v", len(h.app.PanelTabs), h.app.PanelOpen)
+	if len(h.app.Panels.PanelTabs) != 0 || h.app.Panels.PanelOpen {
+		t.Fatalf("关掉最后一个终端标签后应收起面板：tabs=%d open=%v", len(h.app.Panels.PanelTabs), h.app.Panels.PanelOpen)
 	}
 
 	// 全部关闭后再次点击「打开面板」，应重新展示新的开始页。
@@ -934,30 +940,30 @@ func TestSidePanelToggleTabsAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.PanelOpen || len(h.app.PanelTabs) != 1 || h.app.ActivePanelTab().Kind != panelStart {
-		t.Fatalf("关闭所有标签后再次打开应回到开始页：open=%v tabs=%d active=%+v", h.app.PanelOpen, len(h.app.PanelTabs), h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 1 || h.app.ActivePanelTab().Kind != state.PanelStart {
+		t.Fatalf("关闭所有标签后再次打开应回到开始页：open=%v tabs=%d active=%+v", h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 	if err := h.tester.Click("关闭开始"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.PanelOpen || len(h.app.PanelTabs) != 0 {
-		t.Fatalf("关闭开始页后应收起面板：open=%v tabs=%d", h.app.PanelOpen, len(h.app.PanelTabs))
+	if h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 0 {
+		t.Fatalf("关闭开始页后应收起面板：open=%v tabs=%d", h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs))
 	}
 }
 
 func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	h := newHarness(t)
 	projDir := t.TempDir()
-	h.app.addProjectPath(projDir)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	projID := ""
 	if len(h.app.Projects) > 0 {
 		projID = h.app.Projects[len(h.app.Projects)-1].ID
 	}
 	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: "s-add-menu", Title: "菜单测试会话", ProjectID: projID, CWD: projDir})
 	h.app.CurrentID = "s-add-menu"
-	h.app.Panes.EnsureInit()
-	h.app.Panes.Primary.SessionID = "s-add-menu"
+	h.app.Composer.Panes.EnsureInit()
+	h.app.Composer.Panes.Primary.SessionID = "s-add-menu"
 	h.settle()
 
 	// 打开面板进入开始页，点击 + 弹出菜单并校验锚点几何与二次点击关闭。
@@ -987,7 +993,7 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.PanelAddMenuOpen {
+	if h.app.Panels.PanelAddMenuOpen {
 		t.Fatal("再次点击 + 按钮应关闭添加面板菜单")
 	}
 
@@ -998,11 +1004,11 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	h.settle()
 	h.tester.Key(0, ui.KeyP)
 	h.settle()
-	if h.app.PanelAddMenuOpen {
+	if h.app.Panels.PanelAddMenuOpen {
 		t.Fatal("尾键直达打开面板后应关闭添加面板菜单")
 	}
-	if len(h.app.PanelTabs) != 1 || h.app.ActivePanelTab().Kind != panelFiles {
-		t.Fatalf("从开始页通过 + 菜单打开项目文件应替换开始页：tabs=%d active=%+v", len(h.app.PanelTabs), h.app.ActivePanelTab())
+	if len(h.app.Panels.PanelTabs) != 1 || h.app.ActivePanelTab().Kind != state.PanelFiles {
+		t.Fatalf("从开始页通过 + 菜单打开项目文件应替换开始页：tabs=%d active=%+v", len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 
 	// 单实例「项目文件」已打开时，再开 + 菜单：按 p 无效，方向键跳过已置灰项，按 Enter 选中「终端」。
@@ -1012,24 +1018,24 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	h.settle()
 	h.tester.Key(0, ui.KeyP)
 	h.tester.Frame()
-	if !h.app.PanelAddMenuOpen || len(h.app.PanelTabs) != 1 {
-		t.Fatalf("已打开的单实例项目文件在菜单里应不可重复打开：open=%v tabs=%d", h.app.PanelAddMenuOpen, len(h.app.PanelTabs))
+	if !h.app.Panels.PanelAddMenuOpen || len(h.app.Panels.PanelTabs) != 1 {
+		t.Fatalf("已打开的单实例项目文件在菜单里应不可重复打开：open=%v tabs=%d", h.app.Panels.PanelAddMenuOpen, len(h.app.Panels.PanelTabs))
 	}
 	// Down -> Git(0)，再 Down -> 跳过已禁用的项目文件(1) 落到 终端(2)，按 Enter 打开终端 1。
 	h.tester.Key(0, ui.KeyDown)
 	h.tester.Frame()
-	if h.app.PanelAddMenuIdx != 0 {
-		t.Fatalf("第一次按 Down 应高亮 Git(0)，实际 %d", h.app.PanelAddMenuIdx)
+	if h.app.Panels.PanelAddMenuIdx != 0 {
+		t.Fatalf("第一次按 Down 应高亮 Git(0)，实际 %d", h.app.Panels.PanelAddMenuIdx)
 	}
 	h.tester.Key(0, ui.KeyDown)
 	h.tester.Frame()
-	if h.app.PanelAddMenuIdx != 2 {
-		t.Fatalf("第二次按 Down 应跳过禁用的项目文件落到终端(2)，实际 %d", h.app.PanelAddMenuIdx)
+	if h.app.Panels.PanelAddMenuIdx != 2 {
+		t.Fatalf("第二次按 Down 应跳过禁用的项目文件落到终端(2)，实际 %d", h.app.Panels.PanelAddMenuIdx)
 	}
 	h.tester.Key(0, ui.KeyEnter)
 	h.settle()
-	if h.app.PanelAddMenuOpen || len(h.app.PanelTabs) != 2 || h.app.ActivePanelTab().Kind != panelTerminal {
-		t.Fatalf("按 Enter 应打开终端并关闭菜单：menuOpen=%v tabs=%d active=%+v", h.app.PanelAddMenuOpen, len(h.app.PanelTabs), h.app.ActivePanelTab())
+	if h.app.Panels.PanelAddMenuOpen || len(h.app.Panels.PanelTabs) != 2 || h.app.ActivePanelTab().Kind != state.PanelTerminal {
+		t.Fatalf("按 Enter 应打开终端并关闭菜单：menuOpen=%v tabs=%d active=%+v", h.app.Panels.PanelAddMenuOpen, len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 
 	// 再开 + 菜单按 Esc 关闭；再开按 g 直达 Git，焦点不会泄漏到终端里。
@@ -1039,7 +1045,7 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.PanelAddMenuOpen {
+	if h.app.Panels.PanelAddMenuOpen {
 		t.Fatal("按 Escape 应关闭添加面板菜单")
 	}
 
@@ -1049,29 +1055,29 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 	h.settle()
 	h.tester.Key(0, ui.KeyR)
 	h.settle()
-	if h.app.PanelAddMenuOpen || len(h.app.PanelTabs) != 3 || h.app.ActivePanelTab().Kind != panelGit {
-		t.Fatalf("在添加面板菜单里按 r 应打开 Git：menuOpen=%v tabs=%d active=%+v", h.app.PanelAddMenuOpen, len(h.app.PanelTabs), h.app.ActivePanelTab())
+	if h.app.Panels.PanelAddMenuOpen || len(h.app.Panels.PanelTabs) != 3 || h.app.ActivePanelTab().Kind != state.PanelGit {
+		t.Fatalf("在添加面板菜单里按 r 应打开 Git：menuOpen=%v tabs=%d active=%+v", h.app.Panels.PanelAddMenuOpen, len(h.app.Panels.PanelTabs), h.app.ActivePanelTab())
 	}
 
 	// 面板快捷键切关语义：当前就在 Git 上，按 ⇧⌘R 收起面板；再按 ⌘P 直接打开并切到项目文件；再按 ⌃` 切到终端；再按 ⌃` 收起。
 	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyR)
 	h.settle()
-	if h.app.PanelOpen {
+	if h.app.Panels.PanelOpen {
 		t.Fatal("当前停在 Git 面板时按 ⇧⌘R 应收起面板")
 	}
 	h.tester.Key(ui.Cmd, ui.KeyP)
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab().Kind != panelFiles {
-		t.Fatalf("按 ⌘P 应展开并切到项目文件：open=%v active=%+v", h.app.PanelOpen, h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab().Kind != state.PanelFiles {
+		t.Fatalf("按 ⌘P 应展开并切到项目文件：open=%v active=%+v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab().Kind != panelTerminal {
-		t.Fatalf("在项目文件上按 ⌃` 应切到已有终端而非收起：open=%v active=%+v", h.app.PanelOpen, h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab().Kind != state.PanelTerminal {
+		t.Fatalf("在项目文件上按 ⌃` 应切到已有终端而非收起：open=%v active=%+v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
-	if h.app.PanelOpen {
+	if h.app.Panels.PanelOpen {
 		t.Fatal("当前停在终端面板时按 ⌃` 应收起面板")
 	}
 }
@@ -1133,12 +1139,12 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			saved, err := loadPreferences(h.app.DataDir)
+			saved, err := state.LoadPreferences(h.app.DataDir)
 			if err == nil && saved.PanelWidth == want {
 				return
 			}
 			if time.Now().After(deadline) {
-				raw, _ := os.ReadFile(preferencesPath(h.app.DataDir))
+				raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
 				t.Fatalf("落盘面板宽度应为 %v，文件是 %s", want, raw)
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -1190,7 +1196,7 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	if h.app.Prefs.PanelWidth != 460 {
 		t.Fatalf("窄窗不应改写面板偏好宽度，实际 %v", h.app.Prefs.PanelWidth)
 	}
-	if shown, _, _ := h.app.panelWidthFor(760, kit.SidebarDefaultWidth); shown >= 300 {
+	if shown, _, _ := panelframe.PanelWidthFor(&h.app.App, 760, kit.SidebarDefaultWidth); shown >= 300 {
 		t.Fatalf("760px 窄窗带侧栏时面板显示宽度应临时收窄，实际 %v", shown)
 	}
 	h.tester.SetSize(1240, 760)
@@ -1215,7 +1221,7 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	// 拖拽/双击分界线后焦点已离开终端：第一次 ⌃` 先聚焦终端，第二次 ⌃` 才收起面板；收起后分界线不再响应悬停。
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
-	if !h.app.PanelOpen {
+	if !h.app.Panels.PanelOpen {
 		t.Fatal("焦点在终端外时第一次 ⌃` 应先聚焦终端而不收起面板")
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
@@ -1229,8 +1235,8 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 func TestSidePanelInitErrorFallback(t *testing.T) {
 	h := newHarness(t)
 	fail := true
-	realNew := h.app.NewTerminal
-	h.app.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+	realNew := h.app.Panels.NewTerminal
+	h.app.Panels.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
 		if fail {
 			return nil, errors.New("mock pty unavailable")
 		}
@@ -1265,7 +1271,7 @@ func (p *testTerminalPipe) Close() error {
 
 func TestTerminalResizeFrozenDuringDrag(t *testing.T) {
 	h := newHarness(t)
-	h.app.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+	h.app.Panels.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
 		r, w := io.Pipe()
 		opts.Conn = &testTerminalPipe{r: r, w: w}
 		opts.ShellIntegration = true

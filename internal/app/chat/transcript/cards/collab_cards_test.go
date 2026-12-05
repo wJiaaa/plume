@@ -126,9 +126,9 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 		Sessions: []session.Summary{
 			{ID: "sess-worker", Title: "代码审查分支"},
 		},
-		AgentRuntime: state.AgentRuntimeState{Plugins: reg},
+		RT: &state.Runtime{Plugins: reg},
 	}
-	a.Bus.OpenSession = func(sid string) { opened = append(opened, sid) }
+	host := &Host{OpenSession: func(sid string) { opened = append(opened, sid) }}
 
 	var toolMatched bool
 	var toolUnmatched bool
@@ -136,7 +136,7 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 		p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
 		m := locales.In(c.Locale())
 		ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
-			BuildDeliveryRow(a, c, p, m, DeliveryRowSpec{
+			BuildDeliveryRow(a, host, c, p, m, DeliveryRowSpec{
 				Key:           "deliv-1",
 				PaneID:        "primary",
 				SessionID:     "sess-main",

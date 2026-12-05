@@ -55,8 +55,8 @@ func (p *Plugin) BuildWorktreeComposerBar(c *ui.Context, pal theme.Palette, sess
 }
 
 func (p *Plugin) composerSlotKey(sid string) string {
-	if p.app != nil && p.app.RenderPane != nil && strings.TrimSpace(p.app.RenderPane.ID) != "" {
-		return p.app.RenderPane.ID + ":" + sid
+	if p.app != nil && p.app.Overlays.RenderPane != nil && strings.TrimSpace(p.app.Overlays.RenderPane.ID) != "" {
+		return p.app.Overlays.RenderPane.ID + ":" + sid
 	}
 	return sid
 }
@@ -76,30 +76,24 @@ func (p *Plugin) buildCreateFailedChip(c *ui.Context, pal theme.Palette, m local
 		})
 	})
 	btn.OnClick(func() {
-		p.uiMu.Lock()
 		p.composer.errorModalSID = sid
 		p.composer.errorModalSlot = slotKey
 		p.composer.errorModalMsg = errText
-		p.uiMu.Unlock()
 		c.Invalidate()
 	})
 }
 
 func (p *Plugin) buildCreateFailedModal(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, curSID string) {
-	p.uiMu.Lock()
 	sid := p.composer.errorModalSID
 	slot := p.composer.errorModalSlot
 	msg := p.composer.errorModalMsg
-	p.uiMu.Unlock()
 	if sid == "" || sid != curSID || (slot != "" && slot != slotKey) || msg == "" {
 		return
 	}
 	closeModal := func() {
-		p.uiMu.Lock()
 		p.composer.errorModalSID = ""
 		p.composer.errorModalSlot = ""
 		p.composer.errorModalMsg = ""
-		p.uiMu.Unlock()
 	}
 	overlay.ModalDialog(c, pal, overlay.ModalDialogSpec{
 		DialogKey: "wt-fail-modal-" + slotKey,
@@ -146,10 +140,8 @@ func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.M
 		tip = m.WtChipRunningDisabled()
 	}
 
-	p.uiMu.Lock()
 	open := p.composer.menuOpen && p.composer.menuSessionID == sid && p.composer.menuSlotKey == slotKey
-	anchorPtr := p.menuAnchorForLocked(slotKey)
-	p.uiMu.Unlock()
+	anchorPtr := p.menuAnchorFor(slotKey)
 
 	btn := ui.ButtonBase(c.Key("wt-chip-"+slotKey)).Height(24).Padding(0, 7).Radius(pal.RSM).
 		Cursor(ui.CursorPointer).Label(shortBranch).Tooltip(tip).Expanded(open).Bind(anchorPtr)
@@ -189,7 +181,6 @@ func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.M
 		})
 	})
 	btn.OnClick(func() {
-		p.uiMu.Lock()
 		if p.composer.menuOpen && p.composer.menuSessionID == sid && p.composer.menuSlotKey == slotKey {
 			p.composer.menuOpen = false
 			p.composer.menuSessionID = ""
@@ -199,7 +190,6 @@ func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.M
 			p.composer.menuSessionID = sid
 			p.composer.menuSlotKey = slotKey
 		}
-		p.uiMu.Unlock()
 		p.refreshProbeAsync(sid)
 		c.Invalidate()
 	})
@@ -227,10 +217,8 @@ func (p *Plugin) buildConflictActionsInline(c *ui.Context, pal theme.Palette, m 
 }
 
 func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, sid string, snap sessionSnapshot, detached, conflicted, running bool) {
-	p.uiMu.Lock()
 	open := p.composer.menuOpen && p.composer.menuSessionID == sid && p.composer.menuSlotKey == slotKey
-	anchor := *p.menuAnchorForLocked(slotKey)
-	p.uiMu.Unlock()
+	anchor := *p.menuAnchorFor(slotKey)
 	if !open {
 		return
 	}
@@ -240,11 +228,9 @@ func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m lo
 		baseLabel = "HEAD"
 	}
 	closeMenu := func() {
-		p.uiMu.Lock()
 		p.composer.menuOpen = false
 		p.composer.menuSessionID = ""
 		p.composer.menuSlotKey = ""
-		p.uiMu.Unlock()
 	}
 
 	overlay.Popover(c, pal, overlay.PopoverSpec{

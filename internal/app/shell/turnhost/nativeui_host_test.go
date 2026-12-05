@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"plume/internal/app/state"
 	"plume/internal/core/session"
@@ -25,13 +26,15 @@ func TestSaveNativeUIStateSerialMonotonicOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a := &state.App{Store: store}
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Store: store})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{RT: rt}
 	const total = 40
 	for i := 1; i <= total; i++ {
 		raw := json.RawMessage(fmt.Sprintf(`{"values":{"step":%d}}`, i))
 		SaveNativeUIState(a, sum.ID, "seq:1:idx:0", raw)
 	}
-	a.TurnWG.Wait()
+	a.RT.FlushDB()
 
 	loaded, err := store.LoadNativeUIStates(ctx, sum.ID)
 	if err != nil {
@@ -52,7 +55,7 @@ func TestSendNativeUIMessageRejectedShowsToast(t *testing.T) {
 			"s1": {Id: "s1", Loading: true},
 		},
 	}
-	if ok := SendNativeUIMessage(a, nil, "s1", "seq:1:idx:0", "提交", "提交"); ok {
+	if ok := SendNativeUIMessage(a, nil, nil, "s1", "seq:1:idx:0", "提交", "提交"); ok {
 		t.Fatal("加载中会话发送原生界面消息应返回 false")
 	}
 	if len(a.PendingToasts) == 0 || a.PendingToasts[0].Type != "warning" {

@@ -29,8 +29,8 @@ func (h *hostAdapter) CreateSessionWorktree(ctx context.Context, sessionID, proj
 	if err != nil {
 		return "", "", "", err
 	}
-	if h.p != nil && h.p.app != nil && h.p.app.AgentRuntime.Plugins != nil {
-		h.p.app.AgentRuntime.Plugins.PublishEvent(stateplugins.SessionEvent{
+	if h.p != nil && h.p.app != nil && h.p.app.RT != nil && h.p.app.RT.Plugins != nil {
+		h.p.app.RT.Plugins.PublishEvent(stateplugins.SessionEvent{
 			Kind:      stateplugins.EventSessionOpened,
 			SessionID: sessionID,
 			ProjectID: projectID,
@@ -64,8 +64,8 @@ func (p *Plugin) canShowWorktreeOption(sessionID string) bool {
 	if p == nil || p.app == nil {
 		return false
 	}
-	if p.app.AgentRuntime.Plugins != nil {
-		if _, ok := p.app.AgentRuntime.Plugins.Plugin("plume.worktree"); ok && !p.app.AgentRuntime.Plugins.IsEnabled("plume.worktree") {
+	if p.app.RT != nil && p.app.RT.Plugins != nil {
+		if _, ok := p.app.RT.Plugins.Plugin("plume.worktree"); ok && !p.app.RT.Plugins.IsEnabled("plume.worktree") {
 			return false
 		}
 	}
@@ -81,8 +81,8 @@ func (p *Plugin) canShowWorktreeOption(sessionID string) bool {
 	if entry := p.app.WorkspaceCacheEntryFor(cwd); entry != nil && entry.HasGit {
 		return entry.GitStatus.IsRepo
 	}
-	if p.app.GitStatus != nil && filepath.Clean(p.app.GitStatusPath) == filepath.Clean(cwd) {
-		return p.app.GitStatus.IsRepo
+	if p.app.Workspace.GitStatus != nil && filepath.Clean(p.app.Workspace.GitStatusPath) == filepath.Clean(cwd) {
+		return p.app.Workspace.GitStatus.IsRepo
 	}
 	return hasGitAncestorDir(cwd)
 }

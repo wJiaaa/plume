@@ -36,15 +36,17 @@ var (
 	_ stateplugins.SettingsOverlayContributor = (*Plugin)(nil)
 )
 
-// WindowHandle 抽象截屏覆盖窗与钉图窗句柄，生产由 *mygo.Window 满足，单测可注入轻替身。
-type WindowHandle interface {
-	Close()
-	Focus()
-	OnClosed(fn func()) func()
+// Host 定义全局截屏插件对主壳层的显式回调依赖。
+type Host struct {
+	NotifyPopoutWindows func()
 }
 
-// WindowFactory 抽象窗口创建函数，默认走 mygo.NewWindow。
-type WindowFactory func(opts mygo.WindowOptions) WindowHandle
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
 
 type mygoHotkeyBinder struct{}
 
@@ -62,38 +64,60 @@ func (mygoHotkeyBinder) Unregister(acc string) {
 	mygo.GlobalShortcut.Unregister(acc)
 }
 
+type screenshotRuntime struct {
+	host    stateplugins.HostContext
+	hotkeys *domain.HotkeyController
+}
+
+type hotkeyBinderRef struct {
+	binder domain.HotkeyBinder
+}
+
+type windowHandleRef struct {
+	win WindowHandle
+}
+
 // Plugin 是 plume.screenshot 全局截屏内置插件的 L3 宿主适配器。
 type Plugin struct {
-	app *state.App
+	app       *state.App
+	shellHost *Host
 
-	mu            sync.RWMutex
-	host          stateplugins.HostContext
-	settings      domain.Settings
-	hotkeys       *domain.HotkeyController
-	binder        domain.HotkeyBinder
-	winFactory    WindowFactory
+	rt            atomic.Pointer[screenshotRuntime]
+	settings      atomic.Pointer[domain.Settings]
+	binder        atomic.Pointer[hotkeyBinderRef]
+	winFactory    atomic.Pointer[WindowFactory]
 	enabled       atomic.Bool
 	capturing     atomic.Bool
 	permChecked   atomic.Bool
 	permGranted   atomic.Bool
 	guideRunning  atomic.Bool
-	activeCapture *captureSession
-	captureWin    WindowHandle
-	pinWins       []WindowHandle
+	activeCapture atomic.Pointer[captureSession]
+	captureWin    atomic.Pointer[windowHandleRef]
+	pinSeq        atomic.Uint64
+	pinWins       sync.Map // uint64 -> WindowHandle
 
-	uiMu          sync.Mutex
+	// 以下为 UI 主线程独占状态（零锁）。
 	shortcutDraft string
 	shortcutH     ui.Handle
 }
 
 // New 构造绑定指定应用状态的全局截屏内置插件实例。
-func New(a *state.App) *Plugin {
-	return &Plugin{
-		app:        a,
-		settings:   domain.Settings{Shortcut: domain.DefaultShortcut},
-		binder:     mygoHotkeyBinder{},
-		winFactory: defaultWindowFactory,
+func New(a *state.App, h *Host) *Plugin {
+	p := &Plugin{
+		app:       a,
+		shellHost: h.orEmpty(),
 	}
+	defCfg := domain.Settings{Shortcut: domain.DefaultShortcut}
+	p.settings.Store(&defCfg)
+	p.binder.Store(&hotkeyBinderRef{binder: mygoHotkeyBinder{}})
+	wf := WindowFactory(defaultWindowFactory)
+	p.winFactory.Store(&wf)
+	return p
+}
+
+// Enabled 报告全局截屏插件当前是否处于激活态（供壳层决定是否展示输入框截图快捷钮）。
+func (p *Plugin) Enabled() bool {
+	return p != nil && p.enabled.Load()
 }
 
 // Manifest 声明 plume.screenshot 的身份、双语名称简介、分类与相机图标。
@@ -116,17 +140,16 @@ func (p *Plugin) Priority() int { return screenshotPluginPriority }
 
 // SetTestHooks 允许无头单元测试替换热键绑定器与窗口工厂。
 func (p *Plugin) SetTestHooks(binder domain.HotkeyBinder, winFactory WindowFactory) {
-	p.mu.Lock()
 	if binder != nil {
-		p.binder = binder
+		p.binder.Store(&hotkeyBinderRef{binder: binder})
 	}
 	if winFactory != nil {
-		p.winFactory = winFactory
+		wf := winFactory
+		p.winFactory.Store(&wf)
 	}
-	p.mu.Unlock()
 }
 
-// Activate 激活全局截屏插件：加载设置、同步输入框快捷按钮偏好、注册全局热键、挂接 Bus 入口并异步探测录屏权限。
+// Activate 激活全局截屏插件：加载设置、同步输入框快捷按钮偏好、注册全局热键并异步探测录屏权限。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	cfg := domain.Settings{Shortcut: domain.DefaultShortcut}
 	if ctx != nil && ctx.Prefs() != nil {
@@ -137,25 +160,19 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		cfg.ShowInComposer = *p.app.Prefs.ScreenshotInComposer
 	}
 
-	p.mu.Lock()
-	p.host = ctx
-	p.settings = cfg
-	binder := p.binder
-	if binder == nil {
+	var binder domain.HotkeyBinder
+	if ref := p.binder.Load(); ref != nil && ref.binder != nil {
+		binder = ref.binder
+	} else {
 		binder = mygoHotkeyBinder{}
 	}
 	ctrl := domain.NewHotkeyController(binder, cfg.ConflictNotified)
-	p.hotkeys = ctrl
-	p.mu.Unlock()
+	cfgCopy := cfg
+	p.settings.Store(&cfgCopy)
+	p.rt.Store(&screenshotRuntime{host: ctx, hotkeys: ctrl})
 
-	p.uiMu.Lock()
 	p.shortcutDraft = cfg.Shortcut
-	p.uiMu.Unlock()
-
 	p.enabled.Store(true)
-	if p.app != nil {
-		p.app.Bus.OpenGlobalScreenshot = p.TriggerCapture
-	}
 
 	// 生产启动阶段 Activate 早于 App.Run() 时经 WhenReady 延迟注册全局热键，防止触发 needsApp panic；
 	// 注入自定义测试 binder 或 App 已就绪时立即绑定并做首次冲突提示。
@@ -176,64 +193,57 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 }
 
 func (p *Plugin) bindActiveShortcut() {
-	p.mu.RLock()
-	ctrl := p.hotkeys
-	shortcut := p.settings.Shortcut
-	p.mu.RUnlock()
-	if ctrl == nil {
+	rt := p.rt.Load()
+	if rt == nil || rt.hotkeys == nil {
 		return
 	}
-	status, shouldNotify := ctrl.Bind(shortcut, func() {
+	shortcut := p.currentSettings().Shortcut
+	status, shouldNotify := rt.hotkeys.Bind(shortcut, func() {
 		p.TriggerCapture()
 	})
 	if shouldNotify && status.Conflict {
-		p.mu.Lock()
-		p.settings.ConflictNotified = true
-		updated := p.settings
-		p.mu.Unlock()
+		updated := p.updateSettings(func(s *domain.Settings) {
+			s.ConflictNotified = true
+		})
 		p.saveSettings(updated)
 		p.notifyToast(locales.ShotShortcutConflict(status.ConflictError), true)
 	}
 }
 
-// Deactivate 停用插件：反注册全局快捷键、解绑 Bus 入口并关闭所有截屏覆盖窗与钉图窗。
+// Deactivate 停用插件：反注册全局快捷键并关闭所有截屏覆盖窗与钉图窗。
 func (p *Plugin) Deactivate(context.Context) error {
 	p.enabled.Store(false)
 	p.capturing.Store(false)
-	if p.app != nil {
-		p.app.Bus.OpenGlobalScreenshot = nil
+	oldRT := p.rt.Swap(nil)
+	oldCap := p.captureWin.Swap(nil)
+	p.activeCapture.Store(nil)
+	var pins []WindowHandle
+	p.pinWins.Range(func(k, v any) bool {
+		p.pinWins.Delete(k)
+		if w, ok := v.(WindowHandle); ok && w != nil {
+			pins = append(pins, w)
+		}
+		return true
+	})
+	if oldRT != nil && oldRT.hotkeys != nil {
+		oldRT.hotkeys.Unbind()
 	}
-	p.mu.Lock()
-	ctrl := p.hotkeys
-	p.hotkeys, p.host = nil, nil
-	capWin := p.captureWin
-	p.captureWin, p.activeCapture = nil, nil
-	pins := append([]WindowHandle(nil), p.pinWins...)
-	p.pinWins = nil
-	p.mu.Unlock()
-	if ctrl != nil {
-		ctrl.Unbind()
-	}
-	if capWin != nil {
-		capWin.Close()
+	if oldCap != nil && oldCap.win != nil {
+		oldCap.win.Close()
 	}
 	for _, w := range pins {
-		if w != nil {
-			w.Close()
-		}
+		w.Close()
 	}
 	return nil
 }
 
 // HotkeyStatus 返回当前全局截屏热键的绑定与冲突状态。
 func (p *Plugin) HotkeyStatus() domain.HotkeyStatus {
-	p.mu.RLock()
-	ctrl := p.hotkeys
-	p.mu.RUnlock()
-	if ctrl == nil {
+	rt := p.rt.Load()
+	if rt == nil || rt.hotkeys == nil {
 		return domain.HotkeyStatus{}
 	}
-	return ctrl.Status()
+	return rt.hotkeys.Status()
 }
 
 // TriggerCapture 启动一次全局定格截屏（防重入、后台抓屏、主线程弹全屏透明置顶覆盖窗）。
@@ -242,11 +252,8 @@ func (p *Plugin) TriggerCapture() {
 		return
 	}
 	if !p.capturing.CompareAndSwap(false, true) {
-		p.mu.RLock()
-		w := p.captureWin
-		p.mu.RUnlock()
-		if w != nil {
-			w.Focus()
+		if ref := p.captureWin.Load(); ref != nil && ref.win != nil {
+			ref.win.Focus()
 		}
 		return
 	}
@@ -324,23 +331,17 @@ func (p *Plugin) openPermissionGuideAsync() {
 }
 
 func (p *Plugin) lifeContext() context.Context {
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	if h != nil && h.Context() != nil {
+	if h := p.currentHost(); h != nil && h.Context() != nil {
 		return h.Context()
 	}
-	if p.app != nil && p.app.LifeCtx != nil {
-		return p.app.LifeCtx
+	if p.app != nil && p.app.RT != nil && p.app.RT.LifeCtx != nil {
+		return p.app.RT.LifeCtx
 	}
 	return context.Background()
 }
 
 func (p *Plugin) saveSettings(cfg domain.Settings) {
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	if h != nil && h.Prefs() != nil {
+	if h := p.currentHost(); h != nil && h.Prefs() != nil {
 		_ = h.Prefs().Save(cfg)
 		return
 	}
@@ -354,23 +355,20 @@ func (p *Plugin) dispatch(fn func()) {
 	if fn == nil {
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(fn)
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
 		return
 	}
 	fn()
 }
 
 func (p *Plugin) requestRepaint() {
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	if h != nil {
+	if h := p.currentHost(); h != nil {
 		h.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil && p.app.RT != nil {
+		p.app.RT.PostUI(func() {})
 	}
 }
 
@@ -378,10 +376,7 @@ func (p *Plugin) notifyToast(text string, isError bool) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	if h != nil {
+	if h := p.currentHost(); h != nil {
 		h.NotifyToast(text, isError)
 		return
 	}

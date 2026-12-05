@@ -35,10 +35,10 @@ func TestScreenshotComposerButtonVisibilityClickAndNarrowFit(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
-	h.app.AgentRuntime.Plugins = reg
+	h.app.RT.Plugins = reg
 
 	triggered := 0
-	h.app.Bus.OpenGlobalScreenshot = func() { triggered++ }
+	h.app.chat.composer.OpenGlobalScreenshot = func() { triggered++ }
 
 	// 1. 默认偏好关闭：不显示截图按钮。
 	h.app.Prefs.ScreenshotInComposer = state.BoolPtr(false)
@@ -77,7 +77,7 @@ func TestScreenshotComposerButtonVisibilityClickAndNarrowFit(t *testing.T) {
 
 	// 4. 窄栏下按 4 级宽度退让收起，发送按钮绝不溢出卡片右边界。
 	h.app.SidebarOpen = true
-	h.app.PanelOpen = true
+	h.app.Panels.PanelOpen = true
 	h.app.Prefs.PanelWidth = 340
 	h.tester.SetSize(960, 760)
 	h.settle()

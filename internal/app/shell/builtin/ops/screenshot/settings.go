@@ -9,12 +9,50 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/screenshot"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
 )
+
+func (p *Plugin) currentSettings() domain.Settings {
+	if s := p.settings.Load(); s != nil {
+		return *s
+	}
+	return domain.Settings{Shortcut: domain.DefaultShortcut}
+}
+
+func (p *Plugin) updateSettings(fn func(*domain.Settings)) domain.Settings {
+	for {
+		cur := p.settings.Load()
+		var next domain.Settings
+		if cur != nil {
+			next = *cur
+		} else {
+			next = domain.Settings{Shortcut: domain.DefaultShortcut}
+		}
+		fn(&next)
+		if p.settings.CompareAndSwap(cur, &next) {
+			return next
+		}
+	}
+}
+
+func (p *Plugin) resolveWinFactory() WindowFactory {
+	if wf := p.winFactory.Load(); wf != nil && *wf != nil {
+		return *wf
+	}
+	return defaultWindowFactory
+}
+
+func (p *Plugin) currentHost() stateplugins.HostContext {
+	if rt := p.rt.Load(); rt != nil {
+		return rt.host
+	}
+	return nil
+}
 
 // HasSettingsOverlay 返回当前设置页是否打开了子浮层（截屏设置页使用原生内联控件，无额外子模态）。
 func (p *Plugin) HasSettingsOverlay() bool { return false }
@@ -24,12 +62,7 @@ func (p *Plugin) BuildSettingsOverlays(*ui.Context, theme.Palette, locales.Messa
 
 // ResetSettingsOverlays 清空设置页瞬态草稿。
 func (p *Plugin) ResetSettingsOverlays() {
-	p.mu.RLock()
-	cur := p.settings.Shortcut
-	p.mu.RUnlock()
-	p.uiMu.Lock()
-	p.shortcutDraft = cur
-	p.uiMu.Unlock()
+	p.shortcutDraft = p.currentSettings().Shortcut
 }
 
 // BuildSettingsBody 在「设置 › 截图」中渲染全局截屏配置表单。
@@ -39,17 +72,13 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 	}
 	reduced := p.app != nil && p.app.ReduceMotion(c)
 
-	p.mu.RLock()
-	cfg := p.settings
-	p.mu.RUnlock()
+	cfg := p.currentSettings()
 	status := p.HotkeyStatus()
 
-	p.uiMu.Lock()
 	if p.shortcutDraft == "" {
 		p.shortcutDraft = cfg.Shortcut
 	}
 	draft := p.shortcutDraft
-	p.uiMu.Unlock()
 
 	kit.SettingsSectionBlock(c, m.ShotPluginName(), pal, func() {
 		// 1. 全局截屏快捷键（默认 Alt+A）与冲突内联告警
@@ -60,9 +89,7 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 						Padding(0, 8).Radius(pal.RBtn).Background(pal.Input).Border(1, pal.Line).
 						TextColor(pal.Ink).FontSize(theme.FontCaption).Bind(&p.shortcutH)
 					if inp.Changed() {
-						p.uiMu.Lock()
 						p.shortcutDraft = draft
-						p.uiMu.Unlock()
 					}
 					action.Button(c, pal, action.ButtonSpec{
 						Key:   "shot-hk-apply",
@@ -96,15 +123,14 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 		}
 		kit.SettingsRow(c, m.ShotComposerBtnTitle(), m.ShotComposerBtnDetail(), pal, func() {
 			kit.SettingsSwitch(c, "shot-in-composer", m.ShotComposerBtnTitle(), showInComposer, reduced, pal, func(on bool) {
-				p.mu.Lock()
-				p.settings.ShowInComposer = on
-				updated := p.settings
-				p.mu.Unlock()
+				updated := p.updateSettings(func(s *domain.Settings) {
+					s.ShowInComposer = on
+				})
 				if p.app != nil {
 					p.app.Prefs.ScreenshotInComposer = state.BoolPtr(on)
 					p.app.SavePreferences()
-					if p.app.Bus.NotifyPopoutWindows != nil {
-						p.app.Bus.NotifyPopoutWindows()
+					if p.shellHost.NotifyPopoutWindows != nil {
+						p.shellHost.NotifyPopoutWindows()
 					}
 				}
 				p.saveSettings(updated)
@@ -114,10 +140,9 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 		// 3. 截屏后自动保存文件
 		kit.SettingsRow(c, m.ShotAutoSaveTitle(), m.ShotAutoSaveDetail(), pal, func() {
 			kit.SettingsSwitch(c, "shot-autosave", m.ShotAutoSaveTitle(), cfg.AutoSave, reduced, pal, func(on bool) {
-				p.mu.Lock()
-				p.settings.AutoSave = on
-				updated := p.settings
-				p.mu.Unlock()
+				updated := p.updateSettings(func(s *domain.Settings) {
+					s.AutoSave = on
+				})
 				p.saveSettings(updated)
 			})
 		})
@@ -143,10 +168,9 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 						Tone:  action.ToneOutline,
 						Size:  action.SizeXS,
 						OnClick: func() {
-							p.mu.Lock()
-							p.settings.SaveDir = ""
-							updated := p.settings
-							p.mu.Unlock()
+							updated := p.updateSettings(func(s *domain.Settings) {
+								s.SaveDir = ""
+							})
 							p.saveSettings(updated)
 						},
 					})
@@ -186,15 +210,15 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 
 func (p *Plugin) applyShortcut(raw string) {
 	norm := domain.NormalizeShortcut(raw)
-	p.mu.Lock()
-	p.settings.Shortcut = norm
-	ctrl := p.hotkeys
-	updated := p.settings
-	p.mu.Unlock()
+	updated := p.updateSettings(func(s *domain.Settings) {
+		s.Shortcut = norm
+	})
+	var ctrl *domain.HotkeyController
+	if rt := p.rt.Load(); rt != nil {
+		ctrl = rt.hotkeys
+	}
 
-	p.uiMu.Lock()
 	p.shortcutDraft = norm
-	p.uiMu.Unlock()
 
 	if ctrl != nil {
 		st, _ := ctrl.Bind(norm, func() { p.TriggerCapture() })
@@ -208,8 +232,8 @@ func (p *Plugin) applyShortcut(raw string) {
 
 func (p *Plugin) pickSaveDir(m locales.Messages) {
 	openDir := mygo.Dialog.Open
-	if p.app != nil && p.app.OpenDirDialog != nil {
-		openDir = p.app.OpenDirDialog
+	if p.app != nil && p.app.Host.OpenDirDialog != nil {
+		openDir = p.app.Host.OpenDirDialog
 	}
 	go func() {
 		dirs, err := openDir(mygo.OpenDialogOptions{
@@ -220,10 +244,9 @@ func (p *Plugin) pickSaveDir(m locales.Messages) {
 			return
 		}
 		p.dispatch(func() {
-			p.mu.Lock()
-			p.settings.SaveDir = dirs[0]
-			updated := p.settings
-			p.mu.Unlock()
+			updated := p.updateSettings(func(s *domain.Settings) {
+				s.SaveDir = dirs[0]
+			})
 			p.saveSettings(updated)
 		})
 	}()

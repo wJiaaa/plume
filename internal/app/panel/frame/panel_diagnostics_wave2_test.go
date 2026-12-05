@@ -42,10 +42,14 @@ func (s *stubSubagentPlugin) OpenPanelForTask(_ *ui.Context, parentID, taskID st
 }
 
 func TestTasksHostInjectsSubagentsAndEndpointDiscoveryExport(t *testing.T) {
-	a := &state.App{CurrentID: "sess-1", Views: map[string]*state.SessionView{}}
-	a.AgentRuntime.EnsureCollabRuntime()
-	a.AgentRuntime.BgJobs = bgjobs.NewManager(nil, nil, nil)
-	a.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	a := &state.App{
+		RT:        state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()}),
+		CurrentID: "sess-1",
+		Views:     map[string]*state.SessionView{},
+	}
+	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
+	a.RT.BgJobs = bgjobs.NewManager(nil, nil, nil)
+	a.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID: "task-1", ParentID: "sess-1", ChildID: "child-1", Title: "审阅 Diff", Status: delivery.ChildTaskRunning,
 	})
 	a.Sessions = []session.Summary{
@@ -57,12 +61,10 @@ func TestTasksHostInjectsSubagentsAndEndpointDiscoveryExport(t *testing.T) {
 	if err := reg.Register(stub); err != nil {
 		t.Fatal(err)
 	}
-	a.AgentRuntime.Plugins = reg
+	a.RT.Plugins = reg
 
 	var stoppedSession string
-	a.Bus.StopSession = func(id string) { stoppedSession = id }
-
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{StopSession: func(id string) { stoppedSession = id }}}
 	host := v.tasksHost(nil, true)
 	if host.OnOpenURL != nil {
 		t.Fatal("无内置浏览器时 tasksHost 不应同时注入 OnOpenURL 造成双外部打开按钮")
@@ -80,7 +82,7 @@ func TestTasksHostInjectsSubagentsAndEndpointDiscoveryExport(t *testing.T) {
 	if stoppedSession != "child-1" {
 		t.Fatalf("OnStopSubagent 应中止子会话 child-1，got=%q", stoppedSession)
 	}
-	if tk, ok := a.AgentRuntime.ChildTasks.Get("task-1"); !ok || tk.Status != delivery.ChildTaskCancelled {
+	if tk, ok := a.RT.ChildTasks.Get("task-1"); !ok || tk.Status != delivery.ChildTaskCancelled {
 		t.Fatalf("OnStopSubagent 应将 ChildTask 置为 cancelled，got=%+v", tk)
 	}
 
@@ -128,19 +130,19 @@ func TestTraceHostFallsBackToSessionHistoryAndCaches(t *testing.T) {
 	uiQueue := make(chan func(), 4)
 	var updateCalls atomic.Int32
 	a := &state.App{
-		CurrentID: sum.ID,
-		Store:     store,
-		Sessions:  []session.Summary{refreshedSum},
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) {
-				updateCalls.Add(1)
-				uiQueue <- fn
-			},
+		RT: &state.Runtime{
+			Store:       store,
+			Diagnostics: diagStore,
 		},
+		CurrentID: sum.ID,
+		Sessions:  []session.Summary{refreshedSum},
 	}
-	a.AgentRuntime.Diagnostics = diagStore
+	a.RT.BindDispatch(func(fn func()) {
+		updateCalls.Add(1)
+		uiQueue <- fn
+	})
 
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 	_ = v.traceHost(nil, true)
 	select {
 	case fn := <-uiQueue:

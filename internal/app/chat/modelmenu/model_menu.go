@@ -119,30 +119,30 @@ func (a *view) favouriteIndices(groups []state.ModelGroup, starred []string) []i
 
 func (a *view) openModelMenuFor(c *ui.Context, cp *state.ChatPane) {
 	a.CloseTransientPopovers()
-	a.ModelMenuOpen = true
+	a.Overlays.ModelMenuOpen = true
 	a.SetAnchorPane(cp)
-	a.ModelMenuQuery = ""
-	a.ModelMenuPrevQuery = ""
-	a.ModelMenuPick = state.RailPickAll
-	a.ModelMenuActive = 0
-	a.ModelMenuKeyed = false
-	a.ModelMenuScroll = ui.ScrollState{}
-	a.ModelMenuPtrInit = false
-	a.ModelMenuLastPtr = ui.Point{X: -1, Y: -1}
+	a.Overlays.ModelMenuQuery = ""
+	a.Overlays.ModelMenuPrevQuery = ""
+	a.Overlays.ModelMenuPick = state.RailPickAll
+	a.Overlays.ModelMenuActive = 0
+	a.Overlays.ModelMenuKeyed = false
+	a.Overlays.ModelMenuScroll = ui.ScrollState{}
+	a.Overlays.ModelMenuPtrInit = false
+	a.Overlays.ModelMenuLastPtr = ui.Point{X: -1, Y: -1}
 	if len(a.Models) >= modelMenuSearchFrom {
-		a.ModelSearchHandle.Focus(c)
+		a.Overlays.ModelSearchHandle.Focus(c)
 	}
 	c.Invalidate()
 }
 
 func (a *view) closeModelMenu(c *ui.Context) {
-	if !a.ModelMenuOpen {
+	if !a.Overlays.ModelMenuOpen {
 		return
 	}
-	a.ModelMenuOpen = false
+	a.Overlays.ModelMenuOpen = false
 	a.ClearAnchorPane()
 	if c != nil {
-		a.ModelSearchHandle.CancelFocus(c)
+		a.Overlays.ModelSearchHandle.CancelFocus(c)
 		c.Invalidate()
 	}
 }
@@ -186,14 +186,14 @@ func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool
 		btn.Bind(&cp.ModelBtnHandle)
 	}
 	if cp == nil || a.IsLegacyPrimaryPane(cp) {
-		btn.Bind(&a.ModelBtnHandle)
+		btn.Bind(&a.Overlays.ModelBtnHandle)
 	}
 	if compact {
 		btn.Padding(0, 4, 0, 4).Gap(3)
 	} else {
 		btn.Padding(0, 6, 0, 8).Gap(4)
 	}
-	menuOpenHere := a.ModelMenuOpen && (a.AnchorPaneID == "" || cp == nil || a.AnchorPaneID == cp.ID)
+	menuOpenHere := a.Overlays.ModelMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
 	background := ui.Transparent
 	if menuOpenHere || btn.Hovered() {
 		background = p.CardHover

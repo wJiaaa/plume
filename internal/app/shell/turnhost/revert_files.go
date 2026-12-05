@@ -116,29 +116,20 @@ func RequestRevertWithFilesFor(
 	computeRevertPlanAsync(a, mgr, st, refs)
 }
 
-// RequestEditResendWithFiles 处理用户消息行内编辑重发（兼容旧签名，自动按消息归属定位目标会话与会话模型）。
-func RequestEditResendWithFiles(
-	a *state.App,
-	msg *state.ChatMessage,
-	editedText string,
-	fallback func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment),
-) {
-	RequestEditResendWithFilesFor(a, "", msg, editedText, fallback)
-}
-
 // RequestEditResendWithFilesFor 按目标 sessionID 处理行内编辑重发：使用目标会话模型，有文件变更先弹双按钮确认框，否则直接截断重发。
 func RequestEditResendWithFilesFor(
 	a *state.App,
+	h *Host,
 	sessionID string,
 	msg *state.ChatMessage,
 	editedText string,
 	fallback func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment),
 ) {
 	view := sessionops.ResolveViewForMessage(a, sessionID, msg)
-	if a == nil || a.Agent == nil || view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+	if a == nil || a.RT.Agent == nil || view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
-	model, ok := chatmodelmenu.ModelForSession(a, view.Id)
+	model, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, view.Id)
 	if !ok {
 		return
 	}
@@ -167,17 +158,17 @@ func RequestEditResendWithFilesFor(
 }
 
 func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.RevertWithFilesState, refs []*llm.FileChangeRef) {
-	if a.Update == nil {
+	if !a.RT.HasDispatch() {
 		st.Plan = mgr.ComputeRevertPlan(st.SessionID, st.CWD, refs)
 		st.Checking = false
 		return
 	}
-	update := a.Update
+	update := a.RT.Dispatch
 	sid, cwd := st.SessionID, st.CWD
 	refsCopy := append([]*llm.FileChangeRef(nil), refs...)
-	a.TurnWG.Add(1)
+	doneTurn := a.RT.TrackTurn()
 	go func() {
-		defer a.TurnWG.Done()
+		defer doneTurn()
 		plan := mgr.ComputeRevertPlan(sid, cwd, refsCopy)
 		update(func() {
 			if a.AgentRuntime.Workflow.RevertModal != st {
@@ -192,6 +183,7 @@ func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.
 // ExecuteRevertWithFiles 严格按「先实测并全有或全无退回文件 -> 再截断会话记录 -> 最后确认更新界面与刷新面板」顺序执行。
 func ExecuteRevertWithFiles(
 	a *state.App,
+	h *Host,
 	c *ui.Context,
 	undoFiles bool,
 	startTurn func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment),
@@ -201,15 +193,15 @@ func ExecuteRevertWithFiles(
 		return
 	}
 	view := a.Views[st.SessionID]
-	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.Store == nil {
+	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Store == nil {
 		a.AgentRuntime.Workflow.RevertModal = nil
 		return
 	}
 	st.Submitting = true
 	view.Truncating = true
 
-	if a.Agent != nil && st.SessionID != "" {
-		a.Agent.DeliveryBus().CancelIdle(st.SessionID)
+	if a.RT.Agent != nil && st.SessionID != "" {
+		a.RT.Agent.DeliveryBus().CancelIdle(st.SessionID)
 	}
 	// 重新从视图收集最新快照 ID，并在后台执行实时核验与原子退回，绝不盲信预演结果。
 	_, liveIDs := CollectChangeRefsFromSeq(view, st.Seq)
@@ -218,7 +210,8 @@ func ExecuteRevertWithFiles(
 	}
 	runningCWDs := RunningCWDs(a, st.SessionID)
 	mgr := a.AgentRuntime.Workflow.FileChanges
-	store, update, presets, lifeCtx := a.Store, a.Update, a.AgentRuntime.PromptPresets, a.LifeCtx
+	rt := a.RT
+	store, presets, lifeCtx := rt.Store, rt.PromptPresets, rt.LifeCtx
 	sid, cwd, seq := st.SessionID, st.CWD, st.Seq
 	isEdit := st.IsEditResend
 	editedText := st.EditedText
@@ -226,7 +219,7 @@ func ExecuteRevertWithFiles(
 	editedFileRefs := append([]llm.FileAttachment(nil), st.EditedFileRefs...)
 	restoreFallback := st.RestoreText
 
-	run := func() {
+	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
 		}
@@ -306,10 +299,10 @@ func ExecuteRevertWithFiles(
 			a.AgentRuntime.Workflow.EnsureInit()
 			a.AgentRuntime.Workflow.Delivery.Bump()
 			if undoFiles {
-				refreshAfterDiskChange(a, cwd)
+				refreshAfterDiskChange(a, h, cwd)
 			}
 			if isEdit {
-				if model, ok := chatmodelmenu.ModelForSession(a, sid); ok && startTurn != nil && view.Cancel == nil {
+				if model, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, sid); ok && startTurn != nil && view.Cancel == nil {
 					startTurn(view, editedText, editedImages, false, model, editedFileRefs...)
 				}
 			} else {
@@ -321,19 +314,15 @@ func ExecuteRevertWithFiles(
 			}
 			deskwin.NotifyPopoutWindows(a)
 		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
+		if async {
+			rt.Dispatch(apply)
+			return
 		}
+		apply()
 	}
-	if update == nil {
-		run()
+	if !rt.HasDispatch() {
+		run(false)
 		return
 	}
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
-		run()
-	}()
+	rt.Spawn(func() { run(true) })
 }

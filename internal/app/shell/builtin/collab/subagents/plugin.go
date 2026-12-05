@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
@@ -39,9 +40,29 @@ var (
 	_ stateplugins.SettingsOverlayContributor    = (*Plugin)(nil)
 )
 
+// Host 定义子智能体插件对主壳层的显式回调依赖。
+type Host struct {
+	ChildChat                          *childchat.Host
+	HasPendingApprovalForSession       func(sessionID string) bool
+	ModelForSession                    func(sessionID string) (state.ComposerModel, bool)
+	PushDraftToSessionWindow           func(sessionID, text string)
+	StartTurn                          func(v *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment)
+	StopSession                        func(sessionID string)
+	SyncCurrentSessionPanelPersistence func()
+	TogglePanelKindShortcut            func(c *ui.Context, kind state.PanelTabKind)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 // Plugin 是 plume.subagents 内置插件的 L3 原生宿主适配器。
 type Plugin struct {
 	app       *state.App
+	shellHost *Host
 	mu        sync.RWMutex
 	host      stateplugins.HostContext
 	store     *domain.Store
@@ -49,7 +70,6 @@ type Plugin struct {
 	childPane *childchat.ChildPane
 	enabled   atomic.Bool
 
-	uiMu         sync.Mutex
 	selectedTask map[string]string
 	sourceOpen   map[string]bool
 	manualClosed map[string]bool
@@ -58,21 +78,22 @@ type Plugin struct {
 }
 
 // New 构造绑定指定应用状态内核的子智能体内置插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
+	sh := h.orEmpty()
 	homeDir, _ := os.UserHomeDir()
 	st := domain.NewMemoryStore()
 	var hubOpts domain.RegistryOptions
 	hubOpts.Store = st
 	hubOpts.UserHomeDir = homeDir
 	if a != nil {
-		a.AgentRuntime.EnsureCollabRuntime()
-		hubOpts.CollabHub = a.AgentRuntime.CollabHub
-		hubOpts.ChildTasks = a.AgentRuntime.ChildTasks
+		hubOpts.CollabHub = a.RT.CollabHub
+		hubOpts.ChildTasks = a.RT.ChildTasks
 	}
 	p := &Plugin{
 		app:          a,
+		shellHost:    sh,
 		store:        st,
-		childPane:    childchat.New(),
+		childPane:    childchat.New(sh.ChildChat),
 		selectedTask: map[string]string{},
 		sourceOpen:   map[string]bool{},
 		manualClosed: map[string]bool{},
@@ -142,9 +163,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		UserHomeDir: homeDir,
 	}
 	if p.app != nil {
-		p.app.AgentRuntime.EnsureCollabRuntime()
-		opts.CollabHub = p.app.AgentRuntime.CollabHub
-		opts.ChildTasks = p.app.AgentRuntime.ChildTasks
+		opts.CollabHub = p.app.RT.CollabHub
+		opts.ChildTasks = p.app.RT.ChildTasks
 	}
 	reg := domain.NewRegistry(opts)
 	reg.SetToolsProvider(p.availableToolOptions)
@@ -163,8 +183,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 
 	p.hookStoreTruncation()
 
-	if p.app != nil && p.app.Agent != nil {
-		if router := p.app.Agent.ResourceRouter(); router != nil {
+	if p.app != nil && p.app.RT.Agent != nil {
+		if router := p.app.RT.Agent.ResourceRouter(); router != nil {
 			baseHandler := reg.ResourceHandler()
 			// 通过稳定代理处理器动态委派到当前 p.Registry()，确保热停用/重新启用后仍路由到最新调度器。
 			_ = router.Register(&resources.FuncHandler{
@@ -214,11 +234,9 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	if p.childPane != nil {
 		p.childPane.ReleaseAll()
 	}
-	p.uiMu.Lock()
 	clear(p.selectedTask)
 	clear(p.sourceOpen)
 	clear(p.manualClosed)
-	p.uiMu.Unlock()
 	p.ResetSettingsOverlays()
 
 	if host != nil {
@@ -273,10 +291,8 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	switch ev.Kind {
 	case stateplugins.EventSessionDeleted:
 		reg.OnParentRemoved(ev.SessionID, true)
-		p.uiMu.Lock()
 		delete(p.selectedTask, ev.SessionID)
 		delete(p.manualClosed, ev.SessionID)
-		p.uiMu.Unlock()
 		p.requestRepaint()
 	case stateplugins.EventSessionArchived:
 		if ev.Archived {
@@ -299,8 +315,8 @@ func (p *Plugin) collectLiveSessionIDs() map[string]bool {
 		return nil
 	}
 	live := map[string]bool{}
-	if p.app.Store != nil {
-		if ids, err := p.app.Store.ListLiveIDs(context.Background()); err == nil {
+	if p.app.RT.Store != nil {
+		if ids, err := p.app.RT.Store.ListLiveIDs(context.Background()); err == nil {
 			for _, id := range ids {
 				live[id] = true
 			}
@@ -327,8 +343,8 @@ func (p *Plugin) dispatchUI(fn func()) {
 	if fn == nil {
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(fn)
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
 		return
 	}
 	fn()
@@ -342,8 +358,8 @@ func (p *Plugin) requestRepaint() {
 		host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil && p.app.RT.HasDispatch() {
+		p.app.RT.Dispatch(func() {})
 	}
 }
 
@@ -370,8 +386,8 @@ func (p *Plugin) notifyToast(text string, isError bool) {
 }
 
 func (p *Plugin) hasPendingApproval(sessionID string) bool {
-	if p.app == nil || sessionID == "" || p.app.Bus.HasPendingApprovalForSession == nil {
+	if p.app == nil || sessionID == "" || p.shellHost.HasPendingApprovalForSession == nil {
 		return false
 	}
-	return p.app.Bus.HasPendingApprovalForSession(sessionID)
+	return p.shellHost.HasPendingApprovalForSession(sessionID)
 }

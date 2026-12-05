@@ -40,12 +40,9 @@ func (p *Plugin) buildDetailPane(
 	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
 	key := pr.Key()
 
-	p.uiMu.Lock()
 	ent := p.details[key]
 	if ent == nil {
-		p.uiMu.Unlock()
 		p.loadPRDetailAsync(pr, false)
-		p.uiMu.Lock()
 		ent = p.details[key]
 	}
 	var (
@@ -61,7 +58,6 @@ func (p *Plugin) buildDetailPane(
 	sumOpen := p.summaryOpen
 	chkOpen := p.checksOpen
 	actOpen := p.activityOpen
-	p.uiMu.Unlock()
 
 	curSummary := pr
 	if detail != nil && detail.Summary.Number > 0 {
@@ -90,9 +86,7 @@ func (p *Plugin) buildDetailPane(
 					Tone:  action.ToneGhost,
 					Size:  action.SizeSM,
 					OnClick: func() {
-						p.uiMu.Lock()
 						p.narrowInDetail = false
-						p.uiMu.Unlock()
 						c.Invalidate()
 					},
 				})
@@ -179,9 +173,7 @@ func (p *Plugin) buildDetailPane(
 
 				// 摘要折叠区
 				p.buildCollapsibleSection(c, pal, "pr-sec-summary-"+key, m.PrSectionSummary(), "", sumOpen, reduced, func() {
-					p.uiMu.Lock()
 					p.summaryOpen = !p.summaryOpen
-					p.uiMu.Unlock()
 					c.Invalidate()
 				}, func() {
 					body := ""
@@ -205,9 +197,7 @@ func (p *Plugin) buildDetailPane(
 					chkCount = fmt.Sprintf("%d", len(checks))
 				}
 				p.buildCollapsibleSection(c, pal, "pr-sec-checks-"+key, m.PrSectionChecks(), chkCount, chkOpen, reduced, func() {
-					p.uiMu.Lock()
 					p.checksOpen = !p.checksOpen
-					p.uiMu.Unlock()
 					c.Invalidate()
 				}, func() {
 					if len(checks) == 0 {
@@ -249,9 +239,7 @@ func (p *Plugin) buildDetailPane(
 					actCount = fmt.Sprintf("%d", len(comments))
 				}
 				p.buildCollapsibleSection(c, pal, "pr-sec-activity-"+key, m.PrSectionActivity(), actCount, actOpen, reduced, func() {
-					p.uiMu.Lock()
 					p.activityOpen = !p.activityOpen
-					p.uiMu.Unlock()
 					c.Invalidate()
 				}, func() {
 					if len(comments) == 0 {

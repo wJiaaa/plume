@@ -17,23 +17,25 @@ import (
 
 func TestReadOnUI_LateClosureNeverRunsAfterCancelZeroRace(t *testing.T) {
 	queued := make(chan func(), 4)
+	ctx, cancel := context.WithCancel(context.Background())
 	a := &state.App{
 		DataDir: t.TempDir(),
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) { queued <- fn },
-		},
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) {
+				queued <- fn
+				cancel()
+			},
+		}),
 	}
-	pl := New(a)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
+	pl := New(a, nil)
 
 	val := 0
 	ok := pl.readOnUI(ctx, func() {
 		val = 42
 	})
 	if ok {
-		t.Fatal("已取消 ctx 下 readOnUI 必须返回 false")
+		t.Fatal("入队后已取消 ctx 下 readOnUI 必须返回 false")
 	}
 
 	// 模拟 UI 线程在 readOnUI 返回后才排空迟到的闭包，同时调用方立即并发读写 val：
@@ -55,11 +57,12 @@ func TestIsSessionRunningAsync_FailClosedOnTimeoutOrCancel(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
 		Views:   map[string]*state.SessionView{}, // 实际并未运行
-		HostBridgeState: state.HostBridgeState{
-			Update: func(func()) {}, // 模拟主线程阻塞不消费队列
-		},
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(func()) {}, // 模拟主线程阻塞不消费队列
+		}),
 	}
-	pl := New(a)
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
+	pl := New(a, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -77,14 +80,16 @@ func TestPrepareAndRestoreWorktree_TimeoutNeverSilentlySkips(t *testing.T) {
 	ctxCancel, cancel := context.WithCancel(context.Background())
 	cancel()
 	var toastCount int
+	rtNoSnap := state.NewRuntime(state.RuntimeOptions{
+		Dispatch: func(func()) {}, // 模拟主线程完全阻塞
+	})
+	rtNoSnap.LifeCancel()
+	t.Cleanup(func() { rtNoSnap.Close(0, nil, nil) })
 	aNoSnap := &state.App{
 		DataDir: dataDir,
-		LifeCtx: ctxCancel,
-		HostBridgeState: state.HostBridgeState{
-			Update: func(func()) {}, // 模拟主线程完全阻塞
-		},
+		RT:      rtNoSnap,
 	}
-	plNoSnap := New(aNoSnap)
+	plNoSnap := New(aNoSnap, nil)
 	plNoSnap.enabled.Store(true)
 	cwd, err := plNoSnap.PrepareSessionWorktreeBeforeSend("sess-timeout-1", "p-unknown", repo)
 	if err == nil || cwd != "" {
@@ -101,17 +106,18 @@ func TestPrepareAndRestoreWorktree_TimeoutNeverSilentlySkips(t *testing.T) {
 	aSnap := &state.App{
 		DataDir:  t.TempDir(),
 		Projects: []project.Project{{ID: "p1", Name: "Demo", Path: repo}},
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) {
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) {
 				if uiBlocked {
 					return
 				}
 				fn()
 			},
-		},
+		}),
 	}
+	t.Cleanup(func() { aSnap.RT.Close(0, nil, nil) })
 	aSnap.Prefs.SetWorktreeForProject("p1", true)
-	plSnap := New(aSnap)
+	plSnap := New(aSnap, nil)
 	if err := plSnap.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -125,14 +131,16 @@ func TestPrepareAndRestoreWorktree_TimeoutNeverSilentlySkips(t *testing.T) {
 	}
 
 	// 3. RestoreSessionWorktreeIfNeeded 在 readOnUI 返回 !ok 时必须报错拒绝继续。
+	rtRestore := state.NewRuntime(state.RuntimeOptions{
+		Dispatch: func(func()) {},
+	})
+	rtRestore.LifeCancel()
+	t.Cleanup(func() { rtRestore.Close(0, nil, nil) })
 	aRestore := &state.App{
 		DataDir: aSnap.DataDir,
-		LifeCtx: ctxCancel,
-		HostBridgeState: state.HostBridgeState{
-			Update: func(func()) {},
-		},
+		RT:      rtRestore,
 	}
-	plRestore := New(aRestore)
+	plRestore := New(aRestore, nil)
 	plRestore.engine = plSnap.engine
 	plRestore.enabled.Store(true)
 	if _, err := plRestore.RestoreSessionWorktreeIfNeeded("sess-snap-ok"); err == nil {

@@ -14,7 +14,7 @@ func (a *view) startModelCatalogSync(ctx context.Context) {
 	cacheFile := catalog.CatalogCachePath(a.DataDir)
 	catalog.LoadCachedCatalog(cacheFile)
 	client := a.catalogHTTPClient()
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		ticker := time.NewTicker(catalog.CatalogSyncInterval)
 		defer ticker.Stop()
@@ -38,7 +38,7 @@ func (a *view) startModelCatalogSync(ctx context.Context) {
 
 // updateModelCatalogNow 是设置页的「立即更新」：同一时间只跑一次，结果写在目录状态行上。
 func (a *view) updateModelCatalogNow() {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	if st.UpdatingCatalog {
 		return
 	}
@@ -46,13 +46,13 @@ func (a *view) updateModelCatalogNow() {
 	st.CatalogResult = nil
 	cacheFile := catalog.CatalogCachePath(a.DataDir)
 	client := a.catalogHTTPClient()
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		// SyncCatalog 自带 30 秒超时，这个协程一定会结束。
 		res := catalog.SyncCatalog(context.Background(), cacheFile, client)
 		update(func() {
-			a.SettingsModels.UpdatingCatalog = false
-			a.SettingsModels.CatalogResult = &res
+			a.Settings.SettingsModels.UpdatingCatalog = false
+			a.Settings.SettingsModels.CatalogResult = &res
 		})
 	}()
 }

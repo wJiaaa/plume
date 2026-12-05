@@ -11,7 +11,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	chatfilelink "plume/internal/app/chat/filelink"
+	panelpreview "plume/internal/app/panel/preview"
+	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -24,7 +28,7 @@ func seedEnvironmentSession(t *testing.T, h *harness, title, cwd string, msgs []
 			h.app.Sessions[i].CWD = cwd
 		}
 	}
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载环境卡片测试会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == len(msgs)
@@ -38,9 +42,9 @@ func seedEnvironmentSession(t *testing.T, h *harness, title, cwd string, msgs []
 // 2. 卡片打开时，点击卡片下方空白列区可穿透命中下方用户消息气泡操作按钮。
 func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.setGateway(testGateway)
 	h.settle()
 
@@ -74,7 +78,7 @@ func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 	}
 	h.settle()
 
-	revealLabel := preferredEditorRevealLabel(m)
+	revealLabel := kit.PreferredEditorRevealLabel(m)
 	openInRect, ok := h.tester.Find(revealLabel)
 	if !ok {
 		t.Fatalf("打开环境卡片后应显示 openIn 行 %q，画面=%q", revealLabel, h.tester.Texts())
@@ -131,9 +135,9 @@ func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	h := newHarness(t)
 	h.app.SidebarOpen = false
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.setGateway(testGateway)
 
 	cwd := t.TempDir()
@@ -149,7 +153,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	}
 	h.settle()
 
-	revealLabel := preferredEditorRevealLabel(m)
+	revealLabel := kit.PreferredEditorRevealLabel(m)
 	openInRect, ok := h.tester.Find(revealLabel)
 	if !ok {
 		t.Fatalf("卡片展开后应显示 %q", revealLabel)
@@ -158,7 +162,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	// 右键卡片打开「显示哪些内容」菜单。
 	h.tester.RightClickAt(openInRect.X+openInRect.W/2, openInRect.Y+openInRect.H/2)
 	h.settle()
-	if !h.app.EnvCard.SectionsMenu {
+	if !h.app.Overlays.EnvCard.SectionsMenu {
 		t.Fatalf("右键环境卡片应打开「显示哪些内容」菜单")
 	}
 	popRect, ok := h.tester.Find(m.EnvSectionsTitle())
@@ -172,7 +176,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	if h.app.Prefs.EnvironmentCard == nil || !h.app.Prefs.EnvironmentCard.IsHidden(envview.SectionOpenIn) {
 		t.Fatalf("取消勾选后 prefs.EnvironmentCard 应隐藏 openIn: %+v", h.app.Prefs.EnvironmentCard)
 	}
-	if !h.app.EnvCard.SectionsMenu {
+	if !h.app.Overlays.EnvCard.SectionsMenu {
 		t.Fatalf("勾选后「显示哪些内容」菜单应保持打开便于连续勾选")
 	}
 	if !h.tester.HasText(m.EnvChooseSections()) {
@@ -181,7 +185,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 
 	// 验证隐藏态落盘可被 loadPreferences 完整读回（等待后台 prefsWriter 落盘）。
 	h.applyUntil("preferences.json 写入隐藏 openIn", func() bool {
-		reloaded, err := loadPreferences(h.app.DataDir)
+		reloaded, err := state.LoadPreferences(h.app.DataDir)
 		return err == nil && reloaded.EnvironmentCard != nil &&
 			reloaded.EnvironmentCard.Open &&
 			slices.Equal(reloaded.EnvironmentCard.Hidden, []string{string(envview.SectionOpenIn)})
@@ -201,8 +205,8 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 		t.Fatalf("恢复后卡片应重新展示 %q，画面=%q", revealLabel, h.tester.Texts())
 	}
 
-	h.app.PrefsWriter.Close()
-	reloaded, err := loadPreferences(h.app.DataDir)
+	h.app.RT.PrefsWriter.Close()
+	reloaded, err := state.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重读 preferences.json 失败: %v", err)
 	}
@@ -214,8 +218,8 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 // TestEnvironmentCardDarkModeAndReducedMotion 验证暗黑主题渲染与减弱动效单帧瞬切无 panic。
 func TestEnvironmentCardDarkModeAndReducedMotion(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
-	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.setGateway(testGateway)
 
 	cwd := t.TempDir()
@@ -236,7 +240,7 @@ func TestEnvironmentCardDarkModeAndReducedMotion(t *testing.T) {
 	}
 	// 减弱动效下仅需 1 帧即完全展开，无需等待 150ms 过渡。
 	h.tester.Frame()
-	revealLabel := preferredEditorRevealLabel(m)
+	revealLabel := kit.PreferredEditorRevealLabel(m)
 	cardRect, ok := h.tester.Find(revealLabel)
 	if !ok {
 		t.Fatalf("减弱动效打开后首帧应立即可见 %q", revealLabel)
@@ -278,8 +282,8 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			h.app.SidebarOpen = false
-			h.app.Prefs.AutoTitle = boolPtr(false)
-			h.app.Prefs.PreferredEditor = preferredEditorReveal
+			h.app.Prefs.AutoTitle = state.BoolPtr(false)
+			h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 			h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: cardOpen}
 			h.app.setGateway(testGateway)
 
@@ -292,7 +296,7 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 			ticker := time.NewTicker(5 * time.Millisecond)
 			defer ticker.Stop()
 			deadline := time.After(3 * time.Second)
-			for markdownWorkspaceIndexes.Revision.Load() == 0 {
+			for chatfilelink.MarkdownWorkspaceIndexes.Revision.Load() == 0 {
 				h.tester.Frame()
 				select {
 				case <-ticker.C:
@@ -303,13 +307,13 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 			h.settle()
 
 			m := locales.In("zh-Hans")
-			if cardOpen && !h.tester.HasText(preferredEditorRevealLabel(m)) {
+			if cardOpen && !h.tester.HasText(kit.PreferredEditorRevealLabel(m)) {
 				t.Fatalf("CardOpen 测量前环境卡片应处于完全打开稳态")
 			}
 
 			view := h.app.CurrentView()
 			closedListW := view.SelQuote.ListRect.W
-			h.app.openFilePreview(nil, tmpFile)
+			panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, tmpFile)
 
 			var total, maxD time.Duration
 			over16, over33 := 0, 0
@@ -355,9 +359,9 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	h := newHarness(t)
 	h.app.SidebarOpen = false
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.setGateway(testGateway)
 
 	cwd := t.TempDir()
@@ -368,7 +372,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	})
 
 	m := locales.In("zh-Hans")
-	revealLabel := preferredEditorRevealLabel(m)
+	revealLabel := kit.PreferredEditorRevealLabel(m)
 	view := h.app.CurrentView()
 
 	// 1. 宽屏下点击顶栏开关：进入右侧并排栏，消息流与输入框同步让出右栏，且卡片底边外侧渲染出阴影。
@@ -377,8 +381,8 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 		t.Fatalf("宽屏点击环境开关失败: %v", err)
 	}
 	h.settle()
-	if !h.app.Prefs.EnvironmentCardPrefs().Open || !h.app.EnvCard.DockedActive {
-		t.Fatalf("宽屏打开后应持久化 Prefs.Open 且进入并排态: prefs=%+v docked=%v", h.app.Prefs.EnvironmentCardPrefs(), h.app.EnvCard.DockedActive)
+	if !h.app.Prefs.EnvironmentCardPrefs().Open || !h.app.Overlays.EnvCard.DockedActive {
+		t.Fatalf("宽屏打开后应持久化 Prefs.Open 且进入并排态: prefs=%+v docked=%v", h.app.Prefs.EnvironmentCardPrefs(), h.app.Overlays.EnvCard.DockedActive)
 	}
 	dockedOpenIn, ok := h.tester.Find(revealLabel)
 	if !ok {
@@ -400,15 +404,15 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	}
 	h.tester.ClickAt(msgRect.X+10, msgRect.Y+msgRect.H/2)
 	h.settle()
-	if !h.app.EnvCard.DockedActive || !h.tester.HasText(revealLabel) {
+	if !h.app.Overlays.EnvCard.DockedActive || !h.tester.HasText(revealLabel) {
 		t.Fatalf("宽屏并排态点击左栏正文不应关闭环境卡片")
 	}
 
 	// 2. 展开左侧边栏（stageW 跌破 1000px）：自动收起且不覆写 Prefs.Open。
 	h.app.SidebarOpen = true
 	h.settle()
-	if h.tester.HasText(revealLabel) || h.app.EnvCard.DockedActive || h.app.EnvCard.OverlayOpen {
-		t.Fatalf("跌破并排阈值后应自动收起环境卡片: docked=%v overlay=%v", h.app.EnvCard.DockedActive, h.app.EnvCard.OverlayOpen)
+	if h.tester.HasText(revealLabel) || h.app.Overlays.EnvCard.DockedActive || h.app.Overlays.EnvCard.OverlayOpen {
+		t.Fatalf("跌破并排阈值后应自动收起环境卡片: docked=%v overlay=%v", h.app.Overlays.EnvCard.DockedActive, h.app.Overlays.EnvCard.OverlayOpen)
 	}
 	if !h.app.Prefs.EnvironmentCardPrefs().Open {
 		t.Fatalf("跌破并排阈值自动收起不得改写宽屏持久化偏好 Prefs.Open")
@@ -420,8 +424,8 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 		t.Fatalf("窄屏点击环境开关失败: %v", err)
 	}
 	h.settle()
-	if !h.app.EnvCard.OverlayOpen || h.app.EnvCard.DockedActive {
-		t.Fatalf("窄屏点击开关应进入悬浮态: overlay=%v docked=%v", h.app.EnvCard.OverlayOpen, h.app.EnvCard.DockedActive)
+	if !h.app.Overlays.EnvCard.OverlayOpen || h.app.Overlays.EnvCard.DockedActive {
+		t.Fatalf("窄屏点击开关应进入悬浮态: overlay=%v docked=%v", h.app.Overlays.EnvCard.OverlayOpen, h.app.Overlays.EnvCard.DockedActive)
 	}
 	overlayOpenIn, ok := h.tester.Find(revealLabel)
 	if !ok {
@@ -439,7 +443,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	}
 	h.tester.ClickAt(msgRect.X+10, msgRect.Y+msgRect.H/2)
 	h.settle()
-	if h.app.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
+	if h.app.Overlays.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
 		t.Fatalf("窄屏悬浮态点击卡片外部应自动关闭")
 	}
 
@@ -448,14 +452,14 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 		t.Fatalf("窄屏再次打开悬浮卡片失败: %v", err)
 	}
 	h.settle()
-	if !h.app.EnvCard.OverlayOpen {
+	if !h.app.Overlays.EnvCard.OverlayOpen {
 		t.Fatalf("窄屏再次点击开关应打开悬浮卡片")
 	}
 	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
 		t.Fatalf("窄屏再次点击开关关闭失败: %v", err)
 	}
 	h.settle()
-	if h.app.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
+	if h.app.Overlays.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
 		t.Fatalf("窄屏再次点击顶栏开关应直接关闭悬浮卡片，不得重开")
 	}
 
@@ -466,7 +470,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
+	if h.app.Overlays.EnvCard.OverlayOpen || h.tester.HasText(revealLabel) {
 		t.Fatalf("窄屏悬浮态按 Esc 应关闭悬浮卡片")
 	}
 	if !h.app.Prefs.EnvironmentCardPrefs().Open {
@@ -476,8 +480,8 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	// 4. 重新收起左侧边栏回到宽屏：自动恢复并排显示。
 	h.app.SidebarOpen = false
 	h.settle()
-	if !h.app.EnvCard.DockedActive || !h.tester.HasText(revealLabel) {
-		t.Fatalf("回到宽屏后应依据 Prefs.Open=true 自动恢复并排显示: docked=%v texts=%q", h.app.EnvCard.DockedActive, h.tester.Texts())
+	if !h.app.Overlays.EnvCard.DockedActive || !h.tester.HasText(revealLabel) {
+		t.Fatalf("回到宽屏后应依据 Prefs.Open=true 自动恢复并排显示: docked=%v texts=%q", h.app.Overlays.EnvCard.DockedActive, h.tester.Texts())
 	}
 
 	// 5. 关闭减弱动效验证宽屏开关时中间会话窗的平滑弹簧过渡（非单帧瞬跳）。
@@ -515,7 +519,7 @@ func assertCardBottomHasShadow(t *testing.T, h *harness, openInRect ui.Rect, lab
 	if img == nil || img.Bounds().Empty() {
 		t.Fatalf("%s 渲染图像为空", label)
 	}
-	cardBottomY := int(math.Round(float64(openInRect.Y + h.app.EnvCard.LastCardHeight - 6)))
+	cardBottomY := int(math.Round(float64(openInRect.Y + h.app.Overlays.EnvCard.LastCardHeight - 6)))
 	sampleX0 := int(math.Round(float64(openInRect.X + 16)))
 	sampleX1 := int(math.Round(float64(openInRect.X + openInRect.W - 16)))
 	// 采样卡片底边下方 1..4px 的柔和阴影带，并与更下方 28..32px 的纯背景对比亮度。

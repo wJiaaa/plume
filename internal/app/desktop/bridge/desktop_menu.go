@@ -11,12 +11,13 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func buildApplicationMenu(window *mygo.Window, a *state.App, showMain func()) *mygo.Menu {
-	return BuildApplicationMenuFor(locales.In(mygo.App.Locale()), window, a, showMain)
+func buildApplicationMenu(window *mygo.Window, a *state.App, h *Host, showMain func()) *mygo.Menu {
+	return BuildApplicationMenuFor(locales.In(mygo.App.Locale()), window, a, h, showMain)
 }
 
-func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.App, showMain func()) *mygo.Menu {
-	v := &view{App: a}
+func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.App, h *Host, showMain func()) *mygo.Menu {
+	host := h.orEmpty()
+	v := &view{App: a, host: host}
 	var top []*mygo.MenuItem
 	if runtime.GOOS == "darwin" {
 		top = append(top, &mygo.MenuItem{
@@ -33,9 +34,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								showMain()
 								return
 							}
-							a.CmdKOpen = false
+							a.Overlays.CmdKOpen = false
 							a.CloseTransientPopovers()
-							a.SettingsOpen = true
+							a.Settings.SettingsOpen = true
 							showMain()
 						})
 					},
@@ -62,12 +63,14 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								showMain()
 								return
 							}
-							a.SettingsOpen = false
-							a.CmdKOpen = false
+							a.Settings.SettingsOpen = false
+							a.Overlays.CmdKOpen = false
 							a.CloseTransientPopovers()
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
-							a.Bus.OpenSession("")
+							if host.OpenSession != nil {
+								host.OpenSession("")
+							}
 							showMain()
 						})
 					},
@@ -77,8 +80,8 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+K",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if a.CmdKOpen {
-								a.CmdKOpen = false
+							if a.Overlays.CmdKOpen {
+								a.Overlays.CmdKOpen = false
 								showMain()
 								return
 							}
@@ -86,11 +89,11 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								showMain()
 								return
 							}
-							a.SettingsOpen = false
+							a.Settings.SettingsOpen = false
 							a.CloseTransientPopovers()
-							a.CmdKOpen = true
-							a.CmdKQuery = ""
-							a.CmdKActive = 0
+							a.Overlays.CmdKOpen = true
+							a.Overlays.CmdKQuery = ""
+							a.Overlays.CmdKActive = 0
 							showMain()
 						})
 					},
@@ -120,7 +123,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+B",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) || a.SettingsOpen || a.AgentRuntime.SidebarNav.IsExtensions() || a.ActivePluginRailPage != "" {
+							if v.hasBlockingNavModal(false, false) || a.Settings.SettingsOpen || a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "" {
 								showMain()
 								return
 							}
@@ -141,7 +144,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.CloseTransientPopovers()
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
-							a.Bus.TogglePanelKindShortcut(nil, state.PanelTerminal)
+							if host.TogglePanelKindShortcut != nil {
+								host.TogglePanelKindShortcut(nil, state.PanelTerminal)
+							}
 							showMain()
 						})
 					},
@@ -158,7 +163,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.CloseTransientPopovers()
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
-							a.Bus.TogglePanelKindShortcut(nil, state.PanelFiles)
+							if host.TogglePanelKindShortcut != nil {
+								host.TogglePanelKindShortcut(nil, state.PanelFiles)
+							}
 							showMain()
 						})
 					},
@@ -175,7 +182,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.CloseTransientPopovers()
 							a.AgentRuntime.LeaveExtensions()
 							a.LeavePluginRailPage()
-							a.Bus.TogglePanelKindShortcut(nil, state.PanelGit)
+							if host.TogglePanelKindShortcut != nil {
+								host.TogglePanelKindShortcut(nil, state.PanelGit)
+							}
 							showMain()
 						})
 					},

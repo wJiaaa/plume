@@ -73,17 +73,17 @@ func (a *view) clearProviderAPIKey(providerID string) {
 	}
 	if store := a.ensureProviderStore(); store != nil {
 		if err := store.ClearProviderKey(providerID); err != nil {
-			a.SettingsModels.SaveError = err.Error()
+			a.Settings.SettingsModels.SaveError = err.Error()
 			return
 		}
 	}
 	a.Providers[idx].APIKey = ""
 	a.Providers[idx].HasKey = false
-	if a.SettingsModels.SelectedID == providerID {
-		a.SettingsModels.DraftAPIKey = ""
-		a.SettingsModels.ShowAPIKey = false
+	if a.Settings.SettingsModels.SelectedID == providerID {
+		a.Settings.SettingsModels.DraftAPIKey = ""
+		a.Settings.SettingsModels.ShowAPIKey = false
 	}
-	a.SettingsModels.SaveError = ""
+	a.Settings.SettingsModels.SaveError = ""
 	a.clearProviderTestResult(providerID)
 	a.rebuildModels()
 }
@@ -126,13 +126,13 @@ func (a *view) applyFetchedModels(providerID string, addIDs, removeIDs []string)
 	cand.Models = kept
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
-		a.SettingsModels.SaveError = err.Error()
+		a.Settings.SettingsModels.SaveError = err.Error()
 		return
 	}
 	list := append([]llm.ProviderConfig(nil), a.Providers...)
 	list[idx] = clean
 	if err := a.persistProviders(list); err != nil {
-		a.SettingsModels.SaveError = err.Error()
+		a.Settings.SettingsModels.SaveError = err.Error()
 		return
 	}
 	a.Providers = list
@@ -230,7 +230,7 @@ func (a *view) toggleMagpieEnabled(enabled bool) {
 	a.rebuildModels()
 	if !enabled && wasMagpieModel {
 		a.restorePreMagpieModel()
-		a.Bus.SyncSessionModelAndEffortOnSwitch()
+		a.syncSessionModelAndEffort()
 	}
 }
 
@@ -243,15 +243,17 @@ func (a *view) disconnectMagpie() {
 	}
 	a.clearProviderTestResult(MagpieVirtualProviderID)
 	a.GatewayError = ""
-	a.Bus.SetGateway(magpie.Gateway{})
-	a.Bus.NotifyPopoutWindows()
+	if a.host != nil && a.host.SetGateway != nil {
+		a.host.SetGateway(magpie.Gateway{})
+	}
+	a.notifyPopoutWindows()
 }
 
 func (a *view) selectSettingsProvider(id string) {
-	if a.SettingsModels.SelectedID == id {
+	if a.Settings.SettingsModels.SelectedID == id {
 		return
 	}
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	st.SelectedID, st.Renaming, st.SaveError, st.FetchError = id, false, "", ""
 	st.SelectingModels, st.SelectedModels, st.RowMenuModelID = false, nil, ""
 	st.SyncEditorDraft(a.findDisplayProvider(id))

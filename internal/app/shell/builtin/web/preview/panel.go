@@ -34,15 +34,21 @@ func (p *Plugin) PanelSpecs(m locales.Messages) []stateplugins.PluginPanelSpec {
 	}}
 }
 
+func (p *Plugin) panelSnapFor(sid string) string {
+	if v, ok := p.panelSnapMap.Load(sid); ok {
+		s, _ := v.(string)
+		return s
+	}
+	return ""
+}
+
 // PanelTabMeta 返回当前移入右侧面板的交互网页标题。
 func (p *Plugin) PanelTabMeta(_ int, kind string, m locales.Messages) (stateplugins.PanelTabMeta, bool) {
 	if kind != domain.PanelKind || p.app == nil {
 		return stateplugins.PanelTabMeta{}, false
 	}
 	sid := p.app.ActiveSessionID()
-	p.mu.RLock()
-	snapID := p.panelSnapMap[sid]
-	p.mu.RUnlock()
+	snapID := p.panelSnapFor(sid)
 	if snap, ok := p.store.Get(snapID); ok && strings.TrimSpace(snap.Title) != "" {
 		return stateplugins.PanelTabMeta{Title: snap.Title}, true
 	}
@@ -54,13 +60,14 @@ func (p *Plugin) CleanupPanelTab(_ int, kind string) {
 	if kind != domain.PanelKind {
 		return
 	}
-	p.mu.Lock()
-	ids := make([]string, 0, len(p.panelSnapMap))
-	for _, snapID := range p.panelSnapMap {
-		ids = append(ids, snapID)
-	}
-	clear(p.panelSnapMap)
-	p.mu.Unlock()
+	var ids []string
+	p.panelSnapMap.Range(func(k, v any) bool {
+		p.panelSnapMap.Delete(k)
+		if snapID, ok := v.(string); ok && snapID != "" {
+			ids = append(ids, snapID)
+		}
+		return true
+	})
 	for _, id := range ids {
 		p.hostMgr.ReturnFromPanel(id)
 	}
@@ -90,9 +97,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 	}
 	factoryChanged := p.hostMgr.SyncPanelFactory(sid, req.Popout, req.WindowID, req.NewWebView, snapIDs)
 
-	p.mu.RLock()
-	snapID := p.panelSnapMap[sid]
-	p.mu.RUnlock()
+	snapID := p.panelSnapFor(sid)
 	snap, ok := p.store.Get(snapID)
 	if !ok {
 		for i := len(sessionSnaps) - 1; i >= 0; i-- {
@@ -123,21 +128,17 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 		}
 
 		blurred := p.hostMgr.IsAppBlurred()
-		p.hostMgr.mu.Lock()
-		rt := p.hostMgr.ensureCardLocked(snap.ID)
+		rt := p.hostMgr.cardSnapshot(snap.ID)
 		panelWV := rt.panelWV
 		needRebuild := req.Shown && !blurred && (factoryChanged || (rt.movedToPanel && (panelWV == nil || panelWV.IsDestroyed())))
-		p.hostMgr.mu.Unlock()
 		if needRebuild {
 			p.hostMgr.MoveToPanelForSession(sid, snap.ID)
 		}
 
-		p.hostMgr.mu.Lock()
-		rt = p.hostMgr.ensureCardLocked(snap.ID)
+		rt = p.hostMgr.cardSnapshot(snap.ID)
 		panelWV = rt.panelWV
 		posterBmp := rt.posterBmp
 		tweakOpen := rt.tweakOpen
-		p.hostMgr.mu.Unlock()
 
 		hasTweaks := snap.Tweak != nil && len(snap.Tweak.Groups) > 0
 
@@ -153,9 +154,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 					Key: "preview-panel-tweak-" + snap.ID, Label: m.PreviewWebTweakToggle(),
 					Icon: icons.Sliders, Tone: action.ToneGhost, Size: action.SizeXS,
 					OnClick: func() {
-						p.hostMgr.mu.Lock()
-						p.hostMgr.ensureCardLocked(snap.ID).tweakOpen = !tweakOpen
-						p.hostMgr.mu.Unlock()
+						p.hostMgr.setTweakOpen(snap.ID, !tweakOpen)
 						c.Invalidate()
 					},
 				})
@@ -171,9 +170,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 				Tone: action.ToneOutline, Size: action.SizeXS,
 				OnClick: func() {
 					p.hostMgr.ReturnFromPanel(snap.ID)
-					p.mu.Lock()
-					delete(p.panelSnapMap, sid)
-					p.mu.Unlock()
+					p.panelSnapMap.Delete(sid)
 					c.Invalidate()
 				},
 			})
@@ -221,7 +218,7 @@ func findOpenPreviewPopout(a *state.App, kind state.PanelTabKind, sid string) *s
 	}
 	sid = strings.TrimSpace(sid)
 	var fallback *state.PanelPopoutWindow
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw == nil || pw.Closing || pw.Tab == nil || pw.Tab.Kind != kind {
 			continue
 		}
@@ -237,9 +234,7 @@ func findOpenPreviewPopout(a *state.App, kind state.PanelTabKind, sid string) *s
 
 func (p *Plugin) openInRightPanel(c *ui.Context, snap domain.Snapshot) {
 	p.hostMgr.MoveToPanelForSession(snap.SessionID, snap.ID)
-	p.mu.Lock()
-	p.panelSnapMap[snap.SessionID] = snap.ID
-	p.mu.Unlock()
+	p.panelSnapMap.Store(snap.SessionID, snap.ID)
 
 	if p.app != nil {
 		a := p.app
@@ -260,21 +255,21 @@ func (p *Plugin) openInRightPanel(c *ui.Context, snap domain.Snapshot) {
 		}
 		if existing := a.FindPanelTabByKind(kind); existing != nil {
 			a.DropActiveStartTab()
-			a.PanelOpen = true
-			a.ActivePanelTabID = existing.Id
+			a.Panels.PanelOpen = true
+			a.Panels.ActivePanelTabID = existing.Id
 			existing.Title = snap.Title
 		} else {
-			a.NextPanelTabID++
+			a.Panels.NextPanelTabID++
 			tab := &state.PanelTab{
-				Id:    a.NextPanelTabID,
+				Id:    a.Panels.NextPanelTabID,
 				Kind:  kind,
 				Title: snap.Title,
 			}
-			a.PanelOpen = true
+			a.Panels.PanelOpen = true
 			a.InsertPanelTab(tab)
 		}
-		if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-			a.Bus.SyncCurrentSessionPanelPersistence()
+		if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+			p.shellHost.SyncCurrentSessionPanelPersistence()
 		}
 	}
 	if c != nil {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
@@ -19,13 +20,12 @@ func (p *Plugin) toolDeps() sidechatdomain.ToolDeps {
 	a := p.app
 	var store *session.Store
 	if a != nil {
-		a.AgentRuntime.EnsureCollabRuntime()
-		store = a.Store
+		store = a.RT.Store
 	}
 	deps := sidechatdomain.ToolDeps{
 		Store: store,
 		SessionLookup: func(_ context.Context, sid string) (session.Summary, bool) {
-			return p.lookupSessionSync(sid)
+			return p.lookupSessionBg(sid)
 		},
 		ListSessions: func(ctx context.Context) ([]session.Summary, error) {
 			return p.allSessions(ctx), nil
@@ -33,10 +33,10 @@ func (p *Plugin) toolDeps() sidechatdomain.ToolDeps {
 		Parent: &appParentController{plugin: p},
 	}
 	if a != nil {
-		deps.ChildTasks = a.AgentRuntime.ChildTasks
-		deps.LetterLedger = a.AgentRuntime.LetterLedger
-		deps.CollabHub = a.AgentRuntime.CollabHub
-		deps.PeerPacer = a.AgentRuntime.PeerPacer
+		deps.ChildTasks = a.RT.ChildTasks
+		deps.LetterLedger = a.RT.LetterLedger
+		deps.CollabHub = a.RT.CollabHub
+		deps.PeerPacer = a.RT.PeerPacer
 	}
 	return deps
 }
@@ -45,12 +45,13 @@ func (p *Plugin) allSessions(ctx context.Context) []session.Summary {
 	if p.app == nil {
 		return nil
 	}
-	if p.app.Store != nil {
-		listed, err := p.app.Store.List(ctx)
-		if err != nil {
-			return nil
+	if p.app.RT != nil && p.app.RT.Store != nil {
+		if listed, err := p.app.RT.Store.List(ctx); err == nil && len(listed) > 0 {
+			return listed
 		}
-		return listed
+	}
+	if p.app.RT != nil && p.app.RT.HasDispatch() {
+		return nil
 	}
 	out := make([]session.Summary, len(p.app.Sessions))
 	copy(out, p.app.Sessions)
@@ -58,113 +59,64 @@ func (p *Plugin) allSessions(ctx context.Context) []session.Summary {
 }
 
 func (p *Plugin) nextTabID(parentID string) string {
-	p.mu.Lock()
 	p.tabSeq++
-	seq := p.tabSeq
-	p.mu.Unlock()
-	return fmt.Sprintf("sc-%s-%d", strings.TrimSpace(parentID), seq)
+	return fmt.Sprintf("sc-%s-%d", strings.TrimSpace(parentID), p.tabSeq)
 }
 
-func (p *Plugin) savePrefsLocked() {
-	prefs := p.prefs
+func (p *Plugin) savePrefs() {
+	p.mu.RLock()
 	host := p.host
-	p.mu.Unlock()
+	p.mu.RUnlock()
 	if host != nil && host.Prefs() != nil {
-		_ = host.Prefs().Save(prefs)
+		_ = host.Prefs().Save(p.prefs)
 	}
-	p.mu.Lock()
 }
 
-func (p *Plugin) lookupSessionUI(sessionID string) (session.Summary, bool) {
+// lookupSessionBg 优先查并发安全 SQLite Store，绝不在后台无锁遍历 a.Sessions。
+func (p *Plugin) lookupSessionBg(sessionID string) (session.Summary, bool) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" || p.app == nil {
 		return session.Summary{}, false
 	}
-	if s, ok := p.app.FindSession(sid); ok {
-		return s, true
-	}
-	if p.app.Store != nil {
-		if s, err := p.app.Store.Get(context.Background(), sid); err == nil {
+	if p.app.RT != nil && p.app.RT.Store != nil {
+		if s, err := p.app.RT.Store.Get(context.Background(), sid); err == nil {
 			return s, true
 		}
+	}
+	if p.app.RT == nil || !p.app.RT.HasDispatch() {
+		return p.app.FindSession(sid)
 	}
 	return session.Summary{}, false
 }
 
-func (p *Plugin) lookupSessionSync(sessionID string) (session.Summary, bool) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || p.app == nil {
-		return session.Summary{}, false
-	}
-	if p.app.Store != nil {
-		if s, err := p.app.Store.Get(context.Background(), sid); err == nil {
-			return s, true
-		}
-		return session.Summary{}, false
-	}
-	return p.app.FindSession(sid)
-}
-
 func (p *Plugin) isSessionPlanMode(sessionID string) bool {
-	if p.app == nil || strings.TrimSpace(sessionID) == "" {
+	sid := strings.TrimSpace(sessionID)
+	if p.app == nil || sid == "" {
 		return false
 	}
-	if p.app.Store != nil {
-		if rec, err := p.app.Store.Context(context.Background(), sessionID); err == nil {
-			return rec.PlanMode
+	inMem := false
+	if p.app.RT.CallUI(context.Background(), func() {
+		inMem = p.app.AgentRuntime.Workflow.PlanModeBySess != nil && p.app.AgentRuntime.Workflow.PlanModeBySess[sid]
+	}) && inMem {
+		return true
+	}
+	if p.app.RT != nil && p.app.RT.Store != nil {
+		if rec, err := p.app.RT.Store.Context(context.Background(), sid); err == nil && rec.PlanMode {
+			return true
 		}
 	}
-	ch := make(chan bool, 1)
-	if !p.runOnUISync(context.Background(), func() {
-		ch <- p.app.AgentRuntime.Workflow.PlanModeBySess != nil && p.app.AgentRuntime.Workflow.PlanModeBySess[sessionID]
-	}) {
-		return false
-	}
-	return <-ch
+	return false
 }
 
 func (p *Plugin) runOnUI(fn func()) {
 	if fn == nil {
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(fn)
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
 		return
 	}
 	fn()
-}
-
-func (p *Plugin) runOnUISync(ctx context.Context, fn func()) bool {
-	if fn == nil {
-		return true
-	}
-	if p.app == nil || p.app.Update == nil {
-		fn()
-		return true
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	life := p.app.LifeCtx
-	if life == nil {
-		life = context.Background()
-	}
-	if ctx.Err() != nil || life.Err() != nil {
-		return false
-	}
-	done := make(chan struct{})
-	p.app.Update(func() {
-		fn()
-		close(done)
-	})
-	select {
-	case <-done:
-		return true
-	case <-ctx.Done():
-		return false
-	case <-life.Done():
-		return false
-	}
 }
 
 func newUIID(prefix string) string {
@@ -182,35 +134,37 @@ func (c *appParentController) Status(parentID string) sidechatdomain.ParentStatu
 	if a == nil {
 		return sidechatdomain.ParentStatus{}
 	}
-	st := sidechatdomain.ParentStatus{PlanMode: c.plugin.isSessionPlanMode(parentID)}
-	if s, ok := c.plugin.lookupSessionSync(parentID); ok {
-		st.Title = s.Title
-	}
-	type uiSnap struct {
-		running, plan bool
-		queued, apps  int
-	}
-	ch := make(chan uiSnap, 1)
-	if c.plugin.runOnUISync(context.Background(), func() {
-		snap := uiSnap{running: a.IsRunning(parentID)}
-		if a.AgentRuntime.Workflow.PlanModeBySess != nil {
-			snap.plan = a.AgentRuntime.Workflow.PlanModeBySess[parentID]
+	var st sidechatdomain.ParentStatus
+	if !a.RT.CallUI(context.Background(), func() {
+		st.Running = a.IsRunning(parentID)
+		if a.AgentRuntime.Workflow.PlanModeBySess != nil && a.AgentRuntime.Workflow.PlanModeBySess[parentID] {
+			st.PlanMode = true
+		}
+		if s, ok := a.FindSession(parentID); ok {
+			st.Title = s.Title
 		}
 		if v := a.Views[parentID]; v != nil {
-			snap.queued = len(v.Queue)
+			st.QueuedCount = len(v.Queue)
 		}
-		for _, pa := range a.Approvals {
+		for _, pa := range a.Overlays.Approvals {
 			if pa != nil && pa.Req.SessionID == parentID {
-				snap.apps++
+				st.PendingApprovals++
 			}
 		}
-		ch <- snap
 	}) {
-		snap := <-ch
-		st.Running = snap.running
-		st.PlanMode = st.PlanMode || snap.plan
-		st.QueuedCount = snap.queued
-		st.PendingApprovals = snap.apps
+		st = sidechatdomain.ParentStatus{}
+	}
+	if a.RT != nil && a.RT.Store != nil {
+		if st.Title == "" {
+			if s, err := a.RT.Store.Get(context.Background(), parentID); err == nil {
+				st.Title = s.Title
+			}
+		}
+		if !st.PlanMode {
+			if rec, err := a.RT.Store.Context(context.Background(), parentID); err == nil && rec.PlanMode {
+				st.PlanMode = true
+			}
+		}
 	}
 	return st
 }
@@ -221,13 +175,13 @@ func (c *appParentController) Stop(_ context.Context, parentID string) error {
 		return errors.New("app unavailable")
 	}
 	c.plugin.runOnUI(func() {
-		if a.Bus.StopSession != nil {
-			a.Bus.StopSession(parentID)
+		if c.plugin.shellHost.StopSession != nil {
+			c.plugin.shellHost.StopSession(parentID)
 		} else if v := a.Views[parentID]; v != nil && v.Cancel != nil {
 			v.Cancel()
 			v.Cancel = nil
 		}
-		a.AgentRuntime.OnSessionStopped(parentID)
+		a.RT.OnSessionStopped(parentID)
 	})
 	return nil
 }
@@ -238,8 +192,8 @@ func (c *appParentController) Resume(_ context.Context, parentID string) error {
 		return errors.New("app unavailable")
 	}
 	c.plugin.runOnUI(func() {
-		if a.Bus.ContinueSession != nil {
-			a.Bus.ContinueSession(parentID)
+		if c.plugin.shellHost.ContinueSession != nil {
+			c.plugin.shellHost.ContinueSession(parentID)
 		}
 	})
 	return nil
@@ -260,8 +214,8 @@ func (c *appParentController) EnqueueFromChild(ctx context.Context, parentID, ch
 		FromPlugin:  sidechatdomain.PluginID,
 		CreatedAt:   time.Now().UnixMilli(),
 	}
-	if a.Store != nil {
-		saved, err := a.Store.Enqueue(ctx, parentID, item)
+	if a.RT.Store != nil {
+		saved, err := a.RT.Store.Enqueue(ctx, parentID, item)
 		if err != nil {
 			return session.QueueItem{}, err
 		}
@@ -280,46 +234,63 @@ func (c *appParentController) ClearChildQueue(ctx context.Context, parentID stri
 	if a == nil {
 		return 0, nil
 	}
+	if ctx != nil && ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	hasStore := a.RT != nil && a.RT.Store != nil
 	cleared := 0
-	if a.Store != nil {
-		if items, err := a.Store.ListQueue(ctx, parentID); err == nil {
-			for _, it := range items {
-				if it.Origin == "child" && a.Store.RemoveQueueItem(ctx, parentID, it.ID) == nil {
-					cleared++
-				}
+	var removedIDs map[string]bool
+	if hasStore {
+		items, err := a.RT.Store.ListQueue(ctx, parentID)
+		if err != nil {
+			return 0, err
+		}
+		removedIDs = make(map[string]bool, len(items))
+		for _, it := range items {
+			if it.Origin != "child" {
+				continue
 			}
+			if err := a.RT.Store.RemoveQueueItem(ctx, parentID, it.ID); err != nil {
+				return cleared, err
+			}
+			removedIDs[it.ID] = true
+			cleared++
 		}
 	}
-	ch := make(chan int, 1)
-	if c.plugin.runOnUISync(ctx, func() {
+	memCleared := 0
+	ok := a.RT.CallUI(ctx, func() {
 		v := a.Views[parentID]
 		if v == nil || len(v.Queue) == 0 {
-			ch <- 0
 			return
 		}
 		kept := make([]session.QueueItem, 0, len(v.Queue))
-		n := 0
 		for _, it := range v.Queue {
-			if it.Origin == "child" {
-				n++
+			if (hasStore && removedIDs[it.ID]) || (!hasStore && it.Origin == "child") {
+				memCleared++
 				continue
 			}
 			kept = append(kept, it)
 		}
 		v.Queue = kept
-		ch <- n
-	}) && cleared == 0 {
-		cleared = <-ch
+	})
+	if !ok {
+		if ctx != nil && ctx.Err() != nil {
+			return cleared, ctx.Err()
+		}
+		return cleared, nil
+	}
+	if cleared == 0 {
+		cleared = memCleared
 	}
 	return cleared, nil
 }
 
 func (c *appParentController) AppendSyntheticNote(ctx context.Context, parentID, text string) error {
 	a := c.plugin.app
-	if a == nil || a.Store == nil {
+	if a == nil || a.RT.Store == nil {
 		return nil
 	}
-	_, err := a.Store.AppendRecord(ctx, parentID, session.Record{
+	_, err := a.RT.Store.AppendRecord(ctx, parentID, session.Record{
 		Origin:     "child",
 		FromPlugin: sidechatdomain.PluginID,
 		Message: llm.Message{
@@ -330,4 +301,92 @@ func (c *appParentController) AppendSyntheticNote(ctx context.Context, parentID,
 		},
 	})
 	return err
+}
+
+func (p *Plugin) ensureSessionView(sessionID string) *state.SessionView {
+	a := p.app
+	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	if a.Views == nil {
+		a.Views = map[string]*state.SessionView{}
+	}
+	if v := a.Views[sessionID]; v != nil {
+		return v
+	}
+	v := &state.SessionView{
+		Id:            sessionID,
+		GroupExpanded: map[string]bool{},
+		QnavHovered:   -1,
+	}
+	a.Views[sessionID] = v
+	return v
+}
+
+func (p *Plugin) reconcileLiveSessions() {
+	if p.app == nil {
+		return
+	}
+	live := map[string]bool{}
+	if p.app.RT.Store != nil {
+		if all, err := p.app.RT.Store.List(context.Background()); err == nil {
+			for _, s := range all {
+				live[s.ID] = true
+			}
+		}
+	}
+	for _, s := range p.app.Sessions {
+		if s.ID != "" {
+			live[s.ID] = true
+		}
+	}
+	if len(live) == 0 {
+		return
+	}
+	p.mu.RLock()
+	bs, ms := p.bindings, p.marks
+	p.mu.RUnlock()
+	if bs != nil {
+		_, _ = bs.KeepOnly(live)
+	}
+	if ms != nil {
+		_, _ = ms.KeepOnly(live)
+	}
+}
+
+func (p *Plugin) hookStoreTruncation() {
+	if p.app == nil || p.app.RT.Store == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.truncHooked {
+		p.mu.Unlock()
+		return
+	}
+	p.truncHooked = true
+	p.mu.Unlock()
+
+	store := p.app.RT.Store
+	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
+		sum, err := store.Get(context.Background(), sessionID)
+		if err != nil {
+			return
+		}
+		p.mu.RLock()
+		ms, ch := p.marks, p.changes
+		p.mu.RUnlock()
+		if sum.IsChild() && sum.Owner == sidechatdomain.OwnerID {
+			if ch != nil {
+				ch.OnSideTruncated(sum.ParentSessionID, sum.ID)
+			}
+			p.cancelTasksForSideTruncatedCalls(sum.ParentSessionID, sum.ID, removedToolCallIDs)
+			return
+		}
+		if ms != nil {
+			if recs, rErr := store.Records(context.Background(), sessionID); rErr == nil {
+				_ = ms.OnParentTruncated(sessionID, recs)
+			}
+		}
+		p.cancelInFlightTasksOnParentTruncated(sessionID)
+	})
 }

@@ -47,8 +47,8 @@ func (a *view) buildPeerLetterMessageFor(c *ui.Context, cp *pane.ChatPane, msg *
 		body = strings.TrimSpace(msg.Text)
 	}
 	var onOpen func(string)
-	if a.Bus.OpenSession != nil {
-		onOpen = a.Bus.OpenSession
+	if a.host.OpenSession != nil {
+		onOpen = a.host.OpenSession
 	}
 	cards.BuildPeerLetterRow(c, p, msgs, cards.PeerLetterSpec{
 		Key:           paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)),
@@ -75,10 +75,10 @@ func (a *view) buildDeliveryMessageFor(c *ui.Context, view *state.SessionView, c
 		paneID = cp.ID
 	}
 	var onOpen func(string)
-	if a.Bus.OpenSession != nil {
-		onOpen = a.Bus.OpenSession
+	if a.host.OpenSession != nil {
+		onOpen = a.host.OpenSession
 	}
-	cards.BuildDeliveryRow(a.App, c, p, msgs, cards.DeliveryRowSpec{
+	cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, cards.DeliveryRowSpec{
 		Key:           paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)),
 		PaneID:        paneID,
 		SessionID:     paneSessionID(cp, view),
@@ -127,7 +127,32 @@ func extractSessionPopoutWebViewFactory(win state.PopoutWindow) func(mygo.WebVie
 	return nil
 }
 
-func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
+func (a *view) resolvePopoutWindowForToolCard(c *ui.Context, cp *pane.ChatPane) (*state.SessionPopoutWindow, string, bool) {
+	if a == nil || a.App == nil {
+		return nil, "", false
+	}
+	if sw := state.WindowPopout(c); sw != nil {
+		return sw, sw.SessionID, true
+	}
+	for _, cand := range []*pane.ChatPane{a.Overlays.RenderPane, cp} {
+		if cand == nil || !cand.IsPopout() {
+			continue
+		}
+		if sw := a.PopoutWindowForPane(cand.ID); sw != nil {
+			return sw, sw.SessionID, true
+		}
+		if cand.SessionID != "" {
+			if sw := a.Panels.SessionWindows[cand.SessionID]; sw != nil {
+				return sw, sw.SessionID, true
+			}
+			return nil, cand.SessionID, true
+		}
+		return nil, "", true
+	}
+	return nil, "", false
+}
+
+func (a *view) buildToolCardReqFor(c *ui.Context, cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
 	paneID := ""
 	if cp != nil {
 		paneID = cp.ID
@@ -136,12 +161,14 @@ func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.Tool
 	windowID := "main"
 	var newWebView func(mygo.WebViewOptions) *mygo.WebView
 	if a != nil && a.App != nil {
-		if a.RenderPopout != nil {
+		if sw, popSID, isPopout := a.resolvePopoutWindowForToolCard(c, cp); isPopout {
 			popout = true
-			windowID = fmt.Sprintf("session-%s", a.RenderPopout.SessionID)
-			newWebView = extractSessionPopoutWebViewFactory(a.RenderPopout.Win)
+			windowID = fmt.Sprintf("session-%s", popSID)
+			if sw != nil {
+				newWebView = extractSessionPopoutWebViewFactory(sw.Win)
+			}
 		} else {
-			newWebView = wrapToolCardWebViewFactory(a.NewWebView)
+			newWebView = wrapToolCardWebViewFactory(a.Host.NewWebView)
 		}
 	}
 	return stateplugins.ToolCardReq{
@@ -179,15 +206,15 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 		if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
 			hasAnsweredBy = true
 		}
-		if !hasPlugin && a.AgentRuntime.Plugins != nil {
-			if a.AgentRuntime.Plugins.FindToolCardContributor(a.buildToolCardReqFor(cp, sid, mb.Call, width)) != nil {
+		if !hasPlugin && a.RT != nil && a.RT.Plugins != nil {
+			if a.RT.Plugins.FindToolCardContributor(a.buildToolCardReqFor(c, cp, sid, mb.Call, width)) != nil {
 				hasPlugin = true
 			}
 		}
 	}
 	if !hasPlugin && !hasAnsweredBy {
-		chattools.BuildToolGroupFor(a.App, c, view, cp, groupKey, members, tailLive, p)
-		cards.BuildToolMediaStripForGroup(a.App, c, view, cp, sid, groupKey, members, p)
+		chattools.BuildToolGroupFor(a.App, a.host.Tools, c, view, cp, groupKey, members, tailLive, p)
+		cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, c, view, cp, sid, groupKey, members, p)
 		return
 	}
 
@@ -204,7 +231,7 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 				subKey = fmt.Sprintf("%s-seg-%d", groupKey, segIdx)
 			}
 			segIdx++
-			chattools.BuildToolGroupFor(a.App, c, view, cp, subKey, pending, isTail, p)
+			chattools.BuildToolGroupFor(a.App, a.host.Tools, c, view, cp, subKey, pending, isTail, p)
 			for _, pmb := range pending {
 				if pmb.Call != nil && strings.TrimSpace(pmb.Call.AnsweredBy) != "" {
 					cards.BuildAnsweredBy(c, p, msgs, pmb.Call.AnsweredBy)
@@ -214,9 +241,9 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 		}
 
 		for idx, mb := range members {
-			if mb.Call != nil && a.AgentRuntime.Plugins != nil {
-				req := a.buildToolCardReqFor(cp, sid, mb.Call, width)
-				if a.AgentRuntime.Plugins.FindToolCardContributor(req) != nil {
+			if mb.Call != nil && a.RT != nil && a.RT.Plugins != nil {
+				req := a.buildToolCardReqFor(c, cp, sid, mb.Call, width)
+				if a.RT.Plugins.FindToolCardContributor(req) != nil {
 					flushPending(false)
 					cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
 					ui.Column(paneKey(cp, c, cardKey)).FillWidth().Children(func() {
@@ -231,7 +258,7 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 			pending = append(pending, mb)
 		}
 		flushPending(tailLive)
-		cards.BuildToolMediaStripForGroup(a.App, c, view, cp, sid, groupKey, members, p)
+		cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, c, view, cp, sid, groupKey, members, p)
 	})
 }
 

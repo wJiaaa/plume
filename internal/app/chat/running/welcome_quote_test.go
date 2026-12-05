@@ -59,20 +59,22 @@ func TestWelcomeQuotePlaceholderFadeInAndFallback(t *testing.T) {
 	}
 
 	app := &state.App{
+		RT:       &state.Runtime{Plugins: reg},
 		Models:   []state.ComposerModel{{Id: "m1", Name: "TestModel"}},
 		ModelIdx: 0,
 	}
-	app.AgentRuntime.Plugins = reg
 
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
 	var composerY float32
 	var composerHandle ui.Handle
-	app.Bus.BuildComposer = func(c *ui.Context, _ theme.Palette, _ bool) {
-		ui.Box(c.Key("test-composer")).FillWidth().Height(80).Bind(&composerHandle)
+	host := &Host{
+		BuildComposer: func(c *ui.Context, _ theme.Palette, _ bool) {
+			ui.Box(c.Key("test-composer")).FillWidth().Height(80).Bind(&composerHandle)
+		},
 	}
 
 	tester := ui.NewTester(func(c *ui.Context) {
-		BuildWelcome(app, c, p)
+		BuildWelcome(app, host, c, p)
 		composerY = composerHandle.Bounds(c).Y
 	}, 900, 680)
 

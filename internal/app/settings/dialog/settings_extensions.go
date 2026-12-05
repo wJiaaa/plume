@@ -54,7 +54,7 @@ func isPluginSettingsSection(sec state.SettingsSectionID) bool {
 }
 
 func (a *view) hasExtSettingsChildOverlay() bool {
-	switch a.SettingsSection {
+	switch a.Settings.SettingsSection {
 	case state.SecGeneral:
 		return a.titleModelPickerState().Open
 	case state.SecHooks:
@@ -66,7 +66,7 @@ func (a *view) hasExtSettingsChildOverlay() bool {
 	case state.SecMemory:
 		return a.memorySettingsState().HasChildOverlay()
 	default:
-		if isPluginSettingsSection(a.SettingsSection) {
+		if isPluginSettingsSection(a.Settings.SettingsSection) {
 			return a.hasPluginSettingsChildOverlay()
 		}
 		return false
@@ -74,10 +74,10 @@ func (a *view) hasExtSettingsChildOverlay() bool {
 }
 
 func (a *view) hasPluginSettingsChildOverlay() bool {
-	if a.AgentRuntime.Plugins == nil {
+	if a.RT == nil || a.RT.Plugins == nil {
 		return false
 	}
-	for _, soc := range a.AgentRuntime.Plugins.AllSettingsOverlayContributors() {
+	for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
 		if soc.HasSettingsOverlay() {
 			return true
 		}
@@ -86,7 +86,7 @@ func (a *view) hasPluginSettingsChildOverlay() bool {
 }
 
 func (a *view) hooksSettingsHost(c *ui.Context) hooksset.Host {
-	b := a.AgentRuntime.ExtBundle
+	b := a.RT.ExtBundle
 	projects := make([]hooksset.ProjectChoice, 0, len(a.Projects))
 	for _, pr := range a.Projects {
 		projects = append(projects, hooksset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
@@ -95,17 +95,17 @@ func (a *view) hooksSettingsHost(c *ui.Context) hooksset.Host {
 		Projects: projects,
 		Reduced:  a.ReduceMotion(c),
 		OnViewRecords: func() {
-			if a.Bus.OpenHookRunsModal != nil {
+			if a.host.OpenHookRunsModal != nil {
 				// 设置页为全局运行记录入口，传空 sessionID 展示全部会话记录。
-				a.Bus.OpenHookRunsModal("")
+				a.host.OpenHookRunsModal("")
 			}
 		},
 		OnChanged: func() {
-			if a.Bus.RefreshPendingHooks != nil {
-				a.Bus.RefreshPendingHooks(a.CurrentSessionCWD())
+			if a.host.RefreshPendingHooks != nil {
+				a.host.RefreshPendingHooks(a.CurrentSessionCWD())
 			}
-			if a.Update != nil {
-				a.Update(func() {})
+			if a.RT.HasDispatch() {
+				a.RT.Dispatch(func() {})
 			}
 		},
 	}
@@ -127,7 +127,7 @@ func (a *view) webSearchSettingsHost(c *ui.Context) searchset.WebSearchHost {
 			}
 		},
 	}
-	if b := a.AgentRuntime.ExtBundle; b != nil {
+	if b := a.RT.ExtBundle; b != nil {
 		h.Store = b.WebSearchStore
 	}
 	return h
@@ -142,13 +142,13 @@ func (a *view) indexSettingsHost(c *ui.Context) searchset.IndexHost {
 		WorkspaceRoot: a.CurrentSessionCWD(),
 		Projects:      projects,
 		Reduced:       a.ReduceMotion(c),
-		LifeCtx:       a.LifeCtx,
-		Update:        a.Update,
+		LifeCtx:       a.RT.LifeCtx,
+		Update:        a.RT.DispatchFn(),
 		OnOpenFileAtLine: func(filePath string, line int) {
-			a.SettingsOpen = false
+			a.Settings.SettingsOpen = false
 			a.AgentRuntime.LeaveExtensions()
-			if a.Bus.OpenFilePreviewAtLine != nil {
-				a.Bus.OpenFilePreviewAtLine(c, filePath, line)
+			if a.host.OpenFilePreviewAtLine != nil {
+				a.host.OpenFilePreviewAtLine(c, filePath, line)
 				return
 			}
 			if err := mygo.Shell.OpenPath(filePath); err != nil {
@@ -156,7 +156,7 @@ func (a *view) indexSettingsHost(c *ui.Context) searchset.IndexHost {
 			}
 		},
 	}
-	if b := a.AgentRuntime.ExtBundle; b != nil {
+	if b := a.RT.ExtBundle; b != nil {
 		h.Indexer = b.Symbols
 		if b.LSP != nil {
 			h.ActiveLSPServers = b.LSP.ActiveServers
@@ -195,13 +195,13 @@ func (a *view) memorySettingsHost(c *ui.Context) memset.Host {
 			}
 		},
 		OnChanged: func() {
-			if a.Update != nil {
-				a.Update(func() {})
+			if a.RT.HasDispatch() {
+				a.RT.Dispatch(func() {})
 			}
 		},
 	}
-	if b := a.AgentRuntime.ExtBundle; b != nil {
-		h.Store = b.Memory
+	if a.RT != nil && a.RT.ExtBundle != nil {
+		h.Store = a.RT.ExtBundle.Memory
 	}
 	return h
 }
@@ -223,10 +223,10 @@ func (a *view) buildMemorySettingsPage(c *ui.Context, p theme.Palette) {
 }
 
 func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
-	if !a.SettingsOpen {
+	if !a.Settings.SettingsOpen {
 		return
 	}
-	switch a.SettingsSection {
+	switch a.Settings.SettingsSection {
 	case state.SecGeneral:
 		a.buildGeneralSettingsOverlays(c, p)
 	case state.SecHooks:
@@ -246,9 +246,9 @@ func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
 			memset.BuildMemoryOverlays(c, p, st, a.memorySettingsHost(c))
 		}
 	default:
-		if isPluginSettingsSection(a.SettingsSection) && a.AgentRuntime.Plugins != nil {
+		if isPluginSettingsSection(a.Settings.SettingsSection) && a.RT != nil && a.RT.Plugins != nil {
 			m := locales.In(c.Locale())
-			for _, soc := range a.AgentRuntime.Plugins.AllSettingsOverlayContributors() {
+			for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
 				if soc.HasSettingsOverlay() {
 					soc.BuildSettingsOverlays(c, p, m)
 				}
@@ -258,12 +258,12 @@ func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
 }
 
 func (a *view) buildCommandDiagnosticsExtras(c *ui.Context, p theme.Palette, st *commandsview.State, host commandsview.Host) {
-	if a.AgentRuntime.ExtBundle == nil || a.AgentRuntime.ExtBundle.Commands == nil {
+	if (a.RT == nil || a.RT.ExtBundle == nil) || a.RT.ExtBundle.Commands == nil {
 		return
 	}
 	cwd := commands.IsAbsoluteProject(st.ActiveCWD(host.Projects))
 	memset.BuildCommandDiagnosticsSection(c, p, memset.CommandDiagnosticsHost{
-		Manager:      a.AgentRuntime.ExtBundle.Commands,
+		Manager:      a.RT.ExtBundle.Commands,
 		AppDataDir:   a.DataDir,
 		WorkspaceDir: strings.TrimSpace(cwd),
 		OnOpenDir: func(dir string) {
@@ -281,8 +281,8 @@ func (a *view) pluginsState() *pluginsview.State {
 func (a *view) deactivatePluginsSettings() {
 	a.AgentRuntime.SettingsPluginsActive = false
 	a.pluginsState().ResetTransient()
-	if a.AgentRuntime.Plugins != nil {
-		for _, soc := range a.AgentRuntime.Plugins.AllSettingsOverlayContributors() {
+	if a.RT != nil && a.RT.Plugins != nil {
+		for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
 			soc.ResetSettingsOverlays()
 		}
 	}
@@ -292,19 +292,19 @@ func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
 	return pluginsview.Host{
 		Reduced: a.ReduceMotion(c),
 		Catalog: func(m locales.Messages) []stateplugins.PluginOverview {
-			if a.AgentRuntime.Plugins == nil {
+			if a.RT == nil || a.RT.Plugins == nil {
 				return nil
 			}
-			return a.AgentRuntime.Plugins.Catalog(m)
+			return a.RT.Plugins.Catalog(m)
 		},
 		SetEnabled: func(pluginID string, enabled bool) error {
 			if a.AgentRuntime.PluginToggleFn != nil {
 				return a.AgentRuntime.PluginToggleFn(pluginID, enabled)
 			}
-			if a.AgentRuntime.Plugins == nil {
+			if a.RT == nil || a.RT.Plugins == nil {
 				return stateplugins.ErrPluginNotFound
 			}
-			if err := a.AgentRuntime.Plugins.SetEnabled(pluginID, enabled, nil); err != nil {
+			if err := a.RT.Plugins.SetEnabled(pluginID, enabled, nil); err != nil {
 				return err
 			}
 			a.Prefs.SetPluginEnabled(pluginID, enabled)
@@ -312,10 +312,10 @@ func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
 			return nil
 		},
 		BuildSettingsBody: func(pluginID string, ctx *ui.Context, p theme.Palette, m locales.Messages) bool {
-			if a.AgentRuntime.Plugins == nil {
+			if a.RT == nil || a.RT.Plugins == nil {
 				return false
 			}
-			sc := a.AgentRuntime.Plugins.SettingsContributorFor(pluginID)
+			sc := a.RT.Plugins.SettingsContributorFor(pluginID)
 			if sc == nil {
 				return false
 			}
@@ -327,7 +327,7 @@ func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
 
 func (a *view) buildPluginsSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
 	st := a.pluginsState()
-	if a.SettingsOpen && a.SettingsSection == state.SecPlugins && !a.AgentRuntime.SettingsPluginsActive {
+	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPlugins && !a.AgentRuntime.SettingsPluginsActive {
 		a.AgentRuntime.SettingsPluginsActive = true
 		st.ResetTransient()
 	}
@@ -348,8 +348,8 @@ func (a *view) buildPluginDrivenSettingsPageWithDisabled(c *ui.Context, p theme.
 			ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
 			ui.Text(c, intro).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
 		})
-		if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.IsEnabled(pluginID) {
-			if sc := a.AgentRuntime.Plugins.SettingsContributorFor(pluginID); sc != nil {
+		if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.IsEnabled(pluginID) {
+			if sc := a.RT.Plugins.SettingsContributorFor(pluginID); sc != nil {
 				sc.BuildSettingsBody(c, p, m)
 				return
 			}

@@ -72,19 +72,19 @@ type ctxPopoverView struct {
 }
 
 func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
-	if !a.ContextMenuOpen {
+	if !a.Overlays.ContextMenuOpen {
 		return
 	}
 	sid := state.AnchorSessionID(a.App)
 	var info state.ContextUsageInfo
 	var ok bool
-	if sid != "" && a.Bus.ContextUsageForSession != nil {
-		info, ok = a.Bus.ContextUsageForSession(sid)
-	} else if a.Bus.CurrentContextUsage != nil {
-		info, ok = a.Bus.CurrentContextUsage()
+	if sid != "" && a.host.ContextUsageForSession != nil {
+		info, ok = a.host.ContextUsageForSession(sid)
+	} else if a.host.CurrentContextUsage != nil {
+		info, ok = a.host.CurrentContextUsage()
 	}
 	if !ok {
-		a.ContextMenuOpen = false
+		a.Overlays.ContextMenuOpen = false
 		a.ClearAnchorPane()
 		return
 	}
@@ -93,7 +93,7 @@ func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
 
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "context-popover",
-		AnchorHandle: state.AnchorButtonHandle(a.App, func(p *state.ChatPane) ui.Handle { return p.ContextBtnHandle }, a.ContextBtnHandle),
+		AnchorHandle: state.AnchorButtonHandle(a.App, func(p *state.ChatPane) ui.Handle { return p.ContextBtnHandle }, a.Overlays.ContextBtnHandle),
 		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignCenter,
@@ -103,7 +103,7 @@ func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
 		Role:         ui.RoleDialog,
 		Label:        m.ContextMenuLabel(),
 		OnClose: func() {
-			a.ContextMenuOpen = false
+			a.Overlays.ContextMenuOpen = false
 			a.ClearAnchorPane()
 		},
 		Body: func(card ui.Element) {

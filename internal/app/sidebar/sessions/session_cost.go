@@ -80,7 +80,11 @@ func computeUsageCost(usage session.Usage, pricing *llm.ModelPricing) float64 {
 }
 
 func (a *view) resolveComposerModelPricing(model state.ComposerModel) *llm.ModelPricing {
-	return resolveModelPricing(model.Id, a.Bus.AllDisplayProviders())
+	var provs []llm.ProviderConfig
+	if a.host != nil && a.host.AllDisplayProviders != nil {
+		provs = a.host.AllDisplayProviders()
+	}
+	return resolveModelPricing(model.Id, provs)
 }
 
 func resolveModelPricing(modelKey string, providers []llm.ProviderConfig) *llm.ModelPricing {
@@ -199,7 +203,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded && cached.UpdatedAt == summary.UpdatedAt && hoverPluginPartsMatch(hc, summary.ID, subSig) {
 		return cached.Stats, cached.Spend, cached.HasSpend, true
 	}
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		var st session.Stats
 		if v := a.Views[summary.ID]; v != nil {
 			for _, msg := range v.Messages {
@@ -234,7 +238,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 
 	sid := summary.ID
 	updatedAt := summary.UpdatedAt
-	store, update := a.Store, a.Update
+	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		st, err := store.Stats(ctx, sid)
 		var spend session.SpendSummary

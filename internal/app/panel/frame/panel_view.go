@@ -27,28 +27,28 @@ import (
 func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProgress float32, inCardHeader, maximized, compact bool, toggleRightPad float32) {
 	a.pruneDisabledPluginTabs(c)
 	width := kit.SplitShellWidth(innerPanelW, panelProgress)
-	if !maximized && width < 0.5 && !a.PanelOpen {
-		a.PanelLastBodyW = 0
-		ui.Box(c.Key("panel-shell")).Width(0).Shrink(0).FillHeight().Clip().Bind(&a.PanelHandle)
+	if !maximized && width < 0.5 && !a.Panels.PanelOpen {
+		a.Panels.PanelLastBodyW = 0
+		ui.Box(c.Key("panel-shell")).Width(0).Shrink(0).FillHeight().Clip().Bind(&a.Panels.PanelHandle)
 		return
 	}
 	bodyW := max(float32(0), innerPanelW-1)
 	frozenTermW := float32(0)
 	if maximized {
-		a.PanelLastBodyW = 0
-	} else if a.PanelResizer.Dragging || a.SidebarResizer.Dragging {
-		frozenTermW = a.PanelLastBodyW
+		a.Panels.PanelLastBodyW = 0
+	} else if a.Panels.PanelResizer.Dragging || a.SidebarResizer.Dragging {
+		frozenTermW = a.Panels.PanelLastBodyW
 	} else {
-		a.PanelLastBodyW = bodyW
+		a.Panels.PanelLastBodyW = bodyW
 	}
 	shell := ui.Row(c.Key("panel-shell")).FillHeight().AlignItems(ui.Stretch).
-		Background(p.Shell).Clip().Bind(&a.PanelHandle)
+		Background(p.Shell).Clip().Bind(&a.Panels.PanelHandle)
 	if maximized {
 		shell.Grow(1).MinWidth(0)
 	} else {
 		shell.Width(width).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(p.LineFloat)
 	}
-	a.PanelRect = shell.Bounds()
+	a.Panels.PanelRect = shell.Bounds()
 	shell.Children(func() {
 		body := ui.Column(c.Key("panel-body")).FillHeight().Background(p.Shell)
 		if maximized {
@@ -64,7 +64,7 @@ func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProg
 				painter.Fill(r, scrim, 0)
 			})
 		}
-		if !a.PanelOpen {
+		if !a.Panels.PanelOpen {
 			body.IgnoreInput(true)
 		}
 		body.Children(func() {
@@ -88,8 +88,8 @@ func (a *view) sessionPanelPreferredWidth(sid string, available float32) float32
 		}
 		return kit.PanelDefaultWidth
 	}
-	if a.SessionPanels != nil {
-		if st := a.SessionPanels[sid]; st != nil && st.Width > 0 {
+	if a.Panels.SessionPanels != nil {
+		if st := a.Panels.SessionPanels[sid]; st != nil && st.Width > 0 {
 			return state.NormalizePanelWidth(st.Width)
 		}
 	}
@@ -105,17 +105,17 @@ func (a *view) sessionPanelPreferredWidth(sid string, available float32) float32
 }
 
 func (a *view) ensureSessionPanelWidthSlot(sid string) *state.SessionPanelState {
-	if a.SessionPanels == nil {
-		a.SessionPanels = map[string]*state.SessionPanelState{}
+	if a.Panels.SessionPanels == nil {
+		a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
 	}
-	st := a.SessionPanels[sid]
+	st := a.Panels.SessionPanels[sid]
 	if st == nil {
 		var savedW float32
 		if a.Prefs.PanelSessions != nil {
 			savedW = a.Prefs.PanelSessions[sid].Width
 		}
 		st = &state.SessionPanelState{Width: savedW, VerticalShare: paneDefaultShare}
-		a.SessionPanels[sid] = st
+		a.Panels.SessionPanels[sid] = st
 	}
 	if st.VerticalShare <= 0 {
 		st.VerticalShare = paneDefaultShare
@@ -141,8 +141,8 @@ func SingleStackedPanelHeight(a *state.App, stageH float32) float32 {
 		return paneStackedPanelMin
 	}
 	share := paneDefaultShare
-	if a != nil && a.SessionPanels != nil {
-		if st := a.SessionPanels[a.CurrentID]; st != nil && st.VerticalShare > 0 {
+	if a != nil && a.Panels.SessionPanels != nil {
+		if st := a.Panels.SessionPanels[a.CurrentID]; st != nil && st.VerticalShare > 0 {
 			share = min(paneMaxShare, max(paneMinShare, st.VerticalShare))
 		}
 	}
@@ -152,22 +152,22 @@ func SingleStackedPanelHeight(a *state.App, stageH float32) float32 {
 
 // BuildMainStageLayout 在主卡片内维护稳定的「对话舞台 + 可选底部堆叠面板」槽位树：
 // 无论横排与上下排切换还是面板开合，chatContent 始终留在同一父节点路径下，避免重挂载导致欢迎页入场动效重播或输入框丢焦。
-func BuildMainStageLayout(a *state.App, c *ui.Context, p theme.Palette, stageH, panelProgress float32, stacked, compact bool, chatContent func()) {
-	v := &view{App: a}
+func BuildMainStageLayout(a *state.App, h *Host, c *ui.Context, p theme.Palette, stageH, panelProgress float32, stacked, compact bool, chatContent func()) {
+	v := &view{App: a, host: h.orEmpty()}
 	var panelH, shownH float32
 	if stacked {
 		v.pruneDisabledPluginTabs(c)
 		panelH = SingleStackedPanelHeight(a, stageH)
 		shownH = kit.SplitShellWidth(panelH, panelProgress)
-		a.PanelLastBodyW = 0
+		a.Panels.PanelLastBodyW = 0
 	}
 	showPanel := stacked && shownH >= 1
-	if stacked && !showPanel && !a.PanelOpen {
-		a.PanelRect = ui.Rect{}
+	if stacked && !showPanel && !a.Panels.PanelOpen {
+		a.Panels.PanelRect = ui.Rect{}
 	}
-	canVertResize := stacked && a.PanelOpen && panelProgress >= 0.99 && stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap
-	if !canVertResize && a.SessionPanels != nil {
-		if st := a.SessionPanels[a.CurrentID]; st != nil {
+	canVertResize := stacked && a.Panels.PanelOpen && panelProgress >= 0.99 && stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap
+	if !canVertResize && a.Panels.SessionPanels != nil {
+		if st := a.Panels.SessionPanels[a.CurrentID]; st != nil {
 			st.VertDragActive, st.VertDragDeltaY = false, 0
 		}
 	}
@@ -183,11 +183,11 @@ func BuildMainStageLayout(a *state.App, c *ui.Context, p theme.Palette, stageH, 
 			if showPanel {
 				bodyH := max(float32(0), panelH-1)
 				shell := ui.Column(c.Key("panel-shell")).Height(shownH).Shrink(0).FillWidth().
-					Background(p.Shell).BorderWidth(1, 0, 0, 0).BorderColor(p.LineFloat).Clip().Bind(&a.PanelHandle)
-				if !a.PanelOpen {
+					Background(p.Shell).BorderWidth(1, 0, 0, 0).BorderColor(p.LineFloat).Clip().Bind(&a.Panels.PanelHandle)
+				if !a.Panels.PanelOpen {
 					shell.IgnoreInput(true)
 				}
-				a.PanelRect = shell.Bounds()
+				a.Panels.PanelRect = shell.Bounds()
 				shell.Children(func() {
 					// 内部保持目标定高并由外层按 shownH 裁切，避免开合滑行期间开始页居中抖动或终端逐帧触发 SIGWINCH。
 					body := ui.Column(c.Key("panel-body")).Height(bodyH).Shrink(0).FillWidth().Background(p.Shell)
@@ -197,7 +197,7 @@ func BuildMainStageLayout(a *state.App, c *ui.Context, p theme.Palette, stageH, 
 							painter.Fill(r, scrim, 0)
 						})
 					}
-					if !a.PanelOpen {
+					if !a.Panels.PanelOpen {
 						body.IgnoreInput(true)
 					}
 					body.Children(func() {
@@ -249,14 +249,14 @@ func BuildMainStageLayout(a *state.App, c *ui.Context, p theme.Palette, stageH, 
 }
 
 // BuildSingleStackedLayout 在单屏窄窗下渲染「对话在上、面板在下」的上下排容器（4px 间距、自带标签行与纵向拖拽调高）。
-func BuildSingleStackedLayout(a *state.App, c *ui.Context, p theme.Palette, stageH, panelProgress float32, compact bool, chatContent func()) {
-	BuildMainStageLayout(a, c, p, stageH, panelProgress, true, compact, chatContent)
+func BuildSingleStackedLayout(a *state.App, h *Host, c *ui.Context, p theme.Palette, stageH, panelProgress float32, compact bool, chatContent func()) {
+	BuildMainStageLayout(a, h, c, p, stageH, panelProgress, true, compact, chatContent)
 }
 
 func (a *view) buildPanelPane(c *ui.Context, p theme.Palette, frozenTermW float32) {
 	tab := a.ActivePanelTab()
 	if tab == nil {
-		if !a.PanelOpen {
+		if !a.Panels.PanelOpen {
 			ui.Box(c.Key("panel-empty")).Grow(1).MinHeight(0).FillWidth()
 			return
 		}
@@ -271,23 +271,23 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 	case state.PanelStart:
 		a.buildPanelStartPane(c, tab, p)
 	case state.PanelFiles:
-		files.BuildFilesPane(a.App, c, tab, p)
+		files.BuildFilesPane(a.App, a.host.Files, c, tab, p)
 	case state.PanelPreview:
-		preview.BuildPreviewPane(a.App, c, tab, p)
+		preview.BuildPreviewPane(a.App, a.host.Preview, c, tab, p)
 	case state.PanelGit:
-		git.BuildGitPane(a.App, c, tab, p)
+		git.BuildGitPane(a.App, a.host.Git, c, tab, p)
 	case state.PanelSkinStudio:
-		skinstudio.BuildSkinStudioPane(a.App, c, tab, p)
+		skinstudio.BuildSkinStudioPane(a.App, a.host.SkinStudio, c, tab, p)
 	case state.PanelReview:
-		preview.BuildReviewPane(a.App, c, tab, p)
+		preview.BuildReviewPane(a.App, a.host.Preview, c, tab, p)
 	case state.PanelPlan:
-		plan.BuildPlanPane(a.App, c, tab, p)
+		plan.BuildPlanPane(a.App, a.host.Plan, c, tab, p)
 	case state.PanelTasks:
 		a.buildTasksPane(c, p)
 	case state.PanelTrace:
 		a.buildTracePane(c, p)
 	case state.PanelTerminal, "":
-		terminal.BuildTerminalPane(a.App, c, tab, p, frozenTermW)
+		terminal.BuildTerminalPane(a.App, a.host.Terminal, c, tab, p, frozenTermW)
 	default:
 		a.buildPluginPanelTabContent(c, tab, p)
 	}

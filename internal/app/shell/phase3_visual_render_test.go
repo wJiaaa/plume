@@ -14,6 +14,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
+	deskwin "plume/internal/app/desktop/windows"
 	persview "plume/internal/app/settings/dialog/personalization"
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
@@ -60,7 +61,7 @@ func TestPhase3VisualContextPopoverNoFileExpansion(t *testing.T) {
 	h.app.CurrentID = s.ID
 	h.app.ModelIdx = 0 // 选中带 ContextTokens=400_000 的模型 A
 	h.tester.Frame()
-	h.app.ContextMenuOpen = true
+	h.app.Overlays.ContextMenuOpen = true
 	h.tester.Frame()
 
 	m := locales.In("zh")
@@ -75,8 +76,8 @@ func TestPhase3VisualContextPopoverNoFileExpansion(t *testing.T) {
 func TestPhase3VisualPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = state.SecPersonalization
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecPersonalization
 	h.tester.Frame()
 
 	m := locales.In("zh")
@@ -89,7 +90,7 @@ func TestPhase3VisualPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 		t.Fatalf("点击切换编程预设失败: %v", err)
 	}
 	h.tester.Frame()
-	st := persview.StateFor(&h.app.SettingsPersonalization)
+	st := persview.StateFor(&h.app.Settings.SettingsPersonalization)
 	if st.PresetsView.Selected != "coding" {
 		t.Fatalf("点击后应选中 coding 预设，got=%q", st.PresetsView.Selected)
 	}
@@ -134,7 +135,7 @@ func TestPhase3VisualPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 	if st.Editor != nil {
 		t.Fatal("按 Esc 后新建预设子弹窗应关闭")
 	}
-	if !h.app.SettingsOpen {
+	if !h.app.Settings.SettingsOpen {
 		t.Fatal("按 Esc 关闭个性化子浮层时绝不能误关外层主设置窗口")
 	}
 }
@@ -152,11 +153,11 @@ func TestPhase3VisualGeneralProjectLayerCards(t *testing.T) {
 	}
 	h.app.Projects = []project.Project{{ID: "proj-1", Name: "DemoRepo", Path: projDir}}
 	h.app.Prefs.SelectedProjectID = "proj-1"
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = state.SecGeneral
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecGeneral
 	h.tester.Frame()
 	h.applyUntil("等待项目配置层加载完成", func() bool {
-		return h.app.ProjectLayers.Loaded && len(h.app.ProjectLayers.Items) == 1
+		return h.app.Settings.ProjectLayers.Loaded && len(h.app.Settings.ProjectLayers.Items) == 1
 	})
 	h.tester.Frame()
 
@@ -260,7 +261,7 @@ func TestPhase3VisualPopoutWindowPhase3Parity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	now := time.Now()
 	view := &state.SessionView{
 		Id:            s.ID,
@@ -284,12 +285,12 @@ func TestPhase3VisualPopoutWindowPhase3Parity(t *testing.T) {
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "M1", ContextTokens: 32_000},
 	}
 
-	h.app.openSessionWindow(s.ID)
-	sw := h.app.SessionWindows[s.ID]
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
+	sw := h.app.Panels.SessionWindows[s.ID]
 	if sw == nil {
 		t.Fatal("应创建独立会话窗实例")
 	}
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -374,7 +375,7 @@ func TestPhase3VisualInFlightSeqNegativeKeepsCompactionAboveNewMessages(t *testi
 func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	ctx := context.Background()
 	s, err := h.store.Create(ctx)
 	if err != nil {
@@ -392,9 +393,9 @@ func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testi
 		},
 	}
 	h.app.Views[s.ID] = view
-	h.app.openSessionWindow(s.ID)
-	sw := h.app.SessionWindows[s.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
+	sw := h.app.Panels.SessionWindows[s.ID]
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -416,7 +417,7 @@ func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testi
 	h.app.CurrentID = s.ID
 	h.app.Models = nil
 	h.app.PendingToasts = nil
-	h.app.submitComposer("@Compact\u3000保留重点", false, nil)
+	h.app.turns.SubmitComposer("@Compact\u3000保留重点", false, nil)
 	h.applyUntil("主窗 @Compact 全角空格触发压缩校验", func() bool { return !view.Compacting && len(h.app.PendingToasts) > 0 })
 
 	sw.PendingToasts = nil
@@ -475,7 +476,7 @@ func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	h.tester.Frame()
-	h.app.ContextMenuOpen = true
+	h.app.Overlays.ContextMenuOpen = true
 	h.tester.Frame()
 
 	m := locales.In("zh")
@@ -511,8 +512,9 @@ func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	memRect, ok3 := h.tester.Find(m.ContextSegMemoryFiles())
 	skillsRect, okSkills := h.tester.Find(m.ContextSegSkills())
 	mcpRect, ok2 := h.tester.Find(m.ContextSegMCPTools())
-	if !ok1 || !okTools || !ok2 || !ok3 || !okSkills {
-		t.Fatalf("未能定位关键图例坐标：ok=%v/%v/%v/%v/%v", ok1, okTools, ok2, ok3, okSkills)
+	newInRect, okNewIn := h.tester.Find(m.ContextNewInput())
+	if !ok1 || !okTools || !ok2 || !ok3 || !okSkills || !okNewIn {
+		t.Fatalf("未能定位关键图例坐标：ok=%v/%v/%v/%v/%v/%v", ok1, okTools, ok2, ok3, okSkills, okNewIn)
 	}
 	if !(msgRect.Y < toolsRect.Y && toolsRect.Y < memRect.Y && memRect.Y < skillsRect.Y && skillsRect.Y < mcpRect.Y) {
 		t.Fatalf("分段应按 token 降序排列：msg=%.1f tools=%.1f mem=%.1f skills=%.1f mcp=%.1f", msgRect.Y, toolsRect.Y, memRect.Y, skillsRect.Y, mcpRect.Y)
@@ -538,6 +540,41 @@ func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 		t.Fatalf("主图例与缓存复用区百分比列右边缘应垂直对齐：top=%.1f cache=%.1f", rightTop, rightCache)
 	}
 
+	// 按需输出与参考视频一致的深浅色及悬停联动聚焦真渲染截图供像素验收。
+	if snapDir := os.Getenv("PLUME_CTX_SNAPSHOT_DIR"); snapDir != "" {
+		_ = os.MkdirAll(snapDir, 0o755)
+		settleVisual := func() {
+			for range 25 {
+				h.tester.Advance(20 * time.Millisecond)
+				h.tester.Frame()
+			}
+		}
+		settleVisual()
+		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_rest.png"), h.tester.Image())
+
+		h.tester.Move(msgRect.X+msgRect.W/2, msgRect.Y+msgRect.H/2)
+		settleVisual()
+		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_hover_messages.png"), h.tester.Image())
+
+		h.tester.Move(memRect.X+memRect.W/2, memRect.Y+memRect.H/2)
+		settleVisual()
+		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_hover_rules.png"), h.tester.Image())
+
+		h.tester.Move(newInRect.X+newInRect.W/2, newInRect.Y+newInRect.H/2)
+		settleVisual()
+		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_hover_new_input.png"), h.tester.Image())
+
+		h.app.Prefs.Theme = string(mygo.ThemeLight)
+		h.tester.SetDark(false)
+		h.tester.Move(memRect.X+memRect.W/2, memRect.Y+memRect.H/2)
+		settleVisual()
+		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_light_hover_rules.png"), h.tester.Image())
+
+		h.app.Prefs.Theme = string(mygo.ThemeDark)
+		h.tester.SetDark(true)
+		h.tester.Move(2, 2)
+	}
+
 	// 验证极低用量（0.0%，119 / 1.0M）下 100.0% 完整展示不截断。
 	h.app.Models[0].ContextTokens = 1_000_000
 	view.CompactionRuns = nil
@@ -546,5 +583,12 @@ func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	h.tester.Frame()
 	if !h.tester.HasText("100.0%") {
 		t.Fatalf("极低用量场景下剩余空间与本步新增输入应完整展示 100.0%%，不得截断：%v", h.tester.Texts())
+	}
+	if snapDir := os.Getenv("PLUME_CTX_SNAPSHOT_DIR"); snapDir != "" {
+		for range 25 {
+			h.tester.Advance(20 * time.Millisecond)
+			h.tester.Frame()
+		}
+		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_low_usage.png"), h.tester.Image())
 	}
 }

@@ -59,7 +59,7 @@ func (a *view) buildProjectSortMenu(c *ui.Context, p theme.Palette) {
 					Selected: curMode == mode,
 					OnClick: func() {
 						a.SessionList.ProjectSortMenuOpen = false
-						a.Bus.SetGlobalProjectSortMode(mode)
+						a.host.SetGlobalProjectSortMode(mode)
 					},
 				})
 			}
@@ -82,7 +82,7 @@ func (a *view) buildProjectSortMenu(c *ui.Context, p theme.Palette) {
 					Title:    foldTitle,
 					OnClick: func() {
 						a.SessionList.ProjectSortMenuOpen = false
-						a.Bus.SetAllProjectsCollapsed(nextCollapsed)
+						a.host.SetAllProjectsCollapsed(nextCollapsed)
 					},
 				})
 			}
@@ -102,10 +102,7 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 		return
 	}
 	m := locales.In(c.Locale())
-	popoutPaneID := ""
-	if a.RenderPopout != nil {
-		popoutPaneID = a.RenderPopout.EnsurePane().ID
-	}
+	popoutPaneID := state.WindowPopoutPaneID(c)
 
 	if menu.Mode != "" {
 		menu.OpenInSubmenu = false
@@ -142,8 +139,8 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 		if cp := state.AnchorPane(a.App); cp != nil && cp.IsPopout() {
 			anchorHandle = cp.TitleMenuHandle
 			colHandle = cp.PaneHandle
-		} else if a.Panes.IsSplit() {
-			if cp := a.Panes.PaneForSession(menu.SessionID); cp != nil {
+		} else if a.Composer.Panes.IsSplit() {
+			if cp := a.Composer.Panes.PaneForSession(menu.SessionID); cp != nil {
 				anchorHandle = cp.TitleMenuHandle
 				colHandle = cp.PaneHandle
 			}
@@ -175,9 +172,9 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 	rowRadius := kit.PopoverRowRadius(p)
 	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)
 	var mainPluginItems, openInPluginItems []stateplugins.SidebarMenuItem
-	if a.AgentRuntime.Plugins != nil {
+	if a.RT != nil && a.RT.Plugins != nil {
 		req := SidebarSessionReq(a.App, summary, menu.BelowAnchor)
-		for _, item := range a.AgentRuntime.Plugins.SidebarMenuItems(req, m) {
+		for _, item := range a.RT.Plugins.SidebarMenuItems(req, m) {
 			if item.Placement == stateplugins.SidebarMenuOpenIn {
 				openInPluginItems = append(openInPluginItems, item)
 			} else {
@@ -209,11 +206,7 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 		}
 		a.sessionMenuItem(c, "smenu-archive", archiveIcon, archiveLabel, false, rowRadius, p, func() {
 			a.CloseSessionMenu()
-			if a.Bus.SetSessionArchived != nil {
-				a.Bus.SetSessionArchived(summary.ID, !summary.Archived)
-			} else {
-				a.setSessionArchived(summary.ID, !summary.Archived)
-			}
+			a.setSessionArchived(summary.ID, !summary.Archived)
 		})
 		if !summary.Archived {
 			readIcon, readLabel := icons.Mail, m.SessionMenuMarkUnread()
@@ -285,22 +278,22 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 		}
 		a.sessionMenuItem(c, "smenu-export-db", icons.FileDown, m.SessionMenuExportSQLite(), false, rowRadius, p, func() {
 			a.CloseSessionMenu()
-			a.Bus.ExportSessionSQLite(summary.ID)
+			a.host.ExportSessionSQLite(summary.ID)
 		})
 		a.sessionMenuItem(c, "smenu-export-md", icons.FileDown, m.SessionMenuExportMarkdown(), false, rowRadius, p, func() {
 			a.CloseSessionMenu()
-			a.Bus.ExportSessionMarkdown(summary.ID)
+			a.host.ExportSessionMarkdown(summary.ID)
 		})
 		a.sessionMenuItem(c, "smenu-view-trace", icons.History, m.SessionMenuViewTrace(), false, rowRadius, p, func() {
 			a.CloseSessionMenu()
-			if a.Bus.OpenTracePanel != nil {
-				a.Bus.OpenTracePanel(c, summary.ID)
+			if a.host.OpenTracePanel != nil {
+				a.host.OpenTracePanel(c, summary.ID)
 				if popoutPaneID != "" {
-					if a.Update != nil {
-						a.Update(func() {})
+					if a.RT.HasDispatch() {
+						a.RT.Dispatch(func() {})
 					}
-					if a.FocusMainWindow != nil {
-						a.FocusMainWindow()
+					if a.Host.FocusMainWindow != nil {
+						a.Host.FocusMainWindow()
 					}
 				}
 			}

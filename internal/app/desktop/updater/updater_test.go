@@ -43,19 +43,23 @@ func (f *fakeRelease) Install(ctx context.Context, progress func(downloaded, tot
 
 func TestPauseAndResumePendingUpdatePreservesProgressWithoutError(t *testing.T) {
 	var mu sync.Mutex
-	app := &state.App{}
-	app.Update = func(fn func()) {
-		mu.Lock()
-		defer mu.Unlock()
-		fn()
+	app := &state.App{
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) {
+				mu.Lock()
+				defer mu.Unlock()
+				fn()
+			},
+		}),
 	}
+	t.Cleanup(func() { app.RT.Close(time.Second, nil, nil) })
 	rel := &fakeRelease{
 		version:   "1.2.0",
 		notes:     "## 中文\n- 修复问题\n\n## English\n- Fixed issues",
 		startedCh: make(chan struct{}, 1),
 		finishCh:  make(chan struct{}, 1),
 	}
-	app.Upd = state.UpdateState{
+	app.Host.Upd = state.UpdateState{
 		Status:  state.UpdateAvailable,
 		Version: rel.version,
 		Notes:   rel.notes,
@@ -74,12 +78,14 @@ func TestPauseAndResumePendingUpdatePreservesProgressWithoutError(t *testing.T) 
 	PausePendingUpdate(app)
 	mu.Unlock()
 
-	deadline := time.Now().Add(2 * time.Second)
+	pauseDeadline := time.After(2 * time.Second)
+	pauseTicker := time.NewTicker(10 * time.Millisecond)
+	defer pauseTicker.Stop()
 	for {
 		mu.Lock()
-		st, errTxt, dl, tot := app.Upd.Status, app.Upd.ErrText, app.Upd.Downloaded, app.Upd.Total
+		st, errTxt, dl, tot := app.Host.Upd.Status, app.Host.Upd.ErrText, app.Host.Upd.Downloaded, app.Host.Upd.Total
 		hasInd := HasUpdateIndicator(app)
-		cancelCleared := app.Upd.Cancel == nil
+		cancelCleared := app.Host.Upd.Cancel == nil
 		mu.Unlock()
 		if st == state.UpdatePaused && cancelCleared {
 			if errTxt != "" || dl != 50 || tot != 100 || !hasInd {
@@ -87,10 +93,11 @@ func TestPauseAndResumePendingUpdatePreservesProgressWithoutError(t *testing.T) 
 			}
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-pauseDeadline:
 			t.Fatalf("等待暂停结算超时：status=%v cancelCleared=%v", st, cancelCleared)
+		case <-pauseTicker.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	// 继续下载：应顺利完成并到达 UpdateReady。
@@ -103,18 +110,21 @@ func TestPauseAndResumePendingUpdatePreservesProgressWithoutError(t *testing.T) 
 		t.Fatal("等待继续下载完成超时")
 	}
 
-	deadline = time.Now().Add(2 * time.Second)
+	readyDeadline := time.After(2 * time.Second)
+	readyTicker := time.NewTicker(10 * time.Millisecond)
+	defer readyTicker.Stop()
 	for {
 		mu.Lock()
-		st, dl, tot := app.Upd.Status, app.Upd.Downloaded, app.Upd.Total
+		st, dl, tot := app.Host.Upd.Status, app.Host.Upd.Downloaded, app.Host.Upd.Total
 		mu.Unlock()
 		if st == state.UpdateReady && dl == 100 && tot == 100 {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-readyDeadline:
 			t.Fatalf("等待 UpdateReady 超时：status=%v progress=%d/%d", st, dl, tot)
+		case <-readyTicker.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -143,17 +153,21 @@ func TestPauseThenImmediateResumeDoesNotClobberActiveDownload(t *testing.T) {
 	var mu sync.Mutex
 	var updateCalls atomic.Int32
 	updateDone := make(chan struct{}, 32)
-	app := &state.App{}
-	app.Update = func(fn func()) {
-		mu.Lock()
-		fn()
-		mu.Unlock()
-		updateCalls.Add(1)
-		select {
-		case updateDone <- struct{}{}:
-		default:
-		}
+	app := &state.App{
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) {
+				mu.Lock()
+				fn()
+				mu.Unlock()
+				updateCalls.Add(1)
+				select {
+				case updateDone <- struct{}{}:
+				default:
+				}
+			},
+		}),
 	}
+	t.Cleanup(func() { app.RT.Close(time.Second, nil, nil) })
 
 	g1StartedCh := make(chan struct{}, 1)
 	g1ReleaseCh := make(chan struct{})
@@ -186,7 +200,7 @@ func TestPauseThenImmediateResumeDoesNotClobberActiveDownload(t *testing.T) {
 			return nil
 		},
 	}
-	app.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "2.0.0", Release: rel}
+	app.Host.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "2.0.0", Release: rel}
 
 	InstallPendingUpdate(app)
 	select {
@@ -225,7 +239,7 @@ func TestPauseThenImmediateResumeDoesNotClobberActiveDownload(t *testing.T) {
 	}
 
 	mu.Lock()
-	st, hasCancel := app.Upd.Status, app.Upd.Cancel != nil
+	st, hasCancel := app.Host.Upd.Status, app.Host.Upd.Cancel != nil
 	mu.Unlock()
 	if st != state.UpdateDownloading || !hasCancel {
 		t.Fatalf("旧下载协程退出不得破坏活跃 G2：status=%v hasCancel=%v", st, hasCancel)
@@ -236,7 +250,7 @@ func TestPauseThenImmediateResumeDoesNotClobberActiveDownload(t *testing.T) {
 	defer readyDeadline.Stop()
 	for {
 		mu.Lock()
-		cur := app.Upd.Status
+		cur := app.Host.Upd.Status
 		mu.Unlock()
 		if cur == state.UpdateReady {
 			break

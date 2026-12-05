@@ -55,7 +55,7 @@ func (p *Plugin) handoffPRToAgent(c *ui.Context, m locales.Messages, pr forge.PR
 		})
 	}
 
-	if p.app.Update != nil {
+	if p.app.RT != nil && p.app.RT.HasDispatch() {
 		go prepare()
 		return
 	}
@@ -72,25 +72,25 @@ func (p *Plugin) applyHandoffDraftOnUI(c *ui.Context, m locales.Messages, matche
 	p.syncPageVisibleFromUI()
 
 	// 先保留当前输入框中的既有草稿文本，确保绝不覆盖或丢失用户正在写的内容。
-	existing := strings.TrimSpace(a.Input)
-	if a.PendingDraftSet && strings.TrimSpace(a.PendingDraft) != "" {
-		existing = strings.TrimSpace(a.PendingDraft)
+	existing := strings.TrimSpace(a.Composer.Input)
+	if a.Composer.PendingDraftSet && strings.TrimSpace(a.Composer.PendingDraft) != "" {
+		existing = strings.TrimSpace(a.Composer.PendingDraft)
 	}
 
 	// 若命中本地已登记项目且当前会话不在该项目下，则在保留草稿前提下切至目标项目新对话。
-	if matched && matchedProjectID != "" && a.Bus.NewChatInProject != nil {
+	if matched && matchedProjectID != "" && p.shellHost.NewChatInProject != nil {
 		curProj := a.ProjectForSession(a.CurrentID)
 		if curProj == nil || curProj.ID != matchedProjectID {
-			a.Bus.NewChatInProject(matchedProjectID)
+			p.shellHost.NewChatInProject(matchedProjectID)
 		}
 	}
 
 	merged := mergePreservedDraft(existing, addition)
-	a.Input = merged
-	a.PendingDraft = merged
-	a.PendingDraftSet = true
-	a.PendingFocusEnd = true
-	a.PendingFocus = true
+	a.Composer.Input = merged
+	a.Composer.PendingDraft = merged
+	a.Composer.PendingDraftSet = true
+	a.Composer.PendingFocusEnd = true
+	a.Composer.PendingFocus = true
 
 	p.notifyToast(m.PrDraftFilledToast(), false)
 	if c != nil {
@@ -118,28 +118,24 @@ func (p *Plugin) resolveDataDir(ctx stateplugins.HostContext) string {
 			return d
 		}
 	}
-	if p.app != nil {
-		return strings.TrimSpace(p.app.DataDir)
+	if p.app != nil && p.app.RT != nil {
+		if d := strings.TrimSpace(p.app.RT.DataDir); d != "" {
+			return d
+		}
 	}
-	return ""
+	return p.dataDir
 }
 
 func (p *Plugin) activeCtx() context.Context {
-	p.mu.RLock()
-	ctx := p.runCtx
-	p.mu.RUnlock()
-	if ctx != nil {
-		return ctx
+	if st := p.life.Load(); st != nil && st.runCtx != nil {
+		return st.runCtx
 	}
 	return context.Background()
 }
 
 func (p *Plugin) now() time.Time {
-	p.mu.RLock()
-	clk := p.clock
-	p.mu.RUnlock()
-	if clk != nil {
-		return clk()
+	if ov := p.overrides.Load(); ov != nil && ov.clock != nil {
+		return ov.clock()
 	}
 	return time.Now()
 }
@@ -148,23 +144,20 @@ func (p *Plugin) dispatchUI(fn func()) {
 	if fn == nil {
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(fn)
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
 		return
 	}
 	fn()
 }
 
 func (p *Plugin) requestRepaint() {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.RequestRepaint()
+	if st := p.life.Load(); st != nil && st.host != nil {
+		st.host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil && p.app.RT != nil {
+		p.app.RT.PostUI(func() {})
 	}
 }
 
@@ -172,11 +165,8 @@ func (p *Plugin) notifyToast(text string, isError bool) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.NotifyToast(text, isError)
+	if st := p.life.Load(); st != nil && st.host != nil {
+		st.host.NotifyToast(text, isError)
 		return
 	}
 	if p.app != nil {
@@ -222,8 +212,12 @@ func (p *Plugin) openURL(raw string) {
 		p.notifyToast("已拦截不安全外链：仅允许打开 http:// 或 https:// 链接", true)
 		return
 	}
-	if p.app != nil && p.app.Bus.OpenURL != nil {
-		if err := p.app.Bus.OpenURL(u, p.app.CurrentID, false); err != nil {
+	if p.shellHost.OpenURL != nil {
+		curID := ""
+		if p.app != nil {
+			curID = p.app.CurrentID
+		}
+		if err := p.shellHost.OpenURL(u, curID, false); err != nil {
 			p.notifyToast(err.Error(), true)
 		}
 		return

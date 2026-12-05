@@ -21,7 +21,7 @@ import (
 
 func (a *view) buildModelsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
 	providers := setproviders.AllDisplayProviders(a.App)
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 
 	var selected *llm.ProviderConfig
 	for i := range providers {
@@ -113,7 +113,7 @@ func (a *view) buildProviderListPane(
 		pane.Width(220).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(p.LineSoft)
 	}
 	pane.Children(func() {
-		anim.NativeScroll(c, p, "models-provider-scroll", &a.SettingsModels.ProviderListScroll, anim.NativeScrollOptions{Reduced: a.ReduceMotion(c), TopInset: 4, BottomInset: 4}, func() {
+		anim.NativeScroll(c, p, "models-provider-scroll", &a.Settings.SettingsModels.ProviderListScroll, anim.NativeScrollOptions{Reduced: a.ReduceMotion(c), TopInset: 4, BottomInset: 4}, func() {
 			ui.Column(c).FillWidth().Padding(theme.Space10).Gap(theme.Space2).Children(func() {
 				for _, prov := range providers {
 					item := prov
@@ -179,10 +179,10 @@ func (a *view) buildProviderDetailPane(c *ui.Context, selected *llm.ProviderConf
 							Icon:    icons.Plus,
 							Tone:    action.TonePrimary,
 							Size:    action.SizeLG,
-							OnClick: func() { a.SettingsModels.OpenAddModal() },
+							OnClick: func() { a.Settings.SettingsModels.OpenAddModal() },
 						})
 						connectLabel := m.ProviderChatGPTConnect()
-						if a.SettingsModels.ChatgptAuthorizing {
+						if a.Settings.SettingsModels.ChatgptAuthorizing {
 							connectLabel = m.ProviderChatGPTConnecting()
 						}
 						action.Button(c, p, action.ButtonSpec{
@@ -192,7 +192,7 @@ func (a *view) buildProviderDetailPane(c *ui.Context, selected *llm.ProviderConf
 							Tone:     action.ToneOutline,
 							Size:     action.SizeLG,
 							Disabled: setproviders.ChatGPTBusy(a.App),
-							OnClick:  func() { setproviders.StartChatGPTOAuth(a.App) },
+							OnClick:  func() { setproviders.StartChatGPTOAuth(a.App, a.host.Providers) },
 						})
 					})
 				},
@@ -208,7 +208,7 @@ func (a *view) buildProviderDetailPane(c *ui.Context, selected *llm.ProviderConf
 }
 
 func (a *view) buildSettingsModelsPopovers(c *ui.Context, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	if st.TransferMenuOpen {
 		kit.Popover(c, p, kit.PopoverSpec{
 			Key:          "models-transfer-menu",
@@ -234,7 +234,7 @@ func (a *view) buildSettingsModelsPopovers(c *ui.Context, p theme.Palette, m loc
 					Disabled: setproviders.ChatGPTBusy(a.App),
 					OnClick: func() {
 						st.TransferMenuOpen = false
-						setproviders.StartChatGPTOAuth(a.App)
+						setproviders.StartChatGPTOAuth(a.App, a.host.Providers)
 					},
 				})
 				kit.PopoverMenuSeparator(c, p)
@@ -290,7 +290,7 @@ func (a *view) buildSettingsModelsPopovers(c *ui.Context, p theme.Palette, m loc
 		fullID := prov.ID + "/" + mod.ModelID
 		activeModel, hasActive := a.ActiveModel()
 		isImage := llm.IsImageModel(*mod)
-		isDefault := (isImage && setproviders.EffectiveImageModelID(a.App) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
+		isDefault := (isImage && setproviders.EffectiveImageModelID(a.App, a.host.Providers) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
 		isStarred := a.IsModelStarred(fullID)
 		closeMenu := func() { st.RowMenuModelID = ""; st.RowMenuProviderID = "" }
 
@@ -315,7 +315,7 @@ func (a *view) buildSettingsModelsPopovers(c *ui.Context, p theme.Palette, m loc
 						if isImage {
 							setproviders.SetImageModelID(a.App, fullID)
 						} else {
-							setproviders.SetDefaultModelID(a.App, fullID)
+							setproviders.SetDefaultModelID(a.App, a.host.Providers, fullID)
 						}
 					},
 				})
@@ -331,7 +331,7 @@ func (a *view) buildSettingsModelsPopovers(c *ui.Context, p theme.Palette, m loc
 					AccentIconActive: isStarred,
 					OnClick: func() {
 						closeMenu()
-						a.Bus.ToggleModelStar(fullID)
+						a.host.ToggleModelStar(fullID)
 					},
 				})
 				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
@@ -361,7 +361,7 @@ func (a *view) buildSettingsModelsPopovers(c *ui.Context, p theme.Palette, m loc
 
 // buildModelCatalogStatus 显示模型目录的来源、版本日期与条目数，并给出手动更新入口：上限、能力和价格都从这份目录来。
 func (a *view) buildModelCatalogStatus(c *ui.Context, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	doc := catalog.ActiveCatalog()
 	ui.Row(c.Key("models-catalog-status")).Grow(1).MinWidth(0).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, m.ModelSettingsCatalogStatus(doc.Source.Name, doc.UpdatedTime().Local().Format("2006-01-02"), doc.ModelCount())).
@@ -376,7 +376,7 @@ func (a *view) buildModelCatalogStatus(c *ui.Context, p theme.Palette, m locales
 			Tone:     action.ToneGhost,
 			Size:     action.SizeXS,
 			Disabled: st.UpdatingCatalog,
-			OnClick:  func() { setproviders.UpdateModelCatalogNow(a.App) },
+			OnClick:  func() { setproviders.UpdateModelCatalogNow(a.App, a.host.Providers) },
 		})
 		if res := st.CatalogResult; res != nil && !st.UpdatingCatalog {
 			text, col := m.ModelSettingsCatalogUnchanged(), p.InkFaint

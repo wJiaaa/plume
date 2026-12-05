@@ -21,11 +21,11 @@ import (
 )
 
 func (a *view) buildProviderImportDialog(c *ui.Context, p theme.Palette, m locales.Messages) {
-	d := a.SettingsModels.ImportModal
+	d := a.Settings.SettingsModels.ImportModal
 	if d == nil {
 		return
 	}
-	closeModal := func() { a.SettingsModels.ImportModal = nil }
+	closeModal := func() { a.Settings.SettingsModels.ImportModal = nil }
 
 	var chosen []llm.ProviderConfig
 	adds, replaces := 0, 0
@@ -105,7 +105,7 @@ func (a *view) buildProviderImportDialog(c *ui.Context, p theme.Palette, m local
 						TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
 					overlay.DialogActionButton(c, p, "pimp-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeModal)
 					overlay.DialogActionButton(c, p, "pimp-ok", m.ProviderTransferImportSelected(len(chosen)), overlay.DialogTonePrimary, len(chosen) == 0, func() {
-						setproviders.ConfirmProviderImport(a.App, chosen)
+						setproviders.ConfirmProviderImport(a.App, a.host.Providers, chosen)
 					})
 				})
 			})

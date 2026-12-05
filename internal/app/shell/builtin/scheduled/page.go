@@ -64,9 +64,7 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 		}
 	}
 
-	p.uiMu.Lock()
 	creating := p.creatingNew
-	p.uiMu.Unlock()
 
 	ui.Column(c.Key("scheduled-page")).Fill().MinWidth(0).MinHeight(0).Background(pal.Shell).Children(func() {
 		// 1. 页面顶栏：时钟图标 + 标题/数量摘要 + 「新建定时任务」主动作按钮。
@@ -204,8 +202,8 @@ func (p *Plugin) dispatchUI(fn func()) {
 	if fn == nil {
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(fn)
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
 		return
 	}
 	fn()
@@ -219,8 +217,8 @@ func (p *Plugin) requestRepaint() {
 		host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil && p.app.RT.HasDispatch() {
+		p.app.RT.Dispatch(func() {})
 	}
 }
 
@@ -262,16 +260,17 @@ func (p *Plugin) openSession(sessionID string) {
 		})
 		return
 	}
-	if p.app != nil && p.app.Bus.OpenSession != nil {
+	if p.app != nil && p.shellHost.OpenSession != nil {
 		p.dispatchUI(func() {
-			p.app.Bus.OpenSession(sid)
+			p.shellHost.OpenSession(sid)
 		})
 	}
 }
 
 func (p *Plugin) triggerRunNowFromUI(task domain.Task) {
+	// 主线程提前拍齐本地化文案快照，禁止后台协程读取 a.Host.ChosenLocale。
+	t := textForApp(p.app)
 	exec := func() {
-		t := textForApp(p.app)
 		_, err := p.RunNow(p.activeRunCtx(), task.ID)
 		switch {
 		case err == nil:
@@ -284,22 +283,22 @@ func (p *Plugin) triggerRunNowFromUI(task domain.Task) {
 		p.requestRepaint()
 	}
 	// 真窗口下避免在 UI 线程同步阻塞等待 Update 通道；无头单测（Update==nil）内联执行以保持确定性。
-	if p.app != nil && p.app.Update != nil {
-		go exec()
+	if p.app != nil && p.app.RT.HasDispatch() {
+		p.app.RT.Spawn(exec)
 		return
 	}
 	exec()
 }
 
 func (p *Plugin) triggerCheckDueFromUI() {
+	t := textForApp(p.app)
 	exec := func() {
-		t := textForApp(p.app)
 		n := p.CheckDueNow(p.activeRunCtx())
 		p.notifyToast(formatCheckResultToast(t, n), false)
 		p.requestRepaint()
 	}
-	if p.app != nil && p.app.Update != nil {
-		go exec()
+	if p.app != nil && p.app.RT.HasDispatch() {
+		p.app.RT.Spawn(exec)
 		return
 	}
 	exec()

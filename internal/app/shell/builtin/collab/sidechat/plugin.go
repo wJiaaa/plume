@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
+	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
@@ -78,15 +79,40 @@ type dispatchCardUIState struct {
 }
 
 // Plugin 是 plume.side-chat 侧边聊天内置插件的 L3 原生宿主适配器。
+// Host 定义侧边聊天插件对主壳层的显式回调依赖。
+type Host struct {
+	ChildChat                          *childchat.Host
+	ContinueSession                    func(sessionID string)
+	OpenSession                        func(sessionID string)
+	RemoveQueueItem                    func(v *state.SessionView, itemID string)
+	SendMessageToViewWithDelivery      func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	SendQueueItemNow                   func(v *state.SessionView, itemID string)
+	StopSession                        func(sessionID string)
+	SyncCurrentSessionPanelPersistence func()
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 type Plugin struct {
 	app       *state.App
-	bindings  *sidechatdomain.BindingStore
-	marks     *sidechatdomain.MarkStore
-	changes   *sidechatdomain.ChangeTracker
+	shellHost *Host
 	childPane *childchat.ChildPane
 
-	mu                sync.RWMutex
-	host              stateplugins.HostContext
+	// 以下字段跨主线程与 store.OnTruncated / AgentHooks 后台回调共享，由 mu 保护。
+	mu          sync.RWMutex
+	host        stateplugins.HostContext
+	bindings    *sidechatdomain.BindingStore
+	marks       *sidechatdomain.MarkStore
+	changes     *sidechatdomain.ChangeTracker
+	truncHooked bool
+	enabled     atomic.Bool
+
+	// 以下均为 UI 主线程独占状态（零锁）。
 	prefs             PluginPrefs
 	panelTabBindings  map[int]string
 	unreadSideIDs     map[string]bool
@@ -97,20 +123,20 @@ type Plugin struct {
 	dispatchCards     map[string]*dispatchCardUIState
 	settingsModelOpen bool
 	settingsModelBtn  ui.Handle
-	truncHooked       bool
-	enabled           atomic.Bool
 }
 
 // New 构造绑定指定共享状态内核的侧边聊天内置插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
+	sh := h.orEmpty()
 	bs, _ := sidechatdomain.NewBindingStore("")
 	ms, _ := sidechatdomain.NewMarkStore("")
 	return &Plugin{
 		app:              a,
+		shellHost:        sh,
 		bindings:         bs,
 		marks:            ms,
 		changes:          sidechatdomain.NewChangeTracker(),
-		childPane:        childchat.New(),
+		childPane:        childchat.New(sh.ChildChat),
 		panelTabBindings: map[int]string{},
 		unreadSideIDs:    map[string]bool{},
 		dismissedTasks:   map[string]bool{},
@@ -164,15 +190,14 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		_ = ctx.Prefs().Load(&loadedPrefs)
 	}
 
+	p.prefs = loadedPrefs
 	p.mu.Lock()
 	p.host = ctx
 	p.bindings = bs
 	p.marks = ms
-	p.prefs = loadedPrefs
 	p.mu.Unlock()
 
 	if p.app != nil {
-		p.app.AgentRuntime.EnsureCollabRuntime()
 		p.reconcileLiveSessions()
 		p.hookStoreTruncation()
 	}
@@ -185,12 +210,12 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
 	p.childPane.ReleaseAll()
 
-	p.mu.Lock()
-	host := p.host
-	p.host = nil
 	p.closeConfirm = nil
 	p.settingsModelOpen = false
 	clear(p.panelTabBindings)
+	p.mu.Lock()
+	host := p.host
+	p.host = nil
 	p.mu.Unlock()
 
 	p.pruneOwnPanelTabs()
@@ -214,12 +239,12 @@ func (p *Plugin) AgentHooks() []agent.Hook {
 	p.mu.RUnlock()
 	var store *session.Store
 	if p.app != nil {
-		store = p.app.Store
+		store = p.app.RT.Store
 	}
 	return []agent.Hook{
 		sidechatdomain.NewHook(sidechatdomain.HookDeps{
 			Store:         store,
-			SessionLookup: p.lookupSessionSync,
+			SessionLookup: p.lookupSessionBg,
 			Marks:         ms,
 			Changes:       ch,
 			IsPlanMode:    p.isSessionPlanMode,
@@ -237,9 +262,9 @@ func (p *Plugin) AllowToolForSession(sessionID, toolName string) bool {
 	}
 	var store *session.Store
 	if p.app != nil {
-		store = p.app.Store
+		store = p.app.RT.Store
 	}
-	return sidechatdomain.AllowToolForSession(store, p.lookupSessionSync, sessionID, toolName)
+	return sidechatdomain.AllowToolForSession(store, p.lookupSessionBg, sessionID, toolName)
 }
 
 // --- SessionEventSubscriber ---
@@ -264,8 +289,10 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 }
 
 func (p *Plugin) forgetSessionState(sessionID string) {
-	p.mu.Lock()
+	p.mu.RLock()
 	bs, ms, ch := p.bindings, p.marks, p.changes
+	p.mu.RUnlock()
+
 	delete(p.unreadSideIDs, sessionID)
 	delete(p.spawnedBySide, sessionID)
 	for panelTabID, bindingTabID := range p.panelTabBindings {
@@ -278,7 +305,6 @@ func (p *Plugin) forgetSessionState(sessionID string) {
 	if p.closeConfirm != nil && (p.closeConfirm.ParentID == sessionID || p.closeConfirm.SideID == sessionID) {
 		p.closeConfirm = nil
 	}
-	p.mu.Unlock()
 
 	if bs != nil {
 		_, _ = bs.ForgetSession(sessionID)
@@ -289,30 +315,30 @@ func (p *Plugin) forgetSessionState(sessionID string) {
 	if ch != nil {
 		ch.ForgetSession(sessionID)
 	}
-	if p.app != nil && p.app.AgentRuntime.ApprovalClaims != nil {
-		p.app.AgentRuntime.ApprovalClaims.ForgetSession(sessionID)
+	if p.app != nil && p.app.RT.ApprovalClaims != nil {
+		p.app.RT.ApprovalClaims.ForgetSession(sessionID)
 	}
 	p.SyncApprovalClaims()
 }
 
 func (p *Plugin) handleTurnFinished(sessionID string) {
-	sum, ok := p.lookupSessionSync(sessionID)
+	sum, ok := p.lookupSessionUI(sessionID)
 	if ok && sum.IsChild() && sum.Owner == sidechatdomain.OwnerID {
 		if !p.isSideSessionVisibleOnScreen(sum.ParentSessionID, sum.ID) {
-			p.mu.Lock()
 			p.unreadSideIDs[sum.ID] = true
+			p.mu.RLock()
 			host := p.host
-			p.mu.Unlock()
+			p.mu.RUnlock()
 			if host != nil {
 				host.RequestRepaint()
 			}
 		}
 		return
 	}
-	if p.app != nil && p.app.AgentRuntime.ChildTasks != nil {
-		for _, task := range p.app.AgentRuntime.ChildTasks.ListForParent(sessionID) {
+	if p.app != nil && p.app.RT.ChildTasks != nil {
+		for _, task := range p.app.RT.ChildTasks.ListForParent(sessionID) {
 			if task.Status == "running" {
-				p.app.AgentRuntime.ChildTasks.Complete(task.ID)
+				p.app.RT.ChildTasks.Complete(task.ID)
 			}
 		}
 	}
@@ -325,10 +351,8 @@ func (p *Plugin) Bindings() *sidechatdomain.BindingStore {
 	return p.bindings
 }
 
-// IsUnread 报告指定侧边子会话当前是否带有未读完成圆点。
+// IsUnread 报告指定侧边子会话当前是否带有未读完成圆点（UI 主线程调用）。
 func (p *Plugin) IsUnread(sideID string) bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
 	return p.unreadSideIDs[strings.TrimSpace(sideID)]
 }
 

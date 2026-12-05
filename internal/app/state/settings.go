@@ -312,7 +312,7 @@ func (s *SettingsModelsState) RowMenuHandleFor(providerID, modelID string) *ui.H
 
 // HasSettingsModelsOverlay 判断模型设置子页是否存在展开中的菜单或子弹窗。
 func (a *App) HasSettingsModelsOverlay() bool {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	return st.TransferMenuOpen || st.RowMenuModelID != "" || st.AddModal != nil ||
 		st.ModelModal != nil || st.FetchModal != nil || st.ImportModal != nil ||
 		st.LegacyImportModal != nil || st.DeleteProviderConf != nil ||

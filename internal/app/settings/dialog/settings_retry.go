@@ -45,7 +45,7 @@ func (a *view) updateRetryRule(kind llm.FailureKind, mutate func(*llm.RetryRule)
 	a.Prefs.RetryEnabled = nil
 	a.Prefs.RetryMaxAttempts = 0
 	a.SavePreferences()
-	a.Bus.NotifyPopoutWindows()
+	a.host.NotifyPopoutWindows()
 }
 
 func (a *view) buildRetrySettingsSection(c *ui.Context, p theme.Palette, m locales.Messages) {
@@ -68,7 +68,7 @@ func (a *view) buildRetrySettingsSection(c *ui.Context, p theme.Palette, m local
 			Dividers(1, p.LineSoft).Gap(1).Children(func() {
 			for _, f := range faults {
 				fault := f
-				open := a.RetryOpenKind == fault.kind
+				open := a.Settings.RetryOpenKind == fault.kind
 				a.buildRetryFaultRow(c, p, m, fault.kind, fault.title, fault.detail, fault.rule, open, reduced)
 			}
 		})
@@ -108,10 +108,10 @@ func (a *view) buildRetryFaultRow(
 			})
 		})
 		hdr.OnClick(func() {
-			if a.RetryOpenKind == kind {
-				a.RetryOpenKind = ""
+			if a.Settings.RetryOpenKind == kind {
+				a.Settings.RetryOpenKind = ""
 			} else {
-				a.RetryOpenKind = kind
+				a.Settings.RetryOpenKind = kind
 			}
 		})
 

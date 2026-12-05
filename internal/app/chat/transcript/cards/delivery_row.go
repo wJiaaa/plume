@@ -40,10 +40,10 @@ type DeliveryRowSpec struct {
 // TryBuildPluginToolCard 查询已启用 ChatCardContributor 是否声明接管目标工具调用卡片；
 // 命中时交由插件自绘并返回 true，未命中返回 false 由宿主回落默认工具组渲染。
 func TryBuildPluginToolCard(a *state.App, c *ui.Context, p theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) bool {
-	if a == nil || c == nil || a.AgentRuntime.Plugins == nil {
+	if a == nil || c == nil || (a.RT == nil || a.RT.Plugins == nil) {
 		return false
 	}
-	cc := a.AgentRuntime.Plugins.FindToolCardContributor(req)
+	cc := a.RT.Plugins.FindToolCardContributor(req)
 	if cc == nil {
 		return false
 	}
@@ -53,7 +53,7 @@ func TryBuildPluginToolCard(a *state.App, c *ui.Context, p theme.Palette, m loca
 
 // BuildDeliveryRow 渲染关联会话投递/汇报行：优先委托匹配的 ChatCardContributor 自绘，
 // 未命中插件时回落为通用的「来自关联会话 · 标题」折叠行与跳转按钮。
-func BuildDeliveryRow(a *state.App, c *ui.Context, p theme.Palette, m locales.Messages, spec DeliveryRowSpec) {
+func BuildDeliveryRow(a *state.App, h *Host, c *ui.Context, p theme.Palette, m locales.Messages, spec DeliveryRowSpec) {
 	if c == nil {
 		return
 	}
@@ -75,14 +75,14 @@ func BuildDeliveryRow(a *state.App, c *ui.Context, p theme.Palette, m locales.Me
 		Details:       spec.Details,
 		Width:         spec.Width,
 	}
-	if a != nil && a.AgentRuntime.Plugins != nil {
-		if cc := a.AgentRuntime.Plugins.FindDeliveryRowContributor(req); cc != nil {
+	if a != nil && a.RT != nil && a.RT.Plugins != nil {
+		if cc := a.RT.Plugins.FindDeliveryRowContributor(req); cc != nil {
 			cc.BuildDeliveryRow(c, p, m, req)
 			return
 		}
 	}
 
-	buildFallbackDeliveryRow(a, c, p, spec)
+	buildFallbackDeliveryRow(a, h.orEmpty(), c, p, spec)
 }
 
 func resolveDeliveryTitle(a *state.App, spec DeliveryRowSpec) string {
@@ -104,7 +104,7 @@ func resolveDeliveryTitle(a *state.App, spec DeliveryRowSpec) string {
 	return targetID
 }
 
-func buildFallbackDeliveryRow(a *state.App, c *ui.Context, p theme.Palette, spec DeliveryRowSpec) {
+func buildFallbackDeliveryRow(a *state.App, h *Host, c *ui.Context, p theme.Palette, spec DeliveryRowSpec) {
 	en := isEnglishUI(c)
 	title := resolveDeliveryTitle(a, spec)
 	headline := "来自关联会话"
@@ -125,8 +125,8 @@ func buildFallbackDeliveryRow(a *state.App, c *ui.Context, p theme.Palette, spec
 	if targetID != "" {
 		if spec.OnOpenSource != nil {
 			onJump = func() { spec.OnOpenSource(targetID) }
-		} else if a != nil && a.Bus.OpenSession != nil {
-			onJump = func() { a.Bus.OpenSession(targetID) }
+		} else if h.OpenSession != nil {
+			onJump = func() { h.OpenSession(targetID) }
 		}
 	}
 
@@ -218,22 +218,19 @@ func buildFallbackDeliveryRow(a *state.App, c *ui.Context, p theme.Palette, spec
 	})
 }
 
-func activePopoutPane(a *state.App) *state.ChatPane {
-	if a != nil && a.RenderPopout != nil {
-		return a.RenderPopout.EnsurePane()
-	}
-	return nil
+func activePopoutPane(c *ui.Context) *state.ChatPane {
+	return state.WindowPopoutPane(c)
 }
 
 func focusMainFromPopoutPane(a *state.App, popoutPane *state.ChatPane) {
 	if a == nil || popoutPane == nil {
 		return
 	}
-	if a.Update != nil {
-		a.Update(func() {})
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
 	}
-	if a.FocusMainWindow != nil {
-		a.FocusMainWindow()
+	if a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
 	}
 }
 

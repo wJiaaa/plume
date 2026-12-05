@@ -147,8 +147,8 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 		return false
 	}
 	runUI := func(fn func()) {
-		if a.Update != nil {
-			a.Update(fn)
+		if a.RT.HasDispatch() {
+			a.RT.Dispatch(fn)
 			return
 		}
 		fn()
@@ -159,7 +159,7 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 		runUI(func() {
 			tab.SearchOpen = true
 			tab.SearchFocusPending = true
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		})
 		return true
 	}
@@ -169,27 +169,27 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 		switch key {
 		case ui.KeyS:
 			runUI(func() {
-				if a.Bus.HasBlockingNavModal(false, false) {
+				if a.host.HasBlockingNavModal(false, false) {
 					return
 				}
-				a.Bus.ToggleSidebarClean()
+				a.host.ToggleSidebarClean()
 			})
 		case ui.KeyP:
 			runUI(func() {
-				if a.Bus.HasBlockingNavModal(false, false) {
+				if a.host.HasBlockingNavModal(false, false) {
 					return
 				}
 				a.CloseTransientPopovers()
-				a.Bus.FocusPreviewPanel(nil)
+				a.host.FocusPreviewPanel(nil)
 			})
 		case ui.KeyU:
 			runUI(func() {
-				if a.Bus.HasBlockingNavModal(true, true) {
+				if a.host.HasBlockingNavModal(true, true) {
 					return
 				}
 				a.CloseTransientPopovers()
-				a.CmdKOpen = false
-				a.SettingsOpen = true
+				a.Overlays.CmdKOpen = false
+				a.Settings.SettingsOpen = true
 			})
 		}
 		return true
@@ -199,12 +199,12 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 
 func (a *view) ownerSessionForTerminalTab(tab *state.PanelTab) string {
 	if tab != nil {
-		for _, pw := range a.PanelWindows {
+		for _, pw := range a.Panels.PanelWindows {
 			if pw != nil && pw.Tab == tab && strings.TrimSpace(pw.OwnerSessionID) != "" {
 				return strings.TrimSpace(pw.OwnerSessionID)
 			}
 		}
-		for sid, sp := range a.SessionPanels {
+		for sid, sp := range a.Panels.SessionPanels {
 			if sp == nil || strings.TrimSpace(sid) == "" {
 				continue
 			}
@@ -229,8 +229,8 @@ func (a *view) handleTerminalOpenLink(tab *state.PanelTab, raw string) bool {
 	lower := strings.ToLower(link)
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 		var err error
-		if a.Bus.OpenURL != nil {
-			err = a.Bus.OpenURL(link, ownerSID, a.ShiftHeld)
+		if a.host.OpenURL != nil {
+			err = a.host.OpenURL(link, ownerSID, a.Overlays.ShiftHeld)
 		} else {
 			err = mygo.Shell.OpenExternal(link)
 		}
@@ -251,20 +251,20 @@ func (a *view) handleTerminalOpenLink(tab *state.PanelTab, raw string) bool {
 	if !ok {
 		return false
 	}
-	if a.ShiftHeld {
+	if a.Overlays.ShiftHeld {
 		if err := mygo.Shell.OpenPath(resolved); err != nil {
 			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		}
 		return true
 	}
 	openPreview := func() {
-		a.Bus.OpenFilePreviewAtLine(nil, resolved, line)
-		if a.FocusMainWindow != nil {
-			a.FocusMainWindow()
+		a.host.OpenFilePreviewAtLine(nil, resolved, line)
+		if a.Host.FocusMainWindow != nil {
+			a.Host.FocusMainWindow()
 		}
 	}
-	if a.Update != nil {
-		a.Update(openPreview)
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(openPreview)
 	} else {
 		openPreview()
 	}

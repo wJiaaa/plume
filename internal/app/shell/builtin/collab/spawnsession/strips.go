@@ -107,9 +107,7 @@ func (p *Plugin) buildOfferBar(c *ui.Context, pal theme.Palette, m locales.Messa
 		// 3. 模型 / 思考档位 / Git Worktree 配置行（仅 Git 项目展示 Worktree 开关）。
 		showWT := p.canShowWorktreeOption(offer.SessionID)
 		if !showWT {
-			p.uiMu.Lock()
 			draft.useWorktree = false
-			p.uiMu.Unlock()
 		}
 		p.buildLaunchOptionsRow(c, pal, txt, barKey, draft, showWT, reduced)
 
@@ -140,11 +138,9 @@ func (p *Plugin) buildOfferBar(c *ui.Context, pal theme.Palette, m locales.Messa
 				Tone:  action.TonePrimary,
 				Size:  action.SizeSM,
 				OnClick: func() {
-					p.uiMu.Lock()
 					wtOn := draft.useWorktree && showWT
 					mid := draft.modelID
 					eff := draft.thinkingEffort
-					p.uiMu.Unlock()
 					p.svc.ResolveOffer(offer.ID, domain.OfferDecision{
 						Action:         domain.OfferAccept,
 						Model:          mid,
@@ -158,8 +154,6 @@ func (p *Plugin) buildOfferBar(c *ui.Context, pal theme.Palette, m locales.Messa
 }
 
 func (p *Plugin) ensureOfferDraft(offer domain.PendingOffer) *cardDraftState {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
 	st := p.offerOpts[offer.ID]
 	if st == nil {
 		m, e := p.defaultModelAndEffort(offer.SessionID)
@@ -181,14 +175,12 @@ func (p *Plugin) ensureOfferDraft(offer domain.PendingOffer) *cardDraftState {
 }
 
 func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiStrings, keyPrefix string, draft *cardDraftState, showWorktree, reduced bool) {
-	p.uiMu.Lock()
 	useWT := draft.useWorktree
 	modelID := draft.modelID
 	effortVal := draft.thinkingEffort
 	modelOpen := draft.modelPicker
 	effortOpen := draft.effortPicker
 	starting := draft.starting
-	p.uiMu.Unlock()
 
 	mp := ui.Local(c.Root(), "spawn-mp-"+keyPrefix, func() modelpicker.State { return modelpicker.State{} })
 
@@ -197,9 +189,7 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 			if showWorktree {
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
 					form.Switch(c, pal, keyPrefix+"-wt", txt.cardWorktreeLabel, useWT, reduced, func(on bool) {
-						p.uiMu.Lock()
 						draft.useWorktree = on
-						p.uiMu.Unlock()
 					})
 					ui.Text(c, txt.cardWorktreeLabel).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
 				})
@@ -215,10 +205,8 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 				Anchor:   &mp.Anchor,
 				Disabled: starting || (p.app != nil && len(p.app.Models) == 0),
 				OnClick: func() {
-					p.uiMu.Lock()
 					draft.modelPicker = !draft.modelPicker
 					draft.effortPicker = false
-					p.uiMu.Unlock()
 					if !modelOpen {
 						mp.Close()
 					}
@@ -233,10 +221,8 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 				Open:     effortOpen,
 				Disabled: starting,
 				OnClick: func() {
-					p.uiMu.Lock()
 					draft.effortPicker = !draft.effortPicker
 					draft.modelPicker = false
-					p.uiMu.Unlock()
 					mp.Close()
 				},
 			})
@@ -256,10 +242,8 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 						Tone:  tone,
 						Size:  action.SizeXS,
 						OnClick: func() {
-							p.uiMu.Lock()
 							draft.thinkingEffort = eVal
 							draft.effortPicker = false
-							p.uiMu.Unlock()
 						},
 					})
 				}
@@ -295,15 +279,11 @@ func (p *Plugin) buildLaunchOptionsRow(c *ui.Context, pal theme.Palette, txt uiS
 			Align:         kit.PopoverAlignStart,
 			Reduced:       reduced,
 			OnSelect: func(chosenID string) {
-				p.uiMu.Lock()
 				draft.modelID = strings.TrimSpace(chosenID)
 				draft.modelPicker = false
-				p.uiMu.Unlock()
 			},
 			OnClose: func() {
-				p.uiMu.Lock()
 				draft.modelPicker = false
-				p.uiMu.Unlock()
 			},
 		})
 	}

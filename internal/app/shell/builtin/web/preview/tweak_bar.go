@@ -5,6 +5,7 @@ package preview
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -31,25 +32,15 @@ func (p *Plugin) buildTweakBar(
 	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
 	readOnly := p.isSessionReadOnlyMain(snap.SessionID)
 
-	p.hostMgr.mu.Lock()
-	rt := p.hostMgr.ensureCardLocked(snap.ID)
+	rt := p.hostMgr.cardSnapshot(snap.ID)
 	vals := make(map[string]any, len(rt.tweakValues))
 	for k, v := range rt.tweakValues {
 		vals[k] = v
 	}
 	dirty := rt.tweakDirty
-	p.hostMgr.mu.Unlock()
 
 	updateValue := func(key string, val any) {
-		p.hostMgr.mu.Lock()
-		r := p.hostMgr.ensureCardLocked(snap.ID)
-		r.tweakValues[key] = val
-		r.tweakDirty = true
-		cp := make(map[string]any, len(r.tweakValues))
-		for k, v := range r.tweakValues {
-			cp[k] = v
-		}
-		p.hostMgr.mu.Unlock()
+		cp := p.hostMgr.updateTweakValue(snap.ID, key, val)
 		p.hostMgr.ApplyTweaksToLiveWebView(snap.ID, cp)
 		c.Invalidate()
 	}
@@ -165,27 +156,20 @@ func (p *Plugin) resetTweaks(snap domain.Snapshot) {
 			defaults[ct.Key] = ct.Value
 		}
 	}
-	p.hostMgr.mu.Lock()
-	rt := p.hostMgr.ensureCardLocked(snap.ID)
-	rt.tweakValues = defaults
-	rt.tweakDirty = false
-	p.hostMgr.mu.Unlock()
+	p.hostMgr.resetTweakValues(snap.ID, defaults)
 	p.hostMgr.ApplyTweaksToLiveWebView(snap.ID, defaults)
 }
 
 // SendTweakChanges 仅在用户点击「发送修改」时将旋钮栏改动摘要发送给当前会话模型。
 func (p *Plugin) SendTweakChanges(snap domain.Snapshot, m locales.Messages) {
-	p.hostMgr.mu.Lock()
-	rt := p.hostMgr.cards[snap.ID]
-	if rt == nil || !rt.tweakDirty {
-		p.hostMgr.mu.Unlock()
+	rt := p.hostMgr.cardSnapshot(snap.ID)
+	if !rt.tweakDirty {
 		return
 	}
 	vals := make(map[string]any, len(rt.tweakValues))
 	for k, v := range rt.tweakValues {
 		vals[k] = v
 	}
-	p.hostMgr.mu.Unlock()
 
 	// 同步持久化最新旋钮值，并组装简洁可读的参数修改消息发给模型。
 	keys := make([]string, 0, len(vals))
@@ -209,11 +193,7 @@ func (p *Plugin) SendTweakChanges(snap domain.Snapshot, m locales.Messages) {
 		p.notifyToast(err.Error(), true)
 		return
 	}
-	p.hostMgr.mu.Lock()
-	if cur := p.hostMgr.cards[snap.ID]; cur != nil {
-		cur.tweakDirty = false
-	}
-	p.hostMgr.mu.Unlock()
+	p.hostMgr.clearTweakDirty(snap.ID)
 	p.notifyToast(m.PreviewWebTweakSent(), false)
 }
 
@@ -249,4 +229,82 @@ func toFloat64(v any, fallback float64) float64 {
 	default:
 		return fallback
 	}
+}
+
+func (h *WebViewHost) setTweakOpen(snapID string, open bool) {
+	h.mutate(func(next *hostState) bool {
+		rt := next.ensureCard(snapID)
+		rt.tweakOpen = open
+		next.cards[snapID] = rt
+		return true
+	})
+}
+
+func (h *WebViewHost) mergeTweakDefaults(snapID string, snap domain.Snapshot) {
+	h.mutate(func(next *hostState) bool {
+		rt := next.ensureCard(snapID)
+		vals := maps.Clone(rt.tweakValues)
+		if vals == nil {
+			vals = map[string]any{}
+		}
+		for _, g := range snap.Tweak.Groups {
+			for _, ctrl := range g.Controls {
+				if _, exists := vals[ctrl.Key]; !exists {
+					vals[ctrl.Key] = ctrl.Value
+				}
+			}
+		}
+		rt.tweakValues = vals
+		next.cards[snapID] = rt
+		return true
+	})
+}
+
+func (h *WebViewHost) setLastError(snapID, msg string) {
+	h.mutate(func(next *hostState) bool {
+		rt := next.ensureCard(snapID)
+		rt.lastErr = msg
+		next.cards[snapID] = rt
+		return true
+	})
+}
+
+func (h *WebViewHost) updateTweakValue(snapID, key string, val any) map[string]any {
+	var cp map[string]any
+	h.mutate(func(next *hostState) bool {
+		rt := next.ensureCard(snapID)
+		vals := maps.Clone(rt.tweakValues)
+		if vals == nil {
+			vals = map[string]any{}
+		}
+		vals[key] = val
+		rt.tweakValues = vals
+		rt.tweakDirty = true
+		next.cards[snapID] = rt
+		cp = maps.Clone(vals)
+		return true
+	})
+	return cp
+}
+
+func (h *WebViewHost) resetTweakValues(snapID string, defaults map[string]any) {
+	h.mutate(func(next *hostState) bool {
+		rt := next.ensureCard(snapID)
+		rt.tweakValues = maps.Clone(defaults)
+		rt.tweakDirty = false
+		next.cards[snapID] = rt
+		return true
+	})
+}
+
+func (h *WebViewHost) clearTweakDirty(snapID string) {
+	h.mutate(func(next *hostState) bool {
+		rt, ok := next.cards[snapID]
+		if !ok || !rt.tweakDirty {
+			return false
+		}
+		rt.tweakDirty = false
+		next.cards[snapID] = rt
+		return true
+	})
 }

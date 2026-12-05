@@ -68,8 +68,8 @@ func (a *view) buildQuoteStripFor(c *ui.Context, pc paneComposer, p theme.Palett
 					ui.Icon(c, icons.Close).Size(12, 12).TextColor(rmFg)
 				})
 				rmBtn.OnClick(func() {
-					if pc.isLegacy && a.Bus.RemoveQuote != nil {
-						a.Bus.RemoveQuote(q.Id)
+					if pc.isLegacy && a.host.RemoveQuote != nil {
+						a.host.RemoveQuote(q.Id)
 						return
 					}
 					if pc.draft.QuotePreviewID == q.Id {
@@ -116,8 +116,8 @@ func (a *view) buildAttachmentStripFor(c *ui.Context, pc paneComposer, cardW flo
 				wrap.Children(func() {
 					var bmp *ui.Bitmap
 					var imgLoading bool
-					if a.Bus.MediaThumbBitmapState != nil {
-						bmp, imgLoading = a.Bus.MediaThumbBitmapState(att.MediaPath, state.MediaThumbSmallMax)
+					if a.host.MediaThumbBitmapState != nil {
+						bmp, imgLoading = a.host.MediaThumbBitmapState(att.MediaPath, state.MediaThumbSmallMax)
 					}
 					tip := att.Name + "\n" + kit.AttachmentKindLabel(m, kit.AttachmentKindImage)
 					tile := ui.ButtonBase(pc.key(c, "att-tile-"+att.Id)).Size(56, 56).Radius(p.RBtn).
@@ -209,8 +209,8 @@ func (a *view) openSentAttachmentTargetFor(c *ui.Context, sid string, target kit
 		mygo.Shell.ShowItemInFolder(target.Path)
 		return
 	}
-	if a.isPathInWorkspaceFor(sid, target.Path) && a.Bus.OpenFilePreview != nil {
-		a.Bus.OpenFilePreview(c, target.Path)
+	if a.isPathInWorkspaceFor(sid, target.Path) && a.host.OpenFilePreview != nil {
+		a.host.OpenFilePreview(c, target.Path)
 		return
 	}
 	mygo.Shell.ShowItemInFolder(target.Path)
@@ -237,8 +237,8 @@ func (a *view) buildSentAttachmentContextMenu(c *ui.Context, target kit.SentAtta
 
 	copyPrimary := func() {
 		if canCopyImg {
-			if a.Bus.CopyImageToClipboard != nil {
-				if err := a.Bus.CopyImageToClipboard(svc, target.MediaPath); err != nil {
+			if a.host.CopyImageToClipboard != nil {
+				if err := a.host.CopyImageToClipboard(svc, target.MediaPath); err != nil {
 					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 					return
 				}
@@ -310,25 +310,25 @@ func (a *view) buildConnectMagpieButtonFor(c *ui.Context, pc paneComposer, p the
 		ui.Text(c, m.ChatConnectMagpie()).FontSize(13).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
 	})
 	button.OnClick(func() {
-		if a.Gateway.Connected && a.Bus.SelectSettingsProvider != nil {
-			a.Bus.SelectSettingsProvider(state.MagpieVirtualProviderID)
+		if a.Gateway.Connected && a.host.SelectSettingsProvider != nil {
+			a.host.SelectSettingsProvider(state.MagpieVirtualProviderID)
 		}
-		a.SettingsSection = state.SecModels
-		a.SettingsOpen = true
+		a.Settings.SettingsSection = state.SecModels
+		a.Settings.SettingsOpen = true
 		if pc.cp.IsPopout() {
-			if a.Update != nil {
-				a.Update(func() {})
+			if a.RT.HasDispatch() {
+				a.RT.Dispatch(func() {})
 			}
-			if a.FocusMainWindow != nil {
-				a.FocusMainWindow()
+			if a.Host.FocusMainWindow != nil {
+				a.Host.FocusMainWindow()
 			}
 		}
 	})
 }
 
 func (a *view) showScreenshotInComposer(isChild bool) bool {
-	return !isChild && a.Prefs.ShowScreenshotInComposer() && a.Bus.OpenGlobalScreenshot != nil &&
-		(a.AgentRuntime.Plugins == nil || a.AgentRuntime.Plugins.IsEnabled("plume.screenshot"))
+	return !isChild && a.Prefs.ShowScreenshotInComposer() && a.host.OpenGlobalScreenshot != nil &&
+		(a.RT == nil || a.RT.Plugins == nil || a.RT.Plugins.IsEnabled("plume.screenshot"))
 }
 
 func (a *view) buildComposerScreenshotButtonFor(c *ui.Context, pc paneComposer, p theme.Palette, m locales.Messages) {
@@ -342,8 +342,26 @@ func (a *view) buildComposerScreenshotButtonFor(c *ui.Context, pc paneComposer, 
 		ui.Icon(c, icons.Camera).Size(16, 16).TextColor(p.Ink)
 	})
 	shotBtn.OnClick(func() {
-		if a.Bus.OpenGlobalScreenshot != nil {
-			a.Bus.OpenGlobalScreenshot()
+		if a.host.OpenGlobalScreenshot != nil {
+			a.host.OpenGlobalScreenshot()
 		}
 	})
+}
+
+func (a *view) openSentAttachmentExternal(m locales.Messages, target kit.SentAttachment) {
+	if !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
+		return
+	}
+	pref := strings.TrimSpace(a.Prefs.PreferredEditor)
+	if !target.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
+		if ed, ok := kit.PreferredEditorFor(pref); ok {
+			if err := kit.OpenPathInEditor(ed, target.Path, 0); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			return
+		}
+	}
+	if err := mygo.Shell.OpenPath(target.Path); err != nil {
+		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	}
 }

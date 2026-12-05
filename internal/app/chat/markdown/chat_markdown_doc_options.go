@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/chat/filelink"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -34,12 +35,12 @@ func (a *view) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Op
 	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) {
 		a.buildCodeBlock(c, b, p, 0, "", "")
 	}
-	a.bindDocRichMarkdownOptions(opts, p)
+	a.bindRichMarkdownOptions(opts, &state.MdOptionBinding{P: p}, KindReply, false)
 	opts.OnLink = func(dest string) {
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			if a.Bus.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") && !a.ShiftHeld &&
-				((a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
-				if err := a.Bus.OpenURL(dest, a.ActiveSessionID(), a.ShiftHeld); err != nil {
+			if a.host.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") && !a.Overlays.ShiftHeld &&
+				((a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
+				if err := a.host.OpenURL(dest, a.ActiveSessionID(), a.Overlays.ShiftHeld); err != nil {
 					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				}
 			} else {
@@ -81,7 +82,7 @@ func (a *view) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Op
 		if err != nil {
 			return
 		}
-		a.Bus.OpenSingleMarkdownImageLightbox(docDir, resolved, title)
+		a.host.OpenSingleMarkdownImageLightbox(c, docDir, resolved, title)
 	}
 	opts.OpenImage = func(info markdown.ImageInfo) {
 		title := info.Title

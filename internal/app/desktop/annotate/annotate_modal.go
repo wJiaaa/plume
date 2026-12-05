@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -27,7 +26,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Session 保存当前打开的看图器标注会话（绑定到对应 *state.App 实例）。
+// Session 保存当前打开的看图器标注会话（主线程独占，由 annotate.Host 持有）。
 type Session struct {
 	SrcPath    string
 	FromBubble bool
@@ -38,14 +37,8 @@ type Session struct {
 	Canvas     eng.CanvasState
 }
 
-var (
-	sessionsMu sync.Mutex
-	sessions   = map[*state.App]*Session{}
-)
-
-// Open 读取目标图片并打开看图器标注模态浮层。
-func Open(a *state.App, srcPath string, fromBubble bool, sessionID string) {
-	if a == nil || strings.TrimSpace(srcPath) == "" {
+func openAnnotate(a *state.App, h *Host, srcPath string, fromBubble bool, sessionID string) {
+	if a == nil || h == nil || strings.TrimSpace(srcPath) == "" {
 		return
 	}
 	raw, resolvedPath, err := readSourceImage(a, srcPath)
@@ -60,7 +53,7 @@ func Open(a *state.App, srcPath string, fromBubble bool, sessionID string) {
 	}
 	bmp := ui.NewBitmap(img)
 	b := img.Bounds()
-	sess := &Session{
+	h.session = &Session{
 		SrcPath:    resolvedPath,
 		FromBubble: fromBubble,
 		SessionID:  strings.TrimSpace(sessionID),
@@ -68,43 +61,12 @@ func Open(a *state.App, srcPath string, fromBubble bool, sessionID string) {
 		SrcBmp:     bmp,
 		Doc:        eng.NewDocument(b.Dx(), b.Dy()),
 	}
-	sessionsMu.Lock()
-	sessions[a] = sess
-	sessionsMu.Unlock()
 	a.CloseImageLightbox()
-	if a.Update != nil {
-		a.Update(func() {})
-	}
+	a.RT.Dispatch(func() {})
 }
 
-// Active 返回当前打开的标注会话（未打开返回 nil）。
-func Active(a *state.App) *Session {
-	if a == nil {
-		return nil
-	}
-	sessionsMu.Lock()
-	defer sessionsMu.Unlock()
-	return sessions[a]
-}
-
-// HasOpen 报告当前是否存在打开的看图器标注模态层。
-func HasOpen(a *state.App) bool {
-	return Active(a) != nil
-}
-
-// Close 关闭当前看图器标注模态层并释放位图引用。
-func Close(a *state.App) {
-	if a == nil {
-		return
-	}
-	sessionsMu.Lock()
-	delete(sessions, a)
-	sessionsMu.Unlock()
-}
-
-// CommitInsertToComposer 将当前标注合成导出 PNG，并以「标注图.png」回填至输入框附件。
-func CommitInsertToComposer(a *state.App, m locales.Messages) error {
-	sess := Active(a)
+func commitInsertToComposer(a *state.App, h *Host, m locales.Messages) error {
+	sess := Active(h)
 	if sess == nil {
 		return nil
 	}
@@ -117,18 +79,17 @@ func CommitInsertToComposer(a *state.App, m locales.Messages) error {
 	if strings.TrimSpace(outName) == "" {
 		outName = "标注图.png"
 	}
-	if err := attachAnnotatedPNGToTarget(a, sess.SessionID, outName, raw); err != nil {
+	if err := attachAnnotatedPNGToTarget(a, h, sess.SessionID, outName, raw); err != nil {
 		a.PushToast(ui.Toast{Title: m.AnnotateFailedToast(err.Error()), Type: "error"})
 		return err
 	}
-	Close(a)
+	Close(h)
 	a.PushToast(ui.Toast{Title: m.AnnotateInsertedToast(), Type: "success"})
 	return nil
 }
 
-// CommitSaveOriginal 将标注合成 PNG 原子覆盖保存回原文件路径（仅气泡外本地文件）。
-func CommitSaveOriginal(a *state.App, m locales.Messages) error {
-	sess := Active(a)
+func commitSaveOriginal(a *state.App, h *Host, m locales.Messages) error {
+	sess := Active(h)
 	if sess == nil {
 		return nil
 	}
@@ -139,20 +100,19 @@ func CommitSaveOriginal(a *state.App, m locales.Messages) error {
 	}
 	dst := sess.SrcPath
 	if !filepath.IsAbs(dst) {
-		return CommitSaveAs(a, m)
+		return commitSaveAs(a, h, m)
 	}
 	if err := media.WriteFileAtomic(dst, raw, 0o644); err != nil {
 		a.PushToast(ui.Toast{Title: m.AnnotateFailedToast(err.Error()), Type: "error"})
 		return err
 	}
-	Close(a)
+	Close(h)
 	a.PushToast(ui.Toast{Title: m.AnnotateSavedToast(filepath.Base(dst)), Type: "success"})
 	return nil
 }
 
-// CommitSaveAs 导出合成 PNG 并通过系统另存为对话框原子写盘。
-func CommitSaveAs(a *state.App, m locales.Messages) error {
-	sess := Active(a)
+func commitSaveAs(a *state.App, h *Host, m locales.Messages) error {
+	sess := Active(h)
 	if sess == nil {
 		return nil
 	}
@@ -161,7 +121,7 @@ func CommitSaveAs(a *state.App, m locales.Messages) error {
 		a.PushToast(ui.Toast{Title: m.AnnotateFailedToast(err.Error()), Type: "error"})
 		return err
 	}
-	saveDlg := a.SaveFileDialog
+	saveDlg := a.Host.SaveFileDialog
 	if saveDlg == nil {
 		saveDlg = mygo.Dialog.Save
 	}
@@ -172,7 +132,7 @@ func CommitSaveAs(a *state.App, m locales.Messages) error {
 			defName = base + "-annotated.png"
 		}
 	}
-	update := a.Update
+	rt := a.RT
 	go func() {
 		dst, dlgErr := saveDlg(mygo.SaveDialogOptions{
 			Title:       m.AnnotateSaveAs(),
@@ -182,34 +142,25 @@ func CommitSaveAs(a *state.App, m locales.Messages) error {
 			return
 		}
 		if wErr := media.WriteFileAtomic(dst, raw, 0o644); wErr != nil {
-			notify := func() {
-				a.PushToast(ui.Toast{Title: m.AnnotateFailedToast(wErr.Error()), Type: "error"})
-			}
-			if update != nil {
-				update(notify)
-			} else {
-				notify()
-			}
+			errMsg := m.AnnotateFailedToast(wErr.Error())
+			rt.PostUI(func() {
+				a.PushToast(ui.Toast{Title: errMsg, Type: "error"})
+			})
 			return
 		}
-		notify := func() {
-			if Active(a) == sess {
-				Close(a)
+		savedMsg := m.AnnotateSavedToast(filepath.Base(dst))
+		rt.PostUI(func() {
+			if Active(h) == sess {
+				Close(h)
 			}
-			a.PushToast(ui.Toast{Title: m.AnnotateSavedToast(filepath.Base(dst)), Type: "success"})
-		}
-		if update != nil {
-			update(notify)
-		} else {
-			notify()
-		}
+			a.PushToast(ui.Toast{Title: savedMsg, Type: "success"})
+		})
 	}()
 	return nil
 }
 
-// BuildOverlay 渲染全屏深色标注模态浮层（严禁同时检查 PressedOutside 与 backdrop.Pressed）。
-func BuildOverlay(a *state.App, c *ui.Context, p theme.Palette) {
-	sess := Active(a)
+func buildOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	sess := Active(h)
 	if sess == nil {
 		return
 	}
@@ -234,7 +185,7 @@ func BuildOverlay(a *state.App, c *ui.Context, p theme.Palette) {
 		p.Motion(backdrop, theme.DialogBackdropTransition(p.Reduced))
 
 		if backdrop.OverlayShortcut(0, ui.KeyEscape) {
-			Close(a)
+			Close(h)
 			return
 		}
 		textInputFocused := sess.Canvas.EditingTextID != 0 && sess.Canvas.TextHandle.Focused(c)
@@ -264,7 +215,7 @@ func BuildOverlay(a *state.App, c *ui.Context, p theme.Palette) {
 				closeBtn.Children(func() {
 					ui.Icon(c, icons.Close).Size(15, 15).TextColor(ui.RGB(255, 255, 255))
 				})
-				closeBtn.OnClick(func() { Close(a) })
+				closeBtn.OnClick(func() { Close(h) })
 			})
 
 			// 主画布区
@@ -280,7 +231,7 @@ func BuildOverlay(a *state.App, c *ui.Context, p theme.Palette) {
 					Label:   m.AnnotateCancel(),
 					Tone:    action.ToneOutline,
 					Size:    action.SizeSM,
-					OnClick: func() { Close(a) },
+					OnClick: func() { Close(h) },
 				})
 				if sess.FromBubble {
 					action.Button(c, p, action.ButtonSpec{
@@ -288,7 +239,7 @@ func BuildOverlay(a *state.App, c *ui.Context, p theme.Palette) {
 						Label:   m.AnnotateDoneInsert(),
 						Tone:    action.ToneAccent,
 						Size:    action.SizeSM,
-						OnClick: func() { _ = CommitInsertToComposer(a, m) },
+						OnClick: func() { _ = commitInsertToComposer(a, h, m) },
 					})
 				} else {
 					if filepath.IsAbs(sess.SrcPath) {
@@ -297,7 +248,7 @@ func BuildOverlay(a *state.App, c *ui.Context, p theme.Palette) {
 							Label:   m.AnnotateSaveOriginal(),
 							Tone:    action.ToneOutline,
 							Size:    action.SizeSM,
-							OnClick: func() { _ = CommitSaveOriginal(a, m) },
+							OnClick: func() { _ = commitSaveOriginal(a, h, m) },
 						})
 					}
 					action.Button(c, p, action.ButtonSpec{
@@ -305,7 +256,7 @@ func BuildOverlay(a *state.App, c *ui.Context, p theme.Palette) {
 						Label:   m.AnnotateSaveAs(),
 						Tone:    action.ToneAccent,
 						Size:    action.SizeSM,
-						OnClick: func() { _ = CommitSaveAs(a, m) },
+						OnClick: func() { _ = commitSaveAs(a, h, m) },
 					})
 				}
 			})
@@ -332,17 +283,18 @@ func readSourceImage(a *state.App, srcPath string) ([]byte, string, error) {
 	return raw, full, err
 }
 
-func attachAnnotatedPNGToTarget(a *state.App, sessionID, outName string, raw []byte) error {
+func attachAnnotatedPNGToTarget(a *state.App, h *Host, sessionID, outName string, raw []byte) error {
 	if a == nil {
 		return nil
 	}
-	if a.Bus.ApplyComposerDraft != nil {
+	host := h.orEmpty()
+	if host.ApplyComposerDraft != nil {
 		tmpDir, err := os.MkdirTemp("", "plume-annotate-*")
 		if err == nil {
 			defer func() { _ = os.RemoveAll(tmpDir) }()
 			tmpPath := filepath.Join(tmpDir, filepath.Base(outName))
 			if wErr := os.WriteFile(tmpPath, raw, 0o600); wErr == nil {
-				a.Bus.ApplyComposerDraft(sessionID, "", true, []string{tmpPath})
+				host.ApplyComposerDraft(sessionID, "", true, []string{tmpPath})
 				return nil
 			}
 		}
@@ -378,6 +330,6 @@ func attachToTargetSession(a *state.App, sessionID string, att state.PendingAtta
 			return
 		}
 	}
-	a.Attachments = append(a.Attachments, att)
-	a.PendingFocus = true
+	a.Composer.Attachments = append(a.Composer.Attachments, att)
+	a.Composer.PendingFocus = true
 }

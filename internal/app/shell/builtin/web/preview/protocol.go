@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 
@@ -30,25 +31,31 @@ type BridgeReceiver interface {
 	OnBridgeError(snapshotID, msg string)
 }
 
+type bridgeReceiverBox struct {
+	r BridgeReceiver
+}
+
 var (
 	protoOnce    sync.Once
-	receiverMu   sync.RWMutex
-	activeBridge BridgeReceiver
+	activeBridge atomic.Pointer[bridgeReceiverBox]
 	// callerPageFn 默认使用 mygo.CallerPage，允许同包无头测试注入受控页面身份。
 	callerPageFn = mygo.CallerPage
 )
 
 // SetBridgeReceiver 绑定或清空当前处理 plume-preview:// 请求的插件实例。
 func SetBridgeReceiver(r BridgeReceiver) {
-	receiverMu.Lock()
-	activeBridge = r
-	receiverMu.Unlock()
+	if r == nil {
+		activeBridge.Store(nil)
+		return
+	}
+	activeBridge.Store(&bridgeReceiverBox{r: r})
 }
 
 func currentBridgeReceiver() BridgeReceiver {
-	receiverMu.RLock()
-	defer receiverMu.RUnlock()
-	return activeBridge
+	if box := activeBridge.Load(); box != nil {
+		return box.r
+	}
+	return nil
 }
 
 // RegisterProtocol 在主窗口创建前向 MyGo 注册 plume-preview 自定义协议。

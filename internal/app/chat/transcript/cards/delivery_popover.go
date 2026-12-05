@@ -58,7 +58,7 @@ func updateDeliveryHoverState(c *ui.Context, entry *statewf.DeliveryEntry, hover
 	entry.HoverSince = time.Time{}
 }
 
-func buildDeliveryDiffPopover(a *state.App, c *ui.Context, entry *statewf.DeliveryEntry, f filechanges.ChangedFile, diffCacheKey *string, now time.Time, p theme.Palette, m locales.Messages) {
+func buildDeliveryDiffPopover(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, f filechanges.ChangedFile, diffCacheKey *string, now time.Time, p theme.Palette, m locales.Messages) {
 	anchor := entry.RowHandles[f.Path]
 	if anchor == nil {
 		return
@@ -73,8 +73,8 @@ func buildDeliveryDiffPopover(a *state.App, c *ui.Context, entry *statewf.Delive
 		*diffCacheKey = wantKey
 	}
 	ds := entry.PreviewDiff
-	if a.Bus.PlumeEditorTheme != nil {
-		ds.Theme = a.Bus.PlumeEditorTheme(p, p.Float)
+	if h.PlumeEditorTheme != nil {
+		ds.Theme = h.PlumeEditorTheme(p, p.Float)
 	}
 	ds.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: max(float32(11), a.Prefs.CodeFontSizeValue()-1.5)}
 	ds.LineHeight = a.Prefs.CodeLineHeightValue()
@@ -118,7 +118,7 @@ func buildDeliveryDiffPopover(a *state.App, c *ui.Context, entry *statewf.Delive
 				BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
 				ui.Text(c, f.DisplayPath).FontSize(12).FontWeight(500).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 				diffstream.StatRow(c, p, f.Added, f.Removed, false)
-				if f.CanUndo && a.Bus.RequestDeliveryUndo != nil {
+				if f.CanUndo && h.RequestDeliveryUndo != nil {
 					action.IconButton(c, p, action.IconSpec{
 						Key:        "delivery-pop-undo-" + entry.TurnKey,
 						Icon:       icons.Undo,
@@ -131,7 +131,7 @@ func buildDeliveryDiffPopover(a *state.App, c *ui.Context, entry *statewf.Delive
 						ShrinkZero: true,
 						OnClick: func() {
 							entry.PreviewPath = ""
-							a.Bus.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
+							h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
 						},
 					})
 				}
@@ -148,21 +148,21 @@ func buildDeliveryDiffPopover(a *state.App, c *ui.Context, entry *statewf.Delive
 	})
 }
 
-func buildDeliveryContextMenu(a *state.App, c *ui.Context, cacheKey string, st *deliveryCtxMenuState, p theme.Palette, m locales.Messages) {
+func buildDeliveryContextMenu(a *state.App, h *Host, c *ui.Context, cacheKey string, st *deliveryCtxMenuState, p theme.Palette, m locales.Messages) {
 	overlay.ContextMenu(c, p, overlay.ContextMenuSpec{
 		Key:     "delivery-ctx-" + cacheKey,
 		Point:   st.Point,
 		Label:   st.DisplayPath,
 		OnClose: func() { st.Open = false },
 		Body: func() {
-			if a.Bus.OpenFilePreview != nil && !st.IsDeleted {
+			if h.OpenFilePreview != nil && !st.IsDeleted {
 				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
 					Key:   "dctx-open",
 					Icon:  icons.ExternalLink,
 					Label: m.MdContextOpenInFiles(),
 					OnClick: func() {
 						st.Open = false
-						a.Bus.OpenFilePreview(c, st.Path)
+						h.OpenFilePreview(c, st.Path)
 					},
 				})
 			}

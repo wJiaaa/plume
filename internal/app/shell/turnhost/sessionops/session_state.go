@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,61 +20,40 @@ import (
 	"plume/internal/core/session"
 )
 
-type sessionPermKey struct {
-	app       *state.App
-	sessionID string
-}
+var nextQueueItemSeq atomic.Uint64
 
-var (
-	sessionPermMu        sync.RWMutex
-	sessionPermOverrides = map[sessionPermKey]agent.PermissionMode{}
-	nextQueueItemSeq     atomic.Uint64
-)
-
-// SetSessionPermissionOverride 为指定会话记录会话级权限覆写（如计划批准后开启自动批准），不篡改全局偏好。
+// SetSessionPermissionOverride 在主线程为指定会话记录会话级权限覆写（归属 SessionView，零锁无泄漏）。
 func SetSessionPermissionOverride(a *state.App, sessionID string, mode agent.PermissionMode) {
 	if a == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	norm := agent.NormalizePermissionMode(mode)
-	sessionPermMu.Lock()
-	sessionPermOverrides[sessionPermKey{app: a, sessionID: sessionID}] = norm
-	sessionPermMu.Unlock()
+	v := a.Views[sessionID]
+	if v == nil {
+		return
+	}
+	v.PermOverride = agent.NormalizePermissionMode(mode)
 }
 
-// SessionPermissionOverride 查询指定会话是否存在会话级权限覆写。
+// SessionPermissionOverride 在主线程查询指定会话是否存在会话级权限覆写。
 func SessionPermissionOverride(a *state.App, sessionID string) (agent.PermissionMode, bool) {
 	if a == nil || strings.TrimSpace(sessionID) == "" {
 		return "", false
 	}
-	sessionPermMu.RLock()
-	mode, ok := sessionPermOverrides[sessionPermKey{app: a, sessionID: sessionID}]
-	sessionPermMu.RUnlock()
-	return mode, ok
+	v := a.Views[sessionID]
+	if v == nil || v.PermOverride == "" {
+		return "", false
+	}
+	return v.PermOverride, true
 }
 
-// ClearSessionPermissionOverride 清理已销毁或已删除会话的会话级权限覆写，防止内存残留。
+// ClearSessionPermissionOverride 在主线程清理已销毁或已删除会话的权限覆写。
 func ClearSessionPermissionOverride(a *state.App, sessionID string) {
 	if a == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	sessionPermMu.Lock()
-	delete(sessionPermOverrides, sessionPermKey{app: a, sessionID: sessionID})
-	sessionPermMu.Unlock()
-}
-
-// CleanupApp 在应用实例关闭时清理该 App 下的全部会话级权限覆写条目，杜绝包级 map 泄漏。
-func CleanupApp(a *state.App) {
-	if a == nil {
-		return
+	if v := a.Views[sessionID]; v != nil {
+		v.PermOverride = ""
 	}
-	sessionPermMu.Lock()
-	for k := range sessionPermOverrides {
-		if k.app == a {
-			delete(sessionPermOverrides, k)
-		}
-	}
-	sessionPermMu.Unlock()
 }
 
 // ResolveSessionBasePermission 计算目标会话的基础权限档位：默认取全局偏好；若本会话经计划批准升至 auto 且全局仍为 ask，则仅对本会话生效。
@@ -96,15 +74,15 @@ func SessionHasDraftAttachments(a *state.App, sessionID string) bool {
 		return false
 	}
 	if sessionID == a.CurrentID {
-		return len(a.Attachments) > 0 || len(a.Quotes) > 0
+		return len(a.Composer.Attachments) > 0 || len(a.Composer.Quotes) > 0
 	}
 	if a.Drafts != nil {
 		if d, ok := a.Drafts[sessionID]; ok && (len(d.Attachments) > 0 || len(d.Quotes) > 0) {
 			return true
 		}
 	}
-	if a.SessionUIStore != nil {
-		if entry := a.SessionUIStore[sessionID]; entry != nil &&
+	if a.Composer.SessionUIStore != nil {
+		if entry := a.Composer.SessionUIStore[sessionID]; entry != nil &&
 			(len(entry.Draft.Attachments) > 0 || len(entry.Draft.Quotes) > 0) {
 			return true
 		}
@@ -324,22 +302,22 @@ func StoredMessage(a *state.App, rec session.Record) *state.ChatMessage {
 
 // ReloadSessions 异步重读侧栏会话列表，并在更新后刷新托盘与弹出窗口。
 func ReloadSessions(a *state.App) {
-	if a == nil || a.Store == nil {
+	if a == nil || a.RT == nil || a.RT.Store == nil {
 		return
 	}
-	store, update := a.Store, a.Update
-	go func() {
+	rt, store := a.RT, a.RT.Store
+	rt.Spawn(func() {
 		list, err := store.List(context.Background())
-		update(func() {
+		rt.Dispatch(func() {
 			if err != nil {
 				a.ErrorText = err.Error()
 				return
 			}
 			a.Sessions = list
-			if a.RefreshTray != nil {
-				a.RefreshTray()
+			if a.Host.RefreshTray != nil {
+				a.Host.RefreshTray()
 			}
 			deskwin.NotifyPopoutWindows(a)
 		})
-	}()
+	})
 }

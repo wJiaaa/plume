@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 
@@ -16,7 +15,7 @@ import (
 )
 
 func commitDecodedIcons(s *state.App, attempted []string, decoded map[string]*ui.Bitmap) {
-	if s == nil || s.Update == nil || len(attempted) == 0 {
+	if s == nil || s.RT == nil || !s.RT.HasDispatch() || len(attempted) == 0 {
 		return
 	}
 	postUI(s, func() {
@@ -34,9 +33,14 @@ func commitDecodedIcons(s *state.App, attempted []string, decoded map[string]*ui
 	})
 }
 
+type decodedIconItem struct {
+	url string
+	bmp *ui.Bitmap
+}
+
 // EnsureMissingIconsAsync 按当前标签优先流式拉取并解码缺失的市场远程图标。
 func EnsureMissingIconsAsync(s *state.App, entries []coremarket.Entry) {
-	if s == nil || s.Update == nil || s.AgentRuntime.MarketClient == nil || len(entries) == 0 {
+	if s == nil || s.RT == nil || !s.RT.HasDispatch() || s.RT.MarketClient == nil || len(entries) == 0 {
 		return
 	}
 	mkt := &s.AgentRuntime.ExtensionsHub.Market
@@ -65,57 +69,55 @@ func EnsureMissingIconsAsync(s *state.App, entries []coremarket.Entry) {
 	if len(missing) == 0 {
 		return
 	}
-	client, pctx := s.AgentRuntime.MarketClient, lifeCtxOrBg(s)
-	go func() {
-		var mu sync.Mutex
+	client, pctx := s.RT.MarketClient, lifeCtxOrBg(s)
+	ch := make(chan decodedIconItem, 16)
+	spawnBG(s, func() {
+		defer close(ch)
+		client.FetchIconsStream(pctx, missing, func(u string, raw []byte) {
+			bmp, err := ui.DecodeBitmap(raw)
+			if err != nil || bmp == nil {
+				return
+			}
+			ch <- decodedIconItem{url: u, bmp: bmp}
+		})
+	})
+	spawnBG(s, func() {
 		batch := make(map[string]*ui.Bitmap, 8)
 		succeeded := make(map[string]bool, len(missing))
 		flush := func() {
-			mu.Lock()
 			if len(batch) == 0 {
-				mu.Unlock()
 				return
 			}
 			out := batch
 			batch = make(map[string]*ui.Bitmap, 8)
-			mu.Unlock()
 			keys := make([]string, 0, len(out))
 			for k := range out {
 				keys = append(keys, k)
 			}
 			commitDecodedIcons(s, keys, out)
 		}
-		client.FetchIconsStream(pctx, missing, func(u string, raw []byte) {
-			bmp, err := ui.DecodeBitmap(raw)
-			if err != nil || bmp == nil {
-				return
-			}
-			mu.Lock()
-			batch[u] = bmp
-			succeeded[u] = true
-			needFlush := len(batch) >= 6
-			mu.Unlock()
-			if needFlush {
+		for item := range ch {
+			batch[item.url] = item.bmp
+			succeeded[item.url] = true
+			if len(batch) >= 6 {
 				flush()
 			}
-		})
+		}
 		flush()
 		var failed []string
-		mu.Lock()
 		for _, e := range missing {
 			u := strings.TrimSpace(e.IconURL)
 			if !succeeded[u] {
 				failed = append(failed, u)
 			}
 		}
-		mu.Unlock()
 		commitDecodedIcons(s, failed, nil)
-	}()
+	})
 }
 
 // LoadLocalBundleIconsAsync 异步读取本地技能与原生插件目录下的 icon.png 位图。
 func LoadLocalBundleIconsAsync(s *state.App, skillRes skills.SkillLoadResult, pluginSources []coremarket.ResolvedPluginSource) {
-	if s == nil || s.Update == nil {
+	if s == nil || s.RT == nil || !s.RT.HasDispatch() {
 		return
 	}
 	mkt := &s.AgentRuntime.ExtensionsHub.Market
@@ -149,7 +151,7 @@ func LoadLocalBundleIconsAsync(s *state.App, skillRes skills.SkillLoadResult, pl
 	if len(missing) == 0 {
 		return
 	}
-	go func() {
+	spawnBG(s, func() {
 		decoded := make(map[string]*ui.Bitmap, len(missing))
 		keys := make([]string, 0, len(missing))
 		for _, root := range missing {
@@ -164,5 +166,5 @@ func LoadLocalBundleIconsAsync(s *state.App, skillRes skills.SkillLoadResult, pl
 			}
 		}
 		commitDecodedIcons(s, keys, decoded)
-	}()
+	})
 }

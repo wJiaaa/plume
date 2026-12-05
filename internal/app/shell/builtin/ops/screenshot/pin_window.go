@@ -11,6 +11,16 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// WindowHandle 抽象截屏覆盖窗与钉图窗句柄，生产由 *mygo.Window 满足，单测可注入轻替身。
+type WindowHandle interface {
+	Close()
+	Focus()
+	OnClosed(fn func()) func()
+}
+
+// WindowFactory 抽象窗口创建函数，默认走 mygo.NewWindow。
+type WindowFactory func(opts mygo.WindowOptions) WindowHandle
+
 type mygoWindowAdapter struct{ w *mygo.Window }
 
 func (a mygoWindowAdapter) Close()                    { a.w.Close() }
@@ -63,35 +73,17 @@ func (p *Plugin) pinCurrentCapture(m locales.Messages, sess *captureSession) {
 			})
 		}),
 	}
-	p.mu.RLock()
-	factory := p.winFactory
-	if factory == nil {
-		factory = defaultWindowFactory
-	}
-	p.mu.RUnlock()
+	factory := p.resolveWinFactory()
 
 	win = factory(opts)
 	if win == nil {
 		return
 	}
-	p.mu.Lock()
-	p.pinWins = append(p.pinWins, win)
-	p.mu.Unlock()
+	pinID := p.pinSeq.Add(1)
+	p.pinWins.Store(pinID, win)
 	win.OnClosed(func() {
-		p.removePinWindow(win)
+		p.pinWins.Delete(pinID)
 	})
-}
-
-func (p *Plugin) removePinWindow(target WindowHandle) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	kept := make([]WindowHandle, 0, len(p.pinWins))
-	for _, w := range p.pinWins {
-		if w != target {
-			kept = append(kept, w)
-		}
-	}
-	p.pinWins = kept
 }
 
 func (p *Plugin) buildPinWindowView(c *ui.Context, bmp *ui.Bitmap, onClose func()) {

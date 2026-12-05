@@ -6,7 +6,6 @@ package nativeui
 import (
 	"context"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
@@ -31,14 +30,17 @@ var (
 	_ stateplugins.SettingsContributor    = (*Plugin)(nil)
 )
 
+type nativeUIHostRef struct {
+	host stateplugins.HostContext
+}
+
 // Plugin 是 plume.native-ui 内置插件的桌面宿主适配器。
 type Plugin struct {
 	app      *state.App
 	helpTool *domain.HelpTool
 	diags    *domain.DiagnosticStore
 	hook     agent.Hook
-	mu       sync.RWMutex
-	host     stateplugins.HostContext
+	host     atomic.Pointer[nativeUIHostRef]
 	enabled  atomic.Bool
 }
 
@@ -71,19 +73,10 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 // Priority 返回确定性派发优先级。
 func (p *Plugin) Priority() int { return nativeUIPluginPriority }
 
-// Activate 激活插件，接入诊断记录总线并通知界面重绘。
+// Activate 激活插件并通知界面重绘。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
-	p.mu.Lock()
-	p.host = ctx
-	p.mu.Unlock()
+	p.host.Store(&nativeUIHostRef{host: ctx})
 	p.enabled.Store(true)
-	if p.app != nil {
-		p.app.Bus.RecordNativeUIDiagnostic = func(sessionID, blockKey, message string) {
-			if p.enabled.Load() {
-				p.diags.Record(sessionID, blockKey, message)
-			}
-		}
-	}
 	if ctx != nil {
 		ctx.RequestRepaint()
 	}
@@ -94,18 +87,21 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
 	p.diags.ClearAll()
-	p.mu.Lock()
-	host := p.host
-	p.host = nil
-	p.mu.Unlock()
-	if host != nil {
-		host.RequestRepaint()
+	if old := p.host.Swap(nil); old != nil && old.host != nil {
+		old.host.RequestRepaint()
 	}
 	return nil
 }
 
 // Diagnostics 返回插件诊断存储（供集成测试断言）。
 func (p *Plugin) Diagnostics() *domain.DiagnosticStore { return p.diags }
+
+// RecordDiagnostic 在插件启用期间记录一条原生界面块诊断（供壳层经显式 Host 回调接入）。
+func (p *Plugin) RecordDiagnostic(sessionID, blockKey, message string) {
+	if p != nil && p.enabled.Load() && p.diags != nil {
+		p.diags.Record(sessionID, blockKey, message)
+	}
+}
 
 // AgentTools 贡献顶层只读工具 ui_help。
 func (p *Plugin) AgentTools() []agent.Tool {
@@ -135,10 +131,10 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	}
 	if ev.Kind == stateplugins.EventSessionDeleted {
 		p.diags.Clear(ev.SessionID)
-		if p.app != nil && p.app.Store != nil {
+		if p.app != nil && p.app.RT != nil && p.app.RT.Store != nil {
 			sid := ev.SessionID
-			store := p.app.Store
-			go func() { _ = store.ClearNativeUIStates(context.Background(), sid) }()
+			store := p.app.RT.Store
+			p.app.RT.Spawn(func() { _ = store.ClearNativeUIStates(context.Background(), sid) })
 		}
 	}
 }
@@ -163,11 +159,11 @@ func (p *Plugin) isTopLevelSession(sessionID string) bool {
 		s  session.Summary
 		ok bool
 	)
-	if p.app.Store != nil {
-		if got, err := p.app.Store.Get(context.Background(), sid); err == nil {
+	if p.app.RT != nil && p.app.RT.Store != nil {
+		if got, err := p.app.RT.Store.Get(context.Background(), sid); err == nil {
 			s, ok = got, true
 		}
-	} else {
+	} else if p.app.RT == nil || !p.app.RT.HasDispatch() {
 		s, ok = p.app.FindSession(sid)
 	}
 	if !ok {

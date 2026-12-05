@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -36,23 +35,26 @@ var (
 	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
 )
 
+type usageLifecycle struct {
+	host      stateplugins.HostContext
+	runCtx    context.Context
+	runCancel context.CancelFunc
+}
+
 // Plugin 是 plume.usage 使用统计内置插件的 L3 设置页适配器。
 type Plugin struct {
 	app *state.App
 
-	mu          sync.RWMutex
-	host        stateplugins.HostContext
-	runCtx      context.Context
-	runCancel   context.CancelFunc
+	life        atomic.Pointer[usageLifecycle]
 	enabled     atomic.Bool
 	loading     atomic.Bool
 	dirty       atomic.Bool
 	pageVisible atomic.Bool
-	rawRecords  []session.SpendRecord
-	rawSessions []session.Summary
-	loadedOnce  bool
 
-	// UI 交互态（仅主线程读写）
+	// UI 交互态与主线程本地缓存（仅主线程读写）
+	rawRecords        []session.SpendRecord
+	rawSessions       []session.Summary
+	loadedOnce        bool
 	filter            domain.Filter
 	rangeIdx          int
 	metricIdx         int
@@ -121,19 +123,18 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	baseCtx := context.Background()
 	if ctx != nil && ctx.Context() != nil {
 		baseCtx = ctx.Context()
-	} else if p.app != nil && p.app.LifeCtx != nil {
-		baseCtx = p.app.LifeCtx
+	} else if p.app != nil && p.app.RT != nil && p.app.RT.LifeCtx != nil {
+		baseCtx = p.app.RT.LifeCtx
 	}
 	runCtx, cancel := context.WithCancel(baseCtx)
 
-	p.mu.Lock()
-	oldCancel := p.runCancel
-	p.host = ctx
-	p.runCtx = runCtx
-	p.runCancel = cancel
-	p.mu.Unlock()
-	if oldCancel != nil {
-		oldCancel()
+	old := p.life.Swap(&usageLifecycle{
+		host:      ctx,
+		runCtx:    runCtx,
+		runCancel: cancel,
+	})
+	if old != nil && old.runCancel != nil {
+		old.runCancel()
 	}
 
 	p.enabled.Store(true)
@@ -148,18 +149,14 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.pageVisible.Store(false)
 	p.ResetSettingsOverlays()
 
-	p.mu.Lock()
-	cancel := p.runCancel
-	host := p.host
-	p.runCancel = nil
-	p.runCtx = nil
-	p.host = nil
-	p.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if host != nil {
-		host.RequestRepaint()
+	old := p.life.Swap(nil)
+	if old != nil {
+		if old.runCancel != nil {
+			old.runCancel()
+		}
+		if old.host != nil {
+			old.host.RequestRepaint()
+		}
 	}
 	return nil
 }
@@ -180,7 +177,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 
 // syncPageVisible 仅在主线程 UI 帧同步设置页可见态到原子量，供后台自动刷新与事件回调无锁安全读取。
 func (p *Plugin) syncPageVisible() {
-	vis := p.app != nil && p.app.SettingsOpen && p.app.SettingsSection == state.SecUsage
+	vis := p.app != nil && p.app.Settings.SettingsOpen && p.app.Settings.SettingsSection == state.SecUsage
 	p.pageVisible.Store(vis)
 }
 
@@ -216,52 +213,44 @@ func (p *Plugin) autoRefreshLoop(ctx context.Context) {
 
 // RefreshAsync 在后台线程拉取全库 spend 账本与会话列表并推送回主线程重绘。
 func (p *Plugin) RefreshAsync() {
-	if !p.enabled.Load() || p.app == nil || p.app.Store == nil {
+	if !p.enabled.Load() || p.app == nil || p.app.RT == nil || p.app.RT.Store == nil {
 		return
 	}
 	if !p.loading.CompareAndSwap(false, true) {
 		return
 	}
-	store := p.app.Store
-	update := p.app.Update
-	p.mu.RLock()
-	ctx := p.runCtx
-	p.mu.RUnlock()
+	rt := p.app.RT
+	store := rt.Store
+	var ctx context.Context
+	if st := p.life.Load(); st != nil {
+		ctx = st.runCtx
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go func() {
+	rt.Spawn(func() {
 		defer p.loading.Store(false)
 		qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		recs, rErr := store.QuerySpend(qCtx, 0, 0)
 		sums, _ := store.List(qCtx)
-		apply := func() {
-			p.mu.Lock()
+		rt.PostUI(func() {
 			if rErr == nil {
 				p.rawRecords = recs
 			}
 			p.rawSessions = sums
 			p.loadedOnce = true
-			p.mu.Unlock()
 			p.dirty.Store(false)
 			p.recomputeReport()
-		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
-		}
-	}()
+		})
+	})
 }
 
 // SetTestData 直接注入内存账本与会话数据（供无头 UI 回归单测同步调用）。
 func (p *Plugin) SetTestData(recs []session.SpendRecord, sums []session.Summary, now time.Time) {
-	p.mu.Lock()
 	p.rawRecords = recs
 	p.rawSessions = sums
 	p.loadedOnce = true
-	p.mu.Unlock()
 	p.dirty.Store(false)
 	if !now.IsZero() {
 		p.filter.Now = now
@@ -270,25 +259,17 @@ func (p *Plugin) SetTestData(recs []session.SpendRecord, sums []session.Summary,
 }
 
 func (p *Plugin) ensureLoaded() {
-	p.mu.RLock()
-	loaded := p.loadedOnce
-	p.mu.RUnlock()
-	if !loaded || p.dirty.Load() {
+	if !p.loadedOnce || p.dirty.Load() {
 		p.RefreshAsync()
 	}
 }
 
 func (p *Plugin) recomputeReport() {
-	p.mu.RLock()
-	recs := p.rawRecords
-	sums := p.rawSessions
-	p.mu.RUnlock()
-
 	f := p.filter
 	if f.Now.IsZero() {
 		f.Now = time.Now()
 	}
-	p.report = domain.Aggregate(recs, sums, f)
+	p.report = domain.Aggregate(p.rawRecords, p.rawSessions, f)
 	if p.stackedSelected >= len(p.report.Stacked.Buckets) {
 		p.stackedSelected = -1
 	}
@@ -299,8 +280,8 @@ func (p *Plugin) exportCSVAsync(m locales.Messages) {
 		return
 	}
 	rows := append([]session.SpendRecord(nil), p.report.FilteredRows...)
-	saveFn := p.app.SaveFileDialog
-	update := p.app.Update
+	saveFn := p.app.Host.SaveFileDialog
+	rt := p.app.RT
 	if saveFn == nil {
 		return
 	}
@@ -327,7 +308,7 @@ func (p *Plugin) exportCSVAsync(m locales.Messages) {
 				}
 			}
 		}
-		finish := func() {
+		rt.PostUI(func() {
 			p.exportBusy = false
 			if err != nil {
 				p.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -341,12 +322,7 @@ func (p *Plugin) exportCSVAsync(m locales.Messages) {
 				return
 			}
 			p.app.PushToast(ui.Toast{Title: m.UsageExportSuccess(), Type: "success"})
-		}
-		if update != nil {
-			update(finish)
-		} else {
-			finish()
-		}
+		})
 	}()
 }
 

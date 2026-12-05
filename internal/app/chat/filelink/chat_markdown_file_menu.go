@@ -53,6 +53,18 @@ func (a *view) openLocalPathChecked(p string) {
 	}
 }
 
+func (a *view) openFilePreviewFromContext(c *ui.Context, target string, line int, fromPopout bool) {
+	a.host.OpenFilePreviewAtLine(c, target, line)
+	if fromPopout {
+		if a.RT != nil && a.RT.HasDispatch() {
+			a.RT.Dispatch(func() {})
+		}
+		if a.Host.FocusMainWindow != nil {
+			a.Host.FocusMainWindow()
+		}
+	}
+}
+
 // buildFileRefPreviewTooltip 渲染文件签悬停出口条：展示完整相对路径（含行号）与直达操作提示。
 func (a *view) buildFileRefPreviewTooltip(c *ui.Context, p theme.Palette, dest, cwd string) func(tip ui.Element) {
 	return a.buildFileRefPreviewTooltipFor(c, p, dest, cwd, a.ActiveSessionID())
@@ -111,11 +123,8 @@ func (a *view) handleMarkdownLinkClickFor(c *ui.Context, dest, cwd, sessionID st
 			return
 		}
 		a.CloseTransientPopovers()
-		paneID := ""
-		if a.RenderPopout != nil && a.RenderPopout.Pane != nil {
-			paneID = a.RenderPopout.Pane.ID
-		}
-		a.FileCandidatesMenu = &state.FileCandidatesMenuState{
+		paneID := state.WindowPopoutPaneID(c)
+		a.Overlays.FileCandidatesMenu = &state.FileCandidatesMenuState{
 			PaneID:     paneID,
 			Raw:        raw,
 			Line:       line,
@@ -132,21 +141,17 @@ func (a *view) handleMarkdownLinkClickFor(c *ui.Context, dest, cwd, sessionID st
 			a.openLocalPathChecked(ref.AbsPath)
 			return
 		}
-		a.Bus.OpenFilePreviewAtLine(c, ref.AbsPath, ref.Line)
-		if a.RenderPopout != nil {
-			if a.Update != nil {
-				a.Update(func() {})
-			}
-			if a.FocusMainWindow != nil {
-				a.FocusMainWindow()
-			}
-		}
+		a.openFilePreviewFromContext(c, ref.AbsPath, ref.Line, state.WindowPopout(c) != nil)
 		return
 	}
 	if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-		if a.Bus.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") && !a.ShiftHeld &&
-			((a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
-			if err := a.Bus.OpenURL(dest, a.ActiveSessionID(), a.ShiftHeld); err != nil {
+		if a.host.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") && !a.Overlays.ShiftHeld &&
+			((a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.IsEnabled("plume.browser")) || a.OpenExternalURL != nil) {
+			targetSID := sessionID
+			if targetSID == "" {
+				targetSID = a.ActiveSessionID()
+			}
+			if err := a.host.OpenURL(dest, targetSID, a.Overlays.ShiftHeld); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
 		} else {
@@ -166,9 +171,9 @@ func (a *view) buildMarkdownLinkContextMenuFor(c *ui.Context, m *ui.Menu, dest, 
 	if raw, line, cands, ok := DecodeCandidatesLinkDest(dest); ok {
 		for _, cand := range a.filterSafeCandidatePaths(cands) {
 			target := cand
-			label := a.Bus.PreviewRelPath(target)
+			label := a.host.PreviewRelPath(target)
 			if m.Item(label).Chosen() {
-				a.Bus.OpenFilePreviewAtLine(c, target, line)
+				a.openFilePreviewFromContext(c, target, line, state.WindowPopout(c) != nil)
 			}
 		}
 		m.Separator()
@@ -190,7 +195,7 @@ func (a *view) buildMarkdownLinkContextMenuFor(c *ui.Context, m *ui.Menu, dest, 
 			}
 		} else {
 			if m.Item(msgs.MdContextOpenInFiles()).Chosen() {
-				a.Bus.OpenFilePreviewAtLine(c, ref.AbsPath, ref.Line)
+				a.openFilePreviewFromContext(c, ref.AbsPath, ref.Line, state.WindowPopout(c) != nil)
 			}
 			if !isBundle {
 				if prefEd, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
@@ -277,7 +282,7 @@ func (a *view) filterSafeCandidatePaths(cands []string) []string {
 
 // buildFileCandidatesPopover 当同名模糊文件签被点击时弹出可滚动候选路径列表，供用户直达目标文件。
 func (a *view) buildFileCandidatesPopover(c *ui.Context, p theme.Palette) {
-	st := a.FileCandidatesMenu
+	st := a.Overlays.FileCandidatesMenu
 	if st == nil || len(st.Candidates) == 0 {
 		return
 	}
@@ -301,7 +306,7 @@ func (a *view) buildFileCandidatesPopover(c *ui.Context, p theme.Palette) {
 		kit.ApplyDialogShadow(card, p)
 
 		if backdropPressed || card.OverlayShortcut(0, ui.KeyEscape) {
-			a.FileCandidatesMenu = nil
+			a.Overlays.FileCandidatesMenu = nil
 		}
 		card.Children(func() {
 			ui.Text(c, m.MdFileCandidatesTitle()).FontSize(13.5).FontWeight(600).TextColor(p.Ink)
@@ -315,7 +320,7 @@ func (a *view) buildFileCandidatesPopover(c *ui.Context, p theme.Palette) {
 				ui.Column(c).FillWidth().Gap(2).Padding(4, 0, 0, 0).Children(func() {
 					for _, cand := range st.Candidates {
 						target := cand
-						rel := a.Bus.PreviewRelPath(target)
+						rel := a.host.PreviewRelPath(target)
 						btn := ui.ButtonBase(c.Key("fcand-item-"+target)).FillWidth().Height(30).Padding(0, 8).
 							Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(rel)
 						if btn.Hovered() {
@@ -330,8 +335,9 @@ func (a *view) buildFileCandidatesPopover(c *ui.Context, p theme.Palette) {
 						})
 						btn.OnClick(func() {
 							line := st.Line
-							a.FileCandidatesMenu = nil
-							a.Bus.OpenFilePreviewAtLine(c, target, line)
+							fromPopout := state.WindowPopout(c) != nil || a.IsPopoutPaneID(st.PaneID)
+							a.Overlays.FileCandidatesMenu = nil
+							a.openFilePreviewFromContext(c, target, line, fromPopout)
 						})
 					}
 				})

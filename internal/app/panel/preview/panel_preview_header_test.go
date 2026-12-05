@@ -130,12 +130,14 @@ func TestPreviewShouldUseCodeEditorAndExternalOpen(t *testing.T) {
 
 	var opened []string
 	app := &state.App{
-		OpenPathFn: func(path string) error {
-			opened = append(opened, path)
-			return nil
+		Host: state.HostBridgeState{
+			OpenPathFn: func(path string) error {
+				opened = append(opened, path)
+				return nil
+			},
 		},
 	}
-	v := &view{App: app}
+	v := &view{App: app, host: &Host{}}
 	m := locales.In("zh-Hans")
 
 	// reveal 偏好或图片模式一律回落默认应用，避免把壁纸丢给代码编辑器。
@@ -171,8 +173,8 @@ func TestPickPreviewFileFromTreeInPopoutSameFileDoesNotResetOrReload(t *testing.
 	}
 	tab := &state.PanelTab{Id: 1, Kind: state.PanelPreview, Preview: st}
 	app := &state.App{}
-	app.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, Tab: tab}}
-	v := &view{App: app}
+	app.Panels.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, Tab: tab}}
+	v := &view{App: app, host: &Host{}}
 
 	v.pickPreviewFileFromTree(nil, tab, st, filePath)
 	if st.Mode != state.PreviewCode {

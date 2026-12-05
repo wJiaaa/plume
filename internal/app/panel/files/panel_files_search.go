@@ -39,7 +39,7 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 		st.SearchHits = nil
 		return
 	}
-	update := a.Update
+	update := a.RT.DispatchFn()
 	if update == nil {
 		st.Searching = false
 		return
@@ -106,8 +106,8 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 			}
 			st.Searching = false
 			st.SearchHits = hits
-			if a.Bus.NotifyPopoutWindows != nil {
-				a.Bus.NotifyPopoutWindows()
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
 			}
 		})
 	})
@@ -165,7 +165,7 @@ func (a *view) createNewFileInFilesPanel(c *ui.Context, st *state.FilesPanelStat
 		st.CreatingDir = false
 		st.CreateBaseDir = ""
 		st.NewFileDraft = ""
-		a.Bus.OpenFilePreview(c, cleanTarget)
+		a.host.OpenFilePreview(c, cleanTarget)
 		return
 	}
 	if err := os.WriteFile(cleanTarget, nil, 0o644); err != nil {
@@ -178,7 +178,7 @@ func (a *view) createNewFileInFilesPanel(c *ui.Context, st *state.FilesPanelStat
 	st.NewFileDraft = ""
 	st.SelectedPath = cleanTarget
 	a.refreshFilesPanel(st)
-	a.Bus.OpenFilePreview(c, cleanTarget)
+	a.host.OpenFilePreview(c, cleanTarget)
 }
 
 func (a *view) selectedFilesBaseDir(st *state.FilesPanelState) string {
@@ -252,7 +252,9 @@ func (a *view) buildFilesSearchResults(c *ui.Context, tab *state.PanelTab, st *s
 			})
 			row.OnClick(func() {
 				st.SelectedPath = hit.Path
-				a.Bus.OpenFilePreview(c, hit.Path)
+				if a.host.OpenFilePreview != nil {
+					a.host.OpenFilePreview(c, hit.Path)
+				}
 			})
 		}).Fill().Padding(6, 6, 12, 6).Gap(2).TrackScroll(&st.SearchScroll).Scrollbars(false)
 		anim.AttachNativeListPhysics(c, p, fmt.Sprintf("files-search-list-%d", tab.Id), searchWrap, listEl, &st.SearchScroll, anim.NativeScrollOptions{

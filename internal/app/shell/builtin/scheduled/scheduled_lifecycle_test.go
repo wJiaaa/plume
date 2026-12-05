@@ -18,12 +18,12 @@ func TestScheduledDeactivateDoesNotDeadlockWhenUIDispatchBlocks(t *testing.T) {
 
 	// 模拟 UI 主线程正被 Deactivate 占用：a.Update 异步入队，但主线程在 Deactivate 返回前无法执行回调。
 	uiBlocked := make(chan struct{})
-	h.app.Update = func(fn func()) {
+	h.app.RT.BindDispatch(func(fn func()) {
 		go func() {
 			<-uiBlocked
 			fn()
 		}()
-	}
+	})
 	defer close(uiBlocked)
 
 	created, err := h.plugin.Store().Create(domain.Task{
@@ -42,10 +42,11 @@ func TestScheduledDeactivateDoesNotDeadlockWhenUIDispatchBlocks(t *testing.T) {
 		t.Fatalf("record run started: %v", err)
 	}
 
-	// 启动 IsSessionRunning（阻塞在 Update），随后立刻从模拟 UI 线程调用 Deactivate。
+	// 启动 IsSessionRunning（阻塞在 Dispatch），随后立刻从模拟 UI 线程调用 Deactivate。
+	host := schedHost{p: h.plugin, runCtx: h.plugin.activeRunCtx()}
 	checkDone := make(chan bool, 1)
 	go func() {
-		checkDone <- schedHost{p: h.plugin}.IsSessionRunning(nil, "sess-blocked")
+		checkDone <- host.IsSessionRunning(nil, "sess-blocked")
 	}()
 
 	deactCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -77,7 +78,7 @@ func TestScheduledFastFailPreservesFailedStatus(t *testing.T) {
 		sawRunningAtRun bool
 	)
 	// StartTurn 同步立刻派发 EventTurnFinished(failed)，模拟同步快失败。
-	h.app.Bus.StartTurn = func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+	h.plugin.shellHost.StartTurn = func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
 		if got, ok := h.plugin.Store().Get(h.plugin.Store().List()[0].ID); ok {
 			mu.Lock()
 			sawRunningAtRun = got.LastSessionID == view.Id && got.LastStatus == domain.StatusRunning

@@ -20,7 +20,7 @@ type sessionAccessState struct {
 	readOnly bool
 }
 
-// RefreshSessionStatesOnMain 在主线程把 a.Sessions 的存在性与只读态快照写入受 sessMu 保护的状态表。
+// RefreshSessionStatesOnMain 在主线程把 a.Sessions 的存在性与只读态快照原子发布到无锁状态表。
 func (p *Plugin) RefreshSessionStatesOnMain() {
 	if p == nil || p.app == nil {
 		return
@@ -34,9 +34,28 @@ func (p *Plugin) RefreshSessionStatesOnMain() {
 		ro := sum.Archived || sum.IsChild() || sum.IsSubsession()
 		next[id] = sessionAccessState{exists: true, readOnly: ro}
 	}
-	p.sessMu.Lock()
-	p.sessionStates = next
-	p.sessMu.Unlock()
+	p.sessionStates.Store(&next)
+}
+
+func (p *Plugin) deleteSessionState(sid string) {
+	for {
+		cur := p.sessionStates.Load()
+		if cur == nil {
+			return
+		}
+		if _, ok := (*cur)[sid]; !ok {
+			return
+		}
+		next := make(map[string]sessionAccessState, len(*cur))
+		for k, v := range *cur {
+			if k != sid {
+				next[k] = v
+			}
+		}
+		if p.sessionStates.CompareAndSwap(cur, &next) {
+			return
+		}
+	}
 }
 
 // isSessionReadOnlyMain 仅由 UI 主线程调用：直读主线程会话列表并同步刷新缓存；找不到会话默认返回 true（fail-closed）。
@@ -56,45 +75,28 @@ func (p *Plugin) isSessionReadOnlyMain(sessionID string) bool {
 	return p.isPlanModeReadOnly(sid)
 }
 
-// isSessionReadOnlyBridge 由协议回调线程调用：绝不无锁遍历 a.Sessions，经受锁缓存或 postUI 同步查询；
-// 找不到目标会话时 fail-closed 默认返回 true。
+// isSessionReadOnlyBridge 由协议回调线程调用：绝不无锁遍历 a.Sessions，统一经 RT.CallUI 在主线程同步查询；
+// 找不到目标会话或主线程超时/关闭时 fail-closed 默认返回 true。
 func (p *Plugin) isSessionReadOnlyBridge(sessionID string) bool {
 	sid := strings.TrimSpace(sessionID)
 	if p.app == nil || sid == "" {
 		return true
 	}
 	a := p.app
-	if a.Update != nil {
-		resCh := make(chan sessionAccessState, 1)
-		a.Update(func() {
-			p.RefreshSessionStatesOnMain()
-			if sum, ok := a.FindSession(sid); ok {
-				resCh <- sessionAccessState{
-					exists:   true,
-					readOnly: sum.Archived || sum.IsChild() || sum.IsSubsession(),
-				}
-			} else {
-				resCh <- sessionAccessState{exists: false, readOnly: true}
+	tCtx, cancel := context.WithTimeout(p.lifeCtx(), bridgeMainSyncTimeout)
+	defer cancel()
+	var st sessionAccessState
+	ok := a.RT.CallUI(tCtx, func() {
+		p.RefreshSessionStatesOnMain()
+		if sum, found := a.FindSession(sid); found {
+			st = sessionAccessState{
+				exists:   true,
+				readOnly: sum.Archived || sum.IsChild() || sum.IsSubsession(),
 			}
-		})
-		timer := time.NewTimer(bridgeMainSyncTimeout)
-		defer timer.Stop()
-		select {
-		case st := <-resCh:
-			if !st.exists || st.readOnly {
-				return true
-			}
-		case <-p.lifeCtx().Done():
-			return true
-		case <-timer.C:
-			return true
+		} else {
+			st = sessionAccessState{exists: false, readOnly: true}
 		}
-		return p.isPlanModeReadOnly(sid)
-	}
-
-	p.sessMu.RLock()
-	st, ok := p.sessionStates[sid]
-	p.sessMu.RUnlock()
+	})
 	if !ok || !st.exists || st.readOnly {
 		return true
 	}
@@ -102,10 +104,10 @@ func (p *Plugin) isSessionReadOnlyBridge(sessionID string) bool {
 }
 
 func (p *Plugin) isPlanModeReadOnly(sessionID string) bool {
-	if p.app == nil || p.app.Store == nil {
+	if p.app == nil || p.app.RT == nil || p.app.RT.Store == nil {
 		return false
 	}
-	if rec, err := p.app.Store.Context(context.Background(), sessionID); err == nil && rec.PlanMode {
+	if rec, err := p.app.RT.Store.Context(context.Background(), sessionID); err == nil && rec.PlanMode {
 		return true
 	}
 	return false
@@ -121,8 +123,8 @@ func (p *Plugin) sendMessageToSessionOnMain(sessionID, text string) error {
 		return domain.ErrSendReadOnly
 	}
 	a := p.app
-	if a.Bus.SendMessageToViewWithDelivery == nil {
-		return fmt.Errorf("preview: message delivery bus unavailable")
+	if p.shellHost.SendMessageToViewWithDelivery == nil {
+		return fmt.Errorf("preview: message delivery host unavailable")
 	}
 	var view *state.SessionView
 	if a.Views != nil {
@@ -131,7 +133,7 @@ func (p *Plugin) sendMessageToSessionOnMain(sessionID, text string) error {
 	if view == nil {
 		return fmt.Errorf("preview: target session %q is not open", sid)
 	}
-	a.Bus.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.Delivery(""), false)
+	p.shellHost.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.Delivery(""), false)
 	return nil
 }
 
@@ -139,22 +141,17 @@ func (p *Plugin) sendMessageToSessionFromBridge(sessionID, text string) error {
 	if p.app == nil {
 		return fmt.Errorf("preview: app unavailable")
 	}
-	a := p.app
-	if a.Update == nil {
-		return p.sendMessageToSessionOnMain(sessionID, text)
-	}
-	errCh := make(chan error, 1)
-	a.Update(func() {
-		errCh <- p.sendMessageToSessionOnMain(sessionID, text)
+	tCtx, cancel := context.WithTimeout(p.lifeCtx(), bridgeMainSyncTimeout)
+	defer cancel()
+	var sendErr error
+	ok := p.app.RT.CallUI(tCtx, func() {
+		sendErr = p.sendMessageToSessionOnMain(sessionID, text)
 	})
-	timer := time.NewTimer(bridgeMainSyncTimeout)
-	defer timer.Stop()
-	select {
-	case err := <-errCh:
-		return err
-	case <-p.lifeCtx().Done():
-		return fmt.Errorf("preview: plugin shutting down")
-	case <-timer.C:
+	if !ok {
+		if p.lifeCtx().Err() != nil {
+			return fmt.Errorf("preview: plugin shutting down")
+		}
 		return fmt.Errorf("preview: timed out dispatching message to session")
 	}
+	return sendErr
 }

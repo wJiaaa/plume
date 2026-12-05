@@ -45,25 +45,26 @@ func buildMinimalXLSXForPreview(t *testing.T) []byte {
 
 func TestOpenMemoryDocumentPreviewAndRenderDocGrid(t *testing.T) {
 	a := &state.App{}
+	h := &Host{}
 	raw := buildMinimalXLSXForPreview(t)
 
-	if err := OpenMemoryDocumentPreview(a, nil, "sess-1", "doc-abc", "budget.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-1", "doc-abc", "budget.xlsx", raw); err != nil {
 		t.Fatalf("OpenMemoryDocumentPreview failed: %v", err)
 	}
-	if !a.PanelOpen || len(a.PanelTabs) != 1 {
-		t.Fatalf("expected 1 open preview tab, open=%v count=%d", a.PanelOpen, len(a.PanelTabs))
+	if !a.Panels.PanelOpen || len(a.Panels.PanelTabs) != 1 {
+		t.Fatalf("expected 1 open preview tab, open=%v count=%d", a.Panels.PanelOpen, len(a.Panels.PanelTabs))
 	}
-	tab := a.PanelTabs[0]
+	tab := a.Panels.PanelTabs[0]
 	if tab.Preview == nil || tab.Preview.Mode != state.PreviewDocument {
 		t.Fatalf("expected PreviewDocument mode, got %+v", tab.Preview)
 	}
 
 	// 同 docID 再次打开应复用既有标签，不重复创建。
-	if err := OpenMemoryDocumentPreview(a, nil, "sess-1", "doc-abc", "budget.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-1", "doc-abc", "budget.xlsx", raw); err != nil {
 		t.Fatalf("reopen memory doc failed: %v", err)
 	}
-	if len(a.PanelTabs) != 1 {
-		t.Fatalf("expected tab reuse, got %d tabs", len(a.PanelTabs))
+	if len(a.Panels.PanelTabs) != 1 {
+		t.Fatalf("expected tab reuse, got %d tabs", len(a.Panels.PanelTabs))
 	}
 
 	// 无头渲染整个预览面板，验证 docgrid 渲染出工作表名、单元格内容与只读内存文档标识。
@@ -71,7 +72,7 @@ func TestOpenMemoryDocumentPreviewAndRenderDocGrid(t *testing.T) {
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
 		ui.Column(c).Fill().Children(func() {
-			BuildPreviewPane(a, c, tab, p)
+			BuildPreviewPane(a, h, c, tab, p)
 		})
 	}, 640, 400)
 	tester.Frame()
@@ -122,18 +123,21 @@ func TestHandleDocWebViewNavigateSecurityPolicy(t *testing.T) {
 func TestOpenMemoryDocumentPreviewSessionIsolationNoLeak(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-active",
-		PanelOpen: false,
+		Panels: state.PanelHostState{
+			PanelOpen: false,
+		},
 	}
+	h := &Host{}
 	raw := buildMinimalXLSXForPreview(t)
 
 	// 1. 后台会话 sess-bg 打开内存文档：绝不弹出覆盖当前激活会话面板，应写入 SessionPanels["sess-bg"]。
-	if err := OpenMemoryDocumentPreview(a, nil, "sess-bg", "doc-shared", "bg.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-bg", "doc-shared", "bg.xlsx", raw); err != nil {
 		t.Fatalf("bg OpenMemoryDocumentPreview failed: %v", err)
 	}
-	if a.PanelOpen || len(a.PanelTabs) != 0 {
-		t.Fatalf("后台会话内存文档不应覆盖当前会话面板：open=%v tabs=%d", a.PanelOpen, len(a.PanelTabs))
+	if a.Panels.PanelOpen || len(a.Panels.PanelTabs) != 0 {
+		t.Fatalf("后台会话内存文档不应覆盖当前会话面板：open=%v tabs=%d", a.Panels.PanelOpen, len(a.Panels.PanelTabs))
 	}
-	spBG := a.SessionPanels["sess-bg"]
+	spBG := a.Panels.SessionPanels["sess-bg"]
 	if spBG == nil || !spBG.Open || len(spBG.Tabs) != 1 {
 		t.Fatalf("应写入 SessionPanels[sess-bg]：sp=%+v", spBG)
 	}
@@ -142,7 +146,7 @@ func TestOpenMemoryDocumentPreviewSessionIsolationNoLeak(t *testing.T) {
 	}
 
 	// 同会话同 docID 再次打开应复用该会话内的既有标签
-	if err := OpenMemoryDocumentPreview(a, nil, "sess-bg", "doc-shared", "bg.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-bg", "doc-shared", "bg.xlsx", raw); err != nil {
 		t.Fatalf("reopen bg doc failed: %v", err)
 	}
 	if len(spBG.Tabs) != 1 {
@@ -150,11 +154,11 @@ func TestOpenMemoryDocumentPreviewSessionIsolationNoLeak(t *testing.T) {
 	}
 
 	// 2. 当前激活会话 sess-active 打开同名 doc-shared，独立挂载到当前面板而不串扰 sess-bg。
-	if err := OpenMemoryDocumentPreview(a, nil, "sess-active", "doc-shared", "active.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-active", "doc-shared", "active.xlsx", raw); err != nil {
 		t.Fatalf("active OpenMemoryDocumentPreview failed: %v", err)
 	}
-	if !a.PanelOpen || len(a.PanelTabs) != 1 || a.PanelTabs[0].Preview.DocMemoryName != "active.xlsx" {
-		t.Fatalf("当前会话应独立打开 active.xlsx，got open=%v tabs=%+v", a.PanelOpen, a.PanelTabs)
+	if !a.Panels.PanelOpen || len(a.Panels.PanelTabs) != 1 || a.Panels.PanelTabs[0].Preview.DocMemoryName != "active.xlsx" {
+		t.Fatalf("当前会话应独立打开 active.xlsx，got open=%v tabs=%+v", a.Panels.PanelOpen, a.Panels.PanelTabs)
 	}
 	if spBG.Tabs[0].Preview.DocMemoryName != "bg.xlsx" {
 		t.Fatalf("sess-bg 的标签不应被覆盖，got=%q", spBG.Tabs[0].Preview.DocMemoryName)
@@ -169,16 +173,15 @@ func TestLoadDiskDocumentPreviewZeroRaceWithCurrentID(t *testing.T) {
 	}
 	uiQueue := make(chan func(), 16)
 	a := &state.App{
+		RT:        &state.Runtime{},
 		CurrentID: "sess-doc-owner",
 		Sessions:  []session.Summary{{ID: "sess-doc-owner", CWD: dir}},
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) { uiQueue <- fn },
-		},
 	}
-	a.Bus.NotifyPopoutWindows = func() {}
+	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
+	h := &Host{NotifyPopoutWindows: func() {}}
 
 	st := &state.PreviewPanelState{Path: xlsxPath}
-	v := &view{App: a}
+	v := &view{App: a, host: h}
 	v.loadFilePreview(st)
 
 	// 加载飞行期间主线程切换 CurrentID，验证后台 loadDiskDocumentPreview 零 Data Race 且保留原所属会话。

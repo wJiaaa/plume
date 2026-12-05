@@ -28,7 +28,7 @@ func newTestAppAndPlugin(t *testing.T) (*state.App, *Plugin, *[]string) {
 	var externalOpened []string
 	a := &state.App{
 		DataDir:   dir,
-		LifeCtx:   context.Background(),
+		RT:        state.NewRuntime(state.RuntimeOptions{DataDir: dir}),
 		CurrentID: "sess-ui-1",
 		Prefs:     state.DefaultPreferences(),
 		Drafts:    map[string]state.SessionDraft{},
@@ -38,10 +38,11 @@ func newTestAppAndPlugin(t *testing.T) (*state.App, *Plugin, *[]string) {
 			return nil
 		},
 	}
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
 	a.Prefs.ReduceMotion = "on"
 	a.EnsurePanes()
 
-	p := New(a)
+	p := New(a, nil)
 	if err := p.Activate(nil); err != nil {
 		t.Fatalf("Activate failed: %v", err)
 	}
@@ -137,18 +138,18 @@ func TestOpenURLRoutingShiftExternalAndDeleteSessionCleanup(t *testing.T) {
 	a, p, external := newTestAppAndPlugin(t)
 
 	// 1. DefaultOpenLinks=true 且 forceExternal=false -> 走内置浏览器并展开面板。
-	if err := a.Bus.OpenURL("https://docs.example.com/guide", "sess-ui-1", false); err != nil {
+	if err := p.OpenURL("https://docs.example.com/guide", "sess-ui-1", false); err != nil {
 		t.Fatalf("OpenURL in-app failed: %v", err)
 	}
 	if len(*external) != 0 {
 		t.Fatalf("expected in-app open, not external: %v", *external)
 	}
-	if !a.PanelOpen || len(p.Manager().ListTabs("sess-ui-1")) != 1 {
-		t.Fatalf("expected panel open with 1 tab, panelOpen=%v tabs=%d", a.PanelOpen, len(p.Manager().ListTabs("sess-ui-1")))
+	if !a.Panels.PanelOpen || len(p.Manager().ListTabs("sess-ui-1")) != 1 {
+		t.Fatalf("expected panel open with 1 tab, panelOpen=%v tabs=%d", a.Panels.PanelOpen, len(p.Manager().ListTabs("sess-ui-1")))
 	}
 
 	// 2. forceExternal=true（Shift 点击）始终走系统浏览器。
-	if err := a.Bus.OpenURL("https://docs.example.com/shift", "sess-ui-1", true); err != nil {
+	if err := p.OpenURL("https://docs.example.com/shift", "sess-ui-1", true); err != nil {
 		t.Fatalf("OpenURL shift failed: %v", err)
 	}
 	if len(*external) != 1 || (*external)[0] != "https://docs.example.com/shift" {

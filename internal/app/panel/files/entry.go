@@ -1,84 +1,106 @@
-// entry.go 定义 files 原子业务包的控制器视图壳与对外公开入口。
+// entry.go 定义 files 原子业务包的控制器视图壳、最小 Host 契约与对外公开入口。
 package files
 
 import (
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
+	"plume/internal/core/workspace"
 	"plume/internal/ui/tokens/theme"
 )
 
+// Host 定义文件树面板所需的最小跨大域回调契约。
+type Host struct {
+	ClosePanelWindow                   func(pw *state.PanelPopoutWindow, cleanup bool)
+	CurrentScope                       func() workspace.Scope
+	ForceClosePanelTab                 func(c *ui.Context, id int)
+	NotifyPopoutWindows                func()
+	OpenFilePreview                    func(c *ui.Context, filePath string)
+	PreviewRelPath                     func(clean string) string
+	RefreshGitStatusFor                func(cwd string, force bool)
+	StartTerminal                      func(tab *state.PanelTab)
+	SyncCurrentSessionPanelPersistence func()
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 type view struct {
 	*state.App
+	host *Host
 }
 
-func BuildFilesConfirmDialogs(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildFilesConfirmDialogs(c, p)
+func BuildFilesConfirmDialogs(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildFilesConfirmDialogs(c, p)
 }
 
-func BuildFilesPane(a *state.App, c *ui.Context, tab *state.PanelTab, p theme.Palette) {
-	(&view{App: a}).buildFilesPane(c, tab, p)
+func BuildFilesPane(a *state.App, h *Host, c *ui.Context, tab *state.PanelTab, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildFilesPane(c, tab, p)
 }
 
-func PreparePreviewFileTree(a *state.App, st *state.FilesPanelState, cwd string, extra []string, openPath string) {
-	(&view{App: a}).preparePreviewFileTree(st, cwd, extra, openPath)
+func PreparePreviewFileTree(a *state.App, h *Host, st *state.FilesPanelState, cwd string, extra []string, openPath string) {
+	(&view{App: a, host: h.orEmpty()}).preparePreviewFileTree(st, cwd, extra, openPath)
 }
 
-func BuildPreviewFileTree(a *state.App, c *ui.Context, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette) {
-	(&view{App: a}).buildPreviewFileTree(c, keyPrefix, st, openPath, onPick, p)
+func BuildPreviewFileTree(a *state.App, h *Host, c *ui.Context, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildPreviewFileTree(c, keyPrefix, st, openPath, onPick, p)
 }
 
-func ClosePreviewTabsUnder(a *state.App, c *ui.Context, removed []string) {
-	(&view{App: a}).closePreviewTabsUnder(c, removed)
+func ClosePreviewTabsUnder(a *state.App, h *Host, c *ui.Context, removed []string) {
+	(&view{App: a, host: h.orEmpty()}).closePreviewTabsUnder(c, removed)
 }
 
-func CommitFilesRename(a *state.App, c *ui.Context, st *state.FilesPanelState) {
-	(&view{App: a}).commitFilesRename(c, st)
+func CommitFilesRename(a *state.App, h *Host, c *ui.Context, st *state.FilesPanelState) {
+	(&view{App: a, host: h.orEmpty()}).commitFilesRename(c, st)
 }
 
-func ConfirmPermanentDeleteFiles(a *state.App, c *ui.Context) {
-	(&view{App: a}).confirmPermanentDeleteFiles(c)
+func ConfirmPermanentDeleteFiles(a *state.App, h *Host, c *ui.Context) {
+	(&view{App: a, host: h.orEmpty()}).confirmPermanentDeleteFiles(c)
 }
 
-func CreateNewFileInFilesPanel(a *state.App, c *ui.Context, st *state.FilesPanelState) {
-	(&view{App: a}).createNewFileInFilesPanel(c, st)
+func CreateNewFileInFilesPanel(a *state.App, h *Host, c *ui.Context, st *state.FilesPanelState) {
+	(&view{App: a, host: h.orEmpty()}).createNewFileInFilesPanel(c, st)
 }
 
-func DuplicateFilePaths(a *state.App, c *ui.Context, st *state.FilesPanelState, paths []string) {
-	(&view{App: a}).duplicateFilePaths(c, st, paths)
+func DuplicateFilePaths(a *state.App, h *Host, c *ui.Context, st *state.FilesPanelState, paths []string) {
+	(&view{App: a, host: h.orEmpty()}).duplicateFilePaths(c, st, paths)
 }
 
-func FinalizeFileTreeDrag(a *state.App, c *ui.Context, st *state.FilesPanelState, rows []FlatFileRow, frameRects map[string]ui.Rect, sample FileTreeDragSample) {
-	(&view{App: a}).finalizeFileTreeDrag(c, st, rows, frameRects, sample)
+func FinalizeFileTreeDrag(a *state.App, h *Host, c *ui.Context, st *state.FilesPanelState, rows []FlatFileRow, frameRects map[string]ui.Rect, sample FileTreeDragSample) {
+	(&view{App: a, host: h.orEmpty()}).finalizeFileTreeDrag(c, st, rows, frameRects, sample)
 }
 
-func HandleFilesDropCopy(a *state.App, st *state.FilesPanelState, paths []string) bool {
-	return (&view{App: a}).handleFilesDropCopy(st, paths)
+func HandleFilesDropCopy(a *state.App, h *Host, st *state.FilesPanelState, paths []string) bool {
+	return (&view{App: a, host: h.orEmpty()}).handleFilesDropCopy(st, paths)
 }
 
-func MoveOrCopyFilePaths(a *state.App, c *ui.Context, st *state.FilesPanelState, srcs []string, dstDir string, cut, overwrite bool) bool {
-	return (&view{App: a}).moveOrCopyFilePaths(c, st, srcs, dstDir, cut, overwrite)
+func MoveOrCopyFilePaths(a *state.App, h *Host, c *ui.Context, st *state.FilesPanelState, srcs []string, dstDir string, cut, overwrite bool) bool {
+	return (&view{App: a, host: h.orEmpty()}).moveOrCopyFilePaths(c, st, srcs, dstDir, cut, overwrite)
 }
 
-func OpenFilesPanel(a *state.App, c *ui.Context) {
-	(&view{App: a}).openFilesPanel(c)
+func OpenFilesPanel(a *state.App, h *Host, c *ui.Context) {
+	(&view{App: a, host: h.orEmpty()}).openFilesPanel(c)
 }
 
-func OpenFilesPanelFor(a *state.App, c *ui.Context, cwd string, extra []string) {
-	(&view{App: a}).openFilesPanelFor(c, cwd, extra)
+func OpenFilesPanelFor(a *state.App, h *Host, c *ui.Context, cwd string, extra []string) {
+	(&view{App: a, host: h.orEmpty()}).openFilesPanelFor(c, cwd, extra)
 }
 
-func RebindFilesPanel(a *state.App, st *state.FilesPanelState, cwd string, extra []string, force bool) {
-	(&view{App: a}).rebindFilesPanel(st, cwd, extra, force)
+func RebindFilesPanel(a *state.App, h *Host, st *state.FilesPanelState, cwd string, extra []string, force bool) {
+	(&view{App: a, host: h.orEmpty()}).rebindFilesPanel(st, cwd, extra, force)
 }
 
-func RequestPermanentDeleteFiles(a *state.App, st *state.FilesPanelState, paths []string) {
-	(&view{App: a}).requestPermanentDeleteFiles(st, paths)
+func RequestPermanentDeleteFiles(a *state.App, h *Host, st *state.FilesPanelState, paths []string) {
+	(&view{App: a, host: h.orEmpty()}).requestPermanentDeleteFiles(st, paths)
 }
 
-func RunFilesSearch(a *state.App, st *state.FilesPanelState) {
-	(&view{App: a}).runFilesSearch(st)
+func RunFilesSearch(a *state.App, h *Host, st *state.FilesPanelState) {
+	(&view{App: a, host: h.orEmpty()}).runFilesSearch(st)
 }
 
-func StartFilesRename(a *state.App, c *ui.Context, st *state.FilesPanelState, target string) {
-	(&view{App: a}).startFilesRename(c, st, target)
+func StartFilesRename(a *state.App, h *Host, c *ui.Context, st *state.FilesPanelState, target string) {
+	(&view{App: a, host: h.orEmpty()}).startFilesRename(c, st, target)
 }

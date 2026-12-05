@@ -12,6 +12,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	setdialog "plume/internal/app/settings/dialog"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -92,7 +95,7 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 	h.settle()
 
 	// 分组标题高 28px；悬停其上出现「新建聊天」按钮，点击回到新对话。
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 	recentHead, ok := h.tester.Find("聊天")
 	if !ok || recentHead.H != 28 {
@@ -122,12 +125,12 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		saved, err := loadPreferences(h.app.DataDir)
+		saved, err := state.LoadPreferences(h.app.DataDir)
 		if err == nil && slices.Contains(saved.CollapsedSections, state.SectionKeyRecent) {
 			break
 		}
 		if time.Now().After(deadline) {
-			raw, _ := os.ReadFile(preferencesPath(h.app.DataDir))
+			raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
 			t.Fatalf("折叠状态应持久化，文件是 %s", raw)
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -189,7 +192,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	s2 := seedTestSession(t, h, "另一条", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "第二条"}}, Timestamp: now - 30_000},
 	})
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 
 	// 右键行打开 190px 会话菜单，复制会话 ID。
@@ -197,7 +200,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	h.tester.RightClickAt(rowRect.X+24, rowRect.Y+rowRect.H/2)
 	h.settle()
 	menuRect, ok := h.tester.Find("会话选项")
-	if !ok || menuRect.W != sessionMenuWidth {
+	if !ok || menuRect.W != sidebarsess.SessionMenuWidth {
 		t.Fatalf("右键应弹出宽 190px 的会话菜单，实际 %v (ok=%v)", menuRect, ok)
 	}
 	if err := h.tester.Click("复制会话 ID"); err != nil {
@@ -220,12 +223,12 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 		got, found := h.app.FindSession(s1.ID)
 		return found && got.Unread
 	})
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.tester.Frame()
 	if got, _ := h.app.FindSession(s1.ID); !got.Unread {
 		t.Fatal("未点开 s1 前应保持未读")
 	}
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("点开自动清未读", func() bool {
 		got, found := h.app.FindSession(s1.ID)
 		return found && !got.Unread
@@ -244,7 +247,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	}
 	h.settle()
 	renameDialog, ok := h.tester.Find("重命名会话")
-	if !ok || renameDialog.W != sessionRenameDialogW {
+	if !ok || renameDialog.W != sidebarsess.SessionRenameDialogW {
 		t.Fatalf("重命名弹窗应宽 420px，实际 %v (ok=%v)", renameDialog, ok)
 	}
 	h.tester.Type("已改名会话")
@@ -316,7 +319,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	}
 
 	// 打开 s1 再打开菜单点删除 -> 400px 确认框列出 2 条消息 -> 取消不删 -> 确认后从列表、库和导航历史清除。
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 	renamedRect = findSidebarSessionRow(t, h, "已改名会话")
 	h.tester.RightClickAt(renamedRect.X+24, renamedRect.Y+renamedRect.H/2)
@@ -326,7 +329,7 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	}
 	h.settle()
 	delDialog, ok := h.tester.Find("删除这个会话？")
-	if !ok || delDialog.W != sessionDeleteDialogW {
+	if !ok || delDialog.W != sidebarsess.SessionDeleteDialogW {
 		t.Fatalf("删除确认框应宽 400px，实际 %v (ok=%v)", delDialog, ok)
 	}
 	if !h.tester.HasText("「已改名会话」的 2 条消息会被永久删除，拿不回来。") {
@@ -415,7 +418,7 @@ func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 	h.settle()
 
 	// 切去别的会话，再让后台会话完成 -> 记为未查看完成。
-	h.app.openSession(sOther.ID)
+	h.app.sessions.OpenSession(sOther.ID)
 	h.tester.Frame()
 	h.model.next <- "做完了"
 	close(h.model.next)
@@ -425,27 +428,27 @@ func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 		return ok && got.Title == "后台任务"
 	})
 	h.settle()
-	if got := h.app.SessionActivity(runningID); got != activityDone {
+	if got := h.app.SessionActivity(runningID); got != state.ActivityDone {
 		t.Fatalf("后台跑完应记为 activityDone，实际 %q", got)
 	}
 
 	// 点开已完成的会话：未查看记号立刻清除。
-	h.app.openSession(runningID)
+	h.app.sessions.OpenSession(runningID)
 	h.tester.Frame()
-	if got := h.app.SessionActivity(runningID); got != activityNone {
+	if got := h.app.SessionActivity(runningID); got != state.ActivityNone {
 		t.Fatalf("打开会话后应清除未查看记号，实际 %q", got)
 	}
 
 	// 验证后台出错记为 activityFailed。
 	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return failingModel{} }
-	h.app.openSession("")
+	h.app.sessions.OpenSession("")
 	h.tester.Frame()
 	h.sendByEnter("会失败的问话")
 	h.applyUntil("失败会话建好", func() bool { return h.app.CurrentID != "" })
 	failID := h.app.CurrentID
-	h.app.openSession(sOther.ID)
+	h.app.sessions.OpenSession(sOther.ID)
 	h.applyUntil("失败结束", func() bool { return !h.app.IsRunning(failID) })
-	if got := h.app.SessionActivity(failID); got != activityFailed {
+	if got := h.app.SessionActivity(failID); got != state.ActivityFailed {
 		t.Fatalf("后台出错应记为 activityFailed，实际 %q", got)
 	}
 }
@@ -521,7 +524,7 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := kit.PlumePalette(tc.dark, accentPresets[0].Color, 0.6)
+			p := kit.PlumePalette(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
 			if p.WindowBg != tc.wantWindow {
 				t.Fatalf("windowBg = %+v, want %+v", p.WindowBg, tc.wantWindow)
 			}
@@ -557,7 +560,7 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 }
 
 func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
-	if !defaultPreferences().VibrancyEnabled() {
+	if !state.DefaultPreferences().VibrancyEnabled() {
 		t.Fatal("默认偏好应启用窗口毛玻璃")
 	}
 
@@ -583,7 +586,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		{name: "dark", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := kit.PlumePalette(tc.dark, accentPresets[0].Color, 0.6)
+			p := kit.PlumePalette(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
 			wantTint := p.Shell.Alpha(0.70)
 			if tc.dark {
 				wantTint = p.Float.Alpha(0.60)
@@ -640,13 +643,13 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 	// macOS 外观设置中的「窗口毛玻璃」开关应同步底层窗口并持久化偏好。
 	h := newHarness(t)
 	var calls []bool
-	h.app.SetVibrancy = func(on bool) {
+	h.app.Host.SetVibrancy = func(on bool) {
 		calls = append(calls, on)
 		h.tester.SetVibrancy(on)
 	}
 	h.tester.SetVibrancy(true)
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secAppearance
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecAppearance
 	h.settle()
 
 	findVibrancySwitch := func() ui.Rect {
@@ -671,7 +674,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 	waitPref := func(want bool) {
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			saved, err := loadPreferences(h.app.DataDir)
+			saved, err := state.LoadPreferences(h.app.DataDir)
 			if err == nil && saved.Vibrancy != nil && saved.VibrancyEnabled() == want {
 				return
 			}
@@ -697,8 +700,8 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 
 func TestSidebarEmptyProjectHidesPlaceholder(t *testing.T) {
 	h := newHarness(t)
-	pA := h.app.createProject("alpha", []string{t.TempDir()})
-	pB := h.app.createProject("beta", []string{t.TempDir()})
+	pA := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "alpha", []string{t.TempDir()})
+	pB := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "beta", []string{t.TempDir()})
 	if pA == nil || pB == nil {
 		t.Fatal("创建测试项目失败")
 	}
@@ -748,7 +751,7 @@ func TestSidebarEmptyProjectHidesPlaceholder(t *testing.T) {
 		t.Fatalf("有会话时后续项目应下移：withSession=%.1f empty=%.1f", rowBWithSession.Y, rowBExpanded.Y)
 	}
 
-	h.app.setSessionArchived(s.ID, true)
+	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, s.ID, true)
 	h.settle()
 	h.tester.Frame()
 	if h.tester.HasText("项目内首条会话") || h.tester.HasText("暂无会话") {

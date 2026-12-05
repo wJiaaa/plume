@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -58,7 +59,7 @@ func seedPopoutParityModels(a *app) {
 func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
 
 	ctx := context.Background()
@@ -78,14 +79,14 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 			{Id: 2, Seq: 1, Mine: false, Text: "收到", Done: true, ModelID: "magpie/m1", Usage: &llm.Usage{Input: 4000, Output: 1000, Total: 5000}, CreatedAt: now, FinishedAt: now},
 		},
 	}
-	h.app.openSessionWindow(s.ID)
-	sw := h.app.SessionWindows[s.ID]
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
+	sw := h.app.Panels.SessionWindows[s.ID]
 	if sw == nil {
 		t.Fatal("应已创建独立会话窗")
 	}
 
 	m := locales.In("zh-Hans")
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -107,7 +108,7 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 	}
 
 	// 2. 460px 最小窗口宽度下自动分级退让，发送按钮必须完整留在输入框卡片内不溢出。
-	narrow := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 460, 640)
+	narrow := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 460, 640)
 	narrow.SetPreferences(ui.Preferences{ReduceMotion: true})
 	narrow.Frame()
 	sendEl, ok := narrow.Find(m.CommonSend())
@@ -122,7 +123,7 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
 
 	ctx := context.Background()
@@ -139,13 +140,13 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Sessions = []session.Summary{sB, sA}
-	h.app.openSession(sA.ID)
+	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("加载 sA", func() bool { return h.app.Views[sA.ID] != nil && !h.app.Views[sA.ID].Loading })
 
-	h.app.openSessionWindow(sB.ID)
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)
 	h.applyUntil("加载 sB", func() bool { return h.app.Views[sB.ID] != nil && !h.app.Views[sB.ID].Loading })
-	sw := h.app.SessionWindows[sB.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	sw := h.app.Panels.SessionWindows[sB.ID]
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 	h.tester.Frame()
@@ -169,8 +170,8 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 	}
 	swTester.Frame()
 	h.tester.Frame()
-	gotB, _ := chatmodelmenu.ModelForPane(&h.app.App, sw.Pane)
-	gotA, _ := chatmodelmenu.ModelForPane(&h.app.App, h.app.ActivePane())
+	gotB, _ := chatmodelmenu.ModelForPane(&h.app.App, &h.app.chat.modelmenu, sw.Pane)
+	gotA, _ := chatmodelmenu.ModelForPane(&h.app.App, &h.app.chat.modelmenu, h.app.ActivePane())
 	if gotB.Id != "magpie/m2" || gotA.Id != "magpie/m1" {
 		t.Fatalf("独立窗切模型应只影响 sB：sB=%q sA=%q", gotB.Id, gotA.Id)
 	}
@@ -232,7 +233,7 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
 
 	ctx := context.Background()
@@ -245,12 +246,12 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Sessions = []session.Summary{sB, sA}
-	h.app.openSession(sA.ID)
+	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("加载 sA", func() bool { return h.app.Views[sA.ID] != nil && !h.app.Views[sA.ID].Loading })
-	h.app.openSessionWindow(sB.ID)
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)
 	h.applyUntil("加载 sB", func() bool { return h.app.Views[sB.ID] != nil && !h.app.Views[sB.ID].Loading })
-	sw := h.app.SessionWindows[sB.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	sw := h.app.Panels.SessionWindows[sB.ID]
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -259,17 +260,17 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	if err := os.WriteFile(tmpFile, []byte("hello popout"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.app.attachFilePathsFor(sw.Pane, []string{tmpFile})
-	h.app.ReadClipboardImage = func() []byte { return makeTinyTestPNG(t) }
-	if !h.app.tryPasteClipboardImageFor(sw.Pane) {
+	h.app.sessions.AttachFilePathsFor(sw.Pane, []string{tmpFile})
+	h.app.Host.ReadClipboardImage = func() []byte { return makeTinyTestPNG(t) }
+	if !h.app.sessions.TryPasteClipboardImageFor(sw.Pane) {
 		t.Fatal("独立窗粘贴剪贴板图片应返回 true")
 	}
-	if len(sw.Pane.Composer.Attachments) != 2 || len(h.app.Attachments) != 0 {
-		t.Fatalf("附件应仅挂到独立窗：popout=%d main=%d", len(sw.Pane.Composer.Attachments), len(h.app.Attachments))
+	if len(sw.Pane.Composer.Attachments) != 2 || len(h.app.Composer.Attachments) != 0 {
+		t.Fatalf("附件应仅挂到独立窗：popout=%d main=%d", len(sw.Pane.Composer.Attachments), len(h.app.Composer.Attachments))
 	}
 
 	// 2. 审批横幅：独立窗展示本会话待审批卡，不展示无关会话审批。
-	h.app.Approvals = []*state.PendingApproval{
+	h.app.Overlays.Approvals = []*state.PendingApproval{
 		{
 			Req:       agent.ApprovalRequest{ID: "apr-other", SessionID: sA.ID, ToolName: "bash", Title: "主窗命令"},
 			RespCh:    make(chan agent.ApprovalDecision, 1),
@@ -280,7 +281,7 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	if strings.Contains(strings.Join(swTester.Texts(), "\n"), "主窗命令") {
 		t.Fatalf("独立窗不应展示无关会话审批横幅，texts=%v", swTester.Texts())
 	}
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Req:       agent.ApprovalRequest{ID: "apr-popout", SessionID: sB.ID, ToolName: "bash", Title: "独立窗执行命令"},
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(time.Minute),
@@ -291,9 +292,9 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	}
 
 	// 3. 展开模型菜单与完全访问确认框期间关闭独立窗，必须清理全局状态避免锁死主窗。
-	h.app.ModelMenuOpen = true
+	h.app.Overlays.ModelMenuOpen = true
 	h.app.SetAnchorPane(sw.Pane)
-	h.app.FullAccessConfirm = true
+	h.app.Overlays.FullAccessConfirm = true
 	h.app.SetConfirmTarget(sw.Pane.ID, sB.ID)
 	swTester.Frame()
 	h.tester.Frame()
@@ -304,9 +305,9 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	if h.tester.HasText(m.PermFullConfirmTitle()) {
 		t.Fatalf("独立窗触发的完全访问确认框不得同时渲染在主窗，main texts=%v", h.tester.Texts())
 	}
-	h.app.closeSessionWindow(sB.ID)
-	if h.app.ModelMenuOpen || h.app.AnchorPaneID != "" || h.app.FullAccessConfirm || h.app.TargetPaneID != "" {
+	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
+	if h.app.Overlays.ModelMenuOpen || h.app.Overlays.AnchorPaneID != "" || h.app.Overlays.FullAccessConfirm || h.app.Overlays.TargetPaneID != "" {
 		t.Fatalf("关闭独立窗应清空归属该窗的弹层与确认框态：model=%v anchor=%q full=%v target=%q",
-			h.app.ModelMenuOpen, h.app.AnchorPaneID, h.app.FullAccessConfirm, h.app.TargetPaneID)
+			h.app.Overlays.ModelMenuOpen, h.app.Overlays.AnchorPaneID, h.app.Overlays.FullAccessConfirm, h.app.Overlays.TargetPaneID)
 	}
 }

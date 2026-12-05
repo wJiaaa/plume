@@ -72,8 +72,6 @@ func (p *Plugin) recordSideSpawnedSession(sideID, spawnedID string) {
 	if sid == "" || cid == "" {
 		return
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	for _, existing := range p.spawnedBySide[sid] {
 		if existing == cid {
 			return
@@ -104,13 +102,11 @@ func (p *Plugin) listSideChatSpawnedSessions(ctx context.Context, sideID string)
 		out = append(out, s)
 	}
 
-	p.mu.RLock()
 	tracked := append([]string(nil), p.spawnedBySide[sid]...)
-	p.mu.RUnlock()
 	for _, id := range tracked {
 		if sum, ok := byID[id]; ok {
 			appendIfEligible(sum)
-		} else if sum, ok := p.lookupSessionSync(id); ok {
+		} else if sum, ok := p.lookupSessionUI(id); ok {
 			appendIfEligible(sum)
 		}
 	}
@@ -129,8 +125,7 @@ func (p *Plugin) dispatchToMain(payload sidechatdomain.DispatchCardPayload, st *
 		return
 	}
 	if p.app != nil {
-		p.app.AgentRuntime.EnsureCollabRuntime()
-		p.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+		p.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 			ID:          item.ID,
 			ParentID:    payload.ParentID,
 			ChildID:     payload.ChildID,
@@ -142,7 +137,7 @@ func (p *Plugin) dispatchToMain(payload sidechatdomain.DispatchCardPayload, st *
 	st.Destination = "main"
 	st.DispatchedTask = item.ID
 	st.TargetSessionID = payload.ParentID
-	if sum, ok := p.lookupSessionSync(payload.ParentID); ok {
+	if sum, ok := p.lookupSessionUI(payload.ParentID); ok {
 		st.TargetTitle = sum.Title
 	}
 }
@@ -163,7 +158,7 @@ func (p *Plugin) dispatchToExistingPeer(target session.Summary, payload sidechat
 }
 
 func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload, st *dispatchCardUIState) {
-	parent, _ := p.lookupSessionSync(payload.ParentID)
+	parent, _ := p.lookupSessionUI(payload.ParentID)
 	chosenModel := strings.TrimSpace(st.ModelID)
 	if chosenModel == "" {
 		chosenModel = p.resolvedDefaultModelFor(parent)
@@ -174,7 +169,7 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 	}
 
 	var created session.Summary
-	if p.app != nil && p.app.Store != nil {
+	if p.app != nil && p.app.RT.Store != nil {
 		var spawn *session.SpawnedFromInfo
 		if strings.TrimSpace(payload.ParentID) != "" {
 			spawn = &session.SpawnedFromInfo{
@@ -184,7 +179,7 @@ func (p *Plugin) dispatchToNewSession(payload sidechatdomain.DispatchCardPayload
 				ReportBack: st.ReportBack,
 			}
 		}
-		sum, err := p.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+		sum, err := p.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 			ProjectID:                  parent.ProjectID,
 			CWD:                        parent.CWD,
 			SpawnedFrom:                spawn,
@@ -263,7 +258,7 @@ func (p *Plugin) inspectDispatchedNewSession(st *dispatchCardUIState) (running, 
 			}
 		}
 	}
-	if sum, ok := p.lookupSessionSync(sid); ok && sum.Stop != nil {
+	if sum, ok := p.lookupSessionUI(sid); ok && sum.Stop != nil {
 		reason := strings.ToLower(strings.TrimSpace(string(sum.Stop.Reason)))
 		switch reason {
 		case "error", "interrupted", "aborted", "cancelled":
@@ -299,8 +294,6 @@ func buildRunningShimmerOverlay(c *ui.Context, pal theme.Palette, key string, re
 }
 
 func (p *Plugin) dispatchCardState(cardKey string, payload sidechatdomain.DispatchCardPayload) *dispatchCardUIState {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if st, ok := p.dispatchCards[cardKey]; ok && st != nil {
 		return st
 	}

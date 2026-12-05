@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
+	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	reviewdomain "plume/internal/plugin/builtin/collab/review"
@@ -40,9 +41,24 @@ type Settings struct {
 	DefaultEffort reviewdomain.Effort `json:"defaultEffort"`
 }
 
+// Host 定义代码审阅插件对主壳层的显式回调依赖。
+type Host struct {
+	OpenFilePreview               func(c *ui.Context, path string)
+	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	SubmitComposer                func(raw string, later bool, setText func(string))
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 // Plugin 是 plume.review 代码审阅内置插件的 L3 原生宿主适配器。
 type Plugin struct {
 	app                *state.App
+	shellHost          *Host
 	briefTool          *reviewdomain.BriefTool
 	mu                 sync.RWMutex
 	host               stateplugins.HostContext
@@ -52,9 +68,10 @@ type Plugin struct {
 }
 
 // New 构造绑定指定应用状态内核的代码审阅内置插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
 	p := &Plugin{
 		app:                a,
+		shellHost:          h.orEmpty(),
 		briefTool:          reviewdomain.NewBriefTool(),
 		defaultEffort:      reviewdomain.DefaultEffort,
 		lastBriefBySession: map[string]reviewdomain.BriefDetails{},
@@ -152,17 +169,16 @@ func (p *Plugin) SetDefaultEffort(eff reviewdomain.Effort) error {
 	if host != nil && host.Prefs() != nil {
 		saveErr = host.Prefs().Save(cfg)
 	} else if p.app != nil {
-		if err := p.app.Prefs.SavePluginSettings(reviewdomain.PluginID, cfg); err != nil {
-			saveErr = err
-		} else if p.app.PrefsWriter != nil {
+		// 热停用期间 host 已解绑，仍须落盘插件偏好，避免重新启用后读回旧默认审阅力度。
+		if saveErr = p.app.Prefs.SavePluginSettings(reviewdomain.PluginID, cfg); saveErr == nil {
 			p.app.SavePreferences()
 		}
 	}
 
 	if host != nil {
 		host.RequestRepaint()
-	} else if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	} else if p.app != nil && p.app.RT.HasDispatch() {
+		p.app.RT.Dispatch(func() {})
 	}
 	return saveErr
 }
@@ -247,11 +263,11 @@ func (p *Plugin) isTopLevelSession(sessionID string) bool {
 		s  session.Summary
 		ok bool
 	)
-	if p.app.Store != nil {
-		if got, err := p.app.Store.Get(context.Background(), sid); err == nil {
-			s, ok = got, true
+	if p.app.RT != nil && p.app.RT.Store != nil {
+		if found, err := p.app.RT.Store.Get(context.Background(), sid); err == nil {
+			s, ok = found, true
 		}
-	} else {
+	} else if !p.app.RT.HasDispatch() {
 		s, ok = p.app.FindSession(sid)
 	}
 	if !ok {

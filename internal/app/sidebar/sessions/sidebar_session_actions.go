@@ -93,10 +93,10 @@ func (a *view) openSessionDeleteConfirmFor(s session.Summary, popoutPaneID strin
 		SessionID:   s.ID,
 		Title:       title,
 		Messages:    count,
-		Descendants: a.Bus.SessionDescendants(s.ID),
+		Descendants: a.host.SessionDescendants(s.ID),
 	}
-	if a.Bus.WorktreeDeleteWarning != nil {
-		if files, unmerged, branch, ok := a.Bus.WorktreeDeleteWarning(s.ID); ok {
+	if a.host.WorktreeDeleteWarning != nil {
+		if files, unmerged, branch, ok := a.host.WorktreeDeleteWarning(s.ID); ok {
 			delState.HasWorktree = true
 			delState.WorktreeBranch = branch
 			delState.WorktreeUncommitted = append([]string(nil), files...)
@@ -117,18 +117,18 @@ func (a *view) setSessionPinned(id string, pinned bool) {
 	if pinned {
 		doneMsg = locales.SessionMenuPinnedToast()
 	}
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		a.PushToast(ui.Toast{Title: doneMsg, Type: "success"})
 		return
 	}
-	store, update := a.Store, a.Update
+	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		updated, err := store.SetPinned(context.Background(), id, pinned)
 		update(func() {
 			if err != nil {
 				a.ErrorText = err.Error()
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				a.Bus.ReloadSessions()
+				a.host.ReloadSessions()
 				return
 			}
 			a.replaceSessionSummary(updated)
@@ -152,20 +152,20 @@ func (a *view) setSessionUnreadWithToast(id string, unread, notifySuccess bool) 
 	if unread {
 		doneMsg = locales.SessionMenuMarkedUnreadToast()
 	}
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		if notifySuccess {
 			a.PushToast(ui.Toast{Title: doneMsg, Type: "success"})
 		}
 		return
 	}
-	store, update := a.Store, a.Update
+	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		updated, err := store.SetUnread(context.Background(), id, unread)
 		update(func() {
 			if err != nil {
 				a.ErrorText = err.Error()
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				a.Bus.ReloadSessions()
+				a.host.ReloadSessions()
 				return
 			}
 			a.replaceSessionSummary(updated)
@@ -210,22 +210,22 @@ func (a *view) setSessionArchived(id string, archived bool) {
 		if !wasArchived && a.CurrentID == id {
 			a.CurrentID = ""
 			a.clearActivePaneIfMatch(id)
-			a.WelcomeShown++
+			a.Composer.WelcomeShown++
 			if a.HistoryIdx >= 0 && a.HistoryIdx < len(a.History) && a.History[a.HistoryIdx] == id {
 				a.History[a.HistoryIdx] = ""
 			}
-			a.Bus.RestoreDraft("")
-			a.Bus.RestoreSessionPanelState("")
-			a.Bus.OnWorkspaceChanged()
-			a.Bus.SyncSessionModelAndEffortOnSwitch()
+			a.host.RestoreDraft("")
+			a.host.RestoreSessionPanelState("")
+			a.host.OnWorkspaceChanged()
+			a.host.SyncSessionModelAndEffortOnSwitch()
 		}
 	} else if wasArchived {
 		a.notifySessionUnarchivedIfUnwired(id)
 	}
-	if a.RefreshTray != nil {
-		a.RefreshTray()
+	if a.Host.RefreshTray != nil {
+		a.Host.RefreshTray()
 	}
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		return
 	}
 	a.persistArchiveWithChildrenAsync(id, archived, wasArchived, archivedNotified)
@@ -241,7 +241,7 @@ func (a *view) submitSessionRename() {
 		return
 	}
 	id := st.SessionID
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		for i := range a.Sessions {
 			if a.Sessions[i].ID == id {
 				a.Sessions[i].Title = trimmed
@@ -254,7 +254,7 @@ func (a *view) submitSessionRename() {
 	}
 	st.Saving = true
 	st.ErrText = ""
-	store, update := a.Store, a.Update
+	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		updated, err := store.Rename(context.Background(), id, trimmed)
 		update(func() {
@@ -266,8 +266,8 @@ func (a *view) submitSessionRename() {
 				return
 			}
 			a.replaceSessionSummary(updated)
-			if a.RefreshTray != nil {
-				a.RefreshTray()
+			if a.Host.RefreshTray != nil {
+				a.Host.RefreshTray()
 			}
 			if a.SessionList.Rename == st {
 				a.SessionList.Rename = nil
@@ -289,8 +289,8 @@ func (a *view) deleteSession(id string) {
 		curID := a.CurrentID
 		a.CurrentID = ""
 		a.clearActivePaneIfMatch(curID)
-		a.WelcomeShown++
-		a.EnvCard.ResetForSession("", "")
+		a.Composer.WelcomeShown++
+		a.Overlays.EnvCard.ResetForSession("", "")
 		if len(a.History) == 0 || a.History[a.HistoryIdx] != "" {
 			if a.HistoryIdx < len(a.History)-1 {
 				a.History = a.History[:a.HistoryIdx+1]
@@ -298,26 +298,26 @@ func (a *view) deleteSession(id string) {
 			a.History = append(a.History, "")
 			a.HistoryIdx = len(a.History) - 1
 		}
-		if a.Bus.RestoreDraft != nil {
-			a.Bus.RestoreDraft("")
+		if a.host.RestoreDraft != nil {
+			a.host.RestoreDraft("")
 		}
-		if a.Bus.RestoreSessionPanelState != nil {
-			a.Bus.RestoreSessionPanelState("")
+		if a.host.RestoreSessionPanelState != nil {
+			a.host.RestoreSessionPanelState("")
 		}
-		if a.Bus.OnWorkspaceChanged != nil {
-			a.Bus.OnWorkspaceChanged()
+		if a.host.OnWorkspaceChanged != nil {
+			a.host.OnWorkspaceChanged()
 		}
-		if a.Bus.SyncSessionModelAndEffortOnSwitch != nil {
-			a.Bus.SyncSessionModelAndEffortOnSwitch()
+		if a.host.SyncSessionModelAndEffortOnSwitch != nil {
+			a.host.SyncSessionModelAndEffortOnSwitch()
 		}
 	}
-	if a.RefreshTray != nil {
-		a.RefreshTray()
+	if a.Host.RefreshTray != nil {
+		a.Host.RefreshTray()
 	}
 
-	if a.Store == nil {
-		if a.Bus.ForgetSessionScratchAsync != nil {
-			a.Bus.ForgetSessionScratchAsync(ids...)
+	if a.RT == nil || a.RT.Store == nil {
+		if a.host.ForgetSessionScratchAsync != nil {
+			a.host.ForgetSessionScratchAsync(ids...)
 		}
 		return
 	}

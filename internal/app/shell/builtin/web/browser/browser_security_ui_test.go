@@ -1,7 +1,7 @@
 // browser_security_ui_test.go 覆盖内置浏览器 L3 壳层的全套安全、多窗、生命周期与快捷键回归测试：
 // L2-01(Untrusted:true)、L2-02(Agent 跨源导航守卫与 preload 锁定)、L2-03(真弹窗与后台标签绕过)、
 // L2-04(关闭/删会话/停用吊销令牌)、L2-10(Deactivate 取消 runCtx)、L4-03(弹出窗工厂切换卸载全部标签)、
-// L4-11(新标签聚焦与回车新开)、L4-15(WireOpenURL 幂等重挂载) 与 L1-07(OpenURL scheme 白名单)。
+// L4-11(新标签聚焦与回车新开)、L4-15(显式 Host.OpenExternal 分流零递归) 与 L1-07(OpenURL scheme 白名单)。
 package browser
 
 import (
@@ -98,13 +98,11 @@ func TestMyGoPageAgentNavigationGuard(t *testing.T) {
 	p.mgr.ApproveOrigin("sess-ui-1", "https://safe.example.com")
 	p.mgr.ApproveOrigin("sess-ui-1", "http://127.0.0.1:4321")
 
-	mp := &mygoPage{
-		driver:     p.driver,
-		sessionID:  "sess-ui-1",
-		lastURL:    "https://safe.example.com/page1",
-		agentMode:  true,
-		localToken: "tok-self",
-	}
+	mp := newMyGoPage(p.driver, "sess-ui-1", "", nil, "https://safe.example.com/page1", "", domain.PolicyOptions{})
+	mp.updateState(func(s *mygoPageState) {
+		s.agentMode = true
+		s.localToken = "tok-self"
+	})
 
 	if ok, _ := mp.shouldAllowNavigation("https://safe.example.com/page2"); !ok {
 		t.Fatal("same-origin navigation should be allowed in agent mode")
@@ -171,14 +169,10 @@ func TestBackgroundWindowOpenRejectsLocalHTMLAndPreservesAgentAndLRU(t *testing.
 	}
 }
 
-func TestOpenURLSchemeWhitelistAndIdempotentRewire(t *testing.T) {
+func TestOpenURLSchemeWhitelistAndExternalFallback(t *testing.T) {
 	a, p, external := newTestAppAndPlugin(t)
 
-	// 1. 重复调用 WireOpenURL 必须幂等不嵌套递归。
-	p.WireOpenURL()
-	p.WireOpenURL()
-
-	// 2. 严禁把 file://、smb://、UNC \\host\share、javascript:、data: 交给 OpenExternal（L1-07）。
+	// 1. 严禁把 file://、smb://、UNC \\host\share、javascript:、data: 交给 OpenExternal（L1-07）。
 	for _, bad := range []string{
 		"file:///etc/passwd",
 		"smb://evil.local/share/payload",
@@ -187,10 +181,10 @@ func TestOpenURLSchemeWhitelistAndIdempotentRewire(t *testing.T) {
 		"data:text/html,hi",
 		"mailto:test@example.com",
 	} {
-		if err := a.Bus.OpenURL(bad, "sess-ui-1", false); err == nil {
+		if err := p.OpenURL(bad, "sess-ui-1", false); err == nil {
 			t.Fatalf("expected OpenURL(%q, forceExternal=false) rejected", bad)
 		}
-		if err := a.Bus.OpenURL(bad, "sess-ui-1", true); err == nil {
+		if err := p.OpenURL(bad, "sess-ui-1", true); err == nil {
 			t.Fatalf("expected OpenURL(%q, forceExternal=true) rejected", bad)
 		}
 	}
@@ -198,23 +192,26 @@ func TestOpenURLSchemeWhitelistAndIdempotentRewire(t *testing.T) {
 		t.Fatalf("blocked schemes must NEVER reach OpenExternal, got %v", *external)
 	}
 
-	// 3. 模拟主壳重调 wireBus() 覆写 a.Bus.OpenURL 后再调 WireOpenURL()：能正确保存新 fallback 并重新挂载（L4-15）。
+	// 2. 注入显式 Host.OpenExternal 回调：普通链接走内置浏览器，Shift 强外链走新 fallback 且零递归（L4-15）。
 	var newFallbackURLs []string
-	a.Bus.OpenURL = func(rawURL, _ string, _ bool) error {
-		newFallbackURLs = append(newFallbackURLs, rawURL)
-		return nil
+	p2 := New(a, &Host{
+		OpenExternal: func(rawURL, _ string, _ bool) error {
+			newFallbackURLs = append(newFallbackURLs, rawURL)
+			return nil
+		},
+	})
+	if err := p2.Activate(nil); err != nil {
+		t.Fatal(err)
 	}
-	p.WireOpenURL()
-	// 普通链接仍走内置浏览器。
-	if err := a.Bus.OpenURL("https://rewired.example.com/inapp", "sess-ui-1", false); err != nil {
-		t.Fatalf("in-app OpenURL after rewire failed: %v", err)
+	t.Cleanup(func() { _ = p2.Deactivate(context.Background()) })
+	if err := p2.OpenURL("https://rewired.example.com/inapp", "sess-ui-1", false); err != nil {
+		t.Fatalf("in-app OpenURL failed: %v", err)
 	}
 	if len(newFallbackURLs) != 0 {
 		t.Fatalf("in-app url should not hit fallback, got %v", newFallbackURLs)
 	}
-	// Shift 强外链走新的 fallback，且不会无限递归。
-	if err := a.Bus.OpenURL("https://rewired.example.com/ext", "sess-ui-1", true); err != nil {
-		t.Fatalf("external OpenURL after rewire failed: %v", err)
+	if err := p2.OpenURL("https://rewired.example.com/ext", "sess-ui-1", true); err != nil {
+		t.Fatalf("external OpenURL failed: %v", err)
 	}
 	if len(newFallbackURLs) != 1 || newFallbackURLs[0] != "https://rewired.example.com/ext" {
 		t.Fatalf("expected new fallback invoked once, got %v", newFallbackURLs)
@@ -270,10 +267,8 @@ func TestBrowserNewTabShortcutFocusesAddressBarAndOpensNewTabOnEnter(t *testing.
 	}
 	p.startNewBlankTab(nil, "sess-ui-1")
 
-	p.uiMu.Lock()
 	focusedBefore := p.addrFocused["sess-ui-1"]
 	pendingBefore := p.pendingNewTab["sess-ui-1"]
-	p.uiMu.Unlock()
 	if !focusedBefore || !pendingBefore {
 		t.Fatalf("startNewBlankTab must mark addrFocused and pendingNewTab, got focused=%v pending=%v", focusedBefore, pendingBefore)
 	}
@@ -288,9 +283,7 @@ func TestBrowserNewTabShortcutFocusesAddressBarAndOpensNewTabOnEnter(t *testing.
 	}, 640, 720)
 	tester.Frame()
 
-	p.uiMu.Lock()
 	focusedAfter := p.addrFocused["sess-ui-1"]
-	p.uiMu.Unlock()
 	if focusedAfter {
 		t.Fatal("toolbar must consume addrFocused[sid] and call addrHandle.Focus(c)")
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -58,7 +59,7 @@ func TestPhase3AProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 		Tone:               "friendly",
 	}
 
-	proj := sidebarproj.AddProjectPath(&h.app.App, projDir)
+	proj := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	if proj == nil {
 		t.Fatal("添加项目目录失败")
 	}
@@ -76,10 +77,10 @@ func TestPhase3AProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 		}
 		h.app.PendingToasts = nil
 	}
-	sidebarproj.RefreshProjectConfigFor(&h.app.App, projDir)
+	sidebarproj.RefreshProjectConfigFor(&h.app.App, &h.app.sidebar.projects, projDir)
 	h.applyUntil("首次加载项目配置", func() bool {
 		collectToasts()
-		return h.app.ProjectCfgLoaded && h.app.ProjectCfgCWD == projDir
+		return h.app.Workspace.ProjectCfgLoaded && h.app.Workspace.ProjectCfgCWD == projDir
 	})
 	collectToasts()
 	firstToastCount := len(captured)
@@ -87,10 +88,10 @@ func TestPhase3AProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 		t.Fatalf("首进带 refused+loosened 的项目配置应弹出告警 Toast，got=%d (%+v)", firstToastCount, captured)
 	}
 
-	sidebarproj.RefreshProjectConfigFor(&h.app.App, projDir)
+	sidebarproj.RefreshProjectConfigFor(&h.app.App, &h.app.sidebar.projects, projDir)
 	h.applyUntil("重复刷新项目配置", func() bool {
 		collectToasts()
-		return h.app.ProjectCfgLoaded
+		return h.app.Workspace.ProjectCfgLoaded
 	})
 	collectToasts()
 	if len(captured) != firstToastCount {
@@ -98,13 +99,13 @@ func TestPhase3AProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 	}
 
 	// 2. 验证 7 类覆写：模型、思考深度、权限收紧、个性化深合并、重试策略。
-	if gotModel, ok := chatmodelmenu.ModelForSession(&h.app.App, ""); !ok || gotModel.Id != "p/proj-model" {
+	if gotModel, ok := chatmodelmenu.ModelForSession(&h.app.App, &h.app.chat.modelmenu, ""); !ok || gotModel.Id != "p/proj-model" {
 		t.Fatalf("空白会话应采用项目 defaultModel=p/proj-model，got=%+v ok=%v", gotModel, ok)
 	}
-	if gotEffort := chatmodelmenu.ThinkingEffortForSession(&h.app.App, ""); gotEffort != llm.ThinkingHigh {
+	if gotEffort := chatmodelmenu.ThinkingEffortForSession(&h.app.App, &h.app.chat.modelmenu, ""); gotEffort != llm.ThinkingHigh {
 		t.Fatalf("空白会话应采用项目 thinking=high，got=%q", gotEffort)
 	}
-	effPerm, promptCfg, retrySrc := h.app.resolveTurnProjectConfig(
+	effPerm, promptCfg, retrySrc := h.app.turns.ResolveTurnProjectConfig(
 		"sess-1", "", projDir, "Proj", h.app.GlobalProjectSnapshot(), agent.PermissionFull,
 	)
 	if effPerm != agent.PermissionAsk {
@@ -125,7 +126,7 @@ func TestPhase3AProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 	h.app.onMainWindowFocused()
 	h.applyUntil("修好配置后清除告警", func() bool {
 		collectToasts()
-		return h.app.ProjectCfgLoaded && len(h.app.ProjectCfg.Refused) == 0 && len(h.app.ProjectCfg.Loosened) == 0
+		return h.app.Workspace.ProjectCfgLoaded && len(h.app.Workspace.ProjectCfg.Refused) == 0 && len(h.app.Workspace.ProjectCfg.Loosened) == 0
 	})
 	if err := os.WriteFile(cfgPath, []byte(`{"apiKey":"again"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -133,7 +134,7 @@ func TestPhase3AProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 	h.app.onMainWindowFocused()
 	h.applyUntil("再次破坏配置后重新告警", func() bool {
 		collectToasts()
-		return h.app.ProjectCfgLoaded && len(h.app.ProjectCfg.Refused) == 1
+		return h.app.Workspace.ProjectCfgLoaded && len(h.app.Workspace.ProjectCfg.Refused) == 1
 	})
 	collectToasts()
 	if len(captured) <= firstToastCount {
@@ -178,7 +179,7 @@ func TestPhase3AShowSessionSkipsSyntheticMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.showSession(s.ID)
+	h.app.sessions.ShowSession(s.ID)
 	h.applyUntil("等待会话加载完成", func() bool {
 		v := h.app.Views[s.ID]
 		return v != nil && !v.Loading
@@ -200,10 +201,10 @@ func TestPhase3ARevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testin
 	ctx := context.Background()
 
 	// 1. 准备两套不同身份预设，选中 "coding" 绑定到原会话 s1。
-	if h.app.AgentRuntime.PromptPresets == nil {
-		h.app.AgentRuntime.PromptPresets = prompt.NewPresetStore(h.app.DataDir, nil)
+	if h.app.RT.PromptPresets == nil {
+		h.app.RT.PromptPresets = prompt.NewPresetStore(h.app.DataDir, nil)
 	}
-	ps := h.app.AgentRuntime.PromptPresets
+	ps := h.app.RT.PromptPresets
 	if err := ps.Select("coding"); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +224,7 @@ func TestPhase3ARevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testin
 		cur.Stop = &session.TurnStop{Reason: session.StopReasonAborted}
 	})
 
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载 s1", func() bool {
 		v := h.app.Views[s1.ID]
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -237,7 +238,7 @@ func TestPhase3ARevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testin
 	if err := ps.Select("general"); err != nil {
 		t.Fatal(err)
 	}
-	h.app.forkAtMessage(v1.Messages[1])
+	sessionops.ForkAtMessageFor(&h.app.App, "", v1.Messages[1], h.app.sessions.OpenSession)
 	h.applyUntil("等待分叉完成", func() bool { return h.app.CurrentID != "" && h.app.CurrentID != s1.ID })
 	forkedID := h.app.CurrentID
 	// 立刻遗忘原父会话身份，模拟随后删除原会话。
@@ -248,9 +249,9 @@ func TestPhase3ARevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testin
 	}
 
 	// 3. 切回 s1 并撤回至第 0 条（清空会话）：应同步清理内存 CompactionRuns/ContextEstimate/LastStop，并 Forget(s1) 使下轮采用最新全局 general 身份。
-	h.app.openSession(s1.ID)
-	h.app.RevertConfirm = &state.RevertConfirmState{SessionID: s1.ID, Seq: 0, Restore: "第一条消息"}
-	h.app.confirmRevertMessage(nil)
+	h.app.sessions.OpenSession(s1.ID)
+	h.app.Overlays.RevertConfirm = &state.RevertConfirmState{SessionID: s1.ID, Seq: 0, Restore: "第一条消息"}
+	sessionops.ConfirmRevertMessage(&h.app.App, nil)
 	h.applyUntil("等待撤回清空完成", func() bool { return !v1.Truncating && len(v1.Messages) == 0 })
 	if len(v1.CompactionRuns) != 0 || v1.ContextEstimate != nil || v1.LastStop != nil {
 		t.Fatalf("撤回至第 0 条后内存视图压缩/估算/停机残留必须同步清零：runs=%+v est=%+v stop=%+v", v1.CompactionRuns, v1.ContextEstimate, v1.LastStop)

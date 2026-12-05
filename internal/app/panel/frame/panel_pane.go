@@ -54,16 +54,16 @@ type sessionPanelSnap struct {
 }
 
 func (a *view) ensureSessionPanelState(sid string) *state.SessionPanelState {
-	if a.SessionPanels == nil {
-		a.SessionPanels = map[string]*state.SessionPanelState{}
+	if a.Panels.SessionPanels == nil {
+		a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
 	}
-	st := a.SessionPanels[sid]
+	st := a.Panels.SessionPanels[sid]
 	if st == nil {
 		st = &state.SessionPanelState{
 			Width:         a.Prefs.PanelWidth,
 			VerticalShare: paneDefaultShare,
 		}
-		a.SessionPanels[sid] = st
+		a.Panels.SessionPanels[sid] = st
 	}
 	if st.VerticalShare <= 0 {
 		st.VerticalShare = paneDefaultShare
@@ -79,19 +79,19 @@ func (a *view) snapshotSessionPanel(sid string) sessionPanelSnap {
 			w = a.Prefs.PanelWidth
 		}
 		return sessionPanelSnap{
-			open:      a.PanelOpen,
-			maximized: a.PanelHeader.Maximized && a.PanelOpen,
+			open:      a.Panels.PanelOpen,
+			maximized: a.Panels.PanelHeader.Maximized && a.Panels.PanelOpen,
 			width:     w,
 			vertShare: st.VerticalShare,
-			tabs:      a.PanelTabs,
-			activeID:  a.ActivePanelTabID,
+			tabs:      a.Panels.PanelTabs,
+			activeID:  a.Panels.ActivePanelTabID,
 			live:      st,
 		}
 	}
-	if a.SessionPanels == nil {
+	if a.Panels.SessionPanels == nil {
 		return sessionPanelSnap{vertShare: paneDefaultShare}
 	}
-	st := a.SessionPanels[sid]
+	st := a.Panels.SessionPanels[sid]
 	if st == nil {
 		return sessionPanelSnap{vertShare: paneDefaultShare}
 	}
@@ -220,7 +220,7 @@ func (a *view) buildPanePanelHeader(
 		}
 	}
 
-	tabScroll := &a.PanelTabScroll
+	tabScroll := &a.Panels.PanelTabScroll
 	if !focused && snap.live != nil {
 		tabScroll = &snap.live.TabScroll
 	}
@@ -245,8 +245,8 @@ func (a *view) buildPanePanelHeader(
 			var btnHandle *ui.Handle
 			activeMenu := false
 			if focused {
-				btnHandle = &a.PanelAddBtnHandle
-				activeMenu = a.PanelAddMenuOpen
+				btnHandle = &a.Panels.PanelAddBtnHandle
+				activeMenu = a.Panels.PanelAddMenuOpen
 			}
 			kit.IconButton(c, p, kit.IconButtonSpec{
 				Key:         keyPrefix + "panel-add-tab",
@@ -263,12 +263,12 @@ func (a *view) buildPanePanelHeader(
 				Handle:      btnHandle,
 				OnClick: func() {
 					ensureFocus()
-					next := !a.PanelAddMenuOpen
+					next := !a.Panels.PanelAddMenuOpen
 					a.CloseTransientPopovers()
-					a.PanelAddMenuOpen = next
-					a.PanelAddMenuIdx = -1
+					a.Panels.PanelAddMenuOpen = next
+					a.Panels.PanelAddMenuIdx = -1
 					if next {
-						a.PanelAddMenuHandle.Focus(c)
+						a.Panels.PanelAddMenuHandle.Focus(c)
 					}
 				},
 			})
@@ -282,7 +282,7 @@ func (a *view) buildPanePanelHeader(
 			popID := active.Id
 			a.panelTopActionButton(c, keyPrefix+"panel-popout-tab", m.PanelPopoutLabel(), icons.ExternalLink, p, func() {
 				ensureFocus()
-				a.Bus.PopoutPanelTab(c, popID)
+				a.host.PopoutPanelTab(c, popID)
 			})
 		}
 		if showFullScreen {

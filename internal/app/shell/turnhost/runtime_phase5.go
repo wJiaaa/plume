@@ -25,18 +25,18 @@ import (
 )
 
 // InitPhase5Runtime 初始化并注入 Phase 5 全部核心运行时，并挂接会话删除/截断自动清理钩子。
-func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID, payload string)) {
+func InitPhase5Runtime(s *state.App, reg *agent.Registry, termHost *panelterminal.Host, deliver func(sessionID, payload string)) {
 	if s == nil {
 		return
 	}
 	notifyUI := func(sessionID string) {
-		if s.Update != nil {
-			s.Update(func() {})
+		if s.RT.HasDispatch() {
+			s.RT.Dispatch(func() {})
 		}
 	}
-	bgMgr := bgjobs.NewManager(s.AgentRuntime.ScratchMgr, func(sessionID, jobID, payload string) {
-		if s.Agent != nil {
-			s.Agent.RecordBackgroundDelivery(sessionID, jobID, "background job delivery", payload)
+	bgMgr := bgjobs.NewManager(s.RT.ScratchMgr, func(sessionID, jobID, payload string) {
+		if s.RT.Agent != nil {
+			s.RT.Agent.RecordBackgroundDelivery(sessionID, jobID, "background job delivery", payload)
 		}
 		if deliver != nil {
 			deliver(sessionID, payload)
@@ -45,12 +45,12 @@ func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID
 	}, notifyUI)
 
 	wakeMgr := wakeups.NewManager(func(ev wakeups.FireEvent) {
-		if s.Agent != nil {
+		if s.RT.Agent != nil {
 			summary := strings.TrimSpace(ev.Entry.Reason)
 			if summary == "" {
 				summary = "scheduled wakeup"
 			}
-			s.Agent.RecordBackgroundDelivery(ev.Entry.SessionID, ev.Entry.ID, summary, ev.Payload)
+			s.RT.Agent.RecordBackgroundDelivery(ev.Entry.SessionID, ev.Entry.ID, summary, ev.Payload)
 		}
 		if deliver != nil {
 			deliver(ev.Entry.SessionID, ev.Payload)
@@ -70,19 +70,19 @@ func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID
 		}
 		scriptStore = corescripts.NewStore(s.DataDir)
 	}
-	termExec := panelterminal.NewTerminalExecutor(s)
+	termExec := panelterminal.NewTerminalExecutor(s, termHost)
 	termExec.SetOnTabExit(func(sessionID, tabID string, _ int) {
 		clearRunningScriptForTab(s, sessionID, tabID)
 	})
 
-	s.AgentRuntime.BgJobs = bgMgr
-	s.AgentRuntime.Wakeups = wakeMgr
-	s.AgentRuntime.Diagnostics = diagStore
-	s.AgentRuntime.Scripts = scriptStore
-	s.AgentRuntime.TermExec = termExec
-	s.AgentRuntime.WorktreeInit = &corescripts.DefaultWorktreeInitRunner{Store: scriptStore, Executor: termExec}
+	s.RT.BgJobs = bgMgr
+	s.RT.Wakeups = wakeMgr
+	s.RT.Diagnostics = diagStore
+	s.RT.Scripts = scriptStore
+	s.RT.TermExec = termExec
+	s.RT.WorktreeInit = &corescripts.DefaultWorktreeInitRunner{Store: scriptStore, Executor: termExec}
 	s.AgentRuntime.SetupBar.OnOpenTerminal = func(sessionID, tabID string) { RevealProjectScript(s, sessionID, tabID) }
-	s.AgentRuntime.EnvRegistry = envreg.NewDefaultRegistry()
+	s.RT.EnvRegistry = envreg.NewDefaultRegistry()
 	if s.AgentRuntime.RunningScripts == nil {
 		s.AgentRuntime.RunningScripts = map[string]*envreg.RunningScriptInfo{}
 	}
@@ -90,16 +90,16 @@ func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID
 	if reg != nil {
 		toolsruntime.Register(reg, toolsruntime.Deps{BgJobs: bgMgr, Wakeups: wakeMgr})
 	}
-	if s.Agent != nil {
-		s.Agent.SetBgJobs(bgMgr)
-		s.Agent.SetWakeups(wakeMgr)
+	if s.RT.Agent != nil {
+		s.RT.Agent.SetBgJobs(bgMgr)
+		s.RT.Agent.SetWakeups(wakeMgr)
 		if diagStore != nil {
-			s.Agent.SetDiagnostics(diagStore)
+			s.RT.Agent.SetDiagnostics(diagStore)
 		}
 	}
 
-	if s.Store != nil {
-		s.Store.OnDeleted(func(sessionID string) {
+	if s.RT.Store != nil {
+		s.RT.Store.OnDeleted(func(sessionID string) {
 			bgMgr.TerminateSession(sessionID)
 			wakeMgr.CancelSession(sessionID)
 			if diagStore != nil {
@@ -109,7 +109,7 @@ func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID
 			}
 			termExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
 		})
-		s.Store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
+		s.RT.Store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 			if len(removedToolCallIDs) > 0 {
 				idSet := make(map[string]bool, len(removedToolCallIDs))
 				for _, id := range removedToolCallIDs {
@@ -122,7 +122,7 @@ func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID
 			}
 			if diagStore != nil {
 				var cutoffMs int64
-				if msgs, err := s.Store.Messages(context.Background(), sessionID); err == nil && len(msgs) > 0 {
+				if msgs, err := s.RT.Store.Messages(context.Background(), sessionID); err == nil && len(msgs) > 0 {
 					last := msgs[len(msgs)-1]
 					if last.FinishedAt > 0 {
 						cutoffMs = last.FinishedAt + 1
@@ -138,9 +138,9 @@ func InitPhase5Runtime(s *state.App, reg *agent.Registry, deliver func(sessionID
 	}
 }
 
-// PruneOrphanDiagnostics 在应用启动期异步清理 diagnostics.db 中孤儿会话的残留记录。
-func PruneOrphanDiagnostics(s *state.App, alive []string) {
-	if s == nil || s.AgentRuntime.Diagnostics == nil {
+// PruneOrphanDiagnostics 在应用启动期异步清理 diagnostics.db 中孤儿会话的残留记录（只接并发安全的 *state.Runtime）。
+func PruneOrphanDiagnostics(rt *state.Runtime, alive []string) {
+	if rt == nil || rt.Diagnostics == nil {
 		return
 	}
 	keep := make(map[string]bool, len(alive))
@@ -149,7 +149,7 @@ func PruneOrphanDiagnostics(s *state.App, alive []string) {
 			keep[id] = true
 		}
 	}
-	if err := s.AgentRuntime.Diagnostics.KeepOnly(keep); err != nil {
+	if err := rt.Diagnostics.KeepOnly(keep); err != nil {
 		log.Printf("plume: prune orphan diagnostics failed: %v", err)
 	}
 }
@@ -159,14 +159,14 @@ func ClosePhase5Runtime(s *state.App) {
 	if s == nil {
 		return
 	}
-	if s.AgentRuntime.BgJobs != nil {
-		s.AgentRuntime.BgJobs.CloseAll()
+	if s.RT.BgJobs != nil {
+		s.RT.BgJobs.CloseAll()
 	}
-	if s.AgentRuntime.Wakeups != nil {
-		s.AgentRuntime.Wakeups.Close()
+	if s.RT.Wakeups != nil {
+		s.RT.Wakeups.Close()
 	}
-	if s.AgentRuntime.Diagnostics != nil {
-		if err := s.AgentRuntime.Diagnostics.Close(); err != nil {
+	if s.RT.Diagnostics != nil {
+		if err := s.RT.Diagnostics.Close(); err != nil {
 			log.Printf("plume: close diagnostics.db failed: %v", err)
 		}
 	}
@@ -177,12 +177,12 @@ func StopSessionRuntime(s *state.App, sessionID string) int {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return 0
 	}
-	s.AgentRuntime.OnSessionStopped(sessionID)
-	if s.AgentRuntime.BgJobs != nil {
-		s.AgentRuntime.BgJobs.StopSession(sessionID)
+	s.RT.OnSessionStopped(sessionID)
+	if s.RT.BgJobs != nil {
+		s.RT.BgJobs.StopSession(sessionID)
 	}
-	if s.AgentRuntime.Wakeups != nil {
-		return s.AgentRuntime.Wakeups.CancelSession(sessionID)
+	if s.RT.Wakeups != nil {
+		return s.RT.Wakeups.CancelSession(sessionID)
 	}
 	return 0
 }
@@ -194,18 +194,18 @@ func OnSessionArchivedRuntime(s *state.App, sessionID string) {
 		return
 	}
 	cwd := s.SessionCWD(sessionID)
-	if s.AgentRuntime.TermExec != nil {
-		if imm, ok := s.AgentRuntime.TermExec.(interface{ CloseByTagImmediate(sessionID, tag string) }); ok {
+	if s.RT.TermExec != nil {
+		if imm, ok := s.RT.TermExec.(interface{ CloseByTagImmediate(sessionID, tag string) }); ok {
 			imm.CloseByTagImmediate(sessionID, corescripts.StopOnArchiveTag)
 		} else {
-			s.AgentRuntime.TermExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
+			s.RT.TermExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
 		}
 	}
-	if s.AgentRuntime.BgJobs != nil {
-		s.AgentRuntime.BgJobs.StopSession(sessionID)
+	if s.RT.BgJobs != nil {
+		s.RT.BgJobs.StopSession(sessionID)
 	}
-	if s.AgentRuntime.Wakeups != nil {
-		s.AgentRuntime.Wakeups.CancelSession(sessionID)
+	if s.RT.Wakeups != nil {
+		s.RT.Wakeups.CancelSession(sessionID)
 	}
 	s.AgentRuntime.Elicitation.CancelSession(sessionID)
 	clearRunningScriptForTab(s, sessionID, "")
@@ -242,10 +242,10 @@ func clearRunningScriptForTab(s *state.App, sessionID, tabID string) {
 // RunProjectScript 在当前会话托管终端中运行指定项目脚本（UI 主线程走 RunFromUIWithExit 零死锁，
 // 退出时经 onExit 回调自动清理 RunningScripts[sid]），记录上次运行并按配置自动打开预览地址。
 func RunProjectScript(s *state.App, _ *ui.Context, sessionID, projectID, cwd, scriptID string) {
-	if s == nil || s.AgentRuntime.Scripts == nil || s.AgentRuntime.TermExec == nil {
+	if s == nil || s.RT.Scripts == nil || s.RT.TermExec == nil {
 		return
 	}
-	list, _ := s.AgentRuntime.Scripts.EffectiveForProject(projectID)
+	list, _ := s.RT.Scripts.EffectiveForProject(projectID)
 	var target *corescripts.ProjectScript
 	for i := range list {
 		if list[i].ID == scriptID {
@@ -261,7 +261,7 @@ func RunProjectScript(s *state.App, _ *ui.Context, sessionID, projectID, cwd, sc
 	if proj := s.ProjectForSession(sessionID); proj != nil && strings.TrimSpace(proj.Path) != "" {
 		projectRoot = proj.Path
 	}
-	ctx := s.LifeCtx
+	ctx := s.RT.LifeCtx
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -284,16 +284,16 @@ func RunProjectScript(s *state.App, _ *ui.Context, sessionID, projectID, cwd, sc
 		res bgjobs.TerminalRunResult
 		err error
 	)
-	if runner, ok := s.AgentRuntime.TermExec.(uiScriptRunner); ok {
+	if runner, ok := s.RT.TermExec.(uiScriptRunner); ok {
 		res, err = runner.RunFromUIWithExit(ctx, opts, onExit)
 	} else {
-		res, err = corescripts.RunScript(ctx, s.AgentRuntime.TermExec, sessionID, projectRoot, cwd, *target, true)
+		res, err = corescripts.RunScript(ctx, s.RT.TermExec, sessionID, projectRoot, cwd, *target, true)
 	}
 	if err != nil {
 		s.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return
 	}
-	if err := s.AgentRuntime.Scripts.RecordLastRun(projectID, target.ID); err != nil {
+	if err := s.RT.Scripts.RecordLastRun(projectID, target.ID); err != nil {
 		log.Printf("plume: record last run script failed: %v", err)
 	}
 	if s.AgentRuntime.RunningScripts == nil {
@@ -317,13 +317,13 @@ func StopProjectScript(s *state.App, sessionID, jobID string) {
 	if s == nil || sessionID == "" {
 		return
 	}
-	if jobID != "" && s.AgentRuntime.TermExec != nil {
+	if jobID != "" && s.RT.TermExec != nil {
 		var err error
-		if st, ok := s.AgentRuntime.TermExec.(interface {
+		if st, ok := s.RT.TermExec.(interface {
 			StopTabImmediate(sessionID, tabID string) error
 		}); ok {
 			err = st.StopTabImmediate(sessionID, jobID)
-		} else if st, ok := s.AgentRuntime.TermExec.(interface {
+		} else if st, ok := s.RT.TermExec.(interface {
 			StopTab(sessionID, tabID string) error
 		}); ok {
 			err = st.StopTab(sessionID, jobID)
@@ -334,34 +334,34 @@ func StopProjectScript(s *state.App, sessionID, jobID string) {
 		}
 	}
 	clearRunningScriptForTab(s, sessionID, jobID)
-	if s.Update != nil {
-		s.Update(func() {})
+	if s.RT.HasDispatch() {
+		s.RT.Dispatch(func() {})
 	}
 }
 
 // RevealProjectScript 在 UI 主线程无死锁切换至指定会话项目脚本所在的托管终端标签。
 func RevealProjectScript(s *state.App, sessionID, jobID string) {
-	if s == nil || s.AgentRuntime.TermExec == nil || strings.TrimSpace(jobID) == "" {
+	if s == nil || s.RT.TermExec == nil || strings.TrimSpace(jobID) == "" {
 		return
 	}
-	if r, ok := s.AgentRuntime.TermExec.(interface{ RevealTab(sessionID, tabID string) }); ok {
+	if r, ok := s.RT.TermExec.(interface{ RevealTab(sessionID, tabID string) }); ok {
 		r.RevealTab(sessionID, jobID)
 		return
 	}
-	s.AgentRuntime.TermExec.Reveal(sessionID, jobID)
+	s.RT.TermExec.Reveal(sessionID, jobID)
 }
 
 // RunWorktreeInitForSession 为新创建的工作树会话执行初始化脚本，并将同步等待条状态实时同步到 SetupBar。
 func RunWorktreeInitForSession(s *state.App, ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error) {
-	if s == nil || s.AgentRuntime.WorktreeInit == nil {
+	if s == nil || s.RT.WorktreeInit == nil {
 		return corescripts.WorktreeInitOutcome{}, nil
 	}
 	if ctx == nil {
-		if ctx = s.LifeCtx; ctx == nil {
+		if ctx = s.RT.LifeCtx; ctx == nil {
 			ctx = context.Background()
 		}
 	}
-	out, err := s.AgentRuntime.WorktreeInit.RunWorktreeInit(ctx, req, func(st corescripts.SetupBarState) {
+	out, err := s.RT.WorktreeInit.RunWorktreeInit(ctx, req, func(st corescripts.SetupBarState) {
 		postUI(s, func() { s.AgentRuntime.SetupBar.ApplyFromCore(st, time.Now()) })
 	})
 	if out.NoticeMsg != "" {
@@ -386,10 +386,10 @@ func NotifyStoppedWithWakeups(s *state.App, canceled int) {
 
 // TruncateDiagnosticsAfter 同步截断指定时间点之后的诊断轨迹。
 func TruncateDiagnosticsAfter(s *state.App, sessionID string, cutoff time.Time) {
-	if s == nil || s.AgentRuntime.Diagnostics == nil || sessionID == "" || cutoff.IsZero() {
+	if s == nil || s.RT.Diagnostics == nil || sessionID == "" || cutoff.IsZero() {
 		return
 	}
-	if err := s.AgentRuntime.Diagnostics.TruncateAfter(sessionID, cutoff.UnixMilli()); err != nil {
+	if err := s.RT.Diagnostics.TruncateAfter(sessionID, cutoff.UnixMilli()); err != nil {
 		log.Printf("plume: truncate diagnostics failed: %v", err)
 	}
 }

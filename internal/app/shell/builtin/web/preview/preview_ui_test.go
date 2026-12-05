@@ -32,7 +32,7 @@ func newPreviewTestHarness(t *testing.T) (*state.App, *Plugin, *[]string, *bool)
 	focused := true
 	a := &state.App{
 		DataDir:   dir,
-		LifeCtx:   context.Background(),
+		RT:        state.NewRuntime(state.RuntimeOptions{DataDir: dir}),
 		CurrentID: "sess-p1",
 		Prefs:     state.DefaultPreferences(),
 		Sessions: []session.Summary{
@@ -44,11 +44,12 @@ func newPreviewTestHarness(t *testing.T) (*state.App, *Plugin, *[]string, *bool)
 			"sess-ro": {Id: "sess-ro"},
 		},
 	}
-	a.IsWindowFocused = func() bool { return focused }
-	a.Bus.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-		sent = append(sent, rawText)
-	}
-	p := New(a)
+	a.Host.IsWindowFocused = func() bool { return focused }
+	p := New(a, &Host{
+		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+			sent = append(sent, rawText)
+		},
+	})
 	if err := p.Activate(nil); err != nil {
 		t.Fatalf("Activate failed: %v", err)
 	}
@@ -260,12 +261,8 @@ func TestPreviewCardStreamingDraftPanelMoveBlurPauseDebounceAndTweakSend(t *test
 	}
 
 	// 4. 旋钮调参不会自动发模型，仅点「发送修改」才发送。
-	p.HostManager().mu.Lock()
-	rt := p.HostManager().ensureCardLocked(snap.ID)
-	rt.tweakValues["radius"] = 16.0
-	rt.tweakDirty = true
-	rt.tweakOpen = true
-	p.HostManager().mu.Unlock()
+	p.HostManager().updateTweakValue(snap.ID, "radius", 16.0)
+	p.HostManager().setTweakOpen(snap.ID, true)
 	if len(*sent) != 0 {
 		t.Fatal("tweaking parameters alone must NOT send to model")
 	}

@@ -28,7 +28,7 @@ func (a *view) isSidebarDragging() bool {
 }
 
 func (a *view) hasHoverCardBlocker() bool {
-	return a.Bus.HasAnyOverlayOpen() || a.HasProjectDialog() || a.isSidebarDragging()
+	return a.host.HasAnyOverlayOpen() || a.HasProjectDialog() || a.isSidebarDragging()
 }
 
 // beginSidebarHoverCardFrame 在每帧构建侧栏前检查滚动变化和阻断浮层，并重置本帧悬停标记。
@@ -51,7 +51,7 @@ func (a *view) trackSidebarHoverCard(c *ui.Context, kind state.SidebarHoverCardK
 	if id == "" || rect.W <= 0 || rect.H <= 0 || a.hasHoverCardBlocker() {
 		return
 	}
-	if a.IsWindowFocused != nil && !a.IsWindowFocused() {
+	if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
 		a.DismissSidebarHoverCard()
 		return
 	}
@@ -71,7 +71,7 @@ func (a *view) trackSidebarHoverCard(c *ui.Context, kind state.SidebarHoverCardK
 // buildSidebarHoverCard 结算悬停计时并在 Overlay 中渲染会话悬停卡或项目悬停卡。
 func (a *view) buildSidebarHoverCard(c *ui.Context, p theme.Palette, topInset float32) {
 	hc := &a.SessionList.HoverCard
-	if a.hasHoverCardBlocker() || (a.IsWindowFocused != nil && !a.IsWindowFocused()) {
+	if a.hasHoverCardBlocker() || (a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused()) {
 		a.DismissSidebarHoverCard()
 		return
 	}
@@ -169,7 +169,7 @@ func (a *view) buildSessionHoverCard(
 		}
 	}
 
-	costStr, priced := FormatSessionSpendOrEstimate(stats, spend, hasSpend, a.Bus.AllDisplayProviders(), m)
+	costStr, priced := FormatSessionSpendOrEstimate(stats, spend, hasSpend, a.host.AllDisplayProviders(), m)
 	fresh := sessionFreshTokens(stats)
 	cacheRate := FormatCardCacheRate(stats.Reply)
 	turnsStr := "–"

@@ -17,6 +17,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskbridge "plume/internal/app/desktop/bridge"
+	deskmedia "plume/internal/app/desktop/media"
+	panelterminal "plume/internal/app/panel/terminal"
+	setstorage "plume/internal/app/settings/storage"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -56,8 +64,8 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 	now := time.Now().UnixMilli()
 	s1 := seedTestSession(t, h, "会话一", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "一"}}, Timestamp: now - 2000}})
 	s2 := seedTestSession(t, h, "会话二", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "二"}}, Timestamp: now - 1000}})
-	h.app.openSession(s1.ID)
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s1.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.settle()
 
 	// 点击顶行纯文本标题本身不弹菜单（仅用于显示与拖窗），点击右侧 28×28 的「⋯」按钮才打开下拉会话菜单。
@@ -175,13 +183,13 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 	if _, ok := h.tester.Find("会话操作"); ok {
 		t.Fatal("新对话欢迎页不应显示顶行会话操作按钮")
 	}
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.settle()
 	if _, ok := h.tester.Find("会话选项"); ok {
 		t.Fatal("切回会话不应带回旧菜单")
 	}
-	h.app.openSession(s1.ID)
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s1.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.settle()
 
 	// 键盘快捷键与鼠标侧键后退/前进。
@@ -214,7 +222,7 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 }
 
 func TestCodeBlockRunInTerminal(t *testing.T) {
-	if got := cleanShellCommand("# 注释\n$ echo hi\n  ls -la\n"); got != "echo hi\nls -la" {
+	if got := panelterminal.CleanShellCommand("# 注释\n$ echo hi\n  ls -la\n"); got != "echo hi\nls -la" {
 		t.Fatalf("cleanShellCommand 异常：%q", got)
 	}
 
@@ -224,7 +232,7 @@ func TestCodeBlockRunInTerminal(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "给条命令"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "```bash\n$ echo plume-run-ok\n```"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载消息", func() bool {
 		v := h.app.Views[s.ID]
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -235,7 +243,7 @@ func TestCodeBlockRunInTerminal(t *testing.T) {
 		t.Fatalf("找不到 shell 代码块的在终端运行按钮：%v", err)
 	}
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Term == nil {
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Term == nil {
 		t.Fatal("点击在终端运行后应打开右侧终端面板")
 	}
 }
@@ -243,7 +251,7 @@ func TestCodeBlockRunInTerminal(t *testing.T) {
 func TestThinkingBlockRetryContextMeterAndContinue(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	h.app.chooseModel(0) // 模型 A，400K 上下文
+	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0) // 模型 A，400K 上下文
 	h.app.Prefs.ThinkingEffort = string(llm.ThinkingMedium)
 	h.app.Prefs.ShowThinking = true
 
@@ -341,7 +349,7 @@ func TestEditRevertForkAndQuote(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "原始问题"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "原始回答内容"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载消息", func() bool {
 		v := h.app.Views[s.ID]
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -349,24 +357,24 @@ func TestEditRevertForkAndQuote(t *testing.T) {
 	h.settle()
 
 	// 引用回复到输入框（多引用签 + 点击预览弹层）。
-	h.app.quoteMessage(&ui.Context{}, h.app.Views[s.ID].Messages[1])
+	h.app.sessions.QuoteMessage(&ui.Context{}, h.app.Views[s.ID].Messages[1])
 	h.settle()
-	if len(h.app.Quotes) != 1 || !strings.Contains(h.app.Quotes[0].Text, "原始回答内容") || !h.tester.HasText("原始回答内容") {
-		t.Fatalf("引用芯片未生效：quotes=%+v", h.app.Quotes)
+	if len(h.app.Composer.Quotes) != 1 || !strings.Contains(h.app.Composer.Quotes[0].Text, "原始回答内容") || !h.tester.HasText("原始回答内容") {
+		t.Fatalf("引用芯片未生效：quotes=%+v", h.app.Composer.Quotes)
 	}
 
 	// 从回复分叉会话。
-	h.app.forkAtMessage(h.app.Views[s.ID].Messages[1])
+	sessionops.ForkAtMessageFor(&h.app.App, "", h.app.Views[s.ID].Messages[1], h.app.sessions.OpenSession)
 	h.applyUntil("分叉完成", func() bool { return h.app.CurrentID != s.ID && h.app.CurrentID != "" })
 	forkedID := h.app.CurrentID
-	if got := h.app.sessionTitleByID(forkedID); !strings.HasSuffix(got, "（分叉）") {
+	if got := h.app.sessions.SessionTitleByID(forkedID); !strings.HasSuffix(got, "（分叉）") {
 		t.Fatalf("分叉会话标题异常：%q", got)
 	}
 
 	// 回到原会话并测试撤回确认框。
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.settle()
-	h.app.openRevertConfirm(h.app.Views[s.ID].Messages[0])
+	sessionops.OpenRevertConfirmFor(&h.app.App, "", h.app.Views[s.ID].Messages[0])
 	h.settle()
 	if !h.tester.HasText("撤销这轮对话？") {
 		t.Fatalf("应弹出撤销确认框，画面上是 %q", h.tester.Texts())
@@ -379,8 +387,8 @@ func TestEditRevertForkAndQuote(t *testing.T) {
 		return len(msgs) == 0
 	})
 	h.settle()
-	if h.app.Input != "原始问题" {
-		t.Fatalf("撤回后原文应放回输入框，实际 %q", h.app.Input)
+	if h.app.Composer.Input != "原始问题" {
+		t.Fatalf("撤回后原文应放回输入框，实际 %q", h.app.Composer.Input)
 	}
 }
 
@@ -409,8 +417,8 @@ func TestQueueAutoDrainAndSendNow(t *testing.T) {
 	sid := h.app.CurrentID
 
 	// 运行期间再发两条 -> 依次进入队列。
-	h.app.sendMessage("排队一", nil, "")
-	h.app.sendMessage("排队二", nil, "")
+	h.app.turns.SendMessage("排队一", nil, "")
+	h.app.turns.SendMessage("排队二", nil, "")
 	h.settle()
 	if len(h.app.Views[sid].Queue) != 2 || !h.tester.HasText("排队一") || !h.tester.HasText("排队二") {
 		t.Fatalf("运行期间发送应加入排队条：queue=%+v texts=%q", h.app.Views[sid].Queue, h.tester.Texts())
@@ -418,7 +426,7 @@ func TestQueueAutoDrainAndSendNow(t *testing.T) {
 
 	// 对「排队二」点「现在就发」：打断第一条并直接发出排队二。
 	q2ID := h.app.Views[sid].Queue[1].ID
-	h.app.sendQueueItemNow(h.app.Views[sid], q2ID)
+	h.app.turns.SendQueueItemNow(h.app.Views[sid], q2ID)
 	h.applyUntil("切换执行排队二", func() bool {
 		return len(h.app.Views[sid].Messages) >= 4 && h.app.Views[sid].Messages[2].Text == "排队二"
 	})
@@ -455,65 +463,65 @@ func TestAttachmentsPerSessionDraftAndInputHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	pngBytes := makeTinyPNG(t)
-	h.app.ReadClipboardImage = func() []byte { return pngBytes }
+	h.app.Host.ReadClipboardImage = func() []byte { return pngBytes }
 
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载 s1", func() bool { return h.app.Views[s1.ID] != nil && !h.app.Views[s1.ID].Loading })
-	h.app.attachFilePaths([]string{txtPath})
-	if !h.app.tryPasteClipboardImage() {
+	h.app.sessions.AttachFilePaths([]string{txtPath})
+	if !h.app.sessions.TryPasteClipboardImage() {
 		t.Fatal("应成功粘贴剪贴板图片")
 	}
-	h.app.Input = "未发草稿"
+	h.app.Composer.Input = "未发草稿"
 	h.settle()
-	if len(h.app.Attachments) != 2 {
-		t.Fatalf("应挂上 2 个附件，实际 %d", len(h.app.Attachments))
+	if len(h.app.Composer.Attachments) != 2 {
+		t.Fatalf("应挂上 2 个附件，实际 %d", len(h.app.Composer.Attachments))
 	}
 
 	// 切换到 s2 再切回 s1：未发草稿和附件不丢。
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.tester.Frame()
-	if h.app.Input != "" || len(h.app.Attachments) != 0 {
-		t.Fatalf("切到 s2 后输入框应为空：input=%q atts=%d", h.app.Input, len(h.app.Attachments))
+	if h.app.Composer.Input != "" || len(h.app.Composer.Attachments) != 0 {
+		t.Fatalf("切到 s2 后输入框应为空：input=%q atts=%d", h.app.Composer.Input, len(h.app.Composer.Attachments))
 	}
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.tester.Frame()
-	if h.app.Input != "未发草稿" || len(h.app.Attachments) != 2 {
-		t.Fatalf("切回 s1 应恢复草稿与附件：input=%q atts=%d", h.app.Input, len(h.app.Attachments))
+	if h.app.Composer.Input != "未发草稿" || len(h.app.Composer.Attachments) != 2 {
+		t.Fatalf("切回 s1 应恢复草稿与附件：input=%q atts=%d", h.app.Composer.Input, len(h.app.Composer.Attachments))
 	}
 
 	// 验证 composeOutgoingPayload 正确组装引文、文本附件和图片。
-	outText, outImgs := composeOutgoingPayload(h.app.Input, "引文", h.app.Attachments)
+	outText, outImgs := deskmedia.ComposeOutgoingPayload(h.app.Composer.Input, "引文", h.app.Composer.Attachments)
 	if !strings.Contains(outText, "> 引文") || !strings.Contains(outText, "hello attachment") || len(outImgs) != 1 {
 		t.Fatalf("composeOutgoingPayload 异常：text=%q imgs=%+v", outText, outImgs)
 	}
 
 	// 清空草稿和附件，测试 ↑/↓ 翻阅输入历史。
-	h.app.Input = ""
-	h.app.Attachments = nil
-	h.app.PendingFocus = true
+	h.app.Composer.Input = ""
+	h.app.Composer.Attachments = nil
+	h.app.Composer.PendingFocus = true
 	h.settle()
 	h.tester.Key(0, ui.KeyUp)
 	h.tester.Frame()
-	if h.app.Input != "历史问二" {
-		t.Fatalf("按 ↑ 应翻出最近一条提问，实际 %q", h.app.Input)
+	if h.app.Composer.Input != "历史问二" {
+		t.Fatalf("按 ↑ 应翻出最近一条提问，实际 %q", h.app.Composer.Input)
 	}
 	h.tester.Key(0, ui.KeyUp)
 	h.tester.Frame()
-	if h.app.Input != "历史问一" {
-		t.Fatalf("再按 ↑ 应翻出更早提问，实际 %q", h.app.Input)
+	if h.app.Composer.Input != "历史问一" {
+		t.Fatalf("再按 ↑ 应翻出更早提问，实际 %q", h.app.Composer.Input)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
-	if h.app.Input != "" || h.app.InputHistoryCursor != -1 {
-		t.Fatalf("按 Esc 应退出历史浏览并清空，实际 input=%q cursor=%d", h.app.Input, h.app.InputHistoryCursor)
+	if h.app.Composer.Input != "" || h.app.Composer.InputHistoryCursor != -1 {
+		t.Fatalf("按 Esc 应退出历史浏览并清空，实际 input=%q cursor=%d", h.app.Composer.Input, h.app.Composer.InputHistoryCursor)
 	}
 }
 
 func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
-	if sid, ok := parseDeepLinkSessionID("plume://open-session?id=abc-123"); !ok || sid != "abc-123" {
+	if sid, ok := deskbridge.ParseDeepLinkSessionID("plume://open-session?id=abc-123"); !ok || sid != "abc-123" {
 		t.Fatalf("深链解析失败：sid=%q ok=%v", sid, ok)
 	}
-	if _, ok := parseDeepLinkSessionID("https://example.com/open-session?id=1"); ok {
+	if _, ok := deskbridge.ParseDeepLinkSessionID("https://example.com/open-session?id=1"); ok {
 		t.Fatal("非法 scheme 不应通过深链解析")
 	}
 
@@ -523,30 +531,30 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	s1 := seedTestSession(t, h, "命令面板目标会话", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "1"}}, Timestamp: now - 2000}})
 	sArch1 := seedTestSession(t, h, "旧归档阿尔法", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "a"}}, Timestamp: now - 4000}})
 	sArch2 := seedTestSession(t, h, "旧归档贝塔", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "b"}}, Timestamp: now - 3000}})
-	h.app.setSessionArchived(sArch1.ID, true)
-	h.app.setSessionArchived(sArch2.ID, true)
-	h.app.setSessionActivity(s1.ID, activityDone)
+	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, sArch1.ID, true)
+	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, sArch2.ID, true)
+	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, state.ActivityDone)
 	h.settle()
 
 	// Cmd+K 打开命令面板并按关键字跳转到目标会话。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	if !h.app.CmdKOpen {
+	if !h.app.Overlays.CmdKOpen {
 		t.Fatal("按 Cmd+K 应打开命令面板")
 	}
-	h.app.CmdKQuery = "命令面板目标"
+	h.app.Overlays.CmdKQuery = "命令面板目标"
 	h.tester.Frame()
 	if err := h.tester.Click("命令面板目标会话"); err != nil {
 		t.Fatalf("命令面板应筛出目标会话：%v", err)
 	}
 	h.settle()
-	if h.app.CurrentID != s1.ID || h.app.CmdKOpen {
-		t.Fatalf("点击命令面板项应切换会话并关闭面板：current=%q open=%v", h.app.CurrentID, h.app.CmdKOpen)
+	if h.app.CurrentID != s1.ID || h.app.Overlays.CmdKOpen {
+		t.Fatalf("点击命令面板项应切换会话并关闭面板：current=%q open=%v", h.app.CurrentID, h.app.Overlays.CmdKOpen)
 	}
 
 	// 通知铃菜单：展示待查看会话并点击跳转。
-	h.app.openSession("")
-	h.app.setSessionActivity(s1.ID, activityFailed)
+	h.app.sessions.OpenSession("")
+	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, state.ActivityFailed)
 	h.settle()
 	if err := h.tester.Click("通知"); err != nil {
 		t.Fatal(err)
@@ -559,34 +567,34 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.CurrentID != s1.ID || h.app.SessionActivity(s1.ID) != activityNone {
+	if h.app.CurrentID != s1.ID || h.app.SessionActivity(s1.ID) != state.ActivityNone {
 		t.Fatalf("点击通知应跳转并清除状态：cur=%q act=%q", h.app.CurrentID, h.app.SessionActivity(s1.ID))
 	}
 
 	// 设置 › 常规 & 存储 & 已归档搜索和清空。
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secGeneral
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecGeneral
 	h.settle()
 	if !h.tester.HasText("智能标题总结") || !h.tester.HasText("请求重试") || !h.tester.HasText("运行时防止休眠") {
 		t.Fatalf("常规设置页缺少关键项，画面上是 %q", h.tester.Texts())
 	}
 
-	h.app.SettingsSection = secStorage
-	h.app.refreshStorageInfo()
-	h.applyUntil("加载存储统计", func() bool { return h.app.StorageLoaded })
+	h.app.Settings.SettingsSection = state.SecStorage
+	setstorage.RefreshStorageInfo(&h.app.App)
+	h.applyUntil("加载存储统计", func() bool { return h.app.Settings.StorageLoaded })
 	h.settle()
-	if !h.tester.HasText("导出全部 (SQLite)") || h.app.StorageStats.SessionCount < 3 {
-		t.Fatalf("存储设置页异常：stats=%+v", h.app.StorageStats)
+	if !h.tester.HasText("导出全部 (SQLite)") || h.app.Settings.StorageStats.SessionCount < 3 {
+		t.Fatalf("存储设置页异常：stats=%+v", h.app.Settings.StorageStats)
 	}
 
 	// 已归档页面：筛选 + 清空全部确认。
-	h.app.SettingsSection = secArchived
-	h.app.ArchivedQuery = "阿尔法"
+	h.app.Settings.SettingsSection = state.SecArchived
+	h.app.Settings.ArchivedQuery = "阿尔法"
 	h.settle()
 	if !h.tester.HasText("旧归档阿尔法") || h.tester.HasText("旧归档贝塔") {
 		t.Fatalf("已归档搜索筛选异常，画面上是 %q", h.tester.Texts())
 	}
-	h.app.ArchivedQuery = ""
+	h.app.Settings.ArchivedQuery = ""
 	h.settle()
 	if err := h.tester.Click("清空全部"); err != nil {
 		t.Fatal(err)
@@ -606,8 +614,8 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 
 	// 单会话导出 Markdown 走注入 saveFileDialog 并弹成功 Toast。
 	exportMD := filepath.Join(t.TempDir(), "out.md")
-	h.app.SaveFileDialog = func(_ mygo.SaveDialogOptions) (string, error) { return exportMD, nil }
-	h.app.exportSessionMarkdown(s1.ID)
+	h.app.Host.SaveFileDialog = func(_ mygo.SaveDialogOptions) (string, error) { return exportMD, nil }
+	h.app.sessions.ExportSessionMarkdown(s1.ID)
 	h.applyUntil("导出完成", func() bool {
 		_, err := os.Stat(exportMD)
 		return err == nil

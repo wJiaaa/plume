@@ -20,47 +20,47 @@ func (a *view) selectWorkspaceProjectFromPicker(c *ui.Context, projectID string)
 	a.closeProjectPicker(c)
 	a.selectWorkspaceProject(projectID)
 	if fromPopout {
-		if a.Update != nil {
-			a.Update(func() {})
+		if a.RT.HasDispatch() {
+			a.RT.Dispatch(func() {})
 		}
-		if a.FocusMainWindow != nil {
-			a.FocusMainWindow()
+		if a.Host.FocusMainWindow != nil {
+			a.Host.FocusMainWindow()
 		}
 	}
 }
 
 func (a *view) openProjectPickerFor(c *ui.Context, cp *state.ChatPane) {
 	a.CloseTransientPopovers()
-	a.ProjectPickerOpen = true
-	a.ProjectPickerQuery = ""
-	a.ProjectPickerScroll = ui.ScrollState{}
+	a.Workspace.ProjectPickerOpen = true
+	a.Workspace.ProjectPickerQuery = ""
+	a.Workspace.ProjectPickerScroll = ui.ScrollState{}
 	a.SetAnchorPane(cp)
-	a.ProjectSearchHandle.Focus(c)
+	a.Workspace.ProjectSearchHandle.Focus(c)
 	if c != nil {
 		c.Invalidate()
 	}
 }
 
 func (a *view) closeProjectPicker(c *ui.Context) {
-	if !a.ProjectPickerOpen {
+	if !a.Workspace.ProjectPickerOpen {
 		return
 	}
-	a.ProjectPickerOpen = false
-	a.ProjectPickerQuery = ""
+	a.Workspace.ProjectPickerOpen = false
+	a.Workspace.ProjectPickerQuery = ""
 	a.ClearAnchorPane()
 	if c != nil {
-		a.ProjectSearchHandle.CancelFocus(c)
+		a.Workspace.ProjectSearchHandle.CancelFocus(c)
 		c.Invalidate()
 	}
 }
 
 func (a *view) openBranchMenuFor(c *ui.Context, cp *state.ChatPane, cwd string) {
 	a.CloseTransientPopovers()
-	a.BranchMenuOpen = true
-	a.BranchMenuQuery = ""
-	a.BranchMenuScroll = ui.ScrollState{}
+	a.Workspace.BranchMenuOpen = true
+	a.Workspace.BranchMenuQuery = ""
+	a.Workspace.BranchMenuScroll = ui.ScrollState{}
 	a.SetAnchorPane(cp)
-	a.BranchSearchHandle.Focus(c)
+	a.Workspace.BranchSearchHandle.Focus(c)
 	a.loadBranchesFor(cwd)
 	if c != nil {
 		c.Invalidate()
@@ -68,14 +68,14 @@ func (a *view) openBranchMenuFor(c *ui.Context, cp *state.ChatPane, cwd string) 
 }
 
 func (a *view) closeBranchMenu(c *ui.Context) {
-	if !a.BranchMenuOpen {
+	if !a.Workspace.BranchMenuOpen {
 		return
 	}
-	a.BranchMenuOpen = false
-	a.BranchMenuQuery = ""
+	a.Workspace.BranchMenuOpen = false
+	a.Workspace.BranchMenuQuery = ""
 	a.ClearAnchorPane()
 	if c != nil {
-		a.BranchSearchHandle.CancelFocus(c)
+		a.Workspace.BranchSearchHandle.CancelFocus(c)
 		c.Invalidate()
 	}
 }
@@ -84,30 +84,30 @@ func (a *view) loadBranchesFor(cwd string) {
 	if cwd == "" {
 		return
 	}
-	a.BranchLoadingCWD = cwd
-	a.BranchLoadGen++
-	gen := a.BranchLoadGen
-	update := a.Update
+	a.Workspace.BranchLoadingCWD = cwd
+	a.Workspace.BranchLoadGen++
+	gen := a.Workspace.BranchLoadGen
+	update := a.RT.Dispatch
 	go func() {
 		list, err := gitutil.ListBranches(context.Background(), cwd)
 		update(func() {
-			if a.BranchLoadGen != gen {
+			if a.Workspace.BranchLoadGen != gen {
 				return
 			}
-			a.BranchLoadingCWD = ""
+			a.Workspace.BranchLoadingCWD = ""
 			if err != nil {
 				return
 			}
-			if a.BranchCache == nil {
-				a.BranchCache = map[string]gitutil.BranchList{}
+			if a.Workspace.BranchCache == nil {
+				a.Workspace.BranchCache = map[string]gitutil.BranchList{}
 			}
-			a.BranchCache[cwd] = list
+			a.Workspace.BranchCache[cwd] = list
 			if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
 				e.Branches = list
 				e.HasBranch = true
 			}
-			if len(a.SessionWindows) > 0 && a.Bus.NotifyPopoutWindows != nil {
-				a.Bus.NotifyPopoutWindows()
+			if len(a.Panels.SessionWindows) > 0 && a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
 			}
 		})
 	}()
@@ -122,11 +122,11 @@ func (a *view) createAndSwitchGitBranch(cwd, target string) {
 }
 
 func (a *view) runBranchSwitch(cwd, target string, create bool) {
-	if cwd == "" || target == "" || a.BranchSwitching {
+	if cwd == "" || target == "" || a.Workspace.BranchSwitching {
 		return
 	}
-	a.BranchSwitching = true
-	update := a.Update
+	a.Workspace.BranchSwitching = true
+	update := a.RT.Dispatch
 	go func() {
 		var err error
 		if create {
@@ -135,18 +135,18 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 			err = gitutil.SwitchBranch(context.Background(), cwd, target)
 		}
 		update(func() {
-			a.BranchSwitching = false
+			a.Workspace.BranchSwitching = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.GitSwitchBranchFailedToast(err.Error()), Type: "error"})
 				return
 			}
 			a.refreshGitStatusFor(cwd, true)
 			a.loadBranchesFor(cwd)
-			if a.Bus.SyncOpenPanelsWorkspace != nil {
-				a.Bus.SyncOpenPanelsWorkspace(true)
+			if a.host.SyncOpenPanelsWorkspace != nil {
+				a.host.SyncOpenPanelsWorkspace(true)
 			}
-			if len(a.SessionWindows) > 0 && a.Bus.NotifyPopoutWindows != nil {
-				a.Bus.NotifyPopoutWindows()
+			if len(a.Panels.SessionWindows) > 0 && a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
 			}
 		})
 	}()
@@ -171,8 +171,8 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 	gitSt := a.gitStatusForCWD(cwd)
 
 	uiSize := a.Prefs.FontSizeValue()
-	pickerOpenHere := a.ProjectPickerOpen && (a.AnchorPaneID == "" || cp == nil || a.AnchorPaneID == cp.ID)
-	branchOpenHere := a.BranchMenuOpen && (a.AnchorPaneID == "" || cp == nil || a.AnchorPaneID == cp.ID)
+	pickerOpenHere := a.Workspace.ProjectPickerOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+	branchOpenHere := a.Workspace.BranchMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
 
 	ui.Row(paneKey(cp, c, "composer-workspace-bar")).FillWidth().AlignItems(ui.Center).Padding(6).Gap(2).Children(func() {
 		// 1. 项目切换签
@@ -197,7 +197,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 				pBtn.Bind(&cp.ProjectPickerHandle)
 			}
 			if isLegacy || cp == nil {
-				pBtn.Bind(&a.ProjectPickerHandle)
+				pBtn.Bind(&a.Workspace.ProjectPickerHandle)
 			}
 			p.Hover(pBtn)
 			bg := ui.Transparent
@@ -235,11 +235,11 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 						a.closeProjectPicker(c)
 						a.selectWorkspaceProject("")
 						if cp != nil && cp.IsPopout() {
-							if a.Update != nil {
-								a.Update(func() {})
+							if a.RT.HasDispatch() {
+								a.RT.Dispatch(func() {})
 							}
-							if a.FocusMainWindow != nil {
-								a.FocusMainWindow()
+							if a.Host.FocusMainWindow != nil {
+								a.Host.FocusMainWindow()
 							}
 						}
 					},
@@ -254,7 +254,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 				branch = "HEAD"
 			}
 			gitTip := branch
-			if a.BranchSwitching {
+			if a.Workspace.BranchSwitching {
 				gitTip = m.WorkspaceSwitchingBranch()
 			} else if gitSt.Upstream != "" {
 				if gitSt.Ahead > 0 || gitSt.Behind > 0 {
@@ -271,13 +271,13 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 				gBtn.Bind(&cp.BranchChipHandle)
 			}
 			if isLegacy || cp == nil {
-				gBtn.Bind(&a.BranchChipHandle)
+				gBtn.Bind(&a.Workspace.BranchChipHandle)
 			}
 			p.Hover(gBtn)
 			if branchOpenHere || gBtn.Hovered() {
 				gBtn.Background(p.CardHover)
 			}
-			if a.BranchSwitching {
+			if a.Workspace.BranchSwitching {
 				gBtn.Opacity(0.6)
 			}
 			gBtn.Children(func() {
@@ -328,17 +328,17 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 			statSize := max(float32(12), uiSize-1)
 			targetCWD := cwd
 			openGit := func() {
-				if targetCWD != "" && a.Bus.OpenGitPanelFor != nil {
-					a.Bus.OpenGitPanelFor(c, targetCWD)
-				} else if a.Bus.OpenGitPanel != nil {
-					a.Bus.OpenGitPanel(c)
+				if targetCWD != "" && a.host.OpenGitPanelFor != nil {
+					a.host.OpenGitPanelFor(c, targetCWD)
+				} else if a.host.OpenGitPanel != nil {
+					a.host.OpenGitPanel(c)
 				}
 				if cp != nil && cp.IsPopout() {
-					if a.Update != nil {
-						a.Update(func() {})
+					if a.RT.HasDispatch() {
+						a.RT.Dispatch(func() {})
 					}
-					if a.FocusMainWindow != nil {
-						a.FocusMainWindow()
+					if a.Host.FocusMainWindow != nil {
+						a.Host.FocusMainWindow()
 					}
 				}
 			}
@@ -373,14 +373,14 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 
 func (a *view) openProjectMenuAtAnchor(projectID string) {
 	a.CloseTransientPopovers()
-	a.ProjectMenu = &state.ProjectMenuState{
+	a.Workspace.ProjectMenu = &state.ProjectMenuState{
 		ProjectID: projectID,
 	}
 }
 
 func (a *view) openProjectMenuAtPoint(projectID string, pt ui.Point) {
 	a.CloseTransientPopovers()
-	a.ProjectMenu = &state.ProjectMenuState{
+	a.Workspace.ProjectMenu = &state.ProjectMenuState{
 		ProjectID: projectID,
 		FromPoint: true,
 		Point:     pt,

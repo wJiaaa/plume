@@ -60,13 +60,13 @@ func (m *mockClient) SubmitReview(_ context.Context, req forge.ReviewRequest) er
 
 func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *testing.T) {
 	dir := t.TempDir()
-	a := &state.App{DataDir: dir, Input: "原有用户草稿"}
-	a.Bus.StartTurn = nil
+	a := &state.App{DataDir: dir}
+	a.Composer.Input = "原有用户草稿"
 
 	mc := &mockClient{
 		identity: forge.Identity{Username: "reviewer", DisplayName: "Reviewer"},
 	}
-	p := New(a)
+	p := New(a, nil)
 	p.SetTestOverrides(func(forge.ClientOptions) (forge.Client, error) { return mc, nil }, nil, time.Now)
 	if err := p.Activate(nil); err != nil {
 		t.Fatalf("Activate failed: %v", err)
@@ -138,10 +138,8 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 
 	// 3. 按 PR 隔离草稿 + 请求修改空理由拦截 + 切 PR 防串发 + 失败保留草稿
 	p.requestReviewConfirm(nil, msg, pr10, forge.ActionRequestChanges)
-	p.uiMu.Lock()
 	hasConfirmEmpty := p.pendingConfirm != nil
-	errEmpty := p.reviewDraftLocked(pr10.Key()).errText
-	p.uiMu.Unlock()
+	errEmpty := p.reviewDraft(pr10.Key()).errText
 	if hasConfirmEmpty || !strings.Contains(errEmpty, "理由") {
 		t.Fatalf("empty request-changes must be rejected inline, confirm=%v err=%q", hasConfirmEmpty, errEmpty)
 	}
@@ -176,11 +174,11 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 	a.OpenPluginRailPage(domain.RailPageID)
 	det10 := mc.details[10]
 	p.handoffPRToAgent(nil, msg, pr10, &det10, true)
-	if a.ActivePluginRailPage != "" {
-		t.Fatalf("expected leaving PR rail page, got %q", a.ActivePluginRailPage)
+	if a.Overlays.ActivePluginRailPage != "" {
+		t.Fatalf("expected leaving PR rail page, got %q", a.Overlays.ActivePluginRailPage)
 	}
-	if !strings.Contains(a.Input, "原有用户草稿") || !strings.Contains(a.Input, "read_pull_request") || !a.PendingDraftSet {
-		t.Fatalf("expected preserved draft + tool args, got input=%q set=%v", a.Input, a.PendingDraftSet)
+	if !strings.Contains(a.Composer.Input, "原有用户草稿") || !strings.Contains(a.Composer.Input, "read_pull_request") || !a.Composer.PendingDraftSet {
+		t.Fatalf("expected preserved draft + tool args, got input=%q set=%v", a.Composer.Input, a.Composer.PendingDraftSet)
 	}
 
 	// 5. 窄窗模式应展示返回按钮
@@ -202,7 +200,7 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 		verifyErr: errors.New("401 unauthorized"),
 		identity:  forge.Identity{Username: "me", DisplayName: "Me"},
 	}
-	p := New(a)
+	p := New(a, nil)
 	p.SetTestOverrides(func(forge.ClientOptions) (forge.Client, error) { return mc, nil }, nil, time.Now)
 	if err := p.Activate(nil); err != nil {
 		t.Fatal(err)
@@ -214,10 +212,8 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 
 	// 1. 设置页添加账号：验证失败不得保存
 	p.openAccountEditor(nil)
-	p.uiMu.Lock()
 	p.accountEditor.token = "ghp_secret_never_echo_999"
 	p.accountEditor.label = "测试号"
-	p.uiMu.Unlock()
 
 	p.submitAccountEditor(nil, msg, p.accountEditor)
 	if len(p.Service().Store().List()) != 0 {
@@ -285,12 +281,10 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 	if err := envTester.Click("#77 Env match PR"); err != nil {
 		t.Fatalf("click env PR row failed: %v", err)
 	}
-	if a.ActivePluginRailPage != domain.RailPageID {
-		t.Fatalf("clicking env PR row must jump to PR rail page, got %q", a.ActivePluginRailPage)
+	if a.Overlays.ActivePluginRailPage != domain.RailPageID {
+		t.Fatalf("clicking env PR row must jump to PR rail page, got %q", a.Overlays.ActivePluginRailPage)
 	}
-	p.uiMu.Lock()
 	selKey := p.selectedKey
-	p.uiMu.Unlock()
 	if selKey != mc.prs[0].Key() {
 		t.Fatalf("clicking env PR row must select %q, got %q", mc.prs[0].Key(), selKey)
 	}
@@ -299,11 +293,12 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 func TestPROpenURLSchemeSecurity(t *testing.T) {
 	var opened []string
 	a := &state.App{DataDir: t.TempDir(), CurrentID: "s1"}
-	a.Bus.OpenURL = func(rawURL, _ string, _ bool) error {
-		opened = append(opened, rawURL)
-		return nil
-	}
-	p := New(a)
+	p := New(a, &Host{
+		OpenURL: func(rawURL, _ string, _ bool) error {
+			opened = append(opened, rawURL)
+			return nil
+		},
+	})
 
 	blocked := []string{
 		"file:///etc/passwd",
@@ -335,7 +330,7 @@ func TestPROpenURLSchemeSecurity(t *testing.T) {
 
 func TestPRRefreshVisibilityAtomicZeroRaceAndOverlayContributor(t *testing.T) {
 	a := &state.App{DataDir: t.TempDir()}
-	p := New(a)
+	p := New(a, nil)
 	p.SetTestOverrides(func(forge.ClientOptions) (forge.Client, error) {
 		return &mockClient{identity: forge.Identity{Username: "me"}}, nil
 	}, nil, time.Now)
@@ -349,22 +344,16 @@ func TestPRRefreshVisibilityAtomicZeroRaceAndOverlayContributor(t *testing.T) {
 	if ov.HasRailPageOverlay() {
 		t.Fatal("初始无浮层时 HasRailPageOverlay 应为 false")
 	}
-	p.uiMu.Lock()
 	p.acctMenuOpen = true
-	p.uiMu.Unlock()
 	if !ov.HasRailPageOverlay() {
 		t.Fatal("账号筛选菜单打开时 HasRailPageOverlay 应为 true")
 	}
-	p.uiMu.Lock()
 	p.acctMenuOpen = false
 	p.pendingConfirm = &domain.ReviewSubmission{Number: 1}
-	p.uiMu.Unlock()
 	if !ov.HasRailPageOverlay() {
 		t.Fatal("提交确认弹窗打开时 HasRailPageOverlay 应为 true")
 	}
-	p.uiMu.Lock()
 	p.pendingConfirm = nil
-	p.uiMu.Unlock()
 	if ov.HasRailPageOverlay() {
 		t.Fatal("关闭全部页内浮层后 HasRailPageOverlay 应恢复为 false")
 	}
@@ -380,17 +369,17 @@ func TestPRRefreshVisibilityAtomicZeroRaceAndOverlayContributor(t *testing.T) {
 	}()
 	for i := range 200 {
 		if i%2 == 0 {
-			a.ActivePluginRailPage = domain.RailPageID
-			a.SettingsOpen = false
+			a.Overlays.ActivePluginRailPage = domain.RailPageID
+			a.Settings.SettingsOpen = false
 		} else {
-			a.SettingsOpen = true
+			a.Settings.SettingsOpen = true
 		}
 		_ = p.RailPages(msg)
 	}
 	<-done
 
-	a.ActivePluginRailPage = domain.RailPageID
-	a.SettingsOpen = false
+	a.Overlays.ActivePluginRailPage = domain.RailPageID
+	a.Settings.SettingsOpen = false
 	_ = p.RailPages(msg)
 	if !p.isPRPageVisible() {
 		t.Fatal("PR 页激活且设置关闭时 isPRPageVisible 应为 true")
@@ -420,16 +409,17 @@ func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T)
 	uiCh := make(chan func(), 32)
 	a := &state.App{
 		DataDir: t.TempDir(),
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) { uiCh <- fn },
-		},
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) { uiCh <- fn },
+		}),
 	}
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
 	bc := &blockingReviewClient{
 		mockClient: mockClient{identity: forge.Identity{Username: "reviewer"}},
 		started:    make(chan struct{}, 1),
 		release:    make(chan struct{}),
 	}
-	p := New(a)
+	p := New(a, nil)
 	p.SetTestOverrides(func(forge.ClientOptions) (forge.Client, error) { return bc, nil }, nil, time.Now)
 	if err := p.Activate(nil); err != nil {
 		t.Fatal(err)
@@ -483,9 +473,7 @@ func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T)
 	// 排空 UI 回调等待提交结果落地
 	deadline := time.After(3 * time.Second)
 	for {
-		p.uiMu.Lock()
-		busy := p.reviewDraftLocked(prKey).submitting
-		p.uiMu.Unlock()
+		busy := p.reviewDraft(prKey).submitting
 		if !busy {
 			break
 		}
@@ -507,10 +495,8 @@ func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T)
 		release:    make(chan struct{}),
 	}
 	close(bc2.release)
-	p.mu.Lock()
-	p.service = nil
-	p.clientFactory = func(forge.ClientOptions) (forge.Client, error) { return bc2, nil }
-	p.mu.Unlock()
+	p.svc.Store(nil)
+	p.SetTestOverrides(func(forge.ClientOptions) (forge.Client, error) { return bc2, nil }, nil, nil)
 	p.SetDraftBodyFor(prKey, "保持原样提交")
 	p.executeReviewSubmission(nil, msg, domain.ReviewSubmission{
 		AccountID: acct.ID, RepoFullName: pr.RepoFullName, Number: pr.Number,
@@ -518,9 +504,7 @@ func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T)
 	})
 	deadline = time.After(3 * time.Second)
 	for {
-		p.uiMu.Lock()
-		busy := p.reviewDraftLocked(prKey).submitting
-		p.uiMu.Unlock()
+		busy := p.reviewDraft(prKey).submitting
 		if !busy {
 			break
 		}

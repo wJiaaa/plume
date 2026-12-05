@@ -5,7 +5,6 @@ import (
 	"context"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 
@@ -22,53 +21,38 @@ type sessionCardUsageCell struct {
 	value string
 }
 
-type sessionPluginUsagePart struct {
-	Owner  string
-	Tokens int
-}
-
-type hoverPluginPartsKey struct {
-	hc  *state.SidebarHoverCardState
-	sid string
-}
-
-type hoverPluginPartsEntry struct {
-	sig   uint64
-	parts []sessionPluginUsagePart
-}
-
-var (
-	hoverPluginPartsMu    sync.RWMutex
-	hoverPluginPartsCache = map[hoverPluginPartsKey]hoverPluginPartsEntry{}
-)
+type sessionPluginUsagePart = state.SessionPluginUsagePart
 
 func hoverPluginPartsMatch(hc *state.SidebarHoverCardState, sid string, sig uint64) bool {
-	hoverPluginPartsMu.RLock()
-	e, ok := hoverPluginPartsCache[hoverPluginPartsKey{hc: hc, sid: sid}]
-	hoverPluginPartsMu.RUnlock()
-	return ok && e.sig == sig
+	if hc == nil || hc.PluginPartsCache == nil {
+		return false
+	}
+	e, ok := hc.PluginPartsCache[sid]
+	return ok && e.Sig == sig
 }
 
 func setHoverPluginParts(hc *state.SidebarHoverCardState, sid string, sig uint64, parts []sessionPluginUsagePart) {
-	hoverPluginPartsMu.Lock()
-	if len(hoverPluginPartsCache) > 256 {
-		clear(hoverPluginPartsCache)
+	if hc == nil {
+		return
 	}
-	hoverPluginPartsCache[hoverPluginPartsKey{hc: hc, sid: sid}] = hoverPluginPartsEntry{
-		sig:   sig,
-		parts: append([]sessionPluginUsagePart(nil), parts...),
+	if hc.PluginPartsCache == nil || len(hc.PluginPartsCache) > 256 {
+		hc.PluginPartsCache = map[string]state.HoverPluginPartsEntry{}
 	}
-	hoverPluginPartsMu.Unlock()
+	hc.PluginPartsCache[sid] = state.HoverPluginPartsEntry{
+		Sig:   sig,
+		Parts: append([]sessionPluginUsagePart(nil), parts...),
+	}
 }
 
 func getHoverPluginParts(hc *state.SidebarHoverCardState, sid string) ([]sessionPluginUsagePart, bool) {
-	hoverPluginPartsMu.RLock()
-	e, ok := hoverPluginPartsCache[hoverPluginPartsKey{hc: hc, sid: sid}]
-	hoverPluginPartsMu.RUnlock()
+	if hc == nil || hc.PluginPartsCache == nil {
+		return nil, false
+	}
+	e, ok := hc.PluginPartsCache[sid]
 	if !ok {
 		return nil, false
 	}
-	return e.parts, true
+	return e.Parts, true
 }
 
 func subsessionOwnerPlugin(s session.Summary) string {
@@ -177,8 +161,8 @@ func (a *view) sessionHoverPluginParts(summary session.Summary) []sessionPluginU
 }
 
 func (a *view) pluginDisplayMeta(owner string, m locales.Messages) (string, *ui.SVG) {
-	if a.AgentRuntime.Plugins != nil {
-		if plug, ok := a.AgentRuntime.Plugins.Plugin(owner); ok && plug != nil {
+	if a.RT != nil && a.RT.Plugins != nil {
+		if plug, ok := a.RT.Plugins.Plugin(owner); ok && plug != nil {
 			mf := plug.Manifest()
 			ic := mf.Icon
 			if ic == nil {
@@ -186,7 +170,7 @@ func (a *view) pluginDisplayMeta(owner string, m locales.Messages) (string, *ui.
 			}
 			return mf.DisplayName(m), ic
 		}
-		for _, ov := range a.AgentRuntime.Plugins.Catalog(m) {
+		for _, ov := range a.RT.Plugins.Catalog(m) {
 			if ov.ID == owner {
 				ic := ov.Icon
 				if ic == nil {

@@ -12,29 +12,29 @@ import (
 )
 
 func (p *Plugin) setComposerBusy(sessionID string) bool {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
-	if p.composer.busySessionID != "" {
+	cp := sessionID
+	if !p.busySessionID.CompareAndSwap(nil, &cp) {
 		return false
 	}
-	p.composer.busySessionID = sessionID
 	p.composer.menuOpen = false
 	return true
 }
 
 func (p *Plugin) clearComposerBusy(sessionID string) {
-	p.uiMu.Lock()
-	if p.composer.busySessionID == sessionID {
-		p.composer.busySessionID = ""
+	for {
+		cur := p.busySessionID.Load()
+		if cur == nil || *cur != sessionID {
+			return
+		}
+		if p.busySessionID.CompareAndSwap(cur, nil) {
+			return
+		}
 	}
-	p.uiMu.Unlock()
 }
 
 func (p *Plugin) isComposerBusy(sessionID string) bool {
-	p.uiMu.Lock()
-	busy := p.composer.busySessionID != "" && p.composer.busySessionID == sessionID
-	p.uiMu.Unlock()
-	return busy
+	cur := p.busySessionID.Load()
+	return cur != nil && *cur != "" && *cur == sessionID
 }
 
 func (p *Plugin) runMergeToBase(sessionID string, archiveAfter bool) {
@@ -72,8 +72,8 @@ func (p *Plugin) runMergeToBase(sessionID string, archiveAfter bool) {
 		p.refreshGitAndManaged(sessionID, activeSnap)
 		if archiveAfter {
 			p.runUI(func() {
-				if p.app != nil && p.app.Bus.SetSessionArchived != nil {
-					p.app.Bus.SetSessionArchived(sessionID, true)
+				if p.shellHost.SetSessionArchived != nil {
+					p.shellHost.SetSessionArchived(sessionID, true)
 				}
 			})
 		}
@@ -178,21 +178,15 @@ func (p *Plugin) runManualClean() {
 	if p.engine == nil {
 		return
 	}
-	p.uiMu.Lock()
-	if p.settings.cleaning {
-		p.uiMu.Unlock()
+	if !p.cleaning.CompareAndSwap(false, true) {
 		return
 	}
-	p.settings.cleaning = true
-	p.uiMu.Unlock()
 	_, activeSnap := p.snapshotSessionsOnUI()
 	p.requestRepaint()
 
 	go func() {
 		defer func() {
-			p.uiMu.Lock()
-			p.settings.cleaning = false
-			p.uiMu.Unlock()
+			p.cleaning.Store(false)
 			p.requestRepaint()
 		}()
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 30*time.Second)
@@ -236,14 +230,14 @@ func (p *Plugin) refreshGitAndManaged(sessionID string, activeSnap map[string]bo
 		cwd := snap.Record.CWD
 		repo := snap.Record.RepoRoot
 		p.runUI(func() {
-			if p.app == nil || p.app.Bus.RefreshGitStatusFor == nil {
+			if p.shellHost.RefreshGitStatusFor == nil {
 				return
 			}
 			if cwd != "" {
-				p.app.Bus.RefreshGitStatusFor(cwd, true)
+				p.shellHost.RefreshGitStatusFor(cwd, true)
 			}
 			if repo != "" {
-				p.app.Bus.RefreshGitStatusFor(repo, true)
+				p.shellHost.RefreshGitStatusFor(repo, true)
 			}
 		})
 	}
@@ -275,10 +269,10 @@ func (p *Plugin) hasExistingDraftOnUI(sid string) bool {
 		return false
 	}
 	if sid != "" {
-		if sw := a.SessionWindows[sid]; sw != nil && paneHasDraft(sw.Pane) {
+		if sw := a.Panels.SessionWindows[sid]; sw != nil && paneHasDraft(sw.Pane) {
 			return true
 		}
-		for _, cp := range []*state.ChatPane{a.Panes.Primary, a.Panes.Secondary} {
+		for _, cp := range []*state.ChatPane{a.Composer.Panes.Primary, a.Composer.Panes.Secondary} {
 			if cp != nil && cp.SessionID == sid && paneHasDraft(cp) {
 				return true
 			}
@@ -288,7 +282,7 @@ func (p *Plugin) hasExistingDraftOnUI(sid string) bool {
 			return ok && strings.TrimSpace(d.Text) != ""
 		}
 	}
-	return strings.TrimSpace(a.Input) != "" || (a.PendingDraftSet && strings.TrimSpace(a.PendingDraft) != "")
+	return strings.TrimSpace(a.Composer.Input) != "" || (a.Composer.PendingDraftSet && strings.TrimSpace(a.Composer.PendingDraft) != "")
 }
 
 func (p *Plugin) applyDraftOnUI(sid, text string) {
@@ -296,16 +290,16 @@ func (p *Plugin) applyDraftOnUI(sid, text string) {
 	if a == nil {
 		return
 	}
-	if a.Bus.ApplyComposerDraft != nil {
-		a.Bus.ApplyComposerDraft(sid, text, true, nil)
+	if p.shellHost.ApplyComposerDraft != nil {
+		p.shellHost.ApplyComposerDraft(sid, text, true, nil)
 		return
 	}
 	if sid != "" {
-		if sw := a.SessionWindows[sid]; sw != nil && sw.Pane != nil {
+		if sw := a.Panels.SessionWindows[sid]; sw != nil && sw.Pane != nil {
 			appendDraftToPane(sw.Pane, text)
 			return
 		}
-		for _, cp := range []*state.ChatPane{a.Panes.Primary, a.Panes.Secondary} {
+		for _, cp := range []*state.ChatPane{a.Composer.Panes.Primary, a.Composer.Panes.Secondary} {
 			if cp != nil && cp.SessionID == sid && sid != a.CurrentID {
 				appendDraftToPane(cp, text)
 				return
@@ -326,9 +320,9 @@ func (p *Plugin) applyDraftOnUI(sid, text string) {
 		}
 	}
 	merged := text
-	if c := strings.TrimSpace(a.Input); c != "" {
+	if c := strings.TrimSpace(a.Composer.Input); c != "" {
 		merged = c + "\n\n" + text
 	}
-	a.Input, a.PendingDraft = merged, merged
-	a.PendingDraftSet, a.PendingFocusEnd, a.PendingFocus = true, true, true
+	a.Composer.Input, a.Composer.PendingDraft = merged, merged
+	a.Composer.PendingDraftSet, a.Composer.PendingFocusEnd, a.Composer.PendingFocus = true, true, true
 }

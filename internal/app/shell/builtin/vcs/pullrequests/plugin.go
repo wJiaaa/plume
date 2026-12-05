@@ -8,7 +8,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,6 +22,7 @@ import (
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -87,28 +87,54 @@ type accountEditorState struct {
 	labelHandle ui.Handle
 }
 
-// Plugin 是 plume.pull-requests 多平台拉取请求内置插件的 L3 原生宿主适配器。
-type Plugin struct {
-	app *state.App
+// Host 定义多平台拉取请求内置插件对主壳层的显式回调依赖。
+type Host struct {
+	NewChatInProject func(projectID string)
+	OpenURL          func(rawURL, sessionID string, forceExternal bool) error
+	PlumeEditorTheme func(pal theme.Palette, bg ui.Color) *editor.Theme
+}
 
-	mu            sync.RWMutex
-	host          stateplugins.HostContext
-	service       *domain.Service
-	readTool      *domain.ReadPRTool
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
+type prTestOverrides struct {
 	clientFactory domain.ClientFactory
 	transport     http.RoundTripper
 	clock         func() time.Time
-	runCtx        context.Context
-	runCancel     context.CancelFunc
-	loopDone      chan struct{}
-	enabled       atomic.Bool
-	pageVisible   atomic.Bool
+}
 
-	// 页面与刷新交互态（均受 uiMu 保护，保证并发刷新与渲染安全）
-	uiMu           sync.Mutex
-	refreshing     bool
+type prServiceBundle struct {
+	service  *domain.Service
+	readTool *domain.ReadPRTool
+}
+
+type prLifecycle struct {
+	host      stateplugins.HostContext
+	runCtx    context.Context
+	runCancel context.CancelFunc
+	loopDone  chan struct{}
+}
+
+// Plugin 是 plume.pull-requests 多平台拉取请求内置插件的 L3 原生宿主适配器。
+type Plugin struct {
+	app       *state.App
+	shellHost *Host
+	dataDir   string
+
+	life           atomic.Pointer[prLifecycle]
+	svc            atomic.Pointer[prServiceBundle]
+	overrides      atomic.Pointer[prTestOverrides]
+	enabled        atomic.Bool
+	pageVisible    atomic.Bool
+	refreshing     atomic.Bool
+	lastNetworkErr atomic.Bool
+
+	// 以下均为 UI 主线程独占状态（零锁）。
 	wasFocused     bool
-	lastNetworkErr bool
 	lastVisibleAt  time.Time
 	highlightUntil map[string]time.Time
 
@@ -148,9 +174,19 @@ type Plugin struct {
 }
 
 // New 构造绑定指定应用状态内核的多平台拉取请求内置插件。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
+	dataDir := ""
+	if a != nil {
+		if a.RT != nil && strings.TrimSpace(a.RT.DataDir) != "" {
+			dataDir = strings.TrimSpace(a.RT.DataDir)
+		} else {
+			dataDir = strings.TrimSpace(a.DataDir)
+		}
+	}
 	return &Plugin{
 		app:            a,
+		shellHost:      h.orEmpty(),
+		dataDir:        dataDir,
 		listWidth:      defaultListPaneWidth,
 		highlightUntil: map[string]time.Time{},
 		groupCollapsed: map[forge.PRGroup]bool{},
@@ -168,11 +204,18 @@ func New(a *state.App) *Plugin {
 
 // SetTestOverrides 仅供自动化测试注入 mock 平台工厂、Transport 或虚拟时钟。
 func (p *Plugin) SetTestOverrides(factory domain.ClientFactory, rt http.RoundTripper, clock func() time.Time) {
-	p.mu.Lock()
-	p.clientFactory = factory
-	p.transport = rt
-	p.clock = clock
-	p.mu.Unlock()
+	p.overrides.Store(&prTestOverrides{
+		clientFactory: factory,
+		transport:     rt,
+		clock:         clock,
+	})
+}
+
+func (p *Plugin) loadOverrides() prTestOverrides {
+	if ov := p.overrides.Load(); ov != nil {
+		return *ov
+	}
+	return prTestOverrides{}
 }
 
 // Manifest 声明 plume.pull-requests 的元数据、图标与热停用配置。
@@ -196,9 +239,7 @@ func (p *Plugin) Priority() int { return pluginPriority }
 // Activate 激活拉取请求插件：初始化 Vault 账号服务、注册工具绑定并启动受控 45s 定时刷新循环。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	dataDir := p.resolveDataDir(ctx)
-	p.mu.RLock()
-	fac, rt, clk := p.clientFactory, p.transport, p.clock
-	p.mu.RUnlock()
+	ov := p.loadOverrides()
 
 	var v *vault.Vault
 	if dataDir != "" {
@@ -207,9 +248,9 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	svc, err := domain.NewService(domain.ServiceOptions{
 		DataDir:       dataDir,
 		Vault:         v,
-		ClientFactory: fac,
-		Transport:     rt,
-		Clock:         clk,
+		ClientFactory: ov.clientFactory,
+		Transport:     ov.transport,
+		Clock:         ov.clock,
 	})
 	if err != nil {
 		return err
@@ -218,36 +259,38 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	baseCtx := context.Background()
 	if ctx != nil && ctx.Context() != nil {
 		baseCtx = ctx.Context()
-	} else if p.app != nil && p.app.LifeCtx != nil {
-		baseCtx = p.app.LifeCtx
+	} else if p.app != nil && p.app.RT != nil && p.app.RT.LifeCtx != nil {
+		baseCtx = p.app.RT.LifeCtx
 	}
 	runCtx, cancel := context.WithCancel(baseCtx)
 	done := make(chan struct{})
 
-	p.mu.Lock()
-	oldCancel := p.runCancel
-	oldDone := p.loopDone
-	p.host = ctx
-	p.service = svc
-	p.readTool = domain.NewReadPRTool(svc)
-	p.runCtx = runCtx
-	p.runCancel = cancel
-	p.loopDone = done
-	p.mu.Unlock()
+	p.svc.Store(&prServiceBundle{
+		service:  svc,
+		readTool: domain.NewReadPRTool(svc),
+	})
+	old := p.life.Swap(&prLifecycle{
+		host:      ctx,
+		runCtx:    runCtx,
+		runCancel: cancel,
+		loopDone:  done,
+	})
 
-	if oldCancel != nil {
-		oldCancel()
-	}
-	if oldDone != nil {
-		<-oldDone
+	if old != nil {
+		if old.runCancel != nil {
+			old.runCancel()
+		}
+		if old.loopDone != nil {
+			<-old.loopDone
+		}
 	}
 
 	p.enabled.Store(true)
 	p.syncPageVisibleFromUI()
 	go p.runRefreshLoop(runCtx, done)
 
-	// 激活后若已有已启用账号，在后台异步触发首次拉取（无头测试无 Update 时不抢占）。
-	if p.app != nil && p.app.Update != nil && len(svc.Store().List()) > 0 {
+	// 激活后若已有已启用账号，在后台异步触发首次拉取（无头测试未绑定异步调度器时不抢占）。
+	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() && len(svc.Store().List()) > 0 {
 		p.triggerRefreshAsync(false)
 	}
 	if ctx != nil {
@@ -261,38 +304,31 @@ func (p *Plugin) Deactivate(ctx context.Context) error {
 	p.enabled.Store(false)
 	p.pageVisible.Store(false)
 
-	p.mu.Lock()
-	cancel := p.runCancel
-	done := p.loopDone
-	host := p.host
-	p.runCancel = nil
-	p.runCtx = nil
-	p.loopDone = nil
-	p.host = nil
-	p.mu.Unlock()
-
-	if cancel != nil {
-		cancel()
-	}
-	if done != nil {
-		if ctx != nil {
-			select {
-			case <-done:
-			case <-ctx.Done():
+	old := p.life.Swap(nil)
+	var host stateplugins.HostContext
+	if old != nil {
+		host = old.host
+		if old.runCancel != nil {
+			old.runCancel()
+		}
+		if old.loopDone != nil {
+			if ctx != nil {
+				select {
+				case <-old.loopDone:
+				case <-ctx.Done():
+				}
+			} else {
+				<-old.loopDone
 			}
-		} else {
-			<-done
 		}
 	}
 
-	p.uiMu.Lock()
 	p.acctMenuOpen = false
 	p.pendingConfirm = nil
 	p.accountEditor = nil
 	p.deleteTarget = nil
 	p.settingsErr = ""
 	clear(p.envRepoCache)
-	p.uiMu.Unlock()
 
 	if host != nil {
 		host.RequestRepaint()
@@ -305,13 +341,10 @@ func (p *Plugin) Service() *domain.Service {
 	if p == nil {
 		return nil
 	}
-	p.mu.RLock()
-	svc := p.service
-	fac, rt, clk := p.clientFactory, p.transport, p.clock
-	p.mu.RUnlock()
-	if svc != nil {
-		return svc
+	if b := p.svc.Load(); b != nil && b.service != nil {
+		return b.service
 	}
+	ov := p.loadOverrides()
 	dir := p.resolveDataDir(nil)
 	var v *vault.Vault
 	if dir != "" {
@@ -320,21 +353,24 @@ func (p *Plugin) Service() *domain.Service {
 	loaded, err := domain.NewService(domain.ServiceOptions{
 		DataDir:       dir,
 		Vault:         v,
-		ClientFactory: fac,
-		Transport:     rt,
-		Clock:         clk,
+		ClientFactory: ov.clientFactory,
+		Transport:     ov.transport,
+		Clock:         ov.clock,
 	})
 	if err != nil {
 		return nil
 	}
-	p.mu.Lock()
-	if p.service == nil {
-		p.service = loaded
-		p.readTool = domain.NewReadPRTool(loaded)
+	bundle := &prServiceBundle{
+		service:  loaded,
+		readTool: domain.NewReadPRTool(loaded),
 	}
-	svc = p.service
-	p.mu.Unlock()
-	return svc
+	if p.svc.CompareAndSwap(nil, bundle) {
+		return loaded
+	}
+	if cur := p.svc.Load(); cur != nil {
+		return cur.service
+	}
+	return nil
 }
 
 // OnSessionEvent 响应工作区切换事件，失效环境卡片对应目录的 origin/分支缓存。
@@ -343,12 +379,10 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		return
 	}
 	if ev.Kind == stateplugins.EventWorkspaceChanged || ev.Kind == stateplugins.EventSessionOpened {
-		p.uiMu.Lock()
 		if cwd := strings.TrimSpace(ev.CWD); cwd != "" {
 			delete(p.envRepoCache, cwd)
 		} else {
 			clear(p.envRepoCache)
 		}
-		p.uiMu.Unlock()
 	}
 }

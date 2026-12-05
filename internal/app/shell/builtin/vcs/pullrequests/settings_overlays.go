@@ -32,28 +32,22 @@ func (p *Plugin) openAccountEditor(existing *domain.AccountView) {
 		// 严禁把明文令牌回显到表单：编辑时 token 输入框始终留空，仅在重填时更新。
 		ed.token = ""
 	}
-	p.uiMu.Lock()
 	p.accountEditor = ed
 	p.settingsErr = ""
-	p.uiMu.Unlock()
 }
 
 // HasSettingsOverlay 报告代码托管设置页当前是否展开添加/编辑模态窗或删除确认框。
 func (p *Plugin) HasSettingsOverlay() bool {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
 	return p.accountEditor != nil || p.deleteTarget != nil
 }
 
 // ResetSettingsOverlays 在切离代码托管设置页或关闭设置弹窗时清理子浮层与未保存令牌草稿。
 func (p *Plugin) ResetSettingsOverlays() {
-	p.uiMu.Lock()
 	if p.accountEditor != nil {
 		p.accountEditor.token = ""
 	}
 	p.accountEditor = nil
 	p.deleteTarget = nil
-	p.uiMu.Unlock()
 }
 
 // BuildSettingsOverlays 渲染代码托管设置页的顶层模态窗与确认弹窗。
@@ -61,10 +55,8 @@ func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m local
 	if c == nil {
 		return
 	}
-	p.uiMu.Lock()
 	ed := p.accountEditor
 	del := p.deleteTarget
-	p.uiMu.Unlock()
 
 	if ed != nil {
 		p.buildAccountEditorModal(c, pal, m, ed)
@@ -296,14 +288,12 @@ func (p *Plugin) submitAccountEditor(c *ui.Context, m locales.Messages, ed *acco
 	run := func() {
 		acct, err := svc.VerifyAndSaveAccount(p.activeCtx(), draft)
 		p.dispatchUI(func() {
-			p.uiMu.Lock()
 			cur := p.accountEditor
 			if err != nil {
 				if cur == ed {
 					cur.verifying = false
 					cur.errText = err.Error()
 				}
-				p.uiMu.Unlock()
 				p.requestRepaint()
 				return
 			}
@@ -312,7 +302,6 @@ func (p *Plugin) submitAccountEditor(c *ui.Context, m locales.Messages, ed *acco
 				cur.token = ""
 				p.accountEditor = nil
 			}
-			p.uiMu.Unlock()
 
 			p.notifyToast(m.PrSettingsVerifiedSaved(acct.DisplayTitle()), false)
 			p.triggerRefreshAsync(true)
@@ -320,7 +309,7 @@ func (p *Plugin) submitAccountEditor(c *ui.Context, m locales.Messages, ed *acco
 		})
 	}
 
-	if p.app != nil && p.app.Update != nil {
+	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
 		go run()
 		return
 	}
@@ -340,28 +329,20 @@ func (p *Plugin) buildAccountDeleteConfirm(c *ui.Context, pal theme.Palette, m l
 		ConfirmLabel: m.PrSettingsDeleteBtn(),
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
-			p.uiMu.Lock()
 			p.deleteTarget = nil
-			p.uiMu.Unlock()
 			c.Invalidate()
 		},
 		OnConfirm: func() {
 			svc := p.Service()
-			p.uiMu.Lock()
 			p.deleteTarget = nil
-			p.uiMu.Unlock()
 			if svc != nil {
 				if err := svc.Store().Delete(acct.ID); err != nil {
-					p.uiMu.Lock()
 					p.settingsErr = err.Error()
-					p.uiMu.Unlock()
 				} else {
-					p.uiMu.Lock()
 					if p.filterAccount == acct.ID {
 						p.filterAccount = ""
 					}
 					p.settingsErr = ""
-					p.uiMu.Unlock()
 					p.triggerRefreshAsync(true)
 				}
 			}

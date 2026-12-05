@@ -37,20 +37,24 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 		t.Fatal(err)
 	}
 
+	rt := state.NewRuntime(state.RuntimeOptions{})
+	rt.Plugins = reg
 	a := &state.App{
+		RT:       rt,
 		Sessions: []session.Summary{{ID: "s-wt", Title: "Feature", Archived: true, MessageCount: 3}},
 	}
-	a.AgentRuntime.Plugins = reg
-	a.Bus.SessionDescendants = func(string) []string { return nil }
-	a.Bus.OnSessionArchivedOrDeleted = func(string, bool, bool) {}
-	a.Bus.WorktreeDeleteWarning = func(sid string) ([]string, int, string, bool) {
-		if sid == "s-wt" {
-			return []string{"src/app.go", "README.md"}, 2, "plume/session-aabbccdd", true
-		}
-		return nil, 0, "", false
+	host := &Host{
+		SessionDescendants:         func(string) []string { return nil },
+		OnSessionArchivedOrDeleted: func(string, bool, bool) {},
+		WorktreeDeleteWarning: func(sid string) ([]string, int, string, bool) {
+			if sid == "s-wt" {
+				return []string{"src/app.go", "README.md"}, 2, "plume/session-aabbccdd", true
+			}
+			return nil, 0, "", false
+		},
 	}
 
-	v := &view{App: a}
+	v := &view{App: a, host: host}
 	// 1. 删除确认前应拉取并渲染未提交路径与未合并分支警告。
 	v.openSessionDeleteConfirm(a.Sessions[0])
 	if a.SessionList.ConfirmDelete == nil || !a.SessionList.ConfirmDelete.HasWorktree {

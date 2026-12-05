@@ -38,7 +38,7 @@ func TestChildPaneHidesForkButton(t *testing.T) {
 	childPane.SessionID = "child-1"
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		BuildChatPaneFor(a, c, p, childPane)
+		BuildChatPaneFor(a, nil, c, p, childPane)
 	}, 840, 620)
 	tt.Frame()
 	if tt.HasText(locales.In("").ChatForkHere()) {
@@ -156,7 +156,7 @@ func TestPerRoundDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	// 运行中一次性后台命令阻塞末轮，但开发服务器（Standing）与监视器（KindMonitor）不阻塞。
 	mgr := bgjobs.NewManager(nil, nil, nil)
 	defer mgr.CloseAll()
-	a.AgentRuntime.BgJobs = mgr
+	a.RT = &state.Runtime{BgJobs: mgr}
 	oneShot, err := mgr.Launch(bgjobs.LaunchRequest{SessionID: "s1", ToolCallID: "t-one", Command: "sleep 5", Kind: bgjobs.KindCommand})
 	if err != nil {
 		t.Fatalf("launch oneshot: %v", err)
@@ -285,11 +285,11 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
-	v := &view{App: a}
+	v := newView(a, nil)
 	ttFoot := ui.NewTester(func(c *ui.Context) {
-		cards.BuildInlineTodoCard(a, c, sv, 640, p)
+		cards.BuildInlineTodoCard(a, nil, c, sv, 640, p)
 		v.buildTranscriptTailFor(c, sv, cp, sv.Messages, sv.Messages[1], false, true, p)
-		cards.BuildToolMediaStripForGroup(a, c, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}}, p)
+		cards.BuildToolMediaStripForGroup(a, nil, c, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}}, p)
 	}, 900, 480)
 	ttFoot.Frame()
 	joined := strings.Join(ttFoot.Texts(), " ")

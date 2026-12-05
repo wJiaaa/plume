@@ -24,15 +24,11 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 		return
 	}
 	cfg := p.currentConfig()
-	p.uiMu.Lock()
 	if !p.settings.initialized {
 		p.settings.initialized = true
 		p.settings.rootDraft = cfg.RootDir
 		p.settings.keepDraft = strconv.Itoa(cfg.KeepLimit)
-		p.uiMu.Unlock()
 		p.refreshManagedListAsync()
-	} else {
-		p.uiMu.Unlock()
 	}
 
 	reduced := pal.Reduced
@@ -48,9 +44,7 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 
 func (p *Plugin) buildSettingsConfigCard(c *ui.Context, pal theme.Palette, m locales.Messages, cfg wt.Config, reduced bool) {
 	resolved := p.engine.ResolvedRootDir(cfg)
-	p.uiMu.Lock()
-	cleaning := p.settings.cleaning
-	p.uiMu.Unlock()
+	cleaning := p.cleaning.Load()
 
 	ui.Column(c.Key("wt-settings-card")).FillWidth().Padding(theme.Space16).Gap(theme.Space16).
 		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
@@ -179,12 +173,11 @@ func (p *Plugin) buildSettingsConfigCard(c *ui.Context, pal theme.Palette, m loc
 }
 
 func (p *Plugin) buildSettingsManagedList(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	p.mu.RLock()
-	items := append([]wt.ManagedWorktree(nil), p.managed...)
-	p.mu.RUnlock()
-	p.uiMu.Lock()
-	loading := p.settings.loadingList
-	p.uiMu.Unlock()
+	var items []wt.ManagedWorktree
+	if cur := p.managed.Load(); cur != nil {
+		items = append([]wt.ManagedWorktree(nil), (*cur)...)
+	}
+	loading := p.loadingList.Load()
 
 	ui.Column(c.Key("wt-settings-list-sec")).FillWidth().Gap(theme.Space10).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
@@ -268,9 +261,7 @@ func (p *Plugin) buildManagedWorktreeRow(c *ui.Context, pal theme.Palette, m loc
 				ShrinkZero: true,
 				OnClick: func() {
 					cp := item
-					p.uiMu.Lock()
 					p.settings.deleteConfirm = &cp
-					p.uiMu.Unlock()
 					c.Invalidate()
 				},
 			})
@@ -310,13 +301,10 @@ func (p *Plugin) saveConfig(cfg wt.Config) {
 	if p.engine != nil {
 		_ = p.engine.SaveConfig(norm)
 	}
-	p.mu.Lock()
-	p.cfg = norm
-	p.mu.Unlock()
-	p.uiMu.Lock()
+	normCopy := norm
+	p.cfg.Store(&normCopy)
 	p.settings.rootDraft = norm.RootDir
 	p.settings.keepDraft = strconv.Itoa(norm.KeepLimit)
-	p.uiMu.Unlock()
 	p.requestRepaint()
 }
 
@@ -343,19 +331,17 @@ func (p *Plugin) commitKeepDraft(raw string) {
 	n, err := strconv.Atoi(trimmed)
 	if err != nil {
 		cur := p.currentConfig()
-		p.uiMu.Lock()
 		p.settings.keepDraft = strconv.Itoa(cur.KeepLimit)
-		p.uiMu.Unlock()
 		return
 	}
 	p.saveConfigKeepLimit(n)
 }
 
 func (p *Plugin) pickRootDirFromDialog() {
-	if p.app == nil || p.app.OpenDirDialog == nil {
+	if p.app == nil || p.app.Host.OpenDirDialog == nil {
 		return
 	}
-	dlg := p.app.OpenDirDialog
+	dlg := p.app.Host.OpenDirDialog
 	go func() {
 		paths, err := dlg(mygo.OpenDialogOptions{Directory: true})
 		if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {

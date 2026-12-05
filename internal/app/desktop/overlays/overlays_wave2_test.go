@@ -18,7 +18,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
-	"plume/internal/core/skinstudio"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -54,18 +53,15 @@ func TestCmdKPlacesGroupAndStudioSkinHidesThemeEntries(t *testing.T) {
 
 	skinActive := false
 	a := &state.App{
-		AgentRuntime: state.AgentRuntimeState{Plugins: reg},
+		RT: &state.Runtime{Plugins: reg},
 	}
-	a.Bus.ActiveStudioSkin = func() (skinstudio.StudioSkin, bool) {
-		if !skinActive {
-			return skinstudio.StudioSkin{}, false
-		}
-		return skinstudio.StudioSkin{ID: "s1", Name: "薄荷皮肤", Base: "light"}, true
+	h := &Host{
+		HasActiveStudioSkin:   func() bool { return skinActive },
+		ProjectNameForSession: func(session.Summary) string { return "" },
 	}
-	a.Bus.ProjectNameForSession = func(session.Summary) string { return "" }
 
 	m := locales.In("zh-Hans")
-	entries := CmdKEntries(a, m, "")
+	entries := CmdKEntries(a, h, m, "")
 
 	var extEntry, railEntry, setEntry *CmdKEntry
 	themeCount := 0
@@ -101,17 +97,17 @@ func TestCmdKPlacesGroupAndStudioSkinHidesThemeEntries(t *testing.T) {
 		t.Fatal("执行「扩展」入口应切换到扩展中心页")
 	}
 	railEntry.Run(nil)
-	if a.ActivePluginRailPage != "scheduled" || a.AgentRuntime.SidebarNav.IsExtensions() {
-		t.Fatalf("执行插件页入口应打开 scheduled 并离开扩展页：page=%q ext=%v", a.ActivePluginRailPage, a.AgentRuntime.SidebarNav.IsExtensions())
+	if a.Overlays.ActivePluginRailPage != "scheduled" || a.AgentRuntime.SidebarNav.IsExtensions() {
+		t.Fatalf("执行插件页入口应打开 scheduled 并离开扩展页：page=%q ext=%v", a.Overlays.ActivePluginRailPage, a.AgentRuntime.SidebarNav.IsExtensions())
 	}
 	setEntry.Run(nil)
-	if !a.SettingsOpen {
+	if !a.Settings.SettingsOpen {
 		t.Fatal("执行「设置」入口应打开设置页")
 	}
 
 	// 启用工坊皮肤后，隐藏浅色/深色/跟随系统 3 条主题切换项。
 	skinActive = true
-	entriesWithSkin := CmdKEntries(a, m, "")
+	entriesWithSkin := CmdKEntries(a, h, m, "")
 	for _, e := range entriesWithSkin {
 		if e.Group == m.CmdKGroupTheme() {
 			t.Fatalf("工坊皮肤接管配色时应隐藏主题切换项，却发现 %+v", e)
@@ -127,9 +123,11 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "s-cur", Title: "会话", ProjectID: "proj-1", CWD: "/tmp/proj1"}},
 		Drafts:    map[string]state.SessionDraft{},
 	}
-	a.Bus.OpenSession = func(sid string) {
-		openedSID = sid
-		a.CurrentID = sid
+	h := &Host{
+		OpenSession: func(sid string) {
+			openedSID = sid
+			a.CurrentID = sid
+		},
 	}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
@@ -139,7 +137,7 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	tester := ui.NewTester(func(c *ui.Context) {
 		if !injected {
 			injected = true
-			PushTroubleshootErrorToast(a, c, "err-1", "上游鉴权失败", "Bearer secret_token_1234567890 sk-abcdefghijklmno https://alice:pass123@example.com/api")
+			PushTroubleshootErrorToast(a, h, c, "err-1", "上游鉴权失败", "Bearer secret_token_1234567890 sk-abcdefghijklmno https://alice:pass123@example.com/api")
 			for _, pt := range a.PendingToasts {
 				c.AddToast(pt)
 			}
@@ -187,11 +185,11 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	if a.Prefs.SelectedProjectID != "proj-1" {
 		t.Fatalf("点击排查应保留当前项目 proj-1，actual=%q", a.Prefs.SelectedProjectID)
 	}
-	if !strings.Contains(a.Input, "上游鉴权失败") {
-		t.Fatalf("排查草稿应包含错误摘要，got=%q", a.Input)
+	if !strings.Contains(a.Composer.Input, "上游鉴权失败") {
+		t.Fatalf("排查草稿应包含错误摘要，got=%q", a.Composer.Input)
 	}
-	if strings.Contains(a.Input, "secret_token_1234567890") || strings.Contains(a.Input, "sk-abcdefghijklmno") || strings.Contains(a.Input, "alice:pass123") {
-		t.Fatalf("排查草稿必须脱敏凭据信息，got=%q", a.Input)
+	if strings.Contains(a.Composer.Input, "secret_token_1234567890") || strings.Contains(a.Composer.Input, "sk-abcdefghijklmno") || strings.Contains(a.Composer.Input, "alice:pass123") {
+		t.Fatalf("排查草稿必须脱敏凭据信息，got=%q", a.Composer.Input)
 	}
 }
 
@@ -201,15 +199,15 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
 		Sessions:  []session.Summary{{ID: "s1", CWD: dir}},
-		Bus: state.Bus{
-			TogglePanelKindShortcut: func(_ *ui.Context, kind state.PanelTabKind) { called["term"] = kind == state.PanelTerminal },
-			OpenFilesPanel:          func(*ui.Context) { called["files"] = true },
-			OpenGitPanel:            func(*ui.Context) { called["git"] = true },
-			OpenSkinStudioPanel:     func(*ui.Context) { called["skin"] = true },
-			ProjectNameForSession:   func(session.Summary) string { return "" },
-		},
 	}
-	v := &view{App: a}
+	h := &Host{
+		TogglePanelKindShortcut: func(_ *ui.Context, kind state.PanelTabKind) { called["term"] = kind == state.PanelTerminal },
+		OpenFilesPanel:          func(*ui.Context) { called["files"] = true },
+		OpenGitPanel:            func(*ui.Context) { called["git"] = true },
+		OpenSkinStudioPanel:     func(*ui.Context) { called["skin"] = true },
+		ProjectNameForSession:   func(session.Summary) string { return "" },
+	}
+	v := &view{App: a, host: h}
 	entries := v.cmdKEntries(locales.In("zh-Hans"), "")
 	byID := map[string]CmdKEntry{}
 	for _, e := range entries {
@@ -222,11 +220,11 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 			t.Fatalf("Cmd+K 缺少预期动作 %q", id)
 		}
 		a.AgentRuntime.SidebarNav.SwitchTo("extensions")
-		a.ActivePluginRailPage = "usage"
+		a.Overlays.ActivePluginRailPage = "usage"
 		e.Run(nil)
-		if a.AgentRuntime.SidebarNav.IsExtensions() || a.ActivePluginRailPage != "" {
+		if a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "" {
 			t.Fatalf("执行 Cmd+K 动作 %q 后必须离开扩展页与插件独立页：ext=%v rail=%q",
-				id, a.AgentRuntime.SidebarNav.IsExtensions(), a.ActivePluginRailPage)
+				id, a.AgentRuntime.SidebarNav.IsExtensions(), a.Overlays.ActivePluginRailPage)
 		}
 	}
 	for _, k := range []string{"term", "files", "git", "skin"} {
@@ -260,17 +258,17 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 	annotateCalls := 0
 	a := &state.App{
 		CurrentID: "s1",
-		Bus: state.Bus{
-			OpenLightboxAnnotate: func(src string, fromBubble bool, _ string) {
-				annotateCalls++
-				gotSrc = src
-				gotFromBubble = fromBubble
-			},
+	}
+	h := &Host{
+		OpenLightboxAnnotate: func(src string, fromBubble bool, _ string) {
+			annotateCalls++
+			gotSrc = src
+			gotFromBubble = fromBubble
 		},
 	}
 	p := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
 	tester := ui.NewTester(func(c *ui.Context) {
-		(&view{App: a}).buildImageLightbox(c, p)
+		(&view{App: a, host: h}).buildImageLightbox(c, p)
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
 

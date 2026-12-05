@@ -4,18 +4,12 @@ package projects
 import (
 	"context"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
-)
-
-var (
-	bgWorkspaceMu       sync.Mutex
-	bgWorkspaceInFlight = map[string]bool{}
 )
 
 func paneKey(cp *state.ChatPane, c *ui.Context, name string) *ui.Context {
@@ -38,17 +32,17 @@ func (a *view) gitStatusForCWD(cwd string) *gitutil.Status {
 	if cwd == "" {
 		return nil
 	}
-	if a.WorkspaceCache != nil {
-		if e := a.WorkspaceCache[cwd]; e != nil && e.HasGit {
+	if a.Workspace.WorkspaceCache != nil {
+		if e := a.Workspace.WorkspaceCache[cwd]; e != nil && e.HasGit {
 			st := e.GitStatus
 			return &st
 		}
 	}
-	if a.GitStatusPath == cwd && a.GitStatus != nil {
-		return a.GitStatus
+	if a.Workspace.GitStatusPath == cwd && a.Workspace.GitStatus != nil {
+		return a.Workspace.GitStatus
 	}
-	if a.GitStatusCache != nil {
-		if cached, ok := a.GitStatusCache[cwd]; ok {
+	if a.Workspace.GitStatusCache != nil {
+		if cached, ok := a.Workspace.GitStatusCache[cwd]; ok {
 			st := cached
 			return &st
 		}
@@ -61,13 +55,13 @@ func (a *view) branchesForCWD(cwd string) (gitutil.BranchList, bool) {
 	if cwd == "" {
 		return gitutil.BranchList{}, false
 	}
-	if a.WorkspaceCache != nil {
-		if e := a.WorkspaceCache[cwd]; e != nil && e.HasBranch {
+	if a.Workspace.WorkspaceCache != nil {
+		if e := a.Workspace.WorkspaceCache[cwd]; e != nil && e.HasBranch {
 			return e.Branches, true
 		}
 	}
-	if a.BranchCache != nil {
-		if list, ok := a.BranchCache[cwd]; ok {
+	if a.Workspace.BranchCache != nil {
+		if list, ok := a.Workspace.BranchCache[cwd]; ok {
 			return list, true
 		}
 	}
@@ -81,58 +75,49 @@ func (a *view) ensureWorkspaceGitStatusFor(cwd string) {
 		return
 	}
 	if cwd == a.CurrentSessionCWD() {
-		if a.GitStatusPath != cwd && !a.GitStatusBusy {
+		if a.Workspace.GitStatusPath != cwd && !a.Workspace.GitStatusBusy {
 			a.refreshGitStatusFor(cwd, false)
 		}
 		return
 	}
 	e := a.WorkspaceCacheEntryFor(cwd)
-	if e == nil || e.HasGit {
+	if e == nil || e.HasGit || e.GitStatusLoading {
 		return
 	}
-	if a.GitStatusCache != nil {
-		if cached, ok := a.GitStatusCache[cwd]; ok {
+	if a.Workspace.GitStatusCache != nil {
+		if cached, ok := a.Workspace.GitStatusCache[cwd]; ok {
 			e.GitStatus = cached
 			e.HasGit = true
 			return
 		}
 	}
-	update := a.Update
-	if update == nil {
+	rt := a.RT
+	if !rt.HasDispatch() {
 		return
 	}
-	key := "git\x00" + cwd
-	bgWorkspaceMu.Lock()
-	if bgWorkspaceInFlight[key] {
-		bgWorkspaceMu.Unlock()
-		return
-	}
-	bgWorkspaceInFlight[key] = true
-	bgWorkspaceMu.Unlock()
+	e.GitStatusLoading = true
 	go func() {
-		defer func() {
-			bgWorkspaceMu.Lock()
-			delete(bgWorkspaceInFlight, key)
-			bgWorkspaceMu.Unlock()
-		}()
 		st, err := gitutil.Inspect(context.Background(), cwd)
-		update(func() {
+		rt.Dispatch(func() {
+			if entry := a.WorkspaceCacheEntryFor(cwd); entry != nil {
+				entry.GitStatusLoading = false
+				if err == nil || st.ErrReason != "" {
+					entry.GitStatus = st
+					entry.HasGit = true
+				}
+			}
 			if err != nil && st.ErrReason == "" {
 				return
 			}
 			if err == nil {
-				if a.GitStatusCache == nil {
-					a.GitStatusCache = map[string]gitutil.Status{}
+				if a.Workspace.GitStatusCache == nil {
+					a.Workspace.GitStatusCache = map[string]gitutil.Status{}
 				}
-				a.GitStatusCache[cwd] = st
+				a.Workspace.GitStatusCache[cwd] = st
 			}
-			if entry := a.WorkspaceCacheEntryFor(cwd); entry != nil {
-				entry.GitStatus = st
-				entry.HasGit = true
-			}
-			if a.GitStatusPath == cwd {
+			if a.Workspace.GitStatusPath == cwd {
 				cp := st
-				a.GitStatus = &cp
+				a.Workspace.GitStatus = &cp
 			}
 		})
 	}()
@@ -145,50 +130,42 @@ func (a *view) ensureWorkspaceConfigFor(cwd string) {
 		return
 	}
 	if cwd == a.CurrentSessionCWD() {
-		if a.ProjectCfgCWD != cwd {
+		if a.Workspace.ProjectCfgCWD != cwd {
 			a.refreshProjectConfigFor(cwd)
 		}
 		return
 	}
 	snap := a.GlobalProjectSnapshot()
 	snapSig := snap.Signature()
-	if e := a.WorkspaceCacheEntryFor(cwd); e != nil && e.HasCfg && e.CfgSnapSig == snapSig {
+	e := a.WorkspaceCacheEntryFor(cwd)
+	if e != nil && ((e.HasCfg && e.CfgSnapSig == snapSig) || e.CfgLoading) {
 		return
 	}
-	update := a.Update
-	if update == nil {
+	rt := a.RT
+	if !rt.HasDispatch() {
 		cfg := project.LoadProjectConfigWithGlobal(cwd, snap)
-		if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
+		if e != nil {
 			e.ProjectCfg = cfg
 			e.HasCfg = true
 			e.CfgSnapSig = snapSig
 		}
 		return
 	}
-	key := "cfg\x00" + cwd
-	bgWorkspaceMu.Lock()
-	if bgWorkspaceInFlight[key] {
-		bgWorkspaceMu.Unlock()
-		return
+	if e != nil {
+		e.CfgLoading = true
 	}
-	bgWorkspaceInFlight[key] = true
-	bgWorkspaceMu.Unlock()
 	go func() {
-		defer func() {
-			bgWorkspaceMu.Lock()
-			delete(bgWorkspaceInFlight, key)
-			bgWorkspaceMu.Unlock()
-		}()
 		cfg := project.LoadProjectConfigWithGlobal(cwd, snap)
-		update(func() {
-			if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
-				e.ProjectCfg = cfg
-				e.HasCfg = true
-				e.CfgSnapSig = snapSig
+		rt.Dispatch(func() {
+			if entry := a.WorkspaceCacheEntryFor(cwd); entry != nil {
+				entry.CfgLoading = false
+				entry.ProjectCfg = cfg
+				entry.HasCfg = true
+				entry.CfgSnapSig = snapSig
 			}
-			if a.ProjectCfgCWD == cwd {
-				a.ProjectCfg = cfg
-				a.ProjectCfgLoaded = true
+			if a.Workspace.ProjectCfgCWD == cwd {
+				a.Workspace.ProjectCfg = cfg
+				a.Workspace.ProjectCfgLoaded = true
 			}
 		})
 	}()

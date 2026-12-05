@@ -1,0 +1,170 @@
+package sessionctl
+
+import (
+	"testing"
+	"time"
+
+	"plume/internal/app/state"
+	"plume/internal/core/session"
+)
+
+func TestDraftIsolationBySessionAndProject(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{
+		RT:     rt,
+		Drafts: map[string]state.SessionDraft{},
+		Composer: state.ComposerUIState{
+			InputHistoryCursor: -1,
+			SessionUIStore:     map[string]*state.SessionUIEntry{},
+		},
+	}
+	ctrl := New(a)
+
+	a.Prefs.SelectedProjectID = "proj-a"
+	a.Composer.Input = "项目 A 草稿"
+	ctrl.SaveCurrentDraft()
+
+	a.Prefs.SelectedProjectID = "proj-b"
+	ctrl.RestoreDraft("")
+	if a.Composer.Input != "" {
+		t.Fatalf("切到项目 B 空白页不应串读项目 A 草稿，got=%q", a.Composer.Input)
+	}
+	a.Composer.Input = "项目 B 草稿"
+	ctrl.SaveCurrentDraft()
+
+	a.Prefs.SelectedProjectID = "proj-a"
+	ctrl.RestoreDraft("")
+	if a.Composer.Input != "项目 A 草稿" {
+		t.Fatalf("切回项目 A 应恢复原草稿，got=%q", a.Composer.Input)
+	}
+}
+
+func TestQuotesAddRemoveAndTruncate(t *testing.T) {
+	a := &state.App{}
+	ctrl := New(a)
+
+	ctrl.AddQuote(nil, "   ", "user")
+	if len(a.Composer.Quotes) != 0 {
+		t.Fatalf("空白引用不应入列，got=%d", len(a.Composer.Quotes))
+	}
+	ctrl.AddQuote(nil, "hello world", "user")
+	if len(a.Composer.Quotes) != 1 || a.Composer.Quotes[0].From != "user" || a.Composer.Quotes[0].Text != "hello world" {
+		t.Fatalf("引用内容异常: %+v", a.Composer.Quotes)
+	}
+	id := a.Composer.Quotes[0].Id
+	a.Composer.QuotePreviewID = id
+	ctrl.RemoveQuote(id)
+	if len(a.Composer.Quotes) != 0 || a.Composer.QuotePreviewID != "" {
+		t.Fatalf("移除引用应清零列表与预览态，quotes=%d preview=%q", len(a.Composer.Quotes), a.Composer.QuotePreviewID)
+	}
+}
+
+func TestDisposeSessionViewCancelsAndClearsQueue(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{RT: rt}
+	ctrl := New(a)
+
+	canceled := false
+	titleCanceled := false
+	view := &state.SessionView{
+		Id:             "s-1",
+		Queue:          []session.QueueItem{{ID: "q-1", Text: "pending"}},
+		PendingSendNow: &session.QueueItem{ID: "q-now"},
+		Cancel:         func() { canceled = true },
+		TitleCancel:    func() { titleCanceled = true },
+	}
+	ctrl.DisposeSessionView(view)
+	if !view.Disposed || !canceled || !titleCanceled || len(view.Queue) != 0 || view.PendingSendNow != nil || view.Cancel != nil {
+		t.Fatalf("DisposeSessionView 清理不完整: disposed=%v canceled=%v titleCanceled=%v queue=%d", view.Disposed, canceled, titleCanceled, len(view.Queue))
+	}
+}
+
+func TestSanitizeFilename(t *testing.T) {
+	if got := sanitizeFilename("a/b:c*d?e"); got != "a-b-c-de" {
+		t.Fatalf("文件名清理不符预期: %q", got)
+	}
+	if got := sanitizeFilename("   "); got != "session" {
+		t.Fatalf("空白文件名应回落 session，got=%q", got)
+	}
+}
+
+func TestApplyLoadedSessionIgnoresDisposedView(t *testing.T) {
+	a := &state.App{
+		Views: map[string]*state.SessionView{},
+	}
+	a.AgentRuntime.Workflow.EnsureInit()
+	ctrl := New(a)
+
+	view := &state.SessionView{Id: "s-del", Loading: true, Disposed: true}
+	a.Views["s-del"] = view
+	ctrl.applyLoadedSession("s-del", view, 0, nil, nil, session.ContextRecord{
+		PlanMode:            true,
+		DismissedChoiceCard: "card-1",
+	}, nil)
+
+	if view.Loading {
+		t.Fatal("applyLoadedSession 应清零 Loading")
+	}
+	if a.AgentRuntime.Workflow.PlanModeBySess["s-del"] {
+		t.Fatal("已弃置视图迟到的异步加载结果不应复活 PlanModeBySess")
+	}
+	if a.AgentRuntime.Workflow.ChoiceDismissed["s-del"] != "" {
+		t.Fatal("已弃置视图迟到的异步加载结果不应复活 ChoiceDismissed")
+	}
+}
+
+func TestApplyLoadedSessionMergesConcurrentQueueAndRespectsPlanModeRev(t *testing.T) {
+	a := &state.App{
+		Views: map[string]*state.SessionView{},
+	}
+	a.AgentRuntime.Workflow.EnsureInit()
+	ctrl := New(a)
+
+	// 场景 1：加载期间侧聊向 Loading 视图追加了 q-live-2，且磁盘快照仅含 q-disk-1，加载完成后两项均保留。
+	v1 := &state.SessionView{
+		Id:      "s-merge-1",
+		Loading: true,
+		Queue: []session.QueueItem{
+			{ID: "q-live-2", Origin: "child", Text: "加载期间新追加"},
+		},
+	}
+	a.Views["s-merge-1"] = v1
+	startRev := a.AgentRuntime.Workflow.PlanModeRev["s-merge-1"]
+	// 模拟用户在加载完成前显式切换了 PlanMode（代数递增）。
+	a.AgentRuntime.Workflow.PlanModeBySess["s-merge-1"] = true
+	a.AgentRuntime.Workflow.PlanModeRev["s-merge-1"] = startRev + 1
+
+	ctrl.applyLoadedSession("s-merge-1", v1, startRev, nil, []session.QueueItem{
+		{ID: "q-disk-1", Origin: "user", Text: "磁盘已有"},
+	}, session.ContextRecord{PlanMode: false}, nil)
+
+	if len(v1.Queue) != 2 || v1.Queue[0].ID != "q-disk-1" || v1.Queue[1].ID != "q-live-2" {
+		t.Fatalf("加载完成后应合并磁盘与并发追加队列项，got=%+v", v1.Queue)
+	}
+	if !a.AgentRuntime.Workflow.PlanModeBySess["s-merge-1"] {
+		t.Fatal("加载期间用户新切换的 PlanMode 不应被旧磁盘快照覆盖")
+	}
+
+	// 场景 2：磁盘快照已包含 q-live-2 时不重复追加。
+	v2 := &state.SessionView{
+		Id:      "s-merge-2",
+		Loading: true,
+		Queue: []session.QueueItem{
+			{ID: "q-live-2", Origin: "child", Text: "加载期间新追加"},
+		},
+	}
+	a.Views["s-merge-2"] = v2
+	ctrl.applyLoadedSession("s-merge-2", v2, 0, nil, []session.QueueItem{
+		{ID: "q-disk-1", Origin: "user", Text: "磁盘已有"},
+		{ID: "q-live-2", Origin: "child", Text: "加载期间新追加"},
+	}, session.ContextRecord{PlanMode: true}, nil)
+
+	if len(v2.Queue) != 2 || v2.Queue[0].ID != "q-disk-1" || v2.Queue[1].ID != "q-live-2" {
+		t.Fatalf("磁盘已含同一 ID 队列项时不应产生重复项，got=%+v", v2.Queue)
+	}
+	if !a.AgentRuntime.Workflow.PlanModeBySess["s-merge-2"] {
+		t.Fatal("未发生并发修改时应正常应用磁盘 PlanMode=true")
+	}
+}

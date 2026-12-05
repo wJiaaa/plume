@@ -60,18 +60,14 @@ func FormatInspectPrompt(cap *InspectCapture) string {
 
 // SetInspectCapture 注入一次捕获结果（供元素检查回调与无头 UI 回归单测共用）。
 func (p *Plugin) SetInspectCapture(sessionID string, cap *InspectCapture) {
-	p.uiMu.Lock()
 	p.inspectSession = sessionID
 	p.inspectCard = cap
 	p.inspectActive = false
-	p.uiMu.Unlock()
 	p.requestRepaint()
 }
 
 func (p *Plugin) pollInspectCapture(sessionID string, handle domain.PageHandle) {
-	p.uiMu.Lock()
 	active := p.inspectActive && (p.inspectSession == "" || p.inspectSession == sessionID)
-	p.uiMu.Unlock()
 	if !active {
 		return
 	}
@@ -91,10 +87,8 @@ func (p *Plugin) buildInspectBar(
 	sessionID string,
 	handle domain.PageHandle,
 ) {
-	p.uiMu.Lock()
 	active := p.inspectActive
 	card := p.inspectCard
-	p.uiMu.Unlock()
 
 	if active {
 		ui.Row(c.Key("browser-inspect-banner-"+sessionID)).FillWidth().
@@ -131,9 +125,7 @@ func (p *Plugin) buildInspectBar(
 				Key: "browser-inspect-dismiss", Icon: icons.Close, Label: m.BrowserInspectCancel(),
 				Size: theme.HeightXS, IconSize: 12,
 				OnClick: func() {
-					p.uiMu.Lock()
 					p.inspectCard = nil
-					p.uiMu.Unlock()
 					c.Invalidate()
 				},
 			})
@@ -196,23 +188,21 @@ func (p *Plugin) SendInspectToDraft(c *ui.Context, sessionID string, cap *Inspec
 		}
 	}
 	if a.CurrentID == sid || sid == "" {
-		a.Input = d.Text
-		a.PendingDraft = d.Text
-		a.PendingDraftSet = true
-		a.PendingFocus = true
-		a.PendingFocusEnd = true
+		a.Composer.Input = d.Text
+		a.Composer.PendingDraft = d.Text
+		a.Composer.PendingDraftSet = true
+		a.Composer.PendingFocus = true
+		a.Composer.PendingFocusEnd = true
 		if att != nil {
-			a.Attachments = append(a.Attachments, *att)
+			a.Composer.Attachments = append(a.Composer.Attachments, *att)
 		}
 	}
-	if a.Bus.PushDraftToSessionWindow != nil && sid != "" {
-		a.Bus.PushDraftToSessionWindow(sid, d.Text)
+	if p.shellHost.PushDraftToSessionWindow != nil && sid != "" {
+		p.shellHost.PushDraftToSessionWindow(sid, d.Text)
 	}
 
-	p.uiMu.Lock()
 	p.inspectCard = nil
 	p.inspectActive = false
-	p.uiMu.Unlock()
 
 	if toast != "" {
 		p.notifyToast(toast, false)

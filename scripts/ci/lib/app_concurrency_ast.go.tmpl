@@ -1,0 +1,3850 @@
+// app_concurrency_ast.go.tmpl 是 Plume 应用层（internal/app/**）基于 Go AST 的架构与并发所有权门禁工具源码。
+// 由 scripts/ci/check-app-concurrency.sh 在用户私有 0700 缓存目录或 mktemp -d 进程私有目录编译执行（保持仓库根目录外无多余 .go 包）。
+package main
+
+import (
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// mutexQuota 记录白名单内单个生产文件允许的锁总配额与包级锁配额（严禁新增包级锁）。
+type mutexQuota struct {
+	maxTotal int
+	maxPkg   int
+}
+
+// 严格收紧的允许出现 sync.Mutex / sync.RWMutex 的生产文件白名单（全仓仅此 15 个，零盲区）。
+var allowedMutexFiles = map[string]mutexQuota{
+	// 1. OS / PTY / 磁盘只读缓存边界（5 文件）
+	"internal/app/chat/filelink/chat_markdown_apps.go":        {maxTotal: 1, maxPkg: 0},
+	"internal/app/chat/filelink/chat_markdown_index.go":       {maxTotal: 1, maxPkg: 0},
+	"internal/app/chat/filelink/chat_markdown_link_tokens.go": {maxTotal: 1, maxPkg: 1},
+	"internal/app/desktop/bridge/desktop.go":                  {maxTotal: 1, maxPkg: 0},
+	"internal/app/panel/terminal/panel_terminal_exec.go":      {maxTotal: 1, maxPkg: 0},
+	// 2. 显式并发底座（4 文件）
+	"internal/app/state/agent_runtime.go":               {maxTotal: 1, maxPkg: 0},
+	"internal/app/state/extensions/plugins/registry.go": {maxTotal: 2, maxPkg: 0},
+	"internal/app/state/kit/editors.go":                 {maxTotal: 2, maxPkg: 2},
+	"internal/app/state/workflow/approval_claims.go":    {maxTotal: 1, maxPkg: 0},
+	// 3. 内置插件跨线程运行时句柄（6 文件，每文件至多 1 把结构体锁，0 把包级锁，严禁 uiMu/prefsMu/syncersMu）
+	"internal/app/shell/builtin/collab/review/plugin.go":       {maxTotal: 1, maxPkg: 0},
+	"internal/app/shell/builtin/collab/sessions/plugin.go":     {maxTotal: 1, maxPkg: 0},
+	"internal/app/shell/builtin/collab/sidechat/plugin.go":     {maxTotal: 1, maxPkg: 0},
+	"internal/app/shell/builtin/collab/spawnsession/plugin.go": {maxTotal: 1, maxPkg: 0},
+	"internal/app/shell/builtin/collab/subagents/plugin.go":    {maxTotal: 1, maxPkg: 0},
+	"internal/app/shell/builtin/scheduled/plugin.go":           {maxTotal: 1, maxPkg: 0},
+}
+
+var forbiddenMutexNames = map[string]bool{
+	"uiMu":      true,
+	"prefsMu":   true,
+	"syncersMu": true,
+}
+
+var forbiddenFiles = []string{
+	"internal/app/state/bus.go",
+	"internal/app/shell/bus_wire.go",
+	"internal/app/shell/turnhost/sessionops/bus_wire.go",
+}
+
+var forbiddenLegacyIdents = map[string]bool{
+	"ensureBus":           true,
+	"EnsureCollabRuntime": true,
+	"RenderPopout":        true,
+}
+
+// 基线主线程 *state.App 字段集合；运行时还会自动并入从 internal/app/state 的 type App struct 动态解析出的全部字段（除 RT）。
+var baselineAppMainThreadFields = map[string]bool{
+	"DataDir":             true,
+	"AgentRuntime":        true,
+	"NewModel":            true,
+	"ErrorText":           true,
+	"PendingToasts":       true,
+	"Prefs":               true,
+	"Gateway":             true,
+	"GatewayError":        true,
+	"MagpieFallback":      true,
+	"Providers":           true,
+	"ChatgptProviders":    true,
+	"ChatgptAccountLabel": true,
+	"ProviderStore":       true,
+	"ChatgptSource":       true,
+	"ProviderHTTPClient":  true,
+	"OpenExternalURL":     true,
+	"LegacyHomeDir":       true,
+	"NewProviderModel":    true,
+	"Models":              true,
+	"ModelIdx":            true,
+	"Sessions":            true,
+	"Projects":            true,
+	"Views":               true,
+	"Draft":               true,
+	"Drafts":              true,
+	"CurrentID":           true,
+	"History":             true,
+	"HistoryIdx":          true,
+	"NextMsgID":           true,
+	"SidebarOpen":         true,
+	"SidebarResizer":      true,
+	"SidebarScroll":       true,
+	"SidebarDrawerScroll": true,
+	"SessionList":         true,
+	"ChatSplit":           true,
+	"Host":                true,
+	"Workspace":           true,
+	"Panels":              true,
+	"Settings":            true,
+	"Composer":            true,
+	"Overlays":            true,
+	"PluginSurfaces":      true,
+	"SkinStudio":          true,
+}
+
+// 基线主线程 *state.App 方法集合；运行时还会自动并入 internal/app/state 中声明在 *App / App 上的全部方法。
+var baselineAppMainThreadMethods = map[string]bool{
+	"FindSession":                true,
+	"CurrentView":                true,
+	"ActiveModel":                true,
+	"PushToast":                  true,
+	"EnqueueToast":               true,
+	"SavePreferences":            true,
+	"WorkspaceCacheEntryFor":     true,
+	"SessionUIEntryFor":          true,
+	"ReduceMotion":               true,
+	"ChatMaxWidth":               true,
+	"AnyRunning":                 true,
+	"SyncKeepAwake":              true,
+	"CloseTransientPopovers":     true,
+	"ResolvedCodeFont":           true,
+	"OpenImageLightbox":          true,
+	"CloseImageLightbox":         true,
+	"CurrentProject":             true,
+	"FindProject":                true,
+	"FindProjectByPath":          true,
+	"CurrentSessionCWD":          true,
+	"GlobalProjectSnapshot":      true,
+	"IsRunning":                  true,
+	"DismissApprovalsForSession": true,
+	"ModelIndexByID":             true,
+}
+
+// 顶层共享 UI 子状态指针类型（位于 internal/app/state 中，除 Runtime / RuntimeConfig 外）。
+var knownUISubstatePtrTypes = map[string]bool{
+	"GitPanelState":             true,
+	"FilesPanelState":           true,
+	"PreviewPanelState":         true,
+	"PanelTab":                  true,
+	"ChatPane":                  true,
+	"ComposerAutocompleteState": true,
+	"WorkspaceCacheEntry":       true,
+	"SessionUIEntry":            true,
+	"ProjectMenuState":          true,
+	"RevertModalState":          true,
+}
+
+// valKind 描述变量或表达式在线程所有权与调度分析中的语义类别。
+type valKind uint8
+
+const (
+	kindUnknown valKind = iota
+	kindApp
+	kindSessionView
+	kindUISubstatePtr
+	kindRuntime
+	kindWindow
+	kindPrefStore
+	kindTrustedDispatch
+)
+
+type parsedFile struct {
+	rel        string
+	pkgDir     string
+	isTest     bool
+	file       *ast.File
+	imports    map[string]string // local alias -> import path
+	dotImports []string
+}
+
+type typeDef struct {
+	pf   *parsedFile
+	spec *ast.TypeSpec
+}
+
+type structInfo struct {
+	pf         *parsedFile
+	name       string
+	embedsApp  bool
+	hasUIPtr   bool
+	fieldKinds map[string]valKind
+	fieldType  map[string]string // same-package struct type name (stripped of *)
+}
+
+type funcInfo struct {
+	pf       *parsedFile
+	decl     *ast.FuncDecl
+	recvType string // empty for package func, stripped of * for methods
+	name     string
+}
+
+type checker struct {
+	root         string
+	fset         *token.FileSet
+	errors       []string
+	seenErrors   map[string]bool
+	filesChecked int
+
+	filesByPkg map[string][]*parsedFile
+	pkgTypes   map[string]map[string]*typeDef
+	pkgStructs map[string]map[string]*structInfo
+	pkgFuncs   map[string]map[string]*funcInfo // key: "funcName" or "RecvType.MethodName"
+
+	// 从 internal/app/state 动态提取的主线程字段与方法
+	appMainFields     map[string]bool
+	appMainMethods    map[string]bool
+	sessionViewFields map[string]bool
+	sessionViewMeths  map[string]bool
+
+	// 关键架构锚点命中统计（防止空目录/残缺目录误绿）
+	hasStatePkg     bool
+	foundStateApp   bool
+	foundStateRT    bool
+	hasShellPkg     bool
+	prodFilesCount  int
+	nextObjID       int
+	verifiedHelpers map[*ast.FuncDecl]int // cached callback param idx; -1 means not verified
+	trustedParamIdx map[*ast.FuncDecl]map[int]bool
+}
+
+func (c *checker) newObjID() int {
+	c.nextObjID++
+	return c.nextObjID
+}
+
+func (c *checker) addErr(pos token.Pos, rel, msg string) {
+	var formatted string
+	if pos.IsValid() {
+		p := c.fset.Position(pos)
+		actualRel := rel
+		if p.Filename != "" {
+			if r, err := filepath.Rel(c.root, p.Filename); err == nil {
+				actualRel = filepath.ToSlash(r)
+			}
+		}
+		formatted = fmt.Sprintf("%s:%d: %s", actualRel, p.Line, msg)
+	} else if rel != "" {
+		formatted = fmt.Sprintf("%s: %s", rel, msg)
+	} else {
+		formatted = msg
+	}
+	if c.seenErrors[formatted] {
+		return
+	}
+	c.seenErrors[formatted] = true
+	c.errors = append(c.errors, formatted)
+}
+
+func main() {
+	root := flag.String("root", ".", "repository root to inspect")
+	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "FAIL: 未知多余位置参数: %v\n", flag.Args())
+		os.Exit(2)
+	}
+
+	absRoot, err := filepath.Abs(*root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: resolve root: %v\n", err)
+		os.Exit(1)
+	}
+
+	c := newChecker(absRoot)
+	c.run()
+
+	if len(c.errors) > 0 {
+		sort.Strings(c.errors)
+		for _, e := range c.errors {
+			fmt.Fprintf(os.Stderr, "FAIL: %s\n", e)
+		}
+		fmt.Fprintf(os.Stderr, "check-app-concurrency: 共发现 %d 处 AST 架构/并发红线违规。\n", len(c.errors))
+		os.Exit(1)
+	}
+	fmt.Printf("OK  check-app-concurrency (Go AST): 已校验 %d 个 Go 文件，8 条架构与并发红线全部通过。\n", c.filesChecked)
+}
+
+func newChecker(absRoot string) *checker {
+	appFields := make(map[string]bool, len(baselineAppMainThreadFields)+16)
+	for k, v := range baselineAppMainThreadFields {
+		appFields[k] = v
+	}
+	appMethods := make(map[string]bool, len(baselineAppMainThreadMethods)+16)
+	for k, v := range baselineAppMainThreadMethods {
+		appMethods[k] = v
+	}
+	return &checker{
+		root:              absRoot,
+		fset:              token.NewFileSet(),
+		seenErrors:        map[string]bool{},
+		filesByPkg:        map[string][]*parsedFile{},
+		pkgTypes:          map[string]map[string]*typeDef{},
+		pkgStructs:        map[string]map[string]*structInfo{},
+		pkgFuncs:          map[string]map[string]*funcInfo{},
+		appMainFields:     appFields,
+		appMainMethods:    appMethods,
+		sessionViewFields: map[string]bool{},
+		sessionViewMeths:  map[string]bool{},
+		verifiedHelpers:   map[*ast.FuncDecl]int{},
+		trustedParamIdx:   map[*ast.FuncDecl]map[int]bool{},
+	}
+}
+
+func parseFileImports(f *ast.File) (map[string]string, []string) {
+	imports := map[string]string{}
+	var dots []string
+	for _, imp := range f.Imports {
+		if imp.Path == nil {
+			continue
+		}
+		path, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			path = strings.Trim(imp.Path.Value, `"`)
+		}
+		if imp.Name != nil {
+			switch imp.Name.Name {
+			case "_":
+				continue
+			case ".":
+				dots = append(dots, path)
+			default:
+				imports[imp.Name.Name] = path
+			}
+			continue
+		}
+		// 默认包名为导入路径最后一段
+		local := path
+		if idx := strings.LastIndex(path, "/"); idx >= 0 {
+			local = path[idx+1:]
+		}
+		imports[local] = path
+	}
+	return imports, dots
+}
+
+func (c *checker) run() {
+	// Rule 5b: 禁止已拆除总线文件回流
+	for _, rel := range forbiddenFiles {
+		if _, err := os.Stat(filepath.Join(c.root, filepath.FromSlash(rel))); err == nil {
+			c.addErr(token.NoPos, "", fmt.Sprintf("禁止回添已拆除的总线文件: %s", rel))
+		}
+	}
+
+	appDir := filepath.Join(c.root, "internal", "app")
+	info, err := os.Stat(appDir)
+	if err != nil || !info.IsDir() {
+		c.addErr(token.NoPos, "", fmt.Sprintf("缺少待检查目录: internal/app (%v)", err))
+		return
+	}
+
+	var parsed []*parsedFile
+	walkErr := filepath.WalkDir(appDir, func(path string, d fs.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "testdata" || strings.HasPrefix(name, ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		rel, err := filepath.Rel(c.root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		pkgDir := filepath.ToSlash(filepath.Dir(rel))
+
+		// Rule 7a: 禁止测试兼容层文件回流（含 shell/compat_*_test.go 与全 internal/app 下 compat_bridge_* / compat_state_*）
+		if strings.HasPrefix(name, "compat_bridge_") || strings.HasPrefix(name, "compat_state_") ||
+			(pkgDir == "internal/app/shell" && strings.HasPrefix(name, "compat_") && strings.HasSuffix(name, "_test.go")) {
+			c.addErr(token.NoPos, "", fmt.Sprintf("禁止回添测试兼容层文件: %s", rel))
+		}
+		if !strings.HasSuffix(name, ".go") {
+			return nil
+		}
+		f, err := parser.ParseFile(c.fset, path, nil, parser.ParseComments)
+		if err != nil {
+			c.addErr(token.NoPos, rel, fmt.Sprintf("Go AST 解析失败: %v", err))
+			return nil
+		}
+		c.filesChecked++
+		isTest := strings.HasSuffix(name, "_test.go")
+		if !isTest {
+			c.prodFilesCount++
+		}
+		if pkgDir == "internal/app/state" && !isTest {
+			c.hasStatePkg = true
+		}
+		if pkgDir == "internal/app/shell" || strings.HasPrefix(pkgDir, "internal/app/shell/") {
+			c.hasShellPkg = true
+		}
+		imports, dots := parseFileImports(f)
+		pf := &parsedFile{
+			rel:        rel,
+			pkgDir:     pkgDir,
+			isTest:     isTest,
+			file:       f,
+			imports:    imports,
+			dotImports: dots,
+		}
+		parsed = append(parsed, pf)
+		if !isTest {
+			c.filesByPkg[pkgDir] = append(c.filesByPkg[pkgDir], pf)
+		}
+		return nil
+	})
+	if walkErr != nil {
+		c.addErr(token.NoPos, "", fmt.Sprintf("遍历 internal/app 失败: %v", walkErr))
+		return
+	}
+
+	if c.prodFilesCount == 0 {
+		c.addErr(token.NoPos, "", "internal/app 下未扫描到任何生产 Go 文件（拒绝空目录误绿）")
+		return
+	}
+	if !c.hasStatePkg {
+		c.addErr(token.NoPos, "", "缺少必需的关键包 internal/app/state（拒绝空扫描误绿）")
+	}
+	if !c.hasShellPkg {
+		c.addErr(token.NoPos, "", "缺少必需的关键包 internal/app/shell（拒绝空扫描误绿）")
+	}
+
+	// Pass 1: 收集全包类型定义、结构体拓扑、方法声明、state.App / SessionView 成员与受控调度器辅助信息
+	for _, pf := range parsed {
+		if pf.isTest {
+			continue
+		}
+		c.collectPackageDecls(pf)
+	}
+	c.computeStructClosures()
+	c.collectTrustedFuncParams()
+
+	// Rule 5a 命中校验：internal/app/state 必须声明 type App struct（不写死文件名）
+	if c.hasStatePkg {
+		if !c.foundStateApp {
+			c.addErr(token.NoPos, "internal/app/state", "未找到 type App struct 定义（拒绝空扫描误绿）")
+		}
+		if !c.foundStateRT {
+			c.addErr(token.NoPos, "internal/app/state", "未找到 type Runtime struct 定义（拒绝空扫描误绿）")
+		}
+	}
+
+	// Pass 2: 逐文件执行全部 8 条 AST 红线校验
+	for _, pf := range parsed {
+		c.checkLegacyIdents(pf)
+		if pf.isTest {
+			c.checkTestRules(pf)
+			continue
+		}
+		c.checkProdRules(pf)
+	}
+}
+
+// --- Pass 1: 符号、类型与包级拓扑收集 ---
+
+func (c *checker) collectPackageDecls(pf *parsedFile) {
+	tmap := c.pkgTypes[pf.pkgDir]
+	if tmap == nil {
+		tmap = map[string]*typeDef{}
+		c.pkgTypes[pf.pkgDir] = tmap
+	}
+	smap := c.pkgStructs[pf.pkgDir]
+	if smap == nil {
+		smap = map[string]*structInfo{}
+		c.pkgStructs[pf.pkgDir] = smap
+	}
+	fmap := c.pkgFuncs[pf.pkgDir]
+	if fmap == nil {
+		fmap = map[string]*funcInfo{}
+		c.pkgFuncs[pf.pkgDir] = fmap
+	}
+
+	for _, decl := range pf.file.Decls {
+		switch d := decl.(type) {
+		case *ast.GenDecl:
+			if d.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range d.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				tmap[ts.Name.Name] = &typeDef{pf: pf, spec: ts}
+				st, isStruct := ts.Type.(*ast.StructType)
+				if !isStruct {
+					continue
+				}
+				si := &structInfo{
+					pf:         pf,
+					name:       ts.Name.Name,
+					fieldKinds: map[string]valKind{},
+					fieldType:  map[string]string{},
+				}
+				smap[ts.Name.Name] = si
+
+				if pf.pkgDir == "internal/app/state" {
+					switch ts.Name.Name {
+					case "App":
+						c.foundStateApp = true
+						c.inspectStateAppStruct(pf, st)
+					case "Runtime":
+						c.foundStateRT = true
+					case "SessionView":
+						if st.Fields != nil {
+							for _, f := range st.Fields.List {
+								for _, name := range f.Names {
+									c.sessionViewFields[name.Name] = true
+								}
+							}
+						}
+					}
+				}
+			}
+
+		case *ast.FuncDecl:
+			recvType := receiverTypeName(d.Recv)
+			fi := &funcInfo{
+				pf:       pf,
+				decl:     d,
+				recvType: recvType,
+				name:     d.Name.Name,
+			}
+			key := d.Name.Name
+			if recvType != "" {
+				key = recvType + "." + d.Name.Name
+			}
+			fmap[key] = fi
+
+			if pf.pkgDir == "internal/app/state" {
+				switch recvType {
+				case "App":
+					c.appMainMethods[d.Name.Name] = true
+				case "SessionView":
+					c.sessionViewMeths[d.Name.Name] = true
+				}
+			}
+		}
+	}
+}
+
+func (c *checker) inspectStateAppStruct(pf *parsedFile, st *ast.StructType) {
+	if st.Fields == nil {
+		return
+	}
+	for _, f := range st.Fields.List {
+		if len(f.Names) == 0 {
+			c.addErr(f.Pos(), pf.rel, "state.App 禁止匿名嵌入子域结构体，必须使用显式命名字段")
+			continue
+		}
+		for _, name := range f.Names {
+			if name.Name != "RT" {
+				c.appMainFields[name.Name] = true
+			}
+		}
+	}
+}
+
+func receiverTypeName(recv *ast.FieldList) string {
+	if recv == nil || len(recv.List) == 0 {
+		return ""
+	}
+	expr := stripParens(recv.List[0].Type)
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = stripParens(star.X)
+	}
+	if idx, ok := expr.(*ast.IndexExpr); ok {
+		expr = stripParens(idx.X)
+	}
+	if id, ok := expr.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+func stripParens(e ast.Expr) ast.Expr {
+	for {
+		p, ok := e.(*ast.ParenExpr)
+		if !ok {
+			return e
+		}
+		e = p.X
+	}
+}
+
+func isImportPathMatch(impPath, suffix string) bool {
+	return impPath == suffix || strings.HasSuffix(impPath, "/"+suffix)
+}
+
+func (pf *parsedFile) resolvePkgPath(alias string) string {
+	if p, ok := pf.imports[alias]; ok {
+		return p
+	}
+	return ""
+}
+
+func (pf *parsedFile) hasDotImport(target string) bool {
+	for _, p := range pf.dotImports {
+		if p == target || isImportPathMatch(p, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveTypeAlias 在同一包内穿透 type T = U 或 type T U（保留顶层指针层级信息）。
+func (c *checker) resolveTypeAlias(pf *parsedFile, expr ast.Expr, visited map[string]bool) (*parsedFile, ast.Expr) {
+	expr = stripParens(expr)
+	id, ok := expr.(*ast.Ident)
+	if !ok {
+		return pf, expr
+	}
+	if visited == nil {
+		visited = map[string]bool{}
+	}
+	if visited[id.Name] {
+		return pf, expr
+	}
+	td := c.pkgTypes[pf.pkgDir][id.Name]
+	if td == nil {
+		return pf, expr
+	}
+	// 仅穿透非结构体别名/定义类型（结构体由调用方按名查 structInfo）
+	if _, isStruct := td.spec.Type.(*ast.StructType); isStruct {
+		return td.pf, expr
+	}
+	visited[id.Name] = true
+	return c.resolveTypeAlias(td.pf, td.spec.Type, visited)
+}
+
+// isStatePkgExpr 判断选择器或裸标识符是否指向 internal/app/state 中的指定类型名（或任意类型）。
+func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCategory string, typeName string, isPtr bool) {
+	pf, expr = c.resolveTypeAlias(pf, expr, nil)
+	if star, ok := expr.(*ast.StarExpr); ok {
+		isPtr = true
+		pf, expr = c.resolveTypeAlias(pf, star.X, nil)
+	}
+	switch x := expr.(type) {
+	case *ast.SelectorExpr:
+		pkgIdent, ok := x.X.(*ast.Ident)
+		if !ok {
+			return "", "", isPtr
+		}
+		impPath := pf.resolvePkgPath(pkgIdent.Name)
+		switch {
+		case impPath == "plume/internal/app/state" || isImportPathMatch(impPath, "internal/app/state"):
+			return "state", x.Sel.Name, isPtr
+		case impPath == "plume/internal/app/state/extensions/plugins" || isImportPathMatch(impPath, "internal/app/state/extensions/plugins"):
+			return "stateplugins", x.Sel.Name, isPtr
+		case impPath == "plume/internal/app/state/kit/pane" || isImportPathMatch(impPath, "internal/app/state/kit/pane"):
+			return "pane", x.Sel.Name, isPtr
+		case impPath == "github.com/egoist/mygo":
+			return "mygo", x.Sel.Name, isPtr
+		case impPath == "sync":
+			return "sync", x.Sel.Name, isPtr
+		}
+	case *ast.Ident:
+		switch {
+		case pf.pkgDir == "internal/app/state" || pf.hasDotImport("internal/app/state"):
+			return "state", x.Name, isPtr
+		case pf.pkgDir == "internal/app/state/extensions/plugins" || pf.hasDotImport("internal/app/state/extensions/plugins"):
+			return "stateplugins", x.Name, isPtr
+		case pf.pkgDir == "internal/app/state/kit/pane" || pf.hasDotImport("internal/app/state/kit/pane"):
+			return "pane", x.Name, isPtr
+		case pf.hasDotImport("sync"):
+			return "sync", x.Name, isPtr
+		}
+	}
+	return "", "", isPtr
+}
+
+func (c *checker) isUIPtrTypeExpr(pf *parsedFile, expr ast.Expr) (string, bool) {
+	cat, name, isPtr := c.resolveStateTypeName(pf, expr)
+	if !isPtr {
+		return "", false
+	}
+	switch cat {
+	case "state":
+		if name != "" && name != "Runtime" && name != "RuntimeConfig" {
+			return "*state." + name, true
+		}
+	case "stateplugins":
+		if name == "Registry" {
+			return "*stateplugins.Registry", true
+		}
+	case "pane":
+		if name == "ChatPane" {
+			return "*pane.ChatPane", true
+		}
+	}
+	// 同包内指向嵌入 state.App 的结构体指针（如 *view / *app）同样是 UI 指针
+	pf2, inner := c.resolveTypeAlias(pf, expr, nil)
+	if star, ok := inner.(*ast.StarExpr); ok {
+		if id, ok := stripParens(star.X).(*ast.Ident); ok {
+			if si := c.pkgStructs[pf2.pkgDir][id.Name]; si != nil && si.embedsApp {
+				return "*" + id.Name, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (c *checker) isTopLevelHostPtr(pf *parsedFile, expr ast.Expr) (string, bool) {
+	cat, name, isPtr := c.resolveStateTypeName(pf, expr)
+	if !isPtr {
+		return "", false
+	}
+	switch cat {
+	case "state":
+		if name == "App" || name == "GitPanelState" {
+			return "*state." + name, true
+		}
+	case "stateplugins":
+		if name == "Registry" {
+			return "*stateplugins.Registry", true
+		}
+	}
+	return "", false
+}
+
+func isFuncNoArgNoRet(expr ast.Expr) bool {
+	ft, ok := stripParens(expr).(*ast.FuncType)
+	if !ok {
+		return false
+	}
+	hasParams := ft.Params != nil && len(ft.Params.List) > 0
+	hasResults := ft.Results != nil && len(ft.Results.List) > 0
+	return !hasParams && !hasResults
+}
+
+func isDispatchFnType(expr ast.Expr) bool {
+	ft, ok := stripParens(expr).(*ast.FuncType)
+	if !ok {
+		return false
+	}
+	if ft.Results != nil && len(ft.Results.List) > 0 {
+		return false
+	}
+	if ft.Params == nil || len(ft.Params.List) != 1 {
+		return false
+	}
+	p := ft.Params.List[0]
+	if len(p.Names) > 1 {
+		return false
+	}
+	return isFuncNoArgNoRet(p.Type)
+}
+
+func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, string) {
+	if expr == nil {
+		return kindUnknown, ""
+	}
+	cat, name, isPtr := c.resolveStateTypeName(pf, expr)
+	switch cat {
+	case "state":
+		switch name {
+		case "App":
+			return kindApp, ""
+		case "SessionView":
+			if isPtr {
+				return kindSessionView, ""
+			}
+		case "Runtime":
+			return kindRuntime, ""
+		default:
+			if isPtr && knownUISubstatePtrTypes[name] {
+				return kindUISubstatePtr, ""
+			}
+		}
+	case "pane":
+		if isPtr && name == "ChatPane" {
+			return kindUISubstatePtr, ""
+		}
+	case "mygo":
+		if isPtr && name == "Window" {
+			return kindWindow, ""
+		}
+	}
+
+	pf2, inner := c.resolveTypeAlias(pf, expr, nil)
+	if star, ok := inner.(*ast.StarExpr); ok {
+		pf2, inner = c.resolveTypeAlias(pf2, star.X, nil)
+	}
+	if id, ok := inner.(*ast.Ident); ok {
+		if si := c.pkgStructs[pf2.pkgDir][id.Name]; si != nil {
+			if si.embedsApp {
+				return kindApp, id.Name
+			}
+			return kindUnknown, id.Name
+		}
+	}
+	return kindUnknown, ""
+}
+
+// computeStructClosures 以不动点方式计算同包内全部结构体的 embedsApp、hasUIPtr（支持任意深度嵌套字段）与字段所有权分类。
+func (c *checker) computeStructClosures() {
+	for pkgDir, smap := range c.pkgStructs {
+		// Pass A: 字段直接类型
+		for _, si := range smap {
+			td := c.pkgTypes[pkgDir][si.name]
+			if td == nil {
+				continue
+			}
+			st, ok := td.spec.Type.(*ast.StructType)
+			if !ok || st.Fields == nil {
+				continue
+			}
+			for _, field := range st.Fields.List {
+				cat, tname, _ := c.resolveStateTypeName(si.pf, field.Type)
+				if len(field.Names) == 0 && cat == "state" && tname == "App" {
+					si.embedsApp = true
+				}
+				if _, hit := c.isUIPtrTypeExpr(si.pf, field.Type); hit {
+					si.hasUIPtr = true
+				}
+				if c.inlineTypeHasUIPtr(si.pf, field.Type, map[string]bool{}) {
+					si.hasUIPtr = true
+				}
+				kind, structName := c.classifyTypeExpr(si.pf, field.Type)
+				for _, fn := range field.Names {
+					if kind != kindUnknown {
+						si.fieldKinds[fn.Name] = kind
+					} else if isDispatchFnType(field.Type) && (fn.Name == "Update" || fn.Name == "UpdateAndNotify" || fn.Name == "Dispatch") {
+						si.fieldKinds[fn.Name] = kindTrustedDispatch
+					}
+					if structName != "" {
+						si.fieldType[fn.Name] = structName
+					}
+				}
+				if len(field.Names) == 0 && structName != "" {
+					si.fieldType[structName] = structName
+				}
+			}
+		}
+
+		// Pass B: 不动点传播 embedsApp 与嵌套结构体 hasUIPtr
+		changed := true
+		for changed {
+			changed = false
+			for _, si := range smap {
+				td := c.pkgTypes[pkgDir][si.name]
+				if td == nil {
+					continue
+				}
+				st, ok := td.spec.Type.(*ast.StructType)
+				if !ok || st.Fields == nil {
+					continue
+				}
+				for _, field := range st.Fields.List {
+					if len(field.Names) == 0 {
+						_, sname := c.classifyTypeExpr(si.pf, field.Type)
+						if other := smap[sname]; other != nil && other.embedsApp && !si.embedsApp {
+							si.embedsApp = true
+							changed = true
+						}
+					}
+					if !si.hasUIPtr && c.typeExprContainsUIPtrStruct(si.pf, field.Type, map[string]bool{}) {
+						si.hasUIPtr = true
+						changed = true
+					}
+				}
+			}
+		}
+
+		// Pass C: 刷新嵌入了 embedsApp 结构体字段的 fieldKinds
+		for _, si := range smap {
+			for fname, sname := range si.fieldType {
+				if other := smap[sname]; other != nil && other.embedsApp {
+					si.fieldKinds[fname] = kindApp
+				}
+			}
+		}
+	}
+}
+
+func (c *checker) inlineTypeHasUIPtr(pf *parsedFile, expr ast.Expr, visited map[string]bool) bool {
+	if expr == nil {
+		return false
+	}
+	if _, hit := c.isUIPtrTypeExpr(pf, expr); hit {
+		return true
+	}
+	pf, expr = c.resolveTypeAlias(pf, expr, nil)
+	switch x := expr.(type) {
+	case *ast.StarExpr:
+		return c.inlineTypeHasUIPtr(pf, x.X, visited)
+	case *ast.ArrayType:
+		return c.inlineTypeHasUIPtr(pf, x.Elt, visited)
+	case *ast.StructType:
+		if x.Fields == nil {
+			return false
+		}
+		for _, f := range x.Fields.List {
+			if c.inlineTypeHasUIPtr(pf, f.Type, visited) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *checker) typeExprContainsUIPtrStruct(pf *parsedFile, expr ast.Expr, visited map[string]bool) bool {
+	if expr == nil {
+		return false
+	}
+	if _, hit := c.isUIPtrTypeExpr(pf, expr); hit {
+		return true
+	}
+	pf, expr = c.resolveTypeAlias(pf, expr, nil)
+	switch x := expr.(type) {
+	case *ast.StarExpr:
+		return c.typeExprContainsUIPtrStruct(pf, x.X, visited)
+	case *ast.ArrayType:
+		return c.typeExprContainsUIPtrStruct(pf, x.Elt, visited)
+	case *ast.StructType:
+		if x.Fields == nil {
+			return false
+		}
+		for _, f := range x.Fields.List {
+			if c.typeExprContainsUIPtrStruct(pf, f.Type, visited) {
+				return true
+			}
+		}
+	case *ast.Ident:
+		if visited[x.Name] {
+			return false
+		}
+		visited[x.Name] = true
+		if si := c.pkgStructs[pf.pkgDir][x.Name]; si != nil && (si.hasUIPtr || si.embedsApp) {
+			return true
+		}
+	}
+	return false
+}
+
+// collectTrustedFuncParams 扫描同包调用点，识别确实收到受控 UI 调度器实参的 func(func()) 形参（如 turnctl.StartAutoTitleAsync 的 updateAndNotify）。
+func (c *checker) collectTrustedFuncParams() {
+	for pkgDir, files := range c.filesByPkg {
+		fmap := c.pkgFuncs[pkgDir]
+		if len(fmap) == 0 {
+			continue
+		}
+		for _, pf := range files {
+			for _, decl := range pf.file.Decls {
+				fd, ok := decl.(*ast.FuncDecl)
+				if !ok || fd.Body == nil {
+					continue
+				}
+				sc := c.newFuncScope(pf, fd)
+				// 轻量收集局部受控调度器变量（rt.Dispatch / rt.DispatchFn() / 包装闭包）
+				c.collectShallowDispatchBindings(pf, sc, fd.Body)
+				ast.Inspect(fd.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					target := c.resolvePkgFuncCall(pf, sc, call)
+					if target == nil || target.decl == nil || target.decl.Type == nil || target.decl.Type.Params == nil {
+						return true
+					}
+					paramTypes := flattenParamTypes(target.decl.Type.Params)
+					for idx, arg := range call.Args {
+						if idx >= len(paramTypes) || !isDispatchFnType(paramTypes[idx]) {
+							continue
+						}
+						if c.isExprTrustedDispatcher(pf, sc, arg, nil) {
+							m := c.trustedParamIdx[target.decl]
+							if m == nil {
+								m = map[int]bool{}
+								c.trustedParamIdx[target.decl] = m
+							}
+							m[idx] = true
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+}
+
+func flattenParamTypes(fl *ast.FieldList) []ast.Expr {
+	if fl == nil {
+		return nil
+	}
+	var out []ast.Expr
+	for _, f := range fl.List {
+		if len(f.Names) == 0 {
+			out = append(out, f.Type)
+			continue
+		}
+		for range f.Names {
+			out = append(out, f.Type)
+		}
+	}
+	return out
+}
+
+func flattenParams(fl *ast.FieldList) []struct {
+	name string
+	typ  ast.Expr
+	pos  token.Pos
+} {
+	if fl == nil {
+		return nil
+	}
+	var out []struct {
+		name string
+		typ  ast.Expr
+		pos  token.Pos
+	}
+	for _, f := range fl.List {
+		if len(f.Names) == 0 {
+			out = append(out, struct {
+				name string
+				typ  ast.Expr
+				pos  token.Pos
+			}{name: "", typ: f.Type, pos: f.Pos()})
+			continue
+		}
+		for _, id := range f.Names {
+			out = append(out, struct {
+				name string
+				typ  ast.Expr
+				pos  token.Pos
+			}{name: id.Name, typ: f.Type, pos: id.Pos()})
+		}
+	}
+	return out
+}
+
+// --- Rule 6 & Rule 7: 旧符号与测试规则 ---
+
+func (c *checker) checkLegacyIdents(pf *parsedFile) {
+	ast.Inspect(pf.file, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && forbiddenLegacyIdents[id.Name] {
+			c.addErr(id.Pos(), pf.rel, fmt.Sprintf("禁止回添已拆除的旧符号 %s", id.Name))
+		}
+		return true
+	})
+}
+
+func (c *checker) checkTestRules(pf *parsedFile) {
+	if pf.pkgDir != "internal/app/shell" {
+		return
+	}
+	ast.Inspect(pf.file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.UnaryExpr:
+			if x.Op != token.AND {
+				return true
+			}
+			cl, ok := stripParens(x.X).(*ast.CompositeLit)
+			if !ok || len(cl.Elts) != 0 {
+				return true
+			}
+			if id, ok := stripParens(cl.Type).(*ast.Ident); ok && id.Name == "app" {
+				c.addErr(x.Pos(), pf.rel, "shell 测试禁止构造零值 &app{}，请通过 newApp(...) 初始化完整 Runtime 与 Host")
+			}
+		case *ast.CallExpr:
+			if id, ok := stripParens(x.Fun).(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 {
+				if arg, ok := stripParens(x.Args[0]).(*ast.Ident); ok && arg.Name == "app" {
+					c.addErr(x.Pos(), pf.rel, "shell 测试禁止构造零值 new(app)，请通过 newApp(...) 初始化完整 Runtime 与 Host")
+				}
+			}
+		}
+		return true
+	})
+}
+
+// --- 生产文件全部规则调度 ---
+
+func (c *checker) checkProdRules(pf *parsedFile) {
+	// Rule 5b: internal/app/state 严禁声明 type Bus
+	if pf.pkgDir == "internal/app/state" {
+		c.checkNoBusType(pf)
+	}
+	// Rule 1: 包级 UI 指针外挂表（含别名/命名 map/嵌套结构体，放行包级函数值内局部 map）+ 全文件顶层宿主指针键 map
+	c.checkUIPtrMaps(pf)
+	// Rule 2 & 3: 互斥锁白名单/配额/包级锁禁令/禁用名 + 独立拦截 sync.Cond 与 sync.NewCond
+	c.checkMutexAndCond(pf)
+	// Rule 4: 后台协程/闭包与方法接收者所有权深度追踪 + 内置插件主线程契约
+	c.checkGoroutineIsolation(pf)
+	// Rule 8: DispatchFn() 逐调用点作用域/对象/控制流判空精确校验
+	c.checkUncheckedDispatchFn(pf)
+}
+
+func (c *checker) checkNoBusType(pf *parsedFile) {
+	for _, decl := range pf.file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == "Bus" {
+				c.addErr(ts.Pos(), pf.rel, "internal/app/state 禁止重新声明全局总线 type Bus")
+			}
+		}
+	}
+}
+
+// --- Rule 1: UI 指针外挂 Map 精确检测 ---
+
+func (c *checker) isForbiddenGlobalMapKey(pf *parsedFile, key ast.Expr) (string, bool) {
+	if desc, ok := c.isUIPtrTypeExpr(pf, key); ok {
+		return desc, true
+	}
+	if c.typeExprContainsUIPtrStruct(pf, key, map[string]bool{}) {
+		pf2, resolved := c.resolveTypeAlias(pf, key, nil)
+		_ = pf2
+		if id, ok := resolved.(*ast.Ident); ok {
+			return id.Name + "（含 UI 指针字段的结构体键）", true
+		}
+		return "含 UI 指针字段的结构体键", true
+	}
+	return "", false
+}
+
+// findForbiddenGlobalMapInType 解析命名 map 类型、别名类型、结构体字段等，查找是否包含包级 UI 指针外挂 map。
+func (c *checker) findForbiddenGlobalMapInType(pf *parsedFile, expr ast.Expr, visited map[string]bool) (string, bool) {
+	if expr == nil {
+		return "", false
+	}
+	expr = stripParens(expr)
+	switch x := expr.(type) {
+	case *ast.MapType:
+		if desc, hit := c.isForbiddenGlobalMapKey(pf, x.Key); hit {
+			return desc, true
+		}
+		return c.findForbiddenGlobalMapInType(pf, x.Value, visited)
+	case *ast.StarExpr:
+		return c.findForbiddenGlobalMapInType(pf, x.X, visited)
+	case *ast.ArrayType:
+		return c.findForbiddenGlobalMapInType(pf, x.Elt, visited)
+	case *ast.ChanType:
+		return c.findForbiddenGlobalMapInType(pf, x.Value, visited)
+	case *ast.StructType:
+		if x.Fields == nil {
+			return "", false
+		}
+		for _, f := range x.Fields.List {
+			if desc, hit := c.findForbiddenGlobalMapInType(pf, f.Type, visited); hit {
+				return desc, true
+			}
+		}
+	case *ast.Ident:
+		if visited[x.Name] {
+			return "", false
+		}
+		td := c.pkgTypes[pf.pkgDir][x.Name]
+		if td == nil {
+			return "", false
+		}
+		visited[x.Name] = true
+		return c.findForbiddenGlobalMapInType(td.pf, td.spec.Type, visited)
+	}
+	return "", false
+}
+
+func (c *checker) checkUIPtrMaps(pf *parsedFile) {
+	// 1a. 包级 var 声明：识别直接 map、import 别名、命名 map 类型与嵌套结构体包装，
+	// 但绝不深入包级函数值（*ast.FuncLit）函数体，避免将局部临时 map 误报为包级外挂状态。
+	for _, decl := range pf.file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			if vs.Type != nil {
+				if desc, hit := c.findForbiddenGlobalMapInType(pf, vs.Type, map[string]bool{}); hit {
+					c.addErr(vs.Type.Pos(), pf.rel, fmt.Sprintf("禁止声明包级 UI 指针外挂表 map[%s]...", desc))
+				}
+			}
+			for _, val := range vs.Values {
+				ast.Inspect(val, func(n ast.Node) bool {
+					if n == nil {
+						return false
+					}
+					// 不把包级函数值（如 var fn = func() { _ = map[*state.SessionView]int{} }）内部局部 map 当作包级状态
+					if _, isFn := n.(*ast.FuncLit); isFn {
+						return false
+					}
+					switch x := n.(type) {
+					case *ast.MapType:
+						if desc, hit := c.isForbiddenGlobalMapKey(pf, x.Key); hit {
+							c.addErr(x.Pos(), pf.rel, fmt.Sprintf("禁止声明包级 UI 指针外挂表 map[%s]...", desc))
+						}
+						return false
+					case *ast.CompositeLit:
+						if x.Type != nil {
+							if _, isMap := stripParens(x.Type).(*ast.MapType); !isMap {
+								if desc, hit := c.findForbiddenGlobalMapInType(pf, x.Type, map[string]bool{}); hit {
+									c.addErr(x.Pos(), pf.rel, fmt.Sprintf("禁止声明包级 UI 指针外挂表 map[%s]...", desc))
+								}
+							}
+						}
+					case *ast.CallExpr:
+						if id, ok := stripParens(x.Fun).(*ast.Ident); ok && (id.Name == "make" || id.Name == "new") && len(x.Args) >= 1 {
+							if _, isMap := stripParens(x.Args[0]).(*ast.MapType); !isMap {
+								if desc, hit := c.findForbiddenGlobalMapInType(pf, x.Args[0], map[string]bool{}); hit {
+									c.addErr(x.Pos(), pf.rel, fmt.Sprintf("禁止声明包级 UI 指针外挂表 map[%s]...", desc))
+								}
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	// 1b. 全文件任意位置严禁 map[*state.App] / map[*state.GitPanelState] / map[*stateplugins.Registry]（支持别名）
+	ast.Inspect(pf.file, func(n ast.Node) bool {
+		mt, ok := n.(*ast.MapType)
+		if !ok {
+			return true
+		}
+		if desc, hit := c.isTopLevelHostPtr(pf, mt.Key); hit {
+			c.addErr(mt.Pos(), pf.rel, fmt.Sprintf("禁止以顶层 UI 宿主指针为键的 map[%s]...", desc))
+		}
+		return true
+	})
+}
+
+// --- Rule 2 & 3: 互斥锁精确配额、包级锁禁令与 sync.Cond/NewCond 独立拦截 ---
+
+type syncTypeKind uint8
+
+const (
+	syncNone syncTypeKind = iota
+	syncMutex
+	syncCond
+)
+
+func (c *checker) classifySyncTypeExpr(pf *parsedFile, expr ast.Expr, visited map[string]bool) syncTypeKind {
+	if expr == nil {
+		return syncNone
+	}
+	expr = stripParens(expr)
+	cat, name, _ := c.resolveStateTypeName(pf, expr)
+	if cat == "sync" {
+		switch name {
+		case "Mutex", "RWMutex":
+			return syncMutex
+		case "Cond":
+			return syncCond
+		}
+	}
+	switch x := expr.(type) {
+	case *ast.StarExpr:
+		return c.classifySyncTypeExpr(pf, x.X, visited)
+	case *ast.ArrayType:
+		return c.classifySyncTypeExpr(pf, x.Elt, visited)
+	case *ast.MapType:
+		if k := c.classifySyncTypeExpr(pf, x.Key, visited); k != syncNone {
+			return k
+		}
+		return c.classifySyncTypeExpr(pf, x.Value, visited)
+	case *ast.ChanType:
+		return c.classifySyncTypeExpr(pf, x.Value, visited)
+	case *ast.Ident:
+		if visited == nil {
+			visited = map[string]bool{}
+		}
+		if visited[x.Name] {
+			return syncNone
+		}
+		td := c.pkgTypes[pf.pkgDir][x.Name]
+		if td == nil {
+			return syncNone
+		}
+		if _, isStruct := td.spec.Type.(*ast.StructType); isStruct {
+			return syncNone
+		}
+		visited[x.Name] = true
+		return c.classifySyncTypeExpr(td.pf, td.spec.Type, visited)
+	}
+	return syncNone
+}
+
+func (c *checker) isSyncNewCondCall(pf *parsedFile, call *ast.CallExpr) bool {
+	fun := stripParens(call.Fun)
+	switch x := fun.(type) {
+	case *ast.SelectorExpr:
+		if pkgIdent, ok := x.X.(*ast.Ident); ok {
+			return pf.resolvePkgPath(pkgIdent.Name) == "sync" && x.Sel.Name == "NewCond"
+		}
+	case *ast.Ident:
+		return pf.hasDotImport("sync") && x.Name == "NewCond"
+	}
+	return false
+}
+
+func (c *checker) isSyncAllocExpr(pf *parsedFile, expr ast.Expr) (syncTypeKind, token.Pos) {
+	expr = stripParens(expr)
+	if un, ok := expr.(*ast.UnaryExpr); ok && un.Op == token.AND {
+		expr = stripParens(un.X)
+	}
+	switch x := expr.(type) {
+	case *ast.CompositeLit:
+		if k := c.classifySyncTypeExpr(pf, x.Type, nil); k != syncNone {
+			return k, x.Pos()
+		}
+	case *ast.CallExpr:
+		if id, ok := stripParens(x.Fun).(*ast.Ident); ok && (id.Name == "new" || id.Name == "make") && len(x.Args) >= 1 {
+			if k := c.classifySyncTypeExpr(pf, x.Args[0], nil); k != syncNone {
+				return k, x.Pos()
+			}
+		}
+	}
+	return syncNone, token.NoPos
+}
+
+func (c *checker) checkMutexAndCond(pf *parsedFile) {
+	mutexCount := 0
+	pkgMutexCount := 0
+	var firstMutexPos token.Pos
+	var firstPkgMutexPos token.Pos
+	var unusedMutexTypePos token.Pos
+	countedNodes := map[ast.Node]bool{}
+
+	recordMutex := func(pos token.Pos, count int, isPkgVar bool, names []*ast.Ident) {
+		if count <= 0 {
+			count = 1
+		}
+		mutexCount += count
+		if !firstMutexPos.IsValid() {
+			firstMutexPos = pos
+		}
+		if isPkgVar {
+			pkgMutexCount += count
+			if !firstPkgMutexPos.IsValid() {
+				firstPkgMutexPos = pos
+			}
+		}
+		for _, id := range names {
+			if id != nil && forbiddenMutexNames[id.Name] {
+				c.addErr(id.Pos(), pf.rel, fmt.Sprintf("禁止回添已拆除的纯 UI/偏好互斥锁 %s", id.Name))
+			}
+		}
+	}
+
+	recordCond := func(pos token.Pos) {
+		c.addErr(pos, pf.rel, "internal/app/** 严禁使用 sync.Cond，请改用 internal/infra/storage/actor（SerialQueue / LatestWorker）")
+	}
+
+	// 1. 检查顶层声明（精确区分包级 var 与类型定义）
+	for _, decl := range pf.file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		switch gd.Tok {
+		case token.TYPE:
+			for _, spec := range gd.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				switch c.classifySyncTypeExpr(pf, ts.Type, nil) {
+				case syncCond:
+					recordCond(ts.Pos())
+				case syncMutex:
+					if !unusedMutexTypePos.IsValid() {
+						unusedMutexTypePos = ts.Pos()
+					}
+				}
+			}
+		case token.VAR:
+			for _, spec := range gd.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				countedNodes[vs] = true
+				if vs.Type != nil {
+					switch c.classifySyncTypeExpr(pf, vs.Type, nil) {
+					case syncCond:
+						recordCond(vs.Type.Pos())
+					case syncMutex:
+						recordMutex(vs.Type.Pos(), len(vs.Names), true, vs.Names)
+						// 已按声明变量数计数，避免初始化表达式里的 &sync.Mutex{} / new(sync.Mutex) 重复计数
+						for _, v := range vs.Values {
+							countedNodes[stripParens(v)] = true
+							if un, ok := stripParens(v).(*ast.UnaryExpr); ok && un.Op == token.AND {
+								countedNodes[stripParens(un.X)] = true
+							}
+						}
+					}
+				} else {
+					for i, v := range vs.Values {
+						k, pos := c.isSyncAllocExpr(pf, v)
+						if k == syncNone {
+							continue
+						}
+						countedNodes[stripParens(v)] = true
+						if un, ok := stripParens(v).(*ast.UnaryExpr); ok && un.Op == token.AND {
+							countedNodes[stripParens(un.X)] = true
+						}
+						var names []*ast.Ident
+						if i < len(vs.Names) {
+							names = []*ast.Ident{vs.Names[i]}
+						}
+						if k == syncCond {
+							recordCond(pos)
+						} else if k == syncMutex {
+							recordMutex(pos, 1, true, names)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 2. 遍历全文件结构体字段、局部 var/赋值、CompositeLit、new/make 及 sync.NewCond 调用
+	ast.Inspect(pf.file, func(n ast.Node) bool {
+		if n == nil {
+			return false
+		}
+		switch x := n.(type) {
+		case *ast.StructType:
+			if x.Fields == nil {
+				return true
+			}
+			for _, f := range x.Fields.List {
+				switch c.classifySyncTypeExpr(pf, f.Type, nil) {
+				case syncCond:
+					recordCond(f.Type.Pos())
+				case syncMutex:
+					cnt := len(f.Names)
+					if cnt == 0 {
+						cnt = 1 // 匿名嵌入 sync.Mutex / 别名
+					}
+					recordMutex(f.Type.Pos(), cnt, false, f.Names)
+				}
+			}
+
+		case *ast.ValueSpec:
+			if countedNodes[x] {
+				return true
+			}
+			if x.Type != nil {
+				switch c.classifySyncTypeExpr(pf, x.Type, nil) {
+				case syncCond:
+					recordCond(x.Type.Pos())
+				case syncMutex:
+					recordMutex(x.Type.Pos(), len(x.Names), false, x.Names)
+					for _, v := range x.Values {
+						countedNodes[stripParens(v)] = true
+						if un, ok := stripParens(v).(*ast.UnaryExpr); ok && un.Op == token.AND {
+							countedNodes[stripParens(un.X)] = true
+						}
+					}
+				}
+			} else {
+				for i, v := range x.Values {
+					k, pos := c.isSyncAllocExpr(pf, v)
+					if k == syncNone {
+						continue
+					}
+					countedNodes[stripParens(v)] = true
+					if un, ok := stripParens(v).(*ast.UnaryExpr); ok && un.Op == token.AND {
+						countedNodes[stripParens(un.X)] = true
+					}
+					var names []*ast.Ident
+					if i < len(x.Names) {
+						names = []*ast.Ident{x.Names[i]}
+					}
+					if k == syncCond {
+						recordCond(pos)
+					} else if k == syncMutex {
+						recordMutex(pos, 1, false, names)
+					}
+				}
+			}
+
+		case *ast.AssignStmt:
+			for i, v := range x.Rhs {
+				k, pos := c.isSyncAllocExpr(pf, v)
+				if k == syncNone {
+					continue
+				}
+				countedNodes[stripParens(v)] = true
+				if un, ok := stripParens(v).(*ast.UnaryExpr); ok && un.Op == token.AND {
+					countedNodes[stripParens(un.X)] = true
+				}
+				var names []*ast.Ident
+				if i < len(x.Lhs) {
+					if id, ok := stripParens(x.Lhs[i]).(*ast.Ident); ok {
+						names = []*ast.Ident{id}
+					}
+				}
+				if k == syncCond {
+					recordCond(pos)
+				} else if k == syncMutex {
+					recordMutex(pos, 1, false, names)
+				}
+			}
+
+		case *ast.CompositeLit:
+			if countedNodes[x] {
+				return true
+			}
+			switch c.classifySyncTypeExpr(pf, x.Type, nil) {
+			case syncCond:
+				recordCond(x.Pos())
+			case syncMutex:
+				recordMutex(x.Pos(), 1, false, nil)
+			}
+
+		case *ast.CallExpr:
+			if c.isSyncNewCondCall(pf, x) {
+				c.addErr(x.Pos(), pf.rel, "internal/app/** 严禁调用 sync.NewCond，请改用 internal/infra/storage/actor")
+				return true
+			}
+			if countedNodes[x] {
+				return true
+			}
+			if id, ok := stripParens(x.Fun).(*ast.Ident); ok && (id.Name == "new" || id.Name == "make") && len(x.Args) >= 1 {
+				switch c.classifySyncTypeExpr(pf, x.Args[0], nil) {
+				case syncCond:
+					recordCond(x.Pos())
+				case syncMutex:
+					recordMutex(x.Pos(), 1, false, nil)
+				}
+			}
+		}
+		return true
+	})
+
+	// 即使只定义了 type myLock = sync.Mutex 而尚未实例化，非白名单文件仍须拦截
+	if mutexCount == 0 && unusedMutexTypePos.IsValid() {
+		mutexCount = 1
+		firstMutexPos = unusedMutexTypePos
+	}
+
+	if mutexCount > 0 {
+		quota, allowed := allowedMutexFiles[pf.rel]
+		if !allowed {
+			c.addErr(firstMutexPos, pf.rel, "未在并发边界白名单内的 internal/app/** 文件禁止引入 sync.Mutex/RWMutex（并发状态请收口至 state.Runtime 或 infra/storage/actor）")
+		} else {
+			if pkgMutexCount > quota.maxPkg {
+				c.addErr(firstPkgMutexPos, pf.rel, fmt.Sprintf("禁止新增包级互斥锁（got=%d maxPkg=%d），请收口至结构体边界或 state.Runtime", pkgMutexCount, quota.maxPkg))
+			}
+			if mutexCount > quota.maxTotal {
+				c.addErr(firstMutexPos, pf.rel, fmt.Sprintf("白名单文件互斥锁数量超过上限（got=%d max=%d），禁止继续堆叠新锁", mutexCount, quota.maxTotal))
+			}
+		}
+	}
+}
+
+// --- 词法作用域与对象绑定模型（供 Rule 4 与 Rule 8 共用）---
+
+type binding struct {
+	id             int
+	name           string
+	pos            token.Pos
+	kind           valKind
+	structName     string // 若为同包结构体值/指针，记录结构体名
+	fromDispatchFn bool
+	trustedDisp    bool
+	closure        *ast.FuncLit
+	closurePF      *parsedFile
+	closureScope   *lexScope
+	reassigned     bool
+}
+
+type lexScope struct {
+	parent *lexScope
+	vars   map[string]*binding
+}
+
+func newScope(parent *lexScope) *lexScope {
+	return &lexScope{parent: parent, vars: map[string]*binding{}}
+}
+
+func (s *lexScope) lookup(name string) *binding {
+	for cur := s; cur != nil; cur = cur.parent {
+		if b, ok := cur.vars[name]; ok {
+			return b
+		}
+	}
+	return nil
+}
+
+func (s *lexScope) define(c *checker, name string, pos token.Pos) *binding {
+	if name == "" || name == "_" {
+		return nil
+	}
+	// Go 规则：同一最内层块内短变量声明复用既有对象；外层块同名则创建遮蔽新对象
+	if existing, ok := s.vars[name]; ok {
+		existing.reassigned = true
+		return existing
+	}
+	b := &binding{id: c.newObjID(), name: name, pos: pos}
+	s.vars[name] = b
+	return b
+}
+
+func (s *lexScope) defineFresh(c *checker, name string, pos token.Pos) *binding {
+	if name == "" || name == "_" {
+		return nil
+	}
+	b := &binding{id: c.newObjID(), name: name, pos: pos}
+	s.vars[name] = b
+	return b
+}
+
+func (c *checker) newFuncScope(pf *parsedFile, fd *ast.FuncDecl) *lexScope {
+	sc := newScope(nil)
+	if fd == nil {
+		return sc
+	}
+	if fd.Recv != nil {
+		for _, f := range fd.Recv.List {
+			kind, sname := c.classifyTypeExpr(pf, f.Type)
+			for _, id := range f.Names {
+				b := sc.defineFresh(c, id.Name, id.Pos())
+				if b != nil {
+					b.kind = kind
+					b.structName = sname
+				}
+			}
+		}
+	}
+	if fd.Type != nil {
+		trustedMap := c.trustedParamIdx[fd]
+		for idx, p := range flattenParams(fd.Type.Params) {
+			if p.name == "" || p.name == "_" {
+				continue
+			}
+			b := sc.defineFresh(c, p.name, p.pos)
+			if b == nil {
+				continue
+			}
+			b.kind, b.structName = c.classifyTypeExpr(pf, p.typ)
+			if trustedMap != nil && trustedMap[idx] {
+				b.trustedDisp = true
+				b.kind = kindTrustedDispatch
+			}
+		}
+		for _, p := range flattenParams(fd.Type.Results) {
+			if p.name == "" || p.name == "_" {
+				continue
+			}
+			b := sc.defineFresh(c, p.name, p.pos)
+			if b != nil {
+				b.kind, b.structName = c.classifyTypeExpr(pf, p.typ)
+			}
+		}
+	}
+	return sc
+}
+
+func (c *checker) collectShallowDispatchBindings(pf *parsedFile, sc *lexScope, body *ast.BlockStmt) {
+	if body == nil {
+		return
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, rhs := range as.Rhs {
+			if i >= len(as.Lhs) {
+				continue
+			}
+			id, ok := stripParens(as.Lhs[i]).(*ast.Ident)
+			if !ok || id.Name == "_" {
+				continue
+			}
+			b := sc.lookup(id.Name)
+			if as.Tok == token.DEFINE || b == nil {
+				b = sc.define(c, id.Name, id.Pos())
+			}
+			if b == nil {
+				continue
+			}
+			c.applyRHSInfoToBinding(pf, sc, b, rhs)
+		}
+		return true
+	})
+}
+
+func (c *checker) isDispatchFnCall(pf *parsedFile, sc *lexScope, expr ast.Expr) bool {
+	call, ok := stripParens(expr).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := stripParens(call.Fun).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "DispatchFn" || len(call.Args) != 0 {
+		return false
+	}
+	// 仅识别 Runtime.DispatchFn() 或 *.RT.DispatchFn()
+	k, _ := c.evalExprKind(pf, sc, sel.X)
+	if k == kindRuntime {
+		return true
+	}
+	if innerSel, ok := stripParens(sel.X).(*ast.SelectorExpr); ok && innerSel.Sel.Name == "RT" {
+		return true
+	}
+	return false
+}
+
+func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (valKind, string) {
+	if expr == nil {
+		return kindUnknown, ""
+	}
+	expr = stripParens(expr)
+	switch x := expr.(type) {
+	case *ast.Ident:
+		if sc != nil {
+			if b := sc.lookup(x.Name); b != nil {
+				return b.kind, b.structName
+			}
+		}
+		return kindUnknown, ""
+
+	case *ast.SelectorExpr:
+		baseKind, baseStruct := c.evalExprKind(pf, sc, x.X)
+		field := x.Sel.Name
+		if baseKind == kindApp {
+			if field == "RT" {
+				return kindRuntime, ""
+			}
+			if field == "Draft" {
+				return kindSessionView, ""
+			}
+		}
+		if baseKind == kindRuntime {
+			if field == "Dispatch" || field == "PostUI" || field == "CallUI" {
+				return kindTrustedDispatch, ""
+			}
+		}
+		if baseStruct != "" {
+			if si := c.pkgStructs[pf.pkgDir][baseStruct]; si != nil {
+				if fk, ok := si.fieldKinds[field]; ok {
+					return fk, si.fieldType[field]
+				}
+				if ft, ok := si.fieldType[field]; ok {
+					if target := c.pkgStructs[pf.pkgDir][ft]; target != nil && target.embedsApp {
+						return kindApp, ft
+					}
+					return kindUnknown, ft
+				}
+			}
+		}
+		if field == "RT" {
+			return kindRuntime, ""
+		}
+		if field == "Win" {
+			return kindWindow, ""
+		}
+		return kindUnknown, ""
+
+	case *ast.IndexExpr:
+		if sel, ok := stripParens(x.X).(*ast.SelectorExpr); ok {
+			baseKind, _ := c.evalExprKind(pf, sc, sel.X)
+			if baseKind == kindApp && sel.Sel.Name == "Views" {
+				return kindSessionView, ""
+			}
+		}
+		return kindUnknown, ""
+
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			if _, ok := stripParens(x.X).(*ast.CompositeLit); ok {
+				// 函数内新构造的局部复合字面量指针，不是共享 UI 指针
+				return kindUnknown, ""
+			}
+			if c.exprRootsInAppMainField(pf, sc, x.X) {
+				return kindUISubstatePtr, ""
+			}
+		}
+		return kindUnknown, ""
+
+	case *ast.CallExpr:
+		if c.isDispatchFnCall(pf, sc, x) {
+			return kindTrustedDispatch, ""
+		}
+		if sel, ok := stripParens(x.Fun).(*ast.SelectorExpr); ok {
+			if sel.Sel.Name == "Prefs" && len(x.Args) == 0 {
+				return kindPrefStore, ""
+			}
+			baseKind, _ := c.evalExprKind(pf, sc, sel.X)
+			if baseKind == kindApp {
+				switch sel.Sel.Name {
+				case "CurrentView":
+					return kindSessionView, ""
+				case "WorkspaceCacheEntryFor", "SessionUIEntryFor":
+					return kindUISubstatePtr, ""
+				}
+			}
+		}
+		return kindUnknown, ""
+	}
+	return kindUnknown, ""
+}
+
+func (c *checker) exprRootsInAppMainField(pf *parsedFile, sc *lexScope, expr ast.Expr) bool {
+	cur := stripParens(expr)
+	for {
+		sel, ok := cur.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		baseKind, _ := c.evalExprKind(pf, sc, sel.X)
+		if baseKind == kindApp {
+			return sel.Sel.Name != "RT" && c.appMainFields[sel.Sel.Name]
+		}
+		cur = stripParens(sel.X)
+	}
+}
+
+func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding, rhs ast.Expr) {
+	if b == nil || rhs == nil {
+		return
+	}
+	rhs = stripParens(rhs)
+	b.fromDispatchFn = false
+	b.trustedDisp = false
+	b.closure = nil
+	b.closurePF = nil
+	b.closureScope = nil
+
+	if fl, ok := rhs.(*ast.FuncLit); ok {
+		b.closure = fl
+		b.closurePF = pf
+		b.closureScope = sc
+		return
+	}
+	if c.isDispatchFnCall(pf, sc, rhs) {
+		b.fromDispatchFn = true
+		b.trustedDisp = true
+		b.kind = kindTrustedDispatch
+		return
+	}
+	if id, ok := rhs.(*ast.Ident); ok && sc != nil {
+		if src := sc.lookup(id.Name); src != nil {
+			b.kind = src.kind
+			b.structName = src.structName
+			b.fromDispatchFn = src.fromDispatchFn
+			b.trustedDisp = src.trustedDisp
+			b.closure = src.closure
+			b.closurePF = src.closurePF
+			b.closureScope = src.closureScope
+			return
+		}
+	}
+	k, sname := c.evalExprKind(pf, sc, rhs)
+	b.kind = k
+	b.structName = sname
+	if k == kindTrustedDispatch {
+		b.trustedDisp = true
+	}
+}
+
+func (c *checker) resolvePkgFuncCall(pf *parsedFile, sc *lexScope, call *ast.CallExpr) *funcInfo {
+	fmap := c.pkgFuncs[pf.pkgDir]
+	if len(fmap) == 0 {
+		return nil
+	}
+	switch fn := stripParens(call.Fun).(type) {
+	case *ast.Ident:
+		if sc != nil && sc.lookup(fn.Name) != nil {
+			return nil // 被局部变量遮蔽
+		}
+		return fmap[fn.Name]
+	case *ast.SelectorExpr:
+		_, sname := c.evalExprKind(pf, sc, fn.X)
+		if sname != "" {
+			return fmap[sname+"."+fn.Sel.Name]
+		}
+	}
+	return nil
+}
+
+// isExprTrustedDispatcher 判断实参/被调表达式是否为受控 UI 调度器（如 rt.Dispatch、update、包装闭包）。
+func (c *checker) isExprTrustedDispatcher(pf *parsedFile, sc *lexScope, expr ast.Expr, knownBools map[int]bool) bool {
+	if expr == nil {
+		return false
+	}
+	expr = stripParens(expr)
+	if id, ok := expr.(*ast.Ident); ok && id.Name == "nil" {
+		return false
+	}
+	if c.isDispatchFnCall(pf, sc, expr) {
+		return true
+	}
+	if id, ok := expr.(*ast.Ident); ok && sc != nil {
+		if b := sc.lookup(id.Name); b != nil {
+			if b.trustedDisp || b.kind == kindTrustedDispatch {
+				return true
+			}
+			if b.closure != nil {
+				cpf := b.closurePF
+				if cpf == nil {
+					cpf = pf
+				}
+				cbIdx, ok := c.verifyClosureDispatcher(cpf, b.closureScope, b.closure, pf, sc, nil, knownBools)
+				return ok && cbIdx == 0
+			}
+		}
+	}
+	if fl, ok := expr.(*ast.FuncLit); ok {
+		cbIdx, verified := c.verifyClosureDispatcher(pf, sc, fl, pf, sc, nil, knownBools)
+		return verified && cbIdx == 0
+	}
+	k, _ := c.evalExprKind(pf, sc, expr)
+	return k == kindTrustedDispatch
+}
+
+// --- 受控 UI 调度器 AST 核实（彻底杜绝凭同名 runOnUI / dispatchUI 绕过）---
+
+// verifyUIDispatchCall 校验 call 是否为受控 UI 调度器调用；若是，返回切回主线程执行的回调参数索引 cbIdx。
+func (c *checker) verifyUIDispatchCall(pf *parsedFile, sc *lexScope, call *ast.CallExpr, knownBools map[int]bool) (int, bool) {
+	fun := stripParens(call.Fun)
+
+	// 1. 权威运行时 / 窗口方法：rt.Dispatch(fn)、rt.PostUI(fn)、rt.CallUI(ctx, fn)、win.Update(fn)、deps.Update(fn)
+	if sel, ok := fun.(*ast.SelectorExpr); ok {
+		recvKind, _ := c.evalExprKind(pf, sc, sel.X)
+		switch {
+		case recvKind == kindRuntime && (sel.Sel.Name == "Dispatch" || sel.Sel.Name == "PostUI") && len(call.Args) == 1:
+			return 0, true
+		case recvKind == kindRuntime && sel.Sel.Name == "CallUI" && len(call.Args) == 2:
+			return 1, true
+		case recvKind == kindWindow && sel.Sel.Name == "Update" && len(call.Args) == 1:
+			return 0, true
+		}
+		if k, _ := c.evalExprKind(pf, sc, sel); k == kindTrustedDispatch && len(call.Args) == 1 {
+			return 0, true
+		}
+	}
+
+	// 2. 局部绑定：Dispatch/DispatchFn 得到的函数值，或经 AST 核实确为受控包装器的局部闭包
+	if id, ok := fun.(*ast.Ident); ok && sc != nil {
+		if b := sc.lookup(id.Name); b != nil {
+			if (b.trustedDisp || b.kind == kindTrustedDispatch) && len(call.Args) == 1 {
+				return 0, true
+			}
+			if b.closure != nil {
+				cpf := b.closurePF
+				if cpf == nil {
+					cpf = pf
+				}
+				return c.verifyClosureDispatcher(cpf, b.closureScope, b.closure, pf, sc, call.Args, knownBools)
+			}
+			// 局部未知函数变量/普通回调形参：绝不凭名字放行
+			return -1, false
+		}
+	}
+
+	// 3. 同包辅助函数/方法（如 postUI / (*Plugin).dispatchUI / (*Plugin).runOnUI / (*Executor).runOnUI / runOnDiagUI / applyOnHostUI）：
+	// 必须实际解析其 AST 函数体，确认它真正委托给受控 UI 调度器（RT.Dispatch / PostUI / CallUI / host.Update / 受控调度参数），
+	// 且不存在绕过守卫的直接 fn() 或 go fn()。
+	if fi := c.resolvePkgFuncCall(pf, sc, call); fi != nil && fi.decl != nil && fi.decl.Body != nil {
+		return c.verifyPkgHelperDispatcher(fi, pf, sc, call.Args, knownBools)
+	}
+
+	return -1, false
+}
+
+func (c *checker) verifyClosureDispatcher(pf *parsedFile, defScope *lexScope, fl *ast.FuncLit, callerPF *parsedFile, callerScope *lexScope, callArgs []ast.Expr, callerBools map[int]bool) (int, bool) {
+	if fl == nil || fl.Body == nil || fl.Type == nil {
+		return -1, false
+	}
+	return c.verifyDispatcherBody(pf, defScope, nil, fl.Type.Params, fl.Body, callerPF, callerScope, callArgs, callerBools, false, map[ast.Node]bool{fl: true})
+}
+
+func (c *checker) verifyPkgHelperDispatcher(fi *funcInfo, callerPF *parsedFile, callerScope *lexScope, callArgs []ast.Expr, callerBools map[int]bool) (int, bool) {
+	fd := fi.decl
+	if fd == nil || fd.Body == nil || fd.Type == nil {
+		return -1, false
+	}
+	params := flattenParams(fd.Type.Params)
+	hasDynamicArg := false
+	for _, p := range params {
+		if isDispatchFnType(p.typ) {
+			hasDynamicArg = true
+			break
+		}
+		if id, ok := stripParens(p.typ).(*ast.Ident); ok && id.Name == "bool" {
+			hasDynamicArg = true
+			break
+		}
+	}
+	if !hasDynamicArg {
+		if cached, ok := c.verifiedHelpers[fd]; ok {
+			return cached, cached >= 0
+		}
+	}
+
+	cbIdx, ok := c.verifyDispatcherBody(fi.pf, nil, fd.Recv, fd.Type.Params, fd.Body, callerPF, callerScope, callArgs, callerBools, true, map[ast.Node]bool{fd: true})
+	if !hasDynamicArg {
+		if ok {
+			c.verifiedHelpers[fd] = cbIdx
+		} else {
+			c.verifiedHelpers[fd] = -1
+		}
+	}
+	return cbIdx, ok
+}
+
+// verifyDispatcherBody 核实函数体是否确实是受控 UI 调度器：
+// 1. 至少有一个 func() 回调参数 fnParam；
+// 2. 函数体内部确实将 fnParam 投递给底层受控 UI 调度器（RT.Dispatch / PostUI / CallUI / Update / 受控调度参数 / 其他已核实辅助）；
+// 3. 绝不允许 go fnParam()；
+// 4. 若存在直接同步调用 fnParam()，则要么在当前已知布尔下不可达（如 async==true / onUI==false），
+//    要么仅作为同包辅助在早退 HasDispatch()/Update!=nil/app!=nil 守卫之后或 if app == nil { fn(); return } 分支中的无头单测回退。
+func (c *checker) verifyDispatcherBody(
+	pf *parsedFile,
+	outerScope *lexScope,
+	recvList *ast.FieldList,
+	paramList *ast.FieldList,
+	body *ast.BlockStmt,
+	callerPF *parsedFile,
+	callerScope *lexScope,
+	callArgs []ast.Expr,
+	callerBools map[int]bool,
+	allowHeadlessFallback bool,
+	visited map[ast.Node]bool,
+) (int, bool) {
+	params := flattenParams(paramList)
+	cbIdx := -1
+	cbName := ""
+	for i, p := range params {
+		if isFuncNoArgNoRet(p.typ) && p.name != "" && p.name != "_" {
+			cbIdx = i
+			cbName = p.name
+		}
+	}
+	if cbIdx < 0 {
+		return -1, false
+	}
+
+	sc := newScope(outerScope)
+	if recvList != nil {
+		for _, f := range recvList.List {
+			kind, sname := c.classifyTypeExpr(pf, f.Type)
+			for _, id := range f.Names {
+				if b := sc.defineFresh(c, id.Name, id.Pos()); b != nil {
+					b.kind = kind
+					b.structName = sname
+				}
+			}
+		}
+	}
+	bools := map[int]bool{}
+	if outerScope != nil {
+		bools = cloneIntBool(callerBools)
+	}
+	for i, p := range params {
+		if p.name == "" || p.name == "_" {
+			continue
+		}
+		b := sc.defineFresh(c, p.name, p.pos)
+		if b == nil {
+			continue
+		}
+		b.kind, b.structName = c.classifyTypeExpr(pf, p.typ)
+		if i < len(callArgs) {
+			if isDispatchFnType(p.typ) && c.isExprTrustedDispatcher(callerPF, callerScope, callArgs[i], callerBools) {
+				b.trustedDisp = true
+				b.kind = kindTrustedDispatch
+			}
+			if bv, ok := evalConstBool(callArgs[i], callerScope, callerBools); ok {
+				bools[b.id] = bv
+			}
+		}
+	}
+	cbBinding := sc.lookup(cbName)
+	if cbBinding == nil {
+		return -1, false
+	}
+
+	dispatchedToUI := false
+	unsafeDirectCall := false
+	spawnedGo := false
+
+	var checkStmts func(stmts []ast.Stmt, curScope *lexScope, curBools map[int]bool, afterGuard bool)
+
+	exprMentionsCB := func(node ast.Node, curScope *lexScope) bool {
+		hit := false
+		ast.Inspect(node, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Name == cbName {
+				if curScope.lookup(id.Name) == cbBinding {
+					hit = true
+					return false
+				}
+			}
+			return true
+		})
+		return hit
+	}
+
+	isDirectCBCall := func(call *ast.CallExpr, curScope *lexScope) bool {
+		if id, ok := stripParens(call.Fun).(*ast.Ident); ok && id.Name == cbName {
+			return curScope.lookup(id.Name) == cbBinding
+		}
+		return false
+	}
+
+	// isHeadlessGuardCond 匹配在主线程调度器可用时分派、仅在无 UI 宿主/无头单测时回退的条件：
+	// *.RT.HasDispatch() / <trustedDisp> != nil / <app> != nil
+	isHeadlessGuardCond := func(cond ast.Expr, curScope *lexScope) bool {
+		found := false
+		ast.Inspect(cond, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				if sel, ok := stripParens(x.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "HasDispatch" {
+					found = true
+					return false
+				}
+			case *ast.BinaryExpr:
+				if x.Op == token.NEQ {
+					if other := nilComparedExpr(x); other != nil {
+						k, _ := c.evalExprKind(pf, curScope, other)
+						if k == kindTrustedDispatch || k == kindApp {
+							found = true
+							return false
+						}
+					}
+				}
+			}
+			return true
+		})
+		return found
+	}
+
+	// isNilAppFallbackCond 匹配 if e.app == nil { fn(); return }（无 UI 宿主时的纯无头退化分支）。
+	isNilAppFallbackCond := func(cond ast.Expr, curScope *lexScope) bool {
+		bin, ok := stripParens(cond).(*ast.BinaryExpr)
+		if !ok || bin.Op != token.EQL {
+			return false
+		}
+		other := nilComparedExpr(bin)
+		if other == nil {
+			return false
+		}
+		k, _ := c.evalExprKind(pf, curScope, other)
+		return k == kindApp
+	}
+
+	checkExprForDispatched := func(e ast.Expr, curScope *lexScope, curBools map[int]bool) bool {
+		if e == nil {
+			return false
+		}
+		hit := false
+		ast.Inspect(e, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if isDirectCBCall(call, curScope) {
+				return false
+			}
+			if subIdx, ok := c.verifyUnderlyingDispatch(pf, curScope, call, curBools, visited); ok {
+				if subIdx < len(call.Args) && exprMentionsCB(call.Args[subIdx], curScope) {
+					hit = true
+					return false
+				}
+			}
+			return true
+		})
+		return hit
+	}
+
+	checkStmts = func(stmts []ast.Stmt, curScope *lexScope, curBools map[int]bool, afterGuard bool) {
+		for _, stmt := range stmts {
+			switch s := stmt.(type) {
+			case *ast.GoStmt:
+				if exprMentionsCB(s.Call, curScope) {
+					spawnedGo = true
+				}
+			case *ast.ExprStmt:
+				if call, ok := stripParens(s.X).(*ast.CallExpr); ok {
+					if isDirectCBCall(call, curScope) {
+						if !(allowHeadlessFallback && afterGuard) {
+							unsafeDirectCall = true
+						}
+						continue
+					}
+					if checkExprForDispatched(call, curScope, curBools) {
+						dispatchedToUI = true
+					}
+				}
+			case *ast.ReturnStmt:
+				for _, res := range s.Results {
+					if checkExprForDispatched(res, curScope, curBools) {
+						dispatchedToUI = true
+					}
+				}
+				return
+			case *ast.IfStmt:
+				ifScope := newScope(curScope)
+				if s.Init != nil {
+					checkStmts([]ast.Stmt{s.Init}, ifScope, curBools, afterGuard)
+				}
+				if checkExprForDispatched(s.Cond, ifScope, curBools) {
+					dispatchedToUI = true
+				}
+				if bv, known := evalConstBool(s.Cond, ifScope, curBools); known {
+					if bv {
+						checkStmts(s.Body.List, newScope(ifScope), curBools, afterGuard)
+						if alwaysExitsBlock(s.Body) {
+							return
+						}
+					} else if s.Else != nil {
+						checkStmts(stmtAsSlice(s.Else), newScope(ifScope), curBools, afterGuard)
+						if alwaysExitsStmt(s.Else) {
+							return
+						}
+					}
+					continue
+				}
+				// if e.app == nil { fn(); return } 属于无 UI 宿主时的纯无头退化分支
+				if allowHeadlessFallback && isNilAppFallbackCond(s.Cond, ifScope) && alwaysExitsBlock(s.Body) {
+					checkStmts(s.Body.List, newScope(ifScope), curBools, true)
+					if s.Else != nil {
+						checkStmts(stmtAsSlice(s.Else), newScope(ifScope), curBools, afterGuard)
+					}
+					continue
+				}
+				guardCond := isHeadlessGuardCond(s.Cond, ifScope)
+				beforeDisp := dispatchedToUI
+				checkStmts(s.Body.List, newScope(ifScope), curBools, afterGuard)
+				if guardCond && dispatchedToUI && !beforeDisp && alwaysExitsBlock(s.Body) {
+					afterGuard = true
+				}
+				if s.Else != nil {
+					checkStmts(stmtAsSlice(s.Else), newScope(ifScope), curBools, afterGuard || (guardCond && dispatchedToUI))
+				}
+			case *ast.BlockStmt:
+				checkStmts(s.List, newScope(curScope), curBools, afterGuard)
+			case *ast.AssignStmt:
+				for i, rhs := range s.Rhs {
+					if checkExprForDispatched(rhs, curScope, curBools) {
+						dispatchedToUI = true
+					}
+					if i < len(s.Lhs) {
+						if id, ok := stripParens(s.Lhs[i]).(*ast.Ident); ok && id.Name != "_" {
+							var b *binding
+							if s.Tok == token.DEFINE {
+								b = curScope.define(c, id.Name, id.Pos())
+							} else {
+								b = curScope.lookup(id.Name)
+							}
+							if b != nil {
+								c.applyRHSInfoToBinding(pf, curScope, b, rhs)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	checkStmts(body.List, sc, bools, false)
+	if !dispatchedToUI || unsafeDirectCall || spawnedGo {
+		return -1, false
+	}
+	return cbIdx, true
+}
+
+func (c *checker) verifyUnderlyingDispatch(pf *parsedFile, sc *lexScope, call *ast.CallExpr, knownBools map[int]bool, visited map[ast.Node]bool) (int, bool) {
+	fun := stripParens(call.Fun)
+	if sel, ok := fun.(*ast.SelectorExpr); ok {
+		recvKind, _ := c.evalExprKind(pf, sc, sel.X)
+		switch {
+		case recvKind == kindRuntime && (sel.Sel.Name == "Dispatch" || sel.Sel.Name == "PostUI") && len(call.Args) == 1:
+			return 0, true
+		case recvKind == kindRuntime && sel.Sel.Name == "CallUI" && len(call.Args) == 2:
+			return 1, true
+		case recvKind == kindWindow && sel.Sel.Name == "Update" && len(call.Args) == 1:
+			return 0, true
+		}
+		if k, _ := c.evalExprKind(pf, sc, sel); k == kindTrustedDispatch && len(call.Args) == 1 {
+			return 0, true
+		}
+	}
+	if id, ok := fun.(*ast.Ident); ok && sc != nil {
+		if b := sc.lookup(id.Name); b != nil && (b.trustedDisp || b.kind == kindTrustedDispatch) && len(call.Args) == 1 {
+			return 0, true
+		}
+	}
+	if fi := c.resolvePkgFuncCall(pf, sc, call); fi != nil && fi.decl != nil && !visited[fi.decl] {
+		visited[fi.decl] = true
+		return c.verifyPkgHelperDispatcher(fi, pf, sc, call.Args, knownBools)
+	}
+	return -1, false
+}
+
+// --- Rule 4: 后台协程/闭包与方法接收者所有权深度追踪 ---
+
+type bgContext struct {
+	pf              *parsedFile
+	scope           *lexScope
+	knownBools      map[int]bool
+	provenNonNil    map[int]bool // 进入后台前已对不可变局部变量证明 != nil
+	inElseFallback  bool
+	depth           int
+	visitingNodes   map[ast.Node]bool
+	reassignedObjs  map[int]bool
+}
+
+func (c *checker) checkGoroutineIsolation(pf *parsedFile) {
+	for _, decl := range pf.file.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		sc := c.newFuncScope(pf, fd)
+		mutInfo := collectVarMutations(fd.Body)
+		c.walkMainThreadForSpawns(pf, sc, fd.Body.List, map[int]bool{}, mutInfo)
+	}
+}
+
+type varMutationInfo struct {
+	maxAssignPos  map[string]token.Pos
+	loopAssigned  map[string]bool
+}
+
+func collectVarMutations(body *ast.BlockStmt) *varMutationInfo {
+	info := &varMutationInfo{
+		maxAssignPos: map[string]token.Pos{},
+		loopAssigned: map[string]bool{},
+	}
+	var walk func(n ast.Node, inLoop bool)
+	walk = func(n ast.Node, inLoop bool) {
+		if n == nil {
+			return
+		}
+		switch x := n.(type) {
+		case *ast.ForStmt:
+			if x.Init != nil {
+				walk(x.Init, inLoop)
+			}
+			if x.Cond != nil {
+				walk(x.Cond, true)
+			}
+			if x.Post != nil {
+				walk(x.Post, true)
+			}
+			walk(x.Body, true)
+			return
+		case *ast.RangeStmt:
+			walk(x.X, inLoop)
+			walk(x.Body, true)
+			return
+		case *ast.AssignStmt:
+			if x.Tok != token.DEFINE {
+				for _, lhs := range x.Lhs {
+					if id, ok := stripParens(lhs).(*ast.Ident); ok && id.Name != "_" {
+						if x.Pos() > info.maxAssignPos[id.Name] {
+							info.maxAssignPos[id.Name] = x.Pos()
+						}
+						if inLoop {
+							info.loopAssigned[id.Name] = true
+						}
+					}
+				}
+			}
+		}
+		ast.Inspect(n, func(child ast.Node) bool {
+			if child == n {
+				return true
+			}
+			walk(child, inLoop)
+			return false
+		})
+	}
+	walk(body, false)
+	return info
+}
+
+func (m *varMutationInfo) mutatedAfter(name string, pos token.Pos) bool {
+	if m == nil {
+		return false
+	}
+	if m.loopAssigned[name] {
+		return true
+	}
+	return m.maxAssignPos[name] > pos
+}
+
+func (c *checker) walkMainThreadForSpawns(pf *parsedFile, sc *lexScope, stmts []ast.Stmt, nonNil map[int]bool, mutInfo *varMutationInfo) map[int]bool {
+	curNonNil := cloneIntBool(nonNil)
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.DeclStmt:
+			if gd, ok := s.Decl.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+				for _, spec := range gd.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, id := range vs.Names {
+						b := sc.defineFresh(c, id.Name, id.Pos())
+						if b == nil {
+							continue
+						}
+						if vs.Type != nil {
+							b.kind, b.structName = c.classifyTypeExpr(pf, vs.Type)
+						}
+						if i < len(vs.Values) {
+							c.scanExprForSpawns(pf, sc, vs.Values[i], curNonNil, mutInfo)
+							c.applyRHSInfoToBinding(pf, sc, b, vs.Values[i])
+							delete(curNonNil, b.id)
+						}
+					}
+				}
+			}
+
+		case *ast.AssignStmt:
+			for _, rhs := range s.Rhs {
+				c.scanExprForSpawns(pf, sc, rhs, curNonNil, mutInfo)
+			}
+			for i, lhs := range s.Lhs {
+				id, ok := stripParens(lhs).(*ast.Ident)
+				if !ok || id.Name == "_" {
+					continue
+				}
+				var b *binding
+				if s.Tok == token.DEFINE {
+					b = sc.define(c, id.Name, id.Pos())
+				} else {
+					b = sc.lookup(id.Name)
+					if b != nil {
+						b.reassigned = true
+					}
+				}
+				if b == nil {
+					continue
+				}
+				delete(curNonNil, b.id)
+				if i < len(s.Rhs) {
+					c.applyRHSInfoToBinding(pf, sc, b, s.Rhs[i])
+				}
+			}
+
+		case *ast.GoStmt:
+			c.launchBackgroundGoStmt(pf, sc, s, curNonNil, mutInfo)
+
+		case *ast.ExprStmt:
+			c.scanExprForSpawns(pf, sc, s.X, curNonNil, mutInfo)
+
+		case *ast.ReturnStmt:
+			for _, r := range s.Results {
+				c.scanExprForSpawns(pf, sc, r, curNonNil, mutInfo)
+			}
+			return curNonNil
+
+		case *ast.BlockStmt:
+			curNonNil = c.walkMainThreadForSpawns(pf, newScope(sc), s.List, curNonNil, mutInfo)
+
+		case *ast.IfStmt:
+			ifScope := newScope(sc)
+			if s.Init != nil {
+				curNonNil = c.walkMainThreadForSpawns(pf, ifScope, []ast.Stmt{s.Init}, curNonNil, mutInfo)
+			}
+			c.scanExprForSpawns(pf, ifScope, s.Cond, curNonNil, mutInfo)
+
+			thenNonNil := cloneIntBool(curNonNil)
+			for id := range condImpliesNonNil(s.Cond, ifScope) {
+				thenNonNil[id] = true
+			}
+			elseNonNil := cloneIntBool(curNonNil)
+			for id := range condImpliesNonNilWhenFalse(s.Cond, ifScope) {
+				elseNonNil[id] = true
+			}
+
+			afterThen := c.walkMainThreadForSpawns(pf, newScope(ifScope), s.Body.List, thenNonNil, mutInfo)
+			var afterElse map[int]bool
+			if s.Else != nil {
+				afterElse = c.walkMainThreadForSpawns(pf, newScope(ifScope), stmtAsSlice(s.Else), elseNonNil, mutInfo)
+			} else {
+				afterElse = elseNonNil
+			}
+
+			thenExits := alwaysExitsBlock(s.Body)
+			elseExits := s.Else != nil && alwaysExitsStmt(s.Else)
+			switch {
+			case thenExits && !elseExits:
+				curNonNil = afterElse
+			case elseExits && !thenExits:
+				curNonNil = afterThen
+			case !thenExits && !elseExits:
+				curNonNil = intersectIntBool(afterThen, afterElse)
+			}
+
+		case *ast.ForStmt:
+			fScope := newScope(sc)
+			if s.Init != nil {
+				c.walkMainThreadForSpawns(pf, fScope, []ast.Stmt{s.Init}, curNonNil, mutInfo)
+			}
+			if s.Cond != nil {
+				c.scanExprForSpawns(pf, fScope, s.Cond, curNonNil, mutInfo)
+			}
+			if s.Post != nil {
+				c.walkMainThreadForSpawns(pf, fScope, []ast.Stmt{s.Post}, curNonNil, mutInfo)
+			}
+			c.walkMainThreadForSpawns(pf, newScope(fScope), s.Body.List, curNonNil, mutInfo)
+
+		case *ast.RangeStmt:
+			rScope := newScope(sc)
+			c.scanExprForSpawns(pf, sc, s.X, curNonNil, mutInfo)
+			if s.Tok == token.DEFINE {
+				if id, ok := stripParens(s.Key).(*ast.Ident); ok {
+					rScope.define(c, id.Name, id.Pos())
+				}
+				if id, ok := stripParens(s.Value).(*ast.Ident); ok {
+					rScope.define(c, id.Name, id.Pos())
+				}
+			}
+			c.walkMainThreadForSpawns(pf, newScope(rScope), s.Body.List, curNonNil, mutInfo)
+
+		case *ast.SwitchStmt:
+			swScope := newScope(sc)
+			if s.Init != nil {
+				c.walkMainThreadForSpawns(pf, swScope, []ast.Stmt{s.Init}, curNonNil, mutInfo)
+			}
+			if s.Tag != nil {
+				c.scanExprForSpawns(pf, swScope, s.Tag, curNonNil, mutInfo)
+			}
+			for _, st := range s.Body.List {
+				cc, ok := st.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, e := range cc.List {
+					c.scanExprForSpawns(pf, swScope, e, curNonNil, mutInfo)
+				}
+				c.walkMainThreadForSpawns(pf, newScope(swScope), cc.Body, curNonNil, mutInfo)
+			}
+
+		case *ast.TypeSwitchStmt:
+			swScope := newScope(sc)
+			if s.Init != nil {
+				c.walkMainThreadForSpawns(pf, swScope, []ast.Stmt{s.Init}, curNonNil, mutInfo)
+			}
+			if s.Assign != nil {
+				c.walkMainThreadForSpawns(pf, swScope, []ast.Stmt{s.Assign}, curNonNil, mutInfo)
+			}
+			for _, st := range s.Body.List {
+				if cc, ok := st.(*ast.CaseClause); ok {
+					c.walkMainThreadForSpawns(pf, newScope(swScope), cc.Body, curNonNil, mutInfo)
+				}
+			}
+
+		case *ast.SelectStmt:
+			for _, st := range s.Body.List {
+				if cc, ok := st.(*ast.CommClause); ok {
+					cScope := newScope(sc)
+					if cc.Comm != nil {
+						c.walkMainThreadForSpawns(pf, cScope, []ast.Stmt{cc.Comm}, curNonNil, mutInfo)
+					}
+					c.walkMainThreadForSpawns(pf, newScope(cScope), cc.Body, curNonNil, mutInfo)
+				}
+			}
+
+		case *ast.DeferStmt:
+			c.scanExprForSpawns(pf, sc, s.Call, curNonNil, mutInfo)
+
+		case *ast.LabeledStmt:
+			curNonNil = c.walkMainThreadForSpawns(pf, sc, []ast.Stmt{s.Stmt}, curNonNil, mutInfo)
+		}
+	}
+	return curNonNil
+}
+
+func (c *checker) snapshotImmutableNonNil(sc *lexScope, nonNil map[int]bool, mutInfo *varMutationInfo, atPos token.Pos) map[int]bool {
+	out := map[int]bool{}
+	for cur := sc; cur != nil; cur = cur.parent {
+		for name, b := range cur.vars {
+			if nonNil[b.id] && !mutInfo.mutatedAfter(name, atPos) {
+				out[b.id] = true
+			}
+		}
+	}
+	return out
+}
+
+func (c *checker) scanExprForSpawns(pf *parsedFile, sc *lexScope, expr ast.Expr, nonNil map[int]bool, mutInfo *varMutationInfo) {
+	if expr == nil {
+		return
+	}
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if n == nil {
+			return false
+		}
+		switch x := n.(type) {
+		case *ast.FuncLit:
+			// 嵌套在主线程注册回调（如 OnClick / OnReconnectServer / startIdle）中的协程同样需要扫描
+			fnScope := newScope(sc)
+			if x.Type != nil {
+				for _, p := range flattenParams(x.Type.Params) {
+					if b := fnScope.defineFresh(c, p.name, p.pos); b != nil {
+						b.kind, b.structName = c.classifyTypeExpr(pf, p.typ)
+					}
+				}
+			}
+			imm := c.snapshotImmutableNonNil(sc, nonNil, mutInfo, x.Pos())
+			c.walkMainThreadForSpawns(pf, fnScope, x.Body.List, imm, mutInfo)
+			return false
+
+		case *ast.CallExpr:
+			if sel, ok := stripParens(x.Fun).(*ast.SelectorExpr); ok {
+				switch {
+				case sel.Sel.Name == "Spawn" && len(x.Args) == 1:
+					c.launchBackgroundCallable(pf, sc, x.Args[0], nil, nonNil, mutInfo, x.Pos())
+					return false
+				case sel.Sel.Name == "AfterFunc" && len(x.Args) == 2:
+					if id, ok := stripParens(sel.X).(*ast.Ident); ok && pf.resolvePkgPath(id.Name) == "time" {
+						c.launchBackgroundCallable(pf, sc, x.Args[1], nil, nonNil, mutInfo, x.Pos())
+						return false
+					}
+				case sel.Sel.Name == "Submit" && len(x.Args) == 1:
+					if innerSel, ok := stripParens(sel.X).(*ast.SelectorExpr); ok && (innerSel.Sel.Name == "DBWriter" || innerSel.Sel.Name == "ProjectWriter") {
+						c.launchBackgroundCallable(pf, sc, x.Args[0], nil, nonNil, mutInfo, x.Pos())
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+}
+
+func (c *checker) launchBackgroundGoStmt(pf *parsedFile, sc *lexScope, gs *ast.GoStmt, nonNil map[int]bool, mutInfo *varMutationInfo) {
+	if gs == nil || gs.Call == nil {
+		return
+	}
+	c.launchBackgroundCallable(pf, sc, gs.Call.Fun, gs.Call.Args, nonNil, mutInfo, gs.Pos())
+}
+
+func (c *checker) launchBackgroundCallable(pf *parsedFile, sc *lexScope, callee ast.Expr, args []ast.Expr, nonNil map[int]bool, mutInfo *varMutationInfo, atPos token.Pos) {
+	immNonNil := c.snapshotImmutableNonNil(sc, nonNil, mutInfo, atPos)
+	ctx := &bgContext{
+		pf:            pf,
+		scope:         sc,
+		knownBools:    map[int]bool{},
+		provenNonNil:  immNonNil,
+		depth:         0,
+		visitingNodes: map[ast.Node]bool{},
+	}
+	callee = stripParens(callee)
+	switch fn := callee.(type) {
+	case *ast.FuncLit:
+		c.enterBgFuncLit(ctx, pf, sc, fn, args)
+	case *ast.Ident:
+		if b := sc.lookup(fn.Name); b != nil && b.closure != nil {
+			cpf := b.closurePF
+			if cpf == nil {
+				cpf = pf
+			}
+			c.enterBgFuncLit(ctx, cpf, b.closureScope, b.closure, args)
+			return
+		}
+		if fi := c.pkgFuncs[pf.pkgDir][fn.Name]; fi != nil && fi.decl != nil && fi.decl.Body != nil {
+			c.enterBgPkgFunc(ctx, fi, args)
+		}
+	case *ast.SelectorExpr:
+		_, sname := c.evalExprKind(pf, sc, fn.X)
+		if sname != "" {
+			if fi := c.pkgFuncs[pf.pkgDir][sname+"."+fn.Sel.Name]; fi != nil && fi.decl != nil && fi.decl.Body != nil {
+				c.enterBgPkgFunc(ctx, fi, args)
+			}
+		}
+	}
+}
+
+func (c *checker) enterBgFuncLit(caller *bgContext, defPF *parsedFile, defScope *lexScope, fl *ast.FuncLit, callArgs []ast.Expr) {
+	if fl == nil || fl.Body == nil || caller.depth > 10 || caller.visitingNodes[fl] {
+		return
+	}
+	if defPF == nil {
+		defPF = caller.pf
+	}
+	childScope := newScope(defScope)
+	childBools := cloneIntBool(caller.knownBools)
+	if fl.Type != nil {
+		for idx, p := range flattenParams(fl.Type.Params) {
+			if p.name == "" || p.name == "_" {
+				continue
+			}
+			b := childScope.defineFresh(c, p.name, p.pos)
+			if b == nil {
+				continue
+			}
+			b.kind, b.structName = c.classifyTypeExpr(defPF, p.typ)
+			if idx < len(callArgs) {
+				c.bindBgCallArg(caller, b, callArgs[idx], childBools)
+			}
+		}
+	}
+	child := &bgContext{
+		pf:             defPF,
+		scope:          childScope,
+		knownBools:     childBools,
+		provenNonNil:   cloneIntBool(caller.provenNonNil),
+		inElseFallback: caller.inElseFallback,
+		depth:          caller.depth + 1,
+		visitingNodes:  cloneNodeSet(caller.visitingNodes, fl),
+	}
+	c.inspectBgStmts(child, fl.Body.List)
+}
+
+func (c *checker) enterBgPkgFunc(caller *bgContext, fi *funcInfo, callArgs []ast.Expr) {
+	fd := fi.decl
+	if fd == nil || fd.Body == nil || caller.depth > 10 || caller.visitingNodes[fd] {
+		return
+	}
+	calleeScope := c.newFuncScope(fi.pf, fd)
+	calleeBools := map[int]bool{}
+	if fd.Type != nil {
+		for idx, p := range flattenParams(fd.Type.Params) {
+			if idx >= len(callArgs) || p.name == "" || p.name == "_" {
+				continue
+			}
+			b := calleeScope.lookup(p.name)
+			if b == nil {
+				continue
+			}
+			c.bindBgCallArg(caller, b, callArgs[idx], calleeBools)
+		}
+	}
+	child := &bgContext{
+		pf:             fi.pf,
+		scope:          calleeScope,
+		knownBools:     calleeBools,
+		provenNonNil:   map[int]bool{},
+		inElseFallback: caller.inElseFallback,
+		depth:          caller.depth + 1,
+		visitingNodes:  cloneNodeSet(caller.visitingNodes, fd),
+	}
+	c.inspectBgStmts(child, fd.Body.List)
+}
+
+func (c *checker) bindBgCallArg(caller *bgContext, param *binding, arg ast.Expr, targetBools map[int]bool) {
+	if param == nil || arg == nil {
+		return
+	}
+	if bv, ok := evalConstBool(arg, caller.scope, caller.knownBools); ok {
+		targetBools[param.id] = bv
+	}
+	arg = stripParens(arg)
+	if fl, ok := arg.(*ast.FuncLit); ok {
+		param.closure = fl
+		param.closurePF = caller.pf
+		param.closureScope = caller.scope
+		return
+	}
+	if id, ok := arg.(*ast.Ident); ok && caller.scope != nil {
+		if src := caller.scope.lookup(id.Name); src != nil {
+			if src.closure != nil {
+				param.closure = src.closure
+				param.closurePF = src.closurePF
+				param.closureScope = src.closureScope
+			}
+			if src.trustedDisp {
+				param.trustedDisp = true
+				param.kind = kindTrustedDispatch
+			}
+			if param.kind == kindUnknown {
+				param.kind = src.kind
+			}
+			if param.structName == "" {
+				param.structName = src.structName
+			}
+			return
+		}
+	}
+	if c.isExprTrustedDispatcher(caller.pf, caller.scope, arg, caller.knownBools) {
+		param.trustedDisp = true
+		param.kind = kindTrustedDispatch
+	}
+}
+
+func (c *checker) bgErrPrefix(ctx *bgContext) string {
+	if ctx.inElseFallback {
+		return "后台协程严禁在无 Dispatch 时通过 else 回退分支"
+	}
+	return "后台协程严禁在 Dispatch 外"
+}
+
+func (c *checker) inspectBgStmts(ctx *bgContext, stmts []ast.Stmt) {
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.DeclStmt:
+			if gd, ok := s.Decl.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+				for _, spec := range gd.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, id := range vs.Names {
+						b := ctx.scope.defineFresh(c, id.Name, id.Pos())
+						if b == nil {
+							continue
+						}
+						if vs.Type != nil {
+							b.kind, b.structName = c.classifyTypeExpr(ctx.pf, vs.Type)
+						}
+						if i < len(vs.Values) {
+							c.inspectBgExpr(ctx, vs.Values[i])
+							c.applyRHSInfoToBinding(ctx.pf, ctx.scope, b, vs.Values[i])
+						}
+					}
+				}
+			}
+
+		case *ast.AssignStmt:
+			for _, lhs := range s.Lhs {
+				// 赋值目标若是 UI 字段写入（如 a.ErrorText = "x"、v.Loading = false）必须拦截
+				if _, isIdent := stripParens(lhs).(*ast.Ident); !isIdent {
+					c.inspectBgExpr(ctx, lhs)
+				}
+			}
+			for _, rhs := range s.Rhs {
+				c.inspectBgExpr(ctx, rhs)
+			}
+			for i, lhs := range s.Lhs {
+				id, ok := stripParens(lhs).(*ast.Ident)
+				if !ok || id.Name == "_" {
+					continue
+				}
+				var b *binding
+				if s.Tok == token.DEFINE {
+					b = ctx.scope.define(c, id.Name, id.Pos())
+				} else {
+					b = ctx.scope.lookup(id.Name)
+					if b != nil {
+						delete(ctx.knownBools, b.id)
+						delete(ctx.provenNonNil, b.id)
+					}
+				}
+				if b != nil && i < len(s.Rhs) {
+					c.applyRHSInfoToBinding(ctx.pf, ctx.scope, b, s.Rhs[i])
+					if bv, ok := evalConstBool(s.Rhs[i], ctx.scope, ctx.knownBools); ok {
+						ctx.knownBools[b.id] = bv
+					}
+				}
+			}
+
+		case *ast.ExprStmt:
+			c.inspectBgExpr(ctx, s.X)
+
+		case *ast.IncDecStmt:
+			c.inspectBgExpr(ctx, s.X)
+
+		case *ast.SendStmt:
+			c.inspectBgExpr(ctx, s.Chan)
+			c.inspectBgExpr(ctx, s.Value)
+
+		case *ast.ReturnStmt:
+			for _, r := range s.Results {
+				c.inspectBgExpr(ctx, r)
+			}
+			return
+
+		case *ast.DeferStmt:
+			c.inspectBgExpr(ctx, s.Call)
+
+		case *ast.GoStmt:
+			// 后台协程内再起子协程，依然处于后台上下文
+			if s.Call != nil {
+				c.inspectBgCall(ctx, s.Call)
+			}
+
+		case *ast.BlockStmt:
+			child := *ctx
+			child.scope = newScope(ctx.scope)
+			c.inspectBgStmts(&child, s.List)
+
+		case *ast.IfStmt:
+			ifCtx := *ctx
+			ifCtx.scope = newScope(ctx.scope)
+			if s.Init != nil {
+				c.inspectBgStmts(&ifCtx, []ast.Stmt{s.Init})
+			}
+			c.inspectBgExpr(&ifCtx, s.Cond)
+
+			// 1. 若条件在当前后台调用链下为编译期/入参已知常量布尔（如 run(true) 里的 if async）
+			if bv, known := evalConstBool(s.Cond, ifCtx.scope, ifCtx.knownBools); known {
+				if bv {
+					thenCtx := ifCtx
+					thenCtx.scope = newScope(ifCtx.scope)
+					c.inspectBgStmts(&thenCtx, s.Body.List)
+					if alwaysExitsBlock(s.Body) {
+						return
+					}
+				} else if s.Else != nil {
+					elseCtx := ifCtx
+					elseCtx.scope = newScope(ifCtx.scope)
+					c.inspectBgStmts(&elseCtx, stmtAsSlice(s.Else))
+					if alwaysExitsStmt(s.Else) {
+						return
+					}
+				}
+				continue
+			}
+
+			// 2. 若条件是针对起协程前已证明非空的不可变局部变量的判空（如 revert_files.go / delivery_undo.go），
+			//    则后台路径不会落入 nil 分支；注意：绝不对 rt.HasDispatch() 做死分支裁剪（运行时 Close 可能变 false）。
+			if bv, known := evalProvenNilCheck(s.Cond, ifCtx.scope, ifCtx.provenNonNil); known {
+				if bv {
+					thenCtx := ifCtx
+					thenCtx.scope = newScope(ifCtx.scope)
+					c.inspectBgStmts(&thenCtx, s.Body.List)
+					if alwaysExitsBlock(s.Body) {
+						return
+					}
+				} else if s.Else != nil {
+					elseCtx := ifCtx
+					elseCtx.scope = newScope(ifCtx.scope)
+					c.inspectBgStmts(&elseCtx, stmtAsSlice(s.Else))
+					if alwaysExitsStmt(s.Else) {
+						return
+					}
+				}
+				continue
+			}
+
+			// 3. 常规双分支遍历：若存在 else，仅当 else 分支内真正读写 UI 或调用 UI 闭包时才拦截（纯打日志/提前返回自动放行）
+			thenCtx := ifCtx
+			thenCtx.scope = newScope(ifCtx.scope)
+			c.inspectBgStmts(&thenCtx, s.Body.List)
+
+			if s.Else != nil {
+				elseCtx := ifCtx
+				elseCtx.scope = newScope(ifCtx.scope)
+				if isDispatchGuardCond(ctx.pf, ifCtx.scope, s.Cond) {
+					elseCtx.inElseFallback = true
+				}
+				c.inspectBgStmts(&elseCtx, stmtAsSlice(s.Else))
+			}
+
+		case *ast.ForStmt:
+			fCtx := *ctx
+			fCtx.scope = newScope(ctx.scope)
+			if s.Init != nil {
+				c.inspectBgStmts(&fCtx, []ast.Stmt{s.Init})
+			}
+			if s.Cond != nil {
+				c.inspectBgExpr(&fCtx, s.Cond)
+			}
+			if s.Post != nil {
+				c.inspectBgStmts(&fCtx, []ast.Stmt{s.Post})
+			}
+			bCtx := fCtx
+			bCtx.scope = newScope(fCtx.scope)
+			c.inspectBgStmts(&bCtx, s.Body.List)
+
+		case *ast.RangeStmt:
+			c.inspectBgExpr(ctx, s.X)
+			rCtx := *ctx
+			rCtx.scope = newScope(ctx.scope)
+			if s.Tok == token.DEFINE {
+				if id, ok := stripParens(s.Key).(*ast.Ident); ok {
+					rCtx.scope.define(c, id.Name, id.Pos())
+				}
+				if id, ok := stripParens(s.Value).(*ast.Ident); ok {
+					rCtx.scope.define(c, id.Name, id.Pos())
+				}
+			}
+			bCtx := rCtx
+			bCtx.scope = newScope(rCtx.scope)
+			c.inspectBgStmts(&bCtx, s.Body.List)
+
+		case *ast.SwitchStmt:
+			swCtx := *ctx
+			swCtx.scope = newScope(ctx.scope)
+			if s.Init != nil {
+				c.inspectBgStmts(&swCtx, []ast.Stmt{s.Init})
+			}
+			if s.Tag != nil {
+				c.inspectBgExpr(&swCtx, s.Tag)
+			}
+			for _, st := range s.Body.List {
+				cc, ok := st.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, e := range cc.List {
+					c.inspectBgExpr(&swCtx, e)
+				}
+				cCtx := swCtx
+				cCtx.scope = newScope(swCtx.scope)
+				c.inspectBgStmts(&cCtx, cc.Body)
+			}
+
+		case *ast.TypeSwitchStmt:
+			swCtx := *ctx
+			swCtx.scope = newScope(ctx.scope)
+			if s.Init != nil {
+				c.inspectBgStmts(&swCtx, []ast.Stmt{s.Init})
+			}
+			if s.Assign != nil {
+				c.inspectBgStmts(&swCtx, []ast.Stmt{s.Assign})
+			}
+			for _, st := range s.Body.List {
+				if cc, ok := st.(*ast.CaseClause); ok {
+					cCtx := swCtx
+					cCtx.scope = newScope(swCtx.scope)
+					c.inspectBgStmts(&cCtx, cc.Body)
+				}
+			}
+
+		case *ast.SelectStmt:
+			for _, st := range s.Body.List {
+				if cc, ok := st.(*ast.CommClause); ok {
+					cCtx := *ctx
+					cCtx.scope = newScope(ctx.scope)
+					if cc.Comm != nil {
+						c.inspectBgStmts(&cCtx, []ast.Stmt{cc.Comm})
+					}
+					bCtx := cCtx
+					bCtx.scope = newScope(cCtx.scope)
+					c.inspectBgStmts(&bCtx, cc.Body)
+				}
+			}
+
+		case *ast.LabeledStmt:
+			c.inspectBgStmts(ctx, []ast.Stmt{s.Stmt})
+		}
+	}
+}
+
+func (c *checker) inspectBgExpr(ctx *bgContext, expr ast.Expr) {
+	if expr == nil {
+		return
+	}
+	expr = stripParens(expr)
+	switch x := expr.(type) {
+	case *ast.CallExpr:
+		c.inspectBgCall(ctx, x)
+	case *ast.FuncLit:
+		// 仅定义局部闭包（尚未调用）不立即视为执行；待实际调用或传给未核实包装器时再跟踪进入。
+		return
+	case *ast.SelectorExpr:
+		c.checkBgSelector(ctx, x, false)
+	case *ast.UnaryExpr:
+		c.inspectBgExpr(ctx, x.X)
+	case *ast.BinaryExpr:
+		c.inspectBgExpr(ctx, x.X)
+		c.inspectBgExpr(ctx, x.Y)
+	case *ast.IndexExpr:
+		c.inspectBgExpr(ctx, x.X)
+		c.inspectBgExpr(ctx, x.Index)
+	case *ast.IndexListExpr:
+		c.inspectBgExpr(ctx, x.X)
+		for _, idx := range x.Indices {
+			c.inspectBgExpr(ctx, idx)
+		}
+	case *ast.SliceExpr:
+		c.inspectBgExpr(ctx, x.X)
+		c.inspectBgExpr(ctx, x.Low)
+		c.inspectBgExpr(ctx, x.High)
+		c.inspectBgExpr(ctx, x.Max)
+	case *ast.TypeAssertExpr:
+		c.inspectBgExpr(ctx, x.X)
+	case *ast.StarExpr:
+		c.inspectBgExpr(ctx, x.X)
+	case *ast.CompositeLit:
+		for _, elt := range x.Elts {
+			c.inspectBgExpr(ctx, elt)
+		}
+	case *ast.KeyValueExpr:
+		c.inspectBgExpr(ctx, x.Key)
+		c.inspectBgExpr(ctx, x.Value)
+	}
+}
+
+func (c *checker) checkBgSelector(ctx *bgContext, sel *ast.SelectorExpr, isCallFun bool) {
+	if sel == nil {
+		return
+	}
+	baseKind, _ := c.evalExprKind(ctx.pf, ctx.scope, sel.X)
+	member := sel.Sel.Name
+
+	switch baseKind {
+	case kindApp:
+		if member == "RT" {
+			// a.RT 为并发运行时唯一合法通道，仅校验其前缀表达式（如 p.app 中的 p）
+			c.inspectBgExpr(ctx, sel.X)
+			return
+		}
+		if isCallFun {
+			if c.appMainMethods[member] {
+				c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程方法 .%s()", c.bgErrPrefix(ctx), member))
+				return
+			}
+			// 若是同包自定义方法，将在 inspectBgCall 中跟进函数体，此处仅遍历接收者前缀
+			c.inspectBgExpr(ctx, sel.X)
+			return
+		}
+		if c.appMainFields[member] {
+			c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s直接读写主线程 UI 字段 .%s", c.bgErrPrefix(ctx), member))
+			return
+		}
+
+	case kindSessionView:
+		if isCallFun {
+			c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 SessionView 方法 .%s()", c.bgErrPrefix(ctx), member))
+			return
+		}
+		c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s直接读写主线程 SessionView 字段 .%s", c.bgErrPrefix(ctx), member))
+		return
+
+	case kindUISubstatePtr:
+		if isCallFun {
+			c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 状态方法 .%s()", c.bgErrPrefix(ctx), member))
+			return
+		}
+		c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s直接读写主线程 UI 状态字段 .%s", c.bgErrPrefix(ctx), member))
+		return
+	}
+
+	// 始终递归遍历接收者/基础表达式（修复原代码跳过普通方法调用接收者如 a.Prefs.Mode() / a.Host.Focus() 的漏检）
+	c.inspectBgExpr(ctx, sel.X)
+}
+
+func (c *checker) isBgPrefsSaveOrLoad(ctx *bgContext, call *ast.CallExpr) bool {
+	sel, ok := stripParens(call.Fun).(*ast.SelectorExpr)
+	if !ok || (sel.Sel.Name != "Save" && sel.Sel.Name != "Load") {
+		return false
+	}
+	// 1. 直接链式调用 h.Prefs().Save(...) / ctx.Prefs().Load(...)
+	if inner, ok := stripParens(sel.X).(*ast.CallExpr); ok {
+		if innerSel, ok := stripParens(inner.Fun).(*ast.SelectorExpr); ok && innerSel.Sel.Name == "Prefs" {
+			return true
+		}
+	}
+	// 2. 通过局部变量中转：prefs := h.Prefs(); prefs.Save(...) / prefs.Load(...)
+	k, _ := c.evalExprKind(ctx.pf, ctx.scope, sel.X)
+	return k == kindPrefStore
+}
+
+func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
+	if call == nil {
+		return
+	}
+	// 1. 核实是否为受控 UI 调度器调用：若是，仅跳过切回主线程的回调参数，但仍检查接收者与其他在后台求值的实参
+	if cbIdx, ok := c.verifyUIDispatchCall(ctx.pf, ctx.scope, call, ctx.knownBools); ok {
+		if sel, ok := stripParens(call.Fun).(*ast.SelectorExpr); ok {
+			c.inspectBgExpr(ctx, sel.X)
+		}
+		for i, arg := range call.Args {
+			if i == cbIdx {
+				continue
+			}
+			c.inspectBgExpr(ctx, arg)
+		}
+		return
+	}
+
+	// 2. 拦截内置插件及全局后台直接调用 .Prefs().Load/Save（PluginPrefStore 为主线程零锁接口）
+	if c.isBgPrefsSaveOrLoad(ctx, call) {
+		c.addErr(call.Pos(), ctx.pf.rel, fmt.Sprintf("%s直接调用 .Prefs().Load/Save（PluginPrefStore 为主线程零锁接口）", c.bgErrPrefix(ctx)))
+	}
+
+	// 3. 完整检查被调函数/方法接收者表达式（不再跳过方法接收者！）
+	fun := stripParens(call.Fun)
+	switch f := fun.(type) {
+	case *ast.SelectorExpr:
+		c.checkBgSelector(ctx, f, true)
+	case *ast.FuncLit:
+		// 立即自调用闭包 (func(){...})() 直接沿后台路径展开
+		for _, arg := range call.Args {
+			c.inspectBgExpr(ctx, arg)
+		}
+		c.enterBgFuncLit(ctx, ctx.pf, ctx.scope, f, call.Args)
+		return
+	default:
+		c.inspectBgExpr(ctx, fun)
+	}
+
+	// 4. 检查所有在后台求值的实参
+	for _, arg := range call.Args {
+		c.inspectBgExpr(ctx, arg)
+	}
+
+	// 5. 沿实际后台调用链跟进局部闭包变量与同包函数/方法（解决 rt.Spawn(func() { run(true) })、未核实 runOnUI 等）；
+	//    若被调者为未核实的外部函数/形参（无法跟入函数体），则将其闭包实参一律按后台同步执行检查，杜绝凭任意同名 runOnUI 绕过。
+	steppedIntoCallee := false
+	switch f := fun.(type) {
+	case *ast.Ident:
+		if b := ctx.scope.lookup(f.Name); b != nil {
+			if b.closure != nil {
+				steppedIntoCallee = true
+				c.enterBgFuncLit(ctx, b.closurePF, b.closureScope, b.closure, call.Args)
+			}
+		} else if fi := c.pkgFuncs[ctx.pf.pkgDir][f.Name]; fi != nil && fi.decl != nil && fi.decl.Body != nil {
+			steppedIntoCallee = true
+			c.enterBgPkgFunc(ctx, fi, call.Args)
+		}
+	case *ast.SelectorExpr:
+		if fi := c.resolvePkgFuncCall(ctx.pf, ctx.scope, call); fi != nil && fi.decl != nil && fi.decl.Body != nil {
+			steppedIntoCallee = true
+			c.enterBgPkgFunc(ctx, fi, call.Args)
+		}
+	}
+	if !steppedIntoCallee {
+		for _, arg := range call.Args {
+			a := stripParens(arg)
+			if fl, ok := a.(*ast.FuncLit); ok {
+				c.enterBgFuncLit(ctx, ctx.pf, ctx.scope, fl, nil)
+			} else if id, ok := a.(*ast.Ident); ok && ctx.scope != nil {
+				if b := ctx.scope.lookup(id.Name); b != nil && b.closure != nil {
+					c.enterBgFuncLit(ctx, b.closurePF, b.closureScope, b.closure, nil)
+				}
+			}
+		}
+	}
+}
+
+func isDispatchGuardCond(pf *parsedFile, sc *lexScope, cond ast.Expr) bool {
+	if cond == nil {
+		return false
+	}
+	hit := false
+	ast.Inspect(cond, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			if sel, ok := stripParens(x.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "HasDispatch" {
+				hit = true
+				return false
+			}
+		case *ast.BinaryExpr:
+			if x.Op == token.NEQ || x.Op == token.EQL {
+				if other := nilComparedExpr(x); other != nil {
+					if id, ok := stripParens(other).(*ast.Ident); ok && sc != nil {
+						if b := sc.lookup(id.Name); b != nil && (b.fromDispatchFn || b.trustedDisp) {
+							hit = true
+							return false
+						}
+					}
+					if k, _ := (&checker{}).evalKindSimple(other); k == kindTrustedDispatch {
+						hit = true
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+	_ = pf
+	return hit
+}
+
+func (c *checker) evalKindSimple(e ast.Expr) (valKind, string) {
+	if sel, ok := stripParens(e).(*ast.SelectorExpr); ok {
+		if sel.Sel.Name == "Update" || sel.Sel.Name == "UpdateAndNotify" {
+			return kindTrustedDispatch, ""
+		}
+	}
+	return kindUnknown, ""
+}
+
+// --- Rule 8: DispatchFn() 逐调用点按变量对象/作用域与控制流精确判空检查 ---
+
+func (c *checker) checkUncheckedDispatchFn(pf *parsedFile) {
+	if pf.rel == "internal/app/state/agent_runtime.go" {
+		return
+	}
+	for _, decl := range pf.file.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		sc := c.newFuncScope(pf, fd)
+		mutInfo := collectVarMutations(fd.Body)
+		c.walkDispatchCheckStmts(pf, sc, fd.Body.List, map[int]bool{}, mutInfo)
+	}
+}
+
+func (c *checker) walkDispatchCheckStmts(pf *parsedFile, sc *lexScope, stmts []ast.Stmt, nonNil map[int]bool, mutInfo *varMutationInfo) map[int]bool {
+	cur := cloneIntBool(nonNil)
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.DeclStmt:
+			if gd, ok := s.Decl.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+				for _, spec := range gd.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, id := range vs.Names {
+						b := sc.defineFresh(c, id.Name, id.Pos())
+						if b == nil {
+							continue
+						}
+						if vs.Type != nil {
+							b.kind, b.structName = c.classifyTypeExpr(pf, vs.Type)
+						}
+						if i < len(vs.Values) {
+							c.checkDispatchExpr(pf, sc, vs.Values[i], cur, mutInfo)
+							c.assignDispatchBinding(pf, sc, b, vs.Values[i], cur)
+						}
+					}
+				}
+			}
+
+		case *ast.AssignStmt:
+			for _, lhs := range s.Lhs {
+				if _, isIdent := stripParens(lhs).(*ast.Ident); !isIdent {
+					c.checkDispatchExpr(pf, sc, lhs, cur, mutInfo)
+				}
+			}
+			for _, rhs := range s.Rhs {
+				c.checkDispatchExpr(pf, sc, rhs, cur, mutInfo)
+			}
+			for i, lhs := range s.Lhs {
+				id, ok := stripParens(lhs).(*ast.Ident)
+				if !ok || id.Name == "_" {
+					continue
+				}
+				var b *binding
+				if s.Tok == token.DEFINE {
+					b = sc.define(c, id.Name, id.Pos())
+				} else {
+					b = sc.lookup(id.Name)
+					if b != nil {
+						b.reassigned = true
+					}
+				}
+				if b == nil {
+					continue
+				}
+				if i < len(s.Rhs) {
+					c.assignDispatchBinding(pf, sc, b, s.Rhs[i], cur)
+				} else {
+					delete(cur, b.id)
+					b.fromDispatchFn = false
+				}
+			}
+
+		case *ast.ExprStmt:
+			c.checkDispatchExpr(pf, sc, s.X, cur, mutInfo)
+
+		case *ast.GoStmt:
+			c.checkDispatchExpr(pf, sc, s.Call, cur, mutInfo)
+
+		case *ast.DeferStmt:
+			c.checkDispatchExpr(pf, sc, s.Call, cur, mutInfo)
+
+		case *ast.ReturnStmt:
+			for _, r := range s.Results {
+				c.checkDispatchExpr(pf, sc, r, cur, mutInfo)
+			}
+			return cur
+
+		case *ast.SendStmt:
+			c.checkDispatchExpr(pf, sc, s.Chan, cur, mutInfo)
+			c.checkDispatchExpr(pf, sc, s.Value, cur, mutInfo)
+
+		case *ast.IncDecStmt:
+			c.checkDispatchExpr(pf, sc, s.X, cur, mutInfo)
+
+		case *ast.BlockStmt:
+			cur = c.walkDispatchCheckStmts(pf, newScope(sc), s.List, cur, mutInfo)
+
+		case *ast.IfStmt:
+			ifScope := newScope(sc)
+			if s.Init != nil {
+				cur = c.walkDispatchCheckStmts(pf, ifScope, []ast.Stmt{s.Init}, cur, mutInfo)
+			}
+			c.checkDispatchExpr(pf, ifScope, s.Cond, cur, mutInfo)
+
+			thenNonNil := cloneIntBool(cur)
+			for id := range condImpliesNonNil(s.Cond, ifScope) {
+				thenNonNil[id] = true
+			}
+			elseNonNil := cloneIntBool(cur)
+			for id := range condImpliesNonNilWhenFalse(s.Cond, ifScope) {
+				elseNonNil[id] = true
+			}
+
+			afterThen := c.walkDispatchCheckStmts(pf, newScope(ifScope), s.Body.List, thenNonNil, mutInfo)
+			var afterElse map[int]bool
+			if s.Else != nil {
+				afterElse = c.walkDispatchCheckStmts(pf, newScope(ifScope), stmtAsSlice(s.Else), elseNonNil, mutInfo)
+			} else {
+				afterElse = elseNonNil
+			}
+
+			thenExits := alwaysExitsBlock(s.Body)
+			elseExits := s.Else != nil && alwaysExitsStmt(s.Else)
+			switch {
+			case thenExits && !elseExits:
+				cur = afterElse
+			case elseExits && !thenExits:
+				cur = afterThen
+			case !thenExits && !elseExits:
+				cur = intersectIntBool(afterThen, afterElse)
+			}
+
+		case *ast.ForStmt:
+			fScope := newScope(sc)
+			if s.Init != nil {
+				c.walkDispatchCheckStmts(pf, fScope, []ast.Stmt{s.Init}, cur, mutInfo)
+			}
+			if s.Cond != nil {
+				c.checkDispatchExpr(pf, fScope, s.Cond, cur, mutInfo)
+			}
+			if s.Post != nil {
+				c.walkDispatchCheckStmts(pf, fScope, []ast.Stmt{s.Post}, cur, mutInfo)
+			}
+			loopNonNil := cloneIntBool(cur)
+			if s.Cond != nil {
+				for id := range condImpliesNonNil(s.Cond, fScope) {
+					loopNonNil[id] = true
+				}
+			}
+			c.walkDispatchCheckStmts(pf, newScope(fScope), s.Body.List, loopNonNil, mutInfo)
+
+		case *ast.RangeStmt:
+			c.checkDispatchExpr(pf, sc, s.X, cur, mutInfo)
+			rScope := newScope(sc)
+			if s.Tok == token.DEFINE {
+				if id, ok := stripParens(s.Key).(*ast.Ident); ok {
+					rScope.define(c, id.Name, id.Pos())
+				}
+				if id, ok := stripParens(s.Value).(*ast.Ident); ok {
+					rScope.define(c, id.Name, id.Pos())
+				}
+			}
+			c.walkDispatchCheckStmts(pf, newScope(rScope), s.Body.List, cur, mutInfo)
+
+		case *ast.SwitchStmt:
+			swScope := newScope(sc)
+			if s.Init != nil {
+				c.walkDispatchCheckStmts(pf, swScope, []ast.Stmt{s.Init}, cur, mutInfo)
+			}
+			if s.Tag != nil {
+				c.checkDispatchExpr(pf, swScope, s.Tag, cur, mutInfo)
+			}
+			// 无 tag switch 支持 case update == nil: return / case update != nil: update(fn) / default
+			accumNeg := cloneIntBool(cur)
+			for _, st := range s.Body.List {
+				cc, ok := st.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				caseNonNil := cloneIntBool(accumNeg)
+				if s.Tag == nil && len(cc.List) == 1 {
+					c.checkDispatchExpr(pf, swScope, cc.List[0], accumNeg, mutInfo)
+					for id := range condImpliesNonNil(cc.List[0], swScope) {
+						caseNonNil[id] = true
+					}
+					for id := range condImpliesNonNilWhenFalse(cc.List[0], swScope) {
+						accumNeg[id] = true
+					}
+				} else {
+					for _, e := range cc.List {
+						c.checkDispatchExpr(pf, swScope, e, cur, mutInfo)
+					}
+				}
+				c.walkDispatchCheckStmts(pf, newScope(swScope), cc.Body, caseNonNil, mutInfo)
+			}
+
+		case *ast.TypeSwitchStmt:
+			swScope := newScope(sc)
+			if s.Init != nil {
+				c.walkDispatchCheckStmts(pf, swScope, []ast.Stmt{s.Init}, cur, mutInfo)
+			}
+			if s.Assign != nil {
+				c.walkDispatchCheckStmts(pf, swScope, []ast.Stmt{s.Assign}, cur, mutInfo)
+			}
+			for _, st := range s.Body.List {
+				if cc, ok := st.(*ast.CaseClause); ok {
+					c.walkDispatchCheckStmts(pf, newScope(swScope), cc.Body, cur, mutInfo)
+				}
+			}
+
+		case *ast.SelectStmt:
+			for _, st := range s.Body.List {
+				if cc, ok := st.(*ast.CommClause); ok {
+					cScope := newScope(sc)
+					if cc.Comm != nil {
+						c.walkDispatchCheckStmts(pf, cScope, []ast.Stmt{cc.Comm}, cur, mutInfo)
+					}
+					c.walkDispatchCheckStmts(pf, newScope(cScope), cc.Body, cur, mutInfo)
+				}
+			}
+
+		case *ast.LabeledStmt:
+			cur = c.walkDispatchCheckStmts(pf, sc, []ast.Stmt{s.Stmt}, cur, mutInfo)
+		}
+	}
+	return cur
+}
+
+func (c *checker) assignDispatchBinding(pf *parsedFile, sc *lexScope, b *binding, rhs ast.Expr, curNonNil map[int]bool) {
+	delete(curNonNil, b.id)
+	rhs = stripParens(rhs)
+	if c.isDispatchFnCall(pf, sc, rhs) {
+		b.fromDispatchFn = true
+		b.trustedDisp = true
+		b.kind = kindTrustedDispatch
+		return
+	}
+	if id, ok := rhs.(*ast.Ident); ok && sc != nil {
+		if src := sc.lookup(id.Name); src != nil {
+			b.kind = src.kind
+			b.structName = src.structName
+			b.fromDispatchFn = src.fromDispatchFn
+			b.trustedDisp = src.trustedDisp
+			if src.fromDispatchFn && curNonNil[src.id] {
+				curNonNil[b.id] = true
+			}
+			return
+		}
+	}
+	b.fromDispatchFn = false
+	k, sname := c.evalExprKind(pf, sc, rhs)
+	b.kind = k
+	b.structName = sname
+}
+
+func (c *checker) checkDispatchExpr(pf *parsedFile, sc *lexScope, expr ast.Expr, nonNil map[int]bool, mutInfo *varMutationInfo) {
+	if expr == nil {
+		return
+	}
+	expr = stripParens(expr)
+	switch x := expr.(type) {
+	case *ast.CallExpr:
+		fun := stripParens(x.Fun)
+		// 1. 直接调用 DispatchFn() 返回值而不赋值判空：a.RT.DispatchFn()(fn)
+		if c.isDispatchFnCall(pf, sc, fun) {
+			c.addErr(x.Pos(), pf.rel, "禁止直接调用 DispatchFn() 返回值而不判空，存在空函数 panic 风险；请先判 nil 或改用 rt.Dispatch")
+		} else if id, ok := fun.(*ast.Ident); ok && sc != nil {
+			// 2. 调用来源于 DispatchFn() 的变量：必须对同一个变量对象在当前控制流路径上已做非空校验
+			if b := sc.lookup(id.Name); b != nil && b.fromDispatchFn && !nonNil[b.id] {
+				c.addErr(x.Pos(), pf.rel, fmt.Sprintf("变量 %s 接收 DispatchFn() 后在当前调用点未做 nil 校验，存在空函数 panic 风险；请对 %s 判空或改用 rt.Dispatch", id.Name, id.Name))
+			}
+		} else {
+			c.checkDispatchExpr(pf, sc, fun, nonNil, mutInfo)
+		}
+		for _, arg := range x.Args {
+			c.checkDispatchExpr(pf, sc, arg, nonNil, mutInfo)
+		}
+
+	case *ast.FuncLit:
+		// 闭包捕获外层在闭包定义之后不再被重新赋值的变量的非空状态
+		fnScope := newScope(sc)
+		if x.Type != nil {
+			for _, p := range flattenParams(x.Type.Params) {
+				if b := fnScope.defineFresh(c, p.name, p.pos); b != nil {
+					b.kind, b.structName = c.classifyTypeExpr(pf, p.typ)
+				}
+			}
+		}
+		imm := c.snapshotImmutableNonNil(sc, nonNil, mutInfo, x.Pos())
+		c.walkDispatchCheckStmts(pf, fnScope, x.Body.List, imm, mutInfo)
+
+	case *ast.BinaryExpr:
+		c.checkDispatchExpr(pf, sc, x.X, nonNil, mutInfo)
+		switch x.Op {
+		case token.LAND:
+			rhsNonNil := cloneIntBool(nonNil)
+			for id := range condImpliesNonNil(x.X, sc) {
+				rhsNonNil[id] = true
+			}
+			c.checkDispatchExpr(pf, sc, x.Y, rhsNonNil, mutInfo)
+		case token.LOR:
+			rhsNonNil := cloneIntBool(nonNil)
+			for id := range condImpliesNonNilWhenFalse(x.X, sc) {
+				rhsNonNil[id] = true
+			}
+			c.checkDispatchExpr(pf, sc, x.Y, rhsNonNil, mutInfo)
+		default:
+			c.checkDispatchExpr(pf, sc, x.Y, nonNil, mutInfo)
+		}
+
+	case *ast.UnaryExpr:
+		c.checkDispatchExpr(pf, sc, x.X, nonNil, mutInfo)
+	case *ast.SelectorExpr:
+		c.checkDispatchExpr(pf, sc, x.X, nonNil, mutInfo)
+	case *ast.IndexExpr:
+		c.checkDispatchExpr(pf, sc, x.X, nonNil, mutInfo)
+		c.checkDispatchExpr(pf, sc, x.Index, nonNil, mutInfo)
+	case *ast.IndexListExpr:
+		c.checkDispatchExpr(pf, sc, x.X, nonNil, mutInfo)
+		for _, idx := range x.Indices {
+			c.checkDispatchExpr(pf, sc, idx, nonNil, mutInfo)
+		}
+	case *ast.SliceExpr:
+		c.checkDispatchExpr(pf, sc, x.X, nonNil, mutInfo)
+		c.checkDispatchExpr(pf, sc, x.Low, nonNil, mutInfo)
+		c.checkDispatchExpr(pf, sc, x.High, nonNil, mutInfo)
+		c.checkDispatchExpr(pf, sc, x.Max, nonNil, mutInfo)
+	case *ast.TypeAssertExpr:
+		c.checkDispatchExpr(pf, sc, x.X, nonNil, mutInfo)
+	case *ast.StarExpr:
+		c.checkDispatchExpr(pf, sc, x.X, nonNil, mutInfo)
+	case *ast.CompositeLit:
+		for _, elt := range x.Elts {
+			c.checkDispatchExpr(pf, sc, elt, nonNil, mutInfo)
+		}
+	case *ast.KeyValueExpr:
+		c.checkDispatchExpr(pf, sc, x.Key, nonNil, mutInfo)
+		c.checkDispatchExpr(pf, sc, x.Value, nonNil, mutInfo)
+	}
+}
+
+// --- 控制流与布尔/判空推导纯辅助函数 ---
+
+func nilComparedExpr(bin *ast.BinaryExpr) ast.Expr {
+	if id, ok := stripParens(bin.Y).(*ast.Ident); ok && id.Name == "nil" {
+		return stripParens(bin.X)
+	}
+	if id, ok := stripParens(bin.X).(*ast.Ident); ok && id.Name == "nil" {
+		return stripParens(bin.Y)
+	}
+	return nil
+}
+
+func condImpliesNonNil(cond ast.Expr, sc *lexScope) map[int]bool {
+	out := map[int]bool{}
+	if cond == nil || sc == nil {
+		return out
+	}
+	cond = stripParens(cond)
+	switch x := cond.(type) {
+	case *ast.BinaryExpr:
+		switch x.Op {
+		case token.NEQ:
+			if other := nilComparedExpr(x); other != nil {
+				if id, ok := other.(*ast.Ident); ok {
+					if b := sc.lookup(id.Name); b != nil {
+						out[b.id] = true
+					}
+				}
+			}
+		case token.LAND:
+			for id := range condImpliesNonNil(x.X, sc) {
+				out[id] = true
+			}
+			for id := range condImpliesNonNil(x.Y, sc) {
+				out[id] = true
+			}
+		}
+	case *ast.UnaryExpr:
+		if x.Op == token.NOT {
+			return condImpliesNonNilWhenFalse(x.X, sc)
+		}
+	}
+	return out
+}
+
+func condImpliesNonNilWhenFalse(cond ast.Expr, sc *lexScope) map[int]bool {
+	out := map[int]bool{}
+	if cond == nil || sc == nil {
+		return out
+	}
+	cond = stripParens(cond)
+	switch x := cond.(type) {
+	case *ast.BinaryExpr:
+		switch x.Op {
+		case token.EQL:
+			if other := nilComparedExpr(x); other != nil {
+				if id, ok := other.(*ast.Ident); ok {
+					if b := sc.lookup(id.Name); b != nil {
+						out[b.id] = true
+					}
+				}
+			}
+		case token.LOR:
+			for id := range condImpliesNonNilWhenFalse(x.X, sc) {
+				out[id] = true
+			}
+			for id := range condImpliesNonNilWhenFalse(x.Y, sc) {
+				out[id] = true
+			}
+		}
+	case *ast.UnaryExpr:
+		if x.Op == token.NOT {
+			return condImpliesNonNil(x.X, sc)
+		}
+	}
+	return out
+}
+
+func evalConstBool(expr ast.Expr, sc *lexScope, knownBools map[int]bool) (bool, bool) {
+	if expr == nil {
+		return false, false
+	}
+	expr = stripParens(expr)
+	switch x := expr.(type) {
+	case *ast.Ident:
+		switch x.Name {
+		case "true":
+			return true, true
+		case "false":
+			return false, true
+		}
+		if sc != nil {
+			if b := sc.lookup(x.Name); b != nil {
+				if v, ok := knownBools[b.id]; ok {
+					return v, true
+				}
+			}
+		}
+	case *ast.UnaryExpr:
+		if x.Op == token.NOT {
+			if v, ok := evalConstBool(x.X, sc, knownBools); ok {
+				return !v, true
+			}
+		}
+	case *ast.BinaryExpr:
+		lv, lok := evalConstBool(x.X, sc, knownBools)
+		rv, rok := evalConstBool(x.Y, sc, knownBools)
+		switch x.Op {
+		case token.LAND:
+			if lok && !lv {
+				return false, true
+			}
+			if rok && !rv {
+				return false, true
+			}
+			if lok && rok {
+				return lv && rv, true
+			}
+		case token.LOR:
+			if lok && lv {
+				return true, true
+			}
+			if rok && rv {
+				return true, true
+			}
+			if lok && rok {
+				return lv || rv, true
+			}
+		}
+	}
+	return false, false
+}
+
+func evalProvenNilCheck(cond ast.Expr, sc *lexScope, provenNonNil map[int]bool) (bool, bool) {
+	if cond == nil || sc == nil || len(provenNonNil) == 0 {
+		return false, false
+	}
+	cond = stripParens(cond)
+	switch x := cond.(type) {
+	case *ast.BinaryExpr:
+		if x.Op == token.NEQ || x.Op == token.EQL {
+			if other := nilComparedExpr(x); other != nil {
+				if id, ok := other.(*ast.Ident); ok {
+					if b := sc.lookup(id.Name); b != nil && provenNonNil[b.id] {
+						return x.Op == token.NEQ, true
+					}
+				}
+			}
+		}
+	case *ast.UnaryExpr:
+		if x.Op == token.NOT {
+			if v, ok := evalProvenNilCheck(x.X, sc, provenNonNil); ok {
+				return !v, true
+			}
+		}
+	}
+	return false, false
+}
+
+func stmtAsSlice(s ast.Stmt) []ast.Stmt {
+	if s == nil {
+		return nil
+	}
+	if b, ok := s.(*ast.BlockStmt); ok {
+		return b.List
+	}
+	return []ast.Stmt{s}
+}
+
+func alwaysExitsBlock(b *ast.BlockStmt) bool {
+	if b == nil {
+		return false
+	}
+	for _, s := range b.List {
+		if alwaysExitsStmt(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func alwaysExitsStmt(s ast.Stmt) bool {
+	if s == nil {
+		return false
+	}
+	switch x := s.(type) {
+	case *ast.ReturnStmt:
+		return true
+	case *ast.BranchStmt:
+		return x.Tok == token.BREAK || x.Tok == token.CONTINUE || x.Tok == token.GOTO
+	case *ast.ExprStmt:
+		if call, ok := stripParens(x.X).(*ast.CallExpr); ok {
+			if id, ok := stripParens(call.Fun).(*ast.Ident); ok && id.Name == "panic" {
+				return true
+			}
+		}
+	case *ast.BlockStmt:
+		return alwaysExitsBlock(x)
+	case *ast.IfStmt:
+		return x.Else != nil && alwaysExitsBlock(x.Body) && alwaysExitsStmt(x.Else)
+	case *ast.LabeledStmt:
+		return alwaysExitsStmt(x.Stmt)
+	}
+	return false
+}
+
+func cloneIntBool(m map[int]bool) map[int]bool {
+	out := make(map[int]bool, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func intersectIntBool(a, b map[int]bool) map[int]bool {
+	out := map[int]bool{}
+	for k, va := range a {
+		if va && b[k] {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func cloneNodeSet(m map[ast.Node]bool, add ast.Node) map[ast.Node]bool {
+	out := make(map[ast.Node]bool, len(m)+1)
+	for k, v := range m {
+		out[k] = v
+	}
+	out[add] = true
+	return out
+}

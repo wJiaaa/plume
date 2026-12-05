@@ -32,8 +32,8 @@ func (e *Executor) RunAsyncWithExit(
 ) {
 	runCtx := ctx
 	if runCtx == nil {
-		if e.app != nil && e.app.LifeCtx != nil {
-			runCtx = e.app.LifeCtx
+		if e.app != nil && e.app.RT.LifeCtx != nil {
+			runCtx = e.app.RT.LifeCtx
 		} else {
 			runCtx = context.Background()
 		}
@@ -94,17 +94,17 @@ func (e *Executor) revealInternal(sessionID, tabID string, onUI bool) {
 		a := e.app
 		if sid == "" || sid == a.CurrentID {
 			a.DropActiveStartTab()
-			a.PanelOpen = true
-			a.ActivePanelTabID = panelTabID
-			if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-				a.Bus.SyncCurrentSessionPanelPersistence()
+			a.Panels.PanelOpen = true
+			a.Panels.ActivePanelTabID = panelTabID
+			if e.host.SyncCurrentSessionPanelPersistence != nil {
+				e.host.SyncCurrentSessionPanelPersistence()
 			}
 			return
 		}
-		if a.SessionPanels == nil {
+		if a.Panels.SessionPanels == nil {
 			return
 		}
-		if sp := a.SessionPanels[sid]; sp != nil {
+		if sp := a.Panels.SessionPanels[sid]; sp != nil {
 			sp.Open = true
 			sp.ActiveTabID = panelTabID
 		}

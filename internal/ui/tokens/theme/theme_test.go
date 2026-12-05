@@ -324,30 +324,73 @@ func TestDialogMotionTrackEnterInterruptAndReduced(t *testing.T) {
 		t.Fatalf("初始关闭状态异常: p=%v moving=%v rem=%v", p, moving, rem)
 	}
 
-	// 打开：0ms 起步为 0，40ms 处于入场中段，中途关闭应从当前进度平滑回退。
+	// 打开：0ms 起步为 0，入场起点定在首个可见帧；其后 40ms 处于入场中段，中途关闭应从当前进度平滑回退。
 	p0, moving, rem := tr.Sync(t0, true, false)
 	if p0 != 0 || !moving || rem != DialogEnterDuration {
 		t.Fatalf("打开首帧异常: p=%v moving=%v rem=%v", p0, moving, rem)
 	}
-	pMid, moving, _ := tr.Sample(t0.Add(40 * time.Millisecond))
+	start := t0.Add(16 * time.Millisecond)
+	tr.Sample(start)
+	pMid, moving, _ := tr.Sample(start.Add(40 * time.Millisecond))
 	if !moving || pMid <= 0.1 || pMid >= 0.9 {
 		t.Fatalf("入场 40ms 进度应在中间段: p=%v moving=%v", pMid, moving)
 	}
-	pInt, moving, rem := tr.Sync(t0.Add(40*time.Millisecond), false, false)
+	pInt, moving, rem := tr.Sync(start.Add(40*time.Millisecond), false, false)
 	if !moving || pInt != pMid || rem != DialogExitDuration {
 		t.Fatalf("中途关闭应从当前进度起退: p=%v want=%v moving=%v rem=%v", pInt, pMid, moving, rem)
 	}
-	pBack, moving, _ := tr.Sample(t0.Add(64 * time.Millisecond))
+	pBack, moving, _ := tr.Sample(start.Add(64 * time.Millisecond))
 	if !moving || pBack >= pMid {
 		t.Fatalf("中途回退后进度应严格下降: before=%v after=%v moving=%v", pMid, pBack, moving)
 	}
-	if pEnd, moving, _ := tr.Sample(t0.Add(200 * time.Millisecond)); pEnd != 0 || moving {
+	if pEnd, moving, _ := tr.Sample(start.Add(200 * time.Millisecond)); pEnd != 0 || moving {
 		t.Fatalf("退场结束后应收敛到 0: p=%v moving=%v", pEnd, moving)
 	}
 
 	// ReduceMotion 瞬切。
 	if p, moving, rem := tr.Sync(t0.Add(300*time.Millisecond), true, true); p != 1 || moving || rem != 0 {
 		t.Fatalf("ReduceMotion 打开应瞬切为 1: p=%v moving=%v rem=%v", p, moving, rem)
+	}
+}
+
+// 打开那一帧耗时较长（首次构建并光栅化整页内容）时，入场仍须从首个可见帧开始走完整曲线，
+// 不得因计时从打开帧起算而让首个可见帧已接近不透明。
+func TestDialogMotionTrackDefersStartPastSlowOpenFrame(t *testing.T) {
+	var tr DialogMotionTrack
+	t0 := time.Unix(3000, 0)
+	tr.Sync(t0, false, false)
+
+	if p, moving, _ := tr.Sync(t0, true, false); p != 0 || !moving {
+		t.Fatalf("打开帧应停在 0 并处于入场中: p=%v moving=%v", p, moving)
+	}
+	if p, moving, _ := tr.Sample(t0); p != 0 || !moving {
+		t.Fatalf("打开帧内的绘制采样应仍为 0: p=%v moving=%v", p, moving)
+	}
+	firstVisible := t0.Add(40 * time.Millisecond)
+	if p, moving, rem := tr.Sample(firstVisible); p != 0 || !moving || rem != DialogEnterDuration {
+		t.Fatalf("耗时 40ms 的打开帧之后，首个可见帧应从 0 起步并剩余完整入场时长: p=%v moving=%v rem=%v", p, moving, rem)
+	}
+	if p, _, _ := tr.Sample(firstVisible.Add(16 * time.Millisecond)); p <= 0 || p >= 0.4 {
+		t.Fatalf("起步后 16ms 应处于入场前段: p=%v", p)
+	}
+	if p, moving, _ := tr.Sample(firstVisible.Add(DialogEnterDuration)); p != 1 || moving {
+		t.Fatalf("从首个可见帧起 200ms 后应落定为 1: p=%v moving=%v", p, moving)
+	}
+
+	// 首次初始化即为打开态时同样推迟起点。
+	var initial DialogMotionTrack
+	initial.Sync(t0, true, false)
+	if p, _, _ := initial.Sample(firstVisible); p != 0 {
+		t.Fatalf("初始化即打开时首个可见帧应从 0 起步: p=%v", p)
+	}
+
+	// 退场途中折返：内容仍在屏上，立即开始计时，不额外停一帧。
+	tr.Sync(t0.Add(time.Second), false, false)
+	midExit := t0.Add(time.Second + 40*time.Millisecond)
+	pExit, _, _ := tr.Sample(midExit)
+	tr.Sync(midExit, true, false)
+	if p, _, _ := tr.Sample(midExit.Add(16 * time.Millisecond)); p <= pExit {
+		t.Fatalf("退场途中折返应立即回升: exit=%v after=%v", pExit, p)
 	}
 }
 
@@ -402,11 +445,14 @@ func TestDialogMotionTrackCustomDurationAndReduced(t *testing.T) {
 	if p0 != 0 || !moving || rem != CardEnterDuration {
 		t.Fatalf("自定义时长首帧开启异常: p=%v moving=%v rem=%v", p0, moving, rem)
 	}
-	pMid, moving, remMid := tr.Sample(t0.Add(75 * time.Millisecond))
+	// 入场起点定在首个可见帧。
+	start := t0.Add(16 * time.Millisecond)
+	tr.Sample(start)
+	pMid, moving, remMid := tr.Sample(start.Add(75 * time.Millisecond))
 	if !moving || pMid <= 0.4 || pMid >= 1 || remMid != 75*time.Millisecond {
 		t.Fatalf("自定义入场中段异常: p=%v moving=%v rem=%v", pMid, moving, remMid)
 	}
-	if pEnd, moving, remEnd := tr.Sample(t0.Add(CardEnterDuration)); pEnd != 1 || moving || remEnd != 0 {
+	if pEnd, moving, remEnd := tr.Sample(start.Add(CardEnterDuration)); pEnd != 1 || moving || remEnd != 0 {
 		t.Fatalf("入场 150ms 后应收敛到 1: p=%v moving=%v rem=%v", pEnd, moving, remEnd)
 	}
 
@@ -455,8 +501,10 @@ func TestDialogScaleFadeEffectAtOrigins(t *testing.T) {
 				t.Fatalf("关闭态不应绘制像素: got=%v", px)
 			}
 
-			// 开启并推进极短时间（~15ms，scale 约 0.985），验证无 panic 且锚点像素符合几何预期。
+			// 开启后先出首个可见帧定下入场起点，再推进极短时间（~15ms，scale 约 0.985），验证无 panic 且锚点像素符合几何预期。
 			open = true
+			tester.Frame()
+			tester.Advance(16 * time.Millisecond)
 			tester.Frame()
 			tester.Advance(15 * time.Millisecond)
 			tester.Frame()

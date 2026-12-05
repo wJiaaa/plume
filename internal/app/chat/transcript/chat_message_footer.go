@@ -91,10 +91,10 @@ func (a *view) buildTranscriptTailFor(c *ui.Context, view *state.SessionView, cp
 	var continueAction func()
 	if !hasBgWork {
 		continueAction = func() {
-			if sid != "" && a.Bus.ContinueSession != nil {
-				a.Bus.ContinueSession(sid)
-			} else if a.Bus.ContinueCurrent != nil {
-				a.Bus.ContinueCurrent()
+			if sid != "" && a.host.ContinueSession != nil {
+				a.host.ContinueSession(sid)
+			} else if a.host.ContinueCurrent != nil {
+				a.host.ContinueCurrent()
 			}
 		}
 	}
@@ -102,7 +102,7 @@ func (a *view) buildTranscriptTailFor(c *ui.Context, view *state.SessionView, cp
 	if !aborted {
 		retryAction = func() {
 			a.SetConfirmTarget(paneID(cp), sid)
-			a.RetryConfirm = true
+			a.Overlays.RetryConfirm = true
 		}
 	}
 	if last == nil {
@@ -135,14 +135,14 @@ func (a *view) buildTranscriptTailFor(c *ui.Context, view *state.SessionView, cp
 						tip = m.ChatOpenSettingsCheckModel()
 					}
 					a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-settings-%d", last.Id)), icons.Settings, m.ChatGoToSettings(), tip, p, func() {
-						a.SettingsSection = state.SecModels
-						a.SettingsOpen = true
+						a.Settings.SettingsSection = state.SecModels
+						a.Settings.SettingsOpen = true
 						if cp != nil && cp.IsPopout() {
-							if a.Update != nil {
-								a.Update(func() {})
+							if a.RT.HasDispatch() {
+								a.RT.Dispatch(func() {})
 							}
-							if a.FocusMainWindow != nil {
-								a.FocusMainWindow()
+							if a.Host.FocusMainWindow != nil {
+								a.Host.FocusMainWindow()
 							}
 						}
 					})
@@ -263,10 +263,10 @@ func (a *view) buildUserMessageActionsFor(c *ui.Context, view *state.SessionView
 			}
 			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)), icons.Undo, msgs.ChatRevertEditLabel(), undoTip, sessionRunning, false, p, func() {
 				a.SetConfirmTarget(paneID(cp), sid)
-				if sid != "" && a.Bus.RequestRevertMessageFor != nil {
-					a.Bus.RequestRevertMessageFor(c, sid, m, isLastUser)
-				} else if a.Bus.RequestRevertMessage != nil {
-					a.Bus.RequestRevertMessage(c, m, isLastUser)
+				if sid != "" && a.host.RequestRevertMessageFor != nil {
+					a.host.RequestRevertMessageFor(c, sid, m, isLastUser)
+				} else if a.host.RequestRevertMessage != nil {
+					a.host.RequestRevertMessage(c, m, isLastUser)
 				}
 			})
 
@@ -277,20 +277,20 @@ func (a *view) buildUserMessageActionsFor(c *ui.Context, view *state.SessionView
 				editTip = msgs.ChatEditDisabledNotLast()
 			}
 			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)), icons.Pencil, msgs.ChatEditResendLabel(), editTip, sessionRunning || !isLastUser, false, p, func() {
-				if sid != "" && a.Bus.BeginInlineEditFor != nil {
-					a.Bus.BeginInlineEditFor(c, sid, m)
-				} else if a.Bus.BeginInlineEdit != nil {
-					a.Bus.BeginInlineEdit(c, m)
+				if sid != "" && a.host.BeginInlineEditFor != nil {
+					a.host.BeginInlineEditFor(c, sid, m)
+				} else if a.host.BeginInlineEdit != nil {
+					a.host.BeginInlineEdit(c, m)
 				}
 			})
 
 			// 分叉不动原会话，运行中也允许（子会话隐藏分叉按钮，对齐 ForkAction.tsx）。
 			if cp == nil || !cp.IsChild() {
 				kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
-					if sid != "" && a.Bus.ForkAtMessageFor != nil {
-						a.Bus.ForkAtMessageFor(sid, m)
-					} else if a.Bus.ForkAtMessage != nil {
-						a.Bus.ForkAtMessage(m)
+					if sid != "" && a.host.ForkAtMessageFor != nil {
+						a.host.ForkAtMessageFor(sid, m)
+					} else if a.host.ForkAtMessage != nil {
+						a.host.ForkAtMessage(m)
 					}
 				})
 			}
@@ -324,26 +324,26 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 		if hookSID == "" {
 			hookSID = a.CurrentID
 		}
-		if a.Bus.OpenHookRunsModal != nil && a.AgentRuntime.ExtBundle != nil && a.AgentRuntime.ExtBundle.Hooks != nil &&
-			a.AgentRuntime.ExtBundle.Hooks.Records() != nil && len(a.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
+		if a.host.OpenHookRunsModal != nil && a.RT != nil && a.RT.ExtBundle != nil && a.RT.ExtBundle.Hooks != nil &&
+			a.RT.ExtBundle.Hooks.Records() != nil && len(a.RT.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
 			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)), icons.Webhook, msgs.SettingsNavHooks(), msgs.SettingsNavHooks(), false, false, p, func() {
-				a.Bus.OpenHookRunsModal(hookSID)
+				a.host.OpenHookRunsModal(hookSID)
 				if cp != nil && cp.IsPopout() {
-					if a.Update != nil {
-						a.Update(func() {})
+					if a.RT.HasDispatch() {
+						a.RT.Dispatch(func() {})
 					}
-					if a.FocusMainWindow != nil {
-						a.FocusMainWindow()
+					if a.Host.FocusMainWindow != nil {
+						a.Host.FocusMainWindow()
 					}
 				}
 			})
 		}
 		if m.Seq >= 0 && len(m.ToolCalls) == 0 && m.Done && (cp == nil || !cp.IsChild()) {
 			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("fork-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
-				if sid != "" && a.Bus.ForkAtMessageFor != nil {
-					a.Bus.ForkAtMessageFor(sid, m)
-				} else if a.Bus.ForkAtMessage != nil {
-					a.Bus.ForkAtMessage(m)
+				if sid != "" && a.host.ForkAtMessageFor != nil {
+					a.host.ForkAtMessageFor(sid, m)
+				} else if a.host.ForkAtMessage != nil {
+					a.host.ForkAtMessage(m)
 				}
 			})
 		}

@@ -80,7 +80,6 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 		return
 	}
 
-	p.uiMu.Lock()
 	filterAcct := p.filterAccount
 	filterQuery := p.filterQuery
 	selectedKey := p.selectedKey
@@ -90,7 +89,6 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 		listW = defaultListPaneWidth
 		p.listWidth = listW
 	}
-	p.uiMu.Unlock()
 
 	grouped := domain.FilterAndGroup(snap.Items, domain.FilterOptions{
 		AccountID: filterAcct,
@@ -128,9 +126,7 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 		}
 
 		// 宽窗双栏：左列默认 300px，右缘无外观热区支持拖拽调宽与双击复位至 300px。
-		p.uiMu.Lock()
 		curW := p.listWidth
-		p.uiMu.Unlock()
 		if width > 0 && curW > width-340 {
 			curW = max(minListPaneWidth, width-340)
 		}
@@ -147,7 +143,6 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 			p.buildEmptyDetailPane(c, pal, m)
 		}
 
-		p.uiMu.Lock()
 		nextW, _ := layout.EdgeResizer(c, &p.listResizer, layout.EdgeResizerSpec{
 			Key:          "pr-list-resizer",
 			Label:        m.PrPageTitle(),
@@ -166,7 +161,6 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 		if nextW >= minListPaneWidth && nextW <= maxListPaneWidth {
 			p.listWidth = nextW
 		}
-		p.uiMu.Unlock()
 	})
 
 	// 挂载账号筛选下拉与提交审查确认弹窗。
@@ -176,7 +170,6 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 
 func (p *Plugin) selectPR(c *ui.Context, pr forge.PRSummary, fromUser bool) {
 	key := pr.Key()
-	p.uiMu.Lock()
 	changed := p.selectedKey != key
 	p.selectedKey = key
 	if fromUser {
@@ -185,7 +178,6 @@ func (p *Plugin) selectPR(c *ui.Context, pr forge.PRSummary, fromUser bool) {
 	if changed {
 		p.detailScroll = ui.ScrollState{}
 	}
-	p.uiMu.Unlock()
 
 	p.loadPRDetailAsync(pr, false)
 	if c != nil {
@@ -199,19 +191,16 @@ func (p *Plugin) HasRailPageOverlay() bool {
 	if p == nil {
 		return false
 	}
-	p.uiMu.Lock()
-	open := p.pendingConfirm != nil || p.acctMenuOpen
-	p.uiMu.Unlock()
-	return open
+	return p.pendingConfirm != nil || p.acctMenuOpen
 }
 
 func (p *Plugin) openHostingSettings(c *ui.Context) {
 	if p.app == nil {
 		return
 	}
-	p.app.SettingsOpen = true
-	p.app.SettingsSection = state.SecHosting
-	p.app.SettingsScroll = ui.ScrollState{}
+	p.app.Settings.SettingsOpen = true
+	p.app.Settings.SettingsSection = state.SecHosting
+	p.app.Settings.SettingsScroll = ui.ScrollState{}
 	p.syncPageVisibleFromUI()
 	if c != nil {
 		c.Invalidate()
@@ -220,19 +209,14 @@ func (p *Plugin) openHostingSettings(c *ui.Context) {
 }
 
 func (p *Plugin) buildAccountFilterPopover(c *ui.Context, pal theme.Palette, m locales.Messages, accounts []domain.AccountView) {
-	p.uiMu.Lock()
-	open := p.acctMenuOpen
-	anchor := p.acctMenuAnchor
-	curID := p.filterAccount
-	p.uiMu.Unlock()
-	if !open {
+	if !p.acctMenuOpen {
 		return
 	}
+	anchor := p.acctMenuAnchor
+	curID := p.filterAccount
 	choose := func(id string) {
-		p.uiMu.Lock()
 		p.filterAccount = id
 		p.acctMenuOpen = false
-		p.uiMu.Unlock()
 		c.Invalidate()
 	}
 	overlay.Popover(c, pal, overlay.PopoverSpec{
@@ -246,9 +230,7 @@ func (p *Plugin) buildAccountFilterPopover(c *ui.Context, pal theme.Palette, m l
 		Role:         ui.RoleMenu,
 		Label:        m.PrAllAccounts(),
 		OnClose: func() {
-			p.uiMu.Lock()
 			p.acctMenuOpen = false
-			p.uiMu.Unlock()
 			c.Invalidate()
 		},
 		Body: func(_ ui.Element) {

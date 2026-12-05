@@ -1,4 +1,4 @@
-// approval_claims.go 以引用计数方式管理子会话审批展示归属，防止切换面板标签时出现审批闪烁或重复弹窗。
+// approval_claims.go 提供线程安全的引用计数审批认领管理器，管理子会话审批展示归属，防止切换面板标签时闪烁或重复弹窗。
 package workflow
 
 import "sync"

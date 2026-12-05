@@ -7,6 +7,7 @@ import (
 	"time"
 
 	panelframe "plume/internal/app/panel/frame"
+	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/state"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/llm"
@@ -21,12 +22,12 @@ import (
 // 4. 停止会话可取消挂起唤醒并弹提示 Toast，删除会话级联清理诊断库记录。
 func TestPhase5EndToEndWiring(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.setGateway(testGateway)
 	h.settle()
 
-	if h.app.AgentRuntime.BgJobs == nil || h.app.AgentRuntime.Wakeups == nil || h.app.AgentRuntime.Diagnostics == nil {
+	if h.app.RT.BgJobs == nil || h.app.RT.Wakeups == nil || h.app.RT.Diagnostics == nil {
 		t.Fatalf("Phase 5 运行时引擎未随 newApp 正确初始化")
 	}
 
@@ -38,30 +39,30 @@ func TestPhase5EndToEndWiring(t *testing.T) {
 	})
 
 	// 写入一条含敏感密钥的诊断记录，验证调用轨迹面板拉取时已彻底脱敏且正常渲染。
-	h.app.AgentRuntime.Diagnostics.RecordObservation(corediag.Observation{
+	h.app.RT.Diagnostics.RecordObservation(corediag.Observation{
 		SessionID: sid,
 		Source:    corediag.SourceToolCall,
 		Status:    corediag.StatusDone,
 		ToolName:  "bash",
 		Summary:   "curl -H 'Authorization: Bearer sk-secret-token-1234567890'",
 	})
-	if err := h.app.AgentRuntime.Scripts.SetGlobal([]corescripts.ProjectScript{
+	if err := h.app.RT.Scripts.SetGlobal([]corescripts.ProjectScript{
 		{ID: "dev", Name: "Dev Server", Command: "npm run dev", Icon: corescripts.IconPlay},
 	}, ""); err != nil {
 		t.Fatalf("保存全局脚本失败: %v", err)
 	}
-	if _, _, err := h.app.AgentRuntime.Wakeups.ScheduleWakeup(sid, "call-wake-1", 120, "检查状态", "轮询部署进度"); err != nil {
+	if _, _, err := h.app.RT.Wakeups.ScheduleWakeup(sid, "call-wake-1", 120, "检查状态", "轮询部署进度"); err != nil {
 		t.Fatalf("注册唤醒失败: %v", err)
 	}
 
 	// 1. 打开后台任务面板（PanelTasks）与调用轨迹面板（PanelTrace）真渲染。
-	panelframe.OpenTasksPanel(&h.app.App, nil, "")
+	panelframe.OpenTasksPanel(&h.app.App, &h.app.panels.frame, nil, "")
 	h.settle()
 	if tab := h.app.ActivePanelTab(); tab == nil || tab.Kind != state.PanelTasks {
 		t.Fatalf("期望激活 PanelTasks，实际=%v", tab)
 	}
 
-	panelframe.OpenTracePanel(&h.app.App, nil, sid)
+	panelframe.OpenTracePanel(&h.app.App, &h.app.panels.frame, nil, sid)
 	h.applyUntil("加载调用轨迹缓存", func() bool {
 		return len(h.app.AgentRuntime.TracePanel.SessionCache(sid).Entries) > 0
 	})
@@ -79,32 +80,32 @@ func TestPhase5EndToEndWiring(t *testing.T) {
 	}
 
 	// 3. 打开设置 › 代码与版本控制 › 项目脚本页真渲染。
-	h.app.Bus.OpenScriptsSettings("")
+	setdialog.OpenScriptsSettings(&h.app.App, "")
 	h.settle()
-	if !h.app.SettingsOpen || h.app.SettingsSection != state.SecScripts {
-		t.Fatalf("期望打开 SecScripts 设置页，实际 open=%v sec=%v", h.app.SettingsOpen, h.app.SettingsSection)
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecScripts {
+		t.Fatalf("期望打开 SecScripts 设置页，实际 open=%v sec=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 
 	// 4. 停止当前会话取消唤醒并触发 Toast。
 	view := h.app.Views[sid]
 	canceledFlag := false
 	view.Cancel = func() { canceledFlag = true }
-	h.app.stopSession(sid)
+	h.app.turns.StopSession(sid)
 	h.settle()
 	if !canceledFlag {
 		t.Fatalf("stopSession 未调用 view.Cancel")
 	}
-	if rem := h.app.AgentRuntime.Wakeups.List(sid); len(rem) != 0 {
+	if rem := h.app.RT.Wakeups.List(sid); len(rem) != 0 {
 		t.Fatalf("stopSession 后唤醒应已清空，剩余=%d", len(rem))
 	}
 
 	// 5. 删除会话级联清空 diagnostics.db 记录。
-	if err := h.app.Store.Delete(context.Background(), sid); err != nil {
+	if err := h.app.RT.Store.Delete(context.Background(), sid); err != nil {
 		t.Fatalf("删除会话失败: %v", err)
 	}
-	obs, err := h.app.AgentRuntime.Diagnostics.List(sid)
+	obs, err := h.app.RT.Diagnostics.List(sid)
 	if err != nil {
 		t.Fatalf("读取诊断记录失败: %v", err)
 	}

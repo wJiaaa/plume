@@ -63,8 +63,13 @@ func TestPreviewSendRejectsMissingSessionNoCurrentViewFallbackAndRaceSafe(t *tes
 	})
 
 	a := &state.App{
-		DataDir:   dir,
-		LifeCtx:   context.Background(),
+		DataDir: dir,
+		RT: state.NewRuntime(state.RuntimeOptions{
+			DataDir: dir,
+			Dispatch: func(fn func()) {
+				mainQ <- fn
+			},
+		}),
 		CurrentID: "sess-current",
 		Prefs:     state.DefaultPreferences(),
 		Sessions: []session.Summary{
@@ -75,15 +80,13 @@ func TestPreviewSendRejectsMissingSessionNoCurrentViewFallbackAndRaceSafe(t *tes
 			"sess-current": {Id: "sess-current"},
 			// 刻意不放入 sess-closed-view，验证绝不回退 a.CurrentView()！
 		},
-		Update: func(fn func()) {
-			mainQ <- fn
-		},
-	}
-	a.Bus.SendMessageToViewWithDelivery = func(view *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-		deliveredTo = append(deliveredTo, view.Id)
 	}
 
-	p := New(a)
+	p := New(a, &Host{
+		SendMessageToViewWithDelivery: func(view *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+			deliveredTo = append(deliveredTo, view.Id)
+		},
+	})
 	if err := p.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +130,7 @@ func TestPreviewSendRejectsMissingSessionNoCurrentViewFallbackAndRaceSafe(t *tes
 		defer wg.Done()
 		for i := 0; i < 20; i++ {
 			done := make(chan struct{})
-			a.Update(func() {
+			a.RT.Dispatch(func() {
 				a.Sessions = append([]session.Summary(nil),
 					session.Summary{ID: "sess-current", Title: "Current"},
 					session.Summary{ID: "sess-temp", Title: "Temp"},
@@ -148,7 +151,7 @@ func TestPreviewSendRejectsMissingSessionNoCurrentViewFallbackAndRaceSafe(t *tes
 
 	// 在主线程核验所有成功投递全部精准落到 sess-current，绝无误投。
 	chkDone := make(chan struct{})
-	a.Update(func() {
+	a.RT.Dispatch(func() {
 		for _, id := range deliveredTo {
 			if id != "sess-current" {
 				t.Errorf("unexpected delivery target %q", id)
@@ -230,12 +233,12 @@ func TestPreviewWebViewHostSingleFlightAndNoLeakOnDispose(t *testing.T) {
 }
 
 func TestPreviewPopoutFactorySwitchAndHasAnyWindowFocused(t *testing.T) {
-	a, p, _, mainFocused := newPreviewTestHarness(t)
+	_, p, _, mainFocused := newPreviewTestHarness(t)
 
 	// 1. L4-03 失焦判定：主窗失焦但弹出窗聚焦 -> HasAnyWindowFocused=true -> 不进入失焦停帧。
 	*mainFocused = false
 	anyFocused := true
-	a.Bus.HasAnyWindowFocused = func() bool { return anyFocused }
+	p.HostManager().hasAnyWindowFocused = func() bool { return anyFocused }
 	if p.HostManager().IsAppBlurred() {
 		t.Fatal("IsAppBlurred must be false when HasAnyWindowFocused() returns true")
 	}
@@ -338,11 +341,7 @@ func TestPreviewBridgeInjectEscapingTweakMergeAndScrollLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.HostManager().mu.Lock()
-	rt := p.HostManager().ensureCardLocked(snap.ID)
-	rt.tweakValues["radius"] = 20.0
-	rt.tweakDirty = true
-	p.HostManager().mu.Unlock()
+	p.HostManager().updateTweakValue(snap.ID, "radius", 20.0)
 
 	p.SendTweakChanges(snap, locales.In("zh-Hans"))
 	after, _ := p.Store().Get(snap.ID)

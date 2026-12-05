@@ -1,0 +1,218 @@
+// Package turnctl 负责单轮对话执行、草稿转正与回复收尾、排队与插话调度以及基于 Runtime.DBWriter 的队列写盘。
+// controller.go 定义轮次控制器入口与项目权限/模型配置解析、压缩与消息构造辅助函数。
+package turnctl
+
+import (
+	"log"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	chatcomposer "plume/internal/app/chat/composer"
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/shell/sessionctl"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/llm"
+	"plume/internal/core/workspace/project"
+)
+
+// DefaultApprovalTimeout 是审批卡默认超时自动拒绝时长。
+const DefaultApprovalTimeout = 5 * time.Minute
+
+// Controller 封装无窗口依赖的轮次与发送队列核心状态机。
+type Controller struct {
+	App                              *state.App
+	Sessions                         *sessionctl.Controller
+	SidebarSess                      *sidebarsess.Host
+	ChatComposer                     *chatcomposer.Host
+	ChatModelMenu                    *chatmodelmenu.Host
+	TurnHost                         *turnhost.Host
+	PrepareSessionWorktreeBeforeSend func(sessionID, projectID, fallbackCWD string) (string, error)
+	RestoreSessionWorktreeIfNeeded   func(sessionID string) (string, error)
+	ApprovalTimeout                  time.Duration
+}
+
+// New 构造轮次控制器。
+func New(app *state.App, sessions *sessionctl.Controller) *Controller {
+	return &Controller{
+		App:             app,
+		Sessions:        sessions,
+		ApprovalTimeout: DefaultApprovalTimeout,
+	}
+}
+
+func (t *Controller) approvalTimeout() time.Duration {
+	if t.ApprovalTimeout > 0 {
+		return t.ApprovalTimeout
+	}
+	return DefaultApprovalTimeout
+}
+
+// NewMessage 在主线程分配单调递增的消息 ID 并构造初始气泡状态。
+func (t *Controller) NewMessage(mine bool, text string, at time.Time) *state.ChatMessage {
+	t.App.NextMsgID++
+	return &state.ChatMessage{Id: t.App.NextMsgID, Seq: -1, Mine: mine, Text: text, CreatedAt: at, ThinkingPinned: true}
+}
+
+// EffectivePermissionFor 按目标工作目录解析项目分层收紧后的实际权限档位，避免后台/分屏会话串读 CurrentID 权限。
+func (t *Controller) EffectivePermissionFor(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string) {
+	a := t.App
+	global := a.Prefs.ResolvedPermissionMode()
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return global, false, nil
+	}
+	cfg := sidebarproj.EffectiveProjectConfigFor(a, cwd)
+	eff, tight := project.EffectivePermission(string(global), cfg.PermissionMode)
+	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, cfg.Warnings
+}
+
+// ResolveTurnProjectConfigWithTightened 检测目标目录的项目配置是否收紧了权限（仅依赖并发安全的 *state.Runtime 与值快照）。
+func ResolveTurnProjectConfigWithTightened(
+	rt *state.Runtime,
+	sessionID, parentID, cwd, modelName string,
+	globalSnap project.GlobalSnapshot,
+	basePerm agent.PermissionMode,
+) (agent.PermissionMode, bool, agent.PromptConfig, func() llm.RetryPolicy) {
+	effPerm := basePerm
+	tightened := false
+	inst := globalSnap.CustomInstructions
+	tone := prompt.NormalizeTone(globalSnap.Tone)
+	var retryOverride *project.RetryPolicyConfig
+
+	if cwd = strings.TrimSpace(cwd); cwd != "" {
+		cfg := project.LoadProjectConfigWithGlobal(cwd, globalSnap)
+		eff, tight := project.EffectivePermission(string(basePerm), cfg.PermissionMode)
+		effPerm = agent.NormalizePermissionMode(agent.PermissionMode(eff))
+		tightened = tight
+		if !tightened && basePerm == agent.PermissionAsk {
+			probeSnap := globalSnap
+			probeSnap.PermissionMode = project.PermAuto
+			if _, autoTight := project.EffectivePermission(project.PermAuto, project.LoadProjectConfigWithGlobal(cwd, probeSnap).PermissionMode); autoTight {
+				tightened = true
+			}
+		}
+		if p := cfg.Effective.Personalization; p != nil {
+			if p.CustomInstructions != nil {
+				inst = *p.CustomInstructions
+			}
+			if p.Tone != nil {
+				tone = prompt.NormalizeTone(*p.Tone)
+			}
+		}
+		retryOverride = cfg.Effective.RetryPolicy
+	}
+
+	scratchDir := ""
+	if rt != nil && rt.ScratchMgr != nil && sessionID != "" {
+		if dir, err := rt.ScratchMgr.SessionDir(sessionID); err == nil {
+			scratchDir = dir
+		}
+	}
+	promptCfg := agent.PromptConfig{
+		Tone:               tone,
+		CustomInstructions: inst,
+		ScratchDir:         scratchDir,
+		ModelName:          modelName,
+		ParentID:           parentID,
+	}
+	retrySource := rt.RetryPolicy
+	if retryOverride != nil {
+		baseFn := rt.RetryPolicy
+		ov := retryOverride
+		retrySource = func() llm.RetryPolicy {
+			return state.ApplyProjectRetryPolicy(baseFn(), ov)
+		}
+	}
+	return effPerm, tightened, promptCfg, retrySource
+}
+
+// ResolveTurnProjectConfig 根据会话工作区加载完整项目级覆写，返回收紧后的权限模式、Prompt 个性化配置与动态重试策略源。
+func (t *Controller) ResolveTurnProjectConfig(
+	sessionID, parentID, cwd, modelName string,
+	globalSnap project.GlobalSnapshot,
+	globalPerm agent.PermissionMode,
+) (agent.PermissionMode, agent.PromptConfig, func() llm.RetryPolicy) {
+	effPerm, _, promptCfg, retrySrc := ResolveTurnProjectConfigWithTightened(t.App.RT, sessionID, parentID, cwd, modelName, globalSnap, globalPerm)
+	return effPerm, promptCfg, retrySrc
+}
+
+// ResolveAutoTitleTarget 按独立 TitleModel 偏好解析标题生成目标模型；
+// 若用户显式配置了独立标题模型但该模型当前不可用，记录警告日志并跳过生成，绝不静默回退到昂贵主模型。
+func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel state.ComposerModel) (agent.Model, string, string, *llm.ModelPricing, bool) {
+	a := t.App
+	trimmed := strings.TrimSpace(text)
+	if !a.Prefs.AutoTitleEnabled() || !agent.ShouldGenerateTitle(trimmed) {
+		return nil, "", "", nil, false
+	}
+	if strings.HasPrefix(trimmed, delivery.DeliveredHeader) || strings.HasPrefix(trimmed, "<env>") || strings.HasPrefix(trimmed, "<system-update>") {
+		return nil, "", "", nil, false
+	}
+	if sessionID != "" {
+		if s, ok := a.FindSession(sessionID); ok && (s.Kind == "subagent" || s.Kind == "sidechat") {
+			return nil, "", "", nil, false
+		}
+	}
+	target := mainModel
+	if prefID := strings.TrimSpace(a.Prefs.TitleModel); prefID != "" {
+		idx := a.ModelIndexByID(prefID)
+		if idx < 0 {
+			log.Printf("plume: configured titleModel %q is unavailable; skipping auto-title without fallback", prefID)
+			return nil, "", "", nil, false
+		}
+		target = a.Models[idx]
+	}
+	return setproviders.CreateTurnModel(a, target), target.ProviderID, target.ModelID, sidebarsess.ResolveComposerModelPricing(a, t.SidebarSess, target), true
+}
+
+// ExecuteBuiltinCompact 对当前会话执行 /compact 压缩并清空输入框。
+func (t *Controller) ExecuteBuiltinCompact(note string, setText func(string)) {
+	t.ExecuteCompactForSession(t.App.CurrentID, note, func() { chatcomposer.ClearComposerDraft(t.App, t.ChatComposer, setText) }, nil)
+}
+
+// ExecuteCompactForSession 对指定会话执行上下文压缩。
+func (t *Controller) ExecuteCompactForSession(sessionID, note string, clearDraft func(), pushToast func(ui.Toast)) {
+	a := t.App
+	turnhost.ExecuteCompactForSession(a, t.TurnHost, sessionID, note, func(mdl state.ComposerModel) agent.Model {
+		return setproviders.CreateTurnModel(a, mdl)
+	}, clearDraft, pushToast)
+}
+
+// TruncateAndRunTurn 从指定消息序号截断历史并原位启动新一轮对话。
+func (t *Controller) TruncateAndRunTurn(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
+	sessionops.TruncateAndRunTurn(t.App, view, fromSeq, text, images, model, t.StartTurn, fileRefs...)
+}
+
+// ContinueCurrent 接着当前会话中断或失败的回复继续生成，不新增用户气泡。
+func (t *Controller) ContinueCurrent() {
+	t.ContinueSession(t.App.CurrentID)
+}
+
+// ContinueSession 接着指定会话中断或失败的回复继续生成。
+func (t *Controller) ContinueSession(sessionID string) {
+	sessionops.ContinueSession(t.App, t.ChatModelMenu, sessionID, t.StartTurn)
+}
+
+// CarryOnSession 以界面合成续跑指令接着指定会话继续执行，不画成用户气泡。
+func (t *Controller) CarryOnSession(sessionID, prompt string) {
+	sessionops.CarryOnSession(t.App, t.ChatModelMenu, sessionID, prompt, t.StartTurn)
+}
+
+// RetryLastTurn 从当前会话最近一条用户消息重新发出。
+func (t *Controller) RetryLastTurn() {
+	t.RetryLastTurnFor(t.App.CurrentID)
+}
+
+// RetryLastTurnFor 从指定会话最近一条用户消息重新发出。
+func (t *Controller) RetryLastTurnFor(sessionID string) {
+	sessionops.RetryLastTurnFor(t.App, t.ChatModelMenu, sessionID, t.TruncateAndRunTurn)
+}

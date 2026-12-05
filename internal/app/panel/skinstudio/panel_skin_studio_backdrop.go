@@ -53,7 +53,7 @@ func (a *view) buildSkinStudioBackdropCard(c *ui.Context, p theme.Palette, m loc
 							a.Prefs.Grain = ""
 						}
 						a.SavePreferences()
-						a.Bus.NotifyPopoutWindows()
+						a.notifyPopout()
 					})
 				})
 			}
@@ -82,7 +82,7 @@ func (a *view) buildSkinStudioBackdropCard(c *ui.Context, p theme.Palette, m loc
 						a.Prefs.Grain = ""
 					}
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.notifyPopout()
 				})
 			})
 		}
@@ -107,7 +107,7 @@ func (a *view) buildBackdropFitAndStrength(c *ui.Context, p theme.Palette, m loc
 				cfg.Fit = string(background.FitCover)
 			}
 			a.SavePreferences()
-			a.Bus.NotifyPopoutWindows()
+			a.notifyPopout()
 		}
 	})
 
@@ -125,7 +125,7 @@ func (a *view) buildBackdropFitAndStrength(c *ui.Context, p theme.Palette, m loc
 					cfg := a.ensureGlobalBackgroundPrefs()
 					cfg.Strength = preset
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.notifyPopout()
 				})
 			}
 		})
@@ -143,7 +143,7 @@ func (a *view) buildBackdropEffectChips(c *ui.Context, p theme.Palette, m locale
 					cfg := a.ensureGlobalBackgroundPrefs()
 					cfg.Effect = string(target)
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.notifyPopout()
 				})
 			}
 		})
@@ -160,7 +160,7 @@ func (a *view) buildBackdropPlacementRow(c *ui.Context, p theme.Palette, m local
 				cfg := a.ensureGlobalBackgroundPrefs()
 				cfg.OnNewChat = state.BoolPtr(on)
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.notifyPopout()
 			})
 		})
 		ui.Row(c.Key("skin-bg-place-in")).AlignItems(ui.Center).Gap(6).Children(func() {
@@ -169,7 +169,7 @@ func (a *view) buildBackdropPlacementRow(c *ui.Context, p theme.Palette, m local
 				cfg := a.ensureGlobalBackgroundPrefs()
 				cfg.InChat = state.BoolPtr(on)
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.notifyPopout()
 			})
 		})
 	})
@@ -219,11 +219,14 @@ func backdropEffectLabel(m locales.Messages, eff background.EffectMode) string {
 }
 
 func (a *view) pickGlobalBackgroundImage(m locales.Messages) {
-	openDlg := a.OpenFileDialog
+	openDlg := a.Host.OpenFileDialog
 	if openDlg == nil {
 		openDlg = mygo.Dialog.Open
 	}
-	update := a.Update
+	update := a.RT.DispatchFn()
+	if update == nil {
+		return
+	}
 	dataDir := a.DataDir
 	go func() {
 		paths, err := openDlg(mygo.OpenDialogOptions{
@@ -237,18 +240,13 @@ func (a *view) pickGlobalBackgroundImage(m locales.Messages) {
 			return
 		}
 		savedName, saveErr := background.SaveGlobalImageFromFile(dataDir, paths[0])
-		apply := func() {
+		update(func() {
 			if saveErr != nil {
 				a.PushToast(ui.Toast{Title: m.BackdropUploadFailed(saveErr.Error()), Type: "error"})
 				return
 			}
 			a.applyGlobalBackgroundFile(savedName)
 			a.PushToast(ui.Toast{Title: m.BackdropSavedToast(), Type: "success"})
-		}
-		if update != nil {
-			update(apply)
-			return
-		}
-		apply()
+		})
 	}()
 }

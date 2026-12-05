@@ -39,8 +39,9 @@ func MediaThumbBitmapState(a *state.App, relPath string, maxSide int) (bmp *ui.B
 	return (&view{App: a}).mediaThumbBitmapState(relPath, maxSide)
 }
 
-func OpenMarkdownImageLightbox(a *state.App, cwd string, msgID int, clickedDest, clickedAlt string) {
-	(&view{App: a}).openMarkdownImageLightbox(cwd, msgID, clickedDest, clickedAlt)
+// OpenMarkdownImageLightbox 打开目标会话与窗格中点击的回复本地图片灯箱，收集同消息多图支持左右翻阅。
+func OpenMarkdownImageLightbox(a *state.App, sessionID, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
+	(&view{App: a}).openMarkdownImageLightbox(sessionID, paneID, cwd, msgID, clickedDest, clickedAlt)
 }
 
 func PruneOrphanScratchAsync(a *state.App) {

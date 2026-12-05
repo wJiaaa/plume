@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -26,9 +25,9 @@ import (
 var HumanRequestTimeout = 30 * time.Minute
 
 // BuildHumanRequester 构造独立于权限审批的 30 分钟非审批人工请求入口，绕过权限模式、alwaysAllow 与审批钩子。
-func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester {
+func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.HumanRequester {
 	return func(ctx context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
-		if a == nil || a.Update == nil {
+		if a == nil || !a.RT.HasDispatch() {
 			return workflow.HumanResponse{Declined: true}, nil
 		}
 		if req.SessionID == "" {
@@ -57,7 +56,7 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 			}
 		}
 		reqCopy := req
-		a.Update(func() {
+		a.RT.Dispatch(func() {
 			a.AgentRuntime.Workflow.EnsureInit()
 			pa := &state.PendingApproval{
 				Kind: kind,
@@ -74,7 +73,7 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 				PlanPayload: planPayload,
 				ExpiresAt:   expiresAt,
 			}
-			a.Approvals = append(a.Approvals, pa)
+			a.Overlays.Approvals = append(a.Overlays.Approvals, pa)
 			if kind == statewf.RequestKindPlan && planPayload != nil {
 				a.AgentRuntime.Workflow.PlanReviews[reqCopy.ID] = &statewf.PlanReviewState{
 					SessionID: reqCopy.SessionID,
@@ -83,17 +82,17 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 				// 宽窗口下提交计划等批时自动展开/刷新右侧「计划面板」方便阅读与划线留评；
 				// 窄窗口（< 760px）展开面板会盖住计划卡，改为在卡内渲染 Markdown 正文，不自动开板；
 				// 可见性统一走 deskwin.IsSessionVisible，兼容双会话分屏与独立会话窗。
-				if a.Bus.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || deskwin.IsSessionVisible(a, reqCopy.SessionID)) {
-					a.Bus.OpenPlanPanel(nil, reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
+				if h != nil && h.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || deskwin.IsSessionVisible(a, reqCopy.SessionID)) {
+					h.OpenPlanPanel(nil, reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
 				}
 			}
-			if a.NotifyDesktop != nil {
+			if a.Host.NotifyDesktop != nil {
 				if targetID, ok := a.ResolveDesktopNotifySessionID(reqCopy.SessionID); ok {
 					title := locales.NotifyDesktopQuestionTitle()
 					if kind == statewf.RequestKindPlan {
 						title = locales.NotifyDesktopPlanTitle()
 					}
-					a.NotifyDesktop(targetID, title, strings.TrimSpace(reqCopy.Title))
+					a.Host.NotifyDesktop(targetID, title, strings.TrimSpace(reqCopy.Title))
 				}
 			}
 			deskwin.NotifyPopoutWindows(a)
@@ -115,16 +114,16 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 }
 
 func removePendingHumanRequest(a *state.App, id string) {
-	if a == nil || a.Update == nil {
+	if a == nil || !a.RT.HasDispatch() {
 		return
 	}
-	a.Update(func() {
-		for i, pa := range a.Approvals {
+	a.RT.Dispatch(func() {
+		for i, pa := range a.Overlays.Approvals {
 			if pa.Req.ID == id {
 				pa.SettleOnce.Do(func() { pa.Answering = true })
-				a.Approvals = append(a.Approvals[:i], a.Approvals[i+1:]...)
-				if a.CollapsedApprovalID == id {
-					a.CollapsedApprovalID = ""
+				a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
+				if a.Overlays.CollapsedApprovalID == id {
+					a.Overlays.CollapsedApprovalID = ""
 				}
 				break
 			}
@@ -159,7 +158,7 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 	if a == nil {
 		return
 	}
-	for i, pa := range a.Approvals {
+	for i, pa := range a.Overlays.Approvals {
 		if pa.Req.ID != id {
 			continue
 		}
@@ -171,9 +170,9 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 		if !settled {
 			return
 		}
-		a.Approvals = append(a.Approvals[:i], a.Approvals[i+1:]...)
-		if a.CollapsedApprovalID == id {
-			a.CollapsedApprovalID = ""
+		a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
+		if a.Overlays.CollapsedApprovalID == id {
+			a.Overlays.CollapsedApprovalID = ""
 		}
 		if pa.HumanRespCh != nil {
 			select {
@@ -187,17 +186,17 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 }
 
 // SendChoiceCardMessage 处理当前激活会话的决策选择卡点击发送（兼容旧签名，默认回落 a.CurrentID）。
-func SendChoiceCardMessage(a *state.App, c *ui.Context, cardKey, text string) {
+func SendChoiceCardMessage(a *state.App, h *Host, c *ui.Context, cardKey, text string) {
 	if a == nil {
 		return
 	}
-	SendChoiceCardMessageFor(a, c, a.CurrentID, cardKey, text)
+	SendChoiceCardMessageFor(a, h, c, a.CurrentID, cardKey, text)
 }
 
 // SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送（对齐 Electron ChoiceCard.pick）：
 // 严格定位 a.Views[sessionID] 与 ModelForSession(sessionID)，运行中同样支持经 SendMessageToViewWithDelivery 正常排队发送；
 // 发送前校验失败时清除瞬时 picking 状态并写入 ChoiceError，允许用户立即重选。
-func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, text string) {
+func SendChoiceCardMessageFor(a *state.App, h *Host, c *ui.Context, sessionID, cardKey, text string) {
 	if a == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -210,7 +209,7 @@ func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, t
 		return
 	}
 	view := sessionops.ResolveSessionView(a, sessionID)
-	if view == nil || view.Disposed || a.Agent == nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+	if view == nil || view.Disposed || a.RT.Agent == nil || view.Loading || view.Truncating || view.Compacting || h == nil || h.SendMessageToViewWithDelivery == nil {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardSendFailed()
 		return
@@ -219,7 +218,7 @@ func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, t
 	if targetSID == "" {
 		targetSID = view.Id
 	}
-	if _, ok := chatmodelmenu.ModelForSession(a, targetSID); !ok {
+	if _, ok := chatmodelmenu.ModelForSession(a, h.ModelMenu, targetSID); !ok {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardNoModel()
 		return
@@ -234,7 +233,7 @@ func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, t
 	pick.SeenRun = view.Cancel != nil
 	pick.SettleAt = 0
 	a.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
-	a.Bus.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
+	h.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
 }
 
 // DismissChoiceCard 持久隐藏当前会话中的指定选择卡（支持多卡集合并经串行落盘通道写入 sessions.context）。
@@ -245,7 +244,7 @@ func DismissChoiceCard(a *state.App, sessionID, cardKey string) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	merged := appendDismissedChoiceKey(a.AgentRuntime.Workflow.ChoiceDismissed[sessionID], cardKey)
 	a.AgentRuntime.Workflow.ChoiceDismissed[sessionID] = merged
-	PersistSessionContextAsync(a, sessionID, func(cur *session.ContextRecord) {
+	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.DismissedChoiceCard = appendDismissedChoiceKey(cur.DismissedChoiceCard, cardKey)
 	})
 }
@@ -268,7 +267,7 @@ func appendDismissedChoiceKey(existing, key string) string {
 
 // SendNativeUIMessage 将 ```ui 原生界面块按钮触发的文本发送到目标会话：
 // 发给模型的 modelText 附带 <interface-values>，用户气泡展示由 startTurn / NewQueueItem 自动剥离为干净 displayText。
-func SendNativeUIMessage(a *state.App, _ *ui.Context, sessionID, _ string, displayText, modelText string) bool {
+func SendNativeUIMessage(a *state.App, h *Host, _ *ui.Context, sessionID, _ string, displayText, modelText string) bool {
 	if a == nil {
 		return false
 	}
@@ -280,7 +279,8 @@ func SendNativeUIMessage(a *state.App, _ *ui.Context, sessionID, _ string, displ
 		return false
 	}
 	view := sessionops.ResolveSessionView(a, sessionID)
-	if view == nil || view.Disposed || a.Agent == nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+	host := h.orEmpty()
+	if view == nil || view.Disposed || a.RT == nil || a.RT.Agent == nil || view.Loading || view.Truncating || view.Compacting || host.SendMessageToViewWithDelivery == nil {
 		a.PushToast(ui.Toast{Title: locales.ChoiceCardSendFailed(), Type: "warning"})
 		return false
 	}
@@ -288,87 +288,31 @@ func SendNativeUIMessage(a *state.App, _ *ui.Context, sessionID, _ string, displ
 	if targetSID == "" {
 		targetSID = view.Id
 	}
-	if _, ok := chatmodelmenu.ModelForSession(a, targetSID); !ok {
+	if _, ok := chatmodelmenu.ModelForSession(a, host.ModelMenu, targetSID); !ok {
 		a.PushToast(ui.Toast{Title: locales.ChoiceCardNoModel(), Type: "warning"})
 		return false
 	}
-	a.Bus.SendMessageToViewWithDelivery(view, false, payload, nil, nil, commands.DeliveryDefault, false)
+	host.SendMessageToViewWithDelivery(view, false, payload, nil, nil, commands.DeliveryDefault, false)
 	return true
 }
 
-type nativeUIWriteKey struct {
-	store     *session.Store
-	sessionID string
-	blockKey  string
-}
-
-type nativeUIWriteSlot struct {
-	mu      sync.Mutex
-	latest  json.RawMessage
-	seq     uint64
-	running bool
-}
-
-var (
-	nativeUIWritersMu sync.Mutex
-	nativeUIWriters   = map[nativeUIWriteKey]*nativeUIWriteSlot{}
-)
-
-// SaveNativeUIState 按 (sessionID, blockKey) 单调串行落盘 ```ui 交互状态，
-// 防止快速连续交互时旧写盘协程后发先至覆写新状态，并纳入 TurnWG 退出回收。
+// SaveNativeUIState 经 Runtime.DBWriter 串行队列单调落盘 ```ui 交互状态，
+// 防止快速连续交互时旧写盘协程后发先至覆写新状态，并纳入 Runtime.Close 退出排空。
 func SaveNativeUIState(a *state.App, sessionID, blockKey string, stateJSON json.RawMessage) {
-	if a == nil || a.Store == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
+	if a == nil || a.RT == nil || a.RT.Store == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
 		return
 	}
-	store := a.Store
+	store := a.RT.Store
 	sid := strings.TrimSpace(sessionID)
 	key := strings.TrimSpace(blockKey)
 	copied := append(json.RawMessage(nil), stateJSON...)
-	wk := nativeUIWriteKey{store: store, sessionID: sid, blockKey: key}
-
-	nativeUIWritersMu.Lock()
-	slot := nativeUIWriters[wk]
-	if slot == nil {
-		slot = &nativeUIWriteSlot{}
-		nativeUIWriters[wk] = slot
+	task := func() {
+		// 后台落盘失败时保留内存状态，下次状态变更或重开会话自动重试。
+		_ = store.SaveNativeUIState(context.Background(), sid, key, copied)
 	}
-	slot.mu.Lock()
-	slot.latest = copied
-	slot.seq++
-	if slot.running {
-		slot.mu.Unlock()
-		nativeUIWritersMu.Unlock()
+	if a.RT.DBWriter != nil {
+		a.RT.DBWriter.Submit(task)
 		return
 	}
-	slot.running = true
-	slot.mu.Unlock()
-	nativeUIWritersMu.Unlock()
-
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
-		for {
-			slot.mu.Lock()
-			seq := slot.seq
-			raw := append(json.RawMessage(nil), slot.latest...)
-			slot.mu.Unlock()
-
-			// 后台落盘失败时保留内存状态，下次状态变更或重开会话自动重试。
-			_ = store.SaveNativeUIState(context.Background(), sid, key, raw)
-
-			nativeUIWritersMu.Lock()
-			slot.mu.Lock()
-			if slot.seq == seq {
-				slot.running = false
-				if nativeUIWriters[wk] == slot {
-					delete(nativeUIWriters, wk)
-				}
-				slot.mu.Unlock()
-				nativeUIWritersMu.Unlock()
-				return
-			}
-			slot.mu.Unlock()
-			nativeUIWritersMu.Unlock()
-		}
-	}()
+	task()
 }

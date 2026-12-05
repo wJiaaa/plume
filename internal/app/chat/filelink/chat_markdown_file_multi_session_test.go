@@ -91,11 +91,11 @@ func TestMultiSessionFileRefResolutionZeroCacheEviction(t *testing.T) {
 			t.Fatalf("第 %d 轮 sess-B 命中串位：%+v", i, bHit)
 		}
 	}
-	if app.FileRefCache.SlotCount() != 2 {
-		t.Fatalf("双会话应各自保有独立槽位，got=%d", app.FileRefCache.SlotCount())
+	if app.Composer.FileRefCache.SlotCount() != 2 {
+		t.Fatalf("双会话应各自保有独立槽位，got=%d", app.Composer.FileRefCache.SlotCount())
 	}
-	if app.FileRefCache.SlotEvictions() != 0 {
-		t.Fatalf("双会话交替解析不应产生缓存驱逐，evictions=%d", app.FileRefCache.SlotEvictions())
+	if app.Composer.FileRefCache.SlotEvictions() != 0 {
+		t.Fatalf("双会话交替解析不应产生缓存驱逐，evictions=%d", app.Composer.FileRefCache.SlotEvictions())
 	}
 
 	// 两会话 TouchedFiles 数量不同时，修订号必须区分。
@@ -106,21 +106,21 @@ func TestMultiSessionFileRefResolutionZeroCacheEviction(t *testing.T) {
 	}
 
 	// ParseWorkspaceFileRefForSession 应按目标会话所属项目识别额外源目录（即便 CurrentID 停在 sess-A）。
-	parsedB := ParseWorkspaceFileRefForSession(app, dirB, "sess-B", "file://"+EscapeFileURLPath(extraFileB), false)
+	parsedB := ParseWorkspaceFileRefForSession(app, nil, dirB, "sess-B", "file://"+EscapeFileURLPath(extraFileB), false)
 	if !parsedB.Ok || parsedB.External || parsedB.AbsPath != extraFileB {
 		t.Fatalf("sess-B 应识别项目 B 额外源目录内的 file:// 链接：%+v", parsedB)
 	}
-	parsedA := ParseWorkspaceFileRefForSession(app, dirA, "sess-A", "file://"+EscapeFileURLPath(extraFileB), false)
+	parsedA := ParseWorkspaceFileRefForSession(app, nil, dirA, "sess-A", "file://"+EscapeFileURLPath(extraFileB), false)
 	if parsedA.Ok {
 		t.Fatalf("sess-A 不应越界访问项目 B 额外源目录内的 file:// 链接：%+v", parsedA)
 	}
 
 	// 仅失效 dirA 槽位不应驱逐 dirB 槽位。
-	InvalidateFileExistCacheForCWD(app, dirA)
-	if got := app.FileRefCache.SlotEntries(dirA, "sess-A"); got != 0 {
+	InvalidateFileExistCacheForCWD(app, nil, dirA)
+	if got := app.Composer.FileRefCache.SlotEntries(dirA, "sess-A"); got != 0 {
 		t.Fatalf("dirA 槽位应被清空，got=%d", got)
 	}
-	if got := app.FileRefCache.SlotEntries(dirB, "sess-B"); got == 0 {
+	if got := app.Composer.FileRefCache.SlotEntries(dirB, "sess-B"); got == 0 {
 		t.Fatal("失效 dirA 不应清空 dirB 槽位")
 	}
 }

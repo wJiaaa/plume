@@ -33,13 +33,14 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 	}
 
 	app := &state.App{
-		LifeCtx:       lifeCtx,
-		CurrentID:     "s1",
-		SessionPanels: map[string]*state.SessionPanelState{},
+		RT:        state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { uiQueue <- fn }}),
+		CurrentID: "s1",
+		Panels: state.PanelHostState{
+			SessionPanels: map[string]*state.SessionPanelState{},
+		},
 	}
-	app.Update = func(fn func()) {
-		uiQueue <- fn
-	}
+	app.RT.LifeCtx = lifeCtx
+	t.Cleanup(func() { app.RT.Close(time.Second, nil, nil) })
 
 	var mu sync.Mutex
 	terms := map[string]*fakePTYTerm{}
@@ -115,8 +116,8 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 
 		// 主线程直跑 RevealTab 与异步 Reveal 均不得阻塞。
 		exec.RevealTab("s1", tab1ID)
-		if !app.PanelOpen || app.ActivePanelTabID != app.PanelTabs[0].Id {
-			t.Errorf("RevealTab 应当帧激活目标标签：open=%v active=%d", app.PanelOpen, app.ActivePanelTabID)
+		if !app.Panels.PanelOpen || app.Panels.ActivePanelTabID != app.Panels.PanelTabs[0].Id {
+			t.Errorf("RevealTab 应当帧激活目标标签：open=%v active=%d", app.Panels.PanelOpen, app.Panels.ActivePanelTabID)
 		}
 		exec.Reveal("s1", tab3ID)
 
@@ -150,8 +151,8 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 	if !dev1Closed || !dev2Closed || keepClosed {
 		t.Fatalf("PTY 关闭状态异常：dev1=%v dev2=%v keep=%v", dev1Closed, dev2Closed, keepClosed)
 	}
-	if len(app.PanelTabs) != 1 || app.ActivePanelTabID != app.PanelTabs[0].Id {
-		t.Fatalf("消费 UI 队列后应仅剩普通标签 tab3：tabs=%d active=%d", len(app.PanelTabs), app.ActivePanelTabID)
+	if len(app.Panels.PanelTabs) != 1 || app.Panels.ActivePanelTabID != app.Panels.PanelTabs[0].Id {
+		t.Fatalf("消费 UI 队列后应仅剩普通标签 tab3：tabs=%d active=%d", len(app.Panels.PanelTabs), app.Panels.ActivePanelTabID)
 	}
 	if exit1Calls != 1 || exit2Calls != 1 {
 		t.Fatalf("停止/归档关闭应各自触发 1 次 onExit 回调：exit1=%d exit2=%d", exit1Calls, exit2Calls)
@@ -232,7 +233,7 @@ gotSentinelExit:
 	}
 
 	// 3. 验证 runOnUI 在 Update 队列无人消费时支持 ctx 取消退出，且事后排空也不创建孤儿终端。
-	tabsBeforeCancel := len(app.PanelTabs)
+	tabsBeforeCancel := len(app.Panels.PanelTabs)
 	cancelCtx, cancelFn := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() {
@@ -254,8 +255,8 @@ gotSentinelExit:
 		t.Fatal("ctx 取消后 runOnUI 发生阻塞未返回")
 	}
 	pendingUI()
-	if len(app.PanelTabs) != tabsBeforeCancel {
-		t.Fatalf("已取消的 runOnUI 闭包事后执行不得创建孤儿终端：before=%d after=%d", tabsBeforeCancel, len(app.PanelTabs))
+	if len(app.Panels.PanelTabs) != tabsBeforeCancel {
+		t.Fatalf("已取消的 runOnUI 闭包事后执行不得创建孤儿终端：before=%d after=%d", tabsBeforeCancel, len(app.Panels.PanelTabs))
 	}
 
 	// 4. 验证自然退出（底层 PTY Close）自动触发单次退出回调。
@@ -324,18 +325,21 @@ func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
 	dir := t.TempDir()
 	uiQueue := make(chan func(), 64)
 	app := &state.App{
-		LifeCtx:       lifeCtx,
-		CurrentID:     "s1",
-		SessionPanels: map[string]*state.SessionPanelState{},
-		Update:        func(fn func()) { uiQueue <- fn },
-		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
-			opts.Command = []string{"/bin/sh"}
-			opts.Dir = dir
-			opts.ShellIntegration = false
-			return terminal.New(opts)
+		RT:        state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { uiQueue <- fn }}),
+		CurrentID: "s1",
+		Panels: state.PanelHostState{
+			SessionPanels: map[string]*state.SessionPanelState{},
+			NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+				opts.Command = []string{"/bin/sh"}
+				opts.Dir = dir
+				opts.ShellIntegration = false
+				return terminal.New(opts)
+			},
 		},
 	}
-	app.Bus.NotifyPopoutWindows = func() {}
+	app.RT.LifeCtx = lifeCtx
+	t.Cleanup(func() { app.RT.Close(time.Second, nil, nil) })
+	h := &Host{NotifyPopoutWindows: func() {}}
 
 	// 1. 模拟用户手动打开一个普通空闲终端（走 startTerminal，没有挂 Executor 的原生 OnExit 钩子）。
 	plainTab := &state.PanelTab{
@@ -344,7 +348,7 @@ func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
 		Number: 1,
 		Dir:    dir,
 	}
-	(&view{App: app}).startTerminal(plainTab)
+	(&view{App: app, host: h}).startTerminal(plainTab)
 	if plainTab.Term == nil {
 		t.Fatalf("启动测试普通终端失败: %s", plainTab.InitErr)
 	}
@@ -353,12 +357,12 @@ func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
 			_ = plainTab.Term.Close()
 		}
 	}()
-	app.NextPanelTabID = 1
-	app.NextTerminalNum = 1
-	app.PanelTabs = []*state.PanelTab{plainTab}
+	app.Panels.NextPanelTabID = 1
+	app.Panels.NextTerminalNum = 1
+	app.Panels.PanelTabs = []*state.PanelTab{plainTab}
 
-	// 2. 使用生产默认 NewExecutor(app)（createTerm == nil）。
-	exec := NewExecutor(app)
+	// 2. 使用生产默认 NewExecutor(app, h)（createTerm == nil）。
+	exec := NewExecutor(app, h)
 	type exitEvt struct {
 		sid, tabID string
 	}
@@ -381,8 +385,8 @@ func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunFromUIWithExit 复用普通空闲终端失败: %v", err)
 	}
-	if res.TabID != "term-1" || len(app.PanelTabs) != 1 {
-		t.Fatalf("应复用已有普通空闲终端 term-1，got tabID=%q tabs=%d", res.TabID, len(app.PanelTabs))
+	if res.TabID != "term-1" || len(app.Panels.PanelTabs) != 1 {
+		t.Fatalf("应复用已有普通空闲终端 term-1，got tabID=%q tabs=%d", res.TabID, len(app.Panels.PanelTabs))
 	}
 
 	// 泵出 UI 队列，等待 shell 执行 exit 0 自然退出后自动触发 onExit 与 SetOnTabExit。
@@ -424,7 +428,7 @@ func TestExecutorReusePlainIdleTerminalCreateTermNilFiresOnExit(t *testing.T) {
 		t.Fatalf("RunFromUIWithExit 新建托管终端失败: %v", err)
 	}
 	defer func() {
-		for _, pt := range app.PanelTabs {
+		for _, pt := range app.Panels.PanelTabs {
 			if pt != nil && pt.Term != nil {
 				_ = pt.Term.Close()
 			}

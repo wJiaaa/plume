@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/desktop/bridge"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/commands"
@@ -98,16 +99,14 @@ func TestPanelPopoutViewMountsSkinDialogsOverlaysAndShortcuts(t *testing.T) {
 	skinDialogsBuilt := 0
 	a := &state.App{
 		CurrentID: "sess-main",
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
-		Bus: state.Bus{
-			PanelTabIcon:               func(*state.PanelTab) *ui.SVG { return icons.Palette },
-			PanelTabLabelFor:           func(*state.PanelTab, locales.Messages) string { return "换肤工坊" },
-			PanelTabHasGitDialog:       func(*state.PanelTab) bool { return false },
-			BuildSinglePanelTabContent: func(c *ui.Context, _ *state.PanelTab, _ theme.Palette, _ float32) { ui.Box(c).Fill() },
-			BuildSkinStudioDialogs:     func(*ui.Context, theme.Palette) { skinDialogsBuilt++ },
-		},
+		RT:        &state.Runtime{Plugins: reg},
+	}
+	h := &Host{
+		PanelTabIcon:               func(*state.PanelTab) *ui.SVG { return icons.Palette },
+		PanelTabLabelFor:           func(*state.PanelTab, locales.Messages) string { return "换肤工坊" },
+		PanelTabHasGitDialog:       func(*state.PanelTab) bool { return false },
+		BuildSinglePanelTabContent: func(c *ui.Context, _ *state.PanelTab, _ theme.Palette, _ float32) { ui.Box(c).Fill() },
+		BuildSkinStudioDialogs:     func(*ui.Context, theme.Palette) { skinDialogsBuilt++ },
 	}
 
 	pw := &state.PanelPopoutWindow{
@@ -116,16 +115,16 @@ func TestPanelPopoutViewMountsSkinDialogsOverlaysAndShortcuts(t *testing.T) {
 		Tab:            &state.PanelTab{Id: 11, Kind: state.PanelSkinStudio},
 		Win:            &stubPanelPopoutWin{focused: true},
 	}
-	a.PanelWindows = []*state.PanelPopoutWindow{pw}
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
 
-	v := &view{App: a}
+	v := &view{App: a, host: h}
 	tester := ui.NewTester(func(c *ui.Context) {
 		v.buildPanelWindowView(c, pw)
 	}, 720, 560)
 	tester.Frame()
 
 	if skinDialogsBuilt == 0 {
-		t.Fatal("PanelSkinStudio 弹出窗必须通过 Bus.BuildSkinStudioDialogs 挂载换肤模态框")
+		t.Fatal("PanelSkinStudio 弹出窗必须通过 Host.BuildSkinStudioDialogs 挂载换肤模态框")
 	}
 	if plug.overlayBuilt == 0 {
 		t.Fatal("独立面板弹出窗必须挂接 BuildPanelTabOverlays")
@@ -149,21 +148,21 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"s-pop": {Id: "s-pop", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}},
 		},
-		Bus: state.Bus{
-			SessionTitleByID: func(string) string { return "独立窗会话" },
-			BuildBackdropLayer: func(_ *ui.Context, _ theme.Palette, scope string) {
-				scopes = append(scopes, scope)
-			},
-			BuildComposerFor: func(c *ui.Context, _ theme.Palette, _ *state.ChatPane) {
-				ui.Box(c.Key("stub-composer")).Height(40).FillWidth()
-			},
+	}
+	h := &Host{
+		SessionTitleByID: func(string) string { return "独立窗会话" },
+		BuildBackdropLayer: func(_ *ui.Context, _ theme.Palette, scope string) {
+			scopes = append(scopes, scope)
+		},
+		BuildComposerFor: func(c *ui.Context, _ theme.Palette, _ *state.ChatPane) {
+			ui.Box(c.Key("stub-composer")).Height(40).FillWidth()
 		},
 	}
 	sw := &state.SessionPopoutWindow{
 		SessionID: "s-pop",
 		Win:       &stubPanelPopoutWin{focused: true},
 	}
-	v := &view{App: a}
+	v := &view{App: a, host: h}
 	tester := ui.NewTester(func(c *ui.Context) {
 		v.buildSessionWindowView(c, sw)
 	}, 780, 640)
@@ -175,13 +174,13 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 
 	tester.ClickAtWith(ui.Shift, 200, 200)
 	tester.Frame()
-	if !a.ShiftHeld {
-		t.Fatal("独立会话窗按住 Shift 点击后应同步更新 a.ShiftHeld = true")
+	if !a.Overlays.ShiftHeld {
+		t.Fatal("独立会话窗按住 Shift 点击后应同步更新 a.Overlays.ShiftHeld = true")
 	}
 	tester.ClickAtWith(0, 200, 200)
 	tester.Frame()
-	if a.ShiftHeld {
-		t.Fatal("独立会话窗释放 Shift 后应重置 a.ShiftHeld = false")
+	if a.Overlays.ShiftHeld {
+		t.Fatal("独立会话窗释放 Shift 后应重置 a.Overlays.ShiftHeld = false")
 	}
 }
 
@@ -225,38 +224,40 @@ func TestDockPanelWindowDedupesSingletonPluginPanels(t *testing.T) {
 	var cleaned []int
 	a := &state.App{
 		CurrentID: "s1",
-		PanelOpen: true,
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
+		RT:        &state.Runtime{Plugins: reg},
+		Panels: state.PanelHostState{
+			PanelOpen: true,
 		},
-		Bus: state.Bus{
+	}
+	h := &Host{
+		Bridge: &bridge.Host{
 			HasSkinStudioDialog:     func() bool { return false },
 			HasMainGitDialog:        func() bool { return false },
 			HasSettingsChildOverlay: func() bool { return false },
-			CleanupPanelTab: func(tab *state.PanelTab) {
-				if tab != nil {
-					cleaned = append(cleaned, tab.Id)
-				}
-			},
-			OpenSession: func(string) {},
 		},
+		CleanupPanelTab: func(tab *state.PanelTab) {
+			if tab != nil {
+				cleaned = append(cleaned, tab.Id)
+			}
+		},
+		OpenSession: func(string) {},
 	}
 
 	// 1. Multiple == false：主窗已存在 dupTab(Id=2)，停靠 popTab(Id=1) 必须清理 dupTab，仅保留 popTab。
 	popSingle := &state.PanelTab{Id: 1, Kind: "test-singleton-plugin"}
 	dupSingle := &state.PanelTab{Id: 2, Kind: "test-singleton-plugin"}
-	a.PanelTabs = []*state.PanelTab{dupSingle}
+	a.Panels.PanelTabs = []*state.PanelTab{dupSingle}
 	pwSingle := &state.PanelPopoutWindow{
 		Id:             1,
 		OwnerSessionID: "s1",
 		Tab:            popSingle,
 		Win:            &stubPanelPopoutWin{},
 	}
-	a.PanelWindows = []*state.PanelPopoutWindow{pwSingle}
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pwSingle}
 
-	DockPanelWindow(a, pwSingle)
-	if len(a.PanelTabs) != 1 || a.PanelTabs[0].Id != 1 {
-		t.Fatalf("非多实例插件面板停靠后应去重仅保留收回标签：got=%+v", a.PanelTabs)
+	DockPanelWindow(a, h, pwSingle)
+	if len(a.Panels.PanelTabs) != 1 || a.Panels.PanelTabs[0].Id != 1 {
+		t.Fatalf("非多实例插件面板停靠后应去重仅保留收回标签：got=%+v", a.Panels.PanelTabs)
 	}
 	if len(cleaned) != 1 || cleaned[0] != 2 {
 		t.Fatalf("非多实例插件面板停靠去重时应清理旧重复标签 Id=2：cleaned=%v", cleaned)
@@ -266,17 +267,17 @@ func TestDockPanelWindowDedupesSingletonPluginPanels(t *testing.T) {
 	cleaned = nil
 	popMulti := &state.PanelTab{Id: 10, Kind: "test-multi-plugin"}
 	existingMulti := &state.PanelTab{Id: 20, Kind: "test-multi-plugin"}
-	a.PanelTabs = []*state.PanelTab{existingMulti}
+	a.Panels.PanelTabs = []*state.PanelTab{existingMulti}
 	pwMulti := &state.PanelPopoutWindow{
 		Id:             2,
 		OwnerSessionID: "s1",
 		Tab:            popMulti,
 		Win:            &stubPanelPopoutWin{},
 	}
-	a.PanelWindows = []*state.PanelPopoutWindow{pwMulti}
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pwMulti}
 
-	DockPanelWindow(a, pwMulti)
-	if len(a.PanelTabs) != 2 || len(cleaned) != 0 {
-		t.Fatalf("多实例插件面板停靠不应去重或清理已有标签：tabs=%d cleaned=%v", len(a.PanelTabs), cleaned)
+	DockPanelWindow(a, h, pwMulti)
+	if len(a.Panels.PanelTabs) != 2 || len(cleaned) != 0 {
+		t.Fatalf("多实例插件面板停靠不应去重或清理已有标签：tabs=%d cleaned=%v", len(a.Panels.PanelTabs), cleaned)
 	}
 }

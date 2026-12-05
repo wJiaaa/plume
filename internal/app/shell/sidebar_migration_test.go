@@ -11,6 +11,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -49,7 +51,7 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 	h.tester.ClickAt(foldBtn.Bounds.X+foldBtn.Bounds.W/2, foldBtn.Bounds.Y+foldBtn.Bounds.H/2)
 	h.settle()
 
-	if !h.app.isParentSessionCollapsed(parent.ID) {
+	if !sidebarsess.IsParentSessionCollapsed(&h.app.App, parent.ID) {
 		t.Fatal("点击行首折叠按钮后父会话应记录为折起")
 	}
 	// 移开鼠标后应隐藏后续会话并显示折起条数 "1"。
@@ -63,8 +65,8 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 	}
 
 	// 验证折叠状态持久化落盘并在重启加载后保持。
-	h.app.PrefsWriter.Close()
-	reloaded, err := loadPreferences(h.app.DataDir)
+	h.app.RT.PrefsWriter.Close()
+	reloaded, err := state.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重新加载 preferences 失败: %v", err)
 	}
@@ -79,8 +81,8 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 	}
 
 	// 删除父会话时自动清理持久化记录。
-	h.app.deleteSession(parent.ID)
-	if h.app.isParentSessionCollapsed(parent.ID) {
+	sidebarsess.DeleteSession(&h.app.App, &h.app.sidebar.sessions, parent.ID)
+	if sidebarsess.IsParentSessionCollapsed(&h.app.App, parent.ID) {
 		t.Fatal("删除父会话后应清理 CollapsedThreads 记录")
 	}
 }
@@ -88,7 +90,7 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 func TestSidebarMigrationProjectPagination(t *testing.T) {
 	h := newHarness(t)
 	dir := t.TempDir()
-	proj := h.app.createProject("分页项目", []string{dir})
+	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "分页项目", []string{dir})
 	now := time.Now().UnixMilli()
 	var list []session.Summary
 	for i := 1; i <= 12; i++ {
@@ -153,8 +155,8 @@ func TestSidebarMigrationProjectPagination(t *testing.T) {
 func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 	h := newHarness(t)
 	d1, d2 := t.TempDir(), t.TempDir()
-	p1 := h.app.createProject("项目一", []string{d1})
-	p2 := h.app.createProject("项目二", []string{d2})
+	p1 := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "项目一", []string{d1})
+	p2 := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "项目二", []string{d2})
 	now := time.Now().UnixMilli()
 	// 2 个项目但一共 5 条会话：折起「项目」分区时应显示项目数 2 而非会话数 5。
 	for i := 0; i < 5; i++ {
@@ -169,12 +171,12 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 			ProjectID: pid, CWD: dir, MessageCount: 2, CreatedAt: now - int64(i)*1000, UpdatedAt: now - int64(i)*1000,
 		})
 	}
-	h.app.toggleSectionCollapsed(state.SectionKeyProjects)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.SectionKeyProjects)
 	h.settle()
 	if !h.tester.HasText("2") {
 		t.Fatalf("折起「项目」分区应显示项目数 2，画面上是 %q", h.tester.Texts())
 	}
-	h.app.toggleSectionCollapsed(state.SectionKeyProjects)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.SectionKeyProjects)
 	h.settle()
 
 	// 排序菜单：含「排序方式」，三项顺序 手动排序 / 最近更新 / 最近创建，且仅有一项「收起全部项目」。
@@ -193,7 +195,7 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 	if !h.tester.HasText("收起全部项目") || h.tester.HasText("展开全部项目") {
 		t.Fatalf("有项目展开时排序菜单应只显示「收起全部项目」，画面上是 %q", h.tester.Texts())
 	}
-	h.app.setAllProjectsCollapsed(true)
+	sidebarproj.SetAllProjectsCollapsed(&h.app.App, true)
 	h.settle()
 	if !h.tester.HasText("展开全部项目") || h.tester.HasText("收起全部项目") {
 		t.Fatalf("项目全部折起时排序菜单应只显示「展开全部项目」，画面上是 %q", h.tester.Texts())
@@ -201,8 +203,8 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 	h.app.SessionList.ProjectSortMenuOpen = false
 
 	// 在折起的项目里新建会话会自动展开该项目。
-	h.app.newChatInProject(p1.ID)
-	if h.app.isSectionCollapsed(state.ProjectKeyPrefix + p1.ID) {
+	sidebarproj.NewChatInProject(&h.app.App, &h.app.sidebar.projects, p1.ID)
+	if sidebarsess.IsSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+p1.ID) {
 		t.Fatal("在折起的项目里新建会话应自动展开该项目")
 	}
 }
@@ -240,7 +242,7 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 	h.settle()
 
 	// 2. 运行中会话的「项目」菜单项置灰不可点。
-	h.app.Views[s.ID] = &sessionView{Id: s.ID, Cancel: func() {}}
+	h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
 	h.tester.RightClickAt(row.X+24, row.Y+row.H/2)
 	h.settle()
 	projItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, "项目")
@@ -251,14 +253,14 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 	h.app.CloseSessionMenu()
 
 	// 3. 置顶 / 标为未读成功后弹提示条。
-	h.app.setSessionPinned(s.ID, true)
+	sidebarsess.SetSessionPinned(&h.app.App, &h.app.sidebar.sessions, s.ID, true)
 	h.applyUntil("置顶成功提示条", func() bool {
 		return len(h.app.PendingToasts) > 0
 	})
 	if !h.tester.HasText("已置顶会话") {
 		t.Fatalf("置顶会话应弹「已置顶会话」提示条，画面上是 %q", h.tester.Texts())
 	}
-	h.app.setSessionUnreadWithToast(s.ID, true, true)
+	sidebarsess.SetSessionUnreadWithToast(&h.app.App, &h.app.sidebar.sessions, s.ID, true, true)
 	h.applyUntil("标为未读成功提示条", func() bool {
 		return len(h.app.PendingToasts) > 0
 	})
@@ -268,7 +270,7 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 
 	// 4. 删除确认框：有 1 个后续会话时显示嵌套说明与「删除此会话」「删除 2 个会话」两个按钮。
 	sNow, _ := h.app.FindSession(s.ID)
-	h.app.openSessionDeleteConfirm(sNow)
+	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, sNow)
 	h.settle()
 	if !h.tester.HasText("它下面嵌套着 1 个会话。只删这一个的话，它们会留下，成为独立的会话。") {
 		t.Fatalf("删除确认框缺少嵌套后续会话说明，画面上是 %q", h.tester.Texts())
@@ -281,7 +283,7 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) {
 	h := newHarness(t)
 	d1, d2 := t.TempDir(), t.TempDir()
-	proj := h.app.createProject("悬停项目", []string{d1, d2})
+	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "悬停项目", []string{d1, d2})
 	ctx := context.Background()
 	s, err := h.store.CreateInProject(ctx, proj.ID, d1)
 	if err != nil {
@@ -307,7 +309,7 @@ func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) 
 
 	// 窗口失焦立即收起悬停卡。
 	focused := false
-	h.app.IsWindowFocused = func() bool { return focused }
+	h.app.Host.IsWindowFocused = func() bool { return focused }
 	h.tester.Frame()
 	if h.tester.HasText("1 个聊天") {
 		t.Fatal("窗口失焦时悬停卡应立即收起")
@@ -329,8 +331,8 @@ func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) 
 func TestSidebarMigrationProjectCollapseSmoothFlowAnimation(t *testing.T) {
 	h := newHarness(t)
 	d1, d2 := t.TempDir(), t.TempDir()
-	p1 := h.app.createProject("折叠动效项目A", []string{d1})
-	_ = h.app.createProject("折叠动效项目B", []string{d2})
+	p1 := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "折叠动效项目A", []string{d1})
+	_ = sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "折叠动效项目B", []string{d2})
 	now := time.Now().UnixMilli()
 	for i := 0; i < 4; i++ {
 		h.app.Sessions = append(h.app.Sessions, session.Summary{
@@ -347,7 +349,7 @@ func TestSidebarMigrationProjectCollapseSmoothFlowAnimation(t *testing.T) {
 	}
 
 	// 收起项目 A：在 100ms 中间帧时，项目 B 应处于展开位与完全收起位之间（实时流式上移，不是瞬间跳变）。
-	h.app.toggleSectionCollapsed(state.ProjectKeyPrefix + p1.ID)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+p1.ID)
 	h.tester.Frame()
 	h.tester.Advance(100 * time.Millisecond)
 	h.tester.Frame()
@@ -366,7 +368,7 @@ func TestSidebarMigrationProjectCollapseSmoothFlowAnimation(t *testing.T) {
 	}
 
 	// 重新展开项目 A：在 100ms 中间帧时，项目 B 应平滑向下推开，最终回到原展开位。
-	h.app.toggleSectionCollapsed(state.ProjectKeyPrefix + p1.ID)
+	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+p1.ID)
 	h.tester.Frame()
 	h.tester.Advance(100 * time.Millisecond)
 	h.tester.Frame()

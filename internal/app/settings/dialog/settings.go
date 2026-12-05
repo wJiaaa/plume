@@ -46,11 +46,12 @@ func settingsSectionName(m locales.Messages, id state.SettingsSectionID) string 
 func (a *view) buildSettingsOverlay(c *ui.Context, p theme.Palette) {
 	windowWidth, windowHeight := c.Size()
 	reduced := a.ReduceMotion(c)
-	track, progress, moving := a.settingsOverlayMotion(c, a.SettingsOpen, reduced)
+	track, progress, moving := a.settingsOverlayMotion(c, a.Settings.SettingsOpen, reduced)
 
-	if a.SettingsOpen && !a.SettingsOverlay.WasOpen {
-		a.SettingsOverlay.WasOpen = true
-		a.SettingsOverlay.FocusStage = 1
+	if a.Settings.SettingsOpen && !a.Settings.SettingsOverlay.WasOpen {
+		cancelSettingsPrewarm(c)
+		a.Settings.SettingsOverlay.WasOpen = true
+		a.Settings.SettingsOverlay.FocusStage = 1
 		if reduced {
 			c.Invalidate()
 		} else {
@@ -60,57 +61,61 @@ func (a *view) buildSettingsOverlay(c *ui.Context, p theme.Palette) {
 		if windowWidth > 0 && windowWidth < kit.CompactWindowWidth && a.SidebarOpen {
 			a.SidebarOpen = false
 		}
-	} else if a.SettingsOpen && a.SettingsOverlay.FocusStage == 1 {
-		a.SettingsOverlay.FocusStage = 2
-	} else if !a.SettingsOpen {
-		a.SettingsOverlay.WasOpen = false
-		a.SettingsOverlay.FocusStage = 0
+	} else if a.Settings.SettingsOpen && a.Settings.SettingsOverlay.FocusStage == 1 {
+		a.Settings.SettingsOverlay.FocusStage = 2
+	} else if !a.Settings.SettingsOpen {
+		a.Settings.SettingsOverlay.WasOpen = false
+		a.Settings.SettingsOverlay.FocusStage = 0
 	}
 
-	if !a.SettingsOpen && !moving && progress <= settingsOverlayEpsilon {
-		a.SettingsGeneralActive = false
+	if !a.Settings.SettingsOpen && !moving && progress <= settingsOverlayEpsilon {
+		a.Settings.SettingsGeneralActive = false
 		a.deactivateGeneralSettings()
 		a.deactivateCommandsSettings()
 		a.deactivatePersonalizationSettings()
 		a.deactivateScriptsSettings()
 		a.deactivateExtSettings()
 		a.deactivatePluginsSettings()
-		a.ColorPickerKey = ""
+		a.Settings.ColorPickerKey = ""
+		if settingsPrewarmDue(c) {
+			// 关闭态复用退场的静态渲染路径：进度为 0 时遮罩与卡片都不绘制，这一帧只为排版并光栅化页面文字。
+			a.buildSettingsOverlayBody(c, p, track, progress, moving, windowWidth, windowHeight)
+		}
 		return
 	}
 	a.buildSettingsOverlayBody(c, p, track, progress, moving, windowWidth, windowHeight)
 }
 
 func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *theme.DialogMotionTrack, progress float32, moving bool, windowWidth, windowHeight float32) {
-	leaving := !a.SettingsOpen
-	if a.SettingsOpen && a.SettingsSection == state.SecGeneral {
-		if !a.SettingsGeneralActive {
+	leaving := !a.Settings.SettingsOpen
+	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecGeneral {
+		if !a.Settings.SettingsGeneralActive {
 			// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 或项目配置盘扫描。
-			a.SettingsGeneralActive = true
-			a.OpenAtLoginLoaded = false
-			a.ProjectLayers.Loaded = false
+			a.Settings.SettingsGeneralActive = true
+			a.Settings.OpenAtLoginLoaded = false
+			a.Settings.ProjectLayers.Loaded = false
 		}
 	} else {
-		a.SettingsGeneralActive = false
+		a.Settings.SettingsGeneralActive = false
 		a.deactivateGeneralSettings()
 	}
-	if leaving || a.SettingsSection != state.SecCommands {
+	if leaving || a.Settings.SettingsSection != state.SecCommands {
 		// 退场或切离命令页时立即清理激活态与子浮层；buildCommandsSettingsPage 在 !SettingsOpen 时仅静态渲染不再重扫。
 		a.deactivateCommandsSettings()
 	}
-	if leaving || a.SettingsSection != state.SecPersonalization {
+	if leaving || a.Settings.SettingsSection != state.SecPersonalization {
 		a.deactivatePersonalizationSettings()
 	}
-	if leaving || a.SettingsSection != state.SecScripts {
+	if leaving || a.Settings.SettingsSection != state.SecScripts {
 		a.deactivateScriptsSettings()
 	}
-	if leaving || (a.SettingsSection != state.SecHooks && a.SettingsSection != state.SecWebSearch && a.SettingsSection != state.SecIndex && a.SettingsSection != state.SecMemory) {
+	if leaving || (a.Settings.SettingsSection != state.SecHooks && a.Settings.SettingsSection != state.SecWebSearch && a.Settings.SettingsSection != state.SecIndex && a.Settings.SettingsSection != state.SecMemory) {
 		a.deactivateExtSettings()
 	}
-	if leaving || !isPluginSettingsSection(a.SettingsSection) {
+	if leaving || !isPluginSettingsSection(a.Settings.SettingsSection) {
 		a.deactivatePluginsSettings()
 	}
-	if a.SettingsOpen && a.SettingsSection == state.SecStorage && !a.StorageLoaded && !a.StorageLoading {
+	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecStorage && !a.Settings.StorageLoaded && !a.Settings.StorageLoading {
 		storage.RefreshStorageInfo(a.App)
 	}
 	m := locales.In(c.Locale())
@@ -181,24 +186,24 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 		// 若本次按压开始时存在子弹窗/浮层（如取色器 Popover），锁定 suppressBackdropPress 直至松手，避免子浮层首帧关闭后在同一次按压内误关设置。
 		hasChild := a.hasSettingsChildOverlay()
 		if hasChild && backdropPressed {
-			a.SettingsOverlay.SuppressBackdropPress = true
+			a.Settings.SettingsOverlay.SuppressBackdropPress = true
 		} else if !backdropPressed {
-			a.SettingsOverlay.SuppressBackdropPress = false
+			a.Settings.SettingsOverlay.SuppressBackdropPress = false
 		}
 		if !leaving && !hasChild {
-			if (backdropPressed && !a.SettingsOverlay.SuppressBackdropPress) || card.OverlayShortcut(0, ui.KeyEscape) {
-				a.SettingsOpen = false
+			if (backdropPressed && !a.Settings.SettingsOverlay.SuppressBackdropPress) || card.OverlayShortcut(0, ui.KeyEscape) {
+				a.Settings.SettingsOpen = false
 				c.Invalidate()
-			} else if !a.Bus.HasBlockingNavModal(true, true) {
+			} else if !a.host.HasBlockingNavModal(true, true) {
 				if card.OverlayShortcut(ui.Cmd, ui.KeyK) {
-					a.SettingsOpen = false
-					a.Bus.ToggleCmdK(c)
+					a.Settings.SettingsOpen = false
+					a.host.ToggleCmdK(c)
 					c.Invalidate()
 				} else if card.OverlayShortcut(ui.Cmd, ui.KeyN) {
-					a.SettingsOpen = false
-					a.CmdKOpen = false
+					a.Settings.SettingsOpen = false
+					a.Overlays.CmdKOpen = false
 					a.CloseTransientPopovers()
-					a.Bus.OpenSession("")
+					a.host.OpenSession("")
 					c.Invalidate()
 				}
 			}
@@ -217,7 +222,7 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 				header.Children(func() {
 					ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.InkMuted).Shrink(0)
 					ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint).Shrink(0)
-					ui.Text(c, settingsSectionName(m, a.SettingsSection)).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+					ui.Text(c, settingsSectionName(m, a.Settings.SettingsSection)).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 					ui.Spacer(c)
 					kit.IconButton(c, p, kit.IconButtonSpec{
 						Key:      "settings-close",
@@ -232,36 +237,36 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 							if leaving {
 								return
 							}
-							a.ModelMenuOpen = false
-							a.SettingsOpen = false
+							a.Overlays.ModelMenuOpen = false
+							a.Settings.SettingsOpen = false
 						},
 					})
 				})
-				if a.SettingsSection == state.SecArchived {
+				if a.Settings.SettingsSection == state.SecArchived {
 					ui.Row(c.Key("settings-archived-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
 						Padding(24, pagePadX, 24, pagePadX).Children(func() {
 						ui.Column(c.Key("settings-page-archived")).Grow(1).MinWidth(0).MaxWidth(720).FillHeight().Gap(24).Children(func() {
 							a.buildArchivedPage(c, p, m)
 						})
 					})
-				} else if a.SettingsSection == state.SecModels {
+				} else if a.Settings.SettingsSection == state.SecModels {
 					ui.Row(c.Key("settings-models-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
 						Padding(24, modelsPadX, 20, modelsPadX).Children(func() {
 						ui.Column(c.Key("settings-page-models")).Grow(1).MinWidth(0).FillHeight().Gap(24).Children(func() {
-							models.BuildModelsPage(a.App, c, p, m)
+							models.BuildModelsPage(a.App, a.host.Models, c, p, m)
 						})
 					})
 				} else {
-					anim.NativeScroll(c, p, "settings-scroll", &a.SettingsScroll, anim.NativeScrollOptions{
+					anim.NativeScroll(c, p, "settings-scroll", &a.Settings.SettingsScroll, anim.NativeScrollOptions{
 						Reduced:     a.ReduceMotion(c),
 						TopInset:    6,
 						BottomInset: 6,
 					}, func() {
 						ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, pagePadX, 40, pagePadX).Children(func() {
-							ui.Column(c.Key("settings-page-" + string(a.SettingsSection))).Grow(1).MinWidth(0).MaxWidth(720).Gap(24).Children(func() {
-								switch a.SettingsSection {
+							ui.Column(c.Key("settings-page-" + string(a.Settings.SettingsSection))).Grow(1).MinWidth(0).MaxWidth(720).Gap(24).Children(func() {
+								switch a.Settings.SettingsSection {
 								case state.SecAppearance:
-									appearance.BuildAppearancePage(a.App, c, p, m)
+									appearance.BuildAppearancePage(a.App, a.host.Appearance, c, p, m)
 								case state.SecGeneral:
 									a.buildGeneralPage(c, p, m)
 								case state.SecPersonalization:
@@ -293,9 +298,9 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 								case state.SecScreenshot:
 									a.buildPluginDrivenSettingsPage(c, p, m, "plume.screenshot", m.SettingsNavScreenshot(), m.SettingsScreenshotIntro(), icons.Camera)
 								case state.SecStorage:
-									storage.BuildStoragePage(a.App, c, p, m)
+									storage.BuildStoragePage(a.App, a.host.Storage, c, p, m)
 								case state.SecAbout:
-									storage.BuildAboutPage(a.App, c, p, m)
+									storage.BuildAboutPage(a.App, a.host.Storage, c, p, m)
 								}
 							})
 						})
@@ -332,12 +337,12 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 						}
 						for _, item := range group.Items {
 							label := item.Label(m)
-							selected := a.SettingsSection == item.ID
+							selected := a.Settings.SettingsSection == item.ID
 							button := ui.ButtonBase(c.Key("snav-" + string(item.ID))).Height(theme.HeightForm).FillWidth().Radius(p.RBtn).Clip().
 								Cursor(ui.CursorPointer).Label(label)
-							if selected && a.SettingsOverlay.FocusStage == 2 && !leaving {
+							if selected && a.Settings.SettingsOverlay.FocusStage == 2 && !leaving {
 								button.Focus()
-								a.SettingsOverlay.FocusStage = 0
+								a.Settings.SettingsOverlay.FocusStage = 0
 							}
 							if compact {
 								button.Center().Tooltip(label)
@@ -364,10 +369,10 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 							})
 							id := item.ID
 							button.OnClick(func() {
-								if !a.SettingsOpen {
+								if !a.Settings.SettingsOpen {
 									return
 								}
-								if a.SettingsSection != id {
+								if a.Settings.SettingsSection != id {
 									a.switchSettingsSection(id)
 								}
 							})

@@ -78,15 +78,15 @@ func (a *view) buildUserBubbleFor(c *ui.Context, view *state.SessionView, cp *pa
 					previewImg := func() { a.OpenImageLightboxFor(paneID(cp), lbImages, imgIdx) }
 					var bmp *ui.Bitmap
 					var imgLoading bool
-					if a.Bus.MediaThumbBitmapState != nil {
-						bmp, imgLoading = a.Bus.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax)
+					if a.host.MediaThumbBitmapState != nil {
+						bmp, imgLoading = a.host.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax)
 					}
 					if bmp != nil || imgLoading {
 						tile := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("uimg-%d-%d", m.Id, idx))).Size(80, 80).Radius(p.RBtn).
 							Border(1, p.Line).Background(p.Card).Clip().Cursor(ui.CursorPointer).Center().
 							Label(msgs.ChatViewImageLabel(lbImages[idx].Title)).Tooltip(lbImages[idx].Title).
 							ContextMenu(func(menu *ui.Menu) {
-								composer.BuildSentAttachmentContextMenu(a.App, c, sentImg, previewImg, menu)
+								composer.BuildSentAttachmentContextMenu(a.App, a.host.Composer, c, sentImg, previewImg, menu)
 							})
 						if tile.Hovered() {
 							tile.Border(1, p.LineFloat).Opacity(0.92)
@@ -165,10 +165,10 @@ func (a *view) buildUserBubbleFor(c *ui.Context, view *state.SessionView, cp *pa
 									IconColor: icCol,
 									Muted:     file.Bodiless,
 									OnClick: func() {
-										composer.OpenSentAttachmentTargetFor(a.App, c, sid, file, previewFn)
+										composer.OpenSentAttachmentTargetFor(a.App, a.host.Composer, c, sid, file, previewFn)
 									},
 									ContextMenu: func(menu *ui.Menu) {
-										composer.BuildSentAttachmentContextMenu(a.App, c, file, previewFn, menu)
+										composer.BuildSentAttachmentContextMenu(a.App, a.host.Composer, c, file, previewFn, menu)
 									},
 								},
 							})
@@ -186,7 +186,7 @@ func (a *view) buildUserBubbleFor(c *ui.Context, view *state.SessionView, cp *pa
 							chipCopyMap[paraEl.ID()] = copyMap
 						}
 					} else {
-						bubbleMD := chatmd.OptionsForPane(a.App, c, cp, p, cwd, m.Id, chatmd.KindBubble)
+						bubbleMD := chatmd.OptionsForPane(a.App, a.host.Markdown, c, cp, p, cwd, m.Id, chatmd.KindBubble)
 						markdown.View(paneKey(cp, c, fmt.Sprintf("ubmd-%d", m.Id)), spoken, bubbleMD)
 					}
 					// 合成实际气泡底色绘制纯 GPU 底部渐隐条，避免 MaskLinearGradient 触发 CPU ClipMask。
@@ -242,15 +242,15 @@ func (a *view) buildInlineMessageEditorFor(c *ui.Context, view *state.SessionVie
 	sid := paneSessionID(cp, view)
 	submitEdit := func() {
 		a.SetConfirmTarget(paneID(cp), sid)
-		if sid != "" && a.Bus.SubmitInlineEditFor != nil {
-			a.Bus.SubmitInlineEditFor(sid, m)
-		} else if a.Bus.SubmitInlineEdit != nil {
-			a.Bus.SubmitInlineEdit(m)
+		if sid != "" && a.host.SubmitInlineEditFor != nil {
+			a.host.SubmitInlineEditFor(sid, m)
+		} else if a.host.SubmitInlineEdit != nil {
+			a.host.SubmitInlineEdit(m)
 		}
 	}
 	cancelEdit := func() {
-		if a.Bus.CancelInlineEdit != nil {
-			a.Bus.CancelInlineEdit(m)
+		if a.host.CancelInlineEdit != nil {
+			a.host.CancelInlineEdit(m)
 		}
 	}
 

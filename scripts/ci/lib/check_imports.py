@@ -88,6 +88,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/anim",
         "plume/internal/app/state/kit",
         "plume/internal/core/llm",
+        "plume/internal/core/session",
         "plume/internal/infra/locales",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
@@ -551,11 +552,14 @@ ALLOWED_MATRIX = {
         "plume/internal/app/panel/preview",
         "plume/internal/app/panel/skinstudio",
         "plume/internal/app/panel/terminal",
+        "plume/internal/app/settings/appearance",
         "plume/internal/app/settings/dialog",
         "plume/internal/app/settings/models",
         "plume/internal/app/settings/providers",
         "plume/internal/app/settings/storage",
         "plume/internal/app/shell/builtin",
+        "plume/internal/app/shell/sessionctl",
+        "plume/internal/app/shell/turnctl",
         "plume/internal/app/shell/turnhost",
         "plume/internal/app/shell/turnhost/sessionops",
         "plume/internal/app/sidebar/projects",
@@ -588,11 +592,13 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/storage/applog",
         "plume/internal/infra/storage/prefs",
         "plume/internal/plugin/runtime",
+        "plume/internal/ui/engines/markdown",
         "plume/internal/ui/engines/pluginsurface",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/builtin": {
+        "plume/internal/app/shell/builtin/childchat",
         "plume/internal/app/shell/builtin/collab/review",
         "plume/internal/app/shell/builtin/collab/sessions",
         "plume/internal/app/shell/builtin/collab/sidechat",
@@ -613,8 +619,12 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state",
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/core/agent",
+        "plume/internal/core/commands",
+        "plume/internal/core/llm",
         "plume/internal/core/session",
+        "plume/internal/core/workspace/project/scripts",
         "plume/internal/plugin/runtime",
+        "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/builtin/childchat": {
         "plume/internal/app/chat/composer",
@@ -803,6 +813,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/core/agent/delivery",
         "plume/internal/core/commands",
+        "plume/internal/core/llm",
         "plume/internal/core/session",
         "plume/internal/infra/locales",
         "plume/internal/plugin/builtin/scheduled",
@@ -853,6 +864,7 @@ ALLOWED_MATRIX = {
     "plume/internal/app/shell/builtin/vcs/worktree": {
         "plume/internal/app/state",
         "plume/internal/app/state/extensions/plugins",
+        "plume/internal/core/session",
         "plume/internal/core/workspace/gitutil",
         "plume/internal/core/workspace/gitutil/worktree",
         "plume/internal/core/workspace/project/scripts",
@@ -894,13 +906,56 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/app/shell/sessionctl": {
+        "plume/internal/app/chat/composer",
+        "plume/internal/app/chat/modelmenu",
+        "plume/internal/app/chat/tools",
+        "plume/internal/app/desktop/media",
+        "plume/internal/app/desktop/windows",
+        "plume/internal/app/shell/builtin",
+        "plume/internal/app/shell/turnhost/sessionops",
+        "plume/internal/app/sidebar/projects",
+        "plume/internal/app/sidebar/sessions",
+        "plume/internal/app/state",
+        "plume/internal/app/state/extensions/plugins",
+        "plume/internal/app/state/kit",
+        "plume/internal/app/state/kit/pane",
+        "plume/internal/core/llm",
+        "plume/internal/core/session",
+        "plume/internal/infra/locales",
+        "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/theme",
+    },
+    "plume/internal/app/shell/turnctl": {
+        "plume/internal/app/chat/composer",
+        "plume/internal/app/chat/filelink",
+        "plume/internal/app/chat/modelmenu",
+        "plume/internal/app/desktop/media",
+        "plume/internal/app/desktop/windows",
+        "plume/internal/app/settings/providers",
+        "plume/internal/app/shell/builtin",
+        "plume/internal/app/shell/sessionctl",
+        "plume/internal/app/shell/turnhost",
+        "plume/internal/app/shell/turnhost/sessionops",
+        "plume/internal/app/sidebar/projects",
+        "plume/internal/app/sidebar/sessions",
+        "plume/internal/app/state",
+        "plume/internal/app/state/kit",
+        "plume/internal/core/agent",
+        "plume/internal/core/agent/delivery",
+        "plume/internal/core/agent/prompt",
+        "plume/internal/core/commands",
+        "plume/internal/core/llm",
+        "plume/internal/core/session",
+        "plume/internal/core/workspace/project",
+        "plume/internal/infra/locales",
+    },
     "plume/internal/app/shell/turnhost": {
         "plume/internal/app/chat/filelink",
         "plume/internal/app/chat/modelmenu",
         "plume/internal/app/chat/tools",
         "plume/internal/app/desktop/media",
         "plume/internal/app/desktop/windows",
-        "plume/internal/app/panel/frame",
         "plume/internal/app/panel/terminal",
         "plume/internal/app/shell/turnhost/marketops",
         "plume/internal/app/shell/turnhost/sessionops",
@@ -1065,6 +1120,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/project/scripts",
         "plume/internal/core/workspace/scratch",
         "plume/internal/infra/locales",
+        "plume/internal/infra/storage/actor",
         "plume/internal/infra/storage/prefs",
         "plume/internal/ui/engines/markdown",
         "plume/internal/ui/engines/pluginsurface",
@@ -1164,6 +1220,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/kit",
         "plume/internal/core/agent",
         "plume/internal/core/llm",
+        "plume/internal/core/workspace/project",
         "plume/internal/infra/locales",
         "plume/internal/infra/storage/prefs",
         "plume/internal/ui/molecules/form",
@@ -1417,8 +1474,11 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/platform": set(),
     "plume/internal/infra/platform/screencap": set(),
     "plume/internal/infra/redact": set(),
+    "plume/internal/infra/storage/actor": set(),
     "plume/internal/infra/storage/applog": set(),
-    "plume/internal/infra/storage/prefs": set(),
+    "plume/internal/infra/storage/prefs": {
+        "plume/internal/infra/storage/actor",
+    },
     "plume/internal/infra/storage/vault": set(),
     "plume/internal/plugin/builtin/collab/review": {
         "plume/internal/core/agent",
@@ -1682,6 +1742,9 @@ DOMAIN_OR_BASE = {
     "plume/internal/core/workspace/gitutil/worktree",
     "plume/internal/core/workspace/project",
     "plume/internal/core/workspace/project/scripts",
+    "plume/internal/infra/storage/actor",
+    "plume/internal/infra/storage/prefs",
+    "plume/internal/infra/storage/vault",
     "plume/internal/core/workspace/resources",
     "plume/internal/core/workspace/sandbox",
     "plume/internal/core/workspace/scratch",
@@ -1802,6 +1865,11 @@ def main() -> int:
                 if dep == "plume/internal/app/shell" and imp_path != "plume":
                     errors.append(f"{imp_path} 禁止反向依赖桌面主壳包 plume/internal/app/shell")
                     continue
+                if dep.startswith("plume/internal/app/shell/") and not (
+                    imp_path == "plume/internal/app/shell" or imp_path.startswith("plume/internal/app/shell/")
+                ):
+                    errors.append(f"{imp_path} 禁止反向依赖桌面壳子包: {dep}")
+                    continue
                 if imp_path.startswith("plume/internal/app/") and (
                     dep == "plume/internal/plugin/host"
                     or dep.startswith("plume/internal/plugin/host/")
@@ -1814,8 +1882,11 @@ def main() -> int:
                 if imp_path.startswith("plume/internal/app/") and dep.startswith("plume/internal/app/"):
                     src_dom = imp_path.split("/")[3] if len(imp_path.split("/")) > 3 else ""
                     dst_dom = dep.split("/")[3] if len(dep.split("/")) > 3 else ""
+                    if src_dom == "state" and dst_dom in (biz_domains | {"shell"}):
+                        errors.append(f"状态底座包 {imp_path} 禁止反向依赖业务域或壳层: {dep}")
+                        continue
                     if src_dom in biz_domains and dst_dom in biz_domains and src_dom != dst_dom:
-                        errors.append(f"垂直业务域横向越界互引（ADR-0005 须经 state.Bus 路由）: {imp_path} -> {dep}")
+                        errors.append(f"垂直业务域横向越界互引（ADR-0005 须经显式 Host 结构体由 shell 装配）: {imp_path} -> {dep}")
                         continue
                     if src_dom == "panel" and dst_dom == "panel" and imp_path != "plume/internal/app/panel/frame":
                         errors.append(f"面板叶子原子包禁止横向互引（仅 panel/frame 可组合子面板）: {imp_path} -> {dep}")
@@ -1824,6 +1895,9 @@ def main() -> int:
                     errors.append(f"{imp_path} 禁止直接引用无子包根路径 {P}")
                     continue
                 if imp_path.startswith("plume/internal/ui/"):
+                    if dep.startswith("plume/internal/app/") or dep.startswith("plume/internal/core/"):
+                        errors.append(f"UI 包 {imp_path} 严禁依赖应用层或业务领域包: {dep}")
+                        continue
                     if (
                         dep == "plume/internal/plugin/host"
                         or dep.startswith("plume/internal/plugin/host/")
@@ -1843,7 +1917,15 @@ def main() -> int:
                     proj_used.append(dep)
                     if dep not in allow:
                         errors.append(f"越层或未允许的本地/契约依赖: {imp_path} -> {dep}")
-                if imp_path in DOMAIN_OR_BASE and is_forbidden_ui_import(dep):
+                is_zero_gui_pkg = imp_path in DOMAIN_OR_BASE or imp_path.startswith(
+                    (
+                        "plume/internal/infra/",
+                        "plume/internal/core/",
+                        "plume/internal/plugin/host",
+                        "plume/internal/plugin/builtin/",
+                    )
+                )
+                if is_zero_gui_pkg and is_forbidden_ui_import(dep):
                     errors.append(f"领域/基础包 {imp_path} 禁止依赖 UI/动效库: {dep}")
                 if (imp_path == "plume/internal/plugin/host" or imp_path.startswith("plume/internal/plugin/host/")) and (
                     dep.startswith("github.com/egoist/mygo")

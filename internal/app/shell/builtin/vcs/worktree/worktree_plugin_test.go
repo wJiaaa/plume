@@ -64,31 +64,34 @@ func TestPlugin_PrepareAndSendDiffComments(t *testing.T) {
 		CurrentID: "sess12345678",
 		Projects:  []project.Project{{ID: "p1", Name: "Demo", Path: repo}},
 		Sessions:  []session.Summary{{ID: "sess12345678", ProjectID: "p1", CWD: repo}},
-		HostBridgeState: state.HostBridgeState{
-			Update:          func(fn func()) { fn() },
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) { fn() },
+		}),
+		Host: state.HostBridgeState{
 			FocusMainWindow: func() { mainFocused++ },
 		},
 	}
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
 	a.Prefs.SetWorktreeForProject("p1", true)
-	a.Bus.RunWorktreeInit = func(_ context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error) {
-		mu.Lock()
-		initCalled = true
-		initReq = req
-		mu.Unlock()
-		return corescripts.WorktreeInitOutcome{}, nil
-	}
-	a.Bus.SubmitComposer = func(raw string, _ bool, _ func(string)) {
-		submitted = append(submitted, raw)
-	}
 
-	pl := New(a)
+	pl := New(a, &Host{
+		RunWorktreeInit: func(_ context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error) {
+			mu.Lock()
+			initCalled = true
+			initReq = req
+			mu.Unlock()
+			return corescripts.WorktreeInitOutcome{}, nil
+		},
+		SubmitComposer: func(raw string, _ bool, _ func(string)) {
+			submitted = append(submitted, raw)
+		},
+	})
 	if err := pl.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
-	pl.WireBus(a)
 
-	// 1. 首条发送前建树：应创建工作树、更新会话 CWD、触发 Bus.RunWorktreeInit。
-	newCWD, err := a.Bus.PrepareSessionWorktreeBeforeSend("sess12345678", "p1", repo)
+	// 1. 首条发送前建树：应创建工作树、更新会话 CWD、触发 Host.RunWorktreeInit。
+	newCWD, err := pl.PrepareSessionWorktreeBeforeSend("sess12345678", "p1", repo)
 	if err != nil || newCWD == "" || newCWD == repo {
 		t.Fatalf("应创建隔离工作树并返回新 CWD：cwd=%q err=%v", newCWD, err)
 	}
@@ -112,7 +115,7 @@ func TestPlugin_PrepareAndSendDiffComments(t *testing.T) {
 	mu.Unlock()
 
 	// 2. 侧栏热路径 Mark 应命中并返回分支名。
-	br, detached, conflict, ok := a.Bus.SessionWorktreeMark("sess12345678")
+	br, detached, conflict, ok := pl.SessionWorktreeMark("sess12345678")
 	if !ok || !strings.HasPrefix(br, wt.BranchPrefix) || detached || conflict {
 		t.Fatalf("SessionWorktreeMark 状态异常：br=%q detached=%v conflict=%v ok=%v", br, detached, conflict, ok)
 	}
@@ -121,29 +124,29 @@ func TestPlugin_PrepareAndSendDiffComments(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(newCWD, "dirty.go"), []byte("package x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	uncommitted, _, warnBranch, warnOK := a.Bus.WorktreeDeleteWarning("sess12345678")
+	uncommitted, _, warnBranch, warnOK := pl.WorktreeDeleteWarning("sess12345678")
 	if !warnOK || len(uncommitted) == 0 || warnBranch != br {
 		t.Fatalf("WorktreeDeleteWarning 应返回未提交文件：ok=%v files=%v br=%q", warnOK, uncommitted, warnBranch)
 	}
 
 	// 4. SendDiffCommentsToAgent：空框直发 + 弹出窗转主窗。
-	a.Bus.SendDiffCommentsToAgent("sess12345678", "(1) `a.txt:1`\n改一下", true)
+	pl.SendDiffCommentsToAgent("sess12345678", "(1) `a.txt:1`\n改一下", true)
 	if mainFocused != 1 || len(submitted) != 1 || !strings.Contains(submitted[0], "a.txt:1") {
 		t.Fatalf("空框+弹出窗应聚焦主窗并直发：focused=%d submitted=%v", mainFocused, submitted)
 	}
 
 	// 5. 输入框有草稿时应追加而不直发。
-	a.Input = "已有草稿"
-	a.Bus.SendDiffCommentsToAgent("sess12345678", "(1) `b.txt:2`\n补充建议", false)
-	if len(submitted) != 1 || !strings.Contains(a.Input, "已有草稿") || !strings.Contains(a.Input, "b.txt:2") {
-		t.Fatalf("有草稿时应追加到输入框：input=%q submitted=%v", a.Input, submitted)
+	a.Composer.Input = "已有草稿"
+	pl.SendDiffCommentsToAgent("sess12345678", "(1) `b.txt:2`\n补充建议", false)
+	if len(submitted) != 1 || !strings.Contains(a.Composer.Input, "已有草稿") || !strings.Contains(a.Composer.Input, "b.txt:2") {
+		t.Fatalf("有草稿时应追加到输入框：input=%q submitted=%v", a.Composer.Input, submitted)
 	}
 
 	// 6. 订阅删除事件应强制删树与分支。
 	pl.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventSessionDeleted, SessionID: "sess12345678", Deleted: true})
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, _, _, exists := a.Bus.SessionWorktreeMark("sess12345678"); !exists {
+		if _, _, _, exists := pl.SessionWorktreeMark("sess12345678"); !exists {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -157,11 +160,12 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "s-err",
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) { fn() },
-		},
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) { fn() },
+		}),
 	}
-	pl := New(a)
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
+	pl := New(a, nil)
 	if err := pl.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -193,17 +197,14 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	// 验证设置页与删除确认浮层（写入 sessions.json 走真实 ListManaged 路径）。
 	wtRec := wt.SessionRecord{Project: "p1", Root: "/tmp/wt-1", Branch: "plume/session-11112222", Base: "main"}
 	_ = pl.engine.Store().PutSession("s-1", wtRec)
-	pl.mu.Lock()
-	pl.managed = []wt.ManagedWorktree{{
+	managed := []wt.ManagedWorktree{{
 		SessionID: "s-1",
 		Record:    wtRec,
 		Probe:     wt.ProbeStatus{Exists: true, Dirty: true, Uncommitted: []string{"x.go"}, UnmergedCount: 2},
 	}}
-	pl.mu.Unlock()
-	pl.uiMu.Lock()
+	pl.managed.Store(&managed)
 	pl.settings.initialized = true
 	pl.settings.keepDraft = "15"
-	pl.uiMu.Unlock()
 
 	setTester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
@@ -237,15 +238,16 @@ func TestPlugin_ConcurrentLifecycleZeroRace(t *testing.T) {
 		Projects:  []project.Project{{ID: "p1", Name: "Demo", Path: repo}},
 		Sessions:  []session.Summary{{ID: "s-race-1", ProjectID: "p1", CWD: repo}},
 		Views:     map[string]*state.SessionView{},
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) {
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) {
 				select {
 				case uiQueue <- fn:
 				case <-stopUI:
 				}
 			},
-		},
+		}),
 	}
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
 
 	// 模拟真实 UI 主线程：串行排空 Update 队列并持续写入 Prefs/Views/Projects/Sessions/CurrentID。
 	go func() {
@@ -278,7 +280,7 @@ func TestPlugin_ConcurrentLifecycleZeroRace(t *testing.T) {
 		}
 	}()
 
-	pl := New(a)
+	pl := New(a, nil)
 	actDone := make(chan error, 1)
 	uiQueue <- func() {
 		actDone <- pl.Activate(nil)
@@ -324,11 +326,12 @@ func TestPlugin_RunAbortSyncBlockedWhileRunning(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"s-run": {Cancel: func() {}},
 		},
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) { fn() },
-		},
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) { fn() },
+		}),
 	}
-	pl := New(a)
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
+	pl := New(a, nil)
 	if err := pl.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -345,11 +348,12 @@ func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "s-left",
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) { fn() },
-		},
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) { fn() },
+		}),
 	}
-	pl := New(a)
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
+	pl := New(a, nil)
 	if err := pl.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -368,11 +372,11 @@ func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
 		ui.Row(c).FillWidth().Gap(20).Children(func() {
-			a.RenderPane = leftPane
+			a.Overlays.RenderPane = leftPane
 			pl.BuildWorktreeComposerBar(c, p, "s-left")
-			a.RenderPane = rightPane
+			a.Overlays.RenderPane = rightPane
 			pl.BuildWorktreeComposerBar(c, p, "s-right")
-			a.RenderPane = nil
+			a.Overlays.RenderPane = nil
 		})
 	}, 800, 320)
 	tester.Frame()
@@ -382,10 +386,8 @@ func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
 		t.Fatalf("双分屏应各自展示对应会话分支签，实际=%v", tester.Texts())
 	}
 
-	pl.uiMu.Lock()
 	hLeft := pl.composer.menuAnchors["primary:s-left"]
 	hRight := pl.composer.menuAnchors["secondary:s-right"]
-	pl.uiMu.Unlock()
 	if hLeft == nil || hRight == nil || hLeft == hRight {
 		t.Fatalf("不同分屏/会话的工作树签必须绑定独立 menuAnchor 句柄：left=%p right=%p", hLeft, hRight)
 	}
@@ -394,10 +396,8 @@ func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
 		t.Fatalf("点击左屏分支签失败：%v", err)
 	}
 	tester.Frame()
-	pl.uiMu.Lock()
 	openSID := pl.composer.menuSessionID
 	openSlot := pl.composer.menuSlotKey
-	pl.uiMu.Unlock()
 	if openSID != "s-left" || openSlot != "primary:s-left" {
 		t.Fatalf("菜单应仅绑定左屏槽位，got sid=%q slot=%q", openSID, openSlot)
 	}
@@ -414,28 +414,29 @@ func TestPlugin_SendDiffCommentsUsesApplyComposerDraft(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "s-main",
-		Input:     "主屏草稿",
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) { fn() },
-		},
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) { fn() },
+		}),
 	}
-	a.Bus.ApplyComposerDraft = func(sessionID, text string, appendMode bool, attachPaths []string) {
-		calls = append(calls, draftCall{sid: sessionID, text: text, append: appendMode, attach: attachPaths})
-	}
-	a.Bus.SubmitComposer = func(string, bool, func(string)) {
-		t.Fatal("非焦点会话或已有草稿时不应错误直发主屏 SubmitComposer")
-	}
+	a.Composer.Input = "主屏草稿"
+	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
 
-	pl := New(a)
+	pl := New(a, &Host{
+		ApplyComposerDraft: func(sessionID, text string, appendMode bool, attachPaths []string) {
+			calls = append(calls, draftCall{sid: sessionID, text: text, append: appendMode, attach: attachPaths})
+		},
+		SubmitComposer: func(string, bool, func(string)) {
+			t.Fatal("非焦点会话或已有草稿时不应错误直发主屏 SubmitComposer")
+		},
+	})
 	if err := pl.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
-	pl.WireBus(a)
 
 	// 1. 当前会话已有草稿时应走 ApplyComposerDraft(appendMode=true)。
-	a.Bus.SendDiffCommentsToAgent("s-main", "(1) `a.go:3`\n检查空指针", false)
+	pl.SendDiffCommentsToAgent("s-main", "(1) `a.go:3`\n检查空指针", false)
 	// 2. 非焦点目标会话 s-secondary 应走 ApplyComposerDraft("s-secondary", ..., true, nil) 且不污染主屏 Input。
-	a.Bus.SendDiffCommentsToAgent("s-secondary", "(1) `b.go:9`\n补充边界测试", false)
+	pl.SendDiffCommentsToAgent("s-secondary", "(1) `b.go:9`\n补充边界测试", false)
 
 	if len(calls) != 2 {
 		t.Fatalf("期望 2 次 ApplyComposerDraft 调用，实际=%+v", calls)
@@ -446,7 +447,7 @@ func TestPlugin_SendDiffCommentsUsesApplyComposerDraft(t *testing.T) {
 	if calls[1].sid != "s-secondary" || !calls[1].append || !strings.Contains(calls[1].text, "b.go:9") {
 		t.Fatalf("第 2 次调用参数异常：%+v", calls[1])
 	}
-	if a.Input != "主屏草稿" {
-		t.Fatalf("走 ApplyComposerDraft 时不应直接篡改主屏 a.Input，实际=%q", a.Input)
+	if a.Composer.Input != "主屏草稿" {
+		t.Fatalf("走 ApplyComposerDraft 时不应直接篡改主屏 a.Composer.Input，实际=%q", a.Composer.Input)
 	}
 }

@@ -31,11 +31,9 @@ func (p *Plugin) buildListPane(
 	fullWidth bool,
 ) {
 	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
-	p.uiMu.Lock()
-	refreshing := p.refreshing
+	refreshing := p.refreshing.Load()
 	filterAcct := p.filterAccount
 	acctOpen := p.acctMenuOpen
-	p.uiMu.Unlock()
 
 	col := ui.Column(c.Key("pr-list-pane")).FillHeight().MinHeight(0).Background(pal.Sidebar)
 	if fullWidth || fixedW <= 0 {
@@ -99,9 +97,7 @@ func (p *Plugin) buildListPane(
 				Open:      acctOpen,
 				Anchor:    &p.acctMenuAnchor,
 				OnClick: func() {
-					p.uiMu.Lock()
 					p.acctMenuOpen = !p.acctMenuOpen
-					p.uiMu.Unlock()
 					c.Invalidate()
 				},
 			})
@@ -182,9 +178,7 @@ func (p *Plugin) buildPRGroupSection(
 	if len(items) == 0 {
 		return
 	}
-	p.uiMu.Lock()
 	collapsed := p.groupCollapsed[group]
-	p.uiMu.Unlock()
 
 	ui.Column(c.Key("pr-grp-" + string(group))).FillWidth().Gap(theme.Space2).Children(func() {
 		head := ui.ButtonBase(c.Key("pr-grp-hd-"+string(group))).FillWidth().Height(26).
@@ -212,9 +206,7 @@ func (p *Plugin) buildPRGroupSection(
 			})
 		})
 		head.OnClick(func() {
-			p.uiMu.Lock()
 			p.groupCollapsed[group] = !p.groupCollapsed[group]
-			p.uiMu.Unlock()
 			c.Invalidate()
 		})
 
@@ -238,13 +230,11 @@ func (p *Plugin) buildPRListRow(
 ) {
 	key := item.Key()
 	now := p.now()
-	p.uiMu.Lock()
 	exp, hasHL := p.highlightUntil[key]
 	if hasHL && !now.Before(exp) {
 		delete(p.highlightUntil, key)
 		hasHL = false
 	}
-	p.uiMu.Unlock()
 
 	if hasHL {
 		c.After(exp.Sub(now))

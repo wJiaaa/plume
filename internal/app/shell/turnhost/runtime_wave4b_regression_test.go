@@ -31,8 +31,10 @@ func strPtr(v string) *string { return &v }
 func TestWave4B_MCPConfigSealOpenSanitizeAndProjectReject(t *testing.T) {
 	dataDir := t.TempDir()
 	projDir := t.TempDir()
-	s := &state.App{DataDir: dataDir}
-	InitPhase6Runtime(s, nil)
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	s := &state.App{RT: rt, DataDir: dataDir}
+	InitPhase6Runtime(s, nil, nil)
 	defer ClosePhase6Runtime(s)
 
 	secretToken := "sk-live-secret-token-9876543210"
@@ -66,7 +68,7 @@ func TestWave4B_MCPConfigSealOpenSanitizeAndProjectReject(t *testing.T) {
 	if len(userCfg.Servers) != 1 || userCfg.Servers[0].Headers["Authorization"] != "Bearer "+secretToken {
 		t.Fatalf("readUserMCPConfig 应经 OpenServers 还原明文供运行时使用，实际=%+v", userCfg.Servers)
 	}
-	items := buildConnectorItems(s, s.AgentRuntime.ExtBundle, userCfg, projSrvs, extSrvs)
+	items := buildConnectorItems(s, s.RT.ExtBundle, userCfg, projSrvs, extSrvs)
 	if len(items) != 1 {
 		t.Fatalf("期望 1 条连接器视图，实际=%d", len(items))
 	}
@@ -139,20 +141,24 @@ func TestWave4B_WebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	fakeModel := &fakeSummaryModel{reply: "- 本项目使用 Go 1.27，CI 通过 make check 验证。"}
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: st})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	s := &state.App{
+		RT:      rt,
 		DataDir: dataDir,
-		Store:   st,
 		Models: []state.ComposerModel{
 			{Id: "test/mini", ProviderID: "test", ModelID: "mini", Name: "Mini"},
 		},
 	}
 	s.Prefs.Model = "test/mini"
-	s.Bus.CreateTurnModel = func(state.ComposerModel) agent.Model { return fakeModel }
+	th := &Host{
+		CreateTurnModel: func(state.ComposerModel) agent.Model { return fakeModel },
+	}
 
-	InitPhase6Runtime(s, nil)
+	InitPhase6Runtime(s, th, nil)
 	defer ClosePhase6Runtime(s)
 
-	b := s.AgentRuntime.ExtBundle
+	b := s.RT.ExtBundle
 	if b == nil || b.Fetcher == nil || b.IdleSummarizer == nil {
 		t.Fatalf("ExtBundle/Fetcher/IdleSummarizer 未初始化")
 	}
@@ -192,13 +198,13 @@ func TestWave4B_WebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
 		t.Fatalf("写入助手消息失败: %v", err)
 	}
 
-	src := newStoreSessionSource(s)
+	src := newStoreSessionSource(s.RT)
 	ended, err := src.ListEndedSessions(context.Background())
 	if err != nil || len(ended) != 1 || ended[0].ID != sess.ID || len(ended[0].Messages) != 2 {
 		t.Fatalf("storeSessionSource 未正确列出已结束会话: err=%v ended=%+v", err, ended)
 	}
 
-	sum := newAppMemorySummarizer(s)
+	sum := newAppMemorySummarizer(s, th)
 	res, err := sum.Summarize(context.Background(), memory.SummarizeRequest{
 		CanonicalProject: projDir,
 		Transcripts:      "用户：记住使用 make check",
@@ -209,7 +215,7 @@ func TestWave4B_WebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
 
 	// 无可用模型时安全返回 Incomplete 且不报错。
 	noModelApp := &state.App{DataDir: dataDir}
-	resEmpty, errEmpty := newAppMemorySummarizer(noModelApp).Summarize(context.Background(), memory.SummarizeRequest{Transcripts: "hello"})
+	resEmpty, errEmpty := newAppMemorySummarizer(noModelApp, nil).Summarize(context.Background(), memory.SummarizeRequest{Transcripts: "hello"})
 	if errEmpty != nil || !resEmpty.Incomplete {
 		t.Fatalf("无可用模型时应安全返回 Incomplete 且 err==nil，实际 err=%v res=%+v", errEmpty, resEmpty)
 	}
@@ -231,8 +237,8 @@ func TestWave4B_MCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
 		<-doneLoop
 	}()
 
-	s := &state.App{}
-	s.Update = func(fn func()) { uiCh <- fn }
+	s := &state.App{RT: &state.Runtime{}}
+	s.RT.BindDispatch(func(fn func()) { uiCh <- fn })
 
 	req1 := mcp.ElicitContext{
 		ServerID:   "srv-1",
@@ -269,7 +275,7 @@ func TestWave4B_MCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
 			okCh := make(chan bool, 1)
-			s.Update(func() { okCh <- cond() })
+			s.RT.Dispatch(func() { okCh <- cond() })
 			if <-okCh {
 				return
 			}
@@ -305,7 +311,7 @@ func TestWave4B_MCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
 	})
 
 	// 提交 req1：应正常唤醒第一个协程并返回 ElicitAccept。
-	s.Update(func() {
+	s.RT.Dispatch(func() {
 		s.AgentRuntime.Elicitation.SetTextDraft("k1", "val1")
 		ans, ok := s.AgentRuntime.Elicitation.TryAccept()
 		if !ok {
@@ -337,8 +343,10 @@ func TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit(t *testing.T) {
 		t.Fatalf("write magpie skill: %v", err)
 	}
 
-	s := &state.App{DataDir: dataDir}
-	InitPhase6Runtime(s, nil)
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	s := &state.App{RT: rt, DataDir: dataDir}
+	InitPhase6Runtime(s, nil, nil)
 	defer ClosePhase6Runtime(s)
 
 	// 1. 首次加载：应准确统计 SkillScopeMagpie 数量并取 b.MagpieRoot。
@@ -346,8 +354,8 @@ func TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit(t *testing.T) {
 	if snap1.magpieSum.SkillCount != 1 {
 		t.Fatalf("期望 Magpie SkillCount=1，实际=%d", snap1.magpieSum.SkillCount)
 	}
-	if snap1.magpieSum.RootDir != s.AgentRuntime.ExtBundle.MagpieRoot {
-		t.Fatalf("期望 Magpie RootDir=%q，实际=%q", s.AgentRuntime.ExtBundle.MagpieRoot, snap1.magpieSum.RootDir)
+	if snap1.magpieSum.RootDir != s.RT.ExtBundle.MagpieRoot {
+		t.Fatalf("期望 Magpie RootDir=%q，实际=%q", s.RT.ExtBundle.MagpieRoot, snap1.magpieSum.RootDir)
 	}
 
 	// 2. 在 2s TTL 内往磁盘新增第二个 Magpie 技能：未标脏前必须命中缓存不重扫磁盘。
@@ -385,10 +393,10 @@ func TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit(t *testing.T) {
 
 	// 4. 验证 OAuth 登出异步非阻塞与防重入。
 	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight("srv-busy", true)
-	if err := triggerMCPOAuthLogin(s, s.AgentRuntime.ExtBundle, "srv-busy", func() {}); err != nil {
+	if err := triggerMCPOAuthLogin(s, s.RT.ExtBundle, "srv-busy", func() {}); err != nil {
 		t.Fatalf("OAuth 登录进行中重入应静默跳过而非报错，实际=%v", err)
 	}
-	if err := triggerMCPOAuthLogout(s, s.AgentRuntime.ExtBundle, "srv-busy", func() {}); err != nil {
+	if err := triggerMCPOAuthLogout(s, s.RT.ExtBundle, "srv-busy", func() {}); err != nil {
 		t.Fatalf("OAuth 登出进行中重入应静默跳过而非报错，实际=%v", err)
 	}
 	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight("srv-busy", false)
@@ -407,7 +415,7 @@ func TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit(t *testing.T) {
 		t.Fatalf("写入远程测试连接器失败: %v", err)
 	}
 	doneLogout := make(chan struct{})
-	s.Update = func(fn func()) {
+	s.RT.BindDispatch(func(fn func()) {
 		fn()
 		if !s.AgentRuntime.ExtensionsHub.IsOAuthInFlight("srv-oauth-demo") {
 			select {
@@ -416,8 +424,8 @@ func TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit(t *testing.T) {
 				close(doneLogout)
 			}
 		}
-	}
-	if err := triggerMCPOAuthLogout(s, s.AgentRuntime.ExtBundle, "srv-oauth-demo", func() {}); err != nil {
+	})
+	if err := triggerMCPOAuthLogout(s, s.RT.ExtBundle, "srv-oauth-demo", func() {}); err != nil {
 		t.Fatalf("异步触发 OAuth 登出失败: %v", err)
 	}
 	select {
@@ -439,21 +447,24 @@ func TestWave6_ArchiveSessionAsyncHookDoesNotBlockUI(t *testing.T) {
 	projDir := t.TempDir()
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
+	rt.LifeCtx = lifeCtx
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	s := &state.App{
+		RT:        rt,
 		DataDir:   dataDir,
-		LifeCtx:   lifeCtx,
 		CurrentID: "s-arch-slow",
 	}
-	InitPhase5Runtime(s, nil, nil)
-	InitPhase6Runtime(s, nil)
+	InitPhase5Runtime(s, nil, nil, nil)
+	InitPhase6Runtime(s, nil, nil)
 	defer func() {
 		lifeCancel()
-		s.TurnWG.Wait()
+		s.RT.WaitTurns()
 		ClosePhase6Runtime(s)
 		ClosePhase5Runtime(s)
 	}()
 
-	if err := s.AgentRuntime.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
+	if err := s.RT.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
 		Events: map[hooks.Event][]hooks.MatcherGroup{
 			hooks.EventSessionEnd: {{
 				Hooks: []hooks.HookDefinition{{Type: "command", Command: "sleep 0.4"}},
@@ -462,11 +473,11 @@ func TestWave6_ArchiveSessionAsyncHookDoesNotBlockUI(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("save slow SessionEnd hook: %v", err)
 	}
-	s.AgentRuntime.ExtBundle.OnSessionWorkspaceChanged("s-arch-slow", projDir)
-	if s.AgentRuntime.ExtBundle.LSP.SessionCount(projDir) != 1 {
+	s.RT.ExtBundle.OnSessionWorkspaceChanged("s-arch-slow", projDir)
+	if s.RT.ExtBundle.LSP.SessionCount(projDir) != 1 {
 		t.Fatalf("前置应绑定 LSP 工作区会话")
 	}
-	if _, _, err := s.AgentRuntime.Wakeups.ScheduleWakeup("s-arch-slow", "call-slow-1", 120, "归档前唤醒", "检查"); err != nil {
+	if _, _, err := s.RT.Wakeups.ScheduleWakeup("s-arch-slow", "call-slow-1", 120, "归档前唤醒", "检查"); err != nil {
 		t.Fatalf("schedule wakeup: %v", err)
 	}
 	s.AgentRuntime.Elicitation.Enqueue(mcp.ElicitContext{
@@ -483,7 +494,7 @@ func TestWave6_ArchiveSessionAsyncHookDoesNotBlockUI(t *testing.T) {
 	if elapsed >= 50*time.Millisecond {
 		t.Fatalf("归档会话触发慢 SessionEnd 钩子阻塞了 UI 主线程：elapsed=%v（要求 < 50ms）", elapsed)
 	}
-	if rem := s.AgentRuntime.Wakeups.List("s-arch-slow"); len(rem) != 0 {
+	if rem := s.RT.Wakeups.List("s-arch-slow"); len(rem) != 0 {
 		t.Fatalf("归档返回瞬间应已同步取消 Wakeups，剩余=%d", len(rem))
 	}
 	if s.AgentRuntime.Elicitation.Active != nil {
@@ -511,10 +522,10 @@ func TestWave6_ArchiveSessionAsyncHookDoesNotBlockUI(t *testing.T) {
 		}
 	}
 	waitCond("后台异步完成 SessionEnd(archived) 钩子与 LSP 解绑", func() bool {
-		if s.AgentRuntime.ExtBundle.LSP.SessionCount(projDir) != 0 {
+		if s.RT.ExtBundle.LSP.SessionCount(projDir) != 0 {
 			return false
 		}
-		for _, rec := range s.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession("s-arch-slow") {
+		for _, rec := range s.RT.ExtBundle.Hooks.Records().RecentBySession("s-arch-slow") {
 			if rec.Event == hooks.EventSessionEnd {
 				return true
 			}
@@ -523,7 +534,7 @@ func TestWave6_ArchiveSessionAsyncHookDoesNotBlockUI(t *testing.T) {
 	})
 
 	// 3. 验证 LifeCtx 取消时能及时中断更慢的 5s 归档钩子并快速收敛 TurnWG。
-	if err := s.AgentRuntime.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
+	if err := s.RT.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
 		Events: map[hooks.Event][]hooks.MatcherGroup{
 			hooks.EventSessionEnd: {{
 				Hooks: []hooks.HookDefinition{{Type: "command", Command: "sleep 5"}},
@@ -532,7 +543,7 @@ func TestWave6_ArchiveSessionAsyncHookDoesNotBlockUI(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("save 5s SessionEnd hook: %v", err)
 	}
-	s.AgentRuntime.ExtBundle.OnSessionWorkspaceChanged("s-arch-cancel", projDir)
+	s.RT.ExtBundle.OnSessionWorkspaceChanged("s-arch-cancel", projDir)
 	startCancel := time.Now()
 	OnSessionArchivedRuntime(s, "s-arch-cancel")
 	if el := time.Since(startCancel); el >= 50*time.Millisecond {
@@ -541,7 +552,7 @@ func TestWave6_ArchiveSessionAsyncHookDoesNotBlockUI(t *testing.T) {
 	lifeCancel()
 	wgDone := make(chan struct{})
 	go func() {
-		s.TurnWG.Wait()
+		s.RT.WaitTurns()
 		close(wgDone)
 	}()
 	select {

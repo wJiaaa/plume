@@ -53,12 +53,14 @@ func TestTodoCardElectronLayoutHeadlinesAndOrder(t *testing.T) {
 	// 1. 运行态：标题优先显示 ActiveForm，动作钮位于计数与折叠箭头之间，浮卡贴 top=12, right=16, width=320。
 	a := &state.App{CurrentID: "s-run"}
 	var stoppedID string
-	a.Bus.StopSession = func(id string) { stoppedID = id }
+	host := &Host{
+		StopSession: func(id string) { stoppedID = id },
+	}
 	view := makeTodoSessionView("s-run", items, true, "", "")
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill().Background(p.Shell).Children(func() {
-			BuildFloatingTodoCard(a, c, view, 960, 640, p)
+			BuildFloatingTodoCard(a, host, c, view, 960, 640, p)
 		})
 	}, 960, 640)
 	tt.Frame()
@@ -136,10 +138,12 @@ func TestTodoCardCarryOnPromptsAndZeroJumpHoverOffer(t *testing.T) {
 	// 1. 人为暂停（aborted）-> 「已暂停 · …」，行内点击发送暂停续跑话术，悬停 1s 零跳动。
 	aPaused := &state.App{CurrentID: "s-pause"}
 	var gotSID, gotPrompt string
-	aPaused.Bus.CarryOnSession = func(id, prompt string) { gotSID, gotPrompt = id, prompt }
+	hostPaused := &Host{
+		CarryOnSession: func(id, prompt string) { gotSID, gotPrompt = id, prompt },
+	}
 	vPaused := makeTodoSessionView("s-pause", baseItems, false, session.StopReasonAborted, "")
 	ttPaused := ui.NewTester(func(c *ui.Context) {
-		BuildInlineTodoCard(aPaused, c, vPaused, 640, p)
+		BuildInlineTodoCard(aPaused, hostPaused, c, vPaused, 640, p)
 	}, 640, 360)
 	ttPaused.Frame()
 	ttPaused.Frame()
@@ -172,10 +176,12 @@ func TestTodoCardCarryOnPromptsAndZeroJumpHoverOffer(t *testing.T) {
 	// 2. 失败态 -> 「停在 · …」且点击「重试这一步」直接发送合成重试指令（不弹删除确认框）。
 	aFail := &state.App{CurrentID: "s-fail"}
 	gotSID, gotPrompt = "", ""
-	aFail.Bus.CarryOnSession = func(id, prompt string) { gotSID, gotPrompt = id, prompt }
+	hostFail := &Host{
+		CarryOnSession: func(id, prompt string) { gotSID, gotPrompt = id, prompt },
+	}
 	vFail := makeTodoSessionView("s-fail", baseItems, false, session.StopReasonError, "network error")
 	ttFail := ui.NewTester(func(c *ui.Context) {
-		BuildInlineTodoCard(aFail, c, vFail, 640, p)
+		BuildInlineTodoCard(aFail, hostFail, c, vFail, 640, p)
 	}, 640, 360)
 	ttFail.Frame()
 	if !ttFail.HasText("停在 · 执行迁移脚本") {
@@ -207,7 +213,7 @@ func TestTodoCardCarryOnPromptsAndZeroJumpHoverOffer(t *testing.T) {
 	aNotStart := &state.App{CurrentID: "s-ns"}
 	vNotStart := makeTodoSessionView("s-ns", notStartedItems, false, "", "")
 	ttNS := ui.NewTester(func(c *ui.Context) {
-		BuildInlineTodoCard(aNotStart, c, vNotStart, 640, p)
+		BuildInlineTodoCard(aNotStart, nil, c, vNotStart, 640, p)
 	}, 640, 360)
 	ttNS.Frame()
 	if !ttNS.HasText("待开始") || !ttNS.HasText("0/2") {
@@ -239,7 +245,7 @@ func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill().Background(p.Shell).Children(func() {
-			BuildFloatingTodoCard(a, c, view, 960, 640, p)
+			BuildFloatingTodoCard(a, nil, c, view, 960, 640, p)
 		})
 	}, 960, 640)
 
@@ -270,8 +276,8 @@ func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 	}
 
 	// 展开悬浮环境卡（高 200px）：待办浮卡应从 y=12 平滑过渡到 y=12+200+12=224, w=280。
-	a.EnvCard.OverlayVisible = true
-	a.EnvCard.LastCardHeight = 200
+	a.Overlays.EnvCard.OverlayVisible = true
+	a.Overlays.EnvCard.LastCardHeight = 200
 	tt.Frame()
 	tt.Advance(75 * time.Millisecond)
 	tt.Frame()
@@ -306,9 +312,9 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 	a.Prefs.TodoPosition = "transcript"
 	ttCornerSkipped := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill().Children(func() {
-			BuildFloatingTodoCard(a, c, view, 960, 640, p)
-			BuildDockedTodoCard(a, c, view, 640, p)
-			BuildInlineTodoCard(a, c, view, 600, p)
+			BuildFloatingTodoCard(a, nil, c, view, 960, 640, p)
+			BuildDockedTodoCard(a, nil, c, view, 640, p)
+			BuildInlineTodoCard(a, nil, c, view, 600, p)
 		})
 	}, 960, 640)
 	ttCornerSkipped.Frame()
@@ -318,7 +324,7 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 
 	ttTranscript := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).FillWidth().Padding(12).Children(func() {
-			BuildTranscriptTodoCard(a, c, view, p)
+			BuildTranscriptTodoCard(a, nil, c, view, p)
 		})
 	}, 720, 420)
 	ttTranscript.Frame()

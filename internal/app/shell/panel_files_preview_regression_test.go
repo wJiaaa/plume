@@ -14,6 +14,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	deskwin "plume/internal/app/desktop/windows"
+	panelfiles "plume/internal/app/panel/files"
+	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
@@ -38,14 +41,14 @@ func TestFilesPanelExtraRootCreateAndScopeSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st := &filesPanelState{RootPath: mainDir, ExtraRoots: []string{extraDir}}
+	st := &state.FilesPanelState{RootPath: mainDir, ExtraRoots: []string{extraDir}}
 
 	// 1. 支持向额外源目录新建文件与新建文件夹（BUG-7 回归）。
 	st.CreatingFile = true
 	st.CreatingDir = true
 	st.CreateBaseDir = extraDir
 	st.NewFileDraft = "nested/dir"
-	h.app.createNewFileInFilesPanel(nil, st)
+	panelfiles.CreateNewFileInFilesPanel(&h.app.App, &h.app.panels.files, nil, st)
 	if info, err := os.Stat(filepath.Join(extraDir, "nested", "dir")); err != nil || !info.IsDir() {
 		t.Fatalf("应支持在额外源目录新建文件夹：err=%v", err)
 	}
@@ -54,7 +57,7 @@ func TestFilesPanelExtraRootCreateAndScopeSearch(t *testing.T) {
 	st.CreatingDir = false
 	st.CreateBaseDir = extraDir
 	st.NewFileDraft = "nested/hello.txt"
-	h.app.createNewFileInFilesPanel(nil, st)
+	panelfiles.CreateNewFileInFilesPanel(&h.app.App, &h.app.panels.files, nil, st)
 	if _, err := os.Stat(filepath.Join(extraDir, "nested", "hello.txt")); err != nil {
 		t.Fatalf("应支持在额外源目录新建文件：err=%v", err)
 	}
@@ -65,7 +68,7 @@ func TestFilesPanelExtraRootCreateAndScopeSearch(t *testing.T) {
 	st.CreatingDir = false
 	st.CreateBaseDir = mainDir
 	st.NewFileDraft = outside
-	h.app.createNewFileInFilesPanel(nil, st)
+	panelfiles.CreateNewFileInFilesPanel(&h.app.App, &h.app.panels.files, nil, st)
 	if _, err := os.Stat(outside); err == nil {
 		t.Fatal("不应允许向所有源目录之外新建文件")
 	}
@@ -73,7 +76,7 @@ func TestFilesPanelExtraRootCreateAndScopeSearch(t *testing.T) {
 	// 3. 范围搜索仅返回限定目录下的命中。
 	st.SearchScope = subA
 	st.Query = "needle"
-	h.app.runFilesSearch(st)
+	panelfiles.RunFilesSearch(&h.app.App, &h.app.panels.files, st)
 	h.applyUntil("范围搜索完成", func() bool { return !st.Searching && len(st.SearchHits) > 0 })
 	if len(st.SearchHits) != 1 || filepath.Dir(st.SearchHits[0].Path) != subA {
 		t.Fatalf("范围搜索应仅返回 subA 下结果，got=%+v", st.SearchHits)
@@ -91,20 +94,20 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	if err := os.WriteFile(srcFile, []byte("v1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := &filesPanelState{RootPath: root}
+	st := &state.FilesPanelState{RootPath: root}
 
 	// 打开预览标签，验证行内改名联动更新预览路径。
-	h.app.openFilePreview(nil, srcFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, srcFile)
 	renamed := filepath.Join(root, "beta.txt")
-	h.app.startFilesRename(nil, st, srcFile)
+	panelfiles.StartFilesRename(&h.app.App, &h.app.panels.files, nil, st, srcFile)
 	st.RenameDraft = "beta.txt"
-	h.app.commitFilesRename(nil, st)
+	panelfiles.CommitFilesRename(&h.app.App, &h.app.panels.files, nil, st)
 	if _, err := os.Stat(renamed); err != nil {
 		t.Fatalf("行内改名失败：%v", err)
 	}
 	foundRenamed := false
-	for _, tab := range h.app.PanelTabs {
-		if tab.Kind == panelPreview && tab.Preview != nil && filepath.Clean(tab.Preview.Path) == filepath.Clean(renamed) {
+	for _, tab := range h.app.Panels.PanelTabs {
+		if tab.Kind == state.PanelPreview && tab.Preview != nil && filepath.Clean(tab.Preview.Path) == filepath.Clean(renamed) {
 			foundRenamed = true
 		}
 	}
@@ -113,12 +116,12 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	}
 
 	// 创建副本自动命名。
-	h.app.duplicateFilePaths(nil, st, []string{renamed})
+	panelfiles.DuplicateFilePaths(&h.app.App, &h.app.panels.files, nil, st, []string{renamed})
 	copy1 := filepath.Join(root, "beta copy.txt")
 	if _, err := os.Stat(copy1); err != nil {
 		t.Fatalf("应生成 beta copy.txt：%v", err)
 	}
-	h.app.duplicateFilePaths(nil, st, []string{renamed})
+	panelfiles.DuplicateFilePaths(&h.app.App, &h.app.panels.files, nil, st, []string{renamed})
 	copy2 := filepath.Join(root, "beta copy 2.txt")
 	if _, err := os.Stat(copy2); err != nil {
 		t.Fatalf("应生成 beta copy 2.txt：%v", err)
@@ -137,12 +140,12 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	if err := os.WriteFile(conflictDst, []byte("old-target"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.moveOrCopyFilePaths(nil, st, []string{renamed}, dstDir, false, false)
-	if h.app.FileConflictConfirm == nil {
+	panelfiles.MoveOrCopyFilePaths(&h.app.App, &h.app.panels.files, nil, st, []string{renamed}, dstDir, false, false)
+	if h.app.Overlays.FileConflictConfirm == nil {
 		t.Fatal("目标存在同名文件时应触发替换确认弹窗")
 	}
-	h.app.FileConflictConfirm = nil
-	h.app.moveOrCopyFilePaths(nil, st, []string{renamed}, dstDir, false, true)
+	h.app.Overlays.FileConflictConfirm = nil
+	panelfiles.MoveOrCopyFilePaths(&h.app.App, &h.app.panels.files, nil, st, []string{renamed}, dstDir, false, true)
 	gotBody, err := os.ReadFile(conflictDst)
 	if err != nil || string(gotBody) != "v1" {
 		t.Fatalf("确认替换后目标内容应为 v1，got=%q err=%v", gotBody, err)
@@ -163,7 +166,7 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.SelectedPath = dstDir
-	if !h.app.handleFilesDropCopy(st, []string{extFile}) {
+	if !panelfiles.HandleFilesDropCopy(&h.app.App, &h.app.panels.files, st, []string{extFile}) {
 		t.Fatal("外部拖入应复制文件进目标目录")
 	}
 	if _, err := os.Stat(filepath.Join(dstDir, "dropped.txt")); err != nil {
@@ -171,16 +174,16 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	}
 
 	// 永久删除确认后删除磁盘文件并联动关闭已打开的预览标签。
-	h.app.requestPermanentDeleteFiles(st, []string{renamed})
-	if h.app.FileDeleteConfirm == nil {
+	panelfiles.RequestPermanentDeleteFiles(&h.app.App, &h.app.panels.files, st, []string{renamed})
+	if h.app.Overlays.FileDeleteConfirm == nil {
 		t.Fatal("永久删除应打开确认弹窗")
 	}
-	h.app.confirmPermanentDeleteFiles(nil)
+	panelfiles.ConfirmPermanentDeleteFiles(&h.app.App, &h.app.panels.files, nil)
 	if _, err := os.Stat(renamed); !os.IsNotExist(err) {
 		t.Fatalf("确认永久删除后文件应消失：err=%v", err)
 	}
-	for _, tab := range h.app.PanelTabs {
-		if tab.Kind == panelPreview && tab.Preview != nil && filepath.Clean(tab.Preview.Path) == filepath.Clean(renamed) {
+	for _, tab := range h.app.Panels.PanelTabs {
+		if tab.Kind == state.PanelPreview && tab.Preview != nil && filepath.Clean(tab.Preview.Path) == filepath.Clean(renamed) {
 			t.Fatal("永久删除文件后应自动关闭对应已打开预览标签")
 		}
 	}
@@ -235,10 +238,10 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	}
 
 	// 2. Markdown 文件预览使用文档专用选项，不注册对话文件签（CodeLink / LinkIcon 均为 nil）。
-	h.app.openFilePreview(nil, outsideFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, outsideFile)
 	h.applyUntil("Markdown 预览加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
-		return tab != nil && tab.Preview != nil && tab.Preview.Mode == previewMarkdown
+		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewMarkdown
 	})
 	h.settle()
 	mdTab := h.app.ActivePanelTab()
@@ -253,16 +256,16 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	if mdTab.Preview.Ed != nil {
 		mdTab.Preview.Ed.SetScrollY(148)
 	}
-	saved := h.app.panelStateForSave(true, 420, h.app.PanelTabs, mdTab.Id)
+	saved := deskwin.PanelStateForSave(&h.app.App, true, 420, h.app.Panels.PanelTabs, mdTab.Id)
 	if len(saved.Tabs) != 1 || !saved.Tabs[0].ShowSource || saved.Tabs[0].Wrap == nil || *saved.Tabs[0].Wrap != false || saved.Tabs[0].ScrollY < 140 {
 		t.Fatalf("预览持久化应保存 showSource/wrap/scrollY，got=%+v", saved.Tabs)
 	}
-	h.app.Prefs.PanelSessions = map[string]savedPanelState{"s-restore": saved}
-	h.app.SessionPanels = map[string]*sessionPanelState{}
-	h.app.restoreSessionPanelState("s-restore")
+	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{"s-restore": saved}
+	h.app.Panels.SessionPanels = map[string]*state.SessionPanelState{}
+	deskwin.RestoreSessionPanelState(&h.app.App, &h.app.desktop.windows, "s-restore")
 	h.applyUntil("恢复预览加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
-		return tab != nil && tab.Preview != nil && tab.Preview.Mode == previewMarkdown
+		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewMarkdown
 	})
 	restored := h.app.ActivePanelTab().Preview
 	if !restored.ShowSource || restored.Wrap {
@@ -272,10 +275,10 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	// 4. 纯音频预览走 mygo/audio 流式解码并在关闭标签时安全清理句柄。
 	wavPath := filepath.Join(wsRoot, "tone.wav")
 	writeMinimalWAV(t, wavPath)
-	h.app.openFilePreview(nil, wavPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, wavPath)
 	h.applyUntil("音频预览加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
-		return tab != nil && tab.Preview != nil && tab.Preview.Mode == previewAudio
+		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewAudio
 	})
 	audioTab := h.app.ActivePanelTab()
 	if audioTab.Preview.AudioPlayer == nil {
@@ -295,10 +298,10 @@ func TestFileTreeCaseOnlyRenameAllowed(t *testing.T) {
 	if err := os.WriteFile(orig, []byte("case-test"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := &filesPanelState{RootPath: root}
-	h.app.startFilesRename(nil, st, orig)
+	st := &state.FilesPanelState{RootPath: root}
+	panelfiles.StartFilesRename(&h.app.App, &h.app.panels.files, nil, st, orig)
 	st.RenameDraft = "README.txt"
-	h.app.commitFilesRename(nil, st)
+	panelfiles.CommitFilesRename(&h.app.App, &h.app.panels.files, nil, st)
 	if st.RenamingPath != "" {
 		t.Fatalf("纯大小写重命名不应被误判冲突而卡在编辑态，renamingPath=%q", st.RenamingPath)
 	}
@@ -319,10 +322,10 @@ func TestFileTreeDragDownwardIntoSubdirWorks(t *testing.T) {
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	st := &filesPanelState{RootPath: root, DragActivePath: topFile, DragSourcePaths: []string{topFile}}
-	rows := []flatFileRow{
-		{Key: "node:" + topFile, Kind: flatFileNode, Node: &fileTreeNode{Path: topFile, Name: "a_top.txt", IsDir: false}},
-		{Key: "node:" + subDir, Kind: flatFileNode, Node: &fileTreeNode{Path: subDir, Name: "z_sub", IsDir: true}},
+	st := &state.FilesPanelState{RootPath: root, DragActivePath: topFile, DragSourcePaths: []string{topFile}}
+	rows := []panelfiles.FlatFileRow{
+		{Key: "node:" + topFile, Kind: panelfiles.FlatFileNode, Node: &state.FileTreeNode{Path: topFile, Name: "a_top.txt", IsDir: false}},
+		{Key: "node:" + subDir, Kind: panelfiles.FlatFileNode, Node: &state.FileTreeNode{Path: subDir, Name: "z_sub", IsDir: true}},
 	}
 	frameRects := map[string]ui.Rect{
 		topFile: {X: 10, Y: 40, W: 220, H: 26},
@@ -330,7 +333,7 @@ func TestFileTreeDragDownwardIntoSubdirWorks(t *testing.T) {
 	}
 
 	// 1. 向下拖到位于起点下方的 z_sub 目录，完整 frameRects 必须命中 z_sub。
-	h.app.finalizeFileTreeDrag(nil, st, rows, frameRects, fileTreeDragSample{
+	panelfiles.FinalizeFileTreeDrag(&h.app.App, &h.app.panels.files, nil, st, rows, frameRects, panelfiles.FileTreeDragSample{
 		ActiveRendered: true, Held: true, PtrX: 80, PtrY: 80,
 	})
 	if st.DragHoverDir != subDir {
@@ -338,7 +341,7 @@ func TestFileTreeDragDownwardIntoSubdirWorks(t *testing.T) {
 	}
 
 	// 2. 水平拖出文件面板边界，应立即清空 dragHoverDir。
-	h.app.finalizeFileTreeDrag(nil, st, rows, frameRects, fileTreeDragSample{
+	panelfiles.FinalizeFileTreeDrag(&h.app.App, &h.app.panels.files, nil, st, rows, frameRects, panelfiles.FileTreeDragSample{
 		ActiveRendered: true, Held: true, PtrX: 400, PtrY: 80,
 	})
 	if st.DragHoverDir != "" {
@@ -346,10 +349,10 @@ func TestFileTreeDragDownwardIntoSubdirWorks(t *testing.T) {
 	}
 
 	// 3. 重新对准 z_sub 并松手，应实际将文件移入 z_sub 且清空拖拽态。
-	h.app.finalizeFileTreeDrag(nil, st, rows, frameRects, fileTreeDragSample{
+	panelfiles.FinalizeFileTreeDrag(&h.app.App, &h.app.panels.files, nil, st, rows, frameRects, panelfiles.FileTreeDragSample{
 		ActiveRendered: true, Held: true, PtrX: 80, PtrY: 80,
 	})
-	h.app.finalizeFileTreeDrag(nil, st, rows, frameRects, fileTreeDragSample{
+	panelfiles.FinalizeFileTreeDrag(&h.app.App, &h.app.panels.files, nil, st, rows, frameRects, panelfiles.FileTreeDragSample{
 		ActiveRendered: true, Held: false, Ended: true,
 	})
 	if st.DragActivePath != "" || st.DragHoverDir != "" {
@@ -377,10 +380,10 @@ func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.openFilePreview(nil, bigLog)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, bigLog)
 	h.applyUntil("大日志首段预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
-		return tab != nil && tab.Preview != nil && tab.Preview.Mode == previewCode && tab.Preview.TextTruncated
+		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode && tab.Preview.TextTruncated
 	})
 	h.settle()
 	tab := h.app.ActivePanelTab()
@@ -396,7 +399,7 @@ func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
 	}
 	h.applyUntil("大日志尾段预览加载完", func() bool {
 		cur := h.app.ActivePanelTab()
-		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode && cur.Preview.TextSlice == state.PreviewSliceTail
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewCode && cur.Preview.TextSlice == state.PreviewSliceTail
 	})
 	h.settle()
 	if !strings.Contains(h.app.ActivePanelTab().Preview.Text, "LOG-TAIL-FINAL") || !h.tester.HasText(locales.PreviewLargeTextShowHead()) {
@@ -418,7 +421,7 @@ func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
 	}
 	h.applyUntil("末尾模式刷新加载完", func() bool {
 		cur := h.app.ActivePanelTab()
-		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode &&
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewCode &&
 			cur.Preview.TextSlice == state.PreviewSliceTail && strings.Contains(cur.Preview.Text, "LOG-TAIL-REFRESHED")
 	})
 	h.settle()
@@ -428,7 +431,7 @@ func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
 	}
 	h.applyUntil("大日志完整加载完成", func() bool {
 		cur := h.app.ActivePanelTab()
-		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode && !cur.Preview.TextTruncated
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewCode && !cur.Preview.TextTruncated
 	})
 	h.settle()
 	if !strings.Contains(h.app.ActivePanelTab().Preview.Text, "LOG-HEAD-START") || !strings.Contains(h.app.ActivePanelTab().Preview.Text, "LOG-TAIL-REFRESHED") {
@@ -440,10 +443,10 @@ func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
 	if err := os.WriteFile(bigMD, []byte("# Huge\n"+sb.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.openFilePreview(nil, bigMD)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, bigMD)
 	h.applyUntil("大 Markdown 源码窗口加载完", func() bool {
 		cur := h.app.ActivePanelTab()
-		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode && cur.Preview.TextTruncated
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewCode && cur.Preview.TextTruncated
 	})
 	h.settle()
 	if err := h.tester.Click(locales.PreviewLargeTextLoadFull()); err != nil {
@@ -451,10 +454,10 @@ func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
 	}
 	h.applyUntil("大 Markdown 全量源码加载完", func() bool {
 		cur := h.app.ActivePanelTab()
-		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewCode && !cur.Preview.TextTruncated
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewCode && !cur.Preview.TextTruncated
 	})
 	h.settle()
-	if h.app.ActivePanelTab().Preview.Mode != previewCode {
+	if h.app.ActivePanelTab().Preview.Mode != state.PreviewCode {
 		t.Fatalf("超过 4 MiB 的 Markdown 完整加载后仍应保持 previewCode 源码模式，实际=%v", h.app.ActivePanelTab().Preview.Mode)
 	}
 
@@ -469,10 +472,10 @@ func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
 	if err := os.WriteFile(bigImg, pngBuf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.openFilePreview(nil, bigImg)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, bigImg)
 	h.applyUntil("高分大图降采样加载完", func() bool {
 		cur := h.app.ActivePanelTab()
-		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewImage
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewImage
 	})
 	h.settle()
 	imgSt := h.app.ActivePanelTab().Preview
@@ -489,10 +492,10 @@ func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
 	if err := os.WriteFile(brokenJPG, []byte("not-a-jpeg"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.openFilePreview(nil, brokenJPG)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, brokenJPG)
 	h.applyUntil("损坏图片进入回退态", func() bool {
 		cur := h.app.ActivePanelTab()
-		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewBinary
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewBinary
 	})
 	h.settle()
 	if h.app.ActivePanelTab().Preview.FallbackReason != state.PreviewFallbackImageDecodeFailed {
@@ -507,10 +510,10 @@ func TestPreviewLargeFilesAndFallbackCategories(t *testing.T) {
 	if err := os.WriteFile(binFile, []byte{0x00, 0x01, 0x02, 0xff}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.openFilePreview(nil, binFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, binFile)
 	h.applyUntil("二进制文件进入回退态", func() bool {
 		cur := h.app.ActivePanelTab()
-		return cur != nil && cur.Preview != nil && cur.Preview.Mode == previewBinary
+		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewBinary
 	})
 	h.settle()
 	if h.app.ActivePanelTab().Preview.FallbackReason != state.PreviewFallbackBinary || !h.tester.HasText("二进制文件") {

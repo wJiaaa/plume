@@ -130,7 +130,7 @@ func (a *view) handleFileTreeShortcuts(c *ui.Context, st *state.FilesPanelState,
 				a.loadFileTreeDir(st, n, nil)
 			}
 		} else {
-			a.Bus.OpenFilePreview(c, n.Path)
+			a.host.OpenFilePreview(c, n.Path)
 		}
 	} else if row.Shortcut(0, ui.KeyF2) {
 		a.startFilesRename(c, st, n.Path)

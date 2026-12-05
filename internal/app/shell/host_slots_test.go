@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit/pane"
@@ -177,7 +178,7 @@ func registerHostSlotTestPlugin(t *testing.T, a *state.App, plug stateplugins.Bu
 	if err := reg.ActivateAll(func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("ActivateAll failed: %v", err)
 	}
-	a.AgentRuntime.Plugins = reg
+	a.RT.Plugins = reg
 	return reg
 }
 
@@ -190,7 +191,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	now := time.Now().UnixMilli()
 	s1 := seedTestSession(t, h, "会话甲", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "你好甲"}}, Timestamp: now - 2000}})
 	s2 := seedTestSession(t, h, "会话乙", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "你好乙"}}, Timestamp: now - 1000}})
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 
 	// 1. InterceptSidebarClick：Cmd+Click 拦截短路，不切换 CurrentID。
@@ -203,7 +204,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	}
 
 	// 2. SidebarMenuOpenIn 注入与点击执行。
-	h.app.openSessionMenuAtAnchor(s2.ID, "sess-"+s2.ID)
+	sidebarsess.OpenSessionMenuAtAnchor(&h.app.App, s2.ID, "sess-"+s2.ID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
 	h.settle()
 	if plug.lastMenuReq.InTitleBar {
@@ -220,14 +221,14 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	// 3. CmdKEntries 合并、关键字检索与点击执行。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	h.app.CmdKQuery = "host-slot-split"
+	h.app.Overlays.CmdKQuery = "host-slot-split"
 	h.tester.Frame()
 	if err := h.tester.Click("切换双屏布局"); err != nil {
 		t.Fatalf("Cmd+K 未命中插件命令条目：%v", err)
 	}
 	h.settle()
-	if plug.cmdKHits != 1 || h.app.CmdKOpen {
-		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：hits=%d open=%v", plug.cmdKHits, h.app.CmdKOpen)
+	if plug.cmdKHits != 1 || h.app.Overlays.CmdKOpen {
+		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：hits=%d open=%v", plug.cmdKHits, h.app.Overlays.CmdKOpen)
 	}
 
 	// 4. HandleGlobalShortcut 派发及模态弹窗门控。
@@ -236,14 +237,14 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	if plug.shortcutHits != 1 {
 		t.Fatalf("Cmd+\\ 应派发到插件 HandleGlobalShortcut，got=%d", plug.shortcutHits)
 	}
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyBackslash)
 	h.settle()
 	if plug.shortcutHits != 1 {
 		t.Fatalf("设置弹窗打开时应门控插件全局快捷键，got=%d", plug.shortcutHits)
 	}
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 }
 
@@ -256,7 +257,7 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	now := time.Now().UnixMilli()
 	s1 := seedTestSession(t, h, "左屏标题", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "左边内容唯一标"}}, Timestamp: now - 2000}})
 	s2 := seedTestSession(t, h, "右屏标题", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "右边内容唯一标"}}, Timestamp: now - 1000}})
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载左屏会话", func() bool {
 		v := h.app.Views[s1.ID]
 		return v != nil && !v.Loading
@@ -267,8 +268,8 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 
 	// 激活 StageLayoutContributor，验证左右两屏同时渲染（含副屏冷加载）、columnSig 更新与 macOS 隐藏单会话标题。
 	h.app.EnsurePanes()
-	h.app.Panes.OpenSecondary(s2.ID)
-	h.app.Panes.SetActive(pane.PrimaryID)
+	h.app.Composer.Panes.OpenSecondary(s2.ID)
+	h.app.Composer.Panes.SetActive(pane.PrimaryID)
 	plug.stageActive = true
 	plug.leftSID = s1.ID
 	plug.rightSID = s2.ID
@@ -301,10 +302,10 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	}
 
 	// 热停用插件后平滑回退单屏并恢复单会话渲染。
-	if err := h.app.AgentRuntime.Plugins.SetEnabled(plug.id, false, func(string) stateplugins.HostContext { return nil }); err != nil {
+	if err := h.app.RT.Plugins.SetEnabled(plug.id, false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("热停用插件失败: %v", err)
 	}
-	h.app.Panes.ClosePane(pane.SecondaryID)
+	h.app.Composer.Panes.ClosePane(pane.SecondaryID)
 	h.settle()
 	if h.tester.HasText("STAGE-LEFT-HEADER") || h.tester.HasText("STAGE-RIGHT-HEADER") {
 		t.Fatalf("停用舞台插件后应回退单屏，不应残留分屏头：%q", h.tester.Texts())
@@ -325,34 +326,34 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	s2 := seedTestSession(t, h, "会话二", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "2"}}, Timestamp: now - 2000}})
 	s3 := seedTestSession(t, h, "会话三", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "3"}}, Timestamp: now - 1000}})
 
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 
 	// 为 s1 打开右侧面板状态，为 s2 预设关闭面板状态，验证原地切焦会同步保存/恢复各自右侧面板。
-	h.app.PanelOpen = true
-	h.app.PanelTabs = []*state.PanelTab{{Id: 101, Kind: state.PanelStart}}
-	h.app.ActivePanelTabID = 101
-	h.app.SessionPanels[s2.ID] = &state.SessionPanelState{Open: false}
+	h.app.Panels.PanelOpen = true
+	h.app.Panels.PanelTabs = []*state.PanelTab{{Id: 101, Kind: state.PanelStart}}
+	h.app.Panels.ActivePanelTabID = 101
+	h.app.Panels.SessionPanels[s2.ID] = &state.SessionPanelState{Open: false}
 
 	h.app.EnsurePanes()
-	h.app.Panes.OpenSecondary(s2.ID)
-	h.app.Panes.SetActive(pane.PrimaryID)
+	h.app.Composer.Panes.OpenSecondary(s2.ID)
+	h.app.Composer.Panes.SetActive(pane.PrimaryID)
 
 	// 1. openSession(s2) 命中另一分屏：原地切焦而不破坏分屏、不重复打开 s2、同步面板并广播 EventPaneFocusChanged。
-	h.app.openSession(s2.ID)
-	if !h.app.Panes.IsSplit() {
+	h.app.sessions.OpenSession(s2.ID)
+	if !h.app.Composer.Panes.IsSplit() {
 		t.Fatal("命中另一分屏时不应破坏双分屏状态")
 	}
-	if h.app.Panes.Primary.SessionID != s1.ID || h.app.Panes.Secondary.SessionID != s2.ID {
-		t.Fatalf("两屏会话应保持各自原地不重复：primary=%q secondary=%q", h.app.Panes.Primary.SessionID, h.app.Panes.Secondary.SessionID)
+	if h.app.Composer.Panes.Primary.SessionID != s1.ID || h.app.Composer.Panes.Secondary.SessionID != s2.ID {
+		t.Fatalf("两屏会话应保持各自原地不重复：primary=%q secondary=%q", h.app.Composer.Panes.Primary.SessionID, h.app.Composer.Panes.Secondary.SessionID)
 	}
-	if h.app.Panes.ActiveID != pane.SecondaryID || h.app.CurrentID != s2.ID {
-		t.Fatalf("激活窗格与 CurrentID 应切到副屏 s2：active=%q current=%q", h.app.Panes.ActiveID, h.app.CurrentID)
+	if h.app.Composer.Panes.ActiveID != pane.SecondaryID || h.app.CurrentID != s2.ID {
+		t.Fatalf("激活窗格与 CurrentID 应切到副屏 s2：active=%q current=%q", h.app.Composer.Panes.ActiveID, h.app.CurrentID)
 	}
-	if saved := h.app.SessionPanels[s1.ID]; saved == nil || !saved.Open {
+	if saved := h.app.Panels.SessionPanels[s1.ID]; saved == nil || !saved.Open {
 		t.Fatalf("切焦前应保存 s1 的面板开启态，实际 %+v", saved)
 	}
-	if h.app.PanelOpen {
+	if h.app.Panels.PanelOpen {
 		t.Fatal("切焦后应恢复 s2 的面板关闭态")
 	}
 	plug.mu.Lock()
@@ -369,18 +370,18 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	}
 
 	// 2. 在非空白激活窗格（当前 Secondary = s2）切往两屏之外的 s3：仅替换当前激活窗格，Primary(s1) 保持不动。
-	h.app.openSession(s3.ID)
-	if !h.app.Panes.IsSplit() || h.app.Panes.Primary.SessionID != s1.ID || h.app.Panes.Secondary.SessionID != s3.ID {
-		t.Fatalf("切往第三会话应仅替换当前激活窗格：split=%v primary=%q secondary=%q", h.app.Panes.IsSplit(), h.app.Panes.Primary.SessionID, h.app.Panes.Secondary.SessionID)
+	h.app.sessions.OpenSession(s3.ID)
+	if !h.app.Composer.Panes.IsSplit() || h.app.Composer.Panes.Primary.SessionID != s1.ID || h.app.Composer.Panes.Secondary.SessionID != s3.ID {
+		t.Fatalf("切往第三会话应仅替换当前激活窗格：split=%v primary=%q secondary=%q", h.app.Composer.Panes.IsSplit(), h.app.Composer.Panes.Primary.SessionID, h.app.Composer.Panes.Secondary.SessionID)
 	}
 
 	// 3. 当前激活窗格为空白页（""）时切往两屏之外的 s2：自动收起分屏并在单屏打开 s2。
-	h.app.openSession("")
-	if !h.app.Panes.IsSplit() || h.app.CurrentID != "" || h.app.Panes.Primary.SessionID != s1.ID {
-		t.Fatalf("在激活窗格新建空白对话应保持另一屏不变：split=%v cur=%q primary=%q", h.app.Panes.IsSplit(), h.app.CurrentID, h.app.Panes.Primary.SessionID)
+	h.app.sessions.OpenSession("")
+	if !h.app.Composer.Panes.IsSplit() || h.app.CurrentID != "" || h.app.Composer.Panes.Primary.SessionID != s1.ID {
+		t.Fatalf("在激活窗格新建空白对话应保持另一屏不变：split=%v cur=%q primary=%q", h.app.Composer.Panes.IsSplit(), h.app.CurrentID, h.app.Composer.Panes.Primary.SessionID)
 	}
-	h.app.openSession(s2.ID)
-	if h.app.Panes.IsSplit() || h.app.CurrentID != s2.ID || h.app.Panes.Primary.SessionID != s2.ID {
-		t.Fatalf("空白激活窗格切往外部会话应自动收起分屏：split=%v cur=%q primary=%q", h.app.Panes.IsSplit(), h.app.CurrentID, h.app.Panes.Primary.SessionID)
+	h.app.sessions.OpenSession(s2.ID)
+	if h.app.Composer.Panes.IsSplit() || h.app.CurrentID != s2.ID || h.app.Composer.Panes.Primary.SessionID != s2.ID {
+		t.Fatalf("空白激活窗格切往外部会话应自动收起分屏：split=%v cur=%q primary=%q", h.app.Composer.Panes.IsSplit(), h.app.CurrentID, h.app.Composer.Panes.Primary.SessionID)
 	}
 }

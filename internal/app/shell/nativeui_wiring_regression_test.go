@@ -20,21 +20,21 @@ func TestNativeUIBusSaveSerialAndSendRejectToast(t *testing.T) {
 	}
 
 	for i := 1; i <= 25; i++ {
-		h.app.Bus.SaveNativeUIState(sum.ID, "seq:2:idx:0", json.RawMessage(fmt.Sprintf(`{"values":{"n":%d}}`, i)))
+		h.app.chat.markdown.SaveNativeUIState(sum.ID, "seq:2:idx:0", json.RawMessage(fmt.Sprintf(`{"values":{"n":%d}}`, i)))
 	}
-	h.app.TurnWG.Wait()
+	h.app.RT.FlushDB()
 
 	loaded, err := h.store.LoadNativeUIStates(ctx, sum.ID)
 	if err != nil {
 		t.Fatalf("LoadNativeUIStates: %v", err)
 	}
 	if got := string(loaded["seq:2:idx:0"]); got != `{"values":{"n":25}}` {
-		t.Fatalf("经 Bus.SaveNativeUIState 串行写入最终值不符：got=%s", got)
+		t.Fatalf("经 SaveNativeUIState 串行写入最终值不符：got=%s", got)
 	}
 
 	h.app.Views[sum.ID] = &state.SessionView{Id: sum.ID, Loading: true}
 	h.app.PendingToasts = nil
-	if ok := h.app.Bus.SendNativeUIMessage(nil, sum.ID, "seq:2:idx:0", "提交", "提交"); ok {
+	if ok := h.app.chat.markdown.SendNativeUIMessage(nil, sum.ID, "seq:2:idx:0", "提交", "提交"); ok {
 		t.Fatal("加载中发送原生界面消息应返回 false")
 	}
 	if len(h.app.PendingToasts) == 0 {

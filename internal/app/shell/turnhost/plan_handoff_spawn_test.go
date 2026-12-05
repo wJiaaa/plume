@@ -3,8 +3,11 @@ package turnhost
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent/workflow"
@@ -32,8 +35,14 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 		Content: []llm.Content{{Type: "tool_use", ID: "call-submit-plan-fallback", Name: "submit_plan"}},
 	})
 
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir:  t.TempDir(),
+		Store:    store,
+		Dispatch: func(fn func()) { fn() },
+	})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
-		Store:     store,
+		RT:        rt,
 		CurrentID: origin.ID,
 		Models: []state.ComposerModel{
 			{Id: "p/m1", ProviderID: "p", ModelID: "m1", Name: "M1"},
@@ -43,10 +52,9 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 		Sessions: []session.Summary{origin},
 		Views:    map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 	}
-	a.Update = func(fn func()) { fn() }
 
 	var startedIDs []string
-	launcher := BuildPlanSessionLauncher(a, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+	launcher := BuildPlanSessionLauncher(a, nil, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
 		startedIDs = append(startedIDs, view.Id)
 	})
 
@@ -75,7 +83,7 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 	if got1.Model != "p/m2" || got1.ThinkingEffort != "high" || got1.Title != "执行计划 A" {
 		t.Fatalf("unexpected model/effort/title: %+v", got1)
 	}
-	sibState := a.AgentRuntime.SpawnedReports.SiblingWaitState(origin.ID)
+	sibState := a.RT.SpawnedReports.SiblingWaitState(origin.ID)
 	if len(sibState.Active) != 1 || sibState.Active[0].SessionID != id1 {
 		t.Fatalf("plan handoff session must register in SpawnedReports: %+v", sibState)
 	}
@@ -119,5 +127,131 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 	}
 	if len(startedIDs) != 3 {
 		t.Fatalf("expected 3 started handoff turns, got %d", len(startedIDs))
+	}
+}
+
+func TestPlanSessionLauncherCancelTimingAtomicOwnership(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	origin, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		CWD: t.TempDir(), Title: "Origin", Model: "p/m1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 场景 1：UI 回调排队期间 ctx 取消 -> 取消方先抢占并立即删库，随后排队的 UI 回调绝不得注册视图或启动回合。
+	queuedUI := make(chan func(), 4)
+	rt1 := state.NewRuntime(state.RuntimeOptions{
+		DataDir:  t.TempDir(),
+		Store:    store,
+		Dispatch: func(fn func()) { queuedUI <- fn },
+	})
+	t.Cleanup(func() { rt1.Close(time.Second, nil, nil) })
+	a1 := &state.App{
+		RT:        rt1,
+		CurrentID: origin.ID,
+		Models:    []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
+		Sessions:  []session.Summary{origin},
+		Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
+	}
+	var started1 atomic.Int32
+	launcher1 := BuildPlanSessionLauncher(a1, nil, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+		started1.Add(1)
+	})
+
+	reqCtx1, cancel1 := context.WithCancel(ctx)
+	resCh1 := make(chan error, 1)
+	go func() {
+		_, lErr := launcher1(reqCtx1, workflow.PlanHandoffRequest{SourceSessionID: origin.ID, Title: "Canceled", Prompt: "go"})
+		resCh1 <- lErr
+	}()
+	var uiCb func()
+	select {
+	case uiCb = <-queuedUI:
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待计划移交 UI 回调入队超时")
+	}
+	cancel1()
+	select {
+	case lErr := <-resCh1:
+		if !errors.Is(lErr, context.Canceled) {
+			t.Fatalf("排队期取消应返回 context.Canceled，got=%v", lErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("取消后 launcher 未及时返回")
+	}
+	// 回放迟到的 UI 回调：必须直接退出，不增会话、不建视图、不启轮。
+	uiCb()
+	if started1.Load() != 0 || len(a1.Sessions) != 1 || len(a1.Views) != 1 {
+		t.Fatalf("已取消移交的迟到 UI 回调不得启动回合或污染视图：started=%d sessions=%d views=%d", started1.Load(), len(a1.Sessions), len(a1.Views))
+	}
+	if all, _ := store.List(ctx); len(all) != 1 {
+		t.Fatalf("已取消移交的新会话应已从数据库删除，剩余=%d", len(all))
+	}
+
+	// 场景 2：UI 已抢占提交权并在 OpenSession 期间发生 ctx 取消 -> 后台取消方必须等待 UI 移交结果且绝不删库。
+	enteredOpen := make(chan struct{})
+	releaseOpen := make(chan struct{})
+	rt2 := state.NewRuntime(state.RuntimeOptions{
+		DataDir: t.TempDir(),
+		Store:   store,
+		Dispatch: func(fn func()) {
+			go fn()
+		},
+	})
+	t.Cleanup(func() { rt2.Close(time.Second, nil, nil) })
+	a2 := &state.App{
+		RT:        rt2,
+		CurrentID: origin.ID,
+		Models:    []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
+		Sessions:  []session.Summary{origin},
+		Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
+	}
+	var started2 atomic.Int32
+	host2 := &Host{
+		OpenSession: func(id string) {
+			close(enteredOpen)
+			<-releaseOpen
+			a2.CurrentID = id
+		},
+	}
+	launcher2 := BuildPlanSessionLauncher(a2, host2, func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+		started2.Add(1)
+	})
+
+	reqCtx2, cancel2 := context.WithCancel(ctx)
+	type handoffRes struct {
+		id  string
+		err error
+	}
+	resCh2 := make(chan handoffRes, 1)
+	go func() {
+		id, lErr := launcher2(reqCtx2, workflow.PlanHandoffRequest{SourceSessionID: origin.ID, Title: "Committed", Prompt: "go"})
+		resCh2 <- handoffRes{id: id, err: lErr}
+	}()
+	select {
+	case <-enteredOpen:
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待 UI 进入提交阶段超时")
+	}
+	// UI 已进入提交期后取消 ctx，放行提交完成。
+	cancel2()
+	close(releaseOpen)
+	var r2 handoffRes
+	select {
+	case r2 = <-resCh2:
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待已提交移交收敛超时")
+	}
+	if r2.err != nil || r2.id == "" || started2.Load() != 1 {
+		t.Fatalf("UI 已抢占提交权时移交必须完成而非边启动边失败：res=%+v started=%d", r2, started2.Load())
+	}
+	if _, err := store.Get(ctx, r2.id); err != nil {
+		t.Fatalf("已启动的移交会话绝不得被后台取消方误删：%v", err)
 	}
 }

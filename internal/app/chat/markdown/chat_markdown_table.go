@@ -62,9 +62,9 @@ func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx in
 	}
 	var tableKey string
 	wrapped := false
-	if len(a.MdTableWrap) > 0 {
+	if len(a.Composer.MdTableWrap) > 0 {
 		tableKey = formatTableKey()
-		wrapped = a.MdTableWrap[tableKey]
+		wrapped = a.Composer.MdTableWrap[tableKey]
 	}
 	reduced := a.ReduceMotion(c)
 	streaming := markdown.StreamingActive(c)
@@ -319,10 +319,10 @@ func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx in
 					Tone:     kit.IconToneMuted,
 					Active:   wrapped,
 					OnClick: func() {
-						if a.MdTableWrap == nil {
-							a.MdTableWrap = map[string]bool{}
+						if a.Composer.MdTableWrap == nil {
+							a.Composer.MdTableWrap = map[string]bool{}
 						}
-						a.MdTableWrap[tableKey] = !wrapped
+						a.Composer.MdTableWrap[tableKey] = !wrapped
 					},
 				})
 			})

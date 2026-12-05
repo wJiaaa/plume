@@ -38,12 +38,12 @@ func activeTabInSessionPanel(st *state.SessionPanelState) *state.PanelTab {
 
 // activePanelAtPoint 返回命中坐标 (x, y) 的面板当前激活标签及其外框矩形（兼容单屏全局面板与双分屏各自面板）。
 func (a *view) activePanelAtPoint(x, y float32) (*state.PanelTab, ui.Rect) {
-	if a.Panes.IsSplit() && a.SessionPanels != nil {
+	if a.Composer.Panes.IsSplit() && a.Panels.SessionPanels != nil {
 		for _, vp := range a.VisiblePanes() {
 			if vp == nil {
 				continue
 			}
-			st := a.SessionPanels[vp.SessionID]
+			st := a.Panels.SessionPanels[vp.SessionID]
 			if st == nil || !st.Open || !rectContainsPoint(st.PanelRect, x, y) {
 				continue
 			}
@@ -52,26 +52,26 @@ func (a *view) activePanelAtPoint(x, y float32) (*state.PanelTab, ui.Rect) {
 			}
 		}
 	}
-	if a.PanelOpen && rectContainsPoint(a.PanelRect, x, y) {
-		return a.ActivePanelTab(), a.PanelRect
+	if a.Panels.PanelOpen && rectContainsPoint(a.Panels.PanelRect, x, y) {
+		return a.ActivePanelTab(), a.Panels.PanelRect
 	}
 	return nil, ui.Rect{}
 }
 
 func (a *view) dispatchAttachToPane(target *state.ChatPane, paths []string) {
 	if target != nil && !target.IsChild() && !target.IsPopout() {
-		a.TargetPaneID = target.ID
-		a.TargetSessionID = target.SessionID
-		if a.Panes.PaneByID(target.ID) != nil {
-			a.Panes.SetActive(target.ID)
+		a.Overlays.TargetPaneID = target.ID
+		a.Overlays.TargetSessionID = target.SessionID
+		if a.Composer.Panes.PaneByID(target.ID) != nil {
+			a.Composer.Panes.SetActive(target.ID)
 		}
 	}
-	if a.Bus.AttachFilePathsFor != nil {
-		a.Bus.AttachFilePathsFor(target, paths)
+	if a.host.AttachFilePathsFor != nil {
+		a.host.AttachFilePathsFor(target, paths)
 		return
 	}
-	if a.Bus.AttachFilePaths != nil {
-		a.Bus.AttachFilePaths(paths)
+	if a.host.AttachFilePaths != nil {
+		a.host.AttachFilePaths(paths)
 	}
 }
 
@@ -93,8 +93,8 @@ func (a *view) dispatchFileDrop(paths []string, x, y float32) {
 		case state.PanelTerminal:
 			if tab.Term != nil && !tab.Exited {
 				quoted := ""
-				if a.Bus.QuoteTerminalPaths != nil {
-					quoted = a.Bus.QuoteTerminalPaths(tab, paths)
+				if a.host.QuoteTerminalPaths != nil {
+					quoted = a.host.QuoteTerminalPaths(tab, paths)
 				} else {
 					quoted = QuotePathsForShell(paths, runtime.GOOS == "windows")
 				}
@@ -123,10 +123,10 @@ func (a *view) handleFilesPanelExternalDrop(st *state.FilesPanelState, paths []s
 	if st == nil || st.RootPath == "" || len(paths) == 0 {
 		return false
 	}
-	if a.FilesDropHandler != nil {
-		return a.FilesDropHandler(st, paths)
+	if a.Panels.FilesDropHandler != nil {
+		return a.Panels.FilesDropHandler(st, paths)
 	}
-	return a.Bus.HandleFilesDropCopy(st, paths)
+	return a.host.HandleFilesDropCopy != nil && a.host.HandleFilesDropCopy(st, paths)
 }
 
 // quotePathsForShell 按目标平台 shell 规则转义路径并以空格拼接（末尾保留空格不自动回车）。

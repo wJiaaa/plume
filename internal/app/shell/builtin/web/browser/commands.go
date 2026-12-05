@@ -67,8 +67,8 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Icon:     icons.Settings,
 			Run: func(c *ui.Context) {
 				if p.app != nil {
-					p.app.SettingsSection = state.SecBrowser
-					p.app.SettingsOpen = true
+					p.app.Settings.SettingsSection = state.SecBrowser
+					p.app.Settings.SettingsOpen = true
 					if c != nil {
 						c.Invalidate()
 					}
@@ -108,12 +108,12 @@ func (p *Plugin) isBrowserPanelFocusedOrActive() bool {
 	if p.app == nil {
 		return false
 	}
-	if p.app.PanelOpen {
+	if p.app.Panels.PanelOpen {
 		if active := p.app.ActivePanelTab(); active != nil && string(active.Kind) == domain.PanelKind {
 			return true
 		}
 	}
-	for _, pw := range p.app.PanelWindows {
+	for _, pw := range p.app.Panels.PanelWindows {
 		if pw != nil && !pw.Closing && pw.Tab != nil && string(pw.Tab.Kind) == domain.PanelKind && pw.Win != nil && pw.Win.IsFocused() {
 			return true
 		}
@@ -125,7 +125,7 @@ func (p *Plugin) focusedBrowserPopoutSession() string {
 	if p.app == nil {
 		return ""
 	}
-	for _, pw := range p.app.PanelWindows {
+	for _, pw := range p.app.Panels.PanelWindows {
 		if pw != nil && !pw.Closing && pw.Tab != nil && string(pw.Tab.Kind) == domain.PanelKind && pw.Win != nil && pw.Win.IsFocused() {
 			return strings.TrimSpace(pw.OwnerSessionID)
 		}
@@ -139,11 +139,9 @@ func (p *Plugin) startNewBlankTab(c *ui.Context, sessionID string) {
 		sid = p.app.ActiveSessionID()
 	}
 	p.ensurePanelOpen(sid)
-	p.uiMu.Lock()
 	p.addrDrafts[sid] = ""
 	p.addrFocused[sid] = true
 	p.pendingNewTab[sid] = true
-	p.uiMu.Unlock()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -167,7 +165,7 @@ func findOpenBrowserPopout(a *state.App, kind state.PanelTabKind, sid string) *s
 	}
 	sid = strings.TrimSpace(sid)
 	var fallback *state.PanelPopoutWindow
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw == nil || pw.Closing || pw.Tab == nil || pw.Tab.Kind != kind {
 			continue
 		}
@@ -209,22 +207,22 @@ func (p *Plugin) ensurePanelOpen(sessionID string) {
 	}
 	if existing := a.FindPanelTabByKind(kind); existing != nil {
 		a.DropActiveStartTab()
-		a.PanelOpen = true
-		a.ActivePanelTabID = existing.Id
-		if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-			a.Bus.SyncCurrentSessionPanelPersistence()
+		a.Panels.PanelOpen = true
+		a.Panels.ActivePanelTabID = existing.Id
+		if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+			p.shellHost.SyncCurrentSessionPanelPersistence()
 		}
 		return
 	}
-	a.NextPanelTabID++
+	a.Panels.NextPanelTabID++
 	tab := &state.PanelTab{
-		Id:    a.NextPanelTabID,
+		Id:    a.Panels.NextPanelTabID,
 		Kind:  kind,
 		Title: locales.In("").BrowserPanelTitle(),
 	}
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	a.InsertPanelTab(tab)
-	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-		a.Bus.SyncCurrentSessionPanelPersistence()
+	if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
 }

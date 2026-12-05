@@ -74,8 +74,8 @@ func (a *view) archivedGroupKeyFor(s session.Summary) string {
 
 func (a *view) archivedSessionsCached(query, projectFilter string) (allCount int, filtered []session.Summary) {
 	sig := archivedSessionsSignature(a.Sessions, a.Projects, query, projectFilter)
-	if a.ArchivedCacheValid && a.ArchivedCacheSig == sig && a.ArchivedCacheCount == len(a.Sessions) {
-		return a.ArchivedAllCount, a.ArchivedFiltered
+	if a.Settings.ArchivedCacheValid && a.Settings.ArchivedCacheSig == sig && a.Settings.ArchivedCacheCount == len(a.Sessions) {
+		return a.Settings.ArchivedAllCount, a.Settings.ArchivedFiltered
 	}
 	allArchived := make([]session.Summary, 0)
 	for _, s := range a.Sessions {
@@ -94,12 +94,12 @@ func (a *view) archivedSessionsCached(query, projectFilter string) (allCount int
 		}
 		matched = append(matched, s)
 	}
-	a.ArchivedCacheValid = true
-	a.ArchivedCacheSig = sig
-	a.ArchivedCacheCount = len(a.Sessions)
-	a.ArchivedAllCount = len(allArchived)
-	a.ArchivedFiltered = matched
-	return a.ArchivedAllCount, a.ArchivedFiltered
+	a.Settings.ArchivedCacheValid = true
+	a.Settings.ArchivedCacheSig = sig
+	a.Settings.ArchivedCacheCount = len(a.Sessions)
+	a.Settings.ArchivedAllCount = len(allArchived)
+	a.Settings.ArchivedFiltered = matched
+	return a.Settings.ArchivedAllCount, a.Settings.ArchivedFiltered
 }
 
 func (a *view) buildArchivedGroups(items []session.Summary, m locales.Messages) []archivedProjectGroup {
@@ -126,16 +126,16 @@ func (a *view) buildArchivedGroups(items []session.Summary, m locales.Messages) 
 }
 
 func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messages) {
-	if a.ArchivedProjectFilter != "" && a.ArchivedProjectFilter != archivedLooseGroupKey {
-		if pr, _ := a.FindProject(a.ArchivedProjectFilter); pr == nil {
-			a.ArchivedProjectFilter = ""
+	if a.Settings.ArchivedProjectFilter != "" && a.Settings.ArchivedProjectFilter != archivedLooseGroupKey {
+		if pr, _ := a.FindProject(a.Settings.ArchivedProjectFilter); pr == nil {
+			a.Settings.ArchivedProjectFilter = ""
 		}
 	}
-	query := strings.ToLower(strings.TrimSpace(a.ArchivedQuery))
-	allArchivedCount, archived := a.archivedSessionsCached(query, a.ArchivedProjectFilter)
+	query := strings.ToLower(strings.TrimSpace(a.Settings.ArchivedQuery))
+	allArchivedCount, archived := a.archivedSessionsCached(query, a.Settings.ArchivedProjectFilter)
 	groups := a.buildArchivedGroups(archived, m)
-	if a.ArchivedExpandedGroups == nil {
-		a.ArchivedExpandedGroups = map[string]bool{}
+	if a.Settings.ArchivedExpandedGroups == nil {
+		a.Settings.ArchivedExpandedGroups = map[string]bool{}
 	}
 
 	// 顶部搜索、项目筛选、全部展开/收起与批量工具栏
@@ -145,7 +145,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 				BoxKey:      "arch-search-box",
 				InputKey:    "arch-search-input",
 				ClearKey:    "arch-search-clear",
-				Query:       &a.ArchivedQuery,
+				Query:       &a.Settings.ArchivedQuery,
 				Label:       m.SettingsArchivedSearchLabel(),
 				Placeholder: m.SettingsArchivedSearchPlaceholder(),
 				ClearLabel:  m.SettingsArchivedSearchClear(),
@@ -155,10 +155,10 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 				PadX:        10,
 			}).Basis(180).MaxWidthPercent(100)
 			filterLabel := m.SettingsArchivedFilterAll()
-			if a.ArchivedProjectFilter == archivedLooseGroupKey {
+			if a.Settings.ArchivedProjectFilter == archivedLooseGroupKey {
 				filterLabel = m.SettingsArchivedLooseGroup()
-			} else if a.ArchivedProjectFilter != "" {
-				if pr, _ := a.FindProject(a.ArchivedProjectFilter); pr != nil {
+			} else if a.Settings.ArchivedProjectFilter != "" {
+				if pr, _ := a.FindProject(a.Settings.ArchivedProjectFilter); pr != nil {
 					filterLabel = pr.Name
 				}
 			}
@@ -171,23 +171,23 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 			})
 			filterSel.Menu(func(menu *ui.Menu) {
 				if menu.Item(m.SettingsArchivedFilterAll()).Chosen() {
-					a.ArchivedProjectFilter = ""
+					a.Settings.ArchivedProjectFilter = ""
 				}
 				for _, pr := range a.Projects {
 					pid := pr.ID
 					if menu.Item(pr.Name).Chosen() {
-						a.ArchivedProjectFilter = pid
+						a.Settings.ArchivedProjectFilter = pid
 					}
 				}
 				if menu.Item(m.SettingsArchivedLooseGroup()).Chosen() {
-					a.ArchivedProjectFilter = archivedLooseGroupKey
+					a.Settings.ArchivedProjectFilter = archivedLooseGroupKey
 				}
 			})
-			forceExpanded := query != "" || a.ArchivedProjectFilter != "" || a.ArchivedSelectMode
+			forceExpanded := query != "" || a.Settings.ArchivedProjectFilter != "" || a.Settings.ArchivedSelectMode
 			if len(groups) > 0 && !forceExpanded {
 				anyCollapsed := false
 				for _, g := range groups {
-					if !a.ArchivedExpandedGroups[g.key] {
+					if !a.Settings.ArchivedExpandedGroups[g.key] {
 						anyCollapsed = true
 						break
 					}
@@ -198,29 +198,29 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 				}
 				kit.SettingsButton(c, "arch-toggle-groups", toggleLabel, p, func() {
 					for _, g := range groups {
-						a.ArchivedExpandedGroups[g.key] = anyCollapsed
+						a.Settings.ArchivedExpandedGroups[g.key] = anyCollapsed
 					}
 				})
 			}
-			if allArchivedCount > 1 || a.ArchivedSelectMode {
+			if allArchivedCount > 1 || a.Settings.ArchivedSelectMode {
 				selLabel := m.SettingsArchivedBatchSelect()
-				if a.ArchivedSelectMode {
+				if a.Settings.ArchivedSelectMode {
 					selLabel = m.SettingsArchivedBatchDone()
 				}
 				kit.SettingsButton(c, "arch-toggle-select", selLabel, p, func() {
-					a.ArchivedSelectMode = !a.ArchivedSelectMode
-					if !a.ArchivedSelectMode {
-						clear(a.ArchivedSelected)
+					a.Settings.ArchivedSelectMode = !a.Settings.ArchivedSelectMode
+					if !a.Settings.ArchivedSelectMode {
+						clear(a.Settings.ArchivedSelected)
 					}
 				})
 			}
 			kit.SettingsDangerButton(c, "arch-clear-all", m.SettingsArchivedClearAll(), p, func() {
-				a.ArchivedClearConfirm = true
+				a.Settings.ArchivedClearConfirm = true
 			})
 		})
 	}
 
-	if a.ArchivedSelectMode && len(archived) > 0 {
+	if a.Settings.ArchivedSelectMode && len(archived) > 0 {
 		a.buildArchivedBatchBar(c, archived, p, m)
 	}
 
@@ -229,7 +229,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 			TextColor(p.InkMuted).Padding(0, 2).Shrink(0)
 		if len(archived) == 0 {
 			emptyMsg := m.SettingsArchivedEmpty()
-			if query != "" || a.ArchivedProjectFilter != "" {
+			if query != "" || a.Settings.ArchivedProjectFilter != "" {
 				emptyMsg = m.SettingsArchivedEmptySearch()
 			}
 			ui.Box(c).FillWidth().Padding(28, 16).Center().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Children(func() {
@@ -239,10 +239,10 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 		}
 		now := c.Now()
 		reduced := a.ReduceMotion(c)
-		forceExpanded := query != "" || a.ArchivedProjectFilter != "" || a.ArchivedSelectMode
+		forceExpanded := query != "" || a.Settings.ArchivedProjectFilter != "" || a.Settings.ArchivedSelectMode
 		rows := make([]archivedFlatRow, 0, len(groups)+len(archived))
 		for gi, g := range groups {
-			expanded := forceExpanded || a.ArchivedExpandedGroups[g.key]
+			expanded := forceExpanded || a.Settings.ArchivedExpandedGroups[g.key]
 			rows = append(rows, archivedFlatRow{key: "hdr:" + g.key, isHeader: true, first: gi == 0, groupKey: g.key, label: g.label, count: len(g.sessions), expanded: expanded})
 			if expanded {
 				for _, s := range g.sessions {
@@ -250,7 +250,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 				}
 			}
 		}
-		a.ArchivedListState.Key = func(i int) any {
+		a.Settings.ArchivedListState.Key = func(i int) any {
 			if i >= 0 && i < len(rows) {
 				return rows[i].key
 			}
@@ -258,7 +258,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 		}
 		archWrap := ui.Box(c.Key("arch-groups-wrap")).Shrink(1).MinHeight(0).FillWidth().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Clip()
 		archWrap.Children(func() {
-			listEl := ui.List(c.Key("arch-groups-list"), &a.ArchivedListState, len(rows), func(i int) {
+			listEl := ui.List(c.Key("arch-groups-list"), &a.Settings.ArchivedListState, len(rows), func(i int) {
 				r := rows[i]
 				if !r.isHeader {
 					a.buildArchivedSessionRow(c, r.summary, now, p, m)
@@ -287,10 +287,10 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 					})
 				})
 				if !forceExpanded {
-					hdr.OnClick(func() { a.ArchivedExpandedGroups[gKey] = !a.ArchivedExpandedGroups[gKey] })
+					hdr.OnClick(func() { a.Settings.ArchivedExpandedGroups[gKey] = !a.Settings.ArchivedExpandedGroups[gKey] })
 				}
-			}).FillWidth().Shrink(1).MinHeight(0).Scrollbars(false).TrackScroll(&a.SettingsScroll)
-			anim.AttachNativeListPhysics(c, p, "arch-groups-list", archWrap, listEl, &a.SettingsScroll, anim.NativeScrollOptions{Reduced: reduced, TopInset: 4, BottomInset: 4})
+			}).FillWidth().Shrink(1).MinHeight(0).Scrollbars(false).TrackScroll(&a.Settings.SettingsScroll)
+			anim.AttachNativeListPhysics(c, p, "arch-groups-list", archWrap, listEl, &a.Settings.SettingsScroll, anim.NativeScrollOptions{Reduced: reduced, TopInset: 4, BottomInset: 4})
 		})
 	})
 }
@@ -298,7 +298,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 func (a *view) buildArchivedBatchBar(c *ui.Context, archived []session.Summary, p theme.Palette, m locales.Messages) {
 	selectedIDs := make([]string, 0)
 	for _, s := range archived {
-		if a.ArchivedSelected[s.ID] {
+		if a.Settings.ArchivedSelected[s.ID] {
 			selectedIDs = append(selectedIDs, s.ID)
 		}
 	}
@@ -310,11 +310,11 @@ func (a *view) buildArchivedBatchBar(c *ui.Context, archived []session.Summary, 
 		}
 		kit.SettingsButton(c, "arch-sel-all", toggleAllLabel, p, func() {
 			if allChecked {
-				clear(a.ArchivedSelected)
+				clear(a.Settings.ArchivedSelected)
 				return
 			}
 			for _, s := range archived {
-				a.ArchivedSelected[s.ID] = true
+				a.Settings.ArchivedSelected[s.ID] = true
 			}
 		})
 		ui.Text(c, m.SettingsArchivedSelectedCount(len(selectedIDs))).FontSize(12.5).TextColor(p.InkMuted)
@@ -322,13 +322,13 @@ func (a *view) buildArchivedBatchBar(c *ui.Context, archived []session.Summary, 
 		if len(selectedIDs) > 0 {
 			kit.SettingsButton(c, "arch-batch-restore", m.SettingsArchivedBatchRestore(), p, func() {
 				for _, id := range selectedIDs {
-					a.Bus.SetSessionArchived(id, false)
+					a.host.SetSessionArchived(id, false)
 				}
-				clear(a.ArchivedSelected)
-				a.ArchivedSelectMode = false
+				clear(a.Settings.ArchivedSelected)
+				a.Settings.ArchivedSelectMode = false
 			})
 			kit.SettingsDangerButton(c, "arch-batch-delete", m.SettingsArchivedBatchDelete(), p, func() {
-				a.ArchivedBatchDeleteIDs = append([]string(nil), selectedIDs...)
+				a.Overlays.ArchivedBatchDeleteIDs = append([]string(nil), selectedIDs...)
 			})
 		}
 	})
@@ -342,8 +342,8 @@ func (a *view) buildArchivedSessionRow(c *ui.Context, s session.Summary, now tim
 	detail := m.SettingsArchivedItemDetail(s.MessageCount, kit.SessionAgeIfValid(m, s.UpdatedAt, now))
 	row := ui.Row(c.Key("arch-"+s.ID)).FillWidth().Padding(10, 16, 10, 32).Gap(12).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
 	row.Children(func() {
-		if a.ArchivedSelectMode {
-			checked := a.ArchivedSelected[s.ID]
+		if a.Settings.ArchivedSelectMode {
+			checked := a.Settings.ArchivedSelected[s.ID]
 			cb := ui.ButtonBase(c.Key("arch-cb-"+s.ID)).Size(22, 22).Radius(p.RSM).Center().
 				Cursor(ui.CursorPointer).Label(m.SettingsArchivedSelectItemLabel(title))
 			ic, col := icons.Square, p.InkFaint
@@ -351,10 +351,10 @@ func (a *view) buildArchivedSessionRow(c *ui.Context, s session.Summary, now tim
 				ic, col = icons.CheckSquare, p.Accent
 			}
 			toggleSel := func() {
-				if a.ArchivedSelected[s.ID] {
-					delete(a.ArchivedSelected, s.ID)
+				if a.Settings.ArchivedSelected[s.ID] {
+					delete(a.Settings.ArchivedSelected, s.ID)
 				} else {
-					a.ArchivedSelected[s.ID] = true
+					a.Settings.ArchivedSelected[s.ID] = true
 				}
 			}
 			cb.Children(func() { ui.Icon(c, ic).Size(15, 15).TextColor(col) })
@@ -377,21 +377,21 @@ func (a *view) buildArchivedSessionRow(c *ui.Context, s session.Summary, now tim
 			})
 		})
 		openBtn.OnClick(func() {
-			if a.ArchivedSelectMode {
-				if a.ArchivedSelected[s.ID] {
-					delete(a.ArchivedSelected, s.ID)
+			if a.Settings.ArchivedSelectMode {
+				if a.Settings.ArchivedSelected[s.ID] {
+					delete(a.Settings.ArchivedSelected, s.ID)
 				} else {
-					a.ArchivedSelected[s.ID] = true
+					a.Settings.ArchivedSelected[s.ID] = true
 				}
 				return
 			}
-			a.SettingsOpen = false
-			a.Bus.OpenSession(s.ID)
+			a.Settings.SettingsOpen = false
+			a.host.OpenSession(s.ID)
 		})
-		if !a.ArchivedSelectMode {
+		if !a.Settings.ArchivedSelectMode {
 			ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.SettingsButton(c, "arch-restore-"+s.ID, m.SettingsArchivedRestore(), p, func() { a.Bus.SetSessionArchived(s.ID, false) })
-				kit.SettingsDangerButton(c, "arch-del-"+s.ID, m.SettingsArchivedDelete(), p, func() { a.Bus.OpenSessionDeleteConfirm(s) })
+				kit.SettingsButton(c, "arch-restore-"+s.ID, m.SettingsArchivedRestore(), p, func() { a.host.SetSessionArchived(s.ID, false) })
+				kit.SettingsDangerButton(c, "arch-del-"+s.ID, m.SettingsArchivedDelete(), p, func() { a.host.OpenSessionDeleteConfirm(s) })
 			})
 		}
 	})

@@ -62,20 +62,17 @@ while IFS= read -r f; do
 		*/testdata/*)
 			;;
 		internal/app/shell/*.go)
-			if [ "$(dirname "$f")" = "internal/app/shell" ]; then
+			dir="./$(dirname "$f")"
+			if [ "$dir" = "./internal/app/shell" ]; then
 				if [ "${PLUME_RACE_INCLUDE_SHELL:-0}" = "1" ]; then
-					dir="./internal/app/shell"
 					if [[ ! " ${internal_pkgs[*]-} " == *" $dir "* ]]; then
 						internal_pkgs+=("$dir")
 					fi
 				else
 					skipped_shell=1
 				fi
-			else
-				dir="./$(dirname "$f")"
-				if compgen -G "${dir#./}/*.go" >/dev/null && [[ ! " ${internal_pkgs[*]-} " == *" $dir "* ]]; then
-					internal_pkgs+=("$dir")
-				fi
+			elif compgen -G "${dir#./}/*.go" >/dev/null && [[ ! " ${internal_pkgs[*]-} " == *" $dir "* ]]; then
+				internal_pkgs+=("$dir")
 			fi
 			;;
 		internal/*.go|internal/*/*.go|internal/*/*/*.go|internal/*/*/*/*.go|internal/*/*/*/*/*.go|internal/*/*/*/*/*/*.go)

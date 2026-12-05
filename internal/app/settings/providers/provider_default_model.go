@@ -36,7 +36,7 @@ func (a *view) setDefaultModelID(fullID string) {
 	}
 	a.Prefs.Model = nextModel
 	a.SavePreferences()
-	a.Bus.SyncSessionModelAndEffortOnSwitch()
+	a.syncSessionModelAndEffort()
 }
 
 func (a *view) providerTestElapsedSeconds(run *providerTestRun) int {

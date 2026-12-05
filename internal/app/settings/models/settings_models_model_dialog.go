@@ -38,11 +38,11 @@ func parseModelPrice(raw string) (value *float64, ok bool) {
 }
 
 func (a *view) buildModelEditorDialog(c *ui.Context, p theme.Palette, m locales.Messages) {
-	d := a.SettingsModels.ModelModal
+	d := a.Settings.SettingsModels.ModelModal
 	if d == nil {
 		return
 	}
-	closeModal := func() { a.SettingsModels.ModelModal = nil }
+	closeModal := func() { a.Settings.SettingsModels.ModelModal = nil }
 
 	// 显示名称还跟着模型 ID 走（没人改过）时一起变。
 	if d.ModelID != d.LastModelID {
@@ -117,7 +117,7 @@ func (a *view) buildModelEditorDialog(c *ui.Context, p theme.Palette, m locales.
 		if d.ProviderID == setproviders.MagpieVirtualProviderID {
 			errMsg = a.saveMagpieModel(next, d.OrigModelID)
 		} else {
-			errMsg = setproviders.SaveProviderModel(a.App, d.ProviderID, next, d.OrigModelID)
+			errMsg = setproviders.SaveProviderModel(a.App, a.host.Providers, d.ProviderID, next, d.OrigModelID)
 		}
 		if errMsg != "" {
 			d.ErrText = errMsg
@@ -148,7 +148,7 @@ func (a *view) buildModelEditorDialog(c *ui.Context, p theme.Palette, m locales.
 				}, func() {
 					ui.Column(c).FillWidth().Gap(theme.Space16).Padding(0, theme.Space2).Children(func() {
 						a.buildModelEditorIdentity(c, d, submit, p, m)
-						setcatalog.BuildModelCatalogFill(a.App, c, d, trimmedID, p, m)
+						setcatalog.BuildModelCatalogFill(a.App, a.host.catalogHost(), c, d, trimmedID, p, m)
 						if !d.ImageOutput {
 							a.buildModelEditorLimits(c, d, ctxOK, outOK, p, m)
 						}

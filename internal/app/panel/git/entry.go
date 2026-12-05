@@ -1,35 +1,60 @@
-// entry.go 定义 git 原子业务包的控制器视图壳、对外公开入口、图片解码辅助与 Diff 行/段级评论内存桥接。
+// entry.go 定义 git 原子业务包的控制器视图壳、最小 Host 契约、对外公开入口与 Diff 行/段级评论状态桥接。
 package git
 
 import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/theme"
 )
 
+// Host 定义 Git 面板与环境卡片提交弹窗所需的最小跨大域回调契约。
+type Host struct {
+	CreateAndSwitchGitBranch           func(cwd, target string)
+	CreateTurnModel                    func(model state.ComposerModel) agent.Model
+	LoadBranchesFor                    func(cwd string)
+	NotifyPopoutWindows                func()
+	OpenFilePreview                    func(c *ui.Context, filePath string)
+	PlumeEditorTheme                   func(p theme.Palette, bg ui.Color) *editor.Theme
+	RefreshGitStatusFor                func(cwd string, force bool)
+	ResolveComposerModelPricing        func(model state.ComposerModel) *llm.ModelPricing
+	SendDiffCommentsToAgent            func(sessionID, prompt string, fromPopout bool)
+	SwitchGitBranch                    func(cwd, target string)
+	SyncCurrentSessionPanelPersistence func()
+
+	diffDrafts map[string]*diffCommentDraft
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 type view struct {
 	*state.App
+	host *Host
 }
 
 // BuildEnvCommitDialogOverlay 渲染环境卡片触发的 Git 提交说明弹窗浮层。
-func BuildEnvCommitDialogOverlay(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildEnvCommitDialogOverlay(c, p)
+func BuildEnvCommitDialogOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildEnvCommitDialogOverlay(c, p)
 }
 
-func BuildGitPane(a *state.App, c *ui.Context, tab *state.PanelTab, p theme.Palette) {
-	(&view{App: a}).buildGitPane(c, tab, p)
+func BuildGitPane(a *state.App, h *Host, c *ui.Context, tab *state.PanelTab, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildGitPane(c, tab, p)
 }
 
 func GitSmallPillButton(a *state.App, c *ui.Context, key, label string, p theme.Palette, disabled bool, onClick func()) {
@@ -40,46 +65,45 @@ func HasMainGitDialog(a *state.App) bool {
 	return (&view{App: a}).hasMainGitDialog()
 }
 
-func OpenGitPanel(a *state.App, c *ui.Context) {
-	(&view{App: a}).openGitPanel(c)
+func OpenGitPanel(a *state.App, h *Host, c *ui.Context) {
+	(&view{App: a, host: h.orEmpty()}).openGitPanel(c)
 }
 
-func OpenGitPanelFor(a *state.App, c *ui.Context, cwd string) {
-	(&view{App: a}).openGitPanelFor(c, cwd)
+func OpenGitPanelFor(a *state.App, h *Host, c *ui.Context, cwd string) {
+	(&view{App: a, host: h.orEmpty()}).openGitPanelFor(c, cwd)
 }
 
 // OpenEnvCommitDialog 为指定工作区打开环境卡片的 Git 提交弹窗。
-func OpenEnvCommitDialog(a *state.App, cwd string) {
-	(&view{App: a}).openEnvCommitDialog(cwd)
+func OpenEnvCommitDialog(a *state.App, h *Host, cwd string) {
+	(&view{App: a, host: h.orEmpty()}).openEnvCommitDialog(cwd)
 }
 
 // PopulateEnvironmentGitHost 填充环境卡片 Git 区域的仓库状态、分支与快捷操作宿主回调。
-func PopulateEnvironmentGitHost(a *state.App, host *envview.Host, cwd string) {
-	(&view{App: a}).populateEnvironmentGitHost(host, cwd)
+func PopulateEnvironmentGitHost(a *state.App, h *Host, host *envview.Host, cwd string) {
+	(&view{App: a, host: h.orEmpty()}).populateEnvironmentGitHost(host, cwd)
 }
 
 // RunEnvGitQuickAction 执行环境卡片中的单步 Git 快捷动作（提交/拉取/推送等）。
-func RunEnvGitQuickAction(a *state.App, cwd string, action envview.GitActionKind) {
-	(&view{App: a}).runEnvGitQuickAction(cwd, action)
+func RunEnvGitQuickAction(a *state.App, h *Host, cwd string, action envview.GitActionKind) {
+	(&view{App: a, host: h.orEmpty()}).runEnvGitQuickAction(cwd, action)
 }
 
 // SyncAfterEnvOrPanelGitMutation 在环境卡片或 Git 面板完成写操作后同步双端仓库状态。
-func SyncAfterEnvOrPanelGitMutation(a *state.App, cwd string) {
-	(&view{App: a}).syncAfterEnvOrPanelGitMutation(cwd)
+func SyncAfterEnvOrPanelGitMutation(a *state.App, h *Host, cwd string) {
+	(&view{App: a, host: h.orEmpty()}).syncAfterEnvOrPanelGitMutation(cwd)
 }
 
-func RefreshGitPanel(a *state.App, st *state.GitPanelState) {
-	(&view{App: a}).refreshGitPanel(st)
+func RefreshGitPanel(a *state.App, h *Host, st *state.GitPanelState) {
+	(&view{App: a, host: h.orEmpty()}).refreshGitPanel(st)
 }
 
-func ToggleGitChangeFile(a *state.App, st *state.GitPanelState, ch gitutil.FileChange, staged bool) {
-	(&view{App: a}).toggleGitChangeFile(st, ch, staged)
+func ToggleGitChangeFile(a *state.App, h *Host, st *state.GitPanelState, ch gitutil.FileChange, staged bool) {
+	(&view{App: a, host: h.orEmpty()}).toggleGitChangeFile(st, ch, staged)
 }
 
-// --- 图片 Diff 后台安全解码与行级 Diff 评论状态 ---
+// --- 行级 Diff 评论状态桥接 ---
 
 const (
-	gitDiffImageMaxSide      = 1024
 	diffCommentScopeStaged   = "staged::"
 	diffCommentScopeUnstaged = "unstaged::"
 )
@@ -137,37 +161,37 @@ type diffCommentDraft struct {
 	needsFocus bool
 }
 
-var (
-	diffDraftsMu sync.Mutex
-	diffDrafts   = map[*state.GitPanelState]*diffCommentDraft{}
-)
-
-func getDiffDraft(st *state.GitPanelState) *diffCommentDraft {
-	diffDraftsMu.Lock()
-	defer diffDraftsMu.Unlock()
-	return diffDrafts[st]
+func (a *view) diffDraftFor(repoRoot string) *diffCommentDraft {
+	if a.host == nil || a.host.diffDrafts == nil || repoRoot == "" {
+		return nil
+	}
+	return a.host.diffDrafts[repoRoot]
 }
 
-func setDiffDraft(st *state.GitPanelState, d *diffCommentDraft) {
-	diffDraftsMu.Lock()
+func (a *view) setDiffDraftFor(repoRoot string, d *diffCommentDraft) {
+	if a.host == nil || repoRoot == "" {
+		return
+	}
 	if d == nil {
-		delete(diffDrafts, st)
-	} else {
-		diffDrafts[st] = d
+		delete(a.host.diffDrafts, repoRoot)
+		return
 	}
-	diffDraftsMu.Unlock()
+	if a.host.diffDrafts == nil {
+		a.host.diffDrafts = map[string]*diffCommentDraft{}
+	}
+	a.host.diffDrafts[repoRoot] = d
 }
 
-func decodeGitDiffBitmap(raw []byte) (bmp *ui.Bitmap, w, h int) {
-	if len(raw) == 0 || !kit.IsImageDimensionsSafe(raw) {
-		return nil, 0, 0
+func (a *view) clearDiffDraftForState(st *state.GitPanelState) {
+	if st == nil || a.host == nil || len(a.host.diffDrafts) == 0 {
+		return
 	}
-	b, err := ui.DecodeBitmapScaled(raw, gitDiffImageMaxSide)
-	if err != nil || b == nil {
-		return nil, 0, 0
+	if root := filepath.Clean(strings.TrimSpace(st.Status.Root)); root != "" && root != "." {
+		delete(a.host.diffDrafts, root)
 	}
-	iw, ih := ui.ImageSize(b)
-	return b, int(iw), int(ih)
+	if cwd := filepath.Clean(strings.TrimSpace(st.Cwd)); cwd != "" && cwd != "." {
+		delete(a.host.diffDrafts, cwd)
+	}
 }
 
 func splitDiffTextLines(text string) []string {
@@ -227,7 +251,7 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 		if hi < lo {
 			lo, hi = hi, lo
 		}
-		setDiffDraft(st, &diffCommentDraft{
+		a.setDiffDraftFor(root, &diffCommentDraft{
 			repoRoot:   root,
 			itemKey:    item.Key,
 			path:       item.Path,
@@ -251,7 +275,7 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 	}
 
 	comments := listScopedDiffComments(root, item.Key, item.Path)
-	draft := getDiffDraft(st)
+	draft := a.diffDraftFor(root)
 	hasDraft := draft != nil && draft.itemKey == item.Key && draft.repoRoot == root
 	if len(comments) == 0 && !hasDraft {
 		ds.Annotations = nil
@@ -301,7 +325,7 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 				CancelLabel: m.GitP8CommentCancel(),
 				SaveLabel:   m.GitP8CommentSave(),
 				OnCancel: func() {
-					setDiffDraft(st, nil)
+					a.setDiffDraftFor(root, nil)
 					ds.SetSelectedLines(editor.DiffLineRange{}, false)
 					ac.Invalidate()
 				},
@@ -326,7 +350,7 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 							Body:       body,
 						})
 					}
-					setDiffDraft(st, nil)
+					a.setDiffDraftFor(root, nil)
 					ds.SetSelectedLines(editor.DiffLineRange{}, false)
 					ac.Invalidate()
 				},
@@ -348,7 +372,7 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 				EditTip:    m.GitP8CommentEdit(),
 				DeleteTip:  m.GitP8CommentDelete(),
 				OnEdit: func() {
-					setDiffDraft(st, &diffCommentDraft{
+					a.setDiffDraftFor(root, &diffCommentDraft{
 						repoRoot:   root,
 						itemKey:    item.Key,
 						path:       cleanDiffCommentPath(cm.Path),
@@ -368,29 +392,4 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 			})
 		}
 	}
-}
-
-// resolveGitTabOwnerSessionID 优先返回独立弹出窗的 OwnerSessionID 或所属会话面板 ID，避免跨会话串发 Diff 评论。
-func (a *view) resolveGitTabOwnerSessionID(tab *state.PanelTab) (sessionID string, popout bool) {
-	if tab != nil {
-		for _, pw := range a.PanelWindows {
-			if pw != nil && pw.Tab == tab {
-				if sid := strings.TrimSpace(pw.OwnerSessionID); sid != "" {
-					return sid, true
-				}
-				return a.CurrentID, true
-			}
-		}
-		for sid, sp := range a.SessionPanels {
-			if sp == nil || strings.TrimSpace(sid) == "" {
-				continue
-			}
-			for _, t := range sp.Tabs {
-				if t == tab {
-					return strings.TrimSpace(sid), false
-				}
-			}
-		}
-	}
-	return a.CurrentID, false
 }

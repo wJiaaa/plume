@@ -45,8 +45,8 @@ func loadMCPConfigs(s *state.App) (store.ConfigFile, []store.ServerConfig, []sto
 		}
 	}
 	var extSrvs []store.ServerConfig
-	if s != nil && s.AgentRuntime.ExtBundle != nil && s.AgentRuntime.ExtBundle.MCP != nil {
-		b := s.AgentRuntime.ExtBundle
+	if s != nil && s.RT.ExtBundle != nil && s.RT.ExtBundle.MCP != nil {
+		b := s.RT.ExtBundle
 		if reg := b.MCP.ExternalRegistry(); reg != nil {
 			if strings.TrimSpace(b.MagpieRoot) != "" {
 				magpiePath := filepath.Join(b.MagpieRoot, "mcp.json")
@@ -67,7 +67,7 @@ func loadMCPConfigs(s *state.App) (store.ConfigFile, []store.ServerConfig, []sto
 
 // SyncMCPServersForApp 将当前用户级、项目级与 Magpie 外部托管 MCP 配置全量增量同步至运行时连接池。
 func SyncMCPServersForApp(s *state.App, retry bool) {
-	if s == nil || s.AgentRuntime.ExtBundle == nil || s.AgentRuntime.ExtBundle.MCP == nil {
+	if s == nil || s.RT.ExtBundle == nil || s.RT.ExtBundle.MCP == nil {
 		return
 	}
 	userCfg, projSrvs, extSrvs := loadMCPConfigs(s)
@@ -75,7 +75,7 @@ func SyncMCPServersForApp(s *state.App, retry bool) {
 	all = append(all, userCfg.Servers...)
 	all = append(all, projSrvs...)
 	all = append(all, extSrvs...)
-	s.AgentRuntime.ExtBundle.MCP.Sync(all, retry)
+	s.RT.ExtBundle.MCP.Sync(all, retry)
 	InvalidateExtensionsHubCache(s)
 }
 
@@ -112,9 +112,9 @@ func buildConnectorItems(s *state.App, b *toolsext.Bundle, userCfg store.ConfigF
 		}
 		entries := toolsByServer[srv.ID]
 		allowed := map[string]bool{}
-		if s != nil && s.AlwaysAllow != nil {
+		if s != nil && s.RT.AlwaysAllow != nil {
 			for _, t := range entries {
-				if s.AlwaysAllow.Has(agent.AlwaysAllowGrant{Subject: t.Name, Plugin: toolsext.PluginMCP}) {
+				if s.RT.AlwaysAllow.Has(agent.AlwaysAllowGrant{Subject: t.Name, Plugin: toolsext.PluginMCP}) {
 					allowed[t.Name] = true
 				}
 			}

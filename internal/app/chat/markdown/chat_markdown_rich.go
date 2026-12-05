@@ -2,13 +2,12 @@
 package markdown
 
 import (
-	"container/list"
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -24,87 +23,52 @@ import (
 const inlineMathCacheCap = 400
 
 type inlineMathSVGEntry struct {
-	key string
-	svg *ui.SVG
+	svg  *ui.SVG
+	tick atomic.Int64
 }
 
-type inlineMathLRU struct {
-	mu    sync.Mutex
-	ll    *list.List
-	items map[string]*list.Element
+type inlineMathCache struct {
+	items sync.Map
+	count atomic.Int32
+	clock atomic.Int64
 }
 
-var coloredInlineMathCache = &inlineMathLRU{
-	ll:    list.New(),
-	items: make(map[string]*list.Element, inlineMathCacheCap),
-}
+var coloredInlineMathCache = &inlineMathCache{}
 
-func (c *inlineMathLRU) get(key string) (*ui.SVG, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if el, ok := c.items[key]; ok {
-		c.ll.MoveToFront(el)
-		return el.Value.(*inlineMathSVGEntry).svg, true
+func (c *inlineMathCache) get(key string) (*ui.SVG, bool) {
+	if raw, ok := c.items.Load(key); ok {
+		entry := raw.(*inlineMathSVGEntry)
+		entry.tick.Store(c.clock.Add(1))
+		return entry.svg, true
 	}
 	return nil, false
 }
 
-func (c *inlineMathLRU) put(key string, svg *ui.SVG) {
+func (c *inlineMathCache) put(key string, svg *ui.SVG) {
 	if svg == nil {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if el, ok := c.items[key]; ok {
-		el.Value.(*inlineMathSVGEntry).svg = svg
-		c.ll.MoveToFront(el)
+	entry := &inlineMathSVGEntry{svg: svg}
+	entry.tick.Store(c.clock.Add(1))
+	if _, loaded := c.items.LoadOrStore(key, entry); !loaded {
+		if c.count.Add(1) > inlineMathCacheCap {
+			c.evictOldest()
+		}
 		return
 	}
-	el := c.ll.PushFront(&inlineMathSVGEntry{key: key, svg: svg})
-	c.items[key] = el
-	for c.ll.Len() > inlineMathCacheCap {
-		tail := c.ll.Back()
-		if tail == nil {
-			break
+	c.items.Store(key, entry)
+}
+
+func (c *inlineMathCache) evictOldest() {
+	cutoff := c.clock.Load() - inlineMathCacheCap/2
+	c.items.Range(func(k, v any) bool {
+		if v.(*inlineMathSVGEntry).tick.Load() <= cutoff {
+			if _, loaded := c.items.LoadAndDelete(k); loaded {
+				c.count.Add(-1)
+			}
 		}
-		delete(c.items, tail.Value.(*inlineMathSVGEntry).key)
-		c.ll.Remove(tail)
-	}
-}
-
-func quantizeChannel(v uint8) uint8 {
-	if v == 255 {
-		return 255
-	}
-	q := ((int(v) + 4) / 8) * 8
-	if q > 255 {
-		return 255
-	}
-	return uint8(q)
-}
-
-func inlineMathTargetColor(p theme.Palette, kind OptionKind) ui.Color {
-	col := p.Ink
-	if kind == KindThinking {
-		col = p.InkFaint
-	}
-	// 明暗过渡中间帧量化色阶，避免 60fps 逐帧插值撑爆 SVG LRU 缓存；稳态保留精确色值。
-	if p.DarkMix > 0.01 && p.DarkMix < 0.99 {
-		col = ui.RGBA(quantizeChannel(col.R), quantizeChannel(col.G), quantizeChannel(col.B), float32(quantizeChannel(col.A))/255.0)
-	}
-	return col
-}
-
-func cssRGBA(col ui.Color) string {
-	if col.A == 255 {
-		return fmt.Sprintf("rgb(%d,%d,%d)", col.R, col.G, col.B)
-	}
-	a := math.Round(float64(col.A)/255.0*100) / 100
-	s := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", a), "0"), ".")
-	if s == "" {
-		s = "0"
-	}
-	return fmt.Sprintf("rgba(%d,%d,%d,%s)", col.R, col.G, col.B, s)
+		return true
+	})
 }
 
 func coloredInlineMathSVG(tex, rawSVG string, fallback *ui.SVG, size float32, col ui.Color) *ui.SVG {
@@ -164,12 +128,6 @@ func (a *view) bindRichMarkdownOptions(opts *markdown.Options, b *state.MdOption
 	} else {
 		delete(opts.Code, "ui")
 	}
-}
-
-// bindDocRichMarkdownOptions 为文件面板 Markdown 预览开启数学公式与 Mermaid 矢量渲染（不启用交互 ```ui）。
-func (a *view) bindDocRichMarkdownOptions(opts *markdown.Options, p theme.Palette) {
-	b := &state.MdOptionBinding{P: p}
-	a.bindRichMarkdownOptions(opts, b, KindReply, false)
 }
 
 func (a *view) buildDisplayMathBlock(c *ui.Context, tex string, p theme.Palette, kind OptionKind) {
@@ -280,8 +238,12 @@ func (a *view) buildNativeUIBlock(c *ui.Context, cb *markdown.CodeBlockView, b *
 	}
 	blockState := resolveBlockState(view, persistKey)
 	paneKey := strings.TrimSpace(b.PaneID)
-	if paneKey == "" && a.RenderPopout != nil {
-		paneKey = "popout:" + a.RenderPopout.SessionID
+	if paneKey == "" {
+		if rp := a.Overlays.RenderPane; rp != nil && rp.IsPopout() {
+			paneKey = "popout:" + rp.SessionID
+		} else if wp := state.WindowPopoutPane(c); wp != nil {
+			paneKey = wp.ID
+		}
 	}
 	if paneKey == "" {
 		paneKey = "primary"
@@ -304,24 +266,24 @@ func (a *view) buildNativeUIBlock(c *ui.Context, cb *markdown.CodeBlockView, b *
 				}
 				view.NativeUI.Raw[persistKey] = append(json.RawMessage(nil), raw...)
 			}
-			if resolvedSID != "" && a.Bus.SaveNativeUIState != nil {
-				a.Bus.SaveNativeUIState(resolvedSID, persistKey, raw)
+			if resolvedSID != "" && a.host.SaveNativeUIState != nil {
+				a.host.SaveNativeUIState(resolvedSID, persistKey, raw)
 			}
 		},
 		OnSend: func(displayText, modelText string) bool {
 			if !interactive {
 				return false
 			}
-			if a.Bus.SendNativeUIMessage != nil {
-				return a.Bus.SendNativeUIMessage(c, resolvedSID, persistKey, displayText, modelText)
+			if a.host.SendNativeUIMessage != nil {
+				return a.host.SendNativeUIMessage(c, resolvedSID, persistKey, displayText, modelText)
 			}
 			return false
 		},
 	}
 
 	if diag, err := nativeui.Render(c, b.P, cb.Code(), blockState, opts); err != nil {
-		if diag != nil && kind == KindReply && !isSubsession && resolvedSID != "" && a.Bus.RecordNativeUIDiagnostic != nil {
-			a.Bus.RecordNativeUIDiagnostic(resolvedSID, diagKey, diag.Message)
+		if diag != nil && kind == KindReply && !isSubsession && resolvedSID != "" && a.host.RecordNativeUIDiagnostic != nil {
+			a.host.RecordNativeUIDiagnostic(resolvedSID, diagKey, diag.Message)
 		}
 		a.buildCodeBlock(c, cb, b.P, b.MsgID, b.SessionID, b.PaneID)
 	}
@@ -360,12 +322,17 @@ func resolveBlockState(view *state.SessionView, persistKey string) *nativeui.Blo
 }
 
 func (a *view) ensureSessionNativeUIStatesLoaded(view *state.SessionView, sessionID string) {
-	if view == nil || sessionID == "" || view.NativeUI.Loaded || view.NativeUI.Loading || a.Store == nil {
+	if view == nil || sessionID == "" || view.NativeUI.Loaded || view.NativeUI.Loading || a.RT == nil || a.RT.Store == nil {
 		return
 	}
 	view.NativeUI.Loading = true
-	store := a.Store
-	update := a.Update
+	rt := a.RT
+	store := rt.Store
+	lifeCtx := rt.LifeCtx
+	if lifeCtx == nil {
+		lifeCtx = context.Background()
+	}
+	update := rt.DispatchFn()
 	applyLoaded := func(loaded map[string]json.RawMessage, err error) {
 		view.NativeUI.Loading = false
 		view.NativeUI.Loaded = true
@@ -387,12 +354,12 @@ func (a *view) ensureSessionNativeUIStatesLoaded(view *state.SessionView, sessio
 		}
 	}
 	if update == nil {
-		loaded, err := store.LoadNativeUIStates(context.Background(), sessionID)
+		loaded, err := store.LoadNativeUIStates(lifeCtx, sessionID)
 		applyLoaded(loaded, err)
 		return
 	}
-	go func() {
-		loaded, err := store.LoadNativeUIStates(context.Background(), sessionID)
+	rt.Spawn(func() {
+		loaded, err := store.LoadNativeUIStates(lifeCtx, sessionID)
 		update(func() { applyLoaded(loaded, err) })
-	}()
+	})
 }

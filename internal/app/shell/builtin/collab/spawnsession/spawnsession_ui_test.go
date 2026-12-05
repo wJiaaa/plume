@@ -129,9 +129,12 @@ func newUITestHarness(t *testing.T, cwd string) *uiTestHarness {
 		t.Fatal(err)
 	}
 	reg := stateplugins.NewRegistry()
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: store})
+	rt.Plugins = reg
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
+		RT:        rt,
 		DataDir:   dir,
-		Store:     store,
 		CurrentID: origin.ID,
 		Models: []state.ComposerModel{
 			{Id: "p/alpha", ProviderID: "p", ModelID: "alpha", Name: "Model Alpha"},
@@ -142,10 +145,8 @@ func newUITestHarness(t *testing.T, cwd string) *uiTestHarness {
 		Views: map[string]*state.SessionView{
 			origin.ID: {Id: origin.ID, GroupExpanded: map[string]bool{}},
 		},
-		AgentRuntime: state.AgentRuntimeState{Plugins: reg},
 	}
 	a.Prefs.ReduceMotion = "on"
-	a.AgentRuntime.EnsureCollabRuntime()
 
 	h := &uiTestHarness{
 		app:     a,
@@ -153,28 +154,28 @@ func newUITestHarness(t *testing.T, cwd string) *uiTestHarness {
 		hostCtx: &stubHostCtx{prefs: &memPrefStore{}, repaintCh: make(chan struct{}, 32)},
 		origin:  origin,
 	}
-	a.Bus.StartTurn = func(view *state.SessionView, _ string, _ []llm.Content, _ bool, model state.ComposerModel, _ ...llm.FileAttachment) {
-		h.mu.Lock()
-		h.startedTurns = append(h.startedTurns, view.Id)
-		h.startedModels = append(h.startedModels, model.Id)
-		h.mu.Unlock()
-	}
-	a.Bus.RunWorktreeInit = func(_ context.Context, _ corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error) {
-		h.mu.Lock()
-		h.wtInits++
-		h.mu.Unlock()
-		return corescripts.WorktreeInitOutcome{Started: true}, nil
-	}
-	a.Bus.SetSessionArchived = func(id string, archived bool) {
-		if archived {
-			_, _ = store.SetArchived(context.Background(), id, true)
+	plg := New(a, &Host{
+		StartTurn: func(view *state.SessionView, _ string, _ []llm.Content, _ bool, model state.ComposerModel, _ ...llm.FileAttachment) {
 			h.mu.Lock()
-			h.archivedIDs = append(h.archivedIDs, id)
+			h.startedTurns = append(h.startedTurns, view.Id)
+			h.startedModels = append(h.startedModels, model.Id)
 			h.mu.Unlock()
-		}
-	}
-
-	plg := New(a)
+		},
+		RunWorktreeInit: func(_ context.Context, _ corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error) {
+			h.mu.Lock()
+			h.wtInits++
+			h.mu.Unlock()
+			return corescripts.WorktreeInitOutcome{Started: true}, nil
+		},
+		SetSessionArchived: func(id string, archived bool) {
+			if archived {
+				_, _ = store.SetArchived(context.Background(), id, true)
+				h.mu.Lock()
+				h.archivedIDs = append(h.archivedIDs, id)
+				h.mu.Unlock()
+			}
+		},
+	})
 	fixedNow := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
 	plg.SetClock(func() time.Time { return fixedNow })
 	h.plugin = plg
@@ -207,7 +208,7 @@ func TestSpawnCardPendingWorktreeInheritedAndHandOffCard(t *testing.T) {
 	}
 
 	// 1. 构造一条从原会话继承来的旧建议卡（OriginSessionID != current）。
-	forked, err := h.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	forked, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: repoDir, ForkedFrom: h.origin.ID, Title: "Forked Child",
 	})
 	if err != nil {
@@ -221,7 +222,7 @@ func TestSpawnCardPendingWorktreeInheritedAndHandOffCard(t *testing.T) {
 	}
 
 	// 2. 构造 HandOffCard 指向一个在跑的移交会话。
-	handedChild, err := h.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	handedChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: repoDir, Title: "移交执行会话",
 		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "call-ho-1", ReportBack: true},
 	})
@@ -311,7 +312,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	now := h.plugin.Service().Now()
 
 	// 1. 构造 2 个派生顶层会话：一个在跑，一个等审批（用于 HandedOffStrip 与环境卡片「关联会话」）。
-	runChild, err := h.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	runChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: h.origin.CWD, Title: "跑单测会话",
 		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "c-run", Name: "tester", ReportBack: true},
 	})
@@ -319,7 +320,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	runChild.CreatedAt = now.Add(-45 * time.Second).UnixMilli()
-	waitChild, err := h.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	waitChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: h.origin.CWD, Title: "数据库迁移",
 		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "c-wait", Name: "migrator", ReportBack: true},
 	})
@@ -330,7 +331,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	h.app.Sessions = append(h.app.Sessions, runChild, waitChild)
 	h.app.Views[runChild.ID] = &state.SessionView{Id: runChild.ID, Cancel: func() {}, LastToolSummary: "go test"}
 	h.app.Views[waitChild.ID] = &state.SessionView{Id: waitChild.ID}
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-1", SessionID: waitChild.ID, Title: "允许执行迁移"},
 	})
 
@@ -423,7 +424,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 		t.Fatal("toggling settings switch must disable offers")
 	}
 	// 用同一 PrefStore 重新激活新插件实例，验证持久化生效。
-	reloaded := New(h.app)
+	reloaded := New(h.app, nil)
 	if err := reloaded.Activate(h.hostCtx); err != nil {
 		t.Fatal(err)
 	}
@@ -444,8 +445,8 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 
 	// 验证 SessionEventSubscriber：turn.finished 触发 400 字自动汇报入 CollabHub 以及延迟归档。
 	wakeCh := make(chan string, 4)
-	h.app.AgentRuntime.CollabHub.Close()
-	h.app.AgentRuntime.CollabHub = delivery.NewCollabHub(delivery.CollabHubOptions{
+	h.app.RT.CollabHub.Close()
+	h.app.RT.CollabHub = delivery.NewCollabHub(delivery.CollabHubOptions{
 		Window: 5 * time.Millisecond,
 		OnWake: func(sid string, _ delivery.ReadyKind) {
 			select {
@@ -454,16 +455,16 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 			}
 		},
 	})
-	t.Cleanup(func() { h.app.AgentRuntime.CollabHub.Close() })
-	_ = h.app.Store.Append(context.Background(), h.origin.ID, llm.Message{
+	t.Cleanup(func() { h.app.RT.CollabHub.Close() })
+	_ = h.app.RT.Store.Append(context.Background(), h.origin.ID, llm.Message{
 		Role:    llm.RoleAssistant,
 		Content: []llm.Content{{Type: "tool_use", ID: "c-run", Name: domain.ToolSpawnSession}},
 	})
-	_ = h.app.Store.Append(context.Background(), runChild.ID, llm.Message{
+	_ = h.app.RT.Store.Append(context.Background(), runChild.ID, llm.Message{
 		Role:    llm.RoleAssistant,
 		Content: []llm.Content{{Type: "text", Text: strings.Repeat("报", 450)}},
 	})
-	h.app.AgentRuntime.TurnCauses.SetCause(runChild.ID, delivery.TurnCause{By: delivery.CauseLaunch, SourceID: h.origin.ID})
+	h.app.RT.TurnCauses.SetCause(runChild.ID, delivery.TurnCause{By: delivery.CauseLaunch, SourceID: h.origin.ID})
 	h.plugin.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventTurnStarted, SessionID: runChild.ID})
 	h.plugin.Service().MarkPendingArchive(runChild.ID)
 	h.plugin.OnSessionEvent(stateplugins.SessionEvent{
@@ -477,7 +478,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for 400-char spawned report wake")
 	}
-	batch, ok := h.app.AgentRuntime.CollabHub.ConsumeBoundary(h.origin.ID, false, nil, false)
+	batch, ok := h.app.RT.CollabHub.ConsumeBoundary(h.origin.ID, false, nil, false)
 	if !ok || len(batch.Items) == 0 || batch.Items[0].Spawned == nil || len([]rune(batch.Items[0].Spawned.Body)) != delivery.ReportMaxChars {
 		t.Fatalf("expected 400-char spawned report on turn.finished, got ok=%v batch=%+v", ok, batch)
 	}
@@ -524,7 +525,7 @@ func TestSpawnCardCollapseExpandAndStartedShimmerFailedStates(t *testing.T) {
 	}
 
 	// 已开启会话：先后测试运行中扫光态与失败标红态。
-	startedChild, err := h.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+	startedChild, err := h.app.RT.Store.CreateWithOptions(context.Background(), session.CreateOptions{
 		CWD: h.origin.CWD, Title: "已启动排查会话",
 		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "call-started-1", ReportBack: true},
 	})

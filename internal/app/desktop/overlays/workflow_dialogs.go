@@ -72,9 +72,9 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		spec.AlternateTone = kit.DialogToneSecondary
 		spec.AlternateDisabled = st.Checking || st.Submitting
 		spec.OnAlternate = func() {
-			if !st.Submitting && a.Bus.ExecuteRevertWithFiles != nil {
+			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				a.ClearConfirmTarget()
-				a.Bus.ExecuteRevertWithFiles(c, false)
+				a.host.ExecuteRevertWithFiles(c, false)
 			}
 		}
 		spec.ConfirmKey = "revert-files-with-disk"
@@ -82,9 +82,9 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		spec.ConfirmTone = kit.DialogToneDanger
 		spec.ConfirmDisabled = st.Checking || st.Submitting
 		spec.OnConfirm = func() {
-			if !st.Submitting && a.Bus.ExecuteRevertWithFiles != nil {
+			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				a.ClearConfirmTarget()
-				a.Bus.ExecuteRevertWithFiles(c, true)
+				a.host.ExecuteRevertWithFiles(c, true)
 			}
 		}
 	} else {
@@ -93,9 +93,9 @@ func (a *view) buildRevertWithFilesDialog(c *ui.Context, p theme.Palette) {
 		spec.ConfirmTone = kit.DialogToneDanger
 		spec.ConfirmDisabled = st.Checking || st.Submitting
 		spec.OnConfirm = func() {
-			if !st.Checking && !st.Submitting && a.Bus.ExecuteRevertWithFiles != nil {
+			if !st.Checking && !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				a.ClearConfirmTarget()
-				a.Bus.ExecuteRevertWithFiles(c, false)
+				a.host.ExecuteRevertWithFiles(c, false)
 			}
 		}
 	}
@@ -183,8 +183,8 @@ func (a *view) buildDeliveryUndoConfirmDialog(c *ui.Context, p theme.Palette) {
 		},
 		OnConfirm: func() {
 			a.ClearConfirmTarget()
-			if a.Bus.ExecuteDeliveryUndo != nil {
-				a.Bus.ExecuteDeliveryUndo(c)
+			if a.host.ExecuteDeliveryUndo != nil {
+				a.host.ExecuteDeliveryUndo(c)
 			}
 		},
 	})

@@ -28,13 +28,13 @@ func (a *view) ensureModelMenuCache() *state.ModelMenuCache {
 		firstID = a.Models[0].Id
 		lastID = a.Models[n-1].Id
 	}
-	c := &a.ModelCache
-	if c.Valid && c.Gen == a.ModelsGen && c.Count == n && c.Ptr == ptr && c.FirstID == firstID && c.LastID == lastID {
+	c := &a.Overlays.ModelCache
+	if c.Valid && c.Gen == a.Overlays.ModelsGen && c.Count == n && c.Ptr == ptr && c.FirstID == firstID && c.LastID == lastID {
 		return c
 	}
 
 	c.Valid = true
-	c.Gen = a.ModelsGen
+	c.Gen = a.Overlays.ModelsGen
 	c.Ptr = ptr
 	c.Count = n
 	c.FirstID = firstID
@@ -271,22 +271,22 @@ func visibleModelMenuRange(items []modelMenuFlatItem, scrollY, viewH, overscan f
 
 // scrollModelMenuActiveIntoView 按虚拟列表几何直接把键盘高亮行滚入视口，使离屏行无需先挂载也能精确滚动。
 func (a *view) scrollModelMenuActiveIntoView(layout modelMenuLayout, viewH float32) {
-	if !a.ModelMenuKeyed || len(layout.reachable) == 0 {
+	if !a.Overlays.ModelMenuKeyed || len(layout.reachable) == 0 {
 		return
 	}
-	active := clampModelMenuActive(a.ModelMenuActive, len(layout.reachable))
+	active := clampModelMenuActive(a.Overlays.ModelMenuActive, len(layout.reachable))
 	if active < 0 || active >= len(layout.activeToItem) {
-		a.ModelMenuKeyed = false
+		a.Overlays.ModelMenuKeyed = false
 		return
 	}
 	item := layout.items[layout.activeToItem[active]]
 	maxScroll := max(float32(0), layout.totalH-viewH)
-	y := min(maxScroll, max(float32(0), a.ModelMenuScroll.Y))
+	y := min(maxScroll, max(float32(0), a.Overlays.ModelMenuScroll.Y))
 	if item.top < y {
 		y = item.top
 	} else if item.top+item.height > y+viewH {
 		y = item.top + item.height - viewH
 	}
-	a.ModelMenuScroll.Y = min(maxScroll, max(float32(0), y))
-	a.ModelMenuKeyed = false
+	a.Overlays.ModelMenuScroll.Y = min(maxScroll, max(float32(0), y))
+	a.Overlays.ModelMenuKeyed = false
 }

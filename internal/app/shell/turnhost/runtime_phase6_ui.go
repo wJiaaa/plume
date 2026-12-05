@@ -2,12 +2,10 @@
 package turnhost
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -27,8 +25,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
-	b := s.AgentRuntime.ExtBundle
+func buildExtensionsHubHost(s *state.App, th *Host, c *ui.Context) sidebarext.HubHost {
+	b := s.RT.ExtBundle
 	projects := marketops.CollectProjectOptions(s)
 	chosenProj := s.AgentRuntime.ExtensionsHub.Market.ResolveProject(projects)
 	skillCWD := ""
@@ -38,11 +36,11 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 	snap := loadExtensionsHubSnapshot(s, skillCWD)
 	cwd := s.CurrentSessionCWD()
 	personalSkillsDir := skills.PersonalSkillsDir(s.DataDir)
-	hasTopHeader := true
+	mktDeps := marketOpsDeps(th)
 
 	notify := func() {
-		if s.Update != nil {
-			s.Update(func() {})
+		if s.RT.HasDispatch() {
+			s.RT.Dispatch(func() {})
 		}
 	}
 	invalidateHub := func() {
@@ -51,8 +49,8 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 	}
 	invalidateSkills := func() {
 		InvalidateExtensionsHubCache(s)
-		if s.Bus.InvalidateAutocompleteCaches != nil {
-			s.Bus.InvalidateAutocompleteCaches()
+		if th != nil && th.InvalidateAutocompleteCaches != nil {
+			th.InvalidateAutocompleteCaches()
 		}
 		notify()
 	}
@@ -60,7 +58,7 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 	h := sidebarext.HubHost{
 		WorkspaceDir:       skillCWD,
 		PersonalSkillsDir:  personalSkillsDir,
-		HasTopWindowHeader: hasTopHeader,
+		HasTopWindowHeader: true,
 		Reduced:            s.ReduceMotion(c),
 		Projects:           projects,
 		SkillResult:        snap.skillRes,
@@ -74,7 +72,7 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 		},
 		OnSelectProject: func(_ string) { invalidateHub() },
 		OnWriteSkillWithAgent: func() {
-			marketops.StartPromptInNewChat(s, "请帮我创建一个新的自定义技能（SKILL.md）：")
+			marketops.StartPromptInNewChat(s, mktDeps, "请帮我创建一个新的自定义技能（SKILL.md）：")
 		},
 		OnOpenPersonalSkillsDir: func() {
 			if personalSkillsDir == "" {
@@ -95,12 +93,12 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 			}
 		},
 		OnEnsureMarketCatalog:  func(force bool) { marketops.EnsureCatalogAsync(s, force) },
-		OnInstallMarketEntry:   func(entry coremarket.Entry) { marketops.InstallEntryAsync(s, marketOpsDeps(), entry) },
-		OnUninstallMarketEntry: func(entry coremarket.Entry) { marketops.UninstallEntry(s, marketOpsDeps(), entry) },
+		OnInstallMarketEntry:   func(entry coremarket.Entry) { marketops.InstallEntryAsync(s, mktDeps, entry) },
+		OnUninstallMarketEntry: func(entry coremarket.Entry) { marketops.UninstallEntry(s, mktDeps, entry) },
 		OnLoadMarketReadme:     func(entry coremarket.Entry) { marketops.LoadReadmeAsync(s, entry) },
-		OnTryMarketPrompt:      func(prompt string) { marketops.StartPromptInNewChat(s, prompt) },
-		OnCreatePluginWithAI:   func() { marketops.StartPromptInNewChat(s, "$plume-plugin ") },
-		OnUpdateAllMarket:      func() { marketops.RunUpdateAllAsync(s, marketOpsDeps()) },
+		OnTryMarketPrompt:      func(prompt string) { marketops.StartPromptInNewChat(s, mktDeps, prompt) },
+		OnCreatePluginWithAI:   func() { marketops.StartPromptInNewChat(s, mktDeps, "$plume-plugin ") },
+		OnUpdateAllMarket:      func() { marketops.RunUpdateAllAsync(s, mktDeps) },
 		PluginSources:          snap.pluginSources,
 		OnCopyText:             func(text string) { copyTextToClipboard(s, c, text) },
 		OnReadSkillFile:        readSkillFileSafe,
@@ -160,44 +158,21 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 			if allow && s.IsStewardActiveNow() {
 				return errors.New("插件代管会话期间禁止新增永久允许授权")
 			}
-			if s.AlwaysAllow == nil {
+			if s.RT.AlwaysAllow == nil {
 				return nil
 			}
 			grant := agent.AlwaysAllowGrant{Subject: subject, Plugin: toolsext.PluginMCP}
 			var err error
 			if allow {
-				err = s.AlwaysAllow.Grant(grant)
+				err = s.RT.AlwaysAllow.Grant(grant)
 			} else {
-				err = s.AlwaysAllow.Revoke(grant)
+				err = s.RT.AlwaysAllow.Revoke(grant)
 			}
 			invalidateHub()
 			return err
 		}
 		h.OnReconnectServer = func(serverID string) error {
-			parentCtx := s.LifeCtx
-			if parentCtx == nil {
-				parentCtx = context.Background()
-			}
-			go func() {
-				ctx, cancel := context.WithTimeout(parentCtx, 20*time.Second)
-				defer cancel()
-				err := b.MCP.Reconnect(ctx, serverID)
-				finish := func() {
-					InvalidateExtensionsHubCache(s)
-					if err != nil {
-						s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
-					} else {
-						s.AgentRuntime.ExtensionsHub.ActionError = ""
-					}
-				}
-				if s.Update != nil {
-					s.Update(finish)
-				} else {
-					finish()
-				}
-			}()
-			notify()
-			return nil
+			return reconnectMCPServer(s, b, serverID, notify)
 		}
 		h.OnSaveServer = func(scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error {
 			if err := saveMCPServerDraft(s, cwd, scope, editingID, draft); err != nil {
@@ -252,27 +227,27 @@ func BuildExtensionsTopBar(s *state.App, c *ui.Context, p theme.Palette) {
 }
 
 // BuildExtensionsHubPage 渲染活动栏切换到「插件市场」页后的主工作区内容。
-func BuildExtensionsHubPage(s *state.App, c *ui.Context, p theme.Palette) {
+func BuildExtensionsHubPage(s *state.App, h *Host, c *ui.Context, p theme.Palette) {
 	if s == nil {
 		return
 	}
-	sidebarext.BuildHubPage(c, p, &s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, c))
+	sidebarext.BuildHubPage(c, p, &s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, h, c))
 }
 
 // BuildExtensionsOverlays 挂载扩展中心弹窗、待审核钩子逐条审查弹窗、500 条钩子运行记录与记忆文件只读弹窗。
-func BuildExtensionsOverlays(s *state.App, c *ui.Context, p theme.Palette) {
+func BuildExtensionsOverlays(s *state.App, h *Host, c *ui.Context, p theme.Palette) {
 	if s == nil {
 		return
 	}
 	if hubHasModalOpen(&s.AgentRuntime.ExtensionsHub) {
-		sidebarext.BuildHubOverlays(c, p, &s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, c))
+		sidebarext.BuildHubOverlays(c, p, &s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, h, c))
 	}
 	if s.AgentRuntime.PendingHooks.DialogOpen {
 		sidebarext.BuildPendingHooksDialog(c, p, &s.AgentRuntime.PendingHooks, pendingHooksHost(s))
 	}
 	if s.AgentRuntime.HookRunsModal.Open {
 		var records []hooks.RunRecord
-		if b := s.AgentRuntime.ExtBundle; b != nil && b.Hooks != nil && b.Hooks.Records() != nil {
+		if b := s.RT.ExtBundle; b != nil && b.Hooks != nil && b.Hooks.Records() != nil {
 			if sid := strings.TrimSpace(s.AgentRuntime.HookRunsModal.SessionID); sid != "" {
 				records = b.Hooks.Records().RecentBySession(sid)
 			} else {
@@ -295,13 +270,13 @@ func BuildExtensionsOverlays(s *state.App, c *ui.Context, p theme.Palette) {
 func copyTextToClipboard(s *state.App, c *ui.Context, text string) {
 	if c != nil {
 		c.WriteClipboard(text)
-	} else if s != nil && s.WriteClipboardText != nil {
-		s.WriteClipboardText(text)
+	} else if s != nil && s.Host.WriteClipboardText != nil {
+		s.Host.WriteClipboardText(text)
 	}
 }
 
 // BuildComposerExtWidgets 在对话输入框上方渲染待审核项目钩子横幅与 MCP Elicitation 三出口表单卡。
-func BuildComposerExtWidgets(s *state.App, c *ui.Context, p theme.Palette) {
+func BuildComposerExtWidgets(s *state.App, h *Host, c *ui.Context, p theme.Palette) {
 	if s == nil {
 		return
 	}
@@ -314,8 +289,8 @@ func BuildComposerExtWidgets(s *state.App, c *ui.Context, p theme.Palette) {
 			FilterBySession:  true,
 			CurrentSessionID: s.CurrentID,
 			OnSwitchSession: func(sid string) {
-				if s.Bus.OpenSession != nil {
-					s.Bus.OpenSession(sid)
+				if h != nil && h.OpenSession != nil {
+					h.OpenSession(sid)
 				}
 			},
 		})
@@ -325,7 +300,7 @@ func BuildComposerExtWidgets(s *state.App, c *ui.Context, p theme.Palette) {
 func pendingHooksHost(s *state.App) sidebarext.PendingHooksHost {
 	return sidebarext.PendingHooksHost{
 		OnApprove: func(workspaceDir, fingerprint string) error {
-			if b := s.AgentRuntime.ExtBundle; b != nil && b.HooksStore != nil {
+			if b := s.RT.ExtBundle; b != nil && b.HooksStore != nil {
 				if err := b.HooksStore.Approve(workspaceDir, fingerprint); err != nil {
 					return err
 				}
@@ -334,7 +309,7 @@ func pendingHooksHost(s *state.App) sidebarext.PendingHooksHost {
 			return nil
 		},
 		OnReject: func(workspaceDir, fingerprint string) error {
-			if b := s.AgentRuntime.ExtBundle; b != nil && b.HooksStore != nil {
+			if b := s.RT.ExtBundle; b != nil && b.HooksStore != nil {
 				if err := b.HooksStore.Reject(workspaceDir, fingerprint); err != nil {
 					return err
 				}
@@ -351,8 +326,8 @@ func OpenHookRunsModal(s *state.App, sessionID string) {
 		return
 	}
 	s.AgentRuntime.HookRunsModal.Show(sessionID)
-	if s.Update != nil {
-		s.Update(func() {})
+	if s.RT.HasDispatch() {
+		s.RT.Dispatch(func() {})
 	}
 }
 
@@ -362,7 +337,7 @@ func OpenMemoryFilePreview(s *state.App, path, title string) {
 		return
 	}
 	ref := memory.MemoryFileRef{Path: path}
-	if b := s.AgentRuntime.ExtBundle; b != nil && b.Memory != nil {
+	if b := s.RT.ExtBundle; b != nil && b.Memory != nil {
 		if snap, err := b.Memory.SnapshotForSession(s.CurrentID, s.CurrentSessionCWD()); err == nil {
 			for _, f := range snap.Files {
 				if filepath.Clean(f.Path) == filepath.Clean(path) {
@@ -378,8 +353,8 @@ func OpenMemoryFilePreview(s *state.App, path, title string) {
 	} else {
 		s.AgentRuntime.MemoryPreview.Show(ref, title, content)
 	}
-	if s.Update != nil {
-		s.Update(func() {})
+	if s.RT.HasDispatch() {
+		s.RT.Dispatch(func() {})
 	}
 }
 

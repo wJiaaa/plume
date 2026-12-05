@@ -362,8 +362,8 @@ func (p *Plugin) openImportDialog(c *ui.Context, m locales.Messages) {
 	p.importGen++
 	gen := p.importGen
 	p.importModal = &importPreviewModal{Gen: gen}
-	if p.app != nil && p.app.OpenFileDialog != nil {
-		openFn := p.app.OpenFileDialog
+	if p.app != nil && p.app.Host.OpenFileDialog != nil {
+		openFn := p.app.Host.OpenFileDialog
 		go func() {
 			paths, err := openFn(mygo.OpenDialogOptions{
 				Title:   m.SshImportPickFile(),

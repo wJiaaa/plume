@@ -17,8 +17,6 @@ import (
 const recentCompletedTasksKept = 3
 
 func (p *Plugin) isTaskDismissed(taskID string) bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
 	return p.dismissedTasks[taskID]
 }
 
@@ -26,12 +24,10 @@ func (p *Plugin) dismissTask(taskID string) {
 	if strings.TrimSpace(taskID) == "" {
 		return
 	}
-	p.mu.Lock()
 	if p.dismissedTasks == nil {
 		p.dismissedTasks = map[string]bool{}
 	}
 	p.dismissedTasks[taskID] = true
-	p.mu.Unlock()
 }
 
 func isInterruptedCancel(tk delivery.ChildTask) bool {
@@ -41,10 +37,10 @@ func isInterruptedCancel(tk delivery.ChildTask) bool {
 // buildTaskStrip 在侧边聊天转录与输入框之间渲染无边框、无底色的极简回执行（对齐 Electron TaskStrip.tsx）：
 // 仅保留最近 3 条已收场（完成/失败/随主会话中断）+ 全部排队/运行中任务，操作按钮仅在悬停时显露。
 func (p *Plugin) buildTaskStrip(c *ui.Context, pal theme.Palette, tr sideMessages, parentID, childID string) {
-	if p.app == nil || p.app.AgentRuntime.ChildTasks == nil || childID == "" {
+	if p.app == nil || p.app.RT.ChildTasks == nil || childID == "" {
 		return
 	}
-	all := p.app.AgentRuntime.ChildTasks.ListForChild(childID)
+	all := p.app.RT.ChildTasks.ListForChild(childID)
 	if len(all) == 0 {
 		return
 	}
@@ -159,15 +155,15 @@ func (p *Plugin) cancelDispatchedTask(parentID, taskID string) {
 	if p.app == nil {
 		return
 	}
-	if p.app.AgentRuntime.ChildTasks != nil {
-		p.app.AgentRuntime.ChildTasks.Cancel(taskID, "user")
+	if p.app.RT.ChildTasks != nil {
+		p.app.RT.ChildTasks.Cancel(taskID, "user")
 	}
-	if p.app.Store != nil && strings.TrimSpace(parentID) != "" {
-		_ = p.app.Store.RemoveQueueItem(context.Background(), parentID, taskID)
+	if p.app.RT.Store != nil && strings.TrimSpace(parentID) != "" {
+		_ = p.app.RT.Store.RemoveQueueItem(context.Background(), parentID, taskID)
 	}
 	if v := p.app.Views[parentID]; v != nil {
-		if p.app.Bus.RemoveQueueItem != nil {
-			p.app.Bus.RemoveQueueItem(v, taskID)
+		if p.shellHost.RemoveQueueItem != nil {
+			p.shellHost.RemoveQueueItem(v, taskID)
 		} else {
 			kept := v.Queue[:0]
 			for _, it := range v.Queue {
@@ -185,15 +181,15 @@ func (p *Plugin) runDispatchedTaskNow(parentID string, tk delivery.ChildTask) {
 		return
 	}
 	v := p.ensureSessionView(parentID)
-	if p.app.Bus.SendQueueItemNow != nil && v != nil {
-		p.app.Bus.SendQueueItemNow(v, tk.ID)
-		if p.app.AgentRuntime.ChildTasks != nil {
-			p.app.AgentRuntime.ChildTasks.MarkRunning(tk.ID)
+	if p.shellHost.SendQueueItemNow != nil && v != nil {
+		p.shellHost.SendQueueItemNow(v, tk.ID)
+		if p.app.RT.ChildTasks != nil {
+			p.app.RT.ChildTasks.MarkRunning(tk.ID)
 		}
 		return
 	}
-	if p.app.Store != nil {
-		_ = p.app.Store.RemoveQueueItem(context.Background(), parentID, tk.ID)
+	if p.app.RT.Store != nil {
+		_ = p.app.RT.Store.RemoveQueueItem(context.Background(), parentID, tk.ID)
 	}
 	if v != nil {
 		kept := v.Queue[:0]
@@ -204,8 +200,8 @@ func (p *Plugin) runDispatchedTaskNow(parentID string, tk delivery.ChildTask) {
 		}
 		v.Queue = kept
 	}
-	if p.app.AgentRuntime.ChildTasks != nil {
-		p.app.AgentRuntime.ChildTasks.MarkRunning(tk.ID)
+	if p.app.RT.ChildTasks != nil {
+		p.app.RT.ChildTasks.MarkRunning(tk.ID)
 	}
 	text := strings.TrimSpace(tk.Instruction)
 	if text == "" {
@@ -247,15 +243,14 @@ func (p *Plugin) paneIDForSideSession(sideID string) string {
 	}
 	p.mu.RLock()
 	bs := p.bindings
+	p.mu.RUnlock()
 	for panelTabID, bindingTabID := range p.panelTabBindings {
 		if bs != nil {
 			if b, ok := bs.Get(bindingTabID); ok && b.SideID() == sid {
-				p.mu.RUnlock()
 				return sideChatPaneID(panelTabID)
 			}
 		}
 	}
-	p.mu.RUnlock()
 	if p.app != nil {
 		if active := p.app.ActivePanelTab(); active != nil && p.sideIDForPanelTab(active.Id) == sid {
 			return sideChatPaneID(active.Id)
@@ -271,8 +266,8 @@ func (p *Plugin) retryDispatchedTask(parentID string, tk delivery.ChildTask) {
 	p.dismissTask(tk.ID)
 	inst := strings.TrimSpace(tk.Instruction)
 	if inst == "" {
-		if p.app.Bus.ContinueSession != nil {
-			p.app.Bus.ContinueSession(parentID)
+		if p.shellHost.ContinueSession != nil {
+			p.shellHost.ContinueSession(parentID)
 		}
 		return
 	}
@@ -281,8 +276,7 @@ func (p *Plugin) retryDispatchedTask(parentID string, tk delivery.ChildTask) {
 	if err != nil {
 		return
 	}
-	p.app.AgentRuntime.EnsureCollabRuntime()
-	p.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	p.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID:          item.ID,
 		ParentID:    parentID,
 		ChildID:     tk.ChildID,

@@ -12,6 +12,10 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	panelframe "plume/internal/app/panel/frame"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -23,8 +27,8 @@ func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
 	h.app.setGateway(testGateway)
 
 	var capturedOpts terminal.Options
-	origFactory := h.app.NewTerminal
-	h.app.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+	origFactory := h.app.Panels.NewTerminal
+	h.app.Panels.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
 		capturedOpts = opts
 		return origFactory(opts)
 	}
@@ -32,8 +36,8 @@ func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	h.app.SidebarOpen = false
-	h.app.PanelOpen = true
-	tab := h.app.newTerminalTab()
+	h.app.Panels.PanelOpen = true
+	tab := panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
 	if tab == nil || tab.Term == nil {
 		t.Fatalf("新建终端标签失败：initErr=%q", func() string {
 			if tab == nil {
@@ -87,7 +91,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 			}
 			h.app.Sessions = []session.Summary{s}
 			h.app.CurrentID = ""
-			h.app.Views[s.ID] = &sessionView{Id: s.ID, Cancel: func() {}}
+			h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
 			h.settle()
 
 			if h.tester.HasText("进行中") {
@@ -117,7 +121,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 
 	// 1. 两条不同 ID 但同标题的 Toast：关闭后一条不应把前一条藏起来再原地弹回，且各自保留完整文本操作钮。
@@ -163,7 +167,7 @@ func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 	if !act2 || act1 {
 		t.Fatalf("应仅触发第二条 Toast 的 OnAction：act1=%v act2=%v", act1, act2)
 	}
-	if !h.app.SettingsOpen {
+	if !h.app.Settings.SettingsOpen {
 		t.Fatal("常规 Toast 操作不应误关设置弹窗")
 	}
 
@@ -203,7 +207,7 @@ func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 }
 
 func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
-	def := defaultPreferences()
+	def := state.DefaultPreferences()
 	if got := def.ResolvedThinkingEffort(); got != "" {
 		t.Fatalf("未设置 ThinkingEffort 时 thinkingEffort() 应返回空串以尊重模型默认档位，实际=%q", got)
 	}
@@ -216,7 +220,7 @@ func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
 
 	// 带 IsDefault=true（medium）的模型在用户未手动设档时，应解析到 medium 而非被强压到 off。
 	h := newHarness(t)
-	h.app.Models = []composerModel{{
+	h.app.Models = []state.ComposerModel{{
 		Id:               "p/reasoner",
 		Name:             "Reasoner",
 		SupportsThinking: true,
@@ -229,14 +233,14 @@ func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
 	}}
 	h.app.ModelIdx = 0
 	model := h.app.CurrentComposerModel(0)
-	gotEffort := llm.EffectiveThinking(h.app.activeThinkingEffort(), model.SupportsThinking, model.ThinkingOptions)
+	gotEffort := llm.EffectiveThinking(chatmodelmenu.ActiveThinkingEffort(&h.app.App, &h.app.chat.modelmenu), model.SupportsThinking, model.ThinkingOptions)
 	if gotEffort != llm.ThinkingMedium {
 		t.Fatalf("未设全局思考偏好时 EffectiveThinking 应命中模型默认档位 medium，实际=%q", gotEffort)
 	}
 
 	// 宽屏对话固定 1120px，深色毛玻璃 WindowTint 保持 0.60 透明度。
 	h.app.Prefs.WideChat = true
-	h.app.LastWinW = 1240
+	h.app.Overlays.LastWinW = 1240
 	if got := h.app.ChatMaxWidth(); math.Abs(float64(got-kit.ContentWideMaxWidth)) > 0.5 {
 		t.Fatalf("宽屏对话最大宽应保持 %v，实际=%v", kit.ContentWideMaxWidth, got)
 	}
@@ -253,8 +257,8 @@ func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
 	ctx := context.Background()
 	dir1 := t.TempDir()
 	dir2 := t.TempDir()
-	p1 := h.app.createProject("ProjAlpha", []string{dir1})
-	_ = h.app.createProject("ProjBeta", []string{dir2})
+	p1 := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "ProjAlpha", []string{dir1})
+	_ = sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "ProjBeta", []string{dir2})
 	s1, err := h.store.CreateInProject(ctx, p1.ID, dir1)
 	if err != nil {
 		t.Fatal(err)
@@ -320,17 +324,17 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 		t.Fatalf("预写用户消息失败：recs=%d err=%v", len(initialRecs), err)
 	}
 	seq := initialRecs[0].Seq
-	view := &sessionView{Id: s.ID, ViewKey: s.ID}
+	view := &state.SessionView{Id: s.ID, ViewKey: s.ID}
 	h.app.Views[s.ID] = view
-	userMsg := &chatMessage{Id: 101, Mine: true, Seq: -1, Text: "重试前的提问"}
-	view.Messages = []*chatMessage{userMsg}
+	userMsg := &state.ChatMessage{Id: 101, Mine: true, Seq: -1, Text: "重试前的提问"}
+	view.Messages = []*state.ChatMessage{userMsg}
 	h.app.CurrentID = s.ID
 
 	// 模拟连接期间用户确认切模型：此时 user.seq 尚未回填（为 -1），仅挂起 resend。
 	canceled := false
 	view.Cancel = func() { canceled = true }
-	h.app.ModelSwitchConfirm = &modelSwitchConfirmState{SessionID: s.ID, ModelID: targetModelID, ModelIdx: 0}
-	h.app.confirmModelSwitchAndResend()
+	h.app.Overlays.ModelSwitchConfirm = &state.ModelSwitchConfirmState{SessionID: s.ID, ModelID: targetModelID, ModelIdx: 0}
+	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)
 	if !canceled || view.PendingResend == nil || view.PendingResend.MsgID != 101 {
 		t.Fatalf("确认切模型重发应取消旧轮并记录 msgID=101，got=%+v", view.PendingResend)
 	}
@@ -340,7 +344,7 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 	view.Cancel = nil
 	req := view.PendingResend
 	view.PendingResend = nil
-	h.app.executeModelResend(view, req)
+	chatmodelmenu.ExecuteModelResend(&h.app.App, &h.app.chat.modelmenu, view, req)
 	h.applyUntil("切模型重发完成截断并发出新轮", func() bool {
 		return !view.Truncating && view.Cancel != nil
 	})
@@ -414,8 +418,8 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 
 	// 3. 项目名吸顶：两个项目各 20 条会话并展开分页，滚过项目 A 时项目 A 吸顶，继续滚过项目 A 后被项目 B 顶走。
 	dA, dB := t.TempDir(), t.TempDir()
-	pA := h.app.createProject("吸顶项目A", []string{dA})
-	pB := h.app.createProject("吸顶项目B", []string{dB})
+	pA := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "吸顶项目A", []string{dA})
+	pB := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "吸顶项目B", []string{dB})
 	h.app.SessionList.ShownByProject[pA.ID] = 25
 	h.app.SessionList.ShownByProject[pB.ID] = 25
 	for i := 0; i < 20; i++ {

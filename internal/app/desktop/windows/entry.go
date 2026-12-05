@@ -1,41 +1,100 @@
-// entry.go 定义 windows 原子业务包的控制器视图壳与对外公开入口。
+// entry.go 定义 windows 原子业务包的控制器视图壳、最小 Host 契约与对外公开入口。
 package windows
 
 import (
 	"github.com/egoist/mygo/ui"
+	"plume/internal/app/desktop/bridge"
+	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
+	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
+
+// Host 定义多窗口（独立会话窗、独立面板窗）与会话面板持久化所需的最小跨大域回调契约。
+type Host struct {
+	Bridge   *bridge.Host
+	Overlays *overlays.Host
+
+	ActiveSkinOverride               func() *theme.SkinOverride
+	ApplySessionProjectForClear      func(sessionID string)
+	BuildBackdropLayer               func(c *ui.Context, p theme.Palette, scope string)
+	BuildChatPaneFor                 func(c *ui.Context, p theme.Palette, cp *state.ChatPane)
+	BuildChatTitleControlFor         func(c *ui.Context, p theme.Palette, sessionID string, cp *state.ChatPane)
+	BuildComposerFor                 func(c *ui.Context, p theme.Palette, cp *state.ChatPane)
+	BuildSinglePanelTabContent       func(c *ui.Context, tab *state.PanelTab, p theme.Palette, frozenTermW float32)
+	BuildSkinStudioDialogs           func(c *ui.Context, p theme.Palette)
+	CleanupPanelTab                  func(tab *state.PanelTab)
+	ClearComposerDraft               func(setText func(string))
+	DisposeSessionView               func(view *state.SessionView)
+	EffectiveDarkTarget              func(c *ui.Context) bool
+	ExecuteCompactForSession         func(sessionID, note string, clearDraft func(), pushToast func(ui.Toast))
+	ExpandComposerForSessionAsync    func(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool)
+	HasSkinStudioDialog              func() bool
+	LoadFilePreview                  func(st *state.PreviewPanelState)
+	ModelForSession                  func(sessionID string) (state.ComposerModel, bool)
+	ObserveSelectionQuotePopoutInput func(sw *state.SessionPopoutWindow, ev ui.InputEvent)
+	OnWorkspaceChanged               func()
+	OpenCommandsSettings             func()
+	OpenSession                      func(sessionID string)
+	PanelTabHasGitDialog             func(tab *state.PanelTab) bool
+	PanelTabIcon                     func(tab *state.PanelTab) *ui.SVG
+	PanelTabLabel                    func(tab *state.PanelTab) string
+	PanelTabLabelFor                 func(tab *state.PanelTab, m locales.Messages) string
+	PanelTabNeedsCloseConfirm        func(tab *state.PanelTab) bool
+	PreviewRelPath                   func(clean string) string
+	RebindFilesPanel                 func(st *state.FilesPanelState, cwd string, extra []string, force bool)
+	RefreshGitPanel                  func(st *state.GitPanelState)
+	RefreshPreviewIfChanged          func(st *state.PreviewPanelState)
+	ResetPanelHeaderTransient        func()
+	ResolvedDarkTarget               func(c *ui.Context) bool
+	ResolvedThemePalette             func(c *ui.Context) theme.Palette
+	SaveCurrentDraft                 func()
+	SendMessageToViewWithDelivery    func(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool)
+	SessionTitleByID                 func(id string) string
+	ShowSession                      func(sessionID string)
+	StartTerminal                    func(tab *state.PanelTab)
+	TogglePlanModeFor                func(c *ui.Context, sessionID string)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
 
 type view struct {
 	*state.App
+	host *Host
 }
 
-func BuildPanelWindowView(a *state.App, c *ui.Context, pw *state.PanelPopoutWindow) {
-	(&view{App: a}).buildPanelWindowView(c, pw)
+func BuildPanelWindowView(a *state.App, h *Host, c *ui.Context, pw *state.PanelPopoutWindow) {
+	(&view{App: a, host: h.orEmpty()}).buildPanelWindowView(c, pw)
 }
 
-func BuildSessionWindowView(a *state.App, c *ui.Context, sw *state.SessionPopoutWindow) {
-	(&view{App: a}).buildSessionWindowView(c, sw)
+func BuildSessionWindowView(a *state.App, h *Host, c *ui.Context, sw *state.SessionPopoutWindow) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionWindowView(c, sw)
 }
 
-func CleanupSessionPanels(a *state.App, sessionID string) {
-	(&view{App: a}).cleanupSessionPanels(sessionID)
+func CleanupSessionPanels(a *state.App, h *Host, sessionID string) {
+	(&view{App: a, host: h.orEmpty()}).cleanupSessionPanels(sessionID)
 }
 
-func CloseAllSessionTerminals(a *state.App) {
-	(&view{App: a}).closeAllSessionTerminals()
+func CloseAllSessionTerminals(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).closeAllSessionTerminals()
 }
 
-func ClosePanelWindow(a *state.App, pw *state.PanelPopoutWindow, cleanup bool) {
-	(&view{App: a}).closePanelWindow(pw, cleanup)
+func ClosePanelWindow(a *state.App, h *Host, pw *state.PanelPopoutWindow, cleanup bool) {
+	(&view{App: a, host: h.orEmpty()}).closePanelWindow(pw, cleanup)
 }
 
 func CloseSessionWindow(a *state.App, sessionID string) {
 	(&view{App: a}).closeSessionWindow(sessionID)
 }
 
-func DockPanelWindow(a *state.App, pw *state.PanelPopoutWindow) {
-	(&view{App: a}).dockPanelWindow(pw)
+func DockPanelWindow(a *state.App, h *Host, pw *state.PanelPopoutWindow) {
+	(&view{App: a, host: h.orEmpty()}).dockPanelWindow(pw)
 }
 
 func HasFocusedPopoutWindow(a *state.App) bool {
@@ -58,20 +117,20 @@ func NotifyPopoutWindows(a *state.App) {
 	(&view{App: a}).notifyPopoutWindows()
 }
 
-func OnSessionArchivedOrDeleted(a *state.App, sessionID string, deleted bool, wasArchived bool) {
-	(&view{App: a}).onSessionArchivedOrDeleted(sessionID, deleted, wasArchived)
+func OnSessionArchivedOrDeleted(a *state.App, h *Host, sessionID string, deleted bool, wasArchived bool) {
+	(&view{App: a, host: h.orEmpty()}).onSessionArchivedOrDeleted(sessionID, deleted, wasArchived)
 }
 
-func OpenSessionWindow(a *state.App, sessionID string) {
-	(&view{App: a}).openSessionWindow(sessionID)
+func OpenSessionWindow(a *state.App, h *Host, sessionID string) {
+	(&view{App: a, host: h.orEmpty()}).openSessionWindow(sessionID)
 }
 
 func PanelStateForSave(a *state.App, open bool, width float32, tabs []*state.PanelTab, activeID int) state.SavedPanelState {
 	return (&view{App: a}).panelStateForSave(open, width, tabs, activeID)
 }
 
-func PopoutPanelTab(a *state.App, c *ui.Context, tabID int) {
-	(&view{App: a}).popoutPanelTab(c, tabID)
+func PopoutPanelTab(a *state.App, h *Host, c *ui.Context, tabID int) {
+	(&view{App: a, host: h.orEmpty()}).popoutPanelTab(c, tabID)
 }
 
 func PushDraftToSessionWindow(a *state.App, sessionID, text string) {
@@ -79,25 +138,25 @@ func PushDraftToSessionWindow(a *state.App, sessionID, text string) {
 }
 
 // SubmitPopoutComposer 按会话 ID 派发独立会话窗口的斜杠命令展开与消息提交。
-func SubmitPopoutComposer(a *state.App, sessionID, raw string, later bool, setText func(string)) {
-	(&view{App: a}).submitPopoutComposer(sessionID, raw, later, setText)
+func SubmitPopoutComposer(a *state.App, h *Host, sessionID, raw string, later bool, setText func(string)) {
+	(&view{App: a, host: h.orEmpty()}).submitPopoutComposer(sessionID, raw, later, setText)
 }
 
 // SubmitSessionWindowComposer 处理独立会话窗口的斜杠命令展开与消息提交。
-func SubmitSessionWindowComposer(a *state.App, sw *state.SessionPopoutWindow, raw string, later bool, setText func(string)) {
-	(&view{App: a}).submitSessionWindowComposer(sw, raw, later, setText)
+func SubmitSessionWindowComposer(a *state.App, h *Host, sw *state.SessionPopoutWindow, raw string, later bool, setText func(string)) {
+	(&view{App: a, host: h.orEmpty()}).submitSessionWindowComposer(sw, raw, later, setText)
 }
 
-func RestoreSessionPanelState(a *state.App, sessionID string) {
-	(&view{App: a}).restoreSessionPanelState(sessionID)
+func RestoreSessionPanelState(a *state.App, h *Host, sessionID string) {
+	(&view{App: a, host: h.orEmpty()}).restoreSessionPanelState(sessionID)
 }
 
 func SaveCurrentSessionPanelState(a *state.App) {
 	(&view{App: a}).saveCurrentSessionPanelState()
 }
 
-func SendToSession(a *state.App, sessionID, text string) {
-	(&view{App: a}).sendToSession(sessionID, text)
+func SendToSession(a *state.App, h *Host, sessionID, text string) {
+	(&view{App: a, host: h.orEmpty()}).sendToSession(sessionID, text)
 }
 
 func SyncCurrentSessionPanelPersistence(a *state.App) {

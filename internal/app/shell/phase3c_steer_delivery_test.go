@@ -73,15 +73,15 @@ func TestPhase3CSteerBoundaryPromotionTranscriptAndColdUnsteer(t *testing.T) {
 	view := h.app.Views[sid]
 
 	// 运行中入队两条普通消息，把第二条点「插进这一轮」提升为 Steered，验证它排到队首且禁止拖动。
-	h.app.enqueueToView(view, "后续普通任务", nil)
-	h.app.enqueueToView(view, "请改用最简洁结论", nil)
+	h.app.turns.EnqueueToView(view, "后续普通任务", nil)
+	h.app.turns.EnqueueToView(view, "请改用最简洁结论", nil)
 	steerID := view.Queue[1].ID
-	h.app.promoteQueueItemToSteer(view, steerID)
+	h.app.turns.PromoteQueueItemToSteer(view, steerID)
 	if len(view.Queue) != 2 || !view.Queue[0].Steered || view.Queue[0].ID != steerID {
 		t.Fatalf("PromoteQueueItemToSteer 应把目标项标为 Steered 并置顶：%+v", view.Queue)
 	}
 	// 尝试拖动 Steered 项应被忽略。
-	h.app.moveQueueItem(view, steerID, 1)
+	h.app.turns.MoveQueueItem(view, steerID, 1)
 	if view.Queue[0].ID != steerID {
 		t.Fatalf("Steered 项不应允许移动：%+v", view.Queue)
 	}
@@ -187,15 +187,15 @@ func TestPhase3CSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T)
 		},
 	}
 	h.app.Views[s.ID] = v
-	h.app.prependToQueue(v, session.QueueItem{ID: "nm-0", Text: "普通插首"})
+	h.app.turns.PrependToQueue(v, session.QueueItem{ID: "nm-0", Text: "普通插首"})
 	if len(v.Queue) != 3 || !v.Queue[0].Steered || v.Queue[0].ID != "st-1" || v.Queue[1].ID != "nm-0" || v.Queue[2].ID != "nm-1" {
 		t.Fatalf("普通项插首必须落在 Steered 区之后，got=%+v", v.Queue)
 	}
 	// 模拟入队后在落盘回调回来前迅速被提升为 Steered，回调回写不得把 Steered 覆盖回 false。
-	h.app.enqueueToView(v, "快提插话", nil)
+	h.app.turns.EnqueueToView(v, "快提插话", nil)
 	lastIdx := len(v.Queue) - 1
 	v.Queue[lastIdx].Steered = true
-	h.app.closeQueueDBWriter()
+	h.app.RT.FlushDB()
 	h.settle()
 	foundFast := false
 	for _, it := range v.Queue {
@@ -251,38 +251,38 @@ func TestPhase3CSteeredQueueClearedOnStopAndTurnEndNoDuplicateSend(t *testing.T)
 		return v != nil && v.Id != ""
 	})
 	view := h.app.CurrentView()
-	h.app.enqueueToView(view, "普通排队尾巴", nil)
-	h.app.enqueueToView(view, "待插话消息", nil)
+	h.app.turns.EnqueueToView(view, "普通排队尾巴", nil)
+	h.app.turns.EnqueueToView(view, "待插话消息", nil)
 	steerID := view.Queue[len(view.Queue)-1].ID
-	h.app.promoteQueueItemToSteer(view, steerID)
+	h.app.turns.PromoteQueueItemToSteer(view, steerID)
 	if !view.Queue[0].Steered || view.Queue[0].ID != steerID {
 		t.Fatalf("提升后插话项应位于队首且 Steered=true，got=%+v", view.Queue)
 	}
 
 	// 用户点击停止（走统一 stopSession）：应立即清 DeliveryBus、洗白 Steered 且保留该条在队首（用户意图优先）。
-	h.app.stopSession(view.Id)
+	h.app.turns.StopSession(view.Id)
 	h.applyUntil("等待停止收尾", func() bool { return view.Cancel == nil })
 	if len(view.Queue) != 2 || view.Queue[0].ID != steerID || view.Queue[0].Steered {
 		t.Fatalf("用户停止后插话项应保队首并洗白 Steered，got=%+v", view.Queue)
 	}
-	if item, _, ok := h.app.Agent.DeliveryBus().PeekSteered(view.Id); ok {
+	if item, _, ok := h.app.RT.Agent.DeliveryBus().PeekSteered(view.Id); ok {
 		t.Fatalf("停止后 DeliveryBus 不得残留幽灵 Steered 项，got=%+v", item)
 	}
 
 	// 验证轮末未消费的 Steered 项通过 unsteerSessionQueue(moveToTail=true) 洗白并回队尾，且 SQLite 与内存完全同序。
 	view.Queue[0].Steered = true
-	h.app.Agent.DeliveryBus().PushSteered(view.Id, view.Queue[0])
-	h.app.submitQueueDB(func() {
+	h.app.RT.Agent.DeliveryBus().PushSteered(view.Id, view.Queue[0])
+	h.app.turns.SubmitQueueDB(func() {
 		_ = h.store.PromoteQueueItem(context.Background(), view.Id, steerID, true)
 	})
-	h.app.unsteerSessionQueue(view, true)
+	h.app.turns.UnsteerSessionQueue(view, true)
 	if view.Queue[len(view.Queue)-1].ID != steerID || view.Queue[len(view.Queue)-1].Steered {
 		t.Fatalf("轮末未消费插话项应洗白并退回队尾，got=%+v", view.Queue)
 	}
-	if item, _, ok := h.app.Agent.DeliveryBus().PeekSteered(view.Id); ok {
+	if item, _, ok := h.app.RT.Agent.DeliveryBus().PeekSteered(view.Id); ok {
 		t.Fatalf("轮末洗白后 DeliveryBus 必须为空，got=%+v", item)
 	}
-	h.app.closeQueueDBWriter()
+	h.app.RT.FlushDB()
 	dbQueue, err := h.store.ListQueue(context.Background(), view.Id)
 	if err != nil || len(dbQueue) != 2 || dbQueue[1].ID != steerID || dbQueue[1].Steered {
 		t.Fatalf("SQLite 队列顺序必须与内存完全一致（steerID 移至队尾且洗白），got=%+v err=%v", dbQueue, err)
@@ -335,7 +335,7 @@ func TestPhase3CIdleCompactionHotCacheForkAndPreemptCancel(t *testing.T) {
 			FinishedAt: now.Add(time.Duration(i-15) * time.Second).UnixMilli(),
 		})
 	}
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载长会话", func() bool {
 		v := h.app.Views[s.ID]
 		return v != nil && !v.Loading && len(v.Messages) == 10
@@ -347,11 +347,11 @@ func TestPhase3CIdleCompactionHotCacheForkAndPreemptCancel(t *testing.T) {
 	scheduled := turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{
 		App:          &h.app.App,
 		View:         view,
-		Agent:        h.app.Agent,
+		Agent:        h.app.RT.Agent,
 		Model:        compactStubModel{},
 		WindowTokens: 32_000,
 		UsedTokens:   26_000,
-		Update:       h.app.Update,
+		Update:       h.app.RT.DispatchFn(),
 	})
 	if !scheduled {
 		t.Fatal("满足热缓存与 75% 阈值时应成功调度空闲压缩")
@@ -379,7 +379,7 @@ func TestPhase3CIdleCompactionHotCacheForkAndPreemptCancel(t *testing.T) {
 			Timestamp: now.Add(time.Duration(i-15) * time.Second).UnixMilli(),
 		})
 	}
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.applyUntil("加载会话 s2", func() bool {
 		v := h.app.Views[s2.ID]
 		return v != nil && !v.Loading && len(v.Messages) == 10
@@ -394,20 +394,20 @@ func TestPhase3CIdleCompactionHotCacheForkAndPreemptCancel(t *testing.T) {
 	if !turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{
 		App:          &h.app.App,
 		View:         v2,
-		Agent:        h.app.Agent,
+		Agent:        h.app.RT.Agent,
 		Model:        idleModel,
 		WindowTokens: 32_000,
 		UsedTokens:   26_000,
-		Update:       h.app.Update,
+		Update:       h.app.RT.DispatchFn(),
 	}) {
 		t.Fatal("s2 应调度空闲压缩")
 	}
 	<-enteredIdle
 	// 模拟用户突然开口：BeginTurn 立即抢占取消在途空闲作业。
-	endTurn := h.app.Agent.DeliveryBus().BeginTurn(s2.ID)
+	endTurn := h.app.RT.Agent.DeliveryBus().BeginTurn(s2.ID)
 	endTurn()
 	close(releaseIdle)
-	h.app.TurnWG.Wait()
+	h.app.RT.WaitTurns()
 	// 排空主线程待执行的 Update 队列，确保没有任何延迟回调脏写视图或 SQLite。
 	for len(h.updates) > 0 {
 		fn := <-h.updates

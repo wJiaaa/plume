@@ -142,22 +142,22 @@ func TestUsageAutoRefreshVisibleSyncNoDataRace(t *testing.T) {
 	}()
 
 	for i := 0; i < 60; i++ {
-		app.SettingsOpen = i%2 == 0
+		app.Settings.SettingsOpen = i%2 == 0
 		if i%3 == 0 {
-			app.SettingsSection = state.SecUsage
+			app.Settings.SettingsSection = state.SecUsage
 		} else {
-			app.SettingsSection = state.SecGeneral
+			app.Settings.SettingsSection = state.SecGeneral
 		}
 		_ = plug.HasSettingsOverlay()
-		if !app.SettingsOpen {
+		if !app.Settings.SettingsOpen {
 			plug.ResetSettingsOverlays()
 		}
 	}
 	close(stop)
 	wg.Wait()
 
-	app.SettingsOpen = true
-	app.SettingsSection = state.SecUsage
+	app.Settings.SettingsOpen = true
+	app.Settings.SettingsSection = state.SecUsage
 	_ = plug.HasSettingsOverlay()
 	if !plug.isUsagePageVisible() {
 		t.Fatal("同步后可见态应为 true")

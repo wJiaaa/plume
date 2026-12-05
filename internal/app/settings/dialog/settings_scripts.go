@@ -15,10 +15,10 @@ import (
 )
 
 func (a *view) ensureScriptsStore() *corescripts.Store {
-	if a.AgentRuntime.Scripts == nil && strings.TrimSpace(a.DataDir) != "" {
-		a.AgentRuntime.Scripts = corescripts.NewStore(a.DataDir)
+	if (a.RT == nil || a.RT.Scripts == nil) && strings.TrimSpace(a.DataDir) != "" {
+		a.RT.Scripts = corescripts.NewStore(a.DataDir)
 	}
-	return a.AgentRuntime.Scripts
+	return a.RT.Scripts
 }
 
 func (a *view) deactivateScriptsSettings() {
@@ -27,9 +27,9 @@ func (a *view) deactivateScriptsSettings() {
 
 func (a *view) openScriptsSettings(projectID string) {
 	a.CloseTransientPopovers()
-	a.CmdKOpen = false
-	a.SettingsOpen = true
-	a.SettingsSection = state.SecScripts
+	a.Overlays.CmdKOpen = false
+	a.Settings.SettingsOpen = true
+	a.Settings.SettingsSection = state.SecScripts
 	if pid := strings.TrimSpace(projectID); pid != "" {
 		a.AgentRuntime.ScriptsSettings.SelectProject(pid)
 	} else if p := a.ProjectForSession(a.CurrentID); p != nil {
@@ -78,8 +78,8 @@ func (a *view) scriptsSettingsHost(c *ui.Context) scriptssettings.Host {
 		Projects: choices,
 		Reduced:  a.ReduceMotion(c),
 		OnChanged: func() {
-			if a.Update != nil {
-				a.Update(func() {})
+			if a.RT.HasDispatch() {
+				a.RT.Dispatch(func() {})
 			}
 		},
 	}
@@ -91,7 +91,7 @@ func (a *view) buildScriptsSettingsPage(c *ui.Context, p theme.Palette) {
 
 func (a *view) buildScriptsSettingsOverlays(c *ui.Context, p theme.Palette) {
 	st := &a.AgentRuntime.ScriptsSettings
-	if !a.SettingsOpen || a.SettingsSection != state.SecScripts || !st.HasChildOverlay() {
+	if !a.Settings.SettingsOpen || a.Settings.SettingsSection != state.SecScripts || !st.HasChildOverlay() {
 		return
 	}
 	scriptssettings.BuildOverlays(c, p, st, a.scriptsSettingsHost(c))

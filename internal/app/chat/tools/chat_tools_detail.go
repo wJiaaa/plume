@@ -226,7 +226,7 @@ func (a *view) buildToolPathHeader(c *ui.Context, key, shownPath, openPath strin
 	btn.Children(func() {
 		ui.Text(c, shownPath).Font("monospace").FontSize(11.5).TextColor(fg).SingleLine().TruncateMiddle()
 	})
-	btn.OnClick(func() { a.Bus.OpenFilePreview(c, openPath) })
+	btn.OnClick(func() { a.host.OpenFilePreview(c, openPath) })
 }
 
 func (a *view) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *time.Time, p theme.Palette) {

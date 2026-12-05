@@ -34,8 +34,8 @@ func (a *view) ensureGitFilesIndex(cwd string) []string {
 	}
 	entry.GitFilesLoading = true
 	dir := cwd
-	update := a.Update
-	go func() {
+	rt := a.RT
+	run := func(async bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		files, err := gitutil.ListTrackedFiles(ctx, dir)
@@ -50,14 +50,19 @@ func (a *view) ensureGitFilesIndex(cwd string) []string {
 			e.GitFiles = files
 			e.GitFilesLoaded = true
 			e.GitFilesLoading = false
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
+		if async {
+			rt.Dispatch(apply)
+			return
 		}
-	}()
+		apply()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return entry.GitFiles
+	}
+	rt.Spawn(func() { run(true) })
 	return nil
 }
 
@@ -125,14 +130,14 @@ func (a *view) externalPathKindOf(absPath string) state.WorkspacePathKind {
 		return state.WorkspacePathMissing
 	}
 	clean := filepath.Clean(absPath)
-	if a.ExtFileExistCache == nil {
-		a.ExtFileExistCache = map[string]state.WorkspacePathKind{}
+	if a.Composer.ExtFileExistCache == nil {
+		a.Composer.ExtFileExistCache = map[string]state.WorkspacePathKind{}
 	}
-	if kind, seen := a.ExtFileExistCache[clean]; seen {
+	if kind, seen := a.Composer.ExtFileExistCache[clean]; seen {
 		return kind
 	}
-	if len(a.ExtFileExistCache) > 256 {
-		a.ExtFileExistCache = map[string]state.WorkspacePathKind{}
+	if len(a.Composer.ExtFileExistCache) > 256 {
+		a.Composer.ExtFileExistCache = map[string]state.WorkspacePathKind{}
 	}
 	kind := state.WorkspacePathMissing
 	if info, err := os.Stat(clean); err == nil {
@@ -142,7 +147,7 @@ func (a *view) externalPathKindOf(absPath string) state.WorkspacePathKind {
 			kind = state.WorkspacePathFile
 		}
 	}
-	a.ExtFileExistCache[clean] = kind
+	a.Composer.ExtFileExistCache[clean] = kind
 	return kind
 }
 

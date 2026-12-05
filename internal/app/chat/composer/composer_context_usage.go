@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/modelmenu"
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -83,8 +84,8 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 
 // contextTargetModel 始终以「下一轮将发送的目标模型」窗口作分母，换小窗口模型时立刻反映真实压力。
 func (a *view) contextTargetModel(sessionID string) (state.ComposerModel, bool) {
-	if sessionID != "" && a.Bus.ModelForSession != nil {
-		if m, ok := a.Bus.ModelForSession(sessionID); ok {
+	if sessionID != "" {
+		if m, ok := modelmenu.ModelForSession(a.App, a.host.ModelMenu, sessionID); ok {
 			return m, true
 		}
 	}
@@ -162,10 +163,10 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 		Cursor(ui.CursorPointer).Label(m.ChatContextUsageLabel()).Tooltip(tip).
 		Bind(&pc.cp.ContextBtnHandle)
 	if pc.isLegacy {
-		btn.Bind(&a.ContextBtnHandle)
+		btn.Bind(&a.Overlays.ContextBtnHandle)
 	}
 	p.Hover(btn)
-	menuOpenHere := a.ContextMenuOpen && (a.AnchorPaneID == "" || a.AnchorPaneID == pc.cp.ID)
+	menuOpenHere := a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID)
 	if menuOpenHere || btn.Hovered() {
 		btn.Opacity(1.0)
 	} else {
@@ -188,7 +189,7 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 	btn.OnClick(func() {
 		open := !menuOpenHere
 		a.CloseTransientPopovers()
-		a.ContextMenuOpen = open
+		a.Overlays.ContextMenuOpen = open
 		if open {
 			a.SetAnchorPane(pc.cp)
 		} else {
@@ -308,8 +309,8 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		if len(entry.Attachments) > 0 {
 			restored := make([]state.PendingAttachment, len(entry.Attachments))
 			for i, att := range entry.Attachments {
-				a.NextAttachmentID++
-				att.Id = fmt.Sprintf("att-%d", a.NextAttachmentID)
+				a.Composer.NextAttachmentID++
+				att.Id = fmt.Sprintf("att-%d", a.Composer.NextAttachmentID)
 				restored[i] = att
 			}
 			pc.draft.Attachments = restored

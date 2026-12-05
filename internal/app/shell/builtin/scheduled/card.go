@@ -17,9 +17,7 @@ import (
 )
 
 func (p *Plugin) buildNewTaskCard(c *ui.Context, pal theme.Palette, t uiText, reduced bool) {
-	p.uiMu.Lock()
 	draft := p.newDraft
-	p.uiMu.Unlock()
 	if draft == nil {
 		return
 	}
@@ -48,10 +46,8 @@ func (p *Plugin) buildNewTaskCard(c *ui.Context, pal theme.Palette, t uiText, re
 				Tone:  action.ToneGhost,
 				Size:  action.SizeSM,
 				OnClick: func() {
-					p.uiMu.Lock()
 					p.creatingNew = false
 					p.newDraft = nil
-					p.uiMu.Unlock()
 					c.Invalidate()
 				},
 			})
@@ -159,9 +155,7 @@ func (p *Plugin) buildTaskCard(c *ui.Context, pal theme.Palette, t uiText, task 
 				OnClick: func() {
 					if st := p.Store(); st != nil {
 						if err := st.Delete(task.ID); err == nil {
-							p.uiMu.Lock()
 							delete(p.drafts, task.ID)
-							p.uiMu.Unlock()
 							c.Invalidate()
 						}
 					}
@@ -272,13 +266,13 @@ func (p *Plugin) isSessionBusyOnUI(a *state.App, sid string) bool {
 		return true
 	}
 	// 1. 未结束的子智能体（经 ChildTasks / Waiters 或会话列表中未结束的 subagent 子会话识别）。
-	if a.AgentRuntime.ChildTasks != nil {
-		if cnt, _ := a.AgentRuntime.ChildTasks.PendingSummary(cleanID); cnt > 0 {
+	if a.RT.ChildTasks != nil {
+		if cnt, _ := a.RT.ChildTasks.PendingSummary(cleanID); cnt > 0 {
 			return true
 		}
 	}
-	if a.AgentRuntime.Waiters != nil {
-		if cnt, _ := a.AgentRuntime.Waiters.PendingSummary(cleanID); cnt > 0 {
+	if a.RT.Waiters != nil {
+		if cnt, _ := a.RT.Waiters.PendingSummary(cleanID); cnt > 0 {
 			return true
 		}
 	}
@@ -290,8 +284,8 @@ func (p *Plugin) isSessionBusyOnUI(a *state.App, sid string) bool {
 		}
 	}
 	// 2. 运行中的一次性后台命令（显式排除 monitor、dev server(Standing/Advertised) 与 schedule_wakeup）。
-	if a.AgentRuntime.BgJobs != nil {
-		for _, job := range a.AgentRuntime.BgJobs.List(cleanID) {
+	if a.RT.BgJobs != nil {
+		for _, job := range a.RT.BgJobs.List(cleanID) {
 			if job.FinishedAt != nil {
 				continue
 			}
@@ -322,10 +316,10 @@ func (p *Plugin) sessionHasPendingApproval(sessionID string) bool {
 		if target == "" {
 			return false
 		}
-		if a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(target) {
+		if p.shellHost.HasPendingApprovalForSession != nil && p.shellHost.HasPendingApprovalForSession(target) {
 			return true
 		}
-		for _, pa := range a.Approvals {
+		for _, pa := range a.Overlays.Approvals {
 			if pa == nil {
 				continue
 			}

@@ -30,11 +30,8 @@ type localTokenEntry struct {
 }
 
 var (
-	localRegMu      sync.RWMutex
-	localByToken    = map[string]*localTokenEntry{}
-	tokensByTab     = map[string]map[string]struct{}{} // sessionID + "\x00" + tabID -> set[token]
-	tokensBySession = map[string]map[string]struct{}{} // sessionID -> set[token]
-	protoOnce       sync.Once
+	localByToken sync.Map // string -> *localTokenEntry（零包级互斥锁）
+	protoOnce    sync.Once
 	// callerPageFn 默认使用 mygo.CallerPage，允许同包无头回归测试注入受控页面身份。
 	callerPageFn = mygo.CallerPage
 )
@@ -47,10 +44,6 @@ func RegisterProtocol() {
 		}
 		_ = mygo.Protocol.Handle(domain.LocalScheme, LocalHTMLHandler())
 	})
-}
-
-func tabTokenKey(sessionID, tabID string) string {
-	return strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(tabID)
 }
 
 // RegisterLocalHTMLForPage 为已校验本机单 .html 规范路径签发强绑定 (page, sessionID, tabID) 的受控令牌与 URL。
@@ -86,24 +79,7 @@ func RegisterLocalHTMLForPage(
 		boundPage:  page,
 		policyOpts: optsCopy,
 	}
-
-	localRegMu.Lock()
-	localByToken[tok] = entry
-	if sid != "" {
-		if tokensBySession[sid] == nil {
-			tokensBySession[sid] = map[string]struct{}{}
-		}
-		tokensBySession[sid][tok] = struct{}{}
-	}
-	if sid != "" || tid != "" {
-		tk := tabTokenKey(sid, tid)
-		if tokensByTab[tk] == nil {
-			tokensByTab[tk] = map[string]struct{}{}
-		}
-		tokensByTab[tk][tok] = struct{}{}
-	}
-	localRegMu.Unlock()
-
+	localByToken.Store(tok, entry)
 	return tok, domain.LocalScheme + "://" + tok + "/index.html"
 }
 
@@ -113,21 +89,19 @@ func RevokeLocalHTMLToken(token string) {
 	if tok == "" {
 		return
 	}
-	localRegMu.Lock()
-	revokeTokenLocked(tok)
-	localRegMu.Unlock()
+	localByToken.Delete(tok)
 }
 
 // RevokeLocalHTMLByTab 立即吊销指定会话标签页绑定的全部 plume-local 令牌。
 func RevokeLocalHTMLByTab(sessionID, tabID string) {
-	tk := tabTokenKey(sessionID, tabID)
-	localRegMu.Lock()
-	toks := tokensByTab[tk]
-	for tok := range toks {
-		revokeTokenLocked(tok)
-	}
-	delete(tokensByTab, tk)
-	localRegMu.Unlock()
+	sid := strings.TrimSpace(sessionID)
+	tid := strings.TrimSpace(tabID)
+	localByToken.Range(func(k, v any) bool {
+		if e, ok := v.(*localTokenEntry); ok && e.sessionID == sid && e.tabID == tid {
+			localByToken.Delete(k)
+		}
+		return true
+	})
 }
 
 // RevokeLocalHTMLBySession 立即吊销指定会话绑定的全部 plume-local 令牌。
@@ -136,47 +110,20 @@ func RevokeLocalHTMLBySession(sessionID string) {
 	if sid == "" {
 		return
 	}
-	localRegMu.Lock()
-	toks := tokensBySession[sid]
-	for tok := range toks {
-		revokeTokenLocked(tok)
-	}
-	delete(tokensBySession, sid)
-	localRegMu.Unlock()
+	localByToken.Range(func(k, v any) bool {
+		if e, ok := v.(*localTokenEntry); ok && e.sessionID == sid {
+			localByToken.Delete(k)
+		}
+		return true
+	})
 }
 
 // RevokeAllLocalHTML 立即吊销进程内全部已签发的 plume-local 令牌（插件 Deactivate 时调用）。
 func RevokeAllLocalHTML() {
-	localRegMu.Lock()
-	clear(localByToken)
-	clear(tokensByTab)
-	clear(tokensBySession)
-	localRegMu.Unlock()
-}
-
-func revokeTokenLocked(tok string) {
-	entry, ok := localByToken[tok]
-	if !ok {
-		return
-	}
-	delete(localByToken, tok)
-	if entry.sessionID != "" {
-		if s := tokensBySession[entry.sessionID]; s != nil {
-			delete(s, tok)
-			if len(s) == 0 {
-				delete(tokensBySession, entry.sessionID)
-			}
-		}
-	}
-	if entry.sessionID != "" || entry.tabID != "" {
-		tk := tabTokenKey(entry.sessionID, entry.tabID)
-		if s := tokensByTab[tk]; s != nil {
-			delete(s, tok)
-			if len(s) == 0 {
-				delete(tokensByTab, tk)
-			}
-		}
-	}
+	localByToken.Range(func(k, _ any) bool {
+		localByToken.Delete(k)
+		return true
+	})
 }
 
 // LocalHTMLHandler 返回供生产协议与无头 HTTP 测试共用的本机单 .html 处理器（每次请求现读盘并防软链 TOCTOU）。
@@ -192,9 +139,11 @@ func LocalHTMLHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		localRegMu.RLock()
-		entry, ok := localByToken[tok]
-		localRegMu.RUnlock()
+		raw, ok := localByToken.Load(tok)
+		var entry *localTokenEntry
+		if ok {
+			entry, _ = raw.(*localTokenEntry)
+		}
 		if !ok || entry == nil || entry.filePath == "" {
 			http.NotFound(w, r)
 			return

@@ -13,10 +13,10 @@ import (
 // buildPanelAddMenu 画点击「+」后贴在其下方的添加面板菜单（对齐旧 Plume PanelAddMenu）：
 // 展示图标、名称与右侧快捷键，已打开的单实例面板置灰不可重复添加；支持方向键/Home/End/Enter/Esc 与快捷键尾键直达。
 func (a *view) buildPanelAddMenu(c *ui.Context, p theme.Palette) {
-	if !a.PanelAddMenuOpen {
+	if !a.Panels.PanelAddMenuOpen {
 		return
 	}
-	if !a.PanelOpen {
+	if !a.Panels.PanelOpen {
 		a.ClosePanelAddMenu()
 		return
 	}
@@ -35,13 +35,13 @@ func (a *view) buildPanelAddMenu(c *ui.Context, p theme.Palette) {
 		a.ClosePanelAddMenu()
 		return
 	}
-	if a.PanelAddMenuIdx >= len(entries) || (a.PanelAddMenuIdx >= 0 && !enabled[a.PanelAddMenuIdx]) {
-		a.PanelAddMenuIdx = -1
+	if a.Panels.PanelAddMenuIdx >= len(entries) || (a.Panels.PanelAddMenuIdx >= 0 && !enabled[a.Panels.PanelAddMenuIdx]) {
+		a.Panels.PanelAddMenuIdx = -1
 	}
 
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "panel-add-menu",
-		AnchorHandle: a.PanelAddBtnHandle,
+		AnchorHandle: a.Panels.PanelAddBtnHandle,
 		Placement:    kit.PopoverBottom,
 		Align:        kit.PopoverAlignStart,
 		Width:        kit.PopoverWidthDefault,
@@ -52,7 +52,7 @@ func (a *view) buildPanelAddMenu(c *ui.Context, p theme.Palette) {
 		HandleEscape: true,
 		OnClose:      func() { a.ClosePanelAddMenu() },
 		OnCard: func(card ui.Element) {
-			card.Focusable().FocusRing(false).Bind(&a.PanelAddMenuHandle)
+			card.Focusable().FocusRing(false).Bind(&a.Panels.PanelAddMenuHandle)
 			hitEscape := card.OverlayShortcut(0, ui.KeyEscape)
 			hitHome := card.OverlayShortcut(0, ui.KeyHome)
 			hitEnd := card.OverlayShortcut(0, ui.KeyEnd)
@@ -78,24 +78,24 @@ func (a *view) buildPanelAddMenu(c *ui.Context, p theme.Palette) {
 			switch {
 			case hitEscape:
 				a.ClosePanelAddMenu()
-				a.PanelAddBtnHandle.Focus(c)
+				a.Panels.PanelAddBtnHandle.Focus(c)
 			case quickKind != "":
 				a.launchPanelKind(c, quickKind)
-			case hitConfirm && a.PanelAddMenuIdx >= 0 && enabled[a.PanelAddMenuIdx]:
-				a.launchPanelKind(c, entries[a.PanelAddMenuIdx].kind)
+			case hitConfirm && a.Panels.PanelAddMenuIdx >= 0 && enabled[a.Panels.PanelAddMenuIdx]:
+				a.launchPanelKind(c, entries[a.Panels.PanelAddMenuIdx].kind)
 			case hitHome:
-				a.PanelAddMenuIdx = enabledIdx[0]
+				a.Panels.PanelAddMenuIdx = enabledIdx[0]
 			case hitEnd:
-				a.PanelAddMenuIdx = enabledIdx[len(enabledIdx)-1]
+				a.Panels.PanelAddMenuIdx = enabledIdx[len(enabledIdx)-1]
 			case hitDown:
-				pos := posInEnabled(a.PanelAddMenuIdx)
-				a.PanelAddMenuIdx = enabledIdx[(pos+1)%len(enabledIdx)]
+				pos := posInEnabled(a.Panels.PanelAddMenuIdx)
+				a.Panels.PanelAddMenuIdx = enabledIdx[(pos+1)%len(enabledIdx)]
 			case hitUp:
-				pos := posInEnabled(a.PanelAddMenuIdx)
+				pos := posInEnabled(a.Panels.PanelAddMenuIdx)
 				if pos <= 0 {
-					a.PanelAddMenuIdx = enabledIdx[len(enabledIdx)-1]
+					a.Panels.PanelAddMenuIdx = enabledIdx[len(enabledIdx)-1]
 				} else {
-					a.PanelAddMenuIdx = enabledIdx[pos-1]
+					a.Panels.PanelAddMenuIdx = enabledIdx[pos-1]
 				}
 			}
 		},
@@ -108,7 +108,7 @@ func (a *view) buildPanelAddMenu(c *ui.Context, p theme.Palette) {
 					Icon:         entry.icon,
 					Title:        entry.title,
 					Tooltip:      entry.description,
-					Active:       a.PanelAddMenuIdx == i,
+					Active:       a.Panels.PanelAddMenuIdx == i,
 					Disabled:     !isEnabled,
 					TrailingText: entry.shortcutHint,
 					OnClick:      func() { a.launchPanelKind(c, entry.kind) },

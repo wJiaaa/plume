@@ -81,12 +81,12 @@ func (a *App) EnsurePanes() *pane.Manager {
 	if a == nil {
 		return nil
 	}
-	a.Panes.EnsureInit()
-	if !a.Panes.IsSplit() && a.Panes.Primary != nil {
-		a.Panes.Primary.SessionID = a.CurrentID
-		a.Panes.Primary.StageW = a.ChatSplit.StageW
+	a.Composer.Panes.EnsureInit()
+	if !a.Composer.Panes.IsSplit() && a.Composer.Panes.Primary != nil {
+		a.Composer.Panes.Primary.SessionID = a.CurrentID
+		a.Composer.Panes.Primary.StageW = a.ChatSplit.StageW
 	}
-	return &a.Panes
+	return &a.Composer.Panes
 }
 
 // ActivePane 返回当前获得焦点的聊天窗格。
@@ -121,7 +121,7 @@ func (a *App) ResetVisibleChildPanes() {
 	if a == nil {
 		return
 	}
-	a.VisibleChildPanes = a.VisibleChildPanes[:0]
+	a.Composer.VisibleChildPanes = a.Composer.VisibleChildPanes[:0]
 }
 
 // RegisterVisibleChildPane 登记当前帧停靠在主窗口内可见且可写的 ModeChild 窗格，供窗口级文件拖放命中检测。
@@ -129,12 +129,12 @@ func (a *App) RegisterVisibleChildPane(cp *ChatPane) {
 	if a == nil || cp == nil || !cp.IsChild() {
 		return
 	}
-	for _, existing := range a.VisibleChildPanes {
+	for _, existing := range a.Composer.VisibleChildPanes {
 		if existing == cp || (cp.ID != "" && existing.ID == cp.ID) {
 			return
 		}
 	}
-	a.VisibleChildPanes = append(a.VisibleChildPanes, cp)
+	a.Composer.VisibleChildPanes = append(a.Composer.VisibleChildPanes, cp)
 }
 
 // ChildPaneAtPoint 返回主窗口中包含坐标 (x, y) 的可见可写子窗格；未命中时返回 nil。
@@ -142,8 +142,8 @@ func (a *App) ChildPaneAtPoint(x, y float32) *ChatPane {
 	if a == nil {
 		return nil
 	}
-	for i := len(a.VisibleChildPanes) - 1; i >= 0; i-- {
-		cp := a.VisibleChildPanes[i]
+	for i := len(a.Composer.VisibleChildPanes) - 1; i >= 0; i-- {
+		cp := a.Composer.VisibleChildPanes[i]
 		if cp == nil {
 			continue
 		}
@@ -160,8 +160,8 @@ func (a *App) ChildPaneWithinRect(container ui.Rect) *ChatPane {
 	if a == nil || container.W <= 0 || container.H <= 0 {
 		return nil
 	}
-	for i := len(a.VisibleChildPanes) - 1; i >= 0; i-- {
-		cp := a.VisibleChildPanes[i]
+	for i := len(a.Composer.VisibleChildPanes) - 1; i >= 0; i-- {
+		cp := a.Composer.VisibleChildPanes[i]
 		if cp == nil {
 			continue
 		}
@@ -235,12 +235,12 @@ func (a *App) OpenPluginRailPage(pageID string) {
 	if a == nil {
 		return
 	}
-	a.ActivePluginRailPage = pageID
+	a.Overlays.ActivePluginRailPage = pageID
 	if pageID == "" {
 		return
 	}
-	a.SettingsOpen = false
-	a.CmdKOpen = false
+	a.Settings.SettingsOpen = false
+	a.Overlays.CmdKOpen = false
 	a.CloseTransientPopovers()
 	a.AgentRuntime.LeaveExtensions()
 }
@@ -248,7 +248,7 @@ func (a *App) OpenPluginRailPage(pageID string) {
 // LeavePluginRailPage 退出当前插件活动栏独立页并回到聊天视图。
 func (a *App) LeavePluginRailPage() {
 	if a != nil {
-		a.ActivePluginRailPage = ""
+		a.Overlays.ActivePluginRailPage = ""
 	}
 }
 
@@ -277,7 +277,7 @@ func (a *App) IsPopoutPaneID(id string) bool {
 	if a == nil || id == "" {
 		return false
 	}
-	for _, sw := range a.SessionWindows {
+	for _, sw := range a.Panels.SessionWindows {
 		if sw != nil && sw.Pane != nil && sw.Pane.ID == id {
 			return true
 		}
@@ -290,10 +290,7 @@ func (a *App) PopoutWindowForPane(paneID string) *SessionPopoutWindow {
 	if a == nil || paneID == "" {
 		return nil
 	}
-	if a.RenderPopout != nil && a.RenderPopout.Pane != nil && a.RenderPopout.Pane.ID == paneID {
-		return a.RenderPopout
-	}
-	for _, sw := range a.SessionWindows {
+	for _, sw := range a.Panels.SessionWindows {
 		if sw != nil && sw.Pane != nil && sw.Pane.ID == paneID {
 			return sw
 		}
@@ -311,7 +308,7 @@ func (a *App) EnvCardStateFor(cp *ChatPane) *envview.State {
 			return &sw.EnvCard
 		}
 	}
-	return &a.EnvCard
+	return &a.Overlays.EnvCard
 }
 
 // EnvRuntimeStateFor 返回目标窗格对应的环境卡片分节瞬态（脚本菜单开关与锚点句柄），避免多窗口互串。
@@ -332,10 +329,10 @@ func (a *App) HasPopoutModalOpen(paneID string) bool {
 	if a == nil || paneID == "" {
 		return false
 	}
-	if a.Lightbox != nil && a.Lightbox.PaneID == paneID {
+	if a.Overlays.Lightbox != nil && a.Overlays.Lightbox.PaneID == paneID {
 		return true
 	}
-	if a.TargetPaneID == paneID && (a.FullAccessConfirm || a.RetryConfirm || a.RevertConfirm != nil ||
+	if a.Overlays.TargetPaneID == paneID && (a.Overlays.FullAccessConfirm || a.Overlays.RetryConfirm || a.Overlays.RevertConfirm != nil ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
 		a.SessionList.Rename != nil || a.SessionList.ConfirmDelete != nil) {
 		return true
@@ -347,7 +344,7 @@ func (a *App) closePopoutTransientPopovers() {
 	if a == nil {
 		return
 	}
-	for _, sw := range a.SessionWindows {
+	for _, sw := range a.Panels.SessionWindows {
 		if sw == nil {
 			continue
 		}
@@ -372,5 +369,5 @@ func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index 
 	a.CloseTransientPopovers()
 	cp := make([]LightboxImage, len(images))
 	copy(cp, images)
-	a.Lightbox = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
+	a.Overlays.Lightbox = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
 }

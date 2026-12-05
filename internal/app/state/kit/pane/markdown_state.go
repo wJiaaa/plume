@@ -20,15 +20,17 @@ type MdAnimPaletteKey struct {
 
 // MdThemeKey 标识正文/气泡/思考区 Markdown 主题实例的复用键。
 type MdThemeKey struct {
-	Palette        theme.Palette
-	UiFont         string
-	CodeFont       string
-	FontSize       float32
-	CodeFontSize   float32
-	CodeLineHeight float32
-	CodeLightTheme string
-	CodeDarkTheme  string
-	InlineCode     codetheme.InlineSpec
+	Palette         theme.Palette
+	UiFont          string
+	CodeFont        string
+	FontSize        float32
+	CodeFontSize    float32
+	CodeLineHeight  float32
+	CodeLightTheme  string
+	CodeDarkTheme   string
+	InlineCode      codetheme.InlineSpec
+	InlineBorder    bool
+	LetterSpacingEm float32
 }
 
 const (

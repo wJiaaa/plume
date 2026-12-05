@@ -58,7 +58,7 @@ func (a *view) buildPlanApprovalCardFor(c *ui.Context, cp *state.ChatPane, pa *s
 	if sid == "" {
 		sid = paneSessionID(a.App, cp)
 	}
-	effMode, tightened, _ := effectivePermissionForCWD(a.App, a.SessionCWD(sid))
+	effMode, tightened, _ := a.effectivePermissionForCWD(a.SessionCWD(sid))
 	compact, maxCardH, stageW := planCardViewportCompactAndHeight(a.App, c, cp)
 
 	st := planCardState{
@@ -93,7 +93,7 @@ func (a *view) buildPlanApprovalCardFor(c *ui.Context, cp *state.ChatPane, pa *s
 					if pp.File != "" {
 						docDir = filepath.Dir(pp.File)
 					}
-					chatmd.BuildDocumentMarkdown(a.App, c, paneScopedKey(cp, "plan-md-"+reqID), pp.Plan, docDir, p)
+					chatmd.BuildDocumentMarkdown(a.App, a.host.Markdown, c, paneScopedKey(cp, "plan-md-"+reqID), pp.Plan, docDir, p)
 				})
 			}
 			if len(rev.Comments) > 0 {
@@ -133,11 +133,11 @@ func (a *view) buildPlanApprovalCardFor(c *ui.Context, cp *state.ChatPane, pa *s
 }
 
 func (a *view) resolvePlan(st *planCardState, reply statewf.PlanReply) {
-	if st.pa.Answering || a.Bus.ResolvePlanApproval == nil {
+	if st.pa.Answering || a.host.ResolvePlanApproval == nil {
 		return
 	}
 	st.rev.ModelMenuOpen = false
-	a.Bus.ResolvePlanApproval(st.reqID, reply)
+	a.host.ResolvePlanApproval(st.reqID, reply)
 }
 
 func (a *view) acceptPlanApproval(st *planCardState, enableAuto, handoff bool) {
@@ -176,7 +176,7 @@ func (a *view) buildPlanCardHeader(c *ui.Context, st *planCardState, p theme.Pal
 		if st.extraCount > 0 {
 			ui.Text(c, fmt.Sprintf("+%d", st.extraCount)).FontSize(theme.FontCaption).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
-		if a.Bus.OpenPlanPanel != nil {
+		if a.host.OpenPlanPanel != nil {
 			openBtn := ui.ButtonBase(paneKey(st.cp, c, "plan-open-panel-"+st.reqID)).Shrink(0).Padding(2, 4).Radius(p.RSM).
 				Cursor(ui.CursorPointer).Label(st.m.PlanOpenPanelButton())
 			openBg := ui.Transparent
@@ -187,7 +187,7 @@ func (a *view) buildPlanCardHeader(c *ui.Context, st *planCardState, p theme.Pal
 				ui.Text(c, st.m.PlanOpenPanelButton()).FontSize(theme.FontSmall).TextColor(p.Accent).SingleLine()
 			})
 			openBtn.OnClick(func() {
-				a.Bus.OpenPlanPanel(c, st.pa.Req.SessionID, st.reqID, st.subject, pp.File, pp.Plan)
+				a.host.OpenPlanPanel(c, st.pa.Req.SessionID, st.reqID, st.subject, pp.File, pp.Plan)
 			})
 		}
 	})

@@ -271,7 +271,7 @@ func (p *Plugin) buildResolvedDispatchRow(
 		ic = icons.Repeat
 		targetName := strings.TrimSpace(st.TargetTitle)
 		if targetName == "" {
-			if sum, ok := p.lookupSessionSync(st.TargetSessionID); ok && strings.TrimSpace(sum.Title) != "" {
+			if sum, ok := p.lookupSessionUI(st.TargetSessionID); ok && strings.TrimSpace(sum.Title) != "" {
 				targetName = sum.Title
 			} else {
 				targetName = st.TargetSessionID

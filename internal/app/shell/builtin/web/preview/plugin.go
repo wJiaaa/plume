@@ -19,10 +19,25 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	agentext "plume/internal/core/agent/tools/ext"
+	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/web/preview"
 	"plume/internal/ui/tokens/icons"
 )
+
+// Host 声明 plume.preview 与桌面壳层的最小显式回调契约。
+type Host struct {
+	HasAnyWindowFocused                func() bool
+	SendMessageToViewWithDelivery      func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	SyncCurrentSessionPanelPersistence func()
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
 
 const previewPluginPriority = 45
 
@@ -37,37 +52,45 @@ var (
 	_ BridgeReceiver                      = (*Plugin)(nil)
 )
 
-// Plugin 是 plume.preview 内置插件的 L3 原生宿主适配器（可热停用）。
-type Plugin struct {
-	app     *state.App
-	store   *domain.Store
-	hostMgr *WebViewHost
-	tools   []agent.Tool
-	hooks   []agent.Hook
-
-	mu           sync.RWMutex
-	host         stateplugins.HostContext
-	enabled      atomic.Bool
-	panelSnapMap map[string]string // sessionID -> 当前移入右侧面板的 snapshotID
-
-	sessMu        sync.RWMutex
-	sessionStates map[string]sessionAccessState // 主线程维护的会话存在性与只读态缓存，供协议线程安全读取
+type previewHostRef struct {
+	host stateplugins.HostContext
 }
 
-// New 构造绑定指定共享应用内核的 plume.preview 插件实例。
-func New(a *state.App) *Plugin {
+// Plugin 是 plume.preview 内置插件的 L3 原生宿主适配器（可热停用）。
+type Plugin struct {
+	app       *state.App
+	shellHost *Host
+	store     *domain.Store
+	hostMgr   *WebViewHost
+	tools     []agent.Tool
+	hooks     []agent.Hook
+
+	host          atomic.Pointer[previewHostRef]
+	enabled       atomic.Bool
+	panelSnapMap  sync.Map                                      // sessionID -> 当前移入右侧面板的 snapshotID
+	sessionStates atomic.Pointer[map[string]sessionAccessState] // 主线程维护的会话存在性与只读态快照
+}
+
+// New 构造绑定指定共享应用内核与最小显式宿主回调的 plume.preview 插件实例。
+func New(a *state.App, h *Host) *Plugin {
+	sh := h.orEmpty()
 	dataDir := ""
 	if a != nil {
-		dataDir = a.DataDir
+		if a.RT != nil && a.RT.DataDir != "" {
+			dataDir = a.RT.DataDir
+		} else {
+			dataDir = a.DataDir
+		}
 	}
 	st := domain.NewStore(dataDir)
 	p := &Plugin{
-		app:           a,
-		store:         st,
-		panelSnapMap:  map[string]string{},
-		sessionStates: map[string]sessionAccessState{},
+		app:       a,
+		shellHost: sh,
+		store:     st,
 	}
-	p.hostMgr = NewWebViewHost(a, p.requestRepaint)
+	emptyStates := map[string]sessionAccessState{}
+	p.sessionStates.Store(&emptyStates)
+	p.hostMgr = NewWebViewHost(a, sh.HasAnyWindowFocused, p.requestRepaint)
 	st.SetOnChange(func(_, _ string) { p.requestRepaint() })
 	p.tools = []agent.Tool{
 		domain.NewTool(st, domain.ToolOptions{
@@ -110,9 +133,7 @@ func (p *Plugin) Priority() int { return previewPluginPriority }
 
 // Activate 激活交互网页预览插件：挂载协议桥接接收器、同步会话状态表并注册工具与钩子。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
-	p.mu.Lock()
-	p.host = ctx
-	p.mu.Unlock()
+	p.host.Store(&previewHostRef{host: ctx})
 
 	p.hostMgr.SetActive(true)
 	p.RefreshSessionStatesOnMain()
@@ -136,16 +157,15 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 		SetBridgeReceiver(nil)
 	}
 	p.hostMgr.DisposeAll()
-	p.mu.Lock()
-	h := p.host
-	p.host = nil
-	clear(p.panelSnapMap)
-	p.mu.Unlock()
-	p.sessMu.Lock()
-	clear(p.sessionStates)
-	p.sessMu.Unlock()
-	if h != nil {
-		h.RequestRepaint()
+	old := p.host.Swap(nil)
+	p.panelSnapMap.Range(func(k, _ any) bool {
+		p.panelSnapMap.Delete(k)
+		return true
+	})
+	emptyStates := map[string]sessionAccessState{}
+	p.sessionStates.Store(&emptyStates)
+	if old != nil && old.host != nil {
+		old.host.RequestRepaint()
 	}
 	return nil
 }
@@ -194,21 +214,12 @@ func (p *Plugin) OnBridgeTweak(snapshotID string, schema domain.TweakSchema) err
 	if err != nil {
 		return err
 	}
-	p.hostMgr.mu.Lock()
-	rt := p.hostMgr.ensureCardLocked(snapshotID)
-	for _, g := range snap.Tweak.Groups {
-		for _, ctrl := range g.Controls {
-			if _, exists := rt.tweakValues[ctrl.Key]; !exists {
-				rt.tweakValues[ctrl.Key] = ctrl.Value
-			}
-		}
-	}
-	p.hostMgr.mu.Unlock()
+	p.hostMgr.mergeTweakDefaults(snapshotID, snap)
 	p.requestRepaint()
 	return nil
 }
 
-// OnBridgeSend 仅依赖 Go 原生侧真实用户手势时间戳与受锁保护的会话只读状态校验，彻底废弃前端可伪造的 trusted 字段。
+// OnBridgeSend 仅依赖 Go 原生侧真实用户手势时间戳与主线程同步的会话只读状态校验，彻底废弃前端可伪造的 trusted 字段。
 func (p *Plugin) OnBridgeSend(snapshotID, text string) error {
 	snap, ok := p.store.Get(snapshotID)
 	if !ok {
@@ -224,10 +235,7 @@ func (p *Plugin) OnBridgeSend(snapshotID, text string) error {
 }
 
 func (p *Plugin) OnBridgeError(snapshotID, msg string) {
-	p.hostMgr.mu.Lock()
-	rt := p.hostMgr.ensureCardLocked(snapshotID)
-	rt.lastErr = strings.TrimSpace(msg)
-	p.hostMgr.mu.Unlock()
+	p.hostMgr.setLastError(snapshotID, strings.TrimSpace(msg))
 	p.requestRepaint()
 }
 
@@ -248,48 +256,53 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		p.hostMgr.DisposeSnapshots(ids...)
 		p.hostMgr.ClearSessionFactory(sid)
 		_ = p.store.DeleteSession(sid)
-		p.mu.Lock()
-		delete(p.panelSnapMap, sid)
-		p.mu.Unlock()
-		p.sessMu.Lock()
-		delete(p.sessionStates, sid)
-		p.sessMu.Unlock()
+		p.panelSnapMap.Delete(sid)
+		p.deleteSessionState(sid)
 	case stateplugins.EventSessionOpened, stateplugins.EventSessionClosed, stateplugins.EventSessionArchived:
 		p.RefreshSessionStatesOnMain()
 	}
 }
 
+func (p *Plugin) currentHost() stateplugins.HostContext {
+	if ref := p.host.Load(); ref != nil {
+		return ref.host
+	}
+	return nil
+}
+
 func (p *Plugin) lifeCtx() context.Context {
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	if h != nil && h.Context() != nil {
+	if h := p.currentHost(); h != nil && h.Context() != nil {
 		return h.Context()
 	}
-	if p.app != nil && p.app.LifeCtx != nil {
-		return p.app.LifeCtx
+	if p.app != nil && p.app.RT != nil && p.app.RT.LifeCtx != nil {
+		return p.app.RT.LifeCtx
 	}
 	return context.Background()
 }
 
+func (p *Plugin) dispatchUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
+		return
+	}
+	fn()
+}
+
 func (p *Plugin) requestRepaint() {
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	if h != nil {
+	if h := p.currentHost(); h != nil {
 		h.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil {
+		p.app.RT.PostUI(func() {})
 	}
 }
 
 func (p *Plugin) notifyToast(text string, isErr bool) {
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	if h != nil {
+	if h := p.currentHost(); h != nil {
 		h.NotifyToast(text, isErr)
 		return
 	}
@@ -298,6 +311,8 @@ func (p *Plugin) notifyToast(text string, isErr bool) {
 		if isErr {
 			tp = "error"
 		}
-		p.app.PushToast(ui.Toast{Title: text, Type: tp})
+		p.dispatchUI(func() {
+			p.app.PushToast(ui.Toast{Title: text, Type: tp})
+		})
 	}
 }

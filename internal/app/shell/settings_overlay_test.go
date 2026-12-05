@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"plume/internal/app/state"
 )
 
 func regionPix(img *image.RGBA, r image.Rectangle) []byte {
@@ -37,7 +38,7 @@ func TestSettingsOverlayMotionMatchesLegacyPlume(t *testing.T) {
 
 	// 1. 按 Cmd+, 打开设置：首帧 0ms 从 opacity=0 起步，无 0.15 硬跳。
 	h.tester.Key(ui.Cmd, ui.KeyComma)
-	if !h.app.SettingsOpen {
+	if !h.app.Settings.SettingsOpen {
 		t.Fatal("按 Cmd+, 应打开设置弹窗")
 	}
 	if !bytes.Equal(beforeCard, regionPix(h.tester.Image(), cardRect)) {
@@ -63,7 +64,7 @@ func TestSettingsOverlayMotionMatchesLegacyPlume(t *testing.T) {
 
 	// 2. 稳态后按 Escape 退场：按 120ms easePlumeIn 缩隐淡出，50ms 仍在途中，150ms 后彻底卸载。
 	h.tester.Key(0, ui.KeyEscape)
-	if h.app.SettingsOpen {
+	if h.app.Settings.SettingsOpen {
 		t.Fatal("按 Escape 应立即标记 settingsOpen=false")
 	}
 	h.tester.Advance(50 * time.Millisecond)
@@ -148,10 +149,10 @@ func TestSettingsOverlayReduceMotionThreeStates(t *testing.T) {
 
 func TestSettingsNavDefaultAndRowSpacing(t *testing.T) {
 	h := newHarness(t)
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.settle()
-	if h.app.SettingsSection != secGeneral || !h.tester.Focused("常规") {
-		t.Fatalf("首次打开设置应选中并聚焦常规，实际章节 %q", h.app.SettingsSection)
+	if h.app.Settings.SettingsSection != state.SecGeneral || !h.tester.Focused("常规") {
+		t.Fatalf("首次打开设置应选中并聚焦常规，实际章节 %q", h.app.Settings.SettingsSection)
 	}
 	var prev ui.Rect
 	for _, label := range []string{"常规", "外观", "模型设置"} {
@@ -181,8 +182,8 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	if !h.tester.Focused("消息") {
 		t.Fatal("打开设置前消息输入框应处于聚焦态")
 	}
-	h.app.SettingsSection = secModels
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecModels
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 	if !h.tester.Focused("模型设置") {
 		t.Fatalf("打开模型设置时焦点应落在当前选中章节「模型」上，而非默认第一章")
@@ -193,14 +194,14 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatal("关闭设置后焦点应自动归还给打开前聚焦的消息输入框")
 	}
 	// 重新打开模型设置，继续验证其余交互。
-	h.app.SettingsSection = secModels
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecModels
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 
 	// 2. 弹窗打开时按 Cmd+, 不应误关设置（对齐旧版与原生 macOS 习惯）。
 	h.tester.Key(ui.Cmd, ui.KeyComma)
 	h.tester.Frame()
-	if !h.app.SettingsOpen {
+	if !h.app.Settings.SettingsOpen {
 		t.Fatal("设置已打开时再按 Cmd+, 不应关闭设置")
 	}
 
@@ -209,15 +210,15 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatalf("点击添加供应商失败：%v", err)
 	}
 	h.settle()
-	if h.app.SettingsModels.AddModal == nil {
+	if h.app.Settings.SettingsModels.AddModal == nil {
 		t.Fatal("应已打开添加供应商子弹窗")
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.SettingsModels.AddModal != nil {
+	if h.app.Settings.SettingsModels.AddModal != nil {
 		t.Fatal("首次 Escape 应关闭添加供应商子弹窗")
 	}
-	if !h.app.SettingsOpen {
+	if !h.app.Settings.SettingsOpen {
 		t.Fatal("关闭子弹窗时不得把底层设置弹窗一起关掉")
 	}
 
@@ -228,7 +229,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	clickY := themeBtnRect.Y + themeBtnRect.H/2
 	h.tester.Press(clickX, clickY)
 	h.tester.Frame()
-	if h.app.SettingsOpen {
+	if h.app.Settings.SettingsOpen {
 		t.Fatal("在磨砂遮罩上按下（mousedown）应立即关闭设置")
 	}
 	h.tester.Release(clickX, clickY)
@@ -250,7 +251,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 
 	// 6. 紧凑导航断点对齐 compactWindowWidth (760px)，且窄屏打开设置自动收起侧栏抽屉。
 	h.tester.SetSize(780, 760)
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 	navWide, ok := h.tester.Find("外观")
 	if !ok {
@@ -260,12 +261,12 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatalf("780px(>=760) 窗口下设置导航应保持展开态，实际按钮宽=%.1f", navWide.W)
 	}
 
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 	h.tester.SetSize(700, 760)
 	h.app.SidebarOpen = true
 	h.settle()
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 	if h.app.SidebarOpen {
 		t.Fatal("窄屏(<760)打开设置时应自动收起侧栏抽屉")
@@ -280,8 +281,8 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 
 	// 7. 切换设置章节立即渲染且无 SmallFade 飘入动画（首帧像素与 300ms 后完全一致）。
 	h.tester.SetSize(1240, 760)
-	h.app.SettingsSection = secAppearance
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 	if err := h.tester.Click("常规"); err != nil {
 		t.Fatalf("点击常规章节失败：%v", err)
@@ -319,7 +320,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 
 	// 1. 按 Cmd+K 打开：0ms 从 opacity=0 起步，40ms 处于 200ms 入场中段，240ms 落定并聚焦搜索框。
 	h.tester.Key(ui.Cmd, ui.KeyK)
-	if !h.app.CmdKOpen {
+	if !h.app.Overlays.CmdKOpen {
 		t.Fatal("按 Cmd+K 应打开命令面板")
 	}
 	if !bytes.Equal(beforeCmdK, regionPix(h.tester.Image(), cmdKTopRect)) {
@@ -342,7 +343,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 
 	// 2. 按 Esc 关闭：按 120ms 退场，完成后彻底卸载且焦点自动归还消息输入框。
 	h.tester.Key(0, ui.KeyEscape)
-	if h.app.CmdKOpen {
+	if h.app.Overlays.CmdKOpen {
 		t.Fatal("按 Esc 应立即关闭 Cmd+K")
 	}
 	h.tester.Advance(50 * time.Millisecond)
@@ -366,7 +367,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	cx, cy := themeBtnRect.X+themeBtnRect.W/2, themeBtnRect.Y+themeBtnRect.H/2
 	h.tester.Press(cx, cy)
 	h.tester.Frame()
-	if h.app.CmdKOpen {
+	if h.app.Overlays.CmdKOpen {
 		t.Fatal("按下 Cmd+K 暗幕（mousedown）应立即关闭命令面板")
 	}
 	h.tester.Release(cx, cy)
@@ -441,7 +442,7 @@ func TestSettingsOverlayDarkBorderUsesLineSoft(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 
 	img := h.tester.Image()

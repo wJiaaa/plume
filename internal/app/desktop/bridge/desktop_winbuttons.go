@@ -14,43 +14,43 @@ import (
 )
 
 func (a *view) hasModalBackdropOpen() bool {
-	return a.SettingsOpen || a.Lightbox != nil || a.CmdKOpen ||
-		a.HasSessionDialog() || a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() || a.Bus.HasMainGitDialog() ||
-		a.EnvCard.GitWork.ConfirmDefault != nil ||
-		(a.SettingsOpen && a.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
-		a.Bus.HasSettingsCommandsOverlay() ||
-		a.FullAccessConfirm || a.RevertConfirm != nil || a.RetryConfirm ||
+	return a.Settings.SettingsOpen || a.Overlays.Lightbox != nil || a.Overlays.CmdKOpen ||
+		a.HasSessionDialog() || a.HasProjectDialog() || callBool(a.host.HasSkinStudioDialog) || callBool(a.host.HasMainGitDialog) ||
+		a.Overlays.EnvCard.GitWork.ConfirmDefault != nil ||
+		(a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
+		callBool(a.host.HasSettingsCommandsOverlay) ||
+		a.Overlays.FullAccessConfirm || a.Overlays.RevertConfirm != nil || a.Overlays.RetryConfirm ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
-		a.ArchivedClearConfirm || a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 ||
-		a.TerminalCloseConfirm != nil || a.TerminalRename != nil ||
-		a.FileDeleteConfirm != nil || a.FileConflictConfirm != nil ||
-		a.FileCandidatesMenu != nil || a.ModelSwitchConfirm != nil ||
-		(a.Bus.HasExtensionsModalOpen != nil && a.Bus.HasExtensionsModalOpen()) ||
-		(a.Bus.HasDiagnosticsModalOpen != nil && a.Bus.HasDiagnosticsModalOpen())
+		a.Settings.ArchivedClearConfirm || a.Overlays.StoragePurgeConfirm != nil || len(a.Overlays.ArchivedBatchDeleteIDs) > 0 ||
+		a.Overlays.TerminalCloseConfirm != nil || a.Overlays.TerminalRename != nil ||
+		a.Overlays.FileDeleteConfirm != nil || a.Overlays.FileConflictConfirm != nil ||
+		a.Overlays.FileCandidatesMenu != nil || a.Overlays.ModelSwitchConfirm != nil ||
+		callBool(a.host.HasExtensionsModalOpen) ||
+		callBool(a.host.HasDiagnosticsModalOpen)
 }
 
 // hasBlockingNavModal 判定是否存在不可被菜单/托盘导航动作直接顶掉的阻塞模态弹窗；
 // 若设置页正开着子弹窗/确认框，同样视为阻塞，杜绝 !a.settingsOpen 短路穿透造成双模态叠层。
 func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
-	if a.SettingsOpen && a.Bus.HasSettingsChildOverlay() {
+	if a.Settings.SettingsOpen && callBool(a.host.HasSettingsChildOverlay) {
 		return true
 	}
-	if a.Lightbox != nil || a.HasSessionDialog() || a.HasProjectDialog() || a.Bus.HasSkinStudioDialog() || a.Bus.HasMainGitDialog() ||
-		a.EnvCard.GitWork.ConfirmDefault != nil ||
-		a.FullAccessConfirm || a.RevertConfirm != nil || a.RetryConfirm ||
+	if a.Overlays.Lightbox != nil || a.HasSessionDialog() || a.HasProjectDialog() || callBool(a.host.HasSkinStudioDialog) || callBool(a.host.HasMainGitDialog) ||
+		a.Overlays.EnvCard.GitWork.ConfirmDefault != nil ||
+		a.Overlays.FullAccessConfirm || a.Overlays.RevertConfirm != nil || a.Overlays.RetryConfirm ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
-		a.ArchivedClearConfirm || a.StoragePurgeConfirm != nil || len(a.ArchivedBatchDeleteIDs) > 0 ||
-		a.TerminalCloseConfirm != nil || a.TerminalRename != nil ||
-		a.FileDeleteConfirm != nil || a.FileConflictConfirm != nil ||
-		a.FileCandidatesMenu != nil || a.ModelSwitchConfirm != nil ||
-		(a.Bus.HasExtensionsModalOpen != nil && a.Bus.HasExtensionsModalOpen()) ||
-		(a.Bus.HasDiagnosticsModalOpen != nil && a.Bus.HasDiagnosticsModalOpen()) {
+		a.Settings.ArchivedClearConfirm || a.Overlays.StoragePurgeConfirm != nil || len(a.Overlays.ArchivedBatchDeleteIDs) > 0 ||
+		a.Overlays.TerminalCloseConfirm != nil || a.Overlays.TerminalRename != nil ||
+		a.Overlays.FileDeleteConfirm != nil || a.Overlays.FileConflictConfirm != nil ||
+		a.Overlays.FileCandidatesMenu != nil || a.Overlays.ModelSwitchConfirm != nil ||
+		callBool(a.host.HasExtensionsModalOpen) ||
+		callBool(a.host.HasDiagnosticsModalOpen) {
 		return true
 	}
-	if a.SettingsOpen && !allowSettings {
+	if a.Settings.SettingsOpen && !allowSettings {
 		return true
 	}
-	if a.CmdKOpen && !allowCmdK {
+	if a.Overlays.CmdKOpen && !allowCmdK {
 		return true
 	}
 	return false
@@ -69,7 +69,7 @@ func (a *view) toggleSidebarClean() {
 // 当全局弹窗/灯箱/设置遮罩打开时按浅色 40% / 深色 50% 压暗，避免系统亮钮浮在暗幕上方突兀刺眼。
 func (a *view) buildWindowsCaptionButtons(c *ui.Context, p theme.Palette, h float32) {
 	a.buildWindowsCaptionButtonsFor(c, p, h, "win", a.hasModalBackdropOpen(),
-		a.MinimizeMainWindow, a.ToggleMaximizeMainWindow, a.CloseMainWindow)
+		a.Host.MinimizeMainWindow, a.Host.ToggleMaximizeMainWindow, a.Host.CloseMainWindow)
 }
 
 func (a *view) buildWindowsCaptionButtonsFor(

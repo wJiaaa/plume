@@ -35,7 +35,8 @@ var (
 
 // Plugin 是 plume.scheduled 定时任务内置插件的 L3 原生宿主适配器。
 type Plugin struct {
-	app *state.App
+	app       *state.App
+	shellHost *Host
 
 	mu              sync.RWMutex
 	host            stateplugins.HostContext
@@ -48,7 +49,6 @@ type Plugin struct {
 	onOpenRailPage  func(pageID string)
 	enabled         atomic.Bool
 
-	uiMu        sync.Mutex
 	pageScroll  ui.ScrollState
 	creatingNew bool
 	newDraft    *taskCardDraft
@@ -56,9 +56,10 @@ type Plugin struct {
 }
 
 // New 构造绑定指定应用状态内核的定时任务内置插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
 	return &Plugin{
 		app:             a,
+		shellHost:       h.orEmpty(),
 		runningSessions: map[string]bool{},
 		drafts:          map[string]*taskCardDraft{},
 	}
@@ -99,11 +100,11 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	baseCtx := context.Background()
 	if ctx != nil && ctx.Context() != nil {
 		baseCtx = ctx.Context()
-	} else if p.app != nil && p.app.LifeCtx != nil {
-		baseCtx = p.app.LifeCtx
+	} else if p.app != nil && p.app.RT.LifeCtx != nil {
+		baseCtx = p.app.RT.LifeCtx
 	}
 	runCtx, cancel := context.WithCancel(baseCtx)
-	sched := domain.NewScheduler(st, schedHost{p: p}, opts)
+	sched := domain.NewScheduler(st, schedHost{p: p, runCtx: runCtx}, opts)
 
 	p.mu.Lock()
 	oldSched := p.scheduler
@@ -157,11 +158,9 @@ func (p *Plugin) Deactivate(ctx context.Context) error {
 	p.schedCtx = nil
 	p.mu.Unlock()
 
-	p.uiMu.Lock()
 	p.creatingNew = false
 	p.newDraft = nil
 	clear(p.drafts)
-	p.uiMu.Unlock()
 
 	if host != nil {
 		host.RequestRepaint()

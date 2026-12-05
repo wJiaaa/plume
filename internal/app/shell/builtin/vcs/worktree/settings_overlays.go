@@ -12,24 +12,17 @@ import (
 
 // HasSettingsOverlay 报告工作树设置页当前是否有子浮层或模态弹窗处于打开状态。
 func (p *Plugin) HasSettingsOverlay() bool {
-	p.uiMu.Lock()
-	open := p.settings.deleteConfirm != nil
-	p.uiMu.Unlock()
-	return open
+	return p.settings.deleteConfirm != nil
 }
 
 // ResetSettingsOverlays 关闭工作树设置页全部子浮层与确认弹窗。
 func (p *Plugin) ResetSettingsOverlays() {
-	p.uiMu.Lock()
 	p.settings.deleteConfirm = nil
-	p.uiMu.Unlock()
 }
 
 // BuildSettingsOverlays 在宿主顶层 Overlay 槽位渲染工作树设置页的删除确认对话框。
 func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	p.uiMu.Lock()
 	target := p.settings.deleteConfirm
-	p.uiMu.Unlock()
 	if target == nil {
 		return
 	}

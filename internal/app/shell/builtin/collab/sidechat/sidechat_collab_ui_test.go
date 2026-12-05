@@ -74,7 +74,7 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 	if !tester.HasText("已交给主会话") {
 		t.Fatalf("expected sent-to-main flow row, texts=%q", tester.Texts())
 	}
-	if tasks := h.app.AgentRuntime.ChildTasks.ListForChild(sideID); len(tasks) != 1 {
+	if tasks := h.app.RT.ChildTasks.ListForChild(sideID); len(tasks) != 1 {
 		t.Fatalf("expected 1 ChildTask enqueued, got %+v", tasks)
 	}
 
@@ -143,7 +143,7 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 		t.Fatalf("click continue in spawned session row failed: %v", err)
 	}
 	tester.Frame()
-	if recs := h.app.AgentRuntime.LetterLedger.ListForSession(spawned.ID); len(recs) != 0 {
+	if recs := h.app.RT.LetterLedger.ListForSession(spawned.ID); len(recs) != 0 {
 		t.Fatalf("should NOT bypass side-chat with direct PeerLetter, got %+v", recs)
 	}
 	if len(h.sent) == 0 || h.sent[len(h.sent)-1].SessionID != sideID || !strings.Contains(h.sent[len(h.sent)-1].Text, "send_to_session") || !strings.Contains(h.sent[len(h.sent)-1].Text, spawned.ID) {
@@ -195,8 +195,8 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	if !h.plugin.ExecuteSlashCommand(h.parent.ID, "btw", "顺便查一下这个错误码") {
 		t.Fatal("ExecuteSlashCommand(/btw) should return true")
 	}
-	if !h.app.PanelOpen || len(h.sent) != 1 || h.sent[0].Text != "顺便查一下这个错误码" {
-		t.Fatalf("expected /btw dispatched to side chat: open=%v sent=%+v", h.app.PanelOpen, h.sent)
+	if !h.app.Panels.PanelOpen || len(h.sent) != 1 || h.sent[0].Text != "顺便查一下这个错误码" {
+		t.Fatalf("expected /btw dispatched to side chat: open=%v sent=%+v", h.app.Panels.PanelOpen, h.sent)
 	}
 	firstTabSideID := h.sent[0].SessionID
 
@@ -218,15 +218,15 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	if cp == nil || len(cp.Composer.Quotes) != 1 || cp.Composer.Quotes[0].Text != "func extractDelta()" {
 		t.Fatalf("expected quote seeded into active side chat pane, cp=%+v", cp)
 	}
-	if len(h.app.PanelTabs) != 1 {
-		t.Fatalf("visible side-chat tab should be reused on selection quote, got %d tabs", len(h.app.PanelTabs))
+	if len(h.app.Panels.PanelTabs) != 1 {
+		t.Fatalf("visible side-chat tab should be reused on selection quote, got %d tabs", len(h.app.Panels.PanelTabs))
 	}
 
 	// 收起面板后再次划选：新开第 2 个顶层侧边聊天标签并带引文。
-	h.app.PanelOpen = false
+	h.app.Panels.PanelOpen = false
 	selActs[0].OnClick(nil)
-	if len(h.app.PanelTabs) != 2 {
-		t.Fatalf("hidden panel selection should open a second top-level side-chat tab, got %d", len(h.app.PanelTabs))
+	if len(h.app.Panels.PanelTabs) != 2 {
+		t.Fatalf("hidden panel selection should open a second top-level side-chat tab, got %d", len(h.app.Panels.PanelTabs))
 	}
 
 	// 3. 主会话排队条「在侧边聊天中打开」：转移消息正文与图片/文件附件到最早打开的第 1 个标签。
@@ -292,16 +292,16 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 
 	// 5. Cmd+K 条目在新对话（无主会话）时隐藏，在已有主会话时显示；⌥⌘S 快捷键同理。
 	h.app.CurrentID = ""
-	h.app.Panes.Primary.SessionID = ""
+	h.app.Composer.Panes.Primary.SessionID = ""
 	if entries := h.plugin.CmdKEntries("", m); len(entries) != 0 {
 		t.Fatalf("expected 0 Cmd+K entries on blank new chat, got %d", len(entries))
 	}
 	h.app.CurrentID = h.parent.ID
-	h.app.Panes.Primary.SessionID = h.parent.ID
+	h.app.Composer.Panes.Primary.SessionID = h.parent.ID
 	if entries := h.plugin.CmdKEntries(h.parent.ID, m); len(entries) != 2 {
 		t.Fatalf("expected 2 Cmd+K entries with active session, got %d", len(entries))
 	}
-	h.app.PanelOpen = false
+	h.app.Panels.PanelOpen = false
 	shortcutTester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill()
 		h.plugin.HandleGlobalShortcut(c, h.parent.ID)
@@ -309,12 +309,12 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	shortcutTester.Frame()
 	shortcutTester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	shortcutTester.Frame()
-	if !h.app.PanelOpen {
+	if !h.app.Panels.PanelOpen {
 		t.Fatal("⌥⌘S global shortcut should open side-chat panel")
 	}
 	shortcutTester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	shortcutTester.Frame()
-	if h.app.PanelOpen {
+	if h.app.Panels.PanelOpen {
 		t.Fatal("pressing ⌥⌘S again while side-chat is active should close panel")
 	}
 
@@ -336,15 +336,15 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 		t.Fatalf("openNewSidePanelTab: %v", err)
 	}
 	var runNowCalled string
-	h.app.Bus.SendQueueItemNow = func(_ *state.SessionView, itemID string) {
+	h.plugin.shellHost.SendQueueItemNow = func(_ *state.SessionView, itemID string) {
 		runNowCalled = itemID
 	}
 
 	// 1. 排队态悬停动作：立即执行 + 撤回回填侧边聊天输入框 + 移除。
-	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID: "ct-run", ParentID: h.parent.ID, ChildID: sideID, Title: "立即执行任务", Instruction: "马上跑", Status: delivery.ChildTaskQueued,
 	})
-	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID: "ct-wd", ParentID: h.parent.ID, ChildID: sideID, Title: "撤回任务", Instruction: "需要回填的文案", Status: delivery.ChildTaskQueued,
 	})
 	tester := ui.NewTester(func(c *ui.Context) {
@@ -364,7 +364,7 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 	if runNowCalled != "ct-run" {
 		t.Fatalf("expected SendQueueItemNow(ct-run), got %q", runNowCalled)
 	}
-	if tk, ok := h.app.AgentRuntime.ChildTasks.Get("ct-run"); !ok || tk.Status != delivery.ChildTaskRunning {
+	if tk, ok := h.app.RT.ChildTasks.Get("ct-run"); !ok || tk.Status != delivery.ChildTaskRunning {
 		t.Fatalf("expected ct-run running, got %+v", tk)
 	}
 
@@ -372,7 +372,7 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 		t.Fatalf("click withdraw failed: %v", err)
 	}
 	tester.Frame()
-	if tk, ok := h.app.AgentRuntime.ChildTasks.Get("ct-wd"); !ok || tk.Status != delivery.ChildTaskCancelled {
+	if tk, ok := h.app.RT.ChildTasks.Get("ct-wd"); !ok || tk.Status != delivery.ChildTaskCancelled {
 		t.Fatalf("expected ct-wd cancelled, got %+v", tk)
 	}
 	cp := h.plugin.childPane.Lookup(sideChatPaneID(tab.Id))
@@ -381,7 +381,7 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 	}
 
 	// 2. 失败/中断态悬停动作：重试或继续 + 移除。
-	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID: "ct-fail", ParentID: h.parent.ID, ChildID: sideID, Title: "失败任务", Instruction: "重新运行构建", Status: delivery.ChildTaskFailed, Error: "exit 1",
 	})
 	tester.Frame()
@@ -389,7 +389,7 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 		t.Fatalf("click retry failed: %v", err)
 	}
 	tester.Frame()
-	allAfterRetry := h.app.AgentRuntime.ChildTasks.ListForChild(sideID)
+	allAfterRetry := h.app.RT.ChildTasks.ListForChild(sideID)
 	foundRetry := false
 	for _, tk := range allAfterRetry {
 		if tk.ID != "ct-fail" && tk.Status == delivery.ChildTaskQueued && tk.Instruction == "重新运行构建" {
@@ -399,7 +399,7 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 	if !foundRetry {
 		t.Fatalf("retry should enqueue a fresh queued task, got %+v", allAfterRetry)
 	}
-	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID: "ct-stop", ParentID: h.parent.ID, ChildID: sideID, Title: "中断任务", Instruction: "继续检查", Status: delivery.ChildTaskCancelled, CancelledBy: "parent_stop",
 	})
 	tester.Frame()
@@ -422,13 +422,13 @@ func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueFromChild: %v", err)
 	}
-	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID: qInFlight.ID, ParentID: h.parent.ID, ChildID: sideID, Title: "截断待消任务", Instruction: "不应继续执行", Status: delivery.ChildTaskQueued,
 	})
 	if _, err := h.store.TruncateFrom(context.Background(), h.parent.ID, 1); err != nil {
 		t.Fatalf("TruncateFrom: %v", err)
 	}
-	if tk, ok := h.app.AgentRuntime.ChildTasks.Get(qInFlight.ID); !ok || tk.Status != delivery.ChildTaskCancelled || tk.CancelledBy != "parent_truncated" {
+	if tk, ok := h.app.RT.ChildTasks.Get(qInFlight.ID); !ok || tk.Status != delivery.ChildTaskCancelled || tk.CancelledBy != "parent_truncated" {
 		t.Fatalf("parent TruncateFrom must cancel in-flight side-chat task, got %+v", tk)
 	}
 	if len(h.app.Views[h.parent.ID].Queue) != 0 {

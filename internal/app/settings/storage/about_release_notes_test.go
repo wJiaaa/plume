@@ -17,10 +17,12 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 		DataDir: t.TempDir(),
 		Prefs:   state.DefaultPreferences(),
 	}
-	a.Upd.Status = state.UpdateIdle // 无待安装新版本时也必须常驻展示当前版本更新日志
-	a.Bus.AppVersionString = func() string { return "0.1.0" }
-	a.Bus.UpdateProgressRatio = func() float32 { return 0 }
-	a.Bus.CheckForUpdates = func(bool) {}
+	a.Host.Upd.Status = state.UpdateIdle // 无待安装新版本时也必须常驻展示当前版本更新日志
+	host := &Host{
+		AppVersionString:    func() string { return "0.1.0" },
+		UpdateProgressRatio: func() float32 { return 0 },
+		CheckForUpdates:     func(bool) {},
+	}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -30,7 +32,7 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 		c.Root().Background(p.Shell)
 		ui.Scroll(c.Key("about-zh-scroll")).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(16).Gap(16).Children(func() {
-				BuildAboutPage(a, c, p, locales.In("zh-Hans"))
+				BuildAboutPage(a, host, c, p, locales.In("zh-Hans"))
 			})
 		})
 	}, 920, 1400)

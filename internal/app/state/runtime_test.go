@@ -1,0 +1,230 @@
+package state
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"plume/internal/core/agent/delivery"
+	"plume/internal/core/llm"
+)
+
+func TestNewRuntimeInitializesAllServicesEagerly(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{
+		DataDir: t.TempDir(),
+		InitialConfig: RuntimeConfig{
+			RetryPolicy: llm.DefaultRetryPolicy(),
+		},
+	})
+	defer rt.Close(time.Second, nil, nil)
+
+	if rt.LifeCtx == nil || rt.LifeCancel == nil || rt.DBWriter == nil || rt.ProjectWriter == nil ||
+		rt.PrefsWriter == nil || rt.AlwaysAllow == nil || rt.PromptPresets == nil ||
+		rt.ScratchMgr == nil || rt.FileChanges == nil || rt.ApprovalClaims == nil ||
+		rt.CollabHub == nil || rt.TurnCauses == nil || rt.LetterLedger == nil ||
+		rt.SpawnedReports == nil || rt.ChildTasks == nil || rt.PeerPacer == nil || rt.Waiters == nil {
+		t.Fatal("NewRuntime 应一次性初始化全部后台并发与协作运行时句柄")
+	}
+
+	rt.ChildTasks.Enqueue(delivery.ChildTask{ID: "ct-1", ParentID: "p1", ChildID: "c1", Title: "代码检索"})
+	if cnt, sum := rt.Waiters.PendingSummary("p1"); cnt != 1 || sum != "代码检索" {
+		t.Fatalf("默认 Waiters 应透传 ChildTasks 挂起摘要：cnt=%d sum=%q", cnt, sum)
+	}
+
+	// PublishConfig 单向发布快照生效。
+	custom := llm.DefaultRetryPolicy()
+	custom.Network.IntervalMs = 1234
+	rt.PublishConfig(RuntimeConfig{RetryPolicy: custom})
+	if got := rt.RetryPolicy().Network.IntervalMs; got != 1234 {
+		t.Fatalf("PublishConfig 未生效：got=%d want=1234", got)
+	}
+}
+
+func TestRuntimeStartupDispatchBufferFlushesFIFOOnBind(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
+	defer rt.Close(time.Second, nil, nil)
+
+	var order []int
+	rt.Dispatch(func() { order = append(order, 1) })
+	rt.Dispatch(func() { order = append(order, 2) })
+	rt.Dispatch(func() { order = append(order, 3) })
+	if len(order) != 0 {
+		t.Fatalf("BindDispatch 前不应直接执行回调，got=%v", order)
+	}
+
+	rt.BindDispatch(func(fn func()) { fn() })
+	if !slices.Equal(order, []int{1, 2, 3}) {
+		t.Fatalf("BindDispatch 应按 FIFO 冲刷启动期回调，got=%v want=[1 2 3]", order)
+	}
+}
+
+func TestRuntimeCloseUnbindsDispatchBeforeDrainingWritersNoABBADeadlock(t *testing.T) {
+	// 构造一个已停止消费的无缓冲通道调度器：若 Close 未先解绑 dispatch，DBWriter 回调调用 Dispatch 将永久阻塞。
+	unpumped := make(chan func())
+	rt := NewRuntime(RuntimeOptions{
+		DataDir: t.TempDir(),
+		Dispatch: func(fn func()) {
+			unpumped <- fn
+		},
+	})
+
+	gate := make(chan struct{})
+	rt.DBWriter.Submit(func() {
+		<-gate
+		rt.Dispatch(func() {})
+	})
+
+	done := make(chan struct{})
+	go func() {
+		rt.Close(500*time.Millisecond, func() { close(gate) }, nil)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Runtime.Close 在通道型调度器停泵后发生 ABBA 死锁")
+	}
+	if rt.HasDispatch() {
+		t.Fatal("Runtime.Close 后 HasDispatch 必须为 false")
+	}
+}
+
+func TestRuntimeCallUIExecutesAndUnblocksOnClose(t *testing.T) {
+	// 1. 未绑定调度器时同步内联执行。
+	rtSync := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
+	defer rtSync.Close(time.Second, nil, nil)
+	ran := false
+	if !rtSync.CallUI(context.Background(), func() { ran = true }) || !ran {
+		t.Fatal("未绑定调度器时 CallUI 应同步内联执行")
+	}
+
+	// 2. 绑定异步主线程泵时同步等待执行完成。
+	ch := make(chan func(), 4)
+	rtAsync := NewRuntime(RuntimeOptions{
+		DataDir:  t.TempDir(),
+		Dispatch: func(fn func()) { ch <- fn },
+	})
+	stopPump := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case fn := <-ch:
+				fn()
+			case <-stopPump:
+				return
+			}
+		}
+	}()
+	gotVal := 0
+	if !rtAsync.CallUI(context.Background(), func() { gotVal = 42 }) || gotVal != 42 {
+		t.Fatalf("绑定调度器时 CallUI 应等待主线程回调完成，got=%d", gotVal)
+	}
+	close(stopPump)
+
+	// 3. 停泵后 CallUI 在 Runtime.Close 时立即解除阻塞返回 false。
+	resCh := make(chan bool, 1)
+	go func() {
+		resCh <- rtAsync.CallUI(context.Background(), func() {})
+	}()
+	rtAsync.Close(500*time.Millisecond, nil, nil)
+	select {
+	case ok := <-resCh:
+		if ok {
+			t.Fatal("Runtime.Close 取消后 CallUI 应返回 false")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Runtime.Close 后 CallUI 未及时解除阻塞")
+	}
+}
+
+func TestRuntimeCallUICancelPreventsLateExecution(t *testing.T) {
+	ch := make(chan func(), 4)
+	rt := NewRuntime(RuntimeOptions{
+		DataDir:  t.TempDir(),
+		Dispatch: func(fn func()) { ch <- fn },
+	})
+	defer rt.Close(time.Second, nil, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ran := false
+	resCh := make(chan bool, 1)
+	go func() {
+		resCh <- rt.CallUI(ctx, func() { ran = true })
+	}()
+
+	var queued func()
+	select {
+	case queued = <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("CallUI 未将回调投递至调度队列")
+	}
+	cancel()
+	select {
+	case ok := <-resCh:
+		if ok {
+			t.Fatal("ctx 取消时 CallUI 应返回 false")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ctx 取消后 CallUI 发生阻塞")
+	}
+	// 恢复 UI 消费后，已取消的闭包不得执行，也不得写调用方栈变量。
+	queued()
+	if ran {
+		t.Fatal("已取消的 CallUI 闭包在 UI 恢复消费后仍被执行")
+	}
+}
+
+func TestRuntimeExpectAsyncDispatchBuffersStartupAndDropsAfterClose(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
+	rt.ExpectAsyncDispatch()
+
+	var order []int
+	rt.PostUI(func() { order = append(order, 1) })
+	callDone := make(chan bool, 1)
+	go func() {
+		callDone <- rt.CallUI(context.Background(), func() { order = append(order, 2) })
+	}()
+
+	// 绑定真窗口前，PostUI 与 CallUI 必须进入启动缓冲而非在后台线程内联执行。
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		rt.dispatchMu.Lock()
+		n := len(rt.pendingDispatch)
+		rt.dispatchMu.Unlock()
+		if n == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等待启动缓冲入队超时，got=%d", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(order) != 0 {
+		t.Fatalf("ExpectAsyncDispatch 模式下 BindDispatch 前不应内联执行，got=%v", order)
+	}
+
+	rt.BindDispatch(func(fn func()) { fn() })
+	select {
+	case ok := <-callDone:
+		if !ok {
+			t.Fatal("BindDispatch 回放后 CallUI 应返回 true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("BindDispatch 回放后 CallUI 未解除阻塞")
+	}
+	if !slices.Equal(order, []int{1, 2}) {
+		t.Fatalf("BindDispatch 应按 FIFO 回放启动期 PostUI 与 CallUI，got=%v", order)
+	}
+
+	// Close 后 PostUI 与 CallUI 均不得在后台线程内联执行。
+	rt.Close(time.Second, nil, nil)
+	afterCloseRan := false
+	rt.PostUI(func() { afterCloseRan = true })
+	if rt.CallUI(context.Background(), func() { afterCloseRan = true }) {
+		t.Fatal("Runtime.Close 后 CallUI 必须返回 false")
+	}
+	if afterCloseRan {
+		t.Fatal("Runtime.Close 后 PostUI/CallUI 不得内联执行")
+	}
+}

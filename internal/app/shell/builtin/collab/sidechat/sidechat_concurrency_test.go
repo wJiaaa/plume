@@ -4,6 +4,7 @@ package sidechat
 import (
 	"context"
 	"testing"
+	"time"
 
 	"plume/internal/app/state"
 	"plume/internal/core/session"
@@ -23,11 +24,14 @@ func TestAppParentControllerSyncQueueAndStatusUnderAsyncUI(t *testing.T) {
 		<-done
 	})
 
-	a := &state.App{
-		LifeCtx: context.Background(),
-		Update: func(fn func()) {
+	rt := state.NewRuntime(state.RuntimeOptions{
+		Dispatch: func(fn func()) {
 			uiCh <- fn
 		},
+	})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{
+		RT: rt,
 		Views: map[string]*state.SessionView{
 			"p-sync": {
 				Id: "p-sync",
@@ -39,7 +43,7 @@ func TestAppParentControllerSyncQueueAndStatusUnderAsyncUI(t *testing.T) {
 			},
 		},
 	}
-	p := New(a)
+	p := New(a, nil)
 	ctrl := &appParentController{plugin: p}
 
 	st := ctrl.Status("p-sync")

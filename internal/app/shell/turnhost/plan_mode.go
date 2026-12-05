@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
@@ -20,60 +19,22 @@ import (
 	"plume/internal/infra/locales"
 )
 
-type sessionContextLockEntry struct {
-	mu   sync.Mutex
-	refs int
-}
-
-// sessionContextLocker 按 sessionID 分配键控互斥锁并带引用计数自动回收：
-// 同一会话的 sessions.context 写盘严格串行，不同会话并发写入互不阻塞且零内存泄漏。
-type sessionContextLocker struct {
-	mu    sync.Mutex
-	locks map[string]*sessionContextLockEntry
-}
-
-func (l *sessionContextLocker) lock(sessionID string) func() {
-	l.mu.Lock()
-	if l.locks == nil {
-		l.locks = map[string]*sessionContextLockEntry{}
-	}
-	entry := l.locks[sessionID]
-	if entry == nil {
-		entry = &sessionContextLockEntry{}
-		l.locks[sessionID] = entry
-	}
-	entry.refs++
-	l.mu.Unlock()
-
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
-		l.mu.Lock()
-		entry.refs--
-		if entry.refs == 0 && l.locks[sessionID] == entry {
-			delete(l.locks, sessionID)
-		}
-		l.mu.Unlock()
-	}
-}
-
-var sessionContextLocks sessionContextLocker
-
-// PersistSessionContextAsync 按目标 sessionID 串行在后台更新 sessions.context 并纳入 TurnWG 生命周期回收。
-func PersistSessionContextAsync(a *state.App, sessionID string, mutate func(*session.ContextRecord)) {
-	if a == nil || a.Store == nil || sessionID == "" || mutate == nil {
+// PersistSessionContextAsync 将 sessions.context 更新提交到 Runtime.DBWriter 串行队列，保证写盘严格 FIFO 保序与退出排空。
+func PersistSessionContextAsync(rt *state.Runtime, sessionID string, mutate func(*session.ContextRecord)) {
+	if rt == nil || rt.Store == nil || sessionID == "" || mutate == nil {
 		return
 	}
-	store := a.Store
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
-		unlock := sessionContextLocks.lock(sessionID)
-		defer unlock()
+	store := rt.Store
+	task := func() {
 		if err := store.UpdateContext(context.Background(), sessionID, mutate); err != nil {
 			log.Printf("plume: persist session context failed for %q: %v", sessionID, err)
 		}
-	}()
+	}
+	if rt.DBWriter != nil {
+		rt.DBWriter.Submit(task)
+		return
+	}
+	rt.Spawn(task)
 }
 
 // IsSessionPlanMode 返回当前会话（或未建会话草稿）是否处于计划模式。
@@ -104,17 +65,10 @@ func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 		return
 	}
 	a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = on
-	PersistSessionContextAsync(a, sessionID, func(cur *session.ContextRecord) {
+	a.AgentRuntime.Workflow.PlanModeRev[sessionID]++
+	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.PlanMode = on
 	})
-}
-
-// TogglePlanMode 切换当前活跃会话或草稿的计划模式，并给出轻提示。
-func TogglePlanMode(a *state.App, c *ui.Context) {
-	if a == nil {
-		return
-	}
-	TogglePlanModeFor(a, c, a.CurrentID)
 }
 
 // TogglePlanModeFor 切换指定会话（空 ID 表示未建会话草稿）的计划模式，并给出轻提示。
@@ -186,13 +140,14 @@ func ExecuteSlashPlanFor(
 // BuildPlanSessionLauncher 构造「在新会话中执行计划」启动器；任一步失败均返回 error 且绝不在原会话续跑。
 func BuildPlanSessionLauncher(
 	a *state.App,
+	h *Host,
 	startTurn func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment),
 ) workflow.PlanSessionLauncher {
 	return func(ctx context.Context, req workflow.PlanHandoffRequest) (string, error) {
-		if a == nil || a.Store == nil || a.Update == nil || startTurn == nil {
+		if a == nil || a.RT == nil || a.RT.Store == nil || !a.RT.HasDispatch() || startTurn == nil {
 			return "", fmt.Errorf("plan handoff host unavailable")
 		}
-		src, err := a.Store.Get(ctx, req.SourceSessionID)
+		src, err := a.RT.Store.Get(ctx, req.SourceSessionID)
 		if err != nil {
 			return "", err
 		}
@@ -203,9 +158,9 @@ func BuildPlanSessionLauncher(
 		}
 		toolCallID := strings.TrimSpace(req.ToolCallID)
 		if toolCallID == "" {
-			toolCallID = latestSubmitPlanCallID(ctx, a.Store, src.ID)
+			toolCallID = latestSubmitPlanCallID(ctx, a.RT.Store, src.ID)
 		}
-		created, err := a.Store.CreateWithOptions(ctx, session.CreateOptions{
+		created, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
 			ProjectID:                  src.ProjectID,
 			CWD:                        src.CWD,
 			Title:                      title,
@@ -219,27 +174,31 @@ func BuildPlanSessionLauncher(
 			return "", err
 		}
 		doneCh := make(chan error, 1)
-		var committed atomic.Bool
-		a.Update(func() {
-			if ctx.Err() != nil {
-				doneCh <- ctx.Err()
+		var handoffState atomic.Int32 // 0=pending, 1=committing, 2=canceled
+		a.RT.Dispatch(func() {
+			// 与后台取消方原子争抢处置权，避免回调排队期间取消后仍注册视图或边启动边删库。
+			if ctx.Err() != nil || !handoffState.CompareAndSwap(0, 1) {
+				if handoffState.CompareAndSwap(0, 2) {
+					doneCh <- ctx.Err()
+				}
 				return
 			}
 			model, ok := resolveHandoffModel(a, chosenModelID)
 			if ok && model.Id != "" && created.Model != model.Id {
 				created.Model = model.Id
-				store, sid, mid, eff := a.Store, created.ID, model.Id, src.ThinkingEffort
-				a.TurnWG.Add(1)
+				store, sid, mid, eff := a.RT.Store, created.ID, model.Id, src.ThinkingEffort
+				doneTurn := a.RT.TrackTurn()
 				go func() {
-					defer a.TurnWG.Done()
+					defer doneTurn()
 					_, _ = store.SetModelAndThinking(context.Background(), sid, mid, eff)
 				}()
 			}
+			// 先预建并注册视图，再入列 Sessions 并切窗，避免 showSession 误发后台读盘与 startTurn 并发产生重复气泡。
 			view := &state.SessionView{Id: created.ID, GroupExpanded: map[string]bool{}, QnavHovered: -1}
 			a.Views[created.ID] = view
 			a.Sessions = append([]session.Summary{created}, a.Sessions...)
 			if !ok {
-				model, ok = chatmodelmenu.ModelForSession(a, created.ID)
+				model, ok = chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, created.ID)
 			}
 			if !ok {
 				model, ok = a.ActiveModel()
@@ -252,15 +211,14 @@ func BuildPlanSessionLauncher(
 				doneCh <- fmt.Errorf("no available model for handoff session")
 				return
 			}
-			if a.Bus.OpenSession != nil {
-				a.Bus.OpenSession(created.ID)
+			// 优先经标准 OpenSession 切换会话（保存旧草稿/面板、更新导航历史、清浮层）。
+			if h != nil && h.OpenSession != nil {
+				h.OpenSession(created.ID)
 			} else {
 				a.CurrentID = created.ID
 			}
 			view.Loading = false
-			a.AgentRuntime.EnsureCollabRuntime()
-			a.AgentRuntime.SpawnedReports.RegisterSibling(src.ID, created.ID, created.Title)
-			committed.Store(true)
+			a.RT.SpawnedReports.RegisterSibling(src.ID, created.ID, created.Title)
 			startTurn(view, req.Prompt, nil, false, model)
 			deskwin.NotifyPopoutWindows(a)
 			doneCh <- nil
@@ -269,12 +227,14 @@ func BuildPlanSessionLauncher(
 		select {
 		case handoffErr = <-doneCh:
 		case <-ctx.Done():
-			handoffErr = ctx.Err()
+			if handoffState.CompareAndSwap(0, 2) {
+				handoffErr = ctx.Err()
+			} else {
+				handoffErr = <-doneCh
+			}
 		}
 		if handoffErr != nil {
-			if !committed.Load() {
-				_ = a.Store.Delete(context.WithoutCancel(ctx), created.ID)
-			}
+			_ = a.RT.Store.Delete(context.WithoutCancel(ctx), created.ID)
 			return "", handoffErr
 		}
 		return created.ID, nil

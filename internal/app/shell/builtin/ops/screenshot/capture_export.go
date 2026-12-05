@@ -92,9 +92,7 @@ func (p *Plugin) finishCaptureToClipboard(m locales.Messages, sess *captureSessi
 		p.notifyToast(m.ShotFailedToast(err.Error()), true)
 		return
 	}
-	p.mu.RLock()
-	cfg := p.settings
-	p.mu.RUnlock()
+	cfg := p.currentSettings()
 	if cfg.AutoSave {
 		dst := domain.BuildSaveFilePath(cfg.SaveDir, time.Now())
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
@@ -111,9 +109,7 @@ func (p *Plugin) downloadCaptureToDesktop(m locales.Messages, sess *captureSessi
 		p.notifyToast(m.ShotFailedToast(err.Error()), true)
 		return
 	}
-	p.mu.RLock()
-	saveDir := p.settings.SaveDir
-	p.mu.RUnlock()
+	saveDir := p.currentSettings().SaveDir
 	dst := domain.BuildSaveFilePath(saveDir, time.Now())
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		p.notifyToast(m.ShotFailedToast(err.Error()), true)
@@ -128,15 +124,15 @@ func (p *Plugin) downloadCaptureToDesktop(m locales.Messages, sess *captureSessi
 }
 
 func (p *Plugin) writeClipboardImage(raw []byte) error {
-	if p.app != nil && p.app.WriteClipboardImage != nil {
-		return p.app.WriteClipboardImage(raw)
+	if p.app != nil && p.app.Host.WriteClipboardImage != nil {
+		return p.app.Host.WriteClipboardImage(raw)
 	}
 	return mygo.Clipboard.WriteImage(raw)
 }
 
 func (p *Plugin) writeClipboardText(text string) {
-	if p.app != nil && p.app.WriteClipboardText != nil {
-		p.app.WriteClipboardText(text)
+	if p.app != nil && p.app.Host.WriteClipboardText != nil {
+		p.app.Host.WriteClipboardText(text)
 		return
 	}
 	mygo.Clipboard.WriteText(text)

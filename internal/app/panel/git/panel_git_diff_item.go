@@ -189,7 +189,7 @@ func (a *view) buildGitDiffFileBody(c *ui.Context, tabID int, st *state.GitPanel
 			}
 			entry.DiffState.Wrap = a.Prefs.DiffWrapEnabled()
 			entry.DiffState.Indicators = a.Prefs.DiffIndicators()
-			entry.DiffState.Theme = a.Bus.PlumeEditorTheme(p, p.CodeBg)
+			entry.DiffState.Theme = a.host.PlumeEditorTheme(p, p.CodeBg)
 			entry.DiffState.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
 			entry.DiffState.LineHeight = a.Prefs.CodeLineHeightValue()
 			if commentable {

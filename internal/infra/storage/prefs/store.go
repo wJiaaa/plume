@@ -3,7 +3,8 @@ package prefs
 import (
 	"os"
 	"path/filepath"
-	"sync"
+
+	"plume/internal/infra/storage/actor"
 )
 
 // Path 返回数据目录内的偏好文件路径（preferences.json）。
@@ -45,68 +46,36 @@ func WriteRaw(dataDir string, body []byte) error {
 // Writer 维护串行 FIFO 写入队列，保证连续多次保存按提交顺序落盘、不会后发先至。
 type Writer struct {
 	dataDir string
-	mu      sync.Mutex
-	cond    *sync.Cond
-	closed  bool
-	queue   [][]byte
-	done    chan struct{}
+	onError func(error)
+	q       *actor.SerialQueue
 }
 
 // NewWriter 启动后台顺序写盘协程；写入失败时通过 onError 回报（若非 nil）。
 func NewWriter(dataDir string, onError func(error)) *Writer {
-	w := &Writer{
+	return &Writer{
 		dataDir: dataDir,
-		done:    make(chan struct{}),
+		onError: onError,
+		q:       actor.NewSerialQueue(),
 	}
-	w.cond = sync.NewCond(&w.mu)
-	go func() {
-		defer close(w.done)
-		for {
-			w.mu.Lock()
-			for len(w.queue) == 0 && !w.closed {
-				w.cond.Wait()
-			}
-			if len(w.queue) == 0 && w.closed {
-				w.mu.Unlock()
-				return
-			}
-			body := w.queue[0]
-			w.queue[0] = nil // 及时释放队列头部引用
-			w.queue = w.queue[1:]
-			w.mu.Unlock()
-			if err := WriteRaw(w.dataDir, body); err != nil && onError != nil {
-				onError(err)
-			}
-		}
-	}()
-	return w
 }
 
 // Write 将序列化后的偏好 JSON 快照按提交顺序入队落盘；Close 后静默忽略，永不 panic。
 func (w *Writer) Write(body []byte) {
-	if w == nil {
+	if w == nil || w.q == nil {
 		return
 	}
-	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
-		return
-	}
-	w.queue = append(w.queue, append([]byte(nil), body...))
-	w.cond.Signal()
-	w.mu.Unlock()
+	snap := append([]byte(nil), body...)
+	w.q.Submit(func() {
+		if err := WriteRaw(w.dataDir, snap); err != nil && w.onError != nil {
+			w.onError(err)
+		}
+	})
 }
 
 // Close 关闭写入队列并等待所有已入队快照完成落盘；可安全重复或并发调用。
 func (w *Writer) Close() {
-	if w == nil {
+	if w == nil || w.q == nil {
 		return
 	}
-	w.mu.Lock()
-	if !w.closed {
-		w.closed = true
-		w.cond.Signal()
-	}
-	w.mu.Unlock()
-	<-w.done
+	w.q.Close()
 }

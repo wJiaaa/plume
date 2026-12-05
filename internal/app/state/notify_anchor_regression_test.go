@@ -31,11 +31,11 @@ func TestResolveDesktopNotifySessionIDAndAnchorCleanup(t *testing.T) {
 
 	cp := pane.NewChatPane("child-99", pane.ModeChild)
 	a.SetAnchorPane(cp)
-	if a.AnchorPaneID != "child-99" || a.AnchorPaneRef != cp {
+	if a.Overlays.AnchorPaneID != "child-99" || a.Overlays.AnchorPaneRef != cp {
 		t.Fatalf("SetAnchorPane did not record pane")
 	}
 	a.CloseTransientPopovers()
-	if a.AnchorPaneID != "" || a.AnchorPaneRef != nil {
-		t.Fatalf("CloseTransientPopovers must clear AnchorPane, got id=%q ref=%v", a.AnchorPaneID, a.AnchorPaneRef)
+	if a.Overlays.AnchorPaneID != "" || a.Overlays.AnchorPaneRef != nil {
+		t.Fatalf("CloseTransientPopovers must clear AnchorPane, got id=%q ref=%v", a.Overlays.AnchorPaneID, a.Overlays.AnchorPaneRef)
 	}
 }

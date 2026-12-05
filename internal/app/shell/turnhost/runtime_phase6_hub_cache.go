@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -71,7 +70,7 @@ func loadExtensionsHubSnapshot(s *state.App, cwd string) *extensionsHubSnapshot 
 		return cache
 	}
 
-	b := s.AgentRuntime.ExtBundle
+	b := s.RT.ExtBundle
 	skillRes := loadSkillsForWorkspace(b, cleanCWD)
 	userCfg, projSrvs, extSrvs := loadMCPConfigs(s)
 	plugins := stateext.PluginEntriesFromConfig(userCfg)
@@ -121,10 +120,10 @@ func readUserMCPConfig(s *state.App, path string) (store.ConfigFile, error) {
 	if err != nil {
 		return store.ConfigFile{}, err
 	}
-	if s == nil || s.AgentRuntime.ExtBundle == nil || s.AgentRuntime.ExtBundle.Vault == nil {
+	if s == nil || s.RT.ExtBundle == nil || s.RT.ExtBundle.Vault == nil {
 		return cfg, nil
 	}
-	v := s.AgentRuntime.ExtBundle.Vault
+	v := s.RT.ExtBundle.Vault
 	openedSrvs, err := store.OpenServers(cfg.Servers, v)
 	if err != nil {
 		return store.ConfigFile{}, err
@@ -139,8 +138,8 @@ func readUserMCPConfig(s *state.App, path string) (store.ConfigFile, error) {
 }
 
 func writeUserMCPConfig(s *state.App, path string, cfg store.ConfigFile) error {
-	if s != nil && s.AgentRuntime.ExtBundle != nil && s.AgentRuntime.ExtBundle.Vault != nil {
-		v := s.AgentRuntime.ExtBundle.Vault
+	if s != nil && s.RT.ExtBundle != nil && s.RT.ExtBundle.Vault != nil {
+		v := s.RT.ExtBundle.Vault
 		sealedSrvs, err := store.SealServers(cfg.Servers, v)
 		if err != nil {
 			return err
@@ -223,54 +222,9 @@ func isSafePlaceholderHeader(val string) bool {
 	return false
 }
 
-type mcpOAuthEntry struct {
-	gen    uint64
-	cancel context.CancelFunc
-}
-
-var (
-	mcpOAuthCancelMu sync.Mutex
-	mcpOAuthGenSeq   uint64
-	mcpOAuthCancels  = map[string]mcpOAuthEntry{}
-)
-
-func beginMCPOAuthCancel(serverID string, cancel context.CancelFunc) uint64 {
-	mcpOAuthCancelMu.Lock()
-	defer mcpOAuthCancelMu.Unlock()
-	mcpOAuthGenSeq++
-	gen := mcpOAuthGenSeq
-	mcpOAuthCancels[serverID] = mcpOAuthEntry{gen: gen, cancel: cancel}
-	return gen
-}
-
-func finishMCPOAuthCancel(serverID string, gen uint64) bool {
-	mcpOAuthCancelMu.Lock()
-	defer mcpOAuthCancelMu.Unlock()
-	cur, ok := mcpOAuthCancels[serverID]
-	if !ok || cur.gen != gen {
-		return false
-	}
-	delete(mcpOAuthCancels, serverID)
-	return true
-}
-
-func isCurrentMCPOAuthGen(serverID string, gen uint64) bool {
-	mcpOAuthCancelMu.Lock()
-	defer mcpOAuthCancelMu.Unlock()
-	cur, ok := mcpOAuthCancels[serverID]
-	return !ok || cur.gen == gen
-}
-
 func cancelMCPOAuthLogin(s *state.App, serverID string, notify func()) error {
-	mcpOAuthCancelMu.Lock()
-	entry := mcpOAuthCancels[serverID]
-	delete(mcpOAuthCancels, serverID)
-	mcpOAuthCancelMu.Unlock()
-	if entry.cancel != nil {
-		entry.cancel()
-	}
 	if s != nil {
-		s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, false)
+		s.AgentRuntime.ExtensionsHub.CancelOAuth(serverID)
 	}
 	if notify != nil {
 		notify()
@@ -289,26 +243,21 @@ func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, not
 	if !ok {
 		return fmt.Errorf("未找到 MCP 服务器：%s", serverID)
 	}
-	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, true)
-	notify()
-	parentCtx := s.LifeCtx
-	if parentCtx == nil {
-		parentCtx = context.Background()
+	parentCtx := context.Background()
+	if s.RT != nil && s.RT.LifeCtx != nil {
+		parentCtx = s.RT.LifeCtx
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
-	gen := beginMCPOAuthCancel(serverID, cancel)
-	go func() {
-		defer func() {
-			finishMCPOAuthCancel(serverID, gen)
-			cancel()
-		}()
+	gen := s.AgentRuntime.ExtensionsHub.BeginOAuth(serverID, cancel)
+	notify()
+	run := func() {
+		defer cancel()
 		_, err := b.MCP.LoginDefault(ctx, srv, mygo.Shell.OpenExternal)
 		postUI(s, func() {
 			// 仅当未启动新一代登录流时才清理在途状态与提示，避免取消后立即重连被旧协程误清状态。
-			if !isCurrentMCPOAuthGen(serverID, gen) {
+			if !s.AgentRuntime.ExtensionsHub.FinishOAuth(serverID, gen) {
 				return
 			}
-			s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, false)
 			InvalidateExtensionsHubCache(s)
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
@@ -319,7 +268,12 @@ func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, not
 				s.AgentRuntime.ExtensionsHub.ActionNotice = "已完成 OAuth 授权并重新连接：" + srv.Name
 			}
 		})
-	}()
+	}
+	if s.RT != nil {
+		s.RT.Spawn(run)
+	} else {
+		go run()
+	}
 	return nil
 }
 
@@ -336,11 +290,11 @@ func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, no
 	}
 	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, true)
 	notify()
-	parentCtx := s.LifeCtx
+	parentCtx := s.RT.LifeCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	go func() {
+	runLogout := func() {
 		ctx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
 		defer cancel()
 		err := b.MCP.Logout(ctx, srv)
@@ -354,7 +308,12 @@ func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, no
 				s.AgentRuntime.ExtensionsHub.ActionNotice = "已退出 OAuth 授权：" + srv.Name
 			}
 		})
-	}()
+	}
+	if s.RT != nil {
+		s.RT.Spawn(runLogout)
+	} else {
+		go runLogout()
+	}
 	return nil
 }
 
@@ -390,5 +349,38 @@ func savePluginMCPVars(s *state.App, serverID string, vars []mcp.VarDraft) error
 		return err
 	}
 	SyncMCPServersForApp(s, true)
+	return nil
+}
+
+func reconnectMCPServer(s *state.App, b *toolsext.Bundle, serverID string, notify func()) error {
+	rt := s.RT
+	parentCtx := rt.LifeCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	run := func(async bool) {
+		ctx, cancel := context.WithTimeout(parentCtx, 20*time.Second)
+		defer cancel()
+		err := b.MCP.Reconnect(ctx, serverID)
+		finish := func() {
+			InvalidateExtensionsHubCache(s)
+			if err != nil {
+				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+			} else {
+				s.AgentRuntime.ExtensionsHub.ActionError = ""
+			}
+		}
+		if async {
+			rt.Dispatch(finish)
+			return
+		}
+		finish()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+	} else {
+		rt.Spawn(func() { run(true) })
+	}
+	notify()
 	return nil
 }

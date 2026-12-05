@@ -1,0 +1,255 @@
+// wire_desktop_chat.go 在壳层装配 chat 垂直业务域的局部 Host 结构体，分担主装配文件规模。
+package shell
+
+import (
+	"slices"
+
+	"github.com/egoist/mygo/ui"
+
+	chatcomposer "plume/internal/app/chat/composer"
+	chatfilelink "plume/internal/app/chat/filelink"
+	chatmd "plume/internal/app/chat/markdown"
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	chatrun "plume/internal/app/chat/running"
+	chattools "plume/internal/app/chat/tools"
+	chattranscript "plume/internal/app/chat/transcript"
+	deskbridge "plume/internal/app/desktop/bridge"
+	deskmedia "plume/internal/app/desktop/media"
+	deskoverlays "plume/internal/app/desktop/overlays"
+	deskwin "plume/internal/app/desktop/windows"
+	panelframe "plume/internal/app/panel/frame"
+	panelplan "plume/internal/app/panel/plan"
+	panelpreview "plume/internal/app/panel/preview"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
+	panelterminal "plume/internal/app/panel/terminal"
+	setdialog "plume/internal/app/settings/dialog"
+	setproviders "plume/internal/app/settings/providers"
+	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/workspace/filechanges"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+func (a *app) wireChatHosts() {
+	s := &a.App
+	notifyPopout := bind0(s, deskwin.NotifyPopoutWindows)
+	openFilePreview := func(c *ui.Context, path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, c, path) }
+	openFilePreviewAtLine := func(c *ui.Context, filePath string, line int) {
+		panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, c, filePath, line)
+	}
+	mediaThumb := bind2R2(s, deskmedia.MediaThumbBitmapState)
+	hasModalBackdrop := func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) }
+	continueCurrent := func() { sessionops.ContinueSession(s, &a.chat.modelmenu, s.CurrentID, a.turns.StartTurn) }
+	continueSession := func(sid string) { sessionops.ContinueSession(s, &a.chat.modelmenu, sid, a.turns.StartTurn) }
+	reqEditResend := func(app *state.App, sid string, msg *state.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {
+		turnhost.RequestEditResendWithFilesFor(app, &a.turnHost, sid, msg, edited, fb)
+	}
+	simpleRevertFor := func(c *ui.Context, sid string, msg *state.ChatMessage, isLastUser bool) {
+		sessionops.RequestRevertMessageSimpleFor(s, c, sid, msg, isLastUser, func(c *ui.Context) { sessionops.ConfirmRevertMessage(s, c) })
+	}
+	reqRevertFor := func(c *ui.Context, sid string, msg *state.ChatMessage, isLastUser bool) {
+		turnhost.RequestRevertWithFilesFor(s, c, sid, msg, isLastUser, simpleRevertFor)
+	}
+
+	a.chat.filelink = chatfilelink.Host{
+		NotifyPopoutWindows:   notifyPopout,
+		OpenFilePreviewAtLine: openFilePreviewAtLine,
+		OpenURL:               a.openURL,
+		PreviewRelPath:        bind1R(s, panelpreview.PreviewRelPath),
+	}
+	a.chat.modelmenu = chatmodelmenu.Host{
+		NotifyPopoutWindows: notifyPopout,
+		ProjectModelOverrideFor: func(cwd string) chatmodelmenu.ProjectModelOverride {
+			cfg := sidebarproj.EffectiveProjectConfigFor(s, cwd)
+			return chatmodelmenu.ProjectModelOverride{
+				DefaultModel:      cfg.Effective.DefaultModel,
+				Thinking:          cfg.Effective.Thinking,
+				FavoriteModels:    cfg.Effective.FavoriteModels,
+				HasFavoriteModels: cfg.Effective.HasFavoriteModels,
+			}
+		},
+		ReloadSessions:        a.sessions.ReloadSessions,
+		ReplaceSessionSummary: bind1(s, sidebarsess.ReplaceSessionSummary),
+		StartTurn:             a.turns.StartTurn,
+	}
+	a.chat.markdown = chatmd.Host{
+		FileLink:              &a.chat.filelink,
+		DismissChoiceCard:     func(sid, cardKey string) { turnhost.DismissChoiceCard(s, sid, cardKey) },
+		OpenFilePreviewAtLine: openFilePreviewAtLine,
+		OpenMarkdownImageLightbox: func(sid, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
+			deskmedia.OpenMarkdownImageLightbox(s, sid, paneID, cwd, msgID, clickedDest, clickedAlt)
+		},
+		OpenSingleMarkdownImageLightbox: bind4(s, deskoverlays.OpenSingleMarkdownImageLightbox),
+		OpenURL:                         a.openURL,
+		RecordNativeUIDiagnostic: func(sid, blockKey, message string) {
+			shellbuiltin.RecordNativeUIDiagnostic(s, sid, blockKey, message)
+		},
+		RunCommandInTerminal: func(c *ui.Context, raw string) { panelterminal.RunCommandInTerminal(s, &a.panels.terminal, c, raw) },
+		SaveNativeUIState:    bind3(s, turnhost.SaveNativeUIState),
+		SendChoiceCardMessage: func(c *ui.Context, cardKey, text string) {
+			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, c, s.CurrentID, cardKey, text)
+		},
+		SendChoiceCardMessageFor: func(c *ui.Context, sid, cardKey, text string) {
+			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, c, sid, cardKey, text)
+		},
+		SendNativeUIMessage: func(c *ui.Context, sid, key, disp, model string) bool {
+			return turnhost.SendNativeUIMessage(s, &a.turnHost, c, sid, key, disp, model)
+		},
+	}
+	a.chat.cards = chattranscript.CardsHost{
+		CarryOnSession:        a.turns.CarryOnSession,
+		ContinueCurrent:       continueCurrent,
+		ContinueSession:       continueSession,
+		MediaThumbBitmapState: mediaThumb,
+		OpenFilePreview:       openFilePreview,
+		OpenReviewPanel: func(c *ui.Context, sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
+			panelpreview.OpenReviewPanel(s, &a.panels.preview, c, sid, cwd, turnKey, title, singleFile, sum)
+		},
+		OpenSession:      a.sessions.OpenSession,
+		PlumeEditorTheme: bind2R(s, chatmd.PlumeEditorTheme),
+		RequestDeliveryUndo: func(sid, cwd, turnKey, singlePath string, changeIDs []string) {
+			turnhost.RequestDeliveryUndo(s, sid, cwd, turnKey, singlePath, changeIDs)
+		},
+		RetryTurnFromTodo: func(_ *ui.Context) { a.Overlays.RetryConfirm = true },
+		StopCurrent:       a.turns.StopCurrent,
+		StopSession:       a.turns.StopSession,
+	}
+	a.chat.tools = chattools.Host{
+		Markdown: &a.chat.markdown,
+		BuildThinkingBlock: func(c *ui.Context, sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
+			chattranscript.BuildThinkingBlock(s, &a.chat.transcript, c, sv, m, live, p)
+		},
+		EffectivePermission:    bind0R3(s, sidebarproj.EffectivePermission),
+		EffectivePermissionFor: a.turns.EffectivePermissionFor,
+		HasAnyOverlayOpen:      a.hasAnyOverlayOpen,
+		HasModalBackdropOpen:   hasModalBackdrop,
+		OpenFilePreview:        openFilePreview,
+		OpenPlanPanel: func(c *ui.Context, sid, reqID, title, filePath, md string) {
+			panelplan.OpenPlanPanel(s, &a.panels.plan, c, sid, reqID, title, filePath, md)
+		},
+		OpenSession:             a.sessions.OpenSession,
+		OpenTasksPanel:          func(c *ui.Context, id string) { panelframe.OpenTasksPanel(s, &a.panels.frame, c, id) },
+		PanelFocusWithin:        func(c *ui.Context) bool { return panelframe.PanelFocusWithin(s, c) },
+		RefreshProjectConfigFor: func(cwd string) { sidebarproj.RefreshProjectConfigFor(s, &a.sidebar.projects, cwd) },
+		ResolveAskUser:          func(id string, reply statewf.AskUserReply) { turnhost.ResolveAskUser(s, id, reply) },
+		ResolvePlanApproval:     func(id string, reply statewf.PlanReply) { turnhost.ResolvePlanApproval(s, id, reply) },
+		SessionTitleByID:        a.sessions.SessionTitleByID,
+	}
+	a.chat.running = chatrun.Host{
+		ModelMenu: &a.chat.modelmenu,
+		BuildComposer: func(c *ui.Context, p theme.Palette, centered bool) {
+			chatcomposer.BuildComposer(s, &a.chat.composer, c, p, centered)
+		},
+	}
+	a.chat.composer = chatcomposer.Host{
+		ModelMenu:                 &a.chat.modelmenu,
+		Running:                   &a.chat.running,
+		Tools:                     &a.chat.tools,
+		Cards:                     &a.chat.cards,
+		BuildSetupStatusBar:       bind2(s, setdialog.BuildSetupStatusBar),
+		BuildComposerExtWidgets:   func(c *ui.Context, p theme.Palette) { turnhost.BuildComposerExtWidgets(s, &a.turnHost, c, p) },
+		BuildComposerWorkspaceBar: bindOverlay2(s, &a.sidebar.projects, sidebarproj.BuildComposerWorkspaceBar),
+		EffectivePermissionLabelFor: func(m locales.Messages, cwd string) string {
+			eff, _, _ := a.turns.EffectivePermissionFor(cwd)
+			return chattools.PermissionModeLabelFor(m, eff)
+		},
+		AddAttachmentsFromDialogFor: a.sessions.AddAttachmentsFromDialogFor,
+		AddAttachmentsFromDialog:    a.sessions.AddAttachmentsFromDialog,
+		TryPasteClipboardImageFor:   a.sessions.TryPasteClipboardImageFor,
+		TryPasteClipboardImage:      a.sessions.TryPasteClipboardImage,
+		RemoveQuote:                 a.sessions.RemoveQuote,
+		MediaThumbBitmapState:       mediaThumb,
+		OpenFilePreview:             openFilePreview,
+		CopyImageToClipboard:        bind2R(s, deskmedia.CopyMediaImageToClipboard),
+		CurrentScopeRoots: func() []string {
+			scope := sidebarproj.CurrentScope(s)
+			var roots []string
+			if scope.CWD != "" {
+				roots = append(roots, scope.CWD)
+			}
+			for _, extra := range scope.ExtraRoots {
+				if extra != "" && !slices.Contains(roots, extra) {
+					roots = append(roots, extra)
+				}
+			}
+			return roots
+		},
+		OpenSkinStudioPanel:      func(c *ui.Context) { panelskinstudio.OpenSkinStudioPanel(s, &a.panels.skinstudio, c) },
+		OpenGlobalScreenshot:     func() { shellbuiltin.OpenGlobalScreenshot(s) },
+		SelectSettingsProvider:   bind1(s, setproviders.SelectSettingsProvider),
+		OpenCommandsSettings:     bind0(s, setdialog.OpenCommandsSettings),
+		DisposeSessionView:       a.sessions.DisposeSessionView,
+		ShowSession:              a.sessions.ShowSession,
+		OpenSession:              a.sessions.OpenSession,
+		SyncSessionWindowDraft:   bind1(s, deskwin.SyncSessionWindowDraftByID),
+		PushDraftToSessionWindow: bind2(s, deskwin.PushDraftToSessionWindow),
+		NotifyPopoutWindows:      notifyPopout,
+		SubmitComposer:           a.turns.SubmitComposer,
+		SubmitPopoutComposer: func(sid, raw string, later bool, setText func(string)) {
+			deskwin.SubmitPopoutComposer(s, &a.desktop.windows, sid, raw, later, setText)
+		},
+		SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
+		StopSession:                   a.turns.StopSession,
+		StopCurrent:                   a.turns.StopCurrent,
+		TogglePlanModeFor:             bind2(s, turnhost.TogglePlanModeFor),
+		TogglePlanMode:                func(c *ui.Context) { turnhost.TogglePlanModeFor(s, c, s.CurrentID) },
+		MoveQueueItem:                 a.turns.MoveQueueItem,
+		PromoteQueueItemToSteer:       a.turns.PromoteQueueItemToSteer,
+		SendQueueItemNow:              a.turns.SendQueueItemNow,
+		RemoveQueueItem:               a.turns.RemoveQueueItem,
+		EditQueueItem:                 a.turns.EditQueueItem,
+	}
+	a.chat.transcript = chattranscript.Host{
+		Composer:               &a.chat.composer,
+		Markdown:               &a.chat.markdown,
+		Running:                &a.chat.running,
+		Tools:                  &a.chat.tools,
+		Cards:                  &a.chat.cards,
+		AddQuote:               a.sessions.AddQuote,
+		BuildBackdropLayer:     a.renderBackdropLayer,
+		SyncSessionWindowDraft: bind1(s, deskwin.SyncSessionWindowDraftByID),
+		HasModalBackdropOpen:   hasModalBackdrop,
+		HasAnyOverlayOpen:      a.hasAnyOverlayOpen,
+		AttachFilePathsFor:     a.sessions.AttachFilePathsFor,
+		AttachFilePaths:        a.sessions.AttachFilePaths,
+		BuildEnvironmentCard: func(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {
+			deskoverlays.BuildEnvironmentCard(s, &a.desktop.overlays, c, sv, width, p)
+		},
+		OpenSession:             a.sessions.OpenSession,
+		ContinueSession:         continueSession,
+		ContinueCurrent:         continueCurrent,
+		RequestRevertMessageFor: reqRevertFor,
+		RequestRevertMessage:    func(c *ui.Context, msg *state.ChatMessage, isLastUser bool) { reqRevertFor(c, "", msg, isLastUser) },
+		BeginInlineEditFor:      func(c *ui.Context, sid string, msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, c, sid, msg) },
+		BeginInlineEdit:         func(c *ui.Context, msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, c, "", msg) },
+		ForkAtMessageFor: func(sid string, msg *state.ChatMessage) {
+			sessionops.ForkAtMessageFor(s, sid, msg, a.sessions.OpenSession)
+		},
+		ForkAtMessage:         func(msg *state.ChatMessage) { sessionops.ForkAtMessageFor(s, "", msg, a.sessions.OpenSession) },
+		OpenHookRunsModal:     bind1(s, turnhost.OpenHookRunsModal),
+		MediaThumbBitmapState: mediaThumb,
+		SubmitInlineEditFor: func(sid string, msg *state.ChatMessage) {
+			sessionops.SubmitInlineEditFor(s, &a.chat.modelmenu, sid, msg, reqEditResend, a.turns.TruncateAndRunTurn)
+		},
+		SubmitInlineEdit: func(msg *state.ChatMessage) {
+			sessionops.SubmitInlineEditFor(s, &a.chat.modelmenu, "", msg, reqEditResend, a.turns.TruncateAndRunTurn)
+		},
+		CancelInlineEdit: sessionops.CancelInlineEdit,
+		StopSteward: func() {
+			if a.stopStewardFn != nil {
+				a.stopStewardFn()
+			}
+		},
+	}
+	a.sessions.ChatComposer = &a.chat.composer
+	a.sessions.ChatModelMenu = &a.chat.modelmenu
+	a.turns.ChatComposer = &a.chat.composer
+	a.turns.ChatModelMenu = &a.chat.modelmenu
+	a.turns.TurnHost = &a.turnHost
+}

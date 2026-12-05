@@ -126,11 +126,11 @@ func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bg
 }
 
 func (a *view) bgJobSnapshotForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
-	if tc == nil || !tc.Done || a.AgentRuntime.BgJobs == nil {
+	if tc == nil || !tc.Done || (a.RT == nil || a.RT.BgJobs == nil) {
 		return bgjobs.JobSnapshot{}, false
 	}
 	if tc.Name == "bash" || tc.Name == "monitor" {
-		if snap, ok := a.AgentRuntime.BgJobs.JobByToolCall(sessionID, tc.Id); ok {
+		if snap, ok := a.RT.BgJobs.JobByToolCall(sessionID, tc.Id); ok {
 			return snap, true
 		}
 	}
@@ -140,7 +140,7 @@ func (a *view) bgJobSnapshotForCall(sessionID string, tc *state.ToolCallEntry) (
 			jobID = strings.TrimSpace(ExtractToolJSONString(tc.EffectiveInput(), "job_id"))
 		}
 		if jobID != "" {
-			for _, snap := range a.AgentRuntime.BgJobs.List(sessionID) {
+			for _, snap := range a.RT.BgJobs.List(sessionID) {
 				if snap.ID == jobID {
 					return snap, true
 				}
@@ -166,7 +166,7 @@ func (a *view) effectiveToolCallStatus(sessionID string, tc *state.ToolCallEntry
 			return "stopped"
 		}
 		if (tc.Name == "cron_create" || tc.Name == "schedule_wakeup") &&
-			a.AgentRuntime.Wakeups != nil && a.AgentRuntime.Wakeups.IsCallDropped(sessionID, tc.Id) {
+			a.RT != nil && a.RT.Wakeups != nil && a.RT.Wakeups.IsCallDropped(sessionID, tc.Id) {
 			return "stopped"
 		}
 	}
@@ -214,14 +214,14 @@ func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey
 		})
 	})
 	btn.OnClick(func() {
-		if a.Bus.OpenTasksPanel != nil {
-			a.Bus.OpenTasksPanel(c, snap.ID)
+		if a.host.OpenTasksPanel != nil {
+			a.host.OpenTasksPanel(c, snap.ID)
 		}
 	})
 }
 
 func approvalClaimed(a *state.App, sessionID string) bool {
-	return a != nil && sessionID != "" && a.AgentRuntime.ApprovalClaims != nil && a.AgentRuntime.ApprovalClaims.IsClaimed(sessionID)
+	return a != nil && sessionID != "" && a.RT != nil && a.RT.ApprovalClaims != nil && a.RT.ApprovalClaims.IsClaimed(sessionID)
 }
 
 func isUnclaimedDirectChildApproval(a *state.App, parentSID, reqSID string) bool {
@@ -276,11 +276,11 @@ func buildApprovalSourceBadge(c *ui.Context, key, label string, p theme.Palette)
 func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive bool) (current []*state.PendingApproval, other *state.PendingApproval) {
 	isChild := cp != nil && cp.IsChild()
 	isPopout := cp != nil && cp.IsPopout()
-	visibleIDs := a.Panes.VisibleSessionIDs()
-	for _, pa := range a.Approvals {
+	visibleIDs := a.Composer.Panes.VisibleSessionIDs()
+	for _, pa := range a.Overlays.Approvals {
 		reqSID := pa.Req.SessionID
 		switch {
-		case reqSID == "" && !isPopout && (!a.Panes.IsSplit() || isActive):
+		case reqSID == "" && !isPopout && (!a.Composer.Panes.IsSplit() || isActive):
 			current = append(current, pa)
 		case reqSID != "" && reqSID == sid:
 			current = append(current, pa)
@@ -314,7 +314,7 @@ func approvalExpiryText(c *ui.Context, m locales.Messages, expiresAt time.Time) 
 }
 
 func (a *view) hasAnyBlockingModalForAsk() bool {
-	return a.Bus.HasModalBackdropOpen != nil && a.Bus.HasModalBackdropOpen()
+	return a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()
 }
 
 func (a *view) isHumanCardPaneActive(c *ui.Context, cp *state.ChatPane) bool {
@@ -336,13 +336,13 @@ func (a *view) canConsumeHumanCardShortcutForPane(c *ui.Context, cp *state.ChatP
 	if a.hasAnyBlockingModalForAsk() {
 		return false
 	}
-	if a.Bus.HasAnyOverlayOpen != nil && a.Bus.HasAnyOverlayOpen() {
+	if a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen() {
 		return false
 	}
-	if a.InputHandle.Focused(c) || (cp != nil && cp.Composer.InputHandle.Focused(c)) {
+	if a.Composer.InputHandle.Focused(c) || (cp != nil && cp.Composer.InputHandle.Focused(c)) {
 		return false
 	}
-	if a.Bus.PanelFocusWithin != nil && a.Bus.PanelFocusWithin(c) {
+	if a.host.PanelFocusWithin != nil && a.host.PanelFocusWithin(c) {
 		return false
 	}
 	return true

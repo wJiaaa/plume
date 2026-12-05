@@ -32,30 +32,30 @@ func (a *view) openFilesPanel(c *ui.Context) {
 
 func (a *view) openFilesPanelFor(c *ui.Context, cwd string, extra []string) {
 	a.ClosePanelAddMenu()
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	if existing := a.FindPanelTabByKind(state.PanelFiles); existing != nil {
 		a.DropActiveStartTab()
-		a.ActivePanelTabID = existing.Id
+		a.Panels.ActivePanelTabID = existing.Id
 		if existing.Files == nil {
 			existing.Files = &state.FilesPanelState{}
 		}
 		a.rebindFilesPanel(existing.Files, cwd, extra, false)
-		a.Bus.SyncCurrentSessionPanelPersistence()
+		a.host.SyncCurrentSessionPanelPersistence()
 		if c != nil {
 			c.Invalidate()
 		}
 		return
 	}
-	a.NextPanelTabID++
+	a.Panels.NextPanelTabID++
 	st := &state.FilesPanelState{}
 	tab := &state.PanelTab{
-		Id:    a.NextPanelTabID,
+		Id:    a.Panels.NextPanelTabID,
 		Kind:  state.PanelFiles,
 		Files: st,
 	}
 	a.InsertPanelTab(tab)
 	a.rebindFilesPanel(st, cwd, extra, true)
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	a.host.SyncCurrentSessionPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -127,7 +127,7 @@ func (a *view) startFilesWatchers(st *state.FilesPanelState) {
 	st.WatchCancel = cancel
 	st.WatchGen++
 	gen := st.WatchGen
-	update := a.Update
+	update := a.RT.Dispatch
 
 	for _, root := range roots {
 		rootDir := root
@@ -148,8 +148,8 @@ func (a *view) startFilesWatchers(st *state.FilesPanelState) {
 							return
 						}
 						a.refreshFilesPanel(st)
-						if a.GitStatusPath != "" {
-							a.Bus.RefreshGitStatusFor(a.GitStatusPath, true)
+						if a.Workspace.GitStatusPath != "" {
+							a.host.RefreshGitStatusFor(a.Workspace.GitStatusPath, true)
 						}
 					})
 				})
@@ -222,7 +222,7 @@ func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNo
 	if st == nil || node == nil || !node.IsDir {
 		return
 	}
-	update := a.Update
+	update := a.RT.DispatchFn()
 	if update == nil {
 		return
 	}
@@ -293,8 +293,8 @@ func (a *view) loadFileTreeDir(st *state.FilesPanelState, node *state.FileTreeNo
 					}
 				}
 			}
-			if a.Bus.NotifyPopoutWindows != nil {
-				a.Bus.NotifyPopoutWindows()
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
 			}
 		})
 	}()
@@ -321,8 +321,8 @@ func (a *view) allowedFilesRoots(st *state.FilesPanelState) []string {
 			appendUnique(r)
 		}
 	}
-	if a.Bus.CurrentScope != nil {
-		for _, dir := range a.Bus.CurrentScope().ScratchDirs {
+	if a.host.CurrentScope != nil {
+		for _, dir := range a.host.CurrentScope().ScratchDirs {
 			appendUnique(dir)
 		}
 	}
@@ -334,14 +334,14 @@ func (a *view) allowedFilesRoots(st *state.FilesPanelState) []string {
 
 // lineageScratchDirs 计算当前会话及其同脉会话（父子/分叉/派生连通分量）对应的 scratch 目录列表。
 func (a *view) lineageScratchDirs() []string {
-	mgr := a.AgentRuntime.ScratchMgr
+	mgr := a.RT.ScratchMgr
 	sid := strings.TrimSpace(a.CurrentID)
 	if mgr == nil || sid == "" {
 		return nil
 	}
 	live := a.Sessions
-	if a.Store != nil {
-		if listed, err := a.Store.List(context.Background()); err == nil && len(listed) > 0 {
+	if a.RT != nil && a.RT.Store != nil {
+		if listed, err := a.RT.Store.List(context.Background()); err == nil && len(listed) > 0 {
 			live = listed
 		}
 	}

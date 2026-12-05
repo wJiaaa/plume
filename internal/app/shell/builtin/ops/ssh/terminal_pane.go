@@ -174,9 +174,7 @@ func (p *Plugin) buildCenterTerminalPane(c *ui.Context, pal theme.Palette, m loc
 
 func (p *Plugin) buildMetricsBar(c *ui.Context, pal theme.Palette, m locales.Messages, tab *sshTab) {
 	snap := tab.Metrics
-	p.mu.RLock()
-	poller := p.poller
-	p.mu.RUnlock()
+	poller := p.metricsPoller()
 	paused := poller != nil && !poller.IsActive()
 
 	ui.Row(c.Key("ssh-metrics-bar")).FillWidth().Height(28).Padding(0, theme.Space12).Gap(theme.Space12).

@@ -93,7 +93,7 @@ func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p 
 		pickedLabel = a.resolveChoicePicking(c, view, cardKey)
 	}
 
-	canSend := !streaming && (a.Bus.SendChoiceCardMessageFor != nil || a.Bus.SendChoiceCardMessage != nil)
+	canSend := !streaming && (a.host.SendChoiceCardMessageFor != nil || a.host.SendChoiceCardMessage != nil)
 	errMsg := a.AgentRuntime.Workflow.ChoiceError[cardKey]
 	m := locales.In(c.Locale())
 
@@ -135,7 +135,7 @@ func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p 
 			ui.Text(c, errMsg).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Danger)
 		}
 
-		if canSend && a.Bus.DismissChoiceCard != nil {
+		if canSend && a.host.DismissChoiceCard != nil {
 			closeBtn := ui.ButtonBase(c.Key("choice-close-"+renderKey)).Absolute().Top(8).Right(8).
 				Size(theme.HeightMD, theme.HeightMD).Radius(p.RBtn).Center().Cursor(ui.CursorPointer).
 				Label(m.ChoiceCardDismissTip()).Tooltip(m.ChoiceCardDismissTip())
@@ -149,7 +149,7 @@ func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p 
 				ui.Icon(c, icons.Close).Size(16, 16).TextColor(closeFg)
 			})
 			closeBtn.OnClick(func() {
-				a.Bus.DismissChoiceCard(targetSessionID, persistKey)
+				a.host.DismissChoiceCard(targetSessionID, persistKey)
 			})
 		}
 	})
@@ -205,12 +205,12 @@ func (a *view) renderChoiceOptionButton(
 			// 先写入标签占位（StartedAt 保持 0），由 turnhost.SendChoiceCardMessageFor 校验通过后激活瞬时已选态；
 			// 若校验失败则由 turnhost 清理并写入 ChoiceError，不干扰只做回调断言的单测桩。
 			a.AgentRuntime.Workflow.PrimeChoicePickLabel(cardKey, it.Label)
-			if a.Bus.SendChoiceCardMessageFor != nil {
-				a.Bus.SendChoiceCardMessageFor(c, targetSessionID, cardKey, it.Send)
+			if a.host.SendChoiceCardMessageFor != nil {
+				a.host.SendChoiceCardMessageFor(c, targetSessionID, cardKey, it.Send)
 				return
 			}
-			if a.Bus.SendChoiceCardMessage != nil {
-				a.Bus.SendChoiceCardMessage(c, cardKey, it.Send)
+			if a.host.SendChoiceCardMessage != nil {
+				a.host.SendChoiceCardMessage(c, cardKey, it.Send)
 			}
 		})
 	}

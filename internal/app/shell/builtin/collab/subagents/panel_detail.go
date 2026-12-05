@@ -18,9 +18,7 @@ import (
 const panelChevronDur = 150 * time.Millisecond
 
 func (p *Plugin) buildCollapsibleSourceCard(c *ui.Context, pal theme.Palette, msg msgBundle, tabID int, t domain.TaskRecord) {
-	p.uiMu.Lock()
 	open := p.sourceOpen[t.ID]
-	p.uiMu.Unlock()
 
 	keyBase := fmt.Sprintf("subagents-src-%d-%s", tabID, t.ID)
 	card := ui.Column(c.Key(keyBase)).FillWidth().Radius(pal.RBtn).
@@ -52,9 +50,7 @@ func (p *Plugin) buildCollapsibleSourceCard(c *ui.Context, pal theme.Palette, ms
 			})
 		})
 		hdr.OnClick(func() {
-			p.uiMu.Lock()
 			p.sourceOpen[t.ID] = !open
-			p.uiMu.Unlock()
 			c.Invalidate()
 		})
 

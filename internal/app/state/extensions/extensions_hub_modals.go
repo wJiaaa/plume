@@ -3,6 +3,7 @@
 package extensions
 
 import (
+	"context"
 	"sort"
 	"strings"
 
@@ -129,6 +130,76 @@ func (s *HubState) IsOAuthInFlight(serverID string) bool {
 		return false
 	}
 	return s.OAuthInFlight[serverID]
+}
+
+// BeginOAuth 在主线程开启新一代 OAuth 授权流，登记取消句柄并返回单调递增世代号（零锁）。
+func (s *HubState) BeginOAuth(serverID string, cancel context.CancelFunc) uint64 {
+	if s == nil || strings.TrimSpace(serverID) == "" {
+		return 0
+	}
+	s.EnsureInit()
+	s.oauthGenSeq++
+	gen := s.oauthGenSeq
+	s.OAuthGen[serverID] = gen
+	s.OAuthInFlight[serverID] = true
+	if cancel != nil {
+		s.OAuthCancels[serverID] = cancel
+	} else {
+		delete(s.OAuthCancels, serverID)
+	}
+	return gen
+}
+
+// FinishOAuth 在主线程按世代号收尾 OAuth 授权流；若已启动更新一代流程则返回 false 防止旧回调误清状态。
+func (s *HubState) FinishOAuth(serverID string, gen uint64) bool {
+	if s == nil || strings.TrimSpace(serverID) == "" {
+		return false
+	}
+	if cur, ok := s.OAuthGen[serverID]; ok && cur != gen {
+		return false
+	}
+	delete(s.OAuthCancels, serverID)
+	s.SetOAuthInFlight(serverID, false)
+	return true
+}
+
+// SetOAuthCancel 在主线程登记或移除指定服务器的 OAuth 取消句柄（零锁）。
+func (s *HubState) SetOAuthCancel(serverID string, cancel context.CancelFunc) {
+	if s == nil || strings.TrimSpace(serverID) == "" {
+		return
+	}
+	s.EnsureInit()
+	if cancel == nil {
+		delete(s.OAuthCancels, serverID)
+		return
+	}
+	s.OAuthCancels[serverID] = cancel
+}
+
+// CancelOAuth 取消并清理指定服务器的在途 OAuth 授权流程（主线程调用）。
+func (s *HubState) CancelOAuth(serverID string) {
+	if s == nil || strings.TrimSpace(serverID) == "" {
+		return
+	}
+	if cancel := s.OAuthCancels[serverID]; cancel != nil {
+		delete(s.OAuthCancels, serverID)
+		cancel()
+	}
+	s.SetOAuthInFlight(serverID, false)
+}
+
+// CancelAllOAuth 取消全部在途 OAuth 授权流程（应用退出时由主线程调用）。
+func (s *HubState) CancelAllOAuth() {
+	if s == nil {
+		return
+	}
+	for id, cancel := range s.OAuthCancels {
+		delete(s.OAuthCancels, id)
+		if cancel != nil {
+			cancel()
+		}
+	}
+	clear(s.OAuthInFlight)
 }
 
 // OpenConflictDiff 选中某对同名冲突技能并记录其逐行差异结果，供虚线框遮蔽对比卡片展示。

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/core/llm"
 )
 
@@ -359,10 +360,10 @@ func TestFollowReleaseOpensFinishedReplyAtFullHeight(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "别的问题"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "别的回答"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(other.ID)
+	h.app.sessions.OpenSession(other.ID)
 	h.applyUntil("切到别的会话", func() bool { return h.app.CurrentID == other.ID })
 	h.settle()
-	h.app.openSession(id)
+	h.app.sessions.OpenSession(id)
 	h.applyUntil("切回会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -386,13 +387,13 @@ func TestFollowReleaseOpensFinishedReplyAtFullHeight(t *testing.T) {
 //     不再被 300–400ms 的慢速窗口拖到 1 秒以上；
 //  3. 停笔后末尾收尾迅速追平。
 func TestFollowReleaseCatchesUpBurstAndFinishQuickly(t *testing.T) {
-	if got, want := followReleaseSpeed(0.8, 40, 250, true), 0.8+40.0/followReleaseMs; math.Abs(got-want) > 1e-9 {
+	if got, want := chattranscript.FollowReleaseSpeed(0.8, 40, 250, true), 0.8+40.0/chattranscript.FollowReleaseMs; math.Abs(got-want) > 1e-9 {
 		t.Fatalf("快速输出释放速率 = %.4f, want %.4f", got, want)
 	}
-	if slowBig, slowLine := followReleaseSpeed(0.08, 220, 300, true), followReleaseSpeed(0.08, 21, 300, true); slowBig < slowLine*20 {
+	if slowBig, slowLine := chattranscript.FollowReleaseSpeed(0.08, 220, 300, true), chattranscript.FollowReleaseSpeed(0.08, 21, 300, true); slowBig < slowLine*20 {
 		t.Fatalf("慢速突发 220px 大块应远快于常规单行：大块 %.3fpx/ms，单行 %.3fpx/ms", slowBig, slowLine)
 	}
-	if tail, live := followReleaseSpeed(0.08, 24, 300, false), followReleaseSpeed(0.08, 24, 300, true); tail <= live*2 {
+	if tail, live := chattranscript.FollowReleaseSpeed(0.08, 24, 300, false), chattranscript.FollowReleaseSpeed(0.08, 24, 300, true); tail <= live*2 {
 		t.Fatalf("停笔收尾释放速率应明显快于慢速行间匀速：收尾 %.3fpx/ms，慢速 %.3fpx/ms", tail, live)
 	}
 

@@ -343,13 +343,13 @@ func HasBlockingBackgroundWork(a *state.App, sid string) bool {
 	if a == nil || cleanID == "" {
 		return false
 	}
-	if a.AgentRuntime.ChildTasks != nil {
-		if cnt, _ := a.AgentRuntime.ChildTasks.PendingSummary(cleanID); cnt > 0 {
+	if a.RT != nil && a.RT.ChildTasks != nil {
+		if cnt, _ := a.RT.ChildTasks.PendingSummary(cleanID); cnt > 0 {
 			return true
 		}
 	}
-	if a.AgentRuntime.Waiters != nil {
-		if cnt, _ := a.AgentRuntime.Waiters.PendingSummary(cleanID); cnt > 0 {
+	if a.RT != nil && a.RT.Waiters != nil {
+		if cnt, _ := a.RT.Waiters.PendingSummary(cleanID); cnt > 0 {
 			return true
 		}
 	}
@@ -358,8 +358,8 @@ func HasBlockingBackgroundWork(a *state.App, sid string) bool {
 			return true
 		}
 	}
-	if a.AgentRuntime.BgJobs != nil {
-		for _, job := range a.AgentRuntime.BgJobs.List(cleanID) {
+	if a.RT != nil && a.RT.BgJobs != nil {
+		for _, job := range a.RT.BgJobs.List(cleanID) {
 			if job.FinishedAt != nil {
 				continue
 			}

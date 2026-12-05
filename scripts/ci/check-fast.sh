@@ -64,9 +64,15 @@ pkg_subpkgs=()
 need_smoke="${PLUME_FAST_SMOKE:-0}"
 pkg_touched=0
 shell_touched=0
+concurrency_gate_touched=0
 
 while IFS= read -r f; do
 	[ -z "$f" ] && continue
+	case "$f" in
+		scripts/ci/check-app-concurrency.sh|scripts/ci/lib/app_concurrency_ast.go.tmpl|scripts/ci/lib/test_app_concurrency.py)
+			concurrency_gate_touched=1
+			;;
+	esac
 	case "$f" in
 		*/testdata/*)
 			;;
@@ -145,7 +151,7 @@ run_gofmt() {
 }
 
 run_pkg_vet() {
-	(cd pkg && go vet ./...)
+	(cd pkg && CGO_ENABLED=0 go vet ./...)
 	echo "OK  pkg go vet 通过"
 }
 
@@ -175,15 +181,19 @@ run_smoke() {
 
 echo "==> [check-fast] 并行启动静态门禁、mygo vet、真渲染冒烟与改动子包单测（-p ${TEST_P}）"
 
-# 1. 全部静态门禁与 vet 并行启动（单次 go tool mygo vet . 已覆盖全仓 go vet ./... 与全部 UI 包）
+# 1. 全部静态门禁与 vet 并行启动（统一 CGO_ENABLED=0 与无头测试共用编译缓存，单次 mygo vet 覆盖全仓与 UI 生命周期）
 launch_task "gofmt" run_gofmt
-launch_task "mygo-vet" go tool mygo vet .
-launch_task "mygo-i18n" go tool mygo i18n check
+launch_task "mygo-vet" env CGO_ENABLED=0 go tool mygo vet .
+launch_task "mygo-i18n" env CGO_ENABLED=0 go tool mygo i18n check
 launch_task "check-imports" bash scripts/ci/check-imports.sh
 launch_task "check-theme" bash scripts/ci/check-theme-transitions.sh
 launch_task "check-pitfalls" bash scripts/ci/check-mygo-pitfalls.sh
 launch_task "check-size" bash scripts/ci/check-file-size.sh
 launch_task "check-layout" bash scripts/ci/check-package-layout.sh
+launch_task "check-concurrency" bash scripts/ci/check-app-concurrency.sh
+if [ "$concurrency_gate_touched" -eq 1 ]; then
+	launch_task "check-concurrency-selftest" bash scripts/ci/check-app-concurrency.sh --self-test
+fi
 
 if [ "$pkg_touched" -eq 1 ]; then
 	launch_task "pkg-vet" run_pkg_vet
@@ -214,7 +224,7 @@ for i in "${!task_pids[@]}"; do
 	log="${task_logs[$i]}"
 	if wait "${task_pids[$i]}"; then
 		case "$name" in
-			gofmt|check-imports|check-theme|check-pitfalls|check-size|check-layout|pkg-vet|race-changed)
+			gofmt|check-imports|check-theme|check-pitfalls|check-size|check-layout|check-concurrency|check-concurrency-selftest|pkg-vet|race-changed)
 				[ -s "$log" ] && cat "$log"
 				;;
 			mygo-vet)
@@ -238,6 +248,9 @@ for i in "${!task_pids[@]}"; do
 		fi
 	fi
 done
+
+# 定时检查并按 LRU 裁剪超限 Go 缓存与过期 TMPDIR/go-build*（30m 节流、非阻塞锁、保留近 2h 热缓存）。
+python3 scripts/ci/lib/trim_go_cache.py --auto || true
 
 if [ "$failed" -ne 0 ]; then
 	exit 1

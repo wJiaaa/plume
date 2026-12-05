@@ -77,12 +77,12 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 
 	mainWVCalls := 0
 	a := &state.App{
+		RT:        &state.Runtime{Plugins: reg},
 		CurrentID: "sess-main",
-		PanelOpen: true,
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
+		Panels: state.PanelHostState{
+			PanelOpen: true,
 		},
-		HostBridgeState: state.HostBridgeState{
+		Host: state.HostBridgeState{
 			NewWebView: func(mygo.WebViewOptions) (*mygo.WebView, error) {
 				mainWVCalls++
 				return nil, nil
@@ -94,7 +94,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 
 	// 1. 主窗渲染：透传主窗 NewWebView 与当前会话 ID。
 	mainTab := &state.PanelTab{Id: 1, Kind: "test-wv-kind"}
-	a.PanelTabs = []*state.PanelTab{mainTab}
+	a.Panels.PanelTabs = []*state.PanelTab{mainTab}
 	tester := ui.NewTester(func(c *ui.Context) {
 		(&view{App: a}).buildPluginPanelTabContent(c, mainTab, pal)
 	}, 600, 400)
@@ -112,7 +112,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	popWin := &stubWebViewPopoutWin{}
 	popTab := &state.PanelTab{Id: 2, Kind: "test-wv-kind"}
 	pw := &state.PanelPopoutWindow{Id: 9, OwnerSessionID: "sess-owner", Tab: popTab, Win: popWin}
-	a.PanelWindows = []*state.PanelPopoutWindow{pw}
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
 
 	popTester := ui.NewTester(func(c *ui.Context) {
 		(&view{App: a}).buildPluginPanelTabContent(c, popTab, pal)
@@ -131,7 +131,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	// 3. 无 Win 句柄的弹出窗：WindowID 回落为稳定的 panel-tab-<tabID>。
 	noWinTab := &state.PanelTab{Id: 42, Kind: "test-wv-kind"}
 	pwNoWin := &state.PanelPopoutWindow{Id: 10, OwnerSessionID: "sess-owner", Tab: noWinTab, Win: nil}
-	a.PanelWindows = []*state.PanelPopoutWindow{pwNoWin}
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pwNoWin}
 	ui.NewTester(func(c *ui.Context) {
 		(&view{App: a}).buildPluginPanelTabContent(c, noWinTab, pal)
 	}, 600, 400).Frame()
@@ -159,32 +159,32 @@ func TestPruneDisabledPluginTabsClosesPopoutPanelWindows(t *testing.T) {
 	var cleaned bool
 	var a *state.App
 	a = &state.App{
+		RT: &state.Runtime{Plugins: reg},
 		// 故意让主窗 PanelTabs 为空，验证即使主窗无标签仍能清理停用插件的弹出窗。
-		PanelTabs:    nil,
-		PanelWindows: []*state.PanelPopoutWindow{pw},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
+		Panels: state.PanelHostState{
+			PanelTabs:    nil,
+			PanelWindows: []*state.PanelPopoutWindow{pw},
 		},
-		Bus: state.Bus{
-			ClosePanelWindow: func(target *state.PanelPopoutWindow, cleanup bool) {
-				closedPW = target
-				cleaned = cleanup
-				target.Closing = true
-				if target.Win != nil {
-					target.Win.Close()
-				}
-				a.PanelWindows = nil
-			},
+	}
+	h := &Host{
+		ClosePanelWindow: func(target *state.PanelPopoutWindow, cleanup bool) {
+			closedPW = target
+			cleaned = cleanup
+			target.Closing = true
+			if target.Win != nil {
+				target.Win.Close()
+			}
+			a.Panels.PanelWindows = nil
 		},
 	}
 
 	if err := reg.SetEnabled("plume.test-wv-panel", false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	(&view{App: a}).pruneDisabledPluginTabs(nil)
+	(&view{App: a, host: h}).pruneDisabledPluginTabs(nil)
 
-	if closedPW != pw || !cleaned || !popWin.closed || len(a.PanelWindows) != 0 {
+	if closedPW != pw || !cleaned || !popWin.closed || len(a.Panels.PanelWindows) != 0 {
 		t.Fatalf("停用插件后应关闭并清理其独立弹出窗：closedPW=%v cleaned=%v winClosed=%v remaining=%d",
-			closedPW, cleaned, popWin.closed, len(a.PanelWindows))
+			closedPW, cleaned, popWin.closed, len(a.Panels.PanelWindows))
 	}
 }

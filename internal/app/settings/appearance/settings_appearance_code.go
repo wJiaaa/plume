@@ -32,10 +32,10 @@ var (
 )
 
 func (a *view) effectiveDarkMode(c *ui.Context) bool {
-	if skin := a.Bus.ActiveSkinOverride(); skin != nil {
+	if skin := a.host.ActiveSkinOverride(); skin != nil {
 		return skin.Dark
 	}
-	return a.Bus.ResolvedDarkTarget(c)
+	return a.host.ResolvedDarkTarget(c)
 }
 
 func (a *view) resetCodeAppearanceDefaults() {
@@ -52,9 +52,9 @@ func (a *view) resetCodeAppearanceDefaults() {
 	a.Prefs.InlineCodeLightFg = ""
 	a.Prefs.InlineCodeDarkBg = ""
 	a.Prefs.InlineCodeDarkFg = ""
-	a.AppearanceFonts.CodeCustomOpen = false
-	a.AppearanceFonts.CodeFontEditing = false
-	a.AppearanceFonts.CodeFontDraft = ""
+	a.Settings.AppearanceFonts.CodeCustomOpen = false
+	a.Settings.AppearanceFonts.CodeFontEditing = false
+	a.Settings.AppearanceFonts.CodeFontDraft = ""
 }
 
 func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m locales.Messages) {
@@ -74,7 +74,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 			OnClick: func() {
 				a.resetCodeAppearanceDefaults()
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 				a.PushToast(ui.Toast{Title: m.SettingsCodeResetToast(), Type: "success"})
 			},
 		})
@@ -93,7 +93,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 						a.Prefs.CodeLightTheme = item.ID
 						a.Prefs.CodeTheme = ""
 						a.SavePreferences()
-						a.Bus.NotifyPopoutWindows()
+						a.host.NotifyPopoutWindows()
 					}
 				}
 			})
@@ -113,7 +113,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 						a.Prefs.CodeDarkTheme = item.ID
 						a.Prefs.CodeTheme = ""
 						a.SavePreferences()
-						a.Bus.NotifyPopoutWindows()
+						a.host.NotifyPopoutWindows()
 					}
 				}
 			})
@@ -131,7 +131,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 			if anim.PlumeSegmented(c, "set-inline-code-mode", &selected, labels, false, reduced, p) {
 				a.Prefs.InlineCodeMode = inlineCodeModeValues[selected]
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			}
 		})
 
@@ -143,7 +143,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 			kit.SettingsSwitch(c, "set-inline-code-border", "行内代码描边", a.Prefs.InlineCodeBorderEnabled(), reduced, p, func(on bool) {
 				a.Prefs.InlineCodeBorder = state.BoolPtr(on)
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			})
 		})
 
@@ -163,7 +163,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 				OnChange: func(v float64) {
 					a.Prefs.CodeFontSize = int(math.Round(v))
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.host.NotifyPopoutWindows()
 				},
 			})
 		})
@@ -187,7 +187,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 				if anim.PlumeSegmented(c, "set-code-lh-preset", &selected, labels, false, reduced, p) && selected >= 0 {
 					a.Prefs.CodeLineHeight = codeLineHeightPresetVals[selected]
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.host.NotifyPopoutWindows()
 				}
 				form.NumberField(c, p, form.NumberFieldSpec{
 					Key:   "set-code-lh-num",
@@ -200,7 +200,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 					OnChange: func(v float64) {
 						a.Prefs.CodeLineHeight = float32(v)
 						a.SavePreferences()
-						a.Bus.NotifyPopoutWindows()
+						a.host.NotifyPopoutWindows()
 					},
 				})
 			})
@@ -219,7 +219,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 				OnChange: func(v float64) {
 					a.Prefs.CodeLetterSpacing = float32(math.Round(v*100) / 100)
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.host.NotifyPopoutWindows()
 				},
 			})
 		})
@@ -253,7 +253,7 @@ func (a *view) buildInlineCodeCustomRows(c *ui.Context, p theme.Palette, m local
 				a.Prefs.InlineCodeLightFg = nextFg
 			}
 			a.SavePreferences()
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		})
 	})
 
@@ -265,7 +265,7 @@ func (a *view) buildInlineCodeCustomRows(c *ui.Context, p theme.Palette, m local
 				a.Prefs.InlineCodeLightFg = hex
 			}
 			a.SavePreferences()
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		})
 	})
 }

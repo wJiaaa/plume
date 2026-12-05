@@ -62,7 +62,7 @@ func TestR2AgentModeWindowOpenNoSizeEnforcesNavigationGuard(t *testing.T) {
 	var bgOpened []string
 	var bgMu sync.Mutex
 	openedCh := make(chan string, 4)
-	drv := NewMyGoDriver(p.app, func(_, rawURL string) {
+	drv := NewMyGoDriver(p.app, nil, func(_, rawURL string) {
 		bgMu.Lock()
 		bgOpened = append(bgOpened, rawURL)
 		bgMu.Unlock()
@@ -70,12 +70,8 @@ func TestR2AgentModeWindowOpenNoSizeEnforcesNavigationGuard(t *testing.T) {
 	}, nil)
 	drv.SetApprovedOriginChecker(p.mgr.IsOriginApproved)
 
-	mp := &mygoPage{
-		driver:    drv,
-		sessionID: "sess-ui-1",
-		lastURL:   "https://safe.example.com/home",
-		agentMode: true,
-	}
+	mp := newMyGoPage(drv, "sess-ui-1", "", nil, "https://safe.example.com/home", "", domain.PolicyOptions{})
+	mp.updateState(func(s *mygoPageState) { s.agentMode = true })
 
 	// 1. Agent 模式下无尺寸 window.open 尝试打开未获批跨源与私网回环 -> 必须拦截并记录 lastBlockedNav，绝不调 onBgOpen。
 	for _, badURL := range []string{
@@ -114,30 +110,30 @@ func TestR2PopoutBrowserEnsurePanelOpenDoesNotCloneMainPanelTab(t *testing.T) {
 		Kind:  state.PanelTabKind(domain.PanelKind),
 		Title: "Browser",
 	}
-	a.PanelWindows = []*state.PanelPopoutWindow{{
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{{
 		Id:             1,
 		OwnerSessionID: "sess-ui-1",
 		Tab:            popTab,
 		Win:            popWin,
 	}}
-	a.PanelTabs = nil
-	a.PanelOpen = false
+	a.Panels.PanelTabs = nil
+	a.Panels.PanelOpen = false
 
-	// 1. 弹出窗激活时触发 ⌘T (startNewBlankTab) -> 严禁向主窗 a.PanelTabs 克隆新标签，而是聚焦并刷新弹出窗。
+	// 1. 弹出窗激活时触发 ⌘T (startNewBlankTab) -> 严禁向主窗 a.Panels.PanelTabs 克隆新标签，而是聚焦并刷新弹出窗。
 	p.startNewBlankTab(nil, "sess-ui-1")
-	if len(a.PanelTabs) != 0 {
-		t.Fatalf("startNewBlankTab must NOT clone tab into main a.PanelTabs when popout exists, got %d", len(a.PanelTabs))
+	if len(a.Panels.PanelTabs) != 0 {
+		t.Fatalf("startNewBlankTab must NOT clone tab into main a.Panels.PanelTabs when popout exists, got %d", len(a.Panels.PanelTabs))
 	}
-	if a.PanelOpen {
-		t.Fatal("main a.PanelOpen must remain false when routing to existing popout browser window")
+	if a.Panels.PanelOpen {
+		t.Fatal("main a.Panels.PanelOpen must remain false when routing to existing popout browser window")
 	}
 
 	// 2. 外部链接/OpenURLInPanel 打开网页 -> 同样复用已有弹出窗，更新标题并聚焦刷新，绝不在主窗克隆。
 	if err := p.OpenURLInPanel("sess-ui-1", "https://docs.example.com/r2", true); err != nil {
 		t.Fatalf("OpenURLInPanel failed: %v", err)
 	}
-	if len(a.PanelTabs) != 0 {
-		t.Fatalf("OpenURLInPanel must NOT clone tab into main a.PanelTabs when popout exists, got %d", len(a.PanelTabs))
+	if len(a.Panels.PanelTabs) != 0 {
+		t.Fatalf("OpenURLInPanel must NOT clone tab into main a.Panels.PanelTabs when popout exists, got %d", len(a.Panels.PanelTabs))
 	}
 	popWin.mu.Lock()
 	fCalls, uCalls := popWin.focusCalls, popWin.updateCalls

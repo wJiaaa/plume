@@ -71,11 +71,9 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 
 	mainWVCalls := 0
 	a := &state.App{
+		RT:        &state.Runtime{Plugins: reg},
 		CurrentID: "sess-1",
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
-		HostBridgeState: state.HostBridgeState{
+		Host: state.HostBridgeState{
 			NewWebView: func(mygo.WebViewOptions) (*mygo.WebView, error) {
 				mainWVCalls++
 				return nil, nil
@@ -91,9 +89,9 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	}}
 
 	// 1. 主窗渲染：Popout=false, WindowID="main", NewWebView 转发主窗工厂。
-	a.RenderPopout = nil
+	a.Overlays.RenderPane = nil
 	ui.NewTester(func(c *ui.Context) {
-		(&view{App: a}).buildToolGroupOrPluginCardsFor(c, sv, cp, "g1", members, false, 480, pal)
+		newView(a, nil).buildToolGroupOrPluginCardsFor(c, sv, cp, "g1", members, false, 480, pal)
 	}, 600, 300).Frame()
 
 	if len(plug.reqs) == 0 {
@@ -110,10 +108,13 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 
 	// 2. 独立会话窗渲染：Popout=true, WindowID="session-<sid>", NewWebView 转发独立窗工厂且不串用主窗。
 	popWin := &stubSessionPopoutWVWin{}
-	a.RenderPopout = &state.SessionPopoutWindow{SessionID: "sess-pop-9", Win: popWin}
+	popSW := &state.SessionPopoutWindow{SessionID: "sess-pop-9", Win: popWin}
+	popPane := popSW.EnsurePane()
+	a.Panels.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-pop-9": popSW}
+	a.Overlays.RenderPane = popPane
 	plug.reqs = nil
 	ui.NewTester(func(c *ui.Context) {
-		(&view{App: a}).buildToolGroupOrPluginCardsFor(c, sv, cp, "g2", members, false, 480, pal)
+		newView(a, nil).buildToolGroupOrPluginCardsFor(c, sv, cp, "g2", members, false, 480, pal)
 	}, 600, 300).Frame()
 
 	if len(plug.reqs) == 0 {

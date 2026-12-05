@@ -10,6 +10,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -35,9 +38,9 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, ".plume", "config.json"), []byte(`{"permissionMode":"ask"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(repo)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, repo)
 	h.applyUntil("项目配置与 Git 状态就绪", func() bool {
-		return h.app.ProjectCfgLoaded && h.app.GitStatus != nil && h.app.GitStatus.IsRepo
+		return h.app.Workspace.ProjectCfgLoaded && h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.IsRepo
 	})
 
 	// 种子一条带用量统计的会话，让上下文圆环按钮出现。
@@ -52,15 +55,15 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 			Usage:      &llm.Usage{Input: 2400, Output: 600, CacheRead: 1200, Total: 4200},
 		},
 	})
-	h.app.openSession(s.ID)
-	h.app.chooseModel(0) // company/a 带 400K 上下文窗口，使上下文圆环按钮显示
-	h.app.moveSessionToProject(s.ID, h.app.Projects[0].ID)
+	h.app.sessions.OpenSession(s.ID)
+	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0) // company/a 带 400K 上下文窗口，使上下文圆环按钮显示
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects[0].ID)
 	h.applyUntil("会话与项目配置加载完成", func() bool {
 		v := h.app.Views[s.ID]
-		eff, tightened, _ := h.app.effectivePermission()
+		eff, tightened, _ := sidebarproj.EffectivePermission(&h.app.App)
 		return v != nil && !v.Loading && len(v.Messages) == 2 &&
-			h.app.ProjectCfgLoaded && tightened && eff == "ask" &&
-			h.app.GitStatus != nil && h.app.GitStatus.IsRepo
+			h.app.Workspace.ProjectCfgLoaded && tightened && eff == "ask" &&
+			h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.IsRepo
 	})
 	h.settle()
 
@@ -86,7 +89,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.PermMenuOpen {
+	if h.app.Overlays.PermMenuOpen {
 		t.Fatal("再次点击权限触发按钮应关闭权限菜单")
 	}
 
@@ -97,9 +100,9 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		h.app.addProjectPath(dir)
+		sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dir)
 	}
-	h.app.moveSessionToProject(s.ID, repoProjID)
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, repoProjID)
 	h.applyUntil("切回 Git 仓库项目", func() bool {
 		return h.app.CurrentProject() != nil && h.app.CurrentProject().ID == repoProjID
 	})
@@ -139,10 +142,10 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	}
 	cwd := h.app.CurrentSessionCWD()
 	h.applyUntil("分支列表加载完", func() bool {
-		return h.app.BranchMenuOpen && len(h.app.BranchCache[cwd].Local) == 2
+		return h.app.Workspace.BranchMenuOpen && len(h.app.Workspace.BranchCache[cwd].Local) == 2
 	})
 	h.settle()
-	if h.app.ProjectPickerOpen {
+	if h.app.Workspace.ProjectPickerOpen {
 		t.Fatal("打开分支菜单时应关闭项目选择器")
 	}
 	branchCard, ok := h.tester.Find("切换分支")
@@ -215,14 +218,14 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(projDir)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 
 	now := time.Now().UnixMilli()
 	s := seedTestSession(t, h, "侧栏弹层会话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "hello"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.settle()
 
 	// 1. 左侧活动栏通知按钮：贴在铃铛右侧 8px，且不越出窗口底边。
@@ -311,7 +314,7 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	h.app.SidebarOpen = false
 	h.tester.Frame() // 触发收起动画
 	h.settle()       // 推进时钟直至侧栏完全收起
-	if h.app.ProjectMenu != nil {
+	if h.app.Workspace.ProjectMenu != nil {
 		t.Fatal("锚点元素随侧栏收起消失后，浮层应自动关闭")
 	}
 	if _, still := h.tester.Find("项目操作"); still {
@@ -319,7 +322,7 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	}
 
 	// 6. 窗口底部的右键点锚点应自动向上翻，完整落在窗口内。
-	h.app.openSessionMenuAtPoint(s.ID, ui.Point{X: 160, Y: 740})
+	sidebarsess.OpenSessionMenuAtPoint(&h.app.App, s.ID, ui.Point{X: 160, Y: 740})
 	h.tester.Frame() // 启动入场动画
 	h.settle()       // 等入场动画落定
 	ctxMenu, ok := h.tester.Find("会话选项")
@@ -420,7 +423,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		h.app.addProjectPath(dir)
+		sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dir)
 	}
 	pA := h.app.Projects[0]
 
@@ -429,7 +432,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.settle()
 
 	// 1. 打开侧栏会话菜单，悬停「打开方式」后子菜单浮在右侧且不撑高父菜单。
@@ -563,7 +566,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	h.settle()
 
 	// 6. 靠近窗口右边缘时，「打开方式」子菜单应自动翻到父菜单左侧而不溢出窗口。
-	h.app.openSessionMenuAtPoint(s.ID, ui.Point{X: 1120, Y: 200})
+	sidebarsess.OpenSessionMenuAtPoint(&h.app.App, s.ID, ui.Point{X: 1120, Y: 200})
 	h.tester.Frame()
 	h.settle()
 	openInRow, ok = h.tester.Find("打开方式")
@@ -590,9 +593,9 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 
 	repo := initTempGitRepo(t)
 	runTempGit(t, repo, "branch", "feature-focus")
-	h.app.addProjectPath(repo)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, repo)
 	h.applyUntil("项目与 Git 状态就绪", func() bool {
-		return h.app.GitStatus != nil && h.app.GitStatus.IsRepo
+		return h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.IsRepo
 	})
 
 	now := time.Now().UnixMilli()
@@ -600,8 +603,8 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查焦点"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "收到"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
-	h.app.selectWorkspaceProject("")
+	h.app.sessions.OpenSession(s.ID)
+	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, "")
 	h.applyUntil("会话就绪", func() bool {
 		v := h.app.Views[s.ID]
 		return v != nil && !v.Loading && h.app.CurrentProject() == nil
@@ -623,14 +626,14 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.ProjectPickerOpen {
+	if !h.app.Workspace.ProjectPickerOpen {
 		t.Fatal("点击「聊天」应打开项目选择器")
 	}
 	if err := h.tester.Click("项目：聊天"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.ProjectPickerOpen {
+	if h.app.Workspace.ProjectPickerOpen {
 		t.Fatal("再次点击「聊天」应关闭项目选择器")
 	}
 	if h.tester.Focused("消息") {
@@ -644,7 +647,7 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 	h.settle()
 	h.tester.ClickAt(450, 120)
 	h.settle()
-	if h.app.ProjectPickerOpen {
+	if h.app.Workspace.ProjectPickerOpen {
 		t.Fatal("点击外部空白应关闭项目选择器")
 	}
 	if h.tester.Focused("消息") {
@@ -662,10 +665,10 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 	}
 	h.tester.ClickAt(projItem.Bounds.X+projItem.Bounds.W/2, projItem.Bounds.Y+projItem.Bounds.H/2)
 	h.applyUntil("选中项目后 Git 就绪", func() bool {
-		return h.app.CurrentProject() != nil && h.app.GitStatus != nil && h.app.GitStatus.IsRepo
+		return h.app.CurrentProject() != nil && h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.IsRepo
 	})
 	h.settle()
-	if h.app.ProjectPickerOpen {
+	if h.app.Workspace.ProjectPickerOpen {
 		t.Fatal("选中项目后应关闭项目选择器")
 	}
 	if h.tester.Focused("消息") {
@@ -680,12 +683,12 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 	chipX, chipY := projChip.X+16, projChip.Y+projChip.H/2
 	h.tester.ClickAt(chipX, chipY)
 	h.settle()
-	if !h.app.ProjectPickerOpen {
+	if !h.app.Workspace.ProjectPickerOpen {
 		t.Fatal("点击项目签应打开项目选择器")
 	}
 	h.tester.ClickAt(chipX, chipY)
 	h.settle()
-	if h.app.ProjectPickerOpen {
+	if h.app.Workspace.ProjectPickerOpen {
 		t.Fatal("再次点击项目签应关闭项目选择器")
 	}
 	if h.tester.Focused("消息") {
@@ -699,8 +702,8 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.ProjectPickerOpen || !h.app.PermMenuOpen {
-		t.Fatalf("转点权限模式应关闭项目选择器并打开权限菜单：proj=%v perm=%v", h.app.ProjectPickerOpen, h.app.PermMenuOpen)
+	if h.app.Workspace.ProjectPickerOpen || !h.app.Overlays.PermMenuOpen {
+		t.Fatalf("转点权限模式应关闭项目选择器并打开权限菜单：proj=%v perm=%v", h.app.Workspace.ProjectPickerOpen, h.app.Overlays.PermMenuOpen)
 	}
 	if h.tester.Focused("消息") {
 		t.Fatal("从项目选择器转点权限模式按钮后不应聚焦消息输入框")
@@ -713,14 +716,14 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.BranchMenuOpen {
+	if !h.app.Workspace.BranchMenuOpen {
 		t.Fatal("点击分支签应打开分支菜单")
 	}
 	if err := h.tester.Click("Git 分支：main"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.BranchMenuOpen {
+	if h.app.Workspace.BranchMenuOpen {
 		t.Fatal("再次点击分支签应关闭分支菜单")
 	}
 	if h.tester.Focused("消息") {
@@ -733,14 +736,14 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.ModelMenuOpen {
+	if !h.app.Overlays.ModelMenuOpen {
 		t.Fatal("点击模型按钮应打开模型菜单")
 	}
 	if err := h.tester.Click(modelName); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.ModelMenuOpen {
+	if h.app.Overlays.ModelMenuOpen {
 		t.Fatal("再次点击模型按钮应关闭模型菜单")
 	}
 	if h.tester.Focused("消息") {

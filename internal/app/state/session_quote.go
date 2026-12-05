@@ -82,8 +82,8 @@ func (a *App) RecordUnreadIfAwayForSession(view *SessionView) {
 		return
 	}
 	view.RecordUnreadIfAway()
-	if a != nil && view.Id != "" && a.SessionWindows != nil {
-		if sw := a.SessionWindows[view.Id]; sw != nil {
+	if a != nil && view.Id != "" && a.Panels.SessionWindows != nil {
+		if sw := a.Panels.SessionWindows[view.Id]; sw != nil {
 			sw.Viewport.RecordUnreadIfAway()
 		}
 	}
@@ -161,13 +161,13 @@ type SessionNativeUIStates struct {
 
 // IsNativeUIPluginEnabled 判断内置插件 plume.native-ui 当前是否启用；未挂载插件注册表时默认启用。
 func (a *App) IsNativeUIPluginEnabled() bool {
-	if a == nil || a.AgentRuntime.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return true
 	}
-	if _, exists := a.AgentRuntime.Plugins.Plugin("plume.native-ui"); !exists {
+	if _, exists := a.RT.Plugins.Plugin("plume.native-ui"); !exists {
 		return true
 	}
-	return a.AgentRuntime.Plugins.IsEnabled("plume.native-ui")
+	return a.RT.Plugins.IsEnabled("plume.native-ui")
 }
 
 // SettledReplyDoc 返回或惰性构建缓存的 PreparedDocument；不足切分阈值时返回 nil。

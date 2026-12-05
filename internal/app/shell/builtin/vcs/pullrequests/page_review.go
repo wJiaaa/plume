@@ -17,7 +17,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) reviewDraftLocked(prKey string) *prReviewDraft {
+func (p *Plugin) reviewDraft(prKey string) *prReviewDraft {
 	if p.draftsByPR == nil {
 		p.draftsByPR = map[string]*prReviewDraft{}
 	}
@@ -31,8 +31,6 @@ func (p *Plugin) reviewDraftLocked(prKey string) *prReviewDraft {
 
 // DraftBodyFor 返回指定 PR 键对应的当前未提交草稿正文（供状态查验与隔离回归测试使用）。
 func (p *Plugin) DraftBodyFor(prKey string) string {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
 	if d, ok := p.draftsByPR[prKey]; ok {
 		return d.body
 	}
@@ -41,20 +39,16 @@ func (p *Plugin) DraftBodyFor(prKey string) string {
 
 // SetDraftBodyFor 为指定 PR 键写入草稿正文（按 PR 严格隔离）。
 func (p *Plugin) SetDraftBodyFor(prKey, text string) {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
-	d := p.reviewDraftLocked(prKey)
+	d := p.reviewDraft(prKey)
 	d.body = text
 	d.errText = ""
 }
 
 func (p *Plugin) buildReviewComposerBar(c *ui.Context, pal theme.Palette, m locales.Messages, pr forge.PRSummary) {
 	prKey := pr.Key()
-	p.uiMu.Lock()
-	d := p.reviewDraftLocked(prKey)
+	d := p.reviewDraft(prKey)
 	errText := d.errText
 	submitting := d.submitting
-	p.uiMu.Unlock()
 
 	ui.Column(c.Key("pr-review-bar-"+prKey)).Shrink(0).FillWidth().
 		Padding(theme.Space10, theme.Space16).Gap(theme.Space8).
@@ -115,8 +109,7 @@ func (p *Plugin) buildReviewComposerBar(c *ui.Context, pal theme.Palette, m loca
 
 func (p *Plugin) requestReviewConfirm(c *ui.Context, m locales.Messages, pr forge.PRSummary, act forge.ReviewAction) {
 	prKey := pr.Key()
-	p.uiMu.Lock()
-	d := p.reviewDraftLocked(prKey)
+	d := p.reviewDraft(prKey)
 	sub := domain.ReviewSubmission{
 		AccountID:    pr.AccountID,
 		AccountLabel: pr.AccountLabel,
@@ -134,7 +127,6 @@ func (p *Plugin) requestReviewConfirm(c *ui.Context, m locales.Messages, pr forg
 		default:
 			d.errText = err.Error()
 		}
-		p.uiMu.Unlock()
 		if c != nil {
 			c.Invalidate()
 		}
@@ -142,16 +134,13 @@ func (p *Plugin) requestReviewConfirm(c *ui.Context, m locales.Messages, pr forg
 	}
 	d.errText = ""
 	p.pendingConfirm = &sub
-	p.uiMu.Unlock()
 	if c != nil {
 		c.Invalidate()
 	}
 }
 
 func (p *Plugin) buildReviewConfirmDialog(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	p.uiMu.Lock()
 	pending := p.pendingConfirm
-	p.uiMu.Unlock()
 	if pending == nil {
 		return
 	}
@@ -194,9 +183,7 @@ func (p *Plugin) buildReviewConfirmDialog(c *ui.Context, pal theme.Palette, m lo
 			})
 		},
 		OnCancel: func() {
-			p.uiMu.Lock()
 			p.pendingConfirm = nil
-			p.uiMu.Unlock()
 			c.Invalidate()
 		},
 		OnConfirm: func() {
@@ -211,16 +198,13 @@ func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub 
 		return
 	}
 	prKey := sub.PRKey()
-	p.uiMu.Lock()
 	p.pendingConfirm = nil
-	d := p.reviewDraftLocked(prKey)
+	d := p.reviewDraft(prKey)
 	if d.submitting {
-		p.uiMu.Unlock()
 		return
 	}
 	d.submitting = true
 	d.errText = ""
-	p.uiMu.Unlock()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -229,8 +213,7 @@ func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub 
 	run := func() {
 		err := svc.SubmitReview(p.activeCtx(), sub)
 		p.dispatchUI(func() {
-			p.uiMu.Lock()
-			draft := p.reviewDraftLocked(prKey)
+			draft := p.reviewDraft(prKey)
 			draft.submitting = false
 			if err != nil {
 				// 失败时严禁清空草稿，完整保留正文并在该 PR 下内联提示失败原因。
@@ -243,7 +226,6 @@ func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub 
 				draft.errText = ""
 				delete(p.details, prKey)
 			}
-			p.uiMu.Unlock()
 
 			if err != nil {
 				p.notifyToast(m.PrSubmitFailed(err.Error()), true)
@@ -261,7 +243,7 @@ func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub 
 		})
 	}
 
-	if p.app != nil && p.app.Update != nil {
+	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
 		go run()
 		return
 	}

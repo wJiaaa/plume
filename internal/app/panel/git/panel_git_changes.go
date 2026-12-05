@@ -119,7 +119,7 @@ func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state
 					SendLabel:  m.GitP8CommentsSend(),
 					OnClear: func() {
 						gitDiffComments.Clear(repoRoot)
-						setDiffDraft(st, nil)
+						a.setDiffDraftFor(repoRoot, nil)
 						c.Invalidate()
 					},
 					OnSend: func() {
@@ -133,13 +133,13 @@ func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state
 							return
 						}
 						targetSID, popout := a.resolveGitTabOwnerSessionID(tab)
-						if a.Bus.SendDiffCommentsToAgent != nil {
-							a.Bus.SendDiffCommentsToAgent(targetSID, prompt, popout)
+						if a.host.SendDiffCommentsToAgent != nil {
+							a.host.SendDiffCommentsToAgent(targetSID, prompt, popout)
 						} else {
 							a.draftGitPrompt(c, prompt)
 						}
 						gitDiffComments.Clear(repoRoot)
-						setDiffDraft(st, nil)
+						a.setDiffDraftFor(repoRoot, nil)
 						c.Invalidate()
 					},
 				})
@@ -309,7 +309,7 @@ func (a *view) buildGitChangeSection(c *ui.Context, tabID int, st *state.GitPane
 				IconSize:   12,
 				Radius:     p.RBtn,
 				ShrinkZero: true,
-				OnClick:    func() { a.Bus.OpenFilePreview(c, full) },
+				OnClick:    func() { a.host.OpenFilePreview(c, full) },
 			})
 		}
 		if staged {

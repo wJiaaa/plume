@@ -155,13 +155,11 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 		return ComposerFitAll
 	}
 	m := locales.In(c.Locale())
-	eff := a.Prefs.ResolvedPermissionMode()
-	if a.Bus.EffectivePermissionFor != nil {
-		eff, _, _ = a.Bus.EffectivePermissionFor(pc.cwd)
-	} else if a.Bus.EffectivePermission != nil {
-		eff, _, _ = a.Bus.EffectivePermission()
+	permLabel := chattools.PermissionModeLabelFor(m, a.Prefs.ResolvedPermissionMode())
+	if a.host.EffectivePermissionLabelFor != nil {
+		permLabel = a.host.EffectivePermissionLabelFor(m, pc.cwd)
 	}
-	permTextW, _ := c.MeasureText(0, ui.Span{Text: chattools.PermissionModeLabelFor(m, eff), Size: 14})
+	permTextW, _ := c.MeasureText(0, ui.Span{Text: permLabel, Size: 14})
 	isChild := pc.cp.Mode == pane.ModeChild
 	showPlan := !isChild && a.isTopLevelSessionForPlan(pc.sid)
 	var planTextW float32
@@ -186,10 +184,10 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 		ThinkingIconW:       ComposerBarButtonSize,
 	}
 	if hasModel {
-		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.App, pc.cp)
+		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.App, a.host.ModelMenu, pc.cp)
 		metrics.ModelNameW, _ = c.MeasureText(0, ui.Span{Text: modelLabel, Size: 14})
 		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-		opt := options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, pc.cp), options)]
+		opt := options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, a.host.ModelMenu, pc.cp), options)]
 		thinkTextW, _ := c.MeasureText(0, ui.Span{Text: opt.Label(m), Size: 14})
 		metrics.ThinkingW = 50 + thinkTextW // padX(12) + icon(16) + 2*gap(8) + chevron(14)
 	} else {
@@ -208,8 +206,8 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 	permIconOnly := fitLevel >= ComposerFitNoPermLabel
 	showMeterAndStudio := fitLevel < ComposerFitNoMeter
 	thinkIconOnly := fitLevel >= ComposerFitNoThinkLabel
-	if !showMeterAndStudio && a.ContextMenuOpen && (a.AnchorPaneID == "" || a.AnchorPaneID == pc.cp.ID) {
-		a.ContextMenuOpen = false
+	if !showMeterAndStudio && a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID) {
+		a.Overlays.ContextMenuOpen = false
 	}
 
 	ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(0, 16, 12, 12).
@@ -244,20 +242,20 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 					ui.Icon(c, icons.Palette).Size(16, 16).TextColor(p.Ink)
 				})
 				studioBtn.OnClick(func() {
-					if a.Bus.OpenSkinStudioPanel != nil {
-						a.Bus.OpenSkinStudioPanel(c)
+					if a.host.OpenSkinStudioPanel != nil {
+						a.host.OpenSkinStudioPanel(c)
 					}
 					if pc.cp.IsPopout() {
-						if a.Update != nil {
-							a.Update(func() {})
+						if a.RT.HasDispatch() {
+							a.RT.Dispatch(func() {})
 						}
-						if a.FocusMainWindow != nil {
-							a.FocusMainWindow()
+						if a.Host.FocusMainWindow != nil {
+							a.Host.FocusMainWindow()
 						}
 					}
 				})
 			}
-			chattools.BuildPermissionTriggerFor(a.App, c, p, permIconOnly, pc.cp)
+			chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, c, p, permIconOnly, pc.cp)
 			if !isChild && a.isTopLevelSessionForPlan(pc.sid) {
 				a.buildPlanModeChipFor(c, p, pc, permIconOnly, m)
 			}
@@ -269,8 +267,8 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 				a.buildContextRingTriggerFor(c, pc, ctxInfo, p)
 			}
 			if hasModel {
-				modelmenu.BuildModelTriggerFor(a.App, c, p, thinkIconOnly, pc.cp)
-				chatrun.BuildThinkingTriggerFor(a.App, c, p, thinkIconOnly, pc.cp)
+				modelmenu.BuildModelTriggerFor(a.App, a.host.ModelMenu, c, p, thinkIconOnly, pc.cp)
+				chatrun.BuildThinkingTriggerFor(a.App, a.host.Running, c, p, thinkIconOnly, pc.cp)
 			} else {
 				a.buildConnectMagpieButtonFor(c, pc, p)
 			}
@@ -287,10 +285,10 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 				action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonStop()).Tooltip(m.CommonStop())
 				icon, iconSize, iconColor = icons.Stop, 18, p.Ink
 				action.OnClick(func() {
-					if pc.sid != "" && a.Bus.StopSession != nil {
-						a.Bus.StopSession(pc.sid)
-					} else if a.Bus.StopCurrent != nil {
-						a.Bus.StopCurrent()
+					if pc.sid != "" && a.host.StopSession != nil {
+						a.host.StopSession(pc.sid)
+					} else if a.host.StopCurrent != nil {
+						a.host.StopCurrent()
 					}
 				})
 			case canSend:
@@ -356,10 +354,10 @@ func (a *view) buildPlanModeChipFor(c *ui.Context, p theme.Palette, pc paneCompo
 		})
 	})
 	btn.OnClick(func() {
-		if a.Bus.TogglePlanModeFor != nil {
-			a.Bus.TogglePlanModeFor(c, pc.sid)
-		} else if a.Bus.TogglePlanMode != nil {
-			a.Bus.TogglePlanMode(c)
+		if a.host.TogglePlanModeFor != nil {
+			a.host.TogglePlanModeFor(c, pc.sid)
+		} else if a.host.TogglePlanMode != nil {
+			a.host.TogglePlanMode(c)
 		}
 	})
 }

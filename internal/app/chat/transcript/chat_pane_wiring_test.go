@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit/pane"
@@ -31,7 +32,7 @@ func newWiringTestApp() *state.App {
 			{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},
 		},
 	}
-	a.Panes.EnsureInit()
+	a.Composer.Panes.EnsureInit()
 	return a
 }
 
@@ -134,24 +135,30 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	right := pane.NewChatPane("right", pane.ModeFull)
 	right.SessionID = "sess-right"
 	right.StageW = 680
-	a.Panes.Primary = left
-	a.Panes.Secondary = right
-	a.Panes.ActiveID = left.ID
+	a.Composer.Panes.Primary = left
+	a.Composer.Panes.Secondary = right
+	a.Composer.Panes.ActiveID = left.ID
 	a.CurrentID = "sess-left"
 
 	leftAskCh := make(chan workflow.HumanResponse, 1)
 	rightAskCh := make(chan workflow.HumanResponse, 1)
 	var resolved []string
-	a.Bus.ResolveAskUser = func(id string, reply statewf.AskUserReply) {
-		resolved = append(resolved, id+":"+fmt.Sprint(reply.Answer))
-		for i, ap := range a.Approvals {
-			if ap.Req.ID == id {
-				a.Approvals = append(a.Approvals[:i], a.Approvals[i+1:]...)
-				break
-			}
-		}
+	host := &Host{
+		Composer: &composer.Host{
+			Tools: &chattools.Host{
+				ResolveAskUser: func(id string, reply statewf.AskUserReply) {
+					resolved = append(resolved, id+":"+fmt.Sprint(reply.Answer))
+					for i, ap := range a.Overlays.Approvals {
+						if ap.Req.ID == id {
+							a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
+							break
+						}
+					}
+				},
+			},
+		},
 	}
-	a.Approvals = []*state.PendingApproval{
+	a.Overlays.Approvals = []*state.PendingApproval{
 		{
 			Kind:        statewf.RequestKindQuestion,
 			Req:         agent.ApprovalRequest{ID: "ask-left", SessionID: "sess-left", Title: "左屏确认方案", ToolName: "ask_user"},
@@ -179,8 +186,8 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Fill().Children(func() {
-			BuildChatPaneFor(a, c, p, left)
-			BuildChatPaneFor(a, c, p, right)
+			BuildChatPaneFor(a, host, c, p, left)
+			BuildChatPaneFor(a, host, c, p, right)
 		})
 	}, 1400, 820)
 	tester.Frame()
@@ -204,7 +211,7 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 		t.Fatalf("左右窗格 ScopedKey 不得冲突")
 	}
 	// Markdown 渲染不得原地覆写全局 a.Md / a.BubbleMD / a.ThinkingMD。
-	if a.Md.Theme != nil || a.BubbleMD.Theme != nil || a.ThinkingMD.Theme != nil {
+	if a.Composer.Md.Theme != nil || a.Composer.BubbleMD.Theme != nil || a.Composer.ThinkingMD.Theme != nil {
 		t.Fatalf("双屏渲染不应写入全局 a.Md/a.BubbleMD/a.ThinkingMD")
 	}
 	if !strings.Contains(left.Composer.Md.ResolveScope, "/tmp/proj-left") || !strings.Contains(right.Composer.Md.ResolveScope, "/tmp/proj-right") {
@@ -218,7 +225,7 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 		t.Fatalf("激活左屏按 1+Enter 应仅提交 ask-left，got=%v", resolved)
 	}
 	// 切换激活到右屏后再按 1+Enter：此时消费 ask-right。
-	a.Panes.SetActive(right.ID)
+	a.Composer.Panes.SetActive(right.ID)
 	tester.Frame()
 	tester.Key(0, ui.Key1)
 	tester.Key(0, ui.KeyEnter)
@@ -231,8 +238,12 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	a := newWiringTestApp()
 	workspaceBarCalls := 0
-	a.Bus.BuildComposerWorkspaceBar = func(*ui.Context, theme.Palette) {
-		workspaceBarCalls++
+	childHost := &Host{
+		Composer: &composer.Host{
+			BuildComposerWorkspaceBar: func(*ui.Context, theme.Palette) {
+				workspaceBarCalls++
+			},
+		},
 	}
 	a.Sessions = []session.Summary{{ID: "sess-child", Title: "子会话", CWD: "/tmp/proj-child"}}
 	child := pane.NewChatPane("side-child", pane.ModeChild)
@@ -243,7 +254,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	// 1. 空会话态：不渲染欢迎大卡片，且不调用工作区条。
 	a.Views["sess-child"] = &state.SessionView{Id: "sess-child"}
 	tester := ui.NewTester(func(c *ui.Context) {
-		BuildChatPaneFor(a, c, p, child)
+		BuildChatPaneFor(a, childHost, c, p, child)
 	}, 1280, 760)
 	tester.Frame()
 	if workspaceBarCalls != 0 {
@@ -314,15 +325,15 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	right := pane.NewChatPane("right", pane.ModeFull)
 	right.SessionID = "sess-b"
 	right.StageW = 680
-	a.Panes.Primary = left
-	a.Panes.Secondary = right
-	a.Panes.ActiveID = left.ID
+	a.Composer.Panes.Primary = left
+	a.Composer.Panes.Secondary = right
+	a.Composer.Panes.ActiveID = left.ID
 	a.CurrentID = "sess-a"
 
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
 	// 1. Plugins == nil 时零报错、无插件文案。
 	nilTester := ui.NewTester(func(c *ui.Context) {
-		BuildChatPaneFor(a, c, p, left)
+		BuildChatPaneFor(a, nil, c, p, left)
 	}, 800, 680)
 	nilTester.Frame()
 	if nilTester.HasText("插件条-") || nilTester.HasText("侧边打开-") {
@@ -335,12 +346,12 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	if err := reg.Register(plug); err != nil {
 		t.Fatalf("register plugin: %v", err)
 	}
-	a.AgentRuntime.Plugins = reg
+	a.RT = &state.Runtime{Plugins: reg}
 
 	dualTester := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Fill().Children(func() {
-			BuildChatPaneFor(a, c, p, left)
-			BuildChatPaneFor(a, c, p, right)
+			BuildChatPaneFor(a, nil, c, p, left)
+			BuildChatPaneFor(a, nil, c, p, right)
 		})
 	}, 1400, 820)
 	dualTester.Frame()
@@ -388,7 +399,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 		})
 		host := ui.Box(c.Key("sel-host")).Fill().Focusable().AutoFocus()
 		listRect := ui.Rect{X: 0, Y: 0, W: 640, H: 480}
-		(&view{App: a}).buildSelectionQuotePopoverFor(c, sv, left, host, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选正文", "assistant", c.Now(), p)
+		newView(a, nil).buildSelectionQuotePopoverFor(c, sv, left, host, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选正文", "assistant", c.Now(), p)
 	}, 640, 480)
 	selTester.Frame()
 	selTester.Frame()
@@ -403,7 +414,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	}
 
 	// 4. 验证 MentionItems 扩展槽在 @ 补全列表中的接入。
-	items := composer.BuildAutocompleteItems(a, locales.In(""), state.ComposerTrigger{
+	items := composer.BuildAutocompleteItems(a, nil, locales.In(""), state.ComposerTrigger{
 		Kind:  state.TriggerAt,
 		Query: "rev",
 	}, time.Now())

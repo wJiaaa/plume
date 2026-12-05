@@ -20,22 +20,24 @@ func TestDispatchFileDropHitsTargetPaneRect(t *testing.T) {
 	right.SessionID = "sess-right"
 	right.PaneRect = ui.Rect{X: 500, Y: 0, W: 500, H: 800}
 
-	a.Panes.Primary = left
-	a.Panes.Secondary = right
-	a.Panes.ActiveID = left.ID
+	a.Composer.Panes.Primary = left
+	a.Composer.Panes.Secondary = right
+	a.Composer.Panes.ActiveID = left.ID
 
 	var attached []string
-	a.Bus.HasSkinStudioDialog = func() bool { return false }
-	a.Bus.HasMainGitDialog = func() bool { return false }
-	a.Bus.HasSettingsCommandsOverlay = func() bool { return false }
-	a.Bus.AttachFilePaths = func(paths []string) {
-		attached = append(attached, paths...)
+	h := &Host{
+		HasSkinStudioDialog:        func() bool { return false },
+		HasMainGitDialog:           func() bool { return false },
+		HasSettingsCommandsOverlay: func() bool { return false },
+		AttachFilePaths: func(paths []string) {
+			attached = append(attached, paths...)
+		},
 	}
 
 	// 命中右侧窗格：应切换到右窗格并记录目标窗格/会话后附加文件。
-	DispatchFileDrop(a, []string{"/tmp/demo.txt"}, 720, 300)
-	if a.Panes.ActiveID != right.ID || a.TargetPaneID != right.ID || a.TargetSessionID != "sess-right" {
-		t.Fatalf("拖放到右屏应命中并激活右窗格，active=%q targetPane=%q targetSess=%q", a.Panes.ActiveID, a.TargetPaneID, a.TargetSessionID)
+	DispatchFileDrop(a, h, []string{"/tmp/demo.txt"}, 720, 300)
+	if a.Composer.Panes.ActiveID != right.ID || a.Overlays.TargetPaneID != right.ID || a.Overlays.TargetSessionID != "sess-right" {
+		t.Fatalf("拖放到右屏应命中并激活右窗格，active=%q targetPane=%q targetSess=%q", a.Composer.Panes.ActiveID, a.Overlays.TargetPaneID, a.Overlays.TargetSessionID)
 	}
 	if len(attached) != 1 || attached[0] != "/tmp/demo.txt" {
 		t.Fatalf("应派发 AttachFilePaths，got=%v", attached)
@@ -52,51 +54,53 @@ func TestDispatchFileDropRoutesToChildPaneAndBlocksReadOnlySubagents(t *testing.
 	mainPane := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	mainPane.SessionID = "sess-main"
 	mainPane.PaneRect = ui.Rect{X: 0, Y: 0, W: 700, H: 800}
-	a.Panes.Primary = mainPane
-	a.Panes.ActiveID = mainPane.ID
+	a.Composer.Panes.Primary = mainPane
+	a.Composer.Panes.ActiveID = mainPane.ID
 
 	sideChild := pane.NewChatPane("sidechat-panel-1", pane.ModeChild)
 	sideChild.SessionID = "sess-side"
 	sideChild.PaneRect = ui.Rect{X: 700, Y: 80, W: 360, H: 720}
 
-	a.PanelOpen = true
-	a.PanelRect = ui.Rect{X: 700, Y: 0, W: 360, H: 800}
-	a.PanelTabs = []*state.PanelTab{{Id: 1, Kind: state.PanelTabKind("side-chat")}}
-	a.ActivePanelTabID = 1
+	a.Panels.PanelOpen = true
+	a.Panels.PanelRect = ui.Rect{X: 700, Y: 0, W: 360, H: 800}
+	a.Panels.PanelTabs = []*state.PanelTab{{Id: 1, Kind: state.PanelTabKind("side-chat")}}
+	a.Panels.ActivePanelTabID = 1
 	a.RegisterVisibleChildPane(sideChild)
 
 	var gotTarget *state.ChatPane
 	var gotPaths []string
-	a.Bus.HasSkinStudioDialog = func() bool { return false }
-	a.Bus.HasMainGitDialog = func() bool { return false }
-	a.Bus.HasSettingsCommandsOverlay = func() bool { return false }
-	a.Bus.AttachFilePathsFor = func(cp *state.ChatPane, paths []string) {
-		gotTarget = cp
-		gotPaths = append([]string(nil), paths...)
+	h := &Host{
+		HasSkinStudioDialog:        func() bool { return false },
+		HasMainGitDialog:           func() bool { return false },
+		HasSettingsCommandsOverlay: func() bool { return false },
+		AttachFilePathsFor: func(cp *state.ChatPane, paths []string) {
+			gotTarget = cp
+			gotPaths = append([]string(nil), paths...)
+		},
 	}
 
 	// 1. 命中侧边聊天子窗格主体：路由给 sideChild，不改主舞台激活窗格。
-	DispatchFileDrop(a, []string{"/tmp/side.go"}, 820, 400)
+	DispatchFileDrop(a, h, []string{"/tmp/side.go"}, 820, 400)
 	if gotTarget != sideChild || len(gotPaths) != 1 || gotPaths[0] != "/tmp/side.go" {
 		t.Fatalf("拖放到侧边聊天子窗格应命中 sideChild，gotTarget=%v paths=%v", gotTarget, gotPaths)
 	}
-	if a.Panes.ActiveID != mainPane.ID {
-		t.Fatalf("拖放到子窗格不应改动主舞台 ActiveID，got=%q", a.Panes.ActiveID)
+	if a.Composer.Panes.ActiveID != mainPane.ID {
+		t.Fatalf("拖放到子窗格不应改动主舞台 ActiveID，got=%q", a.Composer.Panes.ActiveID)
 	}
 
 	// 2. 落点在侧边聊天面板顶栏（PanelRect 内、ChildPane.PaneRect 外）：仍应路由给该面板内可写子窗格。
 	gotTarget, gotPaths = nil, nil
-	DispatchFileDrop(a, []string{"/tmp/header.md"}, 820, 20)
+	DispatchFileDrop(a, h, []string{"/tmp/header.md"}, 820, 20)
 	if gotTarget != sideChild || len(gotPaths) != 1 || gotPaths[0] != "/tmp/header.md" {
 		t.Fatalf("拖放到侧边聊天面板顶栏应命中面板内子窗格，gotTarget=%v paths=%v", gotTarget, gotPaths)
 	}
 
 	// 3. 切到只读子智能体面板（无已登记可写子窗格）：拦截不透传到主聊天。
 	a.ResetVisibleChildPanes()
-	a.PanelTabs = []*state.PanelTab{{Id: 2, Kind: state.PanelTabKind("subagents")}}
-	a.ActivePanelTabID = 2
+	a.Panels.PanelTabs = []*state.PanelTab{{Id: 2, Kind: state.PanelTabKind("subagents")}}
+	a.Panels.ActivePanelTabID = 2
 	gotTarget, gotPaths = nil, nil
-	DispatchFileDrop(a, []string{"/tmp/readonly.txt"}, 820, 400)
+	DispatchFileDrop(a, h, []string{"/tmp/readonly.txt"}, 820, 400)
 	if gotTarget != nil || len(gotPaths) != 0 {
 		t.Fatalf("只读子智能体面板应拦截拖放而不回落主聊天，gotTarget=%v paths=%v", gotTarget, gotPaths)
 	}

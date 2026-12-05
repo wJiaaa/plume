@@ -43,8 +43,8 @@ func (p *Plugin) sideIDForPanelTab(panelTabID int) string {
 }
 
 func (p *Plugin) bindingInfoForPanelTab(panelTabID int) (bindingTabID, parentID, sideID string) {
-	p.mu.RLock()
 	bindingTabID = p.panelTabBindings[panelTabID]
+	p.mu.RLock()
 	bs := p.bindings
 	p.mu.RUnlock()
 	if bindingTabID == "" || bs == nil {
@@ -65,6 +65,7 @@ func (p *Plugin) ensureBindingForPanelTab(panelTabID int, parentID string) (bind
 	}
 	p.mu.RLock()
 	bs := p.bindings
+	p.mu.RUnlock()
 	existingTabID := p.panelTabBindings[panelTabID]
 	claimed := make(map[string]bool, len(p.panelTabBindings))
 	for id, tid := range p.panelTabBindings {
@@ -72,7 +73,6 @@ func (p *Plugin) ensureBindingForPanelTab(panelTabID int, parentID string) (bind
 			claimed[tid] = true
 		}
 	}
-	p.mu.RUnlock()
 	if bs == nil {
 		return "", ""
 	}
@@ -88,9 +88,7 @@ func (p *Plugin) ensureBindingForPanelTab(panelTabID int, parentID string) (bind
 	for i := len(tabs) - 1; i >= 0; i-- {
 		entry := tabs[i]
 		if !claimed[entry.TabID] && entry.Binding.SideID() != "" {
-			p.mu.Lock()
 			p.panelTabBindings[panelTabID] = entry.TabID
-			p.mu.Unlock()
 			return entry.TabID, entry.Binding.SideID()
 		}
 	}
@@ -99,19 +97,17 @@ func (p *Plugin) ensureBindingForPanelTab(panelTabID int, parentID string) (bind
 	if err != nil {
 		return "", ""
 	}
-	p.mu.Lock()
 	p.panelTabBindings[panelTabID] = tid
-	p.mu.Unlock()
 	return tid, sid
 }
 
 // closeBoundSideTab 立即关闭绑定、记入 bindings.closed 防止迟到复活，并调用 DeleteTree 永久删除子会话。
 func (p *Plugin) closeBoundSideTab(panelTabID int, bindingTabID, fallbackSideID string) {
 	p.childPane.Release(sideChatPaneID(panelTabID))
-	p.mu.Lock()
+	p.mu.RLock()
 	bs := p.bindings
+	p.mu.RUnlock()
 	delete(p.panelTabBindings, panelTabID)
-	p.mu.Unlock()
 
 	sideID := strings.TrimSpace(fallbackSideID)
 	if bs != nil && bindingTabID != "" {
@@ -141,21 +137,19 @@ func (p *Plugin) openNewSidePanelTab(c *ui.Context, parentID string, m sideMessa
 		return nil, "", err
 	}
 
-	a.NextPanelTabID++
+	a.Panels.NextPanelTabID++
 	tab := &state.PanelTab{
-		Id:    a.NextPanelTabID,
+		Id:    a.Panels.NextPanelTabID,
 		Kind:  state.PanelTabKind(sidechatdomain.PanelKind),
 		Title: m.PanelTitle(),
 	}
-	p.mu.Lock()
 	p.panelTabBindings[tab.Id] = bindingTabID
 	delete(p.unreadSideIDs, sideID)
-	p.mu.Unlock()
 
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	a.InsertPanelTab(tab)
-	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-		a.Bus.SyncCurrentSessionPanelPersistence()
+	if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
 	if c != nil {
 		c.Invalidate()
@@ -190,15 +184,13 @@ func (p *Plugin) activateSidePanelTab(c *ui.Context, parentID string, preferActi
 	}
 	_, sideID := p.ensureBindingForPanelTab(picked.Id, pid)
 	a.DropActiveStartTab()
-	a.PanelOpen = true
-	a.ActivePanelTabID = picked.Id
+	a.Panels.PanelOpen = true
+	a.Panels.ActivePanelTabID = picked.Id
 	if sideID != "" {
-		p.mu.Lock()
 		delete(p.unreadSideIDs, sideID)
-		p.mu.Unlock()
 	}
-	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-		a.Bus.SyncCurrentSessionPanelPersistence()
+	if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
 	if c != nil {
 		c.Invalidate()
@@ -213,12 +205,12 @@ func (p *Plugin) ToggleSideChatPanel(c *ui.Context, activeSessionID string) {
 		return
 	}
 	kind := state.PanelTabKind(sidechatdomain.PanelKind)
-	if a.PanelOpen {
+	if a.Panels.PanelOpen {
 		if cur := a.ActivePanelTab(); cur != nil && cur.Kind == kind {
-			a.PanelOpen = false
+			a.Panels.PanelOpen = false
 			p.childPane.ReleaseAll()
-			if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-				a.Bus.SyncCurrentSessionPanelPersistence()
+			if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+				p.shellHost.SyncCurrentSessionPanelPersistence()
 			}
 			if c != nil {
 				c.Invalidate()
@@ -245,7 +237,7 @@ func (p *Plugin) SyncApprovalClaims() {
 }
 
 func (p *Plugin) isSideChatPanelShowing() bool {
-	if !p.enabled.Load() || p.app == nil || !p.app.PanelOpen {
+	if !p.enabled.Load() || p.app == nil || !p.app.Panels.PanelOpen {
 		return false
 	}
 	cur := p.app.ActivePanelTab()
@@ -261,4 +253,29 @@ func (p *Plugin) isSideSessionVisibleOnScreen(parentID, sideID string) bool {
 	}
 	cur := p.app.ActivePanelTab()
 	return cur != nil && p.sideIDForPanelTab(cur.Id) == sideID
+}
+
+func (p *Plugin) pruneOwnPanelTabs() {
+	a := p.app
+	if a == nil || len(a.Panels.PanelTabs) == 0 {
+		return
+	}
+	kept := make([]*state.PanelTab, 0, len(a.Panels.PanelTabs))
+	removedActive := false
+	for _, tab := range a.Panels.PanelTabs {
+		if tab != nil && tab.Kind == state.PanelTabKind(sidechatdomain.PanelKind) {
+			if tab.Id == a.Panels.ActivePanelTabID {
+				removedActive = true
+			}
+			continue
+		}
+		kept = append(kept, tab)
+	}
+	a.Panels.PanelTabs = kept
+	if len(a.Panels.PanelTabs) == 0 {
+		a.Panels.ActivePanelTabID = 0
+		a.Panels.PanelOpen = false
+	} else if removedActive {
+		a.Panels.ActivePanelTabID = a.Panels.PanelTabs[0].Id
+	}
 }

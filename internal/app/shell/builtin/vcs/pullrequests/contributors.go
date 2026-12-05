@@ -31,10 +31,8 @@ func (p *Plugin) OpenPullRequestsPage(c *ui.Context, selectPRKey string) {
 		return
 	}
 	if k := strings.TrimSpace(selectPRKey); k != "" {
-		p.uiMu.Lock()
 		p.selectedKey = k
 		p.narrowInDetail = true
-		p.uiMu.Unlock()
 		if svc := p.Service(); svc != nil {
 			for _, item := range svc.Snapshot().Items {
 				if item.Key() == k {
@@ -59,13 +57,11 @@ func (p *Plugin) OpenPullRequestsPage(c *ui.Context, selectPRKey string) {
 // AgentTools 贡献只读拉取请求工具 read_pull_request。
 func (p *Plugin) AgentTools() []agent.Tool {
 	_ = p.Service()
-	p.mu.RLock()
-	tool := p.readTool
-	p.mu.RUnlock()
-	if tool == nil {
+	b := p.svc.Load()
+	if b == nil || b.readTool == nil {
 		return nil
 	}
-	return []agent.Tool{tool}
+	return []agent.Tool{b.readTool}
 }
 
 // AgentHooks 拉取请求插件不注册常驻循环钩子。
@@ -181,48 +177,40 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 
 func (p *Plugin) cachedRepoHeadInfo(cwd string) (domain.RepoHeadInfo, bool) {
 	now := p.now()
-	p.uiMu.Lock()
 	ent := p.envRepoCache[cwd]
 	if ent != nil && now.Sub(ent.checkedAt) < envRepoCacheTTL {
-		info, ok := ent.info, ent.ok
-		p.uiMu.Unlock()
-		return info, ok
+		return ent.info, ent.ok
 	}
 	if ent != nil && ent.loading {
-		info, ok := ent.info, ent.ok
-		p.uiMu.Unlock()
-		return info, ok
+		return ent.info, ent.ok
 	}
 	if ent == nil {
 		ent = &envRepoCacheEntry{}
 		p.envRepoCache[cwd] = ent
 	}
 	ent.loading = true
-	p.uiMu.Unlock()
 
 	probe := func() {
 		info, ok := domain.ReadRepoHeadInfo(p.activeCtx(), cwd)
-		p.uiMu.Lock()
-		p.envRepoCache[cwd] = &envRepoCacheEntry{
-			info:      info,
-			ok:        ok,
-			checkedAt: p.now(),
-			loading:   false,
-		}
-		p.uiMu.Unlock()
-		if ok {
-			p.requestRepaint()
-		}
+		p.dispatchUI(func() {
+			p.envRepoCache[cwd] = &envRepoCacheEntry{
+				info:      info,
+				ok:        ok,
+				checkedAt: p.now(),
+				loading:   false,
+			}
+			if ok {
+				p.requestRepaint()
+			}
+		})
 	}
 	// 无头测试同步探测以保证首帧可测；真实窗口异步探测防主线程阻塞。
-	if p.app != nil && p.app.Update != nil {
+	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
 		go probe()
 		return ent.info, ent.ok
 	}
 	probe()
-	p.uiMu.Lock()
 	got := p.envRepoCache[cwd]
-	p.uiMu.Unlock()
 	if got == nil {
 		return domain.RepoHeadInfo{}, false
 	}

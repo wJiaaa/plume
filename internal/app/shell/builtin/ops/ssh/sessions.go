@@ -63,12 +63,7 @@ func (p *Plugin) connectHostAsync(hostID string, pal theme.Palette) {
 	if pool == nil || !p.enabled.Load() {
 		return
 	}
-	p.mu.RLock()
-	baseCtx := p.runCtx
-	p.mu.RUnlock()
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
+	baseCtx := p.pluginBaseCtx()
 
 	initTheme := buildSSHTerminalTheme(pal)
 	fontFam, fontSize := p.resolvedTerminalFont()
@@ -131,8 +126,8 @@ func (p *Plugin) attachLiveSessionTab(ls *domain.LiveSession, initTheme *termina
 	}
 
 	factory := terminal.New
-	if p.app != nil && p.app.NewTerminal != nil {
-		factory = p.app.NewTerminal
+	if p.app != nil && p.app.Panels.NewTerminal != nil {
+		factory = p.app.Panels.NewTerminal
 	}
 	if pty := ls.PTY(); pty != nil {
 		sid := snap.SessionID
@@ -215,10 +210,7 @@ func (p *Plugin) closeTab(sessionID string) {
 }
 
 func (p *Plugin) forgetMetricsSession(sessionID string) {
-	p.mu.RLock()
-	poller := p.poller
-	p.mu.RUnlock()
-	if poller != nil {
+	if poller := p.metricsPoller(); poller != nil {
 		poller.ForgetSession(sessionID)
 	}
 }
@@ -284,9 +276,7 @@ func (p *Plugin) resolvedTerminalFont() (string, float32) {
 }
 
 func (p *Plugin) syncMetricsTarget() {
-	p.mu.RLock()
-	poller := p.poller
-	p.mu.RUnlock()
+	poller := p.metricsPoller()
 	if poller == nil {
 		return
 	}
@@ -300,26 +290,21 @@ func (p *Plugin) syncMetricsTarget() {
 
 // isWindowFocusedOnUI 仅可在 UI 主线程调用，严禁被后台监控协程直接调用。
 func (p *Plugin) isWindowFocusedOnUI() bool {
-	if p.app == nil {
-		return true
+	if p.shellHost != nil && p.shellHost.HasAnyWindowFocused != nil {
+		return p.shellHost.HasAnyWindowFocused()
 	}
-	if p.app.Bus.HasAnyWindowFocused != nil {
-		return p.app.Bus.HasAnyWindowFocused()
-	}
-	if p.app.IsWindowFocused != nil {
-		return p.app.IsWindowFocused()
+	if p.app != nil && p.app.Host.IsWindowFocused != nil {
+		return p.app.Host.IsWindowFocused()
 	}
 	return true
 }
 
 func (p *Plugin) syncMetricsActive() {
-	onPage := p.app == nil || p.app.ActivePluginRailPage == domain.RailPageID
+	onPage := p.app == nil || p.app.Overlays.ActivePluginRailPage == domain.RailPageID
 	focused := onPage && p.isWindowFocusedOnUI()
 	p.onSSHPage.Store(onPage)
 	p.windowFocused.Store(focused)
-	p.mu.RLock()
-	poller := p.poller
-	p.mu.RUnlock()
+	poller := p.metricsPoller()
 	if poller == nil {
 		return
 	}

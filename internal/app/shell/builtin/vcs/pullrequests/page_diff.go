@@ -36,7 +36,6 @@ func (p *Plugin) buildPRDiffSection(
 
 		totalAdded, totalRemoved := 0, 0
 		anyExpanded := false
-		p.uiMu.Lock()
 		split := p.diffSplit
 		wrap := p.diffWrap
 		for _, f := range diff.Files {
@@ -46,7 +45,6 @@ func (p *Plugin) buildPRDiffSection(
 				anyExpanded = true
 			}
 		}
-		p.uiMu.Unlock()
 
 		canSplit := paneWidth == 0 || paneWidth >= diffstream.SplitMinWidth
 		diffstream.Toolbar(c, pal, diffstream.ToolbarSpec{
@@ -65,7 +63,6 @@ func (p *Plugin) buildPRDiffSection(
 			SplitLabel:     m.GitDiffSplit(),
 			WrapTip:        m.PreviewWrapTooltip(),
 			OnToggleAll: func() {
-				p.uiMu.Lock()
 				nextOpen := !anyExpanded
 				for _, f := range diff.Files {
 					fk := diffFileKey(prKey, f.Path)
@@ -78,19 +75,14 @@ func (p *Plugin) buildPRDiffSection(
 						delete(p.diffOpenFiles, fk)
 					}
 				}
-				p.uiMu.Unlock()
 				c.Invalidate()
 			},
 			OnSplitChange: func(v bool) {
-				p.uiMu.Lock()
 				p.diffSplit = v
-				p.uiMu.Unlock()
 				c.Invalidate()
 			},
 			OnWrapToggle: func() {
-				p.uiMu.Lock()
 				p.diffWrap = !p.diffWrap
-				p.uiMu.Unlock()
 				c.Invalidate()
 			},
 		})
@@ -109,10 +101,8 @@ func (p *Plugin) buildPRDiffSection(
 		for idx, file := range diff.Files {
 			f := file
 			fk := diffFileKey(prKey, f.Path)
-			p.uiMu.Lock()
 			isOpen := p.diffOpenFiles[fk]
 			ds := p.diffStates[fk]
-			p.uiMu.Unlock()
 
 			look := icons.FileLookFor(filepath.Base(f.Path), false, false)
 			badge, badgeCol := prDiffStatusLook(f.Status, pal)
@@ -132,12 +122,11 @@ func (p *Plugin) buildPRDiffSection(
 				CopyTip:     m.GitDiffCopyPath(),
 				CopiedTip:   m.GitDiffCopiedPath(),
 				OnCopy: func(path string) {
-					if p.app != nil && p.app.WriteClipboardText != nil {
-						p.app.WriteClipboardText(path)
+					if p.app != nil && p.app.Host.WriteClipboardText != nil {
+						p.app.Host.WriteClipboardText(path)
 					}
 				},
 				OnToggle: func() {
-					p.uiMu.Lock()
 					if p.diffOpenFiles[fk] {
 						delete(p.diffOpenFiles, fk)
 					} else {
@@ -146,7 +135,6 @@ func (p *Plugin) buildPRDiffSection(
 							p.diffStates[fk] = buildPREditorDiffState(f)
 						}
 					}
-					p.uiMu.Unlock()
 					c.Invalidate()
 				},
 				Body: func() {
@@ -185,8 +173,8 @@ func (p *Plugin) buildPRDiffFileBody(
 				ds.Layout = editor.DiffUnified
 			}
 			ds.Wrap = wrap
-			if p.app != nil && p.app.Bus.PlumeEditorTheme != nil {
-				ds.Theme = p.app.Bus.PlumeEditorTheme(pal, pal.CodeBg)
+			if p.shellHost.PlumeEditorTheme != nil {
+				ds.Theme = p.shellHost.PlumeEditorTheme(pal, pal.CodeBg)
 			}
 			codeFont := "monospace"
 			codeSize := float32(12.5)

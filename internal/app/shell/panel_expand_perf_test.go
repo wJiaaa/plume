@@ -13,6 +13,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	chatfilelink "plume/internal/app/chat/filelink"
+	chattranscript "plume/internal/app/chat/transcript"
+	panelpreview "plume/internal/app/panel/preview"
+	"plume/internal/app/state"
 	"plume/internal/core/llm"
 )
 
@@ -84,7 +88,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			h.app.Prefs.AutoTitle = boolPtr(false)
+			h.app.Prefs.AutoTitle = state.BoolPtr(false)
 			h.app.setGateway(testGateway)
 
 			reply := buildLongUniqueMarkdownReply(10)
@@ -100,7 +104,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 					}
 				}
 			}
-			h.app.openSession(s.ID)
+			h.app.sessions.OpenSession(s.ID)
 			h.applyUntil("加载长会话", func() bool {
 				v := h.app.CurrentView()
 				return v != nil && !v.Loading && len(v.Messages) == 2
@@ -109,7 +113,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 				ticker := time.NewTicker(5 * time.Millisecond)
 				defer ticker.Stop()
 				deadline := time.After(3 * time.Second)
-				for markdownWorkspaceIndexes.Revision.Load() == 0 {
+				for chatfilelink.MarkdownWorkspaceIndexes.Revision.Load() == 0 {
 					h.tester.Frame()
 					select {
 					case <-ticker.C:
@@ -127,7 +131,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 				t.Fatalf("展开前列表宽度应为正值，实际 %v", closedListW)
 			}
 
-			h.app.openFilePreview(nil, tmpFile)
+			panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, tmpFile)
 			var total, maxD time.Duration
 			over16, over33 := 0, 0
 			midDistinct := map[int]bool{}
@@ -168,7 +172,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 				closedListW, settledOpenW)
 
 			// 收起后应完整回到原宽度。
-			h.app.PanelOpen = false
+			h.app.Panels.PanelOpen = false
 			h.settle()
 			if diff := math.Abs(float64(view.SelQuote.ListRect.W - closedListW)); diff > 0.5 {
 				t.Fatalf("面板关闭落位后应恢复原宽列：got=%.2f want=%.2f", view.SelQuote.ListRect.W, closedListW)
@@ -204,7 +208,7 @@ func TestSplitSlideAvoidsFullPaneOpacityOffscreenLayers(t *testing.T) {
 	if err := os.WriteFile(tmpFile, []byte("package main\nvar x = 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.app.openFilePreview(nil, tmpFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, tmpFile)
 	h.tester.Frame()
 	h.tester.Advance(120 * time.Millisecond)
 	h.tester.Frame()
@@ -226,14 +230,14 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHarness(t)
-	h.app.invalidateFileExistCache()
+	chatfilelink.InvalidateFileExistCache(&h.app.App, &h.app.chat.filelink)
 
-	var ref workspaceFileRef
+	var ref state.WorkspaceFileRef
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	deadline := time.After(3 * time.Second)
 	for {
-		ref = h.app.resolveWorkspaceFileRef(dir, "sample.go:3", ui.Services{})
+		ref = chatfilelink.ResolveWorkspaceFileRef(&h.app.App, dir, "sample.go:3", ui.Services{})
 		if ref.Ok {
 			break
 		}
@@ -246,17 +250,17 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 	if ref.AbsPath != filePath || ref.Line != 3 {
 		t.Fatalf("解析结果异常：%+v", ref)
 	}
-	if len(h.app.FileRefCache.Entries) == 0 {
+	if len(h.app.Composer.FileRefCache.Entries) == 0 {
 		t.Fatal("解析就绪后应写入 fileRefCache")
 	}
 	// 同版本二次查询应直接命中快表返回相同结果。
-	ref2 := h.app.resolveWorkspaceFileRef(dir, "sample.go:3", ui.Services{})
+	ref2 := chatfilelink.ResolveWorkspaceFileRef(&h.app.App, dir, "sample.go:3", ui.Services{})
 	if !ref2.Ok || ref2.AbsPath != filePath || ref2.Line != 3 {
 		t.Fatalf("快表命中结果异常：%+v", ref2)
 	}
 	// 调用失效入口后应清空快表。
-	h.app.invalidateFileExistCache()
-	if h.app.FileRefCache.Entries != nil {
+	chatfilelink.InvalidateFileExistCache(&h.app.App, &h.app.chat.filelink)
+	if h.app.Composer.FileRefCache.Entries != nil {
 		t.Fatal("invalidateFileExistCache 应清空 fileRefCache")
 	}
 }
@@ -267,7 +271,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 // 3. 流式输出期间保持单块不打断释字与跟底动效，收尾淡入结束后自动升格为分块并保持贴底。
 func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.setGateway(testGateway)
 
 	longReply := buildLongUniqueMarkdownReply(10)
@@ -279,7 +283,7 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "请给出 10 节完整分析"}}, Timestamp: now - 5_000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: longReply}}, StopReason: llm.StopDone, Timestamp: now - 1_000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 4
@@ -287,13 +291,13 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	h.settle()
 
 	view := h.app.CurrentView()
-	items := buildTranscriptItems(view.Messages, false, false)
+	items := chattranscript.BuildTranscriptItems(view.Messages, false, false)
 
 	shortMsgID := view.Messages[1].Id
 	longMsgID := view.Messages[3].Id
 	shortRows, longRows, longActions := 0, 0, 0
 	for _, it := range items {
-		if it.Kind != itemReply || it.Msg == nil {
+		if it.Kind != state.ItemReply || it.Msg == nil {
 			continue
 		}
 		switch it.Msg.Id {
@@ -346,9 +350,9 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	// 验证实时流式回复：输出中保持单块，淡入落定后自动升格为分块且保持贴底。
 	liveReply := buildLongUniqueMarkdownReply(8)
 	mid := len(liveReply) / 2
-	h.app.openSession("")
+	h.app.sessions.OpenSession("")
 	h.settle()
-	h.app.send("请实时流式输出 8 节分析")
+	h.app.turns.Send("请实时流式输出 8 节分析")
 	h.model.next <- liveReply[:mid]
 	h.applyUntil("收到流式前半段", func() bool {
 		v := h.app.CurrentView()

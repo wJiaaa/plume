@@ -81,7 +81,7 @@ trap cleanup EXIT
 # ==============================================================================
 # 阶段 1：全部静态门禁、vet、i18n 与离线 SDK 门禁全并行执行
 # ==============================================================================
-echo "==> [阶段 1/2] 并行执行格式、双模块 vet、i18n、5 项静态红线与 SDK 门禁"
+echo "==> [阶段 1/2] 并行执行格式、双模块 vet、i18n、6 项静态红线与 SDK 门禁"
 
 p1_pids=()
 p1_names=()
@@ -109,19 +109,25 @@ run_gofmt() {
 }
 
 run_pkg_vet() {
-	(cd pkg && go vet ./...)
+	(cd pkg && CGO_ENABLED=0 go vet ./...)
 	echo "OK  pkg go vet 通过"
 }
 
+maybe_trim_go_cache() {
+	python3 scripts/ci/lib/trim_go_cache.py --auto || true
+}
+
 launch_p1 "gofmt" run_gofmt
-launch_p1 "mygo-vet" go tool mygo vet .
-launch_p1 "mygo-i18n" go tool mygo i18n check
+launch_p1 "mygo-vet" env CGO_ENABLED=0 go tool mygo vet .
+launch_p1 "mygo-i18n" env CGO_ENABLED=0 go tool mygo i18n check
 launch_p1 "pkg-vet" run_pkg_vet
 launch_p1 "check-imports" bash scripts/ci/check-imports.sh
 launch_p1 "check-theme" bash scripts/ci/check-theme-transitions.sh
 launch_p1 "check-pitfalls" bash scripts/ci/check-mygo-pitfalls.sh
 launch_p1 "check-size" bash scripts/ci/check-file-size.sh
 launch_p1 "check-layout" bash scripts/ci/check-package-layout.sh
+launch_p1 "check-concurrency" bash scripts/ci/check-app-concurrency.sh
+launch_p1 "check-concurrency-selftest" bash scripts/ci/check-app-concurrency.sh --self-test
 
 ran_sdk_gate=0
 if should_run_sdk_gate; then
@@ -157,6 +163,7 @@ if [ "$ran_sdk_gate" -eq 0 ]; then
 fi
 
 if [ "$p1_failed" -ne 0 ]; then
+	maybe_trim_go_cache
 	echo "FAIL: 阶段 1 静态门禁未通过，已快速中止（跳过后续测试）。" >&2
 	exit 1
 fi
@@ -249,6 +256,7 @@ for i in "${!p2_pids[@]}"; do
 done
 
 if [ "$p2_failed" -ne 0 ]; then
+	maybe_trim_go_cache
 	exit 1
 fi
 
@@ -257,4 +265,5 @@ if [ "$PARALLEL_WIN" -eq 0 ]; then
 	run_windows_cross
 fi
 
+maybe_trim_go_cache
 echo "ci-check: 双模块全量门禁、无头测试与 Windows 交叉编译全部通过。"

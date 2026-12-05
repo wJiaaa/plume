@@ -25,14 +25,8 @@ func (p *Plugin) CaptureFullPagePNG(ctx context.Context, snapID string) ([]byte,
 		}
 		if wv == nil {
 			// 无原生 WebView 时若已有静帧缓存则返回静帧。
-			p.hostMgr.mu.Lock()
-			var cached []byte
-			if rt := p.hostMgr.cards[snapID]; rt != nil && len(rt.posterPNG) > 0 {
-				cached = append([]byte(nil), rt.posterPNG...)
-			}
-			p.hostMgr.mu.Unlock()
-			if len(cached) > 0 {
-				return cached, nil
+			if rt := p.hostMgr.cardSnapshot(snapID); len(rt.posterPNG) > 0 {
+				return append([]byte(nil), rt.posterPNG...), nil
 			}
 			return nil, errors.New("preview: native WebView unavailable for full-page capture")
 		}
@@ -134,6 +128,10 @@ func captureWebViewFullPage(ctx context.Context, wv wvHandle) ([]byte, error) {
 }
 
 func (p *Plugin) copyFullPageAsync(snapID string, m locales.Messages) {
+	var writeClip func([]byte) error
+	if p.app != nil {
+		writeClip = p.app.Host.WriteClipboardImage
+	}
 	go func() {
 		pngBytes, err := p.CaptureFullPagePNG(p.lifeCtx(), snapID)
 		if err != nil {
@@ -144,8 +142,8 @@ func (p *Plugin) copyFullPageAsync(snapID string, m locales.Messages) {
 			}
 			return
 		}
-		if p.app != nil && p.app.WriteClipboardImage != nil {
-			if cErr := p.app.WriteClipboardImage(pngBytes); cErr != nil {
+		if writeClip != nil {
+			if cErr := writeClip(pngBytes); cErr != nil {
 				p.notifyToast(cErr.Error(), true)
 				return
 			}

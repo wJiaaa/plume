@@ -134,11 +134,11 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 	}
 	wm.CancelSession("s1")
 	a := &state.App{
-		AgentRuntime: state.AgentRuntimeState{
+		RT: &state.Runtime{
 			Wakeups: wm,
 		},
 	}
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 	if got := v.effectiveToolCallStatus("s1", &state.ToolCallEntry{Id: "call-w1", Name: "schedule_wakeup", Done: true}); got != "stopped" {
 		t.Fatalf("已取消定时唤醒应返回 stopped，got=%q", got)
 	}
@@ -149,7 +149,7 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 	// 3. 详情渲染：后台任务终态文案（在后台跑完了 / 在后台失败 / 已停止）
 	mgr := bgjobs.NewManager(nil, nil, nil)
 	defer mgr.CloseAll()
-	a.AgentRuntime.BgJobs = mgr
+	a.RT.BgJobs = mgr
 	snap, err := mgr.Launch(bgjobs.LaunchRequest{
 		SessionID:  "s1",
 		ToolCallID: "tc-bg",
@@ -180,20 +180,22 @@ func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 func TestApprovalCardUsesSyntaxHighlightedJSONForNonBashTools(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Approvals: []*state.PendingApproval{
-			{
-				Req: agent.ApprovalRequest{
-					ID:        "ap-mcp-1",
-					SessionID: "s1",
-					ToolName:  "mcp__github__create_issue",
-					Summary:   "创建 GitHub Issue",
-					Detail:    `{"repo":"plume","title":"修复渲染","labels":["ui","p1"]}`,
+		Overlays: state.OverlayUIState{
+			Approvals: []*state.PendingApproval{
+				{
+					Req: agent.ApprovalRequest{
+						ID:        "ap-mcp-1",
+						SessionID: "s1",
+						ToolName:  "mcp__github__create_issue",
+						Summary:   "创建 GitHub Issue",
+						Detail:    `{"repo":"plume","title":"修复渲染","labels":["ui","p1"]}`,
+					},
+					ExpiresAt: time.Now().Add(time.Minute),
 				},
-				ExpiresAt: time.Now().Add(time.Minute),
 			},
 		},
 	}
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"

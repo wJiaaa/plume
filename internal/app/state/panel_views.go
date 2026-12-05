@@ -100,6 +100,9 @@ type GitPanelState struct {
 	CommitBranchMenuOpen  bool
 	CommitBranchAnchor    ui.Handle
 	CommitAction          string // "", "commit", "commitAndPush", "push"
+	CommitLang            string // "", "zh-Hans", "en"
+	CommitLangMenuOpen    bool
+	CommitLangAnchor      ui.Handle
 
 	// 危险操作确认弹窗状态。
 	DiscardConfirm      *gitutil.FileChange
@@ -347,10 +350,10 @@ func (a *App) ClosePreviewTreePopovers() {
 			tab.Preview.TreeState.StopSearch()
 		}
 	}
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		closeTab(tab)
 	}
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil {
 			closeTab(pw.Tab)
 		}
@@ -360,7 +363,7 @@ func (a *App) ClosePreviewTreePopovers() {
 // HasOpenPreviewTreePopover 仅报告主窗口当前展开且激活的预览标签是否存在下拉文件树浮层，
 // 避免独立弹出窗或后台标签的弹层状态误锁死主窗口快捷键与划词交互。
 func (a *App) HasOpenPreviewTreePopover() bool {
-	if !a.PanelOpen {
+	if !a.Panels.PanelOpen {
 		return false
 	}
 	active := a.ActivePanelTab()

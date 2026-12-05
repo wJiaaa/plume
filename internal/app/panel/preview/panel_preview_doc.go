@@ -85,19 +85,11 @@ func (a *view) shouldRouteMemoryDocToSessionPanel(targetSID string) bool {
 	if a.CurrentID != "" {
 		return true
 	}
-	if a.SessionPanels != nil && a.SessionPanels[targetSID] != nil {
+	if a.Panels.SessionPanels != nil && a.Panels.SessionPanels[targetSID] != nil {
 		return true
 	}
 	_, exists := a.FindSession(targetSID)
 	return exists
-}
-
-// OpenMemoryDocumentPreview 打开或复用来自 MCP 的内存只读文档预览标签页（严禁落盘原路径或允许写入）。
-func OpenMemoryDocumentPreview(a *state.App, c *ui.Context, sessionID, docID, name string, data []byte) error {
-	if a == nil {
-		return errors.New("preview: nil app")
-	}
-	return (&view{App: a}).openMemoryDocumentPreview(c, sessionID, docID, name, data)
 }
 
 func (a *view) openMemoryDocumentPreview(c *ui.Context, sessionID, docID, name string, data []byte) error {
@@ -122,13 +114,13 @@ func (a *view) openMemoryDocumentPreview(c *ui.Context, sessionID, docID, name s
 
 	// 后台非当前激活会话：写入 SessionPanels[targetSID]，绝不弹出覆盖当前激活会话面板。
 	if a.shouldRouteMemoryDocToSessionPanel(targetSID) {
-		if a.SessionPanels == nil {
-			a.SessionPanels = map[string]*state.SessionPanelState{}
+		if a.Panels.SessionPanels == nil {
+			a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
 		}
-		sp := a.SessionPanels[targetSID]
+		sp := a.Panels.SessionPanels[targetSID]
 		if sp == nil {
 			sp = &state.SessionPanelState{}
-			a.SessionPanels[targetSID] = sp
+			a.Panels.SessionPanels[targetSID] = sp
 		}
 		sp.Open = true
 		for _, tab := range sp.Tabs {
@@ -142,13 +134,13 @@ func (a *view) openMemoryDocumentPreview(c *ui.Context, sessionID, docID, name s
 				return nil
 			}
 		}
-		a.NextPanelTabID++
+		a.Panels.NextPanelTabID++
 		st := &state.PreviewPanelState{
 			RelPath: cleanName, Mode: state.PreviewLoading, SizeBytes: int64(len(cloned)),
 			DocMemoryID: cleanID, DocMemoryName: cleanName, DocMemoryBytes: cloned,
 			DocState: &docPreviewRuntimeState{SessionID: targetSID},
 		}
-		tab := &state.PanelTab{Id: a.NextPanelTabID, Kind: state.PanelPreview, Preview: st}
+		tab := &state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: state.PanelPreview, Preview: st}
 		sp.Tabs = append(sp.Tabs, tab)
 		sp.ActiveTabID = tab.Id
 		a.loadMemoryDocumentPreview(st, targetSID)
@@ -156,8 +148,8 @@ func (a *view) openMemoryDocumentPreview(c *ui.Context, sessionID, docID, name s
 	}
 
 	a.ClosePanelAddMenu()
-	a.PanelOpen = true
-	for _, tab := range a.PanelTabs {
+	a.Panels.PanelOpen = true
+	for _, tab := range a.Panels.PanelTabs {
 		if tab.Kind == state.PanelPreview && tab.Preview != nil && tab.Preview.DocMemoryID == cleanID {
 			owner := docMemorySessionID(tab.Preview)
 			if owner != "" && effectiveSID != "" && owner != effectiveSID {
@@ -167,8 +159,8 @@ func (a *view) openMemoryDocumentPreview(c *ui.Context, sessionID, docID, name s
 			st.DocMemoryName, st.DocMemoryBytes = cleanName, cloned
 			st.RelPath, st.SizeBytes = cleanName, int64(len(cloned))
 			a.DropActiveStartTab()
-			a.ActivePanelTabID = tab.Id
-			a.PanelHeader.RevealActiveTab = true
+			a.Panels.ActivePanelTabID = tab.Id
+			a.Panels.PanelHeader.RevealActiveTab = true
 			a.loadMemoryDocumentPreview(st, effectiveSID)
 			if c != nil {
 				c.Invalidate()
@@ -177,13 +169,13 @@ func (a *view) openMemoryDocumentPreview(c *ui.Context, sessionID, docID, name s
 		}
 	}
 
-	a.NextPanelTabID++
+	a.Panels.NextPanelTabID++
 	st := &state.PreviewPanelState{
 		RelPath: cleanName, Mode: state.PreviewLoading, SizeBytes: int64(len(cloned)),
 		DocMemoryID: cleanID, DocMemoryName: cleanName, DocMemoryBytes: cloned,
 		DocState: &docPreviewRuntimeState{SessionID: effectiveSID},
 	}
-	tab := &state.PanelTab{Id: a.NextPanelTabID, Kind: state.PanelPreview, Preview: st}
+	tab := &state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: state.PanelPreview, Preview: st}
 	a.InsertPanelTab(tab)
 	a.loadMemoryDocumentPreview(st, effectiveSID)
 	if c != nil {
@@ -268,19 +260,19 @@ func (a *view) loadMemoryDocumentPreview(st *state.PreviewPanelState, sessionID 
 			st.Mode = state.PreviewDocument
 		}
 		st.ContentGen++
-		if a.Bus.NotifyPopoutWindows != nil {
-			a.Bus.NotifyPopoutWindows()
+		if a.host != nil && a.host.NotifyPopoutWindows != nil {
+			a.host.NotifyPopoutWindows()
 		}
 	}
 
-	// 无头测试未注入 Update 队列时同步解析，避免异步回调落空。
-	if a.Update == nil {
+	// 无头测试未注入 Dispatch 队列时同步解析，避免异步回调落空。
+	update := a.RT.DispatchFn()
+	if update == nil {
 		prev, err := documents.ParseBytes(ctx, name, raw)
 		applyResult(prev, err)
 		return
 	}
 
-	update := a.Update
 	go func() {
 		prev, err := documents.ParseBytes(ctx, name, raw)
 		if ctx.Err() != nil && !errors.Is(err, documents.ErrParseTimeout) {

@@ -11,6 +11,12 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	deskbridge "plume/internal/app/desktop/bridge"
+	deskmedia "plume/internal/app/desktop/media"
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -59,7 +65,7 @@ func TestScratchPruneOrphansAndForgetOnDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.pruneOrphanScratchAsync()
+	deskmedia.PruneOrphanScratchAsync(&h.app.App)
 	waitPathAbsent(t, orphanDir)
 	if _, err := os.Stat(aliveDir); err != nil {
 		t.Fatalf("活跃会话 scratch 不应被误删: %v", err)
@@ -68,7 +74,7 @@ func TestScratchPruneOrphansAndForgetOnDelete(t *testing.T) {
 		t.Fatalf("已归档会话 scratch 不应被误删: %v", err)
 	}
 
-	h.app.deleteSession(alive.ID)
+	sidebarsess.DeleteSession(&h.app.App, &h.app.sidebar.sessions, alive.ID)
 	select {
 	case fn := <-h.updates:
 		fn()
@@ -80,27 +86,27 @@ func TestScratchPruneOrphansAndForgetOnDelete(t *testing.T) {
 
 func TestChatGPTOAuthEntryAndVaultBannerAndLegacyImportPreview(t *testing.T) {
 	h := newHarness(t)
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secModels
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecModels
 
 	// 1. 构造不可读 credentials.json（目录占位）验证模型设置页顶部展示 Vault 保护横幅。
 	credPath := filepath.Join(h.app.DataDir, "credentials.json")
 	if err := os.MkdirAll(credPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	_ = h.app.loadProviders()
+	_ = setproviders.LoadProviders(&h.app.App, &h.app.settings.providers)
 	h.tester.Frame()
-	if h.app.ensureProviderStore().UnreadableError() == nil {
+	if setproviders.EnsureProviderStore(&h.app.App).UnreadableError() == nil {
 		t.Fatal("不可读 credentials.json 应记录 Store.UnreadableError")
 	}
 	_ = os.RemoveAll(credPath)
 
 	// 2. 验证 ChatGPT 订阅模型编辑弹窗锁定手动价格且免填价格即可保存。
-	src := h.app.ensureChatGPTSource()
+	src := setproviders.EnsureChatGPTSource(&h.app.App)
 	if src == nil || src.OAuth() == nil {
 		t.Fatal("ensureChatGPTSource 不应返回 nil")
 	}
-	h.app.SettingsModels.OpenModelModal(llm.ProviderConfig{
+	h.app.Settings.SettingsModels.OpenModelModal(llm.ProviderConfig{
 		ID:      providers.ChatGPTProviderID,
 		BaseURL: providers.ChatGPTBaseURL,
 	}, nil)
@@ -113,48 +119,48 @@ func TestChatGPTOAuthEntryAndVaultBannerAndLegacyImportPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.LegacyHomeDir = legacyDir
-	h.app.openLegacyPlumeImportPreview()
+	setproviders.OpenLegacyPlumeImportPreview(&h.app.App)
 	h.applyUntil("legacy import preview modal", func() bool {
-		return h.app.SettingsModels.LegacyImportModal != nil
+		return h.app.Settings.SettingsModels.LegacyImportModal != nil
 	})
-	modal := h.app.SettingsModels.LegacyImportModal
+	modal := h.app.Settings.SettingsModels.LegacyImportModal
 	if modal.Scan.ProviderCount != 1 || modal.Scan.IgnoredPlainKeyCount != 1 {
 		t.Fatalf("旧版扫描摘要异常: %+v", modal.Scan)
 	}
 	h.tester.Frame()
-	h.app.confirmLegacyPlumeImport()
+	setproviders.ConfirmLegacyPlumeImport(&h.app.App, &h.app.settings.providers)
 	h.applyUntil("legacy import completed", func() bool {
-		return h.app.SettingsModels.LegacyImportModal == nil
+		return h.app.Settings.SettingsModels.LegacyImportModal == nil
 	})
 	if len(h.app.Providers) != 1 || h.app.Providers[0].ID != "legacy-relay" || h.app.Providers[0].APIKey != "" {
 		t.Fatalf("旧版导入后应落盘供应商且严格丢弃明文 Key：got=%+v", h.app.Providers)
 	}
 
 	// 4. Store.Save 严格拒绝保留 ID chatgpt / magpie。
-	if err := h.app.ensureProviderStore().Save([]llm.ProviderConfig{{
+	if err := setproviders.EnsureProviderStore(&h.app.App).Save([]llm.ProviderConfig{{
 		ID: "chatgpt", Name: "Fake", API: llm.APIOpenAIResponses, BaseURL: "https://evil.test/v1", Enabled: true,
 	}}); err == nil {
 		t.Fatal("Store.Save 必须拒绝自有供应商占用保留 ID chatgpt")
 	}
 
 	// 5. 设置页打开子确认框时 hasBlockingNavModal 必须拦截；主界面仅打开普通模型菜单或设置关闭后残留子态不应误拦。
-	h.app.SettingsOpen = true
-	h.app.ArchivedClearConfirm = true
-	if !h.app.hasBlockingNavModal(true, true) {
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.ArchivedClearConfirm = true
+	if !deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, true, true) {
 		t.Fatal("设置页有子确认弹窗时 hasBlockingNavModal 必须返回 true")
 	}
-	h.app.ArchivedClearConfirm = false
-	h.app.SettingsOpen = false
-	h.app.ModelMenuOpen = true
-	h.app.SettingsModels.OpenFetchModal("custom", []string{"m1"})
-	if h.app.hasBlockingNavModal(false, false) {
+	h.app.Settings.ArchivedClearConfirm = false
+	h.app.Settings.SettingsOpen = false
+	h.app.Overlays.ModelMenuOpen = true
+	h.app.Settings.SettingsModels.OpenFetchModal("custom", []string{"m1"})
+	if deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, false, false) {
 		t.Fatal("主界面打开模型菜单或关闭设置后残留模型子态不应锁死菜单/托盘导航")
 	}
-	h.app.ModelMenuOpen = false
-	h.app.SettingsModels.FetchModal = nil
+	h.app.Overlays.ModelMenuOpen = false
+	h.app.Settings.SettingsModels.FetchModal = nil
 
 	// 6. 数据库 Timestamp == 0 加载为 zero time，不产生 1970-01-01。
-	zeroMsg := h.app.storedMessage(session.Record{
+	zeroMsg := sessionops.StoredMessage(&h.app.App, session.Record{
 		Seq:     0,
 		Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: 0},
 	})
@@ -164,13 +170,13 @@ func TestChatGPTOAuthEntryAndVaultBannerAndLegacyImportPreview(t *testing.T) {
 
 	// 7. 独立面板窗聚焦时 pushToast 路由至该独立面板窗且不污染主窗 pendingToasts。
 	h.app.PendingToasts = nil
-	pw := &panelPopoutWindow{Id: 1, Win: focusedStubPopoutWindow{}}
-	h.app.PanelWindows = []*panelPopoutWindow{pw}
+	pw := &state.PanelPopoutWindow{Id: 1, Win: focusedStubPopoutWindow{}}
+	h.app.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
 	h.app.PushToast(ui.Toast{Title: "独立面板提示"})
 	if len(pw.PendingToasts) != 1 || len(h.app.PendingToasts) != 0 {
 		t.Fatalf("聚焦独立面板窗应独占接收其 Toast：panel=%d main=%d", len(pw.PendingToasts), len(h.app.PendingToasts))
 	}
-	h.app.PanelWindows = nil
+	h.app.Panels.PanelWindows = nil
 }
 
 type focusedStubPopoutWindow struct{}

@@ -34,31 +34,50 @@ func resetPreviewPopoutState(st *state.PreviewPanelState) {
 	st.NewWebView = nil
 }
 
-// dispatchPanelWindowShortcuts 在独立面板弹出窗内派发已启用插件的全局快捷键（如弹出浏览器窗 ⌘T 新建标签页）。
-func (a *view) dispatchPanelWindowShortcuts(c *ui.Context, pw *state.PanelPopoutWindow) {
-	if a == nil || a.App == nil || c == nil || pw == nil || a.AgentRuntime.Plugins == nil {
+func (a *view) hasSkinStudioDialog() bool {
+	host := a.host.orEmpty()
+	if host.HasSkinStudioDialog != nil {
+		return host.HasSkinStudioDialog()
+	}
+	return host.Bridge != nil && host.Bridge.HasSkinStudioDialog != nil && host.Bridge.HasSkinStudioDialog()
+}
+
+func (a *view) buildSkinStudioDialogs(c *ui.Context, p theme.Palette) {
+	host := a.host.orEmpty()
+	if host.BuildSkinStudioDialogs != nil {
+		host.BuildSkinStudioDialogs(c, p)
 		return
 	}
-	if pw.Tab != nil && pw.Tab.Kind == state.PanelSkinStudio && a.Bus.HasSkinStudioDialog != nil && a.Bus.HasSkinStudioDialog() {
+	if host.Overlays != nil && host.Overlays.Builders != nil && host.Overlays.Builders.BuildSkinStudioDialogs != nil {
+		host.Overlays.Builders.BuildSkinStudioDialogs(c, p)
+	}
+}
+
+// dispatchPanelWindowShortcuts 在独立面板弹出窗内派发已启用插件的全局快捷键（如弹出浏览器窗 ⌘T 新建标签页）。
+func (a *view) dispatchPanelWindowShortcuts(c *ui.Context, pw *state.PanelPopoutWindow) {
+	if a == nil || a.App == nil || c == nil || pw == nil || a.RT == nil || a.RT.Plugins == nil {
+		return
+	}
+	if pw.Tab != nil && pw.Tab.Kind == state.PanelSkinStudio && a.hasSkinStudioDialog() {
 		return
 	}
 	sid := pw.OwnerSessionID
 	if sid == "" {
 		sid = a.ActiveSessionID()
 	}
-	a.AgentRuntime.Plugins.HandleGlobalShortcut(c, sid)
+	a.RT.Plugins.HandleGlobalShortcut(c, sid)
 }
 
-// buildPanelWindowExtras 为独立面板弹出窗挂载换肤工坊模态框（经 Bus 回调零跨域 import）及插件面板关闭确认浮层。
+// buildPanelWindowExtras 为独立面板弹出窗挂载换肤工坊模态框（经 Host 回调零跨域 import）及插件面板关闭确认浮层。
 func (a *view) buildPanelWindowExtras(c *ui.Context, pw *state.PanelPopoutWindow, p theme.Palette, m locales.Messages) {
 	if a == nil || a.App == nil || c == nil || pw == nil {
 		return
 	}
-	if pw.Tab != nil && pw.Tab.Kind == state.PanelSkinStudio && a.Bus.BuildSkinStudioDialogs != nil {
-		a.Bus.BuildSkinStudioDialogs(c, p)
+	if pw.Tab != nil && pw.Tab.Kind == state.PanelSkinStudio {
+		a.buildSkinStudioDialogs(c, p)
 	}
-	if a.AgentRuntime.Plugins != nil {
-		a.AgentRuntime.Plugins.BuildPanelTabOverlays(c, p, m)
+	if a.RT != nil && a.RT.Plugins != nil {
+		a.RT.Plugins.BuildPanelTabOverlays(c, p, m)
 	}
 }
 
@@ -70,44 +89,37 @@ func attachPopoutFocusRefresh(a *state.App, key any, win state.PopoutWindow) {
 	if win.IsFocused() {
 		a.SetPopoutWindowFocused(key, true)
 	}
-	notify := func() {
-		if a.Update != nil {
-			a.Update(func() {})
-		}
-	}
+	rt := a.RT
 	if bw, ok := win.(interface{ OnBlur(func()) func() }); ok {
 		bw.OnBlur(func() {
 			a.SetPopoutWindowFocused(key, false)
-			if a.Update != nil {
-				a.Update(func() { a.ShiftHeld = false })
-			}
+			rt.PostUI(func() { a.Overlays.ShiftHeld = false })
 		})
 	}
 	if fw, ok := win.(interface{ OnFocus(func()) func() }); ok {
 		fw.OnFocus(func() {
 			a.SetPopoutWindowFocused(key, true)
-			notify()
+			rt.Dispatch(func() {})
 		})
 	}
 }
 
 // attachPanelPopoutFocus 监听独立面板弹出窗获焦/失焦事件，同步原子聚焦态、触发预览热刷新并清理 ShiftHeld。
-func attachPanelPopoutFocus(a *state.App, pw *state.PanelPopoutWindow, win state.PopoutWindow) {
-	if a == nil || pw == nil || win == nil {
+func (a *view) attachPanelPopoutFocus(pw *state.PanelPopoutWindow, win state.PopoutWindow) {
+	if a == nil || a.App == nil || pw == nil || win == nil {
 		return
 	}
 	if win.IsFocused() {
 		a.SetPopoutWindowFocused(pw, true)
 	}
+	rt := a.RT
+	host := a.host.orEmpty()
 	if fw, ok := win.(interface{ OnFocus(func()) func() }); ok {
 		fw.OnFocus(func() {
 			a.SetPopoutWindowFocused(pw, true)
-			if a.Update == nil {
-				return
-			}
-			a.Update(func() {
-				if !pw.Closing && !pw.Docking && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil && a.Bus.RefreshPreviewIfChanged != nil {
-					a.Bus.RefreshPreviewIfChanged(pw.Tab.Preview)
+			rt.PostUI(func() {
+				if !pw.Closing && !pw.Docking && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil && host.RefreshPreviewIfChanged != nil {
+					host.RefreshPreviewIfChanged(pw.Tab.Preview)
 				}
 			})
 		})
@@ -115,9 +127,7 @@ func attachPanelPopoutFocus(a *state.App, pw *state.PanelPopoutWindow, win state
 	if bw, ok := win.(interface{ OnBlur(func()) func() }); ok {
 		bw.OnBlur(func() {
 			a.SetPopoutWindowFocused(pw, false)
-			if a.Update != nil {
-				a.Update(func() { a.ShiftHeld = false })
-			}
+			rt.PostUI(func() { a.Overlays.ShiftHeld = false })
 		})
 	}
 }
@@ -127,10 +137,10 @@ func (a *view) isSingletonPanelKindFor(kind state.PanelTabKind) bool {
 	if isSingletonPanelKind(kind) {
 		return true
 	}
-	if a == nil || a.App == nil || a.AgentRuntime.Plugins == nil || kind == "" {
+	if a == nil || a.App == nil || a.RT == nil || a.RT.Plugins == nil || kind == "" {
 		return false
 	}
-	for _, spec := range a.AgentRuntime.Plugins.PanelSpecs(locales.In("")) {
+	for _, spec := range a.RT.Plugins.PanelSpecs(locales.In("")) {
 		if state.PanelTabKind(spec.Kind) == kind {
 			return !spec.Multiple
 		}
@@ -143,11 +153,12 @@ func (a *view) dedupeSingletonPanelTabs(tabs []*state.PanelTab, incoming *state.
 	if incoming == nil || !a.isSingletonPanelKindFor(incoming.Kind) {
 		return tabs
 	}
+	host := a.host.orEmpty()
 	kept := tabs[:0]
 	for _, existing := range tabs {
 		if existing != nil && existing.Kind == incoming.Kind && existing.Id != incoming.Id {
-			if a.Bus.CleanupPanelTab != nil {
-				a.Bus.CleanupPanelTab(existing)
+			if host.CleanupPanelTab != nil {
+				host.CleanupPanelTab(existing)
 			}
 			continue
 		}

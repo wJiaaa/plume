@@ -83,7 +83,7 @@ func (a *view) buildPreviewHeader(c *ui.Context, tab *state.PanelTab, st *state.
 		baseName = st.RelPath
 	}
 	look := icons.FileLookFor(baseName, false, false)
-	canPickTree := len(roots) > 0 && a.Bus.BuildPreviewFileTree != nil && a.Bus.PreparePreviewFileTree != nil
+	canPickTree := len(roots) > 0 && a.host.BuildPreviewFileTree != nil && a.host.PreparePreviewFileTree != nil
 	if st.TreePopoverOpen && (!canPickTree || st.TreeState == nil) {
 		st.TreePopoverOpen = false
 		if st.TreeState != nil {
@@ -147,7 +147,7 @@ func (a *view) buildPreviewHeader(c *ui.Context, tab *state.PanelTab, st *state.
 				ShrinkZero: true,
 				OnClick: func() {
 					st.ShowSource = !st.ShowSource
-					a.Bus.SyncCurrentSessionPanelPersistence()
+					a.host.SyncCurrentSessionPanelPersistence()
 				},
 			})
 		}
@@ -168,7 +168,7 @@ func (a *view) buildPreviewHeader(c *ui.Context, tab *state.PanelTab, st *state.
 					if st.Ed != nil {
 						st.Ed.SoftWrap = st.Wrap
 					}
-					a.Bus.SyncCurrentSessionPanelPersistence()
+					a.host.SyncCurrentSessionPanelPersistence()
 				},
 			})
 		}
@@ -240,8 +240,8 @@ func (a *view) openPreviewExternally(st *state.PreviewPanelState) {
 		}
 	}
 	var err error
-	if a.OpenPathFn != nil {
-		err = a.OpenPathFn(st.Path)
+	if a.Host.OpenPathFn != nil {
+		err = a.Host.OpenPathFn(st.Path)
 	} else {
 		err = mygo.Shell.OpenPath(st.Path)
 	}
@@ -270,8 +270,8 @@ func (a *view) togglePreviewFileTree(tab *state.PanelTab, st *state.PreviewPanel
 	if st.TreeState == nil {
 		st.TreeState = &state.FilesPanelState{}
 	}
-	if a.Bus.PreparePreviewFileTree != nil {
-		a.Bus.PreparePreviewFileTree(st.TreeState, cwd, extra, st.Path)
+	if a.host.PreparePreviewFileTree != nil {
+		a.host.PreparePreviewFileTree(st.TreeState, cwd, extra, st.Path)
 	}
 	st.TreePopoverOpen = true
 }
@@ -327,7 +327,7 @@ func (a *view) buildPreviewFileTreePopover(c *ui.Context, tab *state.PanelTab, s
 			})
 		},
 		Body: func(_ ui.Element) {
-			a.Bus.BuildPreviewFileTree(c, fmt.Sprintf("prev-tree-%d", tab.Id), treeSt, st.Path, func(picked string) {
+			a.host.BuildPreviewFileTree(c, fmt.Sprintf("prev-tree-%d", tab.Id), treeSt, st.Path, func(picked string) {
 				closeTree()
 				a.pickPreviewFileFromTree(c, tab, st, picked)
 			}, p)
@@ -341,7 +341,7 @@ func (a *view) pickPreviewFileFromTree(c *ui.Context, tab *state.PanelTab, st *s
 		return
 	}
 	// 独立弹出窗口内点击下拉树文件时原地切换当前窗口预览，避免把文件切去主窗口。
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && pw.Tab == tab {
 			if filepath.Clean(st.Path) == clean && st.Mode != state.PreviewError {
 				if st.Mode == state.PreviewLoading && !st.Loading {
@@ -368,8 +368,8 @@ func (a *view) pickPreviewFileFromTree(c *ui.Context, tab *state.PanelTab, st *s
 			if setter, ok := pw.Win.(interface{ SetTitle(string) }); ok {
 				setter.SetTitle(filepath.Base(clean) + " — Plume")
 			}
-			if a.Bus.NotifyPopoutWindows != nil {
-				a.Bus.NotifyPopoutWindows()
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
 			}
 			if c != nil {
 				c.Invalidate()

@@ -121,6 +121,9 @@ type DismissedStore struct {
 	mu       sync.RWMutex
 	order    []string
 	set      map[string]struct{}
+	version  uint64
+	notifyMu sync.Mutex
+	notified uint64
 	onChange func(ids []string)
 }
 
@@ -152,9 +155,10 @@ func (s *DismissedStore) Load(ids []string) {
 		s.order = append(s.order, id)
 	}
 	s.trimLocked()
+	s.version++
 }
 
-// Add 将建议卡 ID 加入已忽略集合；超限按 FIFO 淘汰最旧项，有变更时触发 onChange。
+// Add 将建议卡 ID 加入已忽略集合；超限按 FIFO 淘汰最旧项，有变更时按单调版本串行触发 onChange，杜绝旧快照反覆写新集合。
 func (s *DismissedStore) Add(id string) bool {
 	if s == nil {
 		return false
@@ -171,11 +175,23 @@ func (s *DismissedStore) Add(id string) bool {
 	s.set[id] = struct{}{}
 	s.order = append(s.order, id)
 	s.trimLocked()
-	snap := append([]string(nil), s.order...)
+	s.version++
+	targetVer := s.version
 	cb := s.onChange
 	s.mu.Unlock()
 	if cb != nil {
-		cb(snap)
+		s.notifyMu.Lock()
+		if targetVer > s.notified {
+			s.mu.RLock()
+			latestVer := s.version
+			snap := append([]string(nil), s.order...)
+			s.mu.RUnlock()
+			if latestVer > s.notified {
+				s.notified = latestVer
+				cb(snap)
+			}
+		}
+		s.notifyMu.Unlock()
 	}
 	return true
 }

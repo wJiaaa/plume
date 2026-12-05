@@ -30,7 +30,7 @@ func ActiveHumanRequestKindForSession(a *state.App, sessionID string) statewf.Hu
 	if a == nil {
 		return ""
 	}
-	for _, pa := range a.Approvals {
+	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
 			if pa.Kind == "" {
 				return statewf.RequestKindApproval
@@ -57,12 +57,12 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 	if active := a.AgentRuntime.Elicitation.Active; active != nil && active.SessionID == a.CurrentID {
 		return true
 	}
-	for _, pa := range a.Approvals {
+	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
 			if pa.Kind == statewf.RequestKindPlan {
 				return true
 			}
-			if pa.Req.ID != "" && pa.Req.ID == a.CollapsedApprovalID {
+			if pa.Req.ID != "" && pa.Req.ID == a.Overlays.CollapsedApprovalID {
 				return false
 			}
 			return pa.Kind == statewf.RequestKindQuestion
@@ -111,7 +111,7 @@ func (a *view) buildAskUserCardFor(c *ui.Context, cp *state.ChatPane, pa *state.
 	isMulti := ap.SelectionMode == "multi"
 
 	submitAnswer := func() {
-		if pa.Answering || a.Bus.ResolveAskUser == nil {
+		if pa.Answering || a.host.ResolveAskUser == nil {
 			return
 		}
 		if isMulti {
@@ -127,7 +127,7 @@ func (a *view) buildAskUserCardFor(c *ui.Context, cp *state.ChatPane, pa *state.
 			if len(vals) == 0 {
 				return
 			}
-			a.Bus.ResolveAskUser(reqID, statewf.AskUserReply{Answer: vals})
+			a.host.ResolveAskUser(reqID, statewf.AskUserReply{Answer: vals})
 			return
 		}
 		if st.customOn {
@@ -135,12 +135,12 @@ func (a *view) buildAskUserCardFor(c *ui.Context, cp *state.ChatPane, pa *state.
 			if t == "" {
 				return
 			}
-			a.Bus.ResolveAskUser(reqID, statewf.AskUserReply{Answer: t})
+			a.host.ResolveAskUser(reqID, statewf.AskUserReply{Answer: t})
 			return
 		}
 		for i, opt := range ap.Options {
 			if st.selected[i] {
-				a.Bus.ResolveAskUser(reqID, statewf.AskUserReply{Answer: opt.Label})
+				a.host.ResolveAskUser(reqID, statewf.AskUserReply{Answer: opt.Label})
 				return
 			}
 		}
@@ -173,11 +173,11 @@ func (a *view) buildAskUserCardFor(c *ui.Context, cp *state.ChatPane, pa *state.
 			if customFocused {
 				// 经 FocusBind 置零真正清空 rt.focused 退出编辑，下一帧即可恢复 1–9 选择或再次 Esc 跳过。
 				st.focusTarget = ""
-			} else if a.Bus.ResolveAskUser != nil {
+			} else if a.host.ResolveAskUser != nil {
 				if ap.AllowSkip {
-					a.Bus.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
+					a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
 				} else {
-					a.Bus.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
+					a.host.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
 				}
 			}
 		} else if !customFocused && c.Shortcut(0, ui.KeyEnter) {
@@ -340,15 +340,15 @@ func (a *view) buildAskFooter(c *ui.Context, cp *state.ChatPane, reqID string, p
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			if ap.AllowSkip {
 				a.approvalButton(c, paneScopedKey(cp, "ask-skip-"+reqID), icons.SkipForward, m.AskUserSkipButton(), "", false, pa.Answering, p, func() {
-					if a.Bus.ResolveAskUser != nil {
-						a.Bus.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
+					if a.host.ResolveAskUser != nil {
+						a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
 					}
 				})
 			}
 			ui.Spacer(c)
 			a.approvalButton(c, paneScopedKey(cp, "ask-decline-"+reqID), icons.Close, m.AskUserDismissButton(), "", false, pa.Answering, p, func() {
-				if a.Bus.ResolveAskUser != nil {
-					a.Bus.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
+				if a.host.ResolveAskUser != nil {
+					a.host.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
 				}
 			})
 			a.approvalButton(c, paneScopedKey(cp, "ask-submit-"+reqID), icons.Check, submitLabel, "", true, pa.Answering || !canSubmit, p, submitAnswer)

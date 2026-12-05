@@ -40,7 +40,6 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 	st := p.settings.Get()
 	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
 
-	p.uiMu.Lock()
 	if !p.settingsUI.customInit {
 		p.settingsUI.customDraft = st.CustomSearchURL
 		p.settingsUI.customInit = true
@@ -50,7 +49,6 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 	bmTitle := p.settingsUI.newBookmarkTitle
 	bmURL := p.settingsUI.newBookmarkURL
 	bmErr := p.settingsUI.bookmarkErr
-	p.uiMu.Unlock()
 
 	ui.Column(c.Key("browser-settings-root")).FillWidth().Gap(theme.Space16).Children(func() {
 		// 1. 默认打开链接分流开关。
@@ -82,9 +80,7 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 					Open:   engineOpen,
 					Anchor: &p.settingsUI.engineAnchor,
 					OnClick: func() {
-						p.uiMu.Lock()
 						p.settingsUI.engineMenuOpen = !p.settingsUI.engineMenuOpen
-						p.uiMu.Unlock()
 						c.Invalidate()
 					},
 				})
@@ -106,9 +102,7 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 					},
 				})
 				if cd != customDraft {
-					p.uiMu.Lock()
 					p.settingsUI.customDraft = cd
-					p.uiMu.Unlock()
 					_, _ = p.settings.Update(func(s *domain.Settings) { s.CustomSearchURL = cd })
 				}
 			}
@@ -141,32 +135,24 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 					Tone: action.ToneOutline, Size: action.SizeSM,
 					OnClick: func() {
 						if _, err := domain.ResolveTarget(uDraft, domain.PolicyOptions{}); err != nil {
-							p.uiMu.Lock()
 							p.settingsUI.bookmarkErr = err.Error()
-							p.uiMu.Unlock()
 							c.Invalidate()
 							return
 						}
 						if _, err := p.settings.AddBookmark(tDraft, uDraft); err != nil {
-							p.uiMu.Lock()
 							p.settingsUI.bookmarkErr = err.Error()
-							p.uiMu.Unlock()
 						} else {
-							p.uiMu.Lock()
 							p.settingsUI.newBookmarkTitle = ""
 							p.settingsUI.newBookmarkURL = ""
 							p.settingsUI.bookmarkErr = ""
-							p.uiMu.Unlock()
 						}
 						c.Invalidate()
 					},
 				})
 			})
 			if tDraft != bmTitle || uDraft != bmURL {
-				p.uiMu.Lock()
 				p.settingsUI.newBookmarkTitle = tDraft
 				p.settingsUI.newBookmarkURL = uDraft
-				p.uiMu.Unlock()
 			}
 			if bmErr != "" {
 				ui.Text(c, bmErr).FontSize(theme.FontCaption).TextColor(pal.Danger)
@@ -262,9 +248,7 @@ func (p *Plugin) buildChromeSyncSettingsCard(c *ui.Context, pal theme.Palette, m
 				Key: "browser-clear-data-btn", Label: m.BrowserSettingsClearDataBtn(),
 				Icon: icons.Trash2, Tone: action.ToneDangerOutline, Size: action.SizeSM,
 				OnClick: func() {
-					p.uiMu.Lock()
 					p.settingsUI.clearConfirmOpen = true
-					p.uiMu.Unlock()
 					c.Invalidate()
 				},
 			})
@@ -280,23 +264,17 @@ func (p *Plugin) buildSettingsCard(c *ui.Context, pal theme.Palette, key string,
 // --- SettingsOverlayContributor ---
 
 func (p *Plugin) HasSettingsOverlay() bool {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
 	return p.settingsUI.engineMenuOpen || p.settingsUI.clearConfirmOpen
 }
 
 func (p *Plugin) ResetSettingsOverlays() {
-	p.uiMu.Lock()
 	p.settingsUI.engineMenuOpen = false
 	p.settingsUI.clearConfirmOpen = false
-	p.uiMu.Unlock()
 }
 
 func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	p.uiMu.Lock()
 	engOpen := p.settingsUI.engineMenuOpen
 	clearOpen := p.settingsUI.clearConfirmOpen
-	p.uiMu.Unlock()
 	curEngine := p.settings.Get().SearchEngine
 
 	if engOpen {
@@ -305,9 +283,7 @@ func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m local
 			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 180, HandleEscape: true,
 			Label: m.BrowserSettingsSearchEngineTitle(),
 			OnClose: func() {
-				p.uiMu.Lock()
 				p.settingsUI.engineMenuOpen = false
-				p.uiMu.Unlock()
 				c.Invalidate()
 			},
 			Body: func(_ ui.Element) {
@@ -317,9 +293,7 @@ func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m local
 						Key: "browser-eng-" + id, Title: eng.Name, Selected: curEngine == id,
 						OnClick: func() {
 							_, _ = p.settings.Update(func(s *domain.Settings) { s.SearchEngine = id })
-							p.uiMu.Lock()
 							p.settingsUI.engineMenuOpen = false
-							p.uiMu.Unlock()
 							c.Invalidate()
 						},
 					})
@@ -328,9 +302,7 @@ func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m local
 					Key: "browser-eng-custom", Title: "Custom URL", Selected: curEngine == "custom",
 					OnClick: func() {
 						_, _ = p.settings.Update(func(s *domain.Settings) { s.SearchEngine = "custom" })
-						p.uiMu.Lock()
 						p.settingsUI.engineMenuOpen = false
-						p.uiMu.Unlock()
 						c.Invalidate()
 					},
 				})
@@ -352,15 +324,11 @@ func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m local
 			ConfirmLabel: m.BrowserSettingsClearDataConfirmOk(),
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
-				p.uiMu.Lock()
 				p.settingsUI.clearConfirmOpen = false
-				p.uiMu.Unlock()
 				c.Invalidate()
 			},
 			OnConfirm: func() {
-				p.uiMu.Lock()
 				p.settingsUI.clearConfirmOpen = false
-				p.uiMu.Unlock()
 				if err := p.driver.ClearSiteData(); err != nil {
 					p.notifyToast(err.Error(), true)
 				} else {

@@ -6,7 +6,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -288,19 +287,19 @@ func (a *view) syncGitPanelAndWorkspace(st *state.GitPanelState) {
 		return
 	}
 	a.refreshGitPanel(st)
-	a.Bus.NotifyPopoutWindows()
+	a.host.NotifyPopoutWindows()
 }
 
 func (a *view) isTrackedGitPanelState(target *state.GitPanelState) bool {
-	if target == a.EnvCommitState {
+	if target == a.Workspace.EnvCommitState {
 		return true
 	}
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		if tab != nil && tab.Git == target {
 			return true
 		}
 	}
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && pw.Tab != nil && pw.Tab.Git == target {
 			return true
 		}
@@ -318,29 +317,29 @@ func (a *view) syncAfterEnvOrPanelGitMutation(cwd string) {
 	if st, ok := a.cachedGitStatusFor(cwd); ok && st != nil {
 		root = st.Root
 	}
-	if a.Bus.RefreshGitStatusFor != nil {
-		a.Bus.RefreshGitStatusFor(cwd, true)
+	if a.host.RefreshGitStatusFor != nil {
+		a.host.RefreshGitStatusFor(cwd, true)
 	}
-	if a.Bus.LoadBranchesFor != nil {
-		a.Bus.LoadBranchesFor(cwd)
+	if a.host.LoadBranchesFor != nil {
+		a.host.LoadBranchesFor(cwd)
 	}
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		if tab != nil && tab.Kind == state.PanelGit && tab.Git != nil && sameGitScope(tab.Git.Cwd, tab.Git.Status.Root, cwd, root) {
 			a.refreshGitPanel(tab.Git)
 		}
 	}
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelGit && pw.Tab.Git != nil &&
 			sameGitScope(pw.Tab.Git.Cwd, pw.Tab.Git.Status.Root, cwd, root) {
 			a.refreshGitPanel(pw.Tab.Git)
 		}
 	}
-	if a.EnvCommitState != nil && a.EnvCommitState.CommitDialogOpen &&
-		sameGitScope(a.EnvCommitState.Cwd, a.EnvCommitState.Status.Root, cwd, root) {
-		a.refreshGitPanel(a.EnvCommitState)
+	if a.Workspace.EnvCommitState != nil && a.Workspace.EnvCommitState.CommitDialogOpen &&
+		sameGitScope(a.Workspace.EnvCommitState.Cwd, a.Workspace.EnvCommitState.Status.Root, cwd, root) {
+		a.refreshGitPanel(a.Workspace.EnvCommitState)
 	}
-	if a.Bus.NotifyPopoutWindows != nil {
-		a.Bus.NotifyPopoutWindows()
+	if a.host.NotifyPopoutWindows != nil {
+		a.host.NotifyPopoutWindows()
 	}
 }
 
@@ -353,28 +352,6 @@ const (
 	commitLangEn   commitLangChoice = "en"
 )
 
-type commitDialogExtra struct {
-	lang         commitLangChoice
-	langMenuOpen bool
-	langAnchor   ui.Handle
-}
-
-var (
-	commitDialogExtrasMu sync.Mutex
-	commitDialogExtras   = map[*state.GitPanelState]*commitDialogExtra{}
-)
-
-func commitExtraFor(st *state.GitPanelState) *commitDialogExtra {
-	commitDialogExtrasMu.Lock()
-	defer commitDialogExtrasMu.Unlock()
-	ex := commitDialogExtras[st]
-	if ex == nil {
-		ex = &commitDialogExtra{}
-		commitDialogExtras[st] = ex
-	}
-	return ex
-}
-
 func commitLangLabel(lang commitLangChoice, m locales.Messages) string {
 	switch lang {
 	case commitLangZh:
@@ -384,4 +361,29 @@ func commitLangLabel(lang commitLangChoice, m locales.Messages) string {
 	default:
 		return m.GitP8CommitLangAuto()
 	}
+}
+
+// resolveGitTabOwnerSessionID 优先返回独立弹出窗的 OwnerSessionID 或所属会话面板 ID，避免跨会话串发 Diff 评论。
+func (a *view) resolveGitTabOwnerSessionID(tab *state.PanelTab) (sessionID string, popout bool) {
+	if tab != nil {
+		for _, pw := range a.Panels.PanelWindows {
+			if pw != nil && pw.Tab == tab {
+				if sid := strings.TrimSpace(pw.OwnerSessionID); sid != "" {
+					return sid, true
+				}
+				return a.CurrentID, true
+			}
+		}
+		for sid, sp := range a.Panels.SessionPanels {
+			if sp == nil || strings.TrimSpace(sid) == "" {
+				continue
+			}
+			for _, t := range sp.Tabs {
+				if t == tab {
+					return strings.TrimSpace(sid), false
+				}
+			}
+		}
+	}
+	return a.CurrentID, false
 }

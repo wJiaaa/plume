@@ -65,10 +65,10 @@ func (a *view) buildSelectionQuotePopoverFor(
 		return
 	}
 	if cp != nil && cp.IsPopout() {
-		if a.HasPopoutModalOpen(cp.ID) || a.AnchorPaneID == cp.ID {
+		if a.HasPopoutModalOpen(cp.ID) || a.Overlays.AnchorPaneID == cp.ID {
 			return
 		}
-	} else if a.Bus.HasAnyOverlayOpen != nil && a.Bus.HasAnyOverlayOpen() {
+	} else if a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen() {
 		return
 	}
 	if !listEl.FocusWithin() {
@@ -150,7 +150,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 
 	m := locales.In(c.Locale())
 	var pluginActions []stateplugins.SelectionActionItem
-	if reg := a.AgentRuntime.Plugins; reg != nil {
+	if reg := a.RT.Plugins; reg != nil {
 		pluginActions = reg.SelectionActions(stateplugins.SelectionActionReq{
 			PaneID:       paneID(cp),
 			SessionID:    paneSessionID(cp, view),

@@ -72,36 +72,36 @@ func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
 			ui.Box(c.Key("rail-top")).FillWidth().Height(topSpacerH).Shrink(0).DragWindow()
 		}
 		ui.Column(c.Key("rail-primary")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Center).Padding(4, 0).Gap(6).Children(func() {
-			extActive := !a.SettingsOpen && a.ActivePluginRailPage == "" && a.AgentRuntime.SidebarNav.IsExtensions()
+			extActive := !a.Settings.SettingsOpen && a.Overlays.ActivePluginRailPage == "" && a.AgentRuntime.SidebarNav.IsExtensions()
 			extBadge := 0
 			if !extActive {
 				extBadge = a.extensionsPendingBadgeCount()
 			}
 			sidebarext.BuildRailNavItems(c, p, &a.AgentRuntime.SidebarNav, sidebarext.RailNavHost{
-				SettingsOpen:    a.SettingsOpen || a.ActivePluginRailPage != "",
+				SettingsOpen:    a.Settings.SettingsOpen || a.Overlays.ActivePluginRailPage != "",
 				ExtensionsBadge: extBadge,
 				OnSelectPage: func(_ stateext.SidebarPage) {
 					a.LeavePluginRailPage()
-					a.SettingsOpen = false
-					a.CmdKOpen = false
+					a.Settings.SettingsOpen = false
+					a.Overlays.CmdKOpen = false
 					a.CloseTransientPopovers()
 				},
 			})
 			a.buildRailPluginPages(c, p, m)
 		})
 		ui.Column(c.Key("rail-bottom")).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(6, 0, 8, 0).Gap(6).Children(func() {
-			a.railIconButton(c, "rail-search", m.RailSearch(), m.RailCommandPaletteTooltip(kit.ShortcutLabel("K")), icons.Search, a.CmdKOpen, p, func() {
-				a.Bus.ToggleCmdK(c)
+			a.railIconButton(c, "rail-search", m.RailSearch(), m.RailCommandPaletteTooltip(kit.ShortcutLabel("K")), icons.Search, a.Overlays.CmdKOpen, p, func() {
+				a.host.ToggleCmdK(c)
 			})
 			a.buildRailNotifyButton(c, p)
-			if a.Bus.HasUpdateIndicator() {
+			if a.host.HasUpdateIndicator() {
 				a.buildRailUpdateButton(c, p)
 			}
 			a.buildRailThemeButton(c, p)
-			a.railIconButton(c, "btn-settings", m.SettingsTitle(), m.RailSettingsTooltip(kit.ShortcutLabel(",")), icons.Settings, a.SettingsOpen, p, func() {
+			a.railIconButton(c, "btn-settings", m.SettingsTitle(), m.RailSettingsTooltip(kit.ShortcutLabel(",")), icons.Settings, a.Settings.SettingsOpen, p, func() {
 				a.CloseTransientPopovers()
-				a.CmdKOpen = false
-				a.SettingsOpen = true
+				a.Overlays.CmdKOpen = false
+				a.Settings.SettingsOpen = true
 			})
 		})
 	})
@@ -110,18 +110,26 @@ func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
 func (a *view) buildRailUpdateButton(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
 	col := p.Accent
-	tip := m.SettingsAboutStatusAvailable(a.Upd.Version)
-	switch a.Upd.Status {
+	tip := m.SettingsAboutStatusAvailable(a.Host.Upd.Version)
+	switch a.Host.Upd.Status {
 	case state.UpdateDownloading:
-		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
-		tip = m.SettingsAboutStatusDownloading(a.Upd.Version, pct)
+		ratio := float32(0)
+		if a.host.UpdateProgressRatio != nil {
+			ratio = a.host.UpdateProgressRatio()
+		}
+		pct := int(math.Round(float64(ratio * 100)))
+		tip = m.SettingsAboutStatusDownloading(a.Host.Upd.Version, pct)
 	case state.UpdatePaused:
 		col = p.Warning
-		pct := int(math.Round(float64(a.Bus.UpdateProgressRatio() * 100)))
-		tip = fmt.Sprintf("更新 v%s 已暂停（%d%%）", a.Upd.Version, pct)
+		ratio := float32(0)
+		if a.host.UpdateProgressRatio != nil {
+			ratio = a.host.UpdateProgressRatio()
+		}
+		pct := int(math.Round(float64(ratio * 100)))
+		tip = fmt.Sprintf("更新 v%s 已暂停（%d%%）", a.Host.Upd.Version, pct)
 	case state.UpdateReady:
 		col = p.Ok
-		tip = m.RailUpdateReadyTooltip(a.Upd.Version)
+		tip = m.RailUpdateReadyTooltip(a.Host.Upd.Version)
 	}
 	btn := ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
 		Cursor(ui.CursorPointer).Label(m.RailUpdateLabel()).Tooltip(tip)
@@ -135,13 +143,13 @@ func (a *view) buildRailUpdateButton(c *ui.Context, p theme.Palette) {
 	})
 	btn.OnClick(func() {
 		a.CloseTransientPopovers()
-		a.CmdKOpen = false
-		if a.Bus.OpenUpdateDialog != nil {
-			a.Bus.OpenUpdateDialog()
+		a.Overlays.CmdKOpen = false
+		if a.host.OpenUpdateDialog != nil {
+			a.host.OpenUpdateDialog()
 			return
 		}
-		a.SettingsSection = state.SecAbout
-		a.SettingsOpen = true
+		a.Settings.SettingsSection = state.SecAbout
+		a.Settings.SettingsOpen = true
 	})
 }
 
@@ -149,12 +157,12 @@ func (a *view) buildRailUpdateButton(c *ui.Context, p theme.Palette) {
 // 太阳与月亮图标随 p.darkMix 同步交叉旋转淡入淡出，点击即刻触发全屏丝滑 Oklab 主题过渡。
 func (a *view) buildRailThemeButton(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
-	isDark := a.Bus.EffectiveDarkTarget(c)
+	isDark := a.host.EffectiveDarkTarget(c)
 	tip := m.RailThemeSwitchToDark()
 	if isDark {
 		tip = m.RailThemeSwitchToLight()
 	}
-	if _, hasSkin := a.Bus.ActiveStudioSkin(); !hasSkin && (a.Prefs.Theme == string(mygo.ThemeSystem) || a.Prefs.Theme == "") {
+	if (a.host.HasActiveStudioSkin == nil || !a.host.HasActiveStudioSkin()) && (a.Prefs.Theme == string(mygo.ThemeSystem) || a.Prefs.Theme == "") {
 		tip = m.RailThemeFollowingSystem(tip)
 	}
 	btn := ui.ButtonBase(c.Key("rail-theme")).Size(32, 32).Radius(p.RBtn).Center().
@@ -192,25 +200,25 @@ func (a *view) buildRailThemeButton(c *ui.Context, p theme.Palette) {
 	})
 	btn.OnClick(func() {
 		if isDark {
-			a.Bus.ChooseSkinStudioSystemTheme(mygo.ThemeLight)
+			a.host.ChooseSkinStudioSystemTheme(mygo.ThemeLight)
 			return
 		}
-		a.Bus.ChooseSkinStudioSystemTheme(mygo.ThemeDark)
+		a.host.ChooseSkinStudioSystemTheme(mygo.ThemeDark)
 	})
 }
 
 func (a *view) buildRailNotifyButton(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
-	unread := a.Bus.UnreadNotificationCount()
+	unread := a.host.UnreadNotificationCount()
 	tip := m.RailNotifications()
 	if unread > 0 {
 		tip = m.RailNotificationsUnread(unread)
 	}
 	button := ui.ButtonBase(c.Key("rail-notify")).Size(32, 32).Radius(p.RBtn).Center().
-		Cursor(ui.CursorPointer).Label(m.RailNotifications()).Tooltip(tip).Bind(&a.NotifyBtnHandle)
+		Cursor(ui.CursorPointer).Label(m.RailNotifications()).Tooltip(tip).Bind(&a.Overlays.NotifyBtnHandle)
 	bg := ui.Transparent
 	fg := p.InkMuted
-	if a.NotifyMenuOpen || button.Hovered() {
+	if a.Overlays.NotifyMenuOpen || button.Hovered() {
 		bg = p.CardHover
 		fg = p.Ink
 	}
@@ -222,9 +230,9 @@ func (a *view) buildRailNotifyButton(c *ui.Context, p theme.Palette) {
 		}
 	})
 	button.OnClick(func() {
-		open := !a.NotifyMenuOpen
+		open := !a.Overlays.NotifyMenuOpen
 		a.CloseTransientPopovers()
-		a.NotifyMenuOpen = open
+		a.Overlays.NotifyMenuOpen = open
 	})
 }
 
@@ -245,10 +253,10 @@ func (a *view) railIconButton(c *ui.Context, key, label, tip string, icon *ui.SV
 
 // buildRailPluginPages 在活动栏主区渲染已启用插件贡献的独立页入口按钮（按 Order 排序，支持未读红点徽标与再次点击切回聊天）。
 func (a *view) buildRailPluginPages(c *ui.Context, p theme.Palette, m locales.Messages) {
-	if a.AgentRuntime.Plugins == nil {
+	if a.RT == nil || a.RT.Plugins == nil {
 		return
 	}
-	pages := a.AgentRuntime.Plugins.RailPages(m)
+	pages := a.RT.Plugins.RailPages(m)
 	if len(pages) == 0 {
 		return
 	}
@@ -275,7 +283,7 @@ func (a *view) buildRailPluginPages(c *ui.Context, p theme.Palette, m locales.Me
 		if ic == nil {
 			ic = icons.Layers
 		}
-		active := !a.SettingsOpen && a.ActivePluginRailPage == pageID
+		active := !a.Settings.SettingsOpen && a.Overlays.ActivePluginRailPage == pageID
 		btn := ui.ButtonBase(c.Key("rail-plugin-page-"+pageID)).Size(32, 32).Radius(p.RBtn).Center().
 			Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
 		bg := ui.Transparent
@@ -297,7 +305,7 @@ func (a *view) buildRailPluginPages(c *ui.Context, p theme.Palette, m locales.Me
 		})
 		btn.OnClick(func() {
 			if active {
-				a.CmdKOpen = false
+				a.Overlays.CmdKOpen = false
 				a.CloseTransientPopovers()
 				a.LeavePluginRailPage()
 				return

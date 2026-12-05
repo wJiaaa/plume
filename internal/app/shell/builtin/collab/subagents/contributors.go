@@ -200,7 +200,7 @@ func (p *Plugin) pendingApprovalDetail(sessionID string) (bool, string) {
 	if p.app == nil || sid == "" {
 		return false, ""
 	}
-	for _, pa := range p.app.Approvals {
+	for _, pa := range p.app.Overlays.Approvals {
 		if pa != nil && pa.Req.SessionID == sid {
 			detail := strings.TrimSpace(pa.Req.Title)
 			if detail == "" {

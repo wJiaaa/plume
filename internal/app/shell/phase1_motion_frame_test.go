@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	panelterminal "plume/internal/app/panel/terminal"
+	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
 	"plume/internal/ui/tokens/theme"
@@ -119,7 +121,7 @@ func TestPhase1MotionFramesSidebarStickyAndToastStability(t *testing.T) {
 				h.app.Sessions[idx].ProjectID = proj.ID
 				if i == 0 {
 					h.app.Sessions[idx].Title = "进行中任务"
-					h.app.Views[s.ID] = &sessionView{Id: s.ID, Cancel: func() {}}
+					h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
 				}
 			}
 		}
@@ -149,7 +151,7 @@ func TestPhase1MotionFramesTerminalSyncWithTheme(t *testing.T) {
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.6)
 	for _, mixVal := range []float32{0, 0.15, 0.35, 0.5, 0.72, 0.9, 1} {
 		pal := theme.Mix(lightPal, darkPal, mixVal)
-		tt := mixTerminalTheme(mixVal)
+		tt := panelterminal.MixTerminalTheme(mixVal)
 		dr := math.Abs(float64(int(tt.Background.R) - int(pal.Shell.R)))
 		dg := math.Abs(float64(int(tt.Background.G) - int(pal.Shell.G)))
 		db := math.Abs(float64(int(tt.Background.B) - int(pal.Shell.B)))
@@ -162,9 +164,9 @@ func TestPhase1MotionFramesTerminalSyncWithTheme(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = true
-	h.app.PanelOpen = true
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secAppearance
+	h.app.Panels.PanelOpen = true
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecAppearance
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.tester.SetDark(false)
 	for range 20 {

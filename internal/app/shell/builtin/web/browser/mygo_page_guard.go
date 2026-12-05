@@ -3,13 +3,64 @@
 package browser
 
 import (
+	"context"
 	"net/url"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 
 	domain "plume/internal/plugin/builtin/web/browser"
 )
+
+type mygoPageState struct {
+	policyOpts     domain.PolicyOptions
+	lastURL        string
+	lastTitle      string
+	localToken     string
+	agentMode      bool
+	lastBlockedNav string
+	crashed        bool
+	lastCrashAt    time.Time
+	inspectOn      bool
+}
+
+func newMyGoPage(driver *MyGoDriver, sessionID, tabID string, wv *mygo.WebView, lastURL, lastTitle string, polOpts domain.PolicyOptions) *mygoPage {
+	mp := &mygoPage{
+		driver:    driver,
+		sessionID: sessionID,
+		tabID:     tabID,
+		wv:        wv,
+	}
+	mp.st.Store(&mygoPageState{
+		policyOpts: polOpts,
+		lastURL:    lastURL,
+		lastTitle:  lastTitle,
+	})
+	return mp
+}
+
+func (p *mygoPage) loadState() mygoPageState {
+	if s := p.st.Load(); s != nil {
+		return *s
+	}
+	return mygoPageState{}
+}
+
+func (p *mygoPage) updateState(fn func(*mygoPageState)) mygoPageState {
+	for {
+		cur := p.st.Load()
+		var next mygoPageState
+		if cur != nil {
+			next = *cur
+		}
+		fn(&next)
+		if p.st.CompareAndSwap(cur, &next) {
+			return next
+		}
+	}
+}
 
 // popupPageAdapter 抽象 *mygo.Page 的安全守卫挂接面，便于无头回归测试验证真弹窗全拒权限与导航拦截。
 type popupPageAdapter interface {
@@ -72,8 +123,8 @@ func configurePopupPage(pg popupPageAdapter) {
 func (p *mygoPage) handleWindowOpen(req mygo.WindowOpenRequest) *mygo.WindowOptions {
 	if req.Width > 0 || req.Height > 0 {
 		var parent *mygo.Window
-		if p.driver != nil && p.driver.app != nil && p.driver.app.Bus.MainWindow != nil {
-			parent = p.driver.app.Bus.MainWindow()
+		if p.driver != nil && p.driver.mainWindow != nil {
+			parent = p.driver.mainWindow()
 		}
 		var sess *mygo.Session
 		if p.driver != nil {
@@ -92,18 +143,15 @@ func (p *mygoPage) handleWindowOpen(req mygo.WindowOpenRequest) *mygo.WindowOpti
 	if rawURL == "" {
 		return nil
 	}
-	p.mu.Lock()
-	agentMode := p.agentMode
-	p.mu.Unlock()
-	if agentMode {
+	if p.loadState().agentMode {
 		allowed, reason := p.shouldAllowNavigation(rawURL)
 		if !allowed {
 			if reason == "" {
 				reason = "Agent 模式下已拦截未获批的 window.open 跳转，请先通过 browser_open 审批"
 			}
-			p.mu.Lock()
-			p.lastBlockedNav = reason
-			p.mu.Unlock()
+			p.updateState(func(s *mygoPageState) {
+				s.lastBlockedNav = reason
+			})
 			p.notifyUI()
 			return nil
 		}
@@ -121,11 +169,10 @@ func (p *mygoPage) shouldAllowNavigation(rawURL string) (bool, string) {
 	trimmed := strings.TrimSpace(rawURL)
 	lower := strings.ToLower(trimmed)
 
-	p.mu.Lock()
-	agentMode := p.agentMode
-	curURL := p.lastURL
-	localTok := p.localToken
-	p.mu.Unlock()
+	st := p.loadState()
+	agentMode := st.agentMode
+	curURL := st.lastURL
+	localTok := st.localToken
 
 	if lower == "about:blank" || lower == "about:srcdoc" {
 		return true, ""
@@ -152,4 +199,92 @@ func (p *mygoPage) shouldAllowNavigation(rawURL string) (bool, string) {
 		}
 		return p.driver.isOriginApproved(p.sessionID, origin)
 	})
+}
+
+type fallbackPageState struct {
+	url      string
+	title    string
+	viewport domain.ViewportSpec
+}
+
+// fallbackPage 在无原生 WebView（headless 测试或未启用 WebView）环境下提供零 panic、无锁只读占位。
+type fallbackPage struct {
+	st atomic.Pointer[fallbackPageState]
+}
+
+func newFallbackPage(rawURL, title string) *fallbackPage {
+	fp := &fallbackPage{}
+	fp.st.Store(&fallbackPageState{url: rawURL, title: title})
+	return fp
+}
+
+func (f *fallbackPage) loadState() fallbackPageState {
+	if s := f.st.Load(); s != nil {
+		return *s
+	}
+	return fallbackPageState{}
+}
+
+func (f *fallbackPage) Load(_ context.Context, target domain.ResolvedTarget) error {
+	for {
+		cur := f.st.Load()
+		var next fallbackPageState
+		if cur != nil {
+			next = *cur
+		}
+		next.url = target.URL
+		next.title = target.DisplayLabel
+		if f.st.CompareAndSwap(cur, &next) {
+			return nil
+		}
+	}
+}
+func (f *fallbackPage) URL() string        { return f.loadState().url }
+func (f *fallbackPage) Title() string      { return f.loadState().title }
+func (f *fallbackPage) IsLoading() bool    { return false }
+func (f *fallbackPage) CanGoBack() bool    { return false }
+func (f *fallbackPage) CanGoForward() bool { return false }
+func (f *fallbackPage) SetAgentMode(bool)  {}
+func (f *fallbackPage) Close()             {}
+func (f *fallbackPage) SetViewport(_ context.Context, vp domain.ViewportSpec) error {
+	for {
+		cur := f.st.Load()
+		var next fallbackPageState
+		if cur != nil {
+			next = *cur
+		}
+		next.viewport = vp
+		if f.st.CompareAndSwap(cur, &next) {
+			return nil
+		}
+	}
+}
+func (f *fallbackPage) ReadSnapshot(_ context.Context, _ domain.PageReadRequest) (domain.PageSnapshot, error) {
+	return domain.PageSnapshot{URL: f.URL(), Title: f.Title(), Text: "[WebView unavailable in headless mode]"}, nil
+}
+func (f *fallbackPage) Act(_ context.Context, _ domain.ActRequest) (domain.ActOutcome, error) {
+	return domain.ActOutcome{OK: false, Message: "native WebView unavailable"}, nil
+}
+func (f *fallbackPage) Screenshot(_ context.Context) (domain.ScreenshotResult, error) {
+	return domain.ScreenshotResult{}, domain.ErrDriverUnavailable
+}
+
+func toMyGoCookie(c domain.SyncCookie) mygo.Cookie {
+	ss := mygo.CookieSameSiteLax
+	switch strings.ToLower(c.SameSite) {
+	case "none":
+		ss = mygo.CookieSameSiteNone
+	case "strict":
+		ss = mygo.CookieSameSiteStrict
+	}
+	return mygo.Cookie{
+		Name:     c.Name,
+		Value:    c.Value,
+		Domain:   c.Domain,
+		Path:     c.Path,
+		Expires:  c.Expires,
+		Secure:   c.Secure,
+		HTTPOnly: c.HTTPOnly,
+		SameSite: ss,
+	}
 }

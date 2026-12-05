@@ -59,10 +59,8 @@ func (p *Plugin) CleanupPanelTab(tabID int, kind string) {
 	if kind != domain.PanelKind {
 		return
 	}
-	p.uiMu.Lock()
 	delete(p.popoutState, tabID)
 	p.viewportMenuOpen = false
-	p.uiMu.Unlock()
 }
 
 // PanelConsumesEscape 优先响应 Esc 关闭视口下拉菜单或退出元素检查模式。
@@ -70,11 +68,9 @@ func (p *Plugin) PanelConsumesEscape(c *ui.Context, _ int, kind string) bool {
 	if kind != domain.PanelKind {
 		return false
 	}
-	p.uiMu.Lock()
 	consumed := p.viewportMenuOpen || p.inspectActive
 	p.viewportMenuOpen = false
 	p.inspectActive = false
-	p.uiMu.Unlock()
 	if consumed && c != nil {
 		c.Invalidate()
 	}
@@ -98,13 +94,11 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 	// 一旦变化立即销毁该会话全部已加载标签句柄，随后按新工厂重建，杜绝跨窗口句柄失效。
 	factoryChanged := p.driver.BindSessionFactory(sid, req.Popout, req.WindowID, req.NewWebView)
 	popoutChanged := false
-	p.uiMu.Lock()
 	prevPopout, seenPopout := p.popoutState[req.TabID]
 	if seenPopout && prevPopout != req.Popout {
 		popoutChanged = true
 	}
 	p.popoutState[req.TabID] = req.Popout
-	p.uiMu.Unlock()
 	if popoutChanged || factoryChanged {
 		p.mgr.UnloadSessionHandles(sid)
 	}
@@ -202,10 +196,8 @@ func (p *Plugin) buildInnerTabStrip(
 			})
 			pill.OnClick(func() {
 				_, _ = p.mgr.SwitchTab(sessionID, t.ID, false)
-				p.uiMu.Lock()
 				p.addrDrafts[sessionID] = t.URL
 				delete(p.pendingNewTab, sessionID)
-				p.uiMu.Unlock()
 				c.Invalidate()
 			})
 		}
@@ -224,7 +216,6 @@ func (p *Plugin) buildTopLoadingBar(c *ui.Context, pal theme.Palette, sessionID 
 }
 
 func (p *Plugin) buildEmptyStartView(c *ui.Context, pal theme.Palette, m locales.Messages, sessionID, cwd string) {
-	p.uiMu.Lock()
 	draft := p.addrDrafts[sessionID]
 	wantFocus := p.addrFocused[sessionID]
 	if wantFocus {
@@ -236,7 +227,6 @@ func (p *Plugin) buildEmptyStartView(c *ui.Context, pal theme.Palette, m locales
 		emptyHandle = &h
 		p.emptyAddrHandles[sessionID] = emptyHandle
 	}
-	p.uiMu.Unlock()
 	bookmarks := p.settings.MatchBookmarks(draft, 8)
 
 	ui.Column(c.Key("browser-empty-" + sessionID)).Grow(1).MinHeight(0).FillWidth().
@@ -271,9 +261,7 @@ func (p *Plugin) buildEmptyStartView(c *ui.Context, pal theme.Palette, m locales
 			emptyHandle.Focus(c)
 		}
 		if draftCopy != draft {
-			p.uiMu.Lock()
 			p.addrDrafts[sessionID] = draftCopy
-			p.uiMu.Unlock()
 		}
 
 		if len(bookmarks) > 0 {

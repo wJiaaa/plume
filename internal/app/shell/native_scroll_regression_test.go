@@ -55,7 +55,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: para}}, StopReason: llm.StopDone, Timestamp: now - 3_000},
 	})
 
-	h.app.openSession(sA.ID)
+	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("加载会话 A", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == len(longMsgs)
@@ -142,7 +142,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 
 	// 4. 跨会话像素级隔离：先捕获干净会话 B 静止正文像素基线，再切回会话 A 拉出橡皮筋并立刻切至会话 B，
 	// 断言会话 B 正文像素与干净基线 100% 字节一致（彻底证伪残余 Translate 串会话）。
-	h.app.openSession(sB.ID)
+	h.app.sessions.OpenSession(sB.ID)
 	h.applyUntil("预载会话 B 基线", func() bool {
 		vb := h.app.CurrentView()
 		return vb != nil && vb.Id == sB.ID && !vb.Loading && len(vb.Messages) == 4
@@ -156,7 +156,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 	}
 	sessionBCleanPix := cropImageRegion(h.tester.Image(), 200, 80, 1000, 420)
 
-	h.app.openSession(sA.ID)
+	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("切回会话 A", func() bool {
 		va := h.app.CurrentView()
 		return va != nil && va.Id == sA.ID && !va.Loading
@@ -168,7 +168,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 		h.tester.Scroll(cx, cy, 0, -50)
 		h.tester.Advance(16 * time.Millisecond)
 	}
-	h.app.openSession(sB.ID)
+	h.app.sessions.OpenSession(sB.ID)
 	h.applyUntil("切换至会话 B", func() bool {
 		vb := h.app.CurrentView()
 		return vb != nil && vb.Id == sB.ID && !vb.Loading && len(vb.Messages) == 4
@@ -197,15 +197,15 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.tester.Frame()
 	h.settle()
 	for range 80 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
 
-	if h.app.SettingsScroll.MaxY < 100 {
-		t.Fatalf("设置页应存在足够溢出内容以检验原生滚动，got MaxY=%.1f", h.app.SettingsScroll.MaxY)
+	if h.app.Settings.SettingsScroll.MaxY < 100 {
+		t.Fatalf("设置页应存在足够溢出内容以检验原生滚动，got MaxY=%.1f", h.app.Settings.SettingsScroll.MaxY)
 	}
 
 	// 依据 settings.go 居中模态弹窗尺寸计算设置内容区精确右缘坐标（1240×760 -> left=32, w=1176, top=57, h=646）。
@@ -222,8 +222,8 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	// 1. 滚动条完全隐藏时，直接点击设置页最右缘（不提前移入唤醒）不得误触发 85% 翻页。
 	h.tester.ClickAt(edgeX, trackBottomY)
 	h.tester.Advance(250 * time.Millisecond)
-	if h.app.SettingsScroll.Y > 1 {
-		t.Fatalf("滚动条隐藏期直接点击最右缘不得误触发翻页，got Y=%.1f", h.app.SettingsScroll.Y)
+	if h.app.Settings.SettingsScroll.Y > 1 {
+		t.Fatalf("滚动条隐藏期直接点击最右缘不得误触发翻页，got Y=%.1f", h.app.Settings.SettingsScroll.Y)
 	}
 
 	// 2. 指针移入设置内容区最右缘唤醒独立 Overlay 滚动条并推进淡入（>12% 可见），随后点击下方轨道应平滑向下翻页。
@@ -233,12 +233,12 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	for range 22 {
 		h.tester.Advance(16 * time.Millisecond)
 	}
-	if h.app.SettingsScroll.Y < 80 {
-		t.Fatalf("右缘唤醒并淡入可见后点击下方轨道应平滑向下翻页，got Y=%.1f", h.app.SettingsScroll.Y)
+	if h.app.Settings.SettingsScroll.Y < 80 {
+		t.Fatalf("右缘唤醒并淡入可见后点击下方轨道应平滑向下翻页，got Y=%.1f", h.app.Settings.SettingsScroll.Y)
 	}
 
 	// 3. 在滑块位置按下并向下拖拽，应实时跟手带动设置页滚动，松手后正确清态。
-	h.app.SettingsScroll.Y = 0
+	h.app.Settings.SettingsScroll.Y = 0
 	h.tester.Frame()
 	h.tester.Move(edgeX, thumbStartY)
 	h.tester.Advance(64 * time.Millisecond)
@@ -247,8 +247,8 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Release(edgeX, thumbStartY+180)
 	h.tester.Frame()
-	if h.app.SettingsScroll.Y < 60 {
-		t.Fatalf("拖拽设置页独立 Overlay 滚动块应明显带动页面向下滚动，got Y=%.1f", h.app.SettingsScroll.Y)
+	if h.app.Settings.SettingsScroll.Y < 60 {
+		t.Fatalf("拖拽设置页独立 Overlay 滚动块应明显带动页面向下滚动，got Y=%.1f", h.app.Settings.SettingsScroll.Y)
 	}
 }
 

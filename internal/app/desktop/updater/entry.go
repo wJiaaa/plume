@@ -5,10 +5,24 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/ui/tokens/theme"
 )
+
+// Host 定义独立更新对话框所需的最小可选跨大域回调契约。
+type Host struct {
+	ResolvedThemePalette func(c *ui.Context) theme.Palette
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
 
 type view struct {
 	*state.App
+	host *Host
 }
 
 func AppVersionString(a *state.App) string {
@@ -78,7 +92,7 @@ func IsUpdateDialogOpen(a *state.App) bool {
 	return (&view{App: a}).isUpdateDialogOpen()
 }
 
-// BuildUpdateDialog 渲染独立更新对话框（参数 p 接受 theme.Palette 或 nil，为 nil 时回退 Bus.ResolvedThemePalette）。
-func BuildUpdateDialog(a *state.App, c *ui.Context, p any) {
-	(&view{App: a}).buildUpdateDialog(c, p)
+// BuildUpdateDialog 渲染独立更新对话框，允许注入主题解析回退宿主。
+func BuildUpdateDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildUpdateDialog(c, p)
 }

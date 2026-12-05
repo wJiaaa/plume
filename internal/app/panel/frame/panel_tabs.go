@@ -12,30 +12,30 @@ import (
 
 func (a *view) flushPendingPanelHeaderActions(c *ui.Context) {
 	a.pruneDisabledPluginTabs(c)
-	if id := a.PanelHeader.PendingCloseTabID; id != 0 {
-		a.PanelHeader.PendingCloseTabID = 0
+	if id := a.Panels.PanelHeader.PendingCloseTabID; id != 0 {
+		a.Panels.PanelHeader.PendingCloseTabID = 0
 		a.closePanelTab(c, id)
 	}
 }
 
 func (a *view) resetPanelHeaderTransient() {
-	a.PanelHeader.RevealActiveTab = true
-	a.PanelHeader.WheelActive = false
-	a.PanelHeader.NativeSideways = false
-	a.PanelHeader.MiddleDownTabID = 0
-	a.PanelHeader.PendingCloseTabID = 0
-	a.PanelTabScroll.X = 0
+	a.Panels.PanelHeader.RevealActiveTab = true
+	a.Panels.PanelHeader.WheelActive = false
+	a.Panels.PanelHeader.NativeSideways = false
+	a.Panels.PanelHeader.MiddleDownTabID = 0
+	a.Panels.PanelHeader.PendingCloseTabID = 0
+	a.Panels.PanelTabScroll.X = 0
 }
 
 func (a *view) setPanelMaximized(c *ui.Context, maximized bool) {
-	if a.PanelHeader.Maximized == maximized {
+	if a.Panels.PanelHeader.Maximized == maximized {
 		return
 	}
 	a.ClosePanelAddMenu()
-	a.PanelHeader.Maximized = maximized
-	a.PanelHeader.RevealActiveTab = true
-	if a.SessionPanels != nil {
-		if st := a.SessionPanels[a.CurrentID]; st != nil {
+	a.Panels.PanelHeader.Maximized = maximized
+	a.Panels.PanelHeader.RevealActiveTab = true
+	if a.Panels.SessionPanels != nil {
+		if st := a.Panels.SessionPanels[a.CurrentID]; st != nil {
 			st.Maximized = maximized
 		}
 	}
@@ -45,7 +45,7 @@ func (a *view) setPanelMaximized(c *ui.Context, maximized bool) {
 }
 
 func (a *view) togglePanelMaximized(c *ui.Context) {
-	a.setPanelMaximized(c, !a.PanelHeader.Maximized)
+	a.setPanelMaximized(c, !a.Panels.PanelHeader.Maximized)
 }
 
 // panelConsumesEscape 判断当前面板内是否有优先处理 Escape 的聚焦控件（终端 PTY、文件筛选/新建输入框、Git 提交框）。
@@ -65,7 +65,7 @@ func (a *view) panelConsumesEscape(c *ui.Context) bool {
 			if tab.Files.CreatingFile && tab.Files.NewFileInput.Focused(c) {
 				return true
 			}
-			if tab.Files.Query != "" && a.PanelHandle.FocusWithin(c) {
+			if tab.Files.Query != "" && a.Panels.PanelHandle.FocusWithin(c) {
 				return true
 			}
 		}
@@ -82,26 +82,26 @@ func (a *view) panelConsumesEscape(c *ui.Context) bool {
 			return true
 		}
 	default:
-		if !isBuiltinPanelKind(tab.Kind) && a.AgentRuntime.Plugins != nil {
-			return a.AgentRuntime.Plugins.PanelConsumesEscape(c, tab.Id, string(tab.Kind))
+		if !isBuiltinPanelKind(tab.Kind) && a.RT != nil && a.RT.Plugins != nil {
+			return a.RT.Plugins.PanelConsumesEscape(c, tab.Id, string(tab.Kind))
 		}
 	}
 	return false
 }
 
 func (a *view) newStartTab() *state.PanelTab {
-	a.NextPanelTabID++
+	a.Panels.NextPanelTabID++
 	tab := &state.PanelTab{
-		Id:   a.NextPanelTabID,
+		Id:   a.Panels.NextPanelTabID,
 		Kind: state.PanelStart,
 	}
-	a.PanelTabs = append(a.PanelTabs, tab)
-	a.ActivePanelTabID = tab.Id
+	a.Panels.PanelTabs = append(a.Panels.PanelTabs, tab)
+	a.Panels.ActivePanelTabID = tab.Id
 	return tab
 }
 
 func (a *view) openPanel(c *ui.Context) {
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	tab := a.ActivePanelTab()
 	if tab == nil {
 		tab = a.newStartTab()
@@ -116,7 +116,7 @@ func (a *view) openPanel(c *ui.Context) {
 }
 
 func (a *view) resetAllFilesDragStates() {
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		if tab.Kind == state.PanelFiles && tab.Files != nil && tab.Files.DragActivePath != "" {
 			files.ResetFilesDragState(tab.Files)
 		}
@@ -130,7 +130,7 @@ func (a *view) resetAllFilesDragStates() {
 func (a *view) closePanel(c *ui.Context) {
 	a.ClosePanelAddMenu()
 	a.resetAllFilesDragStates()
-	if !a.PanelOpen {
+	if !a.Panels.PanelOpen {
 		return
 	}
 	wasFocused := false
@@ -140,11 +140,11 @@ func (a *view) closePanel(c *ui.Context) {
 			tab.Handle.CancelFocus(c)
 		}
 	}
-	a.PanelOpen = false
-	a.PanelHeader.Maximized = false
+	a.Panels.PanelOpen = false
+	a.Panels.PanelHeader.Maximized = false
 	a.syncPanelPersistence()
 	if c != nil {
-		if wasFocused && !a.SettingsOpen && !a.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
+		if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
 			a.focusActivePaneComposer(c)
 		}
 		c.Invalidate()
@@ -152,7 +152,7 @@ func (a *view) closePanel(c *ui.Context) {
 }
 
 func (a *view) togglePanel(c *ui.Context) {
-	if a.PanelOpen {
+	if a.Panels.PanelOpen {
 		a.closePanel(c)
 		return
 	}
@@ -160,21 +160,21 @@ func (a *view) togglePanel(c *ui.Context) {
 }
 
 func (a *view) newTerminalTab() *state.PanelTab {
-	a.NextPanelTabID++
-	a.NextTerminalNum++
+	a.Panels.NextPanelTabID++
+	a.Panels.NextTerminalNum++
 	tab := &state.PanelTab{
-		Id:     a.NextPanelTabID,
+		Id:     a.Panels.NextPanelTabID,
 		Kind:   state.PanelTerminal,
-		Number: a.NextTerminalNum,
+		Number: a.Panels.NextTerminalNum,
 	}
 	a.InsertPanelTab(tab)
-	terminal.StartTerminal(a.App, tab)
+	terminal.StartTerminal(a.App, a.host.Terminal, tab)
 	return tab
 }
 
 func (a *view) addTerminalTab(c *ui.Context) {
 	a.ClosePanelAddMenu()
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	tab := a.newTerminalTab()
 	a.syncPanelPersistence()
 	if c != nil {
@@ -194,13 +194,13 @@ func (a *view) launchPanelKind(c *ui.Context, kind state.PanelTabKind) {
 	}
 	switch kind {
 	case state.PanelFiles:
-		files.OpenFilesPanel(a.App, c)
+		files.OpenFilesPanel(a.App, a.host.Files, c)
 	case state.PanelGit:
-		git.OpenGitPanel(a.App, c)
+		git.OpenGitPanel(a.App, a.host.Git, c)
 	case state.PanelTerminal:
 		a.addTerminalTab(c)
 	case state.PanelSkinStudio:
-		skinstudio.OpenSkinStudioPanel(a.App, c)
+		skinstudio.OpenSkinStudioPanel(a.App, a.host.SkinStudio, c)
 	case state.PanelTasks:
 		a.openTasksPanel(c, "")
 	case state.PanelTrace:
@@ -216,7 +216,7 @@ func (a *view) launchPanelKind(c *ui.Context, kind state.PanelTabKind) {
 // 面板区正打开且当前就在该面板时收起面板区，否则打开或切到对应面板（对齐旧 Plume app.tsx）。
 func (a *view) togglePanelKindShortcut(c *ui.Context, kind state.PanelTabKind) {
 	a.ClosePanelAddMenu()
-	if a.PanelOpen {
+	if a.Panels.PanelOpen {
 		if cur := a.ActivePanelTab(); cur != nil && cur.Kind == kind {
 			// 终端快捷键 ⌃` 仅在焦点正位于终端内时收起，否则优先聚焦终端输入（对齐 terminal-and-ssh.md）。
 			if kind == state.PanelTerminal && c != nil && cur.Term != nil && !cur.Handle.Focused(c) {
@@ -233,22 +233,22 @@ func (a *view) togglePanelKindShortcut(c *ui.Context, kind state.PanelTabKind) {
 	}
 	switch kind {
 	case state.PanelFiles:
-		files.OpenFilesPanel(a.App, c)
+		files.OpenFilesPanel(a.App, a.host.Files, c)
 	case state.PanelGit:
-		git.OpenGitPanel(a.App, c)
+		git.OpenGitPanel(a.App, a.host.Git, c)
 	case state.PanelSkinStudio:
-		skinstudio.OpenSkinStudioPanel(a.App, c)
+		skinstudio.OpenSkinStudioPanel(a.App, a.host.SkinStudio, c)
 	case state.PanelTasks:
 		a.openTasksPanel(c, "")
 	case state.PanelTrace:
 		a.openTracePanel(c, a.CurrentID)
 	case state.PanelTerminal:
-		for i := len(a.PanelTabs) - 1; i >= 0; i-- {
-			if a.PanelTabs[i].Kind == state.PanelTerminal {
-				existing := a.PanelTabs[i]
+		for i := len(a.Panels.PanelTabs) - 1; i >= 0; i-- {
+			if a.Panels.PanelTabs[i].Kind == state.PanelTerminal {
+				existing := a.Panels.PanelTabs[i]
 				a.DropActiveStartTab()
-				a.PanelOpen = true
-				a.ActivePanelTabID = existing.Id
+				a.Panels.PanelOpen = true
+				a.Panels.ActivePanelTabID = existing.Id
 				if c != nil {
 					if existing.Term != nil {
 						existing.Handle.Focus(c)
@@ -269,8 +269,8 @@ func (a *view) togglePanelKindShortcut(c *ui.Context, kind state.PanelTabKind) {
 func (a *view) selectPanelTab(c *ui.Context, id int) {
 	a.ClosePanelAddMenu()
 	a.resetAllFilesDragStates()
-	if a.ActivePanelTabID == id {
-		a.PanelHeader.RevealActiveTab = true
+	if a.Panels.ActivePanelTabID == id {
+		a.Panels.PanelHeader.RevealActiveTab = true
 		if c != nil {
 			if tab := a.ActivePanelTab(); tab != nil && tab.Kind == state.PanelTerminal && tab.Term != nil {
 				tab.Handle.Focus(c)
@@ -279,10 +279,10 @@ func (a *view) selectPanelTab(c *ui.Context, id int) {
 		}
 		return
 	}
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		if tab.Id == id {
-			a.ActivePanelTabID = id
-			a.Bus.SyncCurrentSessionPanelPersistence()
+			a.Panels.ActivePanelTabID = id
+			a.host.SyncCurrentSessionPanelPersistence()
 			if c != nil {
 				if tab.Kind == state.PanelTerminal && tab.Term != nil {
 					tab.Handle.Focus(c)
@@ -296,12 +296,12 @@ func (a *view) selectPanelTab(c *ui.Context, id int) {
 
 func (a *view) closePanelTab(c *ui.Context, id int) {
 	a.ClosePanelAddMenu()
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		if tab.Id != id {
 			continue
 		}
 		if terminal.PanelTabNeedsCloseConfirm(a.App, tab) {
-			a.TerminalCloseConfirm = &state.TerminalCloseConfirmState{
+			a.Overlays.TerminalCloseConfirm = &state.TerminalCloseConfirmState{
 				TabID: tab.Id,
 				Title: PanelTabLabel(tab),
 			}
@@ -317,7 +317,7 @@ func (a *view) closePanelTab(c *ui.Context, id int) {
 func (a *view) forceClosePanelTab(c *ui.Context, id int) {
 	a.ClosePanelAddMenu()
 	idx := -1
-	for i, tab := range a.PanelTabs {
+	for i, tab := range a.Panels.PanelTabs {
 		if tab.Id == id {
 			idx = i
 			break
@@ -330,33 +330,33 @@ func (a *view) forceClosePanelTab(c *ui.Context, id int) {
 	if c != nil {
 		wasFocused = a.panelFocusWithin(c)
 	}
-	tab := a.PanelTabs[idx]
+	tab := a.Panels.PanelTabs[idx]
 	if c != nil {
 		tab.Handle.CancelFocus(c)
 	}
 	a.cleanupPanelTab(tab)
-	a.PanelTabs = append(a.PanelTabs[:idx], a.PanelTabs[idx+1:]...)
+	a.Panels.PanelTabs = append(a.Panels.PanelTabs[:idx], a.Panels.PanelTabs[idx+1:]...)
 
-	if len(a.PanelTabs) == 0 {
-		a.ActivePanelTabID = 0
-		a.PanelOpen = false
-		a.PanelHeader.Maximized = false
-		if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-			a.Bus.SyncCurrentSessionPanelPersistence()
+	if len(a.Panels.PanelTabs) == 0 {
+		a.Panels.ActivePanelTabID = 0
+		a.Panels.PanelOpen = false
+		a.Panels.PanelHeader.Maximized = false
+		if a.host.SyncCurrentSessionPanelPersistence != nil {
+			a.host.SyncCurrentSessionPanelPersistence()
 		}
 		if c != nil {
-			if wasFocused && !a.SettingsOpen && !a.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
+			if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
 				a.focusActivePaneComposer(c)
 			}
 			c.Invalidate()
 		}
 		return
 	}
-	if a.ActivePanelTabID == id {
-		nextIdx := min(idx, len(a.PanelTabs)-1)
-		next := a.PanelTabs[nextIdx]
-		a.ActivePanelTabID = next.Id
-		if c != nil && a.PanelOpen && next.Kind == state.PanelTerminal && next.Term != nil {
+	if a.Panels.ActivePanelTabID == id {
+		nextIdx := min(idx, len(a.Panels.PanelTabs)-1)
+		next := a.Panels.PanelTabs[nextIdx]
+		a.Panels.ActivePanelTabID = next.Id
+		if c != nil && a.Panels.PanelOpen && next.Kind == state.PanelTerminal && next.Term != nil {
 			next.Handle.Focus(c)
 		}
 	}
@@ -383,8 +383,8 @@ func (a *view) cleanupPanelTab(tab *state.PanelTab) {
 			tab.Preview.CleanupMedia()
 		}
 	default:
-		if !isBuiltinPanelKind(tab.Kind) && a.AgentRuntime.Plugins != nil {
-			a.AgentRuntime.Plugins.CleanupPanelTab(tab.Id, string(tab.Kind))
+		if !isBuiltinPanelKind(tab.Kind) && a.RT != nil && a.RT.Plugins != nil {
+			a.RT.Plugins.CleanupPanelTab(tab.Id, string(tab.Kind))
 		}
 	}
 }

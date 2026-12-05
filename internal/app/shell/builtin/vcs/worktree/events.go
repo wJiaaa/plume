@@ -87,7 +87,7 @@ func (p *Plugin) handleSessionDelete(sessionID string, activeSnap map[string]boo
 }
 
 // PrepareSessionWorktreeBeforeSend 在新对话首条消息发送前按项目开关与 Git 状态创建隔离 Worktree，
-// 持久化更新会话 CWD，并异步联动既有的 Bus.RunWorktreeInit 驱动 SetupBar。
+// 持久化更新会话 CWD，并异步联动既有的 Host.RunWorktreeInit 驱动 SetupBar。
 func (p *Plugin) PrepareSessionWorktreeBeforeSend(sessionID, projectID, cwd string) (string, error) {
 	if !p.enabled.Load() || p.engine == nil || p.app == nil {
 		return "", nil
@@ -109,7 +109,7 @@ func (p *Plugin) PrepareSessionWorktreeBeforeSend(sessionID, projectID, cwd stri
 		wtEnabled = p.app.Prefs.WorktreeEnabledForProject(pid)
 		projRoot = p.projectPathOnUI(pid)
 		_, activeSnap = p.snapshotSessionsOnUI()
-		runInitFn = p.app.Bus.RunWorktreeInit
+		runInitFn = p.shellHost.RunWorktreeInit
 	}); ok {
 		p.recordProjectPrefSnapshot(pid, wtEnabled, projRoot, runInitFn)
 	} else {
@@ -173,7 +173,7 @@ func (p *Plugin) RestoreSessionWorktreeIfNeeded(sessionID string) (string, error
 	)
 	if !p.readOnUI(ctx, func() {
 		fallbackRoot = p.projectPathOnUI(rec.Project)
-		runInitFn = p.app.Bus.RunWorktreeInit
+		runInitFn = p.shellHost.RunWorktreeInit
 	}) {
 		return "", fmt.Errorf("worktree: timed out reading UI state to restore session %s", sid)
 	}
@@ -206,14 +206,14 @@ func (p *Plugin) syncSessionCWD(sessionID, projectID, newCWD string) {
 	if p.app == nil || strings.TrimSpace(newCWD) == "" {
 		return
 	}
-	if p.app.Store != nil && strings.TrimSpace(projectID) != "" {
-		if updated, err := p.app.Store.MoveToProject(p.lifeContext(), sessionID, projectID, newCWD); err == nil {
+	if p.app.RT != nil && p.app.RT.Store != nil && strings.TrimSpace(projectID) != "" {
+		if updated, err := p.app.RT.Store.MoveToProject(p.lifeContext(), sessionID, projectID, newCWD); err == nil {
 			p.runUI(func() {
-				if p.app.Bus.ReplaceSessionSummary != nil {
-					p.app.Bus.ReplaceSessionSummary(updated)
+				if p.shellHost.ReplaceSessionSummary != nil {
+					p.shellHost.ReplaceSessionSummary(updated)
 				}
-				if p.app.CurrentID == sessionID && p.app.Bus.OnWorkspaceChanged != nil {
-					p.app.Bus.OnWorkspaceChanged()
+				if p.app.CurrentID == sessionID && p.shellHost.OnWorkspaceChanged != nil {
+					p.shellHost.OnWorkspaceChanged()
 				}
 			})
 			return
@@ -226,8 +226,8 @@ func (p *Plugin) syncSessionCWD(sessionID, projectID, newCWD string) {
 				break
 			}
 		}
-		if p.app.CurrentID == sessionID && p.app.Bus.OnWorkspaceChanged != nil {
-			p.app.Bus.OnWorkspaceChanged()
+		if p.app.CurrentID == sessionID && p.shellHost.OnWorkspaceChanged != nil {
+			p.shellHost.OnWorkspaceChanged()
 		}
 	})
 }
@@ -271,7 +271,7 @@ func (p *Plugin) projectPathOnUI(projectID string) string {
 
 // SendDiffCommentsToAgent 将 Git 面板聚合的 Diff 评论发送给目标会话的 Agent：
 // 1) 弹出窗触发时先切回主窗口；
-// 2) 目标会话输入框已有草稿时经 Bus.ApplyComposerDraft 追加到目标窗格/独立窗/离线草稿；
+// 2) 目标会话输入框已有草稿时经 Host.ApplyComposerDraft 追加到目标窗格/独立窗/离线草稿；
 // 3) 目标会话空框且支持直接提交时直发，否则走 ApplyComposerDraft 落草稿。
 // 该能力属于 Git 面板核心交互，不因 Worktree 插件停用而被阻断。
 func (p *Plugin) SendDiffCommentsToAgent(sessionID, prompt string, fromPopout bool) {
@@ -287,27 +287,27 @@ func (p *Plugin) SendDiffCommentsToAgent(sessionID, prompt string, fromPopout bo
 		if sid == "" {
 			sid = strings.TrimSpace(p.app.CurrentID)
 		}
-		if fromPopout && p.app.FocusMainWindow != nil {
-			p.app.FocusMainWindow()
+		if fromPopout && p.app.Host.FocusMainWindow != nil {
+			p.app.Host.FocusMainWindow()
 		}
 		if p.hasExistingDraftOnUI(sid) {
 			p.applyDraftOnUI(sid, text)
 			p.app.PushToast(ui.Toast{Title: locales.GitP8CommentsAppendedToast(countPromptComments(text)), Type: "info"})
 			return
 		}
-		if sid != "" && sid != p.app.CurrentID && p.app.Bus.OpenSession != nil {
-			p.app.Bus.OpenSession(sid)
+		if sid != "" && sid != p.app.CurrentID && p.shellHost.OpenSession != nil {
+			p.shellHost.OpenSession(sid)
 		}
 		if p.hasExistingDraftOnUI(sid) {
 			p.applyDraftOnUI(sid, text)
 			p.app.PushToast(ui.Toast{Title: locales.GitP8CommentsAppendedToast(countPromptComments(text)), Type: "info"})
 			return
 		}
-		if p.app.Bus.SubmitComposer != nil && (sid == "" || sid == p.app.CurrentID) {
-			p.app.Bus.SubmitComposer(text, false, func(s string) {
-				p.app.Input = s
-				p.app.PendingDraft = s
-				p.app.PendingDraftSet = true
+		if p.shellHost.SubmitComposer != nil && (sid == "" || sid == p.app.CurrentID) {
+			p.shellHost.SubmitComposer(text, false, func(s string) {
+				p.app.Composer.Input = s
+				p.app.Composer.PendingDraft = s
+				p.app.Composer.PendingDraftSet = true
 			})
 			p.app.PushToast(ui.Toast{Title: locales.GitP8CommentsSentToast(countPromptComments(text)), Type: "success"})
 			return

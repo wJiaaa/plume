@@ -35,7 +35,7 @@ func (a *view) openPlanPanel(c *ui.Context, sessionID, reqID, title, filePath, m
 	}
 	a.loadPlanContentIfNeeded(st)
 	// 仅复用归属同一会话的已弹出独立计划窗，防止跨会话覆写 OwnerSessionID 导致收回错切或误删关窗。
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelPlan && pw.OwnerSessionID == sessionID {
 			pw.Tab.Plan = st
 			if pw.Win != nil {
@@ -48,25 +48,25 @@ func (a *view) openPlanPanel(c *ui.Context, sessionID, reqID, title, filePath, m
 			return
 		}
 	}
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	if existing := a.FindPanelTabByKind(state.PanelPlan); existing != nil {
 		a.DropActiveStartTab()
 		existing.Plan = st
-		a.ActivePanelTabID = existing.Id
-		a.Bus.SyncCurrentSessionPanelPersistence()
+		a.Panels.ActivePanelTabID = existing.Id
+		a.host.SyncCurrentSessionPanelPersistence()
 		if c != nil {
 			c.Invalidate()
 		}
 		return
 	}
-	a.NextPanelTabID++
+	a.Panels.NextPanelTabID++
 	tab := &state.PanelTab{
-		Id:   a.NextPanelTabID,
+		Id:   a.Panels.NextPanelTabID,
 		Kind: state.PanelPlan,
 		Plan: st,
 	}
 	a.InsertPanelTab(tab)
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	a.host.SyncCurrentSessionPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -77,7 +77,7 @@ func (a *view) loadPlanContentIfNeeded(st *statewf.PlanPanelState) {
 		return
 	}
 	path := st.FilePath
-	if a.Update == nil {
+	if !a.RT.HasDispatch() {
 		if raw, err := os.ReadFile(path); err == nil {
 			st.Markdown = string(raw)
 		} else {
@@ -86,12 +86,10 @@ func (a *view) loadPlanContentIfNeeded(st *statewf.PlanPanelState) {
 		return
 	}
 	st.Loading = true
-	update := a.Update
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
+	rt := a.RT
+	rt.Spawn(func() {
 		raw, err := os.ReadFile(path)
-		update(func() {
+		rt.Dispatch(func() {
 			if st.FilePath != path {
 				return
 			}
@@ -99,17 +97,17 @@ func (a *view) loadPlanContentIfNeeded(st *statewf.PlanPanelState) {
 			if err != nil {
 				log.Printf("plume: async read plan file %q failed: %v", path, err)
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				if a.Bus.NotifyPopoutWindows != nil {
-					a.Bus.NotifyPopoutWindows()
+				if a.host.NotifyPopoutWindows != nil {
+					a.host.NotifyPopoutWindows()
 				}
 				return
 			}
 			st.Markdown = string(raw)
-			if a.Bus.NotifyPopoutWindows != nil {
-				a.Bus.NotifyPopoutWindows()
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
 			}
 		})
-	}()
+	})
 }
 
 func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
@@ -179,8 +177,8 @@ func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette
 				*srcEd = ed
 				*srcEdText = st.Markdown
 			}
-			if a.Bus.PlumeEditorTheme != nil {
-				(*srcEd).Theme = a.Bus.PlumeEditorTheme(p, p.Shell)
+			if a.host.PlumeEditorTheme != nil {
+				(*srcEd).Theme = a.host.PlumeEditorTheme(p, p.Shell)
 			}
 			(*srcEd).Font = ui.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
 			(*srcEd).LineHeight = a.Prefs.CodeLineHeightValue()
@@ -189,18 +187,18 @@ func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette
 		}
 
 		// 文档渲染态
-		if a.Bus.ReplyMarkdownTheme != nil {
-			mdOpts.Theme = a.Bus.ReplyMarkdownTheme(p)
+		if a.host.ReplyMarkdownTheme != nil {
+			mdOpts.Theme = a.host.ReplyMarkdownTheme(p)
 		}
 		mdOpts.WrapCode = true
 		mdOpts.ShareSelection = true
 		mdOpts.Reveal = nil
-		if a.Bus.ConfigureDocumentMarkdownOptions != nil {
+		if a.host.ConfigureDocumentMarkdownOptions != nil {
 			docDir := ""
 			if st.FilePath != "" {
 				docDir = filepath.Dir(st.FilePath)
 			}
-			a.Bus.ConfigureDocumentMarkdownOptions(c, mdOpts, p, docDir)
+			a.host.ConfigureDocumentMarkdownOptions(c, mdOpts, p, docDir)
 		}
 
 		var docEl ui.Element

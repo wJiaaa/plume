@@ -1,4 +1,4 @@
-// plugin.go 定义内置插件 plume.worktree 的主结构体、Manifest、启停生命周期与 state.Bus 回调装配。
+// plugin.go 定义内置插件 plume.worktree 的主结构体、Manifest、启停生命周期与显式 Host 契约。
 package worktree
 
 import (
@@ -14,11 +14,11 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -48,8 +48,6 @@ type settingsUIState struct {
 	keepDraft     string
 	rootInput     ui.Handle
 	keepInput     ui.Handle
-	loadingList   bool
-	cleaning      bool
 	deleteConfirm *wt.ManagedWorktree
 }
 
@@ -61,26 +59,55 @@ type composerUIState struct {
 	errorModalSID  string
 	errorModalSlot string
 	errorModalMsg  string
-	busySessionID  string
+}
+
+// Host 定义工作树内置插件对主壳层的显式回调依赖。
+type Host struct {
+	ApplyComposerDraft    func(sessionID, text string, appendMode bool, attachPaths []string)
+	OnWorkspaceChanged    func()
+	OpenSession           func(sessionID string)
+	RefreshGitStatusFor   func(cwd string, force bool)
+	ReplaceSessionSummary func(sum session.Summary)
+	RunWorktreeInit       func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	SetSessionArchived    func(sessionID string, archived bool)
+	SubmitComposer        func(raw string, later bool, setText func(string))
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
+type wtHostRef struct {
+	host stateplugins.HostContext
+}
+
+type wtProjectSnapshots struct {
+	enabled map[string]bool
+	roots   map[string]string
+	runInit func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 }
 
 // Plugin 是 plume.worktree 内置插件的 L3 原生宿主适配器。
 type Plugin struct {
-	app     *state.App
-	engine  *wt.Engine
-	enabled atomic.Bool
+	app         *state.App
+	shellHost   *Host
+	engine      *wt.Engine
+	enabled     atomic.Bool
+	loadingList atomic.Bool
+	cleaning    atomic.Bool
 
-	mu              sync.RWMutex
-	host            stateplugins.HostContext
-	snaps           map[string]sessionSnapshot
-	probing         map[string]bool
-	managed         []wt.ManagedWorktree
-	cfg             wt.Config
-	projEnabledSnap map[string]bool
-	projRootSnap    map[string]string
-	runInitSnap     func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	host          atomic.Pointer[wtHostRef]
+	snaps         atomic.Pointer[map[string]sessionSnapshot]
+	probing       sync.Map // sessionID -> struct{}
+	managed       atomic.Pointer[[]wt.ManagedWorktree]
+	cfg           atomic.Pointer[wt.Config]
+	projSnap      atomic.Pointer[wtProjectSnapshots]
+	busySessionID atomic.Pointer[string]
 
-	uiMu     sync.Mutex
+	// 以下为 UI 主线程独占状态（零锁）。
 	settings settingsUIState
 	composer composerUIState
 
@@ -88,24 +115,38 @@ type Plugin struct {
 }
 
 // New 构造绑定共享应用内核的 plume.worktree 内置插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
 	dataDir := ""
 	if a != nil {
 		dataDir = a.DataDir
 	}
 	eng := wt.NewEngine(dataDir)
 	cfg, _ := eng.Config()
-	return &Plugin{
-		app:             a,
-		engine:          eng,
-		snaps:           map[string]sessionSnapshot{},
-		probing:         map[string]bool{},
-		cfg:             cfg,
-		projEnabledSnap: map[string]bool{},
-		projRootSnap:    map[string]string{},
-		composer:        composerUIState{menuAnchors: map[string]*ui.Handle{}},
-		revealFn:        func(path string) { mygo.Shell.ShowItemInFolder(path) },
+	sh := h.orEmpty()
+	p := &Plugin{
+		app:       a,
+		shellHost: sh,
+		engine:    eng,
+		composer:  composerUIState{menuAnchors: map[string]*ui.Handle{}},
+		revealFn:  func(path string) { mygo.Shell.ShowItemInFolder(path) },
 	}
+	cfgCopy := cfg
+	p.cfg.Store(&cfgCopy)
+	emptySnaps := map[string]sessionSnapshot{}
+	p.snaps.Store(&emptySnaps)
+	p.projSnap.Store(&wtProjectSnapshots{
+		enabled: map[string]bool{},
+		roots:   map[string]string{},
+		runInit: sh.RunWorktreeInit,
+	})
+	return p
+}
+
+func (p *Plugin) currentHost() stateplugins.HostContext {
+	if ref := p.host.Load(); ref != nil {
+		return ref.host
+	}
+	return nil
 }
 
 // Engine 返回底层纯领域 Worktree 引擎（供测试或派生会话插件直接复用）。
@@ -138,12 +179,10 @@ func (p *Plugin) Priority() int { return pluginPriority }
 
 // Activate 激活插件：加载配置与会话映射、启动后台孤儿清理与按需自动清理。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
-	p.mu.Lock()
-	p.host = ctx
+	p.host.Store(&wtHostRef{host: ctx})
 	if ctx != nil && strings.TrimSpace(ctx.DataDir()) != "" && (p.engine == nil || filepath.Clean(p.engine.Store().ConfigPath()) == filepath.Join("worktrees", "worktree.json")) {
 		p.engine = wt.NewEngine(ctx.DataDir())
 	}
-	p.mu.Unlock()
 
 	p.reloadConfigAndRecords()
 	p.enabled.Store(true)
@@ -158,13 +197,9 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 热停用插件：关闭浮层与菜单，保留磁盘上的工作树与分支数据。
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
-	p.mu.Lock()
-	host := p.host
-	p.host = nil
-	p.mu.Unlock()
+	oldHost := p.host.Swap(nil)
 
 	p.ResetSettingsOverlays()
-	p.uiMu.Lock()
 	p.composer.menuOpen = false
 	p.composer.menuSessionID = ""
 	p.composer.menuSlotKey = ""
@@ -172,61 +207,41 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.composer.errorModalSID = ""
 	p.composer.errorModalSlot = ""
 	p.composer.errorModalMsg = ""
-	p.uiMu.Unlock()
 
-	if host != nil {
-		host.RequestRepaint()
+	if oldHost != nil && oldHost.host != nil {
+		oldHost.host.RequestRepaint()
 	}
 	return nil
 }
 
-// WireBus 将 Worktree 全生命周期与 Diff 评论发送回调挂入 state.Bus。
-func (p *Plugin) WireBus(a *state.App) {
-	if a == nil {
-		return
-	}
-	a.Bus.SessionWorktreeMark = p.SessionWorktreeMark
-	a.Bus.WorktreeDeleteWarning = p.WorktreeDeleteWarning
-	a.Bus.PrepareSessionWorktreeBeforeSend = p.PrepareSessionWorktreeBeforeSend
-	a.Bus.RestoreSessionWorktreeIfNeeded = p.RestoreSessionWorktreeIfNeeded
-	a.Bus.BuildWorktreeComposerBar = func(c *ui.Context, pal theme.Palette, sid string) {
-		p.BuildWorktreeComposerBar(c, pal, sid)
-	}
-	a.Bus.SendDiffCommentsToAgent = p.SendDiffCommentsToAgent
-	p.SyncProjectSnapshotsOnUI()
-}
-
 func (p *Plugin) lifeContext() context.Context {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil && host.Context() != nil {
+	if host := p.currentHost(); host != nil && host.Context() != nil {
 		return host.Context()
 	}
-	if p.app != nil && p.app.LifeCtx != nil {
-		return p.app.LifeCtx
+	if p.app != nil && p.app.RT != nil && p.app.RT.LifeCtx != nil {
+		return p.app.RT.LifeCtx
 	}
 	return context.Background()
 }
 
 func (p *Plugin) runUI(fn func()) {
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(fn)
+	if fn == nil {
+		return
+	}
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
 		return
 	}
 	fn()
 }
 
 func (p *Plugin) requestRepaint() {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
+	if host := p.currentHost(); host != nil {
 		host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil && p.app.RT != nil {
+		p.app.RT.PostUI(func() {})
 	}
 }
 
@@ -248,49 +263,23 @@ func (p *Plugin) isSessionRunning(sessionID string) bool {
 	return false
 }
 
-// readOnUI 将共享 UI 状态采样投递到主线程执行并同步等待结果（受 ctx 与有界超时双重保护），
-// 通过互斥锁保证超时/取消返回 false 后迟到的 UI 闭包绝不再执行 fn，彻底消除迟到写 Data Race。
+// readOnUI 将共享 UI 状态采样经 Runtime.CallUI 投递到主线程执行并同步等待结果（受 ctx 与 300ms 超时保护），
+// 超时/取消返回 false 后由 CallUI 原子状态机保证迟到闭包绝不再执行 fn，消除迟到写 Data Race。
 func (p *Plugin) readOnUI(ctx context.Context, fn func()) bool {
 	if fn == nil {
 		return false
 	}
-	if p.app == nil || p.app.Update == nil {
+	if p.app == nil {
 		fn()
 		return true
 	}
-	var (
-		mu       sync.Mutex
-		canceled bool
-		ran      bool
-	)
-	done := make(chan struct{})
-	p.app.Update(func() {
-		defer close(done)
-		mu.Lock()
-		defer mu.Unlock()
-		if canceled {
-			return
-		}
-		fn()
-		ran = true
-	})
-	timer := time.NewTimer(300 * time.Millisecond)
-	defer timer.Stop()
-	var ctxDone <-chan struct{}
-	if ctx != nil {
-		ctxDone = ctx.Done()
+	base := ctx
+	if base == nil {
+		base = context.Background()
 	}
-	select {
-	case <-done:
-		return true
-	case <-ctxDone:
-	case <-timer.C:
-	}
-	mu.Lock()
-	canceled = true
-	ok := ran
-	mu.Unlock()
-	return ok
+	tCtx, cancel := context.WithTimeout(base, 300*time.Millisecond)
+	defer cancel()
+	return p.app.RT.CallUI(tCtx, fn)
 }
 
 func (p *Plugin) isSessionRunningAsync(ctx context.Context, sessionID string) bool {
@@ -328,7 +317,7 @@ func (p *Plugin) snapshotStartupOnUI() (existing map[string]bool, active map[str
 	return existing, active, currentID
 }
 
-func (p *Plugin) menuAnchorForLocked(slotKey string) *ui.Handle {
+func (p *Plugin) menuAnchorFor(slotKey string) *ui.Handle {
 	if p.composer.menuAnchors == nil {
 		p.composer.menuAnchors = map[string]*ui.Handle{}
 	}

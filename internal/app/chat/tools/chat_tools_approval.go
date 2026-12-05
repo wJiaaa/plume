@@ -31,23 +31,23 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 	if req.DiffPath != "" && (req.DiffOld != "" || req.DiffNew != "") {
 		pa.DiffState, pa.DiffFits = buildInlineDiffState(req.DiffPath, req.DiffOld, req.DiffNew)
 	}
-	a.Approvals = append(a.Approvals, pa)
-	if a.NotifyDesktop != nil {
+	a.Overlays.Approvals = append(a.Overlays.Approvals, pa)
+	if a.Host.NotifyDesktop != nil {
 		if targetID, ok := a.ResolveDesktopNotifySessionID(req.SessionID); ok {
 			body := strings.TrimSpace(req.Title)
 			if body == "" {
 				body = strings.TrimSpace(req.Summary)
 			}
-			a.NotifyDesktop(targetID, locales.NotifyDesktopApprovalTitle(), body)
+			a.Host.NotifyDesktop(targetID, locales.NotifyDesktopApprovalTitle(), body)
 		}
 	}
 }
 
 func (a *view) cancelApproval(id string) {
-	for i, pa := range a.Approvals {
+	for i, pa := range a.Overlays.Approvals {
 		if pa.Req.ID == id {
 			pa.SettleOnce.Do(func() { pa.Answering = true })
-			a.Approvals = append(a.Approvals[:i], a.Approvals[i+1:]...)
+			a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
 			clearPaneCollapsedApproval(a.App, id)
 			return
 		}
@@ -59,7 +59,7 @@ func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
 	if dec == agent.DecisionAlwaysAllow && a.IsStewardActiveNow() {
 		dec = agent.DecisionAllowOnce
 	}
-	for i, pa := range a.Approvals {
+	for i, pa := range a.Overlays.Approvals {
 		if pa.Req.ID == id {
 			settled := false
 			pa.SettleOnce.Do(func() {
@@ -69,7 +69,7 @@ func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
 			if !settled {
 				return
 			}
-			a.Approvals = append(a.Approvals[:i], a.Approvals[i+1:]...)
+			a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
 			clearPaneCollapsedApproval(a.App, id)
 			select {
 			case pa.RespCh <- dec:
@@ -84,7 +84,7 @@ func (a *view) hasPendingApprovalForSession(sessionID string) bool {
 	if sessionID == "" {
 		return false
 	}
-	for _, pa := range a.Approvals {
+	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.SessionID == sessionID {
 			return true
 		}
@@ -96,7 +96,7 @@ func (a *view) hasPendingApprovalForCall(callID string) bool {
 	if callID == "" {
 		return false
 	}
-	for _, pa := range a.Approvals {
+	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.CallID == callID {
 			return true
 		}
@@ -105,7 +105,7 @@ func (a *view) hasPendingApprovalForCall(callID string) bool {
 }
 
 func (a *view) hasPendingApprovalForCurrent() bool {
-	for _, pa := range a.Approvals {
+	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
 			return true
 		}
@@ -115,12 +115,12 @@ func (a *view) hasPendingApprovalForCurrent() bool {
 
 // pendingPlanApprovalForSession 仅在指定会话待处理队首即为计划审批卡时返回该卡片及后续排队数。
 func (a *view) pendingPlanApprovalForSession(sessionID string) (*state.PendingApproval, int) {
-	if a == nil || len(a.Approvals) == 0 {
+	if a == nil || len(a.Overlays.Approvals) == 0 {
 		return nil, 0
 	}
 	var head *state.PendingApproval
 	count := 0
-	for _, pa := range a.Approvals {
+	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
 			if head == nil {
 				head = pa
@@ -155,7 +155,7 @@ func approvalKindLabelFor(m locales.Messages, toolName string) string {
 
 // buildApprovalBannerFor 按目标窗格会话隔离渲染审批/问答卡，并排除全部可见窗格会话防双屏误报「其他会话待审批」。
 func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.ChatPane) {
-	if len(a.Approvals) == 0 {
+	if len(a.Overlays.Approvals) == 0 {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -166,8 +166,8 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 	if len(current) == 0 && other != nil && isActive && (cp == nil || !cp.IsChild()) {
 		jumpSID := approvalJumpTarget(a.App, other.Req.SessionID)
 		title := ""
-		if a.Bus.SessionTitleByID != nil {
-			title = a.Bus.SessionTitleByID(jumpSID)
+		if a.host.SessionTitleByID != nil {
+			title = a.host.SessionTitleByID(jumpSID)
 		}
 		p.Motion(
 			ui.Row(paneKey(cp, c, "approval-other-banner")).FillWidth().Padding(8, 12).Gap(8).Radius(p.RCard).
@@ -178,8 +178,8 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 			ui.Text(c, m.ApprovalOtherSessionBanner(title, other.Req.Title)).
 				FontSize(13).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 			kit.SmallPillButton(c, paneScopedKey(cp, "approval-jump"), m.ApprovalJumpButton(), p, false, func() {
-				if a.Bus.OpenSession != nil {
-					a.Bus.OpenSession(jumpSID)
+				if a.host.OpenSession != nil {
+					a.host.OpenSession(jumpSID)
 				}
 			})
 		})
@@ -309,7 +309,7 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 			// 按钮栏：「拒绝」推到最左，「允许一次」采用原版克制 bg-ink text-shell 实底。
 			reqID := req.ID
 			refocus := func() {
-				if !a.hasPendingApprovalForSession(sid) && len(a.Approvals) == 0 {
+				if !a.hasPendingApprovalForSession(sid) && len(a.Overlays.Approvals) == 0 {
 					focusPaneComposerInput(a.App, c, cp)
 				} else if sid != "" && !a.hasPendingApprovalForSession(sid) {
 					focusPaneComposerInput(a.App, c, cp)

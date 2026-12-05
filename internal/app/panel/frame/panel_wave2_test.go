@@ -64,7 +64,7 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	}
 
 	// 3. 修改会话 B 的内存态宽度为 360 后，切回会话 A 仍保持 520，且全局 Prefs.PanelWidth 未被改写。
-	a.SessionPanels = map[string]*state.SessionPanelState{
+	a.Panels.SessionPanels = map[string]*state.SessionPanelState{
 		"sess-b": {Open: true, Width: 360},
 	}
 	if wB2, _, _ := PanelWidthFor(a, winW, sideW); wB2 != 360 {
@@ -81,12 +81,14 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 
 func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	a := &state.App{
-		CurrentID:        "sess-narrow",
-		PanelOpen:        true,
-		ActivePanelTabID: 1,
-		PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+		CurrentID: "sess-narrow",
+		Panels: state.PanelHostState{
+			PanelOpen:        true,
+			ActivePanelTabID: 1,
+			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+		},
 	}
-	a.Bus.SyncCurrentSessionPanelPersistence = func() {}
+	h := &Host{SyncCurrentSessionPanelPersistence: func() {}}
 
 	// 1. 可用宽 < ContentMinWidth(420) + PanelMinWidth(300) = 720 且高度足够时切为上下排；拉宽后自动恢复横排。
 	if !ShouldStackSinglePanel(a, 640, 680, false) {
@@ -105,14 +107,14 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	var chatRect, panelRect ui.Rect
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Width(640).Height(680).Children(func() {
-			BuildSingleStackedLayout(a, c, p, 680, 1, false, func() {
+			BuildSingleStackedLayout(a, h, c, p, 680, 1, false, func() {
 				box := ui.Box(c.Key("test-chat-body")).Fill().Children(func() {
 					ui.Text(c, "CHAT-TOP-BODY").FontSize(14).TextColor(p.Ink)
 				})
 				chatRect = box.Bounds()
 			})
 		})
-		panelRect = a.PanelRect
+		panelRect = a.Panels.PanelRect
 	}, 660, 700)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -139,12 +141,14 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 
 func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	a := &state.App{
-		CurrentID:        "sess-closing",
-		PanelOpen:        false, // 刚点击收起面板，动画仍在 1->0 途中
-		ActivePanelTabID: 1,
-		PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+		CurrentID: "sess-closing",
+		Panels: state.PanelHostState{
+			PanelOpen:        false, // 刚点击收起面板，动画仍在 1->0 途中
+			ActivePanelTabID: 1,
+			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+		},
 	}
-	a.Bus.SyncCurrentSessionPanelPersistence = func() {}
+	h := &Host{SyncCurrentSessionPanelPersistence: func() {}}
 
 	if !ShouldStackSinglePanel(a, 640, 680, false) {
 		t.Fatal("窄窗关闭面板动画途中（PanelOpen=false）仍应维持上下排布局，防止面板瞬间跳回右侧并排")
@@ -162,15 +166,15 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	stacked := false
 	progress := float32(0)
-	a.PanelOpen = false
-	a.PanelLastBodyW = 360
+	a.Panels.PanelOpen = false
+	a.Panels.PanelLastBodyW = 360
 	var inputH ui.Handle
 	var inputFocused bool
 	var draft string
 	var chipRect ui.Rect
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Width(640).Height(680).Children(func() {
-			BuildMainStageLayout(a, c, p, 680, progress, stacked, false, func() {
+			BuildMainStageLayout(a, h, c, p, 680, progress, stacked, false, func() {
 				ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 					chip := ui.Box(c.Key("welcome-chip")).Size(80, 28).Background(p.Accent)
 					chipRect = chip.Bounds()
@@ -218,7 +222,7 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 
 	// 切到窄窗堆叠并打开面板：首帧 welcome-chip 不得闪回透明、输入框不丢焦、PanelLastBodyW 归零。
 	stacked = true
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	progress = 1
 	tester.Frame()
 	if !inputFocused {
@@ -228,31 +232,31 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 		t.Fatalf("切换至上下排首帧 welcome-chip 不应因重挂载重播淡入动画，色差=%d", d)
 	}
 	tester.Frame()
-	if a.PanelLastBodyW != 0 {
-		t.Fatalf("进入上下排模式后应清零历史横排 PanelLastBodyW，实际=%v", a.PanelLastBodyW)
+	if a.Panels.PanelLastBodyW != 0 {
+		t.Fatalf("进入上下排模式后应清零历史横排 PanelLastBodyW，实际=%v", a.Panels.PanelLastBodyW)
 	}
-	openH := a.PanelRect.H
+	openH := a.Panels.PanelRect.H
 	if openH < 200 {
-		t.Fatalf("展开后底部面板应具正常高度：panel=%+v", a.PanelRect)
+		t.Fatalf("展开后底部面板应具正常高度：panel=%+v", a.Panels.PanelRect)
 	}
 
 	// 关闭动画中段（PanelOpen=false, progress=0.5）：仍在底部渲染且高度约减半，输入框焦点保持。
-	a.PanelOpen = false
+	a.Panels.PanelOpen = false
 	progress = 0.5
 	tester.Frame()
 	tester.Frame()
 	if !inputFocused {
 		t.Fatal("关闭底部面板途中输入框不应丢失焦点")
 	}
-	if a.PanelRect.H <= 10 || a.PanelRect.H >= openH-20 {
-		t.Fatalf("关闭中段面板高度应在 0 与展开高度之间平滑缩小：mid=%v open=%v", a.PanelRect.H, openH)
+	if a.Panels.PanelRect.H <= 10 || a.Panels.PanelRect.H >= openH-20 {
+		t.Fatalf("关闭中段面板高度应在 0 与展开高度之间平滑缩小：mid=%v open=%v", a.Panels.PanelRect.H, openH)
 	}
 
 	// 关闭落位（progress=0）：清空 PanelRect，首帧不重挂载。
 	progress = 0
 	tester.Frame()
-	if a.PanelRect.H != 0 || a.PanelRect.W != 0 {
-		t.Fatalf("关闭落位后应清空 PanelRect，实际=%+v", a.PanelRect)
+	if a.Panels.PanelRect.H != 0 || a.Panels.PanelRect.W != 0 {
+		t.Fatalf("关闭落位后应清空 PanelRect，实际=%+v", a.Panels.PanelRect)
 	}
 	if !inputFocused || chipPixelDiff() < 40 {
 		t.Fatalf("关闭落位后对话区不应重挂载：focused=%v chipDiff=%d", inputFocused, chipPixelDiff())

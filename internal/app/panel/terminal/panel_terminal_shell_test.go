@@ -117,21 +117,23 @@ func TestTerminalOpenLinkUsesPopoutOwnerSessionID(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "sess-main",
-		OverlayUIState: state.OverlayUIState{
+		Overlays: state.OverlayUIState{
 			ShiftHeld: true,
 		},
-		PanelHostState: state.PanelHostState{
+		Panels: state.PanelHostState{
 			PanelWindows: []*state.PanelPopoutWindow{
 				{Id: 1, OwnerSessionID: "sess-popout-term", Tab: tab},
 			},
 		},
 	}
-	a.Bus.OpenURL = func(rawURL, sessionID string, forceExternal bool) error {
-		gotURL, gotSID, gotForceExt = rawURL, sessionID, forceExternal
-		return nil
+	h := &Host{
+		OpenURL: func(rawURL, sessionID string, forceExternal bool) error {
+			gotURL, gotSID, gotForceExt = rawURL, sessionID, forceExternal
+			return nil
+		},
 	}
 
-	if !(&view{App: a}).handleTerminalOpenLink(tab, "https://plume.dev/docs") {
+	if !HandleTerminalOpenLink(a, h, tab, "https://plume.dev/docs") {
 		t.Fatal("handleTerminalOpenLink 应消费合法 https 链接")
 	}
 	if gotURL != "https://plume.dev/docs" || gotSID != "sess-popout-term" || !gotForceExt {

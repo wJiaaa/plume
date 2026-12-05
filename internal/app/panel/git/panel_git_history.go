@@ -35,7 +35,7 @@ func (a *view) loadGitHistory(st *state.GitPanelState, force bool) {
 	st.HistoryGen++
 	gen := st.HistoryGen
 	root := st.Status.Root
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		commits, err := gitutil.Log(context.Background(), root, 80)
 		update(func() {
@@ -51,7 +51,7 @@ func (a *view) loadGitHistory(st *state.GitPanelState, force bool) {
 			}
 			st.Commits = commits
 			st.CommitsRev++
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		})
 	}()
 }
@@ -74,7 +74,7 @@ func (a *view) toggleGitHistoryCommit(st *state.GitPanelState, sha string) {
 	st.CommitFilesGen++
 	gen := st.CommitFilesGen
 	root := st.Status.Root
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		files, err := gitutil.CommitFiles(context.Background(), root, sha)
 		update(func() {
@@ -87,7 +87,7 @@ func (a *view) toggleGitHistoryCommit(st *state.GitPanelState, sha string) {
 				return
 			}
 			st.CommitFiles = files
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		})
 	}()
 }

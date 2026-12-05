@@ -58,7 +58,7 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 		},
 		CurrentID: "s1",
 	}
-	v := &view{App: a}
+	v := newView(a, nil)
 	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
@@ -73,8 +73,8 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 
 	// 空白页清空草稿仅清理当前项目的 blank:<projectID>，不影响其他项目草稿。
 	a.CurrentID = ""
-	a.Input = "A 草稿"
-	v.clearComposerTextOnly(func(s string) { a.Input = s })
+	a.Composer.Input = "A 草稿"
+	v.clearComposerTextOnly(func(s string) { a.Composer.Input = s })
 	if _, ok := a.Drafts["blank:proj-a"]; ok {
 		t.Fatalf("当前项目空白页草稿应被清理")
 	}
@@ -95,7 +95,7 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 			},
 		},
 	}
-	v := &view{App: a}
+	v := newView(a, nil)
 	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
@@ -119,9 +119,9 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	if err := reg.Register(plug); err != nil {
 		t.Fatalf("register plugin: %v", err)
 	}
-	a.AgentRuntime.Plugins = reg
+	a.RT = &state.Runtime{Plugins: reg}
 	edited := false
-	a.Bus.EditQueueItem = func(_ *ui.Context, _ *state.SessionView, id string) {
+	v.host.EditQueueItem = func(_ *ui.Context, _ *state.SessionView, id string) {
 		if id == "q1" {
 			edited = true
 		}
@@ -164,7 +164,7 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 }
 
 func TestComposerHistoryRestoresTextAndAttachments(t *testing.T) {
-	a := &state.App{CurrentID: "s1", InputHistoryCursor: -1}
+	a := &state.App{CurrentID: "s1", Composer: state.ComposerUIState{InputHistoryCursor: -1}}
 	sv := &state.SessionView{
 		Id: "s1",
 		Messages: []*state.ChatMessage{
@@ -187,7 +187,7 @@ func TestComposerHistoryRestoresTextAndAttachments(t *testing.T) {
 		},
 	}
 	a.Views = map[string]*state.SessionView{"s1": sv}
-	v := &view{App: a}
+	v := newView(a, nil)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 	pc := v.composerBinding(cp)
@@ -228,7 +228,7 @@ func TestAutocompleteAtCompactAndSubsessionFiltering(t *testing.T) {
 			{ID: "sub-1", ParentSessionID: "main-1", Kind: "subagent"},
 		},
 	}
-	v := &view{App: a}
+	v := newView(a, nil)
 	m := locales.In("")
 	now := time.Now()
 

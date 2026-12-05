@@ -5,8 +5,9 @@ package preview
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -47,8 +48,9 @@ type resizeDebounceState struct {
 	debouncing bool
 }
 
-// cardRuntime 保存单张交互网页卡片在对话流与右侧面板中的实时/静帧渲染状态。
+// cardRuntime 保存单张交互网页卡片在对话流与右侧面板中的实时/静帧渲染状态（不可变快照值）。
 type cardRuntime struct {
+	seq               uint64
 	snapshotID        string
 	activeInChat      bool
 	movedToPanel      bool
@@ -68,50 +70,118 @@ type cardRuntime struct {
 	panelResize       resizeDebounceState
 }
 
-// WebViewHost 封装沙箱 Ephemeral WebView 单飞创建、离屏预检、静帧缓存与多窗工厂切换。
-type WebViewHost struct {
-	app            *state.App
-	mu             sync.Mutex
+type hostState struct {
 	disposed       bool
 	gen            uint64
-	cards          map[string]*cardRuntime
+	nextCardSeq    uint64
+	cards          map[string]cardRuntime
 	boundPages     map[*mygo.Page]boundPageInfo
 	panelFactories map[string]windowFactoryEntry
 	chatFactories  map[string]windowFactoryEntry
-	onChange       func()
+}
+
+func newHostState() *hostState {
+	return &hostState{
+		cards:          map[string]cardRuntime{},
+		boundPages:     map[*mygo.Page]boundPageInfo{},
+		panelFactories: map[string]windowFactoryEntry{},
+		chatFactories:  map[string]windowFactoryEntry{},
+	}
+}
+
+func (s *hostState) clone() *hostState {
+	out := &hostState{
+		disposed:       s.disposed,
+		gen:            s.gen,
+		nextCardSeq:    s.nextCardSeq,
+		cards:          maps.Clone(s.cards),
+		boundPages:     maps.Clone(s.boundPages),
+		panelFactories: maps.Clone(s.panelFactories),
+		chatFactories:  maps.Clone(s.chatFactories),
+	}
+	if out.cards == nil {
+		out.cards = map[string]cardRuntime{}
+	}
+	if out.boundPages == nil {
+		out.boundPages = map[*mygo.Page]boundPageInfo{}
+	}
+	if out.panelFactories == nil {
+		out.panelFactories = map[string]windowFactoryEntry{}
+	}
+	if out.chatFactories == nil {
+		out.chatFactories = map[string]windowFactoryEntry{}
+	}
+	return out
+}
+
+func (s *hostState) ensureCard(id string) cardRuntime {
+	rt, ok := s.cards[id]
+	if !ok {
+		s.nextCardSeq++
+		rt = cardRuntime{
+			seq:        s.nextCardSeq,
+			snapshotID: id,
+		}
+		s.cards[id] = rt
+	}
+	return rt
+}
+
+// WebViewHost 封装沙箱 Ephemeral WebView 单飞创建、离屏预检、静帧缓存与多窗工厂切换（全无锁 CAS 状态机）。
+type WebViewHost struct {
+	app                 *state.App
+	hasAnyWindowFocused func() bool
+	st                  atomic.Pointer[hostState]
+	onChange            func()
 	// testCreateHandle 仅用于同包并发/多窗单测注入确定性句柄工厂，生产恒为 nil。
 	testCreateHandle func(snapID string, isCheck bool, factory func(mygo.WebViewOptions) (*mygo.WebView, error)) (wvHandle, error)
 }
 
 // NewWebViewHost 构造交互网页沙箱宿主管理器。
-func NewWebViewHost(a *state.App, onChange func()) *WebViewHost {
-	return &WebViewHost{
-		app:            a,
-		cards:          map[string]*cardRuntime{},
-		boundPages:     map[*mygo.Page]boundPageInfo{},
-		panelFactories: map[string]windowFactoryEntry{},
-		chatFactories:  map[string]windowFactoryEntry{},
-		onChange:       onChange,
+func NewWebViewHost(a *state.App, hasAnyWindowFocused func() bool, onChange func()) *WebViewHost {
+	h := &WebViewHost{
+		app:                 a,
+		hasAnyWindowFocused: hasAnyWindowFocused,
+		onChange:            onChange,
+	}
+	h.st.Store(newHostState())
+	return h
+}
+
+func (h *WebViewHost) loadState() *hostState {
+	if s := h.st.Load(); s != nil {
+		return s
+	}
+	return newHostState()
+}
+
+func (h *WebViewHost) mutate(fn func(next *hostState) bool) {
+	for {
+		cur := h.st.Load()
+		var base *hostState
+		if cur != nil {
+			base = cur.clone()
+		} else {
+			base = newHostState()
+		}
+		if !fn(base) {
+			return
+		}
+		if h.st.CompareAndSwap(cur, base) {
+			return
+		}
 	}
 }
 
-func (h *WebViewHost) ensureCardLocked(id string) *cardRuntime {
-	rt := h.cards[id]
-	if rt == nil {
-		rt = &cardRuntime{
-			snapshotID:  id,
-			tweakValues: map[string]any{},
-		}
-		h.cards[id] = rt
-	}
-	return rt
+func (h *WebViewHost) cardSnapshot(snapID string) cardRuntime {
+	return h.loadState().cards[snapID]
 }
 
 // NewSandboxedWebView 在独立临时会话（零磁盘）与 Untrusted:true 下创建只读沙箱 WebView（先绑 Page 再 LoadURL）。
 func (h *WebViewHost) NewSandboxedWebView(snapID string) (*mygo.WebView, error) {
 	var factory func(mygo.WebViewOptions) (*mygo.WebView, error)
 	if h.app != nil {
-		factory = h.app.NewWebView
+		factory = h.app.Host.NewWebView
 	}
 	handle, err := h.createSandboxedHandle(snapID, false, factory, nil)
 	if err != nil || handle == nil {
@@ -124,7 +194,9 @@ func (h *WebViewHost) NewSandboxedWebView(snapID string) (*mygo.WebView, error) 
 func (h *WebViewHost) NewSandboxedWebViewAndWait(ctx context.Context, snapID string, isCheck bool) (wvHandle, error) {
 	var factory func(mygo.WebViewOptions) (*mygo.WebView, error)
 	if h.app != nil {
-		factory = h.app.NewWebView
+		h.app.RT.CallUI(ctx, func() {
+			factory = h.app.Host.NewWebView
+		})
 	}
 	doneCh := make(chan struct{}, 1)
 	handle, err := h.createSandboxedHandle(snapID, isCheck, factory, doneCh)
@@ -151,9 +223,7 @@ func (h *WebViewHost) createSandboxedHandle(
 	factory func(mygo.WebViewOptions) (*mygo.WebView, error),
 	onFinishLoad chan<- struct{},
 ) (wvHandle, error) {
-	h.mu.Lock()
 	testFn := h.testCreateHandle
-	h.mu.Unlock()
 	if testFn != nil {
 		handle, err := testFn(snapID, isCheck, factory)
 		if err != nil || handle == nil {
@@ -272,44 +342,52 @@ func (h *WebViewHost) StorePoster(snapID string, pngBytes []byte) {
 		return
 	}
 	bmp, _ := ui.DecodeBitmap(pngBytes)
-	h.mu.Lock()
-	if h.disposed {
-		h.mu.Unlock()
-		return
-	}
-	rt := h.ensureCardLocked(snapID)
-	rt.posterPNG = append([]byte(nil), pngBytes...)
-	if bmp != nil {
-		rt.posterBmp = bmp
-	}
-	h.mu.Unlock()
+	copied := append([]byte(nil), pngBytes...)
+	h.mutate(func(next *hostState) bool {
+		if next.disposed {
+			return false
+		}
+		rt := next.ensureCard(snapID)
+		rt.posterPNG = copied
+		if bmp != nil {
+			rt.posterBmp = bmp
+		}
+		next.cards[snapID] = rt
+		return true
+	})
 }
 
 // resolveChatWebViewTarget 解析对话流交互卡片所属窗口的弹出态、WindowID 与 WebView 工厂；
-// 当 ToolCardReq 未直接携带 NewWebView 且当前正处于独立会话窗渲染（a.RenderPopout.Win != nil）时自动兜底取其工厂。
+// 当 ToolCardReq 未直接携带 NewWebView 且当前正处于独立会话窗渲染（a.Overlays.RenderPane.IsPopout()）时，
+// 通过 a.Panels.SessionWindows[rp.SessionID] 自动兜底取该独立会话窗的 WebView 工厂。
 func resolveChatWebViewTarget(a *state.App, req stateplugins.ToolCardReq) (popout bool, windowID string, factory func(mygo.WebViewOptions) *mygo.WebView) {
 	popout = req.Popout
 	windowID = strings.TrimSpace(req.WindowID)
 	factory = req.NewWebView
-	if factory == nil && a != nil && a.RenderPopout != nil && a.RenderPopout.Win != nil {
-		popout = true
-		if windowID == "" && strings.TrimSpace(a.RenderPopout.SessionID) != "" {
-			windowID = "session-popout:" + strings.TrimSpace(a.RenderPopout.SessionID)
-		}
-		switch w := any(a.RenderPopout.Win).(type) {
-		case interface {
-			NewWebView(mygo.WebViewOptions) *mygo.WebView
-		}:
-			factory = w.NewWebView
-		case interface {
-			NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
-		}:
-			factory = func(opts mygo.WebViewOptions) *mygo.WebView {
-				wv, err := w.NewWebView(opts)
-				if err != nil {
-					return nil
+	if factory == nil && a != nil {
+		if rp := a.Overlays.RenderPane; rp != nil && rp.IsPopout() {
+			sid := strings.TrimSpace(rp.SessionID)
+			if sw := a.Panels.SessionWindows[sid]; sw != nil && sw.Win != nil {
+				popout = true
+				if windowID == "" && sid != "" {
+					windowID = "session-popout:" + sid
 				}
-				return wv
+				switch w := any(sw.Win).(type) {
+				case interface {
+					NewWebView(mygo.WebViewOptions) *mygo.WebView
+				}:
+					factory = w.NewWebView
+				case interface {
+					NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
+				}:
+					factory = func(opts mygo.WebViewOptions) *mygo.WebView {
+						wv, err := w.NewWebView(opts)
+						if err != nil {
+							return nil
+						}
+						return wv
+					}
+				}
 			}
 		}
 	}

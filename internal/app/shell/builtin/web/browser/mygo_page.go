@@ -11,7 +11,7 @@ import (
 	"image/png"
 	"runtime"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -22,21 +22,12 @@ import (
 const crashAutoReloadWindow = 15 * time.Second
 
 type mygoPage struct {
-	driver         *MyGoDriver
-	sessionID      string
-	tabID          string
-	wv             *mygo.WebView
-	policyOpts     domain.PolicyOptions
-	mu             sync.Mutex
-	lastURL        string
-	lastTitle      string
-	localToken     string
-	agentMode      bool
-	lastBlockedNav string
-	crashed        bool
-	lastCrashAt    time.Time
-	inspectOn      bool
-	offs           []func()
+	driver    *MyGoDriver
+	sessionID string
+	tabID     string
+	wv        *mygo.WebView
+	st        atomic.Pointer[mygoPageState]
+	offs      []func()
 }
 
 func (p *mygoPage) wireEvents() {
@@ -59,40 +50,41 @@ func (p *mygoPage) wireEvents() {
 			if !allowed {
 				e.PreventDefault()
 				if reason != "" {
-					p.mu.Lock()
-					p.lastBlockedNav = reason
-					p.mu.Unlock()
+					p.updateState(func(s *mygoPageState) {
+						s.lastBlockedNav = reason
+					})
 					p.notifyUI()
 				}
 			}
 		}),
 		pg.OnDidNavigate(func(u string) {
-			p.mu.Lock()
-			if !strings.HasPrefix(u, domain.LocalScheme+"://") && u != "" {
-				p.lastURL = u
-			}
-			p.crashed = false
-			p.mu.Unlock()
+			p.updateState(func(s *mygoPageState) {
+				if !strings.HasPrefix(u, domain.LocalScheme+"://") && u != "" {
+					s.lastURL = u
+				}
+				s.crashed = false
+			})
 			p.notifyUI()
 		}),
 		pg.OnPageTitleUpdated(func(e *mygo.TitleEvent) {
-			p.mu.Lock()
-			if strings.TrimSpace(e.Title) != "" {
-				p.lastTitle = strings.TrimSpace(e.Title)
-			}
-			p.mu.Unlock()
+			p.updateState(func(s *mygoPageState) {
+				if strings.TrimSpace(e.Title) != "" {
+					s.lastTitle = strings.TrimSpace(e.Title)
+				}
+			})
 			p.notifyUI()
 		}),
 		pg.OnDidFinishLoad(func() { p.notifyUI() }),
 		pg.OnRenderProcessGone(func(_ string) {
 			now := time.Now()
-			p.mu.Lock()
-			canAutoReload := p.lastCrashAt.IsZero() || now.Sub(p.lastCrashAt) > crashAutoReloadWindow
-			p.lastCrashAt = now
-			if !canAutoReload {
-				p.crashed = true
-			}
-			p.mu.Unlock()
+			var canAutoReload bool
+			p.updateState(func(s *mygoPageState) {
+				canAutoReload = s.lastCrashAt.IsZero() || now.Sub(s.lastCrashAt) > crashAutoReloadWindow
+				s.lastCrashAt = now
+				if !canAutoReload {
+					s.crashed = true
+				}
+			})
 			if canAutoReload {
 				pg.Reload()
 			}
@@ -104,15 +96,13 @@ func (p *mygoPage) wireEvents() {
 func (p *mygoPage) WebView() *mygo.WebView { return p.wv }
 
 func (p *mygoPage) IsCrashed() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.crashed
+	return p.loadState().crashed
 }
 
 func (p *mygoPage) RecoverCrash() {
-	p.mu.Lock()
-	p.crashed = false
-	p.mu.Unlock()
+	p.updateState(func(s *mygoPageState) {
+		s.crashed = false
+	})
 	if pg := p.wv.Page(); pg != nil {
 		pg.Reload()
 	}
@@ -133,9 +123,9 @@ func (p *mygoPage) ToggleDevTools() {
 }
 
 func (p *mygoPage) SetInspectMode(on bool) {
-	p.mu.Lock()
-	p.inspectOn = on
-	p.mu.Unlock()
+	p.updateState(func(s *mygoPageState) {
+		s.inspectOn = on
+	})
 	if pg := p.wv.Page(); pg != nil {
 		_, _ = pg.Eval(fmt.Sprintf("window.__plumeSetInspect && window.__plumeSetInspect(%t)", on))
 	}
@@ -158,17 +148,18 @@ func (p *mygoPage) PopInspectCapture(ctx context.Context) (*InspectCapture, bool
 	if json.Unmarshal([]byte(raw), &capData) != nil {
 		return nil, false
 	}
-	p.mu.Lock()
-	p.inspectOn = false
-	p.mu.Unlock()
+	p.updateState(func(s *mygoPageState) {
+		s.inspectOn = false
+	})
 	return &capData, true
 }
 
 func (p *mygoPage) popBlockedNavigation() string {
-	p.mu.Lock()
-	reason := p.lastBlockedNav
-	p.lastBlockedNav = ""
-	p.mu.Unlock()
+	var reason string
+	p.updateState(func(s *mygoPageState) {
+		reason = s.lastBlockedNav
+		s.lastBlockedNav = ""
+	})
 	return reason
 }
 
@@ -177,21 +168,25 @@ func (p *mygoPage) Load(_ context.Context, target domain.ResolvedTarget) error {
 	if pg == nil {
 		return domain.ErrDriverUnavailable
 	}
-	p.mu.Lock()
-	oldTok := p.localToken
-	p.localToken = ""
-	p.lastURL = target.URL
-	p.lastBlockedNav = ""
-	p.crashed = false
-	var polOpts domain.PolicyOptions
+	var (
+		oldTok  string
+		polOpts domain.PolicyOptions
+	)
 	if p.driver != nil {
 		polOpts = p.driver.policyOptionsFor(p.sessionID, target.AllowedRoots)
-	} else {
-		polOpts = p.policyOpts
-		polOpts.ExtraRoots = append([]string(nil), target.AllowedRoots...)
 	}
-	p.policyOpts = polOpts
-	p.mu.Unlock()
+	p.updateState(func(s *mygoPageState) {
+		oldTok = s.localToken
+		s.localToken = ""
+		s.lastURL = target.URL
+		s.lastBlockedNav = ""
+		s.crashed = false
+		if p.driver == nil {
+			polOpts = s.policyOpts
+			polOpts.ExtraRoots = append([]string(nil), target.AllowedRoots...)
+		}
+		s.policyOpts = polOpts
+	})
 	if oldTok != "" {
 		RevokeLocalHTMLToken(oldTok)
 	}
@@ -201,18 +196,16 @@ func (p *mygoPage) Load(_ context.Context, target domain.ResolvedTarget) error {
 		if tok == "" || localURL == "" {
 			return domain.ErrInvalidLocalHTML
 		}
-		p.mu.Lock()
-		p.localToken = tok
-		p.mu.Unlock()
+		p.updateState(func(s *mygoPageState) {
+			s.localToken = tok
+		})
 		navURL = localURL
 	}
 	return pg.LoadURL(navURL)
 }
 
 func (p *mygoPage) URL() string {
-	p.mu.Lock()
-	u := p.lastURL
-	p.mu.Unlock()
+	u := p.loadState().lastURL
 	if pg := p.wv.Page(); pg != nil {
 		if cur := pg.URL(); cur != "" && !strings.HasPrefix(cur, domain.LocalScheme+"://") {
 			return cur
@@ -222,9 +215,7 @@ func (p *mygoPage) URL() string {
 }
 
 func (p *mygoPage) Title() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.lastTitle
+	return p.loadState().lastTitle
 }
 
 func (p *mygoPage) IsLoading() bool {
@@ -249,9 +240,9 @@ func (p *mygoPage) CanGoForward() bool {
 }
 
 func (p *mygoPage) SetAgentMode(agentActive bool) {
-	p.mu.Lock()
-	p.agentMode = agentActive
-	p.mu.Unlock()
+	p.updateState(func(s *mygoPageState) {
+		s.agentMode = agentActive
+	})
 	if pg := p.wv.Page(); pg != nil {
 		_, _ = pg.Eval(fmt.Sprintf("window.__plumeBrowserSetMode && window.__plumeBrowserSetMode(%t)", agentActive))
 	}
@@ -358,10 +349,11 @@ func (p *mygoPage) Screenshot(_ context.Context) (domain.ScreenshotResult, error
 }
 
 func (p *mygoPage) Close() {
-	p.mu.Lock()
-	tok := p.localToken
-	p.localToken = ""
-	p.mu.Unlock()
+	var tok string
+	p.updateState(func(s *mygoPageState) {
+		tok = s.localToken
+		s.localToken = ""
+	})
 	if tok != "" {
 		RevokeLocalHTMLToken(tok)
 	}

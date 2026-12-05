@@ -30,12 +30,12 @@ func (a *view) explicitSessionModelIDFor(sessionID string) string {
 		if s, ok := a.FindSession(sessionID); ok && s.Model != "" {
 			return s.Model
 		}
-	} else if a.DraftModelID != "" {
-		return a.DraftModelID
+	} else if a.Composer.DraftModelID != "" {
+		return a.Composer.DraftModelID
 	}
-	if a.Bus.EffectiveProjectConfigFor != nil {
+	if a.host.ProjectModelOverrideFor != nil {
 		if cwd := a.SessionCWD(sessionID); cwd != "" {
-			if pm := strings.TrimSpace(a.Bus.EffectiveProjectConfigFor(cwd).Effective.DefaultModel); pm != "" {
+			if pm := strings.TrimSpace(a.host.ProjectModelOverrideFor(cwd).DefaultModel); pm != "" {
 				return pm
 			}
 		}
@@ -119,12 +119,12 @@ func (a *view) thinkingEffortForSession(sessionID string) llm.ThinkingEffort {
 		if s, ok := a.FindSession(sessionID); ok && s.ThinkingEffort != "" {
 			return parseThinkingEffort(s.ThinkingEffort, a.Prefs.ResolvedThinkingEffort())
 		}
-	} else if a.DraftThinkingEffort != "" {
-		return parseThinkingEffort(a.DraftThinkingEffort, a.Prefs.ResolvedThinkingEffort())
+	} else if a.Composer.DraftThinkingEffort != "" {
+		return parseThinkingEffort(a.Composer.DraftThinkingEffort, a.Prefs.ResolvedThinkingEffort())
 	}
-	if a.Bus.EffectiveProjectConfigFor != nil {
+	if a.host.ProjectModelOverrideFor != nil {
 		if cwd := a.SessionCWD(sessionID); cwd != "" {
-			if pt := strings.TrimSpace(a.Bus.EffectiveProjectConfigFor(cwd).Effective.Thinking); pt != "" {
+			if pt := strings.TrimSpace(a.host.ProjectModelOverrideFor(cwd).Thinking); pt != "" {
 				return parseThinkingEffort(pt, a.Prefs.ResolvedThinkingEffort())
 			}
 		}
@@ -150,7 +150,7 @@ func (a *view) syncSessionModelAndEffortOnSwitch() {
 		m := a.CurrentComposerModel(a.ModelIdx)
 		options = kit.ThinkingOptionsForModel(m.SupportsThinking, m.ThinkingOptions)
 	}
-	a.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
+	a.Overlays.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
 }
 
 func (a *view) sessionIsConnectingOrRetrying(sessionID string) bool {
@@ -185,37 +185,43 @@ func (a *view) persistSessionModelOrEffort(sessionID, modelID, effort string) {
 			break
 		}
 	}
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		return
 	}
-	if a.SessionModelPersistGen == nil {
-		a.SessionModelPersistGen = map[string]int{}
+	if a.Composer.SessionModelPersistGen == nil {
+		a.Composer.SessionModelPersistGen = map[string]int{}
 	}
-	a.SessionModelPersistGen[sessionID]++
-	gen := a.SessionModelPersistGen[sessionID]
-	store, update := a.Store, a.Update
-	go func() {
+	a.Composer.SessionModelPersistGen[sessionID]++
+	gen := a.Composer.SessionModelPersistGen[sessionID]
+	store, update := a.RT.Store, a.RT.DispatchFn()
+	run := func() {
 		updated, err := store.SetModelAndThinking(context.Background(), sessionID, modelID, effort)
 		if update == nil {
 			return
 		}
 		if err != nil {
 			update(func() {
-				if a.SessionModelPersistGen[sessionID] != gen {
+				if a.Composer.SessionModelPersistGen[sessionID] != gen {
 					return
 				}
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				a.Bus.ReloadSessions()
+				a.host.ReloadSessions()
 			})
 			return
 		}
 		update(func() {
-			if a.SessionModelPersistGen[sessionID] != gen {
+			if a.Composer.SessionModelPersistGen[sessionID] != gen {
 				return
 			}
-			a.Bus.ReplaceSessionSummary(updated)
+			a.host.ReplaceSessionSummary(updated)
 		})
-	}()
+	}
+	// 优先走串行 DBWriter 队列，保证快切模型/思考档位 A -> B 时磁盘落盘严格按 UI 提交顺序收敛为 B。
+	if a.RT.DBWriter != nil {
+		a.RT.DBWriter.Submit(run)
+		return
+	}
+	go run()
 }
 
 // chooseModel 为当前激活窗格选择模型。
@@ -234,7 +240,7 @@ func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
 	curIdx := a.modelIndexForSession(targetSID)
 	chosen := a.Models[index]
 	if curIdx != index && a.sessionIsConnectingOrRetrying(targetSID) {
-		a.ModelSwitchConfirm = &state.ModelSwitchConfirmState{
+		a.Overlays.ModelSwitchConfirm = &state.ModelSwitchConfirmState{
 			SessionID: targetSID,
 			ModelIdx:  index,
 			ModelID:   chosen.Id,
@@ -246,7 +252,7 @@ func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
 		a.ModelIdx = index
 	}
 	if targetSID == "" {
-		a.DraftModelID = chosen.Id
+		a.Composer.DraftModelID = chosen.Id
 		return
 	}
 	a.persistSessionModelOrEffort(targetSID, chosen.Id, "")
@@ -259,7 +265,7 @@ func (a *view) chooseThinkingEffortForCurrent(nextEffort llm.ThinkingEffort) {
 func (a *view) chooseThinkingEffortForPane(cp *state.ChatPane, nextEffort llm.ThinkingEffort) {
 	targetSID := a.paneSessionID(cp)
 	if targetSID == "" {
-		a.DraftThinkingEffort = string(nextEffort)
+		a.Composer.DraftThinkingEffort = string(nextEffort)
 		return
 	}
 	a.persistSessionModelOrEffort(targetSID, "", string(nextEffort))

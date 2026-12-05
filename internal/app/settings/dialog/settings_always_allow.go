@@ -38,7 +38,7 @@ func formatAlwaysAllowOwner(m locales.Messages, plugin string) string {
 }
 
 func (a *view) buildAlwaysAllowRow(c *ui.Context, p theme.Palette, m locales.Messages) {
-	grants := a.AlwaysAllow.List()
+	grants := a.RT.AlwaysAllow.List()
 	detail := m.SettingsAlwaysAllowEmpty()
 	if len(grants) > 0 {
 		detail = m.SettingsAlwaysAllowDetail()
@@ -57,7 +57,7 @@ func (a *view) buildAlwaysAllowRow(c *ui.Context, p theme.Palette, m locales.Mes
 					Tone:  action.ToneGhost,
 					Size:  action.SizeSM,
 					OnClick: func() {
-						if err := a.AlwaysAllow.Clear(); err != nil {
+						if err := a.RT.AlwaysAllow.Clear(); err != nil {
 							a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 						}
 					},
@@ -82,7 +82,7 @@ func (a *view) buildAlwaysAllowRow(c *ui.Context, p theme.Palette, m locales.Mes
 							Tone:  action.ToneGhost,
 							Size:  action.SizeSM,
 							OnClick: func() {
-								if err := a.AlwaysAllow.Revoke(grant); err != nil {
+								if err := a.RT.AlwaysAllow.Revoke(grant); err != nil {
 									a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 								}
 							},

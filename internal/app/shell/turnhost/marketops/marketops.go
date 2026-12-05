@@ -16,26 +16,36 @@ import (
 	coremarket "plume/internal/core/commands/market"
 )
 
-// Deps 封装市场操作对 turnhost 缓存失效与 MCP 配置同步的反向回调，避免包循环依赖。
+// Deps 封装市场操作对 turnhost 缓存失效、导航、自动补全失效与 MCP 配置同步的反向回调，避免包循环依赖。
 type Deps struct {
-	InvalidateCache  func(*state.App)
-	UpsertMCPServers func(*state.App, []store.ServerConfig) error
-	DeleteMCPServer  func(*state.App, string) error
+	InvalidateCache              func(*state.App)
+	InvalidateAutocompleteCaches func()
+	OpenSession                  func(string)
+	UpsertMCPServers             func(*state.App, []store.ServerConfig) error
+	DeleteMCPServer              func(*state.App, string) error
 }
 
 func postUI(s *state.App, fn func()) {
-	if s != nil && s.Update != nil {
-		s.Update(fn)
+	if s != nil && s.RT != nil {
+		s.RT.PostUI(fn)
 		return
 	}
 	fn()
 }
 
 func lifeCtxOrBg(s *state.App) context.Context {
-	if s != nil && s.LifeCtx != nil {
-		return s.LifeCtx
+	if s != nil && s.RT != nil && s.RT.LifeCtx != nil {
+		return s.RT.LifeCtx
 	}
 	return context.Background()
+}
+
+func spawnBG(s *state.App, fn func()) {
+	if s != nil && s.RT != nil {
+		s.RT.Spawn(fn)
+		return
+	}
+	go fn()
 }
 
 // CollectProjectOptions 汇总项目列表供插件市场页按项目作用域筛选。
@@ -64,18 +74,18 @@ func CollectProjectOptions(s *state.App) []stateext.ProjectOption {
 }
 
 // StartPromptInNewChat 切回对话流并把提示词预填到新会话输入框。
-func StartPromptInNewChat(s *state.App, promptText string) {
+func StartPromptInNewChat(s *state.App, deps Deps, promptText string) {
 	if s == nil {
 		return
 	}
 	s.AgentRuntime.LeaveExtensions()
-	if s.Bus.OpenSession != nil {
-		s.Bus.OpenSession("")
+	if deps.OpenSession != nil {
+		deps.OpenSession("")
 	}
-	s.PendingDraft = promptText
-	s.PendingDraftSet = true
-	s.PendingFocus = true
-	s.PendingFocusEnd = true
+	s.Composer.PendingDraft = promptText
+	s.Composer.PendingDraftSet = true
+	s.Composer.PendingFocus = true
+	s.Composer.PendingFocusEnd = true
 }
 
 // ClearIconNegativeCache 清理图标加载失败负缓存，并按需清除本地 file: 图标缓存。
@@ -100,8 +110,8 @@ func refreshAfterMutation(s *state.App, deps Deps, toast string) {
 	if deps.InvalidateCache != nil {
 		deps.InvalidateCache(s)
 	}
-	if s.Bus.InvalidateAutocompleteCaches != nil {
-		s.Bus.InvalidateAutocompleteCaches()
+	if deps.InvalidateAutocompleteCaches != nil {
+		deps.InvalidateAutocompleteCaches()
 	}
 	s.PushToast(ui.Toast{Title: toast, Type: "info"})
 }
@@ -111,8 +121,8 @@ func SyncAutoUpdateResult(s *state.App, deps Deps, sum coremarket.UpdateAllSumma
 	if s == nil {
 		return
 	}
-	if s.AgentRuntime.MarketStore != nil {
-		s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.AgentRuntime.MarketStore.ListInstalled()
+	if s.RT != nil && s.RT.MarketStore != nil {
+		s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.RT.MarketStore.ListInstalled()
 	}
 	if len(sum.MCPServers) > 0 && deps.UpsertMCPServers != nil {
 		if err := deps.UpsertMCPServers(s, sum.MCPServers); err != nil {
@@ -126,31 +136,31 @@ func SyncAutoUpdateResult(s *state.App, deps Deps, sum coremarket.UpdateAllSumma
 
 // RunUpdateAllAsync 异步触发市场全量扩展更新检查与安装。
 func RunUpdateAllAsync(s *state.App, deps Deps) {
-	if s == nil || s.AgentRuntime.MarketClient == nil || s.AgentRuntime.MarketStore == nil {
+	if s == nil || s.RT == nil || s.RT.MarketClient == nil || s.RT.MarketStore == nil {
 		return
 	}
-	if s.AgentRuntime.MarketAutoUpdater == nil {
-		s.AgentRuntime.MarketAutoUpdater = coremarket.NewAutoUpdater(coremarket.AutoUpdaterConfig{
-			Client: s.AgentRuntime.MarketClient,
-			Store:  s.AgentRuntime.MarketStore,
+	if s.RT.MarketAutoUpdater == nil {
+		s.RT.MarketAutoUpdater = coremarket.NewAutoUpdater(coremarket.AutoUpdaterConfig{
+			Client: s.RT.MarketClient,
+			Store:  s.RT.MarketStore,
 		})
 	}
-	upd, pctx := s.AgentRuntime.MarketAutoUpdater, lifeCtxOrBg(s)
-	go func() {
+	upd, pctx := s.RT.MarketAutoUpdater, lifeCtxOrBg(s)
+	spawnBG(s, func() {
 		sum := upd.RunOnce(pctx, true)
 		postUI(s, func() { SyncAutoUpdateResult(s, deps, sum) })
-	}()
+	})
 }
 
 // EnsureCatalogAsync 异步拉取或命中缓存刷新市场目录，并补全缺失条目 PNG 图标。
 func EnsureCatalogAsync(s *state.App, force bool) {
-	if s == nil || s.AgentRuntime.MarketClient == nil || s.AgentRuntime.ExtensionsHub.Market.CatalogLoading {
+	if s == nil || s.RT == nil || s.RT.MarketClient == nil || s.AgentRuntime.ExtensionsHub.Market.CatalogLoading {
 		return
 	}
-	if !force && !s.AgentRuntime.MarketClient.NeedsRefresh() {
-		snap := s.AgentRuntime.MarketClient.Cached()
-		if s.AgentRuntime.MarketStore != nil {
-			snap.Installed = s.AgentRuntime.MarketStore.ListInstalled()
+	if !force && !s.RT.MarketClient.NeedsRefresh() {
+		snap := s.RT.MarketClient.Cached()
+		if s.RT.MarketStore != nil {
+			snap.Installed = s.RT.MarketStore.ListInstalled()
 		}
 		s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
 		EnsureMissingIconsAsync(s, snap.Entries)
@@ -160,8 +170,8 @@ func EnsureCatalogAsync(s *state.App, force bool) {
 		ClearIconNegativeCache(s, true)
 	}
 	s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = true
-	client, mktStore, pctx := s.AgentRuntime.MarketClient, s.AgentRuntime.MarketStore, lifeCtxOrBg(s)
-	go func() {
+	client, mktStore, pctx := s.RT.MarketClient, s.RT.MarketStore, lifeCtxOrBg(s)
+	spawnBG(s, func() {
 		snap, _ := client.FetchCatalog(pctx, force)
 		if mktStore != nil {
 			snap.Installed = mktStore.ListInstalled()
@@ -171,12 +181,12 @@ func EnsureCatalogAsync(s *state.App, force bool) {
 			s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
 			EnsureMissingIconsAsync(s, snap.Entries)
 		})
-	}()
+	})
 }
 
 // LoadReadmeAsync 异步加载指定市场条目的 README 详情并写入缓存。
 func LoadReadmeAsync(s *state.App, entry coremarket.Entry) {
-	if s == nil || s.AgentRuntime.MarketClient == nil || strings.TrimSpace(entry.ReadmeURL) == "" {
+	if s == nil || s.RT == nil || s.RT.MarketClient == nil || strings.TrimSpace(entry.ReadmeURL) == "" {
 		return
 	}
 	key := entry.ID + "@" + entry.Version
@@ -185,8 +195,8 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry) {
 	}
 	s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading = entry.ID
 	s.AgentRuntime.ExtensionsHub.Market.ReadmeError = ""
-	client, pctx := s.AgentRuntime.MarketClient, lifeCtxOrBg(s)
-	go func() {
+	client, pctx := s.RT.MarketClient, lifeCtxOrBg(s)
+	spawnBG(s, func() {
 		text, err := client.FetchReadme(pctx, entry)
 		postUI(s, func() {
 			if s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading == entry.ID {
@@ -199,18 +209,18 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry) {
 			s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
 			s.AgentRuntime.ExtensionsHub.Market.Readmes[key] = text
 		})
-	}()
+	})
 }
 
 // InstallEntryAsync 异步安装市场条目并在连接器类目下同步 MCP 配置。
 func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
-	if s == nil || s.AgentRuntime.MarketClient == nil || s.AgentRuntime.MarketStore == nil || s.AgentRuntime.ExtensionsHub.Market.BusyEntryID != "" {
+	if s == nil || s.RT == nil || s.RT.MarketClient == nil || s.RT.MarketStore == nil || s.AgentRuntime.ExtensionsHub.Market.BusyEntryID != "" {
 		return
 	}
 	s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = entry.ID
 	s.AgentRuntime.ExtensionsHub.ActionError = ""
-	client, mktStore, pctx := s.AgentRuntime.MarketClient, s.AgentRuntime.MarketStore, lifeCtxOrBg(s)
-	go func() {
+	client, mktStore, pctx := s.RT.MarketClient, s.RT.MarketStore, lifeCtxOrBg(s)
+	spawnBG(s, func() {
 		res, err := mktStore.Install(pctx, client, entry)
 		installed := mktStore.ListInstalled()
 		postUI(s, func() {
@@ -228,15 +238,15 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 			}
 			refreshAfterMutation(s, deps, "已安装："+entry.Name)
 		})
-	}()
+	})
 }
 
 // UninstallEntry 卸载市场条目并回收其注册的 MCP 服务器配置。
 func UninstallEntry(s *state.App, deps Deps, entry coremarket.Entry) {
-	if s == nil || s.AgentRuntime.MarketStore == nil {
+	if s == nil || s.RT == nil || s.RT.MarketStore == nil {
 		return
 	}
-	it, err := s.AgentRuntime.MarketStore.Uninstall(entry.ID)
+	it, err := s.RT.MarketStore.Uninstall(entry.ID)
 	if err != nil {
 		s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
 		return
@@ -248,6 +258,6 @@ func UninstallEntry(s *state.App, deps Deps, entry coremarket.Entry) {
 			}
 		}
 	}
-	s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.AgentRuntime.MarketStore.ListInstalled()
+	s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.RT.MarketStore.ListInstalled()
 	refreshAfterMutation(s, deps, "已卸载："+entry.Name)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -514,6 +515,58 @@ func TestSpawnSessionWorktreeAndConcurrentRace(t *testing.T) {
 	wg.Wait()
 	if okCount != MaxProposalsPerTurn {
 		t.Fatalf("concurrent own_initiative slots must strictly allow %d, got %d", MaxProposalsPerTurn, okCount)
+	}
+}
+
+func TestDismissedStoreConcurrentAddNeverDeliversStaleSnapshot(t *testing.T) {
+	const total = 32
+	var cbMu sync.Mutex
+	var prevSnap []string
+	var lastSnap []string
+	var orderErr string
+
+	store := NewDismissedStore(nil, func(ids []string) {
+		cbMu.Lock()
+		defer cbMu.Unlock()
+		if len(ids) < len(prevSnap) {
+			orderErr = "snapshot length regressed"
+		}
+		for i, oldID := range prevSnap {
+			if i >= len(ids) || ids[i] != oldID {
+				orderErr = "snapshot prefix diverged or regressed"
+				break
+			}
+		}
+		prevSnap = append([]string(nil), ids...)
+		lastSnap = append([]string(nil), ids...)
+	})
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < total; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			store.Add(fmt.Sprintf("prop-%02d", idx))
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	cbMu.Lock()
+	defer cbMu.Unlock()
+	if orderErr != "" {
+		t.Fatalf("并发 Add 回调出现乱序旧快照：%s", orderErr)
+	}
+	final := store.Snapshot()
+	if len(final) != total || len(lastSnap) != total {
+		t.Fatalf("最终回调快照必须包含全部 %d 条忽略记录：store=%d callback=%d", total, len(final), len(lastSnap))
+	}
+	for i := range final {
+		if lastSnap[i] != final[i] {
+			t.Fatalf("最终回调快照与最新集合不一致：got=%v want=%v", lastSnap, final)
+		}
 	}
 }
 

@@ -172,6 +172,18 @@ type CachedSessionStats struct {
 	Loaded    bool
 }
 
+// SessionPluginUsagePart 记录子会话按归属插件汇总的 Token 用量（主线程独占，零锁）。
+type SessionPluginUsagePart struct {
+	Owner  string
+	Tokens int
+}
+
+// HoverPluginPartsEntry 缓存会话悬停卡的插件用量汇总结果（主线程独占）。
+type HoverPluginPartsEntry struct {
+	Sig   uint64
+	Parts []SessionPluginUsagePart
+}
+
 type SidebarHoverCardState struct {
 	HoverKind  SidebarHoverCardKind
 	HoverID    string
@@ -189,9 +201,10 @@ type SidebarHoverCardState struct {
 	LastDrawerScrollY float32
 	MeasuredH         float32
 
-	StatsCache   map[string]CachedSessionStats
-	StatsLoading map[string]int64
-	LoadCancel   context.CancelFunc
+	StatsCache       map[string]CachedSessionStats
+	StatsLoading     map[string]int64
+	PluginPartsCache map[string]HoverPluginPartsEntry
+	LoadCancel       context.CancelFunc
 }
 
 func (hc *SidebarHoverCardState) CancelLoad() {
@@ -231,7 +244,7 @@ func (a *App) HasSessionOverlay() bool {
 
 // HasProjectDialog 判断项目目录编辑、移除或新建弹窗是否打开。
 func (a *App) HasProjectDialog() bool {
-	return a.ProjectFoldersModal != "" || a.ProjectRemoveConfirm != nil || a.ProjectCreate != nil
+	return a.Workspace.ProjectFoldersModal != "" || a.Workspace.ProjectRemoveConfirm != nil || a.Workspace.ProjectCreate != nil
 }
 
 // CurrentView 返回当前激活会话（或欢迎页草稿）对应的 SessionView。

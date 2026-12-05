@@ -3,7 +3,6 @@ package dailyquote
 
 import (
 	"context"
-	"sync"
 	"sync/atomic"
 
 	"plume/internal/app/state"
@@ -21,13 +20,16 @@ var (
 	_ stateplugins.WelcomeLineContributor = (*Plugin)(nil)
 )
 
+type quoteLifecycle struct {
+	host    stateplugins.HostContext
+	service *domain.Service
+}
+
 // Plugin 是 plume.daily-quote 内置插件的宿主适配器。
 type Plugin struct {
 	app     *state.App
-	mu      sync.RWMutex
-	host    stateplugins.HostContext
-	service *domain.Service
-	opts    domain.Options
+	life    atomic.Pointer[quoteLifecycle]
+	opts    atomic.Pointer[domain.Options]
 	enabled atomic.Bool
 }
 
@@ -56,11 +58,14 @@ func (p *Plugin) Priority() int { return dailyQuotePriority }
 
 // Activate 激活每日一句插件并初始化语录服务。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
-	p.mu.Lock()
-	opts := p.opts
-	p.host = ctx
-	p.service = domain.NewService(opts)
-	p.mu.Unlock()
+	var opts domain.Options
+	if cur := p.opts.Load(); cur != nil {
+		opts = *cur
+	}
+	p.life.Store(&quoteLifecycle{
+		host:    ctx,
+		service: domain.NewService(opts),
+	})
 	p.enabled.Store(true)
 	if ctx != nil {
 		ctx.RequestRepaint()
@@ -71,27 +76,33 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 停用每日一句插件并释放缓存。
 func (p *Plugin) Deactivate(context.Context) error {
 	p.enabled.Store(false)
-	p.mu.Lock()
-	svc := p.service
-	host := p.host
-	p.service = nil
-	p.host = nil
-	p.mu.Unlock()
-	if svc != nil {
-		svc.Reset()
-	}
-	if host != nil {
-		host.RequestRepaint()
+	old := p.life.Swap(nil)
+	if old != nil {
+		if old.service != nil {
+			old.service.Reset()
+		}
+		if old.host != nil {
+			old.host.RequestRepaint()
+		}
 	}
 	return nil
 }
 
 // SetOptionsForTest 允许测试在 Activate 前注入自定义拉取器或超时参数。
 func (p *Plugin) SetOptionsForTest(opts domain.Options) {
-	p.mu.Lock()
-	p.opts = opts
-	p.service = domain.NewService(opts)
-	p.mu.Unlock()
+	cp := opts
+	p.opts.Store(&cp)
+	svc := domain.NewService(opts)
+	for {
+		cur := p.life.Load()
+		var host stateplugins.HostContext
+		if cur != nil {
+			host = cur.host
+		}
+		if p.life.CompareAndSwap(cur, &quoteLifecycle{host: host, service: svc}) {
+			return
+		}
+	}
 }
 
 // HasWelcomeLine 报告插件当前已启用并接管新对话欢迎页副标题。
@@ -104,13 +115,11 @@ func (p *Plugin) CurrentWelcomeLine(locale string) (string, bool) {
 	if !p.HasWelcomeLine() {
 		return "", true
 	}
-	p.mu.RLock()
-	svc := p.service
-	p.mu.RUnlock()
-	if svc == nil {
+	st := p.life.Load()
+	if st == nil || st.service == nil {
 		return "", true
 	}
-	return svc.Current(locale)
+	return st.service.Current(locale)
 }
 
 // RefreshWelcomeLine 在后台异步刷新每日一句，完成后主动请求主窗口重绘。
@@ -118,18 +127,20 @@ func (p *Plugin) RefreshWelcomeLine(ctx context.Context, locale string) {
 	if !p.HasWelcomeLine() {
 		return
 	}
-	p.mu.RLock()
-	svc := p.service
-	host := p.host
-	p.mu.RUnlock()
-	if svc == nil {
+	st := p.life.Load()
+	if st == nil || st.service == nil {
 		return
 	}
-	svc.Refresh(ctx, locale, func() {
+	host := st.host
+	var rt *state.Runtime
+	if p.app != nil {
+		rt = p.app.RT
+	}
+	st.service.Refresh(ctx, locale, func() {
 		if host != nil {
 			host.RequestRepaint()
-		} else if p.app != nil && p.app.Update != nil {
-			p.app.Update(func() {})
+		} else if rt != nil {
+			rt.PostUI(func() {})
 		}
 	})
 }

@@ -8,6 +8,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/settings/appearance"
+	"plume/internal/app/settings/models"
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/providers/magpie"
@@ -23,7 +27,7 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 	now := time.Now().UnixMilli()
 	app := &state.App{
 		DataDir: dir,
-		SettingsUIState: state.SettingsUIState{
+		Settings: state.SettingsUIState{
 			SettingsOpen:    true,
 			SettingsSection: state.SecGeneral,
 			StorageLoaded:   true,
@@ -55,33 +59,50 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 			{ID: "a2", Title: "历史归档会话二", ProjectID: "p1", Archived: true, MessageCount: 4, UpdatedAt: now - 7200_000},
 		},
 	}
-	app.AlwaysAllow = agent.NewAlwaysAllowStore(dir)
+	app.RT = &state.Runtime{AlwaysAllow: agent.NewAlwaysAllowStore(dir)}
 	app.Prefs.ReduceMotion = "on"
-	app.Bus.CurrentChosenLocale = func() string { return "" }
-	app.Bus.ChangeLocale = func(string) {}
-	app.Bus.AppVersionString = func() string { return "0.9.0" }
-	app.Bus.UpdateProgressRatio = func() float32 { return 0 }
-	app.Bus.CheckForUpdates = func(bool) {}
-	app.Bus.HasBlockingNavModal = func(bool, bool) bool { return false }
-	app.Bus.HasSkinStudioDialog = func() bool { return false }
-	app.Bus.ResolvedDarkTarget = func(*ui.Context) bool { return true }
-	app.Bus.ActiveSkinOverride = func() *theme.SkinOverride { return nil }
-	app.Bus.NotifyPopoutWindows = func() {}
-	app.Bus.SyncSessionModelAndEffortOnSwitch = func() {}
-	app.Bus.RequestPermissionModeChange = func(agent.PermissionMode) {}
 	return app
+}
+
+func newNarrowSettingsHost() *Host {
+	prov := &setproviders.Host{
+		NotifyPopoutWindows:               func() {},
+		SyncSessionModelAndEffortOnSwitch: func() {},
+	}
+	return &Host{
+		Appearance: &appearance.Host{
+			ResolvedDarkTarget:  func(*ui.Context) bool { return true },
+			ActiveSkinOverride:  func() *theme.SkinOverride { return nil },
+			NotifyPopoutWindows: func() {},
+		},
+		Models:    &models.Host{Providers: prov},
+		Providers: prov,
+		Storage: &storage.Host{
+			AppVersionString:    func() string { return "0.9.0" },
+			UpdateProgressRatio: func() float32 { return 0 },
+			CheckForUpdates:     func(bool) {},
+		},
+		CurrentChosenLocale:               func() string { return "" },
+		ChangeLocale:                      func(string) {},
+		HasBlockingNavModal:               func(bool, bool) bool { return false },
+		HasSkinStudioDialog:               func() bool { return false },
+		NotifyPopoutWindows:               func() {},
+		SyncSessionModelAndEffortOnSwitch: func() {},
+		RequestPermissionModeChange:       func(agent.PermissionMode) {},
+	}
 }
 
 func renderSettingsInLocale(t *testing.T, app *state.App, sec state.SettingsSectionID, locale string, w, h int) (*ui.Tester, ui.Rect) {
 	t.Helper()
-	app.SettingsOpen = true
-	app.SettingsSection = sec
-	app.SettingsScroll.Y = 0
+	app.Settings.SettingsOpen = true
+	app.Settings.SettingsSection = sec
+	app.Settings.SettingsScroll.Y = 0
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
+	host := newNarrowSettingsHost()
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
-		BuildSettingsOverlay(app, c, p)
+		BuildSettingsOverlay(app, host, c, p)
 	}, w, h)
 	tester.SetLocale(locale)
 	tester.Frame()
@@ -236,7 +257,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 				assertInsideRight(t, "API格式/"+label, r, dlg)
 			}
 			// 窄屏折行后连接卡变高，滚动编辑器确保 API Key 与操作按钮均落在可视区内再测几何边界。
-			app.SettingsModels.EditorScroll.Y = 180
+			app.Settings.SettingsModels.EditorScroll.Y = 180
 			tester.Frame()
 			tester.Frame()
 			// API Key 输入框不得被压成极窄细缝，测试连接与断开按钮均完整留在弹窗内。

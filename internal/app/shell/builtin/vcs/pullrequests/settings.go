@@ -30,9 +30,7 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 	accounts := svc.Store().List()
 	vaultUnreadable := svc.Store().VaultUnreadable()
 
-	p.uiMu.Lock()
 	settingsErr := p.settingsErr
-	p.uiMu.Unlock()
 
 	ui.Column(c.Key("pr-settings-body")).FillWidth().Gap(theme.Space16).Children(func() {
 		if vaultUnreadable {
@@ -141,13 +139,9 @@ func (p *Plugin) buildAccountCard(c *ui.Context, pal theme.Palette, m locales.Me
 						return
 					}
 					if _, err := svc.Store().SetEnabled(a.ID, next); err != nil {
-						p.uiMu.Lock()
 						p.settingsErr = err.Error()
-						p.uiMu.Unlock()
 					} else {
-						p.uiMu.Lock()
 						p.settingsErr = ""
-						p.uiMu.Unlock()
 						p.triggerRefreshAsync(false)
 					}
 					c.Invalidate()
@@ -179,9 +173,7 @@ func (p *Plugin) buildAccountCard(c *ui.Context, pal theme.Palette, m locales.Me
 					ShrinkZero: true,
 					OnClick: func() {
 						cp := a
-						p.uiMu.Lock()
 						p.deleteTarget = &cp
-						p.uiMu.Unlock()
 						c.Invalidate()
 					},
 				})

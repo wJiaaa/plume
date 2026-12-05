@@ -105,21 +105,23 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "sess-left",
-		PanelOpen: true,
 		Prefs:     state.Preferences{PanelWidth: 380},
 		Sessions: []session.Summary{
 			{ID: "sess-left", Title: "左会话", CWD: "/tmp/left"},
 			{ID: "sess-right", Title: "右会话", CWD: "/tmp/right"},
 		},
-		PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
-		ActivePanelTabID: 1,
-		NextPanelTabID:   1,
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
+		Panels: state.PanelHostState{
+			PanelOpen:        true,
+			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+			ActivePanelTabID: 1,
+			NextPanelTabID:   1,
 		},
+		RT: &state.Runtime{Plugins: reg},
 	}
-	a.Bus.SyncCurrentSessionPanelPersistence = func() {}
-	a.Bus.PopoutPanelTab = func(*ui.Context, int) {}
+	h := &Host{
+		SyncCurrentSessionPanelPersistence: func() {},
+		PopoutPanelTab:                     func(*ui.Context, int) {},
+	}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	var escConsumed bool
@@ -128,24 +130,24 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	var popoutTab *state.PanelTab
 
 	tester := ui.NewTester(func(c *ui.Context) {
-		FlushPendingPanelHeaderActions(a, c)
+		FlushPendingPanelHeaderActions(a, h, c)
 		if launchKind != "" {
 			k := launchKind
 			launchKind = ""
-			LaunchPanelKind(a, c, k)
+			LaunchPanelKind(a, h, c, k)
 		}
 		if closeTabID != 0 {
 			id := closeTabID
 			closeTabID = 0
-			ForceClosePanelTab(a, c, id)
+			ForceClosePanelTab(a, h, c, id)
 		}
 		escConsumed = PanelConsumesEscape(a, c)
 		ui.Row(c).Fill().Children(func() {
 			if popoutTab != nil {
-				BuildSinglePanelTabContent(a, c, popoutTab, p, 0)
+				BuildSinglePanelTabContent(a, h, c, popoutTab, p, 0)
 				return
 			}
-			BuildPanel(a, c, p, 380, 1, true, false, false, 10)
+			BuildPanel(a, h, c, p, 380, 1, true, false, false, 10)
 		})
 	}, 420, 640)
 	tester.SetLocale("zh-Hans")
@@ -189,19 +191,19 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	// 4. 多实例面板 side-chat 可打开多个标签；单实例 subagents 再次启动只聚焦不重复新建。
 	launchKind = state.PanelTabKind("subagents")
 	tester.Frame()
-	if len(a.PanelTabs) != 1 {
-		t.Fatalf("单实例插件面板不应重复新建标签，count=%d", len(a.PanelTabs))
+	if len(a.Panels.PanelTabs) != 1 {
+		t.Fatalf("单实例插件面板不应重复新建标签，count=%d", len(a.Panels.PanelTabs))
 	}
 	launchKind = state.PanelTabKind("side-chat")
 	tester.Frame()
 	launchKind = state.PanelTabKind("side-chat")
 	tester.Frame()
-	if len(a.PanelTabs) != 3 {
-		t.Fatalf("多实例插件面板应允许打开多个标签，count=%d", len(a.PanelTabs))
+	if len(a.Panels.PanelTabs) != 3 {
+		t.Fatalf("多实例插件面板应允许打开多个标签，count=%d", len(a.Panels.PanelTabs))
 	}
 
 	// 5. 关闭一个 side-chat 标签时应触发 CleanupPanelTab(tabID, kind)。
-	closingID := a.PanelTabs[2].Id
+	closingID := a.Panels.PanelTabs[2].Id
 	closeTabID = closingID
 	tester.Frame()
 	if len(plug.cleaned) != 1 || plug.cleaned[0] != fmt.Sprintf("%d:side-chat", closingID) {
@@ -209,8 +211,8 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 
 	// 6. 验证独立弹出窗（Popout=true）显式透传 OwnerSessionID。
-	pwTab := a.PanelTabs[0]
-	a.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, OwnerSessionID: "sess-left", Tab: pwTab}}
+	pwTab := a.Panels.PanelTabs[0]
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, OwnerSessionID: "sess-left", Tab: pwTab}}
 	popoutTab = pwTab
 	tester.Frame()
 	popReq := plug.reqs[len(plug.reqs)-1]
@@ -218,7 +220,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 		t.Fatalf("Popout 面板应传 Popout=true 与 OwnerSessionID，got=%+v", popReq)
 	}
 	popoutTab = nil
-	a.PanelWindows = nil
+	a.Panels.PanelWindows = nil
 
 	// 7. 内建面板（终端/文件/Git/Trace）零回归验证。
 	termTab := &state.PanelTab{Id: 99, Kind: state.PanelTerminal, Number: 1}
@@ -235,8 +237,8 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 	tester.Frame()
 	tester.Frame()
-	if len(a.PanelTabs) != 0 || a.PanelOpen {
-		t.Fatalf("插件热停用后所有动态标签应平滑退场并收起空面板：tabs=%d open=%v", len(a.PanelTabs), a.PanelOpen)
+	if len(a.Panels.PanelTabs) != 0 || a.Panels.PanelOpen {
+		t.Fatalf("插件热停用后所有动态标签应平滑退场并收起空面板：tabs=%d open=%v", len(a.Panels.PanelTabs), a.Panels.PanelOpen)
 	}
 	if tester.HasText("插件面板:") {
 		t.Fatalf("停用后不应残留插件面板内容，画面=%q", tester.Texts())

@@ -36,14 +36,14 @@ func (a *view) imageModels() []state.ComposerModel {
 }
 
 func (a *view) projectOverrideImageModel(models []state.ComposerModel) string {
-	if a.Bus.EffectiveProjectConfigFor == nil {
+	if a.host == nil || a.host.EffectiveProjectImageModel == nil {
 		return ""
 	}
 	cwd := a.CurrentSessionCWD()
 	if cwd == "" {
 		return ""
 	}
-	projImg := strings.TrimSpace(a.Bus.EffectiveProjectConfigFor(cwd).Effective.ImageModel)
+	projImg := strings.TrimSpace(a.host.EffectiveProjectImageModel(cwd))
 	if projImg == "" {
 		return ""
 	}

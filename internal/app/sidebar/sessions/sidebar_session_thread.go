@@ -204,8 +204,8 @@ func (a *view) cleanupDeletedSessionLocal(cid string) {
 		return
 	}
 	if view := a.Views[cid]; view != nil {
-		if a.Bus.DisposeSessionView != nil {
-			a.Bus.DisposeSessionView(view)
+		if a.host.DisposeSessionView != nil {
+			a.host.DisposeSessionView(view)
 		} else if view.Cancel != nil {
 			view.Cancel()
 			view.Cancel = nil
@@ -214,16 +214,16 @@ func (a *view) cleanupDeletedSessionLocal(cid string) {
 	}
 	a.DismissApprovalsForSession(cid)
 	a.AgentRuntime.Workflow.CleanupSession(cid, "")
-	a.AgentRuntime.OnSessionDeleted(cid)
+	a.RT.OnSessionDeleted(cid)
 	delete(a.Drafts, cid)
-	delete(a.SessionUIStore, cid)
+	delete(a.Composer.SessionUIStore, cid)
 	a.removeCollapsedThread(cid)
 	a.setSessionActivity(cid, state.ActivityNone)
 	if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == cid {
 		a.CloseSessionMenu()
 	}
-	if a.RevertConfirm != nil && a.RevertConfirm.SessionID == cid {
-		a.RevertConfirm = nil
+	if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID == cid {
+		a.Overlays.RevertConfirm = nil
 	}
 	a.notifySessionArchivedOrDeleted(cid, true, false)
 	a.pruneHistorySession(cid)
@@ -254,11 +254,11 @@ func (a *view) applyArchivedLocalForIDs(ids []string, wasArchived bool) map[stri
 		if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == cid {
 			a.CloseSessionMenu()
 		}
-		if a.RevertConfirm != nil && a.RevertConfirm.SessionID == cid {
-			a.RevertConfirm = nil
+		if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID == cid {
+			a.Overlays.RevertConfirm = nil
 		}
 		if !wasArchived {
-			a.AgentRuntime.OnSessionArchived(cid)
+			a.RT.OnSessionArchived(cid)
 		}
 		a.notifySessionArchivedOrDeleted(cid, false, wasArchived)
 	}
@@ -267,14 +267,14 @@ func (a *view) applyArchivedLocalForIDs(ids []string, wasArchived bool) map[stri
 
 // persistArchiveWithChildrenAsync 异步持久化归档状态，并补齐仅存在于数据库中的直接子会话来信结清与归档事件。
 func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived bool, notified map[string]bool) {
-	store, update := a.Store, a.Update
-	go func() {
+	rt, store := a.RT, a.RT.Store
+	run := func(async bool) {
 		var extraChildren []string
 		if archived && !wasArchived {
 			if listed, lErr := store.ListWithChildren(context.Background(), id); lErr == nil {
 				for _, s := range listed {
 					if !notified[s.ID] {
-						a.AgentRuntime.OnSessionArchived(s.ID)
+						rt.OnSessionArchived(s.ID)
 						extraChildren = append(extraChildren, s.ID)
 					}
 				}
@@ -284,8 +284,8 @@ func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived 
 		apply := func() {
 			if err != nil {
 				a.ErrorText = err.Error()
-				if a.Bus.ReloadSessions != nil {
-					a.Bus.ReloadSessions()
+				if a.host.ReloadSessions != nil {
+					a.host.ReloadSessions()
 				}
 				return
 			}
@@ -294,22 +294,27 @@ func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived 
 				a.notifySessionArchivedOrDeleted(cid, false, false)
 			}
 		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
+		if async {
+			rt.Dispatch(apply)
+			return
 		}
-	}()
+		apply()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	rt.Spawn(func() { run(true) })
 }
 
 // deleteSessionTreeAsync 异步查询全部直接子会话、先结清协作运行态再调用 Store.DeleteTree 并清理全部临时目录。
 func (a *view) deleteSessionTreeAsync(id string, initialIDs []string, cleaned map[string]bool) {
-	store, update := a.Store, a.Update
-	go func() {
+	rt, store := a.RT, a.RT.Store
+	run := func(async bool) {
 		if listed, lErr := store.ListWithChildren(context.Background(), id); lErr == nil {
 			for _, s := range listed {
 				if !cleaned[s.ID] {
-					a.AgentRuntime.OnSessionDeleted(s.ID)
+					rt.OnSessionDeleted(s.ID)
 				}
 			}
 		}
@@ -317,8 +322,8 @@ func (a *view) deleteSessionTreeAsync(id string, initialIDs []string, cleaned ma
 		apply := func() {
 			if err != nil {
 				a.ErrorText = err.Error()
-				if a.Bus.ReloadSessions != nil {
-					a.Bus.ReloadSessions()
+				if a.host.ReloadSessions != nil {
+					a.host.ReloadSessions()
 				}
 				return
 			}
@@ -336,17 +341,22 @@ func (a *view) deleteSessionTreeAsync(id string, initialIDs []string, cleaned ma
 				a.removeSessionsFromSlice(extra)
 				a.SyncKeepAwake()
 			}
-			if a.Bus.ForgetSessionScratchAsync != nil {
-				a.Bus.ForgetSessionScratchAsync(allIDs...)
+			if a.host.ForgetSessionScratchAsync != nil {
+				a.host.ForgetSessionScratchAsync(allIDs...)
 			}
-			if a.Bus.GarbageCollectMediaAsync != nil {
-				a.Bus.GarbageCollectMediaAsync()
+			if a.host.GarbageCollectMediaAsync != nil {
+				a.host.GarbageCollectMediaAsync()
 			}
 		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
+		if async {
+			rt.Dispatch(apply)
+			return
 		}
-	}()
+		apply()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	rt.Spawn(func() { run(true) })
 }

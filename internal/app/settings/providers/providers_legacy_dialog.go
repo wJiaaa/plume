@@ -30,7 +30,7 @@ func (a *view) openLegacyPlumeImportPreview() {
 		return
 	}
 	legacyDir := a.resolvedLegacyHomeDir()
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		scan, err := providers.ScanLegacyHome(legacyDir)
 		update(func() {
@@ -42,15 +42,15 @@ func (a *view) openLegacyPlumeImportPreview() {
 				a.PushToast(ui.Toast{Title: locales.ProviderLegacyImportNone()})
 				return
 			}
-			if a.SettingsOpen && a.SettingsSection == state.SecModels {
-				a.SettingsModels.LegacyImportModal = &state.LegacyImportModalState{Scan: scan}
+			if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecModels {
+				a.Settings.SettingsModels.LegacyImportModal = &state.LegacyImportModalState{Scan: scan}
 			}
 		})
 	}()
 }
 
 func (a *view) confirmLegacyPlumeImport() {
-	d := a.SettingsModels.LegacyImportModal
+	d := a.Settings.SettingsModels.LegacyImportModal
 	store := a.ensureProviderStore()
 	if d == nil || d.Importing || store == nil {
 		return
@@ -59,21 +59,21 @@ func (a *view) confirmLegacyPlumeImport() {
 	d.ErrText = ""
 	legacyDir := d.Scan.Dir
 	opts := providers.LegacyImportOptions{OverwriteExisting: d.OverwriteExisting}
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		res, err := providers.ImportLegacy(legacyDir, store, opts)
 		update(func() {
-			if cur := a.SettingsModels.LegacyImportModal; cur == d {
+			if cur := a.Settings.SettingsModels.LegacyImportModal; cur == d {
 				cur.Importing = false
 			}
 			if err != nil {
-				if cur := a.SettingsModels.LegacyImportModal; cur == d {
+				if cur := a.Settings.SettingsModels.LegacyImportModal; cur == d {
 					cur.ErrText = err.Error()
 				}
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				return
 			}
-			a.SettingsModels.LegacyImportModal = nil
+			a.Settings.SettingsModels.LegacyImportModal = nil
 			_ = a.loadProviders() // 刷新内存供应商与模型选择器
 			if res.ImportedProviders == 0 && res.SkippedProviders > 0 {
 				a.PushToast(ui.Toast{Title: locales.ProviderLegacyImportSkipped()})
@@ -94,13 +94,13 @@ func (a *view) confirmLegacyPlumeImport() {
 }
 
 func (a *view) buildLegacyPlumeImportDialog(c *ui.Context, p theme.Palette, m locales.Messages) {
-	d := a.SettingsModels.LegacyImportModal
+	d := a.Settings.SettingsModels.LegacyImportModal
 	if d == nil {
 		return
 	}
 	closeModal := func() {
 		if !d.Importing {
-			a.SettingsModels.LegacyImportModal = nil
+			a.Settings.SettingsModels.LegacyImportModal = nil
 		}
 	}
 

@@ -52,22 +52,22 @@ func (a *view) runCommandInTerminal(c *ui.Context, raw string) {
 		return
 	}
 	a.ClosePanelAddMenu()
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	var tab *state.PanelTab
 	if cur := a.ActivePanelTab(); cur != nil && cur.Kind == state.PanelTerminal && !cur.Exited && cur.Term != nil {
 		tab = cur
 	} else {
-		for _, t := range a.PanelTabs {
+		for _, t := range a.Panels.PanelTabs {
 			if t.Kind == state.PanelTerminal && !t.Exited && t.Term != nil {
 				tab = t
 				a.DropActiveStartTab()
-				a.ActivePanelTabID = t.Id
+				a.Panels.ActivePanelTabID = t.Id
 				break
 			}
 		}
 	}
 	if tab == nil {
-		tab = a.Bus.NewTerminalTab()
+		tab = a.host.NewTerminalTab()
 	}
 	if tab == nil || tab.Term == nil {
 		a.PushToast(ui.Toast{Title: locales.PanelTerminalNotReadyToast(), Type: "error"})
@@ -96,8 +96,8 @@ func (a *view) startTerminalWithEnvAndExit(tab *state.PanelTab, extraEnv map[str
 	tab.InitErr = ""
 	tab.TermDarkMixSet = false
 
-	update := a.Update
-	factory := a.NewTerminal
+	update := a.RT.DispatchFn()
+	factory := a.Panels.NewTerminal
 	if factory == nil {
 		factory = terminal.New
 	}
@@ -132,7 +132,7 @@ func (a *view) startTerminalWithEnvAndExit(tab *state.PanelTab, extraEnv map[str
 					return
 				}
 				tab.Title = title
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			})
 		},
 		OnSearch: func(s terminal.SearchStatus) {
@@ -144,7 +144,7 @@ func (a *view) startTerminalWithEnvAndExit(tab *state.PanelTab, extraEnv map[str
 					return
 				}
 				tab.SearchStatus = s
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			})
 		},
 		OpenLink: func(link string) bool {
@@ -170,7 +170,7 @@ func (a *view) startTerminalWithEnvAndExit(tab *state.PanelTab, extraEnv map[str
 				}
 				tab.Exited = true
 				tab.ExitCode = code
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 				if onExit != nil {
 					onExit(code)
 				}

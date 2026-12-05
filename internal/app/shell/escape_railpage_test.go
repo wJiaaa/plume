@@ -44,7 +44,7 @@ func TestEscapeProtectedByRailPageOverlayContributor(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
-	h.app.AgentRuntime.Plugins = reg
+	h.app.RT.Plugins = reg
 	h.app.OpenPluginRailPage("test-rail-page")
 	h.settle()
 
@@ -55,8 +55,8 @@ func TestEscapeProtectedByRailPageOverlayContributor(t *testing.T) {
 	// 页内弹窗打开期间按 Escape，必须保留在独立页中。
 	h.tester.KeyDown(ui.KeyEscape)
 	h.settle()
-	if h.app.ActivePluginRailPage != "test-rail-page" {
-		t.Fatalf("页内弹窗打开期间按 Escape 不得退出独立页，got=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "test-rail-page" {
+		t.Fatalf("页内弹窗打开期间按 Escape 不得退出独立页，got=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 
 	// 页内弹窗关闭后再按 Escape，应正常退出独立页。
@@ -67,7 +67,7 @@ func TestEscapeProtectedByRailPageOverlayContributor(t *testing.T) {
 	}
 	h.tester.KeyDown(ui.KeyEscape)
 	h.settle()
-	if h.app.ActivePluginRailPage != "" {
-		t.Fatalf("页内弹窗关闭后按 Escape 应退出独立页，got=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "" {
+		t.Fatalf("页内弹窗关闭后按 Escape 应退出独立页，got=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 }

@@ -151,10 +151,10 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 // slashCommandEntries 汇总内置斜杠命令、磁盘自定义命令与已启用内置插件注册的斜杠命令（按小写名称去重）。
 func (a *view) slashCommandEntries(m locales.Messages, disk []commands.DiskCommand) []commands.Entry {
 	all := kit.SlashCommandEntries(m, disk)
-	if a.AgentRuntime.Plugins == nil {
+	if a.RT == nil || a.RT.Plugins == nil {
 		return all
 	}
-	extra := a.AgentRuntime.Plugins.SlashCommands(m)
+	extra := a.RT.Plugins.SlashCommands(m)
 	if len(extra) == 0 {
 		return all
 	}
@@ -203,7 +203,7 @@ func (a *view) applyAutocompleteFromClickFor(c *ui.Context, pc paneComposer, ite
 
 func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) {
 	pc := a.composerBinding(state.AnchorPane(a.App))
-	if !pc.ac.Open && a.Ac.Open {
+	if !pc.ac.Open && a.Composer.Ac.Open {
 		pc = a.composerBinding(a.ActivePane())
 	}
 	ac := pc.ac
@@ -239,7 +239,7 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 
 	anchorHandle := *pc.compHandle
 	if anchorHandle == (ui.Handle{}) {
-		anchorHandle = a.ComposerHandle
+		anchorHandle = a.Composer.ComposerHandle
 	}
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          pc.scoped("composer-autocomplete"),

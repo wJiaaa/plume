@@ -27,11 +27,11 @@ func (a *view) focusMainWindowIf(fromPopout bool) {
 	if !fromPopout {
 		return
 	}
-	if a.Update != nil {
-		a.Update(func() {})
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
 	}
-	if a.FocusMainWindow != nil {
-		a.FocusMainWindow()
+	if a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
 	}
 }
 
@@ -181,24 +181,21 @@ func (a *view) populateEnvironmentRefHost(c *ui.Context, host *envview.Host, vie
 	host.RefFiles = refFiles
 	host.RefImages = refImages
 	host.ApprovedPlans = approvedPlans
-	popoutPaneID := ""
-	if a.RenderPopout != nil {
-		popoutPaneID = a.RenderPopout.EnsurePane().ID
-	}
+	popoutPaneID := state.WindowPopoutPaneID(c)
 	fromPopout := popoutPaneID != ""
 	if len(refFiles) > 0 {
 		host.OnOpenFile = func(path string) {
-			a.Bus.OpenFilePreview(c, path)
+			a.host.OpenFilePreview(c, path)
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
 	if len(dedupedImages) > 0 {
 		host.OnOpenImage = func(index int) { a.openContentImagesLightboxFor(c, popoutPaneID, dedupedImages, index) }
 	}
-	if len(approvedPlans) > 0 && a.Bus.OpenPlanPanel != nil {
+	if len(approvedPlans) > 0 && a.host.OpenPlanPanel != nil {
 		sid := view.Id
 		host.OnOpenPlan = func(pl envview.ApprovedPlanRef) {
-			a.Bus.OpenPlanPanel(c, sid, "", pl.Title, pl.FilePath, pl.Markdown)
+			a.host.OpenPlanPanel(c, sid, "", pl.Title, pl.FilePath, pl.Markdown)
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
@@ -258,7 +255,7 @@ func (a *view) cachedApprovedPlansForEnv(view *state.SessionView) []statewf.Appr
 
 func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID string, sv *state.SessionView, envState *envview.State, envRt *envreg.RuntimeState, includeDetails bool) envview.Host {
 	if envState == nil {
-		envState = &a.EnvCard
+		envState = &a.Overlays.EnvCard
 	}
 	if envRt == nil {
 		envRt = &a.AgentRuntime.EnvRuntime
@@ -287,19 +284,19 @@ func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID s
 	host.OnSelectOpenTarget = func(targetID string) {
 		a.Prefs.PreferredEditor = strings.TrimSpace(targetID)
 		a.SavePreferences()
-		if a.Bus.NotifyPopoutWindows != nil {
-			a.Bus.NotifyPopoutWindows()
+		if a.host.NotifyPopoutWindows != nil {
+			a.host.NotifyPopoutWindows()
 		}
 	}
-	if a.Bus.PopulateEnvironmentGitHost != nil {
-		a.Bus.PopulateEnvironmentGitHost(&host, cwd)
+	if a.host.PopulateEnvironmentGitHost != nil {
+		a.host.PopulateEnvironmentGitHost(&host, cwd)
 	}
 	a.populateEnvironmentRefHost(c, &host, sv)
 	return host
 }
 
 func (a *view) environmentHost(c *ui.Context, m locales.Messages, includeDetails bool) envview.Host {
-	return a.environmentHostFor(c, m, a.CurrentID, a.CurrentView(), &a.EnvCard, &a.AgentRuntime.EnvRuntime, includeDetails)
+	return a.environmentHostFor(c, m, a.CurrentID, a.CurrentView(), &a.Overlays.EnvCard, &a.AgentRuntime.EnvRuntime, includeDetails)
 }
 
 const repoScriptsCacheTTL = 10 * time.Second
@@ -321,14 +318,14 @@ func (a *view) loadCachedImportableScripts(projectRoot string, configured []core
 		}
 		cache.Gen++
 		gen := cache.Gen
-		if a.Update == nil {
+		if !a.RT.HasDispatch() {
 			res := corescripts.LoadRepoScripts(root)
 			cache.Scripts = res.Scripts
 			cache.At = time.Now()
 			cache.Loading = false
 		} else {
 			cache.Loading = true
-			update := a.Update
+			update := a.RT.Dispatch
 			go func() {
 				res := corescripts.LoadRepoScripts(root)
 				update(func() {

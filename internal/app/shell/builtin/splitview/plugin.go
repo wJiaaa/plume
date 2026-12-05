@@ -5,7 +5,6 @@ package splitview
 
 import (
 	"context"
-	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/i18n"
@@ -52,11 +51,30 @@ func (d *dividerDragState) reset() {
 	d.deltaX = 0
 }
 
-// Plugin 是 plume.split-view 内置插件的 L3 原生宿主适配器。
+// Host 定义双会话分屏插件对主壳层的显式回调依赖。
+type Host struct {
+	OnWorkspaceChanged                func()
+	RestoreDraft                      func(sessionID string)
+	RestoreSessionPanelState          func(sessionID string)
+	SessionTitleByID                  func(id string) string
+	SetSessionActivity                func(sessionID string, activity state.SessionActivity)
+	ShowSession                       func(id string)
+	SyncOpenPanelsWorkspace           func(force bool)
+	SyncSessionModelAndEffortOnSwitch func()
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
+// Plugin 是 plume.split-view 内置插件的 L3 原生宿主适配器（纯主线程 UI 布局插件，零锁）。
 type Plugin struct {
 	app        *state.App
+	shellHost  *Host
 	ctrl       *splitdomain.Controller
-	mu         sync.RWMutex
 	host       stateplugins.HostContext
 	lastStageW float32
 	enabled    atomic.Bool
@@ -64,10 +82,11 @@ type Plugin struct {
 }
 
 // New 构造绑定指定应用状态内核的双会话分屏内置插件实例（比例仅驻留内存，默认 0.5）。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
 	return &Plugin{
-		app:  a,
-		ctrl: splitdomain.NewController(splitdomain.DefaultShare),
+		app:       a,
+		shellHost: h.orEmpty(),
+		ctrl:      splitdomain.NewController(splitdomain.DefaultShare),
 	}
 }
 
@@ -98,9 +117,7 @@ func (p *Plugin) Priority() int {
 
 // Activate 激活双会话分屏插件：重置内存分屏比例并向 desktop/windows 注册双屏可见性查询。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
-	p.mu.Lock()
 	p.host = ctx
-	p.mu.Unlock()
 
 	p.setMemoryShare(splitdomain.DefaultShare)
 	if p.app != nil {
@@ -115,11 +132,9 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
 	p.drag.reset()
 
-	p.mu.Lock()
 	host := p.host
 	p.host = nil
 	p.lastStageW = 0
-	p.mu.Unlock()
 
 	if p.app != nil {
 		deskwin.SetExtraSessionVisibilityCheck(p.app, nil)
@@ -173,15 +188,12 @@ func (p *Plugin) isSessionVisibleInSplit(sessionID string) bool {
 }
 
 func (p *Plugin) emitEvent(ev stateplugins.SessionEvent) {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.EmitEvent(ev)
+	if p.host != nil {
+		p.host.EmitEvent(ev)
 		return
 	}
-	if p.app != nil && p.app.AgentRuntime.Plugins != nil {
-		p.app.AgentRuntime.Plugins.PublishEvent(ev)
+	if p.app != nil && p.app.RT.Plugins != nil {
+		p.app.RT.Plugins.PublishEvent(ev)
 	}
 }
 
@@ -199,11 +211,11 @@ func (p *Plugin) windowWidth(c *ui.Context) float32 {
 		}
 	}
 	if p.app != nil {
-		if p.app.LastWinW > 0 {
-			return p.app.LastWinW
+		if p.app.Overlays.LastWinW > 0 {
+			return p.app.Overlays.LastWinW
 		}
-		if p.app.MainWindowBounds != nil {
-			if b := p.app.MainWindowBounds(); b.Width > 0 {
+		if p.app.Host.MainWindowBounds != nil {
+			if b := p.app.Host.MainWindowBounds(); b.Width > 0 {
 				return float32(b.Width)
 			}
 		}
@@ -212,16 +224,11 @@ func (p *Plugin) windowWidth(c *ui.Context) float32 {
 }
 
 func (p *Plugin) recordedStageW() float32 {
-	p.mu.RLock()
-	w := p.lastStageW
-	p.mu.RUnlock()
-	return w
+	return p.lastStageW
 }
 
 func (p *Plugin) setRecordedStageW(w float32) {
-	p.mu.Lock()
 	p.lastStageW = w
-	p.mu.Unlock()
 }
 
 func (p *Plugin) setMemoryShare(share float32) float32 {

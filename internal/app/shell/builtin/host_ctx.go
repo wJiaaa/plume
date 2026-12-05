@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,41 +18,30 @@ import (
 
 var _ stateplugins.HostContext = (*HostContext)(nil)
 
-type runtimeSync struct {
-	prefsMu sync.Mutex
-}
-
 // HostContext 为单个内置插件提供最小宿主能力门面，内部封装 *state.App 而不向 state/plugins 泄漏。
 type HostContext struct {
-	app      *state.App
-	reg      *stateplugins.Registry
-	pluginID string
-	ctx      context.Context
-	syncer   *runtimeSync
+	app       *state.App
+	shellHost *Host
+	reg       *stateplugins.Registry
+	pluginID  string
+	ctx       context.Context
 }
 
-// NewHostContext 构造绑定指定应用实例、注册表与插件 ID 的宿主上下文。
-func NewHostContext(a *state.App, reg *stateplugins.Registry, pluginID string) *HostContext {
-	return newHostContextWithSync(a, reg, pluginID, &runtimeSync{})
-}
-
-func newHostContextWithSync(a *state.App, reg *stateplugins.Registry, pluginID string, syncer *runtimeSync) *HostContext {
+// NewHostContext 构造绑定指定应用实例、壳层宿主回调、注册表与插件 ID 的宿主上下文。
+func NewHostContext(a *state.App, h *Host, reg *stateplugins.Registry, pluginID string) *HostContext {
 	var base context.Context
-	if a != nil {
-		base = a.LifeCtx
+	if a != nil && a.RT != nil {
+		base = a.RT.LifeCtx
 	}
 	if base == nil {
 		base = context.Background()
 	}
-	if syncer == nil {
-		syncer = &runtimeSync{}
-	}
 	return &HostContext{
-		app:      a,
-		reg:      reg,
-		pluginID: pluginID,
-		ctx:      base,
-		syncer:   syncer,
+		app:       a,
+		shellHost: h.orEmpty(),
+		reg:       reg,
+		pluginID:  pluginID,
+		ctx:       base,
 	}
 }
 
@@ -65,7 +53,7 @@ func (h *HostContext) registry() *stateplugins.Registry {
 		return h.reg
 	}
 	if h.app != nil {
-		return h.app.AgentRuntime.Plugins
+		return h.app.RT.Plugins
 	}
 	return nil
 }
@@ -96,21 +84,21 @@ func (h *HostContext) DataDir() string {
 
 // Store 返回会话持久化 SQLite 存储句柄（只读/测试空态下可能为 nil）。
 func (h *HostContext) Store() *session.Store {
-	if h == nil || h.app == nil {
+	if h == nil || h.app == nil || h.app.RT == nil {
 		return nil
 	}
-	return h.app.Store
+	return h.app.RT.Store
 }
 
 // AgentRegistry 返回核心 Agent 工具与钩子注册表（未初始化时为 nil）。
 func (h *HostContext) AgentRegistry() *agent.Registry {
-	if h == nil || h.app == nil || h.app.Agent == nil {
+	if h == nil || h.app == nil || h.app.RT == nil || h.app.RT.Agent == nil {
 		return nil
 	}
-	return h.app.Agent.Registry()
+	return h.app.RT.Agent.Registry()
 }
 
-// Prefs 返回绑定当前插件 ID 的隔离偏好读写句柄，保存后自动触发异步持久化落盘。
+// Prefs 返回绑定当前插件 ID 的隔离偏好读写句柄（主线程调用，零锁），保存后自动触发异步持久化落盘。
 func (h *HostContext) Prefs() stateplugins.PluginPrefStore {
 	if h == nil {
 		return &pluginPrefStore{}
@@ -118,7 +106,6 @@ func (h *HostContext) Prefs() stateplugins.PluginPrefStore {
 	return &pluginPrefStore{
 		app:      h.app,
 		pluginID: h.pluginID,
-		syncer:   h.syncer,
 	}
 }
 
@@ -127,13 +114,13 @@ func (h *HostContext) IsPluginEnabled(id string) bool {
 	return h.registry().IsEnabled(id)
 }
 
-// Dispatch 将回调安全投递至 UI 主线程执行；无主窗口更新器（如无头单测）时同步执行。
+// Dispatch 将回调安全投递至 UI 主线程执行；仅在未关停的无头单测中同步内联执行。
 func (h *HostContext) Dispatch(fn func()) {
 	if fn == nil {
 		return
 	}
-	if h != nil && h.app != nil && h.app.Update != nil {
-		h.app.Update(fn)
+	if h != nil && h.app != nil {
+		h.app.RT.PostUI(fn)
 		return
 	}
 	fn()
@@ -144,14 +131,17 @@ func (h *HostContext) OpenSession(sessionID string, opts stateplugins.OpenSessio
 	if h == nil || h.app == nil {
 		return
 	}
-	a := h.app
+	sh := h.shellHost
+	if sh == nil {
+		return
+	}
 	h.Dispatch(func() {
-		if opts.Target == stateplugins.OpenTargetWindow && a.Bus.OpenSessionWindow != nil {
-			a.Bus.OpenSessionWindow(sessionID)
+		if opts.Target == stateplugins.OpenTargetWindow && sh.OpenSessionWindow != nil {
+			sh.OpenSessionWindow(sessionID)
 			return
 		}
-		if a.Bus.OpenSession != nil {
-			a.Bus.OpenSession(sessionID)
+		if sh.OpenSession != nil {
+			sh.OpenSession(sessionID)
 		}
 	})
 }
@@ -188,10 +178,10 @@ func (h *HostContext) NotifyToast(text string, isError bool) {
 
 // RequestRepaint 请求主窗口安排一次轻量重绘。
 func (h *HostContext) RequestRepaint() {
-	if h == nil || h.app == nil || h.app.Update == nil {
+	if h == nil || h.app == nil {
 		return
 	}
-	h.app.Update(func() {})
+	h.app.RT.Dispatch(func() {})
 }
 
 // RegisterAgentTool 以当前插件命名空间向核心 Agent 注册表动态注册工具。
@@ -216,16 +206,11 @@ func (h *HostContext) RegisterAgentHook(hook agent.Hook) {
 type pluginPrefStore struct {
 	app      *state.App
 	pluginID string
-	syncer   *runtimeSync
 }
 
 func (s *pluginPrefStore) Load(dst any) error {
 	if s == nil || s.app == nil {
 		return errors.New("builtin: app unavailable")
-	}
-	if s.syncer != nil {
-		s.syncer.prefsMu.Lock()
-		defer s.syncer.prefsMu.Unlock()
 	}
 	return s.app.Prefs.LoadPluginSettings(s.pluginID, dst)
 }
@@ -233,10 +218,6 @@ func (s *pluginPrefStore) Load(dst any) error {
 func (s *pluginPrefStore) Save(src any) error {
 	if s == nil || s.app == nil {
 		return errors.New("builtin: app unavailable")
-	}
-	if s.syncer != nil {
-		s.syncer.prefsMu.Lock()
-		defer s.syncer.prefsMu.Unlock()
 	}
 	if err := s.app.Prefs.SavePluginSettings(s.pluginID, src); err != nil {
 		return err

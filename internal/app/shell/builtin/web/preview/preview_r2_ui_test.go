@@ -1,7 +1,7 @@
 // preview_r2_ui_test.go 覆盖 Round 2 交互网页预览 L3 壳层先红后绿回归测试：
 // R2-L2-02(静帧激活后 onload 零点击调 OnBridgeSend 被拒、单次真实手势原子一次性消费连发仅第 1 次成功、2s 窗口收紧)、
-// R2-L4-01(弹出预览窗存在时 openInRightPanel 复用弹出窗不向主窗 a.PanelTabs 克隆重复标签)、
-// R2-L4-02(独立会话窗对话流交互卡片通过 ToolCardReq.NewWebView / RenderPopout 兜底跨窗重建 chatWV) 与
+// R2-L4-01(弹出预览窗存在时 openInRightPanel 复用弹出窗不向主窗 a.Panels.PanelTabs 克隆重复标签)、
+// R2-L4-02(独立会话窗对话流交互卡片通过 ToolCardReq.NewWebView / RenderPane+SessionWindows 兜底跨窗重建 chatWV) 与
 // R2-L2-07(WindowID 区分共享同一闭包代码指针的跨窗工厂切换)。
 package preview
 
@@ -131,22 +131,22 @@ func TestR2PopoutPreviewOpenInRightPanelDoesNotCloneMainTab(t *testing.T) {
 		Kind:  state.PanelTabKind(domain.PanelKind),
 		Title: "Old Title",
 	}
-	a.PanelWindows = []*state.PanelPopoutWindow{{
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{{
 		Id:             2,
 		OwnerSessionID: "sess-p1",
 		Tab:            popTab,
 		Win:            popWin,
 	}}
-	a.PanelTabs = nil
-	a.PanelOpen = false
+	a.Panels.PanelTabs = nil
+	a.Panels.PanelOpen = false
 
 	p.openInRightPanel(nil, snap)
 
-	if len(a.PanelTabs) != 0 {
-		t.Fatalf("openInRightPanel must NOT clone duplicate tab into main a.PanelTabs when popout exists, got %d", len(a.PanelTabs))
+	if len(a.Panels.PanelTabs) != 0 {
+		t.Fatalf("openInRightPanel must NOT clone duplicate tab into main a.Panels.PanelTabs when popout exists, got %d", len(a.Panels.PanelTabs))
 	}
-	if a.PanelOpen {
-		t.Fatal("main a.PanelOpen must remain false when popout preview window already exists")
+	if a.Panels.PanelOpen {
+		t.Fatal("main a.Panels.PanelOpen must remain false when popout preview window already exists")
 	}
 	if popTab.Title != "Updated Popout Preview" {
 		t.Fatalf("expected popout tab title updated, got %q", popTab.Title)
@@ -170,10 +170,10 @@ func makeSharedClosurePreviewFactory(tag string, counter *atomic.Int32) func(myg
 	}
 }
 
-func TestR2ChatCardCrossWindowRebuildAndRenderPopoutFallback(t *testing.T) {
+func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	a, p, _, _ := newPreviewTestHarness(t)
 	var mainCalls, popCalls atomic.Int32
-	a.NewWebView = func(mygo.WebViewOptions) (*mygo.WebView, error) {
+	a.Host.NewWebView = func(mygo.WebViewOptions) (*mygo.WebView, error) {
 		mainCalls.Add(1)
 		return nil, nil
 	}
@@ -273,12 +273,16 @@ func TestR2ChatCardCrossWindowRebuildAndRenderPopoutFallback(t *testing.T) {
 	thirdWV := created[2]
 	mu.Unlock()
 
-	// 4. R2-L4-02 兜底路径：req.NewWebView == nil 但 a.RenderPopout.Win 非空 -> 兜底使用 RenderPopout.Win.NewWebView 重建 chatWV #4。
+	// 4. R2-L4-02 兜底路径：req.NewWebView == nil 但 a.Overlays.RenderPane.IsPopout() 且 a.Panels.SessionWindows[sid].Win 非空 -> 兜底使用独立会话窗工厂重建 chatWV #4。
 	renderPopWin := &stubPreviewPopoutWin{focused: true}
-	a.RenderPopout = &state.SessionPopoutWindow{
+	popWinRec := &state.SessionPopoutWindow{
 		SessionID: "sess-p1",
 		Win:       renderPopWin,
 	}
+	a.Panels.SessionWindows = map[string]*state.SessionPopoutWindow{
+		"sess-p1": popWinRec,
+	}
+	a.Overlays.RenderPane = popWinRec.EnsurePane()
 	tFallback := ui.NewTester(func(c *ui.Context) {
 		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-fb", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
@@ -289,20 +293,21 @@ func TestR2ChatCardCrossWindowRebuildAndRenderPopoutFallback(t *testing.T) {
 	tFallback.Frame()
 
 	if !thirdWV.IsDestroyed() {
-		t.Fatal("previous chatWV must be destroyed when switching to RenderPopout fallback window")
+		t.Fatal("previous chatWV must be destroyed when switching to session popout fallback window")
 	}
 	renderPopWin.mu.Lock()
 	fbCalls := renderPopWin.newWVCalls
 	renderPopWin.mu.Unlock()
 	if fbCalls != 1 {
-		t.Fatalf("expected RenderPopout.Win.NewWebView fallback called once, got %d", fbCalls)
+		t.Fatalf("expected session popout Win.NewWebView fallback called once, got %d", fbCalls)
 	}
 	mu.Lock()
 	fourthWV := created[3]
 	mu.Unlock()
 
-	// 5. 收回主窗（RenderPopout 清空、Popout=false、WindowID="main"）：销毁弹出窗 chatWV 并用主窗工厂重建 chatWV #5。
-	a.RenderPopout = nil
+	// 5. 收回主窗（RenderPane 与 SessionWindows 清空、Popout=false、WindowID="main"）：销毁弹出窗 chatWV 并用主窗工厂重建 chatWV #5。
+	a.Overlays.RenderPane = nil
+	a.Panels.SessionWindows = nil
 	tBackMain := ui.NewTester(func(c *ui.Context) {
 		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,

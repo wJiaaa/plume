@@ -46,20 +46,42 @@ type hostConfigSnapshot struct {
 	sessions       map[string]domain.SessionMeta
 }
 
+// Host 定义 AI 生图与画廊插件对主壳层的显式回调依赖。
+type Host struct {
+	AllDisplayProviders   func() []llm.ProviderConfig
+	ApplyComposerDraft    func(sessionID, text string, appendMode bool, attachPaths []string)
+	AttachFilePaths       func(paths []string)
+	CopyImageToClipboard  func(svc ui.Services, path string) error
+	MediaThumbBitmapState func(path string, maxSide int) (*ui.Bitmap, bool)
+	OpenSession           func(sessionID string)
+	StopSession           func(sessionID string)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
+type imageRuntime struct {
+	host stateplugins.HostContext
+	tool *domain.Tool
+}
+
 // Plugin 是 plume.image 内置插件的 L3 宿主适配器。
 type Plugin struct {
-	app *state.App
+	app       *state.App
+	shellHost *Host
+	client    *imgclient.Client
 
-	mu       sync.RWMutex
-	host     stateplugins.HostContext
-	store    *domain.Store
-	client   *imgclient.Client
-	tool     *domain.Tool
-	running  map[string]bool
-	hostSnap hostConfigSnapshot
+	rt       atomic.Pointer[imageRuntime]
+	store    atomic.Pointer[domain.Store]
+	hostSnap atomic.Pointer[hostConfigSnapshot]
+	running  sync.Map // sessionID -> struct{}
 	enabled  atomic.Bool
 
-	uiMu          sync.Mutex
+	// 以下为 UI 主线程独占状态（零锁）。
 	galleryScroll ui.ScrollState
 	detailScroll  ui.ScrollState
 	searchQuery   string
@@ -73,11 +95,11 @@ type Plugin struct {
 }
 
 // New 构造绑定指定应用状态内核的 AI 生图与画廊内置插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
 	return &Plugin{
-		app:     a,
-		client:  imgclient.NewClient(nil),
-		running: map[string]bool{},
+		app:       a,
+		shellHost: h.orEmpty(),
+		client:    imgclient.NewClient(nil),
 	}
 }
 
@@ -106,23 +128,23 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	if err != nil {
 		return err
 	}
-	p.mu.Lock()
-	if p.client == nil {
-		p.client = imgclient.NewClient(nil)
+	cli := p.client
+	if cli == nil {
+		cli = imgclient.NewClient(nil)
+		p.client = cli
 	}
-	p.host = ctx
-	p.store = st
-	p.tool = domain.NewTool(domain.ToolHost{
+	tool := domain.NewTool(domain.ToolHost{
 		DataDir:        dataDir,
 		Store:          st,
-		Client:         p.client,
+		Client:         cli,
 		ResolveModel:   p.resolveModelEndpoint,
 		SessionMetaFor: p.sessionMetaFor,
 		OnSaved: func([]domain.Record) {
 			p.requestRepaint()
 		},
 	})
-	p.mu.Unlock()
+	p.store.Store(st)
+	p.rt.Store(&imageRuntime{host: ctx, tool: tool})
 	p.syncHostSnapshotOnUI()
 	p.enabled.Store(true)
 	p.requestRepaint()
@@ -132,26 +154,23 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 停用插件并清理瞬态 UI 状态。
 func (p *Plugin) Deactivate(context.Context) error {
 	p.enabled.Store(false)
-	p.mu.Lock()
-	host := p.host
-	p.host = nil
-	p.tool = nil
-	clear(p.running)
-	p.hostSnap = hostConfigSnapshot{}
-	p.mu.Unlock()
+	old := p.rt.Swap(nil)
+	p.hostSnap.Store(nil)
+	p.running.Range(func(k, _ any) bool {
+		p.running.Delete(k)
+		return true
+	})
 
-	p.uiMu.Lock()
 	p.selectedID = ""
 	p.editDraft = ""
 	p.flashCallID = ""
 	p.flashMedia = ""
-	p.uiMu.Unlock()
 
-	if p.app != nil && p.app.ActivePluginRailPage == galleryRailPageID {
-		p.app.ActivePluginRailPage = ""
+	if p.app != nil && p.app.Overlays.ActivePluginRailPage == galleryRailPageID {
+		p.app.Overlays.ActivePluginRailPage = ""
 	}
-	if host != nil {
-		host.RequestRepaint()
+	if old != nil && old.host != nil {
+		old.host.RequestRepaint()
 	}
 	return nil
 }
@@ -161,23 +180,17 @@ func (p *Plugin) Store() *domain.Store {
 	if p == nil {
 		return nil
 	}
-	p.mu.RLock()
-	st := p.store
-	p.mu.RUnlock()
-	if st != nil {
+	if st := p.store.Load(); st != nil {
 		return st
 	}
 	loaded, err := domain.NewStore(p.resolveDataDir(nil))
 	if err != nil {
 		return nil
 	}
-	p.mu.Lock()
-	if p.store == nil {
-		p.store = loaded
+	if p.store.CompareAndSwap(nil, loaded) {
+		return loaded
 	}
-	st = p.store
-	p.mu.Unlock()
-	return st
+	return p.store.Load()
 }
 
 // AgentTools 向核心 Agent 注册 image_generate 工具。
@@ -185,13 +198,11 @@ func (p *Plugin) AgentTools() []agent.Tool {
 	if p == nil || !p.enabled.Load() {
 		return nil
 	}
-	p.mu.RLock()
-	t := p.tool
-	p.mu.RUnlock()
-	if t == nil {
+	rt := p.rt.Load()
+	if rt == nil || rt.tool == nil {
 		return nil
 	}
-	return []agent.Tool{t}
+	return []agent.Tool{rt.tool}
 }
 
 // AgentHooks 返回空列表（生图插件无需额外循环钩子）。
@@ -211,19 +222,13 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	sid := strings.TrimSpace(ev.SessionID)
 	switch ev.Kind {
 	case stateplugins.EventTurnStarted:
-		p.mu.Lock()
-		p.running[sid] = true
-		p.mu.Unlock()
+		p.running.Store(sid, struct{}{})
 		p.requestRepaint()
 	case stateplugins.EventTurnFinished:
-		p.mu.Lock()
-		delete(p.running, sid)
-		p.mu.Unlock()
+		p.running.Delete(sid)
 		p.requestRepaint()
 	case stateplugins.EventSessionDeleted:
-		p.mu.Lock()
-		delete(p.running, sid)
-		p.mu.Unlock()
+		p.running.Delete(sid)
 		if st := p.Store(); st != nil {
 			_, _ = st.DeleteBySession(sid)
 		}
@@ -233,10 +238,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 
 func (p *Plugin) isSessionRunning(sessionID string) bool {
 	if sid := strings.TrimSpace(sessionID); sid != "" {
-		p.mu.RLock()
-		on := p.running[sid]
-		p.mu.RUnlock()
-		if on {
+		if _, on := p.running.Load(sid); on {
 			return true
 		}
 		if p.app != nil && p.app.Views != nil {
@@ -259,15 +261,12 @@ func (p *Plugin) resolveDataDir(ctx stateplugins.HostContext) string {
 }
 
 func (p *Plugin) requestRepaint() {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.RequestRepaint()
+	if rt := p.rt.Load(); rt != nil && rt.host != nil {
+		rt.host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil && p.app.RT != nil {
+		p.app.RT.PostUI(func() {})
 	}
 }
 
@@ -293,8 +292,8 @@ func (p *Plugin) syncHostSnapshotOnUI() {
 		return
 	}
 	var all []llm.ProviderConfig
-	if p.app.Bus.AllDisplayProviders != nil {
-		all = p.app.Bus.AllDisplayProviders()
+	if p.shellHost.AllDisplayProviders != nil {
+		all = p.shellHost.AllDisplayProviders()
 	} else {
 		all = make([]llm.ProviderConfig, 0, len(p.app.Providers)+len(p.app.ChatgptProviders))
 		all = append(all, p.app.Providers...)
@@ -304,7 +303,7 @@ func (p *Plugin) syncHostSnapshotOnUI() {
 	for _, s := range p.app.Sessions {
 		sessMap[s.ID] = domain.SessionMeta{Title: s.Title, ParentID: s.ParentID()}
 	}
-	snap := hostConfigSnapshot{
+	snap := &hostConfigSnapshot{
 		ready:          true,
 		imageModel:     strings.TrimSpace(p.app.Prefs.ImageModel),
 		providers:      cloneProviderConfigs(all),
@@ -312,42 +311,30 @@ func (p *Plugin) syncHostSnapshotOnUI() {
 		gatewayAPIKey:  p.app.Gateway.APIKey,
 		sessions:       sessMap,
 	}
-	p.mu.Lock()
-	p.hostSnap = snap
-	p.mu.Unlock()
+	p.hostSnap.Store(snap)
 }
 
 func (p *Plugin) readHostSnapshot() hostConfigSnapshot {
-	p.mu.RLock()
-	snap := p.hostSnap
-	p.mu.RUnlock()
-	return snap
+	if snap := p.hostSnap.Load(); snap != nil {
+		return *snap
+	}
+	return hostConfigSnapshot{}
 }
 
 func (p *Plugin) sampleHostSnapshot(ctx context.Context) hostConfigSnapshot {
 	if p == nil || p.app == nil {
 		return hostConfigSnapshot{}
 	}
-	if p.app.Update != nil {
-		done := make(chan struct{})
-		p.app.Update(func() {
-			defer close(done)
+	if p.app.RT != nil {
+		base := ctx
+		if base == nil {
+			base = context.Background()
+		}
+		tCtx, cancel := context.WithTimeout(base, 250*time.Millisecond)
+		defer cancel()
+		_ = p.app.RT.CallUI(tCtx, func() {
 			p.syncHostSnapshotOnUI()
 		})
-		timer := time.NewTimer(250 * time.Millisecond)
-		defer timer.Stop()
-		if ctx != nil {
-			select {
-			case <-done:
-			case <-ctx.Done():
-			case <-timer.C:
-			}
-		} else {
-			select {
-			case <-done:
-			case <-timer.C:
-			}
-		}
 		return p.readHostSnapshot()
 	}
 	snap := p.readHostSnapshot()

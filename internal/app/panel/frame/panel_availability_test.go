@@ -107,27 +107,31 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 
 	projDir := t.TempDir()
 	a := &state.App{
-		PanelOpen: true,
-		Prefs:     state.Preferences{PanelWidth: 420},
-		Projects:  []project.Project{{ID: "p1", Name: "Demo", Path: projDir}},
+		Prefs:    state.Preferences{PanelWidth: 420},
+		Projects: []project.Project{{ID: "p1", Name: "Demo", Path: projDir}},
 		Sessions: []session.Summary{
 			{ID: "s-noproj", Title: "散聊"},
 			{ID: "s-proj", Title: "项目会话", ProjectID: "p1", CWD: projDir},
 		},
-		PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
-		ActivePanelTabID: 1,
-		NextPanelTabID:   1,
-		AgentRuntime:     state.AgentRuntimeState{Plugins: reg},
+		Panels: state.PanelHostState{
+			PanelOpen:        true,
+			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+			ActivePanelTabID: 1,
+			NextPanelTabID:   1,
+		},
+		RT: &state.Runtime{Plugins: reg},
 	}
-	a.Bus.SyncCurrentSessionPanelPersistence = func() {}
-	a.Bus.PopoutPanelTab = func(*ui.Context, int) {}
+	h := &Host{
+		SyncCurrentSessionPanelPersistence: func() {},
+		PopoutPanelTab:                     func(*ui.Context, int) {},
+	}
 
 	p := kit.PlumePalette(true, state.AccentPresets[0].Color, 1.0)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Fill().Background(p.Shell).Children(func() {
-			BuildPanel(a, c, p, 420, 1, true, false, false, 10)
+			BuildPanel(a, h, c, p, 420, 1, true, false, false, 10)
 		})
-		BuildDiagnosticsOverlays(a, c, p)
+		BuildDiagnosticsOverlays(a, h, c, p)
 	}, 420, 620)
 	tester.SetLocale("zh-Hans")
 
@@ -149,7 +153,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 
 	// 快捷键/直接启动不可用面板不得打开残缺标签。
 	for _, blocked := range []state.PanelTabKind{state.PanelGit, state.PanelFiles, state.PanelTasks, state.PanelTrace, state.PanelTabKind("side-chat"), state.PanelTabKind("subagents")} {
-		TogglePanelKindShortcut(a, nil, blocked)
+		TogglePanelKindShortcut(a, h, nil, blocked)
 		if cur := a.ActivePanelTab(); cur == nil || cur.Kind != state.PanelStart {
 			t.Fatalf("无项目新对话不应通过快捷键打开不可用面板 %q，当前=%+v", blocked, cur)
 		}
@@ -196,7 +200,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		}
 	}
 
-	LaunchPanelKind(a, nil, state.PanelTabKind("side-chat"))
+	LaunchPanelKind(a, h, nil, state.PanelTabKind("side-chat"))
 	sideTab := a.ActivePanelTab()
 	if sideTab == nil || sideTab.Kind != state.PanelTabKind("side-chat") {
 		t.Fatalf("期望打开 side-chat 顶层标签，实际=%+v", sideTab)
@@ -211,17 +215,17 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	plug.interceptClose = true
-	ClosePanelTab(a, nil, sideTab.Id)
-	if len(a.PanelTabs) != 1 || plug.interceptedTabID != sideTab.Id {
-		t.Fatalf("PanelTabCloseGuard 返回 true 时应保留标签待确认，tabs=%d intercepted=%d", len(a.PanelTabs), plug.interceptedTabID)
+	ClosePanelTab(a, h, nil, sideTab.Id)
+	if len(a.Panels.PanelTabs) != 1 || plug.interceptedTabID != sideTab.Id {
+		t.Fatalf("PanelTabCloseGuard 返回 true 时应保留标签待确认，tabs=%d intercepted=%d", len(a.Panels.PanelTabs), plug.interceptedTabID)
 	}
 	tester.Frame()
 	if !tester.HasText("confirm-overlay-visible") || plug.overlayRendered == 0 {
 		t.Fatalf("BuildDiagnosticsOverlays 应渲染挂起的插件关闭确认浮层，texts=%q", tester.Texts())
 	}
 	plug.confirmFn(nil)
-	if len(a.PanelTabs) != 0 || a.PanelOpen {
-		t.Fatalf("执行 confirmClose 回调后应关闭顶层标签并收起空面板，tabs=%d open=%v", len(a.PanelTabs), a.PanelOpen)
+	if len(a.Panels.PanelTabs) != 0 || a.Panels.PanelOpen {
+		t.Fatalf("执行 confirmClose 回调后应关闭顶层标签并收起空面板，tabs=%d open=%v", len(a.Panels.PanelTabs), a.Panels.PanelOpen)
 	}
 }
 

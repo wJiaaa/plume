@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,7 +20,6 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
 	prefstore "plume/internal/infra/storage/prefs"
 	reviewdomain "plume/internal/plugin/builtin/collab/review"
@@ -59,7 +59,7 @@ func (s *testPrefStore) Save(src any) error {
 	if err := s.app.Prefs.SavePluginSettings(s.pluginID, src); err != nil {
 		return err
 	}
-	if s.app.PrefsWriter != nil {
+	if s.app.RT.PrefsWriter != nil {
 		s.app.SavePreferences()
 	}
 	return nil
@@ -95,13 +95,13 @@ func (h *testHostCtx) RequestRepaint() {
 	h.mu.Unlock()
 }
 func (h *testHostCtx) RegisterAgentTool(t agent.Tool) {
-	if h.app.Agent != nil && h.app.Agent.Registry() != nil {
-		h.app.Agent.Registry().RegisterPluginTool(h.pluginID, t)
+	if h.app.RT.Agent != nil && h.app.RT.Agent.Registry() != nil {
+		h.app.RT.Agent.Registry().RegisterPluginTool(h.pluginID, t)
 	}
 }
 func (h *testHostCtx) RegisterAgentHook(hk agent.Hook) {
-	if h.app.Agent != nil && h.app.Agent.Registry() != nil {
-		h.app.Agent.Registry().RegisterPluginHook(h.pluginID, hk)
+	if h.app.RT.Agent != nil && h.app.RT.Agent.Registry() != nil {
+		h.app.RT.Agent.Registry().RegisterPluginHook(h.pluginID, hk)
 	}
 }
 
@@ -126,10 +126,16 @@ func newReviewTestHarness(t *testing.T) *reviewTestHarness {
 	ag := agent.NewWithRegistry(nil, agentReg)
 	reg := stateplugins.NewRegistry()
 
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir})
+	rt.Agent = ag
+	rt.Plugins = reg
+	rt.PrefsWriter = writer
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+
 	a := &state.App{
+		RT:        rt,
 		DataDir:   dir,
 		CurrentID: "s1",
-		Agent:     ag,
 		Sessions: []session.Summary{
 			{ID: "s1", Title: "Main Session"},
 			{ID: "s-child", ParentSessionID: "s1", Owner: "plume.subagents", Title: "Review Worker"},
@@ -140,26 +146,19 @@ func newReviewTestHarness(t *testing.T) *reviewTestHarness {
 			"s-side": {Id: "s-side"},
 		},
 		Drafts: map[string]state.SessionDraft{},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins:    reg,
-			ScratchMgr: scratch.NewManager(dir),
-		},
-		HostBridgeState: state.HostBridgeState{
-			PrefsWriter: writer,
-		},
 	}
 	a.Prefs.ReduceMotion = "on"
 
 	h := &reviewTestHarness{app: a, reg: reg, agentReg: agentReg, dir: dir}
-	a.Bus.SendMessageToViewWithDelivery = func(view *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
-		h.sentViews = append(h.sentViews, view)
-		h.sentPrompts = append(h.sentPrompts, rawText)
-	}
-	a.Bus.OpenFilePreview = func(_ *ui.Context, filePath string) {
-		h.openedPaths = append(h.openedPaths, filePath)
-	}
-
-	plg := New(a)
+	plg := New(a, &Host{
+		SendMessageToViewWithDelivery: func(view *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+			h.sentViews = append(h.sentViews, view)
+			h.sentPrompts = append(h.sentPrompts, rawText)
+		},
+		OpenFilePreview: func(_ *ui.Context, filePath string) {
+			h.openedPaths = append(h.openedPaths, filePath)
+		},
+	})
 	h.plugin = plg
 	if err := reg.Register(plg); err != nil {
 		t.Fatal(err)
@@ -452,17 +451,17 @@ func TestSettingsEffortTogglePersistenceAndConcurrency(t *testing.T) {
 		t.Fatalf("expected effort high after click, got %q", h.plugin.DefaultEffort())
 	}
 
-	h.app.PrefsWriter.Close()
+	h.app.RT.PrefsWriter.Close()
 	rawPrefs, err := os.ReadFile(prefstore.Path(h.dir))
 	if err != nil || !strings.Contains(string(rawPrefs), `"defaultEffort": "high"`) {
 		t.Fatalf("expected defaultEffort=high persisted on disk: err=%v raw=%s", err, string(rawPrefs))
 	}
 	nextWriter := prefstore.NewWriter(h.dir, nil)
-	h.app.PrefsWriter = nextWriter
+	h.app.RT.PrefsWriter = nextWriter
 	t.Cleanup(func() { nextWriter.Close() })
 
 	// 重建插件实例验证偏好恢复。
-	reloaded := New(h.app)
+	reloaded := New(h.app, nil)
 	if reloaded.DefaultEffort() != reviewdomain.EffortHigh {
 		t.Fatalf("reloaded plugin should restore high effort, got %q", reloaded.DefaultEffort())
 	}
@@ -497,4 +496,23 @@ func TestSettingsEffortTogglePersistenceAndConcurrency(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestReviewSetDefaultEffortPersistsWhileDisabled(t *testing.T) {
+	h := newReviewTestHarness(t)
+	if err := h.reg.SetEnabled(reviewdomain.PluginID, false, nil); err != nil {
+		t.Fatalf("hot disable failed: %v", err)
+	}
+	if err := h.plugin.SetDefaultEffort(reviewdomain.EffortHigh); err != nil {
+		t.Fatalf("SetDefaultEffort while disabled failed: %v", err)
+	}
+	// 重新启用时 Activate 会从插件偏好重新加载，必须读回停用期间保存的 high 力度而非回退旧值。
+	if err := h.reg.SetEnabled(reviewdomain.PluginID, true, func(pid string) stateplugins.HostContext {
+		return &testHostCtx{app: h.app, reg: h.reg, pluginID: pid, prefs: &testPrefStore{app: h.app, pluginID: pid}}
+	}); err != nil {
+		t.Fatalf("re-enable failed: %v", err)
+	}
+	if got := h.plugin.DefaultEffort(); got != reviewdomain.EffortHigh {
+		t.Fatalf("停用期间保存的默认审阅力度应在重新启用后保留，got=%q want=%q", got, reviewdomain.EffortHigh)
+	}
 }

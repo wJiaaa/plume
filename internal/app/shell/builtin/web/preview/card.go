@@ -145,15 +145,13 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 	}
 
 	blurred := p.hostMgr.IsAppBlurred()
-	p.hostMgr.mu.Lock()
-	rt := p.hostMgr.ensureCardLocked(snap.ID)
+	rt := p.hostMgr.cardSnapshot(snap.ID)
 	movedToPanel := rt.movedToPanel
 	activeInChat := rt.activeInChat
 	chatWV := rt.chatWV
 	posterBmp := rt.posterBmp
 	tweakOpen := rt.tweakOpen
 	lastErr := rt.lastErr
-	p.hostMgr.mu.Unlock()
 
 	// 应用失焦时暂停实时 WebView 渲染并保留静帧缓存；跨主窗/独立会话窗切换时按目标窗工厂重建。
 	if blurred && chatWV != nil && !chatWV.IsDestroyed() {
@@ -161,9 +159,7 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 		chatWV = nil
 	} else if !blurred && activeInChat && !movedToPanel && (factoryChanged || chatWV == nil || chatWV.IsDestroyed()) {
 		p.hostMgr.ActivateInChatForSession(sid, snap.ID)
-		p.hostMgr.mu.Lock()
-		chatWV = p.hostMgr.ensureCardLocked(snap.ID).chatWV
-		p.hostMgr.mu.Unlock()
+		chatWV = p.hostMgr.cardSnapshot(snap.ID).chatWV
 	}
 
 	cardH := float32(max(snap.Height, 320))
@@ -188,9 +184,7 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 					Key: cardKey + "-tweak-btn", Label: m.PreviewWebTweakToggle(),
 					Icon: icons.Sliders, Tone: action.ToneGhost, Size: action.SizeXS,
 					OnClick: func() {
-						p.hostMgr.mu.Lock()
-						p.hostMgr.ensureCardLocked(snap.ID).tweakOpen = !tweakOpen
-						p.hostMgr.mu.Unlock()
+						p.hostMgr.setTweakOpen(snap.ID, !tweakOpen)
 						c.Invalidate()
 					},
 				})

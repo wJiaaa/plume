@@ -25,18 +25,17 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 	runStyleLabels := []string{m.SettingsRunningIndicatorBreathe(), m.SettingsRunningIndicatorSpinner()}
 	reduceMotionLabels := []string{m.SettingsReduceMotionSystem(), m.SettingsReduceMotionOn(), m.SettingsReduceMotionOff()}
 
-	if activeSkin, ok := a.Bus.ActiveStudioSkin(); ok {
-		skinName := a.Bus.SkinStudioDisplayName(m, activeSkin)
+	if skinName, _, ok := a.activeStudioSkinInfo(m); ok {
 		ui.Row(c.Key("settings-skin-banner")).FillWidth().Wrap().Padding(10, 12).GapX(10).GapY(8).AlignItems(ui.Center).
 			Radius(p.RCard).Border(1, p.Accent.Alpha(0.35)).Background(p.AccentDim).Children(func() {
 			ui.Icon(c, icons.Palette).Size(16, 16).TextColor(p.Accent).Shrink(0)
 			ui.Text(c, m.SkinStudioAppearanceBanner(skinName)).FontSize(12.5).TextColor(p.Ink).Grow(1).Basis(200).MinWidth(0).MaxWidthPercent(100)
 			kit.SettingsButton(c, "settings-skin-open", m.SkinStudioOpenPanel(), p, func() {
-				a.SettingsOpen = false
-				a.Bus.OpenSkinStudioPanel(c)
+				a.Settings.SettingsOpen = false
+				a.host.OpenSkinStudioPanel(c)
 			})
 			kit.SettingsButton(c, "settings-skin-restore", m.SkinStudioRestore(), p, func() {
-				a.Bus.ApplySkinStudioID(nil)
+				a.host.ApplySkinStudioID(nil)
 			})
 		})
 	}
@@ -58,14 +57,14 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				OnChange: func(v float64) {
 					a.Prefs.FontSize = int(math.Round(v))
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.host.NotifyPopoutWindows()
 				},
 			})
 		})
 		if runtime.GOOS == "darwin" {
 			kit.SettingsRow(c, m.SettingsFontSmoothingTitle(), m.SettingsFontSmoothingDetail(), p, func() {
 				kit.SettingsSwitch(c, "set-fontsmoothing", m.SettingsFontSmoothingTitle(), a.Prefs.FontSmoothingEnabled(), a.ReduceMotion(c), p, func(on bool) {
-					a.Bus.SetFontSmoothingPreference(on, m.SettingsFontSmoothingRestartToast())
+					a.host.SetFontSmoothingPreference(on, m.SettingsFontSmoothingRestartToast())
 				})
 			})
 		}
@@ -82,7 +81,7 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 					a.Prefs.DiffMarkers = "color"
 				}
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			}
 		})
 		kit.SettingsRow(c, m.SettingsChatWidthTitle(), m.SettingsChatWidthDetail(), p, func() {
@@ -93,7 +92,7 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 			if anim.PlumeSegmented(c, "set-chatwidth", &selected, widthLabels, false, reduced, p) {
 				a.Prefs.WideChat = selected == 1
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			}
 		})
 		kit.SettingsRow(c, m.SettingsTodoPositionTitle(), m.SettingsTodoPositionDetail(), p, func() {
@@ -108,7 +107,7 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 					a.Prefs.TodoPosition = "corner"
 				}
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.notifyPopoutWindows()
 			}
 		})
 	})
@@ -122,7 +121,7 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 			if anim.PlumeSegmented(c, "set-runstyle", &selected, runStyleLabels, false, reduced, p) {
 				a.Prefs.RunningIndicator = kit.RunStyleValues[selected]
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			}
 		})
 		kit.SettingsRow(c, m.SettingsReduceMotionTitle(), m.SettingsReduceMotionDetail(), p, func() {
@@ -136,19 +135,19 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 			if anim.PlumeSegmented(c, "set-reducemotion", &selected, reduceMotionLabels, false, reduced, p) {
 				a.Prefs.ReduceMotion = kit.ReduceMotionValues[selected]
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			}
 		})
 		kit.SettingsRow(c, "使用指针光标", "悬停按钮与可交互控件时显示手型指针光标。", p, func() {
 			kit.SettingsSwitch(c, "set-pointer-cursor", "使用指针光标", a.Prefs.UsePointerCursorEnabled(), reduced, p, func(on bool) {
 				a.Prefs.UsePointerCursor = state.BoolPtr(on)
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			})
 		})
 		kit.SettingsRow(c, m.SettingsResetAppearanceTitle(), m.SettingsResetAppearanceDetail(), p, func() {
 			kit.SettingsButton(c, "reset-appearance", m.SettingsResetAppearanceButton(), p, func() {
-				a.ColorPickerKey = ""
+				a.Settings.ColorPickerKey = ""
 				a.Prefs.Theme = string(mygo.ThemeSystem)
 				a.Prefs.Accent = 0
 				a.Prefs.AccentColor = ""
@@ -161,8 +160,8 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				a.Prefs.UIFont = ""
 				a.Prefs.LightUIFont = ""
 				a.Prefs.DarkUIFont = ""
-				a.AppearanceFonts.UiFontEditing = false
-				a.AppearanceFonts.UiFontDraft = ""
+				a.Settings.AppearanceFonts.UiFontEditing = false
+				a.Settings.AppearanceFonts.UiFontDraft = ""
 				a.Prefs.Contrast = nil
 				a.Prefs.LightContrast = nil
 				a.Prefs.DarkContrast = nil
@@ -176,24 +175,24 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				a.Prefs.ReduceMotion = ""
 				a.Prefs.ChatBackground = nil
 				a.Prefs.Grain = ""
-				// 清空背景图偏好后再经 Bus 撤下皮肤并触发 ClearBackdropCache 释放离屏烘焙纹理，防止弹出窗重绘旧图。
-				if a.Bus.ApplySkinStudioID != nil {
-					a.Bus.ApplySkinStudioID(nil)
+				// 清空背景图偏好后再经 Host 撤下皮肤并触发 ClearBackdropCache 释放离屏烘焙纹理，防止弹出窗重绘旧图。
+				if a.host.ApplySkinStudioID != nil {
+					a.host.ApplySkinStudioID(nil)
 				}
 				if dir := a.DataDir; dir != "" {
 					go func() { _, _ = background.PruneOrphans(dir) }()
 				}
 				a.Prefs.Vibrancy = nil
-				if a.SetVibrancy != nil {
-					a.SetVibrancy(true)
+				if a.Host.SetVibrancy != nil {
+					a.Host.SetVibrancy(true)
 				}
 				a.Prefs.FontSmoothing = state.BoolPtr(false)
-				if a.SetFontSmoothing != nil {
-					a.SetFontSmoothing(false)
+				if a.Host.SetFontSmoothing != nil {
+					a.Host.SetFontSmoothing(false)
 				}
-				a.Bus.SetThemeSource(mygo.ThemeSystem)
+				a.host.SetThemeSource(mygo.ThemeSystem)
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 				a.PushToast(ui.Toast{Title: m.SettingsResetAppearanceToast(), Type: "success"})
 			})
 		})

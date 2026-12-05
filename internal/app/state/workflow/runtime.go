@@ -29,7 +29,7 @@ type ChoicePickState struct {
 	SettleAt  int64 // 停跑且无队列时起算 1000ms 结算窗的起点（UnixMilli）
 }
 
-// Runtime 挂载在 AgentRuntimeState 上，供各垂直业务原子包经 state 读取并经 state.Bus 协同。
+// Runtime 挂载在 AgentRuntimeState 上，供各垂直业务原子包经主线程显式 Host 回调协同读写。
 type Runtime struct {
 	FileChanges        *filechanges.Manager
 	Delivery           *DeliveryCache
@@ -40,6 +40,7 @@ type Runtime struct {
 	ApprovedPlansCache map[string]ApprovedPlansCacheEntry // sessionID -> 消息签名与已批计划缓存
 	PlanDraftMode      bool                               // 未建会话草稿的计划模式开关
 	PlanModeBySess     map[string]bool                    // sessionID -> 计划模式开关内存缓存
+	PlanModeRev        map[string]uint64                  // sessionID -> 计划模式主线程修改代数（防异步加载旧快照覆写）
 	PlanReviews        map[string]*PlanReviewState        // requestID -> 等批计划评论与修订草稿
 	ChoiceDismissed    map[string]string                  // sessionID -> 已关闭隐藏的选择卡集合（逗号分隔稳定键）
 	ChoicePicking      map[string]ChoicePickState         // cardKey -> 点击后的即时已选过渡态与 1000ms 结算计时
@@ -62,6 +63,9 @@ func (r *Runtime) EnsureInit() {
 	}
 	if r.PlanModeBySess == nil {
 		r.PlanModeBySess = map[string]bool{}
+	}
+	if r.PlanModeRev == nil {
+		r.PlanModeRev = map[string]uint64{}
 	}
 	if r.PlanReviews == nil {
 		r.PlanReviews = map[string]*PlanReviewState{}
@@ -106,6 +110,7 @@ func (r *Runtime) CleanupSession(sessionID, uiKey string) {
 		delete(r.TodoCache, sessionID)
 		delete(r.ApprovedPlansCache, sessionID)
 		delete(r.PlanModeBySess, sessionID)
+		delete(r.PlanModeRev, sessionID)
 		delete(r.ChoiceDismissed, sessionID)
 		prefix := sessionID + ":"
 		for k := range r.ChoicePicking {

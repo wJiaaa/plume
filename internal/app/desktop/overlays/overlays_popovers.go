@@ -32,18 +32,18 @@ func (a *view) isSessionVisibleOnScreen(sid string) bool {
 	if sid == "" {
 		return false
 	}
-	if a.Bus.IsSessionVisible != nil && a.Bus.IsSessionVisible(sid) {
+	if a.host.IsSessionVisible != nil && a.host.IsSessionVisible(sid) {
 		return true
 	}
 	if a.CurrentID == sid {
 		return true
 	}
-	if a.AgentRuntime.Plugins != nil {
-		if sl := a.AgentRuntime.Plugins.ActiveStageLayout(); sl != nil {
+	if a.RT != nil && a.RT.Plugins != nil {
+		if sl := a.RT.Plugins.ActiveStageLayout(); sl != nil {
 			return slices.Contains(sl.VisibleSessionIDs(), sid)
 		}
 	}
-	return !a.IsCompactWindow() && a.Panes.HasSession(sid)
+	return !a.IsCompactWindow() && a.Composer.Panes.HasSession(sid)
 }
 
 func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []NotificationEntry {
@@ -65,7 +65,7 @@ func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []Notifi
 		var cand NotificationEntry
 		hasCand := false
 		switch {
-		case a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(s.ID):
+		case a.host.HasPendingApprovalForSession != nil && a.host.HasPendingApprovalForSession(s.ID):
 			cand = NotificationEntry{SessionID: target.ID, Title: title, Status: m.NotifyStatusApproval(), Color: p.Warning, Priority: -1, Unread: true}
 			hasCand = true
 		case !visible && a.SessionActivity(s.ID) == state.ActivityFailed:
@@ -90,8 +90,8 @@ func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []Notifi
 			out = append(out, cand)
 		}
 	}
-	if a.AgentRuntime.Plugins != nil {
-		for _, item := range a.AgentRuntime.Plugins.NotificationItems(p, m) {
+	if a.RT != nil && a.RT.Plugins != nil {
+		for _, item := range a.RT.Plugins.NotificationItems(p, m) {
 			targetSID := strings.TrimSpace(item.SessionID)
 			if targetSID != "" {
 				if sum, ok := a.FindSession(targetSID); ok && isHiddenSubsessionSummary(sum) {
@@ -132,7 +132,7 @@ func (a *view) unreadNotificationCount() int {
 		if !ok || seenSessions[target.ID] {
 			continue
 		}
-		if a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(s.ID) {
+		if a.host.HasPendingApprovalForSession != nil && a.host.HasPendingApprovalForSession(s.ID) {
 			seenSessions[target.ID] = true
 			continue
 		}
@@ -144,13 +144,13 @@ func (a *view) unreadNotificationCount() int {
 		}
 	}
 	n := len(seenSessions)
-	if a.AgentRuntime.Plugins != nil {
+	if a.RT != nil && a.RT.Plugins != nil {
 		loc := ""
-		if a.ChosenLocale != nil {
-			loc = a.ChosenLocale()
+		if a.Host.ChosenLocale != nil {
+			loc = a.Host.ChosenLocale()
 		}
 		seenPlugin := map[string]bool{}
-		for i, item := range a.AgentRuntime.Plugins.NotificationItems(theme.Palette{}, locales.In(loc)) {
+		for i, item := range a.RT.Plugins.NotificationItems(theme.Palette{}, locales.In(loc)) {
 			if !item.Unread {
 				continue
 			}
@@ -168,7 +168,7 @@ func (a *view) unreadNotificationCount() int {
 }
 
 func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
-	if !a.NotifyMenuOpen {
+	if !a.Overlays.NotifyMenuOpen {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -177,14 +177,14 @@ func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
 
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "notify-menu",
-		AnchorHandle: a.NotifyBtnHandle,
+		AnchorHandle: a.Overlays.NotifyBtnHandle,
 		Placement:    kit.PopoverRight,
 		Align:        kit.PopoverAlignStart,
 		Width:        kit.PopoverWidthPanel,
 		MaxHeight:    kit.PopoverMaxHeight,
 		Role:         ui.RoleMenu,
 		Label:        m.RailNotifications(),
-		OnClose:      func() { a.NotifyMenuOpen = false },
+		OnClose:      func() { a.Overlays.NotifyMenuOpen = false },
 		Body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				ui.Row(c).FillWidth().Padding(4, 8, 6, 8).AlignItems(ui.Center).Children(func() {
@@ -217,13 +217,13 @@ func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
 						})
 					})
 					row.OnClick(func() {
-						a.NotifyMenuOpen = false
+						a.Overlays.NotifyMenuOpen = false
 						if e.OnClick != nil {
 							e.OnClick(c)
 							return
 						}
-						if e.SessionID != "" && a.Bus.OpenSession != nil {
-							a.Bus.OpenSession(e.SessionID)
+						if e.SessionID != "" && a.host.OpenSession != nil {
+							a.host.OpenSession(e.SessionID)
 						}
 					})
 				}
@@ -233,7 +233,7 @@ func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
 }
 
 func (a *view) buildRevertConfirmDialog(c *ui.Context, p theme.Palette) {
-	if a.RevertConfirm == nil {
+	if a.Overlays.RevertConfirm == nil {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -249,13 +249,13 @@ func (a *view) buildRevertConfirmDialog(c *ui.Context, p theme.Palette) {
 		ConfirmLabel: m.RevertConfirmButton(),
 		ConfirmTone:  kit.DialogToneDanger,
 		OnCancel: func() {
-			a.RevertConfirm = nil
+			a.Overlays.RevertConfirm = nil
 			a.ClearConfirmTarget()
 		},
 		OnConfirm: func() {
 			a.ClearConfirmTarget()
-			if a.Bus.ConfirmRevertMessage != nil {
-				a.Bus.ConfirmRevertMessage(c)
+			if a.host.ConfirmRevertMessage != nil {
+				a.host.ConfirmRevertMessage(c)
 			}
 		},
 	})
@@ -263,7 +263,7 @@ func (a *view) buildRevertConfirmDialog(c *ui.Context, p theme.Palette) {
 
 // buildRetryConfirmDialog 对齐旧 Plume ResumeRow.tsx 的「重新生成这次回答？」确认框，避免误丢长回合工作。
 func (a *view) buildRetryConfirmDialog(c *ui.Context, p theme.Palette) {
-	if !a.RetryConfirm {
+	if !a.Overlays.RetryConfirm {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -279,17 +279,17 @@ func (a *view) buildRetryConfirmDialog(c *ui.Context, p theme.Palette) {
 		ConfirmLabel: m.RetryConfirmButton(),
 		ConfirmTone:  kit.DialogToneDanger,
 		OnCancel: func() {
-			a.RetryConfirm = false
+			a.Overlays.RetryConfirm = false
 			a.ClearConfirmTarget()
 		},
 		OnConfirm: func() {
-			targetSID := a.TargetSessionID
-			a.RetryConfirm = false
+			targetSID := a.Overlays.TargetSessionID
+			a.Overlays.RetryConfirm = false
 			a.ClearConfirmTarget()
-			if targetSID != "" && a.Bus.RetryLastTurnFor != nil {
-				a.Bus.RetryLastTurnFor(targetSID)
-			} else if a.Bus.RetryLastTurn != nil {
-				a.Bus.RetryLastTurn()
+			if targetSID != "" && a.host.RetryLastTurnFor != nil {
+				a.host.RetryLastTurnFor(targetSID)
+			} else if a.host.RetryLastTurn != nil {
+				a.host.RetryLastTurn()
 			}
 		},
 	})
@@ -298,7 +298,7 @@ func (a *view) buildRetryConfirmDialog(c *ui.Context, p theme.Palette) {
 // buildQuotePreviewPopover 对齐旧 Plume QuoteChip.tsx：点开引用签后弹出 6 行完整引文和来源说明。
 func (a *view) buildQuotePreviewPopover(c *ui.Context, p theme.Palette) {
 	cp := state.AnchorPane(a.App)
-	draft := &a.ComposerDraftState
+	draft := &a.Composer.ComposerDraftState
 	if cp != nil && !a.IsLegacyPrimaryPane(cp) && cp.Composer.QuotePreviewID != "" {
 		draft = &cp.Composer.ComposerDraftState
 	}
@@ -348,7 +348,7 @@ func (a *view) buildQuotePreviewPopover(c *ui.Context, p theme.Palette) {
 }
 
 func (a *view) buildArchivedClearDialog(c *ui.Context, p theme.Palette) {
-	if !a.ArchivedClearConfirm {
+	if !a.Settings.ArchivedClearConfirm {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -363,10 +363,10 @@ func (a *view) buildArchivedClearDialog(c *ui.Context, p theme.Palette) {
 		ConfirmKey:   "arch-clear-ok",
 		ConfirmLabel: m.ArchivedClearConfirmButton(),
 		ConfirmTone:  kit.DialogToneDanger,
-		OnCancel:     func() { a.ArchivedClearConfirm = false },
+		OnCancel:     func() { a.Settings.ArchivedClearConfirm = false },
 		OnConfirm: func() {
-			a.ArchivedClearConfirm = false
-			a.Bus.DeleteAllArchivedSessions()
+			a.Settings.ArchivedClearConfirm = false
+			a.host.DeleteAllArchivedSessions()
 		},
 	})
 }

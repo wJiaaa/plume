@@ -126,11 +126,13 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 	openedCh := make(chan *stubWin, 4)
 
 	app := &state.App{
-		DataDir:             t.TempDir(),
-		WriteClipboardImage: func(b []byte) error { clipBytes = append([]byte(nil), b...); return nil },
-		WriteClipboardText:  func(string) {},
+		DataDir: t.TempDir(),
+		Host: state.HostBridgeState{
+			WriteClipboardImage: func(b []byte) error { clipBytes = append([]byte(nil), b...); return nil },
+			WriteClipboardText:  func(string) {},
+		},
 	}
-	plg := New(app)
+	plg := New(app, nil)
 	binder := &stubHotkeyBinder{failErr: errors.New("Alt+A already taken")}
 	plg.SetTestHooks(binder, func(opts mygo.WindowOptions) WindowHandle {
 		w := &stubWin{opts: opts}
@@ -153,8 +155,8 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 	if !plg.HotkeyStatus().Conflict || len(app.PendingToasts) == 0 {
 		t.Fatalf("expected hotkey conflict & toast, status=%+v toasts=%d", plg.HotkeyStatus(), len(app.PendingToasts))
 	}
-	if app.Bus.OpenGlobalScreenshot == nil {
-		t.Fatal("expected OpenGlobalScreenshot wired on Bus")
+	if !plg.Enabled() {
+		t.Fatal("expected screenshot plugin enabled after Activate")
 	}
 
 	// 验证设置页渲染不 panic
@@ -165,12 +167,12 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 	}, 640, 480).Frame()
 
 	// 配置自动保存目录并触发全局截屏
-	plg.mu.Lock()
-	plg.settings.SaveDir = saveDir
-	plg.settings.AutoSave = true
-	plg.mu.Unlock()
+	plg.updateSettings(func(s *domain.Settings) {
+		s.SaveDir = saveDir
+		s.AutoSave = true
+	})
 
-	app.Bus.OpenGlobalScreenshot()
+	plg.TriggerCapture()
 	select {
 	case w := <-openedCh:
 		if !w.opts.Frameless || !w.opts.Transparent || !w.opts.Panel || !w.opts.AlwaysOnTop {
@@ -181,9 +183,7 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 	}
 
 	// 验证选区阶段与标注阶段真渲染 + 标注后写入剪贴板与自动落盘
-	plg.mu.RLock()
-	sess := plg.activeCapture
-	plg.mu.RUnlock()
+	sess := plg.activeCapture.Load()
 	if sess == nil {
 		t.Fatal("expected active capture session")
 	}
@@ -225,8 +225,8 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 	if err := plg.Deactivate(context.Background()); err != nil {
 		t.Fatalf("deactivate failed: %v", err)
 	}
-	if app.Bus.OpenGlobalScreenshot != nil {
-		t.Fatal("Deactivate 后必须清空 app.Bus.OpenGlobalScreenshot")
+	if plg.Enabled() {
+		t.Fatal("Deactivate 后 Enabled 必须返回 false")
 	}
 	_ = domain.PluginID
 }
@@ -234,7 +234,7 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 func TestScreenshotDeactivateRaceBlocksLateOverlay(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 100, 80))
 	app := &state.App{DataDir: t.TempDir()}
-	plg := New(app)
+	plg := New(app, nil)
 	winCount := 0
 	plg.SetTestHooks(&stubHotkeyBinder{}, func(opts mygo.WindowOptions) WindowHandle {
 		winCount++
@@ -250,8 +250,8 @@ func TestScreenshotDeactivateRaceBlocksLateOverlay(t *testing.T) {
 	if plg.capturing.Load() {
 		t.Fatal("Deactivate 必须复位 capturing 为 false")
 	}
-	if app.Bus.OpenGlobalScreenshot != nil {
-		t.Fatal("Deactivate 必须清空 Bus.OpenGlobalScreenshot")
+	if plg.Enabled() {
+		t.Fatal("Deactivate 后 Enabled 必须为 false")
 	}
 
 	// 模拟后台抓屏延迟完成后才回调 openCaptureOverlayWindow：插件已停用不得弹窗。
@@ -305,10 +305,12 @@ func TestScreenshotAnnotateEditingTextShortcutsAndLoupeText(t *testing.T) {
 	}
 	var clipCount int
 	app := &state.App{
-		DataDir:             t.TempDir(),
-		WriteClipboardImage: func([]byte) error { clipCount++; return nil },
+		DataDir: t.TempDir(),
+		Host: state.HostBridgeState{
+			WriteClipboardImage: func([]byte) error { clipCount++; return nil },
+		},
 	}
-	plg := New(app)
+	plg := New(app, nil)
 
 	// 1. 验证放大镜底部黑栏真实渲染出 HEX 色码与坐标文字（亮色像素存在）
 	sessPick := &captureSession{
@@ -418,7 +420,7 @@ func TestScreenshotOverlayOriginZeroAvoidsMyGoAutoCenterAndUsesLogicalBounds(t *
 	// 覆盖窗必须按逻辑 DIP 尺寸建窗，规避 MyGo X==0 && Y==0 自动 Center:true，并在建窗后精确落位 (0,0)。
 	img := image.NewNRGBA(image.Rect(0, 0, 2880, 1800))
 	app := &state.App{DataDir: t.TempDir()}
-	plg := New(app)
+	plg := New(app, nil)
 	var created *stubWin
 	plg.SetTestHooks(&stubHotkeyBinder{}, func(opts mygo.WindowOptions) WindowHandle {
 		created = &stubWin{opts: opts}

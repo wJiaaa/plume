@@ -1,4 +1,4 @@
-// entry.go 定义 sessions 原子业务包的控制器视图壳与对外公开入口。
+// entry.go 定义 sessions 原子业务包的控制器视图壳、最小 Host 契约与对外公开入口。
 package sessions
 
 import (
@@ -9,52 +9,85 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// Host 定义侧栏会话列表与操作菜单所需的最小跨大域回调契约。
+type Host struct {
+	AllDisplayProviders               func() []llm.ProviderConfig
+	DisposeSessionView                func(view *state.SessionView)
+	ExportSessionMarkdown             func(sessionID string)
+	ExportSessionSQLite               func(sessionID string)
+	ForgetSessionScratchAsync         func(ids ...string)
+	GarbageCollectMediaAsync          func()
+	HasAnyOverlayOpen                 func() bool
+	HasPendingApprovalForSession      func(sessionID string) bool
+	MoveSessionToProject              func(sessionID, projectID string)
+	OnSessionArchivedOrDeleted        func(sessionID string, deleted, wasArchived bool)
+	OnWorkspaceChanged                func()
+	OpenSessionWindow                 func(sessionID string)
+	OpenTracePanel                    func(c *ui.Context, sessionID string)
+	ReloadSessions                    func()
+	RestoreDraft                      func(sessionID string)
+	RestoreSessionPanelState          func(sessionID string)
+	SessionDescendants                func(rootID string) []string
+	SetAllProjectsCollapsed           func(collapsed bool)
+	SetGlobalProjectSortMode          func(mode string)
+	SyncSessionModelAndEffortOnSwitch func()
+	WorktreeDeleteWarning             func(sessionID string) (uncommitted []string, unmerged int, branch string, ok bool)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 type view struct {
 	*state.App
+	host *Host
 }
 
-func BeginSidebarHoverCardFrame(a *state.App) {
-	(&view{App: a}).beginSidebarHoverCardFrame()
+func BeginSidebarHoverCardFrame(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).beginSidebarHoverCardFrame()
 }
 
-func BuildGroupActivity(a *state.App, c *ui.Context, sessions []session.Summary, count int, countColor ui.Color, p theme.Palette) {
-	(&view{App: a}).buildGroupActivity(c, sessions, count, countColor, p)
+func BuildGroupActivity(a *state.App, h *Host, c *ui.Context, sessions []session.Summary, count int, countColor ui.Color, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildGroupActivity(c, sessions, count, countColor, p)
 }
 
-func BuildProjectSortMenu(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildProjectSortMenu(c, p)
+func BuildProjectSortMenu(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectSortMenu(c, p)
 }
 
-func BuildSessionDeleteDialog(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildSessionDeleteDialog(c, p)
+func BuildSessionDeleteDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionDeleteDialog(c, p)
 }
 
-func BuildSessionMenu(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildSessionMenu(c, p)
+func BuildSessionMenu(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionMenu(c, p)
 }
 
 func BuildSessionRenameDialog(a *state.App, c *ui.Context, p theme.Palette) {
 	(&view{App: a}).buildSessionRenameDialog(c, p)
 }
 
-func BuildSidebarHoverCard(a *state.App, c *ui.Context, p theme.Palette, topInset float32) {
-	(&view{App: a}).buildSidebarHoverCard(c, p, topInset)
+func BuildSidebarHoverCard(a *state.App, h *Host, c *ui.Context, p theme.Palette, topInset float32) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarHoverCard(c, p, topInset)
 }
 
 func BuildThreadFoldButton(a *state.App, c *ui.Context, key, sessionID, title string, collapsed, reduced bool, p theme.Palette, onRightClick func(ui.Element)) (focusVisible, pressed bool) {
 	return (&view{App: a}).buildThreadFoldButton(c, key, sessionID, title, collapsed, reduced, p, onRightClick)
 }
 
-func BuildThreadFoldedBadge(a *state.App, c *ui.Context, children []session.Summary, p theme.Palette, reduced bool) {
-	(&view{App: a}).buildThreadFoldedBadge(c, children, p, reduced)
+func BuildThreadFoldedBadge(a *state.App, h *Host, c *ui.Context, children []session.Summary, p theme.Palette, reduced bool) {
+	(&view{App: a, host: h.orEmpty()}).buildThreadFoldedBadge(c, children, p, reduced)
 }
 
 func CanStepHistory(a *state.App, delta int) bool {
 	return (&view{App: a}).canStepHistory(delta)
 }
 
-func DeleteSession(a *state.App, id string) {
-	(&view{App: a}).deleteSession(id)
+func DeleteSession(a *state.App, h *Host, id string) {
+	(&view{App: a, host: h.orEmpty()}).deleteSession(id)
 }
 
 func EnsureSessionCardStats(a *state.App, summary session.Summary) (session.Stats, session.SpendSummary, bool, bool) {
@@ -65,12 +98,12 @@ func ExpandParentForSession(a *state.App, sessionID string) {
 	(&view{App: a}).expandParentForSession(sessionID)
 }
 
-func GroupActivityOf(a *state.App, sessions []session.Summary) (mark GroupActivityMark, activeCount int) {
-	return (&view{App: a}).groupActivityOf(sessions)
+func GroupActivityOf(a *state.App, h *Host, sessions []session.Summary) (mark GroupActivityMark, activeCount int) {
+	return (&view{App: a, host: h.orEmpty()}).groupActivityOf(sessions)
 }
 
-func GroupedSidebarSessions(a *state.App) (pinned []session.Summary, byProject map[string][]session.Summary, loose []session.Summary) {
-	return (&view{App: a}).groupedSidebarSessions()
+func GroupedSidebarSessions(a *state.App, h *Host) (pinned []session.Summary, byProject map[string][]session.Summary, loose []session.Summary) {
+	return (&view{App: a, host: h.orEmpty()}).groupedSidebarSessions()
 }
 
 func HistoryStepTarget(a *state.App, delta int) (idx int, ok bool) {
@@ -89,12 +122,12 @@ func IsSidebarDragging(a *state.App) bool {
 	return (&view{App: a}).isSidebarDragging()
 }
 
-func MarkSessionViewed(a *state.App, id string) {
-	(&view{App: a}).markSessionViewed(id)
+func MarkSessionViewed(a *state.App, h *Host, id string) {
+	(&view{App: a, host: h.orEmpty()}).markSessionViewed(id)
 }
 
-func OpenSessionDeleteConfirm(a *state.App, s session.Summary) {
-	(&view{App: a}).openSessionDeleteConfirm(s)
+func OpenSessionDeleteConfirm(a *state.App, h *Host, s session.Summary) {
+	(&view{App: a, host: h.orEmpty()}).openSessionDeleteConfirm(s)
 }
 
 func OpenSessionMenuAtAnchor(a *state.App, sessionID, anchorKey string) {
@@ -129,12 +162,12 @@ func ReplaceSessionSummary(a *state.App, updated session.Summary) {
 	(&view{App: a}).replaceSessionSummary(updated)
 }
 
-func ResolveComposerModelPricing(a *state.App, model state.ComposerModel) *llm.ModelPricing {
-	return (&view{App: a}).resolveComposerModelPricing(model)
+func ResolveComposerModelPricing(a *state.App, h *Host, model state.ComposerModel) *llm.ModelPricing {
+	return (&view{App: a, host: h.orEmpty()}).resolveComposerModelPricing(model)
 }
 
-func SessionIsActivelyRunningOrWaiting(a *state.App, id string) bool {
-	return (&view{App: a}).sessionIsActivelyRunningOrWaiting(id)
+func SessionIsActivelyRunningOrWaiting(a *state.App, h *Host, id string) bool {
+	return (&view{App: a, host: h.orEmpty()}).sessionIsActivelyRunningOrWaiting(id)
 }
 
 // HasRunningSessionOrSubsessions 校验目标会话或其名下全部隐藏子会话（含子 Agent / 侧边聊天）是否有任意活跃轮次。
@@ -143,8 +176,8 @@ func HasRunningSessionOrSubsessions(a *state.App, id string) bool {
 }
 
 // SessionStatusRollup 返回指定会话及其隐藏子会话树的聚合状态（waiting > running > failed > done）。
-func SessionStatusRollup(a *state.App, id string) SessionRollupStatus {
-	return (&view{App: a}).sessionStatusRollup(id)
+func SessionStatusRollup(a *state.App, h *Host, id string) SessionRollupStatus {
+	return (&view{App: a, host: h.orEmpty()}).sessionStatusRollup(id)
 }
 
 func SessionMenuItem(a *state.App, c *ui.Context, key string, icon *ui.SVG, label string, danger bool, arg0 float32, p theme.Palette, onClick func()) {
@@ -155,24 +188,24 @@ func SetSessionActivity(a *state.App, id string, mark state.SessionActivity) {
 	(&view{App: a}).setSessionActivity(id, mark)
 }
 
-func SetSessionArchived(a *state.App, id string, archived bool) {
-	(&view{App: a}).setSessionArchived(id, archived)
+func SetSessionArchived(a *state.App, h *Host, id string, archived bool) {
+	(&view{App: a, host: h.orEmpty()}).setSessionArchived(id, archived)
 }
 
-func SetSessionPinned(a *state.App, id string, pinned bool) {
-	(&view{App: a}).setSessionPinned(id, pinned)
+func SetSessionPinned(a *state.App, h *Host, id string, pinned bool) {
+	(&view{App: a, host: h.orEmpty()}).setSessionPinned(id, pinned)
 }
 
-func SetSessionUnreadWithToast(a *state.App, id string, unread, notifySuccess bool) {
-	(&view{App: a}).setSessionUnreadWithToast(id, unread, notifySuccess)
+func SetSessionUnreadWithToast(a *state.App, h *Host, id string, unread, notifySuccess bool) {
+	(&view{App: a, host: h.orEmpty()}).setSessionUnreadWithToast(id, unread, notifySuccess)
 }
 
-func ShouldShowSessionInSidebar(a *state.App, s session.Summary) bool {
-	return (&view{App: a}).shouldShowSessionInSidebar(s)
+func ShouldShowSessionInSidebar(a *state.App, h *Host, s session.Summary) bool {
+	return (&view{App: a, host: h.orEmpty()}).shouldShowSessionInSidebar(s)
 }
 
-func SidebarGroups(a *state.App) *state.SidebarGroupsCache {
-	return (&view{App: a}).sidebarGroups()
+func SidebarGroups(a *state.App, h *Host) *state.SidebarGroupsCache {
+	return (&view{App: a, host: h.orEmpty()}).sidebarGroups()
 }
 
 func ToggleParentSessionCollapsed(a *state.App, parentID string) {
@@ -183,6 +216,6 @@ func ToggleSectionCollapsed(a *state.App, key string) {
 	(&view{App: a}).toggleSectionCollapsed(key)
 }
 
-func TrackSidebarHoverCard(a *state.App, c *ui.Context, kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
-	(&view{App: a}).trackSidebarHoverCard(c, kind, id, rect)
+func TrackSidebarHoverCard(a *state.App, h *Host, c *ui.Context, kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
+	(&view{App: a, host: h.orEmpty()}).trackSidebarHoverCard(c, kind, id, rect)
 }
