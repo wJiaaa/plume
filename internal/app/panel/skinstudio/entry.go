@@ -56,3 +56,8 @@ func OpenSkinStudioPanel(a *state.App, c *ui.Context) {
 func ResolvedThemePalette(a *state.App, c *ui.Context) theme.Palette {
 	return (&view{App: a}).resolvedThemePalette(c)
 }
+
+// SyncNativeAppearance 将当前激活皮肤（或无皮肤时的用户主题偏好）同步到宿主原生外观（NSAppearance）。
+func SyncNativeAppearance(a *state.App) {
+	(&view{App: a}).syncNativeAppearance()
+}

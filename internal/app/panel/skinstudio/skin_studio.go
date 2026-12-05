@@ -21,15 +21,16 @@ func (a *view) initSkinStudio() {
 	st := skinstudio.NewStore(a.DataDir, nil)
 	a.SkinStudio.Store = st
 	a.syncSkinStudioSnapshot()
-	st.SetOnChange(func(view skinstudio.View) {
+	st.SetOnChange(func(skinstudio.View) {
 		apply := func() {
-			a.SkinStudio.View = view
+			latest, err := st.View()
+			if err != nil {
+				return
+			}
 			a.SkinStudio.LoadErr = nil
 			a.SkinStudio.ActionErr = nil
-			a.SkinStudio.OverrideKey = ""
 			a.SkinStudio.OverrideRev++
-			a.SkinStudio.OverrideVal = nil
-			a.Bus.NotifyPopoutWindows()
+			a.commitSkinStudioView(latest, true)
 		}
 		if a.Update != nil {
 			a.Update(apply)
@@ -37,6 +38,38 @@ func (a *view) initSkinStudio() {
 		}
 		apply()
 	})
+}
+
+func (a *view) desiredNativeThemeSource() mygo.ThemeSource {
+	if skin, ok := a.activeStudioSkin(); ok {
+		if skin.Base == "dark" {
+			return mygo.ThemeDark
+		}
+		return mygo.ThemeLight
+	}
+	switch src := mygo.ThemeSource(a.Prefs.Theme); src {
+	case mygo.ThemeLight, mygo.ThemeDark:
+		return src
+	default:
+		return mygo.ThemeSystem
+	}
+}
+
+func (a *view) syncNativeAppearance() {
+	if a.ApplyThemeSource != nil {
+		a.ApplyThemeSource(a.desiredNativeThemeSource())
+	}
+}
+
+func (a *view) commitSkinStudioView(view skinstudio.View, syncAppearance bool) {
+	prevSrc := a.desiredNativeThemeSource()
+	a.SkinStudio.View = view
+	a.SkinStudio.OverrideKey = ""
+	a.SkinStudio.OverrideVal = nil
+	if syncAppearance && a.desiredNativeThemeSource() != prevSrc {
+		a.syncNativeAppearance()
+	}
+	a.Bus.NotifyPopoutWindows()
 }
 
 func (a *view) syncSkinStudioSnapshot() {
@@ -61,10 +94,14 @@ func (a *view) reloadSkinStudio() {
 	if a.SkinStudio.Store == nil {
 		return
 	}
+	prevSrc := a.desiredNativeThemeSource()
 	_ = a.SkinStudio.Store.Reload()
 	a.SkinStudio.ActionErr = nil
 	a.SkinStudio.OverrideRev++
 	a.syncSkinStudioSnapshot()
+	if a.desiredNativeThemeSource() != prevSrc {
+		a.syncNativeAppearance()
+	}
 	a.Bus.NotifyPopoutWindows()
 }
 
@@ -113,6 +150,10 @@ func (a *view) hasSkinStudioDialog() bool {
 }
 
 func (a *view) applySkinStudioID(id *string) bool {
+	return a.applySkinStudioIDWithSync(id, true)
+}
+
+func (a *view) applySkinStudioIDWithSync(id *string, syncAppearance bool) bool {
 	if a.SkinStudio.Store == nil {
 		return false
 	}
@@ -122,17 +163,14 @@ func (a *view) applySkinStudioID(id *string) bool {
 		a.SkinStudio.ActionErr = err
 		return false
 	}
-	a.SkinStudio.View = view
-	a.SkinStudio.OverrideKey = ""
-	a.SkinStudio.OverrideVal = nil
-	a.Bus.NotifyPopoutWindows()
+	a.commitSkinStudioView(view, syncAppearance)
 	return true
 }
 
 // chooseSkinStudioSystemTheme 响应「系统外观」三态按钮：先撤下工坊皮肤，再更新用户主题偏好。
 func (a *view) chooseSkinStudioSystemTheme(source mygo.ThemeSource) {
 	if _, active := a.activeStudioSkin(); active {
-		if !a.applySkinStudioID(nil) {
+		if !a.applySkinStudioIDWithSync(nil, false) {
 			return
 		}
 	}
@@ -149,11 +187,8 @@ func (a *view) saveCurrentSkinStudio(name string) bool {
 		a.SkinStudio.ActionErr = err
 		return false
 	}
-	a.SkinStudio.View = view
-	a.SkinStudio.OverrideKey = ""
-	a.SkinStudio.OverrideVal = nil
 	a.SkinStudio.SaveDialogOpen = false
-	a.Bus.NotifyPopoutWindows()
+	a.commitSkinStudioView(view, true)
 	return true
 }
 
@@ -172,12 +207,9 @@ func (a *view) importSkinStudioJSON(raw string) bool {
 		a.SkinStudio.ActionErr = err
 		return false
 	}
-	a.SkinStudio.View = view
-	a.SkinStudio.OverrideKey = ""
-	a.SkinStudio.OverrideVal = nil
 	a.SkinStudio.ImportDialogOpen = false
 	a.SkinStudio.ImportSource = ""
-	a.Bus.NotifyPopoutWindows()
+	a.commitSkinStudioView(view, true)
 	return true
 }
 
@@ -191,11 +223,8 @@ func (a *view) removeSkinStudioID(id string) bool {
 		a.SkinStudio.ActionErr = err
 		return false
 	}
-	a.SkinStudio.View = view
-	a.SkinStudio.OverrideKey = ""
-	a.SkinStudio.OverrideVal = nil
 	a.SkinStudio.RemoveConfirm = nil
-	a.Bus.NotifyPopoutWindows()
+	a.commitSkinStudioView(view, true)
 	return true
 }
 

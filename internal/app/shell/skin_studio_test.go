@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
 	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -287,4 +288,138 @@ func TestSkinStudioElectronLayoutParity(t *testing.T) {
 	if leftInset := nameRect.X - c1.X; leftInset < 6 || leftInset > 18 {
 		t.Fatalf("卡片名称应左对齐贴近 10px 左内距，而非居中：leftInset=%.1f card=%+v name=%+v", leftInset, c1, nameRect)
 	}
+}
+
+func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.tester.SetDark(false)
+
+	var applied []mygo.ThemeSource
+	baseApply := h.app.ApplyThemeSource
+	h.app.ApplyThemeSource = func(src mygo.ThemeSource) {
+		applied = append(applied, src)
+		baseApply(src)
+	}
+	h.settle()
+	applied = nil
+
+	// 1. 浅色偏好下应用「Clawd 深色」：原生外观必须同步切深，且不覆写用户 Prefs.Theme。
+	darkClawd := "dark-clawd"
+	if !h.app.Bus.ApplySkinStudioID(&darkClawd) {
+		t.Fatal("apply dark-clawd failed")
+	}
+	h.settle()
+	if h.app.Prefs.Theme != string(mygo.ThemeLight) {
+		t.Fatalf("应用深色皮肤不得改写 Prefs.Theme，got=%q", h.app.Prefs.Theme)
+	}
+	if len(applied) != 1 || applied[0] != mygo.ThemeDark {
+		t.Fatalf("应用 dark-clawd 应同步原生外观为 dark（且仅一次），got=%v", applied)
+	}
+
+	// 2. 撤下皮肤恢复默认：原生外观应还原回用户保存的 light。
+	applied = nil
+	if !h.app.Bus.ApplySkinStudioID(nil) {
+		t.Fatal("restore default appearance failed")
+	}
+	h.settle()
+	if len(applied) != 1 || applied[0] != mygo.ThemeLight {
+		t.Fatalf("撤下皮肤后应将原生外观还原为 light，got=%v", applied)
+	}
+
+	// 3. 偏好为 system 时，切换 dark-clawd -> light-clawd -> 恢复默认，应依次同步 dark -> light -> system。
+	h.app.Prefs.Theme = string(mygo.ThemeSystem)
+	applied = nil
+	if !h.app.Bus.ApplySkinStudioID(&darkClawd) {
+		t.Fatal("apply dark-clawd under system pref failed")
+	}
+	h.settle()
+	lightClawd := "light-clawd"
+	if !h.app.Bus.ApplySkinStudioID(&lightClawd) {
+		t.Fatal("apply light-clawd under system pref failed")
+	}
+	h.settle()
+	if !h.app.Bus.ApplySkinStudioID(nil) {
+		t.Fatal("restore system pref failed")
+	}
+	h.settle()
+	wantSeq := []mygo.ThemeSource{mygo.ThemeDark, mygo.ThemeLight, mygo.ThemeSystem}
+	if len(applied) != len(wantSeq) || applied[0] != wantSeq[0] || applied[1] != wantSeq[1] || applied[2] != wantSeq[2] {
+		t.Fatalf("system 偏好下切换序列异常：got=%v want=%v", applied, wantSeq)
+	}
+	if h.app.Prefs.Theme != string(mygo.ThemeSystem) {
+		t.Fatalf("system 偏好应保持不变，got=%q", h.app.Prefs.Theme)
+	}
+
+	// 4. 在浅色皮肤激活且 Prefs.Theme==light 时点击「系统外观：深色」，不得先闪切回 light 再切 dark。
+	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	sky := "light-tone-sky"
+	if !h.app.Bus.ApplySkinStudioID(&sky) {
+		t.Fatal("apply light-tone-sky failed")
+	}
+	h.settle()
+	applied = nil
+	h.app.Bus.ChooseSkinStudioSystemTheme(mygo.ThemeDark)
+	h.settle()
+	if len(applied) != 1 || applied[0] != mygo.ThemeDark {
+		t.Fatalf("从浅色皮肤直接切系统深色应只触发一次 dark 同步，got=%v", applied)
+	}
+	if h.app.Prefs.Theme != string(mygo.ThemeDark) {
+		t.Fatalf("选择系统深色后 Prefs.Theme 应为 dark，got=%q", h.app.Prefs.Theme)
+	}
+
+	// 5. AI 工具后台应用浅色自定义皮肤，应经 SetOnChange 同步原生外观为 light；删除该皮肤后还原回 dark。
+	tool, ok := h.app.Agent.Registry().Lookup(skinstudio.ToolName)
+	if !ok || tool == nil {
+		t.Fatalf("missing tool %q", skinstudio.ToolName)
+	}
+	applied = nil
+	args := `{"action":"apply","name":"AI 浅色","base":"light","colors":{"bgRoot":"#F5F7FA","bgMain":"#FFFFFF","bgSidebar":"#EDF1F7","bgElevated":"#F8FAFC","bgHover":"#E4EAF2","bgActive":"#D9E2EE","textPrimary":"#1A2230","textSecondary":"#4A566B","textTertiary":"#647288","accent":"#2563EB","accentDim":"#DBEAFE","border":"#D8E0EB"}}`
+	if out := tool.Execute(context.Background(), nil, json.RawMessage(args)); out.IsError {
+		t.Fatalf("skin_studio_theme apply failed: %s", out.Content)
+	}
+	h.applyUntil("AI 浅色皮肤生效", func() bool {
+		sk, active := h.app.activeStudioSkin()
+		return active && sk.Name == "AI 浅色"
+	})
+	h.settle()
+	if len(applied) != 1 || applied[0] != mygo.ThemeLight {
+		t.Fatalf("AI 工具应用浅色皮肤应同步原生外观为 light，got=%v", applied)
+	}
+	customSkin, _ := h.app.activeStudioSkin()
+	applied = nil
+	if _, err := h.app.SkinStudio.Store.Remove(customSkin.ID); err != nil {
+		t.Fatalf("remove custom skin failed: %v", err)
+	}
+	h.applyUntil("删除自定义皮肤后恢复", func() bool {
+		_, active := h.app.activeStudioSkin()
+		return !active
+	})
+	h.settle()
+	if len(applied) != 1 || applied[0] != mygo.ThemeDark {
+		t.Fatalf("删除当前激活浅色皮肤后应还原原生外观为 dark，got=%v", applied)
+	}
+
+	// 6. 模拟重启恢复：磁盘已持久化 activeId=dark-clawd，而偏好是 light，启动初始化后原生外观应同步为 dark。
+	if !h.app.Bus.ApplySkinStudioID(&darkClawd) {
+		t.Fatal("persist dark-clawd failed")
+	}
+	h.settle()
+	restarted := newApp(h.app.DataDir, nil, statePreferencesWithTheme(mygo.ThemeLight), nil)
+	t.Cleanup(restarted.close)
+	var restartApplied []mygo.ThemeSource
+	restarted.ApplyThemeSource = func(src mygo.ThemeSource) {
+		restartApplied = append(restartApplied, src)
+	}
+	panelskinstudio.SyncNativeAppearance(&restarted.App)
+	if len(restartApplied) != 1 || restartApplied[0] != mygo.ThemeDark {
+		t.Fatalf("重启加载持久化深色皮肤时应同步原生外观为 dark，got=%v", restartApplied)
+	}
+}
+
+func statePreferencesWithTheme(src mygo.ThemeSource) preferences {
+	p := defaultPreferences()
+	p.Theme = string(src)
+	return p
 }
