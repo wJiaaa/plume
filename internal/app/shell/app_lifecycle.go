@@ -10,6 +10,7 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -25,6 +26,7 @@ func (a *app) disposeSessionView(view *state.SessionView) {
 	if view == nil {
 		return
 	}
+	wasDisposed := view.Disposed
 	view.Disposed = true
 	view.PendingSendNow = nil
 	view.PendingResend = nil
@@ -43,6 +45,25 @@ func (a *app) disposeSessionView(view *state.SessionView) {
 		view.TitleCancel()
 		view.TitleCancel = nil
 	}
+	if !wasDisposed && view.Id != "" {
+		shellbuiltin.PublishSessionClosed(&a.App, view.Id)
+	}
+}
+
+func (a *app) clearSessionConfirmModals(targetID string) {
+	if a.RevertConfirm != nil && a.RevertConfirm.SessionID != targetID {
+		a.RevertConfirm = nil
+	}
+	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != targetID {
+		a.AgentRuntime.Workflow.RevertModal = nil
+	}
+	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != targetID {
+		a.AgentRuntime.Workflow.UndoConfirm = nil
+	}
+}
+
+func (a *app) notifySessionSwitched(prevID, nextID string) {
+	shellbuiltin.PublishSessionSwitch(&a.App, prevID, nextID)
 }
 
 // startAutoTitleAsync 启动首轮后台智能标题生成：正常首轮结束不取消它，但删除/弃置会话或退出应用时立即取消。
@@ -149,6 +170,7 @@ func (a *app) adoptDraft(view *state.SessionView, summary session.Summary) {
 		// 后退不回到一个已经发出去的空白新对话。
 		a.History[a.HistoryIdx] = summary.ID
 	}
+	shellbuiltin.PublishSessionOpened(&a.App, summary.ID)
 	if a.RefreshTray != nil {
 		a.RefreshTray()
 	}
@@ -199,6 +221,15 @@ func (a *app) finishReply(view *state.SessionView, reply *state.ChatMessage, res
 		view.Cancel = nil
 	}
 	a.SyncKeepAwake()
+	if view.Id != "" {
+		outcome := "completed"
+		if reply.Stopped {
+			outcome = "cancelled"
+		} else if err != nil || stored.StopReason == llm.StopError {
+			outcome = "failed"
+		}
+		shellbuiltin.PublishTurnFinished(&a.App, view.Id, outcome)
+	}
 
 	// 若会话在运行期间已被删除或草稿已被切项目弃置，仅完成清理即止步，绝不在孤儿视图上续发或弹完成通知。
 	orphaned := view.Disposed ||

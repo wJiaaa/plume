@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"log"
 	"plume/internal/app/state"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	setproviders "plume/internal/app/settings/providers"
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost"
 
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -194,6 +196,13 @@ func (a *app) close() {
 		select {
 		case <-turnsDone:
 		case <-time.After(2 * time.Second):
+		}
+		if a.AgentRuntime.Plugins != nil {
+			shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if err := shellbuiltin.Shutdown(shutCtx, &a.App); err != nil {
+				log.Printf("builtin plugins shutdown warning: %v", err)
+			}
+			shutCancel()
 		}
 		deskwin.CloseAllSessionTerminals(&a.App)
 		turnhost.ClosePhase5Runtime(&a.App)

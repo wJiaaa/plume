@@ -10,9 +10,12 @@ import (
 	commandsview "plume/internal/app/settings/commands"
 	hooksset "plume/internal/app/settings/dialog/hooks"
 	memset "plume/internal/app/settings/dialog/memory"
+	pluginsview "plume/internal/app/settings/dialog/plugins"
 	searchset "plume/internal/app/settings/dialog/searchindex"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -215,4 +218,59 @@ func (a *view) buildCommandDiagnosticsExtras(c *ui.Context, p theme.Palette, st 
 			}
 		},
 	})
+}
+
+func (a *view) pluginsState() *pluginsview.State {
+	return pluginsview.StateFor(&a.AgentRuntime.SettingsPlugins)
+}
+
+func (a *view) deactivatePluginsSettings() {
+	a.AgentRuntime.SettingsPluginsActive = false
+	a.pluginsState().ResetTransient()
+}
+
+func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
+	return pluginsview.Host{
+		Reduced: a.ReduceMotion(c),
+		Catalog: func(m locales.Messages) []stateplugins.PluginOverview {
+			if a.AgentRuntime.Plugins == nil {
+				return nil
+			}
+			return a.AgentRuntime.Plugins.Catalog(m)
+		},
+		SetEnabled: func(pluginID string, enabled bool) error {
+			if a.AgentRuntime.PluginToggleFn != nil {
+				return a.AgentRuntime.PluginToggleFn(pluginID, enabled)
+			}
+			if a.AgentRuntime.Plugins == nil {
+				return stateplugins.ErrPluginNotFound
+			}
+			if err := a.AgentRuntime.Plugins.SetEnabled(pluginID, enabled, nil); err != nil {
+				return err
+			}
+			a.Prefs.SetPluginEnabled(pluginID, enabled)
+			a.SavePreferences()
+			return nil
+		},
+		BuildSettingsBody: func(pluginID string, ctx *ui.Context, p theme.Palette, m locales.Messages) bool {
+			if a.AgentRuntime.Plugins == nil {
+				return false
+			}
+			sc := a.AgentRuntime.Plugins.SettingsContributorFor(pluginID)
+			if sc == nil {
+				return false
+			}
+			sc.BuildSettingsBody(ctx, p, m)
+			return true
+		},
+	}
+}
+
+func (a *view) buildPluginsSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
+	st := a.pluginsState()
+	if a.SettingsOpen && a.SettingsSection == state.SecPlugins && !a.AgentRuntime.SettingsPluginsActive {
+		a.AgentRuntime.SettingsPluginsActive = true
+		st.ResetTransient()
+	}
+	pluginsview.BuildPage(c, p, m, st, a.pluginsHost(c))
 }

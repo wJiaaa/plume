@@ -15,6 +15,7 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -224,6 +225,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			scopeSnap.ScratchDirs = append(scopeSnap.ScratchDirs, promptCfg.ScratchDir)
 		}
 		streamOpts.RetrySource = retrySrc
+		shellbuiltin.PublishTurnStarted(&a.App, sessionID, parentIDSnap, scopeSnap.CWD)
 		endTurn := turnAgent.DeliveryBus().BeginTurn(sessionID)
 		var endOnce sync.Once
 		finishBusTurn := func() {

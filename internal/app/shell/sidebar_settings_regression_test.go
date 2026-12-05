@@ -200,15 +200,15 @@ func TestSettings5GroupsArchivedGroupingAndDateRangePurge(t *testing.T) {
 	}
 	for _, wantSec := range []state.SettingsSectionID{
 		state.SecPersonalization, state.SecMemory,
-		state.SecCommands, state.SecHooks, state.SecWebSearch, state.SecIndex,
+		state.SecCommands, state.SecHooks, state.SecWebSearch, state.SecIndex, state.SecPlugins,
 		state.SecScripts,
 	} {
 		if !found[wantSec] {
 			t.Fatalf("设置导航缺少章节 %q", wantSec)
 		}
 	}
-	if totalSections != 13 {
-		t.Fatalf("设置导航应完整包含 13 个章节，got=%d", totalSections)
+	if totalSections != 14 {
+		t.Fatalf("设置导航应完整包含 14 个章节，got=%d", totalSections)
 	}
 
 	ctx := context.Background()

@@ -26,6 +26,7 @@ import (
 	setmodels "plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -145,6 +146,7 @@ func (a *app) wireBus() {
 			turnhost.OnSessionArchivedRuntime(s, sid)
 		}
 		deskwin.OnSessionArchivedOrDeleted(s, sid, deleted, wasArchived)
+		shellbuiltin.PublishSessionArchiveOrDelete(s, sid, deleted, wasArchived)
 	}
 	a.Bus.RestoreSessionPanelState = bind1(s, deskwin.RestoreSessionPanelState)
 	a.Bus.ExportAllSQLite = a.exportAllSQLite
@@ -360,4 +362,5 @@ func (a *app) wireBus() {
 		TogglePlanModeFor:        bind2(s, turnhost.TogglePlanModeFor),
 		SendChoiceCardMessageFor: bind4(s, turnhost.SendChoiceCardMessageFor),
 	})
+	shellbuiltin.WirePluginBus(s)
 }

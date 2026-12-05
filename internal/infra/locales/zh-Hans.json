@@ -5089,5 +5089,96 @@
         "type": "int"
       }
     }
-  }
+  },
+  "settingsNavPlugins": "插件",
+  "settingsPluginsTitle": "插件",
+  "settingsPluginsSubtitle": "管理内置能力与外部扩展，启停变更立即生效。",
+  "settingsPluginsSectionBuiltin": "内置插件",
+  "settingsPluginsSectionExternal": "外部插件",
+  "settingsPluginsEmptyBuiltin": "当前没有已注册的内置插件。",
+  "settingsPluginsEmptyExternal": "未发现外部插件。外部扩展放置于应用数据目录的 plugins 文件夹中，并受沙箱与签名校验保护。",
+  "settingsPluginsStatusEnabled": "已启用",
+  "settingsPluginsStatusDisabled": "已停用",
+  "settingsPluginsStatusUnavailable": "不可用",
+  "settingsPluginsAlwaysOn": "核心内置",
+  "settingsPluginsReadOnly": "只读",
+  "settingsPluginsToolCount": "{count} 个工具",
+  "@settingsPluginsToolCount": {
+    "description": "Plugin tool count badge.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "settingsPluginsConfigure": "配置",
+  "settingsPluginsHideConfig": "收起配置",
+  "settingsPluginsConfigTitle": "插件配置",
+  "settingsPluginsToggleFailed": "切换插件状态失败：{reason}",
+  "@settingsPluginsToggleFailed": {
+    "description": "Inline error message when toggling a built-in plugin fails.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsPluginsReasonIsolation": "当前环境缺少可用的 OS 沙箱隔离后端，外部插件已被安全禁用。",
+  "settingsPluginsReasonUntrusted": "插件未通过签名或信任策略校验。",
+  "settingsPluginsCategoryWorkspace": "工作区",
+  "settingsPluginsCategoryCollaboration": "协作",
+  "settingsPluginsCategoryWorkflow": "工作流",
+  "settingsPluginsCategoryAppearance": "外观",
+  "settingsPluginsCategoryExtension": "扩展",
+  "settingsPluginsToggleLabel": "启用或停用 {name}",
+  "@settingsPluginsToggleLabel": {
+    "description": "Accessible label for toggling a built-in plugin.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "splitPluginName": "双会话分屏",
+  "splitPluginDesc": "在主窗口并排打开两个独立会话，支持自由拖拽比例与一键切焦。",
+  "splitMenuOpenIn": "分屏",
+  "splitBadgeLeft": "左",
+  "splitBadgeRight": "右",
+  "splitBadgeLeftTooltip": "已在左侧分屏打开",
+  "splitBadgeRightTooltip": "已在右侧分屏打开",
+  "splitClosePane": "关闭这一屏",
+  "splitDividerLabel": "调整分屏比例",
+  "splitDividerTooltip": "拖拽调整宽度，双击重置为 50/50",
+  "splitTooNarrow": "窗口太窄，放不下左右两屏",
+  "splitNoOtherSession": "暂无可并排打开的其他会话",
+  "splitCmdToggle": "开关分屏",
+  "splitCmdOpen": "开启分屏",
+  "splitCmdCloseOther": "退出分屏",
+  "splitCmdFocusOther": "切换分屏焦点",
+  "splitCmdCloseCurrent": "关闭当前分屏",
+  "splitCmdResetRatio": "重置分屏比例",
+  "splitSettingsRatioLabel": "默认分屏比例",
+  "splitSettingsRatioValue": "{left}% / {right}%",
+  "@splitSettingsRatioValue": {
+    "description": "Formatted left and right split ratio percentages.",
+    "placeholders": {
+      "left": {
+        "type": "int",
+        "example": "50"
+      },
+      "right": {
+        "type": "int",
+        "example": "50"
+      }
+    }
+  },
+  "splitSettingsPreset4060": "40 / 60",
+  "splitSettingsPreset5050": "50 / 50",
+  "splitSettingsPreset6040": "60 / 40",
+  "splitSettingsReset": "重置为 50/50",
+  "splitSettingsShortcutsLabel": "快捷键",
+  "splitSettingsShortcutToggle": "开关分屏",
+  "splitSettingsShortcutFocus": "切换焦点",
+  "splitSettingsShortcutClick": "侧栏按住 ⌘ 或 ⌥ 点击会话可直接分屏打开"
 }
