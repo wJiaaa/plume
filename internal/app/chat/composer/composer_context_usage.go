@@ -73,7 +73,7 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 
 // contextTargetModel 始终以「下一轮将发送的目标模型」窗口作分母，换小窗口模型时立刻反映真实压力。
 func (a *view) contextTargetModel(sessionID string) (state.ComposerModel, bool) {
-	if sessionID != "" && sessionID != a.CurrentID && a.Bus.ModelForSession != nil {
+	if sessionID != "" && a.Bus.ModelForSession != nil {
 		if m, ok := a.Bus.ModelForSession(sessionID); ok {
 			return m, true
 		}

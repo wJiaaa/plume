@@ -179,10 +179,10 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 		ThinkingIconW:       ComposerBarButtonSize,
 	}
 	if hasModel {
-		model, modelLabel := modelmenu.ComposerModelTriggerLabel(a.App)
+		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.App, pc.cp)
 		metrics.ModelNameW, _ = c.MeasureText(0, ui.Span{Text: modelLabel, Size: 14})
 		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-		opt := options[kit.ThinkingOptionIndex(modelmenu.ActiveThinkingEffort(a.App), options)]
+		opt := options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, pc.cp), options)]
 		thinkTextW, _ := c.MeasureText(0, ui.Span{Text: opt.Label(m), Size: 14})
 		metrics.ThinkingW = 50 + thinkTextW // padX(12) + icon(16) + 2*gap(8) + chevron(14)
 	} else {

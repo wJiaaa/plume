@@ -52,9 +52,12 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 		return
 	}
 	m := locales.In(c.Locale())
-	model := a.CurrentComposerModel(a.ModelIdx)
+	model, ok := modelmenu.ModelForPane(a.App, cp)
+	if !ok {
+		model = a.CurrentComposerModel(a.ModelIdx)
+	}
 	options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-	opt := options[kit.ThinkingOptionIndex(modelmenu.ActiveThinkingEffort(a.App), options)]
+	opt := options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, cp), options)]
 	optLabel := opt.Label(m)
 	tip := m.EffortTriggerTooltip(optLabel)
 	var btn ui.Element
@@ -99,7 +102,7 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 			a.ThinkingMenuOpen = true
 			a.ThinkingHelpOpen = false
 			a.SetAnchorPane(cp)
-			a.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(modelmenu.ActiveThinkingEffort(a.App), options))
+			a.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, cp), options))
 		} else {
 			a.ClearAnchorPane()
 		}
@@ -116,9 +119,13 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 		return
 	}
 	m := locales.In(c.Locale())
-	model := a.CurrentComposerModel(a.ModelIdx)
+	targetPane := state.AnchorPane(a.App)
+	model, ok := modelmenu.ModelForPane(a.App, targetPane)
+	if !ok {
+		model = a.CurrentComposerModel(a.ModelIdx)
+	}
 	options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-	curIdx := kit.ThinkingOptionIndex(modelmenu.ActiveThinkingEffort(a.App), options)
+	curIdx := kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, targetPane), options)
 	curOpt := options[curIdx]
 	maxIdx := len(options) - 1
 	atMax := len(options) > 1 && curIdx == maxIdx
@@ -197,7 +204,7 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 				})
 
 				// 点阵分档滑杆（19 列 × 3 行，支持点击、拖拽与方向键切档）。
-				a.buildEffortDotSlider(c, m, curIdx, maxIdx, atMax, options, p)
+				a.buildEffortDotSlider(c, m, targetPane, curIdx, maxIdx, atMax, options, p)
 
 				// 当前档位说明，固定为最大说明高度避免换档抖动。
 				ui.Box(c).FillWidth().Margin(8, 0, 0, 0).MinHeight(detailMinH).Children(func() {
@@ -229,7 +236,7 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 	})
 }
 
-func (a *view) buildEffortDotSlider(c *ui.Context, m locales.Messages, curIdx, maxIdx int, atMax bool, options []kit.ThinkingOption, p theme.Palette) {
+func (a *view) buildEffortDotSlider(c *ui.Context, m locales.Messages, targetPane *state.ChatPane, curIdx, maxIdx int, atMax bool, options []kit.ThinkingOption, p theme.Palette) {
 	slider := ui.SliderBase(c.Key("effort-slider"), &a.ThinkingSliderVal, 0, float64(maxIdx)).
 		Step(1).FillWidth().Height(24).Padding(0, 8).
 		Cursor(ui.CursorPointer).Label(m.EffortSliderLabel())
@@ -305,8 +312,8 @@ func (a *view) buildEffortDotSlider(c *ui.Context, m locales.Messages, curIdx, m
 		nextIdx := min(max(0, int(math.Round(a.ThinkingSliderVal))), maxIdx)
 		a.ThinkingSliderVal = float64(nextIdx)
 		nextEffort := options[nextIdx].Value
-		if modelmenu.ActiveThinkingEffort(a.App) != nextEffort {
-			modelmenu.ChooseThinkingEffortForCurrent(a.App, nextEffort)
+		if modelmenu.ThinkingEffortForPane(a.App, targetPane) != nextEffort {
+			modelmenu.ChooseThinkingEffortForPane(a.App, targetPane, nextEffort)
 		}
 	})
 }

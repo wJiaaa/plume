@@ -1,4 +1,4 @@
-// session_model_memory.go 实现按会话独立记忆模型与思考档位、连接/等重试切换模型确认重发与递归后续会话采集。
+// session_model_memory.go 实现按会话与窗格独立记忆模型与思考档位、切换同步与持久化写入。
 package modelmenu
 
 import (
@@ -10,16 +10,22 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
-	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
-// currentSessionModelID 返回当前会话或空白页草稿优先使用的模型 ID；未单独选过时回退全局默认 a.prefs.Model。
+func (a *view) paneSessionID(cp *state.ChatPane) string {
+	if cp != nil {
+		return cp.SessionID
+	}
+	return a.ActiveSessionID()
+}
+
+// currentSessionModelID 返回当前会话或空白页草稿优先使用的模型 ID；未单独选过时回退全局默认 a.Prefs.Model。
 func (a *view) currentSessionModelID() string {
 	return a.sessionModelIDFor(a.CurrentID)
 }
 
-func (a *view) sessionModelIDFor(sessionID string) string {
+// explicitSessionModelIDFor 返回会话自身、空白页草稿或项目配置显式指定的模型 ID；未显式指定返回空串。
+func (a *view) explicitSessionModelIDFor(sessionID string) string {
 	if sessionID != "" {
 		if s, ok := a.FindSession(sessionID); ok && s.Model != "" {
 			return s.Model
@@ -34,23 +40,78 @@ func (a *view) sessionModelIDFor(sessionID string) string {
 			}
 		}
 	}
+	return ""
+}
+
+func (a *view) sessionModelIDFor(sessionID string) string {
+	if id := a.explicitSessionModelIDFor(sessionID); id != "" {
+		return id
+	}
 	return a.Prefs.Model
 }
 
-// modelForSession 按目标会话 ID 解析应使用的模型（避免后台出队/独立窗串台到主窗当前会话）。
-func (a *view) modelForSession(sessionID string) (state.ComposerModel, bool) {
+// defaultModelIndexForSession 按「会话独立记忆 -> 项目默认 -> 全局偏好 -> 网关默认 -> 首项」确定性解析模型下标，绝不读取全局 a.ModelIdx。
+func (a *view) defaultModelIndexForSession(sessionID string) int {
 	if len(a.Models) == 0 {
-		return state.ComposerModel{}, false
+		return -1
 	}
 	if idx := a.ModelIndexByID(a.sessionModelIDFor(sessionID)); idx >= 0 {
-		return a.Models[idx], true
+		return idx
 	}
-	return a.ActiveModel()
+	if idx := a.ModelIndexByID(a.Prefs.Model); idx >= 0 {
+		return idx
+	}
+	if idx := a.ModelIndexByID("magpie/" + a.Gateway.DefaultModel); idx >= 0 {
+		return idx
+	}
+	return 0
+}
+
+// modelIndexForSession 解析目标会话应使用的模型下标：
+// 显式指定了会话/草稿/项目模型时严格命中；非激活会话走确定性默认链防止跨屏串台；未显式指定模型的激活会话尊重当前 a.ModelIdx。
+func (a *view) modelIndexForSession(sessionID string) int {
+	if len(a.Models) == 0 {
+		return -1
+	}
+	if idx := a.ModelIndexByID(a.explicitSessionModelIDFor(sessionID)); idx >= 0 {
+		return idx
+	}
+	if sessionID == a.ActiveSessionID() && a.ModelIdx >= 0 && a.ModelIdx < len(a.Models) {
+		return a.ModelIdx
+	}
+	return a.defaultModelIndexForSession(sessionID)
+}
+
+// modelIndexForPane 返回指定聊天窗格当前应生效的模型下标。
+func (a *view) modelIndexForPane(cp *state.ChatPane) int {
+	return a.modelIndexForSession(a.paneSessionID(cp))
+}
+
+// modelForSession 按目标会话 ID 解析应使用的模型（避免后台出队/分屏/独立窗串台到当前激活窗格）。
+func (a *view) modelForSession(sessionID string) (state.ComposerModel, bool) {
+	idx := a.modelIndexForSession(sessionID)
+	if idx < 0 {
+		return state.ComposerModel{}, false
+	}
+	return a.Models[idx], true
+}
+
+// modelForPane 按目标聊天窗格解析应展示与使用的模型。
+func (a *view) modelForPane(cp *state.ChatPane) (state.ComposerModel, bool) {
+	idx := a.modelIndexForPane(cp)
+	if idx < 0 {
+		return state.ComposerModel{}, false
+	}
+	return a.Models[idx], true
 }
 
 // activeThinkingEffort 返回当前会话或空白页草稿生效的思考档位；未单独设定时回退全局默认偏好。
 func (a *view) activeThinkingEffort() llm.ThinkingEffort {
 	return a.thinkingEffortForSession(a.CurrentID)
+}
+
+func (a *view) thinkingEffortForPane(cp *state.ChatPane) llm.ThinkingEffort {
+	return a.thinkingEffortForSession(a.paneSessionID(cp))
 }
 
 func (a *view) thinkingEffortForSession(sessionID string) llm.ThinkingEffort {
@@ -78,24 +139,16 @@ func parseThinkingEffort(raw string, fallback llm.ThinkingEffort) llm.ThinkingEf
 	return fallback
 }
 
-// syncSessionModelAndEffortOnSwitch 在切换会话或刷新网关后同步模型选择下标与思考滑杆，不污染全局默认偏好。
+// syncSessionModelAndEffortOnSwitch 在切换会话或刷新网关后同步激活会话的模型下标与思考滑杆，不污染全局默认偏好。
 func (a *view) syncSessionModelAndEffortOnSwitch() {
-	wantModel := a.currentSessionModelID()
-	if idx := a.ModelIndexByID(wantModel); idx >= 0 {
+	if idx := a.defaultModelIndexForSession(a.CurrentID); idx >= 0 {
 		a.ModelIdx = idx
-	} else if idx := a.ModelIndexByID(a.Prefs.Model); idx >= 0 {
-		a.ModelIdx = idx
-	} else if idx := a.ModelIndexByID("magpie/" + a.Gateway.DefaultModel); idx >= 0 {
-		a.ModelIdx = idx
-	} else if len(a.Models) > 0 {
-		a.ModelIdx = 0
 	}
 	curEffort := a.activeThinkingEffort()
 	options := kit.ThinkingOptions
 	if len(a.Models) > 0 {
-		options = func(m state.ComposerModel) []kit.ThinkingOption {
-			return kit.ThinkingOptionsForModel(m.SupportsThinking, m.ThinkingOptions)
-		}(a.CurrentComposerModel(a.ModelIdx))
+		m := a.CurrentComposerModel(a.ModelIdx)
+		options = kit.ThinkingOptionsForModel(m.SupportsThinking, m.ThinkingOptions)
 	}
 	a.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
 }
@@ -165,228 +218,49 @@ func (a *view) persistSessionModelOrEffort(sessionID, modelID, effort string) {
 	}()
 }
 
-// chooseModel 是人在输入框模型菜单里选了一个模型：
-// - 在空白页选择：若首句正在连接/等重试弹确认重发，否则仅记为草稿临时选择（不改全局默认）；
-// - 在已有会话选择：若正连接/等待重试弹确认重发，否则记入该会话独立模型。
+// chooseModel 为当前激活窗格选择模型。
 func (a *view) chooseModel(index int) {
+	a.chooseModelForPane(a.ActivePane(), index)
+}
+
+// chooseModelForPane 为指定窗格所绑定的会话选择模型：
+// - 在空白页选择：若首句正在连接/等重试弹确认重发，否则仅记为草稿临时选择（不改全局默认）；
+// - 在已有会话选择：若正连接/等待重试弹确认重发，否则记入该会话独立模型，且仅在命中激活窗格时同步全局 ModelIdx。
+func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
 	if index < 0 || index >= len(a.Models) {
 		return
 	}
+	targetSID := a.paneSessionID(cp)
+	curIdx := a.modelIndexForSession(targetSID)
 	chosen := a.Models[index]
-	if a.ModelIdx != index && a.sessionIsConnectingOrRetrying(a.CurrentID) {
+	if curIdx != index && a.sessionIsConnectingOrRetrying(targetSID) {
 		a.ModelSwitchConfirm = &state.ModelSwitchConfirmState{
-			SessionID: a.CurrentID,
+			SessionID: targetSID,
 			ModelIdx:  index,
 			ModelID:   chosen.Id,
 			ModelName: chosen.Name,
 		}
 		return
 	}
-	a.ModelIdx = index
-	if a.CurrentID == "" {
+	if cp == nil || a.IsActivePane(cp) {
+		a.ModelIdx = index
+	}
+	if targetSID == "" {
 		a.DraftModelID = chosen.Id
 		return
 	}
-	a.persistSessionModelOrEffort(a.CurrentID, chosen.Id, "")
+	a.persistSessionModelOrEffort(targetSID, chosen.Id, "")
 }
 
 func (a *view) chooseThinkingEffortForCurrent(nextEffort llm.ThinkingEffort) {
-	if a.CurrentID == "" {
+	a.chooseThinkingEffortForPane(a.ActivePane(), nextEffort)
+}
+
+func (a *view) chooseThinkingEffortForPane(cp *state.ChatPane, nextEffort llm.ThinkingEffort) {
+	targetSID := a.paneSessionID(cp)
+	if targetSID == "" {
 		a.DraftThinkingEffort = string(nextEffort)
 		return
 	}
-	a.persistSessionModelOrEffort(a.CurrentID, "", string(nextEffort))
-}
-
-func (a *view) confirmModelSwitchAndResend() {
-	st := a.ModelSwitchConfirm
-	if st == nil {
-		return
-	}
-	a.ModelSwitchConfirm = nil
-	idx := a.ModelIndexByID(st.ModelID)
-	if idx < 0 {
-		return
-	}
-	a.ModelIdx = idx
-	if st.SessionID == "" {
-		a.DraftModelID = st.ModelID
-	} else {
-		a.persistSessionModelOrEffort(st.SessionID, st.ModelID, "")
-	}
-	var view *state.SessionView
-	if st.SessionID == "" {
-		view = a.Draft
-	} else {
-		view = a.Views[st.SessionID]
-	}
-	if view == nil {
-		return
-	}
-	// 提取当前轮最后一条用户消息（完整保留文字、图片附件与数据库 seq，避免丢附件或产生重复气泡）。
-	var resend *state.PendingModelResend
-	for i := len(view.Messages) - 1; i >= 0; i-- {
-		msg := view.Messages[i]
-		if msg.Mine && (strings.TrimSpace(msg.Text) != "" || len(msg.Images) > 0) {
-			resend = &state.PendingModelResend{
-				MsgID:   msg.Id,
-				Seq:     msg.Seq,
-				Text:    msg.Text,
-				Images:  append([]llm.Content(nil), msg.Images...),
-				ModelID: st.ModelID,
-			}
-			break
-		}
-	}
-	if resend == nil {
-		if view.Cancel != nil {
-			view.Cancel()
-		}
-		return
-	}
-	if view.Cancel != nil {
-		// 先挂起原位重发载荷再取消旧轮，待 finishReply 确认旧轮收敛后直接截断并按新模型重发。
-		view.PendingResend = resend
-		view.Cancel()
-		return
-	}
-	a.executeModelResend(view, resend)
-}
-
-// executeModelResend 原位截断旧轮的失败/中止消息，再用新模型重新发起该轮请求（不产生重复用户气泡）。
-func (a *view) executeModelResend(view *state.SessionView, req *state.PendingModelResend) {
-	if view == nil || req == nil || view.Compacting || view.Truncating {
-		return
-	}
-	model, ok := a.modelForSession(view.Id)
-	if idx := a.ModelIndexByID(req.ModelID); idx >= 0 {
-		model = a.Models[idx]
-		ok = true
-	}
-	if !ok {
-		return
-	}
-	// 刷新最新 seq：连接/重试期确认时 user.seq 可能还是 -1，待旧轮取消收尾后 app_turn.go 已把真实 UserSeq 回填到该消息。
-	if req.Seq < 0 {
-		for i := len(view.Messages) - 1; i >= 0; i-- {
-			msg := view.Messages[i]
-			if (req.MsgID != 0 && msg.Id == req.MsgID) || (req.MsgID == 0 && msg.Mine) {
-				if msg.Seq >= 0 {
-					req.Seq = msg.Seq
-				}
-				break
-			}
-		}
-	}
-	// 截断内存中旧轮用户消息及后续回复的辅助动作（仅在无持久化或 SQLite 截断成功后执行，避免失败时丢失内存状态）。
-	trimLastUserTurn := func() {
-		cutIdx := len(view.Messages)
-		for i := len(view.Messages) - 1; i >= 0; i-- {
-			msg := view.Messages[i]
-			if (req.MsgID != 0 && msg.Id == req.MsgID) || (req.MsgID == 0 && msg.Mine) {
-				cutIdx = i
-				break
-			}
-		}
-		view.Messages = view.Messages[:cutIdx]
-	}
-	if view.Id == "" || a.Store == nil || req.Seq < 0 {
-		trimLastUserTurn()
-		a.Bus.StartTurn(view, req.Text, req.Images, false, model)
-		return
-	}
-	view.Truncating = true
-	if a.Agent != nil && view.Id != "" {
-		a.Agent.DeliveryBus().CancelIdle(view.Id)
-	}
-	store, update, sid, seq := a.Store, a.Update, view.Id, req.Seq
-	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
-		if lifeCtx != nil && lifeCtx.Err() != nil {
-			return
-		}
-		updated, err := store.TruncateFrom(context.Background(), sid, seq)
-		ctxRec, ctxErr := store.Context(context.Background(), sid)
-		if err == nil && updated.MessageCount == 0 && presets != nil {
-			presets.Forget(sid)
-		}
-		if update != nil {
-			update(func() {
-				view.Truncating = false
-				if view.Disposed || a.Views[sid] != view {
-					return
-				}
-				if err != nil {
-					a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
-					return
-				}
-				trimLastUserTurn()
-				if ctxErr == nil {
-					view.CompactionRuns = ctxRec.Runs
-					view.ContextEstimate = ctxRec.Estimate
-				} else {
-					view.CompactionRuns = nil
-					view.ContextEstimate = nil
-				}
-				view.LastStop = updated.Stop
-				a.Bus.ReplaceSessionSummary(updated)
-				if a.Bus.NotifyPopoutWindows != nil {
-					a.Bus.NotifyPopoutWindows()
-				}
-				a.Bus.StartTurn(view, req.Text, req.Images, false, model)
-			})
-		}
-	}()
-}
-
-func (a *view) buildModelSwitchConfirmDialog(c *ui.Context, p theme.Palette) {
-	st := a.ModelSwitchConfirm
-	if st == nil {
-		return
-	}
-	m := locales.In(c.Locale())
-	kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
-		BackdropKey:  "mswitch-backdrop",
-		DialogKey:    "mswitch-dialog",
-		Width:        400,
-		EstHeight:    176,
-		Title:        m.ModelSwitchResendTitle(),
-		Detail:       m.ModelSwitchResendDetail(st.ModelName),
-		CancelKey:    "mswitch-cancel",
-		ConfirmKey:   "mswitch-confirm",
-		ConfirmLabel: m.ModelSwitchResendConfirm(),
-		ConfirmTone:  kit.DialogTonePrimary,
-		OnCancel:     func() { a.ModelSwitchConfirm = nil },
-		OnConfirm:    a.confirmModelSwitchAndResend,
-	})
-}
-
-// sessionDescendants 递归找出所有从 rootID 分叉或派生的后续会话 ID（保持拓扑子代顺序）。
-func (a *view) sessionDescendants(rootID string) []string {
-	if rootID == "" {
-		return nil
-	}
-	childrenOf := map[string][]string{}
-	for _, s := range a.Sessions {
-		if pid := s.ParentID(); pid != "" {
-			childrenOf[pid] = append(childrenOf[pid], s.ID)
-		}
-	}
-	visited := map[string]bool{rootID: true}
-	var out []string
-	var walk func(id string)
-	walk = func(id string) {
-		for _, cid := range childrenOf[id] {
-			if visited[cid] {
-				continue
-			}
-			visited[cid] = true
-			out = append(out, cid)
-			walk(cid)
-		}
-	}
-	walk(rootID)
-	return out
+	a.persistSessionModelOrEffort(targetSID, "", string(nextEffort))
 }

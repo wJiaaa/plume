@@ -147,10 +147,18 @@ func (a *view) closeModelMenu(c *ui.Context) {
 	}
 }
 
-// composerModelTriggerLabel 返回当前输入框生效模型及其展示名称（重名时带供应商前缀）。
+// composerModelTriggerLabel 返回当前激活窗格生效模型及其展示名称（重名时带供应商前缀）。
 func (a *view) composerModelTriggerLabel() (state.ComposerModel, string) {
+	return a.composerModelTriggerLabelFor(a.ActivePane())
+}
+
+// composerModelTriggerLabelFor 返回目标 ChatPane 生效模型及其展示名称（重名时带供应商前缀）。
+func (a *view) composerModelTriggerLabelFor(cp *state.ChatPane) (state.ComposerModel, string) {
 	cache := a.ensureModelMenuCache()
-	model := a.CurrentComposerModel(a.ModelIdx)
+	model, ok := a.modelForPane(cp)
+	if !ok {
+		model = a.CurrentComposerModel(a.ModelIdx)
+	}
 	label := model.Name
 	if cache.Clashes[modelLowerName(model)] {
 		label = model.Provider + " · " + model.Name
@@ -161,7 +169,7 @@ func (a *view) composerModelTriggerLabel() (state.ComposerModel, string) {
 // buildModelTriggerFor 为指定 ChatPane 画模型切换触发器并隔离按钮 Key 与锚点句柄。
 func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool, cp *state.ChatPane) {
 	m := locales.In(c.Locale())
-	model, label := a.composerModelTriggerLabel()
+	model, label := a.composerModelTriggerLabelFor(cp)
 	brand := modelBrandOf(model)
 	tip := m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
 	keyCtx := func(name string) *ui.Context {

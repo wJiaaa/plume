@@ -37,12 +37,27 @@ func ChooseModel(a *state.App, index int) {
 	(&view{App: a}).chooseModel(index)
 }
 
+// ChooseModelForPane 为指定 ChatPane 绑定的会话切换模型，仅在命中激活窗格时同步全局 ModelIdx。
+func ChooseModelForPane(a *state.App, cp *state.ChatPane, index int) {
+	(&view{App: a}).chooseModelForPane(cp, index)
+}
+
 func ChooseThinkingEffortForCurrent(a *state.App, nextEffort llm.ThinkingEffort) {
 	(&view{App: a}).chooseThinkingEffortForCurrent(nextEffort)
 }
 
+// ChooseThinkingEffortForPane 为指定 ChatPane 绑定的会话切换思考档位。
+func ChooseThinkingEffortForPane(a *state.App, cp *state.ChatPane, nextEffort llm.ThinkingEffort) {
+	(&view{App: a}).chooseThinkingEffortForPane(cp, nextEffort)
+}
+
 func ComposerModelTriggerLabel(a *state.App) (state.ComposerModel, string) {
 	return (&view{App: a}).composerModelTriggerLabel()
+}
+
+// ComposerModelTriggerLabelFor 返回指定 ChatPane 生效模型及其展示名称。
+func ComposerModelTriggerLabelFor(a *state.App, cp *state.ChatPane) (state.ComposerModel, string) {
+	return (&view{App: a}).composerModelTriggerLabelFor(cp)
 }
 
 func ConfirmModelSwitchAndResend(a *state.App) {
@@ -61,6 +76,11 @@ func ModelForSession(a *state.App, sessionID string) (state.ComposerModel, bool)
 	return (&view{App: a}).modelForSession(sessionID)
 }
 
+// ModelForPane 返回指定 ChatPane 当前生效的模型。
+func ModelForPane(a *state.App, cp *state.ChatPane) (state.ComposerModel, bool) {
+	return (&view{App: a}).modelForPane(cp)
+}
+
 func SessionDescendants(a *state.App, rootID string) []string {
 	return (&view{App: a}).sessionDescendants(rootID)
 }
@@ -71,6 +91,11 @@ func SyncSessionModelAndEffortOnSwitch(a *state.App) {
 
 func ThinkingEffortForSession(a *state.App, sessionID string) llm.ThinkingEffort {
 	return (&view{App: a}).thinkingEffortForSession(sessionID)
+}
+
+// ThinkingEffortForPane 返回指定 ChatPane 当前生效的思考档位。
+func ThinkingEffortForPane(a *state.App, cp *state.ChatPane) llm.ThinkingEffort {
+	return (&view{App: a}).thinkingEffortForPane(cp)
 }
 
 func ToggleModelStar(a *state.App, id string) {
