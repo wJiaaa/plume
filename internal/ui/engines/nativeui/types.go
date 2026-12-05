@@ -165,9 +165,10 @@ func (l Labels) withDefaults() Labels {
 // RenderOptions 控制原生界面块的标识、交互权限、持久化回调与按钮回发回调。
 type RenderOptions struct {
 	Key           string
+	PaneKey       string
 	Interactive   bool // 仅顶层助手完整回复为 true；用户气泡、流式未完与中断后必须为 false
 	ReducedMotion bool
 	Labels        Labels
 	OnStateChange func(raw json.RawMessage)
-	OnSend        func(displayText, modelText string)
+	OnSend        func(displayText, modelText string) bool
 }

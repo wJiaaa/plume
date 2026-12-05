@@ -66,8 +66,9 @@ func TestAll22ComponentsHeadlessRenderAndInteractiveLifecycle(t *testing.T) {
 			OnStateChange: func(raw json.RawMessage) {
 				persisted = append(persisted, raw)
 			},
-			OnSend: func(disp, model string) {
+			OnSend: func(disp, model string) bool {
 				sentDisplay, sentModel = disp, model
+				return true
 			},
 		})
 		if err != nil || diag != nil {

@@ -168,9 +168,11 @@ func (r *renderCtx) renderButton(c *ui.Context, n *ResolvedNode) {
 			if disp == "" {
 				return
 			}
+			if !r.opts.OnSend(disp, model) {
+				return
+			}
 			r.state.MarkButtonSent(btnID)
 			r.persist()
-			r.opts.OnSend(disp, model)
 		},
 	})
 }

@@ -177,7 +177,7 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	p.Reduced = true
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
-		pl.BuildWorktreeComposerBar(c, p)
+		pl.BuildWorktreeComposerBar(c, p, "s-err")
 	}, 640, 480)
 	tester.Frame()
 

@@ -177,13 +177,14 @@ func (a *view) buildNativeUIBlock(c *ui.Context, cb *markdown.CodeBlockView, b *
 				a.Bus.SaveNativeUIState(resolvedSID, persistKey, raw)
 			}
 		},
-		OnSend: func(displayText, modelText string) {
+		OnSend: func(displayText, modelText string) bool {
 			if !interactive {
-				return
+				return false
 			}
 			if a.Bus.SendNativeUIMessage != nil {
-				a.Bus.SendNativeUIMessage(c, resolvedSID, persistKey, displayText, modelText)
+				return a.Bus.SendNativeUIMessage(c, resolvedSID, persistKey, displayText, modelText)
 			}
+			return false
 		},
 	}
 

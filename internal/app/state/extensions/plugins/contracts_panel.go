@@ -3,6 +3,7 @@
 package plugins
 
 import (
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -39,14 +40,16 @@ func (s PluginPanelSpec) IsAvailable(ctx PanelAvailabilityContext) bool {
 // PanelBodyReq 描述右侧面板渲染单个插件标签页内容时的纯值上下文。
 // 显式携带 SessionID、PanelW 与 Shown，使面板内容与单双屏布局解耦。
 type PanelBodyReq struct {
-	TabID     int
-	Kind      string
-	SessionID string
-	CWD       string
-	PanelW    float32
-	PanelH    float32
-	Popout    bool
-	Shown     bool
+	TabID          int
+	Kind           string
+	SessionID      string
+	OwnerSessionID string
+	CWD            string
+	PanelW         float32
+	PanelH         float32
+	Popout         bool
+	Shown          bool
+	NewWebView     func(mygo.WebViewOptions) *mygo.WebView
 }
 
 // PanelTabMeta 描述插件为单个顶层面板标签页提供的动态标题与未读圆点（对齐 Electron setTitle/setUnread）。

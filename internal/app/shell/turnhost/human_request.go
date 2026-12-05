@@ -267,29 +267,30 @@ func appendDismissedChoiceKey(existing, key string) string {
 
 // SendNativeUIMessage 将 ```ui 原生界面块按钮触发的文本发送到目标会话：
 // 发给模型的 modelText 附带 <interface-values>，用户气泡展示由 startTurn / NewQueueItem 自动剥离为干净 displayText。
-func SendNativeUIMessage(a *state.App, _ *ui.Context, sessionID, _ string, displayText, modelText string) {
+func SendNativeUIMessage(a *state.App, _ *ui.Context, sessionID, _ string, displayText, modelText string) bool {
 	if a == nil {
-		return
+		return false
 	}
 	payload := strings.TrimSpace(modelText)
 	if payload == "" {
 		payload = strings.TrimSpace(displayText)
 	}
 	if payload == "" {
-		return
+		return false
 	}
 	view := sessionops.ResolveSessionView(a, sessionID)
 	if view == nil || view.Disposed || a.Agent == nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
-		return
+		return false
 	}
 	targetSID := strings.TrimSpace(sessionID)
 	if targetSID == "" {
 		targetSID = view.Id
 	}
 	if _, ok := chatmodelmenu.ModelForSession(a, targetSID); !ok {
-		return
+		return false
 	}
 	a.Bus.SendMessageToViewWithDelivery(view, false, payload, nil, nil, commands.DeliveryDefault, false)
+	return true
 }
 
 // SaveNativeUIState 异步持久化指定会话中单个 ```ui 原生界面块的交互状态（SQLite 单会话自动裁剪至最新 200 块）。

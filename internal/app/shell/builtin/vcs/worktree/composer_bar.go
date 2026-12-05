@@ -13,12 +13,15 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildWorktreeComposerBar 在工作区栏中渲染当前会话的工作树签菜单或建树失败常驻提醒。
-func (p *Plugin) BuildWorktreeComposerBar(c *ui.Context, pal theme.Palette) {
+// BuildWorktreeComposerBar 在工作区栏中渲染指定会话的工作树签菜单或建树失败常驻提醒。
+func (p *Plugin) BuildWorktreeComposerBar(c *ui.Context, pal theme.Palette, sessionID string) {
 	if !p.enabled.Load() || p.app == nil || c == nil {
 		return
 	}
-	sid := strings.TrimSpace(p.app.ActiveSessionID())
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(p.app.ActiveSessionID())
+	}
 	if sid == "" {
 		return
 	}

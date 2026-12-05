@@ -65,5 +65,5 @@ func (a *view) buildWorkspaceWorktreeControl(c *ui.Context, cp *state.ChatPane, 
 	}
 
 	// 已有会话：委托内置插件渲染工作树签菜单、冲突操作条或建树失败常驻提醒。
-	a.Bus.BuildWorktreeComposerBar(c, p)
+	a.Bus.BuildWorktreeComposerBar(c, p, sid)
 }

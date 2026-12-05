@@ -36,7 +36,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	a.GitStatus = &gitutil.Status{IsRepo: true, Root: gitDir, Branch: "main"}
 
 	barDelegated := false
-	a.Bus.BuildWorktreeComposerBar = func(c *ui.Context, p theme.Palette) {
+	a.Bus.BuildWorktreeComposerBar = func(c *ui.Context, p theme.Palette, _ string) {
 		barDelegated = true
 		ui.Text(c, "wt-chip-delegated")
 	}

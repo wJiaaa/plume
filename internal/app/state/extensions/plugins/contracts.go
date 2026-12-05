@@ -304,6 +304,12 @@ type RailPageContributor interface {
 	BuildRailPage(c *ui.Context, p theme.Palette, m locales.Messages, pageID string, width, height float32)
 }
 
+// RailPageOverlayContributor 可由 RailPageContributor 按需实现，报告独立主舞台页面内是否正展示模态弹窗或下拉菜单，
+// 以便宿主 Escape 快捷键优先交由页内弹窗消费，而非直接退出独立页。
+type RailPageOverlayContributor interface {
+	HasRailPageOverlay() bool
+}
+
 // NotificationItem 描述插件向活动栏通知菜单贡献的单条状态或提醒项。
 type NotificationItem struct {
 	ID        string

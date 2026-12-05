@@ -174,8 +174,8 @@ func (p *Plugin) WireBus(a *state.App) {
 	a.Bus.WorktreeDeleteWarning = p.WorktreeDeleteWarning
 	a.Bus.PrepareSessionWorktreeBeforeSend = p.PrepareSessionWorktreeBeforeSend
 	a.Bus.RestoreSessionWorktreeIfNeeded = p.RestoreSessionWorktreeIfNeeded
-	a.Bus.BuildWorktreeComposerBar = func(c *ui.Context, pal theme.Palette) {
-		p.BuildWorktreeComposerBar(c, pal)
+	a.Bus.BuildWorktreeComposerBar = func(c *ui.Context, pal theme.Palette, sid string) {
+		p.BuildWorktreeComposerBar(c, pal, sid)
 	}
 	a.Bus.SendDiffCommentsToAgent = p.SendDiffCommentsToAgent
 }

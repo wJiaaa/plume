@@ -124,9 +124,10 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-ui"}},
 		Views:     map[string]*state.SessionView{"sess-ui": view},
 		Bus: state.Bus{
-			SendNativeUIMessage: func(_ *ui.Context, _, _, disp, model string) {
+			SendNativeUIMessage: func(_ *ui.Context, _, _, disp, model string) bool {
 				gotDisp = disp
 				gotModel = model
+				return true
 			},
 			SaveNativeUIState: func(_, key string, raw json.RawMessage) {
 				savedKey = key
@@ -202,8 +203,9 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 			RecordNativeUIDiagnostic: func(_, _, msg string) {
 				diags = append(diags, msg)
 			},
-			SendNativeUIMessage: func(_ *ui.Context, _, _, _, _ string) {
+			SendNativeUIMessage: func(_ *ui.Context, _, _, _, _ string) bool {
 				sentCount++
+				return true
 			},
 		},
 	}

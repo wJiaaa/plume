@@ -339,6 +339,7 @@ func (a *app) wireBus() {
 	a.Bus.BuildUpdateDialog = func(c *ui.Context, p theme.Palette) { deskupdater.BuildUpdateDialog(s, c, p) }
 	a.Bus.IsUpdateDialogOpen = bind0R(s, deskupdater.IsUpdateDialogOpen)
 	a.Bus.MainWindow = func() *mygo.Window { return nil }
+	a.Bus.HasAnyWindowFocused = func() bool { return a.IsWindowFocused() }
 	a.Bus.OpenURL = func(rawURL, _ string, _ bool) error {
 		if a.OpenExternalURL != nil {
 			return a.OpenExternalURL(rawURL)
@@ -352,8 +353,9 @@ func (a *app) wireBus() {
 	a.Bus.WorktreeDeleteWarning = func(string) ([]string, int, string, bool) { return nil, 0, "", false }
 	a.Bus.PrepareSessionWorktreeBeforeSend = func(_, _, cwd string) (string, error) { return cwd, nil }
 	a.Bus.RestoreSessionWorktreeIfNeeded = func(string) (string, error) { return "", nil }
-	a.Bus.BuildWorktreeComposerBar = func(*ui.Context, theme.Palette) {}
+	a.Bus.BuildWorktreeComposerBar = func(*ui.Context, theme.Palette, string) {}
 	a.Bus.SendDiffCommentsToAgent = func(string, string, bool) {}
+	a.Bus.ApplyComposerDraft = func(string, string, bool, []string) {}
 	a.Bus.OpenGlobalScreenshot = func() {}
 	a.Bus.RecordNativeUIDiagnostic = func(string, string, string) {}
 	a.Bus.OpenMemoryDocumentPreview = func(c *ui.Context, sessionID, docID, name string, data []byte) error {
@@ -371,8 +373,8 @@ func (a *app) wireBus() {
 		TogglePlanModeFor:        bind2(s, turnhost.TogglePlanModeFor),
 		SendChoiceCardMessageFor: bind4(s, turnhost.SendChoiceCardMessageFor),
 	})
-	a.Bus.SendNativeUIMessage = func(c *ui.Context, sid, key, disp, model string) {
-		turnhost.SendNativeUIMessage(s, c, sid, key, disp, model)
+	a.Bus.SendNativeUIMessage = func(c *ui.Context, sid, key, disp, model string) bool {
+		return turnhost.SendNativeUIMessage(s, c, sid, key, disp, model)
 	}
 	a.Bus.SaveNativeUIState = bind3(s, turnhost.SaveNativeUIState)
 	shellbuiltin.WirePluginBus(s)
