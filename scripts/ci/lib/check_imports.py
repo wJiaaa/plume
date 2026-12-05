@@ -530,6 +530,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/scratch",
         "plume/internal/infra/locales",
         "plume/internal/infra/platform",
+        "plume/internal/infra/storage/applog",
         "plume/internal/infra/storage/prefs",
         "plume/internal/plugin/runtime",
         "plume/internal/ui/engines/pluginsurface",
@@ -998,8 +999,16 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/locales": set(),
     "plume/internal/infra/platform": set(),
     "plume/internal/infra/redact": set(),
+    "plume/internal/infra/storage/applog": set(),
     "plume/internal/infra/storage/prefs": set(),
     "plume/internal/infra/storage/vault": set(),
+    "plume/internal/plugin/cli": {
+        f"{P}/pluginapi",
+        "plume/internal/plugin/host/trust",
+    },
+    "plume/internal/plugin/cli/plume-plugin": {
+        "plume/internal/plugin/cli",
+    },
     "plume/internal/plugin/host": {
         f"{P}/pluginapi",
         f"{P}/uischema",
@@ -1136,6 +1145,7 @@ DOMAIN_OR_BASE = {
     "plume/internal/core/session",
     "plume/internal/core/skinstudio",
     "plume/internal/core/providers/magpie",
+    "plume/internal/infra/storage/applog",
     "plume/internal/infra/storage/prefs",
     "plume/internal/infra/storage/vault",
     "plume/internal/core/workspace/scratch",
@@ -1150,6 +1160,8 @@ DOMAIN_OR_BASE = {
     "plume/internal/plugin/host/trust",
     "plume/internal/plugin/host/uibatch",
     "plume/internal/plugin/sandbox",
+    "plume/internal/plugin/cli",
+    "plume/internal/plugin/cli/plume-plugin",
 }
 
 

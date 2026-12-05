@@ -5,6 +5,7 @@ package shell
 
 import (
 	"context"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
+	"plume/internal/infra/storage/applog"
 	"plume/internal/plugin/runtime"
 
 	deskmedia "plume/internal/app/desktop/media"
@@ -43,6 +45,10 @@ func Run() {
 	dataDir, err := resolveDataDir()
 	if err != nil {
 		log.Fatal(err)
+	}
+	if hostLog, logErr := applog.Open(dataDir, applog.DefaultMaxBytes); logErr == nil {
+		log.SetOutput(io.MultiWriter(os.Stderr, hostLog.StandardWriter()))
+		defer func() { _ = hostLog.Close() }()
 	}
 	prefs, prefsErr := state.LoadPreferences(dataDir)
 	// 必须在 mygo 初始化 CoreText 引擎之前写入应用域 AppleFontSmoothing，重启后的新偏好才能在首帧生效。
