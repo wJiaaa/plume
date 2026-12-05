@@ -1,0 +1,379 @@
+// contributors.go 实现 CommandContributor（⌥⌘S / Cmd+K / /btw）、SlashCommandExecutor、SelectionActionContributor、QueueActionContributor 与 SettingsContributor。
+package sidechat
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/commands"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
+	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+// --- CommandContributor & SlashCommandExecutor ---
+
+// CmdKEntries 向 Cmd+K 命令面板注册侧边聊天开关与新开标签命令。
+func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugins.PluginCmdKEntry {
+	if !p.enabled.Load() {
+		return nil
+	}
+	tr := msgFromLocale(m)
+	return []stateplugins.PluginCmdKEntry{
+		{
+			ID:       "sidechat-toggle",
+			Group:    m.CmdKGroupAction(),
+			Title:    tr.CmdToggleTitle(),
+			Subtitle: sideChatShortcutLabel(),
+			Keywords: []string{"side", "side chat", "btw", "侧边", "侧边聊天", "旁路"},
+			Icon:     icons.MessagesSquare,
+			Run: func(c *ui.Context) {
+				p.ToggleSideChatPanel(c, sessionID)
+			},
+		},
+		{
+			ID:       "sidechat-new-tab",
+			Group:    m.CmdKGroupAction(),
+			Title:    tr.CmdNewTabTitle(),
+			Keywords: []string{"side", "side chat", "new tab", "侧边聊天", "新建标签"},
+			Icon:     icons.Plus,
+			Run: func(c *ui.Context) {
+				tab := p.EnsurePanelOpen(c, tr)
+				if pid := p.resolveTopParentID(sessionID); pid != "" {
+					_, _, _ = p.openNewSideTab(pid, tr)
+				}
+				if c != nil && tab != nil {
+					p.childPane.FocusComposer(c, sideChatPaneID(tab.Id))
+				}
+			},
+		},
+	}
+}
+
+// SlashCommands 注册 /btw [问题] 斜杠命令。
+func (p *Plugin) SlashCommands(m locales.Messages) []commands.Entry {
+	if !p.enabled.Load() {
+		return nil
+	}
+	tr := msgFromLocale(m)
+	return []commands.Entry{{
+		Name:         "btw",
+		Description:  tr.SlashBtwDesc(),
+		ArgumentHint: tr.SlashBtwArgHint(),
+		Source:       sidechatdomain.PluginID,
+	}}
+}
+
+// HandleGlobalShortcut 响应 ⌥⌘S 快捷键开关侧边聊天面板。
+func (p *Plugin) HandleGlobalShortcut(c *ui.Context, activeSessionID string) bool {
+	if !p.enabled.Load() || c == nil {
+		return false
+	}
+	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyS) {
+		p.ToggleSideChatPanel(c, activeSessionID)
+		return true
+	}
+	return false
+}
+
+// ExecuteSlashCommand 拦截并执行 /btw [问题]：不打断主会话，自动打开/复用侧边聊天标签，有参数时立即提问。
+func (p *Plugin) ExecuteSlashCommand(sessionID, name, args string) bool {
+	if !p.enabled.Load() || !strings.EqualFold(strings.TrimSpace(name), "btw") {
+		return false
+	}
+	pid := p.resolveTopParentID(sessionID)
+	if pid == "" {
+		return false
+	}
+	tr := msgFromLocale(locales.Messages{})
+	p.EnsurePanelOpen(nil, tr)
+	_, sideID, err := p.ensureActiveSideTab(pid, true, tr)
+	if err != nil || sideID == "" {
+		return true
+	}
+	if question := strings.TrimSpace(args); question != "" {
+		p.sendToSessionView(sideID, question, nil, nil)
+	}
+	return true
+}
+
+// --- SelectionActionContributor ---
+
+// SelectionActions 在主转录划选悬浮条追加「在侧边聊天中提问」，复用当前可见标签或新开标签并带引文。
+func (p *Plugin) SelectionActions(req stateplugins.SelectionActionReq, m locales.Messages) []stateplugins.SelectionActionItem {
+	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.SelectedText) == "" {
+		return nil
+	}
+	tr := msgFromLocale(m)
+	return []stateplugins.SelectionActionItem{{
+		Key:     "ask-side-chat",
+		Label:   tr.SelectionAskLabel(),
+		Tooltip: tr.SelectionAskLabel(),
+		Icon:    icons.MessagesSquare,
+		OnClick: func(c *ui.Context) {
+			p.AskSelectionInSideChat(c, req.SessionID, req.SelectedText, req.FromLabel)
+		},
+	}}
+}
+
+// AskSelectionInSideChat 将主转录划选文字作为引用签填入侧边聊天（复用当前可见标签，否则新开标签）并聚焦输入。
+func (p *Plugin) AskSelectionInSideChat(c *ui.Context, sessionID, selectedText, fromLabel string) {
+	pid := p.resolveTopParentID(sessionID)
+	quoteText := strings.TrimSpace(selectedText)
+	if !p.enabled.Load() || pid == "" || quoteText == "" {
+		return
+	}
+	if r := []rune(quoteText); len(r) > 600 {
+		quoteText = string(r[:600]) + "…"
+	}
+	if fromLabel != "user" {
+		fromLabel = "assistant"
+	}
+
+	reuse := p.isSideChatPanelShowing()
+	tr := msgFor(c, locales.Messages{})
+	tab := p.EnsurePanelOpen(c, tr)
+	_, sideID, err := p.ensureActiveSideTab(pid, reuse, tr)
+	if err != nil || sideID == "" || tab == nil {
+		return
+	}
+	paneID := sideChatPaneID(tab.Id)
+	cp := p.childPane.Pane(paneID)
+	if cp != nil {
+		cp.SessionID = sideID
+		cp.Composer.NextQuoteID++
+		cp.Composer.Quotes = append(cp.Composer.Quotes, state.DraftQuote{
+			Id:   fmt.Sprintf("scq-%d", cp.Composer.NextQuoteID),
+			Text: quoteText,
+			From: fromLabel,
+		})
+		if c != nil {
+			cp.Composer.InputHandle.Focus(c)
+		}
+	}
+}
+
+// --- QueueActionContributor ---
+
+// QueueActions 在主会话排队消息条操作栏注入「在侧边聊天中打开」，转移消息与附件到最早标签。
+func (p *Plugin) QueueActions(req stateplugins.QueueActionReq, m locales.Messages) []stateplugins.QueueActionItem {
+	if !p.enabled.Load() || req.IsChild || strings.TrimSpace(req.ItemID) == "" {
+		return nil
+	}
+	tr := msgFromLocale(m)
+	return []stateplugins.QueueActionItem{{
+		Key:   "open-in-side-chat",
+		Label: tr.QueueOpenLabel(),
+		Icon:  icons.MessagesSquare,
+		OnClick: func(c *ui.Context) {
+			p.TransferQueueItemToSideChat(c, req.SessionID, req.ItemID)
+		},
+	}}
+}
+
+// TransferQueueItemToSideChat 将主会话排队条的消息正文及全部附件转移到最早打开的侧边聊天标签（无则新建）。
+func (p *Plugin) TransferQueueItemToSideChat(c *ui.Context, parentSessionID, itemID string) bool {
+	if !p.enabled.Load() || p.app == nil {
+		return false
+	}
+	pid := p.resolveTopParentID(parentSessionID)
+	if pid == "" || strings.TrimSpace(itemID) == "" {
+		return false
+	}
+
+	var picked *session.QueueItem
+	if v := p.app.Views[pid]; v != nil {
+		for i, it := range v.Queue {
+			if it.ID == itemID {
+				cp := it
+				picked = &cp
+				if p.app.Bus.RemoveQueueItem != nil {
+					p.app.Bus.RemoveQueueItem(v, itemID)
+				} else {
+					v.Queue = append(v.Queue[:i], v.Queue[i+1:]...)
+				}
+				break
+			}
+		}
+	}
+	if picked == nil && p.app.Store != nil {
+		if items, err := p.app.Store.ListQueue(context.Background(), pid); err == nil {
+			for _, it := range items {
+				if it.ID == itemID {
+					cp := it
+					picked = &cp
+					_ = p.app.Store.RemoveQueueItem(context.Background(), pid, itemID)
+					break
+				}
+			}
+		}
+	}
+	if picked == nil {
+		return false
+	}
+
+	tr := msgFor(c, locales.Messages{})
+	tab := p.EnsurePanelOpen(c, tr)
+	p.mu.RLock()
+	bs := p.bindings
+	p.mu.RUnlock()
+
+	var targetSideID string
+	if first, ok := bs.FirstTab(pid); ok && first.Binding.SideID() != "" {
+		targetSideID = first.Binding.SideID()
+		p.selectSideTab(pid, first.TabID, targetSideID)
+	} else {
+		_, sid, err := p.openNewSideTab(pid, tr)
+		if err != nil {
+			return false
+		}
+		targetSideID = sid
+	}
+
+	atts := queueItemToPendingAttachments(*picked)
+	text := strings.TrimSpace(picked.DisplayText)
+	if text == "" {
+		text = picked.Text
+	}
+	p.sendToSessionView(targetSideID, text, atts, nil)
+	if c != nil && tab != nil {
+		p.childPane.FocusComposer(c, sideChatPaneID(tab.Id))
+	}
+	return true
+}
+
+func queueItemToPendingAttachments(item session.QueueItem) []state.PendingAttachment {
+	var out []state.PendingAttachment
+	for idx, img := range item.Attachments {
+		if img.Type != "image" {
+			continue
+		}
+		name := strings.TrimSpace(img.Name)
+		if name == "" && img.SourcePath != "" {
+			name = filepath.Base(img.SourcePath)
+		}
+		out = append(out, state.PendingAttachment{
+			Id:         fmt.Sprintf("qimg-%d", idx+1),
+			Name:       name,
+			Label:      img.Label,
+			Kind:       kit.AttachmentKindImage,
+			IsImage:    true,
+			MediaType:  img.MediaType,
+			MediaPath:  img.Path,
+			SourcePath: img.SourcePath,
+		})
+	}
+	for idx, ref := range item.FileRefs {
+		out = append(out, state.PendingAttachment{
+			Id:         fmt.Sprintf("qfile-%d", idx+1),
+			Name:       ref.Name,
+			Label:      ref.Label,
+			Kind:       kit.AttachmentKind(ref.Kind),
+			MediaType:  ref.MediaType,
+			SourcePath: ref.Path,
+			Truncated:  ref.Truncated,
+			TotalChars: ref.TotalChars,
+			Bodiless:   ref.Bodiless,
+			ImageOnly:  ref.ImageOnly,
+		})
+	}
+	return out
+}
+
+// --- SettingsContributor ---
+
+// BuildSettingsBody 在「设置 › 插件 › 侧边聊天」中渲染默认模型选择器、关标签确认开关与快捷入口说明。
+func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
+	if c == nil {
+		return
+	}
+	tr := msgFor(c, m)
+	p.mu.RLock()
+	curModel := p.prefs.DefaultModelID
+	confirmClose := p.prefs.confirmCloseEnabled()
+	menuOpen := p.settingsModelOpen
+	p.mu.RUnlock()
+	reduced := p.app != nil && p.app.ReduceMotion(c)
+
+	ui.Column(c.Key("sidechat-settings")).FillWidth().Gap(theme.Space12).Children(func() {
+		// 1. 侧边聊天默认模型。
+		ui.Row(c.Key("sidechat-settings-model-row")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+				ui.Text(c, tr.SettingsModelLabel()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
+				ui.Text(c, tr.SettingsModelHint()).FontSize(theme.FontLabel).TextColor(pal.InkFaint)
+			})
+			form.Select(c, pal, form.SelectSpec{
+				Key:    "sidechat-settings-model-select",
+				Label:  tr.SettingsModelLabel(),
+				Value:  p.modelDisplayLabel(curModel, tr.SettingsModelFollowMain()),
+				Width:  200,
+				Height: theme.HeightMD,
+				Open:   menuOpen,
+				Anchor: &p.settingsModelBtn,
+				OnClick: func() {
+					p.mu.Lock()
+					p.settingsModelOpen = !p.settingsModelOpen
+					p.mu.Unlock()
+				},
+			})
+		})
+
+		// 2. 关闭标签前确认开关。
+		ui.Row(c.Key("sidechat-settings-confirm-row")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).
+			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+				ui.Text(c, tr.SettingsConfirmCloseLabel()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
+				ui.Text(c, tr.SettingsConfirmCloseHint()).FontSize(theme.FontLabel).TextColor(pal.InkFaint)
+			})
+			form.Switch(c, pal, "sidechat-settings-confirm-sw", tr.SettingsConfirmCloseLabel(), confirmClose, reduced, func(on bool) {
+				p.mu.Lock()
+				v := on
+				p.prefs.ConfirmCloseTab = &v
+				p.savePrefsLocked()
+				p.mu.Unlock()
+			})
+		})
+
+		// 3. 快捷键提示。
+		ui.Row(c.Key("sidechat-settings-shortcuts")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Wrap().
+			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
+			ui.Text(c, tr.SettingsShortcutsLabel()).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(pal.InkMuted)
+			buildKeycapHint(c, pal, tr.SettingsShortcutPanel(), sideChatShortcutLabel())
+			buildKeycapHint(c, pal, tr.SettingsShortcutBtw(), "/btw")
+		})
+	})
+
+	if menuOpen {
+		p.buildModelPickerPopover(c, pal, "sidechat-settings-model-pop", p.settingsModelBtn, curModel, tr.SettingsModelFollowMain(), func(id string) {
+			p.mu.Lock()
+			p.prefs.DefaultModelID = id
+			p.settingsModelOpen = false
+			p.savePrefsLocked()
+			p.mu.Unlock()
+		}, func() {
+			p.mu.Lock()
+			p.settingsModelOpen = false
+			p.mu.Unlock()
+		})
+	}
+}
+
+func buildKeycapHint(c *ui.Context, pal theme.Palette, label, keys string) {
+	ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).Children(func() {
+		ui.Text(c, label).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
+		ui.Box(c).Height(theme.HeightXS).Padding(0, theme.Space6).Radius(pal.RXS).
+			Background(pal.Card).Border(1, pal.LineSoft).Center().Shrink(0).Children(func() {
+			ui.Text(c, keys).Font("monospace").FontSize(theme.FontMicro).TextColor(pal.Ink).SingleLine()
+		})
+	})
+}
