@@ -9,8 +9,10 @@ require (
 	github.com/egoist/mygo v0.10.0
 	github.com/kittors/satin-mygo v0.1.0
 	github.com/wJiaaa/plume/pkg v1.0.0
+	golang.org/x/crypto v0.58.0
 	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.49.0
+	golang.org/x/text v0.43.0
 )
 
 replace github.com/wJiaaa/plume/pkg => ./pkg
@@ -31,7 +33,5 @@ require (
 	github.com/tphakala/simd v1.11.0 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
 )

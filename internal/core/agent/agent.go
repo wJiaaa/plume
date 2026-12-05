@@ -109,6 +109,7 @@ type Agent struct {
 	alwaysMu    sync.Mutex
 	alwaysAllow map[string]map[string]bool
 	repWatch    map[string]*guard.RepetitionWatch
+	spendTrack  *compaction.SpendPrefixTracker
 }
 
 func New(store *session.Store) *Agent {
@@ -191,10 +192,8 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 	recovery := guard.NewRecoveryTracker()
 	awaitWatch := guard.NewAwaitWatch()
 	var nextSyntheticNote string
-	pendingContinue := req.Continue
-	steeredInTurn := false
+	pendingContinue, steeredInTurn, retryingStep := req.Continue, false, false
 	var overflow compaction.OverflowState
-	retryingStep := false
 	var lastReqAt time.Time
 
 	for step := 0; step < maxSteps; step++ {
@@ -245,7 +244,8 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		}
 		head := session.DraftHead{Provider: req.ProviderID, Model: req.ModelID, Timestamp: startedAt}
 		stepCB := a.wrapStepCallbacks(turn, step, cb)
-		reply, thinkingMS, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, stepCB)
+		reply, thinkingMS, discardedOut, modelErr := a.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, stepCB)
+		a.captureStepSpendMeta(req.SessionID, prepared, ctxRec, discardedOut)
 		a.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err())
 		if a.tryRecoverContextOverflow(ctx, model, req, cb, turn, step, history, &ctxRec, modelErr, &overflow) {
 			if lc.OnStepRetry != nil {

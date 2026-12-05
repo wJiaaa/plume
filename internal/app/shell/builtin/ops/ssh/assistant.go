@@ -1,0 +1,199 @@
+// assistant.go 管理独立 AI 运维助手隐藏会话（不进主侧栏）、系统提示词注入与「问 AI」脱敏末 200 行上送。
+package ssh
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/commands"
+	"plume/internal/core/session"
+	"plume/internal/infra/redact"
+	domain "plume/internal/plugin/builtin/ops/ssh"
+)
+
+type sshPromptHook struct {
+	p *Plugin
+}
+
+func (h sshPromptHook) StaticPromptSections(ctx agent.PromptHookContext) []prompt.Section {
+	if h.p == nil || !h.p.isAssistantSession(ctx.SessionID) {
+		return nil
+	}
+	return []prompt.Section{{
+		ID: "ssh-ops-assistant-role",
+		Text: "You are Plume's dedicated SSH Operations Assistant inside the SSH console. " +
+			"Use `ssh_sessions` to inspect active SSH terminals and saved hosts (never ask for or echo passwords). " +
+			"Use `ssh_run` to propose a single remote command; EVERY `ssh_run` call requires explicit operator approval and may be edited before running. " +
+			"If `ssh_run` returns status `unknown` (timeout, disconnect, or output truncated), NEVER automatically retry—explain the ambiguity and ask the operator to verify first.",
+	}}
+}
+
+func (h sshPromptHook) DynamicPromptSections(ctx agent.PromptHookContext) []prompt.Section {
+	if h.p == nil || !h.p.isAssistantSession(ctx.SessionID) {
+		return nil
+	}
+	pool := h.p.Pool()
+	if pool == nil {
+		return nil
+	}
+	snaps := pool.ListSnapshots()
+	if len(snaps) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("Currently open SSH sessions:\n")
+	for _, s := range snaps {
+		fmt.Fprintf(&b, "- session_id=%s host=%s (%s@%s) connected=%v\n", s.SessionID, s.Name, s.User, s.Addr, s.Connected)
+	}
+	return []prompt.Section{{ID: "ssh-ops-live-sessions", Text: b.String()}}
+}
+
+func (p *Plugin) isAssistantSession(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false
+	}
+	p.mu.RLock()
+	cur := p.assistantID
+	p.mu.RUnlock()
+	if cur != "" && cur == sid {
+		return true
+	}
+	if p.app != nil {
+		for _, s := range p.app.Sessions {
+			if s.ID == sid && s.Owner == domain.AssistantOwnerID {
+				return true
+			}
+		}
+		if p.app.Store != nil {
+			if sum, err := p.app.Store.Get(context.Background(), sid); err == nil && sum.Owner == domain.AssistantOwnerID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// EnsureAssistantSession 惰性创建或复用本插件专属的独立 AI 运维助手会话（Kind="sidechat" + Owner="plume.ssh"，绝不进主侧栏列表）。
+func (p *Plugin) EnsureAssistantSession() string {
+	p.mu.RLock()
+	cur := p.assistantID
+	p.mu.RUnlock()
+	if cur != "" {
+		return cur
+	}
+	if p.app != nil {
+		for _, s := range p.app.Sessions {
+			if s.Owner == domain.AssistantOwnerID {
+				p.mu.Lock()
+				p.assistantID = s.ID
+				p.mu.Unlock()
+				p.ensureAssistantView(s.ID)
+				return s.ID
+			}
+		}
+	}
+
+	modelID := ""
+	if p.app != nil {
+		if m, ok := p.app.ActiveModel(); ok {
+			modelID = m.Id
+		}
+	}
+	var created session.Summary
+	if p.app != nil && p.app.Store != nil {
+		sum, err := p.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+			Owner: domain.AssistantOwnerID,
+			Kind:  "sidechat", // 复用 sidebar IsHiddenSubsession 机制，严格不进入主侧栏列表
+			Model: modelID,
+			Title: "SSH Ops Assistant",
+		})
+		if err == nil {
+			created = sum
+		}
+	}
+	if created.ID == "" {
+		now := time.Now().UnixMilli()
+		created = session.Summary{
+			ID:        fmt.Sprintf("ssh-ops-%d", now),
+			Owner:     domain.AssistantOwnerID,
+			Kind:      "sidechat",
+			Model:     modelID,
+			Title:     "SSH Ops Assistant",
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+	}
+	if p.app != nil {
+		p.app.Sessions = append(p.app.Sessions, created)
+		p.ensureAssistantView(created.ID)
+	}
+	p.mu.Lock()
+	p.assistantID = created.ID
+	p.mu.Unlock()
+	return created.ID
+}
+
+func (p *Plugin) ensureAssistantView(sid string) *state.SessionView {
+	if p.app == nil || sid == "" {
+		return nil
+	}
+	if p.app.Views == nil {
+		p.app.Views = map[string]*state.SessionView{}
+	}
+	if v := p.app.Views[sid]; v != nil {
+		return v
+	}
+	v := &state.SessionView{Id: sid}
+	p.app.Views[sid] = v
+	return v
+}
+
+// AskAIFromActiveTerminal 提取当前终端末 200 行（或用户给定选区文本），经 redact.Text 严格脱敏后发往右侧运维助手。
+func (p *Plugin) AskAIFromActiveTerminal(c *ui.Context, selectedOverride string) string {
+	tab := p.activeTab()
+	raw := strings.TrimSpace(selectedOverride)
+	if raw == "" {
+		raw = p.captureTerminalTailRedacted(tab, 200)
+	}
+	sanitized := redact.Text(raw)
+	p.rightOpen = true
+	sid := p.EnsureAssistantSession()
+
+	var promptBuf strings.Builder
+	if tab != nil {
+		fmt.Fprintf(&promptBuf, "请结合当前 SSH 终端上下文（主机 %s，%s@%s，session_id=%s）帮我分析以下脱敏输出：\n\n",
+			tab.Name, tab.User, tab.Addr, tab.SessionID)
+	} else {
+		promptBuf.WriteString("请帮我分析以下脱敏后的 SSH 终端输出：\n\n")
+	}
+	if sanitized != "" {
+		promptBuf.WriteString("```text\n")
+		promptBuf.WriteString(sanitized)
+		promptBuf.WriteString("\n```\n")
+	}
+	msgText := promptBuf.String()
+
+	if p.app != nil && sid != "" {
+		v := p.ensureAssistantView(sid)
+		if p.app.Bus.SendMessageToViewWithDelivery != nil && v != nil {
+			p.app.Bus.SendMessageToViewWithDelivery(v, false, msgText, nil, nil, commands.DeliveryDefault, false)
+		} else if p.childPane != nil {
+			if cp := p.childPane.Pane(sshChildPaneID); cp != nil {
+				cp.Composer.Input = msgText
+			}
+		}
+	}
+	if c != nil && p.childPane != nil {
+		p.childPane.FocusComposer(c, sshChildPaneID)
+		c.Invalidate()
+	}
+	return sanitized
+}

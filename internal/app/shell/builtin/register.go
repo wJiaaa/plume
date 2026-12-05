@@ -12,6 +12,8 @@ import (
 	collabsidechat "plume/internal/app/shell/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/app/shell/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/app/shell/builtin/collab/subagents"
+	opsssh "plume/internal/app/shell/builtin/ops/ssh"
+	opsusage "plume/internal/app/shell/builtin/ops/usage"
 	"plume/internal/app/shell/builtin/scheduled"
 	"plume/internal/app/shell/builtin/splitview"
 	"plume/internal/app/state"
@@ -58,6 +60,8 @@ func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 		collabsessions.New(a),
 		collabreview.New(a),
 		scheduled.New(a),
+		opsssh.New(a),
+		opsusage.New(a),
 	}
 }
 

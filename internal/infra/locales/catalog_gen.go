@@ -19908,3 +19908,1283 @@ func SettingsPluginDisabledGeneric() string { return In(i18n.Locale()).SettingsP
 func (msgs Messages) SettingsPluginDisabledGeneric() string {
 	return Catalog.Format(msgs.locale, "settingsPluginDisabledGeneric", nil)
 }
+
+// SshPluginName says "SSH 运维台"
+// in the language the app shows.
+func SshPluginName() string { return In(i18n.Locale()).SshPluginName() }
+
+// SshPluginName says "SSH 运维台"
+// in the language of msgs.
+func (msgs Messages) SshPluginName() string {
+	return Catalog.Format(msgs.locale, "sshPluginName", nil)
+}
+
+// SshPluginDesc says "内置 SSH/SFTP 三栏运维台、加密主机库、实时监控、批量二次确认与独立 AI 运维助手。"
+// in the language the app shows.
+func SshPluginDesc() string { return In(i18n.Locale()).SshPluginDesc() }
+
+// SshPluginDesc says "内置 SSH/SFTP 三栏运维台、加密主机库、实时监控、批量二次确认与独立 AI 运维助手。"
+// in the language of msgs.
+func (msgs Messages) SshPluginDesc() string {
+	return Catalog.Format(msgs.locale, "sshPluginDesc", nil)
+}
+
+// SshRailTitle says "SSH 主机"
+// in the language the app shows.
+func SshRailTitle() string { return In(i18n.Locale()).SshRailTitle() }
+
+// SshRailTitle says "SSH 主机"
+// in the language of msgs.
+func (msgs Messages) SshRailTitle() string {
+	return Catalog.Format(msgs.locale, "sshRailTitle", nil)
+}
+
+// SshRailTooltip says "打开 SSH/SFTP 运维台"
+// in the language the app shows.
+func SshRailTooltip() string { return In(i18n.Locale()).SshRailTooltip() }
+
+// SshRailTooltip says "打开 SSH/SFTP 运维台"
+// in the language of msgs.
+func (msgs Messages) SshRailTooltip() string {
+	return Catalog.Format(msgs.locale, "sshRailTooltip", nil)
+}
+
+// SshHostsTitle says "主机库"
+// in the language the app shows.
+func SshHostsTitle() string { return In(i18n.Locale()).SshHostsTitle() }
+
+// SshHostsTitle says "主机库"
+// in the language of msgs.
+func (msgs Messages) SshHostsTitle() string {
+	return Catalog.Format(msgs.locale, "sshHostsTitle", nil)
+}
+
+// SshHostsSearchPlaceholder says "搜索名称、地址、分组或标签…"
+// in the language the app shows.
+func SshHostsSearchPlaceholder() string { return In(i18n.Locale()).SshHostsSearchPlaceholder() }
+
+// SshHostsSearchPlaceholder says "搜索名称、地址、分组或标签…"
+// in the language of msgs.
+func (msgs Messages) SshHostsSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "sshHostsSearchPlaceholder", nil)
+}
+
+// SshHostsAllGroups says "全部分组"
+// in the language the app shows.
+func SshHostsAllGroups() string { return In(i18n.Locale()).SshHostsAllGroups() }
+
+// SshHostsAllGroups says "全部分组"
+// in the language of msgs.
+func (msgs Messages) SshHostsAllGroups() string {
+	return Catalog.Format(msgs.locale, "sshHostsAllGroups", nil)
+}
+
+// SshHostsAdd says "新建主机"
+// in the language the app shows.
+func SshHostsAdd() string { return In(i18n.Locale()).SshHostsAdd() }
+
+// SshHostsAdd says "新建主机"
+// in the language of msgs.
+func (msgs Messages) SshHostsAdd() string {
+	return Catalog.Format(msgs.locale, "sshHostsAdd", nil)
+}
+
+// SshHostsImport says "导入 Excel"
+// in the language the app shows.
+func SshHostsImport() string { return In(i18n.Locale()).SshHostsImport() }
+
+// SshHostsImport says "导入 Excel"
+// in the language of msgs.
+func (msgs Messages) SshHostsImport() string {
+	return Catalog.Format(msgs.locale, "sshHostsImport", nil)
+}
+
+// SshHostsExportTemplate says "导出模板"
+// in the language the app shows.
+func SshHostsExportTemplate() string { return In(i18n.Locale()).SshHostsExportTemplate() }
+
+// SshHostsExportTemplate says "导出模板"
+// in the language of msgs.
+func (msgs Messages) SshHostsExportTemplate() string {
+	return Catalog.Format(msgs.locale, "sshHostsExportTemplate", nil)
+}
+
+// SshHostsBatch says "批量命令"
+// in the language the app shows.
+func SshHostsBatch() string { return In(i18n.Locale()).SshHostsBatch() }
+
+// SshHostsBatch says "批量命令"
+// in the language of msgs.
+func (msgs Messages) SshHostsBatch() string {
+	return Catalog.Format(msgs.locale, "sshHostsBatch", nil)
+}
+
+// SshHostsEmpty says "暂无主机，点击「新建主机」或导入 Excel 模板开始连接。"
+// in the language the app shows.
+func SshHostsEmpty() string { return In(i18n.Locale()).SshHostsEmpty() }
+
+// SshHostsEmpty says "暂无主机，点击「新建主机」或导入 Excel 模板开始连接。"
+// in the language of msgs.
+func (msgs Messages) SshHostsEmpty() string {
+	return Catalog.Format(msgs.locale, "sshHostsEmpty", nil)
+}
+
+// SshHostsVaultRecovered says "检测到旧主机库密钥失效，已挪旁备份并重开空库。"
+// in the language the app shows.
+func SshHostsVaultRecovered() string { return In(i18n.Locale()).SshHostsVaultRecovered() }
+
+// SshHostsVaultRecovered says "检测到旧主机库密钥失效，已挪旁备份并重开空库。"
+// in the language of msgs.
+func (msgs Messages) SshHostsVaultRecovered() string {
+	return Catalog.Format(msgs.locale, "sshHostsVaultRecovered", nil)
+}
+
+// SshHostEditTitle says "编辑主机"
+// in the language the app shows.
+func SshHostEditTitle() string { return In(i18n.Locale()).SshHostEditTitle() }
+
+// SshHostEditTitle says "编辑主机"
+// in the language of msgs.
+func (msgs Messages) SshHostEditTitle() string {
+	return Catalog.Format(msgs.locale, "sshHostEditTitle", nil)
+}
+
+// SshHostNewTitle says "新建主机"
+// in the language the app shows.
+func SshHostNewTitle() string { return In(i18n.Locale()).SshHostNewTitle() }
+
+// SshHostNewTitle says "新建主机"
+// in the language of msgs.
+func (msgs Messages) SshHostNewTitle() string {
+	return Catalog.Format(msgs.locale, "sshHostNewTitle", nil)
+}
+
+// SshHostFieldName says "名称"
+// in the language the app shows.
+func SshHostFieldName() string { return In(i18n.Locale()).SshHostFieldName() }
+
+// SshHostFieldName says "名称"
+// in the language of msgs.
+func (msgs Messages) SshHostFieldName() string {
+	return Catalog.Format(msgs.locale, "sshHostFieldName", nil)
+}
+
+// SshHostFieldGroup says "分组"
+// in the language the app shows.
+func SshHostFieldGroup() string { return In(i18n.Locale()).SshHostFieldGroup() }
+
+// SshHostFieldGroup says "分组"
+// in the language of msgs.
+func (msgs Messages) SshHostFieldGroup() string {
+	return Catalog.Format(msgs.locale, "sshHostFieldGroup", nil)
+}
+
+// SshHostFieldAddress says "主机地址"
+// in the language the app shows.
+func SshHostFieldAddress() string { return In(i18n.Locale()).SshHostFieldAddress() }
+
+// SshHostFieldAddress says "主机地址"
+// in the language of msgs.
+func (msgs Messages) SshHostFieldAddress() string {
+	return Catalog.Format(msgs.locale, "sshHostFieldAddress", nil)
+}
+
+// SshHostFieldPort says "端口"
+// in the language the app shows.
+func SshHostFieldPort() string { return In(i18n.Locale()).SshHostFieldPort() }
+
+// SshHostFieldPort says "端口"
+// in the language of msgs.
+func (msgs Messages) SshHostFieldPort() string {
+	return Catalog.Format(msgs.locale, "sshHostFieldPort", nil)
+}
+
+// SshHostFieldUser says "用户名"
+// in the language the app shows.
+func SshHostFieldUser() string { return In(i18n.Locale()).SshHostFieldUser() }
+
+// SshHostFieldUser says "用户名"
+// in the language of msgs.
+func (msgs Messages) SshHostFieldUser() string {
+	return Catalog.Format(msgs.locale, "sshHostFieldUser", nil)
+}
+
+// SshHostFieldPassword says "密码（仅密码登录）"
+// in the language the app shows.
+func SshHostFieldPassword() string { return In(i18n.Locale()).SshHostFieldPassword() }
+
+// SshHostFieldPassword says "密码（仅密码登录）"
+// in the language of msgs.
+func (msgs Messages) SshHostFieldPassword() string {
+	return Catalog.Format(msgs.locale, "sshHostFieldPassword", nil)
+}
+
+// SshHostPasswordKeepHint says "留空表示保持已加密保存的密码不变"
+// in the language the app shows.
+func SshHostPasswordKeepHint() string { return In(i18n.Locale()).SshHostPasswordKeepHint() }
+
+// SshHostPasswordKeepHint says "留空表示保持已加密保存的密码不变"
+// in the language of msgs.
+func (msgs Messages) SshHostPasswordKeepHint() string {
+	return Catalog.Format(msgs.locale, "sshHostPasswordKeepHint", nil)
+}
+
+// SshHostFieldTags says "标签（逗号分隔）"
+// in the language the app shows.
+func SshHostFieldTags() string { return In(i18n.Locale()).SshHostFieldTags() }
+
+// SshHostFieldTags says "标签（逗号分隔）"
+// in the language of msgs.
+func (msgs Messages) SshHostFieldTags() string {
+	return Catalog.Format(msgs.locale, "sshHostFieldTags", nil)
+}
+
+// SshHostFieldNotes says "备注"
+// in the language the app shows.
+func SshHostFieldNotes() string { return In(i18n.Locale()).SshHostFieldNotes() }
+
+// SshHostFieldNotes says "备注"
+// in the language of msgs.
+func (msgs Messages) SshHostFieldNotes() string {
+	return Catalog.Format(msgs.locale, "sshHostFieldNotes", nil)
+}
+
+// SshHostConnect says "连接"
+// in the language the app shows.
+func SshHostConnect() string { return In(i18n.Locale()).SshHostConnect() }
+
+// SshHostConnect says "连接"
+// in the language of msgs.
+func (msgs Messages) SshHostConnect() string {
+	return Catalog.Format(msgs.locale, "sshHostConnect", nil)
+}
+
+// SshHostDisconnect says "断开"
+// in the language the app shows.
+func SshHostDisconnect() string { return In(i18n.Locale()).SshHostDisconnect() }
+
+// SshHostDisconnect says "断开"
+// in the language of msgs.
+func (msgs Messages) SshHostDisconnect() string {
+	return Catalog.Format(msgs.locale, "sshHostDisconnect", nil)
+}
+
+// SshHostReconnect says "重连"
+// in the language the app shows.
+func SshHostReconnect() string { return In(i18n.Locale()).SshHostReconnect() }
+
+// SshHostReconnect says "重连"
+// in the language of msgs.
+func (msgs Messages) SshHostReconnect() string {
+	return Catalog.Format(msgs.locale, "sshHostReconnect", nil)
+}
+
+// SshHostSave says "保存主机"
+// in the language the app shows.
+func SshHostSave() string { return In(i18n.Locale()).SshHostSave() }
+
+// SshHostSave says "保存主机"
+// in the language of msgs.
+func (msgs Messages) SshHostSave() string {
+	return Catalog.Format(msgs.locale, "sshHostSave", nil)
+}
+
+// SshHostDelete says "删除"
+// in the language the app shows.
+func SshHostDelete() string { return In(i18n.Locale()).SshHostDelete() }
+
+// SshHostDelete says "删除"
+// in the language of msgs.
+func (msgs Messages) SshHostDelete() string {
+	return Catalog.Format(msgs.locale, "sshHostDelete", nil)
+}
+
+// SshTermEmpty says "从左侧主机库选择一台服务器以打开交互终端。"
+// in the language the app shows.
+func SshTermEmpty() string { return In(i18n.Locale()).SshTermEmpty() }
+
+// SshTermEmpty says "从左侧主机库选择一台服务器以打开交互终端。"
+// in the language of msgs.
+func (msgs Messages) SshTermEmpty() string {
+	return Catalog.Format(msgs.locale, "sshTermEmpty", nil)
+}
+
+// SshTermAskAI says "问 AI"
+// in the language the app shows.
+func SshTermAskAI() string { return In(i18n.Locale()).SshTermAskAI() }
+
+// SshTermAskAI says "问 AI"
+// in the language of msgs.
+func (msgs Messages) SshTermAskAI() string {
+	return Catalog.Format(msgs.locale, "sshTermAskAI", nil)
+}
+
+// SshTermSFTP says "SFTP"
+// in the language the app shows.
+func SshTermSFTP() string { return In(i18n.Locale()).SshTermSFTP() }
+
+// SshTermSFTP says "SFTP"
+// in the language of msgs.
+func (msgs Messages) SshTermSFTP() string {
+	return Catalog.Format(msgs.locale, "sshTermSFTP", nil)
+}
+
+// SshTermAssistant says "AI 助手"
+// in the language the app shows.
+func SshTermAssistant() string { return In(i18n.Locale()).SshTermAssistant() }
+
+// SshTermAssistant says "AI 助手"
+// in the language of msgs.
+func (msgs Messages) SshTermAssistant() string {
+	return Catalog.Format(msgs.locale, "sshTermAssistant", nil)
+}
+
+// SshTermToggleHosts says "收起/展开主机库"
+// in the language the app shows.
+func SshTermToggleHosts() string { return In(i18n.Locale()).SshTermToggleHosts() }
+
+// SshTermToggleHosts says "收起/展开主机库"
+// in the language of msgs.
+func (msgs Messages) SshTermToggleHosts() string {
+	return Catalog.Format(msgs.locale, "sshTermToggleHosts", nil)
+}
+
+// SshMetricsPaused says "监控已暂停（失焦）"
+// in the language the app shows.
+func SshMetricsPaused() string { return In(i18n.Locale()).SshMetricsPaused() }
+
+// SshMetricsPaused says "监控已暂停（失焦）"
+// in the language of msgs.
+func (msgs Messages) SshMetricsPaused() string {
+	return Catalog.Format(msgs.locale, "sshMetricsPaused", nil)
+}
+
+// SshSftpTitle says "SFTP 文件传输"
+// in the language the app shows.
+func SshSftpTitle() string { return In(i18n.Locale()).SshSftpTitle() }
+
+// SshSftpTitle says "SFTP 文件传输"
+// in the language of msgs.
+func (msgs Messages) SshSftpTitle() string {
+	return Catalog.Format(msgs.locale, "sshSftpTitle", nil)
+}
+
+// SshSftpHome says "家目录"
+// in the language the app shows.
+func SshSftpHome() string { return In(i18n.Locale()).SshSftpHome() }
+
+// SshSftpHome says "家目录"
+// in the language of msgs.
+func (msgs Messages) SshSftpHome() string {
+	return Catalog.Format(msgs.locale, "sshSftpHome", nil)
+}
+
+// SshSftpUp says "上级目录"
+// in the language the app shows.
+func SshSftpUp() string { return In(i18n.Locale()).SshSftpUp() }
+
+// SshSftpUp says "上级目录"
+// in the language of msgs.
+func (msgs Messages) SshSftpUp() string {
+	return Catalog.Format(msgs.locale, "sshSftpUp", nil)
+}
+
+// SshSftpRefresh says "刷新"
+// in the language the app shows.
+func SshSftpRefresh() string { return In(i18n.Locale()).SshSftpRefresh() }
+
+// SshSftpRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) SshSftpRefresh() string {
+	return Catalog.Format(msgs.locale, "sshSftpRefresh", nil)
+}
+
+// SshSftpUpload says "上传文件"
+// in the language the app shows.
+func SshSftpUpload() string { return In(i18n.Locale()).SshSftpUpload() }
+
+// SshSftpUpload says "上传文件"
+// in the language of msgs.
+func (msgs Messages) SshSftpUpload() string {
+	return Catalog.Format(msgs.locale, "sshSftpUpload", nil)
+}
+
+// SshSftpDownload says "下载"
+// in the language the app shows.
+func SshSftpDownload() string { return In(i18n.Locale()).SshSftpDownload() }
+
+// SshSftpDownload says "下载"
+// in the language of msgs.
+func (msgs Messages) SshSftpDownload() string {
+	return Catalog.Format(msgs.locale, "sshSftpDownload", nil)
+}
+
+// SshSftpRename says "重命名 (F2)"
+// in the language the app shows.
+func SshSftpRename() string { return In(i18n.Locale()).SshSftpRename() }
+
+// SshSftpRename says "重命名 (F2)"
+// in the language of msgs.
+func (msgs Messages) SshSftpRename() string {
+	return Catalog.Format(msgs.locale, "sshSftpRename", nil)
+}
+
+// SshSftpDelete says "删除 (Del)"
+// in the language the app shows.
+func SshSftpDelete() string { return In(i18n.Locale()).SshSftpDelete() }
+
+// SshSftpDelete says "删除 (Del)"
+// in the language of msgs.
+func (msgs Messages) SshSftpDelete() string {
+	return Catalog.Format(msgs.locale, "sshSftpDelete", nil)
+}
+
+// SshSftpEmpty says "当前目录为空，可拖入本地文件直接上传（不支持文件夹）。"
+// in the language the app shows.
+func SshSftpEmpty() string { return In(i18n.Locale()).SshSftpEmpty() }
+
+// SshSftpEmpty says "当前目录为空，可拖入本地文件直接上传（不支持文件夹）。"
+// in the language of msgs.
+func (msgs Messages) SshSftpEmpty() string {
+	return Catalog.Format(msgs.locale, "sshSftpEmpty", nil)
+}
+
+// SshSftpDropHint says "松手上传文件至当前远端目录（覆盖同名文件，不支持文件夹）"
+// in the language the app shows.
+func SshSftpDropHint() string { return In(i18n.Locale()).SshSftpDropHint() }
+
+// SshSftpDropHint says "松手上传文件至当前远端目录（覆盖同名文件，不支持文件夹）"
+// in the language of msgs.
+func (msgs Messages) SshSftpDropHint() string {
+	return Catalog.Format(msgs.locale, "sshSftpDropHint", nil)
+}
+
+// SshAssistantTitle says "AI 运维助手"
+// in the language the app shows.
+func SshAssistantTitle() string { return In(i18n.Locale()).SshAssistantTitle() }
+
+// SshAssistantTitle says "AI 运维助手"
+// in the language of msgs.
+func (msgs Messages) SshAssistantTitle() string {
+	return Catalog.Format(msgs.locale, "sshAssistantTitle", nil)
+}
+
+// SshAssistantPlaceholder says "向运维助手提问或排查终端报错（ssh_run 每条必弹审批）…"
+// in the language the app shows.
+func SshAssistantPlaceholder() string { return In(i18n.Locale()).SshAssistantPlaceholder() }
+
+// SshAssistantPlaceholder says "向运维助手提问或排查终端报错（ssh_run 每条必弹审批）…"
+// in the language of msgs.
+func (msgs Messages) SshAssistantPlaceholder() string {
+	return Catalog.Format(msgs.locale, "sshAssistantPlaceholder", nil)
+}
+
+// SshAssistantEmpty says "点击终端栏「问 AI」可将脱敏终端日志带入此处，由独立运维助手协助定位故障。"
+// in the language the app shows.
+func SshAssistantEmpty() string { return In(i18n.Locale()).SshAssistantEmpty() }
+
+// SshAssistantEmpty says "点击终端栏「问 AI」可将脱敏终端日志带入此处，由独立运维助手协助定位故障。"
+// in the language of msgs.
+func (msgs Messages) SshAssistantEmpty() string {
+	return Catalog.Format(msgs.locale, "sshAssistantEmpty", nil)
+}
+
+// SshApprovalTitle says "远程命令强制审批"
+// in the language the app shows.
+func SshApprovalTitle() string { return In(i18n.Locale()).SshApprovalTitle() }
+
+// SshApprovalTitle says "远程命令强制审批"
+// in the language of msgs.
+func (msgs Messages) SshApprovalTitle() string {
+	return Catalog.Format(msgs.locale, "sshApprovalTitle", nil)
+}
+
+// SshApprovalNotice says "ssh_run 每条命令均须人工确认，无视自动批准与完全访问权限档。可直接修改命令后批准。"
+// in the language the app shows.
+func SshApprovalNotice() string { return In(i18n.Locale()).SshApprovalNotice() }
+
+// SshApprovalNotice says "ssh_run 每条命令均须人工确认，无视自动批准与完全访问权限档。可直接修改命令后批准。"
+// in the language of msgs.
+func (msgs Messages) SshApprovalNotice() string {
+	return Catalog.Format(msgs.locale, "sshApprovalNotice", nil)
+}
+
+// SshApprovalCommandLabel says "将执行的命令（可编辑）"
+// in the language the app shows.
+func SshApprovalCommandLabel() string { return In(i18n.Locale()).SshApprovalCommandLabel() }
+
+// SshApprovalCommandLabel says "将执行的命令（可编辑）"
+// in the language of msgs.
+func (msgs Messages) SshApprovalCommandLabel() string {
+	return Catalog.Format(msgs.locale, "sshApprovalCommandLabel", nil)
+}
+
+// SshApprovalApprove says "批准执行"
+// in the language the app shows.
+func SshApprovalApprove() string { return In(i18n.Locale()).SshApprovalApprove() }
+
+// SshApprovalApprove says "批准执行"
+// in the language of msgs.
+func (msgs Messages) SshApprovalApprove() string {
+	return Catalog.Format(msgs.locale, "sshApprovalApprove", nil)
+}
+
+// SshApprovalReject says "拒绝"
+// in the language the app shows.
+func SshApprovalReject() string { return In(i18n.Locale()).SshApprovalReject() }
+
+// SshApprovalReject says "拒绝"
+// in the language of msgs.
+func (msgs Messages) SshApprovalReject() string {
+	return Catalog.Format(msgs.locale, "sshApprovalReject", nil)
+}
+
+// SshNotifyPendingStatus says "等待 SSH 命令审批"
+// in the language the app shows.
+func SshNotifyPendingStatus() string { return In(i18n.Locale()).SshNotifyPendingStatus() }
+
+// SshNotifyPendingStatus says "等待 SSH 命令审批"
+// in the language of msgs.
+func (msgs Messages) SshNotifyPendingStatus() string {
+	return Catalog.Format(msgs.locale, "sshNotifyPendingStatus", nil)
+}
+
+// SshTofuTitle says "核对首次连接主机指纹"
+// in the language the app shows.
+func SshTofuTitle() string { return In(i18n.Locale()).SshTofuTitle() }
+
+// SshTofuTitle says "核对首次连接主机指纹"
+// in the language of msgs.
+func (msgs Messages) SshTofuTitle() string {
+	return Catalog.Format(msgs.locale, "sshTofuTitle", nil)
+}
+
+// SshTofuDetail says "首次连接该主机，请核对下方 SHA256 公钥指纹与目标服务器一致后再信任连接。"
+// in the language the app shows.
+func SshTofuDetail() string { return In(i18n.Locale()).SshTofuDetail() }
+
+// SshTofuDetail says "首次连接该主机，请核对下方 SHA256 公钥指纹与目标服务器一致后再信任连接。"
+// in the language of msgs.
+func (msgs Messages) SshTofuDetail() string {
+	return Catalog.Format(msgs.locale, "sshTofuDetail", nil)
+}
+
+// SshTofuTrust says "信任并连接"
+// in the language the app shows.
+func SshTofuTrust() string { return In(i18n.Locale()).SshTofuTrust() }
+
+// SshTofuTrust says "信任并连接"
+// in the language of msgs.
+func (msgs Messages) SshTofuTrust() string {
+	return Catalog.Format(msgs.locale, "sshTofuTrust", nil)
+}
+
+// SshImportTitle says "Excel 主机批量导入预览"
+// in the language the app shows.
+func SshImportTitle() string { return In(i18n.Locale()).SshImportTitle() }
+
+// SshImportTitle says "Excel 主机批量导入预览"
+// in the language of msgs.
+func (msgs Messages) SshImportTitle() string {
+	return Catalog.Format(msgs.locale, "sshImportTitle", nil)
+}
+
+// SshImportPickFile says "选择 .xlsx 文件"
+// in the language the app shows.
+func SshImportPickFile() string { return In(i18n.Locale()).SshImportPickFile() }
+
+// SshImportPickFile says "选择 .xlsx 文件"
+// in the language of msgs.
+func (msgs Messages) SshImportPickFile() string {
+	return Catalog.Format(msgs.locale, "sshImportPickFile", nil)
+}
+
+// SshImportConfirm says "确认导入已勾选行"
+// in the language the app shows.
+func SshImportConfirm() string { return In(i18n.Locale()).SshImportConfirm() }
+
+// SshImportConfirm says "确认导入已勾选行"
+// in the language of msgs.
+func (msgs Messages) SshImportConfirm() string {
+	return Catalog.Format(msgs.locale, "sshImportConfirm", nil)
+}
+
+// SshImportFormulaWarn says "含公式单元格行已强制禁用勾选，请先在表格中转为纯文本值。"
+// in the language the app shows.
+func SshImportFormulaWarn() string { return In(i18n.Locale()).SshImportFormulaWarn() }
+
+// SshImportFormulaWarn says "含公式单元格行已强制禁用勾选，请先在表格中转为纯文本值。"
+// in the language of msgs.
+func (msgs Messages) SshImportFormulaWarn() string {
+	return Catalog.Format(msgs.locale, "sshImportFormulaWarn", nil)
+}
+
+// SshBatchTitle says "批量多机执行（二次身份核验）"
+// in the language the app shows.
+func SshBatchTitle() string { return In(i18n.Locale()).SshBatchTitle() }
+
+// SshBatchTitle says "批量多机执行（二次身份核验）"
+// in the language of msgs.
+func (msgs Messages) SshBatchTitle() string {
+	return Catalog.Format(msgs.locale, "sshBatchTitle", nil)
+}
+
+// SshBatchCommandLabel says "待执行命令"
+// in the language the app shows.
+func SshBatchCommandLabel() string { return In(i18n.Locale()).SshBatchCommandLabel() }
+
+// SshBatchCommandLabel says "待执行命令"
+// in the language of msgs.
+func (msgs Messages) SshBatchCommandLabel() string {
+	return Catalog.Format(msgs.locale, "sshBatchCommandLabel", nil)
+}
+
+// SshBatchPreview says "生成核验快照"
+// in the language the app shows.
+func SshBatchPreview() string { return In(i18n.Locale()).SshBatchPreview() }
+
+// SshBatchPreview says "生成核验快照"
+// in the language of msgs.
+func (msgs Messages) SshBatchPreview() string {
+	return Catalog.Format(msgs.locale, "sshBatchPreview", nil)
+}
+
+// SshBatchConfirm says "确认在已核验主机上执行"
+// in the language the app shows.
+func SshBatchConfirm() string { return In(i18n.Locale()).SshBatchConfirm() }
+
+// SshBatchConfirm says "确认在已核验主机上执行"
+// in the language of msgs.
+func (msgs Messages) SshBatchConfirm() string {
+	return Catalog.Format(msgs.locale, "sshBatchConfirm", nil)
+}
+
+// SshBatchHint says "执行前将再次核对每台主机的账号、地址与指纹，变更即中止；批量结果不进入 AI 对话。"
+// in the language the app shows.
+func SshBatchHint() string { return In(i18n.Locale()).SshBatchHint() }
+
+// SshBatchHint says "执行前将再次核对每台主机的账号、地址与指纹，变更即中止；批量结果不进入 AI 对话。"
+// in the language of msgs.
+func (msgs Messages) SshBatchHint() string {
+	return Catalog.Format(msgs.locale, "sshBatchHint", nil)
+}
+
+// UsagePluginName says "使用统计"
+// in the language the app shows.
+func UsagePluginName() string { return In(i18n.Locale()).UsagePluginName() }
+
+// UsagePluginName says "使用统计"
+// in the language of msgs.
+func (msgs Messages) UsagePluginName() string {
+	return Catalog.Format(msgs.locale, "usagePluginName", nil)
+}
+
+// UsagePluginDesc says "按区间、供应商与模型多维分析 Token、费用、缓存命中率、吐字速度、耗时构成与 53 …"
+// in the language the app shows.
+func UsagePluginDesc() string { return In(i18n.Locale()).UsagePluginDesc() }
+
+// UsagePluginDesc says "按区间、供应商与模型多维分析 Token、费用、缓存命中率、吐字速度、耗时构成与 53 …"
+// in the language of msgs.
+func (msgs Messages) UsagePluginDesc() string {
+	return Catalog.Format(msgs.locale, "usagePluginDesc", nil)
+}
+
+// UsageRangeToday says "今天"
+// in the language the app shows.
+func UsageRangeToday() string { return In(i18n.Locale()).UsageRangeToday() }
+
+// UsageRangeToday says "今天"
+// in the language of msgs.
+func (msgs Messages) UsageRangeToday() string {
+	return Catalog.Format(msgs.locale, "usageRangeToday", nil)
+}
+
+// UsageRange7D says "7 天"
+// in the language the app shows.
+func UsageRange7D() string { return In(i18n.Locale()).UsageRange7D() }
+
+// UsageRange7D says "7 天"
+// in the language of msgs.
+func (msgs Messages) UsageRange7D() string {
+	return Catalog.Format(msgs.locale, "usageRange7D", nil)
+}
+
+// UsageRange30D says "30 天"
+// in the language the app shows.
+func UsageRange30D() string { return In(i18n.Locale()).UsageRange30D() }
+
+// UsageRange30D says "30 天"
+// in the language of msgs.
+func (msgs Messages) UsageRange30D() string {
+	return Catalog.Format(msgs.locale, "usageRange30D", nil)
+}
+
+// UsageRangeAll says "全部"
+// in the language the app shows.
+func UsageRangeAll() string { return In(i18n.Locale()).UsageRangeAll() }
+
+// UsageRangeAll says "全部"
+// in the language of msgs.
+func (msgs Messages) UsageRangeAll() string {
+	return Catalog.Format(msgs.locale, "usageRangeAll", nil)
+}
+
+// UsageRangeCustom says "自定义"
+// in the language the app shows.
+func UsageRangeCustom() string { return In(i18n.Locale()).UsageRangeCustom() }
+
+// UsageRangeCustom says "自定义"
+// in the language of msgs.
+func (msgs Messages) UsageRangeCustom() string {
+	return Catalog.Format(msgs.locale, "usageRangeCustom", nil)
+}
+
+// UsageProviderAll says "全部供应商"
+// in the language the app shows.
+func UsageProviderAll() string { return In(i18n.Locale()).UsageProviderAll() }
+
+// UsageProviderAll says "全部供应商"
+// in the language of msgs.
+func (msgs Messages) UsageProviderAll() string {
+	return Catalog.Format(msgs.locale, "usageProviderAll", nil)
+}
+
+// UsageSearchPlaceholder says "搜索模型或供应商…"
+// in the language the app shows.
+func UsageSearchPlaceholder() string { return In(i18n.Locale()).UsageSearchPlaceholder() }
+
+// UsageSearchPlaceholder says "搜索模型或供应商…"
+// in the language of msgs.
+func (msgs Messages) UsageSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "usageSearchPlaceholder", nil)
+}
+
+// UsageAutoRefreshOff says "手刷"
+// in the language the app shows.
+func UsageAutoRefreshOff() string { return In(i18n.Locale()).UsageAutoRefreshOff() }
+
+// UsageAutoRefreshOff says "手刷"
+// in the language of msgs.
+func (msgs Messages) UsageAutoRefreshOff() string {
+	return Catalog.Format(msgs.locale, "usageAutoRefreshOff", nil)
+}
+
+// UsageRefreshNow says "刷新"
+// in the language the app shows.
+func UsageRefreshNow() string { return In(i18n.Locale()).UsageRefreshNow() }
+
+// UsageRefreshNow says "刷新"
+// in the language of msgs.
+func (msgs Messages) UsageRefreshNow() string {
+	return Catalog.Format(msgs.locale, "usageRefreshNow", nil)
+}
+
+// UsageExportCSV says "导出 CSV"
+// in the language the app shows.
+func UsageExportCSV() string { return In(i18n.Locale()).UsageExportCSV() }
+
+// UsageExportCSV says "导出 CSV"
+// in the language of msgs.
+func (msgs Messages) UsageExportCSV() string {
+	return Catalog.Format(msgs.locale, "usageExportCSV", nil)
+}
+
+// UsageExportSuccess says "使用统计 CSV 已导出。"
+// in the language the app shows.
+func UsageExportSuccess() string { return In(i18n.Locale()).UsageExportSuccess() }
+
+// UsageExportSuccess says "使用统计 CSV 已导出。"
+// in the language of msgs.
+func (msgs Messages) UsageExportSuccess() string {
+	return Catalog.Format(msgs.locale, "usageExportSuccess", nil)
+}
+
+// UsageKpiTokens says "有效 Token"
+// in the language the app shows.
+func UsageKpiTokens() string { return In(i18n.Locale()).UsageKpiTokens() }
+
+// UsageKpiTokens says "有效 Token"
+// in the language of msgs.
+func (msgs Messages) UsageKpiTokens() string {
+	return Catalog.Format(msgs.locale, "usageKpiTokens", nil)
+}
+
+// UsageKpiTokensSub says "输入+输出+缓存写（不含缓存读）"
+// in the language the app shows.
+func UsageKpiTokensSub() string { return In(i18n.Locale()).UsageKpiTokensSub() }
+
+// UsageKpiTokensSub says "输入+输出+缓存写（不含缓存读）"
+// in the language of msgs.
+func (msgs Messages) UsageKpiTokensSub() string {
+	return Catalog.Format(msgs.locale, "usageKpiTokensSub", nil)
+}
+
+// UsageKpiRequests says "请求次数"
+// in the language the app shows.
+func UsageKpiRequests() string { return In(i18n.Locale()).UsageKpiRequests() }
+
+// UsageKpiRequests says "请求次数"
+// in the language of msgs.
+func (msgs Messages) UsageKpiRequests() string {
+	return Catalog.Format(msgs.locale, "usageKpiRequests", nil)
+}
+
+// UsageKpiCost says "累计费用"
+// in the language the app shows.
+func UsageKpiCost() string { return In(i18n.Locale()).UsageKpiCost() }
+
+// UsageKpiCost says "累计费用"
+// in the language of msgs.
+func (msgs Messages) UsageKpiCost() string {
+	return Catalog.Format(msgs.locale, "usageKpiCost", nil)
+}
+
+// UsageKpiUnpricedHint says "含未定价记录，费用为下限"
+// in the language the app shows.
+func UsageKpiUnpricedHint() string { return In(i18n.Locale()).UsageKpiUnpricedHint() }
+
+// UsageKpiUnpricedHint says "含未定价记录，费用为下限"
+// in the language of msgs.
+func (msgs Messages) UsageKpiUnpricedHint() string {
+	return Catalog.Format(msgs.locale, "usageKpiUnpricedHint", nil)
+}
+
+// UsageKpiCacheHit says "缓存命中率"
+// in the language the app shows.
+func UsageKpiCacheHit() string { return In(i18n.Locale()).UsageKpiCacheHit() }
+
+// UsageKpiCacheHit says "缓存命中率"
+// in the language of msgs.
+func (msgs Messages) UsageKpiCacheHit() string {
+	return Catalog.Format(msgs.locale, "usageKpiCacheHit", nil)
+}
+
+// UsageKpiSpeed says "输出速度"
+// in the language the app shows.
+func UsageKpiSpeed() string { return In(i18n.Locale()).UsageKpiSpeed() }
+
+// UsageKpiSpeed says "输出速度"
+// in the language of msgs.
+func (msgs Messages) UsageKpiSpeed() string {
+	return Catalog.Format(msgs.locale, "usageKpiSpeed", nil)
+}
+
+// UsageMetricTokens says "Token"
+// in the language the app shows.
+func UsageMetricTokens() string { return In(i18n.Locale()).UsageMetricTokens() }
+
+// UsageMetricTokens says "Token"
+// in the language of msgs.
+func (msgs Messages) UsageMetricTokens() string {
+	return Catalog.Format(msgs.locale, "usageMetricTokens", nil)
+}
+
+// UsageMetricCost says "费用"
+// in the language the app shows.
+func UsageMetricCost() string { return In(i18n.Locale()).UsageMetricCost() }
+
+// UsageMetricCost says "费用"
+// in the language of msgs.
+func (msgs Messages) UsageMetricCost() string {
+	return Catalog.Format(msgs.locale, "usageMetricCost", nil)
+}
+
+// UsageMetricRequests says "请求数"
+// in the language the app shows.
+func UsageMetricRequests() string { return In(i18n.Locale()).UsageMetricRequests() }
+
+// UsageMetricRequests says "请求数"
+// in the language of msgs.
+func (msgs Messages) UsageMetricRequests() string {
+	return Catalog.Format(msgs.locale, "usageMetricRequests", nil)
+}
+
+// UsageMetricSpeed says "速度"
+// in the language the app shows.
+func UsageMetricSpeed() string { return In(i18n.Locale()).UsageMetricSpeed() }
+
+// UsageMetricSpeed says "速度"
+// in the language of msgs.
+func (msgs Messages) UsageMetricSpeed() string {
+	return Catalog.Format(msgs.locale, "usageMetricSpeed", nil)
+}
+
+// UsageGroupModel says "按模型"
+// in the language the app shows.
+func UsageGroupModel() string { return In(i18n.Locale()).UsageGroupModel() }
+
+// UsageGroupModel says "按模型"
+// in the language of msgs.
+func (msgs Messages) UsageGroupModel() string {
+	return Catalog.Format(msgs.locale, "usageGroupModel", nil)
+}
+
+// UsageGroupModelProvider says "模型 · 供应商"
+// in the language the app shows.
+func UsageGroupModelProvider() string { return In(i18n.Locale()).UsageGroupModelProvider() }
+
+// UsageGroupModelProvider says "模型 · 供应商"
+// in the language of msgs.
+func (msgs Messages) UsageGroupModelProvider() string {
+	return Catalog.Format(msgs.locale, "usageGroupModelProvider", nil)
+}
+
+// UsageGroupProvider says "按供应商"
+// in the language the app shows.
+func UsageGroupProvider() string { return In(i18n.Locale()).UsageGroupProvider() }
+
+// UsageGroupProvider says "按供应商"
+// in the language of msgs.
+func (msgs Messages) UsageGroupProvider() string {
+	return Catalog.Format(msgs.locale, "usageGroupProvider", nil)
+}
+
+// UsageOtherSeries says "其他"
+// in the language the app shows.
+func UsageOtherSeries() string { return In(i18n.Locale()).UsageOtherSeries() }
+
+// UsageOtherSeries says "其他"
+// in the language of msgs.
+func (msgs Messages) UsageOtherSeries() string {
+	return Catalog.Format(msgs.locale, "usageOtherSeries", nil)
+}
+
+// UsageStackedTitle says "用量趋势"
+// in the language the app shows.
+func UsageStackedTitle() string { return In(i18n.Locale()).UsageStackedTitle() }
+
+// UsageStackedTitle says "用量趋势"
+// in the language of msgs.
+func (msgs Messages) UsageStackedTitle() string {
+	return Catalog.Format(msgs.locale, "usageStackedTitle", nil)
+}
+
+// UsageTokenPartsTitle says "Token 构成（10 类）"
+// in the language the app shows.
+func UsageTokenPartsTitle() string { return In(i18n.Locale()).UsageTokenPartsTitle() }
+
+// UsageTokenPartsTitle says "Token 构成（10 类）"
+// in the language of msgs.
+func (msgs Messages) UsageTokenPartsTitle() string {
+	return Catalog.Format(msgs.locale, "usageTokenPartsTitle", nil)
+}
+
+// UsageCacheInputShare says "输入缓存占比"
+// in the language the app shows.
+func UsageCacheInputShare() string { return In(i18n.Locale()).UsageCacheInputShare() }
+
+// UsageCacheInputShare says "输入缓存占比"
+// in the language of msgs.
+func (msgs Messages) UsageCacheInputShare() string {
+	return Catalog.Format(msgs.locale, "usageCacheInputShare", nil)
+}
+
+// UsageTimingTitle says "耗时构成（4 段）"
+// in the language the app shows.
+func UsageTimingTitle() string { return In(i18n.Locale()).UsageTimingTitle() }
+
+// UsageTimingTitle says "耗时构成（4 段）"
+// in the language of msgs.
+func (msgs Messages) UsageTimingTitle() string {
+	return Catalog.Format(msgs.locale, "usageTimingTitle", nil)
+}
+
+// UsageTimingWaitFirst says "等待首字"
+// in the language the app shows.
+func UsageTimingWaitFirst() string { return In(i18n.Locale()).UsageTimingWaitFirst() }
+
+// UsageTimingWaitFirst says "等待首字"
+// in the language of msgs.
+func (msgs Messages) UsageTimingWaitFirst() string {
+	return Catalog.Format(msgs.locale, "usageTimingWaitFirst", nil)
+}
+
+// UsageTimingThinking says "模型思考"
+// in the language the app shows.
+func UsageTimingThinking() string { return In(i18n.Locale()).UsageTimingThinking() }
+
+// UsageTimingThinking says "模型思考"
+// in the language of msgs.
+func (msgs Messages) UsageTimingThinking() string {
+	return Catalog.Format(msgs.locale, "usageTimingThinking", nil)
+}
+
+// UsageTimingReply says "模型回复"
+// in the language the app shows.
+func UsageTimingReply() string { return In(i18n.Locale()).UsageTimingReply() }
+
+// UsageTimingReply says "模型回复"
+// in the language of msgs.
+func (msgs Messages) UsageTimingReply() string {
+	return Catalog.Format(msgs.locale, "usageTimingReply", nil)
+}
+
+// UsageTimingTools says "工具执行"
+// in the language the app shows.
+func UsageTimingTools() string { return In(i18n.Locale()).UsageTimingTools() }
+
+// UsageTimingTools says "工具执行"
+// in the language of msgs.
+func (msgs Messages) UsageTimingTools() string {
+	return Catalog.Format(msgs.locale, "usageTimingTools", nil)
+}
+
+// UsageStatSessions says "会话（含归档）"
+// in the language the app shows.
+func UsageStatSessions() string { return In(i18n.Locale()).UsageStatSessions() }
+
+// UsageStatSessions says "会话（含归档）"
+// in the language of msgs.
+func (msgs Messages) UsageStatSessions() string {
+	return Catalog.Format(msgs.locale, "usageStatSessions", nil)
+}
+
+// UsageStatTurns says "轮次"
+// in the language the app shows.
+func UsageStatTurns() string { return In(i18n.Locale()).UsageStatTurns() }
+
+// UsageStatTurns says "轮次"
+// in the language of msgs.
+func (msgs Messages) UsageStatTurns() string {
+	return Catalog.Format(msgs.locale, "usageStatTurns", nil)
+}
+
+// UsageStatTools says "工具调用"
+// in the language the app shows.
+func UsageStatTools() string { return In(i18n.Locale()).UsageStatTools() }
+
+// UsageStatTools says "工具调用"
+// in the language of msgs.
+func (msgs Messages) UsageStatTools() string {
+	return Catalog.Format(msgs.locale, "usageStatTools", nil)
+}
+
+// UsagePartSystem says "系统提示词"
+// in the language the app shows.
+func UsagePartSystem() string { return In(i18n.Locale()).UsagePartSystem() }
+
+// UsagePartSystem says "系统提示词"
+// in the language of msgs.
+func (msgs Messages) UsagePartSystem() string {
+	return Catalog.Format(msgs.locale, "usagePartSystem", nil)
+}
+
+// UsagePartInstructions says "项目说明与记忆"
+// in the language the app shows.
+func UsagePartInstructions() string { return In(i18n.Locale()).UsagePartInstructions() }
+
+// UsagePartInstructions says "项目说明与记忆"
+// in the language of msgs.
+func (msgs Messages) UsagePartInstructions() string {
+	return Catalog.Format(msgs.locale, "usagePartInstructions", nil)
+}
+
+// UsagePartSkills says "技能与智能体"
+// in the language the app shows.
+func UsagePartSkills() string { return In(i18n.Locale()).UsagePartSkills() }
+
+// UsagePartSkills says "技能与智能体"
+// in the language of msgs.
+func (msgs Messages) UsagePartSkills() string {
+	return Catalog.Format(msgs.locale, "usagePartSkills", nil)
+}
+
+// UsagePartToolDefs says "工具定义"
+// in the language the app shows.
+func UsagePartToolDefs() string { return In(i18n.Locale()).UsagePartToolDefs() }
+
+// UsagePartToolDefs says "工具定义"
+// in the language of msgs.
+func (msgs Messages) UsagePartToolDefs() string {
+	return Catalog.Format(msgs.locale, "usagePartToolDefs", nil)
+}
+
+// UsagePartUser says "用户消息"
+// in the language the app shows.
+func UsagePartUser() string { return In(i18n.Locale()).UsagePartUser() }
+
+// UsagePartUser says "用户消息"
+// in the language of msgs.
+func (msgs Messages) UsagePartUser() string {
+	return Catalog.Format(msgs.locale, "usagePartUser", nil)
+}
+
+// UsagePartInjected says "注入内容"
+// in the language the app shows.
+func UsagePartInjected() string { return In(i18n.Locale()).UsagePartInjected() }
+
+// UsagePartInjected says "注入内容"
+// in the language of msgs.
+func (msgs Messages) UsagePartInjected() string {
+	return Catalog.Format(msgs.locale, "usagePartInjected", nil)
+}
+
+// UsagePartAssistant says "助手消息"
+// in the language the app shows.
+func UsagePartAssistant() string { return In(i18n.Locale()).UsagePartAssistant() }
+
+// UsagePartAssistant says "助手消息"
+// in the language of msgs.
+func (msgs Messages) UsagePartAssistant() string {
+	return Catalog.Format(msgs.locale, "usagePartAssistant", nil)
+}
+
+// UsagePartToolResults says "工具结果"
+// in the language the app shows.
+func UsagePartToolResults() string { return In(i18n.Locale()).UsagePartToolResults() }
+
+// UsagePartToolResults says "工具结果"
+// in the language of msgs.
+func (msgs Messages) UsagePartToolResults() string {
+	return Catalog.Format(msgs.locale, "usagePartToolResults", nil)
+}
+
+// UsagePartOutputThinking says "输出思考"
+// in the language the app shows.
+func UsagePartOutputThinking() string { return In(i18n.Locale()).UsagePartOutputThinking() }
+
+// UsagePartOutputThinking says "输出思考"
+// in the language of msgs.
+func (msgs Messages) UsagePartOutputThinking() string {
+	return Catalog.Format(msgs.locale, "usagePartOutputThinking", nil)
+}
+
+// UsagePartOutputReply says "输出回复"
+// in the language the app shows.
+func UsagePartOutputReply() string { return In(i18n.Locale()).UsagePartOutputReply() }
+
+// UsagePartOutputReply says "输出回复"
+// in the language of msgs.
+func (msgs Messages) UsagePartOutputReply() string {
+	return Catalog.Format(msgs.locale, "usagePartOutputReply", nil)
+}
+
+// UsageMissTitle says "缓存未命中分析（≥ 1024 Token）"
+// in the language the app shows.
+func UsageMissTitle() string { return In(i18n.Locale()).UsageMissTitle() }
+
+// UsageMissTitle says "缓存未命中分析（≥ 1024 Token）"
+// in the language of msgs.
+func (msgs Messages) UsageMissTitle() string {
+	return Catalog.Format(msgs.locale, "usageMissTitle", nil)
+}
+
+// UsageMissEmpty says "当前筛选区间内暂无达到 1024 Token 阈值的缓存未命中记录。"
+// in the language the app shows.
+func UsageMissEmpty() string { return In(i18n.Locale()).UsageMissEmpty() }
+
+// UsageMissEmpty says "当前筛选区间内暂无达到 1024 Token 阈值的缓存未命中记录。"
+// in the language of msgs.
+func (msgs Messages) UsageMissEmpty() string {
+	return Catalog.Format(msgs.locale, "usageMissEmpty", nil)
+}
+
+// UsageMissCauseTools says "工具列表变更"
+// in the language the app shows.
+func UsageMissCauseTools() string { return In(i18n.Locale()).UsageMissCauseTools() }
+
+// UsageMissCauseTools says "工具列表变更"
+// in the language of msgs.
+func (msgs Messages) UsageMissCauseTools() string {
+	return Catalog.Format(msgs.locale, "usageMissCauseTools", nil)
+}
+
+// UsageMissCausePrompt says "系统提示词变更"
+// in the language the app shows.
+func UsageMissCausePrompt() string { return In(i18n.Locale()).UsageMissCausePrompt() }
+
+// UsageMissCausePrompt says "系统提示词变更"
+// in the language of msgs.
+func (msgs Messages) UsageMissCausePrompt() string {
+	return Catalog.Format(msgs.locale, "usageMissCausePrompt", nil)
+}
+
+// UsageMissCauseRewrite says "历史消息改写"
+// in the language the app shows.
+func UsageMissCauseRewrite() string { return In(i18n.Locale()).UsageMissCauseRewrite() }
+
+// UsageMissCauseRewrite says "历史消息改写"
+// in the language of msgs.
+func (msgs Messages) UsageMissCauseRewrite() string {
+	return Catalog.Format(msgs.locale, "usageMissCauseRewrite", nil)
+}
+
+// UsageMissCauseProvider says "服务商缓存驱逐"
+// in the language the app shows.
+func UsageMissCauseProvider() string { return In(i18n.Locale()).UsageMissCauseProvider() }
+
+// UsageMissCauseProvider says "服务商缓存驱逐"
+// in the language of msgs.
+func (msgs Messages) UsageMissCauseProvider() string {
+	return Catalog.Format(msgs.locale, "usageMissCauseProvider", nil)
+}
+
+// UsageMissCauseCompaction says "上下文压缩"
+// in the language the app shows.
+func UsageMissCauseCompaction() string { return In(i18n.Locale()).UsageMissCauseCompaction() }
+
+// UsageMissCauseCompaction says "上下文压缩"
+// in the language of msgs.
+func (msgs Messages) UsageMissCauseCompaction() string {
+	return Catalog.Format(msgs.locale, "usageMissCauseCompaction", nil)
+}
+
+// UsageMissCauseRewind says "消息回退截断"
+// in the language the app shows.
+func UsageMissCauseRewind() string { return In(i18n.Locale()).UsageMissCauseRewind() }
+
+// UsageMissCauseRewind says "消息回退截断"
+// in the language of msgs.
+func (msgs Messages) UsageMissCauseRewind() string {
+	return Catalog.Format(msgs.locale, "usageMissCauseRewind", nil)
+}
+
+// UsageMissCauseModel says "切换模型/供应商"
+// in the language the app shows.
+func UsageMissCauseModel() string { return In(i18n.Locale()).UsageMissCauseModel() }
+
+// UsageMissCauseModel says "切换模型/供应商"
+// in the language of msgs.
+func (msgs Messages) UsageMissCauseModel() string {
+	return Catalog.Format(msgs.locale, "usageMissCauseModel", nil)
+}
+
+// UsageMissCauseUnknown says "其他原因"
+// in the language the app shows.
+func UsageMissCauseUnknown() string { return In(i18n.Locale()).UsageMissCauseUnknown() }
+
+// UsageMissCauseUnknown says "其他原因"
+// in the language of msgs.
+func (msgs Messages) UsageMissCauseUnknown() string {
+	return Catalog.Format(msgs.locale, "usageMissCauseUnknown", nil)
+}
+
+// UsageHeatmapTitle says "年度活动热力图（近 53 周）"
+// in the language the app shows.
+func UsageHeatmapTitle() string { return In(i18n.Locale()).UsageHeatmapTitle() }
+
+// UsageHeatmapTitle says "年度活动热力图（近 53 周）"
+// in the language of msgs.
+func (msgs Messages) UsageHeatmapTitle() string {
+	return Catalog.Format(msgs.locale, "usageHeatmapTitle", nil)
+}
+
+// UsageHeatmapNote says "热力图不受时间区间限制，仅随供应商与搜索条件联动。"
+// in the language the app shows.
+func UsageHeatmapNote() string { return In(i18n.Locale()).UsageHeatmapNote() }
+
+// UsageHeatmapNote says "热力图不受时间区间限制，仅随供应商与搜索条件联动。"
+// in the language of msgs.
+func (msgs Messages) UsageHeatmapNote() string {
+	return Catalog.Format(msgs.locale, "usageHeatmapNote", nil)
+}
+
+// UsageEmpty says "当前筛选条件下暂无用量账本记录。"
+// in the language the app shows.
+func UsageEmpty() string { return In(i18n.Locale()).UsageEmpty() }
+
+// UsageEmpty says "当前筛选条件下暂无用量账本记录。"
+// in the language of msgs.
+func (msgs Messages) UsageEmpty() string {
+	return Catalog.Format(msgs.locale, "usageEmpty", nil)
+}
