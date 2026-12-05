@@ -67,7 +67,7 @@ func (p *Plugin) buildCollapsibleSourceCard(c *ui.Context, pal theme.Palette, ms
 	})
 }
 
-func (p *Plugin) buildFinalReportCard(c *ui.Context, pal theme.Palette, msg msgBundle, t domain.TaskRecord) {
+func (p *Plugin) buildFinalReportCard(c *ui.Context, pal theme.Palette, msg msgBundle, t domain.TaskRecord, metrics domain.TaskMetrics) {
 	structured, hasStructured := domain.ExtractStructuredSummary(t.Yielded)
 	hasResultText := strings.TrimSpace(t.ResultText) != ""
 	if !hasStructured && !hasResultText && len(t.YieldWarnings) == 0 && t.Error == "" {
@@ -76,8 +76,27 @@ func (p *Plugin) buildFinalReportCard(c *ui.Context, pal theme.Palette, msg msgB
 
 	ui.Column(c.Key("subagents-report-"+t.ID)).FillWidth().Padding(theme.Space8, theme.Space10).
 		Gap(theme.Space6).Radius(pal.RBtn).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Text(c, msg.ReportTitle).FontSize(theme.FontLabel).FontWeight(theme.WeightSemibold).
-			TextColor(pal.InkMuted)
+		ui.Row(c.Key("subagents-report-hdr-" + t.ID)).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+			ui.Text(c, msg.ReportTitle).FontSize(theme.FontLabel).FontWeight(theme.WeightSemibold).
+				TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
+			if metrics.Incomplete {
+				display.Badge(c, pal, display.BadgeSpec{
+					Key:      "subagents-report-incomplete-" + t.ID,
+					Text:     msg.IncompleteReportBadge,
+					Tone:     display.BadgeWarning,
+					FontSize: theme.FontMicro,
+				})
+			}
+			if metrics.ReportCopyText != "" {
+				action.CopyButton(c, pal, action.CopySpec{
+					Key:     "subagents-report-copy-" + t.ID,
+					Label:   msg.CopyReportLabel,
+					Tooltip: msg.CopyReportLabel,
+					Text:    metrics.ReportCopyText,
+					Size:    theme.HeightXS,
+				})
+			}
+		})
 
 		// 结论优先展示。
 		conclusion := structured.Conclusion

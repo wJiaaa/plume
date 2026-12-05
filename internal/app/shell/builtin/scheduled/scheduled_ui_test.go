@@ -16,9 +16,13 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
+	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/tokens/icons"
@@ -681,4 +685,110 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
+	h := newUIHarness(t)
+	st := h.plugin.Store()
+	task, err := st.Create(domain.Task{
+		Name:            "巡检任务",
+		Prompt:          "检查回归",
+		Kind:            domain.ScheduleInterval,
+		IntervalMinutes: 15,
+		Enabled:         true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRes, err := h.plugin.RunNow(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("initial RunNow failed: %v", err)
+	}
+	sid := runRes.LastSessionID
+	h.plugin.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventTurnFinished, SessionID: sid, Outcome: "completed"})
+
+	host := schedHost{p: h.plugin}
+	if host.IsSessionRunning(sid) {
+		t.Fatal("idle session should not be considered running")
+	}
+
+	// 1. 未结束的子智能体（ChildTasks queued/running）阻塞叠跑。
+	h.app.AgentRuntime.EnsureCollabRuntime()
+	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+		ID: "ct-sub-1", ParentID: sid, ChildID: "sub-child-1", Title: "后台审阅", Status: delivery.ChildTaskRunning,
+	})
+	if !host.IsSessionRunning(sid) {
+		t.Fatal("active subagent task must mark parent session running for overlap guard")
+	}
+	h.app.AgentRuntime.ChildTasks.Complete("ct-sub-1")
+	if host.IsSessionRunning(sid) {
+		t.Fatal("completed subagent task should release overlap guard")
+	}
+
+	// 2. 运行中的一次性后台命令阻塞叠跑；monitor、dev server 与 schedule_wakeup 不阻塞。
+	bgMgr := bgjobs.NewManager(scratch.NewManager(t.TempDir()), nil, nil)
+	t.Cleanup(func() { bgMgr.CloseAll() })
+	h.app.AgentRuntime.BgJobs = bgMgr
+
+	// 2a. schedule_wakeup 唤醒定时器不阻塞。
+	wMgr := wakeups.NewManager(nil, nil)
+	t.Cleanup(func() { wMgr.Close() })
+	h.app.AgentRuntime.Wakeups = wMgr
+	_, _, _ = wMgr.ScheduleWakeup(sid, "wc-1", 3600, "check status", "poll")
+	if host.IsSessionRunning(sid) {
+		t.Fatal("schedule_wakeup must NOT block scheduled overlap guard")
+	}
+
+	// 2b. monitor 任务（KindMonitor / Standing）不阻塞。
+	monJob, err := bgMgr.Launch(bgjobs.LaunchRequest{
+		SessionID: sid,
+		Kind:      bgjobs.KindMonitor,
+		Command:   "sleep 5",
+		CWD:       t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("launch monitor job: %v", err)
+	}
+	if host.IsSessionRunning(sid) {
+		t.Fatal("monitor background job must NOT block scheduled overlap guard")
+	}
+	_ = bgMgr.Kill(monJob.ID, true)
+
+	// 2c. 一次性后台命令（KindCommand）运行中必须阻塞叠跑，结束后放行。
+	cmdJob, err := bgMgr.Launch(bgjobs.LaunchRequest{
+		SessionID: sid,
+		Kind:      bgjobs.KindCommand,
+		Command:   "sleep 5",
+		CWD:       t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("launch one-shot command job: %v", err)
+	}
+	if !host.IsSessionRunning(sid) {
+		t.Fatal("running one-shot background command must block scheduled overlap guard")
+	}
+	_ = bgMgr.Kill(cmdJob.ID, true)
+	deadline := time.Now().Add(3 * time.Second)
+	for host.IsSessionRunning(sid) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if host.IsSessionRunning(sid) {
+		t.Fatal("stopped one-shot command should release overlap guard")
+	}
+
+	// 3. 卡片「等待你的批准」状态识别与徽标展示（覆盖审批请求与 ask_user 问答请求）。
+	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+		Req:      agent.ApprovalRequest{SessionID: sid, ToolName: "ask_user", Title: "请确认发布环境"},
+		HumanReq: &workflow.HumanRequest{SessionID: sid},
+	})
+	tester := ui.NewTester(func(c *ui.Context) {
+		pal := theme.Compute(false, theme.AccentBlue, 0.6)
+		pal.Reduced = true
+		h.plugin.BuildRailPage(c, pal, locales.In("zh-Hans"), domain.RailPageID, 760, 640)
+	}, 760, 640)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	if !tester.HasText("等待你的批准") {
+		t.Fatalf("scheduled card must display waiting-for-approval badge, texts=%q", tester.Texts())
+	}
 }

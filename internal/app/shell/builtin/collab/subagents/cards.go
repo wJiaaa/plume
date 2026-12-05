@@ -71,6 +71,10 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 		}
 	}
 	waiting := meta.SessionID != "" && p.hasPendingApproval(meta.SessionID)
+	var metrics domain.TaskMetrics
+	if hasLive {
+		metrics = p.taskMetrics(liveTask, c.Now())
+	}
 
 	cardKey := "subagents-toolcard-" + req.CallID
 	if req.CallID == "" {
@@ -100,17 +104,27 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 				if meta.TaskID != "" {
 					sub += " · " + meta.TaskID
 				}
+				if hasLive {
+					if summary := domain.FormatTaskMetricsSummary(metrics, msg.en); summary != "" {
+						sub += " · " + summary
+					}
+					if metrics.Incomplete {
+						sub += " · " + msg.IncompleteReportBadge
+					}
+				}
 				ui.Text(c, sub).FontSize(theme.FontLabel).TextColor(pal.InkFaint).SingleLine()
 			})
 
 			statusLabel := msg.statusLabel(st)
 			if waiting {
 				statusLabel = msg.StatusWaitingApproval
+			} else if metrics.Reconnecting {
+				statusLabel = msg.ReconnectingLabel
 			}
 			display.Badge(c, pal, display.BadgeSpec{
 				Key:  cardKey + "-status",
 				Text: statusLabel,
-				Tone: taskStatusTone(st, waiting),
+				Tone: taskStatusTone(st, waiting || metrics.Reconnecting),
 				Dot:  true,
 			})
 

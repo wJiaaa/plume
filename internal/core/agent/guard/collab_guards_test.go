@@ -231,39 +231,48 @@ func TestPendingWaitersAwaitWatchFourStepNudgeAndReset(t *testing.T) {
 	aw := NewAwaitWatch()
 	w := &dynamicWaiters{count: 2, summary: "subagent-1, subagent-2"}
 
-	// 连续 3 次只读轮询不提醒，第 4 次触发提醒，第 5 次不重复提醒。
+	// 第 1~3 次带工具请求不提醒，第 4 次触发提醒并列出待返回子智能体。
 	for step := 1; step < AwaitPollNudgeSteps; step++ {
 		if note := aw.Observe("s1", true, w); note != "" {
 			t.Fatalf("第 %d 步不应提前触发防空转提醒，got=%q", step, note)
 		}
 	}
 	nudge := aw.Observe("s1", true, w)
-	if !strings.Contains(nudge, "2 background task(s)") || !strings.Contains(nudge, "subagent-1") {
-		t.Fatalf("第 4 步连续只读轮询应返回含任务数与摘要的提醒，got=%q", nudge)
-	}
-	if repeat := aw.Observe("s1", true, w); repeat != "" {
-		t.Fatalf("同一连续轮询周期内不应重复提醒，got=%q", repeat)
+	if !strings.Contains(nudge, "2 background task(s)") || !strings.Contains(nudge, "subagent-1") || !strings.Contains(nudge, "subagent-2") {
+		t.Fatalf("第 4 步应返回含任务数与待返回子智能体列表的提醒，got=%q", nudge)
 	}
 
-	// 出现非只读工具步重置计数，之后再连续 4 步重新触发。
+	// 不因单次触发后永久静默，也不因中间穿插非只读工具归零：第 5、6、7 步（含非只读）不提醒，第 8 步再次周期提醒。
 	if note := aw.Observe("s1", false, w); note != "" {
-		t.Fatalf("非只读步应清零且不提醒，got=%q", note)
+		t.Fatalf("第 5 步（非只读）不应触发提醒，got=%q", note)
 	}
-	for step := 1; step < AwaitPollNudgeSteps; step++ {
-		if note := aw.Observe("s1", true, w); note != "" {
-			t.Fatalf("重置后第 %d 步不应提前提醒", step)
-		}
+	if note := aw.Observe("s1", true, w); note != "" {
+		t.Fatalf("第 6 步不应触发提醒，got=%q", note)
 	}
-	if note := aw.Observe("s1", true, w); note == "" {
-		t.Fatal("重置后再次满 4 步只读轮询应再次触发防空转提醒")
+	if note := aw.Observe("s1", false, w); note != "" {
+		t.Fatalf("第 7 步（非只读）不应触发提醒，got=%q", note)
+	}
+	nudge2 := aw.Observe("s1", true, w)
+	if !strings.Contains(nudge2, "subagent-1") || !strings.Contains(nudge2, "subagent-2") {
+		t.Fatalf("第 8 步应周期性再次提醒仍在等谁，got=%q", nudge2)
 	}
 
-	// 等待者归零后清空计数且 EmptyReplyHint 返回空串。
+	// 等待者归零后清空计数且 EmptyReplyHint 返回空串；重新有等待者时从 1 重新起算。
 	w.count = 0
 	if note := aw.Observe("s1", true, w); note != "" {
 		t.Fatalf("无挂起等待者时不应提醒，got=%q", note)
 	}
 	if hint := EmptyReplyHint("s1", w); hint != "" {
 		t.Fatalf("无挂起等待者时 EmptyReplyHint 应为空，got=%q", hint)
+	}
+	w.count = 1
+	w.summary = "subagent-3"
+	for step := 1; step < AwaitPollNudgeSteps; step++ {
+		if note := aw.Observe("s1", false, w); note != "" {
+			t.Fatalf("归零重启后第 %d 步不应提前提醒，got=%q", step, note)
+		}
+	}
+	if note := aw.Observe("s1", false, w); !strings.Contains(note, "subagent-3") {
+		t.Fatalf("归零重启后第 4 步（即使全是非只读工具）应触发提醒，got=%q", note)
 	}
 }

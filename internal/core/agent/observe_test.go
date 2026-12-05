@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/diagnostics"
@@ -50,7 +51,7 @@ func (m *observeRichModel) Stream(ctx context.Context, history []llm.Message, on
 	return m.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
 }
 
-func (m *observeRichModel) StreamWithOptions(_ context.Context, _ []llm.Message, opts llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
+func (m *observeRichModel) StreamWithOptions(_ context.Context, _ []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
 	m.step++
 	names := make([]string, 0, len(opts.Tools))
 	for _, t := range opts.Tools {
@@ -58,16 +59,25 @@ func (m *observeRichModel) StreamWithOptions(_ context.Context, _ []llm.Message,
 	}
 	m.seenToolNames = append(m.seenToolNames, names)
 	if m.step == 1 {
+		if cb.OnRetry != nil {
+			cb.OnRetry(llm.RetryNotice{
+				Track: llm.FailureUpstream, Attempt: 1, MaxAttempts: 3,
+				Delay: 250 * time.Millisecond, Reason: "rate limited", Detail: "Bearer retry_secret_token_99999",
+			})
+		}
 		return llm.Message{
 			Role:     llm.RoleAssistant,
 			Provider: "anthropic",
 			Model:    "claude-test",
-			Content: []llm.Content{{
-				Type:  "tool_use",
-				ID:    "call-obs-1",
-				Name:  "echo_secret",
-				Input: json.RawMessage(`{"secret":"Bearer sk-ant-api03-verysecretvalue1234567890"}`),
-			}},
+			Content: []llm.Content{
+				{Type: "thinking", Thinking: "reasoning with Bearer think_secret_token_88888", Signature: "sig-must-not-leak"},
+				{
+					Type:  "tool_use",
+					ID:    "call-obs-1",
+					Name:  "echo_secret",
+					Input: json.RawMessage(`{"secret":"Bearer sk-ant-api03-verysecretvalue1234567890"}`),
+				},
+			},
 			Usage:      &llm.Usage{Input: 120, Output: 40, Total: 160},
 			StopReason: llm.StopToolUse,
 		}, nil
@@ -153,8 +163,9 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 		t.Fatalf("顶层会话 HasTool 判定异常")
 	}
 
-	// 主动记录后台送达轨迹并验证脱敏。
+	// 主动记录后台送达轨迹并触发一次压缩以验证 SourceCompaction 采集。
 	ag.RecordBackgroundDelivery(sess.ID, "job-1", "job finished", "Authorization: Bearer bg_secret_token_123456")
+	_, _ = ag.CompactSession(ctx, nil, sess.ID, 16_000, true, false, "", time.Time{}, nil)
 
 	obsList, err := diagStore.List(sess.ID)
 	if err != nil {
@@ -170,6 +181,8 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 			"secret_token_abcdef123456",
 			"super_secret_user_token_999",
 			"bg_secret_token_123456",
+			"retry_secret_token_99999",
+			"think_secret_token_88888",
 			"SHOULD_NOT_APPEAR_IN_OBS",
 		} {
 			if strings.Contains(joined, leak) {
@@ -179,8 +192,13 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	}
 	for _, wantSrc := range []diagnostics.Source{
 		diagnostics.SourceLifecycle,
+		diagnostics.SourceSystem,
 		diagnostics.SourceUser,
 		diagnostics.SourceRequest,
+		diagnostics.SourceThinking,
+		diagnostics.SourceAssistant,
+		diagnostics.SourceRetry,
+		diagnostics.SourceCompaction,
 		diagnostics.SourceToolCall,
 		diagnostics.SourceToolResult,
 		diagnostics.SourceNotice,
@@ -188,6 +206,17 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 		if seenSources[wantSrc] == 0 {
 			t.Fatalf("诊断轨迹缺少来源 %s，实际分布=%+v", wantSrc, seenSources)
 		}
+	}
+	// 验证 observeModelStep 已走 RecordRequest 将系统提示词、工具表与消息去重落盘至 parts 表，且可按需回读脱敏请求体。
+	if partCount := diagStore.CountParts(sess.ID); partCount == 0 {
+		t.Fatal("RecordRequest 应将 system/tools/messages 写入 parts 表")
+	}
+	reqPayload, err := diagStore.ReadRequest(sess.ID, "turn-fixed-1-s1")
+	if err != nil || reqPayload == nil || len(reqPayload.SystemPrompt) == 0 || len(reqPayload.Tools) == 0 || len(reqPayload.Messages) == 0 {
+		t.Fatalf("ReadRequest 应按需拼回完整请求体，got=%+v err=%v", reqPayload, err)
+	}
+	if strings.Contains(string(reqPayload.Messages[0]), "super_secret_user_token_999") {
+		t.Fatalf("parts 表中请求消息未脱敏：%s", string(reqPayload.Messages[0]))
 	}
 
 	// 验证子会话与侧聊独立会话均隐藏 TopLevelOnly 工具。

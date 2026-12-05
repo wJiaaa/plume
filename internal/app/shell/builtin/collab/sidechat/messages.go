@@ -77,6 +77,12 @@ func (t sideMessages) TaskStatusCancelled() string { return t.pick("已中断", 
 func (t sideMessages) CancelTaskTooltip() string {
 	return t.pick("撤回这个任务", "Withdraw this task")
 }
+func (t sideMessages) RunNowTaskTooltip() string {
+	return t.pick("立即执行", "Run now")
+}
+func (t sideMessages) RetryTaskTooltip() string {
+	return t.pick("重试或继续", "Retry or continue")
+}
 func (t sideMessages) RemoveTaskTooltip() string {
 	return t.pick("从列表移除", "Remove from list")
 }
@@ -126,6 +132,24 @@ func (t sideMessages) DispatchReportBackOffTip() string {
 func (t sideMessages) DispatchModelLabel() string { return t.pick("模型", "Model") }
 func (t sideMessages) DispatchModelInherit() string {
 	return t.pick("默认模型", "Default model")
+}
+func (t sideMessages) DispatchEffortLabel() string {
+	return t.pick("思考档位", "Thinking effort")
+}
+func (t sideMessages) DispatchEffortInherit() string {
+	return t.pick("默认档位", "Default effort")
+}
+func (t sideMessages) DispatchStatusRunning() string {
+	return t.pick("运行中", "Running")
+}
+func (t sideMessages) DispatchStatusFailed() string {
+	return t.pick("未完成", "Unfinished")
+}
+func (t sideMessages) DispatchSendToSessionPrompt(title, targetID, instruction string) string {
+	if t.en {
+		return fmt.Sprintf("Please call send_to_session to continue this task in session %q (ID: %s):\n\n%s", title, targetID, instruction)
+	}
+	return fmt.Sprintf("请调用 send_to_session 工具把以下任务发给会话「%s」（ID: %s）接着做：\n\n%s", title, targetID, instruction)
 }
 func (t sideMessages) DispatchOpenSessionTip() string {
 	return t.pick("打开目标会话", "Open session")

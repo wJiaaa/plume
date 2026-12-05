@@ -193,3 +193,48 @@ func TestCommandObserverRecordsGitChangesAndDegradesSecretsAndBinary(t *testing.
 		t.Fatalf("命令修改的文件应标 ProblemCommand 不可自动撤：%+v", plan)
 	}
 }
+
+func TestChangeLockBackgroundMutationPerCWDAndUndoBlock(t *testing.T) {
+	projA := t.TempDir()
+	projB := t.TempDir()
+	lock := NewChangeLock()
+
+	// 1. 撤销进行中禁止启动新的非只读后台命令。
+	relUndo, err := lock.BeginUndoFor(projA)
+	if err != nil {
+		t.Fatalf("BeginUndoFor(projA): %v", err)
+	}
+	if _, err := lock.BeginBackgroundMutation(projA); err != ErrUndoBusy {
+		t.Fatalf("撤销窗口期 BeginBackgroundMutation 应返回 ErrUndoBusy，got=%v", err)
+	}
+	relUndo()
+
+	// 2. projA 后台写入运行期间：拦截 projA、子目录与全局撤销，但不误拦无关 projB。
+	relBg, err := lock.BeginBackgroundMutation(projA)
+	if err != nil {
+		t.Fatalf("BeginBackgroundMutation(projA): %v", err)
+	}
+	if _, err := lock.BeginUndoFor(projA); err != ErrUndoRunning {
+		t.Fatalf("后台写入运行期间同项目撤销应返回 ErrUndoRunning，got=%v", err)
+	}
+	if _, err := lock.BeginUndoFor(filepath.Join(projA, "nested")); err != ErrUndoRunning {
+		t.Fatalf("后台写入运行期间子目录撤销应返回 ErrUndoRunning，got=%v", err)
+	}
+	if _, err := lock.BeginUndo(); err != ErrUndoRunning {
+		t.Fatalf("后台写入运行期间全局撤销应返回 ErrUndoRunning，got=%v", err)
+	}
+	relB, err := lock.BeginUndoFor(projB)
+	if err != nil {
+		t.Fatalf("无关项目 projB 不应被 projA 后台写锁误拦：%v", err)
+	}
+	relB()
+
+	// 3. 释放后幂等且立即解除 projA 撤销拦截。
+	relBg()
+	relBg()
+	relA, err := lock.BeginUndoFor(projA)
+	if err != nil {
+		t.Fatalf("后台写锁释放后 projA 撤销应恢复放行：%v", err)
+	}
+	relA()
+}

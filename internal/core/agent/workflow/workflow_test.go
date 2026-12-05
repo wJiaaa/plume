@@ -93,14 +93,14 @@ func TestAskUserValidationAndReplyChecks(t *testing.T) {
 	if err != nil || status != "" || !strings.Contains(text, "LRU") {
 		t.Fatalf("skip default failed: text=%q status=%q err=%v", text, status, err)
 	}
-	// 取消与超时必须返回 unanswered 且无错误。
-	_, _, status, err = CheckAskReply(in, AskUserReply{Declined: true})
-	if err != nil || status != "unanswered" {
-		t.Fatalf("declined expected unanswered: status=%q err=%v", status, err)
+	// 取消返回 denied（「已取消」），超时返回 unanswered（「没人回答」），两者均无错误。
+	sum, _, status, err = CheckAskReply(in, AskUserReply{Declined: true})
+	if err != nil || status != "denied" || sum != "已取消" {
+		t.Fatalf("declined expected denied/已取消: sum=%q status=%q err=%v", sum, status, err)
 	}
-	_, _, status, err = CheckAskReply(in, AskUserReply{Expired: true})
-	if err != nil || status != "unanswered" {
-		t.Fatalf("expired expected unanswered: status=%q err=%v", status, err)
+	sum, _, status, err = CheckAskReply(in, AskUserReply{Expired: true})
+	if err != nil || status != "unanswered" || sum != "没人回答" {
+		t.Fatalf("expired expected unanswered/没人回答: sum=%q status=%q err=%v", sum, status, err)
 	}
 
 	// 多选允许自定义输入。

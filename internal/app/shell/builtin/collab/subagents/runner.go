@@ -265,3 +265,38 @@ func (p *Plugin) DraftInParentComposer(c *ui.Context, parentID, text, toast stri
 		c.Invalidate()
 	}
 }
+
+func (p *Plugin) hookStoreTruncation() {
+	if p == nil || p.app == nil || p.app.Store == nil {
+		return
+	}
+	p.uiMu.Lock()
+	if p.truncHooked {
+		p.uiMu.Unlock()
+		return
+	}
+	p.truncHooked = true
+	p.uiMu.Unlock()
+
+	store := p.app.Store
+	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
+		if !p.enabled.Load() || strings.TrimSpace(sessionID) == "" {
+			return
+		}
+		reg := p.Registry()
+		if reg == nil {
+			return
+		}
+		keptCount := 0
+		var cutoffMs int64
+		if recs, err := store.Records(context.Background(), sessionID); err == nil {
+			keptCount = len(recs)
+			if keptCount > 0 {
+				cutoffMs = recs[keptCount-1].Message.Timestamp
+			}
+		}
+		if stopped := reg.StopTruncatedTasks(sessionID, removedToolCallIDs, keptCount, cutoffMs); len(stopped) > 0 {
+			p.requestRepaint()
+		}
+	})
+}

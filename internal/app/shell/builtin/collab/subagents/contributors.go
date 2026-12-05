@@ -5,6 +5,7 @@ package subagents
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -174,4 +175,94 @@ func (p *Plugin) HandleGlobalShortcut(c *ui.Context, activeSessionID string) boo
 		return true
 	}
 	return false
+}
+
+// PanelTabMeta 在当前会话存在等待审批的子智能体时点亮面板标签等待圆点。
+func (p *Plugin) PanelTabMeta(_ int, kind string, m locales.Messages) (stateplugins.PanelTabMeta, bool) {
+	if !p.enabled.Load() || kind != domain.PanelKind {
+		return stateplugins.PanelTabMeta{}, false
+	}
+	msg := bundleFor(nil, m)
+	parentID := ""
+	if p.app != nil {
+		parentID = p.app.ActiveSessionID()
+	}
+	waiting := p.waitingApprovalSummary(parentID, msg)
+	return stateplugins.PanelTabMeta{
+		Title:  msg.PanelTitle,
+		Unread: waiting != "",
+	}, true
+}
+
+// pendingApprovalDetail 返回目标子会话是否存在待审批项及其可读说明。
+func (p *Plugin) pendingApprovalDetail(sessionID string) (bool, string) {
+	sid := strings.TrimSpace(sessionID)
+	if p.app == nil || sid == "" {
+		return false, ""
+	}
+	for _, pa := range p.app.Approvals {
+		if pa != nil && pa.Req.SessionID == sid {
+			detail := strings.TrimSpace(pa.Req.Title)
+			if detail == "" {
+				detail = strings.TrimSpace(pa.Req.ToolName)
+			}
+			return true, detail
+		}
+	}
+	if p.hasPendingApproval(sid) {
+		return true, ""
+	}
+	return false, ""
+}
+
+// waitingApprovalSummary 汇总指定父会话下正在等待审批的子智能体悬停说明。
+func (p *Plugin) waitingApprovalSummary(parentID string, msg msgBundle) string {
+	reg := p.Registry()
+	if reg == nil || strings.TrimSpace(parentID) == "" {
+		return ""
+	}
+	var items []string
+	for _, t := range reg.Store().ListTasks(parentID) {
+		if !t.State.IsActive() {
+			continue
+		}
+		if waiting, detail := p.pendingApprovalDetail(t.SessionID); waiting {
+			label := "@" + t.Agent
+			if detail != "" {
+				label += " (" + detail + ")"
+			}
+			items = append(items, label)
+		}
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	return msg.StatusWaitingApproval + ": " + strings.Join(items, ", ")
+}
+
+// taskMetrics 聚合单个子任务的耗时、工具调用数、重连态与未完成回报标记。
+func (p *Plugin) taskMetrics(t domain.TaskRecord, now time.Time) domain.TaskMetrics {
+	toolCalls := 0
+	reconnecting := false
+	reconnectNote := ""
+	if p.app != nil && t.SessionID != "" {
+		if v := p.app.Views[t.SessionID]; v != nil {
+			for _, msg := range v.Messages {
+				if msg == nil {
+					continue
+				}
+				toolCalls += len(msg.ToolCalls)
+				if msg.Retry != nil {
+					reconnecting = true
+					if msg.Retry.Attempt > 0 {
+						reconnectNote = fmt.Sprintf("重试 #%d", msg.Retry.Attempt)
+					}
+				}
+			}
+		}
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return domain.ComputeTaskMetrics(t, now, toolCalls, reconnecting, reconnectNote)
 }

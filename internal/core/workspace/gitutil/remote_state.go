@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"plume/internal/infra/locales"
@@ -272,4 +273,127 @@ func upstreamDistance(ctx context.Context, root string) (upstream string, ahead,
 		return "", 0, 0
 	}
 	return up, a, b
+}
+
+// RemoteDistance 描述静默拉取后刷新得到的上游跟踪分支与领先/落后提交计数。
+type RemoteDistance struct {
+	Upstream string
+	Ahead    int
+	Behind   int
+}
+
+const (
+	defaultSilentFetchMinInterval = 60 * time.Second
+	defaultSilentFetchBaseBackoff = 30 * time.Second
+	defaultSilentFetchMaxBackoff  = 10 * time.Minute
+)
+
+type silentFetchEntry struct {
+	inFlight    bool
+	failures    int
+	nextAllowed time.Time
+}
+
+// SilentFetchTracker 按仓库根路径执行单飞节流与失败指数退避的后台静默 fetch。
+type SilentFetchTracker struct {
+	mu          sync.Mutex
+	entries     map[string]*silentFetchEntry
+	minInterval time.Duration
+	baseBackoff time.Duration
+	maxBackoff  time.Duration
+	now         func() time.Time
+	fetchFn     func(ctx context.Context, root string) error
+	distanceFn  func(ctx context.Context, root string) (string, int, int)
+}
+
+// NewSilentFetchTracker 构造带节流间隔与失败退避上限的静默 fetch 追踪器。
+func NewSilentFetchTracker(minInterval, baseBackoff, maxBackoff time.Duration) *SilentFetchTracker {
+	if minInterval <= 0 {
+		minInterval = defaultSilentFetchMinInterval
+	}
+	if baseBackoff <= 0 {
+		baseBackoff = defaultSilentFetchBaseBackoff
+	}
+	if maxBackoff < baseBackoff {
+		maxBackoff = max(defaultSilentFetchMaxBackoff, baseBackoff)
+	}
+	return &SilentFetchTracker{
+		entries:     map[string]*silentFetchEntry{},
+		minInterval: minInterval,
+		baseBackoff: baseBackoff,
+		maxBackoff:  maxBackoff,
+		now:         time.Now,
+		fetchFn:     Fetch,
+		distanceFn:  upstreamDistance,
+	}
+}
+
+// Fetch 在未处于节流/退避窗口且无同仓库在途请求时执行可取消静默 fetch，仅成功时返回最新 ahead/behind。
+func (t *SilentFetchTracker) Fetch(ctx context.Context, root string) (RemoteDistance, bool) {
+	if t == nil || strings.TrimSpace(root) == "" {
+		return RemoteDistance{}, false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return RemoteDistance{}, false
+	}
+	key := filepath.Clean(root)
+	nowFn := t.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
+	t.mu.Lock()
+	ent := t.entries[key]
+	if ent == nil {
+		ent = &silentFetchEntry{}
+		t.entries[key] = ent
+	}
+	now := nowFn()
+	if ent.inFlight || (!ent.nextAllowed.IsZero() && now.Before(ent.nextAllowed)) {
+		t.mu.Unlock()
+		return RemoteDistance{}, false
+	}
+	ent.inFlight = true
+	t.mu.Unlock()
+
+	err := t.fetchFn(ctx, key)
+	if err != nil {
+		t.mu.Lock()
+		ent.inFlight = false
+		if !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			ent.failures++
+			backoff := t.baseBackoff
+			for i := 1; i < ent.failures && backoff < t.maxBackoff; i++ {
+				backoff *= 2
+				if backoff > t.maxBackoff {
+					backoff = t.maxBackoff
+				}
+			}
+			ent.nextAllowed = nowFn().Add(backoff)
+		}
+		t.mu.Unlock()
+		return RemoteDistance{}, false
+	}
+
+	up, ahead, behind := t.distanceFn(ctx, key)
+	t.mu.Lock()
+	ent.inFlight = false
+	ent.failures = 0
+	ent.nextAllowed = nowFn().Add(t.minInterval)
+	t.mu.Unlock()
+	return RemoteDistance{Upstream: up, Ahead: ahead, Behind: behind}, true
+}
+
+var defaultSilentFetcher = NewSilentFetchTracker(
+	defaultSilentFetchMinInterval,
+	defaultSilentFetchBaseBackoff,
+	defaultSilentFetchMaxBackoff,
+)
+
+// SilentFetch 对指定仓库执行带节流与退避的可取消后台静默 fetch，失败静默返回 ok=false。
+func SilentFetch(ctx context.Context, root string) (RemoteDistance, bool) {
+	return defaultSilentFetcher.Fetch(ctx, root)
 }

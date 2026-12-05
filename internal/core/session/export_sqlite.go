@@ -2,6 +2,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,39 +35,40 @@ func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath stri
 		return err
 	}
 
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return errors.New("session: store is closed")
-	}
-	if s.drafts != nil {
-		if err := s.flushDraftLocked(ctx, sessionID); err != nil {
-			s.mu.Unlock()
-			return fmt.Errorf("session: flush draft before export: %w", err)
+	var (
+		summary  Summary
+		records  []Record
+		queue    []QueueItem
+		draftRow *rawDraftRow
+		spends   []SpendRecord
+	)
+	err := func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closed {
+			return errors.New("session: store is closed")
 		}
-	}
-	summary, _, err := s.readSummary(ctx, sessionID)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	records, err := s.Records(ctx, sessionID)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	queue, err := s.ListQueue(ctx, sessionID)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	draftRow, err := s.readRawDraftLocked(ctx, sessionID)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	spends, err := s.ListSpend(ctx, sessionID)
-	s.mu.Unlock()
+		if s.drafts != nil {
+			if ferr := s.flushDraftLocked(ctx, sessionID); ferr != nil {
+				return fmt.Errorf("session: flush draft before export: %w", ferr)
+			}
+		}
+		var rerr error
+		if summary, _, rerr = s.readSummary(ctx, sessionID); rerr != nil {
+			return rerr
+		}
+		if records, rerr = s.Records(ctx, sessionID); rerr != nil {
+			return rerr
+		}
+		if queue, rerr = s.ListQueue(ctx, sessionID); rerr != nil {
+			return rerr
+		}
+		if draftRow, rerr = s.readRawDraftLocked(ctx, sessionID); rerr != nil {
+			return rerr
+		}
+		spends, rerr = s.ListSpend(ctx, sessionID)
+		return rerr
+	}()
 	if err != nil {
 		return err
 	}
@@ -136,12 +138,15 @@ func writeSingleSessionSQLite(
 		cleanup()
 		return err
 	}
+	failOut := func(e error) error {
+		_ = out.Close()
+		cleanup()
+		return e
+	}
 
 	summaryBody, err := json.Marshal(summary)
 	if err != nil {
-		_ = out.Close()
-		cleanup()
-		return err
+		return failOut(err)
 	}
 	stmts := make([]sqlite.Statement, 0, 1+len(records)+len(queue)+len(spends)+4)
 	stmts = append(stmts, sqlite.Statement{
@@ -151,9 +156,7 @@ func writeSingleSessionSQLite(
 	for _, r := range records {
 		msgBody, merr := marshalRecordBody(r)
 		if merr != nil {
-			_ = out.Close()
-			cleanup()
-			return merr
+			return failOut(merr)
 		}
 		stmts = append(stmts, sqlite.Statement{
 			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
@@ -169,9 +172,7 @@ func writeSingleSessionSQLite(
 	for i, q := range queue {
 		qBody, qerr := json.Marshal(q)
 		if qerr != nil {
-			_ = out.Close()
-			cleanup()
-			return qerr
+			return failOut(qerr)
 		}
 		stmts = append(stmts, sqlite.Statement{
 			SQL:  "INSERT INTO queue (id, session_id, seq, body, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -198,14 +199,10 @@ func writeSingleSessionSQLite(
 	}
 
 	if _, err := out.db.Transaction(ctx, stmts); err != nil {
-		_ = out.Close()
-		cleanup()
-		return locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err)
+		return failOut(locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err))
 	}
 	if _, err := out.db.Query(ctx, "PRAGMA journal_mode = DELETE"); err != nil {
-		_ = out.Close()
-		cleanup()
-		return locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err)
+		return failOut(locales.Wrap(locales.SessionErrWriteExportDB(err.Error()), err))
 	}
 	if err := out.Close(); err != nil {
 		cleanup()
@@ -224,24 +221,19 @@ func writeSingleSessionSQLite(
 	return nil
 }
 
-// ExportMarkdown 将单个会话格式化为可读的 Markdown 文档（不含思考块，保留正文与附件名称）。
+// ExportMarkdown 将单个会话格式化为可读的 Markdown 文档（不含思考块，保留正文、附件名称及后台送达/会话来信/子智能体回报）。
 func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, error) {
 	summary, _, err := s.readSummary(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
-	messages, err := s.Messages(ctx, sessionID)
+	records, err := s.Records(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
-	title := strings.TrimSpace(summary.Title)
-	if title == "" {
-		title = locales.SessionExportUntitled()
-	}
+	title := cmp.Or(strings.TrimSpace(summary.Title), locales.SessionExportUntitled())
 	var b strings.Builder
-	b.WriteString("# ")
-	b.WriteString(title)
-	b.WriteString("\n\n")
+	b.WriteString("# " + title + "\n\n")
 	if summary.CreatedAt > 0 {
 		b.WriteString("- " + locales.SessionExportCreatedAt(time.UnixMilli(summary.CreatedAt).Format("2006-01-02 15:04:05")) + "\n")
 	}
@@ -252,16 +244,24 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 
 	// 收集全部 tool_result 的摘要（按 toolUseID 索引），导出助手消息中的工具调用摘要。
 	toolSummaries := map[string]string{}
-	for _, msg := range messages {
-		for _, part := range msg.Content {
+	for _, rec := range records {
+		for _, part := range rec.Message.Content {
 			if part.Type == "tool_result" && part.ToolUseID != "" && strings.TrimSpace(part.Summary) != "" {
 				toolSummaries[part.ToolUseID] = strings.TrimSpace(part.Summary)
 			}
 		}
 	}
 
-	for _, msg := range messages {
-		if msg.IsToolResultOnly() || msg.Synthetic {
+	for _, rec := range records {
+		msg := rec.Message
+		if msg.IsToolResultOnly() {
+			continue
+		}
+		if isExportableDeliveryRecord(rec) {
+			writeExportDeliveryBlock(&b, rec)
+			continue
+		}
+		if msg.Synthetic {
 			continue
 		}
 		text := strings.TrimSpace(msg.Text())
@@ -281,13 +281,7 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 			b.WriteString(header + "\n\n")
 		}
 		for _, img := range imgs {
-			name := img.Name
-			if name == "" {
-				name = img.Path
-			}
-			if name == "" {
-				name = locales.ChatImageAttachmentFallback()
-			}
+			name := cmp.Or(img.Name, img.Path, locales.ChatImageAttachmentFallback())
 			b.WriteString("> " + locales.SessionExportAttachment(name) + "\n\n")
 		}
 		for _, attName := range nonImgAtts {
@@ -339,4 +333,59 @@ func extractExportNonImageAttachments(msg llm.Message, text string) []string {
 		}
 	}
 	return out
+}
+
+func isExportableDeliveryRecord(rec Record) bool {
+	if rec.Delivery != nil || rec.Peer != nil {
+		return true
+	}
+	origin := strings.ToLower(strings.TrimSpace(rec.Origin))
+	return origin == "background" || origin == "subagent"
+}
+
+func writeExportDeliveryBlock(b *strings.Builder, rec Record) {
+	body := cmp.Or(strings.TrimSpace(rec.Message.Text()), strings.TrimSpace(rec.Message.DisplayText))
+	if body == "" && rec.Delivery != nil {
+		body = strings.TrimSpace(rec.Delivery.Summary)
+	}
+	if body == "" {
+		return
+	}
+	b.WriteString("### " + formatDeliveryExportHeading(rec) + "\n\n")
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if line == "" {
+			b.WriteString(">\n")
+		} else {
+			b.WriteString("> " + line + "\n")
+		}
+	}
+	b.WriteByte('\n')
+}
+
+func formatDeliveryExportHeading(rec Record) string {
+	if rec.Peer != nil {
+		if from := cmp.Or(strings.TrimSpace(rec.Peer.FromLabel), strings.TrimSpace(rec.Peer.FromSessionID)); from != "" {
+			return "后台送达 · 来自 " + from
+		}
+		return "后台送达 · 会话来信"
+	}
+	if rec.Delivery != nil {
+		prefix := "后台送达"
+		if strings.Contains(strings.ToLower(rec.Delivery.Kind), "subagent") || strings.EqualFold(strings.TrimSpace(rec.Origin), "subagent") {
+			prefix = "子智能体回报"
+		}
+		if sum := strings.TrimSpace(rec.Delivery.Summary); sum != "" {
+			prefix += " · " + sum
+		} else if kind := strings.TrimSpace(rec.Delivery.Kind); kind != "" {
+			prefix += "（" + kind + "）"
+		}
+		if st := strings.TrimSpace(rec.Delivery.Status); st != "" {
+			prefix += " [" + st + "]"
+		}
+		return prefix
+	}
+	if strings.EqualFold(strings.TrimSpace(rec.Origin), "subagent") {
+		return "子智能体回报"
+	}
+	return "后台送达"
 }

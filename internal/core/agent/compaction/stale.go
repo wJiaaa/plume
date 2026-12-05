@@ -14,6 +14,24 @@ const (
 	WithholdMinBytes = 2048
 )
 
+// OverflowState 追踪单步模型请求上下文超长时的两级恢复状态：
+//   - Stage 0：未触发；
+//   - Stage 1：已完成第 1 级强制压缩并准备重发；
+//   - Stage 2：已完成第 2 级临时收起大工具结果并重发，若重发仍失败需按 AddedWithheld 撤销。
+type OverflowState struct {
+	Stage         int
+	AddedWithheld []string
+}
+
+// Reset 在请求成功接受后清零本步超长恢复状态。
+func (s *OverflowState) Reset() {
+	if s == nil {
+		return
+	}
+	s.Stage = 0
+	s.AddedWithheld = nil
+}
+
 // ApplyWithheld 在发往模型的请求副本中，将 withheldIDs 集合内的工具结果正文替换为简短占位提示，
 // 同时完整保留所有 image 块；绝不修改磁盘原始记录。
 func ApplyWithheld(messages []llm.Message, withheldIDs []string) []llm.Message {
@@ -57,8 +75,57 @@ func ApplyWithheld(messages []llm.Message, withheldIDs []string) []llm.Message {
 	return out
 }
 
-// PickWithholdCandidates 在发生上下文超长或请求被拒时，挑选体积最大的旧工具输出作为一级临时收起候选（至多收起一半大输出）。
+// PickWithholdCandidates 在发生上下文超长或请求被拒时，挑选体积最大的旧工具输出作为临时收起候选（兼容旧调用）。
 func PickWithholdCandidates(messages []llm.Message, already []string) []string {
+	return pickWithholdRange(messages, 0, max(0, len(messages)-2), already, true)
+}
+
+// PickWithholdCandidatesSinceModel 在第 1 级强制压缩后仍超长时，挑选「同一个模型上一次成功接受请求之后进来的大工具结果」；
+// 若用户更换了模型（或此前尚无同一模型成功接受的回复），则整段 history 都纳入候选范围。
+func PickWithholdCandidatesSinceModel(messages []llm.Message, providerID, modelID string, already []string) []string {
+	startIdx := 0
+	curProvider := strings.TrimSpace(providerID)
+	curModel := strings.TrimSpace(modelID)
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if m.Role != llm.RoleAssistant || m.Synthetic {
+			continue
+		}
+		if m.StopReason == llm.StopError || m.StopReason == llm.StopAborted || strings.TrimSpace(m.ErrorMessage) != "" {
+			continue
+		}
+		if isSameAcceptedModel(m.Provider, m.Model, curProvider, curModel) {
+			startIdx = i + 1
+		} else {
+			startIdx = 0
+		}
+		break
+	}
+	return pickWithholdRange(messages, startIdx, len(messages), already, false)
+}
+
+func isSameAcceptedModel(msgProvider, msgModel, curProvider, curModel string) bool {
+	mp := strings.TrimSpace(msgProvider)
+	mm := strings.TrimSpace(msgModel)
+	if curModel == "" || mm == "" || curModel != mm {
+		return false
+	}
+	if curProvider != "" && mp != "" && curProvider != mp {
+		return false
+	}
+	return true
+}
+
+func pickWithholdRange(messages []llm.Message, startIdx, endIdx int, already []string, halfCap bool) []string {
+	if startIdx < 0 {
+		startIdx = 0
+	}
+	if endIdx > len(messages) {
+		endIdx = len(messages)
+	}
+	if startIdx >= endIdx {
+		return nil
+	}
 	existing := make(map[string]bool, len(already))
 	for _, id := range already {
 		existing[id] = true
@@ -68,9 +135,7 @@ func PickWithholdCandidates(messages []llm.Message, already []string) []string {
 		size int
 	}
 	var cands []cand
-	// 避开最后 2 条消息，优先收起较早的大段输出。
-	limit := max(0, len(messages)-2)
-	for i := 0; i < limit; i++ {
+	for i := startIdx; i < endIdx; i++ {
 		if !messages[i].IsToolResultOnly() {
 			continue
 		}
@@ -84,15 +149,36 @@ func PickWithholdCandidates(messages []llm.Message, already []string) []string {
 		return nil
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].size > cands[j].size })
-	take := max(1, (len(cands)+1)/2)
-	if take > 8 {
-		take = 8
+	take := len(cands)
+	if halfCap {
+		take = max(1, (len(cands)+1)/2)
+		if take > 8 {
+			take = 8
+		}
 	}
 	added := make([]string, 0, take)
 	for i := 0; i < take; i++ {
 		added = append(added, cands[i].id)
 	}
 	return added
+}
+
+// RemoveWithheld 从现有收起列表中撤销指定 ID（用于第 2 级收起后重发仍失败时的安全回滚）。
+func RemoveWithheld(cur, remove []string) []string {
+	if len(cur) == 0 || len(remove) == 0 {
+		return cur
+	}
+	drop := make(map[string]bool, len(remove))
+	for _, id := range remove {
+		drop[id] = true
+	}
+	var out []string
+	for _, id := range cur {
+		if !drop[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // IsContextOverflowError 识别常见 LLM 供应商返回的上下文窗口超长 / 请求体过大错误。

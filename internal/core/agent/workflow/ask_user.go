@@ -109,13 +109,13 @@ func ValidateAskUserInput(in AskUserInput) (AskUserInput, error) {
 }
 
 // CheckAskReply 对前端传回的 ask_user 答复做后端二次校验，返回摘要、回传给模型的正文、工具状态与错误。
-// 取消（Declined）与超时（Expired）返回 status="unanswered" 且不标 IsError。
+// 取消（Declined）返回 status="denied"（「已取消」），超时（Expired）返回 status="unanswered"（「没人回答」），两者均不标 IsError。
 func CheckAskReply(in AskUserInput, reply AskUserReply) (summary, resultText, status string, err error) {
 	if reply.Expired {
-		return "问题超时未回答", "The user did not answer within 30 minutes (expired). Proceed with a sensible default or pause and explain what is needed.", "unanswered", nil
+		return "没人回答", "The user did not answer within 30 minutes (expired). Proceed with a sensible default or pause and explain what is needed.", "unanswered", nil
 	}
 	if reply.Declined {
-		return "用户未作答", "The user dismissed the question without answering.", "unanswered", nil
+		return "已取消", "The user dismissed the question without answering.", "denied", nil
 	}
 	if reply.Skipped {
 		if !in.AllowSkip {

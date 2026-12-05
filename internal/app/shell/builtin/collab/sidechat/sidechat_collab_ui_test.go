@@ -11,7 +11,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -76,32 +78,26 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 		t.Fatalf("expected 1 ChildTask enqueued, got %+v", tasks)
 	}
 
-	// 去向 2：直接列出的已开会话「交给「兄弟 API 会话」接着做」+ 点击收束过程行跳转 OpenSession。
-	activeReq = makeReq("c-exist", "任务二：交给兄弟", "请同步检查兄弟分支的接口")
-	tester.Frame()
-	if err := tester.Click("交给「" + h.peer.Title + "」接着做"); err != nil {
-		t.Fatalf("click continue in peer row failed: %v", err)
-	}
-	tester.Frame()
-	if recs := h.app.AgentRuntime.LetterLedger.ListForSession(h.peer.ID); len(recs) != 1 {
-		t.Fatalf("expected 1 letter queued to peer, got %+v", recs)
-	}
-	if err := tester.Click("打开目标会话: " + h.peer.Title); err != nil {
-		t.Fatalf("click jump to existing peer failed: %v", err)
-	}
-	if len(h.host.opened) == 0 || h.host.opened[len(h.host.opened)-1] != h.peer.ID {
-		t.Fatalf("expected OpenSession(%s), got %v", h.peer.ID, h.host.opened)
-	}
-
-	// 去向 3：开新会话（行尾内联模型选择器 + 直接点击行启动 + 收束为单行可跳转过程行）。
+	// 去向 3：先开新会话（验证无关兄弟会话 h.peer 不会出现在「接着做」中；验证模型 + 思考档位透传 + 运行态/失败态单行）。
 	activeReq = makeReq("c-new", "任务三：开新会话", "另起独立会话完成重构")
 	tester.Frame()
+	if tester.HasText("交给「" + h.peer.Title + "」接着做") {
+		t.Fatalf("非本侧边聊天打开的会话不应出现在接着做列表中，texts=%q", tester.Texts())
+	}
 	if err := tester.Click("默认模型"); err != nil {
 		t.Fatalf("click inline model select failed: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("GPT-5"); err != nil {
 		t.Fatalf("pick GPT-5 model failed: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("默认档位"); err != nil {
+		t.Fatalf("click inline thinking effort select failed: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("高"); err != nil {
+		t.Fatalf("pick high thinking effort failed: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("开新会话"); err != nil {
@@ -118,14 +114,58 @@ func TestDispatchCardFourDestinationsAndOpenSessionJump(t *testing.T) {
 			break
 		}
 	}
-	if spawned.ID == "" || spawned.Model != "gpt-5" || spawned.SpawnedFromMeta == nil || !spawned.SpawnedFromMeta.ReportBack || spawned.SpawnedFromMeta.CallIn != sideID {
+	if spawned.ID == "" || spawned.Model != "gpt-5" || spawned.ThinkingEffort != "high" || spawned.SpawnedFromMeta == nil || !spawned.SpawnedFromMeta.ReportBack || spawned.SpawnedFromMeta.CallIn != sideID {
 		t.Fatalf("unexpected spawned session metadata: %+v", spawned)
+	}
+	// 运行中单行展示「运行中」并支持跳转；失败/未完成态展示标红错误状态。
+	h.app.Views[spawned.ID].Cancel = func() {}
+	tester.Frame()
+	if !tester.HasText("运行中") {
+		t.Fatalf("running spawned session row should display running status, texts=%q", tester.Texts())
+	}
+	h.app.Views[spawned.ID].Cancel = nil
+	h.app.Views[spawned.ID].Messages = append(h.app.Views[spawned.ID].Messages, &state.ChatMessage{Failed: "上游超时"})
+	tester.Frame()
+	if !tester.HasText("未完成 · 上游超时") {
+		t.Fatalf("failed spawned session row should display error state, texts=%q", tester.Texts())
 	}
 	if err := tester.Click("打开目标会话: 任务三：开新会话"); err != nil {
 		t.Fatalf("click jump to spawned session failed: %v", err)
 	}
 	if h.host.opened[len(h.host.opened)-1] != spawned.ID {
 		t.Fatalf("expected OpenSession(%s), got %v", spawned.ID, h.host.opened)
+	}
+
+	// 去向 2：仅由本侧边聊天打开且未归档的 spawned 会话出现在「交给『X』接着做」；点击后向侧边聊天发消息触发 send_to_session（不绕过直发 PeerLetter）。
+	activeReq = makeReq("c-exist", "任务二：交给派生会话", "请同步检查派生分支的接口")
+	tester.Frame()
+	if err := tester.Click("交给「" + spawned.Title + "」接着做"); err != nil {
+		t.Fatalf("click continue in spawned session row failed: %v", err)
+	}
+	tester.Frame()
+	if recs := h.app.AgentRuntime.LetterLedger.ListForSession(spawned.ID); len(recs) != 0 {
+		t.Fatalf("should NOT bypass side-chat with direct PeerLetter, got %+v", recs)
+	}
+	if len(h.sent) == 0 || h.sent[len(h.sent)-1].SessionID != sideID || !strings.Contains(h.sent[len(h.sent)-1].Text, "send_to_session") || !strings.Contains(h.sent[len(h.sent)-1].Text, spawned.ID) {
+		t.Fatalf("expected message sent to side-chat triggering send_to_session, got %+v", h.sent)
+	}
+	if err := tester.Click("打开目标会话: " + spawned.Title); err != nil {
+		t.Fatalf("click jump to existing spawned session failed: %v", err)
+	}
+	if len(h.host.opened) == 0 || h.host.opened[len(h.host.opened)-1] != spawned.ID {
+		t.Fatalf("expected OpenSession(%s), got %v", spawned.ID, h.host.opened)
+	}
+	// 归档后不再出现在「接着做」列表。
+	_, _ = h.store.SetArchived(context.Background(), spawned.ID, true)
+	for i := range h.app.Sessions {
+		if h.app.Sessions[i].ID == spawned.ID {
+			h.app.Sessions[i].Archived = true
+		}
+	}
+	activeReq = makeReq("c-archived-check", "任务二B：检查归档过滤", "不应列出已归档会话")
+	tester.Frame()
+	if tester.HasText("交给「" + spawned.Title + "」接着做") {
+		t.Fatalf("已归档会话不应出现在接着做列表中，texts=%q", tester.Texts())
 	}
 
 	// 去向 4：在这里做。
@@ -277,5 +317,113 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 	})
 	if rem := h.plugin.Bindings().TabsForParent(h.parent.ID); len(rem) != 0 {
 		t.Fatalf("archiving parent session should forget all side-chat bindings, got %+v", rem)
+	}
+}
+
+func TestTaskStripHoverActionsAndParentTruncationCancelsInFlight(t *testing.T) {
+	h := newSideChatHarness(t)
+	mZH := locales.In("zh-Hans")
+	tab, sideID, err := h.plugin.openNewSidePanelTab(nil, h.parent.ID, sideMessages{en: false})
+	if err != nil || tab == nil || sideID == "" {
+		t.Fatalf("openNewSidePanelTab: %v", err)
+	}
+	var runNowCalled string
+	h.app.Bus.SendQueueItemNow = func(_ *state.SessionView, itemID string) {
+		runNowCalled = itemID
+	}
+
+	// 1. 排队态悬停动作：立即执行 + 撤回回填侧边聊天输入框 + 移除。
+	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+		ID: "ct-run", ParentID: h.parent.ID, ChildID: sideID, Title: "立即执行任务", Instruction: "马上跑", Status: delivery.ChildTaskQueued,
+	})
+	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+		ID: "ct-wd", ParentID: h.parent.ID, ChildID: sideID, Title: "撤回任务", Instruction: "需要回填的文案", Status: delivery.ChildTaskQueued,
+	})
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
+		p.Reduced = true
+		h.plugin.BuildPanelBody(c, p, mZH, stateplugins.PanelBodyReq{
+			TabID: tab.Id, Kind: sidechatdomain.PanelKind, SessionID: h.parent.ID, PanelW: 360, PanelH: 520, Shown: true,
+		})
+	}, 360, 520)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	if err := tester.Click("立即执行"); err != nil {
+		t.Fatalf("click run now failed: %v", err)
+	}
+	tester.Frame()
+	if runNowCalled != "ct-run" {
+		t.Fatalf("expected SendQueueItemNow(ct-run), got %q", runNowCalled)
+	}
+	if tk, ok := h.app.AgentRuntime.ChildTasks.Get("ct-run"); !ok || tk.Status != delivery.ChildTaskRunning {
+		t.Fatalf("expected ct-run running, got %+v", tk)
+	}
+
+	if err := tester.Click("撤回这个任务"); err != nil {
+		t.Fatalf("click withdraw failed: %v", err)
+	}
+	tester.Frame()
+	if tk, ok := h.app.AgentRuntime.ChildTasks.Get("ct-wd"); !ok || tk.Status != delivery.ChildTaskCancelled {
+		t.Fatalf("expected ct-wd cancelled, got %+v", tk)
+	}
+	cp := h.plugin.childPane.Lookup(sideChatPaneID(tab.Id))
+	if cp == nil || cp.Composer.Input != "需要回填的文案" {
+		t.Fatalf("withdraw must refill side-chat composer input, got cp=%+v", cp)
+	}
+
+	// 2. 失败/中断态悬停动作：重试或继续 + 移除。
+	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+		ID: "ct-fail", ParentID: h.parent.ID, ChildID: sideID, Title: "失败任务", Instruction: "重新运行构建", Status: delivery.ChildTaskFailed, Error: "exit 1",
+	})
+	tester.Frame()
+	if err := tester.Click("重试或继续"); err != nil {
+		t.Fatalf("click retry failed: %v", err)
+	}
+	tester.Frame()
+	allAfterRetry := h.app.AgentRuntime.ChildTasks.ListForChild(sideID)
+	foundRetry := false
+	for _, tk := range allAfterRetry {
+		if tk.ID != "ct-fail" && tk.Status == delivery.ChildTaskQueued && tk.Instruction == "重新运行构建" {
+			foundRetry = true
+		}
+	}
+	if !foundRetry {
+		t.Fatalf("retry should enqueue a fresh queued task, got %+v", allAfterRetry)
+	}
+	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+		ID: "ct-stop", ParentID: h.parent.ID, ChildID: sideID, Title: "中断任务", Instruction: "继续检查", Status: delivery.ChildTaskCancelled, CancelledBy: "parent_stop",
+	})
+	tester.Frame()
+	if !tester.HasText("中断任务") {
+		t.Fatalf("parent_stop cancelled task should show in strip, texts=%q", tester.Texts())
+	}
+	if err := tester.Click("从列表移除"); err != nil {
+		t.Fatalf("click remove failed: %v", err)
+	}
+	tester.Frame()
+
+	// 3. 主会话截断（TruncateFrom）主动取消/移除主会话在途侧边聊天任务。
+	_, _ = h.store.AppendRecord(context.Background(), h.parent.ID, session.Record{
+		Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "turn 1"}}},
+	})
+	_, _ = h.store.AppendRecord(context.Background(), h.parent.ID, session.Record{
+		Message: llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "turn 2"}}},
+	})
+	qInFlight, err := (&appParentController{plugin: h.plugin}).EnqueueFromChild(context.Background(), h.parent.ID, sideID, "截断待消任务", "不应继续执行")
+	if err != nil {
+		t.Fatalf("EnqueueFromChild: %v", err)
+	}
+	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+		ID: qInFlight.ID, ParentID: h.parent.ID, ChildID: sideID, Title: "截断待消任务", Instruction: "不应继续执行", Status: delivery.ChildTaskQueued,
+	})
+	if _, err := h.store.TruncateFrom(context.Background(), h.parent.ID, 1); err != nil {
+		t.Fatalf("TruncateFrom: %v", err)
+	}
+	if tk, ok := h.app.AgentRuntime.ChildTasks.Get(qInFlight.ID); !ok || tk.Status != delivery.ChildTaskCancelled || tk.CancelledBy != "parent_truncated" {
+		t.Fatalf("parent TruncateFrom must cancel in-flight side-chat task, got %+v", tk)
+	}
+	if len(h.app.Views[h.parent.ID].Queue) != 0 {
+		t.Fatalf("parent TruncateFrom must clear side-chat queued items, got %+v", h.app.Views[h.parent.ID].Queue)
 	}
 }

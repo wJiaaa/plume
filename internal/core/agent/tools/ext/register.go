@@ -2,6 +2,7 @@
 package ext
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,6 +68,77 @@ func RegisterResources(
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// SessionResourceSummary 供上层在不直接依赖 internal/core/workspace/resources 的前提下注册 session:// 处理器。
+type SessionResourceSummary struct {
+	ID        string
+	Title     string
+	ParentID  string
+	Archived  bool
+	UpdatedAt int64
+}
+
+// RegisterSessionResources 向 Agent 的资源路由器注册内置只读 session:// 处理器，避免 L3 壳层直接引入 workspace/resources。
+func RegisterSessionResources(
+	a *agent.Agent,
+	listFn func(context.Context) ([]SessionResourceSummary, error),
+	loadFn func(context.Context, string) ([]llm.Message, error),
+) error {
+	if a == nil || a.ResourceRouter() == nil {
+		return nil
+	}
+	provider := &resources.SessionProviderFunc{
+		ListSessionsFn: func(ctx context.Context) ([]resources.SessionSummary, error) {
+			if listFn == nil {
+				return nil, nil
+			}
+			list, err := listFn(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]resources.SessionSummary, 0, len(list))
+			for _, it := range list {
+				out = append(out, resources.SessionSummary{
+					ID: it.ID, Title: it.Title, ParentID: it.ParentID,
+					Archived: it.Archived, UpdatedAt: it.UpdatedAt,
+				})
+			}
+			return out, nil
+		},
+		LoadTranscriptFn: func(ctx context.Context, sessionID string) ([]resources.TranscriptMessage, error) {
+			if loadFn == nil {
+				return nil, resources.ErrNotFound
+			}
+			msgs, err := loadFn(ctx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]resources.TranscriptMessage, 0, len(msgs))
+			for _, m := range msgs {
+				if m.IsToolResultOnly() {
+					continue
+				}
+				tm := resources.TranscriptMessage{Text: m.Text(), Synthetic: m.Synthetic}
+				switch m.Role {
+				case llm.RoleUser:
+					tm.Role = resources.RoleUser
+				case llm.RoleAssistant:
+					tm.Role = resources.RoleAssistant
+					for _, c := range m.Content {
+						if c.Type == "tool_use" && strings.TrimSpace(c.Name) != "" {
+							tm.ToolNames = append(tm.ToolNames, c.Name)
+						}
+					}
+				default:
+					continue
+				}
+				out = append(out, tm)
+			}
+			return out, nil
+		},
+	}
+	return resources.RegisterSessionProvider(a.ResourceRouter(), provider)
 }
 
 // SyncMCPToolsToRegistry 将当前 MCP 连接池中的全部活跃工具原子同步为直曝 agent.Tool，

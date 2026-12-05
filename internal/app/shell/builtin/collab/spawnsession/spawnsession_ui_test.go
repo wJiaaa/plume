@@ -507,6 +507,89 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	}
 }
 
+func TestSpawnCardCollapseExpandAndStartedShimmerFailedStates(t *testing.T) {
+	h := newUITestHarness(t, "")
+	m := locales.In("zh-Hans")
+
+	pendingDet, _ := json.Marshal(domain.SpawnToolDetails{
+		ProposalID: "call-collapse-1", Initiation: domain.InitiationOwnInitiative,
+		Title: "独立排查内存泄漏", Summary: "拉起独立会话定位内存曲线异常",
+		Prompt: "profile memory", OriginSessionID: h.origin.ID,
+		CreatedAt: h.plugin.Service().Now().UnixMilli(), Status: string(domain.ProposalPending),
+	})
+	pendingReq := stateplugins.ToolCardReq{
+		SessionID: h.origin.ID, CallID: "call-collapse-1", ToolName: domain.ToolSpawnSession,
+		Input:   json.RawMessage(`{"initiation":"own_initiative","title":"独立排查内存泄漏","prompt":"profile memory"}`),
+		Details: pendingDet, Done: true,
+	}
+
+	// 已开启会话：先后测试运行中扫光态与失败标红态。
+	startedChild, err := h.app.Store.CreateWithOptions(context.Background(), session.CreateOptions{
+		CWD: h.origin.CWD, Title: "已启动排查会话",
+		SpawnedFrom: &session.SpawnedFromInfo{SessionID: h.origin.ID, ToolCallID: "call-started-1", ReportBack: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.Sessions = append(h.app.Sessions, startedChild)
+	h.app.Views[startedChild.ID] = &state.SessionView{Id: startedChild.ID, Cancel: func() {}}
+	startedDet, _ := json.Marshal(domain.SpawnToolDetails{
+		ProposalID: "call-started-1", Initiation: domain.InitiationOwnInitiative,
+		Title: startedChild.Title, Prompt: "check leak", OriginSessionID: h.origin.ID,
+		StartedSessionID: startedChild.ID, Status: string(domain.ProposalStarted),
+	})
+	startedReq := stateplugins.ToolCardReq{
+		SessionID: h.origin.ID, CallID: "call-started-1", ToolName: domain.ToolSpawnSession,
+		Details: startedDet, Done: true,
+	}
+
+	reduced := false
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+		p.Reduced = reduced
+		ui.Column(c.Key("collapse-root")).Fill().Padding(12).Gap(10).Background(p.Shell).Children(func() {
+			h.plugin.BuildToolCard(c, p, m, pendingReq)
+			h.plugin.BuildToolCard(c, p, m, startedReq)
+		})
+	}, 640, 420)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	// 1. 建议卡初始展开包含摘要与「收起」按钮，点击「收起」仅保留标题行与「展开」（且未触发忽略）。
+	if !tester.HasText("拉起独立会话定位内存曲线异常") || !tester.HasText("收起") {
+		t.Fatalf("expected expanded pending card with collapse button, texts=%q", tester.Texts())
+	}
+	if err := tester.Click("收起"); err != nil {
+		t.Fatalf("click collapse button failed: %v", err)
+	}
+	tester.Frame()
+	if tester.HasText("拉起独立会话定位内存曲线异常") || !tester.HasText("独立排查内存泄漏") || !tester.HasText("展开") {
+		t.Fatalf("collapsed card must keep title & expand button while hiding body, texts=%q", tester.Texts())
+	}
+	if h.plugin.Service().Dismissed().Has("call-collapse-1") {
+		t.Fatal("local collapse must NOT dismiss the proposal")
+	}
+	if err := tester.Click("展开"); err != nil {
+		t.Fatalf("click expand button failed: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("拉起独立会话定位内存曲线异常") {
+		t.Fatalf("expanded card should restore summary body, texts=%q", tester.Texts())
+	}
+
+	// 2. 已开启单行：运行中（含非减弱动效扫光路径）展示「运行中」；失败态标红并展示「失败」。
+	if !tester.HasText("运行中") {
+		t.Fatalf("running started row should display running status, texts=%q", tester.Texts())
+	}
+	reduced = true
+	h.app.Views[startedChild.ID].Cancel = nil
+	h.app.Views[startedChild.ID].Messages = append(h.app.Views[startedChild.ID].Messages, &state.ChatMessage{Failed: "连接断开"})
+	tester.Frame()
+	if !tester.HasText("失败") {
+		t.Fatalf("failed started row should display failed badge, texts=%q", tester.Texts())
+	}
+}
+
 func initTempGitRepoUI(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

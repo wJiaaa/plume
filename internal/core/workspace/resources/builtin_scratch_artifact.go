@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 
 	"plume/internal/core/workspace"
@@ -76,6 +77,17 @@ func (h *scratchHandler) Locate(_ context.Context, parsed ParsedURL, scope Scope
 		return "", ErrNotFound
 	}
 	return h.mgr.ResolveSafePath(scope.SessionID, parsed.Path)
+}
+
+// LocateRoot 返回当前会话 scratch:// 根目录的真实磁盘路径，供 glob/grep 检索整个临时目录树。
+func (h *scratchHandler) LocateRoot(scope Scope) (string, error) {
+	if h.mgr != nil && strings.TrimSpace(scope.SessionID) != "" {
+		return h.mgr.SessionDir(scope.SessionID)
+	}
+	if dir := strings.TrimSpace(scope.ScratchDir); dir != "" {
+		return dir, nil
+	}
+	return "", ErrNotFound
 }
 
 func (h *scratchHandler) Resolve(_ context.Context, parsed ParsedURL, scope Scope) (Resource, error) {

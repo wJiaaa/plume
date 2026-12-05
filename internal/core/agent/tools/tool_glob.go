@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -16,9 +15,11 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
+	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/gitutil"
+	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
 )
 
@@ -44,7 +45,7 @@ func (globTool) Definition() llm.ToolDefinition {
 			"type": "object",
 			"properties": map[string]any{
 				"pattern":     map[string]any{"type": "string", "description": "通配模式，如 **/*.{go,ts} 或 src/*.go"},
-				"path":        map[string]any{"type": "string", "description": "搜索根目录（默认当前工作目录，支持 scratch://）"},
+				"path":        map[string]any{"type": "string", "description": "搜索根目录（默认当前工作目录，支持所有已注册 scheme:// 资源协议）"},
 				"limit":       map[string]any{"type": "integer", "description": "最多返回文件数（默认并上限 500）"},
 				"description": map[string]any{"type": "string", "description": "可选简短说明"},
 			},
@@ -68,16 +69,64 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		limit = globDefaultLimit
 	}
 
-	baseArg, err := resolveScratchURI(tc, args.Path)
-	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
+	rawPath, rawPat := args.Path, args.Pattern
+	if tc != nil && tc.Resources != nil {
+		if pOut, patOut, ok := resources.SplitGlobURI(tc.Resources, rawPath, rawPat); ok {
+			rawPath, rawPat = pOut, patOut
+		}
 	}
-	// 剥离 ./ 并把绝对路径模式中的非通配目录前缀拆为搜索根。
-	effectivePath, effectivePat := locateGlobPattern(baseArg, args.Pattern)
+	var resTarget resources.SearchTarget
+	usedResource := false
+	if tc != nil && tc.Resources != nil && strings.TrimSpace(rawPath) != "" {
+		scratchDir := ""
+		if len(tc.Scope.ScratchDirs) > 0 {
+			scratchDir = tc.Scope.ScratchDirs[0]
+		}
+		tgt, handled, rerr := tc.Resources.ResolveSearchTarget(ctx, rawPath, resources.Scope{SessionID: tc.SessionID, ScratchDir: scratchDir}, false)
+		if rerr != nil {
+			return agent.ToolOutput{Content: rerr.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
+		}
+		if handled {
+			usedResource = true
+			resTarget = tgt
+		}
+	}
 
-	root, denied := checkReadApproval(ctx, tc, "glob", effectivePath)
-	if denied != nil {
-		return *denied
+	var effectivePath, effectivePat, root string
+	if usedResource {
+		effectivePat = strings.TrimLeft(filepath.ToSlash(strings.TrimSpace(rawPat)), "./")
+		if effectivePat == "" {
+			effectivePat = "*"
+		}
+		re, err := toolsruntime.GlobToRegexp(effectivePat)
+		if err != nil {
+			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
+		}
+		if resTarget.Virtual {
+			matched, total := resources.MatchVirtualGlob(resTarget, re, effectivePat, limit)
+			if len(matched) == 0 {
+				return agent.ToolOutput{Content: "未找到匹配的文件。", Summary: locales.ToolSummaryGlobMatches(args.Pattern, 0)}
+			}
+			out := strings.Join(matched, "\n")
+			if total > len(matched) {
+				out += fmt.Sprintf("\n\n…（共匹配 %d 个资源，已显示前 %d 个）", total, len(matched))
+			}
+			return agent.ToolOutput{Content: out, Summary: locales.ToolSummaryGlobMatches(args.Pattern, len(matched))}
+		}
+		root = resTarget.LocalPath
+		effectivePath = rawPath
+	} else {
+		baseArg, err := resolveScratchURI(tc, rawPath)
+		if err != nil {
+			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
+		}
+		// 剥离 ./ 并把绝对路径模式中的非通配目录前缀拆为搜索根。
+		effectivePath, effectivePat = locateGlobPattern(baseArg, rawPat)
+		var denied *agent.ToolOutput
+		root, denied = checkReadApproval(ctx, tc, "glob", effectivePath)
+		if denied != nil {
+			return *denied
+		}
 	}
 	info, err := os.Stat(root)
 	if err != nil {
@@ -87,7 +136,7 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		return agent.ToolOutput{Content: fmt.Sprintf("路径不是目录：%s", workspace.DisplayPath(tc.Scope.CWD, root)), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
 	}
 
-	re, err := globToRegexp(effectivePat)
+	re, err := toolsruntime.GlobToRegexp(effectivePat)
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
 	}
@@ -96,26 +145,29 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	explicitSubdir := strings.TrimSpace(effectivePath) != "" && workspace.Canonical(root) != workspace.Canonical(tc.Scope.CWD)
 	usedGit := false
 	var absCandidates []string
+	scratchDirs := tc.Scope.ScratchDirs
+	if usedResource && resTarget.LocalPath != "" {
+		scratchDirs = append(append([]string(nil), scratchDirs...), resTarget.LocalPath)
+	}
 
 	// 若未显式点名被忽略的目录，优先使用隔离 git ls-files（遵循 .gitignore 且覆盖已跟踪隐藏文件）。
-	if !(explicitSubdir && defaultSkipDirs[filepath.Base(root)]) {
+	if !usedResource && !(explicitSubdir && defaultSkipDirs[filepath.Base(root)]) {
 		if gitFiles, ok := listGitFilesIsolated(ctx, root); ok {
 			usedGit = true
 			if len(gitFiles) > 0 {
 				absCandidates = gitFiles
 			} else if explicitSubdir {
-				// 显式点名的目录可能整体被 .gitignore 忽略导致 git ls-files 为空，自动回落直接遍历。
 				usedGit = false
 			}
 		}
 	}
 	if !usedGit {
-		absCandidates = walkFilesFallback(ctx, root, tc.Scope.DataDir, tc.Scope.ScratchDirs, wantHidden, explicitSubdir)
+		absCandidates = walkFilesFallback(ctx, root, tc.Scope.DataDir, scratchDirs, wantHidden, explicitSubdir)
 	}
 
 	var matched []string
 	for _, abs := range absCandidates {
-		if workspace.IsSecretPath(abs) || (workspace.IsDataDirPath(tc.Scope.DataDir, abs) && !workspace.IsScratchPath(tc.Scope.ScratchDirs, abs)) {
+		if workspace.IsSecretPath(abs) || (workspace.IsDataDirPath(tc.Scope.DataDir, abs) && !workspace.IsScratchPath(scratchDirs, abs)) {
 			continue
 		}
 		rel, err := filepath.Rel(root, abs)
@@ -155,13 +207,21 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if len(sortSlice) > limit {
 		sortSlice = sortSlice[:limit]
 	}
-	// 统一转换为相对工作区 cwd 路径（工作区外保留绝对路径），确保返回路径可直接传给 read。
 	displayList := make([]string, len(sortSlice))
 	for i, abs := range sortSlice {
-		displayList[i] = filepath.ToSlash(workspace.DisplayPath(tc.Scope.CWD, abs))
+		if usedResource {
+			displayList[i] = resTarget.FormatLocalURI(abs)
+		} else {
+			displayList[i] = filepath.ToSlash(workspace.DisplayPath(tc.Scope.CWD, abs))
+		}
 	}
 
-	out := formatGlobByDirectory(displayList)
+	var out string
+	if usedResource {
+		out = strings.Join(displayList, "\n")
+	} else {
+		out = toolsruntime.FormatGlobByDirectory(displayList)
+	}
 	if total > len(displayList) {
 		out += fmt.Sprintf("\n\n…（共匹配 %d 个文件，已显示最近修改的前 %d 个）", total, len(displayList))
 	}
@@ -287,92 +347,4 @@ func statMtimesConcurrent(paths []string) map[string]int64 {
 	}
 	wg.Wait()
 	return res
-}
-
-// formatGlobByDirectory 对同目录 ≥2 个文件折叠为 dir/\n  file1\n  file2，单文件目录保留完整路径 dir/file 兼容读取与断言。
-func formatGlobByDirectory(paths []string) string {
-	dirCounts := map[string]int{}
-	for _, p := range paths {
-		d := filepath.ToSlash(filepath.Dir(p))
-		if d != "." && d != "/" {
-			dirCounts[d]++
-		}
-	}
-	var lines []string
-	emittedDir := map[string]bool{}
-	for _, p := range paths {
-		d := filepath.ToSlash(filepath.Dir(p))
-		if d == "." || d == "/" || dirCounts[d] < 2 {
-			lines = append(lines, p)
-			continue
-		}
-		if emittedDir[d] {
-			continue
-		}
-		emittedDir[d] = true
-		lines = append(lines, d+"/")
-		for _, q := range paths {
-			if filepath.ToSlash(filepath.Dir(q)) == d {
-				lines = append(lines, "  "+filepath.Base(q))
-			}
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-// globToRegexp 将通配模式（支持 *、?、**、{a,b}、[abc]、[!x]）编译为正则表达式。
-func globToRegexp(pattern string) (*regexp.Regexp, error) {
-	pat := filepath.ToSlash(strings.TrimSpace(pattern))
-	var b strings.Builder
-	b.WriteString("^")
-	for i := 0; i < len(pat); i++ {
-		switch pat[i] {
-		case '*':
-			if i+1 < len(pat) && pat[i+1] == '*' {
-				if i+2 < len(pat) && pat[i+2] == '/' {
-					b.WriteString("(?:.*/)?")
-					i += 2
-				} else {
-					b.WriteString(".*")
-					i++
-				}
-			} else {
-				b.WriteString("[^/]*")
-			}
-		case '?':
-			b.WriteString("[^/]")
-		case '{':
-			end := strings.IndexByte(pat[i+1:], '}')
-			if end > 0 {
-				alts := strings.Split(pat[i+1:i+1+end], ",")
-				b.WriteString("(?:")
-				for k, alt := range alts {
-					if k > 0 {
-						b.WriteByte('|')
-					}
-					b.WriteString(regexp.QuoteMeta(alt))
-				}
-				b.WriteByte(')')
-				i += end + 1
-			} else {
-				b.WriteString(regexp.QuoteMeta("{"))
-			}
-		case '[':
-			end := strings.IndexByte(pat[i+1:], ']')
-			if end > 0 {
-				cls := pat[i+1 : i+1+end]
-				if strings.HasPrefix(cls, "!") {
-					cls = "^" + cls[1:]
-				}
-				b.WriteString("[" + cls + "]")
-				i += end + 1
-			} else {
-				b.WriteString(regexp.QuoteMeta("["))
-			}
-		default:
-			b.WriteString(regexp.QuoteMeta(pat[i : i+1]))
-		}
-	}
-	b.WriteString("$")
-	return regexp.Compile(b.String())
 }

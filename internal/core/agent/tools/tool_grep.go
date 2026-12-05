@@ -1,4 +1,4 @@
-// tool_grep.go 实现全能 grep 检索工具：rg（PLUME_RIPGREP/随包/PATH）与纯 Go 兜底、坏正则自动原文重试、同行多命中 12 段窗口、files_only/context/case_insensitive 与密钥按文件二次审批。
+// tool_grep.go 实现全能 grep 检索工具：全协议 scheme://、rg（含显式忽略 --no-ignore）与纯 Go（优先 git ls-files）兜底、坏正则原文重试与密钥按文件二次审批。
 package tools
 
 import (
@@ -12,13 +12,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
+	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/gitutil"
+	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
 )
 
@@ -42,12 +44,12 @@ func (grepTool) Meta() prompt.ToolMeta {
 func (grepTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "grep",
-		Description: "在文件或目录中用正则表达式搜索内容（优先 ripgrep，无 rg 回落纯 Go；坏正则自动原文重试；支持 case_insensitive、context、files_only、limit 与长行多命中窗口）。",
+		Description: "在文件、目录或已注册 scheme:// 资源中用正则表达式搜索内容（优先 ripgrep，无 rg 回落纯 Go；显式指定被 .gitignore 忽略目录时穿透搜索；坏正则自动原文重试）。",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"pattern":          map[string]any{"type": "string", "description": "正则表达式（非法正则自动降级为原文匹配）"},
-				"path":             map[string]any{"type": "string", "description": "文件或目录路径（默认当前工作目录，支持 scratch://）"},
+				"path":             map[string]any{"type": "string", "description": "文件、目录路径或任意已注册 scheme:// 资源地址（默认当前工作目录）"},
 				"glob":             map[string]any{"type": "string", "description": "可选文件名通配过滤，如 *.go"},
 				"case_insensitive": map[string]any{"type": "boolean", "description": "忽略大小写"},
 				"context":          map[string]any{"type": "integer", "description": "每条命中附带上下各 N 行上下文"},
@@ -79,44 +81,87 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if args.Limit <= 0 || args.Limit > grepDefaultLimit {
 		args.Limit = grepDefaultLimit
 	}
-	if args.Context < 0 {
-		args.Context = 0
+	args.Context = max(0, min(10, args.Context))
+
+	var resTarget resources.SearchTarget
+	usedResource := false
+	if tc != nil && tc.Resources != nil && strings.TrimSpace(args.Path) != "" {
+		scratchDir := ""
+		if len(tc.Scope.ScratchDirs) > 0 {
+			scratchDir = tc.Scope.ScratchDirs[0]
+		}
+		tgt, handled, rerr := tc.Resources.ResolveSearchTarget(ctx, args.Path, resources.Scope{SessionID: tc.SessionID, ScratchDir: scratchDir}, true)
+		if rerr != nil {
+			return agent.ToolOutput{Content: rerr.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
+		}
+		if handled {
+			usedResource = true
+			resTarget = tgt
+		}
 	}
-	if args.Context > 10 {
-		args.Context = 10
+	if usedResource && resTarget.Virtual {
+		re, usedLiteral := toolsruntime.CompileGrepRegexp(args.Pattern, args.CaseInsensitive)
+		var fileRe *regexp.Regexp
+		if strings.TrimSpace(args.Glob) != "" {
+			fileRe, _ = toolsruntime.GlobToRegexp(args.Glob)
+		}
+		hits := resources.GrepVirtualFiles(resTarget, re, fileRe, resources.VirtualGrepOptions{
+			FilesOnly:  args.FilesOnly,
+			Context:    args.Context,
+			Limit:      args.Limit,
+			CharBudget: grepCharBudget(tc),
+			FormatLine: formatGrepLineWithWindows,
+		})
+		return finalizeGrepOutput(ctx, tc, args.Pattern, hits, nil, usedLiteral)
 	}
 
-	resolvedArg, err := resolveScratchURI(tc, args.Path)
-	if err != nil {
-		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
-	}
-	root, denied := checkReadApproval(ctx, tc, "grep", resolvedArg)
-	if denied != nil {
-		return *denied
+	var root string
+	if usedResource {
+		root = resTarget.LocalPath
+	} else {
+		resolvedArg, err := resolveScratchURI(tc, args.Path)
+		if err != nil {
+			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
+		}
+		var denied *agent.ToolOutput
+		root, denied = checkReadApproval(ctx, tc, "grep", resolvedArg)
+		if denied != nil {
+			return *denied
+		}
 	}
 	info, err := os.Stat(root)
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
 	}
 
-	var hits []string
-	var deniedFiles []string
-	usedLiteralFallback := false
-
-	if rgBin := findRipgrepBinary(); rgBin != "" && args.Context == 0 {
-		rgHits, literal, ok := runRipgrepSearch(ctx, rgBin, tc, root, args, &deniedFiles)
-		if ok {
-			hits = rgHits
-			usedLiteralFallback = literal
-		} else {
-			hits, usedLiteralFallback = runGoGrepSearch(ctx, tc, root, info, args, &deniedFiles)
+	explicitPath := strings.TrimSpace(args.Path) != "" && workspace.Canonical(root) != workspace.Canonical(tc.Scope.CWD)
+	explicitIgnored := !usedResource && explicitPath && (defaultSkipDirs[filepath.Base(root)] || toolsruntime.IsGitIgnoredPath(ctx, root, safeGrepGitRun))
+	displayFn := func(abs string) string {
+		if usedResource {
+			return resTarget.FormatLocalURI(abs)
 		}
-	} else {
-		hits, usedLiteralFallback = runGoGrepSearch(ctx, tc, root, info, args, &deniedFiles)
+		return filepath.ToSlash(workspace.DisplayPath(tc.Scope.CWD, abs))
+	}
+	effTC := tc
+	if usedResource && tc != nil && resTarget.LocalPath != "" {
+		cp := *tc
+		cp.Scope.ScratchDirs = append(append([]string(nil), tc.Scope.ScratchDirs...), resTarget.LocalPath)
+		effTC = &cp
 	}
 
+	var deniedFiles []string
+	if rgBin := findRipgrepBinary(); rgBin != "" && args.Context == 0 {
+		if rgHits, literal, ok := runRipgrepSearch(ctx, rgBin, effTC, root, args, explicitIgnored, displayFn, &deniedFiles); ok {
+			return finalizeGrepOutput(ctx, tc, args.Pattern, rgHits, deniedFiles, literal)
+		}
+	}
+	hits, usedLiteralFallback := runGoGrepSearch(ctx, effTC, root, info, args, explicitIgnored, usedResource, displayFn, &deniedFiles)
+	return finalizeGrepOutput(ctx, tc, args.Pattern, hits, deniedFiles, usedLiteralFallback)
+}
+
+func finalizeGrepOutput(ctx context.Context, tc *agent.ToolContext, pattern string, hits, deniedFiles []string, usedLiteralFallback bool) agent.ToolOutput {
 	if ctx.Err() != nil {
-		return agent.ToolOutput{Content: "搜索已中止。", IsError: true, Status: "stopped", Summary: locales.ToolSummaryGrepMatches(args.Pattern, len(hits))}
+		return agent.ToolOutput{Content: "搜索已中止。", IsError: true, Status: "stopped", Summary: locales.ToolSummaryGrepMatches(pattern, len(hits))}
 	}
 	var b strings.Builder
 	if usedLiteralFallback {
@@ -137,8 +182,12 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	return agent.ToolOutput{
 		Content: out,
-		Summary: locales.ToolSummaryGrepMatches(args.Pattern, len(hits)),
+		Summary: locales.ToolSummaryGrepMatches(pattern, len(hits)),
 	}
+}
+
+func safeGrepGitRun(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitutil.RunSafeReadLimited(ctx, dir, 16*1024*1024, args...)
 }
 
 func grepCharBudget(tc *agent.ToolContext) int {
@@ -148,13 +197,13 @@ func grepCharBudget(tc *agent.ToolContext) int {
 	return grepMaxOutputChars
 }
 
-func runRipgrepSearch(ctx context.Context, rgBin string, tc *agent.ToolContext, root string, args grepArgs, deniedFiles *[]string) ([]string, bool, bool) {
-	hits, ok, badRegex := execRipgrepOnce(ctx, rgBin, tc, root, args, false, deniedFiles)
+func runRipgrepSearch(ctx context.Context, rgBin string, tc *agent.ToolContext, root string, args grepArgs, noIgnore bool, displayFn func(string) string, deniedFiles *[]string) ([]string, bool, bool) {
+	hits, ok, badRegex := execRipgrepOnce(ctx, rgBin, tc, root, args, false, noIgnore, displayFn, deniedFiles)
 	if ok {
 		return hits, false, true
 	}
 	if badRegex {
-		hits2, ok2, _ := execRipgrepOnce(ctx, rgBin, tc, root, args, true, deniedFiles)
+		hits2, ok2, _ := execRipgrepOnce(ctx, rgBin, tc, root, args, true, noIgnore, displayFn, deniedFiles)
 		if ok2 {
 			return hits2, true, true
 		}
@@ -162,27 +211,11 @@ func runRipgrepSearch(ctx context.Context, rgBin string, tc *agent.ToolContext, 
 	return nil, false, false
 }
 
-func execRipgrepOnce(ctx context.Context, rgBin string, tc *agent.ToolContext, root string, args grepArgs, fixedStrings bool, deniedFiles *[]string) ([]string, bool, bool) {
+func execRipgrepOnce(ctx context.Context, rgBin string, tc *agent.ToolContext, root string, args grepArgs, fixedStrings, noIgnore bool, displayFn func(string) string, deniedFiles *[]string) ([]string, bool, bool) {
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	rgArgs := []string{"--no-config", "--crlf", "--no-heading", "--color", "never"}
-	if args.FilesOnly {
-		rgArgs = append(rgArgs, "--files-with-matches")
-	} else {
-		rgArgs = append(rgArgs, "--json", "--max-count", strconv.Itoa(args.Limit))
-	}
-	if args.CaseInsensitive {
-		rgArgs = append(rgArgs, "-i")
-	}
-	if fixedStrings {
-		rgArgs = append(rgArgs, "--fixed-strings")
-	}
-	if strings.TrimSpace(args.Glob) != "" {
-		rgArgs = append(rgArgs, "--glob", args.Glob)
-	}
-	rgArgs = append(rgArgs, "--glob", "!.git", "--", args.Pattern, root)
-
+	rgArgs := toolsruntime.BuildRipgrepArgs(args.Pattern, root, args.Glob, args.CaseInsensitive, args.FilesOnly, fixedStrings, noIgnore, args.Limit)
 	cmd := exec.CommandContext(rctx, rgBin, rgArgs...)
 	stderr := &cappedBuffer{limit: 64 * 1024}
 	cmd.Stderr = stderr
@@ -206,17 +239,15 @@ func execRipgrepOnce(ctx context.Context, rgBin string, tc *agent.ToolContext, r
 			if skipGrepPath(tc, root, abs) || !authorizeGrepFileHit(ctx, tc, root, abs, approvedCache, deniedFiles) {
 				continue
 			}
-			disp := filepath.ToSlash(workspace.DisplayPath(tc.Scope.CWD, abs))
+			disp := displayFn(abs)
 			hits = append(hits, disp)
 			totalChars += len(disp) + 1
 		} else {
-			formatted, abs, ok := parseRGJSONMatch(line, tc, root)
-			if !ok {
+			abs, lineNo, lineText, spans, ok := toolsruntime.ParseRipgrepJSONMatch(line, root)
+			if !ok || !authorizeGrepFileHit(ctx, tc, root, abs, approvedCache, deniedFiles) {
 				continue
 			}
-			if !authorizeGrepFileHit(ctx, tc, root, abs, approvedCache, deniedFiles) {
-				continue
-			}
+			formatted := formatGrepLineWithWindows(displayFn(abs), lineNo, lineText, spans)
 			hits = append(hits, formatted)
 			totalChars += len(formatted) + 1
 		}
@@ -231,7 +262,6 @@ func execRipgrepOnce(ctx context.Context, rgBin string, tc *agent.ToolContext, r
 		if strings.Contains(errTxt, "regex parse error") || strings.Contains(errTxt, "look-around") {
 			return nil, false, true
 		}
-		// exit code 1 在 rg 中代表 0 命中。
 		if exitErr, ok := waitErr.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
 			return nil, true, false
 		}
@@ -240,58 +270,11 @@ func execRipgrepOnce(ctx context.Context, rgBin string, tc *agent.ToolContext, r
 	return hits, true, false
 }
 
-func parseRGJSONMatch(raw string, tc *agent.ToolContext, root string) (string, string, bool) {
-	var ev struct {
-		Type string `json:"type"`
-		Data struct {
-			Path struct {
-				Text string `json:"text"`
-			} `json:"path"`
-			LineNumber int `json:"line_number"`
-			Lines      struct {
-				Text string `json:"text"`
-			} `json:"lines"`
-			Submatches []struct {
-				Start int `json:"start"`
-				End   int `json:"end"`
-			} `json:"submatches"`
-		} `json:"data"`
-	}
-	if json.Unmarshal([]byte(raw), &ev) != nil || ev.Type != "match" {
-		return "", "", false
-	}
-	abs := ev.Data.Path.Text
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(root, abs)
-	}
-	disp := filepath.ToSlash(workspace.DisplayPath(tc.Scope.CWD, abs))
-	lineText := strings.TrimRight(ev.Data.Lines.Text, "\r\n")
-	var spans [][2]int
-	for _, sm := range ev.Data.Submatches {
-		spans = append(spans, [2]int{sm.Start, sm.End})
-	}
-	rendered := formatGrepLineWithWindows(disp, ev.Data.LineNumber, lineText, spans)
-	return rendered, abs, true
-}
-
-func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, info os.FileInfo, args grepArgs, deniedFiles *[]string) ([]string, bool) {
-	pat := args.Pattern
-	if args.CaseInsensitive {
-		pat = "(?i)" + pat
-	}
-	usedLiteral := false
-	re, err := regexp.Compile(pat)
-	if err != nil {
-		usedLiteral = true
-		lit := regexp.QuoteMeta(args.Pattern)
-		if args.CaseInsensitive {
-			lit = "(?i)" + lit
-		}
-		re = regexp.MustCompile(lit)
-	}
+func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, info os.FileInfo, args grepArgs, explicitIgnored, usedResource bool, displayFn func(string) string, deniedFiles *[]string) ([]string, bool) {
+	re, usedLiteral := toolsruntime.CompileGrepRegexp(args.Pattern, args.CaseInsensitive)
 	var fileRe *regexp.Regexp
 	if strings.TrimSpace(args.Glob) != "" {
-		fileRe, _ = globToRegexp(args.Glob)
+		fileRe, _ = toolsruntime.GlobToRegexp(args.Glob)
 	}
 
 	var hits []string
@@ -312,8 +295,7 @@ func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, in
 		}
 		decoded, _ := decodeTextLayout(raw)
 		lines := strings.Split(decoded, "\n")
-		disp := filepath.ToSlash(workspace.DisplayPath(tc.Scope.CWD, fullPath))
-		matchedInFile := false
+		disp := displayFn(fullPath)
 		emittedLine := map[int]bool{}
 
 		for idx, line := range lines {
@@ -330,7 +312,6 @@ func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, in
 				totalChars += len(disp) + 1
 				return len(hits) >= args.Limit || totalChars >= grepCharBudget(tc)
 			}
-			matchedInFile = true
 			if args.Context > 0 {
 				from := max(0, idx-args.Context)
 				to := min(len(lines)-1, idx+args.Context)
@@ -360,13 +341,31 @@ func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, in
 				return true
 			}
 		}
-		_ = matchedInFile
 		return false
 	}
 
 	if !info.IsDir() {
 		searchFile(root)
 		return hits, usedLiteral
+	}
+	// 常规 Git 仓库搜索优先按 git ls-files -co --exclude-standard 清单遍历；显式点名被忽略目录时跳过清单直接遍历。
+	if !usedResource && !explicitIgnored {
+		if gitFiles, ok := toolsruntime.ListGitSearchFiles(ctx, root, safeGrepGitRun); ok {
+			for _, p := range gitFiles {
+				if ctx.Err() != nil {
+					break
+				}
+				rel, _ := filepath.Rel(root, p)
+				slash := filepath.ToSlash(rel)
+				if fileRe != nil && !fileRe.MatchString(slash) && !fileRe.MatchString(filepath.Base(p)) {
+					continue
+				}
+				if searchFile(p) {
+					break
+				}
+			}
+			return hits, usedLiteral
+		}
 	}
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -376,8 +375,10 @@ func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, in
 			return nil
 		}
 		if d.IsDir() {
-			if p != root && (defaultSkipDirs[d.Name()] || workspace.IsSecretPath(p) || (tc.Scope.DataDir != "" && workspace.IsDataDirPath(tc.Scope.DataDir, p) && !workspace.IsScratchPath(tc.Scope.ScratchDirs, p))) {
-				return filepath.SkipDir
+			if p != root {
+				if d.Name() == ".git" || (!explicitIgnored && defaultSkipDirs[d.Name()]) || workspace.IsSecretPath(p) || (tc.Scope.DataDir != "" && workspace.IsDataDirPath(tc.Scope.DataDir, p) && !workspace.IsScratchPath(tc.Scope.ScratchDirs, p)) {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}

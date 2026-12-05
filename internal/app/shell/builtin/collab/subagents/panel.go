@@ -28,10 +28,16 @@ func (p *Plugin) PanelSpecs(m locales.Messages) []stateplugins.PluginPanelSpec {
 		return nil
 	}
 	msg := bundleFor(nil, m)
+	desc := msg.PanelDesc
+	if p.app != nil {
+		if waitTip := p.waitingApprovalSummary(p.app.ActiveSessionID(), msg); waitTip != "" {
+			desc = waitTip
+		}
+	}
 	return []stateplugins.PluginPanelSpec{{
 		Kind:         domain.PanelKind,
 		Title:        msg.PanelTitle,
-		Description:  msg.PanelDesc,
+		Description:  desc,
 		Icon:         icons.Layers,
 		ShortcutHint: panelShortcutHint(),
 		TailKey:      ui.KeyU,
@@ -90,12 +96,13 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 
 		// 2. 选中任务元信息头、可折叠来源卡与结构化汇报作为 ChildPane 顶部插槽。
 		headerSlot := func(hc *ui.Context, hp theme.Palette) {
+			metrics := p.taskMetrics(selected, hc.Now())
 			ui.Column(hc.Key("subagents-detail-hdr-"+selected.ID)).FillWidth().
 				Padding(theme.Space8, theme.Space10).Gap(theme.Space8).
 				BorderWidth(0, 0, 1, 0).BorderColor(hp.LineSoft).Children(func() {
-				p.buildTaskMetaRow(hc, hp, msg, selected, selectedAvatar, waiting)
+				p.buildTaskMetaRow(hc, hp, msg, selected, selectedAvatar, waiting, metrics)
 				p.buildCollapsibleSourceCard(hc, hp, msg, selected)
-				p.buildFinalReportCard(hc, hp, msg, selected)
+				p.buildFinalReportCard(hc, hp, msg, selected, metrics)
 			})
 		}
 
@@ -113,9 +120,10 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 				SessionID:         selected.SessionID,
 				Width:             req.PanelW,
 				ReadOnly:          !selected.State.IsActive(),
+				Popout:            req.Popout,
 				HeaderSlot:        headerSlot,
 				AboveComposerSlot: aboveSlot,
-				ClaimApprovals:    true,
+				ClaimApprovals:    false,
 			})
 		} else {
 			headerSlot(c, pal)
@@ -142,7 +150,7 @@ func (p *Plugin) buildAvatarSwitcher(
 			av := avatarFor(avatars, t.Agent)
 			col := display.AvatarColorUI(av.Color)
 			active := t.ID == selectedID
-			waiting := p.hasPendingApproval(t.SessionID)
+			waiting, waitDetail := p.pendingApprovalDetail(t.SessionID)
 
 			bg := pal.Card
 			borderCol := pal.LineSoft
@@ -154,6 +162,9 @@ func (p *Plugin) buildAvatarSwitcher(
 				Padding(0, theme.Space8, 0, theme.Space6).Radius(pal.RBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Label(fmt.Sprintf("@%s %s", t.Agent, t.Description))
+			if waiting && waitDetail != "" {
+				pill.Tooltip(waitDetail)
+			}
 			if pill.Hovered() && !active {
 				bg = pal.CardHover
 			}
@@ -183,6 +194,7 @@ func (p *Plugin) buildTaskMetaRow(
 	t domain.TaskRecord,
 	av display.Avatar,
 	waiting bool,
+	metrics domain.TaskMetrics,
 ) {
 	ui.Row(c.Key("subagents-meta-" + t.ID)).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 		buildRoleAvatar(c, av, taskAvatarMood(t.State, waiting), 22)
@@ -196,16 +208,21 @@ func (p *Plugin) buildTaskMetaRow(
 			if t.Thinking != "" {
 				metaSub += " · " + msg.thinkingLabel(t.Thinking)
 			}
+			if summary := domain.FormatTaskMetricsSummary(metrics, msg.en); summary != "" {
+				metaSub += " · " + summary
+			}
 			ui.Text(c, metaSub).FontSize(theme.FontLabel).TextColor(pal.InkFaint).SingleLine()
 		})
 		statusText := msg.statusLabel(t.State)
 		if waiting {
 			statusText = msg.StatusWaitingApproval
+		} else if metrics.Reconnecting {
+			statusText = msg.ReconnectingLabel
 		}
 		display.Badge(c, pal, display.BadgeSpec{
 			Key:  "subagents-status-" + t.ID,
 			Text: statusText,
-			Tone: taskStatusTone(t.State, waiting),
+			Tone: taskStatusTone(t.State, waiting || metrics.Reconnecting),
 			Dot:  true,
 		})
 		if t.State.IsActive() {

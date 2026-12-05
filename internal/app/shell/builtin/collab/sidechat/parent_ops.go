@@ -328,7 +328,7 @@ func (p *Plugin) hookStoreTruncation() {
 	p.mu.Unlock()
 
 	store := p.app.Store
-	store.OnTruncated(func(sessionID string, _ []string) {
+	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 		sum, err := store.Get(context.Background(), sessionID)
 		if err != nil {
 			return
@@ -340,6 +340,7 @@ func (p *Plugin) hookStoreTruncation() {
 			if ch != nil {
 				ch.OnSideTruncated(sum.ParentSessionID, sum.ID)
 			}
+			p.cancelTasksForSideTruncatedCalls(sum.ParentSessionID, sum.ID, removedToolCallIDs)
 			return
 		}
 		if ms != nil {
@@ -347,6 +348,7 @@ func (p *Plugin) hookStoreTruncation() {
 				_ = ms.OnParentTruncated(sessionID, recs)
 			}
 		}
+		p.cancelInFlightTasksOnParentTruncated(sessionID)
 	})
 }
 

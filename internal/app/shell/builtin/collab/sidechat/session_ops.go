@@ -190,3 +190,73 @@ func (p *Plugin) sendToSessionView(sessionID, text string, atts []state.PendingA
 		CreatedAt:   time.Now().UnixMilli(),
 	})
 }
+
+func (p *Plugin) cancelInFlightTasksOnParentTruncated(parentID string) {
+	if p.app == nil || strings.TrimSpace(parentID) == "" {
+		return
+	}
+	ctx := context.Background()
+	removedIDs := map[string]bool{}
+	if p.app.AgentRuntime.ChildTasks != nil {
+		for _, tk := range p.app.AgentRuntime.ChildTasks.ListForParent(parentID) {
+			if tk.Status.IsTerminal() {
+				continue
+			}
+			p.app.AgentRuntime.ChildTasks.Cancel(tk.ID, "parent_truncated")
+			removedIDs[tk.ID] = true
+		}
+	}
+	if p.app.Store != nil {
+		if items, err := p.app.Store.ListQueue(ctx, parentID); err == nil {
+			for _, it := range items {
+				if removedIDs[it.ID] || (it.Origin == "child" && it.FromPlugin == sidechatdomain.PluginID) {
+					_ = p.app.Store.RemoveQueueItem(ctx, parentID, it.ID)
+					removedIDs[it.ID] = true
+				}
+			}
+		}
+	}
+	if len(removedIDs) > 0 {
+		p.runOnUI(func() {
+			v := p.app.Views[parentID]
+			if v == nil || len(v.Queue) == 0 {
+				return
+			}
+			kept := make([]session.QueueItem, 0, len(v.Queue))
+			for _, it := range v.Queue {
+				if removedIDs[it.ID] || (it.Origin == "child" && it.FromPlugin == sidechatdomain.PluginID) {
+					continue
+				}
+				kept = append(kept, it)
+			}
+			v.Queue = kept
+		})
+	}
+	p.mu.RLock()
+	host := p.host
+	p.mu.RUnlock()
+	if host != nil {
+		host.RequestRepaint()
+	}
+}
+
+func (p *Plugin) cancelTasksForSideTruncatedCalls(parentID, sideID string, removedCallIDs []string) {
+	if len(removedCallIDs) == 0 {
+		return
+	}
+	var taskIDs []string
+	p.mu.Lock()
+	for _, callID := range removedCallIDs {
+		cardKey := "dispatch-" + sideID + "-" + callID
+		if st, ok := p.dispatchCards[cardKey]; ok && st != nil {
+			if st.DispatchedTask != "" {
+				taskIDs = append(taskIDs, st.DispatchedTask)
+			}
+			delete(p.dispatchCards, cardKey)
+		}
+	}
+	p.mu.Unlock()
+	for _, tid := range taskIDs {
+		p.cancelDispatchedTask(parentID, tid)
+	}
+}

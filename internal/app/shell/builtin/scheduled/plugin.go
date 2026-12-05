@@ -281,7 +281,7 @@ func (h schedHost) IsSessionRunning(sessionID string) bool {
 	var running bool
 	done := make(chan struct{})
 	h.p.dispatchUI(func() {
-		running = a.IsRunning(sid)
+		running = h.p.isSessionBusyOnUI(a, sid)
 		close(done)
 	})
 	select {

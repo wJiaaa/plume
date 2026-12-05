@@ -171,115 +171,124 @@ func stripTitlePrefix(s string) string {
 	return cur
 }
 
+type compactSessionOptions struct {
+	sessionID, note, reason, providerID, modelID string
+	windowTokens                                 int
+	manual, idleOnly                             bool
+	lastReqAt                                    time.Time
+	pricing                                      *llm.ModelPricing
+	onCompaction                                 func(session.CompactionRun)
+	onProgress                                   func(compaction.ProgressEvent)
+}
+
 // CompactSession 手动、自动或空闲触发一次会话上下文压缩，复用主对话冻结前缀命中热缓存并原子追加持久化结果。
-func (a *Agent) CompactSession(
-	ctx context.Context,
-	model Model,
-	sessionID string,
-	windowTokens int,
-	manual, idleOnly bool,
-	note string,
-	lastReqAt time.Time,
-	onCompaction func(session.CompactionRun),
-) (compaction.CompactResult, error) {
-	if a.store == nil || sessionID == "" {
+func (a *Agent) CompactSession(ctx context.Context, model Model, sessionID string, windowTokens int, manual, idleOnly bool, note string, lastReqAt time.Time, onCompaction func(session.CompactionRun)) (compaction.CompactResult, error) {
+	return a.compactSession(ctx, model, compactSessionOptions{
+		sessionID: sessionID, windowTokens: windowTokens, manual: manual, idleOnly: idleOnly,
+		note: note, reason: compaction.DefaultReason(manual, idleOnly), lastReqAt: lastReqAt, onCompaction: onCompaction,
+	})
+}
+
+func (a *Agent) compactTurnSession(ctx context.Context, model Model, req TurnRequest, cb TurnCallbacks, lastReqAt time.Time, reason string) (compaction.CompactResult, error) {
+	return a.compactSession(ctx, model, compactSessionOptions{
+		sessionID: req.SessionID, windowTokens: req.WindowTokens, reason: reason, lastReqAt: lastReqAt,
+		providerID: req.ProviderID, modelID: req.ModelID, pricing: req.Pricing,
+		onCompaction: cb.OnCompaction, onProgress: cb.OnCompactionProgress,
+	})
+}
+
+func (a *Agent) compactSession(ctx context.Context, model Model, opt compactSessionOptions) (compaction.CompactResult, error) {
+	if a.store == nil || opt.sessionID == "" {
 		return compaction.CompactResult{}, nil
 	}
-	records, err := a.store.Records(ctx, sessionID)
+	emit := func(ev compaction.ProgressEvent) {
+		ev.SessionID, ev.Manual, ev.IdleOnly = opt.sessionID, opt.manual, opt.idleOnly
+		if ev.Reason == "" {
+			ev.Reason = opt.reason
+		}
+		a.observeCompaction(ev)
+		if opt.onProgress != nil {
+			opt.onProgress(ev)
+		}
+	}
+	records, err := a.store.Records(ctx, opt.sessionID)
 	if err != nil {
+		emit(compaction.ProgressEvent{Stage: compaction.ProgressFailed, Error: err.Error()})
 		return compaction.CompactResult{}, err
 	}
-	history := make([]llm.Message, len(records))
-	recordSeqs := make([]int, len(records))
-	for i, r := range records {
-		history[i] = r.Message
-		recordSeqs[i] = r.Seq
-	}
-	rec, err := a.store.Context(ctx, sessionID)
+	rec, err := a.store.Context(ctx, opt.sessionID)
 	if err != nil {
+		emit(compaction.ProgressEvent{Stage: compaction.ProgressFailed, Error: err.Error()})
 		return compaction.CompactResult{}, err
 	}
-	baseCompactions := len(rec.Compactions)
-	var baseLastAt int64
-	if baseCompactions > 0 {
-		baseLastAt = rec.Compactions[baseCompactions-1].At
-	}
-	sumFn, forkFn := a.buildCompactionSummarizers(model, sessionID, history, rec)
+	history, recordSeqs := compaction.ExtractHistoryAndSeqs(records)
+	emit(compaction.ProgressEvent{Stage: compaction.ProgressRunning, Reason: opt.reason})
+	baseCompactions, baseLastAt := compaction.BaseCompactionBaseline(rec)
+	sumFn, forkFn := a.buildCompactionSummarizers(model, opt, history, rec)
 
 	res, err := compaction.Compact(ctx, compaction.CompactRequest{
-		SessionID:     sessionID,
-		Manual:        manual,
-		IdleOnly:      idleOnly,
-		Note:          note,
-		WindowTokens:  windowTokens,
-		LastRequestAt: lastReqAt,
-		Now:           time.Now(),
-		Messages:      history,
-		RecordSeqs:    recordSeqs,
-		Record:        rec,
-		Summarize:     sumFn,
-		ForkSummarize: forkFn,
-		Artifacts:     a.artifactStore(),
+		SessionID: opt.sessionID, Manual: opt.manual, IdleOnly: opt.idleOnly, Note: opt.note,
+		WindowTokens: opt.windowTokens, PricingTiers: compaction.PricingTiers(opt.pricing),
+		LastRequestAt: opt.lastReqAt, Now: time.Now(), Messages: history, RecordSeqs: recordSeqs,
+		Record: rec, Summarize: sumFn, ForkSummarize: forkFn, Artifacts: a.artifactStore(), OnProgress: emit,
 	})
-	if err != nil || !res.Compacted {
+	if err != nil {
+		emit(compaction.ProgressEvent{Stage: compaction.ProgressStageForError(ctx.Err(), err), Error: err.Error()})
 		return res, err
 	}
+	if !res.Compacted {
+		emit(compaction.ProgressEvent{Stage: compaction.ProgressDone, Reason: "nothing_to_compact"})
+		return res, nil
+	}
 	if ctx.Err() != nil {
+		emit(compaction.ProgressEvent{Stage: compaction.ProgressCanceled, Error: ctx.Err().Error()})
 		return compaction.CompactResult{}, ctx.Err()
 	}
-	if err := a.persistCompactionResult(ctx, sessionID, history, baseCompactions, baseLastAt, &res); err != nil {
+	if err := a.persistCompactionResult(ctx, opt.sessionID, history, baseCompactions, baseLastAt, &res); err != nil {
+		emit(compaction.ProgressEvent{Stage: compaction.ProgressStageForError(ctx.Err(), err), Error: err.Error()})
 		return compaction.CompactResult{}, err
 	}
 	if lc := a.turnLifecycle(); lc.OnCompacted != nil {
-		lc.OnCompacted(sessionID)
+		lc.OnCompacted(opt.sessionID)
 	}
-	if onCompaction != nil {
-		onCompaction(res.Run)
+	runCopy := res.Run
+	emit(compaction.ProgressEvent{
+		Stage: compaction.ProgressDone, Via: res.Entry.Via,
+		BeforeMsgs: res.Run.BeforeMsgs, AfterMsgs: res.Run.AfterMsgs, Run: &runCopy,
+	})
+	if opt.onCompaction != nil {
+		opt.onCompaction(res.Run)
 	}
 	return res, nil
 }
 
 // buildCompactionSummarizers 构造 L2 独立总结器与 L1 热缓存分叉总结器（复用冻结 System/Tools 与已投影前缀以命中 Prompt Cache）。
-func (a *Agent) buildCompactionSummarizers(model Model, sessionID string, rawHistory []llm.Message, rec session.ContextRecord) (compaction.Summarizer, compaction.ForkSummarizer) {
+func (a *Agent) buildCompactionSummarizers(model Model, opt compactSessionOptions, rawHistory []llm.Message, rec session.ContextRecord) (compaction.Summarizer, compaction.ForkSummarizer) {
 	if model == nil {
 		return nil, nil
 	}
 	sumFn := func(sctx context.Context, system string, msgs []llm.Message, maxTok int) (string, error) {
-		return callCompactionModel(sctx, model, sessionID, system, nil, msgs, maxTok)
+		return a.callCompactionModel(sctx, model, opt, system, nil, msgs, maxTok)
 	}
 	var forkFn compaction.ForkSummarizer
 	if _, isRich := model.(RichModel); isRich && len(rec.Prompt) > 0 {
 		var fp prompt.FrozenPrompt
 		if uErr := json.Unmarshal(rec.Prompt, &fp); uErr == nil && fp.Head > 0 {
-			frozenSystem := prompt.JoinSections(fp.Sections)
-			frozenTools := fp.Tools
+			frozenSystem, frozenTools := prompt.JoinSections(fp.Sections), fp.Tools
 			eff := compaction.DropUneventful(compaction.EffectiveMessages(rawHistory, rec))
-			// 只读前缀投影传 nil ArtifactStore，仅复用已有 rec.Views 而不产生孤儿 artifact 文件。
-			pruned, _, _ := compaction.PruneOldResults(eff, nil, sessionID, rec.Views)
-			pruned = compaction.ApplyWithheld(pruned, rec.Withheld)
+			pruned := compaction.ApplyWithheld(compaction.ApplyViews(eff, rec.Views), rec.Withheld)
 			_, prefixMsgs := prompt.Prepare(&fp, pruned)
 			prefixMsgs = prompt.WithEnvironmentDate(prefixMsgs, time.Now())
 			forkFn = func(sctx context.Context, appendPrompt string, maxTok int) (string, error) {
-				reqMsgs := make([]llm.Message, 0, len(prefixMsgs)+1)
-				reqMsgs = append(reqMsgs, prefixMsgs...)
-				reqMsgs = append(reqMsgs, llm.Message{
-					Role: llm.RoleUser,
-					Content: []llm.Content{{
-						Type: "text",
-						Text: "[COMPACTION TASK — DO NOT call any tools and DO NOT answer any pending user request above. Output ONLY the 6-section markdown summary.]\n\n" +
-							compaction.SummaryPromptSystem + "\n\n" + appendPrompt,
-					}},
-					Timestamp: time.Now().UnixMilli(),
-					Synthetic: true,
-				})
-				return callCompactionModel(sctx, model, sessionID, frozenSystem, frozenTools, reqMsgs, maxTok)
+				reqMsgs := append(append([]llm.Message(nil), prefixMsgs...), compaction.BuildForkUserMessage(appendPrompt, time.Now()))
+				return a.callCompactionModel(sctx, model, opt, frozenSystem, frozenTools, reqMsgs, maxTok)
 			}
 		}
 	}
 	return sumFn, forkFn
 }
 
-func callCompactionModel(ctx context.Context, model Model, sessionID, system string, tools []llm.ToolDefinition, msgs []llm.Message, maxTok int) (string, error) {
+func (a *Agent) callCompactionModel(ctx context.Context, model Model, opt compactSessionOptions, system string, tools []llm.ToolDefinition, msgs []llm.Message, maxTok int) (string, error) {
 	var (
 		out llm.Message
 		err error
@@ -287,47 +296,23 @@ func callCompactionModel(ctx context.Context, model Model, sessionID, system str
 	if rich, ok := model.(RichModel); ok {
 		noRetry := llm.NoRetryPolicy()
 		out, err = rich.StreamWithOptions(ctx, msgs, llm.StreamOptions{
-			System:    system,
-			Tools:     tools,
-			Thinking:  llm.ThinkingOff,
-			MaxTokens: maxTok,
-			Retry:     &noRetry,
-			SessionID: sessionID,
+			System: system, Tools: tools, Thinking: llm.ThinkingOff,
+			MaxTokens: maxTok, Retry: &noRetry, SessionID: opt.sessionID,
 		}, llm.StreamCallbacks{})
 	} else {
 		out, err = model.Stream(ctx, msgs, func(string) {})
 	}
+	// 无论摘要结果是否被采纳，只要模型返回了 Usage 均准确记入会话费用账本。
+	a.recordStepSpend(ctx, opt.sessionID, opt.providerID, opt.modelID, opt.pricing, out, 0, 0, 0, 0)
 	if err != nil {
 		return "", err
 	}
-	if len(out.ToolUses()) > 0 {
-		return "", fmt.Errorf("compaction model attempted tool calls instead of summary")
-	}
-	if out.StopReason != "" && out.StopReason != llm.StopDone {
-		return "", fmt.Errorf("compaction summary incomplete (stop_reason=%s)", out.StopReason)
-	}
-	text := strings.TrimSpace(out.Text())
-	if text == "" {
-		return "", fmt.Errorf("compaction model returned empty summary")
-	}
-	return text, nil
+	return compaction.ValidateSummaryReply(out)
 }
 
 func (a *Agent) persistCompactionResult(ctx context.Context, sessionID string, history []llm.Message, baseCompactions int, baseLastAt int64, res *compaction.CompactResult) error {
-	eff := compaction.EffectiveMessages(history, res.Record)
-	est := compaction.EstimateContext(compaction.BreakdownInput{Messages: eff, Now: time.Now()})
-	if res.Record.Estimate != nil {
-		est.SystemPrompt = res.Record.Estimate.SystemPrompt
-		est.Conventions = res.Record.Estimate.Conventions
-		est.Memory = res.Record.Estimate.Memory
-		est.Tools = res.Record.Estimate.Tools
-		est.MCPTools = res.Record.Estimate.MCPTools
-		est.Skills = res.Record.Estimate.Skills
-		est.MemoryFiles = res.Record.Estimate.MemoryFiles
-	}
-	est.Compacted = true
+	est := compaction.FinalizeEstimate(history, res.Record, time.Now())
 	res.Record.Estimate = &est
-
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -338,63 +323,60 @@ func (a *Agent) persistCompactionResult(ctx context.Context, sessionID string, h
 	if !applied {
 		return context.Canceled
 	}
+	if res.ViewsChanged {
+		viewsCopy, viewsAt := res.Record.Views, res.Record.ViewsAt
+		// 压缩尾部定向剪枝视图属缓存优化，落盘失败不影响已原子提交的压缩边界。
+		_ = a.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+			cur.Views, cur.ViewsAt = viewsCopy, viewsAt
+		})
+	}
 	return nil
 }
 
-// tryRecoverContextOverflow 在遇到模型上下文超长/请求过大错误时执行两级恢复：
-// L1 临时收起大段老工具输出重跑；L2 撤销收起并执行紧急压缩重跑。返回 true 前会清草稿并回调 OnReset 供原位重试。
-func (a *Agent) tryRecoverContextOverflow(
-	ctx context.Context,
-	model Model,
-	req TurnRequest,
-	cb TurnCallbacks,
-	history []llm.Message,
-	ctxRec *session.ContextRecord,
-	lastReqAt time.Time,
-	modelErr error,
-	stage *int,
-) bool {
-	if modelErr == nil || ctx.Err() != nil || !compaction.IsContextOverflowError(modelErr) || *stage >= 2 {
+// tryRecoverContextOverflow 在遇到上下文超长错误时执行两级恢复：
+// 第 1 级先强制压缩再重发（保留最新工具结果）；第 2 级仍超长时收起同一模型上次成功之后的新大工具结果（换模型则整段），重发仍失败则撤销收起。
+func (a *Agent) tryRecoverContextOverflow(ctx context.Context, model Model, req TurnRequest, cb TurnCallbacks, turn turnTraceState, step int, history []llm.Message, ctxRec *session.ContextRecord, modelErr error, overflow *compaction.OverflowState) bool {
+	if (modelErr != nil || ctx.Err() != nil) && len(overflow.AddedWithheld) > 0 && overflow.Stage >= 2 {
+		undo := overflow.AddedWithheld
+		overflow.AddedWithheld = nil
+		ctxRec.Withheld = compaction.RemoveWithheld(ctxRec.Withheld, undo)
+		if a.store != nil && req.SessionID != "" {
+			nextWithheld := append([]string(nil), ctxRec.Withheld...)
+			_ = a.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld })
+		}
 		return false
 	}
-	resetStep := func() {
+	if modelErr == nil || ctx.Err() != nil || !compaction.IsContextOverflowError(modelErr) || overflow.Stage >= 2 {
+		return false
+	}
+	resetStep := func(reason string) {
 		if a.store != nil && req.SessionID != "" {
-			// 重试前清理草稿失败不阻断原位重试，后续流式草稿会覆盖。
 			_ = a.store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
 		}
+		a.observeRetry(turn, step, llm.RetryNotice{Track: llm.FailureUpstream, Attempt: overflow.Stage, Reason: reason, Detail: modelErr.Error()})
 		if cb.OnReset != nil {
 			cb.OnReset()
 		}
 	}
-	if *stage == 0 {
-		if added := compaction.PickWithholdCandidates(history, ctxRec.Withheld); len(added) > 0 && a.store != nil {
-			ctxRec.Withheld = append(ctxRec.Withheld, added...)
-			nextWithheld := append([]string(nil), ctxRec.Withheld...)
-			// 临时收起列表仅用于应急降载，落盘失败仍可继续尝试 L2。
-			_ = a.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
-				cur.Withheld = nextWithheld
-			})
-			*stage = 1
-			resetStep()
+	if overflow.Stage == 0 {
+		overflow.Stage = 1
+		// 上下文已超长时传零值 lastReqAt 跳过必然再超窗的 L1 热缓存分叉，先执行强制压缩并保留尾部最新工具结果。
+		if cRes, cErr := a.compactTurnSession(ctx, model, req, cb, time.Time{}, "overflow"); cErr == nil && cRes.Compacted {
+			if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
+				cb.OnContextEstimate(*cRes.Record.Estimate)
+			}
+			resetStep("context_overflow_compacted")
 			return true
 		}
 	}
-	if a.store != nil && len(ctxRec.Withheld) > 0 {
-		ctxRec.Withheld = nil
-		// 回退 L1 收起标记，后续 L2 压缩成功会统一清空 Withheld。
-		_ = a.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
-			cur.Withheld = nil
-		})
-	}
-	*stage = 2
-	// 上下文已报超长时跳过必然再超窗的 L1 热缓存分叉，传零值 lastReqAt 直接进入 L2 独立分段压缩。
-	cRes, cErr := a.CompactSession(ctx, model, req.SessionID, req.WindowTokens, false, false, "", time.Time{}, cb.OnCompaction)
-	if cErr == nil && cRes.Compacted {
-		if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
-			cb.OnContextEstimate(*cRes.Record.Estimate)
-		}
-		resetStep()
+	if added := compaction.PickWithholdCandidatesSinceModel(history, req.ProviderID, req.ModelID, ctxRec.Withheld); len(added) > 0 && a.store != nil {
+		ctxRec.Withheld = append(ctxRec.Withheld, added...)
+		nextWithheld := append([]string(nil), ctxRec.Withheld...)
+		_ = a.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld })
+		overflow.Stage, overflow.AddedWithheld = 2, added
+		resetStep("context_overflow_withheld")
 		return true
 	}
+	overflow.Stage = 2
 	return false
 }

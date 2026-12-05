@@ -14,96 +14,102 @@ import (
 )
 
 type uiText struct {
-	PluginName         string
-	PluginDesc         string
-	SlashDesc          string
-	SlashArgHint       string
-	CmdKTitle          string
-	CmdKGroupFallback  string
-	EffortLabel        string
-	EffortLow          string
-	EffortMedium       string
-	EffortHigh         string
-	EffortLowDesc      string
-	EffortMediumDesc   string
-	EffortHighDesc     string
-	UsageLabel         string
-	UsageHint          string
-	BriefTitle         string
-	BriefPending       string
-	BriefFailed        string
-	BriefReady         string
-	BriefBackground    string
-	BriefFocus         string
-	BriefFiles         string
-	BriefPlanBadge     string
-	PreviewIntentBtn   string
-	PreviewIntentTip   string
-	InvalidArgsPrefix  string
-	DispatchFailedText string
-	English            bool
+	PluginName              string
+	PluginDesc              string
+	SlashDesc               string
+	SlashArgHint            string
+	CmdKTitle               string
+	CmdKGroupFallback       string
+	EffortLabel             string
+	EffortLow               string
+	EffortMedium            string
+	EffortHigh              string
+	EffortLowDesc           string
+	EffortMediumDesc        string
+	EffortHighDesc          string
+	UsageLabel              string
+	UsageHint               string
+	BriefTitle              string
+	BriefPending            string
+	BriefFailed             string
+	BriefReady              string
+	BriefBackground         string
+	BriefFocus              string
+	BriefFiles              string
+	BriefPlanBadge          string
+	PreviewIntentBtn        string
+	PreviewIntentTip        string
+	InvalidArgsPrefix       string
+	DispatchFailedText      string
+	DelegateRequiredNotice  string
+	SubagentSessionRejected string
+	English                 bool
 }
 
 var zhText = uiText{
-	PluginName:         "代码审阅",
-	PluginDesc:         "通过 /review 编排多路审阅子智能体或主会话检查本地改动、PR 与指定文件，沉淀审阅简报并汇总决策。",
-	SlashDesc:          "审阅本地改动、PR、分支或指定文件",
-	SlashArgHint:       "[目标] [--effort low|medium|high] [--comment]",
-	CmdKTitle:          "代码审阅",
-	CmdKGroupFallback:  "操作",
-	EffortLabel:        "默认审阅力度",
-	EffortLow:          "轻量",
-	EffortMedium:       "标准",
-	EffortHigh:         "深度",
-	EffortLowDesc:      "单路快速扫描，聚焦明显缺陷、边界错误与回归风险。",
-	EffortMediumDesc:   "平衡多视角审阅并对高优先问题进行核验，兼顾速度与准确度（默认）。",
-	EffortHighDesc:     "全面多路审阅加对抗反驳核查，深挖并发、状态生命周期与安全边界问题。",
-	UsageLabel:         "斜杠命令",
-	UsageHint:          "/review [目标] [--effort low|medium|high] [--comment]",
-	BriefTitle:         "审阅简报",
-	BriefPending:       "正在写入简报…",
-	BriefFailed:        "写入失败",
-	BriefReady:         "已就绪",
-	BriefBackground:    "背景",
-	BriefFocus:         "关注点",
-	BriefFiles:         "涉及文件",
-	BriefPlanBadge:     "含已批准计划",
-	PreviewIntentBtn:   "预览 intent.md",
-	PreviewIntentTip:   "在右侧预览面板打开审阅简报 intent.md",
-	InvalidArgsPrefix:  "/review 参数无效：",
-	DispatchFailedText: "无法在当前会话发起代码审阅，请先确认已选择可用模型。",
-	English:            false,
+	PluginName:              "代码审阅",
+	PluginDesc:              "通过 /review 编排多路审阅子智能体或主会话检查本地改动、PR 与指定文件，沉淀审阅简报并汇总决策。",
+	SlashDesc:               "审阅本地改动、PR、分支或指定文件",
+	SlashArgHint:            "[目标] [--effort low|medium|high] [--comment]",
+	CmdKTitle:               "代码审阅",
+	CmdKGroupFallback:       "操作",
+	EffortLabel:             "默认审阅力度",
+	EffortLow:               "轻量",
+	EffortMedium:            "标准",
+	EffortHigh:              "深度",
+	EffortLowDesc:           "单路快速扫描，聚焦明显缺陷、边界错误与回归风险。",
+	EffortMediumDesc:        "平衡多视角审阅并对高优先问题进行核验，兼顾速度与准确度（默认）。",
+	EffortHighDesc:          "全面多路审阅加对抗反驳核查，深挖并发、状态生命周期与安全边界问题。",
+	UsageLabel:              "斜杠命令",
+	UsageHint:               "/review [目标] [--effort low|medium|high] [--comment]",
+	BriefTitle:              "审阅简报",
+	BriefPending:            "正在写入简报…",
+	BriefFailed:             "写入失败",
+	BriefReady:              "已就绪",
+	BriefBackground:         "背景",
+	BriefFocus:              "关注点",
+	BriefFiles:              "涉及文件",
+	BriefPlanBadge:          "含已批准计划",
+	PreviewIntentBtn:        "预览 intent.md",
+	PreviewIntentTip:        "在右侧预览面板打开审阅简报 intent.md",
+	InvalidArgsPrefix:       "/review 参数无效：",
+	DispatchFailedText:      "无法在当前会话发起代码审阅，请先确认已选择可用模型。",
+	DelegateRequiredNotice:  "当前未启用子智能体，请前往「设置 › 智能体」开启子智能体后再运行 /review。",
+	SubagentSessionRejected: "子智能体会话不支持审阅自身改动，请回到主对话后执行 /review。",
+	English:                 false,
 }
 
 var enText = uiText{
-	PluginName:         "Code Review",
-	PluginDesc:         "Orchestrates review subagents or single-session passes via /review for local changes, PRs, and files with a shared intent brief.",
-	SlashDesc:          "Review local changes, PRs, refs, or specific files",
-	SlashArgHint:       "[target] [--effort low|medium|high] [--comment]",
-	CmdKTitle:          "Code Review",
-	CmdKGroupFallback:  "Actions",
-	EffortLabel:        "Default Review Effort",
-	EffortLow:          "Low",
-	EffortMedium:       "Medium",
-	EffortHigh:         "High",
-	EffortLowDesc:      "Single fast pass focusing on clear bugs, broken invariants, and regressions.",
-	EffortMediumDesc:   "Balanced multi-angle review with verification of top findings (default).",
-	EffortHighDesc:     "Thorough multi-pass review with adversarial cross-checking for concurrency, lifecycle, and security.",
-	UsageLabel:         "Slash Command",
-	UsageHint:          "/review [target] [--effort low|medium|high] [--comment]",
-	BriefTitle:         "Review Brief",
-	BriefPending:       "Writing brief…",
-	BriefFailed:        "Failed",
-	BriefReady:         "Ready",
-	BriefBackground:    "Background",
-	BriefFocus:         "Focus",
-	BriefFiles:         "Files",
-	BriefPlanBadge:     "Approved Plan",
-	PreviewIntentBtn:   "Preview intent.md",
-	PreviewIntentTip:   "Open review brief intent.md in the preview panel",
-	InvalidArgsPrefix:  "Invalid /review arguments: ",
-	DispatchFailedText: "Unable to start code review in the current session.",
-	English:            true,
+	PluginName:              "Code Review",
+	PluginDesc:              "Orchestrates review subagents or single-session passes via /review for local changes, PRs, and files with a shared intent brief.",
+	SlashDesc:               "Review local changes, PRs, refs, or specific files",
+	SlashArgHint:            "[target] [--effort low|medium|high] [--comment]",
+	CmdKTitle:               "Code Review",
+	CmdKGroupFallback:       "Actions",
+	EffortLabel:             "Default Review Effort",
+	EffortLow:               "Low",
+	EffortMedium:            "Medium",
+	EffortHigh:              "High",
+	EffortLowDesc:           "Single fast pass focusing on clear bugs, broken invariants, and regressions.",
+	EffortMediumDesc:        "Balanced multi-angle review with verification of top findings (default).",
+	EffortHighDesc:          "Thorough multi-pass review with adversarial cross-checking for concurrency, lifecycle, and security.",
+	UsageLabel:              "Slash Command",
+	UsageHint:               "/review [target] [--effort low|medium|high] [--comment]",
+	BriefTitle:              "Review Brief",
+	BriefPending:            "Writing brief…",
+	BriefFailed:             "Failed",
+	BriefReady:              "Ready",
+	BriefBackground:         "Background",
+	BriefFocus:              "Focus",
+	BriefFiles:              "Files",
+	BriefPlanBadge:          "Approved Plan",
+	PreviewIntentBtn:        "Preview intent.md",
+	PreviewIntentTip:        "Open review brief intent.md in the preview panel",
+	InvalidArgsPrefix:       "Invalid /review arguments: ",
+	DispatchFailedText:      "Unable to start code review in the current session.",
+	DelegateRequiredNotice:  "Subagents are disabled. Enable subagents in Settings › Agents before running /review.",
+	SubagentSessionRejected: "Cannot run /review inside a subagent session to review its own changes. Return to the main conversation first.",
+	English:                 true,
 }
 
 func isEnglishLocaleTag(tag string) bool {

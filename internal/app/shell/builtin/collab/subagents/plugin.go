@@ -29,6 +29,7 @@ var (
 	_ stateplugins.AgentContributor              = (*Plugin)(nil)
 	_ stateplugins.SessionEventSubscriber        = (*Plugin)(nil)
 	_ stateplugins.PanelTabContributor           = (*Plugin)(nil)
+	_ stateplugins.PanelTabMetaProvider          = (*Plugin)(nil)
 	_ stateplugins.ChatCardContributor           = (*Plugin)(nil)
 	_ stateplugins.ComposerAboveContributor      = (*Plugin)(nil)
 	_ stateplugins.MentionContributor            = (*Plugin)(nil)
@@ -52,6 +53,7 @@ type Plugin struct {
 	selectedTask map[string]string
 	sourceOpen   map[string]bool
 	manualClosed map[string]bool
+	truncHooked  bool
 	settings     *settingsUIState
 }
 
@@ -158,6 +160,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	p.store = st
 	p.reg = reg
 	p.mu.Unlock()
+
+	p.hookStoreTruncation()
 
 	if p.app != nil && p.app.Agent != nil {
 		if router := p.app.Agent.ResourceRouter(); router != nil {
