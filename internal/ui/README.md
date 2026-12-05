@@ -6,7 +6,7 @@
 
 ## 一、四级原子目录铁律（严格单向递增，CI 强制）
 
-`internal/ui/` 下严格划分为 **4 个递增层级**，共 **18** 个原子包（单包均 ≤ 12 生产文件、单文件均 ≤ 400 行）：
+`internal/ui/` 下严格划分为 **4 个递增层级**，共 **23** 个原子包（单包均 ≤ 12 生产文件、单文件均 ≤ 400 行）：
 
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
@@ -21,10 +21,14 @@
 | **L2-2 Molecules** | `molecules/table/` | 设置分组块、设置行、环境卡片行、零竖线数据表格与横向滚动滑块 | `SectionBlock`、`SettingRow`、`EnvironmentRow`、`EnvironmentSplitRow`、`Table`、`HorizontalScrollThumb` |
 | **L2-2 Molecules** | `molecules/overlay/` | 锚点弹出面板、通用菜单套件、右键菜单、模态与确认弹窗 | `Popover`、`MenuItem`、`ContextMenu`、`ModalDialog`、`ConfirmDialog` |
 | **L2-2 Molecules** | `molecules/diffstream/` | 统一 Diff 视图工具栏、单文件增删统计行与吸顶文件头组件（供 Git/审核/交付卡复用） | `Toolbar`、`FileItem`、`StatRow`、`FormatStatCount` |
+| **L2-2 Molecules** | `molecules/docgrid/` | 虚拟化只读办公文档表格视图（Excel/ODS/SQLite 工作表切换、数字右对齐与溢出裁切） | `View`、`State`、`Sheet` |
+| **L2-3 Engines** | `engines/annotate/` | 8 工具看图标注画布引擎（画笔/箭头/直线/矩形/椭圆/步骤/文字/马赛克、纯 Go OpenType CJK 导出与撤销栈） | `Document`、`CanvasState`、`Canvas`、`RenderExport` |
+| **L2-3 Engines** | `engines/backdrop/` | 首页背景图 7 滤镜离屏烘焙 LRU 缓存、Cover/Tile 防卡死绘制、GIF 动效保留与无偏色磨砂层 | `Cache`、`LayerSpec`、`BuildBackdropOverlay`、`DrawGrain` |
 | **L2-3 Engines** | `engines/thinking/` | 9 种 Mood 单色点阵思考球几何、路径与像素光栅绘制引擎 | `ResolvePreset`、`BuildFrameInto`、`PaintFrameWithScratch` |
 | **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的声明式插件 UI 表面投影（card/panel/form/settings） | `State`、`NewState`、`BuildDock` |
-| **L2-3 Engines** | `engines/richinput/` | 实时 Markdown 富文本编辑器、双向 Markdown 编解码、`@`/URL 高亮与内联原子附件芯片 | `State`、`View`、`ComposerTheme`、`ParseMarkdownWithChips`、`SerializeMarkdown`、`InlineChip` |
-| **L2-3 Engines** | `engines/markdown/` | 本地深度定制 Markdown 渲染引擎（拆为 `tail`/`syntax`/`spans` 三底层原子子包 + 主渲染包） | `View`、`Stream`、`Options`、`Theme`、`LocalFileImages`、`SplitFilePathAndLine` |
+| **L2-3 Engines** | `engines/richinput/` | 实时 Markdown 富文本编辑器、双向 Markdown 编解码、`@`/URL 高亮、IME 安全 `:followup` 幽灵提示与内联附件芯片 | `State`、`View`、`ComposerTheme`、`ParseMarkdownWithChips`、`SerializeMarkdown`、`InlineChip` |
+| **L2-3 Engines** | `engines/nativeui/` | ```` ```ui ```` 22 组件声明式原生界面块 DSL 求值器、硬上限守卫、窗格隔离渲染器与 Markdown 复制转换 | `Render`、`BlockState`、`RenderOptions`、`RenderMarkdownForCopy`、`StripInterfaceValues` |
+| **L2-3 Engines** | `engines/markdown/` | 本地深度定制 Markdown 渲染引擎（拆为 `diagram`/`tail`/`syntax`/`spans` 四原子子包 + 主渲染包，含离线矢量公式与 Mermaid） | `View`、`Stream`、`Options`、`Theme`、`LocalFileImages`、`SplitFilePathAndLine` |
 
 ---
 
@@ -38,8 +42,11 @@ Tier 1 · atoms     : layout (-> theme) | feedback (-> theme) | display (-> them
 Tier 2 · molecules : table (-> icons, theme) | form (-> action, icons, theme)
                      overlay (-> action, layout, icons, theme)
                      diffstream (-> action, form, icons, theme)
+                     docgrid (-> action, layout, icons, theme)
                          ▲
-Tier 3 · engines   : thinking (0) | richinput (-> theme) | markdown/{tail,syntax,spans,.}
+Tier 3 · engines   : thinking (0) | backdrop (0) | annotate (-> action, form, icons, theme)
+                     richinput (-> theme) | nativeui (-> action, display, form, layout, table, icons, theme)
+                     markdown/{diagram,tail,syntax,spans,.}
                      pluginsurface (-> action, display, layout, form, theme, pkg/uischema)
 ```
 
