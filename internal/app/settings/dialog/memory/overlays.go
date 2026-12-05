@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
@@ -106,7 +107,13 @@ func buildReadOnlyPreviewDialog(c *ui.Context, p theme.Palette, st *State, host 
 				})
 
 				// 可滚动只读内容区
-				ui.Scroll(c.Key("memory-preview-scroll")).FillWidth().Grow(1).MinHeight(180).MaxHeight(400).Children(func() {
+				layout.NativeScroll(c, p, "memory-preview-scroll", nil, layout.NativeScrollOptions{
+					MinHeight:   180,
+					MaxHeight:   400,
+					Grow:        true,
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
 					ui.Box(c).FillWidth().Padding(theme.Space12).Radius(p.RBtn).Background(p.Shell).
 						Border(1, p.LineSoft).Children(func() {
 						ui.Text(c, bodyText).Font("monospace").FontSize(theme.FontSmall).

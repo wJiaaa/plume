@@ -177,9 +177,11 @@ func (a *view) buildReviewPane(c *ui.Context, tab *state.PanelTab, p theme.Palet
 			})
 		}
 
-		scroll := ui.Scroll(c.Key(fmt.Sprintf("review-scroll-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().
-			TrackScroll(&st.Scroll).ScrollbarStyle(layout.ScrollbarStyle(p))
-		scroll.Children(func() {
+		layout.NativeScroll(c, p, fmt.Sprintf("review-scroll-%d", tab.Id), &st.Scroll, layout.NativeScrollOptions{
+			Reduced:     a.ReduceMotion(c),
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c).FillWidth().Padding(0, 0, 16, 0).Children(func() {
 				for idx, item := range files {
 					f := item

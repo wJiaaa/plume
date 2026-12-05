@@ -244,6 +244,7 @@ func (a *view) buildInlineMessageEditor(c *ui.Context, m *state.ChatMessage, p t
 			TextColor(p.Ink).CaretColor(p.Ink).Lines(1, 12).AutoFocus().
 			Bind(&m.InlineEditHandle).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		anim.ProtectInnerScroll(c, in)
 		if m.InlineEditFocus {
 			m.InlineEditFocus = false
 			m.InlineEditHandle.Focus(c)

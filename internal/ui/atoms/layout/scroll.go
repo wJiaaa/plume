@@ -1,11 +1,8 @@
-// scroll.go 提供全站统一滚动条样式、自绘悬停加宽竖向滑块以及边缘渐隐遮罩梯度。
+// scroll.go 提供全站统一滚动条样式、兼容委托竖向滑块入口以及边缘渐隐遮罩梯度。
 package layout
 
 import (
-	"time"
-
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -39,33 +36,14 @@ func SubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.ScrollbarStyle
 	}
 }
 
-// VerticalScrollThumb 在关闭内置滚动条的滚动容器外层绘制 4px→6px 悬停加宽竖滑块，支持直接拖拽。
+// VerticalScrollThumb 委托独立 OverlayScrollbar 组件绘制 4px→6px 悬停加宽、滚时淡入淡出的统一竖向滑块。
 func VerticalScrollThumb(c *ui.Context, p theme.Palette, key string, st *ui.ScrollState, viewH float32, hostHovered, reduced bool) {
-	if viewH <= 0 || st == nil || st.MaxY <= 1 {
-		return
-	}
-	thumbH := max(float32(28), viewH/(st.MaxY+viewH)*viewH)
-	travel := viewH - thumbH
-	top := travel * min(1, max(0, st.Y/st.MaxY))
-	grab := ui.Box(c.Key(key)).Absolute().Top(top - 4).Right(0).Width(15).Height(thumbH + 8).ZIndex(20)
-	if _, dy, dragging := grab.Dragged(); dragging && dy != 0 && travel > 0 {
-		st.Y = min(st.MaxY, max(0, st.Y+dy*st.MaxY/travel))
-	}
-	hot := grab.Hovered() || grab.Pressed()
-	targetOpacity := float32(0)
-	if hostHovered {
-		targetOpacity = 0.5
-	}
-	targetWidth := float32(4)
-	if hot {
-		targetOpacity = 0.85
-		targetWidth = 6
-	}
-	opacity := theme.AnimateToOrJump(grab, "thumb-opacity", targetOpacity, ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOut}, reduced)
-	width := theme.AnimateToOrJump(grab, "thumb-width", targetWidth, ui.Animation{Duration: motion.DurationInstant, Ease: easeOut}, reduced)
-	grab.Children(func() {
-		ui.Box(c).Absolute().Top(4).Right(2 - (width-4)/2).Width(width).Height(thumbH).
-			Radius(width / 2).Background(p.InkFaint).Opacity(opacity).IgnoreInput(true)
+	OverlayScrollbar(c, p, OverlayScrollbarSpec{
+		Key:         key,
+		State:       st,
+		ViewHeight:  viewH,
+		HostHovered: hostHovered,
+		Reduced:     reduced,
 	})
 }
 

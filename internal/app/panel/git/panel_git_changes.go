@@ -86,9 +86,11 @@ func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state
 
 		scrollWrap := ui.Box(c.Key(fmt.Sprintf("git-changes-wrap-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth()
 		scrollWrap.Children(func() {
-			scroll := ui.Scroll(c.Key(fmt.Sprintf("git-changes-scroll-%d", tab.Id))).Fill().
-				TrackScroll(&st.ChangesScroll).ScrollbarStyle(layout.ScrollbarStyle(p))
-			scroll.Children(func() {
+			layout.NativeScroll(c, p, fmt.Sprintf("git-changes-scroll-%d", tab.Id), &st.ChangesScroll, layout.NativeScrollOptions{
+				Reduced:     reduced,
+				TopInset:    4,
+				BottomInset: 4,
+			}, func() {
 				ui.Column(c.Key(fmt.Sprintf("git-changes-list-%d", tab.Id))).FillWidth().Padding(0, 0, 12, 0).Children(func() {
 					if len(stagedItems) > 0 {
 						a.buildGitChangeSection(c, tab.Id, st, "staged", m.GitScopeStaged(), staged, stagedItems, stagedAdded, stagedRemoved, true, canSplit, p, m)
@@ -101,7 +103,7 @@ func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state
 						a.buildGitChangeSection(c, tab.Id, st, "unstaged", m.GitScopeUnstaged(), unstaged, unstagedItems, unstagedAdded, unstagedRemoved, false, canSplit, p, m)
 					}
 				})
-			})
+			}).Fill()
 			// 存在展开文件时停用顶缘渐隐，防止遮挡贴顶的 Sticky 文件头。
 			buildGitScrollFades(c, fmt.Sprintf("git-changes-fade-%d", tab.Id), &st.ChangesScroll, scrollWrap.Bounds().H, p.Shell, !anyExpanded)
 		})

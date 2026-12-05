@@ -25,8 +25,11 @@ func (a *view) buildMagpieManagedEditor(c *ui.Context, prov llm.ProviderConfig, 
 	st := &a.SettingsModels
 	reduced := a.ReduceMotion(c)
 
-	ui.Scroll(c.Key("provider-editor-magpie")).Grow(1).MinHeight(0).FillWidth().
-		TrackScroll(&st.EditorScroll).Children(func() {
+	anim.NativeScroll(c, p, "provider-editor-magpie", &st.EditorScroll, anim.NativeScrollOptions{
+		Reduced:     reduced,
+		TopInset:    6,
+		BottomInset: 6,
+	}, func() {
 		ui.Column(c).FillWidth().Padding(theme.Space20, theme.Space24).Gap(theme.Space16).Children(func() {
 			ui.Row(c).FillWidth().Gap(theme.Space12).AlignItems(ui.Center).Children(func() {
 				buildProviderAvatar(c, prov.Name, 36, !prov.Enabled, p)

@@ -310,7 +310,7 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 		})
 
 		anim.PlumeCollapsibleBlock(c, "approval-collapse-"+req.ID, !collapsed, reduced, func() {
-			ui.Scroll(c.Key("approval-body-scroll-" + req.ID)).FillWidth().MaxHeight(260).Children(func() {
+			anim.NativeScroll(c, p, "approval-body-scroll-"+req.ID, nil, anim.NativeScrollOptions{MaxHeight: 260, GuardNested: true, Reduced: reduced, TopInset: 2, BottomInset: 2}, func() {
 				ui.Column(c).FillWidth().Padding(4, 16, 10, 16).Gap(8).Children(func() {
 					if req.Reason != "" && strings.TrimSpace(req.Reason) != strings.TrimSpace(req.Detail) {
 						ui.Text(c, req.Reason).FontSize(13.5).LineHeight(1.5).TextColor(p.Ink)

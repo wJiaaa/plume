@@ -12,6 +12,7 @@ import (
 	"plume/internal/ui/atoms/action"
 
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
 )
@@ -24,7 +25,10 @@ func (st *State) BuildDock(c *ui.Context, p Palette) {
 	}
 	ui.Column(c.Key("plugin-surfaces-dock")).Width(308).Shrink(0).FillHeight().
 		Background(p.Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(p.Line).Children(func() {
-		ui.Scroll(c.Key("plugin-surfaces-scroll")).Grow(1).MinHeight(0).TrackScroll(&st.scroll).Children(func() {
+		layout.NativeScroll(c, p, "plugin-surfaces-scroll", &st.scroll, layout.NativeScrollOptions{
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c).Padding(theme.Space12, theme.Space12, theme.Space16, theme.Space12).Gap(theme.Space10).Children(func() {
 				for _, s := range st.surfaces {
 					st.buildSingleSurface(c, p, s)

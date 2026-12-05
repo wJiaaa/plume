@@ -243,10 +243,7 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 		rows := make([]archivedFlatRow, 0, len(groups)+len(archived))
 		for gi, g := range groups {
 			expanded := forceExpanded || a.ArchivedExpandedGroups[g.key]
-			rows = append(rows, archivedFlatRow{
-				key: "hdr:" + g.key, isHeader: true, first: gi == 0,
-				groupKey: g.key, label: g.label, count: len(g.sessions), expanded: expanded,
-			})
+			rows = append(rows, archivedFlatRow{key: "hdr:" + g.key, isHeader: true, first: gi == 0, groupKey: g.key, label: g.label, count: len(g.sessions), expanded: expanded})
 			if expanded {
 				for _, s := range g.sessions {
 					rows = append(rows, archivedFlatRow{key: "sess:" + s.ID, summary: s})
@@ -259,9 +256,14 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 			}
 			return i
 		}
-		ui.List(c.Key("arch-groups-list"), &a.ArchivedListState, len(rows), func(i int) {
-			r := rows[i]
-			if r.isHeader {
+		archWrap := ui.Box(c.Key("arch-groups-wrap")).Shrink(1).MinHeight(0).FillWidth().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Clip()
+		archWrap.Children(func() {
+			listEl := ui.List(c.Key("arch-groups-list"), &a.ArchivedListState, len(rows), func(i int) {
+				r := rows[i]
+				if !r.isHeader {
+					a.buildArchivedSessionRow(c, r.summary, now, p, m)
+					return
+				}
 				hdr := ui.ButtonBase(c.Key("arch-grp-hdr-"+r.groupKey)).FillWidth().Height(38).Padding(0, 14).AlignItems(ui.Center).Label(r.label)
 				if !r.first {
 					hdr.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
@@ -287,11 +289,9 @@ func (a *view) buildArchivedPage(c *ui.Context, p theme.Palette, m locales.Messa
 				if !forceExpanded {
 					hdr.OnClick(func() { a.ArchivedExpandedGroups[gKey] = !a.ArchivedExpandedGroups[gKey] })
 				}
-				return
-			}
-			a.buildArchivedSessionRow(c, r.summary, now, p, m)
-		}).Shrink(1).MinHeight(0).FillWidth().Radius(p.RCard).Background(p.Card).
-			Border(1, p.LineSoft).Clip().TrackScroll(&a.SettingsScroll)
+			}).FillWidth().Shrink(1).MinHeight(0).Scrollbars(false).TrackScroll(&a.SettingsScroll)
+			anim.AttachNativeListPhysics(c, p, "arch-groups-list", archWrap, listEl, &a.SettingsScroll, anim.NativeScrollOptions{Reduced: reduced, TopInset: 4, BottomInset: 4})
+		})
 	})
 }
 
@@ -303,8 +303,7 @@ func (a *view) buildArchivedBatchBar(c *ui.Context, archived []session.Summary, 
 		}
 	}
 	allChecked := len(selectedIDs) == len(archived)
-	ui.Row(c.Key("arch-batch-bar")).FillWidth().Shrink(0).Padding(8, 12).Radius(p.RCard).
-		Background(p.Card).Border(1, p.LineSoft).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("arch-batch-bar")).FillWidth().Shrink(0).Padding(8, 12).Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Gap(8).AlignItems(ui.Center).Children(func() {
 		toggleAllLabel := m.SettingsArchivedSelectAll()
 		if allChecked {
 			toggleAllLabel = m.SettingsArchivedDeselectAll()

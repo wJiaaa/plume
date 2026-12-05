@@ -125,9 +125,11 @@ func (a *view) buildGitBranchesView(c *ui.Context, tab *state.PanelTab, st *stat
 	canSplit := host.Bounds().W == 0 || host.Bounds().W >= gitSplitMinWidth
 
 	host.Children(func() {
-		scroll := ui.Scroll(c.Key(fmt.Sprintf("git-br-scroll-%d", tab.Id))).Fill().
-			TrackScroll(&st.BranchesScroll).ScrollbarStyle(layout.ScrollbarStyle(p))
-		scroll.Children(func() {
+		layout.NativeScroll(c, p, fmt.Sprintf("git-br-scroll-%d", tab.Id), &st.BranchesScroll, layout.NativeScrollOptions{
+			Reduced:     a.ReduceMotion(c),
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c.Key(fmt.Sprintf("git-br-list-%d", tab.Id))).FillWidth().Padding(4, 6, 10, 6).Children(func() {
 				if st.CompareBase != "" && st.CompareHead != "" {
 					a.buildGitBranchCompareView(c, tab.Id, st, canSplit, p, m)
@@ -135,7 +137,7 @@ func (a *view) buildGitBranchesView(c *ui.Context, tab *state.PanelTab, st *stat
 				}
 				a.buildGitBranchListView(c, tab.Id, st, p, m)
 			})
-		})
+		}).Fill()
 		buildGitScrollFades(c, fmt.Sprintf("git-br-fade-%d", tab.Id), &st.BranchesScroll, host.Bounds().H, p.Shell, len(st.CompareOpenFiles) == 0)
 	})
 }

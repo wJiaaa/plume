@@ -14,6 +14,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -101,6 +102,7 @@ func buildInstructionsSection(c *ui.Context, p theme.Palette, m locales.Messages
 				TextColor(p.Ink).Placeholder(m.PersonalizationSampleRules()).
 				Bind(&st.InstructionsHandle).
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			layout.ProtectInnerScroll(c, ta)
 			if ta.Changed() {
 				st.InstructionsSavedAt = time.Time{}
 				st.InstructionsError = ""

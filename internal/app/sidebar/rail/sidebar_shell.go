@@ -114,8 +114,11 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 	})
 	// 两头都不渐隐：顶上有吸顶的「聊天」标题盖住滚过去的行（对齐旧 Plume Sidebar.tsx）。
 	reduced := a.ReduceMotion(c)
-	ui.Scroll(c.Key(keyPrefix + "sidebar-scroll")).Grow(1).MinHeight(0).TrackScroll(scroll).
-		ScrollbarStyle(anim.PlumeSubtleScrollbarStyle(p, 8)).Children(func() {
+	anim.NativeScroll(c, p, keyPrefix+"sidebar-scroll", scroll, anim.NativeScrollOptions{
+		Reduced:     reduced,
+		TopInset:    4,
+		BottomInset: 4,
+	}, func() {
 		ui.Column(c).FillWidth().Padding(8, 10, 8, 10).Children(func() {
 			groups := sidebarsess.SidebarGroups(a.App)
 			pinned, byProject, loose := groups.Pinned, groups.ByProject, groups.Loose

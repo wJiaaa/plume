@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -232,7 +233,11 @@ func (a *view) buildPDFPreviewPane(c *ui.Context, tab *state.PanelTab, st *state
 		ui.WebView(c.Key(fmt.Sprintf("prev-pdf-wv-%d", tab.Id)), st.PdfWebView).Grow(1).MinHeight(0).FillWidth()
 		return
 	}
-	ui.Scroll(c.Key(fmt.Sprintf("prev-pdf-scroll-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
+	layout.NativeScroll(c, p, fmt.Sprintf("prev-pdf-scroll-%d", tab.Id), nil, layout.NativeScrollOptions{
+		Reduced:     a.ReduceMotion(c),
+		TopInset:    6,
+		BottomInset: 6,
+	}, func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16).Gap(12).Children(func() {
 			if st.Bitmap != nil {
 				ui.Box(c).FillWidth().Radius(p.RBtn).Border(1, p.LineSoft).Background(p.Card).Padding(8).Center().Children(func() {

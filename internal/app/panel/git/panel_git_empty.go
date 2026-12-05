@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -29,10 +30,17 @@ func (a *view) buildGitBrokenRepoEmpty(c *ui.Context, tabID int, st *state.GitPa
 		Gap:       10,
 		Actions: func() {
 			ui.Column(c).Width(280).MaxWidthPercent(100).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Scroll(c.Key(fmt.Sprintf("git-problem-scroll-%d", tabID))).FillWidth().MaxHeight(144).
-					Radius(p.RSM).Background(p.Card).Border(1, p.Line).Padding(10).Children(func() {
-					ui.Text(c, st.ErrText).Font("monospace").FontSize(12).LineHeight(1.5).TextColor(p.InkMuted).Selectable()
-				})
+				layout.NativeScroll(c, p, fmt.Sprintf("git-problem-scroll-%d", tabID), nil, layout.NativeScrollOptions{
+					MaxHeight:     144,
+					DisableBounce: true,
+					Reduced:       a.ReduceMotion(c),
+					TopInset:      4,
+					BottomInset:   4,
+				}, func() {
+					ui.Box(c).FillWidth().Padding(10).Children(func() {
+						ui.Text(c, st.ErrText).Font("monospace").FontSize(12).LineHeight(1.5).TextColor(p.InkMuted).Selectable()
+					})
+				}).Radius(p.RSM).Background(p.Card).Border(1, p.Line)
 				kit.ActionButton(c, p, kit.ActionButtonSpec{
 					Key:      fmt.Sprintf("git-diagnose-%d", tabID),
 					Label:    m.GitDiagnose(),

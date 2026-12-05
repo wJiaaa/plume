@@ -9,6 +9,7 @@ import (
 	"plume/internal/app/panel/files"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 
@@ -123,18 +124,23 @@ func (a *view) buildPanelStartPane(c *ui.Context, tab *state.PanelTab, p theme.P
 	if tab != nil {
 		key = fmt.Sprintf("panel-start-scroll-%d", tab.Id)
 	}
-	scroll := ui.Scroll(c.Key(key)).Grow(1).MinHeight(0).FillWidth()
+	var startScroll *ui.ScrollState
 	if tab != nil {
-		scroll.TrackScroll(&tab.StartScroll)
+		startScroll = &tab.StartScroll
 	}
-	viewportH := scroll.Bounds().H
-	if viewportH <= 0 {
-		_, winH := c.Size()
-		if winH > kit.MainToolbarHeight+kit.CardInset*2 {
-			viewportH = winH - kit.MainToolbarHeight - kit.CardInset*2
+	var viewportH float32
+	layout.NativeScroll(c, p, key, startScroll, layout.NativeScrollOptions{
+		Reduced:         a.ReduceMotion(c),
+		TopInset:        6,
+		BottomInset:     6,
+		OnScrollElement: func(sc ui.Element) { viewportH = sc.Bounds().H },
+	}, func() {
+		if viewportH <= 0 {
+			_, winH := c.Size()
+			if winH > kit.MainToolbarHeight+kit.CardInset*2 {
+				viewportH = winH - kit.MainToolbarHeight - kit.CardInset*2
+			}
 		}
-	}
-	scroll.Children(func() {
 		// 用 MinHeight(viewportH) + 上下 Spacer 复刻 CSS my-auto：放得下时上下居中，溢出时贴顶往下滚。
 		ui.Column(c).FillWidth().MinHeight(viewportH).AlignItems(ui.Center).Padding(32, 20).Children(func() {
 			ui.Spacer(c)

@@ -159,8 +159,13 @@ func (a *view) buildThinkingBlock(c *ui.Context, view *state.SessionView, m *sta
 						}
 					}
 				}
-				ui.Scroll(c.Key("think-scroll-" + stateKey)).FillWidth().MaxHeight(maxH).TrackScroll(&m.ThinkingScroll).
-					ScrollbarStyle(anim.PlumeScrollbarStyle(p)).Children(func() {
+				anim.NativeScroll(c, p, "think-scroll-"+stateKey, &m.ThinkingScroll, anim.NativeScrollOptions{
+					MaxHeight:   maxH,
+					GuardNested: true,
+					Reduced:     a.ReduceMotion(c),
+					TopInset:    2,
+					BottomInset: 2,
+				}, func() {
 					if live {
 						shown, omitted := liveThinkingTail(m.Thinking, 16000, 4000)
 						ui.Column(c).FillWidth().Gap(6).Children(func() {
@@ -320,12 +325,17 @@ func (a *view) buildRetryRow(c *ui.Context, view *state.SessionView, m *state.Ch
 
 			if expandable {
 				detailShown = anim.PlumeCollapse(c, rowKey+"-detail-collapse", entry.Expanded, reduced, func() {
-					ui.Scroll(c.Key(rowKey+"-detail")).FillWidth().MaxHeight(160).Radius(p.RBtn).
-						Background(p.Input).Border(1, p.LineSoft).Children(func() {
+					anim.NativeScroll(c, p, rowKey+"-detail", nil, anim.NativeScrollOptions{
+						MaxHeight:   160,
+						GuardNested: true,
+						Reduced:     reduced,
+						TopInset:    2,
+						BottomInset: 2,
+					}, func() {
 						ui.Box(c).FillWidth().Padding(8, 10).Children(func() {
 							ui.Text(c, entry.Detail).Font("monospace").FontSize(12).LineHeight(1.45).TextColor(p.InkFaint).Selectable()
 						})
-					})
+					}).Radius(p.RBtn).Background(p.Input).Border(1, p.LineSoft)
 				})
 			}
 		}

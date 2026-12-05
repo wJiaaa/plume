@@ -12,6 +12,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
@@ -112,8 +113,7 @@ func (a *view) buildProviderListPane(
 		pane.Width(220).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(p.LineSoft)
 	}
 	pane.Children(func() {
-		ui.Scroll(c.Key("models-provider-scroll")).Grow(1).MinHeight(0).FillWidth().
-			TrackScroll(&a.SettingsModels.ProviderListScroll).Children(func() {
+		anim.NativeScroll(c, p, "models-provider-scroll", &a.SettingsModels.ProviderListScroll, anim.NativeScrollOptions{Reduced: a.ReduceMotion(c), TopInset: 4, BottomInset: 4}, func() {
 			ui.Column(c).FillWidth().Padding(theme.Space10).Gap(theme.Space2).Children(func() {
 				for _, prov := range providers {
 					item := prov

@@ -74,10 +74,11 @@ func buildTraceDetailDrawer(
 		buildTraceDetailHead(c, p, st, entry, prevEnt, nextEnt, lbl, ic)
 		buildTraceDetailTabs(c, p, st, host.Reduced || p.Reduced, lbl)
 
-		scroller := ui.Scroll(c.Key("diag-trace-detail-scroll")).FillWidth().Grow(1).MinHeight(0).
-			TrackScroll(&st.DetailScroll).
-			ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8))
-		scroller.Children(func() {
+		layout.NativeScroll(c, p, "diag-trace-detail-scroll", &st.DetailScroll, layout.NativeScrollOptions{
+			Reduced:     host.Reduced || p.Reduced,
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c.Key("diag-trace-detail-body")).FillWidth().Padding(theme.Space12).Gap(theme.Space10).Children(func() {
 				switch st.DetailTab {
 				case statediag.TraceTabInfo:

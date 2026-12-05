@@ -74,16 +74,19 @@ func (a *view) buildSkinStudioPane(c *ui.Context, _ *state.PanelTab, p theme.Pal
 	activeSkin, hasActive := a.activeStudioSkin()
 	ready := a.SkinStudio.LoadErr == nil
 
-	scroll := ui.Scroll(c.Key("skin-studio-scroll")).Grow(1).MinHeight(0).FillWidth().
-		TrackScroll(&a.SkinStudio.Scroll).
-		ScrollbarStyle(anim.PlumeSubtleScrollbarStyle(p, 8))
-	scrollW := scroll.Bounds().W
-	if scrollW <= 0 && a.PanelRect.W > 0 {
-		scrollW = a.PanelRect.W
-	}
-	cols := SkinStudioGridCols(scrollW)
-
-	scroll.Children(func() {
+	var scrollW float32
+	anim.NativeScroll(c, p, "skin-studio-scroll", &a.SkinStudio.Scroll, anim.NativeScrollOptions{
+		Reduced:     a.ReduceMotion(c),
+		TopInset:    6,
+		BottomInset: 6,
+		OnScrollElement: func(sc ui.Element) {
+			scrollW = sc.Bounds().W
+		},
+	}, func() {
+		if scrollW <= 0 && a.PanelRect.W > 0 {
+			scrollW = a.PanelRect.W
+		}
+		cols := SkinStudioGridCols(scrollW)
 		ui.Column(c.Key("skin-studio-content")).FillWidth().Padding(16, skinStudioContentPadX, 28, skinStudioContentPadX).Gap(20).Children(func() {
 			ui.Text(c, m.SkinStudioTitle()).FontSize(17).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
 

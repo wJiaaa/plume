@@ -104,15 +104,17 @@ func buildRevertPlanBody(c *ui.Context, checking bool, plan filechanges.RevertPl
 		return
 	}
 	if len(plan.Files) > 0 {
-		ui.Scroll(c.Key("revert-files-list")).FillWidth().MaxHeight(200).
-			Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).
-			ScrollbarStyle(layout.ScrollbarStyle(p)).Children(func() {
+		layout.NativeScroll(c, p, "revert-files-list", nil, layout.NativeScrollOptions{
+			MaxHeight:   200,
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c).FillWidth().Padding(4, 0).Children(func() {
 				for idx, f := range plan.Files {
 					buildRevertPlanFileRow(c, idx, f, p)
 				}
 			})
-		})
+		}).Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft)
 	}
 	if plan.Unrecorded || len(plan.Warnings) > 0 {
 		msg := m.RevertFilesUnrecordedHint()

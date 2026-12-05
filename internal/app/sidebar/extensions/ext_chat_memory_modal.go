@@ -97,9 +97,13 @@ func BuildMemoryFileModal(c *ui.Context, p theme.Palette, st *stateext.MemoryPre
 				}
 
 				// 只读内容区（大文件按最大行数与字节数有界截断，避免每帧创建成千上万个文本节点）
-				ui.Scroll(c.Key("ext-mem-scroll")).FillWidth().Grow(1).MinHeight(180).MaxHeight(380).
-					Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).
-					TrackScroll(&st.Scroll).ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8)).Children(func() {
+				layout.NativeScroll(c, p, "ext-mem-scroll", &st.Scroll, layout.NativeScrollOptions{
+					MinHeight:   180,
+					MaxHeight:   380,
+					Grow:        true,
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
 					ui.Column(c.Key("ext-mem-content")).FillWidth().Padding(theme.Space12).Gap(theme.Space6).Children(func() {
 						if strings.TrimSpace(st.Content) == "" {
 							ui.Text(c, "该记忆文件当前为空。").FontSize(theme.FontSmall).TextColor(p.InkFaint)
@@ -118,7 +122,7 @@ func BuildMemoryFileModal(c *ui.Context, p theme.Palette, st *stateext.MemoryPre
 							})
 						}
 					})
-				})
+				}).Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft)
 
 				// 底部快捷动作：复制 / 外部打开 / 关闭
 				ui.Row(c.Key("ext-mem-footer")).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {

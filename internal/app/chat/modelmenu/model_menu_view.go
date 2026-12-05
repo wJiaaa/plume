@@ -313,8 +313,11 @@ func (a *view) buildModelMenuSearch(c *ui.Context, p theme.Palette, layout model
 // buildModelRail 对齐 Plume ModelRail：左侧一列厂商筛选标（全部、可选收藏、分隔线、各厂商标），隐藏滚动条仍支持滚轮。
 func (a *view) buildModelRail(c *ui.Context, houses []kit.ModelBrand, hasStarred bool, view state.ModelRailPick, p theme.Palette) {
 	m := locales.In(c.Locale())
-	ui.Box(c.Key("model-rail-aside")).Shrink(0).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(p.LineFloat).Children(func() {
-		ui.Scroll(c.Key("model-rail-scroll")).FillHeight().Scrollbars(false).Children(func() {
+	ui.Box(c.Key("model-rail-aside")).Width(39).Shrink(0).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(p.LineFloat).Children(func() {
+		anim.NativeScroll(c, p, "model-rail-scroll", nil, anim.NativeScrollOptions{
+			HideScrollbar: true,
+			Reduced:       a.ReduceMotion(c),
+		}, func() {
 			ui.Column(c).Padding(6).Gap(2).AlignItems(ui.Center).Children(func() {
 				a.buildModelRailButton(c, "rail-all", m.ModelMenuAll(), view == state.RailPickAll, p, func(fg ui.Color) {
 					ui.Icon(c, icons.Grid2x2).Size(15, 15).TextColor(fg)

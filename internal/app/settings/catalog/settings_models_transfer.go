@@ -14,6 +14,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -82,7 +83,11 @@ func (a *view) buildProviderImportDialog(c *ui.Context, p theme.Palette, m local
 				})
 
 				ui.Column(c).FillWidth().MaxHeight(300).Children(func() {
-					ui.Scroll(c.Key("provider-import-scroll")).Grow(1).MinHeight(0).FillWidth().TrackScroll(&d.Scroll).Children(func() {
+					layout.NativeScroll(c, p, "provider-import-scroll", &d.Scroll, layout.NativeScrollOptions{
+						Reduced:     a.ReduceMotion(c),
+						TopInset:    4,
+						BottomInset: 4,
+					}, func() {
 						ui.Column(c).FillWidth().Gap(theme.Space6).Children(func() {
 							for _, entry := range d.Preview.Entries {
 								buildProviderImportRow(c, entry, d, p, m)

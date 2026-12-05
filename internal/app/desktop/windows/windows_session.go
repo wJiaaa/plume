@@ -182,12 +182,17 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 					return i
 				}
 				sw.ListState.FollowEnd = true
-				listHost := ui.Box(c.Key("sw-list-host-" + sw.SessionID)).Grow(1).MinHeight(0).FillWidth()
+				listHost := ui.Box(c.Key("sw-list-host-" + sw.SessionID)).Grow(1).MinHeight(0).FillWidth().Clip()
 				freshMount := anim.IsFreshMount(c, listHost)
 				listHost.Children(func() {
-					ui.List(c.Key("sw-list-"+sw.SessionID), &sw.ListState, len(rows), func(i int) {
+					listEl := ui.List(c.Key("sw-list-"+sw.SessionID), &sw.ListState, len(rows), func(i int) {
 						a.buildSessionWindowRow(c, sw, view, rows[i], freshMount, p)
-					}).Fill().Padding(16, 20).Gap(12).TrackScroll(&sw.ScrollState)
+					}).Fill().Padding(16, 20).Gap(12).TrackScroll(&sw.ScrollState).Scrollbars(false)
+					anim.AttachNativeListPhysics(c, p, "sw-list-"+sw.SessionID, listHost, listEl, &sw.ScrollState, anim.NativeScrollOptions{
+						Reduced:     a.ReduceMotion(c),
+						TopInset:    6,
+						BottomInset: 6,
+					})
 				})
 			}
 		}

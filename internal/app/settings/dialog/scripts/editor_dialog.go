@@ -11,6 +11,7 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	corescripts "plume/internal/core/workspace/project/scripts"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -58,7 +59,11 @@ func buildScriptEditorDialog(c *ui.Context, p theme.Palette, st *statediag.Scrip
 				})
 
 				// 可滚动表单主体
-				ui.Scroll(c.Key("scripts-editor-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				layout.NativeScroll(c, p, "scripts-editor-scroll", nil, layout.NativeScrollOptions{
+					Reduced:     reduced,
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
 					buildEditorFormFields(c, p, ed, lbl, ic, reduced)
 				})
 
@@ -139,6 +144,7 @@ func buildEditorFormFields(c *ui.Context, p theme.Palette, ed *statediag.ScriptE
 					TextColor(p.Ink).Placeholder(lbl.CommandPlaceholder).PlaceholderColor(p.InkFaint).
 					Label(lbl.CommandLabel).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				layout.ProtectInnerScroll(c, ta)
 				ta.OnTextKey(func(k ui.TextKey) bool {
 					if k.Mods == 0 && k.Key == ui.KeyEscape {
 						ed.FocusField = "dialog"

@@ -32,8 +32,13 @@ func (a *view) buildPlanReviewCommentBar(c *ui.Context, tabID int, st *statewf.P
 			}
 		})
 		if len(rev.Comments) > 0 {
-			ui.Scroll(c.Key(fmt.Sprintf("plan-cm-scroll-%d", tabID))).FillWidth().MaxHeight(160).
-				ScrollbarStyle(layout.SubtleScrollbarStyle(p, 6)).Children(func() {
+			layout.NativeScroll(c, p, fmt.Sprintf("plan-cm-scroll-%d", tabID), nil, layout.NativeScrollOptions{
+				MaxHeight:   160,
+				GuardNested: true,
+				Reduced:     a.ReduceMotion(c),
+				TopInset:    4,
+				BottomInset: 4,
+			}, func() {
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
 					for idx, cm := range rev.Comments {
 						cIdx := idx

@@ -24,8 +24,11 @@ func (a *view) buildProviderEditor(c *ui.Context, prov llm.ProviderConfig, p the
 	st := &a.SettingsModels
 	reduced := a.ReduceMotion(c)
 
-	ui.Scroll(c.Key("provider-editor-scroll-" + prov.ID)).Grow(1).MinHeight(0).FillWidth().
-		TrackScroll(&st.EditorScroll).Children(func() {
+	anim.NativeScroll(c, p, "provider-editor-scroll-"+prov.ID, &st.EditorScroll, anim.NativeScrollOptions{
+		Reduced:     reduced,
+		TopInset:    6,
+		BottomInset: 6,
+	}, func() {
 		ui.Column(c.Key("provider-editor-"+prov.ID)).FillWidth().Padding(theme.Space20, theme.Space24).Gap(theme.Space20).Children(func() {
 			a.buildProviderHeading(c, prov, p, m)
 

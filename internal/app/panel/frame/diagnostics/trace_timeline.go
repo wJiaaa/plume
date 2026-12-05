@@ -185,22 +185,19 @@ func buildTraceTimeline(c *ui.Context, p theme.Palette, st *statediag.TracePanel
 
 func buildTraceList(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, filtered []corediag.Entry, lbl Labels, ic Icons) {
 	rows := st.BuildTraceRows(filtered)
-	scroller := ui.Scroll(c.Key("diag-trace-list-scroll")).Grow(1).MinWidth(0).FillHeight().MinHeight(0).
-		TrackScroll(&st.ListScroll).
-		ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8))
-
-	// 向上滚轮自动取消跟随最新；跟随且未选详情时滚到底部。
-	scroller.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputScroll && ev.DY < 0 {
-			st.FollowLatest = false
-		}
-		return false
-	})
+	// 跟随且未选详情时滚到底部；向上滚轮自动取消跟随最新。
 	if st.FollowLatest && st.SelectedEntryID == "" && st.ListScroll.MaxY > 0 {
 		st.ListScroll.Y = st.ListScroll.MaxY
 	}
-
-	scroller.Children(func() {
+	layout.NativeScroll(c, p, "diag-trace-list-scroll", &st.ListScroll, layout.NativeScrollOptions{
+		TopInset:    4,
+		BottomInset: 4,
+		OnScrollEvent: func(ev ui.InputEvent) {
+			if ev.DY < 0 {
+				st.FollowLatest = false
+			}
+		},
+	}, func() {
 		ui.Column(c.Key("diag-trace-rows")).FillWidth().Padding(theme.Space2, theme.Space6, theme.Space12, theme.Space6).
 			Gap(2).Children(func() {
 			for idx, row := range rows {
@@ -211,7 +208,7 @@ func buildTraceList(c *ui.Context, p theme.Palette, st *statediag.TracePanelStat
 				buildTraceEntryRow(c, p, st, *row.Entry, lbl)
 			}
 		})
-	})
+	}).MinWidth(0).FillHeight()
 }
 
 func buildTurnHeaderRow(c *ui.Context, p theme.Palette, st *statediag.TracePanelState, turn, idx int, lbl Labels, ic Icons) {

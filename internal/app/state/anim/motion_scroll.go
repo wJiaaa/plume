@@ -43,6 +43,32 @@ func PlumeSubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.Scrollbar
 	return layout.SubtleScrollbarStyle(p, trackWidth)
 }
 
+// NativeScrollOptions 透传 L2 原子层原生滚动与独立 Overlay 滚动块配置。
+type NativeScrollOptions = layout.NativeScrollOptions
+
+// OverlayScrollbarSpec 透传独立 Overlay 滚动条外观与联动配置。
+type OverlayScrollbarSpec = layout.OverlayScrollbarSpec
+
+// NativeScroll 构建带 macOS 原生滚动物理与独立统一 Overlay 滚动条的竖向滚动容器。
+func NativeScroll(c *ui.Context, p theme.Palette, key string, st *ui.ScrollState, opts NativeScrollOptions, children func()) ui.Element {
+	return layout.NativeScroll(c, p, key, st, opts, children)
+}
+
+// AttachNativeListPhysics 为虚拟列表（ui.List）挂载纯 GPU 橡皮筋弹性回弹、平滑滚轮与独立 Overlay 滚动条。
+func AttachNativeListPhysics(c *ui.Context, p theme.Palette, key string, wrap, listEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions) float32 {
+	return layout.AttachNativeListPhysics(c, p, key, wrap, listEl, st, opts)
+}
+
+// ProtectInnerScroll 为嵌在原生滚动容器内的可滚控件（如 TextAreaBase）声明滚动优先权，避免被外层橡皮筋抢跑。
+func ProtectInnerScroll(c *ui.Context, el ui.Element) {
+	layout.ProtectInnerScroll(c, el)
+}
+
+// OverlayScrollbar 独立绘制全端统一 Overlay 滚动条与滚动块。
+func OverlayScrollbar(c *ui.Context, p theme.Palette, spec OverlayScrollbarSpec) {
+	layout.OverlayScrollbar(c, p, spec)
+}
+
 func PlumeScrollThumb(c *ui.Context, key string, st *ui.ScrollState, viewH float32, hostHovered, reduced bool, p theme.Palette) {
 	layout.VerticalScrollThumb(c, p, key, st, viewH, hostHovered, reduced)
 }

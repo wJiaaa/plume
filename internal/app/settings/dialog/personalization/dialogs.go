@@ -7,6 +7,7 @@ import (
 
 	"plume/internal/core/agent/prompt"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -126,7 +127,10 @@ func buildPresetEditorDialog(c *ui.Context, p theme.Palette, m locales.Messages,
 					}
 				})
 
-				ui.Scroll(c.Key("pers-ed-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				layout.NativeScroll(c, p, "pers-ed-scroll", nil, layout.NativeScrollOptions{
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
 					buildPresetEditorFields(c, p, m, ed)
 				})
 
@@ -174,6 +178,7 @@ func buildPresetEditorFields(c *ui.Context, p theme.Palette, m locales.Messages,
 					Font("monospace").FontSize(theme.FontControl).LineHeight(1.45).
 					TextColor(p.Ink).Placeholder(m.PromptPresetIdentityHint()).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				layout.ProtectInnerScroll(c, ta)
 				focused = ta.Focused()
 				if ed.Builtin && ed.FocusField {
 					ed.FocusField = false
@@ -198,6 +203,7 @@ func buildPresetEditorFields(c *ui.Context, p theme.Palette, m locales.Messages,
 					Font("monospace").FontSize(theme.FontControl).LineHeight(1.45).
 					TextColor(p.Ink).Placeholder(m.PromptPresetGuidelinesHint()).
 					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				layout.ProtectInnerScroll(c, ta)
 				focused = ta.Focused()
 				if ta.Changed() {
 					ed.Error = ""

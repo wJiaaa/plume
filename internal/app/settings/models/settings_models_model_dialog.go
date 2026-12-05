@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setcatalog "plume/internal/app/settings/catalog"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
@@ -133,7 +134,12 @@ func (a *view) buildModelEditorDialog(c *ui.Context, p theme.Palette, m locales.
 					feedback.Banner(c, p, feedback.BannerSpec{Key: "medit-err", Tone: feedback.BannerDanger, Icon: icons.CircleAlert, Detail: d.ErrText})
 				}
 				// 这是一张表单：正文在固定上限里滚动，标题和按钮一直看得见。
-				ui.Scroll(c.Key("medit-body-scroll")).FillWidth().MaxHeight(min(560, winH*0.58)).TrackScroll(&d.BodyScroll).Children(func() {
+				anim.NativeScroll(c, p, "medit-body-scroll", &d.BodyScroll, anim.NativeScrollOptions{
+					MaxHeight:   min(560, winH*0.58),
+					Reduced:     a.ReduceMotion(c),
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
 					ui.Column(c).FillWidth().Gap(theme.Space16).Padding(0, theme.Space2).Children(func() {
 						a.buildModelEditorIdentity(c, d, submit, p, m)
 						setcatalog.BuildModelCatalogFill(a.App, c, d, trimmedID, p, m)

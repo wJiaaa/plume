@@ -73,7 +73,12 @@ func (a *view) buildProjectFoldersDialog(c *ui.Context, p theme.Palette) {
 					})
 				})
 			})
-			ui.Scroll(c.Key("pfolders-scroll")).FillWidth().MaxHeight(240).Children(func() {
+			anim.NativeScroll(c, p, "pfolders-scroll", nil, anim.NativeScrollOptions{
+				MaxHeight:   240,
+				Reduced:     a.ReduceMotion(c),
+				TopInset:    4,
+				BottomInset: 4,
+			}, func() {
 				ui.Column(c).FillWidth().Padding(0, 20).Gap(6).Children(func() {
 					for i, dir := range folders {
 						d := dir
@@ -228,7 +233,12 @@ func (a *view) buildProjectCreateDialog(c *ui.Context, p theme.Palette) {
 			ui.Column(c).FillWidth().Padding(20, 20, 0, 20).Children(func() {
 				ui.Text(c, m.ProjectCreateTitle()).FontSize(14).FontWeight(500).TextColor(p.Ink)
 			})
-			ui.Scroll(c.Key("pcreate-scroll")).FillWidth().MaxHeight(min(float32(420), winH*0.5)).Children(func() {
+			anim.NativeScroll(c, p, "pcreate-scroll", nil, anim.NativeScrollOptions{
+				MaxHeight:   min(float32(420), winH*0.5),
+				Reduced:     a.ReduceMotion(c),
+				TopInset:    4,
+				BottomInset: 4,
+			}, func() {
 				ui.Column(c).FillWidth().Padding(16, 20, 4, 20).Children(func() {
 					form.TextField(c, p, form.TextFieldSpec{
 						BoxKey:      "pcreate-name-field",

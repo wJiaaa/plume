@@ -235,9 +235,13 @@ func (a *view) buildWelcome(c *ui.Context, p theme.Palette) {
 	topGap := max(float32(16), winH*0.40-150)
 
 	screenKey := fmt.Sprintf("welcome-screen-%d", a.WelcomeShown)
-	scroll := ui.Scroll(c.Key(screenKey)).Grow(1).MinHeight(0).FillWidth().TrackScroll(&a.WelcomeScroll)
-	viewportH := scroll.Bounds().H
-	scroll.Children(func() {
+	var viewportH float32
+	anim.NativeScroll(c, p, screenKey, &a.WelcomeScroll, anim.NativeScrollOptions{
+		Reduced:         reduced,
+		TopInset:        6,
+		BottomInset:     6,
+		OnScrollElement: func(sc ui.Element) { viewportH = sc.Bounds().H },
+	}, func() {
 		ui.Column(c).FillWidth().MinHeight(viewportH).AlignItems(ui.Center).Padding(0, 24, 16, 24).Children(func() {
 			ui.Box(c).FillWidth().Height(topGap).Shrink(0)
 

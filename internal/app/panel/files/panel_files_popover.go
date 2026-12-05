@@ -226,67 +226,75 @@ func (a *view) buildPreviewFileTree(c *ui.Context, keyPrefix string, st *state.F
 			}
 			return i
 		}
-		ui.List(c.Key(keyPrefix+"-list"), &st.TreeListState, len(rows), func(i int) {
-			r := rows[i]
-			switch r.Kind {
-			case flatFileLoading:
-				ui.Text(c, r.Text).FontSize(11.5).TextColor(p.InkFaint).Padding(2, 8, 2, 24+14*float32(r.Depth))
-				return
-			case flatFileErr:
-				ui.Text(c, r.Text).FontSize(11.5).TextColor(p.Danger).Padding(2, 8, 2, 24+14*float32(r.Depth))
-				return
-			}
-			n := r.Node
-			isCurrent := !n.IsDir && isSameOpenPath(n.Path)
-			row := ui.ButtonBase(c.Key(keyPrefix+"-n-"+n.Path)).FillWidth().Height(26).
-				Padding(0, 6, 0, 8+14*float32(r.Depth)).Radius(p.RSM).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleTreeItem).Label(n.Name)
-			if n.IsDir {
-				row.Expanded(n.Open)
-			}
-			bg := ui.Transparent
-			if isCurrent {
-				bg = p.CardHover
-			} else if multiRoot && r.IsRoot {
-				bg = p.Card.Alpha(0.75)
-			} else if row.Hovered() || row.FocusVisible() {
-				bg = p.CardHover.Alpha(0.65)
-			}
-			p.Hover(row.Background(bg))
-			row.Children(func() {
-				ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-					if n.IsDir {
-						anim.RotatingChevron(c, n.Open, 11, p.InkFaint, 0, reduced)
-						look := icons.FileLookFor(n.Name, true, n.Open)
-						ui.Icon(c, look.Icon).Size(13.5, 13.5).TextColor(look.Color(p.DarkMix)).Shrink(0)
-					} else {
-						ui.Box(c).Width(11).Shrink(0)
-						look := icons.FileLookFor(n.Name, false, false)
-						ui.Icon(c, look.Icon).Size(13.5, 13.5).TextColor(look.Color(p.DarkMix)).Shrink(0)
-					}
-					nameCol := p.Ink
-					if strings.HasPrefix(n.Name, ".") {
-						nameCol = p.InkMuted
-					}
-					nameEl := ui.Text(c, n.Name).FontSize(12.5).TextColor(nameCol).SingleLine().Grow(1).MinWidth(0)
-					if isCurrent || (multiRoot && r.IsRoot) {
-						nameEl.FontWeight(500)
-					}
-				})
-			})
-			row.OnClick(func() {
-				if n.IsDir {
-					n.Open = !n.Open
-					if n.Open && !n.Loaded && !n.Loading {
-						a.loadFileTreeDir(st, n, nil)
-					}
+		popTreeWrap := ui.Box(c.Key(keyPrefix + "-tree-wrap")).Grow(1).MinHeight(0).FillWidth().Clip()
+		popTreeWrap.Children(func() {
+			listEl := ui.List(c.Key(keyPrefix+"-list"), &st.TreeListState, len(rows), func(i int) {
+				r := rows[i]
+				switch r.Kind {
+				case flatFileLoading:
+					ui.Text(c, r.Text).FontSize(11.5).TextColor(p.InkFaint).Padding(2, 8, 2, 24+14*float32(r.Depth))
+					return
+				case flatFileErr:
+					ui.Text(c, r.Text).FontSize(11.5).TextColor(p.Danger).Padding(2, 8, 2, 24+14*float32(r.Depth))
 					return
 				}
-				if onPick != nil {
-					onPick(n.Path)
+				n := r.Node
+				isCurrent := !n.IsDir && isSameOpenPath(n.Path)
+				row := ui.ButtonBase(c.Key(keyPrefix+"-n-"+n.Path)).FillWidth().Height(26).
+					Padding(0, 6, 0, 8+14*float32(r.Depth)).Radius(p.RSM).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleTreeItem).Label(n.Name)
+				if n.IsDir {
+					row.Expanded(n.Open)
 				}
+				bg := ui.Transparent
+				if isCurrent {
+					bg = p.CardHover
+				} else if multiRoot && r.IsRoot {
+					bg = p.Card.Alpha(0.75)
+				} else if row.Hovered() || row.FocusVisible() {
+					bg = p.CardHover.Alpha(0.65)
+				}
+				p.Hover(row.Background(bg))
+				row.Children(func() {
+					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+						if n.IsDir {
+							anim.RotatingChevron(c, n.Open, 11, p.InkFaint, 0, reduced)
+							look := icons.FileLookFor(n.Name, true, n.Open)
+							ui.Icon(c, look.Icon).Size(13.5, 13.5).TextColor(look.Color(p.DarkMix)).Shrink(0)
+						} else {
+							ui.Box(c).Width(11).Shrink(0)
+							look := icons.FileLookFor(n.Name, false, false)
+							ui.Icon(c, look.Icon).Size(13.5, 13.5).TextColor(look.Color(p.DarkMix)).Shrink(0)
+						}
+						nameCol := p.Ink
+						if strings.HasPrefix(n.Name, ".") {
+							nameCol = p.InkMuted
+						}
+						nameEl := ui.Text(c, n.Name).FontSize(12.5).TextColor(nameCol).SingleLine().Grow(1).MinWidth(0)
+						if isCurrent || (multiRoot && r.IsRoot) {
+							nameEl.FontWeight(500)
+						}
+					})
+				})
+				row.OnClick(func() {
+					if n.IsDir {
+						n.Open = !n.Open
+						if n.Open && !n.Loaded && !n.Loading {
+							a.loadFileTreeDir(st, n, nil)
+						}
+						return
+					}
+					if onPick != nil {
+						onPick(n.Path)
+					}
+				})
+			}).Fill().Padding(4, 6, 8, 6).Gap(1).TrackScroll(&st.TreeScroll).Scrollbars(false).Role(ui.RoleTree)
+			anim.AttachNativeListPhysics(c, p, keyPrefix+"-list", popTreeWrap, listEl, &st.TreeScroll, anim.NativeScrollOptions{
+				Reduced:     reduced,
+				TopInset:    4,
+				BottomInset: 4,
 			})
-		}).Grow(1).MinHeight(0).FillWidth().Padding(4, 6, 8, 6).Gap(1).TrackScroll(&st.TreeScroll).Role(ui.RoleTree)
+		})
 	})
 }
 
@@ -311,28 +319,36 @@ func (a *view) buildEmbeddedFileSearchResults(c *ui.Context, keyPrefix string, s
 		}
 		return i
 	}
-	ui.List(c.Key(keyPrefix+"-search-list"), &st.SearchListState, len(hits), func(i int) {
-		hit := hits[i]
-		isCurrent := isSameOpenPath(hit.Path)
-		row := ui.ButtonBase(c.Key(fmt.Sprintf("%s-hit-%s", keyPrefix, hit.Path))).FillWidth().Height(26).
-			Padding(0, 8).Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(hit.Rel)
-		bg := ui.Transparent
-		if isCurrent {
-			bg = p.CardHover
-		} else if row.Hovered() {
-			bg = p.CardHover.Alpha(0.7)
-		}
-		p.Hover(row.Background(bg)).Children(func() {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				look := icons.FileLookFor(hit.Rel, false, false)
-				ui.Icon(c, look.Icon).Size(13, 13).TextColor(look.Color(p.DarkMix)).Shrink(0)
-				ui.Text(c, hit.Rel).FontSize(12.5).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-			})
-		})
-		row.OnClick(func() {
-			if onPick != nil {
-				onPick(hit.Path)
+	popSearchWrap := ui.Box(c.Key(keyPrefix + "-search-wrap")).Grow(1).MinHeight(0).FillWidth().Clip()
+	popSearchWrap.Children(func() {
+		listEl := ui.List(c.Key(keyPrefix+"-search-list"), &st.SearchListState, len(hits), func(i int) {
+			hit := hits[i]
+			isCurrent := isSameOpenPath(hit.Path)
+			row := ui.ButtonBase(c.Key(fmt.Sprintf("%s-hit-%s", keyPrefix, hit.Path))).FillWidth().Height(26).
+				Padding(0, 8).Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(hit.Rel)
+			bg := ui.Transparent
+			if isCurrent {
+				bg = p.CardHover
+			} else if row.Hovered() {
+				bg = p.CardHover.Alpha(0.7)
 			}
+			p.Hover(row.Background(bg)).Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					look := icons.FileLookFor(hit.Rel, false, false)
+					ui.Icon(c, look.Icon).Size(13, 13).TextColor(look.Color(p.DarkMix)).Shrink(0)
+					ui.Text(c, hit.Rel).FontSize(12.5).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+				})
+			})
+			row.OnClick(func() {
+				if onPick != nil {
+					onPick(hit.Path)
+				}
+			})
+		}).Fill().Padding(4, 6, 8, 6).Gap(1).TrackScroll(&st.SearchScroll).Scrollbars(false)
+		anim.AttachNativeListPhysics(c, p, keyPrefix+"-search-list", popSearchWrap, listEl, &st.SearchScroll, anim.NativeScrollOptions{
+			Reduced:     a.ReduceMotion(c),
+			TopInset:    4,
+			BottomInset: 4,
 		})
-	}).Grow(1).MinHeight(0).FillWidth().Padding(4, 6, 8, 6).Gap(1).TrackScroll(&st.SearchScroll)
+	})
 }

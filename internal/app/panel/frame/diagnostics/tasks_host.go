@@ -136,10 +136,11 @@ func BuildTasksPanel(c *ui.Context, p theme.Palette, st *statediag.JobsPanelStat
 			return
 		}
 
-		scroller := ui.Scroll(c.Key("diag-tasks-scroll")).FillWidth().Grow(1).MinHeight(0).
-			TrackScroll(&st.Scroll).
-			ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8))
-		scroller.Children(func() {
+		layout.NativeScroll(c, p, "diag-tasks-scroll", &st.Scroll, layout.NativeScrollOptions{
+			Reduced:     host.Reduced || p.Reduced,
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c.Key("diag-tasks-list")).FillWidth().Padding(theme.Space8, theme.Space10, theme.Space12, theme.Space10).
 				Gap(theme.Space12).Children(func() {
 				if len(runningJobs)+len(runningSubs) > 0 {

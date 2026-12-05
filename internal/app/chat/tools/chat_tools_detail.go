@@ -13,6 +13,7 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -172,10 +173,14 @@ func (a *view) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, co
 	wrap := ui.Box(c.Key(key + "-wrap")).FillWidth()
 	hovered := wrap.Hovered()
 	wrap.Children(func() {
-		sc := ui.Scroll(c.Key(key + "-scroll")).FillWidth().MaxHeight(300)
-		kit.GuardNestedScroll(sc)
-		sc.Children(func() {
-			// 右侧为滚动条轨道（8px）与悬停复制按钮（22px，Right(15)）留出余量，避免互相遮挡。
+		anim.NativeScroll(c, p, key+"-scroll", nil, anim.NativeScrollOptions{
+			MaxHeight:   300,
+			GuardNested: true,
+			Reduced:     a.ReduceMotion(c),
+			TopInset:    2,
+			BottomInset: 2,
+		}, func() {
+			// 右侧为滚动条轨道（10px）与悬停复制按钮（22px，Right(15)）留出余量，避免互相遮挡。
 			ui.Box(c).FillWidth().Padding(2, 40, 2, 2).Children(func() {
 				ui.Text(c, out).Font(a.ResolvedCodeFont()).FontSize(max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)).
 					LineHeight(1.5).TextColor(col).Selectable()
@@ -254,11 +259,15 @@ func (a *view) buildJSONCodeBox(c *ui.Context, key string, raw json.RawMessage, 
 	}
 	codeSize := max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)
 	spans := tokenizeJSONSpans(src, a.ResolvedCodeFont(), codeSize, chatmd.ReplyMarkdownTheme(a.App, p).CodeColors, p)
-	sc := ui.Scroll(c.Key(key)).FillWidth().MaxHeight(160).Radius(p.RBtn).Border(1, p.LineSoft)
-	kit.GuardNestedScroll(sc)
-	sc.Children(func() {
+	anim.NativeScroll(c, p, key, nil, anim.NativeScrollOptions{
+		MaxHeight:   160,
+		GuardNested: true,
+		Reduced:     a.ReduceMotion(c),
+		TopInset:    2,
+		BottomInset: 2,
+	}, func() {
 		ui.Box(c).FillWidth().Padding(7, 10).Children(func() {
 			ui.RichText(c, spans...).LineHeight(1.5).Selectable()
 		})
-	})
+	}).Radius(p.RBtn).Border(1, p.LineSoft)
 }

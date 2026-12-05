@@ -183,8 +183,12 @@ func (a *view) buildCmdKOverlayBody(c *ui.Context, p theme.Palette, st *cmdKOver
 				})
 
 				ui.Box(c.Key("cmdk-list-wrap")).FillWidth().Height(maxListH).Children(func() {
-					ui.Scroll(c.Key("cmdk-scroll")).FillWidth().Height(maxListH).TrackScroll(&a.CmdKScroll).
-						ScrollbarStyle(anim.PlumeSubtleScrollbarStyle(p, 8)).Children(func() {
+					anim.NativeScroll(c, p, "cmdk-scroll", &a.CmdKScroll, anim.NativeScrollOptions{
+						Height:      maxListH,
+						Reduced:     a.ReduceMotion(c),
+						TopInset:    4,
+						BottomInset: 4,
+					}, func() {
 						ui.Column(c).FillWidth().Padding(6, 6, 14, 6).Gap(2).Children(func() {
 							if len(entries) == 0 {
 								ui.Box(c).FillWidth().Padding(24, 12).Center().Children(func() {

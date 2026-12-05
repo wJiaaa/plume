@@ -136,8 +136,12 @@ func buildDeliveryDiffPopover(a *state.App, c *ui.Context, entry *statewf.Delive
 					})
 				}
 			})
-			ui.Scroll(c.Key("delivery-pop-scroll-" + entry.TurnKey)).FillWidth().MaxHeight(318).
-				ScrollbarStyle(layout.ScrollbarStyle(p)).Children(func() {
+			layout.NativeScroll(c, p, "delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
+				MaxHeight:   318,
+				GuardNested: true,
+				TopInset:    4,
+				BottomInset: 4,
+			}, func() {
 				editor.DiffView(c.Key("delivery-pop-diff-"+entry.TurnKey), ds).FillWidth()
 			})
 		})

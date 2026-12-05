@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -230,26 +231,34 @@ func (a *view) buildFilesSearchResults(c *ui.Context, tab *state.PanelTab, st *s
 		}
 		return i
 	}
-	ui.List(c.Key(fmt.Sprintf("files-search-list-%d", tab.Id)), &st.SearchListState, len(hits), func(i int) {
-		hit := hits[i]
-		row := ui.ButtonBase(c.Key(fmt.Sprintf("fhit-%d-%s", tab.Id, hit.Path))).FillWidth().Height(28).
-			Padding(0, 8).Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(hit.Rel)
-		bg := ui.Transparent
-		if st.SelectedPath == hit.Path {
-			bg = p.CardHover
-		} else if row.Hovered() {
-			bg = p.CardHover.Alpha(0.7)
-		}
-		p.Hover(row.Background(bg)).Children(func() {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				look := icons.FileLookFor(hit.Rel, false, false)
-				ui.Icon(c, look.Icon).Size(13, 13).TextColor(look.Color(p.DarkMix)).Shrink(0)
-				ui.Text(c, hit.Rel).FontSize(12.5).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+	searchWrap := ui.Box(c.Key(fmt.Sprintf("files-search-wrap-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Clip()
+	searchWrap.Children(func() {
+		listEl := ui.List(c.Key(fmt.Sprintf("files-search-list-%d", tab.Id)), &st.SearchListState, len(hits), func(i int) {
+			hit := hits[i]
+			row := ui.ButtonBase(c.Key(fmt.Sprintf("fhit-%d-%s", tab.Id, hit.Path))).FillWidth().Height(28).
+				Padding(0, 8).Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(hit.Rel)
+			bg := ui.Transparent
+			if st.SelectedPath == hit.Path {
+				bg = p.CardHover
+			} else if row.Hovered() {
+				bg = p.CardHover.Alpha(0.7)
+			}
+			p.Hover(row.Background(bg)).Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					look := icons.FileLookFor(hit.Rel, false, false)
+					ui.Icon(c, look.Icon).Size(13, 13).TextColor(look.Color(p.DarkMix)).Shrink(0)
+					ui.Text(c, hit.Rel).FontSize(12.5).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+				})
 			})
+			row.OnClick(func() {
+				st.SelectedPath = hit.Path
+				a.Bus.OpenFilePreview(c, hit.Path)
+			})
+		}).Fill().Padding(6, 6, 12, 6).Gap(2).TrackScroll(&st.SearchScroll).Scrollbars(false)
+		anim.AttachNativeListPhysics(c, p, fmt.Sprintf("files-search-list-%d", tab.Id), searchWrap, listEl, &st.SearchScroll, anim.NativeScrollOptions{
+			Reduced:     a.ReduceMotion(c),
+			TopInset:    4,
+			BottomInset: 4,
 		})
-		row.OnClick(func() {
-			st.SelectedPath = hit.Path
-			a.Bus.OpenFilePreview(c, hit.Path)
-		})
-	}).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Gap(2).TrackScroll(&st.SearchScroll)
+	})
 }

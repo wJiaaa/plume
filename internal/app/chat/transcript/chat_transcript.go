@@ -191,7 +191,7 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 
 	*slackMeasured = 0
 	wrap.Children(func() {
-		sessionHost := ui.Box(c.Key("transcript-session-" + sessionKey)).Fill()
+		sessionHost := ui.Box(c.Key("transcript-session-" + sessionKey)).Fill().Clip()
 		freshMount := anim.IsFreshMount(c, sessionHost)
 		var listEl ui.Element
 		chipCopyMap := map[uint64]map[int]string{}
@@ -274,8 +274,12 @@ func (a *view) buildTranscript(c *ui.Context, view *state.SessionView, p theme.P
 		listEl.ObserveInput(func(ev ui.InputEvent) {
 			view.SelQuote.ObserveListInput(ev, view.ScrollState.Y)
 		})
-		// 内置滚动条悬停不加宽，换成自绘的 .plume-thumb（见 plumeScrollThumb）。
-		anim.PlumeScrollThumb(c, "transcript-thumb-"+sessionKey, &view.ScrollState, listRect.H, wrap.Hovered(), a.ReduceMotion(c), p)
+		// 挂载 macOS 原生橡皮筋回弹、外接鼠标平滑阻尼与独立统一 Overlay 滚动块。
+		anim.AttachNativeListPhysics(c, p, "transcript-thumb-"+sessionKey, wrap, listEl, &view.ScrollState, anim.NativeScrollOptions{
+			Reduced:     reduced,
+			TopInset:    6,
+			BottomInset: 6,
+		})
 
 		// 划词复制与引用：还原用户气泡中的内联附件芯片占位符并清理链接图标残留占位字符。
 		listEl.CopyData(func(parts []ui.SelectedText) transfer.Data {

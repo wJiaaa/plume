@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -51,7 +52,11 @@ func buildServerEditorDialog(c *ui.Context, p theme.Palette, st *stateext.HubSta
 					ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
 				})
 
-				ui.Scroll(c.Key("ext-srv-ed-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				layout.NativeScroll(c, p, "ext-srv-ed-scroll", nil, layout.NativeScrollOptions{
+					Reduced:     reduced,
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
 					buildServerEditorFields(c, p, ed, lbl, ic, reduced)
 				})
 
@@ -126,6 +131,7 @@ func buildServerEditorFields(c *ui.Context, p theme.Palette, ed *stateext.Server
 						Font("monospace").FontSize(theme.FontControl).LineHeight(1.4).
 						TextColor(p.Ink).Placeholder("-y\n@modelcontextprotocol/server-github").PlaceholderColor(p.InkFaint).
 						Label("命令参数").ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+					layout.ProtectInnerScroll(c, ta)
 					ta.OnTextKey(func(k ui.TextKey) bool {
 						if k.Mods == 0 && k.Key == ui.KeyEscape {
 							ed.FocusField = "dialog"

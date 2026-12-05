@@ -225,8 +225,13 @@ func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, tod
 		var hoveredActive string
 		anim.PlumeCollapse(c, "todo-body-"+sid, open, reduced, func() {
 			ui.Box(c).FillWidth().BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-				ui.Scroll(c.Key("todo-list-scroll-" + sid)).FillWidth().MaxHeight(listMaxH).
-					ScrollbarStyle(layout.SubtleScrollbarStyle(p, 6)).Children(func() {
+				layout.NativeScroll(c, p, "todo-list-scroll-"+sid, nil, layout.NativeScrollOptions{
+					MaxHeight:   listMaxH,
+					GuardNested: true,
+					Reduced:     reduced,
+					TopInset:    2,
+					BottomInset: 2,
+				}, func() {
 					ui.Column(c).FillWidth().Padding(2, 6, 6, 6).Gap(2).Children(func() {
 						for idx, item := range todos {
 							it := item

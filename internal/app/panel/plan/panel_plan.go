@@ -201,9 +201,11 @@ func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette
 		}
 
 		var docEl ui.Element
-		scroll := ui.Scroll(c.Key(fmt.Sprintf("plan-scroll-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().
-			TrackScroll(&st.Scroll).ScrollbarStyle(layout.ScrollbarStyle(p))
-		scroll.Children(func() {
+		layout.NativeScroll(c, p, fmt.Sprintf("plan-scroll-%d", tab.Id), &st.Scroll, layout.NativeScrollOptions{
+			Reduced:     a.ReduceMotion(c),
+			TopInset:    6,
+			BottomInset: 6,
+		}, func() {
 			docEl = ui.Box(c.Key(fmt.Sprintf("plan-doc-wrap-%d", tab.Id))).FillWidth().Padding(16, 20, 28, 20).Selectable()
 			docEl.Children(func() {
 				markdown.View(c.Key(fmt.Sprintf("plan-md-%d", tab.Id)), st.Markdown, mdOpts)

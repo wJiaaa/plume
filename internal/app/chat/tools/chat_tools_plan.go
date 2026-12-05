@@ -101,7 +101,7 @@ func (a *view) buildPlanApprovalCard(c *ui.Context, pa *state.PendingApproval, e
 		ui.Column(c.Key("plan-main-"+reqID)).FillWidth().Shrink(1).MinHeight(0).
 			Padding(10, planCardMainPadX, 12, planCardMainPadX).Gap(10).Children(func() {
 			if compact {
-				ui.Scroll(c.Key("plan-body-" + reqID)).FillWidth().Shrink(1).MinHeight(0).MaxHeight(260).Children(func() {
+				anim.NativeScroll(c, p, "plan-body-"+reqID, nil, anim.NativeScrollOptions{MaxHeight: 260, Shrink: true, GuardNested: true, Reduced: a.ReduceMotion(c), TopInset: 2, BottomInset: 2}, func() {
 					docDir := ""
 					if pp.File != "" {
 						docDir = filepath.Dir(pp.File)
@@ -207,7 +207,7 @@ func (a *view) buildPlanCardHeader(c *ui.Context, st *planCardState, p theme.Pal
 }
 
 func (a *view) buildPlanCommentsList(c *ui.Context, st *planCardState, p theme.Palette) {
-	ui.Scroll(c.Key("plan-comments-" + st.reqID)).FillWidth().Shrink(1).MinHeight(0).MaxHeight(240).Children(func() {
+	anim.NativeScroll(c, p, "plan-comments-"+st.reqID, nil, anim.NativeScrollOptions{MaxHeight: 240, Shrink: true, GuardNested: true, Reduced: a.ReduceMotion(c), TopInset: 2, BottomInset: 2}, func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			for idx, cm := range st.rev.Comments {
 				cIdx, cmID := idx, cm.ID
@@ -250,6 +250,7 @@ func (a *view) buildPlanReviseInput(c *ui.Context, st *planCardState, p theme.Pa
 			FontSize(theme.FontBody).LineHeight(1.5).TextColor(p.Ink).CaretColor(p.Ink).
 			Placeholder(ph).PlaceholderColor(p.InkFaint).Label(st.m.PlanReviseButton()).Disabled(st.pa.Answering).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		anim.ProtectInnerScroll(c, ta)
 		st.fbComposing = ta.Composing()
 		ta.OnTextKey(func(k ui.TextKey) bool {
 			if k.Key == ui.KeyEnter && (k.Mods == 0 || k.Mods == ui.Cmd) {

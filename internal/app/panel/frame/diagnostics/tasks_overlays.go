@@ -124,10 +124,12 @@ func buildFullLogModal(c *ui.Context, p theme.Palette, st *statediag.JobsPanelSt
 				box := ui.Box(c.Key("diag-fulllog-box")).FillWidth().Grow(1).MinHeight(240).MaxHeight(460).
 					Radius(p.RBtn).Background(p.CodeBg).Border(1, p.LineSoft).Padding(theme.Space10).Clip()
 				box.Children(func() {
-					scroller := ui.Scroll(c.Key("diag-fulllog-scroll")).Fill().
-						TrackScroll(&st.FullLogScroll).
-						ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8))
-					scroller.Children(func() {
+					layout.NativeScroll(c, p, "diag-fulllog-scroll", &st.FullLogScroll, layout.NativeScrollOptions{
+						AlwaysShowBar: true,
+						Reduced:       host.Reduced || p.Reduced,
+						TopInset:      2,
+						BottomInset:   2,
+					}, func() {
 						switch {
 						case st.FullLogLoading:
 							ui.Text(c, lbl.Loading).FontSize(theme.FontCaption).TextColor(p.InkFaint)
@@ -136,7 +138,7 @@ func buildFullLogModal(c *ui.Context, p theme.Palette, st *statediag.JobsPanelSt
 						default:
 							ui.Text(c, lbl.NoOutput).FontSize(theme.FontCaption).TextColor(p.InkFaint)
 						}
-					})
+					}).Fill()
 				})
 			})
 		},

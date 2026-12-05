@@ -132,8 +132,13 @@ func BuildPendingHooksDialog(c *ui.Context, p theme.Palette, st *stateext.Pendin
 				})
 
 				// 逐条待审核钩子列表
-				ui.Scroll(c.Key("ext-pending-hooks-scroll")).FillWidth().Grow(1).MinHeight(120).MaxHeight(360).
-					TrackScroll(&st.Scroll).ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8)).Children(func() {
+				layout.NativeScroll(c, p, "ext-pending-hooks-scroll", &st.Scroll, layout.NativeScrollOptions{
+					MinHeight:   120,
+					MaxHeight:   360,
+					Grow:        true,
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
 					ui.Column(c.Key("ext-pending-hooks-list")).FillWidth().Gap(theme.Space8).Children(func() {
 						for _, item := range st.Pending {
 							buildPendingHookCard(c, p, st, host, item, lbl, ic)

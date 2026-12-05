@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -46,7 +47,14 @@ func (a *view) buildModelCatalogFill(c *ui.Context, d *state.ModelEditorModalSta
 			ui.Text(c, m.CatalogMissing()).FontSize(theme.FontLabel).TextColor(p.InkMuted).Padding(theme.Space4, 0)
 			return
 		}
-		ui.Scroll(c.Key("medit-catalog-scroll")).FillWidth().MaxHeight(192).TrackScroll(&d.CatalogScroll).Label(m.CatalogResults()).Children(func() {
+		layout.NativeScroll(c, p, "medit-catalog-scroll", &d.CatalogScroll, layout.NativeScrollOptions{
+			MaxHeight:   192,
+			Label:       m.CatalogResults(),
+			GuardNested: true,
+			Reduced:     a.ReduceMotion(c),
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c).FillWidth().Children(func() {
 				for _, entry := range results {
 					buildCatalogResultRow(c, d, entry, "", p, m)

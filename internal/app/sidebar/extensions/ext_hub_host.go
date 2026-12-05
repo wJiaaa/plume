@@ -149,8 +149,11 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 			})
 		}
 
-		ui.Scroll(c.Key("ext-hub-scroll")).FillWidth().Grow(1).MinHeight(0).
-			TrackScroll(&st.HubScroll).ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8)).Children(func() {
+		layout.NativeScroll(c, p, "ext-hub-scroll", &st.HubScroll, layout.NativeScrollOptions{
+			Reduced:     reduced,
+			TopInset:    6,
+			BottomInset: 6,
+		}, func() {
 			ui.Column(c.Key("ext-hub-center")).FillWidth().AlignItems(ui.Center).
 				Padding(0, theme.Space24, theme.Space32+theme.Space16, theme.Space24).Children(func() {
 				if focusedID := strings.TrimSpace(st.Market.FocusedEntryID); focusedID != "" {

@@ -197,27 +197,35 @@ func (a *view) buildFilesPane(c *ui.Context, tab *state.PanelTab, p theme.Palett
 			}
 			return i
 		}
-		ui.List(c.Key(fmt.Sprintf("files-tree-list-%d", tab.Id)), &st.TreeListState, len(rows), func(i int) {
-			r := rows[i]
-			switch r.Kind {
-			case flatFileLoading:
-				ui.Text(c, r.Text).FontSize(11.5).TextColor(p.InkFaint).
-					Padding(2, 8, 2, 26+14*float32(r.Depth))
-				return
-			case flatFileErr:
-				ui.Text(c, r.Text).FontSize(11.5).TextColor(p.Danger).
-					Padding(2, 8, 2, 26+14*float32(r.Depth))
-				return
-			}
+		treeWrap := ui.Box(c.Key(fmt.Sprintf("files-tree-wrap-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Clip()
+		treeWrap.Children(func() {
+			listEl := ui.List(c.Key(fmt.Sprintf("files-tree-list-%d", tab.Id)), &st.TreeListState, len(rows), func(i int) {
+				r := rows[i]
+				switch r.Kind {
+				case flatFileLoading:
+					ui.Text(c, r.Text).FontSize(11.5).TextColor(p.InkFaint).
+						Padding(2, 8, 2, 26+14*float32(r.Depth))
+					return
+				case flatFileErr:
+					ui.Text(c, r.Text).FontSize(11.5).TextColor(p.Danger).
+						Padding(2, 8, 2, 26+14*float32(r.Depth))
+					return
+				}
 
-			n := r.Node
-			if st.RenamingPath == n.Path {
-				a.buildFileTreeInlineRenameRow(c, st, r, p)
-				return
-			}
-			a.buildFileTreeNodeRow(c, st, rows, i, r, multiRoot, reduced, frameRects, &dragSample, p)
-		}).Grow(1).MinHeight(0).FillWidth().Padding(6, 6, 12, 6).Gap(1).
-			TrackScroll(&st.TreeScroll).Role(ui.RoleTree)
+				n := r.Node
+				if st.RenamingPath == n.Path {
+					a.buildFileTreeInlineRenameRow(c, st, r, p)
+					return
+				}
+				a.buildFileTreeNodeRow(c, st, rows, i, r, multiRoot, reduced, frameRects, &dragSample, p)
+			}).Fill().Padding(6, 6, 12, 6).Gap(1).
+				TrackScroll(&st.TreeScroll).Scrollbars(false).Role(ui.RoleTree)
+			anim.AttachNativeListPhysics(c, p, fmt.Sprintf("files-tree-list-%d", tab.Id), treeWrap, listEl, &st.TreeScroll, anim.NativeScrollOptions{
+				Reduced:     reduced,
+				TopInset:    4,
+				BottomInset: 4,
+			})
+		})
 		a.finalizeFileTreeDrag(c, st, rows, frameRects, dragSample)
 	})
 }

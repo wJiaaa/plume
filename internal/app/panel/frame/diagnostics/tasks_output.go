@@ -61,10 +61,12 @@ func buildJobExpandedBody(
 		outWrap := ui.Box(c.Key("diag-job-out-wrap-"+job.ID)).FillWidth().MaxHeight(statediag.JobOutputBoxHeight).
 			Radius(p.RSM).Background(p.CodeBg).Padding(theme.Space6, theme.Space8).Clip()
 		outWrap.Children(func() {
-			scroller := ui.Scroll(c.Key("diag-job-out-scroll-" + job.ID)).FillWidth().MaxHeight(statediag.JobOutputBoxHeight - theme.Space12).
-				TrackScroll(&cache.Scroll).
-				ScrollbarStyle(layout.SubtleScrollbarStyle(p, 6))
-			scroller.Children(func() {
+			layout.NativeScroll(c, p, "diag-job-out-scroll-"+job.ID, &cache.Scroll, layout.NativeScrollOptions{
+				MaxHeight:   statediag.JobOutputBoxHeight - theme.Space12,
+				GuardNested: true,
+				TopInset:    2,
+				BottomInset: 2,
+			}, func() {
 				if cache.Text != "" {
 					ui.Text(c, cache.Text).Font("monospace").FontSize(theme.FontLabel).LineHeight(1.45).TextColor(p.CodeFg)
 				} else if cache.Loading {

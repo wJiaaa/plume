@@ -151,9 +151,11 @@ func (a *view) buildGitHistoryView(c *ui.Context, tab *state.PanelTab, st *state
 	canSplit := host.Bounds().W == 0 || host.Bounds().W >= gitSplitMinWidth
 
 	host.Children(func() {
-		scroll := ui.Scroll(c.Key(fmt.Sprintf("git-hist-scroll-%d", tab.Id))).Fill().
-			TrackScroll(&st.HistoryScroll).ScrollbarStyle(layout.ScrollbarStyle(p))
-		scroll.Children(func() {
+		layout.NativeScroll(c, p, fmt.Sprintf("git-hist-scroll-%d", tab.Id), &st.HistoryScroll, layout.NativeScrollOptions{
+			Reduced:     a.ReduceMotion(c),
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c.Key(fmt.Sprintf("git-hist-list-%d", tab.Id))).FillWidth().Padding(4, 6, 10, 6).Children(func() {
 				for idx, row := range rows {
 					r := row
@@ -162,7 +164,7 @@ func (a *view) buildGitHistoryView(c *ui.Context, tab *state.PanelTab, st *state
 					a.buildGitCommitRow(c, tab.Id, st, r, w, expanded, canSplit, now, p, m)
 				}
 			})
-		})
+		}).Fill()
 		buildGitScrollFades(c, fmt.Sprintf("git-hist-fade-%d", tab.Id), &st.HistoryScroll, host.Bounds().H, p.Shell, len(st.CommitOpenFiles) == 0)
 	})
 }

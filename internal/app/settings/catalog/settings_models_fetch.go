@@ -15,6 +15,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -121,7 +122,11 @@ func (a *view) buildFetchModelsDialog(c *ui.Context, p theme.Palette, m locales.
 				})
 
 				ui.Column(c).FillWidth().Height(300).Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Clip().Children(func() {
-					ui.Scroll(c.Key("fetch-models-scroll")).Grow(1).MinHeight(0).FillWidth().TrackScroll(&d.Scroll).Children(func() {
+					layout.NativeScroll(c, p, "fetch-models-scroll", &d.Scroll, layout.NativeScrollOptions{
+						Reduced:     a.ReduceMotion(c),
+						TopInset:    4,
+						BottomInset: 4,
+					}, func() {
 						ui.Column(c).FillWidth().Padding(theme.Space8).Gap(theme.Space6).Children(func() {
 							if canAdd {
 								buildFetchAddRow(c, trimmedQuery, addTyped, p, m)

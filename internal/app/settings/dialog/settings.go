@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/settings/models"
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -235,7 +236,11 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 						})
 					})
 				} else {
-					ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.SettingsScroll).Children(func() {
+					anim.NativeScroll(c, p, "settings-scroll", &a.SettingsScroll, anim.NativeScrollOptions{
+						Reduced:     a.ReduceMotion(c),
+						TopInset:    6,
+						BottomInset: 6,
+					}, func() {
 						ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
 							ui.Column(c.Key("settings-page-" + string(a.SettingsSection))).Grow(1).MinWidth(0).MaxWidth(720).Gap(24).Children(func() {
 								switch a.SettingsSection {
@@ -281,7 +286,11 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 	}
 	ui.Column(c.Key("settings-nav")).Width(navWidth).Shrink(0).FillHeight().
 		Background(p.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(p.Line).Children(func() {
-		ui.Scroll(c.Key("settings-nav-scroll")).Grow(1).MinHeight(0).Children(func() {
+		anim.NativeScroll(c, p, "settings-nav-scroll", nil, anim.NativeScrollOptions{
+			Reduced:     a.ReduceMotion(c),
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c).Padding(padTop, padX, theme.Space16, padX).Gap(theme.Space8).Children(func() {
 				for _, group := range SettingsNavGroups {
 					ui.Column(c.Key("sgrp-" + group.ID)).Gap(1).Children(func() {

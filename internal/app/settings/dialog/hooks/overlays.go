@@ -10,6 +10,7 @@ import (
 
 	corehooks "plume/internal/core/agent/runtime/hooks"
 	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -108,7 +109,11 @@ func buildHookEditorDialog(c *ui.Context, p theme.Palette, st *State, host Host,
 					ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
 				})
 
-				ui.Scroll(c.Key("hooks-editor-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				layout.NativeScroll(c, p, "hooks-editor-scroll", nil, layout.NativeScrollOptions{
+					Reduced:     reduced,
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
 					buildEditorFields(c, p, st.Scope == ScopeProject, ed, lbl, ic, reduced)
 				})
 

@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -253,8 +254,11 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 				st.Md.ShareSelection = true
 				st.Md.Reveal = nil
 				a.Bus.ConfigureDocumentMarkdownOptions(c, &st.Md, p, filepath.Dir(st.Path))
-				ui.Scroll(c.Key(fmt.Sprintf("prev-md-scroll-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().
-					TrackScroll(&st.ScrollState).Children(func() {
+				layout.NativeScroll(c, p, fmt.Sprintf("prev-md-scroll-%d", tab.Id), &st.ScrollState, layout.NativeScrollOptions{
+					Reduced:     a.ReduceMotion(c),
+					TopInset:    6,
+					BottomInset: 6,
+				}, func() {
 					ui.Box(c).FillWidth().Padding(16, 20, 32, 20).Children(func() {
 						markdown.View(c.Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen)), st.Text, &st.Md)
 					})

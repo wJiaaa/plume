@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -273,7 +274,12 @@ func (a *view) buildFileCandidatesPopover(c *ui.Context, p theme.Palette) {
 		card.Children(func() {
 			ui.Text(c, m.MdFileCandidatesTitle()).FontSize(13.5).FontWeight(600).TextColor(p.Ink)
 			ui.Text(c, markdown.FormatPathWithLine(st.Raw, st.Line, 0)).FontSize(12).TextColor(p.InkFaint)
-			ui.Scroll(c.Key("fcand-scroll")).FillWidth().MaxHeight(listMaxH).Children(func() {
+			layout.NativeScroll(c, p, "fcand-scroll", nil, layout.NativeScrollOptions{
+				MaxHeight:   listMaxH,
+				Reduced:     a.ReduceMotion(c),
+				TopInset:    4,
+				BottomInset: 4,
+			}, func() {
 				ui.Column(c).FillWidth().Gap(2).Padding(4, 0, 0, 0).Children(func() {
 					for _, cand := range st.Candidates {
 						target := cand

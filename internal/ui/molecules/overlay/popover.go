@@ -309,10 +309,10 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 			}
 
 			scrollWrap.Children(func() {
-				scroller := ui.Scroll(c.Key(spec.Key + "-scroll")).FillWidth().Grow(1).Shrink(1).MinHeight(0).
-					TrackScroll(scrollState).
-					ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8))
-				scroller.Children(func() {
+				layout.NativeScroll(c, p, spec.Key+"-scroll", scrollState, layout.NativeScrollOptions{
+					TopInset:    4,
+					BottomInset: 4,
+				}, func() {
 					content := ui.Column(c.Key(spec.Key + "-body")).FillWidth()
 					if spec.Surface == SurfaceMenu && overflowing {
 						content.Padding(0, 12, 0, 0)

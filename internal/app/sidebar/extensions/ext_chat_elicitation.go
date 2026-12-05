@@ -102,8 +102,13 @@ func BuildElicitationCard(c *ui.Context, p theme.Palette, st *stateext.Elicitati
 		})
 
 		// 可滚动表单主体
-		ui.Scroll(c.Key("ext-elicit-scroll")).FillWidth().MaxHeight(320).
-			TrackScroll(&st.Scroll).ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8)).Children(func() {
+		layout.NativeScroll(c, p, "ext-elicit-scroll", &st.Scroll, layout.NativeScrollOptions{
+			MaxHeight:   320,
+			GuardNested: true,
+			Reduced:     reduced,
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c.Key("ext-elicit-body")).FillWidth().Padding(theme.Space12).Gap(theme.Space12).Children(func() {
 				if msg := strings.TrimSpace(req.Request.Message); msg != "" {
 					ui.Text(c, msg).FontSize(theme.FontBody).LineHeight(1.45).TextColor(p.Ink)

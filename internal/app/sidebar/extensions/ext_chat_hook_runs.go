@@ -98,8 +98,13 @@ func BuildHookRunsModal(c *ui.Context, p theme.Palette, st *stateext.HookRunsMod
 						})
 					})
 				} else {
-					ui.Scroll(c.Key("ext-hook-runs-scroll")).FillWidth().Grow(1).MinHeight(200).MaxHeight(400).
-						TrackScroll(&st.Scroll).ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8)).Children(func() {
+					layout.NativeScroll(c, p, "ext-hook-runs-scroll", &st.Scroll, layout.NativeScrollOptions{
+						MinHeight:   200,
+						MaxHeight:   400,
+						Grow:        true,
+						TopInset:    4,
+						BottomInset: 4,
+					}, func() {
 						ui.Column(c.Key("ext-hook-runs-list")).FillWidth().Gap(theme.Space6).Children(func() {
 							for _, rec := range filtered {
 								buildHookRunRow(c, p, st, host, rec, lbl, ic)

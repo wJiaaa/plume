@@ -163,10 +163,13 @@ func buildCardBody(c *ui.Context, p theme.Palette, st *State, host Host, section
 		wrap.BorderWidth(1, 0, 0, 0).BorderColor(p.LineFloat)
 	}
 	wrap.Children(func() {
-		scroller := ui.Scroll(c.Key("env-card-body")).FillWidth().Shrink(1).MinHeight(0).
-			TrackScroll(&st.BodyScroll).
-			ScrollbarStyle(layout.SubtleScrollbarStyle(p, 8))
-		scroller.Children(func() {
+		layout.NativeScroll(c, p, "env-card-body", &st.BodyScroll, layout.NativeScrollOptions{
+			FitContent:  true,
+			GuardNested: true,
+			Reduced:     reduced,
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
 			ui.Column(c.Key("env-card-body-inner")).FillWidth().Children(func() {
 				for i, sec := range sections {
 					buildGroup(c, p, host, sec, i > 0, reduced)
