@@ -84,19 +84,19 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	}
 
 	a := &state.App{
+		RT:      &state.Runtime{},
 		DataDir: dataDir,
 		Prefs:   state.DefaultPreferences(),
 		Gateway: gw,
 	}
-	a.SettingsOpen = true
-	a.SettingsSection = state.SecModels
-	a.SettingsModels.SelectedID = setproviders.MagpieVirtualProviderID
-	a.Bus.NotifyPopoutWindows = func() {}
-	a.Update = func(fn func()) {
+	a.Settings.SettingsOpen = true
+	a.Settings.SettingsSection = state.SecModels
+	a.Settings.SettingsModels.SelectedID = setproviders.MagpieVirtualProviderID
+	a.RT.BindDispatch(func(fn func()) {
 		mu.Lock()
 		pending = append(pending, fn)
 		mu.Unlock()
-	}
+	})
 
 	// 1. 阻塞请求：验证旋转 Spinner 像素变化、状态条文案以及点击取消后彻底中止且不弹错误 Toast。
 	reqStarted := make(chan struct{}, 1)
@@ -118,10 +118,11 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	p.Reduced = false
 	m := locales.In("zh-Hans")
 
+	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
-		BuildModelsPage(a, c, p, m)
-		BuildSettingsModelsOverlays(a, c, p)
+		BuildModelsPage(a, host, c, p, m)
+		BuildSettingsModelsOverlays(a, host, c, p)
 	}, 1024, 860)
 	tester.Frame()
 
@@ -136,7 +137,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		t.Fatal("点击测试连接后未发出探测请求")
 	}
 
-	if !a.SettingsModels.TestingProviders[setproviders.MagpieVirtualProviderID] {
+	if !a.Settings.SettingsModels.TestingProviders[setproviders.MagpieVirtualProviderID] {
 		t.Fatal("点击后应处于 TestingProviders 状态")
 	}
 	if _, ok := tester.Find(m.ProviderTesting()); !ok {
@@ -165,11 +166,11 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		t.Fatal("取消测试后底层 HTTP 请求未被中止")
 	}
 	drainUpdates()
-	if a.SettingsModels.TestingProviders[setproviders.MagpieVirtualProviderID] {
+	if a.Settings.SettingsModels.TestingProviders[setproviders.MagpieVirtualProviderID] {
 		t.Fatal("取消测试后 TestingProviders 应已清空")
 	}
-	if _, exists := a.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]; exists {
-		t.Fatalf("取消测试不应写入错误结果：%+v", a.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID])
+	if _, exists := a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]; exists {
+		t.Fatalf("取消测试不应写入错误结果：%+v", a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID])
 	}
 	if len(a.PendingToasts) != 0 {
 		t.Fatalf("用户主动取消不应弹 Toast，实际=%+v", a.PendingToasts)
@@ -184,7 +185,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	}
 	waitUntil(t, "Magpie 连接测试成功回调", func() bool {
 		drainUpdates()
-		res, ok := a.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]
+		res, ok := a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]
 		return ok && res.OK
 	})
 	tester.Frame()
@@ -202,8 +203,8 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		t.Fatalf("切换 API 格式失败：%v", err)
 	}
 	tester.Frame()
-	if _, exists := a.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]; exists {
-		t.Fatalf("修改连接 API 格式后应清理旧测试结果，实际仍保留：%+v", a.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID])
+	if _, exists := a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]; exists {
+		t.Fatalf("修改连接 API 格式后应清理旧测试结果，实际仍保留：%+v", a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID])
 	}
 }
 
@@ -240,16 +241,16 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 			Enabled: true,
 			Models:  []llm.ProviderModel{{ModelID: "m-one", Name: "M One", ContextWindow: 128000}},
 		}},
+		RT: &state.Runtime{},
 	}
-	a.SettingsOpen = true
-	a.SettingsSection = state.SecModels
-	a.SettingsModels.SelectedID = "custom"
-	a.Bus.NotifyPopoutWindows = func() {}
-	a.Update = func(fn func()) {
+	a.Settings.SettingsOpen = true
+	a.Settings.SettingsSection = state.SecModels
+	a.Settings.SettingsModels.SelectedID = "custom"
+	a.RT.BindDispatch(func(fn func()) {
 		mu.Lock()
 		pending = append(pending, fn)
 		mu.Unlock()
-	}
+	})
 
 	// 1. 失败响应：验证弹出 error Toast 且卡片底部渲染错误详情。
 	a.ProviderHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -259,10 +260,11 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	p.Reduced = true
 	m := locales.In("zh-Hans")
 
+	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
-		BuildModelsPage(a, c, p, m)
-		BuildSettingsModelsOverlays(a, c, p)
+		BuildModelsPage(a, host, c, p, m)
+		BuildSettingsModelsOverlays(a, host, c, p)
 	}, 1024, 860)
 	tester.Frame()
 
@@ -271,7 +273,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	}
 	waitUntil(t, "普通供应商连接测试失败回调", func() bool {
 		drainUpdates()
-		res, ok := a.SettingsModels.ProviderTestResults["custom"]
+		res, ok := a.Settings.SettingsModels.ProviderTestResults["custom"]
 		return ok && !res.OK
 	})
 	tester.Frame()
@@ -321,7 +323,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 		t.Fatal("单模型测试取消后底层请求未中止")
 	}
 	drainUpdates()
-	if a.SettingsModels.TestingModels["custom/m-one"] {
+	if a.Settings.SettingsModels.TestingModels["custom/m-one"] {
 		t.Fatal("取消单模型测试后 TestingModels 应清空")
 	}
 }

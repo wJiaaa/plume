@@ -15,6 +15,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
+	chatcomposer "plume/internal/app/chat/composer"
+	deskwin "plume/internal/app/desktop/windows"
+	setdialog "plume/internal/app/settings/dialog"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -102,7 +107,7 @@ func TestComposerRichTextLiveMarkdownEditAndSend(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	cm := &captureReplyModel{notify: func() { h.app.Update(func() {}) }}
+	cm := &captureReplyModel{notify: func() { h.app.RT.Dispatch(func() {}) }}
 	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return cm }
 	h.app.setGateway(testGateway)
 	h.settle()
@@ -133,11 +138,11 @@ func TestComposerRichTextLiveMarkdownEditAndSend(t *testing.T) {
 	h.tester.Frame()
 
 	var paras []richtext.Paragraph
-	for _, para := range h.app.ComposerField.EnsureDoc().Text().Paragraphs() {
+	for _, para := range h.app.Composer.ComposerField.EnsureDoc().Text().Paragraphs() {
 		paras = append(paras, para)
 	}
 	if len(paras) != 6 {
-		t.Fatalf("富文本段落数异常：got=%d input=%q", len(paras), h.app.Input)
+		t.Fatalf("富文本段落数异常：got=%d input=%q", len(paras), h.app.Composer.Input)
 	}
 	if paras[0].Style.Heading != 1 {
 		t.Fatalf("第 0 段应为 Heading=1，实际 %+v", paras[0].Style)
@@ -189,17 +194,17 @@ func TestComposerRichTextLiveMarkdownEditAndSend(t *testing.T) {
 		"```",
 		"[文档](https://example.com)",
 	}, "\n")
-	if h.app.Input != wantMD {
-		t.Fatalf("序列化 Markdown 不符：\ngot:  %q\nwant: %q", h.app.Input, wantMD)
+	if h.app.Composer.Input != wantMD {
+		t.Fatalf("序列化 Markdown 不符：\ngot:  %q\nwant: %q", h.app.Composer.Input, wantMD)
 	}
-	if strings.Contains(h.app.Input, `\`) {
-		t.Fatalf("序列化 Markdown 不应包含多余反斜杠转义：%q", h.app.Input)
+	if strings.Contains(h.app.Composer.Input, `\`) {
+		t.Fatalf("序列化 Markdown 不应包含多余反斜杠转义：%q", h.app.Composer.Input)
 	}
 
 	h.tester.Key(0, ui.KeyEnter)
 	h.tester.Frame()
 	if h.app.CurrentView() == nil {
-		t.Fatalf("按 Enter 后未创建会话视图：focused=%v input=%q expanding=%v acOpen=%v", h.tester.Focused("消息"), h.app.Input, h.app.Ac.Expanding, h.app.Ac.Open)
+		t.Fatalf("按 Enter 后未创建会话视图：focused=%v input=%q expanding=%v acOpen=%v", h.tester.Focused("消息"), h.app.Composer.Input, h.app.Composer.Ac.Expanding, h.app.Composer.Ac.Open)
 	}
 	h.applyUntil("富文本消息发送完成", func() bool {
 		v := h.app.CurrentView()
@@ -211,8 +216,8 @@ func TestComposerRichTextLiveMarkdownEditAndSend(t *testing.T) {
 	if v := h.app.CurrentView(); v == nil || len(v.Messages) < 1 || v.Messages[0].Text != wantMD {
 		t.Fatalf("用户消息记录不符：view=%+v", v)
 	}
-	if h.app.Input != "" || h.app.ComposerField.PlainText() != "" {
-		t.Fatalf("发送后主输入框应彻底清空：input=%q plain=%q", h.app.Input, h.app.ComposerField.PlainText())
+	if h.app.Composer.Input != "" || h.app.Composer.ComposerField.PlainText() != "" {
+		t.Fatalf("发送后主输入框应彻底清空：input=%q plain=%q", h.app.Composer.Input, h.app.Composer.ComposerField.PlainText())
 	}
 	h.settle()
 	for _, visible := range []string{"标题", "列表项", "x := 1", "文档"} {
@@ -231,9 +236,9 @@ func TestComposerRichTextAutocompletePreservesFormatAndSkipsCode(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workDir, "alpha.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(workDir)
-	h.app.ensureWorkspaceFilesLoaded()
-	h.applyUntil("工作区文件扫描完成", func() bool { return !h.app.Ac.FileCacheLoading && len(h.app.Ac.Files) > 0 })
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
+	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
+	h.applyUntil("工作区文件扫描完成", func() bool { return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) > 0 })
 	h.settle()
 
 	if err := h.tester.Click("消息"); err != nil {
@@ -246,37 +251,37 @@ func TestComposerRichTextAutocompletePreservesFormatAndSkipsCode(t *testing.T) {
 	h.tester.Key(ui.Shift, ui.KeyEnter)
 	typeComposerRunes(h.tester, "查看 @al")
 	h.tester.Frame()
-	if !h.app.Ac.Open || !h.tester.HasText("alpha.go") {
-		t.Fatalf("输入查看 @al 应弹出包含 alpha.go 的补全菜单：open=%v texts=%q", h.app.Ac.Open, h.tester.Texts())
+	if !h.app.Composer.Ac.Open || !h.tester.HasText("alpha.go") {
+		t.Fatalf("输入查看 @al 应弹出包含 alpha.go 的补全菜单：open=%v texts=%q", h.app.Composer.Ac.Open, h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyTab)
 	h.tester.Frame()
 
-	if got, want := h.app.Input, "# 标题\n查看 @alpha.go "; got != want {
+	if got, want := h.app.Composer.Input, "# 标题\n查看 @alpha.go "; got != want {
 		t.Fatalf("富文本内补全结果不符：got=%q want=%q", got, want)
 	}
-	if st := h.app.ComposerField.EnsureDoc().Text().ParagraphStyleAt(0); st.Heading != 1 {
+	if st := h.app.Composer.ComposerField.EnsureDoc().Text().ParagraphStyleAt(0); st.Heading != 1 {
 		t.Fatalf("补全后第 0 段 Heading=1 不应丢失：style=%+v", st)
 	}
 
 	// 2. 代码块内输入 @al 与 /cl 均不得弹出补全菜单。
-	h.app.PendingDraft = ""
-	h.app.PendingDraftSet = true
-	h.app.Input = ""
+	h.app.Composer.PendingDraft = ""
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Input = ""
 	h.tester.Frame()
 
 	typeComposerRunes(h.tester, "```go")
 	h.tester.Key(ui.Shift, ui.KeyEnter)
 	typeComposerRunes(h.tester, "@al")
 	h.tester.Frame()
-	if h.app.Ac.Open {
-		t.Fatalf("代码块内输入 @al 不应弹出补全菜单：items=%+v", h.app.Ac.Items)
+	if h.app.Composer.Ac.Open {
+		t.Fatalf("代码块内输入 @al 不应弹出补全菜单：items=%+v", h.app.Composer.Ac.Items)
 	}
 	h.tester.Key(ui.Shift, ui.KeyEnter)
 	typeComposerRunes(h.tester, "/cl")
 	h.tester.Frame()
-	if h.app.Ac.Open {
-		t.Fatalf("代码块内输入 /cl 不应弹出补全菜单：items=%+v", h.app.Ac.Items)
+	if h.app.Composer.Ac.Open {
+		t.Fatalf("代码块内输入 /cl 不应弹出补全菜单：items=%+v", h.app.Composer.Ac.Items)
 	}
 }
 
@@ -294,20 +299,20 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: code-audit\ndescription: 审计\n---\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(workDir)
-	h.app.ensureLocalExtensionsLoaded()
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
+	chatcomposer.EnsureLocalExtensionsLoaded(&h.app.App, &h.app.chat.composer)
 	h.applyUntil("加载本地命令与技能", func() bool {
-		if h.app.Ac.ExtCacheLoading || len(h.app.Ac.Commands) == 0 {
+		if h.app.Composer.Ac.ExtCacheLoading || len(h.app.Composer.Ac.Commands) == 0 {
 			return false
 		}
 		hasReview, hasSkill := false, false
-		for _, cmd := range h.app.Ac.Commands {
+		for _, cmd := range h.app.Composer.Ac.Commands {
 			if cmd.Name == "review" {
 				hasReview = true
 				break
 			}
 		}
-		for _, sk := range h.app.Ac.Skills {
+		for _, sk := range h.app.Composer.Ac.Skills {
 			if sk.Name == "code-audit" {
 				hasSkill = true
 				break
@@ -319,17 +324,17 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 
 	// 1. 词元匹配纯函数边界校验：行首 /review 与正文中 $code-audit 命中，代码块与非首段 /review 跳过。
 	m := locales.In("zh")
-	tokens := kit.MatchComposerCommandTokens(m, h.app.Ac.Commands, []string{"code-audit"}, 0, richtext.ParagraphStyle{}, "/review 用 $code-audit，检查")
+	tokens := kit.MatchComposerCommandTokens(m, h.app.Composer.Ac.Commands, []string{"code-audit"}, 0, richtext.ParagraphStyle{}, "/review 用 $code-audit，检查")
 	if len(tokens) != 2 || tokens[0].StartByte != 0 || tokens[0].EndByte != len("/review") || tokens[0].Kind != richinput.TokenCommand {
 		t.Fatalf("行首命令与技能词元匹配异常：got=%+v", tokens)
 	}
 	if got := "/review 用 $code-audit，检查"[tokens[1].StartByte:tokens[1].EndByte]; got != "$code-audit" {
 		t.Fatalf("中文标点前 $技能 词元范围错误：got=%q", got)
 	}
-	if codeTokens := kit.MatchComposerCommandTokens(m, h.app.Ac.Commands, []string{"code-audit"}, 0, richtext.ParagraphStyle{CodeBlock: true}, "/review $code-audit"); len(codeTokens) != 0 {
+	if codeTokens := kit.MatchComposerCommandTokens(m, h.app.Composer.Ac.Commands, []string{"code-audit"}, 0, richtext.ParagraphStyle{CodeBlock: true}, "/review $code-audit"); len(codeTokens) != 0 {
 		t.Fatalf("代码块内不应匹配命令或技能词元：got=%+v", codeTokens)
 	}
-	if para1Slash := kit.MatchComposerCommandTokens(m, h.app.Ac.Commands, nil, 1, richtext.ParagraphStyle{}, "/review foo"); len(para1Slash) != 0 {
+	if para1Slash := kit.MatchComposerCommandTokens(m, h.app.Composer.Ac.Commands, nil, 1, richtext.ParagraphStyle{}, "/review foo"); len(para1Slash) != 0 {
 		t.Fatalf("非首段行首 /命令不应匹配：got=%+v", para1Slash)
 	}
 
@@ -341,12 +346,12 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 	literal := "/git:commit-v2_a foo_bar a[0]"
 	typeComposerRunes(h.tester, literal)
 	h.tester.Frame()
-	if h.app.Input != literal {
-		t.Fatalf("代码标识符与命令字面量不应被转义：got=%q want=%q", h.app.Input, literal)
+	if h.app.Composer.Input != literal {
+		t.Fatalf("代码标识符与命令字面量不应被转义：got=%q want=%q", h.app.Composer.Input, literal)
 	}
 
 	// 3. 浅色与深色模式下真渲染高亮词元（/review、@alpha.go、https://example.com），验证存在显著强调色着色像素。
-	accent := accentPresets[0].Color
+	accent := setdialog.AccentPresets[0].Color
 	for _, dark := range []bool{false, true} {
 		if dark {
 			h.app.Prefs.Theme = string(mygo.ThemeDark)
@@ -355,8 +360,8 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 		}
 		h.tester.SetDark(dark)
 
-		h.app.PendingDraft = "plain text sample"
-		h.app.PendingDraftSet = true
+		h.app.Composer.PendingDraft = "plain text sample"
+		h.app.Composer.PendingDraftSet = true
 		h.settle()
 		inputRect, ok := h.tester.Find("消息")
 		if !ok {
@@ -365,8 +370,8 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 		pal := kit.PlumePalette(dark, accent, h.app.Prefs.ContrastValue())
 		plainAccent := countAccentTintedPixels(h.tester.Image(), inputRect, pal.Accent, pal.Float)
 
-		h.app.PendingDraft = "/review @alpha.go https://example.com"
-		h.app.PendingDraftSet = true
+		h.app.Composer.PendingDraft = "/review @alpha.go https://example.com"
+		h.app.Composer.PendingDraftSet = true
 		h.settle()
 		tokenAccent := countAccentTintedPixels(h.tester.Image(), inputRect, pal.Accent, pal.Float)
 		if tokenAccent <= plainAccent+20 {
@@ -379,10 +384,10 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	cm := &captureReplyModel{notify: func() { h.app.Update(func() {}) }}
+	cm := &captureReplyModel{notify: func() { h.app.RT.Dispatch(func() {}) }}
 	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return cm }
 	h.app.setGateway(testGateway)
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 
 	now := time.Now().UnixMilli()
 	histMD := "# 历史标题\n**重点**"
@@ -395,7 +400,7 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	})
 
 	// 1. 会话切换保存与恢复含 Markdown 结构的草稿。
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载 s1", func() bool { return h.app.Views[s1.ID] != nil && !h.app.Views[s1.ID].Loading })
 	h.settle()
 	if err := h.tester.Click("消息"); err != nil {
@@ -407,24 +412,24 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	typeComposerRunes(h.tester, "- 条目一")
 	h.tester.Frame()
 	draftMD := "# 草稿标题\n- 条目一"
-	if h.app.Input != draftMD {
-		t.Fatalf("草稿写入不符：got=%q want=%q", h.app.Input, draftMD)
+	if h.app.Composer.Input != draftMD {
+		t.Fatalf("草稿写入不符：got=%q want=%q", h.app.Composer.Input, draftMD)
 	}
 
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.applyUntil("加载 s2", func() bool { return h.app.Views[s2.ID] != nil && !h.app.Views[s2.ID].Loading })
 	h.tester.Frame()
-	if h.app.Input != "" {
-		t.Fatalf("切到 s2 应清空输入框，实际 %q", h.app.Input)
+	if h.app.Composer.Input != "" {
+		t.Fatalf("切到 s2 应清空输入框，实际 %q", h.app.Composer.Input)
 	}
 
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.tester.Frame()
-	if h.app.Input != draftMD {
-		t.Fatalf("切回 s1 应恢复 Markdown 草稿：got=%q want=%q", h.app.Input, draftMD)
+	if h.app.Composer.Input != draftMD {
+		t.Fatalf("切回 s1 应恢复 Markdown 草稿：got=%q want=%q", h.app.Composer.Input, draftMD)
 	}
 	var draftParas []richtext.Paragraph
-	for _, p := range h.app.ComposerField.EnsureDoc().Text().Paragraphs() {
+	for _, p := range h.app.Composer.ComposerField.EnsureDoc().Text().Paragraphs() {
 		draftParas = append(draftParas, p)
 	}
 	if len(draftParas) != 2 || draftParas[0].Style.Heading != 1 || draftParas[1].Style.List != richtext.Bullets {
@@ -432,33 +437,33 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	}
 
 	// 2. 空框按 ↑ 翻阅含 Markdown 的历史消息，按 Esc 还原为空。
-	h.app.PendingDraft = ""
-	h.app.PendingDraftSet = true
-	h.app.Input = ""
-	h.app.PendingFocus = true
+	h.app.Composer.PendingDraft = ""
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Input = ""
+	h.app.Composer.PendingFocus = true
 	h.tester.Frame()
 
 	h.tester.Key(0, ui.KeyUp)
 	h.tester.Frame()
-	if h.app.Input != histMD {
-		t.Fatalf("按 ↑ 应翻出含 Markdown 的历史消息：got=%q want=%q", h.app.Input, histMD)
+	if h.app.Composer.Input != histMD {
+		t.Fatalf("按 ↑ 应翻出含 Markdown 的历史消息：got=%q want=%q", h.app.Composer.Input, histMD)
 	}
-	if st := h.app.ComposerField.EnsureDoc().Text().ParagraphStyleAt(0); st.Heading != 1 {
+	if st := h.app.Composer.ComposerField.EnsureDoc().Text().ParagraphStyleAt(0); st.Heading != 1 {
 		t.Fatalf("历史消息回填后第 0 段应保留 Heading=1：style=%+v", st)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
-	if h.app.Input != "" || h.app.InputHistoryCursor != -1 {
-		t.Fatalf("按 Esc 应还原为空并退出历史模式：input=%q cursor=%d", h.app.Input, h.app.InputHistoryCursor)
+	if h.app.Composer.Input != "" || h.app.Composer.InputHistoryCursor != -1 {
+		t.Fatalf("按 Esc 应还原为空并退出历史模式：input=%q cursor=%d", h.app.Composer.Input, h.app.Composer.InputHistoryCursor)
 	}
 
 	// 3. 独立会话窗与主窗双向同步富文本草稿，并在独立窗按 Enter 正常发送。
-	h.app.openSessionWindow(s1.ID)
-	sw := h.app.SessionWindows[s1.ID]
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s1.ID)
+	sw := h.app.Panels.SessionWindows[s1.ID]
 	if sw == nil {
 		t.Fatal("应已创建 s1 独立会话窗")
 	}
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.Frame()
 
 	if err := swTester.Click(locales.In("zh-Hans").ChatComposerLabel()); err != nil {
@@ -472,22 +477,22 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 		t.Fatalf("独立窗键入粗体失败：got=%q", swDraft.Input)
 	}
 	h.tester.Frame()
-	if h.app.Input != "**popout**" {
-		t.Fatalf("独立窗草稿应实时同步到主窗：got=%q", h.app.Input)
+	if h.app.Composer.Input != "**popout**" {
+		t.Fatalf("独立窗草稿应实时同步到主窗：got=%q", h.app.Composer.Input)
 	}
 	hasMainBold := false
-	for _, r := range h.app.ComposerField.EnsureDoc().Text().Runs(0, h.app.ComposerField.EnsureDoc().Text().Len()) {
+	for _, r := range h.app.Composer.ComposerField.EnsureDoc().Text().Runs(0, h.app.Composer.ComposerField.EnsureDoc().Text().Len()) {
 		if r.Text == "popout" && r.Attributes.Bold() {
 			hasMainBold = true
 		}
 	}
 	if !hasMainBold {
-		t.Fatalf("同步到主窗后文档应解析为加粗富文本：plain=%q", h.app.ComposerField.PlainText())
+		t.Fatalf("同步到主窗后文档应解析为加粗富文本：plain=%q", h.app.Composer.ComposerField.PlainText())
 	}
 
 	// 主窗修改草稿 -> 同步到独立窗 -> 独立窗按 Enter 发送。
-	h.app.PendingDraft = "# 主窗更新"
-	h.app.PendingDraftSet = true
+	h.app.Composer.PendingDraft = "# 主窗更新"
+	h.app.Composer.PendingDraftSet = true
 	h.tester.Frame()
 	swTester.Frame()
 	if swDraft.Input != "# 主窗更新" {
@@ -506,7 +511,7 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 	if got := cm.promptsCopy()[0]; got != "# 主窗更新" {
 		t.Fatalf("独立窗发送内容不符：got=%q", got)
 	}
-	if swDraft.Input != "" || h.app.Input != "" {
-		t.Fatalf("独立窗发送后双窗输入均应清空：sw=%q main=%q", swDraft.Input, h.app.Input)
+	if swDraft.Input != "" || h.app.Composer.Input != "" {
+		t.Fatalf("独立窗发送后双窗输入均应清空：sw=%q main=%q", swDraft.Input, h.app.Composer.Input)
 	}
 }

@@ -1,11 +1,18 @@
 package windows
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/session"
@@ -43,21 +50,23 @@ func TestSessionPanelPersistenceIsolatesWidthWithoutTouchingGlobalPref(t *testin
 	t.Cleanup(pw.Close)
 
 	a := &state.App{
-		CurrentID:        "s-a",
-		PanelOpen:        true,
-		ActivePanelTabID: 1,
-		PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelSkinStudio}},
+		CurrentID: "s-a",
 		Prefs: state.Preferences{
 			PanelWidth: 420,
 		},
-		SessionPanels: map[string]*state.SessionPanelState{
-			"s-a": {Open: true, Width: 510},
+		Panels: state.PanelHostState{
+			PanelOpen:        true,
+			ActivePanelTabID: 1,
+			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelSkinStudio}},
+			SessionPanels: map[string]*state.SessionPanelState{
+				"s-a": {Open: true, Width: 510},
+			},
 		},
-		HostBridgeState: state.HostBridgeState{
+		RT: &state.Runtime{
 			PrefsWriter: pw,
 		},
 	}
-	a.Bus.ResetPanelHeaderTransient = func() {}
+	h := &Host{ResetPanelHeaderTransient: func() {}}
 
 	// 1. 持久化会话 A：写入 PanelSessions["s-a"].Width = 510，不改动全局 Prefs.PanelWidth。
 	SyncCurrentSessionPanelPersistence(a)
@@ -69,16 +78,16 @@ func TestSessionPanelPersistenceIsolatesWidthWithoutTouchingGlobalPref(t *testin
 	}
 
 	// 2. 切到未拖过的会话 B 再切回 A：模拟重启清空 SessionPanels，从 PanelSessions 恢复。
-	a.SessionPanels = map[string]*state.SessionPanelState{}
+	a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
 	a.CurrentID = "s-b"
-	RestoreSessionPanelState(a, "s-b")
-	if stB := a.SessionPanels["s-b"]; stB != nil && stB.Width != 0 {
+	RestoreSessionPanelState(a, h, "s-b")
+	if stB := a.Panels.SessionPanels["s-b"]; stB != nil && stB.Width != 0 {
 		t.Fatalf("未拖过宽度的会话 B 恢复后宽度应为 0（动态 40%%），实际=%v", stB.Width)
 	}
 	a.CurrentID = "s-a"
-	RestoreSessionPanelState(a, "s-a")
-	if a.SessionPanels["s-a"] == nil || a.SessionPanels["s-a"].Width != 510 {
-		t.Fatalf("恢复会话 A 应严格还原自身宽度 510，实际=%+v", a.SessionPanels["s-a"])
+	RestoreSessionPanelState(a, h, "s-a")
+	if a.Panels.SessionPanels["s-a"] == nil || a.Panels.SessionPanels["s-a"].Width != 510 {
+		t.Fatalf("恢复会话 A 应严格还原自身宽度 510，实际=%+v", a.Panels.SessionPanels["s-a"])
 	}
 	if a.Prefs.PanelWidth != 420 {
 		t.Fatalf("恢复会话面板不得反向污染全局 Prefs.PanelWidth，实际=%v", a.Prefs.PanelWidth)
@@ -108,24 +117,27 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 			DarkContrast:     &darkContrast,
 			ReduceMotion:     "on",
 		},
-		AgentRuntime: state.AgentRuntimeState{Plugins: reg},
+		RT: &state.Runtime{Plugins: reg},
 	}
-	a.Bus.ResolvedDarkTarget = func(*ui.Context) bool { return darkTarget }
-	a.Bus.EffectiveDarkTarget = func(*ui.Context) bool { return darkTarget }
-	a.Bus.ActiveSkinOverride = func() *theme.SkinOverride { return nil }
-	a.Bus.SessionTitleByID = func(string) string { return "独立窗会话" }
+	h := &Host{
+		ResolvedDarkTarget:  func(*ui.Context) bool { return darkTarget },
+		EffectiveDarkTarget: func(*ui.Context) bool { return darkTarget },
+		ActiveSkinOverride:  func() *theme.SkinOverride { return nil },
+		SessionTitleByID:    func(string) string { return "独立窗会话" },
+	}
 
 	sw := &state.SessionPopoutWindow{SessionID: "s-pop"}
+	a.Panels.SessionWindows = map[string]*state.SessionPopoutWindow{"s-pop": sw}
 	var lightPal, darkPal theme.Palette
 	var lightFont, darkFont string
 	tester := ui.NewTester(func(c *ui.Context) {
-		pal, font := (&view{App: a}).resolvedWindowPaletteAndFont(c)
+		pal, font := (&view{App: a, host: h}).resolvedWindowPaletteAndFont(c)
 		if !darkTarget {
 			lightPal, lightFont = pal, font
 		} else {
 			darkPal, darkFont = pal, font
 		}
-		BuildSessionWindowView(a, c, sw)
+		BuildSessionWindowView(a, h, c, sw)
 	}, 780, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -152,5 +164,80 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 	}
 	if lightPal.Accent != ui.Hex("#1F9D6B") || darkPal.Accent != ui.Hex("#3ECF8E") {
 		t.Fatalf("独立会话窗应分别消费浅/深独立强调色：light=%v dark=%v", lightPal.Accent, darkPal.Accent)
+	}
+}
+
+func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing.T) {
+	docDir := t.TempDir()
+	img := image.NewRGBA(image.Rect(0, 0, 24, 24))
+	for y := 0; y < 24; y++ {
+		for x := 0; x < 24; x++ {
+			img.Set(x, y, color.RGBA{R: 60, G: 140, B: 230, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	imgPath := filepath.Join(docDir, "diagram.png")
+	if err := os.WriteFile(imgPath, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &state.App{
+		Prefs: state.Preferences{ReduceMotion: "on"},
+	}
+	pw := &state.PanelPopoutWindow{
+		Id:             7,
+		OwnerSessionID: "s1",
+		Tab: &state.PanelTab{
+			Id:      11,
+			Kind:    state.PanelPreview,
+			Preview: &state.PreviewPanelState{Path: filepath.Join(docDir, "README.md")},
+		},
+	}
+	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
+
+	h := &Host{
+		PanelTabIcon:         func(*state.PanelTab) *ui.SVG { return icons.FileText },
+		PanelTabLabelFor:     func(*state.PanelTab, locales.Messages) string { return "README.md" },
+		PanelTabHasGitDialog: func(*state.PanelTab) bool { return false },
+		CleanupPanelTab:      func(*state.PanelTab) {},
+		BuildSinglePanelTabContent: func(c *ui.Context, _ *state.PanelTab, _ theme.Palette, _ float32) {
+			btn := ui.ButtonBase(c.Key("preview-md-img")).Size(80, 40).Label("预览图")
+			btn.OnClick(func() {
+				overlays.OpenSingleMarkdownImageLightbox(a, c, docDir, imgPath, "预览图")
+			})
+		},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		BuildPanelWindowView(a, h, c, pw)
+	}, 720, 560)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	// 1. 在独立面板窗内点击预览图：灯箱必须归属该面板窗的 popout:panel:7，且主窗 IsPopoutPaneID 为 true 避免落到主窗。
+	if err := tester.Click("预览图"); err != nil {
+		t.Fatalf("点击独立面板窗内图片失败：%v", err)
+	}
+	tester.Frame()
+	if a.Overlays.Lightbox == nil {
+		t.Fatal("独立面板窗点击图片应打开灯箱")
+	}
+	if a.Overlays.Lightbox.PaneID != "popout:panel:7" {
+		t.Fatalf("独立面板窗灯箱 PaneID 归属错误：got=%q want=%q", a.Overlays.Lightbox.PaneID, "popout:panel:7")
+	}
+	if !a.IsPopoutPaneID(a.Overlays.Lightbox.PaneID) {
+		t.Fatalf("面板独立窗灯箱 PaneID 应被主窗识别为独立窗以防错渲染到主窗：%q", a.Overlays.Lightbox.PaneID)
+	}
+	if _, ok := tester.Find(locales.In("zh-Hans").LightboxCloseLabel()); !ok {
+		t.Fatalf("独立面板窗内应实际挂载灯箱关闭按钮，all=%+v", tester.AccessAll())
+	}
+
+	// 2. 关闭独立面板窗时应顺带清理归属该窗的灯箱。
+	ClosePanelWindow(a, h, pw, true)
+	if a.Overlays.Lightbox != nil {
+		t.Fatalf("关闭独立面板窗后不应残留归属该窗的灯箱：got=%+v", a.Overlays.Lightbox)
 	}
 }

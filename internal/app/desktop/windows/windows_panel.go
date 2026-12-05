@@ -22,7 +22,7 @@ import (
 // --- 面板独立窗口（弹出 / 收回主窗口）---
 func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 	idx := -1
-	for i, tab := range a.PanelTabs {
+	for i, tab := range a.Panels.PanelTabs {
 		if tab.Id == tabID {
 			idx = i
 			break
@@ -31,30 +31,30 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 	if idx < 0 {
 		return
 	}
-	tab := a.PanelTabs[idx]
+	tab := a.Panels.PanelTabs[idx]
 	if tab.Kind == state.PanelStart {
 		return
 	}
 	a.ClosePanelAddMenu()
-	a.PanelTabs = append(a.PanelTabs[:idx], a.PanelTabs[idx+1:]...)
-	if len(a.PanelTabs) == 0 {
-		a.ActivePanelTabID = 0
-		a.PanelOpen = false
-		a.PanelHeader.Maximized = false
-	} else if a.ActivePanelTabID == tabID {
-		a.ActivePanelTabID = a.PanelTabs[min(idx, len(a.PanelTabs)-1)].Id
+	a.Panels.PanelTabs = append(a.Panels.PanelTabs[:idx], a.Panels.PanelTabs[idx+1:]...)
+	if len(a.Panels.PanelTabs) == 0 {
+		a.Panels.ActivePanelTabID = 0
+		a.Panels.PanelOpen = false
+		a.Panels.PanelHeader.Maximized = false
+	} else if a.Panels.ActivePanelTabID == tabID {
+		a.Panels.ActivePanelTabID = a.Panels.PanelTabs[min(idx, len(a.Panels.PanelTabs)-1)].Id
 	}
 	a.syncCurrentSessionPanelPersistence()
 
-	a.NextPanelWinID++
+	a.Panels.NextPanelWinID++
 	pw := &state.PanelPopoutWindow{
-		Id:             a.NextPanelWinID,
+		Id:             a.Panels.NextPanelWinID,
 		OwnerSessionID: a.CurrentID,
 		Tab:            tab,
 	}
 
 	opts := mygo.WindowOptions{
-		Title:          a.Bus.PanelTabLabel(tab) + " — Plume",
+		Title:          a.host.PanelTabLabel(tab) + " — Plume",
 		Width:          720,
 		Height:         560,
 		MinWidth:       360,
@@ -70,14 +70,14 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 	} else if runtime.GOOS == "windows" {
 		opts.HideWindowButtons = true
 	}
-	if a.MainWindowBounds != nil {
-		if mb := a.MainWindowBounds(); mb.Width > 0 && mb.Height > 0 {
+	if a.Host.MainWindowBounds != nil {
+		if mb := a.Host.MainWindowBounds(); mb.Width > 0 && mb.Height > 0 {
 			opts.X = mb.X + 72
 			opts.Y = mb.Y + 72
 		}
 	}
 
-	factory := a.NewPopoutWindow
+	factory := a.Host.NewPopoutWindow
 	if factory == nil {
 		factory = DefaultPopoutWindowFactory
 	}
@@ -97,42 +97,43 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 		}
 	}
 	pw.Win = win
-	a.PanelWindows = append(a.PanelWindows, pw)
+	a.Panels.PanelWindows = append(a.Panels.PanelWindows, pw)
 	win.OnClose(func(e *mygo.CloseEvent) {
 		if pw.Closing || pw.Docking {
 			return
 		}
-		if a.Bus.PanelTabNeedsCloseConfirm(pw.Tab) {
+		if a.host.PanelTabNeedsCloseConfirm(pw.Tab) {
 			e.PreventDefault()
-			a.Update(func() {
-				a.TerminalCloseConfirm = &state.TerminalCloseConfirmState{
-					Title:  a.Bus.PanelTabLabel(pw.Tab),
+			a.RT.Dispatch(func() {
+				a.Overlays.TerminalCloseConfirm = &state.TerminalCloseConfirmState{
+					Title:  a.host.PanelTabLabel(pw.Tab),
 					Popout: pw,
 				}
-				if a.FocusMainWindow != nil {
-					a.FocusMainWindow()
+				if a.Host.FocusMainWindow != nil {
+					a.Host.FocusMainWindow()
 				}
 			})
 		}
 	})
 	if fw, ok := win.(interface{ OnFocus(func()) func() }); ok {
 		fw.OnFocus(func() {
-			if a.Update == nil {
+			if !a.RT.HasDispatch() {
 				return
 			}
-			a.Update(func() {
-				if !pw.Closing && !pw.Docking && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil && a.Bus.RefreshPreviewIfChanged != nil {
-					a.Bus.RefreshPreviewIfChanged(pw.Tab.Preview)
+			a.RT.Dispatch(func() {
+				if !pw.Closing && !pw.Docking && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil && a.host.RefreshPreviewIfChanged != nil {
+					a.host.RefreshPreviewIfChanged(pw.Tab.Preview)
 				}
 			})
 		})
 	}
 	win.OnClosed(func() {
-		a.Update(func() {
+		a.RT.Dispatch(func() {
+			a.cleanupPanelWindowOverlays(pw)
 			a.drainPopoutToasts(&pw.PendingToasts)
 			a.removePanelWindow(pw)
 			if !pw.Docking {
-				a.Bus.CleanupPanelTab(pw.Tab)
+				a.host.CleanupPanelTab(pw.Tab)
 			}
 		})
 	})
@@ -141,20 +142,36 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 	}
 }
 
+func (a *view) pruneSingletonPanelTabs(tabs []*state.PanelTab, kind state.PanelTabKind, keepID int) []*state.PanelTab {
+	if !isSingletonPanelKind(kind) {
+		return tabs
+	}
+	kept := tabs[:0]
+	for _, existing := range tabs {
+		if existing != nil && existing.Kind == kind && existing.Id != keepID {
+			a.host.CleanupPanelTab(existing)
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	return kept
+}
+
 func (a *view) removePanelWindow(target *state.PanelPopoutWindow) {
-	next := a.PanelWindows[:0]
-	for _, pw := range a.PanelWindows {
+	next := a.Panels.PanelWindows[:0]
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != target {
 			next = append(next, pw)
 		}
 	}
-	a.PanelWindows = next
+	a.Panels.PanelWindows = next
 }
 
 func (a *view) closePanelWindow(pw *state.PanelPopoutWindow, cleanup bool) {
 	if pw == nil || pw.Closing {
 		return
 	}
+	a.cleanupPanelWindowOverlays(pw)
 	a.drainPopoutToasts(&pw.PendingToasts)
 	pw.Closing = true
 	if !cleanup {
@@ -165,7 +182,7 @@ func (a *view) closePanelWindow(pw *state.PanelPopoutWindow, cleanup bool) {
 		pw.Win.Close()
 	}
 	if cleanup {
-		a.Bus.CleanupPanelTab(pw.Tab)
+		a.host.CleanupPanelTab(pw.Tab)
 	}
 }
 
@@ -173,14 +190,14 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 	if pw == nil || pw.Tab == nil || pw.Docking {
 		return
 	}
-	if bridge.HasBlockingNavModal(a.App, true, true) {
-		if a.FocusMainWindow != nil {
-			a.FocusMainWindow()
+	if bridge.HasBlockingNavModal(a.App, a.host.Bridge, true, true) {
+		if a.Host.FocusMainWindow != nil {
+			a.Host.FocusMainWindow()
 		}
 		return
 	}
-	a.SettingsOpen = false
-	a.CmdKOpen = false
+	a.Settings.SettingsOpen = false
+	a.Overlays.CmdKOpen = false
 	a.CloseTransientPopovers()
 	pw.Docking = true
 	ownerID := pw.OwnerSessionID
@@ -201,31 +218,20 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 				tab.Preview.AudioPlayer.Pause()
 			}
 		}
-		if a.SessionPanels == nil {
-			a.SessionPanels = map[string]*state.SessionPanelState{}
+		if a.Panels.SessionPanels == nil {
+			a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
 		}
-		st := a.SessionPanels[""]
+		st := a.Panels.SessionPanels[""]
 		if st == nil {
 			st = &state.SessionPanelState{Width: a.Prefs.PanelSessions[""].Width}
-			a.SessionPanels[""] = st
+			a.Panels.SessionPanels[""] = st
 		}
 		st.Open = true
-		if isSingletonPanelKind(tab.Kind) {
-			kept := st.Tabs[:0]
-			for _, existing := range st.Tabs {
-				if existing != nil && existing.Kind == tab.Kind && existing.Id != tab.Id {
-					a.Bus.CleanupPanelTab(existing)
-					continue
-				}
-				kept = append(kept, existing)
-			}
-			st.Tabs = kept
-		}
+		st.Tabs = a.pruneSingletonPanelTabs(st.Tabs, tab.Kind, tab.Id)
 		replacedStart := false
 		for i, existing := range st.Tabs {
 			if existing != nil && existing.Kind == state.PanelStart {
-				st.Tabs[i] = tab
-				replacedStart = true
+				st.Tabs[i], replacedStart = tab, true
 				break
 			}
 		}
@@ -239,41 +245,30 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 		}
 		a.Prefs.PanelSessions[""] = a.panelStateForSave(st.Open, st.Width, st.Tabs, st.ActiveTabID)
 		a.SavePreferences()
-		if a.Update != nil {
-			a.Update(func() {})
-		}
-		if a.FocusMainWindow != nil {
-			a.FocusMainWindow()
-		}
+		a.notifyAndFocusMainWindow()
 		return
 	}
 
 	if ownerID != "" && ownerID != a.CurrentID {
 		if _, ok := a.FindSession(ownerID); ok {
-			a.Bus.OpenSession(ownerID)
+			a.host.OpenSession(ownerID)
 		}
 	}
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	// 收回单实例面板（文件树/Git/换肤工坊/计划/审核）前，若主窗口已重新打开过同类标签则先清理旧标签，避免重复实例与双监听器。
-	if isSingletonPanelKind(tab.Kind) {
-		kept := a.PanelTabs[:0]
-		for _, existing := range a.PanelTabs {
-			if existing != nil && existing.Kind == tab.Kind && existing.Id != tab.Id {
-				a.Bus.CleanupPanelTab(existing)
-				continue
-			}
-			kept = append(kept, existing)
-		}
-		a.PanelTabs = kept
-	}
+	a.Panels.PanelTabs = a.pruneSingletonPanelTabs(a.Panels.PanelTabs, tab.Kind, tab.Id)
 	a.InsertPanelTab(tab)
-	a.ActivePanelTabID = tab.Id
+	a.Panels.ActivePanelTabID = tab.Id
 	a.syncCurrentSessionPanelPersistence()
-	if a.Update != nil {
-		a.Update(func() {})
+	a.notifyAndFocusMainWindow()
+}
+
+func (a *view) notifyAndFocusMainWindow() {
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
 	}
-	if a.FocusMainWindow != nil {
-		a.FocusMainWindow()
+	if a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
 	}
 }
 
@@ -283,15 +278,16 @@ func isSingletonPanelKind(kind state.PanelTabKind) bool {
 }
 
 func (a *view) buildPanelWindowView(c *ui.Context, pw *state.PanelPopoutWindow) {
+	paneID := panelPopoutPaneID(pw)
+	overlays.BindPanelPopoutPaneID(c, paneID)
+
 	p, uiFont := a.resolvedWindowPaletteAndFont(c)
 	anim.ApplyPlumeThemeContextWithFont(c, p, uiFont)
 	c.Root().Background(p.Shell).ObserveInput(func(ev ui.InputEvent) {
-		a.ShiftHeld = ev.Mods&ui.Shift != 0
+		a.Overlays.ShiftHeld = ev.Mods&ui.Shift != 0
 	})
 
-	headerH := float32(32)
-	leftPad := float32(12)
-	rightPad := float32(10)
+	headerH, leftPad, rightPad := float32(32), float32(12), float32(10)
 	if runtime.GOOS == "darwin" {
 		headerH = 40
 		bar := c.TitleBar()
@@ -305,14 +301,12 @@ func (a *view) buildPanelWindowView(c *ui.Context, pw *state.PanelPopoutWindow) 
 		ui.Row(c.Key(fmt.Sprintf("pw-hdr-%d", pw.Id))).Height(headerH).Shrink(0).FillWidth().
 			Padding(0, rightPad, 0, leftPad).Gap(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).DragWindow().Children(func() {
-			ui.Icon(c, a.Bus.PanelTabIcon(pw.Tab)).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
-			ui.Text(c, a.Bus.PanelTabLabelFor(pw.Tab, m)).FontSize(13.5).FontWeight(600).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+			ui.Icon(c, a.host.PanelTabIcon(pw.Tab)).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+			ui.Text(c, a.host.PanelTabLabelFor(pw.Tab, m)).FontSize(13.5).FontWeight(600).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 
-			pinTip := m.WindowPin()
-			pinIcon := icons.Pin
+			pinTip, pinIcon := m.WindowPin(), icons.Pin
 			if pw.AlwaysOnTop {
-				pinTip = m.WindowUnpin()
-				pinIcon = icons.PinOff
+				pinTip, pinIcon = m.WindowUnpin(), icons.PinOff
 			}
 			a.popoutHeaderButton(c, fmt.Sprintf("pw-pin-%d", pw.Id), pinTip, pinIcon, pw.AlwaysOnTop, p, func() {
 				pw.AlwaysOnTop = !pw.AlwaysOnTop
@@ -326,14 +320,15 @@ func (a *view) buildPanelWindowView(c *ui.Context, pw *state.PanelPopoutWindow) 
 			})
 			if runtime.GOOS == "windows" {
 				onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(pw.Win)
-				bridge.BuildWindowsCaptionButtonsFor(a.App, c, p, headerH, fmt.Sprintf("pw-%d", pw.Id), a.Bus.PanelTabHasGitDialog(pw.Tab), onMin, onMax, onClose)
+				bridge.BuildWindowsCaptionButtonsFor(a.App, c, p, headerH, fmt.Sprintf("pw-%d", pw.Id), a.host.PanelTabHasGitDialog(pw.Tab), onMin, onMax, onClose)
 			}
 		})
 
 		ui.Column(c.Key(fmt.Sprintf("pw-body-%d", pw.Id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			a.Bus.BuildSinglePanelTabContent(c, pw.Tab, p, 0)
+			a.host.BuildSinglePanelTabContent(c, pw.Tab, p, 0)
 		})
 	})
+	overlays.BuildPanelWindowLightbox(a.App, a.host.Overlays, c, p, paneID)
 	if len(pw.PendingToasts) > 0 {
 		for _, t := range pw.PendingToasts {
 			c.AddToast(t)
@@ -359,12 +354,12 @@ func (a *view) popoutHeaderButton(c *ui.Context, key, tip string, icon *ui.SVG, 
 }
 
 func (a *view) notifyPopoutWindows() {
-	for _, sw := range a.SessionWindows {
+	for _, sw := range a.Panels.SessionWindows {
 		if sw != nil && sw.Win != nil {
 			sw.Win.Update(func() {})
 		}
 	}
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && pw.Win != nil {
 			pw.Win.Update(func() {})
 		}
@@ -372,11 +367,11 @@ func (a *view) notifyPopoutWindows() {
 }
 
 func (a *view) closeAllPopoutWindows() {
-	for sid := range a.SessionWindows {
+	for sid := range a.Panels.SessionWindows {
 		a.closeSessionWindow(sid)
 	}
-	for len(a.PanelWindows) > 0 {
-		a.closePanelWindow(a.PanelWindows[0], true)
+	for len(a.Panels.PanelWindows) > 0 {
+		a.closePanelWindow(a.Panels.PanelWindows[0], true)
 	}
 }
 

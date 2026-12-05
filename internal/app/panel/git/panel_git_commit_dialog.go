@@ -27,7 +27,7 @@ func (a *view) openGitCommitDialog(st *state.GitPanelState, stagedCount, unstage
 	}
 	st.CommitDialogOpen = true
 	st.CommitBranchMenuOpen = false
-	commitExtraFor(st).langMenuOpen = false
+	st.CommitLangMenuOpen = false
 	st.CommitTargetNew = false
 	st.CommitNewBranch = ""
 	st.CommitIncludeUnstaged = stagedCount == 0 && unstagedCount > 0
@@ -55,14 +55,14 @@ func (a *view) submitGitCommitDialog(st *state.GitPanelState, pushAfter bool) {
 		modelID    string
 	)
 	if needGen {
-		if modelCfg, ok := a.ActiveModel(); ok && a.Agent != nil && a.Bus.CreateTurnModel != nil {
-			turnModel = a.Bus.CreateTurnModel(modelCfg)
-			if a.Bus.ResolveComposerModelPricing != nil {
-				pricing = a.Bus.ResolveComposerModelPricing(modelCfg)
+		if modelCfg, ok := a.ActiveModel(); ok && a.RT != nil && a.RT.Agent != nil && a.host.CreateTurnModel != nil {
+			turnModel = a.host.CreateTurnModel(modelCfg)
+			if a.host.ResolveComposerModelPricing != nil {
+				pricing = a.host.ResolveComposerModelPricing(modelCfg)
 			}
 			providerID, modelID = modelCfg.ProviderID, modelCfg.ModelID
 		}
-		if turnModel == nil || a.Agent == nil {
+		if turnModel == nil || (a.RT == nil || a.RT.Agent == nil) {
 			a.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Type: "error"})
 			return
 		}
@@ -80,20 +80,20 @@ func (a *view) submitGitCommitDialog(st *state.GitPanelState, pushAfter bool) {
 	st.Busy = true
 	root := st.Status.Root
 	sessionID := a.CurrentID
-	targetLocale := string(commitExtraFor(st).lang)
+	targetLocale := st.CommitLang
 	if targetLocale == "" {
 		targetLocale = i18n.Locale()
 	}
-	ag := a.Agent
-	update := a.Update
-	runUI := func(fn func()) {
-		if update != nil {
-			update(fn)
-			return
+	rt := a.RT
+	ag := rt.Agent
+	run := func(async bool) {
+		runUI := func(fn func()) {
+			if async {
+				rt.Dispatch(fn)
+				return
+			}
+			fn()
 		}
-		fn()
-	}
-	go func() {
 		ctx := context.Background()
 		var err error
 		if createNew {
@@ -116,8 +116,8 @@ func (a *view) submitGitCommitDialog(st *state.GitPanelState, pushAfter bool) {
 						st.CommitAction = ""
 						a.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Type: "error"})
 						a.refreshGitPanel(st)
-						if a.Bus.NotifyPopoutWindows != nil {
-							a.Bus.NotifyPopoutWindows()
+						if a.host.NotifyPopoutWindows != nil {
+							a.host.NotifyPopoutWindows()
 						}
 					})
 					return
@@ -138,8 +138,8 @@ func (a *view) submitGitCommitDialog(st *state.GitPanelState, pushAfter bool) {
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
 				a.refreshGitPanel(st)
-				if a.Bus.NotifyPopoutWindows != nil {
-					a.Bus.NotifyPopoutWindows()
+				if a.host.NotifyPopoutWindows != nil {
+					a.host.NotifyPopoutWindows()
 				}
 				return
 			}
@@ -154,11 +154,16 @@ func (a *view) submitGitCommitDialog(st *state.GitPanelState, pushAfter bool) {
 			} else {
 				a.syncAfterEnvOrPanelGitMutation(st.Cwd)
 			}
-			if a.Bus.NotifyPopoutWindows != nil {
-				a.Bus.NotifyPopoutWindows()
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
 			}
 		})
-	}()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	rt.Spawn(func() { run(true) })
 }
 
 func (a *view) buildGitCommitDialog(c *ui.Context, tabID int, st *state.GitPanelState, staged, unstaged []gitutil.FileChange, plan GitSyncPlan, p theme.Palette) {
@@ -194,16 +199,15 @@ func (a *view) buildGitCommitDialog(c *ui.Context, tabID int, st *state.GitPanel
 		branch = plan.Branch
 	}
 
-	extra := commitExtraFor(st)
 	generating := st.CommitAction == "generating"
 	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
 		DialogKey:  fmt.Sprintf("git-commit-dlg-%d", tabID),
 		Label:      fmt.Sprintf("%s (%s)", title, branch),
 		Width:      480,
-		BlockClose: disabled || st.CommitBranchMenuOpen || extra.langMenuOpen,
+		BlockClose: disabled || st.CommitBranchMenuOpen || st.CommitLangMenuOpen,
 		OnClose: func() {
 			st.CommitBranchMenuOpen = false
-			extra.langMenuOpen = false
+			st.CommitLangMenuOpen = false
 			st.CommitDialogOpen = false
 		},
 		Body: func() {
@@ -215,20 +219,20 @@ func (a *view) buildGitCommitDialog(c *ui.Context, tabID int, st *state.GitPanel
 					if hasChanges {
 						langBtn := ui.ButtonBase(c.Key(fmt.Sprintf("git-cm-lang-%d", tabID))).Height(24).
 							Padding(0, 8).Radius(p.RSM).Cursor(ui.CursorPointer).Disabled(disabled).
-							Label(commitLangLabel(extra.lang)).Expanded(extra.langMenuOpen).Bind(&extra.langAnchor)
+							Label(commitLangLabel(commitLangChoice(st.CommitLang))).Expanded(st.CommitLangMenuOpen).Bind(&st.CommitLangAnchor)
 						lbg := p.Card
-						if extra.langMenuOpen || langBtn.Hovered() {
+						if st.CommitLangMenuOpen || langBtn.Hovered() {
 							lbg = p.CardHover
 						}
 						p.Hover(langBtn.Background(lbg).Border(1, p.LineSoft))
 						langBtn.Children(func() {
 							ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 								ui.Icon(c, icons.Sparkles).Size(11.5, 11.5).TextColor(p.InkFaint).Shrink(0)
-								ui.Text(c, commitLangLabel(extra.lang)).FontSize(11.5).TextColor(p.InkMuted).SingleLine()
+								ui.Text(c, commitLangLabel(commitLangChoice(st.CommitLang))).FontSize(11.5).TextColor(p.InkMuted).SingleLine()
 								ui.Icon(c, icons.ChevronDown).Size(11, 11).TextColor(p.InkFaint).Shrink(0)
 							})
 						})
-						langBtn.OnClick(func() { extra.langMenuOpen = !extra.langMenuOpen })
+						langBtn.OnClick(func() { st.CommitLangMenuOpen = !st.CommitLangMenuOpen })
 					}
 				})
 
@@ -341,7 +345,7 @@ func (a *view) buildGitCommitDialog(c *ui.Context, tabID int, st *state.GitPanel
 				ui.Spacer(c)
 				overlay.DialogActionButton(c, p, fmt.Sprintf("git-cm-cancel-%d", tabID), m.CommonCancel(), overlay.DialogToneSecondary, disabled, func() {
 					st.CommitBranchMenuOpen = false
-					extra.langMenuOpen = false
+					st.CommitLangMenuOpen = false
 					st.CommitDialogOpen = false
 				})
 				if hasChanges {
@@ -368,5 +372,5 @@ func (a *view) buildGitCommitDialog(c *ui.Context, tabID int, st *state.GitPanel
 		},
 	})
 
-	a.buildGitCommitDialogPopovers(c, tabID, st, extra, branch, p, m)
+	a.buildGitCommitDialogPopovers(c, tabID, st, branch, p, m)
 }

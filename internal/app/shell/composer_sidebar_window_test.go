@@ -14,6 +14,17 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	chatcomposer "plume/internal/app/chat/composer"
+	chattranscript "plume/internal/app/chat/transcript"
+	deskbridge "plume/internal/app/desktop/bridge"
+	deskmedia "plume/internal/app/desktop/media"
+	deskupdater "plume/internal/app/desktop/updater"
+	deskwin "plume/internal/app/desktop/windows"
+	panelfiles "plume/internal/app/panel/files"
+	panelpreview "plume/internal/app/panel/preview"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
@@ -24,16 +35,16 @@ import (
 
 func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	// 1. 纯触发解析边界（含 email 不误触发）。
-	if got := parseComposerTrigger("hello@example.com", -1); got.Kind != triggerNone {
+	if got := chatcomposer.ParseComposerTrigger("hello@example.com", -1); got.Kind != state.TriggerNone {
 		t.Fatalf("邮箱不应触发 @ 补全：got=%+v", got)
 	}
-	if got := parseComposerTrigger("查看 @main", -1); got.Kind != triggerAt || got.Query != "main" {
+	if got := chatcomposer.ParseComposerTrigger("查看 @main", -1); got.Kind != state.TriggerAt || got.Query != "main" {
 		t.Fatalf("词首 @ 应触发文件补全：got=%+v", got)
 	}
-	if got := parseComposerTrigger("  /cl", -1); got.Kind != triggerSlash || got.Query != "cl" {
+	if got := chatcomposer.ParseComposerTrigger("  /cl", -1); got.Kind != state.TriggerSlash || got.Query != "cl" {
 		t.Fatalf("行首 / 应触发命令补全：got=%+v", got)
 	}
-	if got := parseComposerTrigger("用 $my", -1); got.Kind != triggerDollar || got.Query != "my" {
+	if got := chatcomposer.ParseComposerTrigger("用 $my", -1); got.Kind != state.TriggerDollar || got.Query != "my" {
 		t.Fatalf("词首 $ 应触发技能补全：got=%+v", got)
 	}
 
@@ -60,14 +71,14 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	proj := h.app.addProjectPath(workDir)
+	proj := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
 	if proj == nil {
 		t.Fatal("添加项目失败")
 	}
 	s1 := seedTestSession(t, h, "旧架构讨论", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "讨论分屏设计"}}, Timestamp: time.Now().UnixMilli() - 5000},
 	})
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载会话", func() bool { return !h.app.CurrentView().Loading })
 	h.settle()
 
@@ -77,20 +88,20 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	}
 	h.tester.Type("/cl")
 	h.tester.Frame()
-	if !h.app.Ac.Open || !h.tester.HasText("/clear") {
-		t.Fatalf("输入 /cl 应弹出 /clear 补全菜单：open=%v texts=%q", h.app.Ac.Open, h.tester.Texts())
+	if !h.app.Composer.Ac.Open || !h.tester.HasText("/clear") {
+		t.Fatalf("输入 /cl 应弹出 /clear 补全菜单：open=%v texts=%q", h.app.Composer.Ac.Open, h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyEnter)
 	h.settle()
-	if h.app.Input != "/clear " || h.app.CurrentID != s1.ID {
-		t.Fatalf("未打全 /cl 按 Enter 应仅补全为 \"/clear \" 且留在原会话：input=%q currentID=%q", h.app.Input, h.app.CurrentID)
+	if h.app.Composer.Input != "/clear " || h.app.CurrentID != s1.ID {
+		t.Fatalf("未打全 /cl 按 Enter 应仅补全为 \"/clear \" 且留在原会话：input=%q currentID=%q", h.app.Composer.Input, h.app.CurrentID)
 	}
 	h.tester.Key(0, ui.KeyEnter)
 	h.settle()
 	if h.app.CurrentID != "" {
 		t.Fatalf("确认 /clear 后应回到新对话，实际 currentID=%q", h.app.CurrentID)
 	}
-	h.app.selectWorkspaceProject(proj.ID)
+	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, proj.ID)
 
 	// 3. 输入 @al 扫描工作区文件并点击补全。
 	if err := h.tester.Click("消息"); err != nil {
@@ -98,7 +109,7 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	}
 	h.tester.Type("@al")
 	h.tester.Frame()
-	h.applyUntil("工作区文件扫描完成", func() bool { return !h.app.Ac.FileCacheLoading && len(h.app.Ac.Files) > 0 })
+	h.applyUntil("工作区文件扫描完成", func() bool { return !h.app.Composer.Ac.FileCacheLoading && len(h.app.Composer.Ac.Files) > 0 })
 	h.tester.Frame()
 	if !h.tester.HasText("alpha.go") {
 		t.Fatalf("输入 @al 应列出 alpha.go，画面上是 %q", h.tester.Texts())
@@ -107,27 +118,27 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 		t.Fatalf("点击补全项 alpha.go 失败：%v", err)
 	}
 	h.tester.Frame()
-	if !strings.Contains(h.app.Input, "@alpha.go") {
-		t.Fatalf("点击后应插入 @alpha.go，实际 input=%q", h.app.Input)
+	if !strings.Contains(h.app.Composer.Input, "@alpha.go") {
+		t.Fatalf("点击后应插入 @alpha.go，实际 input=%q", h.app.Composer.Input)
 	}
 
 	// 4. 输入 $code 触发本地技能补全，以及自定义 /summarize + $code-audit + @session:<id> 发送展开。
-	h.app.PendingDraft = ""
-	h.app.PendingDraftSet = true
-	h.app.Input = ""
+	h.app.Composer.PendingDraft = ""
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.Input = ""
 	h.tester.Frame()
 	if err := h.tester.Click("消息"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Type("$code")
 	h.tester.Frame()
-	h.applyUntil("技能扫描完成", func() bool { return !h.app.Ac.ExtCacheLoading && len(h.app.Ac.Skills) > 0 })
+	h.applyUntil("技能扫描完成", func() bool { return !h.app.Composer.Ac.ExtCacheLoading && len(h.app.Composer.Ac.Skills) > 0 })
 	h.tester.Frame()
 	if !h.tester.HasText("$code-audit") {
 		t.Fatalf("输入 $code 应列出 $code-audit，画面上是 %q", h.tester.Texts())
 	}
 
-	expanded, handled := h.app.expandComposerText("/summarize 这次改了什么 $code-audit @session:" + s1.ID)
+	expanded, handled := chatcomposer.ExpandComposerText(&h.app.App, &h.app.chat.composer, "/summarize 这次改了什么 $code-audit @session:"+s1.ID)
 	if handled {
 		t.Fatal("自定义命令不应被当作 /clear 吞掉")
 	}
@@ -148,19 +159,19 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	h := newHarness(t)
 	dirA := t.TempDir()
 	dirB := t.TempDir()
-	pA := h.app.addProjectPath(dirA)
-	pB := h.app.addProjectPath(dirB)
+	pA := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dirA)
+	pB := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dirB)
 	if pA == nil || pB == nil {
 		t.Fatal("添加两个项目失败")
 	}
 
 	// 1. 项目排序重排并落盘。
-	h.app.moveProject(0, 1)
+	sidebarproj.MoveProject(&h.app.App, 0, 1)
 	if h.app.Projects[0].ID != pB.ID || h.app.Projects[1].ID != pA.ID {
 		t.Fatalf("moveProject(0,1) 后项目顺序错误：%+v", h.app.Projects)
 	}
 	// 放回原序并给 pA 造 3 条会话（含 1 条由 s1 分叉出的子会话）。
-	h.app.moveProject(1, 0)
+	sidebarproj.MoveProject(&h.app.App, 1, 0)
 	ctx := context.Background()
 	now := time.Now().UnixMilli()
 	createInProj := func(title string, createdOffset int64) session.Summary {
@@ -198,12 +209,12 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	h.settle()
 
 	// 2. 验证同组父子嵌套与折叠展开。
-	_, byProj, _ := h.app.groupedSidebarSessions()
-	tree := buildSessionTree(byProj[pA.ID])
+	_, byProj, _ := sidebarsess.GroupedSidebarSessions(&h.app.App, &h.app.sidebar.sessions)
+	tree := sidebarsess.BuildSessionTree(byProj[pA.ID])
 	if len(tree) != 2 {
 		t.Fatalf("同组 3 条会话（1 条分叉）应聚为 2 个根节点，实际 %d", len(tree))
 	}
-	var parentNode sessionTreeNode
+	var parentNode state.SessionTreeNode
 	for _, n := range tree {
 		if n.Summary.ID == s1.ID {
 			parentNode = n
@@ -216,38 +227,38 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 		t.Fatalf("默认展开嵌套子会话，应可见 %q，画面=%q", forked.Title, h.tester.Texts())
 	}
 	// 折叠父会话，子会话隐藏；直接打开子会话时应自动展开。
-	h.app.toggleParentSessionCollapsed(s1.ID)
+	sidebarsess.ToggleParentSessionCollapsed(&h.app.App, s1.ID)
 	h.settle()
 	if h.tester.HasText(forked.Title) {
 		t.Fatalf("折叠父节点后子会话应隐藏，画面=%q", h.tester.Texts())
 	}
-	h.app.openSession(forked.ID)
+	h.app.sessions.OpenSession(forked.ID)
 	h.settle()
-	if h.app.isParentSessionCollapsed(s1.ID) || !h.tester.HasText(forked.Title) {
-		t.Fatalf("切进子会话时应自动展开父节点，collapsed=%v", h.app.isParentSessionCollapsed(s1.ID))
+	if sidebarsess.IsParentSessionCollapsed(&h.app.App, s1.ID) || !h.tester.HasText(forked.Title) {
+		t.Fatalf("切进子会话时应自动展开父节点，collapsed=%v", sidebarsess.IsParentSessionCollapsed(&h.app.App, s1.ID))
 	}
 
 	// 3. 项目内会话手动拖拽重排并持久化。
 	rootIDs := []string{tree[0].Summary.ID, tree[1].Summary.ID}
-	h.app.reorderProjectSession(pA.ID, rootIDs, 0, 1)
+	sidebarproj.ReorderProjectSession(&h.app.App, &h.app.sidebar.projects, pA.ID, rootIDs, 0, 1)
 	if h.app.Projects[0].SortMode != "manual" || len(h.app.Projects[0].SessionOrder) != 2 || h.app.Projects[0].SessionOrder[0] != rootIDs[1] {
 		t.Fatalf("reorderProjectSession 后手动排序未生效：%+v", h.app.Projects[0])
 	}
-	_, byProj2, _ := h.app.groupedSidebarSessions()
-	tree2 := buildSessionTree(byProj2[pA.ID])
+	_, byProj2, _ := sidebarsess.GroupedSidebarSessions(&h.app.App, &h.app.sidebar.sessions)
+	tree2 := sidebarsess.BuildSessionTree(byProj2[pA.ID])
 	if tree2[0].Summary.ID != rootIDs[1] {
 		t.Fatalf("手动排序后首项应为 %q，实际 %q", rootIDs[1], tree2[0].Summary.ID)
 	}
 	// 验证新会话排在手动顺序最前。
 	s3 := createInProj("全新会话三", 1000)
 	h.app.Sessions = append([]session.Summary{s3}, h.app.Sessions...)
-	_, byProj3, _ := h.app.groupedSidebarSessions()
-	tree3 := buildSessionTree(byProj3[pA.ID])
+	_, byProj3, _ := sidebarsess.GroupedSidebarSessions(&h.app.App, &h.app.sidebar.sessions)
+	tree3 := sidebarsess.BuildSessionTree(byProj3[pA.ID])
 	if tree3[0].Summary.ID != s3.ID {
 		t.Fatalf("手动排序模式下新会话应排在最前，实际首项=%q", tree3[0].Summary.ID)
 	}
 	// 切换全局排序方式后，已手动排序的项目随之重置。
-	h.app.setGlobalProjectSortMode("created")
+	sidebarproj.SetGlobalProjectSortMode(&h.app.App, "created")
 	if h.app.Projects[0].SortMode != "" || h.app.Prefs.ResolvedProjectSortMode() != "created" {
 		t.Fatalf("切换全局排序应清除项目单独覆写：proj=%q global=%q", h.app.Projects[0].SortMode, h.app.Prefs.ResolvedProjectSortMode())
 	}
@@ -276,7 +287,7 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 	if err := os.WriteFile(sampleFile, []byte("hello panel\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	proj := h.app.addProjectPath(workDir)
+	proj := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
 	now := time.Now().UnixMilli()
 	sA := seedTestSession(t, h, "会话A", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "会话 A 内容"}}, Timestamp: now - 4000},
@@ -284,35 +295,35 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 	sB := seedTestSession(t, h, "会话B", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "会话 B 内容"}}, Timestamp: now - 3000},
 	})
-	h.app.moveSessionToProject(sA.ID, proj.ID)
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, sA.ID, proj.ID)
 
 	// 1. 在会话 A 打开文件预览面板；切到会话 B 时面板独立收起；切回会话 A 恢复原标签。
-	h.app.openSession(sA.ID)
+	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("加载 A", func() bool { return !h.app.CurrentView().Loading })
 	h.settle()
 
-	h.app.openFilePreview(nil, sampleFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, sampleFile)
 	h.settle()
-	if !h.app.PanelOpen || len(h.app.PanelTabs) != 1 || h.app.PanelTabs[0].Kind != panelPreview {
-		t.Fatalf("会话 A 应打开文件预览标签：open=%v tabs=%d", h.app.PanelOpen, len(h.app.PanelTabs))
+	if !h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 1 || h.app.Panels.PanelTabs[0].Kind != state.PanelPreview {
+		t.Fatalf("会话 A 应打开文件预览标签：open=%v tabs=%d", h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs))
 	}
 
-	h.app.openSession(sB.ID)
+	h.app.sessions.OpenSession(sB.ID)
 	h.applyUntil("加载 B", func() bool { return !h.app.CurrentView().Loading })
 	h.settle()
-	if h.app.PanelOpen || len(h.app.PanelTabs) != 0 {
-		t.Fatalf("会话 B 尚未打开面板，切到 B 后应独立收起：open=%v tabs=%d", h.app.PanelOpen, len(h.app.PanelTabs))
+	if h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 0 {
+		t.Fatalf("会话 B 尚未打开面板，切到 B 后应独立收起：open=%v tabs=%d", h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs))
 	}
 
-	h.app.openSession(sA.ID)
+	h.app.sessions.OpenSession(sA.ID)
 	h.settle()
-	if !h.app.PanelOpen || len(h.app.PanelTabs) != 1 || h.app.PanelTabs[0].Kind != panelPreview {
-		t.Fatalf("切回会话 A 应恢复文件预览面板：open=%v tabs=%d", h.app.PanelOpen, len(h.app.PanelTabs))
+	if !h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 1 || h.app.Panels.PanelTabs[0].Kind != state.PanelPreview {
+		t.Fatalf("切回会话 A 应恢复文件预览面板：open=%v tabs=%d", h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs))
 	}
 
 	// 2. 模拟重启：新建 app 实例载入 preferences.json，切到 sA 自动恢复文件预览标签页。
 	time.Sleep(80 * time.Millisecond)
-	reloadedPrefs, err := loadPreferences(h.app.DataDir)
+	reloadedPrefs, err := state.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,9 +333,9 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 	}
 	app2 := newApp(h.app.DataDir, h.store, reloadedPrefs, func(fn func()) { fn() })
 	app2.Sessions = h.app.Sessions
-	app2.openSession(sA.ID)
-	if !app2.PanelOpen || len(app2.PanelTabs) != 1 || app2.PanelTabs[0].Kind != panelPreview {
-		t.Fatalf("重启后切回会话 A 应恢复文件预览面板：open=%v tabs=%d", app2.PanelOpen, len(app2.PanelTabs))
+	app2.sessions.OpenSession(sA.ID)
+	if !app2.Panels.PanelOpen || len(app2.Panels.PanelTabs) != 1 || app2.Panels.PanelTabs[0].Kind != state.PanelPreview {
+		t.Fatalf("重启后切回会话 A 应恢复文件预览面板：open=%v tabs=%d", app2.Panels.PanelOpen, len(app2.Panels.PanelTabs))
 	}
 }
 
@@ -368,9 +379,9 @@ func TestPopoutSessionAndPanelWindows(t *testing.T) {
 
 	var created []*fakePopoutWindow
 	mainFocused := 0
-	h.app.FocusMainWindow = func() { mainFocused++ }
-	h.app.MainWindowBounds = func() mygo.Rectangle { return mygo.Rectangle{X: 100, Y: 80, Width: 1200, Height: 760} }
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow {
+	h.app.Host.FocusMainWindow = func() { mainFocused++ }
+	h.app.Host.MainWindowBounds = func() mygo.Rectangle { return mygo.Rectangle{X: 100, Y: 80, Width: 1200, Height: 760} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow {
 		fw := &fakePopoutWindow{opts: opts}
 		created = append(created, fw)
 		return fw
@@ -382,17 +393,17 @@ func TestPopoutSessionAndPanelWindows(t *testing.T) {
 	h.settle()
 
 	// 1. 打开会话独立窗口：错开主窗口 (52, 52)，重复打开仅 Focus 不新建。
-	h.app.openSessionWindow(s1.ID)
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s1.ID)
 	h.applyUntil("加载独立窗会话", func() bool { return h.app.Views[s1.ID] != nil && !h.app.Views[s1.ID].Loading })
 	if len(created) != 1 || created[0].opts.X != 152 || created[0].opts.Y != 132 {
 		t.Fatalf("应新建错开 (52,52) 的会话独立窗口：len=%d opts=%+v", len(created), created[0].opts)
 	}
-	h.app.openSessionWindow(s1.ID)
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s1.ID)
 	if len(created) != 1 || created[0].focused != 1 {
 		t.Fatalf("同一会话再次打开应复用并 Focus 已有窗口：len=%d focused=%d", len(created), created[0].focused)
 	}
-	sw := h.app.SessionWindows[s1.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	sw := h.app.Panels.SessionWindows[s1.ID]
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.Frame()
 	if !swTester.HasText("独立窗会话") || !swTester.HasText("独立窗口里的消息") {
 		t.Fatalf("独立会话窗口应渲染标题和消息，画面上是 %q", swTester.Texts())
@@ -415,14 +426,14 @@ func TestPopoutSessionAndPanelWindows(t *testing.T) {
 	workDir := t.TempDir()
 	f := filepath.Join(workDir, "note.md")
 	_ = os.WriteFile(f, []byte("# Hello Popout\n"), 0o600)
-	h.app.openFilePreview(nil, f)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, f)
 	tabID := h.app.ActivePanelTab().Id
-	h.app.popoutPanelTab(nil, tabID)
-	if len(h.app.PanelTabs) != 0 || h.app.PanelOpen || len(h.app.PanelWindows) != 1 {
-		t.Fatalf("弹出唯一面板标签后主面板应收起并创建面板独立窗：tabs=%d open=%v pws=%d", len(h.app.PanelTabs), h.app.PanelOpen, len(h.app.PanelWindows))
+	deskwin.PopoutPanelTab(&h.app.App, &h.app.desktop.windows, nil, tabID)
+	if len(h.app.Panels.PanelTabs) != 0 || h.app.Panels.PanelOpen || len(h.app.Panels.PanelWindows) != 1 {
+		t.Fatalf("弹出唯一面板标签后主面板应收起并创建面板独立窗：tabs=%d open=%v pws=%d", len(h.app.Panels.PanelTabs), h.app.Panels.PanelOpen, len(h.app.Panels.PanelWindows))
 	}
-	pw := h.app.PanelWindows[0]
-	pwTester := ui.NewTester(func(c *ui.Context) { h.app.buildPanelWindowView(c, pw) }, 720, 560)
+	pw := h.app.Panels.PanelWindows[0]
+	pwTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildPanelWindowView(&h.app.App, &h.app.desktop.windows, c, pw) }, 720, 560)
 	pwTester.Frame()
 	if !pwTester.HasText("note.md") {
 		t.Fatalf("独立面板窗应显示面板标题 note.md，画面上是 %q", pwTester.Texts())
@@ -430,8 +441,8 @@ func TestPopoutSessionAndPanelWindows(t *testing.T) {
 	if err := pwTester.Click("收回主窗口"); err != nil {
 		t.Fatalf("点击收回主窗口失败：%v", err)
 	}
-	if len(h.app.PanelWindows) != 0 || !h.app.PanelOpen || len(h.app.PanelTabs) != 1 || h.app.ActivePanelTab().Id != tabID {
-		t.Fatalf("收回后原标签应回到主面板并展开：pws=%d open=%v tabs=%d", len(h.app.PanelWindows), h.app.PanelOpen, len(h.app.PanelTabs))
+	if len(h.app.Panels.PanelWindows) != 0 || !h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 1 || h.app.ActivePanelTab().Id != tabID {
+		t.Fatalf("收回后原标签应回到主面板并展开：pws=%d open=%v tabs=%d", len(h.app.Panels.PanelWindows), h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs))
 	}
 }
 
@@ -455,13 +466,13 @@ func (r fakeRelease) Install(_ context.Context, progress func(downloaded, total 
 
 type fakeAppUpdater struct {
 	enabled    bool
-	release    updateRelease
+	release    state.UpdateRelease
 	err        error
 	relaunched bool
 }
 
 func (u *fakeAppUpdater) Enabled() bool { return u.enabled }
-func (u *fakeAppUpdater) Check(_ context.Context) (updateRelease, error) {
+func (u *fakeAppUpdater) Check(_ context.Context) (state.UpdateRelease, error) {
 	return u.release, u.err
 }
 func (u *fakeAppUpdater) Relaunch() { u.relaunched = true }
@@ -472,18 +483,18 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 		enabled: true,
 		release: fakeRelease{version: "0.2.0", notes: "新增多窗口与自动更新支持"},
 	}
-	h.app.Updater = fu
+	h.app.Host.Updater = fu
 	loginOn := false
 	trayRefreshes := 0
-	h.app.OpenAtLogin = func() bool { return loginOn }
-	h.app.SetOpenAtLogin = func(v bool) error { loginOn = v; return nil }
-	h.app.RefreshTray = func() { trayRefreshes++ }
+	h.app.Host.OpenAtLogin = func() bool { return loginOn }
+	h.app.Host.SetOpenAtLogin = func(v bool) error { loginOn = v; return nil }
+	h.app.Host.RefreshTray = func() { trayRefreshes++ }
 
 	// 1. 触发检查更新 -> 发现新版本 -> 活动栏出现更新提示圆点 -> 下载安装 -> 就绪重启。
-	h.app.openAboutAndCheckUpdates()
-	h.applyUntil("检查更新完成", func() bool { return h.app.Upd.Status == updateAvailable })
+	deskupdater.OpenAboutAndCheckUpdates(&h.app.App)
+	h.applyUntil("检查更新完成", func() bool { return h.app.Host.Upd.Status == state.UpdateAvailable })
 	h.settle()
-	if !h.app.hasUpdateIndicator() {
+	if !deskupdater.HasUpdateIndicator(&h.app.App) {
 		t.Fatal("发现新版本后活动栏应显示更新圆点")
 	}
 	if !h.tester.HasText("新增多窗口与自动更新支持") || !h.tester.HasText("下载并安装") {
@@ -492,7 +503,7 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	if err := h.tester.Click("下载并安装"); err != nil {
 		t.Fatal(err)
 	}
-	h.applyUntil("下载安装完成", func() bool { return h.app.Upd.Status == updateReady })
+	h.applyUntil("下载安装完成", func() bool { return h.app.Host.Upd.Status == state.UpdateReady })
 	h.settle()
 	if err := h.tester.Click("立即重启"); err != nil {
 		t.Fatal(err)
@@ -502,7 +513,7 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	}
 
 	// 2. 常规设置页滚动到底部切换「开机时启动」，联动刷新托盘菜单。
-	h.app.SettingsSection = secGeneral
+	h.app.Settings.SettingsSection = state.SecGeneral
 	h.settle()
 	h.tester.Scroll(500, 400, 0, 800)
 	h.settle()
@@ -518,7 +529,7 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 
 	// 3. 托盘「最近会话」列表过滤归档并按更新时间倒序截断。
 	now := time.Now().UnixMilli()
-	gotRecent := recentSessionsForTray([]session.Summary{
+	gotRecent := deskbridge.RecentSessionsForTray([]session.Summary{
 		{ID: "a", Title: "最早", UpdatedAt: now - 3000},
 		{ID: "b", Title: "已归档", Archived: true, UpdatedAt: now},
 		{ID: "c", Title: "最新", UpdatedAt: now - 1000},
@@ -534,21 +545,21 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	loginOn := false
 	readCalls := 0
 	trayReadValue := false
-	h.app.OpenAtLogin = func() bool {
+	h.app.Host.OpenAtLogin = func() bool {
 		readCalls++
 		return loginOn
 	}
-	h.app.SetOpenAtLogin = func(v bool) error {
+	h.app.Host.SetOpenAtLogin = func(v bool) error {
 		loginOn = v
 		return nil
 	}
-	h.app.RefreshTray = func() {
-		trayReadValue = h.app.isOpenAtLogin()
+	h.app.Host.RefreshTray = func() {
+		trayReadValue = deskupdater.IsOpenAtLogin(&h.app.App)
 	}
 
 	// 进入常规设置页：仅查询一次系统开机启动状态。
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secGeneral
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecGeneral
 	h.settle()
 	if readCalls != 1 {
 		t.Fatalf("首次进入常规设置页应仅查询 1 次 openAtLogin，实际 %d 次", readCalls)
@@ -579,15 +590,15 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	}
 
 	// 离开常规页后（如切到外观页或关闭设置），外部修改了系统登录项，再次进入常规页应重新同步一次。
-	h.app.SettingsSection = secAppearance
+	h.app.Settings.SettingsSection = state.SecAppearance
 	h.settle()
 	loginOn = false
-	h.app.SettingsSection = secGeneral
+	h.app.Settings.SettingsSection = state.SecGeneral
 	h.settle()
 	if readCalls != 2 {
 		t.Fatalf("重新进入常规设置页应刷新 1 次 openAtLogin，实际共调用 %d 次", readCalls)
 	}
-	if h.app.isOpenAtLogin() {
+	if deskupdater.IsOpenAtLogin(&h.app.App) {
 		t.Fatalf("重新进入常规设置页后应同步到外部变更后的状态 false")
 	}
 	if readCalls != 2 {
@@ -603,20 +614,20 @@ func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 		{ID: "s2", Title: "会话二", Pinned: true, UpdatedAt: now - 1000, CreatedAt: now - 1000},
 	}
 
-	g1 := h.app.sidebarGroups()
-	g2 := h.app.sidebarGroups()
+	g1 := sidebarsess.SidebarGroups(&h.app.App, &h.app.sidebar.sessions)
+	g2 := sidebarsess.SidebarGroups(&h.app.App, &h.app.sidebar.sessions)
 	if g1 != g2 || len(g1.Pinned) != 1 || len(g1.Loose) != 1 || &g1.Loose[0] != &g2.Loose[0] {
 		t.Fatalf("侧栏分组未命中缓存：g1=%p g2=%p", g1, g2)
 	}
 	prevLoosePtr := &g1.Loose[0]
 	h.app.Sessions[0].Title = "会话一（改名）"
-	g3 := h.app.sidebarGroups()
+	g3 := sidebarsess.SidebarGroups(&h.app.App, &h.app.sidebar.sessions)
 	if &g3.Loose[0] == prevLoosePtr || g3.Loose[0].Title != "会话一（改名）" {
 		t.Fatalf("修改会话标题后侧栏分组缓存应立即失效并反映新标题：%q", g3.Loose[0].Title)
 	}
 
 	// 工具参数缓存与转录项缓存（含 append itemSlack 不写脏缓存）。
-	tc := &toolCallEntry{
+	tc := &state.ToolCallEntry{
 		Id:    "tc-1",
 		Name:  "bash",
 		Input: json.RawMessage(`{"command":"git status"}`),
@@ -630,24 +641,24 @@ func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 		t.Fatalf("input 变更后工具分类缓存应失效为 terminal，实际 %q", cat)
 	}
 
-	view := &sessionView{
+	view := &state.SessionView{
 		Id: "v1",
-		Messages: []*chatMessage{
+		Messages: []*state.ChatMessage{
 			{Id: 1, Mine: true, Text: "hello", CreatedAt: time.Now()},
-			{Id: 2, Mine: false, Text: "world", Done: true, ToolCalls: []*toolCallEntry{tc}, CreatedAt: time.Now()},
+			{Id: 2, Mine: false, Text: "world", Done: true, ToolCalls: []*state.ToolCallEntry{tc}, CreatedAt: time.Now()},
 		},
 	}
-	items1 := sessionTranscriptItemsCached(view, false, false)
-	items2 := sessionTranscriptItemsCached(view, false, false)
+	items1 := chattranscript.SessionTranscriptItemsCached(view, false, false)
+	items2 := chattranscript.SessionTranscriptItemsCached(view, false, false)
 	if len(items1) == 0 || &items1[0] != &items2[0] {
 		t.Fatalf("转录项未命中缓存：len=%d", len(items1))
 	}
-	withSlack := append(items1, transcriptItem{Kind: itemSlack, Key: "slack"})
+	withSlack := append(items1, state.TranscriptItem{Kind: state.ItemSlack, Key: "slack"})
 	if len(withSlack) != len(items2)+1 || len(view.TranscriptCacheItems) != len(items2) {
 		t.Fatalf("向返回值 append 不应污染缓存切片")
 	}
-	view.Messages = append(view.Messages, &chatMessage{Id: 3, Mine: true, Text: "next", CreatedAt: time.Now()})
-	items3 := sessionTranscriptItemsCached(view, false, false)
+	view.Messages = append(view.Messages, &state.ChatMessage{Id: 3, Mine: true, Text: "next", CreatedAt: time.Now()})
+	items3 := chattranscript.SessionTranscriptItemsCached(view, false, false)
 	if len(items3) <= len(items2) {
 		t.Fatalf("追加消息后转录项缓存应失效重建：old=%d new=%d", len(items2), len(items3))
 	}
@@ -655,7 +666,7 @@ func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 
 func TestMediaBitmapAsyncLoadAndLRUEviction(t *testing.T) {
 	// 1. LRU 容量上限淘汰最旧项并保留热点项。
-	var cache mediaBitmapCache
+	var cache state.MediaBitmapCache
 	b1 := &ui.Bitmap{}
 	b2 := &ui.Bitmap{}
 	b3 := &ui.Bitmap{}
@@ -680,20 +691,20 @@ func TestMediaBitmapAsyncLoadAndLRUEviction(t *testing.T) {
 	// 2. 磁盘上已有但未在内存缓存的图片应异步加载，不阻塞主线程，完成后可命中。
 	h := newHarness(t)
 	raw := makeDemoPNG(t, 40, 40, color.RGBA{30, 120, 210, 255}, color.RGBA{10, 60, 140, 255})
-	if err := os.MkdirAll(h.app.mediaDir(), 0o700); err != nil {
+	if err := os.MkdirAll(deskmedia.MediaDir(&h.app.App), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	diskName := "async-disk-img.png"
-	if err := os.WriteFile(filepath.Join(h.app.mediaDir(), diskName), raw, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(deskmedia.MediaDir(&h.app.App), diskName), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	bmp, loading := h.app.mediaBitmapState(diskName)
+	bmp, loading := deskmedia.MediaBitmapState(&h.app.App, diskName)
 	if bmp != nil || !loading {
 		t.Fatalf("未缓存图片首次访问应返回异步加载中：bmp=%v loading=%v", bmp, loading)
 	}
 	h.applyUntil("等待图片异步解码完成", func() bool {
-		got, still := h.app.mediaBitmapState(diskName)
+		got, still := deskmedia.MediaBitmapState(&h.app.App, diskName)
 		return got != nil && !still
 	})
 }
@@ -702,14 +713,14 @@ func TestComposerExpandEmptyCacheAvoidsRescanAndAsyncSessionRef(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	cwd := t.TempDir()
-	h.app.addProjectPath(cwd)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, cwd)
 
 	// 预热空工作区扩展缓存后，含 $ 的普通消息不应触发磁盘扫描。
-	h.app.ensureLocalExtensionsLoaded()
+	chatcomposer.EnsureLocalExtensionsLoaded(&h.app.App, &h.app.chat.composer)
 	h.applyUntil("等待空工作区扩展预热完成", func() bool {
-		return !h.app.Ac.ExtCacheLoading && !h.app.Ac.ExtCacheAt.IsZero()
+		return !h.app.Composer.Ac.ExtCacheLoading && !h.app.Composer.Ac.ExtCacheAt.IsZero()
 	})
-	if _, needsIO := h.app.captureComposerExpandSnapshot("预算 $100 查看 $HOME"); needsIO {
+	if _, needsIO := chatcomposer.CaptureComposerExpandSnapshot(&h.app.App, "预算 $100 查看 $HOME"); needsIO {
 		t.Fatalf("空扩展缓存已预热后，含 $ 普通消息不应再触发同步或异步扫盘")
 	}
 
@@ -717,11 +728,11 @@ func TestComposerExpandEmptyCacheAvoidsRescanAndAsyncSessionRef(t *testing.T) {
 	s1 := seedTestSession(t, h, "被引用的历史对话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "之前排查过登录项卡顿"}}, Timestamp: time.Now().UnixMilli() - 5000},
 	})
-	if _, needsIO := h.app.captureComposerExpandSnapshot("继续分析 @session:" + s1.ID); !needsIO {
+	if _, needsIO := chatcomposer.CaptureComposerExpandSnapshot(&h.app.App, "继续分析 @session:"+s1.ID); !needsIO {
 		t.Fatalf("引用有效 @session:<id> 时应标记需要后台查库展开")
 	}
 
-	h.app.sendFromComposer("继续分析 @session:" + s1.ID)
+	h.app.turns.SendFromComposer("继续分析 @session:" + s1.ID)
 	go func() {
 		h.model.next <- "好的"
 		close(h.model.next)
@@ -751,8 +762,8 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 			UpdatedAt:    now - int64(i)*1000,
 		})
 	}
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secArchived
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecArchived
 	h.settle()
 	if !h.tester.HasText("未归属项目") {
 		t.Fatalf("已归档页应默认按项目折叠分组展示，画面上是 %q", h.tester.Texts())
@@ -766,23 +777,23 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	}
 	h.tester.Scroll(600, 420, 0, 240)
 	h.settle()
-	h.app.ArchivedQuery = "归档会话 79"
+	h.app.Settings.ArchivedQuery = "归档会话 79"
 	h.settle()
 	if !h.tester.HasText("归档会话 79") {
 		t.Fatalf("归档搜索过滤应命中第 79 条，画面上是 %q", h.tester.Texts())
 	}
-	h.app.SettingsOpen = false
-	h.app.ArchivedQuery = ""
+	h.app.Settings.SettingsOpen = false
+	h.app.Settings.ArchivedQuery = ""
 
 	// 2. 项目文件树虚拟化：展开目录与滚动正常。
 	projDir := t.TempDir()
 	for i := 0; i < 40; i++ {
 		_ = os.WriteFile(filepath.Join(projDir, fmt.Sprintf("file_%02d.go", i)), []byte("package demo\n"), 0o644)
 	}
-	h.app.addProjectPath(projDir)
-	h.app.openFilesPanel(nil)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
+	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files, nil)
 	h.applyUntil("等待文件树根目录加载", func() bool {
-		tab := h.app.FindPanelTabByKind(panelFiles)
+		tab := h.app.FindPanelTabByKind(state.PanelFiles)
 		return tab != nil && tab.Files != nil && len(tab.Files.Roots) > 0 && len(tab.Files.Roots[0].Children) == 40
 	})
 	h.settle()
@@ -791,7 +802,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	}
 
 	// 3. Git 改动列表虚拟化：大量暂存与未暂存改动可渲染并滚动。
-	gitSt := &gitPanelState{
+	gitSt := &state.GitPanelState{
 		Cwd: projDir,
 		Status: gitutil.Status{
 			IsRepo: true,
@@ -807,19 +818,19 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 			WorkTree: 'M',
 		})
 	}
-	h.app.NextPanelTabID++
-	gitTab := &panelTab{Id: h.app.NextPanelTabID, Kind: panelGit, Git: gitSt}
-	h.app.PanelTabs = append(h.app.PanelTabs, gitTab)
-	h.app.ActivePanelTabID = gitTab.Id
+	h.app.Panels.NextPanelTabID++
+	gitTab := &state.PanelTab{Id: h.app.Panels.NextPanelTabID, Kind: state.PanelGit, Git: gitSt}
+	h.app.Panels.PanelTabs = append(h.app.Panels.PanelTabs, gitTab)
+	h.app.Panels.ActivePanelTabID = gitTab.Id
 	h.settle()
 	if !h.tester.HasText("mod_00.go") {
 		t.Fatalf("虚拟化 Git 列表应渲染改动项，画面上是 %q", h.tester.Texts())
 	}
 
 	// 4. 独立会话窗口虚拟化：30 条消息可正常渲染。
-	view := &sessionView{Id: "pop-1"}
+	view := &state.SessionView{Id: "pop-1"}
 	for i := 0; i < 30; i++ {
-		view.Messages = append(view.Messages, &chatMessage{
+		view.Messages = append(view.Messages, &state.ChatMessage{
 			Id:        i + 1,
 			Mine:      i%2 == 0,
 			Text:      fmt.Sprintf("弹窗消息 %02d", i),
@@ -828,9 +839,9 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 		})
 	}
 	h.app.Views["pop-1"] = view
-	sw := &sessionPopoutWindow{SessionID: "pop-1"}
+	sw := &state.SessionPopoutWindow{SessionID: "pop-1"}
 	popTester := ui.NewTester(func(c *ui.Context) {
-		h.app.buildSessionWindowView(c, sw)
+		deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw)
 	}, 760, 560)
 	for range 4 {
 		popTester.Frame()

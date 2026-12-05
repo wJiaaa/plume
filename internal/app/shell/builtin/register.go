@@ -4,9 +4,11 @@ package builtin
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/shell/builtin/childchat"
 	collabreview "plume/internal/app/shell/builtin/collab/review"
 	collabsessions "plume/internal/app/shell/builtin/collab/sessions"
 	collabsidechat "plume/internal/app/shell/builtin/collab/sidechat"
@@ -16,71 +18,145 @@ import (
 	"plume/internal/app/shell/builtin/splitview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/commands"
+	"plume/internal/core/llm"
+	corescripts "plume/internal/core/workspace/project/scripts"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
-var (
-	syncersMu sync.Mutex
-	syncers   = map[*stateplugins.Registry]*runtimeSync{}
-)
-
-func syncerFor(reg *stateplugins.Registry) *runtimeSync {
-	if reg == nil {
-		return &runtimeSync{}
-	}
-	syncersMu.Lock()
-	defer syncersMu.Unlock()
-	if s, ok := syncers[reg]; ok && s != nil {
-		return s
-	}
-	s := &runtimeSync{}
-	syncers[reg] = s
-	return s
+// Host 汇聚全部内置插件与 HostContext 所需的显式壳层回调与子宿主。
+type Host struct {
+	ChildChat                          *childchat.Host
+	ContinueSession                    func(sessionID string)
+	HasPendingApprovalForSession       func(sessionID string) bool
+	ModelForSession                    func(sessionID string) (state.ComposerModel, bool)
+	OnWorkspaceChanged                 func()
+	OpenFilePreview                    func(c *ui.Context, path string)
+	OpenSession                        func(sessionID string)
+	OpenSessionWindow                  func(sessionID string)
+	PushDraftToSessionWindow           func(sessionID, text string)
+	RemoveQueueItem                    func(v *state.SessionView, itemID string)
+	RestoreDraft                       func(sessionID string)
+	RestoreSessionPanelState           func(sessionID string)
+	RunWorktreeInit                    func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	SendMessageToViewWithDelivery      func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	SendQueueItemNow                   func(v *state.SessionView, itemID string)
+	SessionTitleByID                   func(id string) string
+	SetSessionActivity                 func(sessionID string, activity state.SessionActivity)
+	SetSessionArchived                 func(sessionID string, archived bool)
+	ShowSession                        func(id string)
+	StartTurn                          func(v *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment)
+	StopSession                        func(sessionID string)
+	SubmitComposer                     func(raw string, later bool, setText func(string))
+	SyncCurrentSessionPanelPersistence func()
+	SyncOpenPanelsWorkspace            func(force bool)
+	SyncSessionModelAndEffortOnSwitch  func()
+	TogglePanelKindShortcut            func(c *ui.Context, kind state.PanelTabKind)
 }
 
-func forgetSyncer(reg *stateplugins.Registry) {
-	if reg == nil {
-		return
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
 	}
-	syncersMu.Lock()
-	delete(syncers, reg)
-	syncersMu.Unlock()
+	return h
 }
 
 // defaultBuiltinPlugins 返回随桌面端启动自动注册的进程内原生内置插件清单。
 // 包含 M1 双会话分屏、M3+M4 多会话协作五插件（子智能体、侧边聊天、派生会话、会话互通、代码审阅）与 M5 定时任务。
-func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
+func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
+	sh := h.orEmpty()
+	// 仅在宿主实际提供回调时按 sh 指针动态转发：既保留 nil 语义使可选回退（如 SubmitComposer）生效，
+	// 又支持测试在 Init 后覆写 builtinHost 字段。
+	var sendWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	if sh.SendMessageToViewWithDelivery != nil {
+		sendWithDelivery = func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool) {
+			if sh.SendMessageToViewWithDelivery != nil {
+				sh.SendMessageToViewWithDelivery(v, allowCreate, raw, atts, qs, deliver, later)
+			}
+		}
+	}
+	var startTurn func(v *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment)
+	if sh.StartTurn != nil {
+		startTurn = func(v *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
+			if sh.StartTurn != nil {
+				sh.StartTurn(v, text, images, isContinue, model, fileRefs...)
+			}
+		}
+	}
 	return []stateplugins.BuiltinPlugin{
-		splitview.New(a),
-		collabsubagents.New(a),
-		collabsidechat.New(a),
-		collabspawnsession.New(a),
-		collabsessions.New(a),
-		collabreview.New(a),
-		scheduled.New(a),
+		splitview.New(a, &splitview.Host{
+			OnWorkspaceChanged:                sh.OnWorkspaceChanged,
+			RestoreDraft:                      sh.RestoreDraft,
+			RestoreSessionPanelState:          sh.RestoreSessionPanelState,
+			SessionTitleByID:                  sh.SessionTitleByID,
+			SetSessionActivity:                sh.SetSessionActivity,
+			ShowSession:                       sh.ShowSession,
+			SyncOpenPanelsWorkspace:           sh.SyncOpenPanelsWorkspace,
+			SyncSessionModelAndEffortOnSwitch: sh.SyncSessionModelAndEffortOnSwitch,
+		}),
+		collabsubagents.New(a, &collabsubagents.Host{
+			ChildChat:                          sh.ChildChat,
+			HasPendingApprovalForSession:       sh.HasPendingApprovalForSession,
+			ModelForSession:                    sh.ModelForSession,
+			PushDraftToSessionWindow:           sh.PushDraftToSessionWindow,
+			StartTurn:                          startTurn,
+			StopSession:                        sh.StopSession,
+			SyncCurrentSessionPanelPersistence: sh.SyncCurrentSessionPanelPersistence,
+			TogglePanelKindShortcut:            sh.TogglePanelKindShortcut,
+		}),
+		collabsidechat.New(a, &collabsidechat.Host{
+			ChildChat:                          sh.ChildChat,
+			ContinueSession:                    sh.ContinueSession,
+			OpenSession:                        sh.OpenSession,
+			RemoveQueueItem:                    sh.RemoveQueueItem,
+			SendMessageToViewWithDelivery:      sendWithDelivery,
+			SendQueueItemNow:                   sh.SendQueueItemNow,
+			StopSession:                        sh.StopSession,
+			SyncCurrentSessionPanelPersistence: sh.SyncCurrentSessionPanelPersistence,
+		}),
+		collabspawnsession.New(a, &collabspawnsession.Host{
+			ModelForSession:    sh.ModelForSession,
+			OpenSession:        sh.OpenSession,
+			RunWorktreeInit:    sh.RunWorktreeInit,
+			SetSessionArchived: sh.SetSessionArchived,
+			StartTurn:          startTurn,
+		}),
+		collabsessions.New(a, &collabsessions.Host{
+			OpenSession: sh.OpenSession,
+		}),
+		collabreview.New(a, &collabreview.Host{
+			OpenFilePreview:               sh.OpenFilePreview,
+			SendMessageToViewWithDelivery: sendWithDelivery,
+			SubmitComposer:                sh.SubmitComposer,
+		}),
+		scheduled.New(a, &scheduled.Host{
+			HasPendingApprovalForSession: sh.HasPendingApprovalForSession,
+			OpenSession:                  sh.OpenSession,
+			StartTurn:                    startTurn,
+		}),
 	}
 }
 
 // Init 初始化应用内置插件注册表、接入外部插件微内核并激活全部已启用的内置插件。
-func Init(a *state.App, rt *pluginruntime.Runtime) error {
-	return InitWithPlugins(a, rt, defaultBuiltinPlugins(a)...)
+func Init(a *state.App, rt *pluginruntime.Runtime, h *Host) error {
+	return InitWithPlugins(a, rt, h, defaultBuiltinPlugins(a, h)...)
 }
 
 // InitWithPlugins 使用显式内置插件列表完成完整装配（供生产启动与自动化测试共用）。
-func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, list ...stateplugins.BuiltinPlugin) error {
+func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, h *Host, list ...stateplugins.BuiltinPlugin) error {
 	if a == nil {
 		return nil
 	}
+	sh := h.orEmpty()
 	reg := stateplugins.NewRegistry()
-	a.AgentRuntime.Plugins = reg
+	a.RT.Plugins = reg
 
-	syncer := syncerFor(reg)
 	var persistReady atomic.Bool
 
 	AttachExternalRuntime(reg, rt)
-	attachStateSync(a, reg, &persistReady, syncer)
+	attachStateSync(a, reg, &persistReady)
 	a.AgentRuntime.PluginToggleFn = func(pluginID string, enabled bool) error {
-		return SetPluginEnabled(a, pluginID, enabled)
+		return SetPluginEnabled(a, sh, pluginID, enabled)
 	}
 
 	var errs []error
@@ -102,7 +178,7 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, list ...stateplugi
 	prepareAgentPluginStates(a, reg, registered)
 
 	if actErr := reg.ActivateAll(func(pluginID string) stateplugins.HostContext {
-		return newHostContextWithSync(a, reg, pluginID, syncer)
+		return NewHostContext(a, sh, reg, pluginID)
 	}); actErr != nil {
 		errs = append(errs, actErr)
 	}
@@ -115,10 +191,10 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, list ...stateplugi
 }
 
 func prepareAgentPluginStates(a *state.App, reg *stateplugins.Registry, list []stateplugins.BuiltinPlugin) {
-	if a == nil || a.Agent == nil || a.Agent.Registry() == nil {
+	if a == nil || a.RT == nil || a.RT.Agent == nil || a.RT.Agent.Registry() == nil {
 		return
 	}
-	agentReg := a.Agent.Registry()
+	agentReg := a.RT.Agent.Registry()
 	for _, p := range list {
 		if p == nil {
 			continue
@@ -126,24 +202,24 @@ func prepareAgentPluginStates(a *state.App, reg *stateplugins.Registry, list []s
 		id := p.Manifest().ID
 		agentReg.SetPluginEnabled(id, reg.IsEnabled(id))
 	}
-	a.Agent.SetSessionToolFilter(reg.SessionToolFilter())
+	a.RT.Agent.SetSessionToolFilter(reg.SessionToolFilter())
 }
 
 func syncAgentContributions(a *state.App, reg *stateplugins.Registry, list []stateplugins.BuiltinPlugin) {
-	if a == nil || a.Agent == nil || a.Agent.Registry() == nil {
+	if a == nil || a.RT == nil || a.RT.Agent == nil || a.RT.Agent.Registry() == nil {
 		return
 	}
 	for _, p := range list {
 		syncPluginAgentContribution(a, reg, p)
 	}
-	a.Agent.SetSessionToolFilter(reg.SessionToolFilter())
+	a.RT.Agent.SetSessionToolFilter(reg.SessionToolFilter())
 }
 
 func syncPluginAgentContribution(a *state.App, reg *stateplugins.Registry, p stateplugins.BuiltinPlugin) {
-	if a == nil || a.Agent == nil || a.Agent.Registry() == nil || p == nil {
+	if a == nil || a.RT == nil || a.RT.Agent == nil || a.RT.Agent.Registry() == nil || p == nil {
 		return
 	}
-	agentReg := a.Agent.Registry()
+	agentReg := a.RT.Agent.Registry()
 	id := p.Manifest().ID
 	if ac, ok := p.(stateplugins.AgentContributor); ok {
 		for _, tool := range ac.AgentTools() {
@@ -156,15 +232,15 @@ func syncPluginAgentContribution(a *state.App, reg *stateplugins.Registry, p sta
 	agentReg.SetPluginEnabled(id, reg.IsEnabled(id))
 }
 
-// SetPluginEnabled 在运行期带完整宿主上下文热启用或热停用指定内置插件。
-func SetPluginEnabled(a *state.App, pluginID string, enabled bool) error {
-	if a == nil || a.AgentRuntime.Plugins == nil {
+// SetPluginEnabled 在运行期带完整宿主上下文热启用或热停用指定内置插件（主线程调用）。
+func SetPluginEnabled(a *state.App, h *Host, pluginID string, enabled bool) error {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return stateplugins.ErrPluginNotFound
 	}
-	reg := a.AgentRuntime.Plugins
-	syncer := syncerFor(reg)
+	sh := h.orEmpty()
+	reg := a.RT.Plugins
 	if err := reg.SetEnabled(pluginID, enabled, func(id string) stateplugins.HostContext {
-		return newHostContextWithSync(a, reg, id, syncer)
+		return NewHostContext(a, sh, reg, id)
 	}); err != nil {
 		return err
 	}
@@ -176,26 +252,12 @@ func SetPluginEnabled(a *state.App, pluginID string, enabled bool) error {
 	return nil
 }
 
-// WirePluginBus 预留给 M1/M3 将内置插件协同回调挂入 state.Bus，并确保设置页热启停槽已就绪。
-func WirePluginBus(a *state.App) {
-	if a == nil {
-		return
-	}
-	if a.AgentRuntime.PluginToggleFn == nil && a.AgentRuntime.Plugins != nil {
-		a.AgentRuntime.PluginToggleFn = func(pluginID string, enabled bool) error {
-			return SetPluginEnabled(a, pluginID, enabled)
-		}
-	}
-}
-
 // Shutdown 在应用退出时按注册逆序停用全部已激活内置插件，并解绑外部事件桥接与同步状态。
 func Shutdown(ctx context.Context, a *state.App) error {
-	if a == nil || a.AgentRuntime.Plugins == nil {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return nil
 	}
-	reg := a.AgentRuntime.Plugins
+	reg := a.RT.Plugins
 	reg.SetExternalEventHook(nil)
-	err := reg.ShutdownAll(ctx)
-	forgetSyncer(reg)
-	return err
+	return reg.ShutdownAll(ctx)
 }

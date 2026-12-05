@@ -242,6 +242,8 @@ type SessionView struct {
 	LastToolFinishedAt time.Time
 	// turnRun 承载当前活跃回合的运行行速率、心电图与静默计时状态。
 	TurnRun TurnRunMetrics
+	// PermOverride 保存本会话因计划批准而获得的会话级权限覆写（零值表示沿用全局偏好），纯主线程读写，零锁。
+	PermOverride agent.PermissionMode
 	// touchedFiles 记录本会话工具访问过的文件路径，供 Markdown 文件芯片快路径判定。
 	TouchedFiles map[string]bool
 	// transcriptCache 按轻量签名缓存 buildTranscriptItems 结果，避免每帧全量扫描历史消息与重算回合统计。

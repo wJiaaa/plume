@@ -8,7 +8,10 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	chattools "plume/internal/app/chat/tools"
+	deskwin "plume/internal/app/desktop/windows"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
+	"plume/internal/app/state"
 	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -20,7 +23,7 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 
 	var copiedText string
-	h.app.WriteClipboardText = func(s string) { copiedText = s }
+	h.app.Host.WriteClipboardText = func(s string) { copiedText = s }
 	h.settle()
 
 	// 1. 通过输入框快捷图标打开「换肤工坊」面板，确认展示预设画廊。
@@ -28,7 +31,7 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 		t.Fatalf("click composer skin studio button failed: %v", err)
 	}
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != panelSkinStudio {
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelSkinStudio {
 		t.Fatalf("expected skin studio panel open and active")
 	}
 	for _, want := range []string{"换肤工坊", "配色皮肤", "系统外观", "Clawd 浅色", "晴空", "保存当前皮肤"} {
@@ -42,14 +45,14 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 		t.Fatalf("click apply Clear Sky failed: %v", err)
 	}
 	h.settle()
-	active, ok := h.app.activeStudioSkin()
+	active, ok := panelskinstudio.ActiveStudioSkin(&h.app.App)
 	if !ok || active.ID != "light-tone-sky" {
 		t.Fatalf("want active skin light-tone-sky, got ok=%v id=%q", ok, active.ID)
 	}
 	if h.app.Prefs.Theme != string(mygo.ThemeLight) {
 		t.Fatalf("applying studio skin must not overwrite user theme pref, got %q", h.app.Prefs.Theme)
 	}
-	ov := h.app.activeSkinOverride()
+	ov := panelskinstudio.ActiveSkinOverride(&h.app.App)
 	if ov == nil || !ov.HasBackdrop {
 		t.Fatalf("expected backdrop gradient override for tone skin, got %+v", ov)
 	}
@@ -92,7 +95,7 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	if h.app.SkinStudio.SaveDialogOpen {
 		t.Fatal("save dialog should close after saving")
 	}
-	savedSkin, ok := h.app.activeStudioSkin()
+	savedSkin, ok := panelskinstudio.ActiveStudioSkin(&h.app.App)
 	if !ok || savedSkin.Builtin || savedSkin.Name != "清晨晴空定制" {
 		t.Fatalf("expected active custom copy 清晨晴空定制, got %+v (ok=%v)", savedSkin, ok)
 	}
@@ -114,7 +117,7 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 		t.Fatalf("click confirm remove failed: %v", err)
 	}
 	h.settle()
-	if _, stillActive := h.app.activeStudioSkin(); stillActive {
+	if _, stillActive := panelskinstudio.ActiveStudioSkin(&h.app.App); stillActive {
 		t.Fatal("deleting active custom skin should restore original appearance")
 	}
 	if len(h.app.SkinStudio.View.Skins) != 12 {
@@ -145,7 +148,7 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 		t.Fatalf("click import and apply failed: %v", err)
 	}
 	h.settle()
-	imp, ok := h.app.activeStudioSkin()
+	imp, ok := panelskinstudio.ActiveStudioSkin(&h.app.App)
 	if !ok || imp.Name != "分享的晴空" {
 		t.Fatalf("expected imported skin 分享的晴空 active, got %+v (ok=%v)", imp, ok)
 	}
@@ -155,18 +158,18 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 		t.Fatalf("click ai design button failed: %v", err)
 	}
 	h.settle()
-	if !strings.Contains(h.app.Input, "skin_studio_theme") {
-		t.Fatalf("expected AI design prompt in composer input, got %q", h.app.Input)
+	if !strings.Contains(h.app.Composer.Input, "skin_studio_theme") {
+		t.Fatalf("expected AI design prompt in composer input, got %q", h.app.Composer.Input)
 	}
 
 	// 8. 打开设置「外观」页，确认显示换肤工坊接管横幅。
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secAppearance
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecAppearance
 	h.settle()
 	if !h.tester.HasText("分享的晴空") {
 		t.Fatalf("expected appearance settings banner naming active skin: %q", h.tester.Texts())
 	}
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 
 	// 9. 点击「系统外观：深色」：先撤下工坊皮肤，再改用户主题偏好为 dark。
@@ -174,7 +177,7 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 		t.Fatalf("click system dark theme failed: %v", err)
 	}
 	h.settle()
-	if _, stillActive := h.app.activeStudioSkin(); stillActive {
+	if _, stillActive := panelskinstudio.ActiveStudioSkin(&h.app.App); stillActive {
 		t.Fatal("choosing system theme must release studio skin")
 	}
 	if h.app.Prefs.Theme != string(mygo.ThemeDark) {
@@ -186,7 +189,7 @@ func TestSkinStudioAgentToolLiveSyncAndFormatting(t *testing.T) {
 	h := newHarness(t)
 	h.settle()
 
-	tool, ok := h.app.Agent.Registry().Lookup(skinstudio.ToolName)
+	tool, ok := h.app.RT.Agent.Registry().Lookup(skinstudio.ToolName)
 	if !ok || tool == nil {
 		t.Fatalf("expected %q registered in agent registry", skinstudio.ToolName)
 	}
@@ -198,26 +201,26 @@ func TestSkinStudioAgentToolLiveSyncAndFormatting(t *testing.T) {
 		t.Fatalf("skin_studio_theme apply failed: %s", out.Content)
 	}
 	h.applyUntil("AI 皮肤同步", func() bool {
-		active, ok := h.app.activeStudioSkin()
+		active, ok := panelskinstudio.ActiveStudioSkin(&h.app.App)
 		return ok && active.Name == "AI 夜空" && active.Base == "dark"
 	})
 	h.settle()
 
 	// 验证对话工具行标签与语义图标对齐旧版。
-	if toolSemanticIcon(skinstudio.ToolName) != icons.Palette {
+	if chattools.ToolSemanticIcon(skinstudio.ToolName) != icons.Palette {
 		t.Fatal("expected skin_studio_theme semantic icon to be iconPalette")
 	}
 	m := locales.In("zh-Hans")
-	tc := &toolCallEntry{Name: skinstudio.ToolName, Input: json.RawMessage(args), Done: true}
-	lbl := formatToolCallLabelFor(m, tc, false, "")
+	tc := &state.ToolCallEntry{Name: skinstudio.ToolName, Input: json.RawMessage(args), Done: true}
+	lbl := chattools.FormatToolCallLabelFor(m, tc, false, "")
 	if lbl.Verb != m.SkinStudioToolVerb() || lbl.Subject != "AI 夜空" {
 		t.Fatalf("unexpected tool label: %+v", lbl)
 	}
 
 	// 验证会话面板持久化与恢复支持换肤工坊标签页。
-	h.app.openSkinStudioPanel(nil)
-	saved := h.app.panelStateForSave(h.app.PanelOpen, h.app.Prefs.PanelWidth, h.app.PanelTabs, h.app.ActivePanelTabID)
-	if len(saved.Tabs) != 1 || saved.Tabs[0].Kind != string(panelSkinStudio) {
+	panelskinstudio.OpenSkinStudioPanel(&h.app.App, &h.app.panels.skinstudio, nil)
+	saved := deskwin.PanelStateForSave(&h.app.App, h.app.Panels.PanelOpen, h.app.Prefs.PanelWidth, h.app.Panels.PanelTabs, h.app.Panels.ActivePanelTabID)
+	if len(saved.Tabs) != 1 || saved.Tabs[0].Kind != string(state.PanelSkinStudio) {
 		t.Fatalf("expected skin-studio tab persisted, got %+v", saved)
 	}
 }
@@ -233,7 +236,7 @@ func TestSkinStudioElectronLayoutParity(t *testing.T) {
 		{420, 3},
 		{600, 4},
 	} {
-		if got := skinStudioGridCols(tc.width); got != tc.want {
+		if got := panelskinstudio.SkinStudioGridCols(tc.width); got != tc.want {
 			t.Fatalf("skinStudioGridCols(%.0f) = %d, want %d", tc.width, got, tc.want)
 		}
 	}
@@ -244,7 +247,7 @@ func TestSkinStudioElectronLayoutParity(t *testing.T) {
 	h.tester.SetDark(true)
 	h.tester.SetSize(1280, 900)
 	h.app.Prefs.PanelWidth = 600
-	h.app.openSkinStudioPanel(nil)
+	panelskinstudio.OpenSkinStudioPanel(&h.app.App, &h.app.panels.skinstudio, nil)
 	h.settle()
 
 	// 2. 面板主体不渲染副标题说明，只保留「换肤工坊」标题。
@@ -297,8 +300,8 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 	h.tester.SetDark(false)
 
 	var applied []mygo.ThemeSource
-	baseApply := h.app.ApplyThemeSource
-	h.app.ApplyThemeSource = func(src mygo.ThemeSource) {
+	baseApply := h.app.Host.ApplyThemeSource
+	h.app.Host.ApplyThemeSource = func(src mygo.ThemeSource) {
 		applied = append(applied, src)
 		baseApply(src)
 	}
@@ -307,7 +310,7 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 
 	// 1. 浅色偏好下应用「Clawd 深色」：原生外观必须同步切深，且不覆写用户 Prefs.Theme。
 	darkClawd := "dark-clawd"
-	if !h.app.Bus.ApplySkinStudioID(&darkClawd) {
+	if !panelskinstudio.ApplySkinStudioID(&h.app.App, &h.app.panels.skinstudio, &darkClawd) {
 		t.Fatal("apply dark-clawd failed")
 	}
 	h.settle()
@@ -320,7 +323,7 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 
 	// 2. 撤下皮肤恢复默认：原生外观应还原回用户保存的 light。
 	applied = nil
-	if !h.app.Bus.ApplySkinStudioID(nil) {
+	if !panelskinstudio.ApplySkinStudioID(&h.app.App, &h.app.panels.skinstudio, nil) {
 		t.Fatal("restore default appearance failed")
 	}
 	h.settle()
@@ -331,16 +334,16 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 	// 3. 偏好为 system 时，切换 dark-clawd -> light-clawd -> 恢复默认，应依次同步 dark -> light -> system。
 	h.app.Prefs.Theme = string(mygo.ThemeSystem)
 	applied = nil
-	if !h.app.Bus.ApplySkinStudioID(&darkClawd) {
+	if !panelskinstudio.ApplySkinStudioID(&h.app.App, &h.app.panels.skinstudio, &darkClawd) {
 		t.Fatal("apply dark-clawd under system pref failed")
 	}
 	h.settle()
 	lightClawd := "light-clawd"
-	if !h.app.Bus.ApplySkinStudioID(&lightClawd) {
+	if !panelskinstudio.ApplySkinStudioID(&h.app.App, &h.app.panels.skinstudio, &lightClawd) {
 		t.Fatal("apply light-clawd under system pref failed")
 	}
 	h.settle()
-	if !h.app.Bus.ApplySkinStudioID(nil) {
+	if !panelskinstudio.ApplySkinStudioID(&h.app.App, &h.app.panels.skinstudio, nil) {
 		t.Fatal("restore system pref failed")
 	}
 	h.settle()
@@ -355,12 +358,12 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 	// 4. 在浅色皮肤激活且 Prefs.Theme==light 时点击「系统外观：深色」，不得先闪切回 light 再切 dark。
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	sky := "light-tone-sky"
-	if !h.app.Bus.ApplySkinStudioID(&sky) {
+	if !panelskinstudio.ApplySkinStudioID(&h.app.App, &h.app.panels.skinstudio, &sky) {
 		t.Fatal("apply light-tone-sky failed")
 	}
 	h.settle()
 	applied = nil
-	h.app.Bus.ChooseSkinStudioSystemTheme(mygo.ThemeDark)
+	panelskinstudio.ChooseSkinStudioSystemTheme(&h.app.App, &h.app.panels.skinstudio, mygo.ThemeDark)
 	h.settle()
 	if len(applied) != 1 || applied[0] != mygo.ThemeDark {
 		t.Fatalf("从浅色皮肤直接切系统深色应只触发一次 dark 同步，got=%v", applied)
@@ -370,7 +373,7 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 	}
 
 	// 5. AI 工具后台应用浅色自定义皮肤，应经 SetOnChange 同步原生外观为 light；删除该皮肤后还原回 dark。
-	tool, ok := h.app.Agent.Registry().Lookup(skinstudio.ToolName)
+	tool, ok := h.app.RT.Agent.Registry().Lookup(skinstudio.ToolName)
 	if !ok || tool == nil {
 		t.Fatalf("missing tool %q", skinstudio.ToolName)
 	}
@@ -380,20 +383,20 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 		t.Fatalf("skin_studio_theme apply failed: %s", out.Content)
 	}
 	h.applyUntil("AI 浅色皮肤生效", func() bool {
-		sk, active := h.app.activeStudioSkin()
+		sk, active := panelskinstudio.ActiveStudioSkin(&h.app.App)
 		return active && sk.Name == "AI 浅色"
 	})
 	h.settle()
 	if len(applied) != 1 || applied[0] != mygo.ThemeLight {
 		t.Fatalf("AI 工具应用浅色皮肤应同步原生外观为 light，got=%v", applied)
 	}
-	customSkin, _ := h.app.activeStudioSkin()
+	customSkin, _ := panelskinstudio.ActiveStudioSkin(&h.app.App)
 	applied = nil
 	if _, err := h.app.SkinStudio.Store.Remove(customSkin.ID); err != nil {
 		t.Fatalf("remove custom skin failed: %v", err)
 	}
 	h.applyUntil("删除自定义皮肤后恢复", func() bool {
-		_, active := h.app.activeStudioSkin()
+		_, active := panelskinstudio.ActiveStudioSkin(&h.app.App)
 		return !active
 	})
 	h.settle()
@@ -402,14 +405,14 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 	}
 
 	// 6. 模拟重启恢复：磁盘已持久化 activeId=dark-clawd，而偏好是 light，启动初始化后原生外观应同步为 dark。
-	if !h.app.Bus.ApplySkinStudioID(&darkClawd) {
+	if !panelskinstudio.ApplySkinStudioID(&h.app.App, &h.app.panels.skinstudio, &darkClawd) {
 		t.Fatal("persist dark-clawd failed")
 	}
 	h.settle()
 	restarted := newApp(h.app.DataDir, nil, statePreferencesWithTheme(mygo.ThemeLight), nil)
 	t.Cleanup(restarted.close)
 	var restartApplied []mygo.ThemeSource
-	restarted.ApplyThemeSource = func(src mygo.ThemeSource) {
+	restarted.Host.ApplyThemeSource = func(src mygo.ThemeSource) {
 		restartApplied = append(restartApplied, src)
 	}
 	panelskinstudio.SyncNativeAppearance(&restarted.App)
@@ -418,8 +421,8 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 	}
 }
 
-func statePreferencesWithTheme(src mygo.ThemeSource) preferences {
-	p := defaultPreferences()
+func statePreferencesWithTheme(src mygo.ThemeSource) state.Preferences {
+	p := state.DefaultPreferences()
 	p.Theme = string(src)
 	return p
 }

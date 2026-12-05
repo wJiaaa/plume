@@ -17,6 +17,16 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	chatfilelink "plume/internal/app/chat/filelink"
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	chattools "plume/internal/app/chat/tools"
+	chattranscript "plume/internal/app/chat/transcript"
+	deskmedia "plume/internal/app/desktop/media"
+	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
@@ -102,7 +112,7 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 			Timestamp:  now - 10_000,
 		},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 4
@@ -133,7 +143,7 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 	// 3. 原地编辑：点击编辑按钮进入原地 MessageEditor，Esc 取消返回原气泡。
 	v := h.app.CurrentView()
 	lastUser := v.Messages[2]
-	h.app.beginInlineEdit(nil, lastUser)
+	sessionops.BeginInlineEditFor(&h.app.App, nil, "", lastUser)
 	h.settle()
 	if !lastUser.InlineEditing {
 		t.Fatal("应进入原地编辑状态")
@@ -148,7 +158,7 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 	}
 
 	// 4. 分叉用户消息：停止在目标消息之前，并把原提问放回新会话输入框。
-	h.app.forkAtMessage(lastUser)
+	sessionops.ForkAtMessageFor(&h.app.App, "", lastUser, h.app.sessions.OpenSession)
 	h.applyUntil("等待用户消息分叉完成", func() bool {
 		cv := h.app.CurrentView()
 		return h.app.CurrentID != s.ID && h.app.CurrentID != "" && cv != nil && !cv.Loading
@@ -158,12 +168,12 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 	if len(forkView.Messages) != 2 {
 		t.Fatalf("从第 3 条用户消息分叉后新会话应保留前 2 条消息，实际 %d", len(forkView.Messages))
 	}
-	if h.app.Input != longText {
-		t.Fatalf("分叉用户消息应把原文本恢复到新会话输入框，实际 %q", h.app.Input)
+	if h.app.Composer.Input != longText {
+		t.Fatalf("分叉用户消息应把原文本恢复到新会话输入框，实际 %q", h.app.Composer.Input)
 	}
 
 	// 5. 切回原会话测试撤回：撤回更早消息弹出「撤销这轮对话？」确认框；撤回最后一条用户消息直接撤回不弹窗。
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("切回原会话", func() bool {
 		cv := h.app.CurrentView()
 		return cv != nil && !cv.Loading && len(cv.Messages) == 4
@@ -171,26 +181,30 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 	h.settle()
 
 	firstUser := h.app.CurrentView().Messages[0]
-	h.app.requestRevertMessage(nil, firstUser, false)
+	turnhost.RequestRevertWithFilesFor(&h.app.App, nil, "", firstUser, false, func(c *ui.Context, sid string, msg *state.ChatMessage, last bool) {
+		sessionops.RequestRevertMessageSimpleFor(&h.app.App, c, sid, msg, last, func(cc *ui.Context) { sessionops.ConfirmRevertMessage(&h.app.App, cc) })
+	})
 	h.settle()
-	if h.app.RevertConfirm == nil || !h.tester.HasText("撤销这轮对话？") {
+	if h.app.Overlays.RevertConfirm == nil || !h.tester.HasText("撤销这轮对话？") {
 		t.Fatalf("撤回更早一条用户消息应弹出确认框，画面上是 %q", h.tester.Texts())
 	}
-	h.app.RevertConfirm = nil
+	h.app.Overlays.RevertConfirm = nil
 	h.settle()
 
 	lastUserNow := h.app.CurrentView().Messages[2]
-	h.app.requestRevertMessage(nil, lastUserNow, true)
+	turnhost.RequestRevertWithFilesFor(&h.app.App, nil, "", lastUserNow, true, func(c *ui.Context, sid string, msg *state.ChatMessage, last bool) {
+		sessionops.RequestRevertMessageSimpleFor(&h.app.App, c, sid, msg, last, func(cc *ui.Context) { sessionops.ConfirmRevertMessage(&h.app.App, cc) })
+	})
 	h.applyUntil("最后一条用户消息直接撤回", func() bool {
 		cv := h.app.CurrentView()
 		return cv != nil && len(cv.Messages) == 2
 	})
 	h.settle()
-	if h.app.RevertConfirm != nil {
+	if h.app.Overlays.RevertConfirm != nil {
 		t.Fatal("撤回最后一条用户消息不应弹出确认框")
 	}
-	if h.app.Input != longText {
-		t.Fatalf("直接撤回后应把文本退回输入框，实际 %q", h.app.Input)
+	if h.app.Composer.Input != longText {
+		t.Fatalf("直接撤回后应把文本退回输入框，实际 %q", h.app.Composer.Input)
 	}
 }
 
@@ -216,7 +230,7 @@ func TestChatQuestionNavLeftHoverPreviewAndJump(t *testing.T) {
 		)
 	}
 	s := seedTestSession(t, h, "问题导航对齐", msgs)
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载 5 轮消息", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 10
@@ -324,7 +338,7 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 			Timestamp:  now - 10_000,
 		},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载工具会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 4
@@ -380,7 +394,7 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 	// 3. 审批卡片支持收起/展开，且包含类型标签与拒绝/允许按钮。
 	resp1 := make(chan agent.ApprovalDecision, 1)
 	resp2 := make(chan agent.ApprovalDecision, 1)
-	h.app.enqueueApproval(agent.ApprovalRequest{
+	chattools.EnqueueApproval(&h.app.App, agent.ApprovalRequest{
 		ID:          "ap-1",
 		SessionID:   s.ID,
 		ToolName:    "bash",
@@ -389,7 +403,7 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 		Reason:      "命令将修改工作区文件",
 		AllowAlways: true,
 	}, resp1, time.Now().Add(5*time.Minute))
-	h.app.enqueueApproval(agent.ApprovalRequest{
+	chattools.EnqueueApproval(&h.app.App, agent.ApprovalRequest{
 		ID:        "ap-2",
 		SessionID: s.ID,
 		ToolName:  "write",
@@ -455,7 +469,7 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 			Timestamp:  now - 10_000,
 		},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载中止会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -479,11 +493,11 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	h.settle()
 
 	// 2. 多条引用签 + 点击打开预览弹窗。
-	h.app.addQuote(nil, "第一段被引用的长内容\n第二行补充细节", "assistant")
-	h.app.addQuote(nil, "第二条独立引用内容", "user")
+	h.app.sessions.AddQuote(nil, "第一段被引用的长内容\n第二行补充细节", "assistant")
+	h.app.sessions.AddQuote(nil, "第二条独立引用内容", "user")
 	h.settle()
-	if len(h.app.Quotes) != 2 {
-		t.Fatalf("应保存 2 条引用，实际 %d", len(h.app.Quotes))
+	if len(h.app.Composer.Quotes) != 2 {
+		t.Fatalf("应保存 2 条引用，实际 %d", len(h.app.Composer.Quotes))
 	}
 	if err := h.tester.Click("查看引用：第一段被引用的长内容"); err != nil {
 		t.Fatal(err)
@@ -501,15 +515,15 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	h.settle()
 
 	// 3. 图片附件 56×56 缩略图点击打开看图器，多图翻页与点击图片本身不关闭，Esc 关闭。
-	att1, err := h.app.saveImageAttachment("shot-1.png", makeDemoPNG(t, 120, 80, color.RGBA{40, 120, 220, 255}, color.RGBA{20, 60, 140, 255}), "image/png")
+	att1, err := deskmedia.SaveImageAttachment(&h.app.App, "shot-1.png", makeDemoPNG(t, 120, 80, color.RGBA{40, 120, 220, 255}, color.RGBA{20, 60, 140, 255}), "image/png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	att2, err := h.app.saveImageAttachment("shot-2.png", makeDemoPNG(t, 120, 80, color.RGBA{220, 110, 60, 255}, color.RGBA{140, 40, 20, 255}), "image/png")
+	att2, err := deskmedia.SaveImageAttachment(&h.app.App, "shot-2.png", makeDemoPNG(t, 120, 80, color.RGBA{220, 110, 60, 255}, color.RGBA{140, 40, 20, 255}), "image/png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Attachments = append(h.app.Attachments, att1, att2)
+	h.app.Composer.Attachments = append(h.app.Composer.Attachments, att1, att2)
 	h.settle()
 
 	tile1, ok := h.tester.Find("预览图片：shot-1.png")
@@ -520,13 +534,13 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.Lightbox == nil || !h.tester.HasText("1 / 2") || !h.tester.HasText("shot-1.png") {
+	if h.app.Overlays.Lightbox == nil || !h.tester.HasText("1 / 2") || !h.tester.HasText("shot-1.png") {
 		t.Fatalf("点击缩略图应打开全屏看图器并显示页码，画面上是 %q", h.tester.Texts())
 	}
 	// 点击屏幕中央图片区不应误关看图器。
 	h.tester.ClickAt(620, 380)
 	h.settle()
-	if h.app.Lightbox == nil {
+	if h.app.Overlays.Lightbox == nil {
 		t.Fatal("点击图片本体不应关闭看图器")
 	}
 	// 点下一张切到 2 / 2。
@@ -540,7 +554,7 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	// Esc 关闭看图器。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.Lightbox != nil {
+	if h.app.Overlays.Lightbox != nil {
 		t.Fatal("按 Esc 应关闭看图器")
 	}
 }
@@ -557,7 +571,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 			h.tester = ui.NewTesterWith(h.app.view, 1240, 760, ui.TesterOptions{Dark: true})
 		}
 		h.app.setGateway(testGateway)
-		h.app.chooseModel(0)
+		chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
 		flushSettle := func() {
 			h.tester.Frame()
 			h.settle()
@@ -565,17 +579,17 @@ func TestChatVisualSnapshots(t *testing.T) {
 		now := time.Now().UnixMilli()
 
 		// 准备真实 demo 图片附件落盘到会话媒体目录
-		imgAtt1, err := h.app.saveImageAttachment("design-mock.png", makeDemoPNG(t, 240, 160, color.RGBA{72, 132, 232, 255}, color.RGBA{28, 66, 152, 255}), "image/png")
+		imgAtt1, err := deskmedia.SaveImageAttachment(&h.app.App, "design-mock.png", makeDemoPNG(t, 240, 160, color.RGBA{72, 132, 232, 255}, color.RGBA{28, 66, 152, 255}), "image/png")
 		if err != nil {
 			t.Fatal(err)
 		}
-		imgAtt2, err := h.app.saveImageAttachment("compare-after.png", makeDemoPNG(t, 240, 160, color.RGBA{56, 178, 128, 255}, color.RGBA{22, 92, 74, 255}), "image/png")
+		imgAtt2, err := deskmedia.SaveImageAttachment(&h.app.App, "compare-after.png", makeDemoPNG(t, 240, 160, color.RGBA{56, 178, 128, 255}, color.RGBA{22, 92, 74, 255}), "image/png")
 		if err != nil {
 			t.Fatal(err)
 		}
 		tmpFile := filepath.Join(t.TempDir(), "architecture-review-notes-2026.md")
 		_ = os.WriteFile(tmpFile, []byte("# Notes\n"), 0o644)
-		fileAtt, err := h.app.loadFileAttachment(tmpFile)
+		fileAtt, err := deskmedia.LoadFileAttachment(&h.app.App, tmpFile)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -679,7 +693,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 				Usage:      &llm.Usage{Input: 24000, Output: 280, CacheRead: 14000, Total: 38280},
 			},
 		})
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载视觉核验会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 8
@@ -716,7 +730,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 		// 截图 3：审批卡片（展开态）+ 队列 + 多条引文 + 图片/文件附件条
 		v.ListState.ScrollToEnd()
 		v.UnreadWhileAway = 0
-		h.app.enqueueApproval(agent.ApprovalRequest{
+		chattools.EnqueueApproval(&h.app.App, agent.ApprovalRequest{
 			ID:          "snap-ap-1",
 			SessionID:   s.ID,
 			ToolName:    "bash",
@@ -726,7 +740,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 			Detail:      "git status && go test -race ./...",
 			AllowAlways: true,
 		}, make(chan agent.ApprovalDecision, 1), time.Now().Add(5*time.Minute))
-		h.app.enqueueApproval(agent.ApprovalRequest{
+		chattools.EnqueueApproval(&h.app.App, agent.ApprovalRequest{
 			ID:        "snap-ap-2",
 			SessionID: s.ID,
 			ToolName:  "write",
@@ -737,9 +751,9 @@ func TestChatVisualSnapshots(t *testing.T) {
 			{ID: "q1", Text: "顺便检查暗色主题下的对比度"},
 			{ID: "q2", Text: "确认移动端窄屏下的左右边距"},
 		}
-		h.app.addQuote(nil, "思考块与工具组均采用无框 24px 流水行，展开后才出现外框。\n这是第二行引文内容用于检查 6 行预览弹窗效果。", "assistant")
-		h.app.addQuote(nil, "短用户气泡应该紧贴文字宽度", "user")
-		h.app.Attachments = []pendingAttachment{imgAtt1, imgAtt2, fileAtt}
+		h.app.sessions.AddQuote(nil, "思考块与工具组均采用无框 24px 流水行，展开后才出现外框。\n这是第二行引文内容用于检查 6 行预览弹窗效果。", "assistant")
+		h.app.sessions.AddQuote(nil, "短用户气泡应该紧贴文字宽度", "user")
+		h.app.Composer.Attachments = []state.PendingAttachment{imgAtt1, imgAtt2, fileAtt}
 		flushSettle()
 		saveTesterPNG(t, outDir, prefix+"-03-approval-queue-composer.png", h.tester)
 
@@ -752,17 +766,17 @@ func TestChatVisualSnapshots(t *testing.T) {
 
 		// 截图 5：清空覆盖层，展示原地编辑 + 全屏看图器（仅亮色跑一次）
 		if themeMode == "light" {
-			h.app.QuotePreviewID = ""
-			h.app.Approvals = nil
+			h.app.Composer.QuotePreviewID = ""
+			h.app.Overlays.Approvals = nil
 			v.Queue = nil
-			h.app.Quotes = nil
-			h.app.Attachments = nil
-			h.app.beginInlineEdit(nil, v.Messages[len(v.Messages)-2])
+			h.app.Composer.Quotes = nil
+			h.app.Composer.Attachments = nil
+			sessionops.BeginInlineEditFor(&h.app.App, nil, "", v.Messages[len(v.Messages)-2])
 			flushSettle()
 			saveTesterPNG(t, outDir, prefix+"-05-inline-editor.png", h.tester)
 
-			h.app.cancelInlineEdit(v.Messages[len(v.Messages)-2])
-			h.app.OpenImageLightbox([]lightboxImage{
+			sessionops.CancelInlineEdit(v.Messages[len(v.Messages)-2])
+			h.app.OpenImageLightbox([]state.LightboxImage{
 				{Title: "design-mock.png", Path: imgAtt1.MediaPath},
 				{Title: "compare-after.png", Path: imgAtt2.MediaPath},
 			}, 0)
@@ -783,7 +797,7 @@ func TestChatPhase1MarkdownHooksTableAndLightboxZoomSave(t *testing.T) {
 	_ = os.WriteFile(goFile, []byte("package demo\n\nfunc hello() {\n\tprintln(\"hi\")\n}\n"), 0o644)
 	imgFile := filepath.Join(projDir, "chart.png")
 	_ = os.WriteFile(imgFile, makeDemoPNG(t, 80, 60, color.RGBA{60, 140, 220, 255}, color.RGBA{30, 80, 160, 255}), 0o644)
-	h.app.addProjectPath(projDir)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 
 	now := time.Now().UnixMilli()
 	s := seedTestSession(t, h, "Markdown 钩子与表格", []llm.Message{
@@ -798,25 +812,25 @@ func TestChatPhase1MarkdownHooksTableAndLightboxZoomSave(t *testing.T) {
 			Timestamp:  now - 2000,
 		},
 	})
-	h.app.openSession(s.ID)
-	h.app.moveSessionToProject(s.ID, h.app.Projects[0].ID)
+	h.app.sessions.OpenSession(s.ID)
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects[0].ID)
 	h.applyUntil("加载 Markdown 钩子会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
 	})
 	h.settle()
 
-	ref := h.app.parseWorkspaceFileRef(projDir, "demo.go:3")
+	ref := chatfilelink.ParseWorkspaceFileRef(&h.app.App, &h.app.chat.filelink, projDir, "demo.go:3")
 	if !ref.Ok || ref.Line != 3 || ref.AbsPath != goFile {
 		t.Fatalf("工作区文件引用解析异常：%+v", ref)
 	}
-	h.app.Md.OnLink(encodeFileLinkDest(goFile, 3))
+	h.app.Composer.Md.OnLink(chatfilelink.EncodeFileLinkDest(goFile, 3))
 	h.settle()
-	if !h.app.PanelOpen {
+	if !h.app.Panels.PanelOpen {
 		t.Fatal("点击 Markdown 文件芯片应打开右侧文件预览面板")
 	}
 
-	src, err := h.app.Md.LoadImage("chart.png")
+	src, err := h.app.Composer.Md.LoadImage("chart.png")
 	if err != nil || src == nil {
 		t.Fatalf("Markdown LoadImage 应成功解码本地图片：src=%v err=%v", src, err)
 	}
@@ -825,13 +839,13 @@ func TestChatPhase1MarkdownHooksTableAndLightboxZoomSave(t *testing.T) {
 		t.Fatalf("自定义 Markdown 表格未正常渲染，画面上是 %q", h.tester.Texts())
 	}
 
-	att, err := h.app.saveImageAttachment("export-me.png", makeDemoPNG(t, 64, 64, color.RGBA{90, 180, 120, 255}, color.RGBA{40, 110, 80, 255}), "image/png")
+	att, err := deskmedia.SaveImageAttachment(&h.app.App, "export-me.png", makeDemoPNG(t, 64, 64, color.RGBA{90, 180, 120, 255}, color.RGBA{40, 110, 80, 255}), "image/png")
 	if err != nil {
 		t.Fatal(err)
 	}
 	savedDst := filepath.Join(t.TempDir(), "saved.png")
-	h.app.SaveFileDialog = func(_ mygo.SaveDialogOptions) (string, error) { return savedDst, nil }
-	h.app.OpenImageLightbox([]lightboxImage{{Title: "export-me.png", Path: att.MediaPath}}, 0)
+	h.app.Host.SaveFileDialog = func(_ mygo.SaveDialogOptions) (string, error) { return savedDst, nil }
+	h.app.OpenImageLightbox([]state.LightboxImage{{Title: "export-me.png", Path: att.MediaPath}}, 0)
 	h.settle()
 	if !h.tester.HasText("100%") {
 		t.Fatalf("看图器应显示初始缩放百分比 100%%，画面上是 %q", h.tester.Texts())
@@ -880,14 +894,14 @@ func TestChatPhase1ReadOnlyShellStreamArgsAndRunningThinkingProgress(t *testing.
 	}
 
 	partial := `{"path":"src/new_file.go","content":"package main\nfunc a() {}\nfunc b() {}\n`
-	if got := extractStreamedJSONString(partial, "path"); got != "src/new_file.go" {
+	if got := state.ExtractStreamedJSONString(partial, "path"); got != "src/new_file.go" {
 		t.Fatalf("流式路径提取失败：got=%q", got)
 	}
-	if got := countStreamedContentLines(partial); got != 4 {
+	if got := chattools.CountStreamedContentLines(partial); got != 4 {
 		t.Fatalf("流式行数统计应为 4，got=%d", got)
 	}
 
-	code, startLine, note, ok := parseReadToolOutput("10: package main\n11: func main() {}\n… 还有 42 行\n")
+	code, startLine, note, ok := chattools.ParseReadToolOutput("10: package main\n11: func main() {}\n… 还有 42 行\n")
 	if !ok || startLine != 10 || code != "package main\nfunc main() {}" || !strings.Contains(note, "42") {
 		t.Fatalf("read 输出解析异常：ok=%v start=%d code=%q note=%q", ok, startLine, code, note)
 	}
@@ -905,7 +919,7 @@ func TestChatPhase1ReadOnlyShellStreamArgsAndRunningThinkingProgress(t *testing.
 			Timestamp:    now - 5_000,
 		},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载失败会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -951,7 +965,7 @@ func TestChatTranscriptAndComposerAlignAtEveryColumnWidth(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "问一句"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: reply}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -1010,7 +1024,7 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 			Timestamp:  now - 5_000,
 		},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载划词测试会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -1042,7 +1056,7 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 		t.Fatal("双击后在防抖窗口内不应立刻弹出浮条")
 	}
 
-	h.tester.Advance(selectionDoubleClickWait + 40*time.Millisecond)
+	h.tester.Advance(chattranscript.SelectionDoubleClickWait + 40*time.Millisecond)
 	h.tester.Frame()
 	quoteBtn, ok := h.tester.Find("引用到输入框")
 	if !ok {
@@ -1093,8 +1107,8 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 		t.Fatalf("点击「引用到输入框」失败：%v", err)
 	}
 	h.settle()
-	if len(h.app.Quotes) != 1 || h.app.Quotes[0].From != "assistant" || strings.TrimSpace(h.app.Quotes[0].Text) == "" {
-		t.Fatalf("点击浮条后引用状态异常：%+v", h.app.Quotes)
+	if len(h.app.Composer.Quotes) != 1 || h.app.Composer.Quotes[0].From != "assistant" || strings.TrimSpace(h.app.Composer.Quotes[0].Text) == "" {
+		t.Fatalf("点击浮条后引用状态异常：%+v", h.app.Composer.Quotes)
 	}
 	if h.tester.HasText("引用到输入框") {
 		t.Fatal("点击「引用到输入框」后浮条应立刻收起且不残留")
@@ -1131,8 +1145,8 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 		t.Fatalf("点击用户气泡划词浮条失败：%v", err)
 	}
 	h.settle()
-	if len(h.app.Quotes) != 2 || h.app.Quotes[1].From != "user" {
-		t.Fatalf("用户气泡划词引用应标记为 user：%+v", h.app.Quotes)
+	if len(h.app.Composer.Quotes) != 2 || h.app.Composer.Quotes[1].From != "user" {
+		t.Fatalf("用户气泡划词引用应标记为 user：%+v", h.app.Composer.Quotes)
 	}
 	if h.tester.HasText("引用到输入框") {
 		t.Fatal("二次引用后浮条应立即收起")
@@ -1156,7 +1170,7 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 	h.tester.ClickAt(topClickX, topClickY)
 	h.tester.Advance(50 * time.Millisecond)
 	h.tester.ClickAt(topClickX, topClickY)
-	h.tester.Advance(selectionDoubleClickWait + 40*time.Millisecond)
+	h.tester.Advance(chattranscript.SelectionDoubleClickWait + 40*time.Millisecond)
 	h.settle()
 	flippedBtn, ok := h.tester.Find("引用到输入框")
 	if !ok {
@@ -1185,7 +1199,7 @@ func TestSelectionQuotePopoverAnchoringAndLifecycle(t *testing.T) {
 	h.tester.ClickAt(targetRect.X+40, targetRect.Y+targetRect.H/2)
 	h.tester.Advance(50 * time.Millisecond)
 	h.tester.ClickAt(targetRect.X+40, targetRect.Y+targetRect.H/2)
-	h.tester.Advance(selectionDoubleClickWait + 40*time.Millisecond)
+	h.tester.Advance(chattranscript.SelectionDoubleClickWait + 40*time.Millisecond)
 	h.settle()
 	if !h.tester.HasText("引用到输入框") {
 		t.Fatal("再次双击目标行应弹出浮条")
@@ -1234,7 +1248,7 @@ func TestTranscriptRepeatedCollapseNoOverflow(t *testing.T) {
 	}
 
 	s := seedTestSession(t, h, "collapse-overflow", msgs)
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("load session", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) > 5
@@ -1305,7 +1319,7 @@ func TestTranscriptRepeatedCollapseNoOverflow(t *testing.T) {
 	}
 
 	// 900ms 锁定结束后，视口下方原本就有足够正文，末尾空白应回落清零。
-	h.tester.Advance(transcriptHoldDuration + 100*time.Millisecond)
+	h.tester.Advance(chattranscript.TranscriptHoldDuration + 100*time.Millisecond)
 	h.settle()
 	if v.Slack != 0 {
 		t.Fatalf("锁定结束后末尾空白应归零，实际 slack=%.1f", v.Slack)
@@ -1344,7 +1358,7 @@ func TestTranscriptBottomCollapseHoldsPlaceAndClearsSlack(t *testing.T) {
 	)
 
 	s := seedTestSession(t, h, "bottom-collapse", msgs)
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("load bottom session", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) > 5
@@ -1390,7 +1404,7 @@ func TestTranscriptBottomCollapseHoldsPlaceAndClearsSlack(t *testing.T) {
 	}
 
 	// 900ms 锁定结束后往上滚回顶部，末尾空白应彻底归零并恢复 FollowEnd。
-	h.tester.Advance(transcriptHoldDuration + 100*time.Millisecond)
+	h.tester.Advance(chattranscript.TranscriptHoldDuration + 100*time.Millisecond)
 	h.settle()
 	v.ListState.ScrollTo(0, ui.Start)
 	h.settle()
@@ -1470,7 +1484,7 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		)
 
 		s := seedTestSession(t, h, "项目架构梳理", msgs)
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == len(msgs)
@@ -1490,11 +1504,11 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		beforeImg := cloneImage(h.tester.Image())
 
 		// 切到新对话再切回该会话，检查消息区位置、贴底状态与输入框边框色首帧即到位，无重排与边框过渡闪烁。
-		h.app.openSession("")
+		h.app.sessions.OpenSession("")
 		h.tester.Frame()
 		h.settle()
 
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.tester.Frame()
 		afterImg0 := cloneImage(h.tester.Image())
 
@@ -1543,9 +1557,9 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(repo, "dirty.txt"), []byte("changed\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		h.app.addProjectPath(repo)
+		sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, repo)
 		h.applyUntil("加载 Git 状态", func() bool {
-			return h.app.GitStatus != nil && h.app.GitStatus.IsRepo && len(h.app.GitStatus.Changes) == 1
+			return h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.IsRepo && len(h.app.Workspace.GitStatus.Changes) == 1
 		})
 
 		now := time.Now().UnixMilli()
@@ -1553,31 +1567,31 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "查看状态"}}, Timestamp: now - 5000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "好的"}}, StopReason: llm.StopDone, Timestamp: now - 2000},
 		})
-		h.app.moveSessionToProject(s.ID, h.app.Projects[0].ID)
-		h.app.openSession(s.ID)
+		sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects[0].ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载仓库会话", func() bool {
 			v := h.app.CurrentView()
-			return v != nil && !v.Loading && len(v.Messages) == 2 && h.app.GitStatus != nil
+			return v != nil && !v.Loading && len(v.Messages) == 2 && h.app.Workspace.GitStatus != nil
 		})
 		h.settle()
-		branch := h.app.GitStatus.Branch
+		branch := h.app.Workspace.GitStatus.Branch
 		if branch == "" {
 			branch = "HEAD"
 		}
 
 		// 切到不绑定项目的新对话：工作区条不显示该仓库 Git 状态。
-		h.app.openSession("")
-		h.app.selectWorkspaceProject("")
+		h.app.sessions.OpenSession("")
+		sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, "")
 		h.tester.Frame()
-		if h.app.GitStatus != nil {
-			t.Fatalf("新对话无工作目录时 gitStatus 应为空，实际 %+v", h.app.GitStatus)
+		if h.app.Workspace.GitStatus != nil {
+			t.Fatalf("新对话无工作目录时 gitStatus 应为空，实际 %+v", h.app.Workspace.GitStatus)
 		}
 
 		// 切回仓库会话：在后台 gitutil.Inspect 尚未回报前，首帧即应命中缓存立即显示分支与改动，不闪空。
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.tester.Frame()
-		if h.app.GitStatus == nil || !h.app.GitStatus.IsRepo || len(h.app.GitStatus.Changes) != 1 {
-			t.Fatalf("切回已查过的仓库目录时应立即展示缓存 Git 状态，实际 %+v", h.app.GitStatus)
+		if h.app.Workspace.GitStatus == nil || !h.app.Workspace.GitStatus.IsRepo || len(h.app.Workspace.GitStatus.Changes) != 1 {
+			t.Fatalf("切回已查过的仓库目录时应立即展示缓存 Git 状态，实际 %+v", h.app.Workspace.GitStatus)
 		}
 		if !h.tester.HasText(branch) {
 			t.Fatalf("切回首帧应立即显示 Git 分支 %q，画面上是 %q", branch, h.tester.Texts())
@@ -1585,7 +1599,7 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 
 		// 后台静默刷新仍应正常完成。
 		h.applyUntil("后台刷新 Git 状态完成", func() bool {
-			return !h.app.GitStatusBusy && h.app.GitStatus != nil && h.app.GitStatus.IsRepo
+			return !h.app.Workspace.GitStatusBusy && h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.IsRepo
 		})
 	})
 
@@ -1602,11 +1616,11 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "你好，这是历史回复"}}, StopReason: llm.StopDone, Timestamp: now - 2000},
 		})
 		// 确保从新会话切入未缓存的冷会话。
-		h.app.openSession("")
+		h.app.sessions.OpenSession("")
 		h.tester.Frame()
 		h.settle()
 
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		// 故意不先 drain h.updates，检查 view.loading == true 时的首帧。
 		h.tester.Frame()
 		v := h.app.CurrentView()
@@ -1621,8 +1635,8 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		// 加载中按 Enter 不应吞掉草稿。
 		h.tester.Type("草稿内容")
 		h.tester.Key(0, ui.KeyEnter)
-		if h.app.Input != "草稿内容" {
-			t.Fatalf("会话加载中按 Enter 不应清空草稿，实际 input=%q", h.app.Input)
+		if h.app.Composer.Input != "草稿内容" {
+			t.Fatalf("会话加载中按 Enter 不应清空草稿，实际 input=%q", h.app.Composer.Input)
 		}
 
 		// 加载完成后输入框横向位置与宽度保持一致，不跳动。
@@ -1700,7 +1714,7 @@ func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
 			Timestamp:  now - 5_000,
 		},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载工具框会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 3
@@ -1883,7 +1897,7 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 				Timestamp:  now - 5_000,
 			},
 		})
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 3
@@ -1984,84 +1998,84 @@ func TestToolCallLabelAlignsLegacyPlume(t *testing.T) {
 
 	cases := []struct {
 		name    string
-		tc      *toolCallEntry
+		tc      *state.ToolCallEntry
 		running bool
-		want    toolCallLabel
+		want    chattools.ToolCallLabel
 	}{
 		{
 			name:    "bash_desc_done",
-			tc:      &toolCallEntry{Name: "bash", Input: bashWithDesc, Done: true},
+			tc:      &state.ToolCallEntry{Name: "bash", Input: bashWithDesc, Done: true},
 			running: false,
-			want:    toolCallLabel{Verb: "查看会话表结构与模型工厂"},
+			want:    chattools.ToolCallLabel{Verb: "查看会话表结构与模型工厂"},
 		},
 		{
 			name:    "bash_desc_running",
-			tc:      &toolCallEntry{Name: "bash", Input: bashWithDesc},
+			tc:      &state.ToolCallEntry{Name: "bash", Input: bashWithDesc},
 			running: true,
-			want:    toolCallLabel{Verb: "查看会话表结构与模型工厂"},
+			want:    chattools.ToolCallLabel{Verb: "查看会话表结构与模型工厂"},
 		},
 		{
 			name:    "bash_desc_unclosed_stays_bare",
-			tc:      &toolCallEntry{Name: "bash", PartialInput: `{"command":"git status","description":"检查工作区改动"`, Pending: true},
+			tc:      &state.ToolCallEntry{Name: "bash", PartialInput: `{"command":"git status","description":"检查工作区改动"`, Pending: true},
 			running: true,
-			want:    toolCallLabel{Verb: "正在运行命令"},
+			want:    chattools.ToolCallLabel{Verb: "正在运行命令"},
 		},
 		{
 			name:    "write_streamed_path_and_lines",
-			tc:      &toolCallEntry{Name: "write", PartialInput: `{"path":"src/new_file.go","content":"a\nb\n`, Pending: true},
+			tc:      &state.ToolCallEntry{Name: "write", PartialInput: `{"path":"src/new_file.go","content":"a\nb\n`, Pending: true},
 			running: true,
-			want:    toolCallLabel{Verb: "正在新建", Subject: "new_file.go", Note: "已写 3 行"},
+			want:    chattools.ToolCallLabel{Verb: "正在新建", Subject: "new_file.go", Note: "已写 3 行"},
 		},
 		{
 			name:    "bash_cmd_done",
-			tc:      &toolCallEntry{Name: "bash", Input: bashNoDesc, Done: true},
+			tc:      &state.ToolCallEntry{Name: "bash", Input: bashNoDesc, Done: true},
 			running: false,
-			want:    toolCallLabel{Verb: "运行", Subject: "go test ./..."},
+			want:    chattools.ToolCallLabel{Verb: "运行", Subject: "go test ./..."},
 		},
 		{
 			name:    "bash_cmd_running",
-			tc:      &toolCallEntry{Name: "bash", Input: bashNoDesc},
+			tc:      &state.ToolCallEntry{Name: "bash", Input: bashNoDesc},
 			running: true,
-			want:    toolCallLabel{Verb: "正在运行", Subject: "go test ./..."},
+			want:    chattools.ToolCallLabel{Verb: "正在运行", Subject: "go test ./..."},
 		},
 		{
 			name:    "bash_bare_running",
-			tc:      &toolCallEntry{Name: "bash", Pending: true},
+			tc:      &state.ToolCallEntry{Name: "bash", Pending: true},
 			running: true,
-			want:    toolCallLabel{Verb: "正在运行命令"},
+			want:    chattools.ToolCallLabel{Verb: "正在运行命令"},
 		},
 		{
 			name:    "bash_bare_done",
-			tc:      &toolCallEntry{Name: "bash", Done: true},
+			tc:      &state.ToolCallEntry{Name: "bash", Done: true},
 			running: false,
-			want:    toolCallLabel{Verb: "运行命令"},
+			want:    chattools.ToolCallLabel{Verb: "运行命令"},
 		},
 		{
 			name:    "glob_desc",
-			tc:      &toolCallEntry{Name: "glob", Input: globWithDesc, Done: true},
+			tc:      &state.ToolCallEntry{Name: "glob", Input: globWithDesc, Done: true},
 			running: false,
-			want:    toolCallLabel{Verb: "查找所有 Go 源码文件"},
+			want:    chattools.ToolCallLabel{Verb: "查找所有 Go 源码文件"},
 		},
 		{
 			name:    "grep_desc",
-			tc:      &toolCallEntry{Name: "grep", Input: grepWithDesc, Done: true},
+			tc:      &state.ToolCallEntry{Name: "grep", Input: grepWithDesc, Done: true},
 			running: false,
-			want:    toolCallLabel{Verb: "定位工具标签格式化函数"},
+			want:    chattools.ToolCallLabel{Verb: "定位工具标签格式化函数"},
 		},
 		{
 			name:    "ls_pending_bare",
-			tc:      &toolCallEntry{Name: "ls", Pending: true},
+			tc:      &state.ToolCallEntry{Name: "ls", Pending: true},
 			running: true,
-			want:    toolCallLabel{Verb: "正在浏览目录"},
+			want:    chattools.ToolCallLabel{Verb: "正在浏览目录"},
 		},
 	}
 	for _, tc := range cases {
-		got := formatToolCallLabel(tc.tc, tc.running, "/tmp/ws")
+		got := chattools.FormatToolCallLabel(tc.tc, tc.running, "/tmp/ws")
 		if got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
-	if got := describeRunningCalls([]*toolCallEntry{{Name: "bash", Input: bashWithDesc}}, "/tmp/ws"); got != "查看会话表结构与模型工厂" {
+	if got := chattools.DescribeRunningCalls([]*state.ToolCallEntry{{Name: "bash", Input: bashWithDesc}}, "/tmp/ws"); got != "查看会话表结构与模型工厂" {
 		t.Fatalf("运行行单个带说明 bash 不应带「正在运行」前缀，实际=%q", got)
 	}
 
@@ -2135,7 +2149,7 @@ func TestToolCallLabelAlignsLegacyPlume(t *testing.T) {
 			Timestamp:  now - 2_000,
 		},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载工具标签测试会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 6
@@ -2203,7 +2217,7 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 			Timestamp:  now - 2_000,
 		},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载 Markdown 表格测试会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -2393,7 +2407,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "介绍一下架构"}}, Timestamp: now - 5_000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: screenshotMD}}, StopReason: llm.StopDone, Timestamp: now - 2_000},
 		})
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载窄窗表格会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 2
@@ -2425,7 +2439,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "介绍一下架构"}}, Timestamp: now - 5_000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: screenshotMD}}, StopReason: llm.StopDone, Timestamp: now - 2_000},
 		})
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载宽窗表格会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 2
@@ -2460,7 +2474,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "发个长 token"}}, Timestamp: now - 5_000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: longTokenMD}}, StopReason: llm.StopDone, Timestamp: now - 2_000},
 		})
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载长词会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 2
@@ -2487,7 +2501,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "展示表格"}}, Timestamp: now - 5_000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: wideBetweenMD}}, StopReason: llm.StopDone, Timestamp: now - 2_000},
 		})
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载宽屏表格会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 2
@@ -2658,7 +2672,7 @@ func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
 		},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: filler + "\n" + filler}}, StopReason: llm.StopDone, Timestamp: now - 10_000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 5
@@ -2780,7 +2794,7 @@ func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
 }
 
 func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
-	seedOverflowSession := func(title string) (*harness, *sessionView, *chatMessage, *chatMessage) {
+	seedOverflowSession := func(title string) (*harness, *state.SessionView, *state.ChatMessage, *state.ChatMessage) {
 		t.Helper()
 		h := newHarness(t)
 		h.app.setGateway(testGateway)
@@ -2794,7 +2808,7 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 			)
 		}
 		s := seedTestSession(t, h, title, msgs)
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == len(msgs)
@@ -2806,9 +2820,9 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 		h.tester.Advance(500 * time.Millisecond)
 
 		now := h.tester.Now()
-		userMsg := h.app.newMessage(true, "收到", now)
+		userMsg := h.app.turns.NewMessage(true, "收到", now)
 		userMsg.Done = true
-		reply := h.app.newMessage(false, "", now)
+		reply := h.app.turns.NewMessage(false, "", now)
 		reply.Done = false
 		reply.StartedAt = now
 		v.Messages = append(v.Messages, userMsg, reply)
@@ -2945,7 +2959,7 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "另一会话"}}, Timestamp: now - 20_000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "收到另一会话"}}, StopReason: llm.StopDone, Timestamp: now - 15_000},
 		})
-		h.app.openSession(s1.ID)
+		h.app.sessions.OpenSession(s1.ID)
 		h.applyUntil("加载 s1", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 2
@@ -3000,12 +3014,12 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 		}
 
 		// 3 秒窗口内切到另一会话再切回，绝不重播入场动画。
-		h.app.openSession(s2.ID)
+		h.app.sessions.OpenSession(s2.ID)
 		h.applyUntil("加载 s2", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && v.Id == s2.ID && !v.Loading
 		})
-		h.app.openSession(s1.ID)
+		h.app.sessions.OpenSession(s1.ID)
 		h.tester.Frame()
 		rBack, ok := h.tester.Find("ok，我知道了")
 		if !ok {
@@ -3065,12 +3079,12 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "前置问题"}}, Timestamp: now - 20_000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "前置回答"}}, StopReason: llm.StopDone, Timestamp: now - 15_000},
 		})
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 2
 		})
-		h.app.Quotes = []draftQuote{{Text: "待发送后消失的引文片段", From: "assistant"}}
+		h.app.Composer.Quotes = []state.DraftQuote{{Text: "待发送后消失的引文片段", From: "assistant"}}
 		h.tester.Advance(17 * time.Millisecond)
 		h.tester.Frame()
 
@@ -3109,7 +3123,7 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 				{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "旧问"}}, Timestamp: now - 20_000},
 				{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "旧答"}}, StopReason: llm.StopDone, Timestamp: now - 15_000},
 			})
-			h.app.openSession(s.ID)
+			h.app.sessions.OpenSession(s.ID)
 			h.applyUntil("加载会话", func() bool {
 				v := h.app.CurrentView()
 				return v != nil && !v.Loading && len(v.Messages) == 2
@@ -3147,15 +3161,15 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "历史问题"}}, Timestamp: now - 20_000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "历史回答"}}, StopReason: llm.StopDone, Timestamp: now - 15_000},
 		})
-		h.app.showSession(s.ID)
+		h.app.sessions.ShowSession(s.ID)
 		h.applyUntil("加载会话", func() bool {
 			v := h.app.Views[s.ID]
 			return v != nil && !v.Loading && len(v.Messages) == 2
 		})
 		// 模拟刚在主窗口发完 100ms 后打开独立窗口：独立窗口首帧不应对已有消息重播。
 		h.app.Views[s.ID].Messages[0].SentAt = time.Now()
-		sw := &sessionPopoutWindow{SessionID: s.ID}
-		pop := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+		sw := &state.SessionPopoutWindow{SessionID: s.ID}
+		pop := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 
 		old0, ok := pop.Find("历史问题")
 		if !ok {
@@ -3171,7 +3185,7 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 		}
 
 		// 在已打开的独立窗口里发送一条新消息，应按同样曲线入场。
-		h.app.sendToSession(s.ID, "独立窗口新发消息")
+		deskwin.SendToSession(&h.app.App, &h.app.desktop.windows, s.ID, "独立窗口新发消息")
 		pop.Frame()
 		new0, ok := pop.Find("独立窗口新发消息")
 		if !ok {

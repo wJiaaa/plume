@@ -45,9 +45,10 @@ type ComposerExpandResult struct {
 	Skills  []state.LocalSkill
 }
 
-func (a *view) finishAsyncComposerSend(extKey, targetID string, targetView *state.SessionView, initialInput string, atts []state.PendingAttachment, qs []state.DraftQuote, later bool, res ComposerExpandResult) {
-	pc := a.composerBinding(a.ActivePane())
-	pc.ac.Expanding = false
+func (a *view) finishAsyncComposerSend(originAc *state.ComposerAutocompleteState, extKey, targetID string, targetView *state.SessionView, initialInput string, atts []state.PendingAttachment, qs []state.DraftQuote, later bool, res ComposerExpandResult) {
+	if originAc != nil {
+		originAc.Expanding = false
+	}
 	if res.Scanned {
 		a.applyScannedLocalExtensions(extKey, res.Cmds, res.Skills)
 	}
@@ -55,13 +56,13 @@ func (a *view) finishAsyncComposerSend(extKey, targetID string, targetView *stat
 		a.PushToast(ui.Toast{Title: res.ErrMsg, Type: "error"})
 		return
 	}
-	sameSession := a.CurrentID == targetID ||
-		(targetID == "" && targetView != nil && targetView.Id != "" && a.CurrentID == targetView.Id && a.Views[targetView.Id] == targetView)
-	if !sameSession || pc.draft.Input != initialInput {
+	pc := a.composerBinding(a.ActivePane())
+	sameSession := a.CurrentID == targetID || (targetID == "" && targetView != nil && targetView.Id != "" && a.CurrentID == targetView.Id && a.Views[targetView.Id] == targetView)
+	if !sameSession || !composerDraftMatches(pc.draft, initialInput, atts, qs) {
 		return
 	}
 	a.clearComposerDraft(nil)
-	a.Bus.SendMessageToViewWithDelivery(a.CurrentView(), true, res.Text, atts, qs, res.Deliver, later)
+	a.host.sendMessage(a.CurrentView(), true, res.Text, atts, qs, res.Deliver, later)
 }
 
 func (a *view) captureComposerExpandSnapshot(raw string) (ComposerExpandSnapshot, bool) {
@@ -71,12 +72,12 @@ func (a *view) captureComposerExpandSnapshot(raw string) (ComposerExpandSnapshot
 func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (ComposerExpandSnapshot, bool) {
 	cwd := a.SessionCWD(sessionID)
 	extKey := cwd + "\x00" + a.DataDir
-	extLoaded := a.Ac.ExtCacheKey == extKey && !a.Ac.ExtCacheAt.IsZero()
+	extLoaded := a.Composer.Ac.ExtCacheKey == extKey && !a.Composer.Ac.ExtCacheAt.IsZero()
 	var cmds []commands.DiskCommand
 	var skills []state.LocalSkill
 	if extLoaded {
-		cmds = slices.Clone(a.Ac.Commands)
-		skills = slices.Clone(a.Ac.Skills)
+		cmds = slices.Clone(a.Composer.Ac.Commands)
+		skills = slices.Clone(a.Composer.Ac.Skills)
 	}
 	snap := ComposerExpandSnapshot{
 		cwd:       cwd,
@@ -86,7 +87,7 @@ func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (C
 		locale:    i18n.Locale(),
 		commands:  cmds,
 		skills:    skills,
-		store:     a.Store,
+		store:     a.RT.Store,
 		mcpMgr:    a.mcpManager(),
 		skillMgr:  a.skillManager(),
 	}
@@ -254,12 +255,11 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 
 func (a *view) expandComposerForSessionAsync(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
 	snap, needsIO := a.captureComposerExpandSnapshotForSession(sessionID, raw)
-	if needsIO && a.Update != nil {
-		savedRaw := raw
-		update := a.Update
-		go func() {
+	if needsIO && a.RT.HasDispatch() {
+		savedRaw, rt := raw, a.RT
+		rt.Spawn(func() {
 			res := ExpandComposerTextWithSnapshot(savedRaw, snap)
-			update(func() {
+			rt.Dispatch(func() {
 				if res.Scanned {
 					a.applyScannedLocalExtensions(snap.ExtKey, res.Cmds, res.Skills)
 				}
@@ -267,7 +267,7 @@ func (a *view) expandComposerForSessionAsync(sessionID, raw string, onDone func(
 					onDone(res.Text, res.Deliver, res.ErrMsg)
 				}
 			})
-		}()
+		})
 		return "", "", "", true
 	}
 	res := ExpandComposerTextWithSnapshot(raw, snap)
@@ -282,13 +282,13 @@ func (a *view) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCo
 	if extKey != wantKey {
 		return
 	}
-	a.Ac.ExtCacheKey = extKey
-	a.Ac.ExtCacheAt = time.Now()
-	a.Ac.ExtCacheLoading = false
-	a.Ac.Commands = cmds
-	a.Ac.Skills = skills
-	a.Ac.ExtCacheGen++
-	a.Ac.CachedItemsValid = false
+	a.Composer.Ac.ExtCacheKey = extKey
+	a.Composer.Ac.ExtCacheAt = time.Now()
+	a.Composer.Ac.ExtCacheLoading = false
+	a.Composer.Ac.Commands = cmds
+	a.Composer.Ac.Skills = skills
+	a.Composer.Ac.ExtCacheGen++
+	a.Composer.Ac.CachedItemsValid = false
 }
 
 func (a *view) applySessionProjectForClear(sessionID string) {
@@ -319,16 +319,16 @@ func (a *view) executeBuiltinClear(rest string, setText func(string)) bool {
 	a.applySessionProjectForClear(a.CurrentID)
 	a.clearComposerDraft(setText)
 	delete(a.Drafts, "")
-	if entry := a.SessionUIStore[""]; entry != nil {
+	if entry := a.Composer.SessionUIStore[""]; entry != nil {
 		entry.Draft = state.SessionDraft{}
 	}
-	a.Bus.DisposeSessionView(a.Draft)
+	a.host.disposeView(a.Draft)
 	a.Draft = nil
 	a.SyncKeepAwake()
 	if a.CurrentID == "" {
-		a.Bus.ShowSession("")
+		a.host.showSession("")
 	} else {
-		a.Bus.OpenSession("")
+		a.host.openSession("")
 	}
 	return true
 }
@@ -340,7 +340,7 @@ func (a *view) executeBuiltinManage(rest string, setText func(string)) bool {
 		return false
 	}
 	a.clearComposerTextOnly(setText)
-	a.Bus.OpenCommandsSettings()
+	a.host.openCommandsSettings()
 	return true
 }
 

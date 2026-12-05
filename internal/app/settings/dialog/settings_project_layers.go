@@ -70,7 +70,7 @@ func (a *view) ensureProjectLayersLoaded() {
 	targets := a.deduplicatedProjectTargets()
 	snap := a.GlobalProjectSnapshot()
 	sig := projectLayersSignature(targets, snap)
-	st := &a.ProjectLayers
+	st := &a.Settings.ProjectLayers
 
 	if len(targets) == 0 {
 		st.Loaded = true
@@ -89,7 +89,7 @@ func (a *view) ensureProjectLayersLoaded() {
 	gen := st.Gen
 	st.Sig = sig
 	st.Loading = true
-	update := a.Update
+	update := a.RT.DispatchFn()
 	loadFound := func() []state.ProjectLayerCard {
 		found := make([]state.ProjectLayerCard, 0, len(targets))
 		for _, target := range targets {
@@ -104,22 +104,21 @@ func (a *view) ensureProjectLayersLoaded() {
 		return found
 	}
 	applyFound := func(found []state.ProjectLayerCard) {
-		if a.ProjectLayers.Gen != gen {
+		if a.Settings.ProjectLayers.Gen != gen {
 			return
 		}
-		a.ProjectLayers.Items = found
-		a.ProjectLayers.Loaded = true
-		a.ProjectLayers.Loading = false
+		a.Settings.ProjectLayers.Items = found
+		a.Settings.ProjectLayers.Loaded = true
+		a.Settings.ProjectLayers.Loading = false
 	}
 	if update == nil {
 		applyFound(loadFound())
 		return
 	}
 
-	lifeCtx := a.LifeCtx
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
+	rt := a.RT
+	lifeCtx := rt.LifeCtx
+	rt.Spawn(func() {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
 		}
@@ -128,16 +127,16 @@ func (a *view) ensureProjectLayersLoaded() {
 			return
 		}
 		update(func() { applyFound(found) })
-	}()
+	})
 }
 
 func (a *view) buildProjectLayerCardsSection(c *ui.Context, p theme.Palette, m locales.Messages) {
 	a.ensureProjectLayersLoaded()
-	if len(a.ProjectLayers.Items) == 0 {
+	if len(a.Settings.ProjectLayers.Items) == 0 {
 		return
 	}
 	ui.Column(c.Key("set-project-layers")).FillWidth().Gap(10).Children(func() {
-		for idx, item := range a.ProjectLayers.Items {
+		for idx, item := range a.Settings.ProjectLayers.Items {
 			card := item
 			cfg := card.Cfg
 			ui.Column(c.Key(fmt.Sprintf("set-proj-layer-%d", idx))).FillWidth().Padding(14, 16).Gap(6).

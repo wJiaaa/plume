@@ -66,7 +66,7 @@ func IsUpdateDialogOpen(a *state.App) bool {
 	return (&view{App: a}).isUpdateDialogOpen()
 }
 
-// BuildUpdateDialog 渲染独立更新对话框（参数 p 接受 theme.Palette 或 nil，为 nil 时回退 Bus.ResolvedThemePalette）。
+// BuildUpdateDialog 渲染独立更新对话框（参数 p 接受 theme.Palette）。
 func BuildUpdateDialog(a *state.App, c *ui.Context, p any) {
 	(&view{App: a}).buildUpdateDialog(c, p)
 }

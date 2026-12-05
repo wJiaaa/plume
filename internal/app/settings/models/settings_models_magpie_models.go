@@ -106,7 +106,7 @@ func (a *view) deleteMagpieModels(modelIDs []string) {
 	}
 	if a.DataDir != "" {
 		if err := magpie.Write(a.DataDir, nextGW); err != nil {
-			a.SettingsModels.SaveError = err.Error()
+			a.Settings.SettingsModels.SaveError = err.Error()
 			return
 		}
 	}
@@ -117,7 +117,7 @@ func (a *view) fetchMagpieModels() {
 	if !a.Gateway.Connected {
 		return
 	}
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	if st.FetchingProviders == nil {
 		st.FetchingProviders = map[string]bool{}
 	}
@@ -132,16 +132,16 @@ func (a *view) fetchMagpieModels() {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	update := a.Update
-	go func() {
+	rt := a.RT
+	run := func(async bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		fetched, err := magpie.FetchModels(ctx, gwSnap, client)
 		finish := func() {
-			delete(a.SettingsModels.FetchingProviders, setproviders.MagpieVirtualProviderID)
+			delete(a.Settings.SettingsModels.FetchingProviders, setproviders.MagpieVirtualProviderID)
 			if err != nil {
-				if a.SettingsModels.SelectedID == setproviders.MagpieVirtualProviderID {
-					a.SettingsModels.FetchError = err.Error()
+				if a.Settings.SettingsModels.SelectedID == setproviders.MagpieVirtualProviderID {
+					a.Settings.SettingsModels.FetchError = err.Error()
 				}
 				return
 			}
@@ -154,12 +154,17 @@ func (a *view) fetchMagpieModels() {
 			})
 			a.PushToast(ui.Toast{Title: fmt.Sprintf("已同步 %d 个 Magpie 模型", len(fetched)), Type: "success"})
 		}
-		if update != nil {
-			update(finish)
-		} else {
-			finish()
+		if async {
+			rt.Dispatch(finish)
+			return
 		}
-	}()
+		finish()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	rt.Spawn(func() { run(true) })
 }
 
 func mergeMagpieFetchedModels(existing, fetched []magpie.Model) []magpie.Model {
@@ -183,7 +188,7 @@ func mergeMagpieFetchedModels(existing, fetched []magpie.Model) []magpie.Model {
 }
 
 func (a *view) buildMagpieModelsSection(c *ui.Context, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	fetching := st.FetchingProviders[prov.ID]
 	testingProvider := st.TestingProviders[prov.ID]
 	canEdit := a.Gateway.Connected
@@ -271,7 +276,7 @@ func (a *view) buildMagpieModelsSection(c *ui.Context, prov llm.ProviderConfig, 
 func (a *view) pickedMagpieModelIDs(prov llm.ProviderConfig) []string {
 	var out []string
 	for _, mod := range prov.Models {
-		if a.SettingsModels.SelectedModels[mod.ModelID] {
+		if a.Settings.SettingsModels.SelectedModels[mod.ModelID] {
 			out = append(out, mod.ModelID)
 		}
 	}
@@ -279,11 +284,11 @@ func (a *view) pickedMagpieModelIDs(prov llm.ProviderConfig) []string {
 }
 
 func (a *view) buildMagpieModelRow(c *ui.Context, prov llm.ProviderConfig, mod llm.ProviderModel, topDivider, canEdit bool, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	fullID := prov.ID + "/" + mod.ModelID
 	activeModel, hasActive := a.ActiveModel()
 	isImage := llm.IsImageModel(mod)
-	isDefault := (isImage && setproviders.EffectiveImageModelID(a.App) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
+	isDefault := (isImage && setproviders.EffectiveImageModelID(a.App, a.host.Providers) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
 	brand := kit.BrandOfModel(mod.ModelID, mod.Name)
 	alias := ""
 	if mod.Name != "" && mod.Name != mod.ModelID {

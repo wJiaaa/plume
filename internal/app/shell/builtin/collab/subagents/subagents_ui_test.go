@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/shell/builtin/childchat"
 	"plume/internal/app/state"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -72,9 +74,12 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 			},
 		},
 		Drafts: map[string]state.SessionDraft{},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT: func() *state.Runtime {
+			rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
+			rt.Plugins = reg
+			t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+			return rt
+		}(),
 	}
 	a.Prefs.ReduceMotion = "on"
 	a.EnsurePanes()
@@ -85,17 +90,22 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 		wsDir:          wsDir,
 		pendingApprove: map[string]bool{},
 	}
-	a.Bus.StartTurn = func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
-		h.startTurnCalls++
-	}
-	a.Bus.SubmitComposer = func(_ string, _ bool, _ func(string)) {
+	submitComposer := func(_ string, _ bool, _ func(string)) {
 		h.submitCalls++
 	}
-	a.Bus.HasPendingApprovalForSession = func(sid string) bool {
-		return h.pendingApprove[sid]
-	}
-
-	plg := New(a)
+	plg := New(a, &Host{
+		ChildChat: &childchat.Host{
+			Composer: &childchat.ComposerHost{
+				SubmitComposer: submitComposer,
+			},
+		},
+		StartTurn: func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+			h.startTurnCalls++
+		},
+		HasPendingApprovalForSession: func(sid string) bool {
+			return h.pendingApprove[sid]
+		},
+	})
 	h.plugin = plg
 	if err := reg.Register(plg); err != nil {
 		t.Fatal(err)
@@ -210,8 +220,8 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	if h.startTurnCalls != 0 || h.submitCalls != 0 {
 		t.Fatalf("continue button must NEVER auto-send: startTurn=%d submit=%d", h.startTurnCalls, h.submitCalls)
 	}
-	if !h.app.PendingDraftSet || !strings.Contains(h.app.PendingDraft, stoppedTask.ID) {
-		t.Fatalf("expected continue draft placed into parent composer: set=%v draft=%q", h.app.PendingDraftSet, h.app.PendingDraft)
+	if !h.app.Composer.PendingDraftSet || !strings.Contains(h.app.Composer.PendingDraft, stoppedTask.ID) {
+		t.Fatalf("expected continue draft placed into parent composer: set=%v draft=%q", h.app.Composer.PendingDraftSet, h.app.Composer.PendingDraft)
 	}
 
 	// 4. 点击「重新派发」：同样仅写草稿、绝不自动发送。
@@ -222,8 +232,8 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	if h.startTurnCalls != 0 || h.submitCalls != 0 {
 		t.Fatalf("redispatch button must NEVER auto-send: startTurn=%d submit=%d", h.startTurnCalls, h.submitCalls)
 	}
-	if !strings.Contains(h.app.PendingDraft, "重新派发") {
-		t.Fatalf("expected redispatch draft text, got %q", h.app.PendingDraft)
+	if !strings.Contains(h.app.Composer.PendingDraft, "重新派发") {
+		t.Fatalf("expected redispatch draft text, got %q", h.app.Composer.PendingDraft)
 	}
 
 	// 5. 切换顶部头像到运行中任务并切换暗色主题验证双主题零 panic，且子智能体审批冒泡回主输入框上方（不认领）。
@@ -236,7 +246,7 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	if !tester.HasText("正在扫描 internal/app/shell/builtin/register.go") {
 		t.Fatalf("expected embedded ChildPane live message in dark theme; texts=%q", tester.Texts())
 	}
-	if h.app.AgentRuntime.ApprovalClaims.IsClaimed("child-run") {
+	if h.app.RT.ApprovalClaims.IsClaimed("child-run") {
 		t.Fatal("subagents panel must NOT claim approvals so they bubble above main composer")
 	}
 
@@ -323,7 +333,7 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 	if err := tester.Click("消息来自 @review · 审阅并发锁"); err != nil {
 		t.Fatalf("click delivery row failed: %v", err)
 	}
-	if !h.app.PanelOpen || h.app.FindPanelTabByKind(state.PanelTabKind(domain.PanelKind)) == nil {
+	if !h.app.Panels.PanelOpen || h.app.FindPanelTabByKind(state.PanelTabKind(domain.PanelKind)) == nil {
 		t.Fatal("clicking delivery row should open subagents panel tab")
 	}
 
@@ -402,7 +412,7 @@ func TestEmptyPanelShortcutsEventsAndRoleDisableSwitch(t *testing.T) {
 		t.Fatalf("expected toggle panel Cmd+K entry, got %+v", entries)
 	}
 	entries[0].Run(nil)
-	if !h.app.PanelOpen {
+	if !h.app.Panels.PanelOpen {
 		t.Fatal("Cmd+K toggle entry should open subagents panel")
 	}
 
@@ -455,9 +465,9 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Store = store
+	h.app.RT.Store = store
 	h.app.CurrentID = parent.ID
-	h.app.Panes.Primary.SessionID = parent.ID
+	h.app.Composer.Panes.Primary.SessionID = parent.ID
 	h.plugin.hookStoreTruncation()
 
 	runningTask, stoppedTask := seedPanelTasks(t, h)
@@ -470,7 +480,7 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 	_ = h.plugin.Registry().Store().SaveTask(stoppedTask)
 
 	// 1. PanelTabMeta 等待红点 + PanelSpecs 悬停说明展示具体待审批内容。
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{SessionID: runningTask.SessionID, ToolName: "bash", Title: "运行 go test"},
 	})
 	mZH := locales.In("zh-Hans")

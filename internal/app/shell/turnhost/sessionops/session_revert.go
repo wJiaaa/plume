@@ -3,6 +3,7 @@ package sessionops
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -30,7 +31,7 @@ func RequestRevertMessageSimpleFor(
 		return
 	}
 	if isLastUser {
-		a.RevertConfirm = &state.RevertConfirmState{
+		a.Overlays.RevertConfirm = &state.RevertConfirmState{
 			SessionID: view.Id,
 			Seq:       msg.Seq,
 			Restore:   msg.Text,
@@ -53,7 +54,7 @@ func OpenRevertConfirmFor(a *state.App, sessionID string, msg *state.ChatMessage
 	if r := []rune(preview); len(r) > 60 {
 		preview = string(r[:60]) + "…"
 	}
-	a.RevertConfirm = &state.RevertConfirmState{
+	a.Overlays.RevertConfirm = &state.RevertConfirmState{
 		SessionID: view.Id,
 		Seq:       msg.Seq,
 		Preview:   preview,
@@ -63,13 +64,13 @@ func OpenRevertConfirmFor(a *state.App, sessionID string, msg *state.ChatMessage
 
 // ConfirmRevertMessage 执行撤回确认：仅向目标会话恢复草稿，截断写库失败时按会话精确回滚内存与草稿。
 func ConfirmRevertMessage(a *state.App, c *ui.Context) {
-	if a == nil || a.RevertConfirm == nil {
+	if a == nil || a.Overlays.RevertConfirm == nil {
 		return
 	}
-	st := a.RevertConfirm
-	a.RevertConfirm = nil
+	st := a.Overlays.RevertConfirm
+	a.Overlays.RevertConfirm = nil
 	view := a.Views[st.SessionID]
-	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.Store == nil {
+	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Store == nil {
 		return
 	}
 	view.Truncating = true
@@ -91,16 +92,19 @@ func ConfirmRevertMessage(a *state.App, c *ui.Context) {
 		restoredDraft = st.Restore
 	}
 	RestoreSessionDraft(a, c, st.SessionID, restoredDraft, restoredAtts, true)
-
-	if a.Agent != nil && st.SessionID != "" {
-		// 撤回前立刻抢占取消在途后台空闲压缩，防止过期压缩结果脏写覆盖。
-		a.Agent.DeliveryBus().CancelIdle(st.SessionID)
+	restoredSnap := state.SessionDraft{
+		Text:        restoredDraft,
+		Attachments: append([]state.PendingAttachment(nil), restoredAtts...),
+		Quotes:      append([]state.DraftQuote(nil), prevDraft.Quotes...),
 	}
-	store, update, sid, seq, restoredText := a.Store, a.Update, st.SessionID, st.Seq, restoredDraft
-	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
+
+	if a.RT.Agent != nil && st.SessionID != "" {
+		// 撤回前立刻抢占取消在途后台空闲压缩，防止过期压缩结果脏写覆盖。
+		a.RT.Agent.DeliveryBus().CancelIdle(st.SessionID)
+	}
+	rt, store, sid, seq := a.RT, a.RT.Store, st.SessionID, st.Seq
+	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
+	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
 		}
@@ -119,7 +123,7 @@ func ConfirmRevertMessage(a *state.App, c *ui.Context) {
 			}
 			if err != nil {
 				view.Messages = prevMessages
-				rollbackRevertedDraft(a, sid, restoredText, prevDraft)
+				rollbackRevertedDraft(a, sid, restoredSnap, prevDraft)
 				deskwin.NotifyPopoutWindows(a)
 				a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
 				return
@@ -130,34 +134,52 @@ func ConfirmRevertMessage(a *state.App, c *ui.Context) {
 			sidebarsess.ReplaceSessionSummary(a, updated)
 			deskwin.NotifyPopoutWindows(a)
 		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
+		if async {
+			rt.Dispatch(apply)
+			return
 		}
-	}()
+		apply()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	rt.Spawn(func() { run(true) })
 }
 
-func rollbackRevertedDraft(a *state.App, sid, restoredText string, prev state.SessionDraft) {
+func rollbackRevertedDraft(a *state.App, sid string, restored, prev state.SessionDraft) {
 	if a.CurrentID == sid {
-		unchanged := (a.PendingDraftSet && a.PendingDraft == restoredText) || (!a.PendingDraftSet && a.Input == restoredText)
-		if unchanged {
+		textUnchanged := (a.Composer.PendingDraftSet && a.Composer.PendingDraft == restored.Text) || (!a.Composer.PendingDraftSet && a.Composer.Input == restored.Text)
+		if textUnchanged && slices.Equal(a.Composer.Attachments, restored.Attachments) && draftQuotesEqual(a.Composer.Quotes, restored.Quotes) {
 			saveSessionDraftStore(a, sid, prev)
-			a.Input = prev.Text
-			a.PendingDraft = prev.Text
-			a.PendingDraftSet = true
-			a.PendingDraftFromPopout = false
-			a.AttachmentChips.Reset()
-			a.Attachments = append([]state.PendingAttachment(nil), prev.Attachments...)
+			a.Composer.Input = prev.Text
+			a.Composer.PendingDraft = prev.Text
+			a.Composer.PendingDraftSet = true
+			a.Composer.PendingDraftFromPopout = false
+			a.Composer.AttachmentChips.Reset()
+			a.Composer.Attachments = append([]state.PendingAttachment(nil), prev.Attachments...)
+			a.Composer.Quotes = append([]state.DraftQuote(nil), prev.Quotes...)
 			deskwin.PushDraftToSessionWindow(a, sid, prev.Text)
 		}
 		return
 	}
 	cur := SnapshotSessionDraft(a, sid)
-	if cur.Text == restoredText {
+	if cur.Text == restored.Text && slices.Equal(cur.Attachments, restored.Attachments) && draftQuotesEqual(cur.Quotes, restored.Quotes) {
 		saveSessionDraftStore(a, sid, prev)
 		deskwin.PushDraftToSessionWindow(a, sid, prev.Text)
 	}
+}
+
+func draftQuotesEqual(a, b []state.DraftQuote) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Id != b[i].Id || a[i].Text != b[i].Text || a[i].From != b[i].From {
+			return false
+		}
+	}
+	return true
 }
 
 // TruncateAndRunTurn 原子截断目标会话记录并启动新回合；写库失败时完整回滚内存消息。
@@ -171,7 +193,7 @@ func TruncateAndRunTurn(
 	startTurn StartTurnFn,
 	fileRefs ...llm.FileAttachment,
 ) {
-	if a == nil || a.Store == nil || view == nil || view.Disposed || view.Truncating || view.Compacting || view.Cancel != nil {
+	if a == nil || a.RT.Store == nil || view == nil || view.Disposed || view.Truncating || view.Compacting || view.Cancel != nil {
 		return
 	}
 	view.Truncating = true
@@ -183,14 +205,12 @@ func TruncateAndRunTurn(
 		}
 	}
 	view.Messages = kept
-	if a.Agent != nil && view.Id != "" {
-		a.Agent.DeliveryBus().CancelIdle(view.Id)
+	if a.RT.Agent != nil && view.Id != "" {
+		a.RT.Agent.DeliveryBus().CancelIdle(view.Id)
 	}
-	store, update, sid := a.Store, a.Update, view.Id
-	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
+	rt, store, sid := a.RT, a.RT.Store, view.Id
+	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
+	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
 		}
@@ -222,10 +242,15 @@ func TruncateAndRunTurn(
 			}
 			startTurn(view, text, images, false, model, fileRefs...)
 		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
+		if async {
+			rt.Dispatch(apply)
+			return
 		}
-	}()
+		apply()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	rt.Spawn(func() { run(true) })
 }

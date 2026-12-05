@@ -5,7 +5,6 @@ import (
 	"context"
 	"log"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 
@@ -14,60 +13,22 @@ import (
 	"plume/internal/infra/locales"
 )
 
-type sessionContextLockEntry struct {
-	mu   sync.Mutex
-	refs int
-}
-
-// sessionContextLocker 按 sessionID 分配键控互斥锁并带引用计数自动回收：
-// 同一会话的 sessions.context 写盘严格串行，不同会话并发写入互不阻塞且零内存泄漏。
-type sessionContextLocker struct {
-	mu    sync.Mutex
-	locks map[string]*sessionContextLockEntry
-}
-
-func (l *sessionContextLocker) lock(sessionID string) func() {
-	l.mu.Lock()
-	if l.locks == nil {
-		l.locks = map[string]*sessionContextLockEntry{}
-	}
-	entry := l.locks[sessionID]
-	if entry == nil {
-		entry = &sessionContextLockEntry{}
-		l.locks[sessionID] = entry
-	}
-	entry.refs++
-	l.mu.Unlock()
-
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
-		l.mu.Lock()
-		entry.refs--
-		if entry.refs == 0 && l.locks[sessionID] == entry {
-			delete(l.locks, sessionID)
-		}
-		l.mu.Unlock()
-	}
-}
-
-var sessionContextLocks sessionContextLocker
-
-// PersistSessionContextAsync 按目标 sessionID 串行在后台更新 sessions.context 并纳入 TurnWG 生命周期回收。
-func PersistSessionContextAsync(a *state.App, sessionID string, mutate func(*session.ContextRecord)) {
-	if a == nil || a.Store == nil || sessionID == "" || mutate == nil {
+// PersistSessionContextAsync 将 sessions.context 更新提交到 Runtime.DBWriter 串行队列，保证写盘严格 FIFO 保序与退出排空。
+func PersistSessionContextAsync(rt *state.Runtime, sessionID string, mutate func(*session.ContextRecord)) {
+	if rt == nil || rt.Store == nil || sessionID == "" || mutate == nil {
 		return
 	}
-	store := a.Store
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
-		unlock := sessionContextLocks.lock(sessionID)
-		defer unlock()
+	store := rt.Store
+	task := func() {
 		if err := store.UpdateContext(context.Background(), sessionID, mutate); err != nil {
 			log.Printf("plume: persist session context failed for %q: %v", sessionID, err)
 		}
-	}()
+	}
+	if rt.DBWriter != nil {
+		rt.DBWriter.Submit(task)
+		return
+	}
+	rt.Spawn(task)
 }
 
 // IsSessionPlanMode 返回当前会话（或未建会话草稿）是否处于计划模式。
@@ -98,7 +59,8 @@ func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 		return
 	}
 	a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = on
-	PersistSessionContextAsync(a, sessionID, func(cur *session.ContextRecord) {
+	a.AgentRuntime.Workflow.PlanModeRev[sessionID]++
+	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.PlanMode = on
 	})
 }

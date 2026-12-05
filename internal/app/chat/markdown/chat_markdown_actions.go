@@ -60,25 +60,26 @@ func (a *view) openMarkdownFileFor(c *ui.Context, ref state.WorkspaceFileRef, fr
 		a.openMarkdownPathDefault(ref.AbsPath)
 		return
 	}
-	a.Bus.OpenFilePreviewAtLine(c, ref.AbsPath, ref.Line)
+	a.host.OpenFilePreviewAtLine(c, ref.AbsPath, ref.Line)
 	if fromPopout {
-		if a.Update != nil {
-			a.Update(func() {})
+		if a.RT.HasDispatch() {
+			a.RT.Dispatch(func() {})
 		}
-		if a.FocusMainWindow != nil {
-			a.FocusMainWindow()
+		if a.Host.FocusMainWindow != nil {
+			a.Host.FocusMainWindow()
 		}
 	}
 }
 
 func (a *view) buildMarkdownFileMenu(c *ui.Context, menu *ui.Menu, ref state.WorkspaceFileRef, msgs locales.Messages, services ui.Services) {
+	fromPopout := state.WindowPopout(c) != nil
 	if len(ref.Choices) > 1 {
 		menu.Submenu(msgs.MdContextOpenInFiles(), func(sub *ui.Menu) {
 			for _, choice := range ref.Choices {
 				choice := choice
 				label := markdownChoiceLabel(ref, choice)
 				if sub.Item(label).ID(choice.AbsPath).Chosen() {
-					a.openMarkdownFile(c, ref.WithChoice(choice))
+					a.openMarkdownFileFor(c, ref.WithChoice(choice), fromPopout)
 				}
 			}
 		})
@@ -96,7 +97,7 @@ func (a *view) buildMarkdownFileMenu(c *ui.Context, menu *ui.Menu, ref state.Wor
 		}
 	} else {
 		if menu.Item(msgs.MdContextOpenInFiles()).Chosen() {
-			a.Bus.OpenFilePreviewAtLine(c, ref.AbsPath, ref.Line)
+			a.openMarkdownFileFor(c, ref, fromPopout)
 		}
 		if !filelink.IsAppBundlePath(ref.AbsPath) {
 			if prefEd, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
@@ -168,7 +169,7 @@ func (a *view) copyMarkdownText(services ui.Services, text string, msgs locales.
 }
 
 func (a *view) openMarkdownPathDefault(path string) {
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		reveal, err := markdownPathNeedsReveal(path, runtime.GOOS)
 		update(func() {
@@ -236,22 +237,22 @@ func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, c
 	popoutPaneID := ""
 	if a.IsPopoutPaneID(paneID) {
 		popoutPaneID = paneID
-	} else if a.RenderPopout != nil {
-		popoutPaneID = a.RenderPopout.EnsurePane().ID
+	} else {
+		popoutPaneID = state.WindowPopoutPaneID(c)
 	}
 	fromPopout := popoutPaneID != ""
 	opts.OnLink = func(dest string) {
 		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
-			filelink.HandleMarkdownLinkClickFor(a.App, c, dest, cwd, sessionID)
-			if fromPopout && a.FileCandidatesMenu != nil {
-				a.FileCandidatesMenu.PaneID = popoutPaneID
+			filelink.HandleMarkdownLinkClickFor(a.App, a.host.FileLink, c, dest, cwd, sessionID)
+			if fromPopout && a.Overlays.FileCandidatesMenu != nil {
+				a.Overlays.FileCandidatesMenu.PaneID = popoutPaneID
 			}
 			return
 		}
 		ref := filelink.ResolveWorkspaceFileRefFor(a.App, cwd, sessionID, dest, svc)
 		if !ref.Ok {
 			// 点击为低频交互：若后台工作区索引尚未扫完，回落到同步安全路径校验，避免点击落空。
-			ref = filelink.ParseWorkspaceFileRefForSession(a.App, cwd, sessionID, dest, false)
+			ref = filelink.ParseWorkspaceFileRefForSession(a.App, a.host.FileLink, cwd, sessionID, dest, false)
 		}
 		if ref.Ok {
 			if len(ref.Choices) > 1 {
@@ -261,7 +262,7 @@ func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, c
 				}
 				if safe := filelink.FilterSafeCandidatePaths(a.App, cands); len(safe) > 0 {
 					a.CloseTransientPopovers()
-					a.FileCandidatesMenu = &state.FileCandidatesMenuState{
+					a.Overlays.FileCandidatesMenu = &state.FileCandidatesMenuState{
 						PaneID:     popoutPaneID,
 						Raw:        ref.Written,
 						Line:       ref.Line,
@@ -281,12 +282,12 @@ func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, c
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
-			filelink.BuildMarkdownLinkContextMenuFor(a.App, c, m, dest, cwd, sessionID)
+			filelink.BuildMarkdownLinkContextMenuFor(a.App, a.host.FileLink, c, m, dest, cwd, sessionID)
 			return
 		}
 		ref := filelink.ResolveWorkspaceFileRefFor(a.App, cwd, sessionID, dest, svc)
 		if !ref.Ok {
-			ref = filelink.ParseWorkspaceFileRefForSession(a.App, cwd, sessionID, dest, false)
+			ref = filelink.ParseWorkspaceFileRefForSession(a.App, a.host.FileLink, cwd, sessionID, dest, false)
 		}
 		if ref.Ok {
 			a.buildMarkdownFileMenu(c, m, ref, msgs, svc)

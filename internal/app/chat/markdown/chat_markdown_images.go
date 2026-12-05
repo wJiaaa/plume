@@ -11,13 +11,13 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/core/workspace"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 )
 
@@ -29,32 +29,6 @@ const (
 	// maxRemoteDocImageRedirects 限制文档预览远程图片重定向跳转上限。
 	maxRemoteDocImageRedirects = 5
 )
-
-type codeStyleExtraKey struct {
-	inlineBorder    bool
-	letterSpacingEm float32
-}
-
-var (
-	codeStyleExtraMu  sync.Mutex
-	codeStyleExtraMap = map[*state.App]codeStyleExtraKey{}
-)
-
-// syncCodeStyleExtraKey 记录不在 state.MdThemeKey 中的 CodeStyle 扩展字段，变化时触发主题重建。
-func syncCodeStyleExtraKey(a *state.App, inlineBorder bool, letterSpacingEm float32) bool {
-	if a == nil {
-		return false
-	}
-	next := codeStyleExtraKey{inlineBorder: inlineBorder, letterSpacingEm: letterSpacingEm}
-	codeStyleExtraMu.Lock()
-	defer codeStyleExtraMu.Unlock()
-	prev, ok := codeStyleExtraMap[a]
-	if ok && prev == next {
-		return false
-	}
-	codeStyleExtraMap[a] = next
-	return true
-}
 
 func localPreviewRoots(a *state.App, baseDir string) []string {
 	var roots []string
@@ -73,14 +47,27 @@ func localPreviewRoots(a *state.App, baseDir string) []string {
 	}
 	for _, proj := range a.Projects {
 		add(proj.Path)
+		for _, extra := range proj.ExtraFolders() {
+			add(extra)
+		}
 	}
 	return roots
 }
 
 func localImagePathValidator(a *state.App, baseDir string) func(string) error {
 	roots := localPreviewRoots(a, baseDir)
+	dataDir := ""
+	if a != nil {
+		dataDir = a.DataDir
+	}
 	return func(p string) error {
-		return workspace.IsSafeLocalPreviewPath(p, roots)
+		if err := workspace.IsSafeLocalPreviewPath(p, roots); err != nil {
+			return err
+		}
+		if workspace.IsSecretPath(p) || (dataDir != "" && workspace.IsDataDirSecretPath(dataDir, p)) {
+			return errors.New(locales.PreviewUnsafePathError())
+		}
+		return nil
 	}
 }
 

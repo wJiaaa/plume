@@ -164,7 +164,7 @@ func (a *view) buildReplyChunkSegmentFor(c *ui.Context, view *state.SessionView,
 	col := ui.Column(paneKey(cp, c, fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).FillWidth().Gap(4)
 	cwd := a.paneCWD(cp, view)
 	col.Children(func() {
-		chatmd.ConfigureMarkdownOptionsForPane(a.App, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
+		chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
 		markdown.ViewChunk(paneKey(cp, c, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)), doc, chunkIdx, mdOpts)
 		if showActions && strings.TrimSpace(m.Text) != "" {
 			a.buildReplyActionsFor(c, view, cp, m, col, turnHovered, stats, sessionRunning, p)

@@ -16,30 +16,38 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// PluginPanelMeta 缓存动态插件面板在停用或重连前的最后展示元信息（主线程独占，零锁）。
+type PluginPanelMeta struct {
+	Title string
+	Icon  *ui.SVG
+}
+
 // panelHostState 封装右侧多标签面板、内嵌终端与独立多窗口（会话窗/面板窗）状态。
 type PanelHostState struct {
-	NewTerminal        TerminalFactory
-	PanelOpen          bool
-	PanelResizer       kit.EdgeResizerState
-	PanelLastBodyW     float32
-	PanelHandle        ui.Handle
-	PanelRect          ui.Rect
-	FilesDropHandler   func(st *FilesPanelState, paths []string) bool
-	PanelTabs          []*PanelTab
-	PanelTabScroll     ui.ScrollState
-	PanelTabScrollToID int
-	PanelHeader        PanelHeaderState
-	ActivePanelTabID   int
-	NextPanelTabID     int
-	NextTerminalNum    int
-	PanelAddMenuOpen   bool
-	PanelAddMenuIdx    int
-	PanelAddBtnHandle  ui.Handle
-	PanelAddMenuHandle ui.Handle
-	SessionPanels      map[string]*SessionPanelState
-	SessionWindows     map[string]*SessionPopoutWindow
-	PanelWindows       []*PanelPopoutWindow
-	NextPanelWinID     int
+	NewTerminal          TerminalFactory
+	PanelOpen            bool
+	PanelResizer         kit.EdgeResizerState
+	PanelLastBodyW       float32
+	PanelHandle          ui.Handle
+	PanelRect            ui.Rect
+	FilesDropHandler     func(st *FilesPanelState, paths []string) bool
+	PanelTabs            []*PanelTab
+	PanelTabScroll       ui.ScrollState
+	PanelTabScrollToID   int
+	PanelHeader          PanelHeaderState
+	ActivePanelTabID     int
+	NextPanelTabID       int
+	NextTerminalNum      int
+	PanelAddMenuOpen     bool
+	PanelAddMenuIdx      int
+	PanelAddBtnHandle    ui.Handle
+	PanelAddMenuHandle   ui.Handle
+	SessionPanels        map[string]*SessionPanelState
+	SessionWindows       map[string]*SessionPopoutWindow
+	PanelWindows         []*PanelPopoutWindow
+	NextPanelWinID       int
+	PluginMeta           map[string]PluginPanelMeta
+	ExtraVisibilityCheck func(sessionID string) bool
 }
 
 // terminalFactory 创建终端实例，默认用 terminal.New，测试里可换成自定义 shell 或故障替身。
@@ -75,6 +83,7 @@ type PanelTab struct {
 	Dir                string
 	Term               *terminal.Terminal
 	Title              string
+	Icon               *ui.SVG
 	CustomTitle        string
 	Exited             bool
 	ExitCode           int
@@ -209,29 +218,29 @@ const (
 
 // ClosePanelAddMenu 关闭右侧面板顶部的「+」添加菜单以及预览顶栏下拉文件树浮层。
 func (a *App) ClosePanelAddMenu() {
-	a.PanelAddMenuOpen = false
-	a.PanelAddMenuIdx = -1
+	a.Panels.PanelAddMenuOpen = false
+	a.Panels.PanelAddMenuIdx = -1
 	a.ClosePreviewTreePopovers()
 }
 
 // InsertPanelTab 插入新建面板标签：若当前停在开始页（或只剩开始页），原地替换它，不并排留空开始页。
 func (a *App) InsertPanelTab(tab *PanelTab) {
 	if cur := a.ActivePanelTab(); cur != nil && cur.Kind == PanelStart {
-		for i, existing := range a.PanelTabs {
+		for i, existing := range a.Panels.PanelTabs {
 			if existing.Id == cur.Id {
-				a.PanelTabs[i] = tab
-				a.ActivePanelTabID = tab.Id
+				a.Panels.PanelTabs[i] = tab
+				a.Panels.ActivePanelTabID = tab.Id
 				return
 			}
 		}
 	}
-	if len(a.PanelTabs) == 1 && a.PanelTabs[0].Kind == PanelStart {
-		a.PanelTabs[0] = tab
-		a.ActivePanelTabID = tab.Id
+	if len(a.Panels.PanelTabs) == 1 && a.Panels.PanelTabs[0].Kind == PanelStart {
+		a.Panels.PanelTabs[0] = tab
+		a.Panels.ActivePanelTabID = tab.Id
 		return
 	}
-	a.PanelTabs = append(a.PanelTabs, tab)
-	a.ActivePanelTabID = tab.Id
+	a.Panels.PanelTabs = append(a.Panels.PanelTabs, tab)
+	a.Panels.ActivePanelTabID = tab.Id
 }
 
 // DropActiveStartTab 在从开始页切换到已打开的单实例面板时顺手移除该开始页标签。
@@ -240,9 +249,9 @@ func (a *App) DropActiveStartTab() {
 	if cur == nil || cur.Kind != PanelStart {
 		return
 	}
-	for i, existing := range a.PanelTabs {
+	for i, existing := range a.Panels.PanelTabs {
 		if existing.Id == cur.Id {
-			a.PanelTabs = append(a.PanelTabs[:i], a.PanelTabs[i+1:]...)
+			a.Panels.PanelTabs = append(a.Panels.PanelTabs[:i], a.Panels.PanelTabs[i+1:]...)
 			return
 		}
 	}
@@ -250,21 +259,21 @@ func (a *App) DropActiveStartTab() {
 
 // ActivePanelTab 返回当前激活的右侧面板标签页（越界时回退到首标签）。
 func (a *App) ActivePanelTab() *PanelTab {
-	for _, tab := range a.PanelTabs {
-		if tab.Id == a.ActivePanelTabID {
+	for _, tab := range a.Panels.PanelTabs {
+		if tab.Id == a.Panels.ActivePanelTabID {
 			return tab
 		}
 	}
-	if len(a.PanelTabs) > 0 {
-		a.ActivePanelTabID = a.PanelTabs[0].Id
-		return a.PanelTabs[0]
+	if len(a.Panels.PanelTabs) > 0 {
+		a.Panels.ActivePanelTabID = a.Panels.PanelTabs[0].Id
+		return a.Panels.PanelTabs[0]
 	}
 	return nil
 }
 
 // FindPanelTabByKind 查找首个指定类型的右侧面板标签页。
 func (a *App) FindPanelTabByKind(kind PanelTabKind) *PanelTab {
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		if tab.Kind == kind {
 			return tab
 		}

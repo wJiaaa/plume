@@ -1,0 +1,325 @@
+// turn_lifecycle.go 负责首轮自动标题、草稿转正、回复收尾（续队/插发/重发/通知）与停止生成。
+package turnctl
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskwin "plume/internal/app/desktop/windows"
+	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+)
+
+// StartAutoTitleAsync 启动首轮后台智能标题生成：正常首轮结束不取消它，但删除/弃置会话或退出应用时立即取消。
+func (t *Controller) StartAutoTitleAsync(
+	view *state.SessionView,
+	turnAgent *agent.Agent,
+	titleModel agent.Model,
+	sid, firstText, providerID, modelID string,
+	pricing *llm.ModelPricing,
+	updateAndNotify func(func()),
+) {
+	a := t.App
+	parentCtx := a.RT.LifeCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	titleCtx, titleCancel := context.WithTimeout(parentCtx, 20*time.Second)
+	updateAndNotify(func() {
+		if view.Disposed || (view.Id != "" && a.Views[view.Id] != view) {
+			titleCancel()
+			return
+		}
+		view.TitleCancel = titleCancel
+	})
+	doneTurn := a.RT.TrackTurn()
+	go func() {
+		defer doneTurn()
+		defer titleCancel()
+		if titleCtx.Err() != nil {
+			return
+		}
+		updated, ok, err := turnAgent.GenerateTitleWithMeta(titleCtx, titleModel, sid, firstText, providerID, modelID, pricing)
+		if err != nil && titleCtx.Err() == nil {
+			log.Printf("plume: auto-title generation failed for session %q: %v", sid, err)
+		}
+		updateAndNotify(func() {
+			if view.TitleCancel != nil {
+				view.TitleCancel = nil
+			}
+			if err == nil && ok && !view.Disposed && a.Views[sid] == view {
+				sidebarsess.ReplaceSessionSummary(a, updated)
+			}
+		})
+	}()
+}
+
+// AdoptDraft 是新对话在会话库里建好了：记到它的 id 下，人还停在新对话上的话就换成它；
+// 返回 true 表示草稿视图已成功接纳，false 表示该草稿已被丢弃并已触发删库回收。
+func (t *Controller) AdoptDraft(view *state.SessionView, summary session.Summary) bool {
+	return t.adoptDraft(view, summary, false)
+}
+
+func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary, planMode bool) bool {
+	a := t.App
+	if view == nil || view.Disposed {
+		if a.RT != nil && a.RT.Store != nil && summary.ID != "" {
+			store, update, sid := a.RT.Store, a.RT.DispatchFn(), summary.ID
+			doneTurn := a.RT.TrackTurn()
+			go func() {
+				defer doneTurn()
+				_ = store.Delete(context.Background(), sid)
+				if update != nil {
+					update(func() { t.Sessions.ReloadSessions() })
+				}
+			}()
+		}
+		return false
+	}
+	view.Id = summary.ID
+	a.Views[summary.ID] = view
+	a.Sessions = append([]session.Summary{summary}, a.Sessions...)
+	if planMode {
+		a.AgentRuntime.Workflow.EnsureInit()
+		a.AgentRuntime.Workflow.PlanModeBySess[summary.ID] = true
+	}
+	if len(view.Queue) > 0 && a.RT != nil && a.RT.Store != nil {
+		pending := make([]session.QueueItem, len(view.Queue))
+		copy(pending, view.Queue)
+		if a.RT.Agent != nil {
+			for _, item := range pending {
+				if item.Steered {
+					a.RT.Agent.DeliveryBus().PushSteered(summary.ID, item)
+				}
+			}
+		}
+		store, update, sid := a.RT.Store, a.RT.DispatchFn(), summary.ID
+		t.SubmitQueueDB(func() {
+			for _, item := range pending {
+				var qErr error
+				if item.Steered {
+					_, qErr = store.PushSteered(context.Background(), sid, item)
+				} else {
+					_, qErr = store.Enqueue(context.Background(), sid, item)
+				}
+				if qErr != nil {
+					log.Printf("plume: adoptDraft persist queue item %q failed: %v", item.ID, qErr)
+					if update != nil {
+						errMsg := qErr.Error()
+						update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(errMsg), Type: "error"}) })
+					}
+				}
+			}
+		})
+	}
+	if a.Draft != view {
+		return true
+	}
+	a.Draft = nil
+	a.Composer.DraftModelID = ""
+	a.Composer.DraftThinkingEffort = ""
+	if planMode {
+		a.AgentRuntime.Workflow.PlanDraftMode = false
+	}
+	if a.CurrentID == "" {
+		deskwin.MigrateDraftPanelState(a, summary.ID)
+		a.CurrentID = summary.ID
+		a.History[a.HistoryIdx] = summary.ID
+	}
+	shellbuiltin.PublishSessionOpened(a, summary.ID)
+	if a.Host.RefreshTray != nil {
+		a.Host.RefreshTray()
+	}
+	return true
+}
+
+// FinishReply 完成单轮回复主线程收尾，按优先级驱动模型重发、立即插发、顺序出队、空闲压缩与完成通知。
+func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessage, res agent.TurnResult, err error) {
+	a := t.App
+	stored := res.Reply
+	if res.ReplySeq >= 0 {
+		reply.Seq = res.ReplySeq
+	}
+	reply.Done = true
+	reply.Retry = nil
+	if stored.FinishedAt > 0 {
+		reply.FinishedAt = time.UnixMilli(stored.FinishedAt)
+	} else {
+		reply.FinishedAt = time.Now()
+	}
+	reply.Stopped = stored.StopReason == llm.StopAborted || res.Stop.Reason == session.StopReasonAborted
+	if res.Stop.Reason != "" && res.Stop.Reason != session.StopReasonDone {
+		cp := res.Stop
+		view.LastStop = &cp
+	} else if err != nil {
+		view.LastStop = &session.TurnStop{Reason: session.StopReasonError, Error: err.Error()}
+	} else if reply.Stopped {
+		view.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
+	} else {
+		view.LastStop = nil
+	}
+	if err != nil {
+		reply.Failed = err.Error()
+		reply.FailedHint = sessionops.ClassifyFailureHint(reply.Failed)
+		sessionops.MarkWaitingRetries(reply, "gave_up")
+	} else if reply.Stopped {
+		sessionops.MarkWaitingRetries(reply, "stopped")
+	} else {
+		sessionops.MarkWaitingRetries(reply, "recovered")
+	}
+	if stored.Usage != nil {
+		u := *stored.Usage
+		reply.Usage = &u
+		reply.OutputTokens = stored.Usage.Output
+	}
+	if reply.Thinking != "" {
+		reply.ThinkingOpen = false
+	}
+	if view.Cancel != nil {
+		view.Cancel()
+		view.Cancel = nil
+	}
+	a.SyncKeepAwake()
+	if view.Id != "" {
+		outcome := "completed"
+		if reply.Stopped {
+			outcome = "cancelled"
+		} else if err != nil || stored.StopReason == llm.StopError {
+			outcome = "failed"
+		}
+		shellbuiltin.PublishTurnFinished(a, view.Id, outcome)
+	}
+
+	orphaned := view.Disposed ||
+		(view.Id != "" && a.Views[view.Id] != view) ||
+		(view.Id == "" && a.Draft != view)
+	if orphaned {
+		view.PendingResend = nil
+		view.PendingSendNow = nil
+		view.Queue = nil
+		deskwin.NotifyPopoutWindows(a)
+		if a.Host.RefreshTray != nil {
+			a.Host.RefreshTray()
+		}
+		return
+	}
+
+	if view.PendingResend != nil {
+		if view.PendingSendNow != nil {
+			pending := view.PendingSendNow
+			view.PendingSendNow = nil
+			t.PrependToQueue(view, *pending)
+		}
+		t.UnsteerSessionQueue(view, false)
+		req := view.PendingResend
+		view.PendingResend = nil
+		chatmodelmenu.ExecuteModelResend(a, t.ChatModelMenu, view, req)
+		return
+	}
+
+	if view.PendingSendNow != nil {
+		next := view.PendingSendNow
+		view.PendingSendNow = nil
+		t.UnsteerSessionQueue(view, false)
+		if model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id); ok {
+			t.StartTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
+			return
+		}
+		t.PrependToQueue(view, *next)
+	}
+
+	if !reply.Stopped && err == nil && len(view.Queue) > 0 {
+		if model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id); ok {
+			next := view.Queue[0]
+			view.Queue = view.Queue[1:]
+			if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
+				a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, next.ID)
+			}
+			t.RemoveQueueItemDB(view.Id, next.ID)
+			t.StartTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
+			return
+		}
+	}
+	t.UnsteerSessionQueue(view, !reply.Stopped && err == nil)
+	if !reply.Stopped && err == nil && len(view.Queue) == 0 {
+		t.ScheduleIdleCompactionForView(view)
+	}
+
+	if view.Id != "" && !reply.Stopped {
+		sessionID := view.Id
+		failed := err != nil || stored.StopReason == llm.StopError
+		summary, found := a.FindSession(sessionID)
+		hiddenSub := found && sessionops.IsHiddenSubsession(summary)
+		if !hiddenSub && !deskwin.IsSessionVisible(a, sessionID) {
+			title := t.Sessions.SessionTitleByID(sessionID)
+			if failed {
+				sidebarsess.SetSessionActivity(a, sessionID, state.ActivityFailed)
+				a.PushToast(ui.Toast{
+					ID:       "session-done-" + sessionID,
+					Title:    locales.AppSessionFailedToast(title),
+					Type:     "error",
+					Action:   locales.AppToastJump(),
+					OnAction: func() { t.Sessions.OpenSession(sessionID) },
+				})
+			} else {
+				sidebarsess.SetSessionActivity(a, sessionID, state.ActivityDone)
+				a.PushToast(ui.Toast{
+					ID:       "session-done-" + sessionID,
+					Title:    locales.AppSessionDoneToast(title),
+					Type:     "success",
+					Action:   locales.AppToastJump(),
+					OnAction: func() { t.Sessions.OpenSession(sessionID) },
+				})
+			}
+		}
+		if a.Prefs.NotificationsEnabled() && a.Host.NotifyDesktop != nil {
+			if target, ok := sessionops.ResolveDesktopNotifyTarget(a, sessionID); ok {
+				body := locales.AppNotifyReplyDone()
+				if failed {
+					body = locales.NotifyStatusFailed()
+				}
+				a.Host.NotifyDesktop(target.ID, t.Sessions.SessionTitleByID(target.ID), body)
+			}
+		}
+	}
+	deskwin.NotifyPopoutWindows(a)
+	if a.Host.RefreshTray != nil {
+		a.Host.RefreshTray()
+	}
+}
+
+// StopCurrent 停止当前活跃会话的流式生成。
+func (t *Controller) StopCurrent() {
+	t.StopSession(t.App.CurrentID)
+}
+
+// StopSession 停止指定会话的流式生成、洗白未消费插话项并取消待唤醒项。
+func (t *Controller) StopSession(sessionID string) {
+	a := t.App
+	view := sessionops.ResolveSessionView(a, sessionID)
+	if view == nil || view.Cancel == nil {
+		return
+	}
+	view.PendingSendNow = nil
+	view.PendingResend = nil
+	t.UnsteerSessionQueue(view, false)
+	view.Cancel()
+	if canceled := turnhost.StopSessionRuntime(a, view.Id); canceled > 0 {
+		turnhost.NotifyStoppedWithWakeups(a, canceled)
+	}
+	deskwin.NotifyPopoutWindows(a)
+	if a.RT != nil && a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
+	}
+}

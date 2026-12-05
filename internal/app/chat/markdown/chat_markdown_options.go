@@ -62,14 +62,14 @@ func paneSlotForKind(target *state.ChatPane, kind OptionKind) (*markdown.Options
 
 func (a *view) mdBindingFor(opts *markdown.Options) (*state.MdOptionBinding, OptionKind, string, string, bool) {
 	switch opts {
-	case &a.Md:
-		return &a.MdBind, KindReply, a.ActiveSessionID(), "", false
-	case &a.BubbleMD:
-		return &a.BubbleMDBind, KindBubble, a.ActiveSessionID(), "", false
-	case &a.ThinkingMD:
-		return &a.ThinkingMDBind, KindThinking, a.ActiveSessionID(), "", false
+	case &a.Composer.Md:
+		return &a.Composer.MdBind, KindReply, a.ActiveSessionID(), "", false
+	case &a.Composer.BubbleMD:
+		return &a.Composer.BubbleMDBind, KindBubble, a.ActiveSessionID(), "", false
+	case &a.Composer.ThinkingMD:
+		return &a.Composer.ThinkingMDBind, KindThinking, a.ActiveSessionID(), "", false
 	}
-	for _, p := range []*state.ChatPane{a.Panes.Primary, a.Panes.Secondary} {
+	for _, p := range []*state.ChatPane{a.Composer.Panes.Primary, a.Composer.Panes.Secondary} {
 		if p == nil {
 			continue
 		}
@@ -211,14 +211,14 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 				if view := a.resolveSessionView(b.SessionID); view != nil {
 					touched = len(view.TouchedFiles)
 				}
-				if cached, ok := a.FileRefCache.Lookup(b.Cwd, rev, b.SessionID, touched, cacheKey); ok {
+				if cached, ok := a.Composer.FileRefCache.Lookup(b.Cwd, rev, b.SessionID, touched, cacheKey); ok {
 					if cached.Ok {
 						return filelink.EncodeLocalFileLinkDest(cached), true
 					}
 					return "", false
 				}
 				extRef := filelink.ResolveAbsoluteLocalFileRef(a.App, pathPart, line, endLine)
-				a.FileRefCache.Store(b.Cwd, rev, b.SessionID, touched, cacheKey, extRef)
+				a.Composer.FileRefCache.Store(b.Cwd, rev, b.SessionID, touched, cacheKey, extRef)
 				if extRef.Ok {
 					return filelink.EncodeLocalFileLinkDest(extRef), true
 				}
@@ -265,8 +265,8 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 			popoutPaneID := ""
 			if a.IsPopoutPaneID(b.PaneID) {
 				popoutPaneID = b.PaneID
-			} else if a.RenderPopout != nil {
-				popoutPaneID = a.RenderPopout.EnsurePane().ID
+			} else {
+				popoutPaneID = state.WindowPopoutPaneID(c)
 			}
 			fromPopout := popoutPaneID != ""
 			if len(ref.Choices) > 1 {
@@ -301,10 +301,7 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 			if title == "" {
 				title = info.Title
 			}
-			a.Bus.OpenMarkdownImageLightbox(b.Cwd, b.MsgID, info.URL, title)
-			if a.Lightbox != nil && a.IsPopoutPaneID(b.PaneID) {
-				a.Lightbox.PaneID = b.PaneID
-			}
+			a.host.OpenMarkdownImageLightbox(b.SessionID, b.PaneID, b.Cwd, b.MsgID, info.URL, title)
 		}
 		opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
 			switch d.Block(i).Kind {

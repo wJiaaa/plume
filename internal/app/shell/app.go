@@ -4,17 +4,44 @@ package shell
 import (
 	"context"
 	"log"
-	"plume/internal/app/state"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	chatcomposer "plume/internal/app/chat/composer"
+	chatfilelink "plume/internal/app/chat/filelink"
+	chatmd "plume/internal/app/chat/markdown"
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	chatrun "plume/internal/app/chat/running"
+	chattools "plume/internal/app/chat/tools"
+	chattranscript "plume/internal/app/chat/transcript"
+	deskbridge "plume/internal/app/desktop/bridge"
+	deskoverlays "plume/internal/app/desktop/overlays"
 	deskupdater "plume/internal/app/desktop/updater"
+	deskwin "plume/internal/app/desktop/windows"
+	panelfiles "plume/internal/app/panel/files"
+	panelframe "plume/internal/app/panel/frame"
+	panelgit "plume/internal/app/panel/git"
+	panelplan "plume/internal/app/panel/plan"
+	panelpreview "plume/internal/app/panel/preview"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
+	panelterminal "plume/internal/app/panel/terminal"
+	setappearance "plume/internal/app/settings/appearance"
+	setdialog "plume/internal/app/settings/dialog"
+	setmodels "plume/internal/app/settings/models"
+	setproviders "plume/internal/app/settings/providers"
+	setstorage "plume/internal/app/settings/storage"
+	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/sessionctl"
+	"plume/internal/app/shell/turnctl"
+	"plume/internal/app/shell/turnhost"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarrail "plume/internal/app/sidebar/rail"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/anthropic"
@@ -22,35 +49,91 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/skinstudio"
-	"plume/internal/core/workspace/filechanges"
-	"plume/internal/core/workspace/sandbox"
-	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
-	"plume/internal/infra/storage/prefs"
 	"plume/internal/ui/engines/pluginsurface"
-
-	deskwin "plume/internal/app/desktop/windows"
-	panelskinstudio "plume/internal/app/panel/skinstudio"
-	setproviders "plume/internal/app/settings/providers"
-	shellbuiltin "plume/internal/app/shell/builtin"
-	"plume/internal/app/shell/turnhost"
-
-	sidebarproj "plume/internal/app/sidebar/projects"
-	sidebarsess "plume/internal/app/sidebar/sessions"
 )
 
-// app 值嵌入共享状态内核 state.App，零值安全且可直接把 &a.App 传入任意垂直原子业务包。
-type app struct {
-	state.App
+type panelHosts struct {
+	files      panelfiles.Host
+	preview    panelpreview.Host
+	git        panelgit.Host
+	plan       panelplan.Host
+	terminal   panelterminal.Host
+	skinstudio panelskinstudio.Host
+	frame      panelframe.Host
 }
 
-// newApp 给出停在新对话上的 app，并启动后台顺序写盘。store 为 nil 时只能看不能用，原因在 errorText。
+type settingsHosts struct {
+	providers  setproviders.Host
+	models     setmodels.Host
+	appearance setappearance.Host
+	storage    setstorage.Host
+	dialog     setdialog.Host
+}
+
+type sidebarHosts struct {
+	projects sidebarproj.Host
+	sessions sidebarsess.Host
+	rail     sidebarrail.Host
+}
+
+type desktopHosts struct {
+	bridge   deskbridge.Host
+	overlays deskoverlays.Host
+	windows  deskwin.Host
+}
+
+type chatHosts struct {
+	filelink   chatfilelink.Host
+	modelmenu  chatmodelmenu.Host
+	markdown   chatmd.Host
+	cards      chattranscript.CardsHost
+	tools      chattools.Host
+	running    chatrun.Host
+	composer   chatcomposer.Host
+	transcript chattranscript.Host
+}
+
+// app 值嵌入共享状态内核 state.App，并组合无窗口依赖的会话控制器 sessions 与轮次控制器 turns。
+type app struct {
+	state.App
+	sessions        *sessionctl.Controller
+	turns           *turnctl.Controller
+	overlayBuilders deskoverlays.OverlayBuilders
+	settings        settingsHosts
+	panels          panelHosts
+	sidebar         sidebarHosts
+	desktop         desktopHosts
+	chat            chatHosts
+	turnHost        turnhost.Host
+	builtinHost     shellbuiltin.Host
+}
+
+// newApp 构造停在新对话上的主应用，并一次性建齐并发安全 Runtime、全部协作句柄与串行落盘队列。
 func newApp(dataDir string, store *session.Store, pref state.Preferences, update func(fn func())) *app {
 	pref.SidebarWidth = state.NormalizeSidebarWidth(pref.SidebarWidth)
 	pref.PanelWidth = state.NormalizePanelWidth(pref.PanelWidth)
-	a := &app{App: state.App{
+
+	var a *app
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir:   dataDir,
+		Store:     store,
+		Dispatch:  update,
+		TrashItem: mygo.Shell.TrashItem,
+		OnPrefsWriteErr: func(err error) {
+			message := locales.ErrorPrefsSaveFailed(err.Error())
+			if a != nil && a.RT != nil {
+				a.RT.Dispatch(func() { a.ErrorText = message })
+			}
+		},
+		InitialConfig: state.RuntimeConfig{
+			RetryPolicy: pref.ResolvedRetryPolicy(),
+		},
+	})
+
+	a = &app{App: state.App{
+		RT:          rt,
 		DataDir:     dataDir,
-		Store:       store,
 		NewModel:    anthropicModel,
 		Prefs:       pref,
 		Views:       map[string]*state.SessionView{},
@@ -58,8 +141,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		History:     []string{""},
 		SidebarOpen: true,
 		SessionList: sidebarsess.NewSessionListState(),
-		HostBridgeState: state.HostBridgeState{
-			Update:             update,
+		Host: state.HostBridgeState{
 			ApplyThemeSource:   mygo.Theme.SetSource,
 			Updater:            deskupdater.MygoUpdaterAdapter{},
 			NewPopoutWindow:    deskwin.DefaultPopoutWindowFactory,
@@ -69,27 +151,25 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			ReadClipboardImage: mygo.Clipboard.ReadImage,
 			ReadClipboardFiles: mygo.Clipboard.ReadFiles,
 			WriteClipboardText: mygo.Clipboard.WriteText,
-			ProjectDone:        make(chan struct{}),
-			QueueDBDone:        make(chan struct{}),
 		},
-		WorkspaceUIState: state.WorkspaceUIState{
+		Workspace: state.WorkspaceUIState{
 			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{},
 		},
-		PanelHostState: state.PanelHostState{
+		Panels: state.PanelHostState{
 			NewTerminal:    terminal.New,
 			SessionPanels:  map[string]*state.SessionPanelState{},
 			SessionWindows: map[string]*state.SessionPopoutWindow{},
 		},
-		SettingsUIState: state.SettingsUIState{
+		Settings: state.SettingsUIState{
 			SettingsSection:  state.SecGeneral,
 			ArchivedSelected: map[string]bool{},
 		},
-		ComposerUIState: state.ComposerUIState{
+		Composer: state.ComposerUIState{
 			InputHistoryCursor: -1,
 			Ac:                 state.ComposerAutocompleteState{PendingCursor: -1},
 			SessionUIStore:     map[string]*state.SessionUIEntry{},
 		},
-		OverlayUIState: state.OverlayUIState{
+		Overlays: state.OverlayUIState{
 			ModelMenuPick:    state.RailPickAll,
 			ModelMenuLastPtr: ui.Point{X: -1, Y: -1},
 		},
@@ -98,53 +178,37 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	if pref.PreMagpieModel != "" {
 		a.MagpieFallback.Restore(setproviders.ParseModelRefString(pref.PreMagpieModel))
 	}
-	a.LifeCtx, a.LifeCancel = context.WithCancel(context.Background())
-	a.ProjectWritesCond = sync.NewCond(&a.ProjectWritesMu)
-	a.QueueDBCond = sync.NewCond(&a.QueueDBMu)
-	a.PrefsWriter = prefs.NewWriter(dataDir, func(err error) {
-		message := locales.ErrorPrefsSaveFailed(err.Error())
-		if update != nil {
-			update(func() { a.ErrorText = message })
-		}
+	rt.AlwaysAllow.SetOnChange(func() {
+		rt.Dispatch(func() {})
 	})
-	a.AlwaysAllow = agent.NewAlwaysAllowStore(dataDir)
-	if update != nil {
-		a.AlwaysAllow.SetOnChange(func() {
-			update(func() {})
-		})
-	}
-	a.SyncRetryPolicySnapshot()
-	a.AgentRuntime.PromptPresets = prompt.NewPresetStore(dataDir, mygo.Shell.TrashItem)
-	a.AgentRuntime.ScratchMgr = scratch.NewManager(dataDir)
 	a.AgentRuntime.Workflow.EnsureInit()
-	a.AgentRuntime.Workflow.FileChanges = filechanges.NewManager(dataDir)
-	a.AgentRuntime.EnsureCollabRuntime()
-	a.wireBus()
-	panelskinstudio.InitSkinStudio(&a.App)
+	a.AgentRuntime.Workflow.FileChanges = rt.FileChanges
+	a.sessions = sessionctl.New(&a.App)
+	a.turns = turnctl.New(&a.App, a.sessions)
+	a.wireHosts()
+	panelskinstudio.InitSkinStudio(&a.App, &a.panels.skinstudio)
 	if store != nil {
 		reg := agent.NewRegistry()
 		tools.RegisterBuiltins(reg)
 		skinstudio.RegisterTool(reg, a.SkinStudio.Store)
-		a.Agent = agent.NewWithRegistry(store, reg)
-		a.Agent.SetAlwaysAllowStore(a.AlwaysAllow)
-		a.Agent.SetPresetStore(a.AgentRuntime.PromptPresets)
-		a.Agent.SetScratchManager(a.AgentRuntime.ScratchMgr)
-		a.Agent.SetFileChangesManager(a.AgentRuntime.Workflow.FileChanges)
-		turnhost.InitPhase5Runtime(&a.App, reg, func(sid, payload string) {
-			if a.Update != nil && sid != "" && payload != "" {
-				a.Update(func() {
+		rt.Agent = agent.NewWithRegistry(store, reg)
+		rt.Agent.SetAlwaysAllowStore(rt.AlwaysAllow)
+		rt.Agent.SetPresetStore(rt.PromptPresets)
+		rt.Agent.SetScratchManager(rt.ScratchMgr)
+		rt.Agent.SetFileChangesManager(rt.FileChanges)
+		turnhost.InitPhase5Runtime(&a.App, reg, &a.panels.terminal, func(sid, payload string) {
+			if sid != "" && payload != "" {
+				rt.Dispatch(func() {
 					if v := a.Views[sid]; v != nil && !v.Disposed {
-						a.deliverBackgroundMessageToView(v, payload)
+						a.turns.DeliverBackgroundMessageToView(v, payload)
 					}
 				})
 			}
 		})
-		turnhost.InitPhase6Runtime(&a.App, reg)
-		fcStore := a.AgentRuntime.Workflow.FileChanges.Store
-		lifeCtx := a.LifeCtx
-		a.TurnWG.Add(1)
-		go func() {
-			defer a.TurnWG.Done()
+		turnhost.InitPhase6Runtime(&a.App, &a.turnHost, reg)
+		fcStore := rt.FileChanges.Store
+		lifeCtx := rt.LifeCtx
+		rt.Spawn(func() {
 			if lifeCtx != nil && lifeCtx.Err() != nil {
 				return
 			}
@@ -159,23 +223,18 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 				}
 			}
 			_ = fcStore.Prune(alive)
-			turnhost.PruneOrphanDiagnostics(&a.App, alive)
-		}()
-	}
-	go sidebarproj.WriteProjectsInOrder(&a.App)
-	go a.runQueueDBLoop()
-	if update != nil {
-		go sandbox.PrimeLoginEnv(false)
+			turnhost.PruneOrphanDiagnostics(rt, alive)
+		})
 	}
 	return a
 }
 
-// close 幂等回收全部运行中会话、更新任务、面板终端及后台写盘协程，有界等待在途落盘后再返回。
+// close 幂等回收全部运行中会话、更新任务、OAuth 流程、面板终端及后台串行写盘队列。
 func (a *app) close() {
-	a.CloseOnce.Do(func() {
-		if a.LifeCancel != nil {
-			a.LifeCancel()
-		}
+	if a == nil || a.RT == nil {
+		return
+	}
+	a.RT.Close(2*time.Second, func() {
 		for _, view := range a.Views {
 			if view != nil && view.Cancel != nil {
 				view.Cancel()
@@ -184,36 +243,22 @@ func (a *app) close() {
 		if a.Draft != nil && a.Draft.Cancel != nil {
 			a.Draft.Cancel()
 		}
-		if a.Upd.Cancel != nil {
-			a.Upd.Cancel()
+		if a.Host.Upd.Cancel != nil {
+			a.Host.Upd.Cancel()
 		}
+		a.AgentRuntime.ExtensionsHub.CancelAllOAuth()
 		a.SessionList.HoverCard.CancelLoad()
-		// 有界等待已取消的在途对话完成最后一次落盘，避免随后的 store.Close() 截断中断内容。
-		turnsDone := make(chan struct{})
-		go func() {
-			a.TurnWG.Wait()
-			close(turnsDone)
-		}()
-		select {
-		case <-turnsDone:
-		case <-time.After(2 * time.Second):
-		}
-		if a.AgentRuntime.Plugins != nil {
+	}, func() {
+		if a.RT.Plugins != nil {
 			shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
 			if err := shellbuiltin.Shutdown(shutCtx, &a.App); err != nil {
 				log.Printf("builtin plugins shutdown warning: %v", err)
 			}
 			shutCancel()
 		}
-		deskwin.CloseAllSessionTerminals(&a.App)
-		if a.AgentRuntime.CollabHub != nil {
-			a.AgentRuntime.CollabHub.Close()
-		}
+		deskwin.CloseAllSessionTerminals(&a.App, &a.desktop.windows)
 		turnhost.ClosePhase5Runtime(&a.App)
 		turnhost.ClosePhase6Runtime(&a.App)
-		a.closeQueueDBWriter()
-		a.PrefsWriter.Close()
-		sidebarproj.CloseProjectWriter(&a.App)
 	})
 }
 

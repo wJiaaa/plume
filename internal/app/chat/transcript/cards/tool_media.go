@@ -53,7 +53,7 @@ type toolMediaImage struct {
 }
 
 // BuildToolMediaStripForGroup 按工具组内调用 ID 精确匹配关联消息的 ToolImages，并渲染缩略图与 MCP 文档预览卡。
-func BuildToolMediaStripForGroup(a *state.App, c *ui.Context, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, p theme.Palette) {
+func BuildToolMediaStripForGroup(a *state.App, h *Host, c *ui.Context, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, p theme.Palette) {
 	var msgImages []llm.Content
 	if view != nil && len(members) > 0 {
 		callIDs := map[string]bool{}
@@ -80,14 +80,15 @@ func BuildToolMediaStripForGroup(a *state.App, c *ui.Context, view *state.Sessio
 			}
 		}
 	}
-	BuildToolMediaStrip(a, c, cp, sid, groupKey, members, msgImages, p)
+	BuildToolMediaStrip(a, h, c, cp, sid, groupKey, members, msgImages, p)
 }
 
 // BuildToolMediaStrip 在工具组下方渲染工具结果图片缩略图与 MCP 嵌入文档预览卡；无媒体/文档时零开销返回。
-func BuildToolMediaStrip(a *state.App, c *ui.Context, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, msgImages []llm.Content, p theme.Palette) {
+func BuildToolMediaStrip(a *state.App, h *Host, c *ui.Context, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, msgImages []llm.Content, p theme.Palette) {
 	if a == nil || c == nil {
 		return
 	}
+	host := h.orEmpty()
 	images, docs := collectToolMediaItems(members, msgImages)
 	if len(images) == 0 && len(docs) == 0 {
 		return
@@ -103,10 +104,10 @@ func BuildToolMediaStrip(a *state.App, c *ui.Context, cp *state.ChatPane, sid, g
 
 	ui.Column(c.Key(keyPrefix)).FillWidth().Padding(6, 0, 0, 0).Gap(6).Children(func() {
 		if len(images) > 0 {
-			buildToolImageThumbRow(a, c, paneID, keyPrefix, images, p)
+			buildToolImageThumbRow(a, host, c, paneID, keyPrefix, images, p)
 		}
 		if len(docs) > 0 {
-			buildToolDocumentCards(a, c, cp, sid, keyPrefix, docs, p)
+			buildToolDocumentCards(a, host, c, cp, sid, keyPrefix, docs, p)
 		}
 	})
 }
@@ -173,10 +174,10 @@ func collectToolMediaItems(members []state.ToolGroupMember, msgImages []llm.Cont
 	return images, docs
 }
 
-func buildToolImageThumbRow(a *state.App, c *ui.Context, paneID, keyPrefix string, images []toolMediaImage, p theme.Palette) {
+func buildToolImageThumbRow(a *state.App, h *Host, c *ui.Context, paneID, keyPrefix string, images []toolMediaImage, p theme.Palette) {
 	lbImages := make([]state.LightboxImage, len(images))
 	for i, img := range images {
-		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path}
+		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path, Data: img.Data}
 	}
 	ui.Row(c.Key(keyPrefix + "-imgs")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 		for idx, item := range images {
@@ -188,7 +189,7 @@ func buildToolImageThumbRow(a *state.App, c *ui.Context, paneID, keyPrefix strin
 			if tile.Hovered() {
 				tile.Border(1, p.LineFloat).Opacity(0.92)
 			}
-			src := resolveToolMediaImageSource(a, tile, img)
+			src := resolveToolMediaImageSource(h, tile, img)
 			tile.Children(func() {
 				if src != nil {
 					ui.Image(c, src).Fill().Fit(ui.Cover)
@@ -197,7 +198,7 @@ func buildToolImageThumbRow(a *state.App, c *ui.Context, paneID, keyPrefix strin
 				}
 			})
 			tile.OnClick(func() {
-				if img.Path != "" {
+				if img.Path != "" || img.Data != "" {
 					a.OpenImageLightboxFor(paneID, lbImages, imgIdx)
 				}
 			})
@@ -205,9 +206,9 @@ func buildToolImageThumbRow(a *state.App, c *ui.Context, paneID, keyPrefix strin
 	})
 }
 
-func resolveToolMediaImageSource(a *state.App, el ui.Element, img toolMediaImage) ui.ImageSource {
-	if img.Path != "" && !filepath.IsAbs(img.Path) && a.Bus.MediaThumbBitmapState != nil {
-		if bmp, _ := a.Bus.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax); bmp != nil {
+func resolveToolMediaImageSource(h *Host, el ui.Element, img toolMediaImage) ui.ImageSource {
+	if img.Path != "" && !filepath.IsAbs(img.Path) && h.MediaThumbBitmapState != nil {
+		if bmp, _ := h.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax); bmp != nil {
 			return bmp
 		}
 	}
@@ -248,8 +249,8 @@ func resolveToolMediaImageSource(a *state.App, el ui.Element, img toolMediaImage
 	return nil
 }
 
-func buildToolDocumentCards(a *state.App, c *ui.Context, cp *state.ChatPane, sid, keyPrefix string, docs []mcpDocumentItem, p theme.Palette) {
-	popoutPane := activePopoutPane(a)
+func buildToolDocumentCards(a *state.App, h *Host, c *ui.Context, cp *state.ChatPane, sid, keyPrefix string, docs []mcpDocumentItem, p theme.Palette) {
+	popoutPane := activePopoutPane(c)
 	if popoutPane == nil && cp != nil && cp.IsPopout() {
 		popoutPane = cp
 	}
@@ -285,8 +286,8 @@ func buildToolDocumentCards(a *state.App, c *ui.Context, cp *state.ChatPane, sid
 							a.PushToast(ui.Toast{Title: "文档快照不可用", Type: "warning"})
 							return
 						}
-						if a.Bus.OpenFilePreview != nil {
-							a.Bus.OpenFilePreview(c, docPath)
+						if h.OpenFilePreview != nil {
+							h.OpenFilePreview(c, docPath)
 							focusMainFromPopoutPane(a, popoutPane)
 						}
 					},

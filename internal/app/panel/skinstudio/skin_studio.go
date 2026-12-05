@@ -32,8 +32,8 @@ func (a *view) initSkinStudio() {
 			a.SkinStudio.OverrideRev++
 			a.commitSkinStudioView(latest, true)
 		}
-		if a.Update != nil {
-			a.Update(apply)
+		if a.RT.HasDispatch() {
+			a.RT.Dispatch(apply)
 			return
 		}
 		apply()
@@ -56,8 +56,8 @@ func (a *view) desiredNativeThemeSource() mygo.ThemeSource {
 }
 
 func (a *view) syncNativeAppearance() {
-	if a.ApplyThemeSource != nil {
-		a.ApplyThemeSource(a.desiredNativeThemeSource())
+	if a.Host.ApplyThemeSource != nil {
+		a.Host.ApplyThemeSource(a.desiredNativeThemeSource())
 	}
 }
 
@@ -69,7 +69,9 @@ func (a *view) commitSkinStudioView(view skinstudio.View, syncAppearance bool) {
 	if syncAppearance && a.desiredNativeThemeSource() != prevSrc {
 		a.syncNativeAppearance()
 	}
-	a.Bus.NotifyPopoutWindows()
+	if a.host != nil && a.host.NotifyPopoutWindows != nil {
+		a.host.NotifyPopoutWindows()
+	}
 }
 
 func (a *view) syncSkinStudioSnapshot() {
@@ -102,7 +104,9 @@ func (a *view) reloadSkinStudio() {
 	if a.desiredNativeThemeSource() != prevSrc {
 		a.syncNativeAppearance()
 	}
-	a.Bus.NotifyPopoutWindows()
+	if a.host != nil && a.host.NotifyPopoutWindows != nil {
+		a.host.NotifyPopoutWindows()
+	}
 }
 
 func (a *view) activeStudioSkin() (skinstudio.StudioSkin, bool) {
@@ -129,7 +133,7 @@ func (a *view) activeSkinOverride() *theme.SkinOverride {
 }
 
 func (a *view) resolvedThemePalette(c *ui.Context) theme.Palette {
-	dark := a.Bus.ResolvedDarkTarget(c)
+	dark := a.host.ResolvedDarkTarget(c)
 	return kit.AnimatedPlumePaletteWithSkinAndColors(
 		c, dark, a.Prefs.ResolvedAccentColorFor(dark),
 		a.Prefs.ContrastValueFor(dark),
@@ -143,7 +147,7 @@ func (a *view) effectiveDarkTarget(c *ui.Context) bool {
 	if skin, ok := a.activeStudioSkin(); ok {
 		return skin.Base == "dark"
 	}
-	return a.Bus.ResolvedDarkTarget(c)
+	return a.host.ResolvedDarkTarget(c)
 }
 
 func (a *view) hasSkinStudioDialog() bool {
@@ -175,7 +179,7 @@ func (a *view) chooseSkinStudioSystemTheme(source mygo.ThemeSource) {
 			return
 		}
 	}
-	a.Bus.SetThemeSource(source)
+	a.host.SetThemeSource(source)
 }
 
 func (a *view) saveCurrentSkinStudio(name string) bool {
@@ -240,7 +244,7 @@ func (a *view) copySkinStudioJSON(m locales.Messages, skin skinstudio.StudioSkin
 		a.PushToast(ui.Toast{Title: m.SkinStudioCopyFailed(), Type: "error"})
 		return
 	}
-	writer := a.WriteClipboardText
+	writer := a.Host.WriteClipboardText
 	if writer == nil {
 		writer = mygo.Clipboard.WriteText
 	}
@@ -249,15 +253,15 @@ func (a *view) copySkinStudioJSON(m locales.Messages, skin skinstudio.StudioSkin
 }
 
 func (a *view) draftAISkinDesign(c *ui.Context, m locales.Messages) {
-	if cur := strings.TrimSpace(a.Input); cur == "" {
-		a.Input = aiSkinDesignPrompt
+	if cur := strings.TrimSpace(a.Composer.Input); cur == "" {
+		a.Composer.Input = aiSkinDesignPrompt
 	} else {
-		a.Input = cur + "\n\n" + aiSkinDesignPrompt
+		a.Composer.Input = cur + "\n\n" + aiSkinDesignPrompt
 	}
-	a.PendingDraft = a.Input
-	a.PendingDraftSet = true
-	a.PendingFocusEnd = true
-	a.PendingFocus = true
+	a.Composer.PendingDraft = a.Composer.Input
+	a.Composer.PendingDraftSet = true
+	a.Composer.PendingFocusEnd = true
+	a.Composer.PendingFocus = true
 	a.PushToast(ui.Toast{Title: m.SkinStudioAiReady(), Type: "success"})
 	if c != nil {
 		c.Invalidate()

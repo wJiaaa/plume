@@ -20,16 +20,8 @@ func (a *view) ensureWorkspaceFilesLoaded() {
 func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	ac := pc.ac
 	var roots []string
-	if pc.isLegacy && a.Bus.CurrentScope != nil {
-		scope := a.Bus.CurrentScope()
-		if scope.CWD != "" {
-			roots = append(roots, scope.CWD)
-		}
-		for _, extra := range scope.ExtraRoots {
-			if extra != "" && !slices.Contains(roots, extra) {
-				roots = append(roots, extra)
-			}
-		}
+	if pc.isLegacy && a.host.CurrentScopeRoots != nil {
+		roots = a.host.CurrentScopeRoots()
 	} else {
 		if pc.cwd != "" {
 			roots = append(roots, pc.cwd)
@@ -59,7 +51,7 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	if ac.FileCacheLoading && ac.FileCacheKey == key {
 		return
 	}
-	update := a.Update
+	update := a.RT.DispatchFn()
 	if update == nil {
 		return
 	}
@@ -67,6 +59,7 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 	ac.FileCacheLoading = true
 	ac.FileCacheGen++
 	gen := ac.FileCacheGen
+	notify := a.host.NotifyPopoutWindows
 	go func() {
 		entries := scanWorkspaceEntries(roots, acMaxFiles)
 		update(func() {
@@ -78,8 +71,8 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 			ac.Files = entries
 			ac.FileCacheGen++
 			ac.CachedItemsValid = false
-			if len(a.SessionWindows) > 0 && a.Bus.NotifyPopoutWindows != nil {
-				a.Bus.NotifyPopoutWindows()
+			if len(a.Panels.SessionWindows) > 0 && notify != nil {
+				notify()
 			}
 		})
 	}()
@@ -161,7 +154,7 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 			return
 		}
 	}
-	update := a.Update
+	update := a.RT.DispatchFn()
 	if update == nil {
 		return
 	}
@@ -172,6 +165,7 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 	dataDir := a.DataDir
 	sid := pc.sid
 	skillMgr := a.skillManager()
+	notify := a.host.NotifyPopoutWindows
 	go func() {
 		cmds := discoverLocalCommands(cwd, dataDir)
 		skills := discoverManagedSkills(skillMgr, cwd, dataDir)
@@ -185,8 +179,8 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 			ac.Skills = skills
 			ac.ExtCacheGen++
 			ac.CachedItemsValid = false
-			if len(a.SessionWindows) > 0 && a.Bus.NotifyPopoutWindows != nil {
-				a.Bus.NotifyPopoutWindows()
+			if len(a.Panels.SessionWindows) > 0 && notify != nil {
+				notify()
 			}
 		})
 	}()

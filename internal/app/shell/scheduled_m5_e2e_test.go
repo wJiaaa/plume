@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	deskoverlays "plume/internal/app/desktop/overlays"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	scheduledplugin "plume/internal/app/shell/builtin/scheduled"
 	"plume/internal/app/state"
@@ -49,7 +50,7 @@ func railRectHasDangerDot(img interface{ RGBAAt(x, y int) color.RGBA }, rect ui.
 
 func lookupScheduledPlugin(t *testing.T, a *state.App) *scheduledplugin.Plugin {
 	t.Helper()
-	raw, ok := a.AgentRuntime.Plugins.Plugin(scheduleddomain.PluginID)
+	raw, ok := a.RT.Plugins.Plugin(scheduleddomain.PluginID)
 	if !ok {
 		t.Fatalf("注册表缺少 %s", scheduleddomain.PluginID)
 	}
@@ -63,7 +64,7 @@ func lookupScheduledPlugin(t *testing.T, a *state.App) *scheduledplugin.Plugin {
 func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
-	reg := h.app.AgentRuntime.Plugins
+	reg := h.app.RT.Plugins
 	plg := lookupScheduledPlugin(t, &h.app.App)
 
 	// 1. 校验 7 大内置插件全部注册激活并在「设置 › 插件」页渲染呈现。
@@ -80,8 +81,8 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	if len(cat) != 7 {
 		t.Fatalf("期望 7 个内置插件，实际=%d (%+v)", len(cat), cat)
 	}
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = state.SecPlugins
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecPlugins
 	h.settle()
 	for _, item := range cat {
 		if !reg.IsEnabled(item.ID) {
@@ -96,7 +97,7 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 			t.Fatalf("缺少内置插件 %s", id)
 		}
 	}
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 
 	// 打开一条主聊天会话作为对照基准。
@@ -104,14 +105,14 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	mainSess := seedTestSession(t, h, "主聊天基线", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "主聊天唯一标识文本"}}, Timestamp: now - 1000},
 	})
-	h.app.openSession(mainSess.ID)
+	h.app.sessions.OpenSession(mainSess.ID)
 	waitSessionLoaded(t, h, mainSess.ID)
 
-	// 拦截 Bus.StartTurn 记录触发参数与会话 ID，避免真实网络/流式依赖。
+	// 拦截 builtinHost.StartTurn 记录触发参数与会话 ID，避免真实网络/流式依赖。
 	var turnMu sync.Mutex
 	var launchedSID string
 	var launchedPrompt string
-	h.app.Bus.StartTurn = func(view *state.SessionView, text string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+	h.app.builtinHost.StartTurn = func(view *state.SessionView, text string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
 		turnMu.Lock()
 		launchedSID = view.Id
 		launchedPrompt = text
@@ -132,8 +133,8 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 		t.Fatalf("点击活动栏「定时任务」失败: %v", err)
 	}
 	h.settle()
-	if h.app.ActivePluginRailPage != scheduleddomain.RailPageID {
-		t.Fatalf("进入定时任务页后 ActivePluginRailPage 应为 %q，实际=%q", scheduleddomain.RailPageID, h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID {
+		t.Fatalf("进入定时任务页后 ActivePluginRailPage 应为 %q，实际=%q", scheduleddomain.RailPageID, h.app.Overlays.ActivePluginRailPage)
 	}
 	if !h.tester.HasText("还没有定时任务") || h.tester.HasText("主聊天唯一标识文本") {
 		t.Fatalf("定时任务独立页应全屏呈现并隐藏主聊天正文，texts=%q", h.tester.Texts())
@@ -188,7 +189,7 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	if !found || sum.IsChild() {
 		t.Fatalf("定时任务应创建顶层会话：found=%v sum=%+v", found, sum)
 	}
-	cause, hasCause := h.app.AgentRuntime.TurnCauses.Current(sid)
+	cause, hasCause := h.app.RT.TurnCauses.Current(sid)
 	if !hasCause || cause.By != delivery.CauseRuntime || cause.PluginID != scheduleddomain.PluginID {
 		t.Fatalf("定时任务会话应标记 CauseRuntime：has=%v cause=%+v", hasCause, cause)
 	}
@@ -196,19 +197,19 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	// 4. 按 Esc 退出定时任务页回到主聊天，再打开定时任务页后经 openSession 返回聊天。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.ActivePluginRailPage != "" || !h.tester.HasText("主聊天唯一标识文本") {
-		t.Fatalf("按 Esc 应退出定时任务页并回到主聊天：page=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "" || !h.tester.HasText("主聊天唯一标识文本") {
+		t.Fatalf("按 Esc 应退出定时任务页并回到主聊天：page=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 
 	h.app.OpenPluginRailPage(scheduleddomain.RailPageID)
 	h.settle()
-	if h.app.ActivePluginRailPage != scheduleddomain.RailPageID {
-		t.Fatalf("OpenPluginRailPage 应重新打开定时任务页，got=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID {
+		t.Fatalf("OpenPluginRailPage 应重新打开定时任务页，got=%q", h.app.Overlays.ActivePluginRailPage)
 	}
-	h.app.openSession(mainSess.ID)
+	h.app.sessions.OpenSession(mainSess.ID)
 	h.settle()
-	if h.app.ActivePluginRailPage != "" || !h.tester.HasText("主聊天唯一标识文本") {
-		t.Fatalf("openSession 应自动退出定时任务页并回到聊天：page=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "" || !h.tester.HasText("主聊天唯一标识文本") {
+		t.Fatalf("openSession 应自动退出定时任务页并回到聊天：page=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 
 	// 5. 模拟该定时任务会话失败：校验活动栏红点徽标、主输入框上方 ScheduledAlert 与通知菜单聚合。
@@ -232,15 +233,15 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	}
 
 	// 打开活动栏通知菜单，确认聚合了该失败条目。
-	if unread := h.app.Bus.UnreadNotificationCount(); unread < 1 {
+	if unread := deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays); unread < 1 {
 		t.Fatalf("UnreadNotificationCount 应计入定时任务未看失败，实际=%d", unread)
 	}
-	h.app.NotifyMenuOpen = true
+	h.app.Overlays.NotifyMenuOpen = true
 	h.settle()
 	if !h.tester.HasText("定时任务失败") || !h.tester.HasText("构建健康巡检") {
 		t.Fatalf("通知菜单应聚合定时任务失败条目，texts=%q", h.tester.Texts())
 	}
-	h.app.NotifyMenuOpen = false
+	h.app.Overlays.NotifyMenuOpen = false
 	h.settle()
 }
 
@@ -252,21 +253,21 @@ func TestScheduledM5HotDisableAutoExitAndDualThemes(t *testing.T) {
 	s1 := seedTestSession(t, h, "暗色回归会话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "回退聊天内容标"}}, Timestamp: now - 1000},
 	})
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 
 	// 打开定时任务独立页并验证亮暗双主题渲染零 panic。
 	h.app.OpenPluginRailPage(scheduleddomain.RailPageID)
 	h.settle()
-	if h.app.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("新建定时任务") {
-		t.Fatalf("前置应打开定时任务独立页：page=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("新建定时任务") {
+		t.Fatalf("前置应打开定时任务独立页：page=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 
 	h.app.Prefs.Theme = "dark"
 	h.tester.SetDark(true)
 	h.settle()
-	if h.app.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("新建定时任务") {
-		t.Fatalf("暗色主题下定时任务独立页应保持稳定渲染：page=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("新建定时任务") {
+		t.Fatalf("暗色主题下定时任务独立页应保持稳定渲染：page=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 
 	// 热停用 plume.scheduled：调度器必须停止，主舞台自动退出独立页回退聊天，活动栏入口立即消失。
@@ -274,7 +275,7 @@ func TestScheduledM5HotDisableAutoExitAndDualThemes(t *testing.T) {
 	if oldSched == nil || !oldSched.IsRunning() {
 		t.Fatal("热停用前定时任务调度器应处于运行中")
 	}
-	if err := shellbuiltin.SetPluginEnabled(&h.app.App, scheduleddomain.PluginID, false); err != nil {
+	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, scheduleddomain.PluginID, false); err != nil {
 		t.Fatalf("热停用 %s 失败: %v", scheduleddomain.PluginID, err)
 	}
 	h.settle()
@@ -282,8 +283,8 @@ func TestScheduledM5HotDisableAutoExitAndDualThemes(t *testing.T) {
 	if plg.Scheduler() != nil || oldSched.IsRunning() {
 		t.Fatal("热停用 plume.scheduled 必须停止后台调度器")
 	}
-	if h.app.ActivePluginRailPage != "" {
-		t.Fatalf("热停用后应自动清零 ActivePluginRailPage，实际=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "" {
+		t.Fatalf("热停用后应自动清零 ActivePluginRailPage，实际=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 	if _, found := h.tester.Find("定时任务"); found {
 		t.Fatal("热停用后活动栏「定时任务」入口应立即消失")
@@ -293,7 +294,7 @@ func TestScheduledM5HotDisableAutoExitAndDualThemes(t *testing.T) {
 	}
 
 	// 重新热启用并在浅色主题验证恢复。
-	if err := shellbuiltin.SetPluginEnabled(&h.app.App, scheduleddomain.PluginID, true); err != nil {
+	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, scheduleddomain.PluginID, true); err != nil {
 		t.Fatalf("重新热启用 %s 失败: %v", scheduleddomain.PluginID, err)
 	}
 	h.app.Prefs.Theme = "light"

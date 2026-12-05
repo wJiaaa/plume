@@ -31,7 +31,7 @@ func TestPlanPanelExternalAppDropdownAndCentered896Layout(t *testing.T) {
 			Markdown:  "# 实施计划\n\n第一段说明正文。\n",
 		},
 	}
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func(c *ui.Context) {

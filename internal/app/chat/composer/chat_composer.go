@@ -100,10 +100,10 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 				if colW <= 0 {
 					colW = outer.Bounds().W
 				}
-				cards.BuildInlineTodoCard(a.App, c, view, colW, p)
+				cards.BuildInlineTodoCard(a.App, a.host.Cards, c, view, colW, p)
 			}
-			if reg := a.AgentRuntime.Plugins; reg != nil {
-				reg.BuildComposerAbove(c, p, m, stateplugins.ComposerAboveReq{
+			if a.RT != nil && a.RT.Plugins != nil {
+				a.RT.Plugins.BuildComposerAbove(c, p, m, stateplugins.ComposerAboveReq{
 					PaneID:    pc.cp.ID,
 					SessionID: pc.sid,
 					CWD:       pc.cwd,
@@ -113,14 +113,14 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 				})
 			}
 			if !isChild && !isPopout && a.IsActivePane(pc.cp) {
-				if a.Bus.BuildSetupStatusBar != nil {
-					a.Bus.BuildSetupStatusBar(c, p)
+				if a.host.BuildSetupStatusBar != nil {
+					a.host.BuildSetupStatusBar(c, p)
 				}
-				if a.Bus.BuildComposerExtWidgets != nil {
-					a.Bus.BuildComposerExtWidgets(c, p)
+				if a.host.BuildComposerExtWidgets != nil {
+					a.host.BuildComposerExtWidgets(c, p)
 				}
 			}
-			chattools.BuildApprovalBannerFor(a.App, c, p, pc.cp)
+			chattools.BuildApprovalBannerFor(a.App, a.host.Tools, c, p, pc.cp)
 			if view != nil && len(view.Queue) > 0 {
 				a.buildQueueStripFor(c, view, pc, p)
 			}
@@ -135,11 +135,11 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 					Shadow(0, 20, 25, -5, ui.RGBA(0, 0, 0, 0.05)).
 					Shadow(0, 8, 10, -6, ui.RGBA(0, 0, 0, 0.05)).
 					Children(func() {
-						if !isChild && a.Bus.BuildComposerWorkspaceBar != nil {
-							prev := a.RenderPane
-							a.RenderPane = pc.cp
-							a.Bus.BuildComposerWorkspaceBar(c, p)
-							a.RenderPane = prev
+						if !isChild && a.host.BuildComposerWorkspaceBar != nil {
+							prev := a.Overlays.RenderPane
+							a.Overlays.RenderPane = pc.cp
+							a.host.BuildComposerWorkspaceBar(c, p)
+							a.Overlays.RenderPane = prev
 						}
 
 						card := ui.Column(pc.key(c, "composer-card")).FillWidth().Radius(trayRadius).
@@ -279,7 +279,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 								input.Bind(&pc.cp.Composer.InputHandle)
 							}
 							if !isChild && a.IsActivePane(pc.cp) {
-								a.ComposerFocusedLast = input.Focused()
+								a.Overlays.ComposerFocusedLast = input.Focused()
 							}
 							if input.Focused() {
 								cardFocused = true
@@ -305,7 +305,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 							isBuiltinCmd := kit.IsOfflineExecutableCommand(trimmedInput)
 							hasPayload := trimmedInput != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0
 							popoutReady := !isPopout || (view != nil && !view.Disposed && !view.Truncating)
-							canSend := isBuiltinCmd || (!loading && popoutReady && hasModel && a.Agent != nil && hasPayload)
+							canSend := isBuiltinCmd || (!loading && popoutReady && hasModel && a.RT != nil && a.RT.Agent != nil && hasPayload)
 							submit := func() {
 								a.submitComposerForPane(pc, view, false)
 							}
@@ -369,12 +369,12 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 		a.SessionUIEntryFor(draftKey).Draft = draft
 	} else {
 		delete(a.Drafts, draftKey)
-		if entry := a.SessionUIStore[draftKey]; entry != nil {
+		if entry := a.Composer.SessionUIStore[draftKey]; entry != nil {
 			entry.Draft = state.SessionDraft{}
 		}
 	}
-	if a.CurrentID != "" && a.Bus.PushDraftToSessionWindow != nil {
-		a.Bus.PushDraftToSessionWindow(a.CurrentID, "")
+	if a.CurrentID != "" && a.host.PushDraftToSessionWindow != nil {
+		a.host.PushDraftToSessionWindow(a.CurrentID, "")
 	}
 }
 

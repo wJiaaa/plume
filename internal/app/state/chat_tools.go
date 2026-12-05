@@ -249,26 +249,27 @@ func ExtractStreamedJSONString(partial, key string) string {
 
 // ContextUsageInfo 描述当前会话最近一次回复的上下文窗口占比、各项 Token 读数与多色分段明细。
 type ContextUsageInfo struct {
-	UsedTokens  int
-	WindowTotal int
-	Ratio       float64
-	Measured    bool
-	Input       int
-	Output      int
-	CacheRead   int
-	CacheWrite  int
-	Segments    []ContextSegment
-	MemoryFiles []session.MemoryFileToken
+	UsedTokens      int
+	WindowTotal     int
+	Ratio           float64
+	Measured        bool
+	CompactionCount int
+	Input           int
+	Output          int
+	CacheRead       int
+	CacheWrite      int
+	Segments        []ContextSegment
+	MemoryFiles     []session.MemoryFileToken
 }
 
 // DismissApprovalsForSession 同步清除指定会话在主窗队列中的全部待审批/问答/计划请求并唤醒阻塞通道，
 // 防止删除或弃置会话后底栏残留幽灵确认横幅或泄漏后台等待协程。
 func (a *App) DismissApprovalsForSession(sessionID string) {
-	if a == nil || sessionID == "" || len(a.Approvals) == 0 {
+	if a == nil || sessionID == "" || len(a.Overlays.Approvals) == 0 {
 		return
 	}
-	kept := a.Approvals[:0]
-	for _, pa := range a.Approvals {
+	kept := a.Overlays.Approvals[:0]
+	for _, pa := range a.Overlays.Approvals {
 		if pa != nil && pa.Req.SessionID == sessionID {
 			pa.SettleOnce.Do(func() { pa.Answering = true })
 			if pa.RespCh != nil {
@@ -283,12 +284,12 @@ func (a *App) DismissApprovalsForSession(sessionID string) {
 				default:
 				}
 			}
-			if a.CollapsedApprovalID == pa.Req.ID {
-				a.CollapsedApprovalID = ""
+			if a.Overlays.CollapsedApprovalID == pa.Req.ID {
+				a.Overlays.CollapsedApprovalID = ""
 			}
 			continue
 		}
 		kept = append(kept, pa)
 	}
-	a.Approvals = kept
+	a.Overlays.Approvals = kept
 }

@@ -40,7 +40,7 @@ func (a *view) buildPanePanelBody(
 
 	shell := ui.Column(c.Key(keyPrefix + "panel-shell")).Background(p.Shell).Clip().Bind(&st.PanelHandle)
 	if focused {
-		shell.Bind(&a.PanelHandle)
+		shell.Bind(&a.Panels.PanelHandle)
 	}
 	switch g.Arrangement {
 	case ArrangeSingle:
@@ -52,7 +52,7 @@ func (a *view) buildPanePanelBody(
 	}
 	st.PanelRect = shell.Bounds()
 	if focused {
-		a.PanelRect = st.PanelRect
+		a.Panels.PanelRect = st.PanelRect
 	}
 
 	showInlineHeader := g.Arrangement == ArrangeColumn || inCardHeader

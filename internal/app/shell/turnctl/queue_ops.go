@@ -1,0 +1,213 @@
+// queue_ops.go 负责会话待发送队列的插话入队、普通入队、置顶、移除、重编、上下移动、提升与立刻发送。
+package turnctl
+
+import (
+	"context"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskmedia "plume/internal/app/desktop/media"
+	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/app/state"
+	"plume/internal/core/agent/delivery"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+)
+
+// EnqueueSteeredToView 将消息作为步骤边界插话项插入队首插话段并同步到 DeliveryBus 与 SQLite。
+func (t *Controller) EnqueueSteeredToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
+	a := t.App
+	item := sessionops.NewQueueItem(text, images, fileRefs...)
+	item.Steered = true
+	view.Queue = delivery.InsertSteeredInSlice(view.Queue, item)
+	if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
+		a.RT.Agent.DeliveryBus().PushSteered(view.Id, item)
+	}
+	t.PersistQueueItem(view, item, 0)
+	t.NotifyQueueChanged()
+}
+
+// EnqueueToView 将消息追加到会话待发队列末尾并异步写盘。
+func (t *Controller) EnqueueToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
+	item := sessionops.NewQueueItem(text, images, fileRefs...)
+	view.Queue = append(view.Queue, item)
+	t.PersistQueueItem(view, item, 0)
+	t.NotifyQueueChanged()
+}
+
+// PrependToQueue 在维护 [0, steeredCount) 全为 Steered 不变量的前提下将队列项放回最前可用位置。
+func (t *Controller) PrependToQueue(view *state.SessionView, item session.QueueItem) {
+	a := t.App
+	if view == nil {
+		return
+	}
+	if item.ID == "" {
+		steered := item.Steered
+		item = sessionops.NewQueueItem(item.Text, item.Attachments, item.FileRefs...)
+		item.Steered = steered
+	}
+	if item.Steered {
+		view.Queue = delivery.InsertSteeredInSlice(view.Queue, item)
+		if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
+			a.RT.Agent.DeliveryBus().PushSteered(view.Id, item)
+		}
+		t.PersistQueueItem(view, item, 0)
+		t.NotifyQueueChanged()
+		return
+	}
+	steeredCount := 0
+	for steeredCount < len(view.Queue) && view.Queue[steeredCount].Steered {
+		steeredCount++
+	}
+	next := make([]session.QueueItem, 0, len(view.Queue)+1)
+	next = append(next, view.Queue[:steeredCount]...)
+	next = append(next, item)
+	next = append(next, view.Queue[steeredCount:]...)
+	view.Queue = next
+	t.PersistQueueItem(view, item, len(view.Queue)-1-steeredCount)
+	t.NotifyQueueChanged()
+}
+
+// TakeQueueItem 从队列中弹出指定项并同步删除 DeliveryBus 与数据库记录。
+func (t *Controller) TakeQueueItem(view *state.SessionView, itemID string) (session.QueueItem, bool) {
+	a := t.App
+	for i := range view.Queue {
+		if view.Queue[i].ID == itemID {
+			picked := view.Queue[i]
+			view.Queue = append(view.Queue[:i], view.Queue[i+1:]...)
+			if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
+				a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, itemID)
+			}
+			t.RemoveQueueItemDB(view.Id, itemID)
+			t.NotifyQueueChanged()
+			return picked, true
+		}
+	}
+	return session.QueueItem{}, false
+}
+
+// RemoveQueueItem 移除指定的待发送队列项。
+func (t *Controller) RemoveQueueItem(view *state.SessionView, itemID string) {
+	t.TakeQueueItem(view, itemID)
+}
+
+// EditQueueItem 将队列项弹出并回填至输入框重新编辑。
+func (t *Controller) EditQueueItem(c *ui.Context, view *state.SessionView, itemID string) {
+	a := t.App
+	picked, ok := t.TakeQueueItem(view, itemID)
+	if !ok {
+		return
+	}
+	draft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(a, &state.ChatMessage{
+		Mine: true, Text: picked.Text, DisplayText: picked.DisplayText, Images: picked.Attachments, FileRefs: picked.FileRefs,
+	})
+	sessionops.RestoreSessionDraft(a, c, view.Id, draft, restoredAtts, true)
+}
+
+// MoveQueueItem 在允许区间内上下移动队列项顺序并持久化。
+func (t *Controller) MoveQueueItem(view *state.SessionView, itemID string, delta int) {
+	a := t.App
+	if delta == 0 || view == nil {
+		return
+	}
+	idx, minIdx, movable := delivery.CanMoveItemInSlice(view.Queue, itemID)
+	if !movable || idx < 0 {
+		return
+	}
+	target := min(max(idx+delta, minIdx), len(view.Queue)-1)
+	if target == idx {
+		return
+	}
+	moved := view.Queue[idx]
+	rest := append(append([]session.QueueItem(nil), view.Queue[:idx]...), view.Queue[idx+1:]...)
+	view.Queue = append(append(append([]session.QueueItem(nil), rest[:target]...), moved), rest[target:]...)
+	if view.Id != "" && a.RT != nil && a.RT.Store != nil {
+		store, update, sid := a.RT.Store, a.RT.DispatchFn(), view.Id
+		t.SubmitQueueDB(func() {
+			if err := store.MoveQueueItem(context.Background(), sid, itemID, delta); err != nil && update != nil {
+				update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
+			}
+		})
+	}
+	t.NotifyQueueChanged()
+}
+
+// PromoteQueueItemToSteer 将普通排队项提升为步骤边界插话；子会话或代管来源仅挪到插话段之后、普通项之前（steered=false）。
+func (t *Controller) PromoteQueueItemToSteer(view *state.SessionView, itemID string) {
+	a := t.App
+	if view == nil || view.Cancel == nil || itemID == "" {
+		return
+	}
+	allowSteer := true
+	for i := range view.Queue {
+		if view.Queue[i].ID == itemID {
+			orig := strings.ToLower(strings.TrimSpace(view.Queue[i].Origin))
+			if (orig != "" && orig != "user") || strings.TrimSpace(view.Queue[i].ChildID) != "" || strings.TrimSpace(view.Queue[i].FromPlugin) != "" {
+				allowSteer = false
+			}
+			break
+		}
+	}
+	next, promoted, ok := delivery.PromoteInSlice(view.Queue, itemID, allowSteer)
+	if !ok {
+		return
+	}
+	view.Queue = next
+	view.ListState.ScrollToEnd()
+	if allowSteer {
+		if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
+			a.RT.Agent.DeliveryBus().PushSteered(view.Id, promoted)
+		}
+		sessionops.MarkHumanSteer(a.RT, view.Id)
+	}
+	if view.Id != "" && a.RT != nil && a.RT.Store != nil {
+		store, update, sid, steer := a.RT.Store, a.RT.DispatchFn(), view.Id, allowSteer
+		t.SubmitQueueDB(func() {
+			if err := store.PromoteQueueItem(context.Background(), sid, itemID, steer); err != nil && update != nil {
+				update(func() { a.PushToast(ui.Toast{Title: locales.AppQueueWriteFailedToast(err.Error()), Type: "error"}) })
+			}
+		})
+	}
+	t.NotifyQueueChanged()
+}
+
+// SendQueueItemNow 立刻发出指定队列项：若当前轮在跑则先出队删库再 Cancel 打断旧轮。
+func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
+	a := t.App
+	if view == nil || view.Loading || view.Truncating || view.Compacting || view.PendingSendNow != nil {
+		return
+	}
+	model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id)
+	if !ok || a.RT == nil || a.RT.Agent == nil {
+		return
+	}
+	idx := -1
+	for i := range view.Queue {
+		if view.Queue[i].ID == itemID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	picked := view.Queue[idx]
+	view.Queue = append(view.Queue[:idx], view.Queue[idx+1:]...)
+	if a.RT.Agent != nil && view.Id != "" {
+		a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, picked.ID)
+	}
+	t.RemoveQueueItemDB(view.Id, picked.ID)
+	if view.Cancel != nil {
+		sessionops.MarkHumanSteer(a.RT, view.Id)
+		cp := picked
+		view.PendingSendNow = &cp
+		view.Cancel()
+	} else {
+		sessionops.MarkHumanTurnStart(a.RT, view.Id)
+		t.StartTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
+	}
+	t.NotifyQueueChanged()
+}

@@ -28,9 +28,9 @@ import (
 var HumanRequestTimeout = 30 * time.Minute
 
 // BuildHumanRequester 构造独立于权限审批的 30 分钟非审批人工请求入口，绕过权限模式、alwaysAllow 与审批钩子。
-func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester {
+func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.HumanRequester {
 	return func(ctx context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
-		if a == nil || a.Update == nil {
+		if a == nil || !a.RT.HasDispatch() {
 			return workflow.HumanResponse{Declined: true}, nil
 		}
 		if req.SessionID == "" {
@@ -59,7 +59,7 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 			}
 		}
 		reqCopy := req
-		a.Update(func() {
+		a.RT.Dispatch(func() {
 			a.AgentRuntime.Workflow.EnsureInit()
 			pa := &state.PendingApproval{
 				Kind: kind,
@@ -76,7 +76,7 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 				PlanPayload: planPayload,
 				ExpiresAt:   expiresAt,
 			}
-			a.Approvals = append(a.Approvals, pa)
+			a.Overlays.Approvals = append(a.Overlays.Approvals, pa)
 			if kind == statewf.RequestKindPlan && planPayload != nil {
 				a.AgentRuntime.Workflow.PlanReviews[reqCopy.ID] = &statewf.PlanReviewState{
 					SessionID: reqCopy.SessionID,
@@ -85,16 +85,16 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 				// 宽窗口下提交计划等批时自动展开/刷新右侧「计划面板」方便阅读与划线留评；
 				// 窄窗口（< 760px）展开面板会盖住计划卡，改为在卡内渲染 Markdown 正文，不自动开板；
 				// 可见性统一走 deskwin.IsSessionVisible，兼容双会话分屏与独立会话窗。
-				if a.Bus.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || deskwin.IsSessionVisible(a, reqCopy.SessionID)) {
-					a.Bus.OpenPlanPanel(nil, reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
+				if h != nil && h.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || deskwin.IsSessionVisible(a, reqCopy.SessionID)) {
+					h.OpenPlanPanel(nil, reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
 				}
 			}
-			if a.NotifyDesktop != nil {
+			if a.Host.NotifyDesktop != nil {
 				title := locales.NotifyDesktopQuestionTitle()
 				if kind == statewf.RequestKindPlan {
 					title = locales.NotifyDesktopPlanTitle()
 				}
-				a.NotifyDesktop(reqCopy.SessionID, title, strings.TrimSpace(reqCopy.Title))
+				a.Host.NotifyDesktop(reqCopy.SessionID, title, strings.TrimSpace(reqCopy.Title))
 			}
 			deskwin.NotifyPopoutWindows(a)
 		})
@@ -115,16 +115,16 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 }
 
 func removePendingHumanRequest(a *state.App, id string) {
-	if a == nil || a.Update == nil {
+	if a == nil || !a.RT.HasDispatch() {
 		return
 	}
-	a.Update(func() {
-		for i, pa := range a.Approvals {
+	a.RT.Dispatch(func() {
+		for i, pa := range a.Overlays.Approvals {
 			if pa.Req.ID == id {
 				pa.SettleOnce.Do(func() { pa.Answering = true })
-				a.Approvals = append(a.Approvals[:i], a.Approvals[i+1:]...)
-				if a.CollapsedApprovalID == id {
-					a.CollapsedApprovalID = ""
+				a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
+				if a.Overlays.CollapsedApprovalID == id {
+					a.Overlays.CollapsedApprovalID = ""
 				}
 				break
 			}
@@ -155,7 +155,7 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 	if a == nil {
 		return
 	}
-	for i, pa := range a.Approvals {
+	for i, pa := range a.Overlays.Approvals {
 		if pa.Req.ID != id {
 			continue
 		}
@@ -167,9 +167,9 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 		if !settled {
 			return
 		}
-		a.Approvals = append(a.Approvals[:i], a.Approvals[i+1:]...)
-		if a.CollapsedApprovalID == id {
-			a.CollapsedApprovalID = ""
+		a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
+		if a.Overlays.CollapsedApprovalID == id {
+			a.Overlays.CollapsedApprovalID = ""
 		}
 		if pa.HumanRespCh != nil {
 			select {
@@ -185,13 +185,14 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 // BuildPlanSessionLauncher 构造「在新会话中执行计划」启动器；任一步失败均返回 error 且绝不在原会话续跑。
 func BuildPlanSessionLauncher(
 	a *state.App,
+	h *Host,
 	startTurn func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment),
 ) workflow.PlanSessionLauncher {
 	return func(ctx context.Context, req workflow.PlanHandoffRequest) (string, error) {
-		if a == nil || a.Store == nil || a.Update == nil || startTurn == nil {
+		if a == nil || a.RT.Store == nil || !a.RT.HasDispatch() || startTurn == nil {
 			return "", fmt.Errorf("plan handoff host unavailable")
 		}
-		src, err := a.Store.Get(ctx, req.SourceSessionID)
+		src, err := a.RT.Store.Get(ctx, req.SourceSessionID)
 		if err != nil {
 			return "", err
 		}
@@ -202,9 +203,9 @@ func BuildPlanSessionLauncher(
 		}
 		toolCallID := strings.TrimSpace(req.ToolCallID)
 		if toolCallID == "" {
-			toolCallID = latestSubmitPlanCallID(ctx, a.Store, src.ID)
+			toolCallID = latestSubmitPlanCallID(ctx, a.RT.Store, src.ID)
 		}
-		created, err := a.Store.CreateWithOptions(ctx, session.CreateOptions{
+		created, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
 			ProjectID:                  src.ProjectID,
 			CWD:                        src.CWD,
 			Title:                      title,
@@ -218,21 +219,22 @@ func BuildPlanSessionLauncher(
 			return "", err
 		}
 		doneCh := make(chan error, 1)
-		var committed atomic.Bool
-		a.Update(func() {
-			// 若回调排队期间 ctx 已取消，绝不插回已删会话或启动幽灵回合。
-			if ctx.Err() != nil {
-				doneCh <- ctx.Err()
+		var handoffState atomic.Int32 // 0=pending, 1=committing, 2=canceled
+		a.RT.Dispatch(func() {
+			// 与后台取消方原子争抢处置权，避免回调排队期间取消后仍注册视图或边启动边删库。
+			if ctx.Err() != nil || !handoffState.CompareAndSwap(0, 1) {
+				if handoffState.CompareAndSwap(0, 2) {
+					doneCh <- ctx.Err()
+				}
 				return
 			}
-			// 解析目标模型：优先完整模型 ID，兼容裸 ModelID，并归一化写回新会话记录。
 			model, ok := resolveHandoffModel(a, chosenModelID)
 			if ok && model.Id != "" && created.Model != model.Id {
 				created.Model = model.Id
-				store, sid, mid, eff := a.Store, created.ID, model.Id, src.ThinkingEffort
-				a.TurnWG.Add(1)
+				store, sid, mid, eff := a.RT.Store, created.ID, model.Id, src.ThinkingEffort
+				doneTurn := a.RT.TrackTurn()
 				go func() {
-					defer a.TurnWG.Done()
+					defer doneTurn()
 					_, _ = store.SetModelAndThinking(context.Background(), sid, mid, eff)
 				}()
 			}
@@ -241,7 +243,7 @@ func BuildPlanSessionLauncher(
 			a.Views[created.ID] = view
 			a.Sessions = append([]session.Summary{created}, a.Sessions...)
 			if !ok {
-				model, ok = chatmodelmenu.ModelForSession(a, created.ID)
+				model, ok = chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, created.ID)
 			}
 			if !ok {
 				model, ok = a.ActiveModel()
@@ -255,15 +257,13 @@ func BuildPlanSessionLauncher(
 				return
 			}
 			// 优先经标准 OpenSession 切换会话（保存旧草稿/面板、更新导航历史、清浮层）。
-			if a.Bus.OpenSession != nil {
-				a.Bus.OpenSession(created.ID)
+			if h != nil && h.OpenSession != nil {
+				h.OpenSession(created.ID)
 			} else {
 				a.CurrentID = created.ID
 			}
 			view.Loading = false
-			a.AgentRuntime.EnsureCollabRuntime()
-			a.AgentRuntime.SpawnedReports.RegisterSibling(src.ID, created.ID, created.Title)
-			committed.Store(true)
+			a.RT.SpawnedReports.RegisterSibling(src.ID, created.ID, created.Title)
 			startTurn(view, req.Prompt, nil, false, model)
 			deskwin.NotifyPopoutWindows(a)
 			doneCh <- nil
@@ -272,13 +272,14 @@ func BuildPlanSessionLauncher(
 		select {
 		case handoffErr = <-doneCh:
 		case <-ctx.Done():
-			handoffErr = ctx.Err()
+			if handoffState.CompareAndSwap(0, 2) {
+				handoffErr = ctx.Err()
+			} else {
+				handoffErr = <-doneCh
+			}
 		}
 		if handoffErr != nil {
-			// 仅当主线程尚未提交并启动新会话时才回滚删库，避免极窄窗口误删已在跑的新会话。
-			if !committed.Load() {
-				_ = a.Store.Delete(context.WithoutCancel(ctx), created.ID)
-			}
+			_ = a.RT.Store.Delete(context.WithoutCancel(ctx), created.ID)
 			return "", handoffErr
 		}
 		return created.ID, nil
@@ -319,17 +320,17 @@ func resolveHandoffModel(a *state.App, want string) (state.ComposerModel, bool) 
 }
 
 // SendChoiceCardMessage 处理当前激活会话的决策选择卡点击发送（兼容旧签名，默认回落 a.CurrentID）。
-func SendChoiceCardMessage(a *state.App, c *ui.Context, cardKey, text string) {
+func SendChoiceCardMessage(a *state.App, h *Host, c *ui.Context, cardKey, text string) {
 	if a == nil {
 		return
 	}
-	SendChoiceCardMessageFor(a, c, a.CurrentID, cardKey, text)
+	SendChoiceCardMessageFor(a, h, c, a.CurrentID, cardKey, text)
 }
 
 // SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送（对齐 Electron ChoiceCard.pick）：
 // 严格定位 a.Views[sessionID] 与 ModelForSession(sessionID)，运行中同样支持经 SendMessageToViewWithDelivery 正常排队发送；
 // 发送前校验失败时清除瞬时 picking 状态并写入 ChoiceError，允许用户立即重选。
-func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, text string) {
+func SendChoiceCardMessageFor(a *state.App, h *Host, c *ui.Context, sessionID, cardKey, text string) {
 	if a == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -342,7 +343,7 @@ func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, t
 		return
 	}
 	view := sessionops.ResolveSessionView(a, sessionID)
-	if view == nil || view.Disposed || a.Agent == nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+	if view == nil || view.Disposed || a.RT.Agent == nil || view.Loading || view.Truncating || view.Compacting || h == nil || h.SendMessageToViewWithDelivery == nil {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardSendFailed()
 		return
@@ -351,7 +352,7 @@ func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, t
 	if targetSID == "" {
 		targetSID = view.Id
 	}
-	if _, ok := chatmodelmenu.ModelForSession(a, targetSID); !ok {
+	if _, ok := chatmodelmenu.ModelForSession(a, h.ModelMenu, targetSID); !ok {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardNoModel()
 		return
@@ -366,7 +367,7 @@ func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, t
 	pick.SeenRun = view.Cancel != nil
 	pick.SettleAt = 0
 	a.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
-	a.Bus.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
+	h.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
 }
 
 // DismissChoiceCard 持久隐藏当前会话中的指定选择卡（支持多卡集合并经串行落盘通道写入 sessions.context）。
@@ -377,7 +378,7 @@ func DismissChoiceCard(a *state.App, sessionID, cardKey string) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	merged := appendDismissedChoiceKey(a.AgentRuntime.Workflow.ChoiceDismissed[sessionID], cardKey)
 	a.AgentRuntime.Workflow.ChoiceDismissed[sessionID] = merged
-	PersistSessionContextAsync(a, sessionID, func(cur *session.ContextRecord) {
+	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.DismissedChoiceCard = appendDismissedChoiceKey(cur.DismissedChoiceCard, cardKey)
 	})
 }

@@ -69,28 +69,28 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 		_ = os.Chtimes(MediaThumbPath(dir, filename, MediaThumbLargeMax), now, now)
 		_ = os.Chtimes(MediaThumbPath(dir, filename, MediaThumbSmallMax), now, now)
 	}
-	if a.Update != nil {
+	if a.RT.HasDispatch() {
 		rawCopy := append([]byte(nil), raw...)
-		update := a.Update
+		update := a.RT.Dispatch
 		go func() {
 			generateMediaThumbnails(dir, filename, rawCopy, mediaType)
 			update(func() {
-				delete(a.MediaBitmaps.Failed, MediaThumbPath(dir, filename, MediaThumbLargeMax))
-				delete(a.MediaBitmaps.Failed, MediaThumbPath(dir, filename, MediaThumbSmallMax))
+				delete(a.Composer.MediaBitmaps.Failed, MediaThumbPath(dir, filename, MediaThumbLargeMax))
+				delete(a.Composer.MediaBitmaps.Failed, MediaThumbPath(dir, filename, MediaThumbSmallMax))
 			})
 		}()
 	} else {
 		generateMediaThumbnails(dir, filename, raw, mediaType)
 	}
 	if bmp, err := ui.DecodeBitmap(raw); err == nil {
-		a.MediaBitmaps.Put(filename, bmp, maxMediaBitmapCache)
+		a.Composer.MediaBitmaps.Put(filename, bmp, maxMediaBitmapCache)
 	}
 	if name == "" {
 		name = locales.AttachClipboardName() + ext
 	}
-	a.NextAttachmentID++
+	a.Composer.NextAttachmentID++
 	return state.PendingAttachment{
-		Id:        fmt.Sprintf("att-%d", a.NextAttachmentID),
+		Id:        fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
 		Name:      name,
 		Kind:      kit.AttachmentKindImage,
 		IsImage:   true,
@@ -113,9 +113,9 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 	}
 	name := filepath.Base(cleanPath)
 	if info.IsDir() {
-		a.NextAttachmentID++
+		a.Composer.NextAttachmentID++
 		return state.PendingAttachment{
-			Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+			Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
 			Name:       name,
 			Kind:       kit.AttachmentKindFolder,
 			IsFolder:   true,
@@ -144,9 +144,9 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 		// 非位图图片（如 .svg/.ico/.heic/.avif）：SVG 按可读文本抽字，其余降级 bodiless。
 		if strings.EqualFold(filepath.Ext(name), ".svg") && len(raw) <= maxTextAttachmentBytes && utf8.Valid(raw) && !kit.LooksBinary(raw) {
 			text, truncated, totalChars := doctext.TruncateMaxChars(string(raw), doctext.MaxChars)
-			a.NextAttachmentID++
+			a.Composer.NextAttachmentID++
 			return state.PendingAttachment{
-				Id: fmt.Sprintf("att-%d", a.NextAttachmentID), Name: name, Kind: kit.AttachmentKindImage,
+				Id: fmt.Sprintf("att-%d", a.Composer.NextAttachmentID), Name: name, Kind: kit.AttachmentKindImage,
 				MediaType: "image/svg+xml", SourcePath: cleanPath, TextBody: text, TotalChars: totalChars,
 				Truncated: truncated || totalChars > InlineTextChars,
 			}, nil
@@ -163,9 +163,9 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 		if err != nil || res == nil {
 			return a.makeBodilessAttachment(name, kind, mimeType, cleanPath), nil
 		}
-		a.NextAttachmentID++
+		a.Composer.NextAttachmentID++
 		att := state.PendingAttachment{
-			Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+			Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
 			Name:       name,
 			Kind:       kind,
 			MediaType:  mimeType,
@@ -221,9 +221,9 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 
 	// 纯文本 / 代码 / CSV：抽取至 12 万字，超 3 万字在发送时智能截断为 4000 字 + 磁盘路径。
 	text, truncated, totalChars := doctext.TruncateMaxChars(string(raw), doctext.MaxChars)
-	a.NextAttachmentID++
+	a.Composer.NextAttachmentID++
 	return state.PendingAttachment{
-		Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+		Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
 		Name:       name,
 		Kind:       kind,
 		MediaType:  "text/plain",
@@ -235,7 +235,7 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 }
 
 func (a *view) makeBodilessAttachment(name string, kind kit.AttachmentKind, mimeType, cleanPath string) state.PendingAttachment {
-	a.NextAttachmentID++
+	a.Composer.NextAttachmentID++
 	if kind == "" {
 		kind = kit.AttachmentKindBinary
 	}
@@ -243,7 +243,7 @@ func (a *view) makeBodilessAttachment(name string, kind kit.AttachmentKind, mime
 		mimeType = "application/octet-stream"
 	}
 	return state.PendingAttachment{
-		Id:         fmt.Sprintf("att-%d", a.NextAttachmentID),
+		Id:         fmt.Sprintf("att-%d", a.Composer.NextAttachmentID),
 		Name:       name,
 		Kind:       kind,
 		Bodiless:   true,
@@ -282,13 +282,13 @@ func sniffFileMIME(sample []byte, name string) string {
 }
 
 func (a *view) finishMediaBitmapLoad(key string, bmp *ui.Bitmap, err error) {
-	a.MediaBitmaps.Init()
-	delete(a.MediaBitmaps.Loading, key)
+	a.Composer.MediaBitmaps.Init()
+	delete(a.Composer.MediaBitmaps.Loading, key)
 	if err != nil || bmp == nil {
-		a.MediaBitmaps.Failed[key] = true
+		a.Composer.MediaBitmaps.Failed[key] = true
 		return
 	}
-	a.MediaBitmaps.Put(key, bmp, maxMediaBitmapCache)
+	a.Composer.MediaBitmaps.Put(key, bmp, maxMediaBitmapCache)
 }
 
 // mediaBitmapState 查询图片 LRU 缓存（支持 session-media 相对文件名与本地绝对路径）；未命中时后台异步读盘解码。
@@ -302,13 +302,13 @@ func (a *view) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) 
 		key = filepath.Clean(relOrAbs)
 		filePath = key
 	}
-	if cached, ok := a.MediaBitmaps.Get(key); ok {
+	if cached, ok := a.Composer.MediaBitmaps.Get(key); ok {
 		return cached, false
 	}
-	if a.MediaBitmaps.Failed[key] {
+	if a.Composer.MediaBitmaps.Failed[key] {
 		return nil, false
 	}
-	if a.Update == nil {
+	if !a.RT.HasDispatch() {
 		raw, err := os.ReadFile(filePath)
 		if err != nil {
 			a.finishMediaBitmapLoad(key, nil, err)
@@ -318,10 +318,10 @@ func (a *view) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) 
 		a.finishMediaBitmapLoad(key, decoded, err)
 		return decoded, false
 	}
-	a.MediaBitmaps.Init()
-	if !a.MediaBitmaps.Loading[key] {
-		a.MediaBitmaps.Loading[key] = true
-		update := a.Update
+	a.Composer.MediaBitmaps.Init()
+	if !a.Composer.MediaBitmaps.Loading[key] {
+		a.Composer.MediaBitmaps.Loading[key] = true
+		update := a.RT.Dispatch
 		go func() {
 			raw, err := os.ReadFile(filePath)
 			var decoded *ui.Bitmap
@@ -343,10 +343,10 @@ func (a *view) mediaThumbBitmapState(relPath string, maxSide int) (bmp *ui.Bitma
 	}
 	if !filepath.IsAbs(relPath) && !strings.EqualFold(filepath.Ext(relPath), ".gif") && a.DataDir != "" {
 		if thumb := MediaThumbPath(a.mediaDir(), relPath, maxSide); thumb != "" {
-			if cached, ok := a.MediaBitmaps.Get(thumb); ok {
+			if cached, ok := a.Composer.MediaBitmaps.Get(thumb); ok {
 				return cached, false
 			}
-			if !a.MediaBitmaps.Failed[thumb] {
+			if !a.Composer.MediaBitmaps.Failed[thumb] {
 				return a.mediaBitmapState(thumb)
 			}
 		}

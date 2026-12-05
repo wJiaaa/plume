@@ -148,9 +148,7 @@ func (p *Plugin) buildStartedSpawnRow(c *ui.Context, pal theme.Palette, txt uiSt
 
 func (p *Plugin) buildPendingSpawnCard(c *ui.Context, pal theme.Palette, txt uiStrings, cardKey, sessionID string, prop domain.Proposal) {
 	draft := p.ensureCardDraft(sessionID+":"+prop.ToolCallID, sessionID, prop.UseWorktree)
-	p.uiMu.Lock()
 	collapsed := draft.collapsed
-	p.uiMu.Unlock()
 	if collapsed {
 		p.buildCollapsedSpawnCard(c, pal, txt, cardKey, prop, draft)
 		return
@@ -180,9 +178,7 @@ func (p *Plugin) buildPendingSpawnCard(c *ui.Context, pal theme.Palette, txt uiS
 				Tone:  action.ToneGhost,
 				Size:  action.SizeXS,
 				OnClick: func() {
-					p.uiMu.Lock()
 					draft.collapsed = true
-					p.uiMu.Unlock()
 					c.Invalidate()
 				},
 			})
@@ -201,10 +197,8 @@ func (p *Plugin) buildPendingSpawnCard(c *ui.Context, pal theme.Palette, txt uiS
 		p.buildLaunchOptionsRow(c, pal, txt, cardKey, draft, reduced)
 
 		// 4. 内联启动错误提示（绝不静默吞错）。
-		p.uiMu.Lock()
 		errText := draft.errText
 		starting := draft.starting
-		p.uiMu.Unlock()
 		if errText != "" {
 			ui.Text(c, errText).FontSize(theme.FontCaption).TextColor(pal.Danger)
 		}
@@ -312,24 +306,26 @@ func (p *Plugin) startProposalFromCard(originSessionID string, prop domain.Propo
 	if !prop.CanStart() {
 		return
 	}
-	p.uiMu.Lock()
 	if draft.starting {
-		p.uiMu.Unlock()
 		return
 	}
 	draft.starting = true
 	draft.errText = ""
 	modelID, effort, useWT := draft.modelID, draft.thinkingEffort, draft.useWorktree
-	p.uiMu.Unlock()
 
-	run := func() {
+	run := func(async bool) {
 		res, err := p.svc.StartProposal(p.lifeContext(), originSessionID, prop, modelID, effort, useWT)
-		p.uiMu.Lock()
-		draft.starting = false
-		if err != nil {
-			draft.errText = err.Error()
+		apply := func() {
+			draft.starting = false
+			if err != nil {
+				draft.errText = err.Error()
+			}
 		}
-		p.uiMu.Unlock()
+		if async {
+			p.dispatchUI(apply)
+		} else {
+			apply()
+		}
 		if err != nil {
 			p.notifyToast(err.Error(), true)
 			p.requestRepaint()
@@ -339,20 +335,14 @@ func (p *Plugin) startProposalFromCard(originSessionID string, prop domain.Propo
 	}
 
 	// 有主线程调度器时在后台协程执行（避免 git worktree / StartSessionTurn 阻塞 UI 主线程导致死锁）。
-	if p.app != nil && p.app.Update != nil {
-		p.app.TurnWG.Add(1)
-		go func() {
-			defer p.app.TurnWG.Done()
-			run()
-		}()
+	if p.app != nil && p.app.RT.HasDispatch() {
+		p.app.RT.Spawn(func() { run(true) })
 		return
 	}
-	run()
+	run(false)
 }
 
 func (p *Plugin) ensureCardDraft(key, sessionID string, defaultWT bool) *cardDraftState {
-	p.uiMu.Lock()
-	defer p.uiMu.Unlock()
 	st := p.cardOpts[key]
 	if st == nil {
 		m, e := p.defaultModelAndEffort(sessionID)

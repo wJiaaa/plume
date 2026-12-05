@@ -12,6 +12,8 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/spawnsession"
 	"plume/internal/ui/tokens/icons"
@@ -48,35 +50,53 @@ type cardDraftState struct {
 	errText        string
 }
 
+// Host 定义派生会话插件对主壳层的显式回调依赖。
+type Host struct {
+	ModelForSession    func(sessionID string) (state.ComposerModel, bool)
+	OpenSession        func(sessionID string)
+	RunWorktreeInit    func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	SetSessionArchived func(sessionID string, archived bool)
+	StartTurn          func(v *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 // Plugin 是 plume.spawn-session 内置插件的 L3 原生宿主适配器。
 type Plugin struct {
-	app   *state.App
-	svc   *domain.Service
-	tools []agent.Tool
-	hooks []agent.Hook
+	app       *state.App
+	shellHost *Host
+	svc       *domain.Service
+	tools     []agent.Tool
+	hooks     []agent.Hook
 
 	mu            sync.RWMutex
 	host          stateplugins.HostContext
 	clock         func() time.Time
 	enabled       atomic.Bool
 	offersEnabled atomic.Bool
+	prefsSeq      atomic.Uint64
 
-	uiMu      sync.Mutex
 	cardOpts  map[string]*cardDraftState
 	offerOpts map[string]*cardDraftState
 }
 
 // New 构造绑定指定共享应用内核的 plume.spawn-session 插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
 	p := &Plugin{
 		app:       a,
+		shellHost: h.orEmpty(),
 		clock:     time.Now,
 		cardOpts:  map[string]*cardDraftState{},
 		offerOpts: map[string]*cardDraftState{},
 	}
 	p.offersEnabled.Store(true)
-	p.svc = domain.NewService(&hostAdapter{p: p}, nil, func(ids []string) {
-		p.persistPrefs(p.offersEnabled.Load(), ids)
+	p.svc = domain.NewService(&hostAdapter{p: p}, nil, func(_ []string) {
+		p.persistPrefs()
 	})
 	p.tools = domain.NewTools(p.svc)
 	p.hooks = []agent.Hook{domain.NewPromptHook(p.svc)}
@@ -126,10 +146,6 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	p.host = ctx
 	p.mu.Unlock()
 
-	if p.app != nil {
-		p.app.AgentRuntime.EnsureCollabRuntime()
-	}
-
 	offers := true
 	var dismissed []string
 	if ctx != nil && ctx.Prefs() != nil {
@@ -172,10 +188,8 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 			p.svc.CancelOffersForSession(p.app.CurrentID)
 		}
 	}
-	p.uiMu.Lock()
 	clear(p.cardOpts)
 	clear(p.offerOpts)
-	p.uiMu.Unlock()
 
 	if host != nil {
 		host.RequestRepaint()
@@ -191,19 +205,27 @@ func (p *Plugin) OffersEnabled() bool {
 // SetOffersEnabled 更新「另开会话前先问我」设置并持久化到插件偏好。
 func (p *Plugin) SetOffersEnabled(on bool) {
 	p.offersEnabled.Store(on)
-	p.persistPrefs(on, p.svc.Dismissed().Snapshot())
+	p.persistPrefs()
 	p.requestRepaint()
 }
 
-func (p *Plugin) persistPrefs(offers bool, dismissed []string) {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host == nil || host.Prefs() == nil {
-		return
-	}
-	val := offers
-	_ = host.Prefs().Save(pluginPrefs{Offers: &val, Dismissed: dismissed})
+func (p *Plugin) persistPrefs() {
+	seq := p.prefsSeq.Add(1)
+	// dismiss_task / SetOffersEnabled 可能从后台协程并发触发：切回串行 UI 主线程时读取最新快照并按单调序号去旧，杜绝旧快照反覆写新集合。
+	p.dispatchUI(func() {
+		if p.prefsSeq.Load() != seq {
+			return
+		}
+		p.mu.RLock()
+		host := p.host
+		p.mu.RUnlock()
+		if host == nil || host.Prefs() == nil {
+			return
+		}
+		val := p.offersEnabled.Load()
+		dismissed := p.svc.Dismissed().Snapshot()
+		_ = host.Prefs().Save(pluginPrefs{Offers: &val, Dismissed: dismissed})
+	})
 }
 
 // --- AgentContributor ---
@@ -232,11 +254,20 @@ func (p *Plugin) AllowToolForSession(sessionID, toolName string) bool {
 	if !p.enabled.Load() {
 		return false
 	}
-	if p.app == nil || strings.TrimSpace(sessionID) == "" {
+	sid := strings.TrimSpace(sessionID)
+	if p.app == nil || sid == "" {
 		return true
 	}
-	if sum, ok := p.app.FindSession(sessionID); ok {
-		return !sum.IsChild() && !sum.IsSubsession()
+	if p.app.RT != nil && p.app.RT.Store != nil {
+		if sum, err := p.app.RT.Store.Get(context.Background(), sid); err == nil {
+			return !sum.IsChild() && !sum.IsSubsession()
+		}
+		return true
+	}
+	if !p.app.RT.HasDispatch() {
+		if sum, ok := p.app.FindSession(sid); ok {
+			return !sum.IsChild() && !sum.IsSubsession()
+		}
 	}
 	return true
 }
@@ -282,8 +313,8 @@ func (p *Plugin) lifeContext() context.Context {
 	if host != nil && host.Context() != nil {
 		return host.Context()
 	}
-	if p.app != nil && p.app.LifeCtx != nil {
-		return p.app.LifeCtx
+	if p.app != nil && p.app.RT.LifeCtx != nil {
+		return p.app.RT.LifeCtx
 	}
 	return context.Background()
 }
@@ -300,8 +331,8 @@ func (p *Plugin) openSession(sessionID string) {
 		host.OpenSession(sid, stateplugins.OpenSessionOptions{Focus: true, MarkRead: true})
 		return
 	}
-	if p.app != nil && p.app.Bus.OpenSession != nil {
-		p.app.Bus.OpenSession(sid)
+	if p.app != nil && p.shellHost.OpenSession != nil {
+		p.shellHost.OpenSession(sid)
 	}
 }
 
@@ -322,18 +353,16 @@ func (p *Plugin) requestRepaint() {
 		host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil && p.app.RT.HasDispatch() {
+		p.app.RT.Dispatch(func() {})
 	}
 }
 
 func (p *Plugin) clearSessionCardDrafts(sessionID string) {
 	prefix := sessionID + ":"
-	p.uiMu.Lock()
 	for k := range p.cardOpts {
 		if strings.HasPrefix(k, prefix) {
 			delete(p.cardOpts, k)
 		}
 	}
-	p.uiMu.Unlock()
 }

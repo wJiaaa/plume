@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -56,13 +57,13 @@ func TestSplitPaneModelAndThinkingIndependentAcrossFocusSwitch(t *testing.T) {
 	}
 	h.app.Sessions = []session.Summary{s2, s1}
 
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 	openSplitViaSidebarMenu(t, h, m, s2.ID)
 	h.settle()
 
-	if !h.app.Panes.IsSplit() || h.app.Panes.Primary == nil || h.app.Panes.Secondary == nil {
-		t.Fatalf("应进入双会话分屏态：primary=%v secondary=%v", h.app.Panes.Primary, h.app.Panes.Secondary)
+	if !h.app.Composer.Panes.IsSplit() || h.app.Composer.Panes.Primary == nil || h.app.Composer.Panes.Secondary == nil {
+		t.Fatalf("应进入双会话分屏态：primary=%v secondary=%v", h.app.Composer.Panes.Primary, h.app.Composer.Panes.Secondary)
 	}
 
 	assertBothPanesIndependent := func(stage string) {
@@ -76,19 +77,19 @@ func TestSplitPaneModelAndThinkingIndependentAcrossFocusSwitch(t *testing.T) {
 		if !h.tester.HasText(lowLabel) || !h.tester.HasText(highLabel) {
 			t.Fatalf("%s：双分屏应同时显示「%s」与「%s」，实际画面=%q", stage, lowLabel, highLabel, h.tester.Texts())
 		}
-		leftRect := h.app.Panes.Primary.PaneRect
-		rightRect := h.app.Panes.Secondary.PaneRect
+		leftRect := h.app.Composer.Panes.Primary.PaneRect
+		rightRect := h.app.Composer.Panes.Secondary.PaneRect
 		if !paneButtonContainsText(t, h, leftRect, "模型 A") {
-			t.Fatalf("%s：左屏(%s) 应显示「模型 A」，rect=%+v", stage, h.app.Panes.Primary.SessionID, leftRect)
+			t.Fatalf("%s：左屏(%s) 应显示「模型 A」，rect=%+v", stage, h.app.Composer.Panes.Primary.SessionID, leftRect)
 		}
 		if !paneButtonContainsText(t, h, rightRect, "模型 B") {
-			t.Fatalf("%s：右屏(%s) 应显示「模型 B」，rect=%+v", stage, h.app.Panes.Secondary.SessionID, rightRect)
+			t.Fatalf("%s：右屏(%s) 应显示「模型 B」，rect=%+v", stage, h.app.Composer.Panes.Secondary.SessionID, rightRect)
 		}
 		if !paneButtonContainsText(t, h, leftRect, lowLabel) {
-			t.Fatalf("%s：左屏(%s) 应显示思考档位「%s」", stage, h.app.Panes.Primary.SessionID, lowLabel)
+			t.Fatalf("%s：左屏(%s) 应显示思考档位「%s」", stage, h.app.Composer.Panes.Primary.SessionID, lowLabel)
 		}
 		if !paneButtonContainsText(t, h, rightRect, highLabel) {
-			t.Fatalf("%s：右屏(%s) 应显示思考档位「%s」", stage, h.app.Panes.Secondary.SessionID, highLabel)
+			t.Fatalf("%s：右屏(%s) 应显示思考档位「%s」", stage, h.app.Composer.Panes.Secondary.SessionID, highLabel)
 		}
 		if sum1, ok := h.app.FindSession(s1.ID); !ok || sum1.Model != modelA || sum1.ThinkingEffort != string(llm.ThinkingLow) {
 			t.Fatalf("%s：s1 持久化模型/思考不应被改写，got=%+v", stage, sum1)
@@ -101,7 +102,7 @@ func TestSplitPaneModelAndThinkingIndependentAcrossFocusSwitch(t *testing.T) {
 	assertBothPanesIndependent("初始分屏(右屏聚焦 s2)")
 
 	// 点击左屏内容区将焦点切到 s1。
-	leftRect := h.app.Panes.Primary.PaneRect
+	leftRect := h.app.Composer.Panes.Primary.PaneRect
 	h.tester.ClickAt(leftRect.X+leftRect.W/2, leftRect.Y+80)
 	if h.app.CurrentID != s1.ID {
 		t.Fatalf("点击左屏后 CurrentID 应切到 %q，实际=%q", s1.ID, h.app.CurrentID)
@@ -109,7 +110,7 @@ func TestSplitPaneModelAndThinkingIndependentAcrossFocusSwitch(t *testing.T) {
 	assertBothPanesIndependent("切焦至左屏 s1 后")
 
 	// 再点击右屏内容区将焦点切回 s2。
-	rightRect := h.app.Panes.Secondary.PaneRect
+	rightRect := h.app.Composer.Panes.Secondary.PaneRect
 	h.tester.ClickAt(rightRect.X+rightRect.W/2, rightRect.Y+80)
 	if h.app.CurrentID != s2.ID {
 		t.Fatalf("点击右屏后 CurrentID 应切到 %q，实际=%q", s2.ID, h.app.CurrentID)
@@ -141,7 +142,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	}
 	h.app.Sessions = []session.Summary{childSess, mainSess}
 
-	h.app.openSession(mainSess.ID)
+	h.app.sessions.OpenSession(mainSess.ID)
 	waitSessionLoaded(t, h, mainSess.ID)
 	if h.app.ModelIdx != 0 {
 		t.Fatalf("主会话初始 ModelIdx 应为 0，实际=%d", h.app.ModelIdx)
@@ -151,7 +152,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	childPane.SessionID = childSess.ID
 
 	// 打开锚定到子窗格的模型菜单并通过界面点击选择「模型 B」。
-	h.app.ModelMenuOpen = true
+	h.app.Overlays.ModelMenuOpen = true
 	h.app.SetAnchorPane(childPane)
 	h.settle()
 	if err := h.tester.Click("模型 B"); err != nil {
@@ -173,7 +174,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	}
 
 	// 打开锚定到子窗格的思考强度弹层，向最右端点击切换为最高档。
-	h.app.ThinkingMenuOpen = true
+	h.app.Overlays.ThinkingMenuOpen = true
 	h.app.SetAnchorPane(childPane)
 	h.settle()
 	var sliderRect ui.Rect
@@ -207,12 +208,12 @@ func TestSplitPaneModelForSessionWithoutExplicitModelDoesNotLeakActiveModelIdx(t
 	sB := session.Summary{ID: "sess-b", Model: ""}
 	h.app.Sessions = []session.Summary{sA, sB}
 	h.app.CurrentID = sA.ID
-	h.app.syncSessionModelAndEffortOnSwitch()
+	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&h.app.App, &h.app.chat.modelmenu)
 	if h.app.ModelIdx != 1 {
 		t.Fatalf("激活 sA 后 ModelIdx 应为 1，实际=%d", h.app.ModelIdx)
 	}
 
-	got, ok := chatmodelmenu.ModelForSession(&h.app.App, sB.ID)
+	got, ok := chatmodelmenu.ModelForSession(&h.app.App, &h.app.chat.modelmenu, sB.ID)
 	if !ok {
 		t.Fatal("ModelForSession(sB) 应返回有效模型")
 	}
@@ -245,25 +246,25 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 		t.Fatal(err)
 	}
 	h.app.Sessions = []session.Summary{s2, s1}
-	h.app.Views[s1.ID] = &sessionView{
+	h.app.Views[s1.ID] = &state.SessionView{
 		Id:       s1.ID,
 		Cancel:   func() {},
-		Messages: []*chatMessage{{Id: 1, Mine: true, Seq: 0, Text: "提问"}},
+		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Seq: 0, Text: "提问"}},
 	}
 
 	// s1 挂起切到 modelB 的确认弹窗后，用户将激活焦点切到 s2（使用 modelA，ModelIdx=0）。
 	h.app.CurrentID = s2.ID
-	h.app.syncSessionModelAndEffortOnSwitch()
+	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&h.app.App, &h.app.chat.modelmenu)
 	if h.app.ModelIdx != 0 {
 		t.Fatalf("s2 激活时 ModelIdx 应为 0，实际=%d", h.app.ModelIdx)
 	}
 
-	h.app.ModelSwitchConfirm = &modelSwitchConfirmState{
+	h.app.Overlays.ModelSwitchConfirm = &state.ModelSwitchConfirmState{
 		SessionID: s1.ID,
 		ModelID:   modelB,
 		ModelIdx:  1,
 	}
-	h.app.confirmModelSwitchAndResend()
+	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)
 
 	if sum1, ok := h.app.FindSession(s1.ID); !ok || sum1.Model != modelB {
 		t.Fatalf("确认后 s1 应切换为 %q，实际=%+v", modelB, sum1)

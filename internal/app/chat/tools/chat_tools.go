@@ -264,15 +264,15 @@ func paneCollapsedApprovalPtr(a *state.App, cp *state.ChatPane) *string {
 	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
 		return &cp.CollapsedApprovalID
 	}
-	return &a.CollapsedApprovalID
+	return &a.Overlays.CollapsedApprovalID
 }
 
 func clearPaneCollapsedApproval(a *state.App, id string) {
 	if a == nil || id == "" {
 		return
 	}
-	if a.CollapsedApprovalID == id {
-		a.CollapsedApprovalID = ""
+	if a.Overlays.CollapsedApprovalID == id {
+		a.Overlays.CollapsedApprovalID = ""
 	}
 	for _, cp := range a.VisiblePanes() {
 		if cp != nil && cp.CollapsedApprovalID == id {
@@ -289,7 +289,7 @@ func focusPaneComposerInput(a *state.App, c *ui.Context, cp *state.ChatPane) {
 		cp.Composer.InputHandle.Focus(c)
 		return
 	}
-	a.InputHandle.Focus(c)
+	a.Composer.InputHandle.Focus(c)
 }
 
 func paneColumnHandle(a *state.App, cp *state.ChatPane) ui.Handle {
@@ -302,15 +302,15 @@ func paneColumnHandle(a *state.App, cp *state.ChatPane) ui.Handle {
 	return ui.Handle{}
 }
 
-func effectivePermissionForCWD(a *state.App, cwd string) (agent.PermissionMode, bool, []string) {
-	if a == nil {
+func (a *view) effectivePermissionForCWD(cwd string) (agent.PermissionMode, bool, []string) {
+	if a == nil || a.App == nil {
 		return agent.PermissionAuto, false, nil
 	}
-	if a.Bus.EffectivePermissionFor != nil {
-		return a.Bus.EffectivePermissionFor(cwd)
+	if a.host.EffectivePermissionFor != nil {
+		return a.host.EffectivePermissionFor(cwd)
 	}
-	if a.Bus.EffectivePermission != nil {
-		return a.Bus.EffectivePermission()
+	if a.host.EffectivePermission != nil {
+		return a.host.EffectivePermission()
 	}
 	return a.Prefs.ResolvedPermissionMode(), false, nil
 }
@@ -322,7 +322,7 @@ func planCardViewportCompactAndHeight(a *state.App, c *ui.Context, cp *state.Cha
 		stageW = cp.StageW
 	}
 	compact = winW > 0 && winW < kit.CompactWindowWidth
-	if a.Panes.IsSplit() && stageW > 0 && stageW < kit.CompactWindowWidth {
+	if a.Composer.Panes.IsSplit() && stageW > 0 && stageW < kit.CompactWindowWidth {
 		compact = true
 	}
 	maxCardH = planCardMaxHeight

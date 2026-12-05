@@ -43,8 +43,8 @@ func (a *view) buildTopToolbarControlsForPage(c *ui.Context, p theme.Palette, sh
 	stepNav := func(delta int) {
 		a.LeavePluginRailPage()
 		a.AgentRuntime.LeaveExtensions()
-		if a.Bus.StepHistory != nil {
-			a.Bus.StepHistory(delta)
+		if a.host.StepHistory != nil {
+			a.host.StepHistory(delta)
 		}
 	}
 	ui.Row(c.Key("nav-buttons")).Height(28).AlignItems(ui.Center).Gap(6).Children(func() {
@@ -67,7 +67,7 @@ func (a *view) buildSidebarToggleButton(c *ui.Context, p theme.Palette) {
 		tip = m.ToolbarExpandSidebar(kit.ShortcutLabel("B"))
 	}
 	kit.SplitPaneToggleButton(c, "sidebar-toggle", tip, tip, a.SidebarOpen, false, a.ReduceMotion(c), p, func() {
-		a.Bus.ToggleSidebarClean()
+		a.host.ToggleSidebarClean()
 	})
 }
 
@@ -119,7 +119,7 @@ func (a *view) buildSidebarTopRow(c *ui.Context, p theme.Palette, topBarH, sideb
 
 // buildSidebarInner 画侧栏内部的新对话按钮与可滚动会话列表，供常规卡片侧栏和窄窗抽屉共用。
 func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix string, scroll *ui.ScrollState) {
-	sidebarsess.BeginSidebarHoverCardFrame(a.App)
+	sidebarsess.BeginSidebarHoverCardFrame(a.App, a.host.Sessions)
 	if a.SessionList.ProjDrag.Active {
 		if _, idx := a.FindProject(a.SessionList.ProjDrag.ProjID); idx < 0 || sidebarsess.IsSectionCollapsed(a.App, state.SectionKeyProjects) {
 			a.SessionList.ProjDrag = state.SidebarProjectDragState{}
@@ -139,7 +139,7 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 	ui.Scroll(c.Key(keyPrefix + "sidebar-scroll")).Grow(1).MinHeight(0).TrackScroll(scroll).
 		ScrollbarStyle(anim.PlumeSubtleScrollbarStyle(p, 8)).Children(func() {
 		ui.Column(c).FillWidth().Padding(8, 10, 8, 10).Children(func() {
-			groups := sidebarsess.SidebarGroups(a.App)
+			groups := sidebarsess.SidebarGroups(a.App, a.host.Sessions)
 			pinned, byProject, loose := groups.Pinned, groups.ByProject, groups.Loose
 			now := c.Now()
 			c.After(sidebarsess.SessionTimeRefreshStep)
@@ -183,7 +183,7 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 					anim.PlumeCollapse(c, keyPrefix+"col-projects", open, reduced, func() {
 						ui.Column(c).FillWidth().Children(func() {
 							for idx, proj := range a.Projects {
-								projects.BuildSidebarProjectGroup(a.App, c, keyPrefix, idx, proj, byProject[proj.ID], groups.ProjectTrees[proj.ID], groups.ProjectRootIDs[proj.ID], now, p)
+								projects.BuildSidebarProjectGroup(a.App, a.host.Projects, c, keyPrefix, idx, proj, byProject[proj.ID], groups.ProjectTrees[proj.ID], groups.ProjectRootIDs[proj.ID], now, p)
 							}
 						})
 					})
@@ -201,7 +201,7 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 					a.sectionHeader(c, keyPrefix+"sec-recent", m.SidebarSectionChats(), true, true, open, loose, len(loose), p, func() {
 						sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyRecent)
 					}, m.SidebarNewLooseChat(), func() {
-						a.Bus.OpenSession("")
+						a.host.OpenSession("")
 					}, nil)
 					anim.PlumeCollapse(c, keyPrefix+"col-recent", open, reduced, func() {
 						a.buildSessionTreeNodes(c, keyPrefix+"sess-", "", groups.LooseTree, groups.LooseRootIDs, false, now, p)
@@ -221,7 +221,7 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 
 // buildSidebarDrawer 在窄窗口（< compactWindowWidth）下把侧栏画成覆盖正文的浮层抽屉，不挤压对话列。
 func (a *view) buildSidebarDrawer(c *ui.Context, p theme.Palette, topInset float32) {
-	if a.AgentRuntime.SidebarNav.IsExtensions() || a.ActivePluginRailPage != "" {
+	if a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "" {
 		return
 	}
 	winW, winH := c.Size()
@@ -244,7 +244,7 @@ func (a *view) buildSidebarDrawer(c *ui.Context, p theme.Palette, topInset float
 			Role(ui.RoleNavigation).Label(m.SidebarNavLabel())
 		p.Motion(drawer, motion.Drawer(false))
 		kit.ApplyDialogShadow(drawer, p)
-		hasTopOverlay := a.HasSessionOverlay() || a.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen || a.HasProjectDialog() || a.Bus.HasModalBackdropOpen()
+		hasTopOverlay := a.HasSessionOverlay() || a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen || a.HasProjectDialog() || a.host.HasModalBackdropOpen()
 		if !hasTopOverlay && (backdropPressed || drawer.OverlayShortcut(0, ui.KeyEscape)) {
 			a.SidebarOpen = false
 		}
@@ -310,7 +310,7 @@ func (a *view) newChatRow(c *ui.Context, p theme.Palette) {
 			ui.Text(c, m.MenuNewChat()).FontSize(14).FontWeight(400).TextColor(p.Ink).SingleLine()
 		})
 	})
-	row.OnClick(func() { a.Bus.OpenSession("") })
+	row.OnClick(func() { a.host.OpenSession("") })
 }
 
 // sectionHeader 对齐旧 Plume ProjectList.tsx 的 SectionLabel：
@@ -359,7 +359,7 @@ func (a *view) sectionHeader(
 					summaryBox := ui.Row(c.Key(key + "-summary")).MinWidth(20).Justify(ui.End).AlignItems(ui.Center)
 					alpha := anim.AnimateToOrJump(summaryBox, "alpha", summaryAlpha, anim.HoverFadeAnimation(), reduced)
 					summaryBox.Opacity(alpha).Children(func() {
-						sidebarsess.BuildGroupActivity(a.App, c, sessions, count, foreground, p)
+						sidebarsess.BuildGroupActivity(a.App, a.host.Sessions, c, sessions, count, foreground, p)
 					})
 				}
 			})

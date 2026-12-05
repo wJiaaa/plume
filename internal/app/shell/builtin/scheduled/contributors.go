@@ -8,8 +8,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/commands"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/atoms/action"
@@ -18,6 +20,20 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+// Host 定义定时任务插件对主壳层的显式回调依赖。
+type Host struct {
+	HasPendingApprovalForSession func(sessionID string) bool
+	OpenSession                  func(sessionID string)
+	StartTurn                    func(v *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
 
 type pluginRailPageOpener interface {
 	OpenPluginRailPage(pageID string)
@@ -29,9 +45,9 @@ func (p *Plugin) OpenScheduledPage(c *ui.Context) {
 		return
 	}
 	if p.app != nil {
-		p.app.SettingsOpen = false
-		p.app.CmdKOpen = false
-		p.app.NotifyMenuOpen = false
+		p.app.Settings.SettingsOpen = false
+		p.app.Overlays.CmdKOpen = false
+		p.app.Overlays.NotifyMenuOpen = false
 		p.app.CloseTransientPopovers()
 		if opener, ok := any(p.app).(pluginRailPageOpener); ok {
 			opener.OpenPluginRailPage(domain.RailPageID)
@@ -140,7 +156,7 @@ func (p *Plugin) NotificationItems(pal theme.Palette, m locales.Messages) []stat
 			OnClick: func(c *ui.Context) {
 				_, _ = st.MarkSeen(task.ID)
 				if p.app != nil {
-					p.app.NotifyMenuOpen = false
+					p.app.Overlays.NotifyMenuOpen = false
 				}
 				if strings.TrimSpace(task.LastSessionID) != "" {
 					p.openSession(task.LastSessionID)

@@ -29,7 +29,7 @@ func TestApplicationMenuGitShortcutIsRAndCmdBIgnoredInStandalonePages(t *testing
 	a := &state.App{
 		SidebarOpen: true,
 	}
-	menu := BuildApplicationMenuFor(m, nil, a, func() {})
+	menu := BuildApplicationMenuFor(m, nil, a, nil, func() {})
 	if menu == nil {
 		t.Fatal("BuildApplicationMenuFor 不应返回 nil")
 	}

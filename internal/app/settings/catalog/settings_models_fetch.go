@@ -22,16 +22,16 @@ import (
 )
 
 func (a *view) buildFetchModelsDialog(c *ui.Context, p theme.Palette, m locales.Messages) {
-	d := a.SettingsModels.FetchModal
+	d := a.Settings.SettingsModels.FetchModal
 	if d == nil {
 		return
 	}
 	prov := setproviders.FindDisplayProvider(a.App, d.ProviderID)
 	if prov == nil {
-		a.SettingsModels.FetchModal = nil
+		a.Settings.SettingsModels.FetchModal = nil
 		return
 	}
-	closeModal := func() { a.SettingsModels.FetchModal = nil }
+	closeModal := func() { a.Settings.SettingsModels.FetchModal = nil }
 
 	rows := BuildFetchSyncRows(d.Listed, prov.Models, d.Custom)
 	query := d.Search
@@ -70,7 +70,7 @@ func (a *view) buildFetchModelsDialog(c *ui.Context, p theme.Palette, m locales.
 		d.Search = ""
 	}
 	apply := func() {
-		setproviders.ApplyFetchedModels(a.App, d.ProviderID, toAdd, toRemove)
+		setproviders.ApplyFetchedModels(a.App, a.host.Providers, d.ProviderID, toAdd, toRemove)
 		closeModal()
 	}
 

@@ -54,9 +54,7 @@ func (p *Plugin) CleanupPanelTab(tabID int, _ string) {
 	}
 	if p.app != nil {
 		if sid := p.app.ActiveSessionID(); sid != "" {
-			p.uiMu.Lock()
 			p.manualClosed[sid] = true
-			p.uiMu.Unlock()
 		}
 	}
 }
@@ -178,9 +176,7 @@ func (p *Plugin) buildAvatarSwitcher(
 				})
 			})
 			pill.OnClick(func() {
-				p.uiMu.Lock()
 				p.selectedTask[parentID] = t.ID
-				p.uiMu.Unlock()
 				c.Invalidate()
 			})
 		}
@@ -245,9 +241,7 @@ func (p *Plugin) buildTaskMetaRow(
 }
 
 func (p *Plugin) resolveSelectedTask(parentID string, tasks []domain.TaskRecord) domain.TaskRecord {
-	p.uiMu.Lock()
 	selID := p.selectedTask[parentID]
-	p.uiMu.Unlock()
 	for _, t := range tasks {
 		if t.ID == selID {
 			return t

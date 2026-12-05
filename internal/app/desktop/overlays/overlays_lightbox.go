@@ -20,7 +20,7 @@ import (
 // 72% 深色遮罩（刻意不加图片脏边阴影）、连续缩放（双击 1x↔2x / 快捷键 / 左下角毛玻璃缩放条）、
 // 放大后拖拽平移、多图底中毛玻璃页码药丸、右上角复制图片/另存为/关闭。
 func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
-	lb := a.Lightbox
+	lb := a.Overlays.Lightbox
 	if lb == nil || len(lb.Images) == 0 {
 		return
 	}
@@ -35,15 +35,16 @@ func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
 	var source ui.ImageSource
 	var bmpLoading bool
 	if cur.Path == "" && cur.Data != "" {
-		var bmp *ui.Bitmap
-		bmp, bmpLoading = a.inlineImageBitmapState(cur.Data)
-		source = bmp
-	} else if filepath.IsAbs(cur.Path) {
+		source, bmpLoading = a.inlineImageSourceState(cur.Data)
+	} else if cur.Root != "" || filepath.IsAbs(cur.Path) {
 		source, bmpLoading = a.markdownImageSourceState(cur.Root, cur.Path)
 	} else {
 		var bmp *ui.Bitmap
 		bmp, bmpLoading = media.MediaBitmapState(a.App, cur.Path)
 		source = bmp
+	}
+	if source == nil && !bmpLoading && cur.Path != "" && cur.Data != "" {
+		source, bmpLoading = a.inlineImageSourceState(cur.Data)
 	}
 	winW, winH := c.Size()
 
@@ -177,7 +178,7 @@ func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
 					}
 					if err := a.writeImageToClipboard(raw); err != nil {
 						// 剪贴板写入失败时自动降级打开「另存为」对话框，避免用户图片无法导出。
-						if a.SaveFileDialog != nil {
+						if a.Host.SaveFileDialog != nil {
 							a.PushToast(ui.Toast{Title: m.LightboxCopyFallbackSaveToast()})
 							a.saveLightboxImageWithBytes(cur, raw)
 							return
@@ -188,7 +189,7 @@ func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
 					lb.CopiedUntil = c.Now().Add(1500 * time.Millisecond)
 				})
 				glassIconBtn("lightbox-save", icons.Download, m.LightboxSaveAsLabel(), m.LightboxSaveAsTooltip(), ui.RGB(255, 255, 255), func() {
-					if a.SaveFileDialog == nil {
+					if a.Host.SaveFileDialog == nil {
 						return
 					}
 					raw, err := a.readLightboxImageBytes(cur)

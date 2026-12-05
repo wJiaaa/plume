@@ -24,53 +24,49 @@ import (
 )
 
 func postUI(s *state.App, fn func()) {
-	if s != nil && s.Update != nil {
-		s.Update(fn)
+	if s == nil || s.RT == nil || fn == nil {
 		return
 	}
-	fn()
+	s.RT.Dispatch(fn)
 }
 
 // InitPhase6Runtime 初始化 Phase 6 扩展总成 Bundle，注册全部扩展工具、Agent 钩子、动态过滤、skill:// 与 mcp:// 资源及会话生命周期。
-func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
+func InitPhase6Runtime(s *state.App, h *Host, reg *agent.Registry) {
 	if s == nil {
 		return
 	}
+	host := h.orEmpty()
 	cfg := toolsext.BundleConfig{
 		DataDir:              s.DataDir,
-		Scratch:              s.AgentRuntime.ScratchMgr,
-		Diagnostics:          s.AgentRuntime.Diagnostics,
+		Scratch:              s.RT.ScratchMgr,
+		Diagnostics:          s.RT.Diagnostics,
 		TrashFunc:            mygo.Shell.TrashItem,
-		AlwaysAllow:          s.AlwaysAllow,
+		AlwaysAllow:          s.RT.AlwaysAllow,
 		WebFetchBlockPrivate: true,
-		SessionSource:        newStoreSessionSource(s),
-		Summarizer:           newAppMemorySummarizer(s),
+		SessionSource:        newStoreSessionSource(s.RT),
+		Summarizer:           newAppMemorySummarizer(s, host),
 		ElicitHandler: func(ctx context.Context, req mcp.ElicitContext) (mcp.ElicitAnswer, error) {
 			return handleMCPElicitation(s, ctx, req)
 		},
 		OnMemoryUpdated: func(n memory.UpdateNotice) {
-			if s.Update != nil && strings.TrimSpace(n.SummaryPath) != "" {
+			if s.RT.HasDispatch() && strings.TrimSpace(n.SummaryPath) != "" {
 				name := filepath.Base(n.SummaryPath)
-				s.Update(func() {
+				s.RT.Dispatch(func() {
 					s.PushToast(ui.Toast{Title: "已更新项目记忆：" + name, Type: "info"})
 				})
 			}
 		},
 		MCPOnToolsChanged: func(_ []mcp.ToolEntry) {
-			if reg != nil && s.AgentRuntime.ExtBundle != nil {
-				toolsext.SyncMCPToolsToRegistry(reg, s.AgentRuntime.ExtBundle)
+			if reg != nil && s.RT.ExtBundle != nil {
+				toolsext.SyncMCPToolsToRegistry(reg, s.RT.ExtBundle)
 			}
 			refresh := func() {
 				InvalidateExtensionsHubCache(s)
-				if s.Bus.InvalidateAutocompleteCaches != nil {
-					s.Bus.InvalidateAutocompleteCaches()
+				if host.InvalidateAutocompleteCaches != nil {
+					host.InvalidateAutocompleteCaches()
 				}
 			}
-			if s.Update != nil {
-				s.Update(refresh)
-			} else {
-				refresh()
-			}
+			s.RT.Dispatch(refresh)
 		},
 		OnError: func(err error) {
 			if err != nil {
@@ -84,23 +80,24 @@ func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
 		log.Printf("plume: init phase 6 ext bundle failed: %v", err)
 		return
 	}
-	s.AgentRuntime.ExtBundle = bundle
+	s.RT.ExtBundle = bundle
 
 	if reg != nil {
 		toolsext.RegisterTools(reg, bundle)
 		toolsext.RegisterHooks(reg, bundle)
 	}
-	if s.Agent != nil {
-		if router := s.Agent.ResourceRouter(); router != nil {
-			if err := toolsext.RegisterResources(router, bundle, s.CurrentSessionCWD(), s.SessionCWD); err != nil {
+	if s.RT.Agent != nil {
+		if router := s.RT.Agent.ResourceRouter(); router != nil {
+			// 传 nil 让 RegisterResources 回落并发安全的 bundle.SessionCWD，避免后台 Turn 无锁遍历主线程 a.Sessions/a.Projects。
+			if err := toolsext.RegisterResources(router, bundle, s.CurrentSessionCWD(), nil); err != nil {
 				log.Printf("plume: register phase 6 resources failed: %v", err)
 			}
 		}
 		registerSessionResourceProvider(s)
-		toolsext.BindAgentLifecycle(s.Agent, bundle)
+		toolsext.BindAgentLifecycle(s.RT.Agent, bundle)
 	}
-	if s.Store != nil {
-		s.Store.OnDeleted(func(sessionID string) {
+	if s.RT.Store != nil {
+		s.RT.Store.OnDeleted(func(sessionID string) {
 			bundle.OnSessionDeleted(sessionID)
 		})
 	}
@@ -113,27 +110,24 @@ func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
 }
 
 // WrapPhase6Approver 将 PermissionRequest 钩子与不可绕过安全护栏无侵入挂载到单轮宿主审批器外层，
-// 完整透传单轮工作区 Scope（含 CWD/ExtraRoots/DataDir/ScratchDirs）、收紧后的权限模式与计划只读态。
+// 仅依赖并发安全 *state.Runtime 与主线程预拍的值快照（Scope/effPerm/effectiveReadOnly），零 *state.App 越界访问。
 func WrapPhase6Approver(
-	s *state.App,
+	rt *state.Runtime,
 	sessionID string,
 	scope state.WorkspaceScope,
 	effPerm agent.PermissionMode,
 	effectiveReadOnly bool,
 	base agent.Approver,
 ) agent.Approver {
-	if s == nil || s.AgentRuntime.ExtBundle == nil {
+	if rt == nil || rt.ExtBundle == nil {
 		return base
 	}
-	hb := s.AgentRuntime.ExtBundle.HooksBridge()
+	hb := rt.ExtBundle.HooksBridge()
 	if hb == nil {
 		return base
 	}
 	if strings.TrimSpace(scope.DataDir) == "" {
-		scope.DataDir = s.DataDir
-	}
-	if effPerm == "" {
-		effPerm = s.Prefs.ResolvedPermissionMode()
+		scope.DataDir = rt.DataDir
 	}
 	tc := &agent.ToolContext{
 		SessionID:         sessionID,
@@ -144,17 +138,17 @@ func WrapPhase6Approver(
 	return hb.WrapApprover(tc, nil, base)
 }
 
-// onSessionArchivedPhase6 在会话归档时受 s.LifeCtx 管理异步触发 SessionEnd(archived) 钩子并释放会话级 MCP 与 LSP 附着状态，
+// onSessionArchivedPhase6 在会话归档时受 s.RT.LifeCtx 管理异步触发 SessionEnd(archived) 钩子并释放会话级 MCP 与 LSP 附着状态，
 // 避免慢外部钩子或慢子进程关闭阻塞 UI 主线程。
 func onSessionArchivedPhase6(s *state.App, sessionID, cwd string) {
-	if s == nil || s.AgentRuntime.ExtBundle == nil || strings.TrimSpace(sessionID) == "" {
+	if s == nil || s.RT.ExtBundle == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	b := s.AgentRuntime.ExtBundle
+	b := s.RT.ExtBundle
 	if cwd == "" {
 		cwd = b.SessionCWD(sessionID)
 	}
-	parent := s.LifeCtx
+	parent := s.RT.LifeCtx
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -162,9 +156,9 @@ func onSessionArchivedPhase6(s *state.App, sessionID, cwd string) {
 		return
 	}
 	hb := b.HooksBridge()
-	s.TurnWG.Add(1)
+	doneTurn := s.RT.TrackTurn()
 	go func() {
-		defer s.TurnWG.Done()
+		defer doneTurn()
 		if hb != nil && parent.Err() == nil {
 			ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 			if _, err := hb.DispatchSessionEnd(ctx, sessionID, cwd, hooks.SessionEndArchived); err != nil {
@@ -186,11 +180,11 @@ func onSessionArchivedPhase6(s *state.App, sessionID, cwd string) {
 
 // OnWorkspaceOrSessionChanged 在会话切换或工作区变更时同步 LSP/Memory/SkillTools、刷新待审核项目钩子并增量同步项目 MCP。
 func OnWorkspaceOrSessionChanged(s *state.App, sessionID, cwd string) {
-	if s == nil || s.AgentRuntime.ExtBundle == nil {
+	if s == nil || s.RT.ExtBundle == nil {
 		return
 	}
 	if strings.TrimSpace(sessionID) != "" {
-		s.AgentRuntime.ExtBundle.OnSessionWorkspaceChanged(sessionID, cwd)
+		s.RT.ExtBundle.OnSessionWorkspaceChanged(sessionID, cwd)
 	}
 	InvalidateExtensionsHubCache(s)
 	RefreshPendingHooksForWorkspace(s, cwd)
@@ -199,19 +193,19 @@ func OnWorkspaceOrSessionChanged(s *state.App, sessionID, cwd string) {
 
 // ClosePhase6Runtime 在应用退出时触发 ≤2s SessionEnd(quit) 钩子并释放全部扩展子系统协程与子进程。
 func ClosePhase6Runtime(s *state.App) {
-	if s == nil || s.AgentRuntime.ExtBundle == nil {
+	if s == nil || s.RT.ExtBundle == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := s.AgentRuntime.ExtBundle.Close(ctx); err != nil {
+	if err := s.RT.ExtBundle.Close(ctx); err != nil {
 		log.Printf("plume: close phase 6 ext bundle: %v", err)
 	}
 }
 
 // RefreshPendingHooksForWorkspace 按当前工作目录/工作树扫描待审核项目钩子并同步到输入框横幅状态。
 func RefreshPendingHooksForWorkspace(s *state.App, cwd string) {
-	if s == nil || s.AgentRuntime.ExtBundle == nil || s.AgentRuntime.ExtBundle.HooksStore == nil {
+	if s == nil || s.RT.ExtBundle == nil || s.RT.ExtBundle.HooksStore == nil {
 		return
 	}
 	dir := strings.TrimSpace(cwd)
@@ -219,12 +213,12 @@ func RefreshPendingHooksForWorkspace(s *state.App, cwd string) {
 		s.AgentRuntime.PendingHooks.SyncWorkspace("", "", nil)
 		return
 	}
-	insp := s.AgentRuntime.ExtBundle.HooksStore.InspectWorkspace(dir)
+	insp := s.RT.ExtBundle.HooksStore.InspectWorkspace(dir)
 	s.AgentRuntime.PendingHooks.SyncInspection(insp)
 }
 
 func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitContext) (mcp.ElicitAnswer, error) {
-	if s == nil || s.Update == nil {
+	if s == nil || !s.RT.HasDispatch() {
 		return mcp.ElicitAnswer{Action: mcp.ElicitDecline}, nil
 	}
 	ansCh := make(chan mcp.ElicitAnswer, 1)
@@ -232,7 +226,7 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		tokVal   atomic.Uint64
 		canceled atomic.Bool
 	)
-	s.Update(func() {
+	s.RT.Dispatch(func() {
 		if canceled.Load() || ctx.Err() != nil {
 			return
 		}
@@ -250,7 +244,7 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		return ans, nil
 	case <-ctx.Done():
 		canceled.Store(true)
-		s.Update(func() {
+		s.RT.Dispatch(func() {
 			if tok := tokVal.Load(); tok != 0 {
 				s.AgentRuntime.Elicitation.CancelByToken(tok)
 			}
@@ -284,10 +278,10 @@ func loadSkillsForWorkspace(b *toolsext.Bundle, cwd string) skills.SkillLoadResu
 }
 
 func registerSessionResourceProvider(s *state.App) {
-	if s == nil || s.Agent == nil || s.Store == nil {
+	if s == nil || s.RT.Agent == nil || s.RT.Store == nil {
 		return
 	}
-	store := s.Store
+	store := s.RT.Store
 	listFn := func(ctx context.Context) ([]toolsext.SessionResourceSummary, error) {
 		list, err := store.List(ctx)
 		if err != nil {
@@ -305,7 +299,7 @@ func registerSessionResourceProvider(s *state.App) {
 	loadFn := func(ctx context.Context, sessionID string) ([]llm.Message, error) {
 		return store.Messages(ctx, sessionID)
 	}
-	if err := toolsext.RegisterSessionResources(s.Agent, listFn, loadFn); err != nil {
+	if err := toolsext.RegisterSessionResources(s.RT.Agent, listFn, loadFn); err != nil {
 		log.Printf("plume: register session:// resource failed: %v", err)
 	}
 }

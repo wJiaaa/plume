@@ -1,25 +1,65 @@
-// entry.go 定义 dialog 原子业务包的控制器视图壳与对外公开入口。
+// entry.go 定义 dialog 原子业务包的控制器视图壳、最小 Host 契约与对外公开入口。
 package dialog
 
 import (
 	"github.com/egoist/mygo/ui"
+	"plume/internal/app/settings/appearance"
 	commandsview "plume/internal/app/settings/commands"
+	"plume/internal/app/settings/models"
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
+	"plume/internal/core/agent"
 	"plume/internal/core/commands"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
+// Host 定义设置弹窗主容器与常规/归档/扩展子页所需的跨大域回调契约。
+type Host struct {
+	Appearance *appearance.Host
+	Models     *models.Host
+	Providers  *setproviders.Host
+	Storage    *storage.Host
+
+	ChangeLocale                      func(tag string)
+	CurrentChosenLocale               func() string
+	HasBlockingNavModal               func(allowSettings, allowCmdK bool) bool
+	HasSkinStudioDialog               func() bool
+	InvalidateAutocompleteCaches      func()
+	IsOpenAtLogin                     func() bool
+	NotifyPopoutWindows               func()
+	OpenFilePreviewAtLine             func(c *ui.Context, filePath string, line int)
+	OpenHookRunsModal                 func(sessionID string)
+	OpenSession                       func(sessionID string)
+	OpenSessionDeleteConfirm          func(s session.Summary)
+	RefreshPendingHooks               func(cwd string)
+	RequestPermissionModeChange       func(mode agent.PermissionMode)
+	SetSessionArchived                func(id string, archived bool)
+	SyncSessionModelAndEffortOnSwitch func()
+	ToggleCmdK                        func(c *ui.Context)
+	ToggleOpenAtLogin                 func(enabled bool)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 type view struct {
 	*state.App
+	host *Host
 }
 
-func BuildSettingsOverlay(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildSettingsOverlay(c, p)
+func BuildSettingsOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSettingsOverlay(c, p)
 }
 
-func HasSettingsChildOverlay(a *state.App) bool {
-	return (&view{App: a}).hasSettingsChildOverlay()
+func HasSettingsChildOverlay(a *state.App, h *Host) bool {
+	return (&view{App: a, host: h.orEmpty()}).hasSettingsChildOverlay()
 }
 
 // OpenCommandsSettings 打开设置弹窗并定位到自定义斜杠命令管理页。
@@ -28,14 +68,14 @@ func OpenCommandsSettings(a *state.App) {
 }
 
 // BuildCommandsSettingsOverlays 渲染设置命令页的表单与删除确认子浮层。
-func BuildCommandsSettingsOverlays(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildCommandsSettingsOverlays(c, p)
+func BuildCommandsSettingsOverlays(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildCommandsSettingsOverlays(c, p)
 }
 
 // HasSettingsCommandsOverlay 报告设置命令页当前是否打开了子浮层。
 func HasSettingsCommandsOverlay(a *state.App) bool {
 	v := &view{App: a}
-	return a.SettingsOpen && a.SettingsSection == state.SecCommands && v.commandsState().HasChildOverlay()
+	return a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecCommands && v.commandsState().HasChildOverlay()
 }
 
 // BuildPersonalizationSettingsOverlays 渲染设置个性化页的语气下拉、预设编辑与确认子浮层。
@@ -64,8 +104,8 @@ func BuildSetupStatusBar(a *state.App, c *ui.Context, p theme.Palette) {
 }
 
 // BuildSettingsExtOverlays 渲染 Phase 6 钩子、网页搜索、索引库与记忆设置页的子弹窗和下拉浮层。
-func BuildSettingsExtOverlays(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildExtSettingsOverlays(c, p)
+func BuildSettingsExtOverlays(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildExtSettingsOverlays(c, p)
 }
 
 // RefreshSettingsPersonalization 失效个性化设置页的预设与指令缓存，以便主窗回前台时重读磁盘。
@@ -100,6 +140,6 @@ func CommandsSettingsActiveCWD(a *state.App) string {
 }
 
 // RemoveCommandFromSettings 从设置命令页移出并删除指定磁盘命令。
-func RemoveCommandFromSettings(a *state.App, cmd commands.DiskCommand, cwd string, m locales.Messages) {
-	(&view{App: a}).removeCommandFromSettings(cmd, cwd, m)
+func RemoveCommandFromSettings(a *state.App, h *Host, cmd commands.DiskCommand, cwd string, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).removeCommandFromSettings(cmd, cwd, m)
 }

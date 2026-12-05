@@ -7,7 +7,6 @@ import (
 	"math"
 	"reflect"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 
@@ -15,60 +14,28 @@ import (
 	"plume/internal/infra/locales"
 )
 
-type updateDialogState struct {
-	open        bool
-	notesScroll ui.ScrollState
-}
-
-var (
-	dialogStateMu sync.Mutex
-	dialogStates  = map[*state.App]*updateDialogState{}
-)
-
-func getDialogState(a *state.App, create bool) *updateDialogState {
-	if a == nil {
-		return nil
-	}
-	dialogStateMu.Lock()
-	defer dialogStateMu.Unlock()
-	st := dialogStates[a]
-	if st == nil && create {
-		st = &updateDialogState{}
-		dialogStates[a] = st
-	}
-	return st
-}
-
 func (a *view) openUpdateDialog() {
 	if a.App == nil {
 		return
 	}
-	st := getDialogState(a.App, true)
-	st.open = true
-	st.notesScroll.Y = 0
-	if a.Upd.Status == state.UpdateIdle {
+	a.Host.Upd.DialogOpen = true
+	a.Host.Upd.NotesScroll.Y = 0
+	if a.Host.Upd.Status == state.UpdateIdle {
 		a.checkForUpdates(false)
 	}
-	if a.Update != nil {
-		a.Update(func() {})
-	}
+	a.RT.Dispatch(func() {})
 }
 
 func (a *view) closeUpdateDialog() {
 	if a.App == nil {
 		return
 	}
-	dialogStateMu.Lock()
-	delete(dialogStates, a.App)
-	dialogStateMu.Unlock()
-	if a.Update != nil {
-		a.Update(func() {})
-	}
+	a.Host.Upd.DialogOpen = false
+	a.RT.Dispatch(func() {})
 }
 
 func (a *view) isUpdateDialogOpen() bool {
-	st := getDialogState(a.App, false)
-	return st != nil && st.open
+	return a.App != nil && a.Host.Upd.DialogOpen
 }
 
 type hoverStylist interface {
@@ -95,10 +62,7 @@ type dialogPalette struct {
 	stylist   hoverStylist
 }
 
-func resolveDialogPalette(a *state.App, c *ui.Context, raw any) dialogPalette {
-	if raw == nil && a != nil && a.Bus.ResolvedThemePalette != nil && c != nil {
-		raw = a.Bus.ResolvedThemePalette(c)
-	}
+func resolveDialogPalette(_ *state.App, _ *ui.Context, raw any) dialogPalette {
 	dp := dialogPalette{
 		card:      ui.Hex("#FFFFFF"),
 		shell:     ui.Hex("#F5F5F5"),
@@ -173,18 +137,14 @@ func (dp dialogPalette) applyHover(el ui.Element) ui.Element {
 }
 
 func (a *view) buildUpdateDialog(c *ui.Context, rawPalette any) {
-	if a.App == nil || c == nil {
-		return
-	}
-	st := getDialogState(a.App, false)
-	if st == nil || !st.open {
+	if a.App == nil || c == nil || !a.Host.Upd.DialogOpen {
 		return
 	}
 
 	dp := resolveDialogPalette(a.App, c, rawPalette)
 	m := locales.In(c.Locale())
 	curVer := a.appVersionString()
-	targetVer := strings.TrimSpace(a.Upd.Version)
+	targetVer := strings.TrimSpace(a.Host.Upd.Version)
 	if targetVer == "" {
 		targetVer = curVer
 	}
@@ -204,8 +164,8 @@ func (a *view) buildUpdateDialog(c *ui.Context, rawPalette any) {
 	}
 
 	notesText := ""
-	if strings.TrimSpace(a.Upd.Notes) != "" {
-		notesText = SelectReleaseNotesForLocale(a.Upd.Notes, c.Locale())
+	if strings.TrimSpace(a.Host.Upd.Notes) != "" {
+		notesText = SelectReleaseNotesForLocale(a.Host.Upd.Notes, c.Locale())
 	} else {
 		notesText = CurrentVersionReleaseNotes(targetVer, c.Locale())
 	}
@@ -228,7 +188,7 @@ func (a *view) buildUpdateDialog(c *ui.Context, rawPalette any) {
 				// 标题行 + 版本号标签
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 					title := "软件更新"
-					if a.Upd.Status == state.UpdateAvailable || a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdateReady {
+					if a.Host.Upd.Status == state.UpdateAvailable || a.Host.Upd.Status == state.UpdateDownloading || a.Host.Upd.Status == state.UpdateReady {
 						title = fmt.Sprintf("发现新版本 v%s", targetVer)
 					}
 					ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(dp.ink).Grow(1).MinWidth(0)
@@ -241,7 +201,7 @@ func (a *view) buildUpdateDialog(c *ui.Context, rawPalette any) {
 				ui.Text(c, a.updateDialogStatusLine(m, curVer)).FontSize(12.5).TextColor(dp.inkMuted)
 
 				// 进度条（下载中）
-				if a.Upd.Status == state.UpdateDownloading {
+				if a.Host.Upd.Status == state.UpdateDownloading {
 					ratio := a.updateProgressRatio()
 					pct := int(math.Round(float64(ratio * 100)))
 					ui.Column(c.Key("upd-dialog-progress")).FillWidth().Gap(6).Children(func() {
@@ -252,18 +212,18 @@ func (a *view) buildUpdateDialog(c *ui.Context, rawPalette any) {
 							}
 						})
 						progressMeta := fmt.Sprintf("正在下载… %d%%", pct)
-						if a.Upd.Total > 0 {
-							progressMeta = fmt.Sprintf("正在下载… %d%%（%.1f / %.1f MB）", pct, float64(a.Upd.Downloaded)/(1024*1024), float64(a.Upd.Total)/(1024*1024))
+						if a.Host.Upd.Total > 0 {
+							progressMeta = fmt.Sprintf("正在下载… %d%%（%.1f / %.1f MB）", pct, float64(a.Host.Upd.Downloaded)/(1024*1024), float64(a.Host.Upd.Total)/(1024*1024))
 						}
 						ui.Text(c, progressMeta).FontSize(11.5).FontFeatures("tnum").TextColor(dp.inkFaint)
 					})
 				}
 
 				// 错误提示
-				if a.Upd.Status == state.UpdateError && strings.TrimSpace(a.Upd.ErrText) != "" {
+				if a.Host.Upd.Status == state.UpdateError && strings.TrimSpace(a.Host.Upd.ErrText) != "" {
 					ui.Box(c.Key("upd-dialog-error")).FillWidth().Padding(10, 12).Radius(dp.rBtn).
 						Background(dp.danger.Alpha(0.08)).Border(1, dp.danger.Alpha(0.32)).Children(func() {
-						ui.Text(c, a.Upd.ErrText).FontSize(12).LineHeight(1.45).TextColor(dp.danger)
+						ui.Text(c, a.Host.Upd.ErrText).FontSize(12).LineHeight(1.45).TextColor(dp.danger)
 					})
 				}
 
@@ -272,7 +232,7 @@ func (a *view) buildUpdateDialog(c *ui.Context, rawPalette any) {
 					ui.Column(c.Key("upd-dialog-notes-wrap")).FillWidth().Radius(dp.rCard).
 						Background(dp.shell).Border(1, dp.lineSoft).Clip().Children(func() {
 						ui.Scroll(c.Key("upd-dialog-notes-scroll")).FillWidth().MaxHeight(maxNotesH).
-							TrackScroll(&st.notesScroll).Children(func() {
+							TrackScroll(&a.Host.Upd.NotesScroll).Children(func() {
 							ui.Column(c).FillWidth().Padding(12, 14).Gap(6).Children(func() {
 								ui.Text(c, "更新内容").FontSize(12).FontWeight(600).TextColor(dp.ink)
 								ui.Text(c, notesText).FontSize(12.5).LineHeight(1.55).TextColor(dp.inkMuted)
@@ -295,18 +255,18 @@ func (a *view) buildUpdateDialog(c *ui.Context, rawPalette any) {
 }
 
 func (a *view) updateDialogStatusLine(m locales.Messages, curVer string) string {
-	switch a.Upd.Status {
+	switch a.Host.Upd.Status {
 	case state.UpdateChecking:
 		return m.SettingsAboutVersionBase(curVer) + " · " + m.SettingsAboutStatusChecking()
 	case state.UpdateUpToDate:
 		return m.SettingsAboutVersionBase(curVer) + " · " + m.SettingsAboutStatusUpToDate()
 	case state.UpdateAvailable:
-		return fmt.Sprintf("当前版本 v%s，可更新至 v%s。", curVer, a.Upd.Version)
+		return fmt.Sprintf("当前版本 v%s，可更新至 v%s。", curVer, a.Host.Upd.Version)
 	case state.UpdateDownloading:
 		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
-		return m.SettingsAboutStatusDownloading(a.Upd.Version, pct)
+		return m.SettingsAboutStatusDownloading(a.Host.Upd.Version, pct)
 	case state.UpdateReady:
-		return m.SettingsAboutStatusReady(a.Upd.Version)
+		return m.SettingsAboutStatusReady(a.Host.Upd.Version)
 	case state.UpdateUnsupported:
 		return m.SettingsAboutStatusUnsupported()
 	case state.UpdateError:
@@ -317,20 +277,20 @@ func (a *view) updateDialogStatusLine(m locales.Messages, curVer string) string 
 }
 
 func (a *view) buildUpdateDialogButtons(c *ui.Context, dp dialogPalette, closeModal func()) {
-	switch a.Upd.Status {
+	switch a.Host.Upd.Status {
 	case state.UpdateAvailable:
 		buildUpdateDlgBtn(c, dp, "upd-dlg-later", "稍后", false, false, closeModal)
 		buildUpdateDlgBtn(c, dp, "upd-dlg-install", "下载并安装", true, false, a.installPendingUpdate)
 	case state.UpdateDownloading:
 		buildUpdateDlgBtn(c, dp, "upd-dlg-cancel", "取消", false, false, func() {
-			if a.Upd.Cancel != nil {
-				a.Upd.Cancel()
+			if a.Host.Upd.Cancel != nil {
+				a.Host.Upd.Cancel()
 			}
 		})
 	case state.UpdateError:
 		buildUpdateDlgBtn(c, dp, "upd-dlg-close", "关闭", false, false, closeModal)
 		buildUpdateDlgBtn(c, dp, "upd-dlg-retry", "重试", true, false, func() {
-			if a.Upd.Release != nil {
+			if a.Host.Upd.Release != nil {
 				a.installPendingUpdate()
 				return
 			}
@@ -341,7 +301,7 @@ func (a *view) buildUpdateDialogButtons(c *ui.Context, dp dialogPalette, closeMo
 		buildUpdateDlgBtn(c, dp, "upd-dlg-relaunch", "立即重启", true, false, a.relaunchForUpdate)
 	default:
 		buildUpdateDlgBtn(c, dp, "upd-dlg-close", "关闭", false, false, closeModal)
-		checking := a.Upd.Status == state.UpdateChecking
+		checking := a.Host.Upd.Status == state.UpdateChecking
 		lbl := "检查更新"
 		if checking {
 			lbl = "正在检查…"

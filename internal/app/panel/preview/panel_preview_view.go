@@ -65,7 +65,7 @@ func previewRelPathInRoots(clean string, roots []string) string {
 func (a *view) workspaceForTab(tab *state.PanelTab) (cwd string, extra []string, roots []string) {
 	sid := a.CurrentID
 	if tab != nil {
-		for _, pw := range a.PanelWindows {
+		for _, pw := range a.Panels.PanelWindows {
 			if pw != nil && pw.Tab == tab {
 				sid = pw.OwnerSessionID
 				break
@@ -150,7 +150,7 @@ func (a *view) refreshPreviewIfChanged(st *state.PreviewPanelState) {
 }
 
 func (a *view) refreshPreviewIfChangedAt(st *state.PreviewPanelState, targetLine int) {
-	if st == nil || st.Path == "" || a.Update == nil || st.Loading {
+	if st == nil || st.Path == "" || !a.RT.HasDispatch() || st.Loading {
 		return
 	}
 	prevMode := st.Mode
@@ -164,7 +164,7 @@ func (a *view) refreshPreviewIfChangedAt(st *state.PreviewPanelState, targetLine
 	filePath := st.Path
 	prevMod := st.ModTime
 	prevSize := st.SizeBytes
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		info, err := os.Stat(filePath)
 		if err != nil || !info.Mode().IsRegular() {
@@ -229,7 +229,7 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 				a.buildLargeTextBanner(c, tab, st, p)
 			}
 			if st.Ed != nil {
-				st.Ed.Theme = a.Bus.PlumeEditorTheme(p, p.Shell)
+				st.Ed.Theme = a.host.PlumeEditorTheme(p, p.Shell)
 				st.Ed.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
 				st.Ed.LineHeight = a.Prefs.CodeLineHeightValue()
 				st.Ed.SoftWrap = st.Wrap
@@ -239,7 +239,7 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 			}
 		case state.PreviewMarkdown:
 			if st.ShowSource && st.Ed != nil {
-				st.Ed.Theme = a.Bus.PlumeEditorTheme(p, p.Shell)
+				st.Ed.Theme = a.host.PlumeEditorTheme(p, p.Shell)
 				st.Ed.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: a.Prefs.CodeFontSizeValue()}
 				st.Ed.LineHeight = a.Prefs.CodeLineHeightValue()
 				st.Ed.SoftWrap = st.Wrap
@@ -248,11 +248,11 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 					Grow(1).MinHeight(0).FillWidth().Bind(&tab.Handle)
 			} else {
 				// 复用标签页持久持有的 st.md，使用文档专用配置（不把对话文件签画进普通 Markdown 文件预览）。
-				st.Md.Theme = a.Bus.ReplyMarkdownTheme(p)
+				st.Md.Theme = a.host.ReplyMarkdownTheme(p)
 				st.Md.WrapCode = true
 				st.Md.ShareSelection = true
 				st.Md.Reveal = nil
-				a.Bus.ConfigureDocumentMarkdownOptions(c, &st.Md, p, filepath.Dir(st.Path))
+				a.host.ConfigureDocumentMarkdownOptions(c, &st.Md, p, filepath.Dir(st.Path))
 				ui.Scroll(c.Key(fmt.Sprintf("prev-md-scroll-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().
 					TrackScroll(&st.ScrollState).Children(func() {
 					ui.Box(c).FillWidth().Padding(16, 20, 32, 20).Children(func() {

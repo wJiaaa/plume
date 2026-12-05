@@ -24,6 +24,7 @@ import (
 	"plume/internal/ui/tokens/icons"
 
 	"plume/internal/app/panel/git"
+	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 )
@@ -173,7 +174,10 @@ func PanelTabLabelFor(tab *state.PanelTab, m locales.Messages) string {
 	case state.PanelTerminal, "":
 		return terminal.TerminalTabDisplayLabel(tab, m)
 	default:
-		return fallbackPluginPanelLabel(tab)
+		if title := strings.TrimSpace(tab.Title); title != "" {
+			return title
+		}
+		return string(tab.Kind)
 	}
 }
 
@@ -203,7 +207,10 @@ func PanelTabIcon(tab *state.PanelTab) *ui.SVG {
 	case state.PanelTerminal, "":
 		return icons.SquareTerminal
 	default:
-		return fallbackPluginPanelIcon(tab)
+		if tab.Icon != nil {
+			return tab.Icon
+		}
+		return icons.Puzzle
 	}
 }
 
@@ -259,7 +266,7 @@ func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth
 	}
 	preferred := a.sessionPanelPreferredWidth(a.CurrentID, available)
 	contentMin := kit.ContentMinWidth
-	if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.ActiveStageLayout() != nil {
+	if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil {
 		splitMin := kit.ContentMinWidth*2 + 2
 		if available >= splitMin+kit.PanelMinWidth {
 			contentMin = splitMin
@@ -276,7 +283,7 @@ func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth
 }
 
 func (a *view) finishPanelDrag() {
-	a.PanelResizer.Finish(a.Bus.SyncCurrentSessionPanelPersistence)
+	a.Panels.PanelResizer.Finish(a.host.SyncCurrentSessionPanelPersistence)
 }
 
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，
@@ -295,18 +302,18 @@ func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanel
 		st := a.ensureSessionPanelWidthSlot(a.CurrentID)
 		prefPtr = &st.Width
 		defW = min(maxPanelW, max(minPanelW, float32(math.Round(float64(avail*paneDefaultShare)))))
-		onCommit = a.Bus.SyncCurrentSessionPanelPersistence
+		onCommit = a.host.SyncCurrentSessionPanelPersistence
 		onReset = func() {
 			st.Width = 0
-			if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-				a.Bus.SyncCurrentSessionPanelPersistence()
+			if a.host.SyncCurrentSessionPanelPersistence != nil {
+				a.host.SyncCurrentSessionPanelPersistence()
 			}
 		}
 	}
-	return kit.BuildEdgeResizer(c, &a.PanelResizer, kit.EdgeResizerSpec{
+	return kit.BuildEdgeResizer(c, &a.Panels.PanelResizer, kit.EdgeResizerSpec{
 		Key:          "panel-resizer",
 		Label:        m.PanelResizeLabel(),
-		Enabled:      a.PanelOpen && !a.PanelHeader.Maximized && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
+		Enabled:      a.Panels.PanelOpen && !a.Panels.PanelHeader.Maximized && panelProgress >= 0.99 && panelW >= 1 && maxPanelW > minPanelW,
 		TopInset:     topInset,
 		CurWidth:     panelW,
 		MinWidth:     minPanelW,
@@ -325,7 +332,7 @@ func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanel
 }
 
 func (a *view) panelFocusWithin(c *ui.Context) bool {
-	if a.PanelHandle.FocusWithin(c) {
+	if a.Panels.PanelHandle.FocusWithin(c) {
 		return true
 	}
 	if tab := a.ActivePanelTab(); tab != nil && tab.Handle.Focused(c) {
@@ -335,7 +342,7 @@ func (a *view) panelFocusWithin(c *ui.Context) bool {
 }
 
 func (a *view) closeAllTerminals() {
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		a.cleanupPanelTab(tab)
 	}
 }
@@ -354,25 +361,25 @@ func (a *view) syncOpenPanelsWorkspace(force bool) {
 		switch tab.Kind {
 		case state.PanelFiles:
 			if tab.Files != nil && cwd != "" {
-				files.RebindFilesPanel(a.App, tab.Files, cwd, extra, force)
+				files.RebindFilesPanel(a.App, a.host.Files, tab.Files, cwd, extra, force)
 			}
 		case state.PanelGit:
 			if tab.Git != nil && cwd != "" {
 				if force || tab.Git.Cwd != cwd {
 					tab.Git.Cwd = cwd
-					git.RefreshGitPanel(a.App, tab.Git)
+					git.RefreshGitPanel(a.App, a.host.Git, tab.Git)
 				}
 			}
 		case state.PanelPreview:
-			if tab.Preview != nil && a.Bus.RefreshPreviewIfChanged != nil {
-				a.Bus.RefreshPreviewIfChanged(tab.Preview)
+			if tab.Preview != nil {
+				preview.RefreshPreviewIfChanged(a.App, a.host.Preview, tab.Preview)
 			}
 		}
 	}
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		syncTab(tab)
 	}
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && pw.OwnerSessionID == a.CurrentID {
 			syncTab(pw.Tab)
 		}

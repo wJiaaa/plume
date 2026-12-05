@@ -20,7 +20,7 @@ import (
 )
 
 func (a *view) buildProviderModelsSection(c *ui.Context, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	// 仅 Magpie 外部网关同步的模型目录保持只读；ChatGPT 订阅通道允许正常增删改测模型。
 	managed := prov.ID == setproviders.MagpieVirtualProviderID
 	fetching := st.FetchingProviders[prov.ID]
@@ -142,7 +142,7 @@ func (a *view) buildProviderModelsSection(c *ui.Context, prov llm.ProviderConfig
 func (a *view) pickedProviderModelIDs(prov llm.ProviderConfig) []string {
 	out := make([]string, 0)
 	for _, mod := range prov.Models {
-		if a.SettingsModels.SelectedModels[mod.ModelID] {
+		if a.Settings.SettingsModels.SelectedModels[mod.ModelID] {
 			out = append(out, mod.ModelID)
 		}
 	}
@@ -157,11 +157,11 @@ func (a *view) buildProviderModelRow(
 	p theme.Palette,
 	m locales.Messages,
 ) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	fullID := prov.ID + "/" + mod.ModelID
 	activeModel, hasActive := a.ActiveModel()
 	isImage := llm.IsImageModel(mod)
-	isDefault := (isImage && setproviders.EffectiveImageModelID(a.App) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
+	isDefault := (isImage && setproviders.EffectiveImageModelID(a.App, a.host.Providers) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
 	isStarred := a.IsModelStarred(fullID)
 	brand := kit.BrandOfModel(mod.ModelID, mod.Name)
 	alias := ""
@@ -255,7 +255,7 @@ func (a *view) buildProviderModelRow(
 					if isImage {
 						setproviders.SetImageModelID(a.App, fullID)
 					} else {
-						setproviders.SetDefaultModelID(a.App, fullID)
+						setproviders.SetDefaultModelID(a.App, a.host.Providers, fullID)
 					}
 					return
 				}
@@ -325,11 +325,11 @@ func (a *view) buildProviderModelRow(
 							IconSize: 13,
 							Tone:     starTone,
 							Active:   isStarred,
-							OnClick:  func() { a.Bus.ToggleModelStar(fullID) },
+							OnClick:  func() { a.host.ToggleModelStar(fullID) },
 						})
 					} else {
 						ui.Row(c).Shrink(0).Gap(theme.Space2).AlignItems(ui.Center).Children(func() {
-							setproviders.BuildModelTestButton(a.App, c, rowKey+"-test", prov.ID, modSnap.ModelID, isImage, testing, p, m)
+							setproviders.BuildModelTestButton(a.App, a.host.Providers, c, rowKey+"-test", prov.ID, modSnap.ModelID, isImage, testing, p, m)
 							menuOpen := st.RowMenuProviderID == prov.ID && st.RowMenuModelID == mod.ModelID
 							moreBtn := action.IconButton(c, p, action.IconSpec{
 								Key:         rowKey + "-more",

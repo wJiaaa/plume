@@ -1,0 +1,309 @@
+// wire_domains.go 在壳层装配各垂直业务域的局部 Host 结构体，彻底取代全局 state.Bus。
+package shell
+
+import (
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	chatcomposer "plume/internal/app/chat/composer"
+	chatmd "plume/internal/app/chat/markdown"
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	chattools "plume/internal/app/chat/tools"
+	deskbridge "plume/internal/app/desktop/bridge"
+	deskmedia "plume/internal/app/desktop/media"
+	deskoverlays "plume/internal/app/desktop/overlays"
+	deskupdater "plume/internal/app/desktop/updater"
+	deskwin "plume/internal/app/desktop/windows"
+	panelfiles "plume/internal/app/panel/files"
+	panelframe "plume/internal/app/panel/frame"
+	panelgit "plume/internal/app/panel/git"
+	panelplan "plume/internal/app/panel/plan"
+	panelpreview "plume/internal/app/panel/preview"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
+	panelterminal "plume/internal/app/panel/terminal"
+	setappearance "plume/internal/app/settings/appearance"
+	setdialog "plume/internal/app/settings/dialog"
+	setmodels "plume/internal/app/settings/models"
+	setproviders "plume/internal/app/settings/providers"
+	setstorage "plume/internal/app/settings/storage"
+	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarrail "plume/internal/app/sidebar/rail"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/theme"
+)
+
+func (a *app) wireSettingsHosts() {
+	s := &a.App
+	a.settings.providers = setproviders.Host{
+		EffectiveProjectImageModel: func(cwd string) string {
+			return sidebarproj.EffectiveProjectConfigFor(s, cwd).Effective.ImageModel
+		},
+		NotifyPopoutWindows:               bind0(s, deskwin.NotifyPopoutWindows),
+		SetGateway:                        a.setGateway,
+		SyncSessionModelAndEffortOnSwitch: func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) },
+	}
+	a.settings.models = setmodels.Host{
+		ToggleModelStar: bind1(s, chatmodelmenu.ToggleModelStar),
+		Providers:       &a.settings.providers,
+	}
+	a.settings.appearance = setappearance.Host{
+		ActiveSkinOverride: bind0R(s, panelskinstudio.ActiveSkinOverride),
+		ActiveStudioSkinInfo: func(m locales.Messages) (string, string, bool) {
+			skin, ok := panelskinstudio.ActiveStudioSkin(s)
+			if !ok {
+				return "", "", false
+			}
+			return panelskinstudio.SkinStudioDisplayName(m, skin), skin.Base, true
+		},
+		ApplySkinStudioID:          func(id *string) bool { return panelskinstudio.ApplySkinStudioID(s, &a.panels.skinstudio, id) },
+		NotifyPopoutWindows:        bind0(s, deskwin.NotifyPopoutWindows),
+		OpenSkinStudioPanel:        func(c *ui.Context) { panelskinstudio.OpenSkinStudioPanel(s, &a.panels.skinstudio, c) },
+		ResolvedDarkTarget:         a.resolvedDarkTarget,
+		SetFontSmoothingPreference: a.setFontSmoothingPreference,
+		SetThemeSource:             a.setThemeSource,
+		SetWindowVibrancy:          a.setWindowVibrancy,
+	}
+	a.settings.storage = setstorage.Host{
+		AppVersionString:          bind0R(s, deskupdater.AppVersionString),
+		CheckForUpdates:           bind1(s, deskupdater.CheckForUpdates),
+		DisposeSessionView:        a.sessions.DisposeSessionView,
+		ExportAllSQLite:           a.sessions.ExportAllSQLite,
+		ForgetSessionScratchAsync: bindVar1(s, sessionops.ForgetSessionScratchAsync),
+		GarbageCollectMediaAsync:  bind0(s, deskmedia.GarbageCollectMediaAsync),
+		InstallPendingUpdate:      bind0(s, deskupdater.InstallPendingUpdate),
+		OnSessionArchivedOrDeleted: func(sid string, deleted, wasArchived bool) {
+			if deleted {
+				turnhost.OnSessionDeletedUI(s, sid)
+				s.RT.OnSessionDeleted(sid)
+			} else if !wasArchived {
+				turnhost.OnSessionArchivedRuntime(s, sid)
+				s.RT.OnSessionArchived(sid)
+			}
+			deskwin.OnSessionArchivedOrDeleted(s, &a.desktop.windows, sid, deleted, wasArchived)
+			shellbuiltin.PublishSessionArchiveOrDelete(s, sid, deleted, wasArchived)
+		},
+		OnWorkspaceChanged:                func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
+		PruneHistorySession:               bind1(s, sidebarsess.PruneHistorySession),
+		RelaunchForUpdate:                 bind0(s, deskupdater.RelaunchForUpdate),
+		ReloadSessions:                    a.sessions.ReloadSessions,
+		RemoveCollapsedThread:             bindVar1(s, sidebarsess.RemoveCollapsedThread),
+		RestoreDraft:                      a.sessions.RestoreDraft,
+		RestoreSessionPanelState:          func(sid string) { deskwin.RestoreSessionPanelState(s, &a.desktop.windows, sid) },
+		SetSessionActivity:                bind2(s, sidebarsess.SetSessionActivity),
+		SyncSessionModelAndEffortOnSwitch: func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) },
+		UpdateProgressRatio:               bind0R(s, deskupdater.UpdateProgressRatio),
+	}
+	a.settings.dialog = setdialog.Host{
+		Appearance:          &a.settings.appearance,
+		Models:              &a.settings.models,
+		Providers:           &a.settings.providers,
+		Storage:             &a.settings.storage,
+		ChangeLocale:        bind1(s, deskbridge.ChangeLocale),
+		CurrentChosenLocale: bind0R(s, deskbridge.CurrentChosenLocale),
+		HasBlockingNavModal: func(allowS, allowK bool) bool {
+			return deskbridge.HasBlockingNavModal(s, &a.desktop.bridge, allowS, allowK)
+		},
+		HasSkinStudioDialog:          bind0R(s, panelskinstudio.HasSkinStudioDialog),
+		InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
+		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
+		NotifyPopoutWindows:          bind0(s, deskwin.NotifyPopoutWindows),
+		OpenFilePreviewAtLine: func(c *ui.Context, filePath string, line int) {
+			panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, c, filePath, line)
+		},
+		OpenHookRunsModal:                 bind1(s, turnhost.OpenHookRunsModal),
+		OpenSession:                       a.sessions.OpenSession,
+		OpenSessionDeleteConfirm:          func(sum session.Summary) { sidebarsess.OpenSessionDeleteConfirm(s, &a.sidebar.sessions, sum) },
+		RefreshPendingHooks:               bind1(s, turnhost.RefreshPendingHooksForWorkspace),
+		RequestPermissionModeChange:       func(mode agent.PermissionMode) { chattools.RequestPermissionModeChange(s, &a.chat.tools, mode) },
+		SetSessionArchived:                func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
+		SyncSessionModelAndEffortOnSwitch: func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) },
+		ToggleCmdK:                        bind1(s, deskoverlays.ToggleCmdK),
+		ToggleOpenAtLogin:                 bind1(s, deskupdater.ToggleOpenAtLogin),
+	}
+}
+
+func (a *app) wirePanelHosts() {
+	s := &a.App
+	syncPanelPersist := bind0(s, deskwin.SyncCurrentSessionPanelPersistence)
+	notifyPopout := bind0(s, deskwin.NotifyPopoutWindows)
+	editorTheme := bind2R(s, chatmd.PlumeEditorTheme)
+	replyMdTheme := bind1R(s, chatmd.ReplyMarkdownTheme)
+	docMdOpts := func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir string) {
+		chatmd.ConfigureDocumentMarkdownOptions(s, &a.chat.markdown, c, opts, p, docDir)
+	}
+
+	a.panels.files = panelfiles.Host{
+		ClosePanelWindow: func(pw *state.PanelPopoutWindow, cleanup bool) {
+			deskwin.ClosePanelWindow(s, &a.desktop.windows, pw, cleanup)
+		},
+		CurrentScope:                       bind0R(s, sidebarproj.CurrentScope),
+		ForceClosePanelTab:                 func(c *ui.Context, id int) { panelframe.ForceClosePanelTab(s, &a.panels.frame, c, id) },
+		NotifyPopoutWindows:                notifyPopout,
+		OpenFilePreview:                    func(c *ui.Context, path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, c, path) },
+		PreviewRelPath:                     bind1R(s, panelpreview.PreviewRelPath),
+		RefreshGitStatusFor:                bind2(s, sidebarproj.RefreshGitStatusFor),
+		StartTerminal:                      func(tab *state.PanelTab) { panelterminal.StartTerminal(s, &a.panels.terminal, tab) },
+		SyncCurrentSessionPanelPersistence: syncPanelPersist,
+	}
+	a.panels.preview = panelpreview.Host{
+		BuildPreviewFileTree: func(c *ui.Context, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(string), p theme.Palette) {
+			panelfiles.BuildPreviewFileTree(s, &a.panels.files, c, keyPrefix, st, openPath, onPick, p)
+		},
+		ConfigureDocumentMarkdownOptions: docMdOpts,
+		NotifyPopoutWindows:              notifyPopout,
+		OpenFilesPanel:                   func(c *ui.Context) { panelfiles.OpenFilesPanel(s, &a.panels.files, c) },
+		PlumeEditorTheme:                 editorTheme,
+		PreparePreviewFileTree: func(st *state.FilesPanelState, cwd string, extra []string, openPath string) {
+			panelfiles.PreparePreviewFileTree(s, &a.panels.files, st, cwd, extra, openPath)
+		},
+		ReplyMarkdownTheme: replyMdTheme,
+		RequestDeliveryUndo: func(sid, cwd, turnKey, singlePath string, changeIDs []string) {
+			turnhost.RequestDeliveryUndo(s, sid, cwd, turnKey, singlePath, changeIDs)
+		},
+		SyncCurrentSessionPanelPersistence: syncPanelPersist,
+	}
+	a.panels.git = panelgit.Host{
+		CreateAndSwitchGitBranch: func(cwd, target string) { sidebarproj.CreateAndSwitchGitBranch(s, &a.sidebar.projects, cwd, target) },
+		CreateTurnModel:          bind1R(s, setproviders.CreateTurnModel),
+		LoadBranchesFor:          func(cwd string) { sidebarproj.LoadBranchesFor(s, &a.sidebar.projects, cwd) },
+		NotifyPopoutWindows:      notifyPopout,
+		OpenFilePreview:          func(c *ui.Context, path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, c, path) },
+		PlumeEditorTheme:         editorTheme,
+		RefreshGitStatusFor:      bind2(s, sidebarproj.RefreshGitStatusFor),
+		ResolveComposerModelPricing: func(m state.ComposerModel) *llm.ModelPricing {
+			return sidebarsess.ResolveComposerModelPricing(s, &a.sidebar.sessions, m)
+		},
+		SwitchGitBranch:                    func(cwd, target string) { sidebarproj.SwitchGitBranch(s, &a.sidebar.projects, cwd, target) },
+		SyncCurrentSessionPanelPersistence: syncPanelPersist,
+	}
+	a.panels.plan = panelplan.Host{
+		ConfigureDocumentMarkdownOptions:   docMdOpts,
+		NotifyPopoutWindows:                notifyPopout,
+		PlumeEditorTheme:                   editorTheme,
+		ReplyMarkdownTheme:                 replyMdTheme,
+		SyncCurrentSessionPanelPersistence: syncPanelPersist,
+	}
+	a.panels.terminal = panelterminal.Host{
+		ClosePanelWindow: func(pw *state.PanelPopoutWindow, cleanup bool) {
+			deskwin.ClosePanelWindow(s, &a.desktop.windows, pw, cleanup)
+		},
+		FocusPreviewPanel:  func(c *ui.Context) { panelpreview.FocusPreviewPanel(s, &a.panels.preview, c) },
+		ForceClosePanelTab: func(c *ui.Context, id int) { panelframe.ForceClosePanelTab(s, &a.panels.frame, c, id) },
+		HasBlockingNavModal: func(allowS, allowK bool) bool {
+			return deskbridge.HasBlockingNavModal(s, &a.desktop.bridge, allowS, allowK)
+		},
+		NewTerminalTab:      func() *state.PanelTab { return panelframe.NewTerminalTab(s, &a.panels.frame) },
+		NotifyPopoutWindows: notifyPopout,
+		OpenFilePreviewAtLine: func(c *ui.Context, path string, line int) {
+			panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, c, path, line)
+		},
+		SyncCurrentSessionPanelPersistence: syncPanelPersist,
+		ToggleSidebarClean:                 bind0(s, deskbridge.ToggleSidebarClean),
+	}
+	a.panels.skinstudio = panelskinstudio.Host{
+		NotifyPopoutWindows:                notifyPopout,
+		ResolvedDarkTarget:                 a.resolvedDarkTarget,
+		SetThemeSource:                     a.setThemeSource,
+		SyncCurrentSessionPanelPersistence: syncPanelPersist,
+	}
+	a.panels.frame = panelframe.Host{
+		Files:                              &a.panels.files,
+		Git:                                &a.panels.git,
+		Plan:                               &a.panels.plan,
+		Preview:                            &a.panels.preview,
+		SkinStudio:                         &a.panels.skinstudio,
+		Terminal:                           &a.panels.terminal,
+		PopoutPanelTab:                     func(c *ui.Context, id int) { deskwin.PopoutPanelTab(s, &a.desktop.windows, c, id) },
+		SessionTitleByID:                   a.sessions.SessionTitleByID,
+		StopSession:                        a.turns.StopSession,
+		SyncCurrentSessionPanelPersistence: syncPanelPersist,
+	}
+}
+
+func (a *app) wireSidebarHosts() {
+	s := &a.App
+	syncOpenPanels := func(force bool) {
+		panelframe.SyncOpenPanelsWorkspace(s, &a.panels.frame, force)
+		turnhost.OnWorkspaceOrSessionChanged(s, s.CurrentID, s.CurrentSessionCWD())
+	}
+	a.sidebar.sessions = sidebarsess.Host{
+		AllDisplayProviders:               bind0R(s, setproviders.AllDisplayProviders),
+		DisposeSessionView:                a.sessions.DisposeSessionView,
+		ExportSessionMarkdown:             a.sessions.ExportSessionMarkdown,
+		ExportSessionSQLite:               a.sessions.ExportSessionSQLite,
+		ForgetSessionScratchAsync:         bindVar1(s, sessionops.ForgetSessionScratchAsync),
+		GarbageCollectMediaAsync:          bind0(s, deskmedia.GarbageCollectMediaAsync),
+		HasAnyOverlayOpen:                 a.hasAnyOverlayOpen,
+		HasPendingApprovalForSession:      bind1R(s, chattools.HasPendingApprovalForSession),
+		MoveSessionToProject:              func(sid, pid string) { sidebarproj.MoveSessionToProject(s, &a.sidebar.projects, sid, pid) },
+		OnSessionArchivedOrDeleted:        a.settings.storage.OnSessionArchivedOrDeleted,
+		OnWorkspaceChanged:                func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
+		OpenSessionWindow:                 func(sid string) { deskwin.OpenSessionWindow(s, &a.desktop.windows, sid) },
+		OpenTracePanel:                    func(c *ui.Context, sid string) { panelframe.OpenTracePanel(s, &a.panels.frame, c, sid) },
+		ReloadSessions:                    a.sessions.ReloadSessions,
+		RestoreDraft:                      a.sessions.RestoreDraft,
+		RestoreSessionPanelState:          func(sid string) { deskwin.RestoreSessionPanelState(s, &a.desktop.windows, sid) },
+		SessionDescendants:                bind1R(s, chatmodelmenu.SessionDescendants),
+		SetAllProjectsCollapsed:           bind1(s, sidebarproj.SetAllProjectsCollapsed),
+		SetGlobalProjectSortMode:          bind1(s, sidebarproj.SetGlobalProjectSortMode),
+		SyncSessionModelAndEffortOnSwitch: func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) },
+	}
+	a.sidebar.projects = sidebarproj.Host{
+		Sessions: &a.sidebar.sessions,
+		BuildSessionTreeNodes: func(c *ui.Context, keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette) {
+			sidebarrail.BuildSessionTreeNodes(s, &a.sidebar.rail, c, keyPrefix, projectID, nodes, rootIDs, draggable, now, p)
+		},
+		DisposeSessionView:           a.sessions.DisposeSessionView,
+		InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
+		NotifyPopoutWindows:          bind0(s, deskwin.NotifyPopoutWindows),
+		OpenFilesPanelFor: func(c *ui.Context, cwd string, extra []string) {
+			panelfiles.OpenFilesPanelFor(s, &a.panels.files, c, cwd, extra)
+		},
+		OpenGitPanel:                      func(c *ui.Context) { panelgit.OpenGitPanel(s, &a.panels.git, c) },
+		OpenGitPanelFor:                   func(c *ui.Context, cwd string) { panelgit.OpenGitPanelFor(s, &a.panels.git, c, cwd) },
+		OpenSession:                       a.sessions.OpenSession,
+		ReloadSessions:                    a.sessions.ReloadSessions,
+		ShowSession:                       a.sessions.ShowSession,
+		SyncOpenPanelsWorkspace:           syncOpenPanels,
+		SyncSessionModelAndEffortOnSwitch: func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) },
+	}
+	a.sidebar.rail = sidebarrail.Host{
+		Projects:                      &a.sidebar.projects,
+		Sessions:                      &a.sidebar.sessions,
+		ChooseSkinStudioSystemTheme:   func(src mygo.ThemeSource) { panelskinstudio.ChooseSkinStudioSystemTheme(s, &a.panels.skinstudio, src) },
+		EffectiveDarkTarget:           func(c *ui.Context) bool { return panelskinstudio.EffectiveDarkTarget(s, &a.panels.skinstudio, c) },
+		HasActiveStudioSkin:           func() bool { _, ok := panelskinstudio.ActiveStudioSkin(s); return ok },
+		HasModalBackdropOpen:          func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) },
+		HasUpdateIndicator:            bind0R(s, deskupdater.HasUpdateIndicator),
+		IsSessionHighlightedInSidebar: bind1R(s, deskwin.IsSessionHighlightedInSidebar),
+		OpenSession:                   a.sessions.OpenSession,
+		OpenUpdateDialog:              bind0(s, deskupdater.OpenUpdateDialog),
+		StepHistory:                   a.sessions.StepHistory,
+		ToggleCmdK:                    bind1(s, deskoverlays.ToggleCmdK),
+		ToggleSidebarClean:            bind0(s, deskbridge.ToggleSidebarClean),
+		UnreadNotificationCount:       func() int { return deskoverlays.UnreadNotificationCount(s, &a.desktop.overlays) },
+		UpdateProgressRatio:           bind0R(s, deskupdater.UpdateProgressRatio),
+	}
+	a.sessions.SidebarProj = &a.sidebar.projects
+	a.sessions.SidebarSess = &a.sidebar.sessions
+	a.turns.SidebarSess = &a.sidebar.sessions
+}
+
+func bindOverlay2[H any](s *state.App, h *H, fn func(*state.App, *H, *ui.Context, theme.Palette)) func(*ui.Context, theme.Palette) {
+	return func(c *ui.Context, p theme.Palette) { fn(s, h, c, p) }
+}
+
+func bindOverlay3[H any](s *state.App, h *H, fn func(*state.App, *H, *ui.Context, theme.Palette, float32)) func(*ui.Context, theme.Palette, float32) {
+	return func(c *ui.Context, p theme.Palette, v float32) { fn(s, h, c, p, v) }
+}

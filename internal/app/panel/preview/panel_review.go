@@ -25,7 +25,7 @@ import (
 // OpenReviewPanel 打开或复用隐藏的「审核变更」面板标签；不加入开始页或「+」菜单。
 func (a *view) openReviewPanel(c *ui.Context, sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
 	a.ClosePanelAddMenu()
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	openFiles := map[string]bool{}
 	for _, f := range sum.Files {
 		if singleFile == "" || f.Path == singleFile || f.DisplayPath == singleFile {
@@ -53,13 +53,13 @@ func (a *view) openReviewPanel(c *ui.Context, sessionID, cwd, turnKey, title, si
 	if existing := a.FindPanelTabByKind(state.PanelReview); existing != nil {
 		a.DropActiveStartTab()
 		existing.Review = st
-		a.ActivePanelTabID = existing.Id
+		a.Panels.ActivePanelTabID = existing.Id
 	} else {
-		a.NextPanelTabID++
-		a.InsertPanelTab(&state.PanelTab{Id: a.NextPanelTabID, Kind: state.PanelReview, Review: st})
+		a.Panels.NextPanelTabID++
+		a.InsertPanelTab(&state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: state.PanelReview, Review: st})
 	}
-	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-		a.Bus.SyncCurrentSessionPanelPersistence()
+	if a.host.SyncCurrentSessionPanelPersistence != nil {
+		a.host.SyncCurrentSessionPanelPersistence()
 	}
 	if c != nil {
 		c.Invalidate()
@@ -145,7 +145,7 @@ func (a *view) buildReviewPane(c *ui.Context, tab *state.PanelTab, p theme.Palet
 				a.SavePreferences()
 			},
 			TailSlot: func() {
-				if len(undoableIDs) == 0 || a.Bus.RequestDeliveryUndo == nil {
+				if len(undoableIDs) == 0 || a.host.RequestDeliveryUndo == nil {
 					return
 				}
 				action.Button(c, p, action.ButtonSpec{
@@ -157,7 +157,7 @@ func (a *view) buildReviewPane(c *ui.Context, tab *state.PanelTab, p theme.Palet
 					Size:     action.SizeSM,
 					Disabled: st.Undoing,
 					OnClick: func() {
-						a.Bus.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, "", undoableIDs)
+						a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, "", undoableIDs)
 					},
 				})
 			},
@@ -217,12 +217,12 @@ func (a *view) buildReviewPane(c *ui.Context, tab *state.PanelTab, p theme.Palet
 									OnClick: func() { a.openFilePreview(c, f.Path) },
 								})
 							}
-							if f.CanUndo && a.Bus.RequestDeliveryUndo != nil {
+							if f.CanUndo && a.host.RequestDeliveryUndo != nil {
 								action.IconButton(c, p, action.IconSpec{
 									Key: rowKey + "-undo", Icon: icons.Undo,
 									Label: m.DeliveryUndoButton(), Tooltip: m.DeliveryUndoFileTip(),
 									Size: 22, IconSize: 12, Radius: p.RBtn, Disabled: st.Undoing, ShrinkZero: true,
-									OnClick: func() { a.Bus.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, f.DisplayPath, f.ChangeIDs) },
+									OnClick: func() { a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, f.DisplayPath, f.ChangeIDs) },
 								})
 							}
 						},
@@ -286,13 +286,13 @@ func (a *view) buildReviewContextMenu(c *ui.Context, tabID int, st *statewf.Revi
 					Key: "rctx-copy-abs", Icon: icons.Copy, Title: m.MdContextCopyAbsPath(),
 					OnClick: func() { menu.Open = false; c.Services().WriteClipboard(menu.Path) },
 				})
-				if menu.CanUndo && a.Bus.RequestDeliveryUndo != nil && !st.Undoing {
+				if menu.CanUndo && a.host.RequestDeliveryUndo != nil && !st.Undoing {
 					kit.PopoverMenuSeparator(c, p)
 					kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
 						Key: "rctx-undo", Icon: icons.Undo, Title: m.DeliveryUndoButton(),
 						OnClick: func() {
 							menu.Open = false
-							a.Bus.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
+							a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
 						},
 					})
 				}
@@ -360,8 +360,8 @@ func (a *view) buildReviewDiffBody(c *ui.Context, st *statewf.ReviewPanelState, 
 	}
 	ds.Wrap = wrap
 	ds.Indicators = a.Prefs.DiffIndicators()
-	if a.Bus.PlumeEditorTheme != nil {
-		ds.Theme = a.Bus.PlumeEditorTheme(p, p.Shell)
+	if a.host.PlumeEditorTheme != nil {
+		ds.Theme = a.host.PlumeEditorTheme(p, p.Shell)
 	}
 	ds.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)}
 	ds.LineHeight = a.Prefs.CodeLineHeightValue()

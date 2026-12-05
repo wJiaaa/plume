@@ -1,0 +1,1107 @@
+#!/usr/bin/env python3
+"""独立单责正反例夹具自测矩阵：验证 scripts/ci/check-app-concurrency.sh 的全部 8 条 Go AST 红线、参数校验与空扫描守卫精确生效且零误报。"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def write_file(root: str, rel: str, content: str) -> None:
+    full = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w", encoding="utf-8") as f:
+        f.write(content)
+
+
+def make_clean_fixture(root: str, app_file: str = "internal/app/state/app.go") -> None:
+    """构造最小合法仓库骨架（覆盖全部 8 条 AST 红线与复杂合法惯用法的正例基线）。"""
+    write_file(
+        root,
+        app_file,
+        """package state
+
+type Preferences struct{ Theme string }
+func (p Preferences) Mode() string { return p.Theme }
+
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type PanelHostState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type OverlayUIState struct{}
+type GitPanelState struct{ Busy bool }
+type PanelTab struct{ Id int; Dir string }
+
+type SessionView struct {
+	Id       string
+	Loading  bool
+	Disposed bool
+}
+
+func (v *SessionView) SetGroupOpen(key string, open bool) {}
+
+type App struct {
+	RT            *Runtime
+	Prefs         Preferences
+	Host          HostBridgeState
+	Workspace     WorkspaceUIState
+	Panels        PanelHostState
+	Settings      SettingsUIState
+	Composer      ComposerUIState
+	Overlays      OverlayUIState
+	Draft         *SessionView
+	Views         map[string]*SessionView
+	PendingToasts []string
+	ErrorText     string
+}
+
+func (a *App) FindSession(id string) (string, bool) { return "", false }
+func (a *App) PushToast(msg string)                 {}
+func (a *App) CurrentView() *SessionView            { return a.Draft }
+func (a *App) SavePreferences()                     {}
+""",
+    )
+    write_file(
+        root,
+        "internal/app/state/agent_runtime.go",
+        """package state
+
+import (
+	"context"
+	"sync"
+)
+
+type Runtime struct {
+	dispatchMu sync.Mutex
+}
+
+func (r *Runtime) HasDispatch() bool                        { return false }
+func (r *Runtime) Dispatch(fn func())                       {}
+func (r *Runtime) PostUI(fn func())                         {}
+func (r *Runtime) CallUI(ctx context.Context, fn func()) bool { return true }
+func (r *Runtime) DispatchFn() func(func())                 { return r.Dispatch }
+func (r *Runtime) Spawn(fn func())                          { go fn() }
+""",
+    )
+    write_file(
+        root,
+        "internal/app/shell/app.go",
+        """package shell
+
+import "plume/internal/app/state"
+
+type app struct {
+	state.App
+	ok bool
+}
+""",
+    )
+    write_file(
+        root,
+        "internal/app/shell/good_test.go",
+        """package shell
+
+import "testing"
+
+func TestGood(t *testing.T) {
+	_ = &app{ok: true}
+}
+""",
+    )
+    write_file(
+        root,
+        "internal/app/sidebar/projects/valid.go",
+        """package projects
+
+import (
+	"log"
+	"plume/internal/app/state"
+)
+
+// 正例：包级函数值内的局部 map 不是包级外挂状态，不得误报
+var helperFn = func() {
+	local := map[*state.SessionView]int{}
+	_ = local
+}
+
+type deps struct {
+	Update func(func())
+}
+
+func goodAsync(a *state.App) {
+	rt := a.RT
+	rt.Spawn(func() {
+		res := "ok"
+		rt.Dispatch(func() {
+			a.ErrorText = res
+		})
+	})
+}
+
+func goodWrappedRunTrue(a *state.App) {
+	rt := a.RT
+	run := func(async bool) {
+		res := "ok"
+		apply := func() {
+			a.ErrorText = res
+		}
+		if async {
+			rt.Dispatch(apply)
+			return
+		}
+		apply()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	rt.Spawn(func() { run(true) })
+}
+
+func goodWrappedRunUIHelper(a *state.App) {
+	rt := a.RT
+	run := func(async bool) {
+		runUI := func(fn func()) {
+			if async {
+				rt.Dispatch(fn)
+				return
+			}
+			fn()
+		}
+		runUI(func() {
+			a.ErrorText = "ok"
+		})
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	rt.Spawn(func() { run(true) })
+}
+
+func goodPreGuardedElseInClosure(a *state.App) {
+	update := a.RT.DispatchFn()
+	run := func() {
+		apply := func() { a.ErrorText = "ok" }
+		if update != nil {
+			update(apply)
+		} else {
+			apply()
+		}
+	}
+	if update == nil {
+		run()
+		return
+	}
+	go func() {
+		run()
+	}()
+}
+
+func goodLogOnlyElseBranch(a *state.App) {
+	update := a.RT.DispatchFn()
+	rt := a.RT
+	go func() {
+		apply := func() { a.ErrorText = "ok" }
+		if update != nil {
+			update(apply)
+		} else {
+			log.Println("headless")
+			return
+		}
+		if rt.HasDispatch() {
+			rt.Dispatch(apply)
+		} else {
+			log.Println("closed")
+			return
+		}
+	}()
+}
+
+func goodCompoundOrGuard(a *state.App, ready bool) {
+	update := a.RT.DispatchFn()
+	go func() {
+		if !ready || update == nil {
+			return
+		}
+		update(func() { a.ErrorText = "ok" })
+	}()
+}
+
+func goodPreAssignedDispatchVar(a *state.App) {
+	var update func(func())
+	update = a.RT.DispatchFn()
+	if update == nil {
+		return
+	}
+	go func() {
+		update(func() { a.ErrorText = "ok" })
+	}()
+}
+
+func goodSiblingShadowedUpdates(a *state.App, flag bool) {
+	if flag {
+		update := a.RT.DispatchFn()
+		go func() {
+			if update != nil {
+				update(func() { a.ErrorText = "a" })
+			}
+		}()
+		return
+	}
+	update := a.RT.DispatchFn()
+	if update == nil {
+		return
+	}
+	go func() {
+		update(func() { a.ErrorText = "b" })
+	}()
+}
+
+func goodPassAndStoreDispatchFn(a *state.App) (deps, func(func())) {
+	fn := a.RT.DispatchFn()
+	return deps{Update: a.RT.DispatchFn()}, fn
+}
+""",
+    )
+    write_file(
+        root,
+        "internal/app/shell/builtin/collab/spawnsession/plugin.go",
+        """package spawnsession
+
+import (
+	"sync"
+	"plume/internal/app/state"
+)
+
+type prefStore interface {
+	Save(any) error
+	Load(any) error
+}
+
+type hostCtx interface {
+	Prefs() prefStore
+}
+
+type Plugin struct {
+	app *state.App
+	mu  sync.RWMutex
+}
+
+func (p *Plugin) dispatchUI(fn func()) {
+	if fn == nil {
+		return
+	}
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
+		return
+	}
+	fn()
+}
+
+func (p *Plugin) safeSavePrefsFromBg(h hostCtx) {
+	p.app.RT.Spawn(func() {
+		p.dispatchUI(func() {
+			_ = h.Prefs().Save("ok")
+		})
+	})
+}
+""",
+    )
+
+
+def run_gate(repo_root: str, check_root: str | None = None, args: list[str] | None = None) -> tuple[int, str, str]:
+    env = os.environ.copy()
+    if check_root is not None:
+        env["PLUME_CHECK_ROOT"] = check_root
+    cmd = ["bash", os.path.join(repo_root, "scripts/ci/check-app-concurrency.sh")]
+    if args:
+        cmd.extend(args)
+    proc = subprocess.run(
+        cmd,
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def main() -> int:
+    t0 = time.monotonic()
+    repo_root = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
+    failures: list[str] = []
+    passed = 0
+
+    def record_pass(label: str, detail: str) -> None:
+        nonlocal passed
+        passed += 1
+        print(f"PASS [{label}]: {detail}")
+
+    # --- A. 正例夹具 ---
+    pos_cases: list[tuple[str, str]] = [
+        ("POS-baseline", "internal/app/state/app.go"),
+        ("POS-state-app-nonstandard-filename", "internal/app/state/app_types.go"),
+    ]
+    for name, app_file in pos_cases:
+        tmp = tempfile.mkdtemp(prefix=f"plume-ast-{name}-")
+        try:
+            make_clean_fixture(tmp, app_file=app_file)
+            rc, out, err = run_gate(repo_root, tmp)
+            if rc != 0:
+                failures.append(f"[{name}] 期望通过却失败: rc={rc}\nstdout={out}\nstderr={err}")
+            else:
+                record_pass(name, out.strip())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    # --- B. CLI 参数严格校验 ---
+    cli_cases: list[tuple[str, list[str], str]] = [
+        ("CLI-unknown-flag", ["--unknown-flag"], "未知参数"),
+        ("CLI-extra-arg", ["--self-test", "extra"], "参数过多"),
+    ]
+    for name, cli_args, expect_substr in cli_cases:
+        rc, out, err = run_gate(repo_root, None, cli_args)
+        if rc == 0:
+            failures.append(f"[{name}] 期望拒绝未知参数却返回 0: stdout={out}")
+        elif expect_substr not in err:
+            failures.append(f"[{name}] 未命中预期提示 {expect_substr!r}; stderr={err}")
+        else:
+            record_pass(name, f"精确拒绝 ({expect_substr}, rc={rc})")
+
+    # --- B2. 不安全缓存目录（0777 权限）安全回退至 mktemp -d 校验 ---
+    sec_tmp = tempfile.mkdtemp(prefix="plume-ast-sec-")
+    sec_cache = tempfile.mkdtemp(prefix="plume-ast-badcache-")
+    try:
+        make_clean_fixture(sec_tmp)
+        unsafe_dir = os.path.join(sec_cache, "plume-ci-ast")
+        os.makedirs(unsafe_dir, exist_ok=True)
+        os.chmod(unsafe_dir, 0o777)
+        env = os.environ.copy()
+        env["PLUME_CHECK_ROOT"] = sec_tmp
+        env["XDG_CACHE_HOME"] = sec_cache
+        proc = subprocess.run(
+            ["bash", os.path.join(repo_root, "scripts/ci/check-app-concurrency.sh")],
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            failures.append(f"[SEC-unsafe-cache-fallback] 安全回退失败: rc={proc.returncode}\nstderr={proc.stderr}")
+        elif os.listdir(unsafe_dir):
+            failures.append(f"[SEC-unsafe-cache-fallback] 不应向非 0700 缓存目录写入产物: {os.listdir(unsafe_dir)}")
+        else:
+            record_pass("SEC-unsafe-cache-fallback", "拒绝 0777 缓存目录并安全回退 mktemp -d 通过")
+    finally:
+        shutil.rmtree(sec_tmp, ignore_errors=True)
+        shutil.rmtree(sec_cache, ignore_errors=True)
+
+    # --- C. 空扫描与关键结构缺失防误绿守卫 ---
+    guard_cases: list[tuple[str, dict[str, str], str]] = [
+        ("GUARD-empty-internal-app", {}, "internal/app 下未扫描到任何生产 Go 文件"),
+        (
+            "GUARD-missing-state-pkg",
+            {"internal/app/shell/app.go": "package shell\n"},
+            "缺少必需的关键包 internal/app/state",
+        ),
+        (
+            "GUARD-missing-state-app-struct",
+            {
+                "internal/app/state/agent_runtime.go": "package state\ntype Runtime struct{}\n",
+                "internal/app/shell/app.go": "package shell\n",
+            },
+            "未找到 type App struct 定义",
+        ),
+    ]
+    for name, files, expect_substr in guard_cases:
+        tmp = tempfile.mkdtemp(prefix=f"plume-ast-{name}-")
+        try:
+            os.makedirs(os.path.join(tmp, "internal", "app"), exist_ok=True)
+            for rel, content in files.items():
+                write_file(tmp, rel, content)
+            rc, out, err = run_gate(repo_root, tmp)
+            if rc == 0:
+                failures.append(f"[{name}] 期望防空扫描报错却误绿放行! stdout={out}")
+            elif expect_substr not in err:
+                failures.append(f"[{name}] 未命中预期提示 {expect_substr!r}; stderr:\n{err}")
+            else:
+                record_pass(name, f"防误绿命中 ({expect_substr})")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    # --- D. 独立单责反例矩阵（每条验证预期提示与精确 文件:行）---
+    # 元组：(用例名, 目标文件路径, 文件内容, 预期错误信息子串, 预期精确位置子串, 是否删去默认 state/app.go)
+    neg_cases: list[tuple[str, str, str, str, str, bool]] = [
+        # Rule 1: UI 指针外挂 Map
+        (
+            "R1a-var-block-ui-ptr-map",
+            "internal/app/panel/git/bad_map.go",
+            """package git
+import "plume/internal/app/state"
+var (
+	other = 1
+	leak  = map[*state.SessionView]int{}
+)
+""",
+            "禁止声明包级 UI 指针外挂表",
+            "internal/app/panel/git/bad_map.go:5:",
+            False,
+        ),
+        (
+            "R1b-import-alias-ui-ptr-map",
+            "internal/app/panel/git/bad_alias_map.go",
+            """package git
+import st "plume/internal/app/state"
+var leak = map[*st.SessionView]int{}
+""",
+            "禁止声明包级 UI 指针外挂表",
+            "internal/app/panel/git/bad_alias_map.go:3:",
+            False,
+        ),
+        (
+            "R1c-named-map-type-ui-ptr",
+            "internal/app/panel/git/bad_named_map.go",
+            """package git
+import st "plume/internal/app/state"
+type viewIndex map[*st.SessionView]int
+var globalIndex viewIndex
+""",
+            "禁止声明包级 UI 指针外挂表",
+            "internal/app/panel/git/bad_named_map.go:4:",
+            False,
+        ),
+        (
+            "R1d-nested-struct-wrapped-ui-ptr-key",
+            "internal/app/panel/git/bad_nested_struct_key.go",
+            """package git
+import st "plume/internal/app/state"
+type inner struct {
+	app *st.App
+}
+type outer struct {
+	in inner
+	id string
+}
+var cache = map[outer]bool{}
+""",
+            "含 UI 指针字段的结构体键",
+            "internal/app/panel/git/bad_nested_struct_key.go:10:",
+            False,
+        ),
+        (
+            "R1e-local-host-ptr-map-alias",
+            "internal/app/panel/git/bad_local_map.go",
+            """package git
+import st "plume/internal/app/state"
+func f() {
+	_ = map[*st.App]bool{}
+}
+""",
+            "禁止以顶层 UI 宿主指针为键",
+            "internal/app/panel/git/bad_local_map.go:4:",
+            False,
+        ),
+        # Rule 2: 互斥锁白名单、多字段配额、类型别名、new 分配与包级锁禁令
+        (
+            "R2a-non-allowlist-ui-mutex",
+            "internal/app/settings/dialog/bad_lock.go",
+            """package dialog
+import "sync"
+type S struct {
+	mu sync.Mutex
+}
+""",
+            "禁止引入 sync.Mutex/RWMutex",
+            "internal/app/settings/dialog/bad_lock.go:4:",
+            False,
+        ),
+        (
+            "R2b-state-subdir-mutex",
+            "internal/app/state/diagnostics/bad_lock.go",
+            """package diagnostics
+import "sync"
+type S struct {
+	mu sync.RWMutex
+}
+""",
+            "禁止引入 sync.Mutex/RWMutex",
+            "internal/app/state/diagnostics/bad_lock.go:4:",
+            False,
+        ),
+        (
+            "R2c-builtin-non-allowlist-mutex",
+            "internal/app/shell/builtin/splitview/bad_lock.go",
+            """package splitview
+import "sync"
+type P struct {
+	mu sync.RWMutex
+}
+""",
+            "禁止引入 sync.Mutex/RWMutex",
+            "internal/app/shell/builtin/splitview/bad_lock.go:4:",
+            False,
+        ),
+        (
+            "R2d-forbidden-uiMu-name",
+            "internal/app/shell/builtin/collab/spawnsession/plugin.go",
+            """package spawnsession
+import "sync"
+type Plugin struct {
+	uiMu sync.Mutex
+}
+""",
+            "禁止回添已拆除的纯 UI/偏好互斥锁 uiMu",
+            "internal/app/shell/builtin/collab/spawnsession/plugin.go:4:",
+            False,
+        ),
+        (
+            "R2e-multi-field-same-decl-overflow",
+            "internal/app/shell/builtin/collab/spawnsession/plugin.go",
+            """package spawnsession
+import "sync"
+type Plugin struct {
+	a, b sync.Mutex
+}
+""",
+            "白名单文件互斥锁数量超过上限（got=2 max=1）",
+            "internal/app/shell/builtin/collab/spawnsession/plugin.go:4:",
+            False,
+        ),
+        (
+            "R2f-type-alias-mutex",
+            "internal/app/panel/git/bad_alias_lock.go",
+            """package git
+import sy "sync"
+type hiddenLock = sy.Mutex
+type S struct {
+	mu hiddenLock
+}
+""",
+            "禁止引入 sync.Mutex/RWMutex",
+            "internal/app/panel/git/bad_alias_lock.go:5:",
+            False,
+        ),
+        (
+            "R2g-new-mutex-alloc",
+            "internal/app/panel/git/bad_new_lock.go",
+            """package git
+import "sync"
+func f() {
+	_ = new(sync.Mutex)
+}
+""",
+            "禁止引入 sync.Mutex/RWMutex",
+            "internal/app/panel/git/bad_new_lock.go:4:",
+            False,
+        ),
+        (
+            "R2h-new-pkg-level-mutex-in-allowlist",
+            "internal/app/shell/builtin/collab/spawnsession/plugin.go",
+            """package spawnsession
+import "sync"
+var pkgMu sync.Mutex
+""",
+            "禁止新增包级互斥锁（got=1 maxPkg=0）",
+            "internal/app/shell/builtin/collab/spawnsession/plugin.go:3:",
+            False,
+        ),
+        # Rule 3: 独立拆分 sync.Cond 声明与 sync.NewCond 调用
+        (
+            "R3a-sync-cond-decl-only",
+            "internal/app/panel/git/bad_cond_decl.go",
+            """package git
+import "sync"
+type S struct {
+	cond *sync.Cond
+}
+""",
+            "严禁使用 sync.Cond",
+            "internal/app/panel/git/bad_cond_decl.go:4:",
+            False,
+        ),
+        (
+            "R3b-sync-newcond-call-only",
+            "internal/app/panel/git/bad_newcond.go",
+            """package git
+import sy "sync"
+func f() {
+	_ = sy.NewCond(nil)
+}
+""",
+            "严禁调用 sync.NewCond",
+            "internal/app/panel/git/bad_newcond.go:4:",
+            False,
+        ),
+        # Rule 4: 后台协程、包装闭包、接收者遍历、扩展字段、假 UI 调度器与 builtin Prefs
+        (
+            "R4a-goroutine-direct-ui-field-write",
+            "internal/app/sidebar/projects/bad_goroutine.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	go func() {
+		a.ErrorText = "race"
+	}()
+}
+""",
+            "直接读写主线程 UI 字段 .ErrorText",
+            "internal/app/sidebar/projects/bad_goroutine.go:5:",
+            False,
+        ),
+        (
+            "R4b-goroutine-method-receiver-prefs",
+            "internal/app/sidebar/projects/bad_receiver.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	go func() {
+		_ = a.Prefs.Mode()
+	}()
+}
+""",
+            "直接读写主线程 UI 字段 .Prefs",
+            "internal/app/sidebar/projects/bad_receiver.go:5:",
+            False,
+        ),
+        (
+            "R4c1-goroutine-pending-toasts",
+            "internal/app/sidebar/projects/bad_pending_toasts.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	go func() {
+		a.PendingToasts = nil
+	}()
+}
+""",
+            "直接读写主线程 UI 字段 .PendingToasts",
+            "internal/app/sidebar/projects/bad_pending_toasts.go:5:",
+            False,
+        ),
+        (
+            "R4c2-goroutine-draft-method",
+            "internal/app/sidebar/projects/bad_draft.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	go func() {
+		a.Draft.SetGroupOpen("k", true)
+	}()
+}
+""",
+            "调用主线程 SessionView 方法 .SetGroupOpen()",
+            "internal/app/sidebar/projects/bad_draft.go:5:",
+            False,
+        ),
+        (
+            "R4c3-goroutine-host-field-call",
+            "internal/app/sidebar/projects/bad_host.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	go func() {
+		a.Host.Focus()
+	}()
+}
+""",
+            "直接读写主线程 UI 字段 .Host",
+            "internal/app/sidebar/projects/bad_host.go:5:",
+            False,
+        ),
+        (
+            "R4c4-goroutine-sessionview-field",
+            "internal/app/sidebar/projects/bad_sessionview.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(v *state.SessionView) {
+	go func() {
+		v.Loading = false
+	}()
+}
+""",
+            "直接读写主线程 SessionView 字段 .Loading",
+            "internal/app/sidebar/projects/bad_sessionview.go:5:",
+            False,
+        ),
+        (
+            "R4d-spawn-wrapped-closure-call",
+            "internal/app/sidebar/projects/bad_spawn_wrap.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	rt := a.RT
+	run := func(async bool) {
+		a.ErrorText = "before-dispatch"
+		if async {
+			rt.Dispatch(func() {})
+			return
+		}
+	}
+	rt.Spawn(func() { run(true) })
+}
+""",
+            "直接读写主线程 UI 字段 .ErrorText",
+            "internal/app/sidebar/projects/bad_spawn_wrap.go:6:",
+            False,
+        ),
+        (
+            "R4e-spawn-wrapped-closure-missing-return",
+            "internal/app/sidebar/projects/bad_spawn_fallthrough.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	rt := a.RT
+	run := func(async bool) {
+		apply := func() {
+			a.ErrorText = "fallthrough"
+		}
+		if async {
+			rt.Dispatch(apply)
+		}
+		apply()
+	}
+	rt.Spawn(func() { run(true) })
+}
+""",
+            "直接读写主线程 UI 字段 .ErrorText",
+            "internal/app/sidebar/projects/bad_spawn_fallthrough.go:7:",
+            False,
+        ),
+        (
+            "R4f-fake-local-runOnUI-not-verified",
+            "internal/app/sidebar/projects/bad_fake_local.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	runOnUI := func(fn func()) { fn() }
+	go func() {
+		runOnUI(func() {
+			a.ErrorText = "fake-runOnUI"
+		})
+	}()
+}
+""",
+            "直接读写主线程 UI 字段 .ErrorText",
+            "internal/app/sidebar/projects/bad_fake_local.go:7:",
+            False,
+        ),
+        (
+            "R4g-fake-pkg-dispatchUI-not-verified",
+            "internal/app/sidebar/projects/bad_fake_pkg.go",
+            """package projects
+import "plume/internal/app/state"
+func dispatchUI(fn func()) { fn() }
+func bad(a *state.App) {
+	go func() {
+		dispatchUI(func() {
+			a.ErrorText = "fake-dispatchUI"
+		})
+	}()
+}
+""",
+            "直接读写主线程 UI 字段 .ErrorText",
+            "internal/app/sidebar/projects/bad_fake_pkg.go:7:",
+            False,
+        ),
+        (
+            "R4h-unverified-opaque-param-runOnUI",
+            "internal/app/sidebar/projects/bad_opaque_param.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App, runOnUI func(func())) {
+	go func() {
+		runOnUI(func() {
+			a.ErrorText = "opaque"
+		})
+	}()
+}
+""",
+            "直接读写主线程 UI 字段 .ErrorText",
+            "internal/app/sidebar/projects/bad_opaque_param.go:6:",
+            False,
+        ),
+        (
+            "R4i-goroutine-else-writes-ui",
+            "internal/app/sidebar/projects/bad_else.go",
+            """package projects
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	update := a.RT.DispatchFn()
+	go func() {
+		apply := func() {
+			a.ErrorText = "else-race"
+		}
+		if update != nil {
+			update(apply)
+		} else {
+			apply()
+		}
+	}()
+}
+""",
+            "通过 else 回退分支直接读写主线程 UI 字段 .ErrorText",
+            "internal/app/sidebar/projects/bad_else.go:7:",
+            False,
+        ),
+        (
+            "R4j-builtin-goroutine-prefs-save",
+            "internal/app/shell/builtin/collab/spawnsession/bad_prefs.go",
+            """package spawnsession
+func bad(h hostCtx) {
+	go func() {
+		_ = h.Prefs().Save("x")
+	}()
+}
+""",
+            "直接调用 .Prefs().Load/Save",
+            "internal/app/shell/builtin/collab/spawnsession/bad_prefs.go:4:",
+            False,
+        ),
+        (
+            "R4k-builtin-goroutine-prefs-load-via-var",
+            "internal/app/shell/builtin/collab/spawnsession/bad_prefs_var.go",
+            """package spawnsession
+func bad(h hostCtx) {
+	prefs := h.Prefs()
+	go func() {
+		var x string
+		_ = prefs.Load(&x)
+	}()
+}
+""",
+            "直接调用 .Prefs().Load/Save",
+            "internal/app/shell/builtin/collab/spawnsession/bad_prefs_var.go:6:",
+            False,
+        ),
+        # Rule 5: state.App 非 app.go 匿名嵌入 + 独立拆分 bus.go 与 type Bus
+        (
+            "R5a-state-app-anonymous-embed-any-file",
+            "internal/app/state/app_types.go",
+            """package state
+type HostBridgeState struct{}
+type App struct {
+	HostBridgeState
+}
+""",
+            "state.App 禁止匿名嵌入子域结构体",
+            "internal/app/state/app_types.go:4:",
+            True,
+        ),
+        (
+            "R5b-bus-file-resurrection-only",
+            "internal/app/state/bus.go",
+            """package state
+var unrelated = 1
+""",
+            "禁止回添已拆除的总线文件: internal/app/state/bus.go",
+            "internal/app/state/bus.go",
+            False,
+        ),
+        (
+            "R5c-bus-type-resurrection-only",
+            "internal/app/state/other_bus.go",
+            """package state
+type Bus struct{}
+""",
+            "internal/app/state 禁止重新声明全局总线 type Bus",
+            "internal/app/state/other_bus.go:2:",
+            False,
+        ),
+        # Rule 6: 旧符号拆分单责
+        (
+            "R6a-legacy-EnsureCollabRuntime",
+            "internal/app/shell/bad_collab.go",
+            """package shell
+func EnsureCollabRuntime() {}
+""",
+            "禁止回添已拆除的旧符号 EnsureCollabRuntime",
+            "internal/app/shell/bad_collab.go:2:",
+            False,
+        ),
+        (
+            "R6b-legacy-ensureBus",
+            "internal/app/shell/bad_ensure_bus.go",
+            """package shell
+func ensureBus() {}
+""",
+            "禁止回添已拆除的旧符号 ensureBus",
+            "internal/app/shell/bad_ensure_bus.go:2:",
+            False,
+        ),
+        (
+            "R6c-legacy-RenderPopout",
+            "internal/app/desktop/overlays/bad_popout.go",
+            """package overlays
+func f() {
+	var RenderPopout bool
+	_ = RenderPopout
+}
+""",
+            "禁止回添已拆除的旧符号 RenderPopout",
+            "internal/app/desktop/overlays/bad_popout.go:3:",
+            False,
+        ),
+        # Rule 7: 兼容测试文件与零值 &app{}
+        (
+            "R7a-compat-star-test-file",
+            "internal/app/shell/compat_legacy_test.go",
+            """package shell
+""",
+            "禁止回添测试兼容层文件: internal/app/shell/compat_legacy_test.go",
+            "internal/app/shell/compat_legacy_test.go",
+            False,
+        ),
+        (
+            "R7b-shell-zero-value-app-test",
+            "internal/app/shell/bad_zero_test.go",
+            """package shell
+import "testing"
+func TestBad(t *testing.T) {
+	_ = &app{}
+}
+""",
+            "shell 测试禁止构造零值 &app{}",
+            "internal/app/shell/bad_zero_test.go:4:",
+            False,
+        ),
+        # Rule 8: DispatchFn() 逐调用点精确判空
+        (
+            "R8a-direct-call-DispatchFn",
+            "internal/app/panel/git/bad_direct_dispatch.go",
+            """package git
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	a.RT.DispatchFn()(func() {})
+}
+""",
+            "禁止直接调用 DispatchFn() 返回值而不判空",
+            "internal/app/panel/git/bad_direct_dispatch.go:4:",
+            False,
+        ),
+        (
+            "R8b-unchecked-var-call",
+            "internal/app/panel/git/bad_dispatch_fn.go",
+            """package git
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	update := a.RT.DispatchFn()
+	go func() {
+		update(func() { a.ErrorText = "boom" })
+	}()
+}
+""",
+            "变量 update 接收 DispatchFn() 后在当前调用点未做 nil 校验",
+            "internal/app/panel/git/bad_dispatch_fn.go:6:",
+            False,
+        ),
+        (
+            "R8c-hasdispatch-cannot-exempt",
+            "internal/app/panel/git/bad_hasdispatch_bypass.go",
+            """package git
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	if a.RT.HasDispatch() {
+		update := a.RT.DispatchFn()
+		update(func() {})
+	}
+}
+""",
+            "变量 update 接收 DispatchFn() 后在当前调用点未做 nil 校验",
+            "internal/app/panel/git/bad_hasdispatch_bypass.go:6:",
+            False,
+        ),
+        (
+            "R8d-shadowed-update-adoptdraft",
+            "internal/app/panel/git/bad_shadow_update.go",
+            """package git
+import "plume/internal/app/state"
+func bad(a *state.App, flag bool) {
+	if flag {
+		update := a.RT.DispatchFn()
+		if update != nil {
+			update(func() {})
+		}
+		return
+	}
+	update := a.RT.DispatchFn()
+	update(func() {})
+}
+""",
+            "变量 update 接收 DispatchFn() 后在当前调用点未做 nil 校验",
+            "internal/app/panel/git/bad_shadow_update.go:12:",
+            False,
+        ),
+        (
+            "R8e-post-if-unchecked-call",
+            "internal/app/panel/git/bad_post_if.go",
+            """package git
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	update := a.RT.DispatchFn()
+	if update != nil {
+		update(func() {})
+	}
+	update(func() {})
+}
+""",
+            "变量 update 接收 DispatchFn() 后在当前调用点未做 nil 校验",
+            "internal/app/panel/git/bad_post_if.go:8:",
+            False,
+        ),
+        (
+            "R8f-reassigned-update-unchecked",
+            "internal/app/panel/git/bad_reassigned.go",
+            """package git
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	update := a.RT.DispatchFn()
+	if update == nil {
+		return
+	}
+	update = a.RT.DispatchFn()
+	update(func() {})
+}
+""",
+            "变量 update 接收 DispatchFn() 后在当前调用点未做 nil 校验",
+            "internal/app/panel/git/bad_reassigned.go:9:",
+            False,
+        ),
+    ]
+
+    for name, rel, content, expect_msg, expect_loc, replace_app in neg_cases:
+        tmp = tempfile.mkdtemp(prefix=f"plume-ast-{name}-")
+        try:
+            make_clean_fixture(tmp)
+            if replace_app:
+                os.remove(os.path.join(tmp, "internal/app/state/app.go"))
+            write_file(tmp, rel, content)
+            rc, out, err = run_gate(repo_root, tmp)
+            if rc == 0:
+                failures.append(f"[NEG {name}] 期望拦截失败却放行! stdout={out}")
+            elif expect_msg not in err or expect_loc not in err:
+                failures.append(
+                    f"[NEG {name}] 未同时命中预期提示 {expect_msg!r} 与位置 {expect_loc!r}；实际 stderr:\n{err}"
+                )
+            else:
+                record_pass(f"NEG {name}", f"精确拦截 ({expect_loc} {expect_msg})")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    elapsed = time.monotonic() - t0
+    if failures:
+        for f in failures:
+            print(f"FAIL: {f}", file=sys.stderr)
+        return 1
+    print(
+        f"OK  check-app-concurrency --self-test: {len(pos_cases)} 正例 + {len(cli_cases)} 参数校验 + "
+        f"1 安全缓存回退 + {len(guard_cases)} 防空扫描守卫 + {len(neg_cases)} 独立单责反例（共 {passed} 项）全部精确通过（{elapsed:.2f}s）！"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

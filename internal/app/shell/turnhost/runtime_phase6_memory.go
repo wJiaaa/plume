@@ -7,34 +7,62 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/ui"
+
+	chatfilelink "plume/internal/app/chat/filelink"
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/commands"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
+
+// Host 声明 turnhost 包对跨业务域（面板、导航、轮次与模型）的显式回调依赖，取代隐式 state.Bus 访问。
+type Host struct {
+	FileLink                      *chatfilelink.Host
+	ModelMenu                     *chatmodelmenu.Host
+	ApplyCompactionProgress       func(sv *state.SessionView, stage string, manual bool, via, reason string, attempt int, errText string, beforeMsgs, afterMsgs int, run *session.CompactionRun)
+	CreateTurnModel               func(m state.ComposerModel) agent.Model
+	InvalidateAutocompleteCaches  func()
+	OpenPlanPanel                 func(c *ui.Context, sid, reqID, title, filePath, md string)
+	OpenSession                   func(id string)
+	RebindFilesPanel              func(st *state.FilesPanelState, cwd string, extra []string, force bool)
+	RefreshGitPanel               func(st *state.GitPanelState)
+	RefreshPreviewIfChanged       func(st *state.PreviewPanelState)
+	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	SyncOpenPanelsWorkspace       func(force bool)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
 
 const maxMemoryPreviewBytes int64 = 512 * 1024
 
 type storeSessionSource struct {
-	s *state.App
+	rt *state.Runtime
 }
 
-func newStoreSessionSource(s *state.App) memory.SessionSource {
-	if s == nil {
+func newStoreSessionSource(rt *state.Runtime) memory.SessionSource {
+	if rt == nil {
 		return nil
 	}
-	return &storeSessionSource{s: s}
+	return &storeSessionSource{rt: rt}
 }
 
 func (src *storeSessionSource) ListEndedSessions(ctx context.Context) ([]memory.EndedSession, error) {
-	if src == nil || src.s == nil || src.s.Store == nil {
+	if src == nil || src.rt == nil || src.rt.Store == nil {
 		return nil, nil
 	}
-	summaries, err := src.s.Store.List(ctx)
+	summaries, err := src.rt.Store.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -44,12 +72,12 @@ func (src *storeSessionSource) ListEndedSessions(ctx context.Context) ([]memory.
 			continue
 		}
 		running := false
-		if src.s.Agent != nil {
-			running = string(src.s.Agent.DeliveryBus().State(sum.ID)) == "running"
+		if src.rt.Agent != nil {
+			running = string(src.rt.Agent.DeliveryBus().State(sum.ID)) == "running"
 		}
 		cwd := strings.TrimSpace(sum.CWD)
-		if cwd == "" && src.s.AgentRuntime.ExtBundle != nil {
-			cwd = src.s.AgentRuntime.ExtBundle.SessionCWD(sum.ID)
+		if cwd == "" && src.rt.ExtBundle != nil {
+			cwd = src.rt.ExtBundle.SessionCWD(sum.ID)
 		}
 		entry := memory.EndedSession{
 			ID:           sum.ID,
@@ -59,7 +87,7 @@ func (src *storeSessionSource) ListEndedSessions(ctx context.Context) ([]memory.
 			EndedAt:      time.UnixMilli(sum.UpdatedAt),
 		}
 		if !running {
-			msgs, mErr := src.s.Store.Messages(ctx, sum.ID)
+			msgs, mErr := src.rt.Store.Messages(ctx, sum.ID)
 			if mErr == nil && len(msgs) > 0 {
 				entry.Messages = convertToTranscriptMessages(msgs)
 			}
@@ -93,20 +121,21 @@ func convertToTranscriptMessages(msgs []llm.Message) []memory.TranscriptMessage 
 
 type appMemorySummarizer struct {
 	s *state.App
+	h *Host
 }
 
-func newAppMemorySummarizer(s *state.App) memory.Summarizer {
+func newAppMemorySummarizer(s *state.App, h *Host) memory.Summarizer {
 	if s == nil {
 		return nil
 	}
-	return &appMemorySummarizer{s: s}
+	return &appMemorySummarizer{s: s, h: h}
 }
 
 func (sum *appMemorySummarizer) Summarize(ctx context.Context, req memory.SummarizeRequest) (memory.SummarizeResult, error) {
 	if sum == nil || sum.s == nil {
 		return memory.SummarizeResult{Incomplete: true}, nil
 	}
-	model := resolveMemorySummarizeModel(sum.s, ctx, req.Model)
+	model := resolveMemorySummarizeModel(sum.s, sum.h, ctx, req.Model)
 	if model == nil {
 		// 单测或尚未配置可用模型时安全返回 Incomplete，不报错且不覆盖已有 MEMORY.md。
 		return memory.SummarizeResult{Incomplete: true}, nil
@@ -148,12 +177,13 @@ func (sum *appMemorySummarizer) Summarize(ctx context.Context, req memory.Summar
 	}, nil
 }
 
-func resolveMemorySummarizeModel(s *state.App, ctx context.Context, preferredID string) agent.Model {
+func resolveMemorySummarizeModel(s *state.App, h *Host, ctx context.Context, preferredID string) agent.Model {
 	if s == nil {
 		return nil
 	}
+	createTurnModel := h.orEmpty().CreateTurnModel
 	pick := func() agent.Model {
-		if s.Bus.CreateTurnModel == nil || len(s.Models) == 0 {
+		if createTurnModel == nil || len(s.Models) == 0 {
 			return nil
 		}
 		findModel := func(want string) (state.ComposerModel, bool) {
@@ -169,41 +199,23 @@ func resolveMemorySummarizeModel(s *state.App, ctx context.Context, preferredID 
 			return state.ComposerModel{}, false
 		}
 		if m, ok := findModel(preferredID); ok {
-			return s.Bus.CreateTurnModel(m)
+			return createTurnModel(m)
 		}
 		if m, ok := findModel(s.Prefs.TitleModel); ok {
-			return s.Bus.CreateTurnModel(m)
+			return createTurnModel(m)
 		}
 		if m, ok := s.ActiveModel(); ok {
-			return s.Bus.CreateTurnModel(m)
+			return createTurnModel(m)
 		}
 		return nil
 	}
-	if s.Update == nil {
-		return pick()
-	}
-	ch := make(chan agent.Model, 1)
-	var canceled atomic.Bool
-	s.Update(func() {
-		if canceled.Load() {
-			return
-		}
-		ch <- pick()
-	})
-	var lifeDone <-chan struct{}
-	if s.LifeCtx != nil {
-		lifeDone = s.LifeCtx.Done()
-	}
-	select {
-	case m := <-ch:
-		return m
-	case <-ctx.Done():
-		canceled.Store(true)
-		return nil
-	case <-lifeDone:
-		canceled.Store(true)
+	var picked agent.Model
+	if !s.RT.CallUI(ctx, func() {
+		picked = pick()
+	}) {
 		return nil
 	}
+	return picked
 }
 
 func buildMemorySummarizePrompt(req memory.SummarizeRequest) string {

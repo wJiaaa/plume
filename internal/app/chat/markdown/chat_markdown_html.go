@@ -47,10 +47,7 @@ func (a *view) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx 
 				markdown.View(c.Key("mddetails-summary-md-"+detailsKey), summary, opts)
 			})
 		})
-		var activePane *state.ChatPane
-		if a.RenderPopout != nil {
-			activePane = a.RenderPopout.EnsurePane()
-		}
+		activePane := state.WindowPopoutPane(c)
 		var bodyShown float32
 		hdr.OnClick(func() {
 			next := !*open

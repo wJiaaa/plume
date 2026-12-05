@@ -18,6 +18,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	panelfiles "plume/internal/app/panel/files"
+	panelframe "plume/internal/app/panel/frame"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
 	"plume/internal/core/session"
 )
 
@@ -108,8 +112,8 @@ func renderSnapshotDarkTerminal(t *testing.T) *image.RGBA {
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	h.app.SidebarOpen = true
-	h.app.PanelOpen = true
-	_ = h.app.newTerminalTab()
+	h.app.Panels.PanelOpen = true
+	_ = panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
 	for range 25 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -148,7 +152,7 @@ func renderSnapshotSettingsToast(t *testing.T) *image.RGBA {
 	h.app.setGateway(testGateway)
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 	h.app.PushToast(ui.Toast{
 		Title:       "保存设置成功",
@@ -185,14 +189,14 @@ func renderSnapshotFilesPanel(t *testing.T) *image.RGBA {
 	_ = os.MkdirAll(filepath.Join(dir, "internal", "vault"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Plume\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "internal", "vault", "vault.go"), []byte("package vault\n"), 0o644)
-	proj := h.app.createProject("plume-demo", []string{dir})
+	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "plume-demo", []string{dir})
 	s, err := h.store.CreateInProject(context.Background(), proj.ID, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.app.Sessions = []session.Summary{{ID: s.ID, Title: "文件树示例", ProjectID: proj.ID, CWD: dir, MessageCount: 1, UpdatedAt: time.Now().UnixMilli()}}
-	h.app.openSession(s.ID)
-	h.app.openFilesPanel(nil)
+	h.app.sessions.OpenSession(s.ID)
+	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files, nil)
 	h.tester.Frame()
 	h.applyUntil("文件树根目录加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
@@ -214,10 +218,10 @@ func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 	}
 	mdReply := "## 回归核验摘要\n\n已修复 `main.go` 渲染异常。\n\n> 引用块核验：Markdown 标题、表格、代码块与引用层级完整清晰。\n\n| 模块 | 状态 |\n| :--- | :--- |\n| 暗黑终端 | 通过 |\n| 侧栏悬停 | 通过 |\n\n```go\nfunc verify() bool { return true }\n```\n"
 	now := time.Now()
-	view := &sessionView{
+	view := &state.SessionView{
 		Id:      s.ID,
 		ViewKey: s.ID,
-		Messages: []*chatMessage{
+		Messages: []*state.ChatMessage{
 			{Id: 1, Mine: true, Seq: 0, Text: "帮我检查 main.go 渲染状态", CreatedAt: now.Add(-time.Minute)},
 			{Id: 2, Mine: false, Seq: 1, Done: true, Text: mdReply, CreatedAt: now},
 		},
@@ -236,15 +240,15 @@ func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	dir := t.TempDir()
-	proj := h.app.createProject("Plume", []string{dir})
+	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "Plume", []string{dir})
 	now := time.Now().UnixMilli()
 	h.app.Sessions = []session.Summary{
 		{ID: "snap-arch-1", Title: "已归档会话一", ProjectID: proj.ID, CWD: dir, MessageCount: 6, Archived: true, UpdatedAt: now - 3600_000},
 		{ID: "snap-arch-2", Title: "已归档会话二", ProjectID: proj.ID, CWD: dir, MessageCount: 3, Archived: true, UpdatedAt: now - 7200_000},
 	}
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secArchived
-	h.app.ArchivedExpandedGroups = map[string]bool{proj.ID: true}
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecArchived
+	h.app.Settings.ArchivedExpandedGroups = map[string]bool{proj.ID: true}
 	h.settle()
 	return h.tester.Image()
 }

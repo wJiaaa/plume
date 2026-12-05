@@ -3,6 +3,7 @@
 package extensions
 
 import (
+	"context"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -63,6 +64,7 @@ type HubState struct {
 	ExpandedCollections map[string]bool
 	ExpandedServerTools map[string]bool
 	OAuthInFlight       map[string]bool
+	OAuthCancels        map[string]context.CancelFunc
 	InlineEdits         map[string]*InlineConnectorDraft
 	PluginVarEditors    map[string]*PluginVarsDraft
 
@@ -91,6 +93,9 @@ func (s *HubState) EnsureInit() {
 	}
 	if s.OAuthInFlight == nil {
 		s.OAuthInFlight = map[string]bool{}
+	}
+	if s.OAuthCancels == nil {
+		s.OAuthCancels = map[string]context.CancelFunc{}
 	}
 	if s.InlineEdits == nil {
 		s.InlineEdits = map[string]*InlineConnectorDraft{}

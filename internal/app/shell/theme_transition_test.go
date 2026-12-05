@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	setdialog "plume/internal/app/settings/dialog"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 )
 
@@ -18,8 +20,8 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	lightPal := kit.PlumePalette(false, accentPresets[0].Color, h.app.Prefs.ContrastValue())
-	darkPal := kit.PlumePalette(true, accentPresets[0].Color, h.app.Prefs.ContrastValue())
+	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
+	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
 
 	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
 	sideX, sideY := int(kit.RailWidth)+40, 300
@@ -73,8 +75,8 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	}
 
 	// 3. 打开设置弹窗后切深色：验证弹窗卡片外框（shell）与内部卡片（card）同步迅速变暗，无滞后撕裂，且 240ms 内精准落定。
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secAppearance
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecAppearance
 	h.settle()
 	h.tester.SetDark(true)
 	h.tester.Advance(50 * time.Millisecond)
@@ -109,7 +111,7 @@ func TestThemeReduceMotionInstantSnap(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	darkPal := kit.PlumePalette(true, accentPresets[0].Color, h.app.Prefs.ContrastValue())
+	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
 	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
 
 	h.tester.SetDark(true)
@@ -121,8 +123,8 @@ func TestThemeReduceMotionInstantSnap(t *testing.T) {
 }
 
 func TestWindowVibrancySmoothOuterEnvelope(t *testing.T) {
-	lightPal := kit.PlumePalette(false, accentPresets[0].Color, 0.6)
-	darkPal := kit.PlumePalette(true, accentPresets[0].Color, 0.6)
+	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, 0.6)
+	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, 0.6)
 	if got := lightPal.WindowOuterColor(true); got != lightPal.WindowTint {
 		t.Fatalf("浅色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, lightPal.WindowTint)
 	}
@@ -141,8 +143,8 @@ func TestRailThemeQuickToggleButton(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	lightPal := kit.PlumePalette(false, accentPresets[0].Color, h.app.Prefs.ContrastValue())
-	darkPal := kit.PlumePalette(true, accentPresets[0].Color, h.app.Prefs.ContrastValue())
+	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
+	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
 	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
 
 	if err := h.tester.Click("切换明暗主题"); err != nil {
@@ -182,8 +184,8 @@ func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	lightPal := kit.PlumePalette(false, accentPresets[0].Color, h.app.Prefs.ContrastValue())
-	darkPal := kit.PlumePalette(true, accentPresets[0].Color, h.app.Prefs.ContrastValue())
+	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
+	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
 
 	// 定位输入框卡片空白底色像素（composer-input 右上无占位符区域，完全位于 composer-card 内部）。
 	inputRect, ok := h.tester.Find("消息")

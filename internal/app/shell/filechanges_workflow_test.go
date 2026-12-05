@@ -23,7 +23,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 	if err := os.WriteFile(absPath, []byte(beforeContent), 0o644); err != nil {
 		t.Fatalf("write before: %v", err)
 	}
-	sess, err := h.app.Store.Create(context.Background())
+	sess, err := h.app.RT.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -46,13 +46,13 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 		t.Fatalf("expected recorded FileChangeRef, got %+v", ref)
 	}
 
-	if err := h.app.Store.Append(context.Background(), sess.ID, llm.Message{
+	if err := h.app.RT.Store.Append(context.Background(), sess.ID, llm.Message{
 		Role:    llm.RoleUser,
 		Content: []llm.Content{{Type: "text", Text: "请修改配置文件"}},
 	}); err != nil {
 		t.Fatalf("append user: %v", err)
 	}
-	if err := h.app.Store.Append(context.Background(), sess.ID, llm.Message{
+	if err := h.app.RT.Store.Append(context.Background(), sess.ID, llm.Message{
 		Role: llm.RoleAssistant,
 		Content: []llm.Content{
 			{Type: "tool_use", ID: "call-1", Name: "write", Input: []byte(`{"path":"` + relPath + `"}`)},
@@ -60,7 +60,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 	}); err != nil {
 		t.Fatalf("append asst: %v", err)
 	}
-	if err := h.app.Store.Append(context.Background(), sess.ID, llm.Message{
+	if err := h.app.RT.Store.Append(context.Background(), sess.ID, llm.Message{
 		Role: llm.RoleUser,
 		Content: []llm.Content{
 			{Type: "tool_result", ToolUseID: "call-1", Text: "ok", Changes: ref},
@@ -68,7 +68,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 	}); err != nil {
 		t.Fatalf("append tool_result: %v", err)
 	}
-	if err := h.app.Store.Append(context.Background(), sess.ID, llm.Message{
+	if err := h.app.RT.Store.Append(context.Background(), sess.ID, llm.Message{
 		Role:    llm.RoleAssistant,
 		Content: []llm.Content{{Type: "text", Text: "已经修改完成。"}},
 	}); err != nil {
@@ -129,7 +129,7 @@ func TestDeliveryCardRenderAndReviewPanelOpen(t *testing.T) {
 	}
 	h.settle()
 
-	if !h.app.PanelOpen {
+	if !h.app.Panels.PanelOpen {
 		t.Fatalf("点击审核后应展开右侧面板")
 	}
 	revTab := h.app.FindPanelTabByKind(state.PanelReview)
@@ -144,7 +144,7 @@ func TestDeliveryCardRenderAndReviewPanelOpen(t *testing.T) {
 	if h.app.AgentRuntime.Workflow.UndoConfirm == nil {
 		t.Fatalf("应弹出交付卡撤销确认框")
 	}
-	turnhost.ExecuteDeliveryUndo(&h.app.App, nil)
+	turnhost.ExecuteDeliveryUndo(&h.app.App, &h.app.turnHost, nil)
 	h.applyUntil("交付卡单文件撤销完成", func() bool {
 		got, err := os.ReadFile(absPath)
 		return err == nil && string(got) == "mode = 'dev'\n"
@@ -169,7 +169,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 		if st == nil || st.Plan.AllSafe() {
 			t.Fatalf("外部修改后预演不应判定为 AllSafe，实际=%+v", st)
 		}
-		turnhost.ExecuteRevertWithFiles(&h.app.App, nil, true, nil)
+		turnhost.ExecuteRevertWithFiles(&h.app.App, &h.app.turnHost, nil, true, nil)
 		h.applyUntil("拒绝连文件撤回回写完成", func() bool {
 			return !view.Truncating && h.app.AgentRuntime.Workflow.RevertModal != nil && !h.app.AgentRuntime.Workflow.RevertModal.Submitting
 		})
@@ -200,7 +200,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 			t.Fatalf("双按钮确认框应同时渲染「连文件一起撤回」与「仅撤回消息」，当前画面=%q", h.tester.Texts())
 		}
 
-		turnhost.ExecuteRevertWithFiles(&h.app.App, nil, true, nil)
+		turnhost.ExecuteRevertWithFiles(&h.app.App, &h.app.turnHost, nil, true, nil)
 		h.applyUntil("连文件撤回执行完成", func() bool {
 			return h.app.AgentRuntime.Workflow.RevertModal == nil && len(view.Messages) == 0
 		})
@@ -214,10 +214,10 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 		if len(view.Messages) != 0 {
 			t.Fatalf("截断 userSeq=%d 后应移除该消息及后续回复，实际剩余=%d", userSeq, len(view.Messages))
 		}
-		if !strings.Contains(h.app.Input, "请修改配置文件") && !strings.Contains(h.app.PendingDraft, "请修改配置文件") {
-			t.Fatalf("撤回后应恢复原用户草稿，input=%q pending=%q", h.app.Input, h.app.PendingDraft)
+		if !strings.Contains(h.app.Composer.Input, "请修改配置文件") && !strings.Contains(h.app.Composer.PendingDraft, "请修改配置文件") {
+			t.Fatalf("撤回后应恢复原用户草稿，input=%q pending=%q", h.app.Composer.Input, h.app.Composer.PendingDraft)
 		}
-		msgs, err := h.app.Store.Messages(context.Background(), sid)
+		msgs, err := h.app.RT.Store.Messages(context.Background(), sid)
 		if err != nil || len(msgs) != 0 {
 			t.Fatalf("数据库记录应同步截断，err=%v len=%d", err, len(msgs))
 		}

@@ -47,19 +47,15 @@ type activeColorPickerSpec struct {
 }
 
 func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m locales.Messages) {
-	activeSkin, hasSkin := a.Bus.ActiveStudioSkin()
+	skinName, skinBase, hasSkin := a.activeStudioSkinInfo(m)
 	darkMode := a.effectiveDarkMode(c)
-	skinName := ""
-	if hasSkin {
-		skinName = a.Bus.SkinStudioDisplayName(m, activeSkin)
-	}
 
 	selectedTheme := mygo.ThemeSource(a.Prefs.Theme)
 	if selectedTheme != mygo.ThemeLight && selectedTheme != mygo.ThemeDark {
 		selectedTheme = mygo.ThemeSystem
 	}
 	if hasSkin {
-		if activeSkin.Base == "dark" {
+		if skinBase == "dark" {
 			selectedTheme = mygo.ThemeDark
 		} else {
 			selectedTheme = mygo.ThemeLight
@@ -107,7 +103,7 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 				})
 				if !hasSkin {
 					card.OnClick(func() {
-						a.Bus.SetThemeSource(source)
+						a.host.SetThemeSource(source)
 					})
 				}
 			}
@@ -165,7 +161,7 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 							a.Prefs.LightForeground = pr.fg
 						}
 						a.SavePreferences()
-						a.Bus.NotifyPopoutWindows()
+						a.host.NotifyPopoutWindows()
 					})
 				}
 			})
@@ -179,7 +175,7 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 					a.Prefs.LightAccentColor = hex
 				}
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			})
 		})
 
@@ -191,7 +187,7 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 					a.Prefs.LightBackground = hex
 				}
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			})
 		})
 
@@ -203,7 +199,7 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 					a.Prefs.LightForeground = hex
 				}
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			})
 		})
 
@@ -227,7 +223,7 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 								a.Prefs.LightContrast = &rounded
 							}
 							a.SavePreferences()
-							a.Bus.NotifyPopoutWindows()
+							a.host.NotifyPopoutWindows()
 						},
 					})
 				}
@@ -237,20 +233,20 @@ func (a *view) buildThemeAndColorsSections(c *ui.Context, p theme.Palette, m loc
 
 		if runtime.GOOS == "darwin" {
 			kit.SettingsRow(c, m.SettingsVibrancyTitle(), m.SettingsVibrancyDetail(), p, func() {
-				kit.SettingsSwitch(c, "set-vibrancy", m.SettingsVibrancyTitle(), a.Prefs.VibrancyEnabled(), a.ReduceMotion(c), p, a.Bus.SetWindowVibrancy)
+				kit.SettingsSwitch(c, "set-vibrancy", m.SettingsVibrancyTitle(), a.Prefs.VibrancyEnabled(), a.ReduceMotion(c), p, a.host.SetWindowVibrancy)
 			})
 		}
 	})
 }
 
 func (a *view) colorPickerAnchorFor(key string) *ui.Handle {
-	if a.ColorPickerAnchors == nil {
-		a.ColorPickerAnchors = map[string]*ui.Handle{}
+	if a.Settings.ColorPickerAnchors == nil {
+		a.Settings.ColorPickerAnchors = map[string]*ui.Handle{}
 	}
-	h := a.ColorPickerAnchors[key]
+	h := a.Settings.ColorPickerAnchors[key]
 	if h == nil {
 		h = &ui.Handle{}
-		a.ColorPickerAnchors[key] = h
+		a.Settings.ColorPickerAnchors[key] = h
 	}
 	return h
 }
@@ -264,18 +260,18 @@ func (a *view) buildColorFieldWithPicker(c *ui.Context, p theme.Palette, key, la
 		ReadOnly: readOnly,
 		OnChange: onChange,
 		OnPickClick: func() {
-			if a.ColorPickerKey == key {
-				a.ColorPickerKey = ""
+			if a.Settings.ColorPickerKey == key {
+				a.Settings.ColorPickerKey = ""
 			} else {
-				a.ColorPickerKey = key
+				a.Settings.ColorPickerKey = key
 			}
 		},
 	})
 	// 每帧稳定绑定色块触发器句柄，确保首次点击打开 Popover 当帧即可解析到真实锚点坐标。
 	trigger.Bind(anchor)
-	if a.ColorPickerKey == key {
+	if a.Settings.ColorPickerKey == key {
 		if readOnly {
-			a.ColorPickerKey = ""
+			a.Settings.ColorPickerKey = ""
 			return
 		}
 		a.renderColorPickerPopover(c, p, *anchor, activeColorPickerSpec{
@@ -302,7 +298,7 @@ func (a *view) renderColorPickerPopover(c *ui.Context, p theme.Palette, anchor u
 		Role:         ui.RoleDialog,
 		Label:        spec.label,
 		OnClose: func() {
-			a.ColorPickerKey = ""
+			a.Settings.ColorPickerKey = ""
 		},
 		Body: func(ui.Element) {
 			ui.Box(c).FillWidth().Padding(10).Children(func() {

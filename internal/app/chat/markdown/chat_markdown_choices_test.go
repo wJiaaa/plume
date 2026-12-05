@@ -33,26 +33,26 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		CurrentID: "sess-choice",
 		Sessions:  []session.Summary{{ID: "sess-choice"}},
 		Views:     map[string]*state.SessionView{"sess-choice": view},
-		Bus: state.Bus{
-			SendChoiceCardMessageFor: func(c *ui.Context, _ string, cardKey, text string) {
-				lastCardKey = cardKey
-				// 模拟 turnhost.SendChoiceCardMessageFor 校验通过后激活瞬时已选态。
-				app.AgentRuntime.Workflow.EnsureInit()
-				pick := app.AgentRuntime.Workflow.ChoicePicking[cardKey]
-				pick.Send = text
-				pick.StartedAt = c.Now().UnixMilli()
-				if pick.StartedAt <= 0 {
-					pick.StartedAt = 1
-				}
-				app.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
-			},
-			DismissChoiceCard: func(_ string, _ string) {},
+	}
+	host := &Host{
+		SendChoiceCardMessageFor: func(c *ui.Context, _ string, cardKey, text string) {
+			lastCardKey = cardKey
+			// 模拟 turnhost.SendChoiceCardMessageFor 校验通过后激活瞬时已选态。
+			app.AgentRuntime.Workflow.EnsureInit()
+			pick := app.AgentRuntime.Workflow.ChoicePicking[cardKey]
+			pick.Send = text
+			pick.StartedAt = c.Now().UnixMilli()
+			if pick.StartedAt <= 0 {
+				pick.StartedAt = 1
+			}
+			app.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
 		},
+		DismissChoiceCard: func(_ string, _ string) {},
 	}
 	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.6)
 
 	tester := ui.NewTester(func(c *ui.Context) {
-		opts := OptionsForSession(app, c, pal, "", "sess-choice", 10, KindReply)
+		opts := OptionsForSession(app, host, c, pal, "", "sess-choice", 10, KindReply)
 		ui.Column(c).Width(760).Padding(20).Children(func() {
 			uimd.View(c.Key("choice-md"), choiceMD, opts)
 		})

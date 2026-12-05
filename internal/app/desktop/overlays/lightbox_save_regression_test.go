@@ -1,0 +1,150 @@
+// lightbox_save_regression_test.go 验证图片灯箱剪贴板写入失败时自动降级另存为。
+package overlays
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	deskmedia "plume/internal/app/desktop/media"
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+)
+
+func TestLightboxClipboardFailureFallsBackToSaveAs(t *testing.T) {
+	dir := t.TempDir()
+	updates := make(chan func(), 64)
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Dispatch: func(fn func()) { updates <- fn }})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{RT: rt, DataDir: dir}
+	a.Prefs.ReduceMotion = "on"
+
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			img.Set(x, y, color.RGBA{R: 40, G: 120, B: 220, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := buf.Bytes()
+
+	att, err := deskmedia.SaveImageAttachment(a, "shot.png", pngBytes, "image/png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveDst := filepath.Join(t.TempDir(), "saved-shot.png")
+	a.Host.WriteClipboardImage = func([]byte) error {
+		return errors.New("clipboard unavailable")
+	}
+	a.Host.SaveFileDialog = func(mygo.SaveDialogOptions) (string, error) {
+		return saveDst, nil
+	}
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "shot.png", Path: att.MediaPath}}, 0)
+
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Children(func() {
+			(&view{App: a}).buildImageLightbox(c, p)
+		})
+	}, 900, 640)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	if err := tester.Click("复制图片"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		raw, err := os.ReadFile(saveDst)
+		if err == nil && len(raw) == len(pngBytes) {
+			return
+		}
+		select {
+		case fn := <-updates:
+			fn()
+			tester.Frame()
+		case <-deadline:
+			t.Fatal("剪贴板失败后自动降级另存超时")
+		}
+	}
+}
+
+func TestLightboxLoadsAndExportsAbsoluteLocalImageAndInlineDataImage(t *testing.T) {
+	workDir := t.TempDir()
+	extDir := t.TempDir()
+	a := &state.App{DataDir: t.TempDir()}
+	a.Prefs.ReduceMotion = "on"
+
+	img := image.NewRGBA(image.Rect(0, 0, 20, 20))
+	for y := 0; y < 20; y++ {
+		for x := 0; x < 20; x++ {
+			img.Set(x, y, color.RGBA{R: 200, G: 80, B: 50, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := buf.Bytes()
+	extPath := filepath.Join(extDir, "outside.png")
+	if err := os.WriteFile(extPath, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	v := &view{App: a}
+	// 1. 文档/正文允许的本机绝对路径图片，在灯箱加载与导出复验中均应成功。
+	if src, loading := v.markdownImageSourceState(workDir, extPath); src == nil || loading {
+		t.Fatalf("工作区外安全本机绝对路径图片应在灯箱成功加载：src=%v loading=%v", src, loading)
+	}
+	gotRaw, err := v.readLightboxImageBytes(state.LightboxImage{Title: "outside.png", Path: extPath, Root: workDir})
+	if err != nil || !bytes.Equal(gotRaw, pngBytes) {
+		t.Fatalf("安全绝对路径图片导出读取失败：err=%v len=%d", err, len(gotRaw))
+	}
+
+	// 2. 导出复验仍必须拦截系统设备路径与敏感凭据路径。
+	secretDir := filepath.Join(extDir, ".ssh")
+	if err := os.MkdirAll(secretDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secretFile := filepath.Join(secretDir, "id_rsa")
+	if err := os.WriteFile(secretFile, pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, blocked := range []string{"/dev/null", secretFile} {
+		if src, _ := v.markdownImageSourceState(workDir, blocked); src != nil {
+			t.Fatalf("危险路径 %q 不应在灯箱加载", blocked)
+		}
+		if _, err := v.readLightboxImageBytes(state.LightboxImage{Title: "bad", Path: blocked, Root: workDir}); err == nil {
+			t.Fatalf("危险路径 %q 导出复验必须返回错误", blocked)
+		}
+	}
+
+	// 3. 仅有内联 Data（Path 为空）的工具结果 PNG 与 SVG 图片在灯箱加载与导出均应正常。
+	b64PNG := base64.StdEncoding.EncodeToString(pngBytes)
+	if src, loading := v.inlineImageSourceState(b64PNG); src == nil || loading {
+		t.Fatalf("纯 Data PNG 应在灯箱同步解码成功：src=%v loading=%v", src, loading)
+	}
+	rawInline, err := v.readLightboxImageBytes(state.LightboxImage{Title: "inline.png", Data: b64PNG})
+	if err != nil || !bytes.Equal(rawInline, pngBytes) {
+		t.Fatalf("纯 Data PNG 导出读取失败：err=%v len=%d", err, len(rawInline))
+	}
+	svgBytes := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>`)
+	b64SVG := base64.StdEncoding.EncodeToString(svgBytes)
+	if src, loading := v.inlineImageSourceState(b64SVG); src == nil || loading {
+		t.Fatalf("纯 Data SVG 应在灯箱成功解析：src=%v loading=%v", src, loading)
+	}
+}

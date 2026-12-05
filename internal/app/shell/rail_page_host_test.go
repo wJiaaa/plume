@@ -92,7 +92,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	s1 := seedTestSession(t, h, "主对话标题", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "主会话正文唯一标"}}, Timestamp: now - 1000},
 	})
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载主会话", func() bool {
 		v := h.app.Views[s1.ID]
 		return v != nil && !v.Loading
@@ -103,8 +103,8 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
 	termTab := h.app.ActivePanelTab()
-	if !h.app.PanelOpen || termTab == nil || termTab.Kind != state.PanelTerminal || termTab.Term == nil {
-		t.Fatalf("前置应打开终端面板: open=%v tab=%+v", h.app.PanelOpen, termTab)
+	if !h.app.Panels.PanelOpen || termTab == nil || termTab.Kind != state.PanelTerminal || termTab.Term == nil {
+		t.Fatalf("前置应打开终端面板: open=%v tab=%+v", h.app.Panels.PanelOpen, termTab)
 	}
 
 	// 1. 点击活动栏插件页入口，渲染独立主舞台并隐藏聊天顶栏与右侧面板。
@@ -112,8 +112,8 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 		t.Fatalf("点击活动栏「定时任务」失败: %v", err)
 	}
 	h.settle()
-	if h.app.ActivePluginRailPage != "scheduled" {
-		t.Fatalf("点击入口后 ActivePluginRailPage 应为 scheduled，实际=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "scheduled" {
+		t.Fatalf("点击入口后 ActivePluginRailPage 应为 scheduled，实际=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 	if !h.tester.HasText("RAIL-PAGE-BODY:scheduled") {
 		t.Fatalf("主工作区应渲染插件独立页内容，实际 texts=%q", h.tester.Texts())
@@ -151,20 +151,20 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 		h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyF)
 	}
 	h.settle()
-	if termTab.SearchOpen || h.app.ActivePluginRailPage != "scheduled" {
-		t.Fatalf("插件独立页下按终端搜索键不得打开隐藏终端搜索或离开插件页：search=%v page=%q", termTab.SearchOpen, h.app.ActivePluginRailPage)
+	if termTab.SearchOpen || h.app.Overlays.ActivePluginRailPage != "scheduled" {
+		t.Fatalf("插件独立页下按终端搜索键不得打开隐藏终端搜索或离开插件页：search=%v page=%q", termTab.SearchOpen, h.app.Overlays.ActivePluginRailPage)
 	}
 
 	// 4. 有模态弹窗或浮层打开时，按 Esc 不得误关闭底层插件独立页。
 	h.tester.Move(600, 400)
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.ActivePluginRailPage != "scheduled" {
-		t.Fatalf("设置模态弹窗打开时按 Esc 不应关闭底层插件独立页，实际=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "scheduled" {
+		t.Fatalf("设置模态弹窗打开时按 Esc 不应关闭底层插件独立页，实际=%q", h.app.Overlays.ActivePluginRailPage)
 	}
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 
 	// 5. 无模态弹窗时按 Esc 退出插件独立页回到聊天，且不会误触发后台会话 stopCurrent。
@@ -173,8 +173,8 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	h.app.Views[s1.ID].Cancel = nil
-	if h.app.ActivePluginRailPage != "" {
-		t.Fatalf("无模态弹窗时按 Esc 应退出插件独立页，实际=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "" {
+		t.Fatalf("无模态弹窗时按 Esc 应退出插件独立页，实际=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 	if stopped {
 		t.Fatal("按 Esc 退出插件独立页时不应误停止后台运行中的聊天轮次")
@@ -203,7 +203,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	s2 := seedTestSession(t, h, "会话二", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "会话二正文标"}}, Timestamp: now - 1000},
 	})
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载会话一", func() bool {
 		v := h.app.Views[s1.ID]
 		return v != nil && !v.Loading
@@ -216,14 +216,14 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	if !h.tester.HasText("RAIL-PAGE-BODY:scheduled") {
 		t.Fatalf("前置应处于插件独立页，texts=%q", h.tester.Texts())
 	}
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.applyUntil("加载会话二", func() bool {
 		v := h.app.Views[s2.ID]
 		return v != nil && !v.Loading
 	})
 	h.settle()
-	if h.app.ActivePluginRailPage != "" || h.app.CurrentID != s2.ID {
-		t.Fatalf("openSession(s2) 应退出插件独立页并打开 s2：page=%q cur=%q", h.app.ActivePluginRailPage, h.app.CurrentID)
+	if h.app.Overlays.ActivePluginRailPage != "" || h.app.CurrentID != s2.ID {
+		t.Fatalf("openSession(s2) 应退出插件独立页并打开 s2：page=%q cur=%q", h.app.Overlays.ActivePluginRailPage, h.app.CurrentID)
 	}
 	if !h.tester.HasText("会话二正文标") || h.tester.HasText("RAIL-PAGE-BODY:scheduled") {
 		t.Fatalf("openSession(s2) 后应展示会话二聊天内容，texts=%q", h.tester.Texts())
@@ -232,10 +232,10 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	// 2. openSession 重新打开当前同会话 s2 时也必须自动清零 ActivePluginRailPage 回到聊天。
 	h.app.OpenPluginRailPage("scheduled")
 	h.settle()
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.settle()
-	if h.app.ActivePluginRailPage != "" || !h.tester.HasText("会话二正文标") {
-		t.Fatalf("openSession 打开同会话时同样应退出插件独立页：page=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "" || !h.tester.HasText("会话二正文标") {
+		t.Fatalf("openSession 打开同会话时同样应退出插件独立页：page=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 
 	// 3. 插件热停用时自动清零 ActivePluginRailPage、移除活动栏入口并平滑回退聊天。
@@ -248,8 +248,8 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 		t.Fatalf("热停用插件失败: %v", err)
 	}
 	h.settle()
-	if h.app.ActivePluginRailPage != "" {
-		t.Fatalf("插件热停用后应自动清零 ActivePluginRailPage，实际=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "" {
+		t.Fatalf("插件热停用后应自动清零 ActivePluginRailPage，实际=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 	if h.tester.HasText("RAIL-PAGE-BODY:scheduled") {
 		t.Fatalf("插件热停用后不应残留旧插件页内容，texts=%q", h.tester.Texts())
@@ -271,7 +271,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	}
 	h.tester.SetDark(true)
 	h.settle()
-	if h.app.ActivePluginRailPage != "scheduled" || !h.tester.HasText("RAIL-PAGE-BODY:scheduled") {
-		t.Fatalf("热重启并切暗黑主题后插件独立页应正常渲染：page=%q", h.app.ActivePluginRailPage)
+	if h.app.Overlays.ActivePluginRailPage != "scheduled" || !h.tester.HasText("RAIL-PAGE-BODY:scheduled") {
+		t.Fatalf("热重启并切暗黑主题后插件独立页应正常渲染：page=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 }

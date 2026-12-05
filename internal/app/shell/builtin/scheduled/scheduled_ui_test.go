@@ -68,13 +68,14 @@ func (t *fakeUITimer) Stopped() bool {
 }
 
 type stubHostCtx struct {
-	app        *state.App
-	reg        *stateplugins.Registry
-	pluginID   string
-	ctx        context.Context
-	mu         sync.Mutex
-	openedSess []string
-	repaints   int
+	app           *state.App
+	reg           *stateplugins.Registry
+	pluginID      string
+	ctx           context.Context
+	onOpenSession func(string)
+	mu            sync.Mutex
+	openedSess    []string
+	repaints      int
 }
 
 func (h *stubHostCtx) Context() context.Context            { return h.ctx }
@@ -103,8 +104,8 @@ func (h *stubHostCtx) OpenSession(sessionID string, _ stateplugins.OpenSessionOp
 	h.mu.Lock()
 	h.openedSess = append(h.openedSess, sessionID)
 	h.mu.Unlock()
-	if h.app.Bus.OpenSession != nil {
-		h.app.Bus.OpenSession(sessionID)
+	if h.onOpenSession != nil {
+		h.onOpenSession(sessionID)
 	}
 }
 
@@ -151,10 +152,14 @@ func newUIHarness(t *testing.T) *uiHarness {
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	t.Cleanup(lifeCancel)
 
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: sessStore})
+	rt.LifeCtx = lifeCtx
+	rt.Plugins = reg
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+
 	a := &state.App{
+		RT:      rt,
 		DataDir: dir,
-		LifeCtx: lifeCtx,
-		Store:   sessStore,
 		Projects: []project.Project{
 			{ID: "proj-alpha", Name: "Alpha", Path: alphaDir},
 			{ID: "proj-beta", Name: "Beta", Path: betaDir},
@@ -163,9 +168,6 @@ func newUIHarness(t *testing.T) *uiHarness {
 			{Id: "m-main", Name: "Main Model", ModelID: "claude-sonnet"},
 		},
 		Views: map[string]*state.SessionView{},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
 	}
 	a.Prefs.ReduceMotion = "on"
 
@@ -178,18 +180,20 @@ func newUIHarness(t *testing.T) *uiHarness {
 		alphaDir: alphaDir,
 		betaDir:  betaDir,
 	}
-	a.Bus.OpenSession = func(sid string) {
+	openSession := func(sid string) {
 		h.mu.Lock()
 		h.openedSess = append(h.openedSess, sid)
 		h.mu.Unlock()
 	}
-	a.Bus.StartTurn = func(view *state.SessionView, text string, _ []llm.Content, _ bool, model state.ComposerModel, _ ...llm.FileAttachment) {
-		h.mu.Lock()
-		h.turns = append(h.turns, startedTurn{sessionID: view.Id, prompt: text, modelID: model.Id})
-		h.mu.Unlock()
-	}
 
-	plg := New(a)
+	plg := New(a, &Host{
+		OpenSession: openSession,
+		StartTurn: func(view *state.SessionView, text string, _ []llm.Content, _ bool, model state.ComposerModel, _ ...llm.FileAttachment) {
+			h.mu.Lock()
+			h.turns = append(h.turns, startedTurn{sessionID: view.Id, prompt: text, modelID: model.Id})
+			h.mu.Unlock()
+		},
+	})
 	plg.schedOpts = domain.Options{
 		Clock:  clk.Now,
 		TickCh: tickCh,
@@ -212,7 +216,7 @@ func newUIHarness(t *testing.T) *uiHarness {
 		t.Fatal(err)
 	}
 	if err := reg.ActivateAll(func(pid string) stateplugins.HostContext {
-		h.hostCtx = &stubHostCtx{app: a, reg: reg, pluginID: pid, ctx: lifeCtx}
+		h.hostCtx = &stubHostCtx{app: a, reg: reg, pluginID: pid, ctx: lifeCtx, onOpenSession: openSession}
 		return h.hostCtx
 	}); err != nil {
 		t.Fatal(err)
@@ -346,7 +350,7 @@ func TestScheduledPageCreateInlineEditToggleRunAndDelete(t *testing.T) {
 	if !ok || sum.IsChild() || sum.ProjectID != "proj-beta" || sum.CWD != h.betaDir {
 		t.Fatalf("expected new top-level session bound to proj-beta, got ok=%v sum=%+v", ok, sum)
 	}
-	cause, hasCause := h.app.AgentRuntime.TurnCauses.Current(launchedSID)
+	cause, hasCause := h.app.RT.TurnCauses.Current(launchedSID)
 	if !hasCause || cause.By != delivery.CauseRuntime || cause.PluginID != domain.PluginID {
 		t.Fatalf("expected TurnCause=CauseRuntime, got has=%v cause=%+v", hasCause, cause)
 	}
@@ -473,11 +477,11 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	alertTester.Frame()
 
 	// 点击通知条目：有会话 ID 跳失败会话，无会话 ID 跳定时任务页。
-	h.app.NotifyMenuOpen = true
+	h.app.Overlays.NotifyMenuOpen = true
 	for _, n := range notifs {
 		n.OnClick(nil)
 	}
-	if h.app.NotifyMenuOpen {
+	if h.app.Overlays.NotifyMenuOpen {
 		t.Fatal("clicking notification item should close NotifyMenuOpen")
 	}
 	if h.plugin.UnseenFailureCount() != 0 {
@@ -542,7 +546,7 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	}
 
 	// 设置页统计、策略说明与「打开定时任务页」按钮。
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	settingsTester := ui.NewTester(func(c *ui.Context) {
 		pal := theme.Compute(false, ui.Hex("#339cff"), 0.6)
 		pal.Reduced = true
@@ -560,8 +564,8 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	if err := settingsTester.Click("打开定时任务页"); err != nil {
 		t.Fatalf("click settings open page failed: %v", err)
 	}
-	if h.app.SettingsOpen || len(h.openedRail) != 3 {
-		t.Fatalf("settings quick open should close settings and open rail page: open=%v rail=%v", h.app.SettingsOpen, h.openedRail)
+	if h.app.Settings.SettingsOpen || len(h.openedRail) != 3 {
+		t.Fatalf("settings quick open should close settings and open rail page: open=%v rail=%v", h.app.Settings.SettingsOpen, h.openedRail)
 	}
 }
 
@@ -657,7 +661,7 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 
 	// 重新热启用：从磁盘恢复任务并重启调度器。
 	if err := h.reg.SetEnabled(domain.PluginID, true, func(pid string) stateplugins.HostContext {
-		return &stubHostCtx{app: h.app, reg: h.reg, pluginID: pid, ctx: h.app.LifeCtx}
+		return &stubHostCtx{app: h.app, reg: h.reg, pluginID: pid, ctx: h.app.RT.LifeCtx}
 	}); err != nil {
 		t.Fatalf("re-enable failed: %v", err)
 	}
@@ -713,14 +717,13 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 	}
 
 	// 1. 未结束的子智能体（ChildTasks queued/running）阻塞叠跑。
-	h.app.AgentRuntime.EnsureCollabRuntime()
-	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID: "ct-sub-1", ParentID: sid, ChildID: "sub-child-1", Title: "后台审阅", Status: delivery.ChildTaskRunning,
 	})
 	if !host.IsSessionRunning(sid) {
 		t.Fatal("active subagent task must mark parent session running for overlap guard")
 	}
-	h.app.AgentRuntime.ChildTasks.Complete("ct-sub-1")
+	h.app.RT.ChildTasks.Complete("ct-sub-1")
 	if host.IsSessionRunning(sid) {
 		t.Fatal("completed subagent task should release overlap guard")
 	}
@@ -728,12 +731,12 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 	// 2. 运行中的一次性后台命令阻塞叠跑；monitor、dev server 与 schedule_wakeup 不阻塞。
 	bgMgr := bgjobs.NewManager(scratch.NewManager(t.TempDir()), nil, nil)
 	t.Cleanup(func() { bgMgr.CloseAll() })
-	h.app.AgentRuntime.BgJobs = bgMgr
+	h.app.RT.BgJobs = bgMgr
 
 	// 2a. schedule_wakeup 唤醒定时器不阻塞。
 	wMgr := wakeups.NewManager(nil, nil)
 	t.Cleanup(func() { wMgr.Close() })
-	h.app.AgentRuntime.Wakeups = wMgr
+	h.app.RT.Wakeups = wMgr
 	_, _, _ = wMgr.ScheduleWakeup(sid, "wc-1", 3600, "check status", "poll")
 	if host.IsSessionRunning(sid) {
 		t.Fatal("schedule_wakeup must NOT block scheduled overlap guard")
@@ -777,7 +780,7 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 	}
 
 	// 3. 卡片「等待你的批准」状态识别与徽标展示（覆盖审批请求与 ask_user 问答请求）。
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Req:      agent.ApprovalRequest{SessionID: sid, ToolName: "ask_user", Title: "请确认发布环境"},
 		HumanReq: &workflow.HumanRequest{SessionID: sid},
 	})
@@ -790,5 +793,49 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 	tester.Frame()
 	if !tester.HasText("等待你的批准") {
 		t.Fatalf("scheduled card must display waiting-for-approval badge, texts=%q", tester.Texts())
+	}
+}
+
+func TestScheduledDeactivateDuringIsSessionRunningNoDeadlock(t *testing.T) {
+	h := newUIHarness(t)
+	uiCh := make(chan func(), 8)
+	h.app.RT.BindDispatch(func(fn func()) { uiCh <- fn })
+
+	// 取出当前激活的调度器上下文，构造与生产一致的 schedHost 并让后台协程卡在 IsSessionRunning 的 UI 查询上。
+	runCtx := h.plugin.activeRunCtx()
+	host := schedHost{p: h.plugin, runCtx: runCtx}
+
+	resCh := make(chan bool, 1)
+	go func() {
+		resCh <- host.IsSessionRunning("sess-deadlock-check")
+	}()
+
+	// 等待查询闭包确实已投递至 UI 队列，再在模拟 UI 主线程中直接调用 Deactivate（此时 UI 不消费队列）。
+	select {
+	case <-uiCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("IsSessionRunning 未将查询闭包投递到 UI 队列")
+	}
+
+	deactDone := make(chan error, 1)
+	go func() {
+		deactDone <- h.plugin.Deactivate(context.Background())
+	}()
+
+	select {
+	case err := <-deactDone:
+		if err != nil {
+			t.Fatalf("Deactivate failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Deactivate 与后台 IsSessionRunning 发生互等死锁")
+	}
+	select {
+	case running := <-resCh:
+		if running {
+			t.Fatal("Deactivate 取消后 IsSessionRunning 应返回 false")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Deactivate 取消后 IsSessionRunning 未及时解除阻塞")
 	}
 }

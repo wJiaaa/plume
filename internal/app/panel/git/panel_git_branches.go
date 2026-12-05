@@ -28,7 +28,7 @@ func (a *view) loadGitBranches(st *state.GitPanelState, force bool) {
 	st.BranchesGen++
 	gen := st.BranchesGen
 	root := st.Status.Root
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		list, err := gitutil.ListBranches(context.Background(), root)
 		update(func() {
@@ -42,7 +42,7 @@ func (a *view) loadGitBranches(st *state.GitPanelState, force bool) {
 				return
 			}
 			st.Branches = list
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		})
 	}()
 }
@@ -60,7 +60,7 @@ func (a *view) startGitBranchCompare(st *state.GitPanelState, base, head string)
 	st.CompareGen++
 	gen := st.CompareGen
 	root := st.Status.Root
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		files, err := gitutil.RefDiffFiles(context.Background(), root, base, head)
 		update(func() {
@@ -73,7 +73,7 @@ func (a *view) startGitBranchCompare(st *state.GitPanelState, base, head string)
 				return
 			}
 			st.CompareFiles = files
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		})
 	}()
 }

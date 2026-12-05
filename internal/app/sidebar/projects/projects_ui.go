@@ -39,11 +39,11 @@ func (a *view) scopeForSession(sessionID string) workspace.Scope {
 func (a *view) effectivePermission() (mode agent.PermissionMode, tightened bool, warnings []string) {
 	global := a.Prefs.ResolvedPermissionMode()
 	cwd := a.CurrentSessionCWD()
-	if cwd == "" || a.ProjectCfgCWD != cwd || !a.ProjectCfgLoaded {
+	if cwd == "" || a.Workspace.ProjectCfgCWD != cwd || !a.Workspace.ProjectCfgLoaded {
 		return global, false, nil
 	}
-	eff, tight := project.EffectivePermission(string(global), a.ProjectCfg.PermissionMode)
-	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, a.ProjectCfg.Warnings
+	eff, tight := project.EffectivePermission(string(global), a.Workspace.ProjectCfg.PermissionMode)
+	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, a.Workspace.ProjectCfg.Warnings
 }
 
 func cloneProjects(list []project.Project) []project.Project {
@@ -90,7 +90,7 @@ func (a *view) reorderProjectSession(projectID string, currentRootIDs []string, 
 	next = append(next, moved)
 	next = append(next, order[to:]...)
 	// 保留分页隐藏在后面的同项目顶层会话，避免拖拽前几条后把隐藏会话挤到手动排序最前面。
-	if fullIDs := sessions.SidebarGroups(a.App).ProjectRootIDs[projectID]; len(fullIDs) > len(next) {
+	if fullIDs := sessions.SidebarGroups(a.App, a.host.Sessions).ProjectRootIDs[projectID]; len(fullIDs) > len(next) {
 		seen := make(map[string]bool, len(next))
 		for _, id := range next {
 			seen[id] = true
@@ -142,65 +142,27 @@ func (a *view) setAllProjectsCollapsed(collapsed bool) {
 }
 
 func (a *view) saveProjects() {
-	if a.ProjectWritesCond == nil {
+	if a.RT == nil || a.RT.ProjectWriter == nil {
 		return
 	}
+	rt := a.RT
+	dataDir := a.DataDir
 	snap := cloneProjects(a.Projects)
-	a.ProjectWritesMu.Lock()
-	if a.ProjectClosed {
-		a.ProjectWritesMu.Unlock()
-		return
-	}
-	a.ProjectWrites = append(a.ProjectWrites, snap)
-	a.ProjectWritesCond.Signal()
-	a.ProjectWritesMu.Unlock()
-}
-
-func (a *view) writeProjectsInOrder() {
-	defer close(a.ProjectDone)
-	dataDir, update := a.DataDir, a.Update
-	for {
-		a.ProjectWritesMu.Lock()
-		for len(a.ProjectWrites) == 0 && !a.ProjectClosed {
-			a.ProjectWritesCond.Wait()
-		}
-		if len(a.ProjectWrites) == 0 && a.ProjectClosed {
-			a.ProjectWritesMu.Unlock()
-			return
-		}
-		snap := a.ProjectWrites[0]
-		a.ProjectWrites[0] = nil
-		a.ProjectWrites = a.ProjectWrites[1:]
-		a.ProjectWritesMu.Unlock()
+	rt.ProjectWriter.Submit(func() {
 		if err := project.Save(dataDir, snap); err != nil {
 			msg := locales.ProjectSaveFailed(err.Error())
-			if update != nil {
-				update(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) })
-			}
+			rt.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) })
 		}
-	}
-}
-
-func (a *view) closeProjectWriter() {
-	if a.ProjectWritesCond == nil {
-		return
-	}
-	a.ProjectWritesMu.Lock()
-	if !a.ProjectClosed {
-		a.ProjectClosed = true
-		a.ProjectWritesCond.Signal()
-	}
-	a.ProjectWritesMu.Unlock()
-	<-a.ProjectDone
+	})
 }
 
 // addProjectFromDialog 调系统目录选择框新增项目。
 func (a *view) addProjectFromDialog() {
-	dlg := a.OpenDirDialog
+	dlg := a.Host.OpenDirDialog
 	if dlg == nil {
 		return
 	}
-	update := a.Update
+	rt := a.RT
 	go func() {
 		paths, err := dlg(mygo.OpenDialogOptions{
 			Title:     locales.ProjectChooseDirTitle(),
@@ -210,7 +172,7 @@ func (a *view) addProjectFromDialog() {
 			return
 		}
 		dir := paths[0]
-		update(func() { a.addProjectPath(dir) })
+		rt.Dispatch(func() { a.addProjectPath(dir) })
 	}()
 }
 

@@ -31,7 +31,7 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 
 	kit.SettingsSectionBlock(c, m.SettingsLanguageGroup(), p, func() {
 		langDetail := m.SettingsLanguageDetail()
-		if a.Bus.CurrentChosenLocale() == "" {
+		if a.host.CurrentChosenLocale() == "" {
 			if matched := i18n.Match(i18n.Languages(), locales.Catalog.Languages()); matched != "" {
 				detected := i18n.Autonym(matched)
 				if detected == "" {
@@ -54,7 +54,7 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				}
 				labels = append(labels, name)
 			}
-			chosen := a.Bus.CurrentChosenLocale()
+			chosen := a.host.CurrentChosenLocale()
 			selected := 0
 			for i, tag := range tags {
 				if tag != "" && tag == chosen {
@@ -73,7 +73,7 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				}
 			}
 			if anim.PlumeSegmented(c, "set-language", &selected, labels, false, reduced, p) {
-				a.Bus.ChangeLocale(tags[selected])
+				a.host.ChangeLocale(tags[selected])
 				c.Invalidate()
 			}
 		})
@@ -114,8 +114,8 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				if menu.Item(m.ProviderModelsDefaultBadge()).Checked(cur == "").Chosen() {
 					a.Prefs.ThinkingEffort = ""
 					a.SavePreferences()
-					a.Bus.SyncSessionModelAndEffortOnSwitch()
-					a.Bus.NotifyPopoutWindows()
+					a.host.SyncSessionModelAndEffortOnSwitch()
+					a.host.NotifyPopoutWindows()
 				}
 				menu.Separator()
 				for i, v := range thinkingValues {
@@ -123,8 +123,8 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 					if menu.Item(thinkingLabels[i]).Checked(cur == effort).Chosen() {
 						a.Prefs.ThinkingEffort = string(effort)
 						a.SavePreferences()
-						a.Bus.SyncSessionModelAndEffortOnSwitch()
-						a.Bus.NotifyPopoutWindows()
+						a.host.SyncSessionModelAndEffortOnSwitch()
+						a.host.NotifyPopoutWindows()
 					}
 				}
 				if !matchedStandard {
@@ -132,8 +132,8 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 					if menu.Item(curLabel).Checked(true).Chosen() {
 						a.Prefs.ThinkingEffort = string(cur)
 						a.SavePreferences()
-						a.Bus.SyncSessionModelAndEffortOnSwitch()
-						a.Bus.NotifyPopoutWindows()
+						a.host.SyncSessionModelAndEffortOnSwitch()
+						a.host.NotifyPopoutWindows()
 					}
 				}
 			})
@@ -156,7 +156,7 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				}
 			}
 			if anim.PlumeSegmented(c, "set-permission", &selected, permissionLabels, false, reduced, p) {
-				a.Bus.RequestPermissionModeChange(permissionValues[selected])
+				a.host.RequestPermissionModeChange(permissionValues[selected])
 			}
 		})
 		a.buildAlwaysAllowRow(c, p, m)
@@ -204,12 +204,12 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				if menu.Item(m.SettingsPreferredEditorAuto()).Checked(pref == "").Chosen() {
 					a.Prefs.PreferredEditor = ""
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.host.NotifyPopoutWindows()
 				}
 				if menu.Item(kit.PreferredEditorRevealLabel(m)).Checked(pref == kit.PreferredEditorReveal).Chosen() {
 					a.Prefs.PreferredEditor = kit.PreferredEditorReveal
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.host.NotifyPopoutWindows()
 				}
 				if len(eds) > 0 || !matchedInstalled {
 					menu.Separator()
@@ -223,14 +223,14 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 					if item.Chosen() {
 						a.Prefs.PreferredEditor = choice.ID
 						a.SavePreferences()
-						a.Bus.NotifyPopoutWindows()
+						a.host.NotifyPopoutWindows()
 					}
 				}
 				if !matchedInstalled {
 					if menu.Item(curLabel).Checked(true).Chosen() {
 						a.Prefs.PreferredEditor = pref
 						a.SavePreferences()
-						a.Bus.NotifyPopoutWindows()
+						a.host.NotifyPopoutWindows()
 					}
 				}
 			})
@@ -238,7 +238,7 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 	})
 
 	if len(setproviders.ImageModels(a.App)) > 0 {
-		setproviders.BuildImageModelPreference(a.App, c, p)
+		setproviders.BuildImageModelPreference(a.App, a.host.Providers, c, p)
 	}
 
 	a.buildRetrySettingsSection(c, p, m)
@@ -257,10 +257,10 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				a.SyncKeepAwake()
 			})
 		})
-		if a.SetOpenAtLogin != nil {
+		if a.Host.SetOpenAtLogin != nil {
 			kit.SettingsRow(c, m.SettingsLaunchAtLoginTitle(), m.SettingsLaunchAtLoginDetail(), p, func() {
-				kit.SettingsSwitch(c, "set-open-at-login", m.SettingsLaunchAtLoginTitle(), a.Bus.IsOpenAtLogin(), a.ReduceMotion(c), p, func(on bool) {
-					a.Bus.ToggleOpenAtLogin(on)
+				kit.SettingsSwitch(c, "set-open-at-login", m.SettingsLaunchAtLoginTitle(), a.host.IsOpenAtLogin(), a.ReduceMotion(c), p, func(on bool) {
+					a.host.ToggleOpenAtLogin(on)
 				})
 			})
 		}
@@ -271,11 +271,11 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 }
 
 func (a *view) titleModelPickerState() *modelpicker.State {
-	return modelpicker.StateFor(&a.SettingsGeneralTitleModel)
+	return modelpicker.StateFor(&a.Settings.SettingsGeneralTitleModel)
 }
 
 func (a *view) deactivateGeneralSettings() {
-	if a.SettingsGeneralTitleModel != nil {
+	if a.Settings.SettingsGeneralTitleModel != nil {
 		a.titleModelPickerState().Close()
 	}
 }

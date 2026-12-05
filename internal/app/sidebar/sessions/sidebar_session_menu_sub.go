@@ -49,7 +49,7 @@ func (a *view) buildSessionMenuProjectsPage(c *ui.Context, menu *state.SessionMe
 			Disabled:     isRunning || isCurrent,
 			OnClick: func() {
 				a.CloseSessionMenu()
-				a.Bus.MoveSessionToProject(summary.ID, prj.ID)
+				a.host.MoveSessionToProject(summary.ID, prj.ID)
 			},
 		})
 	}
@@ -68,7 +68,7 @@ func (a *view) buildSessionMenuProjectsPage(c *ui.Context, menu *state.SessionMe
 			Disabled: isRunning,
 			OnClick: func() {
 				a.CloseSessionMenu()
-				a.Bus.MoveSessionToProject(summary.ID, "")
+				a.host.MoveSessionToProject(summary.ID, "")
 			},
 		})
 	}
@@ -135,7 +135,7 @@ func (a *view) buildSessionOpenInSubmenu(c *ui.Context, menu *state.SessionMenuS
 				Title:    m.SessionMenuNewWindow(),
 				OnClick: func() {
 					a.CloseSessionMenu()
-					a.Bus.OpenSessionWindow(summary.ID)
+					a.host.OpenSessionWindow(summary.ID)
 				},
 			})
 			a.renderSidebarPluginMenuItems(c, p, "smenu-openin-plugin", openInItems)

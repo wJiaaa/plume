@@ -21,7 +21,7 @@ import (
 func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.Store.Create(context.Background())
+	sess, err := h.app.RT.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 
 	// 同时推入一条 30 分钟 ask_user 问答卡片。
 	respCh := make(chan workflow.HumanResponse, 1)
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req: agent.ApprovalRequest{
 			ID:        "ask-1",
@@ -113,7 +113,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.Store.Create(context.Background())
+	sess, err := h.app.RT.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	if !h.tester.HasText("计划") {
 		t.Fatalf("顶层会话输入框应显示「计划」模式芯片，画面=%q", h.tester.Texts())
 	}
-	h.app.Bus.TogglePlanMode(nil)
+	turnhost.TogglePlanModeFor(&h.app.App, nil, h.app.CurrentID)
 	if !h.app.AgentRuntime.Workflow.PlanModeBySess[sess.ID] {
 		t.Fatalf("TogglePlanMode 应开启会话计划模式")
 	}
@@ -158,7 +158,7 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 			{ID: "c1", Quote: "阶段二", Note: "请补充回滚方案"},
 		},
 	}
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Kind: statewf.RequestKindPlan,
 		Req: agent.ApprovalRequest{
 			ID:        reqID,
@@ -187,7 +187,7 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	}
 	h.settle()
 	planTab := h.app.FindPanelTabByKind(state.PanelPlan)
-	if !h.app.PanelOpen || planTab == nil || planTab.Plan == nil || planTab.Plan.RequestID != reqID {
+	if !h.app.Panels.PanelOpen || planTab == nil || planTab.Plan == nil || planTab.Plan.RequestID != reqID {
 		t.Fatalf("应打开隐藏 PanelPlan 并绑定等批请求 %s，实际=%+v", reqID, planTab)
 	}
 }
@@ -195,7 +195,7 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.Store.Create(context.Background())
+	sess, err := h.app.RT.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -216,12 +216,12 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	}
 	h.app.Views[sess.ID] = view
 	h.app.CurrentID = sess.ID
-	h.app.PanelOpen = false
+	h.app.Panels.PanelOpen = false
 	h.app.AgentRuntime.Workflow.EnsureInit()
 
 	reqID := "plan-align-1"
 	respCh := make(chan workflow.HumanResponse, 1)
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Kind: statewf.RequestKindPlan,
 		Req: agent.ApprovalRequest{
 			ID:        reqID,
@@ -319,7 +319,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		Provider: "LongProvider",
 	})
 	h.app.AgentRuntime.Workflow.PlanReviews[reqID].HandoffModel = "prov/long-model"
-	h.app.PanelOpen = true
+	h.app.Panels.PanelOpen = true
 	h.app.Prefs.PanelWidth = 520
 	h.settle()
 	h.settle()
@@ -338,7 +338,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		t.Fatalf("超长模型名下新会话模型下拉箭头必须保留在卡片边界内：btn=%+v card=%+v", mBtnAcc.Bounds, cardNarrow.Bounds)
 	}
 	h.app.AgentRuntime.Workflow.PlanReviews[reqID].HandoffModel = ""
-	h.app.PanelOpen = false
+	h.app.Panels.PanelOpen = false
 	h.settle()
 
 	// 4. 短窗口（760×500）含多条评论时，评论区滚动收敛，底部「修订」与「接受」按钮仍落在卡片内可点击。
@@ -379,7 +379,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	}
 
 	// 验证窄窗口下新到达的 submit_plan 请求不会自动展开盖住卡片的右侧计划面板。
-	requester := turnhost.BuildHumanRequester(&h.app.App, sess.ID)
+	requester := turnhost.BuildHumanRequester(&h.app.App, &h.app.turnHost, sess.ID)
 	compactPayload, _ := json.Marshal(statewf.PlanPayload{Title: "窄窗自动开板守卫", Plan: "## Goal\n不自动开板"})
 	reqCtx, cancelReq := context.WithCancel(context.Background())
 	reqErrCh := make(chan error, 1)
@@ -393,8 +393,8 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	h.applyUntil("窄窗入队待批计划", func() bool {
 		return h.app.AgentRuntime.Workflow.PlanReviews["plan-compact-guard"] != nil
 	})
-	if h.app.PanelOpen {
-		t.Fatalf("窄窗口（LastWinW=%.0f < 760）收到 submit_plan 时不应自动展开右侧计划面板", h.app.LastWinW)
+	if h.app.Panels.PanelOpen {
+		t.Fatalf("窄窗口（LastWinW=%.0f < 760）收到 submit_plan 时不应自动展开右侧计划面板", h.app.Overlays.LastWinW)
 	}
 	cancelReq()
 	<-reqErrCh
@@ -433,7 +433,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	// 7. 帧间立即回车提交：新挂一张计划卡，点「修改…」输入反馈后不等待 settle 直接回车，不应丢字或吞回车。
 	reqID2 := "plan-align-2"
 	respCh2 := make(chan workflow.HumanResponse, 1)
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Kind:        statewf.RequestKindPlan,
 		Req:         agent.ApprovalRequest{ID: reqID2, SessionID: sess.ID, Title: "立即回车校验", ToolName: "submit_plan"},
 		HumanRespCh: respCh2,
@@ -465,7 +465,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 func TestAskUserCardElectronParity(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.Store.Create(context.Background())
+	sess, err := h.app.RT.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -476,7 +476,7 @@ func TestAskUserCardElectronParity(t *testing.T) {
 	defIdx := 0
 	longQ := "这张截图是我上一条架构梳理回复的末尾片段（左右都被裁切，只剩每行中段）。可见部分的加粗、行内代码、分段都正常，你想让我基于这张图做什么？"
 	respCh := make(chan workflow.HumanResponse, 1)
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Kind: statewf.RequestKindQuestion,
 		Req: agent.ApprovalRequest{
 			ID:        "ask-parity-1",
@@ -568,7 +568,7 @@ func TestAskUserCardElectronParity(t *testing.T) {
 	// 4. DefaultOptionIndex 预选：新挂一张卡不点任何选项，直接按 Enter 接受默认项（兼测深色模式渲染）。
 	h.app.Prefs.Theme = "dark"
 	respCh2 := make(chan workflow.HumanResponse, 1)
-	h.app.Approvals = append(h.app.Approvals, &state.PendingApproval{
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Kind:        statewf.RequestKindQuestion,
 		Req:         agent.ApprovalRequest{ID: "ask-parity-2", SessionID: sess.ID, Title: "默认预选测试", ToolName: "ask_user"},
 		HumanRespCh: respCh2,

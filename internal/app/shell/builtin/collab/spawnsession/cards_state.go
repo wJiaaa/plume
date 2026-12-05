@@ -50,9 +50,7 @@ func (p *Plugin) buildCollapsedSpawnCard(c *ui.Context, pal theme.Palette, txt u
 			Tone:  action.ToneGhost,
 			Size:  action.SizeXS,
 			OnClick: func() {
-				p.uiMu.Lock()
 				draft.collapsed = false
-				p.uiMu.Unlock()
 				c.Invalidate()
 			},
 		})

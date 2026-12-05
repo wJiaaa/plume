@@ -130,6 +130,33 @@ func AttachmentKindColor(kind string, p Palette) ui.Color {
 	}
 }
 
+// ContextSegmentColor 返回上下文窗口各来源分段与缓存复用条的语义色（对齐 Electron theme.css 色谱，随 DarkMix 平滑适配明暗主题）。
+func ContextSegmentColor(key string, p Palette) ui.Color {
+	mix := func(lightHex, darkHex string) ui.Color {
+		return ui.Hex(lightHex).MixOklab(ui.Hex(darkHex), p.DarkMix)
+	}
+	switch key {
+	case "messages", "cacheReuse":
+		return mix("#2563eb", "#339cff")
+	case "tools":
+		return mix("#9333ea", "#b18cf5")
+	case "memoryFiles", "newInput":
+		return mix("#d97706", "#fbbf24")
+	case "skills":
+		return mix("#10b981", "#3ecf8e")
+	case "systemPrompt":
+		return mix("#4f46e5", "#818cf8")
+	case "subagents":
+		return mix("#0891b2", "#38c6f4")
+	case "plugins":
+		return mix("#e11d48", "#fb7185")
+	case "mcpTools":
+		return mix("#0d9488", "#2dd4bf")
+	default:
+		return p.Line
+	}
+}
+
 // AnimateToOrJump 在未启用减少动态效果时执行 el.AnimateTo(key, target, anim)；
 // 在 reduced 为 true 时调用 el.Jump(key, target) 立即到位，
 // 避免向 MyGo 传入 Duration==0 的 ui.Animation{} 反向退化为默认 500ms 弹簧。

@@ -1,8 +1,11 @@
-// entry.go 定义 projects 原子业务包的控制器视图壳与对外公开入口。
+// entry.go 定义 projects 原子业务包的控制器视图壳、最小 Host 契约与对外公开入口。
 package projects
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -11,40 +14,65 @@ import (
 	"plume/internal/core/workspace/project"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
-	"time"
 )
+
+// Host 定义侧栏项目分组与工作区条所需的最小跨大域回调契约。
+type Host struct {
+	Sessions *sidebarsess.Host
+
+	BuildSessionTreeNodes             func(c *ui.Context, keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette)
+	DisposeSessionView                func(view *state.SessionView)
+	InvalidateAutocompleteCaches      func()
+	NotifyPopoutWindows               func()
+	OpenFilesPanelFor                 func(c *ui.Context, cwd string, extra []string)
+	OpenGitPanel                      func(c *ui.Context)
+	OpenGitPanelFor                   func(c *ui.Context, cwd string)
+	OpenSession                       func(sessionID string)
+	ReloadSessions                    func()
+	ShowSession                       func(sessionID string)
+	SyncOpenPanelsWorkspace           func(force bool)
+	SyncSessionModelAndEffortOnSwitch func()
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
 
 type view struct {
 	*state.App
+	host *Host
 }
 
-func AddFolderToProject(a *state.App, projectID, dir string) {
-	(&view{App: a}).addFolderToProject(projectID, dir)
+func AddFolderToProject(a *state.App, h *Host, projectID, dir string) {
+	(&view{App: a, host: h.orEmpty()}).addFolderToProject(projectID, dir)
 }
 
-func AddProjectFromDialog(a *state.App) {
-	(&view{App: a}).addProjectFromDialog()
+func AddProjectFromDialog(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).addProjectFromDialog()
 }
 
-func AddProjectPath(a *state.App, dir string) *project.Project {
-	return (&view{App: a}).addProjectPath(dir)
+func AddProjectPath(a *state.App, h *Host, dir string) *project.Project {
+	return (&view{App: a, host: h.orEmpty()}).addProjectPath(dir)
 }
 
-func ArchiveProjectSessions(a *state.App, projectID string) {
-	(&view{App: a}).archiveProjectSessions(projectID)
+func ArchiveProjectSessions(a *state.App, h *Host, projectID string) {
+	(&view{App: a, host: h.orEmpty()}).archiveProjectSessions(projectID)
 }
 
-func BuildBranchMenuPopover(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildBranchMenuPopover(c, p)
+func BuildBranchMenuPopover(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildBranchMenuPopover(c, p)
 }
 
-func BuildComposerWorkspaceBar(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildComposerWorkspaceBarFor(c, p, a.RenderPane)
+func BuildComposerWorkspaceBar(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildComposerWorkspaceBarFor(c, p, a.Overlays.RenderPane)
 }
 
 // BuildComposerWorkspaceBarFor 为指定 ChatPane 渲染会话隔离的工作区项目与 Git 状态条。
-func BuildComposerWorkspaceBarFor(a *state.App, c *ui.Context, p theme.Palette, cp *state.ChatPane) {
-	(&view{App: a}).buildComposerWorkspaceBarFor(c, p, cp)
+func BuildComposerWorkspaceBarFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+	(&view{App: a, host: h.orEmpty()}).buildComposerWorkspaceBarFor(c, p, cp)
 }
 
 // GitStatusForCWD 按目标工作目录读取 WorkspaceCache 隔离的 Git 状态快照（不覆盖激活窗格状态）。
@@ -58,44 +86,40 @@ func EnsureWorkspaceGitStatusFor(a *state.App, cwd string) {
 }
 
 // EnsureWorkspaceConfigFor 按目标工作目录懒加载项目配置到 WorkspaceCache[cwd]，避免双分屏不同项目互相覆写。
-func EnsureWorkspaceConfigFor(a *state.App, cwd string) {
-	(&view{App: a}).ensureWorkspaceConfigFor(cwd)
+func EnsureWorkspaceConfigFor(a *state.App, h *Host, cwd string) {
+	(&view{App: a, host: h.orEmpty()}).ensureWorkspaceConfigFor(cwd)
 }
 
-func BuildProjectCreateDialog(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildProjectCreateDialog(c, p)
+func BuildProjectCreateDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectCreateDialog(c, p)
 }
 
-func BuildProjectFoldersDialog(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildProjectFoldersDialog(c, p)
+func BuildProjectFoldersDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectFoldersDialog(c, p)
 }
 
-func BuildProjectMenu(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildProjectMenu(c, p)
+func BuildProjectMenu(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectMenu(c, p)
 }
 
-func BuildProjectPickerPopover(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildProjectPickerPopover(c, p)
+func BuildProjectPickerPopover(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectPickerPopover(c, p)
 }
 
-func BuildProjectRemoveDialog(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildProjectRemoveDialog(c, p)
+func BuildProjectRemoveDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectRemoveDialog(c, p)
 }
 
 func BuildSidebarCarriedPill(a *state.App, c *ui.Context, p theme.Palette) {
 	(&view{App: a}).buildSidebarCarriedPill(c, p)
 }
 
-func BuildSidebarProjectGroup(a *state.App, c *ui.Context, keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary, nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette) {
-	(&view{App: a}).buildSidebarProjectGroup(c, keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, p)
+func BuildSidebarProjectGroup(a *state.App, h *Host, c *ui.Context, keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary, nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarProjectGroup(c, keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, p)
 }
 
-func CloseProjectWriter(a *state.App) {
-	(&view{App: a}).closeProjectWriter()
-}
-
-func CreateProject(a *state.App, name string, folders []string) *project.Project {
-	return (&view{App: a}).createProject(name, folders)
+func CreateProject(a *state.App, h *Host, name string, folders []string) *project.Project {
+	return (&view{App: a, host: h.orEmpty()}).createProject(name, folders)
 }
 
 func CurrentScope(a *state.App) workspace.Scope {
@@ -110,31 +134,31 @@ func MoveProject(a *state.App, from, to int) {
 	(&view{App: a}).moveProject(from, to)
 }
 
-func MoveSessionToProject(a *state.App, sessionID, projectID string) {
-	(&view{App: a}).moveSessionToProject(sessionID, projectID)
+func MoveSessionToProject(a *state.App, h *Host, sessionID, projectID string) {
+	(&view{App: a, host: h.orEmpty()}).moveSessionToProject(sessionID, projectID)
 }
 
-func NewChatInProject(a *state.App, projectID string) {
-	(&view{App: a}).newChatInProject(projectID)
+func NewChatInProject(a *state.App, h *Host, projectID string) {
+	(&view{App: a, host: h.orEmpty()}).newChatInProject(projectID)
 }
 
-func OnWorkspaceChanged(a *state.App) {
-	(&view{App: a}).onWorkspaceChanged()
+func OnWorkspaceChanged(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).onWorkspaceChanged()
 }
 
 // LoadBranchesFor 异步加载指定工作区目录的 Git 分支列表并缓存。
-func LoadBranchesFor(a *state.App, cwd string) {
-	(&view{App: a}).loadBranchesFor(cwd)
+func LoadBranchesFor(a *state.App, h *Host, cwd string) {
+	(&view{App: a, host: h.orEmpty()}).loadBranchesFor(cwd)
 }
 
 // SwitchGitBranch 将指定工作区切换到目标 Git 分支并刷新界面状态。
-func SwitchGitBranch(a *state.App, cwd, target string) {
-	(&view{App: a}).switchGitBranch(cwd, target)
+func SwitchGitBranch(a *state.App, h *Host, cwd, target string) {
+	(&view{App: a, host: h.orEmpty()}).switchGitBranch(cwd, target)
 }
 
 // CreateAndSwitchGitBranch 在指定工作区新建并切换到目标 Git 分支。
-func CreateAndSwitchGitBranch(a *state.App, cwd, target string) {
-	(&view{App: a}).createAndSwitchGitBranch(cwd, target)
+func CreateAndSwitchGitBranch(a *state.App, h *Host, cwd, target string) {
+	(&view{App: a, host: h.orEmpty()}).createAndSwitchGitBranch(cwd, target)
 }
 
 func OpenProjectCreateDialog(a *state.App) {
@@ -145,8 +169,8 @@ func RefreshGitStatusFor(a *state.App, cwd string, force bool) {
 	(&view{App: a}).refreshGitStatusFor(cwd, force)
 }
 
-func RefreshProjectConfigFor(a *state.App, cwd string) {
-	(&view{App: a}).refreshProjectConfigFor(cwd)
+func RefreshProjectConfigFor(a *state.App, h *Host, cwd string) {
+	(&view{App: a, host: h.orEmpty()}).refreshProjectConfigFor(cwd)
 }
 
 // EffectiveProjectConfigFor 返回指定工作区目录的有效项目级配置覆写快照。
@@ -154,16 +178,16 @@ func EffectiveProjectConfigFor(a *state.App, cwd string) project.ProjectConfig {
 	return (&view{App: a}).effectiveProjectConfigFor(cwd)
 }
 
-func RemoveProject(a *state.App, projectID string) {
-	(&view{App: a}).removeProject(projectID)
+func RemoveProject(a *state.App, h *Host, projectID string) {
+	(&view{App: a, host: h.orEmpty()}).removeProject(projectID)
 }
 
 func RenameProject(a *state.App, projectID, newName string) {
 	(&view{App: a}).renameProject(projectID, newName)
 }
 
-func ReorderProjectSession(a *state.App, projectID string, currentRootIDs []string, from, to int) {
-	(&view{App: a}).reorderProjectSession(projectID, currentRootIDs, from, to)
+func ReorderProjectSession(a *state.App, h *Host, projectID string, currentRootIDs []string, from, to int) {
+	(&view{App: a, host: h.orEmpty()}).reorderProjectSession(projectID, currentRootIDs, from, to)
 }
 
 func SaveProjects(a *state.App) {
@@ -174,8 +198,8 @@ func ScopeForSession(a *state.App, sessionID string) workspace.Scope {
 	return (&view{App: a}).scopeForSession(sessionID)
 }
 
-func SelectWorkspaceProject(a *state.App, projectID string) {
-	(&view{App: a}).selectWorkspaceProject(projectID)
+func SelectWorkspaceProject(a *state.App, h *Host, projectID string) {
+	(&view{App: a, host: h.orEmpty()}).selectWorkspaceProject(projectID)
 }
 
 func SetAllProjectsCollapsed(a *state.App, collapsed bool) {
@@ -184,10 +208,6 @@ func SetAllProjectsCollapsed(a *state.App, collapsed bool) {
 
 func SetGlobalProjectSortMode(a *state.App, mode string) {
 	(&view{App: a}).setGlobalProjectSortMode(mode)
-}
-
-func WriteProjectsInOrder(a *state.App) {
-	(&view{App: a}).writeProjectsInOrder()
 }
 
 // FormatGroupedInt 将非负整数按千分位格式化（委托给 internal/ui/atoms/display.FormatGroupedInt）。

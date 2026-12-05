@@ -20,12 +20,12 @@ import (
 
 // buildProjectFoldersDialog 画管理项目多源目录弹窗：设为主目录、移除额外目录、添加源目录。
 func (a *view) buildProjectFoldersDialog(c *ui.Context, p theme.Palette) {
-	if a.ProjectFoldersModal == "" {
+	if a.Workspace.ProjectFoldersModal == "" {
 		return
 	}
-	proj, _ := a.FindProject(a.ProjectFoldersModal)
+	proj, _ := a.FindProject(a.Workspace.ProjectFoldersModal)
 	if proj == nil {
-		a.ProjectFoldersModal = ""
+		a.Workspace.ProjectFoldersModal = ""
 		return
 	}
 	m := locales.In(c.Locale())
@@ -42,8 +42,8 @@ func (a *view) buildProjectFoldersDialog(c *ui.Context, p theme.Palette) {
 		MinWidth:    320,
 		EstHeight:   min(float32(420), float32(180+len(folders)*46)),
 		OnClose: func() {
-			a.ProjectFoldersModal = ""
-			a.ProjectEditName = ""
+			a.Workspace.ProjectFoldersModal = ""
+			a.Workspace.ProjectEditName = ""
 		},
 		Body: func() {
 			ui.Column(c).FillWidth().Padding(20, 20, 12, 20).Gap(8).Children(func() {
@@ -53,15 +53,15 @@ func (a *view) buildProjectFoldersDialog(c *ui.Context, p theme.Palette) {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					box, _ := form.TextField(c, p, form.TextFieldSpec{
 						InputKey:    "pedit-name-in",
-						Value:       &a.ProjectEditName,
-						Handle:      &a.ProjectEditInput,
+						Value:       &a.Workspace.ProjectEditName,
+						Handle:      &a.Workspace.ProjectEditInput,
 						Label:       m.ProjectEditNameLabel(),
 						Placeholder: m.ProjectEditNameLabel(),
 						Height:      30,
 						FontSize:    13,
 						OnTextKey: func(k ui.TextKey) bool {
 							if k.Mods == 0 && k.Key == ui.KeyEnter {
-								a.renameProject(projID, a.ProjectEditName)
+								a.renameProject(projID, a.Workspace.ProjectEditName)
 								return true
 							}
 							return false
@@ -69,7 +69,7 @@ func (a *view) buildProjectFoldersDialog(c *ui.Context, p theme.Palette) {
 					})
 					box.Grow(1).MinWidth(0)
 					kit.DialogActionButton(c, "pedit-save-name", m.ProjectEditSave(), kit.DialogToneSecondary, false, p, func() {
-						a.renameProject(projID, a.ProjectEditName)
+						a.renameProject(projID, a.Workspace.ProjectEditName)
 					})
 				})
 			})
@@ -123,9 +123,9 @@ func (a *view) buildProjectFoldersDialog(c *ui.Context, p theme.Palette) {
 				})
 				ui.Spacer(c)
 				kit.DialogActionButton(c, "pfolders-done", m.CommonDone(), kit.DialogTonePrimary, false, p, func() {
-					a.renameProject(projID, a.ProjectEditName)
-					a.ProjectFoldersModal = ""
-					a.ProjectEditName = ""
+					a.renameProject(projID, a.Workspace.ProjectEditName)
+					a.Workspace.ProjectFoldersModal = ""
+					a.Workspace.ProjectEditName = ""
 				})
 			})
 		},
@@ -134,7 +134,7 @@ func (a *view) buildProjectFoldersDialog(c *ui.Context, p theme.Palette) {
 
 // buildProjectRemoveDialog 画移除项目确认框（仅从 Plume 列表移除，不删本地磁盘文件）。
 func (a *view) buildProjectRemoveDialog(c *ui.Context, p theme.Palette) {
-	st := a.ProjectRemoveConfirm
+	st := a.Workspace.ProjectRemoveConfirm
 	if st == nil {
 		return
 	}
@@ -152,9 +152,9 @@ func (a *view) buildProjectRemoveDialog(c *ui.Context, p theme.Palette) {
 		ConfirmKey:   "premove-confirm",
 		ConfirmLabel: m.CommonRemove(),
 		ConfirmTone:  kit.DialogToneDanger,
-		OnCancel:     func() { a.ProjectRemoveConfirm = nil },
+		OnCancel:     func() { a.Workspace.ProjectRemoveConfirm = nil },
 		OnConfirm: func() {
-			a.ProjectRemoveConfirm = nil
+			a.Workspace.ProjectRemoveConfirm = nil
 			a.removeProject(pid)
 		},
 	})
@@ -164,18 +164,18 @@ func (a *view) buildProjectRemoveDialog(c *ui.Context, p theme.Palette) {
 func (a *view) openProjectCreateDialog() {
 	a.CloseTransientPopovers()
 	state := &state.ProjectCreateState{}
-	a.ProjectCreate = state
+	a.Workspace.ProjectCreate = state
 	state.NameInput.Focus()
 }
 
 // pickProjectCreateFolder 调系统目录选择框，把选中的目录追加进草稿（已在列表里的不重复加）。
 func (a *view) pickProjectCreateFolder() {
-	dlg := a.OpenDirDialog
+	dlg := a.Host.OpenDirDialog
 	if dlg == nil {
 		return
 	}
-	state := a.ProjectCreate
-	update := a.Update
+	state := a.Workspace.ProjectCreate
+	update := a.RT.Dispatch
 	go func() {
 		paths, err := dlg(mygo.OpenDialogOptions{
 			Title:     locales.ProjectCreateAddFolderTitle(),
@@ -187,7 +187,7 @@ func (a *view) pickProjectCreateFolder() {
 		picked := filepath.Clean(paths[0])
 		update(func() {
 			// 选择框开着时对话框可能已经关了或换了一份草稿。
-			if a.ProjectCreate != state || slices.Contains(state.Folders, picked) {
+			if a.Workspace.ProjectCreate != state || slices.Contains(state.Folders, picked) {
 				return
 			}
 			state.Folders = append(state.Folders, picked)
@@ -196,26 +196,26 @@ func (a *view) pickProjectCreateFolder() {
 }
 
 func (a *view) submitProjectCreate() {
-	state := a.ProjectCreate
+	state := a.Workspace.ProjectCreate
 	if state == nil || len(state.Folders) == 0 {
 		return
 	}
 	if a.createProject(state.Name, state.Folders) != nil {
-		a.ProjectCreate = nil
+		a.Workspace.ProjectCreate = nil
 	}
 }
 
 // buildProjectCreateDialog 画对齐旧 Plume ProjectDialog.tsx（新建模式）的 520px 对话框：
 // 名称字段、「源文件夹」卡片（每行文件夹名，悬停给完整路径；第一个是主文件夹，其余悬停出「设为主文件夹」），底部取消与创建。
 func (a *view) buildProjectCreateDialog(c *ui.Context, p theme.Palette) {
-	state := a.ProjectCreate
+	state := a.Workspace.ProjectCreate
 	if state == nil {
 		return
 	}
 	m := locales.In(c.Locale())
 	_, winH := c.Size()
 	reduced := a.ReduceMotion(c)
-	closeDialog := func() { a.ProjectCreate = nil }
+	closeDialog := func() { a.Workspace.ProjectCreate = nil }
 
 	kit.ModalDialog(c, p, kit.ModalDialogSpec{
 		BackdropKey: "pcreate-backdrop",

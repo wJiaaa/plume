@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -98,13 +99,13 @@ func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 	h.app.CurrentID = sA.ID
 
 	// 加载激活会话 A 的项目配置，使 Bus.EffectivePermission() 返回 (ask, tightened=true)。
-	sidebarproj.RefreshProjectConfigFor(&h.app.App, projA)
-	h.applyUntil("加载项目 A 配置", func() bool { return h.app.ProjectCfgLoaded && h.app.ProjectCfgCWD == projA })
-	if mode, tight, _ := h.app.Bus.EffectivePermission(); mode != agent.PermissionAsk || !tight {
+	sidebarproj.RefreshProjectConfigFor(&h.app.App, &h.app.sidebar.projects, projA)
+	h.applyUntil("加载项目 A 配置", func() bool { return h.app.Workspace.ProjectCfgLoaded && h.app.Workspace.ProjectCfgCWD == projA })
+	if mode, tight, _ := sidebarproj.EffectivePermission(&h.app.App); mode != agent.PermissionAsk || !tight {
 		t.Fatalf("前置条件：激活会话 A 应为收紧态 ask，got mode=%q tight=%v", mode, tight)
 	}
-	if modeB, tightB, _ := h.app.Bus.EffectivePermissionFor(projB); modeB != agent.PermissionAuto || tightB {
-		t.Fatalf("Bus.EffectivePermissionFor(projB) 应返回未收紧的 auto，got mode=%q tight=%v", modeB, tightB)
+	if modeB, tightB, _ := h.app.turns.EffectivePermissionFor(projB); modeB != agent.PermissionAuto || tightB {
+		t.Fatalf("EffectivePermissionFor(projB) 应返回未收紧的 auto，got mode=%q tight=%v", modeB, tightB)
 	}
 
 	// 在后台会话 B 跑一轮 write 工具：必须按项目 B 的 auto 权限免审批直接写入成功，不受激活会话 A 的 ask 收紧污染。
@@ -119,12 +120,12 @@ func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 	if !ok {
 		t.Fatal("需要可用测试模型")
 	}
-	h.app.startTurn(h.app.Views[sB.ID], "写文件 B", nil, false, mdl)
+	h.app.turns.StartTurn(h.app.Views[sB.ID], "写文件 B", nil, false, mdl)
 	h.applyUntil("后台会话 B 免审批完成写入", func() bool {
 		return h.app.Views[sB.ID].Cancel == nil && len(h.app.Views[sB.ID].Messages) >= 2 && h.app.Views[sB.ID].Messages[len(h.app.Views[sB.ID].Messages)-1].Done
 	})
-	if len(h.app.Approvals) != 0 {
-		t.Fatalf("项目 B 为 auto 权限时不应触发审批卡（疑似误读了激活会话 A 的 ask 收紧）：approvals=%+v", h.app.Approvals)
+	if len(h.app.Overlays.Approvals) != 0 {
+		t.Fatalf("项目 B 为 auto 权限时不应触发审批卡（疑似误读了激活会话 A 的 ask 收紧）：approvals=%+v", h.app.Overlays.Approvals)
 	}
 	got, err := os.ReadFile(filepath.Join(projB, "b_out.txt"))
 	if err != nil || string(got) != "written-by-b" {
@@ -163,7 +164,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 
 	turnhost.SetSessionPlanMode(&h.app.App, sB.ID, true)
 	turnhost.SetSessionPlanMode(&h.app.App, sLocked.ID, true)
-	h.app.TurnWG.Wait()
+	h.app.RT.WaitTurns()
 
 	// 1. 后台会话 B 提交计划，用户选择「接受并开启自动批准」(EnableAuto=true)。
 	planInput, _ := json.Marshal(map[string]string{
@@ -174,10 +175,10 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		return &scriptedToolModel{toolName: "submit_plan", input: planInput, finalTxt: "计划已批"}
 	}
 	mdl, _ := h.app.ActiveModel()
-	h.app.startTurn(h.app.Views[sB.ID], "先出计划", nil, false, mdl)
+	h.app.turns.StartTurn(h.app.Views[sB.ID], "先出计划", nil, false, mdl)
 	var planReqID string
 	h.applyUntil("等待会话 B 计划审批卡入队", func() bool {
-		for _, pa := range h.app.Approvals {
+		for _, pa := range h.app.Overlays.Approvals {
 			if pa.Req.SessionID == sB.ID && pa.Kind == statewf.RequestKindPlan {
 				planReqID = pa.Req.ID
 				return true
@@ -208,7 +209,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 			finalTxt: "写入完成",
 		}
 	}
-	h.app.startTurn(h.app.Views[sB.ID], "按计划写入", nil, false, mdl)
+	h.app.turns.StartTurn(h.app.Views[sB.ID], "按计划写入", nil, false, mdl)
 	h.applyUntil("会话 B 后续回合按会话级 auto 免审批写入", func() bool {
 		return h.app.Views[sB.ID].Cancel == nil && len(h.app.Views[sB.ID].Messages) >= 4
 	})
@@ -216,10 +217,10 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		t.Fatalf("会话 B 后续回合应按会话级 auto 写入成功：%v", err)
 	}
 
-	h.app.startTurn(h.app.Views[sA.ID], "会话 A 尝试写入", nil, false, mdl)
+	h.app.turns.StartTurn(h.app.Views[sA.ID], "会话 A 尝试写入", nil, false, mdl)
 	var approvalA string
 	h.applyUntil("激活会话 A 仍应保持 ask 并弹出审批卡", func() bool {
-		for _, pa := range h.app.Approvals {
+		for _, pa := range h.app.Overlays.Approvals {
 			if pa.Req.SessionID == sA.ID {
 				approvalA = pa.Req.ID
 				return true
@@ -227,17 +228,17 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		}
 		return false
 	})
-	h.app.resolveApproval(approvalA, agent.DecisionDeny)
+	chattools.ResolveApproval(&h.app.App, approvalA, agent.DecisionDeny)
 	h.applyUntil("等待会话 A 回合结束", func() bool { return h.app.Views[sA.ID].Cancel == nil })
 
 	// 3. 项目配置显式锁定 permissionMode=ask 的会话 sLocked：即使 EnableAuto=true 也不得获得 auto 覆写。
 	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
 		return &scriptedToolModel{toolName: "submit_plan", input: planInput, finalTxt: "锁定项目已批"}
 	}
-	h.app.startTurn(h.app.Views[sLocked.ID], "锁定项目计划", nil, false, mdl)
+	h.app.turns.StartTurn(h.app.Views[sLocked.ID], "锁定项目计划", nil, false, mdl)
 	var lockedReqID string
 	h.applyUntil("等待锁定项目计划审批卡", func() bool {
-		for _, pa := range h.app.Approvals {
+		for _, pa := range h.app.Overlays.Approvals {
 			if pa.Req.SessionID == sLocked.ID && pa.Kind == statewf.RequestKindPlan {
 				lockedReqID = pa.Req.ID
 				return true
@@ -252,7 +253,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	}
 
 	// 4. 销毁会话 B 后应回收会话级权限覆写。
-	h.app.disposeSessionView(h.app.Views[sB.ID])
+	h.app.sessions.DisposeSessionView(h.app.Views[sB.ID])
 	if _, ok := sessionops.SessionPermissionOverride(&h.app.App, sB.ID); ok {
 		t.Fatal("disposeSessionView 后应清理会话级权限覆写")
 	}
@@ -284,7 +285,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID, Messages: []*state.ChatMessage{msgA}}
 	h.app.Views[sB.ID] = &state.SessionView{Id: sB.ID, Messages: []*state.ChatMessage{msgB, replyB}}
 	h.app.CurrentID = sA.ID
-	h.app.Input = "A 的活跃草稿"
+	h.app.Composer.Input = "A 的活跃草稿"
 
 	// 1. 非激活会话 sB 行内编辑与提交使用 sB 自己的模型（company/b），不污染 sA。
 	var usedModelID string
@@ -295,7 +296,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 		mu.Unlock()
 		return &scriptedToolModel{toolName: "", finalTxt: "重发完成"}
 	}
-	h.app.Bus.BeginInlineEditFor(nil, sB.ID, msgB)
+	h.app.chat.transcript.BeginInlineEditFor(nil, sB.ID, msgB)
 	if !msgB.InlineEditing || msgA.InlineEditing {
 		t.Fatalf("BeginInlineEditFor 应仅开启 sB 消息编辑态：msgB=%v msgA=%v", msgB.InlineEditing, msgA.InlineEditing)
 	}
@@ -306,7 +307,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 		mu.Unlock()
 		return compactStubModel{}
 	}
-	h.app.Bus.SubmitInlineEditFor(sB.ID, msgB)
+	h.app.chat.transcript.SubmitInlineEditFor(sB.ID, msgB)
 	h.applyUntil("等待 sB 编辑重发完成", func() bool {
 		v := h.app.Views[sB.ID]
 		return !v.Truncating && v.Cancel == nil && len(v.Messages) >= 2 && strings.Contains(v.Messages[0].Text, "B 的编辑问题")
@@ -319,11 +320,11 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	}
 
 	// 2. 对非激活会话 sB 的排队项调用 editQueueItem：恢复到 sB 的 Drafts，绝不覆写 sA 输入框。
-	h.app.enqueueToView(h.app.Views[sB.ID], "B 的排队内容", nil)
+	h.app.turns.EnqueueToView(h.app.Views[sB.ID], "B 的排队内容", nil)
 	qid := h.app.Views[sB.ID].Queue[0].ID
-	h.app.editQueueItem(nil, h.app.Views[sB.ID], qid)
-	if h.app.Input != "A 的活跃草稿" || h.app.PendingDraftSet {
-		t.Fatalf("编辑非激活会话 sB 排队项不得污染 sA 输入框：input=%q pendingSet=%v", h.app.Input, h.app.PendingDraftSet)
+	h.app.turns.EditQueueItem(nil, h.app.Views[sB.ID], qid)
+	if h.app.Composer.Input != "A 的活跃草稿" || h.app.Composer.PendingDraftSet {
+		t.Fatalf("编辑非激活会话 sB 排队项不得污染 sA 输入框：input=%q pendingSet=%v", h.app.Composer.Input, h.app.Composer.PendingDraftSet)
 	}
 	if h.app.Drafts[sB.ID].Text != "B 的排队内容" {
 		t.Fatalf("编辑 sB 排队项应写入 sB 专属草稿：got=%+v", h.app.Drafts[sB.ID])
@@ -333,7 +334,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	mu.Lock()
 	usedModelID = ""
 	mu.Unlock()
-	h.app.Bus.RetryLastTurnFor(sB.ID)
+	h.app.desktop.overlays.RetryLastTurnFor(sB.ID)
 	h.applyUntil("等待 sB RetryLastTurnFor 完成", func() bool {
 		v := h.app.Views[sB.ID]
 		return !v.Truncating && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[len(v.Messages)-1].Done
@@ -347,12 +348,12 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 
 	// 4. 对非激活会话 sB 快捷撤回最后一条消息：恢复草稿至 sB，不污染 sA 输入框与消息。
 	lastUserB := h.app.Views[sB.ID].Messages[0]
-	h.app.Bus.RequestRevertMessageFor(nil, sB.ID, lastUserB, true)
+	h.app.chat.transcript.RequestRevertMessageFor(nil, sB.ID, lastUserB, true)
 	h.applyUntil("等待 sB 撤回写库完成", func() bool {
 		return !h.app.Views[sB.ID].Truncating && len(h.app.Views[sB.ID].Messages) == 0
 	})
-	if h.app.Input != "A 的活跃草稿" || h.app.PendingDraftSet {
-		t.Fatalf("撤回非激活会话 sB 不得污染 sA 输入框：input=%q pendingSet=%v", h.app.Input, h.app.PendingDraftSet)
+	if h.app.Composer.Input != "A 的活跃草稿" || h.app.Composer.PendingDraftSet {
+		t.Fatalf("撤回非激活会话 sB 不得污染 sA 输入框：input=%q pendingSet=%v", h.app.Composer.Input, h.app.Composer.PendingDraftSet)
 	}
 	if h.app.Drafts[sB.ID].Text != "B 的编辑问题" {
 		t.Fatalf("撤回 sB 后草稿应恢复到 sB 专属 Drafts：got=%+v", h.app.Drafts[sB.ID])
@@ -369,9 +370,9 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 		{Id: 29, Seq: 0, Mine: true, Text: "B 分叉源问题", Done: true},
 		forkReplyB,
 	}
-	h.app.Bus.ForkAtMessageFor(sB.ID, forkReplyB)
+	h.app.chat.transcript.ForkAtMessageFor(sB.ID, forkReplyB)
 	h.applyUntil("等待 sB 分叉完成", func() bool {
-		return !h.app.ForkingSession && h.app.CurrentID != sA.ID
+		return !h.app.Overlays.ForkingSession && h.app.CurrentID != sA.ID
 	})
 	forkedID := h.app.CurrentID
 	forkedMsgs, err := h.store.Messages(ctx, forkedID)
@@ -409,17 +410,17 @@ func TestExecuteCompactForNonActiveSessionIgnoresActiveAttachments(t *testing.T)
 	}
 	h.app.Sessions = []session.Summary{sA, sB}
 	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID}
-	h.app.openSession(sB.ID)
+	h.app.sessions.OpenSession(sB.ID)
 	h.applyUntil("加载 sB 消息", func() bool {
 		v := h.app.Views[sB.ID]
 		return v != nil && !v.Loading && len(v.Messages) == 8
 	})
 	// 切回 sA 并在 sA 挂入附件与引用；对非激活 sB 触发 ExecuteCompactForSession 绝不应因 sA 附件被拒。
 	h.app.CurrentID = sA.ID
-	h.app.Attachments = []state.PendingAttachment{{Id: "att-a", Name: "a.txt"}}
-	h.app.Quotes = []state.DraftQuote{{Id: "q-a", Text: "quote A"}}
+	h.app.Composer.Attachments = []state.PendingAttachment{{Id: "att-a", Name: "a.txt"}}
+	h.app.Composer.Quotes = []state.DraftQuote{{Id: "q-a", Text: "quote A"}}
 	cleared := false
-	h.app.Bus.ExecuteCompactForSession(sB.ID, "后台压缩", func() { cleared = true }, nil)
+	h.app.turns.ExecuteCompactForSession(sB.ID, "后台压缩", func() { cleared = true }, nil)
 	if !cleared {
 		t.Fatal("非激活会话 sB 自身无附件时，ExecuteCompactForSession 不应因激活会话 sA 的附件被拒")
 	}

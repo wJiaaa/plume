@@ -15,24 +15,24 @@ import (
 )
 
 func (a *view) personalizationState() *persview.State {
-	return persview.StateFor(&a.SettingsPersonalization)
+	return persview.StateFor(&a.Settings.SettingsPersonalization)
 }
 
 func (a *view) deactivatePersonalizationSettings() {
-	a.SettingsPersonalizationActive = false
+	a.Settings.SettingsPersonalizationActive = false
 	a.personalizationState().ResetOverlays()
 }
 
 func (a *view) ensurePromptPresetStore() *prompt.PresetStore {
-	if a.AgentRuntime.PromptPresets != nil {
-		return a.AgentRuntime.PromptPresets
+	if a.RT != nil && a.RT.PromptPresets != nil {
+		return a.RT.PromptPresets
 	}
-	trashFn := a.TrashPathFn
+	trashFn := a.Host.TrashPathFn
 	if trashFn == nil {
 		trashFn = mygo.Shell.TrashItem
 	}
-	a.AgentRuntime.PromptPresets = prompt.NewPresetStore(a.DataDir, trashFn)
-	return a.AgentRuntime.PromptPresets
+	a.RT.PromptPresets = prompt.NewPresetStore(a.DataDir, trashFn)
+	return a.RT.PromptPresets
 }
 
 func (a *view) personalizationHost(c *ui.Context, m locales.Messages) persview.Host {
@@ -54,7 +54,7 @@ func (a *view) personalizationHost(c *ui.Context, m locales.Messages) persview.H
 			}
 			a.Prefs.Personalization.CustomInstructions = text
 			a.SavePreferences()
-			a.ProjectLayers.Loaded = false
+			a.Settings.ProjectLayers.Loaded = false
 			return nil
 		},
 		SelectTone: func(tone prompt.Tone) {
@@ -63,7 +63,7 @@ func (a *view) personalizationHost(c *ui.Context, m locales.Messages) persview.H
 			}
 			a.Prefs.Personalization.Tone = string(prompt.NormalizeTone(string(tone)))
 			a.SavePreferences()
-			a.ProjectLayers.Loaded = false
+			a.Settings.ProjectLayers.Loaded = false
 		},
 		SelectPreset: func(id string) error {
 			if store == nil {
@@ -95,8 +95,8 @@ func (a *view) personalizationHost(c *ui.Context, m locales.Messages) persview.H
 func (a *view) buildPersonalizationSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
 	st := a.personalizationState()
 	host := a.personalizationHost(c, m)
-	if a.SettingsOpen && a.SettingsSection == state.SecPersonalization && !a.SettingsPersonalizationActive {
-		a.SettingsPersonalizationActive = true
+	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPersonalization && !a.Settings.SettingsPersonalizationActive {
+		a.Settings.SettingsPersonalizationActive = true
 		st.InstructionsLoaded = false
 		st.PresetsLoaded = false
 	}
@@ -105,7 +105,7 @@ func (a *view) buildPersonalizationSettingsPage(c *ui.Context, p theme.Palette, 
 
 func (a *view) buildPersonalizationSettingsOverlays(c *ui.Context, p theme.Palette) {
 	st := a.personalizationState()
-	if !a.SettingsOpen || a.SettingsSection != state.SecPersonalization || !st.HasChildOverlay() {
+	if !a.Settings.SettingsOpen || a.Settings.SettingsSection != state.SecPersonalization || !st.HasChildOverlay() {
 		return
 	}
 	m := locales.In(c.Locale())

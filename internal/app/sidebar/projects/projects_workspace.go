@@ -17,11 +17,11 @@ import (
 
 // addFolderToProjectFromDialog 给已有项目追加一个额外源目录。
 func (a *view) addFolderToProjectFromDialog(projectID string) {
-	dlg := a.OpenDirDialog
+	dlg := a.Host.OpenDirDialog
 	if dlg == nil {
 		return
 	}
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		paths, err := dlg(mygo.OpenDialogOptions{
 			Title:     locales.ProjectAddFolderDialogTitle(),
@@ -45,7 +45,7 @@ func (a *view) addFolderToProject(projectID, dir string) {
 		return
 	}
 	a.saveProjects()
-	a.Bus.SyncOpenPanelsWorkspace(true)
+	a.host.SyncOpenPanelsWorkspace(true)
 	a.PushToast(ui.Toast{Title: locales.ProjectFolderAddedToast(p.Name), Type: "success"})
 }
 
@@ -99,8 +99,8 @@ func (a *view) removeProject(projectID string) {
 		a.Prefs.SelectedProjectID = ""
 		a.SavePreferences()
 	}
-	if a.ProjectFoldersModal == projectID {
-		a.ProjectFoldersModal = ""
+	if a.Workspace.ProjectFoldersModal == projectID {
+		a.Workspace.ProjectFoldersModal = ""
 	}
 	a.saveProjects()
 	a.onWorkspaceChanged()
@@ -118,7 +118,7 @@ func (a *view) newChatInProject(projectID string) {
 		a.Prefs.SelectedProjectID = projectID
 		a.SavePreferences()
 	}
-	a.Bus.OpenSession("")
+	a.host.OpenSession("")
 	a.onWorkspaceChanged()
 }
 
@@ -130,15 +130,15 @@ func (a *view) selectWorkspaceProject(projectID string) {
 		a.SavePreferences()
 	}
 	if a.CurrentID != "" {
-		a.Bus.DisposeSessionView(a.Draft)
+		a.host.DisposeSessionView(a.Draft)
 		a.Draft = nil
-		a.Bus.OpenSession("")
+		a.host.OpenSession("")
 		return
 	}
 	if a.Draft != nil {
-		a.Bus.DisposeSessionView(a.Draft)
+		a.host.DisposeSessionView(a.Draft)
 		a.Draft = nil
-		a.Bus.ShowSession("")
+		a.host.ShowSession("")
 	}
 	a.onWorkspaceChanged()
 }
@@ -167,16 +167,16 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 	if a.CurrentID == sessionID {
 		a.onWorkspaceChanged()
 	}
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		return
 	}
-	store, update := a.Store, a.Update
+	store, update := a.RT.Store, a.RT.Dispatch
 	go func() {
 		updated, err := store.MoveToProject(context.Background(), sessionID, projectID, cwd)
 		update(func() {
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.ProjectMoveSessionFailedToast(err.Error()), Type: "error"})
-				a.Bus.ReloadSessions()
+				a.host.ReloadSessions()
 				return
 			}
 			sessions.ReplaceSessionSummary(a.App, updated)
@@ -188,7 +188,7 @@ func (a *view) archiveProjectSessionsSilent(projectID string) int {
 	count := 0
 	for _, s := range a.Sessions {
 		if !s.Archived && s.ProjectID == projectID {
-			sessions.SetSessionArchived(a.App, s.ID, true)
+			sessions.SetSessionArchived(a.App, a.host.Sessions, s.ID, true)
 			count++
 		}
 	}
@@ -210,15 +210,17 @@ func (a *view) archiveProjectSessions(projectID string) {
 // onWorkspaceChanged 在切换会话、切换项目或改项目目录后触发：刷新 Git 状态、项目配置和打开的文件/Git 面板。
 func (a *view) onWorkspaceChanged() {
 	cwd := a.CurrentSessionCWD()
-	if cwd != a.GitStatusPath {
-		a.BranchMenuOpen = false
-		a.BranchSwitching = false
+	if cwd != a.Workspace.GitStatusPath {
+		a.Workspace.BranchMenuOpen = false
+		a.Workspace.BranchSwitching = false
 	}
-	a.EnvCard.ResetForSession(a.CurrentID, cwd)
-	a.Bus.InvalidateAutocompleteCaches()
-	a.Md.ClearImages()
-	a.BubbleMD.ClearImages()
-	a.ThinkingMD.ClearImages()
+	a.Overlays.EnvCard.ResetForSession(a.CurrentID, cwd)
+	if a.host.InvalidateAutocompleteCaches != nil {
+		a.host.InvalidateAutocompleteCaches()
+	}
+	a.Composer.Md.ClearImages()
+	a.Composer.BubbleMD.ClearImages()
+	a.Composer.ThinkingMD.ClearImages()
 	for _, cp := range a.VisiblePanes() {
 		cp.Composer.Md.ClearImages()
 		cp.Composer.BubbleMD.ClearImages()
@@ -226,43 +228,45 @@ func (a *view) onWorkspaceChanged() {
 	}
 	a.refreshGitStatusFor(cwd, false)
 	a.refreshProjectConfigFor(cwd)
-	a.Bus.SyncOpenPanelsWorkspace(false)
+	if a.host.SyncOpenPanelsWorkspace != nil {
+		a.host.SyncOpenPanelsWorkspace(false)
+	}
 }
 
 func (a *view) refreshGitStatusFor(cwd string, force bool) {
 	if cwd == "" {
-		a.GitStatusPath = ""
-		a.GitStatus = nil
-		a.GitStatusBusy = false
-		a.GitStatusGen++
+		a.Workspace.GitStatusPath = ""
+		a.Workspace.GitStatus = nil
+		a.Workspace.GitStatusBusy = false
+		a.Workspace.GitStatusGen++
 		return
 	}
-	if !force && a.GitStatusPath == cwd && (a.GitStatus != nil || a.GitStatusBusy) {
+	if !force && a.Workspace.GitStatusPath == cwd && (a.Workspace.GitStatus != nil || a.Workspace.GitStatusBusy) {
 		return
 	}
-	samePath := a.GitStatusPath == cwd
-	a.GitStatusPath = cwd
+	samePath := a.Workspace.GitStatusPath == cwd
+	a.Workspace.GitStatusPath = cwd
 	if !samePath {
 		// 切回已查过的目录时先用最近一次快照顶上，后台静默刷新，避免分支与改动行数晚一帧弹出。
-		if cached, ok := a.GitStatusCache[cwd]; ok {
+		if cached, ok := a.Workspace.GitStatusCache[cwd]; ok {
 			cp := cached
-			a.GitStatus = &cp
+			a.Workspace.GitStatus = &cp
 		} else {
-			a.GitStatus = nil
+			a.Workspace.GitStatus = nil
 		}
 	}
-	a.GitStatusBusy = true
-	a.GitStatusGen++
-	gen := a.GitStatusGen
-	update := a.Update
+	a.Workspace.GitStatusBusy = true
+	a.Workspace.GitStatusGen++
+	gen := a.Workspace.GitStatusGen
+	update := a.RT.Dispatch
 	go func() {
 		st, err := gitutil.Inspect(context.Background(), cwd)
 		update(func() {
 			if err == nil {
-				if a.GitStatusCache == nil {
-					a.GitStatusCache = map[string]gitutil.Status{}
+				if a.Workspace.GitStatusCache == nil {
+					a.Workspace.GitStatusCache = map[string]gitutil.Status{}
 				}
-				a.GitStatusCache[cwd] = st
+				a.Workspace.GitStatusCache[cwd] = st
 				if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
 					e.GitStatus = st
 					e.HasGit = true
@@ -273,59 +277,59 @@ func (a *view) refreshGitStatusFor(cwd string, force bool) {
 					e.HasGit = true
 				}
 			}
-			if a.GitStatusGen != gen || a.GitStatusPath != cwd {
+			if a.Workspace.GitStatusGen != gen || a.Workspace.GitStatusPath != cwd {
 				return
 			}
-			a.GitStatusBusy = false
+			a.Workspace.GitStatusBusy = false
 			if err != nil {
-				delete(a.GitStatusCache, cwd)
+				delete(a.Workspace.GitStatusCache, cwd)
 				if st.ErrReason != "" {
 					cp := st
-					a.GitStatus = &cp
+					a.Workspace.GitStatus = &cp
 					return
 				}
 				if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
 					e.HasGit = false
 				}
-				a.GitStatus = nil
+				a.Workspace.GitStatus = nil
 				return
 			}
 			cp := st
-			a.GitStatus = &cp
+			a.Workspace.GitStatus = &cp
 		})
 	}()
 }
 
 func (a *view) refreshProjectConfigFor(cwd string) {
 	if cwd == "" {
-		a.ProjectCfgCWD = ""
-		a.ProjectCfgLoaded = false
-		a.ProjectCfg = project.ProjectConfig{}
-		a.ProjectCfgGen++
+		a.Workspace.ProjectCfgCWD = ""
+		a.Workspace.ProjectCfgLoaded = false
+		a.Workspace.ProjectCfg = project.ProjectConfig{}
+		a.Workspace.ProjectCfgGen++
 		return
 	}
 	// 入口即标记目标目录并清加载标志，避免后台读盘完成前每帧重复派发刷新。
-	a.ProjectCfgCWD = cwd
-	a.ProjectCfgLoaded = false
+	a.Workspace.ProjectCfgCWD = cwd
+	a.Workspace.ProjectCfgLoaded = false
 	snap := a.GlobalProjectSnapshot()
 	snapSig := snap.Signature()
-	a.ProjectCfgGen++
-	gen := a.ProjectCfgGen
-	update := a.Update
+	a.Workspace.ProjectCfgGen++
+	gen := a.Workspace.ProjectCfgGen
+	update := a.RT.DispatchFn()
 	applyCfg := func(cfg project.ProjectConfig) {
-		if a.ProjectCfgGen != gen || a.ProjectCfgCWD != cwd {
+		if a.Workspace.ProjectCfgGen != gen || a.Workspace.ProjectCfgCWD != cwd {
 			return
 		}
-		a.ProjectCfgLoaded = true
-		a.ProjectCfg = cfg
+		a.Workspace.ProjectCfgLoaded = true
+		a.Workspace.ProjectCfg = cfg
 		if e := a.WorkspaceCacheEntryFor(cwd); e != nil {
 			e.ProjectCfg = cfg
 			e.HasCfg = true
 			e.CfgSnapSig = snapSig
 		}
 		a.emitProjectConfigNoticeIfChanged(cwd, cfg)
-		if a.Bus.SyncSessionModelAndEffortOnSwitch != nil {
-			a.Bus.SyncSessionModelAndEffortOnSwitch()
+		if a.host.SyncSessionModelAndEffortOnSwitch != nil {
+			a.host.SyncSessionModelAndEffortOnSwitch()
 		}
 	}
 	if update == nil {
@@ -382,9 +386,9 @@ func (a *view) effectiveProjectConfigFor(cwd string) project.ProjectConfig {
 		e.HasCfg = true
 		e.CfgSnapSig = snapSig
 	}
-	if a.ProjectCfgCWD == cwd {
-		a.ProjectCfg = cfg
-		a.ProjectCfgLoaded = true
+	if a.Workspace.ProjectCfgCWD == cwd {
+		a.Workspace.ProjectCfg = cfg
+		a.Workspace.ProjectCfgLoaded = true
 	}
 	return cfg
 }

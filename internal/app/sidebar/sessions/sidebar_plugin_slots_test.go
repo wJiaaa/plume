@@ -98,22 +98,20 @@ func TestSidebarGroupsShowsSecondaryAndStageVisibleEmptySession(t *testing.T) {
 		},
 		CurrentID:   "s-main",
 		SessionList: NewSessionListState(),
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT:          &state.Runtime{Plugins: reg},
 	}
-	a.Bus.HasPendingApprovalForSession = func(string) bool { return false }
+	h := &Host{HasPendingApprovalForSession: func(string) bool { return false }}
 
 	// 未在任何窗格或舞台打开时，两个空壳新会话均被隐藏。
-	g0 := SidebarGroups(a)
+	g0 := SidebarGroups(a, h)
 	if len(g0.Loose) != 1 || g0.Loose[0].ID != "s-main" {
 		t.Fatalf("未打开空壳会话时应仅展示 s-main，实际 %+v", g0.Loose)
 	}
 
 	// 在副屏 Panes 打开空壳会话后，缓存签名应立即失效并显示该会话。
 	a.EnsurePanes()
-	a.Panes.OpenSecondary("s-empty-pane")
-	g1 := SidebarGroups(a)
+	a.Composer.Panes.OpenSecondary("s-empty-pane")
+	g1 := SidebarGroups(a, h)
 	if len(g1.Loose) != 2 {
 		t.Fatalf("副屏打开新会话后侧栏应立即展示它，实际 %+v", g1.Loose)
 	}
@@ -121,7 +119,7 @@ func TestSidebarGroupsShowsSecondaryAndStageVisibleEmptySession(t *testing.T) {
 	// StageLayoutContributor 报告可见的空壳会话也必须使签名失效并显示。
 	stub.stageOn = true
 	stub.stageVis = []string{"s-main", "s-empty-stage"}
-	g2 := SidebarGroups(a)
+	g2 := SidebarGroups(a, h)
 	if len(g2.Loose) != 3 {
 		t.Fatalf("StageLayout 可见的新会话应立即展示在侧栏，实际 %+v", g2.Loose)
 	}
@@ -139,20 +137,20 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 		Sessions:    []session.Summary{{ID: "s1", Title: "测试会话", MessageCount: 1}},
 		CurrentID:   "s1",
 		SessionList: NewSessionListState(),
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT:          &state.Runtime{Plugins: reg},
 	}
-	a.Bus.OpenSessionWindow = func(string) {}
-	a.Bus.ExportSessionSQLite = func(string) {}
-	a.Bus.ExportSessionMarkdown = func(string) {}
+	h := &Host{
+		OpenSessionWindow:     func(string) {},
+		ExportSessionSQLite:   func(string) {},
+		ExportSessionMarkdown: func(string) {},
+	}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill().Children(func() {
 			ui.Box(c.Key("title-anchor")).Size(28, 28).Bind(&a.ChatTitleMenuHandle)
 			ui.Box(c.Key("row-anchor")).Size(28, 28).Bind(&a.SessionMenuAnchorHandle)
-			BuildSessionMenu(a, c, p)
+			BuildSessionMenu(a, h, c, p)
 		})
 	}, 960, 640)
 	tester.SetLocale("zh-Hans")
@@ -205,15 +203,13 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 		Views:       map[string]*state.SessionView{},
 		Drafts:      map[string]state.SessionDraft{},
 		SessionList: NewSessionListState(),
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT:          &state.Runtime{Plugins: reg},
 	}
-	a.Bus.ForgetSessionScratchAsync = func(...string) {}
+	h := &Host{ForgetSessionScratchAsync: func(...string) {}}
 
-	// Bus.OnSessionArchivedOrDeleted 为 nil 时（独立测试/未走 shell 接线），应直接向插件发布归档与删除事件。
-	SetSessionArchived(a, "s2", true)
-	DeleteSession(a, "s2")
+	// Host.OnSessionArchivedOrDeleted 为 nil 时（独立测试/未走 shell 接线），应直接向插件发布归档与删除事件。
+	SetSessionArchived(a, h, "s2", true)
+	DeleteSession(a, h, "s2")
 
 	stub.mu.Lock()
 	got := append([]stateplugins.SessionEvent(nil), stub.events...)
@@ -223,11 +219,11 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 		t.Fatalf("归档/删除回落广播事件不符：got=%+v", got)
 	}
 
-	// 当 shell 已接线 Bus.OnSessionArchivedOrDeleted 时，不再重复广播。
+	// 当 shell 已接线 Host.OnSessionArchivedOrDeleted 时，不再重复广播。
 	busCalls := 0
-	a.Bus.OnSessionArchivedOrDeleted = func(string, bool, bool) { busCalls++ }
+	h.OnSessionArchivedOrDeleted = func(string, bool, bool) { busCalls++ }
 	a.Sessions = append(a.Sessions, session.Summary{ID: "s3", Title: "三", MessageCount: 1})
-	SetSessionArchived(a, "s3", true)
+	SetSessionArchived(a, h, "s3", true)
 	stub.mu.Lock()
 	afterLen := len(stub.events)
 	stub.mu.Unlock()

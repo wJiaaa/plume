@@ -15,6 +15,11 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	chattools "plume/internal/app/chat/tools"
+	panelgit "plume/internal/app/panel/git"
+	panelpreview "plume/internal/app/panel/preview"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -92,7 +97,7 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 	}
 
 	var gotTermDir string
-	h.app.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+	h.app.Panels.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
 		gotTermDir = opts.Dir
 		opts.Command = []string{"/bin/sh"}
 		opts.ShellIntegration = false
@@ -100,14 +105,14 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 	}
 
 	// 通过目录对话框钩子添加项目 A，并验证 projects.json 落盘与欢迎页副标题切换。
-	h.app.OpenDirDialog = func(opts mygo.OpenDialogOptions) ([]string, error) {
+	h.app.Host.OpenDirDialog = func(opts mygo.OpenDialogOptions) ([]string, error) {
 		if !opts.Directory {
 			t.Errorf("选项目应传 Directory=true")
 		}
 		return []string{projA}, nil
 	}
 	h.settle()
-	h.app.addProjectFromDialog()
+	sidebarproj.AddProjectFromDialog(&h.app.App, &h.app.sidebar.projects)
 	h.applyUntil("项目 A 已添加", func() bool { return len(h.app.Projects) == 1 })
 	h.settle()
 
@@ -146,9 +151,9 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 
 	// 给项目 A 追加额外源目录并校验 Scope.ExtraRoots。
 	pA := h.app.Projects[0]
-	h.app.addFolderToProject(pA.ID, extraDir)
+	sidebarproj.AddFolderToProject(&h.app.App, &h.app.sidebar.projects, pA.ID, extraDir)
 	h.settle()
-	if got := len(h.app.currentScope().ExtraRoots); got != 1 {
+	if got := len(sidebarproj.CurrentScope(&h.app.App).ExtraRoots); got != 1 {
 		t.Fatalf("追加源目录后 ExtraRoots 应为 1，实际 %d", got)
 	}
 	if h.tester.HasText("+1") {
@@ -167,11 +172,11 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 	}
 
 	// 添加项目 B 并将该会话移动到项目 B。
-	pB := h.app.addProjectPath(projB)
+	pB := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projB)
 	if pB == nil {
 		t.Fatal("添加项目 B 失败")
 	}
-	h.app.moveSessionToProject(sid, pB.ID)
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, sid, pB.ID)
 	h.applyUntil("会话已移到项目 B", func() bool {
 		cur, ok := h.app.FindSession(sid)
 		return ok && cur.ProjectID == pB.ID
@@ -189,32 +194,32 @@ func TestProjectConfigTighteningAndPermissionModes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projDir, ".plume", "config.json"), []byte(`{"permissionMode":"ask"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(projDir)
-	h.applyUntil("项目配置已加载", func() bool { return h.app.ProjectCfgLoaded })
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
+	h.applyUntil("项目配置已加载", func() bool { return h.app.Workspace.ProjectCfgLoaded })
 	h.settle()
 
 	// 默认是 auto，被项目 .plume/config.json 收紧为 ask。
-	eff, tightened, _ := h.app.effectivePermission()
+	eff, tightened, _ := sidebarproj.EffectivePermission(&h.app.App)
 	if eff != agent.PermissionAsk || !tightened {
 		t.Fatalf("应被项目配置收紧为 ask，实际 eff=%q tightened=%v", eff, tightened)
 	}
 
 	// 尝试切到「完全访问」必须弹确认对话框。
-	h.app.requestPermissionModeChange(agent.PermissionFull)
+	chattools.RequestPermissionModeChange(&h.app.App, &h.app.chat.tools, agent.PermissionFull)
 	h.settle()
-	if !h.app.FullAccessConfirm || !h.tester.HasText("开启完全访问？") {
-		t.Fatalf("切到完全访问前应弹确认框，fullAccessConfirm=%v texts=%q", h.app.FullAccessConfirm, h.tester.Texts())
+	if !h.app.Overlays.FullAccessConfirm || !h.tester.HasText("开启完全访问？") {
+		t.Fatalf("切到完全访问前应弹确认框，fullAccessConfirm=%v texts=%q", h.app.Overlays.FullAccessConfirm, h.tester.Texts())
 	}
 	if err := h.tester.Click("确认开启"); err != nil {
 		t.Fatal(err)
 	}
-	h.applyUntil("项目配置重新计算", func() bool { return h.app.ProjectCfgLoaded })
+	h.applyUntil("项目配置重新计算", func() bool { return h.app.Workspace.ProjectCfgLoaded })
 	h.settle()
 	if h.app.Prefs.ResolvedPermissionMode() != agent.PermissionFull {
 		t.Fatalf("确认后全局偏好应为 full，实际 %q", h.app.Prefs.ResolvedPermissionMode())
 	}
 	// 即使全局为 full，项目 config.json 仍把它收紧为 ask。
-	eff, tightened, _ = h.app.effectivePermission()
+	eff, tightened, _ = sidebarproj.EffectivePermission(&h.app.App)
 	if eff != agent.PermissionAsk || !tightened {
 		t.Fatalf("全局 full 时项目 config.json 仍应收紧为 ask，实际 eff=%q tightened=%v", eff, tightened)
 	}
@@ -223,9 +228,9 @@ func TestProjectConfigTighteningAndPermissionModes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projDir, ".plume", "config.json"), []byte(`{"permissionMode":"full"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.requestPermissionModeChange(agent.PermissionAsk)
-	h.applyUntil("项目配置重载完成", func() bool { return h.app.ProjectCfgLoaded && len(h.app.ProjectCfg.Warnings) > 0 })
-	eff, tightened, warns := h.app.effectivePermission()
+	chattools.RequestPermissionModeChange(&h.app.App, &h.app.chat.tools, agent.PermissionAsk)
+	h.applyUntil("项目配置重载完成", func() bool { return h.app.Workspace.ProjectCfgLoaded && len(h.app.Workspace.ProjectCfg.Warnings) > 0 })
+	eff, tightened, warns := sidebarproj.EffectivePermission(&h.app.App)
 	if eff != agent.PermissionAsk || tightened || len(warns) == 0 {
 		t.Fatalf("项目配置不得放宽权限并应保留告警：eff=%q tightened=%v warns=%v", eff, tightened, warns)
 	}
@@ -251,21 +256,21 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	if err := os.WriteFile(imgFile, makeTinyPNG(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(projDir)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	projID := ""
 	if len(h.app.Projects) > 0 {
 		projID = h.app.Projects[len(h.app.Projects)-1].ID
 	}
 	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: "s-files-preview", Title: "文件树会话", ProjectID: projID, CWD: projDir})
 	h.app.CurrentID = "s-files-preview"
-	h.app.Panes.EnsureInit()
-	h.app.Panes.Primary.SessionID = "s-files-preview"
+	h.app.Composer.Panes.EnsureInit()
+	h.app.Composer.Panes.Primary.SessionID = "s-files-preview"
 	h.settle()
 
 	// ⌘P 打开「项目文件」面板并加载文件树。
 	h.tester.Key(ui.Cmd, ui.KeyP)
 	h.applyUntil("文件树根目录加载完", func() bool {
-		tab := h.app.FindPanelTabByKind(panelFiles)
+		tab := h.app.FindPanelTabByKind(state.PanelFiles)
 		return tab != nil && tab.Files != nil && len(tab.Files.Roots) == 1 && tab.Files.Roots[0].Loaded
 	})
 	h.settle()
@@ -280,7 +285,7 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	}
 	h.applyUntil("代码文件预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
-		return tab != nil && tab.Kind == panelPreview && tab.Preview != nil && tab.Preview.Mode == previewCode
+		return tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode
 	})
 	h.settle()
 	prevTab := h.app.ActivePanelTab()
@@ -289,10 +294,10 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	}
 
 	// 打开 Markdown 预览并切换渲染 / 源码模式。
-	h.app.openFilePreview(nil, mdFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, mdFile)
 	h.applyUntil("Markdown 预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
-		return tab != nil && tab.Kind == panelPreview && tab.Preview != nil && tab.Preview.Mode == previewMarkdown
+		return tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil && tab.Preview.Mode == state.PreviewMarkdown
 	})
 	h.settle()
 	if !h.tester.HasText("标题") {
@@ -302,10 +307,10 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	h.tester.Frame()
 
 	// 打开图片预览 -> 解码为 *ui.Bitmap。
-	h.app.openFilePreview(nil, imgFile)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, imgFile)
 	h.applyUntil("图片预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
-		return tab != nil && tab.Kind == panelPreview && tab.Preview != nil && tab.Preview.Mode == previewImage
+		return tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil && tab.Preview.Mode == state.PreviewImage
 	})
 	h.settle()
 	if h.app.ActivePanelTab().Preview.Bitmap == nil {
@@ -326,9 +331,9 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.addProjectPath(repo)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, repo)
 	h.applyUntil("工作区 Git 分支签加载完", func() bool {
-		return h.app.GitStatus != nil && h.app.GitStatus.IsRepo && len(h.app.GitStatus.Changes) == 2
+		return h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.IsRepo && len(h.app.Workspace.GitStatus.Changes) == 2
 	})
 	h.settle()
 
@@ -339,18 +344,18 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 	// ⇧⌘R 打开 Git 面板，校验工具栏、改动列表与手风琴内联 editor.DiffView 加载。
 	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyR)
 	h.applyUntil("Git 面板状态加载完", func() bool {
-		tab := h.app.FindPanelTabByKind(panelGit)
+		tab := h.app.FindPanelTabByKind(state.PanelGit)
 		return tab != nil && tab.Git != nil && !tab.Git.Loading && len(tab.Git.Status.Changes) == 2
 	})
 	h.settle()
 
-	gitTab := h.app.FindPanelTabByKind(panelGit)
+	gitTab := h.app.FindPanelTabByKind(state.PanelGit)
 	// 点击展开 main.go 的手风琴内联 Diff 并验证分栏渲染不出错。
 	if err := h.tester.Click("main.go"); err != nil {
 		t.Fatalf("展开 main.go 手风琴 Diff 失败：%v", err)
 	}
 	h.applyUntil("main.go 内联 Diff 加载完", func() bool {
-		ent := gitTab.Git.DiffCache[gitChangeDiffKey("main.go", false)]
+		ent := gitTab.Git.DiffCache[panelgit.GitChangeDiffKey("main.go", false)]
 		return ent != nil && !ent.Loading && ent.DiffState != nil
 	})
 	h.app.Prefs.DiffSplit = true
@@ -408,10 +413,10 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	if err := os.WriteFile(targetFile, []byte("line one\nline two\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(projDir)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	// 切到「请求批准」档：read 自动放行，edit 会弹审批卡并带 editor.DiffView。
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.settle()
 
 	readArgs, _ := json.Marshal(map[string]any{"path": "app.txt"})
@@ -466,10 +471,10 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 
 	h.sendByEnter("把 app.txt 第二行改成大写")
 	// 等待 edit 触发审批卡。
-	h.applyUntil("审批卡出现", func() bool { return len(h.app.Approvals) == 1 })
+	h.applyUntil("审批卡出现", func() bool { return len(h.app.Overlays.Approvals) == 1 })
 	h.settle()
 
-	if h.app.Approvals[0].DiffState == nil {
+	if h.app.Overlays.Approvals[0].DiffState == nil {
 		t.Fatal("edit 审批卡应内嵌 editor.DiffState 预览")
 	}
 	if !h.tester.HasText("允许一次") || !h.tester.HasText("拒绝") {
@@ -509,7 +514,7 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	}
 	h.settle()
 	view := h.app.CurrentView()
-	var editEntry *toolCallEntry
+	var editEntry *state.ToolCallEntry
 	for _, msg := range view.Messages {
 		for _, tc := range msg.ToolCalls {
 			if tc.Name == "edit" {
@@ -527,7 +532,7 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	// 模拟重启从 SQLite 重新加载会话：tool_result 不应画成用户气泡，工具组卡片保留完整 diff。
 	sid := h.app.CurrentID
 	delete(h.app.Views, sid)
-	h.app.showSession(sid)
+	h.app.sessions.ShowSession(sid)
 	h.applyUntil("重读会话完成", func() bool {
 		v := h.app.Views[sid]
 		return v != nil && !v.Loading
@@ -563,9 +568,9 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	if err := os.WriteFile(targetFile, []byte("original\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(projDir)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.settle()
 
 	writeArgs, _ := json.Marshal(map[string]any{"path": "keep.txt", "content": "overwritten\n"})
@@ -595,7 +600,7 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return rm }
 
 	h.sendByEnter("覆盖 keep.txt")
-	h.applyUntil("等待写入审批", func() bool { return len(h.app.Approvals) == 1 })
+	h.applyUntil("等待写入审批", func() bool { return len(h.app.Overlays.Approvals) == 1 })
 	h.settle()
 
 	if err := h.tester.Click("拒绝"); err != nil {
@@ -610,8 +615,8 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	if string(raw) != "original\n" {
 		t.Fatalf("拒绝审批后文件不应被修改，实际 %q", string(raw))
 	}
-	if len(h.app.Approvals) != 0 {
-		t.Fatalf("拒绝后审批队列应清空，实际 %d", len(h.app.Approvals))
+	if len(h.app.Overlays.Approvals) != 0 {
+		t.Fatalf("拒绝后审批队列应清空，实际 %d", len(h.app.Overlays.Approvals))
 	}
 
 	// 验证在等待审批时直接停止回合（stopCurrent）不会卡死且清理审批卡。
@@ -619,10 +624,10 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	rm.idx = 0
 	rm.mu.Unlock()
 	h.sendByEnter("再试一次覆盖")
-	h.applyUntil("第二次等待审批", func() bool { return len(h.app.Approvals) == 1 })
-	h.app.stopCurrent()
+	h.applyUntil("第二次等待审批", func() bool { return len(h.app.Overlays.Approvals) == 1 })
+	h.app.turns.StopCurrent()
 	h.applyUntil("停止后清理审批并结束回合", func() bool {
-		return len(h.app.Approvals) == 0 && h.app.CurrentView().Cancel == nil
+		return len(h.app.Overlays.Approvals) == 0 && h.app.CurrentView().Cancel == nil
 	})
 }
 
@@ -639,7 +644,7 @@ func TestFormatGroupedInt(t *testing.T) {
 		{1234567, "1,234,567"},
 	}
 	for _, tc := range cases {
-		if got := formatGroupedInt(tc.in); got != tc.want {
+		if got := sidebarproj.FormatGroupedInt(tc.in); got != tc.want {
 			t.Errorf("formatGroupedInt(%d) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
@@ -669,9 +674,9 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.app.addProjectPath(repo)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, repo)
 	h.applyUntil("Git 状态与改动行数加载完", func() bool {
-		return h.app.GitStatus != nil && h.app.GitStatus.IsRepo && h.app.GitStatus.Added == 5 && h.app.GitStatus.Removed == 1
+		return h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.IsRepo && h.app.Workspace.GitStatus.Added == 5 && h.app.Workspace.GitStatus.Removed == 1
 	})
 	h.settle()
 
@@ -714,10 +719,10 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != panelGit {
-		t.Fatalf("点击 +5 −1 应打开 Git 面板：panelOpen=%v tab=%v", h.app.PanelOpen, h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelGit {
+		t.Fatalf("点击 +5 −1 应打开 Git 面板：panelOpen=%v tab=%v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
-	h.app.PanelOpen = false
+	h.app.Panels.PanelOpen = false
 	h.settle()
 
 	// 点击分支签打开分支切换菜单并切换到 dev 分支。
@@ -726,14 +731,14 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 	}
 	cwd := h.app.CurrentSessionCWD()
 	h.applyUntil("分支列表加载完", func() bool {
-		return h.app.BranchMenuOpen && len(h.app.BranchCache[cwd].Local) == 2
+		return h.app.Workspace.BranchMenuOpen && len(h.app.Workspace.BranchCache[cwd].Local) == 2
 	})
 	h.settle()
 	if err := h.tester.Click("dev"); err != nil {
 		t.Fatal(err)
 	}
 	h.applyUntil("切到 dev 分支完成", func() bool {
-		return !h.app.BranchSwitching && h.app.GitStatus != nil && h.app.GitStatus.Branch == "dev"
+		return !h.app.Workspace.BranchSwitching && h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.Branch == "dev"
 	})
 	h.settle()
 	if _, ok := h.tester.Find("Git 分支：dev"); !ok {
@@ -766,8 +771,8 @@ func TestComposerProjectPickerStartsNewSessionWithoutMovingCurrent(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	pA := h.app.addProjectPath(dirA)
-	pB := h.app.addProjectPath(dirB)
+	pA := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dirA)
+	pB := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dirB)
 	if pA == nil || pB == nil {
 		t.Fatal("添加测试项目失败")
 	}
@@ -777,8 +782,8 @@ func TestComposerProjectPickerStartsNewSessionWithoutMovingCurrent(t *testing.T)
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "在项目里提问"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "在项目里回复"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.moveSessionToProject(s.ID, pA.ID)
-	h.app.openSession(s.ID)
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, pA.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("项目会话加载并落盘完成", func() bool {
 		v := h.app.Views[s.ID]
 		cur, ok := h.app.FindSession(s.ID)
@@ -818,7 +823,7 @@ func TestComposerProjectPickerStartsNewSessionWithoutMovingCurrent(t *testing.T)
 	}
 	h.tester.ClickAt(projChip.X+16, projChip.Y+projChip.H/2)
 	h.settle()
-	if !h.app.ProjectPickerOpen {
+	if !h.app.Workspace.ProjectPickerOpen {
 		t.Fatal("点击项目签后应打开项目选择器")
 	}
 	noneItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, "不在项目中工作")
@@ -845,7 +850,7 @@ func TestComposerProjectPickerStartsNewSessionWithoutMovingCurrent(t *testing.T)
 	assertSessionStillInA("菜单点击不在项目中工作")
 
 	// 2. 切回原会话，悬停项目签点击 ×「不在项目中工作」：同样应新开无项目会话，不挪走原会话。
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.settle()
 	projChip, ok = h.tester.Find(chipLabelA)
 	if !ok {
@@ -865,7 +870,7 @@ func TestComposerProjectPickerStartsNewSessionWithoutMovingCurrent(t *testing.T)
 	assertSessionStillInA("悬停点击清除按钮")
 
 	// 3. 切回原会话，在项目选择器里点选项目 B：应新开项目 B 的会话，原会话仍留在项目 A。
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.settle()
 	projChip, ok = h.tester.Find(chipLabelA)
 	if !ok {

@@ -41,6 +41,7 @@ func TestFilesOpsAllowLineageScratchDirsAndBlockUnrelatedScratch(t *testing.T) {
 	}
 
 	a := &state.App{
+		RT:        &state.Runtime{ScratchMgr: mgr},
 		CurrentID: "sess-child",
 		Sessions: []session.Summary{
 			{ID: "sess-parent"},
@@ -48,9 +49,8 @@ func TestFilesOpsAllowLineageScratchDirsAndBlockUnrelatedScratch(t *testing.T) {
 			{ID: "sess-other"},
 		},
 	}
-	a.AgentRuntime.ScratchMgr = mgr
 	st := &state.FilesPanelState{RootPath: projDir}
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 
 	// 1. 同脉父会话 scratch 目录内允许改名、复制副本，且自身临时目录根受保护不可直接改名。
 	st.RenamingPath = parentFile
@@ -119,22 +119,20 @@ func TestOpenDirInTerminalTabReusesExistingTabAndFormatsCDByShell(t *testing.T) 
 	}
 	filesTab := &state.PanelTab{Id: 20, Kind: state.PanelFiles}
 	a := &state.App{
-		PanelHostState: state.PanelHostState{
+		Panels: state.PanelHostState{
 			PanelTabs:        []*state.PanelTab{existingTerm, filesTab},
 			ActivePanelTabID: 20,
 		},
 	}
 	startedNew := false
-	a.Bus.StartTerminal = func(*state.PanelTab) { startedNew = true }
-
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{StartTerminal: func(*state.PanelTab) { startedNew = true }}}
 	v.openDirInTerminalTab(nil, targetDir)
 
-	if startedNew || len(a.PanelTabs) != 2 {
-		t.Fatalf("已有存活终端标签时应复用而不是新建：startedNew=%v tabs=%d", startedNew, len(a.PanelTabs))
+	if startedNew || len(a.Panels.PanelTabs) != 2 {
+		t.Fatalf("已有存活终端标签时应复用而不是新建：startedNew=%v tabs=%d", startedNew, len(a.Panels.PanelTabs))
 	}
-	if a.ActivePanelTabID != 10 || !a.PanelOpen {
-		t.Fatalf("应激活已有终端标签并打开面板：open=%v active=%d", a.PanelOpen, a.ActivePanelTabID)
+	if a.Panels.ActivePanelTabID != 10 || !a.Panels.PanelOpen {
+		t.Fatalf("应激活已有终端标签并打开面板：open=%v active=%d", a.Panels.PanelOpen, a.Panels.ActivePanelTabID)
 	}
 	if sentTab != existingTerm || sentCmd != formatShellCDCommand(targetDir, "powershell") {
 		t.Fatalf("复用终端应按 PowerShell 发送安全 cd：tab=%v cmd=%q", sentTab, sentCmd)
@@ -144,7 +142,7 @@ func TestOpenDirInTerminalTabReusesExistingTabAndFormatsCDByShell(t *testing.T) 
 	existingTerm.Exited = true
 	sentCmd = ""
 	v.openDirInTerminalTab(nil, targetDir)
-	if !startedNew || len(a.PanelTabs) != 3 {
-		t.Fatalf("无存活终端时应新建终端标签：startedNew=%v tabs=%d", startedNew, len(a.PanelTabs))
+	if !startedNew || len(a.Panels.PanelTabs) != 3 {
+		t.Fatalf("无存活终端时应新建终端标签：startedNew=%v tabs=%d", startedNew, len(a.Panels.PanelTabs))
 	}
 }

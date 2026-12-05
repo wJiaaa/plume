@@ -17,18 +17,18 @@ import (
 )
 
 func (a *view) commandsState() *commandsview.State {
-	return commandsview.StateFor(&a.SettingsCommands)
+	return commandsview.StateFor(&a.Settings.SettingsCommands)
 }
 
 func (a *view) deactivateCommandsSettings() {
-	a.SettingsCommandsActive = false
+	a.Settings.SettingsCommandsActive = false
 	a.commandsState().ResetOverlays()
 }
 
 func (a *view) switchSettingsSection(id state.SettingsSectionID) {
-	a.SettingsSection = id
-	a.SettingsScroll = ui.ScrollState{}
-	a.ColorPickerKey = ""
+	a.Settings.SettingsSection = id
+	a.Settings.SettingsScroll = ui.ScrollState{}
+	a.Settings.ColorPickerKey = ""
 	if id != state.SecCommands {
 		a.deactivateCommandsSettings()
 	}
@@ -42,11 +42,11 @@ func (a *view) switchSettingsSection(id state.SettingsSectionID) {
 
 func (a *view) openCommandsSettings() {
 	a.CloseTransientPopovers()
-	a.CmdKOpen = false
+	a.Overlays.CmdKOpen = false
 	a.commandsState().ResetOverlays()
-	a.SettingsCommandsActive = false
-	a.SettingsSection = state.SecCommands
-	a.SettingsOpen = true
+	a.Settings.SettingsCommandsActive = false
+	a.Settings.SettingsSection = state.SecCommands
+	a.Settings.SettingsOpen = true
 }
 
 func (a *view) commandsSettingsProjects() []commandsview.ProjectChoice {
@@ -98,15 +98,15 @@ func (a *view) commandsSettingsHost(c *ui.Context, m locales.Messages) commandsv
 func (a *view) buildCommandsSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
 	st := a.commandsState()
 	host := a.commandsSettingsHost(c, m)
-	if !a.SettingsOpen {
+	if !a.Settings.SettingsOpen {
 		commandsview.BuildPage(c, p, m, st, host)
 		return
 	}
-	if a.SettingsSection == state.SecCommands {
+	if a.Settings.SettingsSection == state.SecCommands {
 		cwd := commands.IsAbsoluteProject(st.ActiveCWD(host.Projects))
 		key := a.DataDir + "\x00" + cwd
-		if !a.SettingsCommandsActive || (!st.Loading && st.LoadedKey != key) {
-			a.SettingsCommandsActive = true
+		if !a.Settings.SettingsCommandsActive || (!st.Loading && st.LoadedKey != key) {
+			a.Settings.SettingsCommandsActive = true
 			a.refreshSettingsCommands(true)
 		}
 	}
@@ -116,7 +116,7 @@ func (a *view) buildCommandsSettingsPage(c *ui.Context, p theme.Palette, m local
 
 func (a *view) buildCommandsSettingsOverlays(c *ui.Context, p theme.Palette) {
 	st := a.commandsState()
-	if !a.SettingsOpen || a.SettingsSection != state.SecCommands || !st.HasChildOverlay() {
+	if !a.Settings.SettingsOpen || a.Settings.SettingsSection != state.SecCommands || !st.HasChildOverlay() {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -141,7 +141,7 @@ func (a *view) refreshSettingsCommands(force bool) {
 	st.LoadGen++
 	gen := st.LoadGen
 	st.Loading = true
-	update := a.Update
+	update := a.RT.DispatchFn()
 
 	apply := func(res commands.LoadResult) {
 		if st.LoadGen != gen {
@@ -149,7 +149,7 @@ func (a *view) refreshSettingsCommands(force bool) {
 		}
 		if a.commandsSettingsActiveCWD() != cwd {
 			st.Loading = false
-			if a.SettingsOpen && a.SettingsSection == state.SecCommands {
+			if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecCommands {
 				a.refreshSettingsCommands(true)
 			}
 			return
@@ -173,8 +173,8 @@ func (a *view) refreshSettingsCommands(force bool) {
 
 func (a *view) openCommandFile(path string) {
 	var err error
-	if a.OpenCommandFileFn != nil {
-		err = a.OpenCommandFileFn(path)
+	if a.Host.OpenCommandFileFn != nil {
+		err = a.Host.OpenCommandFileFn(path)
 	} else if ed, ok := kit.PreferredEditorFor(a.Prefs.PreferredEditor); ok {
 		err = kit.OpenPathInEditor(ed, path, 0)
 	} else {
@@ -186,8 +186,8 @@ func (a *view) openCommandFile(path string) {
 }
 
 func (a *view) openSystemPath(path string) error {
-	if a.OpenPathFn != nil {
-		return a.OpenPathFn(path)
+	if a.Host.OpenPathFn != nil {
+		return a.Host.OpenPathFn(path)
 	}
 	return mygo.Shell.OpenPath(path)
 }
@@ -226,7 +226,7 @@ func (a *view) createCommandFromSettings(name string, scope commands.Scope, cwd 
 	st.CreateError = ""
 	dataDir := a.DataDir
 	tpl := m.CmdTemplate(name)
-	update := a.Update
+	update := a.RT.DispatchFn()
 
 	finish := func(file string, err error) {
 		if err != nil {
@@ -242,7 +242,7 @@ func (a *view) createCommandFromSettings(name string, scope commands.Scope, cwd 
 		if scope == commands.ScopeUser {
 			st.ShownProject = ""
 		}
-		a.Bus.InvalidateAutocompleteCaches()
+		a.host.InvalidateAutocompleteCaches()
 		a.refreshSettingsCommands(true)
 	}
 	if update == nil {
@@ -260,8 +260,8 @@ func (a *view) removeCommandFromSettings(cmd commands.DiskCommand, cwd string, m
 	st := a.commandsState()
 	st.SetPending(cmd.Path, true)
 	dataDir := a.DataDir
-	update := a.Update
-	trashFn := a.TrashPathFn
+	update := a.RT.DispatchFn()
+	trashFn := a.Host.TrashPathFn
 	if trashFn == nil {
 		trashFn = mygo.Shell.TrashItem
 	}
@@ -280,7 +280,7 @@ func (a *view) removeCommandFromSettings(cmd commands.DiskCommand, cwd string, m
 			a.PushToast(ui.Toast{Title: m.CmdDeleteFailed(err.Error()), Type: "error"})
 		}
 		st.SetPending(cmd.Path, false)
-		a.Bus.InvalidateAutocompleteCaches()
+		a.host.InvalidateAutocompleteCaches()
 		a.refreshSettingsCommands(true)
 	}
 	if update == nil {

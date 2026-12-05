@@ -46,8 +46,8 @@ func (a *view) buildPeerLetterMessageFor(c *ui.Context, cp *pane.ChatPane, msg *
 		body = strings.TrimSpace(msg.Text)
 	}
 	var onOpen func(string)
-	if a.Bus.OpenSession != nil {
-		onOpen = a.Bus.OpenSession
+	if a.host.OpenSession != nil {
+		onOpen = a.host.OpenSession
 	}
 	cards.BuildPeerLetterRow(c, p, msgs, cards.PeerLetterSpec{
 		Key:           paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)),
@@ -74,10 +74,10 @@ func (a *view) buildDeliveryMessageFor(c *ui.Context, view *state.SessionView, c
 		paneID = cp.ID
 	}
 	var onOpen func(string)
-	if a.Bus.OpenSession != nil {
-		onOpen = a.Bus.OpenSession
+	if a.host.OpenSession != nil {
+		onOpen = a.host.OpenSession
 	}
-	cards.BuildDeliveryRow(a.App, c, p, msgs, cards.DeliveryRowSpec{
+	cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, cards.DeliveryRowSpec{
 		Key:           paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)),
 		PaneID:        paneID,
 		SessionID:     paneSessionID(cp, view),
@@ -133,15 +133,15 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 		if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
 			hasAnsweredBy = true
 		}
-		if !hasPlugin && a.AgentRuntime.Plugins != nil {
-			if a.AgentRuntime.Plugins.FindToolCardContributor(buildToolCardReqFor(cp, sid, mb.Call, width)) != nil {
+		if !hasPlugin && a.RT != nil && a.RT.Plugins != nil {
+			if a.RT.Plugins.FindToolCardContributor(buildToolCardReqFor(cp, sid, mb.Call, width)) != nil {
 				hasPlugin = true
 			}
 		}
 	}
 	if !hasPlugin && !hasAnsweredBy {
-		chattools.BuildToolGroupFor(a.App, c, view, cp, groupKey, members, tailLive, p)
-		cards.BuildToolMediaStripForGroup(a.App, c, view, cp, sid, groupKey, members, p)
+		chattools.BuildToolGroupFor(a.App, a.host.Tools, c, view, cp, groupKey, members, tailLive, p)
+		cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, c, view, cp, sid, groupKey, members, p)
 		return
 	}
 
@@ -158,7 +158,7 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 				subKey = fmt.Sprintf("%s-seg-%d", groupKey, segIdx)
 			}
 			segIdx++
-			chattools.BuildToolGroupFor(a.App, c, view, cp, subKey, pending, isTail, p)
+			chattools.BuildToolGroupFor(a.App, a.host.Tools, c, view, cp, subKey, pending, isTail, p)
 			for _, pmb := range pending {
 				if pmb.Call != nil && strings.TrimSpace(pmb.Call.AnsweredBy) != "" {
 					cards.BuildAnsweredBy(c, p, msgs, pmb.Call.AnsweredBy)
@@ -168,9 +168,9 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 		}
 
 		for idx, mb := range members {
-			if mb.Call != nil && a.AgentRuntime.Plugins != nil {
+			if mb.Call != nil && a.RT != nil && a.RT.Plugins != nil {
 				req := buildToolCardReqFor(cp, sid, mb.Call, width)
-				if a.AgentRuntime.Plugins.FindToolCardContributor(req) != nil {
+				if a.RT.Plugins.FindToolCardContributor(req) != nil {
 					flushPending(false)
 					cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
 					ui.Column(paneKey(cp, c, cardKey)).FillWidth().Children(func() {
@@ -185,6 +185,6 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 			pending = append(pending, mb)
 		}
 		flushPending(tailLive)
-		cards.BuildToolMediaStripForGroup(a.App, c, view, cp, sid, groupKey, members, p)
+		cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, c, view, cp, sid, groupKey, members, p)
 	})
 }

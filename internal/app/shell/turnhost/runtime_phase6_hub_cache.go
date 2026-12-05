@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -66,7 +65,7 @@ func loadExtensionsHubSnapshot(s *state.App, cwd string) *extensionsHubSnapshot 
 		return cache
 	}
 
-	b := s.AgentRuntime.ExtBundle
+	b := s.RT.ExtBundle
 	skillRes := loadSkillsForWorkspace(b, cleanCWD)
 	userCfg, projSrvs, extSrvs := loadMCPConfigs(s)
 	plugins := stateext.PluginEntriesFromConfig(userCfg)
@@ -114,10 +113,10 @@ func readUserMCPConfig(s *state.App, path string) (store.ConfigFile, error) {
 	if err != nil {
 		return store.ConfigFile{}, err
 	}
-	if s == nil || s.AgentRuntime.ExtBundle == nil || s.AgentRuntime.ExtBundle.Vault == nil {
+	if s == nil || s.RT.ExtBundle == nil || s.RT.ExtBundle.Vault == nil {
 		return cfg, nil
 	}
-	v := s.AgentRuntime.ExtBundle.Vault
+	v := s.RT.ExtBundle.Vault
 	openedSrvs, err := store.OpenServers(cfg.Servers, v)
 	if err != nil {
 		return store.ConfigFile{}, err
@@ -132,8 +131,8 @@ func readUserMCPConfig(s *state.App, path string) (store.ConfigFile, error) {
 }
 
 func writeUserMCPConfig(s *state.App, path string, cfg store.ConfigFile) error {
-	if s != nil && s.AgentRuntime.ExtBundle != nil && s.AgentRuntime.ExtBundle.Vault != nil {
-		v := s.AgentRuntime.ExtBundle.Vault
+	if s != nil && s.RT.ExtBundle != nil && s.RT.ExtBundle.Vault != nil {
+		v := s.RT.ExtBundle.Vault
 		sealedSrvs, err := store.SealServers(cfg.Servers, v)
 		if err != nil {
 			return err
@@ -216,31 +215,9 @@ func isSafePlaceholderHeader(val string) bool {
 	return false
 }
 
-var (
-	mcpOAuthCancelMu sync.Mutex
-	mcpOAuthCancels  = map[string]context.CancelFunc{}
-)
-
-func setMCPOAuthCancel(serverID string, cancel context.CancelFunc) {
-	mcpOAuthCancelMu.Lock()
-	defer mcpOAuthCancelMu.Unlock()
-	if cancel == nil {
-		delete(mcpOAuthCancels, serverID)
-		return
-	}
-	mcpOAuthCancels[serverID] = cancel
-}
-
 func cancelMCPOAuthLogin(s *state.App, serverID string, notify func()) error {
-	mcpOAuthCancelMu.Lock()
-	cancel := mcpOAuthCancels[serverID]
-	delete(mcpOAuthCancels, serverID)
-	mcpOAuthCancelMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
 	if s != nil {
-		s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, false)
+		s.AgentRuntime.ExtensionsHub.CancelOAuth(serverID)
 	}
 	if notify != nil {
 		notify()
@@ -261,19 +238,17 @@ func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, not
 	}
 	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, true)
 	notify()
-	parentCtx := s.LifeCtx
-	if parentCtx == nil {
-		parentCtx = context.Background()
+	parentCtx := context.Background()
+	if s.RT != nil && s.RT.LifeCtx != nil {
+		parentCtx = s.RT.LifeCtx
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
-	setMCPOAuthCancel(serverID, cancel)
+	s.AgentRuntime.ExtensionsHub.SetOAuthCancel(serverID, cancel)
 	go func() {
-		defer func() {
-			setMCPOAuthCancel(serverID, nil)
-			cancel()
-		}()
+		defer cancel()
 		_, err := b.MCP.LoginDefault(ctx, srv, mygo.Shell.OpenExternal)
 		postUI(s, func() {
+			s.AgentRuntime.ExtensionsHub.SetOAuthCancel(serverID, nil)
 			s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, false)
 			InvalidateExtensionsHubCache(s)
 			if err != nil {
@@ -302,7 +277,7 @@ func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, no
 	}
 	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, true)
 	notify()
-	parentCtx := s.LifeCtx
+	parentCtx := s.RT.LifeCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}

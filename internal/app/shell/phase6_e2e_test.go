@@ -23,24 +23,24 @@ import (
 // 5. ClosePhase6Runtime 优雅关闭零报错。
 func TestPhase6EndToEndWiring(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.setGateway(testGateway)
 	h.settle()
 
-	bundle := h.app.AgentRuntime.ExtBundle
+	bundle := h.app.RT.ExtBundle
 	if bundle == nil || bundle.Skills == nil || bundle.MCP == nil || bundle.Hooks == nil || bundle.Memory == nil || bundle.LSP == nil || bundle.Symbols == nil {
 		t.Fatalf("Phase 6 扩展总成 ExtBundle 未随 newApp 完整初始化")
 	}
 
 	// 1. 验证 8 类核心扩展工具均已注册，且 skill:// 与 mcp:// 已挂载至 Agent.ResourceRouter。
-	reg := h.app.Agent.Registry()
+	reg := h.app.RT.Agent.Registry()
 	for _, name := range []string{"skill", "web_search", "web_fetch", "mcp_search", "mcp_call", "learn", "lsp", "symbol"} {
 		if _, ok := reg.Lookup(name); !ok {
 			t.Fatalf("Phase 6 扩展工具 %q 未注册到 agent.Registry", name)
 		}
 	}
-	router := h.app.Agent.ResourceRouter()
+	router := h.app.RT.Agent.ResourceRouter()
 	if router == nil {
 		t.Fatalf("Agent.ResourceRouter 不应为 nil")
 	}
@@ -158,12 +158,12 @@ func TestPhase6EndToEndWiring(t *testing.T) {
 	h.settle()
 
 	// 5. 依次打开设置页全部 4 个 Phase 6 子页并真渲染。
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	for _, sec := range []state.SettingsSectionID{state.SecHooks, state.SecWebSearch, state.SecIndex, state.SecMemory} {
-		h.app.SettingsSection = sec
+		h.app.Settings.SettingsSection = sec
 		h.settle()
 	}
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 
 	// 6. 优雅释放 Phase 6 全部子系统（触发 SessionEnd(quit) 与协程回收）。

@@ -95,22 +95,22 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 				},
 			},
 		},
-		Bus: state.Bus{
-			OpenFilePreviewAtLine: func(_ *ui.Context, filePath string, line int) {
-				previews = append(previews, previewEvent{path: filePath, line: line})
-			},
-			OpenMarkdownImageLightbox: func(cwd string, msgID int, url, title string) {
-				lightboxes = append(lightboxes, lightboxEvent{cwd: cwd, msgID: msgID, url: url, title: title})
-			},
-			SendChoiceCardMessage: func(_ *ui.Context, cardKey, text string) {
-				sentChoicesFallback = append(sentChoicesFallback, choiceEvent{cardKey: cardKey, text: text})
-			},
-			SendChoiceCardMessageFor: func(_ *ui.Context, sessionID, cardKey, text string) {
-				sentChoicesFor = append(sentChoicesFor, choiceEvent{sessionID: sessionID, cardKey: cardKey, text: text})
-			},
-			DismissChoiceCard: func(sessionID, cardKey string) {
-				dismissed = append(dismissed, dismissEvent{sessionID: sessionID, key: cardKey})
-			},
+	}
+	host := &Host{
+		OpenFilePreviewAtLine: func(_ *ui.Context, filePath string, line int) {
+			previews = append(previews, previewEvent{path: filePath, line: line})
+		},
+		OpenMarkdownImageLightbox: func(_, _, cwd string, msgID int, url, title string) {
+			lightboxes = append(lightboxes, lightboxEvent{cwd: cwd, msgID: msgID, url: url, title: title})
+		},
+		SendChoiceCardMessage: func(_ *ui.Context, cardKey, text string) {
+			sentChoicesFallback = append(sentChoicesFallback, choiceEvent{cardKey: cardKey, text: text})
+		},
+		SendChoiceCardMessageFor: func(_ *ui.Context, sessionID, cardKey, text string) {
+			sentChoicesFor = append(sentChoicesFor, choiceEvent{sessionID: sessionID, cardKey: cardKey, text: text})
+		},
+		DismissChoiceCard: func(sessionID, cardKey string) {
+			dismissed = append(dismissed, dismissEvent{sessionID: sessionID, key: cardKey})
 		},
 	}
 
@@ -132,11 +132,11 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 	var optsA, optsB, sessOptsA, sessOptsB *uimd.Options
 
 	tester := ui.NewTester(func(c *ui.Context) {
-		optsA = OptionsForPane(app, c, paneA, pal, dirA, 101, KindReply)
-		optsB = OptionsForPane(app, c, paneB, pal, dirB, 202, KindReply)
-		sessOptsA = OptionsForSession(app, c, pal, dirA, "sess-A", 101, KindReply)
-		sessOptsB = OptionsForSession(app, c, pal, dirB, "sess-B", 202, KindReply)
-		childOpts := OptionsForPane(app, c, childPane, pal, dirB, 202, KindReply)
+		optsA = OptionsForPane(app, host, c, paneA, pal, dirA, 101, KindReply)
+		optsB = OptionsForPane(app, host, c, paneB, pal, dirB, 202, KindReply)
+		sessOptsA = OptionsForSession(app, host, c, pal, dirA, "sess-A", 101, KindReply)
+		sessOptsB = OptionsForSession(app, host, c, pal, dirB, "sess-B", 202, KindReply)
+		childOpts := OptionsForPane(app, host, c, childPane, pal, dirB, 202, KindReply)
 
 		ui.Row(c).Fill().Children(func() {
 			ui.Column(paneA.Key(c, "col")).Width(420).Children(func() {
@@ -189,13 +189,13 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 	}
 
 	// 2b. 当未注册 SendChoiceCardMessageFor 时应平滑回落到旧 SendChoiceCardMessage。
-	savedSendFor := app.Bus.SendChoiceCardMessageFor
-	app.Bus.SendChoiceCardMessageFor = nil
+	savedSendFor := host.SendChoiceCardMessageFor
+	host.SendChoiceCardMessageFor = nil
 	if err := tester.Click("备选乙"); err != nil {
 		t.Fatalf("点击副窗格「备选乙」验证回落失败：%v", err)
 	}
 	tester.Frame()
-	app.Bus.SendChoiceCardMessageFor = savedSendFor
+	host.SendChoiceCardMessageFor = savedSendFor
 	if len(sentChoicesFallback) != 1 || !strings.HasPrefix(sentChoicesFallback[0].cardKey, "sess-B:") || sentChoicesFallback[0].text != "备选执行乙" {
 		t.Fatalf("SendChoiceCardMessageFor 为 nil 时回落旧回调异常：%+v", sentChoicesFallback)
 	}
@@ -246,9 +246,9 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		}
 	}
 
-	if app.FileRefCache.SlotCount() != 2 || app.FileRefCache.SlotEvictions() != 0 {
+	if app.Composer.FileRefCache.SlotCount() != 2 || app.Composer.FileRefCache.SlotEvictions() != 0 {
 		t.Fatalf("双会话交替渲染期间文件引用缓存不应互相驱逐：slots=%d evictions=%d",
-			app.FileRefCache.SlotCount(), app.FileRefCache.SlotEvictions())
+			app.Composer.FileRefCache.SlotCount(), app.Composer.FileRefCache.SlotEvictions())
 	}
 
 	// 5. 验证关闭按钮按目标会话归属触发 DismissChoiceCard（非激活副窗格不误关主窗格）。

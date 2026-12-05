@@ -48,12 +48,12 @@ func localMonoFontStack(family string) string {
 
 // ensureMonoFontsProbed 仅触发一次后台系统字体探测，绝不在渲染帧主线程同步调用 ui.FontFamilies()。
 func (a *view) ensureMonoFontsProbed() {
-	st := &a.AppearanceFonts
+	st := &a.Settings.AppearanceFonts
 	if st.ProbeStarted {
 		return
 	}
 	st.ProbeStarted = true
-	update := a.Update
+	update := a.RT.DispatchFn()
 	if update == nil {
 		// 无主线程派发回调（如无头单测）时不在后台协程直接写状态，避免与渲染帧竞态。
 		return
@@ -82,24 +82,19 @@ func (a *view) ensureMonoFontsProbed() {
 			}
 		}
 		sort.Strings(extras)
-		apply := func() {
-			a.AppearanceFonts.AllFamilies = all
-			a.AppearanceFonts.ExtraMono = extras
-			a.AppearanceFonts.Probed = true
-		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
-		}
+		update(func() {
+			a.Settings.AppearanceFonts.AllFamilies = all
+			a.Settings.AppearanceFonts.ExtraMono = extras
+			a.Settings.AppearanceFonts.Probed = true
+		})
 	}()
 }
 
 func (a *view) codeFontAvailable(opt codeFontOption) bool {
-	if opt.family == "" || !a.AppearanceFonts.Probed {
+	if opt.family == "" || !a.Settings.AppearanceFonts.Probed {
 		return true
 	}
-	return a.AppearanceFonts.AllFamilies[strings.ToLower(opt.family)]
+	return a.Settings.AppearanceFonts.AllFamilies[strings.ToLower(opt.family)]
 }
 
 func (a *view) matchCodeFontOption(stack string) (codeFontOption, bool) {
@@ -112,7 +107,7 @@ func (a *view) matchCodeFontOption(stack string) (codeFontOption, bool) {
 			return opt, true
 		}
 	}
-	for _, fam := range a.AppearanceFonts.ExtraMono {
+	for _, fam := range a.Settings.AppearanceFonts.ExtraMono {
 		s := localMonoFontStack(fam)
 		if collapseSpaces(s) == norm {
 			return codeFontOption{label: fam, family: fam, stack: s}, true
@@ -122,20 +117,20 @@ func (a *view) matchCodeFontOption(stack string) (codeFontOption, bool) {
 }
 
 func (a *view) codeFontMenuOptions(curOpt codeFontOption, matched bool) []codeFontOption {
-	out := make([]codeFontOption, 0, len(builtinCodeFontOptions)+len(a.AppearanceFonts.ExtraMono))
+	out := make([]codeFontOption, 0, len(builtinCodeFontOptions)+len(a.Settings.AppearanceFonts.ExtraMono))
 	for _, opt := range builtinCodeFontOptions {
 		if a.codeFontAvailable(opt) || (matched && opt.stack == curOpt.stack) {
 			out = append(out, opt)
 		}
 	}
-	for _, fam := range a.AppearanceFonts.ExtraMono {
+	for _, fam := range a.Settings.AppearanceFonts.ExtraMono {
 		out = append(out, codeFontOption{label: fam, family: fam, stack: localMonoFontStack(fam)})
 	}
 	return out
 }
 
 func (a *view) buildUIFontRow(c *ui.Context, p theme.Palette, m locales.Messages, darkMode bool) {
-	st := &a.AppearanceFonts
+	st := &a.Settings.AppearanceFonts
 	saved := a.Prefs.UiFontStackFor(darkMode)
 	if !st.UiFontEditing {
 		st.UiFontDraft = saved
@@ -161,7 +156,7 @@ func (a *view) buildUIFontRow(c *ui.Context, p theme.Palette, m locales.Messages
 					a.Prefs.LightUIFont = sanitized
 				}
 				a.SavePreferences()
-				a.Bus.NotifyPopoutWindows()
+				a.host.NotifyPopoutWindows()
 			}
 			if st.UiFontEditing && !focused {
 				st.UiFontEditing = false
@@ -173,7 +168,7 @@ func (a *view) buildUIFontRow(c *ui.Context, p theme.Palette, m locales.Messages
 
 func (a *view) buildCodeFontRows(c *ui.Context, p theme.Palette, m locales.Messages) {
 	a.ensureMonoFontsProbed()
-	st := &a.AppearanceFonts
+	st := &a.Settings.AppearanceFonts
 	savedRaw := a.Prefs.CodeFontRaw()
 	matchedOpt, matched := a.matchCodeFontOption(savedRaw)
 	showCustom := st.CodeCustomOpen || (savedRaw != "" && !matched)
@@ -215,7 +210,7 @@ func (a *view) buildCodeFontRows(c *ui.Context, p theme.Palette, m locales.Messa
 						a.Prefs.CodeFont = choice.stack
 					}
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.host.NotifyPopoutWindows()
 				}
 			}
 			menu.Separator()
@@ -248,7 +243,7 @@ func (a *view) buildCodeFontRows(c *ui.Context, p theme.Palette, m locales.Messa
 					st.CodeCustomOpen = true
 					a.Prefs.CodeFont = state.SanitizeFontStack(st.CodeFontDraft)
 					a.SavePreferences()
-					a.Bus.NotifyPopoutWindows()
+					a.host.NotifyPopoutWindows()
 				}
 				if st.CodeFontEditing && !focused {
 					st.CodeFontEditing = false

@@ -77,14 +77,11 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 	model := &stubCommitModel{reply: "feat: add hello file"}
 	uiQueue := make(chan func(), 16)
 	a := &state.App{
+		RT:        &state.Runtime{Agent: &agent.Agent{}},
 		CurrentID: "s1",
-		Agent:     &agent.Agent{},
 		Models:    []state.ComposerModel{{ProviderID: "p1", ModelID: "m1"}},
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) { uiQueue <- fn },
-		},
 	}
-	a.Bus.CreateTurnModel = func(state.ComposerModel) agent.Model { return model }
+	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
 
 	st := &state.GitPanelState{
 		Cwd:                   repo,
@@ -96,7 +93,7 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 	p.Reduced = true
 
 	staged, unstaged := splitGitChanges(status.Changes)
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{CreateTurnModel: func(state.ComposerModel) agent.Model { return model }}}
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
 		v.buildGitCommitDialog(c, 1, st, staged, unstaged, GitSyncPlan{Branch: "main"}, p)
@@ -112,8 +109,8 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 		t.Fatalf("无法选择 English 语言项：%v", err)
 	}
 	tester.Frame()
-	if commitExtraFor(st).lang != commitLangEn {
-		t.Fatalf("语言偏好应更新为 en，got=%q", commitExtraFor(st).lang)
+	if commitLangChoice(st.CommitLang) != commitLangEn {
+		t.Fatalf("语言偏好应更新为 en，got=%q", st.CommitLang)
 	}
 
 	// 2. 留空直接点击「提交」-> 异步生成提交说明并完成提交。
@@ -187,12 +184,13 @@ func TestGitHeaderShowsRepoSwitcherForSiblingSubRepos(t *testing.T) {
 	}
 	uiQueue := make(chan func(), 16)
 	a := &state.App{
-		HostBridgeState: state.HostBridgeState{Update: func(fn func()) { uiQueue <- fn }},
+		RT: &state.Runtime{},
 	}
+	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	tab := &state.PanelTab{Id: 1, Kind: state.PanelGit, Git: st}
-	v := &view{App: a}
+	v := &view{App: a, host: &Host{}}
 
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)

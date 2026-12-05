@@ -16,6 +16,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	panelframe "plume/internal/app/panel/frame"
+	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
@@ -111,7 +113,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	// 1. 深色主题打开 1600x900 透明图，验证顶栏面包屑、访达按钮、底栏控制条与真像素棋盘格。
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
-	h.app.openFilePreview(nil, bannerPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, bannerPath)
 	h.applyUntil("大图预览加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewImage && tab.Preview.Bitmap != nil
@@ -179,8 +181,8 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	}
 
 	// 4. 在画布中心拖拽平移并用 CancelPress 验证拖拽态必被清理。
-	cx := h.app.PanelRect.X + h.app.PanelRect.W/2
-	cy := h.app.PanelRect.Y + h.app.PanelRect.H/2
+	cx := h.app.Panels.PanelRect.X + h.app.Panels.PanelRect.W/2
+	cy := h.app.Panels.PanelRect.Y + h.app.Panels.PanelRect.H/2
 	h.tester.Move(cx, cy)
 	h.tester.Frame()
 	if cur := h.tester.Cursor(); cur != ui.CursorGrab {
@@ -215,7 +217,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	}
 
 	// 6. 32x32 小图只缩不放（初始 100%），放大至 ≥ 300% 按需解码独立 PixelatedBmp，不污染原平滑位图。
-	h.app.openFilePreview(nil, iconPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, iconPath)
 	h.applyUntil("小图加载完成", func() bool {
 		cur := h.app.ActivePanelTab()
 		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewImage && cur.Preview.ImgW == 32
@@ -243,7 +245,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	if err := os.WriteFile(svgPath, []byte(svgBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.openFilePreview(nil, svgPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, svgPath)
 	h.applyUntil("SVG 预览加载完成", func() bool {
 		cur := h.app.ActivePanelTab()
 		return cur != nil && cur.Preview != nil && cur.Preview.Mode == state.PreviewImage && cur.Preview.ImgView.SVG != nil
@@ -287,7 +289,7 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	h.app.Sessions = []session.Summary{{ID: "s-tree", ProjectID: "p-tree", CWD: root, Title: "tree-test"}}
 	h.app.CurrentID = "s-tree"
 
-	h.app.openFilePreview(nil, fileA)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, fileA)
 	h.applyUntil("alpha.md 预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewMarkdown
@@ -403,7 +405,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	h.app.CurrentID = "s-rev"
 
 	// 1. 跳行打开第 6 行：首帧应立即挂上 Accent 行高亮（alpha≈0.18）。
-	h.app.openFilePreviewAtLine(nil, goPath, 6)
+	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, nil, goPath, 6)
 	h.applyUntil("代码预览加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode && tab.Preview.Ed != nil
@@ -443,7 +445,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	}
 
 	// 5. 越界行号应被安全清空不残留。
-	h.app.openFilePreviewAtLine(nil, goPath, 9999)
+	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, nil, goPath, 9999)
 	h.tester.Frame()
 	if len(st.Ed.LineBackgrounds) != 0 || st.RevealLine != 0 {
 		t.Fatalf("越界行号不应保留高亮：bg=%+v revealLine=%d", st.Ed.LineBackgrounds, st.RevealLine)
@@ -451,7 +453,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 
 	// 6. 减弱动效模式下：停留 1400ms 后直接瞬清，不进入渐隐淡出。
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.openFilePreviewAtLine(nil, goPath, 10)
+	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, nil, goPath, 10)
 	h.tester.Frame()
 	if len(st.Ed.LineBackgrounds) != 1 || st.Ed.LineBackgrounds[0].First != 9 {
 		t.Fatalf("减弱动效模式下首帧应高亮第 10 行：got=%+v", st.Ed.LineBackgrounds)
@@ -489,7 +491,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	h.app.CurrentID = "s-ref"
 
 	// 1. 打开代码文件并设定滚动位，验证磁盘未改动时不触发误刷新。
-	h.app.openFilePreview(nil, codePath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, codePath)
 	h.applyUntil("代码预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode && tab.Preview.Ed != nil
@@ -501,7 +503,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	genBefore := codeSt.LoadGen
 
 	h.app.onMainWindowFocused()
-	h.app.syncOpenPanelsWorkspace(false)
+	panelframe.SyncOpenPanelsWorkspace(&h.app.App, &h.app.panels.frame, false)
 	h.settle()
 	if codeSt.LoadGen != genBefore {
 		t.Fatalf("磁盘未改动时不应触发误刷新：before=%d after=%d", genBefore, codeSt.LoadGen)
@@ -526,7 +528,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	}
 
 	// 3. 图片预览在外部覆写后经工作区同步自动刷新出新尺寸。
-	h.app.openFilePreview(nil, imgPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, imgPath)
 	h.applyUntil("64x64 图片预览加载完", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewImage && tab.Preview.ImgW == 64
@@ -537,13 +539,13 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	if err := os.Chtimes(imgPath, futureImg, futureImg); err != nil {
 		t.Fatal(err)
 	}
-	h.app.syncOpenPanelsWorkspace(false)
+	panelframe.SyncOpenPanelsWorkspace(&h.app.App, &h.app.panels.frame, false)
 	h.applyUntil("图片预览自动热刷新为 128x96", func() bool {
 		return imgSt.Mode == state.PreviewImage && imgSt.ImgW == 128 && imgSt.ImgH == 96
 	})
 
 	// 4. 先前缺失进入 PreviewError 的文件后来落盘为 0 字节空文件时，也能在焦点回归时恢复预览。
-	h.app.openFilePreview(nil, missingPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, missingPath)
 	h.applyUntil("缺失文件进入 PreviewError", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewError

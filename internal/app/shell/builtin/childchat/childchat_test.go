@@ -20,7 +20,7 @@ func newChildChatTestApp() *state.App {
 			{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},
 		},
 	}
-	a.Panes.EnsureInit()
+	a.Composer.Panes.EnsureInit()
 	return a
 }
 
@@ -54,7 +54,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	}
 	a.Views["child-empty"] = &state.SessionView{Id: "child-empty"}
 
-	cp := New()
+	cp := New(nil)
 	dark := false
 	readOnly := false
 	currentSID := "child-s1"
@@ -168,7 +168,7 @@ func TestChildPaneIsolationAndApprovalClaimLifecycle(t *testing.T) {
 		Messages: []*state.ChatMessage{{Id: 3, Mine: true, Text: "子面板C消息", Done: true}},
 	}
 
-	cp := New()
+	cp := New(nil)
 	var events []string
 	claimFn := func(sid, owner string) func() {
 		events = append(events, "claim:"+owner+":"+sid)
@@ -246,12 +246,12 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 
 	var gotPane *pane.ChatPane
 	var gotFiles []string
-	a.Bus.AttachFilePathsFor = func(cp *state.ChatPane, paths []string) {
-		gotPane = cp
-		gotFiles = append([]string(nil), paths...)
-	}
-
-	cp := New()
+	cp := New(&Host{
+		AttachFilePathsFor: func(cp *state.ChatPane, paths []string) {
+			gotPane = cp
+			gotFiles = append([]string(nil), paths...)
+		},
+	})
 	readOnly := false
 	popout := false
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
@@ -294,8 +294,8 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 	popout = true
 	gotPane, gotFiles = nil, nil
 	tester.Frame()
-	if len(a.VisibleChildPanes) != 0 {
-		t.Fatalf("Popout 子窗格不应污染主窗 VisibleChildPanes，got=%d", len(a.VisibleChildPanes))
+	if len(a.Composer.VisibleChildPanes) != 0 {
+		t.Fatalf("Popout 子窗格不应污染主窗 VisibleChildPanes，got=%d", len(a.Composer.VisibleChildPanes))
 	}
 	if taken := tester.DropFiles(180, 240, "/tmp/popout.png"); !taken {
 		t.Fatal("独立弹出窗内的可写 ChildPane 仍应直接接管拖放文件")
@@ -310,8 +310,8 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 	gotPane, gotFiles = nil, nil
 	tester.Frame()
 	tester.Frame()
-	if len(a.VisibleChildPanes) != 0 {
-		t.Fatalf("ReadOnly 子窗格不应登记进 VisibleChildPanes，got=%d", len(a.VisibleChildPanes))
+	if len(a.Composer.VisibleChildPanes) != 0 {
+		t.Fatalf("ReadOnly 子窗格不应登记进 VisibleChildPanes，got=%d", len(a.Composer.VisibleChildPanes))
 	}
 	if taken := tester.DropFiles(180, 240, "/tmp/ro.txt"); taken {
 		t.Fatal("ReadOnly 子窗格不应消费拖放文件")

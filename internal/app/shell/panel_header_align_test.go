@@ -11,21 +11,24 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	panelframe "plume/internal/app/panel/frame"
+	panelpreview "plume/internal/app/panel/preview"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
 
-func openPreviewTabs(t *testing.T, h *harness, names ...string) []*panelTab {
+func openPreviewTabs(t *testing.T, h *harness, names ...string) []*state.PanelTab {
 	t.Helper()
 	dir := t.TempDir()
-	out := make([]*panelTab, 0, len(names))
+	out := make([]*state.PanelTab, 0, len(names))
 	for _, name := range names {
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, []byte("package demo\n// "+name+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		h.app.openFilePreview(nil, p)
+		panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, nil, p)
 		out = append(out, h.app.ActivePanelTab())
 	}
 	h.settle()
@@ -77,8 +80,8 @@ func TestSidePanelHeaderLayoutAndRightActionPartition(t *testing.T) {
 
 	// 2. 点击标签最左缘内边距也能稳定选中该标签，不存在左缘死区。
 	openPreviewTabs(t, h, "beta.go")
-	if panelTabLabel(h.app.ActivePanelTab()) != "beta.go" {
-		t.Fatalf("当前应激活 beta.go，实际 %q", panelTabLabel(h.app.ActivePanelTab()))
+	if panelframe.PanelTabLabel(h.app.ActivePanelTab()) != "beta.go" {
+		t.Fatalf("当前应激活 beta.go，实际 %q", panelframe.PanelTabLabel(h.app.ActivePanelTab()))
 	}
 	alphaRect, ok := h.tester.Find("alpha.go")
 	if !ok {
@@ -86,8 +89,8 @@ func TestSidePanelHeaderLayoutAndRightActionPartition(t *testing.T) {
 	}
 	h.tester.ClickAt(alphaRect.X+2, alphaRect.Y+alphaRect.H/2)
 	h.tester.Frame()
-	if panelTabLabel(h.app.ActivePanelTab()) != "alpha.go" {
-		t.Fatalf("点击标签左缘内边距应选中 alpha.go，实际 %q", panelTabLabel(h.app.ActivePanelTab()))
+	if panelframe.PanelTabLabel(h.app.ActivePanelTab()) != "alpha.go" {
+		t.Fatalf("点击标签左缘内边距应选中 alpha.go，实际 %q", panelframe.PanelTabLabel(h.app.ActivePanelTab()))
 	}
 
 	// 3. 溢出多标签时，右端操作按钮位置纹丝不动，+ 按钮不会被挤出容器且标签条产生横向滚动量。
@@ -114,8 +117,8 @@ func TestSidePanelHeaderLayoutAndRightActionPartition(t *testing.T) {
 	if addAfter.X+addAfter.W > popAfter.X-3 {
 		t.Fatalf("溢出后 + 按钮不应压到右侧操作区：add=%v pop=%v", addAfter, popAfter)
 	}
-	if h.app.PanelTabScroll.MaxX <= 20 {
-		t.Fatalf("6 个长标签在默认面板宽下应产生横向溢出：MaxX=%v", h.app.PanelTabScroll.MaxX)
+	if h.app.Panels.PanelTabScroll.MaxX <= 20 {
+		t.Fatalf("6 个长标签在默认面板宽下应产生横向溢出：MaxX=%v", h.app.Panels.PanelTabScroll.MaxX)
 	}
 }
 
@@ -131,20 +134,20 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 		"file-five-longname.go",
 		"file-six-longname.go",
 	)
-	if h.app.PanelTabScroll.MaxX <= 50 {
-		t.Fatalf("前置条件失败：标签条未发生足够横向溢出 MaxX=%v", h.app.PanelTabScroll.MaxX)
+	if h.app.Panels.PanelTabScroll.MaxX <= 50 {
+		t.Fatalf("前置条件失败：标签条未发生足够横向溢出 MaxX=%v", h.app.Panels.PanelTabScroll.MaxX)
 	}
 
 	// 1. 新开的最后一个标签处于激活态，应自动滚入视野（X > 0）。
-	if h.app.PanelTabScroll.X <= 0 {
-		t.Fatalf("新增并激活末尾标签后应自动向右滚入视野，实际 X=%v MaxX=%v", h.app.PanelTabScroll.X, h.app.PanelTabScroll.MaxX)
+	if h.app.Panels.PanelTabScroll.X <= 0 {
+		t.Fatalf("新增并激活末尾标签后应自动向右滚入视野，实际 X=%v MaxX=%v", h.app.Panels.PanelTabScroll.X, h.app.Panels.PanelTabScroll.MaxX)
 	}
 
 	// 2. 切回第一个标签时，自动滚回左端视野。
-	h.app.selectPanelTab(nil, tabs[0].Id)
+	panelframe.SelectPanelTab(&h.app.App, &h.app.panels.frame, nil, tabs[0].Id)
 	h.settle()
-	if h.app.PanelTabScroll.X > 1 {
-		t.Fatalf("切换到首标签后应自动滚回最左端，实际 X=%v", h.app.PanelTabScroll.X)
+	if h.app.Panels.PanelTabScroll.X > 1 {
+		t.Fatalf("切换到首标签后应自动滚回最左端，实际 X=%v", h.app.Panels.PanelTabScroll.X)
 	}
 
 	// 3. 普通鼠标垂直滚轮（不按 Shift）直接横向滚动标签条；Ctrl+滚轮与 Shift+滚轮不重复拦截。
@@ -152,17 +155,17 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到首标签")
 	}
-	if h.app.handlePanelTabScrollInput(ui.InputEvent{Kind: ui.InputScroll, DY: 90, Mods: ui.Ctrl, Time: h.tester.Now()}, false) {
+	if panelframe.HandlePanelTabScrollInput(&h.app.App, ui.InputEvent{Kind: ui.InputScroll, DY: 90, Mods: ui.Ctrl, Time: h.tester.Now()}, false) {
 		t.Fatal("Ctrl+滚轮应放行给缩放，不应被标签条消费")
 	}
-	if h.app.handlePanelTabScrollInput(ui.InputEvent{Kind: ui.InputScroll, DY: 90, Mods: ui.Shift, Time: h.tester.Now()}, false) {
+	if panelframe.HandlePanelTabScrollInput(&h.app.App, ui.InputEvent{Kind: ui.InputScroll, DY: 90, Mods: ui.Shift, Time: h.tester.Now()}, false) {
 		t.Fatal("Shift+滚轮应放行给 MyGo 原生横滚，避免重复滚动")
 	}
 	wheelX, wheelY := firstRect.X+20, firstRect.Y+firstRect.H/2
 	h.tester.Move(wheelX, wheelY)
 	h.tester.Wheel(wheelX, wheelY, 0, 90)
 	h.tester.Advance(300 * time.Millisecond)
-	scrolledX := h.app.PanelTabScroll.X
+	scrolledX := h.app.Panels.PanelTabScroll.X
 	if scrolledX <= 20 {
 		t.Fatalf("普通垂直滚轮应直接横向滚动标签条，实际 X=%v", scrolledX)
 	}
@@ -170,19 +173,19 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 	// 4. 后续帧重建不应强制把用户手动滚走的滚动条拉回当前标签。
 	h.tester.Frame()
 	h.tester.Frame()
-	assertNear(t, "手动滚走后不应被强行拉回", h.app.PanelTabScroll.X, scrolledX)
+	assertNear(t, "手动滚走后不应被强行拉回", h.app.Panels.PanelTabScroll.X, scrolledX)
 
 	// 5. 触摸板原生横向滚动后的 250ms 窗口内，垂直分量不重复叠加；滚回 0 以便中键测试首标签。
 	h.tester.Scroll(wheelX, wheelY, 15, 0)
-	afterNativeX := h.app.PanelTabScroll.X
+	afterNativeX := h.app.Panels.PanelTabScroll.X
 	h.tester.Scroll(wheelX, wheelY, 0, 40)
-	assertNear(t, "触摸板横划窗口内垂直抖动不应叠加横滚", h.app.PanelTabScroll.X, afterNativeX)
+	assertNear(t, "触摸板横划窗口内垂直抖动不应叠加横滚", h.app.Panels.PanelTabScroll.X, afterNativeX)
 
 	h.tester.Advance(300 * time.Millisecond)
 	h.tester.Wheel(wheelX, wheelY, 0, -500)
 	h.tester.Advance(300 * time.Millisecond)
-	if h.app.PanelTabScroll.X > 1 {
-		t.Fatalf("反向滚轮应滚回左端，实际 X=%v", h.app.PanelTabScroll.X)
+	if h.app.Panels.PanelTabScroll.X > 1 {
+		t.Fatalf("反向滚轮应滚回左端，实际 X=%v", h.app.Panels.PanelTabScroll.X)
 	}
 
 	// 6. 中键按下后拖出标签再松开不应关闭标签；在标签内完成中键点击应关闭该标签。
@@ -195,17 +198,17 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 	h.tester.Move(midX, midY+120)
 	h.tester.ReleaseButton(2, midX, midY+120)
 	h.tester.Frame()
-	if len(h.app.PanelTabs) != 6 {
-		t.Fatalf("中键拖出标签外松开不应关闭标签，当前 tabs=%d", len(h.app.PanelTabs))
+	if len(h.app.Panels.PanelTabs) != 6 {
+		t.Fatalf("中键拖出标签外松开不应关闭标签，当前 tabs=%d", len(h.app.Panels.PanelTabs))
 	}
 
 	h.tester.PressButton(2, midX, midY)
 	h.tester.ReleaseButton(2, midX, midY)
 	h.settle()
-	if len(h.app.PanelTabs) != 5 {
-		t.Fatalf("中键点击标签应关闭该标签，期望 5 个，实际 %d", len(h.app.PanelTabs))
+	if len(h.app.Panels.PanelTabs) != 5 {
+		t.Fatalf("中键点击标签应关闭该标签，期望 5 个，实际 %d", len(h.app.Panels.PanelTabs))
 	}
-	for _, tab := range h.app.PanelTabs {
+	for _, tab := range h.app.Panels.PanelTabs {
 		if tab.Id == tabs[1].Id {
 			t.Fatal("被中键关闭的 file-two-longname.go 仍残留在标签列表中")
 		}
@@ -225,7 +228,7 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 	s2 := seedTestSession(t, h, "全屏会话 B", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "会话 B"}}, Timestamp: now - 1000},
 	})
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载 A", func() bool { return !h.app.CurrentView().Loading })
 	h.settle()
 
@@ -236,7 +239,7 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 		t.Fatalf("点击全屏失败：%v", err)
 	}
 	h.settle()
-	if !h.app.PanelHeader.Maximized {
+	if !h.app.Panels.PanelHeader.Maximized {
 		t.Fatal("点击全屏后 panelHeader.maximized 应为 true")
 	}
 	if _, ok := h.tester.Find("退出全屏"); !ok {
@@ -246,7 +249,7 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 		t.Fatal("全屏模式下对话主区输入框应隐藏")
 	}
 	// 全屏时右侧面板调宽热区禁用。
-	panelDividerX := float32(1240) - kit.CardInset - normalizePanelWidth(h.app.Prefs.PanelWidth)
+	panelDividerX := float32(1240) - kit.CardInset - state.NormalizePanelWidth(h.app.Prefs.PanelWidth)
 	h.tester.Move(panelDividerX, 300)
 	if h.tester.Cursor() == ui.CursorResizeColumn {
 		t.Fatal("全屏模式下不应触发分栏调宽光标")
@@ -272,29 +275,29 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 	}
 
 	// 3. 切到会话 B 时不串用会话 A 的全屏态，切回会话 A 恢复全屏。
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.settle()
-	if h.app.PanelHeader.Maximized || h.app.PanelOpen {
-		t.Fatalf("切到会话 B 后应独立为非全屏收起态：open=%v max=%v", h.app.PanelOpen, h.app.PanelHeader.Maximized)
+	if h.app.Panels.PanelHeader.Maximized || h.app.Panels.PanelOpen {
+		t.Fatalf("切到会话 B 后应独立为非全屏收起态：open=%v max=%v", h.app.Panels.PanelOpen, h.app.Panels.PanelHeader.Maximized)
 	}
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
-	if !h.app.PanelOpen || !h.app.PanelHeader.Maximized {
-		t.Fatalf("切回会话 A 后应恢复全屏态：open=%v max=%v", h.app.PanelOpen, h.app.PanelHeader.Maximized)
+	if !h.app.Panels.PanelOpen || !h.app.Panels.PanelHeader.Maximized {
+		t.Fatalf("切回会话 A 后应恢复全屏态：open=%v max=%v", h.app.Panels.PanelOpen, h.app.Panels.PanelHeader.Maximized)
 	}
 
 	// 4. 在非终端全屏面板中按 Esc 退出全屏，恢复对话主区。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.PanelHeader.Maximized || !h.app.PanelOpen {
-		t.Fatalf("按 Esc 应退出全屏并保持面板打开：open=%v max=%v", h.app.PanelOpen, h.app.PanelHeader.Maximized)
+	if h.app.Panels.PanelHeader.Maximized || !h.app.Panels.PanelOpen {
+		t.Fatalf("按 Esc 应退出全屏并保持面板打开：open=%v max=%v", h.app.Panels.PanelOpen, h.app.Panels.PanelHeader.Maximized)
 	}
 	if _, ok := h.tester.Find("全屏"); !ok {
 		t.Fatal("退出全屏后应恢复「全屏」按钮")
 	}
 
 	// 5. 终端全屏且焦点在终端 PTY 时，按 Esc 交给终端而不强制退出全屏。
-	h.app.addTerminalTab(nil)
+	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame, nil)
 	h.settle()
 	if err := h.tester.Click("全屏"); err != nil {
 		t.Fatalf("终端标签点击全屏失败：%v", err)
@@ -305,7 +308,7 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
-	if !h.app.PanelHeader.Maximized {
+	if !h.app.Panels.PanelHeader.Maximized {
 		t.Fatal("焦点在终端 PTY 内时按 Esc 不应抢占并退出全屏")
 	}
 
@@ -314,15 +317,15 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 		t.Fatalf("点击收起面板失败：%v", err)
 	}
 	h.settle()
-	if h.app.PanelOpen || h.app.PanelHeader.Maximized {
-		t.Fatalf("收起面板应重置全屏态：open=%v max=%v", h.app.PanelOpen, h.app.PanelHeader.Maximized)
+	if h.app.Panels.PanelOpen || h.app.Panels.PanelHeader.Maximized {
+		t.Fatalf("收起面板应重置全屏态：open=%v max=%v", h.app.Panels.PanelOpen, h.app.Panels.PanelHeader.Maximized)
 	}
 	if err := h.tester.Click("打开面板"); err != nil {
 		t.Fatalf("重新打开面板失败：%v", err)
 	}
 	h.settle()
-	if !h.app.PanelOpen || h.app.PanelHeader.Maximized {
-		t.Fatalf("重新打开后应回到常规分栏态：open=%v max=%v", h.app.PanelOpen, h.app.PanelHeader.Maximized)
+	if !h.app.Panels.PanelOpen || h.app.Panels.PanelHeader.Maximized {
+		t.Fatalf("重新打开后应回到常规分栏态：open=%v max=%v", h.app.Panels.PanelOpen, h.app.Panels.PanelHeader.Maximized)
 	}
 
 	// 7. 窄窗（< compactWindowWidth）下隐藏全屏按钮，拉宽后重新显示。
@@ -384,7 +387,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 		h.app.setGateway(testGateway)
 		h.app.Prefs.ReduceMotion = "off"
 		h.app.SidebarOpen = false
-		h.app.PanelOpen = false
+		h.app.Panels.PanelOpen = false
 		// 760x660：非 compact（全屏按钮可见），但可用宽 760-48-8=704 < 720 且高度充足，触发单屏上下排。
 		h.tester.SetSize(760, 660)
 		h.settle()
@@ -422,9 +425,9 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			}
 			chatR := h.app.ActivePane().PaneRect
 			if chatR.W < chatBefore.W-4 {
-				t.Fatalf("展开动画第 %d 帧对话列被横向挤窄：got=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.app.PanelRect)
+				t.Fatalf("展开动画第 %d 帧对话列被横向挤窄：got=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.app.Panels.PanelRect)
 			}
-			if pr := h.app.PanelRect; pr.W > 0 && pr.H > 0 && pr.Y < chatR.Y+chatR.H-2 {
+			if pr := h.app.Panels.PanelRect; pr.W > 0 && pr.H > 0 && pr.Y < chatR.Y+chatR.H-2 {
 				t.Fatalf("展开动画第 %d 帧面板应始终位于对话下方而非右侧：chat=%+v panel=%+v", step, chatR, pr)
 			}
 		}
@@ -437,7 +440,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			t.Fatalf("点击打开面板失败：%v", err)
 		}
 		h.settle()
-		openPanelR := h.app.PanelRect
+		openPanelR := h.app.Panels.PanelRect
 		if openPanelR.H < 150 || openPanelR.W < chatBefore.W-4 {
 			t.Fatalf("展开落位后面板应占满底部区域：chat=%+v panel=%+v", chatBefore, openPanelR)
 		}
@@ -455,7 +458,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			}
 			h.tester.Frame()
 			chatR := h.app.ActivePane().PaneRect
-			pr := h.app.PanelRect
+			pr := h.app.Panels.PanelRect
 			if step == 0 {
 				if subNow, ok := h.tester.Find(subLabel); !ok {
 					t.Fatalf("收起窄窗面板首帧找不到欢迎副标题 %q", subLabel)
@@ -491,8 +494,8 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			t.Fatal("收起动画期间应观察到底部面板平滑向下缩小的中间帧，而非单帧瞬消")
 		}
 		h.settle()
-		if h.app.PanelRect.H > 1 {
-			t.Fatalf("收起落位后应清空 PanelRect，实际=%+v", h.app.PanelRect)
+		if h.app.Panels.PanelRect.H > 1 {
+			t.Fatalf("收起落位后应清空 PanelRect，实际=%+v", h.app.Panels.PanelRect)
 		}
 	})
 
@@ -516,7 +519,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			h.tester.Frame()
 			chatR := h.app.ActivePane().PaneRect
 			if chatR.W > 0 && chatR.W < chatBefore.W-4 {
-				t.Fatalf("窄窗全屏收起第 %d 帧对话列被挤窄：chat=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.app.PanelRect)
+				t.Fatalf("窄窗全屏收起第 %d 帧对话列被挤窄：chat=%.1f want>=%.1f panel=%+v", step, chatR.W, chatBefore.W-4, h.app.Panels.PanelRect)
 			}
 			toggleR, hasToggle := h.tester.Find("打开面板")
 			if tabR, ok := h.tester.Find("开始"); ok {
@@ -529,4 +532,8 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			}
 		}
 	})
+}
+
+func rectsOverlap(a, b ui.Rect) bool {
+	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
 }

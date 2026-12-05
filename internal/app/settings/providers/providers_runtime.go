@@ -166,8 +166,8 @@ func (a *view) rebuildModels() {
 	if len(a.Models) > 0 && a.Prefs.Model != "" && a.Prefs.Model != a.Models[a.ModelIdx].Id {
 		a.Prefs.Model = a.Models[a.ModelIdx].Id
 	}
-	a.ModelsGen++
-	a.Bus.NotifyPopoutWindows()
+	a.Overlays.ModelsGen++
+	a.notifyPopoutWindows()
 }
 
 // createTurnModel 根据当前模型所属供应商与协议构造对应的 agent.Model 客户端。
@@ -262,17 +262,17 @@ func (a *view) updateProvider(id string, mutate func(*llm.ProviderConfig)) {
 	mutate(&cand)
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
-		a.SettingsModels.SaveError = err.Error()
+		a.Settings.SettingsModels.SaveError = err.Error()
 		return
 	}
 	providers := append([]llm.ProviderConfig(nil), a.Providers...)
 	providers[idx] = clean
 	if err := a.persistProviders(providers); err != nil {
-		a.SettingsModels.SaveError = err.Error()
+		a.Settings.SettingsModels.SaveError = err.Error()
 		return
 	}
 	a.Providers = providers
-	a.SettingsModels.SaveError = ""
+	a.Settings.SettingsModels.SaveError = ""
 	if clean.BaseURL != prev.BaseURL || clean.API != prev.API || clean.APIKey != prev.APIKey {
 		a.clearProviderTestResult(id)
 	}
@@ -291,7 +291,7 @@ func (a *view) deleteProvider(id string) {
 	providers := append([]llm.ProviderConfig(nil), a.Providers[:idx]...)
 	providers = append(providers, a.Providers[idx+1:]...)
 	if err := a.persistProviders(providers); err != nil {
-		a.SettingsModels.SaveError = err.Error()
+		a.Settings.SettingsModels.SaveError = err.Error()
 		return
 	}
 	a.Providers = providers
@@ -388,5 +388,5 @@ func (a *view) deleteProviderModels(providerID string, modelIDs []string) {
 			return
 		}
 	}
-	a.SettingsModels.SaveError = err.Error()
+	a.Settings.SettingsModels.SaveError = err.Error()
 }

@@ -123,8 +123,8 @@ func decodeTodoToolCall(tc *state.ToolCallEntry) []workflow.TodoItem {
 
 // BuildFloatingTodoCard 在对话列宽 >= 772px 且环境卡片未并排停靠时渲染右上角待办浮卡：
 // 窄屏悬浮环境卡展开且下方剩余高度充足时齐边排于正下方；若环境卡占高导致下方剩余不足则自动左移并列避让，并动态夹紧清单高度防底边裁切。
-func BuildFloatingTodoCard(a *state.App, c *ui.Context, view *state.SessionView, colWidth, colHeight float32, p theme.Palette) {
-	if a.EnvCard.DockedActive || colWidth <= 0 || colWidth < TodoFloatMinColumnWidth {
+func BuildFloatingTodoCard(a *state.App, h *Host, c *ui.Context, view *state.SessionView, colWidth, colHeight float32, p theme.Palette) {
+	if a.Overlays.EnvCard.DockedActive || colWidth <= 0 || colWidth < TodoFloatMinColumnWidth {
 		return
 	}
 	todos := ExtractSessionTodosCached(a, view)
@@ -135,8 +135,8 @@ func BuildFloatingTodoCard(a *state.App, c *ui.Context, view *state.SessionView,
 	rightInset := float32(16)
 	topOffset := float32(52)
 	listMaxH := float32(240)
-	if a.EnvCard.OverlayVisible {
-		envH := a.EnvCard.LastCardHeight
+	if a.Overlays.EnvCard.OverlayVisible {
+		envH := a.Overlays.EnvCard.LastCardHeight
 		if envH <= 0 {
 			envH = 210
 		}
@@ -160,12 +160,12 @@ func BuildFloatingTodoCard(a *state.App, c *ui.Context, view *state.SessionView,
 		listMaxH = min(float32(240), max(float32(88), colHeight-topOffset-56))
 	}
 	ui.Box(c.Key("todo-float-anchor")).Absolute().Top(topOffset).Right(rightInset).Width(cardW).ZIndex(24).Children(func() {
-		buildTodoCardBody(a, c, view, todos, true, listMaxH, p)
+		buildTodoCardBody(a, h.orEmpty(), c, view, todos, true, listMaxH, p)
 	})
 }
 
 // BuildDockedTodoCard 在宽屏并排环境卡片下方同栏流式渲染待办卡片，避免悬浮遮挡左栏消息流。
-func BuildDockedTodoCard(a *state.App, c *ui.Context, view *state.SessionView, stageHeight float32, p theme.Palette) {
+func BuildDockedTodoCard(a *state.App, h *Host, c *ui.Context, view *state.SessionView, stageHeight float32, p theme.Palette) {
 	todos := ExtractSessionTodosCached(a, view)
 	if !workflow.HasOpenTodos(todos) {
 		return
@@ -175,12 +175,12 @@ func BuildDockedTodoCard(a *state.App, c *ui.Context, view *state.SessionView, s
 		listMaxH = min(float32(220), max(float32(88), stageHeight*0.35-44))
 	}
 	ui.Box(c.Key("todo-dock-slot")).FillWidth().Shrink(0).Children(func() {
-		buildTodoCardBody(a, c, view, todos, true, listMaxH, p)
+		buildTodoCardBody(a, h.orEmpty(), c, view, todos, true, listMaxH, p)
 	})
 }
 
 // BuildInlineTodoCard 在对话列宽 < 772px 时于输入框上方紧凑渲染待办卡片。
-func BuildInlineTodoCard(a *state.App, c *ui.Context, view *state.SessionView, colWidth float32, p theme.Palette) {
+func BuildInlineTodoCard(a *state.App, h *Host, c *ui.Context, view *state.SessionView, colWidth float32, p theme.Palette) {
 	if colWidth <= 0 || colWidth >= TodoFloatMinColumnWidth {
 		return
 	}
@@ -188,10 +188,10 @@ func BuildInlineTodoCard(a *state.App, c *ui.Context, view *state.SessionView, c
 	if !workflow.HasOpenTodos(todos) {
 		return
 	}
-	buildTodoCardBody(a, c, view, todos, false, 200, p)
+	buildTodoCardBody(a, h.orEmpty(), c, view, todos, false, 200, p)
 }
 
-func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, todos []workflow.TodoItem, floating bool, listMaxH float32, p theme.Palette) {
+func buildTodoCardBody(a *state.App, h *Host, c *ui.Context, view *state.SessionView, todos []workflow.TodoItem, floating bool, listMaxH float32, p theme.Palette) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	sid := view.UiKey()
 	open, exists := a.AgentRuntime.Workflow.TodoOpen[sid]
@@ -250,7 +250,7 @@ func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, tod
 			})
 			hdr.OnClick(func() { a.AgentRuntime.Workflow.TodoOpen[sid] = !open })
 			if canQuickAction {
-				buildTodoQuickActionButton(a, c, "todo-hd-act-"+sid, view.Id, running, failed, p, m)
+				buildTodoQuickActionButton(a, h, c, "todo-hd-act-"+sid, view.Id, running, failed, p, m)
 			}
 		})
 
@@ -282,7 +282,7 @@ func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, tod
 								}
 							}
 							row.Children(func() {
-								buildTodoLeadingMark(a, c, sid, idx, it, running, stopped, failed, showAction, reduced, p, m)
+								buildTodoLeadingMark(a, h, c, sid, idx, it, running, stopped, failed, showAction, reduced, p, m)
 								txtCol := p.Ink
 								if it.Status == workflow.TodoCompleted {
 									txtCol = p.InkFaint
@@ -312,7 +312,7 @@ func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, tod
 	})
 }
 
-func buildTodoQuickActionButton(a *state.App, c *ui.Context, key, sid string, running, failed bool, p theme.Palette, m locales.Messages) {
+func buildTodoQuickActionButton(a *state.App, h *Host, c *ui.Context, key, sid string, running, failed bool, p theme.Palette, m locales.Messages) {
 	ic := icons.Play
 	tip := m.ChatContinue()
 	if running {
@@ -325,28 +325,28 @@ func buildTodoQuickActionButton(a *state.App, c *ui.Context, key, sid string, ru
 	btn := ui.ButtonBase(c.Key(key)).Size(20, 20).Radius(p.RSM).Shrink(0).
 		Center().Cursor(ui.CursorPointer).Background(p.AccentDim).Label(tip).Tooltip(tip)
 	btn.Children(func() { ui.Icon(c, ic).Size(10, 10).TextColor(p.Accent) })
-	popoutPane := activePopoutPane(a)
+	popoutPane := activePopoutPane(c)
 	btn.OnClick(func() {
 		if running {
-			if sid != "" && a.Bus.StopSession != nil {
-				a.Bus.StopSession(sid)
-			} else if a.Bus.StopCurrent != nil {
-				a.Bus.StopCurrent()
+			if sid != "" && h.StopSession != nil {
+				h.StopSession(sid)
+			} else if h.StopCurrent != nil {
+				h.StopCurrent()
 			}
-		} else if failed && a.Bus.RetryTurnFromTodo != nil {
+		} else if failed && h.RetryTurnFromTodo != nil {
 			markConfirmTargetForPane(a, popoutPane, sid)
-			a.Bus.RetryTurnFromTodo(c)
-		} else if sid != "" && a.Bus.ContinueSession != nil {
-			a.Bus.ContinueSession(sid)
-		} else if a.Bus.ContinueCurrent != nil {
-			a.Bus.ContinueCurrent()
+			h.RetryTurnFromTodo(c)
+		} else if sid != "" && h.ContinueSession != nil {
+			h.ContinueSession(sid)
+		} else if h.ContinueCurrent != nil {
+			h.ContinueCurrent()
 		}
 	})
 }
 
-func buildTodoLeadingMark(a *state.App, c *ui.Context, sid string, idx int, it workflow.TodoItem, running, stopped, failed, showAction, reduced bool, p theme.Palette, m locales.Messages) {
+func buildTodoLeadingMark(a *state.App, h *Host, c *ui.Context, sid string, idx int, it workflow.TodoItem, running, stopped, failed, showAction, reduced bool, p theme.Palette, m locales.Messages) {
 	if showAction && it.Status == workflow.TodoInProgress {
-		buildTodoQuickActionButton(a, c, fmt.Sprintf("todo-act-%s-%d", sid, idx), sid, running, failed, p, m)
+		buildTodoQuickActionButton(a, h, c, fmt.Sprintf("todo-act-%s-%d", sid, idx), sid, running, failed, p, m)
 		return
 	}
 

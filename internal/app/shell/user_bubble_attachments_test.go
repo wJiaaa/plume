@@ -11,6 +11,12 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	deskmedia "plume/internal/app/desktop/media"
+	deskwin "plume/internal/app/desktop/windows"
+	setdialog "plume/internal/app/settings/dialog"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -36,7 +42,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.setGateway(testGateway)
 	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model {
@@ -56,7 +62,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	if err := os.WriteFile(zipPath, []byte{'P', 'K', 0x03, 0x04, 0x00, 0x01}, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(workDir)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
 	h.settle()
 
 	if err := h.tester.Click("消息"); err != nil {
@@ -65,17 +71,17 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	h.tester.Frame()
 
 	pngBytes := makeTinyPNG(t)
-	h.app.ReadClipboardImage = func() []byte { return pngBytes }
-	h.app.attachFilePaths([]string{folderPath, codePath, zipPath})
-	if !h.app.tryPasteClipboardImage() {
+	h.app.Host.ReadClipboardImage = func() []byte { return pngBytes }
+	h.app.sessions.AttachFilePaths([]string{folderPath, codePath, zipPath})
+	if !h.app.sessions.TryPasteClipboardImage() {
 		t.Fatal("粘贴图片失败")
 	}
 	typeComposerRunes(h.tester, "看下这个目录")
 	h.settle()
 
 	// 提交发送并等待助手完成。
-	h.app.submitComposer(h.app.Input, false, func(s string) {
-		h.app.ComposerField.SetMarkdown(s, &h.app.Input)
+	h.app.turns.SubmitComposer(h.app.Composer.Input, false, func(s string) {
+		h.app.Composer.ComposerField.SetMarkdown(s, &h.app.Composer.Input)
 	})
 	h.applyUntil("等待含附件消息回合完成", func() bool {
 		v := h.app.CurrentView()
@@ -115,20 +121,20 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 		t.Fatalf("左键点击气泡内 demo.go 芯片失败: %v", err)
 	}
 	h.settle()
-	if !h.app.PanelOpen {
+	if !h.app.Panels.PanelOpen {
 		t.Fatal("左键点击已发气泡内的工作区文件芯片应打开右侧预览面板")
 	}
-	h.app.PanelOpen = false
+	h.app.Panels.PanelOpen = false
 	h.settle()
 
 	if err := h.tester.Click("图片 1"); err != nil {
 		t.Fatalf("左键点击气泡内图片芯片失败: %v", err)
 	}
 	h.settle()
-	if h.app.Lightbox == nil || h.app.Lightbox.Index != 0 {
-		t.Fatalf("左键点击已发气泡内图片芯片应打开灯箱第 0 张，got=%+v", h.app.Lightbox)
+	if h.app.Overlays.Lightbox == nil || h.app.Overlays.Lightbox.Index != 0 {
+		t.Fatalf("左键点击已发气泡内图片芯片应打开灯箱第 0 张，got=%+v", h.app.Overlays.Lightbox)
 	}
-	h.app.Lightbox = nil
+	h.app.Overlays.Lightbox = nil
 	h.settle()
 
 	// 3. 右键已发芯片弹出只读附件菜单：含打开/复制路径，绝不含剪切/移除。
@@ -169,8 +175,8 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyUp)
 	h.settle()
-	if strings.Contains(h.app.Input, "[Attached folder:") || strings.Contains(h.app.Input, "// 附件：") || !strings.Contains(h.app.Input, "看下这个目录") {
-		t.Fatalf("输入框历史翻阅不应泄露附件提示块，got=%q", h.app.Input)
+	if strings.Contains(h.app.Composer.Input, "[Attached folder:") || strings.Contains(h.app.Composer.Input, "// 附件：") || !strings.Contains(h.app.Composer.Input, "看下这个目录") {
+		t.Fatalf("输入框历史翻阅不应泄露附件提示块，got=%q", h.app.Composer.Input)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -180,7 +186,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	delete(h.app.Views, sid)
 	h.app.CurrentID = ""
 	h.tester.SetLocale("en")
-	h.app.openSession(sid)
+	h.app.sessions.OpenSession(sid)
 	h.applyUntil("从 SQLite 重载会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) >= 2
@@ -228,7 +234,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	h.settle()
 
 	// 8. 明暗双主题真渲染像素校验：用户气泡中的芯片区域具备明显非气泡底色像素（胶囊底+图标+文字）。
-	accent := accentPresets[0].Color
+	accent := setdialog.AccentPresets[0].Color
 	for _, dark := range []bool{false, true} {
 		if dark {
 			h.app.Prefs.Theme = string(mygo.ThemeDark)
@@ -253,13 +259,13 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.setGateway(testGateway)
 	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model {
 		return staticEchoModel{reply: "分析完成。"}
 	}
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow {
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow {
 		return &fakePopoutWindow{opts: opts}
 	}
 
@@ -269,14 +275,14 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	if err := os.WriteFile(bigPath, []byte(strings.Repeat(bigLine, 600)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bigAtt, err := h.app.loadFileAttachment(bigPath)
+	bigAtt, err := deskmedia.LoadFileAttachment(&h.app.App, bigPath)
 	if err != nil {
 		t.Fatalf("加载大日志失败: %v", err)
 	}
 	bigAtt.Label = "big.log"
 
 	// 1. 发送 1 行正文 + 36,000 字大文本附件，验证不泄出 // 附件：且不误触发 14 行折叠（「展开全文」）。
-	h.app.sendMessage("【big.log】分析一下错误", []pendingAttachment{bigAtt}, "")
+	h.app.turns.SendMessage("【big.log】分析一下错误", []state.PendingAttachment{bigAtt}, "")
 	h.applyUntil("等待大文件首轮完成", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && v.Id != "" && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[1].Done
@@ -294,7 +300,7 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	}
 
 	// 2. 再发一条消息，使第 1 条变为历史消息；点撤回弹出确认弹窗时预览应干净无围栏。
-	h.app.sendMessage("第二句追问", nil, "")
+	h.app.turns.SendMessage("第二句追问", nil, "")
 	h.applyUntil("等待第二轮完成", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && v.Cancel == nil && len(v.Messages) >= 4 && v.Messages[3].Done
@@ -302,21 +308,21 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	h.settle()
 
 	firstUser := h.app.CurrentView().Messages[0]
-	h.app.openRevertConfirm(firstUser)
+	sessionops.OpenRevertConfirmFor(&h.app.App, "", firstUser)
 	h.settle()
-	if h.app.RevertConfirm == nil || strings.Contains(h.app.RevertConfirm.Preview, "// 附件：") || !strings.Contains(h.app.RevertConfirm.Preview, "分析一下错误") {
-		t.Fatalf("撤回确认摘要不应泄露附件围栏，got=%+v", h.app.RevertConfirm)
+	if h.app.Overlays.RevertConfirm == nil || strings.Contains(h.app.Overlays.RevertConfirm.Preview, "// 附件：") || !strings.Contains(h.app.Overlays.RevertConfirm.Preview, "分析一下错误") {
+		t.Fatalf("撤回确认摘要不应泄露附件围栏，got=%+v", h.app.Overlays.RevertConfirm)
 	}
-	h.app.RevertConfirm = nil
+	h.app.Overlays.RevertConfirm = nil
 
 	// 3. 打开独立弹出会话窗口，验证弹出窗中用户消息同样渲染为芯片、不泄露附件围栏。
 	sid := h.app.CurrentID
-	h.app.openSessionWindow(sid)
-	sw := h.app.SessionWindows[sid]
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sid)
+	sw := h.app.Panels.SessionWindows[sid]
 	if sw == nil {
 		t.Fatal("独立会话窗口未创建")
 	}
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.Frame()
 	swJoined := strings.Join(swTester.Texts(), "\n")
 	if strings.Contains(swJoined, "// 附件：") || strings.Contains(swJoined, "[Attached ") {
@@ -356,7 +362,7 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 			Timestamp:  time.Now().UnixMilli() - 1000,
 		},
 	})
-	h.app.openSession(legacySess.ID)
+	h.app.sessions.OpenSession(legacySess.ID)
 	h.applyUntil("加载老会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && v.Id == legacySess.ID && !v.Loading && len(v.Messages) == 2
@@ -374,7 +380,7 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	steerFolder := filepath.Join(dir, "steer-dir")
 	_ = os.MkdirAll(steerFolder, 0o755)
 	steerRaw := kit.FormatAttachmentFolderPrompt("steer-dir", steerFolder) + "\n\n【steer-dir】插话检查"
-	steerItem := newQueueItem(steerRaw, nil, llm.FileAttachment{Name: "steer-dir", Label: "steer-dir", Path: steerFolder, Kind: "folder"})
+	steerItem := sessionops.NewQueueItem(steerRaw, nil, llm.FileAttachment{Name: "steer-dir", Label: "steer-dir", Path: steerFolder, Kind: "folder"})
 	steerItem.Steered = true
 	if steerItem.DisplayText != "【steer-dir】插话检查" {
 		t.Fatalf("Steered 排队项应保留干净 DisplayText，got=%q", steerItem.DisplayText)

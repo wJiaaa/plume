@@ -169,7 +169,7 @@ func (a *view) activeDraftMediaKeepSet() map[string]bool {
 			}
 		}
 	}
-	for _, att := range a.Attachments {
+	for _, att := range a.Composer.Attachments {
 		if att.IsImage {
 			addPath(att.MediaPath)
 		}
@@ -188,51 +188,21 @@ func (a *view) activeDraftMediaKeepSet() map[string]bool {
 	return keep
 }
 
-// garbageCollectMediaAsync 在后台按 media_refs 串行防抖清理孤儿原图与 thumbs/ 缩略图，
-// 使用互斥锁维护 pending 标记与最新活跃草稿 keep 快照，避免丢触发与误删新粘贴的草稿图。
+// garbageCollectMediaAsync 在后台按 media_refs 经 Runtime.MediaGC 防抖清理孤儿原图与 thumbs/ 缩略图。
 func (a *view) garbageCollectMediaAsync() {
-	if a.Store == nil || a.DataDir == "" {
+	if a.RT == nil || a.RT.MediaGC == nil {
 		return
 	}
-	keep := a.activeDraftMediaKeepSet()
-	a.MediaGCMu.Lock()
-	a.MediaGCKeep = keep
-	a.MediaGCPending = true
-	if a.MediaGCRunning {
-		a.MediaGCMu.Unlock()
-		return
-	}
-	a.MediaGCRunning = true
-	a.MediaGCMu.Unlock()
-
-	store := a.Store
-	mediaDir := a.mediaDir()
-	go func() {
-		for {
-			a.MediaGCMu.Lock()
-			if !a.MediaGCPending {
-				a.MediaGCRunning = false
-				a.MediaGCMu.Unlock()
-				return
-			}
-			a.MediaGCPending = false
-			curKeep := a.MediaGCKeep
-			a.MediaGCMu.Unlock()
-
-			if _, err := store.GarbageCollectMedia(context.Background(), mediaDir, curKeep); err != nil {
-				log.Printf("plume: media gc failed: %v", err)
-			}
-		}
-	}()
+	a.RT.TriggerMediaGC(a.activeDraftMediaKeepSet())
 }
 
 // pruneOrphanScratchAsync 先快照当前磁盘上已有的 scratch 会话目录，再查数据库全量存活会话（含已归档），
 // 仅清理「先于查询就存在且已不在数据库内」的孤儿目录，避免先查后扫的 TOCTOU 误删刚新建的会话目录。
 func (a *view) pruneOrphanScratchAsync() {
-	if a.Store == nil || a.DataDir == "" {
+	if a.RT == nil || a.RT.Store == nil || a.DataDir == "" {
 		return
 	}
-	store, dataDir := a.Store, a.DataDir
+	store, dataDir := a.RT.Store, a.DataDir
 	go func() {
 		mgr := scratch.NewManager(dataDir)
 		entries, err := os.ReadDir(mgr.Root())
@@ -286,73 +256,51 @@ func (a *view) forgetSessionScratchAsync(ids ...string) {
 	}()
 }
 
-// openMarkdownImageLightbox 打开回复正文内点击的本地图片灯箱，并收集同一回复内全部独立本地图支持左右翻阅。
-func (a *view) openMarkdownImageLightbox(cwd string, msgID int, clickedDest, clickedAlt string) {
-	resolvedClicked, ok := resolveMarkdownLocalImagePath(cwd, clickedDest)
+// openMarkdownImageLightbox 打开回复正文内点击的本地图片灯箱，按显式会话定位同消息全部本地图并归属至触发窗格。
+func (a *view) openMarkdownImageLightbox(sessionID, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
+	resolvedClicked, ok := ResolveMarkdownLocalImagePath(a.App, cwd, clickedDest)
 	if !ok {
 		return
 	}
 	var images []state.LightboxImage
 	startIdx := 0
-	if view := a.CurrentView(); view != nil && msgID > 0 {
-		for _, msg := range view.Messages {
+	var targetView *state.SessionView
+	if sessionID != "" {
+		targetView = a.Views[sessionID]
+	}
+	if targetView == nil {
+		targetView = a.CurrentView()
+	}
+	if targetView != nil && msgID > 0 {
+		for _, msg := range targetView.Messages {
 			if msg.Id == msgID {
-				images = collectMessageMarkdownImages(cwd, msg.Text)
+				images = a.collectMessageMarkdownImages(cwd, msg.Text)
 				break
 			}
 		}
 	}
-	if len(images) == 0 {
+	found := false
+	for i, img := range images {
+		if filepath.Clean(img.Path) == filepath.Clean(resolvedClicked) {
+			startIdx = i
+			found = true
+			break
+		}
+	}
+	if !found {
 		title := strings.TrimSpace(clickedAlt)
 		if title == "" {
 			title = filepath.Base(resolvedClicked)
 		}
 		images = []state.LightboxImage{{Title: title, Path: resolvedClicked, Root: cwd}}
-	} else {
-		for i, img := range images {
-			if filepath.Clean(img.Path) == filepath.Clean(resolvedClicked) {
-				startIdx = i
-				break
-			}
-		}
+		startIdx = 0
 	}
-	a.OpenImageLightbox(images, startIdx)
-}
-
-func resolveMarkdownLocalImagePath(cwd, dest string) (string, bool) {
-	if cwd == "" || dest == "" || strings.Contains(dest, "://") || strings.HasPrefix(dest, "data:") {
-		return "", false
-	}
-	baseAbs, err := filepath.Abs(cwd)
-	if err != nil {
-		return "", false
-	}
-	if realBase, err := filepath.EvalSymlinks(baseAbs); err == nil {
-		baseAbs = realBase
-	}
-	raw := filepath.FromSlash(strings.TrimPrefix(dest, "file:"))
-	if filepath.IsAbs(raw) {
-		return "", false
-	}
-	joined := filepath.Clean(filepath.Join(baseAbs, raw))
-	resolved, err := filepath.EvalSymlinks(joined)
-	if err != nil {
-		return "", false
-	}
-	rel, err := filepath.Rel(baseAbs, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 20<<20 {
-		return "", false
-	}
-	return resolved, true
+	a.OpenImageLightboxFor(paneID, images, startIdx)
 }
 
 // collectMessageMarkdownImages 从单条回复 Markdown 文本中按顺序采集所有非链接嵌套的独立本地图片。
-func collectMessageMarkdownImages(cwd, mdText string) []state.LightboxImage {
-	if cwd == "" || strings.TrimSpace(mdText) == "" {
+func (a *view) collectMessageMarkdownImages(cwd, mdText string) []state.LightboxImage {
+	if strings.TrimSpace(mdText) == "" {
 		return nil
 	}
 	doc := parser.Parse(mdText)
@@ -383,7 +331,7 @@ func collectMessageMarkdownImages(cwd, mdText string) []state.LightboxImage {
 			if in[k].Kind != parser.Image {
 				continue
 			}
-			abs, ok := resolveMarkdownLocalImagePath(cwd, in[k].Dest)
+			abs, ok := ResolveMarkdownLocalImagePath(a.App, cwd, in[k].Dest)
 			if !ok || seen[abs] {
 				continue
 			}

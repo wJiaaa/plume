@@ -73,7 +73,7 @@ func (a *view) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Op
 		if err != nil {
 			return
 		}
-		a.Bus.OpenSingleMarkdownImageLightbox(docDir, resolved, title)
+		a.host.OpenSingleMarkdownImageLightbox(c, docDir, resolved, title)
 	}
 	opts.OpenImage = func(info markdown.ImageInfo) {
 		title := info.Title

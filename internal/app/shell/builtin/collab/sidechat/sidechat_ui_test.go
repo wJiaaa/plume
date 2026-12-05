@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/shell/builtin/childchat"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
@@ -116,9 +118,12 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 	}
 
 	reg := stateplugins.NewRegistry()
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: store})
+	rt.Plugins = reg
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
+		RT:        rt,
 		DataDir:   dir,
-		Store:     store,
 		CurrentID: parent.ID,
 		Prefs:     state.DefaultPreferences(),
 		Sessions:  []session.Summary{parent, peer},
@@ -130,12 +135,10 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 			{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},
 			{Id: "gpt-5", Name: "GPT-5", ContextTokens: 200000},
 		},
-		AgentRuntime: state.AgentRuntimeState{Plugins: reg},
 	}
 	a.Prefs.ReduceMotion = "on"
-	a.Panes.EnsureInit()
-	a.Panes.Primary.SessionID = parent.ID
-	a.AgentRuntime.EnsureCollabRuntime()
+	a.Composer.Panes.EnsureInit()
+	a.Composer.Panes.Primary.SessionID = parent.ID
 
 	h := &sideChatHarness{
 		app:    a,
@@ -149,18 +152,27 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 			pluginID: sidechatdomain.PluginID,
 		},
 	}
-	a.Bus.SendMessageToViewWithDelivery = func(v *state.SessionView, _ bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, _ commands.Delivery, _ bool) {
+	sendWithDelivery := func(v *state.SessionView, _ bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, _ commands.Delivery, _ bool) {
 		sid := ""
 		if v != nil {
 			sid = v.Id
 		}
 		h.sent = append(h.sent, sentRecord{SessionID: sid, Text: rawText, Atts: atts, Quotes: quotes})
 	}
-	a.Bus.OpenSession = func(sid string) {
+	openSession := func(sid string) {
 		h.host.opened = append(h.host.opened, sid)
 	}
 
-	plg := New(a)
+	plg := New(a, &Host{
+		ChildChat: &childchat.Host{
+			Composer: &childchat.ComposerHost{
+				SendMessageToViewWithDelivery: sendWithDelivery,
+			},
+			OpenSession: openSession,
+		},
+		SendMessageToViewWithDelivery: sendWithDelivery,
+		OpenSession:                   openSession,
+	})
 	h.plugin = plg
 	if err := reg.Register(plg); err != nil {
 		t.Fatalf("register plugin: %v", err)
@@ -170,8 +182,8 @@ func newSideChatHarness(t *testing.T) *sideChatHarness {
 	}
 	t.Cleanup(func() {
 		_ = reg.ShutdownAll(context.Background())
-		if a.AgentRuntime.CollabHub != nil {
-			a.AgentRuntime.CollabHub.Close()
+		if a.RT.CollabHub != nil {
+			a.RT.CollabHub.Close()
 		}
 	})
 	return h
@@ -212,7 +224,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 				CWD:       h.parent.CWD,
 				PanelW:    360,
 				PanelH:    640,
-				Shown:     h.app.PanelOpen,
+				Shown:     h.app.Panels.PanelOpen,
 			})
 		}
 		h.plugin.BuildPanelTabOverlay(c, p, m)
@@ -228,7 +240,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	if !tester.HasText("侧边聊天") || !tester.HasText("围绕当前对话聊一聊") {
 		t.Fatalf("空侧边聊天应渲染居中空态，texts=%q", tester.Texts())
 	}
-	if !h.app.AgentRuntime.ApprovalClaims.IsClaimed(side1) {
+	if !h.app.RT.ApprovalClaims.IsClaimed(side1) {
 		t.Fatalf("expected side1 %s approval claimed while visible", side1)
 	}
 	if !h.plugin.AllowToolForSession(side1, sidechatdomain.ToolReadMainChat) {
@@ -243,12 +255,12 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	if err != nil || tab2 == nil || side2 == "" || side2 == side1 {
 		t.Fatalf("openNewSidePanelTab 2 failed: tab=%+v side2=%q side1=%q err=%v", tab2, side2, side1, err)
 	}
-	if len(h.app.PanelTabs) != 2 {
-		t.Fatalf("期望右侧顶栏存在 2 个独立 side-chat 标签页，实际=%d", len(h.app.PanelTabs))
+	if len(h.app.Panels.PanelTabs) != 2 {
+		t.Fatalf("期望右侧顶栏存在 2 个独立 side-chat 标签页，实际=%d", len(h.app.Panels.PanelTabs))
 	}
 	tester.Frame()
 	tester.Frame()
-	if !h.app.AgentRuntime.ApprovalClaims.IsClaimed(side2) {
+	if !h.app.RT.ApprovalClaims.IsClaimed(side2) {
 		t.Fatalf("expected active tab2 side2 %s approval claimed", side2)
 	}
 
@@ -268,14 +280,14 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 	if !ok || !meta1.Unread || meta1.Title != "排查超时原因" {
 		t.Fatalf("后台 tab1 的 PanelTabMeta 应暴露动态标题与 Unread=true，got=%+v ok=%v", meta1, ok)
 	}
-	h.app.ActivePanelTabID = tab1.Id
+	h.app.Panels.ActivePanelTabID = tab1.Id
 	tester.Frame()
 	if h.plugin.IsUnread(side1) {
 		t.Fatal("切回 tab1 并可见后应清除未读点")
 	}
 
 	// 4. 极简无边框 TaskStrip：无「交办给主会话」折叠卡片头，直接展示任务标题并支持撤回。
-	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID:          "ct-1",
 		ParentID:    h.parent.ID,
 		ChildID:     side1,
@@ -294,7 +306,7 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 		t.Fatalf("click withdraw task failed: %v", err)
 	}
 	tester.Frame()
-	if tk, ok := h.app.AgentRuntime.ChildTasks.Get("ct-1"); !ok || tk.Status != delivery.ChildTaskCancelled {
+	if tk, ok := h.app.RT.ChildTasks.Get("ct-1"); !ok || tk.Status != delivery.ChildTaskCancelled {
 		t.Fatalf("expected ct-1 cancelled, got %+v ok=%v", tk, ok)
 	}
 
@@ -314,9 +326,9 @@ func TestSideChatTopLevelMultiTabsEmptyStateUnreadCloseConfirmAndTaskStrip(t *te
 
 	// 6. 收起侧边聊天面板（⌥⌘S）自动释放全部审批认领。
 	h.plugin.ToggleSideChatPanel(nil, h.parent.ID)
-	if h.app.PanelOpen || h.app.AgentRuntime.ApprovalClaims.IsClaimed(side1) || h.app.AgentRuntime.ApprovalClaims.IsClaimed(side2) {
+	if h.app.Panels.PanelOpen || h.app.RT.ApprovalClaims.IsClaimed(side1) || h.app.RT.ApprovalClaims.IsClaimed(side2) {
 		t.Fatalf("closing panel must release all approval claims: open=%v c1=%v c2=%v",
-			h.app.PanelOpen, h.app.AgentRuntime.ApprovalClaims.IsClaimed(side1), h.app.AgentRuntime.ApprovalClaims.IsClaimed(side2))
+			h.app.Panels.PanelOpen, h.app.RT.ApprovalClaims.IsClaimed(side1), h.app.RT.ApprovalClaims.IsClaimed(side2))
 	}
 	h.plugin.ToggleSideChatPanel(nil, h.parent.ID)
 	tester.Frame()

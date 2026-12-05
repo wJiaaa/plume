@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -20,6 +19,7 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
+	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
 	"plume/internal/plugin/runtime"
@@ -49,13 +49,6 @@ func Run() {
 	platform.ApplyMacFontSmoothing(prefs.FontSmoothingEnabled())
 	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))
 
-	// 后台送回主线程的更新都在窗口开出来之后；通过 atomic.Pointer 消除启动早期并发读写竞态。
-	var window atomic.Pointer[mygo.Window]
-	update := func(fn func()) {
-		if w := window.Load(); w != nil {
-			w.Update(fn)
-		}
-	}
 	store, storeErr := openStore(dataDir)
 	if storeErr != nil {
 		// 会话库无法打开或 PRAGMA user_version 高于当前版本时，弹窗说明并安全退出，绝不改写磁盘库文件。
@@ -66,19 +59,22 @@ func Run() {
 		_ = mygo.App.Run()
 		os.Exit(1)
 	}
-	a := newApp(dataDir, store, prefs, update)
+	// 最先注册 defer store.Close()，按 LIFO 最后关闭 SQLite，确保内置/外部插件与写盘队列全部排空后再关库。
+	defer store.Close()
+	a := newApp(dataDir, store, prefs, nil)
+	// 生产启动先声明异步 UI 模式，防止内置插件在主窗绑定前把 UI 回调内联到后台协程执行。
+	a.RT.ExpectAsyncDispatch()
 	panelskinstudio.SyncNativeAppearance(&a.App)
 	if runtime.GOOS == "darwin" {
-		a.SetFontSmoothing = platform.ApplyMacFontSmoothing
+		a.Host.SetFontSmoothing = platform.ApplyMacFontSmoothing
 	}
 	appCtx, cancelApp := context.WithCancel(context.Background())
-	pluginRT := pluginruntime.New(dataDir, update)
+	pluginRT := pluginruntime.New(dataDir, a.RT.Dispatch)
 	a.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(a.PluginSurfaces.SetSurfaces)
-	if err := shellbuiltin.Init(&a.App, pluginRT); err != nil {
+	if err := shellbuiltin.Init(&a.App, pluginRT, &a.builtinHost); err != nil {
 		log.Printf("builtin plugins init warning: %v", err)
 	}
-	shellbuiltin.WirePluginBus(&a.App)
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -94,13 +90,12 @@ func Run() {
 	if err := magpie.Setup(dataDir); err != nil {
 		a.ErrorText = locales.ErrorMagpieSetup(err.Error())
 	}
-	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App); provErr != nil && a.ErrorText == "" {
+	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
 		a.ErrorText = provErr.Error()
 	}
 	if prefsErr != nil {
 		a.ErrorText = prefsErr.Error()
 	}
-	defer store.Close()
 	if err := store.SettleStaleCompactionRuns(context.Background()); err != nil {
 		log.Printf("settle stale compaction runs warning: %v", err)
 	}
@@ -112,17 +107,15 @@ func Run() {
 		a.ErrorText = err.Error()
 	}
 	a.Sessions = sessions
-	if a.AgentRuntime.PromptPresets != nil {
+	if a.RT.PromptPresets != nil {
 		alive := make(map[string]bool, len(sessions))
 		for _, s := range sessions {
 			alive[s.ID] = true
 		}
-		presets := a.AgentRuntime.PromptPresets
-		a.TurnWG.Add(1)
-		go func() {
-			defer a.TurnWG.Done()
+		presets := a.RT.PromptPresets
+		a.RT.Spawn(func() {
 			presets.KeepOnly(alive)
-		}()
+		})
 	}
 	// LIFO 清理顺序：先取消全局监听与后台任务、刷完偏好/项目写盘，再关闭 SQLite 与插件运行时。
 	defer a.close()
@@ -153,9 +146,9 @@ func Run() {
 			options.HideWindowButtons = true
 		}
 		win := mygo.NewWindow(options)
-		window.Store(win)
+		a.RT.BindDispatch(win.Update)
 		if runtime.GOOS == "darwin" {
-			a.SetVibrancy = func(on bool) {
+			a.Host.SetVibrancy = func(on bool) {
 				if on {
 					win.SetVibrancy(mygo.VibrancyUnderWindow)
 					return
@@ -163,13 +156,21 @@ func Run() {
 				win.SetVibrancy(mygo.VibrancyNone)
 			}
 		}
-		deskwin.RestoreSessionPanelState(&a.App, "")
-		_ = deskbridge.SetupDesktopBridge(win, &a.App, pluginRT)
+		deskwin.RestoreSessionPanelState(&a.App, &a.desktop.windows, "")
+		_ = deskbridge.SetupDesktopBridge(win, &a.App, &a.desktop.bridge, pluginRT)
 		deskmedia.GarbageCollectMediaAsync(&a.App)
 		deskmedia.PruneOrphanScratchAsync(&a.App)
 		pluginRT.StartAsync(appCtx)
-		go watchGateway(appCtx, dataDir, win.Update, a)
-		setproviders.StartModelCatalogSync(&a.App, appCtx)
+		go watchGateway(appCtx, dataDir, a.RT, func(gateway magpie.Gateway, readErr error) {
+			if readErr != nil {
+				a.GatewayError = readErr.Error()
+				return
+			}
+			a.GatewayError = ""
+			a.setGateway(gateway)
+		})
+		go sandbox.PrimeLoginEnv(false)
+		setproviders.StartModelCatalogSync(&a.App, &a.settings.providers, appCtx)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -202,8 +203,8 @@ func openStore(dataDir string) (*session.Store, error) {
 }
 
 // watchGateway 每秒看一眼 credentials.json，变了就重读：Magpie 在 Agent 页换模型、改网关，下一轮就用上。
-// 读不了、读不懂时保留上一次读到的网关，原因显示在设置的模型页。
-func watchGateway(ctx context.Context, dataDir string, update func(fn func()), a *app) {
+// 读不了、读不懂时保留上一次读到的网关，原因显示在设置的模型页；后台协程不持 *app，仅经 rt.Dispatch 回调主线程。
+func watchGateway(ctx context.Context, dataDir string, rt *state.Runtime, apply func(magpie.Gateway, error)) {
 	path := magpie.CredentialsPath(dataDir)
 	var seen os.FileInfo
 	poll := func() {
@@ -212,13 +213,8 @@ func watchGateway(ctx context.Context, dataDir string, update func(fn func()), a
 		if changed || (err != nil && seen != nil) {
 			seen = info
 			gateway, readErr := magpie.Read(dataDir)
-			update(func() {
-				if readErr != nil {
-					a.GatewayError = readErr.Error()
-					return
-				}
-				a.GatewayError = ""
-				a.setGateway(gateway)
+			rt.Dispatch(func() {
+				apply(gateway, readErr)
 			})
 		}
 	}

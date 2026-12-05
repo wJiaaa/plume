@@ -15,6 +15,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	chatfilelink "plume/internal/app/chat/filelink"
+	chatmd "plume/internal/app/chat/markdown"
+	chattranscript "plume/internal/app/chat/transcript"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/core/llm"
 )
@@ -27,24 +32,24 @@ func TestMarkdownStreamAlignRevealPhraseRushAndFollowSpring(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "你好"}}, Timestamp: now - 3000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "已收到。"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
 	})
 	h.settle()
 
-	if h.app.Md.Reveal == nil {
+	if h.app.Composer.Md.Reveal == nil {
 		t.Fatal("buildTranscript 应配置 a.md.Reveal")
 	}
-	if h.app.Md.Reveal.Phrase != 32*time.Millisecond {
-		t.Fatalf("a.md.Reveal.Phrase = %v, want 32ms", h.app.Md.Reveal.Phrase)
+	if h.app.Composer.Md.Reveal.Phrase != 32*time.Millisecond {
+		t.Fatalf("a.md.Reveal.Phrase = %v, want 32ms", h.app.Composer.Md.Reveal.Phrase)
 	}
-	if h.app.Md.Reveal.Rush != 120*time.Millisecond {
-		t.Fatalf("a.md.Reveal.Rush = %v, want 120ms", h.app.Md.Reveal.Rush)
+	if h.app.Composer.Md.Reveal.Rush != 120*time.Millisecond {
+		t.Fatalf("a.md.Reveal.Rush = %v, want 120ms", h.app.Composer.Md.Reveal.Rush)
 	}
-	if !h.app.Md.Reveal.Direct || !h.app.Md.Reveal.CompleteTail {
-		t.Fatalf("a.md.Reveal 应启用 Direct 与 CompleteTail：%+v", *h.app.Md.Reveal)
+	if !h.app.Composer.Md.Reveal.Direct || !h.app.Composer.Md.Reveal.CompleteTail {
+		t.Fatalf("a.md.Reveal 应启用 Direct 与 CompleteTail：%+v", *h.app.Composer.Md.Reveal)
 	}
 
 	v := h.app.CurrentView()
@@ -58,12 +63,12 @@ func TestMarkdownStreamAlignRevealPhraseRushAndFollowSpring(t *testing.T) {
 	if fa.Spring.Bounce != 0 {
 		t.Fatalf("FollowAnimation 应无过冲（Bounce=0），实际 Bounce=%v", fa.Spring.Bounce)
 	}
-	if fa.Spring.Duration < followDurMin || fa.Spring.Duration > followDurMax {
-		t.Fatalf("FollowAnimation 自适应弹簧周期应在 [%v, %v]，实际 %v", followDurMin, followDurMax, fa.Spring.Duration)
+	if fa.Spring.Duration < chattranscript.FollowDurMin || fa.Spring.Duration > chattranscript.FollowDurMax {
+		t.Fatalf("FollowAnimation 自适应弹簧周期应在 [%v, %v]，实际 %v", chattranscript.FollowDurMin, chattranscript.FollowDurMax, fa.Spring.Duration)
 	}
 
 	// 验证 Markdown 主题正文/标题字距对齐 Electron markdown.css，且用户气泡主题关闭正文字距。
-	th := h.app.Md.Theme
+	th := h.app.Composer.Md.Theme
 	if th == nil {
 		t.Fatal("buildTranscript 应配置 a.md.Theme")
 	}
@@ -76,7 +81,7 @@ func TestMarkdownStreamAlignRevealPhraseRushAndFollowSpring(t *testing.T) {
 			t.Fatalf("replyMarkdownTheme.Headings[%d].LetterSpacing = %v, want %v", i, th.Headings[i].LetterSpacing, want)
 		}
 	}
-	bubbleTh := h.app.bubbleMarkdownTheme(h.app.MdThemeKey.Palette)
+	bubbleTh := chatmd.BubbleMarkdownTheme(&h.app.App, h.app.Composer.MdThemeKey.Palette)
 	if bubbleTh.LetterSpacing != 0 {
 		t.Fatalf("bubbleMarkdownTheme.LetterSpacing = %v, want 0", bubbleTh.LetterSpacing)
 	}
@@ -93,7 +98,7 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 	if err := os.WriteFile(goFile, []byte("package demo\n\nfunc line3() {}\nfunc line4() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.app.addProjectPath(projDir)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 
 	md := strings.Join([]string{
 		"| 类型 | 目标 | 说明 |",
@@ -108,8 +113,8 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查表格链接"}}, Timestamp: now - 4000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: md}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
-	h.app.moveSessionToProject(s.ID, h.app.Projects[0].ID)
+	h.app.sessions.OpenSession(s.ID)
+	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, h.app.Projects[0].ID)
 	h.applyUntil("加载表格链接会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -151,7 +156,7 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 	if strings.ContainsRune(extLink.Name, '\uFFFC') {
 		t.Fatalf("外部链接不应渲染工作区文件图标，实际名称=%q", extLink.Name)
 	}
-	if obj, ok := h.app.Md.LinkIcon(encodeFileLinkDest(goFile, 3), 14); !ok || obj.Width <= 0 || obj.Draw == nil {
+	if obj, ok := h.app.Composer.Md.LinkIcon(chatfilelink.EncodeFileLinkDest(goFile, 3), 14); !ok || obj.Width <= 0 || obj.Draw == nil {
 		t.Fatalf("工作区文件链接应生成有效文件芯片图标：ok=%v obj=%+v", ok, obj)
 	}
 
@@ -162,24 +167,24 @@ func TestMarkdownStreamAlignTableLinksFileChipsAndClick(t *testing.T) {
 
 	// 1. 点击表格单元格中的反引号文件链接 `demo.go:3`，应打开右侧文件面板预览 demo.go。
 	clickRect(codeFileLink.Bounds)
-	if !h.app.PanelOpen {
+	if !h.app.Panels.PanelOpen {
 		t.Fatal("点击表格内反引号文件链接应打开右侧文件预览面板")
 	}
 	tab := h.app.ActivePanelTab()
-	if tab == nil || tab.Kind != panelPreview || tab.Preview == nil || filepath.Clean(tab.Preview.Path) != filepath.Clean(goFile) {
+	if tab == nil || tab.Kind != state.PanelPreview || tab.Preview == nil || filepath.Clean(tab.Preview.Path) != filepath.Clean(goFile) {
 		t.Fatalf("点击 demo.go:3 后文件面板状态异常：%#v", tab)
 	}
 
 	// 2. 关闭面板后点击 Markdown 文件链接 [源码文件](demo.go#L4)，应重新打开 demo.go 预览。
-	h.app.PanelOpen = false
+	h.app.Panels.PanelOpen = false
 	h.settle()
 	mdFileLink = findLink("源码文件")
 	clickRect(mdFileLink.Bounds)
-	if !h.app.PanelOpen {
+	if !h.app.Panels.PanelOpen {
 		t.Fatal("点击表格内 Markdown 文件链接应打开右侧文件预览面板")
 	}
 	tab = h.app.ActivePanelTab()
-	if tab == nil || tab.Kind != panelPreview || tab.Preview == nil || filepath.Clean(tab.Preview.Path) != filepath.Clean(goFile) {
+	if tab == nil || tab.Kind != state.PanelPreview || tab.Preview == nil || filepath.Clean(tab.Preview.Path) != filepath.Clean(goFile) {
 		t.Fatalf("点击 源码文件 后文件面板状态异常：%#v", tab)
 	}
 
@@ -208,7 +213,7 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "展示宽表"}}, Timestamp: now - 3000},
 			{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: md}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 		})
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载宽表会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 2
@@ -330,7 +335,7 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		s := seedTestSession(t, h, "流式表格列宽缓动", []llm.Message{
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "给一张表"}}, Timestamp: now - 3000},
 		})
-		h.app.openSession(s.ID)
+		h.app.sessions.OpenSession(s.ID)
 		h.applyUntil("加载会话", func() bool {
 			v := h.app.CurrentView()
 			return v != nil && !v.Loading && len(v.Messages) == 1
@@ -338,7 +343,7 @@ func TestMarkdownStreamAlignTableCustomHScrollAndStreamingGrowth(t *testing.T) {
 		h.settle()
 
 		v := h.app.CurrentView()
-		reply := h.app.newMessage(false, "", h.tester.Now())
+		reply := h.app.turns.NewMessage(false, "", h.tester.Now())
 		reply.Done = false
 		reply.StartedAt = h.tester.Now()
 		reply.FirstWordAt = h.tester.Now()
@@ -417,7 +422,7 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	// 拦截终端输出管道，验证点击「在终端运行」后确实向终端发送了完整命令。
 	var sentMu sync.Mutex
 	var sentBuf strings.Builder
-	h.app.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+	h.app.Panels.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
 		r, w := io.Pipe()
 		opts.Conn = &captureTermConn{
 			r: r,
@@ -436,7 +441,7 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	s := seedTestSession(t, h, "流式代码块缓动与交互", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "给一段 shell 命令"}}, Timestamp: now - 3000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 1
@@ -444,7 +449,7 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	h.settle()
 
 	v := h.app.CurrentView()
-	reply := h.app.newMessage(false, "", h.tester.Now())
+	reply := h.app.turns.NewMessage(false, "", h.tester.Now())
 	reply.Done = false
 	reply.StartedAt = h.tester.Now()
 	reply.FirstWordAt = h.tester.Now()
@@ -532,7 +537,7 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 		t.Fatalf("点击「在终端运行」失败：%v", err)
 	}
 	h.settle()
-	if !h.app.PanelOpen {
+	if !h.app.Panels.PanelOpen {
 		t.Fatal("点击「在终端运行」后应打开右侧终端面板")
 	}
 	sentMu.Lock()
@@ -578,14 +583,14 @@ func TestMarkdownStreamAlignDetailsParsingAndCollapse(t *testing.T) {
 	}
 
 	// 2. parseDetailsHTML 单元测试。
-	sum, body, open, ok := parseDetailsHTML("<details open>\n<summary>查看 &amp; 展开</summary>\n第一行\n</details>")
+	sum, body, open, ok := chatmd.ParseDetailsHTML("<details open>\n<summary>查看 &amp; 展开</summary>\n第一行\n</details>")
 	if !ok || !open || sum != "查看 & 展开" || body != "第一行" {
 		t.Fatalf("parseDetailsHTML 解析异常：sum=%q body=%q open=%v ok=%v", sum, body, open, ok)
 	}
-	if _, _, _, ok := parseDetailsHTML("<details>\n<summary>半截</summary>"); ok {
+	if _, _, _, ok := chatmd.ParseDetailsHTML("<details>\n<summary>半截</summary>"); ok {
 		t.Fatal("未闭合的 <details> 片段不应被误判为完整块")
 	}
-	if _, _, _, ok := parseDetailsHTML("<details><summary>一</summary>a</details><details><summary>二</summary>b</details>"); ok {
+	if _, _, _, ok := chatmd.ParseDetailsHTML("<details><summary>一</summary>a</details><details><summary>二</summary>b</details>"); ok {
 		t.Fatal("并列两个 <details> 不应吞并解析")
 	}
 
@@ -609,7 +614,7 @@ func TestMarkdownStreamAlignDetailsParsingAndCollapse(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "展示折叠块"}}, Timestamp: now - 3000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: md}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载折叠块会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -662,7 +667,7 @@ func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 	}
 	msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "锚点问题：验证流式平滑跟底"}}, Timestamp: now - 1000})
 	s := seedTestSession(t, h, "流式跟底平滑度验证", msgs)
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == len(msgs)
@@ -670,7 +675,7 @@ func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 	h.settle()
 
 	v := h.app.CurrentView()
-	reply := h.app.newMessage(false, "", h.tester.Now())
+	reply := h.app.turns.NewMessage(false, "", h.tester.Now())
 	reply.Done = false
 	reply.StartedAt = h.tester.Now()
 	reply.FirstWordAt = h.tester.Now()

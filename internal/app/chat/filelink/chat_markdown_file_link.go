@@ -46,12 +46,12 @@ func (a *view) resolveWorkspaceFileRefFor(cwd, sessionID, raw string, services u
 	if view := a.sessionViewFor(sessionID); view != nil {
 		touched = len(view.TouchedFiles)
 	}
-	if cached, ok := a.FileRefCache.Lookup(cwd, rev, sessionID, touched, raw); ok {
+	if cached, ok := a.Composer.FileRefCache.Lookup(cwd, rev, sessionID, touched, raw); ok {
 		return cached
 	}
 	ref, ready := a.resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw, services)
 	if ready {
-		a.FileRefCache.Store(cwd, rev, sessionID, touched, raw, ref)
+		a.Composer.FileRefCache.Store(cwd, rev, sessionID, touched, raw, ref)
 	}
 	return ref
 }

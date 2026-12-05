@@ -37,7 +37,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	cwd := a.paneCWD(cp, view)
 
 	// 严格使用目标窗格独占的 Markdown 选项槽，彻底停止原地覆写全局 a.Md。
-	mdOpts := chatmd.OptionsForPane(a.App, c, cp, p, cwd, 0, chatmd.KindReply)
+	mdOpts := chatmd.OptionsForPane(a.App, a.host.Markdown, c, cp, p, cwd, 0, chatmd.KindReply)
 	reduced := a.ReduceMotion(c)
 	// 出字的节奏归 streamPace（buildReplySegmentFor 只交给它放出来的前缀）：
 	// Direct 直接放出当前前缀、不叠第二层 CatchUp/carry 抖动；
@@ -56,7 +56,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		CompleteTail: true,
 	}
 	if isLegacy {
-		syncLegacyMarkdownOptions(&a.Md, mdOpts)
+		syncLegacyMarkdownOptions(&a.Composer.Md, mdOpts)
 	}
 
 	vp := a.TranscriptViewportFor(cp, view)
@@ -216,10 +216,10 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 								a.buildReplyActionsFor(c, view, cp, it.Msg, footer, turnHovered, it.TurnStats, running, p)
 							})
 						case state.ItemDelivery:
-							cards.BuildDeliveryCard(a.App, c, view, it.Key, it.TurnMessages, p)
+							cards.BuildDeliveryCard(a.App, a.host.Cards, c, view, it.Key, it.TurnMessages, p)
 						case state.ItemPlanApproval:
 							ui.Column(c).FillWidth().Padding(12, 0, 12, 0).Children(func() {
-								chattools.BuildPlanApprovalCardFor(a.App, c, cp, pendingPlan, pendingPlanExtra, p)
+								chattools.BuildPlanApprovalCardFor(a.App, a.host.Tools, c, cp, pendingPlan, pendingPlanExtra, p)
 							})
 						case state.ItemTail:
 							a.buildTranscriptTailFor(c, view, cp, it.TurnMessages, it.LastReplyMsg, it.SessionActive, lastReplyRevealed, p)
@@ -330,11 +330,11 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		})
 
 		if !isChild && (envState == nil || !envState.DockedActive) {
-			if a.Bus.BuildEnvironmentCard != nil {
-				prev := a.RenderPane
-				a.RenderPane = cp
-				a.Bus.BuildEnvironmentCard(c, view, width, p)
-				a.RenderPane = prev
+			if a.host.BuildEnvironmentCard != nil {
+				prev := a.Overlays.RenderPane
+				a.Overlays.RenderPane = cp
+				a.host.BuildEnvironmentCard(c, view, width, p)
+				a.Overlays.RenderPane = prev
 			}
 			stageH := wrap.Bounds().H
 			if stageH <= 0 {
@@ -343,7 +343,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			if stageH <= 0 && isLegacy {
 				stageH = a.ChatPaneHandle.Bounds(c).H
 			}
-			cards.BuildFloatingTodoCard(a.App, c, view, width, stageH, p)
+			cards.BuildFloatingTodoCard(a.App, a.host.Cards, c, view, width, stageH, p)
 		}
 	})
 }

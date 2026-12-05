@@ -1,0 +1,141 @@
+// phase3b_guard_title_test.go 端到端验证 P3-03：独立标题模型（失效不静默回退）与停机状态持久化恢复。
+package turnctl_test
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"plume/internal/app/shell/sessionctl"
+	"plume/internal/app/shell/turnctl"
+	"plume/internal/app/shell/turnhost"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/providers/magpie"
+	"plume/internal/core/session"
+)
+
+type noopModel struct{}
+
+func (noopModel) Stream(context.Context, []llm.Message, func(string)) (llm.Message, error) {
+	return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopDone}, nil
+}
+
+func newTurnCtlHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Controller, *turnctl.Controller, chan func()) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := session.Open(context.Background(), filepath.Join(dir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	updates := make(chan func(), 128)
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir:  dir,
+		Store:    st,
+		Dispatch: func(fn func()) { updates <- fn },
+	})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{
+		RT:       rt,
+		DataDir:  dir,
+		NewModel: func(magpie.Gateway, string) agent.Model { return noopModel{} },
+		Prefs:    state.DefaultPreferences(),
+		Views:    map[string]*state.SessionView{},
+		Drafts:   map[string]state.SessionDraft{},
+		History:  []string{""},
+	}
+	sc := sessionctl.New(a)
+	tc := turnctl.New(a, sc)
+	tc.SidebarSess = &sidebarsess.Host{
+		AllDisplayProviders: func() []llm.ProviderConfig { return a.Providers },
+	}
+	tc.TurnHost = &turnhost.Host{
+		CreateTurnModel: func(m state.ComposerModel) agent.Model { return noopModel{} },
+	}
+	return a, st, sc, tc, updates
+}
+
+func waitUntilTurnCtl(t *testing.T, updates chan func(), desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for !cond() {
+		select {
+		case fn := <-updates:
+			fn()
+		case <-deadline:
+			t.Fatalf("等待超时: %s", desc)
+		}
+	}
+}
+
+func TestPhase3BIndependentTitleModelNeverFallsBackOnMissing(t *testing.T) {
+	a, _, _, tc, _ := newTurnCtlHarness(t)
+	a.Models = []state.ComposerModel{
+		{Id: "p/main", ProviderID: "p", ModelID: "main", Name: "Main"},
+		{Id: "p/fast", ProviderID: "p", ModelID: "fast", Name: "Fast"},
+	}
+	mainModel := a.Models[0]
+	longText := "请帮我详细分析一下服务端高并发场景下的连接池泄漏原因与修复方案"
+
+	// 1. 未配置 TitleModel 时跟随主模型。
+	a.Prefs.TitleModel = ""
+	_, prov, mid, _, ok := tc.ResolveAutoTitleTarget("", longText, mainModel)
+	if !ok || prov != "p" || mid != "main" {
+		t.Fatalf("未配置独立标题模型应跟随主模型，got ok=%v prov=%q mid=%q", ok, prov, mid)
+	}
+
+	// 2. 配置有效轻量模型时优先使用该轻量模型。
+	a.Prefs.TitleModel = "p/fast"
+	_, prov, mid, _, ok = tc.ResolveAutoTitleTarget("", longText, mainModel)
+	if !ok || prov != "p" || mid != "fast" {
+		t.Fatalf("配置有效 TitleModel 应选 p/fast，got ok=%v prov=%q mid=%q", ok, prov, mid)
+	}
+
+	// 3. 配置失效/下线模型时必须跳过起标题，绝不回退主模型。
+	a.Prefs.TitleModel = "p/deleted-model"
+	mdl, _, _, _, ok := tc.ResolveAutoTitleTarget("", longText, mainModel)
+	if ok || mdl != nil {
+		t.Fatalf("TitleModel 不可用时必须跳过而非回退主模型，got ok=%v mdl=%v", ok, mdl)
+	}
+}
+
+func TestPhase3BShowSessionRestoresPersistedTurnStop(t *testing.T) {
+	a, store, sc, _, updates := newTurnCtlHarness(t)
+	ctx := context.Background()
+	s, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, s.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "run"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, s.ID, llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: []llm.Content{{Type: "text", Text: "halfway"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetTurnStop(ctx, s.ID, &session.TurnStop{
+		Reason: session.StopReasonStalled,
+		Error:  "检测到重复执行相同调用且无进展，本轮已自动停止",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sc.ShowSession(s.ID)
+	waitUntilTurnCtl(t, updates, "加载会话停机状态", func() bool {
+		v := a.Views[s.ID]
+		return v != nil && !v.Loading
+	})
+	v := a.Views[s.ID]
+	if v.LastStop == nil || v.LastStop.Reason != session.StopReasonStalled {
+		t.Fatalf("showSession 应还原持久化的 TurnStop=stalled，got=%+v", v.LastStop)
+	}
+}

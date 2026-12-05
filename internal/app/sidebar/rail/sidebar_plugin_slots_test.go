@@ -79,14 +79,17 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 		},
 		CurrentID:   "s1",
 		SessionList: sidebarsess.NewSessionListState(),
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT:          &state.Runtime{Plugins: reg},
 	}
-	a.Bus.OpenSession = func(sid string) { opened = append(opened, sid) }
-	a.Bus.HasPendingApprovalForSession = func(string) bool { return false }
-	a.Bus.HasAnyOverlayOpen = func() bool { return false }
-	a.Bus.IsSessionHighlightedInSidebar = func(sid string) bool { return sid == a.CurrentID }
+	sessHost := &sidebarsess.Host{
+		HasPendingApprovalForSession: func(string) bool { return false },
+		HasAnyOverlayOpen:            func() bool { return false },
+	}
+	h := &Host{
+		Sessions:                      sessHost,
+		OpenSession:                   func(sid string) { opened = append(opened, sid) },
+		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
+	}
 
 	nodes := []state.SessionTreeNode{
 		{Summary: a.Sessions[0]},
@@ -95,7 +98,7 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Width(260).Height(320).Padding(8).Children(func() {
-			BuildSessionTreeNodes(a, c, "sess-", "", nodes, []string{"s1", "s2"}, false, time.Now(), p)
+			BuildSessionTreeNodes(a, h, c, "sess-", "", nodes, []string{"s1", "s2"}, false, time.Now(), p)
 		})
 	}, 320, 360)
 	tester.SetLocale("zh-Hans")

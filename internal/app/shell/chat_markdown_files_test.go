@@ -11,7 +11,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	chatfilelink "plume/internal/app/chat/filelink"
 	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/app/state"
 	"plume/internal/core/llm"
 )
 
@@ -37,7 +40,7 @@ func TestWorkspaceIndexFindsDuplicateBasenames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var index workspaceIndexStore
+	var index chatfilelink.WorkspaceIndexStore
 	matches, ready := index.Locate(root, "result.md", ui.Services{})
 	if ready || matches != nil {
 		t.Fatal("首轮查询应等待后台索引")
@@ -61,14 +64,14 @@ func TestResolveAbsoluteFileURLReusesWorkspaceIndex(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "demo.go")
 	root, _ = filepath.Abs(root)
-	markdownWorkspaceIndexes.Mu.Lock()
-	oldRoots := markdownWorkspaceIndexes.Roots
-	oldQueries := markdownWorkspaceIndexes.Queries
-	markdownWorkspaceIndexes.Roots = map[string]*workspaceIndexEntry{
+	chatfilelink.MarkdownWorkspaceIndexes.Mu.Lock()
+	oldRoots := chatfilelink.MarkdownWorkspaceIndexes.Roots
+	oldQueries := chatfilelink.MarkdownWorkspaceIndexes.Queries
+	chatfilelink.MarkdownWorkspaceIndexes.Roots = map[string]*chatfilelink.WorkspaceIndexEntry{
 		filepath.Clean(root): {
-			Snapshot: &workspacePathSnapshot{
-				ByBase: map[string][]workspacePathMatch{
-					"demo.go": {{AbsPath: path, RelPath: "demo.go", Kind: workspacePathFile}},
+			Snapshot: &chatfilelink.WorkspacePathSnapshot{
+				ByBase: map[string][]state.WorkspacePathMatch{
+					"demo.go": {{AbsPath: path, RelPath: "demo.go", Kind: state.WorkspacePathFile}},
 				},
 				SafeDirs: map[string]struct{}{"": {}},
 				Blocked:  map[string]struct{}{},
@@ -77,16 +80,16 @@ func TestResolveAbsoluteFileURLReusesWorkspaceIndex(t *testing.T) {
 			At: time.Now(),
 		},
 	}
-	markdownWorkspaceIndexes.Queries = nil
-	markdownWorkspaceIndexes.Mu.Unlock()
+	chatfilelink.MarkdownWorkspaceIndexes.Queries = nil
+	chatfilelink.MarkdownWorkspaceIndexes.Mu.Unlock()
 	defer func() {
-		markdownWorkspaceIndexes.Mu.Lock()
-		markdownWorkspaceIndexes.Roots = oldRoots
-		markdownWorkspaceIndexes.Queries = oldQueries
-		markdownWorkspaceIndexes.Mu.Unlock()
+		chatfilelink.MarkdownWorkspaceIndexes.Mu.Lock()
+		chatfilelink.MarkdownWorkspaceIndexes.Roots = oldRoots
+		chatfilelink.MarkdownWorkspaceIndexes.Queries = oldQueries
+		chatfilelink.MarkdownWorkspaceIndexes.Mu.Unlock()
 	}()
 
-	ref := (&app{}).resolveWorkspaceFileRef(root, encodeTestFileLinkDest(path, 3), ui.Services{})
+	ref := chatfilelink.ResolveWorkspaceFileRef(&state.App{}, root, encodeTestFileLinkDest(path, 3), ui.Services{})
 	if !ref.Ok || ref.AbsPath != path || ref.RelPath != "demo.go" || ref.Line != 3 {
 		t.Fatalf("绝对 file URL 未复用工作区索引：%+v", ref)
 	}
@@ -106,12 +109,12 @@ func TestWorkspaceIndexReusesAbsoluteRootAlias(t *testing.T) {
 	if err := os.Symlink(root, aliasRoot); err != nil {
 		t.Skipf("创建工作区别名失败：%v", err)
 	}
-	snapshot, err := buildWorkspacePathIndex(root)
+	snapshot, err := chatfilelink.BuildWorkspacePathIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	root, _ = filepath.Abs(root)
-	index := workspaceIndexStore{Roots: map[string]*workspaceIndexEntry{
+	index := chatfilelink.WorkspaceIndexStore{Roots: map[string]*chatfilelink.WorkspaceIndexEntry{
 		filepath.Clean(root): {Snapshot: snapshot, At: time.Now()},
 	}}
 	matches, _, ready := index.LocateWritten(root, filepath.Join(aliasRoot, "demo.go"), ui.Services{})
@@ -125,20 +128,20 @@ func TestWorkspaceIndexReusesAbsoluteRootAlias(t *testing.T) {
 }
 
 func TestMarkdownFileLinkCaptionSupportsAbsoluteFileURLAndRelativeLabel(t *testing.T) {
-	ref := workspaceFileRef{Written: "/workspace/demo.go", RelPath: "demo.go", Line: 3}
-	caption, line := markdownFileLinkCaption(ref, "demo.go")
+	ref := state.WorkspaceFileRef{Written: "/workspace/demo.go", RelPath: "demo.go", Line: 3}
+	caption, line := chatfilelink.MarkdownFileLinkCaption(ref, "demo.go")
 	if caption != "demo.go" || line != ":3" {
 		t.Fatalf("绝对 file URL 的相对代码标题=%q 行号=%q", caption, line)
 	}
 }
 
 func TestMarkdownFileLinkCaptionKeepsDescriptionsAndLines(t *testing.T) {
-	ref := workspaceFileRef{Written: "docs/result.md", Line: 42, EndLine: 50}
-	caption, line := markdownFileLinkCaption(ref, "docs/result.md")
+	ref := state.WorkspaceFileRef{Written: "docs/result.md", Line: 42, EndLine: 50}
+	caption, line := chatfilelink.MarkdownFileLinkCaption(ref, "docs/result.md")
 	if caption != "result.md" || line != ":42-50" {
 		t.Fatalf("路径标题=%q 行号=%q", caption, line)
 	}
-	caption, line = markdownFileLinkCaption(ref, "实现说明")
+	caption, line = chatfilelink.MarkdownFileLinkCaption(ref, "实现说明")
 	if caption != "" || line != "" {
 		t.Fatalf("说明文字不应被替换：标题=%q 行号=%q", caption, line)
 	}
@@ -154,7 +157,7 @@ func TestWorkspacePathRejectsParentSymlink(t *testing.T) {
 	if err := os.Symlink(external, link); err != nil {
 		t.Skipf("创建符号链接失败：%v", err)
 	}
-	if !workspacePathHasSymlink(root, "linked/secret.md") {
+	if !chatfilelink.WorkspacePathHasSymlink(root, "linked/secret.md") {
 		t.Fatal("父级符号链接应被拒绝")
 	}
 	if _, err := os.Stat(filepath.Join(link, "secret.md")); err != nil {
@@ -172,7 +175,7 @@ func TestWorkspacePathAllowedStaysInsideWorkspace(t *testing.T) {
 		"../secret":      false,
 		"//server/share": false,
 	} {
-		if got := workspacePathAllowed(root, path); got != want {
+		if got := chatfilelink.WorkspacePathAllowed(root, path); got != want {
 			t.Fatalf("路径 %q 安全性=%v，期望=%v", path, got, want)
 		}
 	}
@@ -187,26 +190,26 @@ func TestWorkspaceIndexRejectsSymlinkedParent(t *testing.T) {
 	if err := os.Symlink(external, filepath.Join(root, "linked")); err != nil {
 		t.Skipf("创建符号链接失败：%v", err)
 	}
-	index, err := buildWorkspacePathIndex(root)
+	index, err := chatfilelink.BuildWorkspacePathIndex(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if index.PathSafe("linked/secret.md") {
 		t.Fatal("索引安全快照不应允许符号链接父目录")
 	}
-	if matches := locateWorkspaceQuery(root, "linked/secret.md"); len(matches) != 0 {
+	if matches := chatfilelink.LocateWorkspaceQuery(root, "linked/secret.md"); len(matches) != 0 {
 		t.Fatalf("fallback 扫描穿过符号链接：%v", matches)
 	}
 }
 
 func TestWorkspaceFallbackScanConcurrencyIsBounded(t *testing.T) {
-	var index workspaceIndexStore
+	var index chatfilelink.WorkspaceIndexStore
 	var active atomic.Int32
 	var peak atomic.Int32
 	release := make(chan struct{})
-	entered := make(chan struct{}, workspaceScanConcurrency+2)
-	done := make(chan struct{}, workspaceScanConcurrency+2)
-	for i := 0; i < workspaceScanConcurrency+2; i++ {
+	entered := make(chan struct{}, chatfilelink.WorkspaceScanConcurrency+2)
+	done := make(chan struct{}, chatfilelink.WorkspaceScanConcurrency+2)
+	for i := 0; i < chatfilelink.WorkspaceScanConcurrency+2; i++ {
 		go func() {
 			index.AcquireScanSlot()
 			n := active.Add(1)
@@ -219,18 +222,18 @@ func TestWorkspaceFallbackScanConcurrencyIsBounded(t *testing.T) {
 			done <- struct{}{}
 		}()
 	}
-	for i := 0; i < workspaceScanConcurrency; i++ {
+	for i := 0; i < chatfilelink.WorkspaceScanConcurrency; i++ {
 		select {
 		case <-entered:
 		case <-time.After(time.Second):
 			t.Fatal("等待扫描占满并发槽超时")
 		}
 	}
-	if got := peak.Load(); got != workspaceScanConcurrency {
-		t.Fatalf("并发扫描峰值=%d，期望=%d", got, workspaceScanConcurrency)
+	if got := peak.Load(); got != chatfilelink.WorkspaceScanConcurrency {
+		t.Fatalf("并发扫描峰值=%d，期望=%d", got, chatfilelink.WorkspaceScanConcurrency)
 	}
 	close(release)
-	for i := 0; i < workspaceScanConcurrency+2; i++ {
+	for i := 0; i < chatfilelink.WorkspaceScanConcurrency+2; i++ {
 		select {
 		case <-done:
 		case <-time.After(time.Second):
@@ -240,7 +243,7 @@ func TestWorkspaceFallbackScanConcurrencyIsBounded(t *testing.T) {
 }
 
 func TestWorkspaceIndexRejectsUnsafeQueries(t *testing.T) {
-	var index workspaceIndexStore
+	var index chatfilelink.WorkspaceIndexStore
 	for _, query := range []string{"../secret", "a/../secret", "*.go", `\\server\share\a.go`} {
 		matches, ready := index.Locate(t.TempDir(), query, ui.Services{})
 		if !ready || matches != nil {
@@ -262,7 +265,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.setGateway(testGateway)
 
 	replyText := "进度小结：入口 `main.go` 与 `internal/app/shell/run.go`，核心状态目录 `internal/app/state`，稍后新增 `internal/app/shell/added.go`。\n\n后续锚点段落"
@@ -276,7 +279,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 			h.app.Sessions[i].CWD = dir
 		}
 	}
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) == 2
@@ -320,7 +323,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resumeScans := pauseWorkspaceScans(t, markdownWorkspaceIndexes)
+	resumeScans := pauseWorkspaceScans(t, &chatfilelink.MarkdownWorkspaceIndexes)
 
 	view := h.app.CurrentView()
 	curReply := view.Messages[len(view.Messages)-1]
@@ -332,7 +335,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 		SessionID:         s.ID,
 		Update:            func(fn func()) { fn() },
 		UpdateAndNotify:   func(fn func()) { fn() },
-		RecordTouchedFile: h.app.recordTouchedFile,
+		RecordTouchedFile: sessionops.RecordTouchedFile,
 	})
 	cbs.OnToolDone(
 		llm.Content{ID: "call-1", Name: "bash", Input: json.RawMessage(`{"command":"echo ok"}`)},
@@ -357,9 +360,9 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 	})
 }
 
-func pauseWorkspaceScans(t *testing.T, index *workspaceIndexStore) func() {
+func pauseWorkspaceScans(t *testing.T, index *chatfilelink.WorkspaceIndexStore) func() {
 	t.Helper()
-	for range workspaceScanConcurrency {
+	for range chatfilelink.WorkspaceScanConcurrency {
 		index.AcquireScanSlot()
 	}
 	held := true
@@ -368,7 +371,7 @@ func pauseWorkspaceScans(t *testing.T, index *workspaceIndexStore) func() {
 			return
 		}
 		held = false
-		for range workspaceScanConcurrency {
+		for range chatfilelink.WorkspaceScanConcurrency {
 			index.ReleaseScanSlot()
 		}
 	}

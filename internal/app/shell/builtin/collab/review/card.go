@@ -169,10 +169,10 @@ func (p *Plugin) BuildDeliveryRow(_ *ui.Context, _ theme.Palette, _ locales.Mess
 
 func (p *Plugin) openIntentPreview(c *ui.Context, intentPath string) {
 	clean := filepath.FromSlash(strings.TrimSpace(intentPath))
-	if clean == "" || p.app == nil || p.app.Bus.OpenFilePreview == nil {
+	if clean == "" || p.app == nil || p.shellHost.OpenFilePreview == nil {
 		return
 	}
-	p.app.Bus.OpenFilePreview(c, clean)
+	p.shellHost.OpenFilePreview(c, clean)
 }
 
 func briefCardVisualState(t uiText, pal theme.Palette, req stateplugins.ToolCardReq) (string, display.BadgeTone, *ui.SVG, ui.Color) {

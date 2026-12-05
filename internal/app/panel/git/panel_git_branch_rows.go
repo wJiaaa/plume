@@ -160,7 +160,7 @@ func (a *view) buildGitBranchRow(c *ui.Context, tabID int, st *state.GitPanelSta
 	})
 }
 
-func (a *view) buildGitCommitDialogPopovers(c *ui.Context, tabID int, st *state.GitPanelState, extra *commitDialogExtra, branch string, p theme.Palette, m locales.Messages) {
+func (a *view) buildGitCommitDialogPopovers(c *ui.Context, tabID int, st *state.GitPanelState, branch string, p theme.Palette, m locales.Messages) {
 	if st.CommitBranchMenuOpen {
 		locals := st.Branches.Local
 		if len(locals) == 0 && branch != "" {
@@ -213,19 +213,19 @@ func (a *view) buildGitCommitDialogPopovers(c *ui.Context, tabID int, st *state.
 			},
 		})
 	}
-	if extra.langMenuOpen {
+	if st.CommitLangMenuOpen {
 		overlay.Popover(c, p, overlay.PopoverSpec{
-			Key: fmt.Sprintf("git-cm-lang-menu-%d", tabID), AnchorHandle: extra.langAnchor,
+			Key: fmt.Sprintf("git-cm-lang-menu-%d", tabID), AnchorHandle: st.CommitLangAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 150, MaxHeight: 180,
 			Label:   "提交说明语言",
-			OnClose: func() { extra.langMenuOpen = false },
+			OnClose: func() { st.CommitLangMenuOpen = false },
 			Body: func(ui.Element) {
 				for _, choice := range []commitLangChoice{commitLangAuto, commitLangZh, commitLangEn} {
 					ch := choice
 					overlay.MenuItem(c, p, overlay.MenuItemSpec{
 						Key: fmt.Sprintf("git-cm-lang-%d-%s", tabID, string(ch)), Title: commitLangLabel(ch),
-						Selected: extra.lang == ch,
-						OnClick:  func() { extra.lang = ch; extra.langMenuOpen = false },
+						Selected: commitLangChoice(st.CommitLang) == ch,
+						OnClick:  func() { st.CommitLang = string(ch); st.CommitLangMenuOpen = false },
 					})
 				}
 			},

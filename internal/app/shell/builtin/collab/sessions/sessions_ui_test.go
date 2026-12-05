@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -104,14 +105,16 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 			"s-main":   {Id: "s-main"},
 			"s-worker": {Id: "s-worker"},
 		},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT: func() *state.Runtime {
+			rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
+			rt.Plugins = reg
+			t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+			return rt
+		}(),
 	}
 	a.Prefs.ReduceMotion = "on"
-	a.AgentRuntime.EnsureCollabRuntime()
 
-	plg := New(a)
+	plg := New(a, nil)
 	if err := reg.Register(plg); err != nil {
 		t.Fatalf("register plugin failed: %v", err)
 	}
@@ -121,8 +124,8 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 	}
 	t.Cleanup(func() {
 		_ = reg.ShutdownAll(context.Background())
-		if a.AgentRuntime.CollabHub != nil {
-			a.AgentRuntime.CollabHub.Close()
+		if a.RT.CollabHub != nil {
+			a.RT.CollabHub.Close()
 		}
 	})
 	return &uiTestHarness{app: a, reg: reg, plugin: plg, host: host}
@@ -130,7 +133,7 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 
 func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 	h := newUITestHarness(t)
-	ledger := h.app.AgentRuntime.LetterLedger
+	ledger := h.app.RT.LetterLedger
 
 	// 模拟双分屏：左屏 s-main（当前焦点），右屏 s-worker（另一屏）。
 	mgr := h.app.EnsurePanes()
@@ -141,9 +144,9 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 
 	// 宿主 OpenSession 行为：双分屏中目标在另一屏时原地切焦不破坏分屏。
 	h.host.onOpen = func(targetID string, _ stateplugins.OpenSessionOptions) {
-		if h.app.Panes.IsSplit() {
-			if other := h.app.Panes.PaneForSession(targetID); other != nil {
-				h.app.Panes.SetActive(other.ID)
+		if h.app.Composer.Panes.IsSplit() {
+			if other := h.app.Composer.Panes.PaneForSession(targetID); other != nil {
+				h.app.Composer.Panes.SetActive(other.ID)
 				h.app.CurrentID = targetID
 			}
 		}
@@ -253,9 +256,9 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 	if len(opened) != 1 || opened[0] != "s-worker" {
 		t.Fatalf("expected OpenSession(s-worker), got=%v", opened)
 	}
-	if !h.app.Panes.IsSplit() || h.app.Panes.ActiveID != pane.SecondaryID || h.app.CurrentID != "s-worker" {
+	if !h.app.Composer.Panes.IsSplit() || h.app.Composer.Panes.ActiveID != pane.SecondaryID || h.app.CurrentID != "s-worker" {
 		t.Fatalf("split view must focus Secondary pane in-place without closing split: split=%v active=%q cur=%q",
-			h.app.Panes.IsSplit(), h.app.Panes.ActiveID, h.app.CurrentID)
+			h.app.Composer.Panes.IsSplit(), h.app.Composer.Panes.ActiveID, h.app.CurrentID)
 	}
 
 	// 7. 切暗色主题与英文文案双验证（无 panic 且浅暗色背景像素明显变化）
@@ -291,8 +294,8 @@ func TestSentRowFiveStatesJumpSplitFocusAndThemes(t *testing.T) {
 
 func TestSettingsPanelCmdKDeactivateAndLifecycleEvents(t *testing.T) {
 	h := newUITestHarness(t)
-	ledger := h.app.AgentRuntime.LetterLedger
-	pacer := h.app.AgentRuntime.PeerPacer
+	ledger := h.app.RT.LetterLedger
+	pacer := h.app.RT.PeerPacer
 
 	// 验证 Manifest 与 AgentContributor 工具隔离策略。
 	mf := h.plugin.Manifest()
@@ -435,7 +438,7 @@ func TestSettingsPanelCmdKDeactivateAndLifecycleEvents(t *testing.T) {
 
 func TestPluginConcurrentEventsAndStatsRace(t *testing.T) {
 	h := newUITestHarness(t)
-	ledger := h.app.AgentRuntime.LetterLedger
+	ledger := h.app.RT.LetterLedger
 
 	var wg sync.WaitGroup
 	for g := 0; g < 6; g++ {

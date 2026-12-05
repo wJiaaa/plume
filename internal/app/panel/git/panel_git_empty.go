@@ -279,15 +279,15 @@ func (a *view) cachedGitStatusFor(cwd string) (*gitutil.Status, bool) {
 	if cwd == "" {
 		return nil, false
 	}
-	if a.GitStatusPath == cwd && a.GitStatus != nil {
-		cp := *a.GitStatus
+	if a.Workspace.GitStatusPath == cwd && a.Workspace.GitStatus != nil {
+		cp := *a.Workspace.GitStatus
 		return &cp, true
 	}
-	if e := a.WorkspaceCache[cwd]; e != nil && e.HasGit {
+	if e := a.Workspace.WorkspaceCache[cwd]; e != nil && e.HasGit {
 		cp := e.GitStatus
 		return &cp, true
 	}
-	if st, ok := a.GitStatusCache[cwd]; ok {
+	if st, ok := a.Workspace.GitStatusCache[cwd]; ok {
 		cp := st
 		return &cp, true
 	}
@@ -295,15 +295,15 @@ func (a *view) cachedGitStatusFor(cwd string) (*gitutil.Status, bool) {
 }
 
 func (a *view) findVisibleGitPanelForCWD(cwd string) *state.GitPanelState {
-	if !a.PanelOpen || cwd == "" {
+	if !a.Panels.PanelOpen || cwd == "" {
 		return nil
 	}
 	root := ""
 	if st, ok := a.cachedGitStatusFor(cwd); ok && st != nil {
 		root = st.Root
 	}
-	for _, tab := range a.PanelTabs {
-		if tab != nil && tab.Id == a.ActivePanelTabID && tab.Kind == state.PanelGit && tab.Git != nil &&
+	for _, tab := range a.Panels.PanelTabs {
+		if tab != nil && tab.Id == a.Panels.ActivePanelTabID && tab.Kind == state.PanelGit && tab.Git != nil &&
 			sameGitScope(tab.Git.Cwd, tab.Git.Status.Root, cwd, root) {
 			return tab.Git
 		}
@@ -321,13 +321,13 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 		}
 	}
 	host.HasProject = hasProject
-	host.GitSwitching = a.BranchSwitching
+	host.GitSwitching = a.Workspace.BranchSwitching
 	if cwd == "" {
 		return
 	}
 	st, checked := a.cachedGitStatusFor(cwd)
-	if !checked && !a.GitStatusBusy {
-		a.Bus.RefreshGitStatusFor(cwd, false)
+	if !checked && !a.Workspace.GitStatusBusy {
+		a.host.RefreshGitStatusFor(cwd, false)
 	}
 	if checked && st != nil {
 		host.GitRepoChecked, host.GitRepoProblem = true, st.ErrReason
@@ -336,27 +336,27 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 			host.GitDefaultBranch = st.Branch
 		}
 	}
-	if list, ok := a.BranchCache[cwd]; ok {
+	if list, ok := a.Workspace.BranchCache[cwd]; ok {
 		cp := list
 		host.GitBranches = &cp
-	} else if e := a.WorkspaceCache[cwd]; e != nil && e.HasBranch {
+	} else if e := a.Workspace.WorkspaceCache[cwd]; e != nil && e.HasBranch {
 		cp := e.Branches
 		host.GitBranches = &cp
 	}
 	host.OnRefreshGit = func(dir string) {
-		if a.GitStatusBusy && a.GitStatusPath == dir {
+		if a.Workspace.GitStatusBusy && a.Workspace.GitStatusPath == dir {
 			return
 		}
-		a.Bus.RefreshGitStatusFor(dir, true)
+		a.host.RefreshGitStatusFor(dir, true)
 	}
 	host.OnLoadBranches = func(dir string) {
-		if a.BranchLoadingCWD != dir {
-			a.Bus.LoadBranchesFor(dir)
+		if a.Workspace.BranchLoadingCWD != dir {
+			a.host.LoadBranchesFor(dir)
 		}
 	}
 	host.OnInitGit = a.initEnvGitRepo
-	host.OnSwitchBranch = a.Bus.SwitchGitBranch
-	host.OnCreateBranch = a.Bus.CreateAndSwitchGitBranch
+	host.OnSwitchBranch = a.host.SwitchGitBranch
+	host.OnCreateBranch = a.host.CreateAndSwitchGitBranch
 	host.OnOpenCommitDialog = a.openEnvCommitDialog
 	host.OnGitAction = func(dir string, action envview.GitActionKind, _ string) {
 		a.runEnvGitQuickAction(dir, action)
@@ -365,15 +365,15 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 
 func (a *view) initEnvGitRepo(cwd string) {
 	cwd = strings.TrimSpace(cwd)
-	if cwd == "" || a.EnvCard.GitWork.Initializing {
+	if cwd == "" || a.Overlays.EnvCard.GitWork.Initializing {
 		return
 	}
-	a.EnvCard.GitWork.Initializing = true
-	update := a.Update
+	a.Overlays.EnvCard.GitWork.Initializing = true
+	update := a.RT.Dispatch
 	go func() {
 		err := gitutil.InitRepo(context.Background(), cwd)
 		update(func() {
-			a.EnvCard.GitWork.Initializing = false
+			a.Overlays.EnvCard.GitWork.Initializing = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(locales.GitInitRepo(), err.Error()), Type: "error"})
 				return

@@ -81,8 +81,8 @@ func (a *App) RecordUnreadIfAwayForSession(view *SessionView) {
 		return
 	}
 	view.RecordUnreadIfAway()
-	if a != nil && view.Id != "" && a.SessionWindows != nil {
-		if sw := a.SessionWindows[view.Id]; sw != nil {
+	if a != nil && view.Id != "" && a.Panels.SessionWindows != nil {
+		if sw := a.Panels.SessionWindows[view.Id]; sw != nil {
 			sw.Viewport.RecordUnreadIfAway()
 		}
 	}

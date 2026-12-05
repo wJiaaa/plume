@@ -25,10 +25,10 @@ const (
 func (a *view) buildPanelToggle(c *ui.Context, p theme.Palette, top, right float32) {
 	m := locales.In(c.Locale())
 	label := m.PanelToggleOpen()
-	if a.PanelOpen {
+	if a.Panels.PanelOpen {
 		label = m.PanelToggleClose()
 	}
-	kit.SplitPaneToggleButton(c, "panel-toggle", label, label, a.PanelOpen, true, a.ReduceMotion(c), p, func() {
+	kit.SplitPaneToggleButton(c, "panel-toggle", label, label, a.Panels.PanelOpen, true, a.ReduceMotion(c), p, func() {
 		a.togglePanel(c)
 	}).Absolute().Top(top).Right(right).ZIndex(30)
 }
@@ -49,7 +49,7 @@ func (a *view) buildPanelTopRow(c *ui.Context, p theme.Palette, panelW, panelPro
 		return
 	}
 	innerW := kit.SplitShellWidth(max(float32(0), panelW-1), panelProgress)
-	if innerW < 0.5 && !a.PanelOpen {
+	if innerW < 0.5 && !a.Panels.PanelOpen {
 		ui.Box(c.Key("panel-top-row")).Width(0).Shrink(0).FillHeight().Clip()
 		return
 	}
@@ -79,7 +79,7 @@ func (a *view) buildPanelTopRow(c *ui.Context, p theme.Palette, panelW, panelPro
 				painter.Fill(r, scrim, 0)
 			})
 		}
-		if !a.PanelOpen {
+		if !a.Panels.PanelOpen {
 			inner.IgnoreInput(true)
 		}
 		inner.Children(func() {
@@ -108,33 +108,33 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 		activeID = active.Id
 		activeLabel = a.panelTabLabelFor(active, m)
 	}
-	needReveal := a.PanelHeader.RevealActiveTab ||
-		activeID != a.PanelHeader.LastActiveTabID ||
-		len(a.PanelTabs) != a.PanelHeader.LastTabCount ||
-		activeLabel != a.PanelHeader.LastActiveLabel ||
-		(a.PanelOpen && !a.PanelHeader.LastPanelOpen) ||
-		a.PanelHeader.Maximized != a.PanelHeader.LastMaximized
-	if a.PanelOpen {
-		a.PanelHeader.RevealActiveTab = false
-		a.PanelHeader.LastActiveTabID = activeID
-		a.PanelHeader.LastTabCount = len(a.PanelTabs)
-		a.PanelHeader.LastActiveLabel = activeLabel
-		a.PanelHeader.LastPanelOpen = true
-		a.PanelHeader.LastMaximized = a.PanelHeader.Maximized
+	needReveal := a.Panels.PanelHeader.RevealActiveTab ||
+		activeID != a.Panels.PanelHeader.LastActiveTabID ||
+		len(a.Panels.PanelTabs) != a.Panels.PanelHeader.LastTabCount ||
+		activeLabel != a.Panels.PanelHeader.LastActiveLabel ||
+		(a.Panels.PanelOpen && !a.Panels.PanelHeader.LastPanelOpen) ||
+		a.Panels.PanelHeader.Maximized != a.Panels.PanelHeader.LastMaximized
+	if a.Panels.PanelOpen {
+		a.Panels.PanelHeader.RevealActiveTab = false
+		a.Panels.PanelHeader.LastActiveTabID = activeID
+		a.Panels.PanelHeader.LastTabCount = len(a.Panels.PanelTabs)
+		a.Panels.PanelHeader.LastActiveLabel = activeLabel
+		a.Panels.PanelHeader.LastPanelOpen = true
+		a.Panels.PanelHeader.LastMaximized = a.Panels.PanelHeader.Maximized
 	} else {
-		a.PanelHeader.LastPanelOpen = false
+		a.Panels.PanelHeader.LastPanelOpen = false
 	}
 
 	reduced := a.ReduceMotion(c)
 	hasAddable := a.hasAddablePanel(m)
 	ui.Row(c.Key("panel-heading")).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
-		scroll := ui.ScrollHorizontal(c.Key("panel-tabs-scroll")).Scrollbars(false).TrackScroll(&a.PanelTabScroll).
+		scroll := ui.ScrollHorizontal(c.Key("panel-tabs-scroll")).Scrollbars(false).TrackScroll(&a.Panels.PanelTabScroll).
 			Role(ui.RoleTabList).Label(m.PanelTabListLabel()).
 			Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2)
 		a.bindPanelTabScrollWheel(scroll, reduced)
 		a.applyPanelTabFadeEdge(c, scroll, fadeBg)
 		scroll.Children(func() {
-			for _, tab := range a.PanelTabs {
+			for _, tab := range a.Panels.PanelTabs {
 				current := tab.Id == activeID
 				a.buildPanelTabChip(c, tab, current, current && needReveal, p)
 			}
@@ -149,18 +149,18 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 				Size:        22,
 				IconSize:    13,
 				Radius:      p.RBtn,
-				Active:      a.PanelAddMenuOpen,
+				Active:      a.Panels.PanelAddMenuOpen,
 				HasExpanded: true,
-				Expanded:    a.PanelAddMenuOpen,
+				Expanded:    a.Panels.PanelAddMenuOpen,
 				ShrinkZero:  true,
-				Handle:      &a.PanelAddBtnHandle,
+				Handle:      &a.Panels.PanelAddBtnHandle,
 				OnClick: func() {
-					next := !a.PanelAddMenuOpen
+					next := !a.Panels.PanelAddMenuOpen
 					a.CloseTransientPopovers()
-					a.PanelAddMenuOpen = next
-					a.PanelAddMenuIdx = -1
+					a.Panels.PanelAddMenuOpen = next
+					a.Panels.PanelAddMenuIdx = -1
 					if next {
-						a.PanelAddMenuHandle.Focus(c)
+						a.Panels.PanelAddMenuHandle.Focus(c)
 					}
 				},
 			})
@@ -170,19 +170,19 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 	ui.Spacer(c).MinWidth(4)
 
 	showPopout := active != nil && active.Kind != state.PanelStart
-	showFullScreen := !compact || a.PanelHeader.Maximized
+	showFullScreen := !compact || a.Panels.PanelHeader.Maximized
 	if showPopout || showFullScreen {
 		ui.Row(c.Key("panel-top-actions")).Shrink(0).AlignItems(ui.Center).Gap(2).Children(func() {
 			if showPopout {
 				popID := active.Id
 				a.panelTopActionButton(c, "panel-popout-tab", m.PanelPopoutLabel(), icons.ExternalLink, p, func() {
-					a.Bus.PopoutPanelTab(c, popID)
+					a.host.PopoutPanelTab(c, popID)
 				})
 			}
 			if showFullScreen {
 				fullLabel := m.PanelFullScreenLabel()
 				fullIcon := icons.Maximize2
-				if a.PanelHeader.Maximized {
+				if a.Panels.PanelHeader.Maximized {
 					fullLabel = m.PanelExitFullScreenLabel()
 					fullIcon = icons.Minimize2
 				}
@@ -221,55 +221,55 @@ func (a *view) handlePanelTabScrollInput(ev ui.InputEvent, reduced bool) bool {
 	if ev.Kind != ui.InputScroll || ev.Mods&ui.Ctrl != 0 {
 		return false
 	}
-	if !a.PanelHeader.LastWheelAt.IsZero() && ev.Time.Sub(a.PanelHeader.LastWheelAt) > panelTabNativeWheelSpan {
-		a.PanelHeader.NativeSideways = false
+	if !a.Panels.PanelHeader.LastWheelAt.IsZero() && ev.Time.Sub(a.Panels.PanelHeader.LastWheelAt) > panelTabNativeWheelSpan {
+		a.Panels.PanelHeader.NativeSideways = false
 	}
-	a.PanelHeader.LastWheelAt = ev.Time
+	a.Panels.PanelHeader.LastWheelAt = ev.Time
 	if ev.DX != 0 {
-		a.PanelHeader.NativeSideways = true
-		a.PanelHeader.WheelActive = false
+		a.Panels.PanelHeader.NativeSideways = true
+		a.Panels.PanelHeader.WheelActive = false
 		return false
 	}
-	if a.PanelHeader.NativeSideways || ev.DY == 0 || a.PanelTabScroll.MaxX <= 0.5 {
+	if a.Panels.PanelHeader.NativeSideways || ev.DY == 0 || a.Panels.PanelTabScroll.MaxX <= 0.5 {
 		return false
 	}
 	if ev.Mods&ui.Shift != 0 {
-		a.PanelHeader.WheelActive = false
+		a.Panels.PanelHeader.WheelActive = false
 		return false
 	}
 	if ev.Precise || reduced {
-		a.PanelHeader.WheelActive = false
-		a.PanelTabScroll.X = min(a.PanelTabScroll.MaxX, max(0, a.PanelTabScroll.X+ev.DY))
+		a.Panels.PanelHeader.WheelActive = false
+		a.Panels.PanelTabScroll.X = min(a.Panels.PanelTabScroll.MaxX, max(0, a.Panels.PanelTabScroll.X+ev.DY))
 		return true
 	}
-	base := a.PanelTabScroll.X
-	if a.PanelHeader.WheelActive && a.PanelTabScroll.Scrolling() {
-		curDir := a.PanelHeader.WheelTargetX - a.PanelTabScroll.X
+	base := a.Panels.PanelTabScroll.X
+	if a.Panels.PanelHeader.WheelActive && a.Panels.PanelTabScroll.Scrolling() {
+		curDir := a.Panels.PanelHeader.WheelTargetX - a.Panels.PanelTabScroll.X
 		if (ev.DY > 0 && curDir >= 0) || (ev.DY < 0 && curDir <= 0) {
-			base = a.PanelHeader.WheelTargetX
+			base = a.Panels.PanelHeader.WheelTargetX
 		}
 	}
-	targetX := min(a.PanelTabScroll.MaxX, max(0, base+ev.DY))
-	a.PanelHeader.WheelTargetX = targetX
-	a.PanelHeader.WheelActive = true
-	a.PanelTabScroll.ScrollTo(targetX, 0, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut})
+	targetX := min(a.Panels.PanelTabScroll.MaxX, max(0, base+ev.DY))
+	a.Panels.PanelHeader.WheelTargetX = targetX
+	a.Panels.PanelHeader.WheelActive = true
+	a.Panels.PanelTabScroll.ScrollTo(targetX, 0, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut})
 	return true
 }
 
 // applyPanelTabFadeEdge 用纯 GPU 渐变叠加条为溢出的标签条左右两端绘制最多 20px 的柔和渐隐，避免 CPU ClipMask 开销。
 func (a *view) applyPanelTabFadeEdge(c *ui.Context, scroll ui.Element, fadeBg ui.Color) {
-	viewW := a.PanelTabScroll.Bounds(c).W
-	maxX := a.PanelTabScroll.MaxX
-	if viewW != a.PanelHeader.LastScrollViewW || maxX != a.PanelHeader.LastScrollMaxX {
-		a.PanelHeader.LastScrollViewW = viewW
-		a.PanelHeader.LastScrollMaxX = maxX
+	viewW := a.Panels.PanelTabScroll.Bounds(c).W
+	maxX := a.Panels.PanelTabScroll.MaxX
+	if viewW != a.Panels.PanelHeader.LastScrollViewW || maxX != a.Panels.PanelHeader.LastScrollMaxX {
+		a.Panels.PanelHeader.LastScrollViewW = viewW
+		a.Panels.PanelHeader.LastScrollMaxX = maxX
 		c.AnimationFrame()
 	}
 	if viewW <= 1 || maxX <= 1 {
 		return
 	}
-	leftW := min(panelTabFadeWidth, max(float32(0), a.PanelTabScroll.X))
-	rightW := min(panelTabFadeWidth, max(float32(0), maxX-a.PanelTabScroll.X))
+	leftW := min(panelTabFadeWidth, max(float32(0), a.Panels.PanelTabScroll.X))
+	rightW := min(panelTabFadeWidth, max(float32(0), maxX-a.Panels.PanelTabScroll.X))
 	if leftW <= 0.5 && rightW <= 0.5 {
 		return
 	}
@@ -315,19 +315,19 @@ func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, re
 			if ev.Button != 2 {
 				return false
 			}
-			a.PanelHeader.MiddleDownTabID = tabID
+			a.Panels.PanelHeader.MiddleDownTabID = tabID
 			return true
 		case ui.InputPointerMove:
-			return ev.Button == 2 && a.PanelHeader.MiddleDownTabID == tabID
+			return ev.Button == 2 && a.Panels.PanelHeader.MiddleDownTabID == tabID
 		case ui.InputPointerUp:
 			if ev.Button != 2 {
 				return false
 			}
-			matched := a.PanelHeader.MiddleDownTabID == tabID
-			a.PanelHeader.MiddleDownTabID = 0
+			matched := a.Panels.PanelHeader.MiddleDownTabID == tabID
+			a.Panels.PanelHeader.MiddleDownTabID = 0
 			if matched && !ev.Canceled && chipRect.W > 0 && chipRect.H > 0 &&
 				ev.X >= 0 && ev.Y >= 0 && ev.X <= chipRect.W && ev.Y <= chipRect.H {
-				a.PanelHeader.PendingCloseTabID = tabID
+				a.Panels.PanelHeader.PendingCloseTabID = tabID
 			}
 			return true
 		}
@@ -353,7 +353,7 @@ func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, re
 			termTab := tab
 			sel.ContextMenu(func(menu *ui.Menu) {
 				if menu.Item(m.TerminalRenameAction()).Chosen() {
-					terminal.OpenTerminalRenameDialog(a.App, c, termTab)
+					terminal.OpenTerminalRenameDialog(a.App, a.host.Terminal, c, termTab)
 				}
 			})
 		}

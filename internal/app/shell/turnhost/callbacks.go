@@ -20,6 +20,7 @@ import (
 // CallbackDeps 汇集构建单轮 TurnCallbacks 与 Approver 所需的宿主上下文及回调。
 type CallbackDeps struct {
 	App                 *state.App
+	Host                *Host
 	View                *state.SessionView
 	CurReply            **state.ChatMessage
 	ModelID             string
@@ -99,7 +100,9 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		})
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
-		sessionops.MarkHumanSteer(d.App, d.SessionID)
+		if d.App != nil {
+			sessionops.MarkHumanSteer(d.App.RT, d.SessionID)
+		}
 		copied := item
 		done := make(chan struct{})
 		d.UpdateAndNotify(func() {
@@ -305,7 +308,7 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 		if touchedPath == "" && (call.Name == "write" || call.Name == "edit") {
 			touchedPath = chattools.ExtractToolJSONString(call.Input, "path")
 		}
-		RefreshWorkspaceAfterDiskChange(d.App, d.ScopeCWD, touchedPath)
+		RefreshWorkspaceAfterDiskChange(d.App, d.Host, d.ScopeCWD, touchedPath)
 	}
 }
 
@@ -325,8 +328,8 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 	cb.OnCompactionProgress = func(ev agent.CompactionProgress) {
 		e := ev
 		d.UpdateAndNotify(func() {
-			if d.App != nil && d.App.Bus.ApplyCompactionProgress != nil {
-				d.App.Bus.ApplyCompactionProgress(d.View, string(e.Stage), e.Manual, e.Via, e.Reason, e.Attempt, e.Error, e.BeforeMsgs, e.AfterMsgs, e.Run)
+			if d.Host != nil && d.Host.ApplyCompactionProgress != nil {
+				d.Host.ApplyCompactionProgress(d.View, string(e.Stage), e.Manual, e.Via, e.Reason, e.Attempt, e.Error, e.BeforeMsgs, e.AfterMsgs, e.Run)
 			}
 		})
 	}

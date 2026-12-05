@@ -21,7 +21,7 @@ import (
 func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	sess, err := h.app.Store.Create(context.Background())
+	sess, err := h.app.RT.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	h.app.setGateway(testGateway)
 	cwd := t.TempDir()
 
-	sess, err := h.app.Store.Create(context.Background())
+	sess, err := h.app.RT.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	}
 	_ = h.tester.Click("file5.go")
 	h.tester.Frame()
-	if h.app.PanelOpen {
+	if h.app.Panels.PanelOpen {
 		t.Fatal("收起动画途中多余文件行不应接收点击并打开审核面板")
 	}
 	h.tester.Advance(300 * time.Millisecond)
@@ -206,96 +206,108 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	}
 }
 
-func TestContextPopoverMemoryFilesSmoothCollapse(t *testing.T) {
+func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	s, err := h.store.Create(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	memA := filepath.Join(dir, "AGENTS.md")
-	memB := filepath.Join(dir, "CLAUDE.md")
-	if err := os.WriteFile(memA, []byte("# A\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(memB, []byte("# B\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	now := time.Now()
 	view := &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
 		Messages: []*state.ChatMessage{
-			{Id: 1, Seq: 0, Mine: true, Text: "分析上下文", Done: true, CreatedAt: time.Now()},
+			{Id: 1, Seq: 0, Mine: true, Text: "分析上下文", Done: true, CreatedAt: now},
 			{
 				Id: 2, Seq: 1, Mine: false, Text: "完成。", Done: true,
-				CreatedAt: time.Now(), FinishedAt: time.Now(),
-				Usage: &llm.Usage{Input: 4000, Output: 500, Total: 4500},
+				CreatedAt: now, FinishedAt: now,
+				Usage: &llm.Usage{Input: 3100, Output: 0, CacheRead: 481700, Total: 484800},
 			},
 		},
 		ContextEstimate: &session.ContextEstimate{
-			SystemPrompt: 900,
-			Conventions:  1200,
-			Tools:        800,
-			Messages:     1100,
-			MemoryFiles: []session.MemoryFileToken{
-				{Path: memA, Kind: "conventions", Chars: 1000, Tokens: 300},
-				{Path: memB, Kind: "conventions", Chars: 800, Tokens: 200},
-			},
+			Messages:     449300,
+			Tools:        13500,
+			Conventions:  9000,
+			Skills:       3700,
+			SystemPrompt: 3600,
 		},
 	}
 	h.app.Views[s.ID] = view
 	h.app.CurrentID = s.ID
+	h.app.Models = []state.ComposerModel{
+		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
+	}
 	h.app.ModelIdx = 0
 	h.settle()
-	h.app.ContextMenuOpen = true
-	h.tester.Advance(300 * time.Millisecond)
+	h.app.Overlays.ContextMenuOpen = true
+	for range 25 {
+		h.tester.Advance(20 * time.Millisecond)
+		h.tester.Frame()
+	}
 	h.settle()
 
 	m := locales.In("zh")
-	toggleLabel := m.ContextSegMemoryFiles() + " " + m.ContextMemoryFileCount(2)
-	spanY := func() float32 {
-		tRect, ok1 := h.tester.Find(toggleLabel)
-		fRect, ok2 := h.tester.Find(m.ContextSegFree())
-		if !ok1 || !ok2 {
-			t.Fatalf("找不到记忆文件开关或「剩余」行（ok1=%v ok2=%v），画面=%q", ok1, ok2, h.tester.Texts())
-		}
-		return fRect.Y - tRect.Y
+	msgRect, ok1 := h.tester.Find(m.ContextSegMessages())
+	rulesRect, ok2 := h.tester.Find(m.ContextSegMemoryFiles())
+	cacheRect, ok3 := h.tester.Find(m.ContextCacheReuse())
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("找不到图例行：ok=%v/%v/%v，画面=%q", ok1, ok2, ok3, h.tester.Texts())
 	}
-	// 上下文浮层顶置锚定（底边固定、顶边向上长高），因此量测开关行与下方「剩余」行的间距变化。
-	spanBefore := spanY()
-	if err := h.tester.Click(toggleLabel); err != nil {
-		t.Fatalf("点击展开记忆文件失败: %v", err)
-	}
-	h.tester.Advance(55 * time.Millisecond)
-	h.tester.Frame()
-	spanMid := spanY()
-	h.tester.Advance(300 * time.Millisecond)
-	h.tester.Frame()
-	spanOpen := spanY()
-	if !(spanMid > spanBefore+2 && spanMid < spanOpen-2) {
-		t.Fatalf("展开 55ms 时记忆文件区应处于平滑长高中段：before=%.1f mid=%.1f open=%.1f", spanBefore, spanMid, spanOpen)
-	}
-	if !h.tester.HasText("AGENTS.md") || !h.tester.HasText("CLAUDE.md") {
-		t.Fatalf("展开后应显示两条记忆文件，画面=%q", h.tester.Texts())
+	if h.tester.HasText(m.ContextMemoryFileCount(1)) {
+		t.Fatalf("上下文弹层不应再显示多余的记忆文件折叠子行，画面=%q", h.tester.Texts())
 	}
 
-	// 收起并校验间距恢复原值。
-	if err := h.tester.Click(toggleLabel); err != nil {
-		t.Fatalf("点击收起记忆文件失败: %v", err)
+	avgRectDiff := func(a, b []uint8) float64 {
+		if len(a) == 0 || len(a) != len(b) {
+			return 0
+		}
+		var sum float64
+		for i := range a {
+			d := int(a[i]) - int(b[i])
+			if d < 0 {
+				d = -d
+			}
+			sum += float64(d)
+		}
+		return sum / float64(len(a))
 	}
-	h.tester.Advance(55 * time.Millisecond)
-	h.tester.Frame()
-	if !h.tester.HasText("AGENTS.md") {
-		t.Fatal("收起 55ms 途中记忆文件不应瞬间卸载")
+	sampleRegion := func(x, y, w, hh int) []uint8 {
+		img := h.tester.Image()
+		var out []uint8
+		for yy := y; yy < y+hh; yy++ {
+			for xx := x; xx < x+w; xx++ {
+				px := img.RGBAAt(xx, yy)
+				out = append(out, px.R, px.G, px.B)
+			}
+		}
+		return out
 	}
-	h.tester.Advance(300 * time.Millisecond)
-	h.tester.Frame()
-	if h.tester.HasText("AGENTS.md") {
-		t.Fatal("收起落定后记忆文件应卸载")
+
+	// 1. 记录静息态像素，再悬停「规则」行并等待平滑过渡收敛：同区「对话消息」应明显变暗，下方缓存区保持不变。
+	restMsgPx := sampleRegion(int(msgRect.X), int(msgRect.Y), int(msgRect.W), int(msgRect.H))
+	restCachePx := sampleRegion(int(cacheRect.X), int(cacheRect.Y), int(cacheRect.W), int(cacheRect.H))
+
+	h.tester.Move(rulesRect.X+rulesRect.W/2, rulesRect.Y+rulesRect.H/2)
+	h.tester.Advance(240 * time.Millisecond)
+	h.settle()
+
+	hoverMsgPx := sampleRegion(int(msgRect.X), int(msgRect.Y), int(msgRect.W), int(msgRect.H))
+	hoverCachePx := sampleRegion(int(cacheRect.X), int(cacheRect.Y), int(cacheRect.W), int(cacheRect.H))
+
+	if diff := avgRectDiff(restMsgPx, hoverMsgPx); diff < 8 {
+		t.Fatalf("悬停「规则」时同区非聚焦行「对话消息」应明显压暗（像素差=%.2f）", diff)
 	}
-	spanClosed := spanY()
-	if math.Abs(float64(spanClosed-spanBefore)) > 1 {
-		t.Fatalf("收起落定后间距应回到初始值：got=%.1f want=%.1f", spanClosed, spanBefore)
+	if diff := avgRectDiff(restCachePx, hoverCachePx); diff > 1.5 {
+		t.Fatalf("悬停上方分段行时下方缓存复用区焦点应独立不受压暗（像素差=%.2f）", diff)
+	}
+
+	// 2. 移出浮层后应恢复静息态像素。
+	h.tester.Move(2, 2)
+	h.tester.Advance(240 * time.Millisecond)
+	h.settle()
+	resetMsgPx := sampleRegion(int(msgRect.X), int(msgRect.Y), int(msgRect.W), int(msgRect.H))
+	if diff := avgRectDiff(restMsgPx, resetMsgPx); diff > 1.5 {
+		t.Fatalf("移出悬停后「对话消息」应恢复静息态亮度（像素差=%.2f）", diff)
 	}
 }

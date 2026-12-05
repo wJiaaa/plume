@@ -1063,6 +1063,14 @@
   "notifyEmpty": "暂无待查看通知",
   "contextMenuLabel": "上下文窗口用量",
   "contextWindowTitle": "上下文窗口",
+  "contextCompactedCount": "已压缩 {count}次",
+  "@contextCompactedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "contextUsedPercent": "已用 {percent}%",
   "@contextUsedPercent": {
     "placeholders": {
@@ -1071,6 +1079,17 @@
       }
     }
   },
+  "contextUsedPercentDecimal": "已使用 {percent}%",
+  "@contextUsedPercentDecimal": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "contextUsedLabel": "已使用",
+  "contextCacheReuse": "缓存复用上下文",
+  "contextNewInput": "本步新增输入",
   "contextInput": "输入",
   "contextOutput": "输出",
   "contextCacheReadWrite": "缓存读取 / 写入",
@@ -4776,8 +4795,8 @@
       }
     }
   },
-  "contextSegSystem": "系统提示词",
-  "contextSegMemoryFiles": "记忆与项目指令",
+  "contextSegSystem": "系统提示",
+  "contextSegMemoryFiles": "规则",
   "contextMemoryFileCount": "{count} 个文件",
   "@contextMemoryFileCount": {
     "placeholders": {
@@ -4794,9 +4813,11 @@
       }
     }
   },
-  "contextSegTools": "内置工具",
+  "contextSegTools": "系统工具",
+  "contextSegSubagents": "子智能体",
+  "contextSegPlugins": "插件",
   "contextSegMCPTools": "MCP 工具",
-  "contextSegSkills": "技能目录",
+  "contextSegSkills": "技能",
   "contextSegMessages": "对话消息",
   "contextSegFree": "剩余空间",
   "riskUploadFile": "命令包含通过 curl/wget 上传本地文件",

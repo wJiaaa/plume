@@ -8,19 +8,20 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"plume/internal/app/state"
 )
 
 func TestFontSmoothingPreferenceDefaultAndJSON(t *testing.T) {
-	def := defaultPreferences()
+	def := state.DefaultPreferences()
 	if def.FontSmoothing != nil || !def.FontSmoothingEnabled() {
 		t.Fatalf("默认偏好应启用字体平滑：FontSmoothing=%v enabled=%v", def.FontSmoothing, def.FontSmoothingEnabled())
 	}
 
-	raw, err := json.Marshal(preferences{FontSmoothing: boolPtr(false)})
+	raw, err := json.Marshal(state.Preferences{FontSmoothing: state.BoolPtr(false)})
 	if err != nil {
 		t.Fatalf("序列化偏好失败：%v", err)
 	}
-	var decoded preferences
+	var decoded state.Preferences
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("反序列化偏好失败：%v", err)
 	}
@@ -32,7 +33,7 @@ func TestFontSmoothingPreferenceDefaultAndJSON(t *testing.T) {
 func TestSetFontSmoothingPreferenceIdempotent(t *testing.T) {
 	h := newHarness(t)
 	var calls []bool
-	h.app.SetFontSmoothing = func(on bool) {
+	h.app.Host.SetFontSmoothing = func(on bool) {
 		calls = append(calls, on)
 	}
 	h.app.PendingToasts = nil
@@ -59,11 +60,11 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 
 	h := newHarness(t)
 	var calls []bool
-	h.app.SetFontSmoothing = func(on bool) {
+	h.app.Host.SetFontSmoothing = func(on bool) {
 		calls = append(calls, on)
 	}
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secAppearance
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecAppearance
 	h.settle()
 
 	findSwitch := func() ui.Rect {
@@ -82,7 +83,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 		defer ticker.Stop()
 		deadline := time.After(5 * time.Second)
 		for {
-			saved, err := loadPreferences(h.app.DataDir)
+			saved, err := state.LoadPreferences(h.app.DataDir)
 			if err == nil && (saved.FontSmoothing == nil) == wantNil && saved.FontSmoothingEnabled() == wantEnabled {
 				return
 			}
@@ -96,7 +97,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 
 	swRect := findSwitch()
 	if swRect.Y > 620 {
-		h.app.SettingsScroll.Y = swRect.Y - 360
+		h.app.Settings.SettingsScroll.Y = swRect.Y - 360
 		h.settle()
 		swRect = findSwitch()
 	}

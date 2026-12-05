@@ -20,7 +20,7 @@
    - 任何包不得反向引用根包 `plume`；除根 `main.go` 外，任何包不得反向引用 `plume/internal/app/shell`。
    - **L0/L1 与 `plugin/host` 零 GUI 依赖**：`internal/infra/**`、`internal/core/**` 与 `internal/plugin/host/**` 严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅受控纯 Go SQLite 白名单 `{core/session, core/agent/runtime/diagnostics, core/documents, core/commands/memory, core/imagegen}` 允许 `mygo/plugins/sqlite`、`infra/locales` 允许 `mygo/i18n`）。
    - **L2 UI 四级单向递增**：`internal/ui/tokens` → `atoms` → `molecules` → `engines` 严禁逆向依赖，且全系零 `*app`、零业务领域包、零 `plugin/host` 与 `pkg/pluginsdk` 依赖（仅 `tokens/codetheme` 允许 `infra/locales`，`engines/pluginsurface` 允许 `pkg/uischema`）。
-   - **L3 垂直业务域零横向互引**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域彼此禁止横向 `import`（且 `panel/*` 五个叶子面板包彼此零互引，仅 `panel/frame` 单向组合），跨大域联动统一经共享内核 `internal/app/state` 的 `state.Bus` 由 `internal/app/shell/bus_wire.go` 装配。
+   - **L3 垂直业务域零横向互引**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域彼此禁止横向 `import`（且 `panel/*` 五个叶子面板包彼此零互引，仅 `panel/frame` 单向组合），跨大域联动统一经各包最小显式 `Host` 结构体由 `internal/app/shell/wire*.go` 装配，主线程状态收敛在 `state.App`（零互斥锁），并发状态收敛在 `state.Runtime`（`scripts/ci/check-app-concurrency.sh` 强制检查）。
    - `internal/app/**` 与根包 `plume` 严禁直引 `internal/plugin/host` 或 `pkg/pluginsdk`，必须经 `internal/plugin/runtime` 装配。
    - 常规 `GOFLAGS=""` 构建严禁包含 `github.com/egoist/mygo/plugins/automation`，仅 `-tags=e2e` 恰引入一份。
 4. **原生插件生产安全红线（ADR-0002）**
@@ -98,7 +98,7 @@
 ### 常用命令速查
 
 ```bash
-# L1：日常开发极速并发闭环（格式 + 全仓 mygo vet + 5 静态红线 + 按需冒烟 + 改动子包单测）
+# L1：日常开发极速并发闭环（格式 + 全仓 mygo vet + 6 静态红线 + 按需冒烟 + 改动子包单测）
 make check-fast
 
 # L1/L2：仅对本次改动子包并发跑竞态检测（2-10s；支持传包参数如 bash scripts/ci/race-changed.sh ./internal/plugin/...）

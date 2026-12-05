@@ -38,7 +38,7 @@ func (a *view) buildTerminalSearchBar(c *ui.Context, tab *state.PanelTab, p them
 			FontSize:    12.5,
 			OnTextKey: func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEnter {
-					if k.Mods == ui.Shift || a.ShiftHeld {
+					if k.Mods == ui.Shift || a.Overlays.ShiftHeld {
 						tab.Term.SearchPrevious()
 					} else if k.Mods == 0 {
 						tab.Term.SearchNext()
@@ -99,7 +99,7 @@ func (a *view) buildTerminalSearchBar(c *ui.Context, tab *state.PanelTab, p them
 }
 
 func (a *view) buildTerminalCloseConfirmDialog(c *ui.Context, p theme.Palette) {
-	st := a.TerminalCloseConfirm
+	st := a.Overlays.TerminalCloseConfirm
 	if st == nil {
 		return
 	}
@@ -115,14 +115,14 @@ func (a *view) buildTerminalCloseConfirmDialog(c *ui.Context, p theme.Palette) {
 		ConfirmKey:   "term-close-ok",
 		ConfirmLabel: m.PanelTerminalCloseConfirmButton(),
 		ConfirmTone:  kit.DialogToneDanger,
-		OnCancel:     func() { a.TerminalCloseConfirm = nil },
+		OnCancel:     func() { a.Overlays.TerminalCloseConfirm = nil },
 		OnConfirm: func() {
-			target := a.TerminalCloseConfirm
-			a.TerminalCloseConfirm = nil
+			target := a.Overlays.TerminalCloseConfirm
+			a.Overlays.TerminalCloseConfirm = nil
 			if target.Popout != nil {
-				a.Bus.ClosePanelWindow(target.Popout, true)
+				a.host.ClosePanelWindow(target.Popout, true)
 			} else if target.TabID != 0 {
-				a.Bus.ForceClosePanelTab(c, target.TabID)
+				a.host.ForceClosePanelTab(c, target.TabID)
 			}
 		},
 	})
@@ -132,7 +132,7 @@ func (a *view) openTerminalRenameDialog(c *ui.Context, tab *state.PanelTab) {
 	if tab == nil || tab.Kind != state.PanelTerminal {
 		return
 	}
-	a.TerminalRename = &state.TerminalRenameState{
+	a.Overlays.TerminalRename = &state.TerminalRenameState{
 		TabID:        tab.Id,
 		Draft:        tab.CustomTitle,
 		FocusPending: true,
@@ -143,12 +143,12 @@ func (a *view) openTerminalRenameDialog(c *ui.Context, tab *state.PanelTab) {
 }
 
 func (a *view) findTerminalPanelTab(tabID int) *state.PanelTab {
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		if tab != nil && tab.Id == tabID {
 			return tab
 		}
 	}
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil && pw.Tab != nil && pw.Tab.Id == tabID {
 			return pw.Tab
 		}
@@ -157,20 +157,20 @@ func (a *view) findTerminalPanelTab(tabID int) *state.PanelTab {
 }
 
 func (a *view) commitTerminalRename() {
-	st := a.TerminalRename
+	st := a.Overlays.TerminalRename
 	if st == nil {
 		return
 	}
-	a.TerminalRename = nil
+	a.Overlays.TerminalRename = nil
 	if tab := a.findTerminalPanelTab(st.TabID); tab != nil && tab.Kind == state.PanelTerminal {
 		tab.CustomTitle = strings.TrimSpace(st.Draft)
-		a.Bus.SyncCurrentSessionPanelPersistence()
-		a.Bus.NotifyPopoutWindows()
+		a.host.SyncCurrentSessionPanelPersistence()
+		a.host.NotifyPopoutWindows()
 	}
 }
 
 func (a *view) buildTerminalRenameDialog(c *ui.Context, p theme.Palette) {
-	st := a.TerminalRename
+	st := a.Overlays.TerminalRename
 	if st == nil {
 		return
 	}
@@ -185,7 +185,7 @@ func (a *view) buildTerminalRenameDialog(c *ui.Context, p theme.Palette) {
 		Label:       m.TerminalRenameTitle(),
 		Width:       380,
 		EstHeight:   164,
-		OnClose:     func() { a.TerminalRename = nil },
+		OnClose:     func() { a.Overlays.TerminalRename = nil },
 		Body: func() {
 			ui.Column(c).FillWidth().Padding(20).Gap(14).Children(func() {
 				ui.Text(c, m.TerminalRenameTitle()).FontSize(14).FontWeight(500).TextColor(p.Ink)
@@ -205,7 +205,7 @@ func (a *view) buildTerminalRenameDialog(c *ui.Context, p theme.Palette) {
 							return true
 						}
 						if k.Key == ui.KeyEscape {
-							a.TerminalRename = nil
+							a.Overlays.TerminalRename = nil
 							return true
 						}
 						return false
@@ -213,7 +213,7 @@ func (a *view) buildTerminalRenameDialog(c *ui.Context, p theme.Palette) {
 				})
 				box.FillWidth()
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-					kit.DialogActionButton(c, "term-ren-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, p, func() { a.TerminalRename = nil })
+					kit.DialogActionButton(c, "term-ren-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, p, func() { a.Overlays.TerminalRename = nil })
 					kit.DialogActionButton(c, "term-ren-save", m.ProjectEditSave(), kit.DialogTonePrimary, false, p, a.commitTerminalRename)
 				})
 			})

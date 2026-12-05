@@ -9,15 +9,101 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	"plume/internal/app/chat/modelmenu"
+	chatrun "plume/internal/app/chat/running"
+	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+// Host 声明 composer 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。
+type Host struct {
+	ModelMenu *modelmenu.Host
+	Running   *chatrun.Host
+	Tools     *chattools.Host
+	Cards     *cards.Host
+
+	BuildSetupStatusBar           func(c *ui.Context, p theme.Palette)
+	BuildComposerExtWidgets       func(c *ui.Context, p theme.Palette)
+	BuildComposerWorkspaceBar     func(c *ui.Context, p theme.Palette)
+	EffectivePermissionLabelFor   func(m locales.Messages, cwd string) string
+	AddAttachmentsFromDialogFor   func(cp *pane.ChatPane)
+	AddAttachmentsFromDialog      func()
+	TryPasteClipboardImageFor     func(cp *pane.ChatPane) bool
+	TryPasteClipboardImage        func() bool
+	RemoveQuote                   func(id string)
+	MediaThumbBitmapState         func(path string, maxSide int) (*ui.Bitmap, bool)
+	OpenFilePreview               func(c *ui.Context, path string)
+	CopyImageToClipboard          func(svc ui.Services, path string) error
+	CurrentScopeRoots             func() []string
+	OpenSkinStudioPanel           func(c *ui.Context)
+	SelectSettingsProvider        func(id string)
+	OpenCommandsSettings          func()
+	DisposeSessionView            func(v *state.SessionView)
+	ShowSession                   func(id string)
+	OpenSession                   func(id string)
+	SyncSessionWindowDraft        func(sessionID string)
+	PushDraftToSessionWindow      func(sessionID, text string)
+	NotifyPopoutWindows           func()
+	SubmitComposer                func(raw string, later bool, setText func(string))
+	SubmitPopoutComposer          func(sessionID, raw string, later bool, setText func(string))
+	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	StopSession                   func(sessionID string)
+	StopCurrent                   func()
+	TogglePlanModeFor             func(c *ui.Context, sessionID string)
+	TogglePlanMode                func(c *ui.Context)
+	MoveQueueItem                 func(v *state.SessionView, itemID string, delta int)
+	PromoteQueueItemToSteer       func(v *state.SessionView, itemID string)
+	SendQueueItemNow              func(v *state.SessionView, itemID string)
+	RemoveQueueItem               func(v *state.SessionView, itemID string)
+	EditQueueItem                 func(c *ui.Context, v *state.SessionView, itemID string)
+}
+
+func (h *Host) sendMessage(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool) {
+	if h.SendMessageToViewWithDelivery != nil {
+		h.SendMessageToViewWithDelivery(v, allowCreate, raw, atts, qs, deliver, later)
+	}
+}
+
+func (h *Host) disposeView(v *state.SessionView) {
+	if h.DisposeSessionView != nil {
+		h.DisposeSessionView(v)
+	}
+}
+
+func (h *Host) showSession(id string) {
+	if h.ShowSession != nil {
+		h.ShowSession(id)
+	}
+}
+
+func (h *Host) openSession(id string) {
+	if h.OpenSession != nil {
+		h.OpenSession(id)
+	}
+}
+
+func (h *Host) openCommandsSettings() {
+	if h.OpenCommandsSettings != nil {
+		h.OpenCommandsSettings()
+	}
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
 
 // buildQueueStripFor 为指定 ChatPane 渲染待发送队列条并接入插件 QueueActions 扩展槽。
 func (a *view) buildQueueStripFor(c *ui.Context, view *state.SessionView, pc paneComposer, p theme.Palette) {
@@ -167,25 +253,25 @@ func (a *view) handleQueueGripDrag(grip ui.Element, view *state.SessionView, idx
 	} else if view.QueueDragging && view.QueueDragID == itemID {
 		from, to := view.QueueDragFrom, view.QueueDragTo
 		resetQueueDrag(view)
-		if _, _, ended := grip.DragEnded(); ended && from != to && from >= steeredCount && from < len(view.Queue) {
-			a.Bus.MoveQueueItem(view, itemID, to-from)
+		if _, _, ended := grip.DragEnded(); ended && from != to && from >= steeredCount && from < len(view.Queue) && a.host.MoveQueueItem != nil {
+			a.host.MoveQueueItem(view, itemID, to-from)
 		}
 	}
 	if grip.PressCanceled() && view.QueueDragging && view.QueueDragID == itemID {
 		resetQueueDrag(view)
 	}
-	if grip.Shortcut(0, ui.KeyUp) && idx > steeredCount {
-		a.Bus.MoveQueueItem(view, itemID, -1)
+	if grip.Shortcut(0, ui.KeyUp) && idx > steeredCount && a.host.MoveQueueItem != nil {
+		a.host.MoveQueueItem(view, itemID, -1)
 	}
-	if grip.Shortcut(0, ui.KeyDown) && idx+1 < len(view.Queue) {
-		a.Bus.MoveQueueItem(view, itemID, 1)
+	if grip.Shortcut(0, ui.KeyDown) && idx+1 < len(view.Queue) && a.host.MoveQueueItem != nil {
+		a.host.MoveQueueItem(view, itemID, 1)
 	}
 }
 
 func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, pc paneComposer, q session.QueueItem, running bool, nowTip string, m locales.Messages, p theme.Palette) {
 	var pluginActs []stateplugins.QueueActionItem
-	if reg := a.AgentRuntime.Plugins; reg != nil {
-		pluginActs = reg.QueueActions(stateplugins.QueueActionReq{
+	if a.RT != nil && a.RT.Plugins != nil {
+		pluginActs = a.RT.Plugins.QueueActions(stateplugins.QueueActionReq{
 			PaneID:    pc.cp.ID,
 			SessionID: pc.sid,
 			ItemID:    q.ID,
@@ -197,25 +283,25 @@ func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, pc p
 	moreOpen := ui.Local(row, "qmore-open", func() bool { return false })
 	moreHandle := ui.Local(row, "qmore-handle", func() ui.Handle { return ui.Handle{} })
 	row.Children(func() {
-		if running && !q.Steered && a.Bus.PromoteQueueItemToSteer != nil {
+		if running && !q.Steered && a.host.PromoteQueueItemToSteer != nil {
 			a.queueIconButton(c, pc.scoped("qsteer-"+q.ID), icons.CornerUpRight, m.QueuePromoteSteer(), m.QueuePromoteSteer(), false, false, p, func() {
-				a.Bus.PromoteQueueItemToSteer(view, q.ID)
+				a.host.PromoteQueueItemToSteer(view, q.ID)
 			})
 		}
 		a.queueIconButton(c, pc.scoped("qnow-"+q.ID), icons.CornerDownLeft, m.ChatQueueSendNow(), nowTip, false, false, p, func() {
-			if a.Bus.SendQueueItemNow != nil {
-				a.Bus.SendQueueItemNow(view, q.ID)
+			if a.host.SendQueueItemNow != nil {
+				a.host.SendQueueItemNow(view, q.ID)
 			}
 		})
 		a.queueIconButton(c, pc.scoped("qdel-"+q.ID), icons.Trash2, m.ChatQueueDeleteItem(), m.ChatQueueDeleteItem(), true, false, p, func() {
-			if a.Bus.RemoveQueueItem != nil {
-				a.Bus.RemoveQueueItem(view, q.ID)
+			if a.host.RemoveQueueItem != nil {
+				a.host.RemoveQueueItem(view, q.ID)
 			}
 		})
 		if len(pluginActs) == 0 {
 			a.queueIconButton(c, pc.scoped("qedit-"+q.ID), icons.Pencil, m.ChatEditMessageLabel(), m.ChatEditMessageLabel(), false, false, p, func() {
-				if a.Bus.EditQueueItem != nil {
-					a.Bus.EditQueueItem(c, view, q.ID)
+				if a.host.EditQueueItem != nil {
+					a.host.EditQueueItem(c, view, q.ID)
 				}
 			})
 			return
@@ -255,8 +341,8 @@ func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, pc p
 					Label: m.ChatEditMessageLabel(),
 					OnClick: func() {
 						*moreOpen = false
-						if a.Bus.EditQueueItem != nil {
-							a.Bus.EditQueueItem(c, view, q.ID)
+						if a.host.EditQueueItem != nil {
+							a.host.EditQueueItem(c, view, q.ID)
 						}
 					},
 				})

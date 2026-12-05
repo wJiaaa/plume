@@ -16,11 +16,11 @@ func (a *view) currentPanelSessionID() string {
 	if a == nil || a.App == nil {
 		return ""
 	}
-	if a.RenderPane != nil {
-		return strings.TrimSpace(a.RenderPane.SessionID)
+	if a.Overlays.RenderPane != nil {
+		return strings.TrimSpace(a.Overlays.RenderPane.SessionID)
 	}
-	if a.AgentRuntime.Plugins != nil {
-		if sid := strings.TrimSpace(a.AgentRuntime.Plugins.ActiveStageSessionID()); sid != "" {
+	if a.RT != nil && a.RT.Plugins != nil {
+		if sid := strings.TrimSpace(a.RT.Plugins.ActiveStageSessionID()); sid != "" {
 			return sid
 		}
 	}
@@ -74,10 +74,10 @@ func (a *view) canOpenPanelKind(c *ui.Context, kind state.PanelTabKind) bool {
 }
 
 func (a *view) panelTabMeta(tab *state.PanelTab, m locales.Messages) (stateplugins.PanelTabMeta, bool) {
-	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || a.AgentRuntime.Plugins == nil {
+	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
 		return stateplugins.PanelTabMeta{}, false
 	}
-	return a.AgentRuntime.Plugins.PanelTabMeta(tab.Id, string(tab.Kind), m)
+	return a.RT.Plugins.PanelTabMeta(tab.Id, string(tab.Kind), m)
 }
 
 func (a *view) panelTabUnread(tab *state.PanelTab, m locales.Messages) bool {
@@ -101,20 +101,20 @@ func (a *view) buildPanelTabIconWithBadge(c *ui.Context, tab *state.PanelTab, fg
 }
 
 func (a *view) interceptPluginPanelClose(c *ui.Context, tab *state.PanelTab) bool {
-	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || a.AgentRuntime.Plugins == nil {
+	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
 		return false
 	}
 	tabID := tab.Id
-	return a.AgentRuntime.Plugins.InterceptClosePanelTab(c, tabID, string(tab.Kind), func(confirmCtx *ui.Context) {
+	return a.RT.Plugins.InterceptClosePanelTab(c, tabID, string(tab.Kind), func(confirmCtx *ui.Context) {
 		a.forceClosePanelTab(confirmCtx, tabID)
 	})
 }
 
 func (a *view) buildPluginPanelOverlays(c *ui.Context, p theme.Palette) {
-	if a == nil || a.App == nil || a.AgentRuntime.Plugins == nil || c == nil {
+	if a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) || c == nil {
 		return
 	}
-	a.AgentRuntime.Plugins.BuildPanelTabOverlays(c, p, locales.In(c.Locale()))
+	a.RT.Plugins.BuildPanelTabOverlays(c, p, locales.In(c.Locale()))
 }
 
 // focusActivePaneComposer 将焦点归还当前激活窗格的输入框（单屏兼容主窗格或无窗格时回落 a.InputHandle）。
@@ -126,5 +126,5 @@ func (a *view) focusActivePaneComposer(c *ui.Context) {
 		cp.Composer.InputHandle.Focus(c)
 		return
 	}
-	a.InputHandle.Focus(c)
+	a.Composer.InputHandle.Focus(c)
 }

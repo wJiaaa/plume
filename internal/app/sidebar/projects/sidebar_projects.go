@@ -64,7 +64,7 @@ func (a *view) buildSidebarProjectGroup(
 			if !focusWithin {
 				*projKBMode = false
 			}
-			menuOpen := a.ProjectMenu != nil && a.ProjectMenu.ProjectID == proj.ID
+			menuOpen := a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == proj.ID
 
 			// 2 颗 22px 按钮 + 2px 间距 + 6px 右内距 + 8px 呼吸缝 = 60px；按钮右侧内距 8px，让位 52px 防叠字。
 			const controlsReserve float32 = 22*2 + 2 + 6 + 8
@@ -77,7 +77,7 @@ func (a *view) buildSidebarProjectGroup(
 			}
 
 			if hovered && !menuOpen && !draggingThis && !sidebarsess.IsSidebarDragging(a.App) {
-				sidebarsess.TrackSidebarHoverCard(a.App, c, state.HoverCardProject, proj.ID, shell.Bounds())
+				sidebarsess.TrackSidebarHoverCard(a.App, a.host.Sessions, c, state.HoverCardProject, proj.ID, shell.Bounds())
 			}
 
 			reveal := hovered || menuOpen
@@ -164,7 +164,7 @@ func (a *view) buildSidebarProjectGroup(
 						ui.Icon(c, folderIcon).Size(16, 16).TextColor(p.InkMuted).Shrink(0)
 						anim.PlumeScrollTextWithClear(c, rowKey+"-name", proj.Name, 14, 400, p.InkMuted, hovered && !menuOpen, reveal, hoverClear, reduced)
 						if !open && !reveal {
-							sidebarsess.BuildGroupActivity(a.App, c, sessions, len(sessions), p.InkFaint, p)
+							sidebarsess.BuildGroupActivity(a.App, a.host.Sessions, c, sessions, len(sessions), p.InkFaint, p)
 						}
 					})
 				})
@@ -189,12 +189,12 @@ func (a *view) buildSidebarProjectGroup(
 						if newBtn.Pressed() || moreBtn.Pressed() {
 							*projKBMode = false
 						}
-						if menuOpen && !a.ProjectMenu.FromPoint {
-							moreBtn.Bind(&a.ProjectMenuAnchorHandle)
+						if menuOpen && !a.Workspace.ProjectMenu.FromPoint {
+							moreBtn.Bind(&a.Workspace.ProjectMenuAnchorHandle)
 						}
 						moreBtn.OnClick(func() {
-							if a.ProjectMenu != nil && a.ProjectMenu.ProjectID == pid && !a.ProjectMenu.FromPoint {
-								a.ProjectMenu = nil
+							if a.Workspace.ProjectMenu != nil && a.Workspace.ProjectMenu.ProjectID == pid && !a.Workspace.ProjectMenu.FromPoint {
+								a.Workspace.ProjectMenu = nil
 								return
 							}
 							a.openProjectMenuAtAnchor(pid)
@@ -221,7 +221,7 @@ func (a *view) buildSidebarProjectGroup(
 				canCollapse := visibleCount > sidebarSessionPage
 				pid := proj.ID
 				ui.Column(c).FillWidth().Padding(4, 0, 0, 0).Gap(2).Children(func() {
-					a.Bus.BuildSessionTreeNodes(c, keyPrefix+"psess-", proj.ID, visibleNodes, visibleRootIDs, true, now, p)
+					a.host.BuildSessionTreeNodes(c, keyPrefix+"psess-", proj.ID, visibleNodes, visibleRootIDs, true, now, p)
 					a.buildProjectShowMore(c, rowKey+"-showmore", hidden, canCollapse, reduced, p, func() {
 						a.expandProjectSessions(pid)
 					}, func() {

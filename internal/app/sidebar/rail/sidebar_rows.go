@@ -131,7 +131,7 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 		shell.Opacity(0.4)
 	}
 	if hovered && !menuOpen && !draggingThis && !sidebarsess.IsSidebarDragging(a.App) {
-		sidebarsess.TrackSidebarHoverCard(a.App, c, state.HoverCardSession, summary.ID, shell.Bounds())
+		sidebarsess.TrackSidebarHoverCard(a.App, a.host.Sessions, c, state.HoverCardSession, summary.ID, shell.Bounds())
 	}
 
 	pressed := false
@@ -206,7 +206,7 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 				if _, _, ended := mainBtn.DragEnded(); ended && sd.Started {
 					dragSuppressed = true
 					if sd.From != sd.To {
-						projects.ReorderProjectSession(a.App, sd.ProjectID, sd.RootIDs, sd.From, sd.To)
+						projects.ReorderProjectSession(a.App, a.host.Projects, sd.ProjectID, sd.RootIDs, sd.From, sd.To)
 					}
 				}
 			}
@@ -234,10 +234,10 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 				})
 				anim.PlumeScrollTextWithClear(c, rowKey+"-title", title, 14, 400, p.Ink, hovered && !menuOpen, reveal, hoverClear, reduced)
 				if hasChildren && collapsed && !reveal {
-					sidebarsess.BuildThreadFoldedBadge(a.App, c, opts.children, p, reduced)
+					sidebarsess.BuildThreadFoldedBadge(a.App, a.host.Sessions, c, opts.children, p, reduced)
 				}
-				if !reveal && a.AgentRuntime.Plugins != nil {
-					if badges := a.AgentRuntime.Plugins.SidebarBadges(sidebarsess.SidebarSessionReq(a.App, summary, false), p, m); len(badges) > 0 {
+				if !reveal && a.RT != nil && a.RT.Plugins != nil {
+					if badges := a.RT.Plugins.SidebarBadges(sidebarsess.SidebarSessionReq(a.App, summary, false), p, m); len(badges) > 0 {
 						sidebarsess.BuildSidebarBadges(c, rowKey, badges, p)
 					}
 				}
@@ -251,9 +251,9 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 		if !dragSuppressed && mainBtn.Clicked() {
 			a.DismissSidebarHoverCard()
 			mods := mainBtn.ClickModifiers()
-			if a.AgentRuntime.Plugins == nil || !a.AgentRuntime.Plugins.InterceptSidebarClick(c, sessionID, mods) {
-				if a.Bus.OpenSession != nil {
-					a.Bus.OpenSession(sessionID)
+			if (a.RT == nil || a.RT.Plugins == nil) || !a.RT.Plugins.InterceptSidebarClick(c, sessionID, mods) {
+				if a.host.OpenSession != nil {
+					a.host.OpenSession(sessionID)
 				}
 			}
 		}
@@ -282,10 +282,10 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 					pinLabel = m.SidebarUnpinSessionLabel(title)
 				}
 				pinBtn := kit.SidebarSmallIconButton(c, rowKey+"-pin", pinLabel, pinTip, pinIcon, false, p, func() {
-					sidebarsess.SetSessionPinned(a.App, sessionID, !summary.Pinned)
+					sidebarsess.SetSessionPinned(a.App, a.host.Sessions, sessionID, !summary.Pinned)
 				}, openContextMenu)
 				archiveBtn := kit.SidebarSmallIconButton(c, rowKey+"-archive", m.SidebarArchiveSessionLabel(title), m.SidebarArchiveSession(), icons.Archive, false, p, func() {
-					sidebarsess.SetSessionArchived(a.App, sessionID, true)
+					sidebarsess.SetSessionArchived(a.App, a.host.Sessions, sessionID, true)
 				}, openContextMenu)
 				moreBtn := kit.SidebarSmallIconButton(c, rowKey+"-more", m.SidebarSessionActionsLabel(title), m.SidebarSessionActions(), icons.MoreHorizontal, menuOpen, p, nil, openContextMenu)
 				if pinBtn.FocusVisible() || archiveBtn.FocusVisible() || moreBtn.FocusVisible() {
@@ -322,7 +322,7 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 // 优先级 waiting(待批准) > running(在跑/后台任务) > failed(未看) > done(未看) > 手动未读 > 空闲空心圈。
 func (a *view) sessionStatusMark(c *ui.Context, summary session.Summary, p theme.Palette) {
 	m := locales.In(c.Locale())
-	rollup := sidebarsess.SessionStatusRollup(a.App, summary.ID)
+	rollup := sidebarsess.SessionStatusRollup(a.App, a.host.Sessions, summary.ID)
 	visible := a.isSessionHighlighted(summary.ID)
 	slot := ui.Box(c).Size(14, 14).Shrink(0).Center()
 	switch {
@@ -356,11 +356,11 @@ func (a *view) isSessionHighlighted(sid string) bool {
 	if sid == "" {
 		return false
 	}
-	if a.Bus.IsSessionHighlightedInSidebar != nil && a.Bus.IsSessionHighlightedInSidebar(sid) {
+	if a.host.IsSessionHighlightedInSidebar != nil && a.host.IsSessionHighlightedInSidebar(sid) {
 		return true
 	}
-	if a.Bus.IsSessionHighlightedInSidebar == nil && a.CurrentID == sid {
+	if a.host.IsSessionHighlightedInSidebar == nil && a.CurrentID == sid {
 		return true
 	}
-	return a.AgentRuntime.Plugins != nil && slices.Contains(a.AgentRuntime.Plugins.VisibleStageSessionIDs(), sid)
+	return a.RT != nil && a.RT.Plugins != nil && slices.Contains(a.RT.Plugins.VisibleStageSessionIDs(), sid)
 }

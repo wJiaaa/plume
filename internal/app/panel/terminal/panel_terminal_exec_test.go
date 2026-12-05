@@ -116,7 +116,7 @@ var sentinelTokenRe = regexp.MustCompile(`'([0-9a-f]{24})'`)
 func TestExecutorEnvInjectionHistorySuppressionAndReuseIdle(t *testing.T) {
 	app := &state.App{}
 	app.CurrentID = "s1"
-	app.SessionPanels = map[string]*state.SessionPanelState{}
+	app.Panels.SessionPanels = map[string]*state.SessionPanelState{}
 
 	var created []*fakePTYTerm
 	exec := NewExecutorWithOptions(app, ExecutorOptions{
@@ -142,7 +142,7 @@ func TestExecutorEnvInjectionHistorySuppressionAndReuseIdle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if app.PanelOpen {
+	if app.Panels.PanelOpen {
 		t.Fatal("Reveal=false 后台打开不应展开收起的面板")
 	}
 	if len(created) != 1 {
@@ -172,7 +172,7 @@ func TestExecutorEnvInjectionHistorySuppressionAndReuseIdle(t *testing.T) {
 	if res2.TabID != res1.TabID || len(created) != 1 {
 		t.Fatalf("空闲标签应被复用：tab1=%s tab2=%s created=%d", res1.TabID, res2.TabID, len(created))
 	}
-	if !app.PanelOpen || app.ActivePanelTabID != app.PanelTabs[0].Id {
+	if !app.Panels.PanelOpen || app.Panels.ActivePanelTabID != app.Panels.PanelTabs[0].Id {
 		t.Fatal("Reveal=true 应打开面板并激活目标标签")
 	}
 	if !strings.Contains(created[0].SentAll(), "cd -- '/repo/sub'") {
@@ -195,8 +195,8 @@ func TestExecutorEnvInjectionHistorySuppressionAndReuseIdle(t *testing.T) {
 		t.Fatalf("忙碌终端不应被复用：tab1=%s tab3=%s created=%d", res1.TabID, res3.TabID, len(created))
 	}
 	// Reveal=false 打开新标签绝不能切走当前活跃标签。
-	if app.ActivePanelTabID != app.PanelTabs[0].Id {
-		t.Fatalf("后台打开新标签不应抢夺当前活跃标签：active=%d want=%d", app.ActivePanelTabID, app.PanelTabs[0].Id)
+	if app.Panels.ActivePanelTabID != app.Panels.PanelTabs[0].Id {
+		t.Fatalf("后台打开新标签不应抢夺当前活跃标签：active=%d want=%d", app.Panels.ActivePanelTabID, app.Panels.PanelTabs[0].Id)
 	}
 }
 
@@ -222,8 +222,8 @@ func TestExecutorWaitForExitSentinelAndCmdExeRejection(t *testing.T) {
 	if !errors.Is(err, bgjobs.ErrCmdExeWaitUnsupported) {
 		t.Fatalf("cmd.exe waitForExit 应返回 ErrCmdExeWaitUnsupported，实际 %v", err)
 	}
-	if cmdCreated != 0 || len(cmdApp.PanelTabs) != 0 {
-		t.Fatalf("cmd.exe 拒接时不得残留孤儿终端：created=%d tabs=%d", cmdCreated, len(cmdApp.PanelTabs))
+	if cmdCreated != 0 || len(cmdApp.Panels.PanelTabs) != 0 {
+		t.Fatalf("cmd.exe 拒接时不得残留孤儿终端：created=%d tabs=%d", cmdCreated, len(cmdApp.Panels.PanelTabs))
 	}
 
 	// 2. POSIX 下 waitForExit=true：12B hex 哨兵 + Ticker 轮询 History()+"\n"+Text() 解析带 ANSI 的退出码。
@@ -287,7 +287,7 @@ func TestExecutorWaitForExitSentinelAndCmdExeRejection(t *testing.T) {
 func TestExecutorBackgroundTaggedOpenRevealAndCloseByTag(t *testing.T) {
 	app := &state.App{}
 	app.CurrentID = "s1"
-	app.SessionPanels = map[string]*state.SessionPanelState{}
+	app.Panels.SessionPanels = map[string]*state.SessionPanelState{}
 
 	terms := map[string]*fakePTYTerm{}
 	exec := NewExecutorWithOptions(app, ExecutorOptions{
@@ -325,7 +325,7 @@ func TestExecutorBackgroundTaggedOpenRevealAndCloseByTag(t *testing.T) {
 	if taggedRes.TabID == plainRes.TabID {
 		t.Fatal("带 tag 打开的后台终端绝不可复用普通空闲标签")
 	}
-	if app.ActivePanelTabID != app.PanelTabs[0].Id {
+	if app.Panels.ActivePanelTabID != app.Panels.PanelTabs[0].Id {
 		t.Fatal("后台带 tag 打开不应切换当前活跃标签")
 	}
 	otherRes, err := exec.Run(context.Background(), bgjobs.TerminalRunOptions{
@@ -338,13 +338,13 @@ func TestExecutorBackgroundTaggedOpenRevealAndCloseByTag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if otherRes.TabID == "" || app.SessionPanels["s2"] == nil || len(app.SessionPanels["s2"].Tabs) != 1 {
-		t.Fatalf("非当前会话 s2 的后台标签应挂在 SessionPanels[s2]：%+v", app.SessionPanels["s2"])
+	if otherRes.TabID == "" || app.Panels.SessionPanels["s2"] == nil || len(app.Panels.SessionPanels["s2"].Tabs) != 1 {
+		t.Fatalf("非当前会话 s2 的后台标签应挂在 SessionPanels[s2]：%+v", app.Panels.SessionPanels["s2"])
 	}
 
 	// Reveal 可将 s1 后台标签切至前台。
 	exec.Reveal("s1", taggedRes.TabID)
-	if app.ActivePanelTabID != app.PanelTabs[1].Id {
+	if app.Panels.ActivePanelTabID != app.Panels.PanelTabs[1].Id {
 		t.Fatal("Reveal 应激活目标托管标签")
 	}
 
@@ -359,8 +359,8 @@ func TestExecutorBackgroundTaggedOpenRevealAndCloseByTag(t *testing.T) {
 	if terms["/s2/dev"].IsClosed() {
 		t.Fatal("CloseByTag(s1, ...) 不应误关其他会话 s2 的终端")
 	}
-	if len(app.PanelTabs) != 1 || app.ActivePanelTabID != app.PanelTabs[0].Id {
-		t.Fatalf("CloseByTag 后 s1 应仅剩普通标签且 ActivePanelTabID 自动回退：tabs=%d active=%d", len(app.PanelTabs), app.ActivePanelTabID)
+	if len(app.Panels.PanelTabs) != 1 || app.Panels.ActivePanelTabID != app.Panels.PanelTabs[0].Id {
+		t.Fatalf("CloseByTag 后 s1 应仅剩普通标签且 ActivePanelTabID 自动回退：tabs=%d active=%d", len(app.Panels.PanelTabs), app.Panels.ActivePanelTabID)
 	}
 }
 

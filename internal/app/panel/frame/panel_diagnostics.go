@@ -20,15 +20,15 @@ import (
 func (a *view) openSingletonDiagTab(c *ui.Context, kind state.PanelTabKind) {
 	a.ClosePanelAddMenu()
 	a.DropActiveStartTab()
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	if existing := a.FindPanelTabByKind(kind); existing != nil {
-		a.ActivePanelTabID = existing.Id
+		a.Panels.ActivePanelTabID = existing.Id
 	} else {
-		a.NextPanelTabID++
-		a.InsertPanelTab(&state.PanelTab{Id: a.NextPanelTabID, Kind: kind})
+		a.Panels.NextPanelTabID++
+		a.InsertPanelTab(&state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: kind})
 	}
-	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-		a.Bus.SyncCurrentSessionPanelPersistence()
+	if a.host.SyncCurrentSessionPanelPersistence != nil {
+		a.host.SyncCurrentSessionPanelPersistence()
 	}
 	if c != nil {
 		c.Invalidate()
@@ -57,8 +57,8 @@ func (a *view) openTracePanel(c *ui.Context, sessionID string) {
 func (a *view) copyDiagText(c *ui.Context, text string) {
 	if c != nil {
 		c.WriteClipboard(text)
-	} else if a.WriteClipboardText != nil {
-		a.WriteClipboardText(text)
+	} else if a.Host.WriteClipboardText != nil {
+		a.Host.WriteClipboardText(text)
 	}
 }
 
@@ -73,12 +73,12 @@ func runOnDiagUI(update func(func()), fn func()) {
 func (a *view) tasksHost(c *ui.Context, shown bool) diagpanel.TasksHost {
 	sid := a.CurrentID
 	var jobs []bgjobs.JobSnapshot
-	if mgr := a.AgentRuntime.BgJobs; mgr != nil && sid != "" {
+	if mgr := a.RT.BgJobs; mgr != nil && sid != "" {
 		jobs = mgr.List(sid)
 	}
 	scratchRoot := ""
-	if a.AgentRuntime.ScratchMgr != nil {
-		scratchRoot = a.AgentRuntime.ScratchMgr.Root()
+	if a.RT != nil && a.RT.ScratchMgr != nil {
+		scratchRoot = a.RT.ScratchMgr.Root()
 	}
 	return diagpanel.TasksHost{
 		SessionID:           sid,
@@ -89,12 +89,12 @@ func (a *view) tasksHost(c *ui.Context, shown bool) diagpanel.TasksHost {
 		Subagents:           a.collectSubagentItems(sid),
 		OnDiscoverEndpoints: a.discoverJobEndpointsAsync,
 		OnStopJob: func(_, jobID string, force bool) error {
-			if a.AgentRuntime.BgJobs == nil {
+			if a.RT == nil || a.RT.BgJobs == nil {
 				return nil
 			}
-			err := a.AgentRuntime.BgJobs.Kill(jobID, force)
-			if a.Update != nil {
-				a.Update(func() {})
+			err := a.RT.BgJobs.Kill(jobID, force)
+			if a.RT.HasDispatch() {
+				a.RT.Dispatch(func() {})
 			}
 			return err
 		},
@@ -106,8 +106,8 @@ func (a *view) tasksHost(c *ui.Context, shown bool) diagpanel.TasksHost {
 			}
 		},
 		OnOpenFile: func(path string) error {
-			if a.OpenPathFn != nil {
-				return a.OpenPathFn(path)
+			if a.Host.OpenPathFn != nil {
+				return a.Host.OpenPathFn(path)
 			}
 			return mygo.Shell.OpenPath(path)
 		},
@@ -121,7 +121,7 @@ func (a *view) collectSubagentItems(parentID string) []diagpanel.SubagentItem {
 		return nil
 	}
 	var tasks []diagpanel.ChildTaskSnapshot
-	if tracker := a.AgentRuntime.ChildTasks; tracker != nil {
+	if tracker := a.RT.ChildTasks; tracker != nil {
 		for _, tk := range tracker.ListForParent(sid) {
 			tasks = append(tasks, diagpanel.ChildTaskSnapshot{
 				ID: tk.ID, ChildID: tk.ChildID, Title: tk.Title,
@@ -147,8 +147,8 @@ func (a *view) collectSubagentItems(parentID string) []diagpanel.SubagentItem {
 }
 
 func (a *view) openSubagentFromTasks(c *ui.Context, sessionID, taskID string) {
-	if a.AgentRuntime.Plugins != nil {
-		if plug, ok := a.AgentRuntime.Plugins.Plugin("plume.subagents"); ok {
+	if a.RT != nil && a.RT.Plugins != nil {
+		if plug, ok := a.RT.Plugins.Plugin("plume.subagents"); ok {
 			if opener, ok := plug.(interface {
 				OpenPanelForTask(*ui.Context, string, string)
 			}); ok {
@@ -166,21 +166,21 @@ func (a *view) stopSubagentFromTasks(taskID string) error {
 		return nil
 	}
 	var childID string
-	if tracker := a.AgentRuntime.ChildTasks; tracker != nil {
+	if tracker := a.RT.ChildTasks; tracker != nil {
 		if tk, ok := tracker.Get(id); ok {
 			childID = tk.ChildID
 		}
 		tracker.Cancel(id, "user_stop")
 	}
-	if a.Bus.StopSession != nil {
+	if a.host.StopSession != nil {
 		if childID != "" {
-			a.Bus.StopSession(childID)
+			a.host.StopSession(childID)
 		} else if a.Views != nil && a.Views[id] != nil {
-			a.Bus.StopSession(id)
+			a.host.StopSession(id)
 		}
 	}
-	if a.Update != nil {
-		a.Update(func() {})
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
 	}
 	return nil
 }
@@ -194,15 +194,15 @@ func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
 	if sid == "" {
 		sid = a.CurrentID
 	}
-	if sid == "" || a.AgentRuntime.BgJobs == nil {
+	if sid == "" || (a.RT == nil || a.RT.BgJobs == nil) {
 		return
 	}
-	(&view{App: a}).discoverJobEndpointsAsync(sid, a.AgentRuntime.BgJobs.List(sid))
+	(&view{App: a}).discoverJobEndpointsAsync(sid, a.RT.BgJobs.List(sid))
 }
 
 func (a *view) lifeCtx() context.Context {
-	if a != nil && a.LifeCtx != nil {
-		return a.LifeCtx
+	if a != nil && a.RT != nil && a.RT.LifeCtx != nil {
+		return a.RT.LifeCtx
 	}
 	return context.Background()
 }
@@ -217,7 +217,7 @@ func (a *view) discoverJobEndpointsAsync(sessionID string, jobs []bgjobs.JobSnap
 		return
 	}
 	copied := append([]bgjobs.JobSnapshot(nil), jobs...)
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
 		defer cancel()
@@ -240,8 +240,8 @@ func (a *view) traceSessionID() string {
 
 func (a *view) traceCacheVersion(sessionID string) string {
 	diagVer := "history"
-	if a.AgentRuntime.Diagnostics != nil {
-		diagVer = a.AgentRuntime.Diagnostics.Version()
+	if a.RT != nil && a.RT.Diagnostics != nil {
+		diagVer = a.RT.Diagnostics.Version()
 	}
 	if s, ok := a.FindSession(sessionID); ok {
 		return fmt.Sprintf("%s|m:%d:%d", diagVer, s.MessageCount, s.UpdatedAt)
@@ -250,10 +250,10 @@ func (a *view) traceCacheVersion(sessionID string) string {
 }
 
 func (a *view) loadHistoryTraceObservations(ctx context.Context, sessionID string) ([]corediag.Observation, error) {
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		return nil, nil
 	}
-	msgs, err := a.Store.Messages(ctx, sessionID)
+	msgs, err := a.RT.Store.Messages(ctx, sessionID)
 	if err != nil || len(msgs) == 0 {
 		return nil, err
 	}
@@ -291,8 +291,8 @@ func (a *view) loadHistoryTraceObservations(ctx context.Context, sessionID strin
 }
 
 func (a *view) refreshTraceEntriesAsync(sessionID string) {
-	store := a.AgentRuntime.Diagnostics
-	if (store == nil && a.Store == nil) || strings.TrimSpace(sessionID) == "" {
+	store := a.RT.Diagnostics
+	if (store == nil && (a.RT == nil || a.RT.Store == nil)) || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	baseCtx := a.lifeCtx()
@@ -305,7 +305,7 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 		return
 	}
 	cache.Loading = true
-	update := a.Update
+	update := a.RT.Dispatch
 	go func() {
 		if baseCtx.Err() != nil {
 			return
@@ -315,7 +315,7 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 		if store != nil {
 			obs, err = store.List(sessionID)
 		}
-		if err == nil && len(obs) == 0 && a.Store != nil {
+		if err == nil && len(obs) == 0 && a.RT != nil && a.RT.Store != nil {
 			obs, err = a.loadHistoryTraceObservations(baseCtx, sessionID)
 		}
 		if baseCtx.Err() != nil {
@@ -334,18 +334,18 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 
 func (a *view) traceHost(c *ui.Context, shown bool) diagpanel.TraceHost {
 	sid := a.traceSessionID()
-	if shown && sid != "" && (a.AgentRuntime.Diagnostics != nil || a.Store != nil) {
+	if shown && sid != "" && (a.RT != nil && a.RT.Diagnostics != nil || a.RT != nil && a.RT.Store != nil) {
 		if cache := a.AgentRuntime.TracePanel.SessionCache(sid); !cache.Loading && cache.Version != a.traceCacheVersion(sid) {
 			a.refreshTraceEntriesAsync(sid)
 		}
 	}
 	title := ""
-	if sid != "" && a.Bus.SessionTitleByID != nil {
-		title = a.Bus.SessionTitleByID(sid)
+	if sid != "" && a.host.SessionTitleByID != nil {
+		title = a.host.SessionTitleByID(sid)
 	}
 	cache := a.AgentRuntime.TracePanel.SessionCache(sid)
 	return diagpanel.TraceHost{
-		SessionID: sid, SessionTitle: title, PanelWidth: a.PanelRect.W,
+		SessionID: sid, SessionTitle: title, PanelWidth: a.Panels.PanelRect.W,
 		Shown: shown, Reduced: a.ReduceMotion(c),
 		Entries: cache.Entries, Version: cache.Version, Loading: cache.Loading, LoadError: cache.Error,
 		OnRefresh: func(targetSID string) {
@@ -355,13 +355,13 @@ func (a *view) traceHost(c *ui.Context, shown bool) diagpanel.TraceHost {
 			}
 		},
 		OnReadRequest: func(targetSID, requestID string) (*corediag.RequestPayload, error) {
-			if a.AgentRuntime.Diagnostics == nil {
+			if a.RT == nil || a.RT.Diagnostics == nil {
 				return nil, nil
 			}
-			return a.AgentRuntime.Diagnostics.ReadRequest(targetSID, requestID)
+			return a.RT.Diagnostics.ReadRequest(targetSID, requestID)
 		},
 		OnExport: func(format, filename string, data []byte) error {
-			return diagpanel.SaveTraceExport(a.SaveFileDialog, format, filename, data)
+			return diagpanel.SaveTraceExport(a.Host.SaveFileDialog, format, filename, data)
 		},
 		OnCopyText: func(text string) { a.copyDiagText(c, text) },
 	}

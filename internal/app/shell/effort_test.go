@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
@@ -77,10 +78,10 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	}
 	for _, tc := range cases {
 		clickRatio(tc.ratio)
-		if !h.app.ThinkingMenuOpen {
+		if !h.app.Overlays.ThinkingMenuOpen {
 			t.Fatalf("切到 %s 档后弹层不应自动关闭", tc.label)
 		}
-		if got := h.app.activeThinkingEffort(); got != tc.effort {
+		if got := chatmodelmenu.ActiveThinkingEffort(&h.app.App, &h.app.chat.modelmenu); got != tc.effort {
 			t.Fatalf("点击比例 %.2f 后档位应为 %q，实际 %q", tc.ratio, tc.effort, got)
 		}
 		if got := h.app.Prefs.ResolvedThinkingEffort(); got != "" {
@@ -101,7 +102,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	// 键盘左方向键退回「中」档（滑杆在点击后已持焦点）。
 	h.tester.Key(0, ui.KeyLeft)
 	h.settle()
-	if got := h.app.activeThinkingEffort(); got != llm.ThinkingMedium {
+	if got := chatmodelmenu.ActiveThinkingEffort(&h.app.App, &h.app.chat.modelmenu); got != llm.ThinkingMedium {
 		t.Fatalf("按左方向键后应退回 medium，实际 %q", got)
 	}
 
@@ -110,19 +111,19 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 		t.Fatalf("点击各档位说明按钮失败：%v", err)
 	}
 	h.settle()
-	if !h.app.ThinkingHelpOpen || !h.tester.HasText("供应商对推理档位的支持不一") || !h.tester.HasText("复杂重构、疑难排查。") {
+	if !h.app.Overlays.ThinkingHelpOpen || !h.tester.HasText("供应商对推理档位的支持不一") || !h.tester.HasText("复杂重构、疑难排查。") {
 		t.Fatalf("点击问号后应展开各档位说明，画面上是 %q", h.tester.Texts())
 	}
 
 	// 按 Escape 关闭弹层，再次打开时说明区应重置为收起状态。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.ThinkingMenuOpen || h.app.ThinkingHelpOpen {
-		t.Fatalf("按 Escape 后弹层与说明展开态都应关闭：menu=%v help=%v", h.app.ThinkingMenuOpen, h.app.ThinkingHelpOpen)
+	if h.app.Overlays.ThinkingMenuOpen || h.app.Overlays.ThinkingHelpOpen {
+		t.Fatalf("按 Escape 后弹层与说明展开态都应关闭：menu=%v help=%v", h.app.Overlays.ThinkingMenuOpen, h.app.Overlays.ThinkingHelpOpen)
 	}
 
 	// 清除空白页临时档位后修改全局偏好，滑杆状态应同步对齐。
-	h.app.DraftThinkingEffort = ""
+	h.app.Composer.DraftThinkingEffort = ""
 	h.app.Prefs.ThinkingEffort = string(llm.ThinkingLow)
 	h.tester.Frame()
 	h.settle()
@@ -130,10 +131,10 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 		t.Fatalf("重新打开推理强度弹层失败：%v", err)
 	}
 	h.settle()
-	if h.app.ThinkingHelpOpen || h.tester.HasText("供应商对推理档位的支持不一") {
+	if h.app.Overlays.ThinkingHelpOpen || h.tester.HasText("供应商对推理档位的支持不一") {
 		t.Fatal("重新打开推理强度弹层时说明区应默认收起")
 	}
-	if int(math.Round(h.app.ThinkingSliderVal)) != kit.ThinkingEffortIndex(llm.ThinkingLow) {
-		t.Fatalf("外部修改后滑杆值应同步为低档下标，实际 %v", h.app.ThinkingSliderVal)
+	if int(math.Round(h.app.Overlays.ThinkingSliderVal)) != kit.ThinkingEffortIndex(llm.ThinkingLow) {
+		t.Fatalf("外部修改后滑杆值应同步为低档下标，实际 %v", h.app.Overlays.ThinkingSliderVal)
 	}
 }

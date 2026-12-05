@@ -11,6 +11,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	deskbridge "plume/internal/app/desktop/bridge"
+	deskwin "plume/internal/app/desktop/windows"
+	panelgit "plume/internal/app/panel/git"
+	setproviders "plume/internal/app/settings/providers"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -32,43 +37,43 @@ func TestFinishReplyStoppedAndDisposedOrphanNeverRestartsTurn(t *testing.T) {
 
 	// 1. StopAborted 不得自动续发队列。
 	s1 := seedTestSession(t, h, "停止不续发", nil)
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载 s1", func() bool { return !h.app.CurrentView().Loading })
 	v1 := h.app.CurrentView()
 	v1.Queue = []session.QueueItem{{ID: "q1", Text: "排队消息"}}
-	reply1 := h.app.newMessage(false, "", time.Now())
-	h.app.finishReply(v1, reply1, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopAborted}}, nil)
+	reply1 := h.app.turns.NewMessage(false, "", time.Now())
+	h.app.turns.FinishReply(v1, reply1, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopAborted}}, nil)
 	if v1.Cancel != nil || len(v1.Queue) != 1 {
 		t.Fatalf("StopAborted 不得续发或消耗排队消息：running=%v queue=%d", v1.Cancel != nil, len(v1.Queue))
 	}
 
 	// 2. 删除运行中会话后，孤儿视图即使挂着 pendingSendNow/queue，finishReply 也绝不能重启新轮。
 	s2 := seedTestSession(t, h, "删除运行中", nil)
-	h.app.openSession(s2.ID)
+	h.app.sessions.OpenSession(s2.ID)
 	h.applyUntil("加载 s2", func() bool { return !h.app.CurrentView().Loading })
 	v2 := h.app.CurrentView()
 	v2.PendingSendNow = &session.QueueItem{ID: "now", Text: "不应发出的幽灵消息"}
 	v2.Queue = []session.QueueItem{{ID: "q2", Text: "也不应续发"}}
 	canceled := false
 	v2.Cancel = func() { canceled = true }
-	h.app.deleteSession(s2.ID)
+	sidebarsess.DeleteSession(&h.app.App, &h.app.sidebar.sessions, s2.ID)
 	if !canceled || !v2.Disposed {
 		t.Fatalf("deleteSession 应取消并标记 disposed：canceled=%v disposed=%v", canceled, v2.Disposed)
 	}
-	reply2 := h.app.newMessage(false, "", time.Now())
-	h.app.finishReply(v2, reply2, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
+	reply2 := h.app.turns.NewMessage(false, "", time.Now())
+	h.app.turns.FinishReply(v2, reply2, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
 	if v2.Cancel != nil || h.app.Views[s2.ID] != nil {
 		t.Fatalf("已删会话的孤儿 finishReply 不得重启新轮或复活视图：cancel=%v mounted=%v", v2.Cancel != nil, h.app.Views[s2.ID] != nil)
 	}
 
 	// 3. 切项目弃置草稿后，迟到的 adoptDraft 不得把废弃草稿重新写回 a.views / a.sessions。
-	orphanDraft := &sessionView{Disposed: true}
+	orphanDraft := &state.SessionView{Disposed: true}
 	sum, err := h.store.Create(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	prevSessions := len(h.app.Sessions)
-	h.app.adoptDraft(orphanDraft, sum)
+	h.app.turns.AdoptDraft(orphanDraft, sum)
 	if h.app.Views[sum.ID] != nil || len(h.app.Sessions) != prevSessions {
 		t.Fatalf("disposed 草稿不得在 adoptDraft 中写回 views/sessions：mounted=%v sessions=%d->%d",
 			h.app.Views[sum.ID] != nil, prevSessions, len(h.app.Sessions))
@@ -78,21 +83,21 @@ func TestFinishReplyStoppedAndDisposedOrphanNeverRestartsTurn(t *testing.T) {
 // P1-11：独立面板窗打开 Git 弹窗时不得误锁主窗口，且该独立窗自身应识别到 Git 弹窗。
 func TestPopoutGitDialogIsolatedFromMainModalGuard(t *testing.T) {
 	h := newHarness(t)
-	tab := &panelTab{
+	tab := &state.PanelTab{
 		Id:   101,
-		Kind: panelGit,
-		Git:  &gitPanelState{CommitDialogOpen: true},
+		Kind: state.PanelGit,
+		Git:  &state.GitPanelState{CommitDialogOpen: true},
 	}
-	pw := &panelPopoutWindow{Id: 1, Tab: tab}
-	h.app.PanelWindows = []*panelPopoutWindow{pw}
+	pw := &state.PanelPopoutWindow{Id: 1, Tab: tab}
+	h.app.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
 
-	if h.app.hasMainGitDialog() {
+	if panelgit.HasMainGitDialog(&h.app.App) {
 		t.Fatal("独立面板窗中的 Git 弹窗不应让 hasMainGitDialog 返回 true")
 	}
-	if h.app.hasModalBackdropOpen() {
+	if deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("独立面板窗中的 Git 弹窗不应锁死主窗口 hasModalBackdropOpen")
 	}
-	if !panelTabHasGitDialog(pw.Tab) {
+	if !panelgit.PanelTabHasGitDialog(pw.Tab) {
 		t.Fatal("独立面板窗自身应通过 panelTabHasGitDialog 识别 Git 弹窗以压暗 Windows 标题栏按钮")
 	}
 }
@@ -101,15 +106,15 @@ func TestPopoutGitDialogIsolatedFromMainModalGuard(t *testing.T) {
 func TestDisconnectMagpieClearsSetupExpandedAndTestResult(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	h.app.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{
+	h.app.Settings.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{
 		state.MagpieVirtualProviderID: {OK: true},
 	}
 
-	h.app.disconnectMagpie()
+	setproviders.DisconnectMagpie(&h.app.App, &h.app.settings.providers)
 	if h.app.Gateway.Connected {
 		t.Fatal("disconnectMagpie 应将 Gateway.Connected 置为 false")
 	}
-	if _, exists := h.app.SettingsModels.ProviderTestResults[state.MagpieVirtualProviderID]; exists {
+	if _, exists := h.app.Settings.SettingsModels.ProviderTestResults[state.MagpieVirtualProviderID]; exists {
 		t.Fatal("disconnectMagpie 应清除残留的 magpie 测速结果")
 	}
 }
@@ -125,9 +130,9 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 		Enabled: true,
 		Models:  []llm.ProviderModel{{ModelID: "m1"}},
 	}}
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secModels
-	h.app.selectSettingsProvider("p1")
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecModels
+	setproviders.SelectSettingsProvider(&h.app.App, "p1")
 	h.settle()
 
 	// 1. 先单步追加合法后缀（验证不丢最后一个字符、立即落盘），再输入非法字符不把校验错写进顶部 saveError。
@@ -142,12 +147,12 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	if h.app.Providers[0].BaseURL != "https://api.example.com/v1/next" {
 		t.Fatalf("合法 Base URL 编辑必须完整落盘不丢最后一个字符：got=%q", h.app.Providers[0].BaseURL)
 	}
-	h.app.SettingsModels.DraftBaseURL = "http://"
+	h.app.Settings.SettingsModels.DraftBaseURL = "http://"
 	h.tester.Frame()
 	h.tester.Type("bad host")
 	h.tester.Frame()
-	if h.app.SettingsModels.SaveError != "" {
-		t.Fatalf("键入未完成 Base URL 时不应把校验错写入顶部 saveError：%q", h.app.SettingsModels.SaveError)
+	if h.app.Settings.SettingsModels.SaveError != "" {
+		t.Fatalf("键入未完成 Base URL 时不应把校验错写入顶部 saveError：%q", h.app.Settings.SettingsModels.SaveError)
 	}
 
 	// 2. API Key 框键入后按 Escape，底层文本与 draftAPIKey 必须彻底清空。
@@ -159,7 +164,7 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Type("sk-secret-temp")
 	h.tester.Frame()
-	if h.app.SettingsModels.DraftAPIKey == "" {
+	if h.app.Settings.SettingsModels.DraftAPIKey == "" {
 		t.Fatal("键入后 draftAPIKey 应非空")
 	}
 	h.tester.Key(0, ui.KeyEscape)
@@ -167,8 +172,8 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	// 再次键入一个字符确认底层缓冲区已被 k.SetText("") 彻底清空而非残留旧文本。
 	h.tester.Type("x")
 	h.tester.Frame()
-	if h.app.SettingsModels.DraftAPIKey != "x" {
-		t.Fatalf("API Key 按 Escape 后底层输入缓冲未清空：got=%q want=%q", h.app.SettingsModels.DraftAPIKey, "x")
+	if h.app.Settings.SettingsModels.DraftAPIKey != "x" {
+		t.Fatalf("API Key 按 Escape 后底层输入缓冲未清空：got=%q want=%q", h.app.Settings.SettingsModels.DraftAPIKey, "x")
 	}
 }
 
@@ -177,15 +182,15 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	var popouts []*focusablePopoutWindow
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow {
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow {
 		fw := &focusablePopoutWindow{fakePopoutWindow: &fakePopoutWindow{opts: opts}}
 		popouts = append(popouts, fw)
 		return fw
 	}
 
 	s1 := seedTestSession(t, h, "多窗测试会话", nil)
-	h.app.openSessionWindow(s1.ID)
-	sw := h.app.SessionWindows[s1.ID]
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s1.ID)
+	sw := h.app.Panels.SessionWindows[s1.ID]
 	if sw == nil {
 		t.Fatal("应已创建独立会话窗")
 	}
@@ -194,7 +199,7 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 	h.app.Views[s1.ID].Loading = true
 	swDraft := &sw.EnsurePane().Composer
 	swDraft.Input = "加载中输入的文字"
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.Frame()
 	if err := swTester.Click(locales.In("zh-Hans").ChatComposerLabel()); err != nil {
 		t.Fatalf("聚焦独立窗输入框失败：%v，画面上是 %q", err, swTester.Texts())
@@ -207,7 +212,7 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 	}
 
 	// 2. 主窗推送草稿变更到独立会话窗（双向同步）。
-	h.app.pushDraftToSessionWindow(s1.ID, "主窗编辑的新草稿")
+	deskwin.PushDraftToSessionWindow(&h.app.App, s1.ID, "主窗编辑的新草稿")
 	if swDraft.Input != "主窗编辑的新草稿" || !swDraft.PendingDraftSet {
 		t.Fatalf("主窗草稿应同步写入独立窗：input=%q pendingSet=%v", swDraft.Input, swDraft.PendingDraftSet)
 	}
@@ -218,23 +223,23 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 	if len(sw.PendingToasts) != 1 || len(h.app.PendingToasts) != 0 {
 		t.Fatalf("聚焦独立会话窗应接收 Toast：sw=%d main=%d", len(sw.PendingToasts), len(h.app.PendingToasts))
 	}
-	h.app.closeSessionWindow(s1.ID)
+	deskwin.CloseSessionWindow(&h.app.App, s1.ID)
 	if len(h.app.PendingToasts) != 1 || h.app.PendingToasts[0].Title != "独立窗提示" {
 		t.Fatalf("关闭独立会话窗时未消费 Toast 应迁回主窗：main=%+v", h.app.PendingToasts)
 	}
 
 	// 4. 收回 ownerSessionID=="" 的独立面板时若主窗已切至正式会话 s1，应放入 sessionPanels[""] 不污染 s1。
 	h.app.Views[s1.ID].Loading = false
-	h.app.openSession(s1.ID)
-	h.app.PanelTabs = nil
-	draftTab := &panelTab{Id: 777, Kind: panelFiles, Files: &filesPanelState{RootPath: t.TempDir()}}
-	pw := &panelPopoutWindow{Id: 9, OwnerSessionID: "", Tab: draftTab, Win: &fakePopoutWindow{}}
-	h.app.PanelWindows = []*panelPopoutWindow{pw}
-	h.app.dockPanelWindow(pw)
-	if len(h.app.PanelTabs) != 0 {
-		t.Fatalf("无归属草稿面板收回不应污染当前正式会话面板：len=%d", len(h.app.PanelTabs))
+	h.app.sessions.OpenSession(s1.ID)
+	h.app.Panels.PanelTabs = nil
+	draftTab := &state.PanelTab{Id: 777, Kind: state.PanelFiles, Files: &state.FilesPanelState{RootPath: t.TempDir()}}
+	pw := &state.PanelPopoutWindow{Id: 9, OwnerSessionID: "", Tab: draftTab, Win: &fakePopoutWindow{}}
+	h.app.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
+	deskwin.DockPanelWindow(&h.app.App, &h.app.desktop.windows, pw)
+	if len(h.app.Panels.PanelTabs) != 0 {
+		t.Fatalf("无归属草稿面板收回不应污染当前正式会话面板：len=%d", len(h.app.Panels.PanelTabs))
 	}
-	if st := h.app.SessionPanels[""]; st == nil || len(st.Tabs) != 1 || st.Tabs[0].Id != 777 {
+	if st := h.app.Panels.SessionPanels[""]; st == nil || len(st.Tabs) != 1 || st.Tabs[0].Id != 777 {
 		t.Fatalf("无归属草稿面板应放回 sessionPanels[\"\"]：got=%+v", st)
 	}
 }
@@ -243,36 +248,36 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) {
 	h := newHarness(t)
 	s1 := seedTestSession(t, h, "旧会话", nil)
-	h.app.openSession(s1.ID)
-	h.app.SettingsOpen = true
+	h.app.sessions.OpenSession(s1.ID)
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 
 	// 无子模态时按 Cmd+K 应关设置页并开命令面板。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()
-	if h.app.SettingsOpen || !h.app.CmdKOpen {
-		t.Fatalf("设置页无子模态时按 Cmd+K 应切出到命令面板：settings=%v cmdK=%v", h.app.SettingsOpen, h.app.CmdKOpen)
+	if h.app.Settings.SettingsOpen || !h.app.Overlays.CmdKOpen {
+		t.Fatalf("设置页无子模态时按 Cmd+K 应切出到命令面板：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.Overlays.CmdKOpen)
 	}
 
 	// 重新打开设置页且无子模态时按 Cmd+N 应关设置页并开新对话。
-	h.app.CmdKOpen = false
-	h.app.SettingsOpen = true
+	h.app.Overlays.CmdKOpen = false
+	h.app.Settings.SettingsOpen = true
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyN)
 	h.tester.Frame()
-	if h.app.SettingsOpen || h.app.CurrentID != "" {
-		t.Fatalf("设置页无子模态时按 Cmd+N 应切出并新建对话：settings=%v currentID=%q", h.app.SettingsOpen, h.app.CurrentID)
+	if h.app.Settings.SettingsOpen || h.app.CurrentID != "" {
+		t.Fatalf("设置页无子模态时按 Cmd+N 应切出并新建对话：settings=%v currentID=%q", h.app.Settings.SettingsOpen, h.app.CurrentID)
 	}
 
 	// 若设置页正开着子确认弹窗（如导出确认），Cmd+K 不得穿透。
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secModels
-	h.app.SettingsModels.ExportConfirm = true
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecModels
+	h.app.Settings.SettingsModels.ExportConfirm = true
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()
-	if !h.app.SettingsOpen || h.app.CmdKOpen {
-		t.Fatalf("设置页有子模态时 Cmd+K 必须拦截：settings=%v cmdK=%v", h.app.SettingsOpen, h.app.CmdKOpen)
+	if !h.app.Settings.SettingsOpen || h.app.Overlays.CmdKOpen {
+		t.Fatalf("设置页有子模态时 Cmd+K 必须拦截：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.Overlays.CmdKOpen)
 	}
 }
 
@@ -292,7 +297,7 @@ func TestSessionSpendPreferredAndTruncateRollbackOnStoreError(t *testing.T) {
 		ByModel: map[string]session.Usage{"p/tiered": {Input: 500_000, Output: 0}},
 	}
 	spend := session.SpendSummary{Entries: 10, TotalCost: 1.50, UnpricedCount: 0}
-	got, priced := formatSessionSpendOrEstimate(stats, spend, true, providers, locales.In("zh-Hans"))
+	got, priced := sidebarsess.FormatSessionSpendOrEstimate(stats, spend, true, providers, locales.In("zh-Hans"))
 	if !priced || got != "$1.50" {
 		t.Fatalf("有已定价 spend 账本时必须使用真实逐请求累计费用 $1.50 而非误触阶梯价：got=%q priced=%v", got, priced)
 	}
@@ -310,14 +315,14 @@ func TestSessionSpendPreferredAndTruncateRollbackOnStoreError(t *testing.T) {
 	}
 	// 立即关闭库，制造必败的 TruncateFrom 错误。
 	_ = brokenStore.Close()
-	h.app.Store = brokenStore
+	h.app.RT.Store = brokenStore
 
-	m0 := &chatMessage{Id: 1, Seq: 0, Mine: true, Text: "首条"}
-	m1 := &chatMessage{Id: 2, Seq: 1, Mine: false, Text: "回复"}
-	view := &sessionView{Id: sum.ID, Messages: []*chatMessage{m0, m1}}
+	m0 := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "首条"}
+	m1 := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "回复"}
+	view := &state.SessionView{Id: sum.ID, Messages: []*state.ChatMessage{m0, m1}}
 	h.app.Views[sum.ID] = view
 
-	h.app.truncateAndRunTurn(view, 1, "新消息", nil, composerModel{Id: "m", ModelID: "m"})
+	h.app.turns.TruncateAndRunTurn(view, 1, "新消息", nil, state.ComposerModel{Id: "m", ModelID: "m"})
 	h.applyUntil("写库失败回滚完成", func() bool { return !view.Truncating })
 	if len(view.Messages) != 2 || view.Messages[1].Text != "回复" {
 		t.Fatalf("TruncateFrom 失败时必须完整回滚内存消息：got len=%d", len(view.Messages))

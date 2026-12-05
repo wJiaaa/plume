@@ -113,14 +113,20 @@ func paintScaleFadeAt(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.P
 // DialogMotionTrack 追踪常驻弹窗（如设置、Cmd+K）的开关动画轨迹，
 // 让 200ms 入场与 120ms 退场的中间帧在 Painter 阶段按实时时钟采样，仅走纯重绘（repaintFrame），
 // 无需每帧重建整棵应用视图树，同时支持半途平滑折返与三态 ReduceMotion。
+//
+// 从完全关闭态打开时，入场起点推迟到下一帧再定：打开那一帧要首次构建、排版并光栅化整页内容，
+// 往往耗时数十毫秒，若从它开始计时，首个可见帧已走过大半条 EasePlumeOut 曲线，读起来像直接弹出。
+// 这与 Chromium CSS 动画在首帧上屏后才确定开始时间的做法一致。
 type DialogMotionTrack struct {
 	initialized bool
 	open        bool
 	from        float32
 	to          float32
 	startAt     time.Time
-	duration    time.Duration
-	ease        ui.Easing
+	// startPending 为 true 时 startAt 只是打开那一帧的时间，首个更晚的采样会把它改成该帧时间。
+	startPending bool
+	duration     time.Duration
+	ease         ui.Easing
 }
 
 // Sync 在视图构建阶段同步弹窗开关目标（使用默认 200ms 入场 / 120ms 退场时长），
@@ -152,6 +158,7 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 		t.from = 0
 		t.to = 1
 		t.startAt = now
+		t.startPending = true
 		t.duration = enterDur
 		t.ease = EasePlumeOut
 		return 0, true, enterDur
@@ -159,6 +166,7 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 	if reduced {
 		t.open = open
 		t.from, t.to, t.duration, t.ease = target, target, 0, nil
+		t.startPending = false
 		return target, false, 0
 	}
 	if open != t.open {
@@ -167,6 +175,8 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 		t.from = cur
 		t.to = target
 		t.startAt = now
+		// 只有从不可见处打开时内容才需要重新构建；半途折返时内容仍在屏上，立即开始计时。
+		t.startPending = open && cur <= dialogEffectEpsilon
 		if cur == target {
 			t.duration, t.ease = 0, nil
 			return target, false, 0
@@ -183,13 +193,18 @@ func (t *DialogMotionTrack) SyncWithDuration(now time.Time, open, reduced bool, 
 	return t.Sample(now)
 }
 
-// Sample 按给定时间戳计算当前开关进度 [0, 1]、是否仍在过渡及剩余时长。
+// Sample 按给定时间戳计算当前开关进度 [0, 1]、是否仍在过渡及剩余时长；
+// 入场起点待定时，首个晚于打开帧的采样会把起点定在该时刻。
 func (t *DialogMotionTrack) Sample(now time.Time) (progress float32, moving bool, remaining time.Duration) {
 	if t == nil {
 		return 1, false, 0
 	}
 	if t.duration <= 0 || t.from == t.to {
 		return t.to, false, 0
+	}
+	if t.startPending && now.After(t.startAt) {
+		t.startAt = now
+		t.startPending = false
 	}
 	elapsed := now.Sub(t.startAt)
 	if elapsed <= 0 {

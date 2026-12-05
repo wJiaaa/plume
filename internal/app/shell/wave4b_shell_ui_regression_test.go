@@ -127,7 +127,7 @@ func (r *stubWorktreeRunner) RunWorktreeInit(_ context.Context, req corescripts.
 // 6. RunWorktreeInitForSession 同步驱动 SetupBar 并在结束后清空。
 func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.setGateway(testGateway)
 	h.settle()
@@ -140,7 +140,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cwd, ".plume", "scripts.json"), []byte(`{"scripts":[{"name":"Repo Lint","command":"echo lint"}]}`), 0o600); err != nil {
 		t.Fatalf("write scripts.json: %v", err)
 	}
-	if err := h.app.AgentRuntime.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
+	if err := h.app.RT.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
 		Events: map[hooks.Event][]hooks.MatcherGroup{
 			hooks.EventSessionEnd: {{
 				Hooks: []hooks.HookDefinition{{Type: "command", Command: "echo archived"}},
@@ -163,17 +163,17 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 			h.app.Sessions[i].ProjectID = proj.ID
 		}
 	}
-	if err := h.app.AgentRuntime.Scripts.SetForProject(proj.ID, []corescripts.ProjectScript{
+	if err := h.app.RT.Scripts.SetForProject(proj.ID, []corescripts.ProjectScript{
 		{ID: "sc-dev", Name: "Dev NoURL", Command: "echo dev", StopOnArchive: true},
 	}, ""); err != nil {
 		t.Fatalf("配置项目脚本失败: %v", err)
 	}
 
 	stubExec := &stubUITermExec{}
-	h.app.AgentRuntime.TermExec = stubExec
+	h.app.RT.TermExec = stubExec
 
 	// 1. UI 主线程启动脚本：必须命中 RunFromUIWithExit 而非阻塞 Run。
-	h.app.Bus.RunProjectScript(nil, sid, proj.ID, cwd, "sc-dev")
+	turnhost.RunProjectScript(&h.app.App, nil, sid, proj.ID, cwd, "sc-dev")
 	if stubExec.runFromUI != 1 || stubExec.runBlocked != 0 {
 		t.Fatalf("RunProjectScript 必须走 RunFromUIWithExit 防主线程死锁: ui=%d blocked=%d", stubExec.runFromUI, stubExec.runBlocked)
 	}
@@ -184,13 +184,13 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	tabID := runInfo.JobID
 
 	// 2. 点击无 URL 运行脚本应调用 RevealTab，而不是打开 Tasks 面板。
-	h.app.Bus.RevealProjectScript(sid, tabID)
+	turnhost.RevealProjectScript(&h.app.App, sid, tabID)
 	if !slices.Contains(stubExec.revealedTabs, tabID) {
 		t.Fatalf("RevealProjectScript 未调用 TermExec.RevealTab: %v", stubExec.revealedTabs)
 	}
 
 	// 3. StopProjectScript 调用 StopTabImmediate 并清理 RunningScripts[sid]。
-	h.app.Bus.StopProjectScript(sid, tabID)
+	turnhost.StopProjectScript(&h.app.App, sid, tabID)
 	if !slices.Contains(stubExec.stoppedTabs, tabID) {
 		t.Fatalf("StopProjectScript 未调用 TermExec.StopTabImmediate: %v", stubExec.stoppedTabs)
 	}
@@ -199,7 +199,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	}
 
 	// 4. 再次运行后模拟脚本自然退出：onExit 应经 Update 自动清理 RunningScripts[sid]。
-	h.app.Bus.RunProjectScript(nil, sid, proj.ID, cwd, "sc-dev")
+	turnhost.RunProjectScript(&h.app.App, nil, sid, proj.ID, cwd, "sc-dev")
 	tabID2 := h.app.AgentRuntime.RunningScripts[sid].JobID
 	stubExec.triggerExit(tabID2, 0)
 	h.applyUntil("脚本退出自动清理 RunningScripts", func() bool {
@@ -221,18 +221,18 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	}
 
 	// 6. 归档会话全量级联清理（同时验证 bus_wire 修复 deleted/wasArchived 反转 bug）。
-	if _, _, err := h.app.AgentRuntime.Wakeups.ScheduleWakeup(sid, "call-arch-1", 120, "归档前唤醒", "检查"); err != nil {
+	if _, _, err := h.app.RT.Wakeups.ScheduleWakeup(sid, "call-arch-1", 120, "归档前唤醒", "检查"); err != nil {
 		t.Fatalf("注册归档测试唤醒失败: %v", err)
 	}
-	h.app.Bus.OnSessionArchivedOrDeleted(sid, false, false)
+	h.app.settings.storage.OnSessionArchivedOrDeleted(sid, false, false)
 	if !slices.Contains(stubExec.closedTags, corescripts.StopOnArchiveTag) {
 		t.Fatalf("归档会话必须经 CloseByTagImmediate 关闭 StopOnArchiveTag 终端: %v", stubExec.closedTags)
 	}
-	if rem := h.app.AgentRuntime.Wakeups.List(sid); len(rem) != 0 {
+	if rem := h.app.RT.Wakeups.List(sid); len(rem) != 0 {
 		t.Fatalf("归档会话必须取消挂起唤醒，剩余=%d", len(rem))
 	}
 	hasArchivedHook := func() bool {
-		for _, r := range h.app.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession(sid) {
+		for _, r := range h.app.RT.ExtBundle.Hooks.Records().RecentBySession(sid) {
 			if r.Event == hooks.EventSessionEnd {
 				return true
 			}
@@ -247,7 +247,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 			case <-ticker.C:
 			case <-deadline:
 				ticker.Stop()
-				t.Fatalf("归档会话必须异步触发 SessionEnd(archived) 钩子，记录=%+v", h.app.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession(sid))
+				t.Fatalf("归档会话必须异步触发 SessionEnd(archived) 钩子，记录=%+v", h.app.RT.ExtBundle.Hooks.Records().RecentBySession(sid))
 			}
 		}
 		ticker.Stop()
@@ -255,8 +255,8 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 
 	// 7. 验证 WorktreeInit 与 SetupBar 完整接线（结束后自动清零等待条）。
 	wtStub := &stubWorktreeRunner{}
-	h.app.AgentRuntime.WorktreeInit = wtStub
-	out, err := h.app.Bus.RunWorktreeInit(context.Background(), corescripts.WorktreeInitRequest{
+	h.app.RT.WorktreeInit = wtStub
+	out, err := turnhost.RunWorktreeInitForSession(&h.app.App, context.Background(), corescripts.WorktreeInitRequest{
 		SessionID: sid, ProjectID: proj.ID, ProjectRoot: cwd, WorktreePath: cwd,
 	})
 	h.settle()
@@ -274,7 +274,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 // 3. Elicitation 跨会话隔离：在其他会话显示轻量跳转提示，点击「前往处理」切回源会话并展示表单卡。
 func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.setGateway(testGateway)
 	h.settle()
@@ -283,7 +283,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 	extraRoot := t.TempDir()
 
 	// 1. 注册一条总是返回 allow 的 PermissionRequest 钩子，验证写受保护 DataDir 时 WrapPhase6Approver 仍强制落回人工审批。
-	if err := h.app.AgentRuntime.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
+	if err := h.app.RT.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
 		Events: map[hooks.Event][]hooks.MatcherGroup{
 			hooks.EventPermissionRequest: {{
 				Matcher: "write",
@@ -303,7 +303,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 		ExtraRoots: []string{extraRoot},
 		DataDir:    h.app.DataDir,
 	}
-	wrapped := turnhost.WrapPhase6Approver(&h.app.App, "sess-guard", scope, agent.PermissionAsk, true, func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+	wrapped := turnhost.WrapPhase6Approver(h.app.RT, "sess-guard", scope, agent.PermissionAsk, true, func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		baseCalled = true
 		return agent.DecisionDeny, nil
 	})
@@ -328,7 +328,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 	})
 
 	// 3. 验证 UI P1-5：s1 的 Elicitation 在当前停留在 s2 时不串显表单，仅显示「前往处理」，点击后切回 s1 显示表单。
-	h.app.openSession(s2)
+	h.app.sessions.OpenSession(s2)
 	h.settle()
 	h.app.AgentRuntime.Elicitation.Enqueue(mcp.ElicitContext{
 		ServerID:   "srv-iso",
@@ -368,7 +368,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 		fakeNow   = time.Date(2026, 12, 5, 10, 0, 0, 0, time.Local)
 		fireCount int
 	)
-	oldWake := h.app.AgentRuntime.Wakeups
+	oldWake := h.app.RT.Wakeups
 	testWake := wakeups.NewManagerWithClock(func(wakeups.FireEvent) {
 		clockMu.Lock()
 		fireCount++
@@ -378,10 +378,10 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 		defer clockMu.Unlock()
 		return fakeNow
 	})
-	h.app.AgentRuntime.Wakeups = testWake
+	h.app.RT.Wakeups = testWake
 	defer func() {
 		testWake.Close()
-		h.app.AgentRuntime.Wakeups = oldWake
+		h.app.RT.Wakeups = oldWake
 	}()
 
 	if _, err := testWake.CreateCron(s1, "call-cron-1", "*/5 * * * *", "检查状态", "巡检", true); err != nil {
@@ -403,7 +403,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 	h.model.next <- "本轮巡检完成"
 	close(h.model.next)
 	mdl, _ := h.app.ActiveModel()
-	h.app.startTurn(h.app.Views[s1], "执行巡检", nil, false, mdl)
+	h.app.turns.StartTurn(h.app.Views[s1], "执行巡检", nil, false, mdl)
 	h.applyUntil("等待 startTurn 完成", func() bool {
 		return h.app.Views[s1].Cancel == nil && len(h.app.Views[s1].Messages) >= 4
 	})
@@ -428,7 +428,7 @@ func TestPhase6EndToEndWiring_Wave4BApproverCronAndElicitation(t *testing.T) {
 // 4. HookRunsModal 区分全局 "" 与单会话过滤，以及自定义 /命令展开走 discoverManagedSkills 尊重技能禁用态。
 func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.setGateway(testGateway)
 	h.settle()
@@ -481,7 +481,7 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 
 	// 扩展页下 openSession 自动切回 PageChats。
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabConnectors)
-	h.app.openSession("")
+	h.app.sessions.OpenSession("")
 	h.settle()
 	if h.app.AgentRuntime.SidebarNav.IsExtensions() {
 		t.Fatalf("openSession 后应自动切回 PageChats")
@@ -498,16 +498,16 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 
 	// 3. UI P1-4：全局模态拦截链 5 处补齐验证。
 	h.app.AgentRuntime.JobsPanel.FullLogDrawerOpen = true
-	if !deskbridge.HasModalBackdropOpen(&h.app.App) {
+	if !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatalf("诊断日志抽屉打开时 HasModalBackdropOpen 应返回 true")
 	}
-	if !deskbridge.HasBlockingNavModal(&h.app.App, true, true) {
+	if !deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, true, true) {
 		t.Fatalf("诊断日志抽屉打开时 HasBlockingNavModal 应返回 true")
 	}
 	h.app.AgentRuntime.JobsPanel.FullLogDrawerOpen = false
 
 	h.app.AgentRuntime.PendingHooks.OpenDialog()
-	if !deskbridge.HasBlockingNavModal(&h.app.App, true, true) {
+	if !deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, true, true) {
 		t.Fatalf("扩展模态打开时 HasBlockingNavModal 应返回 true")
 	}
 	h.app.AgentRuntime.PendingHooks.CloseDialog()
@@ -524,14 +524,14 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	}
 	h.app.AgentRuntime.TracePanel.FilterMenuOpen = false
 
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = state.SecHooks
-	h.app.Bus.OpenHookRunsModal("")
-	if !setdialog.HasSettingsChildOverlay(&h.app.App) {
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecHooks
+	turnhost.OpenHookRunsModal(&h.app.App, "")
+	if !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
 		t.Fatalf("从设置页打开 HookRunsModal 时 HasSettingsChildOverlay 应返回 true 防误关设置页")
 	}
 	h.app.AgentRuntime.HookRunsModal.Close()
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 
 	// 4. UI P1-8：验证自定义 /命令展开走 discoverManagedSkills（被禁用技能不得被注入）。
@@ -542,11 +542,11 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	skillFile := filepath.Join(skillDir, "SKILL.md")
 	_ = os.WriteFile(skillFile, []byte("---\nname: blocked-skill\ndescription: 已禁用技能\n---\nbody\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(cmdDir, "use-skill.md"), []byte("请使用 $blocked-skill 完成任务"), 0o600)
-	if err := h.app.AgentRuntime.ExtBundle.Skills.SetEnabled(cwd, []string{skillFile}, false); err != nil {
+	if err := h.app.RT.ExtBundle.Skills.SetEnabled(cwd, []string{skillFile}, false); err != nil {
 		t.Fatalf("禁用测试技能失败: %v", err)
 	}
-	h.app.openSession(sid)
-	h.app.Bus.InvalidateAutocompleteCaches()
+	h.app.sessions.OpenSession(sid)
+	chatcomposer.InvalidateAutocompleteCaches(&h.app.App)
 	var expandedDisabled string
 	doneDisabled := false
 	syncText, _, syncErr, isAsync := chatcomposer.ExpandComposerForSessionAsync(&h.app.App, sid, "/use-skill", func(txt string, _ commands.Delivery, errMsg string) {
@@ -569,10 +569,10 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	}
 
 	// 重新启用技能并失效缓存，再次展开必须正常注入 <referenced_skills>。
-	if err := h.app.AgentRuntime.ExtBundle.Skills.SetEnabled(cwd, []string{skillFile}, true); err != nil {
+	if err := h.app.RT.ExtBundle.Skills.SetEnabled(cwd, []string{skillFile}, true); err != nil {
 		t.Fatalf("启用测试技能失败: %v", err)
 	}
-	h.app.Bus.InvalidateAutocompleteCaches()
+	chatcomposer.InvalidateAutocompleteCaches(&h.app.App)
 	var expandedEnabled string
 	doneEnabled := false
 	syncText2, _, syncErr2, isAsync2 := chatcomposer.ExpandComposerForSessionAsync(&h.app.App, sid, "/use-skill", func(txt string, _ commands.Delivery, errMsg string) {
@@ -602,7 +602,7 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 // 4. 欢迎页（CurrentID == ""）遇后台会话 s1 的 MCP Elicitation 时显示跳转轻提示而非串显敏感表单，点击「前往处理」切回 s1 后才展示表单。
 func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElicit(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.setGateway(testGateway)
 	h.settle()
@@ -613,7 +613,7 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	h.app.openSession(s1)
+	h.app.sessions.OpenSession(s1)
 	h.settle()
 
 	// 1. UI P1-3：窄窗（< 820px）下在对话页展开侧栏会显示侧栏抽屉；切到扩展页后绝不可再渲染侧栏抽屉遮挡正文。
@@ -639,8 +639,8 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 	h.tester.Key(ui.Ctrl, ui.KeyBackquote)
 	h.settle()
 	termTab := h.app.ActivePanelTab()
-	if !h.app.PanelOpen || termTab == nil || termTab.Kind != state.PanelTerminal || termTab.Term == nil {
-		t.Fatalf("前置应打开活跃终端标签: open=%v tab=%+v", h.app.PanelOpen, termTab)
+	if !h.app.Panels.PanelOpen || termTab == nil || termTab.Kind != state.PanelTerminal || termTab.Term == nil {
+		t.Fatalf("前置应打开活跃终端标签: open=%v tab=%+v", h.app.Panels.PanelOpen, termTab)
 	}
 	if termTab.SearchOpen {
 		t.Fatalf("前置终端搜索栏应为关闭态")
@@ -691,7 +691,7 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 	}
 
 	// 4. UI P2-2：回到欢迎页（CurrentID == ""），后台会话 s1 发起 MCP Elicitation 时绝不串显敏感表单，仅展示轻提示。
-	h.app.openSession("")
+	h.app.sessions.OpenSession("")
 	h.settle()
 	if h.app.CurrentID != "" {
 		t.Fatalf("前置应位于欢迎页，实际 CurrentID=%q", h.app.CurrentID)

@@ -53,7 +53,7 @@ func (p *Plugin) PanelTabMeta(tabID int, kind string, _ locales.Messages) (state
 	meta := stateplugins.PanelTabMeta{
 		Unread: p.IsUnread(sideID),
 	}
-	if sum, ok := p.lookupSessionSync(sideID); ok {
+	if sum, ok := p.lookupSessionUI(sideID); ok {
 		meta.Title = strings.TrimSpace(sum.Title)
 	}
 	return meta, true
@@ -68,9 +68,7 @@ func (p *Plugin) InterceptClosePanelTab(_ *ui.Context, tabID int, kind string, c
 	if bindingTabID == "" && sideID == "" {
 		return false
 	}
-	p.mu.RLock()
 	needConfirm := p.prefs.confirmCloseEnabled()
-	p.mu.RUnlock()
 
 	if !needConfirm || !p.sideSessionHasMessages(sideID) {
 		p.closeBoundSideTab(tabID, bindingTabID, sideID)
@@ -79,11 +77,10 @@ func (p *Plugin) InterceptClosePanelTab(_ *ui.Context, tabID int, kind string, c
 
 	title := ""
 	if sideID != "" {
-		if sum, ok := p.lookupSessionSync(sideID); ok {
+		if sum, ok := p.lookupSessionUI(sideID); ok {
 			title = strings.TrimSpace(sum.Title)
 		}
 	}
-	p.mu.Lock()
 	p.closeConfirm = &closeTabConfirmState{
 		PanelTabID:   tabID,
 		BindingTabID: bindingTabID,
@@ -92,7 +89,6 @@ func (p *Plugin) InterceptClosePanelTab(_ *ui.Context, tabID int, kind string, c
 		Title:        title,
 		ConfirmClose: confirmClose,
 	}
-	p.mu.Unlock()
 	return true
 }
 
@@ -110,12 +106,10 @@ func (p *Plugin) CleanupPanelTab(tabID int, kind string) {
 		return
 	}
 	p.childPane.Release(sideChatPaneID(tabID))
-	p.mu.Lock()
 	delete(p.panelTabBindings, tabID)
 	if p.closeConfirm != nil && p.closeConfirm.PanelTabID == tabID {
 		p.closeConfirm = nil
 	}
-	p.mu.Unlock()
 }
 
 // PanelConsumesEscape 在关标签确认框打开或子会话输入框聚焦时优先消费 Escape。
@@ -123,10 +117,7 @@ func (p *Plugin) PanelConsumesEscape(c *ui.Context, tabID int, kind string) bool
 	if kind != sidechatdomain.PanelKind {
 		return false
 	}
-	p.mu.RLock()
-	hasConfirm := p.closeConfirm != nil
-	p.mu.RUnlock()
-	if hasConfirm {
+	if p.closeConfirm != nil {
 		return true
 	}
 	if c != nil {
@@ -152,9 +143,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 
 	_, sideID := p.ensureBindingForPanelTab(req.TabID, parentID)
 	if req.Shown && sideID != "" {
-		p.mu.Lock()
 		delete(p.unreadSideIDs, sideID)
-		p.mu.Unlock()
 	}
 
 	claimVisible := req.Shown || req.Popout
@@ -199,9 +188,7 @@ func buildSideChatEmptyState(c *ui.Context, pal theme.Palette, tr sideMessages) 
 }
 
 func (p *Plugin) buildCloseConfirmDialog(c *ui.Context, pal theme.Palette, tr sideMessages) {
-	p.mu.RLock()
 	st := p.closeConfirm
-	p.mu.RUnlock()
 	if st == nil {
 		return
 	}
@@ -220,11 +207,9 @@ func (p *Plugin) buildCloseConfirmDialog(c *ui.Context, pal theme.Palette, tr si
 		ConfirmTone:  overlay.DialogToneDanger,
 		Body: func() {
 			toggleDontAsk := func(next bool) {
-				p.mu.Lock()
 				if p.closeConfirm != nil {
 					p.closeConfirm.DontAsk = next
 				}
-				p.mu.Unlock()
 			}
 			ui.Row(c.Key("sidechat-close-dontask-row")).FillWidth().AlignItems(ui.Center).
 				Gap(theme.Space8).Padding(theme.Space4, 0, 0, 0).Children(func() {
@@ -240,20 +225,16 @@ func (p *Plugin) buildCloseConfirmDialog(c *ui.Context, pal theme.Palette, tr si
 			})
 		},
 		OnCancel: func() {
-			p.mu.Lock()
 			p.closeConfirm = nil
-			p.mu.Unlock()
 		},
 		OnConfirm: func() {
-			p.mu.Lock()
 			cur := p.closeConfirm
 			p.closeConfirm = nil
 			if cur != nil && cur.DontAsk {
 				f := false
 				p.prefs.ConfirmCloseTab = &f
-				p.savePrefsLocked()
+				p.savePrefs()
 			}
-			p.mu.Unlock()
 			if cur != nil {
 				p.closeBoundSideTab(cur.PanelTabID, cur.BindingTabID, cur.SideID)
 				if cur.ConfirmClose != nil {

@@ -30,16 +30,25 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 	}
 	projectID := ""
 	cwd := strings.TrimSpace(req.CWD)
-	if parent, ok := a.FindSession(req.ParentID); ok {
-		projectID = parent.ProjectID
-		if cwd == "" {
-			cwd = parent.CWD
+	if a.RT != nil && a.RT.Store != nil {
+		if parent, err := a.RT.Store.Get(ctx, req.ParentID); err == nil {
+			projectID = parent.ProjectID
+			if cwd == "" {
+				cwd = parent.CWD
+			}
+		}
+	} else if !a.RT.HasDispatch() {
+		if parent, ok := a.FindSession(req.ParentID); ok {
+			projectID = parent.ProjectID
+			if cwd == "" {
+				cwd = parent.CWD
+			}
 		}
 	}
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		return "", nil
 	}
-	summary, err := a.Store.CreateWithOptions(ctx, session.CreateOptions{
+	summary, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
 		ProjectID:      projectID,
 		CWD:            cwd,
 		ParentID:       req.ParentID,
@@ -68,14 +77,24 @@ func (r *appRunner) CreateChildSession(ctx context.Context, req domain.CreateChi
 
 func (r *appRunner) StartChildTurn(_ context.Context, req domain.StartChildTurnReq) error {
 	a := r.plugin.app
-	if a == nil || a.Bus.StartTurn == nil {
+	if a == nil || r.plugin.shellHost.StartTurn == nil {
 		return nil
 	}
-	model, ok := r.resolveChildModel(req.Model, req.ParentID)
-	if !ok {
-		return errors.New("subagents: no model configured to run subagent")
-	}
+	async := a.RT != nil && a.RT.HasDispatch()
+	var syncErr error
 	r.plugin.dispatchUI(func() {
+		model, ok := r.resolveChildModel(req.Model, req.ParentID)
+		if !ok {
+			err := errors.New("subagents: no model configured to run subagent")
+			if async {
+				if reg := r.plugin.Registry(); reg != nil {
+					reg.OnChildTurnFinished(req.SessionID, "failed", err.Error())
+				}
+			} else {
+				syncErr = err
+			}
+			return
+		}
 		if a.Views == nil {
 			a.Views = map[string]*state.SessionView{}
 		}
@@ -84,18 +103,18 @@ func (r *appRunner) StartChildTurn(_ context.Context, req domain.StartChildTurnR
 			view = &state.SessionView{Id: req.SessionID}
 			a.Views[req.SessionID] = view
 		}
-		a.Bus.StartTurn(view, req.Prompt, nil, req.IsContinue && strings.TrimSpace(req.Prompt) == "", model)
+		r.plugin.shellHost.StartTurn(view, req.Prompt, nil, req.IsContinue && strings.TrimSpace(req.Prompt) == "", model)
 	})
-	return nil
+	return syncErr
 }
 
 func (r *appRunner) StopChildSession(sessionID string) {
 	a := r.plugin.app
-	if a == nil || strings.TrimSpace(sessionID) == "" || a.Bus.StopSession == nil {
+	if a == nil || strings.TrimSpace(sessionID) == "" || r.plugin.shellHost.StopSession == nil {
 		return
 	}
 	r.plugin.dispatchUI(func() {
-		a.Bus.StopSession(sessionID)
+		r.plugin.shellHost.StopSession(sessionID)
 	})
 }
 
@@ -105,8 +124,8 @@ func (r *appRunner) LatestChildOutput(sessionID string) (string, guard.TodoProgr
 		return "", guard.TodoProgress{}
 	}
 	var msgs []llm.Message
-	if a.Store != nil {
-		if stored, err := a.Store.Messages(context.Background(), sessionID); err == nil {
+	if a.RT.Store != nil {
+		if stored, err := a.RT.Store.Messages(context.Background(), sessionID); err == nil {
 			msgs = stored
 		}
 	}
@@ -151,8 +170,8 @@ func (r *appRunner) resolveChildModel(pinnedID, parentID string) (state.Composer
 			return a.Models[idx], true
 		}
 	}
-	if a.Bus.ModelForSession != nil && parentID != "" {
-		if m, ok := a.Bus.ModelForSession(parentID); ok {
+	if r.plugin.shellHost.ModelForSession != nil && parentID != "" {
+		if m, ok := r.plugin.shellHost.ModelForSession(parentID); ok {
 			return m, true
 		}
 	}
@@ -165,10 +184,8 @@ func (p *Plugin) OpenPanelForTask(c *ui.Context, parentID, taskID string) {
 		return
 	}
 	if parentID != "" && taskID != "" {
-		p.uiMu.Lock()
 		p.selectedTask[parentID] = taskID
 		delete(p.manualClosed, parentID)
-		p.uiMu.Unlock()
 	}
 	a := p.app
 	if a == nil {
@@ -177,23 +194,23 @@ func (p *Plugin) OpenPanelForTask(c *ui.Context, parentID, taskID string) {
 	kind := state.PanelTabKind(domain.PanelKind)
 	if existing := a.FindPanelTabByKind(kind); existing != nil {
 		a.DropActiveStartTab()
-		a.PanelOpen = true
-		a.ActivePanelTabID = existing.Id
-		if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-			a.Bus.SyncCurrentSessionPanelPersistence()
+		a.Panels.PanelOpen = true
+		a.Panels.ActivePanelTabID = existing.Id
+		if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+			p.shellHost.SyncCurrentSessionPanelPersistence()
 		}
 		if c != nil {
 			c.Invalidate()
 		}
 		return
 	}
-	if a.Bus.TogglePanelKindShortcut != nil {
-		a.Bus.TogglePanelKindShortcut(c, kind)
+	if p.shellHost.TogglePanelKindShortcut != nil {
+		p.shellHost.TogglePanelKindShortcut(c, kind)
 		return
 	}
-	a.NextPanelTabID++
-	tab := &state.PanelTab{Id: a.NextPanelTabID, Kind: kind}
-	a.PanelOpen = true
+	a.Panels.NextPanelTabID++
+	tab := &state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: kind}
+	a.Panels.PanelOpen = true
 	a.InsertPanelTab(tab)
 	if c != nil {
 		c.Invalidate()
@@ -206,12 +223,12 @@ func (p *Plugin) TogglePanel(c *ui.Context) {
 		return
 	}
 	kind := state.PanelTabKind(domain.PanelKind)
-	if p.app.Bus.TogglePanelKindShortcut != nil {
-		p.app.Bus.TogglePanelKindShortcut(c, kind)
+	if p.shellHost.TogglePanelKindShortcut != nil {
+		p.shellHost.TogglePanelKindShortcut(c, kind)
 		return
 	}
-	if tab := p.app.FindPanelTabByKind(kind); tab != nil && p.app.PanelOpen && p.app.ActivePanelTabID == tab.Id {
-		p.app.PanelOpen = false
+	if tab := p.app.FindPanelTabByKind(kind); tab != nil && p.app.Panels.PanelOpen && p.app.Panels.ActivePanelTabID == tab.Id {
+		p.app.Panels.PanelOpen = false
 		if c != nil {
 			c.Invalidate()
 		}
@@ -249,14 +266,14 @@ func (p *Plugin) DraftInParentComposer(c *ui.Context, parentID, text, toast stri
 		}
 	}
 	if a.CurrentID == targetID || targetID == "" {
-		a.Input = text
-		a.PendingDraft = text
-		a.PendingDraftSet = true
-		a.PendingFocus = true
-		a.PendingFocusEnd = true
+		a.Composer.Input = text
+		a.Composer.PendingDraft = text
+		a.Composer.PendingDraftSet = true
+		a.Composer.PendingFocus = true
+		a.Composer.PendingFocusEnd = true
 	}
-	if a.Bus.PushDraftToSessionWindow != nil && targetID != "" {
-		a.Bus.PushDraftToSessionWindow(targetID, text)
+	if p.shellHost.PushDraftToSessionWindow != nil && targetID != "" {
+		p.shellHost.PushDraftToSessionWindow(targetID, text)
 	}
 	if toast != "" {
 		p.notifyToast(toast, false)
@@ -267,18 +284,15 @@ func (p *Plugin) DraftInParentComposer(c *ui.Context, parentID, text, toast stri
 }
 
 func (p *Plugin) hookStoreTruncation() {
-	if p == nil || p.app == nil || p.app.Store == nil {
+	if p == nil || p.app == nil || p.app.RT.Store == nil {
 		return
 	}
-	p.uiMu.Lock()
 	if p.truncHooked {
-		p.uiMu.Unlock()
 		return
 	}
 	p.truncHooked = true
-	p.uiMu.Unlock()
 
-	store := p.app.Store
+	store := p.app.RT.Store
 	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 		if !p.enabled.Load() || strings.TrimSpace(sessionID) == "" {
 			return

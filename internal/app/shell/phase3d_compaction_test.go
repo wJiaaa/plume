@@ -67,7 +67,7 @@ func TestPhase3DCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testi
 		})
 	}
 
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载长会话", func() bool {
 		v := h.app.Views[s.ID]
 		return v != nil && !v.Loading && len(v.Messages) == 10
@@ -77,23 +77,23 @@ func TestPhase3DCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testi
 	// 1. 忙时拒绝 /compact。
 	view.Cancel = func() {}
 	h.app.PendingToasts = nil
-	h.app.submitComposer("/compact 保留架构", false, nil)
+	h.app.turns.SubmitComposer("/compact 保留架构", false, nil)
 	if len(h.app.PendingToasts) == 0 || h.app.PendingToasts[0].Type != "error" {
 		t.Fatalf("运行中 /compact 应弹错拒绝，got=%+v", h.app.PendingToasts)
 	}
 	view.Cancel = nil
 
 	// 2. 带附件拒绝 /compact。
-	h.app.Attachments = []state.PendingAttachment{{Id: "a1", Name: "doc.txt"}}
+	h.app.Composer.Attachments = []state.PendingAttachment{{Id: "a1", Name: "doc.txt"}}
 	h.app.PendingToasts = nil
-	h.app.submitComposer("/compact", false, nil)
+	h.app.turns.SubmitComposer("/compact", false, nil)
 	if len(h.app.PendingToasts) == 0 || h.app.PendingToasts[0].Type != "error" {
 		t.Fatalf("带附件 /compact 应弹错拒绝，got=%+v", h.app.PendingToasts)
 	}
-	h.app.Attachments = nil
+	h.app.Composer.Attachments = nil
 
 	// 3. 正常提交 `@compact 保留重点`：后台压缩、持久化、刷新 ContextEstimate 与转录 CompactionRow。
-	h.app.submitComposer("@compact 保留重点", false, nil)
+	h.app.turns.SubmitComposer("@compact 保留重点", false, nil)
 	h.applyUntil("等待手动压缩完成", func() bool {
 		for _, r := range view.CompactionRuns {
 			if r.Status == "done" {
@@ -105,7 +105,7 @@ func TestPhase3DCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testi
 	if view.ContextEstimate == nil {
 		t.Fatal("压缩完成后应立即重估 ContextEstimate")
 	}
-	info, ok := chatcomposer.CurrentContextUsage(&h.app.App)
+	info, ok := chatcomposer.CurrentContextUsage(&h.app.App, &h.app.chat.composer)
 	if !ok || len(info.Segments) == 0 || info.WindowTotal != 32_000 {
 		t.Fatalf("压缩后上下文用量应返回多色分段并以当前模型窗口作分母：ok=%v info=%+v", ok, info)
 	}
@@ -151,7 +151,7 @@ func TestPhase3DContextUsageMeasuredVsCompactedAndPopoutCompact(t *testing.T) {
 			Timestamp: now.Add(time.Duration(i) * time.Second).UnixMilli(),
 		})
 	}
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.Views[s.ID]
 		return v != nil && !v.Loading && len(v.Messages) == 10
@@ -168,23 +168,23 @@ func TestPhase3DContextUsageMeasuredVsCompactedAndPopoutCompact(t *testing.T) {
 		At:           lastMsg.FinishedAt.Add(50 * time.Millisecond).UnixMilli(),
 		Compacted:    false,
 	}
-	infoMeasured, ok := chatcomposer.CurrentContextUsage(&h.app.App)
+	infoMeasured, ok := chatcomposer.CurrentContextUsage(&h.app.App, &h.app.chat.composer)
 	if !ok || !infoMeasured.Measured || infoMeasured.UsedTokens != 15_000 || infoMeasured.Input != 12_000 || infoMeasured.Output != 3_000 {
 		t.Fatalf("正常未压缩回合必须保留实测 Usage 而不被普通估算覆盖：ok=%v info=%+v", ok, infoMeasured)
 	}
 
-	// 2. 即使旧消息无 FinishedAt（零值），经独立窗 Bus.ExecuteCompactForSession 压缩后（Compacted=true）圆环应立刻切到压缩后估算。
+	// 2. 即使旧消息无 FinishedAt（零值），经独立窗 ExecuteCompactForSession 压缩后（Compacted=true）圆环应立刻切到压缩后估算。
 	lastMsg.FinishedAt = time.Time{}
 	lastMsg.CreatedAt = time.Time{}
 	draftCleared := false
-	h.app.Bus.ExecuteCompactForSession(s.ID, "独立窗压缩", func() { draftCleared = true }, nil)
+	h.app.turns.ExecuteCompactForSession(s.ID, "独立窗压缩", func() { draftCleared = true }, nil)
 	if !draftCleared {
 		t.Fatal("独立窗执行 /compact 校验通过后应清空独立窗草稿")
 	}
 	h.applyUntil("独立窗压缩完成", func() bool {
 		return !view.Compacting && view.ContextEstimate != nil && view.ContextEstimate.Compacted
 	})
-	infoCompacted, ok := chatcomposer.CurrentContextUsage(&h.app.App)
+	infoCompacted, ok := chatcomposer.CurrentContextUsage(&h.app.App, &h.app.chat.composer)
 	if !ok || infoCompacted.Measured || infoCompacted.UsedTokens >= 15_000 {
 		t.Fatalf("压缩完成后圆环应立即切回压缩估算并显著瘦身：ok=%v info=%+v", ok, infoCompacted)
 	}
@@ -194,7 +194,7 @@ func TestPhase3DContextUsageMeasuredVsCompactedAndPopoutCompact(t *testing.T) {
 	ran := turnhost.RunManualCompaction(turnhost.ManualCompactDeps{
 		App:        &h.app.App,
 		View:       &state.SessionView{},
-		Agent:      h.app.Agent,
+		Agent:      h.app.RT.Agent,
 		ClearDraft: func() { blankCleared = true },
 		Update:     nil,
 	})

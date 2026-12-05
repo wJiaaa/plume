@@ -22,25 +22,25 @@ import (
 )
 
 func (a *view) buildSettingsModelsOverlays(c *ui.Context, p theme.Palette) {
-	if !a.SettingsOpen || a.SettingsSection != state.SecModels {
+	if !a.Settings.SettingsOpen || a.Settings.SettingsSection != state.SecModels {
 		return
 	}
 	m := locales.In(c.Locale())
 	a.buildSettingsModelsPopovers(c, p, m)
 	a.buildProviderAddDialog(c, p, m)
 	a.buildModelEditorDialog(c, p, m)
-	setcatalog.BuildFetchModelsDialog(a.App, c, p, m)
-	setcatalog.BuildProviderImportDialog(a.App, c, p, m)
-	setproviders.BuildLegacyPlumeImportDialog(a.App, c, p, m)
+	setcatalog.BuildFetchModelsDialog(a.App, a.host.catalogHost(), c, p, m)
+	setcatalog.BuildProviderImportDialog(a.App, a.host.catalogHost(), c, p, m)
+	setproviders.BuildLegacyPlumeImportDialog(a.App, a.host.Providers, c, p, m)
 	a.buildSettingsModelsConfirmDialogs(c, p, m)
 }
 
 func (a *view) buildProviderAddDialog(c *ui.Context, p theme.Palette, m locales.Messages) {
-	d := a.SettingsModels.AddModal
+	d := a.Settings.SettingsModels.AddModal
 	if d == nil {
 		return
 	}
-	closeModal := func() { a.SettingsModels.AddModal = nil }
+	closeModal := func() { a.Settings.SettingsModels.AddModal = nil }
 	reduced := a.ReduceMotion(c)
 
 	trimmedURL := strings.TrimSpace(d.BaseURL)
@@ -51,7 +51,7 @@ func (a *view) buildProviderAddDialog(c *ui.Context, p theme.Palette, m locales.
 		if !ready {
 			return
 		}
-		if err := setproviders.AddProvider(a.App, d.Name, d.BaseURL, d.Api, d.ApiKey, d.AutoFetch); err != nil {
+		if err := setproviders.AddProvider(a.App, a.host.Providers, d.Name, d.BaseURL, d.Api, d.ApiKey, d.AutoFetch); err != nil {
 			d.ErrText = err.Error()
 			return
 		}
@@ -183,7 +183,7 @@ func (a *view) buildProviderAddDialog(c *ui.Context, p theme.Palette, m locales.
 }
 
 func (a *view) buildSettingsModelsConfirmDialogs(c *ui.Context, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	if conf := st.DeleteProviderConf; conf != nil {
 		overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
 			DialogKey:    "provider-delete-confirm",
@@ -199,7 +199,7 @@ func (a *view) buildSettingsModelsConfirmDialogs(c *ui.Context, p theme.Palette,
 			OnConfirm: func() {
 				id := conf.ProviderID
 				st.DeleteProviderConf = nil
-				setproviders.DeleteProvider(a.App, id)
+				setproviders.DeleteProvider(a.App, a.host.Providers, id)
 			},
 		})
 	}
@@ -240,7 +240,7 @@ func (a *view) buildSettingsModelsConfirmDialogs(c *ui.Context, p theme.Palette,
 				if pid == setproviders.MagpieVirtualProviderID {
 					a.deleteMagpieModels(ids)
 				} else {
-					setproviders.DeleteProviderModels(a.App, pid, ids)
+					setproviders.DeleteProviderModels(a.App, a.host.Providers, pid, ids)
 				}
 			},
 		})

@@ -109,21 +109,13 @@ func newTestApp(t *testing.T) (*state.App, string) {
 	t.Cleanup(func() { _ = store.Close() })
 	reg := agent.NewRegistry()
 	ag := agent.NewWithRegistry(store, reg)
-	writer := prefstore.NewWriter(dir, nil)
-	t.Cleanup(func() { writer.Close() })
-
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Store: store})
+	rt.Agent = ag
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 
 	return &state.App{
-		DataDir:    dir,
-		LifeCtx:    ctx,
-		LifeCancel: cancel,
-		Store:      store,
-		Agent:      ag,
-		HostBridgeState: state.HostBridgeState{
-			PrefsWriter: writer,
-		},
+		RT:      rt,
+		DataDir: dir,
 	}, dir
 }
 
@@ -184,7 +176,7 @@ func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
 	a.Prefs.SetPluginEnabled("plume.second", false)
 
 	var openedSessions []string
-	a.Bus.OpenSession = func(id string) { openedSessions = append(openedSessions, id) }
+	bh := &Host{OpenSession: func(id string) { openedSessions = append(openedSessions, id) }}
 
 	var deactOrder []string
 	var deactMu sync.Mutex
@@ -228,13 +220,12 @@ func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
 		onDeactivate: recordDeact,
 	}
 
-	if err := InitWithPlugins(a, nil, pSecond, pFirst); err != nil {
+	if err := InitWithPlugins(a, nil, bh, pSecond, pFirst); err != nil {
 		t.Fatalf("InitWithPlugins failed: %v", err)
 	}
-	WirePluginBus(a)
 
-	reg := a.AgentRuntime.Plugins
-	agentReg := a.Agent.Registry()
+	reg := a.RT.Plugins
+	agentReg := a.RT.Agent.Registry()
 	if !reg.IsEnabled("plume.first") || reg.IsEnabled("plume.second") {
 		t.Fatalf("unexpected initial states: first=%v second=%v", reg.IsEnabled("plume.first"), reg.IsEnabled("plume.second"))
 	}
@@ -254,7 +245,7 @@ func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
 
 	// 验证 HostContext 能力：DataDir、Prefs Save/Load、Toast、OpenSession、Subscribe。
 	hc, ok := firstCtx.(*HostContext)
-	if !ok || hc.DataDir() != dir || hc.Store() != a.Store || hc.AgentRegistry() != agentReg {
+	if !ok || hc.DataDir() != dir || hc.Store() != a.RT.Store || hc.AgentRegistry() != agentReg {
 		t.Fatalf("HostContext metadata mismatch: hc=%+v", hc)
 	}
 	type cfg struct {
@@ -277,7 +268,7 @@ func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
 	}
 
 	// 热停用 plume.first 并热启用 plume.second，校验 agent.Registry 与 Prefs 同步落盘。
-	if err := SetPluginEnabled(a, "plume.first", false); err != nil {
+	if err := SetPluginEnabled(a, bh, "plume.first", false); err != nil {
 		t.Fatalf("disable first failed: %v", err)
 	}
 	if agentReg.IsPluginEnabled("plume.first") || a.Prefs.PluginEnabled("plume.first", true) {
@@ -292,12 +283,12 @@ func TestInitHotToggleSyncsAgentPrefsAndShutdownOrder(t *testing.T) {
 	if _, ok := agentReg.LookupFor("top-1", "second_tool", reg.SessionToolFilter()); !ok {
 		t.Fatal("second_tool should become visible immediately after hot enable")
 	}
-	if err := SetPluginEnabled(a, "plume.first", true); err != nil {
+	if err := SetPluginEnabled(a, bh, "plume.first", true); err != nil {
 		t.Fatalf("re-enable first failed: %v", err)
 	}
 
 	// 验证落盘到 preferences.json。
-	a.PrefsWriter.Close()
+	a.RT.PrefsWriter.Close()
 	rawPrefs, err := os.ReadFile(prefstore.Path(dir))
 	if err != nil {
 		t.Fatalf("read persisted preferences failed: %v", err)
@@ -358,13 +349,13 @@ func TestAttachExternalRuntimeMergesCatalogAndForwardsHooks(t *testing.T) {
 			CanDisable:     true,
 		},
 	}
-	if err := InitWithPlugins(a, rt, pBuiltin); err != nil {
+	if err := InitWithPlugins(a, rt, nil, pBuiltin); err != nil {
 		t.Fatalf("InitWithPlugins failed: %v", err)
 	}
 	defer Shutdown(context.Background(), a)
 
 	// 1. 验证 Catalog 合并内置与外部条目，且外部条目带 unavailable + isolation_unavailable。
-	cat := a.AgentRuntime.Plugins.Catalog(locales.In("zh-Hans"))
+	cat := a.RT.Plugins.Catalog(locales.In("zh-Hans"))
 	if len(cat) != 2 {
 		t.Fatalf("expected 2 merged catalog entries (1 builtin + 1 external), got %+v", cat)
 	}
@@ -436,40 +427,43 @@ func TestBuiltinConcurrentRaceSafety(t *testing.T) {
 		},
 		tools: []agent.Tool{stubTool{name: "race_tool"}},
 	}
-	if err := InitWithPlugins(a, rt, p); err != nil {
+	if err := InitWithPlugins(a, rt, nil, p); err != nil {
 		t.Fatal(err)
 	}
 	defer Shutdown(context.Background(), a)
 
-	hc := newHostContextWithSync(a, a.AgentRuntime.Plugins, p.manifest.ID, syncerFor(a.AgentRuntime.Plugins))
+	hc := NewHostContext(a, nil, a.RT.Plugins, p.manifest.ID)
+	// 主线程串行改写插件启停与偏好，同时后台多协程并发读取 Catalog / 订阅 / 广播事件，验证零锁无竞态。
 	var wg sync.WaitGroup
 	for g := 0; g < 6; g++ {
 		wg.Add(1)
-		go func(idx int) {
+		go func() {
 			defer wg.Done()
 			for i := 0; i < 30; i++ {
-				_ = SetPluginEnabled(a, p.manifest.ID, (i+idx)%2 == 0)
-				_ = a.AgentRuntime.Plugins.Catalog(locales.Messages{})
-				_ = hc.Prefs().Save(map[string]int{"n": i})
-				var dst map[string]int
-				_ = hc.Prefs().Load(&dst)
+				_ = a.RT.Plugins.Catalog(locales.Messages{})
 				unsub := hc.Subscribe(func(stateplugins.SessionEvent) {})
-				PublishTurnFinished(a, "sess-race", "completed")
+				PublishTurnStarted(a.RT, "sess-race", "", "")
 				unsub()
 			}
-		}(g)
+		}()
+	}
+	for i := 0; i < 30; i++ {
+		_ = SetPluginEnabled(a, nil, p.manifest.ID, i%2 == 0)
+		_ = hc.Prefs().Save(map[string]int{"n": i})
+		var dst map[string]int
+		_ = hc.Prefs().Load(&dst)
 	}
 	wg.Wait()
 }
 
 func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	a, _ := newTestApp(t)
-	if err := Init(a, nil); err != nil {
+	if err := Init(a, nil, nil); err != nil {
 		t.Fatalf("Init failed: %v", err)
 	}
 	defer Shutdown(context.Background(), a)
 
-	reg := a.AgentRuntime.Plugins
+	reg := a.RT.Plugins
 	if reg == nil {
 		t.Fatal("expected plugin registry initialized")
 	}
@@ -484,13 +478,13 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	}
 
 	// 热停用后应立即注销并可重新启用。
-	if err := SetPluginEnabled(a, "plume.split-view", false); err != nil {
+	if err := SetPluginEnabled(a, nil, "plume.split-view", false); err != nil {
 		t.Fatalf("disable plume.split-view failed: %v", err)
 	}
 	if reg.IsEnabled("plume.split-view") || len(reg.StageLayoutContributors()) != 0 {
 		t.Fatal("expected plume.split-view contributors removed after hot disable")
 	}
-	if err := SetPluginEnabled(a, "plume.split-view", true); err != nil {
+	if err := SetPluginEnabled(a, nil, "plume.split-view", true); err != nil {
 		t.Fatalf("re-enable plume.split-view failed: %v", err)
 	}
 	if !reg.IsEnabled("plume.split-view") {
@@ -520,5 +514,30 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	}
 	if len(reg.RailPageContributors()) != 1 {
 		t.Fatalf("expected 1 RailPageContributor (plume.scheduled), got %d", len(reg.RailPageContributors()))
+	}
+}
+
+func TestDefaultBuiltinPluginsPreserveNilHostCallbacks(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.CurrentID = "top-1"
+	a.Sessions = []session.Summary{{ID: "top-1", CWD: a.DataDir}}
+	a.Views = map[string]*state.SessionView{"top-1": {Id: "top-1"}}
+
+	var submitted []string
+	bh := &Host{
+		SubmitComposer: func(raw string, _ bool, _ func(string)) {
+			submitted = append(submitted, raw)
+		},
+	}
+	if err := Init(a, nil, bh); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	t.Cleanup(func() { _ = Shutdown(context.Background(), a) })
+
+	if !a.RT.Plugins.ExecuteSlashCommand("top-1", "review", "") {
+		t.Fatal("expected /review slash command consumed")
+	}
+	if len(submitted) != 1 || !strings.Contains(submitted[0], "review") {
+		t.Fatalf("SendMessageToViewWithDelivery 为 nil 时，/review 应回退调用 SubmitComposer，got=%v", submitted)
 	}
 }

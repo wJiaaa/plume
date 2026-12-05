@@ -14,6 +14,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 
+	chattools "plume/internal/app/chat/tools"
+	chattranscript "plume/internal/app/chat/transcript"
+	deskbridge "plume/internal/app/desktop/bridge"
+	panelframe "plume/internal/app/panel/frame"
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -68,9 +73,9 @@ func TestI18nCatalogDefaultChineseAndEnglish(t *testing.T) {
 }
 
 func TestDesktopMenusLocalized(t *testing.T) {
-	a := &app{}
-	a.ensureBus()
-	b := &desktopBridge{App: &a.App}
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	t.Cleanup(a.close)
+	b := &deskbridge.DesktopBridge{App: &a.App}
 	noop := func() {}
 
 	menuLabels := func(menu *mygo.Menu) []string {
@@ -84,14 +89,14 @@ func TestDesktopMenusLocalized(t *testing.T) {
 		return out
 	}
 
-	zhApp := menuLabels(buildApplicationMenuFor(locales.In("zh-Hans"), nil, &a.App, noop))
+	zhApp := menuLabels(deskbridge.BuildApplicationMenuFor(locales.In("zh-Hans"), nil, &a.App, &a.desktop.bridge, noop))
 	for _, want := range []string{"文件", "编辑", "视图", "窗口"} {
 		if !slices.Contains(zhApp, want) {
 			t.Fatalf("中文应用菜单缺少 %q，实际：%v", want, zhApp)
 		}
 	}
 
-	enApp := menuLabels(buildApplicationMenuFor(locales.In("en"), nil, &a.App, noop))
+	enApp := menuLabels(deskbridge.BuildApplicationMenuFor(locales.In("en"), nil, &a.App, &a.desktop.bridge, noop))
 	for _, want := range []string{"File", "Edit", "View", "Window"} {
 		if !slices.Contains(enApp, want) {
 			t.Fatalf("英文应用菜单缺少 %q，实际：%v", want, enApp)
@@ -117,15 +122,15 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	h := newHarness(t)
 	chosen := ""
 	var switched []string
-	h.app.ChosenLocale = func() string { return chosen }
-	h.app.SetLocale = func(tag string) {
+	h.app.Host.ChosenLocale = func() string { return chosen }
+	h.app.Host.SetLocale = func(tag string) {
 		chosen = tag
 		switched = append(switched, tag)
 		h.tester.SetLocale(tag)
 	}
 
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secGeneral
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecGeneral
 	h.settle()
 
 	// 默认中文渲染，并显示语言母语选项。
@@ -150,7 +155,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	}
 
 	// 切到外观页确认所有静态切片重构项也实时为英文。
-	h.app.SettingsSection = secAppearance
+	h.app.Settings.SettingsSection = state.SecAppearance
 	h.settle()
 	for _, want := range []string{"Light theme", "Code appearance", "Typography & code", "Plume Default", "Reset"} {
 		if !h.tester.HasText(want) {
@@ -159,7 +164,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	}
 
 	// 切回常规页点击 System，回到默认中文。
-	h.app.SettingsSection = secGeneral
+	h.app.Settings.SettingsSection = state.SecGeneral
 	h.settle()
 	if err := h.tester.Click("System"); err != nil {
 		t.Fatal(err)
@@ -188,7 +193,7 @@ func TestMainUIEnglishRender(t *testing.T) {
 	}
 
 	// 2. 新对话无项目时 Cmd+K 仅列可用面板（终端），不列项目文件/Git；打开项目会话后展示完整英文面板项与分组。
-	h.app.CmdKOpen = true
+	h.app.Overlays.CmdKOpen = true
 	h.settle()
 	for _, want := range []string{"Actions", "Open terminal", "Add project…"} {
 		if !h.tester.HasText(want) {
@@ -198,36 +203,36 @@ func TestMainUIEnglishRender(t *testing.T) {
 	if h.tester.HasText("Open project files") || h.tester.HasText("Open Git panel") {
 		t.Fatalf("无项目新对话命令面板不应显示项目文件/Git，当前文本：%q", h.tester.Texts())
 	}
-	h.app.CmdKOpen = false
+	h.app.Overlays.CmdKOpen = false
 
 	projDir := t.TempDir()
 	proj := project.Project{ID: "p-en", Name: "Demo", Path: projDir}
 	h.app.Projects = append(h.app.Projects, proj)
 	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: "s-en", Title: "Demo session", ProjectID: proj.ID, CWD: projDir})
 	h.app.CurrentID = "s-en"
-	h.app.Panes.EnsureInit()
-	h.app.Panes.Primary.SessionID = "s-en"
+	h.app.Composer.Panes.EnsureInit()
+	h.app.Composer.Panes.Primary.SessionID = "s-en"
 	h.settle()
 
-	h.app.CmdKOpen = true
+	h.app.Overlays.CmdKOpen = true
 	h.settle()
 	for _, want := range []string{"Actions", "Open project files", "Open Git panel", "Add project…"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("英文项目会话命令面板缺少 %q，当前文本：%q", want, h.tester.Texts())
 		}
 	}
-	h.app.CmdKOpen = false
+	h.app.Overlays.CmdKOpen = false
 
 	// 3. 右侧面板（项目文件 / Git）在项目会话下应渲染英文界面与非仓库提示。
-	h.app.togglePanelKindShortcut(nil, panelFiles)
+	panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, nil, state.PanelFiles)
 	h.settle()
-	if cur := h.app.ActivePanelTab(); cur == nil || cur.Kind != panelFiles {
+	if cur := h.app.ActivePanelTab(); cur == nil || cur.Kind != state.PanelFiles {
 		t.Fatalf("项目会话应可打开项目文件面板，实际=%+v", cur)
 	}
-	h.app.togglePanelKindShortcut(nil, panelGit)
+	panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, nil, state.PanelGit)
 	h.applyUntil("wait git panel non-repo status", func() bool {
 		cur := h.app.ActivePanelTab()
-		return cur != nil && cur.Kind == panelGit && cur.Git != nil && !cur.Git.Loading
+		return cur != nil && cur.Kind == state.PanelGit && cur.Git != nil && !cur.Git.Loading
 	})
 	h.settle()
 	if !h.tester.HasText("No Git repository here") || !h.tester.HasText("Set up a repository") {
@@ -236,19 +241,19 @@ func TestMainUIEnglishRender(t *testing.T) {
 
 	// 4. 工具组汇总、相对时间与对话时间格式化。
 	en := locales.In("en")
-	calls := []*toolCallEntry{
+	calls := []*state.ToolCallEntry{
 		{Id: "1", Name: "read", Input: json.RawMessage(`{"path":"a.go"}`), Done: true},
 		{Id: "2", Name: "read", Input: json.RawMessage(`{"path":"b.go"}`), Done: true},
 		{Id: "3", Name: "bash", Input: json.RawMessage(`{"command":"go test"}`), Done: true, IsError: true},
 	}
-	if got := toolGroupHeadlineWithThoughtsFor(en, calls, 1, false); got != "Read 2 files, Ran 1 command (1 failed), Thought 1 time" {
+	if got := chattools.ToolGroupHeadlineWithThoughtsFor(en, calls, 1, false); got != "Read 2 files, Ran 1 command (1 failed), Thought 1 time" {
 		t.Fatalf("英文工具组汇总不符：%q", got)
 	}
 	now := time.Date(2026, 6, 15, 14, 30, 0, 0, time.Local)
 	if got := kit.SessionAgeFor(en, now.Add(-5*time.Minute), now); got != "5m" {
 		t.Fatalf("英文相对时间不符：%q", got)
 	}
-	if got := formatConversationTimeFor(en, now.Add(-24*time.Hour), now); got != "Yesterday 14:30" {
+	if got := chattranscript.FormatConversationTimeFor(en, now.Add(-24*time.Hour), now); got != "Yesterday 14:30" {
 		t.Fatalf("英文对话时间不符：%q", got)
 	}
 }

@@ -18,16 +18,16 @@ import (
 // - 支持方向键 / 回车 / Escape（先清搜索再关闭）、鼠标悬停与键盘共享高亮且滚动不抢焦点、长模型名右边渐隐与悬停跑马灯、悬停窗口↔收藏星交换。
 func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	// 关上时不再构建卡片，退场由卡片自己的过渡播完（只重绘）。
-	if !a.ModelMenuOpen {
+	if !a.Overlays.ModelMenuOpen {
 		return
 	}
 	m := locales.In(c.Locale())
 
 	// 查询文字变化时把高亮和滚动位置重置回第一行（对齐 ModelMenu.tsx:309-312）。
-	if a.ModelMenuQuery != a.ModelMenuPrevQuery {
-		a.ModelMenuPrevQuery = a.ModelMenuQuery
-		a.ModelMenuActive = 0
-		a.ModelMenuScroll.Y = 0
+	if a.Overlays.ModelMenuQuery != a.Overlays.ModelMenuPrevQuery {
+		a.Overlays.ModelMenuPrevQuery = a.Overlays.ModelMenuQuery
+		a.Overlays.ModelMenuActive = 0
+		a.Overlays.ModelMenuScroll.Y = 0
 	}
 
 	cache := a.ensureModelMenuCache()
@@ -39,9 +39,9 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	searchable := total >= modelMenuSearchFrom
 	houses := cache.Houses
 	starred := a.Prefs.StarredModels
-	if a.Bus.EffectiveProjectConfigFor != nil {
+	if a.host.ProjectModelOverrideFor != nil {
 		if cwd := a.SessionCWD(state.AnchorSessionID(a.App)); cwd != "" {
-			if eff := a.Bus.EffectiveProjectConfigFor(cwd).Effective; eff.HasFavoriteModels {
+			if eff := a.host.ProjectModelOverrideFor(cwd); eff.HasFavoriteModels {
 				starred = eff.FavoriteModels
 			}
 		}
@@ -51,7 +51,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	railed := searchable && len(houses) >= 2
 
 	// 选的那一项不在了（最后一颗星取消了、厂商不存在了）就回到全部。
-	view := a.ModelMenuPick
+	view := a.Overlays.ModelMenuPick
 	if view == "" {
 		view = state.RailPickAll
 	}
@@ -73,25 +73,25 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 			view = state.RailPickAll
 		}
 	}
-	a.ModelMenuPick = view
+	a.Overlays.ModelMenuPick = view
 
 	baseGroups := groups
 	if view != state.RailPickAll && view != state.RailPickFavourites {
 		baseGroups = cache.ByHouse[kit.ModelBrand(view)]
 	}
-	shown := a.filterModelGroups(baseGroups, a.ModelMenuQuery)
+	shown := a.filterModelGroups(baseGroups, a.Overlays.ModelMenuQuery)
 
 	var sections []modelMenuSection
 	if view == state.RailPickFavourites {
 		favs := allFavs
-		if a.ModelMenuQuery != "" {
+		if a.Overlays.ModelMenuQuery != "" {
 			favs = a.favouriteIndices(shown, starred)
 		}
 		if len(favs) > 0 {
 			sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: favs, foldable: false})
 		}
 	} else {
-		if a.ModelMenuQuery == "" && view == state.RailPickAll && len(allFavs) > 0 {
+		if a.Overlays.ModelMenuQuery == "" && view == state.RailPickAll && len(allFavs) > 0 {
 			sections = append(sections, modelMenuSection{key: "__favourites__", title: m.ModelMenuFavorites(), models: allFavs, foldable: false})
 		}
 		for _, g := range shown {
@@ -100,13 +100,13 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	}
 
 	opened := func(s modelMenuSection) bool {
-		return !s.foldable || a.ModelMenuQuery != "" || !a.ModelMenuCollapsed[s.key]
+		return !s.foldable || a.Overlays.ModelMenuQuery != "" || !a.Overlays.ModelMenuCollapsed[s.key]
 	}
 
 	layout := buildModelMenuLayout(sections, opened)
 	reachable := layout.reachable
-	at := clampModelMenuActive(a.ModelMenuActive, len(reachable))
-	viewH := modelMenuViewportHeight(c, &a.ModelMenuScroll, searchable)
+	at := clampModelMenuActive(a.Overlays.ModelMenuActive, len(reachable))
+	viewH := modelMenuViewportHeight(c, &a.Overlays.ModelMenuScroll, searchable)
 	if searchable {
 		a.scrollModelMenuActiveIntoView(layout, viewH)
 	}
@@ -117,7 +117,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	}
 	rowRadius := kit.PopoverRowRadius(p)
 
-	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ModelBtnHandle }, a.ModelBtnHandle)
+	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ModelBtnHandle }, a.Overlays.ModelBtnHandle)
 	spec := kit.PopoverSpec{
 		Key:          "model-pop-card",
 		AnchorHandle: anchorBtn,
@@ -127,7 +127,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 		Width:        menuW,
 		Role:         ui.RoleMenu,
 		Label:        m.ModelMenuTitle(),
-		ScrollState:  &a.ModelMenuScroll,
+		ScrollState:  &a.Overlays.ModelMenuScroll,
 		HandleEscape: true,
 		OnClose:      func() { a.closeModelMenu(c) },
 	}
@@ -145,43 +145,43 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	spec.OnCard = func(card ui.Element) {
 		// 追踪卡片坐标系内的指针位移：首帧只建立基准坐标，后续指针真正移动才交回悬停高亮，避免刚打开就被静止鼠标抢走键盘焦点。
 		if px, py, over := card.PointerPosition(); over {
-			if !a.ModelMenuPtrInit {
-				a.ModelMenuLastPtr = ui.Point{X: px, Y: py}
-				a.ModelMenuPtrInit = true
-			} else if px != a.ModelMenuLastPtr.X || py != a.ModelMenuLastPtr.Y {
-				a.ModelMenuLastPtr = ui.Point{X: px, Y: py}
+			if !a.Overlays.ModelMenuPtrInit {
+				a.Overlays.ModelMenuLastPtr = ui.Point{X: px, Y: py}
+				a.Overlays.ModelMenuPtrInit = true
+			} else if px != a.Overlays.ModelMenuLastPtr.X || py != a.Overlays.ModelMenuLastPtr.Y {
+				a.Overlays.ModelMenuLastPtr = ui.Point{X: px, Y: py}
 				pointerMoved = true
 			}
 		}
 		if card.OverlayShortcut(0, ui.KeyEscape) {
-			if a.ModelMenuQuery != "" {
-				a.ModelMenuQuery = ""
-				a.ModelMenuPrevQuery = ""
-				a.ModelMenuActive = 0
-				a.ModelMenuScroll.Y = 0
+			if a.Overlays.ModelMenuQuery != "" {
+				a.Overlays.ModelMenuQuery = ""
+				a.Overlays.ModelMenuPrevQuery = ""
+				a.Overlays.ModelMenuActive = 0
+				a.Overlays.ModelMenuScroll.Y = 0
 			} else {
 				a.closeModelMenu(c)
 			}
 		}
 		if len(reachable) > 0 {
 			if card.OverlayShortcut(0, ui.KeyDown) {
-				a.ModelMenuActive = (at + 1) % len(reachable)
-				a.ModelMenuKeyed = true
+				a.Overlays.ModelMenuActive = (at + 1) % len(reachable)
+				a.Overlays.ModelMenuKeyed = true
 				a.scrollModelMenuActiveIntoView(layout, viewH)
 			}
 			if card.OverlayShortcut(0, ui.KeyUp) {
-				a.ModelMenuActive = (at + len(reachable) - 1) % len(reachable)
-				a.ModelMenuKeyed = true
+				a.Overlays.ModelMenuActive = (at + len(reachable) - 1) % len(reachable)
+				a.Overlays.ModelMenuKeyed = true
 				a.scrollModelMenuActiveIntoView(layout, viewH)
 			}
 			if card.OverlayShortcut(0, ui.KeyEnter) {
-				cur := clampModelMenuActive(a.ModelMenuActive, len(reachable))
+				cur := clampModelMenuActive(a.Overlays.ModelMenuActive, len(reachable))
 				if cur >= 0 && cur < len(reachable) {
 					a.chooseModelForPane(targetPane, reachable[cur])
 					a.closeModelMenu(c)
 				}
 			}
-			if !searchable && a.ModelMenuQuery == "" {
+			if !searchable && a.Overlays.ModelMenuQuery == "" {
 				digitKeys := [...]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}
 				for idx, dk := range digitKeys {
 					if idx < len(reachable) && card.OverlayShortcut(0, dk) {
@@ -199,9 +199,9 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 				Key: "model-menu-add-provider", Icon: icons.Plus, Title: m.ModelSettingsAddProvider(),
 				OnClick: func() {
 					a.closeModelMenu(c)
-					a.SettingsSection = state.SecModels
-					a.SettingsOpen = true
-					a.SettingsModels.OpenAddModal()
+					a.Settings.SettingsSection = state.SecModels
+					a.Settings.SettingsOpen = true
+					a.Settings.SettingsModels.OpenAddModal()
 				},
 			})
 			return
@@ -211,8 +211,8 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 			return
 		}
 
-		active := clampModelMenuActive(a.ModelMenuActive, len(reachable))
-		scrollY := min(max(float32(0), layout.totalH-viewH), max(float32(0), a.ModelMenuScroll.Y))
+		active := clampModelMenuActive(a.Overlays.ModelMenuActive, len(reachable))
+		scrollY := min(max(float32(0), layout.totalH-viewH), max(float32(0), a.Overlays.ModelMenuScroll.Y))
 		startIdx, endIdx := visibleModelMenuRange(layout.items, scrollY, viewH, modelMenuOverscan)
 		if startIdx >= endIdx {
 			if layout.totalH > 0 {
@@ -236,7 +236,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 				topGap = 0
 			}
 			shortcut := 0
-			if !searchable && a.ModelMenuQuery == "" && item.flatIdx < modelMenuShortcuts {
+			if !searchable && a.Overlays.ModelMenuQuery == "" && item.flatIdx < modelMenuShortcuts {
 				shortcut = item.flatIdx + 1
 			}
 			if a.buildModelMenuRow(c, section.key, item.modelIndex, selectedIdx, item.flatIdx, active, topGap, searchable, pointerMoved, clashes, shortcut, rowRadius, p) {
@@ -258,38 +258,38 @@ func (a *view) buildModelMenuSearch(c *ui.Context, p theme.Palette, layout model
 	m := locales.In(c.Locale())
 	reachable := layout.reachable
 	resetList := func() {
-		a.ModelMenuPrevQuery = ""
-		a.ModelMenuActive = 0
-		a.ModelMenuScroll.Y = 0
+		a.Overlays.ModelMenuPrevQuery = ""
+		a.Overlays.ModelMenuActive = 0
+		a.Overlays.ModelMenuScroll.Y = 0
 	}
 	kit.BuildPopoverSearchBarEx(c, p, kit.PopoverSearchBarSpec{
 		BarKey:      "model-menu-search-bar",
 		InputKey:    "model-menu-search-input",
 		ClearKey:    "model-search-clear",
-		Query:       &a.ModelMenuQuery,
-		Handle:      &a.ModelSearchHandle,
+		Query:       &a.Overlays.ModelMenuQuery,
+		Handle:      &a.Overlays.ModelSearchHandle,
 		Placeholder: m.ModelMenuSearchPlaceholder(),
 		ClearLabel:  m.ModelMenuClearSearch(),
 		FontSize:    14,
-		AutoFocus:   a.ModelMenuOpen,
+		AutoFocus:   a.Overlays.ModelMenuOpen,
 		OnClear:     resetList,
 		OnKey: func(k ui.TextKey) bool {
 			if k.Mods != 0 {
 				return false
 			}
-			cur := clampModelMenuActive(a.ModelMenuActive, len(reachable))
+			cur := clampModelMenuActive(a.Overlays.ModelMenuActive, len(reachable))
 			switch k.Key {
 			case ui.KeyDown:
 				if len(reachable) > 0 {
-					a.ModelMenuActive = (cur + 1) % len(reachable)
-					a.ModelMenuKeyed = true
+					a.Overlays.ModelMenuActive = (cur + 1) % len(reachable)
+					a.Overlays.ModelMenuKeyed = true
 					a.scrollModelMenuActiveIntoView(layout, viewH)
 				}
 				return true
 			case ui.KeyUp:
 				if len(reachable) > 0 {
-					a.ModelMenuActive = (cur + len(reachable) - 1) % len(reachable)
-					a.ModelMenuKeyed = true
+					a.Overlays.ModelMenuActive = (cur + len(reachable) - 1) % len(reachable)
+					a.Overlays.ModelMenuKeyed = true
 					a.scrollModelMenuActiveIntoView(layout, viewH)
 				}
 				return true
@@ -302,7 +302,7 @@ func (a *view) buildModelMenuSearch(c *ui.Context, p theme.Palette, layout model
 			case ui.KeyEscape:
 				if k.Text() != "" {
 					k.SetText("")
-					a.ModelMenuQuery = ""
+					a.Overlays.ModelMenuQuery = ""
 					resetList()
 					return true
 				}
@@ -322,13 +322,13 @@ func (a *view) buildModelRail(c *ui.Context, houses []kit.ModelBrand, hasStarred
 				a.buildModelRailButton(c, "rail-all", m.ModelMenuAll(), view == state.RailPickAll, p, func(fg ui.Color) {
 					ui.Icon(c, icons.Grid2x2).Size(15, 15).TextColor(fg)
 				}, func() {
-					a.ModelMenuPick = state.RailPickAll
+					a.Overlays.ModelMenuPick = state.RailPickAll
 				})
 				if hasStarred {
 					a.buildModelRailButton(c, "rail-fav", m.ModelMenuFavorites(), view == state.RailPickFavourites, p, func(fg ui.Color) {
 						ui.Icon(c, icons.Star).Size(15, 15).TextColor(fg)
 					}, func() {
-						a.ModelMenuPick = state.RailPickFavourites
+						a.Overlays.ModelMenuPick = state.RailPickFavourites
 					})
 				}
 				// 分隔线：my-1 h-px w-5 shrink-0 bg-line-float
@@ -339,7 +339,7 @@ func (a *view) buildModelRail(c *ui.Context, houses []kit.ModelBrand, hasStarred
 					a.buildModelRailButton(c, "rail-"+string(h), kit.BrandDisplayName(m, h), view == state.ModelRailPick(h), p, func(_ ui.Color) {
 						kit.BuildModelBrandIcon(c, h, 16, p)
 					}, func() {
-						a.ModelMenuPick = state.ModelRailPick(h)
+						a.Overlays.ModelMenuPick = state.ModelRailPick(h)
 					})
 				}
 			})
@@ -366,8 +366,8 @@ func (a *view) buildModelRailButton(c *ui.Context, key, label string, active boo
 	})
 	if btn.Clicked() {
 		onPress()
-		a.ModelMenuActive = 0
-		a.ModelMenuScroll.Y = 0
-		a.ModelSearchHandle.Focus(c)
+		a.Overlays.ModelMenuActive = 0
+		a.Overlays.ModelMenuScroll.Y = 0
+		a.Overlays.ModelSearchHandle.Focus(c)
 	}
 }

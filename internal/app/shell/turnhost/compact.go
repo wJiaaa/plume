@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -86,6 +87,7 @@ func latestReplySeqAndFinishedAt(msgs []*state.ChatMessage) (int, time.Time) {
 // ExecuteCompactForSession 按目标 sessionID 解析会话视图、模型与专属草稿附件上下文并启动手动压缩。
 func ExecuteCompactForSession(
 	a *state.App,
+	h *Host,
 	sessionID string,
 	note string,
 	createModel func(state.ComposerModel) agent.Model,
@@ -99,7 +101,7 @@ func ExecuteCompactForSession(
 	var turnModel agent.Model
 	windowTokens := 128_000
 	if view != nil && view.Id != "" {
-		if mdl, ok := chatmodelmenu.ModelForSession(a, view.Id); ok {
+		if mdl, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, view.Id); ok {
 			if createModel != nil {
 				turnModel = createModel(mdl)
 			}
@@ -112,14 +114,14 @@ func ExecuteCompactForSession(
 	RunManualCompaction(ManualCompactDeps{
 		App:            a,
 		View:           view,
-		Agent:          a.Agent,
+		Agent:          a.RT.Agent,
 		Model:          turnModel,
 		WindowTokens:   windowTokens,
 		Note:           note,
 		HasAttachments: hasAtt,
 		ClearDraft:     clearDraft,
 		PushToast:      pushToast,
-		Update:         a.Update,
+		Update:         a.RT.DispatchFn(),
 	})
 }
 
@@ -162,10 +164,8 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		Note:     strings.TrimSpace(d.Note),
 		Status:   "running",
 	})
-	if d.App != nil && d.App.Bus.NotifyPopoutWindows != nil {
-		d.App.Bus.NotifyPopoutWindows()
-	}
-	parentCtx := d.App.LifeCtx
+	deskwin.NotifyPopoutWindows(d.App)
+	parentCtx := d.App.RT.LifeCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
@@ -177,9 +177,9 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		apply(res.Compacted, res.Run, res.Record.Estimate, err)
 		return true
 	}
-	d.App.TurnWG.Add(1)
+	doneTurn := d.App.RT.TrackTurn()
 	go func() {
-		defer d.App.TurnWG.Done()
+		defer doneTurn()
 		res, err := d.Agent.CompactSession(parentCtx, d.Model, sid, windowTokens, true, false, d.Note, lastReqAt, nil)
 		d.Update(func() { apply(res.Compacted, res.Run, res.Record.Estimate, err) })
 	}()
@@ -209,9 +209,7 @@ func finishManualCompaction(d ManualCompactDeps, sid, runID string, compacted bo
 	} else {
 		emitCompactToast(d, ui.Toast{Title: locales.CompactNothingToCompact()})
 	}
-	if d.App.Bus.NotifyPopoutWindows != nil {
-		d.App.Bus.NotifyPopoutWindows()
-	}
+	deskwin.NotifyPopoutWindows(d.App)
 }
 
 // ShouldScheduleIdleCompaction 判断指定窗口与已用 token 是否达到空闲热缓存预压水位（≥75% 有效输入）。
@@ -248,7 +246,7 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 		return false
 	}
 	sid := d.View.Id
-	parentCtx := d.App.LifeCtx
+	parentCtx := d.App.RT.LifeCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
@@ -272,9 +270,7 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 				cp := *est
 				d.View.ContextEstimate = &cp
 			}
-			if d.App.Bus.NotifyPopoutWindows != nil {
-				d.App.Bus.NotifyPopoutWindows()
-			}
+			deskwin.NotifyPopoutWindows(d.App)
 		}
 		if d.Update == nil {
 			defer release()
@@ -284,9 +280,9 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 			}
 			return
 		}
-		d.App.TurnWG.Add(1)
+		doneTurn := d.App.RT.TrackTurn()
 		go func() {
-			defer d.App.TurnWG.Done()
+			defer doneTurn()
 			defer release()
 			res, err := d.Agent.CompactSession(jobCtx, d.Model, sid, windowTokens, false, true, "", lastReqAt, nil)
 			if err != nil || !res.Compacted || jobCtx.Err() != nil {

@@ -43,9 +43,7 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 
 	a := &state.App{
 		Prefs: state.Preferences{PanelWidth: 500},
-		AgentRuntime: state.AgentRuntimeState{
-			Plugins: reg,
-		},
+		RT:    &state.Runtime{Plugins: reg},
 	}
 
 	avail1500 := float32(1500) - kit.RailWidth - kit.CardInset - 248
@@ -76,13 +74,15 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 
 func TestClosePanelReturnsFocusToActiveSplitPaneOrLegacyInput(t *testing.T) {
 	a := &state.App{
-		PanelOpen:        true,
-		ActivePanelTabID: 1,
-		PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+		Panels: state.PanelHostState{
+			PanelOpen:        true,
+			ActivePanelTabID: 1,
+			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+		},
 	}
-	a.Bus.SyncCurrentSessionPanelPersistence = func() {}
+	h := &Host{SyncCurrentSessionPanelPersistence: func() {}}
 	a.EnsurePanes()
-	sec, ok := a.Panes.OpenSecondary("s2")
+	sec, ok := a.Composer.Panes.OpenSecondary("s2")
 	if !ok {
 		t.Fatal("预期成功打开副分屏")
 	}
@@ -94,11 +94,11 @@ func TestClosePanelReturnsFocusToActiveSplitPaneOrLegacyInput(t *testing.T) {
 
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
-			ui.TextInputBase(c.Key("legacy-in"), &legacyText).Bind(&a.InputHandle)
-			if a.Panes.IsSplit() {
+			ui.TextInputBase(c.Key("legacy-in"), &legacyText).Bind(&a.Composer.InputHandle)
+			if a.Composer.Panes.IsSplit() {
 				ui.TextInputBase(c.Key("sec-in"), &secText).Bind(&sec.Composer.InputHandle)
 			}
-			ui.Box(c.Key("panel-box")).Bind(&a.PanelHandle).Children(func() {
+			ui.Box(c.Key("panel-box")).Bind(&a.Panels.PanelHandle).Children(func() {
 				ui.TextInputBase(c.Key("panel-in"), &panelText).Bind(&panelInputHandle)
 			})
 			if focusPanel {
@@ -107,13 +107,13 @@ func TestClosePanelReturnsFocusToActiveSplitPaneOrLegacyInput(t *testing.T) {
 			}
 			if closeNow {
 				closeNow = false
-				(&view{App: a}).closePanel(c)
+				(&view{App: a, host: h}).closePanel(c)
 			}
 			if forceCloseLast {
 				forceCloseLast = false
-				ForceClosePanelTab(a, c, 2)
+				ForceClosePanelTab(a, h, c, 2)
 			}
-			legacyFocused = a.InputHandle.Focused(c)
+			legacyFocused = a.Composer.InputHandle.Focused(c)
 			secFocused = sec.Composer.InputHandle.Focused(c)
 		})
 	}, 640, 480)
@@ -131,10 +131,10 @@ func TestClosePanelReturnsFocusToActiveSplitPaneOrLegacyInput(t *testing.T) {
 	}
 
 	// 2. 收起为单屏后，关闭最后一个面板标签应回焦单屏全局 a.InputHandle。
-	a.Panes.ClosePane(sec.ID)
-	a.PanelOpen = true
-	a.PanelTabs = []*state.PanelTab{{Id: 2, Kind: state.PanelStart}}
-	a.ActivePanelTabID = 2
+	a.Composer.Panes.ClosePane(sec.ID)
+	a.Panels.PanelOpen = true
+	a.Panels.PanelTabs = []*state.PanelTab{{Id: 2, Kind: state.PanelStart}}
+	a.Panels.ActivePanelTabID = 2
 	focusPanel = true
 	tester.Frame()
 	tester.Frame()

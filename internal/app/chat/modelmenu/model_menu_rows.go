@@ -43,10 +43,10 @@ func (a *view) buildModelSectionHead(c *ui.Context, section modelMenuSection, fo
 		ui.Text(c, count).FontSize(12).TextColor(color).FontFeatures("tnum").Shrink(0)
 	})
 	if head.Clicked() {
-		if a.ModelMenuCollapsed == nil {
-			a.ModelMenuCollapsed = map[string]bool{}
+		if a.Overlays.ModelMenuCollapsed == nil {
+			a.Overlays.ModelMenuCollapsed = map[string]bool{}
 		}
-		a.ModelMenuCollapsed[section.key] = !folded
+		a.Overlays.ModelMenuCollapsed[section.key] = !folded
 	}
 }
 
@@ -78,17 +78,17 @@ func (a *view) buildModelMenuRow(
 	}
 	hovered := row.Hovered()
 	if pointerMoved && hovered {
-		if a.ModelMenuActive != flatIdx {
-			a.ModelMenuActive = flatIdx
+		if a.Overlays.ModelMenuActive != flatIdx {
+			a.Overlays.ModelMenuActive = flatIdx
 			c.Invalidate()
 		}
-		a.ModelMenuKeyed = false
+		a.Overlays.ModelMenuKeyed = false
 		activeIdx = flatIdx
 	}
-	isActive := (searchable || a.ModelMenuKeyed) && flatIdx == activeIdx
+	isActive := (searchable || a.Overlays.ModelMenuKeyed) && flatIdx == activeIdx
 
 	background := ui.Transparent
-	if searchable || a.ModelMenuKeyed {
+	if searchable || a.Overlays.ModelMenuKeyed {
 		switch {
 		case selected && isActive:
 			background = p.Accent.Alpha(0.20)
@@ -135,7 +135,7 @@ func (a *view) buildModelMenuRow(
 			anim.PlumeScrollText(c, key+"-name", displayLabel, 14, 400, p.Ink, hovered, reduced)
 		})
 
-		if !searchable && a.ModelMenuQuery == "" {
+		if !searchable && a.Overlays.ModelMenuQuery == "" {
 			digit := ""
 			if shortcut > 0 {
 				digit = fmt.Sprintf("%d", shortcut)

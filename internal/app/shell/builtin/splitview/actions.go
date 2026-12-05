@@ -50,11 +50,11 @@ func (p *Plugin) OpenSplit(c *ui.Context, sessionID string) bool {
 		p.switchFocusedSession(res.NextCurrentID, res.State.FocusedSide, true, closedPane)
 		return true
 	case splitdomain.ActionOpen:
-		if a.Bus.ShowSession != nil {
-			a.Bus.ShowSession(sessionID)
+		if p.shellHost.ShowSession != nil {
+			p.shellHost.ShowSession(sessionID)
 		}
-		if a.Bus.SetSessionActivity != nil {
-			a.Bus.SetSessionActivity(sessionID, state.ActivityNone)
+		if p.shellHost.SetSessionActivity != nil {
+			p.shellHost.SetSessionActivity(sessionID, state.ActivityNone)
 		}
 		if res.NextCurrentID != a.CurrentID {
 			p.switchFocusedSession(res.NextCurrentID, res.State.FocusedSide, false, "")
@@ -140,7 +140,7 @@ func (p *Plugin) CloseScreen(_ *ui.Context, sessionID string) bool {
 	a.ChatSplit.Share = p.ctrl.Share()
 	p.restoreDraftsAfterTransition(snap)
 	// 对齐 Electron closeScreen：关闭非焦点屏回到单屏后自动把光标交回输入框。
-	a.ComposerDraftState.PendingFocus = true
+	a.Composer.ComposerDraftState.PendingFocus = true
 	return true
 }
 
@@ -168,25 +168,29 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 		p.syncPanesFromController()
 	}
 
-	if a.Bus.ShowSession != nil {
-		a.Bus.ShowSession(nextSessionID)
+	if p.shellHost.ShowSession != nil {
+		p.shellHost.ShowSession(nextSessionID)
 	}
 	p.restoreDraftsAfterTransition(snap)
 	if collapse {
-		a.ComposerDraftState.PendingFocus = true
+		a.Composer.ComposerDraftState.PendingFocus = true
 	}
-	deskwin.RestoreSessionPanelState(a, nextSessionID)
-	if nextSessionID != "" && a.Bus.SetSessionActivity != nil {
-		a.Bus.SetSessionActivity(nextSessionID, state.ActivityNone)
+	if p.shellHost.RestoreSessionPanelState != nil {
+		p.shellHost.RestoreSessionPanelState(nextSessionID)
+	} else {
+		deskwin.RestoreSessionPanelState(a, nil, nextSessionID)
 	}
-	if a.Bus.SyncSessionModelAndEffortOnSwitch != nil {
-		a.Bus.SyncSessionModelAndEffortOnSwitch()
+	if nextSessionID != "" && p.shellHost.SetSessionActivity != nil {
+		p.shellHost.SetSessionActivity(nextSessionID, state.ActivityNone)
 	}
-	if a.Bus.OnWorkspaceChanged != nil {
-		a.Bus.OnWorkspaceChanged()
+	if p.shellHost.SyncSessionModelAndEffortOnSwitch != nil {
+		p.shellHost.SyncSessionModelAndEffortOnSwitch()
 	}
-	if a.Bus.SyncOpenPanelsWorkspace != nil {
-		a.Bus.SyncOpenPanelsWorkspace(false)
+	if p.shellHost.OnWorkspaceChanged != nil {
+		p.shellHost.OnWorkspaceChanged()
+	}
+	if p.shellHost.SyncOpenPanelsWorkspace != nil {
+		p.shellHost.SyncOpenPanelsWorkspace(false)
 	}
 
 	activePaneID := pane.PrimaryID
@@ -254,20 +258,20 @@ func (p *Plugin) captureDraftSnapshot() splitDraftSnapshot {
 		return splitDraftSnapshot{}
 	}
 	snap := splitDraftSnapshot{
-		wasSplit:      a.Panes.IsSplit(),
+		wasSplit:      a.Composer.Panes.IsSplit(),
 		prevCurrentID: a.CurrentID,
 	}
 	if !snap.wasSplit {
-		saveDraftState(a, a.CurrentID, &a.ComposerDraftState)
+		saveDraftState(a, a.CurrentID, &a.Composer.ComposerDraftState)
 		return snap
 	}
-	if a.Panes.Primary != nil {
-		snap.prevPrimaryID = a.Panes.Primary.SessionID
-		saveDraftState(a, a.Panes.Primary.SessionID, &a.Panes.Primary.Composer.ComposerDraftState)
+	if a.Composer.Panes.Primary != nil {
+		snap.prevPrimaryID = a.Composer.Panes.Primary.SessionID
+		saveDraftState(a, a.Composer.Panes.Primary.SessionID, &a.Composer.Panes.Primary.Composer.ComposerDraftState)
 	}
-	if a.Panes.Secondary != nil {
-		snap.prevSecondaryID = a.Panes.Secondary.SessionID
-		saveDraftState(a, a.Panes.Secondary.SessionID, &a.Panes.Secondary.Composer.ComposerDraftState)
+	if a.Composer.Panes.Secondary != nil {
+		snap.prevSecondaryID = a.Composer.Panes.Secondary.SessionID
+		saveDraftState(a, a.Composer.Panes.Secondary.SessionID, &a.Composer.Panes.Secondary.Composer.ComposerDraftState)
 	}
 	return snap
 }
@@ -278,21 +282,21 @@ func (p *Plugin) restoreDraftsAfterTransition(snap splitDraftSnapshot) {
 	if a == nil {
 		return
 	}
-	if !a.Panes.IsSplit() {
+	if !a.Composer.Panes.IsSplit() {
 		if snap.wasSplit || a.CurrentID != snap.prevCurrentID {
-			if a.Bus.RestoreDraft != nil {
-				a.Bus.RestoreDraft(a.CurrentID)
+			if p.shellHost.RestoreDraft != nil {
+				p.shellHost.RestoreDraft(a.CurrentID)
 			} else {
-				loadDraftState(a, a.CurrentID, &a.ComposerDraftState, &a.InputHistoryCursor)
+				loadDraftState(a, a.CurrentID, &a.Composer.ComposerDraftState, &a.Composer.InputHistoryCursor)
 			}
 		}
 		return
 	}
-	if a.Panes.Primary != nil && (!snap.wasSplit || a.Panes.Primary.SessionID != snap.prevPrimaryID) {
-		loadDraftState(a, a.Panes.Primary.SessionID, &a.Panes.Primary.Composer.ComposerDraftState, &a.Panes.Primary.Composer.InputHistoryCursor)
+	if a.Composer.Panes.Primary != nil && (!snap.wasSplit || a.Composer.Panes.Primary.SessionID != snap.prevPrimaryID) {
+		loadDraftState(a, a.Composer.Panes.Primary.SessionID, &a.Composer.Panes.Primary.Composer.ComposerDraftState, &a.Composer.Panes.Primary.Composer.InputHistoryCursor)
 	}
-	if a.Panes.Secondary != nil && (!snap.wasSplit || a.Panes.Secondary.SessionID != snap.prevSecondaryID) {
-		loadDraftState(a, a.Panes.Secondary.SessionID, &a.Panes.Secondary.Composer.ComposerDraftState, &a.Panes.Secondary.Composer.InputHistoryCursor)
+	if a.Composer.Panes.Secondary != nil && (!snap.wasSplit || a.Composer.Panes.Secondary.SessionID != snap.prevSecondaryID) {
+		loadDraftState(a, a.Composer.Panes.Secondary.SessionID, &a.Composer.Panes.Secondary.Composer.ComposerDraftState, &a.Composer.Panes.Secondary.Composer.InputHistoryCursor)
 	}
 }
 
@@ -305,7 +309,7 @@ func saveDraftState(a *state.App, sid string, src *pane.ComposerDraftState) {
 	}
 	if src.Input == "" && len(src.Attachments) == 0 && len(src.Quotes) == 0 {
 		delete(a.Drafts, sid)
-		if entry := a.SessionUIStore[sid]; entry != nil {
+		if entry := a.Composer.SessionUIStore[sid]; entry != nil {
 			entry.Draft = state.SessionDraft{}
 		}
 		return
@@ -330,8 +334,8 @@ func loadDraftState(a *state.App, sid string, dst *pane.ComposerDraftState, hist
 	dst.QuotePreviewID = ""
 	dst.AttachmentChips.Reset()
 	d, ok := a.Drafts[sid]
-	if !ok && a.SessionUIStore != nil {
-		if entry := a.SessionUIStore[sid]; entry != nil &&
+	if !ok && a.Composer.SessionUIStore != nil {
+		if entry := a.Composer.SessionUIStore[sid]; entry != nil &&
 			(entry.Draft.Text != "" || len(entry.Draft.Attachments) > 0 || len(entry.Draft.Quotes) > 0) {
 			d = entry.Draft
 			ok = true

@@ -59,7 +59,7 @@ func (p *Plugin) isSplitVisibleNow() bool {
 	if !p.ctrl.Active() || p.app == nil {
 		return false
 	}
-	winW := p.app.LastWinW
+	winW := p.app.Overlays.LastWinW
 	if winW <= 0 {
 		winW = splitdomain.CompactMaxWidth
 	}
@@ -327,8 +327,8 @@ func (p *Plugin) resolveSessionTitle(sessionID string, m locales.Messages) strin
 		return m.TrayNewSessionFallback()
 	}
 	if p.app != nil {
-		if p.app.Bus.SessionTitleByID != nil {
-			if t := p.app.Bus.SessionTitleByID(sessionID); t != "" {
+		if p.shellHost.SessionTitleByID != nil {
+			if t := p.shellHost.SessionTitleByID(sessionID); t != "" {
 				return t
 			}
 		}

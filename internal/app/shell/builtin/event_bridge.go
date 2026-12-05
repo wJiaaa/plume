@@ -100,8 +100,9 @@ func forwardEventToExternalRuntime(rt *pluginruntime.Runtime, ev stateplugins.Se
 	rt.EmitHook(context.Background(), string(ev.Kind), payload)
 }
 
-// attachStateSync 监听内置插件热启停状态变更：实时同步 agent.Registry，并在启动完成后持久化至 a.Prefs。
-func attachStateSync(a *state.App, reg *stateplugins.Registry, persistReady *atomic.Bool, syncer *runtimeSync) {
+// attachStateSync 监听内置插件热启停状态变更：实时同步 agent.Registry，并在启动完成后于 UI 主线程同步持久化至 a.Prefs。
+// 契约：Registry.SetEnabled / SetPluginEnabled 会同步触发插件 Activate/Deactivate 改写 UI 状态，故仅限 UI 主线程调用。
+func attachStateSync(a *state.App, reg *stateplugins.Registry, persistReady *atomic.Bool) {
 	if reg == nil {
 		return
 	}
@@ -109,15 +110,11 @@ func attachStateSync(a *state.App, reg *stateplugins.Registry, persistReady *ato
 		if a == nil {
 			return
 		}
-		if a.Agent != nil && a.Agent.Registry() != nil {
-			a.Agent.Registry().SetPluginEnabled(pluginID, enabled)
+		if a.RT != nil && a.RT.Agent != nil && a.RT.Agent.Registry() != nil {
+			a.RT.Agent.Registry().SetPluginEnabled(pluginID, enabled)
 		}
 		if persistReady == nil || !persistReady.Load() {
 			return
-		}
-		if syncer != nil {
-			syncer.prefsMu.Lock()
-			defer syncer.prefsMu.Unlock()
 		}
 		a.Prefs.SetPluginEnabled(pluginID, enabled)
 		a.SavePreferences()
@@ -126,10 +123,10 @@ func attachStateSync(a *state.App, reg *stateplugins.Registry, persistReady *ato
 
 // PublishEvent 在插件注册表已就绪时安全广播只读会话生命周期事件（a 或 Plugins 为 nil 时为空操作）。
 func PublishEvent(a *state.App, ev stateplugins.SessionEvent) {
-	if a == nil || a.AgentRuntime.Plugins == nil {
+	if a == nil || a.RT.Plugins == nil {
 		return
 	}
-	a.AgentRuntime.Plugins.PublishEvent(ev)
+	a.RT.Plugins.PublishEvent(ev)
 }
 
 func buildSessionMetaEvent(a *state.App, kind stateplugins.SessionEventKind, sessionID string) stateplugins.SessionEvent {
@@ -150,7 +147,7 @@ func buildSessionMetaEvent(a *state.App, kind stateplugins.SessionEventKind, ses
 
 // PublishSessionSwitch 在主窗切换当前会话时依次发出旧会话关闭与新会话打开事件。
 func PublishSessionSwitch(a *state.App, prevID, nextID string) {
-	if a == nil || a.AgentRuntime.Plugins == nil || prevID == nextID {
+	if a == nil || a.RT.Plugins == nil || prevID == nextID {
 		return
 	}
 	if prevID != "" {
@@ -163,51 +160,51 @@ func PublishSessionSwitch(a *state.App, prevID, nextID string) {
 
 // PublishSessionOpened 广播指定非空会话已被打开或创建的事件。
 func PublishSessionOpened(a *state.App, sessionID string) {
-	if a == nil || a.AgentRuntime.Plugins == nil || sessionID == "" {
+	if a == nil || a.RT.Plugins == nil || sessionID == "" {
 		return
 	}
-	a.AgentRuntime.Plugins.PublishEvent(buildSessionMetaEvent(a, stateplugins.EventSessionOpened, sessionID))
+	a.RT.Plugins.PublishEvent(buildSessionMetaEvent(a, stateplugins.EventSessionOpened, sessionID))
 }
 
 // PublishSessionClosed 广播指定非空会话已关闭或视图被释放的事件。
 func PublishSessionClosed(a *state.App, sessionID string) {
-	if a == nil || a.AgentRuntime.Plugins == nil || sessionID == "" {
+	if a == nil || a.RT.Plugins == nil || sessionID == "" {
 		return
 	}
-	a.AgentRuntime.Plugins.PublishEvent(buildSessionMetaEvent(a, stateplugins.EventSessionClosed, sessionID))
+	a.RT.Plugins.PublishEvent(buildSessionMetaEvent(a, stateplugins.EventSessionClosed, sessionID))
 }
 
 // PublishSessionArchiveOrDelete 广播会话删除或归档事件。
 func PublishSessionArchiveOrDelete(a *state.App, sessionID string, deleted, wasArchived bool) {
-	if a == nil || a.AgentRuntime.Plugins == nil || sessionID == "" {
+	if a == nil || a.RT.Plugins == nil || sessionID == "" {
 		return
 	}
 	if deleted {
 		ev := buildSessionMetaEvent(a, stateplugins.EventSessionDeleted, sessionID)
 		ev.Deleted = true
-		a.AgentRuntime.Plugins.PublishEvent(ev)
+		a.RT.Plugins.PublishEvent(ev)
 		return
 	}
 	if !wasArchived {
 		ev := buildSessionMetaEvent(a, stateplugins.EventSessionArchived, sessionID)
 		ev.Archived = true
-		a.AgentRuntime.Plugins.PublishEvent(ev)
+		a.RT.Plugins.PublishEvent(ev)
 	}
 }
 
 // PublishSessionUnarchived 广播已归档会话被恢复的事件。
 func PublishSessionUnarchived(a *state.App, sessionID string) {
-	if a == nil || a.AgentRuntime.Plugins == nil || sessionID == "" {
+	if a == nil || a.RT.Plugins == nil || sessionID == "" {
 		return
 	}
 	ev := buildSessionMetaEvent(a, stateplugins.EventSessionArchived, sessionID)
 	ev.Archived = false
-	a.AgentRuntime.Plugins.PublishEvent(ev)
+	a.RT.Plugins.PublishEvent(ev)
 }
 
-// PublishTurnStarted 广播会话新一轮推理开始的事件。
-func PublishTurnStarted(a *state.App, sessionID, parentID, cwd string) {
-	if a == nil || a.AgentRuntime.Plugins == nil || sessionID == "" {
+// PublishTurnStarted 在后台安全广播会话新一轮推理开始事件（仅依赖并发安全的 *state.Runtime）。
+func PublishTurnStarted(rt *state.Runtime, sessionID, parentID, cwd string) {
+	if rt == nil || rt.Plugins == nil || sessionID == "" {
 		return
 	}
 	ev := stateplugins.SessionEvent{
@@ -216,15 +213,15 @@ func PublishTurnStarted(a *state.App, sessionID, parentID, cwd string) {
 		ParentID:  parentID,
 		CWD:       cwd,
 	}
-	a.AgentRuntime.Plugins.PublishEvent(ev)
+	rt.Plugins.PublishEvent(ev)
 }
 
 // PublishTurnFinished 广播会话单轮推理收尾的事件，并触发外部只读 Hook 转发。
 func PublishTurnFinished(a *state.App, sessionID, outcome string) {
-	if a == nil || a.AgentRuntime.Plugins == nil || sessionID == "" {
+	if a == nil || a.RT.Plugins == nil || sessionID == "" {
 		return
 	}
 	ev := buildSessionMetaEvent(a, stateplugins.EventTurnFinished, sessionID)
 	ev.Outcome = outcome
-	a.AgentRuntime.Plugins.PublishEvent(ev)
+	a.RT.Plugins.PublishEvent(ev)
 }

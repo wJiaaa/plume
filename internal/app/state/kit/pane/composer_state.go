@@ -3,7 +3,6 @@
 package pane
 
 import (
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -76,10 +75,6 @@ type SharedComposerCaches struct {
 	FileExistCWD           string
 	FileRefCache           WorkspaceFileRefCache
 	ExtFileExistCache      map[string]WorkspacePathKind
-	MediaGCMu              sync.Mutex
-	MediaGCRunning         bool
-	MediaGCPending         bool
-	MediaGCKeep            map[string]bool
 	SessionModelPersistGen map[string]int
 }
 

@@ -14,24 +14,24 @@ import (
 )
 
 func (a *view) requestPurgeSessionsOlderThan(days int) {
-	if a.Store == nil || a.StoragePurgeBusy || days <= 0 {
+	if (a.RT == nil || a.RT.Store == nil) || a.Settings.StoragePurgeBusy || days <= 0 {
 		return
 	}
-	a.StoragePurgeConfirm = &state.StoragePurgeConfirmState{Days: days}
+	a.Overlays.StoragePurgeConfirm = &state.StoragePurgeConfirmState{Days: days}
 }
 
 func (a *view) requestPurgeSessionsInDateRange() {
-	if a.Store == nil || a.StorageRangeBusy {
+	if (a.RT == nil || a.RT.Store == nil) || a.Settings.StorageRangeBusy {
 		return
 	}
-	if _, _, ok := form.ParseDateRange(a.StorageDateStart, a.StorageDateEnd); !ok {
-		a.StorageDateErr = locales.SettingsStorageDateInvalid()
+	if _, _, ok := form.ParseDateRange(a.Settings.StorageDateStart, a.Settings.StorageDateEnd); !ok {
+		a.Settings.StorageDateErr = locales.SettingsStorageDateInvalid()
 		return
 	}
-	a.StorageDateErr = ""
-	a.StoragePurgeConfirm = &state.StoragePurgeConfirmState{
-		Start: a.StorageDateStart,
-		End:   a.StorageDateEnd,
+	a.Settings.StorageDateErr = ""
+	a.Overlays.StoragePurgeConfirm = &state.StoragePurgeConfirmState{
+		Start: a.Settings.StorageDateStart,
+		End:   a.Settings.StorageDateEnd,
 	}
 }
 
@@ -39,17 +39,17 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 	if len(ids) == 0 {
 		return
 	}
-	if a.Store == nil {
+	if a.RT == nil || a.RT.Store == nil {
 		a.cleanupDeletedSessions(ids)
-		clear(a.ArchivedSelected)
-		a.ArchivedSelectMode = false
+		clear(a.Settings.ArchivedSelected)
+		a.Settings.ArchivedSelectMode = false
 		return
 	}
-	store, update := a.Store, a.Update
+	store, update := a.RT.Store, a.RT.DispatchFn()
 	copied := append([]string(nil), ids...)
 	a.cleanupDeletedSessions(copied)
-	clear(a.ArchivedSelected)
-	a.ArchivedSelectMode = false
+	clear(a.Settings.ArchivedSelected)
+	a.Settings.ArchivedSelectMode = false
 	go func() {
 		var firstErr error
 		var deleted []string
@@ -65,13 +65,13 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 		if update != nil {
 			update(func() {
 				if len(deleted) > 0 {
-					a.Bus.ForgetSessionScratchAsync(deleted...)
+					a.host.ForgetSessionScratchAsync(deleted...)
 				}
 				if firstErr != nil {
 					a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(firstErr.Error()), Type: "error"})
-					a.Bus.ReloadSessions()
+					a.host.ReloadSessions()
 				}
-				a.Bus.GarbageCollectMediaAsync()
+				a.host.GarbageCollectMediaAsync()
 				a.refreshStorageInfo()
 			})
 		}
@@ -80,7 +80,7 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 
 func (a *view) buildStorageAndArchiveConfirmDialogs(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
-	if pc := a.StoragePurgeConfirm; pc != nil {
+	if pc := a.Overlays.StoragePurgeConfirm; pc != nil {
 		detail := m.SettingsStoragePurgeRangeConfirmDetail(pc.Start, pc.End)
 		if pc.Days > 0 {
 			detail = m.SettingsStoragePurgeDaysConfirmDetail(pc.Days)
@@ -96,10 +96,10 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(c *ui.Context, p theme.Palet
 			ConfirmKey:   "storage-purge-ok",
 			ConfirmLabel: m.SettingsStoragePurgeConfirmAction(),
 			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel:     func() { a.StoragePurgeConfirm = nil },
+			OnCancel:     func() { a.Overlays.StoragePurgeConfirm = nil },
 			OnConfirm: func() {
-				req := a.StoragePurgeConfirm
-				a.StoragePurgeConfirm = nil
+				req := a.Overlays.StoragePurgeConfirm
+				a.Overlays.StoragePurgeConfirm = nil
 				if req == nil {
 					return
 				}
@@ -111,8 +111,8 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(c *ui.Context, p theme.Palet
 			},
 		})
 	}
-	if len(a.ArchivedBatchDeleteIDs) > 0 {
-		ids := a.ArchivedBatchDeleteIDs
+	if len(a.Overlays.ArchivedBatchDeleteIDs) > 0 {
+		ids := a.Overlays.ArchivedBatchDeleteIDs
 		kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
 			BackdropKey:  "arch-bdel-backdrop",
 			DialogKey:    "arch-bdel-confirm",
@@ -124,10 +124,10 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(c *ui.Context, p theme.Palet
 			ConfirmKey:   "arch-bdel-ok",
 			ConfirmLabel: m.CommonDelete(),
 			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel:     func() { a.ArchivedBatchDeleteIDs = nil },
+			OnCancel:     func() { a.Overlays.ArchivedBatchDeleteIDs = nil },
 			OnConfirm: func() {
-				pending := a.ArchivedBatchDeleteIDs
-				a.ArchivedBatchDeleteIDs = nil
+				pending := a.Overlays.ArchivedBatchDeleteIDs
+				a.Overlays.ArchivedBatchDeleteIDs = nil
 				a.confirmBatchDeleteArchivedSessions(pending)
 			},
 		})

@@ -269,7 +269,7 @@ func (a *view) buildGitChangeSection(c *ui.Context, tabID int, st *state.GitPane
 				IconSize:   12,
 				Radius:     p.RBtn,
 				ShrinkZero: true,
-				OnClick:    func() { a.Bus.OpenFilePreview(c, full) },
+				OnClick:    func() { a.host.OpenFilePreview(c, full) },
 			})
 		}
 		if staged {

@@ -64,7 +64,7 @@ func (a *view) ensurePDFWebView(st *state.PreviewPanelState) {
 	}
 	factory := st.NewWebView
 	if factory == nil {
-		factory = a.NewWebView
+		factory = a.Host.NewWebView
 	}
 	if factory == nil {
 		st.PdfWebViewFailed = true
@@ -91,7 +91,7 @@ func (a *view) maybeStartPDFFallbackBitmap(st *state.PreviewPanelState) {
 		return
 	}
 	st.PdfFallbackTried = true
-	gen, filePath, update := st.LoadGen, st.Path, a.Update
+	gen, filePath, update := st.LoadGen, st.Path, a.RT.DispatchFn()
 	parentCtx := st.LoadCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -107,7 +107,7 @@ func (a *view) maybeStartPDFFallbackBitmap(st *state.PreviewPanelState) {
 			}
 			st.Bitmap = bmp
 			st.ImgW, st.ImgH = bmp.Size()
-			a.Bus.NotifyPopoutWindows()
+			a.host.NotifyPopoutWindows()
 		})
 	}()
 }

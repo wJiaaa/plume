@@ -64,13 +64,13 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 	globalSort := a.Prefs.ResolvedProjectSortMode()
 	sig := sidebarGroupsSignature(a.Sessions, a.Projects, globalSort)
 	sig = kit.FnvMixString(sig, a.CurrentID)
-	paneVis := a.Panes.VisibleSessionIDs()
+	paneVis := a.Composer.Panes.VisibleSessionIDs()
 	sig = kit.FnvMixUint64(sig, uint64(len(paneVis)))
 	for _, id := range paneVis {
 		sig = kit.FnvMixString(sig, "pane:"+id)
 	}
-	if a.AgentRuntime.Plugins != nil {
-		stageVis := a.AgentRuntime.Plugins.VisibleStageSessionIDs()
+	if a.RT != nil && a.RT.Plugins != nil {
+		stageVis := a.RT.Plugins.VisibleStageSessionIDs()
 		sig = kit.FnvMixUint64(sig, uint64(len(stageVis)))
 		for _, id := range stageVis {
 			sig = kit.FnvMixString(sig, "stage:"+id)

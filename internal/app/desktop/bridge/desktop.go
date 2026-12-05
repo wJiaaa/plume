@@ -42,6 +42,7 @@ func ParseDeepLinkSessionID(raw string) (string, bool) {
 type DesktopBridge struct {
 	window           *mygo.Window
 	App              *state.App
+	host             *Host
 	tray             *mygo.Tray
 	quitting         bool
 	hideAfterFS      bool
@@ -56,48 +57,49 @@ type DesktopBridge struct {
 
 // currentChosenLocale 返回用户手动选定的界面语言标签，跟随系统时返回 ""。
 func (a *view) currentChosenLocale() string {
-	if a.ChosenLocale == nil {
+	if a.Host.ChosenLocale == nil {
 		return ""
 	}
-	return a.ChosenLocale()
+	return a.Host.ChosenLocale()
 }
 
 // changeLocale 切换界面语言；传 "" 表示跟随系统语言。
 func (a *view) changeLocale(tag string) {
-	if a.SetLocale == nil {
+	if a.Host.SetLocale == nil {
 		return
 	}
-	a.SetLocale(tag)
+	a.Host.SetLocale(tag)
 }
 
-func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginruntime.Runtime) *DesktopBridge {
-	b := &DesktopBridge{window: window, App: a, stopUpdate: make(chan struct{})}
-	v := &view{App: a}
+func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pluginruntime.Runtime) *DesktopBridge {
+	host := h.orEmpty()
+	b := &DesktopBridge{window: window, App: a, host: host, stopUpdate: make(chan struct{})}
+	v := &view{App: a, host: host}
 
 	showMain := func() {
 		window.Show()
 		window.Focus()
 	}
 
-	a.MainWindowBounds = func() mygo.Rectangle { return window.Bounds() }
-	a.FocusMainWindow = showMain
-	a.MinimizeMainWindow = window.Minimize
-	a.ToggleMaximizeMainWindow = window.ToggleMaximize
-	a.CloseMainWindow = window.Close
-	a.NewWebView = window.NewWebView
+	a.Host.MainWindowBounds = func() mygo.Rectangle { return window.Bounds() }
+	a.Host.FocusMainWindow = showMain
+	a.Host.MinimizeMainWindow = window.Minimize
+	a.Host.ToggleMaximizeMainWindow = window.ToggleMaximize
+	a.Host.CloseMainWindow = window.Close
+	a.Host.NewWebView = window.NewWebView
 	kit.PrewarmDesktopAppProbes(func() {
 		select {
 		case <-b.stopUpdate:
 			return
 		default:
 		}
-		window.Update(func() { a.Bus.NotifyPopoutWindows() })
+		window.Update(func() { host.NotifyPopoutWindows() })
 	})
-	a.OpenAtLogin = mygo.App.OpenAtLogin
-	a.IsWindowFocused = window.IsFocused
-	a.SetOpenAtLogin = mygo.App.SetOpenAtLogin
-	a.ChosenLocale = mygo.App.ChosenLocale
-	a.SetLocale = mygo.App.SetLocale
+	a.Host.OpenAtLogin = mygo.App.OpenAtLogin
+	a.Host.IsWindowFocused = window.IsFocused
+	a.Host.SetOpenAtLogin = mygo.App.SetOpenAtLogin
+	a.Host.ChosenLocale = mygo.App.ChosenLocale
+	a.Host.SetLocale = mygo.App.SetLocale
 
 	openDeepLink := func(raw string) {
 		if sid, ok := ParseDeepLinkSessionID(raw); ok {
@@ -109,10 +111,10 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 					showMain()
 					return
 				}
-				a.SettingsOpen = false
-				a.CmdKOpen = false
+				a.Settings.SettingsOpen = false
+				a.Overlays.CmdKOpen = false
 				a.CloseTransientPopovers()
-				a.Bus.OpenSession(sid)
+				host.OpenSession(sid)
 				showMain()
 			})
 		}
@@ -129,12 +131,12 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 	})
 	// 1b. 主窗口重新获焦时失效外部命令缓存，并在命令设置页打开时触发一次磁盘刷新。
 	b.offFocus = window.OnFocus(func() {
-		window.Update(func() { a.Bus.OnMainWindowFocused() })
+		window.Update(func() { host.OnMainWindowFocused() })
 	})
 
 	// 2. 系统通知钩子：遵循用户通知开关，且所有 Plume 窗口均不在前台时发送桌面通知，点击拉起窗口并跳转会话。
-	a.NotifyDesktop = func(sessionID, title, body string) {
-		if !a.Prefs.NotificationsEnabled() || window.IsFocused() || a.Bus.HasFocusedPopoutWindow() || !mygo.NotificationsSupported() {
+	a.Host.NotifyDesktop = func(sessionID, title, body string) {
+		if !a.Prefs.NotificationsEnabled() || window.IsFocused() || callBool(host.HasFocusedPopoutWindow) || !mygo.NotificationsSupported() {
 			return
 		}
 		n := mygo.NewNotification(mygo.NotificationOptions{
@@ -149,10 +151,10 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 					showMain()
 					return
 				}
-				a.SettingsOpen = false
-				a.CmdKOpen = false
+				a.Settings.SettingsOpen = false
+				a.Overlays.CmdKOpen = false
 				a.CloseTransientPopovers()
-				a.Bus.OpenSession(sessionID)
+				host.OpenSession(sessionID)
 				showMain()
 			})
 		})
@@ -160,7 +162,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 	}
 
 	// 3. 防休眠钩子：有会话在跑时持有 KeepAwake，全部结束后释放。
-	a.SetKeepAwake = func(active bool) {
+	a.Host.SetKeepAwake = func(active bool) {
 		b.awakeMu.Lock()
 		defer b.awakeMu.Unlock()
 		if active {
@@ -177,7 +179,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 
 	// 4. 原生菜单栏：Windows 不挂应用菜单以防按 Alt 误弹原生菜单栏，由窗口根视图统一接管快捷键。
 	if runtime.GOOS != "windows" {
-		mygo.App.SetMenu(buildApplicationMenu(window, a, showMain))
+		mygo.App.SetMenu(buildApplicationMenu(window, a, host, showMain))
 	} else {
 		window.SetAutoHideMenuBar(true)
 	}
@@ -219,12 +221,12 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 	b.offLocaleChanged = mygo.App.OnLocaleChanged(func(locale string) {
 		m := locales.In(locale)
 		if runtime.GOOS != "windows" {
-			mygo.App.SetMenu(BuildApplicationMenuFor(m, window, a, showMain))
+			mygo.App.SetMenu(BuildApplicationMenuFor(m, window, a, host, showMain))
 		}
 		if b.tray != nil {
 			b.tray.SetMenu(b.BuildTrayMenuFor(m, showMain))
 		}
-		a.Bus.NotifyPopoutWindows()
+		host.NotifyPopoutWindows()
 	})
 
 	// 7. 深链与二次启动唤醒。
@@ -240,7 +242,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 	})
 
 	window.OnClosed(func() {
-		a.Bus.SaveCurrentSessionPanelState()
+		host.SaveCurrentSessionPanelState()
 		if b.offLocaleChanged != nil {
 			b.offLocaleChanged()
 		}
@@ -248,14 +250,14 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, pluginRT *pluginrunti
 			b.offFocus()
 		}
 		b.stopOnce.Do(func() { close(b.stopUpdate) })
-		a.SetKeepAwake(false)
-		a.Bus.CloseAllSessionTerminals()
+		a.Host.SetKeepAwake(false)
+		host.CloseAllSessionTerminals()
 		if pluginRT != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			_ = pluginRT.Close(ctx)
 		}
 	})
-	go a.Bus.StartAutoUpdateLoop(b.stopUpdate)
+	go host.StartAutoUpdateLoop(b.stopUpdate)
 	return b
 }

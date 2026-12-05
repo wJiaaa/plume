@@ -26,23 +26,23 @@ func (a *view) repathPreviewTabs(oldPath, newPath string) {
 		cur := filepath.Clean(tab.Preview.Path)
 		if cur == cleanOld {
 			tab.Preview.Path = cleanNew
-			tab.Preview.RelPath = a.Bus.PreviewRelPath(cleanNew)
+			tab.Preview.RelPath = a.host.PreviewRelPath(cleanNew)
 		} else if rel, err := filepath.Rel(cleanOld, cur); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			next := filepath.Join(cleanNew, rel)
 			tab.Preview.Path = next
-			tab.Preview.RelPath = a.Bus.PreviewRelPath(next)
+			tab.Preview.RelPath = a.host.PreviewRelPath(next)
 		}
 	}
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		updateTab(tab)
 	}
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil {
 			updateTab(pw.Tab)
 		}
 	}
-	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-		a.Bus.SyncCurrentSessionPanelPersistence()
+	if a.host.SyncCurrentSessionPanelPersistence != nil {
+		a.host.SyncCurrentSessionPanelPersistence()
 	}
 }
 
@@ -61,17 +61,17 @@ func (a *view) closePreviewTabsUnder(c *ui.Context, removed []string) {
 		return false
 	}
 	var toClose []int
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		if tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil && isRemoved(tab.Preview.Path) {
 			toClose = append(toClose, tab.Id)
 		}
 	}
 	for _, id := range toClose {
-		a.Bus.ForceClosePanelTab(c, id)
+		a.host.ForceClosePanelTab(c, id)
 	}
-	for _, pw := range append([]*state.PanelPopoutWindow(nil), a.PanelWindows...) {
+	for _, pw := range append([]*state.PanelPopoutWindow(nil), a.Panels.PanelWindows...) {
 		if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil && isRemoved(pw.Tab.Preview.Path) {
-			a.Bus.ClosePanelWindow(pw, true)
+			a.host.ClosePanelWindow(pw, true)
 		}
 	}
 }
@@ -91,7 +91,7 @@ func (a *view) findReusableTerminalTab() *state.PanelTab {
 	if cur := a.ActivePanelTab(); isLive(cur) {
 		return cur
 	}
-	for _, t := range a.PanelTabs {
+	for _, t := range a.Panels.PanelTabs {
 		if isLive(t) {
 			return t
 		}
@@ -170,15 +170,15 @@ func (a *view) openDirInTerminalTab(c *ui.Context, dir string) {
 	}
 	cleanDir := filepath.Clean(dir)
 	a.ClosePanelAddMenu()
-	a.PanelOpen = true
+	a.Panels.PanelOpen = true
 	if existing := a.findReusableTerminalTab(); existing != nil {
 		a.DropActiveStartTab()
-		a.ActivePanelTabID = existing.Id
+		a.Panels.ActivePanelTabID = existing.Id
 		existing.Dir = cleanDir
 		cdCmd := formatShellCDCommand(cleanDir, detectFilesTerminalShellKind(existing))
 		sendTerminalCD(existing, cdCmd)
-		if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-			a.Bus.SyncCurrentSessionPanelPersistence()
+		if a.host.SyncCurrentSessionPanelPersistence != nil {
+			a.host.SyncCurrentSessionPanelPersistence()
 		}
 		if c != nil {
 			existing.Handle.Focus(c)
@@ -186,20 +186,20 @@ func (a *view) openDirInTerminalTab(c *ui.Context, dir string) {
 		}
 		return
 	}
-	a.NextPanelTabID++
-	a.NextTerminalNum++
+	a.Panels.NextPanelTabID++
+	a.Panels.NextTerminalNum++
 	tab := &state.PanelTab{
-		Id:     a.NextPanelTabID,
+		Id:     a.Panels.NextPanelTabID,
 		Kind:   state.PanelTerminal,
-		Number: a.NextTerminalNum,
+		Number: a.Panels.NextTerminalNum,
 		Dir:    cleanDir,
 	}
 	a.InsertPanelTab(tab)
-	if a.Bus.StartTerminal != nil {
-		a.Bus.StartTerminal(tab)
+	if a.host.StartTerminal != nil {
+		a.host.StartTerminal(tab)
 	}
-	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
-		a.Bus.SyncCurrentSessionPanelPersistence()
+	if a.host.SyncCurrentSessionPanelPersistence != nil {
+		a.host.SyncCurrentSessionPanelPersistence()
 	}
 	if c != nil {
 		if tab.Term != nil {
@@ -211,7 +211,7 @@ func (a *view) openDirInTerminalTab(c *ui.Context, dir string) {
 
 func (a *view) buildFilesConfirmDialogs(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
-	if dc := a.FileDeleteConfirm; dc != nil && len(dc.Paths) > 0 {
+	if dc := a.Overlays.FileDeleteConfirm; dc != nil && len(dc.Paths) > 0 {
 		kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
 			BackdropKey:  "files-delete-backdrop",
 			DialogKey:    "files-delete-confirm",
@@ -223,11 +223,11 @@ func (a *view) buildFilesConfirmDialogs(c *ui.Context, p theme.Palette) {
 			ConfirmKey:   "files-delete-confirm-ok",
 			ConfirmLabel: m.FilesDeletePermanentLabel(),
 			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel:     func() { a.FileDeleteConfirm = nil },
+			OnCancel:     func() { a.Overlays.FileDeleteConfirm = nil },
 			OnConfirm:    func() { a.confirmPermanentDeleteFiles(c) },
 		})
 	}
-	if fc := a.FileConflictConfirm; fc != nil {
+	if fc := a.Overlays.FileConflictConfirm; fc != nil {
 		kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
 			BackdropKey:  "files-conflict-backdrop",
 			DialogKey:    "files-conflict-confirm",
@@ -239,10 +239,10 @@ func (a *view) buildFilesConfirmDialogs(c *ui.Context, p theme.Palette) {
 			ConfirmKey:   "files-conflict-confirm-ok",
 			ConfirmLabel: m.FilesConflictReplace(),
 			ConfirmTone:  kit.DialogTonePrimary,
-			OnCancel:     func() { a.FileConflictConfirm = nil },
+			OnCancel:     func() { a.Overlays.FileConflictConfirm = nil },
 			OnConfirm: func() {
-				cur := a.FileConflictConfirm
-				a.FileConflictConfirm = nil
+				cur := a.Overlays.FileConflictConfirm
+				a.Overlays.FileConflictConfirm = nil
 				a.moveOrCopyFilePaths(c, cur.St, cur.Srcs, cur.DstDir, cur.Cut, true)
 			},
 		})

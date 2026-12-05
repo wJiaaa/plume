@@ -239,7 +239,7 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 						ui.Icon(c, icons.Play).Size(12, 12).TextColor(codeInk.Alpha(0.70))
 					})
 					if runBtn.Clicked() {
-						a.Bus.RunCommandInTerminal(c, b.Code())
+						a.host.RunCommandInTerminal(c, b.Code())
 					}
 				}
 

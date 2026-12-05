@@ -331,7 +331,7 @@ func (a *view) buildFileTreeNodeRow(c *ui.Context, st *state.FilesPanelState, ro
 					a.loadFileTreeDir(st, n, nil)
 				}
 			} else {
-				a.Bus.OpenFilePreview(c, n.Path)
+				a.host.OpenFilePreview(c, n.Path)
 			}
 		}
 	}

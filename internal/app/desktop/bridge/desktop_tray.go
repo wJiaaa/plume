@@ -68,7 +68,7 @@ func (b *DesktopBridge) setupTray(showMain func()) {
 	}
 	b.tray = tray
 	// 按 MyGo Tray.OnClick 契约，托盘已挂 Menu 时不注册 OnClick（避免 Linux 降级为双击超时或 macOS 无效注册）。
-	b.App.RefreshTray = func() {
+	b.App.Host.RefreshTray = func() {
 		if b.tray != nil {
 			b.tray.SetMenu(b.buildTrayMenu(showMain))
 		}
@@ -80,7 +80,8 @@ func (b *DesktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
 }
 
 func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *mygo.Menu {
-	v := &view{App: b.App}
+	host := b.host.orEmpty()
+	v := &view{App: b.App, host: host}
 	recent := RecentSessionsForTray(b.App.Sessions, 8)
 	var recentItems []*mygo.MenuItem
 	if len(recent) == 0 {
@@ -106,10 +107,10 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 						if v.hasBlockingNavModal(true, true) {
 							return
 						}
-						b.App.SettingsOpen = false
-						b.App.CmdKOpen = false
+						b.App.Settings.SettingsOpen = false
+						b.App.Overlays.CmdKOpen = false
 						b.App.CloseTransientPopovers()
-						b.App.Bus.OpenSession(sid)
+						host.OpenSession(sid)
 					})
 				},
 			})
@@ -133,10 +134,10 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					if v.hasBlockingNavModal(true, true) {
 						return
 					}
-					b.App.SettingsOpen = false
-					b.App.CmdKOpen = false
+					b.App.Settings.SettingsOpen = false
+					b.App.Overlays.CmdKOpen = false
 					b.App.CloseTransientPopovers()
-					b.App.Bus.OpenSession("")
+					host.OpenSession("")
 				})
 			},
 		},
@@ -151,18 +152,18 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() {
-					if b.App.CmdKOpen {
-						b.App.CmdKOpen = false
+					if b.App.Overlays.CmdKOpen {
+						b.App.Overlays.CmdKOpen = false
 						return
 					}
 					if v.hasBlockingNavModal(true, false) {
 						return
 					}
-					b.App.SettingsOpen = false
+					b.App.Settings.SettingsOpen = false
 					b.App.CloseTransientPopovers()
-					b.App.CmdKOpen = true
-					b.App.CmdKQuery = ""
-					b.App.CmdKActive = 0
+					b.App.Overlays.CmdKOpen = true
+					b.App.Overlays.CmdKQuery = ""
+					b.App.Overlays.CmdKActive = 0
 				})
 			},
 		},
@@ -175,9 +176,9 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					if v.hasBlockingNavModal(true, true) {
 						return
 					}
-					b.App.CmdKOpen = false
+					b.App.Overlays.CmdKOpen = false
 					b.App.CloseTransientPopovers()
-					b.App.SettingsOpen = true
+					b.App.Settings.SettingsOpen = true
 				})
 			},
 		},
@@ -189,7 +190,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					if v.hasBlockingNavModal(true, true) {
 						return
 					}
-					b.App.Bus.OpenAboutAndCheckUpdates()
+					host.OpenAboutAndCheckUpdates()
 				})
 			},
 		},
@@ -197,10 +198,10 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 		{
 			Label:   m.TrayLaunchAtLogin(),
 			Type:    mygo.MenuItemCheckbox,
-			Checked: b.App.Bus.IsOpenAtLogin != nil && b.App.Bus.IsOpenAtLogin(),
+			Checked: callBool(host.IsOpenAtLogin),
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 				next := item.Checked
-				b.window.Update(func() { b.App.Bus.ToggleOpenAtLogin(next) })
+				b.window.Update(func() { host.ToggleOpenAtLogin(next) })
 			},
 		},
 		mygo.Separator(),

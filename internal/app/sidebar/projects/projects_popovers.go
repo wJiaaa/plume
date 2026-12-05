@@ -21,7 +21,7 @@ import (
 
 // buildProjectPickerPopover 画输入框上方点击项目签弹出的项目选择列表（对齐旧 Plume ProjectPicker）。
 func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
-	if !a.ProjectPickerOpen {
+	if !a.Workspace.ProjectPickerOpen {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -32,7 +32,7 @@ func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
 		curID = curProj.ID
 	}
 
-	needle := strings.ToLower(strings.TrimSpace(a.ProjectPickerQuery))
+	needle := strings.ToLower(strings.TrimSpace(a.Workspace.ProjectPickerQuery))
 	var listed []project.Project
 	for _, entry := range a.Projects {
 		if needle == "" {
@@ -57,7 +57,7 @@ func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
 	rowRadius := kit.PopoverRowRadius(p)
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "project-picker-popover",
-		AnchorHandle: state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ProjectPickerHandle }, a.ProjectPickerHandle),
+		AnchorHandle: state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ProjectPickerHandle }, a.Workspace.ProjectPickerHandle),
 		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignStart,
@@ -65,21 +65,21 @@ func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
 		MaxHeight:    kit.PopoverMaxHeight,
 		Role:         ui.RoleMenu,
 		Label:        m.ProjectPickerLabel(),
-		ScrollState:  &a.ProjectPickerScroll,
+		ScrollState:  &a.Workspace.ProjectPickerScroll,
 		HandleEscape: true,
 		OnClose:      func() { a.closeProjectPicker(c) },
 		OnCard: func(card ui.Element) {
 			if card.OverlayShortcut(0, ui.KeyEscape) {
-				if a.ProjectPickerQuery != "" {
-					a.ProjectPickerQuery = ""
-					a.ProjectPickerScroll.Y = 0
+				if a.Workspace.ProjectPickerQuery != "" {
+					a.Workspace.ProjectPickerQuery = ""
+					a.Workspace.ProjectPickerScroll.Y = 0
 				} else {
 					a.closeProjectPicker(c)
 				}
 			}
 		},
 		Header: func() {
-			kit.BuildPopoverSearchBar(c, "ppick-search", &a.ProjectPickerQuery, &a.ProjectSearchHandle, m.ProjectPickerSearchPlaceholder(), p, func() {
+			kit.BuildPopoverSearchBar(c, "ppick-search", &a.Workspace.ProjectPickerQuery, &a.Workspace.ProjectSearchHandle, m.ProjectPickerSearchPlaceholder(), p, func() {
 				a.closeProjectPicker(c)
 			})
 		},
@@ -130,13 +130,13 @@ func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
 
 // buildBranchMenuPopover 画点击 Git 分支签弹出的分支切换菜单（对齐旧 Plume BranchMenu）。
 func (a *view) buildBranchMenuPopover(c *ui.Context, p theme.Palette) {
-	if !a.BranchMenuOpen {
+	if !a.Workspace.BranchMenuOpen {
 		return
 	}
 	cwd := a.SessionCWD(state.AnchorSessionID(a.App))
 	gitSt := a.gitStatusForCWD(cwd)
 	if cwd == "" || gitSt == nil || !gitSt.IsRepo {
-		a.BranchMenuOpen = false
+		a.Workspace.BranchMenuOpen = false
 		a.ClearAnchorPane()
 		return
 	}
@@ -144,7 +144,7 @@ func (a *view) buildBranchMenuPopover(c *ui.Context, p theme.Palette) {
 	currentBranch := gitSt.Branch
 
 	list, hasList := a.branchesForCWD(cwd)
-	needle := strings.ToLower(strings.TrimSpace(a.BranchMenuQuery))
+	needle := strings.ToLower(strings.TrimSpace(a.Workspace.BranchMenuQuery))
 	match := func(name string) bool {
 		return needle == "" || strings.Contains(strings.ToLower(name), needle)
 	}
@@ -164,7 +164,7 @@ func (a *view) buildBranchMenuPopover(c *ui.Context, p theme.Palette) {
 
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "branch-menu-popover",
-		AnchorHandle: state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.BranchChipHandle }, a.BranchChipHandle),
+		AnchorHandle: state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.BranchChipHandle }, a.Workspace.BranchChipHandle),
 		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignStart,
@@ -172,21 +172,21 @@ func (a *view) buildBranchMenuPopover(c *ui.Context, p theme.Palette) {
 		MaxHeight:    kit.PopoverMaxHeight,
 		Role:         ui.RoleMenu,
 		Label:        m.BranchMenuLabel(),
-		ScrollState:  &a.BranchMenuScroll,
+		ScrollState:  &a.Workspace.BranchMenuScroll,
 		HandleEscape: true,
 		OnClose:      func() { a.closeBranchMenu(c) },
 		OnCard: func(card ui.Element) {
 			if card.OverlayShortcut(0, ui.KeyEscape) {
-				if a.BranchMenuQuery != "" {
-					a.BranchMenuQuery = ""
-					a.BranchMenuScroll.Y = 0
+				if a.Workspace.BranchMenuQuery != "" {
+					a.Workspace.BranchMenuQuery = ""
+					a.Workspace.BranchMenuScroll.Y = 0
 				} else {
 					a.closeBranchMenu(c)
 				}
 			}
 		},
 		Header: func() {
-			kit.BuildPopoverSearchBar(c, "branch-search", &a.BranchMenuQuery, &a.BranchSearchHandle, m.BranchMenuSearchPlaceholder(), p, func() {
+			kit.BuildPopoverSearchBar(c, "branch-search", &a.Workspace.BranchMenuQuery, &a.Workspace.BranchSearchHandle, m.BranchMenuSearchPlaceholder(), p, func() {
 				a.closeBranchMenu(c)
 			})
 		},
@@ -203,7 +203,7 @@ func (a *view) buildBranchMenuPopover(c *ui.Context, p theme.Palette) {
 					}
 					return
 				}
-				rawQuery := strings.TrimSpace(a.BranchMenuQuery)
+				rawQuery := strings.TrimSpace(a.Workspace.BranchMenuQuery)
 				exactMatch := false
 				if rawQuery != "" {
 					for _, name := range list.Local {
@@ -303,13 +303,13 @@ func (a *view) buildBranchMenuPopover(c *ui.Context, p theme.Palette) {
 
 // buildProjectMenu 画侧栏项目行的操作菜单。
 func (a *view) buildProjectMenu(c *ui.Context, p theme.Palette) {
-	menu := a.ProjectMenu
+	menu := a.Workspace.ProjectMenu
 	if menu == nil {
 		return
 	}
 	proj, _ := a.FindProject(menu.ProjectID)
 	if proj == nil {
-		a.ProjectMenu = nil
+		a.Workspace.ProjectMenu = nil
 		return
 	}
 	m := locales.In(c.Locale())
@@ -322,43 +322,43 @@ func (a *view) buildProjectMenu(c *ui.Context, p theme.Palette) {
 		Width:     kit.PopoverWidthCompact,
 		Role:      ui.RoleMenu,
 		Label:     m.SidebarProjectActions(),
-		OnClose:   func() { a.ProjectMenu = nil },
+		OnClose:   func() { a.Workspace.ProjectMenu = nil },
 	}
 	if menu.FromPoint {
 		spec.FromPoint = true
 		spec.Point = menu.Point
 		spec.Placement = kit.PopoverBottom
 	} else {
-		spec.AnchorHandle = a.ProjectMenuAnchorHandle
+		spec.AnchorHandle = a.Workspace.ProjectMenuAnchorHandle
 	}
 
 	rowRadius := kit.PopoverRowRadius(p)
 	spec.Body = func(_ ui.Element) {
 		sessions.SessionMenuItem(a.App, c, "pmenu-new", icons.SquarePen, m.ProjectMenuNewSession(), false, rowRadius, p, func() {
-			a.ProjectMenu = nil
+			a.Workspace.ProjectMenu = nil
 			a.newChatInProject(projCopy.ID)
 		})
 		sessions.SessionMenuItem(a.App, c, "pmenu-files", icons.FileCode, m.ProjectMenuOpenFiles(), false, rowRadius, p, func() {
-			a.ProjectMenu = nil
+			a.Workspace.ProjectMenu = nil
 			a.Prefs.SelectedProjectID = projCopy.ID
-			a.Bus.OpenFilesPanelFor(c, projCopy.Path, projCopy.ExtraFolders())
+			a.host.OpenFilesPanelFor(c, projCopy.Path, projCopy.ExtraFolders())
 		})
 		sessions.SessionMenuItem(a.App, c, "pmenu-git", icons.GitBranch, m.ProjectMenuOpenGit(), false, rowRadius, p, func() {
-			a.ProjectMenu = nil
-			a.Bus.OpenGitPanelFor(c, projCopy.Path)
+			a.Workspace.ProjectMenu = nil
+			a.host.OpenGitPanelFor(c, projCopy.Path)
 		})
 		kit.PopoverMenuSeparator(c, p)
 		sessions.SessionMenuItem(a.App, c, "pmenu-add-folder", icons.FolderPlus, m.ProjectMenuAddFolder(), false, rowRadius, p, func() {
-			a.ProjectMenu = nil
+			a.Workspace.ProjectMenu = nil
 			a.addFolderToProjectFromDialog(projCopy.ID)
 		})
 		sessions.SessionMenuItem(a.App, c, "pmenu-folders", icons.Pencil, m.ProjectMenuEdit(), false, rowRadius, p, func() {
-			a.ProjectMenu = nil
-			a.ProjectFoldersModal = projCopy.ID
-			a.ProjectEditName = projCopy.Name
+			a.Workspace.ProjectMenu = nil
+			a.Workspace.ProjectFoldersModal = projCopy.ID
+			a.Workspace.ProjectEditName = projCopy.Name
 		})
 		sessions.SessionMenuItem(a.App, c, "pmenu-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), false, rowRadius, p, func() {
-			a.ProjectMenu = nil
+			a.Workspace.ProjectMenu = nil
 			mygo.Shell.ShowItemInFolder(projCopy.Path)
 		})
 		kit.PopoverMenuSeparator(c, p)
@@ -373,12 +373,12 @@ func (a *view) buildProjectMenu(c *ui.Context, p theme.Palette) {
 			archiveAllLabel = m.ProjectMenuArchiveCount(unarchivedCount)
 		}
 		sessions.SessionMenuItem(a.App, c, "pmenu-archive-all", icons.Archive, archiveAllLabel, false, rowRadius, p, func() {
-			a.ProjectMenu = nil
+			a.Workspace.ProjectMenu = nil
 			a.archiveProjectSessions(projCopy.ID)
 		})
 		sessions.SessionMenuItem(a.App, c, "pmenu-remove", icons.Trash2, m.ProjectMenuRemove(), true, rowRadius, p, func() {
-			a.ProjectMenu = nil
-			a.ProjectRemoveConfirm = &state.ProjectRemoveState{
+			a.Workspace.ProjectMenu = nil
+			a.Workspace.ProjectRemoveConfirm = &state.ProjectRemoveState{
 				ProjectID: projCopy.ID,
 				Name:      projCopy.Name,
 				Path:      projCopy.Path,

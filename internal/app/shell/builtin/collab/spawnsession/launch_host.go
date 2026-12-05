@@ -28,31 +28,28 @@ func (h *hostAdapter) Store() *session.Store {
 	if h.p == nil || h.p.app == nil {
 		return nil
 	}
-	return h.p.app.Store
+	return h.p.app.RT.Store
 }
 
 func (h *hostAdapter) TurnCauses() *delivery.CauseTracker {
 	if h.p == nil || h.p.app == nil {
 		return nil
 	}
-	h.p.app.AgentRuntime.EnsureCollabRuntime()
-	return h.p.app.AgentRuntime.TurnCauses
+	return h.p.app.RT.TurnCauses
 }
 
 func (h *hostAdapter) SpawnedReports() *delivery.SpawnedReportTracker {
 	if h.p == nil || h.p.app == nil {
 		return nil
 	}
-	h.p.app.AgentRuntime.EnsureCollabRuntime()
-	return h.p.app.AgentRuntime.SpawnedReports
+	return h.p.app.RT.SpawnedReports
 }
 
 func (h *hostAdapter) CollabHub() *delivery.CollabHub {
 	if h.p == nil || h.p.app == nil {
 		return nil
 	}
-	h.p.app.AgentRuntime.EnsureCollabRuntime()
-	return h.p.app.AgentRuntime.CollabHub
+	return h.p.app.RT.CollabHub
 }
 
 func (h *hostAdapter) WorktreeRootDir(_ session.Summary) string {
@@ -92,10 +89,10 @@ func (h *hostAdapter) Now() time.Time {
 }
 
 func (h *hostAdapter) RunWorktreeInit(ctx context.Context, sessionID, projectID, projectRoot, worktreePath string) error {
-	if h.p == nil || h.p.app == nil || h.p.app.Bus.RunWorktreeInit == nil {
+	if h.p == nil || h.p.app == nil || h.p.shellHost.RunWorktreeInit == nil {
 		return nil
 	}
-	_, err := h.p.app.Bus.RunWorktreeInit(ctx, corescripts.WorktreeInitRequest{
+	_, err := h.p.shellHost.RunWorktreeInit(ctx, corescripts.WorktreeInitRequest{
 		SessionID:    sessionID,
 		ProjectID:    projectID,
 		ProjectRoot:  projectRoot,
@@ -109,15 +106,15 @@ func (h *hostAdapter) ArchiveSession(ctx context.Context, sessionID string) erro
 	if a == nil {
 		return domain.ErrHostUnavailable
 	}
-	if a.Bus.SetSessionArchived != nil {
+	if h.p.shellHost.SetSessionArchived != nil {
 		// 非阻塞投递到 UI 主线程，避免在 EventTurnFinished（已处于主线程回调内）触发自死锁。
 		h.p.dispatchUI(func() {
-			a.Bus.SetSessionArchived(sessionID, true)
+			h.p.shellHost.SetSessionArchived(sessionID, true)
 		})
 		return nil
 	}
-	if a.Store != nil {
-		updated, err := a.Store.SetArchived(ctx, sessionID, true)
+	if a.RT.Store != nil {
+		updated, err := a.RT.Store.SetArchived(ctx, sessionID, true)
 		if err != nil {
 			return err
 		}
@@ -138,10 +135,13 @@ func (h *hostAdapter) StartSessionTurn(ctx context.Context, sum session.Summary,
 	if a == nil {
 		return domain.ErrHostUnavailable
 	}
-	done := make(chan error, 1)
-	h.p.dispatchUI(func() {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var startErr error
+	if !a.RT.CallUI(ctx, func() {
 		if ctx.Err() != nil {
-			done <- ctx.Err()
+			startErr = ctx.Err()
 			return
 		}
 		if a.Views == nil {
@@ -157,30 +157,29 @@ func (h *hostAdapter) StartSessionTurn(ctx context.Context, sum session.Summary,
 			a.Views[sum.ID] = view
 		}
 		upsertSessionSummary(a, sum)
-		if a.Bus.StartTurn != nil {
-			model, ok := resolveComposerModel(a, sum.ID, modelID)
+		if h.p.shellHost.StartTurn != nil {
+			model, ok := resolveComposerModel(a, h.p.shellHost, sum.ID, modelID)
 			if !ok {
-				done <- fmt.Errorf("no available model for spawned session")
+				startErr = fmt.Errorf("no available model for spawned session")
 				return
 			}
-			a.Bus.StartTurn(view, prompt, nil, false, model)
+			h.p.shellHost.StartTurn(view, prompt, nil, false, model)
 		}
-		done <- nil
-	})
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
+	}) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return domain.ErrHostUnavailable
 	}
+	return startErr
 }
 
 func (p *Plugin) dispatchUI(fn func()) {
 	if fn == nil {
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(fn)
+	if p.app != nil {
+		p.app.RT.PostUI(fn)
 		return
 	}
 	fn()
@@ -199,7 +198,7 @@ func upsertSessionSummary(a *state.App, sum session.Summary) {
 	a.Sessions = append([]session.Summary{sum}, a.Sessions...)
 }
 
-func resolveComposerModel(a *state.App, sessionID, want string) (state.ComposerModel, bool) {
+func resolveComposerModel(a *state.App, h *Host, sessionID, want string) (state.ComposerModel, bool) {
 	if a == nil {
 		return state.ComposerModel{}, false
 	}
@@ -214,8 +213,8 @@ func resolveComposerModel(a *state.App, sessionID, want string) (state.ComposerM
 			}
 		}
 	}
-	if a.Bus.ModelForSession != nil && sessionID != "" {
-		if m, ok := a.Bus.ModelForSession(sessionID); ok {
+	if h != nil && h.ModelForSession != nil && sessionID != "" {
+		if m, ok := h.ModelForSession(sessionID); ok {
 			return m, true
 		}
 	}
@@ -321,7 +320,7 @@ func (p *Plugin) inspectLinkedSession(sum session.Summary, now time.Time) linked
 	if p.app == nil {
 		return st
 	}
-	for _, pa := range p.app.Approvals {
+	for _, pa := range p.app.Overlays.Approvals {
 		if pa != nil && pa.Req.SessionID == sum.ID {
 			st.waiting = true
 			st.waitingTitle = strings.TrimSpace(pa.Req.Title)

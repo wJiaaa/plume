@@ -21,7 +21,7 @@ import (
 )
 
 func (a *view) buildProviderEditor(c *ui.Context, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	reduced := a.ReduceMotion(c)
 
 	winW, _ := c.Size()
@@ -50,14 +50,14 @@ func (a *view) buildProviderEditor(c *ui.Context, prov llm.ProviderConfig, p the
 			}
 			body.Children(func() {
 				a.buildProviderConnectionCard(c, prov, reduced, p, m)
-				setcatalog.BuildProviderModelsSection(a.App, c, prov, p, m)
+				setcatalog.BuildProviderModelsSection(a.App, a.host.catalogHost(), c, prov, p, m)
 			})
 		})
 	})
 }
 
 func (a *view) buildProviderHeading(c *ui.Context, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	ui.Row(c.Key("provider-heading-" + prov.ID)).FillWidth().Wrap().GapX(theme.Space12).GapY(theme.Space8).AlignItems(ui.Center).Children(func() {
 		buildProviderAvatar(c, prov.Name, 36, !prov.Enabled, p)
 
@@ -67,7 +67,7 @@ func (a *view) buildProviderHeading(c *ui.Context, prov llm.ProviderConfig, p th
 					st.Renaming = false
 					next := strings.TrimSpace(st.DraftName)
 					if next != "" && next != prov.Name {
-						setproviders.UpdateProvider(a.App, prov.ID, func(cfg *llm.ProviderConfig) { cfg.Name = next })
+						setproviders.UpdateProvider(a.App, a.host.Providers, prov.ID, func(cfg *llm.ProviderConfig) { cfg.Name = next })
 					} else {
 						st.DraftName = prov.Name
 					}
@@ -108,7 +108,7 @@ func (a *view) buildProviderHeading(c *ui.Context, prov llm.ProviderConfig, p th
 		})
 
 		kit.SettingsSwitch(c, "provider-enable-"+prov.ID, m.ProviderEnable(), prov.Enabled, a.ReduceMotion(c), p, func(on bool) {
-			setproviders.UpdateProvider(a.App, prov.ID, func(cfg *llm.ProviderConfig) { cfg.Enabled = on })
+			setproviders.UpdateProvider(a.App, a.host.Providers, prov.ID, func(cfg *llm.ProviderConfig) { cfg.Enabled = on })
 		})
 
 		ui.Row(c).Shrink(0).Gap(theme.Space2).AlignItems(ui.Center).Children(func() {
@@ -146,12 +146,12 @@ func (a *view) buildProviderHeading(c *ui.Context, prov llm.ProviderConfig, p th
 }
 
 func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfig, reduced bool, p theme.Palette, m locales.Messages) {
-	st := &a.SettingsModels
+	st := &a.Settings.SettingsModels
 	testing := st.TestingProviders[prov.ID]
 	testRes, hasTestRes := st.ProviderTestResults[prov.ID]
 
 	if prov.ReadOnlyConnection {
-		setproviders.BuildReadOnlyProviderConnectionCard(a.App, c, prov, testing, hasTestRes, testRes, p, m)
+		setproviders.BuildReadOnlyProviderConnectionCard(a.App, a.host.Providers, c, prov, testing, hasTestRes, testRes, p, m)
 		return
 	}
 
@@ -177,7 +177,7 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 				next := strings.TrimSpace(st.DraftBaseURL)
 				if next != "" && llm.IsValidHTTPURL(next) {
 					if next != prov.BaseURL {
-						setproviders.UpdateProvider(a.App, prov.ID, func(cfg *llm.ProviderConfig) { cfg.BaseURL = next })
+						setproviders.UpdateProvider(a.App, a.host.Providers, prov.ID, func(cfg *llm.ProviderConfig) { cfg.BaseURL = next })
 					} else {
 						st.SaveError = ""
 					}
@@ -200,7 +200,7 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 				}
 				if anim.PlumeSegmented(c, "provider-api-"+prov.ID, &selected, providerAPIFormatLabels, compactSeg, reduced, p) {
 					nextAPI := providerAPIFormats[selected]
-					setproviders.UpdateProvider(a.App, prov.ID, func(cfg *llm.ProviderConfig) { cfg.API = nextAPI })
+					setproviders.UpdateProvider(a.App, a.host.Providers, prov.ID, func(cfg *llm.ProviderConfig) { cfg.API = nextAPI })
 				}
 			})
 		})
@@ -216,7 +216,7 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 				commitKey := func() {
 					nextKey := strings.TrimSpace(st.DraftAPIKey)
 					if nextKey != "" {
-						setproviders.UpdateProvider(a.App, prov.ID, func(cfg *llm.ProviderConfig) { cfg.APIKey = nextKey })
+						setproviders.UpdateProvider(a.App, a.host.Providers, prov.ID, func(cfg *llm.ProviderConfig) { cfg.APIKey = nextKey })
 						st.DraftAPIKey = ""
 						st.ShowAPIKey = false
 					}
@@ -287,10 +287,10 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 							Size:     theme.HeightForm,
 							IconSize: 14,
 							Tone:     action.IconToneDangerHover,
-							OnClick:  func() { setproviders.ClearProviderAPIKey(a.App, prov.ID) },
+							OnClick:  func() { setproviders.ClearProviderAPIKey(a.App, a.host.Providers, prov.ID) },
 						})
 					}
-					setproviders.BuildProviderTestButton(a.App, c, prov.ID, testing, hasTestRes, testRes, p, m, func() {
+					setproviders.BuildProviderTestButton(a.App, a.host.Providers, c, prov.ID, testing, hasTestRes, testRes, p, m, func() {
 						if strings.TrimSpace(st.DraftAPIKey) != "" {
 							commitKey()
 						}

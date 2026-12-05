@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	deskbridge "plume/internal/app/desktop/bridge"
 	collabsubagents "plume/internal/app/shell/builtin/collab/subagents"
 	"plume/internal/app/state"
 	"plume/internal/core/commands"
@@ -59,20 +60,20 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 	mainSess := seedTestSession(t, h, "主开发会话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "主会话上下文"}}, Timestamp: now - 1000},
 	})
-	h.app.openSession(mainSess.ID)
+	h.app.sessions.OpenSession(mainSess.ID)
 	waitSessionLoaded(t, h, mainSess.ID)
 	h.settle()
 
 	// 打开右侧「侧边聊天」面板（⌥⌘S）。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("side-chat") {
-		t.Fatalf("应打开 side-chat 面板，open=%v tab=%+v", h.app.PanelOpen, h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("side-chat") {
+		t.Fatalf("应打开 side-chat 面板，open=%v tab=%+v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
-	if len(h.app.VisibleChildPanes) != 1 {
-		t.Fatalf("侧边聊天展开后应登记 1 个可见可写子窗格，got=%d", len(h.app.VisibleChildPanes))
+	if len(h.app.Composer.VisibleChildPanes) != 1 {
+		t.Fatalf("侧边聊天展开后应登记 1 个可见可写子窗格，got=%d", len(h.app.Composer.VisibleChildPanes))
 	}
-	sidePane := h.app.VisibleChildPanes[0]
+	sidePane := h.app.Composer.VisibleChildPanes[0]
 	if sidePane.PaneRect.W <= 0 || sidePane.PaneRect.H <= 0 {
 		t.Fatalf("侧边聊天子窗格应有有效 PaneRect，got=%+v", sidePane.PaneRect)
 	}
@@ -84,8 +85,8 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 		t.Fatalf("拖拽文件到侧边聊天 (%.1f, %.1f) 应被子窗格消费", dropX, dropY)
 	}
 	h.settle()
-	if len(h.app.Attachments) != 0 || h.app.Input != "" {
-		t.Fatalf("拖拽到侧边聊天绝不能污染主聊天输入框，mainAtts=%d mainInput=%q", len(h.app.Attachments), h.app.Input)
+	if len(h.app.Composer.Attachments) != 0 || h.app.Composer.Input != "" {
+		t.Fatalf("拖拽到侧边聊天绝不能污染主聊天输入框，mainAtts=%d mainInput=%q", len(h.app.Composer.Attachments), h.app.Composer.Input)
 	}
 	if len(sidePane.Composer.Attachments) != 1 || sidePane.Composer.Attachments[0].Name != "side_note.go" {
 		t.Fatalf("侧边聊天应挂载 side_note.go，got=%+v", sidePane.Composer.Attachments)
@@ -96,20 +97,20 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 
 	// 2. 聚焦侧边聊天输入框并 Cmd+V 粘贴图片：落入 sidePane，不污染主聊天。
 	pngBytes := makeTinyPNG(t)
-	h.app.ReadClipboardFiles = nil
-	h.app.ReadClipboardImage = func() []byte { return pngBytes }
+	h.app.Host.ReadClipboardFiles = nil
+	h.app.Host.ReadClipboardImage = func() []byte { return pngBytes }
 	h.tester.Key(ui.Cmd, ui.KeyV)
 	h.settle()
-	if len(h.app.Attachments) != 0 {
-		t.Fatalf("在侧边聊天按 Cmd+V 粘贴图片不应写入主聊天，mainAtts=%d", len(h.app.Attachments))
+	if len(h.app.Composer.Attachments) != 0 {
+		t.Fatalf("在侧边聊天按 Cmd+V 粘贴图片不应写入主聊天，mainAtts=%d", len(h.app.Composer.Attachments))
 	}
 	if len(sidePane.Composer.Attachments) != 2 || !sidePane.Composer.Attachments[1].IsImage {
 		t.Fatalf("侧边聊天应新增 1 张剪贴板图片附件，got=%+v", sidePane.Composer.Attachments)
 	}
 
 	// 3. 访达文件优先于 TIFF 图标：同时有 ReadClipboardFiles 与 ReadClipboardImage 时按文件挂载，不误贴图标图片。
-	h.app.ReadClipboardFiles = func() ([]string, error) { return []string{clipFilePath}, nil }
-	h.app.ReadClipboardImage = func() []byte { return pngBytes }
+	h.app.Host.ReadClipboardFiles = func() ([]string, error) { return []string{clipFilePath}, nil }
+	h.app.Host.ReadClipboardImage = func() []byte { return pngBytes }
 	h.tester.Key(ui.Cmd, ui.KeyV)
 	h.settle()
 	if len(sidePane.Composer.Attachments) != 3 {
@@ -119,12 +120,12 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 	if gotFinderAtt.IsImage || gotFinderAtt.Name != "finder_copy.txt" {
 		t.Fatalf("访达复制非图片文件应按真实文件挂载而非图标图片，got=%+v", gotFinderAtt)
 	}
-	if len(h.app.Attachments) != 0 {
-		t.Fatalf("访达粘贴文件到侧边聊天不应污染主聊天，mainAtts=%d", len(h.app.Attachments))
+	if len(h.app.Composer.Attachments) != 0 {
+		t.Fatalf("访达粘贴文件到侧边聊天不应污染主聊天，mainAtts=%d", len(h.app.Composer.Attachments))
 	}
 
 	// 4. 点击侧边聊天输入框内的「+」附件按钮：文件对话框选中文件落入 sidePane。
-	h.app.OpenFileDialog = func(_ mygo.OpenDialogOptions) ([]string, error) {
+	h.app.Host.OpenFileDialog = func(_ mygo.OpenDialogOptions) ([]string, error) {
 		return []string{dialogPath}, nil
 	}
 	m := locales.In("zh-Hans")
@@ -139,19 +140,21 @@ func TestSidePanelAttachmentsSideChatDragPasteDialogAndSend(t *testing.T) {
 	if sidePane.Composer.Attachments[3].Name != "picked.md" {
 		t.Fatalf("侧边聊天第 4 份附件应为 picked.md，got=%+v", sidePane.Composer.Attachments[3])
 	}
-	if len(h.app.Attachments) != 0 {
-		t.Fatalf("侧边聊天 + 选文件不应污染主聊天，mainAtts=%d", len(h.app.Attachments))
+	if len(h.app.Composer.Attachments) != 0 {
+		t.Fatalf("侧边聊天 + 选文件不应污染主聊天，mainAtts=%d", len(h.app.Composer.Attachments))
 	}
 
 	// 5. 在侧边聊天按 Enter 发送：附件随消息发入侧边会话，而非主会话。
 	var sentViewID string
 	var sentAttCount int
-	h.app.Bus.SendMessageToViewWithDelivery = func(v *state.SessionView, _ bool, _ string, atts []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+	sendCapture := func(v *state.SessionView, _ bool, _ string, atts []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
 		if v != nil {
 			sentViewID = v.Id
 		}
 		sentAttCount = len(atts)
 	}
+	h.app.chat.composer.SendMessageToViewWithDelivery = sendCapture
+	h.app.builtinHost.SendMessageToViewWithDelivery = sendCapture
 	h.tester.Key(0, ui.KeyEnter)
 	h.settle()
 	if sentViewID != sidePane.SessionID || sentAttCount != 4 {
@@ -195,7 +198,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		},
 	}
 
-	rawPlugin, ok := h.app.AgentRuntime.Plugins.Plugin(subagentsdomain.PluginID)
+	rawPlugin, ok := h.app.RT.Plugins.Plugin(subagentsdomain.PluginID)
 	if !ok {
 		t.Fatalf("未找到内置插件 %q", subagentsdomain.PluginID)
 	}
@@ -219,20 +222,20 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		t.Fatalf("写入活跃子任务失败: %v", err)
 	}
 
-	h.app.openSession(mainSess.ID)
+	h.app.sessions.OpenSession(mainSess.ID)
 	waitSessionLoaded(t, h, mainSess.ID)
 	h.settle()
 
 	// 打开右侧「子 Agent」面板（⌥⌘U）。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyU)
 	h.settle()
-	if !h.app.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("subagents") {
-		t.Fatalf("应打开 subagents 面板，open=%v tab=%+v", h.app.PanelOpen, h.app.ActivePanelTab())
+	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelTabKind("subagents") {
+		t.Fatalf("应打开 subagents 面板，open=%v tab=%+v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
-	if len(h.app.VisibleChildPanes) != 1 {
-		t.Fatalf("活跃子智能体应登记 1 个可见可写子窗格，got=%d", len(h.app.VisibleChildPanes))
+	if len(h.app.Composer.VisibleChildPanes) != 1 {
+		t.Fatalf("活跃子智能体应登记 1 个可见可写子窗格，got=%d", len(h.app.Composer.VisibleChildPanes))
 	}
-	saPane := h.app.VisibleChildPanes[0]
+	saPane := h.app.Composer.VisibleChildPanes[0]
 
 	// 1. 拖拽文件到活跃子智能体：落入 saPane，主聊天零污染。
 	dropX := saPane.PaneRect.X + saPane.PaneRect.W/2
@@ -241,8 +244,8 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		t.Fatalf("拖拽文件到活跃子智能体 (%.1f, %.1f) 应被消费", dropX, dropY)
 	}
 	h.settle()
-	if len(h.app.Attachments) != 0 || h.app.Input != "" {
-		t.Fatalf("拖拽到活跃子智能体不应污染主聊天，mainAtts=%d mainInput=%q", len(h.app.Attachments), h.app.Input)
+	if len(h.app.Composer.Attachments) != 0 || h.app.Composer.Input != "" {
+		t.Fatalf("拖拽到活跃子智能体不应污染主聊天，mainAtts=%d mainInput=%q", len(h.app.Composer.Attachments), h.app.Composer.Input)
 	}
 	if len(saPane.Composer.Attachments) != 1 || saPane.Composer.Attachments[0].Name != "task_spec.txt" {
 		t.Fatalf("活跃子智能体应挂载 task_spec.txt，got=%+v", saPane.Composer.Attachments)
@@ -250,15 +253,15 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 
 	// 2. 在活跃子智能体输入框按 Cmd+V 粘贴图片：落入 saPane，主聊天零污染。
 	pngBytes := makeTinyPNG(t)
-	h.app.ReadClipboardFiles = nil
-	h.app.ReadClipboardImage = func() []byte { return pngBytes }
+	h.app.Host.ReadClipboardFiles = nil
+	h.app.Host.ReadClipboardImage = func() []byte { return pngBytes }
 	h.tester.Key(ui.Cmd, ui.KeyV)
 	h.settle()
 	if len(saPane.Composer.Attachments) != 2 || !saPane.Composer.Attachments[1].IsImage {
 		t.Fatalf("活跃子智能体应挂载粘贴图片，got=%+v", saPane.Composer.Attachments)
 	}
-	if len(h.app.Attachments) != 0 {
-		t.Fatalf("粘贴图片到活跃子智能体不应污染主聊天，mainAtts=%d", len(h.app.Attachments))
+	if len(h.app.Composer.Attachments) != 0 {
+		t.Fatalf("粘贴图片到活跃子智能体不应污染主聊天，mainAtts=%d", len(h.app.Composer.Attachments))
 	}
 
 	// 3. 子任务结束后切为只读态：VisibleChildPanes 清空，窗口级 dispatchFileDrop 落在该面板上被拦截且不误挂主聊天。
@@ -267,18 +270,18 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		t.Fatalf("更新子任务完成态失败: %v", err)
 	}
 	h.settle()
-	if len(h.app.VisibleChildPanes) != 0 {
-		t.Fatalf("只读子智能体不应登记可写子窗格，got=%d", len(h.app.VisibleChildPanes))
+	if len(h.app.Composer.VisibleChildPanes) != 0 {
+		t.Fatalf("只读子智能体不应登记可写子窗格，got=%d", len(h.app.Composer.VisibleChildPanes))
 	}
 	m := locales.In("zh-Hans")
-	if r, ok := findAccessBoundsWithin(h.tester, m.AppAttachDialogTitle(), h.app.PanelRect); ok {
+	if r, ok := findAccessBoundsWithin(h.tester, m.AppAttachDialogTitle(), h.app.Panels.PanelRect); ok {
 		t.Fatalf("只读子智能体不应渲染附件按钮（%s），got=%+v", m.AppAttachDialogTitle(), r)
 	}
-	panelCenterX := h.app.PanelRect.X + h.app.PanelRect.W/2
-	panelCenterY := h.app.PanelRect.Y + h.app.PanelRect.H/2
-	h.app.dispatchFileDrop([]string{specPath}, panelCenterX, panelCenterY)
+	panelCenterX := h.app.Panels.PanelRect.X + h.app.Panels.PanelRect.W/2
+	panelCenterY := h.app.Panels.PanelRect.Y + h.app.Panels.PanelRect.H/2
+	deskbridge.DispatchFileDrop(&h.app.App, &h.app.desktop.bridge, []string{specPath}, panelCenterX, panelCenterY)
 	h.settle()
-	if len(h.app.Attachments) != 0 {
-		t.Fatalf("拖放到只读子智能体面板应拦截，不应误挂到主聊天，mainAtts=%d", len(h.app.Attachments))
+	if len(h.app.Composer.Attachments) != 0 {
+		t.Fatalf("拖放到只读子智能体面板应拦截，不应误挂到主聊天，mainAtts=%d", len(h.app.Composer.Attachments))
 	}
 }

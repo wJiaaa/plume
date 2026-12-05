@@ -37,7 +37,7 @@ func (p *Plugin) ReceiptStats() ReceiptStats {
 	if p == nil || p.app == nil {
 		return stats
 	}
-	if pacer := p.app.AgentRuntime.PeerPacer; pacer != nil {
+	if pacer := p.app.RT.PeerPacer; pacer != nil {
 		stats.ActivePairs = pacer.PairCount()
 	}
 	ledger := p.ledger()

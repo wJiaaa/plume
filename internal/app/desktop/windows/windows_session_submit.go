@@ -2,6 +2,7 @@
 package windows
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
@@ -19,26 +20,26 @@ func (a *view) executeSessionWindowClear(sw *state.SessionPopoutWindow, rest str
 		return false
 	}
 	a.clearSessionWindowInput(sw, setText)
-	a.Bus.ApplySessionProjectForClear(sw.SessionID)
+	a.host.ApplySessionProjectForClear(sw.SessionID)
 	delete(a.Drafts, "")
-	if entry := a.SessionUIStore[""]; entry != nil {
+	if entry := a.Composer.SessionUIStore[""]; entry != nil {
 		entry.Draft = state.SessionDraft{}
 	}
-	a.Bus.DisposeSessionView(a.Draft)
+	a.host.DisposeSessionView(a.Draft)
 	a.Draft = nil
 	a.SyncKeepAwake()
 	if a.CurrentID == "" {
-		a.Bus.ClearComposerDraft(nil)
-		a.Bus.ShowSession("")
-		a.Bus.OnWorkspaceChanged()
+		a.host.ClearComposerDraft(nil)
+		a.host.ShowSession("")
+		a.host.OnWorkspaceChanged()
 	} else {
-		a.Bus.OpenSession("")
+		a.host.OpenSession("")
 	}
-	if a.Update != nil {
-		a.Update(func() {})
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
 	}
-	if a.FocusMainWindow != nil {
-		a.FocusMainWindow()
+	if a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
 	}
 	return true
 }
@@ -50,21 +51,21 @@ func (a *view) executeSessionWindowManage(sw *state.SessionPopoutWindow, rest st
 		return false
 	}
 	a.clearSessionWindowInput(sw, setText)
-	a.Bus.OpenCommandsSettings()
-	if a.Update != nil {
-		a.Update(func() {})
+	a.host.OpenCommandsSettings()
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
 	}
-	if a.FocusMainWindow != nil {
-		a.FocusMainWindow()
+	if a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
 	}
 	return true
 }
 
 func (a *view) executeSessionWindowCompact(sw *state.SessionPopoutWindow, note string, setText func(string)) {
-	if sw == nil || sw.SessionID == "" || a.Bus.ExecuteCompactForSession == nil {
+	if sw == nil || sw.SessionID == "" || a.host.ExecuteCompactForSession == nil {
 		return
 	}
-	a.Bus.ExecuteCompactForSession(sw.SessionID, note, func() {
+	a.host.ExecuteCompactForSession(sw.SessionID, note, func() {
 		a.clearSessionWindowInput(sw, setText)
 	}, func(t ui.Toast) {
 		a.pushSessionWindowToast(sw, t)
@@ -80,24 +81,24 @@ func (a *view) executeSessionWindowPlan(sw *state.SessionPopoutWindow, rest stri
 	}
 	task := strings.TrimSpace(rest)
 	if task == "" {
-		if a.Bus.TogglePlanModeFor != nil {
-			a.Bus.TogglePlanModeFor(nil, sw.SessionID)
+		if a.host.TogglePlanModeFor != nil {
+			a.host.TogglePlanModeFor(nil, sw.SessionID)
 		}
 		a.clearSessionWindowInput(sw, setText)
 		return
 	}
 	a.AgentRuntime.Workflow.EnsureInit()
-	if !a.AgentRuntime.Workflow.PlanModeBySess[sw.SessionID] && a.Bus.TogglePlanModeFor != nil {
-		a.Bus.TogglePlanModeFor(nil, sw.SessionID)
+	if !a.AgentRuntime.Workflow.PlanModeBySess[sw.SessionID] && a.host.TogglePlanModeFor != nil {
+		a.host.TogglePlanModeFor(nil, sw.SessionID)
 	}
 	a.submitSessionWindowComposer(sw, task, later, setText)
 }
 
 func (a *view) submitPopoutComposer(sessionID, raw string, later bool, setText func(string)) {
-	if sessionID == "" || a.SessionWindows == nil {
+	if sessionID == "" || a.Panels.SessionWindows == nil {
 		return
 	}
-	if sw := a.SessionWindows[sessionID]; sw != nil {
+	if sw := a.Panels.SessionWindows[sessionID]; sw != nil {
 		a.submitSessionWindowComposer(sw, raw, later, setText)
 	}
 }
@@ -128,7 +129,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			a.executeSessionWindowPlan(sw, inv.Rest, later, setText)
 			return
 		default:
-			if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.ExecuteSlashCommand(sw.SessionID, inv.Name, inv.Rest) {
+			if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ExecuteSlashCommand(sw.SessionID, inv.Name, inv.Rest) {
 				a.clearSessionWindowInput(sw, setText)
 				return
 			}
@@ -145,7 +146,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 	if view == nil || view.Disposed || view.Loading || view.Truncating {
 		return
 	}
-	if _, ok := a.Bus.ModelForSession(sw.SessionID); !ok || a.Agent == nil {
+	if _, ok := a.host.ModelForSession(sw.SessionID); !ok || (a.RT == nil || a.RT.Agent == nil) {
 		return
 	}
 
@@ -153,7 +154,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 	qs := append([]state.DraftQuote(nil), draft.Quotes...)
 	if trimmed == "" {
 		a.clearSessionWindowInput(sw, setText)
-		a.Bus.SendMessageToViewWithDelivery(view, false, "", atts, qs, commands.DeliveryDefault, later)
+		a.host.SendMessageToViewWithDelivery(view, false, "", atts, qs, commands.DeliveryDefault, later)
 		if sw.Win != nil {
 			sw.Win.Update(func() {})
 		}
@@ -161,8 +162,10 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 	}
 
 	initialInput := draft.Input
+	initialPendingSet := draft.PendingDraftSet
+	initialPending := draft.PendingDraft
 	sw.Expanding = true
-	syncText, syncDeliver, syncErr, async := a.Bus.ExpandComposerForSessionAsync(sw.SessionID, raw, func(text string, deliver commands.Delivery, errMsg string) {
+	syncText, syncDeliver, syncErr, async := a.host.ExpandComposerForSessionAsync(sw.SessionID, raw, func(text string, deliver commands.Delivery, errMsg string) {
 		sw.Expanding = false
 		if sw.Closing {
 			return
@@ -171,7 +174,8 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			a.pushSessionWindowToast(sw, ui.Toast{Title: errMsg, Type: "error"})
 			return
 		}
-		if draft.Input != initialInput {
+		pendingChanged := draft.PendingDraftSet && (!initialPendingSet || draft.PendingDraft != initialPending)
+		if draft.Input != initialInput || pendingChanged || !slices.Equal(draft.Attachments, atts) || !draftQuotesEqual(draft.Quotes, qs) {
 			return
 		}
 		v := a.Views[sw.SessionID]
@@ -179,7 +183,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			return
 		}
 		a.clearSessionWindowInput(sw, nil)
-		a.Bus.SendMessageToViewWithDelivery(v, false, text, atts, qs, deliver, later)
+		a.host.SendMessageToViewWithDelivery(v, false, text, atts, qs, deliver, later)
 		if sw.Win != nil {
 			sw.Win.Update(func() {})
 		}
@@ -193,7 +197,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 		return
 	}
 	a.clearSessionWindowInput(sw, setText)
-	a.Bus.SendMessageToViewWithDelivery(view, false, syncText, atts, qs, syncDeliver, later)
+	a.host.SendMessageToViewWithDelivery(view, false, syncText, atts, qs, syncDeliver, later)
 	if sw.Win != nil {
 		sw.Win.Update(func() {})
 	}

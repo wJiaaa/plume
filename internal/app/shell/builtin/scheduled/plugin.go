@@ -38,7 +38,8 @@ var (
 
 // Plugin 是 plume.scheduled 定时任务内置插件的 L3 原生宿主适配器。
 type Plugin struct {
-	app *state.App
+	app       *state.App
+	shellHost *Host
 
 	mu              sync.RWMutex
 	host            stateplugins.HostContext
@@ -51,7 +52,6 @@ type Plugin struct {
 	onOpenRailPage  func(pageID string)
 	enabled         atomic.Bool
 
-	uiMu        sync.Mutex
 	pageScroll  ui.ScrollState
 	creatingNew bool
 	newDraft    *taskCardDraft
@@ -59,9 +59,10 @@ type Plugin struct {
 }
 
 // New 构造绑定指定应用状态内核的定时任务内置插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
 	return &Plugin{
 		app:             a,
+		shellHost:       h.orEmpty(),
 		runningSessions: map[string]bool{},
 		drafts:          map[string]*taskCardDraft{},
 	}
@@ -102,11 +103,11 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	baseCtx := context.Background()
 	if ctx != nil && ctx.Context() != nil {
 		baseCtx = ctx.Context()
-	} else if p.app != nil && p.app.LifeCtx != nil {
-		baseCtx = p.app.LifeCtx
+	} else if p.app != nil && p.app.RT.LifeCtx != nil {
+		baseCtx = p.app.RT.LifeCtx
 	}
 	runCtx, cancel := context.WithCancel(baseCtx)
-	sched := domain.NewScheduler(st, schedHost{p: p}, opts)
+	sched := domain.NewScheduler(st, schedHost{p: p, runCtx: runCtx}, opts)
 
 	p.mu.Lock()
 	oldSched := p.scheduler
@@ -156,11 +157,9 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 		sched.Stop()
 	}
 
-	p.uiMu.Lock()
 	p.creatingNew = false
 	p.newDraft = nil
 	clear(p.drafts)
-	p.uiMu.Unlock()
 
 	if host != nil {
 		host.RequestRepaint()
@@ -263,7 +262,8 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 // --- domain.Host 适配 ---
 
 type schedHost struct {
-	p *Plugin
+	p      *Plugin
+	runCtx context.Context
 }
 
 func (h schedHost) IsSessionRunning(sessionID string) bool {
@@ -278,22 +278,22 @@ func (h schedHost) IsSessionRunning(sessionID string) bool {
 	if a == nil {
 		return false
 	}
+	// 必须使用创建该调度器时绑定的 runCtx，避免 Deactivate 先清 p.schedCtx 再等 Stop 引发互等死锁。
+	ctx := h.runCtx
+	if ctx == nil {
+		ctx = h.p.activeRunCtx()
+	}
 	var running bool
-	done := make(chan struct{})
-	h.p.dispatchUI(func() {
+	if !a.RT.CallUI(ctx, func() {
 		running = h.p.isSessionBusyOnUI(a, sid)
-		close(done)
-	})
-	select {
-	case <-done:
-		return running
-	case <-h.p.activeRunCtx().Done():
+	}) {
 		return false
 	}
+	return running
 }
 
 func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, error) {
-	if h.p == nil || h.p.app == nil || h.p.app.Store == nil {
+	if h.p == nil || h.p.app == nil || h.p.app.RT.Store == nil {
 		return "", domain.ErrHostUnavailable
 	}
 	a := h.p.app
@@ -309,24 +309,22 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 		hasModel  bool
 		hasTurnFn bool
 	)
-	prepDone := make(chan struct{})
-	h.p.dispatchUI(func() {
+	if !a.RT.CallUI(ctx, func() {
 		projectID, cwd = resolveTaskWorkspace(a, task.ProjectID, task.CWD)
 		model, hasModel = resolveScheduledModel(a)
-		hasTurnFn = a.Bus.StartTurn != nil
-		close(prepDone)
-	})
-	select {
-	case <-prepDone:
-	case <-ctx.Done():
-		return "", ctx.Err()
+		hasTurnFn = h.p.shellHost.StartTurn != nil
+	}) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return "", domain.ErrHostUnavailable
 	}
 	if hasTurnFn && !hasModel {
 		return "", errors.New("no available model configured")
 	}
 
 	// 2. 通过 Store.CreateWithOptions 在绑定项目/目录下创建全新顶层会话。
-	sum, err := a.Store.CreateWithOptions(ctx, session.CreateOptions{
+	sum, err := a.RT.Store.CreateWithOptions(ctx, session.CreateOptions{
 		ProjectID:   projectID,
 		CWD:         cwd,
 		Title:       task.Name,
@@ -338,20 +336,19 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 	}
 
 	// 3. 记录本轮来源为 CauseRuntime，防止定时任务自发链式开会话提权。
-	a.AgentRuntime.EnsureCollabRuntime()
-	if a.AgentRuntime.TurnCauses != nil {
-		a.AgentRuntime.TurnCauses.SetCause(sum.ID, delivery.TurnCause{
+	if a.RT.TurnCauses != nil {
+		a.RT.TurnCauses.SetCause(sum.ID, delivery.TurnCause{
 			By:       delivery.CauseRuntime,
 			SourceID: task.ID,
 			PluginID: domain.PluginID,
 		})
 	}
 
-	// 4. 在 UI 线程挂载视图并经 Bus.StartTurn 发出任务提示词。
-	startDone := make(chan error, 1)
-	h.p.dispatchUI(func() {
+	// 4. 在 UI 线程挂载视图并经 Host.StartTurn 发出任务提示词。
+	var startErr error
+	if !a.RT.CallUI(ctx, func() {
 		if ctx.Err() != nil {
-			startDone <- ctx.Err()
+			startErr = ctx.Err()
 			return
 		}
 		if a.Views == nil {
@@ -367,20 +364,19 @@ func (h schedHost) LaunchTask(ctx context.Context, task domain.Task) (string, er
 			a.Views[sum.ID] = view
 		}
 		upsertSessionSummary(a, sum)
-		if a.Bus.StartTurn != nil {
-			a.Bus.StartTurn(view, task.Prompt, nil, false, model)
+		if h.p.shellHost.StartTurn != nil {
+			h.p.shellHost.StartTurn(view, task.Prompt, nil, false, model)
 		}
-		startDone <- nil
-	})
-	select {
-	case err := <-startDone:
-		if err != nil {
+	}) {
+		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		return sum.ID, nil
-	case <-ctx.Done():
-		return "", ctx.Err()
+		return "", domain.ErrHostUnavailable
 	}
+	if startErr != nil {
+		return "", startErr
+	}
+	return sum.ID, nil
 }
 
 func (h schedHost) OnStateChanged() {

@@ -11,7 +11,6 @@ import (
 
 	chatfilelink "plume/internal/app/chat/filelink"
 	deskwin "plume/internal/app/desktop/windows"
-	panelframe "plume/internal/app/panel/frame"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
@@ -44,7 +43,7 @@ func RequestDeliveryUndo(a *state.App, sessionID, cwd, turnKey, singlePath strin
 }
 
 // ExecuteDeliveryUndo 执行交付卡或审核面板确认后的单文件/整轮原子撤销，并联动审核面板锁定与结果刷新。
-func ExecuteDeliveryUndo(a *state.App, _ *ui.Context) {
+func ExecuteDeliveryUndo(a *state.App, h *Host, _ *ui.Context) {
 	req := a.AgentRuntime.Workflow.UndoConfirm
 	if req == nil {
 		return
@@ -66,9 +65,9 @@ func ExecuteDeliveryUndo(a *state.App, _ *ui.Context) {
 	entry.Undoing = true
 	setOpenReviewUndoing(a, req.SessionID, req.TurnKey, true)
 	runningCWDs := RunningCWDs(a, req.SessionID)
-	update := a.Update
+	rt := a.RT
 	sid, cwd, turnKey, ids := req.SessionID, req.CWD, req.TurnKey, append([]string(nil), req.ChangeIDs...)
-	run := func() {
+	run := func(async bool) {
 		restored, err := mgr.UndoFiles(sid, cwd, ids, runningCWDs)
 		apply := func() {
 			entry.Undoing = false
@@ -79,25 +78,21 @@ func ExecuteDeliveryUndo(a *state.App, _ *ui.Context) {
 				return
 			}
 			refreshOpenReviewPanelsAsync(a, mgr, sid, cwd, turnKey)
-			refreshAfterDiskChange(a, cwd)
+			refreshAfterDiskChange(a, h, cwd)
 			a.PushToast(ui.Toast{Title: locales.FileUndoSuccessToast(len(restored)), Type: "success"})
 			deskwin.NotifyPopoutWindows(a)
 		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
+		if async {
+			rt.Dispatch(apply)
+			return
 		}
+		apply()
 	}
-	if update == nil {
-		run()
+	if !rt.HasDispatch() {
+		run(false)
 		return
 	}
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
-		run()
-	}()
+	rt.Spawn(func() { run(true) })
 }
 
 func forEachReviewPanel(a *state.App, sid, turnKey string, fn func(*statewf.ReviewPanelState)) {
@@ -115,15 +110,15 @@ func forEachReviewPanel(a *state.App, sid, turnKey string, fn func(*statewf.Revi
 		seen[tab.Review] = true
 		fn(tab.Review)
 	}
-	for _, tab := range a.PanelTabs {
+	for _, tab := range a.Panels.PanelTabs {
 		visit(tab)
 	}
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw != nil {
 			visit(pw.Tab)
 		}
 	}
-	for _, sp := range a.SessionPanels {
+	for _, sp := range a.Panels.SessionPanels {
 		if sp == nil {
 			continue
 		}
@@ -160,15 +155,15 @@ func refreshOpenReviewPanelsAsync(a *state.App, mgr *filechanges.Manager, sid, c
 			}
 			return next
 		}
-		if a.Update == nil {
+		if !a.RT.HasDispatch() {
 			rev.Summary = mergeMeta(mgr.CollectTurnSummary(sid, cwd, refs))
 			rev.DiffStates = map[string]*editor.DiffState{}
 			return
 		}
-		update := a.Update
-		a.TurnWG.Add(1)
+		update := a.RT.Dispatch
+		doneTurn := a.RT.TrackTurn()
 		go func() {
-			defer a.TurnWG.Done()
+			defer doneTurn()
 			nextSum := mergeMeta(mgr.CollectTurnSummary(sid, cwd, refs))
 			update(func() {
 				rev.Summary = nextSum
@@ -179,35 +174,36 @@ func refreshOpenReviewPanelsAsync(a *state.App, mgr *filechanges.Manager, sid, c
 	})
 }
 
-func refreshAfterDiskChange(a *state.App, cwd string) {
-	RefreshWorkspaceAfterDiskChange(a, cwd, "")
+func refreshAfterDiskChange(a *state.App, h *Host, cwd string) {
+	RefreshWorkspaceAfterDiskChange(a, h, cwd, "")
 }
 
 // RefreshWorkspaceAfterDiskChange 在工具写文件或撤销回滚后按目标工作区精准刷新文件缓存、Git 状态与匹配面板，
 // 防止后台会话修改项目 B 触发激活会话项目 A 的缓存清空与面板震荡。
-func RefreshWorkspaceAfterDiskChange(a *state.App, scopeCWD, touchedPath string) {
+func RefreshWorkspaceAfterDiskChange(a *state.App, h *Host, scopeCWD, touchedPath string) {
 	if a == nil {
 		return
 	}
+	host := h.orEmpty()
 	cleanScope := canonicalWorkspaceDir(scopeCWD)
 	absTouched := resolveTouchedAbsPath(cleanScope, touchedPath)
 
 	if activeWorkspaceMatchesDiskChange(a, cleanScope, absTouched) {
-		chatfilelink.InvalidateFileExistCache(a)
+		chatfilelink.InvalidateFileExistCache(a, host.FileLink)
 	} else {
 		invalidateExternalAndIndexForCWD(a, cleanScope, absTouched)
 	}
 
 	curCWD := canonicalWorkspaceDir(a.CurrentSessionCWD())
-	gitPath := canonicalWorkspaceDir(a.GitStatusPath)
-	if a.Update != nil && cleanScope != "" && (dirsOverlap(cleanScope, curCWD) || dirsOverlap(cleanScope, gitPath)) {
+	gitPath := canonicalWorkspaceDir(a.Workspace.GitStatusPath)
+	if a.RT.HasDispatch() && cleanScope != "" && (dirsOverlap(cleanScope, curCWD) || dirsOverlap(cleanScope, gitPath)) {
 		sidebarproj.RefreshGitStatusFor(a, scopeCWD, true)
 	}
 
-	if cleanScope == "" || activePanelWorkspaceMatches(a, cleanScope) {
-		panelframe.SyncOpenPanelsWorkspace(a, true)
+	if (cleanScope == "" || activePanelWorkspaceMatches(a, cleanScope)) && host.SyncOpenPanelsWorkspace != nil {
+		host.SyncOpenPanelsWorkspace(true)
 	}
-	syncMatchingPopoutPanelsForCWD(a, cleanScope)
+	syncMatchingPopoutPanelsForCWD(a, host, cleanScope)
 }
 
 func activeWorkspaceMatchesDiskChange(a *state.App, cleanScope, absTouched string) bool {
@@ -215,7 +211,7 @@ func activeWorkspaceMatchesDiskChange(a *state.App, cleanScope, absTouched strin
 		return true
 	}
 	curCWD := canonicalWorkspaceDir(a.CurrentSessionCWD())
-	existCWD := canonicalWorkspaceDir(a.FileExistCWD)
+	existCWD := canonicalWorkspaceDir(a.Composer.FileExistCWD)
 	if dirsOverlap(cleanScope, curCWD) || dirsOverlap(cleanScope, existCWD) {
 		return true
 	}
@@ -251,14 +247,14 @@ func activePanelWorkspaceMatches(a *state.App, cleanScope string) bool {
 }
 
 func invalidateExternalAndIndexForCWD(a *state.App, cleanScope, absTouched string) {
-	if a.ExtFileExistCache != nil {
+	if a.Composer.ExtFileExistCache != nil {
 		if absTouched != "" {
-			delete(a.ExtFileExistCache, absTouched)
+			delete(a.Composer.ExtFileExistCache, absTouched)
 		}
 		if cleanScope != "" {
-			for p := range a.ExtFileExistCache {
+			for p := range a.Composer.ExtFileExistCache {
 				if dirsOverlap(cleanScope, canonicalWorkspaceDir(p)) {
-					delete(a.ExtFileExistCache, p)
+					delete(a.Composer.ExtFileExistCache, p)
 				}
 			}
 		}
@@ -279,26 +275,26 @@ func invalidateExternalAndIndexForCWD(a *state.App, cleanScope, absTouched strin
 	idx.Mu.Unlock()
 }
 
-func syncMatchingPopoutPanelsForCWD(a *state.App, cleanScope string) {
+func syncMatchingPopoutPanelsForCWD(a *state.App, host *Host, cleanScope string) {
 	if cleanScope == "" {
 		return
 	}
-	for _, pw := range a.PanelWindows {
+	for _, pw := range a.Panels.PanelWindows {
 		if pw == nil || pw.Tab == nil || pw.OwnerSessionID == a.CurrentID {
 			continue
 		}
 		switch pw.Tab.Kind {
 		case state.PanelFiles:
-			if pw.Tab.Files != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(pw.Tab.Files.RootPath)) && a.Bus.RebindFilesPanel != nil {
-				a.Bus.RebindFilesPanel(pw.Tab.Files, pw.Tab.Files.RootPath, pw.Tab.Files.ExtraRoots, true)
+			if pw.Tab.Files != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(pw.Tab.Files.RootPath)) && host.RebindFilesPanel != nil {
+				host.RebindFilesPanel(pw.Tab.Files, pw.Tab.Files.RootPath, pw.Tab.Files.ExtraRoots, true)
 			}
 		case state.PanelGit:
-			if pw.Tab.Git != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(pw.Tab.Git.Cwd)) && a.Bus.RefreshGitPanel != nil {
-				a.Bus.RefreshGitPanel(pw.Tab.Git)
+			if pw.Tab.Git != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(pw.Tab.Git.Cwd)) && host.RefreshGitPanel != nil {
+				host.RefreshGitPanel(pw.Tab.Git)
 			}
 		case state.PanelPreview:
-			if pw.Tab.Preview != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(pw.Tab.Preview.Path)) && a.Bus.RefreshPreviewIfChanged != nil {
-				a.Bus.RefreshPreviewIfChanged(pw.Tab.Preview)
+			if pw.Tab.Preview != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(pw.Tab.Preview.Path)) && host.RefreshPreviewIfChanged != nil {
+				host.RefreshPreviewIfChanged(pw.Tab.Preview)
 			}
 		}
 	}

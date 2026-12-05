@@ -5,46 +5,48 @@ import (
 	"testing"
 	"time"
 
+	chatcomposer "plume/internal/app/chat/composer"
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 )
 
 func TestComposerFitSettleLevels(t *testing.T) {
-	base := composerFitMetrics{
+	base := chatcomposer.ComposerFitMetrics{
 		PermFullW:    112,
 		PermIconW:    28,
 		HasMeter:     true,
 		HasModel:     true,
 		ModelNameW:   160,
-		ModelChromeW: composerModelChromeWidth,
+		ModelChromeW: chatcomposer.ComposerModelChromeWidth,
 		ThinkingW:    64,
 	}
 
 	// 1. 足够宽时保持全量展示（Level 0）。
 	wide := base
 	wide.InnerW = 540
-	if got := composerFitSettle(wide); got != composerFitAll {
+	if got := chatcomposer.ComposerFitSettle(wide); got != chatcomposer.ComposerFitAll {
 		t.Fatalf("宽栏应保持 Level 0，实际 %d", got)
 	}
 
 	// 2. 模型名仅被截断几个像素且仍 >= 88px 时，不为几个像素藏权限文字（对齐 fit.ts）。
 	slightTrunc := base
 	slightTrunc.InnerW = 480 // Level 0 固定占位 361，剩余 119px >= 88px
-	if got := composerFitSettle(slightTrunc); got != composerFitAll {
+	if got := chatcomposer.ComposerFitSettle(slightTrunc); got != chatcomposer.ComposerFitAll {
 		t.Fatalf("轻微截断且可读宽度 >= 88px 时应保持 Level 0，实际 %d", got)
 	}
 
 	// 3. 缺权限文字宽度时收起权限文字即停在 Level 1（保留换肤工坊与上下文圆环）。
 	needLevel1 := base
 	needLevel1.InnerW = 390 // Level 0 剩 29 < 88；Level 1 固定 277，剩 113 >= 88
-	if got := composerFitSettle(needLevel1); got != composerFitNoPermLabel {
+	if got := chatcomposer.ComposerFitSettle(needLevel1); got != chatcomposer.ComposerFitNoPermLabel {
 		t.Fatalf("收起权限文字后已够用时应停在 Level 1，实际 %d", got)
 	}
 
 	// 4. Level 1 仍放不下可读模型名（如 364px 卡片 innerW=334），退到 Level 2 收起上下文圆环与换肤按钮。
 	needLevel2 := base
 	needLevel2.InnerW = 334 // Level 1 剩 57 < 88；Level 2 固定 213，剩 121 >= 88
-	if got := composerFitSettle(needLevel2); got != composerFitNoMeter {
+	if got := chatcomposer.ComposerFitSettle(needLevel2); got != chatcomposer.ComposerFitNoMeter {
 		t.Fatalf("Level 1 仍紧时应退到 Level 2，实际 %d", got)
 	}
 
@@ -52,7 +54,7 @@ func TestComposerFitSettleLevels(t *testing.T) {
 	shortModel := base
 	shortModel.ModelNameW = 40
 	shortModel.InnerW = 334 // Level 0 固定 361 会溢出 -> 进 Level 1；Level 1 剩 57 >= 40 不截断 -> 停在 Level 1
-	if got := composerFitSettle(shortModel); got != composerFitNoPermLabel {
+	if got := chatcomposer.ComposerFitSettle(shortModel); got != chatcomposer.ComposerFitNoPermLabel {
 		t.Fatalf("短模型名在 Level 1 未截断时应停在 Level 1，实际 %d", got)
 	}
 }
@@ -61,7 +63,7 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
-	h.app.Models = []composerModel{
+	h.app.Models = []state.ComposerModel{
 		{
 			Id:               "deepseek/deepseek-reasoner",
 			Name:             "deepseek-reasoner-long-v3",
@@ -85,12 +87,12 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 			Timestamp: time.Now().UnixMilli() - 1000,
 		},
 	})
-	h.app.openSession(s.ID)
+	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话完成", func() bool { return !h.app.CurrentView().Loading })
 
 	// 场景 1：打开侧栏 + 右侧面板，窗口 1020px（对话列约 420px，卡片宽约 364px，与截图场景一致）。
 	h.app.SidebarOpen = true
-	h.app.PanelOpen = true
+	h.app.Panels.PanelOpen = true
 	h.app.Prefs.PanelWidth = 300
 	h.tester.SetSize(1020, 760)
 	h.settle()
@@ -128,12 +130,12 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 		t.Fatalf("极窄触发 Level 2 退让时输入框内应收起换肤工坊按钮，实际 rect=%+v", studioRect)
 	}
 	modelRect, ok := h.tester.Find("deepseek-reasoner-long-v3")
-	if !ok || modelRect.W < composerMinModelNameWidth {
-		t.Fatalf("退让后模型名应保有可读宽度 (>= %.0f)，实际 ok=%v rect=%+v", composerMinModelNameWidth, ok, modelRect)
+	if !ok || modelRect.W < chatcomposer.ComposerMinModelNameWidth {
+		t.Fatalf("退让后模型名应保有可读宽度 (>= %.0f)，实际 ok=%v rect=%+v", chatcomposer.ComposerMinModelNameWidth, ok, modelRect)
 	}
 
 	// 场景 2：窗口进一步缩到紧凑 480px（单列极窄），发送按钮仍绝不越界。
-	h.app.PanelOpen = false
+	h.app.Panels.PanelOpen = false
 	h.tester.SetSize(480, 760)
 	h.settle()
 
@@ -151,7 +153,7 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	}
 
 	// 场景 3：窗口拉宽到 1440px 并收起面板，退让级别自动恢复到全量展示。
-	h.app.PanelOpen = false
+	h.app.Panels.PanelOpen = false
 	h.tester.SetSize(1440, 760)
 	h.settle()
 

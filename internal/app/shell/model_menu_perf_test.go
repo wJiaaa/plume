@@ -13,6 +13,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
@@ -58,7 +61,8 @@ func TestNoProductionMaskLinearGradient(t *testing.T) {
 
 // TestModelMenuCacheInvalidationAndBrandPrecompute 验证模型目录缓存命中复用、品牌预计算，以及 rebuildModels / 直接替换切片后的自动失效。
 func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
-	a := &app{}
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	t.Cleanup(a.close)
 	a.Providers = []llm.ProviderConfig{
 		{
 			ID:      "p1",
@@ -78,9 +82,9 @@ func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
 			},
 		},
 	}
-	a.rebuildModels()
+	setproviders.RebuildModels(&a.App, &a.settings.providers)
 
-	c1 := a.ensureModelMenuCache()
+	c1 := chatmodelmenu.EnsureModelMenuCache(&a.App)
 	if len(c1.Groups) != 2 {
 		t.Fatalf("groups 数量=%d，期望 2", len(c1.Groups))
 	}
@@ -96,7 +100,7 @@ func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
 
 	// 同版本二次调用应直接复用缓存切片，不重新分配。
 	groupsPtr := &c1.Groups[0]
-	c2 := a.ensureModelMenuCache()
+	c2 := chatmodelmenu.EnsureModelMenuCache(&a.App)
 	if &c2.Groups[0] != groupsPtr {
 		t.Fatal("未修改模型目录时 ensureModelMenuCache 应复用已有缓存")
 	}
@@ -106,17 +110,17 @@ func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
 		Connected: true,
 		Models:    []magpie.Model{{ID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Context: 1000000}},
 	}
-	a.rebuildModels()
-	c3 := a.ensureModelMenuCache()
+	setproviders.RebuildModels(&a.App, &a.settings.providers)
+	c3 := chatmodelmenu.EnsureModelMenuCache(&a.App)
 	if len(c3.Groups) != 3 || len(c3.ByHouse[kit.BrandGemini]) != 1 {
 		t.Fatalf("rebuildModels 后缓存未刷新：groups=%d gemini=%d", len(c3.Groups), len(c3.ByHouse[kit.BrandGemini]))
 	}
 
 	// 单测直接替换 a.models 切片（不经过 rebuildModels）也应自动失效重建。
-	a.Models = []composerModel{
+	a.Models = []state.ComposerModel{
 		{Id: "x/qwen-max", ProviderID: "x", ModelID: "qwen-max", Name: "Qwen Max", Provider: "X", Window: "128k"},
 	}
-	c4 := a.ensureModelMenuCache()
+	c4 := chatmodelmenu.EnsureModelMenuCache(&a.App)
 	if len(c4.Groups) != 1 || a.Models[0].Brand != kit.BrandQwen || c4.Clashes["shared model"] {
 		t.Fatalf("直接替换 a.models 后缓存未刷新：groups=%d brand=%s clashes=%v", len(c4.Groups), a.Models[0].Brand, c4.Clashes)
 	}
@@ -147,7 +151,7 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 		t.Fatalf("点击模型按钮失败：%v", err)
 	}
 	h.settle()
-	if !h.app.ModelMenuOpen {
+	if !h.app.Overlays.ModelMenuOpen {
 		t.Fatal("模型菜单应已打开")
 	}
 
@@ -169,11 +173,11 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	// 在第 0 项按 ↑ 环绕到第 119 项：虚拟列表应自动把 Model 119 滚入视口并挂载出来。
 	h.tester.Key(0, ui.KeyUp)
 	h.settle()
-	if h.app.ModelMenuActive != 119 {
-		t.Fatalf("按 ↑ 环绕后 active=%d，期望 119", h.app.ModelMenuActive)
+	if h.app.Overlays.ModelMenuActive != 119 {
+		t.Fatalf("按 ↑ 环绕后 active=%d，期望 119", h.app.Overlays.ModelMenuActive)
 	}
-	if h.app.ModelMenuScroll.Y <= 1000 {
-		t.Fatalf("环绕到末尾后滚动位置应同步跳到底部，实际 scrollY=%.1f", h.app.ModelMenuScroll.Y)
+	if h.app.Overlays.ModelMenuScroll.Y <= 1000 {
+		t.Fatalf("环绕到末尾后滚动位置应同步跳到底部，实际 scrollY=%.1f", h.app.Overlays.ModelMenuScroll.Y)
 	}
 	if !h.tester.HasText("Model 119") {
 		t.Fatal("按 ↑ 滚到底部后 Model 119 应已挂载并可见")
@@ -182,7 +186,7 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	// 回车选中 Model 119 并关闭菜单。
 	h.tester.Key(0, ui.KeyEnter)
 	h.settle()
-	if h.app.ModelMenuOpen {
+	if h.app.Overlays.ModelMenuOpen {
 		t.Fatal("按回车选中模型后应关闭菜单")
 	}
 	if h.app.ModelIdx != 119 {
@@ -194,19 +198,19 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 		t.Fatalf("再次点击模型按钮失败：%v", err)
 	}
 	h.settle()
-	h.app.ModelMenuQuery = "model 087"
+	h.app.Overlays.ModelMenuQuery = "model 087"
 	h.settle()
 	if !h.tester.HasText("Model 087") || h.tester.HasText("Model 000") {
 		t.Fatalf("搜索 model 087 后结果异常：has087=%v has000=%v", h.tester.HasText("Model 087"), h.tester.HasText("Model 000"))
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if !h.app.ModelMenuOpen || h.app.ModelMenuQuery != "" {
-		t.Fatalf("有查询时首次 Esc 应仅清空查询不关窗：open=%v query=%q", h.app.ModelMenuOpen, h.app.ModelMenuQuery)
+	if !h.app.Overlays.ModelMenuOpen || h.app.Overlays.ModelMenuQuery != "" {
+		t.Fatalf("有查询时首次 Esc 应仅清空查询不关窗：open=%v query=%q", h.app.Overlays.ModelMenuOpen, h.app.Overlays.ModelMenuQuery)
 	}
 
 	// 切换左侧厂商轨筛选（只看 DeepSeek），Model 003 应可见、Model 000（Claude）应过滤掉。
-	h.app.ModelMenuPick = modelRailPick(kit.BrandDeepSeek)
+	h.app.Overlays.ModelMenuPick = state.ModelRailPick(kit.BrandDeepSeek)
 	h.settle()
 	if !h.tester.HasText("Model 003") {
 		t.Fatal("筛选 DeepSeek 后 Model 003 应可见")
@@ -306,7 +310,7 @@ func TestFoldedUserBubbleGPUFadeAndExpand(t *testing.T) {
 			s := seedTestSession(t, h, "折叠气泡验证", []llm.Message{
 				{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: longBody}}, Timestamp: now - 1000},
 			})
-			h.app.openSession(s.ID)
+			h.app.sessions.OpenSession(s.ID)
 			h.applyUntil("会话消息加载完成", func() bool {
 				v := h.app.Views[s.ID]
 				return v != nil && !v.Loading && len(v.Messages) == 1

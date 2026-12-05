@@ -190,29 +190,29 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	var seenCause delivery.TurnCause
 	var seenCauseOK bool
 	probe.onExec = func(_ *agent.ToolContext) {
-		seenCause, seenCauseOK = h.app.AgentRuntime.TurnCauses.Current(parent.ID)
+		seenCause, seenCauseOK = h.app.RT.TurnCauses.Current(parent.ID)
 	}
-	h.app.Agent.Registry().RegisterTool(probe)
+	h.app.RT.Agent.Registry().RegisterTool(probe)
 
 	toolModel := &m2ToolOnceModel{toolName: "m2_scope_probe"}
 	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return toolModel }
 
 	// 预先登记子任务，验证 Waiters 已接线到 ChildTasks 并可被 PendingSummary 查询。
-	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID:       "ct-1",
 		ParentID: parent.ID,
 		ChildID:  child.ID,
 		Title:    "后台构建",
 		Status:   delivery.ChildTaskRunning,
 	})
-	if h.app.AgentRuntime.Waiters == nil {
+	if h.app.RT.Waiters == nil {
 		t.Fatal("newApp 必须初始化 AgentRuntime.Waiters")
 	}
-	if n, summary := h.app.AgentRuntime.Waiters.PendingSummary(parent.ID); n != 1 || !strings.Contains(summary, "后台构建") {
+	if n, summary := h.app.RT.Waiters.PendingSummary(parent.ID); n != 1 || !strings.Contains(summary, "后台构建") {
 		t.Fatalf("Waiters.PendingSummary 异常：n=%d summary=%q", n, summary)
 	}
 
-	h.app.openSession(parent.ID)
+	h.app.sessions.OpenSession(parent.ID)
 	h.applyUntil("加载父会话", func() bool {
 		v := h.app.Views[parent.ID]
 		return v != nil && !v.Loading
@@ -223,10 +223,10 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 		return v != nil && v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[len(v.Messages)-1].Done
 	})
 
-	parentDir, _ := h.app.AgentRuntime.ScratchMgr.SessionDir(parent.ID)
-	childDir, _ := h.app.AgentRuntime.ScratchMgr.SessionDir(child.ID)
-	spawnedDir, _ := h.app.AgentRuntime.ScratchMgr.SessionDir(spawned.ID)
-	unrelatedDir, _ := h.app.AgentRuntime.ScratchMgr.SessionDir(unrelated.ID)
+	parentDir, _ := h.app.RT.ScratchMgr.SessionDir(parent.ID)
+	childDir, _ := h.app.RT.ScratchMgr.SessionDir(child.ID)
+	spawnedDir, _ := h.app.RT.ScratchMgr.SessionDir(spawned.ID)
+	unrelatedDir, _ := h.app.RT.ScratchMgr.SessionDir(unrelated.ID)
 
 	probe.mu.Lock()
 	gotDirs := append([]string(nil), probe.scratchDirs...)
@@ -248,7 +248,7 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	if err := h.store.Delete(ctx, spawned.ID); err != nil {
 		t.Fatal(err)
 	}
-	afterCut := sessionops.ResolveLineageScratchDirs(h.app.AgentRuntime.ScratchMgr, h.store, h.app.Sessions, parent.ID)
+	afterCut := sessionops.ResolveLineageScratchDirs(h.app.RT.ScratchMgr, h.store, h.app.Sessions, parent.ID)
 	if slices.Contains(afterCut, spawnedDir) {
 		t.Fatalf("派生会话删除后同脉临时区必须自动断链，got=%v", afterCut)
 	}
@@ -261,31 +261,31 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 		ToSessionID:   parent.ID,
 		Text:          "请稍后查收接口改动",
 	}
-	h.app.AgentRuntime.LetterLedger.Record(letter, delivery.LetterQueued)
-	h.app.AgentRuntime.CollabHub.EnqueueLetter(letter)
+	h.app.RT.LetterLedger.Record(letter, delivery.LetterQueued)
+	h.app.RT.CollabHub.EnqueueLetter(letter)
 
 	view := h.app.Views[parent.ID]
 	canceled := false
 	view.Cancel = func() { canceled = true }
-	h.app.stopSession(parent.ID)
+	h.app.turns.StopSession(parent.ID)
 	if !canceled {
 		t.Fatal("stopSession 应取消在途轮次")
 	}
-	rec, ok := h.app.AgentRuntime.LetterLedger.Get(letter.ID)
+	rec, ok := h.app.RT.LetterLedger.Get(letter.ID)
 	if !ok || rec.Fate != delivery.LetterHeld {
 		t.Fatalf("stopSession 必须保信至 held 而不丢信，got=%+v ok=%v", rec, ok)
 	}
-	task, ok := h.app.AgentRuntime.ChildTasks.Get("ct-1")
+	task, ok := h.app.RT.ChildTasks.Get("ct-1")
 	if !ok || task.Status != delivery.ChildTaskCancelled || task.CancelledBy != "parent_stop" {
 		t.Fatalf("stopSession 必须调用 ChildTasks.CancelByParentStop，got=%+v ok=%v", task, ok)
 	}
 
 	// 验证运行中插话升格 TurnCause 为 CauseHuman（防提权但允许人类纠偏升格）。
-	h.app.AgentRuntime.TurnCauses.SetCause(parent.ID, delivery.TurnCause{By: delivery.CausePeer, SourceID: unrelated.ID})
+	h.app.RT.TurnCauses.SetCause(parent.ID, delivery.TurnCause{By: delivery.CausePeer, SourceID: unrelated.ID})
 	view.Cancel = func() {}
 	view.Queue = []session.QueueItem{{ID: "q-steer-1", Text: "请按人类新指令改用方案 B"}}
-	h.app.promoteQueueItemToSteer(view, "q-steer-1")
-	if !h.app.AgentRuntime.TurnCauses.CanAutoSpawn(parent.ID) {
+	h.app.turns.PromoteQueueItemToSteer(view, "q-steer-1")
+	if !h.app.RT.TurnCauses.CanAutoSpawn(parent.ID) {
 		t.Fatal("人类 promoteQueueItemToSteer 必须将轮次来源升格为 CauseHuman")
 	}
 	view.Cancel = nil
@@ -296,7 +296,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	ctx := context.Background()
 
 	plugin := &m2CollabTestPlugin{id: "plume.m2-lifecycle-probe"}
-	if err := shellbuiltin.InitWithPlugins(&h.app.App, nil, plugin); err != nil {
+	if err := shellbuiltin.InitWithPlugins(&h.app.App, nil, &h.app.builtinHost, plugin); err != nil {
 		t.Fatalf("初始化测试插件失败: %v", err)
 	}
 
@@ -322,12 +322,12 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	}
 	lArchP := delivery.PeerLetter{ID: "let-arch-p", FromSessionID: "peer-x", ToSessionID: archParent.ID, Text: "归档前来信 P"}
 	lArchC := delivery.PeerLetter{ID: "let-arch-c", FromSessionID: "peer-x", ToSessionID: archChild.ID, Text: "归档前来信 C"}
-	h.app.AgentRuntime.LetterLedger.Record(lArchP, delivery.LetterQueued)
-	h.app.AgentRuntime.LetterLedger.Record(lArchC, delivery.LetterQueued)
-	h.app.AgentRuntime.CollabHub.EnqueueLetter(lArchP)
-	h.app.AgentRuntime.CollabHub.EnqueueLetter(lArchC)
+	h.app.RT.LetterLedger.Record(lArchP, delivery.LetterQueued)
+	h.app.RT.LetterLedger.Record(lArchC, delivery.LetterQueued)
+	h.app.RT.CollabHub.EnqueueLetter(lArchP)
+	h.app.RT.CollabHub.EnqueueLetter(lArchC)
 
-	sidebarsess.SetSessionArchived(&h.app.App, archParent.ID, true)
+	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, archParent.ID, true)
 	h.applyUntil("等待归档落盘", func() bool {
 		s, gErr := h.store.Get(ctx, archParent.ID)
 		return gErr == nil && s.Archived
@@ -336,7 +336,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 		t.Fatal("归档会话绝不能杀死正在运行的活跃轮次")
 	}
 	for _, lid := range []string{lArchP.ID, lArchC.ID} {
-		rec, ok := h.app.AgentRuntime.LetterLedger.Get(lid)
+		rec, ok := h.app.RT.LetterLedger.Get(lid)
 		if !ok || rec.Fate != delivery.LetterClosed {
 			t.Fatalf("归档必须结清父子未读来信 %s 为 LetterClosed，got=%+v", lid, rec)
 		}
@@ -382,7 +382,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 
 	scratchDirs := make([]string, 0, 3)
 	for _, sid := range []string{parent.ID, childA.ID, childB.ID} {
-		dir, dErr := h.app.AgentRuntime.ScratchMgr.EnsureSessionDir(sid)
+		dir, dErr := h.app.RT.ScratchMgr.EnsureSessionDir(sid)
 		if dErr != nil {
 			t.Fatal(dErr)
 		}
@@ -392,18 +392,18 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 		scratchDirs = append(scratchDirs, dir)
 	}
 
-	h.app.AgentRuntime.ApprovalClaims.Claim(childA.ID, "subagents-pane")
-	h.app.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{ID: "ct-del", ParentID: parent.ID, ChildID: childA.ID, Title: "待删子任务"})
-	h.app.AgentRuntime.PeerPacer.Commit(parent.ID, childA.ID, "hello peer")
+	h.app.RT.ApprovalClaims.Claim(childA.ID, "subagents-pane")
+	h.app.RT.ChildTasks.Enqueue(delivery.ChildTask{ID: "ct-del", ParentID: parent.ID, ChildID: childA.ID, Title: "待删子任务"})
+	h.app.RT.PeerPacer.Commit(parent.ID, childA.ID, "hello peer")
 	for _, item := range []struct {
 		id, to string
 	}{{"let-del-p", parent.ID}, {"let-del-a", childA.ID}, {"let-del-b", childB.ID}} {
 		l := delivery.PeerLetter{ID: item.id, FromSessionID: "other", ToSessionID: item.to, Text: "删除前未读信"}
-		h.app.AgentRuntime.LetterLedger.Record(l, delivery.LetterQueued)
-		h.app.AgentRuntime.CollabHub.EnqueueLetter(l)
+		h.app.RT.LetterLedger.Record(l, delivery.LetterQueued)
+		h.app.RT.CollabHub.EnqueueLetter(l)
 	}
 
-	sidebarsess.DeleteSession(&h.app.App, parent.ID)
+	sidebarsess.DeleteSession(&h.app.App, &h.app.sidebar.sessions, parent.ID)
 	h.applyUntil("等待 DeleteTree 与 scratch 清理完成", func() bool {
 		live, lErr := h.store.ListLiveIDs(ctx)
 		if lErr != nil {
@@ -427,17 +427,17 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	if h.app.Views[childA.ID] != nil {
 		t.Fatal("已删子会话视图必须从 a.Views 移除")
 	}
-	if h.app.AgentRuntime.ApprovalClaims.IsClaimed(childA.ID) {
+	if h.app.RT.ApprovalClaims.IsClaimed(childA.ID) {
 		t.Fatal("删除后必须清理子会话 ApprovalClaims")
 	}
-	if got := h.app.AgentRuntime.ChildTasks.ListForParent(parent.ID); len(got) != 0 {
+	if got := h.app.RT.ChildTasks.ListForParent(parent.ID); len(got) != 0 {
 		t.Fatalf("删除后必须清理 ChildTasks，got=%+v", got)
 	}
-	if h.app.AgentRuntime.PeerPacer.PairCount() != 0 {
-		t.Fatalf("删除后必须清理 PeerPacer 配对记录，got=%d", h.app.AgentRuntime.PeerPacer.PairCount())
+	if h.app.RT.PeerPacer.PairCount() != 0 {
+		t.Fatalf("删除后必须清理 PeerPacer 配对记录，got=%d", h.app.RT.PeerPacer.PairCount())
 	}
 	for _, lid := range []string{"let-del-p", "let-del-a", "let-del-b"} {
-		rec, ok := h.app.AgentRuntime.LetterLedger.Get(lid)
+		rec, ok := h.app.RT.LetterLedger.Get(lid)
 		if !ok || rec.Fate != delivery.LetterClosed {
 			t.Fatalf("删除后未读来信 %s 必须结清为 LetterClosed，got=%+v", lid, rec)
 		}
@@ -478,7 +478,10 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 }
 
 func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
+		RT:        rt,
 		CurrentID: "sess-parent",
 		Sessions: []session.Summary{
 			{ID: "sess-parent", Title: "主开发会话", MessageCount: 1},
@@ -490,14 +493,15 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 		},
 		Drafts: map[string]state.SessionDraft{},
 	}
-	a.AgentRuntime.EnsureCollabRuntime()
 	a.EnsurePanes()
-	a.Panes.Primary.SessionID = "sess-parent"
-	a.Bus.SessionTitleByID = func(id string) string {
-		if s, ok := a.FindSession(id); ok {
-			return s.Title
-		}
-		return id
+	a.Composer.Panes.Primary.SessionID = "sess-parent"
+	toolsHost := &chattools.Host{
+		SessionTitleByID: func(id string) string {
+			if s, ok := a.FindSession(id); ok {
+				return s.Title
+			}
+			return id
+		},
 	}
 
 	respCh := make(chan agent.ApprovalDecision, 1)
@@ -509,7 +513,10 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 		Detail:    "go test ./...",
 	}, respCh, time.Now().Add(5*time.Minute))
 
-	cpChild := childchat.New()
+	cpChild := childchat.New(&childchat.Host{
+		Tools:    toolsHost,
+		Composer: &childchat.ComposerHost{Tools: toolsHost},
+	})
 	t.Cleanup(cpChild.ReleaseAll)
 
 	showChildPanel := false
@@ -525,7 +532,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 		}
 		ui.Row(c.Key("m2-approval-root")).Fill().Gap(8).Children(func() {
 			ui.Column(c.Key("m2-parent-col")).Width(480).FillHeight().Children(func() {
-				chattools.BuildApprovalBannerFor(a, c, pal, a.Panes.Primary)
+				chattools.BuildApprovalBannerFor(a, toolsHost, c, pal, a.Composer.Panes.Primary)
 			})
 			if showChildPanel {
 				cpChild.Build(a, c, pal, childchat.Options{
@@ -545,7 +552,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	if !tester.HasText("执行诊断脚本") || !tester.HasText("来自 代码审计子代理") {
 		t.Fatalf("未认领直接子会话审批应冒泡至父会话并标注来源，实际=%q", tester.Texts())
 	}
-	if a.AgentRuntime.ApprovalClaims.IsClaimed("sess-child") {
+	if a.RT.ApprovalClaims.IsClaimed("sess-child") {
 		t.Fatal("未挂载 ChildPane 前不应处于认领态")
 	}
 
@@ -553,7 +560,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	showChildPanel = true
 	tester.Frame()
 	tester.Frame()
-	if !a.AgentRuntime.ApprovalClaims.IsClaimed("sess-child") {
+	if !a.RT.ApprovalClaims.IsClaimed("sess-child") {
 		t.Fatal("ChildPane 开启 ClaimApprovals 后必须登记 ApprovalClaims")
 	}
 	if tester.HasText("来自 代码审计子代理") {
@@ -574,7 +581,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	cpChild.Release("subagents-panel")
 	tester.SetDark(true)
 	tester.Frame()
-	if a.AgentRuntime.ApprovalClaims.IsClaimed("sess-child") {
+	if a.RT.ApprovalClaims.IsClaimed("sess-child") {
 		t.Fatal("Release 后必须解除审批认领")
 	}
 	if !tester.HasText("执行诊断脚本") || !tester.HasText("来自 代码审计子代理") {
@@ -583,7 +590,10 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 }
 
 func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
+		RT:        rt,
 		CurrentID: "sess-main",
 		Sessions: []session.Summary{
 			{ID: "sess-main", Title: "主会话", MessageCount: 4},
@@ -598,15 +608,19 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 		matchTool:  "subagent_spawn",
 		matchDeliv: "subagent_report",
 	}
-	if err := shellbuiltin.InitWithPlugins(a, nil, plugin); err != nil {
+	if err := shellbuiltin.InitWithPlugins(a, nil, nil, plugin); err != nil {
 		t.Fatalf("初始化卡片测试插件失败: %v", err)
 	}
 	a.EnsurePanes()
-	a.Panes.Primary.SessionID = "sess-main"
-	a.Panes.Primary.StageW = 760
+	a.Composer.Panes.Primary.SessionID = "sess-main"
+	a.Composer.Panes.Primary.StageW = 760
 
 	var opened []string
-	a.Bus.OpenSession = func(id string) { opened = append(opened, id) }
+	openSess := func(id string) { opened = append(opened, id) }
+	trHost := &chattranscript.Host{
+		OpenSession: openSess,
+		Cards:       &chattranscript.CardsHost{OpenSession: openSess},
+	}
 
 	now := time.Now()
 	sv := &state.SessionView{
@@ -685,7 +699,7 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 	pLight := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c.Key("m2-transcript-host")).Fill().Children(func() {
-			chattranscript.BuildTranscriptFor(a, c, sv, a.Panes.Primary, pLight)
+			chattranscript.BuildTranscriptFor(a, trHost, c, sv, a.Composer.Panes.Primary, pLight)
 		})
 	}, 820, 760)
 	tester.SetLocale("zh-Hans")
@@ -714,7 +728,7 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 	}
 
 	// 热停用插件后，工具卡片与投递行均优雅回落宿主默认样式，且仍保留 AnsweredBy 注脚。
-	if err := shellbuiltin.SetPluginEnabled(a, plugin.id, false); err != nil {
+	if err := shellbuiltin.SetPluginEnabled(a, nil, plugin.id, false); err != nil {
 		t.Fatalf("热停用卡片插件失败: %v", err)
 	}
 	tester.Frame()

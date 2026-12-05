@@ -32,37 +32,50 @@ var (
 )
 
 // Plugin 是 plume.sessions 会话互通内置插件的 L3 原生宿主适配器。
+// Host 定义会话互通插件对主壳层的显式回调依赖。
+type Host struct {
+	OpenSession func(sessionID string)
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 type Plugin struct {
-	app     *state.App
-	svc     *sessionsdomain.Service
-	tools   []agent.Tool
-	hooks   []agent.Hook
-	mu      sync.RWMutex
-	host    stateplugins.HostContext
-	live    map[string]sessionsdomain.SessionLiveInfo
-	seenIDs []string
-	seenSet map[string]struct{}
-	enabled atomic.Bool
+	app       *state.App
+	shellHost *Host
+	svc       *sessionsdomain.Service
+	tools     []agent.Tool
+	hooks     []agent.Hook
+	mu        sync.RWMutex
+	host      stateplugins.HostContext
+	live      map[string]sessionsdomain.SessionLiveInfo
+	seenIDs   []string
+	seenSet   map[string]struct{}
+	enabled   atomic.Bool
 }
 
 // New 构造绑定指定应用状态内核的会话互通内置插件实例。
-func New(a *state.App) *Plugin {
+func New(a *state.App, h *Host) *Plugin {
 	p := &Plugin{
-		app:     a,
-		live:    map[string]sessionsdomain.SessionLiveInfo{},
-		seenSet: map[string]struct{}{},
+		app:       a,
+		shellHost: h.orEmpty(),
+		live:      map[string]sessionsdomain.SessionLiveInfo{},
+		seenSet:   map[string]struct{}{},
 	}
 
 	var deps sessionsdomain.HostDeps
 	if a != nil {
-		a.AgentRuntime.EnsureCollabRuntime()
 		deps = sessionsdomain.HostDeps{
-			Store:        a.Store,
+			Store:        a.RT.Store,
 			ListSessions: p.listSessionsSafe,
-			Hub:          a.AgentRuntime.CollabHub,
-			Ledger:       a.AgentRuntime.LetterLedger,
-			Causes:       a.AgentRuntime.TurnCauses,
-			Pacer:        a.AgentRuntime.PeerPacer,
+			Hub:          a.RT.CollabHub,
+			Ledger:       a.RT.LetterLedger,
+			Causes:       a.RT.TurnCauses,
+			Pacer:        a.RT.PeerPacer,
 			LiveStatus:   p.liveStatusSafe,
 			OnLetterSent: func(letter delivery.PeerLetter, _ delivery.LetterReceipt) {
 				p.trackLetterID(letter.ID)
@@ -111,8 +124,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	p.mu.Unlock()
 
 	if p.app != nil {
-		p.app.AgentRuntime.EnsureCollabRuntime()
-		if ledger := p.app.AgentRuntime.LetterLedger; ledger != nil {
+		if ledger := p.app.RT.LetterLedger; ledger != nil {
 			ledger.SetOnChange(p.handleLedgerChange)
 		}
 	}
@@ -130,8 +142,8 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	clear(p.live)
 	p.mu.Unlock()
 
-	if p.app != nil && p.app.AgentRuntime.LetterLedger != nil {
-		p.app.AgentRuntime.LetterLedger.SetOnChange(nil)
+	if p.app != nil && p.app.RT.LetterLedger != nil {
+		p.app.RT.LetterLedger.SetOnChange(nil)
 	}
 	if host != nil {
 		host.RequestRepaint()
@@ -246,14 +258,14 @@ func (p *Plugin) cleanupSessionState(sessionID, reason string, deleted bool) {
 	if p.app == nil {
 		return
 	}
-	if hub := p.app.AgentRuntime.CollabHub; hub != nil {
+	if hub := p.app.RT.CollabHub; hub != nil {
 		hub.CancelSession(sessionID, delivery.CancelClosed)
 	}
-	if ledger := p.app.AgentRuntime.LetterLedger; ledger != nil {
+	if ledger := p.app.RT.LetterLedger; ledger != nil {
 		ledger.CloseForSession(sessionID, reason)
 	}
-	if deleted && p.app.AgentRuntime.PeerPacer != nil {
-		p.app.AgentRuntime.PeerPacer.ForgetSession(sessionID)
+	if deleted && p.app.RT.PeerPacer != nil {
+		p.app.RT.PeerPacer.ForgetSession(sessionID)
 	}
 	p.requestRepaint()
 }
@@ -295,7 +307,7 @@ func (p *Plugin) ledger() *delivery.LetterLedger {
 	if p == nil || p.app == nil {
 		return nil
 	}
-	return p.app.AgentRuntime.LetterLedger
+	return p.app.RT.LetterLedger
 }
 
 func (p *Plugin) requestRepaint() {
@@ -306,8 +318,8 @@ func (p *Plugin) requestRepaint() {
 		host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.Update != nil {
-		p.app.Update(func() {})
+	if p.app != nil && p.app.RT.HasDispatch() {
+		p.app.RT.Dispatch(func() {})
 	}
 }
 
@@ -330,14 +342,14 @@ func (p *Plugin) openTargetSession(sessionID string) {
 	if p.app == nil {
 		return
 	}
-	if p.app.Bus.OpenSession != nil {
-		p.app.Bus.OpenSession(sid)
+	if p.shellHost.OpenSession != nil {
+		p.shellHost.OpenSession(sid)
 		return
 	}
-	// 无 Bus.OpenSession 时的双分屏原地切焦兜底（生产环境由 shell.openSession 统一接管并原地切焦）。
-	if p.app.Panes.IsSplit() {
-		if other := p.app.Panes.PaneForSession(sid); other != nil {
-			p.app.Panes.SetActive(other.ID)
+	// 无 OpenSession 回调时的双分屏原地切焦兜底（生产环境由 shell 注入 sessions.OpenSession）。
+	if p.app.Composer.Panes.IsSplit() {
+		if other := p.app.Composer.Panes.PaneForSession(sid); other != nil {
+			p.app.Composer.Panes.SetActive(other.ID)
 			p.app.CurrentID = sid
 		}
 	}
@@ -347,8 +359,11 @@ func (p *Plugin) listSessionsSafe(ctx context.Context) ([]session.Summary, error
 	if p == nil || p.app == nil {
 		return nil, nil
 	}
-	if p.app.Store != nil {
-		return p.app.Store.List(ctx)
+	if p.app.RT != nil && p.app.RT.Store != nil {
+		return p.app.RT.Store.List(ctx)
+	}
+	if p.app.RT != nil && p.app.RT.HasDispatch() {
+		return nil, nil
 	}
 	out := make([]session.Summary, len(p.app.Sessions))
 	copy(out, p.app.Sessions)
@@ -359,10 +374,14 @@ func (p *Plugin) findSessionSafe(sessionID string) (session.Summary, bool) {
 	if p == nil || p.app == nil || sessionID == "" {
 		return session.Summary{}, false
 	}
-	if p.app.Store != nil {
-		if s, err := p.app.Store.Get(context.Background(), sessionID); err == nil {
+	if p.app.RT != nil && p.app.RT.Store != nil {
+		if s, err := p.app.RT.Store.Get(context.Background(), sessionID); err == nil {
 			return s, true
 		}
+		return session.Summary{}, false
+	}
+	if p.app.RT != nil && p.app.RT.HasDispatch() {
+		return session.Summary{}, false
 	}
 	return p.app.FindSession(sessionID)
 }

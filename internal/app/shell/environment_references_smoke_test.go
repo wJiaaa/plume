@@ -14,7 +14,10 @@ import (
 	"testing"
 	"time"
 
+	deskmedia "plume/internal/app/desktop/media"
+	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -90,9 +93,9 @@ func (m *envRefToolStepModel) Stream(_ context.Context, _ []llm.Message, onText 
 // 3. 模拟重启清空内存视图并从 SQLite 重载会话后，引用文件芯片与图片缩略图完整恢复。
 func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
@@ -102,20 +105,20 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	if err := os.WriteFile(docPath, []byte("environment card references spec\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fileAtt, err := h.app.loadFileAttachment(docPath)
+	fileAtt, err := deskmedia.LoadFileAttachment(&h.app.App, docPath)
 	if err != nil {
 		t.Fatalf("加载本地文本附件失败: %v", err)
 	}
-	userImgAtt, err := h.app.saveImageAttachment("user-shot.png", encodeSolidTestPNG(t, color.RGBA{R: 40, G: 130, B: 230, A: 255}), "image/png")
+	userImgAtt, err := deskmedia.SaveImageAttachment(&h.app.App, "user-shot.png", encodeSolidTestPNG(t, color.RGBA{R: 40, G: 130, B: 230, A: 255}), "image/png")
 	if err != nil {
 		t.Fatalf("保存用户图片附件失败: %v", err)
 	}
-	toolImgAtt, err := h.app.saveImageAttachment("tool-shot.png", encodeSolidTestPNG(t, color.RGBA{R: 220, G: 90, B: 50, A: 255}), "image/png")
+	toolImgAtt, err := deskmedia.SaveImageAttachment(&h.app.App, "tool-shot.png", encodeSolidTestPNG(t, color.RGBA{R: 220, G: 90, B: 50, A: 255}), "image/png")
 	if err != nil {
 		t.Fatalf("保存工具图片附件失败: %v", err)
 	}
 
-	h.app.Agent.Registry().RegisterTool(envRefCaptureTool{
+	h.app.RT.Agent.Registry().RegisterTool(envRefCaptureTool{
 		images: []llm.Content{{
 			Type:      "image",
 			MediaType: "image/png",
@@ -126,7 +129,7 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	stepModel := &envRefToolStepModel{}
 	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return stepModel }
 
-	h.app.sendMessage("请检查设计文档并截一张图", []pendingAttachment{fileAtt, userImgAtt}, "")
+	h.app.turns.SendMessage("请检查设计文档并截一张图", []state.PendingAttachment{fileAtt, userImgAtt}, "")
 	h.applyUntil("等待含工具图片的对话轮次完成", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && v.Id != "" && v.Cancel == nil && len(v.Messages) >= 3 && v.Messages[len(v.Messages)-1].Done
@@ -165,7 +168,7 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	// 模拟重启：清空内存 sessionView 缓存后重新打开会话。
 	delete(h.app.Views, sid)
 	h.app.CurrentID = ""
-	h.app.openSession(sid)
+	h.app.sessions.OpenSession(sid)
 	h.applyUntil("从 SQLite 重载会话并恢复引用", func() bool {
 		v := h.app.CurrentView()
 		return v != nil && !v.Loading && len(v.Messages) >= 3
@@ -188,9 +191,9 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 // 点击文件芯片打开右侧预览面板，点击第 3 张缩略图打开全屏灯箱且定位 index == 2。
 func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
@@ -213,7 +216,7 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	imgContents := make([]llm.Content, 0, 11)
 	for i := 0; i < 10; i++ {
 		col := color.RGBA{R: uint8(20 + i*22), G: uint8(90 + i*10), B: uint8(220 - i*15), A: 255}
-		att, err := h.app.saveImageAttachment(fmt.Sprintf("shot-%02d.png", i+1), encodeSolidTestPNG(t, col), "image/png")
+		att, err := deskmedia.SaveImageAttachment(&h.app.App, fmt.Sprintf("shot-%02d.png", i+1), encodeSolidTestPNG(t, col), "image/png")
 		if err != nil {
 			t.Fatalf("保存第 %d 张测试图失败: %v", i+1, err)
 		}
@@ -275,9 +278,9 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	}
 	h.applyUntil("等待文件预览面板打开并加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
-		return h.app.PanelOpen && tab != nil && tab.Kind == panelPreview && tab.Preview != nil &&
+		return h.app.Panels.PanelOpen && tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil &&
 			filepath.Clean(tab.Preview.Path) == filepath.Clean(filePaths[1]) &&
-			tab.Preview.Mode == previewCode
+			tab.Preview.Mode == state.PreviewCode
 	})
 	h.settle()
 
@@ -290,20 +293,20 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 		t.Fatalf("点击第 3 张缩略图失败: %v", err)
 	}
 	h.settle()
-	if h.app.Lightbox == nil {
+	if h.app.Overlays.Lightbox == nil {
 		t.Fatalf("点击缩略图后应打开全屏图片灯箱")
 	}
-	if len(h.app.Lightbox.Images) != 10 || h.app.Lightbox.Index != 2 {
-		t.Fatalf("灯箱图片总数或索引异常: len=%d index=%d", len(h.app.Lightbox.Images), h.app.Lightbox.Index)
+	if len(h.app.Overlays.Lightbox.Images) != 10 || h.app.Overlays.Lightbox.Index != 2 {
+		t.Fatalf("灯箱图片总数或索引异常: len=%d index=%d", len(h.app.Overlays.Lightbox.Images), h.app.Overlays.Lightbox.Index)
 	}
 }
 
 // TestEnvironmentReferencesCollapsePersistsToPrefs 验证折叠「引用」保留计数并落盘 preferences.json，重载后保持折叠。
 func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
@@ -348,13 +351,13 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	}
 
 	h.applyUntil("等待 preferences.json 持久化折叠状态", func() bool {
-		reloaded, err := loadPreferences(h.app.DataDir)
+		reloaded, err := state.LoadPreferences(h.app.DataDir)
 		return err == nil && reloaded.EnvironmentCard != nil &&
 			slices.Equal(reloaded.EnvironmentCard.Collapsed, []string{string(envview.SectionReferences)})
 	})
-	h.app.PrefsWriter.Close()
+	h.app.RT.PrefsWriter.Close()
 
-	reloaded, err := loadPreferences(h.app.DataDir)
+	reloaded, err := state.LoadPreferences(h.app.DataDir)
 	if err != nil {
 		t.Fatalf("重读 preferences.json 失败: %v", err)
 	}
@@ -373,9 +376,9 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 // TestEnvironmentReferencesFrameBudget 在 20 文件 + 20 图片的已缓存会话上测量环境卡片开启态单帧构建耗时（目标 < 16ms）。
 func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = boolPtr(false)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = preferredEditorReveal
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.setGateway(testGateway)
@@ -390,7 +393,7 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	imgContents := make([]llm.Content, 0, 20)
 	for i := 0; i < 20; i++ {
 		col := color.RGBA{R: uint8(10 + i*11), G: uint8(40 + i*9), B: uint8(240 - i*10), A: 255}
-		att, err := h.app.saveImageAttachment(fmt.Sprintf("bench-img-%02d.png", i+1), encodeSolidTestPNG(t, col), "image/png")
+		att, err := deskmedia.SaveImageAttachment(&h.app.App, fmt.Sprintf("bench-img-%02d.png", i+1), encodeSolidTestPNG(t, col), "image/png")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -410,12 +413,12 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	})
 
 	// 展开全部 40 项并预热异步缩略图解码缓存，使稳态帧只测纯构建与渲染开销。
-	h.app.EnvCard.AllReferences = true
+	h.app.Overlays.EnvCard.AllReferences = true
 	h.settle()
 	h.applyUntil("等待 20 张缩略图解码缓存就绪", func() bool {
 		h.tester.Frame()
 		for _, img := range imgContents {
-			bmp, _ := h.app.mediaThumbBitmapState(img.Path, mediaThumbSmallMax)
+			bmp, _ := deskmedia.MediaThumbBitmapState(&h.app.App, img.Path, deskmedia.MediaThumbSmallMax)
 			if bmp == nil {
 				return false
 			}

@@ -2,13 +2,26 @@
 package windows
 
 import (
-	"sync"
+	"fmt"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/core/commands"
 )
+
+func draftQuotesEqual(a, b []state.DraftQuote) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Id != b[i].Id || a[i].Text != b[i].Text || a[i].From != b[i].From {
+			return false
+		}
+	}
+	return true
+}
 
 func (a *view) drainPopoutToasts(pending *[]ui.Toast) {
 	if pending == nil || len(*pending) == 0 {
@@ -22,16 +35,20 @@ func (a *view) drainPopoutToasts(pending *[]ui.Toast) {
 }
 
 func (a *view) syncSessionWindowDraftByID(sessionID string) {
-	if sessionID == "" || a.SessionWindows == nil {
+	if sessionID == "" || a.Panels.SessionWindows == nil {
 		return
 	}
-	if sw := a.SessionWindows[sessionID]; sw != nil {
+	if sw := a.Panels.SessionWindows[sessionID]; sw != nil {
 		sw.InputDirty = true
 		a.syncSessionWindowDraft(sw)
 	}
 }
 
 func (a *view) syncSessionWindowDraft(sw *state.SessionPopoutWindow) {
+	a.syncSessionWindowDraftWithMedia(sw, false)
+}
+
+func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, syncEmptyMedia bool) {
 	if sw == nil || sw.SessionID == "" {
 		return
 	}
@@ -42,18 +59,18 @@ func (a *view) syncSessionWindowDraft(sw *state.SessionPopoutWindow) {
 		a.Drafts = map[string]state.SessionDraft{}
 	}
 	cur := a.Drafts[sw.SessionID]
-	hasPopoutMedia := len(swDraft.Attachments) > 0 || len(swDraft.Quotes) > 0 || len(swDraft.AttachmentChips.Detached) > 0
-	if hasPopoutMedia {
+	syncMedia := syncEmptyMedia || len(swDraft.Attachments) > 0 || len(swDraft.Quotes) > 0 || len(swDraft.AttachmentChips.Detached) > 0
+	if syncMedia {
 		cur.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
 		cur.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
 	} else if a.CurrentID == sw.SessionID {
-		cur.Attachments = append([]state.PendingAttachment(nil), a.Attachments...)
-		cur.Quotes = append([]state.DraftQuote(nil), a.Quotes...)
+		cur.Attachments = append([]state.PendingAttachment(nil), a.Composer.Attachments...)
+		cur.Quotes = append([]state.DraftQuote(nil), a.Composer.Quotes...)
 	}
 	cur.Text = swDraft.Input
 	if cur.Text == "" && len(cur.Attachments) == 0 && len(cur.Quotes) == 0 {
 		delete(a.Drafts, sw.SessionID)
-		if entry := a.SessionUIStore[sw.SessionID]; entry != nil {
+		if entry := a.Composer.SessionUIStore[sw.SessionID]; entry != nil {
 			entry.Draft = state.SessionDraft{}
 		}
 	} else {
@@ -67,12 +84,19 @@ func (a *view) syncSessionWindowDraft(sw *state.SessionPopoutWindow) {
 		}
 		dst := &vp.Composer.ComposerDraftState
 		if a.IsLegacyPrimaryPane(vp) {
-			dst = &a.ComposerDraftState
+			dst = &a.Composer.ComposerDraftState
 		}
-		if hasPopoutMedia {
+		if syncMedia && (!slices.Equal(dst.Attachments, swDraft.Attachments) || !draftQuotesEqual(dst.Quotes, swDraft.Quotes)) {
 			dst.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
 			dst.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
-			dst.AttachmentChips.Version++
+			if len(dst.Attachments) == 0 {
+				dst.AttachmentChips.Reset()
+			} else {
+				dst.AttachmentChips.Version++
+			}
+			if len(dst.Quotes) == 0 {
+				dst.QuotePreviewID = ""
+			}
 			updatedMain = true
 		}
 		if dst.Input != swDraft.Input {
@@ -83,24 +107,39 @@ func (a *view) syncSessionWindowDraft(sw *state.SessionPopoutWindow) {
 			updatedMain = true
 		}
 	}
-	if !updatedMain && a.CurrentID == sw.SessionID && a.Input != swDraft.Input {
-		a.Input = swDraft.Input
-		a.PendingDraft = swDraft.Input
-		a.PendingDraftSet = true
-		a.PendingDraftFromPopout = true
-		updatedMain = true
+	if !updatedMain && a.CurrentID == sw.SessionID {
+		if syncMedia && (!slices.Equal(a.Composer.Attachments, swDraft.Attachments) || !draftQuotesEqual(a.Composer.Quotes, swDraft.Quotes)) {
+			a.Composer.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
+			a.Composer.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
+			if len(a.Composer.Attachments) == 0 {
+				a.Composer.AttachmentChips.Reset()
+			} else {
+				a.Composer.AttachmentChips.Version++
+			}
+			if len(a.Composer.Quotes) == 0 {
+				a.Composer.QuotePreviewID = ""
+			}
+			updatedMain = true
+		}
+		if a.Composer.Input != swDraft.Input {
+			a.Composer.Input = swDraft.Input
+			a.Composer.PendingDraft = swDraft.Input
+			a.Composer.PendingDraftSet = true
+			a.Composer.PendingDraftFromPopout = true
+			updatedMain = true
+		}
 	}
-	if updatedMain && a.Update != nil {
-		a.Update(func() {})
+	if updatedMain && a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
 	}
 }
 
 // pushDraftToSessionWindow 将主窗口对当前会话草稿的编辑或清空实时同步到打开中的独立会话窗。
 func (a *view) pushDraftToSessionWindow(sessionID, text string) {
-	if sessionID == "" || a.SessionWindows == nil {
+	if sessionID == "" || a.Panels.SessionWindows == nil {
 		return
 	}
-	sw := a.SessionWindows[sessionID]
+	sw := a.Panels.SessionWindows[sessionID]
 	if sw == nil || sw.Closing {
 		return
 	}
@@ -113,13 +152,40 @@ func (a *view) pushDraftToSessionWindow(sessionID, text string) {
 		dst.PendingDraftSet = true
 		dst.PendingDraftFromMain = true
 	}
-	if a.CurrentID == sessionID {
-		if len(a.Attachments) != len(dst.Attachments) || len(a.Quotes) != len(dst.Quotes) {
-			dst.Attachments = append([]state.PendingAttachment(nil), a.Attachments...)
-			dst.Quotes = append([]state.DraftQuote(nil), a.Quotes...)
-			dst.AttachmentChips.Version++
-			changed = true
+	var srcAtts []state.PendingAttachment
+	var srcQuotes []state.DraftQuote
+	hasSrcMedia := false
+	for _, vp := range a.VisiblePanes() {
+		if vp == nil || vp.SessionID != sessionID {
+			continue
 		}
+		src := &vp.Composer.ComposerDraftState
+		if a.IsLegacyPrimaryPane(vp) {
+			src = &a.Composer.ComposerDraftState
+		}
+		srcAtts, srcQuotes, hasSrcMedia = src.Attachments, src.Quotes, true
+		break
+	}
+	if !hasSrcMedia && a.CurrentID == sessionID {
+		srcAtts, srcQuotes, hasSrcMedia = a.Composer.Attachments, a.Composer.Quotes, true
+	}
+	if !hasSrcMedia && a.Drafts != nil {
+		if d, ok := a.Drafts[sessionID]; ok {
+			srcAtts, srcQuotes, hasSrcMedia = d.Attachments, d.Quotes, true
+		}
+	}
+	if hasSrcMedia && (!slices.Equal(srcAtts, dst.Attachments) || !draftQuotesEqual(srcQuotes, dst.Quotes)) {
+		dst.Attachments = append([]state.PendingAttachment(nil), srcAtts...)
+		dst.Quotes = append([]state.DraftQuote(nil), srcQuotes...)
+		if len(dst.Attachments) == 0 {
+			dst.AttachmentChips.Reset()
+		} else {
+			dst.AttachmentChips.Version++
+		}
+		if len(dst.Quotes) == 0 {
+			dst.QuotePreviewID = ""
+		}
+		changed = true
 	}
 	if !changed {
 		return
@@ -141,33 +207,46 @@ func (a *view) cleanupSessionWindowOverlays(sw *state.SessionPopoutWindow) {
 		return
 	}
 	id := sw.Pane.ID
-	if a.AnchorPaneID == id {
+	if a.Overlays.AnchorPaneID == id {
 		if a.SessionList.Menu != nil && a.SessionList.Menu.BelowAnchor {
 			a.CloseSessionMenu()
 		}
 		a.CloseTransientPopovers()
 		a.ClearAnchorPane()
 	}
-	if a.TargetPaneID == id {
-		a.FullAccessConfirm = false
-		a.RetryConfirm = false
-		a.RevertConfirm = nil
+	if a.Overlays.TargetPaneID == id {
+		a.Overlays.FullAccessConfirm = false
+		a.Overlays.RetryConfirm = false
+		a.Overlays.RevertConfirm = nil
 		a.AgentRuntime.Workflow.RevertModal = nil
 		a.AgentRuntime.Workflow.UndoConfirm = nil
 		a.SessionList.Rename = nil
 		a.SessionList.ConfirmDelete = nil
 		a.ClearConfirmTarget()
 	}
-	if a.FileCandidatesMenu != nil && a.FileCandidatesMenu.PaneID == id {
-		a.FileCandidatesMenu = nil
+	if a.Overlays.FileCandidatesMenu != nil && a.Overlays.FileCandidatesMenu.PaneID == id {
+		a.Overlays.FileCandidatesMenu = nil
 	}
-	if a.Lightbox != nil && a.Lightbox.PaneID == id {
+	if a.Overlays.Lightbox != nil && a.Overlays.Lightbox.PaneID == id {
+		a.CloseImageLightbox()
+	}
+}
+
+func panelPopoutPaneID(pw *state.PanelPopoutWindow) string {
+	if pw == nil {
+		return ""
+	}
+	return fmt.Sprintf("popout:panel:%d", pw.Id)
+}
+
+func (a *view) cleanupPanelWindowOverlays(pw *state.PanelPopoutWindow) {
+	if id := panelPopoutPaneID(pw); id != "" && a.Overlays.Lightbox != nil && a.Overlays.Lightbox.PaneID == id {
 		a.CloseImageLightbox()
 	}
 }
 
 func (a *view) closeSessionWindow(sessionID string) {
-	sw := a.SessionWindows[sessionID]
+	sw := a.Panels.SessionWindows[sessionID]
 	if sw == nil || sw.Closing {
 		return
 	}
@@ -177,7 +256,7 @@ func (a *view) closeSessionWindow(sessionID string) {
 	a.cleanupSessionWindowOverlays(sw)
 	a.drainPopoutToasts(&sw.PendingToasts)
 	sw.Closing = true
-	delete(a.SessionWindows, sessionID)
+	delete(a.Panels.SessionWindows, sessionID)
 	if sw.Win != nil {
 		sw.Win.Close()
 	}
@@ -191,7 +270,7 @@ func (a *view) sendToSession(sessionID, text string) {
 	if view == nil || view.Disposed {
 		return
 	}
-	a.Bus.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
+	a.host.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
 }
 
 func (a *view) pushSessionWindowToast(sw *state.SessionPopoutWindow, t ui.Toast) {
@@ -227,28 +306,17 @@ func (a *view) clearSessionWindowInput(sw *state.SessionPopoutWindow, setText fu
 	}
 	draft.Input = ""
 	sw.InputDirty = true
-	a.syncSessionWindowDraft(sw)
+	a.syncSessionWindowDraftWithMedia(sw, true)
 }
 
 // --- 会话可见性与侧栏高亮 ---
-
-var (
-	extraVisibilityMu     sync.RWMutex
-	extraVisibilityChecks = map[*state.App]func(string) bool{}
-)
 
 // SetExtraSessionVisibilityCheck 为指定应用实例注册附加会话可见性判定钩子（如双会话分屏插件），传入 nil 解除注册。
 func SetExtraSessionVisibilityCheck(a *state.App, check func(sessionID string) bool) {
 	if a == nil {
 		return
 	}
-	extraVisibilityMu.Lock()
-	if check == nil {
-		delete(extraVisibilityChecks, a)
-	} else {
-		extraVisibilityChecks[a] = check
-	}
-	extraVisibilityMu.Unlock()
+	a.Panels.ExtraVisibilityCheck = check
 }
 
 // IsSessionVisibleWith 判断会话是否在主窗当前会话、独立会话窗、已注册双屏检查钩子或给定附加可见集合中可见。
@@ -272,7 +340,7 @@ func (a *view) isSessionVisibleWith(sessionID string, extraVisible ...string) bo
 	if a.CurrentID == sessionID {
 		return true
 	}
-	if a.SessionWindows != nil && a.SessionWindows[sessionID] != nil {
+	if a.Panels.SessionWindows != nil && a.Panels.SessionWindows[sessionID] != nil {
 		return true
 	}
 	for _, id := range extraVisible {
@@ -280,10 +348,7 @@ func (a *view) isSessionVisibleWith(sessionID string, extraVisible ...string) bo
 			return true
 		}
 	}
-	extraVisibilityMu.RLock()
-	check := extraVisibilityChecks[a.App]
-	extraVisibilityMu.RUnlock()
-	if check != nil && check(sessionID) {
+	if a.Panels.ExtraVisibilityCheck != nil && a.Panels.ExtraVisibilityCheck(sessionID) {
 		return true
 	}
 	return false
@@ -297,7 +362,7 @@ func (a *view) onSessionArchivedOrDeleted(sessionID string, deleted bool, wasArc
 	if sessionID == "" {
 		return
 	}
-	if sw := a.SessionWindows[sessionID]; sw != nil && (deleted || !wasArchived) {
+	if sw := a.Panels.SessionWindows[sessionID]; sw != nil && (deleted || !wasArchived) {
 		a.closeSessionWindow(sessionID)
 	}
 	if deleted {

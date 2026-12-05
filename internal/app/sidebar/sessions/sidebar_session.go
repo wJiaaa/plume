@@ -122,10 +122,10 @@ func (a *view) hasPendingApproval(id string) bool {
 	if id == "" {
 		return false
 	}
-	if a.Bus.HasPendingApprovalForSession != nil {
-		return a.Bus.HasPendingApprovalForSession(id)
+	if a.host.HasPendingApprovalForSession != nil {
+		return a.host.HasPendingApprovalForSession(id)
 	}
-	for _, pa := range a.Approvals {
+	for _, pa := range a.Overlays.Approvals {
 		if pa != nil && pa.Req.SessionID == id {
 			return true
 		}
@@ -134,11 +134,11 @@ func (a *view) hasPendingApproval(id string) bool {
 }
 
 func (a *view) hasRunningBackground(id string) bool {
-	if id == "" || a.AgentRuntime.BgJobs == nil {
+	if id == "" || a.RT == nil || a.RT.BgJobs == nil {
 		return false
 	}
 	// 仅计入未结束的一次性后台任务，排除常驻监视器 RunningMonitorsCount，避免常驻监控误亮运行灯。
-	return a.AgentRuntime.BgJobs.PendingCount(id) > 0
+	return a.RT.BgJobs.PendingCount(id) > 0
 }
 
 // hasRunningSessionOrSubsessions 校验目标会话或其名下任意隐藏子会话（含活跃子 Agent / 侧边聊天）是否正在运行。
@@ -149,8 +149,8 @@ func (a *view) hasRunningSessionOrSubsessions(id string) bool {
 	if a.IsRunning(id) {
 		return true
 	}
-	if a.AgentRuntime.ChildTasks != nil {
-		if pending, _ := a.AgentRuntime.ChildTasks.PendingSummary(id); pending > 0 {
+	if a.RT != nil && a.RT.ChildTasks != nil {
+		if pending, _ := a.RT.ChildTasks.PendingSummary(id); pending > 0 {
 			return true
 		}
 	}
@@ -285,7 +285,7 @@ func SidebarSessionReq(a *state.App, s session.Summary, inTitleBar bool) statepl
 }
 
 func (a *view) publishSessionLifecycleEvent(kind stateplugins.SessionEventKind, id string, deleted, archived bool) {
-	if a.AgentRuntime.Plugins == nil || id == "" {
+	if (a.RT == nil || a.RT.Plugins == nil) || id == "" {
 		return
 	}
 	ev := stateplugins.SessionEvent{
@@ -299,12 +299,12 @@ func (a *view) publishSessionLifecycleEvent(kind stateplugins.SessionEventKind, 
 		ev.ParentID = s.ParentID()
 		ev.ProjectID = s.ProjectID
 	}
-	a.AgentRuntime.Plugins.PublishEvent(ev)
+	a.RT.Plugins.PublishEvent(ev)
 }
 
 func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bool) {
-	if a.Bus.OnSessionArchivedOrDeleted != nil {
-		a.Bus.OnSessionArchivedOrDeleted(id, deleted, wasArchived)
+	if a.host.OnSessionArchivedOrDeleted != nil {
+		a.host.OnSessionArchivedOrDeleted(id, deleted, wasArchived)
 		return
 	}
 	if deleted {
@@ -315,13 +315,13 @@ func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bo
 }
 
 func (a *view) notifySessionUnarchivedIfUnwired(id string) {
-	if a.Bus.OnSessionArchivedOrDeleted == nil {
+	if a.host.OnSessionArchivedOrDeleted == nil {
 		a.publishSessionLifecycleEvent(stateplugins.EventSessionArchived, id, false, false)
 	}
 }
 
 func (a *view) clearActivePaneIfMatch(id string) {
-	if ap := a.Panes.Active(); ap != nil && ap.SessionID == id {
+	if ap := a.Composer.Panes.Active(); ap != nil && ap.SessionID == id {
 		ap.SessionID = ""
 	}
 }
@@ -367,10 +367,10 @@ func (a *view) isSessionVisibleInStage(id string) bool {
 	if id == "" {
 		return false
 	}
-	if id == a.CurrentID || slices.Contains(a.Panes.VisibleSessionIDs(), id) {
+	if id == a.CurrentID || slices.Contains(a.Composer.Panes.VisibleSessionIDs(), id) {
 		return true
 	}
-	return a.AgentRuntime.Plugins != nil && slices.Contains(a.AgentRuntime.Plugins.VisibleStageSessionIDs(), id)
+	return a.RT != nil && a.RT.Plugins != nil && slices.Contains(a.RT.Plugins.VisibleStageSessionIDs(), id)
 }
 
 // shouldShowSessionInSidebar 过滤掉隐藏子会话与 0 消息无标题空壳会话（保留顶层 SpawnedFrom 会话及有事/有草稿会话）。

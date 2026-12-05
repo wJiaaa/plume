@@ -1,0 +1,57 @@
+// Package sessionctl 管理会话导航、历史栈、双分屏焦点切换、草稿与引用存取、以及异步导出与附件接入。
+// controller.go 定义会话控制器入口，显式持有主线程状态指针，不依赖顶层壳层或窗口生命周期。
+package sessionctl
+
+import (
+	chatcomposer "plume/internal/app/chat/composer"
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskwin "plume/internal/app/desktop/windows"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	"plume/internal/infra/locales"
+)
+
+// Controller 封装主线程会话导航、草稿、引用与导出/附件编排。
+type Controller struct {
+	App            *state.App
+	SyncOpenPanels func(force bool)
+	SidebarProj    *sidebarproj.Host
+	SidebarSess    *sidebarsess.Host
+	DeskWin        *deskwin.Host
+	ChatComposer   *chatcomposer.Host
+	ChatModelMenu  *chatmodelmenu.Host
+}
+
+// New 构造会话控制器。
+func New(app *state.App) *Controller {
+	return &Controller{App: app}
+}
+
+// SessionTitleByID 返回指定会话的展示标题，缺省回落到本地化新会话占位文案。
+func (s *Controller) SessionTitleByID(id string) string {
+	for _, item := range s.App.Sessions {
+		if item.ID == id && item.Title != "" {
+			return item.Title
+		}
+	}
+	return locales.TrayNewSessionFallback()
+}
+
+// SessionTitleOrFallback 使用指定语言包返回会话标题或占位文案。
+func (s *Controller) SessionTitleOrFallback(sessionID string, m locales.Messages) string {
+	if t := s.SessionTitleByID(sessionID); t != "" {
+		return t
+	}
+	return m.TrayNewSessionFallback()
+}
+
+// CurrentTitle 返回当前主会话的标题。
+func (s *Controller) CurrentTitle(m locales.Messages) string {
+	return s.SessionTitleOrFallback(s.App.CurrentID, m)
+}
+
+// HasActiveChatTitle 说明顶行是否应显示对话标题：空白欢迎页无标题。
+func (s *Controller) HasActiveChatTitle() bool {
+	return s.App.CurrentID != "" || (s.App.Draft != nil && len(s.App.Draft.Messages) > 0)
+}

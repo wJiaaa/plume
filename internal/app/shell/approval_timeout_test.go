@@ -7,6 +7,11 @@ import (
 	"testing"
 	"time"
 
+	chattools "plume/internal/app/chat/tools"
+	deskoverlays "plume/internal/app/desktop/overlays"
+	setdialog "plume/internal/app/settings/dialog"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -47,18 +52,18 @@ func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	s1 := seedTestSession(t, h, "待批准会话", nil)
 	s2 := seedTestSession(t, h, "失败会话", nil)
 	h.settle()
-	h.app.setSessionActivity(s2.ID, activityFailed)
+	sidebarsess.SetSessionActivity(&h.app.App, s2.ID, state.ActivityFailed)
 
 	// 1. 验证入队审批触发桌面通知、设置过期时间，并在侧栏分组摘要与通知列表中居于最高优先级。
 	notified := 0
-	h.app.NotifyDesktop = func(sid, title, body string) {
+	h.app.Host.NotifyDesktop = func(sid, title, body string) {
 		if sid == s1.ID && title != "" {
 			notified++
 		}
 	}
 	respCh := make(chan agent.ApprovalDecision, 1)
 	exp := time.Now().Add(5 * time.Minute)
-	h.app.enqueueApproval(agent.ApprovalRequest{
+	chattools.EnqueueApproval(&h.app.App, agent.ApprovalRequest{
 		ID:        "req-1",
 		CallID:    "call-1",
 		SessionID: s1.ID,
@@ -69,25 +74,25 @@ func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	if notified != 1 {
 		t.Fatalf("入队审批应触发一次桌面通知，实际 %d", notified)
 	}
-	if !h.app.hasPendingApprovalForSession(s1.ID) || !h.app.hasPendingApprovalForCall("call-1") {
+	if !chattools.HasPendingApprovalForSession(&h.app.App, s1.ID) || !chattools.HasPendingApprovalForCall(&h.app.App, "call-1") {
 		t.Fatal("入队审批后应能按会话与调用 ID 检索到待审批状态")
 	}
-	mark, cnt := h.app.groupActivityOf([]session.Summary{s2, s1})
-	if mark != groupMarkApproval || cnt != 1 {
+	mark, cnt := sidebarsess.GroupActivityOf(&h.app.App, &h.app.sidebar.sessions, []session.Summary{s2, s1})
+	if mark != sidebarsess.GroupMarkApproval || cnt != 1 {
 		t.Fatalf("分组摘要应优先返回 groupMarkApproval(1)，实际 (%q, %d)", mark, cnt)
 	}
-	p := kit.PlumePalette(false, accentPresets[0].Color, 0.5)
-	entries := h.app.notificationEntries(locales.In("zh-Hans"), p)
+	p := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, 0.5)
+	entries := deskoverlays.NotificationEntries(&h.app.App, &h.app.desktop.overlays, locales.In("zh-Hans"), p)
 	if len(entries) < 2 || entries[0].SessionID != s1.ID {
 		t.Fatalf("通知菜单应将待批准会话置顶，实际：%+v", entries)
 	}
-	if got := h.app.unreadNotificationCount(); got != 2 {
+	if got := deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays); got != 2 {
 		t.Fatalf("未读通知数应同时计入待批准与失败会话，实际 %d", got)
 	}
 
 	// 验证原子结算：连续两次 resolveApproval 仅放行一次且不阻塞。
-	h.app.resolveApproval("req-1", agent.DecisionAllowOnce)
-	h.app.resolveApproval("req-1", agent.DecisionDeny)
+	chattools.ResolveApproval(&h.app.App, "req-1", agent.DecisionAllowOnce)
+	chattools.ResolveApproval(&h.app.App, "req-1", agent.DecisionDeny)
 	select {
 	case dec := <-respCh:
 		if dec != agent.DecisionAllowOnce {
@@ -98,21 +103,19 @@ func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	}
 
 	// 2. 验证真实 approver 计时器超时自动拒绝并清空待审批列表。
-	origTimeout := approvalTimeout
-	approvalTimeout = 60 * time.Millisecond
-	t.Cleanup(func() { approvalTimeout = origTimeout })
+	h.app.turns.ApprovalTimeout = 60 * time.Millisecond
 
 	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return &approvalTestModel{} }
-	h.app.openSession(s1.ID)
+	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 	view := h.app.CurrentView()
-	h.app.startTurn(view, "run", nil, false, h.app.Models[0])
+	h.app.turns.StartTurn(view, "run", nil, false, h.app.Models[0])
 
 	h.applyUntil("approval timeout", func() bool {
-		return !h.app.IsRunning(s1.ID) && len(h.app.Approvals) == 0
+		return !h.app.IsRunning(s1.ID) && len(h.app.Overlays.Approvals) == 0
 	})
-	if len(h.app.Approvals) != 0 {
-		t.Fatalf("超时后待审批队列应自动清空，剩余 %d 条", len(h.app.Approvals))
+	if len(h.app.Overlays.Approvals) != 0 {
+		t.Fatalf("超时后待审批队列应自动清空，剩余 %d 条", len(h.app.Overlays.Approvals))
 	}
 	if h.app.IsRunning(s1.ID) {
 		t.Fatal("超时自动拒绝后本轮应正常收尾结束")

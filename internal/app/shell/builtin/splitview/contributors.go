@@ -60,7 +60,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		if !p.ctrl.Active() {
 			return
 		}
-		if !p.app.Panes.IsSplit() {
+		if !p.app.Composer.Panes.IsSplit() {
 			p.ctrl.Reset()
 			p.app.ChatSplit.Share = 0.5
 			p.drag.reset()
@@ -77,7 +77,7 @@ func (p *Plugin) handleSessionRemoval(removedID string, archived bool) {
 	a := p.app
 	curID := a.CurrentID
 	if curID != removedID {
-		if active := a.Panes.Active(); active != nil && active.SessionID == removedID {
+		if active := a.Composer.Panes.Active(); active != nil && active.SessionID == removedID {
 			curID = removedID
 		}
 	}
@@ -121,11 +121,11 @@ func (p *Plugin) otherPaneSessionFromApp(focusedID string) string {
 	if a == nil {
 		return ""
 	}
-	if a.Panes.Primary != nil && a.Panes.Primary.SessionID != focusedID {
-		return a.Panes.Primary.SessionID
+	if a.Composer.Panes.Primary != nil && a.Composer.Panes.Primary.SessionID != focusedID {
+		return a.Composer.Panes.Primary.SessionID
 	}
-	if a.Panes.Secondary != nil && a.Panes.Secondary.SessionID != focusedID {
-		return a.Panes.Secondary.SessionID
+	if a.Composer.Panes.Secondary != nil && a.Composer.Panes.Secondary.SessionID != focusedID {
+		return a.Composer.Panes.Secondary.SessionID
 	}
 	return ""
 }

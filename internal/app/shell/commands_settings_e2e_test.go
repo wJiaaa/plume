@@ -9,6 +9,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	deskbridge "plume/internal/app/desktop/bridge"
+	setdialog "plume/internal/app/settings/dialog"
+	sidebarproj "plume/internal/app/sidebar/projects"
+	"plume/internal/app/state"
 	"plume/internal/core/commands"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -24,15 +28,15 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	var openedPaths []string
 	var openedFiles []string
 	var trashedPaths []string
-	h.app.OpenPathFn = func(path string) error {
+	h.app.Host.OpenPathFn = func(path string) error {
 		openedPaths = append(openedPaths, path)
 		return nil
 	}
-	h.app.OpenCommandFileFn = func(path string) error {
+	h.app.Host.OpenCommandFileFn = func(path string) error {
 		openedFiles = append(openedFiles, path)
 		return nil
 	}
-	h.app.TrashPathFn = func(path string) error {
+	h.app.Host.TrashPathFn = func(path string) error {
 		trashedPaths = append(trashedPaths, path)
 		return os.Remove(path)
 	}
@@ -49,11 +53,11 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	h.tester.Key(0, ui.KeyEnter)
 	h.tester.Frame()
 
-	if !h.app.SettingsOpen || h.app.SettingsSection != secCommands || h.app.Input != "" {
-		t.Fatalf("/commands 应清空输入并打开命令设置页：open=%v sec=%q input=%q", h.app.SettingsOpen, h.app.SettingsSection, h.app.Input)
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands || h.app.Composer.Input != "" {
+		t.Fatalf("/commands 应清空输入并打开命令设置页：open=%v sec=%q input=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.app.Composer.Input)
 	}
 	h.applyUntil("命令页初始扫描完成", func() bool {
-		return h.app.commandsState().Loaded && !h.app.commandsState().Loading
+		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading
 	})
 	h.settle()
 
@@ -68,12 +72,12 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("切到常规设置页失败：%v", err)
 	}
 	h.tester.Frame()
-	if h.app.SettingsCommandsActive || h.app.commandsState().ScopeMenuOpen {
-		t.Fatalf("切到非命令章节应重置 commandsActive 与瞬态菜单：active=%v menu=%v", h.app.SettingsCommandsActive, h.app.commandsState().ScopeMenuOpen)
+	if h.app.Settings.SettingsCommandsActive || setdialog.CommandsState(&h.app.App).ScopeMenuOpen {
+		t.Fatalf("切到非命令章节应重置 commandsActive 与瞬态菜单：active=%v menu=%v", h.app.Settings.SettingsCommandsActive, setdialog.CommandsState(&h.app.App).ScopeMenuOpen)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.SettingsOpen {
+	if h.app.Settings.SettingsOpen {
 		t.Fatal("按 Escape 应关闭设置页")
 	}
 
@@ -89,11 +93,11 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("点击 Cmd+K 条目 %q 失败：%v", cmdKSettingsCmd, err)
 	}
 	h.tester.Frame()
-	if !h.app.SettingsOpen || h.app.SettingsSection != secCommands {
-		t.Fatalf("点击 Cmd+K「设置 · 命令」应直达命令设置页：open=%v sec=%q", h.app.SettingsOpen, h.app.SettingsSection)
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands {
+		t.Fatalf("点击 Cmd+K「设置 · 命令」应直达命令设置页：open=%v sec=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
 	h.applyUntil("Cmd+K 打开命令页扫描完成", func() bool {
-		return h.app.commandsState().Loaded && !h.app.commandsState().Loading
+		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading
 	})
 
 	// 3. 新建个人命令 ship -> 校验文件存在且含模板、openCommandFileFn 收到路径、列表刷新显示 /ship。
@@ -101,8 +105,8 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("点击新建命令按钮失败：%v", err)
 	}
 	h.tester.Frame()
-	if !h.app.commandsState().Creating || !h.app.hasSettingsChildOverlay() {
-		t.Fatalf("打开新建弹窗后 Creating 与 hasSettingsChildOverlay 应为 true：creating=%v child=%v", h.app.commandsState().Creating, h.app.hasSettingsChildOverlay())
+	if !setdialog.CommandsState(&h.app.App).Creating || !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
+		t.Fatalf("打开新建弹窗后 Creating 与 hasSettingsChildOverlay 应为 true：creating=%v child=%v", setdialog.CommandsState(&h.app.App).Creating, setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog))
 	}
 	h.tester.Type("ship")
 	h.tester.Frame()
@@ -111,8 +115,8 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	}
 	shipPath := filepath.Join(h.app.DataDir, "commands", "ship.md")
 	h.applyUntil("创建个人命令 ship 并刷新完成", func() bool {
-		return !h.app.commandsState().Creating && !h.app.commandsState().CreateBusy &&
-			!h.app.commandsState().Loading && hasLoadedCommand(h.app.commandsState().Result.Commands, "ship")
+		return !setdialog.CommandsState(&h.app.App).Creating && !setdialog.CommandsState(&h.app.App).CreateBusy &&
+			!setdialog.CommandsState(&h.app.App).Loading && hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "ship")
 	})
 
 	shipRaw, err := os.ReadFile(shipPath)
@@ -131,7 +135,7 @@ func TestCommandsSettingsE2E(t *testing.T) {
 
 	// 4. 添加项目并切换到项目视图 -> 打开项目目录（触发 openPathFn 且目录已创建）-> 在项目视图新建项目命令 review。
 	workDir := t.TempDir()
-	proj := h.app.addProjectPath(workDir)
+	proj := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
 	if proj == nil {
 		t.Fatal("添加项目失败")
 	}
@@ -142,16 +146,16 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("点击范围切换胶囊失败：%v", err)
 	}
 	h.tester.Frame()
-	if !h.app.commandsState().ScopeMenuOpen || !h.app.hasSettingsChildOverlay() {
+	if !setdialog.CommandsState(&h.app.App).ScopeMenuOpen || !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
 		t.Fatalf("打开范围菜单后 ScopeMenuOpen 与 hasSettingsChildOverlay 应为 true")
 	}
 	if err := h.tester.Click(proj.Name); err != nil {
 		t.Fatalf("选择项目 %q 失败：%v", proj.Name, err)
 	}
 	h.applyUntil("切至项目视图并扫描完成", func() bool {
-		return h.app.commandsState().ShownProject == projDir &&
-			h.app.commandsState().Loaded && !h.app.commandsState().Loading &&
-			h.app.commandsState().ProjectDir == commands.ProjectDir(projDir)
+		return setdialog.CommandsState(&h.app.App).ShownProject == projDir &&
+			setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading &&
+			setdialog.CommandsState(&h.app.App).ProjectDir == commands.ProjectDir(projDir)
 	})
 
 	if err := h.tester.Click(m.CmdOpenProjectDir()); err != nil {
@@ -176,8 +180,8 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	}
 	reviewPath := filepath.Join(projDir, ".plume", "commands", "review.md")
 	h.applyUntil("创建项目命令 review 并刷新完成", func() bool {
-		return !h.app.commandsState().Creating && !h.app.commandsState().CreateBusy &&
-			!h.app.commandsState().Loading && hasLoadedCommand(h.app.commandsState().Result.Commands, "review")
+		return !setdialog.CommandsState(&h.app.App).Creating && !setdialog.CommandsState(&h.app.App).CreateBusy &&
+			!setdialog.CommandsState(&h.app.App).Loading && hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "review")
 	})
 	if _, err := os.Stat(reviewPath); err != nil {
 		t.Fatalf("项目命令文件应落入 %q：%v", reviewPath, err)
@@ -202,9 +206,9 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	}
 	notePath := filepath.Join(h.app.DataDir, "commands", "note.md")
 	h.applyUntil("在项目视图建个人命令自动切回个人视图并刷新完成", func() bool {
-		return !h.app.commandsState().Creating && !h.app.commandsState().CreateBusy &&
-			!h.app.commandsState().Loading && h.app.commandsState().ShownProject == "" &&
-			hasLoadedCommand(h.app.commandsState().Result.Commands, "note")
+		return !setdialog.CommandsState(&h.app.App).Creating && !setdialog.CommandsState(&h.app.App).CreateBusy &&
+			!setdialog.CommandsState(&h.app.App).Loading && setdialog.CommandsState(&h.app.App).ShownProject == "" &&
+			hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "note")
 	})
 	if _, err := os.Stat(notePath); err != nil {
 		t.Fatalf("个人命令 note 应落入 %q：%v", notePath, err)
@@ -224,17 +228,17 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	if err := os.WriteFile(shipPath, []byte("---\ndescription: "+editedDesc+"\n---\n发布到生产：$ARGUMENTS\n"), 0o644); err != nil {
 		t.Fatalf("外部修改 ship.md 失败：%v", err)
 	}
-	h.app.Ac.ExtCacheAt = time.Now()
-	h.app.Ac.CachedItemsValid = true
+	h.app.Composer.Ac.ExtCacheAt = time.Now()
+	h.app.Composer.Ac.CachedItemsValid = true
 	h.app.onMainWindowFocused()
-	if !h.app.Ac.ExtCacheAt.IsZero() || h.app.Ac.CachedItemsValid {
-		t.Fatalf("onMainWindowFocused 应失效外部命令缓存：extCacheAt=%v valid=%v", h.app.Ac.ExtCacheAt, h.app.Ac.CachedItemsValid)
+	if !h.app.Composer.Ac.ExtCacheAt.IsZero() || h.app.Composer.Ac.CachedItemsValid {
+		t.Fatalf("onMainWindowFocused 应失效外部命令缓存：extCacheAt=%v valid=%v", h.app.Composer.Ac.ExtCacheAt, h.app.Composer.Ac.CachedItemsValid)
 	}
 	h.applyUntil("窗口获焦自动刷新 ship 新描述", func() bool {
-		if h.app.commandsState().Loading {
+		if setdialog.CommandsState(&h.app.App).Loading {
 			return false
 		}
-		for _, cmd := range h.app.commandsState().Result.Commands {
+		for _, cmd := range setdialog.CommandsState(&h.app.App).Result.Commands {
 			if cmd.Name == "ship" && cmd.Description == editedDesc {
 				return true
 			}
@@ -250,22 +254,22 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("点击 ship 删除按钮失败：%v", err)
 	}
 	h.tester.Frame()
-	if h.app.commandsState().DeleteTarget == nil || h.app.commandsState().DeleteTarget.Name != "ship" {
-		t.Fatalf("点击删除应弹出 ship 确认框：target=%+v", h.app.commandsState().DeleteTarget)
+	if setdialog.CommandsState(&h.app.App).DeleteTarget == nil || setdialog.CommandsState(&h.app.App).DeleteTarget.Name != "ship" {
+		t.Fatalf("点击删除应弹出 ship 确认框：target=%+v", setdialog.CommandsState(&h.app.App).DeleteTarget)
 	}
-	if !h.app.hasSettingsChildOverlay() || !h.app.hasModalBackdropOpen() {
-		t.Fatalf("删除确认框打开期间子浮层与模态遮罩守卫应为 true：child=%v modal=%v", h.app.hasSettingsChildOverlay(), h.app.hasModalBackdropOpen())
+	if !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
+		t.Fatalf("删除确认框打开期间子浮层与模态遮罩守卫应为 true：child=%v modal=%v", setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog), deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge))
 	}
 	// 点击设置卡片外侧暗幕 (10, 10)：仅关闭子确认框，绝不误关主设置弹窗。
 	h.tester.Press(10, 10)
 	h.tester.Frame()
 	h.tester.Release(10, 10)
 	h.tester.Frame()
-	if !h.app.SettingsOpen {
+	if !h.app.Settings.SettingsOpen {
 		t.Fatal("删除确认框打开时点击设置外侧背景不得误关主设置页")
 	}
-	if h.app.commandsState().DeleteTarget != nil {
-		t.Fatalf("点击确认框外侧暗幕应先关闭确认框：target=%+v", h.app.commandsState().DeleteTarget)
+	if setdialog.CommandsState(&h.app.App).DeleteTarget != nil {
+		t.Fatalf("点击确认框外侧暗幕应先关闭确认框：target=%+v", setdialog.CommandsState(&h.app.App).DeleteTarget)
 	}
 
 	// 再次打开确认框并点击确认删除。
@@ -277,8 +281,8 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("点击确认删除按钮失败：%v", err)
 	}
 	h.applyUntil("确认删除 ship 并刷新完成", func() bool {
-		return !h.app.commandsState().PendingPaths[shipPath] &&
-			!h.app.commandsState().Loading && !hasLoadedCommand(h.app.commandsState().Result.Commands, "ship")
+		return !setdialog.CommandsState(&h.app.App).PendingPaths[shipPath] &&
+			!setdialog.CommandsState(&h.app.App).Loading && !hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "ship")
 	})
 	if len(trashedPaths) != 1 || trashedPaths[0] != shipPath {
 		t.Fatalf("确认删除应把 %q 交给 trashPathFn，实际=%v", shipPath, trashedPaths)
@@ -293,14 +297,14 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.PendingToasts = nil
-	h.app.removeCommandFromSettings(commands.DiskCommand{Name: "secret", Path: outsideFile}, "", m)
+	setdialog.RemoveCommandFromSettings(&h.app.App, &h.app.settings.dialog, commands.DiskCommand{Name: "secret", Path: outsideFile}, "", m)
 	var blockedToast ui.Toast
 	h.applyUntil("拦截未加载路径删除并刷新完成", func() bool {
 		if len(h.app.PendingToasts) > 0 && blockedToast.Title == "" {
 			blockedToast = h.app.PendingToasts[0]
 		}
-		return !h.app.commandsState().PendingPaths[outsideFile] &&
-			!h.app.commandsState().Loading && blockedToast.Title != ""
+		return !setdialog.CommandsState(&h.app.App).PendingPaths[outsideFile] &&
+			!setdialog.CommandsState(&h.app.App).Loading && blockedToast.Title != ""
 	})
 	if len(trashedPaths) != 1 {
 		t.Fatalf("未加载路径不得触发 trashPathFn：trashedPaths=%v", trashedPaths)
@@ -320,14 +324,14 @@ func TestCommandsSettingsE2E(t *testing.T) {
 		t.Fatalf("写入 review.md 正文失败：%v", err)
 	}
 	h.app.onMainWindowFocused()
-	h.applyUntil("关闭设置前刷新完成", func() bool { return !h.app.commandsState().Loading })
+	h.applyUntil("关闭设置前刷新完成", func() bool { return !setdialog.CommandsState(&h.app.App).Loading })
 
 	if err := h.tester.Click(m.SettingsCloseLabel()); err != nil {
 		t.Fatalf("点击关闭设置按钮失败：%v", err)
 	}
 	h.settle()
-	if h.app.SettingsOpen || h.app.SettingsCommandsActive {
-		t.Fatalf("关闭设置后应重置状态：open=%v active=%v", h.app.SettingsOpen, h.app.SettingsCommandsActive)
+	if h.app.Settings.SettingsOpen || h.app.Settings.SettingsCommandsActive {
+		t.Fatalf("关闭设置后应重置状态：open=%v active=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsCommandsActive)
 	}
 
 	if err := h.tester.Click("消息"); err != nil {
@@ -336,17 +340,17 @@ func TestCommandsSettingsE2E(t *testing.T) {
 	h.tester.Type("/")
 	h.tester.Frame()
 	h.applyUntil("输入框 / 立即加载新建的项目命令 /review", func() bool {
-		return !h.app.Ac.ExtCacheLoading && hasLoadedCommand(h.app.Ac.Commands, "review")
+		return !h.app.Composer.Ac.ExtCacheLoading && hasLoadedCommand(h.app.Composer.Ac.Commands, "review")
 	})
 	h.tester.Frame()
-	if !h.app.Ac.Open || !h.tester.HasText("/review") {
-		t.Fatalf("输入 / 应立即弹出并包含刚新建的项目命令 /review：open=%v texts=%q", h.app.Ac.Open, h.tester.Texts())
+	if !h.app.Composer.Ac.Open || !h.tester.HasText("/review") {
+		t.Fatalf("输入 / 应立即弹出并包含刚新建的项目命令 /review：open=%v texts=%q", h.app.Composer.Ac.Open, h.tester.Texts())
 	}
 
 	h.tester.Type("review main.go")
 	h.tester.Frame()
-	if h.app.Input != "/review main.go" {
-		t.Fatalf("输入后输入框应为 \"/review main.go\"，实际=%q (ac.open=%v)", h.app.Input, h.app.Ac.Open)
+	if h.app.Composer.Input != "/review main.go" {
+		t.Fatalf("输入后输入框应为 \"/review main.go\"，实际=%q (ac.open=%v)", h.app.Composer.Input, h.app.Composer.Ac.Open)
 	}
 	h.tester.Key(0, ui.KeyEnter)
 	go func() {
@@ -387,20 +391,20 @@ func TestCommandsSettingsE2ECloseAnimationNoRescan(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newHarness(t)
 	h.app.Prefs.ReduceMotion = "off"
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secCommands
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecCommands
 	h.settle()
 	h.applyUntil("初始命令扫描完成", func() bool {
-		return h.app.commandsState().Loaded && !h.app.commandsState().Loading
+		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading
 	})
 	h.settle()
 
-	genBefore := h.app.commandsState().LoadGen
+	genBefore := setdialog.CommandsState(&h.app.App).LoadGen
 	m := locales.In("zh")
 	if err := h.tester.Click(m.SettingsCloseLabel()); err != nil {
 		t.Fatalf("点击关闭设置失败：%v", err)
 	}
-	if h.app.SettingsOpen {
+	if h.app.Settings.SettingsOpen {
 		t.Fatal("点击关闭后 settingsOpen 应立即为 false")
 	}
 
@@ -411,16 +415,16 @@ func TestCommandsSettingsE2ECloseAnimationNoRescan(t *testing.T) {
 		if h.tester.HasText(m.CmdInstalled()) {
 			sawLeavingFrame = true
 		}
-		if h.app.commandsState().LoadGen != genBefore {
-			t.Fatalf("关闭退场动画期间不应触发额外扫盘：got LoadGen=%d want=%d", h.app.commandsState().LoadGen, genBefore)
+		if setdialog.CommandsState(&h.app.App).LoadGen != genBefore {
+			t.Fatalf("关闭退场动画期间不应触发额外扫盘：got LoadGen=%d want=%d", setdialog.CommandsState(&h.app.App).LoadGen, genBefore)
 		}
 	}
 	if !sawLeavingFrame {
 		t.Fatal("测试应覆盖至少一帧退场动画渲染")
 	}
 	h.settle()
-	if h.app.commandsState().LoadGen != genBefore || h.app.SettingsCommandsActive {
-		t.Fatalf("退场完成后状态异常：LoadGen=%d(want %d) active=%v", h.app.commandsState().LoadGen, genBefore, h.app.SettingsCommandsActive)
+	if setdialog.CommandsState(&h.app.App).LoadGen != genBefore || h.app.Settings.SettingsCommandsActive {
+		t.Fatalf("退场完成后状态异常：LoadGen=%d(want %d) active=%v", setdialog.CommandsState(&h.app.App).LoadGen, genBefore, h.app.Settings.SettingsCommandsActive)
 	}
 }
 
@@ -433,39 +437,39 @@ func TestCommandsSettingsE2ERefreshSyncClearsAndProjectRemovedDuringAsync(t *tes
 	projADir := t.TempDir()
 	projBDir := t.TempDir()
 	writeSettingsTestCommand(t, filepath.Join(projADir, ".plume", "commands", "proj-cmd.md"), "项目 A 命令")
-	projA := h.app.addProjectPath(projADir)
-	projB := h.app.addProjectPath(projBDir)
+	projA := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projADir)
+	projB := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projBDir)
 	if projA == nil || projB == nil {
 		t.Fatal("添加测试项目失败")
 	}
 
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secCommands
-	h.app.commandsState().ShownProject = projA.Path
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecCommands
+	setdialog.CommandsState(&h.app.App).ShownProject = projA.Path
 	h.tester.Frame()
 	h.applyUntil("项目 A 初始加载完成", func() bool {
-		return h.app.commandsState().Loaded && !h.app.commandsState().Loading &&
-			hasLoadedCommand(h.app.commandsState().Result.Commands, "proj-cmd")
+		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading &&
+			hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "proj-cmd")
 	})
 
 	// 1. 切到项目 B 并发起刷新：在异步回调落地前，ProjectDir 应立即切至项目 B 且清空项目 A 旧结果。
-	h.app.commandsState().ShownProject = projB.Path
-	h.app.refreshSettingsCommands(true)
-	if got, want := h.app.commandsState().ProjectDir, commands.ProjectDir(projB.Path); got != want {
+	setdialog.CommandsState(&h.app.App).ShownProject = projB.Path
+	setdialog.RefreshSettingsCommands(&h.app.App, true)
+	if got, want := setdialog.CommandsState(&h.app.App).ProjectDir, commands.ProjectDir(projB.Path); got != want {
 		t.Fatalf("异步扫盘前 ProjectDir=%q，期望 %q", got, want)
 	}
-	if h.app.commandsState().Loaded || h.app.commandsState().LoadedKey != "" || len(h.app.commandsState().Result.Commands) != 0 {
+	if setdialog.CommandsState(&h.app.App).Loaded || setdialog.CommandsState(&h.app.App).LoadedKey != "" || len(setdialog.CommandsState(&h.app.App).Result.Commands) != 0 {
 		t.Fatalf("异步扫盘前应清空旧项目结果：loaded=%v key=%q cmds=%d",
-			h.app.commandsState().Loaded, h.app.commandsState().LoadedKey, len(h.app.commandsState().Result.Commands))
+			setdialog.CommandsState(&h.app.App).Loaded, setdialog.CommandsState(&h.app.App).LoadedKey, len(setdialog.CommandsState(&h.app.App).Result.Commands))
 	}
 	h.applyUntil("项目 B 扫描完成", func() bool {
-		return h.app.commandsState().Loaded && !h.app.commandsState().Loading
+		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading
 	})
 
 	// 2. 切回项目 A 并启动异步刷新，在扫描回调落主线程前移除全部项目：Loading 不得卡死，且自动重扫出个人命令。
-	h.app.commandsState().ShownProject = projA.Path
-	h.app.refreshSettingsCommands(true)
-	if !h.app.commandsState().Loading {
+	setdialog.CommandsState(&h.app.App).ShownProject = projA.Path
+	setdialog.RefreshSettingsCommands(&h.app.App, true)
+	if !setdialog.CommandsState(&h.app.App).Loading {
 		t.Fatal("发起异步刷新后 Loading 应为 true")
 	}
 	var staleApply func()
@@ -478,12 +482,12 @@ func TestCommandsSettingsE2ERefreshSyncClearsAndProjectRemovedDuringAsync(t *tes
 	staleApply()
 
 	h.applyUntil("项目移除后自动回落加载个人命令", func() bool {
-		return !h.app.commandsState().Loading && h.app.commandsState().Loaded &&
-			hasLoadedCommand(h.app.commandsState().Result.Commands, "personal-cmd")
+		return !setdialog.CommandsState(&h.app.App).Loading && setdialog.CommandsState(&h.app.App).Loaded &&
+			hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "personal-cmd")
 	})
-	if h.app.commandsState().ProjectDir != "" || hasLoadedCommand(h.app.commandsState().Result.Commands, "proj-cmd") {
+	if setdialog.CommandsState(&h.app.App).ProjectDir != "" || hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "proj-cmd") {
 		t.Fatalf("回落个人作用域后不应残留项目目录或项目命令：projectDir=%q cmds=%+v",
-			h.app.commandsState().ProjectDir, h.app.commandsState().Result.Commands)
+			setdialog.CommandsState(&h.app.App).ProjectDir, setdialog.CommandsState(&h.app.App).Result.Commands)
 	}
 }
 
@@ -494,36 +498,38 @@ func TestCommandsSettingsE2EResetOverlaysOnCloseAndSwitch(t *testing.T) {
 
 	projDir := t.TempDir()
 	writeSettingsTestCommand(t, filepath.Join(projDir, ".plume", "commands", "sample.md"), "示例")
-	proj := h.app.addProjectPath(projDir)
+	proj := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	if proj == nil {
 		t.Fatal("添加项目失败")
 	}
 
 	m := locales.In("zh")
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secCommands
-	h.app.commandsState().ShownProject = proj.Path
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecCommands
+	setdialog.CommandsState(&h.app.App).ShownProject = proj.Path
 	h.tester.Frame()
 	h.applyUntil("初始扫描完成", func() bool {
-		return h.app.commandsState().Loaded && !h.app.commandsState().Loading &&
-			hasLoadedCommand(h.app.commandsState().Result.Commands, "sample")
+		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading &&
+			hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "sample")
 	})
 
 	// 打开新建弹窗后关闭设置再重开：Creating 与表单瞬态清空，ShownProject 保留。
-	h.app.commandsState().OpenCreate(commands.ScopeWorkspace)
-	h.app.commandsState().CreateName = "draft"
-	h.app.commandsState().CreateError = "err"
+	setdialog.CommandsState(&h.app.App).OpenCreate(commands.ScopeWorkspace)
+	setdialog.CommandsState(&h.app.App).CreateName = "draft"
+	setdialog.CommandsState(&h.app.App).CreateError = "err"
 	h.tester.Frame()
-	h.app.SettingsOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
-	h.app.SettingsOpen = true
+	h.app.Settings.SettingsOpen = true
 	h.tester.Frame()
-	h.applyUntil("重开命令页扫描完成", func() bool { return h.app.commandsState().Loaded && !h.app.commandsState().Loading })
-	if h.app.commandsState().Creating || h.app.commandsState().CreateName != "" || h.app.commandsState().CreateError != "" || h.app.commandsState().DeleteTarget != nil {
-		t.Fatalf("关闭重开后不应残留新建或删除弹窗状态：%+v", h.app.commandsState())
+	h.applyUntil("重开命令页扫描完成", func() bool {
+		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading
+	})
+	if setdialog.CommandsState(&h.app.App).Creating || setdialog.CommandsState(&h.app.App).CreateName != "" || setdialog.CommandsState(&h.app.App).CreateError != "" || setdialog.CommandsState(&h.app.App).DeleteTarget != nil {
+		t.Fatalf("关闭重开后不应残留新建或删除弹窗状态：%+v", setdialog.CommandsState(&h.app.App))
 	}
-	if h.app.commandsState().ShownProject != proj.Path {
-		t.Fatalf("关闭重开后应保留 ShownProject=%q，实际=%q", proj.Path, h.app.commandsState().ShownProject)
+	if setdialog.CommandsState(&h.app.App).ShownProject != proj.Path {
+		t.Fatalf("关闭重开后应保留 ShownProject=%q，实际=%q", proj.Path, setdialog.CommandsState(&h.app.App).ShownProject)
 	}
 
 	// 打开删除确认框后切离章节再切回：DeleteTarget 应被清理。
@@ -531,16 +537,16 @@ func TestCommandsSettingsE2EResetOverlaysOnCloseAndSwitch(t *testing.T) {
 		t.Fatalf("点击删除按钮失败：%v", err)
 	}
 	h.tester.Frame()
-	if h.app.commandsState().DeleteTarget == nil {
+	if setdialog.CommandsState(&h.app.App).DeleteTarget == nil {
 		t.Fatal("点击删除按钮后应弹出删除确认框")
 	}
-	h.app.switchSettingsSection(secGeneral)
+	setdialog.SwitchSettingsSection(&h.app.App, state.SecGeneral)
 	h.tester.Frame()
-	h.app.switchSettingsSection(secCommands)
+	setdialog.SwitchSettingsSection(&h.app.App, state.SecCommands)
 	h.tester.Frame()
-	if h.app.commandsState().DeleteTarget != nil || h.app.commandsState().Creating {
+	if setdialog.CommandsState(&h.app.App).DeleteTarget != nil || setdialog.CommandsState(&h.app.App).Creating {
 		t.Fatalf("切离章节再切回后弹窗应已清空：creating=%v target=%+v",
-			h.app.commandsState().Creating, h.app.commandsState().DeleteTarget)
+			setdialog.CommandsState(&h.app.App).Creating, setdialog.CommandsState(&h.app.App).DeleteTarget)
 	}
 }
 
@@ -554,25 +560,25 @@ func TestCommandsSettingsE2ERelativeProjectIgnored(t *testing.T) {
 	writeSettingsTestCommand(t, filepath.Join(h.app.DataDir, "commands", "usercmd.md"), "个人命令")
 
 	h.app.Projects = []project.Project{{ID: "p-rel", Name: "RelProj", Path: "rel-proj"}}
-	h.app.commandsState().ShownProject = "rel-proj"
-	h.app.SettingsOpen = true
-	h.app.SettingsSection = secCommands
+	setdialog.CommandsState(&h.app.App).ShownProject = "rel-proj"
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecCommands
 	h.tester.Frame()
 	h.applyUntil("忽略相对路径项目并加载个人命令完成", func() bool {
-		return h.app.commandsState().Loaded && !h.app.commandsState().Loading
+		return setdialog.CommandsState(&h.app.App).Loaded && !setdialog.CommandsState(&h.app.App).Loading
 	})
 
-	if len(h.app.commandsSettingsProjects()) != 0 {
-		t.Fatalf("相对路径项目应从范围选项中过滤：got=%+v", h.app.commandsSettingsProjects())
+	if len(setdialog.CommandsSettingsProjects(&h.app.App)) != 0 {
+		t.Fatalf("相对路径项目应从范围选项中过滤：got=%+v", setdialog.CommandsSettingsProjects(&h.app.App))
 	}
-	if h.app.commandsSettingsActiveCWD() != "" || h.app.commandsState().ProjectDir != "" {
+	if setdialog.CommandsSettingsActiveCWD(&h.app.App) != "" || setdialog.CommandsState(&h.app.App).ProjectDir != "" {
 		t.Fatalf("相对路径项目应回落未选项目：cwd=%q projectDir=%q",
-			h.app.commandsSettingsActiveCWD(), h.app.commandsState().ProjectDir)
+			setdialog.CommandsSettingsActiveCWD(&h.app.App), setdialog.CommandsState(&h.app.App).ProjectDir)
 	}
-	if hasLoadedCommand(h.app.commandsState().Result.Commands, "relcmd") {
-		t.Fatalf("相对路径项目的工作区命令不得被加载：cmds=%+v", h.app.commandsState().Result.Commands)
+	if hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "relcmd") {
+		t.Fatalf("相对路径项目的工作区命令不得被加载：cmds=%+v", setdialog.CommandsState(&h.app.App).Result.Commands)
 	}
-	if !hasLoadedCommand(h.app.commandsState().Result.Commands, "usercmd") {
-		t.Fatalf("忽略相对路径项目后仍应正常加载个人命令：cmds=%+v", h.app.commandsState().Result.Commands)
+	if !hasLoadedCommand(setdialog.CommandsState(&h.app.App).Result.Commands, "usercmd") {
+		t.Fatalf("忽略相对路径项目后仍应正常加载个人命令：cmds=%+v", setdialog.CommandsState(&h.app.App).Result.Commands)
 	}
 }

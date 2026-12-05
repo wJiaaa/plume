@@ -21,10 +21,12 @@ func TestReviewPaneFileItemRightClickOpensContextMenu(t *testing.T) {
 
 	a := &state.App{}
 	var undoCalled bool
-	a.Bus.RequestDeliveryUndo = func(_, _, _, singlePath string, ids []string) {
-		if singlePath == "src/app.go" && len(ids) == 1 && ids[0] == "chg-1" {
-			undoCalled = true
-		}
+	h := &Host{
+		RequestDeliveryUndo: func(_, _, _, singlePath string, ids []string) {
+			if singlePath == "src/app.go" && len(ids) == 1 && ids[0] == "chg-1" {
+				undoCalled = true
+			}
+		},
 	}
 	tab := &state.PanelTab{
 		Id:   1,
@@ -47,7 +49,7 @@ func TestReviewPaneFileItemRightClickOpensContextMenu(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	m := locales.In("zh-Hans")
-	v := &view{App: a}
+	v := &view{App: a, host: h}
 
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)

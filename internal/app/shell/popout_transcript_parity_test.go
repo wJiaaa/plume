@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -23,7 +24,7 @@ import (
 func TestPopoutTranscriptFullParityToolsThinkingAndFooter(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
 
 	ctx := context.Background()
@@ -67,9 +68,9 @@ func TestPopoutTranscriptFullParityToolsThinkingAndFooter(t *testing.T) {
 		},
 	}
 
-	h.app.openSessionWindow(s.ID)
-	sw := h.app.SessionWindows[s.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 820, 660)
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
+	sw := h.app.Panels.SessionWindows[s.ID]
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 820, 660)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -99,7 +100,7 @@ func TestPopoutTranscriptFullParityToolsThinkingAndFooter(t *testing.T) {
 func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
 
 	ctx := context.Background()
@@ -131,11 +132,11 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 	}
 	h.app.Views[s.ID] = view
 
-	h.app.openSession(s.ID)
-	h.app.openSessionWindow(s.ID)
-	sw := h.app.SessionWindows[s.ID]
+	h.app.sessions.OpenSession(s.ID)
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
+	sw := h.app.Panels.SessionWindows[s.ID]
 
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 520)
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 520)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.tester.Frame()
 	swTester.Frame()
@@ -147,7 +148,7 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 	if h.app.TranscriptViewportFor(sw.Pane, view) != &sw.Viewport {
 		t.Fatal("独立窗应绑定 sw.Viewport")
 	}
-	if h.app.EnvCardStateFor(h.app.ActivePane()) != &h.app.EnvCard || h.app.EnvCardStateFor(sw.Pane) != &sw.EnvCard {
+	if h.app.EnvCardStateFor(h.app.ActivePane()) != &h.app.Overlays.EnvCard || h.app.EnvCardStateFor(sw.Pane) != &sw.EnvCard {
 		t.Fatal("主窗口与独立窗必须使用彼此独立的 EnvCard 状态")
 	}
 
@@ -171,7 +172,7 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 	}
 
 	// 3. 在 780px 窄独立窗中点开悬浮环境卡片，仅独立窗打开，主窗口环境卡状态不受影响。
-	h.app.EnvCard.OverlayOpen = false
+	h.app.Overlays.EnvCard.OverlayOpen = false
 	sw.EnvCard.OverlayOpen = false
 	m := locales.In("zh-Hans")
 	if err := swTester.Click(m.EnvToggleLabel()); err != nil {
@@ -182,7 +183,7 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 	if !sw.EnvCard.OverlayOpen {
 		t.Fatal("窄独立窗点击环境卡开关后应打开独立窗的悬浮环境卡")
 	}
-	if h.app.EnvCard.OverlayOpen {
+	if h.app.Overlays.EnvCard.OverlayOpen {
 		t.Fatal("打开独立窗环境卡不应串改主窗口的 EnvCard.OverlayOpen")
 	}
 }
@@ -190,7 +191,7 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
 
 	ctx := context.Background()
@@ -225,10 +226,10 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 		},
 	}
 
-	h.app.openSession(sA.ID)
-	h.app.openSessionWindow(sB.ID)
-	sw := h.app.SessionWindows[sB.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	h.app.sessions.OpenSession(sA.ID)
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)
+	sw := h.app.Panels.SessionWindows[sB.ID]
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.tester.Frame()
 	swTester.Frame()
@@ -263,7 +264,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	// 2. 独立窗内触发重试确认框与图片灯箱，均只渲染于独立窗。
 	h.app.SessionList.Rename = nil
 	h.app.SetConfirmTarget(sw.Pane.ID, sB.ID)
-	h.app.RetryConfirm = true
+	h.app.Overlays.RetryConfirm = true
 	h.app.OpenImageLightboxFor(sw.Pane.ID, []state.LightboxImage{{Path: imgPath, Title: "sample.png"}}, 0)
 	swTester.Frame()
 	h.tester.Frame()
@@ -273,31 +274,31 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	if h.tester.HasText(m.RetryConfirmTitle()) {
 		t.Fatalf("独立窗重试确认框不得串弹到主窗，main texts=%v", h.tester.Texts())
 	}
-	if h.app.Lightbox == nil || h.app.Lightbox.PaneID != sw.Pane.ID {
-		t.Fatalf("灯箱应归属独立窗格 %q，got=%+v", sw.Pane.ID, h.app.Lightbox)
+	if h.app.Overlays.Lightbox == nil || h.app.Overlays.Lightbox.PaneID != sw.Pane.ID {
+		t.Fatalf("灯箱应归属独立窗格 %q，got=%+v", sw.Pane.ID, h.app.Overlays.Lightbox)
 	}
 
 	// 3. 挂载文件候选菜单与撤回确认后直接关闭独立窗，全部瞬态必须彻底清零。
-	h.app.RevertConfirm = &state.RevertConfirmState{SessionID: sB.ID}
-	h.app.FileCandidatesMenu = &state.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}}
-	h.app.closeSessionWindow(sB.ID)
-	if h.app.RetryConfirm || h.app.RevertConfirm != nil || h.app.Lightbox != nil ||
-		h.app.FileCandidatesMenu != nil || h.app.SessionList.Menu != nil ||
-		h.app.AnchorPaneID != "" || h.app.TargetPaneID != "" {
+	h.app.Overlays.RevertConfirm = &state.RevertConfirmState{SessionID: sB.ID}
+	h.app.Overlays.FileCandidatesMenu = &state.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}}
+	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
+	if h.app.Overlays.RetryConfirm || h.app.Overlays.RevertConfirm != nil || h.app.Overlays.Lightbox != nil ||
+		h.app.Overlays.FileCandidatesMenu != nil || h.app.SessionList.Menu != nil ||
+		h.app.Overlays.AnchorPaneID != "" || h.app.Overlays.TargetPaneID != "" {
 		t.Fatalf("关闭独立窗后必须清空所有归属浮层与确认框态：retry=%v revert=%v lb=%v fc=%v menu=%v anchor=%q target=%q",
-			h.app.RetryConfirm, h.app.RevertConfirm != nil, h.app.Lightbox != nil,
-			h.app.FileCandidatesMenu != nil, h.app.SessionList.Menu != nil, h.app.AnchorPaneID, h.app.TargetPaneID)
+			h.app.Overlays.RetryConfirm, h.app.Overlays.RevertConfirm != nil, h.app.Overlays.Lightbox != nil,
+			h.app.Overlays.FileCandidatesMenu != nil, h.app.SessionList.Menu != nil, h.app.Overlays.AnchorPaneID, h.app.Overlays.TargetPaneID)
 	}
 }
 
 func TestPopoutMainPanelActionsFocusMainWindow(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.NewPopoutWindow = func(opts mygo.WindowOptions) popoutWindow { return &fakePopoutWindow{opts: opts} }
+	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
 
 	focusCalls := 0
-	h.app.FocusMainWindow = func() { focusCalls++ }
+	h.app.Host.FocusMainWindow = func() { focusCalls++ }
 
 	ctx := context.Background()
 	s, err := h.store.CreateWithOptions(ctx, session.CreateOptions{Title: "主窗聚焦测试", TitleEdited: true})
@@ -315,9 +316,9 @@ func TestPopoutMainPanelActionsFocusMainWindow(t *testing.T) {
 		},
 	}
 
-	h.app.openSessionWindow(s.ID)
-	sw := h.app.SessionWindows[s.ID]
-	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
+	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
+	sw := h.app.Panels.SessionWindows[s.ID]
+	swTester := ui.NewTester(func(c *ui.Context) { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, c, sw) }, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
@@ -341,7 +342,7 @@ func TestPopoutMainPanelActionsFocusMainWindow(t *testing.T) {
 		t.Fatalf("点击失败卡片设置入口失败：%v", err)
 	}
 	swTester.Frame()
-	if !h.app.SettingsOpen || focusCalls != 2 {
-		t.Fatalf("独立窗点击失败卡设置按钮应打开设置并唤起主窗：settings=%v focusCalls=%d", h.app.SettingsOpen, focusCalls)
+	if !h.app.Settings.SettingsOpen || focusCalls != 2 {
+		t.Fatalf("独立窗点击失败卡设置按钮应打开设置并唤起主窗：settings=%v focusCalls=%d", h.app.Settings.SettingsOpen, focusCalls)
 	}
 }

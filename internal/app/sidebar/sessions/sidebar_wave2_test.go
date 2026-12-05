@@ -117,24 +117,24 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 	doneCh := make(chan struct{}, 2)
 	updates := make(chan func(), 8)
 	a := &state.App{
-		Store:       store,
-		Sessions:    list,
-		SessionList: NewSessionListState(),
-		AgentRuntime: state.AgentRuntimeState{
+		RT: &state.Runtime{
+			Store:   store,
 			Plugins: reg,
 		},
-		HostBridgeState: state.HostBridgeState{
-			Update: func(fn func()) {
-				updates <- fn
-				select {
-				case doneCh <- struct{}{}:
-				default:
-				}
-			},
-		},
+		Sessions:    list,
+		SessionList: NewSessionListState(),
 	}
-	a.Bus.HasAnyOverlayOpen = func() bool { return false }
-	a.Bus.AllDisplayProviders = func() []llm.ProviderConfig { return nil }
+	a.RT.BindDispatch(func(fn func()) {
+		updates <- fn
+		select {
+		case doneCh <- struct{}{}:
+		default:
+		}
+	})
+	h := &Host{
+		HasAnyOverlayOpen:   func() bool { return false },
+		AllDisplayProviders: func() []llm.ProviderConfig { return nil },
+	}
 	a.SessionList.HoverCard.ShownKind = state.HoverCardSession
 	a.SessionList.HoverCard.ShownID = parentSum.ID
 	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
@@ -147,7 +147,7 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 		a.SessionList.HoverCard.HoverKind = state.HoverCardSession
 		a.SessionList.HoverCard.HoverID = parentSum.ID
 		a.SessionList.HoverCard.HoverRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
-		BuildSidebarHoverCard(a, c, p, 40)
+		BuildSidebarHoverCard(a, h, c, p, 40)
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -174,6 +174,7 @@ func TestSessionHoverCardSplitsSubsessionUsageByPlugin(t *testing.T) {
 func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *testing.T) {
 	now := time.Now().UnixMilli()
 	a := &state.App{
+		RT: state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()}),
 		Views: map[string]*state.SessionView{
 			"sub-side": {Id: "sub-side", Cancel: func() {}},
 		},
@@ -184,8 +185,8 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 		},
 		SessionList: NewSessionListState(),
 	}
-	a.AgentRuntime.EnsureCollabRuntime()
-	a.AgentRuntime.ChildTasks.Enqueue(delivery.ChildTask{
+	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
+	a.RT.ChildTasks.Enqueue(delivery.ChildTask{
 		ID:       "task-1",
 		ParentID: "parent-2",
 		ChildID:  "sub-agent-2",
@@ -208,7 +209,7 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func(c *ui.Context) {
-		BuildSessionMenu(a, c, p)
+		BuildSessionMenu(a, nil, c, p)
 	}, 480, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

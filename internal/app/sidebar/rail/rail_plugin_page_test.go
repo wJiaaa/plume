@@ -11,7 +11,6 @@ import (
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -78,17 +77,19 @@ func TestRailPluginPagesEmptyContributionNoChange(t *testing.T) {
 
 	countButtons := func(reg *stateplugins.Registry) int {
 		a := &state.App{
-			AgentRuntime: state.AgentRuntimeState{Plugins: reg},
+			RT: &state.Runtime{Plugins: reg},
 		}
-		a.Bus.ToggleCmdK = func(*ui.Context) {}
-		a.Bus.UnreadNotificationCount = func() int { return 0 }
-		a.Bus.HasUpdateIndicator = func() bool { return false }
-		a.Bus.EffectiveDarkTarget = func(*ui.Context) bool { return false }
-		a.Bus.ActiveStudioSkin = func() (skinstudio.StudioSkin, bool) { return skinstudio.StudioSkin{}, false }
+		h := &Host{
+			ToggleCmdK:              func(*ui.Context) {},
+			UnreadNotificationCount: func() int { return 0 },
+			HasUpdateIndicator:      func() bool { return false },
+			EffectiveDarkTarget:     func(*ui.Context) bool { return false },
+			HasActiveStudioSkin:     func() bool { return false },
+		}
 
 		tester := ui.NewTester(func(c *ui.Context) {
 			c.Root().Background(p.Shell)
-			BuildRail(a, c, p, 0)
+			BuildRail(a, h, c, p, 0)
 		}, 80, 480)
 		tester.SetLocale("zh-Hans")
 		tester.Frame()
@@ -130,20 +131,22 @@ func TestRailPluginPagesOrderBadgeAndToggle(t *testing.T) {
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
 
 	a := &state.App{
-		AgentRuntime: state.AgentRuntimeState{Plugins: reg},
+		RT: &state.Runtime{Plugins: reg},
 	}
-	a.Bus.ToggleCmdK = func(*ui.Context) {}
-	a.Bus.UnreadNotificationCount = func() int { return 0 }
-	a.Bus.HasUpdateIndicator = func() bool { return false }
-	a.Bus.EffectiveDarkTarget = func(*ui.Context) bool { return false }
-	a.Bus.ActiveStudioSkin = func() (skinstudio.StudioSkin, bool) { return skinstudio.StudioSkin{}, false }
+	h := &Host{
+		ToggleCmdK:              func(*ui.Context) {},
+		UnreadNotificationCount: func() int { return 0 },
+		HasUpdateIndicator:      func() bool { return false },
+		EffectiveDarkTarget:     func(*ui.Context) bool { return false },
+		HasActiveStudioSkin:     func() bool { return false },
+	}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
-		BuildRail(a, c, p, 0)
+		BuildRail(a, h, c, p, 0)
 	}, 80, 480)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -187,8 +190,8 @@ func TestRailPluginPagesOrderBadgeAndToggle(t *testing.T) {
 		t.Fatalf("点击「定时任务」失败: %v", err)
 	}
 	tester.Frame()
-	if a.ActivePluginRailPage != "scheduled" {
-		t.Fatalf("首次点击应打开 scheduled 插件页，实际=%q", a.ActivePluginRailPage)
+	if a.Overlays.ActivePluginRailPage != "scheduled" {
+		t.Fatalf("首次点击应打开 scheduled 插件页，实际=%q", a.Overlays.ActivePluginRailPage)
 	}
 	if !rectHasColor(t, tester, schedRect, p.CardHover, 12) {
 		t.Fatalf("激活态插件活动栏按钮应呈现 CardHover 高亮底色")
@@ -198,8 +201,8 @@ func TestRailPluginPagesOrderBadgeAndToggle(t *testing.T) {
 		t.Fatalf("再次点击「定时任务」失败: %v", err)
 	}
 	tester.Frame()
-	if a.ActivePluginRailPage != "" {
-		t.Fatalf("再次点击已激活插件页入口应切回聊天，实际=%q", a.ActivePluginRailPage)
+	if a.Overlays.ActivePluginRailPage != "" {
+		t.Fatalf("再次点击已激活插件页入口应切回聊天，实际=%q", a.Overlays.ActivePluginRailPage)
 	}
 
 	// 4. 在扩展中心页点击插件页入口应打开插件页并同步收起扩展中心页。
@@ -209,8 +212,8 @@ func TestRailPluginPagesOrderBadgeAndToggle(t *testing.T) {
 		t.Fatalf("从扩展页点击「定时任务」失败: %v", err)
 	}
 	tester.Frame()
-	if a.ActivePluginRailPage != "scheduled" || a.AgentRuntime.SidebarNav.IsExtensions() {
-		t.Fatalf("打开插件页应同步离开扩展中心页：active=%q ext=%v", a.ActivePluginRailPage, a.AgentRuntime.SidebarNav.IsExtensions())
+	if a.Overlays.ActivePluginRailPage != "scheduled" || a.AgentRuntime.SidebarNav.IsExtensions() {
+		t.Fatalf("打开插件页应同步离开扩展中心页：active=%q ext=%v", a.Overlays.ActivePluginRailPage, a.AgentRuntime.SidebarNav.IsExtensions())
 	}
 
 	// 5. 在插件页点击「扩展」入口应清空 ActivePluginRailPage 并进入扩展页。
@@ -218,8 +221,8 @@ func TestRailPluginPagesOrderBadgeAndToggle(t *testing.T) {
 		t.Fatalf("点击「扩展」失败: %v", err)
 	}
 	tester.Frame()
-	if a.ActivePluginRailPage != "" || !a.AgentRuntime.SidebarNav.IsExtensions() {
-		t.Fatalf("点击「扩展」应清空插件页并进入扩展页：active=%q ext=%v", a.ActivePluginRailPage, a.AgentRuntime.SidebarNav.IsExtensions())
+	if a.Overlays.ActivePluginRailPage != "" || !a.AgentRuntime.SidebarNav.IsExtensions() {
+		t.Fatalf("点击「扩展」应清空插件页并进入扩展页：active=%q ext=%v", a.Overlays.ActivePluginRailPage, a.AgentRuntime.SidebarNav.IsExtensions())
 	}
 
 	// 6. 打开插件页后点击「对话」入口应清空 ActivePluginRailPage 回到聊天。
@@ -229,19 +232,19 @@ func TestRailPluginPagesOrderBadgeAndToggle(t *testing.T) {
 		t.Fatalf("点击「对话」失败: %v", err)
 	}
 	tester.Frame()
-	if a.ActivePluginRailPage != "" || !a.AgentRuntime.SidebarNav.IsChats() {
-		t.Fatalf("点击「对话」应清空插件页并留在对话页：active=%q page=%q", a.ActivePluginRailPage, a.AgentRuntime.SidebarNav.Page())
+	if a.Overlays.ActivePluginRailPage != "" || !a.AgentRuntime.SidebarNav.IsChats() {
+		t.Fatalf("点击「对话」应清空插件页并留在对话页：active=%q page=%q", a.Overlays.ActivePluginRailPage, a.AgentRuntime.SidebarNav.Page())
 	}
 
 	// 7. 设置页打开时点击原激活插件页入口，应收起设置页并停留在插件页而非误关。
 	a.OpenPluginRailPage("scheduled")
-	a.SettingsOpen = true
+	a.Settings.SettingsOpen = true
 	tester.Frame()
 	if err := tester.Click("定时任务"); err != nil {
 		t.Fatalf("设置页开启时点击「定时任务」失败: %v", err)
 	}
 	tester.Frame()
-	if a.SettingsOpen || a.ActivePluginRailPage != "scheduled" {
-		t.Fatalf("设置页开启时点击插件入口应关闭设置并展示该插件页：settings=%v active=%q", a.SettingsOpen, a.ActivePluginRailPage)
+	if a.Settings.SettingsOpen || a.Overlays.ActivePluginRailPage != "scheduled" {
+		t.Fatalf("设置页开启时点击插件入口应关闭设置并展示该插件页：settings=%v active=%q", a.Settings.SettingsOpen, a.Overlays.ActivePluginRailPage)
 	}
 }

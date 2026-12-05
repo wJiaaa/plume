@@ -129,6 +129,8 @@ type PluginOverview struct {
 }
 
 // PluginPrefStore 为单个内置插件提供隔离的 JSON 配置读写句柄。
+// 契约：本接口直接读写主线程独占的 a.Prefs（零锁、非协程安全），仅允许在 UI 主线程调用；
+// 后台协程或 Agent 工具需先通过宿主 UI 调度器切回主线程后再调用 Load/Save。
 type PluginPrefStore interface {
 	Load(dst any) error
 	Save(src any) error

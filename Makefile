@@ -3,7 +3,7 @@
 SHELL := /usr/bin/env bash
 export GOWORK := off
 
-.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout merge-parity snapshots install-hooks test test-nocache test-shell race race-changed build dev clean
+.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout merge-parity snapshots install-hooks test test-nocache test-shell race race-changed build dev trim-cache clean
 
 help: ## 显示全部可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -12,9 +12,9 @@ fmt: ## 使用 gofmt 格式化双模块全部 Go 源码
 	gofmt -s -w . pkg
 
 vet: ## 并行运行双模块 go vet、全仓 mygo vet（1 次覆盖全部 UI 包）与 i18n 词表检查
-	@go tool mygo vet . & pid1=$$!; \
-	go tool mygo i18n check & pid2=$$!; \
-	(cd pkg && go vet ./...) & pid3=$$!; \
+	@CGO_ENABLED=0 go tool mygo vet . & pid1=$$!; \
+	CGO_ENABLED=0 go tool mygo i18n check & pid2=$$!; \
+	(cd pkg && CGO_ENABLED=0 go vet ./...) & pid3=$$!; \
 	rc=0; wait $$pid1 || rc=1; wait $$pid2 || rc=1; wait $$pid3 || rc=1; exit $$rc
 
 lint: ## 若本机已安装 golangci-lint 则执行静态规则扫描
@@ -36,16 +36,17 @@ check-sdk: ## 运行离线 Go module proxy 冷构建与 12 项仓库外依赖反
 check-gates: ## 并行执行格式、vet、i18n、依赖白名单、主题同步、MyGo 防坑、文件行数与目录布局门禁
 	@tmpdir="$$(mktemp -d "$${TMPDIR:-/tmp}/plume-gates.XXXXXX")"; trap 'rm -rf "$$tmpdir"' EXIT; \
 	(u="$$(gofmt -l . pkg)"; [ -z "$$u" ] || { echo "$$u" >&2; exit 1; }) >"$$tmpdir/gofmt.log" 2>&1 & p1=$$!; \
-	go tool mygo vet . >"$$tmpdir/mygo-vet.log" 2>&1 & p2=$$!; \
-	go tool mygo i18n check >"$$tmpdir/i18n.log" 2>&1 & p3=$$!; \
-	(cd pkg && go vet ./...) >"$$tmpdir/pkg-vet.log" 2>&1 & p4=$$!; \
+	CGO_ENABLED=0 go tool mygo vet . >"$$tmpdir/mygo-vet.log" 2>&1 & p2=$$!; \
+	CGO_ENABLED=0 go tool mygo i18n check >"$$tmpdir/i18n.log" 2>&1 & p3=$$!; \
+	(cd pkg && CGO_ENABLED=0 go vet ./...) >"$$tmpdir/pkg-vet.log" 2>&1 & p4=$$!; \
 	bash scripts/ci/check-imports.sh >"$$tmpdir/imports.log" 2>&1 & p5=$$!; \
 	bash scripts/ci/check-theme-transitions.sh >"$$tmpdir/theme.log" 2>&1 & p6=$$!; \
 	bash scripts/ci/check-mygo-pitfalls.sh >"$$tmpdir/pitfalls.log" 2>&1 & p7=$$!; \
 	bash scripts/ci/check-file-size.sh >"$$tmpdir/size.log" 2>&1 & p8=$$!; \
 	bash scripts/ci/check-package-layout.sh >"$$tmpdir/layout.log" 2>&1 & p9=$$!; \
+	bash scripts/ci/check-app-concurrency.sh >"$$tmpdir/concurrency.log" 2>&1 & p10=$$!; \
 	rc=0; \
-	for pair in "$$p1:gofmt" "$$p2:mygo-vet" "$$p3:i18n" "$$p4:pkg-vet" "$$p5:imports" "$$p6:theme" "$$p7:pitfalls" "$$p8:size" "$$p9:layout"; do \
+	for pair in "$$p1:gofmt" "$$p2:mygo-vet" "$$p3:i18n" "$$p4:pkg-vet" "$$p5:imports" "$$p6:theme" "$$p7:pitfalls" "$$p8:size" "$$p9:layout" "$$p10:concurrency"; do \
 		pid="$${pair%%:*}"; name="$${pair#*:}"; \
 		if ! wait "$$pid"; then rc=1; echo "FAIL [$$name]:" >&2; cat "$$tmpdir/$$name.log" >&2; fi; \
 	done; \
@@ -87,11 +88,11 @@ test-nocache: ## 双模块无缓存全量无头单元测试（shell 多进程分
 test-shell: ## 多进程分片并发运行 internal/app/shell 全量测试（~20-28s）
 	python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell
 
-race: ## L3/CI 全仓竞态校验（并发执行，本地默认启用 Go 缓存；设 PLUME_NO_CACHE=1 或 CI=true 强制无缓存）
+race: ## L3/CI 全仓竞态校验（含 pkg/ 与 internal/app/shell/** 全部子包，仅排除根包 internal/app/shell；本地默认启用 Go 缓存）
 	@rflags=""; \
 	if [ "$${PLUME_NO_CACHE:-0}" = "1" ] || [ -n "$${CI:-}" ]; then rflags="-count=1"; fi; \
 	(cd pkg && go test -race $$rflags ./...) & p1=$$!; \
-	go test -race $$rflags ./internal/infra/... ./internal/core/... ./internal/plugin/... ./internal/ui/... ./internal/app/state/... ./internal/app/panel/... ./internal/app/settings/... ./internal/app/desktop/... ./internal/app/sidebar/... ./internal/app/chat/... & p2=$$!; \
+	go test -race $$rflags $$(go list ./internal/... | grep -v '^plume/internal/app/shell$$') & p2=$$!; \
 	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 build: ## 构建当前平台原生桌面安装包（跳过 DMG）
@@ -99,6 +100,9 @@ build: ## 构建当前平台原生桌面安装包（跳过 DMG）
 
 dev: ## 启动本地开发模式桌面端
 	GOFLAGS="" go tool mygo dev
+
+trim-cache: ## 安全裁剪超限 Go 构建缓存与过期 TMPDIR/go-build*（保留近 2 小时热缓存）
+	python3 scripts/ci/lib/trim_go_cache.py --force --verbose
 
 clean: ## 清理本地构建产物与缓存
 	rm -rf build .mygo coverage.out

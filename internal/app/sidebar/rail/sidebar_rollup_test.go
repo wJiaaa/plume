@@ -36,28 +36,35 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 			{ID: "sub-side", Title: "隐藏侧边聊", SpawnedFrom: "s-parent", Kind: "sidechat", MessageCount: 2, CreatedAt: now - 11_000, UpdatedAt: now - 2_000},
 		},
 		SessionList: sidebarsess.NewSessionListState(),
-		Approvals: []*state.PendingApproval{
-			{Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"}},
+		Overlays: state.OverlayUIState{
+			Approvals: []*state.PendingApproval{
+				{Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"}},
+			},
 		},
 	}
-	a.Bus.OpenSession = func(sid string) {
-		opened = append(opened, sid)
-		a.CurrentID = sid
-		sidebarsess.MarkSessionViewed(a, sid)
-	}
-	a.Bus.HasAnyOverlayOpen = func() bool { return false }
-	a.Bus.IsSessionHighlightedInSidebar = func(sid string) bool { return sid == a.CurrentID }
-	a.Bus.HasPendingApprovalForSession = func(sid string) bool {
-		for _, pa := range a.Approvals {
-			if pa.Req.SessionID == sid {
-				return true
+	sessHost := &sidebarsess.Host{
+		HasAnyOverlayOpen: func() bool { return false },
+		HasPendingApprovalForSession: func(sid string) bool {
+			for _, pa := range a.Overlays.Approvals {
+				if pa.Req.SessionID == sid {
+					return true
+				}
 			}
-		}
-		return false
+			return false
+		},
+	}
+	h := &Host{
+		Sessions: sessHost,
+		OpenSession: func(sid string) {
+			opened = append(opened, sid)
+			a.CurrentID = sid
+			sidebarsess.MarkSessionViewed(a, sessHost, sid)
+		},
+		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
 	}
 
 	// 1. 验证子会话过滤与顶层 SpawnedFrom 会话按 CreatedAt 升序嵌套展开。
-	groups := sidebarsess.SidebarGroups(a)
+	groups := sidebarsess.SidebarGroups(a, sessHost)
 	for _, s := range groups.Loose {
 		if s.ID == "sub-active" || s.ID == "sub-side" {
 			t.Fatalf("隐藏子会话不应出现在侧栏分组中：%s", s.ID)
@@ -78,18 +85,18 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	}
 
 	// 2. 验证状态优先级冒泡：waiting > running > failed > done。
-	rollup := sidebarsess.SessionStatusRollup(a, "s-parent")
+	rollup := sidebarsess.SessionStatusRollup(a, sessHost, "s-parent")
 	if rollup.Mark != sidebarsess.GroupMarkApproval || rollup.WaitingCount != 1 || rollup.RunningCount != 1 {
 		t.Fatalf("父会话应汇聚子会话待审批与运行状态且优先 waiting，got=%+v", rollup)
 	}
-	grpMark, grpCount := sidebarsess.GroupActivityOf(a, groups.Loose)
+	grpMark, grpCount := sidebarsess.GroupActivityOf(a, sessHost, groups.Loose)
 	if grpMark != sidebarsess.GroupMarkApproval || grpCount != 1 {
 		t.Fatalf("折叠分组徽章应经子会话冒泡为 GroupMarkApproval(1)，got=(%q,%d)", grpMark, grpCount)
 	}
 
 	// 清除子会话审批后降级为 GroupMarkRunning（来自隐藏子会话 sub-active）。
-	a.Approvals = nil
-	rollupRun := sidebarsess.SessionStatusRollup(a, "s-parent")
+	a.Overlays.Approvals = nil
+	rollupRun := sidebarsess.SessionStatusRollup(a, sessHost, "s-parent")
 	if rollupRun.Mark != sidebarsess.GroupMarkRunning || rollupRun.RunningCount != 1 {
 		t.Fatalf("清除子会话审批后应降级为 GroupMarkRunning，got=%+v", rollupRun)
 	}
@@ -98,17 +105,17 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	delete(a.Views, "sub-active")
 	sidebarsess.SetSessionActivity(a, "s-parent", state.ActivityDone)
 	sidebarsess.SetSessionActivity(a, "sub-side", state.ActivityFailed)
-	if got := sidebarsess.SessionStatusRollup(a, "s-parent").Mark; got != sidebarsess.GroupMarkFailed {
+	if got := sidebarsess.SessionStatusRollup(a, sessHost, "s-parent").Mark; got != sidebarsess.GroupMarkFailed {
 		t.Fatalf("状态优先级应遵循 failed > done，got=%q", got)
 	}
 	// 清掉 sub-side 失败后降级为 done。
 	sidebarsess.SetSessionActivity(a, "sub-side", state.ActivityNone)
-	if got := sidebarsess.SessionStatusRollup(a, "s-parent").Mark; got != sidebarsess.GroupMarkDone {
+	if got := sidebarsess.SessionStatusRollup(a, sessHost, "s-parent").Mark; got != sidebarsess.GroupMarkDone {
 		t.Fatalf("无失败时应降级为 done，got=%q", got)
 	}
 
 	// 恢复子会话待审批，验证侧栏真渲染：不恢复「进行中」分区（遵循 4447191e）、隐藏子会话不可见、折叠「聊天」分组展示待审批徽章。
-	a.Approvals = []*state.PendingApproval{
+	a.Overlays.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"}},
 	}
 	a.Prefs.CollapsedSections = []string{state.SectionKeyRecent}
@@ -116,7 +123,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Width(260).Height(540).Children(func() {
-			BuildSidebar(a, c, p, 260, 1)
+			BuildSidebar(a, h, c, p, 260, 1)
 		})
 	}, 280, 560)
 	tester.SetLocale("zh-Hans")

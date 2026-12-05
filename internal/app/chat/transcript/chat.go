@@ -117,18 +117,18 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 	modalOpen := false
 	if isPopout {
 		modalOpen = a.HasPopoutModalOpen(cp.ID)
-	} else if a.Bus.HasModalBackdropOpen != nil {
-		modalOpen = a.Bus.HasModalBackdropOpen()
+	} else if a.host.HasModalBackdropOpen != nil {
+		modalOpen = a.host.HasModalBackdropOpen()
 	}
 	if !modalOpen {
 		if files := paneEl.DroppedFiles(); len(files) > 0 {
-			if !isChild && !cp.IsPopout() && a.Panes.PaneByID(cp.ID) != nil {
-				a.Panes.SetActive(cp.ID)
+			if !isChild && !cp.IsPopout() && a.Composer.Panes.PaneByID(cp.ID) != nil {
+				a.Composer.Panes.SetActive(cp.ID)
 			}
-			if a.Bus.AttachFilePathsFor != nil {
-				a.Bus.AttachFilePathsFor(cp, files)
-			} else if a.Bus.AttachFilePaths != nil {
-				a.Bus.AttachFilePaths(files)
+			if a.host.AttachFilePathsFor != nil {
+				a.host.AttachFilePathsFor(cp, files)
+			} else if a.host.AttachFilePaths != nil {
+				a.host.AttachFilePaths(files)
 			}
 		}
 	}
@@ -158,7 +158,7 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 					})
 				}
 			})
-			composer.BuildComposerFor(a.App, c, p, cp)
+			composer.BuildComposerFor(a.App, a.host.Composer, c, p, cp)
 		case sv == nil || len(sv.Messages) == 0:
 			if isChild || isPopout {
 				ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth().Children(func() {
@@ -168,10 +168,10 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 						})
 					}
 				})
-				composer.BuildComposerFor(a.App, c, p, cp)
+				composer.BuildComposerFor(a.App, a.host.Composer, c, p, cp)
 			} else {
-				chatrun.BuildWelcomeFor(a.App, c, p, cp, func() {
-					composer.BuildComposerCenteredFor(a.App, c, p, true, cp)
+				chatrun.BuildWelcomeFor(a.App, a.host.Running, c, p, cp, func() {
+					composer.BuildComposerCenteredFor(a.App, a.host.Composer, c, p, true, cp)
 				})
 			}
 		default:
@@ -228,7 +228,7 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 						}
 					}
 					a.buildTranscriptFor(c, sv, cp, p)
-					composer.BuildComposerFor(a.App, c, p, cp)
+					composer.BuildComposerFor(a.App, a.host.Composer, c, p, cp)
 					cp.StageW = prevPaneW
 					a.ChatSplit.StageW = prevSplitW
 				})
@@ -255,13 +255,13 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 							dockBody.IgnoreInput(true)
 						}
 						dockBody.Children(func() {
-							if a.Bus.BuildEnvironmentCard != nil {
-								prev := a.RenderPane
-								a.RenderPane = cp
-								a.Bus.BuildEnvironmentCard(c, sv, rawPaneW, p)
-								a.RenderPane = prev
+							if a.host.BuildEnvironmentCard != nil {
+								prev := a.Overlays.RenderPane
+								a.Overlays.RenderPane = cp
+								a.host.BuildEnvironmentCard(c, sv, rawPaneW, p)
+								a.Overlays.RenderPane = prev
 							}
-							cards.BuildDockedTodoCard(a.App, c, sv, stageH, p)
+							cards.BuildDockedTodoCard(a.App, a.host.Cards, c, sv, stageH, p)
 						})
 					})
 				}

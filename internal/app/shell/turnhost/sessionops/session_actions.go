@@ -82,9 +82,9 @@ func SnapshotSessionDraft(a *state.App, sessionID string) state.SessionDraft {
 	}
 	if sessionID == a.CurrentID {
 		return state.SessionDraft{
-			Text:        a.Input,
-			Attachments: append([]state.PendingAttachment(nil), a.Attachments...),
-			Quotes:      append([]state.DraftQuote(nil), a.Quotes...),
+			Text:        a.Composer.Input,
+			Attachments: append([]state.PendingAttachment(nil), a.Composer.Attachments...),
+			Quotes:      append([]state.DraftQuote(nil), a.Composer.Quotes...),
 		}
 	}
 	if a.Drafts != nil {
@@ -96,8 +96,8 @@ func SnapshotSessionDraft(a *state.App, sessionID string) state.SessionDraft {
 			}
 		}
 	}
-	if a.SessionUIStore != nil {
-		if e := a.SessionUIStore[sessionID]; e != nil {
+	if a.Composer.SessionUIStore != nil {
+		if e := a.Composer.SessionUIStore[sessionID]; e != nil {
 			return state.SessionDraft{
 				Text:        e.Draft.Text,
 				Attachments: append([]state.PendingAttachment(nil), e.Draft.Attachments...),
@@ -122,18 +122,18 @@ func RestoreSessionDraft(a *state.App, c *ui.Context, sessionID, text string, at
 		Quotes:      prev.Quotes,
 	})
 	if sessionID == a.CurrentID {
-		a.InputHistoryCursor = -1
-		a.InputHistoryBackup = ""
-		a.PendingDraft = text
-		a.PendingDraftSet = true
-		a.PendingFocusEnd = true
-		a.AttachmentChips.Reset()
-		a.Attachments = clonedAtts
+		a.Composer.InputHistoryCursor = -1
+		a.Composer.InputHistoryBackup = ""
+		a.Composer.PendingDraft = text
+		a.Composer.PendingDraftSet = true
+		a.Composer.PendingFocusEnd = true
+		a.Composer.AttachmentChips.Reset()
+		a.Composer.Attachments = clonedAtts
 		if focus {
 			if c != nil {
-				a.InputHandle.Focus(c)
+				a.Composer.InputHandle.Focus(c)
 			} else {
-				a.PendingFocus = true
+				a.Composer.PendingFocus = true
 			}
 		}
 	}
@@ -151,7 +151,7 @@ func saveSessionDraftStore(a *state.App, sessionID string, draft state.SessionDr
 	}
 	if draft.Text == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0 {
 		delete(a.Drafts, sessionID)
-		if entry := a.SessionUIStore[sessionID]; entry != nil {
+		if entry := a.Composer.SessionUIStore[sessionID]; entry != nil {
 			entry.Draft = state.SessionDraft{}
 		}
 		return
@@ -161,15 +161,15 @@ func saveSessionDraftStore(a *state.App, sessionID string, draft state.SessionDr
 }
 
 // ContinueSession 接着指定会话中断或失败的回复继续生成（供主窗、分屏与独立会话窗复用）。
-func ContinueSession(a *state.App, sessionID string, startTurn StartTurnFn) {
-	if a == nil || a.Agent == nil || startTurn == nil {
+func ContinueSession(a *state.App, modelMenu *chatmodelmenu.Host, sessionID string, startTurn StartTurnFn) {
+	if a == nil || a.RT.Agent == nil || startTurn == nil {
 		return
 	}
 	view := ResolveSessionView(a, sessionID)
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting {
 		return
 	}
-	model, ok := chatmodelmenu.ModelForSession(a, view.Id)
+	model, ok := chatmodelmenu.ModelForSession(a, modelMenu, view.Id)
 	if !ok {
 		return
 	}
@@ -177,15 +177,15 @@ func ContinueSession(a *state.App, sessionID string, startTurn StartTurnFn) {
 }
 
 // RetryLastTurnFor 从指定会话最近一条用户消息重新发出。
-func RetryLastTurnFor(a *state.App, sessionID string, truncateAndRun TruncateAndRunFn) {
-	if a == nil || a.Agent == nil || truncateAndRun == nil {
+func RetryLastTurnFor(a *state.App, modelMenu *chatmodelmenu.Host, sessionID string, truncateAndRun TruncateAndRunFn) {
+	if a == nil || a.RT.Agent == nil || truncateAndRun == nil {
 		return
 	}
 	view := ResolveSessionView(a, sessionID)
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting {
 		return
 	}
-	model, ok := chatmodelmenu.ModelForSession(a, view.Id)
+	model, ok := chatmodelmenu.ModelForSession(a, modelMenu, view.Id)
 	if !ok {
 		return
 	}
@@ -229,12 +229,12 @@ func CancelInlineEdit(msg *state.ChatMessage) {
 }
 
 // SubmitInlineEditFor 提交指定会话的用户气泡原地编辑，使用目标会话模型截断重发或弹出连文件撤回确认。
-func SubmitInlineEditFor(a *state.App, sessionID string, msg *state.ChatMessage, requestEditResend RequestEditResendFn, truncateAndRun TruncateAndRunFn) {
+func SubmitInlineEditFor(a *state.App, modelMenu *chatmodelmenu.Host, sessionID string, msg *state.ChatMessage, requestEditResend RequestEditResendFn, truncateAndRun TruncateAndRunFn) {
 	view := ResolveViewForMessage(a, sessionID, msg)
-	if a == nil || a.Agent == nil || view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+	if a == nil || a.RT.Agent == nil || view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
-	if _, ok := chatmodelmenu.ModelForSession(a, view.Id); !ok {
+	if _, ok := chatmodelmenu.ModelForSession(a, modelMenu, view.Id); !ok {
 		return
 	}
 	edited := strings.TrimSpace(msg.InlineEditDraft)
@@ -252,10 +252,10 @@ func SubmitInlineEditFor(a *state.App, sessionID string, msg *state.ChatMessage,
 // ForkAtMessageFor 从指定会话的目标消息分叉出新会话并切换打开，用户消息分叉时将正文与附件放回新会话草稿。
 func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, openSession func(string)) {
 	view := ResolveViewForMessage(a, sessionID, msg)
-	if a == nil || view == nil || view.Disposed || view.Id == "" || msg == nil || msg.Seq < 0 || a.Store == nil || a.ForkingSession {
+	if a == nil || view == nil || view.Disposed || view.Id == "" || msg == nil || msg.Seq < 0 || a.RT.Store == nil || a.Overlays.ForkingSession {
 		return
 	}
-	a.ForkingSession = true
+	a.Overlays.ForkingSession = true
 	throughSeq := msg.Seq
 	var restoreMsg *state.ChatMessage
 	if msg.Mine {
@@ -265,11 +265,9 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 		cp.FileRefs = append([]llm.FileAttachment(nil), msg.FileRefs...)
 		restoreMsg = &cp
 	}
-	store, update, sid := a.Store, a.Update, view.Id
-	presets, lifeCtx := a.AgentRuntime.PromptPresets, a.LifeCtx
-	a.TurnWG.Add(1)
-	go func() {
-		defer a.TurnWG.Done()
+	rt, store, sid := a.RT, a.RT.Store, view.Id
+	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
+	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
 		}
@@ -279,7 +277,7 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 			presets.ForRequest(forked.ID, sid, true)
 		}
 		apply := func() {
-			a.ForkingSession = false
+			a.Overlays.ForkingSession = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.AppForkFailedToast(err.Error()), Type: "error"})
 				return
@@ -295,10 +293,49 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 				}
 			}
 		}
-		if update != nil {
-			update(apply)
-		} else {
-			apply()
+		if async {
+			rt.Dispatch(apply)
+			return
 		}
-	}()
+		apply()
+	}
+	if !rt.HasDispatch() {
+		run(false)
+		return
+	}
+	rt.Spawn(func() { run(true) })
+}
+
+// ForgetSessionScratchAsync 异步回收被删会话的临时目录、身份预设、文件变更存档、权限覆写与 Agent 运行态。
+func ForgetSessionScratchAsync(s *state.App, ids ...string) {
+	if s == nil {
+		return
+	}
+	deskmedia.ForgetSessionScratchAsync(s, ids...)
+	presets := s.RT.PromptPresets
+	fc := s.AgentRuntime.Workflow.FileChanges
+	hasFC := fc != nil && fc.Store != nil
+	if len(ids) > 0 && (presets != nil || hasFC) {
+		copied := append([]string(nil), ids...)
+		doneTurn := s.RT.TrackTurn()
+		go func() {
+			defer doneTurn()
+			for _, id := range copied {
+				if presets != nil {
+					presets.Forget(id)
+				}
+				if hasFC {
+					fc.Store.Forget(id)
+				}
+			}
+		}()
+	}
+	for _, id := range ids {
+		ClearSessionPermissionOverride(s, id)
+	}
+	if s.RT.Agent != nil {
+		for _, id := range ids {
+			s.RT.Agent.ForgetSession(id)
+		}
+	}
 }

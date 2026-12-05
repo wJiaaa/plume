@@ -4,8 +4,6 @@
 package childchat
 
 import (
-	"sync"
-
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
@@ -39,16 +37,23 @@ type paneEntry struct {
 	claimRelease func()
 }
 
-// ChildPane 管理按 PaneID 隔离的子会话 *pane.ChatPane 实例与审批认领生命周期。
+// Host 是子会话聊天窗格所需的宿主依赖，直接复用 transcript.Host 契约以避免插件层直引 chat/*。
+type Host = transcript.Host
+
+// ComposerHost 复用 composer.Host 契约，便于子会话单测构造轻量宿主。
+type ComposerHost = composer.Host
+
+// ChildPane 管理按 PaneID 隔离的子会话 *pane.ChatPane 实例与审批认领生命周期（主线程 UI 独占，零锁）。
 // 零值可直接使用，适合由面板标签页或内置插件持有并在关闭/停用时调用 Release/ReleaseAll 回收。
 type ChildPane struct {
-	mu    sync.Mutex
+	host  *Host
 	panes map[string]*paneEntry
 }
 
 // New 创建新的子会话聊天窗格包装器。
-func New() *ChildPane {
+func New(h *Host) *ChildPane {
 	return &ChildPane{
+		host:  h,
 		panes: map[string]*paneEntry{},
 	}
 }
@@ -62,8 +67,6 @@ func normalizePaneID(id string) string {
 
 func (cp *ChildPane) ensureEntry(paneID string) *paneEntry {
 	id := normalizePaneID(paneID)
-	cp.mu.Lock()
-	defer cp.mu.Unlock()
 	if cp.panes == nil {
 		cp.panes = map[string]*paneEntry{}
 	}
@@ -96,8 +99,6 @@ func (cp *ChildPane) Lookup(paneID string) *pane.ChatPane {
 		return nil
 	}
 	id := normalizePaneID(paneID)
-	cp.mu.Lock()
-	defer cp.mu.Unlock()
 	if entry := cp.panes[id]; entry != nil {
 		return entry.pane
 	}
@@ -120,7 +121,6 @@ func (cp *ChildPane) Release(paneID string) {
 		return
 	}
 	id := normalizePaneID(paneID)
-	cp.mu.Lock()
 	entry := cp.panes[id]
 	delete(cp.panes, id)
 	var release func()
@@ -129,7 +129,6 @@ func (cp *ChildPane) Release(paneID string) {
 		entry.claimRelease = nil
 		entry.claimedSID = ""
 	}
-	cp.mu.Unlock()
 	if release != nil {
 		release()
 	}
@@ -140,7 +139,6 @@ func (cp *ChildPane) ReleaseAll() {
 	if cp == nil {
 		return
 	}
-	cp.mu.Lock()
 	var releases []func()
 	for id, entry := range cp.panes {
 		if entry != nil && entry.claimRelease != nil {
@@ -150,7 +148,6 @@ func (cp *ChildPane) ReleaseAll() {
 		}
 		delete(cp.panes, id)
 	}
-	cp.mu.Unlock()
 	for _, fn := range releases {
 		fn()
 	}
@@ -158,26 +155,22 @@ func (cp *ChildPane) ReleaseAll() {
 
 func (cp *ChildPane) syncClaim(a *state.App, entry *paneEntry, paneID string, opts Options) {
 	onClaim := opts.OnClaim
-	if onClaim == nil && a != nil && a.AgentRuntime.ApprovalClaims != nil {
-		onClaim = a.AgentRuntime.ApprovalClaims.Claim
+	if onClaim == nil && a != nil && a.RT != nil && a.RT.ApprovalClaims != nil {
+		onClaim = a.RT.ApprovalClaims.Claim
 	}
 	wantClaim := opts.ClaimApprovals && opts.SessionID != "" && onClaim != nil
 
-	cp.mu.Lock()
 	curSID := entry.claimedSID
 	curRelease := entry.claimRelease
-	cp.mu.Unlock()
 
 	if !wantClaim {
 		if curRelease == nil {
 			return
 		}
-		cp.mu.Lock()
 		if entry.claimedSID == curSID {
 			entry.claimedSID = ""
 			entry.claimRelease = nil
 		}
-		cp.mu.Unlock()
 		curRelease()
 		return
 	}
@@ -188,11 +181,9 @@ func (cp *ChildPane) syncClaim(a *state.App, entry *paneEntry, paneID string, op
 
 	// 先认领新会话再释放旧句柄，避免审批认领引用计数在切换会话瞬间归零闪烁。
 	newRelease := onClaim(opts.SessionID, paneID)
-	cp.mu.Lock()
 	oldRelease := entry.claimRelease
 	entry.claimedSID = opts.SessionID
 	entry.claimRelease = newRelease
-	cp.mu.Unlock()
 	if oldRelease != nil {
 		oldRelease()
 	}
@@ -241,7 +232,7 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 		// 默认读写模式且无额外空态或输入框上方插槽时直接委托 BuildChatPaneFor（完整复用拖放与 ModeChild 管线）。
 		if !opts.ReadOnly && opts.EmptySlot == nil && opts.AboveComposerSlot == nil {
 			ui.Row(chatPane.Key(c, "childchat-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
-				transcript.BuildChatPaneFor(a, c, p, chatPane)
+				transcript.BuildChatPaneFor(a, cp.host, c, p, chatPane)
 			})
 			if !opts.Popout {
 				a.RegisterVisibleChildPane(chatPane)
@@ -251,7 +242,7 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 
 		paneEl := ui.Column(chatPane.Key(c, "childchat-pane")).Grow(1).MinHeight(0).FillWidth().Background(p.Shell).Bind(&chatPane.PaneHandle)
 		chatPane.PaneRect = paneEl.Bounds()
-		modalOpen := a.Bus.HasModalBackdropOpen != nil && a.Bus.HasModalBackdropOpen()
+		modalOpen := cp.host != nil && cp.host.HasModalBackdropOpen != nil && cp.host.HasModalBackdropOpen()
 		dragOver := false
 		if !opts.ReadOnly {
 			if !opts.Popout {
@@ -259,10 +250,10 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 			}
 			if !modalOpen {
 				if files := paneEl.DroppedFiles(); len(files) > 0 {
-					if a.Bus.AttachFilePathsFor != nil {
-						a.Bus.AttachFilePathsFor(chatPane, files)
-					} else if a.Bus.AttachFilePaths != nil {
-						a.Bus.AttachFilePaths(files)
+					if cp.host != nil && cp.host.AttachFilePathsFor != nil {
+						cp.host.AttachFilePathsFor(chatPane, files)
+					} else if cp.host != nil && cp.host.AttachFilePaths != nil {
+						cp.host.AttachFilePaths(files)
 					}
 				}
 				dragOver = paneEl.FileDragOver()
@@ -271,7 +262,7 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 		paneEl.Children(func() {
 			sv := a.ViewForPane(chatPane)
 			if sv != nil && !sv.Loading && len(sv.Messages) > 0 {
-				transcript.BuildTranscriptFor(a, c, sv, chatPane, p)
+				transcript.BuildTranscriptFor(a, cp.host, c, sv, chatPane, p)
 			} else if opts.EmptySlot != nil && (sv == nil || !sv.Loading) {
 				opts.EmptySlot(c, p)
 			} else {
@@ -283,7 +274,11 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 				})
 			}
 			if !opts.ReadOnly {
-				composer.BuildComposerFor(a, c, p, chatPane)
+				var compHost *composer.Host
+				if cp.host != nil {
+					compHost = cp.host.Composer
+				}
+				composer.BuildComposerFor(a, compHost, c, p, chatPane)
 			}
 			if dragOver {
 				transcript.BuildFileDropOverlay(c, chatPane.Key(c, "chat-drop-overlay"), p)
