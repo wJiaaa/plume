@@ -283,7 +283,7 @@ func (r *Registry) AllowToolForSession(sessionID, toolName string) bool {
 			return false
 		}
 	}
-	if len(role.Tools) > 0 {
+	if !role.AllTools && (role.Tools != nil || len(role.ToolKinds) > 0) {
 		for _, allowed := range role.Tools {
 			if strings.ToLower(strings.TrimSpace(allowed)) == name {
 				return true

@@ -4,7 +4,6 @@ package subagents
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -82,19 +81,19 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 		}
 
 		selected := p.resolveSelectedTask(req.SessionID, tasks)
-		roleMap := p.roleMapFor(req.CWD)
-		role := roleMap[selected.Agent]
+		avatars := p.avatarMapFor(req.CWD)
+		selectedAvatar := avatarFor(avatars, selected.Agent)
 		waiting := p.hasPendingApproval(selected.SessionID)
 
 		// 1. 顶部头像叠放切换条。
-		p.buildAvatarSwitcher(c, pal, req.SessionID, tasks, selected.ID, roleMap)
+		p.buildAvatarSwitcher(c, pal, req.SessionID, tasks, selected.ID, avatars)
 
 		// 2. 选中任务元信息头、可折叠来源卡与结构化汇报作为 ChildPane 顶部插槽。
 		headerSlot := func(hc *ui.Context, hp theme.Palette) {
 			ui.Column(hc.Key("subagents-detail-hdr-"+selected.ID)).FillWidth().
 				Padding(theme.Space8, theme.Space10).Gap(theme.Space8).
 				BorderWidth(0, 0, 1, 0).BorderColor(hp.LineSoft).Children(func() {
-				p.buildTaskMetaRow(hc, hp, msg, selected, role, waiting)
+				p.buildTaskMetaRow(hc, hp, msg, selected, selectedAvatar, waiting)
 				p.buildCollapsibleSourceCard(hc, hp, msg, selected)
 				p.buildFinalReportCard(hc, hp, msg, selected)
 			})
@@ -133,15 +132,15 @@ func (p *Plugin) buildAvatarSwitcher(
 	parentID string,
 	tasks []domain.TaskRecord,
 	selectedID string,
-	roleMap map[string]domain.RoleSpec,
+	avatars map[string]display.Avatar,
 ) {
 	ui.Row(c.Key("subagents-switcher")).FillWidth().Padding(theme.Space8, theme.Space10).
 		Gap(theme.Space6).AlignItems(ui.Center).Wrap().
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
 		for _, task := range tasks {
 			t := task
-			role := roleMap[t.Agent]
-			col := roleAccentColor(role.Color, pal)
+			av := avatarFor(avatars, t.Agent)
+			col := display.AvatarColorUI(av.Color)
 			active := t.ID == selectedID
 			waiting := p.hasPendingApproval(t.SessionID)
 
@@ -161,7 +160,7 @@ func (p *Plugin) buildAvatarSwitcher(
 			pal.Hover(pill.Background(bg).Border(1, borderCol))
 			pill.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					buildRoleAvatarDot(c, pal, role, t.Agent, 18)
+					buildRoleAvatar(c, av, taskAvatarMood(t.State, waiting), 18)
 					ui.Text(c, "@"+t.Agent).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
 						TextColor(pal.Ink).SingleLine()
 					ui.Box(c).Size(6, 6).Radius(3).Background(statusDotColor(t.State, waiting, pal)).Shrink(0)
@@ -182,11 +181,11 @@ func (p *Plugin) buildTaskMetaRow(
 	pal theme.Palette,
 	msg msgBundle,
 	t domain.TaskRecord,
-	role domain.RoleSpec,
+	av display.Avatar,
 	waiting bool,
 ) {
 	ui.Row(c.Key("subagents-meta-" + t.ID)).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-		buildRoleAvatarDot(c, pal, role, t.Agent, 22)
+		buildRoleAvatar(c, av, taskAvatarMood(t.State, waiting), 22)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
 			ui.Text(c, t.Description).FontSize(theme.FontSmall).FontWeight(theme.WeightSemibold).
 				TextColor(pal.Ink).SingleLine()
@@ -245,28 +244,52 @@ func (p *Plugin) resolveSelectedTask(parentID string, tasks []domain.TaskRecord)
 	return tasks[len(tasks)-1]
 }
 
-func (p *Plugin) roleMapFor(cwd string) map[string]domain.RoleSpec {
-	roles, _ := p.Registry().RolesFor(cwd)
-	out := make(map[string]domain.RoleSpec, len(roles))
-	for _, r := range roles {
-		out[r.Name] = r
+func (p *Plugin) avatarMapFor(cwd string) map[string]display.Avatar {
+	reg := p.Registry()
+	if reg == nil {
+		return nil
 	}
-	return out
+	records, _ := reg.Definitions().List(cwd, p.availableToolOptions())
+	return avatarMapFromRecords(records)
 }
 
-func buildRoleAvatarDot(c *ui.Context, pal theme.Palette, role domain.RoleSpec, agentName string, size float32) {
-	col := roleAccentColor(role.Color, pal)
-	tag := role.Tag
-	if tag == "" {
-		tag = strings.ToUpper(agentName)
+func avatarMapFromRecords(records []domain.AgentRecord) map[string]display.Avatar {
+	seeds := make([]display.AvatarSeed, len(records))
+	for i, rec := range records {
+		seeds[i] = display.AvatarSeed{Name: rec.Definition.Name, Avatar: rec.Definition.Avatar}
 	}
-	if runes := []rune(tag); len(runes) > 1 {
-		tag = string(runes[:1])
+	return display.AssignAvatars(seeds, nil)
+}
+
+func avatarFor(avatars map[string]display.Avatar, name string) display.Avatar {
+	if av, ok := avatars[name]; ok {
+		return av
 	}
-	ui.Box(c).Size(size, size).Radius(size/2).Background(col.Alpha(theme.Lerp(0.16, 0.24, pal.DarkMix))).
-		Border(1, col.Alpha(0.5)).Center().Shrink(0).Children(func() {
-		ui.Text(c, tag).FontSize(theme.FontMicro).FontWeight(theme.WeightSemibold).TextColor(col).SingleLine()
-	})
+	return display.HashedAvatar(name, nil)
+}
+
+func buildRoleAvatar(c *ui.Context, av display.Avatar, mood display.AvatarMood, size float32) {
+	display.AgentAvatar(c, av, size, mood)
+}
+
+func taskAvatarMood(st domain.TaskState, waiting bool) display.AvatarMood {
+	if waiting {
+		return display.AvatarMoodWaiting
+	}
+	switch st {
+	case domain.TaskQueued:
+		return display.AvatarMoodWaiting
+	case domain.TaskRunning:
+		return display.AvatarMoodWorking
+	case domain.TaskDone:
+		return display.AvatarMoodDone
+	case domain.TaskFailed:
+		return display.AvatarMoodFailed
+	case domain.TaskStopped:
+		return display.AvatarMoodStopped
+	default:
+		return display.AvatarMoodIdle
+	}
 }
 
 func statusDotColor(st domain.TaskState, waiting bool, pal theme.Palette) ui.Color {

@@ -19718,3 +19718,43 @@ func SplitSettingsShortcutClick() string { return In(i18n.Locale()).SplitSetting
 func (msgs Messages) SplitSettingsShortcutClick() string {
 	return Catalog.Format(msgs.locale, "splitSettingsShortcutClick", nil)
 }
+
+// SettingsNavAgents says "智能体"
+// in the language the app shows.
+func SettingsNavAgents() string { return In(i18n.Locale()).SettingsNavAgents() }
+
+// SettingsNavAgents says "智能体"
+// in the language of msgs.
+func (msgs Messages) SettingsNavAgents() string {
+	return Catalog.Format(msgs.locale, "settingsNavAgents", nil)
+}
+
+// SettingsAgentsIntro says "管理子智能体的指令、可用工具、外观与模型偏好。"
+// in the language the app shows.
+func SettingsAgentsIntro() string { return In(i18n.Locale()).SettingsAgentsIntro() }
+
+// SettingsAgentsIntro says "管理子智能体的指令、可用工具、外观与模型偏好。"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsIntro() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsIntro", nil)
+}
+
+// SettingsAgentsPluginDisabled says "子智能体插件当前已停用。前往「插件」重新启用后可在此管理。"
+// in the language the app shows.
+func SettingsAgentsPluginDisabled() string { return In(i18n.Locale()).SettingsAgentsPluginDisabled() }
+
+// SettingsAgentsPluginDisabled says "子智能体插件当前已停用。前往「插件」重新启用后可在此管理。"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsPluginDisabled() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsPluginDisabled", nil)
+}
+
+// SettingsAgentsOpenPlugins says "前往插件设置"
+// in the language the app shows.
+func SettingsAgentsOpenPlugins() string { return In(i18n.Locale()).SettingsAgentsOpenPlugins() }
+
+// SettingsAgentsOpenPlugins says "前往插件设置"
+// in the language of msgs.
+func (msgs Messages) SettingsAgentsOpenPlugins() string {
+	return Catalog.Format(msgs.locale, "settingsAgentsOpenPlugins", nil)
+}

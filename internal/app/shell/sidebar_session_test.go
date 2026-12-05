@@ -281,6 +281,10 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
+	if navRect, ok := h.tester.Find("常规"); ok {
+		h.tester.Scroll(navRect.X+navRect.W/2, navRect.Y+navRect.H/2, 0, 240)
+		h.settle()
+	}
 	if err := h.tester.Click("已归档的聊天"); err != nil {
 		t.Fatal(err)
 	}

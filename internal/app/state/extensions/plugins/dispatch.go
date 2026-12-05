@@ -341,3 +341,18 @@ func (r *Registry) SettingsContributorFor(pluginID string) SettingsContributor {
 	sc, _ := p.(SettingsContributor)
 	return sc
 }
+
+// SettingsOverlayContributors 返回所有已启用且实现 SettingsOverlayContributor 的插件贡献者。
+func (r *Registry) SettingsOverlayContributors() []SettingsOverlayContributor {
+	return collectContributors[SettingsOverlayContributor](r)
+}
+
+// SettingsOverlayContributorFor 返回指定插件的设置浮层贡献者。
+func (r *Registry) SettingsOverlayContributorFor(pluginID string) SettingsOverlayContributor {
+	p, ok := r.Plugin(pluginID)
+	if !ok {
+		return nil
+	}
+	soc, _ := p.(SettingsOverlayContributor)
+	return soc
+}

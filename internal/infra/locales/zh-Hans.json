@@ -5180,5 +5180,9 @@
   "splitSettingsShortcutsLabel": "快捷键",
   "splitSettingsShortcutToggle": "开关分屏",
   "splitSettingsShortcutFocus": "切换焦点",
-  "splitSettingsShortcutClick": "侧栏按住 ⌘ 或 ⌥ 点击会话可直接分屏打开"
+  "splitSettingsShortcutClick": "侧栏按住 ⌘ 或 ⌥ 点击会话可直接分屏打开",
+  "settingsNavAgents": "智能体",
+  "settingsAgentsIntro": "管理子智能体的指令、可用工具、外观与模型偏好。",
+  "settingsAgentsPluginDisabled": "子智能体插件当前已停用。前往「插件」重新启用后可在此管理。",
+  "settingsAgentsOpenPlugins": "前往插件设置"
 }

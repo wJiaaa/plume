@@ -1,12 +1,15 @@
-// store_io.go 实现子智能体持久化库的加载、启动孤儿清扫/重启对账（Reconcile）与 WAL-safe 原子落盘（fsync + rename）。
+// store_io.go 实现子智能体持久化库加载/对账/原子落盘、定义文件路径安全校验与 Frontmatter 基础行扫描辅助。
 package subagents
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -153,4 +156,219 @@ func writeFileAtomic(dst string, data []byte) error {
 		_ = d.Close()
 	}
 	return nil
+}
+
+// writeExclusiveTempFile 在同目录以 O_CREATE|O_EXCL(0600) 写出并 fsync 临时文件，供定义文件原子替换或硬链接使用。
+func writeExclusiveTempFile(dir, content string) (string, error) {
+	tmpPath := filepath.Join(dir, "."+randomHex(12)+".tmp")
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, werr := f.WriteString(content)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	return tmpPath, nil
+}
+
+// guardAgentPath 校验目标定义路径位于 <root>/.plume/agents 内且沿途无任何符号链接，再创建目录并复核真实路径。
+func guardAgentPath(rootRaw, targetPath string) error {
+	root, err := filepath.Abs(rootRaw)
+	if err != nil {
+		return ErrDefOutsideDir
+	}
+	absDir := filepath.Join(root, ".plume", "agents")
+	absTarget, err := filepath.Abs(targetPath)
+	if err != nil || !pathWithin(absDir, absTarget) || filepath.Dir(absTarget) != absDir {
+		return ErrDefOutsideDir
+	}
+	for _, seg := range []string{root, filepath.Join(root, ".plume"), absDir, absTarget} {
+		info, lerr := os.Lstat(seg)
+		if errors.Is(lerr, os.ErrNotExist) {
+			continue
+		}
+		if lerr != nil {
+			return lerr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return ErrDefSymlink
+		}
+	}
+	if err := os.MkdirAll(absDir, 0o755); err != nil {
+		return err
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	realDir, err := filepath.EvalSymlinks(absDir)
+	if err != nil {
+		return err
+	}
+	if !pathWithin(realRoot, realDir) {
+		return ErrDefOutsideDir
+	}
+	return nil
+}
+
+func pathWithin(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel == "" || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+func sha256Hex(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+// writeDefinitionAtomic 通过临时文件 + 路径二次校验 + 修订号核验实现定义文件的原子更新或无覆盖新建。
+func writeDefinitionAtomic(root, dir, targetPath, original, expectedRev string, isExisting bool, content string) error {
+	tmpPath, err := writeExclusiveTempFile(dir, content)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmpPath) }()
+
+	if err := guardAgentPath(root, targetPath); err != nil {
+		return err
+	}
+	if original != "" {
+		diskRaw, rerr := os.ReadFile(targetPath)
+		if errors.Is(rerr, os.ErrNotExist) {
+			return ErrDefModified
+		}
+		if rerr != nil {
+			return rerr
+		}
+		if sha256Hex(string(diskRaw)) != expectedRev {
+			return ErrDefModified
+		}
+		return os.Rename(tmpPath, targetPath)
+	}
+	if err := os.Link(tmpPath, targetPath); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			if isExisting {
+				return ErrDefModified
+			}
+			return ErrDefNameTaken
+		}
+		return err
+	}
+	return nil
+}
+
+var (
+	frontKeyRE   = regexp.MustCompile(`^([A-Za-z0-9_-]+)\s*:`)
+	frontEndRE   = regexp.MustCompile(`\n---(?:\n|$)`)
+	inlineCommRE = regexp.MustCompile(`\s+#.*$`)
+)
+
+type frontmatterEntry struct {
+	key   string
+	lines []string
+}
+
+func splitFrontmatterLines(raw string) ([]string, bool, string, bool) {
+	text := strings.ReplaceAll(strings.TrimPrefix(raw, "\uFEFF"), "\r\n", "\n")
+	if !strings.HasPrefix(text, "---\n") {
+		return nil, false, text, false
+	}
+	loc := frontEndRE.FindStringIndex(text[3:])
+	if loc == nil {
+		return nil, false, text, true
+	}
+	var lines []string
+	if end := 3 + loc[0]; end > 4 {
+		lines = strings.Split(text[4:end], "\n")
+		if len(lines) > 0 && lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+	}
+	return lines, true, text[3+loc[1]:], false
+}
+
+func parseFrontmatterEntries(front []string) []frontmatterEntry {
+	out := make([]frontmatterEntry, 0, len(front))
+	for _, line := range front {
+		if m := frontKeyRE.FindStringSubmatch(line); m != nil {
+			out = append(out, frontmatterEntry{key: m[1], lines: []string{line}})
+		} else if len(out) > 0 && out[len(out)-1].key != "" &&
+			(strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "- ") || line == "-") {
+			out[len(out)-1].lines = append(out[len(out)-1].lines, line)
+		} else {
+			out = append(out, frontmatterEntry{lines: []string{line}})
+		}
+	}
+	return out
+}
+
+func unquoteFrontmatter(val string) string {
+	val = strings.TrimSpace(val)
+	if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+		var s string
+		if json.Unmarshal([]byte(val), &s) == nil {
+			return s
+		}
+		return val[1 : len(val)-1]
+	}
+	if len(val) >= 2 && val[0] == '\'' && val[len(val)-1] == '\'' {
+		return strings.ReplaceAll(val[1:len(val)-1], "''", "'")
+	}
+	return strings.TrimSpace(inlineCommRE.ReplaceAllString(val, ""))
+}
+
+func scanUnquoted(s string, onChar func(i int, ch byte, depth int) bool) (depth int, closed bool) {
+	inSingle, inDouble, escaped := false, false, false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case escaped:
+			escaped = false
+		case inDouble:
+			escaped, inDouble = ch == '\\', ch != '"'
+		case inSingle:
+			inSingle = ch != '\''
+		case ch == '"':
+			inDouble = true
+		case ch == '\'':
+			inSingle = true
+		case ch == '{' || ch == '[':
+			depth++
+		case ch == '}' || ch == ']':
+			depth--
+		case onChar != nil && onChar(i, ch, depth):
+			return depth, true
+		}
+	}
+	return depth, !inSingle && !inDouble
+}
+
+func splitFlowTopLevel(s string, sep byte) []string {
+	var parts []string
+	start := 0
+	scanUnquoted(s, func(i int, ch byte, depth int) bool {
+		if depth == 0 && ch == sep {
+			parts, start = append(parts, s[start:i]), i+1
+		}
+		return false
+	})
+	if tail := s[start:]; strings.TrimSpace(tail) != "" {
+		parts = append(parts, tail)
+	}
+	return parts
+}
+
+func leadingSpaces(s string) int {
+	n := 0
+	for n < len(s) && (s[n] == ' ' || s[n] == '\t') {
+		n++
+	}
+	return n
 }

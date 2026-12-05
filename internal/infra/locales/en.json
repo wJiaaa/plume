@@ -1885,5 +1885,9 @@
   "splitSettingsShortcutsLabel": "Shortcuts",
   "splitSettingsShortcutToggle": "Toggle split view",
   "splitSettingsShortcutFocus": "Switch focus",
-  "splitSettingsShortcutClick": "Cmd-click or Option-click a conversation in the sidebar to open it in split view"
+  "splitSettingsShortcutClick": "Cmd-click or Option-click a conversation in the sidebar to open it in split view",
+  "settingsNavAgents": "Agents",
+  "settingsAgentsIntro": "Manage subagent instructions, allowed tools, look, and model preferences.",
+  "settingsAgentsPluginDisabled": "The Subagents plugin is currently disabled. Re-enable it in Plugins to manage subagents here.",
+  "settingsAgentsOpenPlugins": "Open Plugins"
 }

@@ -14,7 +14,6 @@ import (
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type msgBundle struct {
@@ -258,31 +257,6 @@ func panelShortcutHint() string {
 		return "⌥⌘U"
 	}
 	return "Ctrl+Alt+U"
-}
-
-// roleAccentColor 将角色语义色键映射到 theme 令牌色板，避免在业务 UI 代码内硬编码 #hex。
-func roleAccentColor(colorKey string, p theme.Palette) ui.Color {
-	switch strings.ToLower(strings.TrimSpace(colorKey)) {
-	case "emerald", "green":
-		return theme.AccentEmerald
-	case "amber", "orange", "yellow":
-		return theme.AccentAmber
-	case "rose", "red":
-		return theme.AccentRose
-	case "violet", "purple":
-		return theme.AccentViolet
-	case "cyan", "teal":
-		return p.Chart2
-	case "indigo":
-		return p.Chart5
-	case "slate", "gray", "neutral":
-		return p.InkMuted
-	default:
-		if strings.HasPrefix(colorKey, "#") && (len(colorKey) == 7 || len(colorKey) == 4) {
-			return ui.Hex(colorKey)
-		}
-		return theme.AccentBlue
-	}
 }
 
 func roleIcon(roleName string) *ui.SVG {

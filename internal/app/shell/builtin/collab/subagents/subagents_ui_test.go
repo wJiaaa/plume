@@ -17,6 +17,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/tokens/theme"
@@ -34,6 +35,7 @@ type uiTestHarness struct {
 
 func newUITestHarness(t *testing.T) *uiTestHarness {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	dataDir := t.TempDir()
 	wsDir := t.TempDir()
 	reg := stateplugins.NewRegistry()
@@ -41,9 +43,10 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 		DataDir:   dataDir,
 		CurrentID: "parent-1",
 		Prefs:     state.DefaultPreferences(),
+		Projects:  []project.Project{{ID: "proj-1", Name: "DemoRepo", Path: wsDir}},
 		Models: []state.ComposerModel{
-			{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},
-			{Id: "gpt-5", Name: "GPT-5", ContextTokens: 200000},
+			{Id: "claude-sonnet", Name: "Claude Sonnet", Provider: "Anthropic", ContextTokens: 200000, SupportsThinking: true},
+			{Id: "gpt-5", Name: "GPT-5", Provider: "OpenAI", ContextTokens: 200000},
 		},
 		Sessions: []session.Summary{
 			{ID: "parent-1", Title: "主任务会话", CWD: wsDir, UpdatedAt: 100},
@@ -297,7 +300,10 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 			envSecs[0].Render(c, pal)
 			h.plugin.BuildSettingsBody(c, pal, m)
 		})
-	}, 680, 1200)
+		if h.plugin.HasSettingsOverlay() {
+			h.plugin.BuildSettingsOverlays(c, pal, m)
+		}
+	}, 920, 1200)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 	tester.Frame()
@@ -307,8 +313,8 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 		"消息来自 @review · 审阅并发锁",
 		"1 个子 Agent 运行中",
 		"等待审批",
-		"@sec-scan",
-		"子 Agent 角色配置",
+		"智能体",
+		"内置智能体",
 	} {
 		if !tester.HasText(want) {
 			t.Fatalf("expected UI text %q in slots; actual=%q", want, tester.Texts())
@@ -323,13 +329,30 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 		t.Fatal("clicking delivery row should open subagents panel tab")
 	}
 
-	// 在设置页点击模型与思考档位配置按钮，验证持久化至 Store.Choices。
-	if err := tester.Click("模型: 跟随主会话模型"); err != nil {
-		t.Fatalf("click model selector failed: %v", err)
+	// 切换到项目作用域后可见项目级角色 sec-scan。
+	if err := tester.Click("查看的项目"); err != nil {
+		t.Fatalf("open scope popover failed: %v", err)
 	}
 	tester.Frame()
-	if ch, ok := h.plugin.Registry().Store().Choice("general"); !ok || ch.Model != "claude-sonnet" {
-		t.Fatalf("expected general model choice persisted, got ok=%v ch=%+v", ok, ch)
+	if err := tester.Click("DemoRepo"); err != nil {
+		t.Fatalf("select project scope failed: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("sec-scan") {
+		t.Fatalf("expected project role sec-scan after switching scope; texts=%q", tester.Texts())
+	}
+
+	// 在设置页点击模型下拉选择 GPT-5，验证持久化至 Store.Choices。
+	if err := tester.Click("general 跟随主会话 · Claude Sonnet"); err != nil {
+		t.Fatalf("open model popover failed: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("GPT-5"); err != nil {
+		t.Fatalf("select GPT-5 model failed: %v", err)
+	}
+	tester.Frame()
+	if ch, ok := h.plugin.Registry().Store().Choice("general"); !ok || ch.Model != "gpt-5" {
+		t.Fatalf("expected general model choice persisted as gpt-5, got ok=%v ch=%+v", ok, ch)
 	}
 
 	// 切换暗色主题渲染验证零 panic。

@@ -63,6 +63,30 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 			t.Fatalf("设置 › 插件页未渲染 %q (%s)，实际文本=%q", name, id, h.tester.Texts())
 		}
 	}
+
+	// 2b. 切到「设置 › 智能体」独立页，确认对齐 Electron 的子智能体工具栏、内置分组与 640px 编辑器弹窗正常工作且按 Esc 不误关设置弹窗。
+	h.app.SettingsSection = state.SecAgents
+	h.settle()
+	for _, want := range []string{"智能体", "已安装", "内置智能体", "general", "plan-review", "新建"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("设置 › 智能体页缺少预期文案 %q，实际文本=%q", want, h.tester.Texts())
+		}
+	}
+	if err := h.tester.Click("新建"); err != nil {
+		t.Fatalf("点击「新建」子智能体按钮失败: %v", err)
+	}
+	h.settle()
+	if !h.tester.HasText("新建子智能体") {
+		t.Fatalf("点击新建后应弹出 640px 编辑器弹窗，实际文本=%q", h.tester.Texts())
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if h.tester.HasText("新建子智能体") {
+		t.Fatal("按 Escape 应关闭子智能体编辑器弹窗")
+	}
+	if !h.app.SettingsOpen {
+		t.Fatal("按 Escape 关闭子智能体编辑器时绝不能误关外层设置弹窗")
+	}
 	h.app.SettingsOpen = false
 	h.settle()
 

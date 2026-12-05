@@ -321,9 +321,17 @@ type NotificationContributor interface {
 	NotificationItems(p theme.Palette, m locales.Messages) []NotificationItem
 }
 
-// 14. SettingsContributor 在「设置 › 插件」中为当前插件渲染专属原生配置表单。
+// 14. SettingsContributor 在「设置 › 插件」或对应独立设置页中为当前插件渲染专属原生配置表单。
 type SettingsContributor interface {
 	BuildSettingsBody(c *ui.Context, p theme.Palette, m locales.Messages)
+}
+
+// SettingsOverlayContributor 是 SettingsContributor 的可选扩展，用于将插件设置页的下拉浮层、
+// 模态编辑器与确认弹窗挂载到宿主顶层 Overlay，防止外侧点击或 Escape 误关外层设置弹窗。
+type SettingsOverlayContributor interface {
+	HasSettingsOverlay() bool
+	BuildSettingsOverlays(c *ui.Context, p theme.Palette, m locales.Messages)
+	ResetSettingsOverlays()
 }
 
 // SessionEventSubscriber 接收宿主广播的会话、轮次、焦点与工作区生命周期事件。

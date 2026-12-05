@@ -80,20 +80,22 @@ type launchJob struct {
 
 // Registry 线程安全地管理子智能体派发、FIFO 并发队列、世代号防迟到回写、检查点续段与结构化交接。
 type Registry struct {
-	mu           sync.Mutex
-	store        *Store
-	hub          *delivery.CollabHub
-	childTasks   *delivery.ChildTaskTracker
-	runner       Runner
-	userHomeDir  string
-	maxRunning   int
-	clock        func() time.Time
-	epochs       map[string]uint64
-	runningByPar map[string]int
-	queue        []string
-	runs         map[string]*taskRunState
-	runBySession map[string]*taskRunState
-	onChange     func()
+	mu            sync.Mutex
+	store         *Store
+	hub           *delivery.CollabHub
+	childTasks    *delivery.ChildTaskTracker
+	runner        Runner
+	userHomeDir   string
+	maxRunning    int
+	clock         func() time.Time
+	epochs        map[string]uint64
+	runningByPar  map[string]int
+	queue         []string
+	runs          map[string]*taskRunState
+	runBySession  map[string]*taskRunState
+	onChange      func()
+	toolsProvider func() []ToolOption
+	defs          *DefinitionsManager
 }
 
 // NewRegistry 创建子智能体调度器；缺省 Store 退回纯内存模式，MaxRunning 默认 4。
@@ -110,16 +112,38 @@ func NewRegistry(opts RegistryOptions) *Registry {
 	if clk == nil {
 		clk = time.Now
 	}
+	home := strings.TrimSpace(opts.UserHomeDir)
 	return &Registry{
 		store: st, hub: opts.CollabHub, childTasks: opts.ChildTasks, runner: opts.Runner,
-		userHomeDir: strings.TrimSpace(opts.UserHomeDir), maxRunning: maxRun, clock: clk,
+		userHomeDir: home, maxRunning: maxRun, clock: clk,
 		epochs: map[string]uint64{}, runningByPar: map[string]int{},
 		runs: map[string]*taskRunState{}, runBySession: map[string]*taskRunState{},
+		defs: NewDefinitionsManager(home),
 	}
 }
 
 // Store 返回底层持久化存储句柄。
 func (r *Registry) Store() *Store { return r.store }
+
+// Definitions 返回 Markdown 角色定义 CRUD 管理器。
+func (r *Registry) Definitions() *DefinitionsManager { return r.defs }
+
+// SetToolsProvider 注册宿主已注册工具表提供器，供内置角色按 ToolKind 动态解析可用工具。
+func (r *Registry) SetToolsProvider(fn func() []ToolOption) {
+	r.mu.Lock()
+	r.toolsProvider = fn
+	r.mu.Unlock()
+}
+
+func (r *Registry) currentTools() []ToolOption {
+	r.mu.Lock()
+	fn := r.toolsProvider
+	r.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
 
 // SetRunner 替换或清空子会话执行器。
 func (r *Registry) SetRunner(runner Runner) {
@@ -146,12 +170,12 @@ func (r *Registry) notifyChanged() {
 
 // RolesFor 返回指定工作目录下合并后的全部角色列表及用户/项目目录摘要。
 func (r *Registry) RolesFor(cwd string) ([]RoleSpec, RoleCatalogSummary) {
-	return LoadRolesWithSummary(cwd, r.userHomeDir)
+	return LoadRolesForTools(cwd, r.userHomeDir, r.currentTools())
 }
 
 // EnabledRolesFor 返回指定工作目录下所有未被禁用的角色列表。
 func (r *Registry) EnabledRolesFor(cwd string) []RoleSpec {
-	roles, _ := LoadRolesWithSummary(cwd, r.userHomeDir)
+	roles, _ := LoadRolesForTools(cwd, r.userHomeDir, r.currentTools())
 	out := make([]RoleSpec, 0, len(roles))
 	for _, role := range roles {
 		if !r.store.IsDisabled(role.Name) {
@@ -167,7 +191,7 @@ func (r *Registry) ResolveRole(cwd, name string) (RoleSpec, bool) {
 	if target == "" {
 		target = "general"
 	}
-	roles, _ := LoadRolesWithSummary(cwd, r.userHomeDir)
+	roles, _ := LoadRolesForTools(cwd, r.userHomeDir, r.currentTools())
 	for _, role := range roles {
 		if role.Name == target {
 			return role, true

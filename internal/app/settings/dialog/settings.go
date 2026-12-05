@@ -104,7 +104,7 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 	if leaving || (a.SettingsSection != state.SecHooks && a.SettingsSection != state.SecWebSearch && a.SettingsSection != state.SecIndex && a.SettingsSection != state.SecMemory) {
 		a.deactivateExtSettings()
 	}
-	if leaving || a.SettingsSection != state.SecPlugins {
+	if leaving || (a.SettingsSection != state.SecPlugins && a.SettingsSection != state.SecAgents) {
 		a.deactivatePluginsSettings()
 	}
 	if a.SettingsOpen && a.SettingsSection == state.SecStorage && !a.StorageLoaded && !a.StorageLoading {
@@ -249,6 +249,8 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 									a.buildGeneralPage(c, p, m)
 								case state.SecPersonalization:
 									a.buildPersonalizationSettingsPage(c, p, m)
+								case state.SecAgents:
+									a.buildAgentsSettingsPage(c, p, m)
 								case state.SecCommands:
 									a.buildCommandsSettingsPage(c, p, m)
 								case state.SecPlugins:

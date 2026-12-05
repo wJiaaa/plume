@@ -35,6 +35,7 @@ var (
 	_ stateplugins.EnvironmentSectionContributor = (*Plugin)(nil)
 	_ stateplugins.CommandContributor            = (*Plugin)(nil)
 	_ stateplugins.SettingsContributor           = (*Plugin)(nil)
+	_ stateplugins.SettingsOverlayContributor    = (*Plugin)(nil)
 )
 
 // Plugin 是 plume.subagents 内置插件的 L3 原生宿主适配器。
@@ -51,6 +52,7 @@ type Plugin struct {
 	selectedTask map[string]string
 	sourceOpen   map[string]bool
 	manualClosed map[string]bool
+	settings     *settingsUIState
 }
 
 // New 构造绑定指定应用状态内核的子智能体内置插件实例。
@@ -72,9 +74,11 @@ func New(a *state.App) *Plugin {
 		selectedTask: map[string]string{},
 		sourceOpen:   map[string]bool{},
 		manualClosed: map[string]bool{},
+		settings:     newSettingsUIState(),
 	}
 	hubOpts.Runner = &appRunner{plugin: p}
 	p.reg = domain.NewRegistry(hubOpts)
+	p.reg.SetToolsProvider(p.availableToolOptions)
 	return p
 }
 
@@ -141,6 +145,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		opts.ChildTasks = p.app.AgentRuntime.ChildTasks
 	}
 	reg := domain.NewRegistry(opts)
+	reg.SetToolsProvider(p.availableToolOptions)
 	reg.SetOnChange(func() { p.requestRepaint() })
 
 	// 启动兜底对账：清孤儿任务、把遗留 queued/running 转为 stopped(interrupted) 并校对 resumable。
@@ -210,6 +215,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	clear(p.sourceOpen)
 	clear(p.manualClosed)
 	p.uiMu.Unlock()
+	p.ResetSettingsOverlays()
 
 	if host != nil {
 		host.RequestRepaint()

@@ -58,8 +58,8 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 		meta.Description = strings.TrimSpace(req.Summary)
 	}
 
-	roleMap := p.roleMapFor(p.sessionCWD(req.SessionID))
-	role := roleMap[meta.Agent]
+	avatars := p.avatarMapFor(p.sessionCWD(req.SessionID))
+	av := avatarFor(avatars, meta.Agent)
 	st := domain.TaskState(meta.State)
 	if st == "" {
 		if req.IsError {
@@ -88,7 +88,7 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 
 	row.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			buildRoleAvatarDot(c, pal, role, meta.Agent, 22)
+			buildRoleAvatar(c, av, taskAvatarMood(st, waiting), 22)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
 				title := meta.Description
 				if req.ToolName == "stop_subagent" && title == "" {
@@ -176,8 +176,8 @@ func (p *Plugin) BuildDeliveryRow(c *ui.Context, pal theme.Palette, m locales.Me
 	}
 	headline := fmt.Sprintf(msg.DeliveryPrefix, meta.Agent, desc)
 
-	roleMap := p.roleMapFor(p.sessionCWD(req.SessionID))
-	role := roleMap[meta.Agent]
+	avatars := p.avatarMapFor(p.sessionCWD(req.SessionID))
+	av := avatarFor(avatars, meta.Agent)
 	st := domain.TaskState(meta.State)
 	if st == "" {
 		st = domain.TaskDone
@@ -194,7 +194,7 @@ func (p *Plugin) BuildDeliveryRow(c *ui.Context, pal theme.Palette, m locales.Me
 	pal.Hover(btn.Background(bg).Border(1, pal.LineSoft))
 	btn.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			buildRoleAvatarDot(c, pal, role, meta.Agent, 18)
+			buildRoleAvatar(c, av, taskAvatarMood(st, false), 18)
 			ui.Text(c, headline).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
 				TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
 			ui.Box(c).Size(6, 6).Radius(3).Background(statusDotColor(st, false, pal)).Shrink(0)
@@ -236,7 +236,7 @@ func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.
 	}
 
 	msg := bundleFor(c, m)
-	roleMap := p.roleMapFor(req.CWD)
+	avatars := p.avatarMapFor(req.CWD)
 	summary := msg.barSummary(running, queued)
 	firstTask := active[0]
 
@@ -259,7 +259,7 @@ func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.
 				limit := min(4, len(active))
 				for i := 0; i < limit; i++ {
 					t := active[i]
-					buildRoleAvatarDot(c, pal, roleMap[t.Agent], t.Agent, 18)
+					buildRoleAvatar(c, avatarFor(avatars, t.Agent), taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID)), 18)
 				}
 			})
 			ui.Text(c, summary).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).

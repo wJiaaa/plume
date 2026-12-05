@@ -1,5 +1,5 @@
-// contributors.go 实现 plume.subagents 的 MentionContributor（@<agent>）、EnvironmentSectionContributor（order 20）、
-// CommandContributor（⌥⌘U + Cmd+K）与 SettingsContributor（角色启停、模型/思考档位配置与 Markdown 定义摘要）。
+// contributors.go 实现 plume.subagents 的 MentionContributor（@<agent>）、EnvironmentSectionContributor（order 20）
+// 与 CommandContributor（⌥⌘U + Cmd+K）。
 package subagents
 
 import (
@@ -13,14 +13,10 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-var thinkingCycleOrder = []string{"", "off", "low", "medium", "high"}
 
 // --- MentionContributor ---
 
@@ -75,7 +71,7 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 			attention = msg.EnvAttentionApproval
 		}
 	}
-	roleMap := p.roleMapFor(req.CWD)
+	avatars := p.avatarMapFor(req.CWD)
 	sid := req.SessionID
 	tasksSnap := append([]domain.TaskRecord(nil), tasks...)
 
@@ -104,7 +100,7 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 					pal.Hover(btn.Background(bg))
 					btn.Children(func() {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-							buildRoleAvatarDot(c, pal, roleMap[t.Agent], t.Agent, 16)
+							buildRoleAvatar(c, avatarFor(avatars, t.Agent), taskAvatarMood(t.State, waiting), 16)
 							ui.Text(c, "@"+t.Agent).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).
 								TextColor(pal.Ink).SingleLine()
 							ui.Text(c, t.Description).FontSize(theme.FontLabel).TextColor(pal.InkMuted).
@@ -178,153 +174,4 @@ func (p *Plugin) HandleGlobalShortcut(c *ui.Context, activeSessionID string) boo
 		return true
 	}
 	return false
-}
-
-// --- SettingsContributor ---
-
-// BuildSettingsBody 在「设置 › 插件 › 子 Agent」渲染全部角色启停、模型/思考档位配置及用户/项目 Markdown 摘要。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil {
-		return
-	}
-	msg := bundleFor(c, m)
-	cwd := ""
-	if p.app != nil {
-		cwd = p.app.CurrentSessionCWD()
-	}
-	reg := p.Registry()
-	roles, summary := reg.RolesFor(cwd)
-	st := reg.Store()
-
-	ui.Column(c.Key("subagents-settings")).FillWidth().Gap(theme.Space10).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Text(c, msg.SettingsHeader).FontSize(theme.FontSmall).FontWeight(theme.WeightSemibold).
-				TextColor(pal.Ink).Grow(1).MinWidth(0)
-			display.Badge(c, pal, display.BadgeSpec{
-				Key:  "subagents-settings-count",
-				Text: fmt.Sprintf("%d", len(roles)),
-				Tone: display.BadgeNeutral,
-			})
-		})
-
-		ui.Column(c.Key("subagents-settings-roles")).FillWidth().Gap(theme.Space6).Children(func() {
-			for _, roleSpec := range roles {
-				role := roleSpec
-				p.buildSettingsRoleRow(c, pal, msg, st, role)
-			}
-		})
-
-		// 用户/项目 Markdown 角色定义路径与数量摘要。
-		ui.Column(c.Key("subagents-settings-md-summary")).FillWidth().Gap(theme.Space2).
-			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Text(c, fmt.Sprintf(msg.SettingsMarkdownHint, summary.UserCount, summary.WorkspaceCount)).
-				FontSize(theme.FontLabel).TextColor(pal.InkMuted)
-			if summary.WorkspaceDir != "" {
-				ui.Text(c, summary.WorkspaceDir).Font("monospace").FontSize(theme.FontMicro).TextColor(pal.InkFaint)
-			}
-		})
-	})
-}
-
-func (p *Plugin) buildSettingsRoleRow(
-	c *ui.Context,
-	pal theme.Palette,
-	msg msgBundle,
-	st *domain.Store,
-	role domain.RoleSpec,
-) {
-	disabled := st.IsDisabled(role.Name)
-	ch, _ := st.Choice(role.Name)
-	curModel := ch.Model
-	if curModel == "" {
-		curModel = role.Model
-	}
-	curThinking := ch.Thinking
-	if curThinking == "" {
-		curThinking = role.Thinking
-	}
-
-	ui.Column(c.Key("subagents-role-card-"+role.Name)).FillWidth().
-		Padding(theme.Space8, theme.Space10).Gap(theme.Space6).
-		Radius(pal.RBtn).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			buildRoleAvatarDot(c, pal, role, role.Name, 20)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					ui.Text(c, "@"+role.Name).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-						TextColor(pal.Ink).SingleLine()
-					display.Badge(c, pal, display.BadgeSpec{
-						Text:     msg.sourceLabel(role.Source),
-						Tone:     display.BadgeNeutral,
-						FontSize: theme.FontMicro,
-					})
-				})
-				ui.Text(c, msg.roleDesc(role)).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
-			})
-			form.Switch(c, pal, "subagents-role-sw-"+role.Name, "@"+role.Name, !disabled, pal.Reduced, func(on bool) {
-				_ = st.SetDisabled(role.Name, !on)
-				c.Invalidate()
-			})
-		})
-
-		// 模型覆盖与思考档位行内切换按钮。
-		ui.Row(c.Key("subagents-role-cfg-" + role.Name)).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-			modelText := msg.SettingsInheritModel
-			if curModel != "" {
-				modelText = curModel
-			}
-			action.Button(c, pal, action.ButtonSpec{
-				Key:      "subagents-role-model-" + role.Name,
-				Label:    msg.SettingsModelLabel + ": " + modelText,
-				Tone:     action.ToneOutline,
-				Size:     action.SizeXS,
-				Disabled: disabled,
-				OnClick: func() {
-					next := p.nextModelID(ch.Model)
-					_ = st.SetChoice(domain.AgentChoice{Agent: role.Name, Model: next, Thinking: ch.Thinking})
-					c.Invalidate()
-				},
-			})
-			action.Button(c, pal, action.ButtonSpec{
-				Key:      "subagents-role-think-" + role.Name,
-				Label:    msg.SettingsThinkingLabel + ": " + msg.thinkingLabel(curThinking),
-				Tone:     action.ToneOutline,
-				Size:     action.SizeXS,
-				Disabled: disabled,
-				OnClick: func() {
-					next := nextThinkingEffort(ch.Thinking)
-					_ = st.SetChoice(domain.AgentChoice{Agent: role.Name, Model: ch.Model, Thinking: next})
-					c.Invalidate()
-				},
-			})
-		})
-	})
-}
-
-func (p *Plugin) nextModelID(cur string) string {
-	if p.app == nil || len(p.app.Models) == 0 {
-		return ""
-	}
-	if cur == "" {
-		return p.app.Models[0].Id
-	}
-	for i, m := range p.app.Models {
-		if m.Id == cur {
-			if i+1 < len(p.app.Models) {
-				return p.app.Models[i+1].Id
-			}
-			return ""
-		}
-	}
-	return ""
-}
-
-func nextThinkingEffort(cur string) string {
-	norm := strings.ToLower(strings.TrimSpace(cur))
-	for i, v := range thinkingCycleOrder {
-		if v == norm {
-			return thinkingCycleOrder[(i+1)%len(thinkingCycleOrder)]
-		}
-	}
-	return thinkingCycleOrder[1]
 }

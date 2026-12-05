@@ -16,6 +16,8 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -52,9 +54,23 @@ func (a *view) hasExtSettingsChildOverlay() bool {
 		return a.indexSettingsState().HasChildOverlay()
 	case state.SecMemory:
 		return a.memorySettingsState().HasChildOverlay()
+	case state.SecAgents, state.SecPlugins:
+		return a.hasPluginSettingsChildOverlay()
 	default:
 		return false
 	}
+}
+
+func (a *view) hasPluginSettingsChildOverlay() bool {
+	if a.AgentRuntime.Plugins == nil {
+		return false
+	}
+	for _, soc := range a.AgentRuntime.Plugins.SettingsOverlayContributors() {
+		if soc.HasSettingsOverlay() {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *view) hooksSettingsHost(c *ui.Context) hooksset.Host {
@@ -200,6 +216,15 @@ func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
 		if st := a.memorySettingsState(); st.HasChildOverlay() {
 			memset.BuildMemoryOverlays(c, p, st, a.memorySettingsHost(c))
 		}
+	case state.SecAgents, state.SecPlugins:
+		if a.AgentRuntime.Plugins != nil {
+			m := locales.In(c.Locale())
+			for _, soc := range a.AgentRuntime.Plugins.SettingsOverlayContributors() {
+				if soc.HasSettingsOverlay() {
+					soc.BuildSettingsOverlays(c, p, m)
+				}
+			}
+		}
 	}
 }
 
@@ -227,6 +252,11 @@ func (a *view) pluginsState() *pluginsview.State {
 func (a *view) deactivatePluginsSettings() {
 	a.AgentRuntime.SettingsPluginsActive = false
 	a.pluginsState().ResetTransient()
+	if a.AgentRuntime.Plugins != nil {
+		for _, soc := range a.AgentRuntime.Plugins.SettingsOverlayContributors() {
+			soc.ResetSettingsOverlays()
+		}
+	}
 }
 
 func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
@@ -273,4 +303,34 @@ func (a *view) buildPluginsSettingsPage(c *ui.Context, p theme.Palette, m locale
 		st.ResetTransient()
 	}
 	pluginsview.BuildPage(c, p, m, st, a.pluginsHost(c))
+}
+
+func (a *view) buildAgentsSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
+	ui.Column(c.Key("agents-settings-page")).FillWidth().Gap(theme.Space24).Children(func() {
+		ui.Column(c.Key("agents-settings-header")).FillWidth().Gap(theme.Space4).Children(func() {
+			ui.Text(c, m.SettingsNavAgents()).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+			ui.Text(c, m.SettingsAgentsIntro()).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+		})
+		if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.IsEnabled("plume.subagents") {
+			if sc := a.AgentRuntime.Plugins.SettingsContributorFor("plume.subagents"); sc != nil {
+				sc.BuildSettingsBody(c, p, m)
+				return
+			}
+		}
+		ui.Row(c.Key("agents-settings-disabled")).FillWidth().Padding(theme.Space16).Gap(theme.Space12).
+			Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icons.Bot).Size(18, 18).TextColor(p.InkFaint).Shrink(0)
+			ui.Text(c, m.SettingsAgentsPluginDisabled()).FontSize(theme.FontCaption).LineHeight(1.45).
+				TextColor(p.InkMuted).Grow(1).MinWidth(0)
+			action.Button(c, p, action.ButtonSpec{
+				Key:   "agents-open-plugins",
+				Label: m.SettingsAgentsOpenPlugins(),
+				Tone:  action.ToneOutline,
+				Size:  action.SizeSM,
+				OnClick: func() {
+					a.switchSettingsSection(state.SecPlugins)
+				},
+			})
+		})
+	})
 }

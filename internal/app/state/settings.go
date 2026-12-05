@@ -67,6 +67,7 @@ const (
 	SecGeneral         SettingsSectionID = "general"         // 常规与项目配置层
 	SecPersonalization SettingsSectionID = "personalization" // 个性化（全局指令、语气、身份预设）
 	SecModels          SettingsSectionID = "models"          // 模型与供应商
+	SecAgents          SettingsSectionID = "agents"          // 智能体与子智能体配置
 	SecCommands        SettingsSectionID = "commands"        // 自定义斜杠命令
 	SecPlugins         SettingsSectionID = "plugins"         // 内置与外部插件管理
 	SecHooks           SettingsSectionID = "hooks"           // Claude 兼容钩子
@@ -375,6 +376,7 @@ var SettingsNavGroups = []SettingsNavGroup{
 		{ID: SecMemory, Label: func(m locales.Messages) string { return m.SettingsNavMemory() }, Icon: icons.Brain},
 	}},
 	{ID: "agent", Title: func(m locales.Messages) string { return m.SettingsNavGroupAgent() }, Items: []SettingsNavItem{
+		{ID: SecAgents, Label: func(m locales.Messages) string { return m.SettingsNavAgents() }, Icon: icons.Bot},
 		{ID: SecCommands, Label: func(m locales.Messages) string { return m.SettingsNavCommands() }, Icon: icons.SquareTerminal},
 		{ID: SecHooks, Label: func(m locales.Messages) string { return m.SettingsNavHooks() }, Icon: icons.Webhook},
 		{ID: SecWebSearch, Label: func(m locales.Messages) string { return m.SettingsNavWebSearch() }, Icon: icons.Globe},
