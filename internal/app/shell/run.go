@@ -180,8 +180,10 @@ func Run() {
 			// Windows 使用自绘三枚原生风控制钮，支持设置/弹窗遮罩打开时同步压暗按钮。
 			options.HideWindowButtons = true
 		}
+		shellbuiltin.RegisterProtocols()
 		win := mygo.NewWindow(options)
 		window.Store(win)
+		a.Bus.MainWindow = func() *mygo.Window { return window.Load() }
 		// 窗口就绪后立即拉取一次 Steward 状态，防止窗口创建前发生的代管切换丢失。
 		if st := pluginRT.StewardState(); st.Active {
 			a.AgentRuntime.Steward = state.StewardBannerState{

@@ -144,7 +144,13 @@ func (a *view) handleMarkdownLinkClickFor(c *ui.Context, dest, cwd, sessionID st
 		return
 	}
 	if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-		c.Services().OpenURL(dest)
+		if a.Bus.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") {
+			if err := a.Bus.OpenURL(dest, a.ActiveSessionID(), a.ShiftHeld); err != nil {
+				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+		} else {
+			c.Services().OpenURL(dest)
+		}
 	}
 }
 

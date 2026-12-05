@@ -206,7 +206,13 @@ func (a *view) handleTerminalOpenLink(tab *state.PanelTab, raw string) bool {
 	}
 	lower := strings.ToLower(link)
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		if err := mygo.Shell.OpenExternal(link); err != nil {
+		var err error
+		if a.Bus.OpenURL != nil {
+			err = a.Bus.OpenURL(link, a.CurrentID, a.ShiftHeld)
+		} else {
+			err = mygo.Shell.OpenExternal(link)
+		}
+		if err != nil {
 			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		}
 		return true

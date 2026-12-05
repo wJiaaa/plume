@@ -44,6 +44,15 @@ func (a *view) deactivateExtSettings() {
 	a.memorySettingsState().ResetOverlays()
 }
 
+func isPluginSettingsSection(sec state.SettingsSectionID) bool {
+	switch sec {
+	case state.SecAgents, state.SecPlugins, state.SecWorktree, state.SecHosting, state.SecBrowser, state.SecUsage, state.SecScreenshot:
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *view) hasExtSettingsChildOverlay() bool {
 	switch a.SettingsSection {
 	case state.SecGeneral:
@@ -56,9 +65,10 @@ func (a *view) hasExtSettingsChildOverlay() bool {
 		return a.indexSettingsState().HasChildOverlay()
 	case state.SecMemory:
 		return a.memorySettingsState().HasChildOverlay()
-	case state.SecAgents, state.SecPlugins:
-		return a.hasPluginSettingsChildOverlay()
 	default:
+		if isPluginSettingsSection(a.SettingsSection) {
+			return a.hasPluginSettingsChildOverlay()
+		}
 		return false
 	}
 }
@@ -235,8 +245,8 @@ func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
 		if st := a.memorySettingsState(); st.HasChildOverlay() {
 			memset.BuildMemoryOverlays(c, p, st, a.memorySettingsHost(c))
 		}
-	case state.SecAgents, state.SecPlugins:
-		if a.AgentRuntime.Plugins != nil {
+	default:
+		if isPluginSettingsSection(a.SettingsSection) && a.AgentRuntime.Plugins != nil {
 			m := locales.In(c.Locale())
 			for _, soc := range a.AgentRuntime.Plugins.AllSettingsOverlayContributors() {
 				if soc.HasSettingsOverlay() {
@@ -325,24 +335,32 @@ func (a *view) buildPluginsSettingsPage(c *ui.Context, p theme.Palette, m locale
 }
 
 func (a *view) buildAgentsSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
-	ui.Column(c.Key("agents-settings-page")).FillWidth().Gap(theme.Space24).Children(func() {
-		ui.Column(c.Key("agents-settings-header")).FillWidth().Gap(theme.Space4).Children(func() {
-			ui.Text(c, m.SettingsNavAgents()).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-			ui.Text(c, m.SettingsAgentsIntro()).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+	a.buildPluginDrivenSettingsPageWithDisabled(c, p, m, "plume.subagents", m.SettingsNavAgents(), m.SettingsAgentsIntro(), m.SettingsAgentsPluginDisabled(), icons.Bot)
+}
+
+func (a *view) buildPluginDrivenSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages, pluginID, title, intro string, icon *ui.SVG) {
+	a.buildPluginDrivenSettingsPageWithDisabled(c, p, m, pluginID, title, intro, m.SettingsPluginDisabledGeneric(), icon)
+}
+
+func (a *view) buildPluginDrivenSettingsPageWithDisabled(c *ui.Context, p theme.Palette, m locales.Messages, pluginID, title, intro, disabledMsg string, icon *ui.SVG) {
+	ui.Column(c.Key("plugin-settings-page-" + pluginID)).FillWidth().Gap(theme.Space24).Children(func() {
+		ui.Column(c.Key("plugin-settings-header-" + pluginID)).FillWidth().Gap(theme.Space4).Children(func() {
+			ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+			ui.Text(c, intro).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
 		})
-		if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.IsEnabled("plume.subagents") {
-			if sc := a.AgentRuntime.Plugins.SettingsContributorFor("plume.subagents"); sc != nil {
+		if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.IsEnabled(pluginID) {
+			if sc := a.AgentRuntime.Plugins.SettingsContributorFor(pluginID); sc != nil {
 				sc.BuildSettingsBody(c, p, m)
 				return
 			}
 		}
-		ui.Row(c.Key("agents-settings-disabled")).FillWidth().Padding(theme.Space16).Gap(theme.Space12).
+		ui.Row(c.Key("plugin-settings-disabled-"+pluginID)).FillWidth().Padding(theme.Space16).Gap(theme.Space12).
 			Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Bot).Size(18, 18).TextColor(p.InkFaint).Shrink(0)
-			ui.Text(c, m.SettingsAgentsPluginDisabled()).FontSize(theme.FontCaption).LineHeight(1.45).
+			ui.Icon(c, icon).Size(18, 18).TextColor(p.InkFaint).Shrink(0)
+			ui.Text(c, disabledMsg).FontSize(theme.FontCaption).LineHeight(1.45).
 				TextColor(p.InkMuted).Grow(1).MinWidth(0)
 			action.Button(c, p, action.ButtonSpec{
-				Key:   "agents-open-plugins",
+				Key:   "plugin-open-plugins-" + pluginID,
 				Label: m.SettingsAgentsOpenPlugins(),
 				Tone:  action.ToneOutline,
 				Size:  action.SizeSM,

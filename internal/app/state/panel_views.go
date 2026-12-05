@@ -156,6 +156,7 @@ const (
 	PreviewVideo
 	PreviewAudio
 	PreviewPDF
+	PreviewDocument
 	PreviewBinary
 	PreviewError
 )
@@ -223,6 +224,12 @@ type PreviewPanelState struct {
 	PdfWebView        *mygo.WebView
 	PdfWebViewFailed  bool
 	PdfFallbackTried  bool
+	DocWebView        *mygo.WebView
+	DocWebViewFailed  bool
+	DocState          any    // 办公文档/SQLite 只读预览解析结果与网格交互状态
+	DocMemoryID       string // 非空表示来自 MCP 内存只读文档源而非磁盘文件
+	DocMemoryName     string
+	DocMemoryBytes    []byte
 	NewWebView        func(mygo.WebViewOptions) (*mygo.WebView, error)
 	ErrText           string
 	LoadGen           int
@@ -290,6 +297,13 @@ func (st *PreviewPanelState) ClearMediaResources() {
 		}
 		st.PdfWebView = nil
 	}
+	if st.DocWebView != nil {
+		if !st.DocWebView.IsDestroyed() {
+			st.DocWebView.Destroy()
+		}
+		st.DocWebView = nil
+	}
+	st.DocState = nil
 }
 
 func (st *PreviewPanelState) CleanupMedia() {

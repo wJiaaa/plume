@@ -36,7 +36,13 @@ func (a *view) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Op
 	}
 	opts.OnLink = func(dest string) {
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			svc.OpenURL(dest)
+			if a.Bus.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") {
+				if err := a.Bus.OpenURL(dest, a.ActiveSessionID(), a.ShiftHeld); err != nil {
+					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				}
+			} else {
+				svc.OpenURL(dest)
+			}
 		}
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {

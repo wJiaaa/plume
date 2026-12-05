@@ -1893,5 +1893,16 @@
   "settingsNavAgents": "Agents",
   "settingsAgentsIntro": "Manage subagent instructions, allowed tools, look, and model preferences.",
   "settingsAgentsPluginDisabled": "The Subagents plugin is currently disabled. Re-enable it in Plugins to manage subagents here.",
-  "settingsAgentsOpenPlugins": "Open Plugins"
+  "settingsAgentsOpenPlugins": "Open Plugins",
+  "settingsNavWorktree": "Worktrees",
+  "settingsWorktreeIntro": "Configure Git worktree storage directory, pre-create fetch, auto-cleanup, and manage existing worktrees.",
+  "settingsNavHosting": "Code hosting",
+  "settingsHostingIntro": "Connect GitHub, GitLab, Gitee, or Gitea/Forgejo accounts to browse and review pull requests.",
+  "settingsNavBrowser": "Browser",
+  "settingsBrowserIntro": "Configure built-in browser link routing, search engine, bookmarks, and login state sync.",
+  "settingsNavUsage": "Usage",
+  "settingsUsageIntro": "Analyze token breakdown, spend, cache hit rate, latency, and yearly activity heatmap.",
+  "settingsNavScreenshot": "Screenshot",
+  "settingsScreenshotIntro": "Configure global region capture shortcut, composer quick trigger, and save preferences.",
+  "settingsPluginDisabledGeneric": "This built-in plugin is currently disabled. Re-enable it in Plugins to manage its settings here."
 }

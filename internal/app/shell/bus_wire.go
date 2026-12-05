@@ -4,6 +4,7 @@ package shell
 import (
 	"errors"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	chatcomposer "plume/internal/app/chat/composer"
 	chatfilelink "plume/internal/app/chat/filelink"
@@ -368,6 +369,12 @@ func (a *app) wireBus() {
 	a.Bus.OpenUpdateDialog = bind0(s, deskupdater.OpenUpdateDialog)
 	a.Bus.BuildUpdateDialog = func(c *ui.Context, p theme.Palette) { deskupdater.BuildUpdateDialog(s, c, p) }
 	a.Bus.IsUpdateDialogOpen = bind0R(s, deskupdater.IsUpdateDialogOpen)
+	a.Bus.OpenURL = func(rawURL, _ string, _ bool) error {
+		if a.OpenExternalURL != nil {
+			return a.OpenExternalURL(rawURL)
+		}
+		return mygo.Shell.OpenExternal(rawURL)
+	}
 	sessionops.WireBus(s, sessionops.BusDeps{
 		StartTurn:              a.startTurn,
 		TruncateAndRun:         a.truncateAndRunTurn,

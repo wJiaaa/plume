@@ -107,7 +107,7 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 	if leaving || (a.SettingsSection != state.SecHooks && a.SettingsSection != state.SecWebSearch && a.SettingsSection != state.SecIndex && a.SettingsSection != state.SecMemory) {
 		a.deactivateExtSettings()
 	}
-	if leaving || (a.SettingsSection != state.SecPlugins && a.SettingsSection != state.SecAgents) {
+	if leaving || !isPluginSettingsSection(a.SettingsSection) {
 		a.deactivatePluginsSettings()
 	}
 	if a.SettingsOpen && a.SettingsSection == state.SecStorage && !a.StorageLoaded && !a.StorageLoading {
@@ -282,6 +282,16 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 									a.buildMemorySettingsPage(c, p)
 								case state.SecScripts:
 									a.buildScriptsSettingsPage(c, p)
+								case state.SecWorktree:
+									a.buildPluginDrivenSettingsPage(c, p, m, "plume.worktree", m.SettingsNavWorktree(), m.SettingsWorktreeIntro(), icons.GitFork)
+								case state.SecHosting:
+									a.buildPluginDrivenSettingsPage(c, p, m, "plume.pull-requests", m.SettingsNavHosting(), m.SettingsHostingIntro(), icons.GitPullRequestArrow)
+								case state.SecBrowser:
+									a.buildPluginDrivenSettingsPage(c, p, m, "plume.browser", m.SettingsNavBrowser(), m.SettingsBrowserIntro(), icons.Compass)
+								case state.SecUsage:
+									a.buildPluginDrivenSettingsPage(c, p, m, "plume.usage", m.SettingsNavUsage(), m.SettingsUsageIntro(), icons.BarChart3)
+								case state.SecScreenshot:
+									a.buildPluginDrivenSettingsPage(c, p, m, "plume.screenshot", m.SettingsNavScreenshot(), m.SettingsScreenshotIntro(), icons.Camera)
 								case state.SecStorage:
 									storage.BuildStoragePage(a.App, c, p, m)
 								case state.SecAbout:

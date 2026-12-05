@@ -5188,5 +5188,16 @@
   "settingsNavAgents": "智能体",
   "settingsAgentsIntro": "管理子智能体的指令、可用工具、外观与模型偏好。",
   "settingsAgentsPluginDisabled": "子智能体插件当前已停用。前往「插件」重新启用后可在此管理。",
-  "settingsAgentsOpenPlugins": "前往插件设置"
+  "settingsAgentsOpenPlugins": "前往插件设置",
+  "settingsNavWorktree": "工作树",
+  "settingsWorktreeIntro": "配置 Git 工作树目录、创建前自动获取与自动清理策略，并管理各项目已有工作树。",
+  "settingsNavHosting": "代码托管",
+  "settingsHostingIntro": "连接 GitHub、GitLab、Gitee 或 Gitea/Forgejo 账号以浏览与审查拉取请求。",
+  "settingsNavBrowser": "浏览器",
+  "settingsBrowserIntro": "配置内置浏览器链接分流、搜索引擎、书签与登录状态同步。",
+  "settingsNavUsage": "使用统计",
+  "settingsUsageIntro": "按区间与服务商分析 Token 构成、费用、缓存命中率、耗时与年度热力图。",
+  "settingsNavScreenshot": "截图",
+  "settingsScreenshotIntro": "配置全局区域截图快捷键、输入框快捷入口与保存偏好。",
+  "settingsPluginDisabledGeneric": "该功能所属内置插件当前已停用。前往「插件」重新启用后可在此管理。"
 }

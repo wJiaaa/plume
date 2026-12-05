@@ -276,7 +276,13 @@ func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, c
 			return
 		}
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
-			svc.OpenURL(dest)
+			if a.Bus.OpenURL != nil && !strings.HasPrefix(dest, "mailto:") {
+				if err := a.Bus.OpenURL(dest, sessionID, a.ShiftHeld); err != nil {
+					a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				}
+			} else {
+				svc.OpenURL(dest)
+			}
 		}
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {

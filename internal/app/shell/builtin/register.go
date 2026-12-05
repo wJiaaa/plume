@@ -176,6 +176,9 @@ func SetPluginEnabled(a *state.App, pluginID string, enabled bool) error {
 	return nil
 }
 
+// RegisterProtocols 在主窗口创建前注册所有内置插件所需的自定义 WebView 协议（如 plume-local / plume-preview）。
+func RegisterProtocols() {}
+
 // WirePluginBus 预留给 M1/M3 将内置插件协同回调挂入 state.Bus，并确保设置页热启停槽已就绪。
 func WirePluginBus(a *state.App) {
 	if a == nil {

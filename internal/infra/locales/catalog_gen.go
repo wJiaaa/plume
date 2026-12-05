@@ -19798,3 +19798,113 @@ func SettingsAgentsOpenPlugins() string { return In(i18n.Locale()).SettingsAgent
 func (msgs Messages) SettingsAgentsOpenPlugins() string {
 	return Catalog.Format(msgs.locale, "settingsAgentsOpenPlugins", nil)
 }
+
+// SettingsNavWorktree says "工作树"
+// in the language the app shows.
+func SettingsNavWorktree() string { return In(i18n.Locale()).SettingsNavWorktree() }
+
+// SettingsNavWorktree says "工作树"
+// in the language of msgs.
+func (msgs Messages) SettingsNavWorktree() string {
+	return Catalog.Format(msgs.locale, "settingsNavWorktree", nil)
+}
+
+// SettingsWorktreeIntro says "配置 Git 工作树目录、创建前自动获取与自动清理策略，并管理各项目已有工作树。"
+// in the language the app shows.
+func SettingsWorktreeIntro() string { return In(i18n.Locale()).SettingsWorktreeIntro() }
+
+// SettingsWorktreeIntro says "配置 Git 工作树目录、创建前自动获取与自动清理策略，并管理各项目已有工作树。"
+// in the language of msgs.
+func (msgs Messages) SettingsWorktreeIntro() string {
+	return Catalog.Format(msgs.locale, "settingsWorktreeIntro", nil)
+}
+
+// SettingsNavHosting says "代码托管"
+// in the language the app shows.
+func SettingsNavHosting() string { return In(i18n.Locale()).SettingsNavHosting() }
+
+// SettingsNavHosting says "代码托管"
+// in the language of msgs.
+func (msgs Messages) SettingsNavHosting() string {
+	return Catalog.Format(msgs.locale, "settingsNavHosting", nil)
+}
+
+// SettingsHostingIntro says "连接 GitHub、GitLab、Gitee 或 Gitea/Forgejo 账号以浏览与审查拉取请求。"
+// in the language the app shows.
+func SettingsHostingIntro() string { return In(i18n.Locale()).SettingsHostingIntro() }
+
+// SettingsHostingIntro says "连接 GitHub、GitLab、Gitee 或 Gitea/Forgejo 账号以浏览与审查拉取请求。"
+// in the language of msgs.
+func (msgs Messages) SettingsHostingIntro() string {
+	return Catalog.Format(msgs.locale, "settingsHostingIntro", nil)
+}
+
+// SettingsNavBrowser says "浏览器"
+// in the language the app shows.
+func SettingsNavBrowser() string { return In(i18n.Locale()).SettingsNavBrowser() }
+
+// SettingsNavBrowser says "浏览器"
+// in the language of msgs.
+func (msgs Messages) SettingsNavBrowser() string {
+	return Catalog.Format(msgs.locale, "settingsNavBrowser", nil)
+}
+
+// SettingsBrowserIntro says "配置内置浏览器链接分流、搜索引擎、书签与登录状态同步。"
+// in the language the app shows.
+func SettingsBrowserIntro() string { return In(i18n.Locale()).SettingsBrowserIntro() }
+
+// SettingsBrowserIntro says "配置内置浏览器链接分流、搜索引擎、书签与登录状态同步。"
+// in the language of msgs.
+func (msgs Messages) SettingsBrowserIntro() string {
+	return Catalog.Format(msgs.locale, "settingsBrowserIntro", nil)
+}
+
+// SettingsNavUsage says "使用统计"
+// in the language the app shows.
+func SettingsNavUsage() string { return In(i18n.Locale()).SettingsNavUsage() }
+
+// SettingsNavUsage says "使用统计"
+// in the language of msgs.
+func (msgs Messages) SettingsNavUsage() string {
+	return Catalog.Format(msgs.locale, "settingsNavUsage", nil)
+}
+
+// SettingsUsageIntro says "按区间与服务商分析 Token 构成、费用、缓存命中率、耗时与年度热力图。"
+// in the language the app shows.
+func SettingsUsageIntro() string { return In(i18n.Locale()).SettingsUsageIntro() }
+
+// SettingsUsageIntro says "按区间与服务商分析 Token 构成、费用、缓存命中率、耗时与年度热力图。"
+// in the language of msgs.
+func (msgs Messages) SettingsUsageIntro() string {
+	return Catalog.Format(msgs.locale, "settingsUsageIntro", nil)
+}
+
+// SettingsNavScreenshot says "截图"
+// in the language the app shows.
+func SettingsNavScreenshot() string { return In(i18n.Locale()).SettingsNavScreenshot() }
+
+// SettingsNavScreenshot says "截图"
+// in the language of msgs.
+func (msgs Messages) SettingsNavScreenshot() string {
+	return Catalog.Format(msgs.locale, "settingsNavScreenshot", nil)
+}
+
+// SettingsScreenshotIntro says "配置全局区域截图快捷键、输入框快捷入口与保存偏好。"
+// in the language the app shows.
+func SettingsScreenshotIntro() string { return In(i18n.Locale()).SettingsScreenshotIntro() }
+
+// SettingsScreenshotIntro says "配置全局区域截图快捷键、输入框快捷入口与保存偏好。"
+// in the language of msgs.
+func (msgs Messages) SettingsScreenshotIntro() string {
+	return Catalog.Format(msgs.locale, "settingsScreenshotIntro", nil)
+}
+
+// SettingsPluginDisabledGeneric says "该功能所属内置插件当前已停用。前往「插件」重新启用后可在此管理。"
+// in the language the app shows.
+func SettingsPluginDisabledGeneric() string { return In(i18n.Locale()).SettingsPluginDisabledGeneric() }
+
+// SettingsPluginDisabledGeneric says "该功能所属内置插件当前已停用。前往「插件」重新启用后可在此管理。"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginDisabledGeneric() string {
+	return Catalog.Format(msgs.locale, "settingsPluginDisabledGeneric", nil)
+}

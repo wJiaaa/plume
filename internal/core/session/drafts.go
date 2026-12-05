@@ -312,3 +312,64 @@ func isForeignKeyErr(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "foreign key") || strings.Contains(msg, "constraint failed")
 }
+
+// MaxNativeUIStatesPerSession 限制单会话持久化的原生界面块状态最大条目数（按最近更新淘汰）。
+const MaxNativeUIStatesPerSession = 200
+
+// LoadNativeUIStates 读取指定会话已保存的全部原生界面块状态快照（key -> JSON）。
+func (s *Store) LoadNativeUIStates(ctx context.Context, sessionID string) (map[string]json.RawMessage, error) {
+	if s == nil || s.db == nil || strings.TrimSpace(sessionID) == "" {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(ctx, "SELECT block_key, state_json FROM native_ui_states WHERE session_id = ? ORDER BY updated_at DESC LIMIT ?", sessionID, MaxNativeUIStatesPerSession)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]json.RawMessage, len(rows.Values))
+	for _, r := range rows.Values {
+		if len(r) < 2 {
+			continue
+		}
+		k, _ := r[0].(string)
+		v, _ := r[1].(string)
+		if k != "" && v != "" {
+			out[k] = json.RawMessage(v)
+		}
+	}
+	return out, nil
+}
+
+// SaveNativeUIState 原子写入单块原生界面状态并保持单会话最新 200 条上限。
+func (s *Store) SaveNativeUIState(ctx context.Context, sessionID, blockKey string, stateJSON json.RawMessage) error {
+	if s == nil || s.db == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(blockKey) == "" {
+		return nil
+	}
+	now := time.Now().UnixMilli()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stmts := []sqlite.Statement{
+		{
+			SQL:  "INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(session_id, block_key) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at",
+			Args: []any{sessionID, blockKey, string(stateJSON), now},
+		},
+		{
+			SQL:  "DELETE FROM native_ui_states WHERE session_id = ? AND block_key NOT IN (SELECT block_key FROM native_ui_states WHERE session_id = ? ORDER BY updated_at DESC LIMIT ?)",
+			Args: []any{sessionID, sessionID, MaxNativeUIStatesPerSession},
+		},
+	}
+	_, err := s.db.Transaction(ctx, stmts)
+	return err
+}
+
+// ClearNativeUIStates 删除指定会话下全部原生界面块持久化状态。
+func (s *Store) ClearNativeUIStates(ctx context.Context, sessionID string) error {
+	if s == nil || s.db == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Execute(ctx, "DELETE FROM native_ui_states WHERE session_id = ?", sessionID)
+	return err
+}

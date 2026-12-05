@@ -76,6 +76,11 @@ const (
 	SecIndex           SettingsSectionID = "index"           // 符号索引库与 LSP 概览
 	SecMemory          SettingsSectionID = "memory"          // 长期记忆（用户与项目）
 	SecScripts         SettingsSectionID = "scripts"         // 项目脚本
+	SecWorktree        SettingsSectionID = "worktree"        // Git 工作树
+	SecHosting         SettingsSectionID = "hosting"         // 代码托管（拉取请求）
+	SecBrowser         SettingsSectionID = "browser"         // 内置浏览器
+	SecUsage           SettingsSectionID = "usage"           // 使用统计
+	SecScreenshot      SettingsSectionID = "screenshot"      // 全局截屏
 	SecStorage         SettingsSectionID = "storage"         // 本地存储与清理
 	SecArchived        SettingsSectionID = "archived"        // 已归档会话
 	SecAbout           SettingsSectionID = "about"           // 关于与更新
@@ -232,13 +237,8 @@ func (s *SettingsModelsState) SyncEditorDraft(p *llm.ProviderConfig) {
 		s.DraftForID, s.DraftName, s.DraftBaseURL, s.DraftAPIKey, s.ShowAPIKey = "", "", "", "", false
 		return
 	}
-	s.DraftForID = p.ID
-	s.DraftName = p.Name
-	s.DraftBaseURL = p.BaseURL
-	s.DraftAPIKey = ""
-	s.ShowAPIKey = false
+	s.DraftForID, s.DraftName, s.DraftBaseURL, s.DraftAPIKey, s.ShowAPIKey = p.ID, p.Name, p.BaseURL, "", false
 }
-
 func (s *SettingsModelsState) OpenAddModal() {
 	s.AddModal = &ProviderAddModalState{Api: llm.APIOpenAIChat, AutoFetch: true}
 }
@@ -287,15 +287,9 @@ func FormatPrice(v *float64) string {
 	}
 	return strconv.FormatFloat(*v, 'f', -1, 64)
 }
-
 func (s *SettingsModelsState) OpenFetchModal(providerID string, listed []string) {
-	s.FetchModal = &FetchModelsModalState{
-		ProviderID: providerID,
-		Listed:     append([]string(nil), listed...),
-		Unchecked:  map[string]bool{},
-	}
+	s.FetchModal = &FetchModelsModalState{ProviderID: providerID, Listed: append([]string(nil), listed...), Unchecked: map[string]bool{}}
 }
-
 func (s *SettingsModelsState) OpenImportModal(preview transfer.ProviderImportPreview) {
 	sel := make(map[string]bool, len(preview.Entries))
 	for _, e := range preview.Entries {
@@ -303,17 +297,16 @@ func (s *SettingsModelsState) OpenImportModal(preview transfer.ProviderImportPre
 	}
 	s.ImportModal = &ProviderImportModalState{Preview: preview, Selected: sel}
 }
-
 func (s *SettingsModelsState) RowMenuHandleFor(providerID, modelID string) *ui.Handle {
 	if s.RowMenuHandles == nil {
 		s.RowMenuHandles = map[string]*ui.Handle{}
 	}
 	key := providerID + "/" + modelID
-	h, ok := s.RowMenuHandles[key]
-	if !ok {
-		h = &ui.Handle{}
-		s.RowMenuHandles[key] = h
+	if h, ok := s.RowMenuHandles[key]; ok {
+		return h
 	}
+	h := &ui.Handle{}
+	s.RowMenuHandles[key] = h
 	return h
 }
 
@@ -381,12 +374,17 @@ var SettingsNavGroups = []SettingsNavGroup{
 		{ID: SecHooks, Label: func(m locales.Messages) string { return m.SettingsNavHooks() }, Icon: icons.Webhook},
 		{ID: SecWebSearch, Label: func(m locales.Messages) string { return m.SettingsNavWebSearch() }, Icon: icons.Globe},
 		{ID: SecIndex, Label: func(m locales.Messages) string { return m.SettingsNavIndex() }, Icon: icons.Code2},
+		{ID: SecBrowser, Label: func(m locales.Messages) string { return m.SettingsNavBrowser() }, Icon: icons.Compass},
+		{ID: SecScreenshot, Label: func(m locales.Messages) string { return m.SettingsNavScreenshot() }, Icon: icons.Camera},
 		{ID: SecPlugins, Label: func(m locales.Messages) string { return m.SettingsNavPlugins() }, Icon: icons.Box},
 	}},
 	{ID: "vcs", Title: func(m locales.Messages) string { return m.SettingsNavGroupVCS() }, Items: []SettingsNavItem{
 		{ID: SecScripts, Label: func(m locales.Messages) string { return m.SettingsNavScripts() }, Icon: icons.Play},
+		{ID: SecWorktree, Label: func(m locales.Messages) string { return m.SettingsNavWorktree() }, Icon: icons.GitFork},
+		{ID: SecHosting, Label: func(m locales.Messages) string { return m.SettingsNavHosting() }, Icon: icons.GitPullRequestArrow},
 	}},
 	{ID: "data", Title: func(m locales.Messages) string { return m.SettingsNavGroupData() }, Items: []SettingsNavItem{
+		{ID: SecUsage, Label: func(m locales.Messages) string { return m.SettingsNavUsage() }, Icon: icons.BarChart3},
 		{ID: SecStorage, Label: func(m locales.Messages) string { return m.SettingsNavStorage() }, Icon: icons.HardDrive},
 	}},
 	{ID: "about", Title: func(m locales.Messages) string { return m.SettingsNavGroupAbout() }, Items: []SettingsNavItem{

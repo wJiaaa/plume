@@ -125,8 +125,8 @@ func TestSchemaV3ToV4MigrationBackupAndBackfill(t *testing.T) {
 	defer func() { _ = store.Close() }()
 
 	ver, err := store.SchemaVersion(ctx)
-	if err != nil || ver != 4 {
-		t.Fatalf("升级后 schema 版本应为 4，got=%d err=%v", ver, err)
+	if err != nil || ver != CurrentSchemaVersion {
+		t.Fatalf("升级后 schema 版本应为 %d，got=%d err=%v", CurrentSchemaVersion, ver, err)
 	}
 	bakPath := dbPath + ".v3.bak"
 	if _, err := os.Stat(bakPath); err != nil {
