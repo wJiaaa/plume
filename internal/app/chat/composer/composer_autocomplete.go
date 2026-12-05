@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/commands/skills"
@@ -140,18 +141,29 @@ func applyCompletionInsert(text string, startRune, endRune int, baseInsert strin
 }
 
 func (a *view) invalidateAutocompleteCaches() {
-	a.Ac.FileCacheKey = ""
-	a.Ac.FileCacheAt = time.Time{}
-	a.Ac.FileCacheLoading = false
-	a.Ac.FileCacheGen++
-	a.Ac.Files = nil
-	a.Ac.ExtCacheKey = ""
-	a.Ac.ExtCacheAt = time.Time{}
-	a.Ac.ExtCacheLoading = false
-	a.Ac.ExtCacheGen++
-	a.Ac.Commands = nil
-	a.Ac.Skills = nil
-	a.Ac.CachedItemsValid = false
+	resetAc := func(ac *state.ComposerAutocompleteState) {
+		if ac == nil {
+			return
+		}
+		ac.FileCacheKey = ""
+		ac.FileCacheAt = time.Time{}
+		ac.FileCacheLoading = false
+		ac.FileCacheGen++
+		ac.Files = nil
+		ac.ExtCacheKey = ""
+		ac.ExtCacheAt = time.Time{}
+		ac.ExtCacheLoading = false
+		ac.ExtCacheGen++
+		ac.Commands = nil
+		ac.Skills = nil
+		ac.CachedItemsValid = false
+	}
+	resetAc(&a.Ac)
+	for _, cp := range a.VisiblePanes() {
+		if cp != nil {
+			resetAc(&cp.Composer.Ac)
+		}
+	}
 	for _, sw := range a.SessionWindows {
 		if sw != nil {
 			sw.ArgHint = state.SessionWindowArgHintCache{}
@@ -159,48 +171,79 @@ func (a *view) invalidateAutocompleteCaches() {
 	}
 }
 
-// clearComposerTextOnly 仅清空输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
-func (a *view) clearComposerTextOnly(setText func(string)) {
-	if setText != nil {
-		setText("")
-	} else {
-		a.PendingDraft = ""
-		a.PendingDraftSet = true
+func acSourceLabel(m locales.Messages, sourceKind string) string {
+	if sourceKind == acSourceProject {
+		return m.SidebarSectionProjects()
 	}
-	a.Input = ""
-	a.Ac.Open = false
-	a.Ac.Items = nil
-	a.Ac.SlashWasActive = false
-	a.InputHistoryCursor = -1
-	a.InputHistoryBackup = ""
-	if len(a.Attachments) > 0 || len(a.Quotes) > 0 {
-		if a.Drafts == nil {
-			a.Drafts = map[string]state.SessionDraft{}
-		}
-		atts := make([]state.PendingAttachment, len(a.Attachments))
-		copy(atts, a.Attachments)
-		qs := make([]state.DraftQuote, len(a.Quotes))
-		copy(qs, a.Quotes)
-		draft := state.SessionDraft{Attachments: atts, Quotes: qs}
-		a.Drafts[a.CurrentID] = draft
-		a.SessionUIEntryFor(a.CurrentID).Draft = draft
-	} else {
-		delete(a.Drafts, a.CurrentID)
-		if entry := a.SessionUIStore[a.CurrentID]; entry != nil {
-			entry.Draft = state.SessionDraft{}
-		}
-	}
-	if a.CurrentID != "" {
-		a.Bus.PushDraftToSessionWindow(a.CurrentID, "")
-	}
+	return m.AcSourcePersonal()
 }
 
-func (a *view) clearComposerDraft(setText func(string)) {
-	a.Attachments = nil
-	a.AttachmentChips.Reset()
-	a.Quotes = nil
-	a.QuotePreviewID = ""
-	a.clearComposerTextOnly(setText)
+func (a *view) computeAtAutocompleteSigs(pc paneComposer) (sessionsSig, touchedSig uint64) {
+	sessionsSig = 14695981039346656037
+	for _, s := range a.Sessions {
+		if s.Archived || s.ID == pc.sid {
+			continue
+		}
+		sessionsSig = kit.FnvMixString(sessionsSig, s.ID)
+		sessionsSig = kit.FnvMixString(sessionsSig, s.Title)
+		sessionsSig = kit.FnvMixUint64(sessionsSig, uint64(s.UpdatedAt))
+	}
+	if reg := a.AgentRuntime.Plugins; reg != nil {
+		sessionsSig = kit.FnvMixUint64(sessionsSig, uint64(len(reg.MentionContributors())))
+	}
+	if sv := a.ViewForPane(pc.cp); sv != nil {
+		for p := range sv.TouchedFiles {
+			touchedSig ^= kit.FnvMixString(14695981039346656037, p)
+		}
+	}
+	return sessionsSig, touchedSig
+}
+
+// appendPluginMentionItems 接入内置插件 MentionItems 扩展槽（Plugins 为空或无贡献时零开销）。
+func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, query string, out []state.AcItem) []state.AcItem {
+	reg := a.AgentRuntime.Plugins
+	if reg == nil {
+		return out
+	}
+	mentions := reg.MentionItems(stateplugins.MentionQuery{
+		PaneID:    pc.cp.ID,
+		SessionID: pc.sid,
+		CWD:       pc.cwd,
+		Query:     query,
+	}, m)
+	if len(mentions) == 0 {
+		return out
+	}
+	for _, item := range mentions {
+		if query != "" {
+			if _, ok := acMatchScore(query, item.Title); !ok {
+				if _, ok2 := acMatchScore(query, item.InsertText); !ok2 {
+					if _, ok3 := acMatchScore(query, item.Subtitle); !ok3 {
+						continue
+					}
+				}
+			}
+		}
+		group := item.Category
+		if group == "" {
+			group = m.CmdKGroupAction()
+		}
+		ic := item.Icon
+		if ic == nil {
+			ic = icons.Sparkles
+		}
+		out = append(out, state.AcItem{
+			Id:       "mention-" + item.ID,
+			GroupKey: "plugin-mention-" + group,
+			Group:    group,
+			Kind:     state.AcKindSkill,
+			Title:    item.Title,
+			Subtitle: item.Subtitle,
+			Insert:   item.InsertText,
+			Icon:     ic,
+		})
+	}
+	return out
 }
 
 func (a *view) mcpManager() *mcp.Manager {
@@ -270,12 +313,12 @@ func (a *view) appendMCPPromptAcItems(out []state.AcItem, q string) []state.AcIt
 }
 
 // appendAtSkillAcItems 在 @ 自动补全结果中附带匹配技能条目，选中后直接插入 $技能名（对齐 P6-01）。
-func (a *view) appendAtSkillAcItems(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
-	if len(a.Ac.Skills) == 0 {
+func (a *view) appendAtSkillAcItems(ac *state.ComposerAutocompleteState, out []state.AcItem, m locales.Messages, q string) []state.AcItem {
+	if ac == nil || len(ac.Skills) == 0 {
 		return out
 	}
 	added := 0
-	for _, sk := range a.Ac.Skills {
+	for _, sk := range ac.Skills {
 		if q != "" {
 			if _, ok := acMatchScore(q, sk.Name); !ok {
 				if _, ok2 := acMatchScore(q, sk.Description); !ok2 {

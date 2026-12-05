@@ -218,20 +218,26 @@ func (a *view) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {
 }
 
 func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {
-	if a.CurrentID == "" || sv == nil {
+	sid := a.CurrentID
+	if a.RenderPane != nil && a.RenderPane.SessionID != "" {
+		sid = a.RenderPane.SessionID
+	} else if sv != nil && sv.Id != "" {
+		sid = sv.Id
+	}
+	if sid == "" || sv == nil {
 		return
 	}
 	prefs := a.Prefs.EnvironmentCardPrefs()
 	if !prefs.Open {
 		progress, moving, _ := a.EnvCard.Motion.Sample(c.Now())
 		if !moving && progress <= 0.001 {
-			a.EnvCard.ResetForSession(a.CurrentID, a.SessionCWD(a.CurrentID))
+			a.EnvCard.ResetForSession(sid, a.SessionCWD(sid))
 			a.AgentRuntime.EnvRuntime.CloseMenus()
 			return
 		}
 	}
 	m := locales.In(c.Locale())
-	host := a.environmentHost(c, m, true)
+	host := a.environmentHostFor(c, m, sid, sv, true)
 	ctx := a.environmentProviderCtx(c, m, host, true)
 	a.ensureEnvRegistry().BuildCard(c, p, ctx, width)
 }

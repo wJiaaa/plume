@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/assets"
@@ -206,11 +207,15 @@ func greetingFor(m locales.Messages, now time.Time) string {
 // buildWelcome 对齐旧 Plume Welcome.tsx：
 // 顶部按 max(16, 40% 窗高 - 150) 留白、整页可滚；左对齐问候和副标题（右边让出插图宽度）；
 // 半身像趴在输入框右上沿露出肩膀以上；下方左对齐排四个快捷建议芯片，点击填入草稿并把光标移到末尾。
-func (a *view) buildWelcome(c *ui.Context, p theme.Palette) {
+func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPane, buildComposer func()) {
 	m := locales.In(c.Locale())
+	sid := a.CurrentID
+	if cp != nil {
+		sid = cp.SessionID
+	}
 	subtitleKey := "default"
 	subtitle := m.WelcomeSubtitleDefault()
-	if curProj := a.CurrentProject(); curProj != nil {
+	if curProj := a.ProjectForSession(sid); curProj != nil {
 		subtitleKey = "project-" + curProj.ID
 		subtitle = m.WelcomeSubtitleProject(curProj.Name)
 	}
@@ -221,6 +226,15 @@ func (a *view) buildWelcome(c *ui.Context, p theme.Palette) {
 
 	winW, winH := c.Size()
 	compact := winW > 0 && winW < kit.CompactWindowWidth
+	if a.Panes.IsSplit() && cp != nil {
+		paneW := cp.StageW
+		if paneW <= 0 {
+			paneW = cp.PaneHandle.Bounds(c).W
+		}
+		if paneW > 0 && paneW < kit.CompactWindowWidth {
+			compact = true
+		}
+	}
 	reduced := a.ReduceMotion(c)
 
 	fontScale := a.Prefs.FontSizeValue() / 14.0
@@ -234,8 +248,14 @@ func (a *view) buildWelcome(c *ui.Context, p theme.Palette) {
 	}
 	topGap := max(float32(16), winH*0.40-150)
 
-	screenKey := fmt.Sprintf("welcome-screen-%d", a.WelcomeShown)
-	scroll := ui.Scroll(c.Key(screenKey)).Grow(1).MinHeight(0).FillWidth().TrackScroll(&a.WelcomeScroll)
+	welcomeShown := a.WelcomeShown
+	welcomeScroll := &a.WelcomeScroll
+	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
+		welcomeShown = cp.Composer.WelcomeShown
+		welcomeScroll = &cp.Composer.WelcomeScroll
+	}
+	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
+	scroll := ui.Scroll(paneKey(cp, c, screenKey)).Grow(1).MinHeight(0).FillWidth().TrackScroll(welcomeScroll)
 	viewportH := scroll.Bounds().H
 	scroll.Children(func() {
 		ui.Column(c).FillWidth().MinHeight(viewportH).AlignItems(ui.Center).Padding(0, 24, 16, 24).Children(func() {
@@ -248,7 +268,7 @@ func (a *view) buildWelcome(c *ui.Context, p theme.Palette) {
 
 				// 保留 1lh 最小高度，副标题切换时不把输入框往下推。
 				ui.Box(c).FillWidth().MinHeight(subSize * subLH).Children(func() {
-					line := ui.Text(c.Key("welcome-line-"+subtitleKey), subtitle).
+					line := ui.Text(paneKey(cp, c, "welcome-line-"+subtitleKey), subtitle).
 						FontSize(subSize).LineHeight(subLH).LetterSpacing(subTracking).TextColor(p.InkMuted)
 					if !reduced {
 						anim.AnimateFrom(c, line, ui.Pose{Y: 6, Fade: 1}, ui.Pose{}, ui.Animation{
@@ -262,17 +282,21 @@ func (a *view) buildWelcome(c *ui.Context, p theme.Palette) {
 			ui.Box(c).FillWidth().Height(28).Shrink(0) // mt-7
 
 			// 输入框与趴在右上沿的半身像：半身像直接贴在灰色外层托盘 composer-tray 上沿。
-			ui.Box(c.Key("welcome-composer-wrap")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).Children(func() {
-				a.Bus.BuildComposer(c, p, true)
+			ui.Box(paneKey(cp, c, "welcome-composer-wrap")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).Children(func() {
+				if buildComposer != nil {
+					buildComposer()
+				} else if a.Bus.BuildComposer != nil {
+					a.Bus.BuildComposer(c, p, true)
+				}
 			})
 
 			ui.Box(c).FillWidth().Height(24).Shrink(0) // mt-6
 
 			// 四个快捷建议芯片：按 1/4 展开时长错峰展开，点击填入草稿并把光标移到末尾。
-			ui.Row(c.Key("welcome-prompts")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).
+			ui.Row(paneKey(cp, c, "welcome-prompts")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).
 				Wrap().AlignItems(ui.Center).GapX(16).GapY(12).Children(func() {
 				for i, item := range localizedWelcomePrompts(m) {
-					a.buildWelcomePromptChip(c, i, item, reduced, p)
+					a.buildWelcomePromptChip(c, cp, i, item, reduced, p)
 				}
 			})
 
@@ -281,24 +305,23 @@ func (a *view) buildWelcome(c *ui.Context, p theme.Palette) {
 	})
 }
 
-func (a *view) buildWelcomePeek(c *ui.Context, p theme.Palette) {
+func (a *view) buildWelcomePeekFor(c *ui.Context, p theme.Palette, cp *state.ChatPane) {
 	lightBmp := welcomeMarkBitmap(false)
 	darkBmp := welcomeMarkBitmap(true)
 	if lightBmp == nil && darkBmp == nil {
 		return
 	}
-	winW, _ := c.Size()
-	compact := winW > 0 && winW < kit.CompactWindowWidth
+	compact := a.isCompactPane(c, cp)
 	reduced := a.ReduceMotion(c)
 	peekRight, peekW, peekH, markSize := float32(32), float32(128), float32(92), float32(128)
 	if compact {
 		peekRight, peekW, peekH, markSize = 20, 96, 70, 96
 	}
 	d := p.DarkMix
-	peek := ui.Box(c.Key("welcome-peek")).Absolute().Right(peekRight).Top(-peekH).
+	peek := ui.Box(paneKey(cp, c, "welcome-peek")).Absolute().Right(peekRight).Top(-peekH).
 		Size(peekW, peekH).Clip().IgnoreInput(true)
 	peek.Children(func() {
-		holder := ui.Box(c.Key("welcome-mark")).Size(markSize, markSize)
+		holder := ui.Box(paneKey(cp, c, "welcome-mark")).Size(markSize, markSize)
 		if !reduced {
 			anim.AnimateFrom(c, holder, ui.Pose{YPercent: 24}, ui.Pose{}, ui.Animation{
 				Duration: anim.PlumeDurationSlow,
@@ -309,23 +332,23 @@ func (a *view) buildWelcomePeek(c *ui.Context, p theme.Palette) {
 			switch {
 			case d <= kit.ThemeTransitionSnapEpsilon || darkBmp == nil:
 				if lightBmp != nil {
-					ui.Image(c.Key("welcome-mark-light"), lightBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain)
+					ui.Image(paneKey(cp, c, "welcome-mark-light"), lightBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain)
 				}
 			case d >= 1-kit.ThemeTransitionSnapEpsilon || lightBmp == nil:
-				ui.Image(c.Key("welcome-mark-dark"), darkBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain)
+				ui.Image(paneKey(cp, c, "welcome-mark-dark"), darkBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain)
 			default:
 				// 明暗切换期间交叉融合浅色原图与深色柔光外轮廓，消除柔光边缘瞬切。
-				ui.Image(c.Key("welcome-mark-light"), lightBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain).Opacity(1 - d)
-				ui.Image(c.Key("welcome-mark-dark"), darkBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain).Opacity(d)
+				ui.Image(paneKey(cp, c, "welcome-mark-light"), lightBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain).Opacity(1 - d)
+				ui.Image(paneKey(cp, c, "welcome-mark-dark"), darkBmp).Absolute().Left(0).Top(0).Size(markSize, markSize).Fit(ui.Contain).Opacity(d)
 			}
 		})
 	})
 }
 
-func (a *view) buildWelcomePromptChip(c *ui.Context, index int, item WelcomePrompt, reduced bool, p theme.Palette) {
+func (a *view) buildWelcomePromptChip(c *ui.Context, cp *state.ChatPane, index int, item WelcomePrompt, reduced bool, p theme.Palette) {
 	// 外层按 32px 高裁剪，配合 Y: -12 → 0 形成自上而下的展开，且动画帧只重绘、不重跑视图。
-	ui.Box(c.Key(fmt.Sprintf("welcome-chip-clip-%d", index))).Height(32).Shrink(0).Clip().Children(func() {
-		chip := ui.ButtonBase(c.Key(fmt.Sprintf("welcome-chip-%d", index))).Height(32).Padding(0, 12).
+	ui.Box(paneKey(cp, c, fmt.Sprintf("welcome-chip-clip-%d", index))).Height(32).Shrink(0).Clip().Children(func() {
+		chip := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("welcome-chip-%d", index))).Height(32).Padding(0, 12).
 			Radius(p.RBtn).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(item.Label)
 		borderCol := p.Ink.Alpha(0.10)
 		bgCol := ui.Transparent
@@ -350,6 +373,12 @@ func (a *view) buildWelcomePromptChip(c *ui.Context, index int, item WelcomeProm
 		})
 		prompt := item.Prompt
 		chip.OnClick(func() {
+			if cp != nil && !a.IsLegacyPrimaryPane(cp) {
+				cp.Composer.PendingDraft = prompt
+				cp.Composer.PendingFocusEnd = true
+				cp.Composer.InputHandle.Focus(c)
+				return
+			}
 			a.PendingDraft = prompt
 			a.PendingFocusEnd = true
 			a.InputHandle.Focus(c)

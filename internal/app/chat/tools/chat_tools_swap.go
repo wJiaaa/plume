@@ -2,11 +2,17 @@
 package tools
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -104,4 +110,55 @@ func toolSwapKey(prefix string, live bool, lbl ToolCallLabel) string {
 		key += ":note"
 	}
 	return key
+}
+
+func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
+	if tc == nil || !tc.Done || a.AgentRuntime.BgJobs == nil || (tc.Name != "bash" && tc.Name != "monitor") {
+		return bgjobs.JobSnapshot{}, false
+	}
+	snap, ok := a.AgentRuntime.BgJobs.JobByToolCall(sessionID, tc.Id)
+	if !ok || (snap.Status != bgjobs.StatusRunning && snap.Status != bgjobs.StatusStopping) {
+		return bgjobs.JobSnapshot{}, false
+	}
+	return snap, true
+}
+
+func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time, p theme.Palette) {
+	label, fg, bg := "后台运行中", p.Accent, p.AccentDim
+	if snap.Status == bgjobs.StatusStopping {
+		label, fg, bg = "正在停止", p.Warning, p.Warning.Alpha(0.14)
+	}
+	if sum := strings.TrimSpace(snap.Description); sum != "" {
+		label += " · " + sum
+	} else if snap.PID > 0 {
+		label += fmt.Sprintf(" · PID %d", snap.PID)
+	}
+	startAt := snap.StartedAt
+	if startAt.IsZero() {
+		startAt = fallbackStart
+	}
+	elapsedText := ""
+	if !startAt.IsZero() {
+		elapsed := max(time.Duration(0), c.Now().Sub(startAt))
+		c.After(time.Second - elapsed%time.Second)
+		elapsedText = kit.FormatElapsed(elapsed)
+	}
+	btn := ui.ButtonBase(paneKey(cp, c, "toolgrp-bgbadge-"+groupKey)).Height(20).Padding(0, 7).Radius(p.RSM).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label)
+	if btn.Hovered() {
+		bg = bg.Alpha(0.85)
+	}
+	p.Hover(btn.Background(bg)).Children(func() {
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+			if elapsedText != "" {
+				ui.Text(c, elapsedText).FontSize(11).FontFeatures("tnum").TextColor(fg.Alpha(0.85)).SingleLine()
+			}
+		})
+	})
+	btn.OnClick(func() {
+		if a.Bus.OpenTasksPanel != nil {
+			a.Bus.OpenTasksPanel(c, snap.ID)
+		}
+	})
 }

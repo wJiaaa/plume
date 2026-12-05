@@ -2,11 +2,13 @@
 package sessions
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -72,8 +74,37 @@ func (a *view) buildSessionMenuProjectsPage(c *ui.Context, menu *state.SessionMe
 	}
 }
 
+// renderSidebarPluginMenuItems 渲染由侧栏插件贡献的上下文或「打开方式」子菜单条目。
+func (a *view) renderSidebarPluginMenuItems(c *ui.Context, p theme.Palette, keyPrefix string, items []stateplugins.SidebarMenuItem) {
+	for idx, item := range items {
+		if item.Title == "" {
+			continue
+		}
+		key := item.Key
+		if key == "" {
+			key = fmt.Sprintf("%d", idx)
+		}
+		onClick := item.OnClick
+		kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+			Key:          keyPrefix + "-" + key,
+			Icon:         item.Icon,
+			IconSize:     13,
+			Title:        item.Title,
+			TrailingText: item.TrailingText,
+			Disabled:     item.Disabled,
+			Danger:       item.Danger,
+			OnClick: func() {
+				a.CloseSessionMenu()
+				if onClick != nil {
+					onClick(c)
+				}
+			},
+		})
+	}
+}
+
 // buildSessionOpenInSubmenu 渲染「打开方式 ›」右侧悬停子菜单，并维护 160ms 离开宽限计时。
-func (a *view) buildSessionOpenInSubmenu(c *ui.Context, menu *state.SessionMenuState, summary session.Summary, openInRowHovered, parentCardHovered bool, p theme.Palette) {
+func (a *view) buildSessionOpenInSubmenu(c *ui.Context, menu *state.SessionMenuState, summary session.Summary, openInItems []stateplugins.SidebarMenuItem, openInRowHovered, parentCardHovered bool, p theme.Palette) {
 	if a.SessionList.Menu != menu || menu.Mode != "" || !menu.OpenInSubmenu {
 		return
 	}
@@ -107,6 +138,7 @@ func (a *view) buildSessionOpenInSubmenu(c *ui.Context, menu *state.SessionMenuS
 					a.Bus.OpenSessionWindow(summary.ID)
 				},
 			})
+			a.renderSidebarPluginMenuItems(c, p, "smenu-openin-plugin", openInItems)
 		},
 	})
 

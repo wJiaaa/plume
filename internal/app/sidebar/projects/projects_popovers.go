@@ -26,7 +26,7 @@ func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
 	}
 	m := locales.In(c.Locale())
 
-	curProj := a.CurrentProject()
+	curProj := a.ProjectForSession(state.AnchorSessionID(a.App))
 	curID := ""
 	if curProj != nil {
 		curID = curProj.ID
@@ -57,8 +57,8 @@ func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
 	rowRadius := kit.PopoverRowRadius(p)
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "project-picker-popover",
-		AnchorHandle: a.ProjectPickerHandle,
-		ColumnHandle: a.ChatPaneHandle,
+		AnchorHandle: state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ProjectPickerHandle }, a.ProjectPickerHandle),
+		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignStart,
 		Width:        kit.PopoverWidthWide,
@@ -137,15 +137,17 @@ func (a *view) buildBranchMenuPopover(c *ui.Context, p theme.Palette) {
 	if !a.BranchMenuOpen {
 		return
 	}
-	cwd := a.CurrentSessionCWD()
-	if cwd == "" || a.GitStatus == nil || !a.GitStatus.IsRepo {
+	cwd := a.SessionCWD(state.AnchorSessionID(a.App))
+	gitSt := a.gitStatusForCWD(cwd)
+	if cwd == "" || gitSt == nil || !gitSt.IsRepo {
 		a.BranchMenuOpen = false
+		a.ClearAnchorPane()
 		return
 	}
 	m := locales.In(c.Locale())
-	currentBranch := a.GitStatus.Branch
+	currentBranch := gitSt.Branch
 
-	list, hasList := a.BranchCache[cwd]
+	list, hasList := a.branchesForCWD(cwd)
 	needle := strings.ToLower(strings.TrimSpace(a.BranchMenuQuery))
 	match := func(name string) bool {
 		return needle == "" || strings.Contains(strings.ToLower(name), needle)
@@ -166,8 +168,8 @@ func (a *view) buildBranchMenuPopover(c *ui.Context, p theme.Palette) {
 
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "branch-menu-popover",
-		AnchorHandle: a.BranchChipHandle,
-		ColumnHandle: a.ChatPaneHandle,
+		AnchorHandle: state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.BranchChipHandle }, a.BranchChipHandle),
+		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignStart,
 		Width:        kit.PopoverWidthWide,
@@ -257,13 +259,13 @@ func (a *view) buildBranchMenuPopover(c *ui.Context, p theme.Palette) {
 				renderBranchRow := func(prefix, name string, isCurrent bool) {
 					target := name
 					title := name
-					if isCurrent && a.GitStatus != nil {
+					if isCurrent && gitSt != nil {
 						var syncParts []string
-						if a.GitStatus.Ahead > 0 {
-							syncParts = append(syncParts, fmt.Sprintf("↑%d", a.GitStatus.Ahead))
+						if gitSt.Ahead > 0 {
+							syncParts = append(syncParts, fmt.Sprintf("↑%d", gitSt.Ahead))
 						}
-						if a.GitStatus.Behind > 0 {
-							syncParts = append(syncParts, fmt.Sprintf("↓%d", a.GitStatus.Behind))
+						if gitSt.Behind > 0 {
+							syncParts = append(syncParts, fmt.Sprintf("↓%d", gitSt.Behind))
 						}
 						if len(syncParts) > 0 {
 							title += "  " + strings.Join(syncParts, " ")

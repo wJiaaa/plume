@@ -232,8 +232,7 @@ func (a *view) cachedApprovedPlansForEnv(view *state.SessionView) []statewf.Appr
 	return out
 }
 
-func (a *view) environmentHost(c *ui.Context, m locales.Messages, includeDetails bool) envview.Host {
-	sessionID := a.CurrentID
+func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID string, sv *state.SessionView, includeDetails bool) envview.Host {
 	cwd := a.SessionCWD(sessionID)
 	proj := a.ProjectForSession(sessionID)
 	host := envview.Host{
@@ -255,9 +254,17 @@ func (a *view) environmentHost(c *ui.Context, m locales.Messages, includeDetails
 	host.OnSelectOpenTarget = func(targetID string) {
 		a.Prefs.PreferredEditor = strings.TrimSpace(targetID)
 		a.SavePreferences()
-		a.Bus.NotifyPopoutWindows()
+		if a.Bus.NotifyPopoutWindows != nil {
+			a.Bus.NotifyPopoutWindows()
+		}
 	}
-	a.Bus.PopulateEnvironmentGitHost(&host, cwd)
-	a.populateEnvironmentRefHost(c, &host, a.CurrentView())
+	if a.Bus.PopulateEnvironmentGitHost != nil {
+		a.Bus.PopulateEnvironmentGitHost(&host, cwd)
+	}
+	a.populateEnvironmentRefHost(c, &host, sv)
 	return host
+}
+
+func (a *view) environmentHost(c *ui.Context, m locales.Messages, includeDetails bool) envview.Host {
+	return a.environmentHostFor(c, m, a.CurrentID, a.CurrentView(), includeDetails)
 }

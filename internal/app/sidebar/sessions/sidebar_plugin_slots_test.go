@@ -1,0 +1,237 @@
+package sessions
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+type stubSidebarPlugin struct {
+	id        string
+	stageVis  []string
+	stageOn   bool
+	menuReqs  []stateplugins.SidebarSessionReq
+	openInHit int
+	mainHit   int
+	mu        sync.Mutex
+	events    []stateplugins.SessionEvent
+}
+
+func (p *stubSidebarPlugin) Manifest() stateplugins.BuiltinManifest {
+	return stateplugins.BuiltinManifest{
+		ID:             p.id,
+		Version:        "1.0.0",
+		DefaultEnabled: true,
+		CanDisable:     true,
+	}
+}
+func (p *stubSidebarPlugin) Activate(stateplugins.HostContext) error { return nil }
+func (p *stubSidebarPlugin) Deactivate(context.Context) error        { return nil }
+func (p *stubSidebarPlugin) IsStageActive() bool                     { return p.stageOn }
+func (p *stubSidebarPlugin) ActiveSessionID() string {
+	if len(p.stageVis) > 0 {
+		return p.stageVis[0]
+	}
+	return ""
+}
+func (p *stubSidebarPlugin) VisibleSessionIDs() []string { return append([]string(nil), p.stageVis...) }
+func (p *stubSidebarPlugin) BuildStageBody(*ui.Context, theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+	return false
+}
+func (p *stubSidebarPlugin) SessionBadges(stateplugins.SidebarSessionReq, theme.Palette, locales.Messages) []stateplugins.SidebarBadge {
+	return nil
+}
+func (p *stubSidebarPlugin) SessionMenuItems(req stateplugins.SidebarSessionReq, _ locales.Messages) []stateplugins.SidebarMenuItem {
+	p.menuReqs = append(p.menuReqs, req)
+	items := []stateplugins.SidebarMenuItem{
+		{
+			Key:       "custom-main",
+			Placement: stateplugins.SidebarMenuMain,
+			Icon:      icons.Sparkles,
+			Title:     "插件主菜单动作",
+			OnClick:   func(*ui.Context) { p.mainHit++ },
+		},
+	}
+	if !req.InTitleBar {
+		items = append(items, stateplugins.SidebarMenuItem{
+			Key:       "split-view",
+			Placement: stateplugins.SidebarMenuOpenIn,
+			Icon:      icons.Box,
+			Title:     "分屏",
+			OnClick:   func(*ui.Context) { p.openInHit++ },
+		})
+	}
+	return items
+}
+func (p *stubSidebarPlugin) InterceptSessionClick(*ui.Context, string, ui.Modifiers) bool {
+	return false
+}
+func (p *stubSidebarPlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
+	p.mu.Lock()
+	p.events = append(p.events, ev)
+	p.mu.Unlock()
+}
+
+func TestSidebarGroupsShowsSecondaryAndStageVisibleEmptySession(t *testing.T) {
+	reg := stateplugins.NewRegistry()
+	stub := &stubSidebarPlugin{id: "plume.test-sidebar"}
+	if err := reg.Register(stub); err != nil {
+		t.Fatal(err)
+	}
+	reg.ConfigureEnabled(func(string, bool) bool { return true })
+
+	a := &state.App{
+		Sessions: []session.Summary{
+			{ID: "s-main", Title: "主会话", MessageCount: 1},
+			{ID: "s-empty-pane"},
+			{ID: "s-empty-stage"},
+		},
+		CurrentID:   "s-main",
+		SessionList: NewSessionListState(),
+		AgentRuntime: state.AgentRuntimeState{
+			Plugins: reg,
+		},
+	}
+	a.Bus.HasPendingApprovalForSession = func(string) bool { return false }
+
+	// 未在任何窗格或舞台打开时，两个空壳新会话均被隐藏。
+	g0 := SidebarGroups(a)
+	if len(g0.Loose) != 1 || g0.Loose[0].ID != "s-main" {
+		t.Fatalf("未打开空壳会话时应仅展示 s-main，实际 %+v", g0.Loose)
+	}
+
+	// 在副屏 Panes 打开空壳会话后，缓存签名应立即失效并显示该会话。
+	a.EnsurePanes()
+	a.Panes.OpenSecondary("s-empty-pane")
+	g1 := SidebarGroups(a)
+	if len(g1.Loose) != 2 {
+		t.Fatalf("副屏打开新会话后侧栏应立即展示它，实际 %+v", g1.Loose)
+	}
+
+	// StageLayoutContributor 报告可见的空壳会话也必须使签名失效并显示。
+	stub.stageOn = true
+	stub.stageVis = []string{"s-main", "s-empty-stage"}
+	g2 := SidebarGroups(a)
+	if len(g2.Loose) != 3 {
+		t.Fatalf("StageLayout 可见的新会话应立即展示在侧栏，实际 %+v", g2.Loose)
+	}
+}
+
+func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
+	reg := stateplugins.NewRegistry()
+	stub := &stubSidebarPlugin{id: "plume.test-menu"}
+	if err := reg.Register(stub); err != nil {
+		t.Fatal(err)
+	}
+	reg.ConfigureEnabled(func(string, bool) bool { return true })
+
+	a := &state.App{
+		Sessions:    []session.Summary{{ID: "s1", Title: "测试会话", MessageCount: 1}},
+		CurrentID:   "s1",
+		SessionList: NewSessionListState(),
+		AgentRuntime: state.AgentRuntimeState{
+			Plugins: reg,
+		},
+	}
+	a.Bus.OpenSessionWindow = func(string) {}
+	a.Bus.ExportSessionSQLite = func(string) {}
+	a.Bus.ExportSessionMarkdown = func(string) {}
+
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Children(func() {
+			ui.Box(c.Key("title-anchor")).Size(28, 28).Bind(&a.ChatTitleMenuHandle)
+			ui.Box(c.Key("row-anchor")).Size(28, 28).Bind(&a.SessionMenuAnchorHandle)
+			BuildSessionMenu(a, c, p)
+		})
+	}, 960, 640)
+	tester.SetLocale("zh-Hans")
+
+	// 1. 侧栏上下文菜单（InTitleBar == false）：主菜单与「打开方式」子菜单均注入插件项。
+	OpenSessionMenuAtAnchor(a, "s1", "row-1")
+	a.SessionList.Menu.OpenInSubmenu = true
+	tester.Frame()
+	if len(stub.menuReqs) == 0 || stub.menuReqs[len(stub.menuReqs)-1].InTitleBar {
+		t.Fatalf("侧栏菜单应传 InTitleBar=false，实际 %+v", stub.menuReqs)
+	}
+	if !tester.HasText("插件主菜单动作") || !tester.HasText("分屏") {
+		t.Fatalf("侧栏菜单与打开方式子菜单应渲染插件条目，实际文本：%q", tester.Texts())
+	}
+	if err := tester.Click("分屏"); err != nil {
+		t.Fatalf("点击插件打开方式子菜单项失败: %v", err)
+	}
+	tester.Frame()
+	if stub.openInHit != 1 || a.SessionList.Menu != nil {
+		t.Fatalf("点击打开方式子菜单项应执行回调并关闭菜单：hits=%d menu=%v", stub.openInHit, a.SessionList.Menu)
+	}
+
+	// 2. 标题栏菜单（BelowAnchor == true => InTitleBar == true）：按约定省略分屏项。
+	stub.menuReqs = nil
+	OpenSessionMenuBelowAnchor(a, "s1")
+	a.SessionList.Menu.OpenInSubmenu = true
+	tester.Frame()
+	if len(stub.menuReqs) == 0 || !stub.menuReqs[len(stub.menuReqs)-1].InTitleBar {
+		t.Fatalf("标题栏菜单应传 InTitleBar=true，实际 %+v", stub.menuReqs)
+	}
+	if tester.HasText("分屏") {
+		t.Fatalf("标题栏菜单中应根据 InTitleBar=true 隐藏分屏项，实际文本：%q", tester.Texts())
+	}
+}
+
+func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
+	reg := stateplugins.NewRegistry()
+	stub := &stubSidebarPlugin{id: "plume.test-events"}
+	if err := reg.Register(stub); err != nil {
+		t.Fatal(err)
+	}
+	reg.ConfigureEnabled(func(string, bool) bool { return true })
+
+	a := &state.App{
+		Sessions: []session.Summary{
+			{ID: "s1", Title: "一", MessageCount: 1},
+			{ID: "s2", Title: "二", MessageCount: 1},
+		},
+		CurrentID:   "s1",
+		Views:       map[string]*state.SessionView{},
+		Drafts:      map[string]state.SessionDraft{},
+		SessionList: NewSessionListState(),
+		AgentRuntime: state.AgentRuntimeState{
+			Plugins: reg,
+		},
+	}
+	a.Bus.ForgetSessionScratchAsync = func(...string) {}
+
+	// Bus.OnSessionArchivedOrDeleted 为 nil 时（独立测试/未走 shell 接线），应直接向插件发布归档与删除事件。
+	SetSessionArchived(a, "s2", true)
+	DeleteSession(a, "s2")
+
+	stub.mu.Lock()
+	got := append([]stateplugins.SessionEvent(nil), stub.events...)
+	stub.mu.Unlock()
+	if len(got) != 2 || got[0].Kind != stateplugins.EventSessionArchived || !got[0].Archived ||
+		got[1].Kind != stateplugins.EventSessionDeleted || !got[1].Deleted {
+		t.Fatalf("归档/删除回落广播事件不符：got=%+v", got)
+	}
+
+	// 当 shell 已接线 Bus.OnSessionArchivedOrDeleted 时，不再重复广播。
+	busCalls := 0
+	a.Bus.OnSessionArchivedOrDeleted = func(string, bool, bool) { busCalls++ }
+	a.Sessions = append(a.Sessions, session.Summary{ID: "s3", Title: "三", MessageCount: 1})
+	SetSessionArchived(a, "s3", true)
+	stub.mu.Lock()
+	afterLen := len(stub.events)
+	stub.mu.Unlock()
+	if busCalls != 1 || afterLen != 2 {
+		t.Fatalf("接线后应仅委托 Bus 而零重复发布：busCalls=%d events=%d", busCalls, afterLen)
+	}
+}

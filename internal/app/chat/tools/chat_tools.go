@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -198,4 +199,119 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 	default:
 		return name
 	}
+}
+
+func paneScopedKey(cp *state.ChatPane, name string) string {
+	if cp != nil {
+		return cp.ScopedKey(name)
+	}
+	return name
+}
+
+func paneKey(cp *state.ChatPane, c *ui.Context, name string) *ui.Context {
+	if cp != nil {
+		return cp.Key(c, name)
+	}
+	return c.Key(name)
+}
+
+func paneSessionID(a *state.App, cp *state.ChatPane) string {
+	if cp != nil {
+		return cp.SessionID
+	}
+	if a != nil {
+		return a.CurrentID
+	}
+	return ""
+}
+
+func paneCollapsedApprovalPtr(a *state.App, cp *state.ChatPane) *string {
+	if cp != nil && !a.IsLegacyPrimaryPane(cp) {
+		return &cp.CollapsedApprovalID
+	}
+	return &a.CollapsedApprovalID
+}
+
+func clearPaneCollapsedApproval(a *state.App, id string) {
+	if a == nil || id == "" {
+		return
+	}
+	if a.CollapsedApprovalID == id {
+		a.CollapsedApprovalID = ""
+	}
+	for _, cp := range a.VisiblePanes() {
+		if cp != nil && cp.CollapsedApprovalID == id {
+			cp.CollapsedApprovalID = ""
+		}
+	}
+}
+
+func focusPaneComposerInput(a *state.App, c *ui.Context, cp *state.ChatPane) {
+	if c == nil {
+		return
+	}
+	if cp != nil && cp.Composer.InputHandle != (ui.Handle{}) {
+		cp.Composer.InputHandle.Focus(c)
+		return
+	}
+	a.InputHandle.Focus(c)
+}
+
+func paneColumnHandle(a *state.App, cp *state.ChatPane) ui.Handle {
+	if cp != nil && cp.PaneHandle != (ui.Handle{}) {
+		return cp.PaneHandle
+	}
+	if a != nil {
+		return a.ChatPaneHandle
+	}
+	return ui.Handle{}
+}
+
+func effectivePermissionForCWD(a *state.App, cwd string) (agent.PermissionMode, bool, []string) {
+	if a == nil {
+		return agent.PermissionAuto, false, nil
+	}
+	if a.Bus.EffectivePermissionFor != nil {
+		return a.Bus.EffectivePermissionFor(cwd)
+	}
+	if a.Bus.EffectivePermission != nil {
+		return a.Bus.EffectivePermission()
+	}
+	return a.Prefs.ResolvedPermissionMode(), false, nil
+}
+
+func planCardViewportCompactAndHeight(a *state.App, c *ui.Context, cp *state.ChatPane) (compact bool, maxCardH, stageW float32) {
+	winW, winH := c.Size()
+	stageW = a.ChatSplit.StageW
+	if cp != nil && cp.StageW > 0 {
+		stageW = cp.StageW
+	}
+	compact = winW > 0 && winW < kit.CompactWindowWidth
+	if a.Panes.IsSplit() && stageW > 0 && stageW < kit.CompactWindowWidth {
+		compact = true
+	}
+	maxCardH = planCardMaxHeight
+	if winH > 0 {
+		maxCardH = min(planCardMaxHeight, max(float32(240), winH-planCardViewportMargin))
+	}
+	return compact, maxCardH, stageW
+}
+
+func planCardActionMetrics(a *state.App, c *ui.Context, cp *state.ChatPane, card ui.Element, stageW float32) (actionsW float32, showKeys bool) {
+	winW, _ := c.Size()
+	cardW := card.Bounds().W
+	if cardW <= 0 && stageW > 0 {
+		if cp != nil && cp.IsChild() {
+			cardW = min(planCardMaxWidth, max(0, stageW-24))
+		} else {
+			pl, pr := kit.ChatColumnInsets(stageW, a.ChatMaxWidth())
+			cardW = min(planCardMaxWidth, max(0, stageW-pl-pr))
+		}
+	} else if cardW <= 0 && winW > 0 {
+		cardW = min(planCardMaxWidth, max(0, winW-96))
+	}
+	if cardW > 0 {
+		actionsW = max(0, cardW-2*planCardMainPadX)
+	}
+	return actionsW, cardW <= 0 || actionsW > planCardHideKeysWidth
 }

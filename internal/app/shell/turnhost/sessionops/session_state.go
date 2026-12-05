@@ -2,6 +2,7 @@
 package sessionops
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	deskmedia "plume/internal/app/desktop/media"
+	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -240,4 +242,81 @@ func ClassifyFailureHint(msg string) string {
 	default:
 		return ""
 	}
+}
+
+// StoredMessage 将持久化会话记录转换为界面可渲染的 ChatMessage 视图模型。
+func StoredMessage(a *state.App, rec session.Record) *state.ChatMessage {
+	msg := rec.Message
+	var createdAt time.Time
+	if msg.Timestamp > 0 {
+		createdAt = time.UnixMilli(msg.Timestamp)
+	}
+	a.NextMsgID++
+	m := &state.ChatMessage{
+		Id:             a.NextMsgID,
+		Seq:            rec.Seq,
+		Mine:           msg.Role == llm.RoleUser,
+		Text:           msg.Text(),
+		DisplayText:    msg.DisplayText,
+		CreatedAt:      createdAt,
+		ThinkingPinned: true,
+		Steered:        msg.Steered,
+		ModelID:        msg.Model,
+		Thinking:       msg.ThinkingText(),
+		Images:         msg.Images(),
+		Done:           true,
+		Stopped:        msg.StopReason == llm.StopAborted,
+		Failed:         msg.ErrorMessage,
+	}
+	if len(msg.Attachments) > 0 {
+		m.FileRefs = append([]llm.FileAttachment(nil), msg.Attachments...)
+	}
+	for _, tu := range msg.ToolUses() {
+		m.ToolCalls = append(m.ToolCalls, &state.ToolCallEntry{
+			Id:    tu.ID,
+			Name:  tu.Name,
+			Input: tu.Input,
+			Done:  true,
+		})
+	}
+	if m.Failed != "" {
+		m.FailedHint = ClassifyFailureHint(m.Failed)
+	}
+	if msg.StartedAt > 0 {
+		m.StartedAt = time.UnixMilli(msg.StartedAt)
+	}
+	if msg.FirstWordAt > 0 {
+		m.FirstWordAt = time.UnixMilli(msg.FirstWordAt)
+	}
+	if msg.FinishedAt > 0 {
+		m.FinishedAt = time.UnixMilli(msg.FinishedAt)
+	}
+	if msg.Usage != nil {
+		u := *msg.Usage
+		m.Usage = &u
+		m.OutputTokens = msg.Usage.Output
+	}
+	return m
+}
+
+// ReloadSessions 异步重读侧栏会话列表，并在更新后刷新托盘与弹出窗口。
+func ReloadSessions(a *state.App) {
+	if a == nil || a.Store == nil {
+		return
+	}
+	store, update := a.Store, a.Update
+	go func() {
+		list, err := store.List(context.Background())
+		update(func() {
+			if err != nil {
+				a.ErrorText = err.Error()
+				return
+			}
+			a.Sessions = list
+			if a.RefreshTray != nil {
+				a.RefreshTray()
+			}
+			deskwin.NotifyPopoutWindows(a)
+		})
+	}()
 }

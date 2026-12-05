@@ -43,6 +43,9 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		}
 		return
 	}
+	if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.HandleGlobalShortcut(c, a.ActiveSessionID()) {
+		return
+	}
 	if c.Shortcut(ui.Cmd, ui.KeyK) {
 		deskoverlays.ToggleCmdK(&a.App, c)
 	}

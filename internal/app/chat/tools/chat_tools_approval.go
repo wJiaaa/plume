@@ -3,6 +3,7 @@ package tools
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,9 +46,7 @@ func (a *view) cancelApproval(id string) {
 		if pa.Req.ID == id {
 			pa.SettleOnce.Do(func() { pa.Answering = true })
 			a.Approvals = append(a.Approvals[:i], a.Approvals[i+1:]...)
-			if a.CollapsedApprovalID == id {
-				a.CollapsedApprovalID = ""
-			}
+			clearPaneCollapsedApproval(a.App, id)
 			return
 		}
 	}
@@ -65,9 +64,7 @@ func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
 				return
 			}
 			a.Approvals = append(a.Approvals[:i], a.Approvals[i+1:]...)
-			if a.CollapsedApprovalID == id {
-				a.CollapsedApprovalID = ""
-			}
+			clearPaneCollapsedApproval(a.App, id)
 			select {
 			case pa.RespCh <- dec:
 			default:
@@ -148,10 +145,15 @@ func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
 }
 
 func (a *view) confirmEnableFullAccess() {
+	sid := a.TargetSessionID
+	if sid == "" {
+		sid = a.ActiveSessionID()
+	}
 	a.FullAccessConfirm = false
+	a.ClearConfirmTarget()
 	a.Prefs.PermissionMode = string(agent.PermissionFull)
 	a.SavePreferences()
-	if cwd := a.CurrentSessionCWD(); cwd != "" {
+	if cwd := a.SessionCWD(sid); cwd != "" && a.Bus.RefreshProjectConfigFor != nil {
 		a.Bus.RefreshProjectConfigFor(cwd)
 	}
 	a.PushToast(ui.Toast{Title: locales.PermFullEnabledToast()})
@@ -176,36 +178,46 @@ func approvalKindLabelFor(m locales.Messages, toolName string) string {
 	}
 }
 
-// buildApprovalBanner 对齐旧 Plume ApprovalFrame.tsx + ApprovalOverlay.tsx：
-// 92% 毛玻璃 + 浅色顶边 1px 内高光 + 整条可折叠标题栏 + 失效倒计时 + 类型标签与 +N + 「拒绝推左 / 克制黑底允许一次推右」。
-func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
+// buildApprovalBannerFor 按目标窗格会话隔离渲染审批/问答卡，并排除全部可见窗格会话防双屏误报「其他会话待审批」。
+func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.ChatPane) {
 	if len(a.Approvals) == 0 {
 		return
 	}
 	m := locales.In(c.Locale())
+	sid := paneSessionID(a.App, cp)
+	isActive := a.IsActivePane(cp)
+	visibleIDs := a.Panes.VisibleSessionIDs()
 	var current []*state.PendingApproval
 	var other *state.PendingApproval
 	for _, pa := range a.Approvals {
-		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
+		switch {
+		case pa.Req.SessionID == "" && (!a.Panes.IsSplit() || isActive):
 			current = append(current, pa)
-		} else if other == nil {
+		case pa.Req.SessionID != "" && pa.Req.SessionID == sid:
+			current = append(current, pa)
+		case other == nil && pa.Req.SessionID != "" && pa.Req.SessionID != sid && !slices.Contains(visibleIDs, pa.Req.SessionID):
 			other = pa
 		}
 	}
 
-	if len(current) == 0 && other != nil {
-		sid := other.Req.SessionID
-		title := a.Bus.SessionTitleByID(sid)
+	if len(current) == 0 && other != nil && isActive && (cp == nil || !cp.IsChild()) {
+		otherSID := other.Req.SessionID
+		title := ""
+		if a.Bus.SessionTitleByID != nil {
+			title = a.Bus.SessionTitleByID(otherSID)
+		}
 		p.Motion(
-			ui.Row(c.Key("approval-other-banner")).FillWidth().Padding(8, 12).Gap(8).Radius(p.RCard).
+			ui.Row(paneKey(cp, c, "approval-other-banner")).FillWidth().Padding(8, 12).Gap(8).Radius(p.RCard).
 				Background(p.Float).Border(1, p.Line).AlignItems(ui.Center),
 			anim.PlumeCollapseTransition(),
 		).Children(func() {
 			ui.Icon(c, icons.TriangleAlert).Size(15, 15).TextColor(p.Accent).Shrink(0)
 			ui.Text(c, m.ApprovalOtherSessionBanner(title, other.Req.Title)).
 				FontSize(13).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-			kit.SmallPillButton(c, "approval-jump", m.ApprovalJumpButton(), p, false, func() {
-				a.Bus.OpenSession(sid)
+			kit.SmallPillButton(c, paneScopedKey(cp, "approval-jump"), m.ApprovalJumpButton(), p, false, func() {
+				if a.Bus.OpenSession != nil {
+					a.Bus.OpenSession(otherSID)
+				}
 			})
 		})
 		return
@@ -217,24 +229,25 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 	pa := current[0]
 	extraCount := len(current) - 1
 	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {
-		a.buildAskUserCard(c, pa, extraCount, p)
+		a.buildAskUserCardFor(c, cp, pa, extraCount, p)
 		return
 	}
 	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
 		// 对齐 Electron（place: "transcript"）：当前会话已有消息流时由 buildTranscript 在末尾左对齐渲染，不压在输入框上方。
-		if v := a.CurrentView(); v != nil && len(v.Messages) > 0 {
+		if v := a.ViewForPane(cp); v != nil && len(v.Messages) > 0 {
 			return
 		}
-		a.buildPlanApprovalCard(c, pa, extraCount, p)
+		a.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
 		return
 	}
 	req := pa.Req
-	collapsed := a.CollapsedApprovalID == req.ID
+	collapsedPtr := paneCollapsedApprovalPtr(a.App, cp)
+	collapsed := *collapsedPtr == req.ID
 	kindLabel := approvalKindLabelFor(m, req.ToolName)
 
 	expiryText := approvalExpiryText(c, m, pa.ExpiresAt)
 
-	card := ui.Column(c.Key("approval-card-"+req.ID)).FillWidth().Radius(p.RCard).
+	card := ui.Column(paneKey(cp, c, "approval-card-"+req.ID)).FillWidth().Radius(p.RCard).
 		Border(1, p.Line).Clip().
 		Role(ui.RoleDialog).Label(m.ApprovalDialogLabel(req.Title))
 	p.Motion(card, anim.PlumeCollapseTransition())
@@ -256,7 +269,7 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 		if collapsed {
 			toggleLabel = m.ApprovalExpandCard()
 		}
-		hdr := ui.ButtonBase(c.Key("approval-head-"+req.ID)).FillWidth().Padding(10, 16).
+		hdr := ui.ButtonBase(paneKey(cp, c, "approval-head-"+req.ID)).FillWidth().Padding(10, 16).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(toggleLabel).Tooltip(req.Title).Expanded(!collapsed)
 		caretCol := anim.ChevronHoverColor(p, hdr, "approval-chev-col", hdr.Hovered(), p.InkFaint, p.Ink)
 		hdr.Children(func() {
@@ -278,15 +291,15 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 			})
 		})
 		hdr.OnClick(func() {
-			if a.CollapsedApprovalID == req.ID {
-				a.CollapsedApprovalID = ""
+			if *collapsedPtr == req.ID {
+				*collapsedPtr = ""
 			} else {
-				a.CollapsedApprovalID = req.ID
+				*collapsedPtr = req.ID
 			}
 		})
 
-		anim.PlumeCollapsibleBlock(c, "approval-collapse-"+req.ID, !collapsed, reduced, func() {
-			ui.Scroll(c.Key("approval-body-scroll-" + req.ID)).FillWidth().MaxHeight(260).Children(func() {
+		anim.PlumeCollapsibleBlock(c, paneScopedKey(cp, "approval-collapse-"+req.ID), !collapsed, reduced, func() {
+			ui.Scroll(paneKey(cp, c, "approval-body-scroll-"+req.ID)).FillWidth().MaxHeight(260).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 16, 10, 16).Gap(8).Children(func() {
 					if req.Reason != "" && strings.TrimSpace(req.Reason) != strings.TrimSpace(req.Detail) {
 						ui.Text(c, req.Reason).FontSize(13.5).LineHeight(1.5).TextColor(p.Ink)
@@ -296,7 +309,7 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 						pa.DiffState.Theme = chatmd.PlumeEditorTheme(a.App, p, p.Shell)
 						pa.DiffState.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)}
 						pa.DiffState.LineHeight = a.Prefs.CodeLineHeightValue()
-						diffBox := ui.Box(c.Key("approval-diffbox-"+req.ID)).FillWidth().Radius(p.RBtn).
+						diffBox := ui.Box(paneKey(cp, c, "approval-diffbox-"+req.ID)).FillWidth().Radius(p.RBtn).
 							Border(1, p.LineSoft).Background(pa.DiffState.Theme.Background).Clip()
 						if !pa.DiffFits {
 							diffBox.Height(220)
@@ -304,14 +317,14 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 							diffBox.MaxHeight(240)
 						}
 						diffBox.Children(func() {
-							dv := editor.DiffView(c.Key("approval-diff-"+req.ID), pa.DiffState).FillWidth()
+							dv := editor.DiffView(paneKey(cp, c, "approval-diff-"+req.ID), pa.DiffState).FillWidth()
 							if !pa.DiffFits {
 								dv.FillHeight()
 							}
 						})
 					} else if req.Detail != "" {
 						if req.ToolName == "bash" {
-							a.buildCommandCodeBox(c, "approval-cmd-"+req.ID, req.Detail, &pa.CopiedUntil, p)
+							a.buildCommandCodeBox(c, paneScopedKey(cp, "approval-cmd-"+req.ID), req.Detail, &pa.CopiedUntil, p)
 						} else {
 							ui.Box(c).FillWidth().Padding(8, 10).Radius(p.RBtn).Border(1, p.LineSoft).Children(func() {
 								ui.Text(c, req.Detail).Font(a.ResolvedCodeFont()).FontSize(12).LineHeight(1.5).TextColor(p.InkMuted).Selectable()
@@ -323,12 +336,17 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 
 			// 按钮栏：「拒绝」推到最左，「允许一次」采用原版克制 bg-ink text-shell 实底。
 			reqID := req.ID
+			refocus := func() {
+				if !a.hasPendingApprovalForSession(sid) && len(a.Approvals) == 0 {
+					focusPaneComposerInput(a.App, c, cp)
+				} else if sid != "" && !a.hasPendingApprovalForSession(sid) {
+					focusPaneComposerInput(a.App, c, cp)
+				}
+			}
 			ui.Row(c).FillWidth().Padding(4, 16, 12, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-				a.approvalButton(c, "approve-deny-"+reqID, icons.Close, m.ApprovalDeny(), "", false, pa.Answering, p, func() {
+				a.approvalButton(c, paneScopedKey(cp, "approve-deny-"+reqID), icons.Close, m.ApprovalDeny(), "", false, pa.Answering, p, func() {
 					a.resolveApproval(reqID, agent.DecisionDeny)
-					if len(a.Approvals) == 0 {
-						a.InputHandle.Focus(c)
-					}
+					refocus()
 				})
 				ui.Spacer(c)
 				if req.AllowAlways {
@@ -336,18 +354,14 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 					if req.Subject != "" {
 						alwaysTip = m.ApprovalAllowAlwaysSubjectTooltip(req.Subject)
 					}
-					a.approvalButton(c, "approve-always-"+reqID, icons.ShieldCheck, m.ApprovalAllowAlways(), alwaysTip, false, pa.Answering, p, func() {
+					a.approvalButton(c, paneScopedKey(cp, "approve-always-"+reqID), icons.ShieldCheck, m.ApprovalAllowAlways(), alwaysTip, false, pa.Answering, p, func() {
 						a.resolveApproval(reqID, agent.DecisionAlwaysAllow)
-						if len(a.Approvals) == 0 {
-							a.InputHandle.Focus(c)
-						}
+						refocus()
 					})
 				}
-				a.approvalButton(c, "approve-once-"+reqID, icons.Check, m.ApprovalAllowOnce(), "", true, pa.Answering, p, func() {
+				a.approvalButton(c, paneScopedKey(cp, "approve-once-"+reqID), icons.Check, m.ApprovalAllowOnce(), "", true, pa.Answering, p, func() {
 					a.resolveApproval(reqID, agent.DecisionAllowOnce)
-					if len(a.Approvals) == 0 {
-						a.InputHandle.Focus(c)
-					}
+					refocus()
 				})
 			})
 		})

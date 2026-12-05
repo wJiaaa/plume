@@ -13,7 +13,15 @@ func rectContainsPoint(r ui.Rect, x, y float32) bool {
 	return r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
 }
 
-// dispatchFileDrop 根据拖放落点把外部文件路由给命中的面板（终端 / 文件树）或默认聊天输入框附件。
+// resolveFileDropPane 按拖放落点命中检测可见聊天窗格的 PaneRect，未命中时回落当前激活窗格。
+func (a *view) resolveFileDropPane(x, y float32) *state.ChatPane {
+	if target := a.PaneAtPoint(x, y); target != nil {
+		return target
+	}
+	return a.ActivePane()
+}
+
+// dispatchFileDrop 根据拖放落点把外部文件路由给命中的面板（终端 / 文件树）或命中的聊天窗格附件。
 func (a *view) dispatchFileDrop(paths []string, x, y float32) {
 	if len(paths) == 0 {
 		return
@@ -39,7 +47,16 @@ func (a *view) dispatchFileDrop(paths []string, x, y float32) {
 			}
 		}
 	}
-	a.Bus.AttachFilePaths(paths)
+	if target := a.resolveFileDropPane(x, y); target != nil {
+		a.TargetPaneID = target.ID
+		a.TargetSessionID = target.SessionID
+		if !target.IsChild() && a.Panes.PaneByID(target.ID) != nil {
+			a.Panes.SetActive(target.ID)
+		}
+	}
+	if a.Bus.AttachFilePaths != nil {
+		a.Bus.AttachFilePaths(paths)
+	}
 }
 
 // handleFilesPanelExternalDrop 处理向文件树拖入外部文件：优先走自定义注入回调，否则默认安全复制到当前目录。

@@ -1,21 +1,24 @@
-// app_view.go 负责主窗口根视图装配，协调活动栏、侧栏、对话主区、右侧面板与全局浮层。
+// app_view.go 负责主窗口根视图装配，协调活动栏、侧栏、对话主区、插件舞台布局、右侧面板与全局浮层。
 package shell
 
 import (
+	"math"
 	"runtime"
 	"time"
 
-	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
-
 	"github.com/egoist/mygo/ui"
+
 	chattranscript "plume/internal/app/chat/transcript"
 	deskbridge "plume/internal/app/desktop/bridge"
-
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	sidebarrail "plume/internal/app/sidebar/rail"
+	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -69,8 +72,12 @@ func (a *app) view(c *ui.Context) {
 	}
 	bar := c.TitleBar()
 	hasHeaderBar := runtime.GOOS != "darwin"
-	winW, _ := c.Size()
+	winW, winH := c.Size()
 	a.LastWinW = winW
+	var stage stateplugins.StageLayoutContributor
+	if a.AgentRuntime.Plugins != nil {
+		stage = a.AgentRuntime.Plugins.ActiveStageLayout()
+	}
 	narrowDrawer := winW > 0 && winW < kit.CompactWindowWidth
 	inlineSidebarOpen := a.SidebarOpen && !narrowDrawer
 	target := float32(0)
@@ -85,9 +92,10 @@ func (a *app) view(c *ui.Context) {
 	sidebarW, maxSidebarW := sidebarrail.SidebarWidthFor(&a.App, winW)
 	panelToggleRight := max(kit.CardInset+8, bar.Right+8)
 	panelTogglePad := max(kit.PanelToggleRoom, bar.Right+8+28+6-kit.CardInset)
+	inExtensions := a.AgentRuntime.SidebarNav.IsExtensions()
 
 	// 合体圆角卡片（sidebar + chat + panel）：外框画 1px 描边和四角圆角，左中右三段之间用 1px 分隔线隔开。
-	buildUnifiedFrame := func(sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth, panelProgress float32, panelEdgeActive bool, chatContent func()) {
+	buildUnifiedFrame := func(topInsetH, sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth, panelProgress float32, panelEdgeActive bool, chatContent func()) {
 		inlineOpen := openProgress
 		if narrowDrawer {
 			inlineOpen = 0
@@ -96,7 +104,7 @@ func (a *app) view(c *ui.Context) {
 		innerPanelW := max(float32(0), panelWidth-1)
 		curSidebarW := kit.SplitShellWidth(innerSidebarW, inlineOpen)
 		curPanelW := kit.SplitShellWidth(innerPanelW, panelProgress)
-		var stageW float32
+		var stageW, stageH float32
 		if !panelFull && winW > 0 {
 			frameInnerW := max(float32(0), winW-kit.RailWidth-kit.CardInset-2)
 			if a.PluginSurfaces != nil && a.PluginSurfaces.HasSurfaces() {
@@ -112,8 +120,11 @@ func (a *app) view(c *ui.Context) {
 			}
 			stageW = max(float32(1), frameInnerW-actualSideW-actualPanelW)
 		}
-		// 尺寸或滑行宽度变化后补请求一帧，让依赖上一帧 Bounds() 的滚动条、划词浮条与选区对齐最终列宽。
-		columnSig := [6]float32{winW, sidebarWidth, curSidebarW, panelWidth, curPanelW, a.ChatMaxWidth()}
+		if winH > 0 {
+			stageH = max(float32(1), winH-topInsetH-kit.CardInset-2)
+		}
+		// 尺寸、滑行宽度或分屏布局/比例变化后补请求一帧，让依赖上一帧 Bounds() 的滚动条、划词浮条与选区对齐最终列宽。
+		columnSig := [6]float32{winW, sidebarWidth, curSidebarW, panelWidth, curPanelW, a.stageColumnSigSlot(stage != nil)}
 		if columnSig != a.ChatSplit.ColumnSig {
 			a.ChatSplit.ColumnSig = columnSig
 			c.AnimationFrame()
@@ -148,14 +159,16 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 		mainFrame.Children(func() {
-			if a.AgentRuntime.SidebarNav.IsExtensions() && a.Bus.BuildExtensionsHubPage != nil {
+			if inExtensions && a.Bus.BuildExtensionsHubPage != nil {
 				a.Bus.BuildExtensionsHubPage(c, p)
 				return
 			}
 			sidebarrail.BuildSidebar(&a.App, c, p, innerSidebarW, inlineOpen)
 			if !panelFull {
 				a.ChatSplit.StageW = stageW
-				chatContent()
+				if stage == nil || !stage.BuildStageBody(c, p, stageW, stageH, a.makeStagePaneRenderer(c, p)) {
+					chatContent()
+				}
 				a.ChatSplit.StageW = 0
 			}
 			panelframe.BuildPanel(&a.App, c, p, innerPanelW, panelProgress, hasHeaderBar, panelFull, narrowDrawer, panelTogglePad)
@@ -164,8 +177,26 @@ func (a *app) view(c *ui.Context) {
 	}
 
 	reduced := a.ReduceMotion(c)
-	inExtensions := a.AgentRuntime.SidebarNav.IsExtensions()
 	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}}
+	buildEdgeResizers := func(topInset, openProgress, panelProgress float32) (panelW float32, resizeEdgeActive, panelEdgeActive bool) {
+		targetSidebarW := float32(0)
+		if inlineSidebarOpen {
+			targetSidebarW = sidebarW
+		}
+		var minPanelW, maxPanelW float32
+		panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
+		if inExtensions {
+			return panelW, false, false
+		}
+		sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, topInset)
+		targetSidebarW = 0
+		if inlineSidebarOpen {
+			targetSidebarW = sidebarW
+		}
+		panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
+		panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset)
+		return panelW, resizeEdgeActive, panelEdgeActive
+	}
 	if hasHeaderBar {
 		headerH := max(bar.Height, kit.NativeHeaderHeight)
 		headerStart := max(bar.Left, float32(12))
@@ -187,26 +218,12 @@ func (a *app) view(c *ui.Context) {
 				}
 			})
 			ui.Row(c.Key("shell-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
-				var resizeEdgeActive, panelEdgeActive bool
-				targetSidebarW := float32(0)
-				if inlineSidebarOpen {
-					targetSidebarW = sidebarW
-				}
-				panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-				if !inExtensions {
-					sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, 0)
-					targetSidebarW = 0
-					if inlineSidebarOpen {
-						targetSidebarW = sidebarW
-					}
-					panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-					panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, panelProgress, 0)
-				}
+				panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(0, openProgress, panelProgress)
 				sidebarrail.BuildRail(&a.App, c, p, 0)
 				ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().
 					Padding(0, kit.CardInset, kit.CardInset, 0).Children(func() {
 					chatPadRight := 14 + (1-panelProgress)*(panelTogglePad-14)
-					buildUnifiedFrame(sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, func() {
+					buildUnifiedFrame(headerH, sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, func() {
 						showTitle := a.hasActiveChatTitle()
 						ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Children(func() {
 							topRow := ui.Row(c.Key("chat-top-row")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(6).
@@ -247,21 +264,7 @@ func (a *app) view(c *ui.Context) {
 		panelProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "panel-open", panelTarget, slideAnim, reduced), a.PanelOpen)
 
 		root.Children(func() {
-			var resizeEdgeActive, panelEdgeActive bool
-			targetSidebarW := float32(0)
-			if inlineSidebarOpen {
-				targetSidebarW = sidebarW
-			}
-			panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-			if !inExtensions {
-				sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, topBarH)
-				targetSidebarW = 0
-				if inlineSidebarOpen {
-					targetSidebarW = sidebarW
-				}
-				panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-				panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, panelProgress, topBarH)
-			}
+			panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(topBarH, openProgress, panelProgress)
 			sidebarrail.BuildRail(&a.App, c, p, topBarH)
 
 			ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
@@ -274,7 +277,7 @@ func (a *app) view(c *ui.Context) {
 						ui.Box(c.Key("ext-top-drag")).Grow(1).FillHeight().DragWindow()
 						return
 					}
-					showTitle := a.hasActiveChatTitle()
+					showTitle := a.hasActiveChatTitle() && stage == nil
 					sidebarrail.BuildSidebarTopRow(&a.App, c, p, topBarH, sidebarW, openProgress, navStartX+sidebarrail.TopToolbarWidth, showTitle || panelFull)
 					if !panelFull {
 						ui.Row(c.Key("chat-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(6).
@@ -294,7 +297,7 @@ func (a *app) view(c *ui.Context) {
 				})
 				ui.Column(c.Key("frame-wrap")).Grow(1).MinHeight(0).FillWidth().
 					Padding(0, kit.CardInset, kit.CardInset, 0).Children(func() {
-					buildUnifiedFrame(sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, func() {
+					buildUnifiedFrame(topBarH, sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, func() {
 						chattranscript.BuildChatPane(&a.App, c, p)
 					})
 				})
@@ -311,4 +314,61 @@ func (a *app) view(c *ui.Context) {
 		drawerTop = max(bar.Height, kit.NativeHeaderHeight)
 	}
 	deskoverlays.BuildGlobalOverlays(&a.App, c, p, drawerTop)
+}
+
+func (a *app) stageColumnSigSlot(stageActive bool) float32 {
+	base := a.ChatMaxWidth()
+	if !stageActive && !a.Panes.IsSplit() {
+		return base
+	}
+	var mode float32
+	if stageActive {
+		mode += 10000
+	}
+	if a.Panes.IsSplit() {
+		mode += 20000
+	}
+	return base + mode + float32(math.Round(float64(a.Prefs.ResolvedChatSplitRatio())*1000))
+}
+
+func (a *app) resolveStagePane(req stateplugins.PaneRenderReq) *pane.ChatPane {
+	m := a.EnsurePanes()
+	id := req.PaneID
+	if id == "" || id == "left" {
+		id = pane.PrimaryID
+	} else if id == "right" {
+		id = pane.SecondaryID
+	}
+	cp := m.PaneByID(id)
+	if cp == nil {
+		cp = pane.NewChatPane(id, pane.ModeFull)
+		if id == pane.SecondaryID {
+			m.Secondary = cp
+		}
+	}
+	cp.Mode = pane.ModeFull
+	if req.IsChild {
+		cp.Mode = pane.ModeChild
+	}
+	cp.SessionID = req.SessionID
+	if req.Width > 0 {
+		cp.StageW = req.Width
+	}
+	return cp
+}
+
+func (a *app) makeStagePaneRenderer(c *ui.Context, p theme.Palette) func(stateplugins.PaneRenderReq) {
+	return func(req stateplugins.PaneRenderReq) {
+		cp := a.resolveStagePane(req)
+		if req.SessionID != "" && a.Views[req.SessionID] == nil && a.Store != nil {
+			a.showSession(req.SessionID)
+		}
+		prevRender, prevStageW := a.RenderPane, a.ChatSplit.StageW
+		a.RenderPane = cp
+		if req.Width > 0 {
+			a.ChatSplit.StageW = req.Width
+		}
+		chattranscript.BuildChatPaneFor(&a.App, c, p, cp)
+		a.RenderPane, a.ChatSplit.StageW = prevRender, prevStageW
+	}
 }

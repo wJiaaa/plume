@@ -25,7 +25,12 @@ func BuildModelSwitchConfirmDialog(a *state.App, c *ui.Context, p theme.Palette)
 }
 
 func BuildModelTrigger(a *state.App, c *ui.Context, p theme.Palette, compact bool) {
-	(&view{App: a}).buildModelTrigger(c, p, compact)
+	(&view{App: a}).buildModelTriggerFor(c, p, compact, a.ActivePane())
+}
+
+// BuildModelTriggerFor 为指定 ChatPane 渲染模型切换触发按钮并绑定对应窗格锚点句柄。
+func BuildModelTriggerFor(a *state.App, c *ui.Context, p theme.Palette, compact bool, cp *state.ChatPane) {
+	(&view{App: a}).buildModelTriggerFor(c, p, compact, cp)
 }
 
 func ChooseModel(a *state.App, index int) {

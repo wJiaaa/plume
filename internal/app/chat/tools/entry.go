@@ -14,11 +14,21 @@ type view struct {
 }
 
 func BuildApprovalBanner(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildApprovalBanner(c, p)
+	(&view{App: a}).buildApprovalBannerFor(c, p, a.ActivePane())
+}
+
+// BuildApprovalBannerFor 为指定 ChatPane 渲染会话隔离的审批/问答横幅与非可见会话提示条。
+func BuildApprovalBannerFor(a *state.App, c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+	(&view{App: a}).buildApprovalBannerFor(c, p, cp)
 }
 
 func BuildPlanApprovalCard(a *state.App, c *ui.Context, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	(&view{App: a}).buildPlanApprovalCard(c, pa, extraCount, p)
+	(&view{App: a}).buildPlanApprovalCardFor(c, a.ActivePane(), pa, extraCount, p)
+}
+
+// BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
+func BuildPlanApprovalCardFor(a *state.App, c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
+	(&view{App: a}).buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
 }
 
 func PendingPlanApprovalForSession(a *state.App, sessionID string) (*state.PendingApproval, int) {
@@ -34,11 +44,21 @@ func BuildPermissionMenu(a *state.App, c *ui.Context, p theme.Palette) {
 }
 
 func BuildPermissionTrigger(a *state.App, c *ui.Context, p theme.Palette, iconOnly bool) {
-	(&view{App: a}).buildPermissionTrigger(c, p, iconOnly)
+	(&view{App: a}).buildPermissionTriggerFor(c, p, iconOnly, a.ActivePane())
+}
+
+// BuildPermissionTriggerFor 为指定 ChatPane 渲染按会话工作区生效的权限模式切换触发器。
+func BuildPermissionTriggerFor(a *state.App, c *ui.Context, p theme.Palette, iconOnly bool, cp *state.ChatPane) {
+	(&view{App: a}).buildPermissionTriggerFor(c, p, iconOnly, cp)
 }
 
 func BuildToolGroup(a *state.App, c *ui.Context, sv *state.SessionView, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
-	(&view{App: a}).buildToolGroup(c, sv, groupKey, members, tailLive, p)
+	(&view{App: a}).buildToolGroupFor(c, sv, a.ActivePane(), groupKey, members, tailLive, p)
+}
+
+// BuildToolGroupFor 为指定 ChatPane 与会话视图渲染工具调用聚合分组。
+func BuildToolGroupFor(a *state.App, c *ui.Context, sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
+	(&view{App: a}).buildToolGroupFor(c, sv, cp, groupKey, members, tailLive, p)
 }
 
 func CancelApproval(a *state.App, id string) {

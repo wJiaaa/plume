@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -45,8 +46,8 @@ func effortThrustPulse(nowMs float64, col, row int, baseIntensity float32) (alph
 	}
 }
 
-// buildThinkingTrigger 画输入框右侧与模型选择器成对的推理强度按钮。
-func (a *view) buildThinkingTrigger(c *ui.Context, p theme.Palette, iconOnly bool) {
+// buildThinkingTriggerFor 为指定 ChatPane 画输入框右侧与模型选择器成对的推理强度按钮。
+func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly bool, cp *state.ChatPane) {
 	if len(a.Models) == 0 {
 		return
 	}
@@ -58,16 +59,21 @@ func (a *view) buildThinkingTrigger(c *ui.Context, p theme.Palette, iconOnly boo
 	tip := m.EffortTriggerTooltip(optLabel)
 	var btn ui.Element
 	if iconOnly {
-		btn = ui.ButtonBase(c.Key("thinking-btn")).Size(28, 28).Shrink(0).Radius(p.RBtn).Center().
-			Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).
-			Bind(&a.ThinkingBtnHandle)
+		btn = ui.ButtonBase(paneKey(cp, c, "thinking-btn")).Size(28, 28).Shrink(0).Radius(p.RBtn).Center().
+			Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
 	} else {
-		btn = ui.ButtonBase(c.Key("thinking-btn")).Height(28).Shrink(0).Padding(0, 6).Radius(p.RBtn).Gap(4).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).
-			Bind(&a.ThinkingBtnHandle)
+		btn = ui.ButtonBase(paneKey(cp, c, "thinking-btn")).Height(28).Shrink(0).Padding(0, 6).Radius(p.RBtn).Gap(4).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
 	}
+	if cp != nil {
+		btn.Bind(&cp.ThinkingBtnHandle)
+	}
+	if cp == nil || a.IsLegacyPrimaryPane(cp) {
+		btn.Bind(&a.ThinkingBtnHandle)
+	}
+	menuOpenHere := a.ThinkingMenuOpen && (a.AnchorPaneID == "" || cp == nil || a.AnchorPaneID == cp.ID)
 	bg := ui.Transparent
-	if a.ThinkingMenuOpen || btn.Hovered() {
+	if menuOpenHere || btn.Hovered() {
 		bg = p.CardHover
 	}
 	p.Hover(btn.Background(bg))
@@ -80,19 +86,22 @@ func (a *view) buildThinkingTrigger(c *ui.Context, p theme.Palette, iconOnly boo
 		roll := anim.VerticalRollTransition()
 		btn.Children(func() {
 			ui.Icon(c, icons.Brain).Size(16, 16).TextColor(p.Ink).Shrink(0)
-			p.Motion(ui.Box(c.Key("effort-trigger-label-"+string(opt.Value))), roll).Children(func() {
+			p.Motion(ui.Box(paneKey(cp, c, "effort-trigger-label-"+string(opt.Value))), roll).Children(func() {
 				ui.Text(c, optLabel).FontSize(14).FontWeight(400).TextColor(p.Ink).SingleLine()
 			})
 			ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
 		})
 	}
 	btn.OnClick(func() {
-		open := !a.ThinkingMenuOpen
+		open := !menuOpenHere
 		a.CloseTransientPopovers()
 		if open {
 			a.ThinkingMenuOpen = true
 			a.ThinkingHelpOpen = false
+			a.SetAnchorPane(cp)
 			a.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(modelmenu.ActiveThinkingEffort(a.App), options))
+		} else {
+			a.ClearAnchorPane()
 		}
 	})
 }
@@ -137,10 +146,11 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 		}
 	}
 
+	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ThinkingBtnHandle }, a.ThinkingBtnHandle)
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "thinking-menu",
-		AnchorHandle: a.ThinkingBtnHandle,
-		ColumnHandle: a.ChatPaneHandle,
+		AnchorHandle: anchorBtn,
+		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignCenter,
 		Width:        kit.PopoverWidthDefault,
@@ -150,6 +160,7 @@ func (a *view) buildThinkingMenu(c *ui.Context, p theme.Palette) {
 		OnClose: func() {
 			a.ThinkingMenuOpen = false
 			a.ThinkingHelpOpen = false
+			a.ClearAnchorPane()
 		},
 		Body: func(_ ui.Element) {
 			ui.Column(c).FillWidth().Padding(10, 12).Children(func() {

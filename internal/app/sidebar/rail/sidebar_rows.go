@@ -4,6 +4,7 @@ package rail
 import (
 	"math"
 	"plume/internal/app/state"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -95,7 +96,7 @@ type sessionRowOpts struct {
 // 行尾时间淡出、标题右缘自动清空让位并在读不全时延迟 300ms 滚两遍；支持右键打开会话菜单与项目内拖拽排序。
 func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summary, now time.Time, p theme.Palette, opts sessionRowOpts) {
 	m := locales.In(c.Locale())
-	selected := a.Bus.IsSessionHighlightedInSidebar(summary.ID)
+	selected := a.isSessionHighlighted(summary.ID)
 	title := summary.Title
 	if title == "" {
 		title = m.TrayNewSessionFallback()
@@ -235,6 +236,11 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 				if hasChildren && collapsed && !reveal {
 					sidebarsess.BuildThreadFoldedBadge(a.App, c, opts.children, p, reduced)
 				}
+				if !reveal && a.AgentRuntime.Plugins != nil {
+					if badges := a.AgentRuntime.Plugins.SidebarBadges(sidebarsess.SidebarSessionReq(a.App, summary, false), p, m); len(badges) > 0 {
+						sidebarsess.BuildSidebarBadges(c, rowKey, badges, p)
+					}
+				}
 				if !reveal && summary.UpdatedAt > 0 {
 					at := time.UnixMilli(summary.UpdatedAt)
 					ui.Text(c, kit.SessionAgeFor(m, at, now)).FontSize(12).TextColor(p.InkMuted).SingleLine().Shrink(0).Tooltip(sidebarsess.SessionExactTime(at))
@@ -244,7 +250,12 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 		sessionID := summary.ID
 		if !dragSuppressed && mainBtn.Clicked() {
 			a.DismissSidebarHoverCard()
-			a.Bus.OpenSession(sessionID)
+			mods := mainBtn.ClickModifiers()
+			if a.AgentRuntime.Plugins == nil || !a.AgentRuntime.Plugins.InterceptSidebarClick(c, sessionID, mods) {
+				if a.Bus.OpenSession != nil {
+					a.Bus.OpenSession(sessionID)
+				}
+			}
 		}
 
 		if showFold {
@@ -311,9 +322,10 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 // 在跑是 12px 呼吸点；跑完没看是 7px 绿点；出错没看是 7px 红点；手动未读是 7px 强调色点；空闲是 7px lineFloat 空心圈。
 func (a *view) sessionStatusMark(c *ui.Context, summary session.Summary, p theme.Palette) {
 	m := locales.In(c.Locale())
-	waitingApproval := a.Bus.HasPendingApprovalForSession(summary.ID)
+	waitingApproval := a.Bus.HasPendingApprovalForSession != nil && a.Bus.HasPendingApprovalForSession(summary.ID)
 	running := a.IsRunning(summary.ID)
 	act := a.SessionActivity(summary.ID)
+	visible := a.isSessionHighlighted(summary.ID)
 	slot := ui.Box(c).Size(14, 14).Shrink(0).Center()
 	switch {
 	case waitingApproval:
@@ -327,13 +339,26 @@ func (a *view) sessionStatusMark(c *ui.Context, summary session.Summary, p theme
 			}
 			anim.DrawPlumeBreathe(c, 12, p.Accent, p.Violet, reduced)
 		})
-	case act == state.ActivityDone:
+	case !visible && act == state.ActivityDone:
 		slot.Tooltip(m.SidebarStatusDoneUnread()).Children(func() { kit.StatusDot(c, 7, p.Ok, false) })
-	case act == state.ActivityFailed:
+	case !visible && act == state.ActivityFailed:
 		slot.Tooltip(m.SidebarStatusFailedUnread()).Children(func() { kit.StatusDot(c, 7, p.Danger, false) })
 	case summary.Unread:
 		slot.Tooltip(m.SidebarStatusUnread()).Children(func() { kit.StatusDot(c, 7, p.Accent, false) })
 	default:
 		slot.Children(func() { kit.StatusDot(c, 7, p.LineFloat, true) })
 	}
+}
+
+func (a *view) isSessionHighlighted(sid string) bool {
+	if sid == "" {
+		return false
+	}
+	if a.Bus.IsSessionHighlightedInSidebar != nil && a.Bus.IsSessionHighlightedInSidebar(sid) {
+		return true
+	}
+	if a.Bus.IsSessionHighlightedInSidebar == nil && a.CurrentID == sid {
+		return true
+	}
+	return a.AgentRuntime.Plugins != nil && slices.Contains(a.AgentRuntime.Plugins.VisibleStageSessionIDs(), sid)
 }

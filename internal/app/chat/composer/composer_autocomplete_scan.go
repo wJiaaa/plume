@@ -14,52 +14,70 @@ import (
 )
 
 func (a *view) ensureWorkspaceFilesLoaded() {
-	scope := a.Bus.CurrentScope()
-	roots := make([]string, 0, 1+len(scope.ExtraRoots))
-	if scope.CWD != "" {
-		roots = append(roots, scope.CWD)
-	}
-	for _, extra := range scope.ExtraRoots {
-		if extra != "" && !slices.Contains(roots, extra) {
-			roots = append(roots, extra)
+	a.ensureWorkspaceFilesLoadedFor(a.composerBinding(a.ActivePane()))
+}
+
+func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
+	ac := pc.ac
+	var roots []string
+	if pc.isLegacy && a.Bus.CurrentScope != nil {
+		scope := a.Bus.CurrentScope()
+		if scope.CWD != "" {
+			roots = append(roots, scope.CWD)
+		}
+		for _, extra := range scope.ExtraRoots {
+			if extra != "" && !slices.Contains(roots, extra) {
+				roots = append(roots, extra)
+			}
+		}
+	} else {
+		if pc.cwd != "" {
+			roots = append(roots, pc.cwd)
+		}
+		if proj := a.ProjectForSession(pc.sid); proj != nil {
+			for _, extra := range proj.ExtraFolders() {
+				if extra != "" && !slices.Contains(roots, extra) {
+					roots = append(roots, extra)
+				}
+			}
 		}
 	}
 	key := strings.Join(roots, "\x00")
 	if key == "" {
-		if a.Ac.FileCacheKey != "" || a.Ac.FileCacheLoading || len(a.Ac.Files) > 0 {
-			a.Ac.FileCacheKey = ""
-			a.Ac.FileCacheLoading = false
-			a.Ac.FileCacheGen++
-			a.Ac.Files = nil
-			a.Ac.CachedItemsValid = false
+		if ac.FileCacheKey != "" || ac.FileCacheLoading || len(ac.Files) > 0 {
+			ac.FileCacheKey = ""
+			ac.FileCacheLoading = false
+			ac.FileCacheGen++
+			ac.Files = nil
+			ac.CachedItemsValid = false
 		}
 		return
 	}
-	if a.Ac.FileCacheKey == key && time.Since(a.Ac.FileCacheAt) < acCacheTTL {
+	if ac.FileCacheKey == key && time.Since(ac.FileCacheAt) < acCacheTTL {
 		return
 	}
-	if a.Ac.FileCacheLoading && a.Ac.FileCacheKey == key {
+	if ac.FileCacheLoading && ac.FileCacheKey == key {
 		return
 	}
 	update := a.Update
 	if update == nil {
 		return
 	}
-	a.Ac.FileCacheKey = key
-	a.Ac.FileCacheLoading = true
-	a.Ac.FileCacheGen++
-	gen := a.Ac.FileCacheGen
+	ac.FileCacheKey = key
+	ac.FileCacheLoading = true
+	ac.FileCacheGen++
+	gen := ac.FileCacheGen
 	go func() {
 		entries := scanWorkspaceEntries(roots, acMaxFiles)
 		update(func() {
-			if a.Ac.FileCacheGen != gen {
+			if ac.FileCacheGen != gen {
 				return
 			}
-			a.Ac.FileCacheLoading = false
-			a.Ac.FileCacheAt = time.Now()
-			a.Ac.Files = entries
-			a.Ac.FileCacheGen++
-			a.Ac.CachedItemsValid = false
+			ac.FileCacheLoading = false
+			ac.FileCacheAt = time.Now()
+			ac.Files = entries
+			ac.FileCacheGen++
+			ac.CachedItemsValid = false
 		})
 	}()
 }
@@ -120,14 +138,23 @@ func (a *view) ensureLocalExtensionsLoaded() {
 	a.refreshLocalExtensions(false)
 }
 
+func (a *view) ensureLocalExtensionsLoadedFor(pc paneComposer) {
+	a.refreshLocalExtensionsFor(pc, false)
+}
+
 func (a *view) refreshLocalExtensions(force bool) {
-	cwd := a.CurrentSessionCWD()
+	a.refreshLocalExtensionsFor(a.composerBinding(a.ActivePane()), force)
+}
+
+func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
+	ac := pc.ac
+	cwd := pc.cwd
 	key := cwd + "\x00" + a.DataDir
 	if !force {
-		if a.Ac.ExtCacheKey == key && time.Since(a.Ac.ExtCacheAt) < acCacheTTL {
+		if ac.ExtCacheKey == key && time.Since(ac.ExtCacheAt) < acCacheTTL {
 			return
 		}
-		if a.Ac.ExtCacheLoading && a.Ac.ExtCacheKey == key {
+		if ac.ExtCacheLoading && ac.ExtCacheKey == key {
 			return
 		}
 	}
@@ -135,25 +162,26 @@ func (a *view) refreshLocalExtensions(force bool) {
 	if update == nil {
 		return
 	}
-	a.Ac.ExtCacheKey = key
-	a.Ac.ExtCacheLoading = true
-	a.Ac.ExtCacheGen++
-	gen := a.Ac.ExtCacheGen
+	ac.ExtCacheKey = key
+	ac.ExtCacheLoading = true
+	ac.ExtCacheGen++
+	gen := ac.ExtCacheGen
 	dataDir := a.DataDir
+	sid := pc.sid
 	skillMgr := a.skillManager()
 	go func() {
 		cmds := discoverLocalCommands(cwd, dataDir)
 		skills := discoverManagedSkills(skillMgr, cwd, dataDir)
 		update(func() {
-			if a.Ac.ExtCacheGen != gen || a.CurrentSessionCWD()+"\x00"+a.DataDir != key {
+			if ac.ExtCacheGen != gen || a.SessionCWD(sid)+"\x00"+a.DataDir != key {
 				return
 			}
-			a.Ac.ExtCacheLoading = false
-			a.Ac.ExtCacheAt = time.Now()
-			a.Ac.Commands = cmds
-			a.Ac.Skills = skills
-			a.Ac.ExtCacheGen++
-			a.Ac.CachedItemsValid = false
+			ac.ExtCacheLoading = false
+			ac.ExtCacheAt = time.Now()
+			ac.Commands = cmds
+			ac.Skills = skills
+			ac.ExtCacheGen++
+			ac.CachedItemsValid = false
 		})
 	}()
 }

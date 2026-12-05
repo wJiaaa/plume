@@ -38,7 +38,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	houses := cache.Houses
 	starred := a.Prefs.StarredModels
 	if a.Bus.EffectiveProjectConfigFor != nil {
-		if cwd := a.CurrentSessionCWD(); cwd != "" {
+		if cwd := a.SessionCWD(state.AnchorSessionID(a.App)); cwd != "" {
 			if eff := a.Bus.EffectiveProjectConfigFor(cwd).Effective; eff.HasFavoriteModels {
 				starred = eff.FavoriteModels
 			}
@@ -115,10 +115,11 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	}
 	rowRadius := kit.PopoverRowRadius(p)
 
+	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ModelBtnHandle }, a.ModelBtnHandle)
 	spec := kit.PopoverSpec{
 		Key:          "model-pop-card",
-		AnchorHandle: a.ModelBtnHandle,
-		ColumnHandle: a.ChatPaneHandle,
+		AnchorHandle: anchorBtn,
+		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignEnd,
 		Width:        menuW,

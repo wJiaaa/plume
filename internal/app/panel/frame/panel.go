@@ -240,8 +240,16 @@ func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth
 	if available <= 0 {
 		return 0, 0, 0
 	}
-	if available >= kit.ContentMinWidth+kit.PanelMinWidth {
-		maxWidth = available - kit.ContentMinWidth
+	contentMin := kit.ContentMinWidth
+	if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.ActiveStageLayout() != nil {
+		// 双分屏激活时为中央两屏各预留 ContentMinWidth（含分割线与卡片描边余量），防止右侧面板挤破双屏。
+		splitMin := kit.ContentMinWidth*2 + 2
+		if available >= splitMin+kit.PanelMinWidth {
+			contentMin = splitMin
+		}
+	}
+	if available >= contentMin+kit.PanelMinWidth {
+		maxWidth = available - contentMin
 		minWidth = kit.PanelMinWidth
 		return min(max(preferred, minWidth), maxWidth), minWidth, maxWidth
 	}

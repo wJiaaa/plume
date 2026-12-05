@@ -140,7 +140,7 @@ func (a *view) closePanel(c *ui.Context) {
 	a.Bus.SyncCurrentSessionPanelPersistence()
 	if c != nil {
 		if wasFocused && !a.SettingsOpen && !a.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
-			a.InputHandle.Focus(c)
+			a.focusActivePaneComposer(c)
 		}
 		c.Invalidate()
 	}
@@ -319,7 +319,7 @@ func (a *view) forceClosePanelTab(c *ui.Context, id int) {
 		a.Bus.SyncCurrentSessionPanelPersistence()
 		if c != nil {
 			if wasFocused && !a.SettingsOpen && !a.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
-				a.InputHandle.Focus(c)
+				a.focusActivePaneComposer(c)
 			}
 			c.Invalidate()
 		}
@@ -337,6 +337,18 @@ func (a *view) forceClosePanelTab(c *ui.Context, id int) {
 	if c != nil {
 		c.Invalidate()
 	}
+}
+
+// focusActivePaneComposer 将焦点归还当前激活窗格的输入框（单屏兼容主窗格或无窗格时回落 a.InputHandle）。
+func (a *view) focusActivePaneComposer(c *ui.Context) {
+	if c == nil {
+		return
+	}
+	if cp := a.ActivePane(); cp != nil && !a.IsLegacyPrimaryPane(cp) {
+		cp.Composer.InputHandle.Focus(c)
+		return
+	}
+	a.InputHandle.Focus(c)
 }
 
 func (a *view) cleanupPanelTab(tab *state.PanelTab) {

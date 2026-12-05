@@ -9,13 +9,13 @@ import (
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/chat/composer"
+	chatrun "plume/internal/app/chat/running"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
-
-	chatrun "plume/internal/app/chat/running"
-	"plume/internal/app/state"
 )
 
 const (
@@ -93,24 +93,42 @@ func updateSessionFollowAnimation(v *state.SessionView, now time.Time) *ui.Anima
 // 和输入框（含无套娃排队条、多引文签、56px 图片/32px 文件附件条、拖放蒙版、上下文圆环、思考档位）。
 // 欢迎页在 welcome.go，工具组与审批/权限在 chat_tools.go。
 
-// buildChatPane 画右边的对话卡片：没有消息时是欢迎页，有了是消息流加底部输入框，整区支持文件拖放蒙版。
-func (a *view) buildChatPane(c *ui.Context, p theme.Palette) {
-	m := locales.In(c.Locale())
-	view := a.CurrentView()
-	pane := ui.Column(c.Key("chat-pane")).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Bind(&a.ChatPaneHandle)
-	if files := pane.DroppedFiles(); len(files) > 0 {
-		a.Bus.AttachFilePaths(files)
+// buildChatPaneFor 为目标 ChatPane 渲染对话卡片：单/双屏空态进欢迎页，子会话模式跳过欢迎大卡直接进对话与输入框。
+func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPane) {
+	if cp == nil {
+		cp = a.ActivePane()
 	}
-	dragOver := pane.FileDragOver()
+	if cp == nil {
+		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	}
+	m := locales.In(c.Locale())
+	isLegacy := a.IsLegacyPrimaryPane(cp)
+	isChild := cp.Mode == pane.ModeChild
+	sv := a.ViewForPane(cp)
 
-	pane.Children(func() {
-		if a.ErrorText != "" {
+	paneEl := ui.Column(paneKey(cp, c, "chat-pane")).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Bind(&cp.PaneHandle)
+	if isLegacy {
+		paneEl.Bind(&a.ChatPaneHandle)
+	}
+	cp.PaneRect = paneEl.Bounds()
+	if files := paneEl.DroppedFiles(); len(files) > 0 {
+		if !isChild && a.Panes.PaneByID(cp.ID) != nil {
+			a.Panes.SetActive(cp.ID)
+		}
+		if a.Bus.AttachFilePaths != nil {
+			a.Bus.AttachFilePaths(files)
+		}
+	}
+	dragOver := paneEl.FileDragOver()
+
+	paneEl.Children(func() {
+		if a.ErrorText != "" && !isChild {
 			p.Motion(
-				ui.Row(c.Key("error-banner")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(p.Danger.Alpha(0.10)),
+				ui.Row(paneKey(cp, c, "error-banner")).FillWidth().Padding(8, 16).Gap(8).AlignItems(ui.Center).Background(p.Danger.Alpha(0.10)),
 				motion.Collapse(),
 			).Children(func() {
 				ui.Text(c, a.ErrorText).FontSize(12.5).TextColor(p.Danger).Selectable().Grow(1).MinWidth(0)
-				dismiss := ui.ButtonBase(c.Key("error-dismiss")).Size(22, 22).Radius(p.RSM).Center().Cursor(ui.CursorPointer).Label(m.CommonDismissToast())
+				dismiss := ui.ButtonBase(paneKey(cp, c, "error-dismiss")).Size(22, 22).Radius(p.RSM).Center().Cursor(ui.CursorPointer).Label(m.CommonDismissToast())
 				dismiss.Children(func() {
 					ui.Icon(c, icons.Close).Size(12, 12).TextColor(p.Danger)
 				})
@@ -118,15 +136,22 @@ func (a *view) buildChatPane(c *ui.Context, p theme.Palette) {
 			})
 		}
 		switch {
-		case view != nil && view.Loading:
+		case sv != nil && sv.Loading:
 			// 冷会话加载记录期间保留消息区占位与底部输入框，避免从欢迎页切入时整页空白闪一下。
-			ui.Box(c.Key("transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
-			composer.BuildComposer(a.App, c, p, false)
-		case view == nil || len(view.Messages) == 0:
-			chatrun.BuildWelcome(a.App, c, p)
+			ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
+			composer.BuildComposerFor(a.App, c, p, cp)
+		case sv == nil || len(sv.Messages) == 0:
+			if isChild {
+				ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
+				composer.BuildComposerFor(a.App, c, p, cp)
+			} else {
+				chatrun.BuildWelcomeFor(a.App, c, p, cp, func() {
+					composer.BuildComposerCenteredFor(a.App, c, p, true, cp)
+				})
+			}
 		default:
-			a.buildTranscript(c, view, p)
-			composer.BuildComposer(a.App, c, p, false)
+			a.buildTranscriptFor(c, sv, cp, p)
+			composer.BuildComposerFor(a.App, c, p, cp)
 		}
 
 		// 拖放文件悬停在整个对话区上时的柔和蒙版（对齐旧 Plume .plume-drop-overlay）。
@@ -134,7 +159,7 @@ func (a *view) buildChatPane(c *ui.Context, p theme.Palette) {
 			overlayBg := ui.RGBA(0, 0, 0, 0.36).Mix(p.Accent.Alpha(0.28), 0.22)
 			pillBg := p.Accent.Mix(ui.RGB(0, 0, 0), 0.28)
 			p.Motion(
-				ui.Box(c.Key("chat-drop-overlay")).Absolute().Fill().ZIndex(50).Center().
+				ui.Box(paneKey(cp, c, "chat-drop-overlay")).Absolute().Fill().ZIndex(50).Center().
 					Background(overlayBg).IgnoreInput(true),
 				motion.BackdropFade(),
 			).Children(func() {

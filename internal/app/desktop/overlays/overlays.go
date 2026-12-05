@@ -2,6 +2,7 @@
 package overlays
 
 import (
+	"fmt"
 	"plume/internal/app/state"
 	"sort"
 	"strings"
@@ -77,6 +78,40 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			ID: "act-archive", Group: m.CmdKGroupAction(), Title: m.CmdKArchiveCurrent(), Subtitle: cur.Title, Icon: icons.Archive,
 			Run: func(_ *ui.Context) { a.Bus.SetSessionArchived(cur.ID, true) },
 		}, "archive")
+	}
+	if a.AgentRuntime.Plugins != nil {
+		for idx, pe := range a.AgentRuntime.Plugins.CmdKEntries(a.ActiveSessionID(), m) {
+			if pe.Title == "" {
+				continue
+			}
+			id := pe.ID
+			if id == "" {
+				id = fmt.Sprintf("plugin-%d", idx)
+			} else {
+				id = "plugin-" + id
+			}
+			group := pe.Group
+			if group == "" {
+				group = m.CmdKGroupAction()
+			}
+			icon := pe.Icon
+			if icon == nil {
+				icon = icons.Box
+			}
+			run := pe.Run
+			add(CmdKEntry{
+				ID:       id,
+				Group:    group,
+				Title:    pe.Title,
+				Subtitle: pe.Subtitle,
+				Icon:     icon,
+				Run: func(c *ui.Context) {
+					if run != nil {
+						run(c)
+					}
+				},
+			}, pe.Keywords...)
+		}
 	}
 	panelLabel := m.CmdKOpenTerminal()
 	if cur := a.ActivePanelTab(); a.PanelOpen && cur != nil && cur.Kind == state.PanelTerminal {

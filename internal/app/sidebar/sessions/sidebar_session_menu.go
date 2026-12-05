@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -158,6 +159,17 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 	var openInRowHovered bool
 	rowRadius := kit.PopoverRowRadius(p)
 	isRunning := a.IsRunning(summary.ID)
+	var mainPluginItems, openInPluginItems []stateplugins.SidebarMenuItem
+	if a.AgentRuntime.Plugins != nil {
+		req := SidebarSessionReq(a.App, summary, menu.BelowAnchor)
+		for _, item := range a.AgentRuntime.Plugins.SidebarMenuItems(req, m) {
+			if item.Placement == stateplugins.SidebarMenuOpenIn {
+				openInPluginItems = append(openInPluginItems, item)
+			} else {
+				mainPluginItems = append(mainPluginItems, item)
+			}
+		}
+	}
 	spec.Body = func(_ ui.Element) {
 		if menu.Mode == "projects" {
 			a.buildSessionMenuProjectsPage(c, menu, summary, p)
@@ -182,7 +194,11 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 		}
 		a.sessionMenuItem(c, "smenu-archive", archiveIcon, archiveLabel, false, rowRadius, p, func() {
 			a.CloseSessionMenu()
-			a.setSessionArchived(summary.ID, !summary.Archived)
+			if a.Bus.SetSessionArchived != nil {
+				a.Bus.SetSessionArchived(summary.ID, !summary.Archived)
+			} else {
+				a.setSessionArchived(summary.ID, !summary.Archived)
+			}
 		})
 		if !summary.Archived {
 			readIcon, readLabel := icons.Mail, m.SessionMenuMarkUnread()
@@ -234,6 +250,10 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 			}
 		}
 		menu.OpenInRowWasHovered = openInRowHovered
+		if len(mainPluginItems) > 0 {
+			kit.PopoverMenuSeparator(c, p)
+			a.renderSidebarPluginMenuItems(c, p, "smenu-main-plugin", mainPluginItems)
+		}
 
 		kit.PopoverMenuSeparator(c, p)
 		if cwd := a.SessionCWD(summary.ID); cwd != "" {
@@ -275,7 +295,7 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 	}
 	kit.Popover(c, p, spec)
 
-	a.buildSessionOpenInSubmenu(c, menu, summary, openInRowHovered, parentCardHovered, p)
+	a.buildSessionOpenInSubmenu(c, menu, summary, openInPluginItems, openInRowHovered, parentCardHovered, p)
 }
 
 func (a *view) sessionMenuItem(c *ui.Context, key string, icon *ui.SVG, label string, danger bool, _ float32, p theme.Palette, onClick func()) {

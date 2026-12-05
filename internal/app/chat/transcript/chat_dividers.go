@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -13,7 +14,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildCompactionRow(c *ui.Context, run *session.CompactionRun, p theme.Palette) {
+func (a *view) buildCompactionRowFor(c *ui.Context, cp *pane.ChatPane, run *session.CompactionRun, p theme.Palette) {
 	if run == nil {
 		return
 	}
@@ -38,7 +39,7 @@ func (a *view) buildCompactionRow(c *ui.Context, run *session.CompactionRun, p t
 	}
 	detail := strings.TrimSpace(run.Note)
 	display.DividerRow(c, p, display.DividerRowSpec{
-		Key:    "cmp-div-" + run.ID,
+		Key:    paneScopedKey(cp, "cmp-div-"+run.ID),
 		Icon:   icons.Minimize2,
 		Text:   text,
 		Detail: detail,
@@ -46,10 +47,10 @@ func (a *view) buildCompactionRow(c *ui.Context, run *session.CompactionRun, p t
 	})
 }
 
-func (a *view) buildModelSwitchRow(c *ui.Context, key, fromModel, toModel string, p theme.Palette) {
+func (a *view) buildModelSwitchRowFor(c *ui.Context, cp *pane.ChatPane, key, fromModel, toModel string, p theme.Palette) {
 	m := locales.In(c.Locale())
 	display.DividerRow(c, p, display.DividerRowSpec{
-		Key:   "msw-div-" + key,
+		Key:   paneScopedKey(cp, "msw-div-"+key),
 		Icon:  icons.RefreshCw,
 		Text:  m.ModelSwitchDivider(fromModel, toModel),
 		Color: p.InkFaint,

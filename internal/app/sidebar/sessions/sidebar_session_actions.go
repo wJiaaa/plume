@@ -169,7 +169,7 @@ func (a *view) setSessionArchived(id string, archived bool) {
 		if a.RevertConfirm != nil && a.RevertConfirm.SessionID == id {
 			a.RevertConfirm = nil
 		}
-		a.Bus.OnSessionArchivedOrDeleted(id, false, wasArchived)
+		a.notifySessionArchivedOrDeleted(id, false, wasArchived)
 		if !wasArchived && projID != "" && a.Prefs.CollapseProjectOnArchive {
 			hasRemaining := false
 			for _, s := range a.Sessions {
@@ -188,6 +188,7 @@ func (a *view) setSessionArchived(id string, archived bool) {
 		// 刚从未归档变成归档且正停在它上面：切回新对话（对齐旧 Plume sessions.ts）。
 		if !wasArchived && a.CurrentID == id {
 			a.CurrentID = ""
+			a.clearActivePaneIfMatch(id)
 			a.WelcomeShown++
 			if a.HistoryIdx >= 0 && a.HistoryIdx < len(a.History) && a.History[a.HistoryIdx] == id {
 				a.History[a.HistoryIdx] = ""
@@ -197,6 +198,8 @@ func (a *view) setSessionArchived(id string, archived bool) {
 			a.Bus.OnWorkspaceChanged()
 			a.Bus.SyncSessionModelAndEffortOnSwitch()
 		}
+	} else if wasArchived {
+		a.notifySessionUnarchivedIfUnwired(id)
 	}
 	if a.RefreshTray != nil {
 		a.RefreshTray()
@@ -289,10 +292,11 @@ func (a *view) deleteSession(id string) {
 		}
 	}
 	a.Sessions = filtered
-	a.Bus.OnSessionArchivedOrDeleted(id, true, false)
+	a.notifySessionArchivedOrDeleted(id, true, false)
 	a.pruneHistorySession(id)
 	if a.CurrentID == id {
 		a.CurrentID = ""
+		a.clearActivePaneIfMatch(id)
 		a.WelcomeShown++
 		a.EnvCard.ResetForSession("", "")
 		if len(a.History) == 0 || a.History[a.HistoryIdx] != "" {

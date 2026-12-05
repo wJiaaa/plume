@@ -15,37 +15,39 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) handleAutocompleteKey(key ui.Key, mods ui.Modifiers) bool {
-	if !a.Ac.Open {
+func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Modifiers) bool {
+	ac := pc.ac
+	if !ac.Open {
 		return false
 	}
 	switch key {
 	case ui.KeyEscape:
 		if mods == 0 {
-			a.Ac.Dismissed = a.Ac.Trigger
-			a.Ac.Open = false
-			a.Ac.SlashWasActive = false
+			ac.Dismissed = ac.Trigger
+			ac.Open = false
+			ac.SlashWasActive = false
+			a.ClearAnchorPane()
 			return true
 		}
 	case ui.KeyUp:
-		if mods == 0 && len(a.Ac.Items) > 0 {
-			a.Ac.Active--
-			if a.Ac.Active < 0 {
-				a.Ac.Active = len(a.Ac.Items) - 1
+		if mods == 0 && len(ac.Items) > 0 {
+			ac.Active--
+			if ac.Active < 0 {
+				ac.Active = len(ac.Items) - 1
 			}
-			a.scrollAutocompleteActiveIntoView()
+			scrollAutocompleteActiveIntoViewFor(ac)
 			return true
 		}
 	case ui.KeyDown:
-		if mods == 0 && len(a.Ac.Items) > 0 {
-			a.Ac.Active = (a.Ac.Active + 1) % len(a.Ac.Items)
-			a.scrollAutocompleteActiveIntoView()
+		if mods == 0 && len(ac.Items) > 0 {
+			ac.Active = (ac.Active + 1) % len(ac.Items)
+			scrollAutocompleteActiveIntoViewFor(ac)
 			return true
 		}
 	case ui.KeyTab, ui.KeyEnter:
-		if mods == 0 && len(a.Ac.Items) > 0 && a.Ac.Active >= 0 && a.Ac.Active < len(a.Ac.Items) {
-			item := a.Ac.Items[a.Ac.Active]
-			a.applyAutocompleteFromRichKey(key, item)
+		if mods == 0 && len(ac.Items) > 0 && ac.Active >= 0 && ac.Active < len(ac.Items) {
+			item := ac.Items[ac.Active]
+			a.applyAutocompleteFromRichKeyFor(pc, key, item)
 			return true
 		}
 	}
@@ -53,7 +55,7 @@ func (a *view) handleAutocompleteKey(key ui.Key, mods ui.Modifiers) bool {
 }
 
 func (a *view) handleAutocompleteTextKey(key ui.TextKey) bool {
-	return a.handleAutocompleteKey(key.Key, key.Mods)
+	return a.handleAutocompleteKeyFor(a.composerBinding(a.ActivePane()), key.Key, key.Mods)
 }
 
 func completionInsertText(item state.AcItem) string {
@@ -82,94 +84,111 @@ func itemCommandName(item state.AcItem) string {
 	return ""
 }
 
-func (a *view) applyAutocompleteInsertRich(trig state.ComposerTrigger, item state.AcItem) {
-	a.ComposerField.SyncExternal(&a.Input)
-	plain := a.ComposerField.PlainText()
+func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.ComposerTrigger, item state.AcItem) {
+	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
+	plain := pc.draft.ComposerField.PlainText()
 	n := utf8.RuneCountInString(plain)
 	start := min(max(trig.StartRune, 0), n)
 	end := min(max(trig.EndRune, start), n)
 	rep := completionInsertReplacement(plain, end, completionInsertText(item))
 	cur := start + utf8.RuneCountInString(rep)
-	a.ComposerField.ReplacePlainRange(start, end, rep, cur, &a.Input)
-	if a.CurrentID != "" {
-		a.Bus.PushDraftToSessionWindow(a.CurrentID, a.Input)
+	pc.draft.ComposerField.ReplacePlainRange(start, end, rep, cur, &pc.draft.Input)
+	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
+		a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
 	}
-	nextPlain := a.ComposerField.PlainText()
+	nextPlain := pc.draft.ComposerField.PlainText()
 	if nextTrig := ParseComposerTrigger(nextPlain, cur); nextTrig.Kind != state.TriggerNone {
-		a.Ac.Dismissed = nextTrig
+		pc.ac.Dismissed = nextTrig
 	}
 }
 
-func (a *view) clearTriggerForPickFile(trig state.ComposerTrigger) {
-	a.ComposerField.SyncExternal(&a.Input)
-	n := utf8.RuneCountInString(a.ComposerField.PlainText())
+func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTrigger) {
+	pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
+	n := utf8.RuneCountInString(pc.draft.ComposerField.PlainText())
 	start := min(max(trig.StartRune, 0), n)
 	end := min(max(trig.EndRune, start), n)
-	a.ComposerField.ReplacePlainRange(start, end, "", start, &a.Input)
-	if a.CurrentID != "" {
-		a.Bus.PushDraftToSessionWindow(a.CurrentID, a.Input)
+	pc.draft.ComposerField.ReplacePlainRange(start, end, "", start, &pc.draft.Input)
+	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
+		a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
 	}
 }
 
-func (a *view) applyAutocompleteFromRichKey(key ui.Key, item state.AcItem) {
-	trig := a.Ac.Trigger
-	a.Ac.Open = false
-	a.Ac.Items = nil
-	a.Ac.SlashWasActive = false
+func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item state.AcItem) {
+	ac := pc.ac
+	trig := ac.Trigger
+	ac.Open = false
+	ac.Items = nil
+	ac.SlashWasActive = false
+	a.ClearAnchorPane()
 
 	// Tab 始终仅补全填词（除本机文件选择动作外），不直接触发发送或内置命令动作。
 	if key == ui.KeyTab {
 		if item.Kind == state.AcKindPickFile {
-			a.clearTriggerForPickFile(trig)
-			a.Bus.AddAttachmentsFromDialog()
+			a.clearTriggerForPickFileFor(pc, trig)
+			if a.Bus.AddAttachmentsFromDialog != nil {
+				a.Bus.AddAttachmentsFromDialog()
+			}
 			return
 		}
-		a.applyAutocompleteInsertRich(trig, item)
+		a.applyAutocompleteInsertRichFor(pc, trig, item)
 		return
 	}
 
 	switch item.Kind {
 	case state.AcKindClear, state.AcKindManage, state.AcKindCommand:
-		entries := kit.SlashCommandEntries(locales.In(i18n.Locale()), a.Ac.Commands)
+		entries := kit.SlashCommandEntries(locales.In(i18n.Locale()), ac.Commands)
 		if resolved, ok := commands.ResolveEntry(entries, trig.Query); ok &&
 			strings.EqualFold(resolved.Name, itemCommandName(item)) {
-			a.Ac.Dismissed = trig
-			a.ComposerField.SyncExternal(&a.Input)
-			a.Bus.SubmitComposer(a.ComposerField.Markdown(), false, func(s string) {
-				a.ComposerField.SetMarkdown(s, &a.Input)
-			})
+			ac.Dismissed = trig
+			pc.draft.ComposerField.SyncExternal(&pc.draft.Input)
+			a.submitComposerForPane(pc, a.ViewForPane(pc.cp), false)
 			return
 		}
-		a.applyAutocompleteInsertRich(trig, item)
+		a.applyAutocompleteInsertRichFor(pc, trig, item)
 	case state.AcKindPickFile:
-		a.clearTriggerForPickFile(trig)
-		a.Bus.AddAttachmentsFromDialog()
+		a.clearTriggerForPickFileFor(pc, trig)
+		if a.Bus.AddAttachmentsFromDialog != nil {
+			a.Bus.AddAttachmentsFromDialog()
+		}
 	default:
-		a.applyAutocompleteInsertRich(trig, item)
+		a.applyAutocompleteInsertRichFor(pc, trig, item)
 	}
 }
 
 func (a *view) applyAutocompleteFromClick(c *ui.Context, item state.AcItem) {
-	trig := a.Ac.Trigger
-	a.Ac.Open = false
-	a.Ac.Items = nil
-	a.Ac.SlashWasActive = false
+	a.applyAutocompleteFromClickFor(c, a.composerBinding(state.AnchorPane(a.App)), item)
+}
+
+func (a *view) applyAutocompleteFromClickFor(c *ui.Context, pc paneComposer, item state.AcItem) {
+	ac := pc.ac
+	trig := ac.Trigger
+	ac.Open = false
+	ac.Items = nil
+	ac.SlashWasActive = false
+	a.ClearAnchorPane()
 	switch item.Kind {
 	case state.AcKindPickFile:
-		a.clearTriggerForPickFile(trig)
-		a.PendingFocus = true
-		a.Bus.AddAttachmentsFromDialog()
+		a.clearTriggerForPickFileFor(pc, trig)
+		pc.draft.PendingFocus = true
+		if a.Bus.AddAttachmentsFromDialog != nil {
+			a.Bus.AddAttachmentsFromDialog()
+		}
 	default:
-		a.applyAutocompleteInsertRich(trig, item)
-		a.PendingFocus = true
+		a.applyAutocompleteInsertRichFor(pc, trig, item)
+		pc.draft.PendingFocus = true
 	}
 	if c != nil {
-		a.InputHandle.Focus(c)
+		pc.inputHandle.Focus(c)
 	}
 }
 
 func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) {
-	if !a.Ac.Open {
+	pc := a.composerBinding(state.AnchorPane(a.App))
+	if !pc.ac.Open && a.Ac.Open {
+		pc = a.composerBinding(a.ActivePane())
+	}
+	ac := pc.ac
+	if !ac.Open {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -177,47 +196,52 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 	emptyText := m.AcEmptyRefs()
 	popWidth := float32(340)
 	maxH := float32(280)
-	switch a.Ac.Trigger.Kind {
+	switch ac.Trigger.Kind {
 	case state.TriggerSlash:
 		headerTitle = m.AcGroupCommands()
 		emptyText = m.AcEmptyCommands()
 		maxH = 340
-		if bw := a.ComposerHandle.Bounds(c).W; bw > 0 {
+		if bw := pc.compHandle.Bounds(c).W; bw > 0 {
 			popWidth = bw
 		}
 	case state.TriggerDollar:
 		headerTitle = m.AcGroupSkills()
 		emptyText = m.AcEmptySkills()
 		maxH = 340
-		if bw := a.ComposerHandle.Bounds(c).W; bw > 0 {
+		if bw := pc.compHandle.Bounds(c).W; bw > 0 {
 			popWidth = bw
 		}
 	case state.TriggerAt:
-		if a.Ac.FileCacheLoading && len(a.Ac.Items) == 0 {
+		if ac.FileCacheLoading && len(ac.Items) == 0 {
 			emptyText = m.AcScanningWorkspace()
 		}
 	}
-	showGroups := a.Ac.Trigger.Kind != state.TriggerSlash || a.Ac.Trigger.Query == ""
+	showGroups := ac.Trigger.Kind != state.TriggerSlash || ac.Trigger.Query == ""
 
+	anchorHandle := *pc.compHandle
+	if anchorHandle == (ui.Handle{}) {
+		anchorHandle = a.ComposerHandle
+	}
 	kit.Popover(c, p, kit.PopoverSpec{
-		Key:          "composer-autocomplete",
-		AnchorHandle: a.ComposerHandle,
-		ColumnHandle: a.ChatPaneHandle,
+		Key:          pc.scoped("composer-autocomplete"),
+		AnchorHandle: anchorHandle,
+		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignStart,
 		Width:        popWidth,
 		MaxHeight:    maxH,
 		Role:         ui.RoleMenu,
 		Label:        headerTitle,
-		ScrollState:  &a.Ac.Scroll,
-		HandleEscape: a.InputHandle.Focused(c),
+		ScrollState:  &ac.Scroll,
+		HandleEscape: pc.inputHandle.Focused(c),
 		OnClose: func() {
-			a.Ac.Dismissed = a.Ac.Trigger
-			a.Ac.Open = false
-			a.Ac.SlashWasActive = false
+			ac.Dismissed = ac.Trigger
+			ac.Open = false
+			ac.SlashWasActive = false
+			a.ClearAnchorPane()
 		},
 		Header: func() {
-			ui.Row(c.Key("ac-header")).FillWidth().Padding(8, 10, 6, 10).AlignItems(ui.Center).
+			ui.Row(pc.key(c, "ac-header")).FillWidth().Padding(8, 10, 6, 10).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
 				ui.Text(c, headerTitle).FontSize(11.5).FontWeight(500).TextColor(p.InkFaint).SingleLine()
 				ui.Spacer(c)
@@ -225,7 +249,7 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 			})
 		},
 		Body: func(card ui.Element) {
-			if len(a.Ac.Items) == 0 {
+			if len(ac.Items) == 0 {
 				kit.PopoverMenuEmpty(c, emptyText, p)
 				return
 			}
@@ -235,9 +259,9 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 				last    ui.Point
 			}
 			ptrSt := ui.Local(card, "ac-ptr-state", func() acPtrState { return acPtrState{} })
-			if ptrSt.trigger != a.Ac.Trigger {
+			if ptrSt.trigger != ac.Trigger {
 				ptrSt.init = false
-				ptrSt.trigger = a.Ac.Trigger
+				ptrSt.trigger = ac.Trigger
 			}
 			pointerMoved := false
 			if px, py, over := card.PointerPosition(); over {
@@ -250,7 +274,7 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 				}
 			}
 			lastGroupKey := ""
-			for i, item := range a.Ac.Items {
+			for i, item := range ac.Items {
 				idx := i
 				it := item
 				if showGroups && it.Group != "" && it.GroupKey != lastGroupKey {
@@ -259,10 +283,10 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 					if i > 0 {
 						topPad = 8
 					}
-					kit.PopoverMenuSectionLabel(c, "ac-grp-"+it.GroupKey, it.Group, topPad, p)
+					kit.PopoverMenuSectionLabel(c, pc.scoped("ac-grp-"+it.GroupKey), it.Group, topPad, p)
 				}
 				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-					Key:                   "ac-item-" + it.Id,
+					Key:                   pc.scoped("ac-item-" + it.Id),
 					Icon:                  it.Icon,
 					IconSize:              14,
 					IconSlotWidth:         -1,
@@ -271,33 +295,33 @@ func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) 
 					TitleSize:             13,
 					TitleWeight:           500,
 					Badge:                 it.Badge,
-					Active:                idx == a.Ac.Active,
+					Active:                idx == ac.Active,
 					DisableHoverHighlight: true,
 					AccentIconActive:      true,
 					OnHover: func() {
-						if pointerMoved && a.Ac.Active != idx {
-							a.Ac.Active = idx
+						if pointerMoved && ac.Active != idx {
+							ac.Active = idx
 							c.Invalidate()
 						}
 					},
-					OnClick: func() { a.applyAutocompleteFromClick(c, it) },
+					OnClick: func() { a.applyAutocompleteFromClickFor(c, pc, it) },
 				})
 			}
 		},
 	})
 }
 
-func (a *view) scrollAutocompleteActiveIntoView() {
+func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
 	const estRowH float32 = 34
 	viewH := float32(224)
-	if a.Ac.Trigger.Kind == state.TriggerSlash || a.Ac.Trigger.Kind == state.TriggerDollar {
+	if ac.Trigger.Kind == state.TriggerSlash || ac.Trigger.Kind == state.TriggerDollar {
 		viewH = 270
 	}
-	top := float32(a.Ac.Active) * estRowH
+	top := float32(ac.Active) * estRowH
 	bot := top + estRowH
-	if top < a.Ac.Scroll.Y {
-		a.Ac.Scroll.Y = top
-	} else if bot > a.Ac.Scroll.Y+viewH {
-		a.Ac.Scroll.Y = max(float32(0), bot-viewH)
+	if top < ac.Scroll.Y {
+		ac.Scroll.Y = top
+	} else if bot > ac.Scroll.Y+viewH {
+		ac.Scroll.Y = max(float32(0), bot-viewH)
 	}
 }

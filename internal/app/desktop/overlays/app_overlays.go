@@ -3,6 +3,7 @@ package overlays
 
 import (
 	"github.com/egoist/mygo/ui"
+	"plume/internal/app/state"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -35,10 +36,11 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	if a.ContextMenuOpen {
 		a.buildContextPopover(c, p)
 	}
-	if a.QuotePreviewID != "" {
+	anchorPane := state.AnchorPane(a.App)
+	if a.QuotePreviewID != "" || (anchorPane != nil && anchorPane.Composer.QuotePreviewID != "") {
 		a.buildQuotePreviewPopover(c, p)
 	}
-	if a.Ac.Open {
+	if a.Ac.Open || (anchorPane != nil && anchorPane.Composer.Ac.Open) {
 		a.Bus.BuildComposerAutocompletePopover(c, p)
 	}
 	if a.ThinkingMenuOpen {

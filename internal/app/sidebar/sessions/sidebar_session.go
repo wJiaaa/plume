@@ -2,6 +2,7 @@
 package sessions
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -9,8 +10,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
+	"plume/internal/ui/tokens/theme"
 )
 
 // 会话列表分组、活动记号、操作动作与浮层（会话菜单、重命名、删除确认），
@@ -105,9 +108,114 @@ func (a *view) projectNameForSession(s session.Summary) string {
 	return ""
 }
 
-// shouldShowSessionInSidebar 过滤掉 0 消息且无标题的孤儿空壳会话（已命名、有消息、置顶、当前、运行中或有草稿的会话保留显示）。
+// SidebarSessionReq 构造侧栏行角标与上下文菜单共用的插件请求快照。
+func SidebarSessionReq(a *state.App, s session.Summary, inTitleBar bool) stateplugins.SidebarSessionReq {
+	parentID := s.ParentID()
+	return stateplugins.SidebarSessionReq{
+		SessionID:  s.ID,
+		ParentID:   parentID,
+		ProjectID:  s.ProjectID,
+		Title:      s.Title,
+		Archived:   s.Archived,
+		Pinned:     s.Pinned,
+		Running:    a != nil && a.IsRunning(s.ID),
+		IsChild:    parentID != "" || s.Kind == "subagent" || s.Kind == "sidechat",
+		InTitleBar: inTitleBar,
+	}
+}
+
+func (a *view) publishSessionLifecycleEvent(kind stateplugins.SessionEventKind, id string, deleted, archived bool) {
+	if a.AgentRuntime.Plugins == nil || id == "" {
+		return
+	}
+	ev := stateplugins.SessionEvent{
+		Kind:      kind,
+		SessionID: id,
+		CWD:       a.SessionCWD(id),
+		Deleted:   deleted,
+		Archived:  archived,
+	}
+	if s, ok := a.FindSession(id); ok {
+		ev.ParentID = s.ParentID()
+		ev.ProjectID = s.ProjectID
+	}
+	a.AgentRuntime.Plugins.PublishEvent(ev)
+}
+
+func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bool) {
+	if a.Bus.OnSessionArchivedOrDeleted != nil {
+		a.Bus.OnSessionArchivedOrDeleted(id, deleted, wasArchived)
+		return
+	}
+	if deleted {
+		a.publishSessionLifecycleEvent(stateplugins.EventSessionDeleted, id, true, false)
+	} else if !wasArchived {
+		a.publishSessionLifecycleEvent(stateplugins.EventSessionArchived, id, false, true)
+	}
+}
+
+func (a *view) notifySessionUnarchivedIfUnwired(id string) {
+	if a.Bus.OnSessionArchivedOrDeleted == nil {
+		a.publishSessionLifecycleEvent(stateplugins.EventSessionArchived, id, false, false)
+	}
+}
+
+func (a *view) clearActivePaneIfMatch(id string) {
+	if ap := a.Panes.Active(); ap != nil && ap.SessionID == id {
+		ap.SessionID = ""
+	}
+}
+
+// BuildSidebarBadges 在侧栏会话行右侧渲染插件贡献的紧凑语义角标；无角标时零额外节点。
+func BuildSidebarBadges(c *ui.Context, rowKey string, badges []stateplugins.SidebarBadge, p theme.Palette) {
+	for idx, b := range badges {
+		if b.Label == "" && b.Icon == nil {
+			continue
+		}
+		key := b.Key
+		if key == "" {
+			key = fmt.Sprintf("b%d", idx)
+		}
+		fg := b.Color
+		if fg == (ui.Color{}) {
+			fg = p.InkMuted
+			if b.Muted {
+				fg = p.InkFaint
+			}
+		}
+		bg := p.Ink.Alpha(0.08)
+		if !b.Muted && b.Color != (ui.Color{}) {
+			bg = b.Color.Alpha(0.14)
+		}
+		pill := ui.Row(c.Key(rowKey+"-badge-"+key)).Height(16).MinWidth(16).Padding(0, 5).Radius(4).Shrink(0).
+			AlignItems(ui.Center).Gap(3).Background(bg)
+		if b.Tooltip != "" {
+			pill.Tooltip(b.Tooltip)
+		}
+		pill.Children(func() {
+			if b.Icon != nil {
+				ui.Icon(c, b.Icon).Size(10, 10).TextColor(fg).Shrink(0)
+			}
+			if b.Label != "" {
+				ui.Text(c, b.Label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+			}
+		})
+	}
+}
+
+func (a *view) isSessionVisibleInStage(id string) bool {
+	if id == "" {
+		return false
+	}
+	if id == a.CurrentID || slices.Contains(a.Panes.VisibleSessionIDs(), id) {
+		return true
+	}
+	return a.AgentRuntime.Plugins != nil && slices.Contains(a.AgentRuntime.Plugins.VisibleStageSessionIDs(), id)
+}
+
+// shouldShowSessionInSidebar 过滤掉 0 消息且无标题的孤儿空壳会话（已命名、有消息、置顶、屏上可见、运行中或有草稿的会话保留显示）。
 func (a *view) shouldShowSessionInSidebar(s session.Summary) bool {
-	if s.MessageCount > 0 || s.TitleEdited || strings.TrimSpace(s.Title) != "" || s.Pinned || s.ID == a.CurrentID || a.sessionIsActivelyRunningOrWaiting(s.ID) {
+	if s.MessageCount > 0 || s.TitleEdited || strings.TrimSpace(s.Title) != "" || s.Pinned || a.isSessionVisibleInStage(s.ID) || a.sessionIsActivelyRunningOrWaiting(s.ID) {
 		return true
 	}
 	if d, ok := a.Drafts[s.ID]; ok && (strings.TrimSpace(d.Text) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0) {
