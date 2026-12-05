@@ -237,6 +237,7 @@ type Bus struct {
 	StopSession                      func(sessionID string)
 	ContinueCurrent                  func()
 	ContinueSession                  func(sessionID string)
+	CarryOnSession                   func(sessionID, prompt string)
 	ContextUsageForSession           func(sessionID string) (ContextUsageInfo, bool)
 	BeginInlineEdit                  func(c *ui.Context, msg *ChatMessage)
 	BeginInlineEditFor               func(c *ui.Context, sessionID string, msg *ChatMessage)

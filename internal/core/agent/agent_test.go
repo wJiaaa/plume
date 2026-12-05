@@ -109,6 +109,24 @@ func TestContinueAndGenerateTitle(t *testing.T) {
 		t.Fatalf("续写不应追加用户消息气泡：%+v", msgs)
 	}
 
+	// Continue 传入自定义合成提示词时，模型应收到该合成提示且不落盘为用户消息气泡。
+	customModel := &fakeModel{parts: []string{"已重试"}}
+	resCustom, err := a.SendTurn(ctx, customModel, TurnRequest{
+		SessionID: summary.ID,
+		Continue:  true,
+		Text:      "重试刚才失败的那一步。",
+	}, TurnCallbacks{})
+	if err != nil || resCustom.Reply.Text() != "已重试" {
+		t.Fatalf("自定义合成续跑失败：%+v err=%v", resCustom, err)
+	}
+	if len(customModel.history) == 0 || customModel.history[len(customModel.history)-1].Text() != "重试刚才失败的那一步。" || !customModel.history[len(customModel.history)-1].Synthetic {
+		t.Fatalf("自定义合成提示词未注入模型历史：%+v", customModel.history)
+	}
+	msgsAfter, _ := store.Messages(ctx, summary.ID)
+	if len(msgsAfter) != 4 || msgsAfter[3].Role != llm.RoleAssistant {
+		t.Fatalf("自定义合成续跑不应额外落盘用户气泡：%+v", msgsAfter)
+	}
+
 	// 智能标题：长消息生成标题，短消息跳过。
 	shortSummary, updated, err := a.GenerateTitle(ctx, &fakeModel{parts: []string{"短"}}, summary.ID, "你好")
 	if err != nil || updated || shortSummary.ID != "" {

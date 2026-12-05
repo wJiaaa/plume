@@ -20,9 +20,10 @@ const (
 
 // TodoItem 表示任务清单中的单条任务。
 type TodoItem struct {
-	ID      string     `json:"id"`
-	Content string     `json:"content"`
-	Status  TodoStatus `json:"status"`
+	ID         string     `json:"id"`
+	Content    string     `json:"content"`
+	Status     TodoStatus `json:"status"`
+	ActiveForm string     `json:"activeForm,omitempty"`
 }
 
 // TodoStats 汇总清单各状态数量。
@@ -70,7 +71,12 @@ func ValidateTodos(raw []TodoItem) ([]TodoItem, TodoStats, error) {
 		default:
 			return nil, stats, fmt.Errorf("todo %q has invalid status %q (must be pending, in_progress, or completed)", id, it.Status)
 		}
-		clean = append(clean, TodoItem{ID: id, Content: content, Status: it.Status})
+		clean = append(clean, TodoItem{
+			ID:         id,
+			Content:    content,
+			Status:     it.Status,
+			ActiveForm: strings.TrimSpace(it.ActiveForm),
+		})
 	}
 	if stats.InProgress > 1 {
 		return nil, stats, fmt.Errorf("at most one todo item may be in_progress at a time (got %d)", stats.InProgress)

@@ -303,6 +303,7 @@ const (
 	// ItemDelivery 为最末已完成回合的文件交付卡。
 	ItemDelivery
 	ItemPlanApproval
+	ItemTodoCard
 	ItemTail
 	ItemCompaction
 	ItemModelSwitch

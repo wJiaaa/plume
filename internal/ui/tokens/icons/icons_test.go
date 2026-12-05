@@ -10,8 +10,10 @@ func TestAllIconsParsedAndValid(t *testing.T) {
 	all := map[string]*ui.SVG{
 		"ArrowLeft": ArrowLeft, "ArrowRight": ArrowRight, "ArrowDown": ArrowDown,
 		"Chevron": Chevron, "ChevronLeft": ChevronLeft, "ChevronDown": ChevronDown, "ChevronUp": ChevronUp,
-		"Plus": Plus, "Minus": Minus, "Close": Close, "Check": Check, "Search": Search,
-		"Copy": Copy, "Send": Send, "Stop": Stop, "Play": Play, "Settings": Settings,
+		"Plus": Plus, "Minus": Minus, "Close": Close, "Check": Check, "CheckBold": CheckBold, "Search": Search,
+		"Copy": Copy, "Send": Send, "Stop": Stop, "Play": Play, "PlayOutline": PlayOutline,
+		"Pause": Pause, "PauseOutline": PauseOutline, "RotateCw": RotateCw, "CircleDashed": CircleDashed,
+		"ListTodo": ListTodo, "Settings": Settings,
 		"Sun": Sun, "Moon": Moon, "Globe": Globe, "Folder": Folder, "File": File,
 		"GitBranch": GitBranch, "Terminal": Terminal, "ShieldCheck": ShieldCheck, "Eraser": Eraser,
 		"SquareMenu": SquareMenu, "CloudUpload": CloudUpload, "CloudDownload": CloudDownload,

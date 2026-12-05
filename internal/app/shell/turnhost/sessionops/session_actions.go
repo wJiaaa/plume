@@ -162,6 +162,11 @@ func saveSessionDraftStore(a *state.App, sessionID string, draft state.SessionDr
 
 // ContinueSession 接着指定会话中断或失败的回复继续生成（供主窗、分屏与独立会话窗复用）。
 func ContinueSession(a *state.App, sessionID string, startTurn StartTurnFn) {
+	CarryOnSession(a, sessionID, "", startTurn)
+}
+
+// CarryOnSession 以界面合成续跑指令接着指定会话继续执行，不画成用户气泡（对齐 Electron carryOn）。
+func CarryOnSession(a *state.App, sessionID, prompt string, startTurn StartTurnFn) {
 	if a == nil || a.Agent == nil || startTurn == nil {
 		return
 	}
@@ -173,7 +178,7 @@ func ContinueSession(a *state.App, sessionID string, startTurn StartTurnFn) {
 	if !ok {
 		return
 	}
-	startTurn(view, "", nil, true, model)
+	startTurn(view, prompt, nil, true, model)
 }
 
 // RetryLastTurnFor 从指定会话最近一条用户消息重新发出。

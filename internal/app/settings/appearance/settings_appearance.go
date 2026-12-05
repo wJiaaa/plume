@@ -20,6 +20,7 @@ import (
 func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Messages) {
 	reduced := a.ReduceMotion(c)
 	widthLabels := []string{m.SettingsChatWidthStandard(), m.SettingsChatWidthWide()}
+	todoPosLabels := []string{m.SettingsTodoPositionCorner(), m.SettingsTodoPositionTranscript()}
 	runStyleLabels := []string{m.SettingsRunningIndicatorBreathe(), m.SettingsRunningIndicatorSpinner()}
 	reduceMotionLabels := []string{m.SettingsReduceMotionSystem(), m.SettingsReduceMotionOn(), m.SettingsReduceMotionOff()}
 
@@ -94,6 +95,21 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				a.Bus.NotifyPopoutWindows()
 			}
 		})
+		kit.SettingsRow(c, m.SettingsTodoPositionTitle(), m.SettingsTodoPositionDetail(), p, func() {
+			selected := 0
+			if a.Prefs.TodoInTranscript() {
+				selected = 1
+			}
+			if anim.PlumeSegmented(c, "set-todo-position", &selected, todoPosLabels, false, reduced, p) {
+				if selected == 1 {
+					a.Prefs.TodoPosition = "transcript"
+				} else {
+					a.Prefs.TodoPosition = "corner"
+				}
+				a.SavePreferences()
+				a.Bus.NotifyPopoutWindows()
+			}
+		})
 	})
 
 	kit.SettingsSectionBlock(c, m.SettingsAppearanceMotionGroup(), p, func() {
@@ -153,6 +169,7 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				a.Prefs.UsePointerCursor = nil
 				a.Prefs.FontSize = 0
 				a.Prefs.WideChat = false
+				a.Prefs.TodoPosition = ""
 				a.Prefs.DiffMarkers = ""
 				a.resetCodeAppearanceDefaults()
 				a.Prefs.RunningIndicator = ""

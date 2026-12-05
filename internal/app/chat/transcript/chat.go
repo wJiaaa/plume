@@ -267,7 +267,7 @@ func (a *view) buildChatPaneFor(c *ui.Context, p theme.Palette, cp *pane.ChatPan
 					}
 					dockShell.Children(func() {
 						dockBody := ui.Column(paneKey(cp, c, "env-dock-col")).Width(fullDockW).Shrink(0).FillHeight().
-							Padding(12, 12, 12, 0).Gap(8)
+							Padding(12, 12, 12, 0).Gap(12)
 						if dockProgress < 0.999 {
 							scrim := p.Shell.Alpha(1 - dockProgress)
 							dockBody.DrawOver(func(painter *ui.Painter, r ui.Rect) {
@@ -364,22 +364,15 @@ func (a *view) syncReturnToBottom(vp *state.TranscriptViewport, now time.Time) {
 	})
 }
 
-// spliceTranscriptPlanItem 当当前会话队首为计划审批卡时，将其插入消息流末尾并置于运行行（ItemTail）之前。
-func spliceTranscriptPlanItem(items []state.TranscriptItem, pa *state.PendingApproval) []state.TranscriptItem {
-	if pa == nil {
-		return items
-	}
-	planItem := state.TranscriptItem{
-		Kind: state.ItemPlanApproval,
-		Key:  "plan-approval-" + pa.Req.ID,
-	}
+// spliceTranscriptBeforeTail 将单张末尾流式卡片（计划审批卡或嵌入消息流末尾的待办清单）插入消息流末尾并置于运行行（ItemTail）之前。
+func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.TranscriptItem) []state.TranscriptItem {
 	out := make([]state.TranscriptItem, 0, len(items)+2)
 	out = append(out, items...)
 	if len(out) > 0 {
 		last := &out[len(out)-1]
 		if last.Kind == state.ItemTail {
 			tail := *last
-			out[len(out)-1] = planItem
+			out[len(out)-1] = card
 			return append(out, tail)
 		}
 		if last.HasTail {
@@ -392,8 +385,8 @@ func spliceTranscriptPlanItem(items []state.TranscriptItem, pa *state.PendingApp
 				SessionActive: last.SessionActive,
 			}
 			last.HasTail = false
-			return append(out, planItem, tail)
+			return append(out, card, tail)
 		}
 	}
-	return append(out, planItem)
+	return append(out, card)
 }

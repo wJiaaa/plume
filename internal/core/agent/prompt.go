@@ -384,3 +384,11 @@ func (a *Agent) handleAbnormalReply(
 	}
 	return false, false, "", "", nil
 }
+
+// continuePromptText 返回 Continue 续跑使用的合成提示词：调用方显式传入自定义话术时优先使用，否则回退默认续写提示。
+func continuePromptText(custom string) string {
+	if s := strings.TrimSpace(custom); s != "" {
+		return s
+	}
+	return "请接着刚才中断的地方继续回答，不要重复已经写过的内容。"
+}

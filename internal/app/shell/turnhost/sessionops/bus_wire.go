@@ -81,6 +81,7 @@ func WireBus(s *state.App, deps BusDeps) {
 	}
 	s.Bus.ContinueCurrent = func() { ContinueSession(s, s.CurrentID, deps.StartTurn) }
 	s.Bus.ContinueSession = func(sid string) { ContinueSession(s, sid, deps.StartTurn) }
+	s.Bus.CarryOnSession = func(sid, prompt string) { CarryOnSession(s, sid, prompt, deps.StartTurn) }
 	s.Bus.RetryLastTurn = func() { RetryLastTurnFor(s, s.CurrentID, deps.TruncateAndRun) }
 	s.Bus.RetryLastTurnFor = func(sid string) { RetryLastTurnFor(s, sid, deps.TruncateAndRun) }
 	s.Bus.BeginInlineEdit = func(c *ui.Context, msg *state.ChatMessage) { BeginInlineEditFor(s, c, "", msg) }

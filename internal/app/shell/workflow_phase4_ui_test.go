@@ -77,9 +77,26 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	})
 	h.settle()
 
-	if !h.tester.HasText("待办清单 1/2") || !h.tester.HasText("实现核心逻辑") {
-		t.Fatalf("应渲染待办清单浮卡与进行中条目，画面=%q", h.tester.Texts())
+	if !h.tester.HasText("停在 · 实现核心逻辑") || !h.tester.HasText("1/2") || !h.tester.HasText("实现核心逻辑") {
+		t.Fatalf("应渲染对齐 Electron 的待办清单动态标题、进度计数与进行中条目，画面=%q", h.tester.Texts())
 	}
+	floatHead, ok := h.tester.AccessByRole(ui.RoleButton, "停在 · 实现核心逻辑 1/2")
+	if !ok {
+		t.Fatalf("默认右上角模式应找到待办浮卡标题按钮")
+	}
+
+	// 切换「待办清单位置 = 会话末尾」后，卡片应嵌进消息流末尾（随正文列宽拉宽、位于回复下方，不再浮于右上角 320px）。
+	h.app.Prefs.TodoPosition = "transcript"
+	h.settle()
+	embHead, ok := h.tester.AccessByRole(ui.RoleButton, "停在 · 实现核心逻辑 1/2")
+	if !ok {
+		t.Fatalf("会话末尾模式应将待办清单嵌进消息流末尾，画面=%q", h.tester.Texts())
+	}
+	if embHead.Bounds.W <= floatHead.Bounds.W+40 || embHead.Bounds.Y <= floatHead.Bounds.Y+40 {
+		t.Fatalf("会话末尾模式待办卡片应按正文列宽嵌于消息流下方，float=%+v embedded=%+v", floatHead.Bounds, embHead.Bounds)
+	}
+	h.app.Prefs.TodoPosition = ""
+	h.settle()
 	if !h.tester.HasText("先做哪一步？") || !h.tester.HasText("立刻实现") {
 		t.Fatalf("应渲染 ```choices 决策选择卡，画面=%q", h.tester.Texts())
 	}
@@ -105,7 +122,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	})
 	view.Messages[1].ToolCalls[0].Details = doneDet
 	h.settle()
-	if h.tester.HasText("待办清单 2/2") {
+	if h.tester.HasText("2/2") || h.tester.HasText("完成设计文档") {
 		t.Fatalf("全部待办完成后待办浮卡应自动隐藏，画面=%q", h.tester.Texts())
 	}
 }

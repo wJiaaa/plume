@@ -48,6 +48,8 @@ type Preferences struct {
 	FontSize int `json:"fontSize,omitempty"`
 	// WideChat 为真时对话列放宽到 1120px（标准 864px）。
 	WideChat bool `json:"wideChat,omitempty"`
+	// TodoPosition 控制待办清单显示位置："corner"（默认，右上角浮卡且窄屏回落输入框上方）或 "transcript"（嵌进消息流末尾）。
+	TodoPosition string `json:"todoPosition,omitempty"`
 	// DiffMarkers 控制差异标记样式："color"（默认色条）或 "symbols"（+/- 符号）。
 	DiffMarkers string `json:"diffMarkers,omitempty"`
 	// CodeTheme 为历史兼容字段（旧 5 套预设 id），新写入改用 CodeLightTheme / CodeDarkTheme。
@@ -297,6 +299,26 @@ func (p Preferences) ResolvedPersonalization() (customInstructions string, tone 
 		tone = strings.ToLower(strings.TrimSpace(p.Personalization.Tone))
 	}
 	return customInstructions, tone
+}
+
+const (
+	// TodoPositionCorner 为默认待办位置：宽屏右上角悬浮/并排停靠，窄屏自动回落到输入框正上方（对齐旧版 Electron）。
+	TodoPositionCorner = "corner"
+	// TodoPositionTranscript 将待办清单直接嵌在消息流末尾，跟随正文列宽与滚动。
+	TodoPositionTranscript = "transcript"
+)
+
+// ResolvedTodoPosition 返回归一化后的待办清单位置偏好（缺省为右上角 corner）。
+func (p Preferences) ResolvedTodoPosition() string {
+	if strings.EqualFold(strings.TrimSpace(p.TodoPosition), TodoPositionTranscript) {
+		return TodoPositionTranscript
+	}
+	return TodoPositionCorner
+}
+
+// TodoInTranscript 报告待办清单是否配置为嵌在消息流末尾。
+func (p Preferences) TodoInTranscript() bool {
+	return p.ResolvedTodoPosition() == TodoPositionTranscript
 }
 
 // EnvironmentCardPrefs 返回归一化后的会话右上角环境卡片偏好配置。

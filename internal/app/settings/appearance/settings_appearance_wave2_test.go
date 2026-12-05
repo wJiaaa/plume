@@ -101,6 +101,13 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	if _, ok := tester.Find("代码字距"); !ok {
 		t.Fatalf("外观页应渲染「代码字距」设置项，texts=%v", tester.Texts())
 	}
+	if err := tester.Click("会话末尾"); err != nil {
+		t.Fatalf("点击待办清单位置「会话末尾」失败：%v", err)
+	}
+	tester.Frame()
+	if !a.Prefs.TodoInTranscript() || a.Prefs.TodoPosition != "transcript" {
+		t.Fatalf("切到会话末尾后 TodoPosition 应为 transcript，实际=%q", a.Prefs.TodoPosition)
+	}
 
 	// 4. 点击整页底部的「恢复默认」（页面上方代码区也有同名按钮，故选取最底部按钮），
 	// 验证所有独立外观项复位且 FontSmoothing 恢复为 false 并调用 SetFontSmoothing(false)。

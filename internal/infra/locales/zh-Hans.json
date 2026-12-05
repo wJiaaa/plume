@@ -5209,5 +5209,42 @@
   "settingsNavAgents": "智能体",
   "settingsAgentsIntro": "管理子智能体的指令、可用工具、外观与模型偏好。",
   "settingsAgentsPluginDisabled": "子智能体插件当前已停用。前往「插件」重新启用后可在此管理。",
-  "settingsAgentsOpenPlugins": "前往插件设置"
+  "settingsAgentsOpenPlugins": "前往插件设置",
+  "todoPause": "暂停",
+  "todoRetryStep": "重试这一步",
+  "todoResume": "继续",
+  "todoPausedAt": "已暂停 · {step}",
+  "@todoPausedAt": {
+    "description": "Todo card headline when the active step was paused by the user.",
+    "placeholders": {
+      "step": {
+        "type": "String"
+      }
+    }
+  },
+  "todoStalledAt": "停在 · {step}",
+  "@todoStalledAt": {
+    "description": "Todo card headline when the active step is idle, interrupted, or failed.",
+    "placeholders": {
+      "step": {
+        "type": "String"
+      }
+    }
+  },
+  "todoNotStarted": "待开始",
+  "todoFailed": "失败",
+  "todoPaused": "已暂停",
+  "todoPendingCount": "{count} 项待处理",
+  "@todoPendingCount": {
+    "description": "Screen-reader summary of pending todo items when the card is collapsed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsTodoPositionTitle": "待办清单位置",
+  "settingsTodoPositionDetail": "右上角模式宽屏浮于右上角、窄屏自动回落到输入框上方；会话末尾模式直接嵌在消息流最下方。",
+  "settingsTodoPositionCorner": "右上角",
+  "settingsTodoPositionTranscript": "会话末尾"
 }

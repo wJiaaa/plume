@@ -19870,3 +19870,147 @@ func SettingsAgentsOpenPlugins() string { return In(i18n.Locale()).SettingsAgent
 func (msgs Messages) SettingsAgentsOpenPlugins() string {
 	return Catalog.Format(msgs.locale, "settingsAgentsOpenPlugins", nil)
 }
+
+// TodoPause says "暂停"
+// in the language the app shows.
+func TodoPause() string { return In(i18n.Locale()).TodoPause() }
+
+// TodoPause says "暂停"
+// in the language of msgs.
+func (msgs Messages) TodoPause() string {
+	return Catalog.Format(msgs.locale, "todoPause", nil)
+}
+
+// TodoRetryStep says "重试这一步"
+// in the language the app shows.
+func TodoRetryStep() string { return In(i18n.Locale()).TodoRetryStep() }
+
+// TodoRetryStep says "重试这一步"
+// in the language of msgs.
+func (msgs Messages) TodoRetryStep() string {
+	return Catalog.Format(msgs.locale, "todoRetryStep", nil)
+}
+
+// TodoResume says "继续"
+// in the language the app shows.
+func TodoResume() string { return In(i18n.Locale()).TodoResume() }
+
+// TodoResume says "继续"
+// in the language of msgs.
+func (msgs Messages) TodoResume() string {
+	return Catalog.Format(msgs.locale, "todoResume", nil)
+}
+
+// TodoPausedAt says "已暂停 · {step}"
+// in the language the app shows.
+//
+// Todo card headline when the active step was paused by the user.
+func TodoPausedAt(step string) string { return In(i18n.Locale()).TodoPausedAt(step) }
+
+// TodoPausedAt says "已暂停 · {step}"
+// in the language of msgs.
+//
+// Todo card headline when the active step was paused by the user.
+func (msgs Messages) TodoPausedAt(step string) string {
+	return Catalog.Format(msgs.locale, "todoPausedAt", map[string]any{"step": step})
+}
+
+// TodoStalledAt says "停在 · {step}"
+// in the language the app shows.
+//
+// Todo card headline when the active step is idle, interrupted, or failed.
+func TodoStalledAt(step string) string { return In(i18n.Locale()).TodoStalledAt(step) }
+
+// TodoStalledAt says "停在 · {step}"
+// in the language of msgs.
+//
+// Todo card headline when the active step is idle, interrupted, or failed.
+func (msgs Messages) TodoStalledAt(step string) string {
+	return Catalog.Format(msgs.locale, "todoStalledAt", map[string]any{"step": step})
+}
+
+// TodoNotStarted says "待开始"
+// in the language the app shows.
+func TodoNotStarted() string { return In(i18n.Locale()).TodoNotStarted() }
+
+// TodoNotStarted says "待开始"
+// in the language of msgs.
+func (msgs Messages) TodoNotStarted() string {
+	return Catalog.Format(msgs.locale, "todoNotStarted", nil)
+}
+
+// TodoFailed says "失败"
+// in the language the app shows.
+func TodoFailed() string { return In(i18n.Locale()).TodoFailed() }
+
+// TodoFailed says "失败"
+// in the language of msgs.
+func (msgs Messages) TodoFailed() string {
+	return Catalog.Format(msgs.locale, "todoFailed", nil)
+}
+
+// TodoPaused says "已暂停"
+// in the language the app shows.
+func TodoPaused() string { return In(i18n.Locale()).TodoPaused() }
+
+// TodoPaused says "已暂停"
+// in the language of msgs.
+func (msgs Messages) TodoPaused() string {
+	return Catalog.Format(msgs.locale, "todoPaused", nil)
+}
+
+// TodoPendingCount says "{count} 项待处理"
+// in the language the app shows.
+//
+// Screen-reader summary of pending todo items when the card is collapsed.
+func TodoPendingCount(count int) string { return In(i18n.Locale()).TodoPendingCount(count) }
+
+// TodoPendingCount says "{count} 项待处理"
+// in the language of msgs.
+//
+// Screen-reader summary of pending todo items when the card is collapsed.
+func (msgs Messages) TodoPendingCount(count int) string {
+	return Catalog.Format(msgs.locale, "todoPendingCount", map[string]any{"count": count})
+}
+
+// SettingsTodoPositionTitle says "待办清单位置"
+// in the language the app shows.
+func SettingsTodoPositionTitle() string { return In(i18n.Locale()).SettingsTodoPositionTitle() }
+
+// SettingsTodoPositionTitle says "待办清单位置"
+// in the language of msgs.
+func (msgs Messages) SettingsTodoPositionTitle() string {
+	return Catalog.Format(msgs.locale, "settingsTodoPositionTitle", nil)
+}
+
+// SettingsTodoPositionDetail says "…"
+// in the language the app shows.
+func SettingsTodoPositionDetail() string { return In(i18n.Locale()).SettingsTodoPositionDetail() }
+
+// SettingsTodoPositionDetail says "…"
+// in the language of msgs.
+func (msgs Messages) SettingsTodoPositionDetail() string {
+	return Catalog.Format(msgs.locale, "settingsTodoPositionDetail", nil)
+}
+
+// SettingsTodoPositionCorner says "右上角"
+// in the language the app shows.
+func SettingsTodoPositionCorner() string { return In(i18n.Locale()).SettingsTodoPositionCorner() }
+
+// SettingsTodoPositionCorner says "右上角"
+// in the language of msgs.
+func (msgs Messages) SettingsTodoPositionCorner() string {
+	return Catalog.Format(msgs.locale, "settingsTodoPositionCorner", nil)
+}
+
+// SettingsTodoPositionTranscript says "会话末尾"
+// in the language the app shows.
+func SettingsTodoPositionTranscript() string {
+	return In(i18n.Locale()).SettingsTodoPositionTranscript()
+}
+
+// SettingsTodoPositionTranscript says "会话末尾"
+// in the language of msgs.
+func (msgs Messages) SettingsTodoPositionTranscript() string {
+	return Catalog.Format(msgs.locale, "settingsTodoPositionTranscript", nil)
+}

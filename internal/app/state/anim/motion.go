@@ -370,12 +370,12 @@ func RotatingChevronReveal(c *ui.Context, open, visible bool, size float32, col 
 	return AnimatePoseOrInstant(ic, pose, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced)
 }
 
-// rotatingDropdownChevron 画 0°→180° 翻转的下拉选择箭头。
-func rotatingDropdownChevron(c *ui.Context, open bool, size float32, col ui.Color, reduced bool) ui.Element {
+// RotatingDropdownChevron 画 0°→180° 翻转的展开/收起箭头（对齐旧 Plume Caret 默认 from="down"，120ms --plume-t-quick）。
+func RotatingDropdownChevron(c *ui.Context, open bool, size float32, col ui.Color, reduced bool) ui.Element {
 	pose := ui.Pose{}
 	if open {
 		pose.Rotate = 180
 	}
 	ic := ui.Icon(c, icons.ChevronDown).Size(size, size).TextColor(col).Shrink(0)
-	return AnimatePoseOrInstant(ic, pose, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced)
+	return AnimatePoseOrInstant(ic, pose, ui.Animation{Duration: plumeDurationQuick, Ease: EasePlumeOut}, reduced)
 }

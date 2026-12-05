@@ -215,7 +215,7 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 			}
 		}
 		if pendingContinue {
-			history = append(history, syntheticMidTurnMessage("请接着刚才中断的地方继续回答，不要重复已经写过的内容。"))
+			history = append(history, syntheticMidTurnMessage(continuePromptText(req.Text)))
 		} else if nextSyntheticNote != "" {
 			history = append(history, syntheticMidTurnMessage(nextSyntheticNote))
 		}

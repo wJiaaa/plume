@@ -56,13 +56,22 @@ type scrollTextMeasureCache struct {
 // active（所在行悬停）时停 300ms，再以 46px/s 向左滚两遍（间隔 44px），滚动期间左边补 13px 渐隐接住滚出的字。
 // 整个渐隐与跑马灯都在 Draw 内完成，零 CPU ClipMask、滚动期间不触发视图重排。
 func PlumeScrollText(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reduced bool) {
-	PlumeScrollTextWithClear(c, key, text, fontSize, weight, col, active, active, 0, reduced)
+	plumeScrollTextCore(c, key, text, fontSize, weight, col, active, active, 0, reduced, false, ui.Color{})
+}
+
+// PlumeScrollTextStyled 在 PlumeScrollText 基础上支持可选删除线及独立删除线颜色（供已完成待办条目等复用）。
+func PlumeScrollTextStyled(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reduced, strike bool, strikeCol ui.Color) {
+	plumeScrollTextCore(c, key, text, fontSize, weight, col, active, active, 0, reduced, strike, strikeCol)
 }
 
 // plumeScrollTextWithClear 在 plumeScrollText 基础上支持悬停控件让位（对齐旧 Plume HoverRow + ScrollText）：
 // reveal 为真时把右端 hoverClear 像素整段清空再向左 22px 柔化渐隐，使按钮下方不透出残字；
 // 即使静止时装得下，只要扣除 hoverClear 后装不下，active 时同样会延迟 300ms 滚动两遍。
 func PlumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reveal bool, hoverClear float32, reduced bool) ui.Rect {
+	return plumeScrollTextCore(c, key, text, fontSize, weight, col, active, reveal, hoverClear, reduced, false, ui.Color{})
+}
+
+func plumeScrollTextCore(c *ui.Context, key, text string, fontSize float32, weight int, col ui.Color, active, reveal bool, hoverClear float32, reduced, strike bool, strikeCol ui.Color) ui.Rect {
 	const gap float32 = 44
 	const speed = 46.0
 	const startDelay = 300 * time.Millisecond
@@ -98,7 +107,13 @@ func PlumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32,
 	needRightFade := clipped || clearAnimPx > 0.5
 	if !(boxW > 10 && (needRightFade || scrolling)) {
 		wrap.Children(func() {
-			ui.Text(c, text).FontSize(fontSize).FontWeight(weight).TextColor(col).NoWrap()
+			tEl := ui.Text(c, text).FontSize(fontSize).FontWeight(weight).TextColor(col).NoWrap()
+			if strike {
+				tEl.Strikethrough()
+				if strikeCol.A > 0 {
+					tEl.DecorationColor(strikeCol)
+				}
+			}
 		})
 		return bounds
 	}
@@ -116,6 +131,10 @@ func PlumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32,
 	cycle := time.Duration(max(2.2, float64(distance)/speed) * float64(time.Second))
 	scrollStart := mc.scrollStart
 	span := ui.Span{Text: text, Size: fontSize, Weight: weight, Color: col}
+	separateStrike := strike && strikeCol.A > 0 && strikeCol != col
+	if strike && !separateStrike {
+		span.Strikethrough = true
+	}
 
 	// 字由 Draw 直接画在 wrap 上，保留文本语义标签供无障碍与测试查找。
 	wrap.Role(ui.RoleText).Label(text)
@@ -172,10 +191,23 @@ func PlumeScrollTextWithClear(c *ui.Context, key, text string, fontSize float32,
 					painter.RichText(x2, drawY, 0, span)
 				}
 			})
+			if separateStrike {
+				values.Color(plumeEdgeFadeTextColor, strikeCol)
+				strikeY := drawY + textH*0.54
+				plumeEdgeFadeTextShader.Fill(painter, r, shader.Options{Values: values}, func() {
+					x1 := r.X - shift
+					if x1+textW > r.X {
+						painter.Fill(ui.Rect{X: x1, Y: strikeY, W: textW, H: 1}, strikeCol, 0)
+					}
+					if x2 := x1 + distance; shift > 0.5 && x2 < r.X+r.W {
+						painter.Fill(ui.Rect{X: x2, Y: strikeY, W: textW, H: 1}, strikeCol, 0)
+					}
+				})
+			}
 			return
 		}
 		// 软件后端用严格矩形裁切（清空 [fadeEnd, 1] 让位区）+ 渐隐带分段透明 Span，彻底绕开 Kage CPU 解释器。
-		paintEdgeFadeTextSoftware(painter, &mc.runs, r, drawY, shift, distance, textW, fontSize, weight, col, leftFrac, fadeStart, fadeEnd)
+		paintEdgeFadeTextSoftware(painter, &mc.runs, r, drawY, shift, distance, textW, fontSize, weight, col, strike, strikeCol, leftFrac, fadeStart, fadeEnd)
 	})
 	return bounds
 }
@@ -205,6 +237,8 @@ func paintEdgeFadeTextSoftware(
 	drawY, shift, distance, textW, fontSize float32,
 	weight int,
 	col ui.Color,
+	strike bool,
+	strikeCol ui.Color,
 	leftFade, fadeStart, fadeEnd float32,
 ) {
 	clipW := r.W * fadeEnd
@@ -215,6 +249,7 @@ func paintEdgeFadeTextSoftware(
 	boxW := max(r.W, float32(1))
 	invBoxW := float32(1.0) / boxW
 	baseAlpha := float32(col.A) / 255.0
+	baseStrikeAlpha := float32(strikeCol.A) / 255.0
 
 	drawCopy := func(originX float32) {
 		n := len(runs.midX)
@@ -223,25 +258,29 @@ func paintEdgeFadeTextSoftware(
 		}
 		spans := runs.spans[:0]
 		runStart := 0
-		var runCol ui.Color
+		var runCol, runDeco ui.Color
 		for i := 0; i < n; i++ {
 			u := (originX + runs.midX[i] - r.X) * invBoxW
 			a := edgeFadeAlphaAt(u, leftFade, fadeStart, fadeEnd)
 			c := col
+			dc := strikeCol
 			if a < 0.999 {
 				c = col.Alpha(baseAlpha * a)
+				if strike && strikeCol.A > 0 {
+					dc = strikeCol.Alpha(baseStrikeAlpha * a)
+				}
 			}
 			if i == 0 {
-				runCol = c
+				runCol, runDeco = c, dc
 				continue
 			}
-			if c != runCol {
-				spans = append(spans, ui.Span{Text: runs.text[runs.byteOffs[runStart]:runs.byteOffs[i]], Size: fontSize, Weight: weight, Color: runCol})
+			if c != runCol || dc != runDeco {
+				spans = append(spans, ui.Span{Text: runs.text[runs.byteOffs[runStart]:runs.byteOffs[i]], Size: fontSize, Weight: weight, Color: runCol, Strikethrough: strike, DecorationColor: runDeco})
 				runStart = i
-				runCol = c
+				runCol, runDeco = c, dc
 			}
 		}
-		spans = append(spans, ui.Span{Text: runs.text[runs.byteOffs[runStart]:], Size: fontSize, Weight: weight, Color: runCol})
+		spans = append(spans, ui.Span{Text: runs.text[runs.byteOffs[runStart]:], Size: fontSize, Weight: weight, Color: runCol, Strikethrough: strike, DecorationColor: runDeco})
 		runs.spans = spans
 		painter.RichText(originX, drawY, 0, spans...)
 	}

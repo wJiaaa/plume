@@ -66,7 +66,18 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	running := view.Cancel != nil
 	items := SessionTranscriptItemsCachedForApp(a.App, view, running, a.Prefs.ShowThinking)
 	pendingPlan, pendingPlanExtra := chattools.PendingPlanApprovalForSession(a.App, sid)
-	items = spliceTranscriptPlanItem(items, pendingPlan)
+	if pendingPlan != nil {
+		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
+			Kind: state.ItemPlanApproval,
+			Key:  "plan-approval-" + pendingPlan.Req.ID,
+		})
+	}
+	if !isChild && a.Prefs.TodoInTranscript() && cards.HasOpenSessionTodos(a.App, view) {
+		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
+			Kind: state.ItemTodoCard,
+			Key:  "todo-transcript-" + view.UiKey(),
+		})
+	}
 
 	maxW := a.ChatMaxWidth()
 	sessionKey := view.UiKey()
@@ -221,6 +232,10 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 							ui.Column(c).FillWidth().Padding(12, 0, 12, 0).Children(func() {
 								chattools.BuildPlanApprovalCardFor(a.App, c, cp, pendingPlan, pendingPlanExtra, p)
 							})
+						case state.ItemTodoCard:
+							ui.Column(c).FillWidth().Padding(10, 0, 6, 0).Children(func() {
+								cards.BuildTranscriptTodoCard(a.App, c, view, p)
+							})
 						case state.ItemTail:
 							a.buildTranscriptTailFor(c, view, cp, it.TurnMessages, it.LastReplyMsg, it.SessionActive, lastReplyRevealed, p)
 						}
@@ -350,7 +365,10 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			if stageH <= 0 && isLegacy {
 				stageH = a.ChatPaneHandle.Bounds(c).H
 			}
+			prev := a.RenderPane
+			a.RenderPane = cp
 			cards.BuildFloatingTodoCard(a.App, c, view, width, stageH, p)
+			a.RenderPane = prev
 		}
 	})
 }

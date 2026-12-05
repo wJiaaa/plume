@@ -48,38 +48,39 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	h.app.CurrentID = sess.ID
 	h.settle()
 
-	if !h.tester.HasText("实现核心逻辑") {
-		t.Fatalf("待办卡默认应展开并显示条目，画面=%q", h.tester.Texts())
+	if !h.tester.HasText("完成设计文档") || !h.tester.HasText("停在 · 实现核心逻辑") {
+		t.Fatalf("待办卡默认应展开并显示动态标题与列表条目，画面=%q", h.tester.Texts())
 	}
 
-	// 正常动效下点击收起：55ms 途中内容仍在，320ms 落定后彻底卸载。
-	if err := h.tester.Click("待办清单 1/2"); err != nil {
+	const todoHeadLabel = "停在 · 实现核心逻辑 1/2"
+	// 正常动效下点击收起：55ms 途中内容仍在，320ms 落定后彻底卸载（标题仍保留当前停在步骤）。
+	if err := h.tester.Click(todoHeadLabel); err != nil {
 		t.Fatalf("点击待办卡标题收起失败: %v", err)
 	}
 	h.tester.Advance(55 * time.Millisecond)
 	h.tester.Frame()
-	if !h.tester.HasText("实现核心逻辑") {
+	if !h.tester.HasText("完成设计文档") {
 		t.Fatal("待办卡收起 55ms 途中列表内容不应瞬间卸载")
 	}
 	h.tester.Advance(300 * time.Millisecond)
 	h.tester.Frame()
-	if h.tester.HasText("实现核心逻辑") {
+	if h.tester.HasText("完成设计文档") {
 		t.Fatal("待办卡收起 355ms 后列表内容应彻底卸载")
 	}
 
 	// ReduceMotion=on 时单帧展开与收起。
 	h.app.Prefs.ReduceMotion = "on"
 	h.tester.Frame()
-	if err := h.tester.Click("待办清单 1/2"); err != nil {
+	if err := h.tester.Click(todoHeadLabel); err != nil {
 		t.Fatalf("ReduceMotion=on 展开待办卡失败: %v", err)
 	}
-	if !h.tester.HasText("实现核心逻辑") {
+	if !h.tester.HasText("完成设计文档") {
 		t.Fatal("ReduceMotion=on 时展开待办卡应单帧到位")
 	}
-	if err := h.tester.Click("待办清单 1/2"); err != nil {
+	if err := h.tester.Click(todoHeadLabel); err != nil {
 		t.Fatalf("ReduceMotion=on 收起待办卡失败: %v", err)
 	}
-	if h.tester.HasText("实现核心逻辑") {
+	if h.tester.HasText("完成设计文档") {
 		t.Fatal("ReduceMotion=on 时收起待办卡应单帧卸载")
 	}
 }

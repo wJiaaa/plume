@@ -30,9 +30,10 @@ func (todoWriteTool) Definition() llm.ToolDefinition {
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"id":      map[string]any{"type": "string"},
-							"content": map[string]any{"type": "string"},
-							"status":  map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed"}},
+							"id":         map[string]any{"type": "string"},
+							"content":    map[string]any{"type": "string"},
+							"status":     map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed"}},
+							"activeForm": map[string]any{"type": "string"},
 						},
 						"required": []string{"id", "content", "status"},
 					},

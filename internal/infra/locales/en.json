@@ -1900,5 +1900,18 @@
   "settingsNavAgents": "Agents",
   "settingsAgentsIntro": "Manage subagent instructions, allowed tools, look, and model preferences.",
   "settingsAgentsPluginDisabled": "The Subagents plugin is currently disabled. Re-enable it in Plugins to manage subagents here.",
-  "settingsAgentsOpenPlugins": "Open Plugins"
+  "settingsAgentsOpenPlugins": "Open Plugins",
+  "todoPause": "Pause",
+  "todoRetryStep": "Try this step again",
+  "todoResume": "Carry on",
+  "todoPausedAt": "Paused · {step}",
+  "todoStalledAt": "Stopped at · {step}",
+  "todoNotStarted": "Not started",
+  "todoFailed": "Failed",
+  "todoPaused": "Paused",
+  "todoPendingCount": "{count} to go",
+  "settingsTodoPositionTitle": "Todo list position",
+  "settingsTodoPositionDetail": "Top right floats in wide layouts and falls back above the composer when narrow; End of chat embeds the list at the bottom of the conversation.",
+  "settingsTodoPositionCorner": "Top right",
+  "settingsTodoPositionTranscript": "End of chat"
 }
