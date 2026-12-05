@@ -153,9 +153,11 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 
 		left := float32(math.Round(float64((windowWidth - dialogWidth) / 2)))
 		top := float32(math.Round(float64((windowHeight - dialogHeight) / 2)))
+		// 设置大浮层铺页面底色（p.Shell）而非浮层纸（p.Float），外框降档到 p.LineSoft，
+		// 避免深色下 LineFloat 比内部 p.Line 分隔线和左侧栏底色亮出一截。
 		card := ui.Row(c.Key("settings-card")).Absolute().Left(left).Top(top).
 			Size(dialogWidth, dialogHeight).AlignItems(ui.Stretch).
-			Radius(p.RDialog).Background(p.Shell).Border(1, p.LineFloat).Clip().
+			Radius(p.RDialog).Background(p.Shell).Border(1, p.LineSoft).Clip().
 			Role(ui.RoleDialog).Label(m.SettingsTitle())
 		if leaving {
 			card.IgnoreInput(true).AccessHidden(true)
