@@ -24,6 +24,7 @@ type Options struct {
 	Width             float32
 	Height            float32
 	ReadOnly          bool
+	Popout            bool
 	Placeholder       string
 	HeaderSlot        func(c *ui.Context, p theme.Palette)
 	EmptySlot         func(c *ui.Context, p theme.Palette)
@@ -242,14 +243,29 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 			ui.Row(chatPane.Key(c, "childchat-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
 				transcript.BuildChatPaneFor(a, c, p, chatPane)
 			})
+			if !opts.Popout {
+				a.RegisterVisibleChildPane(chatPane)
+			}
 			return
 		}
 
 		paneEl := ui.Column(chatPane.Key(c, "childchat-pane")).Grow(1).MinHeight(0).FillWidth().Background(p.Shell).Bind(&chatPane.PaneHandle)
 		chatPane.PaneRect = paneEl.Bounds()
+		modalOpen := a.Bus.HasModalBackdropOpen != nil && a.Bus.HasModalBackdropOpen()
+		dragOver := false
 		if !opts.ReadOnly {
-			if files := paneEl.DroppedFiles(); len(files) > 0 && a.Bus.AttachFilePaths != nil {
-				a.Bus.AttachFilePaths(files)
+			if !opts.Popout {
+				a.RegisterVisibleChildPane(chatPane)
+			}
+			if !modalOpen {
+				if files := paneEl.DroppedFiles(); len(files) > 0 {
+					if a.Bus.AttachFilePathsFor != nil {
+						a.Bus.AttachFilePathsFor(chatPane, files)
+					} else if a.Bus.AttachFilePaths != nil {
+						a.Bus.AttachFilePaths(files)
+					}
+				}
+				dragOver = paneEl.FileDragOver()
 			}
 		}
 		paneEl.Children(func() {
@@ -268,6 +284,9 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 			}
 			if !opts.ReadOnly {
 				composer.BuildComposerFor(a, c, p, chatPane)
+			}
+			if dragOver {
+				transcript.BuildFileDropOverlay(c, chatPane.Key(c, "chat-drop-overlay"), p)
 			}
 		})
 	})

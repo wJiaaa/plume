@@ -19,7 +19,7 @@ import (
 // buildSessionMenuProjectsPage 在同一菜单卡片内渲染「返回 / 项目列表 / 从 X 中移除」页面（对齐旧版 SessionMenu mode="projects"）。
 func (a *view) buildSessionMenuProjectsPage(c *ui.Context, menu *state.SessionMenuState, summary session.Summary, p theme.Palette) {
 	m := locales.In(c.Locale())
-	isRunning := a.IsRunning(summary.ID)
+	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)
 	curProj, _ := a.FindProject(summary.ProjectID)
 
 	kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{

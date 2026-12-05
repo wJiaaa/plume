@@ -39,6 +39,31 @@ func (a *view) openScriptsSettings(projectID string) {
 	}
 }
 
+func (a *view) openScriptEditor(projectID, scriptID string) {
+	a.openScriptsSettings(projectID)
+	sid := strings.TrimSpace(scriptID)
+	if sid == "" {
+		return
+	}
+	store := a.ensureScriptsStore()
+	if store == nil {
+		return
+	}
+	pid := strings.TrimSpace(projectID)
+	if pid == "" {
+		if p := a.ProjectForSession(a.CurrentID); p != nil {
+			pid = p.ID
+		}
+	}
+	list, _ := store.EffectiveForProject(pid)
+	for _, sc := range list {
+		if sc.ID == sid {
+			a.AgentRuntime.ScriptsSettings.Editor.OpenEdit(sc)
+			return
+		}
+	}
+}
+
 func (a *view) scriptsSettingsHost(c *ui.Context) scriptssettings.Host {
 	choices := make([]statediag.ProjectChoice, 0, len(a.Projects))
 	for _, pr := range a.Projects {

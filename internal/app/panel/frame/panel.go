@@ -9,6 +9,7 @@
 package frame
 
 import (
+	"math"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -47,8 +48,8 @@ func (e panelCatalogEntry) isAvailable(ctx stateplugins.PanelAvailabilityContext
 // listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
 func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	mac := runtime.GOOS == "darwin"
-	gitKeys := []string{"Ctrl", "Shift", "G"}
-	gitHint := "Ctrl+Shift+G"
+	gitKeys := []string{"Ctrl", "Shift", "R"}
+	gitHint := "Ctrl+Shift+R"
 	filesKeys := []string{"Ctrl", "P"}
 	filesHint := "Ctrl+P"
 	termKeys := []string{"Ctrl", "`"}
@@ -58,8 +59,8 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	traceKeys := []string{"Ctrl", "L"}
 	traceHint := "Ctrl+L"
 	if mac {
-		gitKeys = []string{"⌘", "⇧", "G"}
-		gitHint = "⌘ ⇧ G"
+		gitKeys = []string{"⌘", "⇧", "R"}
+		gitHint = "⌘ ⇧ R"
 		filesKeys = []string{"⌘", "P"}
 		filesHint = "⌘ P"
 		termKeys = []string{"⌃", "`"}
@@ -77,7 +78,7 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			icon:         icons.GitBranch,
 			shortcutKeys: gitKeys,
 			shortcutHint: gitHint,
-			tailKey:      ui.KeyG,
+			tailKey:      ui.KeyR,
 			multiple:     false,
 			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return strings.TrimSpace(ctx.CWD) != "" },
 		},
@@ -245,10 +246,10 @@ func panelTabTooltip(tab *state.PanelTab, m locales.Messages) string {
 	}
 }
 
-// panelWidthFor 给出当前窗口和侧栏宽度下面板实际显示的宽度与拖拽上下限；窗口变窄时只临时收窄，不改写偏好。
+// panelWidthFor 给出当前窗口和侧栏宽度下面板实际显示的宽度与拖拽上下限；严格按会话独立记忆，未拖过默认占可用宽 40%。
 func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth, maxWidth float32) {
-	preferred := state.NormalizePanelWidth(a.Prefs.PanelWidth)
 	if windowWidth <= 0 {
+		preferred := a.sessionPanelPreferredWidth(a.CurrentID, 0)
 		return preferred, kit.PanelMinWidth, preferred
 	}
 	workspaceW := max(float32(0), windowWidth-kit.RailWidth-kit.CardInset)
@@ -256,9 +257,9 @@ func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth
 	if available <= 0 {
 		return 0, 0, 0
 	}
+	preferred := a.sessionPanelPreferredWidth(a.CurrentID, available)
 	contentMin := kit.ContentMinWidth
 	if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.ActiveStageLayout() != nil {
-		// 双分屏激活时为中央两屏各预留 ContentMinWidth（含分割线与卡片描边余量），防止右侧面板挤破双屏。
 		splitMin := kit.ContentMinWidth*2 + 2
 		if available >= splitMin+kit.PanelMinWidth {
 			contentMin = splitMin
@@ -269,7 +270,6 @@ func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth
 		minWidth = kit.PanelMinWidth
 		return min(max(preferred, minWidth), maxWidth), minWidth, maxWidth
 	}
-	// 窄窗下按一半上限收窄，保留对话与面板双方可见，窗口拉宽后恢复偏好宽度。
 	maxWidth = min(kit.PanelMinWidth, available*0.5)
 	minWidth = maxWidth
 	return min(preferred, maxWidth), minWidth, maxWidth
@@ -279,9 +279,30 @@ func (a *view) finishPanelDrag() {
 	a.PanelResizer.Finish(a.Bus.SyncCurrentSessionPanelPersistence)
 }
 
-// buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，拖动即时改宽，双击回默认。
+// buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，
+// 有会话时按当前会话独立改宽、双击回 40% 动态默认；空白页兼容沿用 Prefs.PanelWidth。
 func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset float32) (width float32, active bool) {
 	m := locales.In(c.Locale())
+	avail := max(float32(0), winW-kit.RailWidth-kit.CardInset-sidebarW)
+	prefPtr := &a.Prefs.PanelWidth
+	defW := kit.PanelDefaultWidth
+	onCommit := a.SavePreferences
+	onReset := func() {
+		a.Prefs.PanelWidth = kit.PanelDefaultWidth
+		a.SavePreferences()
+	}
+	if a.CurrentID != "" {
+		st := a.ensureSessionPanelWidthSlot(a.CurrentID)
+		prefPtr = &st.Width
+		defW = min(maxPanelW, max(minPanelW, float32(math.Round(float64(avail*paneDefaultShare)))))
+		onCommit = a.Bus.SyncCurrentSessionPanelPersistence
+		onReset = func() {
+			st.Width = 0
+			if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+				a.Bus.SyncCurrentSessionPanelPersistence()
+			}
+		}
+	}
 	return kit.BuildEdgeResizer(c, &a.PanelResizer, kit.EdgeResizerSpec{
 		Key:          "panel-resizer",
 		Label:        m.PanelResizeLabel(),
@@ -290,16 +311,16 @@ func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanel
 		CurWidth:     panelW,
 		MinWidth:     minPanelW,
 		MaxWidth:     maxPanelW,
-		DefaultWidth: kit.PanelDefaultWidth,
-		PrefWidth:    &a.Prefs.PanelWidth,
+		DefaultWidth: defW,
+		PrefWidth:    prefPtr,
 		InvertDelta:  true,
 		LeftX:        func(w float32) float32 { return winW - kit.CardInset - w - 4 },
 		Recompute: func() float32 {
 			w, _, _ := a.panelWidthFor(winW, sidebarW)
 			return w
 		},
-		OnReset:  a.SavePreferences,
-		OnCommit: a.Bus.SyncCurrentSessionPanelPersistence,
+		OnReset:  onReset,
+		OnCommit: onCommit,
 	})
 }
 

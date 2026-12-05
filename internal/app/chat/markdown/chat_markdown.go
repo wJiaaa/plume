@@ -13,8 +13,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// plumeMarkdownTheme 对齐 Plume markdown.css 的回复正文排版，同时支持用户调整字体、字号、代码行高、浅深代码主题与行内代码配色。
-func plumeMarkdownTheme(p theme.Palette, uiFont, codeFont string, bodyFontSize, codeFontSize, codeLineHeight float32, lightThemeID, darkThemeID string, inline codetheme.InlineSpec) *markdown.Theme {
+// plumeMarkdownTheme 对齐 Plume markdown.css 的回复正文排版，同时消费 Preferences.CodeStyle（含行内代码描边与代码字距）。
+func plumeMarkdownTheme(p theme.Palette, uiFont, codeFont string, bodyFontSize, codeFontSize, codeLineHeight float32, lightThemeID, darkThemeID string, inline codetheme.InlineSpec, inlineCodeBorder bool) *markdown.Theme {
 	if bodyFontSize <= 0 {
 		bodyFontSize = 14
 	}
@@ -39,6 +39,12 @@ func plumeMarkdownTheme(p theme.Palette, uiFont, codeFont string, bodyFontSize, 
 	darkSpec := codetheme.FindDark(darkThemeID)
 	codeColors := codetheme.SyntaxColors(p, fallbackCodeBg, lightThemeID, darkThemeID)
 	inlineCodeBg, inlineCodeFg := codetheme.ResolveInlineColors(p, fallbackCodeBg, lightSpec, darkSpec, inline)
+	codeBlockBorder := p.Ink.Alpha(0.10)
+	if inlineCodeBorder {
+		// 行内代码描边开启时，同步提升行内代码底色对比与代码框边界清晰度。
+		inlineCodeBg = inlineCodeBg.Mix(p.Ink, kit.LerpFloat32(0.06, 0.10, d))
+		codeBlockBorder = p.Ink.Alpha(0.16)
+	}
 	markBg := p.Warning.Alpha(kit.LerpFloat32(0.26, 0.32, d))
 
 	const gap = 0.65
@@ -65,7 +71,7 @@ func plumeMarkdownTheme(p theme.Palette, uiFont, codeFont string, bodyFontSize, 
 		QuoteBarWidth:       2,
 		Rule:                p.Ink.Alpha(0.20),
 		CodeBlockBackground: codeColors.Background,
-		CodeBlockBorder:     p.Ink.Alpha(0.10),
+		CodeBlockBorder:     codeBlockBorder,
 		CodeBlockRadius:     p.RBtn,
 		CodeBlockPadding:    12 / bodyFontSize,
 		CodeColors:          codeColors,
@@ -117,19 +123,22 @@ func (a *view) replyMarkdownTheme(p theme.Palette) *markdown.Theme {
 		p = a.MdAnimPal
 	}
 	// 正文阅读字号对齐旧 Plume 规范：界面字号 + 1（行高 1.6、字距 0.012em）。
+	cs := a.Prefs.CodeStyle()
+	cs.Font = a.ResolvedCodeFont()
 	key := state.MdThemeKey{
 		Palette:        p,
 		UiFont:         a.Prefs.UiFontStack(),
-		CodeFont:       a.ResolvedCodeFont(),
+		CodeFont:       cs.Font,
 		FontSize:       a.Prefs.FontSizeValue() + 1,
-		CodeFontSize:   a.Prefs.CodeFontSizeValue(),
-		CodeLineHeight: a.Prefs.CodeLineHeightValue(),
-		CodeLightTheme: a.Prefs.CodeLightThemeID(),
-		CodeDarkTheme:  a.Prefs.CodeDarkThemeID(),
-		InlineCode:     a.Prefs.InlineCodeSpec(),
+		CodeFontSize:   cs.FontSize,
+		CodeLineHeight: cs.LineHeight,
+		CodeLightTheme: cs.LightThemeID,
+		CodeDarkTheme:  cs.DarkThemeID,
+		InlineCode:     cs.InlineCode,
 	}
-	if a.MdTheme == nil || a.MdThemeKey != key {
-		a.MdTheme = plumeMarkdownTheme(p, key.UiFont, key.CodeFont, key.FontSize, key.CodeFontSize, key.CodeLineHeight, key.CodeLightTheme, key.CodeDarkTheme, key.InlineCode)
+	extraChanged := syncCodeStyleExtraKey(a.App, cs.InlineCodeBorder, cs.LetterSpacingEm)
+	if a.MdTheme == nil || a.MdThemeKey != key || extraChanged {
+		a.MdTheme = plumeMarkdownTheme(p, key.UiFont, key.CodeFont, key.FontSize, key.CodeFontSize, key.CodeLineHeight, key.CodeLightTheme, key.CodeDarkTheme, key.InlineCode, cs.InlineCodeBorder)
 		a.MdThemeKey = key
 		a.BubbleMDTheme = nil
 		a.ThinkingMDTheme = nil
@@ -181,9 +190,7 @@ func (a *view) buildDocumentMarkdown(c *ui.Context, key, text, docDir string, p 
 	opts.WrapCode = true
 	opts.ShareSelection = true
 	opts.Reveal = nil
-	if docDir != "" {
-		a.configureDocumentMarkdownOptions(c, opts, p, docDir)
-	}
+	a.configureDocumentMarkdownOptions(c, opts, p, docDir)
 	wrap.Children(func() {
 		markdown.View(c.Key(key+"-md"), text, opts)
 	})

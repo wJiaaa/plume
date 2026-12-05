@@ -76,6 +76,7 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(func() { store.Close() })
 	h := &harness{t: t, store: store, model: &scriptedModel{next: make(chan string)}, updates: make(chan func(), 256)}
 	h.app = newApp(dataDir, store, defaultPreferences(), func(fn func()) { h.updates <- fn })
+	h.app.ReadClipboardFiles = nil
 	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model {
 		h.usedIDs = append(h.usedIDs, modelID)
 		return h.model
@@ -1045,17 +1046,17 @@ func TestSidePanelAddMenuPopoverAndShortcuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	h.tester.Key(0, ui.KeyG)
+	h.tester.Key(0, ui.KeyR)
 	h.settle()
 	if h.app.PanelAddMenuOpen || len(h.app.PanelTabs) != 3 || h.app.ActivePanelTab().Kind != panelGit {
-		t.Fatalf("在添加面板菜单里按 g 应打开 Git：menuOpen=%v tabs=%d active=%+v", h.app.PanelAddMenuOpen, len(h.app.PanelTabs), h.app.ActivePanelTab())
+		t.Fatalf("在添加面板菜单里按 r 应打开 Git：menuOpen=%v tabs=%d active=%+v", h.app.PanelAddMenuOpen, len(h.app.PanelTabs), h.app.ActivePanelTab())
 	}
 
-	// 面板快捷键切关语义：当前就在 Git 上，按 ⇧⌘G 收起面板；再按 ⌘P 直接打开并切到项目文件；再按 ⌃` 切到终端；再按 ⌃` 收起。
-	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyG)
+	// 面板快捷键切关语义：当前就在 Git 上，按 ⇧⌘R 收起面板；再按 ⌘P 直接打开并切到项目文件；再按 ⌃` 切到终端；再按 ⌃` 收起。
+	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyR)
 	h.settle()
 	if h.app.PanelOpen {
-		t.Fatal("当前停在 Git 面板时按 ⇧⌘G 应收起面板")
+		t.Fatal("当前停在 Git 面板时按 ⇧⌘R 应收起面板")
 	}
 	h.tester.Key(ui.Cmd, ui.KeyP)
 	h.settle()

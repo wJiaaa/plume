@@ -183,42 +183,20 @@ func (a *view) handleQueueGripDrag(grip ui.Element, view *state.SessionView, idx
 }
 
 func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, pc paneComposer, q session.QueueItem, running bool, nowTip string, m locales.Messages, p theme.Palette) {
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-		if reg := a.AgentRuntime.Plugins; reg != nil {
-			acts := reg.QueueActions(stateplugins.QueueActionReq{
-				PaneID:    pc.cp.ID,
-				SessionID: pc.sid,
-				ItemID:    q.ID,
-				ItemText:  q.Text,
-				IsChild:   pc.cp.IsChild(),
-			}, m)
-			for _, item := range acts {
-				act := item
-				actKey := pc.scoped("qplug-" + q.ID + "-" + act.Key)
-				if act.Icon != nil {
-					a.queueIconButton(c, actKey, act.Icon, act.Label, act.Label, false, act.Disabled, p, func() {
-						if act.OnClick != nil {
-							act.OnClick(c)
-						}
-					})
-				} else {
-					btn := ui.ButtonBase(c.Key(actKey)).Height(22).Padding(0, 6).Radius(p.RSM).Center().
-						Cursor(ui.CursorPointer).Disabled(act.Disabled).Label(act.Label).Tooltip(act.Label)
-					p.Hover(btn)
-					if btn.Hovered() && !act.Disabled {
-						btn.Background(p.CardHover)
-					}
-					btn.Children(func() {
-						ui.Text(c, act.Label).FontSize(11.5).TextColor(p.InkMuted).SingleLine()
-					})
-					btn.OnClick(func() {
-						if act.OnClick != nil {
-							act.OnClick(c)
-						}
-					})
-				}
-			}
-		}
+	var pluginActs []stateplugins.QueueActionItem
+	if reg := a.AgentRuntime.Plugins; reg != nil {
+		pluginActs = reg.QueueActions(stateplugins.QueueActionReq{
+			PaneID:    pc.cp.ID,
+			SessionID: pc.sid,
+			ItemID:    q.ID,
+			ItemText:  q.Text,
+			IsChild:   pc.cp.IsChild(),
+		}, m)
+	}
+	row := ui.Row(pc.key(c, "qacts-"+q.ID)).Shrink(0).AlignItems(ui.Center).Gap(4)
+	moreOpen := ui.Local(row, "qmore-open", func() bool { return false })
+	moreHandle := ui.Local(row, "qmore-handle", func() ui.Handle { return ui.Handle{} })
+	row.Children(func() {
 		if running && !q.Steered && a.Bus.PromoteQueueItemToSteer != nil {
 			a.queueIconButton(c, pc.scoped("qsteer-"+q.ID), icons.CornerUpRight, m.QueuePromoteSteer(), m.QueuePromoteSteer(), false, false, p, func() {
 				a.Bus.PromoteQueueItemToSteer(view, q.ID)
@@ -234,12 +212,72 @@ func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, pc p
 				a.Bus.RemoveQueueItem(view, q.ID)
 			}
 		})
-		a.queueIconButton(c, pc.scoped("qedit-"+q.ID), icons.Pencil, m.ChatEditMessageLabel(), m.ChatEditMessageLabel(), false, false, p, func() {
-			if a.Bus.EditQueueItem != nil {
-				a.Bus.EditQueueItem(c, view, q.ID)
-			}
+		if len(pluginActs) == 0 {
+			a.queueIconButton(c, pc.scoped("qedit-"+q.ID), icons.Pencil, m.ChatEditMessageLabel(), m.ChatEditMessageLabel(), false, false, p, func() {
+				if a.Bus.EditQueueItem != nil {
+					a.Bus.EditQueueItem(c, view, q.ID)
+				}
+			})
+			return
+		}
+		kit.IconButton(c, p, kit.IconButtonSpec{
+			Key:         pc.scoped("qmore-" + q.ID),
+			Icon:        icons.MoreHorizontal,
+			Label:       "更多操作",
+			Tooltip:     "更多操作",
+			Size:        22,
+			IconSize:    13.5,
+			Radius:      p.RSM,
+			Active:      *moreOpen,
+			Expanded:    *moreOpen,
+			HasExpanded: true,
+			NoTooltip:   *moreOpen,
+			Handle:      moreHandle,
+			OnClick: func() {
+				*moreOpen = !*moreOpen
+			},
 		})
 	})
+	if len(pluginActs) > 0 && *moreOpen {
+		kit.Popover(c, p, kit.PopoverSpec{
+			Key:          pc.scoped("qmore-pop-" + q.ID),
+			AnchorHandle: *moreHandle,
+			Placement:    kit.PopoverTop,
+			Align:        kit.PopoverAlignEnd,
+			Width:        180,
+			Role:         ui.RoleMenu,
+			Label:        "更多操作",
+			OnClose:      func() { *moreOpen = false },
+			Body: func(_ ui.Element) {
+				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+					Key:   pc.scoped("qmore-edit-" + q.ID),
+					Icon:  icons.Pencil,
+					Label: m.ChatEditMessageLabel(),
+					OnClick: func() {
+						*moreOpen = false
+						if a.Bus.EditQueueItem != nil {
+							a.Bus.EditQueueItem(c, view, q.ID)
+						}
+					},
+				})
+				for _, item := range pluginActs {
+					act := item
+					kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+						Key:      pc.scoped("qplug-" + q.ID + "-" + act.Key),
+						Icon:     act.Icon,
+						Label:    act.Label,
+						Disabled: act.Disabled,
+						OnClick: func() {
+							*moreOpen = false
+							if act.OnClick != nil {
+								act.OnClick(c)
+							}
+						},
+					})
+				}
+			},
+		})
+	}
 }
 
 func (a *view) queueIconButton(c *ui.Context, key string, icon *ui.SVG, label, tip string, danger, disabled bool, p theme.Palette, onClick func()) {

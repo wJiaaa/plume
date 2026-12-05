@@ -40,8 +40,18 @@ func BuildTopToolbar(a *state.App, c *ui.Context, p theme.Palette, left, topBarH
 	(&view{App: a}).buildTopToolbar(c, p, left, topBarH)
 }
 
+// BuildTopToolbarForPage 渲染支持隐藏侧栏开关与挂接 PageToolbar 扩展槽的 macOS 浮动顶栏导航控制区。
+func BuildTopToolbarForPage(a *state.App, c *ui.Context, p theme.Palette, left, topBarH float32, showSidebarToggle bool, pageToolbar func()) {
+	(&view{App: a}).buildTopToolbarForPage(c, p, left, topBarH, showSidebarToggle, pageToolbar)
+}
+
 func BuildTopToolbarControls(a *state.App, c *ui.Context, p theme.Palette) {
 	(&view{App: a}).buildTopToolbarControls(c, p)
+}
+
+// BuildTopToolbarControlsForPage 渲染支持隐藏侧栏开关与挂接 PageToolbar 扩展槽的顶栏导航控制区。
+func BuildTopToolbarControlsForPage(a *state.App, c *ui.Context, p theme.Palette, showSidebarToggle bool, pageToolbar func()) {
+	(&view{App: a}).buildTopToolbarControlsForPage(c, p, showSidebarToggle, pageToolbar)
 }
 
 func SidebarWidthFor(a *state.App, windowWidth float32) (width, maxWidth float32) {

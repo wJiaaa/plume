@@ -3,6 +3,7 @@ package rail
 
 import (
 	"math"
+	"strconv"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -70,8 +71,14 @@ func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
 			ui.Box(c.Key("rail-top")).FillWidth().Height(topSpacerH).Shrink(0).DragWindow()
 		}
 		ui.Column(c.Key("rail-primary")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Center).Padding(4, 0).Gap(6).Children(func() {
+			extActive := !a.SettingsOpen && a.ActivePluginRailPage == "" && a.AgentRuntime.SidebarNav.IsExtensions()
+			extBadge := 0
+			if !extActive {
+				extBadge = a.extensionsPendingBadgeCount()
+			}
 			sidebarext.BuildRailNavItems(c, p, &a.AgentRuntime.SidebarNav, sidebarext.RailNavHost{
-				SettingsOpen: a.SettingsOpen || a.ActivePluginRailPage != "",
+				SettingsOpen:    a.SettingsOpen || a.ActivePluginRailPage != "",
+				ExtensionsBadge: extBadge,
 				OnSelectPage: func(_ stateext.SidebarPage) {
 					a.LeavePluginRailPage()
 					a.SettingsOpen = false
@@ -123,6 +130,10 @@ func (a *view) buildRailUpdateButton(c *ui.Context, p theme.Palette) {
 	btn.OnClick(func() {
 		a.CloseTransientPopovers()
 		a.CmdKOpen = false
+		if a.Bus.OpenUpdateDialog != nil {
+			a.Bus.OpenUpdateDialog()
+			return
+		}
 		a.SettingsSection = state.SecAbout
 		a.SettingsOpen = true
 	})
@@ -274,9 +285,8 @@ func (a *view) buildRailPluginPages(c *ui.Context, p theme.Palette, m locales.Me
 		p.Hover(btn.Background(bg)).TextColor(fg)
 		btn.Children(func() {
 			ui.Icon(c, ic).Size(17, 17).TextColor(fg)
-			if spec.BadgeCount > 0 {
-				kit.StatusDot(c.Key("rail-plugin-badge-"+pageID), 7, p.Danger, false).
-					Absolute().Right(5).Top(5).IgnoreInput(true)
+			if !active && spec.BadgeCount > 0 {
+				buildRailBadgePill(c, "rail-plugin-badge-"+pageID, spec.BadgeCount, p)
 			}
 		})
 		btn.OnClick(func() {
@@ -289,4 +299,30 @@ func (a *view) buildRailPluginPages(c *ui.Context, p theme.Palette, m locales.Me
 			a.OpenPluginRailPage(pageID)
 		})
 	}
+}
+
+func (a *view) extensionsPendingBadgeCount() int {
+	return a.AgentRuntime.PendingHooks.PendingCount()
+}
+
+func formatRailBadgeCount(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n > 99 {
+		return "99+"
+	}
+	return strconv.Itoa(n)
+}
+
+func buildRailBadgePill(c *ui.Context, key string, count int, p theme.Palette) {
+	label := formatRailBadgeCount(count)
+	if label == "" {
+		return
+	}
+	ui.Box(c.Key(key)).Absolute().Right(1).Top(1).MinWidth(14).Height(14).Padding(0, 3).Radius(7).
+		Background(p.Danger).Center().IgnoreInput(true).Children(func() {
+		ui.Text(c, label).Font("monospace").FontSize(9).FontWeight(600).LineHeight(1).
+			FontFeatures("tnum").TextColor(p.OnAccent).SingleLine()
+	})
 }

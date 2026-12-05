@@ -9,6 +9,7 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -17,11 +18,15 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) uint64 {
+func transcriptItemsSignature(v *state.SessionView, running, showThinking, blockingBg bool) uint64 {
 	messages := v.Messages
 	h := uint64(14695981039346656037)
 	h = kit.FnvMixBool(h, running)
 	h = kit.FnvMixBool(h, showThinking)
+	h = kit.FnvMixBool(h, blockingBg)
+	if !running {
+		h = kit.FnvMixUint64(h, uint64(cards.CountIncompleteTodos(v)))
+	}
 	if v.LastStop != nil {
 		h = kit.FnvMixString(h, string(v.LastStop.Reason))
 		h = kit.FnvMixString(h, v.LastStop.Error)
@@ -33,6 +38,8 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) 
 		h = kit.FnvMixString(h, r.Via)
 		h = kit.FnvMixString(h, r.Note)
 		h = kit.FnvMixString(h, r.Error)
+		h = kit.FnvMixBool(h, r.Manual)
+		h = kit.FnvMixUint64(h, uint64(r.Retries))
 		h = kit.FnvMixUint64(h, uint64(r.BeforeMsgs))
 		h = kit.FnvMixUint64(h, uint64(r.AfterMsgs))
 		h = kit.FnvMixUint64(h, uint64(r.AfterSeq))
@@ -43,6 +50,7 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) 
 		h = kit.FnvMixUint64(h, uint64(m.Seq))
 		h = kit.FnvMixBool(h, m.Mine)
 		h = kit.FnvMixBool(h, m.Steered)
+		h = kit.FnvMixBool(h, m.Delivery != nil)
 		h = kit.FnvMixString(h, m.ModelID)
 		h = kit.FnvMixBool(h, m.Done)
 		h = kit.FnvMixBool(h, m.ReplyChunkReady())
@@ -52,6 +60,7 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) 
 		h = kit.FnvMixUint64(h, uint64(len(m.DisplayText)))
 		h = kit.FnvMixUint64(h, uint64(len(m.FileRefs)))
 		h = kit.FnvMixUint64(h, uint64(len(m.Images)))
+		h = kit.FnvMixUint64(h, uint64(len(m.ToolImages)))
 		h = kit.FnvMixBool(h, strings.TrimSpace(m.Text) != "")
 		h = kit.FnvMixBool(h, m.Thinking != "")
 		h = kit.FnvMixBool(h, hasVisibleRetryRows(m))
@@ -67,7 +76,7 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) 
 			h = kit.FnvMixBool(h, tc.Pending)
 			h = kit.FnvMixBool(h, tc.Done)
 			h = kit.FnvMixBool(h, chattools.IsUnclassifiedPendingTool(tc))
-			h = kit.FnvMixString(h, tc.Category())
+			h = kit.FnvMixString(h, chattools.ToolCategory(tc))
 			if tc.Changes != nil {
 				h = kit.FnvMixUint64(h, uint64(len(tc.Changes.IDs)))
 				h = kit.FnvMixString(h, tc.Changes.Warning)
@@ -79,11 +88,24 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool) 
 
 // SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
 func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
-	sig := transcriptItemsSignature(v, running, showThinking)
+	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, false)
+}
+
+// SessionTranscriptItemsCachedForApp 结合会话后台阻塞任务状态返回按签名缓存的对话流条目列表。
+func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+	blockingBg := false
+	if a != nil && v != nil {
+		blockingBg = cards.HasBlockingBackgroundWork(a, v.Id)
+	}
+	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, blockingBg)
+}
+
+func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThinking, blockingBg bool) []state.TranscriptItem {
+	sig := transcriptItemsSignature(v, running, showThinking, blockingBg)
 	if v.TranscriptCacheValid && v.TranscriptCacheSig == sig && v.TranscriptCacheCount == len(v.Messages) {
 		return v.TranscriptCacheItems[:len(v.TranscriptCacheItems):len(v.TranscriptCacheItems)]
 	}
-	items := BuildTranscriptItemsForView(v, running, showThinking)
+	items := BuildTranscriptItemsForViewWithOptions(v, running, showThinking, blockingBg)
 	v.TranscriptCacheItems = items
 	v.TranscriptCacheSig = sig
 	v.TranscriptCacheCount = len(v.Messages)
@@ -203,4 +225,37 @@ func hasVisibleRetryRows(m *state.ChatMessage) bool {
 		}
 	}
 	return false
+}
+
+func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
+	for _, m := range turnMsgs {
+		for _, tc := range m.ToolCalls {
+			if tc != nil && tc.Changes != nil && (len(tc.Changes.IDs) > 0 || tc.Changes.Warning != "") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) []state.TranscriptItem {
+	if len(items) > 0 {
+		switch items[len(items)-1].Kind {
+		case state.ItemReply, state.ItemToolGroup, state.ItemThinking, state.ItemRetry:
+			last := &items[len(items)-1]
+			last.HasTail = true
+			last.TurnMessages = lastTurn
+			last.LastReplyMsg = lastReply
+			last.SessionActive = running
+			return items
+		}
+	}
+	return append(items, state.TranscriptItem{
+		Kind:          state.ItemTail,
+		Key:           "transcript-tail",
+		TopGap:        6,
+		TurnMessages:  lastTurn,
+		LastReplyMsg:  lastReply,
+		SessionActive: running,
+	})
 }

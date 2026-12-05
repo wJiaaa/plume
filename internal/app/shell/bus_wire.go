@@ -361,6 +361,15 @@ func (a *app) wireBus() {
 	a.Bus.OpenMemoryFilePreview = bind2(s, turnhost.OpenMemoryFilePreview)
 	a.Bus.HasExtensionsModalOpen = bind0R(s, turnhost.HasExtensionsModalOpen)
 	a.Bus.RefreshPendingHooks = bind1(s, turnhost.RefreshPendingHooksForWorkspace)
+	a.Bus.ApplyCompactionProgress = chattranscript.ApplyCompactionProgressToView
+	a.Bus.TriggerEndpointDiscovery = bind1(s, panelframe.TriggerEndpointDiscoveryForSession)
+	a.Bus.OpenScriptEditor = bind2(s, setdialog.OpenScriptEditor)
+	a.Bus.QuoteTerminalPaths = func(tab *state.PanelTab, paths []string) string {
+		return panelterminal.QuotePathsForShellKind(paths, panelterminal.DetectTabShellKind(tab))
+	}
+	a.Bus.OpenUpdateDialog = bind0(s, deskupdater.OpenUpdateDialog)
+	a.Bus.BuildUpdateDialog = func(c *ui.Context, p theme.Palette) { deskupdater.BuildUpdateDialog(s, c, p) }
+	a.Bus.IsUpdateDialogOpen = bind0R(s, deskupdater.IsUpdateDialogOpen)
 	sessionops.WireBus(s, sessionops.BusDeps{
 		StartTurn:              a.startTurn,
 		TruncateAndRun:         a.truncateAndRunTurn,

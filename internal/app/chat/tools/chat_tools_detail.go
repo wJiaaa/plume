@@ -4,6 +4,7 @@ package tools
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,11 +15,12 @@ import (
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildToolCallDetail(c *ui.Context, itemKey string, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
+func (a *view) buildToolCallDetail(c *ui.Context, sessionID, itemKey string, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
 	m := locales.In(c.Locale())
 	rawInput := tc.EffectiveInput()
 	ui.Column(c.Key(itemKey + "-detail")).FillWidth().Gap(6).Children(func() {
@@ -113,15 +115,23 @@ func (a *view) buildToolCallDetail(c *ui.Context, itemKey string, tc *state.Tool
 			}
 		}
 
-		// 3. bash 命令框（对齐 CommandBox：$ 淡色前缀 + shell 词法着色 + 悬停复制按钮）。
-		if tc.Name == "bash" {
+		// 3. bash / monitor 命令框与专属结构化详情（协作工具、定时唤醒与后台任务终态）。
+		if tc.Name == "bash" || tc.Name == "monitor" {
 			cmd := tc.EnsureParsedArgs().Command
+			if cmd == "" {
+				cmd = ExtractToolJSONString(rawInput, "command")
+			}
 			if cmd != "" {
 				a.buildCommandCodeBox(c, itemKey+"-cmd", cmd, &tc.CopiedUntil, p)
 			}
-		} else if tc.Name != "read" && len(rawInput) > 0 && string(bytes.TrimSpace(rawInput)) != "{}" {
+		} else if a.buildSpecializedToolMetaRows(c, sessionID, itemKey, tc, p) {
+			// 已渲染结构化详情，跳过冗余裸 JSON 框。
+		} else if tc.Name != "read" && tc.Name != "bg_delivery" && len(rawInput) > 0 && string(bytes.TrimSpace(rawInput)) != "{}" {
 			// 4. 通用工具（ls / glob / grep 等）：展示带 JSON 词法着色的参数框（对齐 JsonBox）。
 			a.buildJSONCodeBox(c, itemKey+"-args", rawInput, p)
+		}
+		if bgStatusText, bgStatusCol := a.bgJobTerminalStatusNotice(sessionID, tc, p); bgStatusText != "" {
+			ui.Text(c, bgStatusText).FontSize(12).FontWeight(500).TextColor(bgStatusCol)
 		}
 
 		// 5. 输出区：运行中展示实时流式输出 + 计时；完成后展示带悬停复制键的输出框（上限 20,000 字）。
@@ -143,11 +153,13 @@ func (a *view) buildToolCallDetail(c *ui.Context, itemKey string, tc *state.Tool
 			a.buildToolOutputBox(c, itemKey+"-out", tc.Result, tc.IsRealFailure(), &tc.OutCopiedUntil, maxOutputRunes, p)
 			return
 		}
-		switch tc.Status {
+		switch a.effectiveToolCallStatus(sessionID, tc) {
 		case "stopped":
 			ui.Text(c, m.ToolStatusStopped()).FontSize(12).TextColor(p.InkFaint)
 		case "denied":
 			ui.Text(c, m.ToolStatusCanceled()).FontSize(12).TextColor(p.InkFaint)
+		case "unanswered":
+			ui.Text(c, "没人回答").FontSize(12).TextColor(p.InkFaint)
 		default:
 			ui.Text(c, m.ToolNoOutput()).FontSize(12).TextColor(p.InkFaint)
 		}
@@ -261,4 +273,109 @@ func (a *view) buildJSONCodeBox(c *ui.Context, key string, raw json.RawMessage, 
 			ui.RichText(c, spans...).LineHeight(1.5).Selectable()
 		})
 	})
+}
+
+type detailKVRow struct {
+	label string
+	value string
+}
+
+// buildSpecializedToolMetaRows 为协作工具与定时唤醒工具渲染可读的结构化键值对详情。
+func (a *view) buildSpecializedToolMetaRows(c *ui.Context, sessionID, itemKey string, tc *state.ToolCallEntry, p theme.Palette) bool {
+	raw := tc.EffectiveInput()
+	var rows []detailKVRow
+	add := func(label, val string) {
+		if strings.TrimSpace(val) != "" {
+			rows = append(rows, detailKVRow{label: label, value: strings.TrimSpace(val)})
+		}
+	}
+	switch tc.Name {
+	case "read_main_chat":
+		add("检索词", ExtractToolJSONString(raw, "query"))
+		if start := ExtractToolJSONString(raw, "start"); start != "" {
+			add("方向", start)
+		}
+		if ret, ok := extractToolJSONInt(tc.Details, "returned"); ok {
+			tot, _ := extractToolJSONInt(tc.Details, "totalMatches")
+			add("返回条数", fmt.Sprintf("%d / %d", ret, tot))
+		}
+	case "control_main":
+		add("动作", ExtractToolJSONString(raw, "action"))
+		if extractToolJSONBool(raw, "discardPlan") {
+			add("清理计划", "是")
+		}
+		if q, ok := extractToolJSONInt(tc.Details, "queuedCount"); ok {
+			add("排队消息", fmt.Sprintf("%d 条", q))
+		}
+		if pending, ok := extractToolJSONInt(tc.Details, "pendingChildTasks"); ok && pending > 0 {
+			add("待返回子任务", fmt.Sprintf("%d 个", pending))
+		}
+	case "send_to_session":
+		to := ExtractToolJSONString(tc.Details, "toTitle")
+		if to == "" {
+			to = ExtractToolJSONString(raw, "to")
+		}
+		add("目标会话", to)
+		add("投递状态", ExtractToolJSONString(tc.Details, "fate"))
+		add("消息内容", ExtractToolJSONString(raw, "message"))
+	case "cron_create", "schedule_wakeup", "cron_delete", "cron_list":
+		add("任务编号", ExtractToolJSONString(raw, "id"))
+		add("规则", ExtractToolJSONString(raw, "cron"))
+		add("原因", ExtractToolJSONString(raw, "reason"))
+		add("指令", ExtractToolJSONString(raw, "prompt"))
+		if sec, ok := extractToolJSONInt(raw, "delay_seconds"); ok && sec > 0 {
+			add("延迟", formatDelaySecondsZH(sec))
+		}
+		if a.effectiveToolCallStatus(sessionID, tc) == "stopped" {
+			add("状态", "已停止")
+		}
+	default:
+		return false
+	}
+	if len(rows) == 0 {
+		return true
+	}
+	ui.Column(c.Key(itemKey+"-meta")).FillWidth().Padding(7, 10).Gap(4).Radius(p.RBtn).
+		Background(p.Card).Border(1, p.LineSoft).Children(func() {
+		for _, r := range rows {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, r.label).FontSize(12).TextColor(p.InkFaint).Width(68).Shrink(0)
+				ui.Text(c, r.value).FontSize(12).LineHeight(1.45).TextColor(p.Ink).Selectable().Grow(1).MinWidth(0)
+			})
+		}
+	})
+	return true
+}
+
+func (a *view) bgJobTerminalStatusNotice(sessionID string, tc *state.ToolCallEntry, p theme.Palette) (string, ui.Color) {
+	if tc == nil || !tc.Done {
+		return "", ui.Transparent
+	}
+	if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok {
+		switch snap.Status {
+		case bgjobs.StatusExited:
+			if snap.ExitCode != nil {
+				return fmt.Sprintf("在后台跑完了（退出码 %d）", *snap.ExitCode), p.Ok
+			}
+			return "在后台跑完了", p.Ok
+		case bgjobs.StatusFailed:
+			if snap.ExitCode != nil {
+				return fmt.Sprintf("在后台失败（退出码 %d）", *snap.ExitCode), p.Danger
+			}
+			return "在后台失败", p.Danger
+		case bgjobs.StatusStopped:
+			return "已停止", p.InkFaint
+		}
+	}
+	if tc.Name == "bash_output" || tc.Name == "bg_delivery" {
+		switch strings.ToLower(strings.TrimSpace(ExtractToolJSONString(tc.Details, "status"))) {
+		case "exited":
+			return "在后台跑完了", p.Ok
+		case "failed":
+			return "在后台失败", p.Danger
+		case "stopped":
+			return "已停止", p.InkFaint
+		}
+	}
+	return "", ui.Transparent
 }

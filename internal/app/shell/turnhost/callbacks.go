@@ -322,6 +322,14 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		r := run
 		d.UpdateAndNotify(func() { upsertCompactionRun(d.View, r) })
 	}
+	cb.OnCompactionProgress = func(ev agent.CompactionProgress) {
+		e := ev
+		d.UpdateAndNotify(func() {
+			if d.App != nil && d.App.Bus.ApplyCompactionProgress != nil {
+				d.App.Bus.ApplyCompactionProgress(d.View, string(e.Stage), e.Manual, e.Via, e.Reason, e.Attempt, e.Error, e.BeforeMsgs, e.AfterMsgs, e.Run)
+			}
+		})
+	}
 	cb.OnContextEstimate = func(est session.ContextEstimate) {
 		cp := est
 		d.UpdateAndNotify(func() { d.View.ContextEstimate = &cp })

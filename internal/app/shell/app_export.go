@@ -192,15 +192,22 @@ func (a *app) attachFilePathsFor(cp *state.ChatPane, paths []string) {
 	}
 }
 
-// tryPasteClipboardImage 尝试从系统剪贴板读取图片并添加为当前激活窗格附件；无图片返回 false。
+// tryPasteClipboardImage 尝试从系统剪贴板读取文件或图片并添加到当前激活窗格；无附件返回 false。
 func (a *app) tryPasteClipboardImage() bool {
 	return a.tryPasteClipboardImageFor(a.ActivePane())
 }
 
-// tryPasteClipboardImageFor 尝试从系统剪贴板读取图片并添加到指定窗格（在光标处落下内联芯片）。
+// tryPasteClipboardImageFor 尝试从系统剪贴板读取本地文件或图片并添加到指定窗格（在光标处落下内联芯片）。
+// 先检查文件列表再检查位图，避免 macOS 访达复制非图片文件时把文件图标 TIFF 误贴成图片。
 func (a *app) tryPasteClipboardImageFor(cp *state.ChatPane) bool {
 	if cp == nil {
 		cp = a.ActivePane()
+	}
+	if a.ReadClipboardFiles != nil {
+		if paths, err := a.ReadClipboardFiles(); err == nil && len(paths) > 0 {
+			a.attachFilePathsFor(cp, paths)
+			return true
+		}
 	}
 	if a.ReadClipboardImage == nil {
 		return false

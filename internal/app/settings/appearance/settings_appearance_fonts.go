@@ -54,6 +54,10 @@ func (a *view) ensureMonoFontsProbed() {
 	}
 	st.ProbeStarted = true
 	update := a.Update
+	if update == nil {
+		// 无主线程派发回调（如无头单测）时不在后台协程直接写状态，避免与渲染帧竞态。
+		return
+	}
 	go func() {
 		fams := ui.FontFamilies()
 		all := make(map[string]bool, len(fams))
@@ -130,9 +134,9 @@ func (a *view) codeFontMenuOptions(curOpt codeFontOption, matched bool) []codeFo
 	return out
 }
 
-func (a *view) buildUIFontRow(c *ui.Context, p theme.Palette, m locales.Messages) {
+func (a *view) buildUIFontRow(c *ui.Context, p theme.Palette, m locales.Messages, darkMode bool) {
 	st := &a.AppearanceFonts
-	saved := a.Prefs.UiFontStack()
+	saved := a.Prefs.UiFontStackFor(darkMode)
 	if !st.UiFontEditing {
 		st.UiFontDraft = saved
 	}
@@ -150,13 +154,18 @@ func (a *view) buildUIFontRow(c *ui.Context, p theme.Palette, m locales.Messages
 			focused := input.Focused()
 			if st.UiFontDraft != prev {
 				st.UiFontEditing = true
-				a.Prefs.UIFont = state.SanitizeFontStack(st.UiFontDraft)
+				sanitized := state.SanitizeFontStack(st.UiFontDraft)
+				if darkMode {
+					a.Prefs.DarkUIFont = sanitized
+				} else {
+					a.Prefs.LightUIFont = sanitized
+				}
 				a.SavePreferences()
 				a.Bus.NotifyPopoutWindows()
 			}
 			if st.UiFontEditing && !focused {
 				st.UiFontEditing = false
-				st.UiFontDraft = a.Prefs.UiFontStack()
+				st.UiFontDraft = a.Prefs.UiFontStackFor(darkMode)
 			}
 		})
 	})

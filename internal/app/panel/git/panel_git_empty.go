@@ -121,8 +121,56 @@ func (a *view) buildGitNoRepoEmpty(c *ui.Context, tabID int, st *state.GitPanelS
 	})
 }
 
+type gitRepoPickerEntry struct {
+	Path       string
+	Label      string
+	Branch     string
+	IsWorktree bool
+}
+
+func gitRepoPickerEntries(st *state.GitPanelState, baseCWD string) []gitRepoPickerEntry {
+	if st == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []gitRepoPickerEntry
+	for _, wt := range st.Worktrees {
+		clean := filepath.Clean(wt.Path)
+		if clean == "" || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		label := strings.TrimSpace(wt.Label)
+		if label == "" {
+			label = filepath.Base(clean)
+		}
+		out = append(out, gitRepoPickerEntry{Path: clean, Label: label, Branch: wt.Branch, IsWorktree: wt.IsWorktree})
+	}
+	if len(st.SubRepos) > 1 {
+		for _, repoDir := range st.SubRepos {
+			clean := filepath.Clean(repoDir)
+			if clean == "" || seen[clean] {
+				continue
+			}
+			seen[clean] = true
+			label := filepath.Base(clean)
+			if baseCWD != "" {
+				if rel, err := filepath.Rel(baseCWD, clean); err == nil && rel != "" && !strings.HasPrefix(rel, "..") {
+					label = filepath.ToSlash(rel)
+				}
+			}
+			out = append(out, gitRepoPickerEntry{Path: clean, Label: label})
+		}
+	}
+	return out
+}
+
 func (a *view) buildGitRepoPickerPopover(c *ui.Context, tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
-	if !st.RepoMenuOpen || len(st.Worktrees) <= 1 {
+	if !st.RepoMenuOpen || (len(st.Worktrees) <= 1 && len(st.SubRepos) <= 1) {
+		return
+	}
+	entries := gitRepoPickerEntries(st, a.CurrentSessionCWD())
+	if len(entries) <= 1 {
 		return
 	}
 	overlay.Popover(c, p, overlay.PopoverSpec{
@@ -135,15 +183,15 @@ func (a *view) buildGitRepoPickerPopover(c *ui.Context, tabID int, st *state.Git
 		Label:        m.GitRepoSwitch(),
 		OnClose:      func() { st.RepoMenuOpen = false },
 		Body: func(ui.Element) {
-			for i, wt := range st.Worktrees {
-				entry := wt
+			for i, ent := range entries {
+				entry := ent
 				ic := icons.Folder
 				if entry.IsWorktree {
 					ic = icons.GitBranchPlus
 				}
-				selected := entry.Path == st.Status.Root || entry.Path == st.Cwd
+				selected := sameGitScope(st.Cwd, st.Status.Root, entry.Path, entry.Path)
 				sub := entry.Branch
-				if sub == "" {
+				if sub == "" && entry.IsWorktree {
 					sub = m.GitSyncDetached()
 				}
 				overlay.MenuItem(c, p, overlay.MenuItemSpec{

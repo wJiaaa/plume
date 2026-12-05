@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -157,4 +158,77 @@ func (a *view) buildGitBranchRow(c *ui.Context, tabID int, st *state.GitPanelSta
 			})
 		}
 	})
+}
+
+func (a *view) buildGitCommitDialogPopovers(c *ui.Context, tabID int, st *state.GitPanelState, extra *commitDialogExtra, branch string, p theme.Palette, m locales.Messages) {
+	if st.CommitBranchMenuOpen {
+		locals := st.Branches.Local
+		if len(locals) == 0 && branch != "" {
+			locals = []string{branch}
+		}
+		overlay.Popover(c, p, overlay.PopoverSpec{
+			Key:          fmt.Sprintf("git-cm-br-menu-%d", tabID),
+			AnchorHandle: st.CommitBranchAnchor,
+			Placement:    overlay.PlacementBottom,
+			Align:        overlay.AlignStart,
+			Width:        overlay.PopoverWidthDefault,
+			MaxHeight:    260,
+			Label:        m.GitCommitTo(),
+			OnClose:      func() { st.CommitBranchMenuOpen = false },
+			Body: func(ui.Element) {
+				overlay.MenuSection(c, p, "", m.GitCommitTo(), 4)
+				for _, name := range locals {
+					bName := name
+					overlay.MenuItem(c, p, overlay.MenuItemSpec{
+						Key:      fmt.Sprintf("git-cm-br-%d-%s", tabID, bName),
+						Title:    bName,
+						Icon:     icons.GitBranch,
+						IconSize: 12,
+						Selected: bName == branch,
+						OnClick: func() {
+							st.CommitBranchMenuOpen = false
+							st.CommitTargetNew = false
+							if bName == branch {
+								return
+							}
+							a.runGitMutation(st, m.GitBranchesSwitchTo(), func(ctx context.Context, root string) error {
+								return gitutil.SwitchBranch(ctx, root, bName)
+							}, nil)
+						},
+					})
+				}
+				overlay.MenuSeparator(c, p)
+				overlay.MenuItem(c, p, overlay.MenuItemSpec{
+					Key:      fmt.Sprintf("git-cm-br-new-%d", tabID),
+					Title:    m.GitCommitNewBranch(),
+					Icon:     icons.Plus,
+					IconSize: 12,
+					OnClick: func() {
+						st.CommitBranchMenuOpen = false
+						st.CommitTargetNew = true
+						st.CommitNewBranch = ""
+						st.CommitNewBranchInput.Focus(c)
+					},
+				})
+			},
+		})
+	}
+	if extra.langMenuOpen {
+		overlay.Popover(c, p, overlay.PopoverSpec{
+			Key: fmt.Sprintf("git-cm-lang-menu-%d", tabID), AnchorHandle: extra.langAnchor,
+			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 150, MaxHeight: 180,
+			Label:   "提交说明语言",
+			OnClose: func() { extra.langMenuOpen = false },
+			Body: func(ui.Element) {
+				for _, choice := range []commitLangChoice{commitLangAuto, commitLangZh, commitLangEn} {
+					ch := choice
+					overlay.MenuItem(c, p, overlay.MenuItemSpec{
+						Key: fmt.Sprintf("git-cm-lang-%d-%s", tabID, string(ch)), Title: commitLangLabel(ch),
+						Selected: extra.lang == ch,
+						OnClick:  func() { extra.lang = ch; extra.langMenuOpen = false },
+					})
+				}
+			},
+		})
+	}
 }

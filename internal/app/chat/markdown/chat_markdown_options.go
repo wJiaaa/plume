@@ -324,20 +324,17 @@ func (a *view) bindMarkdownOptions(c *ui.Context, opts *markdown.Options, b *sta
 
 	a.bindMarkdownLinkHandlers(c, opts, cwd, sessionID, b.PaneID, b.Msgs, b.Svc)
 
-	opts.ImageScope = ""
-	// 统一复用加固后的 markdown.FileImages：禁止绝对路径/file://穿越与越界软链，且受常规文件与 20 MiB 上限保护。
+	opts.SetAllowRemoteImages(false)
+	opts.ImageScope = "local"
 	if cwd != "" {
-		if b.LoadImageFn == nil || b.LoadImageDir != cwd {
-			b.LoadImageDir = cwd
-			b.LoadImageFn = markdown.FileImages(cwd)
-		}
 		opts.ImageScope = filepath.Clean(cwd)
-		opts.LoadImage = b.LoadImageFn
-		opts.OpenImage = b.OpenImageFn
-		opts.OnImageClick = nil
-	} else {
-		opts.LoadImage = nil
-		opts.OpenImage = nil
-		opts.OnImageClick = nil
 	}
+	// 对话回复支持相对路径、本机绝对路径与本机软链（统一受 workspace.IsSafeLocalPreviewPath 校验），远程图维持链接胶囊。
+	if b.LoadImageFn == nil || b.LoadImageDir != cwd {
+		b.LoadImageDir = cwd
+		b.LoadImageFn = a.replyImageLoader(cwd)
+	}
+	opts.LoadImage = b.LoadImageFn
+	opts.OpenImage = b.OpenImageFn
+	opts.OnImageClick = nil
 }

@@ -23,16 +23,27 @@ type Preferences struct {
 	// Accent 是历史预设下标（0..4），保留用于兼容老配置；AccentColor 非空时优先生效。
 	Accent int `json:"accent"`
 	// AccentColor 及浅/深背景与前景色均为可选 #RRGGBB 自定义色值。
-	AccentColor     string `json:"accentColor,omitempty"`
-	LightBackground string `json:"lightBackground,omitempty"`
-	LightForeground string `json:"lightForeground,omitempty"`
-	DarkBackground  string `json:"darkBackground,omitempty"`
-	DarkForeground  string `json:"darkForeground,omitempty"`
+	// LightAccentColor / DarkAccentColor 为浅/深模式独立强调色，空值时回退旧字段 AccentColor 与 Accent 下标。
+	AccentColor      string `json:"accentColor,omitempty"`
+	LightAccentColor string `json:"lightAccentColor,omitempty"`
+	DarkAccentColor  string `json:"darkAccentColor,omitempty"`
+	LightBackground  string `json:"lightBackground,omitempty"`
+	LightForeground  string `json:"lightForeground,omitempty"`
+	DarkBackground   string `json:"darkBackground,omitempty"`
+	DarkForeground   string `json:"darkForeground,omitempty"`
 	// UIFont / CodeFont 为用户自定义界面与代码字体栈（空表示跟随系统默认）。
-	UIFont   string `json:"uiFont,omitempty"`
-	CodeFont string `json:"codeFont,omitempty"`
-	// Contrast 调整界面层级对比度（0.0–1.0），nil 表示默认 0.6。
-	Contrast *float64 `json:"contrast,omitempty"`
+	// LightUIFont / DarkUIFont 为浅/深模式独立 UI 字体栈，空值时回退旧字段 UIFont。
+	UIFont      string `json:"uiFont,omitempty"`
+	LightUIFont string `json:"lightUiFont,omitempty"`
+	DarkUIFont  string `json:"darkUiFont,omitempty"`
+	CodeFont    string `json:"codeFont,omitempty"`
+	// Contrast 调整界面层级对比度（0.0–1.0），nil 表示默认 0.6；
+	// LightContrast / DarkContrast 为浅/深模式独立对比度，nil 时回退 Contrast。
+	Contrast      *float64 `json:"contrast,omitempty"`
+	LightContrast *float64 `json:"lightContrast,omitempty"`
+	DarkContrast  *float64 `json:"darkContrast,omitempty"`
+	// UsePointerCursor 控制悬停按钮与可交互控件时是否使用手型指针光标（缺省 nil 表示关闭，对齐 Electron）。
+	UsePointerCursor *bool `json:"usePointerCursor,omitempty"`
 	// FontSize 基准正文字号（11–20），0 表示默认 14。
 	FontSize int `json:"fontSize,omitempty"`
 	// WideChat 为真时对话列放宽到 1120px（标准 864px）。
@@ -48,6 +59,10 @@ type Preferences struct {
 	CodeFontSize int `json:"codeFontSize,omitempty"`
 	// CodeLineHeight 是代码块与编辑器行高倍数（1.0–3.0），0 表示默认 1.6。
 	CodeLineHeight float32 `json:"codeLineHeight,omitempty"`
+	// CodeLetterSpacing 是代码块与编辑器字符间距（单位 em，范围 -0.05 到 0.20，默认 0）。
+	CodeLetterSpacing float32 `json:"codeLetterSpacing,omitempty"`
+	// InlineCodeBorder 控制行内代码是否显示细描边（缺省 nil 表示关闭）。
+	InlineCodeBorder *bool `json:"inlineCodeBorder,omitempty"`
 	// InlineCodeMode 控制行内代码配色来源："app"（默认）、"syntax"、"custom"。
 	InlineCodeMode    string `json:"inlineCodeMode,omitempty"`
 	InlineCodeLightBg string `json:"inlineCodeLightBg,omitempty"`
@@ -168,6 +183,22 @@ func (p Preferences) ContrastValue() float64 {
 		return 0.6
 	}
 	return min(max(*p.Contrast, 0.0), 1.0)
+}
+
+// ContrastValueFor 返回指定明暗模式下的界面层级对比度（0.0–1.0），未单独设置时无缝回退旧字段 Contrast。
+func (p Preferences) ContrastValueFor(dark bool) float64 {
+	if dark && p.DarkContrast != nil {
+		return min(max(*p.DarkContrast, 0.0), 1.0)
+	}
+	if !dark && p.LightContrast != nil {
+		return min(max(*p.LightContrast, 0.0), 1.0)
+	}
+	return p.ContrastValue()
+}
+
+// UsePointerCursorEnabled 返回是否启用手型指针光标偏好（缺省关闭）。
+func (p Preferences) UsePointerCursorEnabled() bool {
+	return p.UsePointerCursor != nil && *p.UsePointerCursor
 }
 
 func (p Preferences) RunningIndicatorStyle() string {

@@ -36,7 +36,11 @@ func toolMarkSpans(m locales.Messages, marks toolMarks, fontSize float32, p them
 	case "denied":
 		spans = append(spans, ui.Span{Text: m.ToolStatusCanceled(), Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
 	case "unanswered":
-		spans = append(spans, ui.Span{Text: m.ToolStatusUnanswered(), Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
+		unansweredText := "没人回答"
+		if strings.EqualFold(strings.TrimSpace(m.ToolStatusUnanswered()), "unanswered") {
+			unansweredText = "No answer"
+		}
+		spans = append(spans, ui.Span{Text: unansweredText, Size: fontSize, Color: p.InkFaint, PaddingStart: 6})
 	}
 	if marks.added > 0 {
 		spans = append(spans, ui.Span{Text: "+" + strconv.Itoa(marks.added), Size: fontSize, Color: p.Ok, Features: "tnum", PaddingStart: 6})
@@ -114,14 +118,59 @@ func toolSwapKey(prefix string, live bool, lbl ToolCallLabel) string {
 }
 
 func (a *view) activeBgJobForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
-	if tc == nil || !tc.Done || a.AgentRuntime.BgJobs == nil || (tc.Name != "bash" && tc.Name != "monitor") {
-		return bgjobs.JobSnapshot{}, false
-	}
-	snap, ok := a.AgentRuntime.BgJobs.JobByToolCall(sessionID, tc.Id)
+	snap, ok := a.bgJobSnapshotForCall(sessionID, tc)
 	if !ok || (snap.Status != bgjobs.StatusRunning && snap.Status != bgjobs.StatusStopping) {
 		return bgjobs.JobSnapshot{}, false
 	}
 	return snap, true
+}
+
+func (a *view) bgJobSnapshotForCall(sessionID string, tc *state.ToolCallEntry) (bgjobs.JobSnapshot, bool) {
+	if tc == nil || !tc.Done || a.AgentRuntime.BgJobs == nil {
+		return bgjobs.JobSnapshot{}, false
+	}
+	if tc.Name == "bash" || tc.Name == "monitor" {
+		if snap, ok := a.AgentRuntime.BgJobs.JobByToolCall(sessionID, tc.Id); ok {
+			return snap, true
+		}
+	}
+	if tc.Name == "bash_output" {
+		jobID := strings.TrimSpace(ExtractToolJSONString(tc.Details, "jobId"))
+		if jobID == "" {
+			jobID = strings.TrimSpace(ExtractToolJSONString(tc.EffectiveInput(), "job_id"))
+		}
+		if jobID != "" {
+			for _, snap := range a.AgentRuntime.BgJobs.List(sessionID) {
+				if snap.ID == jobID {
+					return snap, true
+				}
+			}
+		}
+	}
+	return bgjobs.JobSnapshot{}, false
+}
+
+// effectiveToolCallStatus 计算工具调用最终展示状态标记（补齐 monitor / 后台命令 / 定时唤醒取消后的「已停止」标记）。
+func (a *view) effectiveToolCallStatus(sessionID string, tc *state.ToolCallEntry) string {
+	if tc == nil {
+		return ""
+	}
+	if tc.Status != "" {
+		return tc.Status
+	}
+	if tc.Done {
+		if extractToolJSONBool(tc.Details, "cancelled") {
+			return "stopped"
+		}
+		if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok && snap.Status == bgjobs.StatusStopped {
+			return "stopped"
+		}
+		if (tc.Name == "cron_create" || tc.Name == "schedule_wakeup") &&
+			a.AgentRuntime.Wakeups != nil && a.AgentRuntime.Wakeups.IsCallDropped(sessionID, tc.Id) {
+			return "stopped"
+		}
+	}
+	return ""
 }
 
 func (a *view) buildSingleBgJobBadge(c *ui.Context, cp *state.ChatPane, groupKey string, snap bgjobs.JobSnapshot, fallbackStart time.Time, p theme.Palette) {

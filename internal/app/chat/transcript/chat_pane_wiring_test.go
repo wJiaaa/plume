@@ -346,16 +346,26 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	dualTester.Frame()
 	dualTester.Frame()
 
-	for _, want := range []string{"插件条-left-sess-a", "插件条-right-sess-b", "侧边打开-left", "侧边打开-right"} {
+	for _, want := range []string{"插件条-left-sess-a", "插件条-right-sess-b", "更多操作"} {
 		if !dualTester.HasText(want) {
 			t.Fatalf("双屏插件扩展槽应渲染 %q，画面=%q", want, dualTester.Texts())
 		}
 	}
+	if dualTester.HasText("侧边打开-left") {
+		t.Fatalf("存在插件排队动作时应收敛进「更多操作」菜单而非平铺，画面=%q", dualTester.Texts())
+	}
 	if err := dualTester.Click("插件条-right-sess-b"); err != nil {
 		t.Fatalf("点击右屏 ComposerAbove 插件条失败: %v", err)
 	}
+	if err := dualTester.Click("更多操作"); err != nil {
+		t.Fatalf("点击左屏排队行「更多操作」按钮失败: %v", err)
+	}
+	dualTester.Frame()
+	if !dualTester.HasText("侧边打开-left") {
+		t.Fatalf("打开「更多操作」菜单后应渲染左屏插件排队动作，画面=%q", dualTester.Texts())
+	}
 	if err := dualTester.Click("侧边打开-left"); err != nil {
-		t.Fatalf("点击左屏 QueueActions 插件按钮失败: %v", err)
+		t.Fatalf("点击左屏 QueueActions 插件菜单项失败: %v", err)
 	}
 	if len(plug.composerClicks) != 1 || plug.composerClicks[0] != "right:sess-b" {
 		t.Fatalf("ComposerAbove 回调应携带右屏身份，got=%v", plug.composerClicks)

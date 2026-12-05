@@ -314,4 +314,13 @@ type Bus struct {
 	OpenMemoryFilePreview    func(path, title string)
 	HasExtensionsModalOpen   func() bool
 	RefreshPendingHooks      func(cwd string)
+
+	// Wave 3 对齐补齐：压缩进度、环境端口发现、脚本直达编辑、终端分 Shell 转义与独立更新弹窗
+	ApplyCompactionProgress  func(view *SessionView, stage string, manual bool, via, reason string, attempt int, errText string, beforeMsgs, afterMsgs int, run *session.CompactionRun)
+	TriggerEndpointDiscovery func(sessionID string)
+	OpenScriptEditor         func(projectID, scriptID string)
+	QuoteTerminalPaths       func(tab *PanelTab, paths []string) string
+	OpenUpdateDialog         func()
+	BuildUpdateDialog        func(c *ui.Context, p theme.Palette)
+	IsUpdateDialogOpen       func() bool
 }

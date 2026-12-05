@@ -79,6 +79,9 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	if a.Bus.BuildExtensionsOverlays != nil {
 		a.Bus.BuildExtensionsOverlays(c, p)
 	}
+	if a.Bus.IsUpdateDialogOpen != nil && a.Bus.IsUpdateDialogOpen() && a.Bus.BuildUpdateDialog != nil {
+		a.Bus.BuildUpdateDialog(c, p)
+	}
 	if a.SessionList.Rename != nil && !targetInPopout {
 		a.Bus.BuildSessionRenameDialog(c, p)
 	}

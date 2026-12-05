@@ -2,7 +2,10 @@
 package files
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -38,7 +41,9 @@ func (a *view) repathPreviewTabs(oldPath, newPath string) {
 			updateTab(pw.Tab)
 		}
 	}
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+		a.Bus.SyncCurrentSessionPanelPersistence()
+	}
 }
 
 func (a *view) closePreviewTabsUnder(c *ui.Context, removed []string) {
@@ -71,23 +76,131 @@ func (a *view) closePreviewTabsUnder(c *ui.Context, removed []string) {
 	}
 }
 
+var sendTerminalCD = func(tab *state.PanelTab, cmdline string) bool {
+	if tab == nil || tab.Term == nil || cmdline == "" {
+		return false
+	}
+	tab.Term.Send([]byte(cmdline + "\r"))
+	return true
+}
+
+func (a *view) findReusableTerminalTab() *state.PanelTab {
+	isLive := func(t *state.PanelTab) bool {
+		return t != nil && t.Kind == state.PanelTerminal && !t.Exited && t.Term != nil
+	}
+	if cur := a.ActivePanelTab(); isLive(cur) {
+		return cur
+	}
+	for _, t := range a.PanelTabs {
+		if isLive(t) {
+			return t
+		}
+	}
+	return nil
+}
+
+func detectFilesTerminalShellKind(tab *state.PanelTab) string {
+	classify := func(raw string) string {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		if s == "" {
+			return ""
+		}
+		if strings.Contains(s, "powershell") || strings.Contains(s, "pwsh") {
+			return "powershell"
+		}
+		if strings.Contains(s, "cmd.exe") || s == "cmd" || strings.HasSuffix(s, `\cmd`) || strings.HasSuffix(s, "/cmd") {
+			return "cmd"
+		}
+		if strings.Contains(s, "git bash") || strings.Contains(s, "mingw") {
+			return "posix"
+		}
+		base := strings.TrimSuffix(filepath.Base(strings.ReplaceAll(s, `\`, "/")), ".exe")
+		switch base {
+		case "pwsh", "powershell":
+			return "powershell"
+		case "cmd":
+			return "cmd"
+		case "bash", "zsh", "sh", "dash", "fish", "ksh":
+			return "posix"
+		}
+		return ""
+	}
+	if tab != nil {
+		if k := classify(tab.Title); k != "" {
+			return k
+		}
+		if tab.Term != nil {
+			if k := classify(tab.Term.Title()); k != "" {
+				return k
+			}
+		}
+		if k := classify(tab.CustomTitle); k != "" {
+			return k
+		}
+	}
+	for _, envVal := range []string{os.Getenv("PLUME_SHELL"), os.Getenv("SHELL")} {
+		if k := classify(envVal); k != "" {
+			return k
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if k := classify(os.Getenv("COMSPEC")); k != "" {
+			return k
+		}
+		return "powershell"
+	}
+	return "posix"
+}
+
+func formatShellCDCommand(dir, shellKind string) string {
+	clean := filepath.Clean(dir)
+	switch strings.ToLower(strings.TrimSpace(shellKind)) {
+	case "powershell", "pwsh":
+		return "Set-Location -LiteralPath '" + strings.ReplaceAll(clean, "'", "''") + "'"
+	case "cmd":
+		return fmt.Sprintf(`cd /d "%s"`, strings.ReplaceAll(clean, `"`, `\"`))
+	default:
+		return "cd -- '" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
+	}
+}
+
 func (a *view) openDirInTerminalTab(c *ui.Context, dir string) {
-	if dir == "" {
+	if strings.TrimSpace(dir) == "" {
 		return
 	}
+	cleanDir := filepath.Clean(dir)
 	a.ClosePanelAddMenu()
 	a.PanelOpen = true
+	if existing := a.findReusableTerminalTab(); existing != nil {
+		a.DropActiveStartTab()
+		a.ActivePanelTabID = existing.Id
+		existing.Dir = cleanDir
+		cdCmd := formatShellCDCommand(cleanDir, detectFilesTerminalShellKind(existing))
+		sendTerminalCD(existing, cdCmd)
+		if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+			a.Bus.SyncCurrentSessionPanelPersistence()
+		}
+		if c != nil {
+			existing.Handle.Focus(c)
+			c.Invalidate()
+		}
+		return
+	}
 	a.NextPanelTabID++
 	a.NextTerminalNum++
 	tab := &state.PanelTab{
 		Id:     a.NextPanelTabID,
 		Kind:   state.PanelTerminal,
 		Number: a.NextTerminalNum,
-		Dir:    filepath.Clean(dir),
+		Dir:    cleanDir,
 	}
 	a.InsertPanelTab(tab)
-	a.Bus.StartTerminal(tab)
-	a.Bus.SyncCurrentSessionPanelPersistence()
+	if a.Bus.StartTerminal != nil {
+		a.Bus.StartTerminal(tab)
+	}
+	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
+		a.Bus.SyncCurrentSessionPanelPersistence()
+	}
 	if c != nil {
 		if tab.Term != nil {
 			tab.Handle.Focus(c)

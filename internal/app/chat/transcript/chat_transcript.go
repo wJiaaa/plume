@@ -64,7 +64,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	now := c.Now()
 	a.syncReturnToBottom(vp, now)
 	running := view.Cancel != nil
-	items := SessionTranscriptItemsCached(view, running, a.Prefs.ShowThinking)
+	items := SessionTranscriptItemsCachedForApp(a.App, view, running, a.Prefs.ShowThinking)
 	pendingPlan, pendingPlanExtra := chattools.PendingPlanApprovalForSession(a.App, sid)
 	items = spliceTranscriptPlanItem(items, pendingPlan)
 

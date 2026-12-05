@@ -23,33 +23,7 @@ func (a *view) buildCompactionRowFor(c *ui.Context, cp *pane.ChatPane, run *sess
 	if run == nil {
 		return
 	}
-	m := locales.In(c.Locale())
-	var text string
-	col := p.InkFaint
-	switch run.Status {
-	case "running":
-		text = m.CompactRunning()
-		col = p.Accent
-	case "failed":
-		text = m.CompactFailed(run.Error)
-		col = p.Danger
-	case "cancelled":
-		text = m.CompactCancelled()
-	default:
-		if run.Via == "fallback" || run.Via == "dropped" {
-			text = m.CompactDoneLocal(run.BeforeMsgs, run.AfterMsgs)
-		} else {
-			text = m.CompactDoneSummary(run.BeforeMsgs, run.AfterMsgs)
-		}
-	}
-	detail := strings.TrimSpace(run.Note)
-	display.DividerRow(c, p, display.DividerRowSpec{
-		Key:    paneScopedKey(cp, "cmp-div-"+run.ID),
-		Icon:   icons.Minimize2,
-		Text:   text,
-		Detail: detail,
-		Color:  col,
-	})
+	cards.BuildCompactionRow(c, p, locales.In(c.Locale()), paneScopedKey(cp, "cmp-div-"+run.ID), run, a.ReduceMotion(c))
 }
 
 func (a *view) buildModelSwitchRowFor(c *ui.Context, cp *pane.ChatPane, key, fromModel, toModel string, p theme.Palette) {
@@ -147,7 +121,7 @@ func buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry,
 }
 
 // buildToolGroupOrPluginCardsFor 优先将匹配 ChatCardContributor 的工具调用交由插件自绘并附带 AnsweredBy 注脚；
-// 无插件命中且无代答标记时直接走原生 BuildToolGroupFor，保持既有工具组 DOM 零变化。
+// 并在工具卡片下方统一挂载工具结果图片缩略图与 MCP 嵌入文档预览卡。
 func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, width float32, p theme.Palette) {
 	sid := paneSessionID(cp, view)
 	hasPlugin := false
@@ -167,6 +141,7 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 	}
 	if !hasPlugin && !hasAnsweredBy {
 		chattools.BuildToolGroupFor(a.App, c, view, cp, groupKey, members, tailLive, p)
+		cards.BuildToolMediaStripForGroup(a.App, c, view, cp, sid, groupKey, members, p)
 		return
 	}
 
@@ -210,5 +185,6 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 			pending = append(pending, mb)
 		}
 		flushPending(tailLive)
+		cards.BuildToolMediaStripForGroup(a.App, c, view, cp, sid, groupKey, members, p)
 	})
 }

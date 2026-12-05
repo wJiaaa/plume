@@ -266,7 +266,8 @@ func AboutBrandLogoBitmap() *ui.Bitmap {
 }
 
 func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages) {
-	statusDesc := m.SettingsAboutVersionBase(a.Bus.AppVersionString())
+	curVersion := a.Bus.AppVersionString()
+	statusDesc := m.SettingsAboutVersionBase(curVersion)
 	switch a.Upd.Status {
 	case state.UpdateChecking:
 		statusDesc += " · " + m.SettingsAboutStatusChecking()
@@ -327,10 +328,11 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 			ui.Text(c, a.Upd.ErrText).FontSize(12).TextColor(p.Danger)
 		}
 		if a.Upd.Notes != "" && (a.Upd.Status == state.UpdateAvailable || a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdateReady) {
+			localizedNotes := SelectAboutReleaseNotes(a.Upd.Notes, c.Locale())
 			ui.Column(c.Key("update-notes")).FillWidth().Padding(10, 12).Gap(4).Radius(p.RBtn).
 				Background(p.Card).Border(1, p.LineSoft).Children(func() {
 				ui.Text(c, m.SettingsAboutNotesTitle(a.Upd.Version)).FontSize(12.5).FontWeight(600).TextColor(p.Ink)
-				ui.Text(c, a.Upd.Notes).FontSize(12).LineHeight(1.5).TextColor(p.InkMuted)
+				ui.Text(c, localizedNotes).FontSize(12).LineHeight(1.5).TextColor(p.InkMuted)
 			})
 		}
 
@@ -372,4 +374,6 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 			kit.SettingsButton(c, "show-data-dir", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(a.DataDir) })
 		})
 	})
+
+	a.buildCurrentVersionNotesSection(c, curVersion, p, m)
 }

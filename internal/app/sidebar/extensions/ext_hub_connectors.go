@@ -83,6 +83,12 @@ func buildConnectorCard(
 			buildConnectorDiagnostics(c, p, cfg.ID, status, ic)
 			buildConnectorControls(c, p, st, host, item, oauthBusy, lbl, ic)
 		})
+		if inlineDraft := st.InlineEditFor(cfg.ID); inlineDraft != nil && item.CanEditConfig() {
+			buildConnectorInlineEditorPanel(c, p, st, host, item, inlineDraft, lbl, ic)
+		}
+		if pluginVars := st.PluginVarsFor(cfg.ID); pluginVars != nil && item.CanFillVars() && !item.CanEditConfig() {
+			buildPluginVarsPanel(c, p, st, host, item, pluginVars, lbl, ic)
+		}
 		if toolsOpen {
 			buildConnectorToolsPanel(c, p, st, host, item, lbl, ic, reduced)
 		}
@@ -103,7 +109,7 @@ func buildConnectorCardHeader(c *ui.Context, p theme.Palette, st *stateext.HubSt
 		display.Badge(c, p, display.BadgeSpec{Text: serverStateLabel(status), Tone: serverStateBadgeTone(status.State), Dot: true})
 		display.Badge(c, p, display.BadgeSpec{Text: fmt.Sprintf("%d 工具", item.ToolCount()), Tone: display.BadgeInfo})
 		ui.Spacer(c)
-		if item.ReadOnlyManaged() {
+		if !item.CanToggleEnabled() {
 			display.Badge(c, p, display.BadgeSpec{Text: "只读托管", Tone: display.BadgeNeutral, Outlined: true})
 		} else {
 			form.Switch(c, p, "ext-conn-enable-"+cfg.ID, "启用连接器 "+cfg.Name, cfg.Enabled, reduced, func(next bool) {
@@ -120,9 +126,10 @@ func buildConnectorControls(
 	item stateext.ConnectorItem, oauthBusy bool, lbl Labels, ic Icons,
 ) {
 	cfg, status := item.Config, item.Status
-	readOnly := item.ReadOnlyManaged()
+	canEdit := item.CanEditConfig()
+	canFillVars := item.CanFillVars()
 	ui.Row(c.Key("ext-conn-controls-" + cfg.ID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-		if !readOnly {
+		if canEdit {
 			action.Chip(c, p, action.ChipSpec{
 				Key: "ext-conn-pinned-" + cfg.ID, Label: lbl.ConnectorPinned, Icon: ic.Pin,
 				Selected: cfg.Pinned, Accent: true, Tooltip: "常驻连接器的工具直接暴露给模型，不进入按需搜索代理",
@@ -171,6 +178,18 @@ func buildConnectorControls(
 					}
 				},
 			})
+			if oauthBusy {
+				action.Button(c, p, action.ButtonSpec{
+					Key: "ext-conn-oauth-cancel-" + cfg.ID, Label: lbl.Cancel,
+					Tone: action.ToneOutline, Size: action.SizeSM,
+					OnClick: func() {
+						st.SetOAuthInFlight(cfg.ID, false)
+						if host.OnCancelOAuth != nil {
+							applyHubErr(st, host.OnCancelOAuth(cfg.ID))
+						}
+					},
+				})
+			}
 			if item.OAuthSignedIn && host.OnOAuthLogout != nil {
 				action.Button(c, p, action.ButtonSpec{
 					Key: "ext-conn-oauth-logout-" + cfg.ID, Label: lbl.ConnectorOAuthLogout,
@@ -181,6 +200,24 @@ func buildConnectorControls(
 		}
 
 		ui.Spacer(c)
+		if !canEdit && canFillVars {
+			varsOpen := st.PluginVarsFor(cfg.ID) != nil
+			varsLabel := "配置变量"
+			if len(status.Missing) > 0 {
+				varsLabel = fmt.Sprintf("填写变量 (%d)", len(status.Missing))
+			}
+			action.Button(c, p, action.ButtonSpec{
+				Key: "ext-conn-vars-" + cfg.ID, Label: varsLabel,
+				Tone: action.ToneOutline, Size: action.SizeSM,
+				OnClick: func() {
+					if varsOpen {
+						st.ClosePluginVars(cfg.ID)
+					} else {
+						st.OpenPluginVars(item)
+					}
+				},
+			})
+		}
 		action.Button(c, p, action.ButtonSpec{
 			Key: "ext-conn-tools-btn-" + cfg.ID, Label: fmt.Sprintf("%s (%d)", lbl.ConnectorToolsToggle, item.ToolCount()),
 			Tone: action.ToneOutline, Size: action.SizeSM,
@@ -193,13 +230,18 @@ func buildConnectorControls(
 				OnClick: func() { applyHubErr(st, host.OnReconnectServer(cfg.ID)) },
 			})
 		}
-		if !item.ReadOnlyManaged() {
+		if canEdit {
+			inlineOpen := st.InlineEditFor(cfg.ID) != nil
 			action.IconButton(c, p, action.IconSpec{
 				Key: "ext-conn-edit-" + cfg.ID, Icon: ic.Edit, Label: lbl.Edit + " " + cfg.Name, Tooltip: lbl.Edit,
-				Size: theme.HeightSM, IconSize: 13,
+				Size: theme.HeightSM, IconSize: 13, Active: inlineOpen,
 				OnClick: func() {
 					st.ActionError = ""
-					st.ServerEditor.OpenEdit(cfg, item.Vars)
+					if inlineOpen {
+						st.CloseInlineEdit(cfg.ID)
+					} else {
+						st.OpenInlineEdit(item)
+					}
 				},
 			})
 			action.IconButton(c, p, action.IconSpec{
@@ -226,6 +268,15 @@ func buildConnectorDiagnostics(c *ui.Context, p theme.Palette, serverID string, 
 			Key: "ext-conn-err-" + serverID, Tone: feedback.BannerDanger, Icon: ic.Alert, Detail: errMsg,
 		})
 	}
+	if status.State == mcp.StateFailed {
+		if tail := stateext.FormatRedactedStderrTail(status.Stderr, stateext.DefaultStderrTailLines); tail != "" {
+			ui.Column(c.Key("ext-conn-stderr-"+serverID)).FillWidth().Padding(theme.Space8, theme.Space10).
+				Gap(theme.Space4).Radius(p.RSM).Background(p.Input).Border(1, p.LineSoft).Children(func() {
+				ui.Text(c, "最近 stderr 输出（已脱敏）").FontSize(theme.FontMicro).FontWeight(theme.WeightMedium).TextColor(p.InkFaint)
+				ui.Text(c, tail).Font("monospace").FontSize(theme.FontLabel).LineHeight(1.4).TextColor(p.InkMuted)
+			})
+		}
+	}
 }
 
 func buildConnectorToolsPanel(
@@ -236,11 +287,14 @@ func buildConnectorToolsPanel(
 	ui.Column(c.Key("ext-conn-tools-panel-"+cfg.ID)).FillWidth().
 		Padding(theme.Space10, theme.Space12).Gap(theme.Space8).
 		Background(p.Input).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-		if item.ReadOnlyManaged() {
+		if !item.CanEditConfig() {
+			notice := "该连接器由外部资源库只读托管，仅支持管理下方单工具「始终允许」权限。"
+			if item.IsPluginManaged() {
+				notice = "该连接器由插件 .mcp.json 声明，可启停、填写变量并管理下方单工具「始终允许」权限。"
+			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
 				ui.Icon(c, ic.ShieldCheck).Size(14, 14).TextColor(p.InkFaint).Shrink(0)
-				ui.Text(c, "该连接器由外部资源库或插件只读托管，仅支持管理下方单工具「始终允许」权限。").
-					FontSize(theme.FontLabel).TextColor(p.InkFaint)
+				ui.Text(c, notice).FontSize(theme.FontLabel).TextColor(p.InkFaint)
 			})
 		} else {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
@@ -307,49 +361,4 @@ func buildConnectorToolsPanel(
 			}
 		}
 	})
-}
-
-func connectorScopeLabel(item stateext.ConnectorItem) string {
-	switch item.Config.ManagedBy {
-	case mcp.ManagedByExternal:
-		if strings.TrimSpace(item.ExternalLabel) != "" {
-			return item.ExternalLabel + " 资源库"
-		}
-		return "Magpie 资源库"
-	case mcp.ManagedByPlugin:
-		if item.Config.Plugin != "" {
-			return "插件 · " + item.Config.Plugin
-		}
-		return "插件托管"
-	default:
-		if item.Config.Scope == store.ScopeProject {
-			return "项目级"
-		}
-		return "用户级"
-	}
-}
-
-func serverStateBadgeTone(state mcp.ServerState) display.BadgeTone {
-	switch state {
-	case mcp.StateConnected:
-		return display.BadgeSuccess
-	case mcp.StateConnecting, mcp.StateReconnecting:
-		return display.BadgeInfo
-	case mcp.StateNeedsLogin:
-		return display.BadgeWarning
-	case mcp.StateFailed, mcp.StateMissing:
-		return display.BadgeDanger
-	default:
-		return display.BadgeNeutral
-	}
-}
-
-func connectorEndpointText(cfg mcp.ServerConfig) string {
-	if cfg.Transport == mcp.TransportStdio {
-		if len(cfg.Args) == 0 {
-			return cfg.Command
-		}
-		return strings.TrimSpace(cfg.Command + " " + strings.Join(cfg.Args, " "))
-	}
-	return cfg.URL
 }

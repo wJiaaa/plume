@@ -11,9 +11,57 @@ import (
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
+
+type sessionToolbarContributor interface {
+	BuildSessionToolbar(c *ui.Context, p theme.Palette, m locales.Messages, sessionID string)
+}
+
+// resolvedWindowPaletteAndFont 消费浅/深独立外观访问器（强调色、对比度与 UI 字体栈），同时兼容仅注入 ResolvedThemePalette 的单测。
+func (a *view) resolvedWindowPaletteAndFont(c *ui.Context) (theme.Palette, string) {
+	if a.Bus.ResolvedDarkTarget != nil {
+		dark := a.Bus.ResolvedDarkTarget(c)
+		var skinOv *theme.SkinOverride
+		if a.Bus.ActiveSkinOverride != nil {
+			skinOv = a.Bus.ActiveSkinOverride()
+		}
+		p := kit.AnimatedPlumePaletteWithSkinAndColors(
+			c, dark,
+			a.Prefs.ResolvedAccentColorFor(dark),
+			a.Prefs.ContrastValueFor(dark),
+			a.Prefs.CustomBaseColors(),
+			skinOv,
+			a.ReduceMotion(c),
+		)
+		fontDark := dark
+		if a.Bus.EffectiveDarkTarget != nil {
+			fontDark = a.Bus.EffectiveDarkTarget(c)
+		}
+		return p, a.Prefs.UiFontStackFor(fontDark)
+	}
+	if a.Bus.ResolvedThemePalette != nil {
+		p := a.Bus.ResolvedThemePalette(c)
+		return p, a.Prefs.UiFontStackFor(p.DarkMix >= 0.5)
+	}
+	dark := a.Prefs.Theme == string(mygo.ThemeDark)
+	p := kit.PlumePaletteWithColors(dark, a.Prefs.ResolvedAccentColorFor(dark), a.Prefs.ContrastValueFor(dark), a.Prefs.CustomBaseColors())
+	return p, a.Prefs.UiFontStackFor(dark)
+}
+
+func (a *view) buildSessionPluginToolbar(c *ui.Context, p theme.Palette, m locales.Messages, sessionID string) {
+	if a.AgentRuntime.Plugins == nil || sessionID == "" {
+		return
+	}
+	for _, plug := range a.AgentRuntime.Plugins.EnabledPlugins() {
+		if tc, ok := plug.(sessionToolbarContributor); ok {
+			tc.BuildSessionToolbar(c, p, m, sessionID)
+		}
+	}
+}
 
 // --- 独立会话窗口（在新窗口中打开）---
 
@@ -104,13 +152,14 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 	a.RenderPopout = sw
 	defer func() { a.RenderPopout = prevPopout }()
 
-	p := a.Bus.ResolvedThemePalette(c)
-	anim.ApplyPlumeThemeContextWithFont(c, p, a.Prefs.UiFontStack())
+	p, uiFont := a.resolvedWindowPaletteAndFont(c)
+	anim.ApplyPlumeThemeContextWithFont(c, p, uiFont)
 	c.Root().Background(p.Shell)
 
 	cp := sw.EnsurePane()
 	if winW, _ := c.Size(); winW > 0 {
 		cp.StageW = winW
+		sw.EnvCard.SyncStageWidth(winW)
 	}
 
 	headerH := float32(32)
@@ -146,7 +195,10 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 				ui.Text(c, title).FontSize(a.Prefs.FontSizeValue()).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 			}
 			ui.Spacer(c).MinWidth(4)
-			overlays.BuildEnvironmentToggleForPane(a.App, c, p, cp)
+			ui.Row(c.Key("sw-session-toolbar-" + sw.SessionID)).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+				a.buildSessionPluginToolbar(c, p, m, sw.SessionID)
+				overlays.BuildEnvironmentToggleForPane(a.App, c, p, cp)
+			})
 
 			pinTip := m.WindowPin()
 			pinIcon := icons.Pin

@@ -4,33 +4,44 @@ package transcript
 import (
 	"fmt"
 	"math"
-	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/state/kit"
 	"strings"
 	"time"
 
+	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
 
-// BuildTranscriptItems 按回合规则组织消息流（时间分隔、连续工作归并、重试留痕、收尾页脚、交付卡与末尾状态槽）。
+// BuildTranscriptItems 按回合规则组织消息流（时间分隔、连续工作归并、重试留痕、收尾页脚、逐轮交付卡与末尾状态槽）。
 func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking bool) []state.TranscriptItem {
-	return buildTranscriptItemsInternal(messages, nil, running, showThinking, false)
+	return buildTranscriptItemsInternal(messages, nil, running, showThinking, false, false, false)
 }
 
 // BuildTranscriptItemsForView 在保留原分组规则的同时感知会话持久化的停机状态与压缩分隔行。
 func BuildTranscriptItemsForView(view *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+	return BuildTranscriptItemsForViewWithOptions(view, running, showThinking, false)
+}
+
+// BuildTranscriptItemsForViewWithOptions 额外感知阻塞性后台任务（未返回子 Agent / 运行中一次性后台命令）以控制末轮交付卡延后挂出。
+func BuildTranscriptItemsForViewWithOptions(view *state.SessionView, running, showThinking, blockingBg bool) []state.TranscriptItem {
 	if view == nil {
 		return nil
 	}
 	hasStop := view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != "done"
-	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, running, showThinking, hasStop)
+	hasIncompleteTodos := !running && cards.CountIncompleteTodos(view) > 0
+	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, running, showThinking, hasStop, blockingBg, hasIncompleteTodos)
 }
 
-func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, running, showThinking, hasStopTail bool) []state.TranscriptItem {
+func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, running, showThinking, hasStopTail, blockingBg, hasIncompleteTodos bool) []state.TranscriptItem {
+	isRegularUser := func(m *state.ChatMessage) bool {
+		return m != nil && m.Mine && !m.Steered && !cards.IsBackgroundCommandDelivery(m)
+	}
+	jobDescs := cards.CollectJobDescriptions(messages)
 	lastUserIdx := -1
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Mine && !messages[i].Steered {
+		if isRegularUser(messages[i]) {
 			lastUserIdx = i
 			break
 		}
@@ -58,17 +69,16 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 			if len(pendingMembers) == 0 {
 				return
 			}
+			merged := cards.MergeConsecutiveBashOutputs(pendingMembers, jobDescs)
 			items = append(items, state.TranscriptItem{
 				Kind:         state.ItemToolGroup,
 				Key:          "tgrp-" + pendingKey,
 				TopGap:       gapBefore(10),
 				Turn:         turn,
 				GroupKey:     pendingKey,
-				GroupMembers: pendingMembers,
+				GroupMembers: merged,
 			})
-			pendingMembers = nil
-			pendingCat = ""
-			pendingKey = ""
+			pendingMembers, pendingCat, pendingKey = nil, "", ""
 		}
 
 		// 前面还没有活时想过的推理：等下一次调用来开一段；等不到（接着说了话、这一轮到头了）就各自一行。
@@ -89,11 +99,10 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 
 		appendToolCalls := func(msgID int, calls []*state.ToolCallEntry) {
 			for idx, tc := range calls {
-				// 命令还没生成出来的调用先不归类，命令到齐时直接出现在它该在的那一段里（对齐 turn-blocks.ts unclassified）。
 				if chattools.IsUnclassifiedPendingTool(tc) {
 					continue
 				}
-				cat := tc.Category()
+				cat := chattools.ToolCategory(tc)
 				if len(pendingMembers) > 0 && pendingCat != cat && !(chattools.ToolCategoryMerges(pendingCat) && chattools.ToolCategoryMerges(cat)) {
 					flushTools()
 				}
@@ -115,24 +124,29 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 			}
 		}
 
-		for i, m := range seg {
+		for i := 0; i < len(seg); i++ {
+			m := seg[i]
+			if cards.IsBackgroundCommandDelivery(m) {
+				bgBatch := []*state.ChatMessage{m}
+				for i+1 < len(seg) && cards.IsBackgroundCommandDelivery(seg[i+1]) {
+					i++
+					bgBatch = append(bgBatch, seg[i])
+				}
+				if bgCall := cards.BuildBackgroundDeliveryToolCall(bgBatch); bgCall != nil {
+					appendToolCalls(bgBatch[0].Id, []*state.ToolCallEntry{bgCall})
+				}
+				continue
+			}
 			isNewest := isTailSeg && i == len(seg)-1
 			hasText := strings.TrimSpace(m.Text) != ""
 
-			// 重试发生在这一步的回复流出来之前，排在它的推理前面；它把前后两段活隔开（对齐 HiccupRow 是一行）。
 			if hasVisibleRetryRows(m) {
 				settleThoughts()
 				flushTools()
 				items = append(items, state.TranscriptItem{
-					Kind:   state.ItemRetry,
-					Key:    fmt.Sprintf("retry-%d", m.Id),
-					TopGap: gapBefore(8),
-					Turn:   turn,
-					Msg:    m,
+					Kind: state.ItemRetry, Key: fmt.Sprintf("retry-%d", m.Id), TopGap: gapBefore(8), Turn: turn, Msg: m,
 				})
 			}
-
-			// 推理落在哪一段就算哪一段，放下就不再挪：挂在一段活后面的推理就是那一段的。
 			if showThinking && m.Thinking != "" {
 				if len(pendingMembers) > 0 {
 					pendingMembers = append(pendingMembers, state.ToolGroupMember{ThinkingMsg: m, ThinkingLive: thinkingStillWriting(m)})
@@ -140,7 +154,6 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 					thoughts = append(thoughts, m)
 				}
 			}
-
 			if hasText {
 				settleThoughts()
 				flushTools()
@@ -151,7 +164,6 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				}
 				items = appendReplyTranscriptItems(items, m, gapBefore(10), turn, isFooter && !trailer, isNewest, itemStats)
 			}
-
 			if len(m.ToolCalls) > 0 {
 				appendToolCalls(m.Id, m.ToolCalls)
 			}
@@ -196,10 +208,10 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	turn := 0
 	for roundStart := 0; roundStart < len(messages); {
 		roundEnd := roundStart + 1
-		for roundEnd < len(messages) && !(messages[roundEnd].Mine && !messages[roundEnd].Steered) {
+		for roundEnd < len(messages) && !isRegularUser(messages[roundEnd]) {
 			roundEnd++
 		}
-		if messages[roundStart].Mine && !messages[roundStart].Steered {
+		if isRegularUser(messages[roundStart]) {
 			turn++
 		}
 		var roundAssts []*state.ChatMessage
@@ -215,7 +227,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 
 		for k := roundStart; k < roundEnd; {
 			m := messages[k]
-			if m.Mine {
+			if m.Mine && !cards.IsBackgroundCommandDelivery(m) {
 				// 先挂载落在隐藏 tool_result 等前序 seq 上的压缩行；若本条是在途新消息（Seq < 0），先发射全部历史已落盘压缩行防掉底闪跳。
 				if m.Seq < 0 {
 					emitRunsUpTo(math.MaxInt)
@@ -252,7 +264,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 			}
 
 			segStart := k
-			for k < roundEnd && !messages[k].Mine {
+			for k < roundEnd && (!messages[k].Mine || cards.IsBackgroundCommandDelivery(messages[k])) {
 				if !messages[k].CreatedAt.IsZero() {
 					prevMsgTime = messages[k].CreatedAt
 				}
@@ -308,12 +320,15 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		}
 		if roundTrailer && footerTarget != nil {
 			items = append(items, state.TranscriptItem{
-				Kind:      state.ItemFooter,
-				Key:       fmt.Sprintf("footer-%d", footerTarget.Id),
-				TopGap:    4,
-				Turn:      turn,
-				Msg:       footerTarget,
-				TurnStats: roundStats,
+				Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", footerTarget.Id),
+				TopGap: 4, Turn: turn, Msg: footerTarget, TurnStats: roundStats,
+			})
+		}
+		// 每个已完成且有净文件变更的回合各自挂出交付卡；最末回合在运行中或存在未返回子 Agent / 运行中一次性后台命令时暂缓挂出。
+		if len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) && (!isLastRound || (!running && !blockingBg)) {
+			items = append(items, state.TranscriptItem{
+				Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, roundAssts[len(roundAssts)-1].Id),
+				TopGap: 10, Turn: turn, TurnMessages: roundAssts,
 			})
 		}
 		if deferredRoundSeq >= 0 {
@@ -337,7 +352,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	var lastTurn []*state.ChatMessage
 	for j := len(messages) - 1; j >= 0; j-- {
 		if messages[j].Mine {
-			if !messages[j].Steered {
+			if isRegularUser(messages[j]) {
 				break
 			}
 			continue
@@ -348,51 +363,9 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	if len(lastTurn) > 0 {
 		lastReply = lastTurn[len(lastTurn)-1]
 	}
-	if !running && hasTurnFileChanges(lastTurn) {
-		items = append(items, state.TranscriptItem{
-			Kind:         state.ItemDelivery,
-			Key:          fmt.Sprintf("delivery-%d", lastReply.Id),
-			TopGap:       10,
-			Turn:         turn,
-			TurnMessages: lastTurn,
-		})
-	}
-	needTail := running || hasStopTail || (lastReply != nil && (!lastReply.Done || lastReply.Stopped || lastReply.Failed != ""))
+	needTail := running || hasStopTail || hasIncompleteTodos || (lastReply != nil && (!lastReply.Done || lastReply.Stopped || lastReply.Failed != ""))
 	if needTail {
-		embeddable := false
-		if len(items) > 0 {
-			switch items[len(items)-1].Kind {
-			case state.ItemReply, state.ItemToolGroup, state.ItemThinking, state.ItemRetry:
-				embeddable = true
-			}
-		}
-		if embeddable {
-			last := &items[len(items)-1]
-			last.HasTail = true
-			last.TurnMessages = lastTurn
-			last.LastReplyMsg = lastReply
-			last.SessionActive = running
-		} else {
-			items = append(items, state.TranscriptItem{
-				Kind:          state.ItemTail,
-				Key:           "transcript-tail",
-				TopGap:        6,
-				TurnMessages:  lastTurn,
-				LastReplyMsg:  lastReply,
-				SessionActive: running,
-			})
-		}
+		items = appendOrEmbedTranscriptTail(items, lastTurn, lastReply, running)
 	}
 	return items
-}
-
-func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
-	for _, m := range turnMsgs {
-		for _, tc := range m.ToolCalls {
-			if tc != nil && tc.Changes != nil && (len(tc.Changes.IDs) > 0 || tc.Changes.Warning != "") {
-				return true
-			}
-		}
-	}
-	return false
 }

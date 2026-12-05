@@ -236,11 +236,15 @@ func buildJobEndpoints(
 						})
 					}
 					if host.OnOpenExternal != nil {
+						extLabel := lbl.OpenSystem
+						if host.OnOpenURL == nil {
+							extLabel = "在浏览器中打开"
+						}
 						action.IconButton(c, p, action.IconSpec{
 							Key:      rowKey + "-ext",
 							Icon:     ic.OpenSystem,
-							Label:    lbl.OpenSystem,
-							Tooltip:  lbl.OpenSystem,
+							Label:    extLabel,
+							Tooltip:  extLabel,
 							Size:     theme.HeightXS,
 							IconSize: 12,
 							Radius:   p.RSM,

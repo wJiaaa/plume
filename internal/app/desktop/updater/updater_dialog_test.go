@@ -1,0 +1,247 @@
+// updater_dialog_test.go 验证双语更新日志按界面语言（zh-Hans / en）切分，
+// 以及独立更新对话框的完整交互流（下载并安装、进度条、取消、错误重试、立即重启）。
+package updater
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestSelectReleaseNotesForLocaleAndCurrentVersion(t *testing.T) {
+	bilingualComment := "<!-- lang:zh-Hans -->\n- 修复问题 A\n<!-- lang:en -->\n- Fix issue A"
+	if got := SelectReleaseNotesForLocale(bilingualComment, "zh-Hans"); got != "- 修复问题 A" {
+		t.Fatalf("zh-Hans 切分失败：%q", got)
+	}
+	if got := SelectReleaseNotesForLocale(bilingualComment, "en-US"); got != "- Fix issue A" {
+		t.Fatalf("en 切分失败：%q", got)
+	}
+
+	bilingualHeading := "## 中文\n- 亮点一\n\n## English\n- Highlight 1"
+	if got := SelectReleaseNotesForLocale(bilingualHeading, "zh-CN"); got != "- 亮点一" {
+		t.Fatalf("标题分段中文切分失败：%q", got)
+	}
+	if got := SelectReleaseNotesForLocale(bilingualHeading, "en"); got != "- Highlight 1" {
+		t.Fatalf("标题分段英文切分失败：%q", got)
+	}
+
+	bilingualHR := "- 支持独立主题\n---\n- Independent themes"
+	if got := SelectReleaseNotesForLocale(bilingualHR, "zh-Hans"); got != "- 支持独立主题" {
+		t.Fatalf("分隔线中文切分失败：%q", got)
+	}
+	if got := SelectReleaseNotesForLocale(bilingualHR, "en"); got != "- Independent themes" {
+		t.Fatalf("分隔线英文切分失败：%q", got)
+	}
+
+	zhCur := CurrentVersionReleaseNotes("0.1.0", "zh-Hans")
+	enCur := CurrentVersionReleaseNotes("0.1.0", "en")
+	if zhCur == "" || enCur == "" || zhCur == enCur {
+		t.Fatalf("当前版本中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zhCur, enCur)
+	}
+}
+
+type fakeRelease struct {
+	version   string
+	notes     string
+	installFn func(ctx context.Context, progress func(downloaded, total int64)) error
+}
+
+func (r fakeRelease) Version() string { return r.version }
+func (r fakeRelease) Notes() string   { return r.notes }
+func (r fakeRelease) Install(ctx context.Context, progress func(downloaded, total int64)) error {
+	return r.installFn(ctx, progress)
+}
+
+type fakeUpdater struct {
+	relaunchMu     sync.Mutex
+	relaunchCalled int
+}
+
+func (f *fakeUpdater) Enabled() bool                                      { return true }
+func (f *fakeUpdater) Check(context.Context) (state.UpdateRelease, error) { return nil, nil }
+func (f *fakeUpdater) Relaunch() {
+	f.relaunchMu.Lock()
+	f.relaunchCalled++
+	f.relaunchMu.Unlock()
+}
+func (f *fakeUpdater) Relaunched() int {
+	f.relaunchMu.Lock()
+	defer f.relaunchMu.Unlock()
+	return f.relaunchCalled
+}
+
+func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
+	var mu sync.Mutex
+	var pendingUpdates []func()
+	flushUpdates := func() {
+		for {
+			mu.Lock()
+			if len(pendingUpdates) == 0 {
+				mu.Unlock()
+				return
+			}
+			batch := pendingUpdates
+			pendingUpdates = nil
+			mu.Unlock()
+			for _, fn := range batch {
+				fn()
+			}
+		}
+	}
+
+	startedCh := make(chan struct{}, 2)
+	attempt := 0
+	rel := fakeRelease{
+		version: "0.2.0",
+		notes:   "<!-- lang:zh-Hans -->\n- 新版本中文亮点\n<!-- lang:en -->\n- New release English highlight",
+		installFn: func(ctx context.Context, progress func(downloaded, total int64)) error {
+			mu.Lock()
+			attempt++
+			cur := attempt
+			mu.Unlock()
+			progress(5*1024*1024, 10*1024*1024)
+			startedCh <- struct{}{}
+			switch cur {
+			case 1:
+				<-ctx.Done()
+				return ctx.Err()
+			case 2:
+				return errors.New("network interrupted")
+			default:
+				progress(10*1024*1024, 10*1024*1024)
+				return nil
+			}
+		},
+	}
+
+	upd := &fakeUpdater{}
+	a := &state.App{
+		Prefs: state.DefaultPreferences(),
+	}
+	a.Updater = upd
+	a.Update = func(fn func()) {
+		mu.Lock()
+		pendingUpdates = append(pendingUpdates, fn)
+		mu.Unlock()
+	}
+	a.Upd = state.UpdateState{
+		Status:  state.UpdateAvailable,
+		Version: rel.version,
+		Notes:   rel.notes,
+		Release: rel,
+	}
+
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	OpenUpdateDialog(a)
+	defer CloseUpdateDialog(a)
+	flushUpdates()
+	if !IsUpdateDialogOpen(a) {
+		t.Fatal("OpenUpdateDialog 后应处于打开状态")
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildUpdateDialog(a, c, p)
+	}, 900, 680)
+	tester.Frame()
+
+	// 1. 可更新态：展示新版本号、中文更新日志与「下载并安装」。
+	allText := strings.Join(tester.Texts(), "\n")
+	if !strings.Contains(allText, "0.2.0") || !strings.Contains(allText, "新版本中文亮点") || strings.Contains(allText, "English highlight") {
+		t.Fatalf("更新弹窗应展示新版本号与当前语言日志：%s", allText)
+	}
+	if err := tester.Click("下载并安装"); err != nil {
+		t.Fatalf("点击下载并安装失败：%v", err)
+	}
+	select {
+	case <-startedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待下载启动超时")
+	}
+	flushUpdates()
+	tester.Frame()
+
+	// 2. 下载中：展示进度条与「取消」按钮，点击取消回到可安装态。
+	if a.Upd.Status != state.UpdateDownloading {
+		t.Fatalf("应进入下载中状态，实际=%v", a.Upd.Status)
+	}
+	if err := tester.Click("取消"); err != nil {
+		t.Fatalf("下载中应显示取消按钮：%v", err)
+	}
+	waitUntil(t, func() bool {
+		flushUpdates()
+		return a.Upd.Status == state.UpdateAvailable
+	})
+	tester.Frame()
+
+	// 3. 第二次点击下载触发失败，应展示错误与「重试」按钮；点击重试成功进入就绪态。
+	if err := tester.Click("下载并安装"); err != nil {
+		t.Fatalf("再次点击下载并安装失败：%v", err)
+	}
+	select {
+	case <-startedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待第二次下载超时")
+	}
+	waitUntil(t, func() bool {
+		flushUpdates()
+		return a.Upd.Status == state.UpdateError
+	})
+	tester.Frame()
+	if err := tester.Click("重试"); err != nil {
+		t.Fatalf("错误态应显示重试按钮：%v", err)
+	}
+	select {
+	case <-startedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待重试下载超时")
+	}
+	waitUntil(t, func() bool {
+		flushUpdates()
+		return a.Upd.Status == state.UpdateReady
+	})
+	tester.Frame()
+
+	// 4. 就绪态点击「立即重启」调用 Relaunch。
+	if err := tester.Click("立即重启"); err != nil {
+		t.Fatalf("就绪态应显示立即重启按钮：%v", err)
+	}
+	if upd.Relaunched() != 1 {
+		t.Fatalf("点击立即重启应调用 Relaunch 1 次，实际=%d", upd.Relaunched())
+	}
+
+	// 5. 按 Esc 关闭更新对话框。
+	tester.Key(0, ui.KeyEscape)
+	flushUpdates()
+	tester.Frame()
+	if IsUpdateDialogOpen(a) {
+		t.Fatal("按 Esc 后更新对话框应关闭")
+	}
+}
+
+func waitUntil(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if cond() {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("等待异步更新状态超时")
+		case <-ticker.C:
+		}
+	}
+}

@@ -197,6 +197,30 @@ func mutateMCPServerConfig(s *state.App, serverID string, mutate func(cfg *mcp.S
 			}
 		}
 	}
+	// 插件 .mcp.json 连接器允许用户独立切换启停，写入用户级 servers.json 的 plugins 段。
+	if srv, ok := findMCPServerConfig(s, serverID); ok && srv.ManagedBy == mcp.ManagedByPlugin {
+		if userPath == "" {
+			return errors.New("数据目录不可用，无法保存插件连接器开关")
+		}
+		cfg, err := readUserMCPConfig(s, userPath)
+		if err != nil {
+			return err
+		}
+		cp := srv.Clone()
+		mutate(&cp)
+		if cfg.Plugins == nil {
+			cfg.Plugins = map[string]store.PluginServerState{}
+		}
+		ps := cfg.Plugins[serverID]
+		en := cp.Enabled
+		ps.Enabled = &en
+		cfg.Plugins[serverID] = ps
+		if err := writeUserMCPConfig(s, userPath, cfg); err != nil {
+			return err
+		}
+		SyncMCPServersForApp(s, false)
+		return nil
+	}
 	return fmt.Errorf("未找到 MCP 服务器：%s", serverID)
 }
 

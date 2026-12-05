@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -461,43 +462,28 @@ func TestComposerBusyDeliverySteerVsFollowUpAndCmdEnter(t *testing.T) {
 		t.Fatalf("followUp 应入队不打断：queue=%+v pendingSendNow=%+v", view.Queue, view.PendingSendNow)
 	}
 
-	// 2. 默认无 deliver 排进队列，不打断当前轮。
+	// 2. 默认无 deliver 且普通 Enter（later=false）：对齐 Electron 走步骤边界插话（Steered=true 排在 followUp 之前，不强停当前步）。
 	h.app.sendFromComposerWithMode("/plain 任务B", false)
-	h.applyUntil("默认命令入队", func() bool { return !h.app.Ac.Expanding && len(view.Queue) == 2 })
-	if view.Queue[1].Text != "默认投递：任务B" || view.PendingSendNow != nil {
-		t.Fatalf("默认命令应入队不打断：queue=%+v pendingSendNow=%+v", view.Queue, view.PendingSendNow)
+	h.applyUntil("默认命令步骤边界插话入队", func() bool { return !h.app.Ac.Expanding && len(view.Queue) == 2 })
+	if view.Queue[0].Text != "默认投递：任务B" || !view.Queue[0].Steered || view.PendingSendNow != nil {
+		t.Fatalf("默认 Enter 应走步骤边界插话且不强停：queue=%+v pendingSendNow=%+v", view.Queue, view.PendingSendNow)
 	}
 
-	// 3. deliver: steer 但按 ⌘+Enter（later=true）：仍排进队列，不打断当前轮。
+	// 3. deliver: steer 但按 ⌘+Enter（later=true）：仍排进普通队尾（Steered=false），不打断当前轮。
 	h.app.sendFromComposerWithMode("/nudge 稍后处理", true)
 	h.applyUntil("⌘+Enter steer 强制入队", func() bool { return !h.app.Ac.Expanding && len(view.Queue) == 3 })
-	if view.Queue[2].Text != "立即纠偏：稍后处理" || view.PendingSendNow != nil {
+	if view.Queue[2].Text != "立即纠偏：稍后处理" || view.Queue[2].Steered || view.PendingSendNow != nil {
 		t.Fatalf("⌘+Enter 下 steer 应强制排队：queue=%+v pendingSendNow=%+v", view.Queue, view.PendingSendNow)
 	}
 
-	// 4. deliver: steer 且普通提交（later=false）：立刻设置 pendingSendNow、取消第 1 轮并启动第 2 轮。
+	// 4. deliver: steer 且普通提交（later=false）：对齐 Electron 走步骤边界插话（Steered=true，紧跟在已有插话后、followUp 前，不强制 Cancel 当前步）。
 	h.app.sendFromComposerWithMode("/nudge 立刻改方向", false)
-	h.applyUntil("steer 触发打断并切发第 2 轮", func() bool {
-		if len(view.Messages) < 3 {
-			return false
-		}
-		for _, msg := range view.Messages {
-			if msg.Mine && msg.Text == "立即纠偏：立刻改方向" {
-				return true
-			}
-		}
-		return false
-	})
-	select {
-	case turn := <-bm.started:
-		if turn != 2 {
-			t.Fatalf("steer 应启动第 2 轮，实际 turn=%d", turn)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("steer 打断后未启动第 2 轮")
+	h.applyUntil("steer 写入步骤边界插话队列", func() bool { return !h.app.Ac.Expanding && len(view.Queue) == 4 })
+	if view.Queue[1].Text != "立即纠偏：立刻改方向" || !view.Queue[1].Steered || view.PendingSendNow != nil {
+		t.Fatalf("deliver: steer 应以步骤边界插话排队且不强停：queue=%+v pendingSendNow=%+v", view.Queue, view.PendingSendNow)
 	}
-	if len(view.Queue) != 3 {
-		t.Fatalf("steer 插发不应消耗原先排队的 3 条消息：queue=%d", len(view.Queue))
+	if view.Cancel == nil {
+		t.Fatal("步骤边界插话不应强制取消正在执行的第 1 轮当前步")
 	}
 }
 
@@ -916,27 +902,33 @@ func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
 		return lerr == nil && len(rows) == 2 && rows[0].Text == "停机队列二" && rows[1].Text == "后来普通消息"
 	})
 
-	// 2. Finding #18：运行中已有 pendingSendNow 与 followUp 时，连续第二条 steer 必须插在 followUp 之前。
+	// 2. Finding #18：运行中连续两条 steer 走步骤边界插话队列（Steered=true），按序插在所有 followUp 之前且不强停当前步。
 	h.app.sendMessageToViewWithDelivery(view, false, "插队纠偏一", nil, nil, commands.DeliverySteer, false)
 	h.app.sendMessageToViewWithDelivery(view, false, "插队纠偏二", nil, nil, commands.DeliverySteer, false)
-	if view.PendingSendNow == nil || view.PendingSendNow.Text != "插队纠偏一" {
-		t.Fatalf("首条 steer 应占据 pendingSendNow：%+v", view.PendingSendNow)
+	if view.PendingSendNow != nil {
+		t.Fatalf("步骤边界 steer 不应占据强停槽 pendingSendNow：%+v", view.PendingSendNow)
 	}
-	if len(view.Queue) != 3 || view.Queue[0].Text != "插队纠偏二" || view.Queue[1].Text != "停机队列二" || view.Queue[2].Text != "后来普通消息" {
-		t.Fatalf("第二条 steer 应插到所有 followUp 之前：%+v", view.Queue)
+	if len(view.Queue) != 4 || view.Queue[0].Text != "插队纠偏一" || !view.Queue[0].Steered ||
+		view.Queue[1].Text != "插队纠偏二" || !view.Queue[1].Steered ||
+		view.Queue[2].Text != "停机队列二" || view.Queue[3].Text != "后来普通消息" {
+		t.Fatalf("连续两条 steer 应按序插到所有 followUp 之前：%+v", view.Queue)
 	}
-	h.applyUntil("等待 steer2 写库移至队首", func() bool {
+	h.applyUntil("等待 steer 写库排至队首", func() bool {
 		rows, lerr := h.store.ListQueue(ctx, s1.ID)
-		return lerr == nil && len(rows) == 3 && rows[0].Text == "插队纠偏二"
+		return lerr == nil && len(rows) == 4 && rows[0].Text == "插队纠偏一" && rows[1].Text == "插队纠偏二"
 	})
 
 	// 放行执行全部队列并确认执行先后顺序。
 	releaseAll()
 	h.applyUntil("等待全部队列跑完", func() bool { return view.Cancel == nil && len(view.Queue) == 0 && len(om.promptsCopy()) == 5 })
-	gotPrompts := strings.Join(om.promptsCopy(), " -> ")
+	gotPrompts := make([]string, 0, len(om.promptsCopy()))
+	for _, p := range om.promptsCopy() {
+		gotPrompts = append(gotPrompts, strings.TrimPrefix(p, delivery.SteerNoteText))
+	}
+	gotJoined := strings.Join(gotPrompts, " -> ")
 	wantPrompts := "停机队列一 -> 插队纠偏一 -> 插队纠偏二 -> 停机队列二 -> 后来普通消息"
-	if gotPrompts != wantPrompts {
-		t.Fatalf("队列执行顺序错误：\ngot:  %s\nwant: %s", gotPrompts, wantPrompts)
+	if gotJoined != wantPrompts {
+		t.Fatalf("队列执行顺序错误：\ngot:  %s\nwant: %s", gotJoined, wantPrompts)
 	}
 
 	// 3. Finding #18：pendingResend 活跃期间挂着 pendingSendNow，finishReply 必须清空 pendingSendNow 并移至队首防锁死。
@@ -1090,21 +1082,24 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 		t.Fatalf("独立窗成功发送后应清空输入：input=%q", swDraft.Input)
 	}
 
-	// 忙时 ⌘+Enter（later=true）排队，普通 Enter（later=false）执行 steer 纠偏。
+	// 忙时 ⌘+Enter（later=true）排普通队尾，普通 Enter（later=false）进入步骤边界插话队列排在普通队前。
 	swDraft.Input = "/nudge 稍后再说"
 	h.app.submitSessionWindowComposer(sw, swDraft.Input, true, nil)
 	h.applyUntil("独立窗 ⌘+Enter steer 排队", func() bool { return !sw.Expanding && len(h.app.Views[sB.ID].Queue) == 1 })
 
 	swDraft.Input = "/nudge 立刻纠偏"
 	h.app.submitSessionWindowComposer(sw, swDraft.Input, false, nil)
-	h.applyUntil("独立窗 steer 打断当前轮并启动纠偏", func() bool { return !sw.Expanding && len(om.promptsCopy()) == 2 })
-	if got := om.promptsCopy()[1]; got != "独立窗纠偏：立刻纠偏" {
-		t.Fatalf("独立窗 steer 应打断当前轮并立刻启动纠偏：got=%q", got)
-	}
+	h.applyUntil("独立窗 steer 插到队首", func() bool {
+		q := h.app.Views[sB.ID].Queue
+		return !sw.Expanding && len(q) == 2 && q[0].Steered && q[0].Text == "独立窗纠偏：立刻纠偏"
+	})
 	releaseAll()
 	h.applyUntil("等待独立窗全部轮次收敛", func() bool {
 		return h.app.Views[sB.ID].Cancel == nil && len(h.app.Views[sB.ID].Queue) == 0 && len(om.promptsCopy()) == 3
 	})
+	if got := strings.TrimPrefix(om.promptsCopy()[1], delivery.SteerNoteText); got != "独立窗纠偏：立刻纠偏" {
+		t.Fatalf("步骤边界 steer 应先于普通排队项执行：got=%q", got)
+	}
 	if got := om.promptsCopy()[2]; got != "独立窗纠偏：稍后再说" {
 		t.Fatalf("排队命令应在纠偏后继续执行：got=%q", got)
 	}

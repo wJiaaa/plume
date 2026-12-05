@@ -115,24 +115,48 @@ func ToolSemanticIcon(name string) *ui.SVG {
 		return icons.Sparkles
 	case "submit_plan":
 		return icons.FileText
+	case "read_main_chat":
+		return icons.MessagesSquare
+	case "control_main":
+		return icons.Sliders
+	case "send_to_session":
+		return icons.Send
+	case "bg_delivery":
+		return icons.Terminal
 	default:
+		if strings.HasPrefix(name, "mcp__") {
+			return icons.Plug
+		}
 		return icons.Terminal
 	}
+}
+
+// ToolCategory 返回工具在对话流中的分组类别：symbol 并入 explore，连续 mcp_* 合为 mcp，后台/监视归入 terminal。
+func ToolCategory(tc *state.ToolCallEntry) string {
+	if tc == nil {
+		return ""
+	}
+	return toolKindCategory(tc.Name, tc.EffectiveInput())
 }
 
 // toolKindCategory 对齐旧 Plume tool-category.ts 的归类。
 func toolKindCategory(name string, raw json.RawMessage) string {
 	switch name {
-	case "read", "ls", "glob", "grep", "recall":
+	case "read", "ls", "glob", "grep", "recall", "symbol":
 		return "explore"
 	case "write", "edit":
 		return "files"
-	case "bash", "bash_output", "monitor":
+	case "bash", "bash_output", "monitor", "bg_delivery":
 		if name == "bash" && agent.IsReadOnlyShellCommand(ExtractToolJSONString(raw, "command")) {
 			return "explore"
 		}
 		return "terminal"
+	case "mcp_search", "mcp_call":
+		return "mcp"
 	default:
+		if strings.HasPrefix(name, "mcp__") {
+			return "mcp"
+		}
 		return name
 	}
 }
@@ -196,7 +220,18 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbAskUser()
 	case "submit_plan":
 		return m.ToolVerbSubmitPlan()
+	case "read_main_chat":
+		return "翻看主会话"
+	case "control_main":
+		return "控制主会话"
+	case "send_to_session":
+		return "发给其他会话"
+	case "bg_delivery":
+		return "后台命令结束"
 	default:
+		if strings.HasPrefix(name, "mcp__") {
+			return m.ToolVerbMCPCall()
+		}
 		return name
 	}
 }

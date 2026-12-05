@@ -10,6 +10,9 @@ import (
 	"github.com/kittors/satin-mygo/motion"
 
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/store"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
@@ -188,4 +191,49 @@ func buildDeleteServerConfirm(c *ui.Context, p theme.Palette, st *stateext.HubSt
 			st.ActionNotice = fmt.Sprintf("已删除连接器「%s」。", name)
 		},
 	})
+}
+
+func connectorScopeLabel(item stateext.ConnectorItem) string {
+	switch item.Config.ManagedBy {
+	case mcp.ManagedByExternal:
+		if strings.TrimSpace(item.ExternalLabel) != "" {
+			return item.ExternalLabel + " 资源库"
+		}
+		return "Magpie 资源库"
+	case mcp.ManagedByPlugin:
+		if item.Config.Plugin != "" {
+			return "插件 · " + item.Config.Plugin
+		}
+		return "插件托管"
+	default:
+		if item.Config.Scope == store.ScopeProject {
+			return "项目级"
+		}
+		return "用户级"
+	}
+}
+
+func serverStateBadgeTone(state mcp.ServerState) display.BadgeTone {
+	switch state {
+	case mcp.StateConnected:
+		return display.BadgeSuccess
+	case mcp.StateConnecting, mcp.StateReconnecting:
+		return display.BadgeInfo
+	case mcp.StateNeedsLogin:
+		return display.BadgeWarning
+	case mcp.StateFailed, mcp.StateMissing:
+		return display.BadgeDanger
+	default:
+		return display.BadgeNeutral
+	}
+}
+
+func connectorEndpointText(cfg mcp.ServerConfig) string {
+	if cfg.Transport == mcp.TransportStdio {
+		if len(cfg.Args) == 0 {
+			return cfg.Command
+		}
+		return strings.TrimSpace(cfg.Command + " " + strings.Join(cfg.Args, " "))
+	}
+	return cfg.URL
 }

@@ -199,9 +199,12 @@ func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, tod
 		open = true // 默认展开
 	}
 	doneCount := 0
+	activeStep := ""
 	for _, it := range todos {
 		if it.Status == workflow.TodoCompleted {
 			doneCount++
+		} else if activeStep == "" && it.Status == workflow.TodoInProgress {
+			activeStep = truncateOneLine(it.Content, 36)
 		}
 	}
 
@@ -210,6 +213,7 @@ func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, tod
 	running := view.Cancel != nil
 	failed := view.LastStop != nil && (view.LastStop.Reason == session.StopReasonError || view.LastStop.Reason == session.StopReasonStalled)
 	stopped := !running && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone
+	canQuickAction := running || failed || !HasBlockingBackgroundWork(a, view.Id)
 
 	card := ui.Column(c.Key("todo-card-"+sid)).FillWidth().Radius(p.RCard).
 		Background(p.Float).Border(1, p.Line).Clip()
@@ -220,22 +224,35 @@ func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, tod
 	now := c.Now()
 
 	card.Children(func() {
-		hdr := ui.ButtonBase(c.Key("todo-hd-"+sid)).FillWidth().Height(32).Padding(0, 10).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.TodoCardTitle(doneCount, len(todos))).Expanded(open)
-		hdrBg := ui.Transparent
-		if hdr.Hovered() {
-			hdrBg = p.CardHover
-		}
-		arrowCol := anim.ChevronHoverColor(p, hdr, "todo-chev-col", hdr.Hovered(), p.InkFaint, p.InkMuted)
-		p.Hover(hdr.Background(hdrBg)).Children(func() {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icons.Check).Size(12.5, 12.5).TextColor(p.Accent).Shrink(0)
-				ui.Text(c, m.TodoCardTitle(doneCount, len(todos))).FontSize(12).FontWeight(500).
-					TextColor(p.Ink).FontFeatures("tnum").SingleLine().Grow(1).MinWidth(0)
-				anim.RotatingChevron(c, open, 12, arrowCol, 0, reduced)
+		ui.Row(c.Key("todo-hd-row-"+sid)).FillWidth().Height(32).Padding(0, 6, 0, 4).
+			Gap(4).AlignItems(ui.Center).Children(func() {
+			hdrTitle := m.TodoCardTitle(doneCount, len(todos))
+			hdr := ui.ButtonBase(c.Key("todo-hd-"+sid)).Grow(1).MinWidth(0).Height(26).Padding(0, 6).Radius(p.RSM).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(hdrTitle).Expanded(open)
+			hdrBg := ui.Transparent
+			if hdr.Hovered() {
+				hdrBg = p.CardHover
+			}
+			arrowCol := anim.ChevronHoverColor(p, hdr, "todo-chev-col", hdr.Hovered(), p.InkFaint, p.InkMuted)
+			p.Hover(hdr.Background(hdrBg)).Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, icons.Check).Size(12.5, 12.5).TextColor(p.Accent).Shrink(0)
+					ui.Text(c, hdrTitle).FontSize(12).FontWeight(500).
+						TextColor(p.Ink).FontFeatures("tnum").SingleLine().Shrink(0)
+					if running && activeStep != "" {
+						ui.Text(c, "· "+activeStep).FontSize(11.5).TextColor(p.InkMuted).
+							SingleLine().Grow(1).MinWidth(0).Tooltip(activeStep)
+					} else {
+						ui.Spacer(c).MinWidth(2)
+					}
+					anim.RotatingChevron(c, open, 12, arrowCol, 0, reduced)
+				})
 			})
+			hdr.OnClick(func() { a.AgentRuntime.Workflow.TodoOpen[sid] = !open })
+			if canQuickAction {
+				buildTodoQuickActionButton(a, c, "todo-hd-act-"+sid, view.Id, running, failed, p, m)
+			}
 		})
-		hdr.OnClick(func() { a.AgentRuntime.Workflow.TodoOpen[sid] = !open })
 
 		var hoveredActive string
 		anim.PlumeCollapse(c, "todo-body-"+sid, open, reduced, func() {
@@ -295,39 +312,41 @@ func buildTodoCardBody(a *state.App, c *ui.Context, view *state.SessionView, tod
 	})
 }
 
+func buildTodoQuickActionButton(a *state.App, c *ui.Context, key, sid string, running, failed bool, p theme.Palette, m locales.Messages) {
+	ic := icons.Play
+	tip := m.ChatContinue()
+	if running {
+		ic = icons.Stop
+		tip = m.CommonStop()
+	} else if failed {
+		ic = icons.RotateCcw
+		tip = m.RetryConfirmButton()
+	}
+	btn := ui.ButtonBase(c.Key(key)).Size(20, 20).Radius(p.RSM).Shrink(0).
+		Center().Cursor(ui.CursorPointer).Background(p.AccentDim).Label(tip).Tooltip(tip)
+	btn.Children(func() { ui.Icon(c, ic).Size(10, 10).TextColor(p.Accent) })
+	popoutPane := activePopoutPane(a)
+	btn.OnClick(func() {
+		if running {
+			if sid != "" && a.Bus.StopSession != nil {
+				a.Bus.StopSession(sid)
+			} else if a.Bus.StopCurrent != nil {
+				a.Bus.StopCurrent()
+			}
+		} else if failed && a.Bus.RetryTurnFromTodo != nil {
+			markConfirmTargetForPane(a, popoutPane, sid)
+			a.Bus.RetryTurnFromTodo(c)
+		} else if sid != "" && a.Bus.ContinueSession != nil {
+			a.Bus.ContinueSession(sid)
+		} else if a.Bus.ContinueCurrent != nil {
+			a.Bus.ContinueCurrent()
+		}
+	})
+}
+
 func buildTodoLeadingMark(a *state.App, c *ui.Context, sid string, idx int, it workflow.TodoItem, running, stopped, failed, showAction, reduced bool, p theme.Palette, m locales.Messages) {
 	if showAction && it.Status == workflow.TodoInProgress {
-		ic := icons.Play
-		tip := m.ChatContinue()
-		if running {
-			ic = icons.Stop
-			tip = m.CommonStop()
-		} else if failed {
-			ic = icons.RotateCcw
-			tip = m.RetryConfirmButton()
-		}
-		btn := ui.ButtonBase(c.Key(fmt.Sprintf("todo-act-%s-%d", sid, idx))).Size(18, 18).Radius(p.RSM).
-			Center().Cursor(ui.CursorPointer).Background(p.AccentDim).Label(tip).Tooltip(tip)
-		btn.Children(func() {
-			ui.Icon(c, ic).Size(10, 10).TextColor(p.Accent)
-		})
-		popoutPane := activePopoutPane(a)
-		btn.OnClick(func() {
-			if running {
-				if sid != "" && a.Bus.StopSession != nil {
-					a.Bus.StopSession(sid)
-				} else if a.Bus.StopCurrent != nil {
-					a.Bus.StopCurrent()
-				}
-			} else if failed && a.Bus.RetryTurnFromTodo != nil {
-				markConfirmTargetForPane(a, popoutPane, sid)
-				a.Bus.RetryTurnFromTodo(c)
-			} else if sid != "" && a.Bus.ContinueSession != nil {
-				a.Bus.ContinueSession(sid)
-			} else if a.Bus.ContinueCurrent != nil {
-				a.Bus.ContinueCurrent()
-			}
-		})
+		buildTodoQuickActionButton(a, c, fmt.Sprintf("todo-act-%s-%d", sid, idx), sid, running, failed, p, m)
 		return
 	}
 

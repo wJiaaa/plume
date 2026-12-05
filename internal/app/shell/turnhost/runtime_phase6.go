@@ -20,6 +20,7 @@ import (
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
+	"plume/internal/core/llm"
 )
 
 func postUI(s *state.App, fn func()) {
@@ -95,6 +96,7 @@ func InitPhase6Runtime(s *state.App, reg *agent.Registry) {
 				log.Printf("plume: register phase 6 resources failed: %v", err)
 			}
 		}
+		registerSessionResourceProvider(s)
 		toolsext.BindAgentLifecycle(s.Agent, bundle)
 	}
 	if s.Store != nil {
@@ -279,4 +281,31 @@ func loadSkillsForWorkspace(b *toolsext.Bundle, cwd string) skills.SkillLoadResu
 		return skills.SkillLoadResult{}
 	}
 	return res
+}
+
+func registerSessionResourceProvider(s *state.App) {
+	if s == nil || s.Agent == nil || s.Store == nil {
+		return
+	}
+	store := s.Store
+	listFn := func(ctx context.Context) ([]toolsext.SessionResourceSummary, error) {
+		list, err := store.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]toolsext.SessionResourceSummary, 0, len(list))
+		for _, item := range list {
+			out = append(out, toolsext.SessionResourceSummary{
+				ID: item.ID, Title: item.Title, ParentID: item.ParentID(),
+				Archived: item.Archived, UpdatedAt: item.UpdatedAt,
+			})
+		}
+		return out, nil
+	}
+	loadFn := func(ctx context.Context, sessionID string) ([]llm.Message, error) {
+		return store.Messages(ctx, sessionID)
+	}
+	if err := toolsext.RegisterSessionResources(s.Agent, listFn, loadFn); err != nil {
+		log.Printf("plume: register session:// resource failed: %v", err)
+	}
 }

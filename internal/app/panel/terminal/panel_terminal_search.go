@@ -263,16 +263,6 @@ func (a *view) resolveTerminalFileLink(tab *state.PanelTab, raw string) (string,
 			pathPart = filepath.Join(home, pathPart[2:])
 		}
 	}
-	if filepath.IsAbs(pathPart) {
-		canon := workspace.Canonical(pathPart)
-		if workspace.IsSecretPath(canon) || workspace.IsDataDirPath(a.DataDir, canon) || workspace.IsSafeLocalPreviewPath(pathPart, nil) != nil {
-			return "", 0, false
-		}
-		if info, err := os.Stat(pathPart); err == nil && !info.IsDir() {
-			return filepath.Clean(pathPart), line, true
-		}
-		return "", 0, false
-	}
 	var roots []string
 	if tab != nil && tab.Dir != "" {
 		roots = append(roots, tab.Dir)
@@ -283,6 +273,15 @@ func (a *view) resolveTerminalFileLink(tab *state.PanelTab, raw string) (string,
 	if proj := a.CurrentProject(); proj != nil {
 		roots = append(roots, proj.ExtraFolders()...)
 	}
+	if filepath.IsAbs(pathPart) {
+		if workspace.IsSafeLocalPreviewPath(pathPart, roots) != nil {
+			return "", 0, false
+		}
+		if info, err := os.Stat(pathPart); err == nil && !info.IsDir() {
+			return filepath.Clean(pathPart), line, true
+		}
+		return "", 0, false
+	}
 	for _, root := range roots {
 		candidate := filepath.Join(root, filepath.FromSlash(pathPart))
 		if !workspace.WithinOrIs(root, candidate) {
@@ -291,6 +290,9 @@ func (a *view) resolveTerminalFileLink(tab *state.PanelTab, raw string) (string,
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return filepath.Clean(candidate), line, true
 		}
+	}
+	if matched, ok := findUniqueSuffixMatchInRoots(roots, pathPart); ok {
+		return matched, line, true
 	}
 	return "", 0, false
 }

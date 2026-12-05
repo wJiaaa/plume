@@ -55,7 +55,7 @@ func (a *view) startFilesRename(c *ui.Context, st *state.FilesPanelState, target
 	if st == nil || target == "" {
 		return
 	}
-	if workspace.IsProtectedRoot(st.AllRoots(), target) {
+	if workspace.IsProtectedRoot(a.allowedFilesRoots(st), target) {
 		a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
 		return
 	}
@@ -78,7 +78,7 @@ func (a *view) commitFilesRename(c *ui.Context, st *state.FilesPanelState) {
 	if newName == "" || newName == "." || newName == ".." || newName == filepath.Base(oldPath) || strings.ContainsAny(newName, `/\`) {
 		return
 	}
-	roots := st.AllRoots()
+	roots := a.allowedFilesRoots(st)
 	if workspace.IsProtectedRoot(roots, oldPath) {
 		a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
 		return
@@ -120,7 +120,7 @@ func (a *view) copyFilesToClipboard(st *state.FilesPanelState, paths []string, c
 	if st == nil || len(paths) == 0 {
 		return
 	}
-	roots := st.AllRoots()
+	roots := a.allowedFilesRoots(st)
 	filtered := make([]string, 0, len(paths))
 	for _, p := range paths {
 		if cut && workspace.IsProtectedRoot(roots, p) {
@@ -141,7 +141,7 @@ func (a *view) duplicateFilePaths(c *ui.Context, st *state.FilesPanelState, path
 	if st == nil || len(paths) == 0 {
 		return
 	}
-	roots := st.AllRoots()
+	roots := a.allowedFilesRoots(st)
 	for _, src := range paths {
 		if workspace.IsProtectedRoot(roots, src) {
 			a.PushToast(ui.Toast{Title: locales.FilesRootProtectedToast(), Type: "error"})
@@ -168,7 +168,7 @@ func (a *view) moveOrCopyFilePaths(c *ui.Context, st *state.FilesPanelState, src
 	if st == nil || len(srcs) == 0 || dstDir == "" {
 		return false
 	}
-	roots := st.AllRoots()
+	roots := a.allowedFilesRoots(st)
 	if !workspace.IsWithinRoots(roots, dstDir) {
 		a.PushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})
 		return false
@@ -262,7 +262,7 @@ func (a *view) trashFilePaths(c *ui.Context, st *state.FilesPanelState, paths []
 	if st == nil || len(paths) == 0 {
 		return
 	}
-	roots := st.AllRoots()
+	roots := a.allowedFilesRoots(st)
 	valid := make([]string, 0, len(paths))
 	for _, p := range paths {
 		if workspace.IsProtectedRoot(roots, p) {
@@ -298,7 +298,7 @@ func (a *view) requestPermanentDeleteFiles(st *state.FilesPanelState, paths []st
 	if st == nil || len(paths) == 0 {
 		return
 	}
-	roots := st.AllRoots()
+	roots := a.allowedFilesRoots(st)
 	valid := make([]string, 0, len(paths))
 	for _, p := range paths {
 		if workspace.IsProtectedRoot(roots, p) {
@@ -327,10 +327,7 @@ func (a *view) confirmPermanentDeleteFiles(c *ui.Context) {
 		return
 	}
 	a.FileDeleteConfirm = nil
-	var roots []string
-	if dc.St != nil {
-		roots = dc.St.AllRoots()
-	}
+	roots := a.allowedFilesRoots(dc.St)
 	valid := make([]string, 0, len(dc.Paths))
 	for _, p := range dc.Paths {
 		if workspace.IsProtectedRoot(roots, p) || !workspace.IsWithinRoots(roots, p) {

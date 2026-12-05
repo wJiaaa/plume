@@ -88,8 +88,10 @@ type HubHost struct {
 	OnToggleToolAlwaysAllow func(serverID, subject string, allow bool) error
 	OnReconnectServer       func(serverID string) error
 	OnSaveServer            func(scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error
+	OnSavePluginVars        func(serverID string, vars []mcp.VarDraft) error
 	OnDeleteServer          func(serverID string) error
 	OnOAuthLogin            func(serverID string) error
+	OnCancelOAuth           func(serverID string) error
 	OnOAuthLogout           func(serverID string) error
 }
 

@@ -2,6 +2,7 @@
 package prefs
 
 import (
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -14,11 +15,13 @@ import (
 )
 
 const (
-	DefaultLightBgHex = "#FFFFFF"
-	DefaultLightFgHex = "#262626"
-	DefaultDarkBgHex  = "#191919"
-	DefaultDarkFgHex  = "#EEEEEE"
-	MaxFontStackLen   = 500
+	DefaultLightBgHex      = "#FFFFFF"
+	DefaultLightFgHex      = "#262626"
+	DefaultDarkBgHex       = "#191919"
+	DefaultDarkFgHex       = "#EEEEEE"
+	MaxFontStackLen        = 500
+	MinCodeLetterSpacingEm = -0.05
+	MaxCodeLetterSpacingEm = 0.20
 )
 
 // AccentPreset 描述系统内置的强调色预设项。
@@ -55,6 +58,26 @@ func (p Preferences) CodeLineHeightValue() float32 {
 		return 1.6
 	}
 	return p.CodeLineHeight
+}
+
+// CodeLetterSpacingValue 返回归一化后的代码字距（单位 em，范围 [-0.05, 0.20]，默认 0）。
+func (p Preferences) CodeLetterSpacingValue() float32 {
+	v := float64(p.CodeLetterSpacing)
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	if v < MinCodeLetterSpacingEm {
+		return MinCodeLetterSpacingEm
+	}
+	if v > MaxCodeLetterSpacingEm {
+		return MaxCodeLetterSpacingEm
+	}
+	return float32(math.Round(v*100) / 100)
+}
+
+// InlineCodeBorderEnabled 返回行内代码是否显示描边（缺省关闭）。
+func (p Preferences) InlineCodeBorderEnabled() bool {
+	return p.InlineCodeBorder != nil && *p.InlineCodeBorder
 }
 
 func (p Preferences) DiffMarkersMode() string {
@@ -128,6 +151,18 @@ func (p Preferences) ResolvedInlineCodeDarkFg() string {
 	return codetheme.DefaultInlineDarkFg
 }
 
+// CodeStyle 汇总代码高亮、字体、字号、行高、字距与行内代码样式，供 Markdown 与编辑器渲染侧消费。
+type CodeStyle struct {
+	Font             string
+	FontSize         float32
+	LineHeight       float32
+	LetterSpacingEm  float32
+	LightThemeID     string
+	DarkThemeID      string
+	InlineCode       codetheme.InlineSpec
+	InlineCodeBorder bool
+}
+
 func (p Preferences) InlineCodeSpec() codetheme.InlineSpec {
 	return codetheme.InlineSpec{
 		Mode:    p.ResolvedInlineCodeMode(),
@@ -135,6 +170,20 @@ func (p Preferences) InlineCodeSpec() codetheme.InlineSpec {
 		LightFg: p.ResolvedInlineCodeLightFg(),
 		DarkBg:  p.ResolvedInlineCodeDarkBg(),
 		DarkFg:  p.ResolvedInlineCodeDarkFg(),
+	}
+}
+
+// CodeStyle 派生完整代码外观配置（含 CodeLetterSpacing 与 InlineCodeBorder），供渲染侧统一消费。
+func (p Preferences) CodeStyle() CodeStyle {
+	return CodeStyle{
+		Font:             WithHanFallback(p.CodeFontRaw()),
+		FontSize:         p.CodeFontSizeValue(),
+		LineHeight:       p.CodeLineHeightValue(),
+		LetterSpacingEm:  p.CodeLetterSpacingValue(),
+		LightThemeID:     p.CodeLightThemeID(),
+		DarkThemeID:      p.CodeDarkThemeID(),
+		InlineCode:       p.InlineCodeSpec(),
+		InlineCodeBorder: p.InlineCodeBorderEnabled(),
 	}
 }
 
@@ -150,11 +199,39 @@ func (p Preferences) ResolvedAccentColor() ui.Color {
 	return AccentPresets[idx].Color
 }
 
+// ResolvedAccentColorFor 返回指定明暗模式下的强调色：优先模式独立字段，未设置时无缝回退旧字段。
+func (p Preferences) ResolvedAccentColorFor(dark bool) ui.Color {
+	if dark {
+		if norm, ok := form.CanonicalHex(p.DarkAccentColor); ok {
+			return ui.Hex(norm)
+		}
+	} else {
+		if norm, ok := form.CanonicalHex(p.LightAccentColor); ok {
+			return ui.Hex(norm)
+		}
+	}
+	return p.ResolvedAccentColor()
+}
+
 func (p Preferences) AccentHex() string {
 	if norm, ok := form.CanonicalHex(p.AccentColor); ok {
 		return norm
 	}
 	return form.ColorToHex(p.ResolvedAccentColor())
+}
+
+// AccentHexFor 返回指定明暗模式下规范化后的 #RRGGBB 强调色。
+func (p Preferences) AccentHexFor(dark bool) string {
+	if dark {
+		if norm, ok := form.CanonicalHex(p.DarkAccentColor); ok {
+			return norm
+		}
+	} else {
+		if norm, ok := form.CanonicalHex(p.LightAccentColor); ok {
+			return norm
+		}
+	}
+	return p.AccentHex()
 }
 
 func (p Preferences) LightBgHex() string {
@@ -212,6 +289,20 @@ func SanitizeFontStack(raw string) string {
 
 func (p Preferences) UiFontStack() string {
 	return SanitizeFontStack(p.UIFont)
+}
+
+// UiFontStackFor 返回指定明暗模式下的 UI 字体栈，未单独设置时无缝回退旧字段 UIFont。
+func (p Preferences) UiFontStackFor(dark bool) string {
+	if dark {
+		if s := SanitizeFontStack(p.DarkUIFont); s != "" {
+			return s
+		}
+	} else {
+		if s := SanitizeFontStack(p.LightUIFont); s != "" {
+			return s
+		}
+	}
+	return p.UiFontStack()
 }
 
 func (p Preferences) CodeFontRaw() string {

@@ -662,17 +662,16 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 		t.Fatalf("扩展页下按终端搜索快捷键绝不得偷偷打开隐藏终端的搜索栏")
 	}
 
-	// 3. 扩展页下按 ⌘P / ⌘⇧G / Ctrl+` / ⌘⌥P / ⌘B 必须自动退出扩展页。
+	// 3. 扩展页下按 ⌘P / ⌘⇧R / Ctrl+` / ⌘⌥P 自动退出扩展页；无侧栏的独立页按 ⌘B 保持忽略不切回对话页。
 	cases := []struct {
 		name string
 		mods ui.Modifiers
 		key  ui.Key
 	}{
 		{"Cmd+P", ui.Cmd, ui.KeyP},
-		{"Cmd+Shift+G", ui.Cmd | ui.Shift, ui.KeyG},
+		{"Cmd+Shift+R", ui.Cmd | ui.Shift, ui.KeyR},
 		{"Ctrl+`", ui.Ctrl, ui.KeyBackquote},
 		{"Cmd+Alt+P", ui.Cmd | ui.Alt, ui.KeyP},
-		{"Cmd+B", ui.Cmd, ui.KeyB},
 	}
 	for _, tc := range cases {
 		h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
@@ -682,6 +681,13 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 		if h.app.AgentRuntime.SidebarNav.IsExtensions() {
 			t.Fatalf("扩展页按 %s 后应自动退出扩展页切回对话页", tc.name)
 		}
+	}
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.settle()
+	h.tester.Key(ui.Cmd, ui.KeyB)
+	h.settle()
+	if !h.app.AgentRuntime.SidebarNav.IsExtensions() {
+		t.Fatal("无侧栏的扩展页按 Cmd+B 应忽略，不应强行退出扩展页")
 	}
 
 	// 4. UI P2-2：回到欢迎页（CurrentID == ""），后台会话 s1 发起 MCP Elicitation 时绝不串显敏感表单，仅展示轻提示。

@@ -48,6 +48,11 @@ func OpenScriptsSettings(a *state.App, projectID string) {
 	(&view{App: a}).openScriptsSettings(projectID)
 }
 
+// OpenScriptEditor 打开设置弹窗定位到「项目脚本」页，并直接唤起目标脚本编辑弹窗。
+func OpenScriptEditor(a *state.App, projectID, scriptID string) {
+	(&view{App: a}).openScriptEditor(projectID, scriptID)
+}
+
 // BuildScriptsSettingsOverlays 渲染项目脚本设置页的作用域菜单、480px 编辑弹窗与确认弹窗。
 func BuildScriptsSettingsOverlays(a *state.App, c *ui.Context, p theme.Palette) {
 	(&view{App: a}).buildScriptsSettingsOverlays(c, p)

@@ -173,7 +173,7 @@ func (a *view) buildSessionMenu(c *ui.Context, p theme.Palette) {
 
 	var openInRowHovered bool
 	rowRadius := kit.PopoverRowRadius(p)
-	isRunning := a.IsRunning(summary.ID)
+	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)
 	var mainPluginItems, openInPluginItems []stateplugins.SidebarMenuItem
 	if a.AgentRuntime.Plugins != nil {
 		req := SidebarSessionReq(a.App, summary, menu.BelowAnchor)

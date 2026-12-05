@@ -81,7 +81,7 @@ func (a *view) buildGitHeader(c *ui.Context, tabID int, st *state.GitPanelState,
 
 	ui.Column(c.Key(fmt.Sprintf("git-header-%d", tabID))).Shrink(0).FillWidth().Background(p.Shell).
 		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		if len(st.Worktrees) > 1 {
+		if len(st.Worktrees) > 1 || len(st.SubRepos) > 1 {
 			a.buildGitRepoPickerBar(c, tabID, st, reduced, p, m)
 		}
 
@@ -303,10 +303,14 @@ func (a *view) buildGitSyncControl(c *ui.Context, key string, icon *ui.SVG, word
 }
 
 func (a *view) buildGitRepoPickerBar(c *ui.Context, tabID int, st *state.GitPanelState, reduced bool, p theme.Palette, m locales.Messages) {
-	cur := st.Worktrees[0]
-	for _, wt := range st.Worktrees {
-		if wt.Path == st.Status.Root || wt.Path == st.Cwd {
-			cur = wt
+	entries := gitRepoPickerEntries(st, a.CurrentSessionCWD())
+	if len(entries) <= 1 {
+		return
+	}
+	cur := entries[0]
+	for _, ent := range entries {
+		if sameGitScope(st.Cwd, st.Status.Root, ent.Path, ent.Path) {
+			cur = ent
 			break
 		}
 	}
@@ -326,7 +330,7 @@ func (a *view) buildGitRepoPickerBar(c *ui.Context, tabID int, st *state.GitPane
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Icon(c, ic).Size(12.5, 12.5).TextColor(p.InkFaint).Shrink(0)
 			ui.Text(c, cur.Label).FontSize(13).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-			ui.Text(c, fmt.Sprintf("%d", len(st.Worktrees))).FontSize(12).FontFeatures("tnum").
+			ui.Text(c, fmt.Sprintf("%d", len(entries))).FontSize(12).FontFeatures("tnum").
 				TextColor(p.InkFaint).Shrink(0)
 			anim.RotatingChevron(c, st.RepoMenuOpen, 12, p.InkFaint, 0, reduced)
 		})

@@ -43,7 +43,7 @@ func (a *view) buildMagpieManagedEditor(c *ui.Context, prov llm.ProviderConfig, 
 				Key:    "magpie-managed-banner",
 				Tone:   feedback.BannerInfo,
 				Icon:   icons.Info,
-				Detail: "已接入 Magpie 网关：编辑名称、连接、密钥与模型列表将直接写回 magpie/credentials.json，不写入 settings.json 且不参与导入导出。", // i18n-wave3
+				Detail: "已接入 Magpie 网关：编辑名称、连接、密钥与模型列表将直接写回 magpie/credentials.json，不写入 settings.json 且不参与导入导出。",
 			})
 
 			if a.GatewayError != "" {

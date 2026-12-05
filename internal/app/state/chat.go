@@ -2,6 +2,8 @@
 package state
 
 import (
+	"github.com/egoist/mygo/ui"
+
 	envview "plume/internal/app/state/environment"
 	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/kit/pane"
@@ -17,6 +19,7 @@ type ComposerUIState struct {
 	Ac                 ComposerAutocompleteState
 	SessionUIStore     map[string]*SessionUIEntry
 	Panes              pane.Manager
+	VisibleChildPanes  []*ChatPane
 }
 
 // 透明转导出 state/kit/pane 类型，保持全仓既有调用零破坏兼容。
@@ -111,6 +114,67 @@ func (a *App) ActiveSessionID() string {
 		return ""
 	}
 	return a.CurrentID
+}
+
+// ResetVisibleChildPanes 在主窗口每帧渲染开始时清空可见可写子窗格登记表，避免隐藏或只读面板残留旧坐标。
+func (a *App) ResetVisibleChildPanes() {
+	if a == nil {
+		return
+	}
+	a.VisibleChildPanes = a.VisibleChildPanes[:0]
+}
+
+// RegisterVisibleChildPane 登记当前帧停靠在主窗口内可见且可写的 ModeChild 窗格，供窗口级文件拖放命中检测。
+func (a *App) RegisterVisibleChildPane(cp *ChatPane) {
+	if a == nil || cp == nil || !cp.IsChild() {
+		return
+	}
+	for _, existing := range a.VisibleChildPanes {
+		if existing == cp || (cp.ID != "" && existing.ID == cp.ID) {
+			return
+		}
+	}
+	a.VisibleChildPanes = append(a.VisibleChildPanes, cp)
+}
+
+// ChildPaneAtPoint 返回主窗口中包含坐标 (x, y) 的可见可写子窗格；未命中时返回 nil。
+func (a *App) ChildPaneAtPoint(x, y float32) *ChatPane {
+	if a == nil {
+		return nil
+	}
+	for i := len(a.VisibleChildPanes) - 1; i >= 0; i-- {
+		cp := a.VisibleChildPanes[i]
+		if cp == nil {
+			continue
+		}
+		r := cp.PaneRect
+		if r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H {
+			return cp
+		}
+	}
+	return nil
+}
+
+// ChildPaneWithinRect 返回中心点落在给定面板容器矩形内的首个可见可写子窗格，未命中返回 nil。
+func (a *App) ChildPaneWithinRect(container ui.Rect) *ChatPane {
+	if a == nil || container.W <= 0 || container.H <= 0 {
+		return nil
+	}
+	for i := len(a.VisibleChildPanes) - 1; i >= 0; i-- {
+		cp := a.VisibleChildPanes[i]
+		if cp == nil {
+			continue
+		}
+		r := cp.PaneRect
+		if r.W <= 0 || r.H <= 0 {
+			continue
+		}
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		if cx >= container.X && cx <= container.X+container.W && cy >= container.Y && cy <= container.Y+container.H {
+			return cp
+		}
+	}
+	return nil
 }
 
 // ViewForPane 返回目标窗格绑定的 SessionView；非空 SessionID 严格查 Views 防双屏串会话，空 ID 返回 Draft。

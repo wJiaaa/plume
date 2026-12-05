@@ -177,8 +177,18 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 		h.OnOAuthLogin = func(serverID string) error {
 			return triggerMCPOAuthLogin(s, b, serverID, notify)
 		}
+		h.OnCancelOAuth = func(serverID string) error {
+			return cancelMCPOAuthLogin(s, serverID, notify)
+		}
 		h.OnOAuthLogout = func(serverID string) error {
 			return triggerMCPOAuthLogout(s, b, serverID, notify)
+		}
+		h.OnSavePluginVars = func(serverID string, vars []mcp.VarDraft) error {
+			if err := savePluginMCPVars(s, serverID, vars); err != nil {
+				return err
+			}
+			invalidateHub()
+			return nil
 		}
 	}
 	return h

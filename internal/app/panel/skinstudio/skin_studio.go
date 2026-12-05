@@ -129,9 +129,10 @@ func (a *view) activeSkinOverride() *theme.SkinOverride {
 }
 
 func (a *view) resolvedThemePalette(c *ui.Context) theme.Palette {
+	dark := a.Bus.ResolvedDarkTarget(c)
 	return kit.AnimatedPlumePaletteWithSkinAndColors(
-		c, a.Bus.ResolvedDarkTarget(c), a.Prefs.ResolvedAccentColor(),
-		a.Prefs.ContrastValue(),
+		c, dark, a.Prefs.ResolvedAccentColorFor(dark),
+		a.Prefs.ContrastValueFor(dark),
 		a.Prefs.CustomBaseColors(),
 		a.activeSkinOverride(),
 		a.ReduceMotion(c),

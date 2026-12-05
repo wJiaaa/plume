@@ -29,7 +29,7 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 		st.SearchHits = nil
 		return
 	}
-	roots := st.AllRoots()
+	roots := a.allowedFilesRoots(st)
 	if st.SearchScope != "" && workspace.IsWithinRoots(roots, st.SearchScope) {
 		roots = []string{filepath.Clean(st.SearchScope)}
 	}
@@ -113,7 +113,7 @@ func (a *view) runFilesSearch(st *state.FilesPanelState) {
 }
 
 func (a *view) createNewFileInFilesPanel(c *ui.Context, st *state.FilesPanelState) {
-	if st == nil || st.RootPath == "" {
+	if st == nil || (st.RootPath == "" && st.CreateBaseDir == "") {
 		return
 	}
 	rel := strings.TrimSpace(st.NewFileDraft)
@@ -130,8 +130,8 @@ func (a *view) createNewFileInFilesPanel(c *ui.Context, st *state.FilesPanelStat
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(baseDir, filepath.FromSlash(rel))
 	}
-	// 用规范路径校验全部源目录真实边界（穿透符号链接），支持向所有额外源目录新建，且禁止把任何源根目录当作文件创建。
-	roots := st.AllRoots()
+	// 用规范路径校验全部源目录及同脉 scratch 真实边界（穿透符号链接），禁止把任何源根目录当作文件创建。
+	roots := a.allowedFilesRoots(st)
 	cleanTarget := workspace.Canonical(target)
 	if !workspace.IsWithinRoots(roots, cleanTarget) || workspace.IsProtectedRoot(roots, cleanTarget) {
 		a.PushToast(ui.Toast{Title: locales.FilesOutsideProjectToast(), Type: "error"})

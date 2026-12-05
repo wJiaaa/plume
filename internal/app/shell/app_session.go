@@ -97,14 +97,23 @@ func (a *app) activeDraftStorage() (*pane.ComposerDraftState, *int) {
 	return &a.ComposerDraftState, &a.InputHistoryCursor
 }
 
+// draftStorageKey 返回草稿存储键：有会话 ID 用 sessionID，空白页按当前选中项目隔离。
+func (a *app) draftStorageKey(sessionID string) string {
+	if sessionID != "" {
+		return sessionID
+	}
+	return "blank:" + a.Prefs.SelectedProjectID
+}
+
 func (a *app) saveCurrentDraft() {
 	if a.Drafts == nil {
 		a.Drafts = map[string]state.SessionDraft{}
 	}
+	key := a.draftStorageKey(a.CurrentID)
 	src, _ := a.activeDraftStorage()
 	if src.Input == "" && len(src.Attachments) == 0 && len(src.Quotes) == 0 {
-		delete(a.Drafts, a.CurrentID)
-		if entry := a.SessionUIStore[a.CurrentID]; entry != nil {
+		delete(a.Drafts, key)
+		if entry := a.SessionUIStore[key]; entry != nil {
 			entry.Draft = state.SessionDraft{}
 		}
 		return
@@ -114,8 +123,8 @@ func (a *app) saveCurrentDraft() {
 		Attachments: append([]state.PendingAttachment(nil), src.Attachments...),
 		Quotes:      append([]state.DraftQuote(nil), src.Quotes...),
 	}
-	a.Drafts[a.CurrentID] = draft
-	a.SessionUIEntryFor(a.CurrentID).Draft = draft
+	a.Drafts[key] = draft
+	a.SessionUIEntryFor(key).Draft = draft
 }
 
 func (a *app) restoreDraft(sessionID string) {
@@ -124,9 +133,10 @@ func (a *app) restoreDraft(sessionID string) {
 	dst.InputHistoryBackup = ""
 	dst.QuotePreviewID = ""
 	dst.AttachmentChips.Reset()
-	d, ok := a.Drafts[sessionID]
+	key := a.draftStorageKey(sessionID)
+	d, ok := a.Drafts[key]
 	if !ok && a.SessionUIStore != nil {
-		if entry := a.SessionUIStore[sessionID]; entry != nil &&
+		if entry := a.SessionUIStore[key]; entry != nil &&
 			(entry.Draft.Text != "" || len(entry.Draft.Attachments) > 0 || len(entry.Draft.Quotes) > 0) {
 			d = entry.Draft
 			ok = true

@@ -206,7 +206,7 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 		}
 		st := a.SessionPanels[""]
 		if st == nil {
-			st = &state.SessionPanelState{Width: a.Prefs.PanelWidth}
+			st = &state.SessionPanelState{Width: a.Prefs.PanelSessions[""].Width}
 			a.SessionPanels[""] = st
 		}
 		st.Open = true
@@ -283,8 +283,8 @@ func isSingletonPanelKind(kind state.PanelTabKind) bool {
 }
 
 func (a *view) buildPanelWindowView(c *ui.Context, pw *state.PanelPopoutWindow) {
-	p := a.Bus.ResolvedThemePalette(c)
-	anim.ApplyPlumeThemeContextWithFont(c, p, a.Prefs.UiFontStack())
+	p, uiFont := a.resolvedWindowPaletteAndFont(c)
+	anim.ApplyPlumeThemeContextWithFont(c, p, uiFont)
 	c.Root().Background(p.Shell).ObserveInput(func(ev ui.InputEvent) {
 		a.ShiftHeld = ev.Mods&ui.Shift != 0
 	})

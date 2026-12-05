@@ -357,7 +357,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 				Key:        paneScopedKey(cp, "workspace-git-open"),
 				Icon:       icons.GitCommitVertical,
 				Label:      m.WorkspaceOpenGitPanel(),
-				Tooltip:    m.WorkspaceOpenGitPanelTooltip(kit.ShiftShortcutLabel("G")),
+				Tooltip:    m.WorkspaceOpenGitPanelTooltip(kit.ShiftShortcutLabel("R")),
 				Size:       26,
 				IconSize:   14,
 				Radius:     p.RBtn,

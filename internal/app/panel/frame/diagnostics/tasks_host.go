@@ -44,6 +44,7 @@ type TasksHost struct {
 	OnStopSubagent func(taskID string) error
 	OnOpenURL      func(rawURL, sessionID string)
 	OnOpenExternal func(rawURL string)
+	OnOpenFile     func(path string) error
 	OnCopyText     func(text string)
 }
 

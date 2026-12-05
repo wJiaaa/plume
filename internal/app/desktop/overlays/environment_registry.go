@@ -105,6 +105,9 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 	if !includeDetails {
 		return ctx
 	}
+	if len(jobs) > 0 && a.Bus.TriggerEndpointDiscovery != nil {
+		a.Bus.TriggerEndpointDiscovery(sid)
+	}
 	fromPopout := a.RenderPopout != nil
 	ctx.OnRunScript = func(sc corescripts.ProjectScript) {
 		if a.Bus.RunProjectScript != nil {
@@ -116,7 +119,12 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 			a.Bus.StopProjectScript(sid, info.JobID)
 		}
 	}
-	ctx.OnEditScript = func(_ corescripts.ProjectScript) {
+	ctx.OnEditScript = func(sc corescripts.ProjectScript) {
+		if a.Bus.OpenScriptEditor != nil {
+			a.Bus.OpenScriptEditor(projectID, sc.ID)
+			a.focusMainWindowIf(fromPopout)
+			return
+		}
 		if a.Bus.OpenScriptsSettings != nil {
 			a.Bus.OpenScriptsSettings(projectID)
 			a.focusMainWindowIf(fromPopout)

@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/skills"
@@ -214,6 +216,38 @@ func isSafePlaceholderHeader(val string) bool {
 	return false
 }
 
+var (
+	mcpOAuthCancelMu sync.Mutex
+	mcpOAuthCancels  = map[string]context.CancelFunc{}
+)
+
+func setMCPOAuthCancel(serverID string, cancel context.CancelFunc) {
+	mcpOAuthCancelMu.Lock()
+	defer mcpOAuthCancelMu.Unlock()
+	if cancel == nil {
+		delete(mcpOAuthCancels, serverID)
+		return
+	}
+	mcpOAuthCancels[serverID] = cancel
+}
+
+func cancelMCPOAuthLogin(s *state.App, serverID string, notify func()) error {
+	mcpOAuthCancelMu.Lock()
+	cancel := mcpOAuthCancels[serverID]
+	delete(mcpOAuthCancels, serverID)
+	mcpOAuthCancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if s != nil {
+		s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, false)
+	}
+	if notify != nil {
+		notify()
+	}
+	return nil
+}
+
 func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, notify func()) error {
 	if b == nil || b.MCP == nil {
 		return errors.New("MCP 运行时未初始化")
@@ -231,15 +265,21 @@ func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, not
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
+	setMCPOAuthCancel(serverID, cancel)
 	go func() {
-		ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
-		defer cancel()
+		defer func() {
+			setMCPOAuthCancel(serverID, nil)
+			cancel()
+		}()
 		_, err := b.MCP.LoginDefault(ctx, srv, mygo.Shell.OpenExternal)
 		postUI(s, func() {
 			s.AgentRuntime.ExtensionsHub.SetOAuthInFlight(serverID, false)
 			InvalidateExtensionsHubCache(s)
 			if err != nil {
-				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				if !errors.Is(err, context.Canceled) {
+					s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				}
 			} else {
 				s.AgentRuntime.ExtensionsHub.ActionError = ""
 				s.AgentRuntime.ExtensionsHub.ActionNotice = "已完成 OAuth 授权并重新连接：" + srv.Name
@@ -281,5 +321,40 @@ func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, no
 			}
 		})
 	}()
+	return nil
+}
+
+func savePluginMCPVars(s *state.App, serverID string, vars []mcp.VarDraft) error {
+	userPath := userMCPConfigPath(s)
+	if userPath == "" {
+		return errors.New("数据目录不可用，无法保存插件连接器变量")
+	}
+	cfg, err := readUserMCPConfig(s, userPath)
+	if err != nil {
+		return err
+	}
+	if cfg.Plugins == nil {
+		cfg.Plugins = map[string]store.PluginServerState{}
+	}
+	ps := cfg.Plugins[serverID]
+	if ps.Env == nil {
+		ps.Env = map[string]string{}
+	}
+	for _, vd := range vars {
+		name := strings.TrimSpace(vd.Name)
+		if name == "" || vd.Value == nil {
+			continue
+		}
+		if strings.TrimSpace(*vd.Value) == "" {
+			delete(ps.Env, name)
+		} else {
+			ps.Env[name] = *vd.Value
+		}
+	}
+	cfg.Plugins[serverID] = ps
+	if err := writeUserMCPConfig(s, userPath, cfg); err != nil {
+		return err
+	}
+	SyncMCPServersForApp(s, true)
 	return nil
 }

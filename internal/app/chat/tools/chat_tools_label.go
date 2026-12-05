@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/i18n"
 
 	"plume/internal/app/state"
-	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/infra/locales"
 )
 
@@ -161,17 +160,6 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 			verb = m.ToolVerbRunning()
 		}
 		return ToolCallLabel{Verb: verb, Subject: sub}
-	case "cron_create":
-		cronExpr := strings.TrimSpace(ExtractToolJSONString(args.Effective, "cron"))
-		desc := wakeups.DescribeCron(cronExpr, strings.HasPrefix(string(i18n.Locale()), "zh"))
-		subj := desc
-		if subj == "" {
-			subj = cronExpr
-		}
-		return ToolCallLabel{Verb: m.ToolVerbCronCreate(), Subject: subj}
-	case "schedule_wakeup":
-		reason := strings.TrimSpace(ExtractToolJSONString(args.Effective, "reason"))
-		return ToolCallLabel{Verb: m.ToolVerbScheduleWakeup(), Subject: reason}
 	case "skin_studio_theme":
 		verb := m.SkinStudioToolVerb()
 		if running {
@@ -183,6 +171,9 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 		}
 		return ToolCallLabel{Verb: verb, Subject: subj}
 	default:
+		if lbl, ok := formatSpecializedToolLabel(m, tc, running, strings.HasPrefix(string(i18n.Locale()), "zh")); ok {
+			return lbl
+		}
 		verb := toolDisplayNameFor(m, tc.Name)
 		if running {
 			verb = m.ToolVerbRunningGeneric(verb)
@@ -262,10 +253,20 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 				fp = tc.Id
 			}
 			add(tc.Name, fp, failed)
-		case "ls", "glob", "grep", "bash", "bash_output", "recall":
+		case "ls", "glob", "grep", "bash", "bash_output", "recall", "symbol":
 			add(tc.Name, "", failed)
+		case "bg_delivery":
+			for n := extractBgDeliveryCount(tc); n > 0; n-- {
+				add("bg_delivery", "", failed)
+			}
+		case "mcp_search", "mcp_call":
+			add("mcp", "", failed)
 		default:
-			add("other", "", failed)
+			if strings.HasPrefix(tc.Name, "mcp__") {
+				add("mcp", "", failed)
+			} else {
+				add("other", "", failed)
+			}
 		}
 	}
 
@@ -292,6 +293,12 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 			phrase = m.ToolGroupBashOutput(b.count)
 		case "recall":
 			phrase = m.ToolGroupRecall(b.count)
+		case "symbol":
+			phrase = fmt.Sprintf("查看符号 %d 次", b.count)
+		case "mcp":
+			phrase = fmt.Sprintf("调用 MCP 工具 %d 次", b.count)
+		case "bg_delivery":
+			phrase = fmt.Sprintf("%d 个后台命令结束", b.count)
 		default:
 			phrase = m.ToolGroupOtherCalls(b.count)
 		}
@@ -328,10 +335,16 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 	counts := map[string]int{}
 	for _, tc := range active {
 		switch tc.Name {
-		case "read", "ls", "glob", "grep", "write", "edit", "bash", "recall":
+		case "read", "ls", "glob", "grep", "write", "edit", "bash", "recall", "symbol":
 			counts[tc.Name]++
+		case "mcp_search", "mcp_call":
+			counts["mcp"]++
 		default:
-			counts["other"]++
+			if strings.HasPrefix(tc.Name, "mcp__") {
+				counts["mcp"]++
+			} else {
+				counts["other"]++
+			}
 		}
 	}
 	fixedKinds := []struct {
@@ -346,6 +359,8 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 		{"edit", m.ToolGroupEditFiles},
 		{"bash", m.ToolGroupRunCommands},
 		{"recall", m.ToolGroupRecall},
+		{"symbol", func(n int) string { return fmt.Sprintf("查看符号 %d 次", n) }},
+		{"mcp", func(n int) string { return fmt.Sprintf("调用 MCP 工具 %d 次", n) }},
 		{"other", m.ToolGroupOtherCalls},
 	}
 	var parts []string

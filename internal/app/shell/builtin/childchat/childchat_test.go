@@ -239,3 +239,84 @@ func TestChildPaneIsolationAndApprovalClaimLifecycle(t *testing.T) {
 		t.Fatal("ReleaseAll 后应清空已缓存的 ChatPane")
 	}
 }
+
+func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
+	a := newChildChatTestApp()
+	a.Views["s-drop"] = &state.SessionView{Id: "s-drop"}
+
+	var gotPane *pane.ChatPane
+	var gotFiles []string
+	a.Bus.AttachFilePathsFor = func(cp *state.ChatPane, paths []string) {
+		gotPane = cp
+		gotFiles = append([]string(nil), paths...)
+	}
+
+	cp := New()
+	readOnly := false
+	popout := false
+	p := theme.Compute(false, ui.RGB(59, 130, 246), 1.0)
+	tester := ui.NewTester(func(c *ui.Context) {
+		a.ResetVisibleChildPanes()
+		cp.Build(a, c, p, Options{
+			PaneID:    "sidechat-drop-1",
+			SessionID: "s-drop",
+			Width:     360,
+			Height:    520,
+			ReadOnly:  readOnly,
+			Popout:    popout,
+			EmptySlot: func(ec *ui.Context, ep theme.Palette) {
+				ui.Box(ec.Key("empty-slot")).Grow(1).MinHeight(0).FillWidth()
+			},
+			AboveComposerSlot: func(ac *ui.Context, ap theme.Palette) {
+				ui.Box(ac.Key("above-slot")).Height(20).FillWidth()
+			},
+		})
+	}, 360, 520)
+
+	// 1. 停靠可写自定义分支（侧边聊天路径）：登记到 VisibleChildPanes，并把 DropFiles 精确路由给 chatPane。
+	tester.Frame()
+	tester.Frame()
+	wantPane := cp.Lookup("sidechat-drop-1")
+	if wantPane == nil {
+		t.Fatal("应已创建 sidechat-drop-1 子窗格")
+	}
+	if a.ChildPaneAtPoint(180, 240) != wantPane {
+		t.Fatalf("停靠可写子窗格应登记进 VisibleChildPanes，got=%v rect=%+v", a.ChildPaneAtPoint(180, 240), wantPane.PaneRect)
+	}
+	if taken := tester.DropFiles(180, 240, "/tmp/demo.go"); !taken {
+		t.Fatal("可写 ChildPane 应接管拖放文件")
+	}
+	if gotPane != wantPane || len(gotFiles) != 1 || gotFiles[0] != "/tmp/demo.go" {
+		t.Fatalf("DropFiles 应路由给 sidechat-drop-1，gotPane=%v files=%v", gotPane, gotFiles)
+	}
+
+	// 2. 独立弹出窗（Popout=true）：不写入主窗 VisibleChildPanes，但弹出窗内 DropFiles 仍直接命中子窗格。
+	popout = true
+	gotPane, gotFiles = nil, nil
+	tester.Frame()
+	if len(a.VisibleChildPanes) != 0 {
+		t.Fatalf("Popout 子窗格不应污染主窗 VisibleChildPanes，got=%d", len(a.VisibleChildPanes))
+	}
+	if taken := tester.DropFiles(180, 240, "/tmp/popout.png"); !taken {
+		t.Fatal("独立弹出窗内的可写 ChildPane 仍应直接接管拖放文件")
+	}
+	if gotPane != wantPane || len(gotFiles) != 1 || gotFiles[0] != "/tmp/popout.png" {
+		t.Fatalf("弹出窗 DropFiles 应路由给子窗格，gotPane=%v files=%v", gotPane, gotFiles)
+	}
+
+	// 3. 只读模式（已结束子智能体）：不登记 VisibleChildPanes，也不消费 DropFiles。
+	popout = false
+	readOnly = true
+	gotPane, gotFiles = nil, nil
+	tester.Frame()
+	tester.Frame()
+	if len(a.VisibleChildPanes) != 0 {
+		t.Fatalf("ReadOnly 子窗格不应登记进 VisibleChildPanes，got=%d", len(a.VisibleChildPanes))
+	}
+	if taken := tester.DropFiles(180, 240, "/tmp/ro.txt"); taken {
+		t.Fatal("ReadOnly 子窗格不应消费拖放文件")
+	}
+	if gotPane != nil || len(gotFiles) != 0 {
+		t.Fatalf("ReadOnly 子窗格不应触发附件回调，gotPane=%v files=%v", gotPane, gotFiles)
+	}
+}

@@ -91,7 +91,9 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 	}
 	m := locales.In(c.Locale())
 	th := a.replyMarkdownTheme(p)
-	codeSize := a.Prefs.CodeFontSizeValue()
+	cs := a.Prefs.CodeStyle()
+	codeSize := cs.FontSize
+	letterSpacing := cs.LetterSpacingEm
 	copyKey := fmt.Sprintf("%d:%d", msgID, b.Index)
 	if paneID != "" {
 		copyKey = fmt.Sprintf("%s:%d:%d", paneID, msgID, b.Index)
@@ -147,7 +149,7 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 			for k := startLine; k < lineCount; k++ {
 				line := strings.TrimRight(b.Line(k), "\r")
 				if line != "" {
-					w, _ := c.MeasureText(0, ui.Span{Text: line, Font: codeFont, Size: measureSize})
+					w, _ := c.MeasureText(0, ui.Span{Text: line, Font: codeFont, Size: measureSize, LetterSpacing: letterSpacing * measureSize})
 					if w > gs.longestW {
 						gs.longestW = w
 					}
@@ -203,17 +205,19 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 		}
 		box.Children(func() {
 			codeCol := ui.Column(c).Grow(1).MinWidth(0).FontSize(codeSize)
+			renderCodeBody := func() {
+				bodyEl := b.BodyWithFontSize(c, codeSize)
+				if letterSpacing != 0 {
+					bodyEl.LetterSpacing(letterSpacing)
+				}
+			}
 			if growing && codeTargetW > 0 {
 				// 宽度过渡期间按目标宽排版并裁切右沿，避免过渡中途被夹出多余折行把高度顶跳（对齐 markdown.css）。
 				codeCol.Clip().Children(func() {
-					ui.Column(c).Width(codeTargetW).Shrink(0).Children(func() {
-						b.BodyWithFontSize(c, codeSize)
-					})
+					ui.Column(c).Width(codeTargetW).Shrink(0).Children(renderCodeBody)
 				})
 			} else {
-				codeCol.Children(func() {
-					b.BodyWithFontSize(c, codeSize)
-				})
+				codeCol.Children(renderCodeBody)
 			}
 
 			// 按钮与第一行代码居中对齐，图标前景色取自当前代码块前景色以确保自定义深浅代码主题下清晰可读。

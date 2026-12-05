@@ -30,7 +30,7 @@ func (a *view) saveMagpieModel(next llm.ProviderModel, origModelID string) strin
 	}
 	id := strings.TrimSpace(next.ModelID)
 	if id == "" {
-		return "模型 ID 不能为空。" // i18n-wave3
+		return "模型 ID 不能为空。"
 	}
 	name := strings.TrimSpace(next.Name)
 	if name == "" {
@@ -39,7 +39,7 @@ func (a *view) saveMagpieModel(next llm.ProviderModel, origModelID string) strin
 	orig := strings.TrimSpace(origModelID)
 	for _, m := range a.Gateway.Models {
 		if m.ID == id && m.ID != orig {
-			return fmt.Sprintf("模型 %q 已存在。", id) // i18n-wave3
+			return fmt.Sprintf("模型 %q 已存在。", id)
 		}
 	}
 
@@ -146,13 +146,13 @@ func (a *view) fetchMagpieModels() {
 				return
 			}
 			if len(fetched) == 0 {
-				a.PushToast(ui.Toast{Title: "未从 Magpie 网关拉取到新模型", Type: "info"}) // i18n-wave3
+				a.PushToast(ui.Toast{Title: "未从 Magpie 网关拉取到新模型", Type: "info"})
 				return
 			}
 			a.updateMagpieGateway(func(gw *magpie.Gateway) {
 				gw.Models = mergeMagpieFetchedModels(gw.Models, fetched)
 			})
-			a.PushToast(ui.Toast{Title: fmt.Sprintf("已同步 %d 个 Magpie 模型", len(fetched)), Type: "success"}) // i18n-wave3
+			a.PushToast(ui.Toast{Title: fmt.Sprintf("已同步 %d 个 Magpie 模型", len(fetched)), Type: "success"})
 		}
 		if update != nil {
 			update(finish)

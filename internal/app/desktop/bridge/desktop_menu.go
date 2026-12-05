@@ -118,7 +118,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+B",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) {
+							if v.hasBlockingNavModal(false, false) || a.SettingsOpen || a.AgentRuntime.SidebarNav.IsExtensions() || a.ActivePluginRailPage != "" {
 								showMain()
 								return
 							}
@@ -159,7 +159,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 				},
 				{
 					Label:       m.MenuGitPanel(),
-					Accelerator: "CmdOrCtrl+Shift+G",
+					Accelerator: "CmdOrCtrl+Shift+R",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
 							if v.hasBlockingNavModal(false, false) {

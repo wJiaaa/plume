@@ -174,12 +174,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 								a.buildAttachmentStripFor(c, pc, cardW, p)
 							}
 
-							placeholder := m.ChatComposerPlaceholder()
-							if running {
-								placeholder = m.ChatComposerPlaceholderBusy()
-							} else if pc.cp != nil && pc.cp.Composer.PlaceholderOverride != "" {
-								placeholder = pc.cp.Composer.PlaceholderOverride
-							}
+							placeholder := composerPlaceholderFor(m, running, pc.cp)
 							availW, fontSize, lineH := a.composerChipMetrics(cardW)
 							chips := a.buildInlineAttachmentChipsFor(pc.draft, m, p)
 							prevSynced := pc.draft.ComposerField.LastSyncedMD
@@ -333,6 +328,16 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 }
 
 // clearComposerTextOnly 仅清空当前激活窗格输入文本、历史游标与补全浮层，保留当前已挂接的附件与引文。
+func composerPlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane) string {
+	if running {
+		return "正在生成…（Enter 插进这一轮，⌘/Ctrl+Enter 排进下一轮，Esc 停止）"
+	}
+	if cp != nil && cp.Composer.PlaceholderOverride != "" {
+		return cp.Composer.PlaceholderOverride
+	}
+	return m.ChatComposerPlaceholder()
+}
+
 func (a *view) clearComposerTextOnly(setText func(string)) {
 	pc := a.composerBinding(a.ActivePane())
 	if setText != nil {
@@ -347,6 +352,10 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 	pc.ac.SlashWasActive = false
 	*pc.histCursor = -1
 	pc.draft.InputHistoryBackup = ""
+	draftKey := a.CurrentID
+	if draftKey == "" {
+		draftKey = "blank:" + a.Prefs.SelectedProjectID
+	}
 	if len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
 		if a.Drafts == nil {
 			a.Drafts = map[string]state.SessionDraft{}
@@ -356,11 +365,11 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 		qs := make([]state.DraftQuote, len(pc.draft.Quotes))
 		copy(qs, pc.draft.Quotes)
 		draft := state.SessionDraft{Attachments: atts, Quotes: qs}
-		a.Drafts[a.CurrentID] = draft
-		a.SessionUIEntryFor(a.CurrentID).Draft = draft
+		a.Drafts[draftKey] = draft
+		a.SessionUIEntryFor(draftKey).Draft = draft
 	} else {
-		delete(a.Drafts, a.CurrentID)
-		if entry := a.SessionUIStore[a.CurrentID]; entry != nil {
+		delete(a.Drafts, draftKey)
+		if entry := a.SessionUIStore[draftKey]; entry != nil {
 			entry.Draft = state.SessionDraft{}
 		}
 	}

@@ -3,6 +3,7 @@ package frame
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/egoist/mygo/ui"
 
@@ -74,6 +75,141 @@ func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProg
 			}
 			a.buildPanelPane(c, p, frozenTermW)
 		})
+	})
+}
+
+// sessionPanelPreferredWidth 严格按当前会话解析面板宽度，不再读写全局 Prefs.PanelWidth 互相覆盖；
+// 已建会话未拖过宽度时动态默认占工作区可用宽 40%；空白页（sid == ""）沿用 Prefs.PanelWidth。
+func (a *view) sessionPanelPreferredWidth(sid string, available float32) float32 {
+	if sid == "" {
+		if a.Prefs.PanelWidth > 0 {
+			return state.NormalizePanelWidth(a.Prefs.PanelWidth)
+		}
+		return kit.PanelDefaultWidth
+	}
+	if a.SessionPanels != nil {
+		if st := a.SessionPanels[sid]; st != nil && st.Width > 0 {
+			return state.NormalizePanelWidth(st.Width)
+		}
+	}
+	if a.Prefs.PanelSessions != nil {
+		if saved, ok := a.Prefs.PanelSessions[sid]; ok && saved.Width > 0 {
+			return state.NormalizePanelWidth(saved.Width)
+		}
+	}
+	if available > 0 {
+		return float32(math.Round(float64(available * paneDefaultShare)))
+	}
+	return kit.PanelDefaultWidth
+}
+
+func (a *view) ensureSessionPanelWidthSlot(sid string) *state.SessionPanelState {
+	if a.SessionPanels == nil {
+		a.SessionPanels = map[string]*state.SessionPanelState{}
+	}
+	st := a.SessionPanels[sid]
+	if st == nil {
+		var savedW float32
+		if a.Prefs.PanelSessions != nil {
+			savedW = a.Prefs.PanelSessions[sid].Width
+		}
+		st = &state.SessionPanelState{Width: savedW, VerticalShare: paneDefaultShare}
+		a.SessionPanels[sid] = st
+	}
+	if st.VerticalShare <= 0 {
+		st.VerticalShare = paneDefaultShare
+	}
+	return st
+}
+
+// ShouldStackSinglePanel 判断单屏主窗口工作区宽度不足以同时容纳最小对话列与最小面板列时，是否应切换为对话在上、面板在下的上下排布局。
+func ShouldStackSinglePanel(a *state.App, availableW, stageH float32, maximized bool) bool {
+	if a == nil || !a.PanelOpen || maximized {
+		return false
+	}
+	if availableW <= 0 || availableW >= kit.ContentMinWidth+kit.PanelMinWidth {
+		return false
+	}
+	return stageH <= 0 || stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap
+}
+
+// SingleStackedPanelHeight 按当前会话 VerticalShare 计算单屏上下排时的面板高度并夹紧到安全上下界。
+func SingleStackedPanelHeight(a *state.App, stageH float32) float32 {
+	if stageH <= 0 {
+		return paneStackedPanelMin
+	}
+	share := paneDefaultShare
+	if a != nil && a.SessionPanels != nil {
+		if st := a.SessionPanels[a.CurrentID]; st != nil && st.VerticalShare > 0 {
+			share = min(paneMaxShare, max(paneMinShare, st.VerticalShare))
+		}
+	}
+	maxH := max(paneStackedPanelMin, stageH-paneStackedChatMin-paneStackedGap)
+	return min(maxH, max(paneStackedPanelMin, float32(math.Round(float64(stageH*share)))))
+}
+
+// BuildSingleStackedLayout 在单屏窄窗下渲染「对话在上、面板在下」的上下排容器（4px 间距、自带标签行与纵向拖拽调高）。
+func BuildSingleStackedLayout(a *state.App, c *ui.Context, p theme.Palette, stageH, panelProgress float32, compact bool, chatContent func()) {
+	v := &view{App: a}
+	v.pruneDisabledPluginTabs(c)
+	panelH := SingleStackedPanelHeight(a, stageH)
+	shownH := kit.SplitShellWidth(panelH, panelProgress)
+	st := v.ensureSessionPanelWidthSlot(a.CurrentID)
+
+	host := ui.Box(c.Key("single-stacked-host")).Grow(1).MinWidth(0).FillHeight()
+	host.Children(func() {
+		ui.Column(c.Key("single-stacked-col")).Fill().Gap(paneStackedGap).Children(func() {
+			ui.Box(c.Key("single-stacked-chat")).Grow(1).MinHeight(0).FillWidth().Children(chatContent)
+			if shownH >= 1 {
+				shell := ui.Column(c.Key("panel-shell")).Height(shownH).Shrink(0).FillWidth().
+					Background(p.Shell).BorderWidth(1, 0, 0, 0).BorderColor(p.LineFloat).Clip().Bind(&a.PanelHandle)
+				if !a.PanelOpen {
+					shell.IgnoreInput(true)
+				}
+				a.PanelRect = shell.Bounds()
+				shell.Children(func() {
+					ui.Row(c.Key("panel-stacked-header")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().
+						AlignItems(ui.Center).Padding(0, 8, 0, 10).
+						BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat).Children(func() {
+						v.buildPanelHeaderControls(c, p, compact, p.Shell)
+					})
+					v.buildPanelPane(c, p, 0)
+				})
+			}
+		})
+
+		// 纵向拖拽调高热区：严格遵守 MyGo !held 与 PressCanceled 双路径清态。
+		if a.PanelOpen && panelProgress >= 0.99 && stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap {
+			m := locales.In(c.Locale())
+			chatH := max(float32(0), stageH-panelH-paneStackedGap)
+			hit := ui.Box(c.Key("single-panel-vert-resizer")).Absolute().
+				Left(0).Right(0).Top(max(float32(0), chatH-2)).Height(paneSplitterHit).
+				ZIndex(20).Cursor(ui.CursorResizeRow).Role(ui.RoleSplitter).Label(m.PanelResizeLabel())
+			_, dy, held := hit.Dragged()
+			switch {
+			case hit.PressCanceled():
+				st.VertDragActive, st.VertDragDeltaY = false, 0
+			case hit.DoubleClicked():
+				st.VertDragActive, st.VertDragDeltaY = false, 0
+				st.VerticalShare = paneDefaultShare
+			case held:
+				if !st.VertDragActive {
+					st.VertDragActive = true
+					st.VertDragStartH = panelH
+					st.VertDragDeltaY = 0
+				}
+				st.VertDragDeltaY += dy
+				if math.Abs(float64(st.VertDragDeltaY)) > 1 && stageH > 0 {
+					maxH := max(paneStackedPanelMin, stageH-paneStackedChatMin-paneStackedGap)
+					nextH := min(maxH, max(paneStackedPanelMin, st.VertDragStartH-st.VertDragDeltaY))
+					st.VerticalShare = min(paneMaxShare, max(paneMinShare, nextH/stageH))
+				}
+			default:
+				if st.VertDragActive {
+					st.VertDragActive, st.VertDragDeltaY = false, 0
+				}
+			}
+		}
 	})
 }
 

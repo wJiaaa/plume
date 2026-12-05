@@ -54,20 +54,13 @@ func (a *view) openReviewPanel(c *ui.Context, sessionID, cwd, turnKey, title, si
 		a.DropActiveStartTab()
 		existing.Review = st
 		a.ActivePanelTabID = existing.Id
+	} else {
+		a.NextPanelTabID++
+		a.InsertPanelTab(&state.PanelTab{Id: a.NextPanelTabID, Kind: state.PanelReview, Review: st})
+	}
+	if a.Bus.SyncCurrentSessionPanelPersistence != nil {
 		a.Bus.SyncCurrentSessionPanelPersistence()
-		if c != nil {
-			c.Invalidate()
-		}
-		return
 	}
-	a.NextPanelTabID++
-	tab := &state.PanelTab{
-		Id:     a.NextPanelTabID,
-		Kind:   state.PanelReview,
-		Review: st,
-	}
-	a.InsertPanelTab(tab)
-	a.Bus.SyncCurrentSessionPanelPersistence()
 	if c != nil {
 		c.Invalidate()
 	}
@@ -111,6 +104,7 @@ func (a *view) buildReviewPane(c *ui.Context, tab *state.PanelTab, p theme.Palet
 	}
 
 	host := ui.Column(c.Key(fmt.Sprintf("review-host-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth()
+	ctxMenu := ui.Local(host, "review-ctx-menu", func() reviewCtxMenuState { return reviewCtxMenuState{} })
 	hostW := host.Bounds().W
 	canSplit := hostW == 0 || hostW >= diffstream.SplitMinWidth
 	wrapEnabled := a.Prefs.DiffWrapEnabled()
@@ -206,34 +200,29 @@ func (a *view) buildReviewPane(c *ui.Context, tab *state.PanelTab, p theme.Palet
 						OnCopy: func(rel string) {
 							c.Services().WriteClipboard(rel)
 						},
+						OnRightClick: func(x, y float32) {
+							*ctxMenu = reviewCtxMenuState{
+								Open: true, Point: ui.Point{X: x, Y: y},
+								Path: f.Path, DisplayPath: f.DisplayPath,
+								IsDeleted: f.IsDeleted, CanUndo: f.CanUndo,
+								ChangeIDs: append([]string(nil), f.ChangeIDs...),
+							}
+						},
 						ExtraActions: func() {
 							if !f.IsDeleted {
 								action.IconButton(c, p, action.IconSpec{
-									Key:        rowKey + "-open",
-									Icon:       icons.ExternalLink,
-									Label:      m.MdContextOpenInFiles(),
-									Tooltip:    m.MdContextOpenInFiles(),
-									Size:       22,
-									IconSize:   12,
-									Radius:     p.RBtn,
-									ShrinkZero: true,
-									OnClick:    func() { a.openFilePreview(c, f.Path) },
+									Key: rowKey + "-open", Icon: icons.ExternalLink,
+									Label: m.MdContextOpenInFiles(), Tooltip: m.MdContextOpenInFiles(),
+									Size: 22, IconSize: 12, Radius: p.RBtn, ShrinkZero: true,
+									OnClick: func() { a.openFilePreview(c, f.Path) },
 								})
 							}
 							if f.CanUndo && a.Bus.RequestDeliveryUndo != nil {
 								action.IconButton(c, p, action.IconSpec{
-									Key:        rowKey + "-undo",
-									Icon:       icons.Undo,
-									Label:      m.DeliveryUndoButton(),
-									Tooltip:    m.DeliveryUndoFileTip(),
-									Size:       22,
-									IconSize:   12,
-									Radius:     p.RBtn,
-									Disabled:   st.Undoing,
-									ShrinkZero: true,
-									OnClick: func() {
-										a.Bus.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, f.DisplayPath, f.ChangeIDs)
-									},
+									Key: rowKey + "-undo", Icon: icons.Undo,
+									Label: m.DeliveryUndoButton(), Tooltip: m.DeliveryUndoFileTip(),
+									Size: 22, IconSize: 12, Radius: p.RBtn, Disabled: st.Undoing, ShrinkZero: true,
+									OnClick: func() { a.Bus.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, f.DisplayPath, f.ChangeIDs) },
 								})
 							}
 						},
@@ -244,6 +233,71 @@ func (a *view) buildReviewPane(c *ui.Context, tab *state.PanelTab, p theme.Palet
 				}
 			})
 		})
+	})
+	if ctxMenu.Open {
+		a.buildReviewContextMenu(c, tab.Id, st, ctxMenu, p, m)
+	}
+}
+
+type reviewCtxMenuState struct {
+	Open        bool
+	Point       ui.Point
+	Path        string
+	DisplayPath string
+	IsDeleted   bool
+	CanUndo     bool
+	ChangeIDs   []string
+}
+
+func (a *view) buildReviewContextMenu(c *ui.Context, tabID int, st *statewf.ReviewPanelState, menu *reviewCtxMenuState, p theme.Palette, m locales.Messages) {
+	kit.Popover(c, p, kit.PopoverSpec{
+		Key: fmt.Sprintf("review-ctx-%d", tabID), FromPoint: true, Point: menu.Point,
+		Placement: kit.PopoverBottom, Align: kit.PopoverAlignStart,
+		Width: kit.PopoverWidthCompact, MaxHeight: kit.PopoverMaxHeight,
+		Role: ui.RoleMenu, Label: menu.DisplayPath,
+		OnClose: func() { menu.Open = false },
+		Body: func(_ ui.Element) {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				if !menu.IsDeleted {
+					kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+						Key: "rctx-open", Icon: icons.ExternalLink, Title: m.MdContextOpenInFiles(),
+						OnClick: func() { menu.Open = false; a.openFilePreview(c, menu.Path) },
+					})
+					kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+						Key: "rctx-default", Icon: icons.FileCode, Title: m.PreviewOpenDefault(),
+						OnClick: func() {
+							menu.Open = false
+							if err := mygo.Shell.OpenPath(menu.Path); err != nil {
+								a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+							}
+						},
+					})
+					kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+						Key: "rctx-reveal", Icon: icons.FolderOpen, Title: m.SettingsRevealInFinder(),
+						OnClick: func() { menu.Open = false; mygo.Shell.ShowItemInFolder(menu.Path) },
+					})
+					kit.PopoverMenuSeparator(c, p)
+				}
+				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+					Key: "rctx-copy-rel", Icon: icons.Copy, Title: m.MdContextCopyRelPath(),
+					OnClick: func() { menu.Open = false; c.Services().WriteClipboard(menu.DisplayPath) },
+				})
+				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+					Key: "rctx-copy-abs", Icon: icons.Copy, Title: m.MdContextCopyAbsPath(),
+					OnClick: func() { menu.Open = false; c.Services().WriteClipboard(menu.Path) },
+				})
+				if menu.CanUndo && a.Bus.RequestDeliveryUndo != nil && !st.Undoing {
+					kit.PopoverMenuSeparator(c, p)
+					kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+						Key: "rctx-undo", Icon: icons.Undo, Title: m.DeliveryUndoButton(),
+						OnClick: func() {
+							menu.Open = false
+							a.Bus.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
+						},
+					})
+				}
+			})
+		},
 	})
 }
 

@@ -238,18 +238,40 @@ func (a *view) buildSessionHoverCard(
 					})
 				})
 			})
-			// 三列网格：轮次、输入、输出；第二行：主会话 token
+			// 三列网格：第一行轮次/输入/输出；第二行起按主会话 + 各建有子会话的插件分格展示用量。
+			pluginParts := a.sessionHoverPluginParts(summary)
 			ui.Column(c).FillWidth().Padding(8, 12).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).Children(func() {
 					sessionCardStatCell(c, icons.MessagesSquare, m.SessionCardTurns(), turnsStr, p)
 					sessionCardStatCell(c, icons.ArrowDownToLine, m.SessionCardInput(), FormatCardTokens(stats.Input+stats.CacheWrite), p)
 					sessionCardStatCell(c, icons.ArrowUpFromLine, m.SessionCardOutput(), FormatCardTokens(stats.Output), p)
 				})
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					sessionCardStatCell(c, icons.MessageSquare, m.SessionCardPartMain(), formatCardTokensOrDash(fresh), p)
-					ui.Box(c).Grow(1).MinWidth(0)
-					ui.Box(c).Grow(1).MinWidth(0)
+				cells := make([]sessionCardUsageCell, 0, 1+len(pluginParts))
+				cells = append(cells, sessionCardUsageCell{
+					icon:  icons.MessageSquare,
+					label: m.SessionCardPartMain(),
+					value: formatCardTokensOrDash(fresh),
 				})
+				for _, part := range pluginParts {
+					label, ic := a.pluginDisplayMeta(part.Owner, m)
+					cells = append(cells, sessionCardUsageCell{
+						icon:  ic,
+						label: label,
+						value: formatCardTokensOrDash(part.Tokens),
+					})
+				}
+				for start := 0; start < len(cells); start += 3 {
+					end := min(start+3, len(cells))
+					rowCells := cells[start:end]
+					ui.Row(c).FillWidth().Gap(8).Children(func() {
+						for _, cell := range rowCells {
+							sessionCardStatCell(c, cell.icon, cell.label, cell.value, p)
+						}
+						for pad := len(rowCells); pad < 3; pad++ {
+							ui.Box(c).Grow(1).MinWidth(0)
+						}
+					})
+				}
 			})
 			// 底部：开始时间 · 读缓存
 			foot := m.SessionCardReadCache(FormatCardTokens(stats.CacheRead))
