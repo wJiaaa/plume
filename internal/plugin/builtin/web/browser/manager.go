@@ -19,6 +19,7 @@ type Manager struct {
 	sessions        map[string]*sessionPool
 	turnActive      map[string]bool
 	approvedOrigins map[string]map[string]struct{}
+	approvedFiles   map[string]map[string]struct{}
 	epoch           uint64
 	touchSeq        atomic.Int64
 	nextTabSeq      atomic.Int64
@@ -40,6 +41,7 @@ func NewManager(driver BrowserDriver, settings *SettingsStore) *Manager {
 		sessions:        map[string]*sessionPool{},
 		turnActive:      map[string]bool{},
 		approvedOrigins: map[string]map[string]struct{}{},
+		approvedFiles:   map[string]map[string]struct{}{},
 	}
 }
 
@@ -91,6 +93,7 @@ func (m *Manager) OnSessionDeleted(sessionID string) {
 	m.mu.Lock()
 	delete(m.turnActive, sid)
 	delete(m.approvedOrigins, sid)
+	delete(m.approvedFiles, sid)
 	pool := m.sessions[sid]
 	delete(m.sessions, sid)
 	var toClose []PageHandle
@@ -132,6 +135,7 @@ func (m *Manager) CloseAll() {
 	clear(m.sessions)
 	clear(m.turnActive)
 	clear(m.approvedOrigins)
+	clear(m.approvedFiles)
 	revokeAll := m.onAllRevoke
 	m.mu.Unlock()
 	if revokeAll != nil {
@@ -201,10 +205,8 @@ func (m *Manager) OpenTab(ctx context.Context, sessionID string, target Resolved
 			pool.userActiveID = tab.id
 		}
 	} else {
+		// 用户手动开页绝不默认写入 pool.agentActiveID，避免 Agent 误接管或操控用户自开页面。
 		pool.userActiveID = tab.id
-		if pool.agentActiveID == "" {
-			pool.agentActiveID = tab.id
-		}
 	}
 	hadHandle := tab.handle != nil
 	tabID := tab.id

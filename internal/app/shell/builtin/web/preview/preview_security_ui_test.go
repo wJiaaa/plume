@@ -366,10 +366,10 @@ func TestPreviewBridgeInjectEscapingTweakMergeAndScrollLimits(t *testing.T) {
 		t.Fatalf("expected >64 slices rejected with ErrSnapshotTooLarge, got %v", err)
 	}
 
-	// 4. L2-05: 原生手势过期（>5s）拒绝 + 恶意 snapID（含分号）返回 404 且不注入 CSP。
-	p.HostManager().MarkUserGestureAt(snap.ID, time.Now().Add(-10*time.Second))
-	if p.HostManager().HasRecentUserGesture(snap.ID, time.Now()) {
-		t.Fatal("expired native gesture (>5s) must be rejected")
+	// 4. L2-05: 原生手势过期（>2s）拒绝 + 恶意 snapID（含分号）返回 404 且不注入 CSP。
+	p.HostManager().MarkUserGestureAt(snap.ID, time.Now().Add(-3*time.Second))
+	if p.HostManager().ConsumeRecentUserGesture(snap.ID, time.Now()) {
+		t.Fatal("expired native gesture (>2s) must be rejected")
 	}
 	recBadID := httptest.NewRecorder()
 	reqBad := httptest.NewRequest(http.MethodGet, "plume-preview://bad;evil/index.html", nil)

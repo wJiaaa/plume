@@ -57,7 +57,7 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 		p.buildFallbackSummaryCard(c, pal, m, cardKey, details.Title, req.Summary, req.IsError)
 		return
 	}
-	p.buildPublishedCard(c, pal, m, cardKey, snap, req.Width)
+	p.buildPublishedCard(c, pal, m, cardKey, snap, req)
 }
 
 func (p *Plugin) buildStreamingDraftCard(c *ui.Context, pal theme.Palette, m locales.Messages, cardKey string, req stateplugins.ToolCardReq) {
@@ -115,9 +115,31 @@ func (p *Plugin) buildCheckDiagnosticCard(c *ui.Context, pal theme.Palette, m lo
 	})
 }
 
-func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.Messages, cardKey string, snap domain.Snapshot, reqWidth float32) {
+func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.Messages, cardKey string, snap domain.Snapshot, req stateplugins.ToolCardReq) {
+	sid := strings.TrimSpace(req.SessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(snap.SessionID)
+	}
+	if sid == "" && p.app != nil {
+		sid = p.app.ActiveSessionID()
+	}
+	sessionSnaps := p.store.ListForSession(sid)
+	snapIDs := make([]string, 0, len(sessionSnaps)+1)
+	seenSelf := false
+	for _, s := range sessionSnaps {
+		snapIDs = append(snapIDs, s.ID)
+		if s.ID == snap.ID {
+			seenSelf = true
+		}
+	}
+	if !seenSelf {
+		snapIDs = append(snapIDs, snap.ID)
+	}
+	popout, windowID, reqFactory := resolveChatWebViewTarget(p.app, req)
+	factoryChanged := p.hostMgr.SyncChatFactory(sid, popout, windowID, reqFactory, snapIDs)
+
 	// 宽度拖动 0.14s 防抖重排。
-	effW, debouncing := p.hostMgr.ResolveDebouncedWidth(snap.ID, false, reqWidth, c.Now())
+	effW, debouncing := p.hostMgr.ResolveDebouncedWidth(snap.ID, false, req.Width, c.Now())
 	if debouncing {
 		c.AnimationFrame()
 	}
@@ -133,12 +155,15 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 	lastErr := rt.lastErr
 	p.hostMgr.mu.Unlock()
 
-	// 应用失焦时暂停实时 WebView 渲染并保留静帧缓存。
+	// 应用失焦时暂停实时 WebView 渲染并保留静帧缓存；跨主窗/独立会话窗切换时按目标窗工厂重建。
 	if blurred && chatWV != nil && !chatWV.IsDestroyed() {
 		p.hostMgr.DeactivateChatToPoster(snap.ID, true)
 		chatWV = nil
-	} else if !blurred && activeInChat && !movedToPanel && (chatWV == nil || chatWV.IsDestroyed()) {
-		p.hostMgr.ActivateInChat(snap.ID)
+	} else if !blurred && activeInChat && !movedToPanel && (factoryChanged || chatWV == nil || chatWV.IsDestroyed()) {
+		p.hostMgr.ActivateInChatForSession(sid, snap.ID)
+		p.hostMgr.mu.Lock()
+		chatWV = p.hostMgr.ensureCardLocked(snap.ID).chatWV
+		p.hostMgr.mu.Unlock()
 	}
 
 	cardH := float32(max(snap.Height, 320))
@@ -185,7 +210,7 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 		})
 
 		// 卡片主体：移入右侧面板态 / 实时激活 WebView / 静帧点击激活态。
-		p.buildCardStage(c, pal, m, cardKey, snap, cardH, movedToPanel, blurred, activeInChat, chatWV, posterBmp)
+		p.buildCardStage(c, pal, m, cardKey, sid, snap, cardH, movedToPanel, blurred, activeInChat, chatWV, posterBmp)
 
 		if lastErr != "" {
 			ui.Row(c.Key(cardKey+"-err")).FillWidth().Padding(theme.Space6, theme.Space10).
@@ -204,6 +229,7 @@ func (p *Plugin) buildCardStage(
 	pal theme.Palette,
 	m locales.Messages,
 	cardKey string,
+	sessionID string,
 	snap domain.Snapshot,
 	cardH float32,
 	movedToPanel, blurred, activeInChat bool,
@@ -271,8 +297,8 @@ func (p *Plugin) buildCardStage(
 		})
 	})
 	stage.OnClick(func() {
-		p.hostMgr.MarkUserGesture(snap.ID)
-		p.hostMgr.ActivateInChat(snap.ID)
+		// 静帧激活仅拉起 WebView，绝不授予用户手势；真正交互点击由活 WebView 的 wvEl.PressedInside() 触发。
+		p.hostMgr.ActivateInChatForSession(sessionID, snap.ID)
 		c.Invalidate()
 	})
 }

@@ -152,6 +152,7 @@ func TestPreviewProtocolStrictCSPAndBridgeEnforcement(t *testing.T) {
 		t.Fatalf("expected 1 sent message, got %v", *sent)
 	}
 	// 离屏预检期（check:true）即便刚记录过手势也完全禁止 send。
+	p.HostManager().MarkUserGesture(snap.ID)
 	p.HostManager().BeginCheck(snap.ID)
 	if r := post(bridgeURL, `{"type":"send","text":"during check"}`); r.Code != http.StatusForbidden {
 		t.Fatalf("send during offscreen check must be 403, got %d", r.Code)

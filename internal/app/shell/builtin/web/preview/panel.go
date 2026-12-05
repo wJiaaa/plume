@@ -88,7 +88,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 	for _, s := range sessionSnaps {
 		snapIDs = append(snapIDs, s.ID)
 	}
-	factoryChanged := p.hostMgr.SyncPanelFactory(sid, req.Popout, req.NewWebView, snapIDs)
+	factoryChanged := p.hostMgr.SyncPanelFactory(sid, req.Popout, req.WindowID, req.NewWebView, snapIDs)
 
 	p.mu.RLock()
 	snapID := p.panelSnapMap[sid]
@@ -215,6 +215,26 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 	})
 }
 
+func findOpenPreviewPopout(a *state.App, kind state.PanelTabKind, sid string) *state.PanelPopoutWindow {
+	if a == nil {
+		return nil
+	}
+	sid = strings.TrimSpace(sid)
+	var fallback *state.PanelPopoutWindow
+	for _, pw := range a.PanelWindows {
+		if pw == nil || pw.Closing || pw.Tab == nil || pw.Tab.Kind != kind {
+			continue
+		}
+		if sid != "" && strings.TrimSpace(pw.OwnerSessionID) == sid {
+			return pw
+		}
+		if fallback == nil {
+			fallback = pw
+		}
+	}
+	return fallback
+}
+
 func (p *Plugin) openInRightPanel(c *ui.Context, snap domain.Snapshot) {
 	p.hostMgr.MoveToPanelForSession(snap.SessionID, snap.ID)
 	p.mu.Lock()
@@ -224,6 +244,20 @@ func (p *Plugin) openInRightPanel(c *ui.Context, snap domain.Snapshot) {
 	if p.app != nil {
 		a := p.app
 		kind := state.PanelTabKind(domain.PanelKind)
+		// 若交互预览独立弹出窗已存在且未关闭，直接更新标题并聚焦刷新该弹出窗，严禁在主窗克隆重复标签。
+		if pw := findOpenPreviewPopout(a, kind, snap.SessionID); pw != nil {
+			if strings.TrimSpace(snap.Title) != "" {
+				pw.Tab.Title = snap.Title
+			}
+			if pw.Win != nil {
+				pw.Win.Focus()
+				pw.Win.Update(func() {})
+			}
+			if c != nil {
+				c.Invalidate()
+			}
+			return
+		}
 		if existing := a.FindPanelTabByKind(kind); existing != nil {
 			a.DropActiveStartTab()
 			a.PanelOpen = true

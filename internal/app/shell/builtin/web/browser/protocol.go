@@ -74,13 +74,17 @@ func RegisterLocalHTMLForPage(
 	tok := hex.EncodeToString(b[:])
 	sid := strings.TrimSpace(sessionID)
 	tid := strings.TrimSpace(tabID)
+	optsCopy := opts
+	if len(opts.ExtraRoots) > 0 {
+		optsCopy.ExtraRoots = append([]string(nil), opts.ExtraRoots...)
+	}
 	entry := &localTokenEntry{
 		token:      tok,
 		filePath:   clean,
 		sessionID:  sid,
 		tabID:      tid,
 		boundPage:  page,
-		policyOpts: opts,
+		policyOpts: optsCopy,
 	}
 
 	localRegMu.Lock()

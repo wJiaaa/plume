@@ -183,7 +183,14 @@ func (p *mygoPage) Load(_ context.Context, target domain.ResolvedTarget) error {
 	p.lastURL = target.URL
 	p.lastBlockedNav = ""
 	p.crashed = false
-	polOpts := p.policyOpts
+	var polOpts domain.PolicyOptions
+	if p.driver != nil {
+		polOpts = p.driver.policyOptionsFor(p.sessionID, target.AllowedRoots)
+	} else {
+		polOpts = p.policyOpts
+		polOpts.ExtraRoots = append([]string(nil), target.AllowedRoots...)
+	}
+	p.policyOpts = polOpts
 	p.mu.Unlock()
 	if oldTok != "" {
 		RevokeLocalHTMLToken(oldTok)
@@ -370,7 +377,7 @@ func (p *mygoPage) Close() {
 }
 
 func (p *mygoPage) notifyUI() {
-	if p.driver.onPageNote != nil {
+	if p.driver != nil && p.driver.onPageNote != nil {
 		p.driver.onPageNote()
 	}
 }

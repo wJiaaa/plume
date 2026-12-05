@@ -88,8 +88,28 @@ func (p *mygoPage) handleWindowOpen(req mygo.WindowOpenRequest) *mygo.WindowOpti
 		}
 		return opts
 	}
-	if p.driver != nil && p.driver.onBgOpen != nil && strings.TrimSpace(req.URL) != "" {
-		go p.driver.onBgOpen(p.sessionID, req.URL)
+	rawURL := strings.TrimSpace(req.URL)
+	if rawURL == "" {
+		return nil
+	}
+	p.mu.Lock()
+	agentMode := p.agentMode
+	p.mu.Unlock()
+	if agentMode {
+		allowed, reason := p.shouldAllowNavigation(rawURL)
+		if !allowed {
+			if reason == "" {
+				reason = "Agent 模式下已拦截未获批的 window.open 跳转，请先通过 browser_open 审批"
+			}
+			p.mu.Lock()
+			p.lastBlockedNav = reason
+			p.mu.Unlock()
+			p.notifyUI()
+			return nil
+		}
+	}
+	if p.driver != nil && p.driver.onBgOpen != nil {
+		go p.driver.onBgOpen(p.sessionID, rawURL)
 	}
 	return nil
 }

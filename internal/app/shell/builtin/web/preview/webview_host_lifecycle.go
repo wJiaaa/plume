@@ -8,8 +8,13 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// ActivateInChat 点击卡片激活实时 WebView 交互（单飞防并发 TOCTOU 句柄泄漏）。
+// ActivateInChat 使用默认/主窗工厂激活卡片实时 WebView 交互。
 func (h *WebViewHost) ActivateInChat(snapID string) {
+	h.ActivateInChatForSession("", snapID)
+}
+
+// ActivateInChatForSession 点击卡片激活实时 WebView 交互（按会话窗口工厂单飞创建，防跨窗与并发 TOCTOU 句柄泄漏）。
+func (h *WebViewHost) ActivateInChatForSession(sessionID, snapID string) {
 	h.mu.Lock()
 	if h.disposed {
 		h.mu.Unlock()
@@ -21,14 +26,12 @@ func (h *WebViewHost) ActivateInChat(snapID string) {
 	oldPanel := rt.panelWV
 	rt.panelWV = nil
 	needCreate := !rt.chatCreating && (rt.chatWV == nil || rt.chatWV.IsDestroyed())
-	var createGen uint64
+	var createGen, factoryVer uint64
 	var factory func(mygo.WebViewOptions) (*mygo.WebView, error)
 	if needCreate {
 		rt.chatCreating = true
 		createGen = h.gen
-		if h.app != nil {
-			factory = h.app.NewWebView
-		}
+		factory, factoryVer = h.chatFactoryForLocked(sessionID)
 	}
 	h.mu.Unlock()
 
@@ -38,8 +41,9 @@ func (h *WebViewHost) ActivateInChat(snapID string) {
 		wv, err := h.createSandboxedHandle(snapID, false, factory, nil)
 		h.mu.Lock()
 		rt.chatCreating = false
+		_, curFactoryVer := h.chatFactoryForLocked(sessionID)
 		keep := err == nil && wv != nil && !h.disposed && h.gen == createGen &&
-			h.cards[snapID] == rt && rt.activeInChat && !rt.movedToPanel &&
+			curFactoryVer == factoryVer && h.cards[snapID] == rt && rt.activeInChat && !rt.movedToPanel &&
 			(rt.chatWV == nil || rt.chatWV.IsDestroyed())
 		if keep {
 			rt.chatWV = wv
@@ -226,6 +230,7 @@ func (h *WebViewHost) DisposeAll() {
 	clear(h.cards)
 	clear(h.boundPages)
 	clear(h.panelFactories)
+	clear(h.chatFactories)
 	h.mu.Unlock()
 	for _, wv := range toClose {
 		h.destroyHandle(wv)

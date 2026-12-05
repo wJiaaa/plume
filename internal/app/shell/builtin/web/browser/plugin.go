@@ -280,7 +280,7 @@ func (p *Plugin) OpenURLInPanel(sessionID, rawURL string, newTab bool) error {
 	if err != nil {
 		return err
 	}
-	p.ensurePanelOpen()
+	p.ensurePanelOpen(sessionID)
 	p.requestRepaint()
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -297,6 +298,62 @@ func (m *Manager) IsOriginApproved(sessionID, rawURL string) bool {
 	}
 	_, allowed := set[origin]
 	return allowed
+}
+
+// ApproveFile 将已通过用户审批的本地单 .html 规范绝对路径记入指定会话的获批文件白名单。
+func (m *Manager) ApproveFile(sessionID, localPath string) {
+	canon := canonicalizePath(localPath)
+	if canon == "" {
+		return
+	}
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	set := m.approvedFiles[sid]
+	if set == nil {
+		set = map[string]struct{}{}
+		m.approvedFiles[sid] = set
+	}
+	set[canon] = struct{}{}
+	m.mu.Unlock()
+}
+
+// IsFileApproved 判断给定本地文件路径是否已位于指定会话的已获批文件集合中。
+func (m *Manager) IsFileApproved(sessionID, localPath string) bool {
+	canon := canonicalizePath(localPath)
+	if canon == "" {
+		return false
+	}
+	sid := normalizeSessionID(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	set := m.approvedFiles[sid]
+	if set == nil {
+		return false
+	}
+	_, allowed := set[canon]
+	return allowed
+}
+
+// checkPageApproved 统一复核当前页面（http/https origin 或本地 .html 规范路径）是否处于会话已获批集合，
+// 并返回用于审批与 TOCTOU 严格比对的规范页面标识（origin 或规范本地路径）。
+func (m *Manager) checkPageApproved(sessionID, curURL, infoLocalPath string) (string, bool) {
+	trimmed := strings.TrimSpace(curURL)
+	if _, origin, _, isHTTP := NormalizeOrigin(trimmed); isHTTP {
+		return origin, m.IsOriginApproved(sessionID, origin)
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "file://") {
+		if extracted, ok := extractFileURLPath(trimmed); ok {
+			canon := canonicalizePath(extracted)
+			return canon, canon != "" && m.IsFileApproved(sessionID, canon)
+		}
+		return trimmed, false
+	}
+	if strings.TrimSpace(infoLocalPath) != "" && (trimmed == "" || strings.HasPrefix(lower, LocalScheme+"://")) {
+		canon := canonicalizePath(infoLocalPath)
+		return canon, canon != "" && m.IsFileApproved(sessionID, canon)
+	}
+	return trimmed, false
 }
 
 // IsTurnActive 返回指定会话当前是否被标记为 Agent 轮次保活状态（供防泄漏回归测试核验）。

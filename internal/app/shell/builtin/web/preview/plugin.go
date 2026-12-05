@@ -214,7 +214,7 @@ func (p *Plugin) OnBridgeSend(snapshotID, text string) error {
 	if !ok {
 		return domain.ErrSnapshotNotFound
 	}
-	trustedGesture := p.hostMgr.HasRecentUserGesture(snapshotID, time.Now())
+	trustedGesture := p.hostMgr.ConsumeRecentUserGesture(snapshotID, time.Now())
 	readOnly := p.isSessionReadOnlyBridge(snap.SessionID)
 	cleanText, err := domain.ValidateSend(text, trustedGesture, readOnly)
 	if err != nil {

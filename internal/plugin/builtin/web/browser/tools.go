@@ -89,6 +89,8 @@ func (t *openTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.
 	sid := sessionIDFromTC(tc)
 	if target.Kind == TargetHTTP {
 		t.mgr.ApproveOrigin(sid, target.URL)
+	} else if target.Kind == TargetLocalHTML && target.LocalPath != "" {
+		t.mgr.ApproveFile(sid, target.LocalPath)
 	}
 	info, handle, err := t.mgr.OpenTab(ctx, sid, target, in.NewTab, true)
 	if err != nil {
@@ -140,12 +142,13 @@ func (t *actTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.R
 	}
 
 	curURL := firstNonEmpty(handle.URL(), info.URL)
-	if _, curOrigin, _, isHTTP := NormalizeOrigin(curURL); isHTTP && !t.mgr.IsOriginApproved(sid, curOrigin) {
-		msg := fmt.Sprintf("当前页面已位于未获批站点 %s，请先通过 browser_open 重新向用户审批后再执行 %s。", curOrigin, action)
+	siteLabel, approved := t.mgr.checkPageApproved(sid, curURL, info.LocalPath)
+	if !approved {
+		msg := fmt.Sprintf("当前页面 %s 未获审批，请先通过 browser_open 重新向用户审批后再执行 %s。", firstNonEmpty(siteLabel, curURL), action)
 		if !isReadOnlyAction {
 			t.sc.RecordFailure(tc, msg)
 		}
-		return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "未获批站点操作已拦截"}
+		return denyUnapprovedPage(info, handle, msg, "未获批页面操作已拦截")
 	}
 
 	if isReadOnlyAction {
@@ -161,17 +164,12 @@ func (t *actTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.R
 		return formatPageSnapshotOutput(info, snap, nil, "已读取页面内容")
 	}
 
-	// eval 属于高危任意脚本执行：强制经 tc.Approve 显式高危确认，禁止 AllowAlways 免批或复用其他站点授权。
+	// eval 属于高危任意脚本执行：强制经 tc.Approve 显式高危确认，禁止 AllowAlways 免批或复用其他站点授权；
+	// 审批通过后重读页面地址严格复核 origin/localPath 未漂移，彻底堵死审批等待期 TOCTOU。
 	if action == "eval" {
 		if tc == nil {
 			msg := "browser_act(eval) 需要人工高危审批，当前缺少审批上下文已拒绝执行"
 			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}
-		}
-		siteLabel := curURL
-		if _, origin, _, ok := NormalizeOrigin(curURL); ok {
-			siteLabel = origin
-		} else if info.LocalPath != "" {
-			siteLabel = info.LocalPath
 		}
 		scriptPreview := strings.TrimSpace(in.Script)
 		if len([]rune(scriptPreview)) > 160 {
@@ -194,6 +192,13 @@ func (t *actTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.R
 			msg := fmt.Sprintf("用户拒绝在 %s 执行页面脚本 (eval)", siteLabel)
 			t.sc.RecordFailure(tc, msg)
 			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: msg}
+		}
+		afterURL := firstNonEmpty(handle.URL(), info.URL)
+		afterLabel, afterApproved := t.mgr.checkPageApproved(sid, afterURL, info.LocalPath)
+		if !afterApproved || afterLabel != siteLabel {
+			msg := fmt.Sprintf("browser_act(eval) 已中止：审批等待期间页面从 %s 变更为 %s，请通过 browser_open 重新审批。", siteLabel, firstNonEmpty(afterLabel, afterURL))
+			t.sc.RecordFailure(tc, msg)
+			return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: "页面站点变更，已中止 eval"}
 		}
 	}
 
@@ -355,9 +360,15 @@ func (t *screenshotTool) Execute(ctx context.Context, tc *agent.ToolContext, raw
 			return agent.ToolOutput{Content: "invalid browser_screenshot input: " + err.Error(), IsError: true, SkipRepetition: true}
 		}
 	}
-	info, handle, err := t.mgr.ResolveHandle(ctx, sessionIDFromTC(tc), in.TabID, true)
+	sid := sessionIDFromTC(tc)
+	info, handle, err := t.mgr.ResolveHandle(ctx, sid, in.TabID, true)
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true}
+	}
+	curURL := firstNonEmpty(handle.URL(), info.URL)
+	if siteLabel, approved := t.mgr.checkPageApproved(sid, curURL, info.LocalPath); !approved {
+		msg := fmt.Sprintf("当前页面 %s 未获审批，禁止截图，请先通过 browser_open 向用户审批。", firstNonEmpty(siteLabel, curURL))
+		return denyUnapprovedPage(info, handle, msg, "未获批页面截图已拦截")
 	}
 	shot, err := handle.Screenshot(ctx)
 	if err != nil {
@@ -369,15 +380,14 @@ func (t *screenshotTool) Execute(ctx context.Context, tc *agent.ToolContext, raw
 	})
 	var imgs []llm.Content
 	if len(shot.PNG) > 0 {
-		imgs = []llm.Content{{
-			Type:      "image",
-			MediaType: "image/png",
-			Data:      base64.StdEncoding.EncodeToString(shot.PNG),
-		}}
+		imgs = []llm.Content{{Type: "image", MediaType: "image/png", Data: base64.StdEncoding.EncodeToString(shot.PNG)}}
 	}
-	return agent.ToolOutput{
-		Content: string(body),
-		Images:  imgs,
-		Summary: fmt.Sprintf("页面截图 %dx%d", shot.Width, shot.Height),
+	return agent.ToolOutput{Content: string(body), Images: imgs, Summary: fmt.Sprintf("页面截图 %dx%d", shot.Width, shot.Height)}
+}
+
+func denyUnapprovedPage(info TabInfo, handle PageHandle, msg, summary string) agent.ToolOutput {
+	if !info.ActiveForBot && handle != nil {
+		handle.SetAgentMode(false)
 	}
+	return agent.ToolOutput{Content: msg, IsError: true, Status: "denied", Summary: summary}
 }

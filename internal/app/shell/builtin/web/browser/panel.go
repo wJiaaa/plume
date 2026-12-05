@@ -96,7 +96,7 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 
 	// 绑定当前渲染窗口的 WebView 工厂，并检测「弹出独立窗 / 收回主面板」或窗口工厂切换：
 	// 一旦变化立即销毁该会话全部已加载标签句柄，随后按新工厂重建，杜绝跨窗口句柄失效。
-	factoryChanged := p.driver.BindSessionFactory(sid, req.Popout, req.NewWebView)
+	factoryChanged := p.driver.BindSessionFactory(sid, req.Popout, req.WindowID, req.NewWebView)
 	popoutChanged := false
 	p.uiMu.Lock()
 	prevPopout, seenPopout := p.popoutState[req.TabID]

@@ -5,6 +5,7 @@ package preview
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	domain "plume/internal/plugin/builtin/web/preview"
 )
 
@@ -74,7 +76,8 @@ type WebViewHost struct {
 	gen            uint64
 	cards          map[string]*cardRuntime
 	boundPages     map[*mygo.Page]boundPageInfo
-	panelFactories map[string]panelFactoryEntry
+	panelFactories map[string]windowFactoryEntry
+	chatFactories  map[string]windowFactoryEntry
 	onChange       func()
 	// testCreateHandle 仅用于同包并发/多窗单测注入确定性句柄工厂，生产恒为 nil。
 	testCreateHandle func(snapID string, isCheck bool, factory func(mygo.WebViewOptions) (*mygo.WebView, error)) (wvHandle, error)
@@ -86,7 +89,8 @@ func NewWebViewHost(a *state.App, onChange func()) *WebViewHost {
 		app:            a,
 		cards:          map[string]*cardRuntime{},
 		boundPages:     map[*mygo.Page]boundPageInfo{},
-		panelFactories: map[string]panelFactoryEntry{},
+		panelFactories: map[string]windowFactoryEntry{},
+		chatFactories:  map[string]windowFactoryEntry{},
 		onChange:       onChange,
 	}
 }
@@ -279,4 +283,35 @@ func (h *WebViewHost) StorePoster(snapID string, pngBytes []byte) {
 		rt.posterBmp = bmp
 	}
 	h.mu.Unlock()
+}
+
+// resolveChatWebViewTarget 解析对话流交互卡片所属窗口的弹出态、WindowID 与 WebView 工厂；
+// 当 ToolCardReq 未直接携带 NewWebView 且当前正处于独立会话窗渲染（a.RenderPopout.Win != nil）时自动兜底取其工厂。
+func resolveChatWebViewTarget(a *state.App, req stateplugins.ToolCardReq) (popout bool, windowID string, factory func(mygo.WebViewOptions) *mygo.WebView) {
+	popout = req.Popout
+	windowID = strings.TrimSpace(req.WindowID)
+	factory = req.NewWebView
+	if factory == nil && a != nil && a.RenderPopout != nil && a.RenderPopout.Win != nil {
+		popout = true
+		if windowID == "" && strings.TrimSpace(a.RenderPopout.SessionID) != "" {
+			windowID = "session-popout:" + strings.TrimSpace(a.RenderPopout.SessionID)
+		}
+		switch w := any(a.RenderPopout.Win).(type) {
+		case interface {
+			NewWebView(mygo.WebViewOptions) *mygo.WebView
+		}:
+			factory = w.NewWebView
+		case interface {
+			NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
+		}:
+			factory = func(opts mygo.WebViewOptions) *mygo.WebView {
+				wv, err := w.NewWebView(opts)
+				if err != nil {
+					return nil
+				}
+				return wv
+			}
+		}
+	}
+	return popout, windowID, factory
 }

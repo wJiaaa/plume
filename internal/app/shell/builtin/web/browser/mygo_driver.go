@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -27,8 +27,11 @@ type InspectCapture struct {
 	Styles    map[string]string `json:"styles"`
 }
 
+const pendingPopupTTL = 10 * time.Second
+
 type sessionWebViewFactory struct {
 	popout     bool
+	windowID   string
 	factoryPtr uintptr
 	create     func(mygo.WebViewOptions) (*mygo.WebView, error)
 }
@@ -42,7 +45,8 @@ type MyGoDriver struct {
 	approvedCheck    func(sessionID, rawURL string) bool
 	onBgOpen         func(sessionID, rawURL string)
 	onPageNote       func()
-	pendingPopups    atomic.Int32
+	pendingPopups    []time.Time
+	nowFn            func() time.Time
 	popupHookOff     func()
 }
 
@@ -63,12 +67,14 @@ func (d *MyGoDriver) SetApprovedOriginChecker(fn func(sessionID, rawURL string) 
 	d.mu.Unlock()
 }
 
-// BindSessionFactory 绑定或切换指定会话渲染窗口的 WebView 工厂；当弹出状态或工厂切换时返回 true。
-func (d *MyGoDriver) BindSessionFactory(sessionID string, popout bool, reqFactory func(mygo.WebViewOptions) *mygo.WebView) bool {
+// BindSessionFactory 绑定或切换指定会话渲染窗口的 WebView 工厂；
+// 优先以非空 windowID 判定窗口切换（避免不同窗口闭包共享同一代码指针碰撞），切换时返回 true。
+func (d *MyGoDriver) BindSessionFactory(sessionID string, popout bool, windowID string, reqFactory func(mygo.WebViewOptions) *mygo.WebView) bool {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		sid = "_default"
 	}
+	winID := strings.TrimSpace(windowID)
 	var ptr uintptr
 	var wrapped func(mygo.WebViewOptions) (*mygo.WebView, error)
 	if reqFactory != nil {
@@ -84,13 +90,24 @@ func (d *MyGoDriver) BindSessionFactory(sessionID string, popout bool, reqFactor
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	prev, seen := d.sessionFactories[sid]
-	changed := seen && (prev.popout != popout || prev.factoryPtr != ptr)
+	changed := seen && isSessionFactoryChanged(prev, popout, winID, ptr)
 	d.sessionFactories[sid] = sessionWebViewFactory{
 		popout:     popout,
+		windowID:   winID,
 		factoryPtr: ptr,
 		create:     wrapped,
 	}
 	return changed
+}
+
+func isSessionFactoryChanged(prev sessionWebViewFactory, popout bool, winID string, ptr uintptr) bool {
+	if prev.popout != popout {
+		return true
+	}
+	if prev.windowID != "" || winID != "" {
+		return prev.windowID != winID
+	}
+	return prev.factoryPtr != ptr
 }
 
 // ClearSessionFactory 清理指定会话的弹出窗 WebView 工厂缓存。
@@ -104,11 +121,12 @@ func (d *MyGoDriver) ClearSessionFactory(sessionID string) {
 	d.mu.Unlock()
 }
 
-// Close 释放驱动注册的全局真弹窗守卫回调并清理工厂缓存。
+// Close 释放驱动注册的全局真弹窗守卫回调并清理工厂缓存与挂起记录。
 func (d *MyGoDriver) Close() {
 	d.mu.Lock()
 	off := d.popupHookOff
 	d.popupHookOff = nil
+	d.pendingPopups = nil
 	clear(d.sessionFactories)
 	d.mu.Unlock()
 	if off != nil {
@@ -133,6 +151,27 @@ func (d *MyGoDriver) resolveFactory(sessionID string) func(mygo.WebViewOptions) 
 	return nil
 }
 
+func (d *MyGoDriver) now() time.Time {
+	if d.nowFn != nil {
+		return d.nowFn()
+	}
+	return time.Now()
+}
+
+func (d *MyGoDriver) prunePendingPopupsLocked(now time.Time) {
+	if len(d.pendingPopups) == 0 {
+		return
+	}
+	cutoff := now.Add(-pendingPopupTTL)
+	keep := d.pendingPopups[:0]
+	for _, ts := range d.pendingPopups {
+		if !ts.Before(cutoff) {
+			keep = append(keep, ts)
+		}
+	}
+	d.pendingPopups = keep
+}
+
 func (d *MyGoDriver) ensurePopupWindowGuard() {
 	d.mu.Lock()
 	if d.popupHookOff == nil {
@@ -140,10 +179,9 @@ func (d *MyGoDriver) ensurePopupWindowGuard() {
 			if w == nil || w.Page() == nil {
 				return
 			}
-			if d.pendingPopups.Load() <= 0 {
+			if !d.consumePendingPopup() {
 				return
 			}
-			d.pendingPopups.Add(-1)
 			configurePopupPage(w.Page())
 		})
 	}
@@ -152,7 +190,23 @@ func (d *MyGoDriver) ensurePopupWindowGuard() {
 
 func (d *MyGoDriver) markPendingPopup() {
 	d.ensurePopupWindowGuard()
-	d.pendingPopups.Add(1)
+	now := d.now()
+	d.mu.Lock()
+	d.prunePendingPopupsLocked(now)
+	d.pendingPopups = append(d.pendingPopups, now)
+	d.mu.Unlock()
+}
+
+func (d *MyGoDriver) consumePendingPopup() bool {
+	now := d.now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.prunePendingPopupsLocked(now)
+	if len(d.pendingPopups) == 0 {
+		return false
+	}
+	d.pendingPopups = d.pendingPopups[1:]
+	return true
 }
 
 func (d *MyGoDriver) isOriginApproved(sessionID, rawURL string) bool {
@@ -214,14 +268,16 @@ func (d *MyGoDriver) ClearSiteData() error {
 	return sess.ClearData(mygo.SiteDataAll)
 }
 
-func (d *MyGoDriver) policyOptionsFor(sessionID string) domain.PolicyOptions {
-	if d.app == nil {
-		return domain.PolicyOptions{}
+func (d *MyGoDriver) policyOptionsFor(sessionID string, extraRoots []string) domain.PolicyOptions {
+	var opts domain.PolicyOptions
+	if d.app != nil {
+		opts.CWD = d.app.SessionCWD(sessionID)
+		opts.DataDir = d.app.DataDir
 	}
-	return domain.PolicyOptions{
-		CWD:     d.app.SessionCWD(sessionID),
-		DataDir: d.app.DataDir,
+	if len(extraRoots) > 0 {
+		opts.ExtraRoots = append([]string(nil), extraRoots...)
 	}
+	return opts
 }
 
 // NewPage 创建一个绑定到当前窗口与独立分区的浏览器页面句柄；无 WebView 环境自动降级为只读占位句柄。
@@ -242,7 +298,7 @@ func (d *MyGoDriver) NewPage(_ context.Context, sessionID, tabID string, target 
 	if err != nil || wv == nil {
 		return &fallbackPage{url: target.URL, title: target.DisplayLabel}, nil
 	}
-	polOpts := d.policyOptionsFor(sessionID)
+	polOpts := d.policyOptionsFor(sessionID, target.AllowedRoots)
 	mp := &mygoPage{
 		driver:     d,
 		sessionID:  sessionID,

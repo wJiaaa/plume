@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -23,10 +24,11 @@ const (
 // ResolvedTarget 描述一条通过策略校验、可直接打开或授权的目标。
 type ResolvedTarget struct {
 	Kind            TargetKind
-	URL             string // http(s) 规范 URL，或 file:// 展示 URL
-	LocalPath       string // 仅 TargetLocalHTML 非空：解析符号链接后的规范绝对路径
-	ApprovalSubject string // browser:site:<origin> 或 browser:file:<canonicalPath>
-	DisplayLabel    string // 面向审批卡与 UI 的站点或文件名描述
+	URL             string   // http(s) 规范 URL，或 file:// 展示 URL
+	LocalPath       string   // 仅 TargetLocalHTML 非空：解析符号链接后的规范绝对路径
+	ApprovalSubject string   // browser:site:<origin> 或 browser:file:<canonicalPath>
+	DisplayLabel    string   // 面向审批卡与 UI 的站点或文件名描述
+	AllowedRoots    []string // 仅 TargetLocalHTML 非空：规范化后的允许根列表（CWD + ExtraRoots）
 }
 
 // SchemeBlockedError 表示目标 URL 协议不被内置浏览器放行，应交由系统浏览器或系统默认应用处理。
@@ -180,21 +182,11 @@ func resolveLocalHTML(raw string, opts PolicyOptions) (ResolvedTarget, error) {
 		return ResolvedTarget{}, &SchemeBlockedError{Scheme: "unc", RawURL: rawPath}
 	}
 	if strings.HasPrefix(strings.ToLower(rawPath), "file://") {
-		u, err := url.Parse(rawPath)
-		if err != nil {
+		extracted, ok := extractFileURLPath(rawPath)
+		if !ok {
 			return ResolvedTarget{}, ErrInvalidLocalHTML
 		}
-		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
-			return ResolvedTarget{}, ErrInvalidLocalHTML
-		}
-		unescaped, err := url.PathUnescape(u.Path)
-		if err != nil || strings.TrimSpace(unescaped) == "" {
-			return ResolvedTarget{}, ErrInvalidLocalHTML
-		}
-		rawPath = unescaped
-		if runtime.GOOS == "windows" && len(rawPath) >= 3 && rawPath[0] == '/' && rawPath[2] == ':' {
-			rawPath = rawPath[1:]
-		}
+		rawPath = extracted
 	}
 	if hasRawTraversalSegment(rawPath) {
 		return ResolvedTarget{}, ErrPathTraversal
@@ -242,7 +234,40 @@ func resolveLocalHTML(raw string, opts PolicyOptions) (ResolvedTarget, error) {
 		LocalPath:       realPath,
 		ApprovalSubject: "browser:file:" + realPath,
 		DisplayLabel:    filepath.Base(realPath),
+		AllowedRoots:    normalizePolicyRoots(opts),
 	}, nil
+}
+
+func extractFileURLPath(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !strings.EqualFold(u.Scheme, "file") {
+		return "", false
+	}
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		return "", false
+	}
+	unescaped, err := url.PathUnescape(u.Path)
+	if err != nil || strings.TrimSpace(unescaped) == "" {
+		return "", false
+	}
+	if runtime.GOOS == "windows" && len(unescaped) >= 3 && unescaped[0] == '/' && unescaped[2] == ':' {
+		unescaped = unescaped[1:]
+	}
+	return unescaped, true
+}
+
+func normalizePolicyRoots(opts PolicyOptions) []string {
+	var roots []string
+	add := func(r string) {
+		if c := canonicalizePath(r); c != "" && !slices.Contains(roots, c) {
+			roots = append(roots, c)
+		}
+	}
+	add(opts.CWD)
+	for _, r := range opts.ExtraRoots {
+		add(r)
+	}
+	return roots
 }
 
 func hasRawTraversalSegment(p string) bool {

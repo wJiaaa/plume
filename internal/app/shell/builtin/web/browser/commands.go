@@ -33,7 +33,7 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Keywords: []string{"browser", "web", "url", "浏览器"},
 			Icon:     icons.Compass,
 			Run: func(c *ui.Context) {
-				p.ensurePanelOpen()
+				p.ensurePanelOpen(sid)
 				if c != nil {
 					c.Invalidate()
 				}
@@ -94,7 +94,11 @@ func (p *Plugin) HandleGlobalShortcut(c *ui.Context, activeSessionID string) boo
 		mod = ui.Ctrl
 	}
 	if c.Shortcut(mod, ui.KeyT) {
-		p.startNewBlankTab(c, activeSessionID)
+		targetSID := activeSessionID
+		if popSID := p.focusedBrowserPopoutSession(); popSID != "" {
+			targetSID = popSID
+		}
+		p.startNewBlankTab(c, targetSID)
 		return true
 	}
 	return false
@@ -117,12 +121,24 @@ func (p *Plugin) isBrowserPanelFocusedOrActive() bool {
 	return false
 }
 
+func (p *Plugin) focusedBrowserPopoutSession() string {
+	if p.app == nil {
+		return ""
+	}
+	for _, pw := range p.app.PanelWindows {
+		if pw != nil && !pw.Closing && pw.Tab != nil && string(pw.Tab.Kind) == domain.PanelKind && pw.Win != nil && pw.Win.IsFocused() {
+			return strings.TrimSpace(pw.OwnerSessionID)
+		}
+	}
+	return ""
+}
+
 func (p *Plugin) startNewBlankTab(c *ui.Context, sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" && p.app != nil {
 		sid = p.app.ActiveSessionID()
 	}
-	p.ensurePanelOpen()
+	p.ensurePanelOpen(sid)
 	p.uiMu.Lock()
 	p.addrDrafts[sid] = ""
 	p.addrFocused[sid] = true
@@ -145,12 +161,52 @@ func (p *Plugin) toggleActiveDevTools(sessionID string) {
 	}
 }
 
-func (p *Plugin) ensurePanelOpen() {
+func findOpenBrowserPopout(a *state.App, kind state.PanelTabKind, sid string) *state.PanelPopoutWindow {
+	if a == nil {
+		return nil
+	}
+	sid = strings.TrimSpace(sid)
+	var fallback *state.PanelPopoutWindow
+	for _, pw := range a.PanelWindows {
+		if pw == nil || pw.Closing || pw.Tab == nil || pw.Tab.Kind != kind {
+			continue
+		}
+		if sid != "" && strings.TrimSpace(pw.OwnerSessionID) == sid {
+			return pw
+		}
+		if fallback == nil {
+			fallback = pw
+		}
+	}
+	return fallback
+}
+
+func (p *Plugin) ensurePanelOpen(sessionID string) {
 	if p.app == nil {
 		return
 	}
 	a := p.app
 	kind := state.PanelTabKind(domain.PanelKind)
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		sid = a.ActiveSessionID()
+	}
+	// 若同类型浏览器独立弹出窗已存在且未关闭，直接聚焦并刷新该弹出窗，严禁在主窗克隆重复标签引发双窗乒乓。
+	if pw := findOpenBrowserPopout(a, kind, sid); pw != nil {
+		title := locales.In("").BrowserPanelTitle()
+		for _, t := range p.mgr.ListTabs(sid) {
+			if t.ActiveForUser && strings.TrimSpace(t.Title) != "" {
+				title = t.Title
+				break
+			}
+		}
+		pw.Tab.Title = title
+		if pw.Win != nil {
+			pw.Win.Focus()
+			pw.Win.Update(func() {})
+		}
+		return
+	}
 	if existing := a.FindPanelTabByKind(kind); existing != nil {
 		a.DropActiveStartTab()
 		a.PanelOpen = true
