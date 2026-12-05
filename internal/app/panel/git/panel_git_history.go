@@ -246,7 +246,7 @@ func (a *view) buildGitCommitRow(c *ui.Context, tabID int, st *state.GitPanelSta
 								Removed: fc.Removed,
 								Binary:  fc.Binary,
 							}
-							a.buildGitDiffFileItem(c, tabID, st, item, st.CommitOpenFiles[fc.Path], 10, true, canSplit, func() {
+							a.buildGitDiffFileItem(c, tabID, st, item, st.CommitOpenFiles[fc.Path], 10, true, canSplit, false, func() {
 								a.toggleGitCommitFile(st, commit.SHA, fc)
 							}, nil, p)
 						}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
@@ -104,7 +105,7 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
 	sessionID := st.SessionID
 	descendants := append([]string(nil), st.Descendants...)
-	if len(descendants) == 0 {
+	if len(descendants) == 0 && !st.HasWorktree {
 		kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
 			BackdropKey:  "delete-backdrop",
 			DialogKey:    "delete-dialog",
@@ -133,13 +134,17 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 		})
 		return
 	}
+	estH := float32(214)
+	if st.HasWorktree {
+		estH = 290
+	}
 	kit.ModalDialog(c, p, kit.ModalDialogSpec{
 		BackdropKey: "delete-backdrop",
 		DialogKey:   "delete-dialog",
 		Label:       m.SessionDeleteTitle(),
 		Width:       440,
 		MinWidth:    320,
-		EstHeight:   214,
+		EstHeight:   estH,
 		OnClose: func() {
 			a.SessionList.ConfirmDelete = nil
 			a.ClearConfirmTarget()
@@ -151,7 +156,12 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 					ui.Text(c, m.SessionDeleteTitle()).FontSize(15).FontWeight(600).TextColor(p.Ink)
 				})
 				ui.Text(c, m.SessionDeleteDetail(st.Title, st.Messages)).FontSize(13.5).LineHeight(1.55).TextColor(p.InkMuted)
-				ui.Text(c, m.SessionDeleteNested(len(descendants))).FontSize(13.5).LineHeight(1.55).TextColor(p.InkMuted)
+				if len(descendants) > 0 {
+					ui.Text(c, m.SessionDeleteNested(len(descendants))).FontSize(13.5).LineHeight(1.55).TextColor(p.InkMuted)
+				}
+				if st.HasWorktree {
+					buildDeleteWorktreeWarningBox(c, st, p, m)
+				}
 			})
 			ui.Row(c).FillWidth().Padding(12, 20, 20, 20).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.DialogActionButton(c, "delete-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, p, func() {
@@ -159,6 +169,14 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 					a.ClearConfirmTarget()
 				})
 				ui.Spacer(c)
+				if len(descendants) == 0 {
+					kit.DialogActionButton(c, "delete-confirm", m.CommonDelete(), kit.DialogToneDanger, false, p, func() {
+						a.SessionList.ConfirmDelete = nil
+						a.ClearConfirmTarget()
+						a.deleteSession(sessionID)
+					})
+					return
+				}
 				kit.DialogActionButton(c, "delete-confirm", m.SessionDeleteOnlyThis(), kit.DialogToneSecondary, false, p, func() {
 					a.SessionList.ConfirmDelete = nil
 					a.ClearConfirmTarget()
@@ -174,6 +192,30 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 				})
 			})
 		},
+	})
+}
+
+func buildDeleteWorktreeWarningBox(c *ui.Context, st *state.SessionDeleteState, p theme.Palette, m locales.Messages) {
+	warnBg := p.Danger.Alpha(theme.Lerp(0.06, 0.12, p.DarkMix))
+	ui.Column(c.Key("delete-wt-warn")).FillWidth().Padding(10, 12).Gap(5).Radius(p.RBtn).
+		Background(warnBg).Border(1, p.Danger.Alpha(0.35)).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Icon(c, icons.GitFork).Size(13, 13).TextColor(p.Danger).Shrink(0)
+			ui.Text(c, m.WtDeleteWarnTitle(st.WorktreeBranch)).FontSize(12.5).FontWeight(500).TextColor(p.Danger).Grow(1).MinWidth(0)
+		})
+		if len(st.WorktreeUncommitted) > 0 {
+			ui.Text(c, m.WtDeleteWarnUncommitted(len(st.WorktreeUncommitted))).FontSize(12).TextColor(p.Ink)
+			limit := min(5, len(st.WorktreeUncommitted))
+			for i := 0; i < limit; i++ {
+				ui.Text(c, "· "+st.WorktreeUncommitted[i]).Font("monospace").FontSize(11.5).TextColor(p.InkMuted).SingleLine()
+			}
+			if extra := len(st.WorktreeUncommitted) - limit; extra > 0 {
+				ui.Text(c, m.WtDeleteWarnMore(extra)).FontSize(11.5).TextColor(p.InkFaint)
+			}
+		}
+		if st.WorktreeUnmerged > 0 {
+			ui.Text(c, m.WtDeleteWarnUnmerged(st.WorktreeBranch, st.WorktreeUnmerged)).FontSize(12).LineHeight(1.4).TextColor(p.Warning)
+		}
 	})
 }
 

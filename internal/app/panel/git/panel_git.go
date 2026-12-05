@@ -72,6 +72,9 @@ func (a *view) switchGitPanelCWD(st *state.GitPanelState, cwd string) {
 		return
 	}
 	a.cancelGitRemoteSync(st)
+	a.cancelSilentGitFetch(st)
+	setDiffDraft(st, nil)
+	st.RiskyRepoKind = gitutil.RiskyRepoNone
 	st.Cwd = cwd
 	st.RepoMenuOpen = false
 	st.OpenStaged = map[string]bool{}
@@ -122,7 +125,9 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 		res, err := gitutil.Inspect(context.Background(), cwd)
 		var worktrees []gitutil.WorktreeRef
 		var subRepos []string
+		risky := gitutil.RiskyRepoNone
 		if err == nil && res.IsRepo && res.Root != "" {
+			risky = gitutil.DetectRiskyRepo(res.Root)
 			worktrees, _ = gitutil.ListWorktrees(context.Background(), res.Root)
 			subRepos = resolveSiblingSubRepos(prevSubRepos, baseCWD, cwd, res.Root)
 		} else if err == nil && !res.IsRepo {
@@ -136,6 +141,7 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 			if err != nil {
 				st.ErrText = err.Error()
 				st.BrokenRepo = !res.IsRepo
+				st.RiskyRepoKind = gitutil.RiskyRepoNone
 				if res.IsRepo {
 					st.Status = res
 					st.StatusRev++
@@ -149,6 +155,7 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 			st.StatusRev++
 			st.Worktrees = worktrees
 			st.SubRepos = subRepos
+			st.RiskyRepoKind = risky
 			if a.GitStatusPath == cwd {
 				cp := res
 				a.GitStatus = &cp
@@ -159,7 +166,7 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 			} else if st.View == state.GitViewBranches {
 				a.loadGitBranches(st, true)
 			}
-			if res.IsRepo && res.Root != "" && res.RemoteState != gitutil.RemoteNone && res.RemoteState != "" {
+			if risky == gitutil.RiskyRepoNone && res.IsRepo && res.Root != "" && res.RemoteState != gitutil.RemoteNone && res.RemoteState != "" {
 				a.triggerSilentGitFetch(st, res.Root)
 			}
 			if a.Bus.NotifyPopoutWindows != nil {

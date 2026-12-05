@@ -22002,3 +22002,905 @@ func PreviewWebPausedBlur() string { return In(i18n.Locale()).PreviewWebPausedBl
 func (msgs Messages) PreviewWebPausedBlur() string {
 	return Catalog.Format(msgs.locale, "previewWebPausedBlur", nil)
 }
+
+// GitP8CommitGenerating says "正在生成提交说明…"
+// in the language the app shows.
+func GitP8CommitGenerating() string { return In(i18n.Locale()).GitP8CommitGenerating() }
+
+// GitP8CommitGenerating says "正在生成提交说明…"
+// in the language of msgs.
+func (msgs Messages) GitP8CommitGenerating() string {
+	return Catalog.Format(msgs.locale, "gitP8CommitGenerating", nil)
+}
+
+// GitP8CommitGeneratingShort says "正在生成…"
+// in the language the app shows.
+func GitP8CommitGeneratingShort() string { return In(i18n.Locale()).GitP8CommitGeneratingShort() }
+
+// GitP8CommitGeneratingShort says "正在生成…"
+// in the language of msgs.
+func (msgs Messages) GitP8CommitGeneratingShort() string {
+	return Catalog.Format(msgs.locale, "gitP8CommitGeneratingShort", nil)
+}
+
+// GitP8CommitLangTitle says "提交说明语言"
+// in the language the app shows.
+func GitP8CommitLangTitle() string { return In(i18n.Locale()).GitP8CommitLangTitle() }
+
+// GitP8CommitLangTitle says "提交说明语言"
+// in the language of msgs.
+func (msgs Messages) GitP8CommitLangTitle() string {
+	return Catalog.Format(msgs.locale, "gitP8CommitLangTitle", nil)
+}
+
+// GitP8CommitLangAuto says "跟随界面"
+// in the language the app shows.
+func GitP8CommitLangAuto() string { return In(i18n.Locale()).GitP8CommitLangAuto() }
+
+// GitP8CommitLangAuto says "跟随界面"
+// in the language of msgs.
+func (msgs Messages) GitP8CommitLangAuto() string {
+	return Catalog.Format(msgs.locale, "gitP8CommitLangAuto", nil)
+}
+
+// GitP8CommitLangZh says "中文"
+// in the language the app shows.
+func GitP8CommitLangZh() string { return In(i18n.Locale()).GitP8CommitLangZh() }
+
+// GitP8CommitLangZh says "中文"
+// in the language of msgs.
+func (msgs Messages) GitP8CommitLangZh() string {
+	return Catalog.Format(msgs.locale, "gitP8CommitLangZh", nil)
+}
+
+// GitP8CommitLangEn says "English"
+// in the language the app shows.
+func GitP8CommitLangEn() string { return In(i18n.Locale()).GitP8CommitLangEn() }
+
+// GitP8CommitLangEn says "English"
+// in the language of msgs.
+func (msgs Messages) GitP8CommitLangEn() string {
+	return Catalog.Format(msgs.locale, "gitP8CommitLangEn", nil)
+}
+
+// GitP8ImageBefore says "改动前"
+// in the language the app shows.
+func GitP8ImageBefore() string { return In(i18n.Locale()).GitP8ImageBefore() }
+
+// GitP8ImageBefore says "改动前"
+// in the language of msgs.
+func (msgs Messages) GitP8ImageBefore() string {
+	return Catalog.Format(msgs.locale, "gitP8ImageBefore", nil)
+}
+
+// GitP8ImageAfter says "改动后"
+// in the language the app shows.
+func GitP8ImageAfter() string { return In(i18n.Locale()).GitP8ImageAfter() }
+
+// GitP8ImageAfter says "改动后"
+// in the language of msgs.
+func (msgs Messages) GitP8ImageAfter() string {
+	return Catalog.Format(msgs.locale, "gitP8ImageAfter", nil)
+}
+
+// GitP8ImageEmpty says "无此版本"
+// in the language the app shows.
+func GitP8ImageEmpty() string { return In(i18n.Locale()).GitP8ImageEmpty() }
+
+// GitP8ImageEmpty says "无此版本"
+// in the language of msgs.
+func (msgs Messages) GitP8ImageEmpty() string {
+	return Catalog.Format(msgs.locale, "gitP8ImageEmpty", nil)
+}
+
+// GitP8ImageTooLarge says "图片超过 4 MB，无法内联对比"
+// in the language the app shows.
+func GitP8ImageTooLarge() string { return In(i18n.Locale()).GitP8ImageTooLarge() }
+
+// GitP8ImageTooLarge says "图片超过 4 MB，无法内联对比"
+// in the language of msgs.
+func (msgs Messages) GitP8ImageTooLarge() string {
+	return Catalog.Format(msgs.locale, "gitP8ImageTooLarge", nil)
+}
+
+// GitP8RenameFrom says "重命名自 {old}"
+// in the language the app shows.
+func GitP8RenameFrom(old string) string { return In(i18n.Locale()).GitP8RenameFrom(old) }
+
+// GitP8RenameFrom says "重命名自 {old}"
+// in the language of msgs.
+func (msgs Messages) GitP8RenameFrom(old string) string {
+	return Catalog.Format(msgs.locale, "gitP8RenameFrom", map[string]any{"old": old})
+}
+
+// GitP8CommentAddTip says "添加行评论"
+// in the language the app shows.
+func GitP8CommentAddTip() string { return In(i18n.Locale()).GitP8CommentAddTip() }
+
+// GitP8CommentAddTip says "添加行评论"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentAddTip() string {
+	return Catalog.Format(msgs.locale, "gitP8CommentAddTip", nil)
+}
+
+// GitP8CommentPlaceholder says "写下对此处改动的意见或修改要求…"
+// in the language the app shows.
+func GitP8CommentPlaceholder() string { return In(i18n.Locale()).GitP8CommentPlaceholder() }
+
+// GitP8CommentPlaceholder says "写下对此处改动的意见或修改要求…"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "gitP8CommentPlaceholder", nil)
+}
+
+// GitP8CommentSave says "保存评论"
+// in the language the app shows.
+func GitP8CommentSave() string { return In(i18n.Locale()).GitP8CommentSave() }
+
+// GitP8CommentSave says "保存评论"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentSave() string {
+	return Catalog.Format(msgs.locale, "gitP8CommentSave", nil)
+}
+
+// GitP8CommentCancel says "取消"
+// in the language the app shows.
+func GitP8CommentCancel() string { return In(i18n.Locale()).GitP8CommentCancel() }
+
+// GitP8CommentCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentCancel() string {
+	return Catalog.Format(msgs.locale, "gitP8CommentCancel", nil)
+}
+
+// GitP8CommentEdit says "编辑评论"
+// in the language the app shows.
+func GitP8CommentEdit() string { return In(i18n.Locale()).GitP8CommentEdit() }
+
+// GitP8CommentEdit says "编辑评论"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentEdit() string {
+	return Catalog.Format(msgs.locale, "gitP8CommentEdit", nil)
+}
+
+// GitP8CommentDelete says "删除评论"
+// in the language the app shows.
+func GitP8CommentDelete() string { return In(i18n.Locale()).GitP8CommentDelete() }
+
+// GitP8CommentDelete says "删除评论"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentDelete() string {
+	return Catalog.Format(msgs.locale, "gitP8CommentDelete", nil)
+}
+
+// GitP8CommentStale says "原行已变动"
+// in the language the app shows.
+func GitP8CommentStale() string { return In(i18n.Locale()).GitP8CommentStale() }
+
+// GitP8CommentStale says "原行已变动"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentStale() string {
+	return Catalog.Format(msgs.locale, "gitP8CommentStale", nil)
+}
+
+// GitP8CommentsCount says "{count} 条评论"
+// in the language the app shows.
+func GitP8CommentsCount(count int) string { return In(i18n.Locale()).GitP8CommentsCount(count) }
+
+// GitP8CommentsCount says "{count} 条评论"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentsCount(count int) string {
+	return Catalog.Format(msgs.locale, "gitP8CommentsCount", map[string]any{"count": count})
+}
+
+// GitP8CommentsClear says "清除"
+// in the language the app shows.
+func GitP8CommentsClear() string { return In(i18n.Locale()).GitP8CommentsClear() }
+
+// GitP8CommentsClear says "清除"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentsClear() string {
+	return Catalog.Format(msgs.locale, "gitP8CommentsClear", nil)
+}
+
+// GitP8CommentsSend says "发给 Agent"
+// in the language the app shows.
+func GitP8CommentsSend() string { return In(i18n.Locale()).GitP8CommentsSend() }
+
+// GitP8CommentsSend says "发给 Agent"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentsSend() string {
+	return Catalog.Format(msgs.locale, "gitP8CommentsSend", nil)
+}
+
+// GitP8CommentsSentToast says "已将 {count} 条 Diff 评论发送给 Agent"
+// in the language the app shows.
+func GitP8CommentsSentToast(count int) string { return In(i18n.Locale()).GitP8CommentsSentToast(count) }
+
+// GitP8CommentsSentToast says "已将 {count} 条 Diff 评论发送给 Agent"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentsSentToast(count int) string {
+	return Catalog.Format(msgs.locale, "gitP8CommentsSentToast", map[string]any{"count": count})
+}
+
+// GitP8CommentsAppendedToast says "已将 {count} 条 Diff 评论追加到输入框"
+// in the language the app shows.
+func GitP8CommentsAppendedToast(count int) string {
+	return In(i18n.Locale()).GitP8CommentsAppendedToast(count)
+}
+
+// GitP8CommentsAppendedToast says "已将 {count} 条 Diff 评论追加到输入框"
+// in the language of msgs.
+func (msgs Messages) GitP8CommentsAppendedToast(count int) string {
+	return Catalog.Format(msgs.locale, "gitP8CommentsAppendedToast", map[string]any{"count": count})
+}
+
+// GitP8RiskyHomeRepo says "检测到当前 Git 仓库根目录为用户家目录（$HOME…"
+// in the language the app shows.
+func GitP8RiskyHomeRepo() string { return In(i18n.Locale()).GitP8RiskyHomeRepo() }
+
+// GitP8RiskyHomeRepo says "检测到当前 Git 仓库根目录为用户家目录（$HOME…"
+// in the language of msgs.
+func (msgs Messages) GitP8RiskyHomeRepo() string {
+	return Catalog.Format(msgs.locale, "gitP8RiskyHomeRepo", nil)
+}
+
+// GitP8RiskyDotfilesRepo says "检测到 dotfiles 配置仓库，已跳过自动静默获取；如需同步请手动点击刷新。"
+// in the language the app shows.
+func GitP8RiskyDotfilesRepo() string { return In(i18n.Locale()).GitP8RiskyDotfilesRepo() }
+
+// GitP8RiskyDotfilesRepo says "检测到 dotfiles 配置仓库，已跳过自动静默获取；如需同步请手动点击刷新。"
+// in the language of msgs.
+func (msgs Messages) GitP8RiskyDotfilesRepo() string {
+	return Catalog.Format(msgs.locale, "gitP8RiskyDotfilesRepo", nil)
+}
+
+// GitP8CancelSilentFetch says "正在后台获取远端更新，点击停止"
+// in the language the app shows.
+func GitP8CancelSilentFetch() string { return In(i18n.Locale()).GitP8CancelSilentFetch() }
+
+// GitP8CancelSilentFetch says "正在后台获取远端更新，点击停止"
+// in the language of msgs.
+func (msgs Messages) GitP8CancelSilentFetch() string {
+	return Catalog.Format(msgs.locale, "gitP8CancelSilentFetch", nil)
+}
+
+// WtPluginName says "Git 工作树"
+// in the language the app shows.
+func WtPluginName() string { return In(i18n.Locale()).WtPluginName() }
+
+// WtPluginName says "Git 工作树"
+// in the language of msgs.
+func (msgs Messages) WtPluginName() string {
+	return Catalog.Format(msgs.locale, "wtPluginName", nil)
+}
+
+// WtPluginDesc says "为对话创建隔离的 Git 工作树，支持归档收回、无检出合并、从基分支同步与自动清理。"
+// in the language the app shows.
+func WtPluginDesc() string { return In(i18n.Locale()).WtPluginDesc() }
+
+// WtPluginDesc says "为对话创建隔离的 Git 工作树，支持归档收回、无检出合并、从基分支同步与自动清理。"
+// in the language of msgs.
+func (msgs Messages) WtPluginDesc() string {
+	return Catalog.Format(msgs.locale, "wtPluginDesc", nil)
+}
+
+// WtToggleLabel says "工作树"
+// in the language the app shows.
+func WtToggleLabel() string { return In(i18n.Locale()).WtToggleLabel() }
+
+// WtToggleLabel says "工作树"
+// in the language of msgs.
+func (msgs Messages) WtToggleLabel() string {
+	return Catalog.Format(msgs.locale, "wtToggleLabel", nil)
+}
+
+// WtToggleTipOn says "已开启：首条消息将在独立 Git 工作树分支中开始"
+// in the language the app shows.
+func WtToggleTipOn() string { return In(i18n.Locale()).WtToggleTipOn() }
+
+// WtToggleTipOn says "已开启：首条消息将在独立 Git 工作树分支中开始"
+// in the language of msgs.
+func (msgs Messages) WtToggleTipOn() string {
+	return Catalog.Format(msgs.locale, "wtToggleTipOn", nil)
+}
+
+// WtToggleTipOff says "开启后，新对话首条消息将自动创建隔离 Git 工作树"
+// in the language the app shows.
+func WtToggleTipOff() string { return In(i18n.Locale()).WtToggleTipOff() }
+
+// WtToggleTipOff says "开启后，新对话首条消息将自动创建隔离 Git 工作树"
+// in the language of msgs.
+func (msgs Messages) WtToggleTipOff() string {
+	return Catalog.Format(msgs.locale, "wtToggleTipOff", nil)
+}
+
+// WtChipTooltip says "工作树分支 {branch}（基分支 {base}）"
+// in the language the app shows.
+func WtChipTooltip(branch string, base string) string {
+	return In(i18n.Locale()).WtChipTooltip(branch, base)
+}
+
+// WtChipTooltip says "工作树分支 {branch}（基分支 {base}）"
+// in the language of msgs.
+func (msgs Messages) WtChipTooltip(branch string, base string) string {
+	return Catalog.Format(msgs.locale, "wtChipTooltip", map[string]any{"branch": branch, "base": base})
+}
+
+// WtChipDetachedTip says "工作树目录已收回（分支 {branch} 已保留，发送消息时自动检出）"
+// in the language the app shows.
+func WtChipDetachedTip(branch string) string { return In(i18n.Locale()).WtChipDetachedTip(branch) }
+
+// WtChipDetachedTip says "工作树目录已收回（分支 {branch} 已保留，发送消息时自动检出）"
+// in the language of msgs.
+func (msgs Messages) WtChipDetachedTip(branch string) string {
+	return Catalog.Format(msgs.locale, "wtChipDetachedTip", map[string]any{"branch": branch})
+}
+
+// WtChipConflictTip says "工作树存在合并冲突，点击查看或处理"
+// in the language the app shows.
+func WtChipConflictTip() string { return In(i18n.Locale()).WtChipConflictTip() }
+
+// WtChipConflictTip says "工作树存在合并冲突，点击查看或处理"
+// in the language of msgs.
+func (msgs Messages) WtChipConflictTip() string {
+	return Catalog.Format(msgs.locale, "wtChipConflictTip", nil)
+}
+
+// WtChipRunningDisabled says "对话运行中，暂不可执行工作树合并或同步"
+// in the language the app shows.
+func WtChipRunningDisabled() string { return In(i18n.Locale()).WtChipRunningDisabled() }
+
+// WtChipRunningDisabled says "对话运行中，暂不可执行工作树合并或同步"
+// in the language of msgs.
+func (msgs Messages) WtChipRunningDisabled() string {
+	return Catalog.Format(msgs.locale, "wtChipRunningDisabled", nil)
+}
+
+// WtMenuTitle says "工作树操作"
+// in the language the app shows.
+func WtMenuTitle() string { return In(i18n.Locale()).WtMenuTitle() }
+
+// WtMenuTitle says "工作树操作"
+// in the language of msgs.
+func (msgs Messages) WtMenuTitle() string {
+	return Catalog.Format(msgs.locale, "wtMenuTitle", nil)
+}
+
+// WtMenuMergeToBase says "合并到基分支（{base}）"
+// in the language the app shows.
+func WtMenuMergeToBase(base string) string { return In(i18n.Locale()).WtMenuMergeToBase(base) }
+
+// WtMenuMergeToBase says "合并到基分支（{base}）"
+// in the language of msgs.
+func (msgs Messages) WtMenuMergeToBase(base string) string {
+	return Catalog.Format(msgs.locale, "wtMenuMergeToBase", map[string]any{"base": base})
+}
+
+// WtMenuMergeAndArchive says "合并到基分支并归档"
+// in the language the app shows.
+func WtMenuMergeAndArchive() string { return In(i18n.Locale()).WtMenuMergeAndArchive() }
+
+// WtMenuMergeAndArchive says "合并到基分支并归档"
+// in the language of msgs.
+func (msgs Messages) WtMenuMergeAndArchive() string {
+	return Catalog.Format(msgs.locale, "wtMenuMergeAndArchive", nil)
+}
+
+// WtMenuSyncFromBase says "从基分支同步（{base}）"
+// in the language the app shows.
+func WtMenuSyncFromBase(base string) string { return In(i18n.Locale()).WtMenuSyncFromBase(base) }
+
+// WtMenuSyncFromBase says "从基分支同步（{base}）"
+// in the language of msgs.
+func (msgs Messages) WtMenuSyncFromBase(base string) string {
+	return Catalog.Format(msgs.locale, "wtMenuSyncFromBase", map[string]any{"base": base})
+}
+
+// WtMenuReveal says "在访达中显示"
+// in the language the app shows.
+func WtMenuReveal() string { return In(i18n.Locale()).WtMenuReveal() }
+
+// WtMenuReveal says "在访达中显示"
+// in the language of msgs.
+func (msgs Messages) WtMenuReveal() string {
+	return Catalog.Format(msgs.locale, "wtMenuReveal", nil)
+}
+
+// WtMenuResolveConflict says "交给这个对话解决"
+// in the language the app shows.
+func WtMenuResolveConflict() string { return In(i18n.Locale()).WtMenuResolveConflict() }
+
+// WtMenuResolveConflict says "交给这个对话解决"
+// in the language of msgs.
+func (msgs Messages) WtMenuResolveConflict() string {
+	return Catalog.Format(msgs.locale, "wtMenuResolveConflict", nil)
+}
+
+// WtMenuAbortSync says "放弃这次同步"
+// in the language the app shows.
+func WtMenuAbortSync() string { return In(i18n.Locale()).WtMenuAbortSync() }
+
+// WtMenuAbortSync says "放弃这次同步"
+// in the language of msgs.
+func (msgs Messages) WtMenuAbortSync() string {
+	return Catalog.Format(msgs.locale, "wtMenuAbortSync", nil)
+}
+
+// WtCreateFailedBanner says "工作树创建失败，已在原目录继续（点击查看详情）"
+// in the language the app shows.
+func WtCreateFailedBanner() string { return In(i18n.Locale()).WtCreateFailedBanner() }
+
+// WtCreateFailedBanner says "工作树创建失败，已在原目录继续（点击查看详情）"
+// in the language of msgs.
+func (msgs Messages) WtCreateFailedBanner() string {
+	return Catalog.Format(msgs.locale, "wtCreateFailedBanner", nil)
+}
+
+// WtCreateFailedDialogTitle says "工作树创建失败"
+// in the language the app shows.
+func WtCreateFailedDialogTitle() string { return In(i18n.Locale()).WtCreateFailedDialogTitle() }
+
+// WtCreateFailedDialogTitle says "工作树创建失败"
+// in the language of msgs.
+func (msgs Messages) WtCreateFailedDialogTitle() string {
+	return Catalog.Format(msgs.locale, "wtCreateFailedDialogTitle", nil)
+}
+
+// WtCreateFailedDismiss says "我知道了"
+// in the language the app shows.
+func WtCreateFailedDismiss() string { return In(i18n.Locale()).WtCreateFailedDismiss() }
+
+// WtCreateFailedDismiss says "我知道了"
+// in the language of msgs.
+func (msgs Messages) WtCreateFailedDismiss() string {
+	return Catalog.Format(msgs.locale, "wtCreateFailedDismiss", nil)
+}
+
+// WtConflictBanner says "从 {base} 同步时有 {count} 个文件冲突"
+// in the language the app shows.
+func WtConflictBanner(base string, count int) string {
+	return In(i18n.Locale()).WtConflictBanner(base, count)
+}
+
+// WtConflictBanner says "从 {base} 同步时有 {count} 个文件冲突"
+// in the language of msgs.
+func (msgs Messages) WtConflictBanner(base string, count int) string {
+	return Catalog.Format(msgs.locale, "wtConflictBanner", map[string]any{"base": base, "count": count})
+}
+
+// WtConflictPrompt says "当前工作树从基分支 `{base}` …"
+// in the language the app shows.
+func WtConflictPrompt(base string, files string) string {
+	return In(i18n.Locale()).WtConflictPrompt(base, files)
+}
+
+// WtConflictPrompt says "当前工作树从基分支 `{base}` …"
+// in the language of msgs.
+func (msgs Messages) WtConflictPrompt(base string, files string) string {
+	return Catalog.Format(msgs.locale, "wtConflictPrompt", map[string]any{"base": base, "files": files})
+}
+
+// WtMergeSuccessToast says "已将 {branch} 合并到 {base}"
+// in the language the app shows.
+func WtMergeSuccessToast(branch string, base string) string {
+	return In(i18n.Locale()).WtMergeSuccessToast(branch, base)
+}
+
+// WtMergeSuccessToast says "已将 {branch} 合并到 {base}"
+// in the language of msgs.
+func (msgs Messages) WtMergeSuccessToast(branch string, base string) string {
+	return Catalog.Format(msgs.locale, "wtMergeSuccessToast", map[string]any{"branch": branch, "base": base})
+}
+
+// WtMergeUpToDateToast says "{branch} 已全部并入 {base}，无需合并"
+// in the language the app shows.
+func WtMergeUpToDateToast(branch string, base string) string {
+	return In(i18n.Locale()).WtMergeUpToDateToast(branch, base)
+}
+
+// WtMergeUpToDateToast says "{branch} 已全部并入 {base}，无需合并"
+// in the language of msgs.
+func (msgs Messages) WtMergeUpToDateToast(branch string, base string) string {
+	return Catalog.Format(msgs.locale, "wtMergeUpToDateToast", map[string]any{"branch": branch, "base": base})
+}
+
+// WtMergeFailedToast says "合并到基分支失败：{err}"
+// in the language the app shows.
+func WtMergeFailedToast(err string) string { return In(i18n.Locale()).WtMergeFailedToast(err) }
+
+// WtMergeFailedToast says "合并到基分支失败：{err}"
+// in the language of msgs.
+func (msgs Messages) WtMergeFailedToast(err string) string {
+	return Catalog.Format(msgs.locale, "wtMergeFailedToast", map[string]any{"err": err})
+}
+
+// WtSyncSuccessToast says "已从 {base} 同步最新提交"
+// in the language the app shows.
+func WtSyncSuccessToast(base string) string { return In(i18n.Locale()).WtSyncSuccessToast(base) }
+
+// WtSyncSuccessToast says "已从 {base} 同步最新提交"
+// in the language of msgs.
+func (msgs Messages) WtSyncSuccessToast(base string) string {
+	return Catalog.Format(msgs.locale, "wtSyncSuccessToast", map[string]any{"base": base})
+}
+
+// WtSyncUpToDateToast says "当前工作树已是 {base} 最新状态"
+// in the language the app shows.
+func WtSyncUpToDateToast(base string) string { return In(i18n.Locale()).WtSyncUpToDateToast(base) }
+
+// WtSyncUpToDateToast says "当前工作树已是 {base} 最新状态"
+// in the language of msgs.
+func (msgs Messages) WtSyncUpToDateToast(base string) string {
+	return Catalog.Format(msgs.locale, "wtSyncUpToDateToast", map[string]any{"base": base})
+}
+
+// WtSyncConflictToast says "从 {base} 同步发生冲突，共 {count} 个文件待解决"
+// in the language the app shows.
+func WtSyncConflictToast(base string, count int) string {
+	return In(i18n.Locale()).WtSyncConflictToast(base, count)
+}
+
+// WtSyncConflictToast says "从 {base} 同步发生冲突，共 {count} 个文件待解决"
+// in the language of msgs.
+func (msgs Messages) WtSyncConflictToast(base string, count int) string {
+	return Catalog.Format(msgs.locale, "wtSyncConflictToast", map[string]any{"base": base, "count": count})
+}
+
+// WtSyncAbortToast says "已放弃同步并恢复工作树"
+// in the language the app shows.
+func WtSyncAbortToast() string { return In(i18n.Locale()).WtSyncAbortToast() }
+
+// WtSyncAbortToast says "已放弃同步并恢复工作树"
+// in the language of msgs.
+func (msgs Messages) WtSyncAbortToast() string {
+	return Catalog.Format(msgs.locale, "wtSyncAbortToast", nil)
+}
+
+// WtSyncFailedToast says "从基分支同步失败：{err}"
+// in the language the app shows.
+func WtSyncFailedToast(err string) string { return In(i18n.Locale()).WtSyncFailedToast(err) }
+
+// WtSyncFailedToast says "从基分支同步失败：{err}"
+// in the language of msgs.
+func (msgs Messages) WtSyncFailedToast(err string) string {
+	return Catalog.Format(msgs.locale, "wtSyncFailedToast", map[string]any{"err": err})
+}
+
+// WtSidebarTip says "工作树：{branch}"
+// in the language the app shows.
+func WtSidebarTip(branch string) string { return In(i18n.Locale()).WtSidebarTip(branch) }
+
+// WtSidebarTip says "工作树：{branch}"
+// in the language of msgs.
+func (msgs Messages) WtSidebarTip(branch string) string {
+	return Catalog.Format(msgs.locale, "wtSidebarTip", map[string]any{"branch": branch})
+}
+
+// WtSidebarDetachedTip says "工作树已收回：{branch}"
+// in the language the app shows.
+func WtSidebarDetachedTip(branch string) string {
+	return In(i18n.Locale()).WtSidebarDetachedTip(branch)
+}
+
+// WtSidebarDetachedTip says "工作树已收回：{branch}"
+// in the language of msgs.
+func (msgs Messages) WtSidebarDetachedTip(branch string) string {
+	return Catalog.Format(msgs.locale, "wtSidebarDetachedTip", map[string]any{"branch": branch})
+}
+
+// WtSidebarConflictTip says "工作树冲突：{branch}"
+// in the language the app shows.
+func WtSidebarConflictTip(branch string) string {
+	return In(i18n.Locale()).WtSidebarConflictTip(branch)
+}
+
+// WtSidebarConflictTip says "工作树冲突：{branch}"
+// in the language of msgs.
+func (msgs Messages) WtSidebarConflictTip(branch string) string {
+	return Catalog.Format(msgs.locale, "wtSidebarConflictTip", map[string]any{"branch": branch})
+}
+
+// WtDeleteWarnTitle says "关联工作树（{branch}）有未保存改动："
+// in the language the app shows.
+func WtDeleteWarnTitle(branch string) string { return In(i18n.Locale()).WtDeleteWarnTitle(branch) }
+
+// WtDeleteWarnTitle says "关联工作树（{branch}）有未保存改动："
+// in the language of msgs.
+func (msgs Messages) WtDeleteWarnTitle(branch string) string {
+	return Catalog.Format(msgs.locale, "wtDeleteWarnTitle", map[string]any{"branch": branch})
+}
+
+// WtDeleteWarnUncommitted says "{count} 个未提交文件将被强制删除："
+// in the language the app shows.
+func WtDeleteWarnUncommitted(count int) string {
+	return In(i18n.Locale()).WtDeleteWarnUncommitted(count)
+}
+
+// WtDeleteWarnUncommitted says "{count} 个未提交文件将被强制删除："
+// in the language of msgs.
+func (msgs Messages) WtDeleteWarnUncommitted(count int) string {
+	return Catalog.Format(msgs.locale, "wtDeleteWarnUncommitted", map[string]any{"count": count})
+}
+
+// WtDeleteWarnUnmerged says "分支 {branch} 上有 {count} 个尚未合并到基分支的提交将被删除。"
+// in the language the app shows.
+func WtDeleteWarnUnmerged(branch string, count int) string {
+	return In(i18n.Locale()).WtDeleteWarnUnmerged(branch, count)
+}
+
+// WtDeleteWarnUnmerged says "分支 {branch} 上有 {count} 个尚未合并到基分支的提交将被删除。"
+// in the language of msgs.
+func (msgs Messages) WtDeleteWarnUnmerged(branch string, count int) string {
+	return Catalog.Format(msgs.locale, "wtDeleteWarnUnmerged", map[string]any{"branch": branch, "count": count})
+}
+
+// WtDeleteWarnMore says "…以及其他 {count} 个文件"
+// in the language the app shows.
+func WtDeleteWarnMore(count int) string { return In(i18n.Locale()).WtDeleteWarnMore(count) }
+
+// WtDeleteWarnMore says "…以及其他 {count} 个文件"
+// in the language of msgs.
+func (msgs Messages) WtDeleteWarnMore(count int) string {
+	return Catalog.Format(msgs.locale, "wtDeleteWarnMore", map[string]any{"count": count})
+}
+
+// WtSettingsRootLabel says "工作树存放目录"
+// in the language the app shows.
+func WtSettingsRootLabel() string { return In(i18n.Locale()).WtSettingsRootLabel() }
+
+// WtSettingsRootLabel says "工作树存放目录"
+// in the language of msgs.
+func (msgs Messages) WtSettingsRootLabel() string {
+	return Catalog.Format(msgs.locale, "wtSettingsRootLabel", nil)
+}
+
+// WtSettingsRootDesc says "支持绝对路径或相对用户家目录的路径（留空则使用应用数据目录）。"
+// in the language the app shows.
+func WtSettingsRootDesc() string { return In(i18n.Locale()).WtSettingsRootDesc() }
+
+// WtSettingsRootDesc says "支持绝对路径或相对用户家目录的路径（留空则使用应用数据目录）。"
+// in the language of msgs.
+func (msgs Messages) WtSettingsRootDesc() string {
+	return Catalog.Format(msgs.locale, "wtSettingsRootDesc", nil)
+}
+
+// WtSettingsRootPlaceholder says ".plume-mygo/worktrees"
+// in the language the app shows.
+func WtSettingsRootPlaceholder() string { return In(i18n.Locale()).WtSettingsRootPlaceholder() }
+
+// WtSettingsRootPlaceholder says ".plume-mygo/worktrees"
+// in the language of msgs.
+func (msgs Messages) WtSettingsRootPlaceholder() string {
+	return Catalog.Format(msgs.locale, "wtSettingsRootPlaceholder", nil)
+}
+
+// WtSettingsRootChoose says "选择目录"
+// in the language the app shows.
+func WtSettingsRootChoose() string { return In(i18n.Locale()).WtSettingsRootChoose() }
+
+// WtSettingsRootChoose says "选择目录"
+// in the language of msgs.
+func (msgs Messages) WtSettingsRootChoose() string {
+	return Catalog.Format(msgs.locale, "wtSettingsRootChoose", nil)
+}
+
+// WtSettingsRootResolved says "实际路径：{path}"
+// in the language the app shows.
+func WtSettingsRootResolved(path string) string {
+	return In(i18n.Locale()).WtSettingsRootResolved(path)
+}
+
+// WtSettingsRootResolved says "实际路径：{path}"
+// in the language of msgs.
+func (msgs Messages) WtSettingsRootResolved(path string) string {
+	return Catalog.Format(msgs.locale, "wtSettingsRootResolved", map[string]any{"path": path})
+}
+
+// WtSettingsFetchLabel says "创建前先获取远端更新"
+// in the language the app shows.
+func WtSettingsFetchLabel() string { return In(i18n.Locale()).WtSettingsFetchLabel() }
+
+// WtSettingsFetchLabel says "创建前先获取远端更新"
+// in the language of msgs.
+func (msgs Messages) WtSettingsFetchLabel() string {
+	return Catalog.Format(msgs.locale, "wtSettingsFetchLabel", nil)
+}
+
+// WtSettingsFetchDesc says "创建工作树前先执行 git fetch（20 秒超时，可取消）。默认关闭以加速启动。"
+// in the language the app shows.
+func WtSettingsFetchDesc() string { return In(i18n.Locale()).WtSettingsFetchDesc() }
+
+// WtSettingsFetchDesc says "创建工作树前先执行 git fetch（20 秒超时，可取消）。默认关闭以加速启动。"
+// in the language of msgs.
+func (msgs Messages) WtSettingsFetchDesc() string {
+	return Catalog.Format(msgs.locale, "wtSettingsFetchDesc", nil)
+}
+
+// WtSettingsAutoCleanLabel says "自动清理已归档工作树"
+// in the language the app shows.
+func WtSettingsAutoCleanLabel() string { return In(i18n.Locale()).WtSettingsAutoCleanLabel() }
+
+// WtSettingsAutoCleanLabel says "自动清理已归档工作树"
+// in the language of msgs.
+func (msgs Messages) WtSettingsAutoCleanLabel() string {
+	return Catalog.Format(msgs.locale, "wtSettingsAutoCleanLabel", nil)
+}
+
+// WtSettingsAutoCleanDesc says "自动收回干净且无未归档对话占用的工作树目录，分支仍会保留。"
+// in the language the app shows.
+func WtSettingsAutoCleanDesc() string { return In(i18n.Locale()).WtSettingsAutoCleanDesc() }
+
+// WtSettingsAutoCleanDesc says "自动收回干净且无未归档对话占用的工作树目录，分支仍会保留。"
+// in the language of msgs.
+func (msgs Messages) WtSettingsAutoCleanDesc() string {
+	return Catalog.Format(msgs.locale, "wtSettingsAutoCleanDesc", nil)
+}
+
+// WtSettingsKeepLimitLabel says "保留工作树上限"
+// in the language the app shows.
+func WtSettingsKeepLimitLabel() string { return In(i18n.Locale()).WtSettingsKeepLimitLabel() }
+
+// WtSettingsKeepLimitLabel says "保留工作树上限"
+// in the language of msgs.
+func (msgs Messages) WtSettingsKeepLimitLabel() string {
+	return Catalog.Format(msgs.locale, "wtSettingsKeepLimitLabel", nil)
+}
+
+// WtSettingsKeepLimitDesc says "允许保留的干净工作树目录上限（1–100，默认 15）。"
+// in the language the app shows.
+func WtSettingsKeepLimitDesc() string { return In(i18n.Locale()).WtSettingsKeepLimitDesc() }
+
+// WtSettingsKeepLimitDesc says "允许保留的干净工作树目录上限（1–100，默认 15）。"
+// in the language of msgs.
+func (msgs Messages) WtSettingsKeepLimitDesc() string {
+	return Catalog.Format(msgs.locale, "wtSettingsKeepLimitDesc", nil)
+}
+
+// WtSettingsCleanNow says "立即清理"
+// in the language the app shows.
+func WtSettingsCleanNow() string { return In(i18n.Locale()).WtSettingsCleanNow() }
+
+// WtSettingsCleanNow says "立即清理"
+// in the language of msgs.
+func (msgs Messages) WtSettingsCleanNow() string {
+	return Catalog.Format(msgs.locale, "wtSettingsCleanNow", nil)
+}
+
+// WtSettingsCleanedToast says "已清理 {count} 个闲置工作树目录"
+// in the language the app shows.
+func WtSettingsCleanedToast(count int) string { return In(i18n.Locale()).WtSettingsCleanedToast(count) }
+
+// WtSettingsCleanedToast says "已清理 {count} 个闲置工作树目录"
+// in the language of msgs.
+func (msgs Messages) WtSettingsCleanedToast(count int) string {
+	return Catalog.Format(msgs.locale, "wtSettingsCleanedToast", map[string]any{"count": count})
+}
+
+// WtSettingsListTitle says "各项目工作树"
+// in the language the app shows.
+func WtSettingsListTitle() string { return In(i18n.Locale()).WtSettingsListTitle() }
+
+// WtSettingsListTitle says "各项目工作树"
+// in the language of msgs.
+func (msgs Messages) WtSettingsListTitle() string {
+	return Catalog.Format(msgs.locale, "wtSettingsListTitle", nil)
+}
+
+// WtSettingsListEmpty says "当前没有由 Plume 管理的工作树。"
+// in the language the app shows.
+func WtSettingsListEmpty() string { return In(i18n.Locale()).WtSettingsListEmpty() }
+
+// WtSettingsListEmpty says "当前没有由 Plume 管理的工作树。"
+// in the language of msgs.
+func (msgs Messages) WtSettingsListEmpty() string {
+	return Catalog.Format(msgs.locale, "wtSettingsListEmpty", nil)
+}
+
+// WtSettingsRefresh says "刷新"
+// in the language the app shows.
+func WtSettingsRefresh() string { return In(i18n.Locale()).WtSettingsRefresh() }
+
+// WtSettingsRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) WtSettingsRefresh() string {
+	return Catalog.Format(msgs.locale, "wtSettingsRefresh", nil)
+}
+
+// WtSettingsStatusClean says "干净"
+// in the language the app shows.
+func WtSettingsStatusClean() string { return In(i18n.Locale()).WtSettingsStatusClean() }
+
+// WtSettingsStatusClean says "干净"
+// in the language of msgs.
+func (msgs Messages) WtSettingsStatusClean() string {
+	return Catalog.Format(msgs.locale, "wtSettingsStatusClean", nil)
+}
+
+// WtSettingsStatusDirty says "{count} 处改动"
+// in the language the app shows.
+func WtSettingsStatusDirty(count int) string { return In(i18n.Locale()).WtSettingsStatusDirty(count) }
+
+// WtSettingsStatusDirty says "{count} 处改动"
+// in the language of msgs.
+func (msgs Messages) WtSettingsStatusDirty(count int) string {
+	return Catalog.Format(msgs.locale, "wtSettingsStatusDirty", map[string]any{"count": count})
+}
+
+// WtSettingsStatusConflict says "冲突"
+// in the language the app shows.
+func WtSettingsStatusConflict() string { return In(i18n.Locale()).WtSettingsStatusConflict() }
+
+// WtSettingsStatusConflict says "冲突"
+// in the language of msgs.
+func (msgs Messages) WtSettingsStatusConflict() string {
+	return Catalog.Format(msgs.locale, "wtSettingsStatusConflict", nil)
+}
+
+// WtSettingsStatusDetached says "已收回"
+// in the language the app shows.
+func WtSettingsStatusDetached() string { return In(i18n.Locale()).WtSettingsStatusDetached() }
+
+// WtSettingsStatusDetached says "已收回"
+// in the language of msgs.
+func (msgs Messages) WtSettingsStatusDetached() string {
+	return Catalog.Format(msgs.locale, "wtSettingsStatusDetached", nil)
+}
+
+// WtSettingsStatusUnmerged says "{count} 未合并"
+// in the language the app shows.
+func WtSettingsStatusUnmerged(count int) string {
+	return In(i18n.Locale()).WtSettingsStatusUnmerged(count)
+}
+
+// WtSettingsStatusUnmerged says "{count} 未合并"
+// in the language of msgs.
+func (msgs Messages) WtSettingsStatusUnmerged(count int) string {
+	return Catalog.Format(msgs.locale, "wtSettingsStatusUnmerged", map[string]any{"count": count})
+}
+
+// WtSettingsDeleteConfirmTitle says "删除工作树"
+// in the language the app shows.
+func WtSettingsDeleteConfirmTitle() string { return In(i18n.Locale()).WtSettingsDeleteConfirmTitle() }
+
+// WtSettingsDeleteConfirmTitle says "删除工作树"
+// in the language of msgs.
+func (msgs Messages) WtSettingsDeleteConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "wtSettingsDeleteConfirmTitle", nil)
+}
+
+// WtSettingsDeleteConfirmDetail says "确定删除工作树目录「{path}」及分支 {branch} 吗？"
+// in the language the app shows.
+func WtSettingsDeleteConfirmDetail(path string, branch string) string {
+	return In(i18n.Locale()).WtSettingsDeleteConfirmDetail(path, branch)
+}
+
+// WtSettingsDeleteConfirmDetail says "确定删除工作树目录「{path}」及分支 {branch} 吗？"
+// in the language of msgs.
+func (msgs Messages) WtSettingsDeleteConfirmDetail(path string, branch string) string {
+	return Catalog.Format(msgs.locale, "wtSettingsDeleteConfirmDetail", map[string]any{"path": path, "branch": branch})
+}
+
+// WtSettingsDeleteSuccessToast says "已删除工作树 {branch}"
+// in the language the app shows.
+func WtSettingsDeleteSuccessToast(branch string) string {
+	return In(i18n.Locale()).WtSettingsDeleteSuccessToast(branch)
+}
+
+// WtSettingsDeleteSuccessToast says "已删除工作树 {branch}"
+// in the language of msgs.
+func (msgs Messages) WtSettingsDeleteSuccessToast(branch string) string {
+	return Catalog.Format(msgs.locale, "wtSettingsDeleteSuccessToast", map[string]any{"branch": branch})
+}
+
+// WtSettingsDeleteFailedToast says "删除工作树失败：{err}"
+// in the language the app shows.
+func WtSettingsDeleteFailedToast(err string) string {
+	return In(i18n.Locale()).WtSettingsDeleteFailedToast(err)
+}
+
+// WtSettingsDeleteFailedToast says "删除工作树失败：{err}"
+// in the language of msgs.
+func (msgs Messages) WtSettingsDeleteFailedToast(err string) string {
+	return Catalog.Format(msgs.locale, "wtSettingsDeleteFailedToast", map[string]any{"err": err})
+}

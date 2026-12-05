@@ -39,6 +39,12 @@ type Host interface {
 	Now() time.Time
 }
 
+// WorktreeLifecycleHost 为可选宿主扩展，使派生会话直接复用统一 Worktree 领域引擎（含 sessions.json 登记与子目录映射）。
+type WorktreeLifecycleHost interface {
+	CreateSessionWorktree(ctx context.Context, sessionID, projectID, sourceCWD string) (cwd, root, branch string, err error)
+	RemoveSessionWorktree(ctx context.Context, sessionID string) error
+}
+
 type offerWaiter struct {
 	offer  PendingOffer
 	respCh chan OfferDecision

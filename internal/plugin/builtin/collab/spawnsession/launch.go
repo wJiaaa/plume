@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
+	wt "plume/internal/core/workspace/gitutil/worktree"
 )
 
 // LaunchParams 描述创建并启动一个顶层派生会话的完整参数。
@@ -66,7 +67,9 @@ func (s *Service) LaunchNewSession(ctx context.Context, params LaunchParams) (La
 
 	targetCWD := origin.CWD
 	var wtPath, wtBranch string
-	if params.UseWorktree {
+	wtHost, hasWTHost := s.host.(WorktreeLifecycleHost)
+	if params.UseWorktree && !hasWTHost {
+		_, subDir, _ := wt.ComputeRepoAndSubDir(ctx, origin.CWD)
 		wtTarget, wErr := s.nextWorktreeDir(origin, name)
 		if wErr != nil {
 			return LaunchResult{}, wErr
@@ -75,11 +78,17 @@ func (s *Service) LaunchNewSession(ctx context.Context, params LaunchParams) (La
 		if wErr != nil {
 			return LaunchResult{}, wErr
 		}
-		targetCWD, wtPath, wtBranch = wtInfo.Path, wtInfo.Path, wtInfo.Branch
+		wtPath, wtBranch = wtInfo.Path, wtInfo.Branch
+		targetCWD = wt.MapSubDir(wtInfo.Path, subDir)
 	}
+	createdID := ""
 	cleanupWorktree := func() {
+		bg := context.WithoutCancel(ctx)
+		if hasWTHost && createdID != "" && wtPath != "" {
+			_ = wtHost.RemoveSessionWorktree(bg, createdID)
+			return
+		}
 		if wtPath != "" && origin.CWD != "" {
-			bg := context.WithoutCancel(ctx)
 			_ = gitutil.RemoveWorktree(bg, origin.CWD, wtPath, true)
 			if wtBranch != "" {
 				_ = gitutil.DeleteWorktreeBranch(bg, origin.CWD, wtBranch)
@@ -113,6 +122,24 @@ func (s *Service) LaunchNewSession(ctx context.Context, params LaunchParams) (La
 	if err != nil {
 		cleanupWorktree()
 		return LaunchResult{}, err
+	}
+	createdID = created.ID
+	if params.UseWorktree && hasWTHost {
+		mappedCWD, rootDir, branchName, wErr := wtHost.CreateSessionWorktree(ctx, created.ID, origin.ProjectID, origin.CWD)
+		if wErr != nil {
+			_ = store.Delete(context.WithoutCancel(ctx), created.ID)
+			return LaunchResult{}, wErr
+		}
+		wtPath, wtBranch = rootDir, branchName
+		if mappedCWD != "" {
+			targetCWD = mappedCWD
+			if origin.ProjectID != "" {
+				if moved, mErr := store.MoveToProject(ctx, created.ID, origin.ProjectID, mappedCWD); mErr == nil {
+					created = moved
+				}
+			}
+			created.CWD = mappedCWD
+		}
 	}
 
 	if params.Context == ContextFork {

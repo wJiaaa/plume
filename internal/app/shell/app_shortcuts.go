@@ -162,7 +162,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		leaveStandalonePages()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelFiles)
 	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyR) && !a.CmdKOpen {
+	if isGitPanelToggleShortcut(c, runtime.GOOS) && !a.CmdKOpen {
 		a.CloseTransientPopovers()
 		leaveStandalonePages()
 		panelframe.TogglePanelKindShortcut(&a.App, c, state.PanelGit)
@@ -211,4 +211,15 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 			}
 		}
 	}
+}
+
+// isGitPanelToggleShortcut 判断是否触发 Git 面板快捷键（macOS 为 ⌘⇧R，Windows/Linux 兼容 Cmd/Ctrl+Shift+R）。
+func isGitPanelToggleShortcut(c *ui.Context, goos string) bool {
+	if c == nil {
+		return false
+	}
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyR) {
+		return true
+	}
+	return goos != "darwin" && c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyR)
 }

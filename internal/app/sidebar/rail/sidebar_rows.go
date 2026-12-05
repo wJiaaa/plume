@@ -348,6 +348,27 @@ func (a *view) sessionStatusMark(c *ui.Context, summary session.Summary, p theme
 	case summary.Unread:
 		slot.Tooltip(m.SidebarStatusUnread()).Children(func() { kit.StatusDot(c, 7, p.Accent, false) })
 	default:
+		if a.Bus.SessionWorktreeMark != nil {
+			if branch, detached, conflict, ok := a.Bus.SessionWorktreeMark(summary.ID); ok {
+				tip := m.WtSidebarTip(branch)
+				col := p.InkMuted
+				switch {
+				case conflict:
+					tip = m.WtSidebarConflictTip(branch)
+					col = p.Warning
+				case detached:
+					tip = m.WtSidebarDetachedTip(branch)
+					col = p.InkFaint
+				}
+				slot.Tooltip(tip).Children(func() {
+					ic := ui.Icon(c, icons.GitFork).Size(12, 12).TextColor(col)
+					if detached {
+						ic.Opacity(0.45)
+					}
+				})
+				return
+			}
+		}
 		slot.Children(func() { kit.StatusDot(c, 7, p.LineFloat, true) })
 	}
 }

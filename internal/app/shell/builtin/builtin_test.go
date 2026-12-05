@@ -497,7 +497,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		t.Fatal("expected plume.split-view enabled after re-enable")
 	}
 
-	// 验证默认注册的全部 11 个进程内原生内置插件均已激活就绪。
+	// 验证默认注册的全部 12 个进程内原生内置插件均已激活就绪。
 	wantIDs := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -506,6 +506,7 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		"plume.sessions",
 		"plume.review",
 		"plume.scheduled",
+		"plume.worktree",
 		"plume.ssh",
 		"plume.usage",
 		"plume.browser",
@@ -535,6 +536,9 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	}
 	if err := SetPluginEnabled(a, "plume.preview", true); err != nil {
 		t.Fatalf("re-enable plume.preview failed: %v", err)
+	}
+	if a.Bus.SessionWorktreeMark == nil || a.Bus.PrepareSessionWorktreeBeforeSend == nil || a.Bus.SendDiffCommentsToAgent == nil {
+		t.Fatal("expected plume.worktree Bus callbacks wired after Init")
 	}
 	if len(reg.RailPageContributors()) != 2 {
 		t.Fatalf("expected 2 RailPageContributors (plume.scheduled + plume.ssh), got %d", len(reg.RailPageContributors()))

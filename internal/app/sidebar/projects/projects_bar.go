@@ -315,6 +315,9 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 			})
 		}
 
+		// 2.5. Worktree 新对话开关 / 工作树签菜单与建树失败提醒
+		a.buildWorkspaceWorktreeControl(c, cp, sid, curProj, gitSt, p, m)
+
 		ui.Box(c).Grow(1).MinWidth(8)
 
 		// 3. 右侧未提交改动行数与打开 Git 面板图标按钮

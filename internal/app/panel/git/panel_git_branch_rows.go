@@ -1,9 +1,11 @@
-// panel_git_branch_rows.go 渲染分支视图的分组标题、工作区检出行与分支操作行（对齐 Electron rows.tsx）。
+// panel_git_branch_rows.go 渲染分支视图的分组标题、工作区检出行、分支操作行、提交弹窗浮层及静默 fetch 取消控制。
 package git
 
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -217,13 +219,13 @@ func (a *view) buildGitCommitDialogPopovers(c *ui.Context, tabID int, st *state.
 		overlay.Popover(c, p, overlay.PopoverSpec{
 			Key: fmt.Sprintf("git-cm-lang-menu-%d", tabID), AnchorHandle: extra.langAnchor,
 			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd, Width: 150, MaxHeight: 180,
-			Label:   "提交说明语言",
+			Label:   m.GitP8CommitLangTitle(),
 			OnClose: func() { extra.langMenuOpen = false },
 			Body: func(ui.Element) {
 				for _, choice := range []commitLangChoice{commitLangAuto, commitLangZh, commitLangEn} {
 					ch := choice
 					overlay.MenuItem(c, p, overlay.MenuItemSpec{
-						Key: fmt.Sprintf("git-cm-lang-%d-%s", tabID, string(ch)), Title: commitLangLabel(ch),
+						Key: fmt.Sprintf("git-cm-lang-%d-%s", tabID, string(ch)), Title: commitLangLabel(ch, m),
 						Selected: extra.lang == ch,
 						OnClick:  func() { extra.lang = ch; extra.langMenuOpen = false },
 					})
@@ -231,4 +233,69 @@ func (a *view) buildGitCommitDialogPopovers(c *ui.Context, tabID int, st *state.
 			},
 		})
 	}
+}
+
+func (a *view) cancelSilentGitFetch(st *state.GitPanelState) {
+	if st == nil {
+		return
+	}
+	if st.SilentFetchCancel != nil {
+		st.SilentFetchCancel()
+		st.SilentFetchCancel = nil
+	}
+	st.SilentFetching = false
+}
+
+// triggerSilentGitFetch 在面板打开或刷新后异步静默拉取远端跟踪计数，绑定独立取消句柄允许 UI 随时停止。
+func (a *view) triggerSilentGitFetch(st *state.GitPanelState, root string) {
+	if st == nil || strings.TrimSpace(root) == "" {
+		return
+	}
+	baseCtx := a.LifeCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	if baseCtx.Err() != nil {
+		return
+	}
+	a.cancelSilentGitFetch(st)
+	fetchCtx, cancel := context.WithCancel(baseCtx)
+	st.SilentFetchCancel = cancel
+	st.SilentFetching = true
+	cleanRoot := filepath.Clean(root)
+	update := a.Update
+	go func() {
+		dist, ok := gitutil.SilentFetch(fetchCtx, cleanRoot)
+		apply := func() {
+			if fetchCtx.Err() == nil && st.SilentFetchCancel != nil {
+				st.SilentFetchCancel = nil
+				st.SilentFetching = false
+			} else if fetchCtx.Err() != nil {
+				st.SilentFetching = false
+			}
+			if !ok || fetchCtx.Err() != nil || !st.Status.IsRepo || filepath.Clean(st.Status.Root) != cleanRoot {
+				return
+			}
+			if dist.Upstream != "" {
+				st.Status.Upstream, st.Status.Ahead, st.Status.Behind = dist.Upstream, dist.Ahead, dist.Behind
+				if st.Status.Unpushed != nil {
+					v := dist.Ahead
+					st.Status.Unpushed = &v
+				}
+				st.StatusRev++
+				if a.GitStatus != nil && filepath.Clean(a.GitStatus.Root) == cleanRoot {
+					cp := st.Status
+					a.GitStatus = &cp
+				}
+				if a.Bus.NotifyPopoutWindows != nil {
+					a.Bus.NotifyPopoutWindows()
+				}
+			}
+		}
+		if update != nil {
+			update(apply)
+		} else {
+			apply()
+		}
+	}()
 }

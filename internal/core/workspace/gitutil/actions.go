@@ -121,19 +121,32 @@ func CreateAndSwitchBranch(ctx context.Context, dir, branch string) error {
 	return err
 }
 
-// FileDiffDetail 描述单文件的改前/改后文本内容，或二进制/目录占位元信息。
+// FileDiffDetail 描述单文件的改前/改后文本内容、图片视觉 Diff 字节，或二进制/目录占位元信息。
 type FileDiffDetail struct {
 	OldText   string
 	NewText   string
 	Binary    bool
 	SizeBytes int64
 	IsDir     bool
+	IsImage   bool
+	ImageData *ImageDiffData
 }
 
-// LoadFileDiffDetail 返回文件改动前后的文本或二进制/目录信息，供手风琴内联 Diff 渲染消费。
+// LoadFileDiffDetail 返回文件改动前后的文本、图片字节或二进制/目录信息，供手风琴内联 Diff 渲染消费。
 func LoadFileDiffDetail(ctx context.Context, root string, change FileChange, staged bool) (FileDiffDetail, error) {
 	if strings.HasSuffix(change.Path, "/") {
 		return FileDiffDetail{IsDir: true}, nil
+	}
+	if IsDiffImagePath(change.Path) {
+		img, err := LoadChangeImageDiff(ctx, root, change, staged)
+		if err != nil {
+			return FileDiffDetail{}, err
+		}
+		sz := img.NewSize
+		if sz <= 0 {
+			sz = img.OldSize
+		}
+		return FileDiffDetail{Binary: true, SizeBytes: sz, IsImage: true, ImageData: &img}, nil
 	}
 	if staged {
 		oldPath := change.Path

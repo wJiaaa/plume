@@ -5406,5 +5406,372 @@
   "previewWebCheckPassed": "离屏预检通过",
   "previewWebCheckFailed": "离屏预检发现错误",
   "previewWebUnavailable": "当前运行环境未启用原生 WebView，已显示静态预览摘要。",
-  "previewWebPausedBlur": "窗口未聚焦，已暂停实时渲染"
+  "previewWebPausedBlur": "窗口未聚焦，已暂停实时渲染",
+  "gitP8CommitGenerating": "正在生成提交说明…",
+  "gitP8CommitGeneratingShort": "正在生成…",
+  "gitP8CommitLangTitle": "提交说明语言",
+  "gitP8CommitLangAuto": "跟随界面",
+  "gitP8CommitLangZh": "中文",
+  "gitP8CommitLangEn": "English",
+  "gitP8ImageBefore": "改动前",
+  "gitP8ImageAfter": "改动后",
+  "gitP8ImageEmpty": "无此版本",
+  "gitP8ImageTooLarge": "图片超过 4 MB，无法内联对比",
+  "gitP8RenameFrom": "重命名自 {old}",
+  "@gitP8RenameFrom": {
+    "placeholders": {
+      "old": {
+        "type": "String",
+        "example": "old.go"
+      }
+    }
+  },
+  "gitP8CommentAddTip": "添加行评论",
+  "gitP8CommentPlaceholder": "写下对此处改动的意见或修改要求…",
+  "gitP8CommentSave": "保存评论",
+  "gitP8CommentCancel": "取消",
+  "gitP8CommentEdit": "编辑评论",
+  "gitP8CommentDelete": "删除评论",
+  "gitP8CommentStale": "原行已变动",
+  "gitP8CommentsCount": "{count} 条评论",
+  "@gitP8CommentsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "gitP8CommentsClear": "清除",
+  "gitP8CommentsSend": "发给 Agent",
+  "gitP8CommentsSentToast": "已将 {count} 条 Diff 评论发送给 Agent",
+  "@gitP8CommentsSentToast": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "gitP8CommentsAppendedToast": "已将 {count} 条 Diff 评论追加到输入框",
+  "@gitP8CommentsAppendedToast": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "gitP8RiskyHomeRepo": "检测到当前 Git 仓库根目录为用户家目录（$HOME），已跳过自动静默获取以避免扫描隐私文件。",
+  "gitP8RiskyDotfilesRepo": "检测到 dotfiles 配置仓库，已跳过自动静默获取；如需同步请手动点击刷新。",
+  "gitP8CancelSilentFetch": "正在后台获取远端更新，点击停止",
+  "wtPluginName": "Git 工作树",
+  "wtPluginDesc": "为对话创建隔离的 Git 工作树，支持归档收回、无检出合并、从基分支同步与自动清理。",
+  "wtToggleLabel": "工作树",
+  "wtToggleTipOn": "已开启：首条消息将在独立 Git 工作树分支中开始",
+  "wtToggleTipOff": "开启后，新对话首条消息将自动创建隔离 Git 工作树",
+  "wtChipTooltip": "工作树分支 {branch}（基分支 {base}）",
+  "@wtChipTooltip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtChipDetachedTip": "工作树目录已收回（分支 {branch} 已保留，发送消息时自动检出）",
+  "@wtChipDetachedTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtChipConflictTip": "工作树存在合并冲突，点击查看或处理",
+  "wtChipRunningDisabled": "对话运行中，暂不可执行工作树合并或同步",
+  "wtMenuTitle": "工作树操作",
+  "wtMenuMergeToBase": "合并到基分支（{base}）",
+  "@wtMenuMergeToBase": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMenuMergeAndArchive": "合并到基分支并归档",
+  "wtMenuSyncFromBase": "从基分支同步（{base}）",
+  "@wtMenuSyncFromBase": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMenuReveal": "在访达中显示",
+  "wtMenuResolveConflict": "交给这个对话解决",
+  "wtMenuAbortSync": "放弃这次同步",
+  "wtCreateFailedBanner": "工作树创建失败，已在原目录继续（点击查看详情）",
+  "wtCreateFailedDialogTitle": "工作树创建失败",
+  "wtCreateFailedDismiss": "我知道了",
+  "wtConflictBanner": "从 {base} 同步时有 {count} 个文件冲突",
+  "@wtConflictBanner": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      },
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtConflictPrompt": "当前工作树从基分支 `{base}` 同步时产生合并冲突，请检查并解决以下冲突文件，确认无误后完成合并提交：\n{files}",
+  "@wtConflictPrompt": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      },
+      "files": {
+        "type": "String",
+        "example": "- a.go"
+      }
+    }
+  },
+  "wtMergeSuccessToast": "已将 {branch} 合并到 {base}",
+  "@wtMergeSuccessToast": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMergeUpToDateToast": "{branch} 已全部并入 {base}，无需合并",
+  "@wtMergeUpToDateToast": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMergeFailedToast": "合并到基分支失败：{err}",
+  "@wtMergeFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "conflict"
+      }
+    }
+  },
+  "wtSyncSuccessToast": "已从 {base} 同步最新提交",
+  "@wtSyncSuccessToast": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtSyncUpToDateToast": "当前工作树已是 {base} 最新状态",
+  "@wtSyncUpToDateToast": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtSyncConflictToast": "从 {base} 同步发生冲突，共 {count} 个文件待解决",
+  "@wtSyncConflictToast": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      },
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtSyncAbortToast": "已放弃同步并恢复工作树",
+  "wtSyncFailedToast": "从基分支同步失败：{err}",
+  "@wtSyncFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "dirty"
+      }
+    }
+  },
+  "wtSidebarTip": "工作树：{branch}",
+  "@wtSidebarTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtSidebarDetachedTip": "工作树已收回：{branch}",
+  "@wtSidebarDetachedTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtSidebarConflictTip": "工作树冲突：{branch}",
+  "@wtSidebarConflictTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtDeleteWarnTitle": "关联工作树（{branch}）有未保存改动：",
+  "@wtDeleteWarnTitle": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtDeleteWarnUncommitted": "{count} 个未提交文件将被强制删除：",
+  "@wtDeleteWarnUncommitted": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtDeleteWarnUnmerged": "分支 {branch} 上有 {count} 个尚未合并到基分支的提交将被删除。",
+  "@wtDeleteWarnUnmerged": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      },
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "wtDeleteWarnMore": "…以及其他 {count} 个文件",
+  "@wtDeleteWarnMore": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "wtSettingsRootLabel": "工作树存放目录",
+  "wtSettingsRootDesc": "支持绝对路径或相对用户家目录的路径（留空则使用应用数据目录）。",
+  "wtSettingsRootPlaceholder": ".plume-mygo/worktrees",
+  "wtSettingsRootChoose": "选择目录",
+  "wtSettingsRootResolved": "实际路径：{path}",
+  "@wtSettingsRootResolved": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/.plume-mygo/worktrees"
+      }
+    }
+  },
+  "wtSettingsFetchLabel": "创建前先获取远端更新",
+  "wtSettingsFetchDesc": "创建工作树前先执行 git fetch（20 秒超时，可取消）。默认关闭以加速启动。",
+  "wtSettingsAutoCleanLabel": "自动清理已归档工作树",
+  "wtSettingsAutoCleanDesc": "自动收回干净且无未归档对话占用的工作树目录，分支仍会保留。",
+  "wtSettingsKeepLimitLabel": "保留工作树上限",
+  "wtSettingsKeepLimitDesc": "允许保留的干净工作树目录上限（1–100，默认 15）。",
+  "wtSettingsCleanNow": "立即清理",
+  "wtSettingsCleanedToast": "已清理 {count} 个闲置工作树目录",
+  "@wtSettingsCleanedToast": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtSettingsListTitle": "各项目工作树",
+  "wtSettingsListEmpty": "当前没有由 Plume 管理的工作树。",
+  "wtSettingsRefresh": "刷新",
+  "wtSettingsStatusClean": "干净",
+  "wtSettingsStatusDirty": "{count} 处改动",
+  "@wtSettingsStatusDirty": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "wtSettingsStatusConflict": "冲突",
+  "wtSettingsStatusDetached": "已收回",
+  "wtSettingsStatusUnmerged": "{count} 未合并",
+  "@wtSettingsStatusUnmerged": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtSettingsDeleteConfirmTitle": "删除工作树",
+  "wtSettingsDeleteConfirmDetail": "确定删除工作树目录「{path}」及分支 {branch} 吗？",
+  "@wtSettingsDeleteConfirmDetail": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/worktrees/demo"
+      },
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtSettingsDeleteSuccessToast": "已删除工作树 {branch}",
+  "@wtSettingsDeleteSuccessToast": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtSettingsDeleteFailedToast": "删除工作树失败：{err}",
+  "@wtSettingsDeleteFailedToast": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "permission denied"
+      }
+    }
+  }
 }

@@ -16,6 +16,7 @@ import (
 	opsusage "plume/internal/app/shell/builtin/ops/usage"
 	"plume/internal/app/shell/builtin/scheduled"
 	"plume/internal/app/shell/builtin/splitview"
+	vcsworktree "plume/internal/app/shell/builtin/vcs/worktree"
 	webbrowser "plume/internal/app/shell/builtin/web/browser"
 	webpreview "plume/internal/app/shell/builtin/web/preview"
 	"plume/internal/app/state"
@@ -52,7 +53,7 @@ func forgetSyncer(reg *stateplugins.Registry) {
 }
 
 // defaultBuiltinPlugins 返回随桌面端启动自动注册的进程内原生内置插件清单。
-// 包含 M1 双会话分屏、M3+M4 多会话协作五插件（子智能体、侧边聊天、派生会话、会话互通、代码审阅）与 M5 定时任务。
+// 包含 M1 双会话分屏、M3+M4 多会话协作五插件、M5 定时任务与 Phase 8 Git Worktree。
 func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 	return []stateplugins.BuiltinPlugin{
 		splitview.New(a),
@@ -62,6 +63,7 @@ func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 		collabsessions.New(a),
 		collabreview.New(a),
 		scheduled.New(a),
+		vcsworktree.New(a),
 		opsssh.New(a),
 		opsusage.New(a),
 		webbrowser.New(a),
@@ -116,6 +118,7 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, list ...stateplugi
 	}
 
 	syncAgentContributions(a, reg, registered)
+	wireRegisteredPluginBuses(a, reg)
 
 	// 启动阶段完成激活后再开启偏好自动持久化，避免每次冷启动无改动覆盖 preferences.json。
 	persistReady.Store(true)
@@ -190,7 +193,7 @@ func RegisterProtocols() {
 	webpreview.RegisterProtocol()
 }
 
-// WirePluginBus 预留给 M1/M3/Phase 9 将内置插件协同回调挂入 state.Bus，并确保设置页热启停槽与外链分流已就绪。
+// WirePluginBus 将内置插件协同回调挂入 state.Bus，并确保设置页热启停槽与外链分流已就绪。
 func WirePluginBus(a *state.App) {
 	if a == nil {
 		return
@@ -200,11 +203,21 @@ func WirePluginBus(a *state.App) {
 			return SetPluginEnabled(a, pluginID, enabled)
 		}
 	}
-	if a.AgentRuntime.Plugins != nil {
-		if p, ok := a.AgentRuntime.Plugins.Plugin("plume.browser"); ok {
-			if bp, ok := p.(*webbrowser.Plugin); ok {
-				bp.WireOpenURL()
-			}
+	wireRegisteredPluginBuses(a, a.AgentRuntime.Plugins)
+}
+
+func wireRegisteredPluginBuses(a *state.App, reg *stateplugins.Registry) {
+	if a == nil || reg == nil {
+		return
+	}
+	if p, ok := reg.Plugin("plume.browser"); ok {
+		if bp, ok := p.(*webbrowser.Plugin); ok {
+			bp.WireOpenURL()
+		}
+	}
+	if p, ok := reg.Plugin(vcsworktree.PluginID); ok {
+		if wtPlugin, ok := p.(*vcsworktree.Plugin); ok {
+			wtPlugin.WireBus(a)
 		}
 	}
 }

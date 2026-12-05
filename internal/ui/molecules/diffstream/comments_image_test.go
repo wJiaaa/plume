@@ -1,0 +1,182 @@
+// comments_image_test.go 验证 Diff 评论防漂移、动态反引号围栏 Prompt 拼接、评论条与图片 Diff 渲染。
+package diffstream
+
+import (
+	"image"
+	"image/color"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestCommentStore_RowKeyReconcileAndRepoIsolation(t *testing.T) {
+	store := NewCommentStore()
+	repoA := "/tmp/repo-a"
+	repoB := "/tmp/repo-b"
+
+	c1 := store.Add(repoA, DiffComment{
+		Path:       "src/app.go",
+		Side:       CommentSideNew,
+		StartLine:  10,
+		EndLine:    12,
+		AnchorText: "return err",
+		Excerpt:    []string{"+if err != nil {", "+    log.Println(err)", "+    return err"},
+		Body:       "请包装错误上下文",
+	})
+	wantKey := "src/app.go\x00+12\x00return err"
+	if c1.AnchorKey != wantKey {
+		t.Fatalf("AnchorKey=%q, want %q", c1.AnchorKey, wantKey)
+	}
+	store.Add(repoB, DiffComment{
+		Path:      "README.md",
+		Side:      CommentSideOld,
+		StartLine: 1,
+		EndLine:   1,
+		Body:      "other repo",
+	})
+
+	if store.Count(repoA) != 1 || store.Count(repoB) != 1 {
+		t.Fatalf("repo isolation broken: A=%d B=%d", store.Count(repoA), store.Count(repoB))
+	}
+
+	// 在文件上方插入 5 行，原第 10-12 行下移至 15-17 行：ReconcileFile 应自动防漂移重定位。
+	newLines := make([]string, 20)
+	newLines[14] = "if err != nil {"
+	newLines[15] = "    log.Println(err)"
+	newLines[16] = "return err"
+	store.ReconcileFile(repoA, "src/app.go", nil, newLines)
+
+	got := store.ListForFile(repoA, "src/app.go")
+	if len(got) != 1 || got[0].StartLine != 15 || got[0].EndLine != 17 || got[0].Stale {
+		t.Fatalf("expected relocated to 15-17 without stale, got %+v", got)
+	}
+	if got[0].AnchorKey != "src/app.go\x00+17\x00return err" {
+		t.Fatalf("relocated AnchorKey mismatch: %q", got[0].AnchorKey)
+	}
+
+	// 若锚点行被删除，标记 Stale=true 但仍保留评论不丢用户内容。
+	store.ReconcileFile(repoA, "src/app.go", nil, []string{"package main"})
+	got = store.ListForFile(repoA, "src/app.go")
+	if len(got) != 1 || !got[0].Stale {
+		t.Fatalf("expected stale=true when line removed, got %+v", got)
+	}
+}
+
+func TestFormatCommentsPrompt_OrderingAndDynamicFence(t *testing.T) {
+	comments := []DiffComment{
+		{
+			ID:        "c2",
+			Path:      "b.md",
+			Side:      CommentSideNew,
+			StartLine: 4,
+			EndLine:   6,
+			Excerpt:   []string{"+```go", "+fmt.Println(\"hi\")", "+```"},
+			Body:      "代码块里本来就有三个反引号",
+		},
+		{
+			ID:        "c1",
+			Path:      "a.go",
+			Side:      CommentSideOld,
+			StartLine: 2,
+			EndLine:   2,
+			Excerpt:   []string{"-oldLine()"},
+			Body:      "先修这个",
+		},
+	}
+
+	prompt := FormatCommentsPrompt("/workspace/demo", comments)
+	if !strings.Contains(prompt, "Workspace: `/workspace/demo`") {
+		t.Fatalf("missing workspace path in prompt:\n%s", prompt)
+	}
+	idxA := strings.Index(prompt, "(1) `a.go:2`")
+	idxB := strings.Index(prompt, "(2) `b.md:4-6`")
+	if idxA < 0 || idxB < 0 || idxA > idxB {
+		t.Fatalf("expected deterministic sort (1) a.go before (2) b.md:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "````diff\n+```go\n") {
+		t.Fatalf("expected dynamic 4-backtick fence for code containing triple backticks:\n%s", prompt)
+	}
+}
+
+func TestImageDiffAndCommentsBarRender(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	imgA := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	imgA.Set(0, 0, color.RGBA{R: 255, A: 255})
+	bmpA := ui.NewBitmap(imgA)
+	bmpB := ui.NewBitmap(imgA)
+
+	cleared := false
+	sent := false
+	draft := "请改成异步"
+	saved := false
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			ImageDiff(c, p, ImageDiffSpec{
+				Key:          "img-side",
+				Mode:         ImageDiffSideBySide,
+				OldBmp:       bmpA,
+				NewBmp:       bmpB,
+				OldWidth:     8,
+				OldHeight:    8,
+				NewWidth:     8,
+				NewHeight:    8,
+				OldSizeBytes: 512,
+				NewSizeBytes: 1024,
+				BeforeLabel:  "改动前",
+				AfterLabel:   "改动后",
+			})
+			ImageDiff(c, p, ImageDiffSpec{
+				Key:                "img-bin",
+				Mode:               ImageDiffSideBySide,
+				BinaryFallbackText: "二进制文件 (2.0 KB)",
+			})
+			CommentComposer(c, p, CommentComposerSpec{
+				Key:         "cc-1",
+				RangeLabel:  "L10-12",
+				Draft:       &draft,
+				Placeholder: "写评论",
+				CancelLabel: "取消",
+				SaveLabel:   "保存评论",
+				OnSave:      func() { saved = true },
+			})
+			CommentsBar(c, p, CommentsBarSpec{
+				Key:        "cbar",
+				Count:      2,
+				CountLabel: "2 条评论",
+				ClearLabel: "清除",
+				SendLabel:  "发给 Agent",
+				OnClear:    func() { cleared = true },
+				OnSend:     func() { sent = true },
+			})
+		})
+	}, 640, 720)
+
+	tt.Frame()
+	if !tt.HasText("改动前") || !tt.HasText("改动后") || !tt.HasText("二进制文件 (2.0 KB)") {
+		t.Fatalf("expected image diff and binary fallback texts, got %v", tt.Texts())
+	}
+	if err := tt.Click("保存评论"); err != nil {
+		t.Fatalf("click save comment: %v", err)
+	}
+	if !saved {
+		t.Fatal("expected OnSave invoked")
+	}
+	if err := tt.Click("发给 Agent"); err != nil {
+		t.Fatalf("click send comments: %v", err)
+	}
+	if !sent {
+		t.Fatal("expected OnSend invoked")
+	}
+	if err := tt.Click("清除"); err != nil {
+		t.Fatalf("click clear comments: %v", err)
+	}
+	if !cleared {
+		t.Fatal("expected OnClear invoked")
+	}
+}

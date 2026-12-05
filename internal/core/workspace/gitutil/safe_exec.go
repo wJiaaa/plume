@@ -104,6 +104,13 @@ func runGitExec(ctx context.Context, dir string, maxStdout int64, strictRead boo
 	}
 	runCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
+	return runGitExecWithTimeout(runCtx, dir, maxStdout, strictRead, prefix, args...)
+}
+
+func runGitExecWithTimeout(runCtx context.Context, dir string, maxStdout int64, strictRead bool, prefix []string, args ...string) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return "", errors.New(locales.GitErrEmptyDir())
+	}
 	fullArgs := append(prefix, args...)
 	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
 	cmd.Dir = dir

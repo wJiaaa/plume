@@ -215,7 +215,7 @@ func (a *view) buildGitCommitDialog(c *ui.Context, tabID int, st *state.GitPanel
 					if hasChanges {
 						langBtn := ui.ButtonBase(c.Key(fmt.Sprintf("git-cm-lang-%d", tabID))).Height(24).
 							Padding(0, 8).Radius(p.RSM).Cursor(ui.CursorPointer).Disabled(disabled).
-							Label(commitLangLabel(extra.lang)).Expanded(extra.langMenuOpen).Bind(&extra.langAnchor)
+							Label(commitLangLabel(extra.lang, m)).Expanded(extra.langMenuOpen).Bind(&extra.langAnchor)
 						lbg := p.Card
 						if extra.langMenuOpen || langBtn.Hovered() {
 							lbg = p.CardHover
@@ -224,7 +224,7 @@ func (a *view) buildGitCommitDialog(c *ui.Context, tabID int, st *state.GitPanel
 						langBtn.Children(func() {
 							ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 								ui.Icon(c, icons.Sparkles).Size(11.5, 11.5).TextColor(p.InkFaint).Shrink(0)
-								ui.Text(c, commitLangLabel(extra.lang)).FontSize(11.5).TextColor(p.InkMuted).SingleLine()
+								ui.Text(c, commitLangLabel(extra.lang, m)).FontSize(11.5).TextColor(p.InkMuted).SingleLine()
 								ui.Icon(c, icons.ChevronDown).Size(11, 11).TextColor(p.InkFaint).Shrink(0)
 							})
 						})
@@ -305,7 +305,7 @@ func (a *view) buildGitCommitDialog(c *ui.Context, tabID int, st *state.GitPanel
 				if generating {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 						ui.Icon(c, icons.Sparkles).Size(12.5, 12.5).TextColor(p.Accent).Shrink(0)
-						ui.Text(c, "正在生成提交说明…").FontSize(12).TextColor(p.InkMuted).SingleLine()
+						ui.Text(c, m.GitP8CommitGenerating()).FontSize(12).TextColor(p.InkMuted).SingleLine()
 					})
 				}
 
@@ -347,7 +347,7 @@ func (a *view) buildGitCommitDialog(c *ui.Context, tabID int, st *state.GitPanel
 				if hasChanges {
 					commitLabel := m.GitCommit()
 					if generating {
-						commitLabel = "正在生成…"
+						commitLabel = m.GitP8CommitGeneratingShort()
 					}
 					if plan.CanPush {
 						overlay.DialogActionButton(c, p, fmt.Sprintf("git-cm-push-%d", tabID), m.GitCommitAndPush(), overlay.DialogToneSecondary, disabled, func() {

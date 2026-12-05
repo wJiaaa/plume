@@ -24,16 +24,28 @@ const (
 )
 
 type GitDiffEntry struct {
-	Loading   bool
-	ErrText   string
-	Binary    bool
-	SizeBytes int64
-	IsDir     bool
-	OldEmpty  bool
-	NewEmpty  bool
-	DiffState *editor.DiffState
-	Fit       bool
-	Gen       int
+	Loading       bool
+	ErrText       string
+	Binary        bool
+	SizeBytes     int64
+	IsDir         bool
+	IsImage       bool
+	ImageTooLarge bool
+	OldImage      *ui.Bitmap
+	NewImage      *ui.Bitmap
+	OldImgW       int
+	OldImgH       int
+	NewImgW       int
+	NewImgH       int
+	OldSizeBytes  int64
+	NewSizeBytes  int64
+	OldText       string
+	NewText       string
+	OldEmpty      bool
+	NewEmpty      bool
+	DiffState     *editor.DiffState
+	Fit           bool
+	Gen           int
 }
 
 type GitPanelState struct {
@@ -51,8 +63,11 @@ type GitPanelState struct {
 	RepoMenuOpen   bool
 	RepoMenuAnchor ui.Handle
 
-	SyncKind   string // "", "pull", "push", "fetch"
-	SyncCancel context.CancelFunc
+	SyncKind          string // "", "pull", "push", "fetch"
+	SyncCancel        context.CancelFunc
+	SilentFetchCancel context.CancelFunc
+	SilentFetching    bool
+	RiskyRepoKind     gitutil.RiskyRepoKind
 
 	// 改动视图手风琴展开集、目录树折叠集与单文件 Diff 缓存。
 	OpenStaged    map[string]bool

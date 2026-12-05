@@ -375,13 +375,13 @@ func commitExtraFor(st *state.GitPanelState) *commitDialogExtra {
 	return ex
 }
 
-func commitLangLabel(lang commitLangChoice) string {
+func commitLangLabel(lang commitLangChoice, m locales.Messages) string {
 	switch lang {
 	case commitLangZh:
-		return "中文"
+		return m.GitP8CommitLangZh()
 	case commitLangEn:
-		return "English"
+		return m.GitP8CommitLangEn()
 	default:
-		return "跟随界面"
+		return m.GitP8CommitLangAuto()
 	}
 }

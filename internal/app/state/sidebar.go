@@ -72,10 +72,14 @@ type SessionRenameState struct {
 }
 
 type SessionDeleteState struct {
-	SessionID   string
-	Title       string
-	Messages    int
-	Descendants []string
+	SessionID           string
+	Title               string
+	Messages            int
+	Descendants         []string
+	HasWorktree         bool
+	WorktreeBranch      string
+	WorktreeUncommitted []string
+	WorktreeUnmerged    int
 }
 
 type SidebarProjectDragState struct {

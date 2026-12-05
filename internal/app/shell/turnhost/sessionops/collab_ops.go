@@ -259,3 +259,31 @@ func PrepareSessionSwitch(a *state.App, sessionID string) {
 		a.AgentRuntime.Workflow.UndoConfirm = nil
 	}
 }
+
+// PrepareTurnWorktree 在新会话首轮发送前触发 Worktree 建树，或在已有会话发下轮前自动恢复缺失工作树目录，
+// 并原地更新本轮作用域工作目录。
+func PrepareTurnWorktree(a *state.App, sessionID, projectID, fallbackCWD string, isNew bool, scopeCWD *string) string {
+	if a == nil || strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	var wtCWD string
+	if isNew {
+		if a.Bus.PrepareSessionWorktreeBeforeSend == nil || projectID == "" || fallbackCWD == "" {
+			return ""
+		}
+		if next, err := a.Bus.PrepareSessionWorktreeBeforeSend(sessionID, projectID, fallbackCWD); err == nil {
+			wtCWD = strings.TrimSpace(next)
+		}
+	} else {
+		if a.Bus.RestoreSessionWorktreeIfNeeded == nil {
+			return ""
+		}
+		if next, err := a.Bus.RestoreSessionWorktreeIfNeeded(sessionID); err == nil {
+			wtCWD = strings.TrimSpace(next)
+		}
+	}
+	if wtCWD != "" && scopeCWD != nil {
+		*scopeCWD = wtCWD
+	}
+	return wtCWD
+}

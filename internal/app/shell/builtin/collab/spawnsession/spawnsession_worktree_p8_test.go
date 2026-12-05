@@ -1,0 +1,114 @@
+// spawnsession_worktree_p8_test.go 验证派生会话建议卡仅在 Git 项目显示 Worktree 开关，且统一复用新引擎与子目录映射。
+package spawnsession
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/session"
+	wt "plume/internal/core/workspace/gitutil/worktree"
+	"plume/internal/infra/locales"
+	domain "plume/internal/plugin/builtin/collab/spawnsession"
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) {
+	nonGitDir := t.TempDir()
+	repo := filepath.Join(t.TempDir(), "mono")
+	subDir := filepath.Join(repo, "packages", "ui")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v 失败：%v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-b", "main")
+	runGit("config", "user.name", "Test")
+	runGit("config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(subDir, "btn.go"), []byte("package ui\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+
+	a := &state.App{
+		DataDir: t.TempDir(),
+		Sessions: []session.Summary{
+			{ID: "s-plain", Title: "Plain", CWD: nonGitDir},
+			{ID: "s-git", Title: "GitSub", CWD: subDir, ProjectID: "proj-mono"},
+		},
+	}
+	pl := New(a)
+	if err := pl.Activate(nil); err != nil {
+		t.Fatal(err)
+	}
+
+	inputRaw, _ := json.Marshal(map[string]any{
+		"title":        "并行重构",
+		"summary":      "拆分任务",
+		"use_worktree": true,
+	})
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	// 1. 非 Git 项目建议卡应隐藏 Git Worktree 开关。
+	plainTester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		pl.BuildToolCard(c, p, locales.In(c.Locale()), stateplugins.ToolCardReq{
+			SessionID: "s-plain",
+			CallID:    "call-plain",
+			ToolName:  domain.ToolSpawnSession,
+			Input:     inputRaw,
+		})
+	}, 600, 360)
+	plainTester.Frame()
+	if strings.Contains(strings.Join(plainTester.Texts(), "\n"), "Worktree") || strings.Contains(strings.Join(plainTester.Texts(), "\n"), "工作树") {
+		t.Fatalf("非 Git 项目建议卡不应展示 Worktree 开关，texts=%v", plainTester.Texts())
+	}
+
+	// 2. Git 项目建议卡应展示 Worktree 开关。
+	gitTester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		pl.BuildToolCard(c, p, locales.In(c.Locale()), stateplugins.ToolCardReq{
+			SessionID: "s-git",
+			CallID:    "call-git",
+			ToolName:  domain.ToolSpawnSession,
+			Input:     inputRaw,
+		})
+	}, 600, 360)
+	gitTester.Frame()
+	joined := strings.Join(gitTester.Texts(), "\n")
+	if !strings.Contains(joined, "Worktree") && !strings.Contains(joined, "工作树") {
+		t.Fatalf("Git 项目建议卡应展示 Worktree 开关，texts=%v", gitTester.Texts())
+	}
+
+	// 3. 验证 hostAdapter 复用新 Worktree 引擎并完成子目录相对路径映射。
+	adapter := &hostAdapter{p: pl}
+	mappedCWD, rootDir, branch, err := adapter.CreateSessionWorktree(context.Background(), "spawn1234567", "proj-mono", subDir)
+	if err != nil {
+		t.Fatalf("CreateSessionWorktree 失败：%v", err)
+	}
+	if !strings.HasPrefix(branch, wt.BranchPrefix) {
+		t.Fatalf("派生会话工作树应复用标准分支前缀：got=%q", branch)
+	}
+	wantCWD := filepath.Join(rootDir, "packages", "ui")
+	if mappedCWD != wantCWD {
+		t.Fatalf("子目录映射不符：got=%q want=%q", mappedCWD, wantCWD)
+	}
+	if err := adapter.RemoveSessionWorktree(context.Background(), "spawn1234567"); err != nil {
+		t.Fatalf("RemoveSessionWorktree 失败：%v", err)
+	}
+}

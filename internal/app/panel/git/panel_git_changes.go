@@ -107,6 +107,39 @@ func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state
 			// 存在展开文件时停用顶缘渐隐，防止遮挡贴顶的 Sticky 文件头。
 			buildGitScrollFades(c, fmt.Sprintf("git-changes-fade-%d", tab.Id), &st.ChangesScroll, scrollWrap.Bounds().H, p.Shell, !anyExpanded)
 		})
+
+		if st.Status.Root != "" {
+			if comments := gitDiffComments.List(st.Status.Root); len(comments) > 0 {
+				repoRoot := st.Status.Root
+				diffstream.CommentsBar(c, p, diffstream.CommentsBarSpec{
+					Key:        fmt.Sprintf("git-comments-bar-%d", tab.Id),
+					Count:      len(comments),
+					CountLabel: m.GitP8CommentsCount(len(comments)),
+					ClearLabel: m.GitP8CommentsClear(),
+					SendLabel:  m.GitP8CommentsSend(),
+					OnClear: func() {
+						gitDiffComments.Clear(repoRoot)
+						setDiffDraft(st, nil)
+						c.Invalidate()
+					},
+					OnSend: func() {
+						prompt := diffstream.FormatCommentsPrompt(repoRoot, comments)
+						if prompt == "" {
+							return
+						}
+						popout := a.isPopoutGitTab(tab)
+						if a.Bus.SendDiffCommentsToAgent != nil {
+							a.Bus.SendDiffCommentsToAgent(a.CurrentID, prompt, popout)
+						} else {
+							a.draftGitPrompt(c, prompt)
+						}
+						gitDiffComments.Clear(repoRoot)
+						setDiffDraft(st, nil)
+						c.Invalidate()
+					},
+				})
+			}
+		}
 	})
 }
 
@@ -340,10 +373,10 @@ func (a *view) buildGitChangeSection(c *ui.Context, tabID int, st *state.GitPane
 			}
 			tree = st.CachedUnstagedTree
 		}
-		a.buildGitDiffTreeNodes(c, tabID, st, scopeKey, tree.Children, 0, isOpen, onToggle, actionsFor, canSplit, p)
+		a.buildGitDiffTreeNodes(c, tabID, st, scopeKey, tree.Children, 0, isOpen, onToggle, actionsFor, canSplit, true, p)
 		return
 	}
 	for _, item := range items {
-		a.buildGitDiffFileItem(c, tabID, st, item, isOpen(item.Path), 10, true, canSplit, func() { onToggle(item) }, func() { actionsFor(item) }, p)
+		a.buildGitDiffFileItem(c, tabID, st, item, isOpen(item.Path), 10, true, canSplit, true, func() { onToggle(item) }, func() { actionsFor(item) }, p)
 	}
 }

@@ -195,7 +195,7 @@ func (a *view) buildGitBranchCompareView(c *ui.Context, tabID int, st *state.Git
 				Removed: fc.Removed,
 				Binary:  fc.Binary,
 			}
-			a.buildGitDiffFileItem(c, tabID, st, item, st.CompareOpenFiles[fc.Path], 10, true, canSplit, func() {
+			a.buildGitDiffFileItem(c, tabID, st, item, st.CompareOpenFiles[fc.Path], 10, true, canSplit, false, func() {
 				a.toggleGitCompareFile(st, st.CompareBase, st.CompareHead, fc)
 			}, nil, p)
 		}

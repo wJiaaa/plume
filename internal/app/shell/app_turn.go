@@ -201,6 +201,9 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 				summary = updated
 			}
 			sessionID = summary.ID
+			if wtCWD := sessionops.PrepareTurnWorktree(&a.App, sessionID, newProjectID, newCWD, true, &scopeSnap.CWD); wtCWD != "" {
+				summary.CWD = wtCWD
+			}
 			if planModeSnap {
 				_ = store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 					cur.PlanMode = true
@@ -214,6 +217,8 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 					a.AgentRuntime.Workflow.PlanDraftMode = false
 				}
 			})
+		} else {
+			sessionops.PrepareTurnWorktree(&a.App, sessionID, "", scopeSnap.CWD, false, &scopeSnap.CWD)
 		}
 
 		if ctx.Err() == nil && wantAutoTitle && titleModel != nil {
