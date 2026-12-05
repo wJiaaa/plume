@@ -27,8 +27,10 @@ type ProjectChoice struct {
 // ModelChoice 描述可供后台记忆整理选择的可用模型选项。
 type ModelChoice struct {
 	ID       string
+	ModelID  string
 	Name     string
 	Provider string
+	Window   string
 }
 
 // ClearKind 标识等待二次确认的清空/删除记忆目标类型。

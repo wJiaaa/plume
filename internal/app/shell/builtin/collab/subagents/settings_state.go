@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -61,6 +62,7 @@ type settingsUIState struct {
 	scopeBtn          ui.Handle
 	searchHandle      ui.Handle
 	modelMenuAgent    string
+	modelPicker       modelpicker.State
 	thinkingMenuAgent string
 	modelAnchors      map[string]*ui.Handle
 	thinkingAnchors   map[string]*ui.Handle
@@ -149,6 +151,7 @@ func (p *Plugin) ResetSettingsOverlays() {
 	st.editor = nil
 	st.scopeMenuOpen = false
 	st.modelMenuAgent = ""
+	st.modelPicker.Close()
 	st.thinkingMenuAgent = ""
 	st.deleteTarget = nil
 	st.deleteFromEditor = false
@@ -244,6 +247,7 @@ func (p *Plugin) openAgentEditor(
 ) {
 	st := p.settings
 	st.scopeMenuOpen, st.modelMenuAgent, st.thinkingMenuAgent = false, "", ""
+	st.modelPicker.Close()
 
 	editing := rec != nil && !copyMode
 	taken := make([]display.Avatar, 0, len(records))

@@ -3,9 +3,12 @@ package subagents
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/display"
@@ -83,6 +86,58 @@ func (p *Plugin) buildScopePopover(c *ui.Context, pal theme.Palette, sm settings
 	})
 }
 
+func subagentModelPickerOptions(app *state.App) []modelpicker.Option {
+	if app == nil || len(app.Models) == 0 {
+		return nil
+	}
+	opts := make([]modelpicker.Option, 0, len(app.Models))
+	for _, mdl := range app.Models {
+		id := strings.TrimSpace(mdl.Id)
+		if id == "" {
+			continue
+		}
+		opts = append(opts, modelpicker.Option{
+			ID:       id,
+			ModelID:  strings.TrimSpace(mdl.ModelID),
+			Name:     strings.TrimSpace(mdl.Name),
+			Provider: strings.TrimSpace(mdl.Provider),
+			Window:   strings.TrimSpace(mdl.Window),
+		})
+	}
+	return opts
+}
+
+func buildCompactTrigger(
+	c *ui.Context, pal theme.Palette,
+	key, ariaLabel, text string, lead func(ui.Color),
+	muted, open bool, maxW float32, anchor *ui.Handle, onClick func(),
+) {
+	btn := ui.ButtonBase(c.Key(key)).Height(theme.HeightMD).MaxWidth(maxW).
+		Padding(0, theme.Space8).Radius(pal.RBtn).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Label(ariaLabel).Expanded(open).Bind(anchor)
+	bg, border := ui.Transparent, pal.LineSoft
+	if open {
+		bg, border = pal.CardHover, pal.Accent.Alpha(0.5)
+	} else if btn.Hovered() {
+		bg = pal.CardHover
+	}
+	pal.Hover(btn.Background(bg).Border(1, border))
+	btn.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).MinWidth(0).Children(func() {
+			fg := pal.Ink
+			if muted {
+				fg = pal.InkMuted
+			}
+			if lead != nil {
+				lead(fg)
+			}
+			ui.Text(c, text).FontSize(theme.FontCaption).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
+			ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
+		})
+	})
+	btn.OnClick(onClick)
+}
+
 func (p *Plugin) buildModelPopover(c *ui.Context, pal theme.Palette, m locales.Messages, sm settingsMsg, cwd, name string) {
 	st, store := p.settings, p.Registry().Store()
 	def, _ := p.Registry().ResolveRole(cwd, name)
@@ -97,40 +152,26 @@ func (p *Plugin) buildModelPopover(c *ui.Context, pal theme.Palette, m locales.M
 		inheritSub = mt.inheritedModel.Name
 	}
 
-	overlay.Popover(c, pal, overlay.PopoverSpec{
-		Key: "subagents-model-popover", AnchorHandle: *st.modelAnchor(name),
-		Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
-		Width: overlay.PopoverWidthWide, MaxHeight: overlay.PopoverMaxHeight,
-		Surface: overlay.SurfaceMenu, Role: ui.RoleMenu, Label: name,
-		OnClose: func() { st.modelMenuAgent = ""; c.Invalidate() },
-		Body: func(_ ui.Element) {
-			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-				Key: "subagents-model-opt-inherit", Title: inheritTitle, Subtitle: inheritSub, Selected: ch.Model == "",
-				OnClick: func() {
-					_ = store.SetChoice(domain.AgentChoice{Agent: name})
-					st.modelMenuAgent = ""
-					c.Invalidate()
-				},
-			})
-			if p.app != nil && len(p.app.Models) > 0 {
-				overlay.MenuSeparator(c, pal)
-				for idx, item := range p.app.Models {
-					mdl := item
-					sub := mdl.Provider
-					if sub == "" {
-						sub = mdl.Id
-					}
-					overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-						Key: fmt.Sprintf("subagents-model-opt-%d", idx), Title: mdl.Name, Subtitle: sub, Selected: ch.Model == mdl.Id,
-						OnClick: func() {
-							// 切换模型时重置思考档位覆盖，与 Electron onChange(model ? { model } : {}) 对齐。
-							_ = store.SetChoice(domain.AgentChoice{Agent: name, Model: mdl.Id})
-							st.modelMenuAgent = ""
-							c.Invalidate()
-						},
-					})
-				}
-			}
+	st.modelPicker.Open = true
+	modelpicker.BuildPopover(c, pal, &st.modelPicker, modelpicker.Spec{
+		Key:                "subagents-model-popover",
+		Label:              name,
+		PlainRowLabel:      true,
+		AnchorOverride:     st.modelAnchor(name),
+		SelectedID:         ch.Model,
+		Options:            subagentModelPickerOptions(p.app),
+		FollowDefaultLabel: inheritTitle,
+		FollowDefaultHint:  inheritSub,
+		Reduced:            pal.Reduced,
+		OnSelect: func(modelID string) {
+			// 切换模型时重置思考档位覆盖，与 Electron onChange(model ? { model } : {}) 对齐。
+			_ = store.SetChoice(domain.AgentChoice{Agent: name, Model: strings.TrimSpace(modelID)})
+			st.modelMenuAgent = ""
+			c.Invalidate()
+		},
+		OnClose: func() {
+			st.modelMenuAgent = ""
+			c.Invalidate()
 		},
 	})
 }

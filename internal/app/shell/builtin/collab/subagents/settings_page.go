@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/action"
@@ -289,6 +290,7 @@ func (p *Plugin) buildAgentRowControls(
 	ui.Row(c.Key("subagents-ctrls-"+name)).Shrink(0).AlignItems(ui.Center).Gap(theme.Space6).
 		Padding(0, theme.Space12, 0, theme.Space4).Children(func() {
 		toggleMenu := func(target *string, other *string) {
+			st.modelPicker.Close()
 			if *target == name {
 				*target = ""
 			} else {
@@ -297,12 +299,21 @@ func (p *Plugin) buildAgentRowControls(
 			c.Invalidate()
 		}
 		modelLabel := rowModelTriggerLabel(ch, mt, sm)
-		buildCompactTrigger(c, pal, "subagents-model-btn-"+name, name+" "+modelLabel, modelLabel, nil, ch.Model == "", st.modelMenuAgent == name, 168, st.modelAnchor(name), func() {
+		var modelLead func(ui.Color)
+		if ch.Model != "" {
+			mid, mname := ch.Model, modelLabel
+			if mt.selectedModel != nil {
+				mid, mname = mt.selectedModel.ModelID, mt.selectedModel.Name
+			}
+			modelLead = func(ui.Color) { modelpicker.BuildBrandIcon(c, pal, mid, mname, 13) }
+		}
+		buildCompactTrigger(c, pal, "subagents-model-btn-"+name, name+" "+modelLabel, modelLabel, modelLead, ch.Model == "", st.modelMenuAgent == name, 168, st.modelAnchor(name), func() {
 			toggleMenu(&st.modelMenuAgent, &st.thinkingMenuAgent)
 		})
 		if len(mt.thinkingLevels) > 0 {
 			thinkLabel := rowThinkingTriggerLabel(ch, mt, pctx.m, sm)
-			buildCompactTrigger(c, pal, "subagents-think-btn-"+name, name+" "+thinkLabel, thinkLabel, icons.Brain, ch.Thinking == "", st.thinkingMenuAgent == name, 132, st.thinkingAnchor(name), func() {
+			thinkLead := func(fg ui.Color) { ui.Icon(c, icons.Brain).Size(13, 13).TextColor(fg).Shrink(0) }
+			buildCompactTrigger(c, pal, "subagents-think-btn-"+name, name+" "+thinkLabel, thinkLabel, thinkLead, ch.Thinking == "", st.thinkingMenuAgent == name, 132, st.thinkingAnchor(name), func() {
 				toggleMenu(&st.thinkingMenuAgent, &st.modelMenuAgent)
 			})
 		}
@@ -363,35 +374,4 @@ func (p *Plugin) buildRowRemoveButton(c *ui.Context, pal theme.Palette, pctx set
 			c.Invalidate()
 		},
 	})
-}
-
-func buildCompactTrigger(
-	c *ui.Context, pal theme.Palette,
-	key, ariaLabel, text string, leadIcon *ui.SVG,
-	muted, open bool, maxW float32, anchor *ui.Handle, onClick func(),
-) {
-	btn := ui.ButtonBase(c.Key(key)).Height(theme.HeightMD).MaxWidth(maxW).
-		Padding(0, theme.Space8).Radius(pal.RBtn).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Label(ariaLabel).Expanded(open).Bind(anchor)
-	bg, border := ui.Transparent, pal.LineSoft
-	if open {
-		bg, border = pal.CardHover, pal.Accent.Alpha(0.5)
-	} else if btn.Hovered() {
-		bg = pal.CardHover
-	}
-	pal.Hover(btn.Background(bg).Border(1, border))
-	btn.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).MinWidth(0).Children(func() {
-			fg := pal.Ink
-			if muted {
-				fg = pal.InkMuted
-			}
-			if leadIcon != nil {
-				ui.Icon(c, leadIcon).Size(13, 13).TextColor(fg).Shrink(0)
-			}
-			ui.Text(c, text).FontSize(theme.FontCaption).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
-			ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
-		})
-	})
-	btn.OnClick(onClick)
 }

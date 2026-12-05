@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -114,17 +115,17 @@ func buildSummarizeModelRow(c *ui.Context, p theme.Palette, st *State, host Host
 			ui.Text(c, lbl.SummarizeModelTitle).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
 			ui.Text(c, lbl.SummarizeModelDetail).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
 		})
-		curLabel := summarizeModelDisplayLabel(st.Settings.SummarizeModel, host.Models, lbl.SummarizeModelFollowDefault)
-		form.Select(c, p, form.SelectSpec{
-			Key:    "memory-summarize-model-select",
-			Label:  lbl.SummarizeModelTitle,
-			Value:  curLabel,
-			Width:  220,
-			Open:   st.ModelMenuOpen,
-			Anchor: &st.ModelAnchor,
+		modelpicker.BuildTrigger(c, p, &st.ModelPicker, modelpicker.TriggerSpec{
+			Key:                "memory-summarize-model-select",
+			Label:              lbl.SummarizeModelTitle,
+			SelectedID:         st.Settings.SummarizeModel,
+			Options:            modelPickerOptions(host.Models),
+			FollowDefaultLabel: lbl.SummarizeModelFollowDefault,
+			Width:              220,
 			OnClick: func() {
 				st.ProjectMenuOpen = false
-				st.ModelMenuOpen = !st.ModelMenuOpen
+				st.ModelPicker.Toggle()
+				st.ModelMenuOpen = st.ModelPicker.Open
 			},
 		})
 	})

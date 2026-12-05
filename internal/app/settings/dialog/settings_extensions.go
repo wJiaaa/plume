@@ -46,6 +46,8 @@ func (a *view) deactivateExtSettings() {
 
 func (a *view) hasExtSettingsChildOverlay() bool {
 	switch a.SettingsSection {
+	case state.SecGeneral:
+		return a.titleModelPickerState().Open
 	case state.SecHooks:
 		return a.hooksSettingsState().HasChildOverlay()
 	case state.SecWebSearch:
@@ -166,8 +168,10 @@ func (a *view) memorySettingsHost(c *ui.Context) memset.Host {
 		}
 		models = append(models, memset.ModelChoice{
 			ID:       id,
+			ModelID:  strings.TrimSpace(mdl.ModelID),
 			Name:     strings.TrimSpace(mdl.Name),
 			Provider: strings.TrimSpace(mdl.Provider),
+			Window:   strings.TrimSpace(mdl.Window),
 		})
 	}
 	h := memset.Host{
@@ -213,6 +217,8 @@ func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
 		return
 	}
 	switch a.SettingsSection {
+	case state.SecGeneral:
+		a.buildGeneralSettingsOverlays(c, p)
 	case state.SecHooks:
 		if st := a.hooksSettingsState(); st.HasChildOverlay() {
 			hooksset.BuildOverlays(c, p, st, a.hooksSettingsHost(c))

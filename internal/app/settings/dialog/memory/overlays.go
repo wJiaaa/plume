@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/overlay"
@@ -24,8 +25,9 @@ func BuildMemoryOverlays(c *ui.Context, p theme.Palette, st *State, host Host) {
 	if st.ProjectMenuOpen {
 		buildWorkspacePopover(c, p, st, host, lbl, ic)
 	}
-	if st.ModelMenuOpen {
-		buildSummarizeModelPopover(c, p, st, host, lbl, ic)
+	if st.ModelPicker.Open || st.ModelMenuOpen {
+		st.ModelPicker.Open = true
+		buildSummarizeModelPopover(c, p, st, host, lbl)
 	}
 	if st.Preview != nil {
 		buildReadOnlyPreviewDialog(c, p, st, host, lbl, ic)
@@ -70,73 +72,19 @@ func buildWorkspacePopover(c *ui.Context, p theme.Palette, st *State, host Host,
 	})
 }
 
-func buildSummarizeModelPopover(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
-	curID := strings.TrimSpace(st.Settings.SummarizeModel)
-	overlay.Popover(c, p, overlay.PopoverSpec{
-		Key:          "memory-model-popover",
-		AnchorHandle: st.ModelAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignEnd,
-		Width:        280,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        lbl.SummarizeModelTitle,
+func buildSummarizeModelPopover(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels) {
+	modelpicker.BuildPopover(c, p, &st.ModelPicker, modelpicker.Spec{
+		Key:                "memory-model-popover",
+		Label:              lbl.SummarizeModelTitle,
+		SelectedID:         st.Settings.SummarizeModel,
+		Options:            modelPickerOptions(host.Models),
+		FollowDefaultLabel: lbl.SummarizeModelFollowDefault,
+		Reduced:            host.Reduced || p.Reduced,
+		OnSelect: func(modelID string) {
+			_ = SelectSummarizeModel(st, host, modelID) // 错误写入 st.ActionError 横幅。
+		},
 		OnClose: func() {
 			st.ModelMenuOpen = false
-		},
-		Body: func(ui.Element) {
-			overlay.MenuItem(c, p, overlay.MenuItemSpec{
-				Key:      "memory-model-opt-default",
-				Title:    lbl.SummarizeModelFollowDefault,
-				Label:    lbl.SummarizeModelTitle + " · " + lbl.SummarizeModelFollowDefault,
-				Icon:     ic.Brain,
-				IconSize: 14,
-				Selected: curID == "",
-				OnClick: func() {
-					_ = SelectSummarizeModel(st, host, "") // 错误写入 st.ActionError 横幅。
-				},
-			})
-			matchedSaved := curID == ""
-			for _, raw := range host.Models {
-				mc := raw
-				id := strings.TrimSpace(mc.ID)
-				if id == "" {
-					continue
-				}
-				title := strings.TrimSpace(mc.Name)
-				if title == "" {
-					title = id
-				}
-				if id == curID {
-					matchedSaved = true
-				}
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
-					Key:      "memory-model-opt-" + id,
-					Title:    title,
-					Subtitle: strings.TrimSpace(mc.Provider),
-					Label:    lbl.SummarizeModelTitle + " · " + title,
-					Icon:     ic.Brain,
-					IconSize: 14,
-					Selected: id == curID,
-					OnClick: func() {
-						_ = SelectSummarizeModel(st, host, id) // 错误写入 st.ActionError 横幅。
-					},
-				})
-			}
-			if !matchedSaved {
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
-					Key:      "memory-model-opt-saved",
-					Title:    curID,
-					Label:    lbl.SummarizeModelTitle + " · " + curID,
-					Icon:     ic.Brain,
-					IconSize: 14,
-					Selected: true,
-					OnClick: func() {
-						st.ModelMenuOpen = false
-					},
-				})
-			}
 		},
 	})
 }

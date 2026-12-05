@@ -8,10 +8,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
-	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -161,37 +162,40 @@ func (p *Plugin) buildModelPickerPopover(
 	onPick func(modelID string),
 	onClose func(),
 ) {
-	overlay.Popover(c, pal, overlay.PopoverSpec{
-		Key:          key,
-		AnchorHandle: anchor,
-		Placement:    overlay.PlacementBottom,
-		Width:        overlay.PopoverWidthDefault,
-		MaxHeight:    240,
-		OnClose:      onClose,
-		Body: func(_ ui.Element) {
-			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-				Key:      key + "-follow",
-				Title:    followLabel,
-				Selected: strings.TrimSpace(selectedID) == "",
-				OnClick:  func() { onPick("") },
+	var opts []modelpicker.Option
+	if p.app != nil {
+		opts = make([]modelpicker.Option, 0, len(p.app.Models))
+		for _, mdl := range p.app.Models {
+			id := strings.TrimSpace(mdl.Id)
+			if id == "" {
+				continue
+			}
+			opts = append(opts, modelpicker.Option{
+				ID:       id,
+				ModelID:  strings.TrimSpace(mdl.ModelID),
+				Name:     strings.TrimSpace(mdl.Name),
+				Provider: strings.TrimSpace(mdl.Provider),
+				Window:   strings.TrimSpace(mdl.Window),
 			})
-			if p.app == nil {
-				return
-			}
-			for _, m := range p.app.Models {
-				mdl := m
-				title := strings.TrimSpace(mdl.Name)
-				if title == "" {
-					title = mdl.Id
-				}
-				overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-					Key:      key + "-m-" + mdl.Id,
-					Title:    title,
-					Selected: selectedID == mdl.Id,
-					OnClick:  func() { onPick(mdl.Id) },
-				})
-			}
-		},
+		}
+	}
+	mp := ui.Local(c.Root(), "sidechat-mp-"+key, func() modelpicker.State { return modelpicker.State{} })
+	if !mp.Open {
+		mp.Toggle()
+	}
+	modelpicker.BuildPopover(c, pal, mp, modelpicker.Spec{
+		Key:                key,
+		Label:              followLabel,
+		PlainRowLabel:      true,
+		AnchorOverride:     &anchor,
+		SelectedID:         selectedID,
+		Options:            opts,
+		FollowDefaultLabel: followLabel,
+		Placement:          kit.PopoverBottom,
+		Align:              kit.PopoverAlignEnd,
+		Reduced:            pal.Reduced,
+		OnSelect:           onPick,
+		OnClose:            onClose,
 	})
 }
 

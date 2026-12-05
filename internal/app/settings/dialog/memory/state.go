@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit/modelpicker"
 	corememory "plume/internal/core/commands/memory"
 )
 
@@ -22,6 +23,7 @@ type State struct {
 	ProjectAnchor     ui.Handle
 	ModelMenuOpen     bool
 	ModelAnchor       ui.Handle
+	ModelPicker       modelpicker.State
 
 	LoadedKey   string
 	Settings    corememory.Settings
@@ -77,7 +79,7 @@ func (s *State) HasChildOverlay() bool {
 	if s == nil {
 		return false
 	}
-	return s.ProjectMenuOpen || s.ModelMenuOpen || s.Preview != nil || s.ClearTarget != nil
+	return s.ProjectMenuOpen || s.ModelMenuOpen || s.ModelPicker.Open || s.Preview != nil || s.ClearTarget != nil
 }
 
 // ResetOverlays 清理全部子浮层与输入框焦点。
@@ -87,6 +89,7 @@ func (s *State) ResetOverlays() {
 	}
 	s.ProjectMenuOpen = false
 	s.ModelMenuOpen = false
+	s.ModelPicker.Close()
 	s.Preview = nil
 	s.ClearTarget = nil
 	s.FocusField = ""
@@ -225,25 +228,28 @@ func SelectSummarizeModel(st *State, host Host, modelID string) error {
 		return nil
 	}
 	st.ModelMenuOpen = false
+	st.ModelPicker.Close()
 	next := st.Settings
 	next.SummarizeModel = strings.TrimSpace(modelID)
 	return SaveSettings(st, host, next)
 }
 
-func summarizeModelDisplayLabel(modelID string, models []ModelChoice, defaultLabel string) string {
-	id := strings.TrimSpace(modelID)
-	if id == "" {
-		return defaultLabel
-	}
-	for _, m := range models {
-		if m.ID == id {
-			if name := strings.TrimSpace(m.Name); name != "" {
-				return name
-			}
-			return id
+func modelPickerOptions(models []ModelChoice) []modelpicker.Option {
+	opts := make([]modelpicker.Option, 0, len(models))
+	for _, mc := range models {
+		id := strings.TrimSpace(mc.ID)
+		if id == "" {
+			continue
 		}
+		opts = append(opts, modelpicker.Option{
+			ID:       id,
+			ModelID:  strings.TrimSpace(mc.ModelID),
+			Name:     strings.TrimSpace(mc.Name),
+			Provider: strings.TrimSpace(mc.Provider),
+			Window:   strings.TrimSpace(mc.Window),
+		})
 	}
-	return id
+	return opts
 }
 
 // AddUserMemory 添加一条全局用户记忆（自动脱敏防重）并刷新列表。

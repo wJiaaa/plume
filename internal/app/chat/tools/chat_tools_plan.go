@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/modelpicker"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
@@ -355,26 +356,43 @@ func (a *view) buildPlanHandoffSplit(
 }
 
 func (a *view) buildPlanHandoffModelMenu(c *ui.Context, st *planCardState, p theme.Palette) {
-	kit.Popover(c, p, kit.PopoverSpec{
-		Key: paneScopedKey(st.cp, "plan-handoff-model-menu-"+st.reqID), AnchorHandle: st.rev.ModelBtnHandle, ColumnHandle: paneColumnHandle(a.App, st.cp),
-		Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Width: kit.PopoverWidthWide, MaxHeight: 320,
-		Role: ui.RoleMenu, Label: st.m.PlanHandoffModelAria(),
-		OnClose: func() { st.rev.ModelMenuOpen = false },
-		Body: func(_ ui.Element) {
-			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-				Key: "plan-hm-default-" + st.reqID, Title: st.m.PlanHandoffSameModel(),
-				Subtitle: st.m.PlanHandoffModelDetail(), MultilineSubtitle: true, Selected: st.rev.HandoffModel == "",
-				OnClick: func() { st.rev.HandoffModel, st.rev.ModelMenuOpen = "", false },
-			})
-			kit.PopoverMenuSeparator(c, p)
-			for _, mdl := range a.Models {
-				modelID := mdl.Id
-				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-					Key: "plan-hm-" + st.reqID + "-" + modelID, Title: mdl.Name, Subtitle: mdl.Provider,
-					Selected: st.rev.HandoffModel == modelID,
-					OnClick:  func() { st.rev.HandoffModel, st.rev.ModelMenuOpen = modelID, false },
-				})
-			}
+	opts := make([]modelpicker.Option, 0, len(a.Models))
+	for _, mdl := range a.Models {
+		id := strings.TrimSpace(mdl.Id)
+		if id == "" {
+			continue
+		}
+		opts = append(opts, modelpicker.Option{
+			ID:       id,
+			ModelID:  strings.TrimSpace(mdl.ModelID),
+			Name:     strings.TrimSpace(mdl.Name),
+			Provider: strings.TrimSpace(mdl.Provider),
+			Window:   strings.TrimSpace(mdl.Window),
+		})
+	}
+	popKey := paneScopedKey(st.cp, "plan-handoff-model-menu-"+st.reqID)
+	mp := ui.Local(c.Root(), "plan-mp-"+popKey, func() modelpicker.State { return modelpicker.State{} })
+	if !mp.Open {
+		mp.Toggle()
+	}
+	modelpicker.BuildPopover(c, p, mp, modelpicker.Spec{
+		Key:                popKey,
+		Label:              st.m.PlanHandoffModelAria(),
+		PlainRowLabel:      true,
+		AnchorOverride:     &st.rev.ModelBtnHandle,
+		ColumnHandle:       paneColumnHandle(a.App, st.cp),
+		SelectedID:         st.rev.HandoffModel,
+		Options:            opts,
+		FollowDefaultLabel: st.m.PlanHandoffSameModel(),
+		Placement:          kit.PopoverTop,
+		Align:              kit.PopoverAlignEnd,
+		Reduced:            a.ReduceMotion(c),
+		OnSelect: func(modelID string) {
+			st.rev.HandoffModel = strings.TrimSpace(modelID)
+			st.rev.ModelMenuOpen = false
+		},
+		OnClose: func() {
+			st.rev.ModelMenuOpen = false
 		},
 	})
 }
