@@ -2,7 +2,6 @@
 package state
 
 import (
-	"container/list"
 	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -71,6 +70,13 @@ type OverlayUIState struct {
 	PermBtnHandle       ui.Handle
 	FullAccessConfirm   bool
 	EnvCard             envview.State
+
+	// 多窗格锚定弹层、确认弹窗目标归属与当前渲染窗格栈（双分屏/子窗格防串台）。
+	AnchorPaneID    string
+	AnchorPaneRef   *ChatPane
+	TargetPaneID    string
+	TargetSessionID string
+	RenderPane      *ChatPane
 }
 
 // lightboxImage 是全屏看图器中的一张图片。
@@ -194,119 +200,6 @@ type PanelPopoutWindow struct {
 	PendingToasts  []ui.Toast
 }
 
-type MediaBitmapEntry struct {
-	Key string
-	Bmp *ui.Bitmap
-}
-
-// mediaBitmapCache 以固定容量 LRU 缓存已解码的会话图片，并记录异步加载中与失败项。
-type MediaBitmapCache struct {
-	Order   *list.List
-	Entries map[string]*list.Element
-	Loading map[string]bool
-	Failed  map[string]bool
-}
-
-func (c *MediaBitmapCache) Init() {
-	if c.Order == nil {
-		c.Order = list.New()
-	}
-	if c.Entries == nil {
-		c.Entries = map[string]*list.Element{}
-	}
-	if c.Loading == nil {
-		c.Loading = map[string]bool{}
-	}
-	if c.Failed == nil {
-		c.Failed = map[string]bool{}
-	}
-}
-
-func (c *MediaBitmapCache) Get(key string) (*ui.Bitmap, bool) {
-	if c.Entries == nil {
-		return nil, false
-	}
-	el, ok := c.Entries[key]
-	if !ok {
-		return nil, false
-	}
-	c.Order.MoveToFront(el)
-	return el.Value.(*MediaBitmapEntry).Bmp, true
-}
-
-func (c *MediaBitmapCache) Put(key string, bmp *ui.Bitmap, limit int) {
-	c.Init()
-	delete(c.Loading, key)
-	delete(c.Failed, key)
-	if el, ok := c.Entries[key]; ok {
-		el.Value.(*MediaBitmapEntry).Bmp = bmp
-		c.Order.MoveToFront(el)
-		return
-	}
-	el := c.Order.PushFront(&MediaBitmapEntry{Key: key, Bmp: bmp})
-	c.Entries[key] = el
-	for limit > 0 && c.Order.Len() > limit {
-		tail := c.Order.Back()
-		if tail == nil {
-			break
-		}
-		c.Order.Remove(tail)
-		delete(c.Entries, tail.Value.(*MediaBitmapEntry).Key)
-	}
-}
-
-func (c *MediaBitmapCache) Len() int {
-	return len(c.Entries)
-}
-
-// PendingAttachment 是输入框上挂着、尚未发出的附件（图片、文档、文本、文件夹或仅传名/路径的 bodiless 文件）。
-type PendingAttachment struct {
-	Id        string
-	Name      string
-	Kind      kit.AttachmentKind
-	Label     string
-	IsImage   bool
-	IsFolder  bool
-	Bodiless  bool
-	MediaType string
-	// 图片已内容寻址落盘在 <dataDir>/session-media/<mediaPath>
-	MediaPath string
-	// 本地磁盘原路径（文件/目录/磁盘图片点击或右键直达预览、外部打开或访达，且供模型工具免审读取）
-	SourcePath string
-	// 文本或文档抽取后的正文（超长撤回后置空仅留路径）
-	TextBody   string
-	Truncated  bool
-	TotalChars int
-	ImageOnly  bool
-}
-
-// AttachmentChipSessionState 维护当前草稿内联芯片的撤销暂存池、已落位集合与顶部图片条滚动状态。
-type AttachmentChipSessionState struct {
-	Detached    map[string]PendingAttachment
-	Inserted    map[string]bool
-	LastLocale  string
-	StripScroll ui.ScrollState
-	Version     int
-}
-
-// Reset 清空当前草稿内联芯片会话态（切会话或发送清空时调用）。
-func (s *AttachmentChipSessionState) Reset() {
-	s.Detached = nil
-	s.Inserted = nil
-	s.StripScroll = ui.ScrollState{}
-	s.Version++
-}
-
-type MarkdownImageEntry struct {
-	Source  ui.ImageSource
-	Loading bool
-	Failed  bool
-}
-
-type MarkdownImageCache struct {
-	Entries map[string]*MarkdownImageEntry
-}
-
 // 透明转导出 state/prefs 偏好模型与辅助入口，确保各垂直包统一通过 state 引用。
 type (
 	Preferences     = stateprefs.Preferences
@@ -347,4 +240,142 @@ var (
 // IsCompactWindow 报告主窗口当前是否处于窄屏紧凑形态（< 760px，与 Electron layoutMode=="compact" 对齐）。
 func (a *App) IsCompactWindow() bool {
 	return a != nil && a.LastWinW > 0 && a.LastWinW < kit.CompactWindowWidth
+}
+
+// SetConfirmTarget 记录当前确认弹窗的目标窗格与目标会话，避免双分屏确认动作误落到另一屏。
+func (a *App) SetConfirmTarget(paneID, sessionID string) {
+	if a != nil {
+		a.TargetPaneID, a.TargetSessionID = paneID, sessionID
+	}
+}
+
+// ClearConfirmTarget 清空当前确认弹窗的目标窗格与会话归属。
+func (a *App) ClearConfirmTarget() {
+	if a != nil {
+		a.TargetPaneID, a.TargetSessionID = "", ""
+	}
+}
+
+// VisiblePanes 返回主窗口当前所有可见聊天窗格（单屏 1 个，双分屏 2 个）。
+func (a *App) VisiblePanes() []*ChatPane {
+	if a == nil {
+		return nil
+	}
+	m := a.EnsurePanes()
+	if m == nil {
+		return nil
+	}
+	var out []*ChatPane
+	if m.Primary != nil {
+		out = append(out, m.Primary)
+	}
+	if m.Secondary != nil {
+		out = append(out, m.Secondary)
+	}
+	return out
+}
+
+// PaneAtPoint 返回包含窗口坐标 (x, y) 的可见聊天窗格；未命中时返回 nil。
+func (a *App) PaneAtPoint(x, y float32) *ChatPane {
+	for _, cp := range a.VisiblePanes() {
+		r := cp.PaneRect
+		if r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H {
+			return cp
+		}
+	}
+	return nil
+}
+
+// IsLegacyPrimaryPane 报告目标窗格是否为单屏主窗格（兼容既有直接读写 App 顶层输入框与句柄的路径）。
+func (a *App) IsLegacyPrimaryPane(cp *ChatPane) bool {
+	if a == nil || cp == nil || cp.IsChild() || a.Panes.IsSplit() {
+		return false
+	}
+	return a.Panes.Primary != nil && cp == a.Panes.Primary
+}
+
+// IsActivePane 报告目标窗格当前是否为获得焦点的主舞台窗格（双分屏快捷键与横幅门控）。
+func (a *App) IsActivePane(cp *ChatPane) bool {
+	if a == nil || cp == nil {
+		return true
+	}
+	if cp.IsChild() {
+		return false
+	}
+	if !a.Panes.IsSplit() {
+		return a.Panes.Primary == nil || cp == a.Panes.Primary || cp.ID == a.Panes.ActiveID
+	}
+	active := a.Panes.Active()
+	return active != nil && (cp == active || cp.ID == active.ID)
+}
+
+// SetAnchorPane 记录打开当前锚定弹层的来源窗格（同时支持主/副分屏与独立子窗格）。
+func (a *App) SetAnchorPane(cp *ChatPane) {
+	if a == nil {
+		return
+	}
+	if cp == nil {
+		a.AnchorPaneID, a.AnchorPaneRef = "", nil
+		return
+	}
+	a.AnchorPaneID, a.AnchorPaneRef = cp.ID, cp
+}
+
+// ClearAnchorPane 清空当前锚定弹层的来源窗格记录。
+func (a *App) ClearAnchorPane() {
+	if a != nil {
+		a.AnchorPaneID, a.AnchorPaneRef = "", nil
+	}
+}
+
+// AnchorPane 返回当前锚定弹层对应的来源窗格；未显式记录或已关闭时回落当前激活窗格。
+func AnchorPane(a *App) *ChatPane {
+	if a == nil {
+		return nil
+	}
+	if a.AnchorPaneID != "" {
+		if cp := a.Panes.PaneByID(a.AnchorPaneID); cp != nil {
+			return cp
+		}
+		if a.AnchorPaneRef != nil && a.AnchorPaneRef.ID == a.AnchorPaneID {
+			return a.AnchorPaneRef
+		}
+	}
+	return a.ActivePane()
+}
+
+// AnchorPaneHandle 返回当前锚定弹层所在窗格的列容器句柄；单屏或尚未绑定时自动等价 a.ChatPaneHandle。
+func AnchorPaneHandle(a *App) ui.Handle {
+	if a == nil {
+		return ui.Handle{}
+	}
+	if a.AnchorPaneID != "" || a.Panes.IsSplit() {
+		if cp := AnchorPane(a); cp != nil && cp.PaneHandle != (ui.Handle{}) {
+			return cp.PaneHandle
+		}
+	}
+	return a.ChatPaneHandle
+}
+
+// AnchorButtonHandle 返回当前锚定弹层来源窗格上的触发按钮句柄，未绑定时平滑回落全局句柄。
+func AnchorButtonHandle(a *App, pick func(*ChatPane) ui.Handle, fallback ui.Handle) ui.Handle {
+	if a != nil && pick != nil {
+		if cp := AnchorPane(a); cp != nil && (a.Panes.IsSplit() || cp.IsChild() || a.AnchorPaneID != "") {
+			if h := pick(cp); h != (ui.Handle{}) {
+				return h
+			}
+		}
+	}
+	return fallback
+}
+
+// AnchorSessionID 返回当前锚定弹层所属窗格的会话 ID；无目标窗格时回落 ActiveSessionID。
+func AnchorSessionID(a *App) string {
+	if a == nil {
+		return ""
+	}
+	if cp := AnchorPane(a); cp != nil {
+		return cp.SessionID
+	}
+	return a.ActiveSessionID()
 }

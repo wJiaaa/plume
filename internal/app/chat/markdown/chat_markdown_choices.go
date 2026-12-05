@@ -18,7 +18,7 @@ import (
 
 // tryBuildChoicesBlock 尝试将顶层助手正文中的 ```choices 围栏块渲染为交互决策选择卡；
 // 返回 true 表示已接管（含流式隐藏、已打字取代移除或正常渲染），返回 false 表示非顶层助手正文或坏块回退普通代码块。
-func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int) bool {
+func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) bool {
 	if !strings.EqualFold(strings.TrimSpace(b.Language), "choices") {
 		return false
 	}
@@ -26,12 +26,16 @@ func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p 
 	if msgID <= 0 {
 		return false
 	}
-	view := a.CurrentView()
+	view := a.resolveSessionView(sessionID)
 	if view == nil {
 		return false
 	}
-	if view.Id != "" {
-		if sum, ok := a.FindSession(view.Id); ok && sum.IsSubsession() {
+	resolvedSID := view.Id
+	if resolvedSID == "" {
+		resolvedSID = sessionID
+	}
+	if resolvedSID != "" {
+		if sum, ok := a.FindSession(resolvedSID); ok && sum.IsSubsession() {
 			return false
 		}
 	}
@@ -57,16 +61,19 @@ func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p 
 	}
 
 	a.AgentRuntime.Workflow.EnsureInit()
-	sessionID := view.Id
+	targetSessionID := resolvedSID
 	// 使用基于数据库消息序号的稳定持久键，跨重启后仍精准命中已关闭记录。
 	persistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, b.Index)
 	if ownerMsg.Seq >= 0 {
 		persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, b.Index)
 	}
-	cardKey := fmt.Sprintf("%s:%s", sessionID, persistKey)
+	cardKey := fmt.Sprintf("%s:%s", targetSessionID, persistKey)
 	renderKey := fmt.Sprintf("choice-%s-%d-%d", view.UiKey(), msgID, b.Index)
+	if paneID != "" {
+		renderKey = fmt.Sprintf("choice-%s-%s-%d-%d", paneID, view.UiKey(), msgID, b.Index)
+	}
 
-	if isChoiceCardDismissed(a.AgentRuntime.Workflow.ChoiceDismissed[sessionID], persistKey, cardKey) {
+	if isChoiceCardDismissed(a.AgentRuntime.Workflow.ChoiceDismissed[targetSessionID], persistKey, cardKey) {
 		return true
 	}
 
@@ -122,7 +129,7 @@ func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p 
 					ui.Icon(c, icons.Close).Size(12, 12).TextColor(p.InkFaint)
 				})
 				closeBtn.OnClick(func() {
-					a.Bus.DismissChoiceCard(sessionID, persistKey)
+					a.Bus.DismissChoiceCard(targetSessionID, persistKey)
 				})
 			}
 		})
@@ -161,6 +168,10 @@ func (a *view) tryBuildChoicesBlock(c *ui.Context, b *markdown.CodeBlockView, p 
 					})
 				})
 				btn.OnClick(func() {
+					if a.Bus.SendChoiceCardMessageFor != nil {
+						a.Bus.SendChoiceCardMessageFor(c, targetSessionID, cardKey, it.Send)
+						return
+					}
 					if a.Bus.SendChoiceCardMessage != nil {
 						a.Bus.SendChoiceCardMessage(c, cardKey, it.Send)
 					}

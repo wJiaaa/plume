@@ -27,6 +27,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -148,37 +149,6 @@ func (a *app) wireBus() {
 	a.Bus.RestoreSessionPanelState = bind1(s, deskwin.RestoreSessionPanelState)
 	a.Bus.ExportAllSQLite = a.exportAllSQLite
 	a.Bus.GarbageCollectMediaAsync = bind0(s, deskmedia.GarbageCollectMediaAsync)
-	a.Bus.ForgetSessionScratchAsync = func(ids ...string) {
-		deskmedia.ForgetSessionScratchAsync(s, ids...)
-		if presets := a.AgentRuntime.PromptPresets; presets != nil && len(ids) > 0 {
-			copied := append([]string(nil), ids...)
-			fc := a.AgentRuntime.Workflow.FileChanges
-			a.TurnWG.Add(1)
-			go func() {
-				defer a.TurnWG.Done()
-				for _, id := range copied {
-					presets.Forget(id)
-					if fc != nil && fc.Store != nil {
-						fc.Store.Forget(id)
-					}
-				}
-			}()
-		} else if fc := a.AgentRuntime.Workflow.FileChanges; fc != nil && fc.Store != nil && len(ids) > 0 {
-			copied := append([]string(nil), ids...)
-			a.TurnWG.Add(1)
-			go func() {
-				defer a.TurnWG.Done()
-				for _, id := range copied {
-					fc.Store.Forget(id)
-				}
-			}()
-		}
-		if a.Agent != nil {
-			for _, id := range ids {
-				a.Agent.ForgetSession(id)
-			}
-		}
-	}
 	a.Bus.AppVersionString = bind0R(s, deskupdater.AppVersionString)
 	a.Bus.UpdateProgressRatio = bind0R(s, deskupdater.UpdateProgressRatio)
 	a.Bus.CheckForUpdates = bind1(s, deskupdater.CheckForUpdates)
@@ -188,8 +158,6 @@ func (a *app) wireBus() {
 	a.Bus.HasMainGitDialog = bind0R(s, panelgit.HasMainGitDialog)
 	a.Bus.HasSettingsChildOverlay = bind0R(s, setdialog.HasSettingsChildOverlay)
 	a.Bus.AttachFilePaths = a.attachFilePaths
-	a.Bus.ConfirmRevertMessage = a.confirmRevertMessage
-	a.Bus.RetryLastTurn = a.retryLastTurn
 	a.Bus.CurrentContextUsage = bind0R2(s, chatcomposer.CurrentContextUsage)
 	a.Bus.HasPendingApprovalForSession = bind1R(s, chattools.HasPendingApprovalForSession)
 	a.Bus.NewChatInProject = bind1(s, sidebarproj.NewChatInProject)
@@ -272,7 +240,6 @@ func (a *app) wireBus() {
 	a.Bus.EffectiveDarkTarget = bind1R(s, panelskinstudio.EffectiveDarkTarget)
 	a.Bus.HasModalBackdropOpen = bind0R(s, deskbridge.HasModalBackdropOpen)
 	a.Bus.HasUpdateIndicator = bind0R(s, deskupdater.HasUpdateIndicator)
-	a.Bus.IsSessionHighlightedInSidebar = bind1R(s, deskwin.IsSessionHighlightedInSidebar)
 	a.Bus.UnreadNotificationCount = bind0R(s, deskoverlays.UnreadNotificationCount)
 	a.Bus.StepHistory = a.stepHistory
 	a.Bus.BuildComposerWorkspaceBar = bind2(s, sidebarproj.BuildComposerWorkspaceBar)
@@ -300,14 +267,7 @@ func (a *app) wireBus() {
 	a.Bus.PromoteQueueItemToSteer = a.promoteQueueItemToSteer
 	a.Bus.StopCurrent = a.stopCurrent
 	a.Bus.StopSession = a.stopSession
-	a.Bus.ContinueCurrent = a.continueCurrent
-	a.Bus.ContinueSession = a.continueSession
 	a.Bus.ContextUsageForSession = bind1R2(s, chatcomposer.ContextUsageForSession)
-	a.Bus.BeginInlineEdit = a.beginInlineEdit
-	a.Bus.CancelInlineEdit = a.cancelInlineEdit
-	a.Bus.SubmitInlineEdit = a.submitInlineEdit
-	a.Bus.RequestRevertMessage = a.requestRevertMessage
-	a.Bus.ForkAtMessage = a.forkAtMessage
 	a.Bus.AddQuote = a.addQuote
 	a.Bus.RemoveQuote = a.removeQuote
 	a.Bus.BuildComposer = bind3(s, chatcomposer.BuildComposer)
@@ -351,12 +311,6 @@ func (a *app) wireBus() {
 	a.Bus.OpenPlanPanel = func(c *ui.Context, sid, reqID, title, filePath, md string) {
 		panelplan.OpenPlanPanel(s, c, sid, reqID, title, filePath, md)
 	}
-	a.Bus.TogglePlanMode = func(c *ui.Context) {
-		turnhost.TogglePlanMode(s, c)
-	}
-	a.Bus.SendChoiceCardMessage = func(c *ui.Context, cardKey, text string) {
-		turnhost.SendChoiceCardMessage(s, c, cardKey, text)
-	}
 	a.Bus.DismissChoiceCard = func(sid, cardKey string) {
 		turnhost.DismissChoiceCard(s, sid, cardKey)
 	}
@@ -394,4 +348,16 @@ func (a *app) wireBus() {
 	a.Bus.OpenMemoryFilePreview = bind2(s, turnhost.OpenMemoryFilePreview)
 	a.Bus.HasExtensionsModalOpen = bind0R(s, turnhost.HasExtensionsModalOpen)
 	a.Bus.RefreshPendingHooks = bind1(s, turnhost.RefreshPendingHooksForWorkspace)
+	sessionops.WireBus(s, sessionops.BusDeps{
+		StartTurn:              a.startTurn,
+		TruncateAndRun:         a.truncateAndRunTurn,
+		OpenSession:            a.openSession,
+		EffectivePermissionFor: a.effectivePermissionFor,
+		RequestEditResend:      turnhost.RequestEditResendWithFilesFor,
+		RequestRevertWithFilesFor: func(c *ui.Context, sid string, msg *state.ChatMessage, last bool, fb func(*ui.Context, string, *state.ChatMessage, bool)) {
+			turnhost.RequestRevertWithFilesFor(s, c, sid, msg, last, fb)
+		},
+		TogglePlanModeFor:        bind2(s, turnhost.TogglePlanModeFor),
+		SendChoiceCardMessageFor: bind4(s, turnhost.SendChoiceCardMessageFor),
+	})
 }

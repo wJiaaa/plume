@@ -3,6 +3,8 @@ package turnhost
 
 import (
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -178,9 +180,174 @@ func refreshOpenReviewPanelsAsync(a *state.App, mgr *filechanges.Manager, sid, c
 }
 
 func refreshAfterDiskChange(a *state.App, cwd string) {
-	chatfilelink.InvalidateFileExistCache(a)
-	if cwd != "" {
-		sidebarproj.RefreshGitStatusFor(a, cwd, true)
+	RefreshWorkspaceAfterDiskChange(a, cwd, "")
+}
+
+// RefreshWorkspaceAfterDiskChange 在工具写文件或撤销回滚后按目标工作区精准刷新文件缓存、Git 状态与匹配面板，
+// 防止后台会话修改项目 B 触发激活会话项目 A 的缓存清空与面板震荡。
+func RefreshWorkspaceAfterDiskChange(a *state.App, scopeCWD, touchedPath string) {
+	if a == nil {
+		return
 	}
-	panelframe.SyncOpenPanelsWorkspace(a, true)
+	cleanScope := canonicalWorkspaceDir(scopeCWD)
+	absTouched := resolveTouchedAbsPath(cleanScope, touchedPath)
+
+	if activeWorkspaceMatchesDiskChange(a, cleanScope, absTouched) {
+		chatfilelink.InvalidateFileExistCache(a)
+	} else {
+		invalidateExternalAndIndexForCWD(a, cleanScope, absTouched)
+	}
+
+	curCWD := canonicalWorkspaceDir(a.CurrentSessionCWD())
+	gitPath := canonicalWorkspaceDir(a.GitStatusPath)
+	if a.Update != nil && cleanScope != "" && (dirsOverlap(cleanScope, curCWD) || dirsOverlap(cleanScope, gitPath)) {
+		sidebarproj.RefreshGitStatusFor(a, scopeCWD, true)
+	}
+
+	if cleanScope == "" || activePanelWorkspaceMatches(a, cleanScope) {
+		panelframe.SyncOpenPanelsWorkspace(a, true)
+	}
+	syncMatchingPopoutPanelsForCWD(a, cleanScope)
+}
+
+func activeWorkspaceMatchesDiskChange(a *state.App, cleanScope, absTouched string) bool {
+	if cleanScope == "" {
+		return true
+	}
+	curCWD := canonicalWorkspaceDir(a.CurrentSessionCWD())
+	existCWD := canonicalWorkspaceDir(a.FileExistCWD)
+	if dirsOverlap(cleanScope, curCWD) || dirsOverlap(cleanScope, existCWD) {
+		return true
+	}
+	if absTouched != "" && (dirsOverlap(absTouched, curCWD) || dirsOverlap(absTouched, existCWD)) {
+		return true
+	}
+	if proj := a.CurrentProject(); proj != nil {
+		for _, extra := range proj.ExtraFolders() {
+			cleanExtra := canonicalWorkspaceDir(extra)
+			if dirsOverlap(cleanScope, cleanExtra) || (absTouched != "" && dirsOverlap(absTouched, cleanExtra)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func activePanelWorkspaceMatches(a *state.App, cleanScope string) bool {
+	if cleanScope == "" {
+		return true
+	}
+	if dirsOverlap(cleanScope, canonicalWorkspaceDir(a.CurrentSessionCWD())) {
+		return true
+	}
+	if proj := a.CurrentProject(); proj != nil {
+		for _, extra := range proj.ExtraFolders() {
+			if dirsOverlap(cleanScope, canonicalWorkspaceDir(extra)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func invalidateExternalAndIndexForCWD(a *state.App, cleanScope, absTouched string) {
+	if a.ExtFileExistCache != nil {
+		if absTouched != "" {
+			delete(a.ExtFileExistCache, absTouched)
+		}
+		if cleanScope != "" {
+			for p := range a.ExtFileExistCache {
+				if dirsOverlap(cleanScope, canonicalWorkspaceDir(p)) {
+					delete(a.ExtFileExistCache, p)
+				}
+			}
+		}
+	}
+	if cleanScope == "" {
+		return
+	}
+	idx := &chatfilelink.MarkdownWorkspaceIndexes
+	idx.Mu.Lock()
+	for root, entry := range idx.Roots {
+		if entry != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(root)) {
+			entry.At = time.Time{}
+			if entry.Indexing {
+				entry.Dirty = true
+			}
+		}
+	}
+	idx.Mu.Unlock()
+}
+
+func syncMatchingPopoutPanelsForCWD(a *state.App, cleanScope string) {
+	if cleanScope == "" {
+		return
+	}
+	for _, pw := range a.PanelWindows {
+		if pw == nil || pw.Tab == nil || pw.OwnerSessionID == a.CurrentID {
+			continue
+		}
+		switch pw.Tab.Kind {
+		case state.PanelFiles:
+			if pw.Tab.Files != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(pw.Tab.Files.RootPath)) && a.Bus.RebindFilesPanel != nil {
+				a.Bus.RebindFilesPanel(pw.Tab.Files, pw.Tab.Files.RootPath, pw.Tab.Files.ExtraRoots, true)
+			}
+		case state.PanelGit:
+			if pw.Tab.Git != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(pw.Tab.Git.Cwd)) && a.Bus.RefreshGitPanel != nil {
+				a.Bus.RefreshGitPanel(pw.Tab.Git)
+			}
+		case state.PanelPreview:
+			if pw.Tab.Preview != nil && dirsOverlap(cleanScope, canonicalWorkspaceDir(pw.Tab.Preview.Path)) && a.Bus.RefreshPreviewIfChanged != nil {
+				a.Bus.RefreshPreviewIfChanged(pw.Tab.Preview)
+			}
+		}
+	}
+}
+
+func resolveTouchedAbsPath(cleanScope, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	p := raw
+	if !filepath.IsAbs(p) {
+		if cleanScope == "" {
+			return ""
+		}
+		p = filepath.Join(cleanScope, filepath.FromSlash(p))
+	}
+	return canonicalWorkspaceDir(p)
+}
+
+func canonicalWorkspaceDir(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	clean := filepath.Clean(raw)
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != "" {
+		return filepath.Clean(resolved)
+	}
+	return clean
+}
+
+func dirsOverlap(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	return pathWithinDir(a, b) || pathWithinDir(b, a)
+}
+
+func pathWithinDir(base, target string) bool {
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == "" || rel == "." {
+		return err == nil && rel == "."
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

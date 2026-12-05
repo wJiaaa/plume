@@ -14,10 +14,46 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// contextWriteMu 序列化同一会话的计划模式与选择卡关闭等 sessions.context 局部写盘，杜绝快速连点引发后台协程乱序覆盖。
-var contextWriteMu sync.Mutex
+type sessionContextLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
 
-// PersistSessionContextAsync 在后台串行更新 sessions.context 并纳入 TurnWG 生命周期回收。
+// sessionContextLocker 按 sessionID 分配键控互斥锁并带引用计数自动回收：
+// 同一会话的 sessions.context 写盘严格串行，不同会话并发写入互不阻塞且零内存泄漏。
+type sessionContextLocker struct {
+	mu    sync.Mutex
+	locks map[string]*sessionContextLockEntry
+}
+
+func (l *sessionContextLocker) lock(sessionID string) func() {
+	l.mu.Lock()
+	if l.locks == nil {
+		l.locks = map[string]*sessionContextLockEntry{}
+	}
+	entry := l.locks[sessionID]
+	if entry == nil {
+		entry = &sessionContextLockEntry{}
+		l.locks[sessionID] = entry
+	}
+	entry.refs++
+	l.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		l.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 && l.locks[sessionID] == entry {
+			delete(l.locks, sessionID)
+		}
+		l.mu.Unlock()
+	}
+}
+
+var sessionContextLocks sessionContextLocker
+
+// PersistSessionContextAsync 按目标 sessionID 串行在后台更新 sessions.context 并纳入 TurnWG 生命周期回收。
 func PersistSessionContextAsync(a *state.App, sessionID string, mutate func(*session.ContextRecord)) {
 	if a == nil || a.Store == nil || sessionID == "" || mutate == nil {
 		return
@@ -26,8 +62,8 @@ func PersistSessionContextAsync(a *state.App, sessionID string, mutate func(*ses
 	a.TurnWG.Add(1)
 	go func() {
 		defer a.TurnWG.Done()
-		contextWriteMu.Lock()
-		defer contextWriteMu.Unlock()
+		unlock := sessionContextLocks.lock(sessionID)
+		defer unlock()
 		if err := store.UpdateContext(context.Background(), sessionID, mutate); err != nil {
 			log.Printf("plume: persist session context failed for %q: %v", sessionID, err)
 		}
@@ -68,19 +104,26 @@ func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 }
 
 // TogglePlanMode 切换当前活跃会话或草稿的计划模式，并给出轻提示。
-func TogglePlanMode(a *state.App, _ *ui.Context) {
+func TogglePlanMode(a *state.App, c *ui.Context) {
 	if a == nil {
 		return
 	}
-	sid := a.CurrentID
-	if sid != "" {
-		if sum, ok := a.FindSession(sid); ok && sum.IsSubsession() {
+	TogglePlanModeFor(a, c, a.CurrentID)
+}
+
+// TogglePlanModeFor 切换指定会话（空 ID 表示未建会话草稿）的计划模式，并给出轻提示。
+func TogglePlanModeFor(a *state.App, _ *ui.Context, sessionID string) {
+	if a == nil {
+		return
+	}
+	if sessionID != "" {
+		if sum, ok := a.FindSession(sessionID); ok && sum.IsSubsession() {
 			a.PushToast(ui.Toast{Title: locales.PlanModeSubsessionDenied()})
 			return
 		}
 	}
-	next := !IsSessionPlanMode(a, sid)
-	SetSessionPlanMode(a, sid, next)
+	next := !IsSessionPlanMode(a, sessionID)
+	SetSessionPlanMode(a, sessionID, next)
 	if next {
 		a.PushToast(ui.Toast{Title: locales.PlanModeEnabledToast()})
 	} else {
@@ -88,7 +131,7 @@ func TogglePlanMode(a *state.App, _ *ui.Context) {
 	}
 }
 
-// ExecuteSlashPlan 执行 `/plan` 或 `/plan <任务>`：无参仅切换并清空草稿；带任务时强开计划模式并立即发送任务。
+// ExecuteSlashPlan 对当前活跃会话执行 `/plan` 或 `/plan <任务>`。
 func ExecuteSlashPlan(
 	a *state.App,
 	rest string,
@@ -99,22 +142,36 @@ func ExecuteSlashPlan(
 	if a == nil {
 		return
 	}
-	sid := a.CurrentID
-	if sid != "" {
-		if sum, ok := a.FindSession(sid); ok && sum.IsSubsession() {
+	ExecuteSlashPlanFor(a, a.CurrentID, rest, setText, clearDraft, sendRest)
+}
+
+// ExecuteSlashPlanFor 对指定会话执行 `/plan` 或 `/plan <任务>`：无参仅切换并清空草稿；带任务时强开计划模式并立即发送任务。
+func ExecuteSlashPlanFor(
+	a *state.App,
+	sessionID string,
+	rest string,
+	setText func(string),
+	clearDraft func(setText func(string)),
+	sendRest func(text string),
+) {
+	if a == nil {
+		return
+	}
+	if sessionID != "" {
+		if sum, ok := a.FindSession(sessionID); ok && sum.IsSubsession() {
 			a.PushToast(ui.Toast{Title: locales.PlanModeSubsessionDenied()})
 			return
 		}
 	}
 	task := strings.TrimSpace(rest)
 	if task == "" {
-		TogglePlanMode(a, nil)
+		TogglePlanModeFor(a, nil, sessionID)
 		if clearDraft != nil {
 			clearDraft(setText)
 		}
 		return
 	}
-	SetSessionPlanMode(a, sid, true)
+	SetSessionPlanMode(a, sessionID, true)
 	if sendRest != nil {
 		sendRest(task)
 	}

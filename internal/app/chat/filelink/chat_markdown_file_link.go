@@ -12,10 +12,21 @@ import (
 	"plume/internal/ui/engines/markdown"
 )
 
+func (a *view) sessionViewFor(sessionID string) *state.SessionView {
+	if sessionID == "" {
+		return a.Draft
+	}
+	return a.Views[sessionID]
+}
+
 func (a *view) workspaceResolveRevision() uint64 {
+	return a.workspaceResolveRevisionFor(a.ActiveSessionID())
+}
+
+func (a *view) workspaceResolveRevisionFor(sessionID string) uint64 {
 	rev := MarkdownWorkspaceIndexes.Revision.Load()
 	touched := 0
-	if view := a.CurrentView(); view != nil {
+	if view := a.sessionViewFor(sessionID); view != nil {
 		touched = len(view.TouchedFiles)
 	}
 	// 最低位保留为 1，确保即便初始 rev=0 && touched=0 也能让 markdown.Options 启用修订跟踪。
@@ -23,20 +34,24 @@ func (a *view) workspaceResolveRevision() uint64 {
 }
 
 func (a *view) resolveWorkspaceFileRef(cwd, raw string, services ui.Services) state.WorkspaceFileRef {
+	return a.resolveWorkspaceFileRefFor(cwd, a.ActiveSessionID(), raw, services)
+}
+
+func (a *view) resolveWorkspaceFileRefFor(cwd, sessionID, raw string, services ui.Services) state.WorkspaceFileRef {
 	if raw == "" || (cwd == "" && !strings.HasPrefix(raw, LocalLinkScheme)) {
 		return state.WorkspaceFileRef{}
 	}
 	rev := MarkdownWorkspaceIndexes.Revision.Load()
 	touched := 0
-	if view := a.CurrentView(); view != nil {
+	if view := a.sessionViewFor(sessionID); view != nil {
 		touched = len(view.TouchedFiles)
 	}
-	if cached, ok := a.FileRefCache.Lookup(cwd, rev, a.CurrentID, touched, raw); ok {
+	if cached, ok := a.FileRefCache.Lookup(cwd, rev, sessionID, touched, raw); ok {
 		return cached
 	}
-	ref, ready := a.resolveWorkspaceFileRefUncached(cwd, raw, services)
+	ref, ready := a.resolveWorkspaceFileRefUncachedFor(cwd, sessionID, raw, services)
 	if ready {
-		a.FileRefCache.Store(cwd, rev, a.CurrentID, touched, raw, ref)
+		a.FileRefCache.Store(cwd, rev, sessionID, touched, raw, ref)
 	}
 	return ref
 }

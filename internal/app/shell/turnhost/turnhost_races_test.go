@@ -1,0 +1,464 @@
+// turnhost_races_test.go 回归验证多会话并发与分屏下的选择卡隔离、Plan 自动开板可见性、磁盘缓存防震荡、按会话键控锁与非激活会话撤回/压缩隔离。
+package turnhost
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	chatfilelink "plume/internal/app/chat/filelink"
+	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
+	"plume/internal/core/commands"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/core/workspace/filechanges"
+)
+
+func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
+	a := &state.App{
+		Agent:     &agent.Agent{},
+		CurrentID: "sess-a",
+		Models: []state.ComposerModel{
+			{Id: "p/model-a", ProviderID: "p", ModelID: "model-a", Name: "Model A"},
+			{Id: "p/model-b", ProviderID: "p", ModelID: "model-b", Name: "Model B"},
+		},
+		ModelIdx: 0,
+		Sessions: []session.Summary{
+			{ID: "sess-a", Model: "p/model-a"},
+			{ID: "sess-b", Model: "p/model-b"},
+		},
+		Views: map[string]*state.SessionView{
+			"sess-a": {Id: "sess-a"},
+			"sess-b": {Id: "sess-b"},
+		},
+	}
+
+	var sentViewID, sentText string
+	a.Bus.SendMessageToViewWithDelivery = func(view *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) {
+		if view != nil {
+			sentViewID = view.Id
+		}
+		sentText = rawText
+	}
+
+	// 1. 激活会话为 sess-a，显式点击非激活分屏 sess-b 的选择卡必须精确投递到 sess-b。
+	SendChoiceCardMessageFor(a, nil, "sess-b", "sess-b:seq:1:idx:0", "在副屏执行方案 B")
+	if sentViewID != "sess-b" || sentText != "在副屏执行方案 B" {
+		t.Fatalf("SendChoiceCardMessageFor 应精确投递到 sess-b，got view=%q text=%q", sentViewID, sentText)
+	}
+
+	// 2. 显式传入不存在的会话 ID 时应记错并拒绝发送，绝不得静默回落到当前激活会话 sess-a。
+	sentViewID, sentText = "", ""
+	SendChoiceCardMessageFor(a, nil, "sess-missing", "sess-missing:seq:1:idx:0", "不应误发")
+	if sentViewID != "" {
+		t.Fatalf("不存在的显式 sessionID 绝不得误发到激活会话，got view=%q", sentViewID)
+	}
+	if a.AgentRuntime.Workflow.ChoiceError["sess-missing:seq:1:idx:0"] == "" {
+		t.Fatal("显式目标会话缺失时应写入 ChoiceError")
+	}
+
+	// 3. 兼容旧签名 SendChoiceCardMessage 默认投递至 a.CurrentID（sess-a）。
+	SendChoiceCardMessage(a, nil, "sess-a:seq:1:idx:0", "主屏选项")
+	if sentViewID != "sess-a" || sentText != "主屏选项" {
+		t.Fatalf("旧签名 SendChoiceCardMessage 应回落到 CurrentID=sess-a，got view=%q text=%q", sentViewID, sentText)
+	}
+}
+
+func TestBuildHumanRequesterAutoOpensPlanPanelForVisibleSplitSession(t *testing.T) {
+	var updateMu sync.Mutex
+	var queued chan struct{}
+	a := &state.App{
+		CurrentID: "sess-a",
+	}
+	a.Update = func(fn func()) {
+		updateMu.Lock()
+		fn()
+		ch := queued
+		queued = nil
+		updateMu.Unlock()
+		if ch != nil {
+			close(ch)
+		}
+	}
+	var openedSessions []string
+	a.Bus.OpenPlanPanel = func(_ *ui.Context, sid, _, _, _, _ string) {
+		openedSessions = append(openedSessions, sid)
+	}
+
+	// 模拟双会话分屏：sess-b 为副屏可见会话，sess-c 为后台不可见会话。
+	deskwin.SetExtraSessionVisibilityCheck(a, func(sid string) bool { return sid == "sess-b" })
+	t.Cleanup(func() { deskwin.SetExtraSessionVisibilityCheck(a, nil) })
+
+	payload, _ := json.Marshal(statewf.PlanPayload{Title: "分屏计划", Plan: "## Goal\n测试"})
+	for _, tc := range []struct {
+		id  string
+		sid string
+	}{
+		{id: "req-b", sid: "sess-b"},
+		{id: "req-c", sid: "sess-c"},
+	} {
+		ready := make(chan struct{})
+		updateMu.Lock()
+		queued = ready
+		updateMu.Unlock()
+		reqCtx, cancel := context.WithCancel(context.Background())
+		req := BuildHumanRequester(a, tc.sid)
+		done := make(chan struct{})
+		go func(id, sid string) {
+			defer close(done)
+			_, _ = req(reqCtx, workflow.HumanRequest{
+				ID: id, SessionID: sid, Kind: workflow.HumanKindPlan, Title: "分屏计划", Payload: payload,
+			})
+		}(tc.id, tc.sid)
+		select {
+		case <-ready:
+		case <-time.After(2 * time.Second):
+			cancel()
+			<-done
+			t.Fatalf("等待计划请求 %s 入队超时", tc.id)
+		}
+		cancel()
+		<-done
+	}
+
+	if len(openedSessions) != 1 || openedSessions[0] != "sess-b" {
+		t.Fatalf("仅可见的副屏会话 sess-b 应自动展开计划面板，隐藏会话 sess-c 不应误开：got=%v", openedSessions)
+	}
+}
+
+func TestApplyToolDonePreservesUnrelatedWorkspaceCachesAndPanels(t *testing.T) {
+	projA := t.TempDir()
+	projB := t.TempDir()
+	canonA := canonicalWorkspaceDir(projA)
+	canonB := canonicalWorkspaceDir(projB)
+
+	a := &state.App{
+		CurrentID: "sess-a",
+		Sessions: []session.Summary{
+			{ID: "sess-a", CWD: projA},
+			{ID: "sess-b", CWD: projB},
+		},
+		Views: map[string]*state.SessionView{
+			"sess-a": {Id: "sess-a"},
+			"sess-b": {Id: "sess-b"},
+		},
+	}
+	a.FileExistCWD = projA
+	a.FileExistCache = map[string]state.WorkspacePathKind{"a.go": state.WorkspacePathFile}
+	a.ExtFileExistCache = map[string]state.WorkspacePathKind{
+		filepath.Join(canonA, "keep.go"):   state.WorkspacePathFile,
+		filepath.Join(canonB, "change.go"): state.WorkspacePathFile,
+	}
+	a.GitStatusPath = projA
+
+	// 预置两个目录的工作区索引时间戳。
+	idx := &chatfilelink.MarkdownWorkspaceIndexes
+	freshAt := time.Now()
+	idx.Mu.Lock()
+	if idx.Roots == nil {
+		idx.Roots = map[string]*chatfilelink.WorkspaceIndexEntry{}
+	}
+	idx.Roots[canonA] = &chatfilelink.WorkspaceIndexEntry{At: freshAt}
+	idx.Roots[canonB] = &chatfilelink.WorkspaceIndexEntry{At: freshAt}
+	idx.Mu.Unlock()
+	t.Cleanup(func() {
+		idx.Mu.Lock()
+		delete(idx.Roots, canonA)
+		delete(idx.Roots, canonB)
+		idx.Mu.Unlock()
+	})
+
+	// 1. 后台会话 B 修改 projB 文件：绝不得清空 projA 的 FileExistCache 或劫持 GitStatusPath。
+	curReplyB := &state.ChatMessage{Id: 1}
+	depsB := CallbackDeps{
+		App:               a,
+		View:              a.Views["sess-b"],
+		CurReply:          &curReplyB,
+		ScopeCWD:          projB,
+		SessionID:         "sess-b",
+		RecordTouchedFile: sessionops.RecordTouchedFile,
+	}
+	applyToolDone(depsB,
+		llm.Content{ID: "call-b", Name: "write", Input: []byte(`{"path":"change.go"}`)},
+		llm.Content{DiffPath: "change.go"},
+	)
+
+	if len(a.FileExistCache) != 1 || a.FileExistCache["a.go"] != state.WorkspacePathFile || a.FileExistCWD != projA {
+		t.Fatalf("后台修改 projB 不得清空激活会话 projA 的 FileExistCache：cache=%v cwd=%q", a.FileExistCache, a.FileExistCWD)
+	}
+	if a.GitStatusPath != projA {
+		t.Fatalf("后台修改 projB 不得劫持激活会话的 GitStatusPath：got=%q want=%q", a.GitStatusPath, projA)
+	}
+	if _, still := a.ExtFileExistCache[filepath.Join(canonB, "change.go")]; still {
+		t.Fatal("ExtFileExistCache 中属于 projB 的被改文件条目应精准清除")
+	}
+	if _, kept := a.ExtFileExistCache[filepath.Join(canonA, "keep.go")]; !kept {
+		t.Fatal("ExtFileExistCache 中属于 projA 的条目不应被误删")
+	}
+	idx.Mu.Lock()
+	atA := idx.Roots[canonA].At
+	atB := idx.Roots[canonB].At
+	idx.Mu.Unlock()
+	if atA.IsZero() {
+		t.Fatal("projA 的工作区索引不应因 projB 工具写入被标过期")
+	}
+	if !atB.IsZero() {
+		t.Fatal("projB 的工作区索引应被精准标过期以便按需刷新")
+	}
+
+	// 2. 激活会话 A 修改 projA 文件：应正常清空 projA 的 FileExistCache。
+	curReplyA := &state.ChatMessage{Id: 2}
+	depsA := CallbackDeps{
+		App:               a,
+		View:              a.Views["sess-a"],
+		CurReply:          &curReplyA,
+		ScopeCWD:          projA,
+		SessionID:         "sess-a",
+		RecordTouchedFile: sessionops.RecordTouchedFile,
+	}
+	applyToolDone(depsA,
+		llm.Content{ID: "call-a", Name: "write", Input: []byte(`{"path":"a.go"}`)},
+		llm.Content{DiffPath: "a.go"},
+	)
+	if a.FileExistCache != nil || a.FileExistCWD != "" {
+		t.Fatalf("修改激活工作区 projA 应清空 FileExistCache：cache=%v cwd=%q", a.FileExistCache, a.FileExistCWD)
+	}
+}
+
+func TestPlanModeKeyedLockAndConcurrentSessionsRaceFree(t *testing.T) {
+	// 1. 验证按 sessionID 键控互斥锁：持锁 sess-a 时 sess-b 立即可获取与释放，绝不跨会话阻塞。
+	var locker sessionContextLocker
+	unlockA := locker.lock("sess-a")
+	bDone := make(chan struct{})
+	go func() {
+		unlockB := locker.lock("sess-b")
+		unlockB()
+		close(bDone)
+	}()
+	select {
+	case <-bDone:
+	case <-time.After(time.Second):
+		unlockA()
+		t.Fatal("不同会话的键控锁互相阻塞，未能按 sessionID 隔离")
+	}
+	unlockA()
+	locker.mu.Lock()
+	remaining := len(locker.locks)
+	locker.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("全部释放后键控锁表应自动回收归零，剩余=%d", remaining)
+	}
+
+	// 2. 真实 SQLite Store 上两会话并发持久化 context 与 TogglePlanModeFor / ExecuteSlashPlanFor 零竞态、互不串改。
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	sA, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sB, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &state.App{
+		Store:     store,
+		CurrentID: sA.ID,
+		Sessions:  []session.Summary{sA, sB},
+	}
+
+	// 在主线程按目标 sessionID 切换 sB 为开、sA 为关，再并发触发多轮异步 context 写盘。
+	TogglePlanModeFor(a, nil, sB.ID) // sB: true
+	if IsSessionPlanMode(a, sA.ID) {
+		t.Fatal("切换 sB 计划模式不得串改当前激活会话 sA")
+	}
+	if !IsSessionPlanMode(a, sB.ID) {
+		t.Fatal("TogglePlanModeFor 应开启 sB 计划模式")
+	}
+
+	var sentTask string
+	ExecuteSlashPlanFor(a, sA.ID, "重构模块 A", nil, nil, func(text string) { sentTask = text })
+	if sentTask != "重构模块 A" || !IsSessionPlanMode(a, sA.ID) {
+		t.Fatalf("ExecuteSlashPlanFor 应强开 sA 计划模式并发送任务，got task=%q planA=%v", sentTask, IsSessionPlanMode(a, sA.ID))
+	}
+	TogglePlanModeFor(a, nil, sA.ID) // sA: false
+
+	// 并发对 sA 与 sB 连续异步写入不同字段，验证 -race 下零竞争且数据互不串改。
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			PersistSessionContextAsync(a, sA.ID, func(cur *session.ContextRecord) {
+				cur.PlanMode = false
+				cur.DismissedChoiceCard = "card-a"
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			PersistSessionContextAsync(a, sB.ID, func(cur *session.ContextRecord) {
+				cur.PlanMode = true
+				cur.DismissedChoiceCard = "card-b"
+			})
+		}()
+	}
+	wg.Wait()
+	a.TurnWG.Wait()
+
+	recA, err := store.Context(ctx, sA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recB, err := store.Context(ctx, sB.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recA.PlanMode || recA.DismissedChoiceCard != "card-a" {
+		t.Fatalf("sA 持久化上下文被串改：%+v", recA)
+	}
+	if !recB.PlanMode || recB.DismissedChoiceCard != "card-b" {
+		t.Fatalf("sB 持久化上下文被串改：%+v", recB)
+	}
+}
+
+func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
+	dataDir := t.TempDir()
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	cwdA := t.TempDir()
+	cwdB := t.TempDir()
+	fileB := filepath.Join(cwdB, "target.go")
+	if err := os.WriteFile(fileB, []byte("package b\n// v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sA, err := store.CreateInProject(ctx, "proj-a", cwdA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sB, err := store.CreateInProject(ctx, "proj-b", cwdB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fcMgr := filechanges.NewManager(dataDir)
+	rel, beforePtr, beforeStat, warn, err := fcMgr.CaptureBeforeToolWrite(fileB, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fileB, []byte("package b\n// v2\n"), 0o644); err != nil {
+		rel()
+		t.Fatal(err)
+	}
+	ref := fcMgr.RecordAfterToolWrite(sB.ID, cwdB, fileB, beforePtr, beforeStat, "package b\n// v2\n", warn)
+	rel()
+
+	_ = store.Append(ctx, sB.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "修改 B 的代码"}}})
+	_ = store.Append(ctx, sB.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "已修改"}}})
+
+	msgA := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "会话 A 的问题", Done: true}
+	msgB := &state.ChatMessage{Id: 10, Seq: 0, Mine: true, Text: "修改 B 的代码", Done: true}
+	replyB := &state.ChatMessage{
+		Id: 11, Seq: 1, Mine: false, Text: "已修改", Done: true,
+		ToolCalls: []*state.ToolCallEntry{{Id: "call-1", Name: "write", Done: true, Changes: ref}},
+	}
+
+	sB.Model = "p/model-b"
+	sA.Model = "p/model-a"
+	a := &state.App{
+		DataDir:   dataDir,
+		Store:     store,
+		Agent:     &agent.Agent{},
+		CurrentID: sA.ID,
+		Models: []state.ComposerModel{
+			{Id: "p/model-a", ProviderID: "p", ModelID: "model-a"},
+			{Id: "p/model-b", ProviderID: "p", ModelID: "model-b"},
+		},
+		ModelIdx: 0,
+		Sessions: []session.Summary{sA, sB},
+		Views: map[string]*state.SessionView{
+			sA.ID: {Id: sA.ID, Messages: []*state.ChatMessage{msgA}},
+			sB.ID: {Id: sB.ID, Messages: []*state.ChatMessage{msgB, replyB}},
+		},
+	}
+	a.AgentRuntime.Workflow.FileChanges = fcMgr
+	a.Input = "正在输入的 A 草稿"
+	a.Attachments = []state.PendingAttachment{{Id: "att-a", Name: "a.png"}}
+
+	// 1. 对非激活会话 sB 调用 RequestEditResendWithFilesFor（无文件变更的另一条消息）验证严格命中 sB 模型而非 sA 模型。
+	msgBNoChange := &state.ChatMessage{Id: 12, Seq: 2, Mine: true, Text: "无文件变更消息", Done: true}
+	a.Views[sB.ID].Messages = append(a.Views[sB.ID].Messages, msgBNoChange)
+	var resendViewID, resendModelID string
+	RequestEditResendWithFilesFor(a, sB.ID, msgBNoChange, "编辑后的 B", func(v *state.SessionView, _ int, _ string, _ []llm.Content, m state.ComposerModel, _ ...llm.FileAttachment) {
+		resendViewID = v.Id
+		resendModelID = m.Id
+	})
+	if resendViewID != sB.ID || resendModelID != "p/model-b" {
+		t.Fatalf("RequestEditResendWithFilesFor 应命中 sB 及其模型 p/model-b，got view=%q model=%q", resendViewID, resendModelID)
+	}
+	a.Views[sB.ID].Messages = a.Views[sB.ID].Messages[:2]
+
+	// 2. 对非激活会话 sB 发起连文件撤回并执行（Update==nil 同步路径）：
+	//    磁盘回滚 v1，sB 消息清空，草稿恢复到 sB 的 Drafts/SessionUIStore，激活会话 sA 丝毫不受污染。
+	RequestRevertWithFilesFor(a, nil, sB.ID, msgB, true, nil)
+	if a.AgentRuntime.Workflow.RevertModal == nil || a.AgentRuntime.Workflow.RevertModal.SessionID != sB.ID {
+		t.Fatalf("RevertModal 应绑定到非激活会话 sB，actual=%+v", a.AgentRuntime.Workflow.RevertModal)
+	}
+	ExecuteRevertWithFiles(a, nil, true, nil)
+
+	gotBytes, err := os.ReadFile(fileB)
+	if err != nil || string(gotBytes) != "package b\n// v1\n" {
+		t.Fatalf("非激活会话连文件撤回后磁盘应回到 v1，err=%v content=%q", err, string(gotBytes))
+	}
+	if len(a.Views[sB.ID].Messages) != 0 {
+		t.Fatalf("sB 消息应已截断清空，剩余=%d", len(a.Views[sB.ID].Messages))
+	}
+	if a.Drafts[sB.ID].Text != "修改 B 的代码" || a.SessionUIStore[sB.ID].Draft.Text != "修改 B 的代码" {
+		t.Fatalf("sB 撤回草稿应精准恢复到 sB 专属草稿存储，draft=%+v ui=%+v", a.Drafts[sB.ID], a.SessionUIStore[sB.ID])
+	}
+	if a.Input != "正在输入的 A 草稿" || a.PendingDraftSet || len(a.Attachments) != 1 || a.Attachments[0].Id != "att-a" {
+		t.Fatalf("撤回非激活会话 sB 不得污染激活会话 sA 的输入框与附件：input=%q pendingSet=%v atts=%+v", a.Input, a.PendingDraftSet, a.Attachments)
+	}
+	if len(a.Views[sA.ID].Messages) != 1 {
+		t.Fatalf("撤回 sB 不得影响 sA 消息列表，len=%d", len(a.Views[sA.ID].Messages))
+	}
+}
+
+func TestSessionHasDraftAttachmentsIsolation(t *testing.T) {
+	a := &state.App{
+		CurrentID: "sess-a",
+		Drafts: map[string]state.SessionDraft{
+			"sess-c": {Attachments: []state.PendingAttachment{{Id: "att-c", Name: "c.txt"}}},
+		},
+	}
+	a.Attachments = []state.PendingAttachment{{Id: "att-a", Name: "a.txt"}}
+
+	if !sessionops.SessionHasDraftAttachments(a, "sess-a") {
+		t.Fatal("当前激活会话 sess-a 带有附件时应返回 true")
+	}
+	if sessionops.SessionHasDraftAttachments(a, "sess-b") {
+		t.Fatal("非激活且无草稿附件的 sess-b 不应误计入激活会话 sess-a 的附件")
+	}
+	if !sessionops.SessionHasDraftAttachments(a, "sess-c") {
+		t.Fatal("非激活会话 sess-c 自身草稿带有附件时应返回 true")
+	}
+}

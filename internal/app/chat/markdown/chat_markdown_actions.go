@@ -217,3 +217,73 @@ func markdownPathRunsProgram(path string, info os.FileInfo, platform string) boo
 	}
 	return markdownExecutableExtensions["all"][ext] || markdownExecutableExtensions[platform][ext]
 }
+
+// bindMarkdownLinkHandlers 按值捕获当次绑定的 cwd/sessionID/msgs/svc 挂接 OnLink 与 LinkMenu，
+// 防止延迟触发的右键菜单或链接点击读到被其他消息/分屏覆写的共享字段。
+func (a *view) bindMarkdownLinkHandlers(c *ui.Context, opts *markdown.Options, cwd, sessionID string, msgs locales.Messages, svc ui.Services) {
+	opts.OnLink = func(dest string) {
+		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
+			filelink.HandleMarkdownLinkClickFor(a.App, c, dest, cwd, sessionID)
+			return
+		}
+		ref := filelink.ResolveWorkspaceFileRefFor(a.App, cwd, sessionID, dest, svc)
+		if !ref.Ok {
+			// 点击为低频交互：若后台工作区索引尚未扫完，回落到同步安全路径校验，避免点击落空。
+			ref = filelink.ParseWorkspaceFileRefForSession(a.App, cwd, sessionID, dest, false)
+		}
+		if ref.Ok {
+			if len(ref.Choices) > 1 {
+				cands := make([]string, 0, len(ref.Choices))
+				for _, ch := range ref.Choices {
+					cands = append(cands, ch.AbsPath)
+				}
+				if safe := filelink.FilterSafeCandidatePaths(a.App, cands); len(safe) > 0 {
+					a.CloseTransientPopovers()
+					a.FileCandidatesMenu = &state.FileCandidatesMenuState{
+						Raw:        ref.Written,
+						Line:       ref.Line,
+						Candidates: safe,
+					}
+					return
+				}
+				a.PushToast(ui.Toast{Title: fmt.Sprintf("%s（%d）", msgs.MdContextOpenInFiles(), len(ref.Choices)), Type: "warning"})
+				return
+			}
+			a.openMarkdownFile(c, ref)
+			return
+		}
+		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
+			svc.OpenURL(dest)
+		}
+	}
+	opts.LinkMenu = func(m *ui.Menu, dest string) {
+		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
+			filelink.BuildMarkdownLinkContextMenuFor(a.App, c, m, dest, cwd, sessionID)
+			return
+		}
+		ref := filelink.ResolveWorkspaceFileRefFor(a.App, cwd, sessionID, dest, svc)
+		if !ref.Ok {
+			ref = filelink.ParseWorkspaceFileRefForSession(a.App, cwd, sessionID, dest, false)
+		}
+		if ref.Ok {
+			a.buildMarkdownFileMenu(c, m, ref, msgs, svc)
+			return
+		}
+		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
+			browserLabel := msgs.MdContextOpenBrowser()
+			if name := filelink.MarkdownDefaultAppName(dest, svc); name != "" {
+				browserLabel = msgs.MdContextOpenInBrowserName(name)
+			} else if bn := kit.DetectDefaultBrowserName(); bn != "" && !strings.HasPrefix(dest, "mailto:") {
+				browserLabel = msgs.MdContextOpenInBrowserName(bn)
+			}
+			if m.Item(browserLabel).Chosen() {
+				svc.OpenURL(dest)
+			}
+			if m.Item(msgs.MdContextCopyLink()).Chosen() {
+				a.copyMarkdownText(svc, dest, msgs)
+			}
+			m.Separator()
+		}
+		m.EditItems()
+	}
+}

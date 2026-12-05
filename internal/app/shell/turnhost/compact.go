@@ -9,6 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
@@ -81,6 +83,46 @@ func latestReplySeqAndFinishedAt(msgs []*state.ChatMessage) (int, time.Time) {
 	return afterSeq, lastReqAt
 }
 
+// ExecuteCompactForSession 按目标 sessionID 解析会话视图、模型与专属草稿附件上下文并启动手动压缩。
+func ExecuteCompactForSession(
+	a *state.App,
+	sessionID string,
+	note string,
+	createModel func(state.ComposerModel) agent.Model,
+	clearDraft func(),
+	pushToast func(ui.Toast),
+) {
+	if a == nil {
+		return
+	}
+	view := sessionops.ResolveSessionView(a, sessionID)
+	var turnModel agent.Model
+	windowTokens := 128_000
+	if view != nil && view.Id != "" {
+		if mdl, ok := chatmodelmenu.ModelForSession(a, view.Id); ok {
+			if createModel != nil {
+				turnModel = createModel(mdl)
+			}
+			if mdl.ContextTokens > 0 {
+				windowTokens = mdl.ContextTokens
+			}
+		}
+	}
+	hasAtt := view != nil && sessionops.SessionHasDraftAttachments(a, view.Id)
+	RunManualCompaction(ManualCompactDeps{
+		App:            a,
+		View:           view,
+		Agent:          a.Agent,
+		Model:          turnModel,
+		WindowTokens:   windowTokens,
+		Note:           note,
+		HasAttachments: hasAtt,
+		ClearDraft:     clearDraft,
+		PushToast:      pushToast,
+		Update:         a.Update,
+	})
+}
+
 // RunManualCompaction 校验运行态、加载/截断/并发压缩互斥与附件/引文限制，并执行手动上下文压缩。
 func RunManualCompaction(d ManualCompactDeps) bool {
 	if d.App == nil || d.Agent == nil {
@@ -94,7 +136,7 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		emitCompactToast(d, ui.Toast{Title: locales.CompactBusyError(), Type: "error"})
 		return false
 	}
-	hasAtt := d.HasAttachments || (d.View.Id == d.App.CurrentID && (len(d.App.Attachments) > 0 || len(d.App.Quotes) > 0))
+	hasAtt := d.HasAttachments || sessionops.SessionHasDraftAttachments(d.App, d.View.Id)
 	if hasAtt {
 		emitCompactToast(d, ui.Toast{Title: locales.CompactHasAttachmentError(), Type: "error"})
 		return false

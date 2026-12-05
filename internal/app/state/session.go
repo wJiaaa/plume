@@ -135,14 +135,6 @@ type TurnRunMetrics struct {
 	TraceChars   int
 }
 
-// draftQuote 是输入框上方挂着的一条对话引用（对齐旧 Plume DraftQuote）。
-type DraftQuote struct {
-	Id     string
-	Text   string
-	From   string // "user" | "assistant"
-	Handle ui.Handle
-}
-
 // retryEntry 记录一次请求波动的完整生命周期（对齐旧 Plume HiccupRow）。
 type RetryEntry struct {
 	Outcome  string // "waiting" | "recovered" | "stopped" | "gave_up"

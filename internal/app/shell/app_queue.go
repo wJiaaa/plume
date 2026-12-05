@@ -3,9 +3,7 @@ package shell
 
 import (
 	"context"
-	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -14,6 +12,7 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
@@ -194,24 +193,8 @@ func (a *app) sendMessageToViewWithDelivery(view *state.SessionView, allowCreate
 	a.startTurn(view, outText, images, false, model, fileRefs...)
 }
 
-var nextQueueSeq atomic.Uint64
-
 func newQueueItem(text string, images []llm.Content, fileRefs ...llm.FileAttachment) session.QueueItem {
-	seq := nextQueueSeq.Add(1)
-	display := ""
-	if len(fileRefs) > 0 {
-		if stripped := deskmedia.StripInlineAttachmentBlocks(text); stripped != "" && stripped != text {
-			display = stripped
-		}
-	}
-	return session.QueueItem{
-		ID:          fmt.Sprintf("q-%d-%d", time.Now().UnixNano(), seq),
-		Text:        text,
-		DisplayText: display,
-		Attachments: images,
-		FileRefs:    append([]llm.FileAttachment(nil), fileRefs...),
-		CreatedAt:   time.Now().UnixMilli(),
-	}
+	return sessionops.NewQueueItem(text, images, fileRefs...)
 }
 
 func (a *app) enqueueToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
@@ -254,15 +237,7 @@ func (a *app) prependToQueue(view *state.SessionView, item session.QueueItem) {
 }
 
 func (a *app) removeQueueItemMemory(view *state.SessionView, itemID string) {
-	if view == nil || itemID == "" {
-		return
-	}
-	for i := range view.Queue {
-		if view.Queue[i].ID == itemID {
-			view.Queue = append(view.Queue[:i], view.Queue[i+1:]...)
-			return
-		}
-	}
+	sessionops.RemoveQueueItemMemory(view, itemID)
 }
 
 func (a *app) takeQueueItem(view *state.SessionView, itemID string) (session.QueueItem, bool) {
@@ -293,14 +268,7 @@ func (a *app) editQueueItem(c *ui.Context, view *state.SessionView, itemID strin
 	draft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(&a.App, &state.ChatMessage{
 		Mine: true, Text: picked.Text, DisplayText: picked.DisplayText, Images: picked.Attachments, FileRefs: picked.FileRefs,
 	})
-	a.PendingDraft, a.PendingDraftSet, a.PendingFocusEnd = draft, true, true
-	a.AttachmentChips.Reset()
-	a.Attachments = restoredAtts
-	if c != nil {
-		a.InputHandle.Focus(c)
-	} else {
-		a.PendingFocus = true
-	}
+	sessionops.RestoreSessionDraft(&a.App, c, view.Id, draft, restoredAtts, true)
 }
 
 func (a *app) moveQueueItem(view *state.SessionView, itemID string, delta int) {

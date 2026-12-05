@@ -2,6 +2,7 @@
 package windows
 
 import (
+	"sync"
 	"testing"
 
 	"plume/internal/app/state"
@@ -63,5 +64,50 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	}
 	if len(sent) != 2 || sent[1] != "plain follow-up" {
 		t.Fatalf("二次发送失败，独立会话窗可能已被锁死：got=%v", sent)
+	}
+}
+
+func TestExtraSessionVisibilityCheckAndConcurrentReads(t *testing.T) {
+	a := &state.App{
+		CurrentID: "sess-primary",
+		SessionWindows: map[string]*state.SessionPopoutWindow{
+			"sess-popout": {SessionID: "sess-popout"},
+		},
+	}
+	if !IsSessionVisible(a, "sess-primary") || !IsSessionVisible(a, "sess-popout") {
+		t.Fatal("主窗当前会话与独立会话窗应默认可见")
+	}
+	if IsSessionVisible(a, "sess-secondary") || IsSessionHighlightedInSidebar(a, "sess-secondary") {
+		t.Fatal("未注册分屏钩子时副屏会话不应被误判可见")
+	}
+	if !IsSessionVisibleWith(a, "sess-secondary", "sess-secondary") || !IsSessionHighlightedInSidebarWith(a, "sess-secondary", "sess-secondary") {
+		t.Fatal("通过附加可见集合传入时应判定可见并高亮")
+	}
+
+	SetExtraSessionVisibilityCheck(a, func(sid string) bool { return sid == "sess-secondary" })
+	t.Cleanup(func() { SetExtraSessionVisibilityCheck(a, nil) })
+	if !IsSessionVisible(a, "sess-secondary") || !IsSessionHighlightedInSidebar(a, "sess-secondary") {
+		t.Fatal("注册双屏可见性检查钩子后，副屏会话应同时判定可见且侧栏高亮")
+	}
+
+	// 并发读写检查钩子在 -race 下必须零数据竞争。
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_ = IsSessionVisible(a, "sess-secondary")
+			_ = IsSessionHighlightedInSidebar(a, "sess-secondary")
+		}()
+		go func() {
+			defer wg.Done()
+			SetExtraSessionVisibilityCheck(a, func(sid string) bool { return sid == "sess-secondary" })
+		}()
+	}
+	wg.Wait()
+
+	SetExtraSessionVisibilityCheck(a, nil)
+	if IsSessionVisible(a, "sess-secondary") {
+		t.Fatal("传入 nil 解除注册后不应继续命中旧可见性钩子")
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -82,8 +83,9 @@ func BuildHumanRequester(a *state.App, sessionID string) workflow.HumanRequester
 					RequestID: reqCopy.ID,
 				}
 				// 宽窗口下提交计划等批时自动展开/刷新右侧「计划面板」方便阅读与划线留评；
-				// 窄窗口（< 760px）展开面板会盖住计划卡，改为在卡内渲染 Markdown 正文，不自动开板。
-				if a.Bus.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || reqCopy.SessionID == a.CurrentID) {
+				// 窄窗口（< 760px）展开面板会盖住计划卡，改为在卡内渲染 Markdown 正文，不自动开板；
+				// 可见性统一走 deskwin.IsSessionVisible，兼容双会话分屏与独立会话窗。
+				if a.Bus.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || deskwin.IsSessionVisible(a, reqCopy.SessionID)) {
 					a.Bus.OpenPlanPanel(nil, reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
 				}
 			}
@@ -305,8 +307,17 @@ func resolveHandoffModel(a *state.App, want string) (state.ComposerModel, bool) 
 	return state.ComposerModel{}, false
 }
 
-// SendChoiceCardMessage 处理决策选择卡点击发送：1000ms 乐观锁防连点，发送前严格校验运行态与 Agent 可用性。
+// SendChoiceCardMessage 处理当前激活会话的决策选择卡点击发送（兼容旧签名，默认回落 a.CurrentID）。
 func SendChoiceCardMessage(a *state.App, c *ui.Context, cardKey, text string) {
+	if a == nil {
+		return
+	}
+	SendChoiceCardMessageFor(a, c, a.CurrentID, cardKey, text)
+}
+
+// SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送：
+// 1000ms 乐观锁防连点，严格定位 a.Views[sessionID] 与 ModelForSession(sessionID)，杜绝非激活分屏误发到激活分屏。
+func SendChoiceCardMessageFor(a *state.App, c *ui.Context, sessionID, cardKey, text string) {
 	if a == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -318,12 +329,16 @@ func SendChoiceCardMessage(a *state.App, c *ui.Context, cardKey, text string) {
 	if prev, ok := a.AgentRuntime.Workflow.ChoicePicking[cardKey]; ok && nowMs-prev < 1000 {
 		return
 	}
-	view := a.CurrentView()
-	if view == nil || a.Agent == nil || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
+	view := sessionops.ResolveSessionView(a, sessionID)
+	if view == nil || view.Disposed || a.Agent == nil || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting || a.Bus.SendMessageToViewWithDelivery == nil {
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardSendFailed()
 		return
 	}
-	if _, ok := a.ActiveModel(); !ok {
+	targetSID := strings.TrimSpace(sessionID)
+	if targetSID == "" {
+		targetSID = view.Id
+	}
+	if _, ok := chatmodelmenu.ModelForSession(a, targetSID); !ok {
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardNoModel()
 		return
 	}

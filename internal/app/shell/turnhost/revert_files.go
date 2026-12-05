@@ -11,6 +11,7 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
@@ -59,7 +60,7 @@ func RunningCWDs(a *state.App, excludeSessionID string) []string {
 	return out
 }
 
-// RequestRevertWithFiles 处理用户消息撤回：若截断区间包含文件变更则异步预演并弹出双按钮确认框，否则回落到原有快捷撤回。
+// RequestRevertWithFiles 处理用户消息撤回（兼容旧签名，自动按消息归属定位目标会话）。
 func RequestRevertWithFiles(
 	a *state.App,
 	c *ui.Context,
@@ -67,15 +68,33 @@ func RequestRevertWithFiles(
 	isLastUser bool,
 	fallback func(c *ui.Context, msg *state.ChatMessage, isLastUser bool),
 ) {
-	view := a.CurrentView()
-	if view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+	var wrapped func(*ui.Context, string, *state.ChatMessage, bool)
+	if fallback != nil {
+		wrapped = func(ctx *ui.Context, _ string, m *state.ChatMessage, last bool) {
+			fallback(ctx, m, last)
+		}
+	}
+	RequestRevertWithFilesFor(a, c, "", msg, isLastUser, wrapped)
+}
+
+// RequestRevertWithFilesFor 按目标 sessionID 处理用户消息撤回：若截断区间包含文件变更则异步预演并弹出双按钮确认框，否则回落到原有快捷撤回。
+func RequestRevertWithFilesFor(
+	a *state.App,
+	c *ui.Context,
+	sessionID string,
+	msg *state.ChatMessage,
+	isLastUser bool,
+	fallback func(c *ui.Context, sessionID string, msg *state.ChatMessage, isLastUser bool),
+) {
+	view := sessionops.ResolveViewForMessage(a, sessionID, msg)
+	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	refs, ids := CollectChangeRefsFromSeq(view, msg.Seq)
 	if mgr == nil || len(refs) == 0 {
 		if fallback != nil {
-			fallback(c, msg, isLastUser)
+			fallback(c, view.Id, msg, isLastUser)
 		}
 		return
 	}
@@ -97,16 +116,30 @@ func RequestRevertWithFiles(
 	computeRevertPlanAsync(a, mgr, st, refs)
 }
 
-// RequestEditResendWithFiles 处理最后一条用户消息的行内编辑重发：若有文件变更则先弹双按钮确认框，否则直接截断重发。
+// RequestEditResendWithFiles 处理用户消息行内编辑重发（兼容旧签名，自动按消息归属定位目标会话与会话模型）。
 func RequestEditResendWithFiles(
 	a *state.App,
 	msg *state.ChatMessage,
 	editedText string,
 	fallback func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment),
 ) {
-	view := a.CurrentView()
-	model, ok := a.ActiveModel()
-	if !ok || a.Agent == nil || view == nil || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+	RequestEditResendWithFilesFor(a, "", msg, editedText, fallback)
+}
+
+// RequestEditResendWithFilesFor 按目标 sessionID 处理行内编辑重发：使用目标会话模型，有文件变更先弹双按钮确认框，否则直接截断重发。
+func RequestEditResendWithFilesFor(
+	a *state.App,
+	sessionID string,
+	msg *state.ChatMessage,
+	editedText string,
+	fallback func(view *state.SessionView, fromSeq int, text string, images []llm.Content, model state.ComposerModel, fileRefs ...llm.FileAttachment),
+) {
+	view := sessionops.ResolveViewForMessage(a, sessionID, msg)
+	if a == nil || a.Agent == nil || view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
+		return
+	}
+	model, ok := chatmodelmenu.ModelForSession(a, view.Id)
+	if !ok {
 		return
 	}
 	mgr := a.AgentRuntime.Workflow.FileChanges
@@ -279,19 +312,12 @@ func ExecuteRevertWithFiles(
 				if model, ok := chatmodelmenu.ModelForSession(a, sid); ok && startTurn != nil && view.Cancel == nil {
 					startTurn(view, editedText, editedImages, false, model, editedFileRefs...)
 				}
-			} else if a.CurrentID == sid {
-				a.InputHistoryCursor = -1
-				a.InputHistoryBackup = ""
+			} else {
 				restoredDraft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(a, targetMsg)
 				if targetMsg == nil {
 					restoredDraft = restoreFallback
 				}
-				a.PendingDraft = restoredDraft
-				a.PendingDraftSet = true
-				a.PendingFocus = true
-				a.PendingFocusEnd = true
-				a.AttachmentChips.Reset()
-				a.Attachments = restoredAtts
+				sessionops.RestoreSessionDraft(a, c, sid, restoredDraft, restoredAtts, true)
 			}
 			deskwin.NotifyPopoutWindows(a)
 		}

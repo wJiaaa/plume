@@ -24,9 +24,10 @@ type tableColWidthKey struct {
 }
 
 type mdTableElemKey struct {
-	kind  uint8
-	msgID int
-	start int
+	kind   uint8
+	paneID string
+	msgID  int
+	start  int
 }
 
 type tableGrowState struct {
@@ -43,17 +44,26 @@ type tableGrowState struct {
 // - 默认不换行，未溢出时按比例铺满外框，溢出时在框内横向滚动并绘制底边悬停细横滚滑块；
 // - 单元格交由 markdown.MeasureCell / RenderCell 渲染，保留完整行内格式、可点击链接、文件芯片、悬停预览、右键菜单与流式逐字淡入，数值用 tabular-nums；
 // - 流式阶段列宽只增不缩并按 200ms easePlumeOut 平滑过渡，外栏 resize 直接落位，静态历史表格直接按计算宽排版不播动画。
-func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int, p theme.Palette, msgID int, cwd string, imageRev uint64) {
+func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx int, p theme.Palette, msgID int, cwd, sessionID, paneID string, imageRev uint64) {
 	b := d.Block(tableIdx)
 	cols := len(b.Align)
 	if cols == 0 {
 		return
 	}
 	th := a.replyMarkdownTheme(p)
+	formatTableKey := func() string {
+		if paneID != "" {
+			return fmt.Sprintf("%s:%d:%d", paneID, msgID, b.Start)
+		}
+		if sessionID != "" {
+			return fmt.Sprintf("%s:%d:%d", sessionID, msgID, b.Start)
+		}
+		return fmt.Sprintf("%d:%d", msgID, b.Start)
+	}
 	var tableKey string
 	wrapped := false
 	if len(a.MdTableWrap) > 0 {
-		tableKey = fmt.Sprintf("%d:%d", msgID, b.Start)
+		tableKey = formatTableKey()
 		wrapped = a.MdTableWrap[tableKey]
 	}
 	reduced := a.ReduceMotion(c)
@@ -63,9 +73,9 @@ func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx in
 	padY := th.FontSize * th.TableCellPadding[1]
 	minCellW := 2*padX + 2
 
-	wrapBox := ui.Box(c.Key(mdTableElemKey{kind: 1, msgID: msgID, start: b.Start})).FillWidth().Margin(2, 0).
+	wrapBox := ui.Box(c.Key(mdTableElemKey{kind: 1, paneID: paneID, msgID: msgID, start: b.Start})).FillWidth().Margin(2, 0).
 		Radius(p.RSM).Border(1, p.Line).Clip()
-	mc := a.measureMarkdownTable(c, wrapBox, d, tableIdx, th, padX, minCellW, cwd, imageRev)
+	mc := a.measureMarkdownTableFor(c, wrapBox, d, tableIdx, th, padX, minCellW, cwd, sessionID, imageRev)
 	colWidths := mc.ColWidths
 	rows := mc.rows
 	if len(rows) == 0 {
@@ -163,7 +173,7 @@ func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx in
 	wrapBox.Children(func() {
 		var headRowH float32
 		renderGrid := func(fillParent, wrapCells bool) {
-			grid := ui.Column(c.Key(mdTableElemKey{kind: 2, msgID: msgID, start: b.Start})).Role(ui.RoleTable)
+			grid := ui.Column(c.Key(mdTableElemKey{kind: 2, paneID: paneID, msgID: msgID, start: b.Start})).Role(ui.RoleTable)
 			if fillParent {
 				grid.FillWidth()
 			} else {
@@ -173,7 +183,7 @@ func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx in
 				for _, rd := range rows {
 					var rowEl ui.Element
 					if rd.header {
-						rowEl = ui.Row(c.Key(mdTableElemKey{kind: 3, msgID: msgID, start: b.Start})).AlignItems(ui.Stretch).Role(ui.RoleRow)
+						rowEl = ui.Row(c.Key(mdTableElemKey{kind: 3, paneID: paneID, msgID: msgID, start: b.Start})).AlignItems(ui.Stretch).Role(ui.RoleRow)
 						if h := rowEl.LayoutBounds().H; h > 1 {
 							// 扣除表头底部的 1px 分隔线，避免右上角遮罩压住分隔线。
 							headRowH = h - 1
@@ -245,14 +255,14 @@ func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx in
 			renderGrid(true, false)
 		} else {
 			if tableKey == "" {
-				tableKey = fmt.Sprintf("%d:%d", msgID, b.Start)
+				tableKey = formatTableKey()
 			}
-			ui.ScrollHorizontal(c.Key(mdTableElemKey{kind: 4, msgID: msgID, start: b.Start})).FillWidth().
+			ui.ScrollHorizontal(c.Key(mdTableElemKey{kind: 4, paneID: paneID, msgID: msgID, start: b.Start})).FillWidth().
 				TrackScroll(hscroll).Scrollbars(false).Children(func() {
 				renderGrid(false, false)
 			})
 			if hscroll.X < displayNaturalW-availW-2 {
-				ui.Box(c.Key(mdTableElemKey{kind: 5, msgID: msgID, start: b.Start})).Absolute().Top(0).Right(0).Bottom(0).Width(20).PassThrough().
+				ui.Box(c.Key(mdTableElemKey{kind: 5, paneID: paneID, msgID: msgID, start: b.Start})).Absolute().Top(0).Right(0).Bottom(0).Width(20).PassThrough().
 					Draw(func(painter *ui.Painter, r ui.Rect) {
 						painter.FillGradient(r, ui.LinearGradient{
 							From:  p.Shell.Alpha(0),
@@ -267,14 +277,14 @@ func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx in
 		// 溢出时在表格外框右上角保留渐变遮罩，按钮随 hover 淡入；换行态常驻。
 		if showActions {
 			if tableKey == "" {
-				tableKey = fmt.Sprintf("%d:%d", msgID, b.Start)
+				tableKey = formatTableKey()
 			}
 			m := locales.In(c.Locale())
 			actionsH := headRowH
 			if actionsH <= 0 {
 				actionsH = th.FontSize*th.LineHeight + 2*padY
 			}
-			actions := ui.Row(c.Key(mdTableElemKey{kind: 6, msgID: msgID, start: b.Start})).Absolute().Top(0).Right(0).Height(actionsH).Width(44).
+			actions := ui.Row(c.Key(mdTableElemKey{kind: 6, paneID: paneID, msgID: msgID, start: b.Start})).Absolute().Top(0).Right(0).Height(actionsH).Width(44).
 				Justify(ui.End).AlignItems(ui.Center).Padding(0, 6, 0, 0).PassThrough()
 			visible := wrapped || hovered || actions.Hovered() || actions.FocusWithin()
 			actionOpacity := float32(0)

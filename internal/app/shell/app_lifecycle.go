@@ -4,21 +4,20 @@ package shell
 import (
 	"context"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-
-	deskwin "plume/internal/app/desktop/windows"
-	"plume/internal/app/shell/turnhost"
-	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
 )
 
 // disposeSessionView 标记会话视图已废弃，清空待续发/排队队列并取消在途请求与自动标题，防止回调在孤儿视图上重启新轮。
@@ -35,6 +34,7 @@ func (a *app) disposeSessionView(view *state.SessionView) {
 	}
 	a.DismissApprovalsForSession(view.Id)
 	a.AgentRuntime.Workflow.CleanupSession(view.Id, view.UiKey())
+	sessionops.ClearSessionPermissionOverride(&a.App, view.Id)
 	if view.Cancel != nil {
 		view.Cancel()
 		view.Cancel = nil
@@ -315,10 +315,7 @@ func (a *app) stopCurrent() {
 }
 
 func (a *app) stopSession(sessionID string) {
-	view := a.CurrentView()
-	if sessionID != "" && sessionID != a.CurrentID {
-		view = a.Views[sessionID]
-	}
+	view := sessionops.ResolveSessionView(&a.App, sessionID)
 	if view == nil || view.Cancel == nil {
 		return
 	}
@@ -336,62 +333,13 @@ func (a *app) stopSession(sessionID string) {
 }
 
 func recordRetryWaiting(m *state.ChatMessage, notice llm.RetryNotice, now time.Time) {
-	if m == nil {
-		return
-	}
-	delay := notice.Delay
-	if delay < time.Second {
-		delay = time.Second
-	}
-	if n := len(m.Retries); n > 0 && m.Retries[n-1].Outcome == "waiting" {
-		prev := m.Retries[n-1]
-		if strings.TrimSpace(prev.Reason) == strings.TrimSpace(notice.Reason) {
-			prev.Repeated++
-		} else {
-			prev.Repeated = 1
-		}
-		prev.Attempt = notice.Attempt
-		prev.MaxTries = notice.MaxAttempts
-		prev.Reason = notice.Reason
-		prev.Detail = notice.Detail
-		prev.Hint = classifyFailureHint(notice.Reason + " " + notice.Detail)
-		prev.Deadline = now.Add(delay)
-		return
-	}
-	m.Retries = append(m.Retries, &state.RetryEntry{
-		Outcome:  "waiting",
-		Attempt:  notice.Attempt,
-		MaxTries: notice.MaxAttempts,
-		Reason:   notice.Reason,
-		Detail:   notice.Detail,
-		Hint:     classifyFailureHint(notice.Reason + " " + notice.Detail),
-		Repeated: 1,
-		Deadline: now.Add(delay),
-	})
+	sessionops.RecordRetryWaiting(m, notice, now)
 }
 
 func markWaitingRetries(m *state.ChatMessage, outcome string) {
-	if m == nil {
-		return
-	}
-	for _, r := range m.Retries {
-		if r.Outcome == "waiting" {
-			r.Outcome = outcome
-		}
-	}
+	sessionops.MarkWaitingRetries(m, outcome)
 }
 
 func classifyFailureHint(msg string) string {
-	lower := strings.ToLower(msg)
-	switch {
-	case strings.Contains(lower, "401") || strings.Contains(lower, "403") ||
-		strings.Contains(lower, "api key") || strings.Contains(lower, "unauthorized") ||
-		strings.Contains(lower, "authentication") || strings.Contains(lower, "disconnected") ||
-		strings.Contains(lower, "密钥") || strings.Contains(lower, "鉴权") || strings.Contains(lower, "未连接"):
-		return "check-key"
-	case strings.Contains(lower, "model") && (strings.Contains(lower, "not found") || strings.Contains(lower, "invalid") || strings.Contains(lower, "不支持") || strings.Contains(lower, "不存在")):
-		return "check-model"
-	default:
-		return ""
-	}
+	return sessionops.ClassifyFailureHint(msg)
 }
