@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/diagnostics"
@@ -336,4 +338,41 @@ func newApprovalID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return "apr-" + hex.EncodeToString(b[:])
+}
+
+// buildContextBreakdownInput 按工具元数据与段落类别构造上下文多段估算输入，区分系统工具、MCP、子智能体与外部插件。
+func buildContextBreakdownInput(prepared preparedStepContext, toolDefs []llm.ToolDefinition, measured int, now time.Time) compaction.BreakdownInput {
+	secs := make([]compaction.SectionInput, 0, len(prepared.Sections))
+	for _, s := range prepared.Sections {
+		secs = append(secs, compaction.SectionInput{ID: s.ID, Category: s.Category, Text: s.Text})
+	}
+	metaByName := make(map[string]prompt.ToolMeta, len(prepared.ToolMetas))
+	for _, m := range prepared.ToolMetas {
+		metaByName[m.Name] = m
+	}
+	var builtinTools, mcpTools, subagentTools, pluginTools []llm.ToolDefinition
+	for _, def := range toolDefs {
+		m := metaByName[def.Name]
+		switch {
+		case m.Category == "mcp" || m.Plugin == "plume.mcp" || strings.HasPrefix(def.Name, "mcp__"):
+			mcpTools = append(mcpTools, def)
+		case m.Plugin == "plume.subagents":
+			subagentTools = append(subagentTools, def)
+		case !m.Builtin && m.Plugin != "" && !strings.HasPrefix(m.Plugin, "plume."):
+			pluginTools = append(pluginTools, def)
+		default:
+			builtinTools = append(builtinTools, def)
+		}
+	}
+	return compaction.BreakdownInput{
+		Sections:      secs,
+		MemoryFiles:   prepared.MemoryFiles,
+		BuiltinTools:  builtinTools,
+		MCPTools:      mcpTools,
+		SubagentTools: subagentTools,
+		PluginTools:   pluginTools,
+		Messages:      prepared.Messages,
+		MeasuredTot:   measured,
+		Now:           now,
+	}
 }

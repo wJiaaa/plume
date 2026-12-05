@@ -235,22 +235,7 @@ func MatchComposerCommandTokens(m locales.Messages, cmds []commands.DiskCommand,
 	return out
 }
 
-// ContextSegmentColor 返回上下文用量 7 色分段条与图例共享的主题语义色（唯一事实源）。
+// ContextSegmentColor 返回上下文用量多色分段条、图例与缓存复用条共享的主题语义色（委托给 theme 唯一事实源）。
 func ContextSegmentColor(key string, p theme.Palette) ui.Color {
-	switch key {
-	case "systemPrompt":
-		return p.Accent
-	case "memoryFiles":
-		return p.Violet
-	case "tools":
-		return p.Chart2
-	case "mcpTools":
-		return p.Chart5
-	case "skills":
-		return p.Chart3
-	case "messages":
-		return p.InkMuted
-	default:
-		return p.Line
-	}
+	return theme.ContextSegmentColor(key, p)
 }

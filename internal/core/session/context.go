@@ -44,6 +44,8 @@ type ContextEstimate struct {
 	Memory       int               `json:"memory,omitempty"`
 	Tools        int               `json:"tools,omitempty"`
 	MCPTools     int               `json:"mcpTools,omitempty"`
+	Subagents    int               `json:"subagents,omitempty"`
+	Plugins      int               `json:"plugins,omitempty"`
 	Skills       int               `json:"skills,omitempty"`
 	Messages     int               `json:"messages,omitempty"`
 	Overhead     int               `json:"overhead,omitempty"`

@@ -4,6 +4,7 @@ package composer
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -58,17 +59,25 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 		measured = true
 		inTok, outTok, crTok, cwTok = lastUsage.Input, lastUsage.Output, lastUsage.CacheRead, lastUsage.CacheWrite
 	}
+	sort.SliceStable(segments, func(i, j int) bool { return segments[i].Tokens > segments[j].Tokens })
+	compactionCount := 0
+	for _, r := range view.CompactionRuns {
+		if r.Status == "done" {
+			compactionCount++
+		}
+	}
 	return state.ContextUsageInfo{
-		UsedTokens:  used,
-		WindowTotal: model.ContextTokens,
-		Ratio:       float64(used) / float64(model.ContextTokens),
-		Measured:    measured,
-		Input:       inTok,
-		Output:      outTok,
-		CacheRead:   crTok,
-		CacheWrite:  cwTok,
-		Segments:    segments,
-		MemoryFiles: memFiles,
+		UsedTokens:      used,
+		WindowTotal:     model.ContextTokens,
+		Ratio:           float64(used) / float64(model.ContextTokens),
+		Measured:        measured,
+		CompactionCount: compactionCount,
+		Input:           inTok,
+		Output:          outTok,
+		CacheRead:       crTok,
+		CacheWrite:      cwTok,
+		Segments:        segments,
+		MemoryFiles:     memFiles,
 	}, true
 }
 
@@ -100,12 +109,14 @@ func buildContextSegments(view *state.SessionView, lastUsageIdx int) (segments [
 	}
 	memFiles = est.MemoryFiles
 	rawSegs := []state.ContextSegment{
-		{Key: "systemPrompt", Tokens: est.SystemPrompt},
-		{Key: "memoryFiles", Tokens: est.Conventions + est.Memory},
-		{Key: "tools", Tokens: est.Tools},
-		{Key: "mcpTools", Tokens: est.MCPTools},
-		{Key: "skills", Tokens: est.Skills},
 		{Key: "messages", Tokens: est.Messages},
+		{Key: "tools", Tokens: est.Tools},
+		{Key: "memoryFiles", Tokens: est.Conventions + est.Memory},
+		{Key: "skills", Tokens: est.Skills},
+		{Key: "systemPrompt", Tokens: est.SystemPrompt},
+		{Key: "subagents", Tokens: est.Subagents},
+		{Key: "plugins", Tokens: est.Plugins},
+		{Key: "mcpTools", Tokens: est.MCPTools},
 	}
 	for _, s := range rawSegs {
 		if s.Tokens > 0 {
@@ -166,35 +177,12 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 	if info.Ratio >= 0.80 {
 		arcCol = p.Danger
 	}
-	segs := info.Segments
-	winTotal := float32(max(1, info.WindowTotal))
 	btn.Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		const radius, strokeW float32 = 5.25, 2.0 // 14px 视框内对应 24px 视框的 r=9
-		painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius), strokeW, trackCol)
-		if info.Ratio < 0.80 && len(segs) > 0 {
-			var cursor float32
-			for _, seg := range segs {
-				if seg.Tokens <= 0 {
-					continue
-				}
-				span := float32(seg.Tokens) / winTotal
-				if span < 0.015 {
-					span = 0.015
-				}
-				end := min(float32(1), cursor+span)
-				if end > cursor {
-					painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Trim(cursor, end), strokeW, kit.ContextSegmentColor(seg.Key, p))
-					cursor = end
-				}
-				if cursor >= 1 {
-					break
-				}
-			}
-			return
-		}
+		const radius, strokeW float32 = 5.25, 2.0 // 14px 视框内对应 Electron 24px 视框的 r=9、strokeWidth=3.4
+		painter.StrokePath(circleFromTop(cx, cy, radius), strokeW, trackCol)
 		if ratio > 0 {
-			painter.StrokePath((&ui.Path{}).Circle(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
+			painter.StrokePath(circleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
 		}
 	})
 	btn.OnClick(func() {
@@ -207,6 +195,18 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 			a.ClearAnchorPane()
 		}
 	})
+}
+
+// circleFromTop 构造从 12 点钟方向顺时针起笔的闭合圆路径（对齐 Electron ContextMeter rotate(-90) 表盘直觉）。
+func circleFromTop(cx, cy, r float32) *ui.Path {
+	const k = 0.5522847498
+	p := &ui.Path{}
+	p.MoveTo(cx, cy-r)
+	p.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
+	p.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
+	p.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
+	p.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
+	return p.Close()
 }
 
 // composerHistoryEntry 承载空框 ↑/↓ 翻阅到的单条历史用户输入（正文 + 附件）。
