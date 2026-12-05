@@ -20,7 +20,7 @@
    - 任何包不得反向引用根包 `plume`；除根 `main.go` 外，任何包不得反向引用 `plume/internal/app/shell`。
    - **L0/L1 与 `plugin/host` 零 GUI 依赖**：`internal/infra/**`、`internal/core/**` 与 `internal/plugin/host/**` 严禁引用 `mygo/ui`、`mygo/markdown`、`mygo/shader` 或 `satin-mygo`（仅受控纯 Go SQLite 白名单 `{core/session, core/agent/runtime/diagnostics, core/documents, core/commands/memory, core/imagegen}` 允许 `mygo/plugins/sqlite`、`infra/locales` 允许 `mygo/i18n`）。
    - **L2 UI 四级单向递增**：`internal/ui/tokens` → `atoms` → `molecules` → `engines` 严禁逆向依赖，且全系零 `*app`、零业务领域包、零 `plugin/host` 与 `pkg/pluginsdk` 依赖（仅 `tokens/codetheme` 允许 `infra/locales`，`engines/pluginsurface` 允许 `pkg/uischema`）。
-   - **L3 垂直业务域零横向互引**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域彼此禁止横向 `import`（且 `panel/*` 五个叶子面板包彼此零互引，仅 `panel/frame` 单向组合），跨大域联动统一经共享内核 `internal/app/state` 的 `state.Bus` 由 `internal/app/shell/bus_wire.go` 装配。
+   - **L3 垂直业务域零横向互引**：`internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域彼此禁止横向 `import`（且 `panel/*` 六个叶子面板包彼此零互引，仅 `panel/frame` 单向组合），跨大域联动统一经共享内核 `internal/app/state` 的 `state.Bus` 由 `internal/app/shell/bus_wire.go` 装配。
    - `internal/app/**` 与根包 `plume` 严禁直引 `internal/plugin/host` 或 `pkg/pluginsdk`，必须经 `internal/plugin/runtime` 装配。
    - 常规 `GOFLAGS=""` 构建严禁包含 `github.com/egoist/mygo/plugins/automation`，仅 `-tags=e2e` 恰引入一份。
 4. **原生插件生产安全红线（ADR-0002）**
@@ -91,7 +91,7 @@
 |---|---|---|---|---|
 | **L1 日常任务收尾（AI 默认档）** | 单模块/单功能实现、UI 微调、常规 Bug 修复 | `make check-fast`<br>改并发/插件/状态时补 `make race-changed`（或 `bash scripts/ci/check-fast.sh --race`） | **5–15s** | 全部静态门禁（含 1 次全仓 `mygo vet .` 与 `i18n`）+ 按需真渲染冒烟 + 改动子包增量单测**全并行执行**，复用 Go 缓存 |
 | **L2 跨大域 / 改共享底座** | 改动 `pkg/`、`internal/infra/`、`internal/core/`、`internal/app/state/`、`internal/ui/tokens/` | `make check-fast` + `make test` + `make race-changed`<br>触及 `pkg/`、`internal/plugin/`、`scripts/ci/` 时补 `make check-sdk` | **10–30s** | `make test` 并发且启用 Go 缓存，未受影响包直接 `(cached)` 秒过 |
-| **L3 合并分支 / 推送 PR 前** | 最终合入、提 PR、发布前收口 | `make check` + `make merge-parity` | **25–40s** | `check.sh` 阶段 1 全部静态门禁并行，阶段 2 双模块测试 + `shell` 多进程分片 + 一次性 Windows 交叉编译并行；全仓 135 包 `make race` 仅大重构本地跑，常规交由 GitHub CI `macos-race` 兜底 |
+| **L3 合并分支 / 推送 PR 前** | 最终合入、提 PR、发布前收口 | `make check` + `make merge-parity` | **25–40s** | `check.sh` 阶段 1 全部静态门禁并行，阶段 2 双模块测试 + `shell` 多进程分片 + 一次性 Windows 交叉编译并行；全仓 154 包 `make race` 仅大重构本地跑，常规交由 GitHub CI `macos-race` 兜底 |
 
 > **关键约束**：日常做完一个子任务时，**只跑 L1（必要时 L2）即可交付**，不要习惯性串联执行 `make check-fast` → `make check` → 全仓 `make race`；真正需要与 CI 100% 等价的无缓存严检时，使用 `make check-full`（或 `PLUME_NO_CACHE=1 make race`）。
 

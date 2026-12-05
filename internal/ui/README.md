@@ -6,23 +6,25 @@
 
 ## 一、四级原子目录铁律（严格单向递增，CI 强制）
 
-`internal/ui/` 下严格划分为 **4 个递增层级**，共 16 个原子包（单包均 ≤ 12 生产文件）：
+`internal/ui/` 下严格划分为 **4 个递增层级**，共 **18** 个原子包（单包均 ≤ 12 生产文件、单文件均 ≤ 400 行）：
 
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
-| **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、Oklab 插值与安全过渡门面 | `Palette`、`Compute`、`Mix`、`QuantizedDarkMix`、`CanonicalHex`、`Hover`、`Motion`、`CacheLayer`、`AnimateColor` |
-| **L2-0 Tokens** | `tokens/icons/` | 统一 24×24 线形 SVG 图标库（95+ 语义图标） | `ArrowLeft`、`Search`、`Settings`、`Sun`、`Moon`、`Folder`、`GitBranch`、`ShieldCheck` 等 |
+| **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、Oklab 插值与安全过渡门面 | `Palette`、`Compute`、`Mix`、`QuantizedDarkMix`、`CanonicalHex`、`Hover`、`Motion`、`CacheLayer`、`AnimateColor`、`AnimateToOrJump`、`AnimatePoseOrInstant` |
+| **L2-0 Tokens** | `tokens/icons/` | 统一 24×24 线形 SVG 图标库（100+ 语义图标） | `ArrowLeft`、`Search`、`Settings`、`Store`、`Blocks`、`MessageCircle`、`SkipForward`、`ShieldCheck` 等 |
 | **L2-0 Tokens** | `tokens/codetheme/` | 19 款浅/深代码高亮主题与 WCAG AA 行内代码对比度引擎 | `LightThemes`、`DarkThemes`、`SyntaxColors`、`ReadableInk`、`ResolveInlineColors` |
-| **L2-1 Atoms** | `atoms/layout/` | 分栏调宽器、分栏开关、统一滚动条、悬停加宽竖滑块、边缘渐隐遮罩 | `EdgeResizer`、`SplitPaneToggle`、`ScrollbarStyle`、`VerticalScrollThumb`、`EdgeFadeGradient` |
+| **L2-1 Atoms** | `atoms/layout/` | 全站原生滚动物理引擎、独立统一 Overlay 滚动块、内嵌滚动保护、分栏调宽器、分栏开关与边缘渐隐遮罩 | `NativeScroll`、`AttachNativeListPhysics`、`ProtectInnerScroll`、`EdgeResizer`、`SplitPaneToggle`、`ScrollbarStyle`、`VerticalScrollThumb`、`EdgeFadeGradient` |
 | **L2-1 Atoms** | `atoms/action/` | 扁平动作按钮、纯图标按钮、复制反馈按钮、单选芯片 | `Button`（8 语义 × 5 尺寸）、`IconButton`、`CopyButton`、`Chip` |
 | **L2-1 Atoms** | `atoms/feedback/` | 空状态占位、状态圆点、内联语义横幅、标准化 Toast 卡片 | `EmptyState`、`StatusDot`、`Banner`、`ToastCard` |
-| **L2-1 Atoms** | `atoms/display/` | 实面卡片、克制徽标、代码改动 +N/−M 统计、平滑折叠与行露出 | `Card`、`Badge`、`DiffStat`、`FormatGroupedInt`、`Collapse`、`RevealRows` |
+| **L2-1 Atoms** | `atoms/display/` | 实面卡片、克制徽标、角色头像、分隔行、分段进度条、内联芯片、代码改动 +N/−M 统计、平滑折叠与行露出 | `Card`、`Badge`、`AgentAvatar`、`AssignAvatars`、`DiffStat`、`DividerRow`、`SegmentedBar`、`Collapse`、`RevealRows` |
 | **L2-2 Molecules** | `molecules/form/` | 字段容器、单行输入框、搜索框、开关、液态分段器、滑杆、下拉选择框、日期区间选择器 | `Field`、`TextField`、`SearchBox`、`Switch`、`Segmented`、`Slider`、`Select`、`DateRangePicker` |
 | **L2-2 Molecules** | `molecules/table/` | 设置分组块、设置行、环境卡片行、零竖线数据表格与横向滚动滑块 | `SectionBlock`、`SettingRow`、`EnvironmentRow`、`EnvironmentSplitRow`、`Table`、`HorizontalScrollThumb` |
 | **L2-2 Molecules** | `molecules/overlay/` | 锚点弹出面板、通用菜单套件、右键菜单、模态与确认弹窗 | `Popover`、`MenuItem`、`ContextMenu`、`ModalDialog`、`ConfirmDialog` |
+| **L2-2 Molecules** | `molecules/diffstream/` | 统一 Diff 视图工具栏、单文件增删统计行与吸顶文件头组件（供 Git/审核/交付卡复用） | `Toolbar`、`FileItem`、`StatRow`、`FormatStatCount` |
 | **L2-3 Engines** | `engines/thinking/` | 9 种 Mood 单色点阵思考球几何、路径与像素光栅绘制引擎 | `ResolvePreset`、`BuildFrameInto`、`PaintFrameWithScratch` |
 | **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的声明式插件 UI 表面投影（card/panel/form/settings） | `State`、`NewState`、`BuildDock` |
-| **L2-3 Engines** | `engines/markdown/` | 本地深度定制 Markdown 渲染引擎（拆为 `tail`/`syntax`/`spans` 三底层原子子包 + 主渲染包） | `View`、`Stream`、`Options`、`Theme`、`SplitFilePathAndLine` |
+| **L2-3 Engines** | `engines/richinput/` | 实时 Markdown 富文本编辑器、双向 Markdown 编解码、`@`/URL 高亮与内联原子附件芯片 | `State`、`View`、`ComposerTheme`、`ParseMarkdownWithChips`、`SerializeMarkdown`、`InlineChip` |
+| **L2-3 Engines** | `engines/markdown/` | 本地深度定制 Markdown 渲染引擎（拆为 `tail`/`syntax`/`spans` 三底层原子子包 + 主渲染包） | `View`、`Stream`、`Options`、`Theme`、`LocalFileImages`、`SplitFilePathAndLine` |
 
 ---
 
@@ -33,9 +35,12 @@ Tier 0 · tokens    : theme (0) | icons (0) | codetheme (-> theme, infra/locales
                          ▲
 Tier 1 · atoms     : layout (-> theme) | feedback (-> theme) | display (-> theme) | action (-> theme, icons)
                          ▲
-Tier 2 · molecules : table (-> icons, theme) | form (-> action, icons, theme) | overlay (-> action, layout, icons, theme)
+Tier 2 · molecules : table (-> icons, theme) | form (-> action, icons, theme)
+                     overlay (-> action, layout, icons, theme)
+                     diffstream (-> action, form, icons, theme)
                          ▲
-Tier 3 · engines   : thinking (0) | markdown/{tail,syntax,spans,.} | pluginsurface (-> action, display, form, theme, pkg/uischema)
+Tier 3 · engines   : thinking (0) | richinput (-> theme) | markdown/{tail,syntax,spans,.}
+                     pluginsurface (-> action, display, layout, form, theme, pkg/uischema)
 ```
 
 **三条架构红线**：
@@ -45,11 +50,12 @@ Tier 3 · engines   : thinking (0) | markdown/{tail,syntax,spans,.} | pluginsurf
 
 ---
 
-## 三、对标 Satin 的 6 条视觉与交互铁律
+## 三、对标 Satin 的 7 条视觉与交互铁律
 
 1. **令牌唯一源**：颜色取自 `theme.Palette`，字号/字重/间距/控件高度取自 `theme.Font*` / `theme.Weight*` / `theme.Space*` / `theme.Height*`，禁止业务层硬编码 `#hex` 与魔法尺寸。
 2. **颜色只表达状态**：`p.Ok` / `p.Warning` / `p.Danger` / `p.Accent` 只用于明确状态和主焦点，不做大面积彩色装饰块或渐变堆砌。
 3. **主题过渡零撕裂（CI 强制）**：除 `internal/ui/tokens/theme/` 外，严禁裸写 `.Transition(...)`、`.Cache()`、`el.AnimateColor(...)` 或 `p.Dark` 布尔硬切；统一经 `p.Hover` / `p.HoverWith` / `p.Motion` / `p.CacheLayer` / `p.AnimateColor` 与连续 `p.DarkMix`。
-4. **扁平克制与层级分明**：卡片只靠明度微阶差 + 1px 细边界定（无浮层阴影、悬停不上浮）；阴影仅用于浮层（`ApplyPopoverShadow`）与模态弹窗（`ApplyDialogShadow`）。
-5. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（严禁传零时长 `ui.Animation{}`）；所有纯图标按钮提供清晰 `Label`；表单与浮层支持 Escape 退出。
-6. **新增组件准入清单**：放对四级目录、单文件 ≤ 400 行、单包 ≤ 12 文件、附独立无头单测，跑通 `make check && make race` 后合入。
+4. **全站统一原生滚动**：除 `atoms/layout/native_scroll.go` 底层实现外，生产代码严禁裸写 `ui.Scroll(...)`；竖向容器统一走 `layout.NativeScroll` / `anim.NativeScroll`，虚拟列表统一挂 `layout.AttachNativeListPhysics` / `anim.AttachNativeListPhysics`，内嵌多行 `TextAreaBase` 统一加 `ProtectInnerScroll` 防止外层抢跑与滚透。
+5. **扁平克制与层级分明**：卡片只靠明度微阶差 + 1px 细边界定（无浮层阴影、悬停不上浮）；阴影仅用于浮层（`ApplyPopoverShadow`）与模态弹窗（`ApplyDialogShadow`）。
+6. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（严禁传零时长 `ui.Animation{}`）；所有纯图标按钮提供清晰 `Label`；表单与浮层支持 Escape 退出。
+7. **新增组件准入清单**：放对四级目录、单文件 ≤ 400 行、单包 ≤ 12 文件、附独立无头单测，跑通 `make check && make race` 后合入。

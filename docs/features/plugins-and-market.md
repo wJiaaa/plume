@@ -5,7 +5,8 @@
 ## 1. 插件市场与真实图标渲染
 
 - **在线目录、抗 SSRF 与缓存**（`internal/core/commands/market`）：拉取 `https://wjiaaa.github.io/plume-plugins/marketplace.json`（公网目录仅放行 HTTPS 与全球单播公网 IP，经 `netip` 语义网段校验与自定义 `DialContext` DNS 解析后 IP 复核阻断回环/私网/链路本地/IPv4-mapped IPv6/`*.localhost` 及 DNS Rebinding；仅在显式配置本机回环目录地址时允许本机回环调试），内置 5 分钟内存缓存、256 项容量上限与断网保旧兜底。
-- **真实 PNG 图标并发加载**：拉取目录后并发（上限 8 路，带 `iconFlights` 去重与失败负缓存）下载验证全部条目的 `assets/<id>/icon.png` 并经 `ui.DecodeBitmap` 解码渲染为 40px（卡片）/ 56px（详情）圆角图标；本机已安装技能合集、原生插件与市场连接器（编辑配置后完整保留 `Plugin` / `ManagedBy` 元数据）统一渲染真图标，强制刷新或缓存失效时清理失败负缓存与旧本地图，仅缺失或损坏时回退 6 色首字母标记。
+- **真实 PNG 图标并发加载与语义兜底**：拉取目录后并发（上限 8 路，带 `iconFlights` 去重与失败负缓存）下载验证全部条目的 `assets/<id>/icon.png` 并经 `ui.DecodeBitmap` 解码渲染为 40px（卡片）/ 56px（详情）圆角图标；本机已安装技能合集、原生插件与市场连接器（编辑配置后完整保留 `Plugin` / `ManagedBy` 元数据）统一渲染真图标，强制刷新或缓存失效时清理失败负缓存与旧本地图；无自定义 `icon.png` 的本地技能自动按语义匹配内嵌设计师 PNG 图标，仅最终缺失或损坏时回退单色首字母标记。
+- **连接器托管与 OAuth 取消**：支持 `.mcp.json` 插件托管连接器的独立启停与卡片内 `${NAME}` 占位符变量填写/替换/清除；OAuth 授权流支持即时取消，并经递增世代号（`gen`）隔离取消后立即重连的旧协程回调防竞态。
 - **完整安装与优先级**：
   - 支持直接校验 SHA-256 与字节长度后，经纯 Go 防路径穿越/防软链 `tar.gz` 解包安装 `skill` 合集、`connector` 连接器与 `plugin` 原生插件；
   - 支持本地上传插件文件夹（`<DataDir>/local-plugins/<id>`），按「内置 > `PLUME_PLUGIN_PATHS` > 本地上传 > 市场安装」优先级去重，卸载本地版自动恢复被遮蔽的市场副本；
@@ -31,6 +32,6 @@
 
 ## 4. 全平台发布 CI、双套应用图标与自动更新
 
-- **自动更新完备化**（`internal/app/desktop/updater`）：支持下载暂停（递增 `OpGen` 世代号隔离旧协程竞态，保留断点进度至 `UpdatePaused` 且不误报错误）/继续/取消、按当前语言（`zh-Hans` / `en`）截选多语更新日志章节（跳过 Markdown 围栏代码块且仅在多语结构时截选）、以及活动栏 28px 阶段着色圆点（可更新/下载中强调色、暂停琥珀色、就绪绿色）。
+- **自动更新完备化与独立更新弹窗**（`internal/app/desktop/updater`）：支持下载暂停（递增 `OpGen` 世代号隔离旧协程竞态，保留断点进度至 `UpdatePaused` 且不误报错误）/继续/取消、按当前语言（`zh-Hans` / `en`，空 Locale 默认回退 `zh-Hans`）截选多语更新日志章节（跳过 Markdown 围栏代码块且仅在多语结构时截选）、活动栏 28px 阶段着色圆点（可更新/下载中强调色、暂停琥珀色、就绪绿色），以及点击活动栏圆点直开的独立应用内更新模态弹窗（`dialog.go`，统一消费 `theme.Palette` 与 `layout.NativeScroll`，完整覆盖下载、暂停、继续、取消、失败重试与立即重启）。
 - **双套应用图标**：安装包源图标 `resources/icon.png`（≥512×512 PNG）与运行期界面/托盘/欢迎页图标 `internal/infra/assets/{logo.png,welcome-mark.png,tray.png,tray-template.png}` 独立分离并由自动化单测守护。
 - **全平台 Release Workflow**（`.github/workflows/release.yml`）与 `mygo.json`：顶层最小权限 `contents: read`（仅 `publish` 阶段赋 `contents: write`）；在 `v*` / `pkg/v*` 标签上执行 10 步 CI + `pkg` 离线冷构建 + 禁止 RFC 8032 公钥门禁；构建 macOS arm64/x64 签名公证 DMG/ZIP 与 Windows amd64/arm64 NSIS、捆绑 `plume-plugin` CLI 与按官方真实 SHA-256 校验的 `ripgrep 16.0.0` 原生四平台二进制、核验精确 `lipo -archs` 与 Windows PE `Machine` 字段、生成 bsdiff 增量与 `SHA256SUMS`。正式发版前通过离线 `go tool mygo keygen` 生成专用 Ed25519 公钥并配置到 `mygo.json` 的 `updates` 段。
