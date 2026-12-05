@@ -1,16 +1,230 @@
+// export.go 承载会话属性变更、单会话/删树/批量清理以及用量与存储统计。
 package session
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
+
+// Usage 汇总一组 token 用量。
+type Usage struct {
+	Input      int
+	Output     int
+	CacheRead  int
+	CacheWrite int
+}
+
+// Stats 是单个会话的消息与 token 统计。
+type Stats struct {
+	MessageCount int
+	Turns        int
+	Steps        int
+	Input        int
+	Output       int
+	CacheRead    int
+	CacheWrite   int
+	// Reply 汇总主会话助手回复的 token 用量，用于计算主会话缓存命中率。
+	Reply Usage
+	// ByModel 按模型标识汇总 token 用量，供上层按供应商/目录价格表估算费用。
+	ByModel map[string]Usage
+}
+
+// MoveToProject 将会话移入指定项目并切换工作目录，或移出项目（projectID 为空时保留原工作目录）。
+func (s *Store) MoveToProject(ctx context.Context, sessionID, projectID, cwd string) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.ProjectID = projectID
+		if projectID != "" && cwd != "" {
+			summary.CWD = cwd
+		}
+	})
+}
+
+// Rename 修改会话标题并记为手动命名，之后自动标题不再覆盖；不改变排序用的 updatedAt。
+func (s *Store) Rename(ctx context.Context, sessionID, title string) (Summary, error) {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return Summary{}, errors.New(locales.SessionErrEmptyTitle())
+	}
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.Title = trimmed
+		summary.TitleEdited = true
+	})
+}
+
+// SetAutoTitle 写入智能标题：仅当会话未被手动改名时生效，不改变 updatedAt。
+func (s *Store) SetAutoTitle(ctx context.Context, sessionID, title string) (Summary, bool, error) {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return Summary{}, false, nil
+	}
+	updated := false
+	summary, err := s.updateSummary(ctx, sessionID, func(cur *Summary) {
+		if cur.TitleEdited {
+			return
+		}
+		cur.Title = trimmed
+		updated = true
+	})
+	return summary, updated, err
+}
+
+// SetPinned 设置或取消会话置顶；不改变 updatedAt。
+func (s *Store) SetPinned(ctx context.Context, sessionID string, pinned bool) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.Pinned = pinned
+	})
+}
+
+// SetArchived 设置或取消会话归档；归档保留置顶标记，取消归档后回到置顶区。
+func (s *Store) SetArchived(ctx context.Context, sessionID string, archived bool) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.Archived = archived
+	})
+}
+
+// SetUnread 设置或清除手动未读标记；不改变 updatedAt。
+func (s *Store) SetUnread(ctx context.Context, sessionID string, unread bool) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.Unread = unread
+	})
+}
+
+// SetModelAndThinking 持久化单个会话独立记忆的模型 ID 与思考档位（不改变 updatedAt）。
+func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effort string) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		if model != "" {
+			summary.Model = model
+		}
+		if effort != "" {
+			summary.ThinkingEffort = effort
+		}
+	})
+}
+
+// Delete 永久删除单个会话及其全部消息、草稿与队列记录（由外键 ON DELETE CASCADE 级联清理，但保留 spend 账本）。
+func (s *Store) Delete(ctx context.Context, sessionID string) error {
+	s.mu.Lock()
+	if s.drafts != nil {
+		s.drafts.dropMem(sessionID)
+	}
+	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
+		s.mu.Unlock()
+		return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
+	}
+	s.reclaimAfterDeleteLocked(ctx)
+	s.mu.Unlock()
+	s.fireDeleted(sessionID)
+	return nil
+}
+
+// DeleteTree 在单锁单事务内收集 rootID 及其全部直接子会话并级联删除，
+// 经外键 CASCADE 清理 records/drafts/draft_chunks/queue 与按引用归属释放 media_refs，完整保留 spend 账本。
+func (s *Store) DeleteTree(ctx context.Context, rootID string) ([]string, error) {
+	rid := strings.TrimSpace(rootID)
+	if rid == "" {
+		return nil, nil
+	}
+	s.mu.Lock()
+	rows, err := s.db.Query(ctx, `
+		SELECT id FROM sessions
+		WHERE id = ? OR parent_id = ?
+		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, rowid ASC
+	`, rid, rid, rid)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, locales.Wrap(locales.SessionErrDelete(rid, err.Error()), err)
+	}
+	ids := make([]string, 0, len(rows.Values))
+	for _, row := range rows.Values {
+		if id, ok := row[0].(string); ok && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		s.mu.Unlock()
+		return nil, nil
+	}
+	if s.drafts != nil {
+		for _, id := range ids {
+			s.drafts.dropMem(id)
+		}
+	}
+	stmts := make([]sqlite.Statement, 0, len(ids))
+	for i := len(ids) - 1; i >= 0; i-- {
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "DELETE FROM sessions WHERE id = ?",
+			Args: []any{ids[i]},
+		})
+	}
+	if _, err := s.db.Transaction(ctx, stmts); err != nil {
+		s.mu.Unlock()
+		return nil, locales.Wrap(locales.SessionErrDelete(rid, err.Error()), err)
+	}
+	s.reclaimAfterDeleteLocked(ctx)
+	s.mu.Unlock()
+	for _, id := range ids {
+		s.fireDeleted(id)
+	}
+	return ids, nil
+}
+
+// ComputeStats 从消息切片计算消息数、轮次、步数、主回复用量及按模型聚合的 token 用量。
+func ComputeStats(messages []llm.Message) Stats {
+	var stats Stats
+	for _, m := range messages {
+		if m.IsToolResultOnly() || m.Synthetic {
+			continue
+		}
+		stats.MessageCount++
+		if m.Role == llm.RoleUser {
+			stats.Turns++
+		} else if m.Role == llm.RoleAssistant {
+			stats.Steps++
+		}
+		if m.Usage != nil {
+			stats.Input += m.Usage.Input
+			stats.Output += m.Usage.Output
+			stats.CacheRead += m.Usage.CacheRead
+			stats.CacheWrite += m.Usage.CacheWrite
+			if m.Role == llm.RoleAssistant {
+				stats.Reply.Input += m.Usage.Input
+				stats.Reply.Output += m.Usage.Output
+				stats.Reply.CacheRead += m.Usage.CacheRead
+				stats.Reply.CacheWrite += m.Usage.CacheWrite
+			}
+			modelKey := strings.TrimSpace(m.Model)
+			if prov := strings.TrimSpace(m.Provider); prov != "" && modelKey != "" && !strings.Contains(modelKey, "/") {
+				modelKey = prov + "/" + modelKey
+			}
+			if stats.ByModel == nil {
+				stats.ByModel = map[string]Usage{}
+			}
+			cur := stats.ByModel[modelKey]
+			cur.Input += m.Usage.Input
+			cur.Output += m.Usage.Output
+			cur.CacheRead += m.Usage.CacheRead
+			cur.CacheWrite += m.Usage.CacheWrite
+			stats.ByModel[modelKey] = cur
+		}
+	}
+	return stats
+}
+
+// Stats 统计单个会话的消息数、轮次、步数与已记录的 token 用量。
+func (s *Store) Stats(ctx context.Context, sessionID string) (Stats, error) {
+	messages, err := s.Messages(ctx, sessionID)
+	if err != nil {
+		return Stats{}, err
+	}
+	return ComputeStats(messages), nil
+}
 
 // StorageStats 汇总会话库的磁盘大小与条目数量，供设置 › 存储页展示。
 type StorageStats struct {
@@ -138,121 +352,4 @@ func (s *Store) DeleteAllArchived(ctx context.Context) ([]string, error) {
 	}
 	s.reclaimAfterDeleteLocked(ctx)
 	return ids, nil
-}
-
-// ExportMarkdown 将单个会话格式化为可读的 Markdown 文档（不含思考块，保留正文与附件名称）。
-func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, error) {
-	summary, _, err := s.readSummary(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-	messages, err := s.Messages(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-	title := strings.TrimSpace(summary.Title)
-	if title == "" {
-		title = locales.SessionExportUntitled()
-	}
-	var b strings.Builder
-	b.WriteString("# ")
-	b.WriteString(title)
-	b.WriteString("\n\n")
-	if summary.CreatedAt > 0 {
-		b.WriteString("- " + locales.SessionExportCreatedAt(time.UnixMilli(summary.CreatedAt).Format("2006-01-02 15:04:05")) + "\n")
-	}
-	if summary.UpdatedAt > 0 {
-		b.WriteString("- " + locales.SessionExportUpdatedAt(time.UnixMilli(summary.UpdatedAt).Format("2006-01-02 15:04:05")) + "\n")
-	}
-	b.WriteString("- " + locales.SessionExportSessionID(summary.ID) + "\n\n---\n\n")
-
-	// 收集全部 tool_result 的摘要（按 toolUseID 索引），导出助手消息中的工具调用摘要。
-	toolSummaries := map[string]string{}
-	for _, msg := range messages {
-		for _, part := range msg.Content {
-			if part.Type == "tool_result" && part.ToolUseID != "" && strings.TrimSpace(part.Summary) != "" {
-				toolSummaries[part.ToolUseID] = strings.TrimSpace(part.Summary)
-			}
-		}
-	}
-
-	for _, msg := range messages {
-		if msg.IsToolResultOnly() || msg.Synthetic {
-			continue
-		}
-		text := strings.TrimSpace(msg.Text())
-		imgs := msg.Images()
-		nonImgAtts := extractExportNonImageAttachments(msg, text)
-		toolUses := msg.ToolUses()
-		if text == "" && len(imgs) == 0 && len(nonImgAtts) == 0 && len(toolUses) == 0 {
-			continue
-		}
-		if msg.Role == llm.RoleUser {
-			b.WriteString("## " + locales.SessionExportRoleUser() + "\n\n")
-		} else {
-			header := "## " + locales.SessionExportRoleAssistant()
-			if msg.Model != "" {
-				header += "（" + msg.Model + "）"
-			}
-			b.WriteString(header + "\n\n")
-		}
-		for _, img := range imgs {
-			name := img.Name
-			if name == "" {
-				name = img.Path
-			}
-			if name == "" {
-				name = locales.ChatImageAttachmentFallback()
-			}
-			b.WriteString("> " + locales.SessionExportAttachment(name) + "\n\n")
-		}
-		for _, attName := range nonImgAtts {
-			b.WriteString("> " + locales.SessionExportAttachment(attName) + "\n\n")
-		}
-		for _, tu := range toolUses {
-			name := strings.TrimSpace(tu.Name)
-			if name == "" {
-				continue
-			}
-			if sum := toolSummaries[tu.ID]; sum != "" {
-				b.WriteString("> " + locales.SessionExportToolSummaryWithDetail(name, sum) + "\n\n")
-			} else {
-				b.WriteString("> " + locales.SessionExportToolSummary(name) + "\n\n")
-			}
-		}
-		if text != "" {
-			b.WriteString(text)
-			b.WriteString("\n\n")
-		}
-		if msg.StopReason == llm.StopAborted {
-			b.WriteString("_" + locales.SessionExportStopped() + "_\n\n")
-		} else if msg.ErrorMessage != "" {
-			b.WriteString("_" + locales.SessionExportError(msg.ErrorMessage) + "_\n\n")
-		}
-	}
-	return b.String(), nil
-}
-
-func extractExportNonImageAttachments(msg llm.Message, text string) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(name string) {
-		n := strings.TrimSpace(name)
-		if n != "" && !seen[n] {
-			seen[n] = true
-			out = append(out, n)
-		}
-	}
-	for _, part := range msg.Content {
-		if part.Type != "image" && part.Type != "tool_use" && part.Type != "tool_result" && part.Name != "" {
-			add(part.Name)
-		}
-	}
-	for _, line := range strings.Split(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if name, ok := strings.CutPrefix(trimmed, "// 附件："); ok {
-			add(name)
-		}
-	}
-	return out
 }

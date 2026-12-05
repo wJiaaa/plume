@@ -1,4 +1,4 @@
-// export_sqlite.go 实现单会话全表（含 drafts/spend）与整库原子 SQLite 导出。
+// export_sqlite.go 实现单会话/整库原子 SQLite 导出及可读 Markdown 文档导出。
 package session
 
 import (
@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
 
@@ -142,11 +145,11 @@ func writeSingleSessionSQLite(
 	}
 	stmts := make([]sqlite.Statement, 0, 1+len(records)+len(queue)+len(spends)+4)
 	stmts = append(stmts, sqlite.Statement{
-		SQL:  "INSERT INTO sessions (id, updated_at, summary) VALUES (?, ?, ?)",
-		Args: []any{summary.ID, summary.UpdatedAt, string(summaryBody)},
+		SQL:  "INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES (?, ?, ?, ?)",
+		Args: []any{summary.ID, summary.UpdatedAt, string(summaryBody), storedParentID(summary)},
 	})
 	for _, r := range records {
-		msgBody, merr := json.Marshal(r.Message)
+		msgBody, merr := marshalRecordBody(r)
 		if merr != nil {
 			_ = out.Close()
 			cleanup()
@@ -219,4 +222,121 @@ func writeSingleSessionSQLite(
 		return err
 	}
 	return nil
+}
+
+// ExportMarkdown 将单个会话格式化为可读的 Markdown 文档（不含思考块，保留正文与附件名称）。
+func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, error) {
+	summary, _, err := s.readSummary(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	messages, err := s.Messages(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	title := strings.TrimSpace(summary.Title)
+	if title == "" {
+		title = locales.SessionExportUntitled()
+	}
+	var b strings.Builder
+	b.WriteString("# ")
+	b.WriteString(title)
+	b.WriteString("\n\n")
+	if summary.CreatedAt > 0 {
+		b.WriteString("- " + locales.SessionExportCreatedAt(time.UnixMilli(summary.CreatedAt).Format("2006-01-02 15:04:05")) + "\n")
+	}
+	if summary.UpdatedAt > 0 {
+		b.WriteString("- " + locales.SessionExportUpdatedAt(time.UnixMilli(summary.UpdatedAt).Format("2006-01-02 15:04:05")) + "\n")
+	}
+	b.WriteString("- " + locales.SessionExportSessionID(summary.ID) + "\n\n---\n\n")
+
+	// 收集全部 tool_result 的摘要（按 toolUseID 索引），导出助手消息中的工具调用摘要。
+	toolSummaries := map[string]string{}
+	for _, msg := range messages {
+		for _, part := range msg.Content {
+			if part.Type == "tool_result" && part.ToolUseID != "" && strings.TrimSpace(part.Summary) != "" {
+				toolSummaries[part.ToolUseID] = strings.TrimSpace(part.Summary)
+			}
+		}
+	}
+
+	for _, msg := range messages {
+		if msg.IsToolResultOnly() || msg.Synthetic {
+			continue
+		}
+		text := strings.TrimSpace(msg.Text())
+		imgs := msg.Images()
+		nonImgAtts := extractExportNonImageAttachments(msg, text)
+		toolUses := msg.ToolUses()
+		if text == "" && len(imgs) == 0 && len(nonImgAtts) == 0 && len(toolUses) == 0 {
+			continue
+		}
+		if msg.Role == llm.RoleUser {
+			b.WriteString("## " + locales.SessionExportRoleUser() + "\n\n")
+		} else {
+			header := "## " + locales.SessionExportRoleAssistant()
+			if msg.Model != "" {
+				header += "（" + msg.Model + "）"
+			}
+			b.WriteString(header + "\n\n")
+		}
+		for _, img := range imgs {
+			name := img.Name
+			if name == "" {
+				name = img.Path
+			}
+			if name == "" {
+				name = locales.ChatImageAttachmentFallback()
+			}
+			b.WriteString("> " + locales.SessionExportAttachment(name) + "\n\n")
+		}
+		for _, attName := range nonImgAtts {
+			b.WriteString("> " + locales.SessionExportAttachment(attName) + "\n\n")
+		}
+		for _, tu := range toolUses {
+			name := strings.TrimSpace(tu.Name)
+			if name == "" {
+				continue
+			}
+			if sum := toolSummaries[tu.ID]; sum != "" {
+				b.WriteString("> " + locales.SessionExportToolSummaryWithDetail(name, sum) + "\n\n")
+			} else {
+				b.WriteString("> " + locales.SessionExportToolSummary(name) + "\n\n")
+			}
+		}
+		if text != "" {
+			b.WriteString(text)
+			b.WriteString("\n\n")
+		}
+		if msg.StopReason == llm.StopAborted {
+			b.WriteString("_" + locales.SessionExportStopped() + "_\n\n")
+		} else if msg.ErrorMessage != "" {
+			b.WriteString("_" + locales.SessionExportError(msg.ErrorMessage) + "_\n\n")
+		}
+	}
+	return b.String(), nil
+}
+
+func extractExportNonImageAttachments(msg llm.Message, text string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		n := strings.TrimSpace(name)
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	for _, part := range msg.Content {
+		if part.Type != "image" && part.Type != "tool_use" && part.Type != "tool_result" && part.Name != "" {
+			add(part.Name)
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if name, ok := strings.CutPrefix(trimmed, "// 附件："); ok {
+			add(name)
+		}
+	}
+	return out
 }

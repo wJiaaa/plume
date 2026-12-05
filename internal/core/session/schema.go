@@ -18,7 +18,7 @@ import (
 )
 
 // CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本。
-const CurrentSchemaVersion = 3
+const CurrentSchemaVersion = 4
 
 // ErrSchemaTooNew 在磁盘上的 sessions.db 版本高于 CurrentSchemaVersion 时返回，提示用户升级而不修改数据库文件。
 var ErrSchemaTooNew = errors.New("session schema version is newer than supported")
@@ -35,7 +35,8 @@ var setup = []string{
 		id TEXT PRIMARY KEY,
 		updated_at INTEGER NOT NULL,
 		summary TEXT NOT NULL,
-		context TEXT
+		context TEXT,
+		parent_id TEXT NOT NULL DEFAULT ''
 	)`,
 	`CREATE TABLE IF NOT EXISTS records (
 		id INTEGER PRIMARY KEY,
@@ -166,6 +167,12 @@ func openStore(ctx context.Context, path string, runRecovery bool) (*Store, erro
 				return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
 			}
 		}
+		if curVer < 4 {
+			if err := store.migrateToV4(ctx); err != nil {
+				_ = db.Close()
+				return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
+			}
+		}
 		if _, err := db.Query(ctx, fmt.Sprintf("PRAGMA user_version = %d", CurrentSchemaVersion)); err != nil {
 			_ = db.Close()
 			return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
@@ -252,42 +259,80 @@ func (s *Store) backfillMediaRefs(ctx context.Context) error {
 	}
 }
 
-func asInt(v any) int {
-	switch n := v.(type) {
-	case int64:
-		return int(n)
-	case int:
-		return n
-	case float64:
-		return int(n)
-	default:
-		return 0
+func tableHasColumn(ctx context.Context, db *sqlite.DB, table, column string) (bool, error) {
+	rows, err := db.Query(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return false, err
 	}
+	for _, row := range rows.Values {
+		if len(row) > 1 {
+			if name, ok := row[1].(string); ok && strings.EqualFold(name, column) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
-func asInt64(v any) int64 {
-	switch n := v.(type) {
-	case int64:
-		return n
-	case int:
-		return int64(n)
-	case float64:
-		return int64(n)
-	default:
-		return 0
+func (s *Store) migrateToV4(ctx context.Context) error {
+	hasParent, err := tableHasColumn(ctx, s.db, "sessions", "parent_id")
+	if err != nil {
+		return err
 	}
+	if !hasParent {
+		if _, err := s.db.Query(ctx, "ALTER TABLE sessions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Query(ctx, "CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id)"); err != nil {
+		return err
+	}
+	return s.backfillParentIDs(ctx)
 }
 
-func asFloat64(v any) float64 {
-	switch n := v.(type) {
-	case float64:
-		return n
-	case int64:
-		return float64(n)
-	case int:
-		return float64(n)
-	default:
-		return 0
+func (s *Store) backfillParentIDs(ctx context.Context) error {
+	const batchSize = 500
+	var lastRowID int64
+	for {
+		rows, err := s.db.Query(ctx, "SELECT rowid, id, summary, parent_id FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT ?", lastRowID, batchSize)
+		if err != nil {
+			return err
+		}
+		if len(rows.Values) == 0 {
+			return nil
+		}
+		var stmts []sqlite.Statement
+		for _, row := range rows.Values {
+			nextID := asInt64(row[0])
+			if nextID <= lastRowID {
+				return fmt.Errorf("invalid rowid progression during parent_id backfill: %d <= %d", nextID, lastRowID)
+			}
+			lastRowID = nextID
+			id, _ := row[1].(string)
+			rawSummary, _ := row[2].(string)
+			curParent, _ := row[3].(string)
+			if id == "" || rawSummary == "" {
+				continue
+			}
+			var sum Summary
+			if json.Unmarshal([]byte(rawSummary), &sum) != nil {
+				continue
+			}
+			if want := storedParentID(sum); want != curParent {
+				stmts = append(stmts, sqlite.Statement{
+					SQL:  "UPDATE sessions SET parent_id = ? WHERE id = ?",
+					Args: []any{want, id},
+				})
+			}
+		}
+		if len(stmts) > 0 {
+			if _, err := s.db.Transaction(ctx, stmts); err != nil {
+				return err
+			}
+		}
+		if len(rows.Values) < batchSize {
+			return nil
+		}
 	}
 }
 

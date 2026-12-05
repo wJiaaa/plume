@@ -13,6 +13,27 @@ import (
 	"plume/internal/infra/locales"
 )
 
+// storedRecordBody 将 llm.Message 与可选协作扩展元数据拍平写入 records.body，确保与既有 JSON 100% 兼容。
+type storedRecordBody struct {
+	llm.Message
+	Origin     string              `json:"origin,omitempty"`
+	FromPlugin string              `json:"fromPlugin,omitempty"`
+	AnsweredBy string              `json:"answeredBy,omitempty"`
+	Delivery   *RecordDeliveryMeta `json:"delivery,omitempty"`
+	Peer       *RecordPeerMeta     `json:"peer,omitempty"`
+}
+
+func marshalRecordBody(rec Record) ([]byte, error) {
+	return json.Marshal(storedRecordBody{
+		Message:    rec.Message,
+		Origin:     rec.Origin,
+		FromPlugin: rec.FromPlugin,
+		AnsweredBy: rec.AnsweredBy,
+		Delivery:   rec.Delivery,
+		Peer:       rec.Peer,
+	})
+}
+
 // Records 按顺序返回会话的全部消息记录及序号；单条 JSON 损坏时降级为可读单行提示，不中断整段会话加载。
 func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error) {
 	rows, err := s.db.Query(ctx, "SELECT seq, body FROM records WHERE session_id = ? ORDER BY seq", sessionID)
@@ -22,9 +43,9 @@ func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error)
 	records := make([]Record, 0, len(rows.Values))
 	for _, row := range rows.Values {
 		raw, _ := row[1].(string)
-		var message llm.Message
-		if err := json.Unmarshal([]byte(raw), &message); err != nil {
-			message = llm.Message{
+		var stored storedRecordBody
+		if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+			stored.Message = llm.Message{
 				Role: llm.RoleAssistant,
 				Content: []llm.Content{{
 					Type: "text",
@@ -32,7 +53,15 @@ func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error)
 				}},
 			}
 		}
-		records = append(records, Record{Seq: asInt(row[0]), Message: message})
+		records = append(records, Record{
+			Seq:        asInt(row[0]),
+			Message:    stored.Message,
+			Origin:     stored.Origin,
+			FromPlugin: stored.FromPlugin,
+			AnsweredBy: stored.AnsweredBy,
+			Delivery:   stored.Delivery,
+			Peer:       stored.Peer,
+		})
 	}
 	return records, nil
 }
@@ -58,8 +87,14 @@ func (s *Store) Append(ctx context.Context, sessionID string, message llm.Messag
 
 // AppendReturningSeq 追加消息并返回分配的 seq 序号，供流式增量落盘与编辑截断定位。
 func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, message llm.Message) (int, error) {
+	return s.AppendRecord(ctx, sessionID, Record{Message: message})
+}
+
+// AppendRecord 追加携带可选协作元数据（Origin/FromPlugin/AnsweredBy/Delivery/Peer）的完整消息记录并返回 seq。
+func (s *Store) AppendRecord(ctx context.Context, sessionID string, rec Record) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	message := rec.Message
 	summary, count, err := s.readSummary(ctx, sessionID)
 	if err != nil {
 		return 0, err
@@ -90,7 +125,7 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 	if err != nil {
 		return 0, err
 	}
-	messageBody, err := json.Marshal(message)
+	messageBody, err := marshalRecordBody(rec)
 	if err != nil {
 		return 0, err
 	}
@@ -100,8 +135,8 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 			Args: []any{sessionID, seq, string(messageBody)},
 		},
 		{
-			SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
-			Args: []any{summary.UpdatedAt, string(summaryBody), sessionID},
+			SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?",
+			Args: []any{summary.UpdatedAt, string(summaryBody), storedParentID(summary), sessionID},
 		},
 	}
 	for _, media := range extractMediaPaths(message) {
@@ -129,6 +164,11 @@ func (s *Store) AppendReturningSeq(ctx context.Context, sessionID string, messag
 
 // UpdateRecord 原地更新指定 seq 的消息体（用于流式回复增量落盘与收尾写入）。
 func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, message llm.Message) error {
+	return s.UpdateRecordEntry(ctx, sessionID, Record{Seq: seq, Message: message})
+}
+
+// UpdateRecordEntry 原地更新指定 seq 的消息体及其可选协作扩展元数据。
+func (s *Store) UpdateRecordEntry(ctx context.Context, sessionID string, rec Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	summary, count, err := s.readSummary(ctx, sessionID)
@@ -141,21 +181,21 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 	if err != nil {
 		return err
 	}
-	messageBody, err := json.Marshal(message)
+	messageBody, err := marshalRecordBody(rec)
 	if err != nil {
 		return err
 	}
 	stmts := []sqlite.Statement{
 		{
 			SQL:  "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?",
-			Args: []any{string(messageBody), sessionID, seq},
+			Args: []any{string(messageBody), sessionID, rec.Seq},
 		},
 		{
-			SQL:  "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?",
-			Args: []any{summary.UpdatedAt, string(summaryBody), sessionID},
+			SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?",
+			Args: []any{summary.UpdatedAt, string(summaryBody), storedParentID(summary), sessionID},
 		},
 	}
-	for _, media := range extractMediaPaths(message) {
+	for _, media := range extractMediaPaths(rec.Message) {
 		stmts = append(stmts, sqlite.Statement{
 			SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
 			Args: []any{sessionID, media},
@@ -163,7 +203,7 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 	}
 	_, err = s.db.Transaction(ctx, stmts)
 	if err != nil {
-		return locales.Wrap(locales.SessionErrUpdateMessage(sessionID, seq, err.Error()), err)
+		return locales.Wrap(locales.SessionErrUpdateMessage(sessionID, rec.Seq, err.Error()), err)
 	}
 	return nil
 }
@@ -210,8 +250,8 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 			Args: []any{sessionID},
 		},
 		{
-			SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, context = ? WHERE id = ?",
-			Args: []any{summary.UpdatedAt, string(body), ctxArg, sessionID},
+			SQL:  "UPDATE sessions SET updated_at = ?, summary = ?, context = ?, parent_id = ? WHERE id = ?",
+			Args: []any{summary.UpdatedAt, string(body), ctxArg, storedParentID(summary), sessionID},
 		},
 	})
 	if err != nil {
@@ -320,11 +360,11 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 	}
 	stmts := make([]sqlite.Statement, 0, len(copied)+1)
 	stmts = append(stmts, sqlite.Statement{
-		SQL:  "INSERT INTO sessions (id, updated_at, summary, context) VALUES (?, ?, ?, ?)",
-		Args: []any{forkSummary.ID, now, string(summaryBody), forkCtxArg},
+		SQL:  "INSERT INTO sessions (id, updated_at, summary, context, parent_id) VALUES (?, ?, ?, ?, ?)",
+		Args: []any{forkSummary.ID, now, string(summaryBody), forkCtxArg, storedParentID(forkSummary)},
 	})
-	for i, msg := range copied {
-		msgBody, err := json.Marshal(msg)
+	for i, rec := range copiedRecs {
+		msgBody, err := marshalRecordBody(rec)
 		if err != nil {
 			return Summary{}, err
 		}
@@ -332,7 +372,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 			Args: []any{forkSummary.ID, i, string(msgBody)},
 		})
-		for _, media := range extractMediaPaths(msg) {
+		for _, media := range extractMediaPaths(rec.Message) {
 			stmts = append(stmts, sqlite.Statement{
 				SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
 				Args: []any{forkSummary.ID, media},

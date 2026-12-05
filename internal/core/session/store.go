@@ -1,10 +1,12 @@
-// store.go 定义 SQLite 会话库 Schema、Summary/Store 生命周期与会话元数据 CRUD。
+// store.go 定义会话元数据与正交血缘模型、CreateWithOptions 原子建会话及核心查询/更新原语。
 package session
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -17,83 +19,179 @@ import (
 
 // mygo 的 sqlite 建表与 PRAGMA user_version 校验定义在 schema.go。
 
+// 会话结构分类常量（与旧式 Kind 字段解耦，由 ParentSessionID 与 Owner 正交决定）。
+const (
+	SessionKindTop        = "top"
+	SessionKindChild      = "child"
+	SessionKindStandalone = "standalone"
+)
+
+// 血缘校验与会话派生哨兵错误。
+var (
+	// ErrNestedChild 禁止在子会话下再创建子会话（会话树严格限制两层）。
+	ErrNestedChild = errors.New("session: cannot create nested child session")
+	// ErrBadSpawnName 表示顶层派生会话的 Name 不符合 ^[a-z0-9][a-z0-9-]{0,23}$ 规范。
+	ErrBadSpawnName = errors.New("session: invalid spawn name")
+	// ErrBadSpawnCallIn 表示 SpawnedFrom.CallIn 不是来源会话的直接子会话。
+	ErrBadSpawnCallIn = errors.New("session: invalid spawn callIn session")
+	// ErrReportNeedsCall 表示启用 ReportBack 时未绑定 ToolCallID。
+	ErrReportNeedsCall = errors.New("session: reportBack requires toolCallId")
+	// ErrArchivedSender 表示来源会话已归档，禁止继续派生或投递。
+	ErrArchivedSender = errors.New("session: sender session is archived")
+)
+
+var spawnNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,23}$`)
+
+// IsValidSpawnName 校验顶层派生会话的协作短名是否符合 ^[a-z0-9][a-z0-9-]{0,23}$。
+func IsValidSpawnName(name string) bool {
+	return spawnNameRe.MatchString(name)
+}
+
+// SpawnedFromInfo 描述顶层派生会话的完整来源元信息（与真子会话 ParentSessionID/Owner 严格正交）。
+type SpawnedFromInfo struct {
+	SessionID  string `json:"sessionId"`
+	ToolCallID string `json:"toolCallId,omitempty"`
+	CallIn     string `json:"callIn,omitempty"`
+	Name       string `json:"name,omitempty"`
+	ReportBack bool   `json:"reportBack,omitempty"`
+}
+
 // Summary 是会话列表里的一行。
 type Summary struct {
-	ID             string    `json:"id"`
-	Title          string    `json:"title"`
-	TitleEdited    bool      `json:"titleEdited,omitempty"`
-	ProjectID      string    `json:"projectId,omitempty"`
-	CWD            string    `json:"cwd,omitempty"`
-	ForkedFrom     string    `json:"forkedFrom,omitempty"`
-	SpawnedFrom    string    `json:"spawnedFrom,omitempty"`
-	Pinned         bool      `json:"pinned,omitempty"`
-	Archived       bool      `json:"archived,omitempty"`
-	Unread         bool      `json:"unread,omitempty"`
-	Model          string    `json:"model,omitempty"`
-	ThinkingEffort string    `json:"thinkingEffort,omitempty"`
-	Kind           string    `json:"kind,omitempty"` // ""|"top"（顶层会话）| "subagent" | "sidechat"
-	Stop           *TurnStop `json:"stop,omitempty"`
-	MessageCount   int       `json:"messageCount,omitempty"`
+	ID              string           `json:"id"`
+	Title           string           `json:"title"`
+	TitleEdited     bool             `json:"titleEdited,omitempty"`
+	ProjectID       string           `json:"projectId,omitempty"`
+	CWD             string           `json:"cwd,omitempty"`
+	ParentSessionID string           `json:"parentId,omitempty"`
+	Owner           string           `json:"owner,omitempty"`
+	ForkedFrom      string           `json:"forkedFrom,omitempty"`
+	SpawnedFrom     string           `json:"spawnedFrom,omitempty"`
+	SpawnedFromMeta *SpawnedFromInfo `json:"spawnedFromMeta,omitempty"`
+	Steward         string           `json:"steward,omitempty"`
+	PinModel        bool             `json:"pinModel,omitempty"`
+	Pinned          bool             `json:"pinned,omitempty"`
+	Archived        bool             `json:"archived,omitempty"`
+	Unread          bool             `json:"unread,omitempty"`
+	Model           string           `json:"model,omitempty"`
+	ThinkingEffort  string           `json:"thinkingEffort,omitempty"`
+	Kind            string           `json:"kind,omitempty"` // 兼容历史字段：""|"top"|"subagent"|"sidechat"
+	Stop            *TurnStop        `json:"stop,omitempty"`
+	MessageCount    int              `json:"messageCount,omitempty"`
 	// CreatedAt、UpdatedAt 是 Unix 毫秒。
 	CreatedAt int64 `json:"createdAt"`
 	UpdatedAt int64 `json:"updatedAt"`
 }
 
-// ParentID 返回派生来源会话 ID（优先 SpawnedFrom，其次 ForkedFrom）。
-func (s Summary) ParentID() string {
-	if s.SpawnedFrom != "" {
-		return s.SpawnedFrom
+// IsChild 报告会话是否为带归属插件的真子会话（ParentSessionID 与 Owner 均非空）。
+func (s Summary) IsChild() bool {
+	return strings.TrimSpace(s.ParentSessionID) != "" && strings.TrimSpace(s.Owner) != ""
+}
+
+// SessionKind 返回会话结构分类："child"（真子会话）、"standalone"（无父但带 Owner）或 "top"（顶层会话）。
+func (s Summary) SessionKind() string {
+	hasParent := strings.TrimSpace(s.ParentSessionID) != ""
+	hasOwner := strings.TrimSpace(s.Owner) != ""
+	switch {
+	case hasParent && hasOwner:
+		return SessionKindChild
+	case hasOwner:
+		return SessionKindStandalone
+	default:
+		return SessionKindTop
 	}
-	return s.ForkedFrom
 }
 
-// IsSubsession 报告会话是否为派生的子代理会话（与用户主动分叉的独立顶层会话 ForkedFrom 严格区分）。
+// SpawnOriginID 返回顶层派生会话的来源会话 ID（优先 SpawnedFromMeta.SessionID，兼容回落 SpawnedFrom）。
+func (s Summary) SpawnOriginID() string {
+	if s.SpawnedFromMeta != nil {
+		if id := strings.TrimSpace(s.SpawnedFromMeta.SessionID); id != "" {
+			return id
+		}
+	}
+	return strings.TrimSpace(s.SpawnedFrom)
+}
+
+// ParentID 返回父/来源会话 ID（优先真子会话 ParentSessionID，兼容回落 SpawnOriginID 与 ForkedFrom）。
+func (s Summary) ParentID() string {
+	if pid := strings.TrimSpace(s.ParentSessionID); pid != "" {
+		return pid
+	}
+	if origin := s.SpawnOriginID(); origin != "" {
+		return origin
+	}
+	return strings.TrimSpace(s.ForkedFrom)
+}
+
+// IsSubsession 仅对真子会话（IsChild() 或历史 Kind=="subagent"|"sidechat"）返回 true，
+// 不再把顶层 SpawnedFrom 派生会话误判为子会话。
 func (s Summary) IsSubsession() bool {
-	return strings.TrimSpace(s.SpawnedFrom) != "" || strings.EqualFold(strings.TrimSpace(s.Kind), "subagent")
+	if s.IsChild() {
+		return true
+	}
+	kind := strings.ToLower(strings.TrimSpace(s.Kind))
+	return kind == "subagent" || kind == "sidechat"
 }
 
-// Record 是会话里带数据库序号的一条消息，用于流式更新、撤回、编辑和分叉定位。
+// storedParentID 计算落入 SQLite sessions.parent_id 列的真父会话 ID（顶层 SpawnedFrom 与 ForkedFrom 均为空）。
+func storedParentID(s Summary) string {
+	if pid := strings.TrimSpace(s.ParentSessionID); pid != "" {
+		return pid
+	}
+	kind := strings.ToLower(strings.TrimSpace(s.Kind))
+	if kind == "subagent" || kind == "sidechat" {
+		return s.SpawnOriginID()
+	}
+	return ""
+}
+
+// RecordDeliveryMeta 预留单条消息记录的后台投递/汇报关联元数据。
+type RecordDeliveryMeta struct {
+	Kind          string          `json:"kind,omitempty"`
+	SourceSession string          `json:"sourceSession,omitempty"`
+	TargetSession string          `json:"targetSession,omitempty"`
+	ToolCallID    string          `json:"toolCallId,omitempty"`
+	Status        string          `json:"status,omitempty"`
+	Summary       string          `json:"summary,omitempty"`
+	Details       json.RawMessage `json:"details,omitempty"`
+}
+
+// RecordPeerMeta 预留单条消息记录的会话互通（Peer Letter）来源元数据。
+type RecordPeerMeta struct {
+	LetterID      string `json:"letterId,omitempty"`
+	FromSessionID string `json:"fromSessionId,omitempty"`
+	FromLabel     string `json:"fromLabel,omitempty"`
+	ToSessionID   string `json:"toSessionId,omitempty"`
+	CWD           string `json:"cwd,omitempty"`
+}
+
+// Record 是会话里带数据库序号的一条消息，用于流式更新、撤回、编辑、分叉定位及可选协作元数据恢复。
 type Record struct {
-	Seq     int
-	Message llm.Message
+	Seq        int
+	Message    llm.Message
+	Origin     string              `json:"origin,omitempty"`
+	FromPlugin string              `json:"fromPlugin,omitempty"`
+	AnsweredBy string              `json:"answeredBy,omitempty"`
+	Delivery   *RecordDeliveryMeta `json:"delivery,omitempty"`
+	Peer       *RecordPeerMeta     `json:"peer,omitempty"`
 }
 
-// QueueItem 是某个会话待发送队列里的一条消息（同时承载普通排队与步骤边界插话元数据）。
-type QueueItem struct {
-	ID          string               `json:"id"`
-	Text        string               `json:"text"`
-	Preview     string               `json:"preview,omitempty"`
-	DisplayText string               `json:"displayText,omitempty"`
-	Steered     bool                 `json:"steered,omitempty"`
-	Origin      string               `json:"origin,omitempty"` // ""|"user"|"background"|"subagent"
-	ChildID     string               `json:"childId,omitempty"`
-	FromPlugin  string               `json:"fromPlugin,omitempty"`
-	Attachments []llm.Content        `json:"attachments,omitempty"`
-	FileRefs    []llm.FileAttachment `json:"fileRefs,omitempty"`
-	CreatedAt   int64                `json:"createdAt"`
-}
-
-// Usage 汇总一组 token 用量。
-type Usage struct {
-	Input      int
-	Output     int
-	CacheRead  int
-	CacheWrite int
-}
-
-// Stats 是单个会话的消息与 token 统计。
-type Stats struct {
-	MessageCount int
-	Turns        int
-	Steps        int
-	Input        int
-	Output       int
-	CacheRead    int
-	CacheWrite   int
-	// Reply 汇总主会话助手回复的 token 用量，用于计算主会话缓存命中率。
-	Reply Usage
-	// ByModel 按模型标识汇总 token 用量，供上层按供应商/目录价格表估算费用。
-	ByModel map[string]Usage
+// CreateOptions 描述原子创建新会话的可选元数据与血缘校验参数。
+type CreateOptions struct {
+	ProjectID                  string
+	CWD                        string
+	ParentID                   string
+	Owner                      string
+	SpawnedFrom                *SpawnedFromInfo
+	ForkedFrom                 string
+	Title                      string
+	TitleEdited                bool
+	Model                      string
+	ThinkingEffort             string
+	PinModel                   bool
+	Steward                    string
+	Kind                       string
+	AllowReportWithoutToolCall bool
 }
 
 // Store 是一个会话库，可以在任意 goroutine 里并发使用；写操作由 mu 串行化以防丢更新与序号冲突。
@@ -109,10 +207,12 @@ type Store struct {
 	onTruncated       []func(sessionID string, removedToolCallIDs []string)
 }
 
+// Path 返回当前会话库的文件路径。
 func (s *Store) Path() string {
 	return s.path
 }
 
+// Close 刷盘活跃草稿、停止草稿定时器并关闭 SQLite 连接。
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -139,210 +239,113 @@ func (s *Store) Create(ctx context.Context) (Summary, error) {
 
 // CreateInProject 新建一个绑定项目与工作目录的空会话。
 func (s *Store) CreateInProject(ctx context.Context, projectID, cwd string) (Summary, error) {
+	return s.CreateWithOptions(ctx, CreateOptions{ProjectID: projectID, CWD: cwd})
+}
+
+// CreateWithOptions 在单锁内校验血缘约束并原子写入新会话，消除先建后改导致的中间态。
+func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	parentID := strings.TrimSpace(opts.ParentID)
+	owner := strings.TrimSpace(opts.Owner)
+	if parentID != "" {
+		if owner == "" {
+			return Summary{}, errors.New("session: child session requires non-empty owner")
+		}
+		if opts.SpawnedFrom != nil {
+			return Summary{}, errors.New("session: child session cannot also set spawnedFrom")
+		}
+		parentSum, _, err := s.readSummary(ctx, parentID)
+		if err != nil {
+			return Summary{}, err
+		}
+		if parentSum.IsChild() || parentSum.IsSubsession() {
+			return Summary{}, fmt.Errorf("%w: parent %s is already a child session", ErrNestedChild, parentID)
+		}
+		if parentSum.Archived {
+			return Summary{}, fmt.Errorf("%w: parent %s", ErrArchivedSender, parentID)
+		}
+	}
+
+	var spawnMeta *SpawnedFromInfo
+	var spawnOrigin string
+	if opts.SpawnedFrom != nil {
+		info := *opts.SpawnedFrom
+		originID := strings.TrimSpace(info.SessionID)
+		if originID == "" {
+			return Summary{}, errors.New("session: spawnedFrom.sessionId is required")
+		}
+		if info.Name != "" && !IsValidSpawnName(info.Name) {
+			return Summary{}, fmt.Errorf("%w: %q", ErrBadSpawnName, info.Name)
+		}
+		toolCallID := strings.TrimSpace(info.ToolCallID)
+		if info.ReportBack && toolCallID == "" && !opts.AllowReportWithoutToolCall {
+			return Summary{}, ErrReportNeedsCall
+		}
+		originSum, _, err := s.readSummary(ctx, originID)
+		if err != nil {
+			return Summary{}, err
+		}
+		if originSum.Archived {
+			return Summary{}, fmt.Errorf("%w: origin %s", ErrArchivedSender, originID)
+		}
+		if info.CallIn != "" {
+			callInID := strings.TrimSpace(info.CallIn)
+			if callInID == "" {
+				return Summary{}, ErrBadSpawnCallIn
+			}
+			callInSum, _, err := s.readSummary(ctx, callInID)
+			if err != nil {
+				return Summary{}, fmt.Errorf("%w: %v", ErrBadSpawnCallIn, err)
+			}
+			if !callInSum.IsChild() || strings.TrimSpace(callInSum.ParentSessionID) != originID {
+				return Summary{}, fmt.Errorf("%w: %s is not a direct child of %s", ErrBadSpawnCallIn, callInID, originID)
+			}
+			if callInSum.Archived {
+				return Summary{}, fmt.Errorf("%w: callIn %s", ErrArchivedSender, callInID)
+			}
+			info.CallIn = callInID
+		}
+		info.SessionID = originID
+		info.ToolCallID = toolCallID
+		spawnMeta = &info
+		spawnOrigin = originID
+	}
+
 	now := time.Now().UnixMilli()
 	summary := Summary{
-		ID:        newID(),
-		ProjectID: projectID,
-		CWD:       cwd,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:              newID(),
+		Title:           strings.TrimSpace(opts.Title),
+		TitleEdited:     opts.TitleEdited,
+		ProjectID:       opts.ProjectID,
+		CWD:             opts.CWD,
+		ParentSessionID: parentID,
+		Owner:           owner,
+		ForkedFrom:      strings.TrimSpace(opts.ForkedFrom),
+		SpawnedFrom:     spawnOrigin,
+		SpawnedFromMeta: spawnMeta,
+		Steward:         strings.TrimSpace(opts.Steward),
+		PinModel:        opts.PinModel,
+		Model:           strings.TrimSpace(opts.Model),
+		ThinkingEffort:  strings.TrimSpace(opts.ThinkingEffort),
+		Kind:            strings.TrimSpace(opts.Kind),
+		CreatedAt:       now,
+		UpdatedAt:       now,
 	}
 	body, err := json.Marshal(summary)
 	if err != nil {
 		return Summary{}, err
 	}
-	_, err = s.db.Execute(ctx, "INSERT INTO sessions (id, updated_at, summary) VALUES (?, ?, ?)", summary.ID, now, string(body))
+	_, err = s.db.Execute(
+		ctx,
+		"INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES (?, ?, ?, ?)",
+		summary.ID, now, string(body), storedParentID(summary),
+	)
 	if err != nil {
 		return Summary{}, locales.Wrap(locales.SessionErrCreate(err.Error()), err)
 	}
 	return summary, nil
-}
-
-// MoveToProject 将会话移入指定项目并切换工作目录，或移出项目（projectID 为空时保留原工作目录）。
-func (s *Store) MoveToProject(ctx context.Context, sessionID, projectID, cwd string) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
-		summary.ProjectID = projectID
-		if projectID != "" && cwd != "" {
-			summary.CWD = cwd
-		}
-	})
-}
-
-// List 按最近更新在前返回全部会话（含已归档），并附带实际消息数。
-func (s *Store) List(ctx context.Context) ([]Summary, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
-		FROM sessions s
-		ORDER BY s.updated_at DESC, s.rowid DESC
-	`)
-	if err != nil {
-		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
-	}
-	summaries := make([]Summary, 0, len(rows.Values))
-	for _, row := range rows.Values {
-		id, _ := row[0].(string)
-		updatedAt := asInt64(row[1])
-		rawSummary, _ := row[2].(string)
-		var summary Summary
-		if err := json.Unmarshal([]byte(rawSummary), &summary); err != nil {
-			// 单条损坏摘要降级为只读占位，不拖垮整个会话列表加载。
-			summary = Summary{
-				ID:        id,
-				Title:     locales.SessionRecordCorrupted(),
-				UpdatedAt: updatedAt,
-				CreatedAt: updatedAt,
-			}
-		}
-		if summary.ID == "" {
-			summary.ID = id
-		}
-		summary.MessageCount = asInt(row[3])
-		summaries = append(summaries, summary)
-	}
-	return summaries, nil
-}
-
-// Rename 修改会话标题并记为手动命名，之后自动标题不再覆盖；不改变排序用的 updatedAt。
-func (s *Store) Rename(ctx context.Context, sessionID, title string) (Summary, error) {
-	trimmed := strings.TrimSpace(title)
-	if trimmed == "" {
-		return Summary{}, errors.New(locales.SessionErrEmptyTitle())
-	}
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
-		summary.Title = trimmed
-		summary.TitleEdited = true
-	})
-}
-
-// SetAutoTitle 写入智能标题：仅当会话未被手动改名时生效，不改变 updatedAt。
-func (s *Store) SetAutoTitle(ctx context.Context, sessionID, title string) (Summary, bool, error) {
-	trimmed := strings.TrimSpace(title)
-	if trimmed == "" {
-		return Summary{}, false, nil
-	}
-	updated := false
-	summary, err := s.updateSummary(ctx, sessionID, func(cur *Summary) {
-		if cur.TitleEdited {
-			return
-		}
-		cur.Title = trimmed
-		updated = true
-	})
-	return summary, updated, err
-}
-
-// SetPinned 设置或取消会话置顶；不改变 updatedAt。
-func (s *Store) SetPinned(ctx context.Context, sessionID string, pinned bool) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
-		summary.Pinned = pinned
-	})
-}
-
-// SetArchived 设置或取消会话归档；归档保留置顶标记，取消归档后回到置顶区。
-func (s *Store) SetArchived(ctx context.Context, sessionID string, archived bool) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
-		summary.Archived = archived
-	})
-}
-
-// SetUnread 设置或清除手动未读标记；不改变 updatedAt。
-func (s *Store) SetUnread(ctx context.Context, sessionID string, unread bool) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
-		summary.Unread = unread
-	})
-}
-
-// SetModelAndThinking 持久化单个会话独立记忆的模型 ID 与思考档位（不改变 updatedAt）。
-func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effort string) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
-		if model != "" {
-			summary.Model = model
-		}
-		if effort != "" {
-			summary.ThinkingEffort = effort
-		}
-	})
-}
-
-// Delete 永久删除会话及其全部消息、草稿与队列记录（由外键 ON DELETE CASCADE 级联清理，但保留 spend 账本）。
-func (s *Store) Delete(ctx context.Context, sessionID string) error {
-	s.mu.Lock()
-	if s.drafts != nil {
-		s.drafts.dropMem(sessionID)
-	}
-	if _, err := s.db.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
-		s.mu.Unlock()
-		return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
-	}
-	s.reclaimAfterDeleteLocked(ctx)
-	s.mu.Unlock()
-	s.fireDeleted(sessionID)
-	return nil
-}
-
-// ComputeStats 从消息切片计算消息数、轮次、步数、主回复用量及按模型聚合的 token 用量。
-func ComputeStats(messages []llm.Message) Stats {
-	var stats Stats
-	for _, m := range messages {
-		if m.IsToolResultOnly() || m.Synthetic {
-			continue
-		}
-		stats.MessageCount++
-		if m.Role == llm.RoleUser {
-			stats.Turns++
-		} else if m.Role == llm.RoleAssistant {
-			stats.Steps++
-		}
-		if m.Usage != nil {
-			stats.Input += m.Usage.Input
-			stats.Output += m.Usage.Output
-			stats.CacheRead += m.Usage.CacheRead
-			stats.CacheWrite += m.Usage.CacheWrite
-			if m.Role == llm.RoleAssistant {
-				stats.Reply.Input += m.Usage.Input
-				stats.Reply.Output += m.Usage.Output
-				stats.Reply.CacheRead += m.Usage.CacheRead
-				stats.Reply.CacheWrite += m.Usage.CacheWrite
-			}
-			modelKey := strings.TrimSpace(m.Model)
-			if prov := strings.TrimSpace(m.Provider); prov != "" && modelKey != "" && !strings.Contains(modelKey, "/") {
-				modelKey = prov + "/" + modelKey
-			}
-			if stats.ByModel == nil {
-				stats.ByModel = map[string]Usage{}
-			}
-			cur := stats.ByModel[modelKey]
-			cur.Input += m.Usage.Input
-			cur.Output += m.Usage.Output
-			cur.CacheRead += m.Usage.CacheRead
-			cur.CacheWrite += m.Usage.CacheWrite
-			stats.ByModel[modelKey] = cur
-		}
-	}
-	return stats
-}
-
-// Get 读取单个会话的摘要元数据（包含 SpawnedFrom / ForkedFrom 派生关系）。
-func (s *Store) Get(ctx context.Context, sessionID string) (Summary, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sum, count, err := s.readSummary(ctx, sessionID)
-	if err != nil {
-		return Summary{}, err
-	}
-	sum.MessageCount = count
-	return sum, nil
-}
-
-// Stats 统计单个会话的消息数、轮次、步数与已记录的 token 用量。
-func (s *Store) Stats(ctx context.Context, sessionID string) (Stats, error) {
-	messages, err := s.Messages(ctx, sessionID)
-	if err != nil {
-		return Stats{}, err
-	}
-	return ComputeStats(messages), nil
 }
 
 func (s *Store) readSummary(ctx context.Context, sessionID string) (Summary, int, error) {
@@ -381,7 +384,11 @@ func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func
 	if err != nil {
 		return Summary{}, err
 	}
-	if _, err := s.db.Execute(ctx, "UPDATE sessions SET updated_at = ?, summary = ? WHERE id = ?", summary.UpdatedAt, string(body), sessionID); err != nil {
+	if _, err := s.db.Execute(
+		ctx,
+		"UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ? WHERE id = ?",
+		summary.UpdatedAt, string(body), storedParentID(summary), sessionID,
+	); err != nil {
 		return Summary{}, locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 	}
 	return summary, nil

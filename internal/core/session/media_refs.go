@@ -1,4 +1,4 @@
-// media_refs.go 维护 media_refs 会话媒体引用索引、孤儿媒体回收以及删除/截断生命周期钩子分发。
+// media_refs.go 维护 media_refs 媒体引用索引、孤儿媒体回收、会话与树血缘查询及生命周期钩子。
 package session
 
 import (
@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 
 	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
 )
 
 const defaultMediaGCGrace = 60 * time.Second
@@ -235,6 +236,113 @@ func (s *Store) fireTruncated(sessionID string, removedCallIDs []string) {
 	for _, fn := range hooks {
 		fn(sessionID, slices.Clone(removedCallIDs))
 	}
+}
+
+// List 按最近更新在前返回全部会话（含已归档），并附带实际消息数。
+func (s *Store) List(ctx context.Context) ([]Summary, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
+		FROM sessions s
+		ORDER BY s.updated_at DESC, s.rowid DESC
+	`)
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
+	}
+	return scanSummaryRows(rows.Values), nil
+}
+
+// Get 读取单个会话的摘要元数据（包含 ParentSessionID / SpawnedFromMeta / ForkedFrom 血缘关系）。
+func (s *Store) Get(ctx context.Context, sessionID string) (Summary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sum, count, err := s.readSummary(ctx, sessionID)
+	if err != nil {
+		return Summary{}, err
+	}
+	sum.MessageCount = count
+	return sum, nil
+}
+
+func scanSummaryRows(values [][]any) []Summary {
+	summaries := make([]Summary, 0, len(values))
+	for _, row := range values {
+		id, _ := row[0].(string)
+		updatedAt := asInt64(row[1])
+		rawSummary, _ := row[2].(string)
+		var summary Summary
+		if err := json.Unmarshal([]byte(rawSummary), &summary); err != nil {
+			// 单条损坏摘要降级为只读占位，不拖垮整个会话列表加载。
+			summary = Summary{
+				ID:        id,
+				Title:     locales.SessionRecordCorrupted(),
+				UpdatedAt: updatedAt,
+				CreatedAt: updatedAt,
+			}
+		}
+		if summary.ID == "" {
+			summary.ID = id
+		}
+		summary.MessageCount = asInt(row[3])
+		summaries = append(summaries, summary)
+	}
+	return summaries
+}
+
+// ListChildren 返回指定父会话下的全部直接真子会话（依赖 idx_sessions_parent 索引）。
+func (s *Store) ListChildren(ctx context.Context, parentID string) ([]Summary, error) {
+	pid := strings.TrimSpace(parentID)
+	if pid == "" {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(ctx, `
+		SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
+		FROM sessions s
+		WHERE s.parent_id = ?
+		ORDER BY s.updated_at DESC, s.rowid DESC
+	`, pid)
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
+	}
+	return scanSummaryRows(rows.Values), nil
+}
+
+// ListWithChildren 返回 rootID 及其全部直接子会话，根会话始终位于首位。
+func (s *Store) ListWithChildren(ctx context.Context, rootID string) ([]Summary, error) {
+	rid := strings.TrimSpace(rootID)
+	if rid == "" {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(ctx, `
+		SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
+		FROM sessions s
+		WHERE s.id = ? OR s.parent_id = ?
+		ORDER BY CASE WHEN s.id = ? THEN 0 ELSE 1 END, s.updated_at DESC, s.rowid DESC
+	`, rid, rid, rid)
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
+	}
+	return scanSummaryRows(rows.Values), nil
+}
+
+// ListLiveIDs 轻量返回 sessions 表中全部存活会话 ID（仅查主键列），供插件启动期孤儿对账使用。
+func (s *Store) ListLiveIDs(ctx context.Context) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(ctx, "SELECT id FROM sessions ORDER BY rowid ASC")
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrList(err.Error()), err)
+	}
+	ids := make([]string, 0, len(rows.Values))
+	for _, row := range rows.Values {
+		if id, ok := row[0].(string); ok && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 func (s *Store) collectRemovedToolCallIDsLocked(ctx context.Context, sessionID string, fromSeq int) ([]string, error) {

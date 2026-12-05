@@ -219,3 +219,82 @@ func TestPlanWriteEffectiveReadOnlyAndCompactionExtract(t *testing.T) {
 		t.Fatalf("FormatApprovedPlanBlock unexpected: %q", blk)
 	}
 }
+
+func TestEffectiveReadOnlyTrueChildInheritsButTopLevelSpawnedIsIndependent(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "plan-ro.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	parent, err := store.Create(ctx)
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	if err := store.UpdateContext(ctx, parent.ID, func(rec *session.ContextRecord) {
+		rec.PlanMode = true
+	}); err != nil {
+		t.Fatalf("enable parent plan mode: %v", err)
+	}
+
+	// 1. 真子会话（ParentID + Owner）必须继承父会话 Plan 只读锁。
+	trueChild, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: parent.ID,
+		Owner:    "subagents",
+		Title:    "explore-child",
+	})
+	if err != nil {
+		t.Fatalf("create true child: %v", err)
+	}
+	if !EffectiveReadOnly(ctx, store, trueChild.ID, false) {
+		t.Fatal("真子会话（IsChild()）应继承父会话的 Plan 只读锁")
+	}
+
+	// 2. 顶层 SpawnedFrom 派生会话拥有独立 Plan 状态，绝不得被父会话误锁！
+	spawnedTop, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		SpawnedFrom: &session.SpawnedFromInfo{
+			SessionID:  parent.ID,
+			ToolCallID: "call-spawn-1",
+			Name:       "worker-1",
+			ReportBack: true,
+		},
+		Title: "independent-worker",
+	})
+	if err != nil {
+		t.Fatalf("create spawned top session: %v", err)
+	}
+	if EffectiveReadOnly(ctx, store, spawnedTop.ID, false) {
+		t.Fatal("顶层 SpawnedFrom 派生会话不应继承来源会话的 Plan 只读锁")
+	}
+
+	// 3. 顶层派生会话自身开启 PlanMode 时生效，且仅影响其自身及它的直接真子会话。
+	if err := store.UpdateContext(ctx, spawnedTop.ID, func(rec *session.ContextRecord) {
+		rec.PlanMode = true
+	}); err != nil {
+		t.Fatalf("enable spawned plan mode: %v", err)
+	}
+	if !EffectiveReadOnly(ctx, store, spawnedTop.ID, false) {
+		t.Fatal("顶层派生会话自身开启 PlanMode 后应返回只读")
+	}
+	spawnedChild, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: spawnedTop.ID,
+		Owner:    "side-chat",
+	})
+	if err != nil {
+		t.Fatalf("create child of spawned top: %v", err)
+	}
+	if !EffectiveReadOnly(ctx, store, spawnedChild.ID, false) {
+		t.Fatal("顶层派生会话的直接真子会话应继承其 PlanMode 只读锁")
+	}
+
+	// 4. 父会话关闭 PlanMode 后，真子会话同步解除继承只读态。
+	if err := store.UpdateContext(ctx, parent.ID, func(rec *session.ContextRecord) {
+		rec.PlanMode = false
+	}); err != nil {
+		t.Fatalf("disable parent plan mode: %v", err)
+	}
+	if EffectiveReadOnly(ctx, store, trueChild.ID, false) {
+		t.Fatal("父会话关闭 PlanMode 后，真子会话不应继续保持只读态")
+	}
+}
