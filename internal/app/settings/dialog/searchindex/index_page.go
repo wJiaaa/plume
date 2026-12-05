@@ -91,10 +91,10 @@ func buildWorkspaceToolbar(c *ui.Context, p theme.Palette, st *IndexState, host 
 				},
 			})
 		} else if wsRoot != "" {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+			ui.Row(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 				ui.Icon(c, ic.Folder).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
-				ui.Text(c, wsName).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-				ui.Text(c, wsRoot).Font("monospace").FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine().Ellipsis("…")
+				ui.Text(c, wsName).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Shrink(0)
+				ui.Text(c, wsRoot).Font("monospace").FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
 		}
 		ui.Spacer(c)
@@ -301,11 +301,11 @@ func buildSearchResultsList(c *ui.Context, p theme.Palette, res symbols.SearchRe
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
 						display.Badge(c, p, display.BadgeSpec{Text: string(sym.Kind), Tone: kindBadgeTone(sym.Kind)})
 						ui.Text(c, symTitle).Font("monospace").FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-							TextColor(p.Ink).SingleLine().Ellipsis("…")
+							TextColor(p.Ink).SingleLine().Ellipsis("…").Shrink(1).MinWidth(40)
 						display.Badge(c, p, display.BadgeSpec{Text: sym.Language, Tone: display.BadgeNeutral})
 						ui.Spacer(c)
 						ui.Text(c, loc).Font("monospace").FontFeatures("tnum").FontSize(theme.FontLabel).
-							TextColor(p.InkMuted).SingleLine().Shrink(0)
+							TextColor(p.InkMuted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					})
 				})
 			}

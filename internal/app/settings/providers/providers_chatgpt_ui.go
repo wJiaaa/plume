@@ -112,7 +112,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 		kit.BuildProviderFieldRow(c, m.ProviderApiFormat(), "", p, func() {
 			ui.Text(c, llm.APIFormatLabel(prov.API)).FontSize(theme.FontControl).TextColor(p.InkMuted).SingleLine()
 		})
-		ui.Row(c).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
 			a.buildProviderTestButton(c, prov.ID, testing, hasTestRes, testRes, p, m, nil)
 			if prov.Route == llm.ProviderRouteChatGPTPlan {
 				switchLabel := m.ProviderChatGPTSwitchAccount()

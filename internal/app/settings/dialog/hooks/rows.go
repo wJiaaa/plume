@@ -100,8 +100,8 @@ func buildHookRow(
 	ic Icons,
 ) {
 	rowKey := fmt.Sprintf("hooks-row-%s-%d-%d", entry.Event, entry.GroupIndex, entry.HookIndex)
-	row := ui.Row(c.Key(rowKey)).FillWidth().Padding(theme.Space12, theme.Space16).
-		AlignItems(ui.Center).Gap(theme.Space12).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+	row := ui.Row(c.Key(rowKey)).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
+		AlignItems(ui.Center).GapX(theme.Space12).GapY(theme.Space8).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
 	bg := ui.Transparent
 	if row.Hovered() {
 		bg = p.CardHover.Alpha(0.6)
@@ -124,7 +124,7 @@ func buildHookRow(
 	}
 
 	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+		ui.Column(c).Grow(1).Basis(200).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space4).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
 				ui.Text(c, name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
 				display.Badge(c, p, display.BadgeSpec{Text: matcherText, Tone: display.BadgeNeutral})
@@ -144,7 +144,7 @@ func buildHookRow(
 				TextColor(p.InkMuted).SingleLine().Ellipsis("…")
 		})
 
-		ui.Row(c.Key(rowKey + "-acts")).AlignItems(ui.Center).Gap(theme.Space4).Shrink(0).Children(func() {
+		ui.Row(c.Key(rowKey + "-acts")).Wrap().MaxWidthPercent(100).AlignItems(ui.Center).Gap(theme.Space4).Shrink(0).Children(func() {
 			if entry.Scope == corehooks.ScopeProject {
 				if entry.Trust != corehooks.TrustApproved {
 					action.Button(c, p, action.ButtonSpec{

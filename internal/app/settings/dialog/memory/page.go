@@ -108,10 +108,10 @@ func buildSwitchesCard(c *ui.Context, p theme.Palette, st *State, host Host, lbl
 }
 
 func buildSummarizeModelRow(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels) {
-	ui.Row(c.Key("memory-summarize-model-row")).FillWidth().Padding(theme.Space12, theme.Space16).
-		AlignItems(ui.Center).Gap(theme.Space12).
+	ui.Row(c.Key("memory-summarize-model-row")).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
+		AlignItems(ui.Center).GapX(theme.Space12).GapY(theme.Space10).
 		BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+		ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space2).Children(func() {
 			ui.Text(c, lbl.SummarizeModelTitle).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
 			ui.Text(c, lbl.SummarizeModelDetail).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
 		})

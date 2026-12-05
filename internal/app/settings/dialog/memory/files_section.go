@@ -270,7 +270,7 @@ func buildMemoryFileRow(c *ui.Context, p theme.Palette, spec memoryRowSpec, lbl 
 
 	// 左侧点击整行打开只读查看弹窗，右侧独立清空按钮，避免按钮嵌套。
 	row.Children(func() {
-		viewBtn := ui.ButtonBase(c.Key(spec.Key+"-view")).Grow(1).MinWidth(0).
+		viewBtn := ui.ButtonBase(c.Key(spec.Key+"-view")).Grow(1).MinWidth(0).Clip().
 			Padding(theme.Space12, theme.Space12, theme.Space12, theme.Space16).
 			Cursor(ui.CursorPointer).Label(lbl.ViewNamed(spec.Title))
 		viewHovered = viewBtn.Hovered()

@@ -2,7 +2,6 @@
 package models
 
 import (
-	"plume/internal/app/state/kit"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -11,6 +10,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -94,6 +94,8 @@ func (a *view) buildProviderAddDialog(c *ui.Context, p theme.Palette, m locales.
 				})
 
 				form.Field(c, p, form.FieldSpec{Key: "padd-api-f", Label: m.ProviderApiFormat()}, func() {
+					winW, _ := c.Size()
+					compactSeg := winW > 0 && winW < 460
 					ui.Row(c).AlignItems(ui.Center).Children(func() {
 						selected := 1
 						for i, f := range providerAPIFormats {
@@ -102,7 +104,7 @@ func (a *view) buildProviderAddDialog(c *ui.Context, p theme.Palette, m locales.
 								break
 							}
 						}
-						if anim.PlumeSegmented(c, "padd-api-seg", &selected, providerAPIFormatLabels, false, reduced, p) {
+						if anim.PlumeSegmented(c, "padd-api-seg", &selected, providerAPIFormatLabels, compactSeg, reduced, p) {
 							d.Api = providerAPIFormats[selected]
 						}
 					})

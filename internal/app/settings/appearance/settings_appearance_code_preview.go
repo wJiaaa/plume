@@ -59,8 +59,8 @@ func (a *view) buildCodeAppearancePreviewRow(c *ui.Context, p theme.Palette, m l
 			})
 		})
 
-		// 浅色与深色双卡代码语法 + 增删底色预览。
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+		// 浅色与深色双卡代码语法 + 增删底色预览；窄宽容器下自动上下堆叠。
+		ui.Row(c).FillWidth().Wrap().Gap(10).AlignItems(ui.Stretch).Children(func() {
 			buildCodePreviewCard(c, "preview-light", m.SettingsCodePreviewLight(), codetheme.Label(m, lightSpec), m.SettingsCodePreviewComment(), lightSpec, codeFont, codeSize, lineHeight, letterSpacingPx, p)
 			buildCodePreviewCard(c, "preview-dark", m.SettingsCodePreviewDark(), codetheme.Label(m, darkSpec), m.SettingsCodePreviewComment(), darkSpec, codeFont, codeSize, lineHeight, letterSpacingPx, p)
 		})
@@ -74,7 +74,7 @@ func buildCodePreviewCard(c *ui.Context, key, modeLabel, themeName, commentLine 
 	border := fg.Alpha(0.12)
 	lang := editor.LanguageFor("sample.ts")
 
-	ui.Column(c.Key(key)).Grow(1).MinWidth(0).Radius(p.RBtn).Background(bg).Border(1, border).Clip().Children(func() {
+	ui.Column(c.Key(key)).Grow(1).Basis(240).MinWidth(0).MaxWidthPercent(100).Radius(p.RBtn).Background(bg).Border(1, border).Clip().Children(func() {
 		ui.Row(c).FillWidth().Padding(6, 10).BorderWidth(0, 0, 1, 0).BorderColor(border).AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, modeLabel).FontSize(11).FontWeight(500).TextColor(fg.Alpha(0.65)).Shrink(0)
 			ui.Spacer(c)

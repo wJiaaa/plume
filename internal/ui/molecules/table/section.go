@@ -28,21 +28,23 @@ func SectionBlockWithAction(c *ui.Context, p theme.Palette, title string, header
 			})
 		}
 		ui.Column(c).FillWidth().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).
-			Dividers(1, p.LineSoft).Gap(1).Children(rows)
+			Dividers(1, p.LineSoft).Gap(1).Clip().Children(rows)
 	})
 }
 
 // SettingRow 渲染设置分组中的标准项：左侧标题+可选可复制说明，右侧紧凑控件槽。
+// 容器过窄时保留左侧最低可读宽度，右侧控件自动换至下一行，避免正文被压成竖条或顶出卡片。
 func SettingRow(c *ui.Context, p theme.Palette, title, detail string, control func()) {
-	ui.Row(c).FillWidth().Padding(14, theme.Space16).Gap(theme.Space16).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Padding(14, theme.Space16).
+		GapX(theme.Space16).GapY(theme.Space10).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(3).Children(func() {
 			ui.Text(c, title).FontSize(theme.FontBody).FontWeight(theme.WeightMedium).TextColor(p.Ink)
 			if detail != "" {
 				ui.Text(c, detail).FontSize(theme.FontCaption).TextColor(p.InkFaint).Selectable()
 			}
 		})
 		if control != nil {
-			ui.Box(c).Shrink(0).Children(control)
+			ui.Box(c).Shrink(0).MaxWidthPercent(100).Children(control)
 		}
 	})
 }

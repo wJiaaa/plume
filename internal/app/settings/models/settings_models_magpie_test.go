@@ -15,6 +15,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
@@ -149,5 +150,52 @@ func TestMagpieBidirectionalEditingWritesCredentialsOnly(t *testing.T) {
 	raw, _ := os.ReadFile(magpie.CredentialsPath(dataDir))
 	if !strings.Contains(string(raw), `"keepUnknown": true`) {
 		t.Fatalf("多次双向编辑后必须无损保留未知字段：\n%s", raw)
+	}
+}
+
+func TestModelEditorThinkingLevelsWrapInNarrowEnglishDialog(t *testing.T) {
+	for _, winW := range []int{480, 760} {
+		a := &state.App{
+			DataDir: t.TempDir(),
+			Prefs:   state.DefaultPreferences(),
+		}
+		a.SettingsOpen = true
+		a.SettingsSection = state.SecModels
+		a.SettingsModels.ModelModal = &state.ModelEditorModalState{
+			ProviderID:       setproviders.MagpieVirtualProviderID,
+			ModelID:          "claude-opus-4-6",
+			Name:             "Claude Opus 4.6",
+			ContextWindow:    "200000",
+			MaxOutputTokens:  "64000",
+			SupportsThinking: true,
+		}
+		p := theme.Compute(true, theme.AccentBlue, 0.5)
+		p.Reduced = true
+		m := locales.In("en")
+
+		tester := ui.NewTester(func(c *ui.Context) {
+			c.Root().Background(p.Shell)
+			BuildSettingsModelsOverlays(a, c, p)
+		}, winW, 900)
+		tester.SetLocale("en")
+		tester.Frame()
+		a.SettingsModels.ModelModal.BodyScroll.Y = 260
+		tester.Frame()
+		tester.Frame()
+
+		dlg, ok := tester.AccessByRole(ui.RoleDialog, m.ModelEditorAddTitle())
+		if !ok {
+			t.Fatalf("winW=%d 未找到模型编辑弹窗", winW)
+		}
+		for _, level := range llm.StandardThinkingLevels {
+			label := kit.ThinkingEffortOption(level).Label(m)
+			btn, okB := tester.AccessByRole(ui.RoleButton, label)
+			if !okB {
+				t.Fatalf("winW=%d 缺少思考档位按钮 %q", winW, label)
+			}
+			if btn.Bounds.W <= 0 || btn.Bounds.X < dlg.Bounds.X-1 || btn.Bounds.X+btn.Bounds.W > dlg.Bounds.X+dlg.Bounds.W+1 {
+				t.Fatalf("winW=%d 思考档位按钮 %q 越出弹窗边界：btn=%#v dlg=%#v", winW, label, btn.Bounds, dlg.Bounds)
+			}
+		}
 	}
 }

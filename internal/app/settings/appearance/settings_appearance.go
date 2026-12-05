@@ -25,10 +25,10 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 
 	if activeSkin, ok := a.Bus.ActiveStudioSkin(); ok {
 		skinName := a.Bus.SkinStudioDisplayName(m, activeSkin)
-		ui.Row(c.Key("settings-skin-banner")).FillWidth().Padding(10, 12).Gap(10).AlignItems(ui.Center).
+		ui.Row(c.Key("settings-skin-banner")).FillWidth().Wrap().Padding(10, 12).GapX(10).GapY(8).AlignItems(ui.Center).
 			Radius(p.RCard).Border(1, p.Accent.Alpha(0.35)).Background(p.AccentDim).Children(func() {
 			ui.Icon(c, icons.Palette).Size(16, 16).TextColor(p.Accent).Shrink(0)
-			ui.Text(c, m.SkinStudioAppearanceBanner(skinName)).FontSize(12.5).TextColor(p.Ink).Grow(1).MinWidth(0)
+			ui.Text(c, m.SkinStudioAppearanceBanner(skinName)).FontSize(12.5).TextColor(p.Ink).Grow(1).Basis(200).MinWidth(0).MaxWidthPercent(100)
 			kit.SettingsButton(c, "settings-skin-open", m.SkinStudioOpenPanel(), p, func() {
 				a.SettingsOpen = false
 				a.Bus.OpenSkinStudioPanel(c)

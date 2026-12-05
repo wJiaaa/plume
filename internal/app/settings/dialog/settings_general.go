@@ -90,19 +90,53 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 			a.buildTitleModelRow(c, p, m)
 		}
 		kit.SettingsRow(c, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), p, func() {
-			selected := -1
 			cur := a.Prefs.ResolvedThinkingEffort()
+			curLabel := ""
+			matchedStandard := cur == ""
 			for i, v := range thinkingValues {
 				if v == cur {
-					selected = i
+					curLabel = thinkingLabels[i]
+					matchedStandard = true
+					break
 				}
 			}
-			if anim.PlumeSegmented(c, "set-thinking", &selected, thinkingLabels, false, reduced, p) {
-				a.Prefs.ThinkingEffort = string(thinkingValues[selected])
-				a.SavePreferences()
-				a.Bus.SyncSessionModelAndEffortOnSwitch()
-				a.Bus.NotifyPopoutWindows()
+			if !matchedStandard {
+				curLabel = string(cur)
 			}
+			sel := form.Select(c, p, form.SelectSpec{
+				Key:         "set-thinking",
+				Label:       m.SettingsThinkingEffortTitle(),
+				Value:       curLabel,
+				Placeholder: m.ProviderModelsDefaultBadge(),
+				Width:       156,
+			})
+			sel.Menu(func(menu *ui.Menu) {
+				if menu.Item(m.ProviderModelsDefaultBadge()).Checked(cur == "").Chosen() {
+					a.Prefs.ThinkingEffort = ""
+					a.SavePreferences()
+					a.Bus.SyncSessionModelAndEffortOnSwitch()
+					a.Bus.NotifyPopoutWindows()
+				}
+				menu.Separator()
+				for i, v := range thinkingValues {
+					effort := v
+					if menu.Item(thinkingLabels[i]).Checked(cur == effort).Chosen() {
+						a.Prefs.ThinkingEffort = string(effort)
+						a.SavePreferences()
+						a.Bus.SyncSessionModelAndEffortOnSwitch()
+						a.Bus.NotifyPopoutWindows()
+					}
+				}
+				if !matchedStandard {
+					menu.Separator()
+					if menu.Item(curLabel).Checked(true).Chosen() {
+						a.Prefs.ThinkingEffort = string(cur)
+						a.SavePreferences()
+						a.Bus.SyncSessionModelAndEffortOnSwitch()
+						a.Bus.NotifyPopoutWindows()
+					}
+				}
+			})
 		})
 		kit.SettingsRow(c, m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(), p, func() {
 			kit.SettingsSwitch(c, "set-show-thinking", m.SettingsShowThinkingTitle(), a.Prefs.ShowThinking, a.ReduceMotion(c), p, func(on bool) {

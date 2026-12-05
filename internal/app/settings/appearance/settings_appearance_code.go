@@ -183,7 +183,7 @@ func (a *view) buildCodeAppearanceSection(c *ui.Context, p theme.Palette, m loca
 				m.SettingsCodeLineHeightRelaxed(),
 				m.SettingsCodeLineHeightWidest(),
 			}
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 				if anim.PlumeSegmented(c, "set-code-lh-preset", &selected, labels, false, reduced, p) && selected >= 0 {
 					a.Prefs.CodeLineHeight = codeLineHeightPresetVals[selected]
 					a.SavePreferences()

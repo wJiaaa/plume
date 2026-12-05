@@ -114,19 +114,27 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 	}
 	m := locales.In(c.Locale())
 
+	compactNav := windowWidth > 0 && windowWidth < kit.CompactWindowWidth
+	tightWindow := windowWidth > 0 && windowWidth < 960
 	margin := float32(64)
-	if windowWidth < 640 {
-		margin = 32
+	switch {
+	case windowWidth < 520:
+		margin = 16
+	case tightWindow:
+		margin = 24
 	}
 	dialogWidth := min(windowWidth-margin, float32(1280))
-	if dialogWidth < 560 {
-		dialogWidth = max(windowWidth-24, 360)
+	if minW := min(windowWidth, float32(360)); dialogWidth < minW {
+		dialogWidth = minW
 	}
 	dialogHeight := min(windowHeight*0.85, float32(872))
 	if dialogHeight < 400 {
-		dialogHeight = max(windowHeight-32, 320)
+		dialogHeight = max(windowHeight-32, min(windowHeight, float32(320)))
 	}
-	compactNav := windowWidth > 0 && windowWidth < kit.CompactWindowWidth
+	pagePadX, modelsPadX := float32(28), float32(32)
+	if tightWindow {
+		pagePadX, modelsPadX = 16, 16
+	}
 
 	ui.Overlay(c, func() {
 		tintAlpha := kit.LerpFloat32(0.60, 0.64, p.DarkMix)
@@ -196,7 +204,7 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 		}
 
 		card.Children(func() {
-			a.buildSettingsNav(c, p, m, compactNav, leaving)
+			a.buildSettingsNav(c, p, m, compactNav, tightWindow, leaving)
 			ui.Column(c.Key("settings-right")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 				header := ui.Row(c.Key("settings-header")).Height(48).Shrink(0).AlignItems(ui.Center).
 					Padding(0, 10, 0, 20).Gap(10).
@@ -206,9 +214,9 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 					header.DragWindow()
 				}
 				header.Children(func() {
-					ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.InkMuted)
-					ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint)
-					ui.Text(c, settingsSectionName(m, a.SettingsSection)).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine()
+					ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.InkMuted).Shrink(0)
+					ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint).Shrink(0)
+					ui.Text(c, settingsSectionName(m, a.SettingsSection)).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 					ui.Spacer(c)
 					kit.IconButton(c, p, kit.IconButtonSpec{
 						Key:      "settings-close",
@@ -230,21 +238,21 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 				})
 				if a.SettingsSection == state.SecArchived {
 					ui.Row(c.Key("settings-archived-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
-						Padding(24, 28, 24, 28).Children(func() {
+						Padding(24, pagePadX, 24, pagePadX).Children(func() {
 						ui.Column(c.Key("settings-page-archived")).Grow(1).MinWidth(0).MaxWidth(720).FillHeight().Gap(24).Children(func() {
 							a.buildArchivedPage(c, p, m)
 						})
 					})
 				} else if a.SettingsSection == state.SecModels {
 					ui.Row(c.Key("settings-models-shell")).Grow(1).MinHeight(0).FillWidth().Justify(ui.Center).
-						Padding(24, 32, 20, 32).Children(func() {
+						Padding(24, modelsPadX, 20, modelsPadX).Children(func() {
 						ui.Column(c.Key("settings-page-models")).Grow(1).MinWidth(0).FillHeight().Gap(24).Children(func() {
 							models.BuildModelsPage(a.App, c, p, m)
 						})
 					})
 				} else {
 					ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).TrackScroll(&a.SettingsScroll).Children(func() {
-						ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, 28, 40, 28).Children(func() {
+						ui.Row(c).FillWidth().Justify(ui.Center).Padding(24, pagePadX, 40, pagePadX).Children(func() {
 							ui.Column(c.Key("settings-page-" + string(a.SettingsSection))).Grow(1).MinWidth(0).MaxWidth(720).Gap(24).Children(func() {
 								switch a.SettingsSection {
 								case state.SecAppearance:
@@ -283,13 +291,16 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 	})
 }
 
-func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messages, compact, leaving bool) {
+func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messages, compact, tight, leaving bool) {
 	navWidth := float32(240)
 	padX, padTop := theme.Space16, theme.Space4
 	fontSize := a.Prefs.FontSizeValue()
 	if compact {
 		navWidth = 56
 		padX, padTop = theme.Space8, theme.Space12
+	} else if tight {
+		navWidth = 168
+		padX = theme.Space10
 	}
 	ui.Column(c.Key("settings-nav")).Width(navWidth).Shrink(0).FillHeight().
 		Background(p.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(p.Line).Children(func() {
@@ -303,7 +314,7 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 						for _, item := range group.Items {
 							label := item.Label(m)
 							selected := a.SettingsSection == item.ID
-							button := ui.ButtonBase(c.Key("snav-" + string(item.ID))).Height(theme.HeightForm).FillWidth().Radius(p.RBtn).
+							button := ui.ButtonBase(c.Key("snav-" + string(item.ID))).Height(theme.HeightForm).FillWidth().Radius(p.RBtn).Clip().
 								Cursor(ui.CursorPointer).Label(label)
 							if selected && a.SettingsOverlay.FocusStage == 2 && !leaving {
 								button.Focus()
@@ -313,6 +324,9 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 								button.Center().Tooltip(label)
 							} else {
 								button.Padding(0, theme.Space8)
+								if tight {
+									button.Tooltip(label)
+								}
 							}
 							background := ui.Transparent
 							if selected || button.Hovered() {
@@ -324,9 +338,9 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 									ui.Icon(c, item.Icon).Size(16, 16).TextColor(p.InkMuted)
 									return
 								}
-								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-									ui.Icon(c, item.Icon).Size(16, 16).TextColor(p.InkMuted)
-									ui.Text(c, label).FontSize(fontSize).FontWeight(theme.WeightRegular).TextColor(p.Ink).SingleLine()
+								ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+									ui.Icon(c, item.Icon).Size(16, 16).TextColor(p.InkMuted).Shrink(0)
+									ui.Text(c, label).FontSize(fontSize).FontWeight(theme.WeightRegular).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 								})
 							})
 							id := item.ID

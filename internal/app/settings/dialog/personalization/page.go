@@ -188,7 +188,7 @@ func buildPresetRow(c *ui.Context, p theme.Palette, m locales.Messages, st *Stat
 	p.Hover(row.Background(bg))
 
 	row.Children(func() {
-		pick := ui.ButtonBase(c.Key("pers-preset-pick-" + item.ID)).Grow(1).MinWidth(0).
+		pick := ui.ButtonBase(c.Key("pers-preset-pick-" + item.ID)).Grow(1).MinWidth(0).Clip().
 			AlignItems(ui.Start).Cursor(ui.CursorPointer).Label(presetDisplayName(item, m))
 		pick.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(theme.Space10).Children(func() {
@@ -312,9 +312,9 @@ func buildToneSection(c *ui.Context, p theme.Palette, m locales.Messages, st *St
 			ui.Text(c, m.PersonalizationToneIntro()).FontSize(theme.FontCaption).TextColor(p.InkMuted)
 		})
 
-		ui.Row(c.Key("pers-tone-card")).FillWidth().Padding(theme.Space12, theme.Space16).
-			AlignItems(ui.Center).Gap(theme.Space12).Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+		ui.Row(c.Key("pers-tone-card")).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
+			AlignItems(ui.Center).GapX(theme.Space12).GapY(theme.Space10).Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Children(func() {
+			ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(2).Children(func() {
 				ui.Text(c, m.PersonalizationToneTitle()).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
 				ui.Text(c, m.PersonalizationToneDetail()).FontSize(theme.FontCaption).TextColor(p.InkMuted)
 			})

@@ -246,7 +246,7 @@ func buildCommandErrorsCard(c *ui.Context, p theme.Palette, diags []commands.Dia
 				Padding(theme.Space8, theme.Space16).Gap(2).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
 					display.Badge(c, p, display.BadgeSpec{Text: diagnosticKindLabel(d.Problem), Tone: diagnosticTone(d.Problem)})
-					ui.Text(c, d.Path).Font("monospace").FontSize(theme.FontLabel).TextColor(p.Ink).SingleLine().Ellipsis("…")
+					ui.Text(c, d.Path).Font("monospace").FontSize(theme.FontLabel).TextColor(p.Ink).SingleLine().Ellipsis("…").Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100)
 				})
 				if strings.TrimSpace(d.Detail) != "" {
 					ui.Text(c, d.Detail).FontSize(theme.FontLabel).TextColor(p.InkMuted)

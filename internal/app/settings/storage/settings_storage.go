@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
@@ -175,7 +174,7 @@ func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messag
 	}
 	kit.SettingsSectionBlock(c, m.SettingsStorageRecordsGroup(), p, func() {
 		kit.SettingsRow(c, m.SettingsStorageDatabaseTitle(), stats.Path, p, func() {
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Wrap().Gap(6).Children(func() {
 				kit.SettingsButton(c, "storage-refresh", m.SettingsStorageRefresh(), p, a.refreshStorageInfo)
 				if stats.Path != "" {
 					kit.SettingsButton(c, "storage-reveal", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(stats.Path) })
@@ -189,7 +188,7 @@ func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messag
 
 	kit.SettingsSectionBlock(c, m.SettingsStoragePurgeGroup(), p, func() {
 		kit.SettingsRow(c, m.SettingsStoragePurgeTitle(), m.SettingsStoragePurgeDetail(), p, func() {
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Wrap().Gap(6).Children(func() {
 				kit.SettingsDangerButton(c, "purge-90d", m.SettingsStoragePurgeButton(90), p, func() { a.requestPurgeSessionsOlderThan(90) })
 				kit.SettingsDangerButton(c, "purge-30d", m.SettingsStoragePurgeButton(30), p, func() { a.requestPurgeSessionsOlderThan(30) })
 				kit.SettingsDangerButton(c, "purge-7d", m.SettingsStoragePurgeButton(7), p, func() { a.requestPurgeSessionsOlderThan(7) })
@@ -355,10 +354,21 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 			}
 		}
 		kit.SettingsRow(c, m.SettingsAboutUpdateFreqTitle(), m.SettingsAboutUpdateFreqDetail(), p, func() {
-			if anim.PlumeSegmented(c, "set-update-freq", &freqIdx, freqLabels, false, a.ReduceMotion(c), p) {
-				a.Prefs.UpdateCheckHours = state.IntPtr(freqHours[freqIdx])
-				a.SavePreferences()
-			}
+			sel := form.Select(c, p, form.SelectSpec{
+				Key:   "set-update-freq",
+				Label: m.SettingsAboutUpdateFreqTitle(),
+				Value: freqLabels[freqIdx],
+				Width: 148,
+			})
+			sel.Menu(func(menu *ui.Menu) {
+				for i, lbl := range freqLabels {
+					hours := freqHours[i]
+					if menu.Item(lbl).Checked(i == freqIdx).Chosen() {
+						a.Prefs.UpdateCheckHours = state.IntPtr(hours)
+						a.SavePreferences()
+					}
+				}
+			})
 		})
 
 		kit.SettingsRow(c, m.SettingsAboutReleasesTitle(), m.SettingsAboutReleasesDetail(), p, func() {
@@ -369,7 +379,7 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 			})
 		})
 
-		kit.SettingsRow(c, m.SettingsAboutRuntimeTitle(), fmt.Sprintf("%s · %s/%s · MyGo v0.10.0", runtime.Version(), runtime.GOOS, runtime.GOARCH), p, func() {})
+		kit.SettingsRow(c, m.SettingsAboutRuntimeTitle(), fmt.Sprintf("%s · %s/%s · MyGo v0.10.0", runtime.Version(), runtime.GOOS, runtime.GOARCH), p, nil)
 		kit.SettingsRow(c, m.SettingsAboutDataDirTitle(), a.DataDir, p, func() {
 			kit.SettingsButton(c, "show-data-dir", m.SettingsRevealInFinder(), p, func() { mygo.Shell.ShowItemInFolder(a.DataDir) })
 		})

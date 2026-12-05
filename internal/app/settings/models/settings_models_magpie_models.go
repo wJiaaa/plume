@@ -189,59 +189,62 @@ func (a *view) buildMagpieModelsSection(c *ui.Context, prov llm.ProviderConfig, 
 	canEdit := a.Gateway.Connected
 
 	ui.Column(c.Key("magpie-models-sec")).FillWidth().Gap(theme.Space10).Children(func() {
-		ui.Row(c.Key("magpie-models-head")).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Text(c, m.ProviderModelsTitle()).FontSize(theme.FontBody).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-			if len(prov.Models) > 0 {
-				ui.Text(c, fmt.Sprintf("%d", len(prov.Models))).FontSize(theme.FontCaption).FontFeatures("tnum").
-					TextColor(p.InkFaint).Padding(0, 0, 0, theme.Space2)
-			}
-			ui.Spacer(c)
-			if canEdit && st.SelectingModels {
-				picked := a.pickedMagpieModelIDs(prov)
-				allPicked := len(prov.Models) > 0 && len(picked) == len(prov.Models)
-				selAllLbl := m.SettingsArchivedSelectAll()
-				if allPicked {
-					selAllLbl = m.SettingsArchivedDeselectAll()
+		ui.Row(c.Key("magpie-models-head")).FillWidth().Wrap().Justify(ui.SpaceBetween).AlignItems(ui.Center).GapX(theme.Space6).GapY(theme.Space6).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				ui.Text(c, m.ProviderModelsTitle()).FontSize(theme.FontBody).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+				if len(prov.Models) > 0 {
+					ui.Text(c, fmt.Sprintf("%d", len(prov.Models))).FontSize(theme.FontCaption).FontFeatures("tnum").
+						TextColor(p.InkFaint).Padding(0, 0, 0, theme.Space2)
 				}
-				action.Button(c, p, action.ButtonSpec{
-					Key: "magpie-sel-all", Label: selAllLbl, Tone: action.ToneGhost, Size: action.SizeSM,
-					OnClick: func() {
-						if allPicked {
-							st.SelectedModels = nil
-							return
-						}
-						st.SelectedModels = map[string]bool{}
-						for _, mod := range prov.Models {
-							st.SelectedModels[mod.ModelID] = true
-						}
-					},
-				})
-				action.Button(c, p, action.ButtonSpec{
-					Key: "magpie-del-picked", Label: m.ProviderModelsDeleteSelected(len(picked)),
-					Icon: icons.Trash2, Tone: action.ToneDangerOutline, Size: action.SizeSM, Disabled: len(picked) == 0,
-					OnClick: func() {
-						st.DeleteModelsConf = &state.ModelDeleteConfirmState{ProviderID: prov.ID, ModelIDs: picked}
-					},
-				})
-				action.Button(c, p, action.ButtonSpec{
-					Key: "magpie-sel-done", Label: m.SettingsArchivedBatchDone(), Tone: action.ToneGhost, Size: action.SizeSM,
-					OnClick: func() { st.SelectingModels = false; st.SelectedModels = nil },
-				})
-			} else if canEdit {
-				setproviders.BuildFetchModelsButton(a.App, c, "magpie-fetch-models", fetching, testingProvider, p, m, a.fetchMagpieModels)
-				action.Button(c, p, action.ButtonSpec{
-					Key: "magpie-add-model", Label: m.ProviderModelsAdd(), Icon: icons.Plus,
-					Tone: action.ToneGhost, Size: action.SizeSM,
-					OnClick: func() { st.OpenModelModal(prov, nil) },
-				})
-				if len(prov.Models) > 1 {
+			})
+			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).MaxWidthPercent(100).Children(func() {
+				if canEdit && st.SelectingModels {
+					picked := a.pickedMagpieModelIDs(prov)
+					allPicked := len(prov.Models) > 0 && len(picked) == len(prov.Models)
+					selAllLbl := m.SettingsArchivedSelectAll()
+					if allPicked {
+						selAllLbl = m.SettingsArchivedDeselectAll()
+					}
 					action.Button(c, p, action.ButtonSpec{
-						Key: "magpie-select-models", Label: m.ProviderModelsSelect(), Icon: icons.CheckSquare,
-						Tone: action.ToneGhost, Size: action.SizeSM,
-						OnClick: func() { st.SelectingModels = true; st.SelectedModels = map[string]bool{} },
+						Key: "magpie-sel-all", Label: selAllLbl, Tone: action.ToneGhost, Size: action.SizeSM,
+						OnClick: func() {
+							if allPicked {
+								st.SelectedModels = nil
+								return
+							}
+							st.SelectedModels = map[string]bool{}
+							for _, mod := range prov.Models {
+								st.SelectedModels[mod.ModelID] = true
+							}
+						},
 					})
+					action.Button(c, p, action.ButtonSpec{
+						Key: "magpie-del-picked", Label: m.ProviderModelsDeleteSelected(len(picked)),
+						Icon: icons.Trash2, Tone: action.ToneDangerOutline, Size: action.SizeSM, Disabled: len(picked) == 0,
+						OnClick: func() {
+							st.DeleteModelsConf = &state.ModelDeleteConfirmState{ProviderID: prov.ID, ModelIDs: picked}
+						},
+					})
+					action.Button(c, p, action.ButtonSpec{
+						Key: "magpie-sel-done", Label: m.SettingsArchivedBatchDone(), Tone: action.ToneGhost, Size: action.SizeSM,
+						OnClick: func() { st.SelectingModels = false; st.SelectedModels = nil },
+					})
+				} else if canEdit {
+					setproviders.BuildFetchModelsButton(a.App, c, "magpie-fetch-models", fetching, testingProvider, p, m, a.fetchMagpieModels)
+					action.Button(c, p, action.ButtonSpec{
+						Key: "magpie-add-model", Label: m.ProviderModelsAdd(), Icon: icons.Plus,
+						Tone: action.ToneGhost, Size: action.SizeSM,
+						OnClick: func() { st.OpenModelModal(prov, nil) },
+					})
+					if len(prov.Models) > 1 {
+						action.Button(c, p, action.ButtonSpec{
+							Key: "magpie-select-models", Label: m.ProviderModelsSelect(), Icon: icons.CheckSquare,
+							Tone: action.ToneGhost, Size: action.SizeSM,
+							OnClick: func() { st.SelectingModels = true; st.SelectedModels = map[string]bool{} },
+						})
+					}
 				}
-			}
+			})
 		})
 
 		if st.FetchError != "" {
@@ -309,7 +312,7 @@ func (a *view) buildMagpieModelRow(c *ui.Context, prov llm.ProviderConfig, mod l
 			if selecting {
 				rowLabel = m.SettingsArchivedSelectItemLabel(mod.ModelID)
 			}
-			mainBtn := ui.ButtonBase(c.Key(rowKey+"-main")).Grow(1).MinWidth(0).Padding(theme.Space2, 0).
+			mainBtn := ui.ButtonBase(c.Key(rowKey+"-main")).Grow(1).MinWidth(0).Clip().Padding(theme.Space2, 0).
 				Gap(theme.Space10).AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer).
 				Label(rowLabel).Tooltip(mod.ModelID)
 			mainBtn.Children(func() {
@@ -324,9 +327,9 @@ func (a *view) buildMagpieModelRow(c *ui.Context, prov llm.ProviderConfig, mod l
 					kit.BuildModelBrandIcon(c, brand, 13, p)
 				})
 				ui.Text(c, mod.ModelID).Font("monospace").FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
-					TextColor(p.Ink).SingleLine().MinWidth(0)
+					TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 				if alias != "" {
-					ui.Text(c, alias).FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine().MinWidth(0)
+					ui.Text(c, alias).FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
 				}
 				if isDefault {
 					display.Badge(c, p, display.BadgeSpec{Text: m.ProviderModelsDefaultBadge(), Tone: display.BadgeInfo, FontSize: theme.FontMicro})

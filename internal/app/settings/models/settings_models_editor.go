@@ -24,9 +24,15 @@ func (a *view) buildProviderEditor(c *ui.Context, prov llm.ProviderConfig, p the
 	st := &a.SettingsModels
 	reduced := a.ReduceMotion(c)
 
+	winW, _ := c.Size()
+	_, detailW, _ := kit.SettingsModelsLayoutWidths(winW)
+	padX := theme.Space24
+	if detailW < 560 {
+		padX = theme.Space16
+	}
 	ui.Scroll(c.Key("provider-editor-scroll-" + prov.ID)).Grow(1).MinHeight(0).FillWidth().
 		TrackScroll(&st.EditorScroll).Children(func() {
-		ui.Column(c.Key("provider-editor-"+prov.ID)).FillWidth().Padding(theme.Space20, theme.Space24).Gap(theme.Space20).Children(func() {
+		ui.Column(c.Key("provider-editor-"+prov.ID)).FillWidth().Padding(theme.Space20, padX).Gap(theme.Space20).Children(func() {
 			a.buildProviderHeading(c, prov, p, m)
 
 			if st.SaveError != "" {
@@ -52,10 +58,10 @@ func (a *view) buildProviderEditor(c *ui.Context, prov llm.ProviderConfig, p the
 
 func (a *view) buildProviderHeading(c *ui.Context, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
 	st := &a.SettingsModels
-	ui.Row(c.Key("provider-heading-" + prov.ID)).FillWidth().Gap(theme.Space12).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("provider-heading-" + prov.ID)).FillWidth().Wrap().GapX(theme.Space12).GapY(theme.Space8).AlignItems(ui.Center).Children(func() {
 		buildProviderAvatar(c, prov.Name, 36, !prov.Enabled, p)
 
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
+		ui.Column(c).Grow(1).Basis(160).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space2).Children(func() {
 			if st.Renaming {
 				commit := func() {
 					st.Renaming = false
@@ -79,15 +85,16 @@ func (a *view) buildProviderHeading(c *ui.Context, prov llm.ProviderConfig, p th
 						return false
 					})
 			} else {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
 					nameBtn := ui.ButtonBase(c.Key("provider-name-btn-"+prov.ID)).Radius(p.RSM).Padding(2, 6, 2, 0).
+						Shrink(1).MinWidth(0).MaxWidthPercent(100).Clip().
 						Justify(ui.Start).Cursor(ui.CursorPointer).Label(m.ProviderRename()).Tooltip(m.ProviderRename())
 					bg := ui.Transparent
 					if nameBtn.Hovered() {
 						bg = p.CardHover
 					}
 					p.Hover(nameBtn.Background(bg)).Children(func() {
-						ui.Text(c, prov.Name).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine()
+						ui.Text(c, prov.Name).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 					})
 					nameBtn.OnClick(func() {
 						st.DraftName = prov.Name
@@ -180,6 +187,9 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 
 		// API Format
 		kit.BuildProviderFieldRow(c, m.ProviderApiFormat(), "", p, func() {
+			winW, _ := c.Size()
+			_, detailW, _ := kit.SettingsModelsLayoutWidths(winW)
+			compactSeg := detailW < 440
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				selected := 1
 				for i, f := range providerAPIFormats {
@@ -188,7 +198,7 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 						break
 					}
 				}
-				if anim.PlumeSegmented(c, "provider-api-"+prov.ID, &selected, providerAPIFormatLabels, false, reduced, p) {
+				if anim.PlumeSegmented(c, "provider-api-"+prov.ID, &selected, providerAPIFormatLabels, compactSeg, reduced, p) {
 					nextAPI := providerAPIFormats[selected]
 					setproviders.UpdateProvider(a.App, prov.ID, func(cfg *llm.ProviderConfig) { cfg.API = nextAPI })
 				}
@@ -197,7 +207,7 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 
 		// API Key + Test button
 		kit.BuildProviderFieldRow(c, "API Key", "", p, func() {
-			ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Wrap().GapX(theme.Space8).GapY(theme.Space8).AlignItems(ui.Center).Children(func() {
 				placeholder := "sk-…"
 				hasSavedKey := prov.HasKey || prov.APIKey != ""
 				if hasSavedKey {
@@ -211,76 +221,80 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 						st.ShowAPIKey = false
 					}
 				}
-				box := ui.Row(c.Key("provider-key-wrap-" + prov.ID)).Grow(1).MinWidth(0)
-				box.Children(func() {
-					_, keyIn := form.TextField(c, p, form.TextFieldSpec{
-						BoxKey:      "provider-key-box-" + prov.ID,
-						InputKey:    "provider-key-input-" + prov.ID,
-						Value:       &st.DraftAPIKey,
-						Label:       "API Key",
-						Placeholder: placeholder,
-						Height:      theme.HeightForm,
-						FontSize:    theme.FontControl,
-						Handle:      &st.KeyH,
-					})
-					keyIn.Font("monospace")
-					if !st.ShowAPIKey {
-						keyIn.Password()
-					}
-					keyIn.OnTextKey(func(k ui.TextKey) bool {
-						if k.Mods == 0 && k.Key == ui.KeyEscape {
-							st.DraftAPIKey = ""
-							st.ShowAPIKey = false
-							k.SetText("")
-							return true
-						}
-						return false
-					})
-					if keyIn.Submitted() {
-						commitKey()
-					}
-				})
-
 				eyeLabel := m.ProviderShowKey()
 				if st.ShowAPIKey {
 					eyeLabel = m.ProviderHideKey()
 				}
-				action.IconButton(c, p, action.IconSpec{
-					Key:      "provider-key-eye-" + prov.ID,
-					Icon:     icons.Eye,
-					Label:    eyeLabel,
-					Size:     theme.HeightForm,
-					IconSize: 14,
-					Tone:     action.IconToneActiveAccent,
-					Active:   st.ShowAPIKey,
-					Disabled: st.DraftAPIKey == "",
-					OnClick:  func() { st.ShowAPIKey = !st.ShowAPIKey },
-				})
-				if strings.TrimSpace(st.DraftAPIKey) != "" {
-					action.Button(c, p, action.ButtonSpec{
-						Key:     "provider-key-save-" + prov.ID,
-						Label:   m.CommonSave(),
-						Icon:    icons.Check,
-						Tone:    action.TonePrimary,
-						Size:    action.SizeLG,
-						OnClick: commitKey,
+				ui.Row(c.Key("provider-key-field-group-" + prov.ID)).Grow(1).Basis(220).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+					box := ui.Row(c.Key("provider-key-wrap-" + prov.ID)).Grow(1).MinWidth(0)
+					box.Children(func() {
+						_, keyIn := form.TextField(c, p, form.TextFieldSpec{
+							BoxKey:      "provider-key-box-" + prov.ID,
+							InputKey:    "provider-key-input-" + prov.ID,
+							Value:       &st.DraftAPIKey,
+							Label:       "API Key",
+							Placeholder: placeholder,
+							Height:      theme.HeightForm,
+							FontSize:    theme.FontControl,
+							Handle:      &st.KeyH,
+						})
+						keyIn.Font("monospace")
+						if !st.ShowAPIKey {
+							keyIn.Password()
+						}
+						keyIn.OnTextKey(func(k ui.TextKey) bool {
+							if k.Mods == 0 && k.Key == ui.KeyEscape {
+								st.DraftAPIKey = ""
+								st.ShowAPIKey = false
+								k.SetText("")
+								return true
+							}
+							return false
+						})
+						if keyIn.Submitted() {
+							commitKey()
+						}
 					})
-				} else if hasSavedKey {
 					action.IconButton(c, p, action.IconSpec{
-						Key:      "provider-key-clear-" + prov.ID,
-						Icon:     icons.Trash2,
-						Label:    m.ProviderClearKey(),
-						Tooltip:  m.ProviderClearKey(),
+						Key:      "provider-key-eye-" + prov.ID,
+						Icon:     icons.Eye,
+						Label:    eyeLabel,
 						Size:     theme.HeightForm,
 						IconSize: 14,
-						Tone:     action.IconToneDangerHover,
-						OnClick:  func() { setproviders.ClearProviderAPIKey(a.App, prov.ID) },
+						Tone:     action.IconToneActiveAccent,
+						Active:   st.ShowAPIKey,
+						Disabled: st.DraftAPIKey == "",
+						OnClick:  func() { st.ShowAPIKey = !st.ShowAPIKey },
 					})
-				}
-				setproviders.BuildProviderTestButton(a.App, c, prov.ID, testing, hasTestRes, testRes, p, m, func() {
+				})
+
+				ui.Row(c.Key("provider-key-actions-" + prov.ID)).Wrap().Gap(theme.Space8).AlignItems(ui.Center).Shrink(0).MaxWidthPercent(100).Children(func() {
 					if strings.TrimSpace(st.DraftAPIKey) != "" {
-						commitKey()
+						action.Button(c, p, action.ButtonSpec{
+							Key:     "provider-key-save-" + prov.ID,
+							Label:   m.CommonSave(),
+							Icon:    icons.Check,
+							Tone:    action.TonePrimary,
+							Size:    action.SizeLG,
+							OnClick: commitKey,
+						})
+					} else if hasSavedKey {
+						action.IconButton(c, p, action.IconSpec{
+							Key:      "provider-key-clear-" + prov.ID,
+							Icon:     icons.Trash2,
+							Label:    m.ProviderClearKey(),
+							Tooltip:  m.ProviderClearKey(),
+							Size:     theme.HeightForm,
+							IconSize: 14,
+							Tone:     action.IconToneDangerHover,
+							OnClick:  func() { setproviders.ClearProviderAPIKey(a.App, prov.ID) },
+						})
 					}
+					setproviders.BuildProviderTestButton(a.App, c, prov.ID, testing, hasTestRes, testRes, p, m, func() {
+						if strings.TrimSpace(st.DraftAPIKey) != "" {
+							commitKey()
+						}
+					})
 				})
 			})
 		})

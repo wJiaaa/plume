@@ -57,21 +57,51 @@ func SettingsDangerButton(c *ui.Context, key, label string, p theme.Palette, onC
 	})
 }
 
-// BuildProviderFieldRow 渲染供应商与模型弹窗的定宽左标签表单行。
+// SettingsModelsLayoutWidths 根据窗口宽度计算模型设置页卡片净宽、右侧编辑器净宽及是否应切为上下主从布局。
+// 与 settings.go 弹窗外边距、导航宽度和内容内边距保持唯一事实源一致。
+func SettingsModelsLayoutWidths(winW float32) (modelsW, detailW float32, narrow bool) {
+	if winW <= 0 {
+		return 800, 580, false
+	}
+	margin, navW, padX := float32(64), float32(240), float32(32)
+	switch {
+	case winW < 520:
+		margin, navW, padX = 16, 56, 16
+	case winW < CompactWindowWidth:
+		margin, navW, padX = 24, 56, 16
+	case winW < 960:
+		margin, navW, padX = 24, 168, 16
+	}
+	dialogW := min(winW-margin, float32(1280))
+	if minW := min(winW, float32(360)); dialogW < minW {
+		dialogW = minW
+	}
+	modelsW = max(float32(0), dialogW-navW-padX*2)
+	narrow = modelsW < 680
+	detailW = modelsW
+	if !narrow {
+		detailW = max(float32(0), modelsW-220)
+	}
+	return modelsW, detailW, narrow
+}
+
+// BuildProviderFieldRow 渲染供应商与模型弹窗的定宽左标签表单行；窄宽容器下自动换为上下堆叠。
 func BuildProviderFieldRow(c *ui.Context, label, note string, p theme.Palette, control func()) {
-	ui.Column(c).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space6).Children(func() {
-		ui.Row(c).FillWidth().Gap(theme.Space12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
-				TextColor(p.Ink).Width(84).Shrink(0)
-			ui.Box(c).Grow(1).MinWidth(0).Children(control)
+	ui.Row(c).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
+		GapX(theme.Space12).GapY(theme.Space6).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Width(84).MinHeight(theme.HeightForm).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
 		})
-		if note != "" {
-			noteColor := p.InkFaint
-			if label == "API Key" {
-				noteColor = p.Danger
+		ui.Column(c).Grow(1).Basis(320).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space6).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(theme.HeightForm).MinWidth(0).AlignItems(ui.Center).Children(control)
+			if note != "" {
+				noteColor := p.InkFaint
+				if label == "API Key" {
+					noteColor = p.Danger
+				}
+				ui.Text(c, note).FontSize(theme.FontLabel).LineHeight(1.4).TextColor(noteColor)
 			}
-			ui.Text(c, note).FontSize(theme.FontLabel).LineHeight(1.4).TextColor(noteColor).Padding(0, 0, 0, 96)
-		}
+		})
 	})
 }
 
