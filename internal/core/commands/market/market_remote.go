@@ -257,10 +257,10 @@ func (c *Client) FetchIcon(ctx context.Context, e Entry) ([]byte, error) {
 	return raw, nil
 }
 
-// FetchIcons 并发（上限 8 路）预取一批市场条目的有效 PNG 图标字节，单条失败静默跳过不影响其余条目。
-func (c *Client) FetchIcons(ctx context.Context, entries []Entry) map[string][]byte {
+// FetchIconsStream 并发（上限 8 路）按输入优先序拉取有效 PNG 图标字节，每完成一条立即回调以便 UI 流式上屏。
+func (c *Client) FetchIconsStream(ctx context.Context, entries []Entry, onEach func(iconURL string, raw []byte)) {
 	if c == nil || len(entries) == 0 {
-		return nil
+		return
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -276,10 +276,8 @@ func (c *Client) FetchIcons(ctx context.Context, entries []Entry) map[string][]b
 		unique = append(unique, e)
 	}
 	if len(unique) == 0 {
-		return nil
+		return
 	}
-	out := make(map[string][]byte, len(unique))
-	var mu sync.Mutex
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for _, entry := range unique {
@@ -293,14 +291,29 @@ func (c *Client) FetchIcons(ctx context.Context, entries []Entry) map[string][]b
 				return
 			}
 			defer func() { <-sem }()
-			if raw, err := c.FetchIcon(ctx, e); err == nil && len(raw) > 0 {
-				mu.Lock()
-				out[e.IconURL] = raw
-				mu.Unlock()
+			if raw, err := c.FetchIcon(ctx, e); err == nil && len(raw) > 0 && onEach != nil {
+				onEach(e.IconURL, raw)
 			}
 		}()
 	}
 	wg.Wait()
+}
+
+// FetchIcons 并发（上限 8 路）预取一批市场条目的有效 PNG 图标字节，单条失败静默跳过不影响其余条目。
+func (c *Client) FetchIcons(ctx context.Context, entries []Entry) map[string][]byte {
+	if c == nil || len(entries) == 0 {
+		return nil
+	}
+	out := make(map[string][]byte, len(entries))
+	var mu sync.Mutex
+	c.FetchIconsStream(ctx, entries, func(iconURL string, raw []byte) {
+		mu.Lock()
+		out[iconURL] = raw
+		mu.Unlock()
+	})
+	if len(out) == 0 {
+		return nil
+	}
 	return out
 }
 

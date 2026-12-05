@@ -201,7 +201,7 @@ func buildSkillCard(
 	p.Hover(card.Background(bg).Border(1, border))
 
 	card.Children(func() {
-		extmarket.BuildTintMark(c, p, sk.Name, 40, p.RBtn, dimmed)
+		extmarket.BuildEntryIcon(c, p, sk.Name, st.Market.IconForEntryOrID("", filepath.Dir(sk.Path), ""), 40, p.RBtn, dimmed)
 
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Gap(theme.Space4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).MinHeight(26).Children(func() {

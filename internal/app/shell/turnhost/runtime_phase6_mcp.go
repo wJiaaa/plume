@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent"
@@ -373,4 +375,23 @@ func upsertMarketMCPServers(s *state.App, srvs []store.ServerConfig) error {
 	}
 	SyncMCPServersForApp(s, false)
 	return nil
+}
+
+func commitDecodedMarketIcons(s *state.App, attempted []string, decoded map[string]*ui.Bitmap) {
+	if s == nil || s.Update == nil || len(attempted) == 0 {
+		return
+	}
+	postUI(s, func() {
+		mkt := &s.AgentRuntime.ExtensionsHub.Market
+		mkt.EnsureInit()
+		for _, k := range attempted {
+			delete(mkt.IconsLoading, k)
+			if bmp, ok := decoded[k]; ok && bmp != nil {
+				mkt.Icons[k] = bmp
+				delete(mkt.IconsFailed, k)
+			} else {
+				mkt.IconsFailed[k] = true
+			}
+		}
+	})
 }

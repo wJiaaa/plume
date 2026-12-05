@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -76,33 +77,88 @@ func FirstMarkLetter(name string) string {
 	return "?"
 }
 
-// BuildEntryIcon 优先渲染已解码的真实 PNG Logo（圆角裁剪），无图时优雅回退 6 色首字母标记。
+// SemanticGlyphFor 按扩展/技能/连接器名称智能匹配精致语义矢量图标，彻底替代难看的单字符字母方块。
+func SemanticGlyphFor(name string) *ui.SVG {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	rules := []struct {
+		keys []string
+		icon *ui.SVG
+	}{
+		{[]string{"browser", "chrome", "http", "fetch", "crawl", "url", "web", "浏览", "网络"}, icons.Globe},
+		{[]string{"computer", "desktop", "screen", "capture", "gui", "window", "preview", "截屏", "预览", "桌面"}, icons.Monitor},
+		{[]string{"orchestr", "swarm", "workflow", "pipeline", "team", "multi", "agent", "编排", "工作流", "互通"}, icons.Layers},
+		{[]string{"health", "metric", "pulse", "diagnostic", "perf", "bench", "usage", "统计", "诊断", "健康"}, icons.Activity},
+		{[]string{"hunt", "bug", "debug", "trace", "crash", "fix", "排障", "调试"}, icons.Bug},
+		{[]string{"check", "audit", "review", "verify", "lint", "guard", "security", "shield", "审阅", "校验", "安全"}, icons.ShieldCheck},
+		{[]string{"learn", "study", "research", "wiki", "teach", "book", "course", "学习", "研究", "知识"}, icons.BookOpen},
+		{[]string{"read", "pdf", "doc", "markdown", "note", "obsidian", "文档", "阅读"}, icons.FileText},
+		{[]string{"write", "prose", "copy", "draft", "polish", "blog", "translate", "edit", "写作", "润色", "文案"}, icons.SquarePen},
+		{[]string{"think", "plan", "architect", "brain", "reason", "prompt", "思考", "规划", "架构"}, icons.Brain},
+		{[]string{"ui", "skin", "theme", "palette", "design", "style", "figma", "css", "visual", "frontend", "换肤", "外观", "界面"}, icons.Palette},
+		{[]string{"terminal", "cli", "shell", "bash", "ssh", "cmd", "console", "exec", "终端"}, icons.SquareTerminal},
+		{[]string{"pull-request", "pull_request", "pr-", "-pr", "拉取请求"}, icons.GitPullRequestArrow},
+		{[]string{"git", "branch", "commit", "diff", "merge", "worktree"}, icons.GitBranch},
+		{[]string{"hook", "webhook", "trigger", "钩子"}, icons.Webhook},
+		{[]string{"mcp", "connect", "plug", "bridge", "sync", "连接"}, icons.Plug},
+		{[]string{"cron", "schedule", "timer", "alarm", "clock", "定时"}, icons.Clock},
+		{[]string{"db", "sql", "data", "memory", "index", "search", "storage", "cache", "记忆", "索引", "数据"}, icons.Database},
+		{[]string{"image", "photo", "draw", "gallery", "media", "video", "画廊", "生图", "图像"}, icons.Image},
+		{[]string{"test", "tdd", "spec", "science", "arxiv", "paper", "实验", "测试"}, icons.FlaskConical},
+		{[]string{"code", "lsp", "sdk", "dev", "refactor", "typescript", "golang", "rust", "python", "代码", "语言"}, icons.Code2},
+	}
+	for _, r := range rules {
+		for _, k := range r.keys {
+			if strings.Contains(lower, k) {
+				return r.icon
+			}
+		}
+	}
+	fallback := [6]*ui.SVG{icons.Sparkles, icons.Blocks, icons.Puzzle, icons.Compass, icons.Zap, icons.Box}
+	sum := 0
+	for _, r := range lower {
+		sum += int(r)
+	}
+	if sum < 0 {
+		sum = -sum
+	}
+	return fallback[sum%len(fallback)]
+}
+
+// BuildEntryIcon 优先渲染已解码的真实 PNG Logo（圆角裁剪并带极克制微描边），无图时渲染精致语义矢量徽章（严禁单字符占位）。
 func BuildEntryIcon(c *ui.Context, p theme.Palette, name string, bmp *ui.Bitmap, size, radius float32, dimmed bool) {
 	if bmp != nil {
-		img := ui.Image(c, bmp).Size(size, size).Radius(radius).Fit(ui.Cover).Shrink(0)
+		wrap := ui.Box(c).Size(size, size).Radius(radius).
+			Border(1, p.LineSoft.Alpha(theme.Lerp(0.50, 0.72, p.DarkMix))).Clip().Shrink(0)
 		if dimmed {
-			img.Opacity(0.55)
+			wrap.Opacity(0.55)
 		}
+		wrap.Children(func() {
+			ui.Image(c, bmp).Fill().Fit(ui.Cover)
+		})
 		return
 	}
 	BuildTintMark(c, p, name, size, radius, dimmed)
 }
 
-// BuildTintMark 绘制 40×40（或指定尺寸）圆角首字母彩底标记，支持禁用态淡化。
+// BuildTintMark 绘制精致的语义矢量图标圆角徽章（低饱和语义底色 + 细腻 1px 描边 + Lucide 矢量图标，支持禁用态淡化）。
 func BuildTintMark(c *ui.Context, p theme.Palette, name string, size, radius float32, dimmed bool) {
 	tint := TintForName(p, name)
-	bgAlpha := float32(0.14)
-	fgAlpha := float32(1.0)
+	bgAlpha := theme.Lerp(0.11, 0.16, p.DarkMix)
+	borderAlpha := theme.Lerp(0.20, 0.28, p.DarkMix)
+	fgAlpha := theme.Lerp(0.92, 0.96, p.DarkMix)
 	if dimmed {
-		bgAlpha = 0.08
-		fgAlpha = 0.55
+		bgAlpha = 0.06
+		borderAlpha = 0.12
+		fgAlpha = 0.45
 	}
-	fontSize := theme.FontH2
-	if size >= 48 {
-		fontSize = theme.FontH1
+	iconSize := size * 0.48
+	if iconSize < 14 {
+		iconSize = 14
 	}
-	ui.Box(c).Size(size, size).Radius(radius).Background(tint.Alpha(bgAlpha)).Center().Shrink(0).Children(func() {
-		ui.Text(c, FirstMarkLetter(name)).FontSize(fontSize).FontWeight(theme.WeightSemibold).TextColor(tint.Alpha(fgAlpha))
+	ui.Box(c).Size(size, size).Radius(radius).
+		Background(tint.Alpha(bgAlpha)).Border(1, tint.Alpha(borderAlpha)).
+		Center().Shrink(0).Children(func() {
+		ui.Icon(c, SemanticGlyphFor(name)).Size(iconSize, iconSize).TextColor(tint.Alpha(fgAlpha))
 	})
 }
 

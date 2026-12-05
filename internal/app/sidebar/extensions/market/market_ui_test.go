@@ -175,3 +175,35 @@ func TestBuildEntryIconRendersBitmapInsteadOfLetterFallback(t *testing.T) {
 		t.Fatal("已提供真实 PNG 图标时不应退化显示文字首字母 C")
 	}
 }
+
+func TestBuildTintMarkNeverRendersSingleLetterFallback(t *testing.T) {
+	p := testMarketPalette()
+	names := []string{"agent-browser-cli", "check", "health", "hunt", "learn", "orca-cli", "orca-computer-use", "orchestration", "read", "think", "ui", "write"}
+	seenGlyphs := map[*ui.SVG]bool{}
+	for _, n := range names {
+		g := SemanticGlyphFor(n)
+		if g == nil {
+			t.Fatalf("技能 %q 必须命中非空语义矢量图标", n)
+		}
+		seenGlyphs[g] = true
+	}
+	if len(seenGlyphs) < 10 {
+		t.Fatalf("12 个不同领域的本地技能应命中多样化的语义矢量图标，got=%d", len(seenGlyphs))
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Row(c).Gap(8).Padding(12).Children(func() {
+			for _, n := range names {
+				BuildEntryIcon(c, p, n, nil, 40, p.RBtn, false)
+			}
+		})
+	}, 720, 120)
+	tester.Frame()
+
+	for _, forbidden := range []string{"A", "C", "H", "L", "O", "R", "T", "U", "W", "?"} {
+		if _, found := tester.Find(forbidden); found {
+			t.Fatalf("无图兜底严禁渲染单字符文字标记 %q", forbidden)
+		}
+	}
+}
