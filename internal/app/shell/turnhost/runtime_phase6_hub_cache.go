@@ -58,6 +58,7 @@ func InvalidateExtensionsHubCache(s *state.App) {
 	c := hubCacheFor(s)
 	c.gen++
 	c.valid = false
+	clearMarketIconNegativeCache(s, true)
 }
 
 func loadExtensionsHubSnapshot(s *state.App, cwd string) *extensionsHubSnapshot {
@@ -303,6 +304,9 @@ func ensureMarketCatalogAsync(s *state.App, force bool) {
 		// 缓存命中时同样补检缺失的 PNG 图标（防止后台预热缓存导致卡片退化首字母）。
 		ensureMissingMarketIconsAsync(s, snap.Entries)
 		return
+	}
+	if force {
+		clearMarketIconNegativeCache(s, true)
 	}
 	s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = true
 	client, mktStore, pctx := s.AgentRuntime.MarketClient, s.AgentRuntime.MarketStore, lifeCtxOrBg(s)

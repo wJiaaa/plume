@@ -53,12 +53,12 @@ jobs:
           - arch: arm64
             runner: macos-15
             rg_target: aarch64-apple-darwin
-            rg_sha256: "24ad76777745fbff131c8bc46a030ae29d6a0a06e068d8017f18b16a3f0b039d"
+            rg_sha256: "5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1"
             lipo_arch: arm64
           - arch: amd64
             runner: macos-15-intel
             rg_target: x86_64-apple-darwin
-            rg_sha256: "9b1a407a5a7f0e632f8760b67a047d4316b00f15f63b060d677c437b809840dc"
+            rg_sha256: "aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa"
             lipo_arch: x86_64
     steps:
       - name: Checkout
@@ -75,12 +75,15 @@ jobs:
           CLI_ARCH="$(lipo -archs "dist-release/plume-plugin-darwin-${{ matrix.arch }}")"
           test "$CLI_ARCH" = "${{ matrix.lipo_arch }}"
 
-          RG_VER="14.1.1"
+          RG_VER="16.0.0"
           curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VER}/ripgrep-${RG_VER}-${{ matrix.rg_target }}.tar.gz" -o /tmp/rg.tgz
           GOT_SHA="$(shasum -a 256 /tmp/rg.tgz | awk '{print $1}')"
           test "$GOT_SHA" = "${{ matrix.rg_sha256 }}"
-          tar -xzf /tmp/rg.tgz -C /tmp
-          cp "/tmp/ripgrep-${RG_VER}-${{ matrix.rg_target }}/rg" "dist-release/rg-darwin-${{ matrix.arch }}"
+          rm -rf /tmp/rg-extract && mkdir -p /tmp/rg-extract
+          tar -xzf /tmp/rg.tgz -C /tmp/rg-extract
+          RG_BIN="$(find /tmp/rg-extract -name rg -type f | head -n 1)"
+          test -n "$RG_BIN"
+          cp "$RG_BIN" "dist-release/rg-darwin-${{ matrix.arch }}"
           chmod +x "dist-release/rg-darwin-${{ matrix.arch }}"
           RG_ARCH="$(lipo -archs "dist-release/rg-darwin-${{ matrix.arch }}")"
           test "$RG_ARCH" = "${{ matrix.lipo_arch }}"
@@ -119,11 +122,11 @@ jobs:
         include:
           - arch: amd64
             rg_target: x86_64-pc-windows-msvc
-            rg_sha256: "d0f534024c42afd664d36695713830093711a3071400431886872377d701d9e0"
+            rg_sha256: "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931"
             pe_machine: "0x8664"
           - arch: arm64
             rg_target: aarch64-pc-windows-msvc
-            rg_sha256: "20b272f4cf6a21647292069b27a1f3641a184770939f1e9c2f53a42085686214"
+            rg_sha256: "3302ede09745d33ca2b287bf3c6434c54cb35c3b408a7d3a265939961add5a1a"
             pe_machine: "0xAA64"
     steps:
       - name: Checkout
@@ -152,27 +155,39 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
           go tool mygo build
+          if ($LASTEXITCODE -ne 0) { throw "go tool mygo build failed with exit code $LASTEXITCODE" }
           $env:CGO_ENABLED = "0"
           $cliOut = "dist-release\plume-plugin-windows-${{ matrix.arch }}.exe"
           go build -ldflags="-s -w" -o $cliOut ./internal/plugin/cli/plume-plugin
+          if ($LASTEXITCODE -ne 0) { throw "go build plume-plugin failed with exit code $LASTEXITCODE" }
           Assert-PEMachine $cliOut $wantMachine
 
-          $rgVer = "14.1.1"
+          $rgVer = "16.0.0"
           $zipPath = "$env:TEMP\rg.zip"
           Invoke-WebRequest -Uri "https://github.com/BurntSushi/ripgrep/releases/download/$rgVer/ripgrep-$rgVer-${{ matrix.rg_target }}.zip" -OutFile $zipPath
           $gotHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
           if ($gotHash -ne "${{ matrix.rg_sha256 }}") {
             throw "ripgrep SHA-256 mismatch: got $gotHash"
           }
-          Expand-Archive -Path $zipPath -DestinationPath "$env:TEMP\rg" -Force
+          $rgExtract = "$env:TEMP\rg-extract"
+          if (Test-Path $rgExtract) { Remove-Item -Recurse -Force $rgExtract }
+          Expand-Archive -Path $zipPath -DestinationPath $rgExtract -Force
+          $rgSrc = Get-ChildItem $rgExtract -Recurse -Filter "rg.exe" -File | Select-Object -First 1
+          if (-not $rgSrc) { throw "rg.exe not found in archive" }
           $rgOut = "dist-release\rg-windows-${{ matrix.arch }}.exe"
-          Copy-Item "$env:TEMP\rg\ripgrep-$rgVer-${{ matrix.rg_target }}\rg.exe" $rgOut
+          Copy-Item $rgSrc.FullName $rgOut
           Assert-PEMachine $rgOut $wantMachine
 
-          $installers = Get-ChildItem "build\windows-${{ matrix.arch }}" -Include *.exe,*.zip -File -ErrorAction Stop
-          if ($installers.Count -eq 0) { throw "No Windows installer/archive produced" }
-          Copy-Item $installers.FullName "dist-release\"
-          Get-ChildItem "build\windows-${{ matrix.arch }}" -Include update-*.json,*.patch -File | ForEach-Object { Copy-Item $_.FullName "dist-release\" }
+          $winOutDir = "build\windows-${{ matrix.arch }}"
+          $appExe = Get-ChildItem $winOutDir -Recurse -Filter "Plume.exe" -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($appExe) { Assert-PEMachine $appExe.FullName $wantMachine }
+
+          $installers = @(Get-ChildItem $winOutDir -File -ErrorAction Stop | Where-Object { $_.Extension -in ".exe", ".zip" })
+          if ($installers.Count -eq 0) { throw "No Windows installer/archive produced in $winOutDir" }
+          $installers | ForEach-Object { Copy-Item $_.FullName "dist-release\" }
+          Get-ChildItem $winOutDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "update-*.json" -or $_.Extension -eq ".patch" } | ForEach-Object {
+            Copy-Item $_.FullName "dist-release\"
+          }
       - name: Upload Windows build artifacts
         uses: actions/upload-artifact@v4
         with:

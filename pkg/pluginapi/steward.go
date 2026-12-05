@@ -1,7 +1,10 @@
 // steward.go 定义向后兼容的 V1.1 受控「插件代管会话（Steward）」协议类型、未核实转话标识与校验规则。
 package pluginapi
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // StewardObserveScope 描述插件对会话的观察范围（对齐 Electron observe: "all"）。
 type StewardObserveScope string
@@ -75,7 +78,7 @@ func (n StewardTurnNotice) Validate() error {
 }
 
 func isValidStewardText(s string, maxRunes int) bool {
-	if len(s) == 0 {
+	if len(s) == 0 || !utf8.ValidString(s) {
 		return false
 	}
 	n := 0

@@ -92,9 +92,15 @@ func ApplyDraft(draft ServerDraft, id string, previous *ServerConfig) ServerConf
 		}
 	}
 	enabled := true
-	var extra map[string]json.RawMessage
+	var (
+		managedBy ManagedByKind
+		pluginID  string
+		extra     map[string]json.RawMessage
+	)
 	if previous != nil {
 		enabled = previous.Enabled
+		managedBy = previous.ManagedBy
+		pluginID = previous.Plugin
 		extra = maps.Clone(previous.Extra)
 	}
 	out := ServerConfig{
@@ -105,6 +111,8 @@ func ApplyDraft(draft ServerDraft, id string, previous *ServerConfig) ServerConf
 		TrustReadOnly: draft.TrustReadOnly,
 		Pinned:        draft.Pinned,
 		PerSession:    draft.PerSession,
+		ManagedBy:     managedBy,
+		Plugin:        pluginID,
 		Scope:         ScopeUser,
 		Extra:         extra,
 	}

@@ -137,7 +137,7 @@ func (Verifier) Verify(rawManifest []byte, signature []byte, policy TrustPolicy)
 	if matched.Revoked {
 		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "signing key is revoked")
 	}
-	if len(matched.PublicKey) != ed25519.PublicKeySize {
+	if len(matched.PublicKey) != ed25519.PublicKeySize || IsKnownInsecureTestKey(matched.PublicKey) {
 		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "invalid trusted public key")
 	}
 	if !matched.allowsPluginID(manifest.ID) {

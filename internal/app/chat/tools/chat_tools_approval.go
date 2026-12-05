@@ -135,9 +135,25 @@ func (a *view) pendingPlanApprovalForSession(sessionID string) (*state.PendingAp
 	return head, max(0, count-1)
 }
 
+func permissionModeRank(mode agent.PermissionMode) int {
+	switch agent.NormalizePermissionMode(mode) {
+	case agent.PermissionFull:
+		return 2
+	case agent.PermissionAuto:
+		return 1
+	default:
+		return 0
+	}
+}
+
 func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
 	mode = agent.NormalizePermissionMode(mode)
-	if mode == a.Prefs.ResolvedPermissionMode() {
+	cur := a.Prefs.ResolvedPermissionMode()
+	if mode == cur {
+		return
+	}
+	if a.IsStewardActiveNow() && permissionModeRank(mode) > permissionModeRank(cur) {
+		a.PushToast(ui.Toast{Title: "远程代管期间仅允许收紧权限，禁止提升为自动或完全访问", Type: "warning"})
 		return
 	}
 	if mode == agent.PermissionFull {
@@ -153,6 +169,10 @@ func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
 
 func (a *view) confirmEnableFullAccess() {
 	a.FullAccessConfirm = false
+	if a.IsStewardActiveNow() {
+		a.PushToast(ui.Toast{Title: "远程代管期间禁止启用完全访问权限", Type: "warning"})
+		return
+	}
 	a.Prefs.PermissionMode = string(agent.PermissionFull)
 	a.SavePreferences()
 	if cwd := a.CurrentSessionCWD(); cwd != "" {

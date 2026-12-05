@@ -145,6 +145,7 @@ func (a *view) pausePendingUpdate() {
 	if a.Upd.Status != state.UpdateDownloading {
 		return
 	}
+	a.Upd.OpGen++
 	a.Upd.Paused = true
 	a.Upd.Status = state.UpdatePaused
 	if a.Upd.Cancel != nil {

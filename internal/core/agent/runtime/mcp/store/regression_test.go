@@ -188,3 +188,26 @@ func TestSecretsVocabularyHeaderSecretsAndURLValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyDraftPreservesPluginAndManagedBy(t *testing.T) {
+	prev := &store.ServerConfig{
+		ID:        "conn-1",
+		Name:      "GitHub",
+		Transport: store.TransportHTTP,
+		Enabled:   true,
+		URL:       "https://api.example.com/mcp",
+		ManagedBy: store.ManagedByExternal,
+		Plugin:    "github-connector",
+	}
+	val := "secret-token"
+	draft := store.ServerDraft{
+		Name:      "GitHub",
+		Transport: store.TransportHTTP,
+		URL:       "https://api.example.com/mcp",
+		Vars:      []store.VarDraft{{Name: "Authorization", Value: &val}},
+	}
+	out := store.ApplyDraft(draft, prev.ID, prev)
+	if out.Plugin != "github-connector" || out.ManagedBy != store.ManagedByExternal {
+		t.Fatalf("ApplyDraft 不得丢弃原有 Plugin/ManagedBy 字段：got plugin=%q managedBy=%q", out.Plugin, out.ManagedBy)
+	}
+}

@@ -132,10 +132,7 @@ func readPluginSubfileResource(pluginID, root, relPath string) (resources.Resour
 	}
 	content := string(raw)
 	if int64(len(raw)) > maxPluginResourceBytes {
-		cut := raw[:maxPluginResourceBytes]
-		for len(cut) > 0 && !utf8.Valid(cut) {
-			cut = cut[:len(cut)-1]
-		}
+		cut := trimIncompleteUTF8Tail(raw[:maxPluginResourceBytes])
 		content = string(cut) + "\n[… 资源超过 512 KiB 已截断 …]"
 	}
 	return resources.Resource{
@@ -145,4 +142,22 @@ func readPluginSubfileResource(pluginID, root, relPath string) (resources.Resour
 		Label:       pluginID + "/" + filepath.ToSlash(rel),
 		Origin:      resources.OriginPlugin(pluginID),
 	}, nil
+}
+
+// trimIncompleteUTF8Tail 仅检查截断边界末尾至多 3 字节，O(1) 剥离被腰斩的多字节 UTF-8 残片，
+// 绝不对大块数据循环扫描 utf8.Valid（避免 O(N²) CPU DoS 与误删中间内容）。
+func trimIncompleteUTF8Tail(b []byte) []byte {
+	n := len(b)
+	if n == 0 {
+		return b
+	}
+	start := n - 1
+	for i := 0; i < utf8.UTFMax-1 && start > 0 && (b[start]&0xC0) == 0x80; i++ {
+		start--
+	}
+	r, size := utf8.DecodeRune(b[start:])
+	if r == utf8.RuneError && size == 1 && !utf8.FullRune(b[start:]) {
+		return b[:start]
+	}
+	return b
 }

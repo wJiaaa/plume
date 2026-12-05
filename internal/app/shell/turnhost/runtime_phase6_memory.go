@@ -363,3 +363,20 @@ func commitDecodedMarketIcons(s *state.App, attempted []string, decoded map[stri
 		}
 	})
 }
+
+func clearMarketIconNegativeCache(s *state.App, clearLocalFiles bool) {
+	if s == nil {
+		return
+	}
+	mkt := &s.AgentRuntime.ExtensionsHub.Market
+	if mkt.IconsFailed != nil {
+		clear(mkt.IconsFailed)
+	}
+	if clearLocalFiles && mkt.Icons != nil {
+		for k := range mkt.Icons {
+			if strings.HasPrefix(k, "file:") {
+				delete(mkt.Icons, k)
+			}
+		}
+	}
+}

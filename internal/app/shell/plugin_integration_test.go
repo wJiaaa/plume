@@ -149,4 +149,22 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	if got := <-respCh; got != agent.DecisionAllowOnce {
 		t.Fatalf("Steward 激活期后端必须将 DecisionAlwaysAllow 降级为 DecisionAllowOnce，got=%v", got)
 	}
+
+	// Steward 激活期禁止经权限选择器将权限从 ask 提升为 auto/full，仅允许降权。
+	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
+	h.app.FullAccessConfirm = false
+	h.app.Bus.RequestPermissionModeChange(agent.PermissionAuto)
+	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionAsk {
+		t.Fatalf("Steward 激活期必须阻止提升至 PermissionAuto，got=%v", got)
+	}
+	h.app.Bus.RequestPermissionModeChange(agent.PermissionFull)
+	if h.app.FullAccessConfirm || h.app.Prefs.ResolvedPermissionMode() != agent.PermissionAsk {
+		t.Fatalf("Steward 激活期必须阻止请求 PermissionFull：confirm=%v mode=%v", h.app.FullAccessConfirm, h.app.Prefs.ResolvedPermissionMode())
+	}
+	// 降权（full -> auto -> ask）仍应允许。
+	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
+	h.app.Bus.RequestPermissionModeChange(agent.PermissionAsk)
+	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionAsk {
+		t.Fatalf("Steward 激活期应允许向下收紧权限为 PermissionAsk，got=%v", got)
+	}
 }

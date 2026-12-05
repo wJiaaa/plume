@@ -72,7 +72,7 @@ func (a *view) buildPlanApprovalCard(c *ui.Context, pa *state.PendingApproval, e
 		expiryText:     approvalExpiryText(c, m, pa.ExpiresAt),
 		extraCount:     extraCount,
 		editing:        rev.Revising || len(rev.Comments) > 0 || strings.TrimSpace(rev.Feedback) != "",
-		showAutoAccept: !tightened && effMode == agent.PermissionAsk,
+		showAutoAccept: !tightened && effMode == agent.PermissionAsk && !a.IsStewardActiveNow(),
 		hasFeedback:    rev.CombineNotes() != "",
 		m:              m,
 	}

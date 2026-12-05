@@ -113,6 +113,10 @@ func DiscoverPlugins(pluginsRoot string, verifier Verifier, policy TrustPolicy, 
 	var out []*DiscoveredPlugin
 	for _, de := range entries {
 		name := de.Name()
+		if strings.HasPrefix(name, ".") {
+			// 跳过点开头隐藏目录与原子替换临时备份（如 .DS_Store / .bak-*）。
+			continue
+		}
 		fullPath := filepath.Join(pluginsRoot, name)
 		linfo, lerr := os.Lstat(fullPath)
 		if lerr != nil {

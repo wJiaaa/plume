@@ -181,12 +181,56 @@ func TestResolveSafeReadmeImageAndAutoUpdater(t *testing.T) {
 		t.Fatalf("AutoUpdater 应将 v1.0.0 升级至 v2.0.0：%+v", sum)
 	}
 
-	// 回归校验：公网 HTTPS 目录禁止解析本机回环 SSRF、IsOutdated 禁止降级回滚、validEntryID 禁点开头。
-	if _, err := AllowedURLForBase("http://127.0.0.1:8080/pwn", false); err == nil {
-		t.Fatal("公网目录必须拦截指向 127.0.0.1 的 SSRF 地址")
+	// 回归校验：公网 HTTPS 目录禁止解析回环/私有/保留地址（含 IPv4-mapped IPv6、*.localhost、127.0.0.2、169.254/10/192.168），
+	// IsOutdated 禁止降级回滚、validEntryID 禁点开头、FetchIcon(nil) 并发安全、plugin:// 截断为 O(1) 且不误清空。
+	for _, blocked := range []string{
+		"http://127.0.0.1:8080/pwn",
+		"https://localhost/pwn",
+		"https://localhost./pwn",
+		"https://sub.localhost/pwn",
+		"https://127.0.0.2:8443/pwn",
+		"https://[::ffff:127.0.0.1]:8443/pwn",
+		"https://[0:0:0:0:0:0:0:1]:8443/pwn",
+		"https://0.0.0.0/pwn",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://10.0.0.1/pwn",
+		"https://192.168.1.1/pwn",
+	} {
+		if _, err := AllowedURLForBase(blocked, false); err == nil {
+			t.Fatalf("公网目录必须拦截 SSRF 地址 %s", blocked)
+		}
 	}
-	if _, err := AllowedURLForBase("https://localhost/pwn", false); err == nil {
-		t.Fatal("公网目录必须拦截指向 localhost 的 SSRF 地址")
+	safePubClient := newSafeHTTPClient(false)
+	if _, err := safePubClient.Get(srv.URL + "/marketplace.json"); err == nil {
+		t.Fatal("公网安全拨号器必须拒绝直连本机回环服务")
+	}
+	if raw, err := client.FetchIcon(nil, Entry{ID: "nil-ctx"}); err != nil || raw != nil {
+		t.Fatalf("FetchIcon(nil) 空图标应安全返回 nil：raw=%v err=%v", raw, err)
+	}
+	// O(1) UTF-8 截断回归：含中段 0xFF 非法字节与末尾腰斩中文的 512KiB+ 载荷不得触发 O(N²) 卡死或清空合法前缀。
+	bigDir := t.TempDir()
+	buf := make([]byte, maxPluginResourceBytes+64)
+	for i := range buf {
+		buf[i] = 'A'
+	}
+	buf[maxPluginResourceBytes/2] = 0xff
+	// 在 512KiB 边界放一个被截断的 3 字节中文 '中' (E4 B8 AD)，边界内保留 E4 B8。
+	buf[maxPluginResourceBytes-2] = 0xE4
+	buf[maxPluginResourceBytes-1] = 0xB8
+	buf[maxPluginResourceBytes] = 0xAD
+	if err := os.WriteFile(filepath.Join(bigDir, "blob.txt"), buf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	resBig, err := readPluginSubfileResource("demo", bigDir, "blob.txt")
+	if err != nil {
+		t.Fatalf("readPluginSubfileResource 失败：%v", err)
+	}
+	if elapsed := time.Since(t0); elapsed > 500*time.Millisecond {
+		t.Fatalf("readPluginSubfileResource 截断耗时异常（疑退化为 O(N²)）：%v", elapsed)
+	}
+	if !strings.HasPrefix(resBig.Content, "AAAA") || int64(len(resBig.Content)) < maxPluginResourceBytes-16 {
+		t.Fatalf("O(1) 截断不得误清空合法前缀：len=%d", len(resBig.Content))
 	}
 	snap := CatalogSnapshot{
 		Installed: map[string]InstalledItem{"a": {ID: "a", Version: "2.0.0"}},

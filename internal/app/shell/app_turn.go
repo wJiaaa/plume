@@ -274,7 +274,7 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 					a.AgentRuntime.Workflow.EnsureInit()
 					a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = false
 					effMode, tightened, _ := a.Bus.EffectivePermission()
-					if enableAuto && !tightened && effMode == agent.PermissionAsk {
+					if enableAuto && !tightened && effMode == agent.PermissionAsk && !a.IsStewardActiveNow() {
 						a.Prefs.PermissionMode = string(agent.PermissionAuto)
 						a.SavePreferences()
 					}
