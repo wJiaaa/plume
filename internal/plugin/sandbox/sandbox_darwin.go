@@ -112,6 +112,7 @@ func buildDarwinSBPLProfile(stagedReal, tempReal string, policy pluginhost.Launc
 	b.WriteString("  (local-name-prefix \"com.apple.cfprefsd\")\n")
 	b.WriteString("  (global-name-prefix \"com.apple.system.opendirectoryd\")\n")
 	b.WriteString("  (global-name-prefix \"com.apple.opendirectoryd\")\n")
+	b.WriteString("  (global-name-prefix \"com.apple.system.DirectoryService\")\n")
 	b.WriteString("  (global-name-prefix \"com.apple.DirectoryService\")\n")
 	b.WriteString("  (global-name-prefix \"com.apple.trustd\")\n")
 	b.WriteString("  (global-name-prefix \"com.apple.runningboard\"))\n")
