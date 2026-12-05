@@ -79,13 +79,13 @@ func EnsurePRWorkspace(baseDir string, pr forge.PRSummary, detail *forge.PRDetai
 func RenderPRMarkdown(pr forge.PRSummary, detail *forge.PRDetail) string {
 	var b strings.Builder
 	b.WriteString("> " + UntrustedExternalNotice + "\n\n")
-	fmt.Fprintf(&b, "# %s #%d: %s\n\n", pr.RepoFullName, pr.Number, redact.Text(pr.Title))
+	fmt.Fprintf(&b, "# %s #%d: %s\n\n", redact.Text(pr.RepoFullName), pr.Number, redact.Text(pr.Title))
 	fmt.Fprintf(&b, "- 平台：%s\n", forge.MetaFor(pr.Platform).DisplayName)
 	if pr.AccountLabel != "" {
 		fmt.Fprintf(&b, "- 账号：%s (`%s`)\n", pr.AccountLabel, pr.AccountID)
 	}
 	if pr.Author != "" {
-		fmt.Fprintf(&b, "- 作者：@%s\n", pr.Author)
+		fmt.Fprintf(&b, "- 作者：@%s\n", redact.Text(pr.Author))
 	}
 	if pr.HeadBranch != "" || pr.BaseBranch != "" {
 		fmt.Fprintf(&b, "- 分支：`%s` → `%s`\n", redact.Text(pr.HeadBranch), redact.Text(pr.BaseBranch))
@@ -112,7 +112,7 @@ func RenderPRMarkdown(pr forge.PRSummary, detail *forge.PRDetail) string {
 	if len(detail.Comments) > 0 {
 		b.WriteString("\n## 评论与活动\n\n")
 		for _, cm := range detail.Comments {
-			fmt.Fprintf(&b, "### @%s\n\n%s\n\n", cm.Author, redact.Text(strings.TrimSpace(cm.Body)))
+			fmt.Fprintf(&b, "### @%s\n\n%s\n\n", redact.Text(cm.Author), redact.Text(strings.TrimSpace(cm.Body)))
 		}
 	}
 	if len(detail.Diff.Files) > 0 {
@@ -122,7 +122,7 @@ func RenderPRMarkdown(pr forge.PRSummary, detail *forge.PRDetail) string {
 		}
 		written := 0
 		for _, f := range detail.Diff.Files {
-			fmt.Fprintf(&b, "### `%s` (+%d / -%d)\n\n", f.Path, f.Added, f.Removed)
+			fmt.Fprintf(&b, "### `%s` (+%d / -%d)\n\n", redact.Text(f.Path), f.Added, f.Removed)
 			if f.Binary {
 				b.WriteString("_二进制文件变更_\n\n")
 				continue

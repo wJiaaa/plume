@@ -143,7 +143,9 @@ func handlePDFWebViewNavigate(e *mygo.NavigateEvent, targetPDFPath string, openU
 		return
 	}
 	u, err := url.Parse(raw)
-	if err == nil && strings.EqualFold(u.Scheme, "file") && sameLocalPDFPath(fileURLToLocalPath(u), targetPDFPath) {
+	if err == nil && strings.EqualFold(u.Scheme, "file") && u.Opaque == "" &&
+		(u.Host == "" || strings.EqualFold(u.Host, "localhost")) &&
+		sameLocalPDFPath(fileURLToLocalPath(u), targetPDFPath) {
 		return
 	}
 	e.PreventDefault()
@@ -158,7 +160,7 @@ func handlePDFWebViewNavigate(e *mygo.NavigateEvent, targetPDFPath string, openU
 }
 
 func fileURLToLocalPath(u *url.URL) string {
-	if u == nil {
+	if u == nil || u.Opaque != "" || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) {
 		return ""
 	}
 	p := u.Path

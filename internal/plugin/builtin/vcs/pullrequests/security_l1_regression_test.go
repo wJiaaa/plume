@@ -156,6 +156,39 @@ func TestL113_ReadPRToolFenceEscapeFullFieldRedactionAndUTF8Truncation(t *testin
 			t.Fatalf("敏感凭据 %s 未被全字段 redact 脱敏", sec)
 		}
 	}
+
+	// 3. [R2-L1-06] RenderPRMarkdown 与 ReadPRTool 对齐：Author / HeadBranch / BaseBranch / WebURL / Checks[].Name / Comments[].Author / Diff[].Path 全字段脱敏。
+	secret5 := "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	secret6 := "ghp_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	secret7 := "ghp_cccccccccccccccccccccccccccccccccccc"
+	secret8 := "ghp_dddddddddddddddddddddddddddddddddddd"
+	mdSummary := forge.PRSummary{
+		AccountID:    "a1",
+		Platform:     forge.PlatformGitHub,
+		RepoFullName: "acme/" + secret7,
+		Number:       8,
+		Title:        "PR title",
+		Author:       "bot-" + secret5,
+		HeadBranch:   "feat/" + secret1,
+		BaseBranch:   "release/" + secret2,
+		WebURL:       "https://user:" + secret3 + "@github.com/acme/web/pull/8",
+	}
+	mdOut := RenderPRMarkdown(mdSummary, &forge.PRDetail{
+		Summary: mdSummary,
+		Checks:  []forge.CheckItem{{Name: "check-" + secret4, Status: "completed", Conclusion: "success"}},
+		Comments: []forge.PRComment{
+			{Author: "reviewer-" + secret6, Body: "LGTM"},
+		},
+		Diff: forge.PRDiff{
+			TotalFiles: 1,
+			Files:      []forge.DiffFile{{Path: "dir/" + secret8 + ".txt", Patch: "+ok"}},
+		},
+	})
+	for _, sec := range []string{secret1, secret2, secret3, secret4, secret5, secret6, secret7, secret8} {
+		if strings.Contains(mdOut, sec) {
+			t.Fatalf("RenderPRMarkdown 泄露了未脱敏敏感凭据 %s", sec)
+		}
+	}
 }
 
 func TestL117_WorkspaceSlugInjectiveUTF8AndCorruptedStoreBackup(t *testing.T) {

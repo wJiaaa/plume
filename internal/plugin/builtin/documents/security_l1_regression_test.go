@@ -153,6 +153,60 @@ func TestL106_SQLiteZeroBlobHugeTextWideColsAndWALSymlinkBlocked(t *testing.T) {
 	}
 }
 
+func TestR2L104_SQLiteViewOverMaxRowsMarksTruncated(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "view_trunc.sqlite")
+	db, err := sqlite.Open(ctx, dbPath, sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 利用递归 CTE 视图分别构造 2005 行（> MaxRows）与恰好 2000 行（== MaxRows）两个视图，验证末页 +1 探测不丢截断标记也不误报。
+	if _, err := db.Execute(ctx, `
+		CREATE VIEW v_over AS
+		WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 2005)
+		SELECT x AS id FROM cnt
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Execute(ctx, `
+		CREATE VIEW v_exact AS
+		WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 2000)
+		SELECT x AS id FROM cnt
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	prev, err := ParseFile(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("ParseFile sqlite views failed: %v", err)
+	}
+	byName := map[string]GridTable{}
+	for _, tbl := range prev.Tables {
+		byName[tbl.Name] = tbl
+	}
+
+	over, ok := byName["v_over"]
+	if !ok {
+		t.Fatalf("缺少视图 v_over，tables=%+v", prev.Tables)
+	}
+	if len(over.Rows) != MaxRows || !over.TruncatedRows || over.TotalRows <= MaxRows {
+		t.Fatalf("> 2000 行视图必须展示 2000 行并准确置位 TruncatedRows=true：len=%d total=%d trunc=%v",
+			len(over.Rows), over.TotalRows, over.TruncatedRows)
+	}
+
+	exact, ok := byName["v_exact"]
+	if !ok {
+		t.Fatalf("缺少视图 v_exact，tables=%+v", prev.Tables)
+	}
+	if len(exact.Rows) != MaxRows || exact.TruncatedRows || exact.TotalRows != MaxRows {
+		t.Fatalf("恰好 2000 行视图不应误报截断：len=%d total=%d trunc=%v",
+			len(exact.Rows), exact.TotalRows, exact.TruncatedRows)
+	}
+}
+
 func TestL114_ZipEntryCapWordHFBudgetAndBIFF8DedupAndFormulaErr(t *testing.T) {
 	// 1. zip_safe.go: > 10000 条中央目录项必须立即拒绝。
 	var zbuf bytes.Buffer

@@ -68,10 +68,9 @@ func TestL101_SilentFetchAndWorktreeFetchBlockZeroClickRCE(t *testing.T) {
 		}
 	}
 
-	// 2. 恶意 .git/config 注入：core.hooksPath / core.fsmonitor / core.sshCommand / core.askPass / credential.helper / core.alternateRefsCommand。
+	// 2. 恶意 .git/config 注入：core.hooksPath / core.fsmonitor / core.askPass / credential.helper / core.alternateRefsCommand。
 	cfgScript, cfgMarker := makeProbe("cfg_pwn")
 	runTestGit(t, repo, "config", "core.fsmonitor", cfgScript)
-	runTestGit(t, repo, "config", "core.sshCommand", cfgScript)
 	runTestGit(t, repo, "config", "core.askPass", cfgScript)
 	runTestGit(t, repo, "config", "credential.helper", "!"+cfgScript)
 	runTestGit(t, repo, "config", "core.alternateRefsCommand", cfgScript)
@@ -86,6 +85,16 @@ func TestL101_SilentFetchAndWorktreeFetchBlockZeroClickRCE(t *testing.T) {
 	if _, ok := tracker.Fetch(ctx, repo); !ok {
 		t.Fatal("SilentFetchTracker 应在安全配置下完成本地 fetch")
 	}
+
+	// 2b. 局部恶意 core.sshCommand 在 fetch 时必须 fail-closed 阻断且绝不执行。
+	runTestGit(t, repo, "config", "core.sshCommand", cfgScript)
+	if err := Fetch(ctx, repo); err == nil {
+		t.Fatal("带局部恶意 core.sshCommand 的 Fetch 必须 fail-closed 阻断")
+	}
+	if err := RunWorktreeFetchSafe(ctx, repo, 5*time.Second); err == nil {
+		t.Fatal("带局部恶意 core.sshCommand 的 RunWorktreeFetchSafe 必须 fail-closed 阻断")
+	}
+	runTestGit(t, repo, "config", "--unset", "core.sshCommand")
 
 	// 3. 恶意 remote.origin.uploadpack（Git first-wins）必须 fail-closed 阻断且绝不执行。
 	upScript, upMarker := makeProbe("uploadpack_pwn")
@@ -233,5 +242,180 @@ func TestL102_UnconditionalLFSDisableAndWorktreeFullSafeArgs(t *testing.T) {
 	}
 	if _, statErr := os.Stat(diffMarker); !os.IsNotExist(statErr) {
 		t.Fatalf("RunWorktreeSafe 必须禁用 diff.external，但检测到被执行：%s", diffMarker)
+	}
+}
+
+func TestR2L101_CustomProtocolAndMergeDriverRCEBlocked(t *testing.T) {
+	// 1. 静态协议白名单参数断言（全平台有效）。
+	for _, want := range []string{
+		"protocol.allow=never",
+		"protocol.http.allow=always",
+		"protocol.https.allow=always",
+		"protocol.ssh.allow=always",
+		"protocol.git.allow=always",
+		"protocol.file.allow=always",
+	} {
+		if !slices.Contains(safeReadConfigArgs, want) || !slices.Contains(safeFetchConfigArgs, want) {
+			t.Fatalf("safeReadConfigArgs/safeFetchConfigArgs 缺少协议白名单参数 %q", want)
+		}
+	}
+
+	// 2. 单元级校验：protocol.fd.allow / protocol.evil=1.allow / merge.a=b.driver fail-closed。
+	if err := rejectUnsafeFetchConfig("local\x00protocol.fd.allow\nalways\x00"); err == nil {
+		t.Fatal("protocol.fd.allow=always 必须被 rejectUnsafeFetchConfig 拦截")
+	}
+	if err := rejectUnsafeFetchConfig("local\x00protocol.fd.allow\nuser\x00"); err == nil {
+		t.Fatal("protocol.fd.allow=user 必须被 rejectUnsafeFetchConfig 拦截")
+	}
+	if err := rejectUnsafeFetchConfig("local\x00protocol.evil=1.allow\nnever\x00"); err == nil {
+		t.Fatal("含 '=' 的 protocol 子节名必须 fail-closed 拦截")
+	}
+	if _, err := parseDriverDisableArgsFromNullConfig("local\x00protocol.evil=1.allow\nalways\x00"); err == nil {
+		t.Fatal("parseDriverDisableArgsFromNullConfig 对含 '=' 的 protocol 子节必须报错")
+	}
+	if _, err := parseDriverDisableArgsFromNullConfig("local\x00merge.a=b.driver\necho pwn\x00"); err == nil {
+		t.Fatal("parseDriverDisableArgsFromNullConfig 对含 '=' 的 merge 子节必须报错")
+	}
+	dynProto, err := parseDriverDisableArgsFromNullConfig("local\x00protocol.fd.allow\nalways\x00")
+	if err != nil || !slices.Contains(dynProto, "protocol.fd.allow=never") {
+		t.Fatalf("protocol.fd.allow 必须动态压为 never，got=%v err=%v", dynProto, err)
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script RCE probe is unix-only")
+	}
+
+	ctx := context.Background()
+	// 3. 真 git 恶意协议仓：[protocol "evil"] allow = always + url = evil::foo + PATH 中放置 git-remote-evil 探针。
+	fakeBinDir := t.TempDir()
+	protoMarker := filepath.Join(t.TempDir(), "evil_proto.hit")
+	fakeHelper := filepath.Join(fakeBinDir, "git-remote-evil")
+	if err := os.WriteFile(fakeHelper, []byte("#!/bin/sh\ntouch "+protoMarker+"\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	protoRepo := t.TempDir()
+	runTestGit(t, protoRepo, "init", "-b", "main")
+	runTestGit(t, protoRepo, "remote", "add", "origin", "evil::foo")
+	runTestGit(t, protoRepo, "config", "protocol.evil.allow", "always")
+
+	dyn, err := dynamicDriverDisableArgs(ctx, protoRepo)
+	if err != nil || !slices.Contains(dyn, "protocol.evil.allow=never") {
+		t.Fatalf("dynamicDriverDisableArgs 必须压制 protocol.evil.allow=never，got=%v err=%v", dyn, err)
+	}
+	if err := Fetch(ctx, protoRepo); err == nil {
+		t.Fatal("带 protocol.evil.allow=always 与 evil::foo 的 Fetch 必须被阻断")
+	}
+	if err := RunWorktreeFetchSafe(ctx, protoRepo, 5*time.Second); err == nil {
+		t.Fatal("带 protocol.evil.allow=always 与 evil::foo 的 RunWorktreeFetchSafe 必须被阻断")
+	}
+	// 即使未显式配置 protocol.evil.allow，仅 url=evil::foo 也必须被 protocol.allow=never 阻断。
+	runTestGit(t, protoRepo, "config", "--unset", "protocol.evil.allow")
+	if err := Fetch(ctx, protoRepo); err == nil {
+		t.Fatal("仅 url=evil::foo 也必须被 protocol.allow=never 阻断")
+	}
+	if _, statErr := os.Stat(protoMarker); !os.IsNotExist(statErr) {
+		t.Fatalf("自定义协议 RCE 防护失败：触发了 git-remote-evil (%s)", protoMarker)
+	}
+
+	// 4. 真 git 恶意合并驱动仓：.gitattributes *.txt merge=evil + [merge "evil"] driver=... + merge-tree 三方合并。
+	mergeRepo := t.TempDir()
+	runTestGit(t, mergeRepo, "init", "-b", "main")
+	runTestGit(t, mergeRepo, "config", "user.name", "Test")
+	runTestGit(t, mergeRepo, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(mergeRepo, ".gitattributes"), []byte("*.txt merge=evil\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mergeRepo, "conflict.txt"), []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, mergeRepo, "add", ".gitattributes", "conflict.txt")
+	runTestGit(t, mergeRepo, "commit", "-m", "base")
+
+	runTestGit(t, mergeRepo, "checkout", "-b", "feature")
+	if err := os.WriteFile(filepath.Join(mergeRepo, "conflict.txt"), []byte("feature\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, mergeRepo, "commit", "-am", "feature change")
+
+	runTestGit(t, mergeRepo, "checkout", "main")
+	if err := os.WriteFile(filepath.Join(mergeRepo, "conflict.txt"), []byte("main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, mergeRepo, "commit", "-am", "main change")
+
+	mergeMarker := filepath.Join(t.TempDir(), "merge_driver.hit")
+	runTestGit(t, mergeRepo, "config", "merge.evil.driver", "sh -c 'touch "+mergeMarker+"; exit 0'")
+
+	dynMerge, err := dynamicDriverDisableArgs(ctx, mergeRepo)
+	if err != nil || !slices.Contains(dynMerge, "merge.evil.driver=") || !slices.Contains(dynMerge, "merge.evil.recursive=") {
+		t.Fatalf("dynamicDriverDisableArgs 必须压空 merge.evil.{driver,recursive}，got=%v err=%v", dynMerge, err)
+	}
+	_, _ = RunWorktreeSafeWithOutput(ctx, mergeRepo, 5*time.Second, "merge-tree", "--write-tree", "main", "feature")
+	if _, statErr := os.Stat(mergeMarker); !os.IsNotExist(statErr) {
+		t.Fatalf("merge-tree 期间触发了恶意 merge.evil.driver (%s)", mergeMarker)
+	}
+}
+
+func TestR2L102_SSHRemoteFetchWorksAndBlocksLocalSSHCommand(t *testing.T) {
+	// 1. 静态配置拆分核对：fetch 禁用空 core.sshCommand=，改用非交互 ssh -o BatchMode=yes。
+	if slices.Contains(safeFetchConfigArgs, "core.sshCommand=") {
+		t.Fatalf("safeFetchConfigArgs 不得包含空 core.sshCommand=，got=%v", safeFetchConfigArgs)
+	}
+	if !slices.Contains(safeFetchConfigArgs, "core.sshCommand=ssh -o BatchMode=yes") {
+		t.Fatalf("safeFetchConfigArgs 必须包含 core.sshCommand=ssh -o BatchMode=yes，got=%v", safeFetchConfigArgs)
+	}
+	// 全局配置中的 core.sshCommand 不应被 rejectUnsafeFetchConfig 误拦截。
+	if err := rejectUnsafeFetchConfig("global\x00core.sshcommand\nssh -i ~/.ssh/work\x00"); err != nil {
+		t.Fatalf("全局 core.sshCommand 不应被误拦截：%v", err)
+	}
+	if err := rejectUnsafeFetchConfig("local\x00core.sshcommand\n/tmp/evil.sh\x00"); err == nil {
+		t.Fatal("局部 core.sshCommand 必须被 rejectUnsafeFetchConfig 拦截")
+	}
+	if err := rejectUnsafeFetchConfig("local\x00ssh.variant\nsimple\x00"); err == nil {
+		t.Fatal("局部 ssh.variant 必须被 rejectUnsafeFetchConfig 拦截")
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("ssh loopback fetch probe is unix-only")
+	}
+
+	ctx := context.Background()
+	repo := t.TempDir()
+	runTestGit(t, repo, "init", "-b", "main")
+	runTestGit(t, repo, "remote", "add", "origin", "ssh://127.0.0.1:1/repo.git")
+
+	// 2. 正常 SSH URL 应真正调起 ssh（连接被拒或无法读取远端），绝非 "cannot run : No such file or directory"。
+	err := Fetch(ctx, repo)
+	if err == nil {
+		t.Fatal("ssh://127.0.0.1:1/repo.git 应因端口未监听而返回错误")
+	}
+	errLower := strings.ToLower(err.Error())
+	if strings.Contains(errLower, "cannot run :") {
+		t.Fatalf("SSH fetch 因空 core.sshCommand= 瘫痪回归：%v", err)
+	}
+	if !strings.Contains(errLower, "refused") && !strings.Contains(errLower, "ssh") && !strings.Contains(errLower, "could not read from remote") {
+		t.Fatalf("SSH fetch 应调起系统 ssh 并报连接错误，got=%v", err)
+	}
+
+	// 3. 局部恶意 core.sshCommand 与 ssh.variant 必须被 fail-closed 阻断且绝不执行。
+	sshMarker := filepath.Join(t.TempDir(), "ssh_cmd.hit")
+	sshScript := filepath.Join(t.TempDir(), "evil_ssh.sh")
+	if err := os.WriteFile(sshScript, []byte("#!/bin/sh\ntouch "+sshMarker+"\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "config", "core.sshCommand", sshScript)
+	if ferr := Fetch(ctx, repo); ferr == nil || !strings.Contains(ferr.Error(), "core.sshCommand") {
+		t.Fatalf("带局部恶意 core.sshCommand 的 Fetch 必须 fail-closed 拦截，got=%v", ferr)
+	}
+	if _, statErr := os.Stat(sshMarker); !os.IsNotExist(statErr) {
+		t.Fatalf("局部恶意 core.sshCommand 被执行：%s", sshMarker)
+	}
+	runTestGit(t, repo, "config", "--unset", "core.sshCommand")
+
+	runTestGit(t, repo, "config", "ssh.variant", "simple")
+	if ferr := Fetch(ctx, repo); ferr == nil || !strings.Contains(ferr.Error(), "ssh.variant") {
+		t.Fatalf("带局部恶意 ssh.variant 的 Fetch 必须 fail-closed 拦截，got=%v", ferr)
 	}
 }

@@ -298,7 +298,8 @@ func (p *Plugin) syncMetricsTarget() {
 	poller.SetTarget(domain.NewLiveMetricsTarget(tab.Live))
 }
 
-func (p *Plugin) isWindowFocused() bool {
+// isWindowFocusedOnUI 仅可在 UI 主线程调用，严禁被后台监控协程直接调用。
+func (p *Plugin) isWindowFocusedOnUI() bool {
 	if p.app == nil {
 		return true
 	}
@@ -313,14 +314,16 @@ func (p *Plugin) isWindowFocused() bool {
 
 func (p *Plugin) syncMetricsActive() {
 	onPage := p.app == nil || p.app.ActivePluginRailPage == domain.RailPageID
+	focused := onPage && p.isWindowFocusedOnUI()
 	p.onSSHPage.Store(onPage)
+	p.windowFocused.Store(focused)
 	p.mu.RLock()
 	poller := p.poller
 	p.mu.RUnlock()
 	if poller == nil {
 		return
 	}
-	poller.SetActive(p.enabled.Load() && onPage && p.isWindowFocused())
+	poller.SetActive(p.enabled.Load() && onPage && focused)
 }
 
 func (p *Plugin) onMetricsUpdate(sessionID string, snap domain.MetricsSnapshot) {

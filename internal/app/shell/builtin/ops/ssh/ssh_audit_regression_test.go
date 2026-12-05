@@ -160,20 +160,25 @@ func TestDeactivateCleanupOverlayContributorImportGenAndMetricsFocus(t *testing.
 		t.Fatal("关闭导入弹窗后后台回调复活了 importModal")
 	}
 
-	// 3. 实时监控探针感知 HasAnyWindowFocused 与切离 SSH 页，closeTab 拒绝审批并清理草稿。
+	// 3. 监控探针仅读原子焦点快照，UI 焦点事件与切离 SSH 页同步暂停监控；closeTab 拒绝审批并清理草稿。
 	plug.syncMetricsActive()
-	if !plug.poller.IsActive() {
+	if !plug.poller.IsActive() || !plug.windowFocused.Load() {
 		t.Fatal("聚焦且在 SSH 页时监控应活跃")
 	}
 	focused.Store(false)
-	if plug.poller.IsActive() {
-		t.Fatal("HasAnyWindowFocused 返回 false 时监控必须实时暂停")
+	plug.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventPaneFocusChanged})
+	if plug.poller.IsActive() || plug.windowFocused.Load() {
+		t.Fatal("窗口失焦并经 UI 事件同步后监控必须立即暂停且 windowFocused=false")
 	}
 	focused.Store(true)
+	plug.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventPaneFocusChanged})
+	if !plug.poller.IsActive() || !plug.windowFocused.Load() {
+		t.Fatal("窗口恢复聚焦后监控应恢复活跃")
+	}
 	app.ActivePluginRailPage = ""
 	_ = plug.RailPages(locales.In("zh-Hans"))
-	if plug.poller.IsActive() {
-		t.Fatal("切离 SSH 页后 RailPages 同步必须立即暂停监控")
+	if plug.poller.IsActive() || plug.windowFocused.Load() {
+		t.Fatal("切离 SSH 页后 RailPages 同步必须立即暂停监控并置 windowFocused=false")
 	}
 
 	plug.tabs = append(plug.tabs, &sshTab{SessionID: "ssh-tab-x", HostID: "h1", Name: "n1"})
@@ -449,5 +454,93 @@ func TestConnectHostAsyncClosesSessionWhenDeactivatedBeforeUIApply(t *testing.T)
 	}
 	if !connClosed.Load() {
 		t.Fatal("停用后延迟到达的连接必须被立即关闭，不得泄漏")
+	}
+}
+
+func TestR2L204_MetricsProbeReadsAtomicFocusWithoutOffUIWindowMapRace(t *testing.T) {
+	// 模拟宿主非线程安全窗口焦点 map（仅允许 UI 主线程读写）；若后台 activeProbe 直接调 HasAnyWindowFocused 将在 -race 下立即爆竞态或 panic。
+	windows := map[string]bool{"main": true}
+	var focusCalls atomic.Int32
+	app := &state.App{
+		DataDir:              t.TempDir(),
+		ActivePluginRailPage: domain.RailPageID,
+		Bus: state.Bus{
+			HasAnyWindowFocused: func() bool {
+				focusCalls.Add(1)
+				for _, f := range windows {
+					if f {
+						return true
+					}
+				}
+				return false
+			},
+		},
+	}
+	plug := New(app)
+	if !plug.windowFocused.Load() {
+		t.Fatal("New 初始化 windowFocused 初始值应为 true")
+	}
+	if err := plug.Activate(nil); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = plug.Deactivate(context.Background()) }()
+	if !plug.windowFocused.Load() || !plug.poller.IsActive() {
+		t.Fatal("首次激活且位于聚焦 SSH 页时监控应活跃且 windowFocused=true")
+	}
+
+	callsBeforeBg := focusCalls.Load()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = plug.poller.IsActive()
+				_ = plug.poller.PollOnce(context.Background())
+			}
+		}
+	}()
+
+	// 主线程并发高频修改非线程安全 windows map（模拟 popout 窗口增删与焦点变化），期间绝不能与后台探针竞态。
+	for i := 0; i < 200; i++ {
+		key := "popout-" + strconv.Itoa(i%16)
+		windows[key] = i%2 == 0
+		delete(windows, "popout-"+strconv.Itoa((i+8)%16))
+	}
+	close(stop)
+	wg.Wait()
+
+	if got := focusCalls.Load(); got != callsBeforeBg {
+		t.Fatalf("后台监控探针严禁调用 Bus.HasAnyWindowFocused：before=%d after=%d", callsBeforeBg, got)
+	}
+
+	// UI 主线程失焦同步必须将 windowFocused 置 false 并暂停监控。
+	clear(windows)
+	windows["main"] = false
+	plug.syncMetricsActive()
+	if plug.windowFocused.Load() || plug.poller.IsActive() {
+		t.Fatal("UI 同步失焦后 windowFocused 与 poller.IsActive 必须为 false")
+	}
+
+	// UI 主线程恢复聚焦并经 BuildRailPage 同步后应恢复活跃；离页必须置 false。
+	windows["main"] = true
+	pal := theme.Compute(false, theme.AccentBlue, 0.6)
+	pal.Reduced = true
+	tester := ui.NewTester(func(c *ui.Context) {
+		plug.BuildRailPage(c, pal, locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
+	}, 1280, 760)
+	tester.Frame()
+	if !plug.windowFocused.Load() || !plug.poller.IsActive() {
+		t.Fatal("BuildRailPage 同步恢复聚焦后 windowFocused 与 poller.IsActive 应为 true")
+	}
+
+	app.ActivePluginRailPage = ""
+	plug.syncMetricsActive()
+	if plug.windowFocused.Load() || plug.poller.IsActive() {
+		t.Fatal("离开 SSH 页后 windowFocused 与 poller.IsActive 必须为 false")
 	}
 }

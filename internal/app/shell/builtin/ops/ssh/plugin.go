@@ -42,17 +42,18 @@ var (
 type Plugin struct {
 	app *state.App
 
-	mu          sync.RWMutex
-	host        stateplugins.HostContext
-	store       *domain.Store
-	pool        *domain.Pool
-	gate        *domain.ApprovalGate
-	poller      *domain.MetricsPoller
-	runCtx      context.Context
-	runCancel   context.CancelFunc
-	enabled     atomic.Bool
-	onSSHPage   atomic.Bool
-	assistantID string // 本插件独立运维助手会话 ID，仅对该会话放行 ssh_sessions / ssh_run
+	mu            sync.RWMutex
+	host          stateplugins.HostContext
+	store         *domain.Store
+	pool          *domain.Pool
+	gate          *domain.ApprovalGate
+	poller        *domain.MetricsPoller
+	runCtx        context.Context
+	runCancel     context.CancelFunc
+	enabled       atomic.Bool
+	onSSHPage     atomic.Bool
+	windowFocused atomic.Bool
+	assistantID   string // 本插件独立运维助手会话 ID，仅对该会话放行 ssh_sessions / ssh_run
 
 	// 三栏界面与会话交互态（仅主线程访问）
 	tabs          []*sshTab
@@ -83,12 +84,14 @@ type Plugin struct {
 
 // New 构造绑定应用共享状态内核的 SSH 运维台内置插件实例。
 func New(a *state.App) *Plugin {
-	return &Plugin{
+	p := &Plugin{
 		app:            a,
 		rightOpen:      true,
 		childPane:      childchat.New(),
 		approvalDrafts: map[string]string{},
 	}
+	p.windowFocused.Store(true)
+	return p
 }
 
 // Manifest 声明 plume.ssh 的保留 ID、双语展示文案、服务器图标与可热停用能力。
@@ -129,10 +132,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		p.onMetricsUpdate(sessionID, snap)
 	})
 	poller.SetActiveProbe(func() bool {
-		if !p.enabled.Load() || !p.onSSHPage.Load() {
-			return false
-		}
-		return p.isWindowFocused()
+		// 后台监控协程仅允许读取原子焦点快照，严禁跨线程调用 Bus.HasAnyWindowFocused 迭代宿主窗口 map。
+		return p.enabled.Load() && p.onSSHPage.Load() && p.windowFocused.Load()
 	})
 
 	p.mu.Lock()
@@ -160,6 +161,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	}
 
 	p.enabled.Store(true)
+	p.windowFocused.Store(true)
 	p.syncMetricsActive()
 	poller.Start(runCtx)
 	if st.RecoveredFrom() != "" && ctx != nil {
@@ -175,6 +177,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
 	p.onSSHPage.Store(false)
+	p.windowFocused.Store(false)
 
 	p.mu.Lock()
 	cancel, poller, pool, gate, host := p.runCancel, p.poller, p.pool, p.gate, p.host

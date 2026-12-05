@@ -236,7 +236,10 @@ func querySQLiteRelation(ctx context.Context, db *sqlite.DB, name, kind string, 
 				return GridTable{}, bytesUsed, err
 			}
 			remain := MaxRows - len(rows)
-			pageLimit := min(sqlitePageSize, remain+1)
+			pageLimit := sqlitePageSize
+			if remain <= sqlitePageSize {
+				pageLimit = remain + 1
+			}
 			sqlText := fmt.Sprintf("SELECT %s FROM %s LIMIT %d OFFSET %d", selectList, quoted, pageLimit, offset)
 			res, qerr := db.Query(ctx, sqlText)
 			if qerr != nil {

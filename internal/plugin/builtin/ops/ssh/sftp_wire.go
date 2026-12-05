@@ -214,9 +214,9 @@ func parseStatusErr(resp []byte, isDirDelete bool) error {
 	return fmt.Errorf("sftp: %s (code %d)", msg, code)
 }
 
-// IsSafeEntryName 校验单个文件/目录名是否安全，严拒空串、.、..、/、\ 以及任何控制字符。
+// IsSafeEntryName 校验单个文件/目录名是否安全，严拒空串、.、..、/、\ 以及任何控制字符（放行合法双点文件名如 v1..2.tar.gz）。
 func IsSafeEntryName(name string) bool {
-	if name == "" || name == "." || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 		return false
 	}
 	return !hasControlChar(name)
@@ -247,9 +247,14 @@ func parseNamePacket(resp []byte, dir string) ([]SFTPEntry, error) {
 	if len(resp) < 4 {
 		return nil, io.ErrUnexpectedEOF
 	}
-	count := int(binary.BigEndian.Uint32(resp[:4]))
+	rawCount := binary.BigEndian.Uint32(resp[:4])
+	// 每条 SSH_FXP_NAME 至少包含 4B filename 长度 + 4B longname 长度 + 4B attrs flags = 12 字节，先验上界防恶意 count 触发 OOM。
+	if uint64(rawCount) > uint64((len(resp)-4)/12) {
+		return nil, io.ErrUnexpectedEOF
+	}
+	count := int(rawCount)
 	off := 4
-	out := make([]SFTPEntry, 0, count)
+	out := make([]SFTPEntry, 0, min(count, 1024))
 	for i := 0; i < count; i++ {
 		nameB, nextOff, err := readBytes(resp, off)
 		if err != nil {

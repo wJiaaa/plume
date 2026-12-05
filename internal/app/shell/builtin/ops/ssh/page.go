@@ -23,6 +23,7 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 	if c == nil || !p.enabled.Load() || pageID != domain.RailPageID {
 		return
 	}
+	// UI 主线程每帧同步页态与原子窗口焦点快照，供后台 5s 监控探针无锁读取。
 	p.syncMetricsActive()
 
 	root := ui.Row(c.Key("ssh-rail-page")).Fill().Background(pal.Shell).AlignItems(ui.Stretch).Clip()

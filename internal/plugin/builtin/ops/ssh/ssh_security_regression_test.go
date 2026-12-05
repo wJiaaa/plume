@@ -299,11 +299,19 @@ func TestTrustHostKeyIfAbsentAndKeyboardInteractiveHardening(t *testing.T) {
 }
 
 func TestSFTPTraversalConcurrentDownloadFIFORejectAndReqIDMismatch(t *testing.T) {
-	// 1. UniqueLocalPath 与 parseNamePacket 严拒 .. / \ 及控制字符。
+	// 1. UniqueLocalPath 与 parseNamePacket 严拒 . / .. / \ 及控制字符，同时放行合法双点文件名（R2-L2-08）。
 	tmpDir := t.TempDir()
-	for _, bad := range []string{"", ".", "..", "../evil.txt", "a/b", `a\b`, "a..b", "bad\x00name", "bad\nname", "bad\rname"} {
+	for _, bad := range []string{"", ".", "..", "../evil.txt", "a/b", `a\b`, "bad\x00name", "bad\nname", "bad\rname"} {
 		if _, err := UniqueLocalPath(tmpDir, bad); !errors.Is(err, ErrUnsafePath) {
 			t.Fatalf("UniqueLocalPath(%q) 应返回 ErrUnsafePath，got=%v", bad, err)
+		}
+	}
+	for _, good := range []string{"v1..2.tar.gz", "a..b.txt", "release..2026"} {
+		if !IsSafeEntryName(good) {
+			t.Fatalf("IsSafeEntryName(%q) 不应误杀合法双点文件名", good)
+		}
+		if _, err := UniqueLocalPath(tmpDir, good); err != nil {
+			t.Fatalf("UniqueLocalPath(%q) 不应误杀合法双点文件名，got=%v", good, err)
 		}
 	}
 
@@ -317,14 +325,22 @@ func TestSFTPTraversalConcurrentDownloadFIFORejectAndReqIDMismatch(t *testing.T)
 		}
 		return b
 	}
-	// 正常 . 与 .. 应安全跳过而不报错，其余合法文件正常解析。
-	okEnts, err := parseNamePacket(buildNameResp(".", "..", "ok.txt"), "/home/ops")
-	if err != nil || len(okEnts) != 1 || okEnts[0].Name != "ok.txt" {
+	// 正常 . 与 .. 应安全跳过而不报错，其余合法文件（含双点文件名）正常解析。
+	okEnts, err := parseNamePacket(buildNameResp(".", "..", "ok.txt", "v1..2.tar.gz", "a..b.txt"), "/home/ops")
+	if err != nil || len(okEnts) != 3 || okEnts[0].Name != "ok.txt" || okEnts[1].Name != "v1..2.tar.gz" || okEnts[2].Name != "a..b.txt" {
 		t.Fatalf("parseNamePacket 合法条目解析异常: ents=%+v err=%v", okEnts, err)
 	}
 	for _, evil := range []string{"../escape", `..\escape`, "sub/file", "bad\x1bname"} {
 		if _, err := parseNamePacket(buildNameResp(evil), "/home/ops"); !errors.Is(err, ErrUnsafePath) {
 			t.Fatalf("parseNamePacket(%q) 应返回 ErrUnsafePath，got=%v", evil, err)
+		}
+	}
+	// [R2-L2-05] 8 字节恶意 count=0x7fffffff / 0xffffffff 必须立刻返回 io.ErrUnexpectedEOF，严禁按 count 预分配导致 OOM。
+	for _, hugeCount := range []uint32{0x7fffffff, 0xffffffff, 1000} {
+		var evilPkt [8]byte
+		binary.BigEndian.PutUint32(evilPkt[:4], hugeCount)
+		if _, err := parseNamePacket(evilPkt[:], "/home/ops"); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("parseNamePacket(count=0x%x) 必须返回 io.ErrUnexpectedEOF 防 OOM，got=%v", hugeCount, err)
 		}
 	}
 

@@ -238,6 +238,21 @@ func TestPDFWebViewUntrustedOptionsAndNavigatePolicy(t *testing.T) {
 		t.Fatalf("目标本地 PDF 自身及页内锚点应放行，prevented=%v opened=%v", evSelf.DefaultPrevented(), opened)
 	}
 
+	localhostURL := (&url.URL{Scheme: "file", Host: "localhost", Path: filepath.ToSlash(pdfPath), Fragment: "page=3"}).String()
+	evLocalhost := &mygo.NavigateEvent{URL: localhostURL, UserInitiated: false}
+	handlePDFWebViewNavigate(evLocalhost, pdfPath, openFn)
+	if evLocalhost.DefaultPrevented() || len(opened) != 0 {
+		t.Fatalf("file://localhost 同路径应放行，prevented=%v opened=%v", evLocalhost.DefaultPrevented(), opened)
+	}
+
+	// [R2-L1-05] 带非空远端 Host 的 file:// URL（Windows SMB UNC 绕过）即使 Path 与本地 PDF 相同也必须拦截。
+	remoteHostURL := (&url.URL{Scheme: "file", Host: "attacker-smb.example", Path: filepath.ToSlash(pdfPath)}).String()
+	evRemoteFile := &mygo.NavigateEvent{URL: remoteHostURL, UserInitiated: true}
+	handlePDFWebViewNavigate(evRemoteFile, pdfPath, openFn)
+	if !evRemoteFile.DefaultPrevented() || len(opened) != 0 {
+		t.Fatalf("带远端 Host 的 file://%s 必须被拦截且绝不打开，prevented=%v opened=%v", "attacker-smb.example", evRemoteFile.DefaultPrevented(), opened)
+	}
+
 	evOtherFile := &mygo.NavigateEvent{URL: "file:///etc/passwd", UserInitiated: true}
 	handlePDFWebViewNavigate(evOtherFile, pdfPath, openFn)
 	if !evOtherFile.DefaultPrevented() || len(opened) != 0 {
