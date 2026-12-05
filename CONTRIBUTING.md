@@ -34,9 +34,11 @@
 - `docs(<scope>): ...` — 文档与 ADR 更新
 - `chore(<scope>): ...` — CI、脚本、构建与工程配置
 
-## 4. 提交前自检清单
+## 4. 分级验证与提交前自检清单
 
-1. `make fmt` 无格式变更；
-2. `make check`（全部 10 步 CI 门禁 + 双模块无头测试 + Windows 交叉编译）全绿；
-3. 若改动并发/插件宿主/主题过渡代码，额外跑通 `make race`；
-4. 若调整了目录边界或工程规范，同步更新 `ARCHITECTURE.md` / `AGENTS.md` / `docs/adr/`。
+1. **日常开发迭代（L1，5–15s）**：运行 `make check-fast`（并行格式、全仓 `mygo vet`、5 项静态红线、冒烟与改动包单测）；改动并发/插件宿主/状态总线代码时补跑 `make race-changed`（只测改动子包）。
+2. **提交 / 合并 PR 前（L3）**：
+   - `make fmt` 无格式变更；
+   - `make check`（并发静态门禁 + 双模块无头测试含 `shell` 多进程分片 + Windows 一次性交叉编译）与 `make merge-parity` 全绿；
+   - 若为跨大域并发重构，额外跑通 `make race`（常规 PR 由 GitHub CI `macos-race` 自动兜底全量竞态检测）；
+   - 若调整了目录边界或工程规范，同步更新 `ARCHITECTURE.md` / `AGENTS.md` / `docs/adr/`。

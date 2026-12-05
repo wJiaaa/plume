@@ -12,9 +12,11 @@ CHECK_IMPORTS="$REPO_ROOT/scripts/ci/check-imports.sh"
 
 TMP_BASE="$(mktemp -d "${TMPDIR:-/tmp}/plume-check-sdk.XXXXXX")"
 cleanup() {
+	local rc=$?
 	# Go mod cache 下载的文件为只读，清理前补写权限。
 	chmod -R u+w "$TMP_BASE" 2>/dev/null || true
 	rm -rf "$TMP_BASE"
+	return "$rc"
 }
 trap cleanup EXIT
 
@@ -97,20 +99,22 @@ func main() {
 }
 EOF
 
-echo "==> [1/2] 离线 file:// proxy 冷构建消费者模块（无 replace / 无 go.work / 空 GOMODCACHE）"
-(
-	cd "$CONSUMER_DIR"
-	GOWORK=off GOSUMDB=off GOPROXY="file://$PROXY_ROOT" GOMODCACHE="$EMPTY_MODCACHE" GOMAXPROCS=2 \
-		go get github.com/wJiaaa/plume/pkg/pluginsdk@v1.0.0
-	GOWORK=off GOSUMDB=off GOPROXY="file://$PROXY_ROOT" GOMODCACHE="$EMPTY_MODCACHE" GOMAXPROCS=2 CGO_ENABLED=0 \
-		go build -o "$CONSUMER_DIR/consumer-bin" .
-	GOWORK=off GOSUMDB=off GOPROXY="file://$PROXY_ROOT" GOMODCACHE="$EMPTY_MODCACHE" \
-		go list -deps -json . >"$TMP_BASE/consumer-deps.json"
-	GOWORK=off GOSUMDB=off GOPROXY="file://$PROXY_ROOT" GOMODCACHE="$EMPTY_MODCACHE" \
-		go list -m all >"$TMP_BASE/consumer-mods.txt"
-)
+echo "==> [1/2] & [2/2] 并行执行离线 file:// proxy 冷构建与 12 项仓库外反例门禁"
 
-python3 - "$TMP_BASE/consumer-deps.json" "$TMP_BASE/consumer-mods.txt" <<'PYEOF'
+run_cold_proxy_build() {
+	(
+		cd "$CONSUMER_DIR"
+		GOWORK=off GOSUMDB=off GOPROXY="file://$PROXY_ROOT" GOMODCACHE="$EMPTY_MODCACHE" \
+			go get github.com/wJiaaa/plume/pkg/pluginsdk@v1.0.0
+		GOWORK=off GOSUMDB=off GOPROXY="file://$PROXY_ROOT" GOMODCACHE="$EMPTY_MODCACHE" CGO_ENABLED=0 \
+			go build -o "$CONSUMER_DIR/consumer-bin" .
+		GOWORK=off GOSUMDB=off GOPROXY="file://$PROXY_ROOT" GOMODCACHE="$EMPTY_MODCACHE" \
+			go list -deps -json . >"$TMP_BASE/consumer-deps.json"
+		GOWORK=off GOSUMDB=off GOPROXY="file://$PROXY_ROOT" GOMODCACHE="$EMPTY_MODCACHE" \
+			go list -m all >"$TMP_BASE/consumer-mods.txt"
+	)
+
+	python3 - "$TMP_BASE/consumer-deps.json" "$TMP_BASE/consumer-mods.txt" <<'PYEOF'
 import json
 import sys
 
@@ -147,18 +151,23 @@ if mods != want_mods:
     sys.exit(1)
 print("OK  离线代理冷构建通过，消费者依赖图仅含 github.com/wJiaaa/plume/pkg/* 与标准库。")
 PYEOF
+}
 
-# 3. 在仓库外临时副本上验证 check-imports.sh 全部 12 项违禁反例均非零退出且不印通过。
-echo "==> [2/2] 仓库外临时副本验证 check-imports.sh 违禁反例"
+# macOS APFS 优先使用 Copy-on-Write 克隆拷贝，Linux 或跨文件系统自动降级为 cp -R。
+clone_copy_dir() {
+	local src="$1"
+	local dst="$2"
+	cp -cR "$src" "$dst" 2>/dev/null || cp -R "$src" "$dst"
+}
 
 make_repo_copy() {
 	local dest="$1"
 	mkdir -p "$dest"
 	cp "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum" "$dest/"
 	cp "$REPO_ROOT"/*.go "$dest/"
-	cp -R "$REPO_ROOT/resources" "$dest/resources"
-	cp -R "$REPO_ROOT/internal" "$dest/internal"
-	cp -R "$REPO_ROOT/pkg" "$dest/pkg"
+	clone_copy_dir "$REPO_ROOT/resources" "$dest/resources"
+	clone_copy_dir "$REPO_ROOT/internal" "$dest/internal"
+	clone_copy_dir "$REPO_ROOT/pkg" "$dest/pkg"
 }
 
 assert_gate_fails() {
@@ -182,110 +191,130 @@ assert_gate_fails() {
 	echo "OK  反例 [$name] 已被 check-imports.sh 拦截 (exit=$rc)"
 }
 
+# 启动离线代理冷构建，与下方反例并发执行。
+run_cold_proxy_build >"$TMP_BASE/proxy.out" 2>&1 &
+PROXY_PID=$!
+
+# 并发槽控制（兼容 macOS Bash 3.2）：本地按 4 路并发，CI 2 核按 2 路并发，避免内存峰值。
+detect_neg_jobs() {
+	if [ -n "${PLUME_SDK_JOBS:-}" ]; then
+		echo "$PLUME_SDK_JOBS"
+		return
+	fi
+	if [ -n "${CI:-}" ]; then
+		echo 2
+		return
+	fi
+	echo 4
+}
+
+MAX_JOBS="$(detect_neg_jobs)"
+batch_pids=()
+batch_names=()
+batch_logs=()
+any_failed=0
+
+flush_batch() {
+	local i
+	for i in "${!batch_pids[@]}"; do
+		if ! wait "${batch_pids[$i]}"; then
+			any_failed=1
+		fi
+		if [ -f "${batch_logs[$i]}" ]; then
+			cat "${batch_logs[$i]}"
+		fi
+	done
+	batch_pids=()
+	batch_names=()
+	batch_logs=()
+}
+
+run_negative_case() {
+	local name="$1"
+	local rel_file="$2"
+	local content="$3"
+	local copy_dir="$TMP_BASE/neg-${name}"
+	local log_file="$TMP_BASE/neg-${name}.log"
+	(
+		make_repo_copy "$copy_dir"
+		printf '%s\n' "$content" >"$copy_dir/$rel_file"
+		assert_gate_fails "$name" "$copy_dir"
+	) >"$log_file" 2>&1 &
+	batch_pids+=("$!")
+	batch_names+=("$name")
+	batch_logs+=("$log_file")
+	if [ "${#batch_pids[@]}" -ge "$MAX_JOBS" ]; then
+		flush_batch
+	fi
+}
+
 # 反例 A：公共包 pkg/pluginapi 试图引入 internal 或 MyGo。
-NEG_A="$TMP_BASE/neg-pkg-internal"
-make_repo_copy "$NEG_A"
-cat >"$NEG_A/pkg/pluginapi/bad_import.go" <<'EOF'
-package pluginapi
-import _ "plume/internal/infra/storage/prefs"
-EOF
-assert_gate_fails "pkg_imports_internal" "$NEG_A"
+run_negative_case "pkg_imports_internal" "pkg/pluginapi/bad_import.go" \
+'package pluginapi
+import _ "plume/internal/infra/storage/prefs"'
 
 # 反例 B：公共包 pkg/uischema 试图引入 MyGo。
-NEG_B="$TMP_BASE/neg-pkg-mygo"
-make_repo_copy "$NEG_B"
-cat >"$NEG_B/pkg/uischema/bad_mygo.go" <<'EOF'
-package uischema
-import _ "github.com/egoist/mygo/ui"
-EOF
-assert_gate_fails "pkg_imports_mygo" "$NEG_B"
+run_negative_case "pkg_imports_mygo" "pkg/uischema/bad_mygo.go" \
+'package uischema
+import _ "github.com/egoist/mygo/ui"'
 
 # 反例 C：UI 包 internal/ui/engines/pluginsurface 试图直引 plugin/host。
-NEG_C="$TMP_BASE/neg-ui-pluginhost"
-make_repo_copy "$NEG_C"
-cat >"$NEG_C/internal/ui/engines/pluginsurface/bad_host_import.go" <<'EOF'
-package pluginsurface
-import _ "plume/internal/plugin/host"
-EOF
-assert_gate_fails "ui_imports_pluginhost" "$NEG_C"
+run_negative_case "ui_imports_pluginhost" "internal/ui/engines/pluginsurface/bad_host_import.go" \
+'package pluginsurface
+import _ "plume/internal/plugin/host"'
 
 # 反例 D：宿主 internal/plugin/host 试图直引 pluginsdk。
-NEG_D="$TMP_BASE/neg-host-pluginsdk"
-make_repo_copy "$NEG_D"
-cat >"$NEG_D/internal/plugin/host/bad_sdk_import.go" <<'EOF'
-package pluginhost
-import _ "github.com/wJiaaa/plume/pkg/pluginsdk"
-EOF
-assert_gate_fails "pluginhost_imports_pluginsdk" "$NEG_D"
+run_negative_case "pluginhost_imports_pluginsdk" "internal/plugin/host/bad_sdk_import.go" \
+'package pluginhost
+import _ "github.com/wJiaaa/plume/pkg/pluginsdk"'
 
 # 反例 E：根模块 go list 在输出部分合法包后遇到包声明冲突中途失败（验证绝不吞退出码或印通过）。
-NEG_E="$TMP_BASE/neg-root-golist-partial-fail"
-make_repo_copy "$NEG_E"
-cat >"$NEG_E/internal/core/workspace/broken_pkg.go" <<'EOF'
-package conflicting_pkg
-EOF
-assert_gate_fails "root_golist_partial_failure" "$NEG_E"
+run_negative_case "root_golist_partial_failure" "internal/core/workspace/broken_pkg.go" \
+'package conflicting_pkg'
 
 # 反例 F：pkg/ 模块 go list 在输出部分合法包后遇到包声明冲突中途失败（验证绝不吞退出码或印通过）。
-NEG_F="$TMP_BASE/neg-pkg-golist-partial-fail"
-make_repo_copy "$NEG_F"
-cat >"$NEG_F/pkg/uischema/broken_pkg.go" <<'EOF'
-package conflicting_pkg
-EOF
-assert_gate_fails "pkg_golist_partial_failure" "$NEG_F"
+run_negative_case "pkg_golist_partial_failure" "pkg/uischema/broken_pkg.go" \
+'package conflicting_pkg'
 
 # 反例 G：pkg/pluginapi 越界互引 pkg/uischema（验证公共包内部零互依白名单矩阵）。
-NEG_G="$TMP_BASE/neg-pkg-cross-import"
-make_repo_copy "$NEG_G"
-cat >"$NEG_G/pkg/pluginapi/bad_cross.go" <<'EOF'
-package pluginapi
-import _ "github.com/wJiaaa/plume/pkg/uischema"
-EOF
-assert_gate_fails "pluginapi_imports_uischema" "$NEG_G"
+run_negative_case "pluginapi_imports_uischema" "pkg/pluginapi/bad_cross.go" \
+'package pluginapi
+import _ "github.com/wJiaaa/plume/pkg/uischema"'
 
 # 反例 H：桌面主壳 internal/app/shell 越界直引 internal/plugin/host（ADR-0002 & ADR-0005 必须经 plugin/runtime）。
-NEG_H="$TMP_BASE/neg-app-imports-pluginhost"
-make_repo_copy "$NEG_H"
-cat >"$NEG_H/internal/app/shell/bad_host_import.go" <<'EOF'
-package shell
-import _ "plume/internal/plugin/host"
-EOF
-assert_gate_fails "shell_imports_pluginhost" "$NEG_H"
+run_negative_case "shell_imports_pluginhost" "internal/app/shell/bad_host_import.go" \
+'package shell
+import _ "plume/internal/plugin/host"'
 
 # 反例 I：底层领域包 internal/core/workspace 反向依赖 internal/app/shell（ADR-0005 严格单向分层）。
-NEG_I="$TMP_BASE/neg-domain-imports-shell"
-make_repo_copy "$NEG_I"
-cat >"$NEG_I/internal/core/workspace/bad_shell_import.go" <<'EOF'
-package workspace
-import _ "plume/internal/app/shell"
-EOF
-assert_gate_fails "domain_imports_shell" "$NEG_I"
+run_negative_case "domain_imports_shell" "internal/core/workspace/bad_shell_import.go" \
+'package workspace
+import _ "plume/internal/app/shell"'
 
 # 反例 J：垂直业务域横向越界互引 panel/git -> settings/dialog（ADR-0005 严禁兄弟大域横向耦合）。
-NEG_J="$TMP_BASE/neg-cross-domain-import"
-make_repo_copy "$NEG_J"
-cat >"$NEG_J/internal/app/panel/git/bad_cross_domain.go" <<'EOF'
-package git
-import _ "plume/internal/app/settings/dialog"
-EOF
-assert_gate_fails "cross_domain_panel_imports_settings" "$NEG_J"
+run_negative_case "cross_domain_panel_imports_settings" "internal/app/panel/git/bad_cross_domain.go" \
+'package git
+import _ "plume/internal/app/settings/dialog"'
 
 # 反例 K：共享状态内核 internal/app/state 反向依赖业务域 panel/files（锁死 internal/app/* 白名单不可绕过）。
-NEG_K="$TMP_BASE/neg-state-imports-panel"
-make_repo_copy "$NEG_K"
-cat >"$NEG_K/internal/app/state/bad_panel_import.go" <<'EOF'
-package state
-import _ "plume/internal/app/panel/files"
-EOF
-assert_gate_fails "state_imports_panel" "$NEG_K"
+run_negative_case "state_imports_panel" "internal/app/state/bad_panel_import.go" \
+'package state
+import _ "plume/internal/app/panel/files"'
 
 # 反例 L：同业务域内逆向越界依赖 settings/providers -> settings/dialog（锁死同大域原子包 DAG 不可绕过）。
-NEG_L="$TMP_BASE/neg-same-domain-reverse"
-make_repo_copy "$NEG_L"
-cat >"$NEG_L/internal/app/settings/providers/bad_reverse.go" <<'EOF'
-package providers
-import _ "plume/internal/app/settings/dialog"
-EOF
-assert_gate_fails "settings_providers_imports_dialog" "$NEG_L"
+run_negative_case "settings_providers_imports_dialog" "internal/app/settings/providers/bad_reverse.go" \
+'package providers
+import _ "plume/internal/app/settings/dialog"'
+
+flush_batch
+
+if ! wait "$PROXY_PID"; then
+	any_failed=1
+fi
+cat "$TMP_BASE/proxy.out"
+
+if [ "$any_failed" -ne 0 ]; then
+	exit 1
+fi
 
 echo "check-plugin-sdk: 离线代理冷构建与 12 项仓库外反例门禁全部通过。"
