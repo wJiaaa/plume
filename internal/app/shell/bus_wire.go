@@ -162,6 +162,7 @@ func (a *app) wireBus() {
 	a.Bus.HasMainGitDialog = bind0R(s, panelgit.HasMainGitDialog)
 	a.Bus.HasSettingsChildOverlay = bind0R(s, setdialog.HasSettingsChildOverlay)
 	a.Bus.AttachFilePaths = a.attachFilePaths
+	a.Bus.AttachFilePathsFor = a.attachFilePathsFor
 	a.Bus.CurrentContextUsage = bind0R2(s, chatcomposer.CurrentContextUsage)
 	a.Bus.HasPendingApprovalForSession = bind1R(s, chattools.HasPendingApprovalForSession)
 	a.Bus.NewChatInProject = bind1(s, sidebarproj.NewChatInProject)
@@ -254,11 +255,14 @@ func (a *app) wireBus() {
 	a.Bus.OpenMarkdownImageLightbox = bind4(s, deskmedia.OpenMarkdownImageLightbox)
 	a.Bus.OpenSingleMarkdownImageLightbox = bind3(s, deskoverlays.OpenSingleMarkdownImageLightbox)
 	a.Bus.PushDraftToSessionWindow = bind2(s, deskwin.PushDraftToSessionWindow)
+	a.Bus.SyncSessionWindowDraft = bind1(s, deskwin.SyncSessionWindowDraftByID)
 	a.Bus.RunCommandInTerminal = bind2(s, panelterminal.RunCommandInTerminal)
 	a.Bus.SelectSettingsProvider = bind1(s, setproviders.SelectSettingsProvider)
 	a.Bus.ReplaceSessionSummary = bind1(s, sidebarsess.ReplaceSessionSummary)
 	a.Bus.AddAttachmentsFromDialog = a.addAttachmentsFromDialog
+	a.Bus.AddAttachmentsFromDialogFor = a.addAttachmentsFromDialogFor
 	a.Bus.TryPasteClipboardImage = a.tryPasteClipboardImage
+	a.Bus.TryPasteClipboardImageFor = a.tryPasteClipboardImageFor
 	a.Bus.CopyImageToClipboard = bind2R(s, deskmedia.CopyMediaImageToClipboard)
 	a.Bus.OpenSentAttachment = bind3(s, chatcomposer.OpenSentAttachmentTarget)
 	a.Bus.BuildSentAttachmentMenu = func(c *ui.Context, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu) {
@@ -275,10 +279,15 @@ func (a *app) wireBus() {
 	a.Bus.AddQuote = a.addQuote
 	a.Bus.RemoveQuote = a.removeQuote
 	a.Bus.BuildComposer = bind3(s, chatcomposer.BuildComposer)
+	a.Bus.BuildComposerFor = bind3(s, chatcomposer.BuildComposerFor)
+	a.Bus.BuildChatPaneFor = bind3(s, chattranscript.BuildChatPaneFor)
+	a.Bus.BuildChatTitleControlFor = a.buildChatTitleControlForPane
+	a.Bus.ObserveSelectionQuotePopoutInput = bind2(s, chattranscript.ObserveSelectionQuotePopoutInput)
 	a.Bus.BuildThinkingBlock = func(p0 *ui.Context, p1 *state.SessionView, p2 *state.ChatMessage, p3 bool, p4 theme.Palette) {
 		chattranscript.BuildThinkingBlock(&a.App, p0, p1, p2, p3, p4)
 	}
 	a.Bus.SubmitComposer = a.submitComposer
+	a.Bus.SubmitPopoutComposer = bind4(s, deskwin.SubmitPopoutComposer)
 	a.Bus.SendMessageToViewWithDelivery = a.sendMessageToViewWithDelivery
 	a.Bus.OpenCommandsSettings = bind0(s, setdialog.OpenCommandsSettings)
 	a.Bus.BuildCommandsSettingsOverlays = bind2(s, setdialog.BuildCommandsSettingsOverlays)

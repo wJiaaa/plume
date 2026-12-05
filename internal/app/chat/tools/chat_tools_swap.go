@@ -219,17 +219,18 @@ func buildApprovalSourceBadge(c *ui.Context, key, label string, p theme.Palette)
 // 并过滤已被 ChildPane 认领或已在其他可见分屏中展示的审批以避免误报「其他会话待审批」。
 func collectPaneApprovals(a *state.App, cp *state.ChatPane, sid string, isActive bool) (current []*state.PendingApproval, other *state.PendingApproval) {
 	isChild := cp != nil && cp.IsChild()
+	isPopout := cp != nil && cp.IsPopout()
 	visibleIDs := a.Panes.VisibleSessionIDs()
 	for _, pa := range a.Approvals {
 		reqSID := pa.Req.SessionID
 		switch {
-		case reqSID == "" && (!a.Panes.IsSplit() || isActive):
+		case reqSID == "" && !isPopout && (!a.Panes.IsSplit() || isActive):
 			current = append(current, pa)
 		case reqSID != "" && reqSID == sid:
 			current = append(current, pa)
 		case !isChild && isUnclaimedDirectChildApproval(a, sid, reqSID):
 			current = append(current, pa)
-		case !isChild && other == nil && reqSID != "" && reqSID != sid &&
+		case !isChild && !isPopout && other == nil && reqSID != "" && reqSID != sid &&
 			!approvalClaimed(a, reqSID) &&
 			!slices.Contains(visibleIDs, reqSID) &&
 			!slices.Contains(visibleIDs, approvalJumpTarget(a, reqSID)):

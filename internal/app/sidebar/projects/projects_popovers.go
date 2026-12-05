@@ -106,10 +106,7 @@ func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
 						Tooltip:       proj.Path,
 						Selected:      proj.ID == curID,
 						TrailingSize:  13,
-						OnClick: func() {
-							a.closeProjectPicker(c)
-							a.selectWorkspaceProject(proj.ID)
-						},
+						OnClick:       func() { a.selectWorkspaceProjectFromPicker(c, proj.ID) },
 					})
 				}
 			})
@@ -123,8 +120,7 @@ func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
 				})
 				if curProj != nil {
 					sessions.SessionMenuItem(a.App, c, "ppick-none", icons.Close, m.WorkspaceNoProject(), false, rowRadius, p, func() {
-						a.closeProjectPicker(c)
-						a.selectWorkspaceProject("")
+						a.selectWorkspaceProjectFromPicker(c, "")
 					})
 				}
 			})

@@ -4,7 +4,6 @@ package shell
 import (
 	"context"
 	"log"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -39,11 +38,11 @@ func (a *app) currentTitle(m locales.Messages) string {
 
 // buildChatTitleControl 画顶行对话标题（对齐旧 Plume Chat.tsx SessionTitle）。
 func (a *app) buildChatTitleControl(c *ui.Context, p theme.Palette) {
-	a.buildChatTitleControlFor(c, p, a.CurrentID, "", &a.ChatTitleMenuHandle)
+	a.buildChatTitleControlForPane(c, p, a.CurrentID, nil)
 }
 
-// buildChatTitleControlFor 为指定会话与窗格句柄画顶行标题与「更多」会话菜单（单屏与双分屏共用）。
-func (a *app) buildChatTitleControlFor(c *ui.Context, p theme.Palette, sessionID, keySuffix string, handle *ui.Handle) {
+// buildChatTitleControlForPane 为指定会话与窗格画顶行标题与「更多」会话菜单（单屏、双分屏与独立窗共用）。
+func (a *app) buildChatTitleControlForPane(c *ui.Context, p theme.Palette, sessionID string, cp *state.ChatPane) {
 	m := locales.In(c.Locale())
 	if sessionID != "" {
 		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(p.InkFaint).Shrink(0)
@@ -52,22 +51,34 @@ func (a *app) buildChatTitleControlFor(c *ui.Context, p theme.Palette, sessionID
 	if sessionID == "" {
 		return
 	}
-	menuOpen := a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor
+	isPopout := cp != nil && cp.IsPopout()
+	handle := &a.ChatTitleMenuHandle
 	btnKey := "chat-title-menu"
-	if keySuffix != "" {
-		btnKey = "chat-title-menu-" + keySuffix
+	if cp != nil {
+		handle = &cp.TitleMenuHandle
+		if cp.ID != "" {
+			btnKey = "chat-title-menu-" + cp.ID
+		}
 	}
+	menuOpen := a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor &&
+		(!isPopout || a.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(a.AnchorPaneID))
 	kit.IconButton(c, p, kit.IconButtonSpec{
 		Key: btnKey, Icon: icons.MoreHorizontal,
 		Label: m.SidebarSessionActions(), Tooltip: m.SidebarSessionActions(), NoTooltip: menuOpen,
 		Size: 28, IconSize: 15, Radius: p.RBtn,
 		Active: menuOpen, Expanded: menuOpen, HasExpanded: true, Handle: handle,
 		OnClick: func() {
-			if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor {
+			if menuOpen {
 				a.CloseSessionMenu()
+				a.ClearAnchorPane()
 				return
 			}
 			sidebarsess.OpenSessionMenuBelowAnchor(&a.App, sessionID)
+			if isPopout {
+				a.SetAnchorPane(cp)
+			} else {
+				a.ClearAnchorPane()
+			}
 		},
 	})
 }
@@ -373,18 +384,4 @@ func (a *app) showSession(sessionID string) {
 			}
 		})
 	}()
-}
-
-func (a *app) newMessage(mine bool, text string, at time.Time) *state.ChatMessage {
-	a.NextMsgID++
-	return &state.ChatMessage{Id: a.NextMsgID, Seq: -1, Mine: mine, Text: text, CreatedAt: at, ThinkingPinned: true}
-}
-
-func (a *app) storedMessage(rec session.Record) *state.ChatMessage {
-	return sessionops.StoredMessage(&a.App, rec)
-}
-
-// reloadSessions 重读侧栏的会话列表：新建会话、一轮结束后标题和顺序会变。
-func (a *app) reloadSessions() {
-	sessionops.ReloadSessions(&a.App)
 }

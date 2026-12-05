@@ -7,10 +7,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
+	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
-	"plume/internal/core/commands"
-	"plume/internal/ui/engines/richinput"
 	"time"
 )
 
@@ -77,6 +76,7 @@ type OverlayUIState struct {
 	TargetPaneID         string
 	TargetSessionID      string
 	RenderPane           *ChatPane
+	RenderPopout         *SessionPopoutWindow
 	ActivePluginRailPage string
 }
 
@@ -91,6 +91,7 @@ type LightboxImage struct {
 }
 
 type ImageLightboxState struct {
+	PaneID      string
 	Images      []LightboxImage
 	Index       int
 	Scale       float32
@@ -170,34 +171,19 @@ type SessionPanelState struct {
 	VertDragDeltaY float32
 }
 
-// SessionWindowArgHintCache 缓存独立会话窗口的斜杠命令参数提示扫描快照。
-type SessionWindowArgHintCache struct {
-	Key     string
-	At      time.Time
-	Loading bool
-	Cmds    []commands.DiskCommand
-}
-
-// sessionPopoutWindow 表示通过「在新窗口中打开」弹出的独立会话窗口。
+// SessionPopoutWindow 表示通过「在新窗口中打开」弹出的独立会话窗口。
 type SessionPopoutWindow struct {
-	SessionID            string
-	Win                  PopoutWindow
-	AlwaysOnTop          bool
-	ListState            ui.ListState
-	ScrollState          ui.ScrollState
-	Input                string
-	ComposerField        richinput.State
-	InputHandle          ui.Handle
-	ComposerHandle       ui.Handle
-	PendingFocus         bool
-	PendingDraft         string
-	PendingDraftSet      bool
-	PendingDraftFromMain bool
-	InputDirty           bool
-	Expanding            bool
-	ArgHint              SessionWindowArgHintCache
-	Closing              bool
-	PendingToasts        []ui.Toast
+	SessionID     string
+	Win           PopoutWindow
+	AlwaysOnTop   bool
+	Viewport      TranscriptViewport
+	EnvCard       envview.State
+	EnvRuntime    envreg.RuntimeState
+	Pane          *ChatPane
+	InputDirty    bool
+	Expanding     bool
+	Closing       bool
+	PendingToasts []ui.Toast
 }
 
 // panelPopoutWindow 表示从主窗口面板区弹出的独立面板窗口（如终端、文件预览、Git）。
@@ -311,7 +297,7 @@ func (a *App) IsActivePane(cp *ChatPane) bool {
 	if a == nil || cp == nil {
 		return true
 	}
-	if cp.IsChild() {
+	if cp.IsChild() || cp.IsPopout() {
 		return false
 	}
 	if !a.Panes.IsSplit() {
@@ -372,7 +358,7 @@ func AnchorPaneHandle(a *App) ui.Handle {
 // AnchorButtonHandle 返回当前锚定弹层来源窗格上的触发按钮句柄，未绑定时平滑回落全局句柄。
 func AnchorButtonHandle(a *App, pick func(*ChatPane) ui.Handle, fallback ui.Handle) ui.Handle {
 	if a != nil && pick != nil {
-		if cp := AnchorPane(a); cp != nil && (a.Panes.IsSplit() || cp.IsChild() || a.AnchorPaneID != "") {
+		if cp := AnchorPane(a); cp != nil && (a.Panes.IsSplit() || cp.IsChild() || cp.IsPopout() || a.AnchorPaneID != "") {
 			if h := pick(cp); h != (ui.Handle{}) {
 				return h
 			}

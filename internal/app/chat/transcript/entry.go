@@ -56,6 +56,11 @@ func ObserveSelectionQuoteRootInput(a *state.App, ev ui.InputEvent) {
 	(&view{App: a}).observeSelectionQuoteRootInput(ev)
 }
 
+// ObserveSelectionQuotePopoutInput 将独立会话窗口的根指针事件分发到该窗口的划词引用状态机。
+func ObserveSelectionQuotePopoutInput(a *state.App, sw *state.SessionPopoutWindow, ev ui.InputEvent) {
+	(&view{App: a}).observeSelectionQuotePopoutInput(sw, ev)
+}
+
 func paneID(cp *pane.ChatPane) string {
 	if cp != nil {
 		return cp.ID
@@ -114,6 +119,9 @@ func (a *view) addQuoteForPane(c *ui.Context, cp *pane.ChatPane, rawText, from s
 	})
 	if c != nil {
 		cp.Composer.InputHandle.Focus(c)
+	}
+	if cp.IsPopout() && cp.SessionID != "" && a.Bus.SyncSessionWindowDraft != nil {
+		a.Bus.SyncSessionWindowDraft(cp.SessionID)
 	}
 }
 

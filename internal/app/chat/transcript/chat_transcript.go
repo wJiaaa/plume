@@ -59,8 +59,10 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		syncLegacyMarkdownOptions(&a.Md, mdOpts)
 	}
 
+	vp := a.TranscriptViewportFor(cp, view)
+	envState := a.EnvCardStateFor(cp)
 	now := c.Now()
-	a.syncReturnToBottom(view, now)
+	a.syncReturnToBottom(vp, now)
 	running := view.Cancel != nil
 	items := SessionTranscriptItemsCached(view, running, a.Prefs.ShowThinking)
 	pendingPlan, pendingPlanExtra := chattools.PendingPlanApprovalForSession(a.App, sid)
@@ -69,43 +71,43 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	maxW := a.ChatMaxWidth()
 	sessionKey := view.UiKey()
 	wrap := ui.Box(paneKey(cp, c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
-	// 记录上一帧 itemSlack 是否实际参与构建与测量：若在视口和 overscan 之外，它未按 view.slack 计入 MaxY，
+	// 记录上一帧 itemSlack 是否实际参与构建与测量：若在视口和 overscan 之外，它未按 vp.Slack 计入 MaxY，
 	// 此时视口下方已有足够正文，锁定结束后可直接清零，避免用虚拟列表估算行高算出假余量。
 	slackMeasured := ui.Local(wrap, paneScopedKey(cp, "slack-measured-"+sessionKey), func() float32 { return 0 })
 
 	// 读者刚点开、收起了一段时按住位置；末尾还垫着空白时也不跟，新内容先填进空白，填满了才往下推。
-	holding := now.Before(view.HoldUntil)
+	holding := now.Before(vp.HoldUntil)
 	if holding {
-		c.After(view.HoldUntil.Sub(now))
-	} else if view.Slack > 0 {
+		c.After(vp.HoldUntil.Sub(now))
+	} else if vp.Slack > 0 {
 		needed := float32(0)
-		if *slackMeasured > 0 && view.ScrollState.Y > 0.5 && view.ScrollState.MaxY > 0.5 {
-			needed = max(0, view.ScrollState.Y-view.ScrollState.MaxY+*slackMeasured)
+		if *slackMeasured > 0 && vp.ScrollState.Y > 0.5 && vp.ScrollState.MaxY > 0.5 {
+			needed = max(0, vp.ScrollState.Y-vp.ScrollState.MaxY+*slackMeasured)
 		}
-		if needed < view.Slack-0.5 {
-			view.Slack = needed
+		if needed < vp.Slack-0.5 {
+			vp.Slack = needed
 		}
-		if view.Slack < 0.5 {
-			view.Slack = 0
+		if vp.Slack < 0.5 {
+			vp.Slack = 0
 		}
 	}
-	if view.Slack > 0 {
+	if vp.Slack > 0 {
 		items = append(items, state.TranscriptItem{
 			Kind: state.ItemSlack,
 			Key:  "transcript-slack",
 		})
 	}
-	view.ListState.Key = func(i int) any {
+	vp.ListState.Key = func(i int) any {
 		if i >= 0 && i < len(items) {
 			return items[i].Key
 		}
 		return i
 	}
-	view.ListState.FollowEnd = !holding && view.Slack == 0
+	vp.ListState.FollowEnd = !holding && vp.Slack == 0
 	if reduced {
-		view.ListState.FollowAnimation = nil
+		vp.ListState.FollowAnimation = nil
 	} else {
-		view.ListState.FollowAnimation = updateSessionFollowAnimation(view, now)
+		vp.ListState.FollowAnimation = updateSessionFollowAnimation(vp, now)
 	}
 
 	// 优先采用目标窗格当前帧舞台宽度，单屏回落全局 ChatSplit.StageW、wrap 与窗格容器句柄宽度。
@@ -145,11 +147,11 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		var listEl ui.Element
 		chipCopyMap := map[uint64]map[int]string{}
 		sessionHost.Children(func() {
-			listEl = ui.List(paneKey(cp, c, "transcript-"+sessionKey), &view.ListState, len(items), func(i int) {
+			listEl = ui.List(paneKey(cp, c, "transcript-"+sessionKey), &vp.ListState, len(items), func(i int) {
 				it := items[i]
 				if it.Kind == state.ItemSlack {
-					*slackMeasured = view.Slack
-					ui.Box(c).FillWidth().Height(view.Slack)
+					*slackMeasured = vp.Slack
+					ui.Box(c).FillWidth().Height(vp.Slack)
 					return
 				}
 				topGap := it.TopGap
@@ -229,15 +231,15 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 						}
 					})
 				})
-			}).Fill().Padding(20, 0, transcriptBottomInset, 0).TrackScroll(&view.ScrollState).Selectable().
+			}).Fill().Padding(20, 0, transcriptBottomInset, 0).TrackScroll(&vp.ScrollState).Selectable().
 				Scrollbars(false)
 		})
 		listRect := listEl.Bounds()
-		view.SelQuote.ListRect = listRect
+		vp.SelQuote.ListRect = listRect
 		listEl.ObserveInput(func(ev ui.InputEvent) {
-			view.SelQuote.ObserveListInput(ev, view.ScrollState.Y)
+			vp.SelQuote.ObserveListInput(ev, vp.ScrollState.Y)
 		})
-		anim.PlumeScrollThumb(c, paneScopedKey(cp, "transcript-thumb-"+sessionKey), &view.ScrollState, listRect.H, wrap.Hovered(), a.ReduceMotion(c), p)
+		anim.PlumeScrollThumb(c, paneScopedKey(cp, "transcript-thumb-"+sessionKey), &vp.ScrollState, listRect.H, wrap.Hovered(), a.ReduceMotion(c), p)
 
 		// 划词复制与引用：还原用户气泡中的内联附件芯片占位符并清理链接图标残留占位字符。
 		listEl.CopyData(func(parts []ui.SelectedText) transfer.Data {
@@ -249,34 +251,34 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			if selectedQuote != "" {
 				if m.Item(msgs.ChatQuoteToComposer()).Chosen() {
 					a.addQuoteForPane(c, cp, selectedQuote, selectedFrom)
-					view.SelQuote.Dismiss()
+					vp.SelQuote.Dismiss()
 				}
 				m.Separator()
 			}
 			m.EditItems()
 		})
 
-		if view.Returning && !view.ScrollState.Scrolling() {
-			view.Returning = false
-			view.ListState.ScrollToEnd()
+		if vp.Returning && !vp.ScrollState.Scrolling() {
+			vp.Returning = false
+			vp.ListState.ScrollToEnd()
 		}
 
 		// 到达底部时清零离底未读计数。
-		distanceToBottom := view.ScrollState.MaxY - view.ScrollState.Y
-		away := !view.ListState.AtEnd() && !view.Returning && distanceToBottom > backToLatestThreshold
-		if view.ListState.AtEnd() || distanceToBottom <= 8 {
-			view.UnreadWhileAway = 0
+		distanceToBottom := vp.ScrollState.MaxY - vp.ScrollState.Y
+		away := !vp.ListState.AtEnd() && !vp.Returning && distanceToBottom > backToLatestThreshold
+		if vp.ListState.AtEnd() || distanceToBottom <= 8 {
+			vp.UnreadWhileAway = 0
 		}
 
 		// 顶/底 8 段 ease-out 滚动渐隐：高度随已滚距离线性长出（顶 0→32px、底 0→48px，对齐 scroll.css）。
-		if view.ScrollState.Y > 0.5 {
-			topFadeH := min(float32(32), view.ScrollState.Y)
+		if vp.ScrollState.Y > 0.5 {
+			topFadeH := min(float32(32), vp.ScrollState.Y)
 			ui.Box(paneKey(cp, c, "transcript-fade-top")).Absolute().Top(0).Left(0).Right(0).Height(topFadeH).
 				IgnoreInput(true).ZIndex(10).Draw(func(painter *ui.Painter, r ui.Rect) {
 				painter.FillGradient(r, anim.PlumeEdgeFadeGradient(p.Shell, 180), 0)
 			})
 		}
-		if distanceToBottom > 1 && !view.ListState.AtEnd() {
+		if distanceToBottom > 1 && !vp.ListState.AtEnd() {
 			botFadeH := min(float32(48), distanceToBottom)
 			ui.Box(paneKey(cp, c, "transcript-fade-bottom")).Absolute().Bottom(0).Left(0).Right(0).Height(botFadeH).
 				IgnoreInput(true).ZIndex(10).Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -287,7 +289,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		// 划词选中后在选区正上方浮出「引用到输入框」及插件扩展动作浮条。
 		a.buildSelectionQuotePopoverFor(c, view, cp, listEl, listRect, focusedRowRect, selectedQuote, selectedFrom, now, p)
 
-		// 左侧放大镜式问题导航（子会话模式跳过；主/分屏 >= 2 个用户提问时显示）。
+		// 左侧放大镜式问题导航（子会话模式跳过；主/分屏/独立窗 >= 2 个用户提问时显示）。
 		if !isChild {
 			a.buildQuestionNavFor(c, view, cp, items, width, p)
 		}
@@ -298,7 +300,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 				return
 			}
 			tip := msgs.ChatScrollLatest()
-			if view.UnreadWhileAway > 0 {
+			if vp.UnreadWhileAway > 0 {
 				tip = msgs.ChatScrollNewContent()
 			}
 			back := ui.ButtonBase(paneKey(cp, c, "scroll-bottom")).Size(32, 32).Radius(16).
@@ -316,18 +318,18 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			back.Border(1, borderCol)
 			back.Children(func() {
 				p.Hover(ui.Icon(c, icons.ArrowDown).Size(14, 14).TextColor(iconCol))
-				if view.UnreadWhileAway > 0 {
+				if vp.UnreadWhileAway > 0 {
 					ui.Box(c).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).Background(p.Accent).IgnoreInput(true)
 				}
 			})
 			reduced := a.ReduceMotion(c)
 			back.OnClick(func() {
-				view.UnreadWhileAway = 0
-				a.returnToBottom(view, now, reduced)
+				vp.UnreadWhileAway = 0
+				a.returnToBottom(vp, now, reduced)
 			})
 		})
 
-		if !isChild && !a.EnvCard.DockedActive {
+		if !isChild && (envState == nil || !envState.DockedActive) {
 			if a.Bus.BuildEnvironmentCard != nil {
 				prev := a.RenderPane
 				a.RenderPane = cp

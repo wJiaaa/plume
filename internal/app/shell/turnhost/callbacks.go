@@ -161,7 +161,11 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			}
 			cur.ProgressAt = nowDelta
 			cur.Text += delta
-			d.View.RecordUnreadIfAway()
+			if d.App != nil {
+				d.App.RecordUnreadIfAwayForSession(d.View)
+			} else {
+				d.View.RecordUnreadIfAway()
+			}
 		})
 	}
 	cb.OnThinking = func(delta string) {
@@ -240,7 +244,11 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{
 				Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started,
 			})
-			d.View.RecordUnreadIfAway()
+			if d.App != nil {
+				d.App.RecordUnreadIfAwayForSession(d.View)
+			} else {
+				d.View.RecordUnreadIfAway()
+			}
 		})
 	}
 	cb.OnToolOutputDelta = func(id, chunk string) {

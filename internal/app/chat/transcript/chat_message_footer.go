@@ -129,6 +129,14 @@ func (a *view) buildTranscriptTailFor(c *ui.Context, view *state.SessionView, cp
 					a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-settings-%d", last.Id)), icons.Settings, m.ChatGoToSettings(), tip, p, func() {
 						a.SettingsSection = state.SecModels
 						a.SettingsOpen = true
+						if cp != nil && cp.IsPopout() {
+							if a.Update != nil {
+								a.Update(func() {})
+							}
+							if a.FocusMainWindow != nil {
+								a.FocusMainWindow()
+							}
+						}
 					})
 				}
 				a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-cont-%d", last.Id)), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, continueAction)
@@ -285,6 +293,14 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 			a.AgentRuntime.ExtBundle.Hooks.Records() != nil && len(a.AgentRuntime.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
 			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)), icons.Webhook, msgs.SettingsNavHooks(), msgs.SettingsNavHooks(), false, false, p, func() {
 				a.Bus.OpenHookRunsModal(hookSID)
+				if cp != nil && cp.IsPopout() {
+					if a.Update != nil {
+						a.Update(func() {})
+					}
+					if a.FocusMainWindow != nil {
+						a.FocusMainWindow()
+					}
+				}
 			})
 		}
 		if m.Seq >= 0 && len(m.ToolCalls) == 0 && m.Done {

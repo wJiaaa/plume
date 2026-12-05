@@ -193,23 +193,24 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 
 	// 1. 加载中强制保持 loading=true，在独立窗内输入并按回车不得吞字。
 	h.app.Views[s1.ID].Loading = true
-	sw.Input = "加载中输入的文字"
+	swDraft := &sw.EnsurePane().Composer
+	swDraft.Input = "加载中输入的文字"
 	swTester := ui.NewTester(func(c *ui.Context) { h.app.buildSessionWindowView(c, sw) }, 780, 640)
 	swTester.Frame()
-	if err := swTester.Click(locales.In("zh-Hans").WindowInputLabel()); err != nil {
+	if err := swTester.Click(locales.In("zh-Hans").ChatComposerLabel()); err != nil {
 		t.Fatalf("聚焦独立窗输入框失败：%v，画面上是 %q", err, swTester.Texts())
 	}
 	swTester.Frame()
 	swTester.Key(0, ui.KeyEnter)
 	swTester.Frame()
-	if sw.Input != "加载中输入的文字" {
-		t.Fatalf("会话仍在 loading 时按回车不应清空吞字：got=%q", sw.Input)
+	if swDraft.Input != "加载中输入的文字" {
+		t.Fatalf("会话仍在 loading 时按回车不应清空吞字：got=%q", swDraft.Input)
 	}
 
 	// 2. 主窗推送草稿变更到独立会话窗（双向同步）。
 	h.app.pushDraftToSessionWindow(s1.ID, "主窗编辑的新草稿")
-	if sw.Input != "主窗编辑的新草稿" || !sw.PendingDraftSet {
-		t.Fatalf("主窗草稿应同步写入独立窗：input=%q pendingSet=%v", sw.Input, sw.PendingDraftSet)
+	if swDraft.Input != "主窗编辑的新草稿" || !swDraft.PendingDraftSet {
+		t.Fatalf("主窗草稿应同步写入独立窗：input=%q pendingSet=%v", swDraft.Input, swDraft.PendingDraftSet)
 	}
 
 	// 3. 独立会话窗聚焦时 pushToast 路由到它；关闭独立窗时未消费 Toast 迁回主窗。

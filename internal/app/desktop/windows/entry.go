@@ -4,7 +4,6 @@ package windows
 import (
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
-	"plume/internal/infra/locales"
 )
 
 type view struct {
@@ -79,9 +78,9 @@ func PushDraftToSessionWindow(a *state.App, sessionID, text string) {
 	(&view{App: a}).pushDraftToSessionWindow(sessionID, text)
 }
 
-// SessionWindowCommandArgHint 返回独立会话窗口当前输入斜杠命令的参数提示。
-func SessionWindowCommandArgHint(a *state.App, sw *state.SessionPopoutWindow, m locales.Messages) (string, string, bool) {
-	return (&view{App: a}).sessionWindowCommandArgHint(sw, m)
+// SubmitPopoutComposer 按会话 ID 派发独立会话窗口的斜杠命令展开与消息提交。
+func SubmitPopoutComposer(a *state.App, sessionID, raw string, later bool, setText func(string)) {
+	(&view{App: a}).submitPopoutComposer(sessionID, raw, later, setText)
 }
 
 // SubmitSessionWindowComposer 处理独立会话窗口的斜杠命令展开与消息提交。
@@ -107,4 +106,9 @@ func SyncCurrentSessionPanelPersistence(a *state.App) {
 
 func SyncSessionWindowDraft(a *state.App, sw *state.SessionPopoutWindow) {
 	(&view{App: a}).syncSessionWindowDraft(sw)
+}
+
+// SyncSessionWindowDraftByID 按会话 ID 标记并同步独立会话窗口草稿回写至共享草稿池与主窗口。
+func SyncSessionWindowDraftByID(a *state.App, sessionID string) {
+	(&view{App: a}).syncSessionWindowDraftByID(sessionID)
 }

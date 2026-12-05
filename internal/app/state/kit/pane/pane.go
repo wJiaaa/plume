@@ -1,9 +1,13 @@
 // pane.go 定义聊天窗格模式 PaneMode、单窗格状态容器 ChatPane 与双分屏互斥窗格管理器 Manager。
 package pane
 
-import "github.com/egoist/mygo/ui"
+import (
+	"strings"
 
-// PaneMode 区分主舞台完整聊天窗格与嵌入侧边/子智能体面板的子会话精简窗格。
+	"github.com/egoist/mygo/ui"
+)
+
+// PaneMode 区分主舞台完整聊天窗格、子会话精简窗格与独立会话弹出窗口。
 type PaneMode uint8
 
 const (
@@ -11,6 +15,8 @@ const (
 	ModeFull PaneMode = iota
 	// ModeChild 表示子会话精简聊天窗格（侧边聊天/子智能体面板复用，精简顶栏与工作区控件）。
 	ModeChild
+	// ModePopout 表示独立会话弹出窗口窗格（复用完整输入框与工具栏，但保持独立窗口上下文与浮层路由）。
+	ModePopout
 )
 
 const (
@@ -18,6 +24,8 @@ const (
 	PrimaryID = "primary"
 	// SecondaryID 是主窗口副聊天窗格（双分屏右侧）的稳定标识。
 	SecondaryID = "secondary"
+	// PopoutPrefix 是独立会话弹出窗口窗格 ID 的统一前缀。
+	PopoutPrefix = "popout:"
 )
 
 // ChatPane 封装单个聊天窗格的会话绑定、导航历史、输入框状态与全部窗格级 UI 锚点句柄。
@@ -57,6 +65,16 @@ func NewChatPane(id string, mode PaneMode) *ChatPane {
 // IsChild 报告当前窗格是否处于子会话精简模式。
 func (p *ChatPane) IsChild() bool {
 	return p != nil && p.Mode == ModeChild
+}
+
+// IsPopout 报告当前窗格是否属于独立会话弹出窗口。
+func (p *ChatPane) IsPopout() bool {
+	return p != nil && p.Mode == ModePopout
+}
+
+// IsPopoutID 判断给定窗格 ID 是否属于独立会话弹出窗口。
+func IsPopoutID(id string) bool {
+	return strings.HasPrefix(id, PopoutPrefix)
 }
 
 // ScopedKey 生成带窗格 ID 前缀的稳定标识字符串，确保双分屏与子窗格的控件/浮层键互不碰撞。

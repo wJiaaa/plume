@@ -110,7 +110,12 @@ func (a *view) handleMarkdownLinkClickFor(c *ui.Context, dest, cwd, sessionID st
 			return
 		}
 		a.CloseTransientPopovers()
+		paneID := ""
+		if a.RenderPopout != nil && a.RenderPopout.Pane != nil {
+			paneID = a.RenderPopout.Pane.ID
+		}
 		a.FileCandidatesMenu = &state.FileCandidatesMenuState{
+			PaneID:     paneID,
 			Raw:        raw,
 			Line:       line,
 			Candidates: safe,
@@ -127,6 +132,14 @@ func (a *view) handleMarkdownLinkClickFor(c *ui.Context, dest, cwd, sessionID st
 			return
 		}
 		a.Bus.OpenFilePreviewAtLine(c, ref.AbsPath, ref.Line)
+		if a.RenderPopout != nil {
+			if a.Update != nil {
+				a.Update(func() {})
+			}
+			if a.FocusMainWindow != nil {
+				a.FocusMainWindow()
+			}
+		}
 		return
 	}
 	if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {

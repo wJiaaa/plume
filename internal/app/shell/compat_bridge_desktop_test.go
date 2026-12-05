@@ -237,10 +237,6 @@ func (a *app) pushDraftToSessionWindow(sessionID, text string) {
 	a.ensureBus()
 	subdesktopwindows.PushDraftToSessionWindow(&a.App, sessionID, text)
 }
-func (a *app) sessionWindowCommandArgHint(sw *state.SessionPopoutWindow, m locales.Messages) (string, string, bool) {
-	a.ensureBus()
-	return subdesktopwindows.SessionWindowCommandArgHint(&a.App, sw, m)
-}
 func (a *app) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw string, later bool, setText func(string)) {
 	a.ensureBus()
 	subdesktopwindows.SubmitSessionWindowComposer(&a.App, sw, raw, later, setText)

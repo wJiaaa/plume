@@ -32,6 +32,7 @@ type ComposerDraftState struct {
 	PendingDraft           string
 	PendingDraftSet        bool
 	PendingDraftFromPopout bool
+	PendingDraftFromMain   bool
 	PendingFocusEnd        bool
 	PendingFocus           bool
 	WelcomeShown           int

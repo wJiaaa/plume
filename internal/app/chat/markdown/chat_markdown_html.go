@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -46,6 +47,10 @@ func (a *view) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx 
 				markdown.View(c.Key("mddetails-summary-md-"+detailsKey), summary, opts)
 			})
 		})
+		var activePane *state.ChatPane
+		if a.RenderPopout != nil {
+			activePane = a.RenderPopout.EnsurePane()
+		}
 		var bodyShown float32
 		hdr.OnClick(func() {
 			next := !*open
@@ -55,7 +60,7 @@ func (a *view) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx 
 			}
 			if msgID > 0 {
 				if view := a.resolveSessionView(sessionID); view != nil {
-					view.HoldTranscript(now, shrinking)
+					a.HoldTranscriptFor(activePane, view, now, shrinking)
 				}
 			}
 			*open = next

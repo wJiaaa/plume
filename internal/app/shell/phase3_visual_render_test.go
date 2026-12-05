@@ -309,16 +309,25 @@ func TestPhase3VisualPopoutWindowPhase3Parity(t *testing.T) {
 		m.ModelSwitchDivider("m1", "m2"),
 		m.ResumeStoppedUser(),
 		m.QueueSteerBadge(),
-		"31%", // 10000 / 32000 ≈ 31%
 	} {
 		if !swTester.HasText(want) {
 			t.Fatalf("独立会话窗应真渲染 %q，实际文本：%v", want, swTester.Texts())
 		}
 	}
+	// 上下文用量通过完整工具栏圆环触发器呈现，点击后在独立窗弹出详情卡显示 31%。
+	if err := swTester.Click(m.ChatContextUsageLabel()); err != nil {
+		t.Fatalf("独立会话窗应渲染上下文圆环按钮并可点击，err=%v，texts=%v", err, swTester.Texts())
+	}
+	swTester.Frame()
+	if !swTester.HasText(m.ContextUsedPercent(31)) {
+		t.Fatalf("点击独立窗上下文圆环应在本窗弹出 31%% 详情卡，实际文本：%v", swTester.Texts())
+	}
+	h.app.CloseTransientPopovers()
+	h.app.ClearAnchorPane()
 
 	// 无可用模型时，独立窗输入 @compact 后发送按钮仍必须可用；对无可压缩短会话点击后，提示 Toast 落在独立窗而非主窗。
 	h.app.Models = nil
-	sw.Input = "@compact"
+	sw.EnsurePane().Composer.Input = "@compact"
 	h.app.PendingToasts = nil
 	sw.PendingToasts = nil
 	swTester.Frame()
@@ -418,7 +427,7 @@ func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testi
 	h.applyUntil("主窗 @Compact 全角空格触发压缩校验", func() bool { return !view.Compacting && len(h.app.PendingToasts) > 0 })
 
 	sw.PendingToasts = nil
-	sw.Input = "@Compact\u3000保留重点"
+	sw.EnsurePane().Composer.Input = "@Compact\u3000保留重点"
 	swTester.Frame()
 	if err := swTester.Click(m.CommonSend()); err != nil {
 		t.Fatalf("无模型时独立窗 @Compact（大写+全角空格）发送按钮应可用：%v", err)

@@ -34,7 +34,10 @@ func (a *view) buildSessionRenameDialog(c *ui.Context, p theme.Palette) {
 		Width:       SessionRenameDialogW,
 		EstHeight:   estH,
 		BlockClose:  st.Saving,
-		OnClose:     func() { a.SessionList.Rename = nil },
+		OnClose: func() {
+			a.SessionList.Rename = nil
+			a.ClearConfirmTarget()
+		},
 		Body: func() {
 			ui.Column(c).FillWidth().Padding(20, 20, 0, 20).Children(func() {
 				ui.Text(c, m.SessionRenameTitle()).FontSize(14).FontWeight(500).TextColor(p.Ink)
@@ -66,6 +69,7 @@ func (a *view) buildSessionRenameDialog(c *ui.Context, p theme.Palette) {
 							}
 							if k.Mods == 0 && k.Key == ui.KeyEscape && !st.Saving {
 								a.SessionList.Rename = nil
+								a.ClearConfirmTarget()
 								return true
 							}
 							return false
@@ -80,6 +84,7 @@ func (a *view) buildSessionRenameDialog(c *ui.Context, p theme.Palette) {
 				ui.Spacer(c)
 				kit.DialogActionButton(c, "rename-cancel", m.CommonCancel(), kit.DialogToneSecondary, st.Saving, p, func() {
 					a.SessionList.Rename = nil
+					a.ClearConfirmTarget()
 				})
 				kit.DialogActionButton(c, "rename-save", m.CommonSave(), kit.DialogTonePrimary, !canSave, p, func() {
 					a.submitSessionRename()
@@ -116,9 +121,13 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 			ConfirmKey:   "delete-confirm",
 			ConfirmLabel: m.CommonDelete(),
 			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel:     func() { a.SessionList.ConfirmDelete = nil },
+			OnCancel: func() {
+				a.SessionList.ConfirmDelete = nil
+				a.ClearConfirmTarget()
+			},
 			OnConfirm: func() {
 				a.SessionList.ConfirmDelete = nil
+				a.ClearConfirmTarget()
 				a.deleteSession(sessionID)
 			},
 		})
@@ -131,7 +140,10 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 		Width:       440,
 		MinWidth:    320,
 		EstHeight:   214,
-		OnClose:     func() { a.SessionList.ConfirmDelete = nil },
+		OnClose: func() {
+			a.SessionList.ConfirmDelete = nil
+			a.ClearConfirmTarget()
+		},
 		Body: func() {
 			ui.Column(c).FillWidth().Padding(20, 20, 12, 20).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -144,14 +156,17 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 			ui.Row(c).FillWidth().Padding(12, 20, 20, 20).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.DialogActionButton(c, "delete-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, p, func() {
 					a.SessionList.ConfirmDelete = nil
+					a.ClearConfirmTarget()
 				})
 				ui.Spacer(c)
 				kit.DialogActionButton(c, "delete-confirm", m.SessionDeleteOnlyThis(), kit.DialogToneSecondary, false, p, func() {
 					a.SessionList.ConfirmDelete = nil
+					a.ClearConfirmTarget()
 					a.deleteSession(sessionID)
 				})
 				kit.DialogActionButton(c, "delete-with-children", m.SessionDeleteWithNested(len(descendants)+1), kit.DialogToneDanger, false, p, func() {
 					a.SessionList.ConfirmDelete = nil
+					a.ClearConfirmTarget()
 					for _, cid := range descendants {
 						a.deleteSession(cid)
 					}

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -86,7 +87,58 @@ func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 	}
 }
 
+// syncDraftCrossWindow 根据窗格归属执行主窗与独立会话窗的双向草稿同步。
+func (a *view) syncDraftCrossWindow(pc paneComposer) {
+	if pc.sid == "" {
+		return
+	}
+	if pc.cp.IsPopout() {
+		if a.Bus.SyncSessionWindowDraft != nil {
+			a.Bus.SyncSessionWindowDraft(pc.sid)
+		}
+		return
+	}
+	if a.Bus.PushDraftToSessionWindow != nil {
+		a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
+	}
+}
+
+func (a *view) openAttachmentsDialogFor(pc paneComposer) {
+	if a.Bus.AddAttachmentsFromDialogFor != nil {
+		a.Bus.AddAttachmentsFromDialogFor(pc.cp)
+	} else if a.Bus.AddAttachmentsFromDialog != nil {
+		a.Bus.AddAttachmentsFromDialog()
+	}
+}
+
+func (a *view) tryPasteClipboardImageFor(pc paneComposer) bool {
+	if a.Bus.TryPasteClipboardImageFor != nil {
+		return a.Bus.TryPasteClipboardImageFor(pc.cp)
+	}
+	if a.Bus.TryPasteClipboardImage != nil {
+		return a.Bus.TryPasteClipboardImage()
+	}
+	return false
+}
+
+func (a *view) hasModelForPane(pc paneComposer) bool {
+	if pc.isLegacy {
+		_, ok := a.ActiveModel()
+		return ok
+	}
+	_, ok := modelmenu.ModelForPane(a.App, pc.cp)
+	return ok
+}
+
 func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionView, later bool) {
+	if pc.cp.IsPopout() {
+		if a.Bus.SubmitPopoutComposer != nil {
+			a.Bus.SubmitPopoutComposer(pc.sid, pc.draft.Input, later, func(s string) {
+				pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input)
+			})
+		}
+		return
+	}
 	if !pc.cp.IsChild() {
 		if a.Panes.IsSplit() && pc.cp != nil && a.Panes.ActiveID != pc.cp.ID {
 			a.Panes.SetActive(pc.cp.ID)
@@ -241,7 +293,12 @@ func ApplyCompletionInsert(text string, startRune, endRune int, baseInsert strin
 
 // AttachPendingAttachments 为新追加的一批附件编号并在主输入框光标处落下内联芯片。
 func AttachPendingAttachments(a *state.App, added []state.PendingAttachment, locale string) {
-	(&view{App: a}).attachPendingAttachments(added, locale)
+	(&view{App: a}).attachPendingAttachmentsFor(a.ActivePane(), added, locale)
+}
+
+// AttachPendingAttachmentsFor 为指定 ChatPane 追加附件编号并在光标处落下内联芯片。
+func AttachPendingAttachmentsFor(a *state.App, cp *pane.ChatPane, added []state.PendingAttachment, locale string) {
+	(&view{App: a}).attachPendingAttachmentsFor(cp, added, locale)
 }
 
 // OpenSentAttachmentTarget 执行已发消息内联附件芯片的左键打开或预览动作（默认当前会话工作区）。

@@ -3,21 +3,15 @@ package windows
 
 import (
 	"runtime"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/app/desktop/bridge"
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
-	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -40,13 +34,19 @@ func (a *view) openSessionWindow(sessionID string) {
 		a.Bus.SaveCurrentDraft()
 	}
 	sw := &state.SessionPopoutWindow{
-		SessionID:    sessionID,
-		PendingFocus: true,
+		SessionID: sessionID,
+		Viewport:  state.TranscriptViewport{QnavHovered: -1},
 	}
+	cp := sw.EnsurePane()
+	cp.Composer.PendingFocus = true
 	if d, ok := a.Drafts[sessionID]; ok {
-		sw.Input = d.Text
+		cp.Composer.Input = d.Text
+		cp.Composer.Attachments = append([]state.PendingAttachment(nil), d.Attachments...)
+		cp.Composer.Quotes = append([]state.DraftQuote(nil), d.Quotes...)
 	} else if e := a.SessionUIStore[sessionID]; e != nil {
-		sw.Input = e.Draft.Text
+		cp.Composer.Input = e.Draft.Text
+		cp.Composer.Attachments = append([]state.PendingAttachment(nil), e.Draft.Attachments...)
+		cp.Composer.Quotes = append([]state.DraftQuote(nil), e.Draft.Quotes...)
 	}
 
 	opts := mygo.WindowOptions{
@@ -90,6 +90,7 @@ func (a *view) openSessionWindow(sessionID string) {
 			if sw.InputDirty {
 				a.syncSessionWindowDraft(sw)
 			}
+			a.cleanupSessionWindowOverlays(sw)
 			a.drainPopoutToasts(&sw.PendingToasts)
 			if cur := a.SessionWindows[sessionID]; cur == sw {
 				delete(a.SessionWindows, sessionID)
@@ -99,15 +100,18 @@ func (a *view) openSessionWindow(sessionID string) {
 }
 
 func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWindow) {
+	prevPopout := a.RenderPopout
+	a.RenderPopout = sw
+	defer func() { a.RenderPopout = prevPopout }()
+
 	p := a.Bus.ResolvedThemePalette(c)
 	anim.ApplyPlumeThemeContextWithFont(c, p, a.Prefs.UiFontStack())
 	c.Root().Background(p.Shell)
 
-	title := a.Bus.SessionTitleByID(sw.SessionID)
-	view := a.Views[sw.SessionID]
-	running := view != nil && view.Cancel != nil
-	ready := view != nil && !view.Disposed && !view.Loading && !view.Truncating
-	_, hasModel := a.Bus.ModelForSession(sw.SessionID)
+	cp := sw.EnsurePane()
+	if winW, _ := c.Size(); winW > 0 {
+		cp.StageW = winW
+	}
 
 	headerH := float32(32)
 	leftPad := float32(12)
@@ -121,12 +125,28 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 	}
 
 	m := locales.In(c.Locale())
-	ui.Column(c.Key("sw-root-" + sw.SessionID)).Fill().Background(p.Shell).Children(func() {
+	root := ui.Column(c.Key("sw-root-" + sw.SessionID)).Fill().Background(p.Shell)
+	root.ObserveInput(func(ev ui.InputEvent) {
+		if a.Bus.ObserveSelectionQuotePopoutInput != nil {
+			a.Bus.ObserveSelectionQuotePopoutInput(sw, ev)
+		}
+	})
+	root.Children(func() {
 		ui.Row(c.Key("sw-header-"+sw.SessionID)).Height(headerH).Shrink(0).FillWidth().
-			Padding(0, rightPad, 0, leftPad).Gap(8).AlignItems(ui.Center).
+			Padding(0, rightPad, 0, leftPad).Gap(6).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).DragWindow().Children(func() {
-			ui.Icon(c, icons.Folder).Size(14, 14).TextColor(p.InkFaint).Shrink(0)
-			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+			if a.Bus.BuildChatTitleControlFor != nil {
+				a.Bus.BuildChatTitleControlFor(c, p, sw.SessionID, cp)
+			} else {
+				title := ""
+				if a.Bus.SessionTitleByID != nil {
+					title = a.Bus.SessionTitleByID(sw.SessionID)
+				}
+				ui.Icon(c, icons.Folder).Size(15, 15).TextColor(p.InkFaint).Shrink(0)
+				ui.Text(c, title).FontSize(a.Prefs.FontSizeValue()).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+			}
+			ui.Spacer(c).MinWidth(4)
+			overlays.BuildEnvironmentToggleForPane(a.App, c, p, cp)
 
 			pinTip := m.WindowPin()
 			pinIcon := icons.Pin
@@ -164,126 +184,18 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 			}
 		})
 
-		if view == nil || view.Loading {
-			ui.Box(c.Key("sw-loading-"+sw.SessionID)).Grow(1).MinHeight(0).FillWidth().Padding(16, 20).Children(func() {
-				ui.Text(c, m.WindowLoadingSession()).FontSize(13).TextColor(p.InkFaint)
-			})
-		} else {
-			rows := buildSessionWindowRows(view, running)
-			if len(rows) == 0 {
-				ui.Box(c.Key("sw-empty-"+sw.SessionID)).Grow(1).MinHeight(0).FillWidth().Padding(16, 20).Children(func() {
-					ui.Text(c, m.WindowNoMessages()).FontSize(13).TextColor(p.InkFaint)
-				})
-			} else {
-				sw.ListState.Key = func(i int) any {
-					if i >= 0 && i < len(rows) {
-						return rows[i].Key
-					}
-					return i
-				}
-				sw.ListState.FollowEnd = true
-				listHost := ui.Box(c.Key("sw-list-host-" + sw.SessionID)).Grow(1).MinHeight(0).FillWidth()
-				freshMount := anim.IsFreshMount(c, listHost)
-				listHost.Children(func() {
-					ui.List(c.Key("sw-list-"+sw.SessionID), &sw.ListState, len(rows), func(i int) {
-						a.buildSessionWindowRow(c, sw, view, rows[i], freshMount, p)
-					}).Fill().Padding(16, 20).Gap(12).TrackScroll(&sw.ScrollState)
+		ui.Row(c.Key("sw-body-" + sw.SessionID)).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			if a.Bus.BuildChatPaneFor != nil {
+				a.Bus.BuildChatPaneFor(c, p, cp)
+			} else if a.Bus.BuildComposerFor != nil {
+				ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
+					ui.Spacer(c)
+					a.Bus.BuildComposerFor(c, p, cp)
 				})
 			}
-		}
-
-		ui.Column(c).FillWidth().Padding(8, 16, 14, 16).Gap(8).Children(func() {
-			a.buildSessionWindowQueueStrip(c, sw, view, running, p)
-			card := ui.Column(c.Key("sw-composer-"+sw.SessionID)).FillWidth().Radius(p.RCard).
-				Background(p.Float).Border(1, p.LineFloat).Bind(&sw.ComposerHandle)
-			card.Children(func() {
-				userTyped := sw.ComposerField.SyncExternal(&sw.Input)
-				if sw.PendingDraftSet {
-					appliedDraft := sw.PendingDraft
-					fromMain := sw.PendingDraftFromMain
-					sw.PendingDraft = ""
-					sw.PendingDraftSet = false
-					sw.PendingDraftFromMain = false
-					if fromMain && userTyped {
-						sw.InputDirty = true
-						a.syncSessionWindowDraft(sw)
-					} else {
-						sw.ComposerField.ReplaceMarkdown(appliedDraft, &sw.Input)
-					}
-				} else if userTyped {
-					sw.InputDirty = true
-					a.syncSessionWindowDraft(sw)
-				}
-				tokenCmds, tokensVer := a.sessionWindowCommandTokens(sw)
-				prevAfterSync := sw.Input
-				richinput.View(c, &sw.ComposerField, &sw.Input, p, richinput.Options{
-					Key:           "sw-input-" + sw.SessionID,
-					Label:         m.WindowInputLabel(),
-					Placeholder:   m.WindowInputPlaceholder(),
-					FontSize:      a.Prefs.FontSizeValue(),
-					LineHeight:    1.45,
-					CodeFont:      a.ResolvedCodeFont(),
-					CodeFontSize:  a.Prefs.CodeFontSizeValue(),
-					MinLines:      2,
-					MaxLines:      6,
-					PadTop:        10,
-					PadRight:      12,
-					PadBottom:     8,
-					PadLeft:       12,
-					Handle:        &sw.InputHandle,
-					TokensVersion: tokensVer,
-					TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
-						return kit.MatchComposerCommandTokens(m, tokenCmds, nil, paraIndex, style, text)
-					},
-					OnSubmit: func(later bool) {
-						a.submitSessionWindowComposer(sw, sw.Input, later, func(s string) {
-							sw.ComposerField.SetMarkdown(s, &sw.Input)
-						})
-					},
-				})
-				if sw.ComposerField.SyncExternal(&sw.Input) || sw.Input != prevAfterSync {
-					sw.InputDirty = true
-					a.syncSessionWindowDraft(sw)
-				}
-				if sw.PendingFocus {
-					sw.InputHandle.Focus(c)
-					sw.PendingFocus = false
-				}
-				if hintName, argHint, ok := a.sessionWindowCommandArgHint(sw, m); ok {
-					kit.BuildCommandArgHintRow(c, p, "sw-arg-hint", 12, hintName, argHint)
-				}
-				ui.Row(c).FillWidth().Padding(0, 10, 8, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, m.WindowCharCount(utf8.RuneCountInString(sw.Input))).FontSize(11).TextColor(p.InkFaint).SingleLine()
-					a.buildSessionWindowContextBadge(c, sw, p)
-					ui.Spacer(c)
-					btn := ui.ButtonBase(c.Key("sw-send-"+sw.SessionID)).Size(28, 28).Radius(p.RBtn).Center().Cursor(ui.CursorPointer)
-					if running {
-						stopLabel := m.CommonStop()
-						btn.Background(p.Elevated).Label(stopLabel).Tooltip(stopLabel).OnClick(func() {
-							if a.Bus.StopSession != nil {
-								a.Bus.StopSession(sw.SessionID)
-							}
-						})
-						btn.Children(func() { ui.Icon(c, icons.Stop).Size(16, 16).TextColor(p.Ink) })
-					} else {
-						trimmedInput := strings.TrimSpace(sw.Input)
-						can := kit.IsOfflineExecutableCommand(trimmedInput) || (hasModel && a.Agent != nil && ready && trimmedInput != "")
-						bg := p.Ink
-						if !can {
-							bg = p.Ink.Alpha(0.4)
-						}
-						sendLabel := m.CommonSend()
-						btn.Background(bg).Disabled(!can).Label(sendLabel).Tooltip(sendLabel).OnClick(func() {
-							a.submitSessionWindowComposer(sw, sw.Input, false, func(s string) {
-								sw.ComposerField.SetMarkdown(s, &sw.Input)
-							})
-						})
-						btn.Children(func() { ui.Icon(c, icons.Send).Size(14, 14).TextColor(p.Shell) })
-					}
-				})
-			})
 		})
 	})
+	overlays.BuildSessionWindowOverlays(a.App, c, p, cp)
 	if len(sw.PendingToasts) > 0 {
 		for _, t := range sw.PendingToasts {
 			c.AddToast(t)
@@ -291,19 +203,4 @@ func (a *view) buildSessionWindowView(c *ui.Context, sw *state.SessionPopoutWind
 		sw.PendingToasts = sw.PendingToasts[:0]
 	}
 	overlays.BuildToastViewportAt(a.App, c, p, headerH+8)
-}
-
-func (a *view) sessionWindowCommandTokens(sw *state.SessionPopoutWindow) ([]commands.DiskCommand, int) {
-	if sw == nil {
-		return nil, 0
-	}
-	wantKey := a.SessionCWD(sw.SessionID) + "\x00" + a.DataDir
-	if a.Ac.ExtCacheKey == wantKey && !a.Ac.ExtCacheAt.IsZero() {
-		return a.Ac.Commands, (a.Ac.ExtCacheGen << 12) ^ len(a.Ac.Commands)
-	}
-	if sw.ArgHint.Key == wantKey && !sw.ArgHint.At.IsZero() {
-		ver := (int(sw.ArgHint.At.UnixNano()&0x3ffff) << 10) ^ len(sw.ArgHint.Cmds)
-		return sw.ArgHint.Cmds, ver
-	}
-	return nil, 0
 }

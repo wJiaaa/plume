@@ -77,7 +77,7 @@ func FollowReleaseSpeed(rate, buffered, gap float64, live bool) float64 {
 // buildGrowingReply 画一条回复正文：live（还在写、或写完后 followTail 内）时布局高度按释放层和第一级弹簧追向内容的真实高度，
 // 内容本身不裁——追不上的那一截画在下面的透明占位槽和视口边缘之下，和 Electron 里滚动落后时一样从视口底边升上来。
 // 返回长高是否已经追平：追平之前操作栏不出来，免得压在还没让出位置的正文上。
-func (a *view) buildGrowingReply(c *ui.Context, view *state.SessionView, key string, live bool, body func() ui.Element) bool {
+func (a *view) buildGrowingReply(c *ui.Context, vp *state.TranscriptViewport, key string, live bool, body func() ui.Element) bool {
 	wrap := ui.Column(c.Key(key)).FillWidth()
 	st := ui.Local(wrap, "reply-growth", func() replyGrowth { return replyGrowth{} })
 	now := c.Now()
@@ -156,7 +156,9 @@ func (a *view) buildGrowingReply(c *ui.Context, view *state.SessionView, key str
 		if st.ramp.At > natural {
 			st.ramp = display.Spring{At: natural}
 		}
-		view.FollowFlow.ChaseOmega, view.FollowFlow.ChaseAt = omega, now
+		if vp != nil {
+			vp.FollowFlow.ChaseOmega, vp.FollowFlow.ChaseAt = omega, now
+		}
 		pinned = true
 		if natural-st.ramp.At >= 0.5 {
 			settled = false

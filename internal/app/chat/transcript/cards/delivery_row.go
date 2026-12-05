@@ -217,3 +217,33 @@ func buildFallbackDeliveryRow(a *state.App, c *ui.Context, p theme.Palette, spec
 		}
 	})
 }
+
+func activePopoutPane(a *state.App) *state.ChatPane {
+	if a != nil && a.RenderPopout != nil {
+		return a.RenderPopout.EnsurePane()
+	}
+	return nil
+}
+
+func focusMainFromPopoutPane(a *state.App, popoutPane *state.ChatPane) {
+	if a == nil || popoutPane == nil {
+		return
+	}
+	if a.Update != nil {
+		a.Update(func() {})
+	}
+	if a.FocusMainWindow != nil {
+		a.FocusMainWindow()
+	}
+}
+
+func markConfirmTargetForPane(a *state.App, popoutPane *state.ChatPane, sessionID string) {
+	if a == nil {
+		return
+	}
+	if popoutPane != nil {
+		a.SetConfirmTarget(popoutPane.ID, sessionID)
+		return
+	}
+	a.SetConfirmTarget("", sessionID)
+}

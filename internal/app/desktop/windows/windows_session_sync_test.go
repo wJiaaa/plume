@@ -22,8 +22,8 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	}
 	sw := &state.SessionPopoutWindow{
 		SessionID: "s1",
-		Input:     "/hello",
 	}
+	sw.EnsurePane().Composer.Input = "/hello"
 
 	a.Bus.ModelForSession = func(string) (state.ComposerModel, bool) {
 		return state.ComposerModel{Id: "m1"}, true
@@ -51,7 +51,7 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	}
 
 	// 验证二次发送未被锁死，且同步分支（async=false）返回后同样正确清零 sw.Expanding。
-	sw.Input = "plain follow-up"
+	sw.EnsurePane().Composer.Input = "plain follow-up"
 	a.Bus.ExpandComposerForSessionAsync = func(_ string, raw string, _ func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
 		if !sw.Expanding {
 			t.Errorf("进入同步展开分支前 sw.Expanding 也应已置为 true")
@@ -109,5 +109,40 @@ func TestExtraSessionVisibilityCheckAndConcurrentReads(t *testing.T) {
 	SetExtraSessionVisibilityCheck(a, nil)
 	if IsSessionVisible(a, "sess-secondary") {
 		t.Fatal("传入 nil 解除注册后不应继续命中旧可见性钩子")
+	}
+}
+
+func TestSubmitSessionWindowComposerCarriesAttachmentsAndQuotes(t *testing.T) {
+	var gotText string
+	var gotAtts []state.PendingAttachment
+	var gotQuotes []state.DraftQuote
+
+	a := &state.App{
+		Agent: &agent.Agent{},
+		Views: map[string]*state.SessionView{
+			"s-att": {Id: "s-att"},
+		},
+	}
+	sw := &state.SessionPopoutWindow{SessionID: "s-att"}
+	cp := sw.EnsurePane()
+	cp.Composer.Attachments = []state.PendingAttachment{{Id: "att-1", Name: "shot.png", IsImage: true}}
+	cp.Composer.Quotes = []state.DraftQuote{{Id: "q-1", Text: "参考内容", From: "assistant"}}
+
+	a.Bus.ModelForSession = func(string) (state.ComposerModel, bool) {
+		return state.ComposerModel{Id: "m1"}, true
+	}
+	a.Bus.SendMessageToViewWithDelivery = func(_ *state.SessionView, _ bool, rawText string, atts []state.PendingAttachment, qs []state.DraftQuote, _ commands.Delivery, _ bool) {
+		gotText = rawText
+		gotAtts = atts
+		gotQuotes = qs
+	}
+
+	// 允许空文本但携带附件/引文直接发送，发送后清空独立窗格附件与引文。
+	SubmitSessionWindowComposer(a, sw, "", false, nil)
+	if gotText != "" || len(gotAtts) != 1 || gotAtts[0].Name != "shot.png" || len(gotQuotes) != 1 || gotQuotes[0].Id != "q-1" {
+		t.Fatalf("独立窗发送应完整透传附件与引文：text=%q atts=%+v quotes=%+v", gotText, gotAtts, gotQuotes)
+	}
+	if len(cp.Composer.Attachments) != 0 || len(cp.Composer.Quotes) != 0 {
+		t.Fatalf("独立窗发送后应清空待发附件与引文：atts=%d quotes=%d", len(cp.Composer.Attachments), len(cp.Composer.Quotes))
 	}
 }

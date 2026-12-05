@@ -15,6 +15,20 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func (a *view) selectWorkspaceProjectFromPicker(c *ui.Context, projectID string) {
+	fromPopout := state.AnchorPane(a.App).IsPopout()
+	a.closeProjectPicker(c)
+	a.selectWorkspaceProject(projectID)
+	if fromPopout {
+		if a.Update != nil {
+			a.Update(func() {})
+		}
+		if a.FocusMainWindow != nil {
+			a.FocusMainWindow()
+		}
+	}
+}
+
 func (a *view) openProjectPickerFor(c *ui.Context, cp *state.ChatPane) {
 	a.CloseTransientPopovers()
 	a.ProjectPickerOpen = true
@@ -92,6 +106,9 @@ func (a *view) loadBranchesFor(cwd string) {
 				e.Branches = list
 				e.HasBranch = true
 			}
+			if len(a.SessionWindows) > 0 && a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
+			}
 		})
 	}()
 }
@@ -127,6 +144,9 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 			a.loadBranchesFor(cwd)
 			if a.Bus.SyncOpenPanelsWorkspace != nil {
 				a.Bus.SyncOpenPanelsWorkspace(true)
+			}
+			if len(a.SessionWindows) > 0 && a.Bus.NotifyPopoutWindows != nil {
+				a.Bus.NotifyPopoutWindows()
 			}
 		})
 	}()
@@ -214,6 +234,14 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 					OnClick: func() {
 						a.closeProjectPicker(c)
 						a.selectWorkspaceProject("")
+						if cp != nil && cp.IsPopout() {
+							if a.Update != nil {
+								a.Update(func() {})
+							}
+							if a.FocusMainWindow != nil {
+								a.FocusMainWindow()
+							}
+						}
 					},
 				}).Absolute().Right(4).Top(3)
 			}
@@ -301,6 +329,14 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 					a.Bus.OpenGitPanelFor(c, targetCWD)
 				} else if a.Bus.OpenGitPanel != nil {
 					a.Bus.OpenGitPanel(c)
+				}
+				if cp != nil && cp.IsPopout() {
+					if a.Update != nil {
+						a.Update(func() {})
+					}
+					if a.FocusMainWindow != nil {
+						a.FocusMainWindow()
+					}
 				}
 			}
 

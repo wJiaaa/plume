@@ -165,8 +165,8 @@ func (a *view) invalidateAutocompleteCaches() {
 		}
 	}
 	for _, sw := range a.SessionWindows {
-		if sw != nil {
-			sw.ArgHint = state.SessionWindowArgHintCache{}
+		if sw != nil && sw.Pane != nil {
+			resetAc(&sw.Pane.Composer.Ac)
 		}
 	}
 }

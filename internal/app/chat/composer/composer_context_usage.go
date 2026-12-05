@@ -256,9 +256,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 	}
 	setHistoryText := func(text string) {
 		pc.draft.ComposerField.SetMarkdown(text, &pc.draft.Input)
-		if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-			a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
-		}
+		a.syncDraftCrossWindow(pc)
 	}
 	if key == ui.KeyUp && mods == 0 && len(pc.draft.Attachments) == 0 && (strings.TrimSpace(curText) == "" || *pc.histCursor >= 0) {
 		hist := a.userInputHistoryFor(targetView)

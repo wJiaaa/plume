@@ -186,7 +186,7 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 				if !next {
 					shrinking = cardShown
 				}
-				view.HoldTranscript(c.Now(), shrinking)
+				a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 				view.SetGroupOpen(groupKey, next)
 				if single {
 					calls[0].Expanded = next
@@ -337,13 +337,21 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 			row.OnClick(func() {
 				if bgLiveJobID != "" && a.Bus.OpenTasksPanel != nil {
 					a.Bus.OpenTasksPanel(c, bgLiveJobID)
+					if cp != nil && cp.IsPopout() {
+						if a.Update != nil {
+							a.Update(func() {})
+						}
+						if a.FocusMainWindow != nil {
+							a.FocusMainWindow()
+						}
+					}
 					return
 				}
 				shrinking := float32(0)
 				if tc.Expanded {
 					shrinking = detailShown
 				}
-				view.HoldTranscript(c.Now(), shrinking)
+				a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 				tc.Expanded = !tc.Expanded
 			})
 			detailShown = anim.PlumeCollapse(c, itemKey+"-body", tc.Expanded, reduced, func() {

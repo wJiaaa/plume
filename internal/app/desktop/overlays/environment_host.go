@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -13,18 +14,32 @@ import (
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
+	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
+	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 )
 
+func (a *view) focusMainWindowIf(fromPopout bool) {
+	if !fromPopout {
+		return
+	}
+	if a.Update != nil {
+		a.Update(func() {})
+	}
+	if a.FocusMainWindow != nil {
+		a.FocusMainWindow()
+	}
+}
+
 // environmentOpenTargets 读取已预热的本机编辑器缓存组装「打开方式」目标列表，
 // 渲染热路径绝不同步调 os.Stat/LookPath；仅在首次展开下拉菜单且尚未预热时补读。
-func (a *view) environmentOpenTargets(m locales.Messages) ([]envview.OpenTarget, string) {
+func (a *view) environmentOpenTargets(m locales.Messages, envState *envview.State) ([]envview.OpenTarget, string) {
 	eds, done := kit.CachedInstalledEditors()
-	if !done && a.EnvCard.OpenInMenu {
+	if !done && envState != nil && envState.OpenInMenu {
 		eds = kit.DetectInstalledEditors()
 	}
 
@@ -166,16 +181,25 @@ func (a *view) populateEnvironmentRefHost(c *ui.Context, host *envview.Host, vie
 	host.RefFiles = refFiles
 	host.RefImages = refImages
 	host.ApprovedPlans = approvedPlans
+	popoutPaneID := ""
+	if a.RenderPopout != nil {
+		popoutPaneID = a.RenderPopout.EnsurePane().ID
+	}
+	fromPopout := popoutPaneID != ""
 	if len(refFiles) > 0 {
-		host.OnOpenFile = func(path string) { a.Bus.OpenFilePreview(c, path) }
+		host.OnOpenFile = func(path string) {
+			a.Bus.OpenFilePreview(c, path)
+			a.focusMainWindowIf(fromPopout)
+		}
 	}
 	if len(dedupedImages) > 0 {
-		host.OnOpenImage = func(index int) { a.openContentImagesLightbox(c, dedupedImages, index) }
+		host.OnOpenImage = func(index int) { a.openContentImagesLightboxFor(c, popoutPaneID, dedupedImages, index) }
 	}
 	if len(approvedPlans) > 0 && a.Bus.OpenPlanPanel != nil {
 		sid := view.Id
 		host.OnOpenPlan = func(pl envview.ApprovedPlanRef) {
 			a.Bus.OpenPlanPanel(c, sid, "", pl.Title, pl.FilePath, pl.Markdown)
+			a.focusMainWindowIf(fromPopout)
 		}
 	}
 }
@@ -232,7 +256,13 @@ func (a *view) cachedApprovedPlansForEnv(view *state.SessionView) []statewf.Appr
 	return out
 }
 
-func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID string, sv *state.SessionView, includeDetails bool) envview.Host {
+func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID string, sv *state.SessionView, envState *envview.State, envRt *envreg.RuntimeState, includeDetails bool) envview.Host {
+	if envState == nil {
+		envState = &a.EnvCard
+	}
+	if envRt == nil {
+		envRt = &a.AgentRuntime.EnvRuntime
+	}
 	cwd := a.SessionCWD(sessionID)
 	proj := a.ProjectForSession(sessionID)
 	host := envview.Host{
@@ -243,14 +273,14 @@ func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID s
 		Reduced:         a.ReduceMotion(c),
 		Prefs:           a.Prefs.EnvironmentCardPrefs(),
 		OnSavePrefs:     a.saveEnvironmentCardPrefs,
-		Mode:            envview.ResolveCardMode(a.EnvCard.LastStageWidth),
-		HasOpenSubMenu:  a.AgentRuntime.EnvRuntime.ScriptsMenuOpen,
-		OnCloseSubMenus: func() { a.AgentRuntime.EnvRuntime.CloseMenus() },
+		Mode:            envview.ResolveCardMode(envState.LastStageWidth),
+		HasOpenSubMenu:  envRt.ScriptsMenuOpen,
+		OnCloseSubMenus: func() { envRt.CloseMenus() },
 	}
 	if !includeDetails {
 		return host
 	}
-	targets, selectedID := a.environmentOpenTargets(m)
+	targets, selectedID := a.environmentOpenTargets(m, envState)
 	host.OpenTargets = targets
 	host.SelectedOpenID = selectedID
 	host.OnOpenProject = a.openCWDWithTarget
@@ -269,5 +299,51 @@ func (a *view) environmentHostFor(c *ui.Context, m locales.Messages, sessionID s
 }
 
 func (a *view) environmentHost(c *ui.Context, m locales.Messages, includeDetails bool) envview.Host {
-	return a.environmentHostFor(c, m, a.CurrentID, a.CurrentView(), includeDetails)
+	return a.environmentHostFor(c, m, a.CurrentID, a.CurrentView(), &a.EnvCard, &a.AgentRuntime.EnvRuntime, includeDetails)
+}
+
+const repoScriptsCacheTTL = 10 * time.Second
+
+// loadCachedImportableScripts 异步只读缓存仓库根目录 .plume/scripts.json 中的可导入脚本，
+// 绝不每帧扫盘且绝不自动执行；已配置的脚本按名称去重过滤。
+func (a *view) loadCachedImportableScripts(projectRoot string, configured []corescripts.ProjectScript) []corescripts.ProjectScript {
+	root := strings.TrimSpace(projectRoot)
+	if root == "" {
+		return nil
+	}
+	cache := &a.AgentRuntime.RepoScriptsCache
+	fresh := cache.Root == root && !cache.At.IsZero() && time.Since(cache.At) < repoScriptsCacheTTL
+	if !fresh && (!cache.Loading || cache.Root != root) {
+		if cache.Root != root {
+			cache.Root = root
+			cache.Scripts = nil
+			cache.At = time.Time{}
+		}
+		cache.Gen++
+		gen := cache.Gen
+		if a.Update == nil {
+			res := corescripts.LoadRepoScripts(root)
+			cache.Scripts = res.Scripts
+			cache.At = time.Now()
+			cache.Loading = false
+		} else {
+			cache.Loading = true
+			update := a.Update
+			go func() {
+				res := corescripts.LoadRepoScripts(root)
+				update(func() {
+					if a.AgentRuntime.RepoScriptsCache.Gen != gen {
+						return
+					}
+					a.AgentRuntime.RepoScriptsCache.Scripts = res.Scripts
+					a.AgentRuntime.RepoScriptsCache.At = time.Now()
+					a.AgentRuntime.RepoScriptsCache.Loading = false
+				})
+			}()
+		}
+	}
+	if cache.Root != root || len(cache.Scripts) == 0 {
+		return nil
+	}
+	return corescripts.FilterImportableScripts(configured, cache.Scripts)
 }

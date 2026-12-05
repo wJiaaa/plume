@@ -151,7 +151,8 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 	if len(questions) < 2 {
 		return
 	}
-	firstVis, _ := view.ListState.Visible()
+	vp := a.TranscriptViewportFor(cp, view)
+	firstVis, _ := vp.ListState.Visible()
 	activePos := 0
 	for i, q := range questions {
 		if q.itemIdx <= firstVis {
@@ -160,16 +161,16 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 			break
 		}
 	}
-	if view.QnavLastCount != len(questions) {
-		view.QnavLastCount = len(questions)
-		if !view.QnavEngaged {
-			view.QnavCenter = activePos
+	if vp.QnavLastCount != len(questions) {
+		vp.QnavLastCount = len(questions)
+		if !vp.QnavEngaged {
+			vp.QnavCenter = activePos
 		}
 	}
-	if !view.QnavEngaged {
-		view.QnavCenter = activePos
+	if !vp.QnavEngaged {
+		vp.QnavCenter = activePos
 	}
-	start, end := questionWindowBounds(len(questions), view.QnavCenter)
+	start, end := questionWindowBounds(len(questions), vp.QnavCenter)
 
 	left := float32(0)
 	if paneW >= 520 {
@@ -183,41 +184,41 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 		railHovered := rail.Hovered()
 		railFocus := rail.FocusWithin()
 		if !railFocus {
-			view.QnavKeyboard = false
+			vp.QnavKeyboard = false
 		}
-		keyboardActive := view.QnavKeyboard && railFocus
-		prevHovered := view.QnavHovered
-		prevDismissed := view.QnavDismissed
+		keyboardActive := vp.QnavKeyboard && railFocus
+		prevHovered := vp.QnavHovered
+		prevDismissed := vp.QnavDismissed
 		if !railHovered && !keyboardActive {
-			view.QnavEngaged = false
-			view.QnavHovered = -1
-			view.QnavDismissed = false
+			vp.QnavEngaged = false
+			vp.QnavHovered = -1
+			vp.QnavDismissed = false
 		}
 
 		// 键盘导航与窗口上下翻动。
 		if rail.Shortcut(0, ui.KeyUp) {
-			next := max(0, max(view.QnavHovered, view.QnavCenter)-1)
-			view.QnavKeyboard = true
+			next := max(0, max(vp.QnavHovered, vp.QnavCenter)-1)
+			vp.QnavKeyboard = true
 			keyboardActive = true
-			view.QnavEngaged = true
-			view.QnavHovered = next
-			view.QnavCenter = next
-			view.QnavDismissed = false
-			view.Returning = false
-			view.ListState.HoldPlace()
-			view.ListState.ScrollTo(questions[next].itemIdx, ui.Start)
+			vp.QnavEngaged = true
+			vp.QnavHovered = next
+			vp.QnavCenter = next
+			vp.QnavDismissed = false
+			vp.Returning = false
+			vp.ListState.HoldPlace()
+			vp.ListState.ScrollTo(questions[next].itemIdx, ui.Start)
 		}
 		if rail.Shortcut(0, ui.KeyDown) {
-			next := min(len(questions)-1, max(0, view.QnavHovered)+1)
-			view.QnavKeyboard = true
+			next := min(len(questions)-1, max(0, vp.QnavHovered)+1)
+			vp.QnavKeyboard = true
 			keyboardActive = true
-			view.QnavEngaged = true
-			view.QnavHovered = next
-			view.QnavCenter = next
-			view.QnavDismissed = false
-			view.Returning = false
-			view.ListState.HoldPlace()
-			view.ListState.ScrollTo(questions[next].itemIdx, ui.Start)
+			vp.QnavEngaged = true
+			vp.QnavHovered = next
+			vp.QnavCenter = next
+			vp.QnavDismissed = false
+			vp.Returning = false
+			vp.ListState.HoldPlace()
+			vp.ListState.ScrollTo(questions[next].itemIdx, ui.Start)
 		}
 
 		hoveredThisFrame := -1
@@ -229,8 +230,8 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 					ui.Icon(c, icons.ChevronUp).Size(10, 10).TextColor(p.InkFaint)
 				})
 				upBtn.OnClick(func() {
-					view.QnavEngaged = true
-					view.QnavCenter = max(0, view.QnavCenter-3)
+					vp.QnavEngaged = true
+					vp.QnavCenter = max(0, vp.QnavCenter-3)
 				})
 			}
 
@@ -245,8 +246,8 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 				}
 
 				dist := 5
-				if view.QnavHovered >= 0 {
-					dist = at - view.QnavHovered
+				if vp.QnavHovered >= 0 {
+					dist = at - vp.QnavHovered
 					if dist < 0 {
 						dist = -dist
 					}
@@ -254,7 +255,7 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 				targetW := float32(6)
 				if dist < 4 {
 					targetW = float32(24 - dist*5)
-				} else if view.QnavHovered < 0 && at == activePos {
+				} else if vp.QnavHovered < 0 && at == activePos {
 					targetW = 12
 				}
 				barCol := p.InkFaint.Alpha(0.40)
@@ -267,17 +268,17 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 				btn.Children(func() {
 					navAnim := ui.Animation{Duration: 150 * time.Millisecond, Ease: anim.EasePlumeOut}
 					bar := ui.Box(paneKey(cp, c, fmt.Sprintf("qnav-bar-%d", q.itemIdx))).Height(2).Radius(1).Background(barCol)
-					w := anim.AnimateToOrJump(bar, "qnav-w", targetW, navAnim, a.ReduceMotion(c) || view.QnavDismissed)
+					w := anim.AnimateToOrJump(bar, "qnav-w", targetW, navAnim, a.ReduceMotion(c) || vp.QnavDismissed)
 					bar.Width(w)
 				})
 				targetItemIdx := q.itemIdx
 				btn.OnClick(func() {
-					view.QnavKeyboard = false
-					view.QnavEngaged = true
-					view.QnavDismissed = true
-					view.Returning = false
-					view.ListState.HoldPlace()
-					view.ListState.ScrollTo(targetItemIdx, ui.Start)
+					vp.QnavKeyboard = false
+					vp.QnavEngaged = true
+					vp.QnavDismissed = true
+					vp.Returning = false
+					vp.ListState.HoldPlace()
+					vp.ListState.ScrollTo(targetItemIdx, ui.Start)
 				})
 			}
 
@@ -288,29 +289,29 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 					ui.Icon(c, icons.ChevronDown).Size(10, 10).TextColor(p.InkFaint)
 				})
 				dnBtn.OnClick(func() {
-					view.QnavEngaged = true
-					view.QnavCenter = min(len(questions)-1, view.QnavCenter+3)
+					vp.QnavEngaged = true
+					vp.QnavCenter = min(len(questions)-1, vp.QnavCenter+3)
 				})
 			}
 
 			if hoveredThisFrame >= 0 {
-				view.QnavKeyboard = false
-				if hoveredThisFrame != view.QnavHovered {
-					view.QnavDismissed = false
+				vp.QnavKeyboard = false
+				if hoveredThisFrame != vp.QnavHovered {
+					vp.QnavDismissed = false
 				}
-				view.QnavEngaged = true
-				view.QnavHovered = hoveredThisFrame
+				vp.QnavEngaged = true
+				vp.QnavHovered = hoveredThisFrame
 			} else if !railHovered && !keyboardActive {
-				view.QnavHovered = -1
+				vp.QnavHovered = -1
 			}
-			if view.QnavHovered != prevHovered || view.QnavDismissed != prevDismissed {
+			if vp.QnavHovered != prevHovered || vp.QnavDismissed != prevDismissed {
 				c.AnimationFrame()
 			}
 
 			// 悬停某道刻痕时在右侧浮出单问预览卡片（对齐 .plume-question-preview）。
-			if view.QnavHovered >= start && view.QnavHovered < end && !view.QnavDismissed {
-				pq := questions[view.QnavHovered]
-				slot := view.QnavHovered - start
+			if vp.QnavHovered >= start && vp.QnavHovered < end && !vp.QnavDismissed {
+				pq := questions[vp.QnavHovered]
+				slot := vp.QnavHovered - start
 				previewY := max(float32(-24), min(float32((end-start)*12-80), float32(slot*12-24)))
 				cardW := min(float32(320), max(float32(180), paneW-60))
 				card := ui.Column(paneKey(cp, c, "qnav-preview")).Absolute().Left(36).Top(previewY).Width(cardW).

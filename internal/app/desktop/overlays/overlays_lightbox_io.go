@@ -95,6 +95,10 @@ func (a *view) openSingleMarkdownImageLightbox(root, path, title string) {
 
 // openContentImagesLightbox 从一组去重后的会话/工具图片块构造灯箱列表并定位到 index。
 func (a *view) openContentImagesLightbox(c *ui.Context, imgs []llm.Content, index int) {
+	a.openContentImagesLightboxFor(c, "", imgs, index)
+}
+
+func (a *view) openContentImagesLightboxFor(c *ui.Context, paneID string, imgs []llm.Content, index int) {
 	if len(imgs) == 0 {
 		return
 	}
@@ -114,6 +118,10 @@ func (a *view) openContentImagesLightbox(c *ui.Context, imgs []llm.Content, inde
 			}
 		}
 		lbImages = append(lbImages, state.LightboxImage{Title: title, Path: p, Data: d})
+	}
+	if paneID != "" {
+		a.OpenImageLightboxFor(paneID, lbImages, index)
+		return
 	}
 	a.OpenImageLightbox(lbImages, index)
 }

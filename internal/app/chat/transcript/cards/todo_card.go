@@ -311,11 +311,19 @@ func buildTodoLeadingMark(a *state.App, c *ui.Context, sid string, idx int, it w
 		btn.Children(func() {
 			ui.Icon(c, ic).Size(10, 10).TextColor(p.Accent)
 		})
+		popoutPane := activePopoutPane(a)
 		btn.OnClick(func() {
-			if running && a.Bus.StopCurrent != nil {
-				a.Bus.StopCurrent()
+			if running {
+				if sid != "" && a.Bus.StopSession != nil {
+					a.Bus.StopSession(sid)
+				} else if a.Bus.StopCurrent != nil {
+					a.Bus.StopCurrent()
+				}
 			} else if failed && a.Bus.RetryTurnFromTodo != nil {
+				markConfirmTargetForPane(a, popoutPane, sid)
 				a.Bus.RetryTurnFromTodo(c)
+			} else if sid != "" && a.Bus.ContinueSession != nil {
+				a.Bus.ContinueSession(sid)
 			} else if a.Bus.ContinueCurrent != nil {
 				a.Bus.ContinueCurrent()
 			}

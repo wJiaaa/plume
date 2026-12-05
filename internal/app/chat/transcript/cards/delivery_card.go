@@ -147,7 +147,7 @@ func BuildDeliveryCard(a *state.App, c *ui.Context, view *state.SessionView, tur
 					}
 				}
 			})
-			buildDeliveryExpandFooter(c, view, entry, cacheKey, len(sum.Files)-deliveryDefaultRows, extraShown, reduced, p, m)
+			buildDeliveryExpandFooter(a, c, view, entry, cacheKey, len(sum.Files)-deliveryDefaultRows, extraShown, reduced, p, m)
 		}
 	})
 
@@ -165,6 +165,7 @@ func BuildDeliveryCard(a *state.App, c *ui.Context, view *state.SessionView, tur
 }
 
 func buildDeliveryHeader(a *state.App, c *ui.Context, entry *statewf.DeliveryEntry, sum filechanges.Summary, undoableIDs []string, blockReason string, p theme.Palette, m locales.Messages) {
+	popoutPane := activePopoutPane(a)
 	ui.Row(c.Key("delivery-hd-"+entry.TurnKey)).FillWidth().Height(36).Padding(0, 10, 0, 12).
 		Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
 		ui.Icon(c, icons.FileCode).Size(13.5, 13.5).TextColor(p.InkMuted).Shrink(0)
@@ -182,6 +183,7 @@ func buildDeliveryHeader(a *state.App, c *ui.Context, entry *statewf.DeliveryEnt
 				Size:     action.SizeSM,
 				OnClick: func() {
 					a.Bus.OpenReviewPanel(c, entry.SessionID, entry.CWD, entry.TurnKey, m.DeliveryReviewTab(), "", sum)
+					focusMainFromPopoutPane(a, popoutPane)
 				},
 			})
 		}
@@ -207,6 +209,7 @@ func buildDeliveryHeader(a *state.App, c *ui.Context, entry *statewf.DeliveryEnt
 				Size:     action.SizeSM,
 				Disabled: disabled,
 				OnClick: func() {
+					markConfirmTargetForPane(a, popoutPane, entry.SessionID)
 					a.Bus.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, "", undoableIDs)
 				},
 			})
@@ -215,6 +218,7 @@ func buildDeliveryHeader(a *state.App, c *ui.Context, entry *statewf.DeliveryEnt
 }
 
 func buildDeliveryFileRow(a *state.App, c *ui.Context, entry *statewf.DeliveryEntry, cacheKey string, idx int, f filechanges.ChangedFile, ctxMenu *deliveryCtxMenuState, p theme.Palette, m locales.Messages) (hovered, focused bool) {
+	popoutPane := activePopoutPane(a)
 	if entry.RowHandles == nil {
 		entry.RowHandles = map[string]*ui.Handle{}
 	}
@@ -245,6 +249,7 @@ func buildDeliveryFileRow(a *state.App, c *ui.Context, entry *statewf.DeliveryEn
 	}
 	if row.Clicked() && a.Bus.OpenReviewPanel != nil {
 		a.Bus.OpenReviewPanel(c, entry.SessionID, entry.CWD, entry.TurnKey, filepath.Base(f.DisplayPath), f.Path, entry.Summary)
+		focusMainFromPopoutPane(a, popoutPane)
 	}
 
 	dir, name := splitFileDisplay(f.DisplayPath)
@@ -277,7 +282,10 @@ func buildDeliveryFileRow(a *state.App, c *ui.Context, entry *statewf.DeliveryEn
 						IconSize:   12,
 						Radius:     p.RBtn,
 						ShrinkZero: true,
-						OnClick:    func() { a.Bus.OpenFilePreview(c, f.Path) },
+						OnClick: func() {
+							a.Bus.OpenFilePreview(c, f.Path)
+							focusMainFromPopoutPane(a, popoutPane)
+						},
 					})
 				}
 				if a.Bus.RequestDeliveryUndo != nil {
@@ -296,6 +304,7 @@ func buildDeliveryFileRow(a *state.App, c *ui.Context, entry *statewf.DeliveryEn
 						Disabled:   entry.Undoing || !f.CanUndo,
 						ShrinkZero: true,
 						OnClick: func() {
+							markConfirmTargetForPane(a, popoutPane, entry.SessionID)
 							a.Bus.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
 						},
 					})
@@ -307,7 +316,8 @@ func buildDeliveryFileRow(a *state.App, c *ui.Context, entry *statewf.DeliveryEn
 	return hovered, focused
 }
 
-func buildDeliveryExpandFooter(c *ui.Context, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, hiddenCount int, extraShown float32, reduced bool, p theme.Palette, m locales.Messages) {
+func buildDeliveryExpandFooter(a *state.App, c *ui.Context, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, hiddenCount int, extraShown float32, reduced bool, p theme.Palette, m locales.Messages) {
+	popoutPane := activePopoutPane(a)
 	label := m.DeliveryCollapseFiles()
 	if !entry.Expanded {
 		label = m.DeliveryShowMoreFiles(hiddenCount)
@@ -331,7 +341,7 @@ func buildDeliveryExpandFooter(c *ui.Context, view *state.SessionView, entry *st
 			shrinking = extraShown
 		}
 		if view != nil {
-			view.HoldTranscript(c.Now(), shrinking)
+			a.HoldTranscriptFor(popoutPane, view, c.Now(), shrinking)
 		}
 		entry.Expanded = next
 	})

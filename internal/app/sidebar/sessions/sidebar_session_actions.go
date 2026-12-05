@@ -52,7 +52,16 @@ func (a *view) openSessionMenuAtPointForRow(sessionID, anchorKey string, pt ui.P
 }
 
 func (a *view) openSessionRename(c *ui.Context, s session.Summary) {
+	a.openSessionRenameFor(c, s, "")
+}
+
+func (a *view) openSessionRenameFor(c *ui.Context, s session.Summary, popoutPaneID string) {
 	a.CloseSessionMenu()
+	if popoutPaneID != "" {
+		a.SetConfirmTarget(popoutPaneID, s.ID)
+	} else {
+		a.ClearConfirmTarget()
+	}
 	state := &state.SessionRenameState{
 		SessionID: s.ID,
 		Draft:     s.Title,
@@ -62,7 +71,16 @@ func (a *view) openSessionRename(c *ui.Context, s session.Summary) {
 }
 
 func (a *view) openSessionDeleteConfirm(s session.Summary) {
+	a.openSessionDeleteConfirmFor(s, "")
+}
+
+func (a *view) openSessionDeleteConfirmFor(s session.Summary, popoutPaneID string) {
 	a.CloseSessionMenu()
+	if popoutPaneID != "" {
+		a.SetConfirmTarget(popoutPaneID, s.ID)
+	} else {
+		a.ClearConfirmTarget()
+	}
 	title := s.Title
 	if title == "" {
 		title = locales.TrayNewSessionFallback()

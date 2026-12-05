@@ -35,9 +35,35 @@ func (v *SessionView) RecordUnreadIfAway() {
 	if v == nil {
 		return
 	}
-	if !v.ListState.AtEnd() && v.ScrollState.MaxY-v.ScrollState.Y > 8 {
-		v.UnreadWhileAway++
-	}
+	v.TranscriptViewport.RecordUnreadIfAway()
+}
+
+// TranscriptViewport 封装单个窗口视口的列表滚动、跟底弹簧、问题导航与划词引用态，
+// 使同一会话在主窗口与独立会话窗口同时打开时各自独立滚动、互不干扰。
+type TranscriptViewport struct {
+	ListState   ui.ListState
+	ScrollState ui.ScrollState
+	// FollowFlow 跟踪流式长高速率并驱动速率自适应临界阻尼跟底弹簧（对齐 Electron useFollowBottom.ts）。
+	FollowFlow TranscriptFollowFlow
+	// Returning 为真时正在执行点「回到底部」后的 420ms 平滑滑行。
+	Returning   bool
+	ReturnEndAt time.Time
+	ReturnGoal  float32
+	// HoldUntil 之前转录不跟随底部：读者刚点开、收起了里面的一段，眼前这块留在原处。
+	HoldUntil time.Time
+	// Slack 是贴底收起时垫在转录末尾的空白，避免内容变短时整页往下掉。
+	Slack float32
+	// UnreadWhileAway 记录用户滚离底部后新到的回复片段/消息，用于回到底部按钮右上角提示点。
+	UnreadWhileAway int
+	// 左侧放大镜式问题导航状态（对齐旧 Plume QuestionNav）。
+	QnavHovered   int
+	QnavCenter    int
+	QnavEngaged   bool
+	QnavDismissed bool
+	QnavKeyboard  bool
+	QnavLastCount int
+	// SelQuote 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐状态。
+	SelQuote SelectionQuoteState
 }
 
 type ChatMessage struct {
@@ -200,30 +226,9 @@ type SessionView struct {
 	// ContextMemExpanded 控制上下文弹层内「记忆与项目指令」文件明细折叠态。
 	ContextMemExpanded bool
 
-	ListState   ui.ListState
-	ScrollState ui.ScrollState
-	// followFlow 跟踪流式长高速率并驱动速率自适应临界阻尼跟底弹簧（对齐 Electron useFollowBottom.ts）。
-	FollowFlow TranscriptFollowFlow
-	// returning 为真时正在执行点「回到底部」后的 420ms 平滑滑行。
-	Returning   bool
-	ReturnEndAt time.Time
-	ReturnGoal  float32
-	// holdUntil 之前转录不跟随底部：读者刚点开、收起了里面的一段，眼前这块留在原处（对齐旧 Plume useFollowBottom HOLD_MS）。
-	HoldUntil time.Time
-	// slack 是贴底收起时垫在转录末尾的空白：内容变短、下面又没东西往上补时，整页不跟着往下掉。
-	// 往上滚、新内容进来都让它缩，回到底部时撤掉（对齐旧 Plume useFollowBottom slackRef）。
-	Slack float32
-	// unreadWhileAway 记录用户滚离底部后新到的回复片段/消息，用于回到底部按钮右上角提示点。
-	UnreadWhileAway int
+	TranscriptViewport
 	// groupExpanded 按工具组/思考块稳定 key 记住开合状态（对齐旧 Plume useTranscriptDisclosure）。
 	GroupExpanded map[string]bool
-	// 左侧放大镜式问题导航状态（对齐旧 Plume QuestionNav）。
-	QnavHovered   int
-	QnavCenter    int
-	QnavEngaged   bool
-	QnavDismissed bool
-	QnavKeyboard  bool
-	QnavLastCount int
 	// 排队条拖拽换位状态。
 	QueueDragID     string
 	QueueDragFrom   int
@@ -239,8 +244,6 @@ type SessionView struct {
 	TurnRun TurnRunMetrics
 	// touchedFiles 记录本会话工具访问过的文件路径，供 Markdown 文件芯片快路径判定。
 	TouchedFiles map[string]bool
-	// selQuote 跟踪消息流划词「引用到输入框」浮条的指针锚点与显隐状态。
-	SelQuote SelectionQuoteState
 	// transcriptCache 按轻量签名缓存 buildTranscriptItems 结果，避免每帧全量扫描历史消息与重算回合统计。
 	TranscriptCacheValid bool
 	TranscriptCacheSig   uint64

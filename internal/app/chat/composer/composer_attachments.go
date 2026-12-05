@@ -119,12 +119,12 @@ func syncInsertedChipSetFor(draft *pane.ComposerDraftState) {
 	draft.AttachmentChips.Inserted = next
 }
 
-// attachPendingAttachments 为新追加的一批附件续编同门类占位名，并在输入框光标处同步落下原子内联芯片。
-func (a *view) attachPendingAttachments(added []state.PendingAttachment, locale string) {
+// attachPendingAttachmentsFor 为目标窗格新追加的一批附件续编同门类占位名，并在输入框光标处同步落下原子内联芯片。
+func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.PendingAttachment, locale string) {
 	if len(added) == 0 {
 		return
 	}
-	pc := a.composerBinding(a.ActivePane())
+	pc := a.composerBinding(cp)
 	draft := pc.draft
 	if locale == "" {
 		locale = draft.AttachmentChips.LastLocale
@@ -167,9 +167,7 @@ func (a *view) attachPendingAttachments(added []state.PendingAttachment, locale 
 	draft.ComposerField.InsertChipsAtCaret(newChips, 0, fontSize, lineH, &draft.Input)
 	draft.AttachmentChips.LastLocale = locale
 	draft.AttachmentChips.Version++
-	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-		a.Bus.PushDraftToSessionWindow(pc.sid, draft.Input)
-	}
+	a.syncDraftCrossWindow(pc)
 }
 
 // reconcileAttachmentsFromEditorFor 仅在用户主动编辑目标窗格输入框时触发：
@@ -247,9 +245,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(c *ui.Context, pc paneComposer,
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
 	chips := a.buildInlineAttachmentChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
-	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-		a.Bus.PushDraftToSessionWindow(pc.sid, draft.Input)
-	}
+	a.syncDraftCrossWindow(pc)
 }
 
 func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att state.PendingAttachment) {
@@ -287,9 +283,7 @@ func (a *view) detachAttachmentFor(c *ui.Context, pc paneComposer, cardW float32
 	chips := a.buildInlineAttachmentChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
-	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-		a.Bus.PushDraftToSessionWindow(pc.sid, draft.Input)
-	}
+	a.syncDraftCrossWindow(pc)
 }
 
 // syncAttachmentLocaleOnChangeFor 在界面语言切换时重算自动编号占位名并原地改写正文芯片。
@@ -310,9 +304,7 @@ func (a *view) syncAttachmentLocaleOnChangeFor(c *ui.Context, pc paneComposer, c
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
 	chips := a.buildInlineAttachmentChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
-	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-		a.Bus.PushDraftToSessionWindow(pc.sid, draft.Input)
-	}
+	a.syncDraftCrossWindow(pc)
 }
 
 func findAttachmentByID(atts []state.PendingAttachment, id string) (state.PendingAttachment, bool) {
@@ -324,7 +316,7 @@ func findAttachmentByID(atts []state.PendingAttachment, id string) (state.Pendin
 	return state.PendingAttachment{}, false
 }
 
-func (a *view) previewImageAttachmentFor(atts []state.PendingAttachment, att state.PendingAttachment) {
+func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAttachment, att state.PendingAttachment) {
 	var lbImages []state.LightboxImage
 	targetIdx := -1
 	for _, item := range atts {
@@ -337,7 +329,7 @@ func (a *view) previewImageAttachmentFor(atts []state.PendingAttachment, att sta
 		lbImages = append(lbImages, state.LightboxImage{Title: item.Name, Path: item.MediaPath})
 	}
 	if targetIdx >= 0 && len(lbImages) > 0 {
-		a.OpenImageLightbox(lbImages, targetIdx)
+		a.OpenImageLightboxFor(paneID, lbImages, targetIdx)
 	}
 }
 

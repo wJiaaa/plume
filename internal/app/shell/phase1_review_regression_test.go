@@ -280,7 +280,8 @@ func TestPhase1ReviewToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	if entry := h.app.SessionUIStore[s.ID]; entry == nil || entry.Draft.Text != "主窗草稿" {
 		t.Fatalf("saveCurrentDraft 应同步写入 sessionUIStore：%+v", entry)
 	}
-	sw := &sessionPopoutWindow{SessionID: s.ID, Input: "独立窗更新草稿"}
+	sw := &sessionPopoutWindow{SessionID: s.ID}
+	sw.EnsurePane().Composer.Input = "独立窗更新草稿"
 	h.app.syncSessionWindowDraft(sw)
 	if h.app.Input != "独立窗更新草稿" || h.app.Drafts[s.ID].Text != "独立窗更新草稿" {
 		t.Fatalf("独立会话窗草稿更新应同步回主窗与 drafts：input=%q draft=%q", h.app.Input, h.app.Drafts[s.ID].Text)

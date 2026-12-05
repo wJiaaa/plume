@@ -33,8 +33,18 @@ func BuildEnvironmentToggleFor(a *state.App, c *ui.Context, p theme.Palette, ses
 	(&view{App: a}).buildEnvironmentToggleFor(c, p, sessionID, keyPrefix, focused)
 }
 
+// BuildEnvironmentToggleForPane 为独立会话窗或指定窗格渲染使用独立 EnvCard 状态的环境卡片开关按钮。
+func BuildEnvironmentToggleForPane(a *state.App, c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+	(&view{App: a}).buildEnvironmentToggleForPane(c, p, cp)
+}
+
 func BuildGlobalOverlays(a *state.App, c *ui.Context, p theme.Palette, drawerTop float32) {
 	(&view{App: a}).buildGlobalOverlays(c, p, drawerTop)
+}
+
+// BuildSessionWindowOverlays 为独立会话弹出窗口挂载归属该窗格的输入弹层、确认框与看图灯箱。
+func BuildSessionWindowOverlays(a *state.App, c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+	(&view{App: a}).buildSessionWindowOverlays(c, p, cp)
 }
 
 func BuildToastViewportAt(a *state.App, c *ui.Context, p theme.Palette, topPad float32) {

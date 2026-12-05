@@ -125,11 +125,17 @@ func sanitizeFilename(name string) string {
 	return clean
 }
 
-// addAttachmentsFromDialog 弹系统文件选择框添加图片、文本或任意本地文件附件。
+// addAttachmentsFromDialog 弹系统文件选择框添加图片、文本或任意本地文件附件（默认当前激活窗格）。
 func (a *app) addAttachmentsFromDialog() {
+	a.addAttachmentsFromDialogFor(a.ActivePane())
+}
+
+// addAttachmentsFromDialogFor 弹系统文件选择框为指定窗格添加本地文件附件。
+func (a *app) addAttachmentsFromDialogFor(cp *state.ChatPane) {
 	if a.OpenFileDialog == nil {
 		return
 	}
+	target := cp
 	openDlg, update := a.OpenFileDialog, a.Update
 	go func() {
 		paths, err := openDlg(mygo.OpenDialogOptions{
@@ -143,12 +149,20 @@ func (a *app) addAttachmentsFromDialog() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		update(func() { a.attachFilePaths(paths) })
+		update(func() { a.attachFilePathsFor(target, paths) })
 	}()
 }
 
-// attachFilePaths 把拖拽或选中的本地路径加载为待发附件，并在输入框光标处同步插入内联芯片。
+// attachFilePaths 把拖拽或选中的本地路径加载为当前激活窗格待发附件。
 func (a *app) attachFilePaths(paths []string) {
+	a.attachFilePathsFor(a.ActivePane(), paths)
+}
+
+// attachFilePathsFor 把拖拽或选中的本地路径加载为指定窗格待发附件，并在光标处同步插入内联芯片。
+func (a *app) attachFilePathsFor(cp *state.ChatPane, paths []string) {
+	if cp == nil {
+		cp = a.ActivePane()
+	}
 	if len(paths) > kit.MaxAttachmentBatchCount {
 		a.PushToast(ui.Toast{
 			Title: locales.ChatAttachmentTooManyToast(kit.MaxAttachmentBatchCount, len(paths)-kit.MaxAttachmentBatchCount),
@@ -166,14 +180,28 @@ func (a *app) attachFilePaths(paths []string) {
 		added = append(added, att)
 	}
 	if len(added) > 0 {
-		chatcomposer.AttachPendingAttachments(&a.App, added, "")
-		a.PendingFocus = true
+		chatcomposer.AttachPendingAttachmentsFor(&a.App, cp, added, "")
+		if cp != nil && !a.IsLegacyPrimaryPane(cp) {
+			cp.Composer.PendingFocus = true
+		} else {
+			a.PendingFocus = true
+		}
+		if cp != nil && (cp.IsChild() || cp.IsPopout()) && a.Bus.NotifyPopoutWindows != nil {
+			a.Bus.NotifyPopoutWindows()
+		}
 	}
 }
 
-// tryPasteClipboardImage 尝试从系统剪贴板读取图片并添加为附件（在光标处落下内联芯片）；
-// 若剪贴板里没有图片返回 false，交还默认文本粘贴。
+// tryPasteClipboardImage 尝试从系统剪贴板读取图片并添加为当前激活窗格附件；无图片返回 false。
 func (a *app) tryPasteClipboardImage() bool {
+	return a.tryPasteClipboardImageFor(a.ActivePane())
+}
+
+// tryPasteClipboardImageFor 尝试从系统剪贴板读取图片并添加到指定窗格（在光标处落下内联芯片）。
+func (a *app) tryPasteClipboardImageFor(cp *state.ChatPane) bool {
+	if cp == nil {
+		cp = a.ActivePane()
+	}
 	if a.ReadClipboardImage == nil {
 		return false
 	}
@@ -186,6 +214,9 @@ func (a *app) tryPasteClipboardImage() bool {
 		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return true
 	}
-	chatcomposer.AttachPendingAttachments(&a.App, []state.PendingAttachment{att}, "")
+	chatcomposer.AttachPendingAttachmentsFor(&a.App, cp, []state.PendingAttachment{att}, "")
+	if cp != nil && (cp.IsChild() || cp.IsPopout()) && a.Bus.NotifyPopoutWindows != nil {
+		a.Bus.NotifyPopoutWindows()
+	}
 	return true
 }

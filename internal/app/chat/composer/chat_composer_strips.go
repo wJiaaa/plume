@@ -82,6 +82,7 @@ func (a *view) buildQuoteStripFor(c *ui.Context, pc paneComposer, p theme.Palett
 						}
 					}
 					pc.draft.Quotes = next
+					a.syncDraftCrossWindow(pc)
 				})
 			})
 		}
@@ -137,7 +138,7 @@ func (a *view) buildAttachmentStripFor(c *ui.Context, pc paneComposer, cardW flo
 							ui.Icon(c, icons.Image).Size(16, 16).TextColor(p.InkMuted)
 						}
 					})
-					tile.OnClick(func() { a.OpenImageLightbox(lbImages, imgIdx) })
+					tile.OnClick(func() { a.OpenImageLightboxFor(pc.cp.ID, lbImages, imgIdx) })
 
 					rmReveal := anim.FadeRevealPose(hovered)
 					rm := ui.ButtonBase(pc.key(c, "att-rm-"+att.Id)).Absolute().Top(-6).Right(-6).Size(18, 18).
@@ -178,7 +179,7 @@ func pendingAsSentAttachment(att state.PendingAttachment) kit.SentAttachment {
 // openAttachmentTargetFor 复刻 Electron attachmentActions.openOrPreview（待发附件委托给统一实现）。
 func (a *view) openAttachmentTargetFor(c *ui.Context, pc paneComposer, att state.PendingAttachment) {
 	a.openSentAttachmentTargetFor(c, pc.sid, pendingAsSentAttachment(att), func() {
-		a.previewImageAttachmentFor(pc.draft.Attachments, att)
+		a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att)
 	})
 }
 
@@ -218,7 +219,7 @@ func (a *view) openSentAttachmentTargetFor(c *ui.Context, sid string, target kit
 // buildAttachmentContextMenuFor 构建输入框附件右键菜单（正文芯片与顶部缩略图共用）。
 func (a *view) buildAttachmentContextMenuFor(c *ui.Context, pc paneComposer, cardW float32, p theme.Palette, att state.PendingAttachment, menu *ui.Menu) {
 	a.buildSentAttachmentContextMenu(c, pendingAsSentAttachment(att), func() {
-		a.previewImageAttachmentFor(pc.draft.Attachments, att)
+		a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att)
 	}, func() {
 		a.detachAttachmentFor(c, pc, cardW, p, att.Id)
 	}, menu)
@@ -315,5 +316,13 @@ func (a *view) buildConnectMagpieButtonFor(c *ui.Context, pc paneComposer, p the
 		}
 		a.SettingsSection = state.SecModels
 		a.SettingsOpen = true
+		if pc.cp.IsPopout() {
+			if a.Update != nil {
+				a.Update(func() {})
+			}
+			if a.FocusMainWindow != nil {
+				a.FocusMainWindow()
+			}
+		}
 	})
 }

@@ -219,9 +219,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 				ui.Icon(c, icons.Plus).Size(16, 16).TextColor(p.Ink)
 			})
 			attBtn.OnClick(func() {
-				if a.Bus.AddAttachmentsFromDialog != nil {
-					a.Bus.AddAttachmentsFromDialog()
-				}
+				a.openAttachmentsDialogFor(pc)
 			})
 
 			if showMeterAndStudio && !isChild {
@@ -237,6 +235,14 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 				studioBtn.OnClick(func() {
 					if a.Bus.OpenSkinStudioPanel != nil {
 						a.Bus.OpenSkinStudioPanel(c)
+					}
+					if pc.cp.IsPopout() {
+						if a.Update != nil {
+							a.Update(func() {})
+						}
+						if a.FocusMainWindow != nil {
+							a.FocusMainWindow()
+						}
 					}
 				})
 			}

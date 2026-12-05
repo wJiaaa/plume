@@ -1,7 +1,11 @@
 // chat.go 聚合 App 嵌入的输入框/多窗格状态、state/kit/pane 透明类型别名与模型及窗格访问方法。
 package state
 
-import "plume/internal/app/state/kit/pane"
+import (
+	envview "plume/internal/app/state/environment"
+	envreg "plume/internal/app/state/environment/registry"
+	"plume/internal/app/state/kit/pane"
+)
 
 // ComposerUIState 封装窗口级输入框与跨窗格共享缓存状态，同时挂接多窗格管理器 Panes。
 type ComposerUIState struct {
@@ -182,4 +186,127 @@ func (a *App) LeavePluginRailPage() {
 	if a != nil {
 		a.ActivePluginRailPage = ""
 	}
+}
+
+// EnsurePane 惰性初始化并返回独立会话窗口绑定的 ModePopout 聊天窗格。
+func (sw *SessionPopoutWindow) EnsurePane() *ChatPane {
+	if sw == nil {
+		return nil
+	}
+	wantID := pane.PopoutPrefix + sw.SessionID
+	if sw.Pane == nil {
+		sw.Pane = pane.NewChatPane(wantID, pane.ModePopout)
+	}
+	if sw.Pane.ID == "" || (sw.SessionID != "" && sw.Pane.ID == pane.PopoutPrefix) {
+		sw.Pane.ID = wantID
+	}
+	sw.Pane.Mode = pane.ModePopout
+	sw.Pane.SessionID = sw.SessionID
+	return sw.Pane
+}
+
+// IsPopoutPaneID 判断窗格 ID 是否归属任意独立会话弹出窗口。
+func (a *App) IsPopoutPaneID(id string) bool {
+	if pane.IsPopoutID(id) {
+		return true
+	}
+	if a == nil || id == "" {
+		return false
+	}
+	for _, sw := range a.SessionWindows {
+		if sw != nil && sw.Pane != nil && sw.Pane.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// PopoutWindowForPane 按窗格 ID 查找对应的独立会话窗口，未命中返回 nil。
+func (a *App) PopoutWindowForPane(paneID string) *SessionPopoutWindow {
+	if a == nil || paneID == "" {
+		return nil
+	}
+	if a.RenderPopout != nil && a.RenderPopout.Pane != nil && a.RenderPopout.Pane.ID == paneID {
+		return a.RenderPopout
+	}
+	for _, sw := range a.SessionWindows {
+		if sw != nil && sw.Pane != nil && sw.Pane.ID == paneID {
+			return sw
+		}
+	}
+	return nil
+}
+
+// EnvCardStateFor 返回目标窗格对应的环境卡片状态：独立会话窗独占 sw.EnvCard，主窗口共享 a.EnvCard。
+func (a *App) EnvCardStateFor(cp *ChatPane) *envview.State {
+	if a == nil {
+		return nil
+	}
+	if cp != nil && cp.IsPopout() {
+		if sw := a.PopoutWindowForPane(cp.ID); sw != nil {
+			return &sw.EnvCard
+		}
+	}
+	return &a.EnvCard
+}
+
+// EnvRuntimeStateFor 返回目标窗格对应的环境卡片分节瞬态（脚本菜单开关与锚点句柄），避免多窗口互串。
+func (a *App) EnvRuntimeStateFor(cp *ChatPane) *envreg.RuntimeState {
+	if a == nil {
+		return nil
+	}
+	if cp != nil && cp.IsPopout() {
+		if sw := a.PopoutWindowForPane(cp.ID); sw != nil {
+			return &sw.EnvRuntime
+		}
+	}
+	return &a.AgentRuntime.EnvRuntime
+}
+
+// HasPopoutModalOpen 判断指定独立会话窗格当前是否存在模态确认框或图片灯箱。
+func (a *App) HasPopoutModalOpen(paneID string) bool {
+	if a == nil || paneID == "" {
+		return false
+	}
+	if a.Lightbox != nil && a.Lightbox.PaneID == paneID {
+		return true
+	}
+	if a.TargetPaneID == paneID && (a.FullAccessConfirm || a.RetryConfirm || a.RevertConfirm != nil ||
+		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
+		a.SessionList.Rename != nil || a.SessionList.ConfirmDelete != nil) {
+		return true
+	}
+	return false
+}
+
+func (a *App) closePopoutTransientPopovers() {
+	if a == nil {
+		return
+	}
+	for _, sw := range a.SessionWindows {
+		if sw == nil {
+			continue
+		}
+		if sw.Pane != nil {
+			sw.Pane.Composer.Ac.Open = false
+			sw.Pane.Composer.QuotePreviewID = ""
+		}
+		sw.EnvCard.CloseTransient()
+		sw.EnvRuntime.CloseMenus()
+		sw.Viewport.SelQuote.Dismiss()
+	}
+}
+
+// OpenImageLightboxFor 在指定窗格所属窗口中打开全屏图片灯箱并关闭所有临时弹层。
+func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index int) {
+	if len(images) == 0 {
+		return
+	}
+	if index < 0 || index >= len(images) {
+		index = 0
+	}
+	a.CloseTransientPopovers()
+	cp := make([]LightboxImage, len(images))
+	copy(cp, images)
+	a.Lightbox = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
 }

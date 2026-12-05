@@ -93,9 +93,7 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 	rep := completionInsertReplacement(plain, end, completionInsertText(item))
 	cur := start + utf8.RuneCountInString(rep)
 	pc.draft.ComposerField.ReplacePlainRange(start, end, rep, cur, &pc.draft.Input)
-	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-		a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
-	}
+	a.syncDraftCrossWindow(pc)
 	nextPlain := pc.draft.ComposerField.PlainText()
 	if nextTrig := ParseComposerTrigger(nextPlain, cur); nextTrig.Kind != state.TriggerNone {
 		pc.ac.Dismissed = nextTrig
@@ -108,9 +106,7 @@ func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTr
 	start := min(max(trig.StartRune, 0), n)
 	end := min(max(trig.EndRune, start), n)
 	pc.draft.ComposerField.ReplacePlainRange(start, end, "", start, &pc.draft.Input)
-	if pc.sid != "" && a.Bus.PushDraftToSessionWindow != nil {
-		a.Bus.PushDraftToSessionWindow(pc.sid, pc.draft.Input)
-	}
+	a.syncDraftCrossWindow(pc)
 }
 
 func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item state.AcItem) {
@@ -125,9 +121,7 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	if key == ui.KeyTab {
 		if item.Kind == state.AcKindPickFile {
 			a.clearTriggerForPickFileFor(pc, trig)
-			if a.Bus.AddAttachmentsFromDialog != nil {
-				a.Bus.AddAttachmentsFromDialog()
-			}
+			a.openAttachmentsDialogFor(pc)
 			return
 		}
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
@@ -147,9 +141,7 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
 	case state.AcKindPickFile:
 		a.clearTriggerForPickFileFor(pc, trig)
-		if a.Bus.AddAttachmentsFromDialog != nil {
-			a.Bus.AddAttachmentsFromDialog()
-		}
+		a.openAttachmentsDialogFor(pc)
 	default:
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
 	}
@@ -198,9 +190,7 @@ func (a *view) applyAutocompleteFromClickFor(c *ui.Context, pc paneComposer, ite
 	case state.AcKindPickFile:
 		a.clearTriggerForPickFileFor(pc, trig)
 		pc.draft.PendingFocus = true
-		if a.Bus.AddAttachmentsFromDialog != nil {
-			a.Bus.AddAttachmentsFromDialog()
-		}
+		a.openAttachmentsDialogFor(pc)
 	default:
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
 		pc.draft.PendingFocus = true
