@@ -285,6 +285,7 @@ func settlePlanReply(ctx context.Context, tc *agent.ToolContext, in workflow.Pla
 		handoffPrompt := workflow.BuildHandoffPrompt(in.Title, in.Plan, planFile, notes)
 		newID, err := tc.LaunchPlanSession(ctx, workflow.PlanHandoffRequest{
 			SourceSessionID: tc.SessionID,
+			ToolCallID:      tc.CallID,
 			Title:           in.Title,
 			Plan:            in.Plan,
 			File:            planFile,

@@ -139,11 +139,7 @@ func removePendingHumanRequest(a *state.App, id string) {
 // ResolveAskUser 将用户在 ask_user 卡片上的作答送回等待中的工具协程。
 func ResolveAskUser(a *state.App, id string, reply statewf.AskUserReply) {
 	raw, _ := json.Marshal(reply)
-	settleHumanRequest(a, id, workflow.HumanResponse{
-		Payload:  raw,
-		Declined: reply.Declined,
-		Expired:  reply.Expired,
-	})
+	settleHumanRequest(a, id, workflow.HumanResponse{Payload: raw, Declined: reply.Declined, Expired: reply.Expired})
 }
 
 // ResolvePlanApproval 将用户在计划审批卡上的决策（接受/自动/新会话/修订/拒绝）送回等待中的 submit_plan。
@@ -152,11 +148,7 @@ func ResolvePlanApproval(a *state.App, id string, reply statewf.PlanReply) {
 		delete(a.AgentRuntime.Workflow.PlanReviews, id)
 	}
 	raw, _ := json.Marshal(reply)
-	settleHumanRequest(a, id, workflow.HumanResponse{
-		Payload:  raw,
-		Declined: reply.Declined,
-		Expired:  reply.Expired,
-	})
+	settleHumanRequest(a, id, workflow.HumanResponse{Payload: raw, Declined: reply.Declined, Expired: reply.Expired})
 }
 
 func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
@@ -203,23 +195,27 @@ func BuildPlanSessionLauncher(
 		if err != nil {
 			return "", err
 		}
-		created, err := a.Store.CreateInProject(ctx, src.ProjectID, src.CWD)
-		if err != nil {
-			return "", err
-		}
-		if title := strings.TrimSpace(req.Title); title != "" {
-			if renamed, rErr := a.Store.Rename(ctx, created.ID, title); rErr == nil {
-				created = renamed
-			}
-		}
+		title := strings.TrimSpace(req.Title)
 		chosenModelID := strings.TrimSpace(req.ModelID)
 		if chosenModelID == "" {
 			chosenModelID = src.Model
 		}
-		if chosenModelID != "" {
-			if updated, mErr := a.Store.SetModelAndThinking(ctx, created.ID, chosenModelID, src.ThinkingEffort); mErr == nil {
-				created = updated
-			}
+		toolCallID := strings.TrimSpace(req.ToolCallID)
+		if toolCallID == "" {
+			toolCallID = latestSubmitPlanCallID(ctx, a.Store, src.ID)
+		}
+		created, err := a.Store.CreateWithOptions(ctx, session.CreateOptions{
+			ProjectID:                  src.ProjectID,
+			CWD:                        src.CWD,
+			Title:                      title,
+			TitleEdited:                title != "",
+			Model:                      chosenModelID,
+			ThinkingEffort:             src.ThinkingEffort,
+			SpawnedFrom:                &session.SpawnedFromInfo{SessionID: src.ID, ToolCallID: toolCallID, ReportBack: true},
+			AllowReportWithoutToolCall: toolCallID == "",
+		})
+		if err != nil {
+			return "", err
 		}
 		doneCh := make(chan error, 1)
 		var committed atomic.Bool
@@ -241,11 +237,7 @@ func BuildPlanSessionLauncher(
 				}()
 			}
 			// 先预建并注册视图，再入列 Sessions 并切窗，避免 showSession 误发后台读盘与 startTurn 并发产生重复气泡。
-			view := &state.SessionView{
-				Id:            created.ID,
-				GroupExpanded: map[string]bool{},
-				QnavHovered:   -1,
-			}
+			view := &state.SessionView{Id: created.ID, GroupExpanded: map[string]bool{}, QnavHovered: -1}
 			a.Views[created.ID] = view
 			a.Sessions = append([]session.Summary{created}, a.Sessions...)
 			if !ok {
@@ -269,6 +261,8 @@ func BuildPlanSessionLauncher(
 				a.CurrentID = created.ID
 			}
 			view.Loading = false
+			a.AgentRuntime.EnsureCollabRuntime()
+			a.AgentRuntime.SpawnedReports.RegisterSibling(src.ID, created.ID, created.Title)
 			committed.Store(true)
 			startTurn(view, req.Prompt, nil, false, model)
 			deskwin.NotifyPopoutWindows(a)
@@ -289,6 +283,23 @@ func BuildPlanSessionLauncher(
 		}
 		return created.ID, nil
 	}
+}
+
+func latestSubmitPlanCallID(ctx context.Context, store *session.Store, sessionID string) string {
+	recs, err := store.Records(ctx, sessionID)
+	if err != nil {
+		return ""
+	}
+	for i := len(recs) - 1; i >= 0; i-- {
+		for j := len(recs[i].Message.Content) - 1; j >= 0; j-- {
+			if p := recs[i].Message.Content[j]; p.Type == "tool_use" && p.Name == "submit_plan" {
+				if id := strings.TrimSpace(p.ID); id != "" {
+					return id
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func resolveHandoffModel(a *state.App, want string) (state.ComposerModel, bool) {

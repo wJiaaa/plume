@@ -47,6 +47,7 @@ type PlanDetails struct {
 // PlanHandoffRequest 描述用户选择「在新会话中执行」时宿主需要创建并启动的新会话参数。
 type PlanHandoffRequest struct {
 	SourceSessionID string
+	ToolCallID      string
 	Title           string
 	Plan            string
 	File            string
