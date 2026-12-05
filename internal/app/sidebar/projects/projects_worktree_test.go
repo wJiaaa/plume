@@ -36,9 +36,11 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	a.GitStatus = &gitutil.Status{IsRepo: true, Root: gitDir, Branch: "main"}
 
 	barDelegated := false
-	a.Bus.BuildWorktreeComposerBar = func(c *ui.Context, p theme.Palette, _ string) {
+	var delegatedSID string
+	a.Bus.BuildWorktreeComposerBar = func(c *ui.Context, p theme.Palette, sid string) {
 		barDelegated = true
-		ui.Text(c, "wt-chip-delegated")
+		delegatedSID = sid
+		ui.Text(c, "wt-chip-delegated-"+sid)
 	}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
@@ -65,11 +67,22 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 		t.Fatalf("非 Git 项目不应展示工作树开关，texts=%v", tester.Texts())
 	}
 
-	// 3. 已有会话应委托 Bus.BuildWorktreeComposerBar。
+	// 3. 已有会话应委托 Bus.BuildWorktreeComposerBar 并传入当前会话 ID。
 	a.Prefs.SelectedProjectID = "p-git"
 	a.CurrentID = "sess-existing"
 	tester.Frame()
-	if !barDelegated || !strings.Contains(strings.Join(tester.Texts(), "\n"), "wt-chip-delegated") {
-		t.Fatalf("已有会话应委托渲染工作树签：delegated=%v texts=%v", barDelegated, tester.Texts())
+	if !barDelegated || delegatedSID != "sess-existing" || !strings.Contains(strings.Join(tester.Texts(), "\n"), "wt-chip-delegated-sess-existing") {
+		t.Fatalf("已有会话应委托渲染工作树签：delegated=%v sid=%q texts=%v", barDelegated, delegatedSID, tester.Texts())
+	}
+
+	// 4. 非焦点分屏窗格必须透传该窗格自身的 SessionID，而非主焦点 a.CurrentID。
+	secPane := &state.ChatPane{ID: "secondary", SessionID: "sess-secondary"}
+	secTester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		v.buildComposerWorkspaceBarFor(c, p, secPane)
+	}, 640, 100)
+	secTester.Frame()
+	if delegatedSID != "sess-secondary" || !strings.Contains(strings.Join(secTester.Texts(), "\n"), "wt-chip-delegated-sess-secondary") {
+		t.Fatalf("非焦点分屏应传自身 SessionID，got sid=%q texts=%v", delegatedSID, secTester.Texts())
 	}
 }

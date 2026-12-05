@@ -267,3 +267,113 @@ func TestGitPanelRiskyRepoBannerAndSilentFetchCancel(t *testing.T) {
 		t.Fatalf("点击停止应触发独立取消句柄并清零 SilentFetching：canceled=%v fetching=%v", canceled, st.SilentFetching)
 	}
 }
+
+func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.T) {
+	repo := t.TempDir()
+	initTempGitRepo(t, repo)
+	DiffCommentStore().Clear(repo)
+	defer DiffCommentStore().Clear(repo)
+
+	a := &state.App{CurrentID: "sess-current"}
+	a.Bus.PlumeEditorTheme = func(p theme.Palette, bg ui.Color) *editor.Theme { return &editor.Theme{} }
+	var sentSession, sentPrompt string
+	var sentPopout bool
+	a.Bus.SendDiffCommentsToAgent = func(sessionID, prompt string, fromPopout bool) {
+		sentSession, sentPrompt, sentPopout = sessionID, prompt, fromPopout
+	}
+
+	st := &state.GitPanelState{
+		Cwd: repo,
+		Status: gitutil.Status{
+			IsRepo: true,
+			Root:   repo,
+			Branch: "main",
+			Changes: []gitutil.FileChange{
+				{Path: "app.go", Index: 'M', WorkTree: 'M', Staged: true, Unstaged: true, StagedAdded: 1, UnstagedAdded: 1},
+			},
+		},
+	}
+	st.EnsureMaps()
+	st.OpenStaged["app.go"] = true
+	st.OpenUnstaged["app.go"] = true
+
+	stagedKey := GitChangeDiffKey("app.go", true)
+	unstagedKey := GitChangeDiffKey("app.go", false)
+	stagedOld, stagedNew := "package app\nfunc stagedV1() {}\n", "package app\nfunc stagedV2() {}\n"
+	unstagedOld, unstagedNew := "package app\nfunc stagedV2() {}\n", "package app\nfunc unstagedV3() {}\n"
+
+	stagedDS, stagedFit := buildGitEditorDiff("app.go", gitutil.FileDiffDetail{OldText: stagedOld, NewText: stagedNew})
+	unstagedDS, unstagedFit := buildGitEditorDiff("app.go", gitutil.FileDiffDetail{OldText: unstagedOld, NewText: unstagedNew})
+	st.DiffCache[stagedKey] = &state.GitDiffEntry{OldText: stagedOld, NewText: stagedNew, DiffState: stagedDS, Fit: stagedFit}
+	st.DiffCache[unstagedKey] = &state.GitDiffEntry{OldText: unstagedOld, NewText: unstagedNew, DiffState: unstagedDS, Fit: unstagedFit}
+
+	// 同文件分别在 staged 与 unstaged 作用域写入评论
+	stagedStoredPath := scopedDiffCommentPath(stagedKey, "app.go")
+	unstagedStoredPath := scopedDiffCommentPath(unstagedKey, "app.go")
+	DiffCommentStore().Add(repo, diffstream.DiffComment{
+		Path:       stagedStoredPath,
+		Side:       diffstream.CommentSideNew,
+		StartLine:  2,
+		EndLine:    2,
+		AnchorKey:  diffstream.BuildRowKey(stagedStoredPath, diffstream.CommentSideNew, 2, "func stagedV2() {}"),
+		AnchorText: "func stagedV2() {}",
+		Excerpt:    []string{"+func stagedV2() {}"},
+		Body:       "暂存区评论",
+	})
+	DiffCommentStore().Add(repo, diffstream.DiffComment{
+		Path:       unstagedStoredPath,
+		Side:       diffstream.CommentSideNew,
+		StartLine:  2,
+		EndLine:    2,
+		AnchorKey:  diffstream.BuildRowKey(unstagedStoredPath, diffstream.CommentSideNew, 2, "func unstagedV3() {}"),
+		AnchorText: "func unstagedV3() {}",
+		Excerpt:    []string{"+func unstagedV3() {}"},
+		Body:       "未暂存区评论",
+	})
+
+	// 1. 仅刷新 staged Diff 时重定位 staged 评论，绝不得误把 unstaged 评论标 Stale=true
+	DiffCommentStore().ReconcileFile(repo, stagedStoredPath, splitDiffTextLines(stagedOld), splitDiffTextLines(stagedNew))
+	for _, cm := range DiffCommentStore().List(repo) {
+		if cm.Stale {
+			t.Fatalf("刷新 staged 不应将任何有效评论误标 Stale：%+v", cm)
+		}
+	}
+	// 仅刷新 unstaged Diff 时也不得误把 staged 评论标 Stale=true
+	DiffCommentStore().ReconcileFile(repo, unstagedStoredPath, splitDiffTextLines(unstagedOld), splitDiffTextLines(unstagedNew))
+	for _, cm := range DiffCommentStore().List(repo) {
+		if cm.Stale {
+			t.Fatalf("刷新 unstaged 不应将任何有效评论误标 Stale：%+v", cm)
+		}
+	}
+
+	// 2. 渲染验证 staged / unstaged 各自仅显示本作用域的 1 条 Annotation（绝不串行）
+	v := &view{App: a}
+	tab := &state.PanelTab{Id: 19, Kind: state.PanelGit, Git: st}
+	a.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, OwnerSessionID: "sess-popout-owner", Tab: tab}}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		v.buildGitPane(c, tab, p)
+	}, 640, 720)
+	tester.Frame()
+
+	if len(stagedDS.Annotations) != 1 || len(unstagedDS.Annotations) != 1 {
+		t.Fatalf("同文件暂存/未暂存评论必须隔离：staged=%d unstaged=%d", len(stagedDS.Annotations), len(unstagedDS.Annotations))
+	}
+
+	// 3. 发送给 Agent：优先传弹出窗 OwnerSessionID，且 Prompt 中输出干净路径（不含内部作用域前缀）
+	if err := tester.Click("发给 Agent"); err != nil {
+		t.Fatalf("点击发给 Agent 失败：%v", err)
+	}
+	if sentSession != "sess-popout-owner" || !sentPopout {
+		t.Fatalf("弹出 Git 面板发送评论必须路由到 OwnerSessionID，got sid=%q popout=%v", sentSession, sentPopout)
+	}
+	if strings.Contains(sentPrompt, diffCommentScopeStaged) || strings.Contains(sentPrompt, diffCommentScopeUnstaged) {
+		t.Fatalf("发给 Agent 的 Prompt 必须输出干净路径，不得含内部前缀：%q", sentPrompt)
+	}
+	if !strings.Contains(sentPrompt, "`app.go:2`") || !strings.Contains(sentPrompt, "暂存区评论") || !strings.Contains(sentPrompt, "未暂存区评论") {
+		t.Fatalf("发给 Agent 的 Prompt 缺少干净路径或评论内容：%q", sentPrompt)
+	}
+}

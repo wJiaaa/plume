@@ -23,17 +23,12 @@ func (p *Plugin) resolveModelEndpoint(ctx context.Context, requested string) (do
 	if p.app == nil {
 		return domain.ModelEndpoint{}, errors.New("app unavailable")
 	}
+	snap := p.sampleHostSnapshot(ctx)
 	wanted := strings.TrimSpace(requested)
 	if wanted == "" {
-		wanted = strings.TrimSpace(p.app.Prefs.ImageModel)
+		wanted = snap.imageModel
 	}
-	var all []llm.ProviderConfig
-	if p.app.Bus.AllDisplayProviders != nil {
-		all = p.app.Bus.AllDisplayProviders()
-	} else {
-		all = append(all, p.app.Providers...)
-		all = append(all, p.app.ChatgptProviders...)
-	}
+	all := snap.providers
 
 	matchProvider := func(prov llm.ProviderConfig, mdl llm.ProviderModel) (domain.ModelEndpoint, error) {
 		key := strings.TrimSpace(prov.APIKey)
@@ -78,12 +73,12 @@ func (p *Plugin) resolveModelEndpoint(ctx context.Context, requested string) (do
 		}
 	}
 	// 3. 若配置了 Magpie 网关则按 Magpie 网关兜底
-	if gw := p.app.Gateway; strings.TrimSpace(gw.BaseURL) != "" {
+	if snap.gatewayBaseURL != "" {
 		mid := wanted
 		if mid == "" {
 			mid = "gpt-image-1"
 		}
-		return domain.ModelEndpoint{BaseURL: gw.BaseURL, APIKey: gw.APIKey, ModelID: mid, Name: mid}, nil
+		return domain.ModelEndpoint{BaseURL: snap.gatewayBaseURL, APIKey: snap.gatewayAPIKey, ModelID: mid, Name: mid}, nil
 	}
 	return domain.ModelEndpoint{}, errors.New("no image generation model configured in Settings > Models")
 }
@@ -155,7 +150,7 @@ func (p *Plugin) downloadRecordImage(m locales.Messages, rec domain.Record) {
 		if dlgErr != nil || strings.TrimSpace(dst) == "" {
 			return
 		}
-		wErr := os.WriteFile(dst, raw, 0o644)
+		wErr := writeFileAtomic(dst, raw, 0o644)
 		notify := func() {
 			if wErr != nil {
 				p.app.PushToast(ui.Toast{Title: wErr.Error(), Type: "error"})
@@ -171,7 +166,7 @@ func (p *Plugin) downloadRecordImage(m locales.Messages, rec domain.Record) {
 	}()
 }
 
-// sendEditDraftToSession 把改图指令与来源图片回填到所属会话输入框草稿并切换过去。
+// sendEditDraftToSession 把改图指令与来源图片回填到所属会话输入框草稿并切换过去（经 ApplyComposerDraft 适配双分屏与独立会话窗）。
 func (p *Plugin) sendEditDraftToSession(m locales.Messages, rec domain.Record, instruction string) {
 	if p.app == nil {
 		return
@@ -187,18 +182,61 @@ func (p *Plugin) sendEditDraftToSession(m locales.Messages, rec domain.Record, i
 	if draftText == "" {
 		draftText = fmt.Sprintf("基于这张图继续修改：%s\n", strings.TrimSpace(rec.Prompt))
 	}
+	var attachPaths []string
 	if rec.MediaPath != "" {
 		full := filepath.Join(domain.MediaDir(p.resolveDataDir(nil)), filepath.Base(rec.MediaPath))
-		if p.app.Bus.AttachFilePaths != nil {
-			p.app.Bus.AttachFilePaths([]string{full})
-		}
+		attachPaths = []string{full}
 	}
-	p.app.Input = draftText
-	p.app.PendingDraft = draftText
-	p.app.PendingDraftSet = true
-	p.app.PendingFocusEnd = true
-	p.app.PendingFocus = true
+	if p.app.Bus.ApplyComposerDraft != nil {
+		p.app.Bus.ApplyComposerDraft(sid, draftText, false, attachPaths)
+	} else {
+		if len(attachPaths) > 0 && p.app.Bus.AttachFilePaths != nil {
+			p.app.Bus.AttachFilePaths(attachPaths)
+		}
+		p.app.Input = draftText
+		p.app.PendingDraft = draftText
+		p.app.PendingDraftSet = true
+		p.app.PendingFocusEnd = true
+		p.app.PendingFocus = true
+	}
 	p.app.PushToast(ui.Toast{Title: m.ImgGenEditDraftSent(), Type: "success"})
+}
+
+func writeFileAtomic(dst string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".plume-img-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(tmpPath) // 写入或重命名失败时回收临时文件
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return err
+	}
+	ok = true
+	return nil
 }
 
 func (p *Plugin) locateInTranscript(rec domain.Record) {

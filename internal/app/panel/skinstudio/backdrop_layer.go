@@ -2,7 +2,10 @@
 package skinstudio
 
 import (
+	"errors"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -16,6 +19,7 @@ import (
 
 type backdropRuntime struct {
 	mu      sync.Mutex
+	gen     uint64
 	cache   *backdrop.Cache
 	loading map[string]bool
 	failed  map[string]bool
@@ -41,17 +45,22 @@ func backdropRuntimeFor(a *state.App) *backdropRuntime {
 	return rt
 }
 
-// ClearBackdropCache 释放指定应用实例的背景离屏烘焙缓存（用于换图或重置外观）。
+// ClearBackdropCache 释放指定应用实例的背景离屏烘焙缓存并递增世代号（防止后台加载竞态回写旧图）。
 func ClearBackdropCache(a *state.App) {
 	if a == nil {
 		return
 	}
 	rt := backdropRuntimeFor(a)
 	rt.mu.Lock()
-	rt.cache.Clear()
+	rt.gen++
+	oldCache := rt.cache
+	rt.cache = backdrop.NewCache(12)
 	clear(rt.loading)
 	clear(rt.failed)
 	rt.mu.Unlock()
+	if oldCache != nil {
+		oldCache.Clear()
+	}
 }
 
 func (a *view) resolveGlobalBackgroundConfig() *background.GlobalConfig {
@@ -105,7 +114,10 @@ func (a *view) buildBackdropLayer(c *ui.Context, p theme.Palette, scope string) 
 
 	rt := backdropRuntimeFor(a.App)
 	engineEff := backdrop.Effect(eff.Effect)
-	src, bmp, _, _, ok := rt.cache.Lookup(eff.CacheKey, engineEff)
+	rt.mu.Lock()
+	cache := rt.cache
+	rt.mu.Unlock()
+	src, bmp, _, _, ok := cache.Lookup(eff.CacheKey, engineEff)
 	if !ok {
 		src, bmp = a.loadBackdropResource(rt, eff, engineEff)
 	}
@@ -118,6 +130,60 @@ func (a *view) buildBackdropLayer(c *ui.Context, p theme.Palette, scope string) 
 	}, p.DarkMix)
 }
 
+// readSafeGlobalBackdropFile 在读盘前校验位于 <dataDir>/backgrounds 根目录内、
+// 使用 os.Lstat 禁软链并通过 io.LimitReader 严格限制最大读取字节数，防目录穿越、软链泄露与 OOM。
+func readSafeGlobalBackdropFile(dataDir, filePath string) ([]byte, error) {
+	bgDir := background.Dir(dataDir)
+	if strings.TrimSpace(bgDir) == "" || strings.TrimSpace(filePath) == "" {
+		return nil, background.ErrInvalidFileName
+	}
+	cleanDir := filepath.Clean(bgDir)
+	cleanPath := filepath.Clean(filePath)
+	if filepath.Dir(cleanPath) != cleanDir || !background.IsValidFileName(filepath.Base(cleanPath)) {
+		return nil, background.ErrInvalidFileName
+	}
+	rel, err := filepath.Rel(cleanDir, cleanPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.ContainsRune(rel, filepath.Separator) {
+		return nil, background.ErrInvalidFileName
+	}
+	if realDir, err1 := filepath.EvalSymlinks(cleanDir); err1 == nil {
+		realParent, err2 := filepath.EvalSymlinks(filepath.Dir(cleanPath))
+		if err2 != nil || filepath.Clean(realDir) != filepath.Clean(realParent) {
+			return nil, errors.New("backdrop: invalid parent directory")
+		}
+	}
+	linfo, err := os.Lstat(cleanPath)
+	if err != nil {
+		return nil, err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return nil, errors.New("backdrop: symlink or non-regular file rejected")
+	}
+	if linfo.Size() > background.MaxGlobalFileBytes {
+		return nil, background.ErrFileTooLarge
+	}
+	f, err := os.Open(cleanPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }() // 只读关闭错误无害
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() {
+		return nil, errors.New("backdrop: non-regular file rejected")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, background.MaxGlobalFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > background.MaxGlobalFileBytes {
+		return nil, background.ErrFileTooLarge
+	}
+	return raw, nil
+}
+
 func (a *view) loadBackdropResource(rt *backdropRuntime, eff background.EffectiveLayer, engineEff backdrop.Effect) (ui.ImageSource, *ui.Bitmap) {
 	entryKey := backdrop.EntryKey(eff.CacheKey, engineEff)
 	rt.mu.Lock()
@@ -126,14 +192,17 @@ func (a *view) loadBackdropResource(rt *backdropRuntime, eff background.Effectiv
 		return nil, nil
 	}
 	rt.loading[entryKey] = true
+	gen := rt.gen
+	cache := rt.cache
 	rt.mu.Unlock()
 
+	dataDir := a.DataDir
 	readRaw := func() ([]byte, error) {
 		if eff.FromSkin {
 			raw, _, err := background.DecodeSkinDataURL(eff.DataURL)
 			return raw, err
 		}
-		return os.ReadFile(eff.FilePath)
+		return readSafeGlobalBackdropFile(dataDir, eff.FilePath)
 	}
 
 	// 无头测试或未接入异步更新器时同步加载，保证单测首帧确定性。
@@ -143,10 +212,21 @@ func (a *view) loadBackdropResource(rt *backdropRuntime, eff background.Effectiv
 			src ui.ImageSource
 			bmp *ui.Bitmap
 		)
+		rt.mu.Lock()
+		stale := rt.gen != gen
+		rt.mu.Unlock()
+		if stale {
+			return nil, nil
+		}
 		if err == nil {
-			src, bmp, err = rt.cache.Prepare(eff.CacheKey, engineEff, raw)
+			src, bmp, err = cache.Prepare(eff.CacheKey, engineEff, raw)
 		}
 		rt.mu.Lock()
+		if rt.gen != gen {
+			rt.mu.Unlock()
+			cache.Clear()
+			return nil, nil
+		}
 		delete(rt.loading, entryKey)
 		if err != nil {
 			rt.failed[entryKey] = true
@@ -158,10 +238,22 @@ func (a *view) loadBackdropResource(rt *backdropRuntime, eff background.Effectiv
 	update := a.Update
 	go func() {
 		raw, err := readRaw()
+		rt.mu.Lock()
+		if rt.gen != gen {
+			rt.mu.Unlock()
+			return
+		}
+		rt.mu.Unlock()
+
 		if err == nil {
-			_, _, err = rt.cache.Prepare(eff.CacheKey, engineEff, raw)
+			_, _, err = cache.Prepare(eff.CacheKey, engineEff, raw)
 		}
 		rt.mu.Lock()
+		if rt.gen != gen {
+			rt.mu.Unlock()
+			cache.Clear()
+			return
+		}
 		delete(rt.loading, entryKey)
 		if err != nil {
 			rt.failed[entryKey] = true

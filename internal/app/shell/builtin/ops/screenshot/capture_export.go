@@ -27,9 +27,10 @@ func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, p
 		return
 	}
 	const cells = 9
-	const cellPx float32 = 10
+	const cellPx float32 = 12
 	boxW := float32(cells) * cellPx
-	boxH := boxW + 24
+	const infoBarH float32 = 34
+	boxH := boxW + infoBarH
 	lx := bounds.X + float32(px)*bounds.W/max(float32(1), float32(src.Bounds().Dx())) + 18
 	ly := bounds.Y + float32(py)*bounds.H/max(float32(1), float32(src.Bounds().Dy())) + 18
 	if lx+boxW > bounds.X+bounds.W-8 {
@@ -37,6 +38,12 @@ func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, p
 	}
 	if ly+boxH > bounds.Y+bounds.H-8 {
 		ly -= boxH + 36
+	}
+	if lx < bounds.X+8 {
+		lx = bounds.X + 8
+	}
+	if ly < bounds.Y+8 {
+		ly = bounds.Y + 8
 	}
 	outer := ui.Rect{X: lx, Y: ly, W: boxW, H: boxH}
 	painter.Fill(outer, ui.RGBA(18, 18, 22, 0.92), 6)
@@ -59,9 +66,11 @@ func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, p
 	}
 	center := ui.Rect{X: lx + float32(half)*cellPx, Y: ly + float32(half)*cellPx, W: cellPx, H: cellPx}
 	painter.Stroke(center, pal.Accent, 0, 1.5)
-	swatch := ui.Rect{X: lx + 6, Y: ly + boxW + 5, W: 14, H: 14}
+	swatch := ui.Rect{X: lx + 8, Y: ly + boxW + 9, W: 16, H: 16}
 	painter.Fill(swatch, ui.RGB(r, g, b), 3)
-	_ = fmt.Sprintf("%d,%d %s", px, py, hex)
+	textX := lx + 30
+	painter.Text(textX, ly+boxW+4, hex, 10.5, ui.RGB(245, 245, 245))
+	painter.Text(textX, ly+boxW+18, fmt.Sprintf("%d,%d", px, py), 9.5, ui.RGBA(215, 218, 226, 0.88))
 }
 
 func (p *Plugin) exportSessionPNG(sess *captureSession) ([]byte, *image.NRGBA, error) {

@@ -199,17 +199,18 @@ func (p *Plugin) bindActiveShortcut() {
 // Deactivate 停用插件：反注册全局快捷键、解绑 Bus 入口并关闭所有截屏覆盖窗与钉图窗。
 func (p *Plugin) Deactivate(context.Context) error {
 	p.enabled.Store(false)
+	p.capturing.Store(false)
+	if p.app != nil {
+		p.app.Bus.OpenGlobalScreenshot = nil
+	}
 	p.mu.Lock()
 	ctrl := p.hotkeys
-	p.hotkeys = nil
-	p.host = nil
+	p.hotkeys, p.host = nil, nil
 	capWin := p.captureWin
-	p.captureWin = nil
-	p.activeCapture = nil
+	p.captureWin, p.activeCapture = nil, nil
 	pins := append([]WindowHandle(nil), p.pinWins...)
 	p.pinWins = nil
 	p.mu.Unlock()
-
 	if ctrl != nil {
 		ctrl.Unbind()
 	}
@@ -278,9 +279,11 @@ func (p *Plugin) TriggerCapture() {
 			p.notifyToast(locales.ShotFailedToast(msg), true)
 			return
 		}
-		p.dispatch(func() {
-			p.openCaptureOverlayWindow(res)
-		})
+		if !p.enabled.Load() {
+			p.capturing.Store(false)
+			return
+		}
+		p.dispatch(func() { p.openCaptureOverlayWindow(res) })
 	}()
 }
 

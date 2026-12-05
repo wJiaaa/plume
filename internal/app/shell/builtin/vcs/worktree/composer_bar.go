@@ -31,11 +31,12 @@ func (p *Plugin) BuildWorktreeComposerBar(c *ui.Context, pal theme.Palette, sess
 	}
 	m := locales.In(c.Locale())
 	rec := snap.Record
+	slotKey := p.composerSlotKey(sid)
 
 	// 情形 1：工作树创建失败 -> 常驻琥珀提醒，点击展开完整 git 原话弹窗。
 	if strings.TrimSpace(rec.Error) != "" {
-		p.buildCreateFailedChip(c, pal, m, sid, rec.Error)
-		p.buildCreateFailedModal(c, pal, m)
+		p.buildCreateFailedChip(c, pal, m, slotKey, sid, rec.Error)
+		p.buildCreateFailedModal(c, pal, m, slotKey, sid)
 		return
 	}
 
@@ -46,15 +47,22 @@ func (p *Plugin) BuildWorktreeComposerBar(c *ui.Context, pal theme.Palette, sess
 	conflicted := !detached && snap.Probe.Conflicted
 	running := p.isSessionRunning(sid) || p.isComposerBusy(sid)
 
-	p.buildWorktreeChip(c, pal, m, sid, snap, detached, conflicted, running)
+	p.buildWorktreeChip(c, pal, m, slotKey, sid, snap, detached, conflicted, running)
 	if conflicted {
-		p.buildConflictActionsInline(c, pal, m, sid, rec.Base, snap.Probe.ConflictFiles, running)
+		p.buildConflictActionsInline(c, pal, m, slotKey, sid, rec.Base, snap.Probe.ConflictFiles, running)
 	}
-	p.buildWorktreeMenuPopover(c, pal, m, sid, snap, detached, conflicted, running)
+	p.buildWorktreeMenuPopover(c, pal, m, slotKey, sid, snap, detached, conflicted, running)
 }
 
-func (p *Plugin) buildCreateFailedChip(c *ui.Context, pal theme.Palette, m locales.Messages, sid, errText string) {
-	btn := ui.ButtonBase(c.Key("wt-fail-chip-"+sid)).Height(24).Padding(0, 8).Radius(pal.RSM).
+func (p *Plugin) composerSlotKey(sid string) string {
+	if p.app != nil && p.app.RenderPane != nil && strings.TrimSpace(p.app.RenderPane.ID) != "" {
+		return p.app.RenderPane.ID + ":" + sid
+	}
+	return sid
+}
+
+func (p *Plugin) buildCreateFailedChip(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, sid, errText string) {
+	btn := ui.ButtonBase(c.Key("wt-fail-chip-"+slotKey)).Height(24).Padding(0, 8).Radius(pal.RSM).
 		Cursor(ui.CursorPointer).Label(m.WtCreateFailedBanner()).Tooltip(errText)
 	bg := pal.Warning.Alpha(theme.Lerp(0.10, 0.16, pal.DarkMix))
 	if btn.Hovered() {
@@ -70,28 +78,31 @@ func (p *Plugin) buildCreateFailedChip(c *ui.Context, pal theme.Palette, m local
 	btn.OnClick(func() {
 		p.uiMu.Lock()
 		p.composer.errorModalSID = sid
+		p.composer.errorModalSlot = slotKey
 		p.composer.errorModalMsg = errText
 		p.uiMu.Unlock()
 		c.Invalidate()
 	})
 }
 
-func (p *Plugin) buildCreateFailedModal(c *ui.Context, pal theme.Palette, m locales.Messages) {
+func (p *Plugin) buildCreateFailedModal(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, curSID string) {
 	p.uiMu.Lock()
 	sid := p.composer.errorModalSID
+	slot := p.composer.errorModalSlot
 	msg := p.composer.errorModalMsg
 	p.uiMu.Unlock()
-	if sid == "" || msg == "" {
+	if sid == "" || sid != curSID || (slot != "" && slot != slotKey) || msg == "" {
 		return
 	}
 	closeModal := func() {
 		p.uiMu.Lock()
 		p.composer.errorModalSID = ""
+		p.composer.errorModalSlot = ""
 		p.composer.errorModalMsg = ""
 		p.uiMu.Unlock()
 	}
 	overlay.ModalDialog(c, pal, overlay.ModalDialogSpec{
-		DialogKey: "wt-fail-modal-" + sid,
+		DialogKey: "wt-fail-modal-" + slotKey,
 		Label:     m.WtCreateFailedDialogTitle(),
 		Width:     480,
 		OnClose:   closeModal,
@@ -105,7 +116,7 @@ func (p *Plugin) buildCreateFailedModal(c *ui.Context, pal theme.Palette, m loca
 					ui.Text(c, msg).Font("monospace").FontSize(12).LineHeight(1.45).TextColor(pal.Ink)
 				})
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-					overlay.DialogActionButton(c, pal, "wt-fail-dismiss", m.WtCreateFailedDismiss(), overlay.DialogTonePrimary, false, func() {
+					overlay.DialogActionButton(c, pal, "wt-fail-dismiss-"+slotKey, m.WtCreateFailedDismiss(), overlay.DialogTonePrimary, false, func() {
 						if p.engine != nil {
 							_ = p.engine.ClearError(sid)
 						}
@@ -119,7 +130,7 @@ func (p *Plugin) buildCreateFailedModal(c *ui.Context, pal theme.Palette, m loca
 	})
 }
 
-func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.Messages, sid string, snap sessionSnapshot, detached, conflicted, running bool) {
+func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, sid string, snap sessionSnapshot, detached, conflicted, running bool) {
 	rec := snap.Record
 	shortBranch := strings.TrimPrefix(rec.Branch, "plume/")
 	if shortBranch == "" {
@@ -136,11 +147,11 @@ func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.M
 	}
 
 	p.uiMu.Lock()
-	open := p.composer.menuOpen && p.composer.menuSessionID == sid
-	anchorPtr := &p.composer.menuAnchor
+	open := p.composer.menuOpen && p.composer.menuSessionID == sid && p.composer.menuSlotKey == slotKey
+	anchorPtr := p.menuAnchorForLocked(slotKey)
 	p.uiMu.Unlock()
 
-	btn := ui.ButtonBase(c.Key("wt-chip-"+sid)).Height(24).Padding(0, 7).Radius(pal.RSM).
+	btn := ui.ButtonBase(c.Key("wt-chip-"+slotKey)).Height(24).Padding(0, 7).Radius(pal.RSM).
 		Cursor(ui.CursorPointer).Label(shortBranch).Tooltip(tip).Expanded(open).Bind(anchorPtr)
 
 	iconCol := pal.Accent
@@ -179,11 +190,14 @@ func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.M
 	})
 	btn.OnClick(func() {
 		p.uiMu.Lock()
-		if p.composer.menuOpen && p.composer.menuSessionID == sid {
+		if p.composer.menuOpen && p.composer.menuSessionID == sid && p.composer.menuSlotKey == slotKey {
 			p.composer.menuOpen = false
+			p.composer.menuSessionID = ""
+			p.composer.menuSlotKey = ""
 		} else {
 			p.composer.menuOpen = true
 			p.composer.menuSessionID = sid
+			p.composer.menuSlotKey = slotKey
 		}
 		p.uiMu.Unlock()
 		p.refreshProbeAsync(sid)
@@ -191,10 +205,10 @@ func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.M
 	})
 }
 
-func (p *Plugin) buildConflictActionsInline(c *ui.Context, pal theme.Palette, m locales.Messages, sid, base string, files []string, running bool) {
-	ui.Row(c.Key("wt-conflict-bar-" + sid)).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+func (p *Plugin) buildConflictActionsInline(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, sid, base string, files []string, running bool) {
+	ui.Row(c.Key("wt-conflict-bar-" + slotKey)).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
 		action.Button(c, pal, action.ButtonSpec{
-			Key:      "wt-conflict-solve-" + sid,
+			Key:      "wt-conflict-solve-" + slotKey,
 			Label:    m.WtMenuResolveConflict(),
 			Tone:     action.ToneOutline,
 			Size:     action.SizeXS,
@@ -202,7 +216,7 @@ func (p *Plugin) buildConflictActionsInline(c *ui.Context, pal theme.Palette, m 
 			OnClick:  func() { p.sendConflictToAgent(sid, base, files) },
 		})
 		action.Button(c, pal, action.ButtonSpec{
-			Key:      "wt-conflict-abort-" + sid,
+			Key:      "wt-conflict-abort-" + slotKey,
 			Label:    m.WtMenuAbortSync(),
 			Tone:     action.ToneGhost,
 			Size:     action.SizeXS,
@@ -212,10 +226,10 @@ func (p *Plugin) buildConflictActionsInline(c *ui.Context, pal theme.Palette, m 
 	})
 }
 
-func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m locales.Messages, sid string, snap sessionSnapshot, detached, conflicted, running bool) {
+func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, sid string, snap sessionSnapshot, detached, conflicted, running bool) {
 	p.uiMu.Lock()
-	open := p.composer.menuOpen && p.composer.menuSessionID == sid
-	anchor := p.composer.menuAnchor
+	open := p.composer.menuOpen && p.composer.menuSessionID == sid && p.composer.menuSlotKey == slotKey
+	anchor := *p.menuAnchorForLocked(slotKey)
 	p.uiMu.Unlock()
 	if !open {
 		return
@@ -228,11 +242,13 @@ func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m lo
 	closeMenu := func() {
 		p.uiMu.Lock()
 		p.composer.menuOpen = false
+		p.composer.menuSessionID = ""
+		p.composer.menuSlotKey = ""
 		p.uiMu.Unlock()
 	}
 
 	overlay.Popover(c, pal, overlay.PopoverSpec{
-		Key:          "wt-menu-" + sid,
+		Key:          "wt-menu-" + slotKey,
 		AnchorHandle: anchor,
 		Placement:    overlay.PlacementTop,
 		Align:        overlay.AlignStart,
@@ -244,7 +260,7 @@ func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m lo
 			overlay.MenuSection(c, pal, "", m.WtMenuTitle(), 4)
 			if conflicted {
 				overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-					Key:      "wt-act-resolve-" + sid,
+					Key:      "wt-act-resolve-" + slotKey,
 					Title:    m.WtMenuResolveConflict(),
 					Icon:     icons.MessageSquare,
 					IconSize: 13,
@@ -255,7 +271,7 @@ func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m lo
 					},
 				})
 				overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-					Key:      "wt-act-abort-" + sid,
+					Key:      "wt-act-abort-" + slotKey,
 					Title:    m.WtMenuAbortSync(),
 					Icon:     icons.RotateCcw,
 					IconSize: 13,
@@ -270,7 +286,7 @@ func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m lo
 			}
 			mergeDisabled := running || detached || conflicted || rec.Base == ""
 			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-				Key:      "wt-act-merge-" + sid,
+				Key:      "wt-act-merge-" + slotKey,
 				Title:    m.WtMenuMergeToBase(baseLabel),
 				Icon:     icons.GitPullRequestArrow,
 				IconSize: 13,
@@ -281,7 +297,7 @@ func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m lo
 				},
 			})
 			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-				Key:      "wt-act-merge-archive-" + sid,
+				Key:      "wt-act-merge-archive-" + slotKey,
 				Title:    m.WtMenuMergeAndArchive(),
 				Icon:     icons.Archive,
 				IconSize: 13,
@@ -292,7 +308,7 @@ func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m lo
 				},
 			})
 			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-				Key:      "wt-act-sync-" + sid,
+				Key:      "wt-act-sync-" + slotKey,
 				Title:    m.WtMenuSyncFromBase(baseLabel),
 				Icon:     icons.RefreshCw,
 				IconSize: 13,
@@ -304,7 +320,7 @@ func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m lo
 			})
 			overlay.MenuSeparator(c, pal)
 			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
-				Key:      "wt-act-reveal-" + sid,
+				Key:      "wt-act-reveal-" + slotKey,
 				Title:    m.WtMenuReveal(),
 				Icon:     icons.FolderOpen,
 				IconSize: 13,

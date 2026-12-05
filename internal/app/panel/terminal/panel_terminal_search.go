@@ -197,6 +197,27 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 	return false
 }
 
+func (a *view) ownerSessionForTerminalTab(tab *state.PanelTab) string {
+	if tab != nil {
+		for _, pw := range a.PanelWindows {
+			if pw != nil && pw.Tab == tab && strings.TrimSpace(pw.OwnerSessionID) != "" {
+				return strings.TrimSpace(pw.OwnerSessionID)
+			}
+		}
+		for sid, sp := range a.SessionPanels {
+			if sp == nil || strings.TrimSpace(sid) == "" {
+				continue
+			}
+			for _, t := range sp.Tabs {
+				if t == tab {
+					return strings.TrimSpace(sid)
+				}
+			}
+		}
+	}
+	return a.CurrentID
+}
+
 // handleTerminalOpenLink 响应终端内 ⌘+点击（Win/Linux Ctrl+点击）URL 或文件路径：
 // URL 遵循外链分流交系统浏览器；文件路径在按住 Shift 时交系统默认打开，否则在文件预览面板定位行号并通过主线程刷新。
 func (a *view) handleTerminalOpenLink(tab *state.PanelTab, raw string) bool {
@@ -204,11 +225,12 @@ func (a *view) handleTerminalOpenLink(tab *state.PanelTab, raw string) bool {
 	if link == "" {
 		return false
 	}
+	ownerSID := a.ownerSessionForTerminalTab(tab)
 	lower := strings.ToLower(link)
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 		var err error
 		if a.Bus.OpenURL != nil {
-			err = a.Bus.OpenURL(link, a.CurrentID, a.ShiftHeld)
+			err = a.Bus.OpenURL(link, ownerSID, a.ShiftHeld)
 		} else {
 			err = mygo.Shell.OpenExternal(link)
 		}
@@ -218,8 +240,11 @@ func (a *view) handleTerminalOpenLink(tab *state.PanelTab, raw string) bool {
 		return true
 	}
 	// 无会话且无工作目录时不解析裸路径链，避免误打开无关本机路径。
-	cwd := a.CurrentSessionCWD()
-	if a.CurrentID == "" && cwd == "" {
+	cwd := a.SessionCWD(ownerSID)
+	if cwd == "" && tab != nil {
+		cwd = tab.Dir
+	}
+	if ownerSID == "" && cwd == "" {
 		return false
 	}
 	resolved, line, ok := a.resolveTerminalFileLink(tab, link)
@@ -256,6 +281,7 @@ func pathHasDotDotSegment(p string) bool {
 }
 
 func (a *view) resolveTerminalFileLink(tab *state.PanelTab, raw string) (string, int, bool) {
+	ownerSID := a.ownerSessionForTerminalTab(tab)
 	clean := strings.Trim(raw, `"'()[]<>`)
 	if clean == "" || pathHasDotDotSegment(clean) {
 		return "", 0, false
@@ -273,10 +299,10 @@ func (a *view) resolveTerminalFileLink(tab *state.PanelTab, raw string) (string,
 	if tab != nil && tab.Dir != "" {
 		roots = append(roots, tab.Dir)
 	}
-	if cwd := a.CurrentSessionCWD(); cwd != "" {
+	if cwd := a.SessionCWD(ownerSID); cwd != "" {
 		roots = append(roots, cwd)
 	}
-	if proj := a.CurrentProject(); proj != nil {
+	if proj := a.ProjectForSession(ownerSID); proj != nil {
 		roots = append(roots, proj.ExtraFolders()...)
 	}
 	if filepath.IsAbs(pathPart) {

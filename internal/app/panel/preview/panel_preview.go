@@ -189,7 +189,7 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts prev
 		st.Mode = state.PreviewLoading
 		st.ContentGen++
 	}
-	filePath := st.Path
+	filePath, ownerSID := st.Path, a.ownerSessionForPreviewState(st)
 	wsRoots := a.currentWorkspaceRoots()
 	if err := workspace.IsSafeLocalPreviewPath(filePath, wsRoots); err != nil {
 		st.Loading = false
@@ -337,7 +337,7 @@ func (a *view) loadFilePreviewWithOptions(st *state.PreviewPanelState, opts prev
 		}
 		// 办公文档与 SQLite 只读预览（XLSX/XLSB/XLS/ODS/SQLite 走 docgrid，DOCX/PPTX 走受限只读 WebView）。
 		if isPreviewDocumentExt(ext) {
-			a.loadDiskDocumentPreview(ctx, st, filePath, size, modTime, commit, commitError)
+			a.loadDiskDocumentPreview(ctx, st, ownerSID, filePath, size, modTime, commit, commitError)
 			return
 		}
 

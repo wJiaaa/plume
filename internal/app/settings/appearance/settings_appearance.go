@@ -132,7 +132,6 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 		})
 		kit.SettingsRow(c, m.SettingsResetAppearanceTitle(), m.SettingsResetAppearanceDetail(), p, func() {
 			kit.SettingsButton(c, "reset-appearance", m.SettingsResetAppearanceButton(), p, func() {
-				a.Bus.ApplySkinStudioID(nil)
 				a.ColorPickerKey = ""
 				a.Prefs.Theme = string(mygo.ThemeSystem)
 				a.Prefs.Accent = 0
@@ -160,6 +159,10 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				a.Prefs.ReduceMotion = ""
 				a.Prefs.ChatBackground = nil
 				a.Prefs.Grain = ""
+				// 清空背景图偏好后再经 Bus 撤下皮肤并触发 ClearBackdropCache 释放离屏烘焙纹理，防止弹出窗重绘旧图。
+				if a.Bus.ApplySkinStudioID != nil {
+					a.Bus.ApplySkinStudioID(nil)
+				}
 				if dir := a.DataDir; dir != "" {
 					go func() { _, _ = background.PruneOrphans(dir) }()
 				}

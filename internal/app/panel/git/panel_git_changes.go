@@ -123,13 +123,18 @@ func (a *view) buildGitChangesView(c *ui.Context, tab *state.PanelTab, st *state
 						c.Invalidate()
 					},
 					OnSend: func() {
-						prompt := diffstream.FormatCommentsPrompt(repoRoot, comments)
+						cleaned := make([]diffstream.DiffComment, len(comments))
+						for i, cm := range comments {
+							cm.Path = cleanDiffCommentPath(cm.Path)
+							cleaned[i] = cm
+						}
+						prompt := diffstream.FormatCommentsPrompt(repoRoot, cleaned)
 						if prompt == "" {
 							return
 						}
-						popout := a.isPopoutGitTab(tab)
+						targetSID, popout := a.resolveGitTabOwnerSessionID(tab)
 						if a.Bus.SendDiffCommentsToAgent != nil {
-							a.Bus.SendDiffCommentsToAgent(a.CurrentID, prompt, popout)
+							a.Bus.SendDiffCommentsToAgent(targetSID, prompt, popout)
 						} else {
 							a.draftGitPrompt(c, prompt)
 						}

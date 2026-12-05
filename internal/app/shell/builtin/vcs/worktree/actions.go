@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"plume/internal/app/state"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
 )
@@ -47,6 +48,7 @@ func (p *Plugin) runMergeToBase(sessionID string, archiveAfter bool) {
 	if !p.setComposerBusy(sessionID) {
 		return
 	}
+	_, activeSnap := p.snapshotSessionsOnUI()
 	p.requestRepaint()
 
 	go func() {
@@ -56,7 +58,7 @@ func (p *Plugin) runMergeToBase(sessionID string, archiveAfter bool) {
 		}()
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 30*time.Second)
 		defer cancel()
-		res, err := p.engine.MergeToBase(ctx, sessionID, p.isSessionRunning(sessionID))
+		res, err := p.engine.MergeToBase(ctx, sessionID, p.isSessionRunningAsync(ctx, sessionID))
 		if err != nil {
 			p.pushToast(locales.WtMergeFailedToast(err.Error()), "error")
 			return
@@ -67,10 +69,12 @@ func (p *Plugin) runMergeToBase(sessionID string, archiveAfter bool) {
 			p.pushToast(locales.WtMergeSuccessToast(res.SourceBranch, res.BaseBranch), "success")
 		}
 		p.refreshProbeAsync(sessionID)
-		p.refreshGitAndManaged(sessionID)
-		if archiveAfter && p.app != nil && p.app.Bus.SetSessionArchived != nil {
+		p.refreshGitAndManaged(sessionID, activeSnap)
+		if archiveAfter {
 			p.runUI(func() {
-				p.app.Bus.SetSessionArchived(sessionID, true)
+				if p.app != nil && p.app.Bus.SetSessionArchived != nil {
+					p.app.Bus.SetSessionArchived(sessionID, true)
+				}
 			})
 		}
 	}()
@@ -87,6 +91,7 @@ func (p *Plugin) runSyncFromBase(sessionID string) {
 	if !p.setComposerBusy(sessionID) {
 		return
 	}
+	_, activeSnap := p.snapshotSessionsOnUI()
 	p.requestRepaint()
 
 	go func() {
@@ -96,7 +101,7 @@ func (p *Plugin) runSyncFromBase(sessionID string) {
 		}()
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 30*time.Second)
 		defer cancel()
-		res, err := p.engine.SyncFromBase(ctx, sessionID, p.isSessionRunning(sessionID))
+		res, err := p.engine.SyncFromBase(ctx, sessionID, p.isSessionRunningAsync(ctx, sessionID))
 		if err != nil {
 			p.pushToast(locales.WtSyncFailedToast(err.Error()), "error")
 			return
@@ -113,7 +118,7 @@ func (p *Plugin) runSyncFromBase(sessionID string) {
 		default:
 			p.pushToast(locales.WtSyncSuccessToast(res.BaseBranch), "success")
 		}
-		p.refreshGitAndManaged(sessionID)
+		p.refreshGitAndManaged(sessionID, activeSnap)
 	}()
 }
 
@@ -121,9 +126,14 @@ func (p *Plugin) runAbortSync(sessionID string) {
 	if p.engine == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
+	if p.isSessionRunning(sessionID) {
+		p.pushToast(locales.WtChipRunningDisabled(), "warning")
+		return
+	}
 	if !p.setComposerBusy(sessionID) {
 		return
 	}
+	_, activeSnap := p.snapshotSessionsOnUI()
 	p.requestRepaint()
 
 	go func() {
@@ -133,6 +143,10 @@ func (p *Plugin) runAbortSync(sessionID string) {
 		}()
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 15*time.Second)
 		defer cancel()
+		if p.isSessionRunningAsync(ctx, sessionID) {
+			p.pushToast(locales.WtChipRunningDisabled(), "warning")
+			return
+		}
 		if err := p.engine.AbortSync(ctx, sessionID); err != nil {
 			p.pushToast(locales.WtSyncFailedToast(err.Error()), "error")
 			return
@@ -142,7 +156,7 @@ func (p *Plugin) runAbortSync(sessionID string) {
 			p.setRecordSnapshot(sessionID, rec, &st)
 		}
 		p.pushToast(locales.WtSyncAbortToast(), "success")
-		p.refreshGitAndManaged(sessionID)
+		p.refreshGitAndManaged(sessionID, activeSnap)
 	}()
 }
 
@@ -171,6 +185,7 @@ func (p *Plugin) runManualClean() {
 	}
 	p.settings.cleaning = true
 	p.uiMu.Unlock()
+	_, activeSnap := p.snapshotSessionsOnUI()
 	p.requestRepaint()
 
 	go func() {
@@ -182,14 +197,14 @@ func (p *Plugin) runManualClean() {
 		}()
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 30*time.Second)
 		defer cancel()
-		_, active := p.collectSessionIDs()
+		_, active := p.collectSessionIDs(ctx, nil, activeSnap)
 		res, err := p.engine.AutoClean(ctx, active, true)
 		if err != nil {
 			p.pushToast(locales.WtSettingsDeleteFailedToast(err.Error()), "error")
 			return
 		}
 		p.reloadConfigAndRecords()
-		p.refreshManagedListAsync()
+		p.refreshManagedListWithSnapshot(active)
 		p.pushToast(locales.WtSettingsCleanedToast(len(res.CleanedSessionIDs)), "success")
 	}()
 }
@@ -198,6 +213,7 @@ func (p *Plugin) runDeleteManagedWorktree(item wt.ManagedWorktree) {
 	if p.engine == nil {
 		return
 	}
+	_, activeSnap := p.snapshotSessionsOnUI()
 	go func() {
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 20*time.Second)
 		defer cancel()
@@ -206,25 +222,109 @@ func (p *Plugin) runDeleteManagedWorktree(item wt.ManagedWorktree) {
 			return
 		}
 		p.removeSnapshot(item.SessionID)
-		p.refreshManagedListAsync()
+		p.refreshManagedListWithSnapshot(activeSnap)
 		p.pushToast(locales.WtSettingsDeleteSuccessToast(item.Record.Branch), "success")
 	}()
 }
 
-func (p *Plugin) refreshGitAndManaged(sessionID string) {
-	if p.app != nil && p.app.Bus.RefreshGitStatusFor != nil {
-		if snap, ok := p.snapshotOf(sessionID); ok {
-			cwd := snap.Record.CWD
-			repo := snap.Record.RepoRoot
-			p.runUI(func() {
-				if cwd != "" {
-					p.app.Bus.RefreshGitStatusFor(cwd, true)
-				}
-				if repo != "" {
-					p.app.Bus.RefreshGitStatusFor(repo, true)
-				}
-			})
+func (p *Plugin) refreshGitAndManaged(sessionID string, activeSnap map[string]bool) {
+	if snap, ok := p.snapshotOf(sessionID); ok {
+		cwd := snap.Record.CWD
+		repo := snap.Record.RepoRoot
+		p.runUI(func() {
+			if p.app == nil || p.app.Bus.RefreshGitStatusFor == nil {
+				return
+			}
+			if cwd != "" {
+				p.app.Bus.RefreshGitStatusFor(cwd, true)
+			}
+			if repo != "" {
+				p.app.Bus.RefreshGitStatusFor(repo, true)
+			}
+		})
+	}
+	p.refreshManagedListWithSnapshot(activeSnap)
+}
+
+func paneHasDraft(cp *state.ChatPane) bool {
+	if cp == nil {
+		return false
+	}
+	return strings.TrimSpace(cp.Composer.Input) != "" || (cp.Composer.PendingDraftSet && strings.TrimSpace(cp.Composer.PendingDraft) != "")
+}
+
+func appendDraftToPane(cp *state.ChatPane, text string) {
+	merged := text
+	if c := strings.TrimSpace(cp.Composer.Input); c != "" {
+		merged = c + "\n\n" + text
+	}
+	cp.Composer.Input = merged
+	cp.Composer.PendingDraft = merged
+	cp.Composer.PendingDraftSet = true
+	cp.Composer.PendingFocusEnd = true
+	cp.Composer.PendingFocus = true
+}
+
+func (p *Plugin) hasExistingDraftOnUI(sid string) bool {
+	a := p.app
+	if a == nil {
+		return false
+	}
+	if sid != "" {
+		if sw := a.SessionWindows[sid]; sw != nil && paneHasDraft(sw.Pane) {
+			return true
+		}
+		for _, cp := range []*state.ChatPane{a.Panes.Primary, a.Panes.Secondary} {
+			if cp != nil && cp.SessionID == sid && paneHasDraft(cp) {
+				return true
+			}
+		}
+		if sid != a.CurrentID {
+			d, ok := a.Drafts[sid]
+			return ok && strings.TrimSpace(d.Text) != ""
 		}
 	}
-	p.refreshManagedListAsync()
+	return strings.TrimSpace(a.Input) != "" || (a.PendingDraftSet && strings.TrimSpace(a.PendingDraft) != "")
+}
+
+func (p *Plugin) applyDraftOnUI(sid, text string) {
+	a := p.app
+	if a == nil {
+		return
+	}
+	if a.Bus.ApplyComposerDraft != nil {
+		a.Bus.ApplyComposerDraft(sid, text, true, nil)
+		return
+	}
+	if sid != "" {
+		if sw := a.SessionWindows[sid]; sw != nil && sw.Pane != nil {
+			appendDraftToPane(sw.Pane, text)
+			return
+		}
+		for _, cp := range []*state.ChatPane{a.Panes.Primary, a.Panes.Secondary} {
+			if cp != nil && cp.SessionID == sid && sid != a.CurrentID {
+				appendDraftToPane(cp, text)
+				return
+			}
+		}
+		if sid != a.CurrentID {
+			if a.Drafts == nil {
+				a.Drafts = map[string]state.SessionDraft{}
+			}
+			d := a.Drafts[sid]
+			if c := strings.TrimSpace(d.Text); c != "" {
+				d.Text = c + "\n\n" + text
+			} else {
+				d.Text = text
+			}
+			a.Drafts[sid] = d
+			return
+		}
+	}
+	merged := text
+	if c := strings.TrimSpace(a.Input); c != "" {
+		merged = c + "\n\n" + text
+	}
+	a.Input, a.PendingDraft = merged, merged
+	a.PendingDraftSet, a.PendingFocusEnd, a.PendingFocus = true, true, true
 }

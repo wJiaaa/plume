@@ -12,11 +12,15 @@ import (
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
 )
 
+// syncPageVisibleFromUI 仅在 UI 主线程同步当前拉取请求页可见态至原子位，
+// 供后台 45s 定时刷新协程无竞态读取。
+func (p *Plugin) syncPageVisibleFromUI() {
+	visible := p.app != nil && p.app.ActivePluginRailPage == domain.RailPageID && !p.app.SettingsOpen
+	p.pageVisible.Store(visible)
+}
+
 func (p *Plugin) isPRPageVisible() bool {
-	if p.app == nil {
-		return false
-	}
-	return p.app.ActivePluginRailPage == domain.RailPageID && !p.app.SettingsOpen
+	return p.pageVisible.Load()
 }
 
 func (p *Plugin) runRefreshLoop(ctx context.Context, done chan struct{}) {
@@ -49,6 +53,7 @@ func (p *Plugin) runRefreshLoop(ctx context.Context, done chan struct{}) {
 
 // observePageVisibilityAndFocus 在每次渲染 PR 页时检测窗口回焦与过期刷新（45s 过期或上次断网恢复）。
 func (p *Plugin) observePageVisibilityAndFocus() {
+	p.syncPageVisibleFromUI()
 	now := p.now()
 	focused := true
 	if p.app != nil && p.app.IsWindowFocused != nil {

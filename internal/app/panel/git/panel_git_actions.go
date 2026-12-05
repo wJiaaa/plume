@@ -147,7 +147,12 @@ func (a *view) loadGitDiffCacheEntry(st *state.GitPanelState, key, displayPath s
 			entry.OldEmpty, entry.NewEmpty = detail.OldText == "", detail.NewText == ""
 			entry.DiffState, entry.Fit = ds, fit
 			if !detail.IsImage && !detail.Binary && (strings.HasPrefix(key, "s:") || strings.HasPrefix(key, "u:")) {
-				gitDiffComments.ReconcileFile(root, displayPath, splitDiffTextLines(detail.OldText), splitDiffTextLines(detail.NewText))
+				oldLines, newLines := splitDiffTextLines(detail.OldText), splitDiffTextLines(detail.NewText)
+				scopedPath := scopedDiffCommentPath(key, displayPath)
+				gitDiffComments.ReconcileFile(root, scopedPath, oldLines, newLines)
+				if strings.HasPrefix(key, "u:") {
+					gitDiffComments.ReconcileFile(root, displayPath, oldLines, newLines)
+				}
 			}
 			if a.Bus.NotifyPopoutWindows != nil {
 				a.Bus.NotifyPopoutWindows()

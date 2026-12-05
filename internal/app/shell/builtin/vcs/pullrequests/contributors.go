@@ -47,6 +47,7 @@ func (p *Plugin) OpenPullRequestsPage(c *ui.Context, selectPRKey string) {
 	if p.app != nil {
 		p.app.OpenPluginRailPage(domain.RailPageID)
 	}
+	p.syncPageVisibleFromUI()
 	p.requestRepaint()
 	if c != nil {
 		c.Invalidate()

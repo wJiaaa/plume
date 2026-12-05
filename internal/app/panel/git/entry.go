@@ -78,7 +78,44 @@ func ToggleGitChangeFile(a *state.App, st *state.GitPanelState, ch gitutil.FileC
 
 // --- 图片 Diff 后台安全解码与行级 Diff 评论状态 ---
 
-const gitDiffImageMaxSide = 1024
+const (
+	gitDiffImageMaxSide      = 1024
+	diffCommentScopeStaged   = "staged::"
+	diffCommentScopeUnstaged = "unstaged::"
+)
+
+func scopedDiffCommentPath(itemKey, rawPath string) string {
+	clean := filepath.ToSlash(strings.TrimSpace(rawPath))
+	if clean == "" || strings.HasPrefix(clean, diffCommentScopeStaged) || strings.HasPrefix(clean, diffCommentScopeUnstaged) {
+		return clean
+	}
+	if strings.HasPrefix(itemKey, "s:") {
+		return diffCommentScopeStaged + clean
+	}
+	if strings.HasPrefix(itemKey, "u:") {
+		return diffCommentScopeUnstaged + clean
+	}
+	return clean
+}
+
+func cleanDiffCommentPath(storedPath string) string {
+	if p, ok := strings.CutPrefix(storedPath, diffCommentScopeStaged); ok {
+		return p
+	}
+	if p, ok := strings.CutPrefix(storedPath, diffCommentScopeUnstaged); ok {
+		return p
+	}
+	return storedPath
+}
+
+func listScopedDiffComments(repoRoot, itemKey, rawPath string) []diffstream.DiffComment {
+	scoped := scopedDiffCommentPath(itemKey, rawPath)
+	out := gitDiffComments.ListForFile(repoRoot, scoped)
+	if strings.HasPrefix(itemKey, "u:") && scoped != filepath.ToSlash(strings.TrimSpace(rawPath)) {
+		out = append(out, gitDiffComments.ListForFile(repoRoot, rawPath)...)
+	}
+	return out
+}
 
 var gitDiffComments = diffstream.NewCommentStore()
 
@@ -213,7 +250,7 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 		openDraft(r)
 	}
 
-	comments := gitDiffComments.ListForFile(root, item.Path)
+	comments := listScopedDiffComments(root, item.Key, item.Path)
 	draft := getDiffDraft(st)
 	hasDraft := draft != nil && draft.itemKey == item.Key && draft.repoRoot == root
 	if len(comments) == 0 && !hasDraft {
@@ -277,11 +314,13 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 						gitDiffComments.Update(root, draft.editingID, body)
 					} else {
 						anchor, excerpt := buildDiffCommentExcerpt(entry, draft.side, draft.startLine, draft.endLine)
+						storedPath := scopedDiffCommentPath(item.Key, item.Path)
 						gitDiffComments.Add(root, diffstream.DiffComment{
-							Path:       item.Path,
+							Path:       storedPath,
 							Side:       draft.side,
 							StartLine:  draft.startLine,
 							EndLine:    draft.endLine,
+							AnchorKey:  diffstream.BuildRowKey(storedPath, draft.side, draft.endLine, anchor),
 							AnchorText: anchor,
 							Excerpt:    excerpt,
 							Body:       body,
@@ -312,7 +351,7 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 					setDiffDraft(st, &diffCommentDraft{
 						repoRoot:   root,
 						itemKey:    item.Key,
-						path:       cm.Path,
+						path:       cleanDiffCommentPath(cm.Path),
 						side:       cm.Side,
 						startLine:  cm.StartLine,
 						endLine:    cm.EndLine,
@@ -331,14 +370,27 @@ func (a *view) wireGitDiffComments(c *ui.Context, tabID int, st *state.GitPanelS
 	}
 }
 
-func (a *view) isPopoutGitTab(tab *state.PanelTab) bool {
-	if tab == nil {
-		return false
-	}
-	for _, pw := range a.PanelWindows {
-		if pw != nil && pw.Tab == tab {
-			return true
+// resolveGitTabOwnerSessionID 优先返回独立弹出窗的 OwnerSessionID 或所属会话面板 ID，避免跨会话串发 Diff 评论。
+func (a *view) resolveGitTabOwnerSessionID(tab *state.PanelTab) (sessionID string, popout bool) {
+	if tab != nil {
+		for _, pw := range a.PanelWindows {
+			if pw != nil && pw.Tab == tab {
+				if sid := strings.TrimSpace(pw.OwnerSessionID); sid != "" {
+					return sid, true
+				}
+				return a.CurrentID, true
+			}
+		}
+		for sid, sp := range a.SessionPanels {
+			if sp == nil || strings.TrimSpace(sid) == "" {
+				continue
+			}
+			for _, t := range sp.Tabs {
+				if t == tab {
+					return strings.TrimSpace(sid), false
+				}
+			}
 		}
 	}
-	return false
+	return a.CurrentID, false
 }

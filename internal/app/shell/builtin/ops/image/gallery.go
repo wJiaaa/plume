@@ -23,6 +23,7 @@ func (p *Plugin) RailPages(m locales.Messages) []stateplugins.RailPageSpec {
 	if p == nil || !p.enabled.Load() {
 		return nil
 	}
+	p.syncHostSnapshotOnUI()
 	return []stateplugins.RailPageSpec{{
 		ID:      galleryRailPageID,
 		Title:   m.GalleryPageTitle(),

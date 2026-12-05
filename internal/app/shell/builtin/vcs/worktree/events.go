@@ -23,13 +23,18 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	sid := strings.TrimSpace(ev.SessionID)
 	switch ev.Kind {
 	case stateplugins.EventSessionArchived:
+		_, activeSnap := p.snapshotSessionsOnUI()
 		if ev.Archived {
-			go p.handleArchiveDetach(sid)
+			delete(activeSnap, sid)
+			go p.handleArchiveDetach(sid, activeSnap)
 		} else {
-			go p.handleUnarchiveRestore(sid)
+			activeSnap[sid] = true
+			go p.handleUnarchiveRestore(sid, activeSnap)
 		}
 	case stateplugins.EventSessionDeleted:
-		go p.handleSessionDelete(sid)
+		_, activeSnap := p.snapshotSessionsOnUI()
+		delete(activeSnap, sid)
+		go p.handleSessionDelete(sid, activeSnap)
 	case stateplugins.EventTurnFinished, stateplugins.EventSessionOpened:
 		if _, exists := p.snapshotOf(sid); !exists {
 			if rec, ok, err := p.engine.Store().GetSession(sid); err == nil && ok {
@@ -40,7 +45,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	}
 }
 
-func (p *Plugin) handleArchiveDetach(sessionID string) {
+func (p *Plugin) handleArchiveDetach(sessionID string, activeSnap map[string]bool) {
 	ctx, cancel := context.WithTimeout(p.lifeContext(), 20*time.Second)
 	defer cancel()
 	res, err := p.engine.DetachOnArchive(ctx, sessionID)
@@ -52,27 +57,27 @@ func (p *Plugin) handleArchiveDetach(sessionID string) {
 	} else if res.Detached {
 		p.setRecordSnapshot(sessionID, res.Record, &wt.ProbeStatus{Exists: false})
 	}
-	_, active := p.collectSessionIDs()
+	_, active := p.collectSessionIDs(ctx, nil, activeSnap)
 	_, _ = p.engine.AutoClean(ctx, active, false)
 	p.reloadConfigAndRecords()
-	p.refreshManagedListAsync()
+	p.refreshManagedListWithSnapshot(active)
 	p.requestRepaint()
 }
 
-func (p *Plugin) handleUnarchiveRestore(sessionID string) {
+func (p *Plugin) handleUnarchiveRestore(sessionID string, activeSnap map[string]bool) {
 	if _, err := p.RestoreSessionWorktreeIfNeeded(sessionID); err != nil {
 		return
 	}
-	p.refreshManagedListAsync()
+	p.refreshManagedListWithSnapshot(activeSnap)
 	p.requestRepaint()
 }
 
-func (p *Plugin) handleSessionDelete(sessionID string) {
+func (p *Plugin) handleSessionDelete(sessionID string, activeSnap map[string]bool) {
 	ctx, cancel := context.WithTimeout(p.lifeContext(), 20*time.Second)
 	defer cancel()
 	_ = p.engine.RemoveOnDelete(ctx, sessionID)
 	p.removeSnapshot(sessionID)
-	p.refreshManagedListAsync()
+	p.refreshManagedListWithSnapshot(activeSnap)
 	p.requestRepaint()
 }
 
@@ -88,15 +93,27 @@ func (p *Plugin) PrepareSessionWorktreeBeforeSend(sessionID, projectID, cwd stri
 	if sid == "" || pid == "" || srcCWD == "" {
 		return "", nil
 	}
-	if !p.app.Prefs.WorktreeEnabledForProject(pid) {
+	ctx := p.lifeContext()
+	var (
+		wtEnabled  bool
+		projRoot   string
+		activeSnap map[string]bool
+		runInitFn  func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	)
+	if !p.readOnUI(ctx, func() {
+		wtEnabled = p.app.Prefs.WorktreeEnabledForProject(pid)
+		projRoot = p.projectPathOnUI(pid)
+		_, activeSnap = p.snapshotSessionsOnUI()
+		runInitFn = p.app.Bus.RunWorktreeInit
+	}) || !wtEnabled {
 		return "", nil
 	}
 	// 非 Git 仓库不建树也不报错，静默保持原目录。
-	if _, _, err := wt.ComputeRepoAndSubDir(p.lifeContext(), srcCWD); err != nil {
+	if _, _, err := wt.ComputeRepoAndSubDir(ctx, srcCWD); err != nil {
 		return "", nil
 	}
 
-	rec, err := p.engine.Create(p.lifeContext(), wt.CreateOptions{
+	rec, err := p.engine.Create(ctx, wt.CreateOptions{
 		SessionID: sid,
 		ProjectID: pid,
 		SourceCWD: srcCWD,
@@ -107,11 +124,11 @@ func (p *Plugin) PrepareSessionWorktreeBeforeSend(sessionID, projectID, cwd stri
 		return "", err
 	}
 
-	st := wt.ProbeSession(p.lifeContext(), rec)
+	st := wt.ProbeSession(ctx, rec)
 	p.setRecordSnapshot(sid, rec, &st)
 	p.syncSessionCWD(sid, pid, rec.CWD)
-	p.triggerWorktreeInitScript(sid, pid, rec)
-	p.refreshManagedListAsync()
+	p.triggerWorktreeInitScript(sid, pid, rec, projRoot, runInitFn)
+	p.refreshManagedListWithSnapshot(activeSnap)
 	return rec.CWD, nil
 }
 
@@ -129,11 +146,20 @@ func (p *Plugin) RestoreSessionWorktreeIfNeeded(sessionID string) (string, error
 		return "", err
 	}
 
-	fallbackCWD := p.projectPathFor(rec.Project)
+	ctx := p.lifeContext()
+	var (
+		fallbackRoot string
+		runInitFn    func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	)
+	p.readOnUI(ctx, func() {
+		fallbackRoot = p.projectPathOnUI(rec.Project)
+		runInitFn = p.app.Bus.RunWorktreeInit
+	})
+	fallbackCWD := fallbackRoot
 	if fallbackCWD != "" && rec.SubDir != "" {
 		fallbackCWD = wt.MapSubDir(fallbackCWD, rec.SubDir)
 	}
-	res, err := p.engine.EnsureCheckedOut(p.lifeContext(), sid, fallbackCWD)
+	res, err := p.engine.EnsureCheckedOut(ctx, sid, fallbackCWD)
 	if err != nil {
 		return "", err
 	}
@@ -141,13 +167,13 @@ func (p *Plugin) RestoreSessionWorktreeIfNeeded(sessionID string) (string, error
 		return "", nil
 	}
 	if res.Restored || res.FellBack {
-		st := wt.ProbeSession(p.lifeContext(), res.Record)
+		st := wt.ProbeSession(ctx, res.Record)
 		p.setRecordSnapshot(sid, res.Record, &st)
 		if res.CWD != "" {
 			p.syncSessionCWD(sid, res.Record.Project, res.CWD)
 		}
 		if res.Restored {
-			p.triggerWorktreeInitScript(sid, res.Record.Project, res.Record)
+			p.triggerWorktreeInitScript(sid, res.Record.Project, res.Record, fallbackRoot, runInitFn)
 		}
 		return res.CWD, nil
 	}
@@ -184,12 +210,16 @@ func (p *Plugin) syncSessionCWD(sessionID, projectID, newCWD string) {
 	})
 }
 
-func (p *Plugin) triggerWorktreeInitScript(sessionID, projectID string, rec wt.SessionRecord) {
-	if p.app == nil || p.app.Bus.RunWorktreeInit == nil || strings.TrimSpace(rec.CWD) == "" {
+func (p *Plugin) triggerWorktreeInitScript(
+	sessionID, projectID string,
+	rec wt.SessionRecord,
+	projRoot string,
+	runInitFn func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error),
+) {
+	if runInitFn == nil || strings.TrimSpace(rec.CWD) == "" {
 		return
 	}
-	projRoot := p.projectPathFor(projectID)
-	if projRoot == "" {
+	if strings.TrimSpace(projRoot) == "" {
 		projRoot = rec.RepoRoot
 	}
 	req := corescripts.WorktreeInitRequest{
@@ -201,11 +231,11 @@ func (p *Plugin) triggerWorktreeInitScript(sessionID, projectID string, rec wt.S
 	go func() {
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 2*time.Minute)
 		defer cancel()
-		_, _ = p.app.Bus.RunWorktreeInit(ctx, req)
+		_, _ = runInitFn(ctx, req)
 	}()
 }
 
-func (p *Plugin) projectPathFor(projectID string) string {
+func (p *Plugin) projectPathOnUI(projectID string) string {
 	if p.app == nil || strings.TrimSpace(projectID) == "" {
 		return ""
 	}
@@ -217,10 +247,10 @@ func (p *Plugin) projectPathFor(projectID string) string {
 	return ""
 }
 
-// SendDiffCommentsToAgent 将 Git 面板聚合的 Diff 评论发送给 Agent：
+// SendDiffCommentsToAgent 将 Git 面板聚合的 Diff 评论发送给目标会话的 Agent：
 // 1) 弹出窗触发时先切回主窗口；
-// 2) 输入框为空且宿主支持直接提交时直发；
-// 3) 输入框已有草稿时追加到草稿末尾并聚焦。
+// 2) 目标会话输入框已有草稿时经 Bus.ApplyComposerDraft 追加到目标窗格/独立窗/离线草稿；
+// 3) 目标会话空框且支持直接提交时直发，否则走 ApplyComposerDraft 落草稿。
 // 该能力属于 Git 面板核心交互，不因 Worktree 插件停用而被阻断。
 func (p *Plugin) SendDiffCommentsToAgent(sessionID, prompt string, fromPopout bool) {
 	if p.app == nil {
@@ -231,22 +261,27 @@ func (p *Plugin) SendDiffCommentsToAgent(sessionID, prompt string, fromPopout bo
 		return
 	}
 	p.runUI(func() {
+		sid := strings.TrimSpace(sessionID)
+		if sid == "" {
+			sid = strings.TrimSpace(p.app.CurrentID)
+		}
 		if fromPopout && p.app.FocusMainWindow != nil {
 			p.app.FocusMainWindow()
 		}
-		if sid := strings.TrimSpace(sessionID); sid != "" && sid != p.app.CurrentID && p.app.Bus.OpenSession != nil {
-			p.app.Bus.OpenSession(sid)
-		}
-		if cur := strings.TrimSpace(p.app.Input); cur != "" {
-			p.app.Input = cur + "\n\n" + text
-			p.app.PendingDraft = p.app.Input
-			p.app.PendingDraftSet = true
-			p.app.PendingFocusEnd = true
-			p.app.PendingFocus = true
+		if p.hasExistingDraftOnUI(sid) {
+			p.applyDraftOnUI(sid, text)
 			p.app.PushToast(ui.Toast{Title: locales.GitP8CommentsAppendedToast(countPromptComments(text)), Type: "info"})
 			return
 		}
-		if p.app.Bus.SubmitComposer != nil {
+		if sid != "" && sid != p.app.CurrentID && p.app.Bus.OpenSession != nil {
+			p.app.Bus.OpenSession(sid)
+		}
+		if p.hasExistingDraftOnUI(sid) {
+			p.applyDraftOnUI(sid, text)
+			p.app.PushToast(ui.Toast{Title: locales.GitP8CommentsAppendedToast(countPromptComments(text)), Type: "info"})
+			return
+		}
+		if p.app.Bus.SubmitComposer != nil && (sid == "" || sid == p.app.CurrentID) {
 			p.app.Bus.SubmitComposer(text, false, func(s string) {
 				p.app.Input = s
 				p.app.PendingDraft = s
@@ -255,11 +290,8 @@ func (p *Plugin) SendDiffCommentsToAgent(sessionID, prompt string, fromPopout bo
 			p.app.PushToast(ui.Toast{Title: locales.GitP8CommentsSentToast(countPromptComments(text)), Type: "success"})
 			return
 		}
-		p.app.Input = text
-		p.app.PendingDraft = text
-		p.app.PendingDraftSet = true
-		p.app.PendingFocusEnd = true
-		p.app.PendingFocus = true
+		p.applyDraftOnUI(sid, text)
+		p.app.PushToast(ui.Toast{Title: locales.GitP8CommentsAppendedToast(countPromptComments(text)), Type: "info"})
 	})
 }
 

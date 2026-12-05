@@ -3,6 +3,7 @@ package pullrequests
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"time"
 
@@ -29,12 +30,13 @@ func (p *Plugin) handoffPRToAgent(c *ui.Context, m locales.Messages, pr forge.PR
 		})
 	}
 
+	dataDir := p.resolveDataDir(nil)
 	prepare := func() {
 		matchedProj, matched := domain.MatchLocalProject(p.activeCtx(), projects, pr)
 		mdPath := ""
 		if !matched {
 			var err error
-			_, mdPath, err = domain.EnsurePRWorkspace(p.resolveDataDir(nil), pr, detail)
+			_, mdPath, err = domain.EnsurePRWorkspace(dataDir, pr, detail)
 			if err != nil {
 				p.notifyToast(err.Error(), true)
 				return
@@ -67,6 +69,7 @@ func (p *Plugin) applyHandoffDraftOnUI(c *ui.Context, m locales.Messages, matche
 	}
 	// 离开拉取请求页，回到主对话视图。
 	a.LeavePluginRailPage()
+	p.syncPageVisibleFromUI()
 
 	// 先保留当前输入框中的既有草稿文本，确保绝不覆盖或丢失用户正在写的内容。
 	existing := strings.TrimSpace(a.Input)
@@ -187,9 +190,36 @@ func (p *Plugin) notifyToast(text string, isError bool) {
 	}
 }
 
+// isSafeExternalHTTPURL 仅放行带合法主机的 http:// 与 https:// 外链，
+// 强拦截 file://、smb://、javascript:、UNC 路径（\\server\share、//server/share）与含控制字符的输入。
+func isSafeExternalHTTPURL(raw string) bool {
+	u := strings.TrimSpace(raw)
+	if u == "" || strings.HasPrefix(u, "\\\\") || strings.HasPrefix(u, "//") {
+		return false
+	}
+	for _, r := range u {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed == nil || parsed.Opaque != "" {
+		return false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	return strings.TrimSpace(parsed.Host) != ""
+}
+
 func (p *Plugin) openURL(raw string) {
 	u := strings.TrimSpace(raw)
 	if u == "" {
+		return
+	}
+	if !isSafeExternalHTTPURL(u) {
+		p.notifyToast("已拦截不安全外链：仅允许打开 http:// 或 https:// 链接", true)
 		return
 	}
 	if p.app != nil && p.app.Bus.OpenURL != nil {

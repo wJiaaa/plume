@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	imgclient "plume/internal/core/llm/images"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
@@ -36,17 +37,27 @@ var (
 	_ stateplugins.SessionEventSubscriber = (*Plugin)(nil)
 )
 
+type hostConfigSnapshot struct {
+	ready          bool
+	imageModel     string
+	providers      []llm.ProviderConfig
+	gatewayBaseURL string
+	gatewayAPIKey  string
+	sessions       map[string]domain.SessionMeta
+}
+
 // Plugin 是 plume.image 内置插件的 L3 宿主适配器。
 type Plugin struct {
 	app *state.App
 
-	mu      sync.RWMutex
-	host    stateplugins.HostContext
-	store   *domain.Store
-	client  *imgclient.Client
-	tool    *domain.Tool
-	running map[string]bool
-	enabled atomic.Bool
+	mu       sync.RWMutex
+	host     stateplugins.HostContext
+	store    *domain.Store
+	client   *imgclient.Client
+	tool     *domain.Tool
+	running  map[string]bool
+	hostSnap hostConfigSnapshot
+	enabled  atomic.Bool
 
 	uiMu          sync.Mutex
 	galleryScroll ui.ScrollState
@@ -112,6 +123,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		},
 	})
 	p.mu.Unlock()
+	p.syncHostSnapshotOnUI()
 	p.enabled.Store(true)
 	p.requestRepaint()
 	return nil
@@ -125,6 +137,7 @@ func (p *Plugin) Deactivate(context.Context) error {
 	p.host = nil
 	p.tool = nil
 	clear(p.running)
+	p.hostSnap = hostConfigSnapshot{}
 	p.mu.Unlock()
 
 	p.uiMu.Lock()
@@ -194,6 +207,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	if p == nil || !p.enabled.Load() || strings.TrimSpace(ev.SessionID) == "" {
 		return
 	}
+	p.syncHostSnapshotOnUI()
 	sid := strings.TrimSpace(ev.SessionID)
 	switch ev.Kind {
 	case stateplugins.EventTurnStarted:
@@ -257,12 +271,105 @@ func (p *Plugin) requestRepaint() {
 	}
 }
 
+func cloneProviderConfigs(src []llm.ProviderConfig) []llm.ProviderConfig {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]llm.ProviderConfig, len(src))
+	for i, prov := range src {
+		cp := prov
+		if len(prov.Models) > 0 {
+			cp.Models = append([]llm.ProviderModel(nil), prov.Models...)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+// syncHostSnapshotOnUI 仅在 UI 主线程抓取生图所需的配置、供应商与会话元数据只读快照，
+// 彻底避免 Tool.Execute 后台 goroutine 无锁读 p.app 引发 Data Race。
+func (p *Plugin) syncHostSnapshotOnUI() {
+	if p == nil || p.app == nil {
+		return
+	}
+	var all []llm.ProviderConfig
+	if p.app.Bus.AllDisplayProviders != nil {
+		all = p.app.Bus.AllDisplayProviders()
+	} else {
+		all = make([]llm.ProviderConfig, 0, len(p.app.Providers)+len(p.app.ChatgptProviders))
+		all = append(all, p.app.Providers...)
+		all = append(all, p.app.ChatgptProviders...)
+	}
+	sessMap := make(map[string]domain.SessionMeta, len(p.app.Sessions))
+	for _, s := range p.app.Sessions {
+		sessMap[s.ID] = domain.SessionMeta{Title: s.Title, ParentID: s.ParentID()}
+	}
+	snap := hostConfigSnapshot{
+		ready:          true,
+		imageModel:     strings.TrimSpace(p.app.Prefs.ImageModel),
+		providers:      cloneProviderConfigs(all),
+		gatewayBaseURL: strings.TrimSpace(p.app.Gateway.BaseURL),
+		gatewayAPIKey:  p.app.Gateway.APIKey,
+		sessions:       sessMap,
+	}
+	p.mu.Lock()
+	p.hostSnap = snap
+	p.mu.Unlock()
+}
+
+func (p *Plugin) readHostSnapshot() hostConfigSnapshot {
+	p.mu.RLock()
+	snap := p.hostSnap
+	p.mu.RUnlock()
+	return snap
+}
+
+func (p *Plugin) sampleHostSnapshot(ctx context.Context) hostConfigSnapshot {
+	if p == nil || p.app == nil {
+		return hostConfigSnapshot{}
+	}
+	if p.app.Update != nil {
+		done := make(chan struct{})
+		p.app.Update(func() {
+			defer close(done)
+			p.syncHostSnapshotOnUI()
+		})
+		if ctx != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+		} else {
+			timer := time.NewTimer(200 * time.Millisecond)
+			select {
+			case <-done:
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
+		return p.readHostSnapshot()
+	}
+	snap := p.readHostSnapshot()
+	if !snap.ready {
+		p.syncHostSnapshotOnUI()
+		snap = p.readHostSnapshot()
+	}
+	return snap
+}
+
 func (p *Plugin) sessionMetaFor(sessionID string) domain.SessionMeta {
-	if p.app == nil || sessionID == "" {
+	if p == nil || p.app == nil || strings.TrimSpace(sessionID) == "" {
 		return domain.SessionMeta{}
 	}
-	if s, ok := p.app.FindSession(sessionID); ok {
-		return domain.SessionMeta{Title: s.Title, ParentID: s.ParentID()}
+	snap := p.readHostSnapshot()
+	if snap.ready {
+		if meta, ok := snap.sessions[sessionID]; ok {
+			return meta
+		}
+	}
+	snap = p.sampleHostSnapshot(nil)
+	if meta, ok := snap.sessions[sessionID]; ok {
+		return meta
 	}
 	return domain.SessionMeta{}
 }

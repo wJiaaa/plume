@@ -41,6 +41,7 @@ var (
 	_ stateplugins.BuiltinPlugin                 = (*Plugin)(nil)
 	_ stateplugins.Prioritized                   = (*Plugin)(nil)
 	_ stateplugins.RailPageContributor           = (*Plugin)(nil)
+	_ stateplugins.RailPageOverlayContributor    = (*Plugin)(nil)
 	_ stateplugins.EnvironmentSectionContributor = (*Plugin)(nil)
 	_ stateplugins.AgentContributor              = (*Plugin)(nil)
 	_ stateplugins.CommandContributor            = (*Plugin)(nil)
@@ -101,6 +102,7 @@ type Plugin struct {
 	runCancel     context.CancelFunc
 	loopDone      chan struct{}
 	enabled       atomic.Bool
+	pageVisible   atomic.Bool
 
 	// 页面与刷新交互态（均受 uiMu 保护，保证并发刷新与渲染安全）
 	uiMu           sync.Mutex
@@ -241,6 +243,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	}
 
 	p.enabled.Store(true)
+	p.syncPageVisibleFromUI()
 	go p.runRefreshLoop(runCtx, done)
 
 	// 激活后若已有已启用账号，在后台异步触发首次拉取（无头测试无 Update 时不抢占）。
@@ -256,6 +259,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 热停用拉取请求插件：取消后台刷新协程并等待完全回收，清理瞬态浮层与缓存。
 func (p *Plugin) Deactivate(ctx context.Context) error {
 	p.enabled.Store(false)
+	p.pageVisible.Store(false)
 
 	p.mu.Lock()
 	cancel := p.runCancel

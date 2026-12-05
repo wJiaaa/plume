@@ -22,8 +22,10 @@ import (
 // RailPages 向活动栏注册「拉取请求」页面入口，并上报「等你审查」待处理角标计数。
 func (p *Plugin) RailPages(m locales.Messages) []stateplugins.RailPageSpec {
 	if !p.enabled.Load() {
+		p.pageVisible.Store(false)
 		return nil
 	}
+	p.syncPageVisibleFromUI()
 	badge := 0
 	if svc := p.Service(); svc != nil {
 		badge = svc.Snapshot().WaitingReviewCount()
@@ -191,6 +193,18 @@ func (p *Plugin) selectPR(c *ui.Context, pr forge.PRSummary, fromUser bool) {
 	}
 }
 
+// HasRailPageOverlay 报告拉取请求主舞台页内当前是否有确认弹窗或账号筛选下拉，
+// 供宿主 Escape 快捷键优先交由页内浮层消费而非直接退出独立页。
+func (p *Plugin) HasRailPageOverlay() bool {
+	if p == nil {
+		return false
+	}
+	p.uiMu.Lock()
+	open := p.pendingConfirm != nil || p.acctMenuOpen
+	p.uiMu.Unlock()
+	return open
+}
+
 func (p *Plugin) openHostingSettings(c *ui.Context) {
 	if p.app == nil {
 		return
@@ -198,6 +212,7 @@ func (p *Plugin) openHostingSettings(c *ui.Context) {
 	p.app.SettingsOpen = true
 	p.app.SettingsSection = state.SecHosting
 	p.app.SettingsScroll = ui.ScrollState{}
+	p.syncPageVisibleFromUI()
 	if c != nil {
 		c.Invalidate()
 	}

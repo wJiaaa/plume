@@ -53,12 +53,14 @@ type settingsUIState struct {
 }
 
 type composerUIState struct {
-	menuOpen      bool
-	menuSessionID string
-	menuAnchor    ui.Handle
-	errorModalSID string
-	errorModalMsg string
-	busySessionID string
+	menuOpen       bool
+	menuSessionID  string
+	menuSlotKey    string
+	menuAnchors    map[string]*ui.Handle
+	errorModalSID  string
+	errorModalSlot string
+	errorModalMsg  string
+	busySessionID  string
 }
 
 // Plugin 是 plume.worktree 内置插件的 L3 原生宿主适配器。
@@ -95,6 +97,7 @@ func New(a *state.App) *Plugin {
 		snaps:    map[string]sessionSnapshot{},
 		probing:  map[string]bool{},
 		cfg:      cfg,
+		composer: composerUIState{menuAnchors: map[string]*ui.Handle{}},
 		revealFn: func(path string) { mygo.Shell.ShowItemInFolder(path) },
 	}
 }
@@ -139,8 +142,9 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	p.reloadConfigAndRecords()
 	p.enabled.Store(true)
 
-	// 启动后台清理孤儿记录、执行按需自动清理，并预热活跃会话探测缓存。
-	go p.runStartupMaintenance()
+	// 主线程先拍会话与焦点快照，再启动后台清理与预热，消除后台无锁读 p.app 竞态。
+	existingSnap, activeSnap, currentID := p.snapshotStartupOnUI()
+	go p.runStartupMaintenance(existingSnap, activeSnap, currentID)
 	return nil
 }
 
@@ -155,7 +159,11 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.ResetSettingsOverlays()
 	p.uiMu.Lock()
 	p.composer.menuOpen = false
+	p.composer.menuSessionID = ""
+	p.composer.menuSlotKey = ""
+	clear(p.composer.menuAnchors)
 	p.composer.errorModalSID = ""
+	p.composer.errorModalSlot = ""
 	p.composer.errorModalMsg = ""
 	p.uiMu.Unlock()
 
@@ -230,4 +238,74 @@ func (p *Plugin) isSessionRunning(sessionID string) bool {
 		return true
 	}
 	return false
+}
+
+// readOnUI 将共享 UI 状态采样投递到主线程执行并同步等待结果（受 ctx 取消保护），
+// 彻底杜绝后台 goroutine 无锁读 p.app 的 Data Race。
+func (p *Plugin) readOnUI(ctx context.Context, fn func()) bool {
+	if fn == nil {
+		return false
+	}
+	if p.app == nil || p.app.Update == nil {
+		fn()
+		return true
+	}
+	done := make(chan struct{})
+	p.app.Update(func() {
+		defer close(done)
+		fn()
+	})
+	if ctx == nil {
+		<-done
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (p *Plugin) isSessionRunningAsync(ctx context.Context, sessionID string) bool {
+	running := false
+	p.readOnUI(ctx, func() {
+		running = p.isSessionRunning(sessionID)
+	})
+	return running
+}
+
+func (p *Plugin) snapshotSessionsOnUI() (existing map[string]bool, active map[string]bool) {
+	existing = map[string]bool{}
+	active = map[string]bool{}
+	if p.app == nil {
+		return existing, active
+	}
+	for _, s := range p.app.Sessions {
+		existing[s.ID] = true
+		if !s.Archived {
+			active[s.ID] = true
+		}
+	}
+	return existing, active
+}
+
+func (p *Plugin) snapshotStartupOnUI() (existing map[string]bool, active map[string]bool, currentID string) {
+	existing, active = p.snapshotSessionsOnUI()
+	if p.app != nil {
+		currentID = strings.TrimSpace(p.app.CurrentID)
+	}
+	return existing, active, currentID
+}
+
+func (p *Plugin) menuAnchorForLocked(slotKey string) *ui.Handle {
+	if p.composer.menuAnchors == nil {
+		p.composer.menuAnchors = map[string]*ui.Handle{}
+	}
+	h, ok := p.composer.menuAnchors[slotKey]
+	if !ok || h == nil {
+		h = &ui.Handle{}
+		p.composer.menuAnchors[slotKey] = h
+	}
+	return h
 }

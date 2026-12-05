@@ -1,14 +1,23 @@
 package image
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
 	"plume/internal/ui/tokens/theme"
@@ -130,5 +139,161 @@ func TestImagePluginCardsGalleryLineageAndActions(t *testing.T) {
 	plg.OnSessionEvent(stateplugins.SessionEvent{Kind: stateplugins.EventSessionDeleted, SessionID: "sess-main"})
 	if len(plg.Store().ListTopLevelByDay("")) != 0 {
 		t.Fatal("expected gallery records pruned on session deletion")
+	}
+}
+
+func TestImagePluginResolveModelAndSessionMetaZeroRace(t *testing.T) {
+	uiQueue := make(chan func(), 128)
+	stopUI := make(chan struct{})
+	uiDone := make(chan struct{})
+
+	app := &state.App{
+		DataDir: t.TempDir(),
+		HostBridgeState: state.HostBridgeState{
+			Update: func(fn func()) {
+				select {
+				case uiQueue <- fn:
+				case <-stopUI:
+				}
+			},
+		},
+	}
+
+	go func() {
+		defer close(uiDone)
+		for i := 0; ; i++ {
+			select {
+			case <-stopUI:
+				return
+			case fn := <-uiQueue:
+				fn()
+			default:
+				app.Prefs.ImageModel = "openai/gpt-image-1"
+				app.Providers = []llm.ProviderConfig{{
+					ID: "openai", Enabled: true, BaseURL: "https://api.example.com/v1", APIKey: "sk-test",
+					Models: []llm.ProviderModel{{ModelID: "gpt-image-1", Name: "GPT Image"}},
+				}}
+				app.ChatgptProviders = nil
+				app.Gateway.BaseURL = "https://gw.example.com"
+				app.Sessions = []session.Summary{{ID: "s-img", Title: "海报设计"}}
+				select {
+				case fn := <-uiQueue:
+					fn()
+				case <-stopUI:
+					return
+				case <-time.After(time.Millisecond):
+				}
+			}
+		}
+	}()
+
+	plg := New(app)
+	actDone := make(chan error, 1)
+	uiQueue <- func() { actDone <- plg.Activate(nil) }
+	if err := <-actDone; err != nil {
+		close(stopUI)
+		<-uiDone
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				ep, err := plg.resolveModelEndpoint(context.Background(), "")
+				if err != nil || ep.ModelID != "gpt-image-1" || ep.BaseURL != "https://api.example.com/v1" {
+					t.Errorf("resolveModelEndpoint 异常：ep=%+v err=%v", ep, err)
+					return
+				}
+				meta := plg.sessionMetaFor("s-img")
+				if meta.Title != "海报设计" {
+					t.Errorf("sessionMetaFor 异常：meta=%+v", meta)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	close(stopUI)
+	<-uiDone
+	_ = plg.Deactivate(context.Background())
+}
+
+func TestImagePluginDownloadAtomicAndApplyComposerDraft(t *testing.T) {
+	dataDir := t.TempDir()
+	mediaDir := domain.MediaDir(dataDir)
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("fake-png-atomic-bytes-123456")
+	if err := os.WriteFile(filepath.Join(mediaDir, "pic.png"), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := t.TempDir()
+	dstPath := filepath.Join(outDir, "exported.png")
+	doneCh := make(chan struct{})
+	var gotSID, gotText string
+	var gotAppend bool
+	var gotAttach []string
+
+	app := &state.App{
+		DataDir: dataDir,
+		Input:   "原主屏草稿",
+		HostBridgeState: state.HostBridgeState{
+			Update: func(fn func()) {
+				fn()
+				select {
+				case <-doneCh:
+				default:
+					close(doneCh)
+				}
+			},
+			SaveFileDialog: func(mygo.SaveDialogOptions) (string, error) {
+				return dstPath, nil
+			},
+		},
+	}
+	app.Bus.ApplyComposerDraft = func(sessionID, text string, appendMode bool, attachPaths []string) {
+		gotSID, gotText, gotAppend = sessionID, text, appendMode
+		gotAttach = append([]string(nil), attachPaths...)
+	}
+
+	plg := New(app)
+	m := locales.In("zh-Hans")
+	rec := domain.Record{ID: "r1", SessionID: "sess-right", Prompt: "sunset", MediaPath: "pic.png"}
+
+	// 1. 验证原子写盘无残留临时文件
+	plg.downloadRecordImage(m, rec)
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待画廊下载回调超时")
+	}
+	written, err := os.ReadFile(dstPath)
+	if err != nil || !bytes.Equal(written, payload) {
+		t.Fatalf("原子写盘内容不匹配：err=%v got=%q", err, written)
+	}
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ent := range entries {
+		if strings.HasPrefix(ent.Name(), ".plume-img-") {
+			t.Fatalf("原子写盘后不应残留临时文件：%s", ent.Name())
+		}
+	}
+
+	// 2. 验证 sendEditDraftToSession 改走 Bus.ApplyComposerDraft(sid, draftText, false, attachPaths)
+	plg.sendEditDraftToSession(m, rec, "把天空改成极光")
+	wantFull := filepath.Join(mediaDir, "pic.png")
+	if gotSID != "sess-right" || gotText != "把天空改成极光" || gotAppend || len(gotAttach) != 1 || gotAttach[0] != wantFull {
+		t.Fatalf("ApplyComposerDraft 参数异常：sid=%q text=%q append=%v attach=%v", gotSID, gotText, gotAppend, gotAttach)
+	}
+	if app.Input != "原主屏草稿" {
+		t.Fatalf("走 ApplyComposerDraft 时不应篡改单屏 app.Input，实际=%q", app.Input)
 	}
 }

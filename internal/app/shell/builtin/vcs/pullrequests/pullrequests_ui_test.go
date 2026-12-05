@@ -295,3 +295,243 @@ func TestSettingsVerifyBeforeSaveZeroEchoAndEnvironmentSection(t *testing.T) {
 		t.Fatalf("clicking env PR row must select %q, got %q", mc.prs[0].Key(), selKey)
 	}
 }
+
+func TestPROpenURLSchemeSecurity(t *testing.T) {
+	var opened []string
+	a := &state.App{DataDir: t.TempDir(), CurrentID: "s1"}
+	a.Bus.OpenURL = func(rawURL, _ string, _ bool) error {
+		opened = append(opened, rawURL)
+		return nil
+	}
+	p := New(a)
+
+	blocked := []string{
+		"file:///etc/passwd",
+		"smb://attacker/share/payload.exe",
+		`\\attacker\share\evil.bat`,
+		"//attacker/share/evil",
+		"javascript:alert(1)",
+		"https:no-host",
+		"http://",
+		"https://example.com/\r\nbad",
+	}
+	for _, raw := range blocked {
+		beforeToasts := len(a.PendingToasts)
+		p.openURL(raw)
+		if len(opened) != 0 {
+			t.Fatalf("危险外链 %q 必须被拦截，但被打开了：%v", raw, opened)
+		}
+		if len(a.PendingToasts) <= beforeToasts {
+			t.Fatalf("拦截危险外链 %q 应弹出错误提示 Toast", raw)
+		}
+	}
+
+	p.openURL("https://github.com/acme/core/pull/10")
+	p.openURL("http://gitlab.internal/acme/core/-/merge_requests/3")
+	if len(opened) != 2 || opened[0] != "https://github.com/acme/core/pull/10" || opened[1] != "http://gitlab.internal/acme/core/-/merge_requests/3" {
+		t.Fatalf("合法 http/https 外链应被放行，实际=%v", opened)
+	}
+}
+
+func TestPRRefreshVisibilityAtomicZeroRaceAndOverlayContributor(t *testing.T) {
+	a := &state.App{DataDir: t.TempDir()}
+	p := New(a)
+	p.SetTestOverrides(func(forge.ClientOptions) (forge.Client, error) {
+		return &mockClient{identity: forge.Identity{Username: "me"}}, nil
+	}, nil, time.Now)
+	if err := p.Activate(nil); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Deactivate(context.Background()) }()
+
+	// 1. 验证 RailPageOverlayContributor 契约与 Esc 保护判定
+	var ov stateplugins.RailPageOverlayContributor = p
+	if ov.HasRailPageOverlay() {
+		t.Fatal("初始无浮层时 HasRailPageOverlay 应为 false")
+	}
+	p.uiMu.Lock()
+	p.acctMenuOpen = true
+	p.uiMu.Unlock()
+	if !ov.HasRailPageOverlay() {
+		t.Fatal("账号筛选菜单打开时 HasRailPageOverlay 应为 true")
+	}
+	p.uiMu.Lock()
+	p.acctMenuOpen = false
+	p.pendingConfirm = &domain.ReviewSubmission{Number: 1}
+	p.uiMu.Unlock()
+	if !ov.HasRailPageOverlay() {
+		t.Fatal("提交确认弹窗打开时 HasRailPageOverlay 应为 true")
+	}
+	p.uiMu.Lock()
+	p.pendingConfirm = nil
+	p.uiMu.Unlock()
+	if ov.HasRailPageOverlay() {
+		t.Fatal("关闭全部页内浮层后 HasRailPageOverlay 应恢复为 false")
+	}
+
+	// 2. 验证后台并发读取 isPRPageVisible 与主线程反复切换页面/设置弹窗零 Data Race
+	msg := locales.In("zh-Hans")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			_ = p.isPRPageVisible()
+		}
+	}()
+	for i := range 200 {
+		if i%2 == 0 {
+			a.ActivePluginRailPage = domain.RailPageID
+			a.SettingsOpen = false
+		} else {
+			a.SettingsOpen = true
+		}
+		_ = p.RailPages(msg)
+	}
+	<-done
+
+	a.ActivePluginRailPage = domain.RailPageID
+	a.SettingsOpen = false
+	_ = p.RailPages(msg)
+	if !p.isPRPageVisible() {
+		t.Fatal("PR 页激活且设置关闭时 isPRPageVisible 应为 true")
+	}
+	p.openHostingSettings(nil)
+	if p.isPRPageVisible() {
+		t.Fatal("打开托管设置弹窗后 isPRPageVisible 应立即变为 false")
+	}
+}
+
+type blockingReviewClient struct {
+	mockClient
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingReviewClient) SubmitReview(ctx context.Context, req forge.ReviewRequest) error {
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-b.release
+	return b.mockClient.SubmitReview(ctx, req)
+}
+
+func TestPRReviewSubmittingDisablesInputAndPreservesConcurrentEdit(t *testing.T) {
+	uiCh := make(chan func(), 32)
+	a := &state.App{
+		DataDir: t.TempDir(),
+		HostBridgeState: state.HostBridgeState{
+			Update: func(fn func()) { uiCh <- fn },
+		},
+	}
+	bc := &blockingReviewClient{
+		mockClient: mockClient{identity: forge.Identity{Username: "reviewer"}},
+		started:    make(chan struct{}, 1),
+		release:    make(chan struct{}),
+	}
+	p := New(a)
+	p.SetTestOverrides(func(forge.ClientOptions) (forge.Client, error) { return bc, nil }, nil, time.Now)
+	if err := p.Activate(nil); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Deactivate(context.Background()) }()
+
+	acct, err := p.Service().VerifyAndSaveAccount(context.Background(), domain.AccountDraft{
+		Platform: forge.PlatformGitHub, BaseURL: "https://github.com", Token: "pat_ok", Label: "GH",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := forge.PRSummary{
+		AccountID: acct.ID, Platform: forge.PlatformGitHub, BaseURL: "https://github.com",
+		RepoFullName: "acme/core", Number: 42, Title: "Test",
+	}
+	prKey := pr.Key()
+	msg := locales.In("zh-Hans")
+	pal := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+
+	// 场景 A：提交飞行期间，输入框处于禁用态，且若草稿内容被改写，成功回调不得清空新内容。
+	p.SetDraftBodyFor(prKey, "初始提交正文")
+	sub := domain.ReviewSubmission{
+		AccountID: acct.ID, RepoFullName: pr.RepoFullName, Number: pr.Number,
+		Action: forge.ActionComment, Body: "初始提交正文",
+	}
+	p.executeReviewSubmission(nil, msg, sub)
+	<-bc.started
+
+	// 验证提交态渲染时文本域被禁用
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(pal.Shell)
+		p.buildReviewComposerBar(c, pal, msg, pr)
+	}, 640, 200)
+	tester.Frame()
+	foundDisabledInput := false
+	for _, info := range tester.AccessAll() {
+		if info.Role == ui.RoleTextField && info.Disabled {
+			foundDisabledInput = true
+			break
+		}
+	}
+	if !foundDisabledInput {
+		t.Fatalf("提交态应禁用评审输入框，access=%+v", tester.AccessAll())
+	}
+
+	// 模拟飞行期间草稿已变为新内容
+	p.SetDraftBodyFor(prKey, "提交飞行期间新敲的补充意见")
+	close(bc.release)
+
+	// 排空 UI 回调等待提交结果落地
+	deadline := time.After(3 * time.Second)
+	for {
+		p.uiMu.Lock()
+		busy := p.reviewDraftLocked(prKey).submitting
+		p.uiMu.Unlock()
+		if !busy {
+			break
+		}
+		select {
+		case fn := <-uiCh:
+			fn()
+		case <-deadline:
+			t.Fatal("等待提交回调超时")
+		}
+	}
+	if got := p.DraftBodyFor(prKey); got != "提交飞行期间新敲的补充意见" {
+		t.Fatalf("飞行期间改写的新内容不应被成功回调静默清空，实际=%q", got)
+	}
+
+	// 场景 B：未改写草稿时，提交成功应正常清空草稿。
+	bc2 := &blockingReviewClient{
+		mockClient: mockClient{identity: forge.Identity{Username: "reviewer"}},
+		started:    make(chan struct{}, 1),
+		release:    make(chan struct{}),
+	}
+	close(bc2.release)
+	p.mu.Lock()
+	p.service = nil
+	p.clientFactory = func(forge.ClientOptions) (forge.Client, error) { return bc2, nil }
+	p.mu.Unlock()
+	p.SetDraftBodyFor(prKey, "保持原样提交")
+	p.executeReviewSubmission(nil, msg, domain.ReviewSubmission{
+		AccountID: acct.ID, RepoFullName: pr.RepoFullName, Number: pr.Number,
+		Action: forge.ActionComment, Body: "保持原样提交",
+	})
+	deadline = time.After(3 * time.Second)
+	for {
+		p.uiMu.Lock()
+		busy := p.reviewDraftLocked(prKey).submitting
+		p.uiMu.Unlock()
+		if !busy {
+			break
+		}
+		select {
+		case fn := <-uiCh:
+			fn()
+		case <-deadline:
+			t.Fatal("等待第二次提交回调超时")
+		}
+	}
+	if got := p.DraftBodyFor(prKey); got != "" {
+		t.Fatalf("未改写草稿时提交成功应清空，实际=%q", got)
+	}
+}

@@ -103,7 +103,17 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	}
 
 	// 4. 点击整页底部的「恢复默认」（页面上方代码区也有同名按钮，故选取最底部按钮），
-	// 验证所有独立外观项复位（含背景图与磨砂）且 FontSmoothing 恢复为 false 并调用 SetFontSmoothing(false)。
+	// 验证所有独立外观项复位（含背景图与磨砂）、先清空背景偏好再调 ApplySkinStudioID(nil) 清缓存，
+	// 且 FontSmoothing 恢复为 false 并调用 SetFontSmoothing(false)。
+	resetAppliedSkinNil := false
+	bgClearedBeforeSkinClear := false
+	a.Bus.ApplySkinStudioID = func(id *string) bool {
+		if id == nil {
+			resetAppliedSkinNil = true
+			bgClearedBeforeSkinClear = a.Prefs.ChatBackground == nil && !a.Prefs.GrainEnabled()
+		}
+		return false
+	}
 	a.Prefs.CodeLetterSpacing = 0.06
 	a.Prefs.FontSmoothing = state.BoolPtr(true)
 	a.Prefs.Grain = "grain"
@@ -136,6 +146,9 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	}
 	if a.Prefs.GrainEnabled() || a.Prefs.ChatBackground != nil {
 		t.Fatalf("恢复默认后应同步清空磨砂与首页背景：grain=%v bg=%+v", a.Prefs.GrainEnabled(), a.Prefs.ChatBackground)
+	}
+	if !resetAppliedSkinNil || !bgClearedBeforeSkinClear {
+		t.Fatalf("恢复默认应先清空背景偏好再经 ApplySkinStudioID(nil) 触发 ClearBackdropCache：called=%v clearedBefore=%v", resetAppliedSkinNil, bgClearedBeforeSkinClear)
 	}
 	if a.Prefs.FontSmoothing == nil || *a.Prefs.FontSmoothing != false || a.Prefs.FontSmoothingEnabled() {
 		t.Fatalf("恢复默认后 FontSmoothing 应对齐 Electron 置为 false：got=%v", a.Prefs.FontSmoothing)

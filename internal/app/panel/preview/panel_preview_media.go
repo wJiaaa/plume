@@ -4,10 +4,12 @@ package preview
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -58,6 +60,27 @@ func openAudioPreview(path string) (*audio.Player, *os.File, error) {
 	return p, f, nil
 }
 
+func (a *view) ownerSessionForPreviewState(st *state.PreviewPanelState) string {
+	if st != nil {
+		for _, pw := range a.PanelWindows {
+			if pw != nil && pw.Tab != nil && pw.Tab.Preview == st && strings.TrimSpace(pw.OwnerSessionID) != "" {
+				return strings.TrimSpace(pw.OwnerSessionID)
+			}
+		}
+		for sid, sp := range a.SessionPanels {
+			if sp == nil || strings.TrimSpace(sid) == "" {
+				continue
+			}
+			for _, tab := range sp.Tabs {
+				if tab != nil && tab.Preview == st {
+					return strings.TrimSpace(sid)
+				}
+			}
+		}
+	}
+	return a.CurrentID
+}
+
 func (a *view) ensurePDFWebView(st *state.PreviewPanelState) {
 	if st == nil || st.PdfWebView != nil || st.PdfWebViewFailed {
 		return
@@ -71,19 +94,165 @@ func (a *view) ensurePDFWebView(st *state.PreviewPanelState) {
 		a.maybeStartPDFFallbackBitmap(st)
 		return
 	}
-	wv, err := factory(mygo.WebViewOptions{})
+	wv, err := factory(mygo.WebViewOptions{
+		Page: mygo.PageOptions{
+			Untrusted: true,
+		},
+	})
 	if err != nil || wv == nil {
 		st.PdfWebViewFailed = true
 		a.maybeStartPDFFallbackBitmap(st)
 		return
 	}
-	if err := wv.Page().LoadFile(st.Path); err != nil {
+	page := wv.Page()
+	if page == nil {
+		wv.Destroy()
+		st.PdfWebViewFailed = true
+		a.maybeStartPDFFallbackBitmap(st)
+		return
+	}
+	page.SetWindowOpenHandler(nil)
+	sid := a.ownerSessionForPreviewState(st)
+	pdfPath := st.Path
+	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		handlePDFWebViewNavigate(e, pdfPath, func(rawURL string) error {
+			if a.Bus.OpenURL != nil {
+				return a.Bus.OpenURL(rawURL, sid, a.ShiftHeld)
+			}
+			return mygo.Shell.OpenExternal(rawURL)
+		})
+	})
+	if err := page.LoadFile(pdfPath); err != nil {
 		wv.Destroy()
 		st.PdfWebViewFailed = true
 		a.maybeStartPDFFallbackBitmap(st)
 		return
 	}
 	st.PdfWebView = wv
+}
+
+// handlePDFWebViewNavigate 对齐受限文档 WebView 安全策略：
+// 仅放行 about:blank 与当前目标本地 PDF 文件自身加载/页内锚点跳转；
+// 拦截一切其他导航，并仅在用户主动点击合法 http/https 外链时经 Bus.OpenURL 打开。
+func handlePDFWebViewNavigate(e *mygo.NavigateEvent, targetPDFPath string, openURL func(string) error) {
+	if e == nil {
+		return
+	}
+	raw := strings.TrimSpace(e.URL)
+	if raw == "" || strings.EqualFold(raw, "about:blank") {
+		return
+	}
+	u, err := url.Parse(raw)
+	if err == nil && strings.EqualFold(u.Scheme, "file") && sameLocalPDFPath(fileURLToLocalPath(u), targetPDFPath) {
+		return
+	}
+	e.PreventDefault()
+	if !e.UserInitiated || openURL == nil || err != nil || u.Opaque != "" {
+		return
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || strings.TrimSpace(u.Host) == "" {
+		return
+	}
+	_ = openURL(raw) // 外链打开失败由 Bus.OpenURL 内部或系统处理，不影响只读 PDF 预览态
+}
+
+func fileURLToLocalPath(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	p := u.Path
+	if unescaped, err := url.PathUnescape(p); err == nil {
+		p = unescaped
+	}
+	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p)
+}
+
+func sameLocalPDFPath(aPath, bPath string) bool {
+	if strings.TrimSpace(aPath) == "" || strings.TrimSpace(bPath) == "" {
+		return false
+	}
+	absA, errA := filepath.Abs(aPath)
+	absB, errB := filepath.Abs(bPath)
+	if errA != nil || errB != nil {
+		return false
+	}
+	cleanA, cleanB := filepath.Clean(absA), filepath.Clean(absB)
+	if cleanA == cleanB {
+		return true
+	}
+	realA, errRA := filepath.EvalSymlinks(cleanA)
+	realB, errRB := filepath.EvalSymlinks(cleanB)
+	return errRA == nil && errRB == nil && filepath.Clean(realA) == filepath.Clean(realB)
+}
+
+func (a *view) ensureDocWebView(st *state.PreviewPanelState, rt *docPreviewRuntimeState) {
+	if st == nil || rt == nil || rt.Preview == nil || st.DocWebView != nil || st.DocWebViewFailed {
+		return
+	}
+	factory := st.NewWebView
+	if factory == nil {
+		factory = a.NewWebView
+	}
+	if factory == nil {
+		st.DocWebViewFailed = true
+		return
+	}
+	wv, err := factory(mygo.WebViewOptions{
+		Page: mygo.PageOptions{
+			Untrusted: true,
+		},
+	})
+	if err != nil || wv == nil {
+		st.DocWebViewFailed = true
+		return
+	}
+	page := wv.Page()
+	if page == nil {
+		wv.Destroy()
+		st.DocWebViewFailed = true
+		return
+	}
+	page.SetWindowOpenHandler(nil)
+	sid := rt.SessionID
+	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		handleDocWebViewNavigate(e, func(rawURL string) error {
+			if a.Bus.OpenURL != nil {
+				return a.Bus.OpenURL(rawURL, sid, a.ShiftHeld)
+			}
+			return mygo.Shell.OpenExternal(rawURL)
+		})
+	})
+	page.LoadHTML(rt.Preview.HTML, "about:blank")
+	st.DocWebView = wv
+}
+
+// handleDocWebViewNavigate 强制拦截受限静态文档 WebView 中的一切非 about:blank 导航；
+// 仅在用户主动点击 http / https 外链时经统一 OpenURL 路由打开。
+func handleDocWebViewNavigate(e *mygo.NavigateEvent, openURL func(string) error) {
+	if e == nil {
+		return
+	}
+	raw := strings.TrimSpace(e.URL)
+	if raw == "" || strings.EqualFold(raw, "about:blank") {
+		return
+	}
+	e.PreventDefault()
+	if !e.UserInitiated || openURL == nil {
+		return
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return
+	}
+	_ = openURL(raw) // 外链打开失败由 Bus.OpenURL 内部或系统处理，不影响只读文档预览态
 }
 
 func (a *view) maybeStartPDFFallbackBitmap(st *state.PreviewPanelState) {

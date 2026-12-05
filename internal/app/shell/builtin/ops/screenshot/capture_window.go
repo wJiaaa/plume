@@ -46,7 +46,7 @@ type captureSession struct {
 }
 
 func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
-	if res == nil || res.Image == nil {
+	if !p.enabled.Load() || res == nil || res.Image == nil {
 		p.capturing.Store(false)
 		return
 	}
@@ -138,7 +138,7 @@ func (p *Plugin) buildCaptureOverlayView(c *ui.Context, sess *captureSession) {
 			p.notifyToast(m.ShotColorCopied(hex), false)
 		}
 	}
-	if sess.phase == phaseAnnotate {
+	if sess.phase == phaseAnnotate && sess.canvas.EditingTextID == 0 {
 		if root.OverlayShortcut(ui.Cmd, ui.KeyZ) && sess.doc != nil {
 			sess.doc.Undo()
 		}
@@ -190,8 +190,8 @@ func (p *Plugin) buildPickPhase(c *ui.Context, root ui.Element, pal theme.Palett
 	} else if sess.dragging {
 		// 0px 单击选窗 vs 拖拽自由选区
 		if math.Hypot(float64(sess.dragAccumX), float64(sess.dragAccumY)) < 4 {
-			if winRect, ok := screencap.PickWindowAt(sess.res.Windows, int(sess.dragStartX), int(sess.dragStartY)); ok {
-				sess.selection = winRect.Bounds.Intersect(imgB)
+			if mapped, ok := pickWindowRectInImage(sess.res, sess.dragStartX, sess.dragStartY); ok {
+				sess.selection = mapped
 			}
 		}
 		sess.dragging = false
@@ -206,8 +206,8 @@ func (p *Plugin) buildPickPhase(c *ui.Context, root ui.Element, pal theme.Palett
 	if sess.dragging {
 		previewRect = sess.selection
 	} else if sess.hasHover {
-		if w, ok := screencap.PickWindowAt(sess.res.Windows, int(sess.hoverX), int(sess.hoverY)); ok {
-			previewRect = w.Bounds
+		if mapped, ok := pickWindowRectInImage(sess.res, sess.hoverX, sess.hoverY); ok {
+			previewRect = mapped
 		}
 	}
 
@@ -245,6 +245,40 @@ func (p *Plugin) buildPickPhase(c *ui.Context, root ui.Element, pal theme.Palett
 			ui.Text(c, m.ShotHintPick()).FontSize(theme.FontCaption).TextColor(ui.RGB(245, 245, 245)).SingleLine()
 		})
 	})
+}
+
+// pickWindowRectInImage 将图像局部像素点叠加虚拟桌面起点偏移 res.Bounds.Min 与缩放映射回桌面逻辑坐标选窗，
+// 再把命中的窗口矩形减回 Min 偏移并缩放回图像像素空间，修复 Windows 左侧负坐标副屏与 Retina 错位。
+func pickWindowRectInImage(res *screencap.CaptureResult, imgX, imgY float32) (image.Rectangle, bool) {
+	if res == nil || res.Image == nil {
+		return image.Rectangle{}, false
+	}
+	imgB := res.Image.Bounds()
+	capB := res.Bounds
+	if capB.Empty() {
+		capB = imgB
+	}
+	logPerImgX := float64(capB.Dx()) / max(1.0, float64(imgB.Dx()))
+	logPerImgY := float64(capB.Dy()) / max(1.0, float64(imgB.Dy()))
+	screenX := capB.Min.X + int(math.Round(float64(imgX)*logPerImgX))
+	screenY := capB.Min.Y + int(math.Round(float64(imgY)*logPerImgY))
+	winRect, ok := screencap.PickWindowAt(res.Windows, screenX, screenY)
+	if !ok {
+		return image.Rectangle{}, false
+	}
+	rel := winRect.Bounds.Sub(capB.Min)
+	imgPerLogX := float64(imgB.Dx()) / max(1.0, float64(capB.Dx()))
+	imgPerLogY := float64(imgB.Dy()) / max(1.0, float64(capB.Dy()))
+	mapped := image.Rect(
+		int(math.Round(float64(rel.Min.X)*imgPerLogX)),
+		int(math.Round(float64(rel.Min.Y)*imgPerLogY)),
+		int(math.Round(float64(rel.Max.X)*imgPerLogX)),
+		int(math.Round(float64(rel.Max.Y)*imgPerLogY)),
+	).Intersect(imgB)
+	if mapped.Empty() {
+		return image.Rectangle{}, false
+	}
+	return mapped, true
 }
 
 func enterAnnotatePhase(sess *captureSession) {

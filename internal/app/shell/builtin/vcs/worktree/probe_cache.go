@@ -78,6 +78,18 @@ func (p *Plugin) removeSnapshot(sessionID string) {
 	delete(p.snaps, sid)
 	delete(p.probing, sid)
 	p.mu.Unlock()
+	p.uiMu.Lock()
+	for k := range p.composer.menuAnchors {
+		if k == sid || strings.HasSuffix(k, ":"+sid) {
+			delete(p.composer.menuAnchors, k)
+		}
+	}
+	if p.composer.menuSessionID == sid {
+		p.composer.menuOpen = false
+		p.composer.menuSessionID = ""
+		p.composer.menuSlotKey = ""
+	}
+	p.uiMu.Unlock()
 }
 
 func (p *Plugin) refreshProbeAsync(sessionID string) {
@@ -156,14 +168,14 @@ func (p *Plugin) WorktreeDeleteWarning(sessionID string) (uncommitted []string, 
 	return st.Uncommitted, st.UnmergedCount, rec.Branch, true
 }
 
-func (p *Plugin) collectSessionIDs() (existing map[string]bool, active map[string]bool) {
+func (p *Plugin) collectSessionIDs(ctx context.Context, snapExisting, snapActive map[string]bool) (existing map[string]bool, active map[string]bool) {
 	existing = map[string]bool{}
 	active = map[string]bool{}
 	if p.app == nil {
 		return existing, active
 	}
 	if p.app.Store != nil {
-		if list, err := p.app.Store.List(p.lifeContext()); err == nil {
+		if list, err := p.app.Store.List(ctx); err == nil {
 			for _, s := range list {
 				existing[s.ID] = true
 				if !s.Archived {
@@ -173,22 +185,33 @@ func (p *Plugin) collectSessionIDs() (existing map[string]bool, active map[strin
 			return existing, active
 		}
 	}
-	for _, s := range p.app.Sessions {
-		existing[s.ID] = true
-		if !s.Archived {
-			active[s.ID] = true
+	if snapExisting != nil || snapActive != nil {
+		for id, ok := range snapExisting {
+			if ok {
+				existing[id] = true
+			}
 		}
+		for id, ok := range snapActive {
+			if ok {
+				active[id] = true
+				existing[id] = true
+			}
+		}
+		return existing, active
 	}
+	p.readOnUI(ctx, func() {
+		existing, active = p.snapshotSessionsOnUI()
+	})
 	return existing, active
 }
 
-func (p *Plugin) runStartupMaintenance() {
+func (p *Plugin) runStartupMaintenance(existingSnap, activeSnap map[string]bool, currentID string) {
 	if p.engine == nil || !p.enabled.Load() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(p.lifeContext(), 20*time.Second)
 	defer cancel()
-	existing, active := p.collectSessionIDs()
+	existing, active := p.collectSessionIDs(ctx, existingSnap, activeSnap)
 	pruned := 0
 	if len(existing) > 0 {
 		pruned, _ = p.engine.PruneOrphans(ctx, existing)
@@ -197,13 +220,18 @@ func (p *Plugin) runStartupMaintenance() {
 	if pruned > 0 || len(cres.CleanedSessionIDs) > 0 {
 		p.reloadConfigAndRecords()
 	}
-	p.refreshManagedListAsync()
-	if p.app != nil && p.app.CurrentID != "" {
-		p.refreshProbeAsync(p.app.CurrentID)
+	p.refreshManagedListWithSnapshot(active)
+	if currentID != "" {
+		p.refreshProbeAsync(currentID)
 	}
 }
 
 func (p *Plugin) refreshManagedListAsync() {
+	_, activeSnap := p.snapshotSessionsOnUI()
+	p.refreshManagedListWithSnapshot(activeSnap)
+}
+
+func (p *Plugin) refreshManagedListWithSnapshot(activeSnap map[string]bool) {
 	if p.engine == nil {
 		return
 	}
@@ -218,7 +246,7 @@ func (p *Plugin) refreshManagedListAsync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 10*time.Second)
 		defer cancel()
-		_, active := p.collectSessionIDs()
+		_, active := p.collectSessionIDs(ctx, nil, activeSnap)
 		list, err := p.engine.ListManaged(ctx, active)
 		p.mu.Lock()
 		if err == nil {

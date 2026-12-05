@@ -65,7 +65,8 @@ func (p *Plugin) buildReviewComposerBar(c *ui.Context, pal theme.Palette, m loca
 		box.Children(func() {
 			ta := ui.TextAreaBase(c.Key("pr-review-ta-"+prKey), &d.body).Fill().
 				FontSize(theme.FontSmall).TextColor(pal.Ink).
-				Placeholder(m.PrReviewPlaceholder()).Label(m.PrReviewPlaceholder())
+				Placeholder(m.PrReviewPlaceholder()).Label(m.PrReviewPlaceholder()).
+				ReadOnly(submitting).Disabled(submitting)
 			layout.ProtectInnerScroll(c, ta)
 		})
 
@@ -224,6 +225,7 @@ func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub 
 		c.Invalidate()
 	}
 
+	submittedBody := sub.Body
 	run := func() {
 		err := svc.SubmitReview(p.activeCtx(), sub)
 		p.dispatchUI(func() {
@@ -234,7 +236,10 @@ func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub 
 				// 失败时严禁清空草稿，完整保留正文并在该 PR 下内联提示失败原因。
 				draft.errText = m.PrSubmitFailed(err.Error())
 			} else {
-				draft.body = ""
+				// 仅当提交飞行期间草稿未被改写时才清空，避免抹掉用户新敲内容。
+				if draft.body == submittedBody {
+					draft.body = ""
+				}
 				draft.errText = ""
 				delete(p.details, prKey)
 			}
