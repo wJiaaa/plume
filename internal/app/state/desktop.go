@@ -129,6 +129,7 @@ type UpdateState struct {
 	Release    UpdateRelease
 	Cancel     context.CancelFunc
 	Paused     bool
+	OpGen      uint64
 }
 
 // popoutWindow 抽象独立窗口句柄，生产环境由 *mygo.Window 实现，测试中可注入轻量替身。

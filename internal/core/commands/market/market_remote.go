@@ -27,6 +27,7 @@ const (
 	maxReadmeBytes  int64 = 1 * 1024 * 1024
 	maxIconBytes    int64 = 1 * 1024 * 1024
 	maxPackageBytes int64 = 64 * 1024 * 1024
+	maxCacheEntries       = 256
 	indexTimeout          = 15 * time.Second
 	packageTimeout        = 90 * time.Second
 )
@@ -35,6 +36,11 @@ var (
 	sha256HexRe  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	pngSignature = []byte{137, 80, 78, 71, 13, 10, 26, 10}
 )
+
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
 
 // AllowedURL 校验市场请求地址仅允许 https:// 或本机回环（127.0.0.1 / localhost / ::1）的 http://。
 func AllowedURL(raw string) (*url.URL, error) {
@@ -46,13 +52,22 @@ func AllowedURL(raw string) (*url.URL, error) {
 	if scheme == "https" {
 		return u, nil
 	}
-	if scheme == "http" {
-		host := strings.ToLower(u.Hostname())
-		if host == "127.0.0.1" || host == "localhost" || host == "::1" {
-			return u, nil
-		}
+	if scheme == "http" && isLoopbackHost(u.Hostname()) {
+		return u, nil
 	}
 	return nil, fmt.Errorf("market: disallowed scheme/host %s://%s", u.Scheme, u.Host)
+}
+
+// AllowedURLForBase 按目录来源实施信任域隔离：公网 HTTPS 目录禁止解析或重定向到本机回环（防 SSRF）。
+func AllowedURLForBase(raw string, allowLoopback bool) (*url.URL, error) {
+	u, err := AllowedURL(raw)
+	if err != nil {
+		return nil, err
+	}
+	if !allowLoopback && (strings.ToLower(u.Scheme) == "http" || isLoopbackHost(u.Hostname())) {
+		return nil, fmt.Errorf("market: public catalog cannot target loopback host %s", u.Host)
+	}
+	return u, nil
 }
 
 // ClientOptions 配置市场远程客户端的可选地址、HTTP 客户端、目标平台与时钟。
@@ -63,12 +78,19 @@ type ClientOptions struct {
 	Clock      func() time.Time
 }
 
+type iconFlight struct {
+	done chan struct{}
+	raw  []byte
+	err  error
+}
+
 // Client 提供带 5 分钟缓存的在线市场目录、README、图标与受检安装包拉取能力。
 type Client struct {
-	catalogURL string
-	httpClient *http.Client
-	target     string
-	now        func() time.Time
+	catalogURL    string
+	allowLoopback bool
+	httpClient    *http.Client
+	target        string
+	now           func() time.Time
 
 	mu          sync.RWMutex
 	entries     []Entry
@@ -77,6 +99,7 @@ type Client struct {
 	lastErr     string
 	readmeCache map[string]string
 	iconCache   map[string][]byte
+	iconFlights map[string]*iconFlight
 }
 
 // NewClient 构造市场客户端；未显式传入 CatalogURL 时读取 PLUME_MARKET_URL 或回退 DefaultCatalogURL。
@@ -89,6 +112,10 @@ func NewClient(opts ClientOptions) *Client {
 			rawURL = DefaultCatalogURL
 		}
 	}
+	allowLoopback := false
+	if parsed, err := url.Parse(rawURL); err == nil {
+		allowLoopback = isLoopbackHost(parsed.Hostname())
+	}
 	hc := opts.HTTPClient
 	if hc == nil {
 		hc = &http.Client{
@@ -96,7 +123,7 @@ func NewClient(opts ClientOptions) *Client {
 				if len(via) >= 5 {
 					return errors.New("market: too many redirects")
 				}
-				_, err := AllowedURL(req.URL.String())
+				_, err := AllowedURLForBase(req.URL.String(), allowLoopback)
 				return err
 			},
 		}
@@ -110,12 +137,14 @@ func NewClient(opts ClientOptions) *Client {
 		clock = time.Now
 	}
 	return &Client{
-		catalogURL:  rawURL,
-		httpClient:  hc,
-		target:      target,
-		now:         clock,
-		readmeCache: map[string]string{},
-		iconCache:   map[string][]byte{},
+		catalogURL:    rawURL,
+		allowLoopback: allowLoopback,
+		httpClient:    hc,
+		target:        target,
+		now:           clock,
+		readmeCache:   map[string]string{},
+		iconCache:     map[string][]byte{},
+		iconFlights:   map[string]*iconFlight{},
 	}
 }
 
@@ -194,7 +223,7 @@ func (c *Client) FetchReadme(ctx context.Context, e Entry) (string, error) {
 	}
 	c.mu.RUnlock()
 
-	u, err := AllowedURL(e.ReadmeURL)
+	u, err := AllowedURLForBase(e.ReadmeURL, c.allowLoopback)
 	if err != nil {
 		return "", err
 	}
@@ -204,37 +233,65 @@ func (c *Client) FetchReadme(ctx context.Context, e Entry) (string, error) {
 	}
 	text := strings.TrimSpace(string(raw))
 	c.mu.Lock()
+	if len(c.readmeCache) >= maxCacheEntries {
+		clear(c.readmeCache)
+	}
 	c.readmeCache[key] = text
 	c.mu.Unlock()
 	return text, nil
 }
 
-// FetchIcon 拉取并验证条目 PNG 图标字节（带缓存）。
+// FetchIcon 拉取并验证条目 PNG 图标字节（带容量有界缓存与 in-flight 去重防并发风暴）。
 func (c *Client) FetchIcon(ctx context.Context, e Entry) ([]byte, error) {
 	if c == nil || strings.TrimSpace(e.IconURL) == "" {
 		return nil, nil
 	}
-	c.mu.RLock()
+	c.mu.Lock()
 	if cached, ok := c.iconCache[e.IconURL]; ok {
-		c.mu.RUnlock()
+		c.mu.Unlock()
 		return cached, nil
 	}
-	c.mu.RUnlock()
+	if fl, inFlight := c.iconFlights[e.IconURL]; inFlight {
+		c.mu.Unlock()
+		select {
+		case <-fl.done:
+			return fl.raw, fl.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	fl := &iconFlight{done: make(chan struct{})}
+	c.iconFlights[e.IconURL] = fl
+	c.mu.Unlock()
 
-	u, err := AllowedURL(e.IconURL)
+	defer func() {
+		c.mu.Lock()
+		delete(c.iconFlights, e.IconURL)
+		c.mu.Unlock()
+		close(fl.done)
+	}()
+
+	u, err := AllowedURLForBase(e.IconURL, c.allowLoopback)
 	if err != nil {
+		fl.err = err
 		return nil, err
 	}
 	raw, err := c.fetchBytes(ctx, u, maxIconBytes, indexTimeout)
 	if err != nil {
+		fl.err = err
 		return nil, err
 	}
 	if len(raw) <= len(pngSignature) || !bytes.Equal(raw[:len(pngSignature)], pngSignature) {
-		return nil, errors.New("market: icon is not a valid PNG")
+		fl.err = errors.New("market: icon is not a valid PNG")
+		return nil, fl.err
 	}
 	c.mu.Lock()
+	if len(c.iconCache) >= maxCacheEntries {
+		clear(c.iconCache)
+	}
 	c.iconCache[e.IconURL] = raw
 	c.mu.Unlock()
+	fl.raw = raw
 	return raw, nil
 }
 

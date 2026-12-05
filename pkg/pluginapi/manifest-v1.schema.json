@@ -13,7 +13,7 @@
     "artifacts":{"type":"object","minProperties":1,"maxProperties":6,"propertyNames":{"enum":["darwin-arm64","darwin-amd64","windows-amd64","windows-arm64","linux-amd64","linux-arm64"]},"additionalProperties":{"$ref":"#/$defs/artifact"}},
     "tools":{"type":"array","maxItems":32,"items":{"$ref":"#/$defs/tool"}},
     "hooks":{"type":"array","maxItems":3,"uniqueItems":true,"items":{"enum":["session.opened","session.closed","turn.finished"]}},
-    "capabilities":{"type":"array","maxItems":5,"uniqueItems":true,"items":{"enum":["ui.publish","workspace.read","workspace.write","process.exec","approval.request"]}}
+    "capabilities":{"type":"array","maxItems":7,"uniqueItems":true,"items":{"enum":["ui.publish","workspace.read","workspace.write","process.exec","approval.request","session.observe.all","session.manage"]}}
   },
   "$defs":{
     "localName":{"type":"string","maxLength":32,"pattern":"^[a-z][a-z0-9_]{0,31}$"},

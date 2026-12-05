@@ -310,9 +310,8 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 						kit.SettingsButton(c, "update-pause", "暂停", p, a.Bus.PausePendingUpdate)
 					}
 					kit.SettingsButton(c, "update-cancel", m.SettingsAboutButtonCancel(), p, func() {
-						a.Upd.Paused = false
-						if a.Upd.Cancel != nil {
-							a.Upd.Cancel()
+						if a.Bus.CancelPendingUpdate != nil {
+							a.Bus.CancelPendingUpdate()
 						}
 					})
 				})
@@ -322,9 +321,9 @@ func (a *view) buildAboutPage(c *ui.Context, p theme.Palette, m locales.Messages
 						kit.SettingsButton(c, "update-resume", "继续", p, a.Bus.ResumePendingUpdate)
 					}
 					kit.SettingsButton(c, "update-cancel-paused", m.SettingsAboutButtonCancel(), p, func() {
-						a.Upd.Paused = false
-						a.Upd.Status = state.UpdateAvailable
-						a.Upd.Downloaded = 0
+						if a.Bus.CancelPendingUpdate != nil {
+							a.Bus.CancelPendingUpdate()
+						}
 					})
 				})
 			case state.UpdateReady:

@@ -183,6 +183,7 @@ func (h *Host) DispatchActionForGeneration(ctx context.Context, owner, expectedG
 }
 
 type stewardController struct {
+	notifyMu sync.Mutex // 串行化状态变更与回调通知，杜绝并发 Claim/Stop 回调乱序
 	mu       sync.RWMutex
 	state    pluginapi.StewardControlState
 	onChange func(pluginapi.StewardControlState)
@@ -205,6 +206,8 @@ func (sc *stewardController) setCallback(fn func(pluginapi.StewardControlState))
 }
 
 func (sc *stewardController) setState(next pluginapi.StewardControlState) pluginapi.StewardControlState {
+	sc.notifyMu.Lock()
+	defer sc.notifyMu.Unlock()
 	sc.mu.Lock()
 	changed := sc.state != next
 	sc.state = next
@@ -218,6 +221,22 @@ func (sc *stewardController) setState(next pluginapi.StewardControlState) plugin
 
 func (sc *stewardController) clear() pluginapi.StewardControlState {
 	return sc.setState(pluginapi.StewardControlState{})
+}
+
+func (sc *stewardController) clearIfPlugin(pluginID string) {
+	sc.notifyMu.Lock()
+	defer sc.notifyMu.Unlock()
+	sc.mu.Lock()
+	if !sc.state.Active || sc.state.PluginID != pluginID {
+		sc.mu.Unlock()
+		return
+	}
+	sc.state = pluginapi.StewardControlState{}
+	cb := sc.onChange
+	sc.mu.Unlock()
+	if cb != nil {
+		cb(pluginapi.StewardControlState{})
+	}
 }
 
 // StewardState 返回宿主当前的独占代管会话状态快照（线程安全）。
@@ -245,21 +264,42 @@ func (h *Host) SetStewardCallback(fn func(pluginapi.StewardControlState)) {
 // 仅允许当前已发现、处于 StatusEnabled 且声明了 CapSessionManage 的插件接管；
 // 若宿主正在由另一插件代管，本次调用将原子撤销原插件的代管权并切换为新插件。
 func (h *Host) ClaimSteward(pluginID string) (pluginapi.StewardControlState, error) {
-	if h == nil || h.steward == nil || h.closed.Load() {
+	if h == nil || h.steward == nil {
 		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin host unavailable")
 	}
 	id := strings.TrimSpace(pluginID)
 	if id == "" {
 		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
 	}
-	entry, ok := h.findCatalogPlugin(id)
-	if !ok {
+
+	// 先串行化状态变更，再在 h.mu.RLock 下原子复核 !closed 与最新目录，防止与 Close/Refresh 竞态写入脏代管态。
+	h.steward.notifyMu.Lock()
+	defer h.steward.notifyMu.Unlock()
+
+	h.mu.RLock()
+	if h.closed.Load() {
+		h.mu.RUnlock()
+		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin host unavailable")
+	}
+	var entry PluginEntry
+	found := false
+	for _, p := range h.catalog.Plugins {
+		if p.ID == id {
+			entry = p
+			found = true
+			break
+		}
+	}
+	if !found {
+		h.mu.RUnlock()
 		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodeNotFound, "plugin not found in catalog")
 	}
 	if entry.Status != StatusEnabled {
+		h.mu.RUnlock()
 		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "disabled or untrusted plugin cannot manage sessions")
 	}
 	if !slices.Contains(entry.Capabilities, pluginapi.CapSessionManage) {
+		h.mu.RUnlock()
 		return pluginapi.StewardControlState{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare session.manage capability")
 	}
 
@@ -280,7 +320,17 @@ func (h *Host) ClaimSteward(pluginID string) (pluginapi.StewardControlState, err
 		StartedAtUnix:  h.clock.Now().Unix(),
 		ForbidAlwaysOK: true,
 	}
-	return h.steward.setState(next), nil
+	h.steward.mu.Lock()
+	changed := h.steward.state != next
+	h.steward.state = next
+	cb := h.steward.onChange
+	h.steward.mu.Unlock()
+	h.mu.RUnlock()
+
+	if changed && cb != nil {
+		cb(next)
+	}
+	return next, nil
 }
 
 // StopSteward 立即收回当前所有插件的会话代管权。
@@ -301,7 +351,8 @@ func (h *Host) findCatalogPlugin(id string) (PluginEntry, bool) {
 	return PluginEntry{}, false
 }
 
-// reconcileStewardAfterRefresh 在目录刷新后核验当前代管插件是否仍然启用且保有 session.manage 权限，否则立即收回代管权。
+// reconcileStewardAfterRefresh 在目录刷新后核验当前代管插件是否仍然启用且保有 session.manage 权限，
+// 否则按原插件 ID 做 CAS 收回，绝不误清并发刚切换上的新代管插件。
 func (h *Host) reconcileStewardAfterRefresh() {
 	cur := h.StewardState()
 	if !cur.Active {
@@ -309,6 +360,6 @@ func (h *Host) reconcileStewardAfterRefresh() {
 	}
 	entry, ok := h.findCatalogPlugin(cur.PluginID)
 	if !ok || entry.Status != StatusEnabled || !slices.Contains(entry.Capabilities, pluginapi.CapSessionManage) {
-		h.StopSteward()
+		h.steward.clearIfPlugin(cur.PluginID)
 	}
 }

@@ -85,6 +85,9 @@ func cmdInit(args []string, stdout io.Writer) error {
 		Hooks:        []pluginapi.Hook{},
 		Capabilities: []pluginapi.Capability{pluginapi.CapUIPublish},
 	}
+	if err := manifest.Validate(); err != nil {
+		return fmt.Errorf("生成的 manifest.json 校验失败：%w", err)
+	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return err
@@ -94,6 +97,9 @@ func cmdInit(args []string, stdout io.Writer) error {
 	var goMod strings.Builder
 	fmt.Fprintf(&goMod, "module example.invalid/%s\n\ngo 1.22.0\n\nrequire github.com/wJiaaa/plume/pkg v1.0.0\n", baseSlug)
 	if rep := strings.TrimSpace(*sdkDirFlag); rep != "" {
+		if strings.ContainsAny(rep, "\r\n\x00") {
+			return errors.New("--sdk-replace 路径不得包含换行或控制字符")
+		}
 		fmt.Fprintf(&goMod, "\nreplace github.com/wJiaaa/plume/pkg => %s\n", filepath.ToSlash(rep))
 	}
 
@@ -202,11 +208,35 @@ func cmdCheck(args []string, stdout io.Writer) error {
 		return errors.New("manifest.json 未声明任何有效平台构建产物")
 	}
 
+	// 校验 dist/build.json（若存在必须为普通非软链合法 JSON 且声明 sdkVersion）。
+	buildJSONPath := filepath.Join(absDir, "dist", "build.json")
+	if binfo, err := os.Lstat(buildJSONPath); err == nil {
+		if !binfo.Mode().IsRegular() || binfo.Mode()&os.ModeSymlink != 0 || binfo.Size() > 64*1024 {
+			return errors.New("dist/build.json 必须是 ≤64KiB 的普通非符号链接文件")
+		}
+		rawBuild, rerr := os.ReadFile(buildJSONPath)
+		if rerr != nil {
+			return fmt.Errorf("读取 dist/build.json 失败：%w", rerr)
+		}
+		var bm struct {
+			SDKVersion string `json:"sdkVersion"`
+		}
+		if uerr := json.Unmarshal(rawBuild, &bm); uerr != nil || strings.TrimSpace(bm.SDKVersion) == "" {
+			return errors.New("dist/build.json 格式非法或缺少 sdkVersion 字段")
+		}
+	}
+
 	sigPath := filepath.Join(absDir, "manifest.sig")
-	if sigRaw, err := os.ReadFile(sigPath); err == nil {
-		var sf trust.SignatureFile
-		if uerr := json.Unmarshal(sigRaw, &sf); uerr != nil || sf.Alg != "Ed25519" || sf.KeyID == "" || sf.Sig == "" {
-			return errors.New("manifest.sig 格式非法或缺少 Ed25519 字段")
+	if sinfo, err := os.Lstat(sigPath); err == nil {
+		if !sinfo.Mode().IsRegular() || sinfo.Mode()&os.ModeSymlink != 0 || sinfo.Size() > trust.MaxSignatureBytes {
+			return errors.New("manifest.sig 必须是 ≤1KiB 的普通非符号链接文件")
+		}
+		sigRaw, rerr := os.ReadFile(sigPath)
+		if rerr != nil {
+			return fmt.Errorf("读取 manifest.sig 失败：%w", rerr)
+		}
+		if _, serr := trust.VerifySignatureSyntax(sigRaw); serr != nil {
+			return fmt.Errorf("manifest.sig 严格校验失败：%w", serr)
 		}
 	} else if *strictSig {
 		return errors.New("缺少 manifest.sig（--require-sig 已开启）")
@@ -218,14 +248,19 @@ func cmdCheck(args []string, stdout io.Writer) error {
 
 func cmdTest(args []string, stdout, stderr io.Writer) error {
 	dir := "."
+	var extra []string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		dir = args[0]
+		extra = args[1:]
+	} else {
+		extra = args
 	}
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("go", "test", "./...")
+	goArgs := append([]string{"test", "./..."}, extra...)
+	cmd := exec.Command("go", goArgs...)
 	cmd.Dir = absDir
 	cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
 	cmd.Stdout = stdout

@@ -33,6 +33,10 @@ func ResumePendingUpdate(a *state.App) {
 	(&view{App: a}).resumePendingUpdate()
 }
 
+func CancelPendingUpdate(a *state.App) {
+	(&view{App: a}).cancelPendingUpdate()
+}
+
 func IsOpenAtLogin(a *state.App) bool {
 	return (&view{App: a}).isOpenAtLogin()
 }

@@ -130,7 +130,12 @@ func (a *view) buildChatPane(c *ui.Context, p theme.Palette) {
 				ui.Icon(c, icons.ShieldCheck).Size(14, 14).TextColor(p.Accent).Shrink(0)
 				ui.Text(c, notice).FontSize(12.5).TextColor(p.Ink).Grow(1).MinWidth(0)
 				stopBtn := ui.ButtonBase(c.Key("steward-stop-btn")).Height(24).Padding(0, 10).Radius(p.RSM).
-					Background(p.Card).Border(1, p.Line).Cursor(ui.CursorPointer).Label("停止代管")
+					Cursor(ui.CursorPointer).Label("停止代管")
+				stopBg := p.Card
+				if stopBtn.Hovered() {
+					stopBg = p.CardHover
+				}
+				p.Hover(stopBtn.Background(stopBg).Border(1, p.Line))
 				stopBtn.OnClick(func() {
 					if a.Bus.StopSteward != nil {
 						a.Bus.StopSteward()

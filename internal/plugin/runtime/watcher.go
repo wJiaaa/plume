@@ -72,6 +72,12 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// 将外部 ctx 与 Runtime 自身 baseCtx 绑定，确保独立调用 Runtime.Close 必定终止全部 watcher 协程。
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	var stopAfter func() bool
+	if rt.baseCtx != nil {
+		stopAfter = context.AfterFunc(rt.baseCtx, cancelWatch)
+	}
 
 	seen := make(map[string]struct{}, len(dirs))
 	var validDirs []string
@@ -92,6 +98,10 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 		validDirs = append(validDirs, clean)
 	}
 	if len(validDirs) == 0 {
+		if stopAfter != nil {
+			stopAfter()
+		}
+		cancelWatch()
 		return
 	}
 
@@ -105,7 +115,7 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 
 	var wg sync.WaitGroup
 	for _, dir := range validDirs {
-		watcher, err := mygo.WatchFiles(ctx, dir, mygo.FileWatchOptions{Recursive: true})
+		watcher, err := mygo.WatchFiles(watchCtx, dir, mygo.FileWatchOptions{Recursive: true})
 		if err != nil {
 			rt.reportError("watch:"+dir, err)
 			continue
@@ -115,7 +125,7 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 			defer wg.Done()
 			defer func() { _ = w.Close() }()
 			for {
-				events, err := w.Next(ctx)
+				events, err := w.Next(watchCtx)
 				if err != nil {
 					return
 				}
@@ -138,11 +148,15 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 		}
 		defer func() {
 			stopTimer()
+			cancelWatch()
+			if stopAfter != nil {
+				stopAfter()
+			}
 			wg.Wait()
 		}()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-watchCtx.Done():
 				return
 			case <-triggerCh:
 				if timer == nil {
@@ -160,7 +174,7 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 			case <-timerC:
 				timer = nil
 				timerC = nil
-				if _, err := rt.host.Refresh(ctx); err != nil {
+				if _, err := rt.host.Refresh(watchCtx); err != nil {
 					rt.reportError("hot-reload", err)
 					continue
 				}

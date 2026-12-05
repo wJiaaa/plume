@@ -90,6 +90,9 @@ func Run() {
 			}
 		})
 	})
+	a.AgentRuntime.IsStewardActiveFn = func() bool {
+		return pluginRT.StewardState().Active
+	}
 	a.Bus.ClaimSteward = func(pluginID string) error {
 		_, err := pluginRT.ClaimSteward(pluginID)
 		return err
@@ -172,6 +175,15 @@ func Run() {
 		}
 		win := mygo.NewWindow(options)
 		window.Store(win)
+		// 窗口就绪后立即拉取一次 Steward 状态，防止窗口创建前发生的代管切换丢失。
+		if st := pluginRT.StewardState(); st.Active {
+			a.AgentRuntime.Steward = state.StewardBannerState{
+				Active:      st.Active,
+				PluginID:    st.PluginID,
+				DisplayName: st.DisplayName,
+				RelayNotice: st.RelayNotice(),
+			}
+		}
 		if runtime.GOOS == "darwin" {
 			a.SetVibrancy = func(on bool) {
 				if on {
@@ -186,10 +198,11 @@ func Run() {
 		deskmedia.GarbageCollectMediaAsync(&a.App)
 		deskmedia.PruneOrphanScratchAsync(&a.App)
 		pluginRT.StartAsync(appCtx)
-		watchDirs := append([]string{
-			filepath.Join(dataDir, "plugins"),
-			filepath.Join(dataDir, "local-plugins"),
-		}, filepath.SplitList(os.Getenv("PLUME_PLUGIN_PATHS"))...)
+		pluginsDir := filepath.Join(dataDir, "plugins")
+		localPluginsDir := filepath.Join(dataDir, "local-plugins")
+		_ = os.MkdirAll(pluginsDir, 0o700)
+		_ = os.MkdirAll(localPluginsDir, 0o700)
+		watchDirs := append([]string{pluginsDir, localPluginsDir}, filepath.SplitList(os.Getenv("PLUME_PLUGIN_PATHS"))...)
 		pluginRT.WatchPluginDirs(appCtx, watchDirs, func() {
 			update(func() {
 				turnhost.InvalidateExtensionsHubCache(&a.App)
@@ -224,8 +237,7 @@ func Run() {
 				},
 				OnUpdated: func(sum market.UpdateAllSummary) {
 					update(func() {
-						a.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = a.AgentRuntime.MarketStore.ListInstalled()
-						turnhost.InvalidateExtensionsHubCache(&a.App)
+						turnhost.SyncMarketAutoUpdateResult(&a.App, sum)
 					})
 				},
 			})

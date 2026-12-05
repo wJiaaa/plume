@@ -122,7 +122,7 @@ func buildConnectorCard(
 func buildConnectorCardHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, item stateext.ConnectorItem, reduced bool) {
 	cfg, status := item.Config, item.Status
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
-		extmarket.BuildTintMark(c, p, cfg.Name, 36, p.RBtn, !cfg.Enabled)
+		extmarket.BuildEntryIcon(c, p, cfg.Name, st.Market.IconForEntryOrID(cfg.Plugin, "", ""), 36, p.RBtn, !cfg.Enabled)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 				feedback.StatusDot(c, 7, serverStateColor(p, status.State), status.State == mcp.StateDisabled)

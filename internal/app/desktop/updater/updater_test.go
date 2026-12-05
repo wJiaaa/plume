@@ -132,4 +132,129 @@ func TestSelectLocalizedNotes(t *testing.T) {
 	if got := SelectLocalizedNotes(plain, "zh-Hans"); got != plain {
 		t.Fatalf("无多语分段时应原样回退全文：%q", got)
 	}
+	// 代码块内的 # en / # 中文 注释绝不可触发语种截断。
+	withFence := "引言说明\n```sh\n# en\necho hi\n```\n## 中文\n- 正常内容"
+	if got := SelectLocalizedNotes(withFence, "zh-Hans"); got != withFence {
+		t.Fatalf("代码块内注释不应触发截选：%q", got)
+	}
+}
+
+func TestPauseThenImmediateResumeDoesNotClobberActiveDownload(t *testing.T) {
+	var mu sync.Mutex
+	var updateCalls atomic.Int32
+	updateDone := make(chan struct{}, 32)
+	app := &state.App{}
+	app.Update = func(fn func()) {
+		mu.Lock()
+		fn()
+		mu.Unlock()
+		updateCalls.Add(1)
+		select {
+		case updateDone <- struct{}{}:
+		default:
+		}
+	}
+
+	g1StartedCh := make(chan struct{}, 1)
+	g1ReleaseCh := make(chan struct{})
+	g1ExitedCh := make(chan struct{})
+	g2StartedCh := make(chan struct{}, 1)
+	g2FinishCh := make(chan struct{})
+	var attempt atomic.Int32
+	rel := &racyRelease{
+		onInstall: func(ctx context.Context, progress func(downloaded, total int64)) error {
+			n := attempt.Add(1)
+			if n == 1 {
+				defer close(g1ExitedCh)
+				select {
+				case g1StartedCh <- struct{}{}:
+				default:
+				}
+				progress(30, 100)
+				<-ctx.Done()
+				// 模拟旧下载协程晚于 G2 启动才退出返回 context.Canceled。
+				<-g1ReleaseCh
+				return ctx.Err()
+			}
+			progress(80, 100)
+			select {
+			case g2StartedCh <- struct{}{}:
+			default:
+			}
+			<-g2FinishCh
+			progress(100, 100)
+			return nil
+		},
+	}
+	app.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "2.0.0", Release: rel}
+
+	InstallPendingUpdate(app)
+	select {
+	case <-g1StartedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待 G1 启动超时")
+	}
+
+	mu.Lock()
+	PausePendingUpdate(app)
+	ResumePendingUpdate(app)
+	mu.Unlock()
+
+	select {
+	case <-g2StartedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待 G2 启动超时")
+	}
+
+	// 现在放行旧协程 G1 返回 context.Canceled；等待其退出并完成状态回调后，G2 必须依然处于 UpdateDownloading 且 Cancel 非 nil。
+	beforeG1Finish := updateCalls.Load()
+	close(g1ReleaseCh)
+	select {
+	case <-g1ExitedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待 G1 退出超时")
+	}
+	waitDeadline := time.NewTimer(2 * time.Second)
+	defer waitDeadline.Stop()
+	for updateCalls.Load() <= beforeG1Finish {
+		select {
+		case <-updateDone:
+		case <-waitDeadline.C:
+			t.Fatal("等待 G1 退出后的 Update 回调超时")
+		}
+	}
+
+	mu.Lock()
+	st, hasCancel := app.Upd.Status, app.Upd.Cancel != nil
+	mu.Unlock()
+	if st != state.UpdateDownloading || !hasCancel {
+		t.Fatalf("旧下载协程退出不得破坏活跃 G2：status=%v hasCancel=%v", st, hasCancel)
+	}
+
+	close(g2FinishCh)
+	readyDeadline := time.NewTimer(2 * time.Second)
+	defer readyDeadline.Stop()
+	for {
+		mu.Lock()
+		cur := app.Upd.Status
+		mu.Unlock()
+		if cur == state.UpdateReady {
+			break
+		}
+		select {
+		case <-updateDone:
+		case <-readyDeadline.C:
+			t.Fatalf("等待 G2 到达 UpdateReady 超时：status=%v", cur)
+		}
+	}
+}
+
+type racyRelease struct {
+	onInstall func(ctx context.Context, progress func(downloaded, total int64)) error
+}
+
+func (r *racyRelease) Version() string { return "2.0.0" }
+func (r *racyRelease) Notes() string   { return "" }
+func (r *racyRelease) Install(ctx context.Context, progress func(downloaded, total int64)) error {
+	return r.onInstall(ctx, progress)
 }

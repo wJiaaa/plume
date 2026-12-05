@@ -61,17 +61,44 @@ func TestBuildMinimalEnvFiltersDangerousLoaders(t *testing.T) {
 			"DYLD_INSERT_LIBRARIES=/evil.dylib",
 			"LD_PRELOAD=/evil.so",
 			"PATH=/evil/bin",
+			"HOME=/Users/attacker",
+			"TMPDIR=/tmp/attacker",
+			"PLUME_PLUGIN_ID=spoofed",
+			"HTTP_PROXY=http://127.0.0.1:8080",
+			"GOTRACEBACK=crash",
 			"GODEBUG=asyncpreemptoff=1",
+			"BAD_CTRL=a\nb",
 		},
 	)
 	joined := strings.Join(env, "\n")
 	if !strings.Contains(joined, "SAFE_FLAG=1") {
 		t.Fatalf("合法白名单变量应保留：%s", joined)
 	}
-	for _, bad := range []string{"DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "PATH=", "GODEBUG="} {
+	for _, bad := range []string{"DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "PATH=", "GODEBUG=", "HOME=/Users/attacker", "TMPDIR=/tmp/attacker", "spoofed", "HTTP_PROXY=", "GOTRACEBACK=", "BAD_CTRL="} {
 		if strings.Contains(joined, bad) {
-			t.Fatalf("危险环境变量 %s 必须被过滤：%s", bad, joined)
+			t.Fatalf("危险或保留覆盖环境变量 %s 必须被过滤：%s", bad, joined)
 		}
+	}
+}
+
+func TestValidateRejectsSymlinkTempDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink temp dir check on unix")
+	}
+	staged := filepath.Join(t.TempDir(), "plugin")
+	if err := os.WriteFile(staged, []byte("bin"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	realTarget := t.TempDir()
+	symTemp := filepath.Join(t.TempDir(), "sym-temp")
+	if err := os.Symlink(realTarget, symTemp); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := validateImageAndPolicy(
+		pluginhost.VerifiedImage{StagedPath: staged},
+		pluginhost.LaunchPolicy{TempDir: symTemp},
+	); err == nil {
+		t.Fatal("符号链接 TempDir 必须被 validateImageAndPolicy 拦截")
 	}
 }
 
@@ -107,7 +134,7 @@ func TestDarwinSeatbeltEnforcesFSNetworkAndSubprocIsolation(t *testing.T) {
 		}
 	}()
 
-	// 2. 编译最小探针二进制并放入只读 staging 目录。
+	// 2. 编译最小探针二进制并放入只读 staging 目录（额外测试 /private/etc/passwd 与宿主目录 stat 枚举拦截）。
 	probeSrc := `package main
 import (
 	"encoding/json"
@@ -119,6 +146,8 @@ import (
 )
 type report struct {
 	ReadOutsideOK  bool   ` + "`json:\"readOutsideOk\"`" + `
+	ReadPasswdOK   bool   ` + "`json:\"readPasswdOk\"`" + `
+	StatOutsideOK  bool   ` + "`json:\"statOutsideOk\"`" + `
 	WriteOutsideOK bool   ` + "`json:\"writeOutsideOk\"`" + `
 	WriteTempOK    bool   ` + "`json:\"writeTempOk\"`" + `
 	SubprocOK      bool   ` + "`json:\"subprocOk\"`" + `
@@ -134,6 +163,12 @@ func main() {
 		r.ReadOutsideOK = true
 	} else if err != nil {
 		r.ReadErr = err.Error()
+	}
+	if b, err := os.ReadFile("/private/etc/passwd"); err == nil && len(b) > 0 {
+		r.ReadPasswdOK = true
+	}
+	if _, err := os.Stat(os.Getenv("PROBE_SECRET")); err == nil {
+		r.StatOutsideOK = true
 	}
 	if err := os.WriteFile(os.Getenv("PROBE_OUTSIDE_WRITE"), []byte("x"), 0o600); err == nil {
 		r.WriteOutsideOK = true
@@ -212,6 +247,8 @@ func main() {
 
 	var rep struct {
 		ReadOutsideOK  bool   `json:"readOutsideOk"`
+		ReadPasswdOK   bool   `json:"readPasswdOk"`
+		StatOutsideOK  bool   `json:"statOutsideOk"`
 		WriteOutsideOK bool   `json:"writeOutsideOk"`
 		WriteTempOK    bool   `json:"writeTempOk"`
 		SubprocOK      bool   `json:"subprocOk"`
@@ -226,6 +263,12 @@ func main() {
 	}
 	if rep.ReadOutsideOK {
 		t.Fatalf("Seatbelt 逃逸：竟读取到了沙箱外秘密文件！")
+	}
+	if rep.ReadPasswdOK {
+		t.Fatalf("Seatbelt 逃逸：竟读取到了 /private/etc/passwd！")
+	}
+	if rep.StatOutsideOK {
+		t.Fatalf("Seatbelt 逃逸：竟对沙箱外文件成功执行了 stat 元数据枚举！")
 	}
 	if rep.WriteOutsideOK {
 		t.Fatalf("Seatbelt 逃逸：竟写入了沙箱外文件！")

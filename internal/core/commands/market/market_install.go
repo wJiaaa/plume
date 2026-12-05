@@ -123,7 +123,7 @@ func (s *Store) Install(ctx context.Context, client *Client, entry Entry) (Insta
 	if !validEntryID(entry.ID) {
 		return InstallResult{}, fmt.Errorf("market: unsafe entry id %q", entry.ID)
 	}
-	u, err := AllowedURL(entry.BuildURL)
+	u, err := AllowedURLForBase(entry.BuildURL, client.allowLoopback)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -171,26 +171,12 @@ func (s *Store) commitSkillInstall(entry Entry, staging string) (InstallResult, 
 		return InstallResult{}, errors.New("技能合集包缺少 skills/ 目录")
 	}
 	dest := s.skillBundleDir(entry.ID)
-	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+	s.mu.Lock()
+	if err := atomicSwapDirWithRetry(staging, dest); err != nil {
+		s.mu.Unlock()
 		return InstallResult{}, err
 	}
-	backup := dest + ".bak-" + fmt.Sprintf("%d", time.Now().UnixNano())
-	hasOld := false
-	if _, err := os.Stat(dest); err == nil {
-		if err := os.Rename(dest, backup); err != nil {
-			return InstallResult{}, err
-		}
-		hasOld = true
-	}
-	if err := os.Rename(staging, dest); err != nil {
-		if hasOld {
-			_ = os.Rename(backup, dest)
-		}
-		return InstallResult{}, err
-	}
-	if hasOld {
-		_ = os.RemoveAll(backup)
-	}
+	s.mu.Unlock()
 
 	item := InstalledItem{
 		ID:          entry.ID,
@@ -314,7 +300,7 @@ func (s *Store) writeIndexLocked(items map[string]InstalledItem) error {
 }
 
 func validEntryID(id string) bool {
-	return id != "" && id != "." && id != ".." && safeEntryIDRe.MatchString(id)
+	return id != "" && !strings.HasPrefix(id, ".") && id != ".." && safeEntryIDRe.MatchString(id)
 }
 
 func slugServerName(name string, idx int) string {

@@ -3,6 +3,7 @@ package turnhost
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -341,4 +342,41 @@ func refreshAfterMarketMutation(s *state.App, toast string) {
 		s.Bus.InvalidateAutocompleteCaches()
 	}
 	s.PushToast(ui.Toast{Title: toast, Type: "info"})
+}
+
+// SyncMarketAutoUpdateResult 在主线程同步后台/手动批量市场更新结果（包含连接器 MCP 配置同步与缓存失效）。
+func SyncMarketAutoUpdateResult(s *state.App, sum coremarket.UpdateAllSummary) {
+	if s == nil {
+		return
+	}
+	if s.AgentRuntime.MarketStore != nil {
+		s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.AgentRuntime.MarketStore.ListInstalled()
+	}
+	if len(sum.MCPServers) > 0 {
+		if err := upsertMarketMCPServers(s, sum.MCPServers); err != nil {
+			s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+		}
+	}
+	if len(sum.Updated) > 0 {
+		refreshAfterMarketMutation(s, fmt.Sprintf("已更新 %d 项扩展", len(sum.Updated)))
+	}
+}
+
+func runMarketUpdateAllAsync(s *state.App) {
+	if s == nil || s.AgentRuntime.MarketClient == nil || s.AgentRuntime.MarketStore == nil {
+		return
+	}
+	if s.AgentRuntime.MarketAutoUpdater == nil {
+		s.AgentRuntime.MarketAutoUpdater = coremarket.NewAutoUpdater(coremarket.AutoUpdaterConfig{
+			Client: s.AgentRuntime.MarketClient,
+			Store:  s.AgentRuntime.MarketStore,
+		})
+	}
+	upd, pctx := s.AgentRuntime.MarketAutoUpdater, lifeCtxOrBg(s)
+	go func() {
+		sum := upd.RunOnce(pctx, true)
+		postUI(s, func() {
+			SyncMarketAutoUpdateResult(s, sum)
+		})
+	}()
 }

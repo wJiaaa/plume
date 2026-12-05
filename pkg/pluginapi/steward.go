@@ -54,7 +54,7 @@ type StewardTurnNotice struct {
 	Unverified  bool   `json:"unverified"`
 }
 
-// Validate 校验代管回合通知的字段合法性；代管转话必须显式保留 Unverified=true 语义。
+// Validate 校验代管回合通知的字段合法性；代管转话必须显式保留 Unverified=true 语义并过滤控制字符。
 func (n StewardTurnNotice) Validate() error {
 	if !isValidOpaqueRef(n.SessionRef) {
 		return NewError(CodeInvalidArgument, "invalid steward sessionRef")
@@ -62,8 +62,31 @@ func (n StewardTurnNotice) Validate() error {
 	if !isValidPluginID(n.PluginID) {
 		return NewError(CodeInvalidArgument, "invalid steward pluginId")
 	}
+	if n.DisplayName != "" && !isValidStewardText(n.DisplayName, 80) {
+		return NewError(CodeInvalidArgument, "invalid steward displayName")
+	}
+	if n.RelayOrigin != "" && !isValidStewardText(n.RelayOrigin, 128) {
+		return NewError(CodeInvalidArgument, "invalid steward relayOrigin")
+	}
 	if !n.Unverified {
 		return NewError(CodeInvalidArgument, "steward relayed turn must remain marked unverified")
 	}
 	return nil
+}
+
+func isValidStewardText(s string, maxRunes int) bool {
+	if len(s) == 0 {
+		return false
+	}
+	n := 0
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+		n++
+		if n > maxRunes {
+			return false
+		}
+	}
+	return true
 }

@@ -260,91 +260,106 @@ func readBoundedMemoryPreview(path string, maxBytes int64) (string, bool, error)
 	return string(cut) + notice, true, nil
 }
 
-func decodeAndCommitMarketIcons(s *state.App, pctx context.Context, client *coremarket.Client, entries []coremarket.Entry) {
-	if s == nil || client == nil || len(entries) == 0 {
+func ensureMissingMarketIconsAsync(s *state.App, entries []coremarket.Entry) {
+	if s == nil || s.Update == nil || s.AgentRuntime.MarketClient == nil || len(entries) == 0 {
 		return
 	}
-	rawIcons := client.FetchIcons(pctx, entries)
-	if len(rawIcons) == 0 {
-		return
-	}
-	decoded := make(map[string]*ui.Bitmap, len(rawIcons))
-	for u, b := range rawIcons {
-		if bmp, err := ui.DecodeBitmap(b); err == nil && bmp != nil {
-			decoded[u] = bmp
+	mkt := &s.AgentRuntime.ExtensionsHub.Market
+	mkt.EnsureInit()
+	var missing []coremarket.Entry
+	for _, e := range entries {
+		u := strings.TrimSpace(e.IconURL)
+		if u == "" || mkt.Icons[u] != nil || mkt.IconsLoading[u] || mkt.IconsFailed[u] {
+			continue
 		}
+		mkt.IconsLoading[u] = true
+		missing = append(missing, e)
 	}
-	commitDecodedMarketIcons(s, decoded)
+	if len(missing) == 0 {
+		return
+	}
+	client, pctx := s.AgentRuntime.MarketClient, lifeCtxOrBg(s)
+	go func() {
+		rawIcons := client.FetchIcons(pctx, missing)
+		decoded := make(map[string]*ui.Bitmap, len(rawIcons))
+		for u, b := range rawIcons {
+			if bmp, err := ui.DecodeBitmap(b); err == nil && bmp != nil {
+				decoded[u] = bmp
+			}
+		}
+		keys := make([]string, 0, len(missing))
+		for _, e := range missing {
+			keys = append(keys, strings.TrimSpace(e.IconURL))
+		}
+		commitDecodedMarketIcons(s, keys, decoded)
+	}()
 }
 
-func loadLocalSkillBundleIconsAsync(s *state.App, skillRes skills.SkillLoadResult) {
-	if s == nil {
+func loadLocalBundleIconsAsync(s *state.App, skillRes skills.SkillLoadResult, pluginSources []coremarket.ResolvedPluginSource) {
+	if s == nil || s.Update == nil {
 		return
 	}
+	mkt := &s.AgentRuntime.ExtensionsHub.Market
+	mkt.EnsureInit()
 	var missing []string
 	seen := map[string]bool{}
+	collect := func(root string) {
+		if strings.TrimSpace(root) == "" {
+			return
+		}
+		clean := filepath.Clean(root)
+		key := "file:" + clean
+		if seen[clean] || mkt.Icons[key] != nil || mkt.IconsLoading[key] || mkt.IconsFailed[key] {
+			return
+		}
+		seen[clean] = true
+		mkt.IconsLoading[key] = true
+		missing = append(missing, clean)
+	}
 	for _, sk := range skillRes.Skills {
-		if sk.Plugin == nil || strings.TrimSpace(sk.Plugin.Root) == "" {
-			continue
+		if sk.Plugin != nil {
+			collect(sk.Plugin.Root)
 		}
-		root := filepath.Clean(sk.Plugin.Root)
-		if seen[root] {
-			continue
-		}
-		seen[root] = true
-		if s.AgentRuntime.ExtensionsHub.Market.IconFor("file:"+root) != nil {
-			continue
-		}
-		missing = append(missing, root)
+	}
+	for _, src := range pluginSources {
+		collect(src.Dir)
 	}
 	if len(missing) == 0 {
 		return
 	}
 	go func() {
 		decoded := make(map[string]*ui.Bitmap, len(missing))
+		keys := make([]string, 0, len(missing))
 		for _, root := range missing {
+			key := "file:" + root
+			keys = append(keys, key)
 			raw, err := os.ReadFile(filepath.Join(root, "icon.png"))
 			if err != nil || len(raw) == 0 {
 				continue
 			}
 			if bmp, err := ui.DecodeBitmap(raw); err == nil && bmp != nil {
-				decoded["file:"+root] = bmp
+				decoded[key] = bmp
 			}
 		}
-		commitDecodedMarketIcons(s, decoded)
+		commitDecodedMarketIcons(s, keys, decoded)
 	}()
 }
 
-func commitDecodedMarketIcons(s *state.App, decoded map[string]*ui.Bitmap) {
-	if s == nil || len(decoded) == 0 {
+func commitDecodedMarketIcons(s *state.App, attempted []string, decoded map[string]*ui.Bitmap) {
+	if s == nil || s.Update == nil || len(attempted) == 0 {
 		return
 	}
 	postUI(s, func() {
-		s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
-		for k, bmp := range decoded {
-			s.AgentRuntime.ExtensionsHub.Market.Icons[k] = bmp
+		mkt := &s.AgentRuntime.ExtensionsHub.Market
+		mkt.EnsureInit()
+		for _, k := range attempted {
+			delete(mkt.IconsLoading, k)
+			if bmp, ok := decoded[k]; ok && bmp != nil {
+				mkt.Icons[k] = bmp
+				delete(mkt.IconsFailed, k)
+			} else {
+				mkt.IconsFailed[k] = true
+			}
 		}
 	})
-}
-
-func runMarketUpdateAllAsync(s *state.App) {
-	if s == nil || s.AgentRuntime.MarketClient == nil || s.AgentRuntime.MarketStore == nil {
-		return
-	}
-	if s.AgentRuntime.MarketAutoUpdater == nil {
-		s.AgentRuntime.MarketAutoUpdater = coremarket.NewAutoUpdater(coremarket.AutoUpdaterConfig{
-			Client: s.AgentRuntime.MarketClient,
-			Store:  s.AgentRuntime.MarketStore,
-		})
-	}
-	upd, pctx := s.AgentRuntime.MarketAutoUpdater, lifeCtxOrBg(s)
-	go func() {
-		sum := upd.RunOnce(pctx, true)
-		postUI(s, func() {
-			s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.AgentRuntime.MarketStore.ListInstalled()
-			if len(sum.Updated) > 0 {
-				refreshAfterMarketMutation(s, fmt.Sprintf("已更新 %d 项扩展", len(sum.Updated)))
-			}
-		})
-	}()
 }

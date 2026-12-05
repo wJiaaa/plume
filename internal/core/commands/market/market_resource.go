@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"plume/internal/core/workspace/resources"
 )
@@ -106,7 +107,7 @@ func readPluginSubfileResource(pluginID, root, relPath string) (resources.Resour
 	}
 	clean := filepath.Clean(filepath.Join(rootReal, filepath.FromSlash(relPath)))
 	rel, err := filepath.Rel(rootReal, clean)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return resources.Resource{}, resources.ErrInvalidURL
 	}
 	linfo, err := os.Lstat(clean)
@@ -117,7 +118,7 @@ func readPluginSubfileResource(pluginID, root, relPath string) (resources.Resour
 	if err != nil {
 		return resources.Resource{}, resources.ErrNotFound
 	}
-	if r2, err := filepath.Rel(rootReal, targetReal); err != nil || strings.HasPrefix(r2, "..") {
+	if r2, err := filepath.Rel(rootReal, targetReal); err != nil || r2 == ".." || strings.HasPrefix(r2, ".."+string(filepath.Separator)) {
 		return resources.Resource{}, resources.ErrInvalidURL
 	}
 	f, err := os.Open(targetReal)
@@ -131,7 +132,11 @@ func readPluginSubfileResource(pluginID, root, relPath string) (resources.Resour
 	}
 	content := string(raw)
 	if int64(len(raw)) > maxPluginResourceBytes {
-		content = string(raw[:maxPluginResourceBytes]) + "\n[… 资源超过 512 KiB 已截断 …]"
+		cut := raw[:maxPluginResourceBytes]
+		for len(cut) > 0 && !utf8.Valid(cut) {
+			cut = cut[:len(cut)-1]
+		}
+		content = string(cut) + "\n[… 资源超过 512 KiB 已截断 …]"
 	}
 	return resources.Resource{
 		URL:         "plugin://" + pluginID + "/" + filepath.ToSlash(rel),

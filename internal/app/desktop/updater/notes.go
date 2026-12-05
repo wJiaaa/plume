@@ -43,18 +43,40 @@ func splitLanguageSections(raw string) map[string]string {
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
 	sections := map[string][]string{}
 	curLang := ""
-	foundAny := false
+	explicitTag := false
+	inFence := false
+	fenceChar := byte(0)
 	for _, line := range lines {
-		if lang := detectLangHeading(line); lang != "" {
-			curLang = lang
-			foundAny = true
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			ch := trimmed[0]
+			if !inFence {
+				inFence = true
+				fenceChar = ch
+			} else if ch == fenceChar {
+				inFence = false
+				fenceChar = 0
+			}
+			if curLang != "" {
+				sections[curLang] = append(sections[curLang], line)
+			}
 			continue
+		}
+		if !inFence {
+			if lang, isComment := detectLangHeading(line); lang != "" {
+				curLang = lang
+				if isComment {
+					explicitTag = true
+				}
+				continue
+			}
 		}
 		if curLang != "" {
 			sections[curLang] = append(sections[curLang], line)
 		}
 	}
-	if !foundAny {
+	// 仅在同时识别出 ≥2 种语种分段或存在显式 <!-- lang:... --> 标记时截选，避免误伤单语日志顶部引言。
+	if len(sections) < 2 && !explicitTag {
 		return nil
 	}
 	out := make(map[string]string, len(sections))
@@ -64,28 +86,28 @@ func splitLanguageSections(raw string) map[string]string {
 	return out
 }
 
-func detectLangHeading(line string) string {
+func detectLangHeading(line string) (lang string, explicit bool) {
 	s := strings.TrimSpace(line)
 	low := strings.ToLower(s)
 	if strings.HasPrefix(low, "<!--") && strings.HasSuffix(low, "-->") {
 		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(low, "<!--"), "-->"))
 		switch inner {
 		case "lang:zh", "lang:zh-hans", "lang:zh-cn":
-			return "zh"
+			return "zh", true
 		case "lang:en", "lang:en-us":
-			return "en"
+			return "en", true
 		}
 	}
 	if !strings.HasPrefix(s, "#") {
-		return ""
+		return "", false
 	}
 	title := strings.ToLower(strings.TrimSpace(strings.TrimLeft(s, "#")))
 	switch title {
 	case "中文", "简体中文", "中文更新", "更新内容", "zh", "zh-cn", "zh-hans":
-		return "zh"
+		return "zh", false
 	case "english", "en", "en-us", "what's changed (en)", "release notes (en)":
-		return "en"
+		return "en", false
 	default:
-		return ""
+		return "", false
 	}
 }

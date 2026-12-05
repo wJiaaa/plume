@@ -7,14 +7,17 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"plume/internal/core/agent/runtime/mcp/store"
 )
 
 const DefaultAutoUpdateInterval = 30 * time.Minute
 
-// UpdateAllSummary 汇总一次批量检查/更新的结果。
+// UpdateAllSummary 汇总一次批量检查/更新的结果（包含连接器更新后的 MCP 服务器定义）。
 type UpdateAllSummary struct {
-	Updated []InstalledItem
-	Failed  map[string]error
+	Updated    []InstalledItem
+	MCPServers []store.ServerConfig
+	Failed     map[string]error
 }
 
 // AutoUpdaterConfig 配置 30 分钟空闲自动更新调度器。
@@ -31,6 +34,7 @@ type AutoUpdaterConfig struct {
 type AutoUpdater struct {
 	cfg     AutoUpdaterConfig
 	enabled atomic.Bool
+	started atomic.Bool
 	running atomic.Bool
 	mu      sync.Mutex
 }
@@ -61,15 +65,19 @@ func (u *AutoUpdater) SetEnabled(on bool) {
 	u.enabled.Store(on)
 }
 
-// Start 启动绑定到 ctx 的定时空闲检查协程；ctx 取消后立刻退出无泄漏。
+// Start 启动绑定到 ctx 的定时空闲检查协程（单次防重入）；ctx 取消后立刻退出无泄漏。
 func (u *AutoUpdater) Start(ctx context.Context) {
 	if u == nil || u.cfg.Client == nil || u.cfg.Store == nil {
+		return
+	}
+	if !u.started.CompareAndSwap(false, true) {
 		return
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	go func() {
+		defer u.started.Store(false)
 		ticker := time.NewTicker(u.cfg.Interval)
 		defer ticker.Stop()
 		for {
@@ -98,6 +106,9 @@ func (u *AutoUpdater) RunOnce(ctx context.Context, forceCatalog bool) UpdateAllS
 	if u == nil || u.cfg.Client == nil || u.cfg.Store == nil {
 		return sum
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !u.running.CompareAndSwap(false, true) {
 		return sum
 	}
@@ -124,6 +135,9 @@ func (u *AutoUpdater) RunOnce(ctx context.Context, forceCatalog bool) UpdateAllS
 			continue
 		}
 		sum.Updated = append(sum.Updated, res.Item)
+		if len(res.MCPServers) > 0 {
+			sum.MCPServers = append(sum.MCPServers, res.MCPServers...)
+		}
 	}
 	return sum
 }

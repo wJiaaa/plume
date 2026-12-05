@@ -145,7 +145,8 @@ func resolveRelativeURL(base *url.URL, rel string) (string, error) {
 		return "", err
 	}
 	resolved := base.ResolveReference(ref)
-	if _, err := AllowedURL(resolved.String()); err != nil {
+	allowLoopback := base != nil && isLoopbackHost(base.Hostname())
+	if _, err := AllowedURLForBase(resolved.String(), allowLoopback); err != nil {
 		return "", err
 	}
 	return resolved.String(), nil
@@ -158,7 +159,9 @@ func extractTarGzSafe(archive []byte, destRoot string) error {
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	// 限制 gzip 总解压字节流，防范恶意高压缩比 PAX 扩展头引发 OOM。
+	limited := io.LimitReader(gz, maxUnpackTotalBytes+4*1024*1024)
+	tr := tar.NewReader(limited)
 	cleanRoot := filepath.Clean(destRoot)
 	var totalBytes int64
 	entries := 0

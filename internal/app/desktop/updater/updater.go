@@ -71,7 +71,7 @@ func (a *view) openAboutAndCheckUpdates() {
 }
 
 func (a *view) checkForUpdates(manual bool) {
-	if a.Upd.Status == state.UpdateChecking || a.Upd.Status == state.UpdateDownloading {
+	if a.Upd.Status == state.UpdateChecking || a.Upd.Status == state.UpdateDownloading || a.Upd.Status == state.UpdatePaused {
 		return
 	}
 	upd := a.Updater
@@ -89,6 +89,8 @@ func (a *view) checkForUpdates(manual bool) {
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	a.Upd.OpGen++
+	gen := a.Upd.OpGen
 	a.Upd.Cancel = cancel
 	a.Upd.Status = state.UpdateChecking
 	a.Upd.ErrText = ""
@@ -98,6 +100,9 @@ func (a *view) checkForUpdates(manual bool) {
 		rel, err := upd.Check(ctx)
 		cancel()
 		update(func() {
+			if a.Upd.OpGen != gen {
+				return
+			}
 			a.Upd.Cancel = nil
 			a.Upd.CheckedAt = time.Now()
 			if err != nil {
@@ -141,10 +146,28 @@ func (a *view) pausePendingUpdate() {
 		return
 	}
 	a.Upd.Paused = true
-	if a.Upd.Cancel != nil {
-		a.Upd.Cancel()
-	}
 	a.Upd.Status = state.UpdatePaused
+	if a.Upd.Cancel != nil {
+		cancel := a.Upd.Cancel
+		a.Upd.Cancel = nil
+		cancel()
+	}
+}
+
+func (a *view) cancelPendingUpdate() {
+	if a.Upd.Status != state.UpdateDownloading && a.Upd.Status != state.UpdatePaused {
+		return
+	}
+	a.Upd.OpGen++
+	a.Upd.Paused = false
+	if a.Upd.Cancel != nil {
+		cancel := a.Upd.Cancel
+		a.Upd.Cancel = nil
+		cancel()
+	}
+	a.Upd.Status = state.UpdateAvailable
+	a.Upd.ErrText = ""
+	a.Upd.Downloaded = 0
 }
 
 func (a *view) resumePendingUpdate() {
@@ -162,17 +185,16 @@ func (a *view) installPendingUpdate() {
 	if a.Upd.Release == nil || a.Upd.Status == state.UpdateDownloading {
 		return
 	}
-	resuming := a.Upd.Status == state.UpdatePaused
 	rel := a.Upd.Release
 	ctx, cancel := context.WithCancel(context.Background())
+	a.Upd.OpGen++
+	gen := a.Upd.OpGen
 	a.Upd.Cancel = cancel
 	a.Upd.Paused = false
 	a.Upd.Status = state.UpdateDownloading
 	a.Upd.ErrText = ""
-	if !resuming {
-		a.Upd.Downloaded = 0
-		a.Upd.Total = 0
-	}
+	a.Upd.Downloaded = 0
+	a.Upd.Total = 0
 	update := a.Update
 
 	go func() {
@@ -185,15 +207,21 @@ func (a *view) installPendingUpdate() {
 			lastTick = now
 			d, tot := downloaded, total
 			update(func() {
+				if a.Upd.OpGen != gen {
+					return
+				}
 				a.Upd.Downloaded = d
 				a.Upd.Total = tot
 			})
 		})
 		cancel()
 		update(func() {
+			// 仅当世代号仍匹配时结算，彻底杜绝旧下载协程覆盖新继续/取消后的状态与 Cancel 句柄。
+			if a.Upd.OpGen != gen {
+				return
+			}
 			a.Upd.Cancel = nil
 			if err != nil {
-				// 用户主动暂停下载时保留断点进度并停留在 UpdatePaused；主动取消则退回可安装态，绝不误报下载失败。
 				if errors.Is(err, context.Canceled) {
 					if a.Upd.Paused {
 						a.Upd.Status = state.UpdatePaused
@@ -247,7 +275,7 @@ func (a *view) startAutoUpdateLoop(stopCh <-chan struct{}) {
 			done := make(chan time.Duration, 1)
 			a.Update(func() {
 				hours := a.Prefs.ResolvedUpdateCheckHours()
-				if hours > 0 && a.Upd.Status != state.UpdateDownloading && a.Upd.Status != state.UpdateReady {
+				if hours > 0 && a.Upd.Status != state.UpdateDownloading && a.Upd.Status != state.UpdatePaused && a.Upd.Status != state.UpdateReady {
 					a.checkForUpdates(false)
 				}
 				if hours <= 0 {

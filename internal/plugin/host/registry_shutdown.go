@@ -69,9 +69,6 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 	}
 	h.closed.Store(true)
 	h.closeStarted = true
-	if h.steward != nil {
-		h.steward.clear()
-	}
 	doneCh := make(chan struct{})
 	h.closeDone = doneCh
 
@@ -111,6 +108,11 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 		insts = append(insts, inst)
 	}
 	h.mu.Unlock()
+
+	// 在释放 L1 锁 h.mu 之后再清零并派发 Steward 回调，彻底杜绝回调重入 Host 方法引发自锁或 ABBA 死锁。
+	if h.steward != nil {
+		h.steward.clear()
+	}
 
 	go h.runCloseOnce(doneCh, insts, startCancels, builtins)
 	return doneCh

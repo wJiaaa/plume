@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -77,7 +76,12 @@ func (l *darwinSeatbeltLauncher) Launch(ctx context.Context, img pluginhost.Veri
 		return nil
 	}
 
-	child, err := startWithPipes(cmd, killPG, nil, nil)
+	child, err := startWithPipes(cmd, killPG, func(_ int) error {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return nil
+	}, nil)
 	if err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeIsolationUnavailable, fmt.Sprintf("launch macOS Seatbelt sandbox: %v", err))
 	}
@@ -85,14 +89,11 @@ func (l *darwinSeatbeltLauncher) Launch(ctx context.Context, img pluginhost.Veri
 }
 
 // buildDarwinSBPLProfile 构造严格默认拒绝的 Seatbelt SBPL 策略：
-// 仅开放 staged 不可变二进制只读执行、系统共享库最小只读集与专属 TempDir 读写；
-// 默认拒绝读取宿主 $HOME、拒绝网络、拒绝派生子进程。
+// 仅开放单 staged 不可变二进制只读执行与专属 TempDir 读写；
+// 显式阻断敏感 XPC/Mach 服务、禁止读取 /private/etc/passwd、禁止对 /Users 与外部临时目录做 file-read* 或 file-read-metadata 枚举、
+// 默认拒绝网络与派生子进程。
 func buildDarwinSBPLProfile(stagedReal, tempReal string, policy pluginhost.LaunchPolicy) (string, error) {
 	escStaged, err := escapeSBPLString(stagedReal)
-	if err != nil {
-		return "", err
-	}
-	escStagedDir, err := escapeSBPLString(filepath.Dir(stagedReal))
 	if err != nil {
 		return "", err
 	}
@@ -105,26 +106,30 @@ func buildDarwinSBPLProfile(stagedReal, tempReal string, policy pluginhost.Launc
 	b.WriteString("(version 1)\n")
 	b.WriteString("(deny default)\n")
 	b.WriteString("(import \"system.sb\")\n")
+	b.WriteString("(deny mach-lookup (xpc-service-name-prefix \"\"))\n")
+	b.WriteString("(deny mach-lookup\n")
+	b.WriteString("  (global-name-prefix \"com.apple.cfprefsd\")\n")
+	b.WriteString("  (global-name-prefix \"com.apple.opendirectoryd\")\n")
+	b.WriteString("  (global-name-prefix \"com.apple.trustd\")\n")
+	b.WriteString("  (global-name-prefix \"com.apple.runningboard\"))\n")
+	b.WriteString("(deny file-read* (literal \"/private/etc/passwd\") (literal \"/etc/passwd\"))\n")
 	b.WriteString("(deny file-read* (subpath \"/Users\") (subpath \"/private/var/folders\"))\n")
+	b.WriteString("(deny file-read-metadata (subpath \"/Users\") (subpath \"/private/var/folders\"))\n")
 	b.WriteString("(deny file-write*)\n")
 	b.WriteString("(deny network*)\n")
 	b.WriteString("(deny process-fork)\n")
 	b.WriteString("(allow signal (target self))\n")
 	b.WriteString("(allow process-info-pidinfo (target self))\n")
-	b.WriteString("(allow file-read-metadata)\n")
-	b.WriteString("(allow file-read*\n")
-	b.WriteString("  (literal \"")
+	b.WriteString("(allow file-read-metadata (literal \"")
 	b.WriteString(escStaged)
-	b.WriteString("\")\n")
-	b.WriteString("  (subpath \"")
-	b.WriteString(escStagedDir)
+	b.WriteString("\") (subpath \"")
+	b.WriteString(escTemp)
 	b.WriteString("\"))\n")
-	b.WriteString("(allow file-map-executable\n")
-	b.WriteString("  (literal \"")
+	b.WriteString("(allow file-read* (literal \"")
 	b.WriteString(escStaged)
-	b.WriteString("\")\n")
-	b.WriteString("  (subpath \"")
-	b.WriteString(escStagedDir)
+	b.WriteString("\"))\n")
+	b.WriteString("(allow file-map-executable (literal \"")
+	b.WriteString(escStaged)
 	b.WriteString("\"))\n")
 	b.WriteString("(allow file-write-data (literal \"/dev/null\"))\n")
 	b.WriteString("(allow file-read* (subpath \"")

@@ -93,4 +93,29 @@ func TestCLIInitBuildSignCheckPackInstallAndLinkEndToEnd(t *testing.T) {
 	if _, errOut, code := run("check", plugDir); code == 0 || !strings.Contains(errOut, "SHA-256") {
 		t.Fatalf("篡改二进制后 check 必须拦截：code=%d err=%s", code, errOut)
 	}
+
+	// 10. 安全回归测试：build 拦截路径穿越目标、gen-key 拒绝覆写已有私钥、link 单引号防命令注入。
+	if _, _, code := run("build", "--os", "../../evil", "--arch", "amd64", plugDir); code == 0 {
+		t.Fatal("build 必须拦截非法目标平台路径穿越")
+	}
+	if _, _, code := run("sign", "--gen-key", keyPrefix); code == 0 {
+		t.Fatal("gen-key 必须拒绝覆写已存在的私钥文件")
+	}
+	if runtime.GOOS != "windows" {
+		trickyBin := filepath.Join(t.TempDir(), "bin$(id)'test")
+		if err := os.WriteFile(trickyBin, []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		linkData := t.TempDir()
+		if _, errOut, code := run("link", "--data-dir", linkData, "--bin", trickyBin); code != 0 {
+			t.Fatalf("link 合法特殊字符路径失败：%s", errOut)
+		}
+		shimRaw, err := os.ReadFile(filepath.Join(linkData, "bin", "plume-plugin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(shimRaw), `'\''`) || strings.Contains(string(shimRaw), `exec "`) {
+			t.Fatalf("link 生成的 sh 脚本必须使用单引号防命令注入：%s", string(shimRaw))
+		}
+	}
 }

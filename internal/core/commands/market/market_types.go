@@ -119,14 +119,17 @@ func (s CatalogSnapshot) IsInstalled(id string) (InstalledItem, bool) {
 	return it, ok
 }
 
-// IsOutdated 报告已安装条目在远端目录中是否存在不同版本更新。
+// IsOutdated 报告已安装条目在远端目录中是否存在更高版本更新（按语义版本严格递增判断，防范远端回滚降级）。
 func (s CatalogSnapshot) IsOutdated(e Entry) bool {
 	it, ok := s.IsInstalled(e.ID)
 	if !ok {
 		return false
 	}
 	v1, v2 := strings.TrimSpace(it.Version), strings.TrimSpace(e.Version)
-	return v2 != "" && v1 != "" && v1 != v2
+	if v1 == "" || v2 == "" {
+		return false
+	}
+	return compareSemverTriplet(v2, v1) > 0
 }
 
 // EntriesByKind 过滤指定分类下的全部市场条目并按显示名稳定排序。

@@ -8,12 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag or semver (e.g. v0.2.0)'
+        description: 'Release version tag (e.g. v0.2.0)'
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   GOWORK: off
@@ -21,7 +21,7 @@ env:
 
 jobs:
   verify:
-    name: Dual-Module CI & Plugin SDK Cold-Build Gate
+    name: Dual-Module CI, Key Safety & Plugin SDK Cold-Build Gate
     runs-on: macos-15
     steps:
       - name: Checkout
@@ -30,6 +30,12 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Reject known insecure test public keys in release build
+        run: |
+          if grep -q "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=" mygo.json internal/plugin/host/trust/keyring.go; then
+            echo "FAIL: RFC 8032 public test key detected in release configuration" >&2
+            exit 1
+          fi
       - name: Run full 10-step CI check and plugin SDK cold-build
         run: |
           bash scripts/ci/check.sh
@@ -47,10 +53,12 @@ jobs:
           - arch: arm64
             runner: macos-15
             rg_target: aarch64-apple-darwin
+            rg_sha256: "24ad76777745fbff131c8bc46a030ae29d6a0a06e068d8017f18b16a3f0b039d"
             lipo_arch: arm64
           - arch: amd64
-            runner: macos-13
+            runner: macos-15-intel
             rg_target: x86_64-apple-darwin
+            rg_sha256: "9b1a407a5a7f0e632f8760b67a047d4316b00f15f63b060d677c437b809840dc"
             lipo_arch: x86_64
     steps:
       - name: Checkout
@@ -59,7 +67,24 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build Plume macOS app, signed archive & bsdiff deltas
+      - name: Build and verify plume-plugin CLI & ripgrep (SHA-256 + exact lipo arch)
+        run: |
+          mkdir -p dist-release
+          CGO_ENABLED=0 GOOS=darwin GOARCH=${{ matrix.arch }} \
+            go build -ldflags="-s -w" -o "dist-release/plume-plugin-darwin-${{ matrix.arch }}" ./internal/plugin/cli/plume-plugin
+          CLI_ARCH="$(lipo -archs "dist-release/plume-plugin-darwin-${{ matrix.arch }}")"
+          test "$CLI_ARCH" = "${{ matrix.lipo_arch }}"
+
+          RG_VER="14.1.1"
+          curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VER}/ripgrep-${RG_VER}-${{ matrix.rg_target }}.tar.gz" -o /tmp/rg.tgz
+          GOT_SHA="$(shasum -a 256 /tmp/rg.tgz | awk '{print $1}')"
+          test "$GOT_SHA" = "${{ matrix.rg_sha256 }}"
+          tar -xzf /tmp/rg.tgz -C /tmp
+          cp "/tmp/ripgrep-${RG_VER}-${{ matrix.rg_target }}/rg" "dist-release/rg-darwin-${{ matrix.arch }}"
+          chmod +x "dist-release/rg-darwin-${{ matrix.arch }}"
+          RG_ARCH="$(lipo -archs "dist-release/rg-darwin-${{ matrix.arch }}")"
+          test "$RG_ARCH" = "${{ matrix.lipo_arch }}"
+      - name: Build signed Plume macOS app, DMG/ZIP & bsdiff deltas
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -67,29 +92,16 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          mkdir -p dist-release
           GOARCH=${{ matrix.arch }} go tool mygo build
-          CGO_ENABLED=0 GOOS=darwin GOARCH=${{ matrix.arch }} \
-            go build -ldflags="-s -w" -o dist-release/plume-plugin-darwin-${{ matrix.arch }} ./internal/plugin/cli/plume-plugin
-      - name: Bundle ripgrep (rg) and verify binary architecture parity
-        run: |
-          RG_VER="14.1.1"
-          curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VER}/ripgrep-${RG_VER}-${{ matrix.rg_target }}.tar.gz" -o /tmp/rg.tgz
-          tar -xzf /tmp/rg.tgz -C /tmp
-          APP_BIN_DIR="build/darwin-${{ matrix.arch }}/Plume.app/Contents/Resources/bin"
-          mkdir -p "$APP_BIN_DIR"
-          cp "/tmp/ripgrep-${RG_VER}-${{ matrix.rg_target }}/rg" "$APP_BIN_DIR/rg"
-          cp "dist-release/plume-plugin-darwin-${{ matrix.arch }}" "$APP_BIN_DIR/plume-plugin"
-          chmod +x "$APP_BIN_DIR/rg" "$APP_BIN_DIR/plume-plugin"
-          lipo -info "build/darwin-${{ matrix.arch }}/Plume.app/Contents/MacOS/Plume" | grep -q "${{ matrix.lipo_arch }}"
-          lipo -info "$APP_BIN_DIR/rg" | grep -q "${{ matrix.lipo_arch }}"
-          lipo -info "$APP_BIN_DIR/plume-plugin" | grep -q "${{ matrix.lipo_arch }}"
-      - name: Collect macOS artifacts
-        run: |
-          cp -f build/darwin-${{ matrix.arch }}/*.dmg dist-release/ 2>/dev/null || true
-          cp -f build/darwin-${{ matrix.arch }}/*.zip dist-release/ 2>/dev/null || true
-          cp -f build/darwin-${{ matrix.arch }}/update-*.json dist-release/ 2>/dev/null || true
-          cp -f build/darwin-${{ matrix.arch }}/*.patch dist-release/ 2>/dev/null || true
+          APP_ARCH="$(lipo -archs "build/darwin-${{ matrix.arch }}/Plume.app/Contents/MacOS/Plume")"
+          test "$APP_ARCH" = "${{ matrix.lipo_arch }}"
+          shopt -s nullglob
+          pkgs=(build/darwin-${{ matrix.arch }}/*.dmg build/darwin-${{ matrix.arch }}/*.zip)
+          test ${#pkgs[@]} -gt 0
+          cp "${pkgs[@]}" dist-release/
+          for f in build/darwin-${{ matrix.arch }}/update-*.json build/darwin-${{ matrix.arch }}/*.patch; do
+            cp "$f" dist-release/
+          done
       - name: Upload macOS build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -107,8 +119,12 @@ jobs:
         include:
           - arch: amd64
             rg_target: x86_64-pc-windows-msvc
+            rg_sha256: "d0f534024c42afd664d36695713830093711a3071400431886872377d701d9e0"
+            pe_machine: "0x8664"
           - arch: arm64
             rg_target: aarch64-pc-windows-msvc
+            rg_sha256: "20b272f4cf6a21647292069b27a1f3641a184770939f1e9c2f53a42085686214"
+            pe_machine: "0xAA64"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -116,29 +132,47 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build Plume Windows installer & plume-plugin CLI
+      - name: Build Plume Windows installer, plume-plugin CLI & verify PE machine headers
         shell: pwsh
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           GOOS: windows
           GOARCH: ${{ matrix.arch }}
         run: |
+          $ErrorActionPreference = "Stop"
+          function Assert-PEMachine([string]$Path, [uint16]$Expected) {
+            $bytes = [System.IO.File]::ReadAllBytes($Path)
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+            $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+            if ($machine -ne $Expected) {
+              throw "PE machine mismatch for ${Path}: got 0x$($machine.ToString('X4')), want 0x$($Expected.ToString('X4'))"
+            }
+          }
+          $wantMachine = [uint16]${{ matrix.pe_machine }}
+
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
           go tool mygo build
           $env:CGO_ENABLED = "0"
-          go build -ldflags="-s -w" -o "dist-release/plume-plugin-windows-${{ matrix.arch }}.exe" ./internal/plugin/cli/plume-plugin
-      - name: Bundle ripgrep (rg) and verify PE architecture header
-        shell: pwsh
-        run: |
+          $cliOut = "dist-release\plume-plugin-windows-${{ matrix.arch }}.exe"
+          go build -ldflags="-s -w" -o $cliOut ./internal/plugin/cli/plume-plugin
+          Assert-PEMachine $cliOut $wantMachine
+
           $rgVer = "14.1.1"
           $zipPath = "$env:TEMP\rg.zip"
           Invoke-WebRequest -Uri "https://github.com/BurntSushi/ripgrep/releases/download/$rgVer/ripgrep-$rgVer-${{ matrix.rg_target }}.zip" -OutFile $zipPath
+          $gotHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+          if ($gotHash -ne "${{ matrix.rg_sha256 }}") {
+            throw "ripgrep SHA-256 mismatch: got $gotHash"
+          }
           Expand-Archive -Path $zipPath -DestinationPath "$env:TEMP\rg" -Force
-          Copy-Item "$env:TEMP\rg\ripgrep-$rgVer-${{ matrix.rg_target }}\rg.exe" "dist-release\rg-windows-${{ matrix.arch }}.exe"
-          Copy-Item "build\windows-${{ matrix.arch }}\*.exe" "dist-release\" -ErrorAction SilentlyContinue
-          Copy-Item "build\windows-${{ matrix.arch }}\*.zip" "dist-release\" -ErrorAction SilentlyContinue
-          Copy-Item "build\windows-${{ matrix.arch }}\update-*.json" "dist-release\" -ErrorAction SilentlyContinue
-          Copy-Item "build\windows-${{ matrix.arch }}\*.patch" "dist-release\" -ErrorAction SilentlyContinue
+          $rgOut = "dist-release\rg-windows-${{ matrix.arch }}.exe"
+          Copy-Item "$env:TEMP\rg\ripgrep-$rgVer-${{ matrix.rg_target }}\rg.exe" $rgOut
+          Assert-PEMachine $rgOut $wantMachine
+
+          $installers = Get-ChildItem "build\windows-${{ matrix.arch }}" -Include *.exe,*.zip -File -ErrorAction Stop
+          if ($installers.Count -eq 0) { throw "No Windows installer/archive produced" }
+          Copy-Item $installers.FullName "dist-release\"
+          Get-ChildItem "build\windows-${{ matrix.arch }}" -Include update-*.json,*.patch -File | ForEach-Object { Copy-Item $_.FullName "dist-release\" }
       - name: Upload Windows build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -148,7 +182,9 @@ jobs:
   publish:
     name: Generate SHA256SUMS & Publish GitHub Release
     needs: [release-macos, release-windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform artifacts
@@ -162,6 +198,7 @@ jobs:
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
       - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           draft: false

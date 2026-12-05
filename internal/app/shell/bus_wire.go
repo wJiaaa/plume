@@ -184,6 +184,7 @@ func (a *app) wireBus() {
 	a.Bus.InstallPendingUpdate = bind0(s, deskupdater.InstallPendingUpdate)
 	a.Bus.PausePendingUpdate = bind0(s, deskupdater.PausePendingUpdate)
 	a.Bus.ResumePendingUpdate = bind0(s, deskupdater.ResumePendingUpdate)
+	a.Bus.CancelPendingUpdate = bind0(s, deskupdater.CancelPendingUpdate)
 	a.Bus.LocalizedUpdateNotes = deskupdater.SelectLocalizedNotes
 	a.Bus.RelaunchForUpdate = bind0(s, deskupdater.RelaunchForUpdate)
 	a.Bus.HandleFilesDropCopy = bind2R(s, panelfiles.HandleFilesDropCopy)

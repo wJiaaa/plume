@@ -107,12 +107,15 @@ func (m Manifest) validate(allowBuiltin bool) error {
 	}
 
 	if len(m.Capabilities) > MaxCapabilitiesPerManifest {
-		return NewError(CodeInvalidManifest, "capabilities exceeds 5 items")
+		return NewError(CodeInvalidManifest, fmt.Sprintf("capabilities exceeds %d items", MaxCapabilitiesPerManifest))
 	}
 	seenCaps := make(map[Capability]struct{}, len(m.Capabilities))
 	for _, cap := range m.Capabilities {
 		if !ValidCapability(cap) {
 			return NewError(CodeInvalidManifest, fmt.Sprintf("unsupported capability %q", cap))
+		}
+		if (cap == CapSessionObserveAll || cap == CapSessionManage) && m.API.MaxMinor < 1 {
+			return NewError(CodeInvalidManifest, fmt.Sprintf("capability %q requires api.maxMinor >= 1", cap))
 		}
 		if _, dup := seenCaps[cap]; dup {
 			return NewError(CodeInvalidManifest, fmt.Sprintf("duplicate capability %q", cap))

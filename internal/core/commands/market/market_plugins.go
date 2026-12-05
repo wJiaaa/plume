@@ -52,10 +52,17 @@ func (s *Store) localPluginsDir() string {
 }
 
 func (s *Store) commitPluginInstall(entry Entry, staging string) (InstallResult, error) {
+	// 强核验插件目录含合法且与 entry.ID 匹配的清单（支持原生 manifest.json 或兼容 package.json）。
+	if err := validateStagedPluginDir(staging, entry.ID); err != nil {
+		return InstallResult{}, err
+	}
 	dest := filepath.Join(s.pluginsDir(), entry.ID)
+	s.mu.Lock()
 	if err := atomicSwapDirWithRetry(staging, dest); err != nil {
+		s.mu.Unlock()
 		return InstallResult{}, fmt.Errorf("原子替换插件目录失败：%w", err)
 	}
+	s.mu.Unlock()
 	item := InstalledItem{
 		ID:          entry.ID,
 		Kind:        KindPlugin,
@@ -103,9 +110,12 @@ func (s *Store) InstallLocalPlugin(srcDir string) (ResolvedPluginSource, error) 
 		return ResolvedPluginSource{}, fmt.Errorf("复制本地插件目录失败：%w", err)
 	}
 	dest := filepath.Join(localRoot, pluginID)
+	s.mu.Lock()
 	if err := atomicSwapDirWithRetry(staging, dest); err != nil {
+		s.mu.Unlock()
 		return ResolvedPluginSource{}, err
 	}
+	s.mu.Unlock()
 	_, iconErr := os.Stat(filepath.Join(dest, "icon.png"))
 	return ResolvedPluginSource{
 		ID:         pluginID,
@@ -210,7 +220,8 @@ func atomicSwapDirWithRetry(staging, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
 	}
-	backup := dest + ".bak-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	// 备份目录必须以 '.' 开头，避免崩溃残留被 scanOriginDir / DiscoverPlugins 当作真实插件目录扫描。
+	backup := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".bak-"+fmt.Sprintf("%d", time.Now().UnixNano()))
 	hasOld := false
 	if _, err := os.Stat(dest); err == nil {
 		if err := renameWithRetry(dest, backup); err != nil {
@@ -273,7 +284,7 @@ func hasPluginDescriptor(dir string) bool {
 
 func detectPluginDirID(dir string) string {
 	for _, name := range []string{"manifest.json", "package.json"} {
-		raw, err := os.ReadFile(filepath.Join(dir, name))
+		raw, err := readBoundedRegularNoSymlink(dir, name, 64*1024)
 		if err != nil {
 			continue
 		}
@@ -337,6 +348,10 @@ func copyDirNoSymlinks(srcRoot, dstRoot string) error {
 			return err
 		}
 		defer in.Close()
+		openInfo, err := in.Stat()
+		if err != nil || !openInfo.Mode().IsRegular() {
+			return fmt.Errorf("local plugin entry is not a regular file: %s", rel)
+		}
 		mode := os.FileMode(0o600)
 		if info.Mode()&0o111 != 0 {
 			mode = 0o700
@@ -345,11 +360,17 @@ func copyDirNoSymlinks(srcRoot, dstRoot string) error {
 		if err != nil {
 			return err
 		}
-		_, copyErr := io.Copy(out, in)
+		written, copyErr := io.Copy(out, io.LimitReader(in, maxUnpackFileBytes+1))
 		closeErr := out.Close()
 		if copyErr != nil {
 			return copyErr
 		}
-		return closeErr
+		if closeErr != nil {
+			return closeErr
+		}
+		if written > maxUnpackFileBytes {
+			return errors.New("local plugin file exceeds max size budget")
+		}
+		return nil
 	})
 }

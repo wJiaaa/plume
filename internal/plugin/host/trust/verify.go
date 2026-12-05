@@ -196,6 +196,25 @@ func IsPolicyTrustingManifest(policy TrustPolicy, keyID, pluginID string, unsign
 	return false
 }
 
+// VerifySignatureSyntax 严格校验 manifest.sig 的长度上限、JSON 严格字段与规范 64 字节 Ed25519 Base64 编码。
+func VerifySignatureSyntax(raw []byte) (SignatureFile, error) {
+	if len(raw) == 0 || len(raw) > MaxSignatureBytes {
+		return SignatureFile{}, pluginapi.NewError(pluginapi.CodeUntrusted, "manifest.sig size invalid")
+	}
+	sf, err := parseStrictSignatureFile(raw)
+	if err != nil {
+		return SignatureFile{}, pluginapi.NewError(pluginapi.CodeUntrusted, err.Error())
+	}
+	if sf.Alg != "Ed25519" {
+		return SignatureFile{}, pluginapi.NewError(pluginapi.CodeUntrusted, "unsupported signature algorithm")
+	}
+	sigBytes, err := base64.StdEncoding.DecodeString(sf.Sig)
+	if err != nil || len(sigBytes) != ed25519.SignatureSize || base64.StdEncoding.EncodeToString(sigBytes) != sf.Sig {
+		return SignatureFile{}, pluginapi.NewError(pluginapi.CodeUntrusted, "invalid Ed25519 signature encoding")
+	}
+	return sf, nil
+}
+
 func parseStrictSignatureFile(raw []byte) (SignatureFile, error) {
 	if !utf8.Valid(raw) {
 		return SignatureFile{}, fmt.Errorf("signature file is not valid UTF-8")

@@ -47,6 +47,8 @@ type HubMarketState struct {
 	BusyEntryID    string
 	Readmes        map[string]string
 	Icons          map[string]*ui.Bitmap
+	IconsLoading   map[string]bool
+	IconsFailed    map[string]bool
 	ReadmeLoading  string
 	ReadmeError    string
 	LastWidth      float32
@@ -68,6 +70,12 @@ func (m *HubMarketState) EnsureInit() {
 	}
 	if m.Icons == nil {
 		m.Icons = map[string]*ui.Bitmap{}
+	}
+	if m.IconsLoading == nil {
+		m.IconsLoading = map[string]bool{}
+	}
+	if m.IconsFailed == nil {
+		m.IconsFailed = map[string]bool{}
 	}
 }
 

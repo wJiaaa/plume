@@ -80,6 +80,10 @@ func validateImageAndPolicy(img pluginhost.VerifiedImage, policy pluginhost.Laun
 	if err := os.MkdirAll(policy.TempDir, 0o700); err != nil {
 		return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, fmt.Sprintf("create sandbox temp dir: %v", err))
 	}
+	tempInfo, err := os.Lstat(policy.TempDir)
+	if err != nil || !tempInfo.IsDir() || tempInfo.Mode()&os.ModeSymlink != 0 {
+		return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "sandbox temp dir must be a real non-symlink directory")
+	}
 	tempReal, err = filepath.EvalSymlinks(policy.TempDir)
 	if err != nil || hasControlChar(tempReal) {
 		return "", "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "failed to resolve sandbox temp dir")
@@ -108,17 +112,35 @@ func buildMinimalEnv(img pluginhost.VerifiedImage, tempDir string, extra []strin
 		"PLUME_PLUGIN_GENERATION=" + img.Generation,
 	}
 	for _, kv := range extra {
+		if hasControlChar(kv) {
+			continue
+		}
 		k, _, ok := strings.Cut(kv, "=")
 		if !ok || strings.TrimSpace(k) == "" {
 			continue
 		}
 		upper := strings.ToUpper(strings.TrimSpace(k))
-		if strings.HasPrefix(upper, "DYLD_") || strings.HasPrefix(upper, "LD_") || upper == "GODEBUG" || upper == "PATH" {
+		if isForbiddenExtraEnvKey(upper) {
 			continue
 		}
 		env = append(env, kv)
 	}
 	return env
+}
+
+func isForbiddenExtraEnvKey(upper string) bool {
+	if strings.HasPrefix(upper, "DYLD_") || strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "PLUME_") {
+		return true
+	}
+	switch upper {
+	case "HOME", "TMPDIR", "TEMP", "TMP", "USERPROFILE", "GOMAXPROCS",
+		"PATH", "GODEBUG", "GOTRACEBACK", "GOCOVERDIR", "GOMEMLIMIT", "GOGC",
+		"IFS", "BASH_ENV", "ENV", "OPENSSL_CONF", "SSL_CERT_FILE", "SSL_CERT_DIR",
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
+		return true
+	default:
+		return false
+	}
 }
 
 type pipeChild struct {
@@ -203,7 +225,9 @@ func startWithPipes(cmd *exec.Cmd, killFn func(pid int) error, afterStart func(p
 		if err := afterStart(pid); err != nil {
 			if killFn != nil {
 				_ = killFn(pid)
-			} else {
+			}
+			// 无论 killFn 返回何值（如空 Job 返回 nil），始终兜底直杀原始进程防止裸跑与 cmd.Wait 死锁。
+			if cmd.Process != nil {
 				_ = cmd.Process.Kill()
 			}
 			_ = cmd.Wait()

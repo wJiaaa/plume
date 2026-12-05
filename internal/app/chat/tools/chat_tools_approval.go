@@ -54,6 +54,10 @@ func (a *view) cancelApproval(id string) {
 }
 
 func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
+	// 后端硬门禁：Steward 代管期间严禁任何路径沉淀 DecisionAlwaysAllow 永久白名单。
+	if dec == agent.DecisionAlwaysAllow && a.IsStewardActiveNow() {
+		dec = agent.DecisionAllowOnce
+	}
 	for i, pa := range a.Approvals {
 		if pa.Req.ID == id {
 			settled := false
@@ -332,7 +336,7 @@ func (a *view) buildApprovalBanner(c *ui.Context, p theme.Palette) {
 				})
 				ui.Spacer(c)
 				// 插件代管会话（Steward）期间严禁沉淀永久白名单（「以后不再问」）。
-				if req.AllowAlways && !a.AgentRuntime.Steward.Active {
+				if req.AllowAlways && !a.IsStewardActiveNow() {
 					alwaysTip := m.ApprovalAllowAlwaysTooltip()
 					if req.Subject != "" {
 						alwaysTip = m.ApprovalAllowAlwaysSubjectTooltip(req.Subject)

@@ -60,6 +60,11 @@ func (l *linuxBwrapLauncher) Launch(ctx context.Context, img pluginhost.Verified
 		return nil, err
 	}
 
+	// Linux 当前未挂载 seccomp BPF 限制 fork/exec 与 cgroup 内存/FD 配额；
+	// 在策略要求禁止子进程或配额强限且缺少完整 seccomp 支撑时，严格 fail-closed 拒绝启动。
+	if !policy.AllowSubprocs {
+		return nil, pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "Linux sandbox requires seccomp enforcement for AllowSubprocs=false")
+	}
 	args := buildLinuxBwrapArgs(stagedReal, tempReal, policy)
 	cmd := exec.Command(l.bwrapPath, args...)
 	cmd.Dir = tempReal
@@ -75,7 +80,12 @@ func (l *linuxBwrapLauncher) Launch(ctx context.Context, img pluginhost.Verified
 		}
 		return nil
 	}
-	child, err := startWithPipes(cmd, killPG, nil, nil)
+	child, err := startWithPipes(cmd, killPG, func(_ int) error {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return nil
+	}, nil)
 	if err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeIsolationUnavailable, fmt.Sprintf("launch Linux bwrap sandbox: %v", err))
 	}
@@ -94,7 +104,8 @@ func buildLinuxBwrapArgs(stagedReal, tempReal string, policy pluginhost.LaunchPo
 	if policy.AllowNetwork {
 		args = append(args, "--share-net")
 	}
-	for _, roDir := range []string{"/usr", "/lib", "/lib64", "/etc/ld.so.cache"} {
+	// 仅只读绑定动态库最小路径，绝不整目录挂载 /usr 暴露 /usr/bin/* 外部解释器。
+	for _, roDir := range []string{"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/etc/ld.so.cache"} {
 		if _, err := os.Stat(roDir); err == nil {
 			args = append(args, "--ro-bind", roDir, roDir)
 		}

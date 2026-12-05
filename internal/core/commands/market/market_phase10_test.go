@@ -180,4 +180,21 @@ func TestResolveSafeReadmeImageAndAutoUpdater(t *testing.T) {
 	if len(sum.Updated) != 1 || sum.Updated[0].Version != "2.0.0" {
 		t.Fatalf("AutoUpdater 应将 v1.0.0 升级至 v2.0.0：%+v", sum)
 	}
+
+	// 回归校验：公网 HTTPS 目录禁止解析本机回环 SSRF、IsOutdated 禁止降级回滚、validEntryID 禁点开头。
+	if _, err := AllowedURLForBase("http://127.0.0.1:8080/pwn", false); err == nil {
+		t.Fatal("公网目录必须拦截指向 127.0.0.1 的 SSRF 地址")
+	}
+	if _, err := AllowedURLForBase("https://localhost/pwn", false); err == nil {
+		t.Fatal("公网目录必须拦截指向 localhost 的 SSRF 地址")
+	}
+	snap := CatalogSnapshot{
+		Installed: map[string]InstalledItem{"a": {ID: "a", Version: "2.0.0"}},
+	}
+	if snap.IsOutdated(Entry{ID: "a", Version: "1.9.0"}) {
+		t.Fatal("IsOutdated 绝不可将旧版本 1.9.0 误判为可更新以触发降级")
+	}
+	if validEntryID(".hidden-evil") {
+		t.Fatal("validEntryID 必须拒绝以 '.' 开头的隐藏目录名")
+	}
 }

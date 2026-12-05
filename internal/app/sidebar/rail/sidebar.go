@@ -114,12 +114,13 @@ func (a *view) buildRailUpdateButton(c *ui.Context, p theme.Palette) {
 		col = p.Ok
 		tip = m.RailUpdateReadyTooltip(a.Upd.Version)
 	}
-	btn := p.Hover(ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
-		Cursor(ui.CursorPointer).Background(col.Alpha(0.16)).Border(1, col.Alpha(0.45)).
-		Label(m.RailUpdateLabel()).Tooltip(tip))
+	btn := ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
+		Cursor(ui.CursorPointer).Label(m.RailUpdateLabel()).Tooltip(tip)
+	bg := col.Alpha(0.16)
 	if btn.Hovered() {
-		btn.Background(col.Alpha(0.26))
+		bg = col.Alpha(0.26)
 	}
+	p.Hover(btn.Background(bg).Border(1, col.Alpha(0.45)))
 	btn.Children(func() {
 		ui.Icon(c, icons.Download).Size(14, 14).TextColor(col)
 	})

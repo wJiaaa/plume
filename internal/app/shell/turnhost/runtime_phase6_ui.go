@@ -3,6 +3,7 @@ package turnhost
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,7 +98,7 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 		OnTryMarketPrompt:      func(prompt string) { startPromptInNewChat(s, prompt) },
 		OnCreatePluginWithAI:   func() { startPromptInNewChat(s, "$plume-plugin ") },
 		OnUpdateAllMarket:      func() { runMarketUpdateAllAsync(s) },
-		PluginSources:          coremarket.ResolvePluginSources(s.DataDir, os.Getenv("PLUME_PLUGIN_PATHS"), nil, coremarket.DefaultHostSDKVersion),
+		PluginSources:          snap.pluginSources,
 		OnCopyText: func(text string) {
 			if c != nil {
 				c.WriteClipboard(text)
@@ -159,6 +160,9 @@ func buildExtensionsHubHost(s *state.App, c *ui.Context) sidebarext.HubHost {
 			return err
 		}
 		h.OnToggleToolAlwaysAllow = func(_ string, subject string, allow bool) error {
+			if allow && s.IsStewardActiveNow() {
+				return errors.New("插件代管会话期间禁止新增永久允许授权")
+			}
 			if s.AlwaysAllow == nil {
 				return nil
 			}
@@ -229,12 +233,15 @@ func hubHasModalOpen(st *stateext.HubState) bool {
 	return st.TrashTarget != nil || st.SkillEditor.Open || st.ServerEditor.Open || st.DeleteServerTarget != nil
 }
 
-// BuildExtensionsTopBar 在窗口顶行渲染 Electron 风格「插件市场」面包屑。
+// BuildExtensionsTopBar 在窗口顶行渲染 Electron 风格「插件市场」面包屑（轻量构建，不重复扫盘）。
 func BuildExtensionsTopBar(s *state.App, c *ui.Context, p theme.Palette) {
 	if s == nil {
 		return
 	}
-	sidebarext.BuildHubTopBar(c, p, &s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, c))
+	cache := hubCacheFor(s)
+	sidebarext.BuildHubTopBar(c, p, &s.AgentRuntime.ExtensionsHub, sidebarext.HubHost{
+		SkillResult: cache.skillRes,
+	})
 }
 
 // BuildExtensionsHubPage 渲染活动栏切换到「插件市场」页后的主工作区内容。

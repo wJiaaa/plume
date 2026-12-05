@@ -1,9 +1,10 @@
 // Package applog 提供 Plume 桌面宿主运行日志持久化（<DataDir>/logs/plume.log）：
-// 启动时若日志超过 5 MiB 自动原子轮转为 plume.log.1，追加写入带时间戳与来源标记的诊断条目，
+// 启动及运行期超过 5 MiB 自动原子轮转为 plume.log.1，拒绝符号链接穿透，转义内部换行防日志注入，
 // 并显式过滤网页内报错源（不记录 webview 内部控制台异常）。
 package applog
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,23 +15,26 @@ import (
 )
 
 const (
-	// DefaultMaxBytes 是 plume.log 启动轮转阈值（5 MiB）。
+	// DefaultMaxBytes 是 plume.log 启动与运行期轮转阈值（5 MiB）。
 	DefaultMaxBytes int64 = 5 * 1024 * 1024
 	logFileName           = "plume.log"
 	rotatedFileName       = "plume.log.1"
 )
 
-// Logger 管理单个追加打开的宿主运行日志文件。
+// Logger 管理单个追加打开的宿主运行日志文件，支持启动及运行期有界轮转。
 type Logger struct {
-	mu      sync.Mutex
-	path    string
-	file    *os.File
-	closed  bool
-	nowFunc func() time.Time
+	mu           sync.Mutex
+	path         string
+	rotatedPath  string
+	maxBytes     int64
+	writtenBytes int64
+	file         *os.File
+	closed       bool
+	nowFunc      func() time.Time
 }
 
 // Open 在 <dataDir>/logs/plume.log 打开运行日志；
-// 若现有日志文件大于 maxBytes（≤0 时采用默认 5 MiB），先原子轮转为 plume.log.1 再新建 plume.log。
+// 拒绝任何符号链接目标，若现有日志文件大于 maxBytes（≤0 时采用默认 5 MiB），先原子轮转为 plume.log.1 再新建 plume.log。
 func Open(dataDir string, maxBytes int64) (*Logger, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil, fmt.Errorf("applog: dataDir is empty")
@@ -42,13 +46,31 @@ func Open(dataDir string, maxBytes int64) (*Logger, error) {
 	if err := os.MkdirAll(logsDir, 0o700); err != nil {
 		return nil, fmt.Errorf("applog: create logs dir: %w", err)
 	}
+	if dinfo, err := os.Lstat(logsDir); err != nil || !dinfo.IsDir() || dinfo.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("applog: logs dir must be a real non-symlink directory")
+	}
+
 	logPath := filepath.Join(logsDir, logFileName)
 	rotatedPath := filepath.Join(logsDir, rotatedFileName)
+	if err := rejectSymlinkPath(logPath); err != nil {
+		return nil, err
+	}
+	if err := rejectSymlinkPath(rotatedPath); err != nil {
+		return nil, err
+	}
 
-	if info, err := os.Stat(logPath); err == nil && !info.IsDir() && info.Size() > maxBytes {
-		_ = os.Remove(rotatedPath)
-		if rerr := os.Rename(logPath, rotatedPath); rerr != nil {
-			return nil, fmt.Errorf("applog: rotate plume.log: %w", rerr)
+	var curSize int64
+	if info, err := os.Lstat(logPath); err == nil {
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("applog: plume.log must be a regular file")
+		}
+		if info.Size() > maxBytes {
+			_ = os.Remove(rotatedPath)
+			if rerr := os.Rename(logPath, rotatedPath); rerr != nil {
+				return nil, fmt.Errorf("applog: rotate plume.log: %w", rerr)
+			}
+		} else {
+			curSize = info.Size()
 		}
 	}
 
@@ -57,9 +79,12 @@ func Open(dataDir string, maxBytes int64) (*Logger, error) {
 		return nil, fmt.Errorf("applog: open plume.log: %w", err)
 	}
 	return &Logger{
-		path:    logPath,
-		file:    f,
-		nowFunc: time.Now,
+		path:         logPath,
+		rotatedPath:  rotatedPath,
+		maxBytes:     maxBytes,
+		writtenBytes: curSize,
+		file:         f,
+		nowFunc:      time.Now,
 	}, nil
 }
 
@@ -71,20 +96,21 @@ func (l *Logger) Path() string {
 	return l.path
 }
 
-// WriteEntry 记录一条带 UTC 时间戳与来源标签的宿主运行日志；自动忽略网页内报错源（webview/renderer）。
+// WriteEntry 记录一条带 UTC 时间戳与来源标签的宿主运行日志；自动忽略网页内报错源（webview/renderer），
+// 并对内部换行做转义防止单条消息伪造多行日志，超过 maxBytes 时自动在运行期原子轮转。
 func (l *Logger) WriteEntry(source, message string) {
 	if l == nil {
 		return
 	}
-	src := strings.TrimSpace(source)
+	src := sanitizeLogToken(source)
 	if isIgnoredWebSource(src) {
 		return
 	}
 	if src == "" {
 		src = "host"
 	}
-	msg := strings.TrimRight(message, "\r\n")
-	if strings.TrimSpace(msg) == "" {
+	msg := sanitizeLogLine(message)
+	if msg == "" {
 		return
 	}
 	ts := l.nowFunc().UTC().Format(time.RFC3339)
@@ -95,7 +121,29 @@ func (l *Logger) WriteEntry(source, message string) {
 	if l.closed || l.file == nil {
 		return
 	}
-	_, _ = io.WriteString(l.file, line)
+	if l.maxBytes > 0 && l.writtenBytes+int64(len(line)) > l.maxBytes && l.writtenBytes > 0 {
+		l.rotateLocked()
+	}
+	if l.file == nil {
+		return
+	}
+	n, _ := io.WriteString(l.file, line)
+	l.writtenBytes += int64(n)
+}
+
+func (l *Logger) rotateLocked() {
+	_ = l.file.Close()
+	l.file = nil
+	if rejectSymlinkPath(l.rotatedPath) == nil {
+		_ = os.Remove(l.rotatedPath)
+		_ = os.Rename(l.path, l.rotatedPath)
+	}
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	l.file = f
+	l.writtenBytes = 0
 }
 
 // StandardWriter 返回可挂入标准库 log.SetOutput 的线程安全 io.Writer 适配器。
@@ -127,11 +175,47 @@ func (w stdLogWriter) Write(p []byte) (int, error) {
 	if w.logger == nil {
 		return len(p), nil
 	}
-	text := strings.TrimRight(string(p), "\r\n")
-	if text != "" {
-		w.logger.WriteEntry("host", text)
+	text := strings.TrimSpace(string(p))
+	if text == "" {
+		return len(p), nil
 	}
+	low := strings.ToLower(text)
+	if strings.Contains(low, "[webview") || strings.HasPrefix(low, "webview:") {
+		return len(p), nil
+	}
+	w.logger.WriteEntry("host", text)
 	return len(p), nil
+}
+
+func rejectSymlinkPath(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("applog: symlink path rejected: %s", filepath.Base(path))
+	}
+	return nil
+}
+
+func sanitizeLogToken(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	return s
+}
+
+func sanitizeLogLine(s string) string {
+	s = strings.TrimRight(s, "\r\n")
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\r", `\r`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	return s
 }
 
 func isIgnoredWebSource(source string) bool {

@@ -4,6 +4,7 @@
 package market
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -100,7 +101,7 @@ func BuildDetailView(
 						if promptText == "" {
 							continue
 						}
-						btn := ui.ButtonBase(c.Key("market-detail-prompt-"+entry.ID+"-"+string(rune('0'+i)))).
+						btn := ui.ButtonBase(c.Key(fmt.Sprintf("market-detail-prompt-%s-%d", entry.ID, i))).
 							FillWidth().Padding(theme.Space8, theme.Space12).Radius(p.RBtn).
 							Cursor(ui.CursorPointer).Label(promptText)
 						bg := p.Card

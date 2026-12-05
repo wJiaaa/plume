@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -43,7 +44,7 @@ func CheckSDKCompat(pluginDir, hostSDK string) SDKCompatInfo {
 	if strings.TrimSpace(pluginDir) == "" {
 		return SDKCompatInfo{}
 	}
-	raw, err := os.ReadFile(filepath.Join(pluginDir, "dist", "build.json"))
+	raw, err := readBoundedRegularNoSymlink(pluginDir, "dist/build.json", 64*1024)
 	if err != nil || len(raw) == 0 {
 		return SDKCompatInfo{}
 	}
@@ -80,50 +81,102 @@ func CheckSDKCompat(pluginDir, hostSDK string) SDKCompatInfo {
 }
 
 // ResolveSafeReadmeImage 在插件目录内安全解析 README 引用的相对路径图片：
-// 严格限制在 pluginDir 根内、拒绝路径穿越与符号链接、仅允许 PNG/JPEG/GIF/WebP/SVG 且大小 ≤ 5MiB。
+// 严格限制在 pluginDir 根内、逐段 Lstat 拒绝路径穿越与符号链接、仅允许 PNG/JPEG/GIF/WebP/SVG 且大小 ≤ 5MiB（io.LimitReader 防 TOCTOU）。
 func ResolveSafeReadmeImage(pluginDir, relPath string) ([]byte, string, error) {
 	if strings.TrimSpace(pluginDir) == "" || strings.TrimSpace(relPath) == "" {
 		return nil, "", errors.New("market: empty image path")
 	}
-	if strings.ContainsRune(relPath, '\x00') || filepath.IsAbs(relPath) || strings.HasPrefix(relPath, "/") || strings.HasPrefix(relPath, "\\") {
-		return nil, "", errors.New("market: readme image must use relative path")
-	}
-	rootReal, err := filepath.EvalSymlinks(pluginDir)
-	if err != nil {
-		return nil, "", err
-	}
-	clean := filepath.Clean(filepath.Join(rootReal, filepath.FromSlash(relPath)))
-	rel, err := filepath.Rel(rootReal, clean)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-		return nil, "", errors.New("market: readme image escapes plugin root")
-	}
-	linfo, err := os.Lstat(clean)
-	if err != nil || !linfo.Mode().IsRegular() || linfo.Mode()&os.ModeSymlink != 0 {
-		return nil, "", errors.New("market: readme image missing or symlink")
-	}
-	targetReal, err := filepath.EvalSymlinks(clean)
-	if err != nil {
-		return nil, "", err
-	}
-	if r2, err := filepath.Rel(rootReal, targetReal); err != nil || strings.HasPrefix(r2, "..") {
-		return nil, "", errors.New("market: readme image symlink escape")
-	}
-	ext := strings.ToLower(filepath.Ext(targetReal))
+	ext := strings.ToLower(filepath.Ext(relPath))
 	mimeType := readmeImageMIME(ext)
 	if mimeType == "" {
 		return nil, "", fmt.Errorf("market: unsupported readme image extension %q", ext)
 	}
-	if linfo.Size() <= 0 || linfo.Size() > MaxReadmeImageBytes {
-		return nil, "", fmt.Errorf("market: readme image exceeds %d bytes limit", MaxReadmeImageBytes)
-	}
-	raw, err := os.ReadFile(targetReal)
+	raw, err := readBoundedRegularNoSymlink(pluginDir, relPath, MaxReadmeImageBytes)
 	if err != nil {
 		return nil, "", err
 	}
-	if int64(len(raw)) > MaxReadmeImageBytes {
-		return nil, "", errors.New("market: readme image exceeds 5 MiB limit")
+	if len(raw) == 0 {
+		return nil, "", errors.New("market: empty readme image")
 	}
 	return raw, mimeType, nil
+}
+
+// readBoundedRegularNoSymlink 在 root 内逐段 Lstat 防软链并经 io.LimitReader 有界读取普通文件，彻底杜绝 OOM 与软链 TOCTOU。
+func readBoundedRegularNoSymlink(root, relPath string, limit int64) ([]byte, error) {
+	if strings.TrimSpace(root) == "" || strings.TrimSpace(relPath) == "" {
+		return nil, errors.New("market: empty path")
+	}
+	if strings.ContainsRune(relPath, '\x00') || filepath.IsAbs(relPath) || strings.HasPrefix(relPath, "/") || strings.HasPrefix(relPath, "\\") {
+		return nil, errors.New("market: must use relative path")
+	}
+	rootReal, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	clean := filepath.Clean(filepath.Join(rootReal, filepath.FromSlash(relPath)))
+	rel, err := filepath.Rel(rootReal, clean)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, errors.New("market: path escapes plugin root")
+	}
+	// 逐段 Lstat 检查每一级目录与文件均非符号链接。
+	cur := rootReal
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		li, lerr := os.Lstat(cur)
+		if lerr != nil || li.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("market: path missing or symlink")
+		}
+	}
+	f, err := os.Open(clean)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, errors.New("market: target is not a regular file")
+	}
+	if st.Size() > limit {
+		return nil, fmt.Errorf("market: file exceeds %d bytes limit", limit)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("market: file exceeds %d bytes limit", limit)
+	}
+	return raw, nil
+}
+
+func validateStagedPluginDir(staging, expectedID string) error {
+	raw, err := readBoundedRegularNoSymlink(staging, "manifest.json", 64*1024)
+	if err == nil {
+		var doc struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &doc) != nil || strings.TrimSpace(doc.ID) == "" {
+			return errors.New("插件包 manifest.json 格式非法或缺少 id")
+		}
+		if expectedID != "" && doc.ID != expectedID {
+			return fmt.Errorf("插件包 manifest.id (%q) 与市场条目 (%q) 不一致", doc.ID, expectedID)
+		}
+		return nil
+	}
+	rawPkg, perr := readBoundedRegularNoSymlink(staging, "package.json", 64*1024)
+	if perr != nil {
+		return errors.New("插件包缺少有效的 manifest.json 或 package.json")
+	}
+	var pdoc struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(rawPkg, &pdoc) != nil || strings.TrimSpace(pdoc.Name) == "" {
+		return errors.New("插件包 package.json 格式非法")
+	}
+	return nil
 }
 
 func readmeImageMIME(ext string) string {

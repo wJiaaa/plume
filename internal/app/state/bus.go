@@ -106,6 +106,7 @@ type Bus struct {
 	InstallPendingUpdate              func()
 	PausePendingUpdate                func()
 	ResumePendingUpdate               func()
+	CancelPendingUpdate               func()
 	LocalizedUpdateNotes              func(raw, locale string) string
 	RelaunchForUpdate                 func()
 	ClaimSteward                      func(pluginID string) error

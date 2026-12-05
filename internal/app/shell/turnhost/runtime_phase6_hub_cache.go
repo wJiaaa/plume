@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -23,17 +24,18 @@ import (
 const extensionsHubCacheTTL = 2 * time.Second
 
 type extensionsHubSnapshot struct {
-	cwd        string
-	gen        uint64
-	fetchedAt  time.Time
-	valid      bool
-	skillRes   skills.SkillLoadResult
-	userCfg    store.ConfigFile
-	projSrvs   []store.ServerConfig
-	extSrvs    []store.ServerConfig
-	plugins    []stateext.PluginReserveEntry
-	connectors []stateext.ConnectorItem
-	magpieSum  stateext.MagpieSummary
+	cwd           string
+	gen           uint64
+	fetchedAt     time.Time
+	valid         bool
+	skillRes      skills.SkillLoadResult
+	userCfg       store.ConfigFile
+	projSrvs      []store.ServerConfig
+	extSrvs       []store.ServerConfig
+	plugins       []stateext.PluginReserveEntry
+	pluginSources []coremarket.ResolvedPluginSource
+	connectors    []stateext.ConnectorItem
+	magpieSum     stateext.MagpieSummary
 }
 
 func hubCacheFor(s *state.App) *extensionsHubSnapshot {
@@ -104,9 +106,10 @@ func loadExtensionsHubSnapshot(s *state.App, cwd string) *extensionsHubSnapshot 
 	cache.projSrvs = projSrvs
 	cache.extSrvs = extSrvs
 	cache.plugins = plugins
+	cache.pluginSources = coremarket.ResolvePluginSources(s.DataDir, os.Getenv("PLUME_PLUGIN_PATHS"), nil, coremarket.DefaultHostSDKVersion)
 	cache.connectors = connectors
 	cache.magpieSum = magpieSum
-	loadLocalSkillBundleIconsAsync(s, skillRes)
+	loadLocalBundleIconsAsync(s, skillRes, cache.pluginSources)
 	return cache
 }
 
@@ -297,6 +300,8 @@ func ensureMarketCatalogAsync(s *state.App, force bool) {
 			snap.Installed = s.AgentRuntime.MarketStore.ListInstalled()
 		}
 		s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+		// 缓存命中时同样补检缺失的 PNG 图标（防止后台预热缓存导致卡片退化首字母）。
+		ensureMissingMarketIconsAsync(s, snap.Entries)
 		return
 	}
 	s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = true
@@ -309,8 +314,8 @@ func ensureMarketCatalogAsync(s *state.App, force bool) {
 		postUI(s, func() {
 			s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = false
 			s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+			ensureMissingMarketIconsAsync(s, snap.Entries)
 		})
-		decodeAndCommitMarketIcons(s, pctx, client, snap.Entries)
 	}()
 }
 

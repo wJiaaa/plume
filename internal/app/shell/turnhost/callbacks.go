@@ -43,6 +43,10 @@ func BuildApprover(d CallbackDeps) agent.Approver {
 		if req.SessionID == "" {
 			req.SessionID = d.SessionID
 		}
+		// 后端硬门禁：Steward 代管激活期强制剥离 AllowAlways，并在结算时二次复核降级。
+		if d.App != nil && d.App.IsStewardActiveNow() {
+			req.AllowAlways = false
+		}
 		respCh := make(chan agent.ApprovalDecision, 1)
 		timeout := d.ApprovalTimeout
 		if timeout <= 0 {
@@ -54,6 +58,9 @@ func BuildApprover(d CallbackDeps) agent.Approver {
 		defer timer.Stop()
 		select {
 		case dec := <-respCh:
+			if dec == agent.DecisionAlwaysAllow && d.App != nil && d.App.IsStewardActiveNow() {
+				dec = agent.DecisionAllowOnce
+			}
 			return dec, nil
 		case <-timer.C:
 			d.UpdateAndNotify(func() { chattools.CancelApproval(d.App, req.ID) })

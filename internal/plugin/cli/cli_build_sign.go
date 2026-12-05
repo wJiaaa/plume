@@ -48,9 +48,14 @@ func cmdBuild(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	target := strings.TrimSpace(*goos) + "-" + strings.TrimSpace(*goarch)
+	targetOS := strings.TrimSpace(*goos)
+	targetArch := strings.TrimSpace(*goarch)
+	target := targetOS + "-" + targetArch
+	if !isAllowedBuildTarget(target) {
+		return fmt.Errorf("不支持的目标平台 %q（仅允许 darwin/linux/windows × amd64/arm64）", target)
+	}
 	artPath := "bin/" + target + "/plugin"
-	if strings.TrimSpace(*goos) == "windows" {
+	if targetOS == "windows" {
 		artPath += ".exe"
 	}
 	outBin := filepath.Join(absDir, filepath.FromSlash(artPath))
@@ -91,6 +96,9 @@ func cmdBuild(args []string, stdout, stderr io.Writer) error {
 		m.Artifacts = map[string]pluginapi.Artifact{}
 	}
 	m.Artifacts[target] = pluginapi.Artifact{Path: artPath, SHA256: sha}
+	if err := m.Validate(); err != nil {
+		return fmt.Errorf("更新后的 manifest.json 未通过规范校验：%w", err)
+	}
 	updatedManifest, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -142,11 +150,12 @@ func cmdSign(args []string, stdout io.Writer) error {
 		if err := os.MkdirAll(filepath.Dir(prefix), 0o700); err != nil {
 			return err
 		}
-		if err := os.WriteFile(prefix+".priv", []byte(base64.StdEncoding.EncodeToString(priv)+"\n"), 0o600); err != nil {
-			return err
+		if err := writeExclusiveFile(prefix+".priv", []byte(base64.StdEncoding.EncodeToString(priv)+"\n"), 0o600); err != nil {
+			return fmt.Errorf("写入私钥失败（为防覆写/软链泄露，目标文件不得已存在）：%w", err)
 		}
-		if err := os.WriteFile(prefix+".pub", []byte(base64.StdEncoding.EncodeToString(pub)+"\n"), 0o644); err != nil {
-			return err
+		if err := writeExclusiveFile(prefix+".pub", []byte(base64.StdEncoding.EncodeToString(pub)+"\n"), 0o644); err != nil {
+			_ = os.Remove(prefix + ".priv")
+			return fmt.Errorf("写入公钥失败：%w", err)
 		}
 		fmt.Fprintf(stdout, "已生成 Ed25519 密钥对：%s.priv / %s.pub\n", prefix, prefix)
 		return nil
@@ -189,4 +198,27 @@ func cmdSign(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "已签发 %s (keyId=%s)\n", filepath.Join(absDir, "manifest.sig"), strings.TrimSpace(*keyID))
 	return nil
+}
+
+func isAllowedBuildTarget(target string) bool {
+	switch target {
+	case "darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64":
+		return true
+	default:
+		return false
+	}
+}
+
+func writeExclusiveFile(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if werr != nil {
+		_ = os.Remove(path)
+		return werr
+	}
+	return cerr
 }

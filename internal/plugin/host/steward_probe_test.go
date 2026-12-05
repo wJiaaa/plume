@@ -117,3 +117,45 @@ func TestStewardProbeExclusiveControlStopAndCapabilityGate(t *testing.T) {
 		t.Fatalf("期望 3 次状态变更回调（A -> B -> Stop），got=%d", gotEvents)
 	}
 }
+
+func TestStewardCloseCallbackReentrantHostCallsNeverDeadlock(t *testing.T) {
+	host := New(Config{
+		DataDir: t.TempDir(),
+		HostAPI: pluginapi.V1_1Range,
+	})
+	m := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              "plume.steward-reentrant",
+		Version:         "1.1.0",
+		DisplayName:     "Steward Reentrant",
+		API:             pluginapi.V1_1Range,
+		Capabilities:    []pluginapi.Capability{pluginapi.CapSessionManage},
+	}
+	if err := host.RegisterBuiltin(m, stewardProbeAdapter{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.ClaimSteward("plume.steward-reentrant"); err != nil {
+		t.Fatal(err)
+	}
+	// 在回调中直接重入 host.List()/Stats()，Close() 绝不可在持 h.mu 时触发回调导致死锁（P0-3 回归）。
+	reentered := make(chan struct{}, 2)
+	host.SetStewardCallback(func(st pluginapi.StewardControlState) {
+		_ = host.List()
+		_ = host.Stats()
+		if !st.Active {
+			reentered <- struct{}{}
+		}
+	})
+	if err := host.Close(context.Background()); err != nil {
+		t.Fatalf("Close 失败：%v", err)
+	}
+	select {
+	case <-reentered:
+	default:
+		t.Fatal("Close 未在锁外派发 Steward 停止回调")
+	}
+	// 已关闭宿主绝不可再激活 Steward。
+	if _, err := host.ClaimSteward("plume.steward-reentrant"); err == nil {
+		t.Fatal("已关闭宿主应拒绝 ClaimSteward")
+	}
+}

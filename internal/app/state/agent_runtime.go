@@ -80,6 +80,7 @@ type AgentRuntimeState struct {
 	MarketStore       *market.Store
 	MarketAutoUpdater *market.AutoUpdater
 	Steward           StewardBannerState
+	IsStewardActiveFn func() bool
 	ExtHubCache       any
 	SidebarNav        stateext.SidebarNavState
 	ExtensionsHub     stateext.HubState
@@ -98,6 +99,17 @@ func (r *AgentRuntimeState) LeaveExtensions() {
 	if r != nil && r.SidebarNav.IsExtensions() {
 		r.SidebarNav.SwitchTo(stateext.PageChats)
 	}
+}
+
+// IsStewardActiveNow 实时判断宿主当前是否处于插件代管会话状态（优先直查线程安全宿主回调，回退 UI 快照）。
+func (a *App) IsStewardActiveNow() bool {
+	if a == nil {
+		return false
+	}
+	if a.AgentRuntime.IsStewardActiveFn != nil && a.AgentRuntime.IsStewardActiveFn() {
+		return true
+	}
+	return a.AgentRuntime.Steward.Active
 }
 
 // GlobalProjectSnapshot 将应用全局偏好转换为供 project.LoadProjectConfigWithGlobal 对比的纯值快照。

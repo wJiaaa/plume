@@ -76,4 +76,31 @@ func TestOpenRotatesOverThresholdAndFiltersWebviewErrors(t *testing.T) {
 	if !strings.Contains(string(afterRaw), "plugin sandbox ready") || !strings.Contains(string(afterRaw), "second boot") {
 		t.Fatalf("未超阈值重启应保留原日志并追加：%s", string(afterRaw))
 	}
+
+	// 4. 运行期超阈值自动轮转 + 换行注入转义 + 符号链接拦截回归测试（P1-11）。
+	lg3, err := Open(t.TempDir(), 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lg3.WriteEntry("host", "line1\nforged-line")
+	for i := 0; i < 10; i++ {
+		lg3.WriteEntry("host", strings.Repeat("X", 40))
+	}
+	_ = lg3.Close()
+	if _, err := os.Stat(filepath.Join(filepath.Dir(lg3.Path()), "plume.log.1")); err != nil {
+		t.Fatalf("运行期超 maxBytes 应触发自动轮转至 plume.log.1：%v", err)
+	}
+	rot1, _ := os.ReadFile(filepath.Join(filepath.Dir(lg3.Path()), "plume.log.1"))
+	cur1, _ := os.ReadFile(lg3.Path())
+	combined := string(rot1) + string(cur1)
+	if strings.Contains(combined, "\nforged-line") {
+		t.Fatalf("消息内部换行必须被转义防止日志伪造：%s", combined)
+	}
+
+	symDir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(symDir, "logs"), 0o700)
+	_ = os.Symlink("/tmp/outside-target", filepath.Join(symDir, "logs", "plume.log"))
+	if _, err := Open(symDir, DefaultMaxBytes); err == nil {
+		t.Fatal("符号链接 plume.log 必须被 Open 拒绝")
+	}
 }

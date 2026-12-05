@@ -126,8 +126,7 @@ func cmdInstall(args []string, stdout io.Writer) error {
 	if err := copyPluginPayload(absDir, staging); err != nil {
 		return err
 	}
-	_ = os.RemoveAll(dest)
-	if err := os.Rename(staging, dest); err != nil {
+	if err := atomicReplaceDir(staging, dest); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "已安装到本地插件目录：%s\n", dest)
@@ -167,6 +166,18 @@ func cmdLink(args []string, stdout io.Writer) error {
 		}
 		exe = self
 	}
+	absExe, err := filepath.Abs(exe)
+	if err != nil {
+		return err
+	}
+	exeInfo, err := os.Stat(absExe)
+	if err != nil || !exeInfo.Mode().IsRegular() {
+		return fmt.Errorf("可执行文件路径无效或不是普通文件：%q", absExe)
+	}
+	if strings.ContainsAny(absExe, "\r\n\x00") {
+		return errors.New("可执行文件路径包含非法控制字符")
+	}
+
 	binDir := filepath.Join(filepath.Clean(*dataDir), "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
 		return err
@@ -174,11 +185,14 @@ func cmdLink(args []string, stdout io.Writer) error {
 
 	var shimPath, shimContent string
 	if runtime.GOOS == "windows" {
+		if strings.ContainsAny(absExe, "\"&|<>%!^") {
+			return errors.New("Windows 可执行文件路径包含不安全的批处理元字符")
+		}
 		shimPath = filepath.Join(binDir, "plume-plugin.cmd")
-		shimContent = fmt.Sprintf("@echo off\r\n\"%s\" %%*\r\n", exe)
+		shimContent = fmt.Sprintf("@echo off\r\n\"%s\" %%*\r\n", absExe)
 	} else {
 		shimPath = filepath.Join(binDir, "plume-plugin")
-		shimContent = fmt.Sprintf("#!/usr/bin/env sh\nexec %q \"$@\"\n", exe)
+		shimContent = fmt.Sprintf("#!/usr/bin/env sh\nexec %s \"$@\"\n", posixShellSingleQuote(absExe))
 	}
 	if err := os.WriteFile(shimPath, []byte(shimContent), 0o755); err != nil {
 		return err
@@ -193,7 +207,8 @@ func cmdLink(args []string, stdout io.Writer) error {
 }
 
 func packPluginTarGz(srcRoot, outPath string) (int64, string, error) {
-	files, err := collectPackFiles(srcRoot)
+	absOut, _ := filepath.Abs(outPath)
+	files, err := collectPackFiles(srcRoot, absOut)
 	if err != nil {
 		return 0, "", err
 	}
@@ -205,48 +220,35 @@ func packPluginTarGz(srcRoot, outPath string) (int64, string, error) {
 	cw := &countingWriter{w: io.MultiWriter(f, hasher)}
 	gz := gzip.NewWriter(cw)
 	tw := tar.NewWriter(gz)
+	fail := func(err error) (int64, string, error) {
+		_ = tw.Close()
+		_ = gz.Close()
+		_ = f.Close()
+		return 0, "", err
+	}
 
 	for _, rel := range files {
 		full := filepath.Join(srcRoot, filepath.FromSlash(rel))
 		info, err := os.Lstat(full)
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-			_ = tw.Close()
-			_ = gz.Close()
-			_ = f.Close()
-			return 0, "", fmt.Errorf("拒绝打包非法或软链文件：%s", rel)
+			return fail(fmt.Errorf("拒绝打包非法或软链文件：%s", rel))
 		}
-		hdr := &tar.Header{
-			Name:     rel,
-			Typeflag: tar.TypeReg,
-			Mode:     int64(info.Mode().Perm()),
-			Size:     info.Size(),
-		}
+		hdr := &tar.Header{Name: rel, Typeflag: tar.TypeReg, Mode: int64(info.Mode().Perm()), Size: info.Size()}
 		if err := tw.WriteHeader(hdr); err != nil {
-			_ = tw.Close()
-			_ = gz.Close()
-			_ = f.Close()
-			return 0, "", err
+			return fail(err)
 		}
 		in, err := os.Open(full)
 		if err != nil {
-			_ = tw.Close()
-			_ = gz.Close()
-			_ = f.Close()
-			return 0, "", err
+			return fail(err)
 		}
 		_, copyErr := io.Copy(tw, in)
 		_ = in.Close()
 		if copyErr != nil {
-			_ = tw.Close()
-			_ = gz.Close()
-			_ = f.Close()
-			return 0, "", copyErr
+			return fail(copyErr)
 		}
 	}
 	if err := tw.Close(); err != nil {
-		_ = gz.Close()
-		_ = f.Close()
-		return 0, "", err
+		return fail(err)
 	}
 	if err := gz.Close(); err != nil {
 		_ = f.Close()
@@ -258,11 +260,16 @@ func packPluginTarGz(srcRoot, outPath string) (int64, string, error) {
 	return cw.n, hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-func collectPackFiles(srcRoot string) ([]string, error) {
+func collectPackFiles(srcRoot, excludeAbs string) ([]string, error) {
 	var rels []string
 	err := filepath.WalkDir(srcRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if excludeAbs != "" {
+			if absP, aerr := filepath.Abs(path); aerr == nil && absP == excludeAbs {
+				return nil
+			}
 		}
 		rel, err := filepath.Rel(srcRoot, path)
 		if err != nil {
@@ -302,7 +309,7 @@ func collectPackFiles(srcRoot string) ([]string, error) {
 }
 
 func copyPluginPayload(srcRoot, dstRoot string) error {
-	files, err := collectPackFiles(srcRoot)
+	files, err := collectPackFiles(srcRoot, "")
 	if err != nil {
 		return err
 	}
@@ -310,8 +317,8 @@ func copyPluginPayload(srcRoot, dstRoot string) error {
 		src := filepath.Join(srcRoot, filepath.FromSlash(rel))
 		dst := filepath.Join(dstRoot, filepath.FromSlash(rel))
 		info, err := os.Lstat(src)
-		if err != nil {
-			return err
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("拒绝复制非法或软链文件：%s", rel)
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return err
@@ -351,4 +358,30 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
+}
+
+func posixShellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func atomicReplaceDir(staging, dest string) error {
+	backup := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".bak-cli")
+	_ = os.RemoveAll(backup)
+	hasOld := false
+	if _, err := os.Stat(dest); err == nil {
+		if err := os.Rename(dest, backup); err != nil {
+			return err
+		}
+		hasOld = true
+	}
+	if err := os.Rename(staging, dest); err != nil {
+		if hasOld {
+			_ = os.Rename(backup, dest)
+		}
+		return err
+	}
+	if hasOld {
+		_ = os.RemoveAll(backup)
+	}
+	return nil
 }

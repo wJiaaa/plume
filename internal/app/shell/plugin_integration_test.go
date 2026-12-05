@@ -130,4 +130,23 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 			t.Fatalf("停止代管后应恢复审批卡的「总是允许/以后不再问」选项：%q", h.tester.Texts())
 		}
 	}
+
+	// 后端硬门禁回归（P0-2）：即使绕过 UI 按钮直接向 resolveApproval 投递 DecisionAlwaysAllow，
+	// 只要宿主处于 Steward 代管态，必须强制降级为 DecisionAllowOnce。
+	respCh := make(chan agent.ApprovalDecision, 1)
+	h.app.AgentRuntime.IsStewardActiveFn = func() bool { return true }
+	h.app.Approvals = []*state.PendingApproval{{
+		Req: agent.ApprovalRequest{
+			ID:          "req-steward-backend",
+			SessionID:   h.app.CurrentID,
+			ToolName:    "bash",
+			AllowAlways: true,
+			Subject:     "bash:echo",
+		},
+		RespCh: respCh,
+	}}
+	h.app.resolveApproval("req-steward-backend", agent.DecisionAlwaysAllow)
+	if got := <-respCh; got != agent.DecisionAllowOnce {
+		t.Fatalf("Steward 激活期后端必须将 DecisionAlwaysAllow 降级为 DecisionAllowOnce，got=%v", got)
+	}
 }
