@@ -240,8 +240,8 @@ func (p *Plugin) isSessionRunning(sessionID string) bool {
 	return false
 }
 
-// readOnUI 将共享 UI 状态采样投递到主线程执行并同步等待结果（受 ctx 取消保护），
-// 彻底杜绝后台 goroutine 无锁读 p.app 的 Data Race。
+// readOnUI 将共享 UI 状态采样投递到主线程执行并同步等待结果（受 ctx 与有界超时双重保护），
+// 既杜绝后台 goroutine 无锁读 p.app 的 Data Race，又防止主线程关闭等待后台协程时出现 AB-BA 死锁。
 func (p *Plugin) readOnUI(ctx context.Context, fn func()) bool {
 	if fn == nil {
 		return false
@@ -255,14 +255,22 @@ func (p *Plugin) readOnUI(ctx context.Context, fn func()) bool {
 		defer close(done)
 		fn()
 	})
+	timer := time.NewTimer(300 * time.Millisecond)
+	defer timer.Stop()
 	if ctx == nil {
-		<-done
-		return true
+		select {
+		case <-done:
+			return true
+		case <-timer.C:
+			return false
+		}
 	}
 	select {
 	case <-done:
 		return true
 	case <-ctx.Done():
+		return false
+	case <-timer.C:
 		return false
 	}
 }

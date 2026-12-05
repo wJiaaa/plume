@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -379,7 +378,7 @@ func TestSFTPTraversalConcurrentDownloadFIFORejectAndReqIDMismatch(t *testing.T)
 	// FIFO 文件上传必须立刻拒绝（绝不在 os.Open 上阻塞挂死）。
 	if runtime.GOOS != "windows" {
 		fifoPath := filepath.Join(t.TempDir(), "named.pipe")
-		if merr := syscall.Mkfifo(fifoPath, 0o600); merr == nil {
+		if merr := mkfifoForTest(fifoPath, 0o600); merr == nil {
 			cli, cerr := ls.OpenSFTP(ctx)
 			if cerr != nil {
 				t.Fatal(cerr)

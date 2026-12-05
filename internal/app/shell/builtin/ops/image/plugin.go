@@ -334,16 +334,17 @@ func (p *Plugin) sampleHostSnapshot(ctx context.Context) hostConfigSnapshot {
 			defer close(done)
 			p.syncHostSnapshotOnUI()
 		})
+		timer := time.NewTimer(250 * time.Millisecond)
+		defer timer.Stop()
 		if ctx != nil {
 			select {
 			case <-done:
 			case <-ctx.Done():
+			case <-timer.C:
 			}
 		} else {
-			timer := time.NewTimer(200 * time.Millisecond)
 			select {
 			case <-done:
-				timer.Stop()
 			case <-timer.C:
 			}
 		}
