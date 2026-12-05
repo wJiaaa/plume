@@ -4,7 +4,6 @@ package worktree
 import (
 	"cmp"
 	"context"
-	"os"
 	"slices"
 	"time"
 
@@ -96,7 +95,7 @@ func (e *Engine) AutoClean(ctx context.Context, activeSessionIDs map[string]bool
 		}
 	}
 
-	changed := false
+	cleanedRoots := map[string]string{}
 	now := time.Now().Unix()
 	for i := 0; i < toClean; i++ {
 		item := candidates[i]
@@ -104,28 +103,39 @@ func (e *Engine) AutoClean(ctx context.Context, activeSessionIDs map[string]bool
 		if repoAnchor == "" || !dirExists(repoAnchor) {
 			repoAnchor = item.rec.Root
 		}
-		if _, err := runGit(ctx, repoAnchor, "worktree", "remove", item.rec.Root); err != nil {
+		if _, err := runGit(ctx, repoAnchor, "worktree", "remove", "--", item.rec.Root); err != nil {
 			continue
 		}
 		_, _ = runGit(ctx, repoAnchor, "worktree", "prune")
 		gitutil.InvalidateCommonDirCache(repoAnchor, item.rec.Root, item.rec.CWD)
 		// 仅收回目录，严格保留分支供日后找回。
-		item.rec.Detached = true
-		item.rec.UpdatedAt = now
-		all[item.sid] = item.rec
+		cleanedRoots[item.sid] = item.rec.Root
 		res.CleanedSessionIDs = append(res.CleanedSessionIDs, item.sid)
-		changed = true
 	}
 
-	if changed {
-		if err := e.store.ReplaceSessions(all); err != nil {
+	if len(cleanedRoots) > 0 {
+		err := e.store.UpdateSessions(func(latest map[string]SessionRecord) bool {
+			updated := false
+			for sid, root := range cleanedRoots {
+				cur, ok := latest[sid]
+				if !ok || cur.Root != root {
+					continue
+				}
+				cur.Detached = true
+				cur.UpdatedAt = now
+				latest[sid] = cur
+				updated = true
+			}
+			return updated
+		})
+		if err != nil {
 			return res, err
 		}
 	}
 	return res, nil
 }
 
-// PruneOrphans 在应用启动时清理已不存在会话对应的孤儿记录（目录已消失或目录干净时一并回收）。
+// PruneOrphans 在应用启动时清理已不存在会话对应的孤儿记录（目录已消失或非强制 git worktree remove 成功时差量移除）。
 func (e *Engine) PruneOrphans(ctx context.Context, existingSessionIDs map[string]bool) (int, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -134,46 +144,55 @@ func (e *Engine) PruneOrphans(ctx context.Context, existingSessionIDs map[string
 	if err != nil {
 		return 0, err
 	}
-	pruned := 0
-	changed := false
+	removed := map[string]SessionRecord{}
 	for sid, rec := range all {
 		if existingSessionIDs[sid] {
 			continue
 		}
 		if !rec.HasActiveWorktree() {
-			delete(all, sid)
-			pruned++
-			changed = true
+			removed[sid] = rec
 			continue
 		}
 		st := ProbeSession(ctx, rec)
 		if !st.Exists {
-			delete(all, sid)
-			pruned++
-			changed = true
+			removed[sid] = rec
 			continue
 		}
-		// 孤儿目录存在且干净时安全收回并移除记录；若存在用户未提交改动则保守保留以免丢数据。
+		// 孤儿目录存在且干净时仅经非强制 git worktree remove 安全收回；若并发变脏导致移除失败绝不 os.RemoveAll 强删。
 		if !st.Dirty && !st.Conflicted {
 			repoAnchor := rec.RepoRoot
-			if dirExists(repoAnchor) {
-				if _, rerr := runGit(ctx, repoAnchor, "worktree", "remove", rec.Root); rerr != nil {
-					_ = os.RemoveAll(rec.Root)
-				}
-				_, _ = runGit(ctx, repoAnchor, "worktree", "prune")
-				gitutil.InvalidateCommonDirCache(repoAnchor, rec.Root, rec.CWD)
+			if !dirExists(repoAnchor) {
+				continue
 			}
-			delete(all, sid)
+			if _, rerr := runGit(ctx, repoAnchor, "worktree", "remove", "--", rec.Root); rerr != nil {
+				continue
+			}
+			_, _ = runGit(ctx, repoAnchor, "worktree", "prune")
+			gitutil.InvalidateCommonDirCache(repoAnchor, rec.Root, rec.CWD)
+			removed[sid] = rec
+		}
+	}
+	if len(removed) == 0 {
+		return 0, nil
+	}
+	pruned := 0
+	err = e.store.UpdateSessions(func(latest map[string]SessionRecord) bool {
+		updated := false
+		for sid, oldRec := range removed {
+			cur, ok := latest[sid]
+			if !ok {
+				continue
+			}
+			if cur.Root != oldRec.Root || cur.CreatedAt != oldRec.CreatedAt {
+				continue
+			}
+			delete(latest, sid)
 			pruned++
-			changed = true
+			updated = true
 		}
-	}
-	if changed {
-		if err := e.store.ReplaceSessions(all); err != nil {
-			return pruned, err
-		}
-	}
-	return pruned, nil
+		return updated
+	})
+	return pruned, err
 }
 
 // ListManaged 返回所有受管会话工作树及其实时探测快照（按项目与时间排序）。

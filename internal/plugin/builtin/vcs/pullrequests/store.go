@@ -85,7 +85,12 @@ func (s *Store) loadDisk() error {
 	}
 	var doc accountsFile
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil
+		ts := s.clock().UTC().Format("20060102T150405")
+		backupPath := fmt.Sprintf("%s.bad-%s", s.path, ts)
+		if rerr := os.Rename(s.path, backupPath); rerr != nil {
+			return fmt.Errorf("accounts file corrupted (%s): %w (backup rename failed: %v)", s.path, err, rerr)
+		}
+		return fmt.Errorf("accounts file corrupted and backed up to %s: %w", backupPath, err)
 	}
 	s.accounts = doc.Accounts
 	return nil

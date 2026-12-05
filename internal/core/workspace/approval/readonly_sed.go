@@ -3,34 +3,55 @@ package approval
 
 import "strings"
 
+var sedSafeNoArgLongOpts = map[string]bool{
+	"--quiet":           true,
+	"--silent":          true,
+	"--regexp-extended": true,
+	"--posix":           true,
+	"--separate":        true,
+	"--unbuffered":      true,
+	"--zero-terminated": true,
+	"--null-data":       true,
+	"--sandbox":         true,
+	"--help":            true,
+	"--version":         true,
+}
+
 func isReadOnlySedArgs(args []string) bool {
 	sawScript := false
+	endOpts := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a == "--in-place" || strings.HasPrefix(a, "--in-place=") ||
-			a == "--file" || strings.HasPrefix(a, "--file=") {
-			return false
-		}
-		if a == "--expression" {
-			if i+1 >= len(args) || sedScriptMayWriteOrExec(args[i+1]) {
-				return false
-			}
-			sawScript = true
-			i++
+		if !endOpts && a == "--" {
+			endOpts = true
 			continue
 		}
-		if strings.HasPrefix(a, "--expression=") {
-			if sedScriptMayWriteOrExec(a[len("--expression="):]) {
+		if !endOpts && strings.HasPrefix(a, "--") {
+			if a == "--expression" {
+				if i+1 >= len(args) || sedScriptMayWriteOrExec(args[i+1]) {
+					return false
+				}
+				sawScript = true
+				i++
+				continue
+			}
+			if strings.HasPrefix(a, "--expression=") {
+				if sedScriptMayWriteOrExec(a[len("--expression="):]) {
+					return false
+				}
+				sawScript = true
+				continue
+			}
+			// 严格长选项白名单：拒绝 --in / --fi= / --ex= 等 GNU 缩写及所有未列长选项。
+			if !sedSafeNoArgLongOpts[a] {
 				return false
 			}
-			sawScript = true
 			continue
 		}
-		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1 {
+		if !endOpts && strings.HasPrefix(a, "-") && len(a) > 1 {
 			for k := 1; k < len(a); k++ {
 				switch a[k] {
-				case 'i', 'f':
-					return false
+				case 'n', 'E', 'r', 's', 'u', 'z':
 				case 'e':
 					var expr string
 					if k+1 < len(a) {
@@ -46,11 +67,10 @@ func isReadOnlySedArgs(args []string) bool {
 					}
 					sawScript = true
 					k = len(a)
+				default:
+					return false
 				}
 			}
-			continue
-		}
-		if strings.HasPrefix(a, "-") {
 			continue
 		}
 		if !sawScript {

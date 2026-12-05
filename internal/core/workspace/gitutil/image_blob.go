@@ -223,9 +223,18 @@ func detectRiskyRepoWithHome(root, home string) RiskyRepoKind {
 	return RiskyRepoNone
 }
 
-// RunWorktreeSafe 以强隔离防 RCE 配置（禁 hooksPath/fsmonitor/自定义 filter/diff/remote）执行 worktree 引擎所需的 Git 命令。
+// RunWorktreeSafe 以完整安全隔离配置（复用 safeReadConfigArgs 与动态驱动压空）执行 worktree 引擎所需的 Git 命令。
 // 供子包 internal/core/workspace/gitutil/worktree 复用，支持自定义超时时间。
 func RunWorktreeSafe(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
+	out, err := RunWorktreeSafeWithOutput(ctx, dir, timeout, args...)
+	if err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// RunWorktreeSafeWithOutput 与 RunWorktreeSafe 使用相同强隔离配置，但在命令非零退出时保留 stdout（供 merge-tree 解析冲突文件）。
+func RunWorktreeSafeWithOutput(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New(locales.GitErrEmptyDir())
 	}
@@ -237,62 +246,24 @@ func RunWorktreeSafe(ctx context.Context, dir string, timeout time.Duration, arg
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	prefix := []string{
-		"--no-pager",
-		"-c", "core.quotepath=false",
-		"-c", "gc.auto=0",
-		"-c", "core.hooksPath=" + os.DevNull,
-		"-c", "core.fsmonitor=false",
-		"-c", "filter.lfs.smudge=",
-		"-c", "filter.lfs.process=",
-		"-c", "protocol.ext.allow=never",
-		"-c", "credential.interactive=false",
-	}
+	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)
 	dyn, err := dynamicDriverDisableArgs(runCtx, dir)
 	if err != nil {
 		return "", err
 	}
 	prefix = append(prefix, dyn...)
-	return runGitExecWithTimeout(runCtx, dir, 0, true, prefix, args...)
+	return runGitExecKeepOutput(runCtx, dir, 0, true, prefix, args...)
 }
 
-// RunWorktreeFetchSafe 以防 hook/ext 协议的安全配置和可取消超时执行远端 fetch（保留用户 SSH/凭据配置）。
+// RunWorktreeFetchSafe 以完整 0-click 防护配置与可取消超时执行远端 fetch（与 Fetch/SilentFetch 共用统一安全隔离）。
 func RunWorktreeFetchSafe(ctx context.Context, dir string, timeout time.Duration) error {
-	if strings.TrimSpace(dir) == "" {
-		return errors.New(locales.GitErrEmptyDir())
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
-	if len(remoteNames(ctx, dir)) == 0 {
-		return nil
-	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	prefix := []string{
-		"--no-pager",
-		"-c", "core.quotepath=false",
-		"-c", "gc.auto=0",
-		"-c", "core.hooksPath=" + os.DevNull,
-		"-c", "core.fsmonitor=false",
-		"-c", "protocol.ext.allow=never",
-		"-c", "credential.interactive=false",
-	}
-	dyn, err := dynamicDriverDisableArgs(runCtx, dir)
+	err := runGitFetchSafe(ctx, dir, timeout)
 	if err != nil {
-		return err
-	}
-	prefix = append(prefix, dyn...)
-	_, err = runGitExecWithTimeout(runCtx, dir, 0, false, prefix, "fetch", "--prune")
-	if err != nil {
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return context.Canceled
-		}
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return context.DeadlineExceeded
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
 		}
 		return fmt.Errorf("git fetch failed: %w", err)
 	}

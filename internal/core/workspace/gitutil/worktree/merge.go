@@ -179,7 +179,7 @@ func (e *Engine) mergeWithoutCheckout(ctx context.Context, repo string, rec Sess
 		}, nil
 	}
 
-	treeOut, mtErr := runGit(ctx, repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", oldBaseOID, srcOID)
+	treeOut, mtErr := runGitWithOutput(ctx, repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", oldBaseOID, srcOID)
 	if mtErr != nil {
 		conflicts := parseMergeTreeConflictFiles(treeOut)
 		if len(conflicts) > 0 {

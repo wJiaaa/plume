@@ -151,12 +151,18 @@ func (e *Engine) Create(ctx context.Context, opts CreateOptions) (SessionRecord,
 	}
 
 	wtBaseDir := e.ResolvedRootDir(cfg)
+	if err := e.validateWorktreeTarget(wtBaseDir, repoRoot); err != nil {
+		return recordFail(repoRoot, subDir, branch, base, err)
+	}
 	if err := os.MkdirAll(wtBaseDir, 0o755); err != nil {
 		return recordFail(repoRoot, subDir, branch, base, err)
 	}
 	wtRoot := pickAvailableWorktreePath(wtBaseDir, WorktreeDirName(repoRoot, sid))
+	if err := e.validateWorktreeTarget(wtRoot, repoRoot); err != nil {
+		return recordFail(repoRoot, subDir, branch, base, err)
+	}
 
-	if _, err := runGit(ctx, repoRoot, "worktree", "add", "-b", branch, wtRoot, startRef); err != nil {
+	if _, err := runGit(ctx, repoRoot, "worktree", "add", "-b", branch, "--", wtRoot, startRef); err != nil {
 		return recordFail(repoRoot, subDir, branch, base, err)
 	}
 	wtRoot = canonicalPath(wtRoot)
@@ -202,7 +208,7 @@ func (e *Engine) DetachOnArchive(ctx context.Context, sessionID string) (DetachR
 		repoAnchor = rec.Root
 	}
 	if st.Exists {
-		if _, err := runGit(ctx, repoAnchor, "worktree", "remove", rec.Root); err != nil {
+		if _, err := runGit(ctx, repoAnchor, "worktree", "remove", "--", rec.Root); err != nil {
 			return DetachResult{Record: rec}, err
 		}
 		_, _ = runGit(ctx, repoAnchor, "worktree", "prune") // 清理已移除工作树管理元数据
@@ -216,7 +222,7 @@ func (e *Engine) DetachOnArchive(ctx context.Context, sessionID string) (DetachR
 	if IsManagedBranch(rec.Branch) && rec.Base != "" && dirExists(repoAnchor) &&
 		branchExists(ctx, repoAnchor, rec.Branch) && branchExists(ctx, repoAnchor, rec.Base) &&
 		isBranchMergedInto(ctx, repoAnchor, rec.Branch, rec.Base) {
-		if _, err := runGit(ctx, repoAnchor, "branch", "-d", rec.Branch); err == nil {
+		if _, err := runGit(ctx, repoAnchor, "branch", "-d", "--", rec.Branch); err == nil {
 			branchDeleted = true
 		}
 	}
@@ -282,11 +288,14 @@ func (e *Engine) EnsureCheckedOut(ctx context.Context, sessionID, fallbackCWD st
 	if !branchExists(ctx, repoAnchor, rec.Branch) {
 		return failFallback(fmt.Errorf("worktree branch %q no longer exists", rec.Branch))
 	}
+	if err := e.validateWorktreeTarget(rec.Root, repoAnchor); err != nil {
+		return failFallback(err)
+	}
 	if err := os.MkdirAll(filepath.Dir(rec.Root), 0o755); err != nil {
 		return failFallback(err)
 	}
 	_, _ = runGit(ctx, repoAnchor, "worktree", "prune") // 先清理过期的工作树指针以允许在原处重新检出
-	if _, err := runGit(ctx, repoAnchor, "worktree", "add", rec.Root, rec.Branch); err != nil {
+	if _, err := runGit(ctx, repoAnchor, "worktree", "add", "--", rec.Root, rec.Branch); err != nil {
 		return failFallback(err)
 	}
 
@@ -312,18 +321,20 @@ func (e *Engine) RemoveOnDelete(ctx context.Context, sessionID string) error {
 	}
 	repoAnchor := rec.RepoRoot
 	if rec.Root != "" {
-		if dirExists(repoAnchor) {
-			if _, rerr := runGit(ctx, repoAnchor, "worktree", "remove", "--force", rec.Root); rerr != nil {
-				// 兜底删除磁盘残留目录并执行 prune，确保不残留孤立工作树。
-				_ = os.RemoveAll(rec.Root)
+		if dirExists(repoAnchor) && !isProtectedTargetPath(rec.Root, repoAnchor, e.effectiveHomeDir()) {
+			if _, rerr := runGit(ctx, repoAnchor, "worktree", "remove", "--force", "--", rec.Root); rerr != nil {
+				// 仅在严格通过受管 worktree 校验（位于受管目录内、含 .git 文件、非主仓/$HOME/根目录）时才允许兜底删除。
+				if e.isManagedWorktreeDir(rec.Root, rec.RepoRoot) {
+					_ = os.RemoveAll(rec.Root)
+				}
 				_, _ = runGit(ctx, repoAnchor, "worktree", "prune")
 			}
-		} else if dirExists(rec.Root) {
+		} else if !dirExists(repoAnchor) && e.isManagedWorktreeDir(rec.Root, rec.RepoRoot) {
 			_ = os.RemoveAll(rec.Root)
 		}
 	}
 	if IsManagedBranch(rec.Branch) && dirExists(repoAnchor) && branchExists(ctx, repoAnchor, rec.Branch) {
-		_, _ = runGit(ctx, repoAnchor, "branch", "-D", rec.Branch)
+		_, _ = runGit(ctx, repoAnchor, "branch", "-D", "--", rec.Branch)
 	}
 	gitutil.InvalidateCommonDirCache(repoAnchor, rec.Root, rec.CWD)
 	return e.store.DeleteSession(sessionID)

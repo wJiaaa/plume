@@ -16,6 +16,11 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 )
 
+const (
+	sqlitePageSize     = 200
+	sqliteMaxTextRunes = 4096
+)
+
 var sqliteMagic = []byte("SQLite format 3\x00")
 
 func parseSQLiteFile(ctx context.Context, srcPath string) (*Preview, error) {
@@ -29,14 +34,14 @@ func parseSQLiteFile(ctx context.Context, srcPath string) (*Preview, error) {
 	defer os.RemoveAll(tmpDir)
 
 	dstPath := filepath.Join(tmpDir, "preview.sqlite")
-	if err := copyFileLimited(srcPath, dstPath, MaxFileBytes); err != nil {
+	if err := copyFileLimited(srcPath, dstPath, MaxFileBytes, false); err != nil {
 		return nil, err
 	}
-	// 如原库处于 WAL 模式且存在伴随 -wal / -shm 文件，一并只读复制到临时目录以便读取未 checkpoint 数据，绝不触碰原库。
+	// 如原库处于 WAL 模式且存在伴随 -wal / -shm 普通非软链文件，一并只读复制到临时目录以便读取未 checkpoint 数据，绝不触碰原库。
 	for _, suffix := range []string{"-wal", "-shm"} {
 		sideSrc := srcPath + suffix
-		if info, statErr := os.Stat(sideSrc); statErr == nil && info.Mode().IsRegular() && info.Size() <= MaxFileBytes {
-			_ = copyFileLimited(sideSrc, dstPath+suffix, MaxFileBytes)
+		if info, statErr := os.Lstat(sideSrc); statErr == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() && info.Size() <= MaxFileBytes {
+			_ = copyFileLimited(sideSrc, dstPath+suffix, MaxFileBytes, true)
 		}
 	}
 	return inspectSQLiteCopy(ctx, dstPath)
@@ -62,12 +67,21 @@ func parseSQLiteBytes(ctx context.Context, _ string, raw []byte) (*Preview, erro
 	return inspectSQLiteCopy(ctx, dstPath)
 }
 
-func copyFileLimited(src, dst string, limit int64) error {
+func copyFileLimited(src, dst string, limit int64, rejectSymlink bool) error {
+	if rejectSymlink {
+		linfo, err := os.Lstat(src)
+		if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+			return errors.New("拒绝拷贝符号链接或非常规伴随文件")
+		}
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
+	if fInfo, serr := in.Stat(); serr != nil || !fInfo.Mode().IsRegular() {
+		return errors.New("仅允许拷贝常规本地文件")
+	}
 
 	// 先核对主库魔数（仅对主数据库文件，跳过 -wal/-shm）。
 	if !strings.HasSuffix(dst, "-wal") && !strings.HasSuffix(dst, "-shm") {
@@ -112,9 +126,15 @@ func inspectSQLiteCopy(ctx context.Context, copyPath string) (*Preview, error) {
 	}
 	defer db.Close()
 
-	// 强制叠加 PRAGMA query_only=ON，双重确保绝对只读。
-	if _, err := db.Execute(ctx, "PRAGMA query_only = ON"); err != nil {
-		return nil, err
+	// 强制叠加只读与安全校验 PRAGMA，禁止不可信 schema 函数并校验畸形 B-tree cell 尺寸。
+	for _, pragma := range []string{
+		"PRAGMA query_only = ON",
+		"PRAGMA trusted_schema = OFF",
+		"PRAGMA cell_size_check = ON",
+	} {
+		if _, err := db.Execute(ctx, pragma); err != nil {
+			return nil, err
+		}
 	}
 
 	// 查询所有用户表和视图（多查 1 条判断是否存在超过 64 张的截断）。
@@ -181,13 +201,12 @@ func inspectSQLiteCopy(ctx context.Context, copyPath string) (*Preview, error) {
 
 func querySQLiteRelation(ctx context.Context, db *sqlite.DB, name, kind string, budgetBytes int) (GridTable, int, error) {
 	quoted := quoteSQLiteIdent(name)
-	sqlText := fmt.Sprintf("SELECT * FROM %s LIMIT %d", quoted, MaxRows+1)
-	res, err := db.Query(ctx, sqlText)
+	allCols, err := listSQLiteRelationColumns(ctx, db, quoted)
 	if err != nil {
 		return GridTable{}, 0, err
 	}
 
-	totalCols := len(res.Columns)
+	totalCols := len(allCols)
 	shownCols := totalCols
 	truncatedCols := false
 	if shownCols > MaxCols {
@@ -195,42 +214,61 @@ func querySQLiteRelation(ctx context.Context, db *sqlite.DB, name, kind string, 
 		truncatedCols = true
 	}
 	headers := make([]string, shownCols)
-	copy(headers, res.Columns[:shownCols])
+	copy(headers, allCols[:shownCols])
 
-	rawCount := len(res.Values)
-	truncatedRows := rawCount > MaxRows
-	shownRows := rawCount
-	if shownRows > MaxRows {
-		shownRows = MaxRows
-	}
-
-	rows := make([][]Cell, shownRows)
-	rowNums := make([]int, shownRows)
 	bytesUsed := len(name) + 64
 	for _, h := range headers {
 		bytesUsed += len(h) + 8
 	}
+	if bytesUsed > budgetBytes {
+		return GridTable{}, bytesUsed, ErrOutputTooLarge
+	}
 
-	for rIdx := 0; rIdx < shownRows; rIdx++ {
-		if rIdx&255 == 0 {
+	var (
+		rows          [][]Cell
+		rowNums       []int
+		truncatedRows bool
+	)
+	if shownCols > 0 {
+		selectList := buildSafeSQLiteSelectList(headers)
+		for offset := 0; len(rows) < MaxRows; offset += sqlitePageSize {
 			if err := checkCtx(ctx); err != nil {
 				return GridTable{}, bytesUsed, err
 			}
+			remain := MaxRows - len(rows)
+			pageLimit := min(sqlitePageSize, remain+1)
+			sqlText := fmt.Sprintf("SELECT %s FROM %s LIMIT %d OFFSET %d", selectList, quoted, pageLimit, offset)
+			res, qerr := db.Query(ctx, sqlText)
+			if qerr != nil {
+				return GridTable{}, bytesUsed, qerr
+			}
+			if len(res.Values) == 0 {
+				break
+			}
+			for _, src := range res.Values {
+				if len(rows) >= MaxRows {
+					truncatedRows = true
+					break
+				}
+				row := make([]Cell, shownCols)
+				for cIdx := 0; cIdx < shownCols && cIdx < len(src); cIdx++ {
+					cell := formatSQLiteValue(src[cIdx])
+					row[cIdx] = cell
+					bytesUsed += len(cell.Text) + 4
+				}
+				if bytesUsed > budgetBytes {
+					return GridTable{}, bytesUsed, ErrOutputTooLarge
+				}
+				rows = append(rows, row)
+				rowNums = append(rowNums, len(rows))
+			}
+			if truncatedRows || len(res.Values) < pageLimit {
+				break
+			}
 		}
-		src := res.Values[rIdx]
-		row := make([]Cell, shownCols)
-		for cIdx := 0; cIdx < shownCols && cIdx < len(src); cIdx++ {
-			cell := formatSQLiteValue(src[cIdx])
-			row[cIdx] = cell
-			bytesUsed += len(cell.Text) + 4
-		}
-		if bytesUsed > budgetBytes {
-			return GridTable{}, bytesUsed, ErrOutputTooLarge
-		}
-		rows[rIdx] = row
-		rowNums[rIdx] = rIdx + 1
 	}
 
+	shownRows := len(rows)
 	totalRows := shownRows
 	if kind == "table" {
 		if cntRes, cerr := db.Query(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s", quoted)); cerr == nil && len(cntRes.Values) > 0 && len(cntRes.Values[0]) > 0 {
@@ -240,12 +278,9 @@ func querySQLiteRelation(ctx context.Context, db *sqlite.DB, name, kind string, 
 		} else if errors.Is(cerr, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return GridTable{}, bytesUsed, ErrParseTimeout
 		}
-	} else {
-		// 视图直接取 len(rows)，不额外执行全表 COUNT(*) 避免代价高昂或递归视图再次展开。
-		totalRows = shownRows
-		if truncatedRows {
-			totalRows = rawCount
-		}
+	} else if truncatedRows {
+		// 视图不额外执行全表 COUNT(*) 避免代价高昂或递归视图再次展开，至少标明大于 MaxRows。
+		totalRows = shownRows + 1
 	}
 
 	return GridTable{
@@ -260,6 +295,42 @@ func querySQLiteRelation(ctx context.Context, db *sqlite.DB, name, kind string, 
 		TruncatedRows:  totalRows > shownRows || truncatedRows,
 		TruncatedCols:  truncatedCols,
 	}, bytesUsed, nil
+}
+
+func listSQLiteRelationColumns(ctx context.Context, db *sqlite.DB, quoted string) ([]string, error) {
+	infoRes, err := db.Query(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoted))
+	if err == nil && len(infoRes.Values) > 0 {
+		cols := make([]string, 0, len(infoRes.Values))
+		for _, r := range infoRes.Values {
+			if len(r) >= 2 {
+				if colName, ok := r[1].(string); ok && colName != "" {
+					cols = append(cols, colName)
+				}
+			}
+		}
+		if len(cols) > 0 {
+			return cols, nil
+		}
+	}
+	// 兜底查询 0 行元数据（不拉取任何大字段/zeroblob）。
+	emptyRes, err := db.Query(ctx, fmt.Sprintf("SELECT * FROM %s WHERE 0", quoted))
+	if err != nil {
+		return nil, err
+	}
+	return emptyRes.Columns, nil
+}
+
+func buildSafeSQLiteSelectList(cols []string) string {
+	exprs := make([]string, len(cols))
+	for i, c := range cols {
+		q := quoteSQLiteIdent(c)
+		// 在 SQL 层直接把 BLOB/zeroblob 转为字节数摘要并截断超长 TEXT，杜绝超大列值进入结果集触发 OOM。
+		exprs[i] = fmt.Sprintf(
+			"CASE WHEN typeof(%s)='blob' THEN '[' || length(%s) || ' 字节]' WHEN typeof(%s)='text' AND length(%s)>%d THEN substr(%s,1,%d) || '…' ELSE %s END AS %s",
+			q, q, q, q, sqliteMaxTextRunes, q, sqliteMaxTextRunes, q, q,
+		)
+	}
+	return strings.Join(exprs, ", ")
 }
 
 func quoteSQLiteIdent(name string) string {

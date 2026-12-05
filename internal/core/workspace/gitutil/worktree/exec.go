@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,10 @@ var (
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return gitutil.RunWorktreeSafe(ctx, dir, defaultCmdTimeout, args...)
+}
+
+func runGitWithOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitutil.RunWorktreeSafeWithOutput(ctx, dir, defaultCmdTimeout, args...)
 }
 
 func runGitTimeout(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
@@ -130,7 +135,13 @@ func canonicalPath(p string) string {
 
 func samePath(a, b string) bool {
 	ca, cb := canonicalPath(a), canonicalPath(b)
-	return ca != "" && ca == cb
+	if ca == "" || cb == "" {
+		return false
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
 }
 
 func firstNonEmptyLine(s string) string {

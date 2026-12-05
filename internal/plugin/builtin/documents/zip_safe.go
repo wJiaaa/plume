@@ -4,6 +4,7 @@ package documents
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 const (
 	maxZipUncompressedBytes = 48 * 1024 * 1024
 	maxZipEntriesRead       = 400
+	maxZipCentralDirEntries = 10000
 	maxInlineImageBytes     = 2 * 1024 * 1024
 	maxTotalInlineImgBytes  = 6 * 1024 * 1024
 )
@@ -26,6 +28,7 @@ const (
 var nowFunc = time.Now
 
 type zipArchive struct {
+	ctx    context.Context
 	reader *zip.Reader
 	byName map[string]*zip.File
 	budget *zipBudget
@@ -36,17 +39,29 @@ type zipBudget struct {
 	remainFiles int
 }
 
-func openZipSafe(raw []byte) (*zipArchive, error) {
+func openZipSafe(ctx context.Context, raw []byte) (*zipArchive, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, fmt.Errorf("文件格式损坏或不是有效的压缩文档：%v", err)
 	}
+	if len(zr.File) > maxZipCentralDirEntries {
+		return nil, ErrOutputTooLarge
+	}
 	byName := make(map[string]*zip.File, len(zr.File))
-	for _, f := range zr.File {
+	for i, f := range zr.File {
+		if i&2047 == 0 {
+			if err := checkCtx(ctx); err != nil {
+				return nil, err
+			}
+		}
 		clean := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(f.Name, "\\", "/")), "/")
 		byName[clean] = f
 	}
 	return &zipArchive{
+		ctx:    ctx,
 		reader: zr,
 		byName: byName,
 		budget: &zipBudget{
@@ -57,6 +72,9 @@ func openZipSafe(raw []byte) (*zipArchive, error) {
 }
 
 func (z *zipArchive) readEntry(name string, perEntryLimit int64) ([]byte, error) {
+	if err := checkCtx(z.ctx); err != nil {
+		return nil, err
+	}
 	clean := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(name, "\\", "/")), "/")
 	f, ok := z.byName[clean]
 	if !ok || f == nil {
@@ -75,18 +93,34 @@ func (z *zipArchive) readEntry(name string, perEntryLimit int64) ([]byte, error)
 		return nil, err
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
-	if err != nil {
-		return nil, err
+
+	var buf bytes.Buffer
+	chunk := make([]byte, 32*1024)
+	var total int64
+	for {
+		if err := checkCtx(z.ctx); err != nil {
+			return nil, err
+		}
+		n, rerr := rc.Read(chunk)
+		if n > 0 {
+			total += int64(n)
+			if total > limit {
+				return nil, ErrOutputTooLarge
+			}
+			buf.Write(chunk[:n])
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return nil, rerr
+		}
 	}
-	if int64(len(data)) > limit {
-		return nil, ErrOutputTooLarge
-	}
-	z.budget.remainBytes -= int64(len(data))
+	z.budget.remainBytes -= total
 	if z.budget.remainBytes < 0 {
 		z.budget.remainBytes = 0
 	}
-	return data, nil
+	return buf.Bytes(), nil
 }
 
 // ColumnLabel 将 0-based 列号转换为 Excel 标准字母列标（0->A, 25->Z, 26->AA, 63->BL）。

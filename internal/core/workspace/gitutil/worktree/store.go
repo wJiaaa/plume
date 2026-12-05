@@ -230,6 +230,23 @@ func (s *Store) DeleteSession(sessionID string) error {
 	return writeJSONAtomic(s.sesFile, all)
 }
 
+// UpdateSessions 在写锁内加载最新 sessions.json 并执行差量修改回调；回调返回 true 时原子落盘，避免并发覆写新建会话。
+func (s *Store) UpdateSessions(fn func(all map[string]SessionRecord) bool) error {
+	if fn == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.loadSessionsUnlocked()
+	if err != nil {
+		return err
+	}
+	if !fn(all) {
+		return nil
+	}
+	return writeJSONAtomic(s.sesFile, all)
+}
+
 // ReplaceSessions 用新映射全量覆盖 sessions.json。
 func (s *Store) ReplaceSessions(all map[string]SessionRecord) error {
 	s.mu.Lock()

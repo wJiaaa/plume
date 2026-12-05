@@ -117,18 +117,42 @@ func ComputeRepoAndSubDir(ctx context.Context, cwd string) (mainRepoRoot, subDir
 	return mainRepoRoot, subDir, nil
 }
 
-// MapSubDir 将仓库相对子目录映射至目标工作树根目录；若子目录不存在则安全回退到工作树根目录。
+// MapSubDir 将仓库相对子目录安全映射至目标工作树根目录；拒绝绝对路径、.. 与软链越界，不合法或不存在时回退到工作树根目录。
 func MapSubDir(worktreeRoot, subDir string) string {
 	cleanRoot := filepath.Clean(strings.TrimSpace(worktreeRoot))
-	cleanSub := strings.Trim(strings.TrimSpace(subDir), "/\\")
-	if cleanRoot == "" || cleanSub == "" {
+	rawSub := strings.TrimSpace(subDir)
+	if cleanRoot == "" || rawSub == "" {
+		return cleanRoot
+	}
+	slashSub := strings.ReplaceAll(rawSub, `\`, "/")
+	if strings.HasPrefix(slashSub, "/") || filepath.IsAbs(rawSub) {
+		return cleanRoot
+	}
+	for _, seg := range strings.Split(slashSub, "/") {
+		if seg == ".." {
+			return cleanRoot
+		}
+	}
+	cleanSub := strings.Trim(slashSub, "/")
+	if cleanSub == "" || cleanSub == "." {
 		return cleanRoot
 	}
 	candidate := filepath.Join(cleanRoot, filepath.FromSlash(cleanSub))
-	if st, err := os.Stat(candidate); err == nil && st.IsDir() {
-		return candidate
+	if st, err := os.Stat(candidate); err != nil || !st.IsDir() {
+		return cleanRoot
 	}
-	return cleanRoot
+	evalRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		return cleanRoot
+	}
+	evalCand, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return cleanRoot
+	}
+	if !isSameOrInside(evalRoot, evalCand) {
+		return cleanRoot
+	}
+	return candidate
 }
 
 // ProbeSession 探测工作树目录是否存在、未提交文件列表、冲突状态与未合并提交数。
@@ -158,10 +182,8 @@ func ProbeSession(ctx context.Context, rec SessionRecord) ProbeStatus {
 			st.CurrentBranch = firstNonEmptyLine(brOut)
 		}
 		if !st.Conflicted && isMergeInProgress(ctx, root) {
-			// MERGE_HEAD 存在但所有冲突已被标为 resolved 时仍按合并中提示，避免中途误合并。
-			if len(st.ConflictFiles) > 0 {
-				st.Conflicted = true
-			}
+			// MERGE_HEAD 存在但所有冲突已被标为 resolved 时仍按合并中/冲突态报告，避免中途误合并或误归档。
+			st.Conflicted = true
 		}
 	}
 

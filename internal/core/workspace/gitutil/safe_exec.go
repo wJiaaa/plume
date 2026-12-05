@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"plume/internal/infra/locales"
 )
@@ -19,7 +20,8 @@ const (
 )
 
 var (
-	// safeReadConfigArgs 禁用所有固定名称的外部可执行配置键，防止宿主自动刷新时被沙箱改写的 .git/config 逃逸执行。
+	// safeReadConfigArgs 禁用所有固定名称的外部可执行配置键（含无条件置空 LFS 过滤器与独立传输代理），
+	// 防止宿主自动刷新、静默 fetch 与 worktree 操作时被不可信仓库 .git/config 逃逸执行。
 	safeReadConfigArgs = []string{
 		"-c", "core.quotepath=false",
 		"-c", "gc.auto=0",
@@ -29,12 +31,37 @@ var (
 		"-c", "core.pager=cat",
 		"-c", "log.showSignature=false",
 		"-c", "gpg.program=",
+		"-c", "gpg.ssh.program=",
 		"-c", "core.sshCommand=",
 		"-c", "core.askPass=",
 		"-c", "credential.helper=",
+		"-c", "core.gitProxy=",
 		"-c", "core.alternateRefsCommand=",
 		"-c", "protocol.ext.allow=never",
 		"-c", "credential.interactive=false",
+		"-c", "filter.lfs.clean=",
+		"-c", "filter.lfs.smudge=",
+		"-c", "filter.lfs.process=",
+		"-c", "filter.lfs.required=false",
+		"-c", "lfs.standalonetransferagent=",
+	}
+
+	// dangerousExecEnvKeys 为高危可执行/配置注入环境变量，在所有受控 Git 远程与隔离命令中强制剥离（保留 SSH_AUTH_SOCK 等）。
+	dangerousExecEnvKeys = map[string]struct{}{
+		"GIT_SSH":               {},
+		"GIT_SSH_COMMAND":       {},
+		"GIT_ASKPASS":           {},
+		"SSH_ASKPASS":           {},
+		"GIT_EXTERNAL_DIFF":     {},
+		"GIT_CONFIG_PARAMETERS": {},
+		"GIT_CONFIG_COUNT":      {},
+		"GIT_CONFIG_GLOBAL":     {},
+		"GIT_CONFIG_SYSTEM":     {},
+		"GIT_PROXY_COMMAND":     {},
+		"GIT_EXEC_PATH":         {},
+		"GIT_TEMPLATE_DIR":      {},
+		"GIT_UPLOAD_PACK":       {},
+		"GIT_RECEIVE_PACK":      {},
 	}
 )
 
@@ -65,23 +92,48 @@ func runGitMutation(ctx context.Context, dir string, args ...string) (string, er
 	return runGitExec(ctx, dir, 0, false, prefix, args...)
 }
 
-// runGitWorktreeMutation 以 hook/fsmonitor/动态外部过滤器强隔离配置执行 worktree 与临时分支写操作，
-// 防止不可信仓库内的 .git/hooks、filter.lfs 或自定义 [filter "*"] 在建/删/清理 worktree 期间逃逸执行任意代码。
+// runGitWorktreeMutation 以完整安全隔离配置执行 worktree 与临时分支写操作，
+// 防止不可信仓库内的 .git/hooks、diff/gpg/ssh/lfs 外部程序或自定义驱动在建/删/清理 worktree 期间逃逸执行任意代码。
 func runGitWorktreeMutation(ctx context.Context, dir string, args ...string) (string, error) {
-	prefix := []string{
-		"-c", "core.quotepath=false",
-		"-c", "gc.auto=0",
-		"-c", "core.hooksPath=" + os.DevNull,
-		"-c", "core.fsmonitor=false",
-		"-c", "filter.lfs.smudge=",
-		"-c", "filter.lfs.process=",
-	}
+	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)
 	dyn, err := dynamicDriverDisableArgs(ctx, dir)
 	if err != nil {
 		return "", err
 	}
 	prefix = append(prefix, dyn...)
 	return runGitExec(ctx, dir, 0, true, prefix, args...)
+}
+
+// runGitFetchSafe 以完整 0-click 防护配置与环境变量隔离执行远端 fetch（供 Fetch/SilentFetch 与 RunWorktreeFetchSafe 复用）。
+func runGitFetchSafe(ctx context.Context, dir string, timeout time.Duration) error {
+	if strings.TrimSpace(dir) == "" {
+		return errors.New(locales.GitErrEmptyDir())
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(remoteNames(ctx, dir)) == 0 {
+		return nil
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)
+	dyn, err := dynamicDriverDisableArgsForFetch(runCtx, dir)
+	if err != nil {
+		return err
+	}
+	prefix = append(prefix, dyn...)
+	_, err = runGitExecWithTimeout(runCtx, dir, 0, true, prefix, "fetch", "--prune")
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return context.Canceled
+		}
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return context.DeadlineExceeded
+		}
+		return err
+	}
+	return nil
 }
 
 // DeleteWorktreeBranch 使用强隔离配置强制删除指定本地分支（用于 worktree 建仓回滚回收临时分支）。
@@ -108,6 +160,15 @@ func runGitExec(ctx context.Context, dir string, maxStdout int64, strictRead boo
 }
 
 func runGitExecWithTimeout(runCtx context.Context, dir string, maxStdout int64, strictRead bool, prefix []string, args ...string) (string, error) {
+	out, err := runGitExecKeepOutput(runCtx, dir, maxStdout, strictRead, prefix, args...)
+	if err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// runGitExecKeepOutput 执行 git 并在进程非零退出时保留已收集的 stdout（供 merge-tree --write-tree 冲突解析使用）。
+func runGitExecKeepOutput(runCtx context.Context, dir string, maxStdout int64, strictRead bool, prefix []string, args ...string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New(locales.GitErrEmptyDir())
 	}
@@ -128,7 +189,7 @@ func runGitExecWithTimeout(runCtx context.Context, dir string, maxStdout int64, 
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", fmt.Errorf("%s", msg)
+		return out.String(), fmt.Errorf("%s", msg)
 	}
 	if maxStdout > 0 && int64(out.Len()) > maxStdout {
 		return "", fmt.Errorf("file diff exceeds %d MiB limit", maxStdout/(1<<20))
@@ -136,16 +197,20 @@ func runGitExecWithTimeout(runCtx context.Context, dir string, maxStdout int64, 
 	return out.String(), nil
 }
 
-// cleanGitEnv 清洗宿主环境里的仓库绑定 GIT_* 干扰变量并固定英文 locale 与非交互模式。
+// cleanGitEnv 清洗宿主环境里的仓库绑定与高危执行 GIT_* 变量，保留 SSH_AUTH_SOCK 等认证环境，并固定英文 locale 与非交互模式。
 func cleanGitEnv(strictRead bool) []string {
 	base := CleanEnv(os.Environ())
 	env := make([]string, 0, len(base)+6)
 	for _, kv := range base {
-		upper := strings.ToUpper(kv)
-		if strictRead && strings.HasPrefix(upper, "GIT_") {
+		key, _, _ := strings.Cut(kv, "=")
+		upperKey := strings.ToUpper(key)
+		if _, blocked := dangerousExecEnvKeys[upperKey]; blocked {
 			continue
 		}
-		if strings.HasPrefix(upper, "LC_ALL=") || strings.HasPrefix(upper, "LANG=") {
+		if strictRead && strings.HasPrefix(upperKey, "GIT_") {
+			continue
+		}
+		if upperKey == "LC_ALL" || upperKey == "LANG" {
 			continue
 		}
 		env = append(env, kv)
@@ -159,32 +224,77 @@ func cleanGitEnv(strictRead bool) []string {
 
 // dynamicDriverDisableArgs 使用 Git 自身权威配置解析器（--includes --null --list）读取有效配置，
 // 原生覆盖引号转义、点分节小写化、同行键值、行尾注释、续航、include/includeIf、任意深度与 worktree commondir，
-// 并将所有自定义 filter/diff/remote 驱动及非标准 filter.lfs 命令动态压空；读取失败或超限时 fail-closed 返回错误。
+// 并将所有自定义 filter/diff/remote/lfs.customtransfer 驱动动态压空；读取失败或超限时 fail-closed 返回错误。
 func dynamicDriverDisableArgs(ctx context.Context, dir string) ([]string, error) {
-	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)
-	raw, err := runGitExec(ctx, dir, maxGitConfigListBytes, true, prefix, "config", "--includes", "--null", "--list")
+	raw, err := listEffectiveNullConfig(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
 	return parseDriverDisableArgsFromNullConfig(raw)
 }
 
+// dynamicDriverDisableArgsForFetch 在常规动态驱动压空之外，对 Git first-wins 无法被 -c 覆写的远端执行键（core.gitProxy、
+// remote.<name>.uploadpack、remote.<name>.vcs）执行 fail-closed 校验，杜绝 0-click fetch RCE。
+func dynamicDriverDisableArgsForFetch(ctx context.Context, dir string) ([]string, error) {
+	raw, err := listEffectiveNullConfig(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := rejectUnsafeFetchConfig(raw); err != nil {
+		return nil, err
+	}
+	return parseDriverDisableArgsFromNullConfig(raw)
+}
+
+func listEffectiveNullConfig(ctx context.Context, dir string) (string, error) {
+	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)
+	return runGitExec(ctx, dir, maxGitConfigListBytes, true, prefix, "config", "--includes", "--null", "--list")
+}
+
+// rejectUnsafeFetchConfig 拦截无法仅靠末尾 -c 清零的 Git first-wins 执行配置（core.gitProxy / remote.*.uploadpack / remote.*.vcs）。
+func rejectUnsafeFetchConfig(raw string) error {
+	for _, entry := range strings.Split(raw, "\x00") {
+		if entry == "" {
+			continue
+		}
+		key, val, _ := strings.Cut(entry, "\n")
+		trimmedVal := strings.TrimSpace(val)
+		if trimmedVal == "" {
+			continue
+		}
+		lowerKey := strings.ToLower(key)
+		if lowerKey == "core.gitproxy" && !strings.EqualFold(trimmedVal, "none") {
+			return fmt.Errorf("unsafe git config core.gitProxy blocked during fetch")
+		}
+		firstDot := strings.IndexByte(key, '.')
+		lastDot := strings.LastIndexByte(key, '.')
+		if firstDot <= 0 || lastDot <= firstDot || lastDot+1 >= len(key) {
+			continue
+		}
+		if strings.EqualFold(key[:firstDot], "remote") {
+			varName := strings.ToLower(key[lastDot+1:])
+			if varName == "uploadpack" && trimmedVal != "git-upload-pack" {
+				return fmt.Errorf("unsafe git config %s blocked during fetch", key)
+			}
+			if varName == "vcs" {
+				return fmt.Errorf("unsafe git config %s blocked during fetch", key)
+			}
+		}
+	}
+	return nil
+}
+
 // parseDriverDisableArgsFromNullConfig 解析 `git config --includes --null --list` 的 NUL 分隔输出并生成压空参数。
-// 若需压空的 filter/diff/remote 子节名包含 '='（git -c 会按首个 '=' 截断导致覆盖失效），直接 fail-closed 返回错误阻断执行。
+// 若需压空的 filter/diff/remote/lfs 子节名包含 '='（git -c 会按首个 '=' 截断导致覆盖失效），直接 fail-closed 返回错误阻断执行。
 func parseDriverDisableArgsFromNullConfig(raw string) ([]string, error) {
 	seen := map[string]bool{}
-	lfsBadKeys := map[string]bool{}
 	var extra []string
 
 	for _, entry := range strings.Split(raw, "\x00") {
 		if entry == "" {
 			continue
 		}
-		key, val, hasVal := strings.Cut(entry, "\n")
-		if !hasVal {
-			// 无值布尔键仍需提取子节（如 filter.<name>.required），val 按空串处理。
-			val = ""
-		}
+		key, _, _ := strings.Cut(entry, "\n")
 		firstDot := strings.IndexByte(key, '.')
 		lastDot := strings.LastIndexByte(key, '.')
 		if firstDot <= 0 || lastDot <= firstDot || lastDot+1 >= len(key) {
@@ -198,11 +308,7 @@ func parseDriverDisableArgsFromNullConfig(raw string) ([]string, error) {
 		switch section {
 		case "filter":
 			if subsec == "lfs" {
-				if varName == "clean" || varName == "smudge" || varName == "process" {
-					if !isSafeStandardGitLFSFilterCmd(varName, val) {
-						lfsBadKeys[varName] = true
-					}
-				}
+				// filter.lfs.{clean,smudge,process} 与 filter.lfs.required=false 已在 safeReadConfigArgs 中无条件静态压空。
 				continue
 			}
 			if varName != "clean" && varName != "smudge" && varName != "process" && varName != "required" {
@@ -239,7 +345,7 @@ func parseDriverDisableArgsFromNullConfig(raw string) ([]string, error) {
 				"-c", "diff."+subsec+".command=",
 			)
 		case "remote":
-			if varName != "uploadpack" && varName != "receivepack" {
+			if varName != "uploadpack" && varName != "receivepack" && varName != "vcs" {
 				continue
 			}
 			if strings.ContainsRune(subsec, '=') {
@@ -253,36 +359,30 @@ func parseDriverDisableArgsFromNullConfig(raw string) ([]string, error) {
 			extra = append(extra,
 				"-c", "remote."+subsec+".uploadpack=",
 				"-c", "remote."+subsec+".receivepack=",
+				"-c", "remote."+subsec+".vcs=",
+			)
+		case "lfs":
+			if !strings.HasPrefix(strings.ToLower(subsec), "customtransfer.") {
+				continue
+			}
+			if varName != "path" && varName != "args" {
+				continue
+			}
+			if strings.ContainsRune(subsec, '=') {
+				return nil, fmt.Errorf("unsafe git lfs subsection name %q", subsec)
+			}
+			dedup := "lfs\x00" + subsec
+			if seen[dedup] {
+				continue
+			}
+			seen[dedup] = true
+			extra = append(extra,
+				"-c", "lfs."+subsec+".path=",
+				"-c", "lfs."+subsec+".args=",
 			)
 		}
 	}
-	if len(lfsBadKeys) > 0 {
-		for _, k := range []string{"clean", "smudge", "process"} {
-			if lfsBadKeys[k] {
-				extra = append(extra, "-c", "filter.lfs."+k+"=")
-			}
-		}
-		extra = append(extra, "-c", "filter.lfs.required=false")
-	}
 	return extra, nil
-}
-
-// isSafeStandardGitLFSFilterCmd 严格白名单校验 filter.lfs 命令，阻断任何伪装成 LFS 的恶意命令注入。
-func isSafeStandardGitLFSFilterCmd(key, rawVal string) bool {
-	val := strings.TrimSpace(rawVal)
-	if strings.ContainsAny(val, ";|&`$()<>\\\"'\r\n") {
-		return false
-	}
-	switch key {
-	case "clean":
-		return val == "git-lfs clean -- %f"
-	case "smudge":
-		return val == "git-lfs smudge -- %f" || val == "git-lfs smudge --skip -- %f"
-	case "process":
-		return val == "git-lfs filter-process" || val == "git-lfs filter-process --skip"
-	default:
-		return false
-	}
 }
 
 type limitedBuffer struct {

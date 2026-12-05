@@ -12,7 +12,7 @@ import (
 )
 
 func parseXLSB(ctx context.Context, raw []byte) (*Preview, error) {
-	za, err := openZipSafe(raw)
+	za, err := openZipSafe(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -286,4 +286,86 @@ func decodeRK(rk uint32) float64 {
 		val /= 100.0
 	}
 	return val
+}
+
+type sstCursor struct {
+	chunks [][]byte
+	ci     int
+	off    int
+}
+
+func (c *sstCursor) nextChunk() bool {
+	for c.ci < len(c.chunks) && c.off >= len(c.chunks[c.ci]) {
+		c.ci++
+		c.off = 0
+	}
+	return c.ci < len(c.chunks)
+}
+
+func (c *sstCursor) readByte() (byte, bool) {
+	if !c.nextChunk() {
+		return 0, false
+	}
+	b := c.chunks[c.ci][c.off]
+	c.off++
+	return b, true
+}
+
+func (c *sstCursor) readUint16() (uint16, bool) {
+	b0, ok0 := c.readByte()
+	b1, ok1 := c.readByte()
+	return uint16(b0) | uint16(b1)<<8, ok0 && ok1
+}
+
+func (c *sstCursor) readUint32() (uint32, bool) {
+	lo, ok0 := c.readUint16()
+	hi, ok1 := c.readUint16()
+	return uint32(lo) | uint32(hi)<<16, ok0 && ok1
+}
+
+func (c *sstCursor) skip(n int) bool {
+	for n > 0 {
+		if !c.nextChunk() {
+			return false
+		}
+		step := min(n, len(c.chunks[c.ci])-c.off)
+		c.off += step
+		n -= step
+	}
+	return true
+}
+
+func (c *sstCursor) readChars(n int, highByte bool) (string, bool) {
+	var sb strings.Builder
+	sb.Grow(n)
+	for rem := n; rem > 0; {
+		if c.ci < len(c.chunks) && c.off >= len(c.chunks[c.ci]) {
+			c.ci++
+			c.off = 0
+			if c.ci >= len(c.chunks) || len(c.chunks[c.ci]) == 0 {
+				return sb.String(), false
+			}
+			highByte = c.chunks[c.ci][0]&0x01 != 0
+			c.off = 1
+		}
+		if c.ci >= len(c.chunks) {
+			return sb.String(), false
+		}
+		avail := len(c.chunks[c.ci]) - c.off
+		if highByte {
+			chars := min(rem, avail/2)
+			if chars == 0 {
+				return sb.String(), false
+			}
+			sb.WriteString(decodeUTF16LE(c.chunks[c.ci][c.off : c.off+chars*2]))
+			c.off += chars * 2
+			rem -= chars
+		} else {
+			chars := min(rem, avail)
+			sb.WriteString(decodeLatin1(c.chunks[c.ci][c.off : c.off+chars]))
+			c.off += chars
+			rem -= chars
+		}
+	}
+	return sb.String(), true
 }

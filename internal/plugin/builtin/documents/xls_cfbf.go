@@ -3,6 +3,7 @@ package documents
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ const (
 )
 
 type cfbfReader struct {
+	ctx         context.Context
 	data        []byte
 	sectorSize  int
 	miniSecSize int
@@ -36,7 +38,10 @@ type cfbfDirEntry struct {
 	size      uint64
 }
 
-func openCFBF(raw []byte) (*cfbfReader, error) {
+func openCFBF(ctx context.Context, raw []byte) (*cfbfReader, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	if len(raw) < 512 || !bytes.Equal(raw[:8], cfbfMagic) {
 		return nil, errors.New("不是有效的旧版 Excel (.xls / CFBF) 文件")
 	}
@@ -47,6 +52,7 @@ func openCFBF(raw []byte) (*cfbfReader, error) {
 		return nil, errors.New("不支持的 CFBF 扇区尺寸配置")
 	}
 	r := &cfbfReader{
+		ctx:         ctx,
 		data:        raw,
 		sectorSize:  1 << sectorShift,
 		miniSecSize: 1 << miniShift,
@@ -56,6 +62,13 @@ func openCFBF(raw []byte) (*cfbfReader, error) {
 		r.miniCutoff = 4096
 	}
 
+	totalSectors := len(raw)/r.sectorSize - 1
+	if totalSectors <= 0 {
+		return nil, errors.New("CFBF 文件扇区数据不完整")
+	}
+	perSect := r.sectorSize / 4
+	maxFATSectors := min(totalSectors, (totalSectors+perSect-1)/perSect+2)
+
 	numFATSect := int(binary.LittleEndian.Uint32(raw[44:48]))
 	firstDirSect := binary.LittleEndian.Uint32(raw[48:52])
 	firstMiniFATSect := binary.LittleEndian.Uint32(raw[60:64])
@@ -63,21 +76,43 @@ func openCFBF(raw []byte) (*cfbfReader, error) {
 	firstDIFATSect := binary.LittleEndian.Uint32(raw[68:72])
 	numDIFATSect := int(binary.LittleEndian.Uint32(raw[72:76]))
 
-	if numFATSect <= 0 || numFATSect > 131072 {
+	if numFATSect <= 0 || numFATSect > maxFATSectors {
 		return nil, errors.New("CFBF 文件分配表大小异常")
 	}
+	if numDIFATSect < 0 || numDIFATSect > totalSectors {
+		return nil, errors.New("CFBF DIFAT 扇区数超出文件容量")
+	}
 
-	// 1. 收集 DIFAT 中的全部 FAT 扇区号（头部 109 项 + 外部 DIFAT 链）。
+	// 1. 收集 DIFAT 中的全部 FAT 扇区号（头部 109 项 + 外部 DIFAT 链，严格去重防环与超限）。
 	fatSectors := make([]uint32, 0, numFATSect)
+	seenFATSect := make(map[uint32]bool, numFATSect)
+	appendFATSect := func(s uint32) error {
+		if seenFATSect[s] {
+			return errors.New("CFBF FAT 扇区列表存在重复引用")
+		}
+		seenFATSect[s] = true
+		fatSectors = append(fatSectors, s)
+		return nil
+	}
 	for i := 0; i < 109 && len(fatSectors) < numFATSect; i++ {
 		s := binary.LittleEndian.Uint32(raw[76+i*4 : 80+i*4])
 		if s == cfbfFreeSect || s == cfbfEndOfChain {
 			break
 		}
-		fatSectors = append(fatSectors, s)
+		if err := appendFATSect(s); err != nil {
+			return nil, err
+		}
 	}
 	difatSect := firstDIFATSect
+	visitedDIFAT := make(map[uint32]bool)
 	for step := 0; step < numDIFATSect && len(fatSectors) < numFATSect && difatSect <= cfbfMaxRegSect; step++ {
+		if err := checkCtx(ctx); err != nil {
+			return nil, err
+		}
+		if visitedDIFAT[difatSect] {
+			return nil, errors.New("CFBF DIFAT 扇区链存在循环引用")
+		}
+		visitedDIFAT[difatSect] = true
 		sec, err := r.sectorBytes(difatSect)
 		if err != nil {
 			return nil, err
@@ -88,15 +123,22 @@ func openCFBF(raw []byte) (*cfbfReader, error) {
 			if s == cfbfFreeSect || s == cfbfEndOfChain {
 				break
 			}
-			fatSectors = append(fatSectors, s)
+			if err := appendFATSect(s); err != nil {
+				return nil, err
+			}
 		}
 		difatSect = binary.LittleEndian.Uint32(sec[entriesPerSect*4 : entriesPerSect*4+4])
 	}
 
-	// 2. 构建完整 FAT 链。
-	perSect := r.sectorSize / 4
+	// 2. 构建完整 FAT 链，确保容量不超过文件实际扇区容量上界。
+	if int64(len(fatSectors))*int64(perSect) > int64(totalSectors)+int64(perSect)*2 {
+		return nil, errors.New("CFBF FAT 容量超出文件扇区上限")
+	}
 	r.fat = make([]uint32, 0, len(fatSectors)*perSect)
 	for _, fs := range fatSectors {
+		if err := checkCtx(ctx); err != nil {
+			return nil, err
+		}
 		sec, err := r.sectorBytes(fs)
 		if err != nil {
 			return nil, err
@@ -181,6 +223,11 @@ func (r *cfbfReader) readChain(start uint32, maxBytes int64) ([]byte, error) {
 	visited := make(map[uint32]bool)
 	cur := start
 	for cur <= cfbfMaxRegSect {
+		if len(visited)&255 == 0 {
+			if err := checkCtx(r.ctx); err != nil {
+				return nil, err
+			}
+		}
 		if visited[cur] {
 			return nil, errors.New("CFBF 扇区链存在循环引用")
 		}
@@ -206,6 +253,11 @@ func (r *cfbfReader) readMiniChain(start uint32, size uint64) ([]byte, error) {
 	visited := make(map[uint32]bool)
 	cur := start
 	for cur <= cfbfMaxRegSect && uint64(out.Len()) < size {
+		if len(visited)&255 == 0 {
+			if err := checkCtx(r.ctx); err != nil {
+				return nil, err
+			}
+		}
 		if visited[cur] {
 			return nil, errors.New("CFBF MiniStream 扇区链存在循环")
 		}
@@ -275,84 +327,26 @@ func decodeLatin1(b []byte) string {
 	return string(runes)
 }
 
-type sstCursor struct {
-	chunks [][]byte
-	ci     int
-	off    int
-}
-
-func (c *sstCursor) nextChunk() bool {
-	for c.ci < len(c.chunks) && c.off >= len(c.chunks[c.ci]) {
-		c.ci++
-		c.off = 0
+func readBIFF8String(b []byte, lenBytes int) string {
+	if len(b) < lenBytes+1 {
+		return ""
 	}
-	return c.ci < len(c.chunks)
-}
-
-func (c *sstCursor) readByte() (byte, bool) {
-	if !c.nextChunk() {
-		return 0, false
+	var cch int
+	if lenBytes == 1 {
+		cch = int(b[0])
+	} else {
+		cch = int(binary.LittleEndian.Uint16(b[0:2]))
 	}
-	b := c.chunks[c.ci][c.off]
-	c.off++
-	return b, true
-}
-
-func (c *sstCursor) readUint16() (uint16, bool) {
-	b0, ok0 := c.readByte()
-	b1, ok1 := c.readByte()
-	return uint16(b0) | uint16(b1)<<8, ok0 && ok1
-}
-
-func (c *sstCursor) readUint32() (uint32, bool) {
-	lo, ok0 := c.readUint16()
-	hi, ok1 := c.readUint16()
-	return uint32(lo) | uint32(hi)<<16, ok0 && ok1
-}
-
-func (c *sstCursor) skip(n int) bool {
-	for n > 0 {
-		if !c.nextChunk() {
-			return false
+	flags := b[lenBytes]
+	data := b[lenBytes+1:]
+	if flags&0x01 != 0 {
+		if len(data) < cch*2 {
+			cch = len(data) / 2
 		}
-		step := min(n, len(c.chunks[c.ci])-c.off)
-		c.off += step
-		n -= step
+		return decodeUTF16LE(data[:cch*2])
 	}
-	return true
-}
-
-func (c *sstCursor) readChars(n int, highByte bool) (string, bool) {
-	var sb strings.Builder
-	sb.Grow(n)
-	for rem := n; rem > 0; {
-		if c.ci < len(c.chunks) && c.off >= len(c.chunks[c.ci]) {
-			c.ci++
-			c.off = 0
-			if c.ci >= len(c.chunks) || len(c.chunks[c.ci]) == 0 {
-				return sb.String(), false
-			}
-			highByte = c.chunks[c.ci][0]&0x01 != 0
-			c.off = 1
-		}
-		if c.ci >= len(c.chunks) {
-			return sb.String(), false
-		}
-		avail := len(c.chunks[c.ci]) - c.off
-		if highByte {
-			chars := min(rem, avail/2)
-			if chars == 0 {
-				return sb.String(), false
-			}
-			sb.WriteString(decodeUTF16LE(c.chunks[c.ci][c.off : c.off+chars*2]))
-			c.off += chars * 2
-			rem -= chars
-		} else {
-			chars := min(rem, avail)
-			sb.WriteString(decodeLatin1(c.chunks[c.ci][c.off : c.off+chars]))
-			c.off += chars
-			rem -= chars
-		}
+	if len(data) < cch {
+		cch = len(data)
 	}
-	return sb.String(), true
+	return decodeLatin1(data[:cch])
 }

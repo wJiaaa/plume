@@ -119,3 +119,21 @@ func wrapSafeDocumentHTML(title, css, body string) string {
 		`<title>` + html.EscapeString(title) + `</title>` +
 		`<style>` + css + `</style></head><body>` + body + `</body></html>`
 }
+
+func attrVal(attrs []xml.Attr, local string) string {
+	for _, a := range attrs {
+		if a.Name.Local == local {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+func isOOXMLOff(attrs []xml.Attr) bool {
+	v := attrVal(attrs, "val")
+	return v == "0" || strings.EqualFold(v, "false")
+}
+
+func isOOXMLNone(attrs []xml.Attr) bool {
+	return strings.EqualFold(attrVal(attrs, "val"), "none")
+}

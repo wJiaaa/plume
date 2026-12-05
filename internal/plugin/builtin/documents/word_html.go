@@ -12,7 +12,7 @@ import (
 )
 
 func parseWordHTML(ctx context.Context, name string, raw []byte) (*Preview, error) {
-	za, err := openZipSafe(raw)
+	za, err := openZipSafe(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -65,8 +65,18 @@ func appendWordHFSection(ctx context.Context, st *htmlRenderState, prefix, tag s
 	}
 	var buf strings.Builder
 	for _, ep := range entries {
+		if err := checkCtx(ctx); err != nil {
+			return err
+		}
+		remOut := st.outputLimit - st.out.Len() - buf.Len()
+		if remOut <= 0 {
+			return ErrOutputTooLarge
+		}
 		data, err := st.za.readEntry(ep, 2*1024*1024)
 		if err != nil {
+			if errors.Is(err, ErrParseTimeout) || errors.Is(err, context.Canceled) || errors.Is(err, ErrOutputTooLarge) {
+				return err
+			}
 			continue
 		}
 		sub := &htmlRenderState{
@@ -74,9 +84,15 @@ func appendWordHFSection(ctx context.Context, st *htmlRenderState, prefix, tag s
 			za:          st.za,
 			baseDir:     "word",
 			rels:        parseOOXMLRels(st.za, relPathForEntry(ep)),
-			outputLimit: 512 * 1024,
+			imgBytes:    st.imgBytes,
+			outputLimit: min(512*1024, remOut),
 		}
-		if err := renderWordXMLFragment(sub, data); err == nil && strings.TrimSpace(sub.out.String()) != "" {
+		err = renderWordXMLFragment(sub, data)
+		st.imgBytes = sub.imgBytes
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(sub.out.String()) != "" {
 			buf.WriteString(sub.out.String())
 		}
 	}
@@ -87,18 +103,32 @@ func appendWordHFSection(ctx context.Context, st *htmlRenderState, prefix, tag s
 }
 
 func appendWordNotesSection(st *htmlRenderState, entryPath, elemName, title string) error {
+	if err := checkCtx(st.ctx); err != nil {
+		return err
+	}
 	data, err := st.za.readEntry(entryPath, 4*1024*1024)
 	if err != nil {
+		if errors.Is(err, ErrParseTimeout) || errors.Is(err, context.Canceled) || errors.Is(err, ErrOutputTooLarge) {
+			return err
+		}
 		return nil
 	}
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	var (
-		items  []string
-		cur    strings.Builder
-		inNote bool
-		noteID string
+		items      []string
+		cur        strings.Builder
+		inNote     bool
+		noteID     string
+		tokCnt     int
+		notesBytes int
 	)
 	for {
+		tokCnt++
+		if tokCnt&4095 == 0 {
+			if err := checkCtx(st.ctx); err != nil {
+				return err
+			}
+		}
 		tok, err := dec.Token()
 		if err != nil {
 			break
@@ -117,13 +147,22 @@ func appendWordNotesSection(st *htmlRenderState, entryPath, elemName, title stri
 		case xml.EndElement:
 			if t.Name.Local == elemName && inNote {
 				if txt := strings.TrimSpace(cur.String()); txt != "" {
-					items = append(items, fmt.Sprintf(`<li><sup>[%s]</sup> %s</li>`, html.EscapeString(noteID), txt))
+					li := fmt.Sprintf(`<li><sup>[%s]</sup> %s</li>`, html.EscapeString(noteID), txt)
+					notesBytes += len(li)
+					if st.out.Len()+notesBytes > st.outputLimit {
+						return ErrOutputTooLarge
+					}
+					items = append(items, li)
 				}
 				inNote = false
 			}
 		case xml.CharData:
 			if inNote {
-				cur.WriteString(html.EscapeString(string(t)))
+				esc := html.EscapeString(string(t))
+				if st.out.Len()+notesBytes+cur.Len()+len(esc) > st.outputLimit {
+					return ErrOutputTooLarge
+				}
+				cur.WriteString(esc)
 			}
 		}
 	}
@@ -307,15 +346,6 @@ func renderWordXMLFragment(st *htmlRenderState, data []byte) error {
 	return nil
 }
 
-func attrVal(attrs []xml.Attr, local string) string {
-	for _, a := range attrs {
-		if a.Name.Local == local {
-			return a.Value
-		}
-	}
-	return ""
-}
-
 func headingTagFromWordStyle(style string) string {
 	switch strings.ToLower(strings.TrimSpace(style)) {
 	case "title", "heading1", "heading 1", "1":
@@ -329,15 +359,6 @@ func headingTagFromWordStyle(style string) string {
 	default:
 		return ""
 	}
-}
-
-func isOOXMLOff(attrs []xml.Attr) bool {
-	v := attrVal(attrs, "val")
-	return v == "0" || strings.EqualFold(v, "false")
-}
-
-func isOOXMLNone(attrs []xml.Attr) bool {
-	return strings.EqualFold(attrVal(attrs, "val"), "none")
 }
 
 const wordBaseCSS = `

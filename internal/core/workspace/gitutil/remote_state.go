@@ -184,10 +184,13 @@ func runGitRemote(ctx context.Context, dir string, timeout time.Duration, args .
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	fullArgs := append([]string{"-c", "core.quotepath=false", "-c", "gc.auto=0"}, args...)
+	fullArgs := append([]string{
+		"-c", "core.quotepath=false", "-c", "gc.auto=0", "-c", "core.fsmonitor=false",
+		"-c", "protocol.ext.allow=never", "-c", "core.alternateRefsCommand=",
+	}, args...)
 	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
 	cmd.Dir = dir
-	cmd.Env = append(CleanEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "LANG=C")
+	cmd.Env = cleanGitEnv(false)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
@@ -241,13 +244,9 @@ func Push(ctx context.Context, root string) error {
 	return err
 }
 
-// Fetch 向远端刷新跟踪分支引用；无远端时直接返回 nil。
+// Fetch 向远端安全刷新跟踪分支引用（复用 0-click 防护配置与环境变量隔离）；无远端时直接返回 nil。
 func Fetch(ctx context.Context, root string) error {
-	if len(remoteNames(ctx, root)) == 0 {
-		return nil
-	}
-	_, err := runGitRemote(ctx, root, remoteFetchTimeout, "fetch", "--prune")
-	return err
+	return runGitFetchSafe(ctx, root, remoteFetchTimeout)
 }
 
 func upstreamDistance(ctx context.Context, root string) (upstream string, ahead, behind int) {

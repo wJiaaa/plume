@@ -48,8 +48,7 @@ type Service struct {
 	refreshSeq  uint64
 	snapshotGen uint64
 	snapshot    Snapshot
-	avatars     map[string][]byte
-	avatarErr   map[string]bool
+	avatarCache *avatarCache
 }
 
 // NewService 初始化拉取请求领域服务。
@@ -68,12 +67,11 @@ func NewService(opts ServiceOptions) (*Service, error) {
 		fac = forge.NewClient
 	}
 	return &Service{
-		store:     st,
-		factory:   fac,
-		transport: opts.Transport,
-		clock:     clk,
-		avatars:   map[string][]byte{},
-		avatarErr: map[string]bool{},
+		store:       st,
+		factory:     fac,
+		transport:   opts.Transport,
+		clock:       clk,
+		avatarCache: newAvatarCache(defaultMaxAvatarCacheEntries),
 	}, nil
 }
 
@@ -307,33 +305,17 @@ func (s *Service) ResolveAccountIDForTool(explicitID, repo string, number int) (
 	return "", errors.New("存在多个已启用账号，请在调用参数中指定 account_id")
 }
 
-// FetchAvatarCached 带内存缓存安全抓取用户头像；失败记录负缓存供界面回退首字头像。
+// FetchAvatarCached 带 256 项有界 LRU 缓存与 singleflight 并发去重安全抓取用户头像；失败记录负缓存供界面回退首字头像。
 func (s *Service) FetchAvatarCached(ctx context.Context, avatarURL, instanceBaseURL string) ([]byte, bool) {
 	u := strings.TrimSpace(avatarURL)
-	if u == "" {
+	if u == "" || s.avatarCache == nil {
 		return nil, false
 	}
-	s.mu.RLock()
-	if data, ok := s.avatars[u]; ok {
-		s.mu.RUnlock()
-		return data, true
-	}
-	if s.avatarErr[u] {
-		s.mu.RUnlock()
-		return nil, false
-	}
-	s.mu.RUnlock()
-
-	data, err := forge.FetchAvatarBytes(ctx, u, forge.AvatarFetchOptions{
-		InstanceBaseURL: instanceBaseURL,
-		Transport:       s.transport,
+	cacheKey := strings.TrimSpace(instanceBaseURL) + "\x00" + u
+	return s.avatarCache.getOrFetch(ctx, cacheKey, func(fctx context.Context) ([]byte, error) {
+		return forge.FetchAvatarBytes(fctx, u, forge.AvatarFetchOptions{
+			InstanceBaseURL: instanceBaseURL,
+			Transport:       s.transport,
+		})
 	})
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err != nil || len(data) == 0 {
-		s.avatarErr[u] = true
-		return nil, false
-	}
-	s.avatars[u] = data
-	return data, true
 }

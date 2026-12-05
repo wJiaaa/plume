@@ -12,7 +12,7 @@ import (
 )
 
 func parseODS(ctx context.Context, raw []byte) (*Preview, error) {
-	za, err := openZipSafe(raw)
+	za, err := openZipSafe(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -186,15 +186,41 @@ func parseODS(ctx context.Context, raw []byte) (*Preview, error) {
 					if !rowHasValue && effectiveRepeat > 16 {
 						effectiveRepeat = 16
 					}
-					for k := 0; k < effectiveRepeat; k++ {
-						totalRows++
-						if len(rows) < MaxRows {
+					rowBytes := 4
+					for _, c := range curRow {
+						rowBytes += len(c.Text) + 4
+					}
+					if rem := MaxRows - len(rows); rem > 0 {
+						emit := min(effectiveRepeat, rem)
+						for k := 0; k < emit; k++ {
+							if k&63 == 0 {
+								if err := checkCtx(ctx); err != nil {
+									return nil, err
+								}
+							}
+							if k > 0 {
+								outBytes += rowBytes
+								if outBytes > MaxOutputBytes {
+									return nil, ErrOutputTooLarge
+								}
+							}
 							rowCopy := make([]Cell, len(curRow))
 							copy(rowCopy, curRow)
 							rows = append(rows, rowCopy)
 							rowNums = append(rowNums, nextRowNum)
+							totalRows++
+							nextRowNum++
 						}
-						nextRowNum++
+						effectiveRepeat -= emit
+					}
+					// 超出 MaxRows 后的重复行直接算术累加并退出，绝不执行亿级空转循环。
+					if effectiveRepeat > 0 {
+						const maxCountCap = 1_000_000_000
+						if totalRows < maxCountCap {
+							add := min(effectiveRepeat, maxCountCap-totalRows)
+							totalRows += add
+							nextRowNum += add
+						}
 					}
 					inRow = false
 				}
@@ -209,6 +235,9 @@ func parseODS(ctx context.Context, raw []byte) (*Preview, error) {
 			}
 		case xml.CharData:
 			if inCell && inP {
+				if cellVal.Len()+len(t) > MaxOutputBytes {
+					return nil, ErrOutputTooLarge
+				}
 				cellVal.Write(t)
 			}
 		}

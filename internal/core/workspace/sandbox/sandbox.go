@@ -212,10 +212,19 @@ func SeatbeltProfile(policy Policy) string {
 			}
 			if home, err := os.UserHomeDir(); err == nil && home != "" {
 				hc := workspace.Canonical(home)
-				for _, sub := range []string{".ssh", ".aws", ".gnupg", filepath.Join(".config", "fish"), filepath.Join("Library", "LaunchAgents")} {
+				for _, sub := range []string{
+					".ssh", ".aws", ".gnupg",
+					filepath.Join(".config", "fish"),
+					filepath.Join(".config", "git"),
+					filepath.Join("Library", "LaunchAgents"),
+				} {
 					denyParts = append(denyParts, fmt.Sprintf("(subpath %s)", sbplString(filepath.Join(hc, sub))))
 				}
-				denyParts = append(denyParts, fmt.Sprintf("(literal %s)", sbplString(filepath.Join(hc, ".gitconfig"))))
+				for _, file := range []string{
+					".gitconfig", ".zshrc", ".bashrc", ".bash_profile", ".zprofile", ".zshenv", ".profile",
+				} {
+					denyParts = append(denyParts, fmt.Sprintf("(literal %s)", sbplString(filepath.Join(hc, file))))
+				}
 			}
 			if len(denyParts) > 0 {
 				forms = append(forms, fmt.Sprintf("(deny file-write* %s)", strings.Join(denyParts, " ")))

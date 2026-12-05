@@ -37,7 +37,7 @@ func parseXLS(ctx context.Context, raw []byte) (*Preview, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
-	cf, err := openCFBF(raw)
+	cf, err := openCFBF(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -68,14 +68,16 @@ func parseXLS(ctx context.Context, raw []byte) (*Preview, error) {
 	}
 
 	tables := make([]GridTable, 0, len(sheets))
+	seenOffsets := make(map[uint32]bool, len(sheets))
 	outBytes := 0
 	for _, sh := range sheets {
 		if err := checkCtx(ctx); err != nil {
 			return nil, err
 		}
-		if int(sh.offset) >= len(stream) {
+		if int(sh.offset) >= len(stream) || seenOffsets[sh.offset] {
 			continue
 		}
+		seenOffsets[sh.offset] = true
 		tbl, used, err := parseBIFF8Sheet(ctx, sh.name, stream[sh.offset:], sst, MaxOutputBytes-outBytes)
 		if err != nil {
 			return nil, err
@@ -150,7 +152,11 @@ func parseBIFF8Globals(ctx context.Context, stream []byte) ([]biffBoundSheet, []
 				chunks = append(chunks, stream[pos:pos+cLen])
 				pos += cLen
 			}
-			sst = parseBIFF8SST(chunks)
+			var sstErr error
+			sst, sstErr = parseBIFF8SST(ctx, chunks)
+			if sstErr != nil {
+				return nil, nil, sstErr
+			}
 		case biffRecEOF:
 			return sheets, sst, nil
 		}
@@ -158,20 +164,25 @@ func parseBIFF8Globals(ctx context.Context, stream []byte) ([]biffBoundSheet, []
 	return sheets, sst, nil
 }
 
-func parseBIFF8SST(chunks [][]byte) []string {
+func parseBIFF8SST(ctx context.Context, chunks [][]byte) ([]string, error) {
 	cur := &sstCursor{chunks: chunks}
 	if _, ok := cur.readUint32(); !ok {
-		return nil
+		return nil, nil
 	}
 	unique, ok := cur.readUint32()
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	if unique > 300_000 {
 		unique = 300_000
 	}
 	out := make([]string, 0, min(unique, 4096))
 	for i := uint32(0); i < unique; i++ {
+		if i&1023 == 0 {
+			if err := checkCtx(ctx); err != nil {
+				return nil, err
+			}
+		}
 		cch, ok := cur.readUint16()
 		if !ok {
 			break
@@ -201,7 +212,7 @@ func parseBIFF8SST(chunks [][]byte) []string {
 		}
 		out = append(out, s)
 	}
-	return out
+	return out, nil
 }
 
 func parseBIFF8Sheet(ctx context.Context, name string, stream []byte, sst []string, budgetBytes int) (GridTable, int, error) {
@@ -343,36 +354,14 @@ func parseBIFF8Sheet(ctx context.Context, name string, stream []byte, sst []stri
 			}
 		case biffRecString:
 			if pendingFormulaRow >= 0 && len(p) >= 3 {
-				_ = setCell(pendingFormulaRow, pendingFormulaCol, Cell{Text: readBIFF8String(p, 2)})
+				if err := setCell(pendingFormulaRow, pendingFormulaCol, Cell{Text: readBIFF8String(p, 2)}); err != nil {
+					return GridTable{}, bytesUsed, err
+				}
 			}
 			pendingFormulaRow, pendingFormulaCol = -1, -1
 		}
 	}
 	return buildBIFF8Grid(name, rowMap, maxRowIdx, maxColSeen), bytesUsed, nil
-}
-
-func readBIFF8String(b []byte, lenBytes int) string {
-	if len(b) < lenBytes+1 {
-		return ""
-	}
-	var cch int
-	if lenBytes == 1 {
-		cch = int(b[0])
-	} else {
-		cch = int(binary.LittleEndian.Uint16(b[0:2]))
-	}
-	flags := b[lenBytes]
-	data := b[lenBytes+1:]
-	if flags&0x01 != 0 {
-		if len(data) < cch*2 {
-			cch = len(data) / 2
-		}
-		return decodeUTF16LE(data[:cch*2])
-	}
-	if len(data) < cch {
-		cch = len(data)
-	}
-	return decodeLatin1(data[:cch])
 }
 
 func buildBIFF8Grid(name string, rowMap map[int][]Cell, maxRowIdx, maxColSeen int) GridTable {

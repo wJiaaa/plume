@@ -190,7 +190,8 @@ func IsPolicyTrustingManifest(policy TrustPolicy, keyID, pluginID string, unsign
 	for i := range policy.Keys {
 		k := &policy.Keys[i]
 		if k.KeyID == keyID {
-			return !k.Revoked && len(k.PublicKey) == ed25519.PublicKeySize && k.allowsPluginID(pluginID)
+			return !k.Revoked && len(k.PublicKey) == ed25519.PublicKeySize &&
+				!IsKnownInsecureTestKey(k.PublicKey) && k.allowsPluginID(pluginID)
 		}
 	}
 	return false

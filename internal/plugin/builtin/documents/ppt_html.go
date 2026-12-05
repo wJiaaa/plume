@@ -15,7 +15,7 @@ import (
 const maxPreviewSlides = 120
 
 func parsePPTHTML(ctx context.Context, name string, raw []byte) (*Preview, error) {
-	za, err := openZipSafe(raw)
+	za, err := openZipSafe(ctx, raw)
 	if err != nil {
 		return nil, err
 	}

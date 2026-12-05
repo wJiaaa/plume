@@ -192,13 +192,7 @@ func isReadOnlyStageSafe(prog string, args []string) bool {
 	case "sed":
 		return isReadOnlySedArgs(args)
 	case "sort":
-		for _, a := range args {
-			if a == "-o" || strings.HasPrefix(a, "-o") || shortFlagContains(a, 'o') ||
-				a == "--output" || strings.HasPrefix(a, "--output=") {
-				return false
-			}
-		}
-		return true
+		return isReadOnlySortArgs(args)
 	case "git":
 		return isReadOnlyGitCommand(args)
 	case "go":
@@ -209,25 +203,16 @@ func isReadOnlyStageSafe(prog string, args []string) bool {
 }
 
 func isReadOnlyProgramArgsSafe(prog string, args []string) bool {
-	for _, f := range args {
-		switch prog {
-		case "fd":
-			if f == "-x" || f == "-X" || shortFlagContains(f, 'x') || shortFlagContains(f, 'X') ||
-				f == "--exec" || f == "--exec-batch" ||
-				strings.HasPrefix(f, "--exec=") || strings.HasPrefix(f, "--exec-batch=") {
-				return false
-			}
-		case "rg":
-			if f == "--pre" || f == "--pre-glob" || strings.HasPrefix(f, "--pre=") || strings.HasPrefix(f, "--pre-glob=") {
-				return false
-			}
-		case "yq":
-			if f == "-i" || f == "-I" || f == "--inplace" || strings.HasPrefix(f, "--inplace=") || shortFlagContains(f, 'i') {
-				return false
-			}
-		}
+	switch prog {
+	case "fd":
+		return isReadOnlyFdArgs(args)
+	case "rg":
+		return isReadOnlyRgArgs(args)
+	case "yq":
+		return isReadOnlyYqArgs(args)
+	default:
+		return true
 	}
-	return true
 }
 
 func isReadOnlyGitCommand(args []string) bool {

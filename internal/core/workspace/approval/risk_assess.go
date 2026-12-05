@@ -72,8 +72,12 @@ func AssessCommand(command string, scope workspace.Scope, perm PermissionMode) C
 				}
 			}
 		}
-		// 3. 写入保护系统目录或用户主目录顶层 Shell 启动文件。
-		for _, target := range CommandWriteTargets(subCmd, scope.CWD) {
+		// 3. 写入保护系统目录、用户主目录顶层 Shell 启动文件，或经未知 cd 目标后的 fail-closed 相对路径写入。
+		writeTargets, unknownDirWrite := commandWriteTargetsChecked(subCmd, scope.CWD)
+		if unknownDirWrite {
+			return CommandRisk{Risky: true, Reason: locales.RiskShellStartup(), AllowAlways: false}
+		}
+		for _, target := range writeTargets {
 			if isProtectedWriteTarget(scope, target, homeDir) {
 				return CommandRisk{Risky: true, Reason: locales.RiskShellStartup(), AllowAlways: false}
 			}

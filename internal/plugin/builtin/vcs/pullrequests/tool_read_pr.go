@@ -3,9 +3,13 @@ package pullrequests
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -14,6 +18,8 @@ import (
 )
 
 const maxToolOutputChars = 64_000
+
+var prFenceTagRe = regexp.MustCompile(`(?i)<(/?\s*untrusted_pull_request_data\b)`)
 
 // ReadPRTool 实现 agent.Tool，仅提供拉取请求只读查询能力。
 type ReadPRTool struct {
@@ -112,9 +118,6 @@ func (t *ReadPRTool) Execute(ctx context.Context, _ *agent.ToolContext, raw json
 	}
 
 	text := formatReadPRToolOutput(det, incDiff, incComments)
-	if len(text) > maxToolOutputChars {
-		text = text[:maxToolOutputChars] + "\n\n[输出已达安全上限并截断]"
-	}
 	detailsBytes, _ := json.Marshal(map[string]any{
 		"account_id":    accountID,
 		"platform":      det.Summary.Platform,
@@ -132,49 +135,93 @@ func (t *ReadPRTool) Execute(ctx context.Context, _ *agent.ToolContext, raw json
 }
 
 func formatReadPRToolOutput(det forge.PRDetail, incDiff, incComments bool) string {
-	var b strings.Builder
-	b.WriteString(UntrustedExternalNotice + "\n")
-	b.WriteString("<untrusted_pull_request_data read_only=\"true\">\n")
-	fmt.Fprintf(&b, "仓库：%s\n编号：#%d\n平台：%s\n标题：%s\n状态：%s (Draft=%v)\n作者：@%s\n分支：%s -> %s\n链接：%s\n检查：%s\n",
-		det.Summary.RepoFullName, det.Summary.Number, det.Summary.Platform,
+	var body strings.Builder
+	fmt.Fprintf(&body, "仓库：%s\n编号：#%d\n平台：%s\n标题：%s\n状态：%s (Draft=%v)\n作者：@%s\n分支：%s -> %s\n链接：%s\n检查：%s\n",
+		redact.Text(det.Summary.RepoFullName), det.Summary.Number, det.Summary.Platform,
 		redact.Text(det.Summary.Title), det.Summary.State, det.Summary.Draft,
-		det.Summary.Author, det.Summary.HeadBranch, det.Summary.BaseBranch,
-		det.Summary.WebURL, det.Summary.Checks)
+		redact.Text(det.Summary.Author), redact.Text(det.Summary.HeadBranch), redact.Text(det.Summary.BaseBranch),
+		redact.Text(det.Summary.WebURL), det.Summary.Checks)
 
-	if body := strings.TrimSpace(det.Body); body != "" {
-		b.WriteString("\n--- 描述 ---\n")
-		b.WriteString(redact.Text(body))
-		b.WriteString("\n")
+	if desc := strings.TrimSpace(det.Body); desc != "" {
+		body.WriteString("\n--- 描述 ---\n")
+		body.WriteString(redact.Text(desc))
+		body.WriteString("\n")
 	}
 	if len(det.Checks) > 0 {
-		b.WriteString("\n--- 状态检查 ---\n")
+		body.WriteString("\n--- 状态检查 ---\n")
 		for _, c := range det.Checks {
-			fmt.Fprintf(&b, "- %s: %s (%s)\n", c.Name, c.Status, c.Conclusion)
+			fmt.Fprintf(&body, "- %s: %s (%s)\n", redact.Text(c.Name), redact.Text(c.Status), redact.Text(string(c.Conclusion)))
 		}
 	}
 	if incComments && len(det.Comments) > 0 {
-		b.WriteString("\n--- 评论与活动 ---\n")
+		body.WriteString("\n--- 评论与活动 ---\n")
 		for _, cm := range det.Comments {
-			fmt.Fprintf(&b, "[@%s]: %s\n", cm.Author, redact.Text(strings.TrimSpace(cm.Body)))
+			fmt.Fprintf(&body, "[@%s]: %s\n", redact.Text(cm.Author), redact.Text(strings.TrimSpace(cm.Body)))
 		}
 	}
 	if incDiff && len(det.Diff.Files) > 0 {
-		fmt.Fprintf(&b, "\n--- 代码 Diff（共 %d 文件，已展示 %d 文件）---\n", det.Diff.TotalFiles, len(det.Diff.Files))
+		fmt.Fprintf(&body, "\n--- 代码 Diff（共 %d 文件，已展示 %d 文件）---\n", det.Diff.TotalFiles, len(det.Diff.Files))
 		for _, f := range det.Diff.Files {
-			fmt.Fprintf(&b, "\n### %s [%c] (+%d/-%d)\n", f.Path, f.Status, f.Added, f.Removed)
+			fmt.Fprintf(&body, "\n### %s [%c] (+%d/-%d)\n", redact.Text(f.Path), f.Status, f.Added, f.Removed)
 			if f.Binary {
-				b.WriteString("(binary file)\n")
+				body.WriteString("(binary file)\n")
 				continue
 			}
 			if f.Patch != "" {
-				b.WriteString(redact.Text(f.Patch))
-				b.WriteString("\n")
+				body.WriteString(redact.Text(f.Patch))
+				body.WriteString("\n")
 			}
 			if f.TruncatedLines {
-				b.WriteString("[该文件 Diff 超过 4000 行上限已截断]\n")
+				body.WriteString("[该文件 Diff 超过 4000 行上限已截断]\n")
 			}
 		}
 	}
-	b.WriteString("</untrusted_pull_request_data>")
-	return b.String()
+
+	nonce := randomFenceNonce()
+	escaped := escapeUntrustedPRFence(body.String(), nonce)
+	if truncated, cut := truncateUTF8Runes(escaped, maxToolOutputChars); cut {
+		escaped = truncated + "\n\n[输出已达安全上限并截断]\n"
+	}
+
+	var out strings.Builder
+	out.WriteString(UntrustedExternalNotice + "\n")
+	fmt.Fprintf(&out, "<untrusted_pull_request_data nonce=%q read_only=\"true\">\n", nonce)
+	out.WriteString(escaped)
+	if !strings.HasSuffix(escaped, "\n") {
+		out.WriteByte('\n')
+	}
+	fmt.Fprintf(&out, "</untrusted_pull_request_data nonce=%q>", nonce)
+	return out.String()
+}
+
+func randomFenceNonce() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func escapeUntrustedPRFence(s, nonce string) string {
+	out := prFenceTagRe.ReplaceAllString(s, "&lt;$1")
+	if nonce != "" && strings.Contains(out, nonce) {
+		out = strings.ReplaceAll(out, nonce, "[redacted-nonce]")
+	}
+	return out
+}
+
+// truncateUTF8Runes 按 UTF-8 rune 边界安全截断字符串，绝不劈断多字节中文字符。
+func truncateUTF8Runes(s string, maxRunes int) (string, bool) {
+	if maxRunes <= 0 {
+		return "", s != ""
+	}
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s, false
+	}
+	count := 0
+	for idx := range s {
+		if count == maxRunes {
+			return s[:idx], true
+		}
+		count++
+	}
+	return s, false
 }

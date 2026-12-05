@@ -17,7 +17,7 @@ type xlsxSheetRef struct {
 }
 
 func parseXLSX(ctx context.Context, raw []byte) (*Preview, error) {
-	za, err := openZipSafe(raw)
+	za, err := openZipSafe(ctx, raw)
 	if err != nil {
 		return nil, err
 	}

@@ -3,10 +3,14 @@ package pullrequests
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"plume/internal/infra/redact"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
@@ -48,7 +52,7 @@ func EnsurePRWorkspace(baseDir string, pr forge.PRSummary, detail *forge.PRDetai
 	if root == "" {
 		root = os.TempDir()
 	}
-	slug := sanitizeWorkspaceSlug(fmt.Sprintf("%s-%s-%d", pr.Platform, pr.RepoFullName, pr.Number))
+	slug := buildPRWorkspaceSlug(pr)
 	dirPath = filepath.Join(filepath.Clean(root), "pr-workspaces", slug)
 	if err := os.MkdirAll(dirPath, 0o700); err != nil {
 		return "", "", err
@@ -84,10 +88,10 @@ func RenderPRMarkdown(pr forge.PRSummary, detail *forge.PRDetail) string {
 		fmt.Fprintf(&b, "- 作者：@%s\n", pr.Author)
 	}
 	if pr.HeadBranch != "" || pr.BaseBranch != "" {
-		fmt.Fprintf(&b, "- 分支：`%s` → `%s`\n", pr.HeadBranch, pr.BaseBranch)
+		fmt.Fprintf(&b, "- 分支：`%s` → `%s`\n", redact.Text(pr.HeadBranch), redact.Text(pr.BaseBranch))
 	}
 	if pr.WebURL != "" {
-		fmt.Fprintf(&b, "- 链接：%s\n", pr.WebURL)
+		fmt.Fprintf(&b, "- 链接：%s\n", redact.Text(pr.WebURL))
 	}
 	fmt.Fprintf(&b, "- 检查状态：%s\n", pr.Checks)
 
@@ -102,7 +106,7 @@ func RenderPRMarkdown(pr forge.PRSummary, detail *forge.PRDetail) string {
 	if len(detail.Checks) > 0 {
 		b.WriteString("\n## 状态检查\n\n")
 		for _, ch := range detail.Checks {
-			fmt.Fprintf(&b, "- %s: %s (%s)\n", ch.Name, ch.Status, ch.Conclusion)
+			fmt.Fprintf(&b, "- %s: %s (%s)\n", redact.Text(ch.Name), redact.Text(ch.Status), redact.Text(string(ch.Conclusion)))
 		}
 	}
 	if len(detail.Comments) > 0 {
@@ -126,10 +130,10 @@ func RenderPRMarkdown(pr forge.PRSummary, detail *forge.PRDetail) string {
 			if written < maxPRMarkdownDiffChars && strings.TrimSpace(f.Patch) != "" {
 				patch := redact.Text(f.Patch)
 				remain := maxPRMarkdownDiffChars - written
-				if len(patch) > remain {
-					patch = patch[:remain] + "\n...（PR.md 摘要已截断，完整内容请调用 read_pull_request 工具读取）"
+				if truncated, cut := truncateUTF8Runes(patch, remain); cut {
+					patch = truncated + "\n...（PR.md 摘要已截断，完整内容请调用 read_pull_request 工具读取）"
 				}
-				written += len(patch)
+				written += utf8.RuneCountInString(patch)
 				b.WriteString("```diff\n" + patch + "\n```\n\n")
 			}
 		}
@@ -161,6 +165,21 @@ func BuildReviewAgentDraft(pr forge.PRSummary, matchedLocal bool, mdPath string)
 	return b.String()
 }
 
+// buildPRWorkspaceSlug 拼入 AccountID 与基于完整身份的短哈希（单射防冲突），前缀按 UTF-8 rune 边界安全截断。
+func buildPRWorkspaceSlug(pr forge.PRSummary) string {
+	identity := pr.AccountID + "\x00" + string(pr.Platform) + "\x00" + pr.BaseURL + "\x00" + pr.RepoFullName + "\x00" + strconv.Itoa(pr.Number)
+	sum := sha256.Sum256([]byte(identity))
+	shortHash := hex.EncodeToString(sum[:6]) // 12 hex chars
+	prefix := sanitizeWorkspaceSlug(fmt.Sprintf("%s-%s-%s-%d", pr.AccountID, pr.Platform, pr.RepoFullName, pr.Number))
+	if cutPrefix, cut := truncateUTF8Runes(prefix, 52); cut {
+		prefix = strings.TrimRight(cutPrefix, "-_")
+		if prefix == "" {
+			prefix = "pr"
+		}
+	}
+	return prefix + "-" + shortHash
+}
+
 func sanitizeWorkspaceSlug(raw string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(raw) {
@@ -175,8 +194,8 @@ func sanitizeWorkspaceSlug(raw string) string {
 	if s == "" {
 		return "pr"
 	}
-	if len(s) > 72 {
-		s = s[:72]
+	if cut, ok := truncateUTF8Runes(s, 72); ok {
+		return cut
 	}
 	return s
 }
