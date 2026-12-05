@@ -118,7 +118,7 @@ func BuildCatalogCard(
 	outdated := snap.IsOutdated(item)
 	busy := busyID == item.ID
 
-	card := ui.Row(c.Key("market-card-"+item.ID)).FillWidth().Height(118).
+	card := ui.Row(c.Key("market-card-"+item.ID)).FillWidth().Height(124).
 		Padding(theme.Space12, theme.Space12+2).Gap(theme.Space12).
 		Radius(p.RCard).AlignItems(ui.Start)
 	bg, border := CardSurfaceColors(p, card.Hovered(), false)
@@ -137,7 +137,7 @@ func BuildCatalogCard(
 					}
 				})
 				titleBtn.Children(func() {
-					ui.Text(c, item.Name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+					ui.Text(c, item.Name).FontSize(marketFontLabel).FontWeight(theme.WeightMedium).
 						TextColor(p.Ink).SingleLine().FillWidth()
 				})
 				buildCatalogCardAction(c, p, item, installed, outdated, busy, cb.OnInstall, cb.OnOpenDetail)
@@ -154,7 +154,7 @@ func BuildCatalogCard(
 				}
 			})
 			descBtn.Children(func() {
-				ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.42).
+				ui.Text(c, desc).FontSize(marketFontDetail).LineHeight(1.48).
 					TextColor(p.InkMuted).MaxLines(2).FillWidth()
 			})
 
@@ -226,7 +226,7 @@ func buildCatalogCardAction(
 
 	ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).Shrink(0).Height(theme.HeightSM).Children(func() {
 		ui.Icon(c, icons.Check).Size(11, 11).TextColor(p.InkFaint).Shrink(0)
-		ui.Text(c, "已安装").FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine()
+		ui.Text(c, "已安装").FontSize(marketFontCaption).TextColor(p.InkFaint).SingleLine()
 	})
 }
 
@@ -236,17 +236,17 @@ func buildCatalogCardFooter(c *ui.Context, p theme.Palette, item coremarket.Entr
 			if item.SkillsCount > 0 {
 				ui.Row(c).AlignItems(ui.Center).Gap(3).Shrink(0).Children(func() {
 					ui.Icon(c, icons.Layers).Size(11, 11).TextColor(p.InkFaint).Shrink(0)
-					ui.Text(c, fmt.Sprintf("%d 技能", item.SkillsCount)).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine()
+					ui.Text(c, fmt.Sprintf("%d 技能", item.SkillsCount)).FontSize(marketFontCaption).TextColor(p.InkFaint).SingleLine()
 				})
 			}
 			if item.Author != "" {
 				ui.Row(c).AlignItems(ui.Center).Gap(3).MinWidth(0).Shrink(1).Children(func() {
 					ui.Icon(c, icons.User).Size(11, 11).TextColor(p.InkFaint).Shrink(0)
-					ui.Text(c, item.Author).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine()
+					ui.Text(c, item.Author).FontSize(marketFontCaption).TextColor(p.InkFaint).SingleLine()
 				})
 			}
 			if cat := strings.TrimSpace(item.Category); cat != "" && cat != coremarket.UnfiledCategory {
-				ui.Text(c, cat).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine().Shrink(0)
+				ui.Text(c, cat).FontSize(marketFontCaption).TextColor(p.InkFaint).SingleLine().Shrink(0)
 			}
 		})
 		return
@@ -254,10 +254,10 @@ func buildCatalogCardFooter(c *ui.Context, p theme.Palette, item coremarket.Entr
 	if item.Author != "" || (item.Category != "" && item.Category != coremarket.UnfiledCategory) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
 			if item.Author != "" {
-				ui.Text(c, item.Author).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine().Shrink(1)
+				ui.Text(c, item.Author).FontSize(marketFontCaption).TextColor(p.InkFaint).SingleLine().Shrink(1)
 			}
 			if cat := strings.TrimSpace(item.Category); cat != "" && cat != coremarket.UnfiledCategory && cat != otherLabel {
-				ui.Text(c, cat).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine().Shrink(0)
+				ui.Text(c, cat).FontSize(marketFontCaption).TextColor(p.InkFaint).SingleLine().Shrink(0)
 			}
 		})
 	}

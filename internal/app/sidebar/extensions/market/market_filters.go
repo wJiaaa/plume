@@ -50,35 +50,38 @@ func BuildFilterBar(
 		})
 		for _, cat := range visible {
 			shelf := cat
-			buildFilterChip(c, p, "market-f-shelf-"+string(tab)+"-"+shelf, nameOf(shelf), nil, cur == shelf, func() {
+			buildFilterChip(c, p, "market-f-shelf-"+string(tab)+"-"+shelf, nameOf(shelf), shelfIconFor(shelf), cur == shelf, func() {
 				st.Market.ToggleFilter(tab, shelf)
 			})
 		}
 		if len(overflow) > 0 {
 			moreText := moreLabel
+			moreIcon := icons.MoreHorizontal
 			moreActive := false
 			for _, cat := range overflow {
 				if cur == cat {
 					moreText = nameOf(cat)
+					moreIcon = shelfIconFor(cat)
 					moreActive = true
 					break
 				}
 			}
 			btn := ui.ButtonBase(c.Key("market-f-more-"+string(tab))).Bind(&st.Market.MoreShelvesAnchor).
-				Height(theme.HeightMD).Padding(0, theme.Space10).Radius(p.RBtn).
+				Height(theme.HeightForm).Padding(0, 14).Radius(16).
 				Cursor(ui.CursorPointer).Label(moreText)
-			bg, fg := ui.Transparent, p.InkMuted
+			bg, fg, weight := ui.Transparent, p.InkMuted, theme.WeightRegular
 			if moreActive {
-				bg, fg = p.CardHover, p.Ink
+				bg, fg, weight = p.CardHover, p.Ink, theme.WeightMedium
 			} else if btn.Hovered() {
-				bg, fg = p.CardHover.Alpha(0.65), p.Ink
+				bg, fg = p.CardHover.Alpha(0.6), p.Ink
 			}
 			p.Hover(btn.Background(bg))
 			btn.OnClick(func() { st.Market.ToggleMenu("more-shelves") })
 			btn.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-					ui.Text(c, moreText).FontSize(theme.FontSmall).TextColor(fg).SingleLine()
-					ui.Icon(c, icons.MoreHorizontal).Size(13, 13).TextColor(fg).Shrink(0)
+				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+					ui.Icon(c, moreIcon).Size(15, 15).TextColor(fg).Shrink(0)
+					ui.Text(c, moreText).FontSize(marketFontLabel).FontWeight(weight).TextColor(fg).SingleLine()
+					ui.Icon(c, icons.ChevronDown).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
 				})
 			})
 			if st.Market.OpenMenu == "more-shelves" {
@@ -91,7 +94,7 @@ func BuildFilterBar(
 						for _, cat := range overflow {
 							shelf := cat
 							overlay.MenuItem(c, p, overlay.MenuItemSpec{
-								Key: "market-more-" + shelf, Title: nameOf(shelf), Selected: cur == shelf,
+								Key: "market-more-" + shelf, Title: nameOf(shelf), Icon: shelfIconFor(shelf), Selected: cur == shelf,
 								OnClick: func() {
 									st.Market.ToggleFilter(tab, shelf)
 								},
@@ -105,22 +108,68 @@ func BuildFilterBar(
 }
 
 func buildFilterChip(c *ui.Context, p theme.Palette, key, label string, icon *ui.SVG, active bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(theme.HeightMD).Padding(0, theme.Space10).
-		Radius(p.RBtn).Cursor(ui.CursorPointer).Label(label)
-	bg, fg := ui.Transparent, p.InkMuted
+	btn := ui.ButtonBase(c.Key(key)).Height(theme.HeightForm).Padding(0, 14).
+		Radius(16).Cursor(ui.CursorPointer).Label(label)
+	bg, fg, weight := ui.Transparent, p.InkMuted, theme.WeightRegular
 	if active {
-		bg, fg = p.CardHover, p.Ink
+		bg, fg, weight = p.CardHover, p.Ink, theme.WeightMedium
 	} else if btn.Hovered() {
-		bg, fg = p.CardHover.Alpha(0.65), p.Ink
+		bg, fg = p.CardHover.Alpha(0.6), p.Ink
 	}
 	p.Hover(btn.Background(bg))
 	btn.OnClick(onClick)
 	btn.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 			if icon != nil {
-				ui.Icon(c, icon).Size(13.5, 13.5).TextColor(fg).Shrink(0)
+				ui.Icon(c, icon).Size(15, 15).TextColor(fg).Shrink(0)
 			}
-			ui.Text(c, label).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+			ui.Text(c, label).FontSize(marketFontLabel).FontWeight(weight).TextColor(fg).SingleLine()
 		})
 	})
+}
+
+// shelfIconFor 按货架名返回与 Electron SHELF_ICONS 一致的矢量图标，未匹配时回退 Shapes。
+func shelfIconFor(name string) *ui.SVG {
+	switch name {
+	case "开发":
+		return icons.Code2
+	case "工作流":
+		return icons.Workflow
+	case "工具":
+		return icons.Wrench
+	case "连接":
+		return icons.Cable
+	case "外观":
+		return icons.Paintbrush
+	case "游戏":
+		return icons.Gamepad2
+	case "浏览器":
+		return icons.Globe
+	case "搜索":
+		return icons.Search
+	case "文档":
+		return icons.FileText
+	case "数据":
+		return icons.Database
+	case "设计":
+		return icons.Palette
+	case "办公":
+		return icons.Briefcase
+	case "协作":
+		return icons.Users
+	case "思考":
+		return icons.Lightbulb
+	case "科研":
+		return icons.FlaskConical
+	case "云与运维":
+		return icons.Cloud
+	case "安全":
+		return icons.Shield
+	case "媒体":
+		return icons.Image
+	case "本机":
+		return icons.Monitor
+	default:
+		return icons.Shapes
+	}
 }

@@ -170,11 +170,11 @@ func buildSkillBundleCard(
 					titleCol = p.Ink.Alpha(0.55)
 				}
 				openBtn.Children(func() {
-					ui.Text(c, grp.title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+					ui.Text(c, grp.title).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).
 						TextColor(titleCol).SingleLine().FillWidth()
 				})
 				ui.Box(c).Padding(1, theme.Space6).Radius(p.RXS).Background(p.Violet.Alpha(0.14)).Shrink(0).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d 技能", len(grp.items))).FontSize(theme.FontLabel).TextColor(p.Violet).SingleLine()
+					ui.Text(c, fmt.Sprintf("%d 技能", len(grp.items))).FontSize(theme.FontCaption).TextColor(p.Violet).SingleLine()
 				})
 				form.Switch(c, p, "ext-skill-col-sw-"+colID, grp.title+" "+lbl.CollectionEnableAll, anyOn, reduced, func(next bool) {
 					toggleCollection(st, host, colID, next)
@@ -184,7 +184,7 @@ func buildSkillBundleCard(
 			if dimmed {
 				descCol = p.InkMuted.Alpha(0.55)
 			}
-			ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.42).TextColor(descCol).MaxLines(2)
+			ui.Text(c, desc).FontSize(theme.FontControl).LineHeight(1.48).TextColor(descCol).MaxLines(2)
 		})
 	})
 }
@@ -209,7 +209,7 @@ func buildSkillCard(
 				if dimmed {
 					titleCol = p.Ink.Alpha(0.55)
 				}
-				ui.Text(c, sk.Name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
+				ui.Text(c, sk.Name).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).
 					TextColor(titleCol).SingleLine().Grow(1).MinWidth(0)
 
 				// 对齐 Electron .skl-card-actions：常态透明度 0 不吵眼，悬停平滑浮现且始终保留在焦点/可访问树中。
@@ -255,7 +255,7 @@ func buildSkillCard(
 				if dimmed {
 					descCol = p.InkMuted.Alpha(0.55)
 				}
-				ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.42).TextColor(descCol).MaxLines(2)
+				ui.Text(c, desc).FontSize(theme.FontControl).LineHeight(1.48).TextColor(descCol).MaxLines(2)
 			}
 
 			if len(problems) > 0 || sk.ManualOnly {
@@ -264,7 +264,7 @@ func buildSkillCard(
 					for _, prob := range problems {
 						ui.Row(c).AlignItems(ui.Center).Gap(3).Tooltip(skillProblemText(prob)).Children(func() {
 							ui.Icon(c, ic.Warning).Size(11.5, 11.5).TextColor(p.Warning).Shrink(0)
-							ui.Text(c, shortProblemLabel(prob.Problem)).FontSize(theme.FontLabel).TextColor(p.Warning).SingleLine()
+							ui.Text(c, shortProblemLabel(prob.Problem)).FontSize(theme.FontCaption).TextColor(p.Warning).SingleLine()
 						})
 					}
 					if sk.ManualOnly {

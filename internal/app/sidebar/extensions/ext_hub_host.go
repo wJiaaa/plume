@@ -292,9 +292,11 @@ func buildMarketFilterBar(c *ui.Context, p theme.Palette, st *stateext.HubState)
 	for _, s := range shelves {
 		names = append(names, s.Category)
 	}
-	maxInline := 6
+	maxInline := 5
 	if st.Market.LastWidth > 0 && st.Market.LastWidth < 760 {
-		maxInline = 3
+		maxInline = 2
+	} else if st.Market.LastWidth > 0 && st.Market.LastWidth < 960 {
+		maxInline = 4
 	}
 	extmarket.BuildFilterBar(c, p, st, st.ActiveTab, names, "已安装", "全部分类", "更多", "其他", maxInline)
 }

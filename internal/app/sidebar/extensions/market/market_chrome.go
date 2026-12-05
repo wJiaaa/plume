@@ -13,6 +13,16 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// 插件市场字阶（1:1 对齐 Electron theme.css 默认 --plume-ui-size: 14px 体系）：
+// display=30、heading=21、label/body=14、detail=13、caption=12。
+const (
+	marketFontDisplay float32 = 30
+	marketFontHeading float32 = 21
+	marketFontLabel   float32 = theme.FontTitle
+	marketFontDetail  float32 = theme.FontControl
+	marketFontCaption float32 = theme.FontCaption
+)
+
 // KindHeaderSpec 配置「插件市场」页头的三类文案、右侧工具栏动作与回调。
 type KindHeaderSpec struct {
 	TabPluginsLabel    string
@@ -60,16 +70,16 @@ func BuildBreadcrumbs(c *ui.Context, p theme.Palette, st *stateext.HubState, roo
 	ui.Row(c.Key("market-breadcrumbs")).AlignItems(ui.Center).Gap(theme.Space4).MinWidth(0).Children(func() {
 		for i, crumb := range crumbs {
 			if i > 0 {
-				ui.Icon(c, icons.Chevron).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
+				ui.Icon(c, icons.Chevron).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
 			}
 			if i == len(crumbs)-1 {
-				ui.Text(c, crumb.Label).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
+				ui.Text(c, crumb.Label).FontSize(marketFontLabel).FontWeight(theme.WeightRegular).
 					TextColor(p.Ink).SingleLine().MaxWidth(320)
 				continue
 			}
 			item := crumb
-			btn := ui.ButtonBase(c.Key("market-crumb-"+item.ID)).Height(theme.HeightSM).
-				Padding(0, theme.Space6).Radius(p.RSM).Cursor(ui.CursorPointer).Label(item.Label)
+			btn := ui.ButtonBase(c.Key("market-crumb-"+item.ID)).Height(theme.HeightCompact).
+				Padding(0, theme.Space8).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(item.Label)
 			bg, fg := ui.Transparent, p.InkMuted
 			if btn.Hovered() {
 				bg, fg = p.CardHover, p.Ink
@@ -87,7 +97,7 @@ func BuildBreadcrumbs(c *ui.Context, p theme.Palette, st *stateext.HubState, roo
 				}
 			})
 			btn.Children(func() {
-				ui.Text(c, item.Label).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
+				ui.Text(c, item.Label).FontSize(marketFontLabel).FontWeight(theme.WeightRegular).TextColor(fg).SingleLine()
 			})
 		}
 	})
@@ -105,8 +115,8 @@ func BuildKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, spec
 	}
 
 	ui.Row(c.Key("market-kind-header")).FillWidth().Wrap().AlignItems(ui.Center).
-		Gap(theme.Space12).Padding(theme.Space20, 0, theme.Space16, 0).Children(func() {
-		ui.Row(c.Key("market-kind-tabs")).AlignItems(ui.Center).Gap(theme.Space20).Shrink(0).Children(func() {
+		Gap(theme.Space16).Padding(theme.Space24, 0, theme.Space20, 0).Children(func() {
+		ui.Row(c.Key("market-kind-tabs")).AlignItems(ui.Center).Gap(theme.Space24).Shrink(0).Children(func() {
 			for _, t := range tabs {
 				tab := t
 				active := st.ActiveTab == tab.id
@@ -125,7 +135,7 @@ func BuildKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, spec
 					}
 				})
 				btn.Children(func() {
-					ui.Text(c, tab.label).FontSize(theme.FontH1).FontWeight(theme.WeightSemibold).TextColor(fg).SingleLine()
+					ui.Text(c, tab.label).FontSize(marketFontDisplay).FontWeight(theme.WeightSemibold).TextColor(fg).SingleLine()
 				})
 			}
 		})
@@ -140,7 +150,7 @@ func BuildKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, spec
 			if spec.ShowRefresh && spec.OnRefresh != nil {
 				action.IconButton(c, p, action.IconSpec{
 					Key: "market-refresh", Icon: icons.RefreshCw, Label: spec.RefreshLabel, Tooltip: spec.RefreshLabel,
-					Size: theme.HeightMD, IconSize: 14, Radius: p.RBtn, Tone: action.IconToneMuted,
+					Size: theme.HeightForm, IconSize: 14, Radius: p.RBtn, Tone: action.IconToneMuted,
 					OnClick: func() {
 						st.ActionError = ""
 						st.ActionNotice = ""
@@ -154,7 +164,7 @@ func BuildKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, spec
 			if spec.ShowAddConn && spec.OnAddConnector != nil {
 				action.Button(c, p, action.ButtonSpec{
 					Key: "market-add-connector", Label: spec.AddConnectorLabel, Icon: icons.Plus,
-					Tone: action.TonePrimary, Size: action.SizeMD,
+					Tone: action.TonePrimary, Size: action.SizeXL,
 					OnClick: func() {
 						st.Market.CloseMenu()
 						spec.OnAddConnector()
@@ -164,14 +174,14 @@ func BuildKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, spec
 			if spec.OutdatedCount > 0 && spec.OnUpdateAll != nil {
 				action.Button(c, p, action.ButtonSpec{
 					Key: "market-update-all", Label: "全部更新", Icon: icons.Download,
-					Tone: action.ToneAccent, Size: action.SizeMD,
+					Tone: action.ToneAccent, Size: action.SizeXL,
 					OnClick: spec.OnUpdateAll,
 				})
 			}
 			if spec.ShowNewPlugin && spec.OnCreatePlugin != nil {
 				action.Button(c, p, action.ButtonSpec{
 					Key: "market-create-plugin", Label: "新建插件", Icon: icons.Plus,
-					Tone: action.TonePrimary, Size: action.SizeMD,
+					Tone: action.TonePrimary, Size: action.SizeXL,
 					OnClick: spec.OnCreatePlugin,
 				})
 			}
@@ -186,8 +196,8 @@ func buildSearchField(c *ui.Context, p theme.Palette, st *stateext.HubState, pla
 	focusPtr := st.FocusFieldPtr(tab)
 	focusTag := stateext.SearchFocusTag(tab)
 
-	box := ui.Row(c.Key("ext-search-box-"+string(tab))).Width(220).Height(theme.HeightMD).
-		Padding(0, theme.Space8).Gap(theme.Space6).Radius(p.RBtn).
+	box := ui.Row(c.Key("ext-search-box-"+string(tab))).Width(220).Height(theme.HeightLG).
+		Padding(0, theme.Space12).Gap(theme.Space6).Radius(p.RBtn).
 		Background(p.Card.Alpha(theme.Lerp(0.7, 0.55, p.DarkMix))).AlignItems(ui.Center)
 	border := p.LineSoft
 	if handle.Focused(c) {
@@ -202,7 +212,7 @@ func buildSearchField(c *ui.Context, p theme.Palette, st *stateext.HubState, pla
 		in := ui.TextInputBase(c.Key("ext-search-input-"+string(tab)), queryPtr).
 			Bind(handle).FocusBind(focusPtr, focusTag).
 			Label(placeholder).Placeholder(placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(theme.FontSmall).TextColor(p.Ink).Grow(1).MinWidth(0).
+			FontSize(marketFontLabel).TextColor(p.Ink).Grow(1).MinWidth(0).
 			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		in.OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods == 0 && k.Key == ui.KeyEscape {
@@ -233,7 +243,7 @@ func buildProjectScopeButton(c *ui.Context, p theme.Palette, st *stateext.HubSta
 		ic = icons.Folder
 	}
 	btn := ui.ButtonBase(c.Key("market-project-scope")).Bind(&st.Market.ProjectMenuAnchor).
-		Height(theme.HeightMD).MaxWidth(210).Padding(0, theme.Space8).Radius(p.RBtn).
+		Height(theme.HeightForm).MaxWidth(240).Padding(0, theme.Space12).Radius(p.RBtn).
 		Cursor(ui.CursorPointer).Label(label)
 	bg, border := ui.Transparent, p.Line
 	if st.Market.OpenMenu == "project" || btn.Hovered() {
@@ -243,9 +253,9 @@ func buildProjectScopeButton(c *ui.Context, p theme.Palette, st *stateext.HubSta
 	btn.OnClick(func() { st.Market.ToggleMenu("project") })
 	btn.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).MinWidth(0).Children(func() {
-			ui.Icon(c, ic).Size(13.5, 13.5).TextColor(p.InkMuted).Shrink(0)
-			ui.Text(c, label).FontSize(theme.FontSmall).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-			ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
+			ui.Icon(c, ic).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+			ui.Text(c, label).FontSize(marketFontLabel).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+			ui.Icon(c, icons.ChevronDown).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
 		})
 	})
 
@@ -292,7 +302,7 @@ func buildProjectScopeButton(c *ui.Context, p theme.Palette, st *stateext.HubSta
 
 func buildAddSkillButton(c *ui.Context, p theme.Palette, st *stateext.HubState, spec KindHeaderSpec) {
 	btn := ui.ButtonBase(c.Key("market-add-skill")).Bind(&st.Market.AddSkillMenuAnchor).
-		Height(theme.HeightMD).Padding(0, theme.Space10).Radius(p.RBtn).
+		Height(theme.HeightLG).Padding(0, theme.Space16).Radius(p.RBtn).
 		Cursor(ui.CursorPointer).Label(spec.AddSkillLabel)
 	bg := p.Ink
 	if btn.Hovered() {
@@ -302,8 +312,8 @@ func buildAddSkillButton(c *ui.Context, p theme.Palette, st *stateext.HubState, 
 	btn.OnClick(func() { st.Market.ToggleMenu("add-skill") })
 	btn.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Icon(c, icons.Plus).Size(13.5, 13.5).TextColor(p.Shell).Shrink(0)
-			ui.Text(c, spec.AddSkillLabel).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.Shell).SingleLine()
+			ui.Icon(c, icons.Plus).Size(14, 14).TextColor(p.Shell).Shrink(0)
+			ui.Text(c, spec.AddSkillLabel).FontSize(marketFontLabel).FontWeight(theme.WeightMedium).TextColor(p.Shell).SingleLine()
 		})
 	})
 

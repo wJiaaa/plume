@@ -60,10 +60,10 @@ func buildPluginsReserveTab(c *ui.Context, p theme.Palette, st *stateext.HubStat
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-					ui.Text(c, lbl.PluginsPhaseTitle).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+					ui.Text(c, lbl.PluginsPhaseTitle).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).TextColor(p.Ink)
 					display.Badge(c, p, display.BadgeSpec{Key: "ext-plugins-p10-badge", Text: "OS 沙箱已就绪", Tone: display.BadgeSuccess})
 				})
-				ui.Text(c, lbl.PluginsPhaseDetail).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+				ui.Text(c, lbl.PluginsPhaseDetail).FontSize(theme.FontControl).LineHeight(1.48).TextColor(p.InkMuted)
 			})
 		})
 
@@ -121,11 +121,11 @@ func buildPluginReserveCard(c *ui.Context, p theme.Palette, st *stateext.HubStat
 		extmarket.BuildEntryIcon(c, p, entry.PluginID, st.Market.IconForEntryOrID(entry.PluginID, "", ""), 40, p.RBtn, false)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Text(c, entry.PluginID).Font("monospace").FontSize(theme.FontControl).
+				ui.Text(c, entry.PluginID).Font("monospace").FontSize(theme.FontTitle).
 					FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 				display.Badge(c, p, display.BadgeSpec{Text: statusText, Tone: tone, Dot: true})
 			})
-			ui.Text(c, meta).FontSize(theme.FontCaption).TextColor(p.InkFaint).MaxLines(2)
+			ui.Text(c, meta).FontSize(theme.FontControl).TextColor(p.InkFaint).MaxLines(2)
 		})
 	})
 }
@@ -148,7 +148,7 @@ func buildInstalledPluginSourceCard(c *ui.Context, p theme.Palette, st *stateext
 		extmarket.BuildEntryIcon(c, p, src.ID, st.Market.IconForEntryOrID(src.ID, src.Dir, ""), 40, p.RBtn, false)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Text(c, src.ID).Font("monospace").FontSize(theme.FontControl).
+				ui.Text(c, src.ID).Font("monospace").FontSize(theme.FontTitle).
 					FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 				display.Badge(c, p, display.BadgeSpec{Text: originText, Tone: display.BadgeInfo})
 			})
@@ -157,7 +157,7 @@ func buildInstalledPluginSourceCard(c *ui.Context, p theme.Palette, st *stateext
 				detail = src.SDKCompat.Notice
 			}
 			if detail != "" {
-				ui.Text(c, detail).FontSize(theme.FontCaption).TextColor(p.InkFaint).MaxLines(2)
+				ui.Text(c, detail).FontSize(theme.FontControl).TextColor(p.InkFaint).MaxLines(2)
 			}
 		})
 	})

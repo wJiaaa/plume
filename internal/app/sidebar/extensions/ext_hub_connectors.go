@@ -105,7 +105,7 @@ func buildConnectorCard(c *ui.Context, p theme.Palette, st *stateext.HubState, h
 						epIcon = ic.Globe
 					}
 					ui.Icon(c, epIcon).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
-					ui.Text(c, ep).Font("monospace").FontSize(theme.FontLabel).
+					ui.Text(c, ep).Font("monospace").FontSize(theme.FontCaption).
 						TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
 				})
 			}
@@ -134,13 +134,13 @@ func buildConnectorCardHeader(c *ui.Context, p theme.Palette, st *stateext.HubSt
 				titleBtn := ui.ButtonBase(c.Key("ext-conn-select-" + cfg.ID)).Cursor(ui.CursorPointer).Label(cfg.Name).MinWidth(0).Shrink(1)
 				titleBtn.OnClick(func() { st.SelectedServerID = cfg.ID })
 				titleBtn.Children(func() {
-					ui.Text(c, cfg.Name).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine()
+					ui.Text(c, cfg.Name).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine()
 				})
 			})
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-				ui.Text(c, serverStateLabel(status)).FontSize(theme.FontLabel).TextColor(serverStateColor(p, status.State)).SingleLine()
-				ui.Text(c, "· "+connectorScopeLabel(item)).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine()
-				ui.Text(c, fmt.Sprintf("· %d 工具", item.ToolCount())).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine()
+				ui.Text(c, serverStateLabel(status)).FontSize(theme.FontCaption).TextColor(serverStateColor(p, status.State)).SingleLine()
+				ui.Text(c, "· "+connectorScopeLabel(item)).FontSize(theme.FontCaption).TextColor(p.InkFaint).SingleLine()
+				ui.Text(c, fmt.Sprintf("· %d 工具", item.ToolCount())).FontSize(theme.FontCaption).TextColor(p.InkFaint).SingleLine()
 			})
 		})
 		if !item.CanToggleEnabled() {

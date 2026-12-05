@@ -11,7 +11,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const defaultMarketGridRowH = float32(118)
+const defaultMarketGridRowH = float32(124)
 
 type gridWindowState struct {
 	cols          int

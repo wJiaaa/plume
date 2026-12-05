@@ -52,12 +52,12 @@ func BuildDetailView(
 
 				ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space6).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-						ui.Text(c, entry.Name).FontSize(theme.FontH1).FontWeight(theme.WeightSemibold).
+						ui.Text(c, entry.Name).FontSize(marketFontHeading).FontWeight(theme.WeightSemibold).
 							TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 						buildDetailActionRow(c, p, entry, installed, outdated, busy, cb)
 					})
 					if desc := strings.TrimSpace(entry.Description); desc != "" {
-						ui.Text(c, desc).FontSize(theme.FontBody).LineHeight(1.5).TextColor(p.InkMuted)
+						ui.Text(c, desc).FontSize(marketFontLabel).LineHeight(1.5).TextColor(p.InkMuted)
 					}
 					buildDetailMetaBadges(c, p, entry, installedItem, installed, otherLabel, cb.OnOpenURL)
 				})
@@ -79,7 +79,7 @@ func BuildDetailView(
 					Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).
 					AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
 					ui.Icon(c, icons.CheckCircle).Size(14, 14).TextColor(p.Ok).Shrink(0)
-					ui.Text(c, "已安装到本地").FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+					ui.Text(c, "已安装到本地").FontSize(marketFontLabel).FontWeight(theme.WeightMedium).TextColor(p.Ink)
 					ui.Spacer(c)
 					action.Button(c, p, action.ButtonSpec{
 						Key: "market-detail-goto-installed", Label: targetLabel, Tone: action.ToneOutline, Size: action.SizeSM,
@@ -95,14 +95,14 @@ func BuildDetailView(
 			// 4. 「试试这样问」快捷提示词（已安装且有默认提示词时展示）。
 			if installed && len(entry.Prompts) > 0 && cb.OnTryPrompt != nil {
 				ui.Column(c.Key("market-detail-prompts")).FillWidth().Gap(theme.Space8).Children(func() {
-					ui.Text(c, "试试这样问").FontSize(theme.FontBody).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+					ui.Text(c, "试试这样问").FontSize(marketFontDetail).FontWeight(theme.WeightMedium).TextColor(p.InkMuted)
 					for i, pr := range entry.Prompts {
 						promptText := strings.TrimSpace(pr)
 						if promptText == "" {
 							continue
 						}
 						btn := ui.ButtonBase(c.Key(fmt.Sprintf("market-detail-prompt-%s-%d", entry.ID, i))).
-							FillWidth().Padding(theme.Space8, theme.Space12).Radius(p.RBtn).
+							FillWidth().Padding(theme.Space10, theme.Space12+2).Radius(p.RBtn).
 							Cursor(ui.CursorPointer).Label(promptText)
 						bg := p.Card
 						if btn.Hovered() {
@@ -112,8 +112,8 @@ func BuildDetailView(
 						btn.OnClick(func() { cb.OnTryPrompt(promptText) })
 						btn.Children(func() {
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-								ui.Icon(c, icons.Sparkles).Size(13, 13).TextColor(p.Accent).Shrink(0)
-								ui.Text(c, promptText).FontSize(theme.FontSmall).TextColor(p.Ink).Grow(1).MinWidth(0)
+								ui.Icon(c, icons.Sparkles).Size(14, 14).TextColor(p.Accent).Shrink(0)
+								ui.Text(c, promptText).FontSize(marketFontLabel).TextColor(p.Ink).Grow(1).MinWidth(0)
 							})
 						})
 					}
@@ -143,11 +143,11 @@ func BuildDetailView(
 			}
 			readmeCol.Children(func() {
 				if loadingReadme && strings.TrimSpace(readme) == "" {
-					ui.Text(c, "正在加载详细介绍…").FontSize(theme.FontSmall).TextColor(p.InkFaint)
+					ui.Text(c, "正在加载详细介绍…").FontSize(marketFontDetail).TextColor(p.InkFaint)
 					return
 				}
 				if strings.TrimSpace(readmeErr) != "" && strings.TrimSpace(readme) == "" {
-					ui.Text(c, "读取 README 失败："+readmeErr).FontSize(theme.FontSmall).TextColor(p.InkFaint)
+					ui.Text(c, "读取 README 失败："+readmeErr).FontSize(marketFontDetail).TextColor(p.InkFaint)
 					return
 				}
 				body := strings.TrimSpace(readme)
@@ -155,7 +155,7 @@ func BuildDetailView(
 					body = strings.TrimSpace(entry.Description)
 				}
 				if body == "" {
-					ui.Text(c, "该条目未提供更多介绍。").FontSize(theme.FontSmall).TextColor(p.InkFaint)
+					ui.Text(c, "该条目未提供更多介绍。").FontSize(marketFontDetail).TextColor(p.InkFaint)
 					return
 				}
 				markdown.View(c, body, &mdHolder.opts)
@@ -177,7 +177,7 @@ func buildDetailActionRow(
 				}
 				action.Button(c, p, action.ButtonSpec{
 					Key: "market-detail-install", Label: lbl, Icon: icons.Download,
-					Tone: action.TonePrimary, Size: action.SizeMD, Disabled: busy,
+					Tone: action.TonePrimary, Size: action.SizeXL, Disabled: busy,
 					OnClick: func() {
 						if cb.OnInstall != nil {
 							cb.OnInstall(entry)
@@ -193,7 +193,7 @@ func buildDetailActionRow(
 				lbl = "更新中…"
 			}
 			action.Button(c, p, action.ButtonSpec{
-				Key: "market-detail-update", Label: lbl, Tone: action.ToneAccent, Size: action.SizeMD, Disabled: busy,
+				Key: "market-detail-update", Label: lbl, Tone: action.ToneAccent, Size: action.SizeXL, Disabled: busy,
 				OnClick: func() {
 					if cb.OnInstall != nil {
 						cb.OnInstall(entry)
@@ -203,7 +203,7 @@ func buildDetailActionRow(
 		}
 		action.Button(c, p, action.ButtonSpec{
 			Key: "market-detail-uninstall", Label: "卸载", Icon: icons.Trash2,
-			Tone: action.ToneDangerOutline, Size: action.SizeMD, Disabled: busy,
+			Tone: action.ToneDangerOutline, Size: action.SizeXL, Disabled: busy,
 			OnClick: func() {
 				if cb.OnUninstall != nil {
 					cb.OnUninstall(entry)

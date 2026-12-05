@@ -250,12 +250,12 @@ func BuildTintMark(c *ui.Context, p theme.Palette, name string, size, radius flo
 
 // BuildShelfHeader 绘制 Electron 风格无外框分组头（语义标题 + 淡色数字 + 可选截断路径/说明 + 右侧轻动作）。
 func BuildShelfHeader(c *ui.Context, p theme.Palette, key, title string, count int, meta string, monoMeta bool, actions func()) {
-	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(theme.Space12).Padding(0, 0, theme.Space10, 0).Children(func() {
+	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(theme.Space12).Padding(0, 0, theme.Space12, 0).Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Text(c, title).FontSize(theme.FontBody).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine().Shrink(0)
-			ui.Text(c, fmt.Sprintf("%d", count)).FontSize(theme.FontSmall).TextColor(p.InkFaint).SingleLine().Shrink(0)
+			ui.Text(c, title).FontSize(marketFontLabel).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Shrink(0)
+			ui.Text(c, fmt.Sprintf("%d", count)).FontSize(marketFontDetail).TextColor(p.InkFaint).SingleLine().Shrink(0)
 			if m := strings.TrimSpace(meta); m != "" {
-				txt := ui.Text(c, m).FontSize(theme.FontCaption).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+				txt := ui.Text(c, m).FontSize(marketFontDetail).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
 				if monoMeta {
 					txt.Font("monospace")
 				}

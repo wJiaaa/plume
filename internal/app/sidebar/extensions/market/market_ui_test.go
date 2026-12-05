@@ -366,3 +366,69 @@ func TestCardGridWindowedScrollbarDragAndClampNeverBlank(t *testing.T) {
 		t.Fatalf("筛选收缩触发滚动偏移 clamp 后视口必须仍正常渲染卡片（零白屏），got visible=%d at Y=%.1f MaxY=%.1f", n, hub.HubScroll.Y, hub.HubScroll.MaxY)
 	}
 }
+
+func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
+	p := testMarketPalette()
+	var hub stateext.HubState
+	hub.EnsureInit()
+	hub.SetTab(stateext.TabSkills)
+
+	// 验证所有 Electron 货架均有非空图标，且未知货架回退 Shapes。
+	for _, cat := range []string{"云与运维", "媒体", "工作流", "开发", "思考", "数据", "安全", "未知货架"} {
+		if shelfIconFor(cat) == nil {
+			t.Fatalf("货架 %q 必须返回有效 SVG 图标", cat)
+		}
+	}
+
+	shelves := []string{"云与运维", "媒体", "工作流", "开发", "思考", "数据", "安全"}
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Column(c).Fill().Padding(0, 24).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(1040).Children(func() {
+				BuildKindHeader(c, p, &hub, KindHeaderSpec{
+					TabPluginsLabel:    "插件",
+					TabSkillsLabel:     "技能",
+					TabConnectorsLabel: "连接器",
+					SearchPlaceholder:  "搜索技能",
+					ClearSearchLabel:   "清空搜索",
+					AddSkillLabel:      "添加技能",
+					ShowAddSkill:       true,
+					ShowRefresh:        true,
+					RefreshLabel:       "刷新",
+					OnRefresh:          func() {},
+				})
+				BuildFilterBar(c, p, &hub, stateext.TabSkills, shelves, "已安装", "全部分类", "更多", "其他", 5)
+			})
+		})
+	}, 1088, 220)
+	tester.Frame()
+
+	tabPlugins, okP := tester.Find("插件")
+	tabSkills, okS := tester.Find("技能")
+	tabConn, okC := tester.Find("连接器")
+	if !okP || !okS || !okC {
+		t.Fatalf("三类大标题应全部渲染：ok=(%v,%v,%v)", okP, okS, okC)
+	}
+	if tabPlugins.H < 32 {
+		t.Fatalf("顶栏三类标题应使用 30px display 字号（高度 >= 32px），got H=%.1f", tabPlugins.H)
+	}
+	if tabPlugins.Y != tabSkills.Y || tabSkills.Y != tabConn.Y {
+		t.Fatalf("顶栏三类标题应水平对齐：Y=(%.1f, %.1f, %.1f)", tabPlugins.Y, tabSkills.Y, tabConn.Y)
+	}
+
+	installedChip, okI := tester.Find("已安装")
+	allChip, okA := tester.Find("全部分类")
+	cloudChip, okCloud := tester.Find("云与运维")
+	moreChip, okMore := tester.Find("更多")
+	if !okI || !okA || !okCloud || !okMore {
+		t.Fatalf("筛选条关键芯片应全部渲染：installed=%v all=%v cloud=%v more=%v", okI, okA, okCloud, okMore)
+	}
+	for name, r := range map[string]ui.Rect{"已安装": installedChip, "全部分类": allChip, "云与运维": cloudChip, "更多": moreChip} {
+		if r.H < 31 || r.H > 33 {
+			t.Fatalf("筛选条芯片 %q 应对齐 Electron 32px 高度，got H=%.1f", name, r.H)
+		}
+	}
+	if moreChip.X+moreChip.W > 1064 {
+		t.Fatalf("1040px 容器内 5 个内联货架 + 更多芯片不应溢出右边界：right=%.1f", moreChip.X+moreChip.W)
+	}
+}
