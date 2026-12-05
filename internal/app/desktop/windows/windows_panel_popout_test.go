@@ -184,3 +184,99 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 		t.Fatal("独立会话窗释放 Shift 后应重置 a.ShiftHeld = false")
 	}
 }
+
+type stubPanelSpecPlugin struct {
+	id    string
+	specs []stateplugins.PluginPanelSpec
+}
+
+func (p *stubPanelSpecPlugin) Manifest() stateplugins.BuiltinManifest {
+	return stateplugins.BuiltinManifest{ID: p.id, Version: "1.0.0", DefaultEnabled: true, CanDisable: true}
+}
+func (p *stubPanelSpecPlugin) Activate(stateplugins.HostContext) error { return nil }
+func (p *stubPanelSpecPlugin) Deactivate(context.Context) error        { return nil }
+func (p *stubPanelSpecPlugin) PanelSpecs(locales.Messages) []stateplugins.PluginPanelSpec {
+	return p.specs
+}
+func (p *stubPanelSpecPlugin) BuildPanelBody(*ui.Context, theme.Palette, locales.Messages, stateplugins.PanelBodyReq) {
+}
+func (p *stubPanelSpecPlugin) CleanupPanelTab(int, string)                       {}
+func (p *stubPanelSpecPlugin) PanelConsumesEscape(*ui.Context, int, string) bool { return false }
+
+func TestDockPanelWindowDedupesSingletonPluginPanels(t *testing.T) {
+	// R2-L4-01: 停靠收回主窗时，插件非多实例面板 (Multiple == false) 必须同步去重清理主窗已有同类标签；
+	// Multiple == true 的插件多实例面板则保留两个标签。
+	reg := stateplugins.NewRegistry()
+	plug := &stubPanelSpecPlugin{
+		id: "plume.test-dock-dedupe",
+		specs: []stateplugins.PluginPanelSpec{
+			{Kind: "test-singleton-plugin", Title: "Single", Multiple: false},
+			{Kind: "test-multi-plugin", Title: "Multi", Multiple: true},
+		},
+	}
+	if err := reg.Register(plug); err != nil {
+		t.Fatal(err)
+	}
+	reg.ConfigureEnabled(func(string, bool) bool { return true })
+	if err := reg.ActivateAll(func(string) stateplugins.HostContext { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	var cleaned []int
+	a := &state.App{
+		CurrentID: "s1",
+		PanelOpen: true,
+		AgentRuntime: state.AgentRuntimeState{
+			Plugins: reg,
+		},
+		Bus: state.Bus{
+			HasSkinStudioDialog:     func() bool { return false },
+			HasMainGitDialog:        func() bool { return false },
+			HasSettingsChildOverlay: func() bool { return false },
+			CleanupPanelTab: func(tab *state.PanelTab) {
+				if tab != nil {
+					cleaned = append(cleaned, tab.Id)
+				}
+			},
+			OpenSession: func(string) {},
+		},
+	}
+
+	// 1. Multiple == false：主窗已存在 dupTab(Id=2)，停靠 popTab(Id=1) 必须清理 dupTab，仅保留 popTab。
+	popSingle := &state.PanelTab{Id: 1, Kind: "test-singleton-plugin"}
+	dupSingle := &state.PanelTab{Id: 2, Kind: "test-singleton-plugin"}
+	a.PanelTabs = []*state.PanelTab{dupSingle}
+	pwSingle := &state.PanelPopoutWindow{
+		Id:             1,
+		OwnerSessionID: "s1",
+		Tab:            popSingle,
+		Win:            &stubPanelPopoutWin{},
+	}
+	a.PanelWindows = []*state.PanelPopoutWindow{pwSingle}
+
+	DockPanelWindow(a, pwSingle)
+	if len(a.PanelTabs) != 1 || a.PanelTabs[0].Id != 1 {
+		t.Fatalf("非多实例插件面板停靠后应去重仅保留收回标签：got=%+v", a.PanelTabs)
+	}
+	if len(cleaned) != 1 || cleaned[0] != 2 {
+		t.Fatalf("非多实例插件面板停靠去重时应清理旧重复标签 Id=2：cleaned=%v", cleaned)
+	}
+
+	// 2. Multiple == true：主窗已存在 existingMulti(Id=20)，停靠 popMulti(Id=10) 必须保留两者。
+	cleaned = nil
+	popMulti := &state.PanelTab{Id: 10, Kind: "test-multi-plugin"}
+	existingMulti := &state.PanelTab{Id: 20, Kind: "test-multi-plugin"}
+	a.PanelTabs = []*state.PanelTab{existingMulti}
+	pwMulti := &state.PanelPopoutWindow{
+		Id:             2,
+		OwnerSessionID: "s1",
+		Tab:            popMulti,
+		Win:            &stubPanelPopoutWin{},
+	}
+	a.PanelWindows = []*state.PanelPopoutWindow{pwMulti}
+
+	DockPanelWindow(a, pwMulti)
+	if len(a.PanelTabs) != 2 || len(cleaned) != 0 {
+		t.Fatalf("多实例插件面板停靠不应去重或清理已有标签：tabs=%d cleaned=%v", len(a.PanelTabs), cleaned)
+	}
+}

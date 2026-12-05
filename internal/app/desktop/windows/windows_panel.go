@@ -115,26 +115,9 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 			})
 		}
 	})
-	if fw, ok := win.(interface{ OnFocus(func()) func() }); ok {
-		fw.OnFocus(func() {
-			if a.Update == nil {
-				return
-			}
-			a.Update(func() {
-				if !pw.Closing && !pw.Docking && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil && a.Bus.RefreshPreviewIfChanged != nil {
-					a.Bus.RefreshPreviewIfChanged(pw.Tab.Preview)
-				}
-			})
-		})
-	}
-	if bw, ok := win.(interface{ OnBlur(func()) func() }); ok {
-		bw.OnBlur(func() {
-			if a.Update != nil {
-				a.Update(func() { a.ShiftHeld = false })
-			}
-		})
-	}
+	attachPanelPopoutFocus(a.App, pw, win)
 	win.OnClosed(func() {
+		a.SetPopoutWindowFocused(pw, false)
 		a.Update(func() {
 			a.drainPopoutToasts(&pw.PendingToasts)
 			a.removePanelWindow(pw)
@@ -149,6 +132,7 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 }
 
 func (a *view) removePanelWindow(target *state.PanelPopoutWindow) {
+	a.SetPopoutWindowFocused(target, false)
 	next := a.PanelWindows[:0]
 	for _, pw := range a.PanelWindows {
 		if pw != target {
@@ -162,6 +146,7 @@ func (a *view) closePanelWindow(pw *state.PanelPopoutWindow, cleanup bool) {
 	if pw == nil || pw.Closing {
 		return
 	}
+	a.SetPopoutWindowFocused(pw, false)
 	a.drainPopoutToasts(&pw.PendingToasts)
 	pw.Closing = true
 	if !cleanup {
@@ -217,17 +202,7 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 			a.SessionPanels[""] = st
 		}
 		st.Open = true
-		if isSingletonPanelKind(tab.Kind) {
-			kept := st.Tabs[:0]
-			for _, existing := range st.Tabs {
-				if existing != nil && existing.Kind == tab.Kind && existing.Id != tab.Id {
-					a.Bus.CleanupPanelTab(existing)
-					continue
-				}
-				kept = append(kept, existing)
-			}
-			st.Tabs = kept
-		}
+		st.Tabs = a.dedupeSingletonPanelTabs(st.Tabs, tab)
 		replacedStart := false
 		for i, existing := range st.Tabs {
 			if existing != nil && existing.Kind == state.PanelStart {
@@ -261,18 +236,8 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 		}
 	}
 	a.PanelOpen = true
-	// 收回单实例面板（文件树/Git/换肤工坊/计划/审核）前，若主窗口已重新打开过同类标签则先清理旧标签，避免重复实例与双监听器。
-	if isSingletonPanelKind(tab.Kind) {
-		kept := a.PanelTabs[:0]
-		for _, existing := range a.PanelTabs {
-			if existing != nil && existing.Kind == tab.Kind && existing.Id != tab.Id {
-				a.Bus.CleanupPanelTab(existing)
-				continue
-			}
-			kept = append(kept, existing)
-		}
-		a.PanelTabs = kept
-	}
+	// 收回单实例面板（含内建单实例与插件 Multiple==false 非多实例面板）前清理主窗已有同类旧标签，杜绝停靠后残留重复标签。
+	a.PanelTabs = a.dedupeSingletonPanelTabs(a.PanelTabs, tab)
 	a.InsertPanelTab(tab)
 	a.ActivePanelTabID = tab.Id
 	a.syncCurrentSessionPanelPersistence()

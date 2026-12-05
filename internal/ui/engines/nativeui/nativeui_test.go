@@ -281,6 +281,13 @@ func TestDoSGuardsNestedEmptyEachOptionsExprDepthAndStringLimit(t *testing.T) {
 		t.Fatal("expected 4-level empty <Each> to exceed node/iteration budget")
 	}
 
+	// R2-L3-01: 外层 <Each> 包裹大量空 <Each items="[]" /> 也必须逐个扣减总节点预算，防止绕过 MaxTotalNodes=4000
+	emptyEachChildren := strings.Repeat(`<Each items='[]' />`, 25)
+	emptyEachFlood := fmt.Sprintf(`<Stack><Each items='%s'>%s</Each></Stack>`, arr, emptyEachChildren)
+	if _, diag, err := ResolveAndValidate(emptyEachFlood, nil); err == nil || diag == nil {
+		t.Fatal("expected empty <Each items='[]'/> flood (>4000 nodes) to fail MaxTotalNodes budget")
+	}
+
 	// L3-06: Select / Choice options > MaxEachItems 报错
 	opts201 := make([]string, MaxEachItems+1)
 	for i := range opts201 {

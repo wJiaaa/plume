@@ -3,6 +3,10 @@ package state
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
+	"time"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -10,58 +14,54 @@ import (
 	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
-	"time"
 )
 
 // overlayUIState 封装模型菜单、Cmd+K、通知、上下文、思考档位、确认弹窗、灯箱与待审批工具队列。
 type OverlayUIState struct {
-	ModelsGen          uint64
-	ModelCache         ModelMenuCache
-	ModelMenuOpen      bool
-	ModelBtnHandle     ui.Handle
-	ModelSelectHandle  ui.Handle
-	ModelMenuCollapsed map[string]bool
-	ModelMenuQuery     string
-	ModelMenuPrevQuery string
-	ModelMenuPick      ModelRailPick
-	ModelMenuActive    int
-	ModelMenuKeyed     bool
-	ModelMenuPtrInit   bool
-	ModelMenuLastPtr   ui.Point
-	ModelMenuScroll    ui.ScrollState
-	ModelSearchHandle  ui.Handle
+	ModelsGen                          uint64
+	ModelCache                         ModelMenuCache
+	ModelMenuOpen                      bool
+	ModelBtnHandle                     ui.Handle
+	ModelSelectHandle                  ui.Handle
+	ModelMenuCollapsed                 map[string]bool
+	ModelMenuQuery, ModelMenuPrevQuery string
+	ModelMenuPick                      ModelRailPick
+	ModelMenuActive                    int
+	ModelMenuKeyed, ModelMenuPtrInit   bool
+	ModelMenuLastPtr                   ui.Point
+	ModelMenuScroll                    ui.ScrollState
+	ModelSearchHandle                  ui.Handle
 
-	CmdKOpen               bool
-	CmdKQuery              string
-	CmdKPrevQuery          string
-	CmdKActive             int
-	CmdKInputHandle        ui.Handle
-	CmdKScroll             ui.ScrollState
-	NotifyMenuOpen         bool
-	NotifyBtnHandle        ui.Handle
-	ContextMenuOpen        bool
-	ContextBtnHandle       ui.Handle
-	ThinkingMenuOpen       bool
-	ThinkingHelpOpen       bool
-	ThinkingSliderVal      float64
-	ThinkingBtnHandle      ui.Handle
-	RevertConfirm          *RevertConfirmState
-	RetryConfirm           bool
-	Lightbox               *ImageLightboxState
-	TerminalCloseConfirm   *TerminalCloseConfirmState
-	TerminalRename         *TerminalRenameState
-	StoragePurgeConfirm    *StoragePurgeConfirmState
-	ArchivedBatchDeleteIDs []string
-	FileDeleteConfirm      *FileDeleteConfirmState
-	FileConflictConfirm    *FileConflictConfirmState
-	FileCandidatesMenu     *FileCandidatesMenuState
-	ModelSwitchConfirm     *ModelSwitchConfirmState
-	ForkingSession         bool
-	LastWinW               float32
-	ComposerFocusedLast    bool
-	ShiftHeld              bool
-	ToastCounts            map[string]int
-	ToastCountGen          map[string]int
+	CmdKOpen                 bool
+	CmdKQuery, CmdKPrevQuery string
+	CmdKActive               int
+	CmdKInputHandle          ui.Handle
+	CmdKScroll               ui.ScrollState
+	NotifyMenuOpen           bool
+	NotifyBtnHandle          ui.Handle
+	ContextMenuOpen          bool
+	ContextBtnHandle         ui.Handle
+	ThinkingMenuOpen         bool
+	ThinkingHelpOpen         bool
+	ThinkingSliderVal        float64
+	ThinkingBtnHandle        ui.Handle
+	RevertConfirm            *RevertConfirmState
+	RetryConfirm             bool
+	Lightbox                 *ImageLightboxState
+	TerminalCloseConfirm     *TerminalCloseConfirmState
+	TerminalRename           *TerminalRenameState
+	StoragePurgeConfirm      *StoragePurgeConfirmState
+	ArchivedBatchDeleteIDs   []string
+	FileDeleteConfirm        *FileDeleteConfirmState
+	FileConflictConfirm      *FileConflictConfirmState
+	FileCandidatesMenu       *FileCandidatesMenuState
+	ModelSwitchConfirm       *ModelSwitchConfirmState
+	ForkingSession           bool
+	LastWinW                 float32
+	ComposerFocusedLast      bool
+	ShiftHeld                bool
+	ToastCounts              map[string]int
+	ToastCountGen            map[string]int
 
 	Approvals           []*PendingApproval
 	CollapsedApprovalID string
@@ -71,37 +71,32 @@ type OverlayUIState struct {
 	EnvCard             envview.State
 
 	// 多窗格锚定弹层、确认弹窗目标归属与当前渲染窗格栈（双分屏/子窗格防串台）。
-	AnchorPaneID         string
-	AnchorPaneRef        *ChatPane
-	TargetPaneID         string
-	TargetSessionID      string
-	RenderPane           *ChatPane
-	RenderPopout         *SessionPopoutWindow
-	RenderPanelPopout    *PanelPopoutWindow
-	ActivePluginRailPage string
+	AnchorPaneID                  string
+	AnchorPaneRef                 *ChatPane
+	TargetPaneID, TargetSessionID string
+	RenderPane                    *ChatPane
+	RenderPopout                  *SessionPopoutWindow
+	RenderPanelPopout             *PanelPopoutWindow
+	ActivePluginRailPage          string
+
+	// 独立弹出窗聚焦原子态，供后台协程/跨线程无锁查询 HasFocusedPopoutWindow。
+	popoutFocusMu    sync.RWMutex
+	focusedPopouts   map[any]struct{}
+	focusedPopoutCnt atomic.Int32
 }
 
-// lightboxImage 是全屏看图器中的一张图片。
+// lightboxImage 是全屏看图器中的一张图片（Root 为 workspace 根目录，Data 为可选内联 base64，FromBubble 标明来源）。
 type LightboxImage struct {
-	Title string
-	Path  string
-	// Markdown 图片非空时保存 workspace 根目录，每次读取前重新校验。
-	Root string
-	// Data 为可选的 base64 内联图片数据（如仅携带 Data 的工具结果图片）。
-	Data string
-	// FromBubble 显式标记该图是否来自聊天消息气泡或输入框附件（标注完成后回填输入框），
-	// 避免生图画廊或本地文件图片因 Root 为空被误判。
-	FromBubble bool
+	Title, Path, Root, Data string
+	FromBubble              bool
 }
 
 type ImageLightboxState struct {
-	PaneID      string
-	Images      []LightboxImage
-	Index       int
-	Scale       float32
-	OffsetX     float32
-	OffsetY     float32
-	CopiedUntil time.Time
+	PaneID                  string
+	Images                  []LightboxImage
+	Index                   int
+	Scale, OffsetX, OffsetY float32
+	CopiedUntil             time.Time
 }
 
 type UpdateStatus uint8
@@ -131,17 +126,14 @@ type AppUpdater interface {
 }
 
 type UpdateState struct {
-	Status     UpdateStatus
-	Version    string
-	Notes      string
-	ErrText    string
-	Downloaded int64
-	Total      int64
-	CheckedAt  time.Time
-	Release    UpdateRelease
-	Cancel     context.CancelFunc
-	Paused     bool
-	OpGen      uint64
+	Status                  UpdateStatus
+	Version, Notes, ErrText string
+	Downloaded, Total       int64
+	CheckedAt               time.Time
+	Release                 UpdateRelease
+	Cancel                  context.CancelFunc
+	Paused                  bool
+	OpGen                   uint64
 }
 
 // popoutWindow 抽象独立窗口句柄，生产环境由 *mygo.Window 实现，测试中可注入轻量替身。
@@ -161,48 +153,41 @@ type PopoutWindowFactory func(opts mygo.WindowOptions) PopoutWindow
 // sessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话不重建，
 // 并在双会话分屏下为左右两屏分别提供独立的展开态、排布比例与滚动/拖拽状态。
 type SessionPanelState struct {
-	Open           bool
-	Maximized      bool
-	Width          float32
-	VerticalShare  float32
-	Tabs           []*PanelTab
-	ActiveTabID    int
-	TabScroll      ui.ScrollState
-	PanelHandle    ui.Handle
-	PanelRect      ui.Rect
-	RowDragActive  bool
-	RowDragStartW  float32
-	RowDragDeltaX  float32
-	VertDragActive bool
-	VertDragStartH float32
-	VertDragDeltaY float32
+	Open, Maximized                bool
+	Width, VerticalShare           float32
+	Tabs                           []*PanelTab
+	ActiveTabID                    int
+	TabScroll                      ui.ScrollState
+	PanelHandle                    ui.Handle
+	PanelRect                      ui.Rect
+	RowDragActive                  bool
+	RowDragStartW, RowDragDeltaX   float32
+	VertDragActive                 bool
+	VertDragStartH, VertDragDeltaY float32
 }
 
 // SessionPopoutWindow 表示通过「在新窗口中打开」弹出的独立会话窗口。
 type SessionPopoutWindow struct {
-	SessionID     string
-	Win           PopoutWindow
-	AlwaysOnTop   bool
-	Viewport      TranscriptViewport
-	EnvCard       envview.State
-	EnvRuntime    envreg.RuntimeState
-	Pane          *ChatPane
-	InputDirty    bool
-	Expanding     bool
-	Closing       bool
-	PendingToasts []ui.Toast
+	SessionID                      string
+	Win                            PopoutWindow
+	AlwaysOnTop                    bool
+	Viewport                       TranscriptViewport
+	EnvCard                        envview.State
+	EnvRuntime                     envreg.RuntimeState
+	Pane                           *ChatPane
+	InputDirty, Expanding, Closing bool
+	PendingToasts                  []ui.Toast
 }
 
 // panelPopoutWindow 表示从主窗口面板区弹出的独立面板窗口（如终端、文件预览、Git）。
 type PanelPopoutWindow struct {
-	Id             int
-	OwnerSessionID string
-	Tab            *PanelTab
-	Win            PopoutWindow
-	AlwaysOnTop    bool
-	Docking        bool
-	Closing        bool
-	PendingToasts  []ui.Toast
+	Id               int
+	OwnerSessionID   string
+	Tab              *PanelTab
+	Win              PopoutWindow
+	AlwaysOnTop      bool
+	Docking, Closing bool
+	PendingToasts    []ui.Toast
 }
 
 // 透明转导出 state/prefs 偏好模型与辅助入口，确保各垂直包统一通过 state 引用。
@@ -384,4 +369,27 @@ func AnchorSessionID(a *App) string {
 		return cp.SessionID
 	}
 	return a.ActiveSessionID()
+}
+
+// SetPopoutWindowFocused 幂等同步独立弹出窗的聚焦集合与原子计数，供跨线程无锁读取。
+func (a *App) SetPopoutWindowFocused(key any, focused bool) {
+	if a == nil || key == nil {
+		return
+	}
+	a.popoutFocusMu.Lock()
+	if focused {
+		if a.focusedPopouts == nil {
+			a.focusedPopouts = map[any]struct{}{}
+		}
+		a.focusedPopouts[key] = struct{}{}
+	} else {
+		delete(a.focusedPopouts, key)
+	}
+	a.focusedPopoutCnt.Store(int32(len(a.focusedPopouts)))
+	a.popoutFocusMu.Unlock()
+}
+
+// HasFocusedPopoutAtomic 线程安全报告当前是否存在任意聚焦中的独立弹出窗（绝不访问 SessionWindows/PanelWindows）。
+func (a *App) HasFocusedPopoutAtomic() bool {
+	return a != nil && a.focusedPopoutCnt.Load() > 0
 }

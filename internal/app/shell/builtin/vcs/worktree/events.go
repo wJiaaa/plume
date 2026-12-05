@@ -3,6 +3,7 @@ package worktree
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	if !p.enabled.Load() || p.engine == nil || strings.TrimSpace(ev.SessionID) == "" {
 		return
 	}
+	p.SyncProjectSnapshotsOnUI()
 	sid := strings.TrimSpace(ev.SessionID)
 	switch ev.Kind {
 	case stateplugins.EventSessionArchived:
@@ -57,10 +59,13 @@ func (p *Plugin) handleArchiveDetach(sessionID string, activeSnap map[string]boo
 	} else if res.Detached {
 		p.setRecordSnapshot(sessionID, res.Record, &wt.ProbeStatus{Exists: false})
 	}
-	_, active := p.collectSessionIDs(ctx, nil, activeSnap)
-	_, _ = p.engine.AutoClean(ctx, active, false)
-	p.reloadConfigAndRecords()
-	p.refreshManagedListWithSnapshot(active)
+	if _, active, ok := p.collectSessionIDs(ctx, nil, activeSnap); ok {
+		_, _ = p.engine.AutoClean(ctx, active, false)
+		p.reloadConfigAndRecords()
+		p.refreshManagedListWithSnapshot(active)
+	} else {
+		p.reloadConfigAndRecords()
+	}
 	p.requestRepaint()
 }
 
@@ -100,12 +105,27 @@ func (p *Plugin) PrepareSessionWorktreeBeforeSend(sessionID, projectID, cwd stri
 		activeSnap map[string]bool
 		runInitFn  func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 	)
-	if !p.readOnUI(ctx, func() {
+	if ok := p.readOnUI(ctx, func() {
 		wtEnabled = p.app.Prefs.WorktreeEnabledForProject(pid)
 		projRoot = p.projectPathOnUI(pid)
 		_, activeSnap = p.snapshotSessionsOnUI()
 		runInitFn = p.app.Bus.RunWorktreeInit
-	}) || !wtEnabled {
+	}); ok {
+		p.recordProjectPrefSnapshot(pid, wtEnabled, projRoot, runInitFn)
+	} else {
+		snapEnabled, hasSnap, snapRoot, snapRunInit := p.lookupProjectPrefSnapshot(pid)
+		if !hasSnap {
+			err := fmt.Errorf("worktree: timed out reading UI project setting for %s", pid)
+			p.setRecordSnapshot(sid, wt.SessionRecord{Project: pid, CWD: srcCWD, Error: err.Error()}, nil)
+			p.pushToast(locales.WtCreateFailedBanner()+": "+err.Error(), "error")
+			p.requestRepaint()
+			return "", err
+		}
+		wtEnabled = snapEnabled
+		projRoot = snapRoot
+		runInitFn = snapRunInit
+	}
+	if !wtEnabled {
 		return "", nil
 	}
 	// 非 Git 仓库不建树也不报错，静默保持原目录。
@@ -151,10 +171,12 @@ func (p *Plugin) RestoreSessionWorktreeIfNeeded(sessionID string) (string, error
 		fallbackRoot string
 		runInitFn    func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 	)
-	p.readOnUI(ctx, func() {
+	if !p.readOnUI(ctx, func() {
 		fallbackRoot = p.projectPathOnUI(rec.Project)
 		runInitFn = p.app.Bus.RunWorktreeInit
-	})
+	}) {
+		return "", fmt.Errorf("worktree: timed out reading UI state to restore session %s", sid)
+	}
 	fallbackCWD := fallbackRoot
 	if fallbackCWD != "" && rec.SubDir != "" {
 		fallbackCWD = wt.MapSubDir(fallbackCWD, rec.SubDir)

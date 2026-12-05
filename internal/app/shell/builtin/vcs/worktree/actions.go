@@ -197,7 +197,11 @@ func (p *Plugin) runManualClean() {
 		}()
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 30*time.Second)
 		defer cancel()
-		_, active := p.collectSessionIDs(ctx, nil, activeSnap)
+		_, active, ok := p.collectSessionIDs(ctx, nil, activeSnap)
+		if !ok {
+			p.pushToast(locales.WtSettingsDeleteFailedToast("failed to snapshot active sessions"), "error")
+			return
+		}
 		res, err := p.engine.AutoClean(ctx, active, true)
 		if err != nil {
 			p.pushToast(locales.WtSettingsDeleteFailedToast(err.Error()), "error")

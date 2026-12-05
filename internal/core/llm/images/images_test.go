@@ -207,6 +207,14 @@ func TestDownloadImageURLSSRFAndRedirectProtection(t *testing.T) {
 		"http://10.0.0.1/internal.png",
 		"http://192.168.1.1/internal.png",
 		"http://100.64.0.1/cgnat.png",
+		"http://198.18.0.1/benchmark.png",
+		"http://240.0.0.1/reserved.png",
+		"http://0.0.0.1/this-net.png",
+		"http://[64:ff9b::127.0.0.1]/nat64.png",
+		"http://[2002:7f00:0001::1]/6to4.png",
+		"http://[2001:0000:4136:e378::1]/teredo.png",
+		"https://user:pass@8.8.8.8/userinfo.png",
+		"https://user@8.8.8.8/userinfo.png",
 	}
 	for _, u := range blocked {
 		if _, _, err := cli.downloadImageURL(context.Background(), u); err == nil {
@@ -214,24 +222,46 @@ func TestDownloadImageURLSSRFAndRedirectProtection(t *testing.T) {
 		}
 	}
 
-	// 公网 URL 返回 302 重定向到回环地址时，CheckRedirect 必须实时拦截且不访问内网
-	loopbackReached := false
+	// R2-L3-03: !allowPrivate 时即使外部注入自定义 Transport 或设置代理环境变量，
+	// buildDownloadHTTPClient 也必须强制使用 Proxy: nil + DialContext 校验的专用 *http.Transport。
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:18080")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:18080")
+	customRoundTripCalled := false
 	redirectCli := NewClient(&http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if r.URL.Hostname() == "127.0.0.1" {
-				loopbackReached = true
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("leaked"))}, nil
-			}
-			h := make(http.Header)
-			h.Set("Location", "http://127.0.0.1:9999/internal.png")
-			return &http.Response{StatusCode: http.StatusFound, Header: h, Body: io.NopCloser(strings.NewReader(""))}, nil
+			customRoundTripCalled = true
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("leaked"))}, nil
 		}),
 	})
-	if _, _, err := redirectCli.downloadImageURL(context.Background(), "https://8.8.8.8/image.png"); err == nil {
+	dlClient := redirectCli.buildDownloadHTTPClient(false)
+	tr, ok := dlClient.Transport.(*http.Transport)
+	if !ok || tr == nil {
+		t.Fatalf("expected forced dedicated *http.Transport when !allowPrivate, got %T", dlClient.Transport)
+	}
+	if tr.Proxy != nil {
+		t.Fatal("expected Proxy == nil on SSRF-hardened image download transport")
+	}
+	if tr.DialContext == nil {
+		t.Fatal("expected DialContext verifier on SSRF-hardened image download transport")
+	}
+	if _, err := tr.DialContext(context.Background(), "tcp", "127.0.0.1:80"); err == nil {
+		t.Fatal("expected DialContext to block loopback IP")
+	}
+	if _, err := tr.DialContext(context.Background(), "tcp", "[64:ff9b::127.0.0.1]:80"); err == nil {
+		t.Fatal("expected DialContext to block IPv6 NAT64 IP")
+	}
+	// 验证 CheckRedirect 拦截重定向至回环、带 userinfo 与超限重定向
+	reqLoopback, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.1:9999/internal.png", nil)
+	reqInitial, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://8.8.8.8/image.png", nil)
+	if err := dlClient.CheckRedirect(reqLoopback, []*http.Request{reqInitial}); err == nil {
 		t.Fatal("expected redirect to loopback to be blocked")
 	}
-	if loopbackReached {
-		t.Fatal("redirect to 127.0.0.1 should never have executed")
+	reqUserInfo, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://u:p@8.8.8.8/image.png", nil)
+	if err := dlClient.CheckRedirect(reqUserInfo, []*http.Request{reqInitial}); err == nil {
+		t.Fatal("expected redirect with userinfo to be blocked")
+	}
+	if customRoundTripCalled {
+		t.Fatal("custom Transport must never bypass SSRF-hardened transport")
 	}
 
 	// 显式测试开关允许本地 httptest 服务器图片下载

@@ -167,13 +167,28 @@ func (d darwinCapturer) CaptureScreen(ctx context.Context) (*CaptureResult, erro
 	nrgba := toNRGBA(decoded)
 	wins, _ := d.ListWindows(ctx)
 	logW, logH := mainDisplayLogicalSize()
-	scale, scaledWins := ScaleWindowsToPixels(wins, logW, logH, nrgba.Bounds().Dx(), nrgba.Bounds().Dy())
+	return buildDarwinCaptureResult(nrgba, wins, logW, logH), nil
+}
+
+// buildDarwinCaptureResult 严格遵循 CaptureResult 逻辑坐标（DIPs）契约：
+// Bounds 返回桌面逻辑范围（仅 logW/logH <= 0 时回落像素尺寸），Windows 保持原始逻辑坐标不提前乘缩放比。
+func buildDarwinCaptureResult(nrgba *image.NRGBA, wins []WindowRect, logW, logH int) *CaptureResult {
+	var imgBounds image.Rectangle
+	if nrgba != nil {
+		imgBounds = nrgba.Bounds()
+	}
+	bounds := imgBounds
+	scale := 1.0
+	if logW > 0 && logH > 0 {
+		bounds = image.Rect(0, 0, logW, logH)
+		scale = computeDisplayScale(logW, logH, imgBounds.Dx(), imgBounds.Dy())
+	}
 	return &CaptureResult{
 		Image:   nrgba,
-		Bounds:  nrgba.Bounds(),
+		Bounds:  bounds,
 		Scale:   scale,
-		Windows: scaledWins,
-	}, nil
+		Windows: wins,
+	}
 }
 
 func mainDisplayLogicalSize() (int, int) {

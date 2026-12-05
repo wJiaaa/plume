@@ -16,6 +16,12 @@ type mygoWindowAdapter struct{ w *mygo.Window }
 func (a mygoWindowAdapter) Close()                    { a.w.Close() }
 func (a mygoWindowAdapter) Focus()                    { a.w.Focus() }
 func (a mygoWindowAdapter) OnClosed(fn func()) func() { return a.w.OnClosed(fn) }
+func (a mygoWindowAdapter) SetBounds(r mygo.Rectangle) {
+	a.w.SetBounds(r)
+}
+func (a mygoWindowAdapter) SetPosition(x, y int) {
+	a.w.SetPosition(x, y)
+}
 
 func defaultWindowFactory(opts mygo.WindowOptions) WindowHandle {
 	w := mygo.NewWindow(opts)

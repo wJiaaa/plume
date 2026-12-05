@@ -133,8 +133,9 @@ func (a *view) openSessionWindow(sessionID string) {
 	}
 	sw.Win = win
 	a.SessionWindows[sessionID] = sw
-	attachPopoutFocusRefresh(a.App, win)
+	attachPopoutFocusRefresh(a.App, sw, win)
 	win.OnClosed(func() {
+		a.SetPopoutWindowFocused(sw, false)
 		a.Update(func() {
 			if sw.InputDirty {
 				a.syncSessionWindowDraft(sw)

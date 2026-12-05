@@ -260,7 +260,7 @@ func (a *view) launchPluginPanelKind(c *ui.Context, kind state.PanelTabKind) {
 
 func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
 	m := locales.In(c.Locale())
-	sessionID, ownerSessionID, popout, newWebView := a.resolvePanelSessionContext(tab)
+	sessionID, ownerSessionID, popout, windowID, newWebView := a.resolvePanelSessionContext(tab)
 	cwd := a.SessionCWD(sessionID)
 
 	host := ui.Column(c.Key(fmt.Sprintf("panel-plugin-host-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().MinWidth(0)
@@ -309,6 +309,7 @@ func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 			PanelH:         panelH,
 			Popout:         popout,
 			Shown:          popout || a.PanelOpen || a.RenderPane != nil,
+			WindowID:       windowID,
 			NewWebView:     newWebView,
 		})
 	})

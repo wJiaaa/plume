@@ -2,6 +2,7 @@
 package frame
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -191,7 +192,7 @@ func extractPopoutWebViewFactory(win state.PopoutWindow) func(mygo.WebViewOption
 	return nil
 }
 
-func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, ownerSessionID string, popout bool, newWebView func(mygo.WebViewOptions) *mygo.WebView) {
+func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, ownerSessionID string, popout bool, windowID string, newWebView func(mygo.WebViewOptions) *mygo.WebView) {
 	var matchedPW *state.PanelPopoutWindow
 	if a.RenderPanelPopout != nil && a.RenderPanelPopout.Tab == tab {
 		matchedPW = a.RenderPanelPopout
@@ -208,6 +209,17 @@ func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, owner
 		ownerSessionID = matchedPW.OwnerSessionID
 		sessionID = matchedPW.OwnerSessionID
 		newWebView = extractPopoutWebViewFactory(matchedPW.Win)
+		if matchedPW.Win != nil {
+			windowID = fmt.Sprintf("panel-%p", matchedPW.Win)
+		} else {
+			tabID := 0
+			if matchedPW.Tab != nil {
+				tabID = matchedPW.Tab.Id
+			} else if tab != nil {
+				tabID = tab.Id
+			}
+			windowID = fmt.Sprintf("panel-tab-%d", tabID)
+		}
 	}
 	if sessionID == "" && a.RenderPane != nil && a.RenderPane.SessionID != "" {
 		sessionID = a.RenderPane.SessionID
@@ -220,9 +232,10 @@ func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, owner
 	}
 	if !popout {
 		ownerSessionID = sessionID
+		windowID = "main"
 		newWebView = wrapWebViewFactory(a.NewWebView)
 	}
-	return sessionID, ownerSessionID, popout, newWebView
+	return sessionID, ownerSessionID, popout, windowID, newWebView
 }
 
 // pruneDisabledPopoutPanelWindows 遍历关闭已停用插件对应的独立弹出面板窗并清理其句柄与标签资源。

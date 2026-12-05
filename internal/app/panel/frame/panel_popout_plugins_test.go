@@ -3,6 +3,7 @@ package frame
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -99,7 +100,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	}, 600, 400)
 	tester.Frame()
 
-	if plug.lastReq.Popout || plug.lastReq.OwnerSessionID != "sess-main" || plug.lastReq.NewWebView == nil {
+	if plug.lastReq.Popout || plug.lastReq.OwnerSessionID != "sess-main" || plug.lastReq.WindowID != "main" || plug.lastReq.NewWebView == nil {
 		t.Fatalf("主窗 PanelBodyReq 字段异常：%+v", plug.lastReq)
 	}
 	_ = plug.lastReq.NewWebView(mygo.WebViewOptions{})
@@ -107,7 +108,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 		t.Fatalf("主窗 PanelBodyReq.NewWebView 应转发至主窗工厂，calls=%d", mainWVCalls)
 	}
 
-	// 2. 弹出窗渲染：透传弹出窗 pw.Win.NewWebView 与 pw.OwnerSessionID，绝不串用主窗工厂。
+	// 2. 弹出窗渲染：透传弹出窗 pw.Win.NewWebView、pw.OwnerSessionID 与稳定 WindowID，绝不串用主窗工厂。
 	popWin := &stubWebViewPopoutWin{}
 	popTab := &state.PanelTab{Id: 2, Kind: "test-wv-kind"}
 	pw := &state.PanelPopoutWindow{Id: 9, OwnerSessionID: "sess-owner", Tab: popTab, Win: popWin}
@@ -118,12 +119,24 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	}, 600, 400)
 	popTester.Frame()
 
-	if !plug.lastReq.Popout || plug.lastReq.OwnerSessionID != "sess-owner" || plug.lastReq.NewWebView == nil {
-		t.Fatalf("弹出窗 PanelBodyReq 字段异常：%+v", plug.lastReq)
+	wantPopWinID := fmt.Sprintf("panel-%p", popWin)
+	if !plug.lastReq.Popout || plug.lastReq.OwnerSessionID != "sess-owner" || plug.lastReq.WindowID != wantPopWinID || plug.lastReq.NewWebView == nil {
+		t.Fatalf("弹出窗 PanelBodyReq 字段异常：got=%+v wantWindowID=%q", plug.lastReq, wantPopWinID)
 	}
 	_ = plug.lastReq.NewWebView(mygo.WebViewOptions{})
 	if popWin.newWVCalls != 1 || mainWVCalls != 1 {
 		t.Fatalf("弹出窗 PanelBodyReq.NewWebView 应调用弹出窗自身工厂：pop=%d main=%d", popWin.newWVCalls, mainWVCalls)
+	}
+
+	// 3. 无 Win 句柄的弹出窗：WindowID 回落为稳定的 panel-tab-<tabID>。
+	noWinTab := &state.PanelTab{Id: 42, Kind: "test-wv-kind"}
+	pwNoWin := &state.PanelPopoutWindow{Id: 10, OwnerSessionID: "sess-owner", Tab: noWinTab, Win: nil}
+	a.PanelWindows = []*state.PanelPopoutWindow{pwNoWin}
+	ui.NewTester(func(c *ui.Context) {
+		(&view{App: a}).buildPluginPanelTabContent(c, noWinTab, pal)
+	}, 600, 400).Frame()
+	if plug.lastReq.WindowID != "panel-tab-42" {
+		t.Fatalf("无 Win 弹出窗 WindowID 应回落 panel-tab-42，实际=%q", plug.lastReq.WindowID)
 	}
 }
 

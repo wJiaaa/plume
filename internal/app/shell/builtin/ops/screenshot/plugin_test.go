@@ -63,6 +63,23 @@ type stubWin struct {
 	closed   bool
 	onClosed []func()
 	opts     mygo.WindowOptions
+	bounds   mygo.Rectangle
+	setBnd   bool
+}
+
+func (w *stubWin) SetBounds(r mygo.Rectangle) {
+	w.mu.Lock()
+	w.bounds = r
+	w.setBnd = true
+	w.mu.Unlock()
+}
+
+func (w *stubWin) SetPosition(x, y int) {
+	w.mu.Lock()
+	w.bounds.X = x
+	w.bounds.Y = y
+	w.setBnd = true
+	w.mu.Unlock()
 }
 
 func (w *stubWin) Close() {
@@ -321,7 +338,7 @@ func TestScreenshotAnnotateEditingTextShortcutsAndLoupeText(t *testing.T) {
 		t.Fatalf("放大镜底部黑栏应使用 painter.Text 真实渲染色码与坐标文字，当前亮像素=%d", brightPixels)
 	}
 
-	// 2. 验证编字态 EditingTextID != 0 时不拦截 Enter / Cmd+Z
+	// 2. 验证编字态聚焦与失焦的快捷键分流，以及 Delete/Backspace 删除选中标注项
 	sessAnn := &captureSession{
 		res:       &screencap.CaptureResult{Image: img, Bounds: img.Bounds(), Scale: 1},
 		fullBmp:   ui.NewBitmap(img),
@@ -329,27 +346,105 @@ func TestScreenshotAnnotateEditingTextShortcutsAndLoupeText(t *testing.T) {
 	}
 	enterAnnotatePhase(sessAnn)
 	added := sessAnn.doc.AddItem(eng.Item{Kind: eng.ToolText, Start: eng.Point{X: 20, Y: 20}, Text: "hello"})
+	sessAnn.doc.SelectedID = added.ID
 	sessAnn.canvas.EditingTextID = added.ID
 
+	requestFocus := true
+	textFocused := false
 	annTester := ui.NewTester(func(c *ui.Context) {
 		plg.buildCaptureOverlayView(c, sessAnn)
+		textFocused = sessAnn.canvas.TextHandle.Focused(c)
+		if requestFocus {
+			sessAnn.canvas.TextHandle.Focus(c)
+			requestFocus = false
+		}
 	}, 640, 480)
 	annTester.Frame()
+	annTester.Frame()
+	if !textFocused {
+		t.Fatal("expected text input to be focused before testing focused shortcut guard")
+	}
+
+	// 2a. 文本输入框真实聚焦时，不应拦截 Cmd+Z / Delete / Backspace / Enter
 	annTester.Key(ui.Cmd, ui.KeyZ)
+	annTester.Frame()
+	annTester.Key(0, ui.KeyDelete)
 	annTester.Frame()
 	annTester.Key(0, ui.KeyEnter)
 	annTester.Frame()
 	if clipCount != 0 || len(sessAnn.doc.Items) != 1 {
-		t.Fatalf("编字态不应拦截 Enter/Cmd+Z：clipCount=%d items=%d", clipCount, len(sessAnn.doc.Items))
+		t.Fatalf("文本输入框聚焦时不应拦截 Enter/Cmd+Z/Delete：clipCount=%d items=%d", clipCount, len(sessAnn.doc.Items))
 	}
 
-	// 退出编字态（取消选中文本项）后 Enter 正常完成并写剪贴板
-	sessAnn.doc.SelectedID = 0
-	sessAnn.canvas.EditingTextID = 0
+	// 2b. 点击画布外空白区使文本输入框失焦（EditingTextID 仍 != 0，但 !TextHandle.Focused(c)）时，
+	// Delete/Backspace 应能删除选中标注项，Cmd+Z 应能撤销，Enter 应能正常完成写剪贴板。
+	annTester.ClickAt(4, 4)
 	annTester.Frame()
+	if textFocused {
+		t.Fatal("expected clicking outside text input to blur TextHandle")
+	}
+	if sessAnn.canvas.EditingTextID == 0 {
+		t.Fatal("expected EditingTextID to stay non-zero while text item remains selected")
+	}
+	annTester.Key(0, ui.KeyBackspace)
+	annTester.Frame()
+	if len(sessAnn.doc.Items) != 0 {
+		t.Fatalf("失焦态按 Backspace 应删除选中标注项，当前 items=%d", len(sessAnn.doc.Items))
+	}
+	annTester.Key(ui.Cmd, ui.KeyZ)
+	annTester.Frame()
+	if len(sessAnn.doc.Items) != 1 {
+		t.Fatalf("失焦态按 Cmd+Z 应恢复被删除标注项，当前 items=%d", len(sessAnn.doc.Items))
+	}
+	// 再测 Delete 键删除选中的非文本项
+	rectItem := sessAnn.doc.AddItem(eng.Item{Kind: eng.ToolRect, Start: eng.Point{X: 10, Y: 10}, End: eng.Point{X: 60, Y: 50}})
+	sessAnn.doc.SelectedID = rectItem.ID
+	annTester.Frame()
+	annTester.Key(0, ui.KeyDelete)
+	annTester.Frame()
+	if len(sessAnn.doc.Items) != 1 {
+		t.Fatalf("按 Delete 应删除选中矩形标注项，当前 items=%d", len(sessAnn.doc.Items))
+	}
+
 	annTester.Key(0, ui.KeyEnter)
 	annTester.Frame()
 	if clipCount != 1 {
-		t.Fatalf("退出编字态后按 Enter 应触发完成写剪贴板，实际 clipCount=%d", clipCount)
+		t.Fatalf("失焦态按 Enter 应触发完成写剪贴板，实际 clipCount=%d", clipCount)
+	}
+}
+
+func TestScreenshotOverlayOriginZeroAvoidsMyGoAutoCenterAndUsesLogicalBounds(t *testing.T) {
+	// R2-L3-02: Retina 2x 下 Image 为 2880x1800，逻辑 Bounds 为 (0,0)-(1440,900)。
+	// 覆盖窗必须按逻辑 DIP 尺寸建窗，规避 MyGo X==0 && Y==0 自动 Center:true，并在建窗后精确落位 (0,0)。
+	img := image.NewNRGBA(image.Rect(0, 0, 2880, 1800))
+	app := &state.App{DataDir: t.TempDir()}
+	plg := New(app)
+	var created *stubWin
+	plg.SetTestHooks(&stubHotkeyBinder{}, func(opts mygo.WindowOptions) WindowHandle {
+		created = &stubWin{opts: opts}
+		return created
+	})
+	if err := plg.Activate(nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = plg.Deactivate(context.Background()) })
+
+	plg.openCaptureOverlayWindow(&screencap.CaptureResult{
+		Image:  img,
+		Bounds: image.Rect(0, 0, 1440, 900),
+		Scale:  2.0,
+	})
+	if created == nil {
+		t.Fatal("expected capture overlay window to be created")
+	}
+	if created.opts.Width != 1440 || created.opts.Height != 900 {
+		t.Fatalf("overlay window must use logical DIP size 1440x900, got %dx%d", created.opts.Width, created.opts.Height)
+	}
+	if created.opts.X == 0 && created.opts.Y == 0 {
+		t.Fatalf("Bounds.Min==(0,0) must not pass X==0&&Y==0 to MyGo WindowOptions (triggers Center:true)")
+	}
+	wantBounds := mygo.Rectangle{X: 0, Y: 0, Width: 1440, Height: 900}
+	if !created.setBnd || created.bounds != wantBounds {
+		t.Fatalf("overlay window must be positioned back to %+v after creation, got setBnd=%v bounds=%+v", wantBounds, created.setBnd, created.bounds)
 	}
 }

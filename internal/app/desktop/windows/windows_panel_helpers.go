@@ -62,10 +62,13 @@ func (a *view) buildPanelWindowExtras(c *ui.Context, pw *state.PanelPopoutWindow
 	}
 }
 
-// attachPopoutFocusRefresh 监听弹出窗获焦/失焦事件并触发主窗重绘，让 HasAnyWindowFocused 失焦时立即感知。
-func attachPopoutFocusRefresh(a *state.App, win state.PopoutWindow) {
+// attachPopoutFocusRefresh 监听独立会话弹出窗获焦/失焦事件，同步原子聚焦态并触发主窗重绘。
+func attachPopoutFocusRefresh(a *state.App, key any, win state.PopoutWindow) {
 	if a == nil || win == nil {
 		return
+	}
+	if win.IsFocused() {
+		a.SetPopoutWindowFocused(key, true)
 	}
 	notify := func() {
 		if a.Update != nil {
@@ -74,12 +77,81 @@ func attachPopoutFocusRefresh(a *state.App, win state.PopoutWindow) {
 	}
 	if bw, ok := win.(interface{ OnBlur(func()) func() }); ok {
 		bw.OnBlur(func() {
+			a.SetPopoutWindowFocused(key, false)
 			if a.Update != nil {
 				a.Update(func() { a.ShiftHeld = false })
 			}
 		})
 	}
 	if fw, ok := win.(interface{ OnFocus(func()) func() }); ok {
-		fw.OnFocus(notify)
+		fw.OnFocus(func() {
+			a.SetPopoutWindowFocused(key, true)
+			notify()
+		})
 	}
+}
+
+// attachPanelPopoutFocus 监听独立面板弹出窗获焦/失焦事件，同步原子聚焦态、触发预览热刷新并清理 ShiftHeld。
+func attachPanelPopoutFocus(a *state.App, pw *state.PanelPopoutWindow, win state.PopoutWindow) {
+	if a == nil || pw == nil || win == nil {
+		return
+	}
+	if win.IsFocused() {
+		a.SetPopoutWindowFocused(pw, true)
+	}
+	if fw, ok := win.(interface{ OnFocus(func()) func() }); ok {
+		fw.OnFocus(func() {
+			a.SetPopoutWindowFocused(pw, true)
+			if a.Update == nil {
+				return
+			}
+			a.Update(func() {
+				if !pw.Closing && !pw.Docking && pw.Tab != nil && pw.Tab.Kind == state.PanelPreview && pw.Tab.Preview != nil && a.Bus.RefreshPreviewIfChanged != nil {
+					a.Bus.RefreshPreviewIfChanged(pw.Tab.Preview)
+				}
+			})
+		})
+	}
+	if bw, ok := win.(interface{ OnBlur(func()) func() }); ok {
+		bw.OnBlur(func() {
+			a.SetPopoutWindowFocused(pw, false)
+			if a.Update != nil {
+				a.Update(func() { a.ShiftHeld = false })
+			}
+		})
+	}
+}
+
+// isSingletonPanelKindFor 判断面板类型是否为单实例（含内建单实例面板与插件 Multiple==false 非多实例面板）。
+func (a *view) isSingletonPanelKindFor(kind state.PanelTabKind) bool {
+	if isSingletonPanelKind(kind) {
+		return true
+	}
+	if a == nil || a.App == nil || a.AgentRuntime.Plugins == nil || kind == "" {
+		return false
+	}
+	for _, spec := range a.AgentRuntime.Plugins.PanelSpecs(locales.In("")) {
+		if state.PanelTabKind(spec.Kind) == kind {
+			return !spec.Multiple
+		}
+	}
+	return false
+}
+
+// dedupeSingletonPanelTabs 在弹出面板停靠回主窗或草稿槽前，清理同 Kind 的旧重复单实例标签。
+func (a *view) dedupeSingletonPanelTabs(tabs []*state.PanelTab, incoming *state.PanelTab) []*state.PanelTab {
+	if incoming == nil || !a.isSingletonPanelKindFor(incoming.Kind) {
+		return tabs
+	}
+	kept := tabs[:0]
+	for _, existing := range tabs {
+		if existing != nil && existing.Kind == incoming.Kind && existing.Id != incoming.Id {
+			if a.Bus.CleanupPanelTab != nil {
+				a.Bus.CleanupPanelTab(existing)
+			}
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	return kept
 }

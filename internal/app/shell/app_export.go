@@ -271,12 +271,12 @@ func (a *app) defaultOpenExternalURL(rawURL, _ string, _ bool) error {
 	return nil
 }
 
-// hasAnyWindowFocused 判断主窗口或任意独立会话窗/面板弹出窗是否正处于前台焦点。
+// hasAnyWindowFocused 线程安全判断主窗口或任意独立会话窗/面板弹出窗是否正处于前台焦点。
 func (a *app) hasAnyWindowFocused() bool {
 	if a.IsWindowFocused != nil && a.IsWindowFocused() {
 		return true
 	}
-	return deskwin.HasFocusedPopoutWindow(&a.App)
+	return a.HasFocusedPopoutAtomic()
 }
 
 func mergeComposerDraftText(existing, incoming string, appendMode bool) string {

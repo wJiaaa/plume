@@ -24,6 +24,7 @@ const (
 	captureblt        = 0x40000000
 	biRGB             = 0
 	dibRGBColors      = 0
+	logPixelsX        = 88
 )
 
 var (
@@ -37,6 +38,8 @@ var (
 	procIsWindowVisible        = modUser32.NewProc("IsWindowVisible")
 	procGetWindowRect          = modUser32.NewProc("GetWindowRect")
 	procGetWindowTextW         = modUser32.NewProc("GetWindowTextW")
+	procGetDpiForSystem        = modUser32.NewProc("GetDpiForSystem")
+	procGetDeviceCaps          = modGdi32.NewProc("GetDeviceCaps")
 	procCreateCompatibleDC     = modGdi32.NewProc("CreateCompatibleDC")
 	procDeleteDC               = modGdi32.NewProc("DeleteDC")
 	procCreateCompatibleBitmap = modGdi32.NewProc("CreateCompatibleBitmap")
@@ -121,7 +124,7 @@ func enumWindowsCallback(hwnd uintptr, _ uintptr) uintptr {
 	return 1
 }
 
-func (windowsCapturer) ListWindows(_ context.Context) ([]WindowRect, error) {
+func (windowsCapturer) listWindowsPhysical() []WindowRect {
 	cb := initEnumWindowsCallback()
 	var out []WindowRect
 	enumWindowsMu.Lock()
@@ -131,7 +134,12 @@ func (windowsCapturer) ListWindows(_ context.Context) ([]WindowRect, error) {
 		enumWindowsMu.Unlock()
 	}()
 	_, _, _ = procEnumWindows.Call(cb, 0)
-	return out, nil
+	return out
+}
+
+func (w windowsCapturer) ListWindows(_ context.Context) ([]WindowRect, error) {
+	scale := windowsSystemScale(0)
+	return scaleWindowsToLogical(w.listWindowsPhysical(), scale), nil
 }
 
 func (w windowsCapturer) CaptureScreen(ctx context.Context) (*CaptureResult, error) {
@@ -201,13 +209,34 @@ func (w windowsCapturer) CaptureScreen(ctx context.Context) (*CaptureResult, err
 		img.Pix[i+2] = buf[i]
 		img.Pix[i+3] = 255
 	}
-	wins, _ := w.ListWindows(ctx)
+	scale := windowsSystemScale(hdcScreen)
+	wins := scaleWindowsToLogical(w.listWindowsPhysical(), scale)
 	return &CaptureResult{
 		Image:   img,
-		Bounds:  image.Rect(vx, vy, vx+vw, vy+vh),
-		Scale:   1,
+		Bounds:  scaleRectToLogical(image.Rect(vx, vy, vx+vw, vy+vh), scale),
+		Scale:   scale,
 		Windows: wins,
 	}, nil
+}
+
+// windowsSystemScale 读取 Windows 系统 DPI 缩放比（优先 GetDpiForSystem，回落 GetDeviceCaps(LOGPIXELSX)/96.0）。
+func windowsSystemScale(hdc uintptr) float64 {
+	if procGetDpiForSystem.Find() == nil {
+		if dpi, _, _ := procGetDpiForSystem.Call(); dpi > 0 {
+			return float64(dpi) / 96.0
+		}
+	}
+	if hdc == 0 {
+		hdc, _, _ = procGetDC.Call(0)
+		if hdc == 0 {
+			return 1.0
+		}
+		defer procReleaseDC.Call(0, hdc)
+	}
+	if dpi, _, _ := procGetDeviceCaps.Call(hdc, logPixelsX); dpi > 0 {
+		return float64(dpi) / 96.0
+	}
+	return 1.0
 }
 
 func getSystemMetric(idx int) int {

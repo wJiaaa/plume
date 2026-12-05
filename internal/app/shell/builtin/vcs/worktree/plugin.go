@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	wt "plume/internal/core/workspace/gitutil/worktree"
+	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -69,12 +70,15 @@ type Plugin struct {
 	engine  *wt.Engine
 	enabled atomic.Bool
 
-	mu      sync.RWMutex
-	host    stateplugins.HostContext
-	snaps   map[string]sessionSnapshot
-	probing map[string]bool
-	managed []wt.ManagedWorktree
-	cfg     wt.Config
+	mu              sync.RWMutex
+	host            stateplugins.HostContext
+	snaps           map[string]sessionSnapshot
+	probing         map[string]bool
+	managed         []wt.ManagedWorktree
+	cfg             wt.Config
+	projEnabledSnap map[string]bool
+	projRootSnap    map[string]string
+	runInitSnap     func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 
 	uiMu     sync.Mutex
 	settings settingsUIState
@@ -92,13 +96,15 @@ func New(a *state.App) *Plugin {
 	eng := wt.NewEngine(dataDir)
 	cfg, _ := eng.Config()
 	return &Plugin{
-		app:      a,
-		engine:   eng,
-		snaps:    map[string]sessionSnapshot{},
-		probing:  map[string]bool{},
-		cfg:      cfg,
-		composer: composerUIState{menuAnchors: map[string]*ui.Handle{}},
-		revealFn: func(path string) { mygo.Shell.ShowItemInFolder(path) },
+		app:             a,
+		engine:          eng,
+		snaps:           map[string]sessionSnapshot{},
+		probing:         map[string]bool{},
+		cfg:             cfg,
+		projEnabledSnap: map[string]bool{},
+		projRootSnap:    map[string]string{},
+		composer:        composerUIState{menuAnchors: map[string]*ui.Handle{}},
+		revealFn:        func(path string) { mygo.Shell.ShowItemInFolder(path) },
 	}
 }
 
@@ -142,7 +148,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	p.reloadConfigAndRecords()
 	p.enabled.Store(true)
 
-	// 主线程先拍会话与焦点快照，再启动后台清理与预热，消除后台无锁读 p.app 竞态。
+	// 主线程先拍会话、项目开关与焦点快照，再启动后台清理与预热，消除后台无锁读 p.app 竞态。
+	p.SyncProjectSnapshotsOnUI()
 	existingSnap, activeSnap, currentID := p.snapshotStartupOnUI()
 	go p.runStartupMaintenance(existingSnap, activeSnap, currentID)
 	return nil
@@ -186,6 +193,7 @@ func (p *Plugin) WireBus(a *state.App) {
 		p.BuildWorktreeComposerBar(c, pal, sid)
 	}
 	a.Bus.SendDiffCommentsToAgent = p.SendDiffCommentsToAgent
+	p.SyncProjectSnapshotsOnUI()
 }
 
 func (p *Plugin) lifeContext() context.Context {
@@ -241,7 +249,7 @@ func (p *Plugin) isSessionRunning(sessionID string) bool {
 }
 
 // readOnUI 将共享 UI 状态采样投递到主线程执行并同步等待结果（受 ctx 与有界超时双重保护），
-// 既杜绝后台 goroutine 无锁读 p.app 的 Data Race，又防止主线程关闭等待后台协程时出现 AB-BA 死锁。
+// 通过互斥锁保证超时/取消返回 false 后迟到的 UI 闭包绝不再执行 fn，彻底消除迟到写 Data Race。
 func (p *Plugin) readOnUI(ctx context.Context, fn func()) bool {
 	if fn == nil {
 		return false
@@ -250,36 +258,50 @@ func (p *Plugin) readOnUI(ctx context.Context, fn func()) bool {
 		fn()
 		return true
 	}
+	var (
+		mu       sync.Mutex
+		canceled bool
+		ran      bool
+	)
 	done := make(chan struct{})
 	p.app.Update(func() {
 		defer close(done)
+		mu.Lock()
+		defer mu.Unlock()
+		if canceled {
+			return
+		}
 		fn()
+		ran = true
 	})
 	timer := time.NewTimer(300 * time.Millisecond)
 	defer timer.Stop()
-	if ctx == nil {
-		select {
-		case <-done:
-			return true
-		case <-timer.C:
-			return false
-		}
+	var ctxDone <-chan struct{}
+	if ctx != nil {
+		ctxDone = ctx.Done()
 	}
 	select {
 	case <-done:
 		return true
-	case <-ctx.Done():
-		return false
+	case <-ctxDone:
 	case <-timer.C:
-		return false
 	}
+	mu.Lock()
+	canceled = true
+	ok := ran
+	mu.Unlock()
+	return ok
 }
 
 func (p *Plugin) isSessionRunningAsync(ctx context.Context, sessionID string) bool {
 	running := false
-	p.readOnUI(ctx, func() {
+	ok := p.readOnUI(ctx, func() {
 		running = p.isSessionRunning(sessionID)
 	})
+	if !ok {
+		// 主线程采样超时或取消时 fail-closed 返回 true，阻止在未知运行态下执行合并/变基。
+		return true
+	}
 	return running
 }
 

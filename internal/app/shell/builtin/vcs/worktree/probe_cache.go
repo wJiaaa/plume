@@ -7,6 +7,7 @@ import (
 	"time"
 
 	wt "plume/internal/core/workspace/gitutil/worktree"
+	corescripts "plume/internal/core/workspace/project/scripts"
 )
 
 const probeTTL = 10 * time.Second
@@ -168,11 +169,11 @@ func (p *Plugin) WorktreeDeleteWarning(sessionID string) (uncommitted []string, 
 	return st.Uncommitted, st.UnmergedCount, rec.Branch, true
 }
 
-func (p *Plugin) collectSessionIDs(ctx context.Context, snapExisting, snapActive map[string]bool) (existing map[string]bool, active map[string]bool) {
+func (p *Plugin) collectSessionIDs(ctx context.Context, snapExisting, snapActive map[string]bool) (existing map[string]bool, active map[string]bool, ok bool) {
 	existing = map[string]bool{}
 	active = map[string]bool{}
 	if p.app == nil {
-		return existing, active
+		return existing, active, false
 	}
 	if p.app.Store != nil {
 		if list, err := p.app.Store.List(ctx); err == nil {
@@ -182,27 +183,27 @@ func (p *Plugin) collectSessionIDs(ctx context.Context, snapExisting, snapActive
 					active[s.ID] = true
 				}
 			}
-			return existing, active
+			return existing, active, true
 		}
 	}
 	if snapExisting != nil || snapActive != nil {
-		for id, ok := range snapExisting {
-			if ok {
+		for id, exists := range snapExisting {
+			if exists {
 				existing[id] = true
 			}
 		}
-		for id, ok := range snapActive {
-			if ok {
+		for id, isActive := range snapActive {
+			if isActive {
 				active[id] = true
 				existing[id] = true
 			}
 		}
-		return existing, active
+		return existing, active, true
 	}
-	p.readOnUI(ctx, func() {
+	ok = p.readOnUI(ctx, func() {
 		existing, active = p.snapshotSessionsOnUI()
 	})
-	return existing, active
+	return existing, active, ok
 }
 
 func (p *Plugin) runStartupMaintenance(existingSnap, activeSnap map[string]bool, currentID string) {
@@ -211,16 +212,22 @@ func (p *Plugin) runStartupMaintenance(existingSnap, activeSnap map[string]bool,
 	}
 	ctx, cancel := context.WithTimeout(p.lifeContext(), 20*time.Second)
 	defer cancel()
-	existing, active := p.collectSessionIDs(ctx, existingSnap, activeSnap)
+	existing, active, ok := p.collectSessionIDs(ctx, existingSnap, activeSnap)
 	pruned := 0
-	if len(existing) > 0 {
-		pruned, _ = p.engine.PruneOrphans(ctx, existing)
+	cleaned := 0
+	if ok {
+		if len(existing) > 0 {
+			pruned, _ = p.engine.PruneOrphans(ctx, existing)
+		}
+		cres, _ := p.engine.AutoClean(ctx, active, false)
+		cleaned = len(cres.CleanedSessionIDs)
 	}
-	cres, _ := p.engine.AutoClean(ctx, active, false)
-	if pruned > 0 || len(cres.CleanedSessionIDs) > 0 {
+	if pruned > 0 || cleaned > 0 {
 		p.reloadConfigAndRecords()
 	}
-	p.refreshManagedListWithSnapshot(active)
+	if ok {
+		p.refreshManagedListWithSnapshot(active)
+	}
 	if currentID != "" {
 		p.refreshProbeAsync(currentID)
 	}
@@ -246,7 +253,14 @@ func (p *Plugin) refreshManagedListWithSnapshot(activeSnap map[string]bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 10*time.Second)
 		defer cancel()
-		_, active := p.collectSessionIDs(ctx, nil, activeSnap)
+		_, active, ok := p.collectSessionIDs(ctx, nil, activeSnap)
+		if !ok {
+			p.uiMu.Lock()
+			p.settings.loadingList = false
+			p.uiMu.Unlock()
+			p.requestRepaint()
+			return
+		}
 		list, err := p.engine.ListManaged(ctx, active)
 		p.mu.Lock()
 		if err == nil {
@@ -265,4 +279,68 @@ func (p *Plugin) refreshManagedListWithSnapshot(activeSnap map[string]bool) {
 		p.uiMu.Unlock()
 		p.requestRepaint()
 	}()
+}
+
+// SyncProjectSnapshotsOnUI 在 UI 主线程将项目 Worktree 开关、项目根路径与初始化回调同步至受锁快照，
+// 使后台首轮建树在主线程偶发卡顿超时时仍可可靠回落，杜绝静默跳过 Worktree 隔离。
+func (p *Plugin) SyncProjectSnapshotsOnUI() {
+	if p == nil || p.app == nil {
+		return
+	}
+	enabled := make(map[string]bool, len(p.app.Projects)+len(p.app.Prefs.WorktreeByProject))
+	roots := make(map[string]string, len(p.app.Projects))
+	for _, pr := range p.app.Projects {
+		if pid := strings.TrimSpace(pr.ID); pid != "" {
+			enabled[pid] = p.app.Prefs.WorktreeEnabledForProject(pid)
+			roots[pid] = pr.Path
+		}
+	}
+	for pid, on := range p.app.Prefs.WorktreeByProject {
+		if clean := strings.TrimSpace(pid); clean != "" {
+			enabled[clean] = on
+		}
+	}
+	runInit := p.app.Bus.RunWorktreeInit
+
+	p.mu.Lock()
+	p.projEnabledSnap = enabled
+	p.projRootSnap = roots
+	if runInit != nil {
+		p.runInitSnap = runInit
+	}
+	p.mu.Unlock()
+}
+
+func (p *Plugin) recordProjectPrefSnapshot(pid string, wtEnabled bool, projRoot string, runInit func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)) {
+	clean := strings.TrimSpace(pid)
+	if clean == "" {
+		return
+	}
+	p.mu.Lock()
+	if p.projEnabledSnap == nil {
+		p.projEnabledSnap = map[string]bool{}
+	}
+	if p.projRootSnap == nil {
+		p.projRootSnap = map[string]string{}
+	}
+	p.projEnabledSnap[clean] = wtEnabled
+	if projRoot != "" {
+		p.projRootSnap[clean] = projRoot
+	}
+	if runInit != nil {
+		p.runInitSnap = runInit
+	}
+	p.mu.Unlock()
+}
+
+func (p *Plugin) lookupProjectPrefSnapshot(pid string) (wtEnabled bool, hasSnap bool, projRoot string, runInit func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)) {
+	clean := strings.TrimSpace(pid)
+	p.mu.RLock()
+	if clean != "" {
+		wtEnabled, hasSnap = p.projEnabledSnap[clean]
+		projRoot = p.projRootSnap[clean]
+	}
+	runInit = p.runInitSnap
+	p.mu.RUnlock()
+	return wtEnabled, hasSnap, projRoot, runInit
 }

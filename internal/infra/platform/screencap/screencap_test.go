@@ -93,3 +93,26 @@ func TestScaleWindowsToPixelsRetinaAlignment(t *testing.T) {
 		t.Fatalf("expected Retina pixel pick to hit window 10, got ok=%v w=%+v", ok, w)
 	}
 }
+
+func TestScaleRectAndWindowsToLogicalHighDPI(t *testing.T) {
+	// R2-L3-02: Windows 150% DPI (144/96=1.5) 与负坐标副屏下，物理像素 Bounds/Windows 必须准确换算为逻辑 DIPs。
+	physBounds := image.Rect(-2880, 0, 2880, 1620)
+	gotBounds := scaleRectToLogical(physBounds, 1.5)
+	wantBounds := image.Rect(-1920, 0, 1920, 1080)
+	if gotBounds != wantBounds {
+		t.Fatalf("scaleRectToLogical = %v, want %v", gotBounds, wantBounds)
+	}
+
+	physWins := []WindowRect{
+		{ID: 1, Title: "LeftApp", Bounds: image.Rect(-2700, 150, -1200, 1050)},
+		{ID: 2, Title: "Tiny", Bounds: image.Rect(0, 0, 18, 18)}, // 1.5x -> 12x12 < 16 应过滤
+	}
+	gotWins := scaleWindowsToLogical(physWins, 1.5)
+	if len(gotWins) != 1 {
+		t.Fatalf("expected 1 logical window after tiny filter, got %+v", gotWins)
+	}
+	wantWin := image.Rect(-1800, 100, -800, 700)
+	if gotWins[0].Bounds != wantWin {
+		t.Fatalf("gotWins[0].Bounds = %v, want %v", gotWins[0].Bounds, wantWin)
+	}
+}

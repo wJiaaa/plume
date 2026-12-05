@@ -130,6 +130,13 @@ func (a *app) startTurn(view *state.SessionView, text string, images []llm.Conte
 			newProjectID = curProj.ID
 			newCWD = curProj.Path
 		}
+		if a.AgentRuntime.Plugins != nil {
+			if plug, ok := a.AgentRuntime.Plugins.Plugin("plume.worktree"); ok {
+				if syncer, ok := plug.(interface{ SyncProjectSnapshotsOnUI() }); ok {
+					syncer.SyncProjectSnapshotsOnUI()
+				}
+			}
+		}
 	}
 	scopeSnap := sidebarproj.ScopeForSession(&a.App, sessionID)
 	// 收集本会话已附带和本轮附带的本地文件路径，加入只读 AllowedPaths 白名单（不放宽写入）。

@@ -6,11 +6,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	deskwin "plume/internal/app/desktop/windows"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	opsnativeui "plume/internal/app/shell/builtin/ops/nativeui"
 	"plume/internal/app/state"
@@ -94,28 +96,87 @@ func TestBusWiringOpenURLSchemeValidation(t *testing.T) {
 }
 
 type fakeFocusPopoutWindow struct {
+	mu         sync.Mutex
 	focused    bool
 	focusCount int
 	updates    int
+	onFocus    []func()
+	onBlur     []func()
+	onClosed   []func()
 }
 
-func (w *fakeFocusPopoutWindow) Focus()              { w.focusCount++ }
-func (w *fakeFocusPopoutWindow) IsFocused() bool     { return w.focused }
-func (w *fakeFocusPopoutWindow) Close()              {}
+func (w *fakeFocusPopoutWindow) Focus() {
+	w.mu.Lock()
+	w.focusCount++
+	w.mu.Unlock()
+	w.setFocused(true)
+}
+func (w *fakeFocusPopoutWindow) setFocused(v bool) {
+	w.mu.Lock()
+	w.focused = v
+	var cbs []func()
+	if v {
+		cbs = append(cbs, w.onFocus...)
+	} else {
+		cbs = append(cbs, w.onBlur...)
+	}
+	w.mu.Unlock()
+	for _, fn := range cbs {
+		fn()
+	}
+}
+func (w *fakeFocusPopoutWindow) IsFocused() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.focused
+}
+func (w *fakeFocusPopoutWindow) Close() {
+	w.mu.Lock()
+	w.focused = false
+	cbs := append([]func(){}, w.onClosed...)
+	w.mu.Unlock()
+	for _, fn := range cbs {
+		fn()
+	}
+}
 func (w *fakeFocusPopoutWindow) SetAlwaysOnTop(bool) {}
 func (w *fakeFocusPopoutWindow) Update(fn func()) {
+	w.mu.Lock()
 	w.updates++
+	w.mu.Unlock()
 	if fn != nil {
 		fn()
 	}
 }
 func (w *fakeFocusPopoutWindow) Bounds() mygo.Rectangle                { return mygo.Rectangle{} }
 func (w *fakeFocusPopoutWindow) OnClose(func(*mygo.CloseEvent)) func() { return func() {} }
-func (w *fakeFocusPopoutWindow) OnClosed(func()) func()                { return func() {} }
+func (w *fakeFocusPopoutWindow) OnClosed(fn func()) func() {
+	w.mu.Lock()
+	w.onClosed = append(w.onClosed, fn)
+	w.mu.Unlock()
+	return func() {}
+}
+func (w *fakeFocusPopoutWindow) OnFocus(fn func()) func() {
+	w.mu.Lock()
+	w.onFocus = append(w.onFocus, fn)
+	w.mu.Unlock()
+	return func() {}
+}
+func (w *fakeFocusPopoutWindow) OnBlur(fn func()) func() {
+	w.mu.Lock()
+	w.onBlur = append(w.onBlur, fn)
+	w.mu.Unlock()
+	return func() {}
+}
 
-// TestBusWiringHasAnyWindowFocused 验证主窗、独立会话窗、独立面板窗任意聚焦即返回 true，且 IsWindowFocused 为 nil 时不 panic。
+// TestBusWiringHasAnyWindowFocused 验证主窗、独立会话窗、独立面板窗任意聚焦即返回 true，
+// 且 Bus.HasAnyWindowFocused 在跨线程增删弹出窗时零竞态。
 func TestBusWiringHasAnyWindowFocused(t *testing.T) {
-	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) {
+		if fn != nil {
+			fn()
+		}
+	})
 	t.Cleanup(a.close)
 
 	if a.Bus.HasAnyWindowFocused() {
@@ -132,22 +193,63 @@ func TestBusWiringHasAnyWindowFocused(t *testing.T) {
 		t.Fatal("主窗失焦且无弹出窗聚焦时应返回 false")
 	}
 
-	swWin := &fakeFocusPopoutWindow{focused: true}
-	a.SessionWindows["s1"] = &state.SessionPopoutWindow{SessionID: "s1", Win: swWin}
+	var created []*fakeFocusPopoutWindow
+	a.NewPopoutWindow = func(mygo.WindowOptions) state.PopoutWindow {
+		w := &fakeFocusPopoutWindow{}
+		created = append(created, w)
+		return w
+	}
+
+	deskwin.OpenSessionWindow(&a.App, "s1")
+	swWin := created[len(created)-1]
+	swWin.setFocused(true)
 	if !a.Bus.HasAnyWindowFocused() {
 		t.Fatal("独立会话窗聚焦时应返回 true")
 	}
-	swWin.focused = false
+	swWin.setFocused(false)
+	if a.Bus.HasAnyWindowFocused() {
+		t.Fatal("独立会话窗失焦后应返回 false")
+	}
 
-	pwWin := &fakeFocusPopoutWindow{focused: true}
-	a.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, Win: pwWin}}
+	tab := &state.PanelTab{Id: 1, Kind: state.PanelTerminal}
+	a.PanelTabs = []*state.PanelTab{tab}
+	a.ActivePanelTabID = 1
+	a.PanelOpen = true
+	deskwin.PopoutPanelTab(&a.App, nil, 1)
+	pwWin := created[len(created)-1]
+	pwWin.setFocused(true)
 	if !a.Bus.HasAnyWindowFocused() {
 		t.Fatal("独立面板窗聚焦时应返回 true")
 	}
-	pwWin.focused = false
+	pwWin.setFocused(false)
 	if a.Bus.HasAnyWindowFocused() {
 		t.Fatal("全部窗口失焦后应返回 false")
 	}
+
+	// 跨线程高频读取 Bus.HasAnyWindowFocused 与主线程关闭/重开弹出窗，验证 -race 零竞态。
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = a.Bus.HasAnyWindowFocused()
+			}
+		}
+	}()
+	for range 30 {
+		deskwin.CloseSessionWindow(&a.App, "s1")
+		deskwin.OpenSessionWindow(&a.App, "s1")
+		created[len(created)-1].setFocused(true)
+		created[len(created)-1].setFocused(false)
+	}
+	close(stop)
+	wg.Wait()
+	deskwin.CloseSessionWindow(&a.App, "s1")
 }
 
 // TestBusWiringApplyComposerDraftTargets 验证 ApplyComposerDraft 精准路由至主屏、双分屏副屏、独立会话窗与离线 Drafts。

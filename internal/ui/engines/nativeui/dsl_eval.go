@@ -51,6 +51,10 @@ func expandNodes(nodes []*Node, scope, dataScope, localScope map[string]any, cou
 		if pathPrefix != "" {
 			nodePath = fmt.Sprintf("%s.%d", pathPrefix, idx)
 		}
+		*count++
+		if *count > MaxTotalNodes {
+			return nil, fmt.Errorf("limit_nodes: expanded block exceeds hard limit of %d nodes", MaxTotalNodes)
+		}
 		if n.Type == CompEach {
 			expanded, err := expandEachNode(n, scope, dataScope, localScope, count, depth, nodePath, eachPath)
 			if err != nil {
@@ -58,10 +62,6 @@ func expandNodes(nodes []*Node, scope, dataScope, localScope map[string]any, cou
 			}
 			out = append(out, expanded...)
 			continue
-		}
-		*count++
-		if *count > MaxTotalNodes {
-			return nil, fmt.Errorf("limit_nodes: expanded block exceeds hard limit of %d nodes", MaxTotalNodes)
 		}
 		txt, err := interpolateStrict(n.Text, scope)
 		if err != nil {

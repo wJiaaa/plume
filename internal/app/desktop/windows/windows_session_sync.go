@@ -176,6 +176,7 @@ func (a *view) closeSessionWindow(sessionID string) {
 	}
 	a.cleanupSessionWindowOverlays(sw)
 	a.drainPopoutToasts(&sw.PendingToasts)
+	a.SetPopoutWindowFocused(sw, false)
 	sw.Closing = true
 	delete(a.SessionWindows, sessionID)
 	if sw.Win != nil {

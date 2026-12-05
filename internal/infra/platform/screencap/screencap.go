@@ -148,6 +148,53 @@ func toNRGBA(src image.Image) *image.NRGBA {
 	return dst
 }
 
+// computeDisplayScale 根据屏幕逻辑点尺寸与截图物理像素尺寸算出缩放因子（非法值安全回落 1.0）。
+func computeDisplayScale(logicalW, logicalH, imgW, imgH int) float64 {
+	scaleX, scaleY := 1.0, 1.0
+	if logicalW > 0 && imgW > 0 {
+		scaleX = float64(imgW) / float64(logicalW)
+	}
+	if logicalH > 0 && imgH > 0 {
+		scaleY = float64(imgH) / float64(logicalH)
+	}
+	if scaleX <= 0 || math.IsNaN(scaleX) || math.IsInf(scaleX, 0) {
+		scaleX = 1.0
+	}
+	if scaleY <= 0 || math.IsNaN(scaleY) || math.IsInf(scaleY, 0) {
+		scaleY = 1.0
+	}
+	return (scaleX + scaleY) / 2.0
+}
+
+// scaleRectToLogical 将物理像素矩形按缩放因子换算回逻辑 DIP 坐标（用于 Windows 高 DPI 缩放对齐）。
+func scaleRectToLogical(r image.Rectangle, scale float64) image.Rectangle {
+	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) || scale == 1.0 {
+		return r
+	}
+	return image.Rect(
+		int(math.Round(float64(r.Min.X)/scale)),
+		int(math.Round(float64(r.Min.Y)/scale)),
+		int(math.Round(float64(r.Max.X)/scale)),
+		int(math.Round(float64(r.Max.Y)/scale)),
+	)
+}
+
+// scaleWindowsToLogical 将物理像素窗口矩形列表统一换算为逻辑 DIP 坐标，并过滤过小窗口。
+func scaleWindowsToLogical(wins []WindowRect, scale float64) []WindowRect {
+	if len(wins) == 0 {
+		return nil
+	}
+	out := make([]WindowRect, 0, len(wins))
+	for _, w := range wins {
+		w.Bounds = scaleRectToLogical(w.Bounds, scale)
+		if w.Bounds.Dx() < 16 || w.Bounds.Dy() < 16 {
+			continue
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
 // ScaleWindowsToPixels 按屏幕逻辑点尺寸与截图物理像素尺寸算出真实缩放比（如 Retina 2.0），
 // 并将窗口逻辑矩形统一换算为图内物理像素坐标（裁剪到图像边界内）。
 func ScaleWindowsToPixels(wins []WindowRect, logicalW, logicalH, imgW, imgH int) (float64, []WindowRect) {

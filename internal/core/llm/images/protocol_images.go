@@ -24,7 +24,18 @@ const (
 	maxDownloadRedirects  = 5
 )
 
-var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+var blockedDownloadPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // RFC 1122 "This" network
+	netip.MustParsePrefix("100.64.0.0/10"),   // RFC 6598 CGNAT
+	netip.MustParsePrefix("198.18.0.0/15"),   // RFC 2544 Benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),     // RFC 1112 Reserved / Broadcast
+	netip.MustParsePrefix("64:ff9b::/96"),    // RFC 6052 IPv6 NAT64 well-known
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // RFC 8215 IPv6 NAT64 local-use
+	netip.MustParsePrefix("2002::/16"),       // RFC 3056 6to4
+	netip.MustParsePrefix("2001::/32"),       // RFC 4380 Teredo
+	netip.MustParsePrefix("100::/64"),        // RFC 6666 Discard-Only
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // RFC 2765 SIIT
+}
 
 func (c *Client) generateViaImages(ctx context.Context, req Request) (Result, error) {
 	if len(req.Images) > 0 {
@@ -211,10 +222,10 @@ func (c *Client) buildDownloadHTTPClient(allowPrivate bool) *http.Client {
 		base = &http.Client{Timeout: DefaultTimeout}
 	}
 	cp := *base
-	if !allowPrivate && cp.Transport == nil {
+	if !allowPrivate {
 		dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 		cp.Transport = &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
+			Proxy: nil,
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				host, port, err := net.SplitHostPort(addr)
 				if err != nil {
@@ -226,6 +237,9 @@ func (c *Client) buildDownloadHTTPClient(allowPrivate bool) *http.Client {
 				}
 				return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 			},
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
 		}
 	}
 	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -249,6 +263,9 @@ func validateDownloadTargetURL(ctx context.Context, rawURL string, allowPrivate 
 	host := strings.TrimSpace(u.Hostname())
 	if host == "" {
 		return &APIError{Kind: ErrInvalid, Message: "image download url missing host"}
+	}
+	if u.User != nil {
+		return &APIError{Kind: ErrInvalid, Message: "image download url must not contain userinfo"}
 	}
 	if allowPrivate {
 		return nil
@@ -290,17 +307,24 @@ func resolveAndVerifyPublicIP(ctx context.Context, host string) (netip.Addr, err
 }
 
 func isBlockedDownloadAddr(addr netip.Addr) bool {
-	if !addr.IsValid() {
+	if !addr.IsValid() || addr.Zone() != "" {
 		return true
 	}
 	addr = addr.Unmap()
-	return addr.IsLoopback() ||
+	if addr.IsLoopback() ||
 		addr.IsPrivate() ||
 		addr.IsLinkLocalUnicast() ||
 		addr.IsLinkLocalMulticast() ||
 		addr.IsMulticast() ||
-		addr.IsUnspecified() ||
-		cgnatPrefix.Contains(addr)
+		addr.IsUnspecified() {
+		return true
+	}
+	for _, pfx := range blockedDownloadPrefixes {
+		if pfx.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func mapImagesQuality(q Quality) string {

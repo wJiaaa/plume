@@ -60,12 +60,20 @@ func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
 	if bounds.Empty() {
 		bounds = res.Image.Bounds()
 	}
+	winW := max(320, bounds.Dx())
+	winH := max(240, bounds.Dy())
+	initX, initY := bounds.Min.X, bounds.Min.Y
+	if initX == 0 && initY == 0 {
+		// MyGo 在 X==0 && Y==0 时会自动置 Center: true 导致多屏或带菜单栏屏幕错位；
+		// 建窗时暂离原点关闭居中，创建后立即精确落回 bounds 逻辑范围。
+		initX = 1
+	}
 	opts := mygo.WindowOptions{
 		Title:         "Plume Screenshot",
-		X:             bounds.Min.X,
-		Y:             bounds.Min.Y,
-		Width:         max(320, bounds.Dx()),
-		Height:        max(240, bounds.Dy()),
+		X:             initX,
+		Y:             initY,
+		Width:         winW,
+		Height:        winH,
 		Frameless:     true,
 		Transparent:   true,
 		Panel:         true,
@@ -104,6 +112,11 @@ func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
 		p.mu.Unlock()
 		p.capturing.Store(false)
 	})
+	if sb, ok := win.(interface{ SetBounds(mygo.Rectangle) }); ok {
+		sb.SetBounds(mygo.Rectangle{X: bounds.Min.X, Y: bounds.Min.Y, Width: winW, Height: winH})
+	} else if sp, ok := win.(interface{ SetPosition(int, int) }); ok {
+		sp.SetPosition(bounds.Min.X, bounds.Min.Y)
+	}
 	win.Focus()
 }
 
@@ -138,9 +151,16 @@ func (p *Plugin) buildCaptureOverlayView(c *ui.Context, sess *captureSession) {
 			p.notifyToast(m.ShotColorCopied(hex), false)
 		}
 	}
-	if sess.phase == phaseAnnotate && sess.canvas.EditingTextID == 0 {
+	textInputFocused := sess.canvas.EditingTextID != 0 && sess.canvas.TextHandle.Focused(c)
+	if sess.phase == phaseAnnotate && !textInputFocused {
 		if root.OverlayShortcut(ui.Cmd, ui.KeyZ) && sess.doc != nil {
 			sess.doc.Undo()
+			sess.canvas.SyncTextSelection(sess.doc)
+		}
+		if (root.OverlayShortcut(0, ui.KeyDelete) || root.OverlayShortcut(0, ui.KeyBackspace)) && sess.doc != nil && sess.doc.SelectedID != 0 {
+			if sess.doc.DeleteSelected() {
+				sess.canvas.SyncTextSelection(sess.doc)
+			}
 		}
 		if root.OverlayShortcut(0, ui.KeyEnter) {
 			p.finishCaptureToClipboard(m, sess)

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"sync"
 	"testing"
 
 	stateext "plume/internal/app/state/extensions"
@@ -87,5 +88,57 @@ func TestPreviewCleanupMediaReleasesDocMemoryBytes(t *testing.T) {
 	st.CleanupMedia()
 	if st.DocMemoryBytes != nil {
 		t.Fatalf("CleanupMedia 必须释放 DocMemoryBytes，actual len=%d", len(st.DocMemoryBytes))
+	}
+}
+
+func TestPopoutFocusAtomicStateConcurrent(t *testing.T) {
+	var nilApp *App
+	nilApp.SetPopoutWindowFocused("k1", true)
+	if nilApp.HasFocusedPopoutAtomic() {
+		t.Fatal("nil App 不应报告弹出窗聚焦")
+	}
+
+	var a App
+	if a.HasFocusedPopoutAtomic() {
+		t.Fatal("初始态 HasFocusedPopoutAtomic 应为 false")
+	}
+	// 幂等重复置位与多窗叠加。
+	a.SetPopoutWindowFocused("w1", true)
+	a.SetPopoutWindowFocused("w1", true)
+	a.SetPopoutWindowFocused("w2", true)
+	if !a.HasFocusedPopoutAtomic() {
+		t.Fatal("w1/w2 聚焦时应返回 true")
+	}
+	a.SetPopoutWindowFocused("w1", false)
+	if !a.HasFocusedPopoutAtomic() {
+		t.Fatal("w2 仍聚焦时应保持返回 true")
+	}
+	a.SetPopoutWindowFocused("w2", false)
+	a.SetPopoutWindowFocused("w2", false)
+	if a.HasFocusedPopoutAtomic() {
+		t.Fatal("全部弹出窗失焦后应返回 false")
+	}
+
+	var wg sync.WaitGroup
+	for i := range 8 {
+		key := i
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				a.SetPopoutWindowFocused(key, true)
+				a.SetPopoutWindowFocused(key, false)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				_ = a.HasFocusedPopoutAtomic()
+			}
+		}()
+	}
+	wg.Wait()
+	if a.HasFocusedPopoutAtomic() {
+		t.Fatal("并发收尾后全部弹出窗均已清零，应返回 false")
 	}
 }
