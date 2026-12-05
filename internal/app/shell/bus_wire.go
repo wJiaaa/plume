@@ -44,40 +44,6 @@ import (
 	"time"
 )
 
-func bind0(s *state.App, fn func(*state.App)) func()             { return func() { fn(s) } }
-func bind0R[R any](s *state.App, fn func(*state.App) R) func() R { return func() R { return fn(s) } }
-func bind0R2[R1, R2 any](s *state.App, fn func(*state.App) (R1, R2)) func() (R1, R2) {
-	return func() (R1, R2) { return fn(s) }
-}
-func bind0R3[R1, R2, R3 any](s *state.App, fn func(*state.App) (R1, R2, R3)) func() (R1, R2, R3) {
-	return func() (R1, R2, R3) { return fn(s) }
-}
-func bind1[A any](s *state.App, fn func(*state.App, A)) func(A) { return func(x A) { fn(s, x) } }
-func bind1R[A, R any](s *state.App, fn func(*state.App, A) R) func(A) R {
-	return func(x A) R { return fn(s, x) }
-}
-func bind1R2[A, R1, R2 any](s *state.App, fn func(*state.App, A) (R1, R2)) func(A) (R1, R2) {
-	return func(x A) (R1, R2) { return fn(s, x) }
-}
-func bind2[A, B any](s *state.App, fn func(*state.App, A, B)) func(A, B) {
-	return func(x A, y B) { fn(s, x, y) }
-}
-func bind2R[A, B, R any](s *state.App, fn func(*state.App, A, B) R) func(A, B) R {
-	return func(x A, y B) R { return fn(s, x, y) }
-}
-func bind2R2[A, B, R1, R2 any](s *state.App, fn func(*state.App, A, B) (R1, R2)) func(A, B) (R1, R2) {
-	return func(x A, y B) (R1, R2) { return fn(s, x, y) }
-}
-func bind3[A, B, C any](s *state.App, fn func(*state.App, A, B, C)) func(A, B, C) {
-	return func(x A, y B, z C) { fn(s, x, y, z) }
-}
-func bind4[A, B, C, D any](s *state.App, fn func(*state.App, A, B, C, D)) func(A, B, C, D) {
-	return func(x A, y B, z C, w D) { fn(s, x, y, z, w) }
-}
-func bindVar1[A any](s *state.App, fn func(*state.App, ...A)) func(...A) {
-	return func(xs ...A) { fn(s, xs...) }
-}
-
 // ensureBus 确保状态总线已完成接线（含跳过 newApp 直接构造 &app{} 的测试场景）。
 func (a *app) ensureBus() {
 	if !a.Bus.Wired {
