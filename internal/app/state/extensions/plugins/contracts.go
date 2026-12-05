@@ -5,6 +5,7 @@ package plugins
 import (
 	"encoding/json"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
@@ -139,6 +140,9 @@ type ToolCardReq struct {
 	IsError    bool
 	DurationMs int64
 	Width      float32
+	Popout     bool
+	WindowID   string
+	NewWebView func(mygo.WebViewOptions) *mygo.WebView
 }
 
 // DeliveryRowReq 描述对话流内渲染后台投递、汇报或会话互通行时的纯值上下文。

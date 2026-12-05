@@ -49,6 +49,7 @@ type PanelBodyReq struct {
 	PanelH         float32
 	Popout         bool
 	Shown          bool
+	WindowID       string
 	NewWebView     func(mygo.WebViewOptions) *mygo.WebView
 }
 
