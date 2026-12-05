@@ -502,3 +502,44 @@ func TestComputeContextUsageAfterIgnoresPreCompactionUsage(t *testing.T) {
 		t.Fatalf("未压缩时应优先使用实测 Usage，got=%+v", legacy)
 	}
 }
+
+func TestEstimateContextSplitsToolsHookSectionsAndScalesMemoryFiles(t *testing.T) {
+	est := EstimateContext(BreakdownInput{
+		Sections: []SectionInput{
+			{ID: "identity", Category: "identity", Text: strings.Repeat("sys ", 100)},
+			{ID: "project_instructions", Category: "conventions", Text: strings.Repeat("rule ", 400)},
+			{
+				ID: "hook:plume.context",
+				Text: "<available_skills>\n" + strings.Repeat("skill ", 80) + "\n</available_skills>\n\n" +
+					"<memory>\n" + strings.Repeat("mem ", 60) + "\n</memory>",
+			},
+			{ID: "plugin:demo", Category: "plugin", Text: strings.Repeat("plug ", 40)},
+		},
+		MemoryFiles: []session.MemoryFileToken{
+			{Path: "/repo/AGENTS.md", Kind: "conventions", Chars: 2000, Tokens: 4600},
+			{Path: "/repo/mem.md", Kind: "memory", Chars: 400, Tokens: 600},
+		},
+		BuiltinTools:  []llm.ToolDefinition{{Name: "read", Description: strings.Repeat("builtin ", 40)}},
+		MCPTools:      []llm.ToolDefinition{{Name: "mcp__gh__list", Description: strings.Repeat("mcp ", 30)}},
+		SubagentTools: []llm.ToolDefinition{{Name: "task", Description: strings.Repeat("subagent ", 30)}},
+		PluginTools:   []llm.ToolDefinition{{Name: "ext_tool", Description: strings.Repeat("plugin ", 30)}},
+		Messages:      []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: strings.Repeat("msg ", 150)}}}},
+		MeasuredTot:   1200,
+	})
+	sum := est.SystemPrompt + est.Conventions + est.Memory + est.Tools + est.MCPTools + est.Subagents + est.Plugins + est.Skills + est.Messages
+	if sum != 1200 {
+		t.Fatalf("缩放后各段之和应严格等于 1200，got=%d (%+v)", sum, est)
+	}
+	if est.Subagents <= 0 || est.Plugins <= 0 || est.MCPTools <= 0 || est.Skills <= 0 || est.Memory <= 0 {
+		t.Fatalf("子智能体/插件/MCP/技能/记忆均应有非零占比，got=%+v", est)
+	}
+	if len(est.MemoryFiles) != 2 {
+		t.Fatalf("应保留 2 份记忆文件记录，got=%+v", est.MemoryFiles)
+	}
+	if est.MemoryFiles[0].Tokens > est.Conventions || est.MemoryFiles[0].Tokens <= 0 {
+		t.Fatalf("AGENTS.md 缩放后 token 不得超过父段 Conventions(%d)，got=%d", est.Conventions, est.MemoryFiles[0].Tokens)
+	}
+	if est.MemoryFiles[1].Tokens > est.Memory || est.MemoryFiles[1].Tokens <= 0 {
+		t.Fatalf("mem.md 缩放后 token 不得超过父段 Memory(%d)，got=%d", est.Memory, est.MemoryFiles[1].Tokens)
+	}
+}

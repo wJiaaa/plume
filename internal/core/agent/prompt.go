@@ -78,6 +78,7 @@ type preparedStepContext struct {
 	System      string
 	Messages    []llm.Message
 	Tools       []llm.ToolDefinition
+	ToolMetas   []prompt.ToolMeta
 	Sections    []prompt.Section
 	MemoryFiles []session.MemoryFileToken
 }
@@ -100,22 +101,11 @@ func (a *Agent) saveStepContextEstimate(ctx context.Context, sessionID string, p
 	if a.store == nil || sessionID == "" {
 		return
 	}
-	secs := make([]compaction.SectionInput, 0, len(prepared.Sections))
-	for _, s := range prepared.Sections {
-		secs = append(secs, compaction.SectionInput{ID: s.ID, Text: s.Text})
-	}
 	measured := 0
 	if reply.Usage != nil && reply.Usage.Total > 0 {
 		measured = reply.Usage.Total
 	}
-	est := compaction.EstimateContext(compaction.BreakdownInput{
-		Sections:     secs,
-		MemoryFiles:  prepared.MemoryFiles,
-		BuiltinTools: toolDefs,
-		Messages:     prepared.Messages,
-		MeasuredTot:  measured,
-		Now:          time.Now(),
-	})
+	est := compaction.EstimateContext(buildContextBreakdownInput(prepared, toolDefs, measured, time.Now()))
 	// 上下文估算属展示元数据，落盘失败不影响已推送给前端的实时估算。
 	_ = a.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 		cp := est
@@ -183,9 +173,10 @@ func (a *Agent) prepareStepContext(
 	if strings.TrimSpace(req.Options.System) != "" || !isRich {
 		msgs := applyBeforeModelHooks(modelCtx, history, hooks)
 		return preparedStepContext{
-			System:   req.Options.System,
-			Messages: msgs,
-			Tools:    toolDefs,
+			System:    req.Options.System,
+			Messages:  msgs,
+			Tools:     toolDefs,
+			ToolMetas: toolMetas,
 		}
 	}
 
@@ -292,6 +283,7 @@ func (a *Agent) prepareStepContext(
 		System:      prompt.JoinSections(settled.Sections),
 		Messages:    settled.Messages,
 		Tools:       settled.Tools,
+		ToolMetas:   toolMetas,
 		Sections:    settled.Sections,
 		MemoryFiles: memFiles,
 	}

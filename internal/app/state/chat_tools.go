@@ -249,16 +249,17 @@ func ExtractStreamedJSONString(partial, key string) string {
 
 // ContextUsageInfo 描述当前会话最近一次回复的上下文窗口占比、各项 Token 读数与多色分段明细。
 type ContextUsageInfo struct {
-	UsedTokens  int
-	WindowTotal int
-	Ratio       float64
-	Measured    bool
-	Input       int
-	Output      int
-	CacheRead   int
-	CacheWrite  int
-	Segments    []ContextSegment
-	MemoryFiles []session.MemoryFileToken
+	UsedTokens      int
+	WindowTotal     int
+	Ratio           float64
+	Measured        bool
+	CompactionCount int
+	Input           int
+	Output          int
+	CacheRead       int
+	CacheWrite      int
+	Segments        []ContextSegment
+	MemoryFiles     []session.MemoryFileToken
 }
 
 // DismissApprovalsForSession 同步清除指定会话在主窗队列中的全部待审批/问答/计划请求并唤醒阻塞通道，

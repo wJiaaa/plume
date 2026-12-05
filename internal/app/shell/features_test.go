@@ -314,7 +314,7 @@ func TestThinkingBlockRetryContextMeterAndContinue(t *testing.T) {
 		t.Fatalf("应出现上下文用量圆环：%v", err)
 	}
 	h.settle()
-	if !h.tester.HasText("上下文窗口") || !h.tester.HasText("55.0k / 400.0k tokens") {
+	if !h.tester.HasText("上下文窗口") || !h.tester.HasText("55.0k / 400.0k") {
 		t.Fatalf("上下文用量弹层内容异常，画面上是 %q", h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyEscape)

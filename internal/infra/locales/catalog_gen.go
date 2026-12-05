@@ -4363,6 +4363,16 @@ func (msgs Messages) ContextWindowTitle() string {
 	return Catalog.Format(msgs.locale, "contextWindowTitle", nil)
 }
 
+// ContextCompactedCount says "已压缩 {count}次"
+// in the language the app shows.
+func ContextCompactedCount(count int) string { return In(i18n.Locale()).ContextCompactedCount(count) }
+
+// ContextCompactedCount says "已压缩 {count}次"
+// in the language of msgs.
+func (msgs Messages) ContextCompactedCount(count int) string {
+	return Catalog.Format(msgs.locale, "contextCompactedCount", map[string]any{"count": count})
+}
+
 // ContextUsedPercent says "已用 {percent}%"
 // in the language the app shows.
 func ContextUsedPercent(percent int) string { return In(i18n.Locale()).ContextUsedPercent(percent) }
@@ -4371,6 +4381,48 @@ func ContextUsedPercent(percent int) string { return In(i18n.Locale()).ContextUs
 // in the language of msgs.
 func (msgs Messages) ContextUsedPercent(percent int) string {
 	return Catalog.Format(msgs.locale, "contextUsedPercent", map[string]any{"percent": percent})
+}
+
+// ContextUsedPercentDecimal says "已使用 {percent}%"
+// in the language the app shows.
+func ContextUsedPercentDecimal(percent string) string {
+	return In(i18n.Locale()).ContextUsedPercentDecimal(percent)
+}
+
+// ContextUsedPercentDecimal says "已使用 {percent}%"
+// in the language of msgs.
+func (msgs Messages) ContextUsedPercentDecimal(percent string) string {
+	return Catalog.Format(msgs.locale, "contextUsedPercentDecimal", map[string]any{"percent": percent})
+}
+
+// ContextUsedLabel says "已使用"
+// in the language the app shows.
+func ContextUsedLabel() string { return In(i18n.Locale()).ContextUsedLabel() }
+
+// ContextUsedLabel says "已使用"
+// in the language of msgs.
+func (msgs Messages) ContextUsedLabel() string {
+	return Catalog.Format(msgs.locale, "contextUsedLabel", nil)
+}
+
+// ContextCacheReuse says "缓存复用上下文"
+// in the language the app shows.
+func ContextCacheReuse() string { return In(i18n.Locale()).ContextCacheReuse() }
+
+// ContextCacheReuse says "缓存复用上下文"
+// in the language of msgs.
+func (msgs Messages) ContextCacheReuse() string {
+	return Catalog.Format(msgs.locale, "contextCacheReuse", nil)
+}
+
+// ContextNewInput says "本步新增输入"
+// in the language the app shows.
+func ContextNewInput() string { return In(i18n.Locale()).ContextNewInput() }
+
+// ContextNewInput says "本步新增输入"
+// in the language of msgs.
+func (msgs Messages) ContextNewInput() string {
+	return Catalog.Format(msgs.locale, "contextNewInput", nil)
 }
 
 // ContextInput says "输入"
@@ -17583,21 +17635,21 @@ func (msgs Messages) ModelSwitchDivider(from string, to string) string {
 	return Catalog.Format(msgs.locale, "modelSwitchDivider", map[string]any{"from": from, "to": to})
 }
 
-// ContextSegSystem says "系统提示词"
+// ContextSegSystem says "系统提示"
 // in the language the app shows.
 func ContextSegSystem() string { return In(i18n.Locale()).ContextSegSystem() }
 
-// ContextSegSystem says "系统提示词"
+// ContextSegSystem says "系统提示"
 // in the language of msgs.
 func (msgs Messages) ContextSegSystem() string {
 	return Catalog.Format(msgs.locale, "contextSegSystem", nil)
 }
 
-// ContextSegMemoryFiles says "记忆与项目指令"
+// ContextSegMemoryFiles says "规则"
 // in the language the app shows.
 func ContextSegMemoryFiles() string { return In(i18n.Locale()).ContextSegMemoryFiles() }
 
-// ContextSegMemoryFiles says "记忆与项目指令"
+// ContextSegMemoryFiles says "规则"
 // in the language of msgs.
 func (msgs Messages) ContextSegMemoryFiles() string {
 	return Catalog.Format(msgs.locale, "contextSegMemoryFiles", nil)
@@ -17623,14 +17675,34 @@ func (msgs Messages) ToolGroupRecall(count int) string {
 	return Catalog.Format(msgs.locale, "toolGroupRecall", map[string]any{"count": count})
 }
 
-// ContextSegTools says "内置工具"
+// ContextSegTools says "系统工具"
 // in the language the app shows.
 func ContextSegTools() string { return In(i18n.Locale()).ContextSegTools() }
 
-// ContextSegTools says "内置工具"
+// ContextSegTools says "系统工具"
 // in the language of msgs.
 func (msgs Messages) ContextSegTools() string {
 	return Catalog.Format(msgs.locale, "contextSegTools", nil)
+}
+
+// ContextSegSubagents says "子智能体"
+// in the language the app shows.
+func ContextSegSubagents() string { return In(i18n.Locale()).ContextSegSubagents() }
+
+// ContextSegSubagents says "子智能体"
+// in the language of msgs.
+func (msgs Messages) ContextSegSubagents() string {
+	return Catalog.Format(msgs.locale, "contextSegSubagents", nil)
+}
+
+// ContextSegPlugins says "插件"
+// in the language the app shows.
+func ContextSegPlugins() string { return In(i18n.Locale()).ContextSegPlugins() }
+
+// ContextSegPlugins says "插件"
+// in the language of msgs.
+func (msgs Messages) ContextSegPlugins() string {
+	return Catalog.Format(msgs.locale, "contextSegPlugins", nil)
 }
 
 // ContextSegMCPTools says "MCP 工具"
@@ -17643,11 +17715,11 @@ func (msgs Messages) ContextSegMCPTools() string {
 	return Catalog.Format(msgs.locale, "contextSegMCPTools", nil)
 }
 
-// ContextSegSkills says "技能目录"
+// ContextSegSkills says "技能"
 // in the language the app shows.
 func ContextSegSkills() string { return In(i18n.Locale()).ContextSegSkills() }
 
-// ContextSegSkills says "技能目录"
+// ContextSegSkills says "技能"
 // in the language of msgs.
 func (msgs Messages) ContextSegSkills() string {
 	return Catalog.Format(msgs.locale, "contextSegSkills", nil)
