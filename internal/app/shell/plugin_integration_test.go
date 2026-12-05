@@ -156,15 +156,14 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	h.app.SettingsOpen = false
 	h.settle()
 
-	// 2. 验证主壳会话生命周期事件（草稿落库打开、视图释放关闭、归档与切换桥接）通过 a.AgentRuntime.Plugins 广播到订阅者。
+	// 2. 验证主壳会话打开/关闭/归档事件通过 a.AgentRuntime.Plugins 广播到订阅者。
 	s1, err := h.store.Create(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	draftView := &state.SessionView{}
-	h.app.Draft = draftView
-	h.app.adoptDraft(draftView, s1)
-	h.app.disposeSessionView(draftView)
+	h.app.Sessions = append(h.app.Sessions, s1)
+	h.app.openSession(s1.ID)
+	h.app.openSession("")
 	h.app.Bus.SetSessionArchived(s1.ID, true)
 	h.settle()
 
