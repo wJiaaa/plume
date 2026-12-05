@@ -82,13 +82,13 @@ func buildPluginsReserveTab(c *ui.Context, p theme.Palette, st *stateext.HubStat
 				return
 			}
 			extmarket.BuildCardGrid(c, "ext-plugins-grid", cols, len(entries), func(idx int) {
-				buildPluginReserveCard(c, p, entries[idx])
+				buildPluginReserveCard(c, p, st, entries[idx])
 			})
 		})
 	})
 }
 
-func buildPluginReserveCard(c *ui.Context, p theme.Palette, entry stateext.PluginReserveEntry) {
+func buildPluginReserveCard(c *ui.Context, p theme.Palette, st *stateext.HubState, entry stateext.PluginReserveEntry) {
 	statusText, tone := "默认状态", display.BadgeNeutral
 	if entry.Enabled != nil {
 		if *entry.Enabled {
@@ -106,7 +106,7 @@ func buildPluginReserveCard(c *ui.Context, p theme.Palette, entry stateext.Plugi
 	bg, border := extmarket.CardSurfaceColors(p, card.Hovered(), false)
 	p.Hover(card.Background(bg).Border(1, border))
 	card.Children(func() {
-		extmarket.BuildTintMark(c, p, entry.PluginID, 40, p.RBtn, false)
+		extmarket.BuildEntryIcon(c, p, entry.PluginID, st.Market.IconForEntryOrID(entry.PluginID, "", ""), 40, p.RBtn, false)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 				ui.Text(c, entry.PluginID).Font("monospace").FontSize(theme.FontControl).

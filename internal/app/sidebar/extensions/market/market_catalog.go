@@ -89,7 +89,7 @@ func BuildCatalogView(
 				ui.Column(c.Key("market-shelf-" + shelf.Category)).FillWidth().Children(func() {
 					BuildShelfHeader(c, p, "market-shelf-hd-"+shelf.Category, title, len(items), "", false, nil)
 					BuildCardGrid(c, "market-shelf-grid-"+shelf.Category, cols, len(items), func(idx int) {
-						BuildCatalogCard(c, p, items[idx], snap, st.Market.BusyEntryID, otherLabel, cb)
+						BuildCatalogCard(c, p, items[idx], snap, st.Market.Icons[items[idx].IconURL], st.Market.BusyEntryID, otherLabel, cb)
 					})
 				})
 			}
@@ -99,15 +99,15 @@ func BuildCatalogView(
 
 	ui.Box(c.Key("market-flat-grid-wrap")).FillWidth().Padding(theme.Space20, 0, 0, 0).Children(func() {
 		BuildCardGrid(c, "market-flat-grid-"+string(tab), cols, len(filtered), func(idx int) {
-			BuildCatalogCard(c, p, filtered[idx], snap, st.Market.BusyEntryID, otherLabel, cb)
+			BuildCatalogCard(c, p, filtered[idx], snap, st.Market.Icons[filtered[idx].IconURL], st.Market.BusyEntryID, otherLabel, cb)
 		})
 	})
 }
 
-// BuildCatalogCard 绘制单张市场目录卡片（40×40 彩底首字母、单行标题、动作按钮、2 行截断说明与贴底元信息）。
+// BuildCatalogCard 绘制单张市场目录卡片（40×40 真实 PNG Logo 或彩底首字母、单行标题、动作按钮、2 行截断说明与贴底元信息）。
 func BuildCatalogCard(
 	c *ui.Context, p theme.Palette, entry coremarket.Entry,
-	snap coremarket.CatalogSnapshot, busyID string, otherLabel string, cb CatalogCallbacks,
+	snap coremarket.CatalogSnapshot, logo *ui.Bitmap, busyID string, otherLabel string, cb CatalogCallbacks,
 ) {
 	item := entry
 	_, installed := snap.IsInstalled(item.ID)
@@ -121,7 +121,7 @@ func BuildCatalogCard(
 	p.Hover(card.Background(bg).Border(1, border))
 
 	card.Children(func() {
-		BuildTintMark(c, p, item.Name, 40, p.RBtn, false)
+		BuildEntryIcon(c, p, item.Name, logo, 40, p.RBtn, false)
 
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Gap(theme.Space4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).MinHeight(26).Children(func() {

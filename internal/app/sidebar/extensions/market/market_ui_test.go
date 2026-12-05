@@ -1,6 +1,10 @@
 package market
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -130,5 +134,44 @@ func TestFilterBarAndDetailViewFlow(t *testing.T) {
 	}
 	if !uninstalled {
 		t.Fatal("应触发卸载回调")
+	}
+}
+
+func TestBuildEntryIconRendersBitmapInsteadOfLetterFallback(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(0, 0, color.NRGBA{R: 16, G: 185, B: 129, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	bmp, err := ui.DecodeBitmap(buf.Bytes())
+	if err != nil || bmp == nil {
+		t.Fatalf("解码测试 PNG 失败：%v", err)
+	}
+
+	p := testMarketPalette()
+	var hub stateext.HubState
+	hub.EnsureInit()
+	hub.SetTab(stateext.TabPlugins)
+	hub.Market.SetFilter(stateext.TabPlugins, stateext.FilterAll)
+	iconURL := "https://example.invalid/chatgpt.png"
+	hub.Market.Icons[iconURL] = bmp
+	entries := []coremarket.Entry{
+		{ID: "chatgpt", Kind: coremarket.KindPlugin, Name: "ChatGPT", Description: "真实图标渲染测试", IconURL: iconURL, Author: "Plume", Category: "工作流"},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			BuildCatalogView(c, p, &hub, stateext.TabPlugins, 2, entries, "", "其他", CatalogCallbacks{})
+		})
+	}, 960, 420)
+	tester.Frame()
+
+	if _, ok := tester.Find("ChatGPT"); !ok {
+		t.Fatal("带真实 PNG 图标的卡片未渲染")
+	}
+	if _, fallbackLetter := tester.Find("C"); fallbackLetter {
+		t.Fatal("已提供真实 PNG 图标时不应退化显示文字首字母 C")
 	}
 }

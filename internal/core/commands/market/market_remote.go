@@ -238,6 +238,50 @@ func (c *Client) FetchIcon(ctx context.Context, e Entry) ([]byte, error) {
 	return raw, nil
 }
 
+// FetchIcons 并发（上限 8 路）预取一批市场条目的有效 PNG 图标字节，单条失败静默跳过不影响其余条目。
+func (c *Client) FetchIcons(ctx context.Context, entries []Entry) map[string][]byte {
+	if c == nil || len(entries) == 0 {
+		return nil
+	}
+	unique := make([]Entry, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		u := strings.TrimSpace(e.IconURL)
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		unique = append(unique, e)
+	}
+	if len(unique) == 0 {
+		return nil
+	}
+	out := make(map[string][]byte, len(unique))
+	var mu sync.Mutex
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for _, entry := range unique {
+		e := entry
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+			if raw, err := c.FetchIcon(ctx, e); err == nil && len(raw) > 0 {
+				mu.Lock()
+				out[e.IconURL] = raw
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
 func (c *Client) setError(msg string) {
 	c.mu.Lock()
 	c.lastErr = msg

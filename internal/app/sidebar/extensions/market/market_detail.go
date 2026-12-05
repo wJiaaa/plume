@@ -42,9 +42,13 @@ func BuildDetailView(
 	ui.Column(c.Key("market-detail-center")).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Column(c.Key("market-detail-body")).FillWidth().MaxWidth(760).
 			Padding(theme.Space20, 0, theme.Space32, 0).Gap(theme.Space20).Children(func() {
-			// 1. 头部：56px 图标 + 名称、简介、作者/版本/标签与动作按钮。
+			// 1. 头部：56px 真实 PNG Logo 或彩底标记 + 名称、简介、作者/版本/标签与动作按钮。
 			ui.Row(c.Key("market-detail-head")).FillWidth().AlignItems(ui.Start).Gap(theme.Space16).Children(func() {
-				BuildTintMark(c, p, entry.Name, 56, p.RCard, false)
+				var logo *ui.Bitmap
+				if st.Market.Icons != nil {
+					logo = st.Market.Icons[entry.IconURL]
+				}
+				BuildEntryIcon(c, p, entry.Name, logo, 56, p.RCard, false)
 
 				ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space6).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {

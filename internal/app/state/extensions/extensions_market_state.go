@@ -46,6 +46,7 @@ type HubMarketState struct {
 	CatalogLoading bool
 	BusyEntryID    string
 	Readmes        map[string]string
+	Icons          map[string]*ui.Bitmap
 	ReadmeLoading  string
 	ReadmeError    string
 	LastWidth      float32
@@ -64,6 +65,9 @@ func (m *HubMarketState) EnsureInit() {
 	}
 	if m.Readmes == nil {
 		m.Readmes = map[string]string{}
+	}
+	if m.Icons == nil {
+		m.Icons = map[string]*ui.Bitmap{}
 	}
 }
 
@@ -170,5 +174,39 @@ func (m *HubMarketState) ResolveProject(options []ProjectOption) *ProjectOption 
 		}
 	}
 	m.SelectedProjectPath = ""
+	return nil
+}
+
+// IconFor 按缓存键（URL 或 "file:<dir>"）查找已解码的位图图标。
+func (m *HubMarketState) IconFor(key string) *ui.Bitmap {
+	if m == nil || len(m.Icons) == 0 || strings.TrimSpace(key) == "" {
+		return nil
+	}
+	return m.Icons[key]
+}
+
+// IconForEntryOrID 优先按本地目录或图标 URL 查找已解码位图，未命中时再按市场目录中同名条目的图标 URL 兜底。
+func (m *HubMarketState) IconForEntryOrID(id, root, iconURL string) *ui.Bitmap {
+	if m == nil || len(m.Icons) == 0 {
+		return nil
+	}
+	if r := strings.TrimSpace(root); r != "" {
+		if bmp := m.Icons["file:"+r]; bmp != nil {
+			return bmp
+		}
+	}
+	if u := strings.TrimSpace(iconURL); u != "" {
+		if bmp := m.Icons[u]; bmp != nil {
+			return bmp
+		}
+	}
+	cleanID := strings.TrimPrefix(strings.TrimSpace(id), "market:")
+	if cleanID != "" {
+		if e, ok := m.Catalog.FindEntry(cleanID); ok && e.IconURL != "" {
+			if bmp := m.Icons[e.IconURL]; bmp != nil {
+				return bmp
+			}
+		}
+	}
 	return nil
 }

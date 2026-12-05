@@ -9,6 +9,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -287,5 +290,45 @@ func TestInstallRejectsChecksumMismatchAndTarTraversalOrSymlink(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "links are not allowed") {
 		t.Fatalf("tar 符号链接必须拦截，got=%v", err)
+	}
+}
+
+func TestFetchIconsValidatesPNGAndCaches(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.NRGBA{R: 59, G: 130, B: 246, A: 255})
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	validPNG := pngBuf.Bytes()
+
+	var pngHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok.png":
+			pngHits.Add(1)
+			_, _ = w.Write(validPNG)
+		case "/bad.png":
+			_, _ = w.Write([]byte("not-a-png-header"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/marketplace.json"})
+	entries := []Entry{
+		{ID: "a", IconURL: srv.URL + "/ok.png"},
+		{ID: "b", IconURL: srv.URL + "/bad.png"},
+		{ID: "c", IconURL: srv.URL + "/missing.png"},
+	}
+	got := client.FetchIcons(context.Background(), entries)
+	if len(got) != 1 || !bytes.Equal(got[srv.URL+"/ok.png"], validPNG) {
+		t.Fatalf("应仅返回合法 PNG 图标并丢弃非 PNG/404，got=%d", len(got))
+	}
+	// 第二次调用应命中内存图标缓存，不再发起网络请求。
+	got2 := client.FetchIcons(context.Background(), entries)
+	if len(got2) != 1 || pngHits.Load() != 1 {
+		t.Fatalf("图标二次读取应命中缓存，hits=%d len=%d", pngHits.Load(), len(got2))
 	}
 }

@@ -106,6 +106,7 @@ func loadExtensionsHubSnapshot(s *state.App, cwd string) *extensionsHubSnapshot 
 	cache.plugins = plugins
 	cache.connectors = connectors
 	cache.magpieSum = magpieSum
+	loadLocalSkillBundleIconsAsync(s, skillRes)
 	return cache
 }
 
@@ -309,6 +310,7 @@ func ensureMarketCatalogAsync(s *state.App, force bool) {
 			s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = false
 			s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
 		})
+		decodeAndCommitMarketIcons(s, pctx, client, snap.Entries)
 	}()
 }
 

@@ -6,14 +6,19 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/memory"
+	"plume/internal/core/commands/skills"
 	"plume/internal/core/llm"
 )
 
@@ -253,4 +258,71 @@ func readBoundedMemoryPreview(path string, maxBytes int64) (string, bool, error)
 	}
 	notice := fmt.Sprintf("\n\n[… 文件超过 %d KiB，预览已截断；请使用「在系统中打开」查看完整内容 …]", maxBytes/1024)
 	return string(cut) + notice, true, nil
+}
+
+func decodeAndCommitMarketIcons(s *state.App, pctx context.Context, client *coremarket.Client, entries []coremarket.Entry) {
+	if s == nil || client == nil || len(entries) == 0 {
+		return
+	}
+	rawIcons := client.FetchIcons(pctx, entries)
+	if len(rawIcons) == 0 {
+		return
+	}
+	decoded := make(map[string]*ui.Bitmap, len(rawIcons))
+	for u, b := range rawIcons {
+		if bmp, err := ui.DecodeBitmap(b); err == nil && bmp != nil {
+			decoded[u] = bmp
+		}
+	}
+	commitDecodedMarketIcons(s, decoded)
+}
+
+func loadLocalSkillBundleIconsAsync(s *state.App, skillRes skills.SkillLoadResult) {
+	if s == nil {
+		return
+	}
+	var missing []string
+	seen := map[string]bool{}
+	for _, sk := range skillRes.Skills {
+		if sk.Plugin == nil || strings.TrimSpace(sk.Plugin.Root) == "" {
+			continue
+		}
+		root := filepath.Clean(sk.Plugin.Root)
+		if seen[root] {
+			continue
+		}
+		seen[root] = true
+		if s.AgentRuntime.ExtensionsHub.Market.IconFor("file:"+root) != nil {
+			continue
+		}
+		missing = append(missing, root)
+	}
+	if len(missing) == 0 {
+		return
+	}
+	go func() {
+		decoded := make(map[string]*ui.Bitmap, len(missing))
+		for _, root := range missing {
+			raw, err := os.ReadFile(filepath.Join(root, "icon.png"))
+			if err != nil || len(raw) == 0 {
+				continue
+			}
+			if bmp, err := ui.DecodeBitmap(raw); err == nil && bmp != nil {
+				decoded["file:"+root] = bmp
+			}
+		}
+		commitDecodedMarketIcons(s, decoded)
+	}()
+}
+
+func commitDecodedMarketIcons(s *state.App, decoded map[string]*ui.Bitmap) {
+	if s == nil || len(decoded) == 0 {
+		return
+	}
+	postUI(s, func() {
+		s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
+		for k, bmp := range decoded {
+			s.AgentRuntime.ExtensionsHub.Market.Icons[k] = bmp
+		}
+	})
 }

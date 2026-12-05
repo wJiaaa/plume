@@ -127,7 +127,7 @@ func buildSkillBundleCard(
 	c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost,
 	grp skillDirGroup, lbl Labels, reduced bool,
 ) {
-	anyOn, colID, desc := false, grp.id, ""
+	anyOn, colID, desc, bundleRoot, bundleID := false, grp.id, "", "", grp.id
 	names := make([]string, 0, len(grp.items))
 	for _, sk := range grp.items {
 		if sk.Enabled {
@@ -137,8 +137,16 @@ func buildSkillBundleCard(
 		if sk.Collection != "" {
 			colID = sk.Collection
 		}
-		if desc == "" && sk.Plugin != nil && sk.Plugin.Description != "" {
-			desc = sk.Plugin.Description
+		if sk.Plugin != nil {
+			if desc == "" && sk.Plugin.Description != "" {
+				desc = sk.Plugin.Description
+			}
+			if bundleRoot == "" && sk.Plugin.Root != "" {
+				bundleRoot = filepath.Clean(sk.Plugin.Root)
+			}
+			if sk.Plugin.ID != "" {
+				bundleID = sk.Plugin.ID
+			}
 		}
 	}
 	if desc == "" {
@@ -151,7 +159,7 @@ func buildSkillBundleCard(
 	p.Hover(card.Background(bg).Border(1, border))
 
 	card.Children(func() {
-		extmarket.BuildTintMark(c, p, grp.title, 40, p.RBtn, dimmed)
+		extmarket.BuildEntryIcon(c, p, grp.title, st.Market.IconForEntryOrID(bundleID, bundleRoot, ""), 40, p.RBtn, dimmed)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).MinHeight(26).Children(func() {
 				openBtn := ui.ButtonBase(c.Key("ext-skill-bundle-open-" + grp.id)).Grow(1).MinWidth(0).

@@ -76,6 +76,18 @@ func FirstMarkLetter(name string) string {
 	return "?"
 }
 
+// BuildEntryIcon 优先渲染已解码的真实 PNG Logo（圆角裁剪），无图时优雅回退 6 色首字母标记。
+func BuildEntryIcon(c *ui.Context, p theme.Palette, name string, bmp *ui.Bitmap, size, radius float32, dimmed bool) {
+	if bmp != nil {
+		img := ui.Image(c, bmp).Size(size, size).Radius(radius).Fit(ui.Cover).Shrink(0)
+		if dimmed {
+			img.Opacity(0.55)
+		}
+		return
+	}
+	BuildTintMark(c, p, name, size, radius, dimmed)
+}
+
 // BuildTintMark 绘制 40×40（或指定尺寸）圆角首字母彩底标记，支持禁用态淡化。
 func BuildTintMark(c *ui.Context, p theme.Palette, name string, size, radius float32, dimmed bool) {
 	tint := TintForName(p, name)
