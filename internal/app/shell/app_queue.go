@@ -31,6 +31,11 @@ func (a *app) submitComposer(raw string, later bool, setText func(string)) {
 		a.sendFromComposerCore(raw, later, setText)
 		return
 	}
+	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' &&
+		a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.HasSlashCommand(inv.Name) {
+		a.sendFromComposerCore(raw, later, setText)
+		return
+	}
 	view := a.CurrentView()
 	loading := view != nil && view.Loading
 	_, hasModel := a.ActiveModel()
@@ -64,6 +69,11 @@ func (a *app) sendFromComposerCore(text string, later bool, setText func(string)
 				a.sendFromComposerCore(task, later, setText)
 			})
 			return
+		default:
+			if a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.ExecuteSlashCommand(a.ActiveSessionID(), inv.Name, inv.Rest) {
+				chatcomposer.ClearComposerDraft(&a.App, setText)
+				return
+			}
 		}
 	}
 	if note, ok := turnhost.ParseAtCompactCommand(strings.TrimSpace(text)); ok {

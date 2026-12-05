@@ -7,6 +7,11 @@ import (
 	"sync"
 	"sync/atomic"
 
+	collabreview "plume/internal/app/shell/builtin/collab/review"
+	collabsessions "plume/internal/app/shell/builtin/collab/sessions"
+	collabsidechat "plume/internal/app/shell/builtin/collab/sidechat"
+	collabspawnsession "plume/internal/app/shell/builtin/collab/spawnsession"
+	collabsubagents "plume/internal/app/shell/builtin/collab/subagents"
 	"plume/internal/app/shell/builtin/splitview"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -42,10 +47,15 @@ func forgetSyncer(reg *stateplugins.Registry) {
 }
 
 // defaultBuiltinPlugins 返回随桌面端启动自动注册的进程内原生内置插件清单。
-// M1 默认挂入 plume.split-view，后续 M2（多会话协作）与 M3（定时任务）在此依次扩展。
+// 包含 M1 双会话分屏与 M3+M4 多会话协作五插件（子智能体、侧边聊天、派生会话、会话互通、代码审阅）。
 func defaultBuiltinPlugins(a *state.App) []stateplugins.BuiltinPlugin {
 	return []stateplugins.BuiltinPlugin{
 		splitview.New(a),
+		collabsubagents.New(a),
+		collabsidechat.New(a),
+		collabspawnsession.New(a),
+		collabsessions.New(a),
+		collabreview.New(a),
 	}
 }
 
@@ -85,7 +95,9 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, list ...stateplugi
 		return a.Prefs.PluginEnabled(id, defaultEnabled)
 	})
 
-	syncAgentContributions(a, reg, registered, syncer)
+	// 先同步各插件初始启用开关与会话工具过滤器，再 ActivateAll，使各插件打开持久化存储与运行时后再注册工具/钩子，
+	// 避免 agent.Registry 绑定到 Activate 之前的临时内存实例。
+	prepareAgentPluginStates(a, reg, registered)
 
 	if actErr := reg.ActivateAll(func(pluginID string) stateplugins.HostContext {
 		return newHostContextWithSync(a, reg, pluginID, syncer)
@@ -93,12 +105,14 @@ func InitWithPlugins(a *state.App, rt *pluginruntime.Runtime, list ...stateplugi
 		errs = append(errs, actErr)
 	}
 
+	syncAgentContributions(a, reg, registered)
+
 	// 启动阶段完成激活后再开启偏好自动持久化，避免每次冷启动无改动覆盖 preferences.json。
 	persistReady.Store(true)
 	return errors.Join(errs...)
 }
 
-func syncAgentContributions(a *state.App, reg *stateplugins.Registry, list []stateplugins.BuiltinPlugin, syncer *runtimeSync) {
+func prepareAgentPluginStates(a *state.App, reg *stateplugins.Registry, list []stateplugins.BuiltinPlugin) {
 	if a == nil || a.Agent == nil || a.Agent.Registry() == nil {
 		return
 	}
@@ -108,19 +122,36 @@ func syncAgentContributions(a *state.App, reg *stateplugins.Registry, list []sta
 			continue
 		}
 		id := p.Manifest().ID
-		if ac, ok := p.(stateplugins.AgentContributor); ok {
-			for _, tool := range ac.AgentTools() {
-				agentReg.RegisterPluginTool(id, tool)
-			}
-			for _, hook := range ac.AgentHooks() {
-				if syncer.markHookRegistered(id, hook.Name) {
-					agentReg.RegisterPluginHook(id, hook)
-				}
-			}
-		}
 		agentReg.SetPluginEnabled(id, reg.IsEnabled(id))
 	}
 	a.Agent.SetSessionToolFilter(reg.SessionToolFilter())
+}
+
+func syncAgentContributions(a *state.App, reg *stateplugins.Registry, list []stateplugins.BuiltinPlugin) {
+	if a == nil || a.Agent == nil || a.Agent.Registry() == nil {
+		return
+	}
+	for _, p := range list {
+		syncPluginAgentContribution(a, reg, p)
+	}
+	a.Agent.SetSessionToolFilter(reg.SessionToolFilter())
+}
+
+func syncPluginAgentContribution(a *state.App, reg *stateplugins.Registry, p stateplugins.BuiltinPlugin) {
+	if a == nil || a.Agent == nil || a.Agent.Registry() == nil || p == nil {
+		return
+	}
+	agentReg := a.Agent.Registry()
+	id := p.Manifest().ID
+	if ac, ok := p.(stateplugins.AgentContributor); ok {
+		for _, tool := range ac.AgentTools() {
+			agentReg.RegisterPluginTool(id, tool)
+		}
+		for _, hook := range ac.AgentHooks() {
+			agentReg.RegisterPluginHook(id, hook)
+		}
+	}
+	agentReg.SetPluginEnabled(id, reg.IsEnabled(id))
 }
 
 // SetPluginEnabled 在运行期带完整宿主上下文热启用或热停用指定内置插件。
@@ -130,9 +161,17 @@ func SetPluginEnabled(a *state.App, pluginID string, enabled bool) error {
 	}
 	reg := a.AgentRuntime.Plugins
 	syncer := syncerFor(reg)
-	return reg.SetEnabled(pluginID, enabled, func(id string) stateplugins.HostContext {
+	if err := reg.SetEnabled(pluginID, enabled, func(id string) stateplugins.HostContext {
 		return newHostContextWithSync(a, reg, id, syncer)
-	})
+	}); err != nil {
+		return err
+	}
+	if enabled {
+		if p, ok := reg.Plugin(pluginID); ok {
+			syncPluginAgentContribution(a, reg, p)
+		}
+	}
+	return nil
 }
 
 // WirePluginBus 预留给 M1/M3 将内置插件协同回调挂入 state.Bus，并确保设置页热启停槽已就绪。

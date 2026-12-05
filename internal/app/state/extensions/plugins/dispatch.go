@@ -4,6 +4,7 @@ package plugins
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -220,6 +221,20 @@ func (r *Registry) SlashCommands(m locales.Messages) []commands.Entry {
 func (r *Registry) HandleGlobalShortcut(c *ui.Context, activeSessionID string) bool {
 	for _, cc := range r.CommandContributors() {
 		if cc.HandleGlobalShortcut(c, activeSessionID) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasSlashCommand 报告任意已启用插件是否声明了指定名称的斜杠命令（忽略大小写与前导 /）。
+func (r *Registry) HasSlashCommand(name string) bool {
+	target := strings.TrimPrefix(strings.TrimSpace(name), "/")
+	if target == "" {
+		return false
+	}
+	for _, entry := range r.SlashCommands(locales.Messages{}) {
+		if strings.EqualFold(strings.TrimSpace(entry.Name), target) {
 			return true
 		}
 	}

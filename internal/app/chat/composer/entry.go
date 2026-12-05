@@ -111,6 +111,10 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	pc.ac.SlashWasActive = false
 	*pc.histCursor = -1
 	pc.draft.InputHistoryBackup = ""
+	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && inv.Trigger == '/' &&
+		a.AgentRuntime.Plugins != nil && a.AgentRuntime.Plugins.ExecuteSlashCommand(pc.sid, inv.Name, inv.Rest) {
+		return
+	}
 	if a.Bus.SendMessageToViewWithDelivery != nil {
 		a.Bus.SendMessageToViewWithDelivery(targetView, true, raw, atts, qs, "", later)
 	}

@@ -471,15 +471,20 @@ func TestAgentResourceDotPathAndToolsAndPromptHook(t *testing.T) {
 	if len(tools) != 3 {
 		t.Fatalf("expected 3 tools, got %d", len(tools))
 	}
-	// 校验 ToolMeta 与 TopLevelOnly 契约。
+	// 校验 ToolMeta 与 TopLevelOnly 契约：仅 task 声明 Kind=="delegate"，防止审阅等插件按 delegate 动态发现时误选中控制工具。
+	wantKinds := map[string]prompt.ToolKind{
+		"task":          ToolKindDelegate,
+		"stop_subagent": prompt.ToolKindJob,
+		"yield":         "",
+	}
 	for _, tool := range tools {
 		mp, ok := tool.(agent.ToolMetadataProvider)
 		if !ok {
 			t.Fatalf("tool %s missing ToolMetadataProvider", tool.Definition().Name)
 		}
 		meta := mp.Meta()
-		if meta.Plugin != PluginID || !meta.Builtin || meta.Kind != ToolKindDelegate {
-			t.Fatalf("tool %s unexpected meta: %+v", tool.Definition().Name, meta)
+		if meta.Plugin != PluginID || !meta.Builtin || meta.Kind != wantKinds[tool.Definition().Name] {
+			t.Fatalf("tool %s unexpected meta: %+v wantKind=%q", tool.Definition().Name, meta, wantKinds[tool.Definition().Name])
 		}
 	}
 

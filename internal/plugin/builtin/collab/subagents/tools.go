@@ -142,7 +142,7 @@ func (t *stopSubagentTool) Meta() prompt.ToolMeta {
 		Name:    "stop_subagent",
 		Plugin:  PluginID,
 		Builtin: true,
-		Kind:    ToolKindDelegate,
+		Kind:    prompt.ToolKindJob,
 	}
 }
 
@@ -206,7 +206,6 @@ func (t *yieldTool) Meta() prompt.ToolMeta {
 		Name:    "yield",
 		Plugin:  PluginID,
 		Builtin: true,
-		Kind:    ToolKindDelegate,
 	}
 }
 

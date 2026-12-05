@@ -147,6 +147,12 @@ func (r *Registry) ActivateAll(ctxFactory func(pluginID string) HostContext) err
 			hctx = ctxFactory(e.manifest.ID)
 		}
 		err := e.plugin.Activate(hctx)
+		toolCount := -1
+		if err == nil {
+			if ac, ok := e.plugin.(AgentContributor); ok {
+				toolCount = len(ac.AgentTools())
+			}
+		}
 		r.mu.Lock()
 		cb := r.onStateChange
 		if err != nil {
@@ -157,6 +163,9 @@ func (r *Registry) ActivateAll(ctxFactory func(pluginID string) HostContext) err
 		} else {
 			e.active = true
 			e.lastErr = ""
+			if toolCount >= 0 {
+				e.toolCount = toolCount
+			}
 		}
 		enabledNow := e.enabled
 		r.mu.Unlock()
@@ -213,10 +222,17 @@ func (r *Registry) SetEnabled(id string, enabled bool, ctxFactory func(pluginID 
 			}
 			return err
 		}
+		toolCount := -1
+		if ac, ok := entry.plugin.(AgentContributor); ok {
+			toolCount = len(ac.AgentTools())
+		}
 		r.mu.Lock()
 		entry.enabled = true
 		entry.active = true
 		entry.lastErr = ""
+		if toolCount >= 0 {
+			entry.toolCount = toolCount
+		}
 		cb := r.onStateChange
 		r.mu.Unlock()
 		if cb != nil {

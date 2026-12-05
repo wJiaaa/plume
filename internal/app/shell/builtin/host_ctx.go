@@ -20,26 +20,7 @@ import (
 var _ stateplugins.HostContext = (*HostContext)(nil)
 
 type runtimeSync struct {
-	prefsMu         sync.Mutex
-	registeredHooks map[string]struct{}
-	hooksMu         sync.Mutex
-}
-
-func (s *runtimeSync) markHookRegistered(pluginID, hookName string) bool {
-	if s == nil || strings.TrimSpace(hookName) == "" {
-		return true
-	}
-	key := strings.TrimSpace(pluginID) + "\x00" + strings.TrimSpace(hookName)
-	s.hooksMu.Lock()
-	defer s.hooksMu.Unlock()
-	if s.registeredHooks == nil {
-		s.registeredHooks = map[string]struct{}{}
-	}
-	if _, exists := s.registeredHooks[key]; exists {
-		return false
-	}
-	s.registeredHooks[key] = struct{}{}
-	return true
+	prefsMu sync.Mutex
 }
 
 // HostContext 为单个内置插件提供最小宿主能力门面，内部封装 *state.App 而不向 state/plugins 泄漏。
@@ -223,13 +204,10 @@ func (h *HostContext) RegisterAgentTool(t agent.Tool) {
 	}
 }
 
-// RegisterAgentHook 以当前插件命名空间向核心 Agent 注册表动态注册循环钩子（具名钩子按插件去重防热启停重复叠加）。
+// RegisterAgentHook 以当前插件命名空间向核心 Agent 注册表动态注册循环钩子（具名钩子由 agent.Registry 原地去重覆盖）。
 func (h *HostContext) RegisterAgentHook(hook agent.Hook) {
 	reg := h.AgentRegistry()
 	if reg == nil {
-		return
-	}
-	if !h.syncer.markHookRegistered(h.pluginID, hook.Name) {
 		return
 	}
 	reg.RegisterPluginHook(h.pluginID, hook)

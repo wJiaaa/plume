@@ -67,14 +67,25 @@ func (r *Registry) RegisterPluginTool(pluginID string, t Tool) {
 }
 
 // RegisterPluginHook 以插件命名空间 pluginID 注册循环钩子；pluginID 为空表示核心钩子。
+// 具名钩子按 (pluginID, hook.Name) 原地覆盖更新，既防止热启停重复叠加，又确保重新激活后绑定最新实例。
 func (r *Registry) RegisterPluginHook(pluginID string, h Hook) {
 	if r == nil {
 		return
 	}
+	pid := strings.TrimSpace(pluginID)
+	name := strings.TrimSpace(h.Name)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if name != "" {
+		for i, existing := range r.hooks {
+			if existing.pluginID == pid && strings.TrimSpace(existing.hook.Name) == name {
+				r.hooks[i].hook = h
+				return
+			}
+		}
+	}
 	r.hooks = append(r.hooks, hookEntry{
-		pluginID: strings.TrimSpace(pluginID),
+		pluginID: pid,
 		hook:     h,
 	})
 }

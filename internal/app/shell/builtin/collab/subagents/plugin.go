@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
+	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/tokens/icons"
@@ -155,8 +156,30 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 
 	if p.app != nil && p.app.Agent != nil {
 		if router := p.app.Agent.ResourceRouter(); router != nil {
-			// 重启热启用时 scheme 已注册属幂等无害，忽略重复错误。
-			_ = router.Register(reg.ResourceHandler())
+			baseHandler := reg.ResourceHandler()
+			// 通过稳定代理处理器动态委派到当前 p.Registry()，确保热停用/重新启用后仍路由到最新调度器。
+			_ = router.Register(&resources.FuncHandler{
+				SchemeName: baseHandler.Scheme(),
+				Desc:       baseHandler.Description(),
+				ListFn: func(ctx context.Context, scope resources.Scope) ([]resources.Entry, error) {
+					if !p.enabled.Load() {
+						return nil, nil
+					}
+					if cur := p.Registry(); cur != nil {
+						return cur.ResourceHandler().List(ctx, scope)
+					}
+					return nil, nil
+				},
+				ResolveFn: func(ctx context.Context, parsed resources.ParsedURL, scope resources.Scope) (resources.Resource, error) {
+					if !p.enabled.Load() {
+						return resources.Resource{}, resources.ErrNotFound
+					}
+					if cur := p.Registry(); cur != nil {
+						return cur.ResourceHandler().Resolve(ctx, parsed, scope)
+					}
+					return resources.Resource{}, resources.ErrNotFound
+				},
+			})
 		}
 	}
 

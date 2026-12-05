@@ -136,7 +136,7 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 
 	switch item.Kind {
 	case state.AcKindClear, state.AcKindManage, state.AcKindCommand:
-		entries := kit.SlashCommandEntries(locales.In(i18n.Locale()), ac.Commands)
+		entries := a.slashCommandEntries(locales.In(i18n.Locale()), ac.Commands)
 		if resolved, ok := commands.ResolveEntry(entries, trig.Query); ok &&
 			strings.EqualFold(resolved.Name, itemCommandName(item)) {
 			ac.Dismissed = trig
@@ -153,6 +153,34 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	default:
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
 	}
+}
+
+// slashCommandEntries 汇总内置斜杠命令、磁盘自定义命令与已启用内置插件注册的斜杠命令（按小写名称去重）。
+func (a *view) slashCommandEntries(m locales.Messages, disk []commands.DiskCommand) []commands.Entry {
+	all := kit.SlashCommandEntries(m, disk)
+	if a.AgentRuntime.Plugins == nil {
+		return all
+	}
+	extra := a.AgentRuntime.Plugins.SlashCommands(m)
+	if len(extra) == 0 {
+		return all
+	}
+	seen := make(map[string]struct{}, len(all))
+	for _, e := range all {
+		seen[strings.ToLower(strings.TrimSpace(e.Name))] = struct{}{}
+	}
+	for _, e := range extra {
+		key := strings.ToLower(strings.TrimSpace(e.Name))
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		all = append(all, e)
+	}
+	return all
 }
 
 func (a *view) applyAutocompleteFromClick(c *ui.Context, item state.AcItem) {

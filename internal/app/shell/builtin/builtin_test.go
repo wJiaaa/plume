@@ -496,4 +496,22 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	if !reg.IsEnabled("plume.split-view") {
 		t.Fatal("expected plume.split-view enabled after re-enable")
 	}
+
+	// 验证 M3+M4 默认注册的全部 6 个进程内原生内置插件均已激活就绪。
+	wantIDs := []string{
+		"plume.split-view",
+		"plume.subagents",
+		"plume.side-chat",
+		"plume.spawn-session",
+		"plume.sessions",
+		"plume.review",
+	}
+	for _, id := range wantIDs {
+		if !reg.IsEnabled(id) {
+			t.Fatalf("expected default builtin plugin %q enabled after Init", id)
+		}
+		if reg.SettingsContributorFor(id) == nil {
+			t.Fatalf("expected default builtin plugin %q to implement SettingsContributor", id)
+		}
+	}
 }

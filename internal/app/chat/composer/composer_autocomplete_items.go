@@ -118,8 +118,10 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 		SkillsLen:     len(ac.Skills),
 	}
 	var items []state.AcItem
-	hasMentionPlugins := trig.Kind == state.TriggerAt && a.AgentRuntime.Plugins != nil && len(a.AgentRuntime.Plugins.MentionContributors()) > 0
-	if !hasMentionPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
+	hasDynamicPlugins := a.AgentRuntime.Plugins != nil &&
+		((trig.Kind == state.TriggerAt && len(a.AgentRuntime.Plugins.MentionContributors()) > 0) ||
+			(trig.Kind == state.TriggerSlash && len(a.AgentRuntime.Plugins.CommandContributors()) > 0))
+	if !hasDynamicPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
 		items = ac.Items
 	} else {
 		items = a.buildAutocompleteItemsFor(pc, locales.In(c.Locale()), trig, c.Now())
@@ -155,7 +157,7 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 	q := trig.Query
 	switch trig.Kind {
 	case state.TriggerSlash:
-		all := kit.SlashCommandEntries(m, ac.Commands)
+		all := a.slashCommandEntries(m, ac.Commands)
 		ranked := commands.RankEntries(all, q)
 		out := make([]state.AcItem, 0, len(ranked))
 		for _, entry := range ranked {
