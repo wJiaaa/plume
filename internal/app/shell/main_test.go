@@ -144,8 +144,8 @@ func TestWithoutMagpie(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.SettingsOpen || !h.tester.HasText(magpie.AgentDir(h.app.DataDir)) {
-		t.Errorf("应打开设置的模型页并写出 Agent 插件文件夹，画面上是 %q", h.tester.Texts())
+	if !h.app.SettingsOpen || h.app.SettingsSection != secModels || h.tester.HasText(magpie.AgentDir(h.app.DataDir)) {
+		t.Errorf("应打开设置的模型页且不再渲染 Magpie 插件目录说明，open=%v sec=%v 画面上是 %q", h.app.SettingsOpen, h.app.SettingsSection, h.tester.Texts())
 	}
 }
 

@@ -3,12 +3,14 @@ package providers
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -19,6 +21,121 @@ import (
 	"plume/internal/infra/locales"
 )
 
+type providerTestRun struct {
+	seq       uint64
+	cancel    context.CancelFunc
+	startedAt time.Time
+	target    string
+}
+
+type providerTestStore struct {
+	nextSeq uint64
+	runs    map[string]*providerTestRun
+}
+
+func providerTestKey(providerID, targetModelID string) string {
+	if targetModelID == "" {
+		return providerID
+	}
+	return providerID + "/" + targetModelID
+}
+
+func (a *view) testStore() *providerTestStore {
+	if s, ok := a.SettingsModels.ActiveTests.(*providerTestStore); ok && s != nil {
+		return s
+	}
+	s := &providerTestStore{runs: map[string]*providerTestRun{}}
+	a.SettingsModels.ActiveTests = s
+	return s
+}
+
+func (a *view) activeTestRun(providerID, targetModelID string) *providerTestRun {
+	s, ok := a.SettingsModels.ActiveTests.(*providerTestStore)
+	if !ok || s == nil {
+		return nil
+	}
+	return s.runs[providerTestKey(providerID, targetModelID)]
+}
+
+func (a *view) cancelProviderTest(providerID, targetModelID string) {
+	key := providerTestKey(providerID, targetModelID)
+	if s, ok := a.SettingsModels.ActiveTests.(*providerTestStore); ok && s != nil {
+		if run, exists := s.runs[key]; exists {
+			delete(s.runs, key)
+			if run.cancel != nil {
+				run.cancel()
+			}
+		}
+	}
+	if targetModelID == "" {
+		delete(a.SettingsModels.TestingProviders, providerID)
+	} else {
+		delete(a.SettingsModels.TestingModels, key)
+	}
+}
+
+// clearProviderTestResult 在连接参数变更、清密钥或删除/断开供应商时清理过时的测试状态，并取消进行中的旧探测。
+func (a *view) clearProviderTestResult(providerID string) {
+	a.cancelProviderTest(providerID, "")
+	delete(a.SettingsModels.ProviderTestResults, providerID)
+	prefix := providerID + "/"
+	if s, ok := a.SettingsModels.ActiveTests.(*providerTestStore); ok && s != nil {
+		for key, run := range s.runs {
+			if strings.HasPrefix(key, prefix) {
+				delete(s.runs, key)
+				if run.cancel != nil {
+					run.cancel()
+				}
+			}
+		}
+	}
+	for key := range a.SettingsModels.TestingModels {
+		if strings.HasPrefix(key, prefix) {
+			delete(a.SettingsModels.TestingModels, key)
+		}
+	}
+	for key := range a.SettingsModels.ModelTestResults {
+		if strings.HasPrefix(key, prefix) {
+			delete(a.SettingsModels.ModelTestResults, key)
+		}
+	}
+}
+
+func probeTargetDisplayName(p llm.ProviderConfig, targetModelID string) string {
+	if mod := ops.ResolveProviderProbeModel(p, targetModelID); mod != nil {
+		if strings.TrimSpace(mod.Name) != "" {
+			return strings.TrimSpace(mod.Name)
+		}
+		return mod.ModelID
+	}
+	if targetModelID != "" {
+		return targetModelID
+	}
+	return "/v1/models"
+}
+
+func formatProviderTestToast(m locales.Messages, providerName, target string, res llm.ProviderTestResult) ui.Toast {
+	label := strings.TrimSpace(res.Message)
+	if label == "" {
+		label = target
+	}
+	if label == "" {
+		label = providerName
+	}
+	if res.OK {
+		title := fmt.Sprintf("%s · %s", m.ProviderTestPassed(), label)
+		if res.LatencyMs > 0 {
+			title = fmt.Sprintf("%s · %s (%dms)", m.ProviderTestPassed(), label, res.LatencyMs)
+		}
+		return ui.Toast{Title: title, Type: "success"}
+	}
+	title := m.ProviderTestFailed()
+	if strings.TrimSpace(providerName) != "" {
+		title = fmt.Sprintf("%s · %s", m.ProviderTestFailed(), providerName)
+	}
+	return ui.Toast{Title: title, Description: res.Message, Type: "error"}
+}
+
 func (a *view) runProviderTest(providerID, targetModelID string) {
 	if providerID == providers.ChatGPTProviderID && a.SettingsModels.ChatgptDeleting {
 		return
@@ -28,6 +145,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 		return
 	}
 	st := &a.SettingsModels
+	key := providerTestKey(providerID, targetModelID)
 	if targetModelID == "" {
 		if st.TestingProviders == nil {
 			st.TestingProviders = map[string]bool{}
@@ -37,14 +155,13 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 		}
 		st.TestingProviders[providerID] = true
 	} else {
-		fullKey := providerID + "/" + targetModelID
 		if st.TestingModels == nil {
 			st.TestingModels = map[string]bool{}
 		}
-		if st.TestingModels[fullKey] {
+		if st.TestingModels[key] {
 			return
 		}
-		st.TestingModels[fullKey] = true
+		st.TestingModels[key] = true
 	}
 
 	snap := *p
@@ -56,12 +173,46 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 	}
 	client := a.ProviderHTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = llm.DefaultStreamHTTPClient
 	}
+	probeCtx, cancel := context.WithCancel(context.Background())
+	target := probeTargetDisplayName(snap, targetModelID)
+	store := a.testStore()
+	store.nextSeq++
+	seq := store.nextSeq
+	store.runs[key] = &providerTestRun{
+		seq:       seq,
+		cancel:    cancel,
+		startedAt: time.Now(),
+		target:    target,
+	}
+
 	update := a.Update
+	if update != nil {
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-probeCtx.Done():
+					return
+				case <-ticker.C:
+					update(func() {})
+				}
+			}
+		}()
+	}
+
 	go func() {
-		res := ops.TestProviderConnection(context.Background(), snap, targetModelID, client)
-		update(func() {
+		defer cancel()
+		res := ops.TestProviderConnection(probeCtx, snap, targetModelID, client)
+		finish := func() {
+			cur := a.activeTestRun(providerID, targetModelID)
+			if cur == nil || cur.seq != seq {
+				// 已被用户取消或已被新一轮探测替换，直接丢弃旧回调。
+				return
+			}
+			delete(a.testStore().runs, key)
 			if providerID == providers.ChatGPTProviderID {
 				a.refreshChatGPTProviders()
 				a.rebuildModels()
@@ -73,14 +224,20 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 				}
 				a.SettingsModels.ProviderTestResults[providerID] = res
 			} else {
-				fullKey := providerID + "/" + targetModelID
-				delete(a.SettingsModels.TestingModels, fullKey)
+				delete(a.SettingsModels.TestingModels, key)
 				if a.SettingsModels.ModelTestResults == nil {
 					a.SettingsModels.ModelTestResults = map[string]llm.ProviderTestResult{}
 				}
-				a.SettingsModels.ModelTestResults[fullKey] = res
+				a.SettingsModels.ModelTestResults[key] = res
 			}
-		})
+			m := locales.In(i18n.Locale())
+			a.PushToast(formatProviderTestToast(m, snap.Name, target, res))
+		}
+		if update != nil {
+			update(finish)
+		} else {
+			finish()
+		}
 	}()
 }
 

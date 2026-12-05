@@ -179,7 +179,7 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 		})
 
 		// API Format
-		kit.BuildProviderFieldRow(c, m.ProviderApiFormat(), m.ProviderApiFormatDetail(), p, func() {
+		kit.BuildProviderFieldRow(c, m.ProviderApiFormat(), "", p, func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				selected := 1
 				for i, f := range providerAPIFormats {
@@ -196,11 +196,7 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 		})
 
 		// API Key + Test button
-		errNote := ""
-		if hasTestRes && !testRes.OK && !testing {
-			errNote = testRes.Message
-		}
-		kit.BuildProviderFieldRow(c, "API Key", errNote, p, func() {
+		kit.BuildProviderFieldRow(c, "API Key", "", p, func() {
 			ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
 				placeholder := "sk-…"
 				hasSavedKey := prov.HasKey || prov.APIKey != ""
@@ -288,5 +284,6 @@ func (a *view) buildProviderConnectionCard(c *ui.Context, prov llm.ProviderConfi
 				})
 			})
 		})
+		setproviders.BuildProviderTestFeedback(a.App, c, prov.ID, testing, hasTestRes, testRes, p, m)
 	})
 }

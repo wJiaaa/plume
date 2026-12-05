@@ -199,10 +199,9 @@ type SettingsModelsState struct {
 	ProviderTestResults map[string]llm.ProviderTestResult
 	TestingModels       map[string]bool
 	ModelTestResults    map[string]llm.ProviderTestResult
+	ActiveTests         any // 惰性持有 settings/providers 的运行态连接探测句柄与耗时信息
 	FetchingProviders   map[string]bool
 	FetchError          string
-
-	SetupExpanded bool
 
 	UpdatingCatalog bool
 	CatalogResult   *catalog.CatalogSyncResult

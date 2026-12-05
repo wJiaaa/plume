@@ -364,3 +364,8 @@ func CloseThinkingTimer(msg *ChatMessage) {
 		msg.ThinkingDurationMs = max(int64(1), time.Since(msg.ThinkingStartedAt).Milliseconds())
 	}
 }
+
+// DrawActionSpinner 绘制动作按钮与状态条的统一旋转指示器，并自动遵循当前减弱动效偏好。
+func (a *App) DrawActionSpinner(c *ui.Context, size float32, col ui.Color) {
+	anim.DrawActionSpinner(c, size, col, a.ReduceMotion(c))
+}

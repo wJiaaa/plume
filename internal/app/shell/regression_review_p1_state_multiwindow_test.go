@@ -97,18 +97,17 @@ func TestPopoutGitDialogIsolatedFromMainModalGuard(t *testing.T) {
 	}
 }
 
-// P1-14：断开 Magpie 后必须清零 setupExpanded 与旧测速结果。
+// P1-14：断开 Magpie 后必须退出连接态并清零旧测速结果。
 func TestDisconnectMagpieClearsSetupExpandedAndTestResult(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
-	h.app.SettingsModels.SetupExpanded = true
 	h.app.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{
 		state.MagpieVirtualProviderID: {OK: true},
 	}
 
 	h.app.disconnectMagpie()
-	if h.app.SettingsModels.SetupExpanded {
-		t.Fatal("disconnectMagpie 必须重置 setupExpanded，避免空列表永久粘滞")
+	if h.app.Gateway.Connected {
+		t.Fatal("disconnectMagpie 应将 Gateway.Connected 置为 false")
 	}
 	if _, exists := h.app.SettingsModels.ProviderTestResults[state.MagpieVirtualProviderID]; exists {
 		t.Fatal("disconnectMagpie 应清除残留的 magpie 测速结果")

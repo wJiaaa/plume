@@ -86,20 +86,8 @@ func (a *view) buildProviderModelsSection(c *ui.Context, prov llm.ProviderConfig
 				})
 			} else if !managed {
 				if !prov.ReadOnlyConnection {
-					fetchLabel := m.ProviderModelsFetch()
-					fetchIcon := icons.Download
-					if fetching {
-						fetchLabel = m.ProviderModelsFetching()
-						fetchIcon = icons.RefreshCw
-					}
-					action.Button(c, p, action.ButtonSpec{
-						Key:      "provider-fetch-models-" + prov.ID,
-						Label:    fetchLabel,
-						Icon:     fetchIcon,
-						Tone:     action.ToneGhost,
-						Size:     action.SizeSM,
-						Disabled: fetching || testingProvider,
-						OnClick:  func() { setproviders.RunProviderFetchModels(a.App, prov.ID) },
+					setproviders.BuildFetchModelsButton(a.App, c, "provider-fetch-models-"+prov.ID, fetching, testingProvider, p, m, func() {
+						setproviders.RunProviderFetchModels(a.App, prov.ID)
 					})
 				}
 				action.Button(c, p, action.ButtonSpec{
@@ -332,25 +320,7 @@ func (a *view) buildProviderModelRow(
 						})
 					} else {
 						ui.Row(c).Shrink(0).Gap(theme.Space2).AlignItems(ui.Center).Children(func() {
-							testIc := icons.Play
-							if testing {
-								testIc = icons.RefreshCw
-							}
-							testTip := m.ProviderModelsTestOne()
-							if isImage {
-								testTip = m.ProviderModelsTestImage()
-							}
-							action.IconButton(c, p, action.IconSpec{
-								Key:      rowKey + "-test",
-								Icon:     testIc,
-								Label:    m.ProviderModelsTestOne() + " " + mod.ModelID,
-								Tooltip:  testTip,
-								Size:     theme.HeightCompact,
-								IconSize: 12,
-								Tone:     action.IconToneGhost,
-								Disabled: testing,
-								OnClick:  func() { setproviders.RunProviderTest(a.App, prov.ID, modSnap.ModelID) },
-							})
+							setproviders.BuildModelTestButton(a.App, c, rowKey+"-test", prov.ID, modSnap.ModelID, isImage, testing, p, m)
 							menuOpen := st.RowMenuProviderID == prov.ID && st.RowMenuModelID == mod.ModelID
 							moreBtn := action.IconButton(c, p, action.IconSpec{
 								Key:         rowKey + "-more",

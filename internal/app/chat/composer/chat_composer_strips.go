@@ -310,8 +310,7 @@ func (a *view) buildConnectMagpieButtonFor(c *ui.Context, pc paneComposer, p the
 		ui.Text(c, m.ChatConnectMagpie()).FontSize(13).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
 	})
 	button.OnClick(func() {
-		a.SettingsModels.SetupExpanded = true
-		if a.Bus.SelectSettingsProvider != nil {
+		if a.Gateway.Connected && a.Bus.SelectSettingsProvider != nil {
 			a.Bus.SelectSettingsProvider(state.MagpieVirtualProviderID)
 		}
 		a.SettingsSection = state.SecModels

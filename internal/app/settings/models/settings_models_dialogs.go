@@ -93,7 +93,7 @@ func (a *view) buildProviderAddDialog(c *ui.Context, p theme.Palette, m locales.
 					}
 				})
 
-				form.Field(c, p, form.FieldSpec{Key: "padd-api-f", Label: m.ProviderApiFormat(), Hint: m.ProviderApiFormatDetail()}, func() {
+				form.Field(c, p, form.FieldSpec{Key: "padd-api-f", Label: m.ProviderApiFormat()}, func() {
 					ui.Row(c).AlignItems(ui.Center).Children(func() {
 						selected := 1
 						for i, f := range providerAPIFormats {
@@ -235,7 +235,11 @@ func (a *view) buildSettingsModelsConfirmDialogs(c *ui.Context, p theme.Palette,
 				st.DeleteModelsConf = nil
 				st.SelectingModels = false
 				st.SelectedModels = nil
-				setproviders.DeleteProviderModels(a.App, pid, ids)
+				if pid == setproviders.MagpieVirtualProviderID {
+					a.deleteMagpieModels(ids)
+				} else {
+					setproviders.DeleteProviderModels(a.App, pid, ids)
+				}
 			},
 		})
 	}
