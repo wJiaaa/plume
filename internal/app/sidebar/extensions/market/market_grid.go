@@ -8,13 +8,17 @@ package market
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/assets"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+var officialPluginBitmapCache sync.Map // map[string]*ui.Bitmap
 
 // GridColsForWidth 按 Electron @container 断点（42rem=672px / 64rem=1024px）决定卡片网格列数。
 func GridColsForWidth(width float32) int {
@@ -124,13 +128,91 @@ func SemanticGlyphFor(name string) *ui.SVG {
 	return fallback[sum%len(fallback)]
 }
 
-// BuildEntryIcon 优先渲染已解码的真实 PNG Logo（圆角裁剪并带极克制微描边），无图时渲染精致语义矢量徽章（严禁单字符占位）。
+// OfficialPluginIconKeyFor 按扩展/技能/连接器名称精准语义匹配内嵌的 23 枚 Plume 官方设计师 192×192 原版 PNG 键名。
+func OfficialPluginIconKeyFor(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	rules := []struct {
+		keys []string
+		slug string
+	}{
+		{[]string{"browser", "chrome", "http", "fetch", "crawl", "url", "浏览"}, "browser"},
+		{[]string{"check", "audit", "review", "verify", "lint", "guard", "security", "approval", "审阅", "校验", "安全", "审批"}, "approval"},
+		{[]string{"health", "diagnostic", "metric", "pulse", "perf", "bench", "usage", "统计", "诊断", "健康"}, "diagnostics"},
+		{[]string{"hunt", "bug", "debug", "trace", "crash", "fix", "tool", "排障", "调试", "工具"}, "tools"},
+		{[]string{"learn", "study", "research", "wiki", "teach", "web", "search", "学习", "研究", "知识"}, "web"},
+		{[]string{"terminal", "cli", "shell", "bash", "ssh", "cmd", "console", "exec", "终端"}, "terminal"},
+		{[]string{"computer", "desktop", "screen", "capture", "gui", "window", "env", "preview", "桌面", "环境", "截屏"}, "environment"},
+		{[]string{"orchestr", "swarm", "workflow", "pipeline", "team", "multi", "agent", "subagent", "编排", "工作流", "智能体"}, "subagents"},
+		{[]string{"read", "pdf", "doc", "markdown", "note", "obsidian", "file", "文档", "阅读"}, "documents"},
+		{[]string{"think", "plan", "architect", "brain", "reason", "strategy", "思考", "规划", "架构"}, "plan"},
+		{[]string{"ui", "skin", "theme", "palette", "design", "style", "figma", "css", "visual", "frontend", "skill", "换肤", "外观", "界面"}, "skills"},
+		{[]string{"write", "prose", "copy", "draft", "polish", "blog", "translate", "prompt", "edit", "写作", "润色", "文案"}, "prompt"},
+		{[]string{"git", "branch", "commit", "diff", "merge", "worktree", "pr-", "pull-request"}, "git"},
+		{[]string{"mcp", "connect", "plug", "bridge", "sync", "hook", "webhook", "连接", "钩子"}, "mcp"},
+		{[]string{"script", "cron", "schedule", "timer", "auto", "定时", "脚本"}, "scripts"},
+		{[]string{"todo", "task", "checklist", "待办", "任务"}, "todo"},
+		{[]string{"side", "chat", "btw", "dialogue", "对话", "侧栏"}, "side-chat"},
+		{[]string{"spawn", "handoff", "session", "fork", "会话"}, "spawn-session"},
+		{[]string{"command", "slash", "命令"}, "commands"},
+		{[]string{"compact", "memory", "compress", "记忆", "压缩"}, "compaction"},
+		{[]string{"deliver", "release", "deploy", "publish", "ship", "交付", "发布"}, "delivery"},
+		{[]string{"ask", "question", "interview", "grill", "问答"}, "ask-user"},
+		{[]string{"title", "label", "name", "标题"}, "title"},
+	}
+	for _, r := range rules {
+		for _, k := range r.keys {
+			if strings.Contains(lower, k) {
+				return r.slug
+			}
+		}
+	}
+	all := assets.PluginIconKeys()
+	if len(all) == 0 {
+		return ""
+	}
+	sum := 0
+	for _, r := range lower {
+		sum += int(r)
+	}
+	if sum < 0 {
+		sum = -sum
+	}
+	return all[sum%len(all)]
+}
+
+// OfficialPluginBitmapFor 返回并缓存与名称语义匹配的官方 192×192 高清 PNG 位图（进程级懒解码，并发安全）。
+func OfficialPluginBitmapFor(name string) *ui.Bitmap {
+	slug := OfficialPluginIconKeyFor(name)
+	if slug == "" {
+		return nil
+	}
+	if cached, ok := officialPluginBitmapCache.Load(slug); ok {
+		bmp, _ := cached.(*ui.Bitmap)
+		return bmp
+	}
+	raw, ok := assets.PluginIconPNG(slug)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	bmp, err := ui.DecodeBitmap(raw)
+	if err != nil || bmp == nil {
+		return nil
+	}
+	actual, _ := officialPluginBitmapCache.LoadOrStore(slug, bmp)
+	res, _ := actual.(*ui.Bitmap)
+	return res
+}
+
+// BuildEntryIcon 优先渲染远端/本地真实 PNG Logo；无图时无缝回退至内嵌的 23 枚 Plume 官方 192×192 设计师 PNG（严禁单字符或廉价彩框）。
 func BuildEntryIcon(c *ui.Context, p theme.Palette, name string, bmp *ui.Bitmap, size, radius float32, dimmed bool) {
+	if bmp == nil {
+		bmp = OfficialPluginBitmapFor(name)
+	}
 	if bmp != nil {
 		wrap := ui.Box(c).Size(size, size).Radius(radius).
-			Border(1, p.LineSoft.Alpha(theme.Lerp(0.50, 0.72, p.DarkMix))).Clip().Shrink(0)
+			Border(1, p.LineSoft.Alpha(theme.Lerp(0.45, 0.65, p.DarkMix))).Clip().Shrink(0)
 		if dimmed {
-			wrap.Opacity(0.55)
+			wrap.Opacity(0.48)
 		}
 		wrap.Children(func() {
 			ui.Image(c, bmp).Fill().Fit(ui.Cover)
@@ -140,25 +222,24 @@ func BuildEntryIcon(c *ui.Context, p theme.Palette, name string, bmp *ui.Bitmap,
 	BuildTintMark(c, p, name, size, radius, dimmed)
 }
 
-// BuildTintMark 绘制精致的语义矢量图标圆角徽章（低饱和语义底色 + 细腻 1px 描边 + Lucide 矢量图标，支持禁用态淡化）。
+// BuildTintMark 优先渲染官方 192×192 设计师高清 PNG；仅极端解码异常时退回中性单色矢量图标槽。
 func BuildTintMark(c *ui.Context, p theme.Palette, name string, size, radius float32, dimmed bool) {
-	tint := TintForName(p, name)
-	bgAlpha := theme.Lerp(0.11, 0.16, p.DarkMix)
-	borderAlpha := theme.Lerp(0.20, 0.28, p.DarkMix)
-	fgAlpha := theme.Lerp(0.92, 0.96, p.DarkMix)
-	if dimmed {
-		bgAlpha = 0.06
-		borderAlpha = 0.12
-		fgAlpha = 0.45
+	if bmp := OfficialPluginBitmapFor(name); bmp != nil {
+		BuildEntryIcon(c, p, name, bmp, size, radius, dimmed)
+		return
 	}
-	iconSize := size * 0.48
+	iconSize := size * 0.46
 	if iconSize < 14 {
 		iconSize = 14
 	}
+	fg := p.InkMuted
+	if dimmed {
+		fg = p.InkFaint.Alpha(0.50)
+	}
 	ui.Box(c).Size(size, size).Radius(radius).
-		Background(tint.Alpha(bgAlpha)).Border(1, tint.Alpha(borderAlpha)).
-		Center().Shrink(0).Children(func() {
-		ui.Icon(c, SemanticGlyphFor(name)).Size(iconSize, iconSize).TextColor(tint.Alpha(fgAlpha))
+		Background(p.CardHover.Alpha(theme.Lerp(0.65, 0.72, p.DarkMix))).
+		Border(1, p.LineSoft.Alpha(0.85)).Center().Shrink(0).Children(func() {
+		ui.Icon(c, SemanticGlyphFor(name)).Size(iconSize, iconSize).TextColor(fg)
 	})
 }
 

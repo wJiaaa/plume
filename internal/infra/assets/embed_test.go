@@ -55,4 +55,23 @@ func TestEmbeddedBrandAssets(t *testing.T) {
 	if bytes.Equal(installerRaw, BrandLogoPNG()) {
 		t.Fatal("安装包图标源与运行时界面品牌图标应保持双套独立素材")
 	}
+
+	// 官方 23 枚插件/技能高清 PNG 图标资产完整性校验（≥192x192 合法 PNG）。
+	pKeys := PluginIconKeys()
+	if len(pKeys) != 23 {
+		t.Fatalf("应内嵌 23 枚官方插件/技能 PNG 图标，got=%d", len(pKeys))
+	}
+	for _, k := range pKeys {
+		raw, ok := PluginIconPNG(k)
+		if !ok || len(raw) == 0 || !bytes.HasPrefix(raw, pngSig) {
+			t.Fatalf("缺少或损坏官方图标 PNG：%s", k)
+		}
+		icfg, decErr := png.DecodeConfig(bytes.NewReader(raw))
+		if decErr != nil || icfg.Width < 192 || icfg.Height < 192 {
+			t.Fatalf("官方图标 %s 分辨率不合法：err=%v size=%dx%d", k, decErr, icfg.Width, icfg.Height)
+		}
+	}
+	if _, ok := PluginIconPNG("../logo"); ok {
+		t.Fatal("PluginIconPNG 必须拦截路径穿越键名")
+	}
 }

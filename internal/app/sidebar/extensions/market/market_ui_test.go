@@ -179,16 +179,17 @@ func TestBuildEntryIconRendersBitmapInsteadOfLetterFallback(t *testing.T) {
 func TestBuildTintMarkNeverRendersSingleLetterFallback(t *testing.T) {
 	p := testMarketPalette()
 	names := []string{"agent-browser-cli", "check", "health", "hunt", "learn", "orca-cli", "orca-computer-use", "orchestration", "read", "think", "ui", "write"}
-	seenGlyphs := map[*ui.SVG]bool{}
+	seenOfficial := map[string]bool{}
 	for _, n := range names {
-		g := SemanticGlyphFor(n)
-		if g == nil {
-			t.Fatalf("技能 %q 必须命中非空语义矢量图标", n)
+		slug := OfficialPluginIconKeyFor(n)
+		bmp := OfficialPluginBitmapFor(n)
+		if slug == "" || bmp == nil {
+			t.Fatalf("技能 %q 必须命中有效的官方 192x192 内嵌 PNG：slug=%q bmp=%v", n, slug, bmp)
 		}
-		seenGlyphs[g] = true
+		seenOfficial[slug] = true
 	}
-	if len(seenGlyphs) < 10 {
-		t.Fatalf("12 个不同领域的本地技能应命中多样化的语义矢量图标，got=%d", len(seenGlyphs))
+	if len(seenOfficial) < 12 {
+		t.Fatalf("12 个不同领域的本地技能应命中各不相同的官方高清 PNG 图标，got=%d (%v)", len(seenOfficial), seenOfficial)
 	}
 
 	tester := ui.NewTester(func(c *ui.Context) {

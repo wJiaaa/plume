@@ -595,6 +595,7 @@ ALLOWED_MATRIX = {
     "plume/internal/app/sidebar/extensions/market": {
         "plume/internal/app/state/extensions",
         "plume/internal/core/commands/market",
+        "plume/internal/infra/assets",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/atoms/feedback",
