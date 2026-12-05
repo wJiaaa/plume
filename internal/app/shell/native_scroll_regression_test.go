@@ -14,6 +14,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	stateext "plume/internal/app/state/extensions"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/llm"
 )
 
@@ -247,5 +249,116 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	h.tester.Frame()
 	if h.app.SettingsScroll.Y < 60 {
 		t.Fatalf("拖拽设置页独立 Overlay 滚动块应明显带动页面向下滚动，got Y=%.1f", h.app.SettingsScroll.Y)
+	}
+}
+
+func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.SidebarOpen = false
+
+	hub := &h.app.AgentRuntime.ExtensionsHub
+	hub.EnsureInit()
+	entries := make([]coremarket.Entry, 78)
+	for i := range entries {
+		entries[i] = coremarket.Entry{
+			ID:          fmt.Sprintf("market-conn-%02d", i),
+			Kind:        coremarket.KindConnector,
+			Name:        fmt.Sprintf("Connector Service %d", i+1),
+			Description: "连接器用于接入团队工作流、日程与知识库数据，实现自动化查询与写入操作。",
+			Author:      "Plume Official",
+			Category:    "工作流",
+			Version:     "1.2.0",
+		}
+	}
+	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
+	hub.Market.SetFilter(stateext.TabConnectors, stateext.FilterAll)
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(hub, stateext.TabConnectors)
+	h.tester.Frame()
+	h.tester.Frame()
+	h.settle()
+
+	if hub.HubScroll.MaxY < 2000 {
+		t.Fatalf("78 张连接器卡片市场页应产生完整滚动范围 MaxY>=2000，got=%.1f", hub.HubScroll.MaxY)
+	}
+	b := h.tester.Image().Bounds()
+	winW, winH := float32(b.Dx()), float32(b.Dy())
+	cx, cy := winW*0.55, winH*0.55
+
+	// 1. 顶部捕获静止基线并验证外接鼠标顶边滚轮零抽搐（像素 100% 字节一致）。
+	h.tester.Move(cx, cy)
+	h.tester.Frame()
+	for range 80 {
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	topRestPix := cropImageRegion(h.tester.Image(), 120, 120, int(winW)-40, int(winH)-60)
+	for range 3 {
+		h.tester.Wheel(cx, cy, 0, -40)
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	afterWheelPix := cropImageRegion(h.tester.Image(), 120, 120, int(winW)-40, int(winH)-60)
+	if !bytes.Equal(topRestPix, afterWheelPix) {
+		t.Fatal("顶部边界拨动外接鼠标滚轮绝不可产生任何抽搐像素变化")
+	}
+
+	// 2. 中段连续 45 帧触控板滚动并测量真实壳层单帧平均耗时，再拉回顶部撞边回弹。
+	scrollStart := time.Now()
+	for range 45 {
+		h.tester.Scroll(cx, cy, 0, 22)
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	scrollAvg := time.Since(scrollStart) / 45
+	t.Logf("完整桌面壳层 78 连接器卡片中段滚动单帧均值（含无头软件光栅）=%v, Y=%.1f, MaxY=%.1f", scrollAvg, hub.HubScroll.Y, hub.HubScroll.MaxY)
+	if hub.HubScroll.Y < 800 {
+		t.Fatalf("连续触控板向下滚动应推进至 Y>=800，got=%.1f", hub.HubScroll.Y)
+	}
+
+	// 滚回顶部并拉出橡皮筋后等待回弹归零（< 400ms）+ 滚条淡出，随后连续检查 10 帧像素完全静止零微颤。
+	hub.HubScroll.Y = 0
+	h.tester.Frame()
+	for range 3 {
+		h.tester.Scroll(cx, cy, 0, -40)
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	for range 90 {
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	settledPix := cropImageRegion(h.tester.Image(), 120, 120, int(winW)-40, int(winH)-60)
+	if !bytes.Equal(topRestPix, settledPix) {
+		t.Fatal("市场页顶部回弹收敛后画面像素必须与初始静止基线 100% 字节一致（零亚像素残留）")
+	}
+	for i := range 10 {
+		h.tester.Advance(16 * time.Millisecond)
+		nextPix := cropImageRegion(h.tester.Image(), 120, 120, int(winW)-40, int(winH)-60)
+		if !bytes.Equal(settledPix, nextPix) {
+			t.Fatalf("滚动停稳后第 %d 帧出现异常像素抖动", i+1)
+		}
+	}
+
+	// 3. 唤醒并真实拖拽最右侧 Overlay 滚动条滑块至中下部再回拖至中上部，验证每步零白屏。
+	// 主工作区外框右侧带 CardInset(8)+1px 边框，故市场滚动容器右缘热区位于 winW-14 附近。
+	edgeX := winW - 14
+	startY := float32(110)
+	h.tester.Move(edgeX, startY)
+	h.tester.Frame()
+	h.tester.Advance(64 * time.Millisecond)
+	h.tester.Press(edgeX, startY)
+	h.tester.Move(edgeX, winH*0.72)
+	h.tester.Frame()
+	h.tester.Move(edgeX, winH*0.38)
+	h.tester.Frame()
+	h.tester.Release(edgeX, winH*0.38)
+	h.tester.Frame()
+	if hub.HubScroll.Y < 300 {
+		t.Fatalf("拖拽市场页右侧 Overlay 滚动条应停在中段位置，got Y=%.1f", hub.HubScroll.Y)
+	}
+	visibleCards := 0
+	for i := range entries {
+		if r, ok := h.tester.Find(entries[i].Name); ok && r.Y+r.H > 0 && r.Y < winH {
+			visibleCards++
+		}
+	}
+	if visibleCards < 6 {
+		t.Fatalf("拖拽市场页右侧 Overlay 滚动条后视口内必须可见至少 6 张卡片（零白屏），got=%d at Y=%.1f", visibleCards, hub.HubScroll.Y)
 	}
 }

@@ -2,15 +2,18 @@ package market
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -206,5 +209,160 @@ func TestBuildTintMarkNeverRendersSingleLetterFallback(t *testing.T) {
 		if _, found := tester.Find(forbidden); found {
 			t.Fatalf("无图兜底严禁渲染单字符文字标记 %q", forbidden)
 		}
+	}
+}
+
+func TestCardGridWindowedCullsOffscreenRowsAndSupportsInstantJump(t *testing.T) {
+	p := testMarketPalette()
+	var hub stateext.HubState
+	hub.EnsureInit()
+	hub.SetTab(stateext.TabConnectors)
+	hub.Market.SetFilter(stateext.TabConnectors, stateext.FilterAll)
+	entries := make([]coremarket.Entry, 78)
+	for i := range entries {
+		entries[i] = coremarket.Entry{
+			ID:          fmt.Sprintf("conn-%02d", i),
+			Kind:        coremarket.KindConnector,
+			Name:        fmt.Sprintf("Connector Service %d", i+1),
+			Description: "连接器说明文字，用于验证大网格窗口化裁剪与高度稳定性。",
+			Author:      "Plume",
+			Category:    "工作流",
+		}
+	}
+	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
+
+	renderedCount := 0
+	tester := ui.NewTester(func(c *ui.Context) {
+		renderedCount = 0
+		c.Root().Background(p.Shell)
+		ui.Column(c).Fill().Children(func() {
+			layout.NativeScroll(c, p, "win-grid-test", &hub.HubScroll, layout.NativeScrollOptions{
+				OnScrollElement: func(sc ui.Element) {
+					if sb := sc.LayoutBounds(); sb.H > 0 {
+						hub.Market.ScrollViewH = sb.H
+					}
+				},
+			}, func() {
+				center := ui.Column(c.Key("win-grid-center")).FillWidth().Padding(0, 24, 48, 24)
+				if cb := center.LayoutBounds(); cb.H > 0 {
+					hub.Market.ScrollContentTop = cb.Y
+					hub.Market.ScrollContentReady = true
+				}
+				center.Children(func() {
+					BuildCardGridWindowed(c, "win-grid", 3, len(entries), hub.HubScroll.Y, hub.Market.ScrollContentTop, hub.Market.ScrollContentReady, hub.Market.ScrollViewH, func(idx int) {
+						renderedCount++
+						BuildCatalogCard(c, p, entries[idx], hub.Market.Catalog, nil, "", "其他", CatalogCallbacks{})
+					})
+				})
+			})
+		})
+	}, 1160, 760)
+	tester.Frame()
+	tester.Frame()
+
+	if renderedCount >= 54 {
+		t.Fatalf("78 张卡片大网格必须裁剪屏幕外行以保持 120Hz，got rendered=%d", renderedCount)
+	}
+	if hub.HubScroll.MaxY < 2000 {
+		t.Fatalf("窗口化裁剪后总滚动高度 MaxY 必须与完整网格保持一致，got=%.1f", hub.HubScroll.MaxY)
+	}
+	// 模拟拖拽滚动条瞬间跳到底部：当帧立即可见末张卡片，0 帧延迟露白。
+	hub.HubScroll.Y = hub.HubScroll.MaxY
+	tester.Frame()
+	if _, ok := tester.Find("Connector Service 78"); !ok {
+		t.Fatal("滚动条瞬间跳到底部后首帧应立即可见末张卡片 Connector Service 78")
+	}
+	if renderedCount >= 54 {
+		t.Fatalf("跳到底部后仍应仅构建底部可见窗口卡片，got rendered=%d", renderedCount)
+	}
+}
+
+func TestCardGridWindowedScrollbarDragAndClampNeverBlank(t *testing.T) {
+	p := testMarketPalette()
+	var hub stateext.HubState
+	hub.EnsureInit()
+	hub.SetTab(stateext.TabConnectors)
+	hub.Market.SetFilter(stateext.TabConnectors, stateext.FilterAll)
+	allEntries := make([]coremarket.Entry, 78)
+	for i := range allEntries {
+		allEntries[i] = coremarket.Entry{
+			ID:          fmt.Sprintf("conn-%02d", i),
+			Kind:        coremarket.KindConnector,
+			Name:        fmt.Sprintf("Connector Service %d", i+1),
+			Description: "连接器说明文字，用于验证拖拽滚动条与筛选收缩时零白屏。",
+			Author:      "Plume",
+			Category:    "工作流",
+		}
+	}
+	curEntries := allEntries
+	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: allEntries, Loaded: true}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Column(c).Fill().Children(func() {
+			layout.NativeScroll(c, p, "win-drag-test", &hub.HubScroll, layout.NativeScrollOptions{
+				OnScrollElement: func(sc ui.Element) {
+					if sb := sc.LayoutBounds(); sb.H > 0 {
+						hub.Market.ScrollViewH = sb.H
+					}
+				},
+			}, func() {
+				center := ui.Column(c.Key("win-drag-center")).FillWidth().Padding(0, 24, 48, 24)
+				if cb := center.LayoutBounds(); cb.H > 0 {
+					hub.Market.ScrollContentTop = cb.Y
+					hub.Market.ScrollContentReady = true
+				}
+				center.Children(func() {
+					ui.Box(c).FillWidth().Height(120) // 模拟页头 + 筛选条占位
+					BuildCatalogView(c, p, &hub, stateext.TabConnectors, 3, curEntries, "", "其他", CatalogCallbacks{})
+				})
+			})
+		})
+	}, 1160, 760)
+	tester.Frame()
+	tester.Frame()
+
+	countVisible := func(list []coremarket.Entry) int {
+		n := 0
+		for i := range list {
+			if r, ok := tester.Find(list[i].Name); ok && r.Y+r.H > 0 && r.Y < 760 {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 1. 真实唤醒并向下、再向上大幅拖动右侧 Overlay 滚动条滑块，断言每一帧视口内均零白屏。
+	tester.Move(1155, 60)
+	tester.Frame()
+	tester.Advance(64 * time.Millisecond)
+	tester.Press(1155, 60)
+	tester.Move(1155, 520)
+	tester.Frame()
+	if n := countVisible(curEntries); n < 6 {
+		t.Fatalf("大幅向下拖拽滚动条当帧发生白屏：visible=%d at Y=%.1f", n, hub.HubScroll.Y)
+	}
+	tester.Move(1155, 80)
+	tester.Frame()
+	if n := countVisible(curEntries); n < 6 {
+		t.Fatalf("大幅向上回拖滚动条当帧发生白屏：visible=%d at Y=%.1f", n, hub.HubScroll.Y)
+	}
+	tester.Move(1155, 420)
+	tester.Frame()
+	tester.Release(1155, 420)
+	tester.Frame()
+	if hub.HubScroll.Y < 400 {
+		t.Fatalf("拖拽右侧 Overlay 滚动条滑块应明显向下滚动，got Y=%.1f", hub.HubScroll.Y)
+	}
+	if n := countVisible(curEntries); n < 6 {
+		t.Fatalf("拖拽滚动条松手后视口内必须可见至少 6 张卡片（零白屏），got visible=%d at Y=%.1f", n, hub.HubScroll.Y)
+	}
+
+	// 2. 位于高偏移处突然切换为较短筛选结果（24 张卡片触发 MaxY clamp）：首帧与次帧均绝不白屏。
+	curEntries = allEntries[:24]
+	tester.Frame()
+	tester.Frame()
+	if n := countVisible(curEntries); n < 6 {
+		t.Fatalf("筛选收缩触发滚动偏移 clamp 后视口必须仍正常渲染卡片（零白屏），got visible=%d at Y=%.1f MaxY=%.1f", n, hub.HubScroll.Y, hub.HubScroll.MaxY)
 	}
 }

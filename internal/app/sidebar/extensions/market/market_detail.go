@@ -120,9 +120,28 @@ func BuildDetailView(
 				})
 			}
 
-			// 5. README 介绍正文（Markdown 原生渲染）。
+			// 5. README 介绍正文（Markdown 原生渲染，按条目持久化 Options 并隔离 ImageScope）。
 			ui.Box(c).FillWidth().Height(1).Background(p.LineSoft)
-			ui.Column(c.Key("market-detail-readme")).FillWidth().Gap(theme.Space8).Children(func() {
+			readmeCol := ui.Column(c.Key("market-detail-readme-" + entry.ID)).FillWidth().Gap(theme.Space8)
+			mdHolder := ui.Local(readmeCol, "market-md-opts", func() struct {
+				opts   markdown.Options
+				onOpen func(string)
+			} {
+				return struct {
+					opts   markdown.Options
+					onOpen func(string)
+				}{}
+			})
+			mdHolder.onOpen = cb.OnOpenURL
+			mdHolder.opts.ImageScope = entry.ID + "@" + entry.Version
+			if mdHolder.opts.OnLink == nil {
+				mdHolder.opts.OnLink = func(raw string) {
+					if mdHolder.onOpen != nil {
+						mdHolder.onOpen(raw)
+					}
+				}
+			}
+			readmeCol.Children(func() {
 				if loadingReadme && strings.TrimSpace(readme) == "" {
 					ui.Text(c, "正在加载详细介绍…").FontSize(theme.FontSmall).TextColor(p.InkFaint)
 					return
@@ -139,13 +158,7 @@ func BuildDetailView(
 					ui.Text(c, "该条目未提供更多介绍。").FontSize(theme.FontSmall).TextColor(p.InkFaint)
 					return
 				}
-				markdown.View(c, body, &markdown.Options{
-					OnLink: func(raw string) {
-						if cb.OnOpenURL != nil {
-							cb.OnOpenURL(raw)
-						}
-					},
-				})
+				markdown.View(c, body, &mdHolder.opts)
 			})
 		})
 	})

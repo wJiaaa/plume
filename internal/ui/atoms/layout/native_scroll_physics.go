@@ -1,55 +1,24 @@
 // native_scroll_physics.go 实现 macOS 原生滚动纯物理状态机：
 // 中段触控板与外接鼠标滚轮 100% 交还 MyGo 原生 Pass 2 通道（120Hz 零拦截、1-pass、安全跨 ui.List 未测量行、自动打断 ScrollTo），
-// 仅在容器边界叠加 Apple c=0.55 橡皮筋拉伸、临界阻尼闭式弹簧回弹、惯性/滚轮单次撞边缓冲，并通过内层认领与 GuardNested 彻底消除嵌套抢跑与穿透。
+// 仅在精准触控板边界叠加光滑无硬墙橡皮筋拉伸、首帧防瞬移临界阻尼弹簧与单波次惯性锁，外接滚轮抵边静默停稳零抽搐。
 package layout
 
 import (
-	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
-const (
-	bounceSpringOmega      = float64(14.14)        // Apple 临界阻尼弹簧角频率（~360ms 无过冲归零）
-	touchReleaseIdleWindow = 75 * time.Millisecond // 触控板手指停顿抬手判定窗口
-	nestedIdleGap          = 220 * time.Millisecond
-	nestedMomentumGap      = 500 * time.Millisecond
-	nestedWheelGlideWindow = 160 * time.Millisecond // 覆盖 MyGo 原生 150ms 滚轮平滑动画
-	innerScrollClaimWindow = 2 * time.Millisecond   // 真机同笔事件 Pass 1 微秒级跨层认领窗口
-	maxRubberbandVisual    = float32(96)            // 单侧最大橡皮筋拉伸像素
-	maxBounceImpactVel     = float32(1500)          // 惯性/滚轮撞边最大弹簧初速度
-	wheelImpactBoost       = float32(2.4)           // 外接鼠标撞边微回弹系数
-)
-
-// innerScrollClaim 挂在根上下文上，在 Pass 1 由内向外遍历同一笔 InputScroll 时记录内层可滚控件认领。
-type innerScrollClaim struct {
-	at                time.Time
-	dx, dy            float32
-	precise, momentum bool
-}
-
-func (cl *innerScrollClaim) mark(ev ui.InputEvent) {
-	cl.at, cl.dx, cl.dy, cl.precise, cl.momentum = ev.Time, ev.DX, ev.DY, ev.Precise, ev.Momentum
-}
-
-func (cl *innerScrollClaim) matched(ev ui.InputEvent) bool {
-	if cl.at.IsZero() {
-		return false
-	}
-	d := ev.Time.Sub(cl.at)
-	return d >= 0 && d < innerScrollClaimWindow && cl.dx == ev.DX && cl.dy == ev.DY && cl.precise == ev.Precise && cl.momentum == ev.Momentum
-}
-
 type nativeScrollPhysics struct {
-	overRaw         float32
-	overVisual      float32
-	overVel         float32
-	bouncing        bool
-	lastTouchAt     time.Time
-	lastEventAt     time.Time
-	lastScrollVel   float32
-	momentumBounced bool
+	overRaw            float32
+	overVisual         float32
+	overVel            float32
+	bouncing           bool
+	bounceFresh        bool // 刚启动回弹标记，确保首帧使用 120Hz 微步而非陈旧 lastStepAt
+	lastTouchAt        time.Time
+	lastEventAt        time.Time
+	lastScrollVel      float32
+	momentumBouncedDir int // -1 顶边本波惯性已弹，+1 底边本波惯性已弹，0 未弹（stopBounce 绝不清除）
 
 	nestedLockDir     int
 	nestedLastAt      time.Time
@@ -64,48 +33,37 @@ type nativeScrollPhysics struct {
 	edgeHot    bool
 }
 
-func (ph *nativeScrollPhysics) cancelBounce() {
+// stopBounce 仅收敛当前越界位移与弹簧状态，绝不重置 momentumBouncedDir，杜绝 macOS 尾部惯性在静止后再次弹飞。
+func (ph *nativeScrollPhysics) stopBounce() {
 	ph.overRaw, ph.overVisual, ph.overVel = 0, 0, 0
-	ph.bouncing, ph.momentumBounced = false, false
+	ph.bouncing, ph.bounceFresh = false, false
+}
+
+// cancelBounce 用于显式用户拖拽滚动条、程序化跳转或减弱动效等中止场景，同步清零残余惯性速度。
+func (ph *nativeScrollPhysics) cancelBounce() {
+	ph.stopBounce()
+	ph.lastScrollVel = 0
+}
+
+func (ph *nativeScrollPhysics) startBounce(vel float32) {
+	if !ph.bouncing {
+		ph.bounceFresh = true
+	}
+	ph.bouncing = true
+	ph.overRaw = 0
+	ph.overVel = vel
 }
 
 func (ph *nativeScrollPhysics) resetNested() {
 	ph.nestedLockDir, ph.nestedWasMomentum, ph.glideDir = 0, false, 0
 }
 
-func scrollDir(dy float32) int {
-	if dy < 0 {
-		return -1
-	}
-	return 1
-}
-
-func clampRubberband(raw, viewH float32) float32 {
-	dim := max(viewH, 160)
-	lim := min(maxRubberbandVisual, dim*0.24)
-	return max(-lim, min(lim, ui.Rubberband(raw, 0, 0, dim)))
-}
-
-// stepCriticallyDamped 解析求解临界阻尼弹簧一步（帧率无关、永不震荡发散）。
-func stepCriticallyDamped(x0, v0, omega, dt float64) (x, v float64) {
-	if dt <= 0 {
-		return x0, v0
-	}
-	if dt > 0.05 {
-		dt = 0.05
-	}
-	e := math.Exp(-omega * dt)
-	c2 := v0 + omega*x0
-	x = (x0 + c2*dt) * e
-	v = (v0 - omega*c2*dt) * e
-	return x, v
-}
-
-// stepPhysics 仅推进纯 GPU 橡皮筋弹簧回弹（绝不改写 ScrollState.Y，保证 1-pass 零重排），返回当前越界像素位移。
+// stepPhysics 仅推进纯 GPU 橡皮筋弹簧回弹（绝不改写 ScrollState.Y，保证 1-pass 零重排），返回像素对齐后的越界位移。
 func (ph *nativeScrollPhysics) stepPhysics(c *ui.Context, st *ui.ScrollState, opts NativeScrollOptions) float32 {
 	now := c.Now()
 	if opts.Reduced || st == nil {
 		ph.cancelBounce()
+		ph.momentumBouncedDir = 0
 		ph.lastStepAt = now
 		if st != nil {
 			ph.lastY, ph.hasLastY = st.Y, true
@@ -113,12 +71,16 @@ func (ph *nativeScrollPhysics) stepPhysics(c *ui.Context, st *ui.ScrollState, op
 		return 0
 	}
 
-	// 检测程序化 ScrollTo 或任意外部 st.Y 跳变（含顶底端点直跳）：橡皮筋期间不改 st.Y，一旦跳变立即清理回弹。
+	// 检测程序化 ScrollTo 或任意外部 st.Y 跳变：橡皮筋期间不改 st.Y，一旦真实滚动或外部跳转则收敛回弹。
 	if !ph.hasLastY {
 		ph.lastY, ph.hasLastY = st.Y, true
 	} else {
-		if st.Scrolling() || abs32(st.Y-ph.lastY) > 1 {
-			ph.cancelBounce()
+		moved := abs32(st.Y-ph.lastY) > 1
+		if st.Scrolling() || moved {
+			ph.stopBounce()
+			if st.Scrolling() || (st.Y > 1 && st.Y < st.MaxY-1) {
+				ph.momentumBouncedDir = 0
+			}
 		}
 		ph.lastY = st.Y
 	}
@@ -131,14 +93,14 @@ func (ph *nativeScrollPhysics) stepPhysics(c *ui.Context, st *ui.ScrollState, op
 
 	animating := false
 
-	// 1. 触控板手指停顿超 75ms 自动清零亚像素或启动临界阻尼弹簧回弹。
+	// 1. 触控板手指停顿超 40ms 自动归零极小位移或平滑启动临界阻尼弹簧回弹。
 	if !ph.bouncing && (abs32(ph.overVisual) > 0 || abs32(ph.overRaw) > 0) {
 		idle := now.Sub(ph.lastTouchAt)
 		if idle >= touchReleaseIdleWindow {
-			if abs32(ph.overVisual) <= 0.25 {
-				ph.cancelBounce()
+			if abs32(ph.overVisual) < bounceStopVisual {
+				ph.stopBounce()
 			} else {
-				ph.bouncing, ph.overRaw, ph.overVel = true, 0, 0
+				ph.startBounce(0)
 				animating = true
 			}
 		} else {
@@ -146,20 +108,28 @@ func (ph *nativeScrollPhysics) stepPhysics(c *ui.Context, st *ui.ScrollState, op
 		}
 	}
 
-	// 2. 推进临界阻尼弹簧回弹（收敛停止阈值 0.05 与渲染阈值完全一致，且防穿零过冲）。
+	// 2. 推进临界阻尼弹簧回弹（首帧强制 120Hz 微步防瞬移、防穿零过冲、高阈值干脆收尾零微颤）。
 	if ph.bouncing {
-		if dt > 0 {
+		stepDt := dt
+		if ph.bounceFresh {
+			ph.bounceFresh = false
+			if stepDt <= 0 || stepDt > bounceFirstFrameDt {
+				stepDt = bounceFirstFrameDt
+			}
+		} else if stepDt > bounceMaxStepDt {
+			stepDt = bounceMaxStepDt
+		}
+		if stepDt > 0 {
 			prevOver := ph.overVisual
-			nx, nv := stepCriticallyDamped(float64(prevOver), float64(ph.overVel), bounceSpringOmega, dt)
-			// 数学兜底：若出现反向穿零过冲，立即精准归零防止弹至对侧边界。
+			nx, nv := stepCriticallyDamped(float64(prevOver), float64(ph.overVel), bounceSpringOmega, stepDt)
 			if (prevOver < 0 && nx > 0) || (prevOver > 0 && nx < 0) {
-				ph.cancelBounce()
+				ph.stopBounce()
 				return 0
 			}
 			ph.overVisual, ph.overVel = float32(nx), float32(nv)
 		}
-		if abs32(ph.overVisual) < 0.05 && abs32(ph.overVel) < 4 {
-			ph.cancelBounce()
+		if abs32(ph.overVisual) < bounceStopVisual && abs32(ph.overVel) < bounceStopVel {
+			ph.stopBounce()
 		} else {
 			animating = true
 		}
@@ -168,7 +138,7 @@ func (ph *nativeScrollPhysics) stepPhysics(c *ui.Context, st *ui.ScrollState, op
 	if animating {
 		c.AnimationFrame()
 	}
-	return ph.overVisual
+	return quantizeOverscroll(ph.overVisual)
 }
 
 func (ph *nativeScrollPhysics) nestedHitBoundary(ev ui.InputEvent, dir int) bool {
@@ -259,6 +229,7 @@ func (ph *nativeScrollPhysics) handleScroll(ev ui.InputEvent, st *ui.ScrollState
 	// 程序化 ScrollTo 动画期间，立刻放行事件给 MyGo 原生路径打断 st.glide 完成用户接管。
 	if st.Scrolling() {
 		ph.cancelBounce()
+		ph.momentumBouncedDir = 0
 		return false
 	}
 	// 已被内层可滚控件（内层 NativeScroll / TextArea）认领，外层绝不抢跑。
@@ -267,6 +238,7 @@ func (ph *nativeScrollPhysics) handleScroll(ev ui.InputEvent, st *ui.ScrollState
 	}
 	if st.MaxY <= 0.5 {
 		ph.cancelBounce()
+		ph.momentumBouncedDir = 0
 		ph.resetNested()
 		return false
 	}
@@ -279,7 +251,11 @@ func (ph *nativeScrollPhysics) handleScroll(ev ui.InputEvent, st *ui.ScrollState
 	now := ev.Time
 	dt := float32(0.016)
 	if !ph.lastEventAt.IsZero() && now.After(ph.lastEventAt) {
-		if d := float32(now.Sub(ph.lastEventAt).Seconds()); d > 0.002 && d < 0.12 {
+		gap := now.Sub(ph.lastEventAt)
+		if gap > scrollVelStaleWindow {
+			ph.lastScrollVel = 0
+		}
+		if d := float32(gap.Seconds()); d > 0.002 && d < 0.12 {
 			dt = d
 		}
 	}
@@ -293,42 +269,67 @@ func (ph *nativeScrollPhysics) handleScroll(ev ui.InputEvent, st *ui.ScrollState
 
 func (ph *nativeScrollPhysics) handlePreciseTrackpad(ev ui.InputEvent, st *ui.ScrollState, viewH, dt float32, now time.Time, opts NativeScrollOptions, claim *innerScrollClaim) bool {
 	if !ev.Momentum {
-		ph.momentumBounced = false
+		ph.momentumBouncedDir = 0
 	}
-	instVel := max(-maxBounceImpactVel, min(maxBounceImpactVel, ev.DY/dt))
-	if abs32(instVel) > 10 {
-		ph.lastScrollVel = ph.lastScrollVel*0.35 + instVel*0.65
-	}
+	instVel := max(-maxTrackpadImpactVel, min(maxTrackpadImpactVel, ev.DY/dt))
+	ph.lastScrollVel = ph.lastScrollVel*0.35 + instVel*0.65
 
-	hasOver := abs32(ph.overVisual) > 0.05 || abs32(ph.overRaw) > 0.05
-	// 处于橡皮筋拉伸或回弹途中：手指继续推拉或惯性反转均平滑衔接，绝不悬空抖动。
+	hasOver := ph.bouncing || abs32(ph.overVisual) >= bounceStopVisual || abs32(ph.overRaw) > 0.05
+	// 处于橡皮筋拉伸或回弹途中：手指精确逆映射无缝接管；同向首次惯性柔和注入初速度，反向或已弹则零初速优雅收拢。
 	if !opts.Reduced && !opts.DisableBounce && hasOver {
 		if ev.Momentum {
-			// 无论同向还是反向惯性，均只以零初速度启动一次平滑临界阻尼归零，绝不反复注入速度导致穿零过冲。
-			if !ph.bouncing {
-				ph.bouncing, ph.overRaw, ph.overVel = true, 0, 0
+			dir := scrollDir(ev.DY)
+			sameSide := (ph.overVisual < 0 && dir < 0) || (ph.overVisual > 0 && dir > 0)
+			if !ph.bouncing && sameSide && ph.momentumBouncedDir != dir {
+				ph.momentumBouncedDir = dir
+				impact := ph.lastScrollVel
+				if (dir < 0 && impact >= 0) || (dir > 0 && impact <= 0) {
+					impact = instVel
+				}
+				ph.lastScrollVel = 0
+				v0 := float32(0)
+				if abs32(impact) >= minMomentumImpactVel {
+					v0 = max(-maxBounceImpactVel, min(maxBounceImpactVel, impact*momentumImpactGain))
+				}
+				ph.startBounce(v0)
+			} else {
+				if ph.overVisual < 0 {
+					ph.momentumBouncedDir = -1
+				} else if ph.overVisual > 0 {
+					ph.momentumBouncedDir = 1
+				}
+				if !ph.bouncing {
+					ph.startBounce(0)
+				}
+				ph.lastScrollVel = 0
 			}
+			ph.lastY, ph.hasLastY = st.Y, true
 			return true
 		}
 		if ph.bouncing {
-			ph.bouncing, ph.overVel = false, 0
-			ph.overRaw = ph.overVisual * 1.45
+			ph.bouncing, ph.bounceFresh, ph.overVel = false, false, 0
+			if abs32(ph.overVisual) > 0 {
+				ph.overRaw = rubberbandInverse(ph.overVisual, viewH)
+			}
 		}
 		prevSign := ph.overRaw
 		if prevSign == 0 {
 			prevSign = ph.overVisual
 		}
-		nextRaw := ph.overRaw + ev.DY
-		if (prevSign < 0 && nextRaw >= 0) || (prevSign > 0 && nextRaw <= 0) {
-			ph.cancelBounce()
-			st.Y = min(st.MaxY, max(float32(0), st.Y+nextRaw))
-			ph.lastY = st.Y
+		if prevSign != 0 {
+			nextRaw := ph.overRaw + ev.DY
+			if (prevSign < 0 && nextRaw >= 0) || (prevSign > 0 && nextRaw <= 0) {
+				ph.stopBounce()
+				st.Y = min(st.MaxY, max(float32(0), st.Y+nextRaw))
+				ph.lastY, ph.hasLastY = st.Y, true
+				return true
+			}
+			ph.overRaw = nextRaw
+			ph.overVisual = applyRubberband(ph.overRaw, viewH)
+			ph.lastTouchAt = now
+			ph.lastY, ph.hasLastY = st.Y, true
 			return true
 		}
-		ph.overRaw = nextRaw
-		ph.overVisual = clampRubberband(ph.overRaw, viewH)
-		ph.lastTouchAt = now
-		return true
 	}
 
 	atTopPush := st.Y <= 0.5 && ev.DY < 0
@@ -345,27 +346,35 @@ func (ph *nativeScrollPhysics) handlePreciseTrackpad(ev ui.InputEvent, st *ui.Sc
 	}
 
 	if !ev.Momentum {
-		ph.bouncing, ph.overVel = false, 0
+		ph.bouncing, ph.bounceFresh, ph.overVel = false, false, 0
 		ph.overRaw += ev.DY
-		ph.overVisual = clampRubberband(ph.overRaw, viewH)
+		ph.overVisual = applyRubberband(ph.overRaw, viewH)
 		ph.lastTouchAt = now
+		ph.lastY, ph.hasLastY = st.Y, true
 		return true
 	}
-	if !ph.momentumBounced {
-		ph.momentumBounced = true
+
+	dir := scrollDir(ev.DY)
+	if ph.momentumBouncedDir != dir {
+		ph.momentumBouncedDir = dir
 		impact := ph.lastScrollVel
-		if (atTopPush && impact > 0) || (atBotPush && impact < 0) {
+		if (atTopPush && impact >= 0) || (atBotPush && impact <= 0) {
 			impact = instVel
 		}
-		if abs32(impact) > 120 {
-			ph.bouncing, ph.overRaw = true, 0
-			ph.overVel = max(-maxBounceImpactVel*0.55, min(maxBounceImpactVel*0.55, impact*0.42))
+		ph.lastScrollVel = 0
+		if abs32(impact) >= minMomentumImpactVel {
+			v0 := max(-maxBounceImpactVel, min(maxBounceImpactVel, impact*momentumImpactGain))
+			ph.startBounce(v0)
 		}
 	}
+	ph.lastY, ph.hasLastY = st.Y, true
 	return true
 }
 
 func (ph *nativeScrollPhysics) handleDiscreteWheel(ev ui.InputEvent, st *ui.ScrollState, opts NativeScrollOptions, claim *innerScrollClaim) bool {
+	if ph.bouncing || abs32(ph.overVisual) > 0 || abs32(ph.overRaw) > 0 {
+		ph.cancelBounce()
+	}
 	atTopPush := st.Y <= 0.5 && ev.DY < 0
 	atBotPush := st.Y >= st.MaxY-0.5 && ev.DY > 0
 	if !atTopPush && !atBotPush {
@@ -380,12 +389,6 @@ func (ph *nativeScrollPhysics) handleDiscreteWheel(ev ui.InputEvent, st *ui.Scro
 		}
 		return false
 	}
-	if opts.Reduced || opts.DisableBounce || opts.DisableWheel {
-		return false
-	}
-	// 外接鼠标已抵顶/底时给予轻微临界阻尼撞边缓冲（不修改 st.Y）。
-	ph.bouncing, ph.overRaw = true, 0
-	bump := max(-420, min(420, ev.DY*wheelImpactBoost))
-	ph.overVel = max(-520, min(520, ph.overVel*0.35+bump))
-	return true
+	// 外接鼠标滚轮抵达顶/底边界时与 macOS AppKit 保持一致：稳重停靠零抽搐，并允许普通嵌套外层自然接管。
+	return false
 }

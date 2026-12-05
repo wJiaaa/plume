@@ -42,16 +42,19 @@ type HubMarketState struct {
 	AddSkillMenuAnchor ui.Handle
 	MoreShelvesAnchor  ui.Handle
 
-	Catalog        market.CatalogSnapshot
-	CatalogLoading bool
-	BusyEntryID    string
-	Readmes        map[string]string
-	Icons          map[string]*ui.Bitmap
-	IconsLoading   map[string]bool
-	IconsFailed    map[string]bool
-	ReadmeLoading  string
-	ReadmeError    string
-	LastWidth      float32
+	Catalog            market.CatalogSnapshot
+	CatalogLoading     bool
+	BusyEntryID        string
+	Readmes            map[string]string
+	Icons              map[string]*ui.Bitmap
+	IconsLoading       map[string]bool
+	IconsFailed        map[string]bool
+	ReadmeLoading      string
+	ReadmeError        string
+	LastWidth          float32
+	ScrollContentTop   float32
+	ScrollContentReady bool
+	ScrollViewH        float32
 }
 
 // EnsureInit 惰性初始化默认筛选器（技能/连接器默认落「已安装」，插件默认落「全部分类」）与缓存映射。

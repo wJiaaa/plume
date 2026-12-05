@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
@@ -18,7 +19,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-var officialPluginBitmapCache sync.Map // map[string]*ui.Bitmap
+const maxOfficialPluginNameCache = 512
+
+var (
+	officialPluginBitmapCache   sync.Map // map[string]*ui.Bitmap（按 slug 缓存 23 枚官方解码位图）
+	officialPluginNameCache     sync.Map // map[string]*ui.Bitmap（按条目名 O(1) 缓存，设上限防无界增长）
+	officialPluginNameCacheSize atomic.Int32
+)
 
 // GridColsForWidth 按 Electron @container 断点（42rem=672px / 64rem=1024px）决定卡片网格列数。
 func GridColsForWidth(width float32) int {
@@ -41,19 +48,7 @@ func BuildCardGrid(c *ui.Context, key string, cols, count int, render func(idx i
 	}
 	ui.Column(c.Key(key)).FillWidth().Gap(theme.Space12).Children(func() {
 		for start := 0; start < count; start += cols {
-			rowIdx := start / cols
-			ui.Row(c.Key(fmt.Sprintf("%s-r%d", key, rowIdx))).FillWidth().Gap(theme.Space12).AlignItems(ui.Stretch).Children(func() {
-				for col := 0; col < cols; col++ {
-					idx := start + col
-					if idx < count {
-						ui.Box(c.Key(fmt.Sprintf("%s-c%d", key, idx))).Grow(1).MinWidth(0).Children(func() {
-							render(idx)
-						})
-					} else {
-						ui.Box(c.Key(fmt.Sprintf("%s-pad-%d-%d", key, rowIdx, col))).Grow(1).MinWidth(0)
-					}
-				}
-			})
+			buildCardGridRow(c, key, cols, count, start/cols, render)
 		}
 	})
 }
@@ -180,26 +175,36 @@ func OfficialPluginIconKeyFor(name string) string {
 	return all[sum%len(all)]
 }
 
-// OfficialPluginBitmapFor 返回并缓存与名称语义匹配的官方 192×192 高清 PNG 位图（进程级懒解码，并发安全）。
+// OfficialPluginBitmapFor 返回并缓存与名称语义匹配的官方 192×192 高清 PNG 位图（进程级 O(1) 名称与 slug 双缓存，并发安全）。
 func OfficialPluginBitmapFor(name string) *ui.Bitmap {
+	if cached, ok := officialPluginNameCache.Load(name); ok {
+		bmp, _ := cached.(*ui.Bitmap)
+		return bmp
+	}
 	slug := OfficialPluginIconKeyFor(name)
 	if slug == "" {
 		return nil
 	}
+	var res *ui.Bitmap
 	if cached, ok := officialPluginBitmapCache.Load(slug); ok {
-		bmp, _ := cached.(*ui.Bitmap)
-		return bmp
+		res, _ = cached.(*ui.Bitmap)
+	} else {
+		raw, ok := assets.PluginIconPNG(slug)
+		if !ok || len(raw) == 0 {
+			return nil
+		}
+		bmp, err := ui.DecodeBitmap(raw)
+		if err != nil || bmp == nil {
+			return nil
+		}
+		actual, _ := officialPluginBitmapCache.LoadOrStore(slug, bmp)
+		res, _ = actual.(*ui.Bitmap)
 	}
-	raw, ok := assets.PluginIconPNG(slug)
-	if !ok || len(raw) == 0 {
-		return nil
+	if res != nil && officialPluginNameCacheSize.Load() < maxOfficialPluginNameCache {
+		if _, loaded := officialPluginNameCache.LoadOrStore(name, res); !loaded {
+			officialPluginNameCacheSize.Add(1)
+		}
 	}
-	bmp, err := ui.DecodeBitmap(raw)
-	if err != nil || bmp == nil {
-		return nil
-	}
-	actual, _ := officialPluginBitmapCache.LoadOrStore(slug, bmp)
-	res, _ := actual.(*ui.Bitmap)
 	return res
 }
 

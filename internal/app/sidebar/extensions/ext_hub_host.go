@@ -153,9 +153,21 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 			Reduced:     reduced,
 			TopInset:    6,
 			BottomInset: 6,
+			OnScrollElement: func(sc ui.Element) {
+				if sb := sc.LayoutBounds(); sb.H > 0 {
+					st.Market.ScrollViewH = sb.H
+				}
+			},
 		}, func() {
-			ui.Column(c.Key("ext-hub-center")).FillWidth().AlignItems(ui.Center).
-				Padding(0, theme.Space24, theme.Space32+theme.Space16, theme.Space24).Children(func() {
+			center := ui.Column(c.Key("ext-hub-center")).FillWidth().AlignItems(ui.Center).
+				Padding(0, theme.Space24, theme.Space32+theme.Space16, theme.Space24)
+			if cb := center.LayoutBounds(); cb.H > 0 {
+				st.Market.ScrollContentTop = cb.Y
+				st.Market.ScrollContentReady = true
+			} else {
+				st.Market.ScrollContentReady = false
+			}
+			center.Children(func() {
 				if focusedID := strings.TrimSpace(st.Market.FocusedEntryID); focusedID != "" {
 					if entry, ok := st.Market.Catalog.FindEntry(focusedID); ok {
 						buildHubNotices(c, p, st, ic)

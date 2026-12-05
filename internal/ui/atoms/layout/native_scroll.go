@@ -106,7 +106,7 @@ func NativeScroll(c *ui.Context, p theme.Palette, key string, st *ui.ScrollState
 		})
 		sc.Children(func() {
 			content := ui.Column(c.Key(key + "-native-body")).FillWidth()
-			if abs32(overY) > 0.05 {
+			if overY != 0 {
 				content.Translate(0, -overY)
 			}
 			content.Children(children)
@@ -213,7 +213,7 @@ func AttachNativeListPhysics(
 	if !wrap.Hovered() {
 		ph.edgeHot = false
 	}
-	if abs32(overY) > 0.05 {
+	if overY != 0 {
 		listEl.Translate(0, -overY)
 	}
 	listEl.HandleInput(func(ev ui.InputEvent) bool {

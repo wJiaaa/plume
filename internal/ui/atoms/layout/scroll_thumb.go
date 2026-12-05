@@ -88,12 +88,12 @@ func OverlayScrollbar(c *ui.Context, p theme.Palette, spec OverlayScrollbarSpec)
 		bs.activeUntil = now.Add(overlayBarHoldDuration)
 		c.After(overlayBarHoldDuration)
 	}
-	if abs32(spec.Overscroll) > 0.25 {
+	if abs32(spec.Overscroll) >= 0.5 {
 		bs.activeUntil = now.Add(overlayBarHoldDuration)
 		c.After(overlayBarHoldDuration)
 	}
 
-	// 计算滑块尺寸与橡皮筋越界弹性压缩（越界越多，滑块顺滑压短并贴边）。
+	// 计算滑块尺寸与橡皮筋越界弹性压缩（越界从 0.5 DIP 起连续压短，避免边界阶跃跳变）。
 	baseThumbH := max(overlayBarMinThumb, trackH*(spec.ViewHeight/(st.MaxY+spec.ViewHeight)))
 	if baseThumbH > trackH {
 		baseThumbH = trackH
@@ -101,19 +101,21 @@ func OverlayScrollbar(c *ui.Context, p theme.Palette, spec OverlayScrollbarSpec)
 	thumbH := baseThumbH
 	overAbs := abs32(spec.Overscroll)
 	if overAbs > 0.5 {
-		shrink := float32(1) / (1 + overAbs/(max(spec.ViewHeight, 120)*0.42))
+		shrink := float32(1) / (1 + (overAbs-0.5)/(max(spec.ViewHeight, 120)*0.45))
 		thumbH = max(overlayBarMinSquish, baseThumbH*shrink)
 	}
 	travel := max(float32(0), trackH-thumbH)
 	var thumbTop float32
 	switch {
-	case spec.Overscroll < -0.5:
+	case spec.Overscroll <= -0.5:
 		thumbTop = 0
-	case spec.Overscroll > 0.5:
+	case spec.Overscroll >= 0.5:
 		thumbTop = travel
 	case st.MaxY > 0:
 		thumbTop = travel * min(float32(1), max(float32(0), st.Y/st.MaxY))
 	}
+	thumbTop = float32(math.Round(float64(thumbTop)*2) / 2)
+	thumbH = float32(math.Round(float64(thumbH)*2) / 2)
 
 	// 仅在上一帧滚动条已真实可见（opacity > 0.12）或正被拖拽且指针位于右缘时挂载交互热区，隐藏期对下方点击与悬停 100% 透明。
 	interactive := bs.dragging || (bs.shown && (edgeHot || spec.AlwaysShow))

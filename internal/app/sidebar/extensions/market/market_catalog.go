@@ -98,9 +98,13 @@ func BuildCatalogView(
 	}
 
 	ui.Box(c.Key("market-flat-grid-wrap")).FillWidth().Padding(theme.Space20, 0, 0, 0).Children(func() {
-		BuildCardGrid(c, "market-flat-grid-"+string(tab), cols, len(filtered), func(idx int) {
-			BuildCatalogCard(c, p, filtered[idx], snap, st.Market.Icons[filtered[idx].IconURL], st.Market.BusyEntryID, otherLabel, cb)
-		})
+		BuildCardGridWindowed(
+			c, "market-flat-grid-"+string(tab)+"-"+filter, cols, len(filtered),
+			st.HubScroll.Y, st.Market.ScrollContentTop, st.Market.ScrollContentReady, st.Market.ScrollViewH,
+			func(idx int) {
+				BuildCatalogCard(c, p, filtered[idx], snap, st.Market.Icons[filtered[idx].IconURL], st.Market.BusyEntryID, otherLabel, cb)
+			},
+		)
 	})
 }
 
@@ -114,7 +118,7 @@ func BuildCatalogCard(
 	outdated := snap.IsOutdated(item)
 	busy := busyID == item.ID
 
-	card := ui.Row(c.Key("market-card-"+item.ID)).FillWidth().FillHeight().MinHeight(104).
+	card := ui.Row(c.Key("market-card-"+item.ID)).FillWidth().Height(118).
 		Padding(theme.Space12, theme.Space12+2).Gap(theme.Space12).
 		Radius(p.RCard).AlignItems(ui.Start)
 	bg, border := CardSurfaceColors(p, card.Hovered(), false)
