@@ -51,14 +51,28 @@ type settingsUIState struct {
 	deleteConfirm *wt.ManagedWorktree
 }
 
+type composerMenuNote struct {
+	sessionID string
+	tone      string // "ok" | "warn"
+	text      string
+	archive   bool
+}
+
+type composerBusyOp struct {
+	sessionID string
+	kind      string // "merge" | "sync" | "abort"
+}
+
 type composerUIState struct {
-	menuOpen       bool
-	menuSessionID  string
-	menuSlotKey    string
-	menuAnchors    map[string]*ui.Handle
-	errorModalSID  string
-	errorModalSlot string
-	errorModalMsg  string
+	menuOpen      bool
+	menuSessionID string
+	menuSlotKey   string
+	menuAnchors   map[string]*ui.Handle
+	menuNote      *composerMenuNote
+	failOpen      bool
+	failSessionID string
+	failSlotKey   string
+	failAnchors   map[string]*ui.Handle
 }
 
 // Host 定义工作树内置插件对主壳层的显式回调依赖。
@@ -99,13 +113,14 @@ type Plugin struct {
 	loadingList atomic.Bool
 	cleaning    atomic.Bool
 
-	host          atomic.Pointer[wtHostRef]
-	snaps         atomic.Pointer[map[string]sessionSnapshot]
-	probing       sync.Map // sessionID -> struct{}
-	managed       atomic.Pointer[[]wt.ManagedWorktree]
-	cfg           atomic.Pointer[wt.Config]
-	projSnap      atomic.Pointer[wtProjectSnapshots]
-	busySessionID atomic.Pointer[string]
+	host     atomic.Pointer[wtHostRef]
+	snaps    atomic.Pointer[map[string]sessionSnapshot]
+	probing  sync.Map // sessionID -> struct{}
+	managed  atomic.Pointer[[]wt.ManagedWorktree]
+	cfg      atomic.Pointer[wt.Config]
+	picks    atomic.Pointer[map[string]bool]
+	projSnap atomic.Pointer[wtProjectSnapshots]
+	busyOp   atomic.Pointer[composerBusyOp]
 
 	// 以下为 UI 主线程独占状态（零锁）。
 	settings settingsUIState
@@ -127,13 +142,18 @@ func New(a *state.App, h *Host) *Plugin {
 		app:       a,
 		shellHost: sh,
 		engine:    eng,
-		composer:  composerUIState{menuAnchors: map[string]*ui.Handle{}},
-		revealFn:  func(path string) { mygo.Shell.ShowItemInFolder(path) },
+		composer: composerUIState{
+			menuAnchors: map[string]*ui.Handle{},
+			failAnchors: map[string]*ui.Handle{},
+		},
+		revealFn: func(path string) { mygo.Shell.ShowItemInFolder(path) },
 	}
 	cfgCopy := cfg
 	p.cfg.Store(&cfgCopy)
 	emptySnaps := map[string]sessionSnapshot{}
 	p.snaps.Store(&emptySnaps)
+	emptyPicks := map[string]bool{}
+	p.picks.Store(&emptyPicks)
 	p.projSnap.Store(&wtProjectSnapshots{
 		enabled: map[string]bool{},
 		roots:   map[string]string{},
@@ -203,10 +223,14 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.composer.menuOpen = false
 	p.composer.menuSessionID = ""
 	p.composer.menuSlotKey = ""
+	p.composer.menuNote = nil
 	clear(p.composer.menuAnchors)
-	p.composer.errorModalSID = ""
-	p.composer.errorModalSlot = ""
-	p.composer.errorModalMsg = ""
+	p.composer.failOpen = false
+	p.composer.failSessionID = ""
+	p.composer.failSlotKey = ""
+	clear(p.composer.failAnchors)
+	emptyPicks := map[string]bool{}
+	p.picks.Store(&emptyPicks)
 
 	if oldHost != nil && oldHost.host != nil {
 		oldHost.host.RequestRepaint()
@@ -315,16 +339,4 @@ func (p *Plugin) snapshotStartupOnUI() (existing map[string]bool, active map[str
 		currentID = strings.TrimSpace(p.app.CurrentID)
 	}
 	return existing, active, currentID
-}
-
-func (p *Plugin) menuAnchorFor(slotKey string) *ui.Handle {
-	if p.composer.menuAnchors == nil {
-		p.composer.menuAnchors = map[string]*ui.Handle{}
-	}
-	h, ok := p.composer.menuAnchors[slotKey]
-	if !ok || h == nil {
-		h = &ui.Handle{}
-		p.composer.menuAnchors[slotKey] = h
-	}
-	return h
 }

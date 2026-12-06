@@ -106,12 +106,15 @@ func (p *Plugin) PrepareSessionWorktreeBeforeSend(sessionID, projectID, cwd stri
 		runInitFn  func(context.Context, corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 	)
 	if ok := p.readOnUI(ctx, func() {
-		wtEnabled = p.app.Prefs.WorktreeEnabledForProject(pid)
+		wtEnabled = p.consumeWorktreePick(pid)
 		projRoot = p.projectPathOnUI(pid)
 		_, activeSnap = p.snapshotSessionsOnUI()
 		runInitFn = p.shellHost.RunWorktreeInit
 	}); ok {
-		p.recordProjectPrefSnapshot(pid, wtEnabled, projRoot, runInitFn)
+		p.recordProjectPrefSnapshot(pid, false, projRoot, runInitFn)
+		if wtEnabled {
+			p.requestRepaint()
+		}
 	} else {
 		snapEnabled, hasSnap, snapRoot, snapRunInit := p.lookupProjectPrefSnapshot(pid)
 		if !hasSnap {
@@ -121,9 +124,14 @@ func (p *Plugin) PrepareSessionWorktreeBeforeSend(sessionID, projectID, cwd stri
 			p.requestRepaint()
 			return "", err
 		}
-		wtEnabled = snapEnabled
+		picked := p.consumeWorktreePick(pid)
+		wtEnabled = picked || snapEnabled
 		projRoot = snapRoot
 		runInitFn = snapRunInit
+		p.recordProjectPrefSnapshot(pid, false, projRoot, runInitFn)
+		if wtEnabled {
+			p.requestRepaint()
+		}
 	}
 	if !wtEnabled {
 		return "", nil

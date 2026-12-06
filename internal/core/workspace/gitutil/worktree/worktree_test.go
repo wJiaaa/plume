@@ -213,11 +213,11 @@ func TestMergeToBase_AllThreePathsAndSyncConflict(t *testing.T) {
 		t.Fatalf("运行中应拒绝合并：err=%v", err)
 	}
 	mresA, err := eng.MergeToBase(ctx, "aaaa1111", false)
-	if err != nil || mresA.Method != "in-place" {
-		t.Fatalf("主仓原地合并应成功：res=%+v err=%v", mresA, err)
+	if err != nil || mresA.Method != "in-place" || mresA.Commits != 1 {
+		t.Fatalf("主仓原地合并应成功并返回提交数：res=%+v err=%v", mresA, err)
 	}
 
-	// 制造冲突：主仓与工作树改同一行 README.md -> 合并失败且主仓应自动 merge --abort 零污染。
+	// 制造冲突：主仓与工作树改同一行 README.md -> 探测 ahead/behind 均为 1，合并失败返回冲突文件且主仓零污染。
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("main-line\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -230,8 +230,12 @@ func TestMergeToBase_AllThreePathsAndSyncConflict(t *testing.T) {
 	runTestGit(t, recA.Root, "add", "README.md")
 	runTestGit(t, recA.Root, "commit", "-m", "wt conflict edit")
 
-	if _, err := eng.MergeToBase(ctx, "aaaa1111", false); !errors.Is(err, ErrMergeConflict) {
-		t.Fatalf("主仓合并冲突应返回 ErrMergeConflict：err=%v", err)
+	stA := ProbeSession(ctx, recA)
+	if stA.UnmergedCount != 1 || stA.BehindCount != 1 {
+		t.Fatalf("ProbeSession 应准确统计领先/落后提交数：got ahead=%d behind=%d", stA.UnmergedCount, stA.BehindCount)
+	}
+	if mresConflict, err := eng.MergeToBase(ctx, "aaaa1111", false); !errors.Is(err, ErrMergeConflict) || len(mresConflict.ConflictFiles) == 0 {
+		t.Fatalf("主仓合并冲突应返回 ErrMergeConflict 及冲突文件：res=%+v err=%v", mresConflict, err)
 	}
 	if isMergeInProgress(ctx, repo) || runTestGit(t, repo, "status", "--porcelain") != "" {
 		t.Fatal("主仓冲突后必须立即 merge --abort 保证工作区干净零污染")
@@ -302,6 +306,24 @@ func TestMergeToBase_AllThreePathsAndSyncConflict(t *testing.T) {
 	_, err = eng.MergeToBase(ctx, "bbbb2222", false)
 	if !errors.Is(err, ErrBaseCheckedOutElsewhere) || !strings.Contains(err.Error(), filepath.Base(otherWT)) {
 		t.Fatalf("基分支检出在别处时应拒绝并报路径：err=%v", err)
+	}
+
+	// === 路径 D：目录已归档收回但分支保留 -> 仍可直接把提交合并回主仓基分支 ===
+	recD, err := eng.Create(ctx, CreateOptions{SessionID: "dddd4444", ProjectID: "p1", SourceCWD: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recD.Root, "detached_ok.txt"), []byte("ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, recD.Root, "add", "detached_ok.txt")
+	runTestGit(t, recD.Root, "commit", "-m", "feat: detached merge")
+	if dres, derr := eng.DetachOnArchive(ctx, "dddd4444"); derr != nil || !dres.Detached {
+		t.Fatalf("归档收回目录失败：res=%+v err=%v", dres, derr)
+	}
+	mresD, err := eng.MergeToBase(ctx, "dddd4444", false)
+	if err != nil || mresD.Commits != 1 {
+		t.Fatalf("收回目录但分支保留的工作树应支持直接合并：res=%+v err=%v", mresD, err)
 	}
 }
 

@@ -1,0 +1,366 @@
+// composer_menu.go 渲染工作树签的下拉操作菜单（状态摘要、冲突区块、带禁用原因的合并/同步/访达入口与底部内联操作结果及归档项）。
+package worktree
+
+import (
+	"context"
+	"errors"
+	"runtime"
+	"strings"
+
+	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
+
+	wt "plume/internal/core/workspace/gitutil/worktree"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+// namedConflictFiles 对齐 Electron NAMED_FILES：先点名 4 个冲突文件，其余汇总计数。
+const namedConflictFiles = 4
+
+func formatNamedFiles(list []string, m locales.Messages) string {
+	if len(list) <= namedConflictFiles {
+		return strings.Join(list, ", ")
+	}
+	return strings.Join(list[:namedConflictFiles], ", ") + " " + m.WtMenuMoreFiles(len(list)-namedConflictFiles)
+}
+
+func revealMenuLabel(m locales.Messages) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return m.WtMenuReveal()
+	case "windows":
+		return m.WtMenuRevealExplorer()
+	default:
+		return m.WtMenuRevealOther()
+	}
+}
+
+func (p *Plugin) buildWorktreeMenuPopover(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, sid string, snap sessionSnapshot, detached, conflicted, running bool) {
+	if !p.composer.menuOpen || p.composer.menuSessionID != sid || p.composer.menuSlotKey != slotKey {
+		return
+	}
+	anchor := *p.menuAnchorFor(slotKey)
+	rec := snap.Record
+	rawBase := strings.TrimSpace(rec.Base)
+	baseLabel := rawBase
+	if baseLabel == "" {
+		baseLabel = "main"
+	}
+	probed := !snap.ProbedAt.IsZero()
+	uncommitted := len(snap.Probe.Uncommitted)
+	ahead := snap.Probe.UnmergedCount
+	behind := snap.Probe.BehindCount
+	busyKind := p.composerBusyKind(sid)
+	busy := busyKind != ""
+
+	mergeWhy := computeMergeDisabledReason(m, rawBase, probed, detached, conflicted, running, uncommitted, ahead)
+	syncWhy := computeSyncDisabledReason(m, rawBase, probed, detached, running, uncommitted, behind)
+
+	closeMenu := func() {
+		p.composer.menuOpen = false
+		p.composer.menuSessionID = ""
+		p.composer.menuSlotKey = ""
+	}
+
+	var footerFn func()
+	if note := p.composer.menuNote; note != nil && note.sessionID == sid && note.text != "" {
+		noteCopy := *note
+		footerFn = func() {
+			p.buildWorktreeMenuFooter(c, pal, m, slotKey, sid, noteCopy, closeMenu)
+		}
+	}
+
+	overlay.Popover(c, pal, overlay.PopoverSpec{
+		Key:          "wt-menu-" + slotKey,
+		AnchorHandle: anchor,
+		Placement:    overlay.PlacementTop,
+		Align:        overlay.AlignStart,
+		Width:        overlay.PopoverWidthWide,
+		MaxHeight:    overlay.PopoverMaxHeight,
+		Label:        m.WtMenuTitle(),
+		Footer:       footerFn,
+		OnClose:      closeMenu,
+		Body: func(ui.Element) {
+			buildWorktreeStatusHeader(c, pal, m, rec.Branch, baseLabel, snap, detached, conflicted)
+			overlay.MenuSeparator(c, pal)
+
+			if conflicted {
+				p.buildWorktreeConflictSection(c, pal, m, slotKey, sid, baseLabel, snap.Probe.ConflictFiles, running || busy, closeMenu)
+				overlay.MenuSeparator(c, pal)
+			}
+
+			mergeIconCol := ui.Color{}
+			if busyKind == "merge" {
+				mergeIconCol = pal.Accent
+			}
+			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
+				Key:           "wt-act-merge-" + slotKey,
+				Title:         m.WtMenuMergeToBase(baseLabel),
+				Subtitle:      mergeWhy,
+				TitleSize:     theme.FontTitle,
+				TitleWeight:   theme.WeightRegular,
+				Icon:          icons.GitMerge,
+				IconSize:      13,
+				IconSlotWidth: 18,
+				IconColor:     mergeIconCol,
+				Disabled:      mergeWhy != "" || busy,
+				OnClick: func() {
+					p.runMergeToBase(sid)
+				},
+			})
+
+			if !conflicted {
+				syncIconCol := ui.Color{}
+				if busyKind == "sync" {
+					syncIconCol = pal.Accent
+				}
+				overlay.MenuItem(c, pal, overlay.MenuItemSpec{
+					Key:           "wt-act-sync-" + slotKey,
+					Title:         m.WtMenuSyncFromBase(baseLabel),
+					Subtitle:      syncWhy,
+					TitleSize:     theme.FontTitle,
+					TitleWeight:   theme.WeightRegular,
+					Icon:          icons.RefreshCw,
+					IconSize:      13,
+					IconSlotWidth: 18,
+					IconColor:     syncIconCol,
+					Disabled:      syncWhy != "" || busy,
+					OnClick: func() {
+						p.runSyncFromBase(sid)
+					},
+				})
+			}
+
+			revealTarget := strings.TrimSpace(rec.CWD)
+			if revealTarget == "" {
+				revealTarget = strings.TrimSpace(rec.Root)
+			}
+			overlay.MenuItem(c, pal, overlay.MenuItemSpec{
+				Key:           "wt-act-reveal-" + slotKey,
+				Title:         revealMenuLabel(m),
+				TitleSize:     theme.FontTitle,
+				TitleWeight:   theme.WeightRegular,
+				Icon:          icons.FolderOpen,
+				IconSize:      13,
+				IconSlotWidth: 18,
+				Disabled:      detached || revealTarget == "",
+				OnClick: func() {
+					closeMenu()
+					if p.revealFn != nil && revealTarget != "" {
+						p.revealFn(revealTarget)
+					}
+				},
+			})
+		},
+	})
+}
+
+func computeMergeDisabledReason(m locales.Messages, rawBase string, probed, detached, conflicted, running bool, uncommitted, ahead int) string {
+	switch {
+	case running:
+		return m.WtWhyRunning()
+	case conflicted:
+		return m.WtWhyConflicts()
+	case rawBase == "":
+		return m.WtRefusedNoBase()
+	case !detached && uncommitted > 0:
+		return m.WtWhyUncommitted(uncommitted)
+	case probed && ahead == 0:
+		return m.WtWhyNothing()
+	default:
+		return ""
+	}
+}
+
+func computeSyncDisabledReason(m locales.Messages, rawBase string, probed, detached, running bool, uncommitted, behind int) string {
+	switch {
+	case running:
+		return m.WtWhyRunning()
+	case detached:
+		return m.WtWhyTakenBack()
+	case rawBase == "":
+		return m.WtRefusedNoBase()
+	case uncommitted > 0:
+		return m.WtWhyUncommitted(uncommitted)
+	case probed && behind == 0:
+		return m.WtWhyUpToDate()
+	default:
+		return ""
+	}
+}
+
+func buildWorktreeStatusHeader(c *ui.Context, pal theme.Palette, m locales.Messages, branch, base string, snap sessionSnapshot, detached, conflicted bool) {
+	facts := []string{m.WtStatusCutFrom(base)}
+	if detached {
+		facts = append(facts, m.WtStatusTakenBack())
+	}
+	if snap.Probe.UnmergedCount > 0 {
+		facts = append(facts, m.WtStatusAhead(snap.Probe.UnmergedCount))
+	}
+	if snap.Probe.BehindCount > 0 {
+		facts = append(facts, m.WtStatusBehind(snap.Probe.BehindCount))
+	}
+	// 同步冲突期间修改的文件即冲突文件，由下方冲突区块点名列出，此处不重复计数。
+	if !detached && !conflicted && len(snap.Probe.Uncommitted) > 0 {
+		facts = append(facts, m.WtStatusUncommitted(len(snap.Probe.Uncommitted)))
+	}
+	ui.Column(c).FillWidth().Padding(6, 12, 4, 12).Gap(2).Children(func() {
+		ui.Text(c, branch).Font("monospace").FontSize(theme.FontControl).TextColor(pal.Ink).SingleLine()
+		ui.Text(c, strings.Join(facts, " · ")).FontSize(theme.FontCaption).LineHeight(1.35).TextColor(pal.InkFaint)
+	})
+}
+
+func (p *Plugin) buildWorktreeConflictSection(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, sid, baseLabel string, conflictFiles []string, disabled bool, closeMenu func()) {
+	ui.Row(c).FillWidth().Padding(4, 12, 2, 12).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Icon(c, icons.CircleAlert).Size(13, 13).TextColor(pal.Warning).Shrink(0)
+		ui.Text(c, m.WtMenuConflicts(baseLabel)).FontSize(theme.FontCaption).TextColor(pal.Ink).SingleLine()
+	})
+	if len(conflictFiles) > 0 {
+		ui.Box(c).FillWidth().Padding(0, 12, 4, 12).Tooltip(strings.Join(conflictFiles, ", ")).Children(func() {
+			ui.Text(c, formatNamedFiles(conflictFiles, m)).Font("monospace").FontSize(theme.FontCaption).TextColor(pal.InkMuted).SingleLine()
+		})
+	}
+	overlay.MenuItem(c, pal, overlay.MenuItemSpec{
+		Key:           "wt-act-resolve-" + slotKey,
+		Title:         m.WtMenuResolveConflict(),
+		TitleSize:     theme.FontTitle,
+		TitleWeight:   theme.WeightRegular,
+		Icon:          icons.MessageSquare,
+		IconSize:      13,
+		IconSlotWidth: 18,
+		Disabled:      disabled,
+		OnClick: func() {
+			closeMenu()
+			p.sendConflictToAgent(sid, baseLabel, conflictFiles)
+		},
+	})
+	overlay.MenuItem(c, pal, overlay.MenuItemSpec{
+		Key:           "wt-act-abort-" + slotKey,
+		Title:         m.WtMenuAbortSync(),
+		TitleSize:     theme.FontTitle,
+		TitleWeight:   theme.WeightRegular,
+		Icon:          icons.Undo,
+		IconSize:      13,
+		IconSlotWidth: 18,
+		Disabled:      disabled,
+		OnClick: func() {
+			p.runAbortSync(sid)
+		},
+	})
+}
+
+func (p *Plugin) buildWorktreeMenuFooter(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, sid string, note composerMenuNote, closeMenu func()) {
+	ui.Column(c).FillWidth().Padding(8, 12).Gap(4).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(6).Children(func() {
+			if note.tone == "ok" {
+				ui.Box(c).Padding(1, 0, 0, 0).Shrink(0).Children(func() {
+					ui.Icon(c, icons.Check).Size(13, 13).TextColor(pal.Ok)
+				})
+				ui.Text(c, note.text).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(pal.InkMuted).Grow(1).MinWidth(0)
+			} else {
+				ui.Box(c).Padding(1, 0, 0, 0).Shrink(0).Children(func() {
+					ui.Icon(c, icons.CircleAlert).Size(13, 13).TextColor(pal.Warning)
+				})
+				ui.Text(c, note.text).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(pal.Ink).Grow(1).MinWidth(0)
+			}
+		})
+		if note.archive {
+			ui.Box(c).FillWidth().Margin(0, -8).Children(func() {
+				overlay.MenuItem(c, pal, overlay.MenuItemSpec{
+					Key:           "wt-act-archive-" + slotKey,
+					Title:         m.WtMenuArchive(),
+					TitleSize:     theme.FontTitle,
+					TitleWeight:   theme.WeightRegular,
+					Icon:          icons.Archive,
+					IconSize:      13,
+					IconSlotWidth: 18,
+					OnClick: func() {
+						closeMenu()
+						p.archiveWorktreeSession(sid)
+					},
+				})
+			})
+		}
+	})
+}
+
+func (p *Plugin) describeMergeOutcome(ctx context.Context, sessionID, base string, res wt.MergeResult, err error) *composerMenuNote {
+	m := locales.In(i18n.Locale())
+	if err == nil {
+		if res.AlreadyUpToDate {
+			return &composerMenuNote{tone: "ok", text: m.WtWhyNothing()}
+		}
+		commits := res.Commits
+		if commits <= 0 {
+			commits = 1
+		}
+		archived := p.isSessionArchivedAsync(ctx, sessionID)
+		return &composerMenuNote{
+			tone:    "ok",
+			text:    m.WtNoteMerged(commits, base),
+			archive: !archived,
+		}
+	}
+	if errors.Is(err, wt.ErrWorktreeDirty) {
+		n := res.UncommittedCount
+		if n <= 0 {
+			n = 1
+		}
+		return &composerMenuNote{tone: "warn", text: m.WtWhyUncommitted(n)}
+	}
+	if errors.Is(err, wt.ErrMergeConflict) && len(res.ConflictFiles) > 0 {
+		return &composerMenuNote{
+			tone: "warn",
+			text: m.WtNoteMergeConflict(formatNamedFiles(res.ConflictFiles, m), base),
+		}
+	}
+	return &composerMenuNote{tone: "warn", text: describeWorktreeRefusal(m, err, base, res.ElsewherePath)}
+}
+
+func describeSyncOutcome(base string, res wt.SyncResult, err error) *composerMenuNote {
+	m := locales.In(i18n.Locale())
+	if err == nil {
+		if res.Conflicted {
+			// 同步冲突由菜单顶部的冲突区块说明并列出文件，不重复在底部显示。
+			return nil
+		}
+		if res.AlreadyUpToDate {
+			return &composerMenuNote{tone: "ok", text: m.WtWhyUpToDate()}
+		}
+		commits := res.Commits
+		if commits <= 0 {
+			commits = 1
+		}
+		return &composerMenuNote{tone: "ok", text: m.WtNoteSynced(commits, base)}
+	}
+	if errors.Is(err, wt.ErrWorktreeDirty) {
+		n := res.UncommittedCount
+		if n <= 0 {
+			n = 1
+		}
+		return &composerMenuNote{tone: "warn", text: m.WtWhyUncommitted(n)}
+	}
+	return &composerMenuNote{tone: "warn", text: describeWorktreeRefusal(m, err, base, "")}
+}
+
+func describeWorktreeRefusal(m locales.Messages, err error, base, elsewherePath string) string {
+	switch {
+	case errors.Is(err, wt.ErrWorktreeMissing):
+		return m.WtRefusedGone()
+	case errors.Is(err, wt.ErrBaseMissing):
+		return m.WtRefusedNoBase()
+	case errors.Is(err, wt.ErrSessionRunning):
+		return m.WtRefusedRunning()
+	case errors.Is(err, wt.ErrSyncConflicted):
+		return m.WtWhyConflicts()
+	case errors.Is(err, wt.ErrMainRepoBusy):
+		return m.WtRefusedBusy()
+	case errors.Is(err, wt.ErrBaseCheckedOutElsewhere):
+		return m.WtRefusedElsewhere(base, elsewherePath)
+	default:
+		return m.WtRefusedFailed(err.Error())
+	}
+}

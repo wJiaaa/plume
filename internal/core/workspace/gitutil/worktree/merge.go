@@ -13,10 +13,16 @@ import (
 var (
 	// ErrSessionRunning 表示会话正在运行中，禁止执行工作树合并或同步。
 	ErrSessionRunning = errors.New("session is currently running")
-	// ErrWorktreeDirty 表示工作树存在未提交改动或冲突，无法继续。
+	// ErrWorktreeDirty 表示工作树存在未提交改动，无法继续。
 	ErrWorktreeDirty = errors.New("worktree has uncommitted changes")
-	// ErrWorktreeMissing 表示工作树记录不存在或目录已收回。
+	// ErrSyncConflicted 表示工作树存在未解决的同步合并冲突，需先解决或放弃。
+	ErrSyncConflicted = errors.New("worktree has unresolved sync conflicts")
+	// ErrWorktreeMissing 表示工作树记录或分支不存在，或目录已收回。
 	ErrWorktreeMissing = errors.New("worktree is not checked out")
+	// ErrBaseMissing 表示基分支不存在或未知。
+	ErrBaseMissing = errors.New("base branch does not exist")
+	// ErrMainRepoBusy 表示主仓库正有未完成的合并。
+	ErrMainRepoBusy = errors.New("main repository has a merge in progress")
 	// ErrBaseCheckedOutElsewhere 表示基分支已在其他非主仓工作树检出，拒绝合并。
 	ErrBaseCheckedOutElsewhere = errors.New("base branch is checked out in another worktree")
 	// ErrGitTooOldForMergeTree 表示当前 Git 版本低于 2.38，不支持无检出 merge-tree --write-tree。
@@ -25,21 +31,27 @@ var (
 	ErrMergeConflict = errors.New("merge conflict")
 )
 
-// MergeResult 描述合并工作树分支回基分支的结果。
+// MergeResult 描述合并工作树分支回基分支的结果与诊断细节。
 type MergeResult struct {
-	AlreadyUpToDate bool
-	MergedCommit    string
-	Method          string // "in-place" | "merge-tree" | "fast-forward-cas"
-	BaseBranch      string
-	SourceBranch    string
+	AlreadyUpToDate  bool
+	Commits          int
+	UncommittedCount int
+	ConflictFiles    []string
+	ElsewherePath    string
+	MergedCommit     string
+	Method           string // "in-place" | "merge-tree" | "fast-forward-cas"
+	BaseBranch       string
+	SourceBranch     string
 }
 
-// SyncResult 描述从基分支同步到当前工作树的结果。
+// SyncResult 描述从基分支同步到当前工作树的结果与诊断细节。
 type SyncResult struct {
-	AlreadyUpToDate bool
-	Conflicted      bool
-	ConflictFiles   []string
-	BaseBranch      string
+	AlreadyUpToDate  bool
+	Commits          int
+	UncommittedCount int
+	Conflicted       bool
+	ConflictFiles    []string
+	BaseBranch       string
 }
 
 // MergeToBase 将会话工作树分支合并回其基分支：
@@ -58,31 +70,39 @@ func (e *Engine) MergeToBase(ctx context.Context, sessionID string, running bool
 	if err != nil {
 		return MergeResult{}, err
 	}
-	if !ok || !rec.HasActiveWorktree() || rec.Detached {
+	if !ok || !rec.HasActiveWorktree() {
 		return MergeResult{}, ErrWorktreeMissing
 	}
 	if rec.Base == "" {
-		return MergeResult{}, errors.New("base branch is unknown")
+		return MergeResult{}, ErrBaseMissing
 	}
 	st := ProbeSession(ctx, rec)
-	if !st.Exists {
-		return MergeResult{}, ErrWorktreeMissing
-	}
-	if st.Dirty || st.Conflicted || isMergeInProgress(ctx, rec.Root) {
-		return MergeResult{}, ErrWorktreeDirty
+	// 目录已收回但分支仍在时允许继续合并（提交保留在分支上，脏目录从不收回）。
+	if st.Exists {
+		if st.Conflicted || isMergeInProgress(ctx, rec.Root) {
+			return MergeResult{BaseBranch: rec.Base, SourceBranch: rec.Branch}, ErrSyncConflicted
+		}
+		if st.Dirty {
+			return MergeResult{
+				UncommittedCount: len(st.Uncommitted),
+				BaseBranch:       rec.Base,
+				SourceBranch:     rec.Branch,
+			}, ErrWorktreeDirty
+		}
 	}
 
 	repo := rec.RepoRoot
 	if repo == "" || !dirExists(repo) {
-		return MergeResult{}, errors.New("main repository path is unavailable")
+		return MergeResult{}, ErrWorktreeMissing
 	}
 	if !branchExists(ctx, repo, rec.Base) {
-		return MergeResult{}, fmt.Errorf("base branch %q does not exist", rec.Base)
+		return MergeResult{BaseBranch: rec.Base, SourceBranch: rec.Branch}, fmt.Errorf("%w: %s", ErrBaseMissing, rec.Base)
 	}
 	if !branchExists(ctx, repo, rec.Branch) {
-		return MergeResult{}, fmt.Errorf("worktree branch %q does not exist", rec.Branch)
+		return MergeResult{BaseBranch: rec.Base, SourceBranch: rec.Branch}, ErrWorktreeMissing
 	}
-	if isBranchMergedInto(ctx, repo, rec.Branch, rec.Base) {
+	commits, _ := countAheadBehind(ctx, repo, rec.Base, rec.Branch)
+	if commits == 0 || isBranchMergedInto(ctx, repo, rec.Branch, rec.Base) {
 		return MergeResult{
 			AlreadyUpToDate: true,
 			BaseBranch:      rec.Base,
@@ -105,7 +125,7 @@ func (e *Engine) MergeToBase(ctx context.Context, sessionID string, running bool
 
 	// 情况 1：基分支正检出在主仓 -> 原地 merge，冲突立即 merge --abort。
 	if baseWT != nil && samePath(baseWT.Path, repo) {
-		res, merr := e.mergeInPlaceMainRepo(ctx, repo, rec)
+		res, merr := e.mergeInPlaceMainRepo(ctx, repo, rec, commits)
 		if merr == nil {
 			gitutil.InvalidateCommonDirCache(repo, rec.Root)
 		}
@@ -114,34 +134,50 @@ func (e *Engine) MergeToBase(ctx context.Context, sessionID string, running bool
 
 	// 情况 2：基分支检出在其他工作树 -> 拒绝并报出具体路径。
 	if baseWT != nil {
-		return MergeResult{}, fmt.Errorf("%w: %s", ErrBaseCheckedOutElsewhere, baseWT.Path)
+		return MergeResult{
+			ElsewherePath: baseWT.Path,
+			BaseBranch:    rec.Base,
+			SourceBranch:  rec.Branch,
+		}, fmt.Errorf("%w: %s", ErrBaseCheckedOutElsewhere, baseWT.Path)
 	}
 
 	// 情况 3：基分支未在任何工作树检出 -> Git 2.38+ 无检出 merge-tree + commit-tree + update-ref CAS。
-	res, merr := e.mergeWithoutCheckout(ctx, repo, rec)
+	res, merr := e.mergeWithoutCheckout(ctx, repo, rec, commits)
 	if merr == nil {
 		gitutil.InvalidateCommonDirCache(repo, rec.Root)
 	}
 	return res, merr
 }
 
-func (e *Engine) mergeInPlaceMainRepo(ctx context.Context, repo string, rec SessionRecord) (MergeResult, error) {
+func (e *Engine) mergeInPlaceMainRepo(ctx context.Context, repo string, rec SessionRecord, commits int) (MergeResult, error) {
+	if isMergeInProgress(ctx, repo) {
+		return MergeResult{BaseBranch: rec.Base, SourceBranch: rec.Branch}, ErrMainRepoBusy
+	}
 	mainStatus, err := runGit(ctx, repo, "status", "--porcelain=v1", "-uall")
 	if err != nil {
 		return MergeResult{}, err
 	}
-	if strings.TrimSpace(mainStatus) != "" || isMergeInProgress(ctx, repo) {
-		return MergeResult{}, fmt.Errorf("main repository (%s) has uncommitted changes", repo)
+	if strings.TrimSpace(mainStatus) != "" {
+		return MergeResult{BaseBranch: rec.Base, SourceBranch: rec.Branch}, fmt.Errorf("main repository (%s) has uncommitted changes", repo)
 	}
 	if _, err := runGit(ctx, repo, "merge", "--no-edit", "refs/heads/"+rec.Branch); err != nil {
+		var conflicts []string
+		if out, serr := runGit(ctx, repo, "status", "--porcelain=v1", "-uall"); serr == nil {
+			_, conflicts = parsePorcelainStatus(out)
+		}
 		// 发生冲突或合并失败时立即中止，保证主仓工作区零残留。
 		if isMergeInProgress(ctx, repo) {
 			_, _ = runGit(ctx, repo, "merge", "--abort")
 		}
-		return MergeResult{}, fmt.Errorf("%w: %v", ErrMergeConflict, err)
+		return MergeResult{
+			ConflictFiles: conflicts,
+			BaseBranch:    rec.Base,
+			SourceBranch:  rec.Branch,
+		}, fmt.Errorf("%w: %v", ErrMergeConflict, err)
 	}
 	headOut, _ := runGit(ctx, repo, "rev-parse", "HEAD")
 	return MergeResult{
+		Commits:      commits,
 		MergedCommit: firstNonEmptyLine(headOut),
 		Method:       "in-place",
 		BaseBranch:   rec.Base,
@@ -149,7 +185,7 @@ func (e *Engine) mergeInPlaceMainRepo(ctx context.Context, repo string, rec Sess
 	}, nil
 }
 
-func (e *Engine) mergeWithoutCheckout(ctx context.Context, repo string, rec SessionRecord) (MergeResult, error) {
+func (e *Engine) mergeWithoutCheckout(ctx context.Context, repo string, rec SessionRecord, commits int) (MergeResult, error) {
 	maj, minV, _, rawVer, ok := detectGitVersion(ctx, e.gitVersionOverride)
 	if !ok || !SupportsMergeTreeVersion(maj, minV) {
 		return MergeResult{}, fmt.Errorf("%w (detected: %s)", ErrGitTooOldForMergeTree, rawVer)
@@ -172,6 +208,7 @@ func (e *Engine) mergeWithoutCheckout(ctx context.Context, repo string, rec Sess
 			return MergeResult{}, fmt.Errorf("failed to fast-forward %s via CAS: %w", rec.Base, uerr)
 		}
 		return MergeResult{
+			Commits:      commits,
 			MergedCommit: srcOID,
 			Method:       "fast-forward-cas",
 			BaseBranch:   rec.Base,
@@ -183,9 +220,13 @@ func (e *Engine) mergeWithoutCheckout(ctx context.Context, repo string, rec Sess
 	if mtErr != nil {
 		conflicts := parseMergeTreeConflictFiles(treeOut)
 		if len(conflicts) > 0 {
-			return MergeResult{}, fmt.Errorf("%w: %s", ErrMergeConflict, strings.Join(conflicts, ", "))
+			return MergeResult{
+				ConflictFiles: conflicts,
+				BaseBranch:    rec.Base,
+				SourceBranch:  rec.Branch,
+			}, fmt.Errorf("%w: %s", ErrMergeConflict, strings.Join(conflicts, ", "))
 		}
-		return MergeResult{}, fmt.Errorf("%w: %v", ErrMergeConflict, mtErr)
+		return MergeResult{BaseBranch: rec.Base, SourceBranch: rec.Branch}, fmt.Errorf("%w: %v", ErrMergeConflict, mtErr)
 	}
 	treeOID := firstNonEmptyLine(treeOut)
 	if treeOID == "" {
@@ -206,6 +247,7 @@ func (e *Engine) mergeWithoutCheckout(ctx context.Context, repo string, rec Sess
 		return MergeResult{}, fmt.Errorf("git update-ref CAS failed (base branch changed concurrently): %w", err)
 	}
 	return MergeResult{
+		Commits:      commits,
 		MergedCommit: newCommitOID,
 		Method:       "merge-tree",
 		BaseBranch:   rec.Base,
@@ -229,23 +271,26 @@ func (e *Engine) SyncFromBase(ctx context.Context, sessionID string, running boo
 		return SyncResult{}, ErrWorktreeMissing
 	}
 	if rec.Base == "" {
-		return SyncResult{}, errors.New("base branch is unknown")
+		return SyncResult{}, ErrBaseMissing
 	}
 	st := ProbeSession(ctx, rec)
 	if !st.Exists {
 		return SyncResult{}, ErrWorktreeMissing
 	}
-	if st.Conflicted {
+	if st.Conflicted || isMergeInProgress(ctx, rec.Root) {
 		return SyncResult{Conflicted: true, ConflictFiles: st.ConflictFiles, BaseBranch: rec.Base}, nil
 	}
-	if st.Dirty || isMergeInProgress(ctx, rec.Root) {
-		return SyncResult{}, ErrWorktreeDirty
+	if st.Dirty {
+		return SyncResult{UncommittedCount: len(st.Uncommitted), BaseBranch: rec.Base}, ErrWorktreeDirty
 	}
 	if !branchExists(ctx, rec.Root, rec.Base) {
-		return SyncResult{}, fmt.Errorf("base branch %q does not exist", rec.Base)
+		return SyncResult{BaseBranch: rec.Base}, fmt.Errorf("%w: %s", ErrBaseMissing, rec.Base)
 	}
-	if _, err := runGit(ctx, rec.Root, "merge-base", "--is-ancestor", "refs/heads/"+rec.Base, "HEAD"); err == nil {
-		return SyncResult{AlreadyUpToDate: true, BaseBranch: rec.Base}, nil
+	_, behind := countAheadBehind(ctx, rec.Root, rec.Base, rec.Branch)
+	if behind == 0 {
+		if _, err := runGit(ctx, rec.Root, "merge-base", "--is-ancestor", "refs/heads/"+rec.Base, "HEAD"); err == nil {
+			return SyncResult{AlreadyUpToDate: true, BaseBranch: rec.Base}, nil
+		}
 	}
 
 	_, mergeErr := runGit(ctx, rec.Root, "merge", "--no-edit", "refs/heads/"+rec.Base)
@@ -261,7 +306,7 @@ func (e *Engine) SyncFromBase(ctx context.Context, sessionID string, running boo
 		return SyncResult{}, mergeErr
 	}
 	gitutil.InvalidateCommonDirCache(rec.RepoRoot, rec.Root)
-	return SyncResult{BaseBranch: rec.Base}, nil
+	return SyncResult{Commits: behind, BaseBranch: rec.Base}, nil
 }
 
 // AbortSync 放弃当前工作树中保留的同步冲突现场（`git merge --abort`）。

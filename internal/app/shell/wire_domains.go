@@ -282,6 +282,15 @@ func (a *app) wireSidebarHosts() {
 		BuildWorktreeComposerBar: func(c *ui.Context, p theme.Palette, sid string) {
 			shellbuiltin.BuildWorktreeComposerBar(s, c, p, sid)
 		},
+		SessionHasWorktree: func(sid string) bool {
+			return shellbuiltin.SessionHasWorktree(s, sid)
+		},
+		WorktreePickForProject: func(pid string) bool {
+			return shellbuiltin.WorktreePickForProject(s, pid)
+		},
+		SetWorktreePickForProject: func(pid string, on bool) {
+			shellbuiltin.SetWorktreePickForProject(s, pid, on)
+		},
 		DisposeSessionView:           a.sessions.DisposeSessionView,
 		InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
 		NotifyPopoutWindows:          bind0(s, deskwin.NotifyPopoutWindows),

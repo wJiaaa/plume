@@ -97,6 +97,29 @@ func BuildWorktreeComposerBar(a *state.App, c *ui.Context, pal theme.Palette, se
 	}
 }
 
+// SessionHasWorktree 报告指定会话是否存在活跃工作树记录（不含建树失败记录），供工作区栏互斥隐藏分支签。
+func SessionHasWorktree(a *state.App, sessionID string) bool {
+	if wp, ok := enabledPlugin[*vcsworktree.Plugin](a, vcsworktree.PluginID); ok {
+		return wp.HasActiveWorktree(sessionID)
+	}
+	return false
+}
+
+// WorktreePickForProject 返回指定项目当前新对话是否勾选了工作树（纯内存态，不落盘）。
+func WorktreePickForProject(a *state.App, projectID string) bool {
+	if wp, ok := enabledPlugin[*vcsworktree.Plugin](a, vcsworktree.PluginID); ok {
+		return wp.WorktreePickForProject(projectID)
+	}
+	return false
+}
+
+// SetWorktreePickForProject 设置指定项目当前新对话的工作树勾选态（首条消息发送后自动复位）。
+func SetWorktreePickForProject(a *state.App, projectID string, on bool) {
+	if wp, ok := enabledPlugin[*vcsworktree.Plugin](a, vcsworktree.PluginID); ok {
+		wp.SetWorktreePickForProject(projectID, on)
+	}
+}
+
 // SendDiffCommentsToAgent 将 Git 面板聚合的 Diff 评论发送给目标会话 Agent。
 func SendDiffCommentsToAgent(a *state.App, sessionID, prompt string, fromPopout bool) {
 	if wp, ok := enabledPlugin[*vcsworktree.Plugin](a, vcsworktree.PluginID); ok {

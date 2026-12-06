@@ -1,7 +1,8 @@
-// projects_worktree_test.go 回归验证工作区栏的新对话 Worktree 开关记忆、非 Git 隐藏与已有会话委托渲染。
+// projects_worktree_test.go 回归验证工作区栏的新对话无边框 Worktree 开关（关态纯图标/开态带字/不落盘）、非 Git 隐藏、工作树会话分支签互斥与分屏委托渲染。
 package projects
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +36,8 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	}
 	a.Prefs.SelectedProjectID = "p-git"
 
+	picks := map[string]bool{}
+	activeWorktreeSessions := map[string]bool{}
 	barDelegated := false
 	var delegatedSID string
 	host := &Host{
@@ -43,41 +46,79 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 			delegatedSID = sid
 			ui.Text(c, "wt-chip-delegated-"+sid)
 		},
+		SessionHasWorktree: func(sid string) bool {
+			return activeWorktreeSessions[sid]
+		},
+		WorktreePickForProject: func(pid string) bool {
+			return picks[pid]
+		},
+		SetWorktreePickForProject: func(pid string, on bool) {
+			if on {
+				picks[pid] = true
+			} else {
+				delete(picks, pid)
+			}
+		},
 	}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	v := &view{App: a, host: host}
 
-	// 1. 新对话首条前 Git 项目展示 Worktree 开关，点击切换并写入偏好记忆。
+	// 1. 新对话关态仅展示纯图标方块（28×28，不渲染「工作树」文字）；点击后开启内存态并展开「工作树」文字，不写持久化 Prefs。
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
 		v.buildComposerWorkspaceBarFor(c, p, nil)
 	}, 640, 100)
 	tester.Frame()
-	if err := tester.Click(locales.WtToggleLabel()); err != nil {
-		t.Fatalf("Git 项目新对话应展示工作树开关：%v (texts=%v)", err, tester.Texts())
+	if slices.Contains(tester.Texts(), locales.WtToggleLabel()) {
+		t.Fatalf("新对话工作树开关关态应仅展示图标，不应显示文字「%s」，实际 texts=%v", locales.WtToggleLabel(), tester.Texts())
 	}
-	if !a.Prefs.WorktreeEnabledForProject("p-git") {
-		t.Fatal("点击工作树开关后应按项目记忆开启状态")
+	if err := tester.Click(locales.WtToggleTipOff()); err != nil {
+		t.Fatalf("Git 项目新对话应展示工作树开关按钮：%v (texts=%v)", err, tester.Texts())
+	}
+	if !picks["p-git"] {
+		t.Fatal("点击工作树开关后应更新内存勾选状态")
+	}
+	if a.Prefs.WorktreeEnabledForProject("p-git") {
+		t.Fatal("新对话工作树开关不得持久化写入 Prefs.WorktreeByProject")
+	}
+	tester.Frame()
+	if !slices.Contains(tester.Texts(), locales.WtToggleLabel()) {
+		t.Fatalf("开启态工作树开关应展开文字「%s」，实际 texts=%v", locales.WtToggleLabel(), tester.Texts())
 	}
 
 	// 2. 切到非 Git 项目应隐藏开关。
 	a.Prefs.SelectedProjectID = "p-plain"
 	tester.Frame()
-	if strings.Contains(strings.Join(tester.Texts(), "\n"), locales.WtToggleLabel()) {
-		t.Fatalf("非 Git 项目不应展示工作树开关，texts=%v", tester.Texts())
+	if err := tester.Click(locales.WtToggleTipOff()); err == nil {
+		t.Fatalf("非 Git 项目不应展示工作树开关")
 	}
 
-	// 3. 已有会话应委托 Host.BuildWorktreeComposerBar 并传入当前会话 ID。
+	// 3. 已有普通会话（无活跃工作树，例如建树失败）应保留分支签并委托 BuildWorktreeComposerBar。
 	a.Prefs.SelectedProjectID = "p-git"
 	a.CurrentID = "sess-existing"
 	tester.Frame()
-	if !barDelegated || delegatedSID != "sess-existing" || !strings.Contains(strings.Join(tester.Texts(), "\n"), "wt-chip-delegated-sess-existing") {
+	joined := strings.Join(tester.Texts(), "\n")
+	if !barDelegated || delegatedSID != "sess-existing" || !strings.Contains(joined, "wt-chip-delegated-sess-existing") {
 		t.Fatalf("已有会话应委托渲染工作树签：delegated=%v sid=%q texts=%v", barDelegated, delegatedSID, tester.Texts())
 	}
+	if !strings.Contains(joined, "main") {
+		t.Fatalf("非工作树会话应保留常规 Git 分支签，texts=%v", tester.Texts())
+	}
 
-	// 4. 非焦点分屏窗格必须透传该窗格自身的 SessionID，而非主焦点 a.CurrentID。
+	// 4. 活跃工作树会话应隐藏常规 Git 分支签，仅由工作树签接管。
+	activeWorktreeSessions["sess-existing"] = true
+	tester.Frame()
+	joinedWT := strings.Join(tester.Texts(), "\n")
+	if strings.Contains(joinedWT, "main") {
+		t.Fatalf("工作树会话应互斥隐藏常规 Git 分支签，texts=%v", tester.Texts())
+	}
+	if !strings.Contains(joinedWT, "wt-chip-delegated-sess-existing") {
+		t.Fatalf("工作树会话应保留工作树签委托渲染，texts=%v", tester.Texts())
+	}
+
+	// 5. 非焦点分屏窗格必须透传该窗格自身的 SessionID，而非主焦点 a.CurrentID。
 	secPane := &state.ChatPane{ID: "secondary", SessionID: "sess-secondary"}
 	secTester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)

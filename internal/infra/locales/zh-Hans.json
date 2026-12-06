@@ -5526,8 +5526,56 @@
   "wtPluginName": "Git 工作树",
   "wtPluginDesc": "为对话创建隔离的 Git 工作树，支持归档收回、无检出合并、从基分支同步与自动清理。",
   "wtToggleLabel": "工作树",
-  "wtToggleTipOn": "已开启：首条消息将在独立 Git 工作树分支中开始",
-  "wtToggleTipOff": "开启后，新对话首条消息将自动创建隔离 Git 工作树",
+  "wtToggleTipOn": "会在新工作树里开始，不动主工作区。再点一下取消",
+  "wtToggleTipOff": "在新工作树里开始",
+  "wtChipTip": "这个对话的工作树：{branch}",
+  "@wtChipTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtFailedTitle": "没建成工作树",
+  "wtFailedDetail": "这个对话直接在项目目录里运行，改动会落在你自己的检出里。",
+  "wtStatusCutFrom": "从 {base} 切出",
+  "@wtStatusCutFrom": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtStatusTakenBack": "目录已移除，提交都在分支上",
+  "wtStatusAhead": "领先 {count}",
+  "@wtStatusAhead": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtStatusBehind": "落后 {count}",
+  "@wtStatusBehind": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "wtStatusUncommitted": "{count} 个文件未提交",
+  "@wtStatusUncommitted": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "wtChipTooltip": "工作树分支 {branch}（基分支 {base}）",
   "@wtChipTooltip": {
     "placeholders": {
@@ -5552,8 +5600,8 @@
   },
   "wtChipConflictTip": "工作树存在合并冲突，点击查看或处理",
   "wtChipRunningDisabled": "对话运行中，暂不可执行工作树合并或同步",
-  "wtMenuTitle": "工作树操作",
-  "wtMenuMergeToBase": "合并到基分支（{base}）",
+  "wtMenuTitle": "工作树",
+  "wtMenuMergeToBase": "合并到 {base}",
   "@wtMenuMergeToBase": {
     "placeholders": {
       "base": {
@@ -5563,7 +5611,7 @@
     }
   },
   "wtMenuMergeAndArchive": "合并到基分支并归档",
-  "wtMenuSyncFromBase": "从基分支同步（{base}）",
+  "wtMenuSyncFromBase": "从 {base} 同步",
   "@wtMenuSyncFromBase": {
     "placeholders": {
       "base": {
@@ -5572,9 +5620,118 @@
       }
     }
   },
+  "wtMenuConflicts": "同步 {base} 时有冲突",
+  "@wtMenuConflicts": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMenuMoreFiles": "还有 {count} 个",
+  "@wtMenuMoreFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
   "wtMenuReveal": "在访达中显示",
+  "wtMenuRevealExplorer": "在资源管理器中显示",
+  "wtMenuRevealOther": "在文件管理器中显示",
+  "wtMenuArchive": "归档这个对话",
   "wtMenuResolveConflict": "交给这个对话解决",
   "wtMenuAbortSync": "放弃这次同步",
+  "wtWhyRunning": "对话还在运行",
+  "wtWhyConflicts": "先解决同步的冲突",
+  "wtWhyUncommitted": "先提交 {count} 个文件的改动",
+  "@wtWhyUncommitted": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtWhyNothing": "没有要合并的提交",
+  "wtWhyUpToDate": "已经是最新",
+  "wtWhyTakenBack": "工作树目录已移除",
+  "wtNoteMerged": "已把 {count} 个提交合并到 {base}",
+  "@wtNoteMerged": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtNoteSynced": "已从 {base} 同步 {count} 个提交",
+  "@wtNoteSynced": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtNoteMergeConflict": "合并会在这些文件上冲突：{files}。先从 {base} 同步，在这里解决之后再合并。",
+  "@wtNoteMergeConflict": {
+    "placeholders": {
+      "files": {
+        "type": "String",
+        "example": "README.md"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtRefusedRunning": "对话还在运行，等它停下再试",
+  "wtRefusedElsewhere": "{base} 正检出在另一个工作树里：{path}",
+  "@wtRefusedElsewhere": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      },
+      "path": {
+        "type": "String",
+        "example": "/tmp/other"
+      }
+    }
+  },
+  "wtRefusedBusy": "项目目录里有一个没做完的合并",
+  "wtRefusedNoBase": "找不到可以合回去的分支",
+  "wtRefusedGone": "工作树已经不在了",
+  "wtRefusedFailed": "Git 报错：{err}",
+  "@wtRefusedFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "git"
+      }
+    }
+  },
+  "wtRevealFailed": "打不开：{err}",
+  "@wtRevealFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "permission denied"
+      }
+    }
+  },
   "wtCreateFailedBanner": "工作树创建失败，已在原目录继续（点击查看详情）",
   "wtCreateFailedDialogTitle": "工作树创建失败",
   "wtCreateFailedDismiss": "我知道了",
@@ -5591,7 +5748,7 @@
       }
     }
   },
-  "wtConflictPrompt": "当前工作树从基分支 `{base}` 同步时产生合并冲突，请检查并解决以下冲突文件，确认无误后完成合并提交：\n{files}",
+  "wtConflictPrompt": "把 {base} 同步进这个工作树时，这些文件有冲突：{files}。请解决冲突，保留两边各自的意图，然后提交这次合并。",
   "@wtConflictPrompt": {
     "placeholders": {
       "base": {

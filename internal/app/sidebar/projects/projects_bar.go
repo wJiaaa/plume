@@ -247,8 +247,8 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 			}
 		})
 
-		// 2. Git 分支切换签（读取目标目录的 WorkspaceCache[cwd]）
-		if cwd != "" && gitSt != nil && gitSt.IsRepo {
+		// 2. Git 分支切换签（读取目标目录的 WorkspaceCache[cwd]；工作树会话由右侧工作树签接管，不画分支签）
+		if cwd != "" && gitSt != nil && gitSt.IsRepo && !a.shouldHideBranchChipForWorktree(sid, gitSt) {
 			branch := gitSt.Branch
 			if branch == "" {
 				branch = "HEAD"

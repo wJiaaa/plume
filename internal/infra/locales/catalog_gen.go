@@ -22511,24 +22511,104 @@ func (msgs Messages) WtToggleLabel() string {
 	return Catalog.Format(msgs.locale, "wtToggleLabel", nil)
 }
 
-// WtToggleTipOn says "已开启：首条消息将在独立 Git 工作树分支中开始"
+// WtToggleTipOn says "会在新工作树里开始，不动主工作区。再点一下取消"
 // in the language the app shows.
 func WtToggleTipOn() string { return In(i18n.Locale()).WtToggleTipOn() }
 
-// WtToggleTipOn says "已开启：首条消息将在独立 Git 工作树分支中开始"
+// WtToggleTipOn says "会在新工作树里开始，不动主工作区。再点一下取消"
 // in the language of msgs.
 func (msgs Messages) WtToggleTipOn() string {
 	return Catalog.Format(msgs.locale, "wtToggleTipOn", nil)
 }
 
-// WtToggleTipOff says "开启后，新对话首条消息将自动创建隔离 Git 工作树"
+// WtToggleTipOff says "在新工作树里开始"
 // in the language the app shows.
 func WtToggleTipOff() string { return In(i18n.Locale()).WtToggleTipOff() }
 
-// WtToggleTipOff says "开启后，新对话首条消息将自动创建隔离 Git 工作树"
+// WtToggleTipOff says "在新工作树里开始"
 // in the language of msgs.
 func (msgs Messages) WtToggleTipOff() string {
 	return Catalog.Format(msgs.locale, "wtToggleTipOff", nil)
+}
+
+// WtChipTip says "这个对话的工作树：{branch}"
+// in the language the app shows.
+func WtChipTip(branch string) string { return In(i18n.Locale()).WtChipTip(branch) }
+
+// WtChipTip says "这个对话的工作树：{branch}"
+// in the language of msgs.
+func (msgs Messages) WtChipTip(branch string) string {
+	return Catalog.Format(msgs.locale, "wtChipTip", map[string]any{"branch": branch})
+}
+
+// WtFailedTitle says "没建成工作树"
+// in the language the app shows.
+func WtFailedTitle() string { return In(i18n.Locale()).WtFailedTitle() }
+
+// WtFailedTitle says "没建成工作树"
+// in the language of msgs.
+func (msgs Messages) WtFailedTitle() string {
+	return Catalog.Format(msgs.locale, "wtFailedTitle", nil)
+}
+
+// WtFailedDetail says "这个对话直接在项目目录里运行，改动会落在你自己的检出里。"
+// in the language the app shows.
+func WtFailedDetail() string { return In(i18n.Locale()).WtFailedDetail() }
+
+// WtFailedDetail says "这个对话直接在项目目录里运行，改动会落在你自己的检出里。"
+// in the language of msgs.
+func (msgs Messages) WtFailedDetail() string {
+	return Catalog.Format(msgs.locale, "wtFailedDetail", nil)
+}
+
+// WtStatusCutFrom says "从 {base} 切出"
+// in the language the app shows.
+func WtStatusCutFrom(base string) string { return In(i18n.Locale()).WtStatusCutFrom(base) }
+
+// WtStatusCutFrom says "从 {base} 切出"
+// in the language of msgs.
+func (msgs Messages) WtStatusCutFrom(base string) string {
+	return Catalog.Format(msgs.locale, "wtStatusCutFrom", map[string]any{"base": base})
+}
+
+// WtStatusTakenBack says "目录已移除，提交都在分支上"
+// in the language the app shows.
+func WtStatusTakenBack() string { return In(i18n.Locale()).WtStatusTakenBack() }
+
+// WtStatusTakenBack says "目录已移除，提交都在分支上"
+// in the language of msgs.
+func (msgs Messages) WtStatusTakenBack() string {
+	return Catalog.Format(msgs.locale, "wtStatusTakenBack", nil)
+}
+
+// WtStatusAhead says "领先 {count}"
+// in the language the app shows.
+func WtStatusAhead(count int) string { return In(i18n.Locale()).WtStatusAhead(count) }
+
+// WtStatusAhead says "领先 {count}"
+// in the language of msgs.
+func (msgs Messages) WtStatusAhead(count int) string {
+	return Catalog.Format(msgs.locale, "wtStatusAhead", map[string]any{"count": count})
+}
+
+// WtStatusBehind says "落后 {count}"
+// in the language the app shows.
+func WtStatusBehind(count int) string { return In(i18n.Locale()).WtStatusBehind(count) }
+
+// WtStatusBehind says "落后 {count}"
+// in the language of msgs.
+func (msgs Messages) WtStatusBehind(count int) string {
+	return Catalog.Format(msgs.locale, "wtStatusBehind", map[string]any{"count": count})
+}
+
+// WtStatusUncommitted says "{count} 个文件未提交"
+// in the language the app shows.
+func WtStatusUncommitted(count int) string { return In(i18n.Locale()).WtStatusUncommitted(count) }
+
+// WtStatusUncommitted says "{count} 个文件未提交"
+// in the language of msgs.
+func (msgs Messages) WtStatusUncommitted(count int) string {
+	return Catalog.Format(msgs.locale, "wtStatusUncommitted", map[string]any{"count": count})
 }
 
 // WtChipTooltip says "工作树分支 {branch}（基分支 {base}）"
@@ -22573,21 +22653,21 @@ func (msgs Messages) WtChipRunningDisabled() string {
 	return Catalog.Format(msgs.locale, "wtChipRunningDisabled", nil)
 }
 
-// WtMenuTitle says "工作树操作"
+// WtMenuTitle says "工作树"
 // in the language the app shows.
 func WtMenuTitle() string { return In(i18n.Locale()).WtMenuTitle() }
 
-// WtMenuTitle says "工作树操作"
+// WtMenuTitle says "工作树"
 // in the language of msgs.
 func (msgs Messages) WtMenuTitle() string {
 	return Catalog.Format(msgs.locale, "wtMenuTitle", nil)
 }
 
-// WtMenuMergeToBase says "合并到基分支（{base}）"
+// WtMenuMergeToBase says "合并到 {base}"
 // in the language the app shows.
 func WtMenuMergeToBase(base string) string { return In(i18n.Locale()).WtMenuMergeToBase(base) }
 
-// WtMenuMergeToBase says "合并到基分支（{base}）"
+// WtMenuMergeToBase says "合并到 {base}"
 // in the language of msgs.
 func (msgs Messages) WtMenuMergeToBase(base string) string {
 	return Catalog.Format(msgs.locale, "wtMenuMergeToBase", map[string]any{"base": base})
@@ -22603,14 +22683,34 @@ func (msgs Messages) WtMenuMergeAndArchive() string {
 	return Catalog.Format(msgs.locale, "wtMenuMergeAndArchive", nil)
 }
 
-// WtMenuSyncFromBase says "从基分支同步（{base}）"
+// WtMenuSyncFromBase says "从 {base} 同步"
 // in the language the app shows.
 func WtMenuSyncFromBase(base string) string { return In(i18n.Locale()).WtMenuSyncFromBase(base) }
 
-// WtMenuSyncFromBase says "从基分支同步（{base}）"
+// WtMenuSyncFromBase says "从 {base} 同步"
 // in the language of msgs.
 func (msgs Messages) WtMenuSyncFromBase(base string) string {
 	return Catalog.Format(msgs.locale, "wtMenuSyncFromBase", map[string]any{"base": base})
+}
+
+// WtMenuConflicts says "同步 {base} 时有冲突"
+// in the language the app shows.
+func WtMenuConflicts(base string) string { return In(i18n.Locale()).WtMenuConflicts(base) }
+
+// WtMenuConflicts says "同步 {base} 时有冲突"
+// in the language of msgs.
+func (msgs Messages) WtMenuConflicts(base string) string {
+	return Catalog.Format(msgs.locale, "wtMenuConflicts", map[string]any{"base": base})
+}
+
+// WtMenuMoreFiles says "还有 {count} 个"
+// in the language the app shows.
+func WtMenuMoreFiles(count int) string { return In(i18n.Locale()).WtMenuMoreFiles(count) }
+
+// WtMenuMoreFiles says "还有 {count} 个"
+// in the language of msgs.
+func (msgs Messages) WtMenuMoreFiles(count int) string {
+	return Catalog.Format(msgs.locale, "wtMenuMoreFiles", map[string]any{"count": count})
 }
 
 // WtMenuReveal says "在访达中显示"
@@ -22621,6 +22721,36 @@ func WtMenuReveal() string { return In(i18n.Locale()).WtMenuReveal() }
 // in the language of msgs.
 func (msgs Messages) WtMenuReveal() string {
 	return Catalog.Format(msgs.locale, "wtMenuReveal", nil)
+}
+
+// WtMenuRevealExplorer says "在资源管理器中显示"
+// in the language the app shows.
+func WtMenuRevealExplorer() string { return In(i18n.Locale()).WtMenuRevealExplorer() }
+
+// WtMenuRevealExplorer says "在资源管理器中显示"
+// in the language of msgs.
+func (msgs Messages) WtMenuRevealExplorer() string {
+	return Catalog.Format(msgs.locale, "wtMenuRevealExplorer", nil)
+}
+
+// WtMenuRevealOther says "在文件管理器中显示"
+// in the language the app shows.
+func WtMenuRevealOther() string { return In(i18n.Locale()).WtMenuRevealOther() }
+
+// WtMenuRevealOther says "在文件管理器中显示"
+// in the language of msgs.
+func (msgs Messages) WtMenuRevealOther() string {
+	return Catalog.Format(msgs.locale, "wtMenuRevealOther", nil)
+}
+
+// WtMenuArchive says "归档这个对话"
+// in the language the app shows.
+func WtMenuArchive() string { return In(i18n.Locale()).WtMenuArchive() }
+
+// WtMenuArchive says "归档这个对话"
+// in the language of msgs.
+func (msgs Messages) WtMenuArchive() string {
+	return Catalog.Format(msgs.locale, "wtMenuArchive", nil)
 }
 
 // WtMenuResolveConflict says "交给这个对话解决"
@@ -22641,6 +22771,170 @@ func WtMenuAbortSync() string { return In(i18n.Locale()).WtMenuAbortSync() }
 // in the language of msgs.
 func (msgs Messages) WtMenuAbortSync() string {
 	return Catalog.Format(msgs.locale, "wtMenuAbortSync", nil)
+}
+
+// WtWhyRunning says "对话还在运行"
+// in the language the app shows.
+func WtWhyRunning() string { return In(i18n.Locale()).WtWhyRunning() }
+
+// WtWhyRunning says "对话还在运行"
+// in the language of msgs.
+func (msgs Messages) WtWhyRunning() string {
+	return Catalog.Format(msgs.locale, "wtWhyRunning", nil)
+}
+
+// WtWhyConflicts says "先解决同步的冲突"
+// in the language the app shows.
+func WtWhyConflicts() string { return In(i18n.Locale()).WtWhyConflicts() }
+
+// WtWhyConflicts says "先解决同步的冲突"
+// in the language of msgs.
+func (msgs Messages) WtWhyConflicts() string {
+	return Catalog.Format(msgs.locale, "wtWhyConflicts", nil)
+}
+
+// WtWhyUncommitted says "先提交 {count} 个文件的改动"
+// in the language the app shows.
+func WtWhyUncommitted(count int) string { return In(i18n.Locale()).WtWhyUncommitted(count) }
+
+// WtWhyUncommitted says "先提交 {count} 个文件的改动"
+// in the language of msgs.
+func (msgs Messages) WtWhyUncommitted(count int) string {
+	return Catalog.Format(msgs.locale, "wtWhyUncommitted", map[string]any{"count": count})
+}
+
+// WtWhyNothing says "没有要合并的提交"
+// in the language the app shows.
+func WtWhyNothing() string { return In(i18n.Locale()).WtWhyNothing() }
+
+// WtWhyNothing says "没有要合并的提交"
+// in the language of msgs.
+func (msgs Messages) WtWhyNothing() string {
+	return Catalog.Format(msgs.locale, "wtWhyNothing", nil)
+}
+
+// WtWhyUpToDate says "已经是最新"
+// in the language the app shows.
+func WtWhyUpToDate() string { return In(i18n.Locale()).WtWhyUpToDate() }
+
+// WtWhyUpToDate says "已经是最新"
+// in the language of msgs.
+func (msgs Messages) WtWhyUpToDate() string {
+	return Catalog.Format(msgs.locale, "wtWhyUpToDate", nil)
+}
+
+// WtWhyTakenBack says "工作树目录已移除"
+// in the language the app shows.
+func WtWhyTakenBack() string { return In(i18n.Locale()).WtWhyTakenBack() }
+
+// WtWhyTakenBack says "工作树目录已移除"
+// in the language of msgs.
+func (msgs Messages) WtWhyTakenBack() string {
+	return Catalog.Format(msgs.locale, "wtWhyTakenBack", nil)
+}
+
+// WtNoteMerged says "已把 {count} 个提交合并到 {base}"
+// in the language the app shows.
+func WtNoteMerged(count int, base string) string { return In(i18n.Locale()).WtNoteMerged(count, base) }
+
+// WtNoteMerged says "已把 {count} 个提交合并到 {base}"
+// in the language of msgs.
+func (msgs Messages) WtNoteMerged(count int, base string) string {
+	return Catalog.Format(msgs.locale, "wtNoteMerged", map[string]any{"count": count, "base": base})
+}
+
+// WtNoteSynced says "已从 {base} 同步 {count} 个提交"
+// in the language the app shows.
+func WtNoteSynced(count int, base string) string { return In(i18n.Locale()).WtNoteSynced(count, base) }
+
+// WtNoteSynced says "已从 {base} 同步 {count} 个提交"
+// in the language of msgs.
+func (msgs Messages) WtNoteSynced(count int, base string) string {
+	return Catalog.Format(msgs.locale, "wtNoteSynced", map[string]any{"count": count, "base": base})
+}
+
+// WtNoteMergeConflict says "合并会在这些文件上冲突：{files}。先从 {base} 同步，在这里解决之后再合并。"
+// in the language the app shows.
+func WtNoteMergeConflict(files string, base string) string {
+	return In(i18n.Locale()).WtNoteMergeConflict(files, base)
+}
+
+// WtNoteMergeConflict says "合并会在这些文件上冲突：{files}。先从 {base} 同步，在这里解决之后再合并。"
+// in the language of msgs.
+func (msgs Messages) WtNoteMergeConflict(files string, base string) string {
+	return Catalog.Format(msgs.locale, "wtNoteMergeConflict", map[string]any{"files": files, "base": base})
+}
+
+// WtRefusedRunning says "对话还在运行，等它停下再试"
+// in the language the app shows.
+func WtRefusedRunning() string { return In(i18n.Locale()).WtRefusedRunning() }
+
+// WtRefusedRunning says "对话还在运行，等它停下再试"
+// in the language of msgs.
+func (msgs Messages) WtRefusedRunning() string {
+	return Catalog.Format(msgs.locale, "wtRefusedRunning", nil)
+}
+
+// WtRefusedElsewhere says "{base} 正检出在另一个工作树里：{path}"
+// in the language the app shows.
+func WtRefusedElsewhere(base string, path string) string {
+	return In(i18n.Locale()).WtRefusedElsewhere(base, path)
+}
+
+// WtRefusedElsewhere says "{base} 正检出在另一个工作树里：{path}"
+// in the language of msgs.
+func (msgs Messages) WtRefusedElsewhere(base string, path string) string {
+	return Catalog.Format(msgs.locale, "wtRefusedElsewhere", map[string]any{"base": base, "path": path})
+}
+
+// WtRefusedBusy says "项目目录里有一个没做完的合并"
+// in the language the app shows.
+func WtRefusedBusy() string { return In(i18n.Locale()).WtRefusedBusy() }
+
+// WtRefusedBusy says "项目目录里有一个没做完的合并"
+// in the language of msgs.
+func (msgs Messages) WtRefusedBusy() string {
+	return Catalog.Format(msgs.locale, "wtRefusedBusy", nil)
+}
+
+// WtRefusedNoBase says "找不到可以合回去的分支"
+// in the language the app shows.
+func WtRefusedNoBase() string { return In(i18n.Locale()).WtRefusedNoBase() }
+
+// WtRefusedNoBase says "找不到可以合回去的分支"
+// in the language of msgs.
+func (msgs Messages) WtRefusedNoBase() string {
+	return Catalog.Format(msgs.locale, "wtRefusedNoBase", nil)
+}
+
+// WtRefusedGone says "工作树已经不在了"
+// in the language the app shows.
+func WtRefusedGone() string { return In(i18n.Locale()).WtRefusedGone() }
+
+// WtRefusedGone says "工作树已经不在了"
+// in the language of msgs.
+func (msgs Messages) WtRefusedGone() string {
+	return Catalog.Format(msgs.locale, "wtRefusedGone", nil)
+}
+
+// WtRefusedFailed says "Git 报错：{err}"
+// in the language the app shows.
+func WtRefusedFailed(err string) string { return In(i18n.Locale()).WtRefusedFailed(err) }
+
+// WtRefusedFailed says "Git 报错：{err}"
+// in the language of msgs.
+func (msgs Messages) WtRefusedFailed(err string) string {
+	return Catalog.Format(msgs.locale, "wtRefusedFailed", map[string]any{"err": err})
+}
+
+// WtRevealFailed says "打不开：{err}"
+// in the language the app shows.
+func WtRevealFailed(err string) string { return In(i18n.Locale()).WtRevealFailed(err) }
+
+// WtRevealFailed says "打不开：{err}"
+// in the language of msgs.
+func (msgs Messages) WtRevealFailed(err string) string {
+	return Catalog.Format(msgs.locale, "wtRevealFailed", map[string]any{"err": err})
 }
 
 // WtCreateFailedBanner says "工作树创建失败，已在原目录继续（点击查看详情）"
@@ -22685,13 +22979,13 @@ func (msgs Messages) WtConflictBanner(base string, count int) string {
 	return Catalog.Format(msgs.locale, "wtConflictBanner", map[string]any{"base": base, "count": count})
 }
 
-// WtConflictPrompt says "当前工作树从基分支 `{base}` …"
+// WtConflictPrompt says "把 {base} 同步进这个工作树时，这些文件有冲突：{files}…"
 // in the language the app shows.
 func WtConflictPrompt(base string, files string) string {
 	return In(i18n.Locale()).WtConflictPrompt(base, files)
 }
 
-// WtConflictPrompt says "当前工作树从基分支 `{base}` …"
+// WtConflictPrompt says "把 {base} 同步进这个工作树时，这些文件有冲突：{files}…"
 // in the language of msgs.
 func (msgs Messages) WtConflictPrompt(base string, files string) string {
 	return Catalog.Format(msgs.locale, "wtConflictPrompt", map[string]any{"base": base, "files": files})
