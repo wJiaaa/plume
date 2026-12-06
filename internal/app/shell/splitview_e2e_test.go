@@ -235,23 +235,21 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	h.app.Panels.ActivePanelTabID = tabS2Files.Id
 	h.settle()
 
-	// 打开双屏各自面板后核对几何：两屏各自拥有独立面板区（1600px 含侧栏每屏 ~648px < 724px 时自动上下排），
-	// 且左屏常驻终端与右屏项目文件面板同时在各自窗格范围内可见，不互相挤占。
+	// 打开面板后核对几何：窗口最右侧仅保留 1 个右侧面板（展示当前焦点 s2 的项目文件），左右两屏均保留 >= 420px 且紧贴面板左缘。
 	leftWithPanel := h.app.Composer.Panes.Primary.PaneRect
 	rightWithPanel := h.app.Composer.Panes.Secondary.PaneRect
 	if leftWithPanel.W < splitdomain.MinPaneWidth || rightWithPanel.W < splitdomain.MinPaneWidth {
 		t.Fatalf("打开面板后 1600px 窗口仍应为双屏各预留 >= 420px: left=%+v right=%+v", leftWithPanel, rightWithPanel)
 	}
-	leftPanelRect := h.app.Panels.SessionPanels[s1.ID].PanelRect
-	rightPanelRect := h.app.Panels.SessionPanels[s2.ID].PanelRect
-	if leftPanelRect.W <= 100 || leftPanelRect.H <= 100 || rightPanelRect.W <= 100 || rightPanelRect.H <= 100 {
-		t.Fatalf("双分屏下左右两屏面板应同时渲染可见: leftPanel=%+v rightPanel=%+v", leftPanelRect, rightPanelRect)
+	sharedPanelRect := h.app.Panels.PanelRect
+	if sharedPanelRect.W < 300 || sharedPanelRect.H <= 100 {
+		t.Fatalf("双分屏下最右侧应渲染唯一共享面板: panel=%+v", sharedPanelRect)
 	}
-	if leftPanelRect.X+leftPanelRect.W > rightPanelRect.X+2 {
-		t.Fatalf("左右两屏各自面板不应跨屏重叠: leftPanel=%+v rightPanel=%+v", leftPanelRect, rightPanelRect)
+	if math.Abs(float64((rightWithPanel.X+rightWithPanel.W)-sharedPanelRect.X)) > 3 {
+		t.Fatalf("右屏右缘应紧贴最右侧面板左缘: right=%+v panel=%+v", rightWithPanel, sharedPanelRect)
 	}
-	if !h.tester.HasText("左屏常驻终端") || !h.tester.HasText(m.MenuProjectFiles()) {
-		t.Fatalf("双分屏下左右两屏面板标签应同时可见: texts=%q", h.tester.Texts())
+	if !h.tester.HasText(m.MenuProjectFiles()) || h.tester.HasText("左屏常驻终端") {
+		t.Fatalf("焦点在 s2 时右侧面板应仅显示 s2 的项目文件而非 s1 终端: texts=%q", h.tester.Texts())
 	}
 
 	// 3a. 点击非焦点左屏内容区：切焦到 s1，右侧面板自动跟随为 tabS1Term 且 s2 的 tabS2Files 完整保留在 SessionPanels 中。
@@ -264,6 +262,9 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	}
 	if !h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 1 || h.app.Panels.PanelTabs[0] != tabS1Term {
 		t.Fatalf("切焦至 s1 后右侧面板应跟随恢复 s1 的常驻终端标签: open=%v tabs=%+v", h.app.Panels.PanelOpen, h.app.Panels.PanelTabs)
+	}
+	if !h.tester.HasText("左屏常驻终端") || h.tester.HasText(m.MenuProjectFiles()) {
+		t.Fatalf("切焦至 s1 后右侧面板应切换显示 s1 终端而非 s2 项目文件: texts=%q", h.tester.Texts())
 	}
 	if savedS2 := h.app.Panels.SessionPanels[s2.ID]; savedS2 == nil || !savedS2.Open || len(savedS2.Tabs) != 1 || savedS2.Tabs[0] != tabS2Files {
 		t.Fatalf("切焦离开 s2 后应完整保留 s2 的面板态而非销毁: saved=%+v", savedS2)
@@ -298,12 +299,12 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	h.app.Panels.PanelOpen = false
 	h.settle()
 
-	// --- 4. 窄窗退化：工作区 < 841px 临时降级单屏、拉宽回 1600px 自动恢复 ---
-	// 窗口缩到 960×900（窗口 >= 760px，但减去 Rail 48 + 侧栏 ~260 后工作区舞台 < 841px）：临时降级为当前焦点 s2 单屏。
-	h.tester.SetSize(960, 900)
+	// --- 4. 窄窗退化：工作区 < 641px 临时降级单屏、拉宽回 1600px 自动恢复 ---
+	// 窗口缩到 880×900（窗口 >= 760px，但减去 Rail 48 + 侧栏 ~248 后工作区舞台 < 641px）：临时降级为当前焦点 s2 单屏。
+	h.tester.SetSize(880, 900)
 	h.settle()
 	if h.app.RT.Plugins.ActiveStageLayout() == nil {
-		t.Fatal("工作区 < 841px 临时降级期间分屏内存态应保持激活以便拉宽恢复")
+		t.Fatal("工作区 < 641px 临时降级期间分屏内存态应保持激活以便拉宽恢复")
 	}
 	if vis := h.app.RT.Plugins.VisibleStageSessionIDs(); !slices.Equal(vis, []string{s2.ID}) {
 		t.Fatalf("临时降级期间可见会话应仅剩当前焦点 s2，got=%v", vis)
@@ -497,7 +498,7 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 		t.Errorf("右屏右缘应紧贴右侧面板左缘（无溢出或空隙）: right=%+v panel=%+v", rightRect, h.app.Panels.PanelRect)
 	}
 
-	// 开启右侧面板时验证几何贴合与右屏 420px 最小宽保护（拖拽时不会挤破右屏最小宽）。
+	// 开启右侧面板时验证几何贴合与右屏 320px 最小宽保护（拖拽时不会挤破右屏最小宽）。
 	cxPanel := divRect.X + divRect.W/2
 	cyPanel := divRect.Y + divRect.H/2
 	h.tester.Press(cxPanel, cyPanel)
@@ -505,7 +506,7 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 	h.tester.Release(cxPanel+100, cyPanel)
 	h.settle()
 	if h.app.Composer.Panes.Primary.PaneRect.W <= leftRect.W || h.app.Composer.Panes.Secondary.PaneRect.W < splitdomain.MinPaneWidth-1 {
-		t.Errorf("开启面板拖拽后左屏应增大且右屏严格不低于 420px: beforeLeft=%v afterLeft=%v afterRight=%v",
+		t.Errorf("开启面板拖拽后左屏应增大且右屏严格不低于 320px: beforeLeft=%v afterLeft=%v afterRight=%v",
 			leftRect.W, h.app.Composer.Panes.Primary.PaneRect.W, h.app.Composer.Panes.Secondary.PaneRect.W)
 	}
 
@@ -577,10 +578,10 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 	}
 }
 
-// TestSmokeSplitDualIndependentPanelsParity 完整复刻 Electron smoke-split.ts：
-// 左右两屏各自拥有独立面板开关与面板区，点非焦点屏面板开关单次点击即切焦并展开本屏面板，
-// 两屏同时各开独立终端/面板且在横排/上下排下均严格落在各自窗格边界内，关闭一屏后存活屏面板原样保留。
-func TestSmokeSplitDualIndependentPanelsParity(t *testing.T) {
+// TestSmokeSplitSharedRightPanelFollowsFocusedPane 验证分屏模式下窗口最右侧仅保留唯一侧边面板：
+// 顶部只有 1 颗面板开关（不与右屏关闭按钮重叠），点击切换焦点分屏时右侧面板自动切换显示当前聚焦会话的面板状态与标签，
+// 支持面板全屏最大化与退出恢复，关闭一屏后存活屏面板原样保留且另一屏面板态按会话持久化不丢失。
+func TestSmokeSplitSharedRightPanelFollowsFocusedPane(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 	now := time.Now().UnixMilli()
@@ -595,31 +596,33 @@ func TestSmokeSplitDualIndependentPanelsParity(t *testing.T) {
 	waitSessionLoaded(t, h, s1.ID)
 	openSplitViaSidebarMenu(t, h, m, s2.ID)
 
-	// 1. 找到左右两屏各自独立的面板开关按钮（应有 2 颗）。
-	var leftToggle, rightToggle ui.Rect
+	// 1. 双分屏下全窗应仅有 1 颗位于右上角的面板开关，且不与右屏关闭按钮重叠。
+	var toggleRect, rightCloseRect ui.Rect
 	toggleCount := 0
 	for _, info := range h.tester.AccessAll() {
-		if info.Name == m.PanelToggleOpen() && info.Bounds.W > 0 {
+		if info.Bounds.W <= 0 {
+			continue
+		}
+		if info.Name == m.PanelToggleOpen() {
 			toggleCount++
-			if leftToggle.W == 0 || info.Bounds.X < leftToggle.X {
-				if leftToggle.W > 0 {
-					rightToggle = leftToggle
-				}
-				leftToggle = info.Bounds
-			} else {
-				rightToggle = info.Bounds
-			}
+			toggleRect = info.Bounds
+		}
+		if info.Name == m.SplitClosePane() && info.Bounds.X > rightCloseRect.X {
+			rightCloseRect = info.Bounds
 		}
 	}
-	if toggleCount != 2 || leftToggle.X >= rightToggle.X {
-		t.Fatalf("双分屏下左右两屏应各有一颗独立面板开关: count=%d left=%+v right=%+v", toggleCount, leftToggle, rightToggle)
+	if toggleCount != 1 {
+		t.Fatalf("双分屏下应仅有 1 颗全局右侧面板开关，实际=%d rect=%+v", toggleCount, toggleRect)
+	}
+	if rightCloseRect.W > 0 && rectsOverlap(rightCloseRect, toggleRect) {
+		t.Fatalf("收起面板时右屏关闭按钮不应与右上角面板开关重叠: close=%+v toggle=%+v", rightCloseRect, toggleRect)
 	}
 
-	// 2. 点击右屏（焦点）面板开关：打开右屏面板，再在右屏挂一个面板标签。
-	h.tester.ClickAt(rightToggle.X+rightToggle.W/2, rightToggle.Y+rightToggle.H/2)
+	// 2. 点击右上角面板开关：为当前焦点右屏 s2 打开最右侧面板并挂载 s2 终端标签。
+	h.tester.ClickAt(toggleRect.X+toggleRect.W/2, toggleRect.Y+toggleRect.H/2)
 	h.settle()
 	if !h.app.Panels.PanelOpen || h.app.CurrentID != s2.ID {
-		t.Fatalf("点击右屏面板开关应打开右屏面板并保持右屏焦点: open=%v cur=%q", h.app.Panels.PanelOpen, h.app.CurrentID)
+		t.Fatalf("点击面板开关应为当前焦点 s2 打开面板: open=%v cur=%q", h.app.Panels.PanelOpen, h.app.CurrentID)
 	}
 	tabRight := &state.PanelTab{Id: 910, Kind: state.PanelTerminal, Number: 1, CustomTitle: "右屏独立终端"}
 	h.app.Panels.PanelTabs = []*state.PanelTab{tabRight}
@@ -627,47 +630,121 @@ func TestSmokeSplitDualIndependentPanelsParity(t *testing.T) {
 	deskwin.SyncCurrentSessionPanelPersistence(&h.app.App)
 	h.settle()
 
-	// 3. 点击非焦点左屏的面板开关：单次点击应同时把焦点切到左屏并打开左屏面板，且右屏面板保持打开！
-	h.tester.ClickAt(leftToggle.X+leftToggle.W/2, leftToggle.Y+leftToggle.H/2)
+	rightPaneR := h.app.Composer.Panes.Secondary.PaneRect
+	panelR := h.app.Panels.PanelRect
+	if panelR.W < 300 || math.Abs(float64((rightPaneR.X+rightPaneR.W)-panelR.X)) > 3 {
+		t.Fatalf("右侧面板应位于双分屏整体最右侧并紧贴右屏右缘: right=%+v panel=%+v", rightPaneR, panelR)
+	}
+	if !h.tester.HasText("右屏独立终端") {
+		t.Fatalf("s2 聚焦时右侧面板应展示 s2 终端标签，texts=%q", h.tester.Texts())
+	}
+
+	// 3. 点击非焦点左屏 s1（此前未打开面板）：焦点切到 s1，但右侧面板必须保持打开并展示「开始」页，避免切换分屏时面板反复开关跳动；s2 面板态保留。
+	leftPaneR := h.app.Composer.Panes.Primary.PaneRect
+	h.tester.ClickAt(leftPaneR.X+leftPaneR.W/2, leftPaneR.Y+leftPaneR.H/2)
 	h.settle()
 	if h.app.CurrentID != s1.ID || !h.app.Panels.PanelOpen {
-		t.Fatalf("点击非焦点左屏面板开关应同时切焦到左屏并打开左屏面板: cur=%q open=%v", h.app.CurrentID, h.app.Panels.PanelOpen)
+		t.Fatalf("切焦至未开面板的 s1 时右侧面板应保持展开不闪关: cur=%q open=%v", h.app.CurrentID, h.app.Panels.PanelOpen)
 	}
-	if s2Panel := h.app.Panels.SessionPanels[s2.ID]; s2Panel == nil || !s2Panel.Open {
-		t.Fatalf("打开左屏面板后右屏面板必须继续保持打开: s2Panel=%+v", s2Panel)
+	if curTab := h.app.ActivePanelTab(); curTab == nil || curTab.Kind != state.PanelStart || !h.tester.HasText(m.PanelStartTab()) {
+		t.Fatalf("切焦至无标签的 s1 时右侧面板应展示「开始」页: active=%+v texts=%q", curTab, h.tester.Texts())
 	}
+	if h.tester.HasText("右屏独立终端") {
+		t.Fatalf("切焦至 s1 后右侧面板不应残留 s2 终端标签: texts=%q", h.tester.Texts())
+	}
+	if s2Panel := h.app.Panels.SessionPanels[s2.ID]; s2Panel == nil || !s2Panel.Open || len(s2Panel.Tabs) != 1 || s2Panel.Tabs[0] != tabRight {
+		t.Fatalf("切焦离开 s2 后 s2 面板态应完整保留: s2Panel=%+v", s2Panel)
+	}
+
+	// 4. 在左屏 s1 挂载独立终端标签，随后在左右两屏间来回切焦：最右侧单面板始终保持展开并实时切换焦点会话标签。
 	tabLeft := &state.PanelTab{Id: 911, Kind: state.PanelTerminal, Number: 2, CustomTitle: "左屏独立终端"}
 	h.app.Panels.PanelTabs = []*state.PanelTab{tabLeft}
 	h.app.Panels.ActivePanelTabID = tabLeft.Id
 	deskwin.SyncCurrentSessionPanelPersistence(&h.app.App)
 	h.settle()
 
-	// 4. 校验两屏独立终端标签同时显示在屏上，且在 1600×900（上下排）与 1800×900 收起侧栏（横排）下均落在各自窗格边界内。
-	if !h.tester.HasText("左屏独立终端") || !h.tester.HasText("右屏独立终端") {
-		t.Fatalf("左右两屏独立终端标签应同时可见，画面=%q", h.tester.Texts())
-	}
-	for _, tc := range []struct {
-		name        string
-		w           int
-		sidebarOpen bool
-	}{
-		{name: "1600px_stacked", w: 1600, sidebarOpen: true},
-		{name: "1800px_row", w: 1800, sidebarOpen: false},
-	} {
-		h.app.SidebarOpen = tc.sidebarOpen
-		h.tester.SetSize(tc.w, 900)
-		h.settle()
-		lp := h.app.Panels.SessionPanels[s1.ID].PanelRect
-		rp := h.app.Panels.SessionPanels[s2.ID].PanelRect
-		if lp.W < 100 || lp.H < 100 || rp.W < 100 || rp.H < 100 {
-			t.Fatalf("%s: 两屏面板尺寸异常: left=%+v right=%+v", tc.name, lp, rp)
-		}
-		if lp.X+lp.W > rp.X+2 {
-			t.Fatalf("%s: 左右两屏面板不应跨屏重叠: left=%+v right=%+v", tc.name, lp, rp)
-		}
+	if !h.tester.HasText("左屏独立终端") || h.tester.HasText("右屏独立终端") {
+		t.Fatalf("焦点在左屏 s1 时最右侧面板应仅显示左屏终端: texts=%q", h.tester.Texts())
 	}
 
-	// 5. 关闭左屏：回到右屏 s2 单屏，右屏终端原样保留，左屏终端保留在 SessionPanels[s1] 中。
+	rightPaneNow := h.app.Composer.Panes.Secondary.PaneRect
+	h.tester.ClickAt(rightPaneNow.X+rightPaneNow.W/2, rightPaneNow.Y+rightPaneNow.H/2)
+	h.settle()
+	if h.app.CurrentID != s2.ID || !h.app.Panels.PanelOpen || !h.tester.HasText("右屏独立终端") || h.tester.HasText("左屏独立终端") {
+		t.Fatalf("切焦至右屏 s2 后最右侧面板应切换显示右屏终端: cur=%q open=%v texts=%q", h.app.CurrentID, h.app.Panels.PanelOpen, h.tester.Texts())
+	}
+
+	// 4b. 在分屏内手动收起右侧面板后，再切焦到左屏 s1：右侧面板应保持收起不自动弹回；再次点开后恢复 s1 终端。
+	if err := h.tester.Click(m.PanelToggleClose()); err != nil {
+		t.Fatalf("分屏下收起面板失败: %v", err)
+	}
+	h.settle()
+	if h.app.Panels.PanelOpen {
+		t.Fatal("点击收起面板后面板应关闭")
+	}
+	leftPaneNow := h.app.Composer.Panes.Primary.PaneRect
+	h.tester.ClickAt(leftPaneNow.X+leftPaneNow.W/2, leftPaneNow.Y+leftPaneNow.H/2)
+	h.settle()
+	if h.app.CurrentID != s1.ID || h.app.Panels.PanelOpen {
+		t.Fatalf("收起面板后切焦至左屏 s1 应保持面板收起不反复弹开: cur=%q open=%v", h.app.CurrentID, h.app.Panels.PanelOpen)
+	}
+	if err := h.tester.Click(m.PanelToggleOpen()); err != nil {
+		t.Fatalf("重新展开面板失败: %v", err)
+	}
+	h.settle()
+	if !h.app.Panels.PanelOpen || !h.tester.HasText("左屏独立终端") || h.tester.HasText("右屏独立终端") {
+		t.Fatalf("重新展开后应展示左屏 s1 终端: open=%v texts=%q", h.app.Panels.PanelOpen, h.tester.Texts())
+	}
+
+	// 4c. 再次切回右屏并切回左屏确认双屏切换稳定。
+	rightPaneBack := h.app.Composer.Panes.Secondary.PaneRect
+	h.tester.ClickAt(rightPaneBack.X+rightPaneBack.W/2, rightPaneBack.Y+rightPaneBack.H/2)
+	h.settle()
+	if h.app.CurrentID != s2.ID || !h.app.Panels.PanelOpen || !h.tester.HasText("右屏独立终端") {
+		t.Fatalf("展开态切回右屏 s2 后应展示右屏终端: cur=%q open=%v texts=%q", h.app.CurrentID, h.app.Panels.PanelOpen, h.tester.Texts())
+	}
+	leftPaneBack := h.app.Composer.Panes.Primary.PaneRect
+	h.tester.ClickAt(leftPaneBack.X+leftPaneBack.W/2, leftPaneBack.Y+leftPaneBack.H/2)
+	h.settle()
+	if h.app.CurrentID != s1.ID || !h.app.Panels.PanelOpen || !h.tester.HasText("左屏独立终端") {
+		t.Fatalf("展开态切回左屏 s1 后应展示左屏终端: cur=%q open=%v texts=%q", h.app.CurrentID, h.app.Panels.PanelOpen, h.tester.Texts())
+	}
+
+	// 5. 1280×900（常见笔记本宽，侧栏开 + 右侧面板开）下左右两个会话与右侧面板三栏共存，不隐藏非焦点会话。
+	h.tester.SetSize(1280, 900)
+	h.settle()
+	if vis := h.app.RT.Plugins.VisibleStageSessionIDs(); !slices.Equal(vis, []string{s1.ID, s2.ID}) {
+		t.Fatalf("1280×900 侧栏与右侧面板全开时应保持双会话同时可见，got=%v", vis)
+	}
+	left1280 := h.app.Composer.Panes.Primary.PaneRect
+	right1280 := h.app.Composer.Panes.Secondary.PaneRect
+	panel1280 := h.app.Panels.PanelRect
+	if left1280.W < splitdomain.MinPaneWidth-1 || right1280.W < splitdomain.MinPaneWidth-1 || panel1280.W < 260 {
+		t.Fatalf("1280×900 三栏并排尺寸异常: left=%+v right=%+v panel=%+v", left1280, right1280, panel1280)
+	}
+	if !h.tester.HasText("左屏正文") || !h.tester.HasText("右屏正文") || !h.tester.HasText("左屏独立终端") {
+		t.Fatalf("1280×900 三栏并排时左右正文与右侧面板应同时渲染可见: texts=%q", h.tester.Texts())
+	}
+	h.tester.SetSize(1600, 900)
+	h.settle()
+
+	// 6. 在双分屏下点击右侧面板「全屏」与「退出全屏」，应正常铺满并无损恢复双分屏。
+	if err := h.tester.Click(m.PanelFullScreenLabel()); err != nil {
+		t.Fatalf("分屏下点击面板全屏失败: %v", err)
+	}
+	h.settle()
+	if !h.app.Panels.PanelHeader.Maximized || h.tester.HasText("左屏正文") || h.tester.HasText("右屏正文") {
+		t.Fatalf("面板全屏后应隐藏双分屏聊天区: max=%v texts=%q", h.app.Panels.PanelHeader.Maximized, h.tester.Texts())
+	}
+	if err := h.tester.Click(m.PanelExitFullScreenLabel()); err != nil {
+		t.Fatalf("退出面板全屏失败: %v", err)
+	}
+	h.settle()
+	if h.app.Panels.PanelHeader.Maximized || !h.tester.HasText("左屏正文") || !h.tester.HasText("右屏正文") {
+		t.Fatalf("退出全屏后应恢复左右双屏正文: max=%v texts=%q", h.app.Panels.PanelHeader.Maximized, h.tester.Texts())
+	}
+
+	// 6. 关闭左屏：回到右屏 s2 单屏，右屏终端原样保留，左屏终端保留在 SessionPanels[s1] 中。
 	var leftClose ui.Rect
 	for _, info := range h.tester.AccessAll() {
 		if info.Name == m.SplitClosePane() && info.Bounds.W > 0 {
@@ -682,7 +759,7 @@ func TestSmokeSplitDualIndependentPanelsParity(t *testing.T) {
 		t.Fatalf("关闭左屏后应回到右屏 s2 单屏: split=%v cur=%q", h.app.Composer.Panes.IsSplit(), h.app.CurrentID)
 	}
 	if !h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 1 || h.app.Panels.PanelTabs[0] != tabRight {
-		t.Fatalf("回到单屏后右屏独立终端应原样保留: open=%v tabs=%+v", h.app.Panels.PanelOpen, h.app.Panels.PanelTabs)
+		t.Fatalf("回到单屏后右屏终端应原样保留: open=%v tabs=%+v", h.app.Panels.PanelOpen, h.app.Panels.PanelTabs)
 	}
 	if savedLeft := h.app.Panels.SessionPanels[s1.ID]; savedLeft == nil || len(savedLeft.Tabs) != 1 || savedLeft.Tabs[0] != tabLeft {
 		t.Fatalf("关闭左屏后左屏终端标签应继续按会话保留: saved=%+v", savedLeft)

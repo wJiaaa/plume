@@ -4,8 +4,8 @@ package splitview
 import "math"
 
 // ComputeLayout 计算当前帧舞台布局：
-// 仅当 Active && windowW >= 760 && stageW >= 841 时渲染双屏，否则保留内存态临时退化为单屏；
-// 左屏宽严格钳制在 [420, stageW-1-420]，并保持聚焦侧稳定 PaneID（"left" / "right"）。
+// 仅当 Active && windowW >= 760 && stageW >= 641 时渲染双屏，否则保留内存态临时退化为单屏；
+// 左屏宽严格钳制在 [320, stageW-1-320]，并保持聚焦侧稳定 PaneID（"left" / "right"）。
 func (c *Controller) ComputeLayout(currentID string, windowW, stageW float32) Layout {
 	c.mu.RLock()
 	st := c.state

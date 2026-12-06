@@ -158,27 +158,15 @@ func BuildDiagnosticsOverlays(a *state.App, h *Host, c *ui.Context, p theme.Pale
 	(&view{App: a, host: h.orEmpty()}).buildDiagnosticsOverlays(c, p)
 }
 
-// ComputePanePanelGeometry 按 Electron panel-layout.ts 规则计算单个分屏窗格的面板排布几何。
-func ComputePanePanelGeometry(a *state.App, sid string, paneW, paneH float32, compact bool) PanePanelGeometry {
-	return (&view{App: a}).computePanePanelGeometry(sid, paneW, paneH, compact)
-}
-
-// BuildPanePanelToggle 渲染归属单个分屏窗格的 28×28 面板开关按钮。
-func BuildPanePanelToggle(a *state.App, h *Host, c *ui.Context, p theme.Palette, sid, keyPrefix string, focused bool, onFocus func()) {
-	(&view{App: a, host: h.orEmpty()}).buildPanePanelToggle(c, p, sid, keyPrefix, focused, onFocus)
-}
-
-// BuildPanePanelHeader 渲染单个分屏窗格内独立面板区的标签条与动作按钮。
-func BuildPanePanelHeader(a *state.App, h *Host, c *ui.Context, p theme.Palette, sid, keyPrefix string, focused, compact, stacked bool, fadeBg ui.Color, onFocus func()) {
-	(&view{App: a, host: h.orEmpty()}).buildPanePanelHeader(c, p, sid, keyPrefix, focused, compact, stacked, fadeBg, onFocus)
-}
-
-// BuildPanePanelBody 渲染单个分屏窗格内的独立面板内容。
-func BuildPanePanelBody(a *state.App, h *Host, c *ui.Context, p theme.Palette, sid, keyPrefix string, focused bool, g PanePanelGeometry, compact, inCardHeader bool, onFocus func()) {
-	(&view{App: a, host: h.orEmpty()}).buildPanePanelBody(c, p, sid, keyPrefix, focused, g, compact, inCardHeader, onFocus)
-}
-
-// BuildPanePanelResizer 渲染单个分屏窗格内对话与面板之间的拖拽热区。
-func BuildPanePanelResizer(a *state.App, h *Host, c *ui.Context, sid, keyPrefix string, g PanePanelGeometry, paneW, paneH float32, focused bool, onFocus func()) {
-	(&view{App: a, host: h.orEmpty()}).buildPanePanelResizer(c, sid, keyPrefix, g, paneW, paneH, focused, onFocus)
-}
+const (
+	paneStackedChatMin     float32 = 260
+	paneStackedPanelMin    float32 = 150
+	paneStackedGap         float32 = 4
+	paneDefaultShare       float32 = 0.4
+	splitPaneMinWidth      float32 = 320
+	splitPanelMinWidth     float32 = 260
+	splitPanelDefaultShare float32 = 0.3
+	paneMinShare           float32 = 0.15
+	paneMaxShare           float32 = 0.85
+	paneSplitterHit        float32 = 9
+)

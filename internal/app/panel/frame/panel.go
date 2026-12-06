@@ -253,10 +253,12 @@ func panelTabTooltip(tab *state.PanelTab, m locales.Messages) string {
 	}
 }
 
-// panelWidthFor 给出当前窗口和侧栏宽度下面板实际显示的宽度与拖拽上下限；严格按会话独立记忆，未拖过默认占可用宽 40%。
+// panelWidthFor 给出当前窗口和侧栏宽度下面板实际显示的宽度与拖拽上下限；严格按会话独立记忆，
+// 未拖过宽度时单屏默认占可用宽 40%，双分屏下默认占可用宽 30%（上限 420px）以给左右分屏留足拖动余量。
 func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth, maxWidth float32) {
+	splitActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
 	if windowWidth <= 0 {
-		preferred := a.sessionPanelPreferredWidth(a.CurrentID, 0)
+		preferred := a.sessionPanelPreferredWidth(a.CurrentID, 0, splitActive)
 		return preferred, kit.PanelMinWidth, preferred
 	}
 	workspaceW := max(float32(0), windowWidth-kit.RailWidth-kit.CardInset)
@@ -264,17 +266,17 @@ func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth
 	if available <= 0 {
 		return 0, 0, 0
 	}
-	preferred := a.sessionPanelPreferredWidth(a.CurrentID, available)
-	contentMin := kit.ContentMinWidth
-	if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil {
-		splitMin := kit.ContentMinWidth*2 + 2
-		if available >= splitMin+kit.PanelMinWidth {
-			contentMin = splitMin
+	preferred := a.sessionPanelPreferredWidth(a.CurrentID, available, splitActive)
+	contentMin, panelMin := kit.ContentMinWidth, kit.PanelMinWidth
+	if splitActive {
+		splitMin := splitPaneMinWidth*2 + 2
+		if available >= splitMin+splitPanelMinWidth {
+			contentMin, panelMin = splitMin, splitPanelMinWidth
 		}
 	}
-	if available >= contentMin+kit.PanelMinWidth {
+	if available >= contentMin+panelMin {
 		maxWidth = available - contentMin
-		minWidth = kit.PanelMinWidth
+		minWidth = panelMin
 		return min(max(preferred, minWidth), maxWidth), minWidth, maxWidth
 	}
 	maxWidth = min(kit.PanelMinWidth, available*0.5)
@@ -301,7 +303,12 @@ func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanel
 	if a.CurrentID != "" {
 		st := a.ensureSessionPanelWidthSlot(a.CurrentID)
 		prefPtr = &st.Width
-		defW = min(maxPanelW, max(minPanelW, float32(math.Round(float64(avail*paneDefaultShare)))))
+		splitActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
+		defaultTarget := float32(math.Round(float64(avail * paneDefaultShare)))
+		if splitActive {
+			defaultTarget = min(kit.PanelDefaultWidth, float32(math.Round(float64(avail*splitPanelDefaultShare))))
+		}
+		defW = min(maxPanelW, max(minPanelW, defaultTarget))
 		onCommit = a.host.SyncCurrentSessionPanelPersistence
 		onReset = func() {
 			st.Width = 0

@@ -217,21 +217,21 @@ func TestComputeLayoutDegradeRestoreAndClamping(t *testing.T) {
 		t.Fatalf("unexpected window-narrow degraded layout: %+v", degWin)
 	}
 
-	// 3. 舞台窄于 841px（如右侧工具面板占宽）：同样临时退化单屏，拉宽自动恢复。
-	degStage := ctrl.ComputeLayout("s2", 1200, 840)
+	// 3. 舞台窄于 641px（如右侧工具面板占宽）：同样临时退化单屏，拉宽自动恢复。
+	degStage := ctrl.ComputeLayout("s2", 1200, 640)
 	if degStage.SplitRendered || !degStage.Degraded || len(degStage.Panes) != 1 || degStage.Panes[0].PaneID != PaneRightID {
 		t.Fatalf("unexpected stage-narrow degraded layout: %+v", degStage)
 	}
-	restored := ctrl.ComputeLayout("s2", 1200, 841)
-	if !restored.SplitRendered || restored.Degraded || restored.LeftWidth != 420 || restored.RightWidth != 420 {
-		t.Fatalf("expected auto-restore at 841px with 420/420 split, got %+v", restored)
+	restored := ctrl.ComputeLayout("s2", 1200, 641)
+	if !restored.SplitRendered || restored.Degraded || restored.LeftWidth != 320 || restored.RightWidth != 320 {
+		t.Fatalf("expected auto-restore at 641px with 320/320 split, got %+v", restored)
 	}
 
-	// 4. 极端比例下左右单屏严格钳制 >= 420px。
+	// 4. 极端比例下左右单屏严格钳制 >= 320px。
 	ctrl.SetShare(0.2)
 	clamped := ctrl.ComputeLayout("s2", 1200, 1000)
 	if clamped.LeftWidth != MinPaneWidth || clamped.RightWidth != 1000-DividerWidth-MinPaneWidth {
-		t.Fatalf("expected left clamped to 420 at 1000px stage, got left=%v right=%v", clamped.LeftWidth, clamped.RightWidth)
+		t.Fatalf("expected left clamped to 320 at 1000px stage, got left=%v right=%v", clamped.LeftWidth, clamped.RightWidth)
 	}
 }
 
@@ -244,23 +244,23 @@ func TestDragKeyboardAndResetShare(t *testing.T) {
 		t.Fatalf("expected share 0.6, got %v", s1)
 	}
 
-	// 拖拽越界向右 +900px（总宽 1200，maxLeft = 779）→ 779 / 1200 ≈ 0.64917（满足右屏 >= 420px）。
+	// 拖拽越界向右 +900px（总宽 1200，maxLeft = 879）→ 879 / 1200 = 0.7325（满足右屏 >= 320px）。
 	sMax := ctrl.ApplyDrag(600, 900, 1200)
-	wantMax := float32(779) / float32(1200)
+	wantMax := float32(1200-DividerWidth-MinPaneWidth) / float32(1200)
 	if math.Abs(float64(sMax-wantMax)) > 1e-4 {
 		t.Fatalf("expected right-clamped share %v, got %v", wantMax, sMax)
 	}
 
-	// 超宽舞台 3000px 拖拽到极右/极左：仅受左右各 420px 最小宽钳制（对齐 Electron SCREEN_MIN，无固定 0.2/0.8 比例封顶）。
+	// 超宽舞台 3000px 拖拽到极右/极左：仅受左右各 320px 最小宽钳制（无固定 0.2/0.8 比例封顶）。
 	sWide := ctrl.ApplyDrag(1500, 1200, 3000)
 	wantWideMax := float32(3000-DividerWidth-MinPaneWidth) / float32(3000)
 	if math.Abs(float64(sWide-wantWideMax)) > 1e-4 {
-		t.Fatalf("expected 420px-clamped max share %v on 3000px stage, got %v", wantWideMax, sWide)
+		t.Fatalf("expected 320px-clamped max share %v on 3000px stage, got %v", wantWideMax, sWide)
 	}
 	sWideMin := ctrl.ApplyDrag(1500, -1400, 3000)
 	wantWideMin := float32(MinPaneWidth) / float32(3000)
 	if math.Abs(float64(sWideMin-wantWideMin)) > 1e-4 {
-		t.Fatalf("expected 420px-clamped min share %v on 3000px stage, got %v", wantWideMin, sWideMin)
+		t.Fatalf("expected 320px-clamped min share %v on 3000px stage, got %v", wantWideMin, sWideMin)
 	}
 
 	// 关闭分屏后内存比例复位至 0.5，重新开启分屏不沿用上次拖拽比例。

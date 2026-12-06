@@ -24,34 +24,8 @@ func (a *view) resolveFileDropPane(x, y float32) *state.ChatPane {
 	return a.ActivePane()
 }
 
-func activeTabInSessionPanel(st *state.SessionPanelState) *state.PanelTab {
-	if st == nil || len(st.Tabs) == 0 {
-		return nil
-	}
-	for _, tab := range st.Tabs {
-		if tab != nil && tab.Id == st.ActiveTabID {
-			return tab
-		}
-	}
-	return st.Tabs[len(st.Tabs)-1]
-}
-
-// activePanelAtPoint 返回命中坐标 (x, y) 的面板当前激活标签及其外框矩形（兼容单屏全局面板与双分屏各自面板）。
+// activePanelAtPoint 返回命中坐标 (x, y) 的右侧面板当前激活标签及其外框矩形。
 func (a *view) activePanelAtPoint(x, y float32) (*state.PanelTab, ui.Rect) {
-	if a.Composer.Panes.IsSplit() && a.Panels.SessionPanels != nil {
-		for _, vp := range a.VisiblePanes() {
-			if vp == nil {
-				continue
-			}
-			st := a.Panels.SessionPanels[vp.SessionID]
-			if st == nil || !st.Open || !rectContainsPoint(st.PanelRect, x, y) {
-				continue
-			}
-			if tab := activeTabInSessionPanel(st); tab != nil {
-				return tab, st.PanelRect
-			}
-		}
-	}
 	if a.Panels.PanelOpen && rectContainsPoint(a.Panels.PanelRect, x, y) {
 		return a.ActivePanelTab(), a.Panels.PanelRect
 	}

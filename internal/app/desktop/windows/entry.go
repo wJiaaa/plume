@@ -151,6 +151,30 @@ func RestoreSessionPanelState(a *state.App, h *Host, sessionID string) {
 	(&view{App: a, host: h.orEmpty()}).restoreSessionPanelState(sessionID)
 }
 
+// PreserveSplitPanelOpenState 在双分屏形态下稳定右侧单面板的展开态：
+// 进入分屏时只要原会话或新分屏会话任一打开面板就保持展开；分屏内切焦或切换会话时延续切换前的开合态，
+// 避免两屏面板开合态不同导致切焦时右侧面板反复开关跳动；保持展开且目标会话无标签时补齐「开始」页。
+func PreserveSplitPanelOpenState(a *state.App, prevOpen, enteringSplit bool) {
+	if a == nil {
+		return
+	}
+	wantOpen := prevOpen
+	if enteringSplit {
+		wantOpen = prevOpen || a.Panels.PanelOpen
+	}
+	a.Panels.PanelOpen = wantOpen
+	a.Panels.PanelHeader.Maximized = false
+	if !wantOpen {
+		return
+	}
+	if a.ActivePanelTab() == nil {
+		a.Panels.NextPanelTabID++
+		tab := &state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: state.PanelStart}
+		a.Panels.PanelTabs = []*state.PanelTab{tab}
+		a.Panels.ActivePanelTabID = tab.Id
+	}
+}
+
 func SaveCurrentSessionPanelState(a *state.App) {
 	(&view{App: a}).saveCurrentSessionPanelState()
 }

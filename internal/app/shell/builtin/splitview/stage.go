@@ -313,7 +313,7 @@ func (p *Plugin) buildSplitPane(
 				},
 			})
 
-			// 非焦点纯色压淡蒙层：macOS 覆满整个卡片身子（含该屏独立面板），Windows/Linux 覆在卡片首行标题栏下方。
+			// 非焦点纯色压淡蒙层：macOS 覆满整个分屏卡片身子，Windows/Linux 覆在卡片首行标题栏下方。
 			if veilAlpha > 0.002 {
 				ui.Box(c.Key("split-veil-" + slotID)).Absolute().Left(0).Top(inCardHeaderH).Right(0).Bottom(0).
 					Background(pal.Shell.Alpha(veilAlpha)).IgnoreInput(true).AccessHidden(true)
