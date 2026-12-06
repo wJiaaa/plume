@@ -18,6 +18,7 @@ const CopyFeedbackDuration = action.CopyFeedbackDuration
 type (
 	IconButtonTone   = action.IconTone
 	IconButtonSpec   = action.IconSpec
+	TooltipPlacement = theme.TooltipPlacement
 	ActionButtonTone = action.ButtonTone
 	ActionButtonSize = action.ButtonSize
 	ActionButtonSpec = action.ButtonSpec
@@ -50,11 +51,21 @@ const (
 	ActionSizeSM = action.SizeSM
 	ActionSizeLG = action.SizeLG
 	ActionSizeXL = action.SizeXL
+
+	TooltipTop    = theme.TooltipTop
+	TooltipBottom = theme.TooltipBottom
+	TooltipRight  = theme.TooltipRight
+	TooltipLeft   = theme.TooltipLeft
 )
 
 // IconButton 渲染标准图标按钮。
 func IconButton(c *ui.Context, p theme.Palette, spec IconButtonSpec) ui.Element {
 	return action.IconButton(c, p, spec)
+}
+
+// AnimatedIcon 渲染支持 Lucide Animated 风格悬停微动效的矢量图标。
+func AnimatedIcon(c *ui.Context, key string, icon *ui.SVG, size float32, fg ui.Color, hovered, reduced bool) {
+	action.AnimatedIcon(c, key, icon, size, fg, hovered, reduced)
 }
 
 // ActionButton 渲染标准文字/图标操作按钮。

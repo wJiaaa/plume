@@ -45,12 +45,14 @@ func BuildRailNavItems(c *ui.Context, p theme.Palette, nav *stateext.SidebarNavS
 	}
 	action.IconButton(c, p, action.IconSpec{
 		Key: "rail-nav-chats", Icon: ic.Chat, Label: lbl.RailChat, Tooltip: lbl.RailChat,
+		TooltipPlacement: theme.TooltipRight, AnimatedIcon: true,
 		Size: theme.HeightForm, IconSize: 17, Radius: p.RBtn, Tone: action.IconToneMuted,
 		Active:  !host.SettingsOpen && cur == stateext.PageChats,
 		OnClick: func() { selectPage(stateext.PageChats) },
 	})
 	action.IconButton(c, p, action.IconSpec{
 		Key: "rail-nav-extensions", Icon: ic.Extensions, Label: lbl.RailExtensions, Tooltip: lbl.RailExtensions,
+		TooltipPlacement: theme.TooltipRight, AnimatedIcon: true,
 		Size: theme.HeightForm, IconSize: 17, Radius: p.RBtn, Tone: action.IconToneMuted,
 		Active: !host.SettingsOpen && cur == stateext.PageExtensions, Badge: host.ExtensionsBadge,
 		OnClick: func() { selectPage(stateext.PageExtensions) },

@@ -249,18 +249,19 @@ func (a *view) buildPanePanelHeader(
 				activeMenu = a.Panels.PanelAddMenuOpen
 			}
 			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:         keyPrefix + "panel-add-tab",
-				Icon:        icons.Plus,
-				Label:       m.PanelAddLabel(),
-				Tooltip:     m.PanelAddLabel(),
-				Size:        22,
-				IconSize:    13,
-				Radius:      p.RBtn,
-				Active:      activeMenu,
-				HasExpanded: true,
-				Expanded:    activeMenu,
-				ShrinkZero:  true,
-				Handle:      btnHandle,
+				Key:              keyPrefix + "panel-add-tab",
+				Icon:             icons.Plus,
+				Label:            m.PanelAddLabel(),
+				Tooltip:          m.PanelAddLabel(),
+				TooltipPlacement: kit.TooltipBottom,
+				Size:             22,
+				IconSize:         13,
+				Radius:           p.RBtn,
+				Active:           activeMenu,
+				HasExpanded:      true,
+				Expanded:         activeMenu,
+				ShrinkZero:       true,
+				Handle:           btnHandle,
 				OnClick: func() {
 					ensureFocus()
 					next := !a.Panels.PanelAddMenuOpen
@@ -344,7 +345,7 @@ func (a *view) buildPaneTabChip(c *ui.Context, p theme.Palette, tab *state.Panel
 		mainBtn := ui.ButtonBase(c.Key(fmt.Sprintf("%spanel-tab-btn-%d", keyPrefix, tabID))).
 			Height(26).Padding(0, 4, 0, 8).Cursor(ui.CursorPointer).Label(label)
 		if tip := a.panelTabTooltipFor(tab, m); tip != "" {
-			mainBtn.Tooltip(tip)
+			theme.AttachTooltip(c, mainBtn, tip, theme.TooltipBottom)
 		}
 		mainBtn.Children(func() {
 			unread := a.panelTabUnread(tab, m)
@@ -359,14 +360,15 @@ func (a *view) buildPaneTabChip(c *ui.Context, p theme.Palette, tab *state.Panel
 		})
 		if current || hovered {
 			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:        fmt.Sprintf("%spanel-tab-close-%d", keyPrefix, tabID),
-				Icon:       icons.Close,
-				Label:      closeLabel,
-				Tooltip:    closeLabel,
-				Size:       18,
-				IconSize:   10.5,
-				Radius:     p.RXS,
-				ShrinkZero: true,
+				Key:              fmt.Sprintf("%spanel-tab-close-%d", keyPrefix, tabID),
+				Icon:             icons.Close,
+				Label:            closeLabel,
+				Tooltip:          closeLabel,
+				TooltipPlacement: kit.TooltipBottom,
+				Size:             18,
+				IconSize:         10.5,
+				Radius:           p.RXS,
+				ShrinkZero:       true,
 				OnClick: func() {
 					ensureFocus()
 					a.closePanelTab(c, tabID)

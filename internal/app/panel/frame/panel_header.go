@@ -142,18 +142,19 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 
 		if hasAddable {
 			kit.IconButton(c, p, kit.IconButtonSpec{
-				Key:         "panel-add-tab",
-				Icon:        icons.Plus,
-				Label:       m.PanelAddLabel(),
-				Tooltip:     m.PanelAddLabel(),
-				Size:        22,
-				IconSize:    13,
-				Radius:      p.RBtn,
-				Active:      a.Panels.PanelAddMenuOpen,
-				HasExpanded: true,
-				Expanded:    a.Panels.PanelAddMenuOpen,
-				ShrinkZero:  true,
-				Handle:      &a.Panels.PanelAddBtnHandle,
+				Key:              "panel-add-tab",
+				Icon:             icons.Plus,
+				Label:            m.PanelAddLabel(),
+				Tooltip:          m.PanelAddLabel(),
+				TooltipPlacement: kit.TooltipBottom,
+				Size:             22,
+				IconSize:         13,
+				Radius:           p.RBtn,
+				Active:           a.Panels.PanelAddMenuOpen,
+				HasExpanded:      true,
+				Expanded:         a.Panels.PanelAddMenuOpen,
+				ShrinkZero:       true,
+				Handle:           &a.Panels.PanelAddBtnHandle,
 				OnClick: func() {
 					next := !a.Panels.PanelAddMenuOpen
 					a.CloseTransientPopovers()
@@ -197,15 +198,16 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 // panelTopActionButton 绘制面板顶栏右端 20×20（xs）辅助图标按钮，对齐 Electron IconButton size="xs"。
 func (a *view) panelTopActionButton(c *ui.Context, key, label string, icon *ui.SVG, p theme.Palette, onClick func()) {
 	kit.IconButton(c, p, kit.IconButtonSpec{
-		Key:        key,
-		Icon:       icon,
-		Label:      label,
-		Tooltip:    label,
-		Size:       20,
-		IconSize:   12,
-		Radius:     p.RSM,
-		ShrinkZero: true,
-		OnClick:    onClick,
+		Key:              key,
+		Icon:             icon,
+		Label:            label,
+		Tooltip:          label,
+		TooltipPlacement: kit.TooltipBottom,
+		Size:             20,
+		IconSize:         12,
+		Radius:           p.RSM,
+		ShrinkZero:       true,
+		OnClick:          onClick,
 	})
 }
 
@@ -339,7 +341,7 @@ func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, re
 			Padding(0, 4, 0, 8).AlignItems(ui.Center).
 			Cursor(ui.CursorPointer).Role(ui.RoleTab).AccessSelected(current).Label(label)
 		if tip := a.panelTabTooltipFor(tab, m); tip != "" {
-			sel.Tooltip(tip)
+			theme.AttachTooltip(c, sel, tip, theme.TooltipBottom)
 		}
 		sel.Children(func() {
 			unread := a.panelTabUnread(tab, m)
@@ -360,7 +362,8 @@ func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, re
 
 		closeLabel := m.PanelCloseTabLabel(label)
 		closeBtn := ui.ButtonBase(c.Key(fmt.Sprintf("panel-tab-close-%d", tabID))).Size(16, 16).Shrink(0).Radius(p.RSM).
-			Center().Cursor(ui.CursorPointer).Label(closeLabel).Tooltip(closeLabel)
+			Center().Cursor(ui.CursorPointer).Label(closeLabel)
+		theme.AttachTooltip(c, closeBtn, closeLabel, theme.TooltipBottom)
 		closeHovered := closeBtn.Hovered()
 		closeBg := ui.Transparent
 		if closeHovered {

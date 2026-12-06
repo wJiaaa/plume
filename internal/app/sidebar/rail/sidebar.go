@@ -132,14 +132,17 @@ func (a *view) buildRailUpdateButton(c *ui.Context, p theme.Palette) {
 		tip = m.RailUpdateReadyTooltip(a.Host.Upd.Version)
 	}
 	btn := ui.ButtonBase(c.Key("rail-update")).Size(28, 28).Radius(14).Center().
-		Cursor(ui.CursorPointer).Label(m.RailUpdateLabel()).Tooltip(tip)
+		Cursor(ui.CursorPointer).Label(m.RailUpdateLabel())
+	theme.AttachTooltip(c, btn, tip, theme.TooltipRight)
+	hovered := btn.Hovered()
 	bg := col.Alpha(0.16)
-	if btn.Hovered() {
+	if hovered {
 		bg = col.Alpha(0.26)
 	}
 	p.Hover(btn.Background(bg).Border(1, col.Alpha(0.45)))
+	reduced := a.ReduceMotion(c)
 	btn.Children(func() {
-		ui.Icon(c, icons.Download).Size(14, 14).TextColor(col)
+		kit.AnimatedIcon(c, "rail-update-icon", icons.Download, 14, col, hovered, reduced)
 	})
 	btn.OnClick(func() {
 		a.CloseTransientPopovers()
@@ -166,10 +169,12 @@ func (a *view) buildRailThemeButton(c *ui.Context, p theme.Palette) {
 		tip = m.RailThemeFollowingSystem(tip)
 	}
 	btn := ui.ButtonBase(c.Key("rail-theme")).Size(32, 32).Radius(p.RBtn).Center().
-		Cursor(ui.CursorPointer).Label(m.RailThemeToggleLabel()).Tooltip(tip)
+		Cursor(ui.CursorPointer).Label(m.RailThemeToggleLabel())
+	theme.AttachTooltip(c, btn, tip, theme.TooltipRight)
+	hovered := btn.Hovered()
 	bg := ui.Transparent
 	fg := p.InkMuted
-	if btn.Hovered() {
+	if hovered {
 		bg = p.CardHover
 		fg = p.Ink
 	}
@@ -190,6 +195,11 @@ func (a *view) buildRailThemeButton(c *ui.Context, p theme.Palette) {
 		if isDark {
 			sunPose = ui.Pose{Rotate: 90, Scale: 0.82, Fade: 1}
 			moonPose = ui.Pose{}
+			if hovered {
+				moonPose = ui.Pose{Rotate: -16, Scale: 1.07}
+			}
+		} else if hovered {
+			sunPose = ui.Pose{Rotate: 22, Scale: 1.07}
 		}
 		ui.Box(c.Key("rail-theme-glyph")).Size(17, 17).Center().Children(func() {
 			ui.Icon(c.Key("rail-theme-sun"), icons.Sun).Absolute().Left(0).Top(0).Size(17, 17).
@@ -215,16 +225,19 @@ func (a *view) buildRailNotifyButton(c *ui.Context, p theme.Palette) {
 		tip = m.RailNotificationsUnread(unread)
 	}
 	button := ui.ButtonBase(c.Key("rail-notify")).Size(32, 32).Radius(p.RBtn).Center().
-		Cursor(ui.CursorPointer).Label(m.RailNotifications()).Tooltip(tip).Bind(&a.Overlays.NotifyBtnHandle)
+		Cursor(ui.CursorPointer).Label(m.RailNotifications()).Bind(&a.Overlays.NotifyBtnHandle)
+	theme.AttachTooltip(c, button, tip, theme.TooltipRight)
+	hovered := button.Hovered()
 	bg := ui.Transparent
 	fg := p.InkMuted
-	if a.Overlays.NotifyMenuOpen || button.Hovered() {
+	if a.Overlays.NotifyMenuOpen || hovered {
 		bg = p.CardHover
 		fg = p.Ink
 	}
 	p.Hover(button.Background(bg)).TextColor(fg)
+	reduced := a.ReduceMotion(c)
 	button.Children(func() {
-		ui.Icon(c, icons.Bell).Size(17, 17).TextColor(fg)
+		kit.AnimatedIcon(c, "rail-notify-icon", icons.Bell, 17, fg, hovered, reduced)
 		if unread > 0 {
 			kit.StatusDot(c, 7, p.Accent, false).Absolute().Right(5).Top(5)
 		}
@@ -238,16 +251,18 @@ func (a *view) buildRailNotifyButton(c *ui.Context, p theme.Palette) {
 
 func (a *view) railIconButton(c *ui.Context, key, label, tip string, icon *ui.SVG, active bool, p theme.Palette, onClick func()) {
 	kit.IconButton(c, p, kit.IconButtonSpec{
-		Key:      key,
-		Icon:     icon,
-		Label:    label,
-		Tooltip:  tip,
-		Size:     32,
-		IconSize: 17,
-		Radius:   p.RBtn,
-		Tone:     kit.IconToneMuted,
-		Active:   active,
-		OnClick:  onClick,
+		Key:              key,
+		Icon:             icon,
+		Label:            label,
+		Tooltip:          tip,
+		TooltipPlacement: kit.TooltipRight,
+		AnimatedIcon:     true,
+		Size:             32,
+		IconSize:         17,
+		Radius:           p.RBtn,
+		Tone:             kit.IconToneMuted,
+		Active:           active,
+		OnClick:          onClick,
 	})
 }
 
@@ -285,20 +300,23 @@ func (a *view) buildRailPluginPages(c *ui.Context, p theme.Palette, m locales.Me
 		}
 		active := !a.Settings.SettingsOpen && a.Overlays.ActivePluginRailPage == pageID
 		btn := ui.ButtonBase(c.Key("rail-plugin-page-"+pageID)).Size(32, 32).Radius(p.RBtn).Center().
-			Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
+			Cursor(ui.CursorPointer).Label(label)
+		theme.AttachTooltip(c, btn, tip, theme.TooltipRight)
+		hovered := btn.Hovered()
 		bg := ui.Transparent
 		fg := p.InkMuted
 		switch {
 		case btn.Pressed():
 			bg = p.Elevated
 			fg = p.Ink
-		case active || btn.Hovered():
+		case active || hovered:
 			bg = p.CardHover
 			fg = p.Ink
 		}
 		p.Hover(btn.Background(bg)).TextColor(fg)
+		reduced := a.ReduceMotion(c)
 		btn.Children(func() {
-			ui.Icon(c, ic).Size(17, 17).TextColor(fg)
+			kit.AnimatedIcon(c, "rail-plugin-icon-"+pageID, ic, 17, fg, hovered, reduced)
 			if !active && spec.BadgeCount > 0 {
 				buildRailBadgePill(c, "rail-plugin-badge-"+pageID, spec.BadgeCount, p)
 			}

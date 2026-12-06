@@ -73,15 +73,16 @@ func (a *view) buildSidebarToggleButton(c *ui.Context, p theme.Palette) {
 
 func (a *view) toolbarIconButton(c *ui.Context, key, tip string, icon *ui.SVG, disabled bool, p theme.Palette, onClick func()) {
 	kit.IconButton(c, p, kit.IconButtonSpec{
-		Key:      key,
-		Icon:     icon,
-		Label:    tip,
-		Tooltip:  tip,
-		Size:     28,
-		IconSize: 15,
-		Radius:   p.RBtn,
-		Disabled: disabled,
-		OnClick:  onClick,
+		Key:              key,
+		Icon:             icon,
+		Label:            tip,
+		Tooltip:          tip,
+		TooltipPlacement: kit.TooltipBottom,
+		Size:             28,
+		IconSize:         15,
+		Radius:           p.RBtn,
+		Disabled:         disabled,
+		OnClick:          onClick,
 	})
 }
 
@@ -299,7 +300,8 @@ func (a *view) buildSidebar(c *ui.Context, p theme.Palette, innerSidebarW, openP
 func (a *view) newChatRow(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
 	row := ui.ButtonBase(c.Key("btn-new-chat")).FillWidth().Height(32).Padding(0, 10).Radius(p.RBtn).
-		Cursor(ui.CursorPointer).Label(m.MenuNewChat()).Tooltip(m.SidebarNewChatTooltip(kit.ShortcutLabel("N")))
+		Cursor(ui.CursorPointer).Label(m.MenuNewChat())
+	theme.AttachTooltip(c, row, m.SidebarNewChatTooltip(kit.ShortcutLabel("N")), theme.TooltipBottom)
 	background := ui.Transparent
 	if row.Pressed() {
 		background = p.Elevated

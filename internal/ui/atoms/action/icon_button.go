@@ -23,27 +23,29 @@ const (
 
 // IconSpec 描述纯图标按钮的尺寸、状态与交互回调。
 type IconSpec struct {
-	Key          string
-	Icon         *ui.SVG
-	Label        string
-	Tooltip      string
-	NoTooltip    bool
-	TooltipBelow bool // 为真时提示气泡锚定在按钮下方，避免遮挡上方关联内容
-	Size         float32
-	IconSize     float32
-	Radius       float32
-	Tone         IconTone
-	Active       bool
-	Emphasis     bool // 满色前景（工具条中当前值得优先按下的动作，对齐 Electron IconButton emphasis）
-	Badge        int  // 右上角等宽计数角标，<=0 时不渲染
-	Disabled     bool
-	Expanded     bool
-	HasExpanded  bool
-	Rotate90     bool
-	ShrinkZero   bool
-	Handle       *ui.Handle
-	OnClick      func()
-	OnRightClick func(ui.Element)
+	Key              string
+	Icon             *ui.SVG
+	Label            string
+	Tooltip          string
+	NoTooltip        bool
+	TooltipBelow     bool                   // 为真时提示气泡锚定在按钮下方，避免遮挡上方关联内容（等价于 TooltipPlacement: theme.TooltipBottom）
+	TooltipPlacement theme.TooltipPlacement // 指定提示气泡优先弹出方向（默认上方；左侧活动栏用 Right，顶栏用 Bottom）
+	Size             float32
+	IconSize         float32
+	Radius           float32
+	Tone             IconTone
+	Active           bool
+	AnimatedIcon     bool // 为真时启用 Lucide Animated 风格悬停微动效（自动尊重 p.Reduced）
+	Emphasis         bool // 满色前景（工具条中当前值得优先按下的动作，对齐 Electron IconButton emphasis）
+	Badge            int  // 右上角等宽计数角标，<=0 时不渲染
+	Disabled         bool
+	Expanded         bool
+	HasExpanded      bool
+	Rotate90         bool
+	ShrinkZero       bool
+	Handle           *ui.Handle
+	OnClick          func()
+	OnRightClick     func(ui.Element)
 }
 
 // IconButton 渲染统一悬停、按压、禁用与无障碍提示的纯图标按钮。
@@ -90,11 +92,11 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 			tip = spec.Label
 		}
 		if tip != "" {
-			if spec.TooltipBelow {
-				attachIconTooltipBelow(c, btn, tip)
-			} else {
-				btn.Tooltip(tip)
+			placement := spec.TooltipPlacement
+			if placement == theme.TooltipTop && spec.TooltipBelow {
+				placement = theme.TooltipBottom
 			}
+			theme.AttachTooltip(c, btn, tip, placement)
 		}
 	}
 	if spec.HasExpanded {
@@ -147,11 +149,16 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 		fg = p.Ink
 	}
 
+	hovered := !spec.Disabled && btn.Hovered()
 	p.Hover(btn.Background(bg)).TextColor(fg)
 	btn.Children(func() {
-		ic := ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(fg)
-		if spec.Rotate90 {
-			ic.Rotate(90)
+		if spec.AnimatedIcon && !spec.Rotate90 {
+			AnimatedIcon(c, spec.Key+"-anim", spec.Icon, iconSize, fg, hovered, p.Reduced)
+		} else {
+			ic := ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(fg)
+			if spec.Rotate90 {
+				ic.Rotate(90)
+			}
 		}
 		if spec.Badge > 0 {
 			badgeCol := p.Ink
@@ -173,22 +180,3 @@ func IconButton(c *ui.Context, p theme.Palette, spec IconSpec) ui.Element {
 }
 
 func (s IconSpec) disabled() bool { return s.Disabled }
-
-func attachIconTooltipBelow(c *ui.Context, btn ui.Element, text string) {
-	btn.Description(text)
-	t := c.Theme()
-	fill, fg := t.Inverse, t.InverseText
-	if fill == ui.Transparent {
-		fill = t.Text
-	}
-	if fg == ui.Transparent {
-		fg = t.Background
-	}
-	ui.TooltipBase(c, btn, func(tip ui.Element) {
-		tip.MaxWidth(t.Space(80)).Padding(t.Space(1.25), t.Space(2)).Radius(t.Space(1.25)).
-			Background(fill).TextColor(fg).FontSize(t.FontSize - 1)
-		tip.Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
-		tip.Children(func() { ui.Text(c, text) })
-		tip.AttachTo(btn, ui.AnchorBottom, ui.AnchorTop).Margin(t.Space(1.5), 0, 0, 0)
-	})
-}

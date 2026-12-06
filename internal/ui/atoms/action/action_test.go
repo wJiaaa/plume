@@ -155,6 +155,63 @@ func TestIconButtonTooltipBelow(t *testing.T) {
 	}
 }
 
+func TestIconButtonTooltipPlacements(t *testing.T) {
+	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	cases := []struct {
+		name      string
+		placement theme.TooltipPlacement
+		check     func(btn, tip ui.Rect) bool
+	}{
+		{
+			name:      "right",
+			placement: theme.TooltipRight,
+			check:     func(btn, tip ui.Rect) bool { return tip.X >= btn.X+btn.W },
+		},
+		{
+			name:      "left",
+			placement: theme.TooltipLeft,
+			check:     func(btn, tip ui.Rect) bool { return tip.X+tip.W <= btn.X },
+		},
+		{
+			name:      "bottom",
+			placement: theme.TooltipBottom,
+			check:     func(btn, tip ui.Rect) bool { return tip.Y >= btn.Y+btn.H },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := ui.NewTester(func(c *ui.Context) {
+				c.Root().Background(p.Shell)
+				ui.Column(c).Fill().Center().Children(func() {
+					IconButton(c, p, IconSpec{
+						Key:              "ic-" + tc.name,
+						Icon:             icons.Settings,
+						Label:            "方向按钮",
+						Tooltip:          "方向提示",
+						TooltipPlacement: tc.placement,
+					})
+				})
+			}, 320, 200)
+			btn, ok := tt.Access("方向按钮")
+			if !ok {
+				t.Fatal("未找到方向按钮")
+			}
+			tt.Move(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+			for range 8 {
+				tt.Advance(100 * time.Millisecond)
+				tt.Frame()
+			}
+			tip, ok := tt.AccessByRole(ui.RoleTooltip, "")
+			if !ok {
+				t.Fatalf("placement=%s 悬停后未显示 Tooltip", tc.name)
+			}
+			if !tc.check(btn.Bounds, tip.Bounds) {
+				t.Fatalf("placement=%s 方向不符合预期：btn=%+v tip=%+v", tc.name, btn.Bounds, tip.Bounds)
+			}
+		})
+	}
+}
+
 func TestButtonSoftToneAndKeycaps(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)

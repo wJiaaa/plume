@@ -32,7 +32,7 @@ var trayColorPNG []byte
 //go:embed welcome-mark.png
 var welcomeMarkPNG []byte
 
-// BrandLogoPNG 返回透明去底的 Plume M3 品牌 Logo PNG 原字节。
+// BrandLogoPNG 返回透明去底的 Plume 蓝紫渐变双瓣羽毛品牌 Logo PNG 原字节。
 func BrandLogoPNG() []byte {
 	return brandLogoPNG
 }
