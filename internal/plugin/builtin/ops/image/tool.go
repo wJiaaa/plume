@@ -229,6 +229,7 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 	if durationMs < 1 {
 		durationMs = 1
 	}
+
 	// 将非生图产出的参考输入图登记为 given 谱系节点，保障画廊完整追溯来源图与标注图。
 	if t.host.Store != nil {
 		for _, g := range resolvedRefs.GivenNodes {
@@ -264,9 +265,9 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 			SessionTitle:    meta.Title,
 			ProjectName:     meta.ProjectName,
 			ToolCallID:      callID,
+			AskText:         askText,
 			Prompt:          prompt,
 			RevisedPrompt:   img.RevisedPrompt,
-			AskText:         askText,
 			Model:           ep.ModelID,
 			ModelName:       modelName,
 			Protocol:        string(res.Protocol),

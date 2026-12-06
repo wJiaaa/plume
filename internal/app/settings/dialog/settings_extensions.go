@@ -263,6 +263,17 @@ func (a *view) pluginsState() *pluginsview.State {
 	return pluginsview.StateFor(&a.AgentRuntime.SettingsPlugins)
 }
 
+func (a *view) openPluginSettings(pluginID string) {
+	a.Settings.SettingsOpen = true
+	a.Settings.SettingsSection = state.SecPlugins
+	a.AgentRuntime.SettingsPluginsActive = true
+	st := a.pluginsState()
+	st.ResetTransient()
+	if id := strings.TrimSpace(pluginID); id != "" {
+		st.Expanded[id] = true
+	}
+}
+
 func (a *view) deactivatePluginsSettings() {
 	a.AgentRuntime.SettingsPluginsActive = false
 	a.pluginsState().ResetTransient()

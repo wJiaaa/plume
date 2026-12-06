@@ -1,19 +1,17 @@
-// Package pluginsurface 承载编译期隔离的声明式插件 UI 表面投影状态与校验逻辑。
-// 本包仅依赖 mygo/ui、internal/ui/tokens/theme 与 pkg/uischema，严禁引用 plugin/host 或 pluginsdk；
-// 原生组件渲染见 render.go。
+// Package pluginsurface 承载编译期隔离的原生轻槽位插件 UI 投影状态、渲染引擎与零 IPC 工具行求值器。
+// 本包仅依赖 mygo/ui、internal/ui/{tokens,atoms,molecules} 与 pkg/uischema，严禁引用 *app、业务领域包、plugin/host 或 pluginsdk；
+// 动作草稿与校验见 action.go，原生槽位与节点渲染见 render.go、render_nodes.go、render_controls.go，零 IPC 工具行求值见 toolline.go。
 package pluginsurface
 
 import (
-	"encoding/json"
-	"fmt"
-
-	"github.com/egoist/mygo/ui"
+	"cmp"
+	"slices"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/tokens/theme"
 )
 
-// Surface 是宿主按帧合批器投递给 UI 层的不可变声明式快照。
+// Surface 是宿主按帧合批器投递给 UI 层的不可变原生轻槽位声明式快照。
 type Surface struct {
 	Owner      string
 	OwnerName  string
@@ -25,27 +23,23 @@ type Surface struct {
 // ActionCallback 是宿主注入的纯值动作派发回调，携带点击时屏幕快照的实例代际。
 type ActionCallback func(owner, generation string, ev uischema.ActionEvent) error
 
-// Palette 直接复用全站统一的 theme.Palette，确保插件声明式表面与主窗口色板及明暗动效完全同频。
+// Palette 直接复用全站统一的 theme.Palette，确保插件轻槽位与主窗口色板及明暗动效完全同频。
 type Palette = theme.Palette
 
-type draftState struct {
-	generation      string
-	revision        uint64
-	textValues      map[string]*string
-	boolValues      map[string]bool
-	selectValues    map[string]string
-	validationError string
-}
-
-// State 持有主窗口上的插件声明式表面快照及本地表单草稿态（仅在主 UI 线程读写，绝不写入 preferences.json）。
+// State 持有主窗口上的原生轻槽位快照索引、本地表单草稿态与零 IPC 工具行规则索引。
+// 仅在主 UI 线程读写，草稿态绝不写入全局 preferences.json。
 type State struct {
-	surfaces []Surface
-	drafts   map[string]*draftState
-	scroll   ui.ScrollState
-	onAction ActionCallback
+	surfaces         []Surface
+	bySlot           map[uischema.SlotKind][]Surface
+	drafts           map[string]*draftState
+	toolRulesByOwner map[string][]uischema.ToolLineRule
+	toolRuleOwners   []string
+	toolRuleIndex    map[string]uischema.ToolLineRule
+	gestureSeq       uint64
+	onAction         ActionCallback
 }
 
-// NewState 创建声明式插件表面渲染状态。
+// NewState 创建原生轻槽位插件渲染状态。
 func NewState(onAction ActionCallback) *State {
 	return &State{onAction: onAction}
 }
@@ -58,40 +52,72 @@ func (st *State) SetActionCallback(fn ActionCallback) {
 	st.onAction = fn
 }
 
-func draftKey(owner, docID string) string {
-	return owner + "\x00" + docID
+func cloneSurface(s Surface) Surface {
+	return Surface{
+		Owner:      s.Owner,
+		OwnerName:  s.OwnerName,
+		Generation: s.Generation,
+		Revision:   s.Revision,
+		Document:   s.Document.Clone(),
+	}
 }
 
-// HasSurfaces 返回当前是否存在已投影的声明式插件文档。
+func cloneSurfaces(src []Surface) []Surface {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]Surface, len(src))
+	for i, s := range src {
+		out[i] = cloneSurface(s)
+	}
+	return out
+}
+
+func compareSurfaces(a, b Surface) int {
+	if c := cmp.Compare(a.Document.Priority, b.Document.Priority); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Owner, b.Owner); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Document.ID, b.Document.ID)
+}
+
+// HasSurfaces 返回当前是否存在已投影的原生轻槽位文档。
 func (st *State) HasSurfaces() bool {
 	return st != nil && len(st.surfaces) > 0
 }
 
+// HasSlot 返回指定原生轻槽位当前是否存在已投影文档。
+func (st *State) HasSlot(slot uischema.SlotKind) bool {
+	return st != nil && len(st.bySlot[slot]) > 0
+}
+
 // SetSurfaces 在主线程整体替换来自合批器的不可变 UI 快照列表，
-// 同步维护本地表单草稿态（不写入 preferences.json），并丢弃已退出/换代文档的旧草稿。
+// 按 Document.Priority 升序、Owner 与 Document.ID 重建槽位索引与本地草稿态，并丢弃已退出或换代文档的旧草稿。
 func (st *State) SetSurfaces(surfaces []Surface) {
 	if st == nil {
 		return
 	}
 	if len(surfaces) == 0 {
 		st.surfaces = nil
+		st.bySlot = nil
 		st.drafts = nil
 		return
 	}
 	next := make([]Surface, len(surfaces))
-	alive := make(map[string]struct{}, len(surfaces))
-	if st.drafts == nil {
-		st.drafts = make(map[string]*draftState, len(surfaces))
-	}
 	for i, s := range surfaces {
-		cp := Surface{
-			Owner:      s.Owner,
-			OwnerName:  s.OwnerName,
-			Generation: s.Generation,
-			Revision:   s.Revision,
-			Document:   s.Document.Clone(),
-		}
-		next[i] = cp
+		next[i] = cloneSurface(s)
+	}
+	slices.SortStableFunc(next, compareSurfaces)
+
+	bySlot := make(map[uischema.SlotKind][]Surface)
+	alive := make(map[string]struct{}, len(next))
+	if st.drafts == nil {
+		st.drafts = make(map[string]*draftState, len(next))
+	}
+	for _, cp := range next {
+		bySlot[cp.Document.Slot] = append(bySlot[cp.Document.Slot], cp)
 		key := draftKey(cp.Owner, cp.Document.ID)
 		alive[key] = struct{}{}
 		st.syncDraft(key, cp)
@@ -102,174 +128,133 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 		}
 	}
 	st.surfaces = next
+	st.bySlot = bySlot
 }
 
-// Surfaces 返回当前已投影的声明式 UI 快照副本（纯读）。
+// Surfaces 返回当前已投影的全部原生轻槽位快照副本（按 Priority 升序 + Owner + Document.ID 排序）。
 func (st *State) Surfaces() []Surface {
-	if st == nil || len(st.surfaces) == 0 {
+	if st == nil {
 		return nil
 	}
-	out := make([]Surface, len(st.surfaces))
-	for i, s := range st.surfaces {
-		out[i] = Surface{
-			Owner:      s.Owner,
-			OwnerName:  s.OwnerName,
-			Generation: s.Generation,
-			Revision:   s.Revision,
-			Document:   s.Document.Clone(),
+	return cloneSurfaces(st.surfaces)
+}
+
+// SurfacesForSlot 返回指定原生轻槽位的快照副本（按 Priority 升序 + Owner + Document.ID 排序）。
+func (st *State) SurfacesForSlot(slot uischema.SlotKind) []Surface {
+	if st == nil {
+		return nil
+	}
+	return cloneSurfaces(st.bySlot[slot])
+}
+
+// EnvSectionsForPosition 返回挂载在指定会话环境卡片位置（EnvPosition）的 env_section 快照副本。
+// 文档未显式指定 Position 时按 EffectivePosition() 归入 EnvPositionAfterTools。
+func (st *State) EnvSectionsForPosition(pos uischema.EnvPosition) []Surface {
+	if st == nil || !pos.Valid() {
+		return nil
+	}
+	return cloneSurfaces(st.envSectionSurfaces(pos))
+}
+
+// NativeSettingsFor 返回指定插件声明的 native_settings 原生配置表单快照副本。
+func (st *State) NativeSettingsFor(owner string) []Surface {
+	if st == nil || owner == "" {
+		return nil
+	}
+	return cloneSurfaces(st.nativeSettingsSurfaces(owner))
+}
+
+func (st *State) slotSurfaces(slot uischema.SlotKind) []Surface {
+	if st == nil {
+		return nil
+	}
+	return st.bySlot[slot]
+}
+
+func (st *State) envSectionSurfaces(pos uischema.EnvPosition) []Surface {
+	if st == nil || !pos.Valid() {
+		return nil
+	}
+	src := st.bySlot[uischema.SlotEnvSection]
+	if len(src) == 0 {
+		return nil
+	}
+	var out []Surface
+	for _, s := range src {
+		if s.Document.EffectivePosition() == pos {
+			out = append(out, s)
 		}
 	}
 	return out
 }
 
-func (st *State) syncDraft(key string, s Surface) {
-	if s.Document.Kind != uischema.KindForm && s.Document.Kind != uischema.KindSettings {
-		delete(st.drafts, key)
+func (st *State) nativeSettingsSurfaces(owner string) []Surface {
+	if st == nil || owner == "" {
+		return nil
+	}
+	src := st.bySlot[uischema.SlotNativeSettings]
+	if len(src) == 0 {
+		return nil
+	}
+	var out []Surface
+	for _, s := range src {
+		if s.Owner == owner {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// SetToolLineRules 注册或替换指定插件的零 IPC 工具行摘要规则集合。
+// 后注册的插件覆盖同名工具或别名；传入空切片等价于清除该插件的规则。
+func (st *State) SetToolLineRules(owner string, rules []uischema.ToolLineRule) {
+	if st == nil || owner == "" {
 		return
 	}
-	draft := st.drafts[key]
-	if draft == nil || draft.generation != s.Generation || draft.revision != s.Revision {
-		draft = &draftState{
-			generation:   s.Generation,
-			revision:     s.Revision,
-			textValues:   make(map[string]*string),
-			boolValues:   make(map[string]bool),
-			selectValues: make(map[string]string),
-		}
-		for _, fld := range s.Document.Fields {
-			switch fld.Kind {
-			case uischema.FieldText:
-				v, _ := fld.StringValue()
-				val := v
-				draft.textValues[fld.ID] = &val
-			case uischema.FieldToggle:
-				v, _ := fld.BoolValue()
-				draft.boolValues[fld.ID] = v
-			case uischema.FieldSelect:
-				v, _ := fld.StringValue()
-				draft.selectValues[fld.ID] = v
-			}
-		}
-		st.drafts[key] = draft
+	if len(rules) == 0 {
+		st.RemoveToolLineRules(owner)
+		return
 	}
+	valid := make([]uischema.ToolLineRule, 0, len(rules))
+	for _, r := range rules {
+		if r.Validate() != nil {
+			continue
+		}
+		valid = append(valid, cloneToolLineRule(r))
+	}
+	if len(valid) == 0 {
+		st.RemoveToolLineRules(owner)
+		return
+	}
+	if st.toolRulesByOwner == nil {
+		st.toolRulesByOwner = make(map[string][]uischema.ToolLineRule)
+	}
+	st.toolRulesByOwner[owner] = valid
+	st.toolRuleOwners = moveOwnerToTail(st.toolRuleOwners, owner)
+	st.rebuildToolRuleIndex()
 }
 
-// SubmitAction 根据当前最新快照与本地表单草稿构造 ActionEvent，
-// 先经 uischema.ValidateAction 校验，全部合法后携带绘制时的实例代际调用注入的动作回调；绝不改写 preferences.json。
-func (st *State) SubmitAction(owner, docID, actionID string) error {
-	return st.submitAction(owner, "", 0, docID, actionID)
+// RemoveToolLineRules 移除指定插件注册的全部工具行摘要规则，并自动恢复被其遮蔽的前序插件规则。
+func (st *State) RemoveToolLineRules(owner string) {
+	if st == nil || owner == "" || st.toolRulesByOwner == nil {
+		return
+	}
+	if _, exists := st.toolRulesByOwner[owner]; !exists {
+		return
+	}
+	delete(st.toolRulesByOwner, owner)
+	st.toolRuleOwners = removeOwner(st.toolRuleOwners, owner)
+	st.rebuildToolRuleIndex()
 }
 
-// SubmitActionForGeneration 按点击发生时屏幕快照的实例代际 expectedGeneration 提交动作；
-// 若当前已换代或已移除则拒绝，绝不把旧代点击串投给新代进程。
-func (st *State) SubmitActionForGeneration(owner, expectedGeneration, docID, actionID string) error {
-	if expectedGeneration == "" {
-		return fmt.Errorf("plugin surface generation is empty")
+// LookupToolLineRule 按主工具名或已声明别名查找当前生效的零 IPC 工具行规则副本。
+func (st *State) LookupToolLineRule(toolName string) (uischema.ToolLineRule, bool) {
+	if st == nil || toolName == "" || len(st.toolRuleIndex) == 0 {
+		return uischema.ToolLineRule{}, false
 	}
-	return st.submitAction(owner, expectedGeneration, 0, docID, actionID)
-}
-
-// SubmitActionForRevision 按按钮绘制时屏幕快照的实例代际 expectedGeneration 与文档修订 expectedRevision 提交动作；
-// 若后台已更新到更新修订或换代则直接拒绝，绝不让旧绘制按钮提交未曾展示给用户的后台新修订。
-func (st *State) SubmitActionForRevision(owner, expectedGeneration, docID string, expectedRevision uint64, actionID string) error {
-	if expectedGeneration == "" {
-		return fmt.Errorf("plugin surface generation is empty")
+	rule, ok := st.toolRuleIndex[toolName]
+	if !ok {
+		return uischema.ToolLineRule{}, false
 	}
-	if expectedRevision == 0 {
-		return fmt.Errorf("plugin surface revision must be positive")
-	}
-	return st.submitAction(owner, expectedGeneration, expectedRevision, docID, actionID)
-}
-
-func (st *State) submitAction(owner, expectedGeneration string, expectedRevision uint64, docID, actionID string) error {
-	if st == nil {
-		return fmt.Errorf("plugin surface state is nil")
-	}
-	var (
-		target Surface
-		found  bool
-	)
-	for _, s := range st.surfaces {
-		if s.Owner == owner && s.Document.ID == docID {
-			if expectedGeneration != "" && s.Generation != expectedGeneration {
-				return fmt.Errorf("plugin surface %s/%s generation mismatch: displayed=%s current=%s", owner, docID, expectedGeneration, s.Generation)
-			}
-			if expectedRevision != 0 && s.Revision != expectedRevision {
-				return fmt.Errorf("plugin surface %s/%s revision mismatch: displayed=%d current=%d", owner, docID, expectedRevision, s.Revision)
-			}
-			target = s
-			found = true
-			break
-		}
-	}
-	if !found {
-		return fmt.Errorf("plugin surface %s/%s not found", owner, docID)
-	}
-
-	key := draftKey(owner, docID)
-	draft := st.drafts[key]
-	values := make(map[string]json.RawMessage)
-
-	if target.Document.Kind == uischema.KindForm || target.Document.Kind == uischema.KindSettings {
-		for _, fld := range target.Document.Fields {
-			switch fld.Kind {
-			case uischema.FieldText:
-				val := ""
-				if draft != nil && draft.textValues[fld.ID] != nil {
-					val = *draft.textValues[fld.ID]
-				} else if sv, ok := fld.StringValue(); ok {
-					val = sv
-				}
-				raw, err := json.Marshal(val)
-				if err != nil {
-					return err
-				}
-				values[fld.ID] = raw
-			case uischema.FieldToggle:
-				val := false
-				if draft != nil {
-					val = draft.boolValues[fld.ID]
-				} else if bv, ok := fld.BoolValue(); ok {
-					val = bv
-				}
-				raw, err := json.Marshal(val)
-				if err != nil {
-					return err
-				}
-				values[fld.ID] = raw
-			case uischema.FieldSelect:
-				val := ""
-				if draft != nil {
-					val = draft.selectValues[fld.ID]
-				} else if sv, ok := fld.StringValue(); ok {
-					val = sv
-				}
-				raw, err := json.Marshal(val)
-				if err != nil {
-					return err
-				}
-				values[fld.ID] = raw
-			}
-		}
-	}
-
-	ev := uischema.ActionEvent{
-		DocumentID: target.Document.ID,
-		Revision:   target.Revision,
-		ActionID:   actionID,
-		Values:     values,
-	}
-	if err := uischema.ValidateAction(target.Document, ev); err != nil {
-		if draft != nil {
-			draft.validationError = "请检查必填字段与有效选项"
-		}
-		return err
-	}
-	if draft != nil {
-		draft.validationError = ""
-	}
-	if st.onAction != nil {
-		return st.onAction(owner, target.Generation, ev)
-	}
-	return nil
+	return cloneToolLineRule(rule), true
 }

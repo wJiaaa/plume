@@ -64,19 +64,20 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	now := c.Now()
 	a.syncReturnToBottom(vp, now)
 	running := view.Cancel != nil
-	items := SessionTranscriptItemsCachedForApp(a.App, view, running, a.Prefs.ShowThinking, isChild)
+	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.App, view, vp, running, a.Prefs.ShowThinking, isChild)
+	hasLater := endRound < totalRounds
 	pendingPlan, pendingPlanExtra := chattools.PendingPlanApprovalForSession(a.App, sid)
-	if pendingPlan != nil {
-		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
-			Kind: state.ItemPlanApproval,
-			Key:  "plan-approval-" + pendingPlan.Req.ID,
-		})
-	}
-	if !isChild && a.Prefs.TodoInTranscript() && cards.HasOpenSessionTodos(a.App, view) {
-		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
-			Kind: state.ItemTodoCard,
-			Key:  "todo-transcript-" + view.UiKey(),
-		})
+	if !hasLater {
+		if pendingPlan != nil {
+			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
+				Kind: state.ItemPlanApproval, Key: "plan-approval-" + pendingPlan.Req.ID, RoundIdx: -1,
+			})
+		}
+		if !isChild && a.Prefs.TodoInTranscript() && cards.HasOpenSessionTodos(a.App, view) {
+			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
+				Kind: state.ItemTodoCard, Key: "todo-transcript-" + view.UiKey(), RoundIdx: -1,
+			})
+		}
 	}
 
 	maxW := a.ChatMaxWidth()
@@ -104,8 +105,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	}
 	if vp.Slack > 0 {
 		items = append(items, state.TranscriptItem{
-			Kind: state.ItemSlack,
-			Key:  "transcript-slack",
+			Kind: state.ItemSlack, Key: "transcript-slack", RoundIdx: -1,
 		})
 	}
 	vp.ListState.Key = func(i int) any {
@@ -114,7 +114,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		}
 		return i
 	}
-	vp.ListState.FollowEnd = !holding && vp.Slack == 0
+	vp.ListState.FollowEnd = !holding && vp.Slack == 0 && !hasLater
 	if reduced {
 		vp.ListState.FollowAnimation = nil
 	} else {
@@ -157,9 +157,19 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		freshMount := anim.IsFreshMount(c, sessionHost)
 		var listEl ui.Element
 		chipCopyMap := map[uint64]map[int]string{}
+		trackCards := a.host.SyncVisiblePluginCards != nil
+		var visibleCardCalls map[string]struct{}
+		var visibleDeliverySeqs map[int]struct{}
+		if trackCards {
+			visibleCardCalls, visibleDeliverySeqs = map[string]struct{}{}, map[int]struct{}{}
+		}
 		sessionHost.Children(func() {
+			applyTranscriptWindowPendingScroll(vp, items)
 			listEl = ui.List(paneKey(cp, c, "transcript-"+sessionKey), &vp.ListState, len(items), func(i int) {
 				it := items[i]
+				if trackCards {
+					recordVisiblePluginCardItem(it, visibleCardCalls, visibleDeliverySeqs)
+				}
 				if it.Kind == state.ItemSlack {
 					*slackMeasured = vp.Slack
 					ui.Box(c).FillWidth().Height(vp.Slack)
@@ -170,7 +180,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 					topGap = it.ReplyDoc.ChunkTopGap(c, it.ReplyChunkIdx, mdOpts.Theme)
 				}
 				rowEl := ui.Row(c).FillWidth().Justify(ui.Center).Padding(topGap, padRight, 0, padLeft)
-				if it.Kind != state.ItemUser && rowEl.Hovered() {
+				if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 && rowEl.Hovered() {
 					hoveredTurn = it.Turn
 				}
 				if rowEl.FocusWithin() {
@@ -183,6 +193,8 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 					innerCol := ui.Column(c).Grow(1).MinWidth(0).MaxWidth(maxW)
 					innerCol.Children(func() {
 						switch it.Kind {
+						case state.ItemShowEarlier, state.ItemShowLater:
+							a.buildTranscriptWindowButtonFor(c, cp, vp, it, items, totalRounds, roundWeights, p)
 						case state.ItemUser:
 							if it.ShowTimeSep {
 								a.buildConversationTime(c, it.Msg.CreatedAt, now, p)
@@ -246,6 +258,9 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			}).Fill().Padding(20, 0, transcriptBottomInset, 0).TrackScroll(&vp.ScrollState).Selectable().
 				Scrollbars(false)
 		})
+		if trackCards {
+			a.host.SyncVisiblePluginCards(paneID(cp), sid, visibleCardCalls, visibleDeliverySeqs)
+		}
 		listRect := listEl.Bounds()
 		vp.SelQuote.ListRect = listRect
 		listEl.ObserveInput(func(ev ui.InputEvent) {
@@ -280,12 +295,13 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 			vp.ListState.ScrollToEnd()
 		}
 
-		// 到达底部时清零离底未读计数。
+		// 到达底部时清零离底未读计数，并按需收回视口上方多余已展开旧轮。
 		distanceToBottom := vp.ScrollState.MaxY - vp.ScrollState.Y
-		away := !vp.ListState.AtEnd() && !vp.Returning && distanceToBottom > backToLatestThreshold
-		if vp.ListState.AtEnd() || distanceToBottom <= 8 {
+		away := hasLater || (!vp.ListState.AtEnd() && !vp.Returning && distanceToBottom > backToLatestThreshold)
+		if !hasLater && (vp.ListState.AtEnd() || distanceToBottom <= 8) {
 			vp.UnreadWhileAway = 0
 		}
+		syncTranscriptWindowTrim(c, vp, items, startRound, endRound, totalRounds, roundWeights, listRect.H, distanceToBottom, holding)
 
 		// 顶/底 8 段 ease-out 滚动渐隐：高度随已滚距离线性长出（顶 0→32px、底 0→48px，对齐 scroll.css）。
 		if vp.ScrollState.Y > 0.5 {
@@ -307,7 +323,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		a.buildSelectionQuotePopoverFor(c, view, cp, listEl, listRect, focusedRowRect, selectedQuote, selectedFrom, now, p)
 
 		// 左侧放大镜式问题导航（对齐 Electron Transcript.tsx：主会话、分屏、独立窗与子会话 >= 2 个用户提问时均显示）。
-		a.buildQuestionNavFor(c, view, cp, items, width, p)
+		a.buildQuestionNavFor(c, view, cp, items, startRound, totalRounds, roundWeights, width, p)
 
 		// 正圆「回到底部」按钮（带离底新内容强调色提示点，常驻居中容器保证原位退场不塌陷）。
 		ui.Row(paneKey(cp, c, "scroll-bottom-wrap")).Absolute().Left(0).Right(0).Bottom(12).Height(32).Justify(ui.Center).PassThrough().ZIndex(20).Children(func() {
@@ -337,9 +353,15 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 					ui.Box(c).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).Background(p.Accent).IgnoreInput(true)
 				}
 			})
-			reduced := a.ReduceMotion(c)
 			back.OnClick(func() {
+				if hasLater {
+					vp.ResetToLatest()
+					return
+				}
 				vp.UnreadWhileAway = 0
+				vp.PendingJumpMsgID = 0
+				vp.PendingAnchorKey = ""
+				vp.Window.Latest()
 				a.returnToBottom(vp, now, reduced)
 			})
 		})

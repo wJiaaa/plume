@@ -16,13 +16,18 @@ import (
 	coremarket "plume/internal/core/commands/market"
 )
 
-// Deps 封装市场操作对 turnhost 缓存失效、导航、自动补全失效与 MCP 配置同步的反向回调，避免包循环依赖。
+// Deps 封装市场操作对 turnhost 缓存失效、导航、自动补全失效、MCP 同步与插件宿主刷新/本地授权的反向回调，避免包循环依赖。
 type Deps struct {
 	InvalidateCache              func(*state.App)
 	InvalidateAutocompleteCaches func()
 	OpenSession                  func(string)
 	UpsertMCPServers             func(*state.App, []store.ServerConfig) error
 	DeleteMCPServer              func(*state.App, string) error
+	RefreshPlugins               func(context.Context) error
+	InspectLocalDir              func(dir string) (LocalInspectInfo, error)
+	ApproveLocalTrust            func(ctx context.Context, pluginID string, devMode bool) error
+	RevokeLocalTrust             func(ctx context.Context, pluginID string) error
+	OnPluginUninstalled          func(pluginID string)
 }
 
 func postUI(s *state.App, fn func()) {
@@ -212,7 +217,7 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry) {
 	})
 }
 
-// InstallEntryAsync 异步安装市场条目并在连接器类目下同步 MCP 配置。
+// InstallEntryAsync 异步安装市场条目并在连接器/插件类目下同步 MCP 配置与插件宿主。
 func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 	if s == nil || s.RT == nil || s.RT.MarketClient == nil || s.RT.MarketStore == nil || s.AgentRuntime.ExtensionsHub.Market.BusyEntryID != "" {
 		return
@@ -222,6 +227,11 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 	client, mktStore, pctx := s.RT.MarketClient, s.RT.MarketStore, lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		res, err := mktStore.Install(pctx, client, entry)
+		if err == nil && entry.Kind == coremarket.KindPlugin && deps.RefreshPlugins != nil {
+			if rErr := deps.RefreshPlugins(pctx); rErr != nil {
+				log.Printf("plume: refresh plugins after market install %q failed: %v", entry.ID, rErr)
+			}
+		}
 		installed := mktStore.ListInstalled()
 		postUI(s, func() {
 			s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = ""
@@ -241,7 +251,7 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 	})
 }
 
-// UninstallEntry 卸载市场条目并回收其注册的 MCP 服务器配置。
+// UninstallEntry 卸载市场条目并回收其注册的 MCP 服务器配置，插件类目同步刷新外部宿主。
 func UninstallEntry(s *state.App, deps Deps, entry coremarket.Entry) {
 	if s == nil || s.RT == nil || s.RT.MarketStore == nil {
 		return
@@ -256,6 +266,19 @@ func UninstallEntry(s *state.App, deps Deps, entry coremarket.Entry) {
 			if delErr := deps.DeleteMCPServer(s, sid); delErr != nil {
 				log.Printf("plume: uninstall market connector %q failed: %v", sid, delErr)
 			}
+		}
+	}
+	if it.Kind == coremarket.KindPlugin {
+		if deps.OnPluginUninstalled != nil {
+			deps.OnPluginUninstalled(entry.ID)
+		}
+		if deps.RefreshPlugins != nil {
+			pctx := lifeCtxOrBg(s)
+			spawnBG(s, func() {
+				if rErr := deps.RefreshPlugins(pctx); rErr != nil {
+					log.Printf("plume: refresh plugins after market uninstall %q failed: %v", entry.ID, rErr)
+				}
+			})
 		}
 	}
 	s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.RT.MarketStore.ListInstalled()

@@ -1,0 +1,356 @@
+// plugin_runtime_wire.go 将外部插件 v2 子系统（双层 UI 槽位、工具行规则、命令/提及、观察流、HostAction、会话清理、模型供应商及媒体存储）接入桌面壳层。
+package shell
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/uischema"
+
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	chattools "plume/internal/app/chat/tools"
+	panelframe "plume/internal/app/panel/frame"
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/turnhost"
+	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/commands"
+	"plume/internal/core/providers"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/tokens/icons"
+)
+
+// initPluginUIManager 构造并绑定隔离 HTML 插件 WebView 管理器及停用卸载回调。
+func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) {
+	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
+	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
+		Runtime:            pluginRT,
+		HostActionFn:       a.handlePluginHostAction,
+		ResolveRequestFn:   a.resolvePluginUIRequest,
+		ResolveMediaFileFn: func(_, _, mediaRef string) (string, string, error) { return mediaStore.ResolveMediaFile(mediaRef) },
+		SessionIDFn:        a.RT.CurrentSessionID,
+		OnInvalidate:       func() { a.RT.Dispatch(func() {}) },
+		OnError:            func(pluginID string, err error) { log.Printf("pluginui %s error: %v", pluginID, err) },
+		OnErrorToast:       func(msg string) { a.RT.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) }) },
+	})
+	a.pluginUIMgr.BindProtocol()
+	pluginRT.SetUIHTMLPublishEventCallback(a.pluginUIMgr.DispatchHTMLEvent)
+	pluginRT.SetOnPluginDisabledCallback(func(id string) {
+		a.RT.Dispatch(func() {
+			if a.pluginUIMgr != nil {
+				a.pluginUIMgr.UnmountPlugin(id)
+			}
+		})
+	})
+}
+
+// wirePluginRuntimeV2 完成外部插件双层 UI、工具行求值、命令/提及、观察流、HostAction、会话清理及高阶能力网关接线，返回幂等反注册闭包。
+func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *session.Store) func() {
+	if a == nil || pluginRT == nil {
+		return func() {}
+	}
+	rt := a.RT
+	extUI := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
+		Manager: a.pluginUIMgr, Surfaces: a.PluginSurfaces, WindowFn: a.mainWin.Load,
+		CatalogVersionFn: pluginRT.CatalogVersion,
+		CatalogFn: func() (out []pluginui.ExternalSlotEntry) {
+			for _, e := range pluginRT.CatalogSnapshot() {
+				for _, slot := range e.UISlots {
+					if e.Status == "enabled" {
+						out = append(out, pluginui.ExternalSlotEntry{PluginID: e.ID, DisplayName: e.Name, Generation: e.Generation, Slot: slot})
+					}
+				}
+			}
+			return out
+		},
+		OnSlotAction: func(pid, sid, aid, sess string, p map[string]any) {
+			dispatchExternalSlotAction(pluginRT, pid, sid, aid, sess, p)
+		},
+	})
+	a.extUI = extUI
+	cmdBridge := &externalCommandMentionBridge{app: a, rt: rt, pluginRT: pluginRT}
+	pluginRT.SetOnCatalogChangedCallback(func() {
+		cmdBridge.invalidate()
+		extUI.InvalidateCatalogCache()
+		if rt != nil {
+			rt.Dispatch(func() { turnhost.InvalidateExtensionsHubCache(&a.App) })
+		}
+	})
+	unregUI, unregCmd, unsubObs := func() {}, func() {}, func() {}
+	if rt != nil && rt.Plugins != nil {
+		unregUI = rt.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{ID: "plume.external-ui-adapter", Contributor: extUI})
+		unregCmd = rt.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{ID: "plume.external-commands-mentions", Contributor: cmdBridge})
+		unsubObs = rt.Plugins.Subscribe(func(ev stateplugins.SessionEvent) {
+			switch ev.Kind {
+			case stateplugins.EventSessionOpened, stateplugins.EventSessionClosed, stateplugins.EventSessionDeleted,
+				stateplugins.EventSessionArchived, stateplugins.EventTurnStarted, stateplugins.EventTurnFinished:
+				pluginRT.PublishObservationEvent(string(ev.Kind), ev.SessionID, ev.Outcome, false)
+			}
+		})
+	}
+	pluginRT.AttachToolLineRules(func(owner string, rules []uischema.ToolLineRule) {
+		if copied := slices.Clone(rules); rt != nil {
+			rt.PostUI(func() { a.PluginSurfaces.SetToolLineRules(owner, copied) })
+		}
+	})
+	chattools.SetToolLineEvaluator(func(toolName, lang string, args, details map[string]any) (string, string, string, []chattools.ToolLineExpandField, bool) {
+		ev, hit := a.PluginSurfaces.EvalToolLineFor(toolName, lang, args, details)
+		var expand []chattools.ToolLineExpandField
+		if len(ev.ExpandFields) > 0 {
+			expand = make([]chattools.ToolLineExpandField, len(ev.ExpandFields))
+			for i, f := range ev.ExpandFields {
+				expand[i] = chattools.ToolLineExpandField{Label: f.Label, Value: f.Value, Kind: string(f.Kind)}
+			}
+		}
+		return ev.Verb, cmp.Or(ev.Target, ev.Path), ev.Detail, expand, hit
+	})
+	pluginRT.SetHostActionBridge(a.handlePluginHostAction)
+	if cr := pluginRT.CapRouter(); store != nil && cr != nil {
+		store.OnDeleted(func(sessionID string) {
+			if err := cr.DeleteSessionData(sessionID); err != nil {
+				log.Printf("plugin session data cleanup %s warning: %v", sessionID, err)
+			}
+		})
+	}
+	a.bindPluginExtendedCapabilities(pluginRT, store)
+	return func() { unregUI(); unregCmd(); unsubObs(); chattools.SetToolLineEvaluator(nil) }
+}
+
+func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
+	if a == nil || pluginRT == nil {
+		return
+	}
+	provReg, rt := providers.NewRegistry(setproviders.EnsureProviderStore(&a.App)), a.RT
+	a.ProviderRegistry = provReg
+	pluginRT.SetProvidersChangedCallback(func(_ string) {
+		if rt != nil {
+			rt.Dispatch(func() { setproviders.SyncPluginProviders(&a.App, &a.settings.providers) })
+		}
+	})
+	pluginRT.BindProviderRegistry(provReg)
+	setproviders.SyncPluginProviders(&a.App, &a.settings.providers)
+}
+
+func dispatchExternalSlotAction(pluginRT *pluginruntime.Runtime, pluginID, slotID, actionID, sessionID string, payload map[string]any) {
+	gen, vals := "", make(map[string]json.RawMessage, len(payload)+1)
+	for _, e := range pluginRT.CatalogSnapshot() {
+		if e.ID == pluginID {
+			gen = e.Generation
+			break
+		}
+	}
+	for k, v := range payload {
+		if raw, err := json.Marshal(v); err == nil {
+			vals[k] = raw
+		}
+	}
+	if sessionID != "" {
+		if raw, err := json.Marshal(sessionID); err == nil {
+			vals["sessionId"] = raw
+		}
+	}
+	slotKind := cmp.Or(map[string]uischema.SlotKind{"quote": uischema.SlotReplyAction, "queue": uischema.SlotComposerItem}[actionID], uischema.SlotSessionToolbar)
+	if err := pluginRT.OnAction(pluginID, gen, uischema.ActionEvent{DocumentID: slotID, Slot: slotKind, Revision: 1, ActionID: actionID, Values: vals, GestureToken: fmt.Sprintf("slot-%d", time.Now().UnixNano())}); err != nil {
+		log.Printf("plugin slot action %s/%s failed: %v", pluginID, actionID, err)
+	}
+}
+
+// handlePluginHostAction 统一处理隔离 HTML 视图与原生槽位的宿主动作，所有 UI 状态访问均经 RT.CallUI 切回主线程。
+func (a *app) handlePluginHostAction(ctx context.Context, pluginID string, act uischema.HostAction) (json.RawMessage, error) {
+	if a == nil || a.RT == nil {
+		return nil, errors.New("host runtime unavailable")
+	}
+	if err := act.Validate(); err != nil {
+		return nil, err
+	}
+	pstr := func(keys ...string) string {
+		for _, k := range keys {
+			if s, _ := act.Payload[k].(string); strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+		return ""
+	}
+	if act.Kind == uischema.HostActionPickDirectory {
+		var dlg func(mygo.OpenDialogOptions) ([]string, error)
+		if !a.RT.CallUI(ctx, func() { dlg = a.Host.OpenDirDialog }) {
+			return nil, uiDispatchErr(ctx)
+		}
+		if dlg == nil {
+			return nil, errors.New("directory dialog unavailable")
+		}
+		paths, err := dlg(mygo.OpenDialogOptions{Title: cmp.Or(pstr("title"), "Select Directory"), Directory: true})
+		if err != nil {
+			return nil, err
+		}
+		picked := ""
+		if len(paths) > 0 {
+			picked = paths[0]
+		}
+		return marshalHostActionJSON(map[string]any{"path": picked, "paths": paths, "cancelled": picked == ""})
+	}
+	res, actErr := map[string]any{"ok": true}, error(nil)
+	if !a.RT.CallUI(ctx, func() {
+		target, sid := strings.TrimSpace(act.Target), cmp.Or(strings.TrimSpace(act.Target), pstr("sessionId"))
+		switch act.Kind {
+		case uischema.HostActionNotify:
+			t := map[string]string{"success": "success", "warning": "warning", "warn": "warning", "error": "error"}[strings.ToLower(pstr("type", "level"))]
+			a.PushToast(ui.Toast{Title: cmp.Or(pstr("title", "message"), target, pluginID), Description: pstr("body", "description"), Type: cmp.Or(t, "info")})
+		case uischema.HostActionOpenSession:
+			a.sessions.OpenSession(sid)
+			res["sessionId"] = sid
+		case uischema.HostActionOpenExternal:
+			rawURL := cmp.Or(target, pstr("url"))
+			actErr, res["url"] = a.openURL(rawURL, pstr("sessionId"), true), rawURL
+		case uischema.HostActionOpenPanel:
+			kind := a.resolveHostPanelKind(pluginID, cmp.Or(target, pstr("panel", "kind")))
+			panelframe.LaunchPanelKind(&a.App, &a.panels.frame, nil, kind)
+			res["panel"] = string(kind)
+		case uischema.HostActionClosePanel:
+			a.closeHostPanelTarget(pluginID, cmp.Or(target, pstr("panel", "kind")))
+		case uischema.HostActionDraftInSession:
+			a.applyComposerDraft(sid, pstr("text"), act.Payload["append"] == true, nil)
+			res["sessionId"] = sid
+		case uischema.HostActionSend:
+			if text := pstr("text"); text == "" {
+				actErr = errors.New("send requires non-empty text")
+			} else {
+				var turnID string
+				turnID, actErr = a.sendToSessionOnUI(sid, text, commands.DeliveryDefault)
+				res["sessionId"], res["turnId"] = sid, turnID
+			}
+		case uischema.HostActionSetBadge:
+			cnt := parseHostBadgeCount(act.Payload)
+			if a.pluginUIMgr != nil {
+				a.pluginUIMgr.SetSlotBadge(pluginID, target, cnt)
+			}
+			res["kind"], res["target"], res["count"] = string(act.Kind), target, cnt
+		case uischema.HostActionSetTitle:
+			title := pstr("title", "text", "label")
+			if a.pluginUIMgr != nil {
+				a.pluginUIMgr.SetSlotTitle(pluginID, target, title)
+			}
+			res["kind"], res["target"], res["title"] = string(act.Kind), target, title
+		case uischema.HostActionSetUnread:
+			unread := parseHostBool(act.Payload, "unread", "value")
+			if a.pluginUIMgr != nil {
+				a.pluginUIMgr.SetSlotUnread(pluginID, target, unread)
+			}
+			res["kind"], res["target"], res["unread"] = string(act.Kind), target, unread
+		case uischema.HostActionResize:
+			res["kind"] = string(act.Kind)
+		default:
+			actErr = fmt.Errorf("unsupported host action %q", act.Kind)
+		}
+	}) {
+		return nil, uiDispatchErr(ctx)
+	}
+	if actErr != nil {
+		return nil, actErr
+	}
+	return marshalHostActionJSON(res)
+}
+
+func (a *app) sendToSessionOnUI(sessionID, text string, deliver commands.Delivery) (string, error) {
+	if a == nil || a.turns == nil {
+		return "", errors.New("turn controller unavailable")
+	}
+	sid := strings.TrimSpace(sessionID)
+	v, allowCreate := a.CurrentView(), sid == ""
+	if sid == "" {
+		sid = a.CurrentID
+	} else if v = a.Views[sid]; v == nil {
+		if a.Views == nil {
+			a.Views = map[string]*state.SessionView{}
+		}
+		v = &state.SessionView{Id: sid, GroupExpanded: map[string]bool{}, QnavHovered: -1}
+		a.Views[sid] = v
+	}
+	if _, ok := chatmodelmenu.ModelForSession(&a.App, &a.chat.modelmenu, sid); !ok {
+		return "", errors.New("no available model for target session")
+	}
+	a.turns.SendMessageToViewWithDelivery(v, allowCreate, text, nil, nil, deliver, deliver == commands.DeliveryFollowUp)
+	if v != nil && len(v.Messages) > 0 {
+		return fmt.Sprintf("turn-%s-%d", cmp.Or(v.Id, sid), v.Messages[len(v.Messages)-1].Id), nil
+	}
+	return fmt.Sprintf("turn-%s-%d", sid, time.Now().UnixNano()), nil
+}
+func (a *app) resolveHostPanelKind(pluginID, target string) state.PanelTabKind {
+	if k, ok := map[string]state.PanelTabKind{"files": state.PanelFiles, "git": state.PanelGit, "terminal": state.PanelTerminal, "tasks": state.PanelTasks, "trace": state.PanelTrace}[strings.ToLower(strings.TrimSpace(target))]; ok {
+		return k
+	}
+	if ext := "ext:" + pluginID + ":" + target; !strings.HasPrefix(target, "ext:") && pluginID != "" && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(ext, locales.Messages{}) != nil {
+		return state.PanelTabKind(ext)
+	}
+	return state.PanelTabKind(target)
+}
+func (a *app) closeHostPanelTarget(pluginID, target string) {
+	if target == "" && a.Panels.PanelOpen {
+		panelframe.TogglePanel(&a.App, &a.panels.frame, nil)
+		return
+	}
+	for _, tab := range slices.Clone(a.Panels.PanelTabs) {
+		if tab != nil && (string(tab.Kind) == target || string(tab.Kind) == "ext:"+pluginID+":"+target) {
+			panelframe.ClosePanelTab(&a.App, &a.panels.frame, nil, tab.Id)
+		}
+	}
+}
+
+func (b *externalCommandMentionBridge) MentionItems(req stateplugins.MentionQuery, _ locales.Messages) []stateplugins.MentionItem {
+	if b == nil || b.pluginRT == nil || b.pluginRT.MentionHub() == nil {
+		return nil
+	}
+	key := req.Query + "\x00" + req.SessionID + "\x00" + req.CWD
+	snap := b.mentionCache.Load()
+	if snap != nil && snap.key == key && time.Since(snap.at) < 2*time.Second {
+		return snap.items
+	}
+	issued := b.mentionIssued.Load()
+	if b.rt != nil && (issued == nil || issued.key != key || time.Since(issued.at) >= 2*time.Second) {
+		b.mentionIssued.Store(&extMentionReq{key: key, at: time.Now()})
+		seq, hub, rt := b.mentionSeq.Add(1), b.pluginRT.MentionHub(), b.rt
+		q, sid, cwd := req.Query, req.SessionID, req.CWD
+		rt.Spawn(func() {
+			timer := time.NewTimer(60 * time.Millisecond)
+			defer timer.Stop()
+			parent := cmp.Or(rt.LifeCtx, context.Background())
+			select {
+			case <-parent.Done():
+				return
+			case <-timer.C:
+			}
+			if b.mentionSeq.Load() != seq {
+				return
+			}
+			ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
+			defer cancel()
+			raw := hub.Query(ctx, q, sid, cwd, 25)
+			if b.mentionSeq.Load() != seq {
+				return
+			}
+			items := make([]stateplugins.MentionItem, 0, len(raw))
+			for _, r := range raw {
+				items = append(items, stateplugins.MentionItem{ID: "ext:" + r.PluginID + ":" + cmp.Or(r.ID, r.Label), InsertText: cmp.Or(r.InsertText, "@"+r.Label), Title: r.Label, Subtitle: cmp.Or(r.Description, r.PluginID), Category: cmp.Or(r.Kind, r.PluginID), Icon: icons.Puzzle, Priority: 100})
+			}
+			b.mentionCache.Store(&extMentionSnapshot{key: key, at: time.Now(), items: items})
+			rt.Dispatch(func() {})
+		})
+	}
+	if snap != nil && snap.key == key {
+		return snap.items
+	}
+	return nil
+}

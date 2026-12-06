@@ -86,9 +86,9 @@ func (r *Registry) VisibleStageSessionIDs() []string {
 	return nil
 }
 
-// SidebarContributors 返回所有已启用的 SidebarContributor。
+// SidebarContributors 返回所有已启用的 SidebarContributor（含内置与外部）。
 func (r *Registry) SidebarContributors() []SidebarContributor {
-	return collectContributors[SidebarContributor](r)
+	return collectMergedContributors[SidebarContributor](r, false)
 }
 
 // SidebarBadges 按确定性顺序聚合全部侧栏贡献者为目标会话提供的角标。
@@ -119,9 +119,9 @@ func (r *Registry) InterceptSidebarClick(c *ui.Context, sessionID string, mods u
 	return false
 }
 
-// ChatCardContributors 返回所有已启用的 ChatCardContributor。
+// ChatCardContributors 返回所有已启用的 ChatCardContributor（含内置与外部）。
 func (r *Registry) ChatCardContributors() []ChatCardContributor {
-	return collectContributors[ChatCardContributor](r)
+	return collectMergedContributors[ChatCardContributor](r, false)
 }
 
 // FindToolCardContributor 返回首个声明接管目标工具调用卡片渲染的贡献者。
@@ -146,9 +146,9 @@ func (r *Registry) FindDeliveryRowContributor(req DeliveryRowReq) ChatCardContri
 
 // PanelTabContributor 派发方法定义于 dispatch_panel.go。
 
-// CommandContributors 返回所有已启用的 CommandContributor。
+// CommandContributors 返回所有已启用的 CommandContributor（含内置与外部）。
 func (r *Registry) CommandContributors() []CommandContributor {
-	return collectContributors[CommandContributor](r)
+	return collectMergedContributors[CommandContributor](r, false)
 }
 
 // CmdKEntries 聚合全部已启用插件贡献的 Cmd+K 动作条目。
@@ -193,9 +193,9 @@ func (r *Registry) HasSlashCommand(name string) bool {
 	return false
 }
 
-// ExecuteSlashCommand 按确定性顺序询问实现了 SlashCommandExecutor 的已启用插件执行斜杠命令。
+// ExecuteSlashCommand 按确定性顺序询问实现了 SlashCommandExecutor 的已启用插件（含外部贡献者）执行斜杠命令。
 func (r *Registry) ExecuteSlashCommand(sessionID, name, args string) bool {
-	for _, ex := range collectContributors[SlashCommandExecutor](r) {
+	for _, ex := range collectMergedContributors[SlashCommandExecutor](r, false) {
 		if ex.ExecuteSlashCommand(sessionID, name, args) {
 			return true
 		}
@@ -203,9 +203,9 @@ func (r *Registry) ExecuteSlashCommand(sessionID, name, args string) bool {
 	return false
 }
 
-// MentionContributors 返回所有已启用的 MentionContributor。
+// MentionContributors 返回所有已启用的 MentionContributor（含内置与外部）。
 func (r *Registry) MentionContributors() []MentionContributor {
-	return collectContributors[MentionContributor](r)
+	return collectMergedContributors[MentionContributor](r, false)
 }
 
 // MentionItems 聚合全部 @ 提及候选项并按 (Priority, ID) 稳定排序。
@@ -223,9 +223,9 @@ func (r *Registry) MentionItems(req MentionQuery, m locales.Messages) []MentionI
 	return out
 }
 
-// SelectionActionContributors 返回所有已启用的 SelectionActionContributor。
+// SelectionActionContributors 返回所有已启用的 SelectionActionContributor（含内置与外部）。
 func (r *Registry) SelectionActionContributors() []SelectionActionContributor {
-	return collectContributors[SelectionActionContributor](r)
+	return collectMergedContributors[SelectionActionContributor](r, false)
 }
 
 // SelectionActions 聚合划选文本悬浮工具栏中的全部插件动作按钮。
@@ -237,9 +237,9 @@ func (r *Registry) SelectionActions(req SelectionActionReq, m locales.Messages) 
 	return out
 }
 
-// QueueActionContributors 返回所有已启用的 QueueActionContributor。
+// QueueActionContributors 返回所有已启用的 QueueActionContributor（含内置与外部）。
 func (r *Registry) QueueActionContributors() []QueueActionContributor {
-	return collectContributors[QueueActionContributor](r)
+	return collectMergedContributors[QueueActionContributor](r, false)
 }
 
 // QueueActions 聚合排队消息条「更多」菜单中的全部插件扩展动作。
@@ -251,9 +251,9 @@ func (r *Registry) QueueActions(req QueueActionReq, m locales.Messages) []QueueA
 	return out
 }
 
-// ComposerAboveContributors 返回所有已启用的 ComposerAboveContributor。
+// ComposerAboveContributors 返回所有已启用的 ComposerAboveContributor（含内置与外部）。
 func (r *Registry) ComposerAboveContributors() []ComposerAboveContributor {
-	return collectContributors[ComposerAboveContributor](r)
+	return collectMergedContributors[ComposerAboveContributor](r, false)
 }
 
 // BuildComposerAbove 按确定性顺序渲染聊天输入框上方的全部插件扩展条。
@@ -263,9 +263,9 @@ func (r *Registry) BuildComposerAbove(c *ui.Context, p theme.Palette, m locales.
 	}
 }
 
-// EnvironmentSectionContributors 返回所有已启用的 EnvironmentSectionContributor。
+// EnvironmentSectionContributors 返回所有已启用的 EnvironmentSectionContributor（含内置与外部）。
 func (r *Registry) EnvironmentSectionContributors() []EnvironmentSectionContributor {
-	return collectContributors[EnvironmentSectionContributor](r)
+	return collectMergedContributors[EnvironmentSectionContributor](r, false)
 }
 
 // EnvironmentSections 聚合全部插件向会话环境卡片贡献的扩展分区快照。
@@ -277,9 +277,9 @@ func (r *Registry) EnvironmentSections(req EnvironmentSectionReq, m locales.Mess
 	return out
 }
 
-// RailPageContributors 返回所有已启用的 RailPageContributor。
+// RailPageContributors 返回所有已启用的 RailPageContributor（含内置与外部）。
 func (r *Registry) RailPageContributors() []RailPageContributor {
-	return collectContributors[RailPageContributor](r)
+	return collectMergedContributors[RailPageContributor](r, false)
 }
 
 // RailPages 聚合全部插件注册的活动栏顶层页面并按 (Order, ID) 稳定排序。
@@ -312,9 +312,9 @@ func (r *Registry) RailPageContributorFor(pageID string, m locales.Messages) Rai
 	return nil
 }
 
-// NotificationContributors 返回所有已启用的 NotificationContributor。
+// NotificationContributors 返回所有已启用的 NotificationContributor（含内置与外部）。
 func (r *Registry) NotificationContributors() []NotificationContributor {
-	return collectContributors[NotificationContributor](r)
+	return collectMergedContributors[NotificationContributor](r, false)
 }
 
 // NotificationItems 聚合全部插件通知条目并按 (Priority, ID) 稳定排序。
@@ -332,14 +332,13 @@ func (r *Registry) NotificationItems(p theme.Palette, m locales.Messages) []Noti
 	return out
 }
 
-// SettingsContributorFor 返回指定插件的设置表单贡献者（仅在插件存在且实现 SettingsContributor 时非空）。
+// SettingsContributorFor 返回指定插件的设置表单贡献者（优先查内置插件，未命中时回落至外部设置页提供者）。
 func (r *Registry) SettingsContributorFor(pluginID string) SettingsContributor {
-	p, ok := r.Plugin(pluginID)
-	if !ok {
-		return nil
+	if p, ok := r.Plugin(pluginID); ok {
+		sc, _ := p.(SettingsContributor)
+		return sc
 	}
-	sc, _ := p.(SettingsContributor)
-	return sc
+	return findExternalSettingsContributor(r, pluginID)
 }
 
 // SettingsOverlayContributors 返回所有已启用且实现 SettingsOverlayContributor 的插件贡献者。

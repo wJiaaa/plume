@@ -1,51 +1,151 @@
+// plugins.go 封装桌面端插件 v2 运行时总装：多目录发现、OS 沙箱、能力网关 capimpl/capgate、Agent 工具桥接与按帧 UI 合批。
 package pluginruntime
 
 import (
 	"context"
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
-	"plume/internal/plugin/host"
+
+	"plume/internal/core/agent"
+	"plume/internal/infra/storage/vault"
+	pluginhost "plume/internal/plugin/host"
+	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/host/services"
+	"plume/internal/plugin/runtime/agentbridge"
+	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capimpl"
+	"plume/internal/plugin/runtime/extproviders"
+	"plume/internal/plugin/runtime/noderuntime"
 	pluginsandbox "plume/internal/plugin/sandbox"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// Runtime 封装桌面端插件宿主、按帧 UI 合批器与动作回传桥接。
-// 生产装配默认注入跨平台 OS 隔离启动器（无可用 OS 后端时 fail-closed 返回 isolation_unavailable）与正式发行 Ed25519 公钥表，
-// 且绝不向 internal/ui/* 暴露 *pluginhost.Host。
+// EnvPluginPaths 是开发与自定义外部插件路径列表环境变量名（os.PathListSeparator 分隔）。
+const EnvPluginPaths = "PLUME_PLUGIN_PATHS"
+
+// Runtime 封装桌面端插件宿主、能力实装网关、Agent 工具桥接与按帧 UI 合批器。
+// 生产装配默认注入跨平台 OS 隔离启动器与正式发行 Ed25519 公钥表，且绝不向 internal/ui/* 暴露 *pluginhost.Host。
 type Runtime struct {
 	host       *pluginhost.Host
+	capRouter  *capimpl.Router
+	capGate    *capgate.Gate
+	nodeRT     *noderuntime.Manager
+	svcReg     *services.Registry
+	svcRouter  *services.Router
+	cmdHub     *extproviders.CommandHub
+	mentionHub *extproviders.MentionHub
+	obsHub     *capext.ObservationHub
+	dataDir    string
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
 
-	mu          sync.RWMutex
-	setSurfaces func([]pluginsurface.Surface)
-	onError     func(error)
+	mu                  sync.RWMutex
+	agentBridge         *agentbridge.Bridge
+	hookAdapter         *agentbridge.HookAdapter
+	providerHub         *extproviders.ProviderHub
+	setSurfaces         func([]pluginsurface.Surface)
+	onError             func(error)
+	onPluginDisabled    func(pluginID string)
+	onCatalogChanged    func()
+	htmlEventCb         func(pluginID, surfaceID, topic string, payload any)
+	uiBridge            uiBridgeCallbacks
+	activePlugins       map[string]struct{}
+	knownPlugins        map[string]struct{}
+	manifestResMu       sync.Mutex
+	resourceRouterBound bool
+	manifestResources   map[string]map[string]string
+	restartPending      map[string]struct{}
+	restartQueue        []string
+	restartRunning      bool
+	needAutoStart       bool
+	stateSyncFn         func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
 
-	hookSeq  atomic.Uint64
-	hookOnce sync.Once
-	hookCh   chan pluginapi.HookEvent
+	catalogVersion atomic.Uint64
+	stateSyncSeq   atomic.Uint64
+	hookSeq        atomic.Uint64
+	hookOnce       sync.Once
+	hookCh         chan pluginapi.HookEvent
 }
 
-// New 构造生产桌面插件运行时：接入跨平台 OS 沙箱后端与官方 Ed25519 发行公钥表，缺失隔离后端时严格拒绝启动。
+// DefaultPluginRoots 按固定优先级（PLUME_PLUGIN_PATHS > <DataDir>/local-plugins > <DataDir>/plugins）
+// 组装默认外部插件发现目录列表，与桌面壳层 WatchPluginDirs 监听目录集合保持一致。
+func DefaultPluginRoots(dataDir string) []pluginhost.PluginRoot {
+	return buildPluginRoots(dataDir, os.Getenv(EnvPluginPaths))
+}
+
+func buildPluginRoots(dataDir, envPaths string) []pluginhost.PluginRoot {
+	var roots []pluginhost.PluginRoot
+	seen := make(map[string]struct{})
+	addRoot := func(origin pluginhost.PluginOrigin, raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		clean := filepath.Clean(trimmed)
+		if _, dup := seen[clean]; dup {
+			return
+		}
+		seen[clean] = struct{}{}
+		roots = append(roots, pluginhost.PluginRoot{Origin: origin, Dir: clean})
+	}
+	for _, p := range filepath.SplitList(envPaths) {
+		addRoot(pluginhost.OriginEnvPath, p)
+	}
+	if cleanData := strings.TrimSpace(dataDir); cleanData != "" {
+		addRoot(pluginhost.OriginLocal, filepath.Join(cleanData, "local-plugins"))
+		addRoot(pluginhost.OriginMarket, filepath.Join(cleanData, "plugins"))
+	}
+	return roots
+}
+
+// New 构造生产桌面插件运行时：接入跨平台 OS 沙箱后端、多目录优先级发现、能力网关与官方 Ed25519 发行公钥表。
 func New(dataDir string, update func(fn func())) *Runtime {
+	return NewWithOptions(dataDir, update, nil)
+}
+
+// NewWithOptions 构造生产桌面插件运行时，并注入冷启动期持久化插件启停态判定函数 initialEnabled。
+func NewWithOptions(dataDir string, update func(fn func()), initialEnabled func(pluginID string) bool) *Runtime {
 	return NewWithConfig(pluginhost.Config{
-		DataDir:     dataDir,
-		Launcher:    pluginsandbox.DefaultLauncher(),
-		TrustPolicy: pluginhost.ReleaseTrustPolicy(),
-		HostAPI:     pluginapi.V1_1Range,
+		DataDir:          dataDir,
+		PluginRoots:      DefaultPluginRoots(dataDir),
+		Launcher:         pluginsandbox.DefaultLauncher(),
+		TrustPolicy:      pluginhost.ReleaseTrustPolicy(),
+		HostAPI:          pluginapi.V2_0Range,
+		InitialEnabledFn: initialEnabled,
 	}, update)
 }
 
 // NewWithConfig 使用显式配置构造插件运行时（供测试或受控隔离后端使用）。
 func NewWithConfig(cfg pluginhost.Config, update func(fn func())) *Runtime {
 	baseCtx, baseCancel := context.WithCancel(context.Background())
-	rt := &Runtime{baseCtx: baseCtx, baseCancel: baseCancel}
+	rt := &Runtime{
+		dataDir:    strings.TrimSpace(cfg.DataDir),
+		baseCtx:    baseCtx,
+		baseCancel: baseCancel,
+	}
+	if cfg.HostAPI.Major == 0 {
+		cfg.HostAPI = pluginapi.V2_0Range
+	}
+	var v *vault.Vault
+	if rt.dataDir != "" {
+		v = vault.New(rt.dataDir)
+	}
+	rt.capRouter = capimpl.New(capimpl.Config{
+		DataDir:        rt.dataDir,
+		Vault:          v,
+		OnStateChanged: rt.onCapStateChanged,
+	})
+	if cfg.CapabilityRouter == nil {
+		cfg.CapabilityRouter = rt.capRouter
+	}
+	rt.capGate = capgate.NewGate(cfg.CapabilityRouter, cfg.CapabilityQuota)
 	if cfg.UIBatch == nil {
 		cfg.UIBatch = pluginhost.NewUIBatch(pluginhost.UIBatchConfig{
 			Deliver: update,
@@ -55,8 +155,114 @@ func NewWithConfig(cfg pluginhost.Config, update func(fn func())) *Runtime {
 			},
 		})
 	}
+	rt.initSubsystems(&cfg)
 	rt.host = pluginhost.New(cfg)
+	rt.wireHostCallbacks()
+	rt.host.SetToolsSyncCallback(func(pluginID string, tools []pluginapi.ToolDef) {
+		rt.mu.RLock()
+		br := rt.agentBridge
+		rt.mu.RUnlock()
+		if br != nil {
+			br.SyncPluginTools(pluginID, tools)
+		}
+	})
 	return rt
+}
+
+// BindAgent 将外部插件运行时与主 Agent 工具与拦截钩子注册表绑定，自动同步清单工具、洋葱钩子与动态 tools.sync。
+func (rt *Runtime) BindAgent(reg *agent.Registry) {
+	if rt == nil || reg == nil || rt.host == nil {
+		return
+	}
+	br := agentbridge.New(reg, rt.host, rt.capRouter)
+	ha := agentbridge.NewHookAdapter(reg, rt.host)
+	rt.mu.Lock()
+	rt.agentBridge = br
+	rt.hookAdapter = ha
+	rt.mu.Unlock()
+	rt.SyncAgentTools()
+}
+
+// AgentBridge 返回已绑定的外部插件 Agent 工具桥接器（未绑定时为 nil）。
+func (rt *Runtime) AgentBridge() *agentbridge.Bridge {
+	if rt == nil {
+		return nil
+	}
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	return rt.agentBridge
+}
+
+// CapRouter 返回能力网关实装路由器（供扩展阶段注册会话、Steward 与模型能力处理器）。
+func (rt *Runtime) CapRouter() *capimpl.Router {
+	if rt == nil {
+		return nil
+	}
+	return rt.capRouter
+}
+
+// ToolFilter 返回用于过滤已卸载或被 tools.sync 移除的外部插件工具的会话过滤器。
+func (rt *Runtime) ToolFilter() agent.SessionToolFilter {
+	return func(sessionID string, t agent.Tool) bool {
+		if rt == nil {
+			return true
+		}
+		rt.mu.RLock()
+		br := rt.agentBridge
+		rt.mu.RUnlock()
+		if br == nil {
+			return true
+		}
+		return br.ToolFilter()(sessionID, t)
+	}
+}
+
+// SyncAgentTools 将当前宿主目录中全部外部插件的工具、洋葱钩子、跨插件服务、命令、提及、供应商、资源与观察流同步至运行态。
+func (rt *Runtime) SyncAgentTools() {
+	rt.syncSubsystems()
+}
+
+// SetPluginEnabled 在运行期热启用或热停用指定外部插件，并同步更新 Agent 工具、资源与前端视图可见性。
+func (rt *Runtime) SetPluginEnabled(ctx context.Context, pluginID string, enabled bool) error {
+	if rt == nil || rt.host == nil {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "plugin runtime unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := rt.host.SetUserEnabled(ctx, pluginID, enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		rt.syncSubsystemsWithDisabled(strings.TrimSpace(pluginID))
+		return nil
+	}
+	rt.SyncAgentTools()
+	return nil
+}
+
+// ApproveLocalTrust 批准本地/开发外部插件的指纹授权并同步其工具注册。
+func (rt *Runtime) ApproveLocalTrust(ctx context.Context, pluginID string, devMode bool) error {
+	if rt == nil || rt.host == nil {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "plugin runtime unavailable")
+	}
+	if err := rt.host.ApproveLocalTrust(ctx, pluginID, devMode); err != nil {
+		return err
+	}
+	rt.SyncAgentTools()
+	return nil
+}
+
+// RevokeLocalTrust 吊销本地/开发外部插件授权并立即移除其工具与活跃视图。
+func (rt *Runtime) RevokeLocalTrust(ctx context.Context, pluginID string) error {
+	if rt == nil || rt.host == nil {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "plugin runtime unavailable")
+	}
+	if err := rt.host.RevokeLocalTrust(ctx, pluginID); err != nil {
+		return err
+	}
+	rt.syncSubsystemsWithDisabled(strings.TrimSpace(pluginID))
+	return nil
 }
 
 // Attach 将按帧合批后的不可变 UI 快照投递目标绑定到主窗口的声明式表面状态。
@@ -75,30 +281,6 @@ func (rt *Runtime) Host() *pluginhost.Host {
 		return nil
 	}
 	return rt.host
-}
-
-func (rt *Runtime) deliverSnapshot(docs []pluginhost.PublishedDocument) {
-	rt.mu.RLock()
-	setter := rt.setSurfaces
-	rt.mu.RUnlock()
-	if setter == nil {
-		return
-	}
-	if len(docs) == 0 {
-		setter(nil)
-		return
-	}
-	surfaces := make([]pluginsurface.Surface, len(docs))
-	for i, d := range docs {
-		surfaces[i] = pluginsurface.Surface{
-			Owner:      d.PluginID,
-			OwnerName:  d.DisplayName,
-			Generation: d.Generation,
-			Revision:   d.Revision,
-			Document:   d.Document,
-		}
-	}
-	setter(surfaces)
 }
 
 // SetErrorCallback 绑定后台插件动作/扫描失败的错误上报回调（可选）。
@@ -124,27 +306,22 @@ func (rt *Runtime) reportError(op string, err error) {
 	}
 }
 
-// OnAction 返回注入给声明式表面组件的纯值动作回调：
-// 携带点击发生时屏幕快照的实例代际，异步在后台经 DispatchActionForGeneration 核对后派发至宿主，绝不在主 UI 线程阻塞等待 IPC。
-func (rt *Runtime) OnAction(owner, generation string, event uischema.ActionEvent) error {
+// RefreshAndSync 重新扫描多目录外部插件源并同步工具、钩子、服务、资源与供应商注册态。
+func (rt *Runtime) RefreshAndSync(ctx context.Context) error {
 	if rt == nil || rt.host == nil {
 		return pluginapi.NewError(pluginapi.CodeNotFound, "plugin runtime unavailable")
 	}
-	parent := rt.baseCtx
-	if parent == nil {
-		parent = context.Background()
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
-		defer cancel()
-		if err := rt.host.DispatchActionForGeneration(ctx, owner, generation, event); err != nil {
-			rt.reportError("action", err)
-		}
-	}()
+	if _, err := rt.host.Refresh(ctx); err != nil {
+		return err
+	}
+	rt.SyncAgentTools()
 	return nil
 }
 
-// StartAsync 在主窗口就绪后于后台异步扫描 <dataDir>/plugins，缺失目录或禁用插件绝不阻塞主流程。
+// StartAsync 在主窗口就绪后于后台异步扫描外部插件目录并同步 Agent 工具注册表。
 func (rt *Runtime) StartAsync(ctx context.Context) {
 	if rt == nil || rt.host == nil {
 		return
@@ -152,15 +329,18 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 	go func() {
 		if _, err := rt.host.Refresh(ctx); err != nil {
 			rt.reportError("refresh", err)
+			return
 		}
+		rt.SyncAgentTools()
 	}()
 }
 
-// Close 在应用退出前有界关闭宿主与合批器，回收全部子进程。
+// Close 在应用退出前有界关闭宿主与合批器，回收全部子进程与观察流定时器。
 func (rt *Runtime) Close(ctx context.Context) error {
 	if rt == nil || rt.host == nil {
 		return nil
 	}
+	rt.closeSubsystems()
 	if rt.baseCancel != nil {
 		rt.baseCancel()
 	}

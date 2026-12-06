@@ -1,4 +1,4 @@
-// 插件端 stdio 协议会话状态机、读循环、入站路由与 hello 握手协商。
+// peer.go 实现插件端 v2 stdio 协议会话状态机、四通道并发配额控制、hello 握手协商与入站帧路由。
 package pluginsdk
 
 import (
@@ -13,10 +13,11 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-// peer 表示一次 Serve 会话的协议传输、握手状态、请求关联和并发控制。
+// peer 表示一次 Serve 会话的协议传输、握手状态、四通道有界并发池与双向请求关联。
 type peer struct {
 	server *Server
 	writer *boundedWriter
+	host   *Host
 
 	sessionCtx    context.Context
 	cancelSession context.CancelFunc
@@ -28,7 +29,8 @@ type peer struct {
 	mu              sync.Mutex
 	handshaked      bool
 	draining        bool
-	busy            bool
+	limits          [4]int
+	inFlight        [4]int
 	lastHostSeq     uint64
 	nextPluginSeq   uint64
 	activeInbound   map[string]context.CancelFunc
@@ -41,6 +43,12 @@ type peer struct {
 
 func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 	sctx, cancel := context.WithCancel(parent)
+	server.mu.RLock()
+	toolLimit := server.toolConcurrency
+	syncLimit := server.syncHookConcurrency
+	uiLimit := server.uiEventConcurrency
+	server.mu.RUnlock()
+
 	p := &peer{
 		server:          server,
 		sessionCtx:      sctx,
@@ -50,6 +58,11 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 		tombstones:      newTombstoneRing(),
 		shutdownDone:    make(chan struct{}),
 	}
+	p.limits[channelControl] = maxControlHandlers
+	p.limits[channelTool] = toolLimit
+	p.limits[channelSyncHook] = syncLimit
+	p.limits[channelUIEvent] = uiLimit
+	p.host = &Host{peer: p}
 	p.writer = newBoundedWriter(out, func(err error) {
 		p.failSession(err)
 	})
@@ -190,29 +203,29 @@ func (p *peer) handleInboundRequest(env pluginapi.Envelope) error {
 		return nil
 	}
 
-	switch env.Op {
-	case pluginapi.OpToolCall, pluginapi.OpHookEvent, pluginapi.OpUIAction:
-		p.mu.Lock()
-		if p.busy {
-			p.mu.Unlock()
-			_ = p.sendError(env.ID, pluginapi.NewError(pluginapi.CodeBusy, "plugin is busy with an active request"), true)
-			return nil
-		}
-		p.busy = true
-		reqCtx, reqCancel := context.WithTimeout(p.sessionCtx, time.Duration(env.TimeoutMs)*time.Millisecond)
-		p.activeInbound[env.ID] = reqCancel
-		p.mu.Unlock()
-
-		p.businessWG.Add(1)
-		go func() {
-			defer p.businessWG.Done()
-			p.dispatchBusiness(reqCtx, env, reqCancel)
-		}()
-		return nil
-	default:
+	ch, supported := requestChannel(env.Op)
+	if !supported {
 		_ = p.sendError(env.ID, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported operation"), true)
 		return nil
 	}
+
+	p.mu.Lock()
+	if p.inFlight[ch] >= p.limits[ch] {
+		p.mu.Unlock()
+		p.sendResponseError(env.ID, pluginapi.NewError(pluginapi.CodeBusy, ch.busyMessage()))
+		return nil
+	}
+	p.inFlight[ch]++
+	reqCtx, reqCancel := context.WithTimeout(p.sessionCtx, time.Duration(env.TimeoutMs)*time.Millisecond)
+	p.activeInbound[env.ID] = reqCancel
+	p.mu.Unlock()
+
+	p.businessWG.Add(1)
+	go func() {
+		defer p.businessWG.Done()
+		p.dispatchRequest(reqCtx, env, ch, reqCancel)
+	}()
+	return nil
 }
 
 func (p *peer) handleHello(env pluginapi.Envelope) error {
@@ -224,37 +237,130 @@ func (p *peer) handleHello(env pluginapi.Envelope) error {
 	id := p.server.identity
 	if req.PluginID != id.ID || req.PluginVersion != id.Version {
 		perr := pluginapi.NewError(pluginapi.CodeIncompatible, "plugin identity mismatch")
-		flushed := make(chan struct{})
-		_ = p.sendErrorWithFlush(env.ID, perr, true, flushed)
-		select {
-		case <-flushed:
-		case <-time.After(100 * time.Millisecond):
-		}
+		p.flushAndFailHello(env.ID, perr)
 		return perr
 	}
 	selected, err := pluginapi.Negotiate(req.API, id.API)
 	if err != nil {
 		perr := toPluginError(err, pluginapi.CodeIncompatible)
-		flushed := make(chan struct{})
-		_ = p.sendErrorWithFlush(env.ID, perr, true, flushed)
-		select {
-		case <-flushed:
-		case <-time.After(100 * time.Millisecond):
-		}
+		p.flushAndFailHello(env.ID, perr)
 		return perr
 	}
+
+	negotiated := p.server.ToolConcurrency()
+	if req.Concurrency > 0 && req.Concurrency < negotiated {
+		negotiated = req.Concurrency
+	}
+	if negotiated < pluginapi.MinToolConcurrency {
+		negotiated = pluginapi.MinToolConcurrency
+	}
+	if negotiated > pluginapi.MaxToolConcurrency {
+		negotiated = pluginapi.MaxToolConcurrency
+	}
+
 	respBody, err := json.Marshal(pluginapi.HelloResponse{
 		PluginID:       id.ID,
 		PluginVersion:  id.Version,
 		ManifestSHA256: req.ManifestSHA256,
 		Selected:       selected,
 		Nonce:          req.Nonce,
+		Concurrency:    negotiated,
+		Features:       p.server.copyFeatures(),
 	})
 	if err != nil {
 		return err
 	}
 	p.mu.Lock()
+	p.limits[channelTool] = negotiated
 	p.handshaked = true
 	p.mu.Unlock()
 	return p.sendOK(env.ID, respBody, true, nil)
+}
+
+func (p *peer) flushAndFailHello(reqID string, perr *pluginapi.Error) {
+	flushed := make(chan struct{})
+	_ = p.sendErrorWithFlush(reqID, perr, true, flushed)
+	select {
+	case <-flushed:
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func (p *peer) handleInboundResponse(env pluginapi.Envelope) error {
+	prefix, _, ok := pluginapi.ParseRequestID(env.ID)
+	if !ok || prefix != 'p' {
+		return pluginapi.NewError(pluginapi.CodeProtocolError, "response id must match plugin-initiated p: request")
+	}
+	p.mu.Lock()
+	ch, active := p.pendingOutbound[env.ID]
+	if active {
+		delete(p.pendingOutbound, env.ID)
+		p.tombstones.add(env.ID)
+		p.mu.Unlock()
+		if env.OK != nil && *env.OK {
+			ch <- outboundResponse{body: env.Body}
+		} else {
+			ch <- outboundResponse{err: env.Error}
+		}
+		return nil
+	}
+	if p.tombstones.has(env.ID) {
+		p.mu.Unlock()
+		// 已终结或已取消请求的晚回包静默吸收。
+		return nil
+	}
+	p.mu.Unlock()
+	return pluginapi.NewError(pluginapi.CodeProtocolError, "response for unknown request id")
+}
+
+func (p *peer) handleInboundNotify(env pluginapi.Envelope) error {
+	p.mu.Lock()
+	handshaked := p.handshaked
+	draining := p.draining
+	p.mu.Unlock()
+	if !handshaked {
+		return pluginapi.NewError(pluginapi.CodeProtocolError, "received notify before handshake")
+	}
+
+	if env.Op == pluginapi.OpCancel {
+		body, err := pluginapi.DecodeCancelBody(env.Body)
+		if err != nil {
+			return err
+		}
+		prefix, _, ok := pluginapi.ParseRequestID(body.RequestID)
+		if !ok || prefix != 'h' {
+			return pluginapi.NewError(pluginapi.CodeProtocolError, "host cancel notify may only cancel h: requests")
+		}
+		p.mu.Lock()
+		cancel := p.activeInbound[body.RequestID]
+		p.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		return nil
+	}
+
+	ch, ok := inboundNotifyChannel(env.Op)
+	if !ok {
+		return pluginapi.NewError(pluginapi.CodeProtocolError, "invalid host-to-plugin notify op")
+	}
+	if draining {
+		return nil
+	}
+
+	p.mu.Lock()
+	if p.inFlight[ch] >= p.limits[ch] {
+		p.mu.Unlock()
+		p.server.droppedEvents.Add(1)
+		return nil
+	}
+	p.inFlight[ch]++
+	p.mu.Unlock()
+
+	p.businessWG.Add(1)
+	go func() {
+		defer p.businessWG.Done()
+		p.dispatchNotify(env, ch)
+	}()
+	return nil
 }

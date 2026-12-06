@@ -122,24 +122,64 @@ func RestoreSessionDraft(a *state.App, c *ui.Context, sessionID, text string, at
 		Quotes:      prev.Quotes,
 	})
 	if sessionID == a.CurrentID {
-		a.Composer.InputHistoryCursor = -1
-		a.Composer.InputHistoryBackup = ""
-		a.Composer.PendingDraft = text
-		a.Composer.PendingDraftSet = true
-		a.Composer.PendingFocusEnd = true
-		a.Composer.AttachmentChips.Reset()
-		a.Composer.QuoteChips.Reset()
-		a.Composer.Attachments = clonedAtts
-		if focus {
-			if c != nil {
-				a.Composer.InputHandle.Focus(c)
-			} else {
-				a.Composer.PendingFocus = true
-			}
-		}
+		applyDraftToComposer(&a.Composer, c, text, clonedAtts, focus)
 	}
 	if sessionID != "" {
+		if mgr := a.EnsurePanes(); mgr != nil {
+			if pane := mgr.PaneForSession(sessionID); pane != nil {
+				applyDraftToChatPane(pane, c, text, clonedAtts, focus)
+			}
+		}
+		for _, cp := range a.Composer.VisibleChildPanes {
+			if cp != nil && cp.SessionID == sessionID {
+				applyDraftToChatPane(cp, c, text, clonedAtts, focus)
+			}
+		}
 		deskwin.PushDraftToSessionWindow(a, sessionID, text)
+	}
+}
+
+func applyDraftToChatPane(cp *state.ChatPane, c *ui.Context, text string, atts []state.PendingAttachment, focus bool) {
+	if cp == nil {
+		return
+	}
+	cp.Composer.InputHistoryCursor = -1
+	cp.Composer.InputHistoryBackup = ""
+	cp.Composer.Input = text
+	cp.Composer.PendingDraft = text
+	cp.Composer.PendingDraftSet = true
+	cp.Composer.PendingFocusEnd = true
+	cp.Composer.AttachmentChips.Reset()
+	cp.Composer.QuoteChips.Reset()
+	cp.Composer.Attachments = append([]state.PendingAttachment(nil), atts...)
+	if focus {
+		if c != nil {
+			cp.Composer.InputHandle.Focus(c)
+		} else {
+			cp.Composer.PendingFocus = true
+		}
+	}
+}
+
+func applyDraftToComposer(comp *state.ComposerUIState, c *ui.Context, text string, atts []state.PendingAttachment, focus bool) {
+	if comp == nil {
+		return
+	}
+	comp.InputHistoryCursor = -1
+	comp.InputHistoryBackup = ""
+	comp.Input = text
+	comp.PendingDraft = text
+	comp.PendingDraftSet = true
+	comp.PendingFocusEnd = true
+	comp.AttachmentChips.Reset()
+	comp.QuoteChips.Reset()
+	comp.Attachments = append([]state.PendingAttachment(nil), atts...)
+	if focus {
+		if c != nil {
+			comp.InputHandle.Focus(c)
+		} else {
+			comp.PendingFocus = true
+		}
 	}
 }
 

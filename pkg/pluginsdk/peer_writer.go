@@ -1,4 +1,4 @@
-// 插件端调用上下文作用域、tombstone 环形表与有界严格 FIFO 出站写队列。
+// peer_writer.go 实现四通道归类、调用上下文作用域、tombstone 环形表与有界严格 FIFO 出站写队列。
 package pluginsdk
 
 import (
@@ -12,24 +12,79 @@ import (
 )
 
 const (
-	maxWriterFrames         = 64
-	maxWriterBytes          = 1024 * 1024 // 1 MiB
-	reservedControlFrames   = 16
-	reservedControlBytes    = 256 * 1024 // 256 KiB
-	maxNormalWriterFrames   = maxWriterFrames - reservedControlFrames
-	maxNormalWriterBytes    = maxWriterBytes - reservedControlBytes
-	maxOutboundInflight     = 16
-	tombstoneCapacity       = 128
-	defaultCapabilityBudget = 5000
+	maxWriterFrames           = 128
+	maxWriterBytes            = 4 * 1024 * 1024 // 4 MiB
+	reservedControlFrames     = 32
+	reservedControlBytes      = 1024 * 1024 // 1 MiB
+	maxNormalWriterFrames     = maxWriterFrames - reservedControlFrames
+	maxNormalWriterBytes      = maxWriterBytes - reservedControlBytes
+	maxOutboundInflight       = 64
+	tombstoneCapacity         = 128
+	defaultCapabilityBudget   = 10000
+	defaultHumanRequestBudget = pluginapi.MaxTimeoutMs
+
+	defaultSyncHookConcurrency = 4
+	defaultUIEventConcurrency  = 8
+	maxControlHandlers         = 32
 )
+
+type channelKind int
+
+const (
+	channelControl channelKind = iota
+	channelTool
+	channelSyncHook
+	channelUIEvent
+)
+
+func (c channelKind) busyMessage() string {
+	switch c {
+	case channelTool:
+		return "tool channel concurrency limit reached"
+	case channelSyncHook:
+		return "sync hook channel concurrency limit reached"
+	case channelUIEvent:
+		return "ui/event channel concurrency limit reached"
+	default:
+		return "control channel is busy"
+	}
+}
+
+func requestChannel(op pluginapi.Op) (channelKind, bool) {
+	switch op {
+	case pluginapi.OpToolCall, pluginapi.OpCommandExec:
+		return channelTool, true
+	case pluginapi.OpHookIntercept, pluginapi.OpMentionQuery, pluginapi.OpCommandList,
+		pluginapi.OpProviderList, pluginapi.OpProviderSave, pluginapi.OpProviderRemove, pluginapi.OpProviderFailed:
+		return channelSyncHook, true
+	case pluginapi.OpUIMount, pluginapi.OpUIUnmount, pluginapi.OpUIRPC, pluginapi.OpUIAction,
+		pluginapi.OpServiceCall, pluginapi.OpResourceList, pluginapi.OpResourceRead, pluginapi.OpHookEvent:
+		return channelUIEvent, true
+	default:
+		return 0, false
+	}
+}
+
+func inboundNotifyChannel(op pluginapi.Op) (channelKind, bool) {
+	switch op {
+	case pluginapi.OpStateSync:
+		return channelControl, true
+	case pluginapi.OpHookEvent, pluginapi.OpSessionEvent, pluginapi.OpUIMount, pluginapi.OpUIUnmount:
+		return channelUIEvent, true
+	default:
+		return 0, false
+	}
+}
 
 type callScopeKey struct{}
 
 type callScope struct {
-	parentID        string
-	allowCapability bool
-	allowPublish    bool
-	active          atomic.Bool
+	requestID string
+	callID    string
+	sessionID string
+	surfaceID string
+	slotID    string
+	active    atomic.Bool
 }
 
 func withCallScope(ctx context.Context, scope *callScope) context.Context {
@@ -77,8 +132,8 @@ type queuedFrame struct {
 	flushed chan struct{}
 }
 
-// boundedWriter 是唯一串行写协程，维护严格单一 FIFO（<=64 帧且 <=1 MiB）。
-// 控制帧享有独立的预留容量预算（16 帧 / 256 KiB），但绝不重排已入队帧的落线顺序。
+// boundedWriter 是唯一串行写协程，维护严格单一 FIFO（<=128 帧且 <=4 MiB）。
+// 控制帧享有独立的预留容量预算（32 帧 / 1 MiB），绝不重排已入队帧的落线顺序。
 type boundedWriter struct {
 	out io.Writer
 
@@ -180,7 +235,6 @@ func (w *boundedWriter) loop() {
 			w.mu.Lock()
 			w.writeErr = err
 			w.closed = true
-			// 唤醒可能在等 flush 的调用方。
 			for _, q := range w.queue {
 				if q.flushed != nil {
 					close(q.flushed)

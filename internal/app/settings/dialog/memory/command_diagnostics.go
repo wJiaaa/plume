@@ -1,5 +1,5 @@
 // command_diagnostics.go 提供可嵌入「设置 › 命令」页的轻量只读诊断片段 BuildCommandDiagnosticsSection：
-// 展示 skills.CommandManager 扫描的 4 目录优先级（兼读 ~/.plume 与 ~/.claude）、遮蔽来源、加载错明细与内置只读命令列表。
+// 展示 skills.CommandManager 扫描的 4 目录优先级（兼读 ~/.plume-mygo 与 ~/.claude）、遮蔽来源、加载错明细与内置只读命令列表。
 package memory
 
 import (

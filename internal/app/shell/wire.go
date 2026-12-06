@@ -83,6 +83,7 @@ func (a *app) wireHosts() {
 	a.wirePanelHosts()
 	a.wireSidebarHosts()
 	a.sessions.SyncOpenPanels = func(force bool) { panelframe.SyncOpenPanelsWorkspace(s, &a.panels.frame, force) }
+	a.sessions.OnSessionChanged = a.onActiveSessionChanged
 	a.wireDesktopHosts()
 	a.wireChatHosts()
 	a.wireRuntimeHosts()
@@ -154,6 +155,17 @@ func (a *app) wireRuntimeHosts() {
 		RefreshPreviewIfChanged:       func(st *state.PreviewPanelState) { panelpreview.RefreshPreviewIfChanged(s, &a.panels.preview, st) },
 		SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
 		SyncOpenPanelsWorkspace:       a.sidebar.projects.SyncOpenPanelsWorkspace,
+		ApproveLocalTrust:             a.approveLocalTrust,
+		RevokeLocalTrust:              a.revokeLocalTrust,
+		RefreshPlugins:                a.refreshPlugins,
+		InspectLocalDir:               a.inspectLocalPluginDir,
+		PluginDetailMeta:              a.pluginDetailMeta,
+		InstalledPluginMeta:           a.installedPluginMetaMap,
+		OnPluginUninstalled:           a.onPluginUninstalled,
+		OnAssistantDelta:              a.onAssistantDelta,
+		ClaimSteward:                  func(pluginID string) error { return a.claimStewardFn(pluginID) },
+		StopSteward:                   func() { a.stopStewardFn() },
+		OpenPluginSettings:            bind1(s, setdialog.OpenPluginSettings),
 	}
 	a.builtinHost = shellbuiltin.Host{
 		AllDisplayProviders:          bind0R(s, setproviders.AllDisplayProviders),
@@ -183,6 +195,7 @@ func (a *app) wireRuntimeHosts() {
 		OpenSessionWindow:                  func(sid string) { deskwin.OpenSessionWindow(s, &a.desktop.windows, sid) },
 		OpenURL:                            a.openURL,
 		PlumeEditorTheme:                   bind2R(s, chatmd.PlumeEditorTheme),
+		PumpIdleQueueHead:                  a.turns.PumpIdleQueueHead,
 		PushDraftToSessionWindow:           bind2(s, deskwin.PushDraftToSessionWindow),
 		RefreshGitStatusFor:                bind2(s, sidebarproj.RefreshGitStatusFor),
 		RemoveQueueItem:                    a.turns.RemoveQueueItem,

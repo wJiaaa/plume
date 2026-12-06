@@ -48,17 +48,16 @@ type KindHeaderSpec struct {
 	ShowAddConn    bool
 	ShowNewPlugin  bool
 	OutdatedCount  int
-	AutoUpdateOn   bool
 
-	OnSelectTab     func(tab stateext.HubTab)
-	OnRefresh       func()
-	OnSelectProject func(path string)
-	OnWriteSkill    func()
-	OnOpenSkillDir  func()
-	OnAddConnector  func()
-	OnCreatePlugin  func()
-	OnUpdateAll     func()
-	OnToggleAutoUpd func()
+	OnSelectTab       func(tab stateext.HubTab)
+	OnRefresh         func()
+	OnSelectProject   func(path string)
+	OnWriteSkill      func()
+	OnOpenSkillDir    func()
+	OnAddConnector    func()
+	OnCreatePlugin    func()
+	OnPickLocalPlugin func()
+	OnUpdateAll       func()
 }
 
 // BuildBreadcrumbs 绘制窗口顶行（或无顶栏兜底）面包屑：「插件市场 › 分类 [› 名称]」。
@@ -178,12 +177,8 @@ func BuildKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, spec
 					OnClick: spec.OnUpdateAll,
 				})
 			}
-			if spec.ShowNewPlugin && spec.OnCreatePlugin != nil {
-				action.Button(c, p, action.ButtonSpec{
-					Key: "market-create-plugin", Label: "新建插件", Icon: icons.Plus,
-					Tone: action.TonePrimary, Size: action.SizeXL,
-					OnClick: spec.OnCreatePlugin,
-				})
+			if spec.ShowNewPlugin && (spec.OnCreatePlugin != nil || spec.OnPickLocalPlugin != nil) {
+				buildNewPluginButton(c, p, st, spec)
 			}
 		})
 	})
@@ -346,4 +341,44 @@ func buildAddSkillButton(c *ui.Context, p theme.Palette, st *stateext.HubState, 
 			},
 		})
 	}
+}
+
+func buildNewPluginButton(c *ui.Context, p theme.Palette, st *stateext.HubState, spec KindHeaderSpec) {
+	btn := ui.ButtonBase(c.Key("market-create-plugin")).Bind(&st.NewPluginMenuAnchor).
+		Height(theme.HeightLG).Padding(0, theme.Space16).Radius(p.RBtn).Cursor(ui.CursorPointer).Label("新建插件")
+	bg := p.Ink
+	if btn.Hovered() {
+		bg = p.Ink.Alpha(0.88)
+	}
+	p.Hover(btn.Background(bg))
+	btn.OnClick(func() { st.Market.ToggleMenu("new-plugin") })
+	btn.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+			ui.Icon(c, icons.Plus).Size(14, 14).TextColor(p.Shell).Shrink(0)
+			ui.Text(c, "新建插件").FontSize(marketFontLabel).FontWeight(theme.WeightMedium).TextColor(p.Shell).SingleLine()
+			ui.Icon(c, icons.ChevronDown).Size(13, 13).TextColor(p.Shell.Alpha(0.75)).Shrink(0)
+		})
+	})
+	if st.Market.OpenMenu != "new-plugin" {
+		return
+	}
+	overlay.Popover(c, p, overlay.PopoverSpec{
+		Key: "market-new-plugin-popover", AnchorHandle: st.NewPluginMenuAnchor,
+		Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
+		Width: overlay.PopoverWidthWide, HandleEscape: true, OnClose: st.Market.CloseMenu,
+		Body: func(_ ui.Element) {
+			if spec.OnCreatePlugin != nil {
+				overlay.MenuItem(c, p, overlay.MenuItemSpec{
+					Key: "market-plugin-write-ai", Title: "让 Agent 写一个", Subtitle: "新建对话并预填 $plume-plugin 技能引导", Icon: icons.Sparkles,
+					OnClick: func() { st.Market.CloseMenu(); spec.OnCreatePlugin() },
+				})
+			}
+			if spec.OnPickLocalPlugin != nil {
+				overlay.MenuItem(c, p, overlay.MenuItemSpec{
+					Key: "market-plugin-upload-local", Title: "从本地上传", Subtitle: "选择本地 v2 插件目录并审阅权限与 SHA-256 指纹", Icon: icons.FolderOpen,
+					OnClick: func() { st.Market.CloseMenu(); spec.OnPickLocalPlugin() },
+				})
+			}
+		},
+	})
 }

@@ -64,11 +64,7 @@ func (t *Controller) StartTurn(view *state.SessionView, text string, images []ll
 			user.SentAt = now
 		}
 		view.Messages = append(view.Messages, user)
-		view.Returning = false
-		view.UnreadWhileAway = 0
-		view.Slack = 0
-		view.HoldUntil = time.Time{}
-		view.ListState.ScrollToEnd()
+		a.ResetTranscriptToLatestForSession(view)
 	}
 	reply := t.NewMessage(false, "", now)
 	reply.StartedAt = now
@@ -289,7 +285,7 @@ func (t *Controller) StartTurn(view *state.SessionView, text string, images []ll
 			Prompt:              promptCfg,
 			WindowTokens:        modelSnap.ContextTokens,
 			Waiters:             waitersSnap,
-			Approver:            turnhost.WrapPhase6Approver(rt, sessionID, scopeSnap, effPerm, planModeSnap, turnhost.BuildApprover(deps)),
+			Approver:            turnhost.WrapExtensionsApprover(rt, sessionID, scopeSnap, effPerm, planModeSnap, turnhost.BuildApprover(deps)),
 			HumanRequester:      turnhost.BuildHumanRequester(a, t.TurnHost, sessionID),
 			LaunchPlanSession:   turnhost.BuildPlanSessionLauncher(a, t.TurnHost, t.StartTurn),
 			OnPlanApproved: func(enableAuto bool) {

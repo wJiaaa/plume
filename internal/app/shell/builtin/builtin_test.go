@@ -2,10 +2,14 @@
 package builtin
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,8 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -27,6 +31,7 @@ import (
 	prefstore "plume/internal/infra/storage/prefs"
 	pluginhost "plume/internal/plugin/host"
 	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/tokens/theme"
 )
 
 type stubTool struct {
@@ -83,21 +88,160 @@ func (p *testBuiltinPlugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	p.mu.Unlock()
 }
 
-type hookCaptureAdapter struct {
-	ch chan pluginapi.HookEvent
+type hookCaptureLauncher struct {
+	ch      chan pluginapi.HookEvent
+	nextPID atomic.Int32
 }
 
-func (a *hookCaptureAdapter) Invoke(_ context.Context, _ pluginapi.ToolCall) (pluginapi.ToolResult, error) {
-	return pluginapi.ToolResult{}, nil
+type hookCaptureChild struct {
+	pid      int
+	stdinR   *io.PipeReader
+	stdinW   *io.PipeWriter
+	stdoutR  *io.PipeReader
+	stdoutW  *io.PipeWriter
+	stderrR  *io.PipeReader
+	stderrW  *io.PipeWriter
+	doneCh   chan struct{}
+	stopOnce sync.Once
 }
-func (a *hookCaptureAdapter) OnHook(_ context.Context, ev pluginapi.HookEvent) error {
-	select {
-	case a.ch <- ev:
-	default:
-	}
+
+func (c *hookCaptureChild) PID() int              { return c.pid }
+func (c *hookCaptureChild) Stdin() io.WriteCloser { return c.stdinW }
+func (c *hookCaptureChild) Stdout() io.ReadCloser { return c.stdoutR }
+func (c *hookCaptureChild) Stderr() io.ReadCloser { return c.stderrR }
+func (c *hookCaptureChild) Wait() error {
+	<-c.doneCh
 	return nil
 }
-func (a *hookCaptureAdapter) OnAction(_ context.Context, _ uischema.ActionEvent) error { return nil }
+func (c *hookCaptureChild) Kill() error {
+	c.stopOnce.Do(func() {
+		_ = c.stdinR.Close()
+		_ = c.stdoutW.Close()
+		_ = c.stderrW.Close()
+	})
+	return nil
+}
+
+func (l *hookCaptureLauncher) Available() bool { return true }
+
+func (l *hookCaptureLauncher) Launch(_ context.Context, _ pluginhost.VerifiedImage, _ pluginhost.LaunchPolicy) (pluginhost.Child, error) {
+	stdinR, stdinW := io.Pipe()
+	stdoutR, stdoutW := io.Pipe()
+	stderrR, stderrW := io.Pipe()
+	child := &hookCaptureChild{
+		pid:     int(300000 + l.nextPID.Add(1)),
+		stdinR:  stdinR,
+		stdinW:  stdinW,
+		stdoutR: stdoutR,
+		stdoutW: stdoutW,
+		stderrR: stderrR,
+		stderrW: stderrW,
+		doneCh:  make(chan struct{}),
+	}
+	go func() {
+		defer func() {
+			_ = child.stdinR.Close()
+			_ = child.stdoutW.Close()
+			_ = child.stderrW.Close()
+			close(child.doneCh)
+		}()
+		br := bufio.NewReaderSize(child.stdinR, 64*1024)
+		for {
+			env, err := pluginapi.ReadFrame(br)
+			if err != nil {
+				return
+			}
+			if env.Kind == pluginapi.KindNotify && env.Op == pluginapi.OpHookEvent {
+				ev, derr := pluginapi.DecodeHookEvent(env.Body)
+				if derr == nil && l.ch != nil {
+					select {
+					case l.ch <- ev:
+					default:
+					}
+				}
+				continue
+			}
+			if env.Kind != pluginapi.KindRequest {
+				continue
+			}
+			switch env.Op {
+			case pluginapi.OpHello:
+				req, derr := pluginapi.DecodeHelloRequest(env.Body)
+				if derr != nil {
+					return
+				}
+				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_0Range)
+				if nerr != nil {
+					return
+				}
+				body, _ := json.Marshal(pluginapi.HelloResponse{
+					PluginID:       req.PluginID,
+					PluginVersion:  req.PluginVersion,
+					ManifestSHA256: req.ManifestSHA256,
+					Selected:       sel,
+					Nonce:          req.Nonce,
+				})
+				if werr := pluginapi.WriteFrame(child.stdoutW, pluginapi.Envelope{
+					V:    pluginapi.ProtocolVersion,
+					Kind: pluginapi.KindResponse,
+					ID:   env.ID,
+					OK:   pluginapi.BoolPtr(true),
+					Body: body,
+				}); werr != nil {
+					return
+				}
+			case pluginapi.OpToolCall:
+				body, _ := json.Marshal(pluginapi.ToolResult{Output: json.RawMessage(`{}`)})
+				if werr := pluginapi.WriteFrame(child.stdoutW, pluginapi.Envelope{
+					V:    pluginapi.ProtocolVersion,
+					Kind: pluginapi.KindResponse,
+					ID:   env.ID,
+					OK:   pluginapi.BoolPtr(true),
+					Body: body,
+				}); werr != nil {
+					return
+				}
+			case pluginapi.OpHookEvent:
+				ev, derr := pluginapi.DecodeHookEvent(env.Body)
+				if derr == nil && l.ch != nil {
+					select {
+					case l.ch <- ev:
+					default:
+					}
+				}
+				if werr := pluginapi.WriteFrame(child.stdoutW, pluginapi.Envelope{
+					V:    pluginapi.ProtocolVersion,
+					Kind: pluginapi.KindResponse,
+					ID:   env.ID,
+					OK:   pluginapi.BoolPtr(true),
+					Body: json.RawMessage(`{}`),
+				}); werr != nil {
+					return
+				}
+			case pluginapi.OpPing:
+				if werr := pluginapi.WriteFrame(child.stdoutW, pluginapi.Envelope{
+					V:    pluginapi.ProtocolVersion,
+					Kind: pluginapi.KindResponse,
+					ID:   env.ID,
+					OK:   pluginapi.BoolPtr(true),
+					Body: json.RawMessage(`{}`),
+				}); werr != nil {
+					return
+				}
+			case pluginapi.OpShutdown:
+				_ = pluginapi.WriteFrame(child.stdoutW, pluginapi.Envelope{
+					V:    pluginapi.ProtocolVersion,
+					Kind: pluginapi.KindResponse,
+					ID:   env.ID,
+					OK:   pluginapi.BoolPtr(true),
+					Body: json.RawMessage(`{}`),
+				})
+				return
+			}
+		}
+	}()
+	return child, nil
+}
 
 func newTestApp(t *testing.T) (*state.App, string) {
 	t.Helper()
@@ -123,24 +267,31 @@ func writeSignedExternalManifest(t *testing.T, pluginsDir, id, displayName strin
 	t.Helper()
 	target := pluginhost.CurrentPlatform()
 	artPath := "bin/" + target + "/plugin"
+	if strings.HasPrefix(target, "windows-") {
+		artPath += ".exe"
+	}
 	dir := filepath.Join(pluginsDir, id)
 	fullArt := filepath.Join(dir, filepath.FromSlash(artPath))
 	if err := os.MkdirAll(filepath.Dir(fullArt), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(fullArt, []byte("stub"), 0o700); err != nil {
+	binBytes := []byte("stub-" + id)
+	sum := sha256.Sum256(binBytes)
+	if err := os.WriteFile(fullArt, binBytes, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte(`{
-  "manifestVersion": 1,
+  "manifestVersion": 2,
   "id": "` + id + `",
   "version": "1.0.0",
   "displayName": "` + displayName + `",
-  "api": {"major": 1, "minMinor": 0, "maxMinor": 0},
+  "api": {"major": 2, "minMinor": 0, "maxMinor": 0},
+  "runtime": "native-bin",
+  "activation": {"mode": "onDemand"},
   "artifacts": {
     "` + target + `": {
       "path": "` + artPath + `",
-      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      "sha256": "` + hex.EncodeToString(sum[:]) + `"
     }
   },
   "tools": [
@@ -149,11 +300,11 @@ func writeSignedExternalManifest(t *testing.T, pluginsDir, id, displayName strin
       "title": "Ping",
       "description": "ping",
       "timeoutMs": 5000,
-      "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
-      "outputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}
+      "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}
     }
   ],
-  "hooks": [],
+  "events": ["session.opened", "session.closed", "turn.finished"],
+  "interceptors": [],
   "capabilities": []
 }`)
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o600); err != nil {
@@ -324,17 +475,6 @@ func TestAttachExternalRuntimeMergesCatalogAndForwardsHooks(t *testing.T) {
 	}, nil)
 	defer rt.Close(context.Background())
 
-	adapter := &hookCaptureAdapter{ch: make(chan pluginapi.HookEvent, 8)}
-	if err := rt.Host().RegisterBuiltin(pluginapi.Manifest{
-		ManifestVersion: 1,
-		ID:              "plume.hook-sink",
-		Version:         "1.0.0",
-		DisplayName:     "Hook Sink",
-		API:             pluginapi.V1Range,
-		Hooks:           []pluginapi.Hook{pluginapi.HookSessionOpened, pluginapi.HookSessionClosed, pluginapi.HookTurnFinished},
-	}, adapter); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := rt.Host().Refresh(context.Background()); err != nil {
 		t.Fatalf("external refresh failed: %v", err)
 	}
@@ -367,7 +507,24 @@ func TestAttachExternalRuntimeMergesCatalogAndForwardsHooks(t *testing.T) {
 		t.Fatalf("unexpected external entry: %+v", cat[1])
 	}
 
-	// 2. 验证 PublishEvent 将 session.opened / session.closed / turn.finished 转发至 pluginruntime.Runtime。
+	// 2. 接入受控隔离启动器并唤醒外部插件至 Ready，验证 PublishEvent 将 session.opened / session.closed / turn.finished 转发至外部进程。
+	launcher := &hookCaptureLauncher{ch: make(chan pluginapi.HookEvent, 8)}
+	hookRT := pluginruntime.NewWithConfig(pluginhost.Config{
+		DataDir:  dir,
+		Launcher: launcher,
+		TrustPolicy: pluginhost.TrustPolicy{
+			Keys: []pluginhost.TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
+		},
+	}, nil)
+	defer hookRT.Close(context.Background())
+	if _, err := hookRT.Host().Refresh(context.Background()); err != nil {
+		t.Fatalf("hook runtime refresh failed: %v", err)
+	}
+	if _, err := hookRT.Host().Call(context.Background(), "vendor.signed/ext_ping", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("wake external hook plugin failed: %v", err)
+	}
+	AttachExternalRuntime(a.RT.Plugins, hookRT)
+
 	PublishEvent(a, stateplugins.SessionEvent{Kind: stateplugins.EventPaneFocusChanged, SessionID: "s-ignore"})
 	PublishEvent(a, stateplugins.SessionEvent{
 		Kind:      stateplugins.EventSessionOpened,
@@ -390,7 +547,7 @@ func TestAttachExternalRuntimeMergesCatalogAndForwardsHooks(t *testing.T) {
 	waitHook := func() pluginapi.HookEvent {
 		t.Helper()
 		select {
-		case ev := <-adapter.ch:
+		case ev := <-launcher.ch:
 			return ev
 		case <-time.After(2 * time.Second):
 			t.Fatal("timed out waiting for forwarded external hook")
@@ -401,13 +558,13 @@ func TestAttachExternalRuntimeMergesCatalogAndForwardsHooks(t *testing.T) {
 	ev1 := waitHook()
 	ev2 := waitHook()
 	ev3 := waitHook()
-	if ev1.Name != pluginapi.HookSessionOpened || ev1.SessionRef != "s-1" || ev1.EventID != "ev-1" {
+	if ev1.Name != pluginapi.EventSessionOpened || ev1.SessionID != "s-1" || ev1.EventID != "ev-1" {
 		t.Fatalf("unexpected opened hook: %+v", ev1)
 	}
-	if ev2.Name != pluginapi.HookSessionClosed || ev2.SessionRef != "s-1" || ev2.EventID != "ev-2" {
+	if ev2.Name != pluginapi.EventSessionClosed || ev2.SessionID != "s-1" || ev2.EventID != "ev-2" {
 		t.Fatalf("unexpected closed hook: %+v", ev2)
 	}
-	if ev3.Name != pluginapi.HookTurnFinished || ev3.SessionRef != "s-1" || ev3.TurnRef != "t-9" || ev3.Outcome != pluginapi.OutcomeCancelled {
+	if ev3.Name != pluginapi.EventTurnFinished || ev3.SessionID != "s-1" || ev3.TurnID != "t-9" || ev3.Outcome != pluginapi.OutcomeCancelled {
 		t.Fatalf("unexpected turn finished hook: %+v", ev3)
 	}
 }
@@ -581,5 +738,351 @@ func TestDefaultBuiltinPluginsPreserveNilHostCallbacks(t *testing.T) {
 	}
 	if len(submitted) != 1 || !strings.Contains(submitted[0], "review") {
 		t.Fatalf("SendMessageToViewWithDelivery 为 nil 时，/review 应回退调用 SubmitComposer，got=%v", submitted)
+	}
+}
+
+type facadeSlotStub struct {
+	openFn func(rawURL, sessionID string, forceExternal bool) (bool, error)
+	noteFn func(sessionID string) (stateplugins.SessionDeleteNote, bool)
+	chipFn func(c *ui.Context, p theme.Palette, sessionID string)
+}
+
+func (s *facadeSlotStub) OpenLink(rawURL, sessionID string, forceExternal bool) (bool, error) {
+	if s.openFn != nil {
+		return s.openFn(rawURL, sessionID, forceExternal)
+	}
+	return false, nil
+}
+
+func (s *facadeSlotStub) SessionDeleteNote(sessionID string) (stateplugins.SessionDeleteNote, bool) {
+	if s.noteFn != nil {
+		return s.noteFn(sessionID)
+	}
+	return stateplugins.SessionDeleteNote{}, false
+}
+
+func (s *facadeSlotStub) BuildComposerChips(c *ui.Context, p theme.Palette, sessionID string) {
+	if s.chipFn != nil {
+		s.chipFn(c, p, sessionID)
+	}
+}
+
+type facadeSlotBuiltinPlugin struct {
+	testBuiltinPlugin
+	facadeSlotStub
+}
+
+func TestOpenURLDynamicSlotRoutingAndBrowserFallback(t *testing.T) {
+	a, _ := newTestApp(t)
+	var browserExternal []string
+	var fallbackCalls []string
+	bh := &Host{
+		OpenExternal: func(rawURL, _ string, _ bool) error {
+			browserExternal = append(browserExternal, rawURL)
+			return nil
+		},
+	}
+	if err := Init(a, nil, bh); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	t.Cleanup(func() { _ = Shutdown(context.Background(), a) })
+
+	if len(a.RT.Plugins.LinkOpeners()) == 0 {
+		t.Fatal("expected plume.browser registered in LinkOpeners slot")
+	}
+	if len(a.RT.Plugins.DeleteNoteContributors()) == 0 || len(a.RT.Plugins.ComposerChipContributors()) == 0 {
+		t.Fatal("expected plume.worktree registered in DeleteNoteContributors and ComposerChipContributors slots")
+	}
+
+	var extEnabled atomic.Bool
+	extEnabled.Store(true)
+	var extOpened []string
+	unreg := a.RT.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
+		ID:       "vendor.custom-opener",
+		Priority: 10,
+		Enabled:  extEnabled.Load,
+		Contributor: &facadeSlotStub{
+			openFn: func(rawURL, _ string, _ bool) (bool, error) {
+				if strings.Contains(rawURL, "custom.local") {
+					extOpened = append(extOpened, rawURL)
+					return true, nil
+				}
+				return false, nil
+			},
+		},
+	})
+	defer unreg()
+
+	fallback := func(rawURL, _ string, _ bool) error {
+		fallbackCalls = append(fallbackCalls, rawURL)
+		return nil
+	}
+
+	// 1. 高优先级外部 LinkOpenerContributor 抢先接管匹配链接，不触发 plume.browser 或 fallback。
+	if err := OpenURL(a, "https://custom.local/a", "s1", true, fallback); err != nil {
+		t.Fatalf("OpenURL intercepted failed: %v", err)
+	}
+	if !slices.Equal(extOpened, []string{"https://custom.local/a"}) || len(browserExternal) != 0 || len(fallbackCalls) != 0 {
+		t.Fatalf("unexpected routing on intercepted url: ext=%v browser=%v fallback=%v", extOpened, browserExternal, fallbackCalls)
+	}
+
+	// 2. 高优先级外部贡献者返回 handled=false 时，回落至内置 plume.browser。
+	if err := OpenURL(a, "https://example.com/pass", "s1", true, fallback); err != nil {
+		t.Fatalf("OpenURL pass-through failed: %v", err)
+	}
+	if !slices.Equal(browserExternal, []string{"https://example.com/pass"}) || len(fallbackCalls) != 0 {
+		t.Fatalf("expected fallback to plume.browser, got browser=%v fallback=%v", browserExternal, fallbackCalls)
+	}
+
+	// 3. 高优先级外部贡献者停用后，同类链接自动回落至 plume.browser。
+	extEnabled.Store(false)
+	if err := OpenURL(a, "https://custom.local/b", "s1", true, fallback); err != nil {
+		t.Fatalf("OpenURL after external disable failed: %v", err)
+	}
+	if !slices.Equal(browserExternal, []string{"https://example.com/pass", "https://custom.local/b"}) || len(extOpened) != 1 {
+		t.Fatalf("expected disabled external opener to fall back to plume.browser: ext=%v browser=%v", extOpened, browserExternal)
+	}
+
+	// 4. 验证自定义内置 LinkOpenerContributor 热停用与无活跃贡献者时回落至宿主 fallback。
+	a2, _ := newTestApp(t)
+	var trace []string
+	pHigh := &facadeSlotBuiltinPlugin{
+		testBuiltinPlugin: testBuiltinPlugin{
+			manifest: stateplugins.BuiltinManifest{ID: "plume.opener-high", DefaultEnabled: true, CanDisable: true},
+			priority: 10,
+		},
+		facadeSlotStub: facadeSlotStub{
+			openFn: func(rawURL, _ string, _ bool) (bool, error) {
+				trace = append(trace, "high:"+rawURL)
+				return true, nil
+			},
+		},
+	}
+	pLow := &facadeSlotBuiltinPlugin{
+		testBuiltinPlugin: testBuiltinPlugin{
+			manifest: stateplugins.BuiltinManifest{ID: "plume.opener-low", DefaultEnabled: true, CanDisable: true},
+			priority: 40,
+		},
+		facadeSlotStub: facadeSlotStub{
+			openFn: func(rawURL, _ string, _ bool) (bool, error) {
+				trace = append(trace, "low:"+rawURL)
+				return true, nil
+			},
+		},
+	}
+	if err := InitWithPlugins(a2, nil, nil, pLow, pHigh); err != nil {
+		t.Fatalf("InitWithPlugins failed: %v", err)
+	}
+	t.Cleanup(func() { _ = Shutdown(context.Background(), a2) })
+
+	hostFallback := func(rawURL, _ string, _ bool) error {
+		trace = append(trace, "fallback:"+rawURL)
+		return nil
+	}
+	_ = OpenURL(a2, "https://a.test", "s1", false, hostFallback)
+	if err := SetPluginEnabled(a2, nil, "plume.opener-high", false); err != nil {
+		t.Fatal(err)
+	}
+	_ = OpenURL(a2, "https://b.test", "s1", false, hostFallback)
+	if err := SetPluginEnabled(a2, nil, "plume.opener-low", false); err != nil {
+		t.Fatal(err)
+	}
+	_ = OpenURL(a2, "https://c.test", "s1", false, hostFallback)
+
+	wantTrace := []string{"high:https://a.test", "low:https://b.test", "fallback:https://c.test"}
+	if !slices.Equal(trace, wantTrace) {
+		t.Fatalf("hot-disable OpenURL trace = %v, want %v", trace, wantTrace)
+	}
+}
+
+func TestCollectSessionDeleteNotesAggregatesMultipleContributors(t *testing.T) {
+	a, _ := newTestApp(t)
+	pBuiltin := &facadeSlotBuiltinPlugin{
+		testBuiltinPlugin: testBuiltinPlugin{
+			manifest: stateplugins.BuiltinManifest{ID: "plume.note-wt", DefaultEnabled: true, CanDisable: true},
+			priority: 25,
+		},
+		facadeSlotStub: facadeSlotStub{
+			noteFn: func(sessionID string) (stateplugins.SessionDeleteNote, bool) {
+				if sessionID != "sess-del-1" {
+					return stateplugins.SessionDeleteNote{}, false
+				}
+				return stateplugins.SessionDeleteNote{
+					PluginID:    "plume.note-wt",
+					Title:       "Worktree dirty",
+					Detail:      "1 uncommitted file",
+					Branch:      "feat/slot",
+					Uncommitted: []string{"a.go"},
+					Unmerged:    2,
+				}, true
+			},
+		},
+	}
+	if err := InitWithPlugins(a, nil, nil, pBuiltin); err != nil {
+		t.Fatalf("InitWithPlugins failed: %v", err)
+	}
+	t.Cleanup(func() { _ = Shutdown(context.Background(), a) })
+
+	a.RT.Plugins.SetExternalContributors(
+		stateplugins.ExternalContributor{
+			ID:       "ext.disabled",
+			Priority: 5,
+			Enabled:  func() bool { return false },
+			Contributor: &facadeSlotStub{
+				noteFn: func(string) (stateplugins.SessionDeleteNote, bool) {
+					return stateplugins.SessionDeleteNote{PluginID: "ext.disabled", Title: "ignored"}, true
+				},
+			},
+		},
+		stateplugins.ExternalContributor{
+			ID:       "ext.high",
+			Priority: 10,
+			Contributor: &facadeSlotStub{
+				noteFn: func(string) (stateplugins.SessionDeleteNote, bool) {
+					return stateplugins.SessionDeleteNote{
+						PluginID: "ext.high",
+						Title:    "External lock",
+						Detail:   "sync pending",
+					}, true
+				},
+			},
+		},
+		stateplugins.ExternalContributor{
+			ID:       "ext.empty",
+			Priority: 15,
+			Contributor: &facadeSlotStub{
+				noteFn: func(string) (stateplugins.SessionDeleteNote, bool) {
+					return stateplugins.SessionDeleteNote{}, false
+				},
+			},
+		},
+		stateplugins.ExternalContributor{
+			ID:       "ext.vcs",
+			Priority: 30,
+			Contributor: &facadeSlotStub{
+				noteFn: func(string) (stateplugins.SessionDeleteNote, bool) {
+					return stateplugins.SessionDeleteNote{
+						PluginID:    "ext.vcs",
+						Title:       "Ext VCS",
+						Branch:      "feat/ext",
+						Uncommitted: []string{"b.go"},
+						Unmerged:    1,
+					}, true
+				},
+			},
+		},
+	)
+
+	notes := CollectSessionDeleteNotes(a, "sess-del-1")
+	gotIDs := make([]string, len(notes))
+	for i, n := range notes {
+		gotIDs[i] = n.PluginID
+	}
+	wantIDs := []string{"ext.high", "plume.note-wt", "ext.vcs"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("CollectSessionDeleteNotes IDs = %v, want %v", gotIDs, wantIDs)
+	}
+
+	files, unmerged, branch, ok := WorktreeDeleteWarning(a, "sess-del-1")
+	if !ok || branch != "feat/slot" || unmerged != 3 || !slices.Equal(files, []string{"a.go", "b.go"}) {
+		t.Fatalf("WorktreeDeleteWarning compat mismatch: ok=%v branch=%q unmerged=%d files=%v", ok, branch, unmerged, files)
+	}
+
+	// 仅剩非分支型外部提示时，WorktreeDeleteWarning 仍返回兼容告警。
+	if err := SetPluginEnabled(a, nil, "plume.note-wt", false); err != nil {
+		t.Fatal(err)
+	}
+	a.RT.Plugins.SetExternalContributors(stateplugins.ExternalContributor{
+		ID:       "ext.high",
+		Priority: 10,
+		Contributor: &facadeSlotStub{
+			noteFn: func(string) (stateplugins.SessionDeleteNote, bool) {
+				return stateplugins.SessionDeleteNote{PluginID: "ext.high", Title: "External lock", Detail: "sync pending"}, true
+			},
+		},
+	})
+	files, unmerged, branch, ok = WorktreeDeleteWarning(a, "sess-del-1")
+	if !ok || branch != "External lock" || unmerged != 0 || !slices.Equal(files, []string{"sync pending"}) {
+		t.Fatalf("non-branch external note compat mismatch: ok=%v branch=%q unmerged=%d files=%v", ok, branch, unmerged, files)
+	}
+
+	a.RT.Plugins.SetExternalContributors()
+	if _, _, _, ok := WorktreeDeleteWarning(a, "sess-del-1"); ok {
+		t.Fatal("expected WorktreeDeleteWarning false when no contributors remain")
+	}
+}
+
+func TestBuildComposerChipsRendersAllActiveContributors(t *testing.T) {
+	a, _ := newTestApp(t)
+	var rendered []string
+
+	pBuiltin := &facadeSlotBuiltinPlugin{
+		testBuiltinPlugin: testBuiltinPlugin{
+			manifest: stateplugins.BuiltinManifest{ID: "plume.chip-main", DefaultEnabled: true, CanDisable: true},
+			priority: 25,
+		},
+		facadeSlotStub: facadeSlotStub{
+			chipFn: func(_ *ui.Context, _ theme.Palette, sid string) {
+				rendered = append(rendered, "plume.chip-main:"+sid)
+			},
+		},
+	}
+	if err := InitWithPlugins(a, nil, nil, pBuiltin); err != nil {
+		t.Fatalf("InitWithPlugins failed: %v", err)
+	}
+	t.Cleanup(func() { _ = Shutdown(context.Background(), a) })
+
+	a.RT.Plugins.SetExternalContributors(
+		stateplugins.ExternalContributor{
+			ID:       "ext.chip-off",
+			Priority: 5,
+			Enabled:  func() bool { return false },
+			Contributor: &facadeSlotStub{
+				chipFn: func(_ *ui.Context, _ theme.Palette, sid string) {
+					rendered = append(rendered, "ext.chip-off:"+sid)
+				},
+			},
+		},
+		stateplugins.ExternalContributor{
+			ID:       "ext.chip-first",
+			Priority: 10,
+			Contributor: &facadeSlotStub{
+				chipFn: func(_ *ui.Context, _ theme.Palette, sid string) {
+					rendered = append(rendered, "ext.chip-first:"+sid)
+				},
+			},
+		},
+		stateplugins.ExternalContributor{
+			ID:       "ext.chip-last",
+			Priority: 40,
+			Contributor: &facadeSlotStub{
+				chipFn: func(_ *ui.Context, _ theme.Palette, sid string) {
+					rendered = append(rendered, "ext.chip-last:"+sid)
+				},
+			},
+		},
+	)
+
+	BuildComposerChips(a, nil, theme.Palette{}, "sess-42")
+	want := []string{"ext.chip-first:sess-42", "plume.chip-main:sess-42", "ext.chip-last:sess-42"}
+	if !slices.Equal(rendered, want) {
+		t.Fatalf("BuildComposerChips rendered = %v, want %v", rendered, want)
+	}
+
+	rendered = nil
+	BuildWorktreeComposerBar(a, nil, theme.Palette{}, "sess-99")
+	wantCompat := []string{"ext.chip-first:sess-99", "plume.chip-main:sess-99", "ext.chip-last:sess-99"}
+	if !slices.Equal(rendered, wantCompat) {
+		t.Fatalf("BuildWorktreeComposerBar rendered = %v, want %v", rendered, wantCompat)
+	}
+
+	if err := SetPluginEnabled(a, nil, "plume.chip-main", false); err != nil {
+		t.Fatal(err)
+	}
+	rendered = nil
+	BuildComposerChips(a, nil, theme.Palette{}, "sess-7")
+	wantAfterDisable := []string{"ext.chip-first:sess-7", "ext.chip-last:sess-7"}
+	if !slices.Equal(rendered, wantAfterDisable) {
+		t.Fatalf("BuildComposerChips after disable = %v, want %v", rendered, wantAfterDisable)
 	}
 }

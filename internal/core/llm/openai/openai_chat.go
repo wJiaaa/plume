@@ -42,11 +42,21 @@ func (o *OpenAIChat) Stream(ctx context.Context, history []llm.Message, onText f
 	return o.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
 }
 
-// StreamWithOptions 发起带思考档位、工具声明与双轨热生效重试的 Chat Completions 流式请求。
+// StreamWithOptions 发起带思考档位、工具声明、运行期 400 降级自愈与双轨热生效重试的 Chat Completions 流式请求。
 func (o *OpenAIChat) StreamWithOptions(ctx context.Context, history []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
-	return llm.RunWithStreamRetry(ctx, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb, func(startedAt time.Time) (llm.Message, bool, error) {
-		return o.streamOnce(ctx, history, opts, cb, startedAt)
-	})
+	providerID := o.config.Provider
+	if providerID == "" {
+		providerID = "openai"
+	}
+	return runWithCompatRetry(ctx, providerID, o.config.Model, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
+		func(startedAt time.Time) (llm.Message, bool, llm.SentParams, error) {
+			return o.streamOnce(ctx, history, opts, cb, startedAt)
+		},
+		func(errText string, sent *llm.SentParams) bool {
+			return llm.LearnDroppedParam(providerID, o.config.Model, errText, sent) ||
+				llm.LearnReasoningPadding(providerID, o.config.Model, errText)
+		},
+	)
 }
 
 func (o *OpenAIChat) streamOnce(
@@ -55,7 +65,7 @@ func (o *OpenAIChat) streamOnce(
 	opts llm.StreamOptions,
 	cb llm.StreamCallbacks,
 	startedAt time.Time,
-) (llm.Message, bool, error) {
+) (llm.Message, bool, llm.SentParams, error) {
 	providerName := o.config.Provider
 	if providerName == "" {
 		providerName = "openai"
@@ -70,6 +80,9 @@ func (o *OpenAIChat) streamOnce(
 	}
 
 	var textBuf, thinkBuf, refusalBuf strings.Builder
+	var thinkField string
+	thinkSplitter := llm.NewThinkTagSplitter()
+	var sentParams llm.SentParams
 	var toolSlots []*chatToolAccum
 	slotByIndex := map[int]*chatToolAccum{}
 	slotByID := map[string]*chatToolAccum{}
@@ -141,13 +154,13 @@ func (o *OpenAIChat) streamOnce(
 		return out
 	}
 
-	finish := func(stopReason string, err error) (llm.Message, bool, error) {
+	finish := func(stopReason string, err error) (llm.Message, bool, llm.SentParams, error) {
 		nowMs := time.Now().UnixMilli()
 		reply.Timestamp = nowMs
 		reply.FinishedAt = nowMs
 		var content []llm.Content
 		if thinkBuf.Len() > 0 {
-			content = append(content, llm.Content{Type: "thinking", Thinking: thinkBuf.String()})
+			content = append(content, llm.Content{Type: "thinking", Thinking: thinkBuf.String(), ReasoningField: thinkField})
 		}
 		if textBuf.Len() > 0 {
 			content = append(content, llm.Content{Type: "text", Text: textBuf.String()})
@@ -162,16 +175,17 @@ func (o *OpenAIChat) streamOnce(
 		if err != nil && stopReason == llm.StopError {
 			reply.ErrorMessage = err.Error()
 		}
-		return reply, emitted, err
+		return reply, emitted, sentParams, err
 	}
-	failed := func(err error) (llm.Message, bool, error) {
+	failed := func(err error) (llm.Message, bool, llm.SentParams, error) {
 		if ctx.Err() != nil {
 			return finish(llm.StopAborted, nil)
 		}
 		return finish(llm.StopError, err)
 	}
 
-	req, err := o.newRequest(ctx, history, opts)
+	req, sent, err := o.newRequestCompat(ctx, providerName, history, opts)
+	sentParams = sent
 	if err != nil {
 		return finish(llm.StopError, err)
 	}
@@ -219,9 +233,9 @@ func (o *OpenAIChat) streamOnce(
 				emitted = true
 				refusalBuf.WriteString(d.Refusal)
 			}
-			reasoning := d.ReasoningContent
-			if reasoning == "" {
-				reasoning = d.Reasoning
+			reasoning, rField := extractChatReasoningDelta(d.ReasoningContent, d.Reasoning, d.ReasoningText)
+			if reasoning != "" && thinkField == "" {
+				thinkField = rField
 			}
 			if reasoning != "" {
 				emitted = true
@@ -231,13 +245,17 @@ func (o *OpenAIChat) streamOnce(
 				}
 			}
 			if d.Content != "" {
-				if reply.FirstWordAt == 0 {
-					reply.FirstWordAt = time.Now().UnixMilli()
-				}
-				emitted = true
-				textBuf.WriteString(d.Content)
-				if cb.OnText != nil {
-					cb.OnText(d.Content)
+				if thinkField != "" && thinkField != llm.ThinkTagField {
+					if reply.FirstWordAt == 0 {
+						reply.FirstWordAt = time.Now().UnixMilli()
+					}
+					emitted = true
+					textBuf.WriteString(d.Content)
+					if cb.OnText != nil {
+						cb.OnText(d.Content)
+					}
+				} else {
+					applyChatThinkSegments(thinkSplitter.Push(d.Content), &thinkBuf, &textBuf, &thinkField, &reply.FirstWordAt, &emitted, cb)
 				}
 			}
 			for _, tc := range d.ToolCalls {
@@ -270,6 +288,7 @@ func (o *OpenAIChat) streamOnce(
 	if err != nil {
 		return failed(err)
 	}
+	applyChatThinkSegments(thinkSplitter.End(), &thinkBuf, &textBuf, &thinkField, &reply.FirstWordAt, &emitted, cb)
 	if refusalBuf.Len() > 0 && textBuf.Len() == 0 && len(toolSlots) == 0 {
 		return failed(llm.Failure{Kind: llm.FailureFatal, Summary: locales.LlmServiceError(), Detail: strings.TrimSpace(refusalBuf.String())})
 	}
@@ -310,6 +329,11 @@ func (o *OpenAIChat) streamOnce(
 }
 
 func (o *OpenAIChat) newRequest(ctx context.Context, history []llm.Message, opts llm.StreamOptions) (*http.Request, error) {
+	req, _, err := o.newRequestCompat(ctx, o.config.Provider, history, opts)
+	return req, err
+}
+
+func (o *OpenAIChat) newRequestCompat(ctx context.Context, providerID string, history []llm.Message, opts llm.StreamOptions) (*http.Request, llm.SentParams, error) {
 	maxTokens := opts.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = o.config.MaxTokens
@@ -318,9 +342,11 @@ func (o *OpenAIChat) newRequest(ctx context.Context, history []llm.Message, opts
 		maxTokens = llm.DefaultMaxTokens
 	}
 
-	msgs, err := encodeOpenAIChatMessages(opts.System, history, opts.MediaDir, llm.SupportsImagesFlag(opts.SupportsImages))
+	replay := llm.GetReasoningReplay(providerID, o.config.Model)
+	padMissing := llm.PadsMissingReasoning(providerID, o.config.Model)
+	msgs, err := encodeOpenAIChatMessagesCompat(opts.System, history, opts.MediaDir, llm.SupportsImagesFlag(opts.SupportsImages), replay, padMissing)
 	if err != nil {
-		return nil, err
+		return nil, llm.SentParams{}, err
 	}
 	payload := map[string]any{
 		"model":          o.config.Model,
@@ -329,18 +355,7 @@ func (o *OpenAIChat) newRequest(ctx context.Context, history []llm.Message, opts
 		"stream_options": map[string]any{"include_usage": true},
 		"max_tokens":     maxTokens,
 	}
-	if strings.TrimSpace(opts.SessionID) != "" {
-		payload["prompt_cache_key"] = strings.TrimSpace(opts.SessionID)
-	}
-	supportsThinking := opts.SupportsThinking == nil || *opts.SupportsThinking
-	effort := llm.EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)
-	if supportsThinking && effort != llm.ThinkingOff {
-		payload["reasoning_effort"] = string(effort)
-	} else if supportsThinking && !llm.ThinkingAlwaysOn(o.config.Model) && !llm.ChatRefusesThinkingNone(o.config.Model) {
-		if opts.SupportsThinking != nil {
-			payload["reasoning_effort"] = "none"
-		}
-	}
+	sent := applyChatCompatParams(payload, providerID, o.config.Model, opts)
 	if len(opts.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(opts.Tools))
 		for _, t := range opts.Tools {
@@ -358,11 +373,11 @@ func (o *OpenAIChat) newRequest(ctx context.Context, history []llm.Message, opts
 
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, err
+		return nil, sent, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, llm.JoinURL(o.config.BaseURL, "/v1/chat/completions"), bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, sent, err
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("accept", "text/event-stream")
@@ -370,5 +385,5 @@ func (o *OpenAIChat) newRequest(ctx context.Context, history []llm.Message, opts
 	if o.config.APIKey != "" {
 		req.Header.Set("authorization", "Bearer "+o.config.APIKey)
 	}
-	return req, nil
+	return req, sent, nil
 }

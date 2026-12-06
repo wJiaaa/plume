@@ -19,6 +19,7 @@ import (
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -34,6 +35,8 @@ var (
 	_ stateplugins.SettingsContributor        = (*Plugin)(nil)
 	_ stateplugins.SettingsOverlayContributor = (*Plugin)(nil)
 	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
+	_ stateplugins.DeleteNoteContributor      = (*Plugin)(nil)
+	_ stateplugins.ComposerChipContributor    = (*Plugin)(nil)
 )
 
 type sessionSnapshot struct {
@@ -196,6 +199,40 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 
 // Priority 返回插件贡献顺序。
 func (p *Plugin) Priority() int { return pluginPriority }
+
+// SessionDeleteNote 实现 stateplugins.DeleteNoteContributor，在删除会话前探测未提交文件与未合并提交风险。
+func (p *Plugin) SessionDeleteNote(sessionID string) (stateplugins.SessionDeleteNote, bool) {
+	if p == nil {
+		return stateplugins.SessionDeleteNote{}, false
+	}
+	uncommitted, unmerged, branch, ok := p.WorktreeDeleteWarning(sessionID)
+	if !ok {
+		return stateplugins.SessionDeleteNote{}, false
+	}
+	var parts []string
+	if len(uncommitted) > 0 {
+		parts = append(parts, locales.WtDeleteWarnUncommitted(len(uncommitted)))
+	}
+	if unmerged > 0 {
+		parts = append(parts, locales.WtDeleteWarnUnmerged(branch, unmerged))
+	}
+	return stateplugins.SessionDeleteNote{
+		PluginID:    PluginID,
+		Title:       locales.WtDeleteWarnTitle(branch),
+		Detail:      strings.Join(parts, " "),
+		Branch:      branch,
+		Uncommitted: uncommitted,
+		Unmerged:    unmerged,
+	}, true
+}
+
+// BuildComposerChips 实现 stateplugins.ComposerChipContributor，在输入框工具区渲染工作树状态签。
+func (p *Plugin) BuildComposerChips(c *ui.Context, pal theme.Palette, sessionID string) {
+	if p == nil {
+		return
+	}
+	p.BuildWorktreeComposerBar(c, pal, sessionID)
+}
 
 // Activate 激活插件：加载配置与会话映射、启动后台孤儿清理与按需自动清理。
 func (p *Plugin) Activate(ctx stateplugins.HostContext) error {

@@ -384,3 +384,75 @@ func TestBuildSectionsResourceSchemesDeterministicAndBackwardCompat(t *testing.T
 		t.Fatalf("resources 段应按协议名字母序稳定输出：\n%s", resText)
 	}
 }
+
+func TestBuildSectionsDataDirDynamicAndDefault(t *testing.T) {
+	guidelinesOf := func(in SystemPromptInput) string {
+		for _, s := range BuildSections(in) {
+			if s.ID == "guidelines" {
+				return s.Text
+			}
+		}
+		t.Fatalf("未找到 guidelines 段")
+		return ""
+	}
+
+	// 1. DataDir 为空时在 auto / full 模式下默认指向 ~/.plume-mygo 与 ~/.plume-mygo/bin/plume-plugin，且绝不含旧 ~/.plume。
+	for _, mode := range []string{"auto", "full", ""} {
+		got := guidelinesOf(SystemPromptInput{CWD: "/tmp/proj", PermissionMode: mode})
+		for _, want := range []string{
+			"Changing Plume's own data directory (~/.plume-mygo)",
+			"`~/.plume-mygo/bin/plume-plugin install`",
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("mode=%q 缺少默认数据目录提示 %q：\n%s", mode, want, got)
+			}
+		}
+		for _, legacy := range []string{"(~/.plume)", "`~/.plume/bin/plume-plugin"} {
+			if strings.Contains(got, legacy) {
+				t.Fatalf("mode=%q 不应残留旧 Electron 路径 %q：\n%s", mode, legacy, got)
+			}
+		}
+	}
+
+	// 2. 传入自定义 POSIX 与 Windows DataDir 时动态生成规范化路径并去除多余尾斜杠。
+	cases := []struct {
+		raw     string
+		wantDir string
+		wantCLI string
+	}{
+		{
+			raw:     "  /var/lib/plume-custom/  ",
+			wantDir: "/var/lib/plume-custom",
+			wantCLI: "/var/lib/plume-custom/bin/plume-plugin",
+		},
+		{
+			raw:     `C:\Users\alice\.plume-mygo\`,
+			wantDir: "C:/Users/alice/.plume-mygo",
+			wantCLI: "C:/Users/alice/.plume-mygo/bin/plume-plugin",
+		},
+	}
+	for _, tc := range cases {
+		got := guidelinesOf(SystemPromptInput{
+			CWD:            "/tmp/proj",
+			DataDir:        tc.raw,
+			PermissionMode: "auto",
+		})
+		if !strings.Contains(got, "("+tc.wantDir+")") || !strings.Contains(got, "`"+tc.wantCLI+" install`") {
+			t.Fatalf("DataDir=%q 未按运行期路径动态生成（wantDir=%q wantCLI=%q）：\n%s", tc.raw, tc.wantDir, tc.wantCLI, got)
+		}
+		if strings.Contains(got, "~/.plume-mygo") || strings.Contains(got, "(~/.plume)") {
+			t.Fatalf("显式传入 DataDir=%q 时不应混入默认或旧路径：\n%s", tc.raw, got)
+		}
+	}
+
+	// 3. 只读模式与 ask 模式下不注入写数据目录例外提示，且绝不含旧 ~/.plume。
+	for _, in := range []SystemPromptInput{
+		{CWD: "/tmp/proj", PermissionMode: "auto", ReadOnly: true},
+		{CWD: "/tmp/proj", PermissionMode: "ask"},
+	} {
+		got := guidelinesOf(in)
+		if strings.Contains(got, "Changing Plume's own data directory") || strings.Contains(got, "~/.plume") {
+			t.Fatalf("ReadOnly=%v Mode=%q 不应包含数据目录写入或旧路径提示：\n%s", in.ReadOnly, in.PermissionMode, got)
+		}
+	}
+}

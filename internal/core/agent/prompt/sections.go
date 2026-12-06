@@ -107,6 +107,7 @@ type Section struct {
 type SystemPromptInput struct {
 	CWD                 string
 	ProjectRoots        []string
+	DataDir             string
 	Platform            string
 	Shell               *ShellInfo
 	Tools               []ToolMeta
@@ -286,7 +287,7 @@ func ShellGuidance(shell ShellInfo) []string {
 
 func buildGuidelinesText(chosen string, in SystemPromptInput) string {
 	fixed := append([]string{}, fixedGuidelineLines()...)
-	fixed = append(fixed, outsideGuideline(in.PermissionMode, in.ReadOnly))
+	fixed = append(fixed, outsideGuideline(in.PermissionMode, in.ReadOnly, in.DataDir))
 	fixed = append(fixed, isolationGuideline(in.IsGitRepo, in.IsolatedWorktree))
 	c := strings.TrimSpace(chosen)
 	if c == "" {
@@ -295,11 +296,12 @@ func buildGuidelinesText(chosen string, in SystemPromptInput) string {
 	return "Guidelines:\n" + c + "\n" + bulletLines(fixed)
 }
 
-func outsideGuideline(permissionMode string, readOnly bool) string {
+func outsideGuideline(permissionMode string, readOnly bool, dataDir string) string {
 	appData := ""
 	if !readOnly {
-		appData = " Changing Plume's own data directory (~/.plume) always asks the user, in every permission mode — to edit a file there use the file tools so the user sees the diff, never shell redirection, cp, sed -i or the like." +
-			" Installing a plugin is the exception: run Plume's own `~/.plume/bin/plume-plugin install` (or `dev`) yourself instead of handing it to the user — if the sandbox blocks it, ask for wider access and the user approves it there."
+		dir, cli := promptDataDirPaths(dataDir)
+		appData = " Changing Plume's own data directory (" + dir + ") always asks the user, in every permission mode — to edit a file there use the file tools so the user sees the diff, never shell redirection, cp, sed -i or the like." +
+			" Installing a plugin is the exception: run Plume's own `" + cli + " install` (or `dev`) yourself instead of handing it to the user — if the sandbox blocks it, ask for wider access and the user approves it there."
 	}
 	switch strings.TrimSpace(permissionMode) {
 	case "ask":
@@ -375,4 +377,16 @@ func canonicalPlatform(goos string) string {
 		return "win32"
 	}
 	return goos
+}
+
+func promptDataDirPaths(raw string) (string, string) {
+	dir := strings.TrimSpace(raw)
+	if dir == "" {
+		return "~/.plume-mygo", "~/.plume-mygo/bin/plume-plugin"
+	}
+	dir = strings.TrimRight(strings.ReplaceAll(dir, "\\", "/"), "/")
+	if dir == "" {
+		return "/", "/bin/plume-plugin"
+	}
+	return dir, dir + "/bin/plume-plugin"
 }

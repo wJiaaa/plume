@@ -3,7 +3,6 @@ package transcript
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -95,20 +94,52 @@ func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bo
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, false, false)
 }
 
-// SessionTranscriptItemsCachedForApp 结合会话后台阻塞任务状态、子窗格标记与插件启用态返回按签名缓存的对话流条目列表。
-func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking, isChild bool) []state.TranscriptItem {
-	blockingBg := false
-	stripFollowup := false
-	if a != nil && v != nil {
-		blockingBg = cards.HasBlockingBackgroundWork(a, v.Id)
-		stripFollowup = !isChild && a.IsNativeUIPluginEnabled()
-		if stripFollowup && v.Id != "" {
-			if sum, ok := a.FindSession(v.Id); ok && (sum.IsSubsession() || sum.IsChild()) {
-				stripFollowup = false
-			}
+func transcriptAppBuildFlags(a *state.App, v *state.SessionView, isChild bool) (blockingBg, stripFollowup bool) {
+	if a == nil || v == nil {
+		return false, false
+	}
+	blockingBg = cards.HasBlockingBackgroundWork(a, v.Id)
+	stripFollowup = !isChild && a.IsNativeUIPluginEnabled()
+	if stripFollowup && v.Id != "" {
+		if sum, ok := a.FindSession(v.Id); ok && (sum.IsSubsession() || sum.IsChild()) {
+			stripFollowup = false
 		}
 	}
+	return blockingBg, stripFollowup
+}
+
+// SessionTranscriptItemsCachedForApp 结合会话后台阻塞任务状态、子窗格标记与插件启用态返回按签名缓存的对话流条目列表。
+func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking, isChild bool) []state.TranscriptItem {
+	blockingBg, stripFollowup := transcriptAppBuildFlags(a, v, isChild)
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, blockingBg, stripFollowup)
+}
+
+// sessionTranscriptItemsWindowedForApp 按视口回合窗口（轮数 + 字符预算双上限）构建并缓存对话流条目，跳过窗外前置回合的 Markdown 拆块解析。
+func sessionTranscriptItemsWindowedForApp(a *state.App, v *state.SessionView, vp *state.TranscriptViewport, running, showThinking, isChild bool) (items []state.TranscriptItem, startRound, endRound, totalRounds int, roundWeights []int) {
+	if v == nil {
+		return nil, 0, 0, 0, nil
+	}
+	roundWeights = transcriptRoundWeights(v.Messages)
+	totalRounds = len(roundWeights)
+	blockingBg, stripFollowup := transcriptAppBuildFlags(a, v, isChild)
+	if vp == nil {
+		items = sessionTranscriptItemsCachedWithBg(v, running, showThinking, blockingBg, stripFollowup)
+		return items, 0, totalRounds, totalRounds, roundWeights
+	}
+	vp.WindowTotalTurns = totalRounds
+	if vp.Window.End > 0 && vp.Window.End >= totalRounds {
+		vp.Window.End = 0
+	}
+	startRound, endRound = vp.Window.BoundsForWeights(roundWeights)
+	sig := transcriptItemsSignature(v, running, showThinking, blockingBg, stripFollowup)
+	if vp.WindowCacheValid && vp.WindowCacheSig == sig && vp.WindowCacheCount == len(v.Messages) &&
+		vp.WindowCacheStart == startRound && vp.WindowCacheEnd == endRound && vp.WindowCacheTotal == totalRounds {
+		return vp.WindowCacheItems[:len(vp.WindowCacheItems):len(vp.WindowCacheItems)], startRound, endRound, totalRounds, roundWeights
+	}
+	items = buildTranscriptItemsForViewEx(v, running, showThinking, blockingBg, stripFollowup, startRound, endRound, roundWeights)
+	vp.WindowCacheItems, vp.WindowCacheSig, vp.WindowCacheCount = items, sig, len(v.Messages)
+	vp.WindowCacheStart, vp.WindowCacheEnd, vp.WindowCacheTotal, vp.WindowCacheValid = startRound, endRound, totalRounds, true
+	return items[:len(items):len(items)], startRound, endRound, totalRounds, roundWeights
 }
 
 func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThinking, blockingBg, stripFollowup bool) []state.TranscriptItem {
@@ -116,7 +147,7 @@ func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThink
 	if v.TranscriptCacheValid && v.TranscriptCacheSig == sig && v.TranscriptCacheCount == len(v.Messages) {
 		return v.TranscriptCacheItems[:len(v.TranscriptCacheItems):len(v.TranscriptCacheItems)]
 	}
-	items := buildTranscriptItemsForViewEx(v, running, showThinking, blockingBg, stripFollowup)
+	items := buildTranscriptItemsForViewEx(v, running, showThinking, blockingBg, stripFollowup, 0, -1, nil)
 	v.TranscriptCacheItems = items
 	v.TranscriptCacheSig = sig
 	v.TranscriptCacheCount = len(v.Messages)
@@ -253,28 +284,6 @@ func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
 	return false
 }
 
-func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) []state.TranscriptItem {
-	if len(items) > 0 {
-		switch items[len(items)-1].Kind {
-		case state.ItemReply, state.ItemToolGroup, state.ItemThinking, state.ItemRetry:
-			last := &items[len(items)-1]
-			last.HasTail = true
-			last.TurnMessages = lastTurn
-			last.LastReplyMsg = lastReply
-			last.SessionActive = running
-			return items
-		}
-	}
-	return append(items, state.TranscriptItem{
-		Kind:          state.ItemTail,
-		Key:           "transcript-tail",
-		TopGap:        6,
-		TurnMessages:  lastTurn,
-		LastReplyMsg:  lastReply,
-		SessionActive: running,
-	})
-}
-
 func (a *view) canUseNativeUIFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
 	if m == nil || m.Mine || !a.IsNativeUIPluginEnabled() {
 		return false
@@ -319,56 +328,4 @@ func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, 
 		})
 	}
 	return workflow.RenderChoicesForCopy(text)
-}
-
-func nativeUIStatesByIndexForMessage(view *state.SessionView, m *state.ChatMessage) map[int]*nativeui.BlockState {
-	if view == nil || m == nil {
-		return nil
-	}
-	msgPrefix := fmt.Sprintf("msg:%d:idx:", m.Id)
-	seqPrefix := ""
-	if m.Seq >= 0 {
-		seqPrefix = fmt.Sprintf("seq:%d:idx:", m.Seq)
-	}
-	matchPrefix := func(k string) (int, bool) {
-		if seqPrefix != "" {
-			if idx, ok := parseNativeUIKeyIndex(k, seqPrefix); ok {
-				return idx, true
-			}
-		}
-		if m.Id > 0 {
-			if idx, ok := parseNativeUIKeyIndex(k, msgPrefix); ok {
-				return idx, true
-			}
-		}
-		return 0, false
-	}
-	states := map[int]*nativeui.BlockState{}
-	for k, raw := range view.NativeUI.Raw {
-		if idx, ok := matchPrefix(k); ok && len(raw) > 0 {
-			states[idx] = nativeui.UnmarshalState(raw)
-		}
-	}
-	for k, raw := range view.NativeUI.Live {
-		if idx, ok := matchPrefix(k); ok {
-			if st, ok := raw.(*nativeui.BlockState); ok && st != nil {
-				states[idx] = st
-			}
-		}
-	}
-	if len(states) == 0 {
-		return nil
-	}
-	return states
-}
-
-func parseNativeUIKeyIndex(key, prefix string) (int, bool) {
-	if !strings.HasPrefix(key, prefix) {
-		return 0, false
-	}
-	n, err := strconv.Atoi(strings.TrimPrefix(key, prefix))
-	if err != nil {
-		return 0, false
-	}
-	return n, true
 }

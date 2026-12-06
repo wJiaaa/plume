@@ -362,6 +362,15 @@ func formatPageSnapshotOutput(info TabInfo, snap PageSnapshot, outcome *ActOutco
 			payload["actionValue"] = outcome.Value
 		}
 	}
+	var dialogs []DialogRecord
+	if outcome != nil {
+		dialogs = MergeDialogs(outcome.Dialogs, snap.Dialogs)
+	} else {
+		dialogs = snap.Dialogs
+	}
+	if len(dialogs) > 0 {
+		payload["dialogs"] = dialogs
+	}
 	if wall.Wall != WallNone {
 		payload["wall"] = string(wall.Wall)
 		if wall.Provider != "" {
@@ -384,11 +393,4 @@ func sessionIDFromTC(tc *agent.ToolContext) string {
 		return ""
 	}
 	return tc.SessionID
-}
-
-func firstNonEmpty(a, b string) string {
-	if strings.TrimSpace(a) != "" {
-		return a
-	}
-	return b
 }

@@ -1,4 +1,4 @@
-// page.go 渲染「设置 › 插件」页面总框架：页头、内联错误提示、内置插件分组与外部插件只读分组。
+// page.go 渲染「设置 › 插件」页面总框架：页头、内联错误提示、内置插件分组与外部插件分组。
 package plugins
 
 import (
@@ -63,7 +63,7 @@ func BuildPage(c *ui.Context, p theme.Palette, m locales.Messages, st *State, ho
 				return
 			}
 			for idx, item := range externals {
-				buildExternalPluginRow(c, p, m, item, idx > 0)
+				buildExternalPluginRow(c, p, m, st, host, item, idx > 0)
 			}
 		})
 	})

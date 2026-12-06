@@ -1,4 +1,4 @@
-// 宿主侧有界 FIFO 帧写出队列与请求 ID tombstone 环形表。
+// transport_writer.go 实现宿主侧有界单 FIFO 帧写出队列、四通道默认预算常量与 128 条 tombstone 环形表。
 package transport
 
 import (
@@ -9,15 +9,23 @@ import (
 )
 
 const (
-	hostWriterMaxFrames       = 64
-	hostWriterMaxBytes        = 1024 * 1024 // 1 MiB
-	hostWriterReservedFrames  = 16
-	hostWriterReservedBytes   = 256 * 1024 // 256 KiB
+	hostWriterMaxFrames       = 128
+	hostWriterMaxBytes        = 4 * 1024 * 1024 // 4 MiB（适配 v2 单帧 1 MiB 上限）
+	hostWriterReservedFrames  = 32
+	hostWriterReservedBytes   = 1024 * 1024 // 1 MiB 控制帧预留配额
 	hostWriterNormalMaxFrames = hostWriterMaxFrames - hostWriterReservedFrames
 	hostWriterNormalMaxBytes  = hostWriterMaxBytes - hostWriterReservedBytes
 	hostMaxInboundInflight    = 16
 	hostTombstoneCapacity     = 128
-	handshakeBudgetMs         = 3000
+
+	handshakeBudgetMs       = 3000
+	defaultPingBudgetMs     = 2000
+	defaultShutdownBudgetMs = 2000
+	defaultSyncHookBudgetMs = 2000
+	defaultProviderBudgetMs = 5000
+	defaultResourceBudgetMs = 10000
+	defaultServiceBudgetMs  = 10000
+	defaultUIBudgetMs       = 5000
 )
 
 type hostTombstones struct {
@@ -52,8 +60,8 @@ type hostQueuedFrame struct {
 	control bool
 }
 
-// hostBoundedWriter 维护唯一严格 FIFO 写队列（<=64 帧且 <=1 MiB）。
-// 控制帧独享 16 帧 / 256 KiB 预留准入容量，但绝不重排已入队帧的落线发送顺序。
+// hostBoundedWriter 维护唯一严格 FIFO 写队列（<=128 帧且 <=4 MiB）。
+// 控制帧独享 32 帧 / 1 MiB 预留准入容量，但绝不重排已入队帧的落线发送顺序。
 type hostBoundedWriter struct {
 	out          io.WriteCloser
 	mu           sync.Mutex
@@ -124,6 +132,7 @@ func (w *hostBoundedWriter) close() {
 	}
 	w.mu.Unlock()
 	if w.out != nil {
+		// stdin 管道可能已被对端退出关闭，忽略关闭错误。
 		_ = w.out.Close()
 	}
 }

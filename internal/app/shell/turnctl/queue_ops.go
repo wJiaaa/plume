@@ -156,7 +156,7 @@ func (t *Controller) PromoteQueueItemToSteer(view *state.SessionView, itemID str
 		return
 	}
 	view.Queue = next
-	view.ListState.ScrollToEnd()
+	a.ResetTranscriptToLatestForSession(view)
 	if allowSteer {
 		if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
 			a.RT.Agent.DeliveryBus().PushSteered(view.Id, promoted)

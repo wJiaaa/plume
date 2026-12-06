@@ -1,5 +1,5 @@
 // market_install.go 管理市场已安装条目持久化、SHA-256 校验下载、纯 Go 安全 tar.gz 解包
-// 以及技能合集（kind="skill"）与 MCP 连接器（kind="connector"）的安装、卸载和技能扫描源导出。
+// 以及技能合集（kind="skill"）、MCP 连接器（kind="connector"）与 v2 插件（kind="plugin"）的安装、卸载和技能扫描源导出。
 package market
 
 import (
@@ -28,9 +28,6 @@ const (
 )
 
 var safeEntryIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-
-// ErrUnsupportedInstallKind 表示尝试在当前阶段直接安装依赖外部原生沙箱的普通插件。
-var ErrUnsupportedInstallKind = errors.New("普通插件需等待 Phase 10 原生插件沙箱开放，当前可直接安装技能合集与连接器")
 
 // InstallResult 描述一次市场安装成功后的落地详情（连接器额外返回解析出的 MCP 服务器定义）。
 type InstallResult struct {
@@ -109,7 +106,7 @@ func (s *Store) SkillPluginBundles() []skills.PluginBundle {
 	return out
 }
 
-// Install 下载、严格校验 SHA-256 与字节长度并安全解包安装一个技能合集或连接器。
+// Install 下载、严格校验 SHA-256 与字节长度并安全解包安装一个技能合集、连接器或 v2 插件。
 func (s *Store) Install(ctx context.Context, client *Client, entry Entry) (InstallResult, error) {
 	if s == nil || s.rootDir == "" {
 		return InstallResult{}, errors.New("market: storage unavailable")
@@ -118,7 +115,15 @@ func (s *Store) Install(ctx context.Context, client *Client, entry Entry) (Insta
 		return InstallResult{}, errors.New("market: client unavailable")
 	}
 	if !entry.CanDirectInstall() {
-		return InstallResult{}, ErrUnsupportedInstallKind
+		return InstallResult{}, fmt.Errorf("market: unsupported entry kind %q", entry.Kind)
+	}
+	if entry.Kind == KindPlugin {
+		if entry.ProtocolVersion != ProtocolVersionV2 {
+			return InstallResult{}, fmt.Errorf("market: unsupported plugin protocolVersion %d (want %d)", entry.ProtocolVersion, ProtocolVersionV2)
+		}
+		if rt := strings.TrimSpace(entry.Runtime); rt != "" && !isValidPluginRuntime(rt) {
+			return InstallResult{}, fmt.Errorf("market: unsupported plugin runtime %q", entry.Runtime)
+		}
 	}
 	if !validEntryID(entry.ID) {
 		return InstallResult{}, fmt.Errorf("market: unsafe entry id %q", entry.ID)
@@ -161,7 +166,7 @@ func (s *Store) Install(ctx context.Context, client *Client, entry Entry) (Insta
 	case KindPlugin:
 		return s.commitPluginInstall(entry, staging)
 	default:
-		return InstallResult{}, ErrUnsupportedInstallKind
+		return InstallResult{}, fmt.Errorf("market: unsupported entry kind %q", entry.Kind)
 	}
 }
 
@@ -229,7 +234,7 @@ func (s *Store) commitConnectorInstall(entry Entry, staging string) (InstallResu
 	return InstallResult{Item: item, MCPServers: srvs}, nil
 }
 
-// Uninstall 卸载已安装的市场技能合集或连接器记录，返回原条目以便调用方联动删除对应连接器配置。
+// Uninstall 卸载已安装的市场技能合集、连接器或插件记录，返回原条目以便调用方联动删除对应连接器配置。
 func (s *Store) Uninstall(id string) (InstalledItem, error) {
 	if s == nil || s.rootDir == "" {
 		return InstalledItem{}, errors.New("market: storage unavailable")

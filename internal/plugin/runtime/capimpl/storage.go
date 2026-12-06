@@ -1,0 +1,316 @@
+// storage.go 实现插件设置（settings）、持久 KV（store）、会话 KV（session_store）业务动作、会话数据清理与 vault 隔离密钥加解密。
+package capimpl
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/plugin/host/capgate"
+)
+
+const (
+	pluginDataDirName   = "plugin-data"
+	sessionStoreDirName = "session-store"
+	maxStorageKeyLen    = 256
+)
+
+type kvPayload struct {
+	Key       string          `json:"key"`
+	Value     json.RawMessage `json:"value"`
+	Prefix    string          `json:"prefix"`
+	SessionID string          `json:"sessionId"`
+}
+
+func (r *Router) handleSettings(_ context.Context, req capgate.Request) (json.RawMessage, error) {
+	path, err := r.pluginStorageFile(req.Caller.PluginID, "settings.json")
+	if err != nil {
+		return nil, err
+	}
+	var in kvPayload
+	if err := decodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action == "" {
+		if req.Capability == pluginapi.CapSettingsRead {
+			if strings.TrimSpace(in.Key) != "" {
+				action = "get"
+			} else {
+				action = "all"
+			}
+		} else if len(bytes.TrimSpace(in.Value)) > 0 {
+			action = "set"
+		}
+	}
+	switch action {
+	case "get", "all":
+		if req.Capability != pluginapi.CapSettingsRead {
+			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "settings.write does not permit read action")
+		}
+	case "set", "delete":
+		if req.Capability != pluginapi.CapSettingsWrite {
+			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "settings.read does not permit write action")
+		}
+	default:
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown settings action %q", action))
+	}
+	return r.execAndNotify(req.Caller.PluginID, "settings", "", path, action, in, true)
+}
+
+func (r *Router) handleStore(_ context.Context, req capgate.Request) (json.RawMessage, error) {
+	path, err := r.pluginStorageFile(req.Caller.PluginID, "store.json")
+	if err != nil {
+		return nil, err
+	}
+	var in kvPayload
+	if err := decodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	action, err := normalizeKVAction(req.Action, req.Capability == pluginapi.CapStoreRead, in)
+	if err != nil {
+		return nil, err
+	}
+	return r.execAndNotify(req.Caller.PluginID, "store", "", path, action, in, false)
+}
+
+func (r *Router) handleSessionStore(_ context.Context, req capgate.Request) (json.RawMessage, error) {
+	var in kvPayload
+	if err := decodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	sessionID := firstNonEmpty(req.SessionID, in.SessionID)
+	if sessionID == "" {
+		if tc, ok := r.LookupCall(req.CallID); ok {
+			sessionID = strings.TrimSpace(tc.SessionID)
+		}
+	}
+	if !isSafeSessionID(sessionID) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid or missing sessionId")
+	}
+	path, err := r.pluginSessionFile(req.Caller.PluginID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	action, err := normalizeKVAction(req.Action, req.Capability == pluginapi.CapSessionStoreRead, in)
+	if err != nil {
+		return nil, err
+	}
+	return r.execAndNotify(req.Caller.PluginID, "session_store", sessionID, path, action, in, false)
+}
+
+// DeleteSessionData 在会话删除时清理所有插件下对应的 session-store/<sessionID>.json 文件。
+func (r *Router) DeleteSessionData(sessionID string) error {
+	if r == nil || r.dataDir == "" {
+		return nil
+	}
+	if !isSafeSessionID(sessionID) {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId")
+	}
+	root := filepath.Join(r.dataDir, pluginDataDirName)
+	info, err := os.Lstat(root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin-data root is not a regular directory")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		name := entry.Name()
+		if !isSafePluginID(name) || entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			continue
+		}
+		sessDir := filepath.Join(root, name, sessionStoreDirName)
+		sInfo, sErr := os.Lstat(sessDir)
+		if sErr != nil {
+			if errors.Is(sErr, os.ErrNotExist) {
+				continue
+			}
+			errs = append(errs, sErr)
+			continue
+		}
+		if sInfo.Mode()&os.ModeSymlink != 0 || !sInfo.IsDir() {
+			continue
+		}
+		target := filepath.Join(sessDir, sessionID+".json")
+		unlock := r.lockStore(target)
+		if rErr := os.Remove(target); rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
+			errs = append(errs, rErr)
+		}
+		unlock()
+	}
+	return errors.Join(errs...)
+}
+
+func (r *Router) handleSecretsSeal(_ context.Context, req capgate.Request) (json.RawMessage, error) {
+	if r.vault == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "secrets vault is not configured")
+	}
+	if !isSafePluginID(req.Caller.PluginID) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid caller pluginId")
+	}
+	var in struct {
+		Plaintext string `json:"plaintext"`
+	}
+	if err := decodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	sealed, err := r.vault.PluginSecrets(req.Caller.PluginID).Seal(in.Plaintext)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to seal secret: "+err.Error())
+	}
+	return marshalJSON(map[string]string{"sealed": sealed})
+}
+
+func (r *Router) handleSecretsUnseal(_ context.Context, req capgate.Request) (json.RawMessage, error) {
+	if r.vault == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "secrets vault is not configured")
+	}
+	if !isSafePluginID(req.Caller.PluginID) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid caller pluginId")
+	}
+	var in struct {
+		Sealed string `json:"sealed"`
+	}
+	if err := decodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.Sealed) == "" {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "secrets.unseal requires sealed value")
+	}
+	plain, ok, err := r.vault.PluginSecrets(req.Caller.PluginID).Unseal(in.Sealed)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to unseal secret: "+err.Error())
+	}
+	if !ok {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "secret cannot be unsealed by caller plugin")
+	}
+	return marshalJSON(map[string]string{"plaintext": plain})
+}
+
+func normalizeKVAction(rawAction string, isRead bool, in kvPayload) (string, error) {
+	action := strings.ToLower(strings.TrimSpace(rawAction))
+	if action == "" {
+		if isRead {
+			if strings.TrimSpace(in.Key) != "" {
+				action = "get"
+			} else {
+				action = "list"
+			}
+		} else if len(bytes.TrimSpace(in.Value)) > 0 {
+			action = "set"
+		}
+	}
+	switch action {
+	case "get", "list":
+		if !isRead {
+			return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "write capability does not permit read action")
+		}
+		return action, nil
+	case "set", "delete":
+		if isRead {
+			return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "read capability does not permit write action")
+		}
+		return action, nil
+	default:
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown kv action %q", action))
+	}
+}
+
+func (r *Router) execAndNotify(pluginID, scope, sessionID, path, action string, in kvPayload, allowAll bool) (json.RawMessage, error) {
+	raw, changed, err := r.execJSONKV(path, action, in, allowAll)
+	if err != nil {
+		return nil, err
+	}
+	// 回调在 execJSONKV 释放文件锁之后触发，避免监听方重入读取同一存储文件造成死锁。
+	if changed && r.onStateChanged != nil {
+		r.onStateChanged(pluginID, scope, sessionID, in.Key)
+	}
+	return raw, nil
+}
+
+func (r *Router) execJSONKV(path, action string, in kvPayload, allowAll bool) (json.RawMessage, bool, error) {
+	unlock := r.lockStore(path)
+	defer unlock()
+
+	data, err := readJSONObjectFile(path)
+	if err != nil {
+		return nil, false, err
+	}
+	switch action {
+	case "get":
+		if err := validateStorageKey(in.Key); err != nil {
+			return nil, false, err
+		}
+		v, ok := data[in.Key]
+		if !ok {
+			raw, mErr := marshalJSON(map[string]any{"found": false})
+			return raw, false, mErr
+		}
+		raw, mErr := marshalJSON(map[string]any{"found": true, "value": cloneRaw(v)})
+		return raw, false, mErr
+	case "all":
+		if !allowAll {
+			return nil, false, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unknown kv action")
+		}
+		raw, mErr := marshalJSON(map[string]any{"values": data})
+		return raw, false, mErr
+	case "list":
+		keys := make([]string, 0, len(data))
+		vals := make(map[string]json.RawMessage, len(data))
+		for k, v := range data {
+			if in.Prefix != "" && !strings.HasPrefix(k, in.Prefix) {
+				continue
+			}
+			keys = append(keys, k)
+			vals[k] = cloneRaw(v)
+		}
+		sort.Strings(keys)
+		raw, mErr := marshalJSON(map[string]any{"keys": keys, "values": vals})
+		return raw, false, mErr
+	case "set":
+		if err := validateStorageKey(in.Key); err != nil {
+			return nil, false, err
+		}
+		trimmed := bytes.TrimSpace(in.Value)
+		if len(trimmed) == 0 || !json.Valid(trimmed) {
+			return nil, false, pluginapi.NewError(pluginapi.CodeInvalidArgument, "kv set requires valid JSON value")
+		}
+		data[in.Key] = cloneRaw(trimmed)
+		if err := writeJSONObjectAtomic(path, data); err != nil {
+			return nil, false, err
+		}
+		raw, mErr := marshalJSON(map[string]any{"ok": true})
+		return raw, true, mErr
+	case "delete":
+		if err := validateStorageKey(in.Key); err != nil {
+			return nil, false, err
+		}
+		_, existed := data[in.Key]
+		if existed {
+			delete(data, in.Key)
+			if err := writeJSONObjectAtomic(path, data); err != nil {
+				return nil, false, err
+			}
+		}
+		raw, mErr := marshalJSON(map[string]any{"deleted": existed})
+		return raw, existed, mErr
+	default:
+		return nil, false, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown storage action %q", action))
+	}
+}

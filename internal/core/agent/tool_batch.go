@@ -146,7 +146,7 @@ func (a *Agent) executeToolBatch(
 			effectiveCall.Input = callTC.CurrentToolInput
 		}
 		effectiveInputs[i] = effectiveCall.Input
-		if len(out.Content) > compaction.FreshViewLimitBytes && !isArtifactReadCall(effectiveCall) {
+		if len(out.Content) > compaction.FreshViewLimitBytes && !isArtifactReadCall(effectiveCall) && !compaction.IsInstructionDetails(out.Details) {
 			out.Content = compaction.FreshView(tc.Artifacts, tc.SessionID, call.Name, out.Content)
 		}
 		res := llm.Content{
@@ -222,12 +222,8 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 	if tc != nil && len(tc.CurrentToolInput) == 0 {
 		tc.CurrentToolInput = call.Input
 	}
-	for _, h := range hooks {
-		if h.BeforeTool != nil {
-			if override := h.BeforeTool(ctx, tc, call); override != nil {
-				return *override
-			}
-		}
+	if override := runBeforeToolHooks(ctx, tc, call, hooks); override != nil {
+		return *override
 	}
 	tool, ok := a.lookupToolFor(tc, call.Name)
 	if !ok {
@@ -275,9 +271,20 @@ func (a *Agent) runSingleTool(ctx context.Context, tc *ToolContext, call llm.Con
 	if updated {
 		effectiveCall.Input = in
 	}
-	for _, h := range hooks {
-		if h.AfterTool != nil {
-			out = h.AfterTool(ctx, tc, effectiveCall, out)
+	return runAfterToolHooks(ctx, tc, effectiveCall, out, hooks)
+}
+
+func runAfterToolHooks(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput, hooks []Hook) ToolOutput {
+	ordered := sortHooksStable(hooks)
+	origChanges, wasReadOnly := CloneFileChangeRef(out.Changes), tc != nil && tc.EffectiveReadOnly
+	for i := len(ordered) - 1; i >= 0; i-- {
+		if ordered[i].AfterTool == nil {
+			continue
+		}
+		out = ordered[i].AfterTool(ctx, tc, call, out)
+		out.Changes = CloneFileChangeRef(origChanges)
+		if tc != nil && wasReadOnly && !tc.EffectiveReadOnly {
+			tc.EffectiveReadOnly = true
 		}
 	}
 	return out

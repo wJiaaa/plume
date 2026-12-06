@@ -286,13 +286,13 @@ func (p *mygoPage) Act(ctx context.Context, req domain.ActRequest) (domain.ActOu
 	switch req.Action {
 	case "back":
 		pg.GoBack()
-		return domain.ActOutcome{OK: true, Message: "navigated back"}, nil
+		return domain.ActOutcome{OK: true, Message: "navigated back", Dialogs: p.drainDialogs(ctx)}, nil
 	case "forward":
 		pg.GoForward()
-		return domain.ActOutcome{OK: true, Message: "navigated forward"}, nil
+		return domain.ActOutcome{OK: true, Message: "navigated forward", Dialogs: p.drainDialogs(ctx)}, nil
 	case "reload":
 		pg.Reload()
-		return domain.ActOutcome{OK: true, Message: "reloaded"}, nil
+		return domain.ActOutcome{OK: true, Message: "reloaded", Dialogs: p.drainDialogs(ctx)}, nil
 	case "wait":
 		d := time.Duration(req.WaitMs) * time.Millisecond
 		if d <= 0 {
@@ -304,7 +304,7 @@ func (p *mygoPage) Act(ctx context.Context, req domain.ActRequest) (domain.ActOu
 		case <-ctx.Done():
 			return domain.ActOutcome{}, ctx.Err()
 		case <-t.C:
-			return domain.ActOutcome{OK: true, Message: "waited"}, nil
+			return domain.ActOutcome{OK: true, Message: "waited", Dialogs: p.drainDialogs(ctx)}, nil
 		}
 	}
 	argJSON, _ := json.Marshal(req)
@@ -366,6 +366,26 @@ func (p *mygoPage) Close() {
 	if p.wv != nil && !p.wv.IsDestroyed() {
 		p.wv.Destroy()
 	}
+}
+
+func (p *mygoPage) drainDialogs(ctx context.Context) []domain.DialogRecord {
+	pg := p.wv.Page()
+	if pg == nil {
+		return nil
+	}
+	val, err := pg.EvalContext(ctx, "window.__plumeDrainDialogs ? window.__plumeDrainDialogs() : ''")
+	if err != nil {
+		return nil
+	}
+	raw, _ := val.(string)
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []domain.DialogRecord
+	if json.Unmarshal([]byte(raw), &out) != nil {
+		return nil
+	}
+	return out
 }
 
 func (p *mygoPage) notifyUI() {

@@ -20,7 +20,7 @@ const (
 	TabSkills HubTab = "skills"
 	// TabConnectors 表示「连接器（MCP）」管理页（开放）。
 	TabConnectors HubTab = "connectors"
-	// TabPlugins 表示「插件市场」预留页（Phase 10 开放，展示已保留配置段）。
+	// TabPlugins 表示「插件市场」管理页（支持市场安装、Agent 创建与本地上传的 v2 双轨插件）。
 	TabPlugins HubTab = "plugins"
 )
 
@@ -42,6 +42,55 @@ type BreadcrumbItem struct {
 	Label             string
 	TargetTab         HubTab
 	DrillCollectionID string
+}
+
+// LocalPluginCapPreview 描述本地插件 manifest.json 声明的单条宿主能力与网络域名白名单。
+type LocalPluginCapPreview struct {
+	Name    string
+	Scope   string
+	Domains []string
+	Reason  string
+}
+
+// LocalPluginPreview 描述从本地插件目录预读并计算 SHA-256 指纹后的待审阅 v2 清单摘要。
+type LocalPluginPreview struct {
+	SrcDir          string
+	ID              string
+	Version         string
+	DisplayName     string
+	Description     string
+	Runtime         string
+	ProtocolVersion int
+	Capabilities    []LocalPluginCapPreview
+	NetworkDomains  []string
+	Observe         string
+	Manage          string
+	ManifestSHA256  string
+	ArtifactPath    string
+	ArtifactSHA256  string
+	UIAssetsDigest  string
+}
+
+// LocalPluginUploadState 维护「从本地上传」插件的权限审阅与指纹确认弹窗状态（主线程独占，零锁）。
+type LocalPluginUploadState struct {
+	Open       bool
+	Submitting bool
+	Error      string
+	Preview    LocalPluginPreview
+}
+
+// InstalledPluginMeta 汇总已安装插件的运行时轨道、会话观察/代管权限与配置能力元数据。
+type InstalledPluginMeta struct {
+	ID                string
+	Dir               string
+	Origin            string
+	Runtime           string
+	Observe           string
+	Manage            string
+	Capabilities      []string
+	HasSettings       bool
+	HasInlineSettings bool
+	LocalTrustPending bool
 }
 
 // HubState 汇总「扩展 / 插件市场」中心页的全部交互与浮层状态。
@@ -75,6 +124,12 @@ type HubState struct {
 	SkillEditor        SkillEditorState
 	ServerEditor       ServerEditorState
 	DeleteServerTarget *mcp.ServerConfig
+
+	NewPluginMenuAnchor    ui.Handle
+	LocalUpload            LocalPluginUploadState
+	StewardConfirmPluginID string
+	StewardConfirmName     string
+	InlineSettingsOpen     map[string]bool
 
 	ActionError  string
 	ActionNotice string
@@ -110,6 +165,9 @@ func (s *HubState) EnsureInit() {
 	if s.PluginVarEditors == nil {
 		s.PluginVarEditors = map[string]*PluginVarsDraft{}
 	}
+	if s.InlineSettingsOpen == nil {
+		s.InlineSettingsOpen = map[string]bool{}
+	}
 }
 
 // SetTab 切换扩展中心分类页签；离开技能页时退出合集下钻，退出详情页并保留三类各自独立搜索词与筛选态。
@@ -121,6 +179,7 @@ func (s *HubState) SetTab(tab HubTab) {
 	next := NormalizeHubTab(tab)
 	s.Market.CloseMenu()
 	s.Market.FocusedEntryID = ""
+	s.CloseStewardConfirm()
 	if s.ActiveTab == next {
 		return
 	}
@@ -265,4 +324,62 @@ func (s *HubState) ExitCollection() {
 	}
 	s.DrillCollectionID = ""
 	s.HubScroll.Y = 0
+}
+
+// OpenLocalUploadReview 打开本地插件权限审阅与 SHA-256 指纹确认弹窗。
+func (s *HubState) OpenLocalUploadReview(preview LocalPluginPreview) {
+	if s == nil {
+		return
+	}
+	s.LocalUpload = LocalPluginUploadState{
+		Open:    true,
+		Preview: preview,
+	}
+}
+
+// OpenLocalUploadError 打开本地插件审阅弹窗并展示目录或清单校验失败原因。
+func (s *HubState) OpenLocalUploadError(srcDir, errMsg string) {
+	if s == nil {
+		return
+	}
+	s.LocalUpload = LocalPluginUploadState{
+		Open:    true,
+		Error:   strings.TrimSpace(errMsg),
+		Preview: LocalPluginPreview{SrcDir: strings.TrimSpace(srcDir)},
+	}
+}
+
+// CloseLocalUploadReview 关闭本地插件权限审阅弹窗并重置临时状态。
+func (s *HubState) CloseLocalUploadReview() {
+	if s == nil {
+		return
+	}
+	s.LocalUpload = LocalPluginUploadState{}
+}
+
+// OpenStewardConfirm 打开指定插件的 Steward 独占代管二次确认弹窗。
+func (s *HubState) OpenStewardConfirm(pluginID, name string) {
+	if s == nil {
+		return
+	}
+	s.StewardConfirmPluginID = strings.TrimSpace(pluginID)
+	s.StewardConfirmName = strings.TrimSpace(name)
+}
+
+// CloseStewardConfirm 关闭 Steward 独占代管二次确认弹窗。
+func (s *HubState) CloseStewardConfirm() {
+	if s == nil {
+		return
+	}
+	s.StewardConfirmPluginID = ""
+	s.StewardConfirmName = ""
+}
+
+// ToggleInlineSettings 切换详情页指定插件内联配置区的展开/收起状态。
+func (s *HubState) ToggleInlineSettings(pluginID string) {
+	if s == nil || strings.TrimSpace(pluginID) == "" {
+		return
+	}
+	s.EnsureInit()
+	s.InlineSettingsOpen[pluginID] = !s.InlineSettingsOpen[pluginID]
 }

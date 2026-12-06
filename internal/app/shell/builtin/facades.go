@@ -10,8 +10,8 @@ import (
 	opsnativeui "plume/internal/app/shell/builtin/ops/nativeui"
 	"plume/internal/app/shell/builtin/ops/screenshot"
 	vcsworktree "plume/internal/app/shell/builtin/vcs/worktree"
-	webbrowser "plume/internal/app/shell/builtin/web/browser"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -28,15 +28,23 @@ func enabledPlugin[T any](a *state.App, id string) (T, bool) {
 	return typed, ok
 }
 
-// OpenURL 优先将外链或本地 .html 路由至已启用的内置浏览器插件，未启用时回落至宿主外部链接打开器。
+// OpenURL 按优先级遍历标准 LinkOpenerContributor 槽位路由外链或本地 .html；
+// 首个返回 handled=true 的贡献者接管（含高优先级外部插件与内置浏览器），均未接管时回落至宿主外部链接打开器。
 func OpenURL(
 	a *state.App,
 	rawURL, sessionID string,
 	forceExternal bool,
 	fallback func(rawURL, sessionID string, forceExternal bool) error,
 ) error {
-	if bp, ok := enabledPlugin[*webbrowser.Plugin](a, "plume.browser"); ok {
-		return bp.OpenURL(rawURL, sessionID, forceExternal)
+	if a != nil && a.RT != nil && a.RT.Plugins != nil {
+		for _, opener := range a.RT.Plugins.LinkOpeners() {
+			if opener == nil {
+				continue
+			}
+			if handled, err := opener.OpenLink(rawURL, sessionID, forceExternal); handled {
+				return err
+			}
+		}
 	}
 	if fallback != nil {
 		return fallback(rawURL, sessionID, forceExternal)
@@ -73,12 +81,55 @@ func SessionWorktreeMark(a *state.App, sessionID string) (branch string, detache
 	return "", false, false, false
 }
 
-// WorktreeDeleteWarning 探测指定会话关联 Worktree 的未提交改动与未合并提交数。
-func WorktreeDeleteWarning(a *state.App, sessionID string) (uncommitted []string, unmerged int, branch string, ok bool) {
-	if wp, ok := enabledPlugin[*vcsworktree.Plugin](a, vcsworktree.PluginID); ok {
-		return wp.WorktreeDeleteWarning(sessionID)
+// CollectSessionDeleteNotes 遍历所有已启用的 DeleteNoteContributor，聚合删除指定会话前的结构化风险提示。
+func CollectSessionDeleteNotes(a *state.App, sessionID string) []stateplugins.SessionDeleteNote {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return nil
 	}
-	return nil, 0, "", false
+	var notes []stateplugins.SessionDeleteNote
+	for _, contrib := range a.RT.Plugins.DeleteNoteContributors() {
+		if contrib == nil {
+			continue
+		}
+		if note, ok := contrib.SessionDeleteNote(sessionID); ok {
+			notes = append(notes, note)
+		}
+	}
+	return notes
+}
+
+// WorktreeDeleteWarning 探测指定会话删除前的未提交改动与未合并提交数（保持既有签名兼容，底层经标准 DeleteNoteContributor 槽位动态聚合）。
+func WorktreeDeleteWarning(a *state.App, sessionID string) (uncommitted []string, unmerged int, branch string, ok bool) {
+	notes := CollectSessionDeleteNotes(a, sessionID)
+	if len(notes) == 0 {
+		return nil, 0, "", false
+	}
+	for _, note := range notes {
+		if len(note.Uncommitted) > 0 || note.Unmerged > 0 || strings.TrimSpace(note.Branch) != "" {
+			if branch == "" {
+				branch = note.Branch
+			}
+			uncommitted = append(uncommitted, note.Uncommitted...)
+			unmerged += note.Unmerged
+			ok = true
+		}
+	}
+	if ok {
+		return uncommitted, unmerged, branch, true
+	}
+	first := notes[0]
+	label := strings.TrimSpace(first.Branch)
+	if label == "" {
+		label = strings.TrimSpace(first.Title)
+	}
+	if label == "" {
+		label = strings.TrimSpace(first.PluginID)
+	}
+	var items []string
+	if detail := strings.TrimSpace(first.Detail); detail != "" {
+		items = []string{detail}
+	}
+	return items, 0, label, true
 }
 
 // PrepareSessionWorktreeBeforeSend 在首轮发送前按项目设置创建会话隔离 Worktree。
@@ -97,11 +148,22 @@ func RestoreSessionWorktreeIfNeeded(a *state.App, sessionID string) (string, err
 	return "", nil
 }
 
-// BuildWorktreeComposerBar 在工作区栏渲染当前会话的 Worktree 签菜单与失败提醒。
-func BuildWorktreeComposerBar(a *state.App, c *ui.Context, pal theme.Palette, sessionID string) {
-	if wp, ok := enabledPlugin[*vcsworktree.Plugin](a, vcsworktree.PluginID); ok {
-		wp.BuildWorktreeComposerBar(c, pal, sessionID)
+// BuildComposerChips 按确定性顺序渲染所有已启用 ComposerChipContributor 在输入框工具区贡献的状态小签。
+func BuildComposerChips(a *state.App, c *ui.Context, pal theme.Palette, sessionID string) {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return
 	}
+	for _, contrib := range a.RT.Plugins.ComposerChipContributors() {
+		if contrib == nil {
+			continue
+		}
+		contrib.BuildComposerChips(c, pal, sessionID)
+	}
+}
+
+// BuildWorktreeComposerBar 在工作区栏渲染输入框扩展状态签（保持既有签名兼容，底层路由至标准 ComposerChipContributor 槽位）。
+func BuildWorktreeComposerBar(a *state.App, c *ui.Context, pal theme.Palette, sessionID string) {
+	BuildComposerChips(a, c, pal, sessionID)
 }
 
 // SessionHasWorktree 报告指定会话是否存在活跃工作树记录（不含建树失败记录），供工作区栏互斥隐藏分支签。

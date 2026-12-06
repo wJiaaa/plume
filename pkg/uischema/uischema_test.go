@@ -2,166 +2,323 @@ package uischema
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
-func TestDecodeFourGoldenSurfaces(t *testing.T) {
-	// 规格第 4 节原文设置文档金样。
-	specSettings := `{"schemaVersion":1,"kind":"settings","id":"display","title":"显示","fields":[{"kind":"toggle","id":"compact","label":"紧凑模式","value":false}],"actions":[{"id":"save","label":"保存","style":"primary"}]}`
-	doc, err := Decode([]byte(specSettings))
+func TestSchemaV2JSONFileValid(t *testing.T) {
+	raw, err := os.ReadFile("ui-v2.schema.json")
 	if err != nil {
-		t.Fatalf("spec settings golden failed: %v", err)
+		t.Fatalf("read ui-v2.schema.json failed: %v", err)
 	}
-	if doc.Kind != KindSettings || len(doc.Fields) != 1 || doc.Fields[0].Value != false {
-		t.Fatalf("unexpected settings doc: %+v", doc)
-	}
-
-	card := `{
-		"schemaVersion":1,"kind":"card","id":"summary","title":"摘要",
-		"body":[{"kind":"text","text":"已完成检查"},{"kind":"badge","text":"正常"}],
-		"actions":[{"id":"refresh","label":"刷新"}]
-	}`
-	cdoc, err := Decode([]byte(card))
+	root, err := strictjson.Parse(raw, 32)
 	if err != nil {
-		t.Fatalf("card golden failed: %v", err)
+		t.Fatalf("ui-v2.schema.json is not valid strict JSON: %v", err)
 	}
-	if cdoc.Body[1].EffectiveTone() != ToneNeutral || cdoc.Actions[0].EffectiveStyle() != StyleSecondary {
-		t.Fatalf("default tone/style not applied: %+v", cdoc)
+	props := root.Get("properties")
+	if props == nil {
+		t.Fatal("missing properties in ui-v2.schema.json")
 	}
-
-	panel := `{
-		"schemaVersion":1,"kind":"panel","id":"inspector","title":"检查器",
-		"body":[{"kind":"badge","text":"警告","tone":"warning"},{"kind":"text","text":"细节文本"}]
-	}`
-	if _, err := Decode([]byte(panel)); err != nil {
-		t.Fatalf("panel golden failed: %v", err)
+	sv := props.Get("schemaVersion")
+	if sv == nil {
+		t.Fatal("missing schemaVersion property")
 	}
-
-	form := `{
-		"schemaVersion":1,"kind":"form","id":"filter","title":"过滤条件",
-		"fields":[
-			{"kind":"text","id":"query","label":"关键词","required":true,"value":"plume"},
-			{"kind":"toggle","id":"case_sensitive","label":"区分大小写","value":false},
-			{"kind":"select","id":"scope","label":"范围","value":"all","options":[{"id":"all","label":"全部"},{"id":"open","label":"仅打开"}]}
-		],
-		"actions":[{"id":"apply","label":"应用","style":"primary"},{"id":"reset","label":"重置"}]
-	}`
-	if _, err := Decode([]byte(form)); err != nil {
-		t.Fatalf("form golden failed: %v", err)
+	c, err := sv.Get("const").AsInt64()
+	if err != nil || c != SchemaVersion {
+		t.Fatalf("unexpected schemaVersion const: %v (err=%v)", c, err)
 	}
 }
 
-func TestDecodeRejectsInvalidDocuments(t *testing.T) {
+func TestDecodeDocumentAllNativeSlotsAndNodes(t *testing.T) {
+	// 覆盖全部 12 类原生节点的综合嵌套文档。
+	raw := `{
+		"schemaVersion": 2,
+		"slot": "native_settings",
+		"id": "jira_cfg",
+		"title": "Jira 连接配置",
+		"subtitle": "凭据经宿主插件保险库加密保存",
+		"priority": 10,
+		"badge": "已连接",
+		"icon": "plug",
+		"tooltip": "点击配置连接参数",
+		"nodes": [
+			{"kind": "callout", "title": "提示", "text": "请使用只读 API Token", "tone": "info", "icon": "info", "children": [
+				{"kind": "text", "text": "文档地址", "href": "https://example.com/docs", "muted": true}
+			]},
+			{"kind": "row", "gap": 8, "align": "center", "wrap": true, "children": [
+				{"kind": "badge", "text": "v2", "tone": "success", "icon": "check"},
+				{"kind": "kv", "key": "站点", "value": "jira.example.com", "mono": true, "href": "https://jira.example.com"}
+			]},
+			{"kind": "divider", "label": "连接参数"},
+			{"kind": "stack", "gap": 6, "align": "stretch", "children": [
+				{"kind": "input", "id": "base_url", "label": "服务地址", "value": "https://jira.example.com", "placeholder": "https://...", "required": true},
+				{"kind": "input", "id": "api_token", "label": "API 令牌", "secret": true, "required": true},
+				{"kind": "toggle", "id": "auto_sync", "label": "自动同步", "value": false},
+				{"kind": "select", "id": "scope", "label": "拉取范围", "value": "assigned", "options": [
+					{"id": "assigned", "label": "指派给我"},
+					{"id": "all", "label": "全部项目"}
+				]},
+				{"kind": "progress", "label": "索引进度", "value": 64, "max": 100, "tone": "info"}
+			]},
+			{"kind": "row", "gap": 8, "align": "end", "children": [
+				{"kind": "button", "id": "reset", "label": "重置", "style": "ghost"},
+				{"kind": "button", "id": "save", "label": "保存", "style": "primary", "requiresGesture": true}
+			]}
+		]
+	}`
+
+	doc, err := DecodeDocument([]byte(raw))
+	if err != nil {
+		t.Fatalf("DecodeDocument golden failed: %v", err)
+	}
+	if doc.SchemaVersion != 2 || doc.Slot != SlotNativeSettings || len(doc.Nodes) != 5 {
+		t.Fatalf("unexpected decoded document: %+v", doc)
+	}
+	if doc.Nodes[3].Children[2].Kind != NodeToggle {
+		t.Fatalf("expected toggle node, got %+v", doc.Nodes[3].Children[2])
+	}
+	if bv, ok := doc.Nodes[3].Children[2].BoolValue(); !ok || bv {
+		t.Fatalf("expected toggle value=false, got (%v, %v)", bv, ok)
+	}
+	if sv, ok := doc.Nodes[3].Children[1].StringValue(); !ok || sv != "" {
+		t.Fatalf("expected omitted input value default empty string, got (%q, %v)", sv, ok)
+	}
+	if nv, ok := doc.Nodes[3].Children[4].NumberValue(); !ok || nv != 64 {
+		t.Fatalf("expected progress value 64, got (%v, %v)", nv, ok)
+	}
+
+	// 验证深拷贝不会互相污染。
+	cp := doc.Clone()
+	cp.Nodes[3].Children[3].Options[0].Label = "已修改"
+	if doc.Nodes[3].Children[3].Options[0].Label == "已修改" {
+		t.Fatal("Document.Clone shared Options slice with original")
+	}
+
+	// 验证 env_section 支持 position，以及其余全部原生轻槽位可作为最小文档解码。
+	nativeSlots := []SlotKind{
+		SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
+		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
+		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote,
+	}
+	for _, slot := range nativeSlots {
+		d := Document{
+			SchemaVersion: SchemaVersion,
+			Slot:          slot,
+			ID:            "slot_doc",
+			Title:         "状态",
+		}
+		if slot == SlotEnvSection {
+			d.Position = EnvPositionBeforeTools
+		}
+		data, err := json.Marshal(d)
+		if err != nil {
+			t.Fatalf("marshal %s failed: %v", slot, err)
+		}
+		decoded, err := DecodeDocument(data)
+		if err != nil {
+			t.Fatalf("DecodeDocument %s failed: %v", slot, err)
+		}
+		if decoded.Slot != slot {
+			t.Fatalf("slot mismatch: got %q want %q", decoded.Slot, slot)
+		}
+	}
+}
+
+func TestDecodeDocumentRejectsV1AndInvalidCases(t *testing.T) {
+	// 构造深度 = 9（超 MaxNodeDepth = 8）的合法 JSON 节点树。
+	deepNodes := `{"kind":"text","text":"leaf"}`
+	for i := 0; i < MaxNodeDepth; i++ {
+		deepNodes = `{"kind":"stack","children":[` + deepNodes + `]}`
+	}
+	deepDoc := `{"schemaVersion":2,"slot":"env_section","id":"deep","title":"深","nodes":[` + deepNodes + `]}`
+
+	// 构造恰好深度 = 8 的文档，确认边界允许。
+	okDeepNodes := `{"kind":"text","text":"leaf"}`
+	for i := 0; i < MaxNodeDepth-1; i++ {
+		okDeepNodes = `{"kind":"stack","children":[` + okDeepNodes + `]}`
+	}
+	okDeepDoc := `{"schemaVersion":2,"slot":"env_section","id":"ok_deep","title":"边界","nodes":[` + okDeepNodes + `]}`
+	if _, err := DecodeDocument([]byte(okDeepDoc)); err != nil {
+		t.Fatalf("depth %d should be valid, got error: %v", MaxNodeDepth, err)
+	}
+
+	// 构造总节点数 = 128（合法）与 129（拒绝）。
+	node128 := make([]string, MaxNodes)
+	for i := range node128 {
+		node128[i] = `{"kind":"divider"}`
+	}
+	okCountDoc := `{"schemaVersion":2,"slot":"env_section","id":"n128","title":"上限","nodes":[` + strings.Join(node128, ",") + `]}`
+	if _, err := DecodeDocument([]byte(okCountDoc)); err != nil {
+		t.Fatalf("count %d should be valid, got error: %v", MaxNodes, err)
+	}
+	tooManyDoc := `{"schemaVersion":2,"slot":"env_section","id":"n129","title":"超限","nodes":[` + strings.Join(append(node128, `{"kind":"divider"}`), ",") + `]}`
+
 	cases := []struct {
 		name string
 		raw  string
 	}{
 		{"empty", ""},
-		{"too_large", `{"schemaVersion":1,"kind":"card","id":"a","title":"t","body":[{"kind":"text","text":"` + strings.Repeat("x", MaxDocumentBytes) + `"}]}`},
-		{"invalid_utf8", "{\"schemaVersion\":1,\"kind\":\"card\",\"id\":\"a\",\"title\":\"\xff\",\"body\":[{\"kind\":\"text\",\"text\":\"x\"}]}"},
-		{"duplicate_key", `{"schemaVersion":1,"schemaVersion":1,"kind":"card","id":"a","title":"t","body":[{"kind":"text","text":"x"}]}`},
-		{"trailing_value", `{"schemaVersion":1,"kind":"card","id":"a","title":"t","body":[{"kind":"text","text":"x"}]}{}`},
-		{"unknown_field", `{"schemaVersion":1,"kind":"card","id":"a","title":"t","extra":1,"body":[{"kind":"text","text":"x"}]}`},
-		{"null_field", `{"schemaVersion":1,"kind":"card","id":"a","title":"t","actions":null,"body":[{"kind":"text","text":"x"}]}`},
-		{"card_with_fields", `{"schemaVersion":1,"kind":"card","id":"a","title":"t","body":[{"kind":"text","text":"x"}],"fields":[]}`},
-		{"card_without_body", `{"schemaVersion":1,"kind":"card","id":"a","title":"t"}`},
-		{"form_with_body", `{"schemaVersion":1,"kind":"form","id":"a","title":"t","body":[],"fields":[{"kind":"toggle","id":"f","label":"F","value":false}],"actions":[{"id":"ok","label":"OK"}]}`},
-		{"form_without_actions", `{"schemaVersion":1,"kind":"form","id":"a","title":"t","fields":[{"kind":"toggle","id":"f","label":"F","value":false}]}`},
-		{"text_block_with_tone", `{"schemaVersion":1,"kind":"card","id":"a","title":"t","body":[{"kind":"text","text":"x","tone":"info"}]}`},
-		{"badge_text_too_long", `{"schemaVersion":1,"kind":"card","id":"a","title":"t","body":[{"kind":"badge","text":"` + strings.Repeat("a", MaxLabelRunes+1) + `"}]}`},
-		{"duplicate_field_id", `{"schemaVersion":1,"kind":"form","id":"a","title":"t","fields":[{"kind":"toggle","id":"dup","label":"A","value":true},{"kind":"toggle","id":"dup","label":"B","value":false}],"actions":[{"id":"ok","label":"OK"}]}`},
-		{"duplicate_action_id", `{"schemaVersion":1,"kind":"card","id":"a","title":"t","body":[{"kind":"text","text":"x"}],"actions":[{"id":"go","label":"A"},{"id":"go","label":"B"}]}`},
-		{"duplicate_option_id", `{"schemaVersion":1,"kind":"form","id":"a","title":"t","fields":[{"kind":"select","id":"s","label":"S","value":"x","options":[{"id":"x","label":"X"},{"id":"x","label":"X2"}]}],"actions":[{"id":"ok","label":"OK"}]}`},
-		{"select_value_not_in_options", `{"schemaVersion":1,"kind":"form","id":"a","title":"t","fields":[{"kind":"select","id":"s","label":"S","value":"z","options":[{"id":"x","label":"X"}]}],"actions":[{"id":"ok","label":"OK"}]}`},
-		{"two_primary_actions", `{"schemaVersion":1,"kind":"card","id":"a","title":"t","body":[{"kind":"text","text":"x"}],"actions":[{"id":"a","label":"A","style":"primary"},{"id":"b","label":"B","style":"primary"}]}`},
-		{"text_field_with_options", `{"schemaVersion":1,"kind":"form","id":"a","title":"t","fields":[{"kind":"text","id":"q","label":"Q","value":"v","options":[]}],"actions":[{"id":"ok","label":"OK"}]}`},
-		{"toggle_with_string_value", `{"schemaVersion":1,"kind":"form","id":"a","title":"t","fields":[{"kind":"toggle","id":"q","label":"Q","value":"false"}],"actions":[{"id":"ok","label":"OK"}]}`},
-		{"deep_nesting", strings.Repeat(`{"a":`, 18) + `1` + strings.Repeat(`}`, 18)},
+		{"reject_schema_v1", `{"schemaVersion":1,"slot":"composer_chip","id":"old","title":"旧版"}`},
+		{"reject_schema_v3", `{"schemaVersion":3,"slot":"composer_chip","id":"future","title":"新版"}`},
+		{"reject_v1_kind_field", `{"schemaVersion":2,"kind":"card","slot":"composer_chip","id":"old","title":"旧"}`},
+		{"reject_html_slot_in_doc", `{"schemaVersion":2,"slot":"panel","id":"p1","title":"面板"}`},
+		{"reject_unknown_slot", `{"schemaVersion":2,"slot":"sidebar","id":"p1","title":"未知"}`},
+		{"too_large", `{"schemaVersion":2,"slot":"welcome_line","id":"big","title":"大","nodes":[{"kind":"text","text":"` + strings.Repeat("a", MaxDocumentBytes) + `"}]}`},
+		{"invalid_utf8", "{\"schemaVersion\":2,\"slot\":\"welcome_line\",\"id\":\"u\",\"title\":\"\xff\"}"},
+		{"duplicate_key", `{"schemaVersion":2,"schemaVersion":2,"slot":"welcome_line","id":"u","title":"x"}`},
+		{"trailing_value", `{"schemaVersion":2,"slot":"welcome_line","id":"u","title":"x"}{}`},
+		{"unknown_field", `{"schemaVersion":2,"slot":"welcome_line","id":"u","title":"x","extra":true}`},
+		{"null_field", `{"schemaVersion":2,"slot":"welcome_line","id":"u","title":"x","nodes":null}`},
+		{"position_on_non_env_slot", `{"schemaVersion":2,"slot":"turn_footer","id":"tf","title":"尾","position":"top"}`},
+		{"invalid_env_position", `{"schemaVersion":2,"slot":"env_section","id":"es","title":"环","position":"left"}`},
+		{"empty_content_doc", `{"schemaVersion":2,"slot":"composer_chip","id":"empty"}`},
+		{"native_settings_without_nodes", `{"schemaVersion":2,"slot":"native_settings","id":"ns","title":"设置"}`},
+		{"control_char_in_title", `{"schemaVersion":2,"slot":"welcome_line","id":"c","title":"bad\u0007title"}`},
+		{"exceed_node_depth", deepDoc},
+		{"exceed_max_nodes", tooManyDoc},
+		{"duplicate_control_id_nested", `{"schemaVersion":2,"slot":"native_settings","id":"dup","title":"重复","nodes":[{"kind":"input","id":"same","label":"A"},{"kind":"stack","children":[{"kind":"toggle","id":"same","label":"B","value":true}]}]}`},
+		{"unsafe_href_javascript", `{"schemaVersion":2,"slot":"turn_footer","id":"xss","title":"t","nodes":[{"kind":"text","text":"click","href":"javascript:alert(1)"}]}`},
+		{"unsafe_href_data", `{"schemaVersion":2,"slot":"turn_footer","id":"xss2","title":"t","nodes":[{"kind":"button","id":"go","label":"go","href":"data:text/html,<h1>x</h1>"}]}`},
+		{"unsafe_href_file", `{"schemaVersion":2,"slot":"turn_footer","id":"xss3","title":"t","nodes":[{"kind":"kv","key":"k","value":"v","href":"file:///etc/passwd"}]}`},
+		{"cross_kind_field_text_id", `{"schemaVersion":2,"slot":"turn_footer","id":"ck","title":"t","nodes":[{"kind":"text","id":"bad","text":"hi"}]}`},
+		{"select_value_not_in_options", `{"schemaVersion":2,"slot":"native_settings","id":"sel","title":"s","nodes":[{"kind":"select","id":"m","label":"M","value":"missing","options":[{"id":"a","label":"A"}]}]}`},
+		{"progress_out_of_range", `{"schemaVersion":2,"slot":"composer_above","id":"pr","title":"p","nodes":[{"kind":"progress","value":120,"max":100}]}`},
+		{"progress_zero_max", `{"schemaVersion":2,"slot":"composer_above","id":"pr0","title":"p","nodes":[{"kind":"progress","value":0,"max":0}]}`},
+		{"empty_row_children", `{"schemaVersion":2,"slot":"composer_above","id":"er","title":"r","nodes":[{"kind":"row","children":[]}]}`},
+		{"callout_without_content", `{"schemaVersion":2,"slot":"composer_above","id":"co","title":"c","nodes":[{"kind":"callout","title":"空"}]}`},
 	}
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := Decode([]byte(tc.raw)); err == nil {
+			if _, err := DecodeDocument([]byte(tc.raw)); err == nil {
 				t.Fatalf("expected error for %s, got nil", tc.name)
 			}
 		})
 	}
 }
 
-func TestValidateAction(t *testing.T) {
-	formDoc := Document{
-		SchemaVersion: 1,
-		Kind:          KindForm,
+func TestDocumentValidateRejectsStructBypass(t *testing.T) {
+	// 直接构造 Go 结构体也必须拒绝 schemaVersion=1、跨类字段与危险 URI。
+	if err := (Document{SchemaVersion: 1, Slot: SlotComposerChip, ID: "a", Title: "A"}).Validate(); err == nil {
+		t.Fatal("expected schemaVersion=1 struct to fail Validate")
+	}
+	if err := (Document{
+		SchemaVersion: SchemaVersion,
+		Slot:          SlotTurnFooter,
+		ID:            "a",
+		Title:         "A",
+		Nodes:         []Node{{Kind: NodeText, Text: "hi", Required: true}},
+	}).Validate(); err == nil {
+		t.Fatal("expected disallowed cross-kind field on struct to fail Validate")
+	}
+	if err := (Document{
+		SchemaVersion: SchemaVersion,
+		Slot:          SlotComposerAbove,
+		ID:            "p",
+		Title:         "进度",
+		Nodes:         []Node{{Kind: NodeProgress, Indeterminate: true}},
+	}).Validate(); err != nil {
+		t.Fatalf("indeterminate progress should pass Validate: %v", err)
+	}
+}
+
+func TestDecodeAndValidateActionEvent(t *testing.T) {
+	doc := Document{
+		SchemaVersion: SchemaVersion,
+		Slot:          SlotNativeSettings,
 		ID:            "cfg",
 		Title:         "配置",
-		Fields: []Field{
-			{Kind: FieldText, ID: "name", Label: "名称", Required: true, Value: "init"},
-			{Kind: FieldToggle, ID: "enabled", Label: "启用", Required: true, Value: false},
-			{Kind: FieldSelect, ID: "mode", Label: "模式", Value: "fast", Options: []Option{
-				{ID: "fast", Label: "快"},
-				{ID: "safe", Label: "稳"},
-			}},
+		Nodes: []Node{
+			{
+				Kind: NodeStack,
+				Children: []Node{
+					{Kind: NodeInput, ID: "name", Label: "名称", Required: true, Value: "init"},
+					{Kind: NodeToggle, ID: "enabled", Label: "启用", Value: false},
+					{Kind: NodeSelect, ID: "mode", Label: "模式", Value: "fast", Options: []Option{
+						{ID: "fast", Label: "快"},
+						{ID: "safe", Label: "稳"},
+					}},
+				},
+			},
+			{
+				Kind: NodeRow,
+				Children: []Node{
+					{Kind: NodeButton, ID: "submit", Label: "提交", Style: StylePrimary, RequiresGesture: true},
+					{Kind: NodeButton, ID: "disabled_btn", Label: "禁用", Disabled: true},
+				},
+			},
 		},
-		Actions: []Action{{ID: "submit", Label: "提交", Style: StylePrimary}},
 	}
 
-	// 合法提交：false 是有效开关值。
-	okEvent := ActionEvent{
-		DocumentID: "cfg",
-		Revision:   1,
-		ActionID:   "submit",
-		Values: map[string]json.RawMessage{
-			"name":    json.RawMessage(`"plume"`),
-			"enabled": json.RawMessage(`false`),
-			"mode":    json.RawMessage(`"safe"`),
-		},
+	rawEv := `{"documentId":"cfg","slot":"native_settings","revision":2,"actionId":"submit","gestureToken":"gt:click-001","values":{"name":"plume","enabled":false,"mode":"safe"}}`
+	ev, err := DecodeActionEvent([]byte(rawEv))
+	if err != nil {
+		t.Fatalf("DecodeActionEvent valid failed: %v", err)
 	}
-	if err := ValidateAction(formDoc, okEvent); err != nil {
-		t.Fatalf("expected valid action event, got %v", err)
+	if ev.Slot != SlotNativeSettings || ev.GestureToken != "gt:click-001" {
+		t.Fatalf("unexpected decoded ActionEvent: %+v", ev)
+	}
+	if err := ValidateAction(doc, ev); err != nil {
+		t.Fatalf("ValidateAction valid failed: %v", err)
 	}
 
-	// 反例集合。
+	// 验证 nil Values 序列化为 {} 而非 null。
+	chipDoc := Document{SchemaVersion: SchemaVersion, Slot: SlotComposerChip, ID: "quick_chip", Title: "快捷"}
+	chipEv := ActionEvent{DocumentID: "quick_chip", Slot: SlotComposerChip, Revision: 1, ActionID: "quick_chip"}
+	if err := ValidateAction(chipDoc, chipEv); err != nil {
+		t.Fatalf("chip self-action should succeed: %v", err)
+	}
+	marshaled, err := json.Marshal(chipEv)
+	if err != nil {
+		t.Fatalf("Marshal ActionEvent failed: %v", err)
+	}
+	if !strings.Contains(string(marshaled), `"values":{}`) {
+		t.Fatalf("expected empty values object {}, got %s", string(marshaled))
+	}
+
 	badEvents := []struct {
 		name string
 		ev   ActionEvent
 	}{
-		{"wrong_doc_id", ActionEvent{DocumentID: "other", Revision: 1, ActionID: "submit", Values: okEvent.Values}},
-		{"zero_revision", ActionEvent{DocumentID: "cfg", Revision: 0, ActionID: "submit", Values: okEvent.Values}},
-		{"unknown_action", ActionEvent{DocumentID: "cfg", Revision: 1, ActionID: "hack", Values: okEvent.Values}},
-		{"missing_field", ActionEvent{DocumentID: "cfg", Revision: 1, ActionID: "submit", Values: map[string]json.RawMessage{
+		{"wrong_slot", ActionEvent{DocumentID: "cfg", Slot: SlotEnvSection, Revision: 2, ActionID: "submit", GestureToken: "gt:1", Values: ev.Values}},
+		{"missing_gesture_for_button", ActionEvent{DocumentID: "cfg", Slot: SlotNativeSettings, Revision: 2, ActionID: "submit", Values: ev.Values}},
+		{"disabled_button", ActionEvent{DocumentID: "cfg", Slot: SlotNativeSettings, Revision: 2, ActionID: "disabled_btn", Values: ev.Values}},
+		{"unknown_action", ActionEvent{DocumentID: "cfg", Slot: SlotNativeSettings, Revision: 2, ActionID: "name", Values: ev.Values}},
+		{"zero_revision", ActionEvent{DocumentID: "cfg", Slot: SlotNativeSettings, Revision: 0, ActionID: "submit", GestureToken: "gt:1", Values: ev.Values}},
+		{"missing_field", ActionEvent{DocumentID: "cfg", Slot: SlotNativeSettings, Revision: 2, ActionID: "submit", GestureToken: "gt:1", Values: map[string]json.RawMessage{
 			"name": json.RawMessage(`"ok"`), "enabled": json.RawMessage(`false`),
 		}}},
-		{"extra_field", ActionEvent{DocumentID: "cfg", Revision: 1, ActionID: "submit", Values: map[string]json.RawMessage{
-			"name": json.RawMessage(`"ok"`), "enabled": json.RawMessage(`false`), "mode": json.RawMessage(`"fast"`), "extra": json.RawMessage(`"x"`),
+		{"blank_required_input", ActionEvent{DocumentID: "cfg", Slot: SlotNativeSettings, Revision: 2, ActionID: "submit", GestureToken: "gt:1", Values: map[string]json.RawMessage{
+			"name": json.RawMessage(`"  \t\n "`), "enabled": json.RawMessage(`false`), "mode": json.RawMessage(`"fast"`),
 		}}},
-		{"blank_required_text", ActionEvent{DocumentID: "cfg", Revision: 1, ActionID: "submit", Values: map[string]json.RawMessage{
-			"name": json.RawMessage(`"   \t\n  "`), "enabled": json.RawMessage(`false`), "mode": json.RawMessage(`"fast"`),
-		}}},
-		{"wrong_toggle_type", ActionEvent{DocumentID: "cfg", Revision: 1, ActionID: "submit", Values: map[string]json.RawMessage{
+		{"wrong_toggle_type", ActionEvent{DocumentID: "cfg", Slot: SlotNativeSettings, Revision: 2, ActionID: "submit", GestureToken: "gt:1", Values: map[string]json.RawMessage{
 			"name": json.RawMessage(`"ok"`), "enabled": json.RawMessage(`"false"`), "mode": json.RawMessage(`"fast"`),
 		}}},
-		{"unknown_select_option", ActionEvent{DocumentID: "cfg", Revision: 1, ActionID: "submit", Values: map[string]json.RawMessage{
+		{"unknown_select_option", ActionEvent{DocumentID: "cfg", Slot: SlotNativeSettings, Revision: 2, ActionID: "submit", GestureToken: "gt:1", Values: map[string]json.RawMessage{
 			"name": json.RawMessage(`"ok"`), "enabled": json.RawMessage(`false`), "mode": json.RawMessage(`"unknown"`),
 		}}},
 	}
 	for _, tc := range badEvents {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := ValidateAction(formDoc, tc.ev); err == nil {
-				t.Fatalf("expected error for %s", tc.name)
+			if err := ValidateAction(doc, tc.ev); err == nil {
+				t.Fatalf("expected ValidateAction error for %s", tc.name)
 			}
 		})
 	}
 
-	// card 提交要求 values 为空。
-	cardDoc := Document{
-		SchemaVersion: 1, Kind: KindCard, ID: "c1", Title: "卡片",
-		Body:    []Block{{Kind: BlockText, Text: "hi"}},
-		Actions: []Action{{ID: "ok", Label: "OK"}},
+	// DecodeActionEvent 必须拒绝缺失 slot、HTML slot、未知字段与非法 gestureToken。
+	badRawEvents := []string{
+		`{"documentId":"cfg","revision":1,"actionId":"submit","values":{}}`,
+		`{"documentId":"cfg","slot":"panel","revision":1,"actionId":"submit","values":{}}`,
+		`{"documentId":"cfg","slot":"composer_chip","revision":1,"actionId":"ok","values":{},"extra":1}`,
+		`{"documentId":"cfg","slot":"composer_chip","revision":1,"actionId":"ok","values":{},"gestureToken":"bad token"}`,
 	}
-	if err := ValidateAction(cardDoc, ActionEvent{DocumentID: "c1", Revision: 2, ActionID: "ok", Values: map[string]json.RawMessage{}}); err != nil {
-		t.Fatalf("card empty values should pass: %v", err)
-	}
-	if err := ValidateAction(cardDoc, ActionEvent{DocumentID: "c1", Revision: 2, ActionID: "ok", Values: map[string]json.RawMessage{"a": json.RawMessage(`"b"`)}}); err == nil {
-		t.Fatal("card non-empty values must fail")
+	for i, raw := range badRawEvents {
+		if _, err := DecodeActionEvent([]byte(raw)); err == nil {
+			t.Fatalf("badRawEvents[%d] expected error, got nil", i)
+		}
 	}
 }

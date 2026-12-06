@@ -6251,6 +6251,38 @@ func (msgs Messages) ChatScrollBottomLabel() string {
 	return Catalog.Format(msgs.locale, "chatScrollBottomLabel", nil)
 }
 
+// ChatShowEarlier says "显示更早的 {step} 轮（共 {total} 轮）"
+// in the language the app shows.
+func ChatShowEarlier(step int, total int) string {
+	return In(i18n.Locale()).ChatShowEarlier(step, total)
+}
+
+// ChatShowEarlier says "显示更早的 {step} 轮（共 {total} 轮）"
+// in the language of msgs.
+func (msgs Messages) ChatShowEarlier(step int, total int) string {
+	return Catalog.Format(msgs.locale, "chatShowEarlier", map[string]any{"step": step, "total": total})
+}
+
+// ChatShowEarlierRest says "显示更早的 {count} 轮"
+// in the language the app shows.
+func ChatShowEarlierRest(count int) string { return In(i18n.Locale()).ChatShowEarlierRest(count) }
+
+// ChatShowEarlierRest says "显示更早的 {count} 轮"
+// in the language of msgs.
+func (msgs Messages) ChatShowEarlierRest(count int) string {
+	return Catalog.Format(msgs.locale, "chatShowEarlierRest", map[string]any{"count": count})
+}
+
+// ChatShowLater says "显示后面的 {count} 轮"
+// in the language the app shows.
+func ChatShowLater(count int) string { return In(i18n.Locale()).ChatShowLater(count) }
+
+// ChatShowLater says "显示后面的 {count} 轮"
+// in the language of msgs.
+func (msgs Messages) ChatShowLater(count int) string {
+	return Catalog.Format(msgs.locale, "chatShowLater", map[string]any{"count": count})
+}
+
 // ChatQuoteSelectionLabel says "引用选中内容"
 // in the language the app shows.
 func ChatQuoteSelectionLabel() string { return In(i18n.Locale()).ChatQuoteSelectionLabel() }
@@ -19371,16 +19403,6 @@ func SettingsPluginsAlwaysOn() string { return In(i18n.Locale()).SettingsPlugins
 // in the language of msgs.
 func (msgs Messages) SettingsPluginsAlwaysOn() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsAlwaysOn", nil)
-}
-
-// SettingsPluginsReadOnly says "只读"
-// in the language the app shows.
-func SettingsPluginsReadOnly() string { return In(i18n.Locale()).SettingsPluginsReadOnly() }
-
-// SettingsPluginsReadOnly says "只读"
-// in the language of msgs.
-func (msgs Messages) SettingsPluginsReadOnly() string {
-	return Catalog.Format(msgs.locale, "settingsPluginsReadOnly", nil)
 }
 
 // SettingsPluginsToolCount says "{count} 个工具"

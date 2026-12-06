@@ -1,12 +1,15 @@
+// Plume 插件协议 v2 冻结的 18 个稳定错误码、结构化错误类型及通用基础格式校验。
 package pluginapi
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
-// Code 是 Plume 插件协议 v1 冻结的稳定错误码。
+// Code 是 Plume 插件协议 v2 冻结的 18 个稳定错误码。
 type Code string
 
 const (
@@ -26,37 +29,28 @@ const (
 	CodeProcessExited        Code = "process_exited"
 	CodeBusy                 Code = "busy"
 	CodeCircuitOpen          Code = "circuit_open"
+	CodeDependencyMissing    Code = "dependency_missing"
+	CodeQuotaExceeded        Code = "quota_exceeded"
 )
 
-// ValidCode 报告 c 是否属于 v1 冻结的 16 个稳定错误码之一。
+// ValidCode 报告 c 是否属于 v2 冻结的 18 个稳定错误码之一。
 func ValidCode(c Code) bool {
 	switch c {
-	case CodeInvalidManifest,
-		CodeIncompatible,
-		CodeUntrusted,
-		CodeIsolationUnavailable,
-		CodePermissionDenied,
-		CodeNotFound,
-		CodeInvalidArgument,
-		CodeInvalidResult,
-		CodeProtocolError,
-		CodeUnsupported,
-		CodeHandlerError,
-		CodeCancelled,
-		CodeDeadlineExceeded,
-		CodeProcessExited,
-		CodeBusy,
-		CodeCircuitOpen:
+	case CodeInvalidManifest, CodeIncompatible, CodeUntrusted, CodeIsolationUnavailable,
+		CodePermissionDenied, CodeNotFound, CodeInvalidArgument, CodeInvalidResult,
+		CodeProtocolError, CodeUnsupported, CodeHandlerError, CodeCancelled,
+		CodeDeadlineExceeded, CodeProcessExited, CodeBusy, CodeCircuitOpen,
+		CodeDependencyMissing, CodeQuotaExceeded:
 		return true
 	default:
 		return false
 	}
 }
 
-// IsRetryableCode 报告错误码在 v1 协议中是否允许重试。
-// 仅有 busy 与 circuit_open 为 true；其余 14 个错误码均为 false。
+// IsRetryableCode 报告错误码在 v2 协议中是否允许重试。
+// 仅有 busy、circuit_open 与 quota_exceeded 为 true；其余 15 个错误码均为 false。
 func IsRetryableCode(c Code) bool {
-	return c == CodeBusy || c == CodeCircuitOpen
+	return c == CodeBusy || c == CodeCircuitOpen || c == CodeQuotaExceeded
 }
 
 // Error 是跨线协议与宿主 API 共用的结构化错误。
@@ -105,7 +99,7 @@ func SanitizeMessage(msg string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// NewError 构造符合 v1 重试语义的结构化错误。
+// NewError 构造符合 v2 重试语义的结构化错误。
 // 对于 CodeBusy，自动附带默认 retryAfterMs=100。
 func NewError(code Code, message string) *Error {
 	if !ValidCode(code) {
@@ -124,7 +118,7 @@ func NewError(code Code, message string) *Error {
 	}
 }
 
-// NewRetryableError 构造携带明确建议退避毫秒数的可重试错误（仅 busy 或 circuit_open 生效）。
+// NewRetryableError 构造携带明确建议退避毫秒数的可重试错误（仅 busy、circuit_open、quota_exceeded 生效）。
 func NewRetryableError(code Code, message string, retryAfterMs int) *Error {
 	err := NewError(code, message)
 	if err.Retryable {
@@ -138,7 +132,7 @@ func NewRetryableError(code Code, message string, retryAfterMs int) *Error {
 	return err
 }
 
-// Validate 校验结构化错误是否满足 v1 线协议约束。
+// Validate 校验结构化错误是否满足 v2 线协议约束。
 func (e Error) Validate() error {
 	if !ValidCode(e.Code) {
 		return NewError(CodeProtocolError, "unknown error code")
@@ -156,7 +150,7 @@ func (e Error) Validate() error {
 	}
 	wantRetryable := IsRetryableCode(e.Code)
 	if e.Retryable != wantRetryable {
-		return NewError(CodeProtocolError, "error retryable flag violates v1 semantics")
+		return NewError(CodeProtocolError, "error retryable flag violates v2 semantics")
 	}
 	if e.RetryAfterMs < 0 {
 		return NewError(CodeProtocolError, "retryAfterMs must be non-negative")
@@ -172,4 +166,89 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func isValidPluginID(s string) bool {
+	if len(s) < 3 || len(s) > 96 {
+		return false
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, seg := range parts {
+		if len(seg) == 0 || seg[0] < 'a' || seg[0] > 'z' {
+			return false
+		}
+		prevHyphen := false
+		for i := 1; i < len(seg); i++ {
+			c := seg[i]
+			switch {
+			case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+				prevHyphen = false
+			case c == '-':
+				if prevHyphen || i == len(seg)-1 {
+					return false
+				}
+				prevHyphen = true
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isValidSemverRelease(s string) bool {
+	if len(s) == 0 || len(s) > 35 {
+		return false
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, p := range parts {
+		if len(p) == 0 || (len(p) > 1 && p[0] == '0') {
+			return false
+		}
+		for i := 0; i < len(p); i++ {
+			if p[i] < '0' || p[i] > '9' {
+				return false
+			}
+		}
+		if v, err := strconv.ParseUint(p, 10, 64); err != nil || v > math.MaxInt32 {
+			return false
+		}
+	}
+	return true
+}
+
+func isLowerHex(s string, wantLen int) bool {
+	if len(s) != wantLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidDisplayText(s string, minRunes, maxRunes int) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	n := 0
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+		n++
+	}
+	return n >= minRunes && n <= maxRunes
+}
+
+func isValidOpaqueRef(s string) bool {
+	return len(s) <= 128 && isValidDisplayText(s, 1, 128)
 }

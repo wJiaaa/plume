@@ -31,6 +31,7 @@ var (
 	_ stateplugins.SettingsContributor        = (*Plugin)(nil)
 	_ stateplugins.SettingsOverlayContributor = (*Plugin)(nil)
 	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
+	_ stateplugins.LinkOpenerContributor      = (*Plugin)(nil)
 )
 
 // Host 定义内置浏览器插件对主壳层的显式回调依赖。
@@ -203,6 +204,14 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	RevokeAllLocalHTML()
 	p.driver.Close()
 	return nil
+}
+
+// OpenLink 实现 stateplugins.LinkOpenerContributor，接管外链与本地 .html 的安全协议校验与内置/外部浏览器分流。
+func (p *Plugin) OpenLink(rawURL, sessionID string, forceExternal bool) (bool, error) {
+	if p == nil {
+		return false, nil
+	}
+	return true, p.OpenURL(rawURL, sessionID, forceExternal)
 }
 
 // OpenURL 统一处理外链与本地 .html 分流：强制校验 scheme 白名单，按设置与 forceExternal 在内置浏览器与外部浏览器间分流。

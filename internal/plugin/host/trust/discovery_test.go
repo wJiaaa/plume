@@ -1,0 +1,251 @@
+package trust
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+)
+
+func writeSignedPluginFixture(t *testing.T, pluginDir, id, version, displayName string, priv ed25519.PrivateKey) {
+	t.Helper()
+	target := CurrentPlatform()
+	artPath := "bin/" + target + "/plugin"
+	if strings.HasPrefix(target, "windows-") {
+		artPath += ".exe"
+	}
+	binBytes := []byte("stub-" + id + "-" + version)
+	sum := sha256.Sum256(binBytes)
+	fullArt := filepath.Join(pluginDir, filepath.FromSlash(artPath))
+	if err := os.MkdirAll(filepath.Dir(fullArt), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fullArt, binBytes, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              id,
+		Version:         version,
+		DisplayName:     displayName,
+		API:             pluginapi.V2_0Range,
+		Runtime:         pluginapi.RuntimeNativeBin,
+		Artifacts: map[string]pluginapi.Artifact{
+			target: {
+				Path:   artPath,
+				SHA256: hex.EncodeToString(sum[:]),
+			},
+		},
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "manifest.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if priv != nil {
+		sig, err := SignManifest(raw, "k-test", priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pluginDir, "manifest.sig"), sig, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDiscoverPluginRootsPriorityShadowsAndDirectEnvDir(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	directEnvDir := filepath.Join(base, "my-direct-workspace")
+	envParentDir := filepath.Join(base, "env-parent")
+	localDir := filepath.Join(base, "local-plugins")
+	marketDir := filepath.Join(base, "plugins")
+
+	// 直接指向单个插件项目目录（目录名与 manifest.id 不同），仍须按 env 最高优先级生效并遮蔽 local/market。
+	writeSignedPluginFixture(t, directEnvDir, "vendor.direct", "3.0.0", "Direct Env", priv)
+	writeSignedPluginFixture(t, filepath.Join(localDir, "vendor.direct"), "vendor.direct", "2.0.0", "Direct Local", priv)
+	writeSignedPluginFixture(t, filepath.Join(marketDir, "vendor.direct"), "vendor.direct", "1.0.0", "Direct Market", priv)
+
+	// env 父目录 > local > market 三层同名冲突。
+	writeSignedPluginFixture(t, filepath.Join(envParentDir, "vendor.shared"), "vendor.shared", "3.0.0", "Shared Env", priv)
+	writeSignedPluginFixture(t, filepath.Join(localDir, "vendor.shared"), "vendor.shared", "2.0.0", "Shared Local", priv)
+	writeSignedPluginFixture(t, filepath.Join(marketDir, "vendor.shared"), "vendor.shared", "1.0.0", "Shared Market", priv)
+
+	// local > market 两层冲突与仅 market 插件。
+	writeSignedPluginFixture(t, filepath.Join(localDir, "vendor.local"), "vendor.local", "2.0.0", "Local Winner", priv)
+	writeSignedPluginFixture(t, filepath.Join(marketDir, "vendor.local"), "vendor.local", "1.0.0", "Market Shadowed", priv)
+	writeSignedPluginFixture(t, filepath.Join(marketDir, "vendor.market"), "vendor.market", "1.0.0", "Market Only", priv)
+
+	// 点开头隐藏目录、.stage-* 与 .bak-* 临时目录必须跳过。
+	writeSignedPluginFixture(t, filepath.Join(envParentDir, ".hidden-plugin"), "vendor.hidden", "9.9.9", "Hidden", priv)
+	writeSignedPluginFixture(t, filepath.Join(localDir, ".stage-vendor.shared"), "vendor.shared", "9.9.9", "Stage", priv)
+	writeSignedPluginFixture(t, filepath.Join(localDir, ".vendor.shared.bak-12345"), "vendor.shared", "9.9.9", "Backup", priv)
+
+	policy := TrustPolicy{
+		Keys: []TrustedKey{{
+			KeyID:           "k-test",
+			PublicKey:       pub,
+			AllowedPrefixes: []string{"vendor."},
+		}},
+	}
+	roots := []PluginRoot{
+		{Origin: OriginEnvPath, Dir: directEnvDir},
+		{Origin: OriginEnvPath, Dir: envParentDir},
+		{Origin: OriginLocal, Dir: localDir},
+		{Origin: OriginMarket, Dir: marketDir},
+		// 重复目录与不存在目录均应安全忽略，不产生自遮蔽。
+		{Origin: OriginMarket, Dir: marketDir},
+		{Origin: OriginLocal, Dir: filepath.Join(base, "does-not-exist")},
+	}
+
+	got, err := DiscoverPluginRoots(roots, NewVerifier(), policy, pluginapi.V2_0Range, CurrentPlatform())
+	if err != nil {
+		t.Fatalf("DiscoverPluginRoots failed: %v", err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("expected 4 unique discovered plugins, got %d", len(got))
+	}
+
+	byID := make(map[string]*DiscoveredPlugin, len(got))
+	for _, p := range got {
+		byID[p.ID] = p
+	}
+
+	direct := byID["vendor.direct"]
+	if direct == nil || direct.Disabled() || direct.Origin != OriginEnvPath || direct.Manifest.Version != "3.0.0" || direct.DirPath != directEnvDir {
+		t.Fatalf("unexpected direct env plugin: %+v", direct)
+	}
+	wantDirectShadows := []string{
+		"local:" + filepath.Join(localDir, "vendor.direct"),
+		"market:" + filepath.Join(marketDir, "vendor.direct"),
+	}
+	if !slices.Equal(direct.Shadows, wantDirectShadows) {
+		t.Fatalf("vendor.direct shadows mismatch: got=%v want=%v", direct.Shadows, wantDirectShadows)
+	}
+
+	shared := byID["vendor.shared"]
+	if shared == nil || shared.Disabled() || shared.Origin != OriginEnvPath || shared.Manifest.Version != "3.0.0" || shared.DirPath != filepath.Join(envParentDir, "vendor.shared") {
+		t.Fatalf("unexpected shared env plugin: %+v", shared)
+	}
+	wantSharedShadows := []string{
+		"local:" + filepath.Join(localDir, "vendor.shared"),
+		"market:" + filepath.Join(marketDir, "vendor.shared"),
+	}
+	if !slices.Equal(shared.Shadows, wantSharedShadows) {
+		t.Fatalf("vendor.shared shadows mismatch: got=%v want=%v", shared.Shadows, wantSharedShadows)
+	}
+
+	localOnly := byID["vendor.local"]
+	if localOnly == nil || localOnly.Disabled() || localOnly.Origin != OriginLocal || localOnly.Manifest.Version != "2.0.0" {
+		t.Fatalf("unexpected local plugin: %+v", localOnly)
+	}
+	wantLocalShadows := []string{"market:" + filepath.Join(marketDir, "vendor.local")}
+	if !slices.Equal(localOnly.Shadows, wantLocalShadows) {
+		t.Fatalf("vendor.local shadows mismatch: got=%v want=%v", localOnly.Shadows, wantLocalShadows)
+	}
+
+	marketOnly := byID["vendor.market"]
+	if marketOnly == nil || marketOnly.Disabled() || marketOnly.Origin != OriginMarket || marketOnly.Manifest.Version != "1.0.0" || len(marketOnly.Shadows) != 0 {
+		t.Fatalf("unexpected market plugin: %+v", marketOnly)
+	}
+}
+
+func TestDiscoverPluginRootsLocalTrustAndNodeRuntime(t *testing.T) {
+	base := t.TempDir()
+	localRoot := filepath.Join(base, "local-plugins")
+	pluginDir := filepath.Join(localRoot, "vendor.nodeui")
+
+	rawManifest, artSHA, uiDigest := writeNodePluginDir(t, pluginDir, "vendor.nodeui", "1.2.0",
+		[]byte("export default {};\n"),
+		map[string][]byte{"ui/index.html": []byte("<div>ok</div>")},
+	)
+	manifestSHA := sha256HexBytes(rawManifest)
+
+	store, err := OpenLocalTrustStore(filepath.Join(base, "trusted-local.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := TrustPolicy{LocalTrust: store}
+	roots := []PluginRoot{{Origin: OriginLocal, Dir: localRoot}}
+
+	// 1) 未审批前：处于 LocalTrustPending，保留解析后的清单与摘要以供权限审阅界面展示。
+	got, err := DiscoverPluginRoots(roots, NewVerifier(), policy, pluginapi.V2_0Range, CurrentPlatform())
+	if err != nil {
+		t.Fatalf("DiscoverPluginRoots failed: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("expected 1 plugin, got %d", len(got))
+	}
+	p := got[0]
+	if !p.Disabled() || p.DisabledCode != pluginapi.CodeUntrusted || !p.LocalTrustPending ||
+		!strings.Contains(p.DisabledReason, LocalTrustReasonRequired) {
+		t.Fatalf("expected pending local approval, got %+v", p)
+	}
+	if p.Manifest.ID != "vendor.nodeui" || p.ArtifactSHA256 != artSHA || p.UIAssetsDigest != uiDigest {
+		t.Fatalf("expected metadata preserved for approval prompt, got %+v", p)
+	}
+
+	// 2) 审批通过后重新发现：启用，LocalTrusted=true，含 Node 产物与 UI 摘要。
+	if err := store.Approve(LocalTrustRecord{
+		PluginID:       "vendor.nodeui",
+		OriginDir:      pluginDir,
+		ManifestSHA256: manifestSHA,
+		ArtifactSHA256: artSHA,
+		UIAssetsDigest: uiDigest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = DiscoverPluginRoots(roots, NewVerifier(), policy, pluginapi.V2_0Range, CurrentPlatform())
+	if err != nil {
+		t.Fatalf("DiscoverPluginRoots after approve failed: %v", err)
+	}
+	p = got[0]
+	if p.Disabled() || !p.LocalTrusted || p.LocalTrustPending || p.Artifact.Path != "dist/index.mjs" || p.UIAssetsDigest != uiDigest {
+		t.Fatalf("expected enabled local node plugin, got %+v", p)
+	}
+	if wantGen := manifestSHA + ":" + artSHA + ":" + uiDigest; p.Generation != wantGen {
+		t.Fatalf("generation mismatch: got=%q want=%q", p.Generation, wantGen)
+	}
+}
+
+func TestDiscoverPluginRootsRejectsSymlinkRoot(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real-plugins")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(base, "symlink-plugins")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		if runtime.GOOS == "windows" {
+			return
+		}
+		t.Fatalf("create symlink failed: %v", err)
+	}
+
+	_, err := DiscoverPluginRoots(
+		[]PluginRoot{{Origin: OriginLocal, Dir: linkDir}},
+		NewVerifier(),
+		TrustPolicy{},
+		pluginapi.V2_0Range,
+		CurrentPlatform(),
+	)
+	var perr *pluginapi.Error
+	if !errors.As(err, &perr) || perr.Code != pluginapi.CodeUntrusted {
+		t.Fatalf("expected CodeUntrusted for symlink root, got %v", err)
+	}
+}

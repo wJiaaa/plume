@@ -1,4 +1,4 @@
-// 宿主侧 stdio 线协议连接状态、stdout/stderr 读循环与终态故障结算。
+// transport.go 管理宿主侧 v2 四通道并发 stdio 传输连接、读写循环、生命周期关闭与观测指标。
 package transport
 
 import (
@@ -13,6 +13,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/host/uibatch"
 )
 
@@ -37,49 +38,64 @@ type cancelGraceEntry struct {
 	onTimeout func()
 }
 
-// Callbacks 配置宿主传输层在收到致命错误、能力拒绝与声明式 UI 推送时的回调。
-type Callbacks struct {
-	PluginID         string
-	DisplayName      string
-	Generation       string
-	AllowUIPublish   bool
-	UIBatch          *uibatch.UIBatch
-	Clock            uibatch.Clock
-	CancelGrace      time.Duration
-	OnFatal          func(err error, protocolFault bool)
-	OnCapabilityDeny func()
-	OnUIDrop         func()
+type activeToolCall struct {
+	reqID      string
+	onProgress func(pluginapi.ToolProgress)
+	renewCh    chan struct{}
 }
 
-// HostTransport 实现宿主侧 stdio 线协议的并发读写、帧校验、tombstone 与反向请求拦截。
+// Callbacks 配置宿主传输层在收到致命故障、能力请求、动态同步与双层 UI 通知时的回调。
+type Callbacks struct {
+	PluginID          string
+	DisplayName       string
+	Generation        string
+	AllowUIPublish    bool
+	UIBatch           *uibatch.UIBatch
+	Clock             uibatch.Clock
+	CancelGrace       time.Duration
+	OnFatal           func(err error, protocolFault bool)
+	OnCapabilityDeny  func()
+	OnUIDrop          func()
+	Caller            func() capgate.CallerIdentity
+	CapabilityRouter  capgate.Router
+	OnToolsSync       func(tools []pluginapi.ToolDef)
+	OnUIHTMLPublish   func(body pluginapi.UIPublishBody)
+	OnHostAction      func(ctx context.Context, req pluginapi.UIHostActionRequest) (json.RawMessage, error)
+	OnServiceCall     func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
+	OnProviderChanged func(body pluginapi.ProviderChangedBody)
+	OnStateSync       func(body pluginapi.StateSyncBody)
+}
+
+// HostTransport 实现宿主侧 v2 四通道并发 stdio 线协议的多路复用、能力网关派发、进度流与精准取消。
 type HostTransport struct {
-	cb     Callbacks
-	writer *hostBoundedWriter
-	stdout io.ReadCloser
-	stderr io.ReadCloser
+	cb              Callbacks
+	writer          *hostBoundedWriter
+	stdout          io.ReadCloser
+	stderr          io.ReadCloser
+	toolIdleTimeout time.Duration // 缺省为 DefaultToolTimeoutMs，单测可覆写以确定性验证 tool.progress 续期
 
 	// sendReqMu 串行化请求 ID 分配、pending 登记与单 FIFO 入队，确保线上 h:<seq> 严格单调递增。
 	sendReqMu sync.Mutex
 
-	mu               sync.Mutex
-	closed           bool
-	closedCh         chan struct{}
-	closeErr         error
-	closeProtoFault  bool
-	nextHostSeq      uint64
-	lastPluginSeq    uint64
-	activeToolCallID string
-	activeUIActionID string
-	pending          map[string]chan hostCallResult
-	tombstones       *hostTombstones
-	cancelGraces     map[string]*cancelGraceEntry
-	inboundCaps      map[string]context.CancelFunc
+	mu              sync.Mutex
+	closed          bool
+	closedCh        chan struct{}
+	closeErr        error
+	closeProtoFault bool
+	nextHostSeq     uint64
+	lastPluginSeq   uint64
+	pending         map[string]chan hostCallResult
+	toolCalls       map[string]*activeToolCall
+	tombstones      *hostTombstones
+	cancelGraces    map[string]*cancelGraceEntry
+	inboundCaps     map[string]context.CancelFunc
 
 	stderrBytes atomic.Int64
 	readDone    chan struct{}
 	stderrDone  chan struct{}
 }
 
+// NewHostTransport 构造宿主侧 v2 并发 stdio 传输层并启动 stdout/stderr 后台读循环。
 func NewHostTransport(child Child, cb Callbacks) *HostTransport {
 	if cb.Clock == nil {
 		cb.Clock = uibatch.RealClock{}
@@ -88,16 +104,18 @@ func NewHostTransport(child Child, cb Callbacks) *HostTransport {
 		cb.CancelGrace = 250 * time.Millisecond
 	}
 	t := &HostTransport{
-		cb:           cb,
-		stdout:       child.Stdout(),
-		stderr:       child.Stderr(),
-		closedCh:     make(chan struct{}),
-		pending:      make(map[string]chan hostCallResult),
-		tombstones:   newHostTombstones(),
-		cancelGraces: make(map[string]*cancelGraceEntry),
-		inboundCaps:  make(map[string]context.CancelFunc),
-		readDone:     make(chan struct{}),
-		stderrDone:   make(chan struct{}),
+		cb:              cb,
+		stdout:          child.Stdout(),
+		stderr:          child.Stderr(),
+		toolIdleTimeout: time.Duration(pluginapi.DefaultToolTimeoutMs) * time.Millisecond,
+		closedCh:        make(chan struct{}),
+		pending:         make(map[string]chan hostCallResult),
+		toolCalls:       make(map[string]*activeToolCall),
+		tombstones:      newHostTombstones(),
+		cancelGraces:    make(map[string]*cancelGraceEntry),
+		inboundCaps:     make(map[string]context.CancelFunc),
+		readDone:        make(chan struct{}),
+		stderrDone:      make(chan struct{}),
 	}
 	t.writer = newHostBoundedWriter(child.Stdin(), func(err error) {
 		// 子进程写完坏帧后立刻退出时 stdin 写端可能先遇到 EPIPE；
@@ -166,6 +184,12 @@ func (t *HostTransport) terminalErrLocked() *pluginapi.Error {
 	if t.closeProtoFault {
 		return pluginapi.NewError(pluginapi.CodeProtocolError, "plugin protocol violation")
 	}
+	if t.closeErr != nil {
+		var perr *pluginapi.Error
+		if errors.As(t.closeErr, &perr) {
+			return normalizeHostPluginErr(perr)
+		}
+	}
 	return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin process exited")
 }
 
@@ -176,6 +200,10 @@ func (t *HostTransport) terminalErr() *pluginapi.Error {
 }
 
 func (t *HostTransport) fail(err error, protocolFault bool) {
+	t.closeInternal(err, protocolFault, true)
+}
+
+func (t *HostTransport) closeInternal(err error, protocolFault bool, notifyFatal bool) {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
@@ -206,8 +234,7 @@ func (t *HostTransport) fail(err error, protocolFault bool) {
 		delete(t.inboundCaps, id)
 		cancel()
 	}
-	t.activeToolCallID = ""
-	t.activeUIActionID = ""
+	clear(t.toolCalls)
 	t.mu.Unlock()
 
 	// 在释放 transport.mu (L4) 后再触发取消确认回调，严格遵守 L1->L2->L3->L4 锁序防 ABBA 死锁。
@@ -217,15 +244,36 @@ func (t *HostTransport) fail(err error, protocolFault bool) {
 
 	t.writer.close()
 	if t.stdout != nil {
+		// 管道可能已被对端或进程退出关闭，忽略关闭错误。
 		_ = t.stdout.Close()
 	}
 	if t.stderr != nil {
+		// 管道可能已被对端或进程退出关闭，忽略关闭错误。
 		_ = t.stderr.Close()
 	}
-	if t.cb.OnFatal != nil {
+	if notifyFatal && t.cb.OnFatal != nil {
 		t.cb.OnFatal(err, protocolFault)
 	}
 }
+
+// CloseWithErr 以指定错误关闭传输层，唤醒所有在途请求并取消全部活跃入站处理器。
+func (t *HostTransport) CloseWithErr(err error) {
+	if err == nil {
+		t.CloseClean()
+		return
+	}
+	var perr *pluginapi.Error
+	isProto := errors.As(err, &perr) && perr.Code == pluginapi.CodeProtocolError
+	t.closeInternal(err, isProto, true)
+}
+
+// CloseClean 优雅关闭传输连接，不触发 OnFatal 回调。
+func (t *HostTransport) CloseClean() {
+	t.closeInternal(io.EOF, false, false)
+}
+
+// Done 返回传输连接关闭时的只读通知通道。
+func (t *HostTransport) Done() <-chan struct{} { return t.closedCh }
 
 // ReadDone 返回 stdout 读循环退出信号通道。
 func (t *HostTransport) ReadDone() <-chan struct{} { return t.readDone }
@@ -233,49 +281,29 @@ func (t *HostTransport) ReadDone() <-chan struct{} { return t.readDone }
 // StderrDone 返回 stderr 读循环退出信号通道。
 func (t *HostTransport) StderrDone() <-chan struct{} { return t.stderrDone }
 
-// CloseClean 优雅关闭传输连接。
-func (t *HostTransport) CloseClean() {
-	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
-		return
-	}
-	t.closed = true
-	t.closeErr = io.EOF
-	close(t.closedCh)
-	for id, ch := range t.pending {
-		delete(t.pending, id)
-		t.tombstones.add(id)
-		ch <- hostCallResult{err: pluginapi.NewError(pluginapi.CodeProcessExited, "plugin transport closed")}
-	}
-	var acks []func()
-	for id, entry := range t.cancelGraces {
-		if entry.timer != nil {
-			entry.timer.Stop()
-		}
-		delete(t.cancelGraces, id)
-		if entry.onAck != nil {
-			acks = append(acks, entry.onAck)
-		}
-	}
-	for id, cancel := range t.inboundCaps {
-		delete(t.inboundCaps, id)
-		cancel()
-	}
-	t.activeToolCallID = ""
-	t.activeUIActionID = ""
-	t.mu.Unlock()
+// StderrBytes 返回连接生命周期内从插件 stderr 排空的总字节数。
+func (t *HostTransport) StderrBytes() int64 { return t.stderrBytes.Load() }
 
-	// 在释放 transport.mu (L4) 后再触发取消确认回调，严格遵守 L1->L2->L3->L4 锁序防 ABBA 死锁。
-	for _, ack := range acks {
-		ack()
+func (t *HostTransport) callerIdentity() capgate.CallerIdentity {
+	if t.cb.Caller != nil {
+		id := t.cb.Caller()
+		if id.PluginID == "" {
+			id.PluginID = t.cb.PluginID
+		}
+		if id.Generation == "" {
+			id.Generation = t.cb.Generation
+		}
+		return id
 	}
+	return capgate.CallerIdentity{
+		PluginID:   t.cb.PluginID,
+		Generation: t.cb.Generation,
+	}
+}
 
-	t.writer.close()
-	if t.stdout != nil {
-		_ = t.stdout.Close()
+func (t *HostTransport) toolIdleBudget() time.Duration {
+	if t.toolIdleTimeout > 0 {
+		return t.toolIdleTimeout
 	}
-	if t.stderr != nil {
-		_ = t.stderr.Close()
-	}
+	return time.Duration(pluginapi.DefaultToolTimeoutMs) * time.Millisecond
 }

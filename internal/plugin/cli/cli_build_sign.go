@@ -1,5 +1,4 @@
-// cli_build_sign.go 实现 plume-plugin 的 build（零 cgo 构建、SHA-256 回写与 dist/build.json 生成）
-// 与 sign（Ed25519 密钥对生成与 manifest.sig 签发）子命令。
+// cli_build_sign.go 实现 Go 原生轨道的 init 模板（含 plugintest 单测）、零 cgo 构建与 v2 Ed25519 签发。
 package plugincli
 
 import (
@@ -14,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -22,38 +20,167 @@ import (
 	"plume/internal/plugin/host/trust"
 )
 
-type buildMetaFile struct {
-	SDKVersion string `json:"sdkVersion"`
-	Target     string `json:"target"`
-	Artifact   string `json:"artifact"`
-	SHA256     string `json:"sha256"`
-	BuiltAt    string `json:"builtAt"`
-}
+func initGoProject(absDir, pluginID, displayName, baseSlug, sdkReplace string) error {
+	target := trust.CurrentPlatform()
+	artPath := "bin/" + target + "/plugin"
+	if strings.HasPrefix(target, "windows-") {
+		artPath += ".exe"
+	}
 
-func cmdBuild(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("build", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	goos := fs.String("os", runtime.GOOS, "target GOOS")
-	goarch := fs.String("arch", runtime.GOARCH, "target GOARCH")
-	sdkVer := fs.String("sdk-version", DefaultSDKVersion, "recorded SDK version in dist/build.json")
-	if err := fs.Parse(args); err != nil {
+	manifest := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              pluginID,
+		Version:         "0.1.0",
+		DisplayName:     displayName,
+		Description:     "Plume v2 native Go plugin.",
+		API:             pluginapi.V2_0Range,
+		Runtime:         pluginapi.RuntimeNativeBin,
+		Artifacts: map[string]pluginapi.Artifact{
+			target: {
+				Path:   artPath,
+				SHA256: strings.Repeat("0", 64),
+			},
+		},
+		Activation: pluginapi.ActivationSpec{
+			Mode: pluginapi.ActivationOnDemand,
+		},
+		Tools: []pluginapi.ToolDef{{
+			Name:        "ping",
+			Title:       "Ping",
+			Description: "Sample ping tool",
+			ReadOnly:    true,
+			InputSchema: json.RawMessage(samplePingSchemaJSON),
+		}},
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapUIPublish, Reason: "Publish native UI slot updates"},
+		},
+	}
+	if err := manifest.Validate(); err != nil {
+		return fmt.Errorf("生成的 manifest.json 校验失败：%w", err)
+	}
+	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
 		return err
 	}
-	dir := "."
-	if fs.NArg() > 0 {
-		dir = fs.Arg(0)
+	manifestBytes = append(manifestBytes, '\n')
+
+	var goMod strings.Builder
+	fmt.Fprintf(&goMod, "module example.invalid/%s\n\ngo 1.22.0\n\nrequire github.com/wJiaaa/plume/pkg v1.0.0\n", baseSlug)
+	if rep := strings.TrimSpace(sdkReplace); rep != "" {
+		if strings.ContainsAny(rep, "\r\n\x00") {
+			return errors.New("--sdk-replace 路径不得包含换行或控制字符")
+		}
+		fmt.Fprintf(&goMod, "\nreplace github.com/wJiaaa/plume/pkg => %s\n", filepath.ToSlash(rep))
 	}
-	absDir, err := filepath.Abs(dir)
+
+	buildMetaBytes, err := marshalBuildMeta(buildMetaFile{
+		SDKVersion: DefaultSDKVersion,
+		Runtime:    string(pluginapi.RuntimeNativeBin),
+		Target:     target,
+		Artifact:   artPath,
+		BuiltAt:    time.Now().UTC().Format(time.RFC3339),
+	})
 	if err != nil {
 		return err
 	}
 
-	targetOS := strings.TrimSpace(*goos)
-	targetArch := strings.TrimSpace(*goarch)
-	target := targetOS + "-" + targetArch
-	if !isAllowedBuildTarget(target) {
-		return fmt.Errorf("不支持的目标平台 %q（仅允许 darwin/linux/windows × amd64/arm64）", target)
+	files := map[string][]byte{
+		"go.mod":          []byte(goMod.String()),
+		"main.go":         []byte(renderGoMain(pluginID)),
+		"main_test.go":    []byte(renderGoMainTest(pluginID)),
+		"manifest.json":   manifestBytes,
+		"dist/build.json": buildMetaBytes,
+		"README.md":       []byte(renderGoReadme(pluginID, displayName)),
 	}
+	return writeTemplateFiles(absDir, files)
+}
+
+func renderGoMain(pluginID string) string {
+	return fmt.Sprintf(`package main
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
+)
+
+func newPluginServer() (*pluginsdk.Server, error) {
+	srv := pluginsdk.NewV2(pluginapi.Identity{
+		ID:      %q,
+		Version: "0.1.0",
+		API:     pluginapi.V2_0Range,
+	})
+	pingSchema := json.RawMessage(`+"`"+samplePingSchemaJSON+"`"+`)
+	err := srv.Tool("ping", pingSchema, func(_ context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+		var in struct {
+			Message string `+"`json:\"message\"`"+`
+		}
+		if err := json.Unmarshal(run.Call.Input, &in); err != nil {
+			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid ping input")
+		}
+		reply := "pong:" + in.Message
+		out, err := json.Marshal(map[string]string{"reply": reply})
+		if err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		return pluginapi.ToolResult{Content: reply, Output: out}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return srv, nil
+}
+
+func main() {
+	srv, err := newPluginServer()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := srv.Run(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+}
+`, pluginID)
+}
+
+func renderGoMainTest(pluginID string) string {
+	return fmt.Sprintf(`package main
+
+import (
+	"testing"
+
+	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
+)
+
+func TestPingTool(t *testing.T) {
+	srv, err := newPluginServer()
+	if err != nil {
+		t.Fatalf("newPluginServer failed: %%v", err)
+	}
+	h := plugintest.New(t, srv)
+	if got := h.Hello().PluginID; got != %q {
+		t.Fatalf("unexpected plugin id: got %%q", got)
+	}
+	outcome, err := h.CallTool("ping", map[string]string{"message": "plume"})
+	if err != nil {
+		t.Fatalf("CallTool(ping) failed: %%v", err)
+	}
+	if outcome.Result.Content != "pong:plume" {
+		t.Fatalf("unexpected tool content: got %%q want %%q", outcome.Result.Content, "pong:plume")
+	}
+}
+`, pluginID)
+}
+
+func renderGoReadme(pluginID, displayName string) string {
+	return fmt.Sprintf("# %s\n\nPlume v2 原生 Go 插件（ID：%s）。\n\n## 构建与校验\n\n```bash\nplume-plugin test .\nplume-plugin build .\nplume-plugin check .\nplume-plugin dev --once .\n```\n", displayName, pluginID)
+}
+
+func buildNativeBinPlugin(absDir string, m pluginapi.Manifest, targetOS, targetArch, sdkVersion string, stdout, stderr io.Writer) error {
+	target := targetOS + "-" + targetArch
 	artPath := "bin/" + target + "/plugin"
 	if targetOS == "windows" {
 		artPath += ".exe"
@@ -68,8 +195,8 @@ func cmdBuild(args []string, stdout, stderr io.Writer) error {
 	cmd.Env = append(os.Environ(),
 		"GOWORK=off",
 		"CGO_ENABLED=0",
-		"GOOS="+strings.TrimSpace(*goos),
-		"GOARCH="+strings.TrimSpace(*goarch),
+		"GOOS="+targetOS,
+		"GOARCH="+targetArch,
 	)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -77,58 +204,33 @@ func cmdBuild(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("构建二进制失败：%w", err)
 	}
 
-	sha, err := fileSHA256(outBin)
+	sha, size, err := fileSHA256AndSize(outBin)
 	if err != nil {
 		return err
 	}
-
-	// 将最新目标平台产物路径与 SHA-256 回写至 manifest.json。
-	manifestPath := filepath.Join(absDir, "manifest.json")
-	rawManifest, err := os.ReadFile(manifestPath)
-	if err != nil {
-		return fmt.Errorf("读取 manifest.json 失败：%w", err)
+	if size < 1 || size > trust.MaxBinaryBytes {
+		return fmt.Errorf("构建产物 %s 大小越界：%d 字节", artPath, size)
 	}
-	m, err := pluginapi.ParseManifest(rawManifest)
+	uiAssets, err := scanUIAssets(absDir)
 	if err != nil {
-		return fmt.Errorf("解析 manifest.json 失败：%w", err)
+		return err
 	}
 	if m.Artifacts == nil {
 		m.Artifacts = map[string]pluginapi.Artifact{}
 	}
-	m.Artifacts[target] = pluginapi.Artifact{Path: artPath, SHA256: sha}
-	if err := m.Validate(); err != nil {
-		return fmt.Errorf("更新后的 manifest.json 未通过规范校验：%w", err)
-	}
-	updatedManifest, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	updatedManifest = append(updatedManifest, '\n')
-	if err := os.WriteFile(manifestPath, updatedManifest, 0o600); err != nil {
-		return err
-	}
-
-	// 写出 dist/build.json 记录 SDK 版本与构建元信息。
-	metaDir := filepath.Join(absDir, "dist")
-	if err := os.MkdirAll(metaDir, 0o700); err != nil {
-		return err
-	}
-	metaRaw, err := json.MarshalIndent(buildMetaFile{
-		SDKVersion: strings.TrimSpace(*sdkVer),
+	m.Artifacts[target] = pluginapi.Artifact{Path: artPath, SHA256: sha, Size: size}
+	m.UIAssets = uiAssets
+	if err := writeUpdatedManifestAndBuildMeta(absDir, m, buildMetaFile{
+		SDKVersion: sdkVersion,
+		Runtime:    string(pluginapi.RuntimeNativeBin),
 		Target:     target,
 		Artifact:   artPath,
 		SHA256:     sha,
 		BuiltAt:    time.Now().UTC().Format(time.RFC3339),
-	}, "", "  ")
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	metaRaw = append(metaRaw, '\n')
-	if err := os.WriteFile(filepath.Join(metaDir, "build.json"), metaRaw, 0o600); err != nil {
-		return err
-	}
-
-	fmt.Fprintf(stdout, "已构建 %s -> %s (sha256=%s)\n", target, artPath, sha[:16])
+	fmt.Fprintf(stdout, "已构建 %s -> %s (sha256=%s, uiAssets=%d)\n", target, artPath, sha[:16], len(uiAssets))
 	return nil
 }
 
@@ -136,7 +238,7 @@ func cmdSign(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("sign", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	keyPath := fs.String("key", "", "path to base64-encoded 64-byte Ed25519 private key")
-	keyID := fs.String("key-id", "dev-local-v1", "signing keyId recorded in manifest.sig")
+	keyID := fs.String("key-id", "dev-local-v2", "signing keyId recorded in manifest.sig")
 	genPrefix := fs.String("gen-key", "", "generate a new Ed25519 keypair to <prefix>.priv and <prefix>.pub")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -154,7 +256,7 @@ func cmdSign(args []string, stdout io.Writer) error {
 			return fmt.Errorf("写入私钥失败（为防覆写/软链泄露，目标文件不得已存在）：%w", err)
 		}
 		if err := writeExclusiveFile(prefix+".pub", []byte(base64.StdEncoding.EncodeToString(pub)+"\n"), 0o644); err != nil {
-			_ = os.Remove(prefix + ".priv")
+			_ = os.Remove(prefix + ".priv") // 公钥写入失败时回滚私钥
 			return fmt.Errorf("写入公钥失败：%w", err)
 		}
 		fmt.Fprintf(stdout, "已生成 Ed25519 密钥对：%s.priv / %s.pub\n", prefix, prefix)
@@ -181,11 +283,8 @@ func cmdSign(args []string, stdout io.Writer) error {
 	if err != nil || len(privBytes) != ed25519.PrivateKeySize {
 		return errors.New("私钥格式非法：需要 base64 编码的 64 字节 Ed25519 私钥")
 	}
-	rawManifest, err := os.ReadFile(filepath.Join(absDir, "manifest.json"))
+	_, rawManifest, err := readManifestFromDir(absDir)
 	if err != nil {
-		return fmt.Errorf("读取 manifest.json 失败：%w", err)
-	}
-	if _, err := pluginapi.ParseManifest(rawManifest); err != nil {
 		return fmt.Errorf("manifest.json 校验失败，拒绝签名：%w", err)
 	}
 	sigRaw, err := trust.SignManifest(rawManifest, strings.TrimSpace(*keyID), ed25519.PrivateKey(privBytes))
@@ -193,10 +292,11 @@ func cmdSign(args []string, stdout io.Writer) error {
 		return err
 	}
 	sigRaw = append(sigRaw, '\n')
-	if err := os.WriteFile(filepath.Join(absDir, "manifest.sig"), sigRaw, 0o600); err != nil {
+	sigPath := filepath.Join(absDir, "manifest.sig")
+	if err := writeFileAtomic(sigPath, sigRaw, 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "已签发 %s (keyId=%s)\n", filepath.Join(absDir, "manifest.sig"), strings.TrimSpace(*keyID))
+	fmt.Fprintf(stdout, "已签发 %s (keyId=%s)\n", sigPath, strings.TrimSpace(*keyID))
 	return nil
 }
 
@@ -217,7 +317,7 @@ func writeExclusiveFile(path string, data []byte, perm os.FileMode) error {
 	_, werr := f.Write(data)
 	cerr := f.Close()
 	if werr != nil {
-		_ = os.Remove(path)
+		_ = os.Remove(path) // 写入失败时移除残缺密钥文件
 		return werr
 	}
 	return cerr

@@ -63,6 +63,7 @@ type taskRunState struct {
 	taskID, parentID, sessionID, prompt      string
 	role                                     RoleSpec
 	epoch                                    uint64
+	stepBudget                               int
 	guard                                    *guard.CheckpointGuard
 	started, salvageMode, yielded, cancelled bool
 	yieldRaw                                 json.RawMessage
@@ -379,6 +380,7 @@ func (r *Registry) popStartableLocked() []launchJob {
 		}
 		_ = r.store.SaveTask(rec)
 		run.started = true
+		run.stepBudget = run.guard.SegmentSteps()
 		r.runningByPar[run.parentID]++
 		jobs = append(jobs, launchJob{
 			rec: rec, run: run, exec: r.runner,

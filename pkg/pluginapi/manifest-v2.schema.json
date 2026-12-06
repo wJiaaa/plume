@@ -1,0 +1,335 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:plume:pluginapi:v2:manifest",
+  "title": "Plume plugin manifest 2.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifestVersion",
+    "id",
+    "version",
+    "displayName",
+    "api",
+    "runtime",
+    "artifacts"
+  ],
+  "properties": {
+    "manifestVersion": { "const": 2 },
+    "id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)+$"
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 35,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "description": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["major", "minMinor", "maxMinor"],
+      "properties": {
+        "major": { "const": 2 },
+        "minMinor": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "maxMinor": { "type": "integer", "minimum": 0, "maximum": 65535 }
+      }
+    },
+    "runtime": { "enum": ["node", "native-bin"] },
+    "artifacts": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 6,
+      "additionalProperties": { "$ref": "#/$defs/artifact" }
+    },
+    "uiAssets": {
+      "type": "array",
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/assetDigest" }
+    },
+    "activation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "enum": ["onDemand", "onStartup"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "observe": { "enum": ["", "all"] },
+    "manage": { "enum": ["", "sessions"] },
+    "inject": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/serviceName" }
+    },
+    "provides": {
+      "type": "array",
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/serviceDecl" }
+    },
+    "tools": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "$ref": "#/$defs/tool" }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "session.opened",
+          "session.closed",
+          "session.deleted",
+          "session.archived",
+          "session.stopped",
+          "context.reset",
+          "turn.finished"
+        ]
+      }
+    },
+    "interceptors": {
+      "type": "array",
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/interceptor" }
+    },
+    "commands": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/command" }
+    },
+    "resources": {
+      "type": "array",
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/resourceScheme" }
+    },
+    "providers": { "type": "boolean" },
+    "capabilities": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/capabilityGrant" }
+    },
+    "uiSlots": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/uiSlot" }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxToolConcurrency": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "maxMemoryMB": { "type": "integer", "minimum": 1, "maximum": 512 }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "runtime": { "const": "node" } } },
+      "then": {
+        "properties": {
+          "artifacts": {
+            "required": ["any"],
+            "minProperties": 1,
+            "maxProperties": 1,
+            "properties": {
+              "any": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "sha256"],
+                "properties": {
+                  "path": { "type": "string", "pattern": "^dist/.+\\.mjs$" },
+                  "sha256": { "$ref": "#/$defs/sha256" },
+                  "size": { "type": "integer", "minimum": 0, "maximum": 33554432 }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "runtime": { "const": "native-bin" } } },
+      "then": {
+        "properties": {
+          "artifacts": {
+            "propertyNames": {
+              "enum": [
+                "darwin-arm64",
+                "darwin-amd64",
+                "windows-amd64",
+                "windows-arm64",
+                "linux-amd64",
+                "linux-arm64"
+              ]
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256"],
+              "properties": {
+                "path": { "type": "string", "pattern": "^bin/(darwin|windows|linux)-(arm64|amd64)/plugin(\\.exe)?$" },
+                "sha256": { "$ref": "#/$defs/sha256" },
+                "size": { "type": "integer", "minimum": 0, "maximum": 268435456 }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
+    "localName": { "type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+    "tagName": { "type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
+    "serviceName": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9._-]{0,63}$" },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "size": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "assetDigest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 4, "maxLength": 256, "pattern": "^ui/.+$" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "size": { "type": "integer", "minimum": 0, "maximum": 33554432 }
+      }
+    },
+    "serviceDecl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/serviceName" },
+        "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "inputSchema"],
+      "properties": {
+        "name": { "$ref": "#/$defs/localName" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "kind": { "$ref": "#/$defs/tagName" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "aliases": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "$ref": "#/$defs/localName" } },
+        "readOnly": { "type": "boolean" },
+        "topLevelOnly": { "type": "boolean" },
+        "dangerous": { "type": "boolean" },
+        "inputSchema": { "type": "object" },
+        "timeoutMs": { "type": "integer", "minimum": 50, "maximum": 1800000 }
+      }
+    },
+    "interceptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hook", "phase"],
+      "properties": {
+        "hook": {
+          "enum": [
+            "prompt.submit",
+            "model.context",
+            "tool.approve",
+            "tool.execute",
+            "step.end",
+            "context.compact"
+          ]
+        },
+        "phase": { "enum": ["before", "after", "both"] },
+        "order": { "type": "integer", "minimum": -10000, "maximum": 10000 }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description"],
+      "properties": {
+        "name": { "$ref": "#/$defs/tagName" },
+        "prefix": { "enum": ["/", "$"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "usage": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "resourceScheme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scheme"],
+      "properties": {
+        "scheme": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[a-z][a-z0-9+.-]{1,31}$" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "readOnly": { "type": "boolean" }
+      }
+    },
+    "capabilityGrant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "enum": [
+            "tools.list", "tools.sync",
+            "approval.request", "approval.ask_layer", "human.request",
+            "workspace.read", "workspace.write", "workspace.file_read_lock", "workspace.file_commit", "workspace.git",
+            "scratch.write", "artifact.spill", "changes.include", "changes.manage",
+            "process.exec", "process.escalate",
+            "bgjobs.track", "wakeups.schedule", "delivery.send", "parent.enqueue",
+            "settings.read", "settings.write", "store.read", "store.write", "session_store.read", "session_store.write",
+            "secrets.seal", "secrets.unseal",
+            "sessions.read", "sessions.write", "sessions.subsession", "session.observe.all", "session.manage",
+            "model.complete", "model.image", "usage.scan",
+            "media.rw", "resources.register", "net.fetch", "system.trash",
+            "ui.publish", "ui.host_action"
+          ]
+        },
+        "scope": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "domains": { "type": "array", "maxItems": 64, "items": { "type": "string", "minLength": 1, "maxLength": 253 } },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "uiSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "page", "panel", "settings", "tool_card", "request_card",
+            "code_block", "document_viewer", "agent_delivery", "conversation_card",
+            "composer_item", "composer_chip", "composer_above", "session_toolbar",
+            "turn_footer", "reply_action", "environment_section", "session_mark",
+            "welcome_line", "composer_hint", "delete_note", "session_menu_item",
+            "queue_action", "quote_action", "mentions", "tool_line", "skin",
+            "reply_transform", "link_opener", "terminal_opener", "terminal_runner"
+          ]
+        },
+        "id": { "$ref": "#/$defs/tagName" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "entry": { "type": "string", "pattern": "^ui/.+\\.html$" },
+        "icon": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "extensions": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 16 } },
+        "languages": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 32 } },
+        "tools": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/serviceName" } },
+        "order": { "type": "integer", "minimum": -10000, "maximum": 10000 },
+        "multiInstance": { "type": "boolean" },
+        "toolbar": { "type": "boolean" },
+        "toolLine": { "type": "object" }
+      }
+    }
+  }
+}

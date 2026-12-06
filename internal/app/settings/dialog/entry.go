@@ -70,6 +70,11 @@ func OpenCommandsSettings(a *state.App) {
 	(&view{App: a}).openCommandsSettings()
 }
 
+// OpenPluginSettings 打开设置弹窗定位到「插件」页，并展开指定插件的配置面板。
+func OpenPluginSettings(a *state.App, pluginID string) {
+	(&view{App: a}).openPluginSettings(pluginID)
+}
+
 // BuildCommandsSettingsOverlays 渲染设置命令页的表单与删除确认子浮层。
 func BuildCommandsSettingsOverlays(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
 	(&view{App: a, host: h.orEmpty()}).buildCommandsSettingsOverlays(c, p)

@@ -1,3 +1,4 @@
+// Plume v2 插件清单 Ed25519 签名验证、来源分流双轨信任核验与严格签名解析。
 package trust
 
 import (
@@ -18,9 +19,9 @@ import (
 
 const (
 	// MaxSignatureBytes 是 manifest.sig 的最大字节数（1 KiB）。
-	MaxSignatureBytes = 1024
-	// SignatureDomainPrefix 是 Ed25519 签名域分离前缀（含末尾 NUL 字节）。
-	SignatureDomainPrefix = "plume.plugin.manifest.v1\x00"
+	MaxSignatureBytes = pluginapi.MaxSigBytes
+	// SignatureDomainPrefix 是 v2 清单 Ed25519 签名域分离前缀（含末尾 NUL 字节）。
+	SignatureDomainPrefix = pluginapi.ManifestSignatureDomainV2
 	// DevAllowUnsignedEnv 仅在 plumeplugindev 构建标签下生效的开发未签环境变量名。
 	DevAllowUnsignedEnv = "PLUME_ALLOW_UNSIGNED_PLUGINS"
 )
@@ -65,35 +66,40 @@ func (k TrustedKey) allowsPluginID(id string) bool {
 	return false
 }
 
-// TrustPolicy 描述宿主验签策略。空 Keys 在常规构建下一律拒绝。
+// TrustPolicy 描述宿主验签与本地指纹信任策略。空 Keys 在常规市场分发轨道下一律拒绝。
 type TrustPolicy struct {
 	Keys             []TrustedKey
 	AllowUnsignedDev bool
+	LocalTrust       *LocalTrustStore
 }
 
-// VerifiedManifest 是通过清单解析与签名信任校验的不可变结果。
+// VerifiedManifest 是通过 v2 清单解析、签名或本地指纹信任校验及资产完整性核验的结果。
 type VerifiedManifest struct {
 	Manifest       pluginapi.Manifest
 	ManifestSHA256 string
 	KeyID          string
 	Unsigned       bool
+	LocalTrusted   bool
+	LocalDevMode   bool
+	UIAssetsDigest string
+	ArtifactSHA256 string
 }
 
-// Verifier 使用标准库 Ed25519 与 SHA-256 校验插件清单来源和完整性。
+// Verifier 使用标准库 Ed25519、SHA-256 与本地指纹表校验 v2 插件来源与完整性。
 type Verifier struct{}
 
-// NewVerifier 创建无状态的清单验签器。
+// NewVerifier 创建无状态的 v2 插件验签器。
 func NewVerifier() Verifier { return Verifier{} }
 
-// Verify 按冻结规格校验 rawManifest 与 signature。
-// 约定：signature 为 nil 表示签名文件缺失；非 nil（含空字节切片）按存在签名处理，坏签一律拒绝，即便开发模式也绝不把坏签当未签。
+// Verify 按 v2 冻结规格校验 rawManifest 与 signature。
+// 仅接受 manifestVersion == 2 与 v2 签名域；signature 为 nil 表示签名文件缺失，
+// 非 nil（含空字节切片）按存在签名处理，坏签在任何模式下均绝不放行。
 func (Verifier) Verify(rawManifest []byte, signature []byte, policy TrustPolicy) (VerifiedManifest, error) {
-	manifest, err := pluginapi.ParseManifest(rawManifest)
+	manifest, err := parseV2Manifest(rawManifest)
 	if err != nil {
 		return VerifiedManifest{}, err
 	}
-	sum := sha256.Sum256(rawManifest)
-	manifestSHA := hex.EncodeToString(sum[:])
+	manifestSHA := sha256HexBytes(rawManifest)
 
 	if signature == nil {
 		if isDevUnsignedAllowed(policy) {
@@ -106,23 +112,110 @@ func (Verifier) Verify(rawManifest []byte, signature []byte, policy TrustPolicy)
 		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "missing manifest.sig")
 	}
 
-	if len(signature) == 0 || len(signature) > MaxSignatureBytes {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "manifest.sig size invalid")
-	}
-	sigFile, err := parseStrictSignatureFile(signature)
+	keyID, err := verifyManifestSignature(rawManifest, signature, manifest.ID, policy)
 	if err != nil {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, err.Error())
+		return VerifiedManifest{}, err
 	}
-	if sigFile.Alg != "Ed25519" {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "unsupported signature algorithm")
-	}
-	sigBytes, err := base64.StdEncoding.DecodeString(sigFile.Sig)
-	if err != nil || len(sigBytes) != ed25519.SignatureSize || base64.StdEncoding.EncodeToString(sigBytes) != sigFile.Sig {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "invalid Ed25519 signature encoding")
-	}
+	return VerifiedManifest{
+		Manifest:       manifest,
+		ManifestSHA256: manifestSHA,
+		KeyID:          keyID,
+		Unsigned:       false,
+	}, nil
+}
 
+// VerifyForOrigin 按插件来源分流执行 v2 清单解析、当前平台目标产物与 UI 资产核验及双轨信任校验。
+// OriginMarket 强制 Ed25519 签名（仅开发标签+环境变量允许缺失签名，坏签永不放行）；
+// OriginLocal / OriginEnvPath 有合法签名时走 Keyring 放行，无签名时强制核验 policy.LocalTrust。
+func (v Verifier) VerifyForOrigin(origin PluginOrigin, dirPath string, rawManifest, signature []byte, policy TrustPolicy) (VerifiedManifest, error) {
+	return v.verifyForOriginWithTarget(origin, dirPath, rawManifest, signature, policy, CurrentPlatform())
+}
+
+// VerifyForOrigin 是使用默认无状态 Verifier 的包级来源分流校验入口。
+func VerifyForOrigin(origin PluginOrigin, dirPath string, rawManifest, signature []byte, policy TrustPolicy) (VerifiedManifest, error) {
+	return NewVerifier().VerifyForOrigin(origin, dirPath, rawManifest, signature, policy)
+}
+
+func (v Verifier) verifyForOriginWithTarget(origin PluginOrigin, dirPath string, rawManifest, signature []byte, policy TrustPolicy, target string) (VerifiedManifest, error) {
+	switch origin {
+	case OriginMarket, "":
+		verified, err := v.Verify(rawManifest, signature, policy)
+		if err != nil {
+			return VerifiedManifest{}, err
+		}
+		return verifyDiskAssetsInto(dirPath, verified, target)
+
+	case OriginLocal, OriginEnvPath:
+		if signature != nil {
+			// 本地/开发插件一旦提供 manifest.sig，必须通过严格 Ed25519 验签，绝不因坏签回退至本地信任表。
+			verified, err := v.Verify(rawManifest, signature, policy)
+			if err != nil {
+				return VerifiedManifest{}, err
+			}
+			return verifyDiskAssetsInto(dirPath, verified, target)
+		}
+
+		manifest, err := parseV2Manifest(rawManifest)
+		if err != nil {
+			return VerifiedManifest{}, err
+		}
+		partial := VerifiedManifest{
+			Manifest:       manifest,
+			ManifestSHA256: sha256HexBytes(rawManifest),
+			Unsigned:       true,
+		}
+		partial, err = verifyDiskAssetsInto(dirPath, partial, target)
+		if err != nil {
+			return VerifiedManifest{}, err
+		}
+		if policy.LocalTrust == nil {
+			return partial, pluginapi.NewError(pluginapi.CodeUntrusted, LocalTrustReasonRequired)
+		}
+		rec, err := policy.LocalTrust.Verify(manifest.ID, dirPath, partial.ManifestSHA256, partial.ArtifactSHA256, partial.UIAssetsDigest)
+		if err != nil {
+			return partial, err
+		}
+		partial.LocalTrusted = true
+		partial.LocalDevMode = rec.DevMode
+		return partial, nil
+
+	default:
+		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, fmt.Sprintf("unsupported plugin origin %q", origin))
+	}
+}
+
+func verifyDiskAssetsInto(dirPath string, verified VerifiedManifest, target string) (VerifiedManifest, error) {
+	_, artifactSHA, err := verifyArtifactFileForTarget(dirPath, verified.Manifest, target)
+	if err != nil {
+		return VerifiedManifest{}, err
+	}
+	uiDigest, err := VerifyUIAssets(dirPath, verified.Manifest.UIAssets)
+	if err != nil {
+		return VerifiedManifest{}, err
+	}
+	verified.ArtifactSHA256 = artifactSHA
+	verified.UIAssetsDigest = uiDigest
+	return verified, nil
+}
+
+func parseV2Manifest(rawManifest []byte) (pluginapi.Manifest, error) {
+	manifest, err := pluginapi.ParseManifest(rawManifest)
+	if err != nil {
+		return pluginapi.Manifest{}, err
+	}
+	if manifest.ManifestVersion != pluginapi.ManifestVersion {
+		return pluginapi.Manifest{}, pluginapi.NewError(pluginapi.CodeInvalidManifest, "manifestVersion must be 2")
+	}
+	return manifest, nil
+}
+
+func verifyManifestSignature(rawManifest, signature []byte, pluginID string, policy TrustPolicy) (string, error) {
+	sigFile, sigBytes, err := decodeAndCheckSignature(signature)
+	if err != nil {
+		return "", err
+	}
 	if len(policy.Keys) == 0 {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "trusted keyring is empty")
+		return "", pluginapi.NewError(pluginapi.CodeUntrusted, "trusted keyring is empty")
 	}
 	var matched *TrustedKey
 	for i := range policy.Keys {
@@ -132,34 +225,46 @@ func (Verifier) Verify(rawManifest []byte, signature []byte, policy TrustPolicy)
 		}
 	}
 	if matched == nil {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "unknown signing keyId")
+		return "", pluginapi.NewError(pluginapi.CodeUntrusted, "unknown signing keyId")
 	}
 	if matched.Revoked {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "signing key is revoked")
+		return "", pluginapi.NewError(pluginapi.CodeUntrusted, "signing key is revoked")
 	}
 	if len(matched.PublicKey) != ed25519.PublicKeySize || IsKnownInsecureTestKey(matched.PublicKey) {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "invalid trusted public key")
+		return "", pluginapi.NewError(pluginapi.CodeUntrusted, "invalid trusted public key")
 	}
-	if !matched.allowsPluginID(manifest.ID) {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "signing key is not authorized for plugin id")
+	if !matched.allowsPluginID(pluginID) {
+		return "", pluginapi.NewError(pluginapi.CodeUntrusted, "signing key is not authorized for plugin id")
 	}
 
 	msg := make([]byte, len(SignatureDomainPrefix)+len(rawManifest))
 	copy(msg, SignatureDomainPrefix)
 	copy(msg[len(SignatureDomainPrefix):], rawManifest)
 	if !ed25519.Verify(matched.PublicKey, msg, sigBytes) {
-		return VerifiedManifest{}, pluginapi.NewError(pluginapi.CodeUntrusted, "Ed25519 signature verification failed")
+		return "", pluginapi.NewError(pluginapi.CodeUntrusted, "Ed25519 signature verification failed")
 	}
-
-	return VerifiedManifest{
-		Manifest:       manifest,
-		ManifestSHA256: manifestSHA,
-		KeyID:          matched.KeyID,
-		Unsigned:       false,
-	}, nil
+	return matched.KeyID, nil
 }
 
-// SignManifest 用指定 Ed25519 私钥为精确原始清单字节生成合规的 manifest.sig JSON（供测试与签名工具使用）。
+func decodeAndCheckSignature(raw []byte) (SignatureFile, []byte, error) {
+	if len(raw) == 0 || len(raw) > MaxSignatureBytes {
+		return SignatureFile{}, nil, pluginapi.NewError(pluginapi.CodeUntrusted, "manifest.sig size invalid")
+	}
+	sf, err := parseStrictSignatureFile(raw)
+	if err != nil {
+		return SignatureFile{}, nil, pluginapi.NewError(pluginapi.CodeUntrusted, err.Error())
+	}
+	if sf.Alg != "Ed25519" {
+		return SignatureFile{}, nil, pluginapi.NewError(pluginapi.CodeUntrusted, "unsupported signature algorithm")
+	}
+	sigBytes, err := base64.StdEncoding.DecodeString(sf.Sig)
+	if err != nil || len(sigBytes) != ed25519.SignatureSize || base64.StdEncoding.EncodeToString(sigBytes) != sf.Sig {
+		return SignatureFile{}, nil, pluginapi.NewError(pluginapi.CodeUntrusted, "invalid Ed25519 signature encoding")
+	}
+	return sf, sigBytes, nil
+}
+
+// SignManifest 用指定 Ed25519 私钥按 v2 签名域为精确原始清单字节生成合规的 manifest.sig JSON。
 func SignManifest(rawManifest []byte, keyID string, priv ed25519.PrivateKey) ([]byte, error) {
 	if keyID == "" || len(priv) != ed25519.PrivateKeySize {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid keyID or private key")
@@ -199,21 +304,21 @@ func IsPolicyTrustingManifest(policy TrustPolicy, keyID, pluginID string, unsign
 
 // VerifySignatureSyntax 严格校验 manifest.sig 的长度上限、JSON 严格字段与规范 64 字节 Ed25519 Base64 编码。
 func VerifySignatureSyntax(raw []byte) (SignatureFile, error) {
-	if len(raw) == 0 || len(raw) > MaxSignatureBytes {
-		return SignatureFile{}, pluginapi.NewError(pluginapi.CodeUntrusted, "manifest.sig size invalid")
+	sf, _, err := decodeAndCheckSignature(raw)
+	return sf, err
+}
+
+func sha256HexBytes(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func isLocalTrustPendingErr(err error) bool {
+	var perr *pluginapi.Error
+	if !errors.As(err, &perr) || perr.Code != pluginapi.CodeUntrusted {
+		return false
 	}
-	sf, err := parseStrictSignatureFile(raw)
-	if err != nil {
-		return SignatureFile{}, pluginapi.NewError(pluginapi.CodeUntrusted, err.Error())
-	}
-	if sf.Alg != "Ed25519" {
-		return SignatureFile{}, pluginapi.NewError(pluginapi.CodeUntrusted, "unsupported signature algorithm")
-	}
-	sigBytes, err := base64.StdEncoding.DecodeString(sf.Sig)
-	if err != nil || len(sigBytes) != ed25519.SignatureSize || base64.StdEncoding.EncodeToString(sigBytes) != sf.Sig {
-		return SignatureFile{}, pluginapi.NewError(pluginapi.CodeUntrusted, "invalid Ed25519 signature encoding")
-	}
-	return sf, nil
+	return perr.Message == LocalTrustReasonRequired || perr.Message == LocalTrustReasonDigestChanged
 }
 
 func parseStrictSignatureFile(raw []byte) (SignatureFile, error) {

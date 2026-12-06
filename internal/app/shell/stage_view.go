@@ -17,10 +17,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	pluginSurfaceDockWidth float32 = 308
-	splitProgressSnapEps   float32 = 0.002
-)
+const splitProgressSnapEps float32 = 0.002
 
 // snapSplitProgress 钳制弹簧滑行进度并吸附极小尾帧，消除回弹亚像素抖动导致的尾帧重排。
 func snapSplitProgress(raw float32, open bool) (progress float32, moving bool) {
@@ -59,9 +56,6 @@ func (a *app) computeStageWidth(winW, curSidebarW, curPanelW float32) float32 {
 		return 1
 	}
 	frameInnerW := max(float32(0), winW-kit.RailWidth-kit.CardInset-2)
-	if a.PluginSurfaces != nil && a.PluginSurfaces.HasSurfaces() {
-		frameInnerW = max(float32(0), frameInnerW-pluginSurfaceDockWidth)
-	}
 	actualSideW := curSidebarW
 	if actualSideW < 0.5 {
 		actualSideW = 0

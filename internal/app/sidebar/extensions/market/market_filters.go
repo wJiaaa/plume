@@ -2,14 +2,43 @@
 package market
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+// BuildTabFilterBar 按当前一级分类提取货架名并根据视口宽度自适应计算内联货架数后渲染筛选条。
+func BuildTabFilterBar(c *ui.Context, p theme.Palette, st *stateext.HubState, installedLabel, allLabel, moreLabel, otherLabel string) {
+	if st == nil {
+		return
+	}
+	kind := coremarket.KindSkill
+	if st.ActiveTab == stateext.TabConnectors {
+		kind = coremarket.KindConnector
+	} else if st.ActiveTab == stateext.TabPlugins {
+		kind = coremarket.KindPlugin
+	}
+	shelves := coremarket.Shelves(coremarket.EntriesByKind(st.Market.Catalog.Entries, kind))
+	names := make([]string, 0, len(shelves))
+	for _, s := range shelves {
+		names = append(names, s.Category)
+	}
+	maxInline := 5
+	if st.Market.LastWidth > 0 && st.Market.LastWidth < 760 {
+		maxInline = 2
+	} else if st.Market.LastWidth > 0 && st.Market.LastWidth < 960 {
+		maxInline = 4
+	}
+	BuildFilterBar(c, p, st, st.ActiveTab, names, installedLabel, allLabel, moreLabel, otherLabel, maxInline)
+}
 
 // BuildFilterBar 渲染单行筛选条：「已安装」（Blocks 图标）｜「全部分类」（LayoutGrid 图标）+ 货架签（超出收进「更多」）。
 func BuildFilterBar(
@@ -172,4 +201,149 @@ func shelfIconFor(name string) *ui.SVG {
 	default:
 		return icons.Shapes
 	}
+}
+
+func buildDetailStewardSection(c *ui.Context, p theme.Palette, st *stateext.HubState, entry coremarket.Entry, installed bool, cb DetailCallbacks) {
+	isCurrent := cb.StewardActivePluginID != "" && cb.StewardActivePluginID == entry.ID
+	otherActive := cb.StewardActivePluginID != "" && !isCurrent
+	statusText, statusTone := "未开启", display.BadgeNeutral
+	if isCurrent {
+		statusText, statusTone = "当前代管中", display.BadgeWarning
+	} else if otherActive {
+		holder := cb.StewardDisplayName
+		if holder == "" {
+			holder = cb.StewardActivePluginID
+		}
+		statusText, statusTone = "由 "+holder+" 代管", display.BadgeInfo
+	}
+	disabled := (!installed && !isCurrent) || (!isCurrent && cb.OnClaimSteward == nil) || (isCurrent && cb.OnStopSteward == nil)
+
+	ui.Row(c.Key("market-detail-steward")).FillWidth().Padding(theme.Space12, theme.Space16).Gap(theme.Space12).
+		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icons.ShieldAlert).Size(18, 18).TextColor(p.Warning).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				ui.Text(c, "独占代管会话（Steward）").FontSize(marketFontLabel).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+				display.Badge(c, p, display.BadgeSpec{Key: "market-detail-steward-status", Text: statusText, Tone: statusTone, Dot: true})
+			})
+			ui.Text(c, "安全边界：代管插件发起的转话一律标注为「来源未核实」，且代管期间永久禁用「以后不再问」永久授权；全局仅允许一个插件独占代管。").
+				FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+			if !installed && !isCurrent {
+				ui.Text(c, "请先安装该插件后再开启独占代管授权。").FontSize(theme.FontCaption).TextColor(p.InkFaint)
+			}
+		})
+		swLabel := "开启独占代管"
+		if isCurrent {
+			swLabel = "停止独占代管"
+		}
+		buildStewardSwitch(c, p, "market-detail-steward-switch", swLabel, isCurrent, disabled, func() {
+			if isCurrent {
+				if cb.OnStopSteward != nil {
+					cb.OnStopSteward()
+					st.ActionError = ""
+					st.ActionNotice = "已停止插件会话代管。"
+				}
+				return
+			}
+			st.OpenStewardConfirm(entry.ID, entry.Name)
+		})
+	})
+}
+
+func buildStewardSwitch(c *ui.Context, p theme.Palette, key, label string, checked, disabled bool, onToggle func()) {
+	bg := p.Line
+	if checked {
+		bg = p.Warning
+	}
+	track := ui.ButtonBase(c.Key(key)).Width(38).Height(22).Padding(3).Radius(11).
+		Label(label).Disabled(disabled)
+	if !disabled {
+		track.Cursor(ui.CursorPointer)
+		if track.Hovered() {
+			bg = bg.Alpha(0.86)
+		}
+		if onToggle != nil {
+			track.OnClick(onToggle)
+		}
+	} else {
+		track.Opacity(0.42)
+	}
+	p.Hover(track.Background(bg))
+	track.Children(func() {
+		row := ui.Row(c).Fill().AlignItems(ui.Center)
+		if checked {
+			row.Justify(ui.End)
+		} else {
+			row.Justify(ui.Start)
+		}
+		row.Children(func() {
+			ui.Box(c).Size(16, 16).Radius(8).Background(p.Shell)
+		})
+	})
+}
+
+// BuildStewardConfirmDialog 渲染开启 Steward 独占代管前的二次确认弹窗，强制告知安全边界。
+func BuildStewardConfirmDialog(c *ui.Context, p theme.Palette, st *stateext.HubState, onClaim func(pluginID string) error) {
+	if st == nil || strings.TrimSpace(st.StewardConfirmPluginID) == "" {
+		return
+	}
+	pid := st.StewardConfirmPluginID
+	name := st.StewardConfirmName
+	if name == "" {
+		name = pid
+	}
+	overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
+		BackdropKey:  "market-steward-confirm-backdrop",
+		DialogKey:    "market-steward-confirm-dialog",
+		Label:        "确认开启 Steward 独占代管",
+		Width:        460,
+		Icon:         icons.ShieldAlert,
+		IconColor:    p.Warning,
+		Title:        fmt.Sprintf("授权「%s」独占代管会话？", name),
+		Detail:       "开启后该插件将独占接管会话调度，若已有其他插件代管将立即切换。\n• 代管转话一律标注为「来源未核实」\n• 代管期间永久禁用审批中的「以后不再问」永久授权",
+		CancelKey:    "market-steward-confirm-cancel",
+		CancelLabel:  "取消",
+		ConfirmKey:   "market-steward-confirm-ok",
+		ConfirmLabel: "确认开启代管",
+		ConfirmTone:  overlay.DialogToneDanger,
+		OnCancel:     st.CloseStewardConfirm,
+		OnConfirm: func() {
+			st.CloseStewardConfirm()
+			if onClaim == nil {
+				return
+			}
+			if err := onClaim(pid); err != nil {
+				st.ActionError = err.Error()
+				return
+			}
+			st.ActionError = ""
+			st.ActionNotice = fmt.Sprintf("已授权「%s」独占代管会话。", name)
+		},
+	})
+}
+
+func detailHasObserveAll(entry coremarket.Entry, observeScope string) bool {
+	if strings.EqualFold(strings.TrimSpace(observeScope), "all") {
+		return true
+	}
+	for _, raw := range entry.Permissions {
+		norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+		if norm == "observe:all" || norm == "observe=all" || norm == "session.observe" || norm == "sessions.observe" {
+			return true
+		}
+	}
+	return false
+}
+
+func detailHasManageSessions(entry coremarket.Entry, manageScope string) bool {
+	if strings.EqualFold(strings.TrimSpace(manageScope), "sessions") {
+		return true
+	}
+	for _, raw := range entry.Permissions {
+		norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+		if norm == "manage:sessions" || norm == "manage=sessions" || norm == "session.manage" || norm == "sessions.manage" || norm == "steward" {
+			return true
+		}
+	}
+	return false
 }

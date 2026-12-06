@@ -2,6 +2,9 @@
 package transcript
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -11,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -232,4 +236,56 @@ func (a *view) buildSelectionQuotePopoverFor(
 			q.CardWidth = w
 		}
 	})
+}
+
+func nativeUIStatesByIndexForMessage(view *state.SessionView, m *state.ChatMessage) map[int]*nativeui.BlockState {
+	if view == nil || m == nil {
+		return nil
+	}
+	msgPrefix := fmt.Sprintf("msg:%d:idx:", m.Id)
+	seqPrefix := ""
+	if m.Seq >= 0 {
+		seqPrefix = fmt.Sprintf("seq:%d:idx:", m.Seq)
+	}
+	matchPrefix := func(k string) (int, bool) {
+		if seqPrefix != "" {
+			if idx, ok := parseNativeUIKeyIndex(k, seqPrefix); ok {
+				return idx, true
+			}
+		}
+		if m.Id > 0 {
+			if idx, ok := parseNativeUIKeyIndex(k, msgPrefix); ok {
+				return idx, true
+			}
+		}
+		return 0, false
+	}
+	states := map[int]*nativeui.BlockState{}
+	for k, raw := range view.NativeUI.Raw {
+		if idx, ok := matchPrefix(k); ok && len(raw) > 0 {
+			states[idx] = nativeui.UnmarshalState(raw)
+		}
+	}
+	for k, raw := range view.NativeUI.Live {
+		if idx, ok := matchPrefix(k); ok {
+			if st, ok := raw.(*nativeui.BlockState); ok && st != nil {
+				states[idx] = st
+			}
+		}
+	}
+	if len(states) == 0 {
+		return nil
+	}
+	return states
+}
+
+func parseNativeUIKeyIndex(key, prefix string) (int, bool) {
+	if !strings.HasPrefix(key, prefix) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(key, prefix))
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }

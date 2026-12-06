@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,7 +13,9 @@ import (
 	"strings"
 	"sync"
 
+	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/resources"
 )
 
 // readFileRecord 记录模型在当前会话最后一次读取某文件时的磁盘印记与是否仅局部/大纲读取。
@@ -260,4 +263,28 @@ func findSameNamedCandidates(cwd, missingPath string) []string {
 		return nil
 	})
 	return hits
+}
+
+// resolveScratchReadTarget 将可定位到本地磁盘的 scratch:// 文件 URI（含 :from-to 行区间与大小写 scheme）
+// 解析为磁盘绝对路径、规范展示 URI 以及可选行区间，供 read 复用本地文件类型识别与 MarkFileRead 路径。
+func resolveScratchReadTarget(ctx context.Context, tc *agent.ToolContext, rawPath string, offset, limit *int) (abs, shown string, hasRange bool) {
+	parsed, err := resources.Parse(rawPath)
+	if err != nil || parsed.Scheme != resources.SchemeScratch || len(parsed.Segments) == 0 {
+		return "", "", false
+	}
+	baseURI := resources.SchemeScratch + "://" + strings.Join(parsed.Segments, "/")
+	loc, err := tc.Resources.Locate(ctx, baseURI, resources.Scope{SessionID: tc.SessionID})
+	if err != nil || loc == "" {
+		return "", "", false
+	}
+	if parsed.Range != nil {
+		hasRange = true
+		if *offset == 0 && *limit == 0 {
+			*offset = parsed.Range.From
+			if parsed.Range.To >= parsed.Range.From {
+				*limit = parsed.Range.To - parsed.Range.From + 1
+			}
+		}
+	}
+	return loc, baseURI, hasRange
 }

@@ -289,7 +289,8 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		if sched == nil {
 			return
 		}
-		failed := strings.EqualFold(strings.TrimSpace(ev.Outcome), "failed")
+		outcome := strings.ToLower(strings.TrimSpace(ev.Outcome))
+		failed := outcome == "failed" || outcome == "max_turns" || outcome == "stalled"
 		errMsg := ""
 		if failed {
 			errMsg = p.extractTurnError(ev)

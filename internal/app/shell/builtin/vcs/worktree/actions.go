@@ -255,7 +255,7 @@ func (p *Plugin) runDeleteManagedWorktree(item wt.ManagedWorktree) {
 	go func() {
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 20*time.Second)
 		defer cancel()
-		if err := p.engine.RemoveOnDelete(ctx, item.SessionID); err != nil {
+		if err := p.engine.RemoveSafe(ctx, item.SessionID); err != nil {
 			p.pushToast(locales.WtSettingsDeleteFailedToast(err.Error()), "error")
 			return
 		}

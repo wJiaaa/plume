@@ -1,47 +1,54 @@
+// Package uischema 定义 Plume 插件体系 v2 双层 UI 与原生轻槽位声明式契约。
+// 本包严格保持纯 Go 标准库、零第三方依赖、零 cgo，且不引用 pkg/pluginapi。
+//
+// document.go 定义 v2 原生轻槽位文档、12 类声明式节点、语义枚举、安全上限常量与动作事件结构。
 package uischema
 
 import (
 	"encoding/json"
+	"math"
 )
 
 const (
-	// SchemaVersion 是 UI Schema v1 的固定版本号。
-	SchemaVersion = 1
-	// MaxDocumentBytes 是单份 UI 文档的最大 UTF-8 JSON 字节数（64 KiB）。
+	// SchemaVersion 是 Plume UI Schema v2 的固定版本号。
+	SchemaVersion = 2
+	// MaxDocumentBytes 是单份 UI 文档或事件载荷的最大 UTF-8 JSON 字节数（64 KiB）。
 	MaxDocumentBytes = 64 * 1024
-	// MaxJSONDepth 是严格 JSON 解析的最大嵌套深度。
-	MaxJSONDepth = 16
+	// MaxJSONDepth 是严格 JSON 解析的最大嵌套深度（覆盖 8 层原生节点树及其内嵌选项数组）。
+	MaxJSONDepth = 24
+	// MaxNodeDepth 是原生声明式节点树允许的最大嵌套深度。
+	MaxNodeDepth = 8
+	// MaxNodes 是单份文档允许的最大节点总数（含全部嵌套子节点）。
+	MaxNodes = 128
+	// MaxControls 是单份文档允许的最大交互控件总数（button/input/toggle/select）。
+	MaxControls = 64
+	// MaxOptions 是单个 select 节点允许的最大选项数。
+	MaxOptions = 32
 	// MaxRevision 是 revision 允许的最大安全整数 2^53 - 1。
 	MaxRevision uint64 = 9007199254740991
 
-	MaxBlocks     = 32
-	MaxFields     = 24
-	MaxActions    = 4
-	MaxOptions    = 20
-	MaxIDLen      = 32
+	// MaxIDLen 是文档、槽位、控件与选项 ID 的最大 ASCII 长度。
+	MaxIDLen = 64
+	// MaxLabelRunes 是短标签、标题与选项文本的最大 Unicode 字符数。
 	MaxLabelRunes = 128
-	MaxTextRunes  = 2048
+	// MaxTooltipRunes 是副标题与提示语的最大 Unicode 字符数。
+	MaxTooltipRunes = 256
+	// MaxTextRunes 是多行正文与输入文本的最大 Unicode 字符数。
+	MaxTextRunes = 2048
+	// MaxIconLen 是图标名称标识的最大 ASCII 长度。
+	MaxIconLen = 64
+	// MaxURIRunes 是安全外部链接 URI 的最大 Unicode 字符数。
+	MaxURIRunes = 1024
+	// MaxGapPx 是行/栈容器节点间距的最大像素值。
+	MaxGapPx = 32
+	// MaxProgressMax 是进度条上限值的最大允许数值。
+	MaxProgressMax = 1000000
+	// MinPriority 与 MaxPriority 限定轻槽位排序优先级的合法区间。
+	MinPriority = -10000
+	MaxPriority = 10000
 )
 
-// SurfaceKind 表示 v1 支持的四种宿主渲染表面类型。
-type SurfaceKind string
-
-const (
-	KindCard     SurfaceKind = "card"
-	KindPanel    SurfaceKind = "panel"
-	KindForm     SurfaceKind = "form"
-	KindSettings SurfaceKind = "settings"
-)
-
-// BlockKind 表示 card/panel 内容块类型。
-type BlockKind string
-
-const (
-	BlockText  BlockKind = "text"
-	BlockBadge BlockKind = "badge"
-)
-
-// Tone 表示 badge 的语义色等级。
+// Tone 表示文本、徽章、提示块、键值对与进度条的语义色等级。
 type Tone string
 
 const (
@@ -49,102 +56,244 @@ const (
 	ToneInfo    Tone = "info"
 	ToneSuccess Tone = "success"
 	ToneWarning Tone = "warning"
+	ToneDanger  Tone = "danger"
 )
 
-// FieldKind 表示 form/settings 字段控件类型。
-type FieldKind string
+// Valid 报告语义色等级是否属于白名单枚举。
+func (t Tone) Valid() bool {
+	switch t {
+	case ToneNeutral, ToneInfo, ToneSuccess, ToneWarning, ToneDanger:
+		return true
+	default:
+		return false
+	}
+}
 
-const (
-	FieldText   FieldKind = "text"
-	FieldToggle FieldKind = "toggle"
-	FieldSelect FieldKind = "select"
-)
-
-// ActionStyle 表示动作按钮的视觉层级。
+// ActionStyle 表示按钮节点的视觉层级。
 type ActionStyle string
 
 const (
 	StylePrimary   ActionStyle = "primary"
 	StyleSecondary ActionStyle = "secondary"
+	StyleGhost     ActionStyle = "ghost"
+	StyleDanger    ActionStyle = "danger"
 )
 
-// Document 是 ui-v1.schema.json 的强类型 Go 镜像，不含任何 UI 句柄、回调或 SDK 状态。
+// Valid 报告按钮样式是否属于白名单枚举。
+func (s ActionStyle) Valid() bool {
+	switch s {
+	case StylePrimary, StyleSecondary, StyleGhost, StyleDanger:
+		return true
+	default:
+		return false
+	}
+}
+
+// NodeKind 表示原生轻槽位声明式节点树支持的 12 类受控组件。
+type NodeKind string
+
+const (
+	NodeText     NodeKind = "text"
+	NodeBadge    NodeKind = "badge"
+	NodeButton   NodeKind = "button"
+	NodeToggle   NodeKind = "toggle"
+	NodeInput    NodeKind = "input"
+	NodeSelect   NodeKind = "select"
+	NodeRow      NodeKind = "row"
+	NodeStack    NodeKind = "stack"
+	NodeProgress NodeKind = "progress"
+	NodeCallout  NodeKind = "callout"
+	NodeDivider  NodeKind = "divider"
+	NodeKV       NodeKind = "kv"
+)
+
+// Valid 报告节点类型是否属于 v2 支持的 12 类原生组件。
+func (k NodeKind) Valid() bool {
+	switch k {
+	case NodeText, NodeBadge, NodeButton, NodeToggle, NodeInput, NodeSelect,
+		NodeRow, NodeStack, NodeProgress, NodeCallout, NodeDivider, NodeKV:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsControl 报告节点是否为带全局唯一 ID 的交互控件。
+func (k NodeKind) IsControl() bool {
+	switch k {
+	case NodeButton, NodeToggle, NodeInput, NodeSelect:
+		return true
+	default:
+		return false
+	}
+}
+
+// Document 是 Plume UI Schema v2 原生轻槽位声明式文档的强类型 Go 镜像，不含任何 UI 句柄或回调。
 type Document struct {
 	SchemaVersion int         `json:"schemaVersion"`
-	Kind          SurfaceKind `json:"kind"`
+	Slot          SlotKind    `json:"slot"`
 	ID            string      `json:"id"`
-	Title         string      `json:"title"`
-	Body          []Block     `json:"body,omitempty"`
-	Fields        []Field     `json:"fields,omitempty"`
-	Actions       []Action    `json:"actions,omitempty"`
+	Title         string      `json:"title,omitempty"`
+	Subtitle      string      `json:"subtitle,omitempty"`
+	Priority      int         `json:"priority,omitempty"`
+	Position      EnvPosition `json:"position,omitempty"`
+	Badge         string      `json:"badge,omitempty"`
+	Icon          string      `json:"icon,omitempty"`
+	Tooltip       string      `json:"tooltip,omitempty"`
+	Disabled      bool        `json:"disabled,omitempty"`
+	Nodes         []Node      `json:"nodes,omitempty"`
 }
 
-// Block 表示 card 或 panel 中的纯文本或语义徽章块。
-type Block struct {
-	Kind BlockKind `json:"kind"`
-	Text string    `json:"text"`
-	Tone Tone      `json:"tone,omitempty"`
-}
-
-// EffectiveTone 返回 badge 的生效语义等级（缺省为 neutral）。
-func (b Block) EffectiveTone() Tone {
-	if b.Tone == "" {
-		return ToneNeutral
+// EffectivePosition 返回 env_section 文档的生效位置（缺省为 after_tools）。
+func (d Document) EffectivePosition() EnvPosition {
+	if d.Position == "" {
+		return EnvPositionAfterTools
 	}
-	return b.Tone
+	return d.Position
 }
 
-// Option 表示 select 字段的一个已声明选项。
+// Option 表示 select 节点中的一个已声明候选项。
 type Option struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 }
 
-// Field 表示 form 或 settings 中的单个标量字段。
-// Value 只能是 string（text/select）或 bool（toggle）。
-type Field struct {
-	Kind     FieldKind `json:"kind"`
-	ID       string    `json:"id"`
-	Label    string    `json:"label"`
-	Required bool      `json:"required,omitempty"`
-	Value    any       `json:"value"`
-	Options  []Option  `json:"options,omitempty"`
+// Node 表示原生轻槽位声明式树中的单个节点。
+// Value 按节点类型承载强类型标量：input/select/kv 为 string，toggle 为 bool，progress 为有限数值。
+type Node struct {
+	Kind            NodeKind    `json:"kind"`
+	ID              string      `json:"id,omitempty"`
+	Label           string      `json:"label,omitempty"`
+	Key             string      `json:"key,omitempty"`
+	Title           string      `json:"title,omitempty"`
+	Text            string      `json:"text,omitempty"`
+	Placeholder     string      `json:"placeholder,omitempty"`
+	Tooltip         string      `json:"tooltip,omitempty"`
+	Icon            string      `json:"icon,omitempty"`
+	Href            string      `json:"href,omitempty"`
+	Tone            Tone        `json:"tone,omitempty"`
+	Style           ActionStyle `json:"style,omitempty"`
+	Value           any         `json:"value,omitempty"`
+	Max             float64     `json:"max,omitempty"`
+	Indeterminate   bool        `json:"indeterminate,omitempty"`
+	Required        bool        `json:"required,omitempty"`
+	Disabled        bool        `json:"disabled,omitempty"`
+	Muted           bool        `json:"muted,omitempty"`
+	Mono            bool        `json:"mono,omitempty"`
+	Multiline       bool        `json:"multiline,omitempty"`
+	Secret          bool        `json:"secret,omitempty"`
+	RequiresGesture bool        `json:"requiresGesture,omitempty"`
+	Gap             int         `json:"gap,omitempty"`
+	Align           string      `json:"align,omitempty"`
+	Wrap            bool        `json:"wrap,omitempty"`
+	Options         []Option    `json:"options,omitempty"`
+	Children        []Node      `json:"children,omitempty"`
 }
 
-// StringValue 返回 text/select 字段的字符串值。
-func (f Field) StringValue() (string, bool) {
-	s, ok := f.Value.(string)
+// EffectiveTone 返回节点的生效语义等级（缺省为 neutral）。
+func (n Node) EffectiveTone() Tone {
+	if n.Tone == "" {
+		return ToneNeutral
+	}
+	return n.Tone
+}
+
+// EffectiveStyle 返回按钮节点的生效样式（缺省为 secondary）。
+func (n Node) EffectiveStyle() ActionStyle {
+	if n.Style == "" {
+		return StyleSecondary
+	}
+	return n.Style
+}
+
+// EffectiveMax 返回 progress 节点的生效上限值（缺省为 100）。
+func (n Node) EffectiveMax() float64 {
+	if n.Max <= 0 {
+		return 100
+	}
+	return n.Max
+}
+
+// StringValue 返回 input/select/kv 节点的字符串值。
+func (n Node) StringValue() (string, bool) {
+	s, ok := n.Value.(string)
 	return s, ok
 }
 
-// BoolValue 返回 toggle 字段的布尔值。
-func (f Field) BoolValue() (bool, bool) {
-	b, ok := f.Value.(bool)
+// BoolValue 返回 toggle 节点的布尔值。
+func (n Node) BoolValue() (bool, bool) {
+	b, ok := n.Value.(bool)
 	return b, ok
 }
 
-// Action 表示表面底部或操作区中的显式动作按钮。
-type Action struct {
-	ID    string      `json:"id"`
-	Label string      `json:"label"`
-	Style ActionStyle `json:"style,omitempty"`
-}
-
-// EffectiveStyle 返回按钮的生效样式（缺省为 secondary）。
-func (a Action) EffectiveStyle() ActionStyle {
-	if a.Style == "" {
-		return StyleSecondary
+// NumberValue 返回 progress 节点的有限浮点数值，兼容 Go 原生整数与浮点字面量。
+func (n Node) NumberValue() (float64, bool) {
+	switch v := n.Value.(type) {
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return v, true
+	case float32:
+		f := float64(v)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
+	case int:
+		return float64(v), true
+	case int32:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case uint:
+		return float64(v), true
+	case uint32:
+		return float64(v), true
+	case uint64:
+		return float64(v), true
+	default:
+		return 0, false
 	}
-	return a.Style
 }
 
-// ActionEvent 是用户显式触发已验证文档动作后送回插件的事件载荷。
-// Values 中每个键值必须是对应字段所需标量类型（JSON string 或 JSON bool）。
+// Clone 返回 Node 及其子树的深拷贝。
+func (n Node) Clone() Node {
+	out := n
+	if len(n.Options) > 0 {
+		out.Options = make([]Option, len(n.Options))
+		copy(out.Options, n.Options)
+	}
+	if len(n.Children) > 0 {
+		out.Children = make([]Node, len(n.Children))
+		for i := range n.Children {
+			out.Children[i] = n.Children[i].Clone()
+		}
+	}
+	return out
+}
+
+// Clone 返回 Document 的深拷贝，便于跨线程作为不可变快照投递给原生渲染树。
+func (d Document) Clone() Document {
+	out := d
+	if len(d.Nodes) > 0 {
+		out.Nodes = make([]Node, len(d.Nodes))
+		for i := range d.Nodes {
+			out.Nodes[i] = d.Nodes[i].Clone()
+		}
+	}
+	return out
+}
+
+// ActionEvent 是用户显式触发原生轻槽位文档动作后送回插件的事件载荷。
+// Values 中每个键值必须是对应表单控件的标量类型（JSON string 或 JSON bool）。
 type ActionEvent struct {
-	DocumentID string                     `json:"documentId"`
-	Revision   uint64                     `json:"revision"`
-	ActionID   string                     `json:"actionId"`
-	Values     map[string]json.RawMessage `json:"values"`
+	DocumentID   string                     `json:"documentId"`
+	Slot         SlotKind                   `json:"slot"`
+	Revision     uint64                     `json:"revision"`
+	ActionID     string                     `json:"actionId"`
+	Values       map[string]json.RawMessage `json:"values"`
+	GestureToken string                     `json:"gestureToken,omitempty"`
 }
 
 // MarshalJSON 确保空 Values 输出为 {} 而非 null。
@@ -154,45 +303,19 @@ func (e ActionEvent) MarshalJSON() ([]byte, error) {
 		vals = map[string]json.RawMessage{}
 	}
 	type wireActionEvent struct {
-		DocumentID string                     `json:"documentId"`
-		Revision   uint64                     `json:"revision"`
-		ActionID   string                     `json:"actionId"`
-		Values     map[string]json.RawMessage `json:"values"`
+		DocumentID   string                     `json:"documentId"`
+		Slot         SlotKind                   `json:"slot"`
+		Revision     uint64                     `json:"revision"`
+		ActionID     string                     `json:"actionId"`
+		Values       map[string]json.RawMessage `json:"values"`
+		GestureToken string                     `json:"gestureToken,omitempty"`
 	}
 	return json.Marshal(wireActionEvent{
-		DocumentID: e.DocumentID,
-		Revision:   e.Revision,
-		ActionID:   e.ActionID,
-		Values:     vals,
+		DocumentID:   e.DocumentID,
+		Slot:         e.Slot,
+		Revision:     e.Revision,
+		ActionID:     e.ActionID,
+		Values:       vals,
+		GestureToken: e.GestureToken,
 	})
-}
-
-// Clone 返回 Document 的深拷贝，便于跨线程作为不可变快照安全投递给 UI。
-func (d Document) Clone() Document {
-	out := Document{
-		SchemaVersion: d.SchemaVersion,
-		Kind:          d.Kind,
-		ID:            d.ID,
-		Title:         d.Title,
-	}
-	if len(d.Body) > 0 {
-		out.Body = make([]Block, len(d.Body))
-		copy(out.Body, d.Body)
-	}
-	if len(d.Fields) > 0 {
-		out.Fields = make([]Field, len(d.Fields))
-		for i, f := range d.Fields {
-			fc := f
-			if len(f.Options) > 0 {
-				fc.Options = make([]Option, len(f.Options))
-				copy(fc.Options, f.Options)
-			}
-			out.Fields[i] = fc
-		}
-	}
-	if len(d.Actions) > 0 {
-		out.Actions = make([]Action, len(d.Actions))
-		copy(out.Actions, d.Actions)
-	}
-	return out
 }

@@ -77,6 +77,7 @@ type openAIChatChunk struct {
 			Refusal          string `json:"refusal"`
 			ReasoningContent string `json:"reasoning_content"`
 			Reasoning        string `json:"reasoning"`
+			ReasoningText    string `json:"reasoning_text"`
 			ToolCalls        []struct {
 				Index    *int   `json:"index"`
 				ID       string `json:"id"`
@@ -94,26 +95,38 @@ type openAIChatChunk struct {
 	} `json:"error"`
 }
 
+type openAIResponsesTextPart struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type openAIResponsesOutputItem struct {
+	ID               string                    `json:"id"`
+	Type             string                    `json:"type"`
+	CallID           string                    `json:"call_id"`
+	Name             string                    `json:"name"`
+	Arguments        string                    `json:"arguments"`
+	EncryptedContent string                    `json:"encrypted_content"`
+	Summary          []openAIResponsesTextPart `json:"summary"`
+	Content          []openAIResponsesTextPart `json:"content"`
+}
+
 type openAIResponsesEvent struct {
-	Type      string `json:"type"`
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	Delta     string `json:"delta"`
-	ItemID    string `json:"item_id"`
-	Arguments string `json:"arguments"`
-	Item      *struct {
-		ID        string `json:"id"`
-		Type      string `json:"type"`
-		CallID    string `json:"call_id"`
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"item"`
-	Response *struct {
+	Type        string                     `json:"type"`
+	Code        string                     `json:"code"`
+	Message     string                     `json:"message"`
+	Delta       string                     `json:"delta"`
+	ItemID      string                     `json:"item_id"`
+	OutputIndex *int                       `json:"output_index"`
+	Arguments   string                     `json:"arguments"`
+	Item        *openAIResponsesOutputItem `json:"item"`
+	Response    *struct {
 		Status            string `json:"status"`
 		IncompleteDetails *struct {
 			Reason string `json:"reason"`
 		} `json:"incomplete_details"`
-		Error *struct {
+		Output []openAIResponsesOutputItem `json:"output"`
+		Error  *struct {
 			Type    string `json:"type"`
 			Code    string `json:"code"`
 			Message string `json:"message"`

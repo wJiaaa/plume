@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -223,7 +224,14 @@ func (c *appParentController) EnqueueFromChild(ctx context.Context, parentID, ch
 	}
 	c.plugin.runOnUI(func() {
 		if v := c.plugin.ensureSessionView(parentID); v != nil {
-			v.Queue = append(v.Queue, item)
+			if !slices.ContainsFunc(v.Queue, func(existing session.QueueItem) bool { return existing.ID == item.ID }) {
+				v.Queue = append(v.Queue, item)
+			}
+			if v.Cancel == nil && !v.Loading && !v.Truncating && !v.Compacting && c.plugin.shellHost.PumpIdleQueueHead != nil {
+				if startedID, ok := c.plugin.shellHost.PumpIdleQueueHead(v); ok && startedID != "" && a.RT.ChildTasks != nil {
+					a.RT.ChildTasks.MarkRunning(startedID)
+				}
+			}
 		}
 	})
 	return item, nil

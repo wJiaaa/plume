@@ -12,9 +12,11 @@ import (
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -291,6 +293,7 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 				Kind:          state.ItemTail,
 				Key:           "transcript-tail",
 				TopGap:        6,
+				RoundIdx:      -1,
 				TurnMessages:  last.TurnMessages,
 				LastReplyMsg:  last.LastReplyMsg,
 				SessionActive: last.SessionActive,
@@ -300,4 +303,70 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 		}
 	}
 	return append(out, card)
+}
+
+// buildTranscriptWindowButtonFor 渲染消息流顶部「显示更早」与底部「显示后面」窗口翻页按钮。
+func (a *view) buildTranscriptWindowButtonFor(c *ui.Context, cp *pane.ChatPane, vp *state.TranscriptViewport, it state.TranscriptItem, items []state.TranscriptItem, totalRounds int, roundWeights []int, p theme.Palette) {
+	if vp == nil || it.WindowHiddenCount <= 0 {
+		return
+	}
+	msgs := locales.In(c.Locale())
+	step := it.WindowStepCount
+	if step <= 0 {
+		step = kit.DefaultTranscriptWindowTurns
+	}
+	switch it.Kind {
+	case state.ItemShowEarlier:
+		label := msgs.ChatShowEarlierRest(it.WindowHiddenCount)
+		if it.WindowHiddenCount > step {
+			label = msgs.ChatShowEarlier(step, it.WindowHiddenCount)
+		}
+		ui.Row(c).FillWidth().Justify(ui.Center).Padding(0, 0, 4, 0).Children(func() {
+			action.Button(c, p, action.ButtonSpec{
+				Key:      paneScopedKey(cp, "transcript-show-earlier"),
+				Label:    label,
+				Icon:     icons.ChevronUp,
+				IconSize: 14,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeSM,
+				OnClick: func() {
+					if vp.Window.HasLater(totalRounds) || !vp.ListState.AtEnd() {
+						for _, row := range items {
+							if row.Kind != state.ItemShowEarlier && row.Kind != state.ItemShowLater && row.Kind != state.ItemSlack {
+								vp.PendingAnchorKey = row.Key
+								break
+							}
+						}
+					}
+					if len(roundWeights) > 0 {
+						vp.Window.EarlierWithStep(roundWeights, step)
+					} else {
+						vp.Window.Earlier(totalRounds)
+					}
+					vp.Returning = false
+				},
+			})
+		})
+	case state.ItemShowLater:
+		step = min(step, it.WindowHiddenCount)
+		ui.Row(c).FillWidth().Justify(ui.Center).Padding(4, 0, 4, 0).Children(func() {
+			action.Button(c, p, action.ButtonSpec{
+				Key:      paneScopedKey(cp, "transcript-show-later"),
+				Label:    msgs.ChatShowLater(step),
+				Icon:     icons.ChevronDown,
+				IconSize: 14,
+				Tone:     action.ToneGhost,
+				Size:     action.SizeSM,
+				OnClick: func() {
+					vp.Returning = false
+					vp.ListState.HoldPlace()
+					if len(roundWeights) > 0 {
+						vp.Window.LaterWithStep(roundWeights, step)
+					} else {
+						vp.Window.Later(totalRounds)
+					}
+				},
+			})
+		})
+	}
 }

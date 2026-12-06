@@ -198,3 +198,44 @@ func writeFileAtomic0600(path string, data []byte) error {
 	closed = true
 	return os.Rename(tmp, path)
 }
+
+// RedactHostSecrets 将文本中出现的已保存 SSH 主机明文密码替换为 [REDACTED]。
+// 密码仅在包内读取并按长度降序替换（避免短密码破坏长密码匹配），绝不向外部 UI/AI 包暴露密码本身。
+func (s *Store) RedactHostSecrets(text string) string {
+	if s == nil || text == "" {
+		return text
+	}
+	s.mu.RLock()
+	seen := make(map[string]struct{}, len(s.hosts))
+	var secrets []string
+	for _, h := range s.hosts {
+		pwd := h.Password
+		if len(pwd) < 3 {
+			continue
+		}
+		if _, dup := seen[pwd]; dup {
+			continue
+		}
+		seen[pwd] = struct{}{}
+		secrets = append(secrets, pwd)
+	}
+	s.mu.RUnlock()
+	if len(secrets) == 0 {
+		return text
+	}
+	slices.SortFunc(secrets, func(a, b string) int {
+		if len(a) != len(b) {
+			if len(a) > len(b) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	// 使用单遍 strings.Replacer（已按长度降序），避免后续短密码把已生成的 [REDACTED] 占位符二次改写。
+	pairs := make([]string, 0, len(secrets)*2)
+	for _, sec := range secrets {
+		pairs = append(pairs, sec, "[REDACTED]")
+	}
+	return strings.NewReplacer(pairs...).Replace(text)
+}

@@ -112,20 +112,23 @@ func IsValidBuiltinID(id string) bool {
 
 // PluginOverview 是设置页与诊断面板消费的统一只读插件目录条目（覆盖内置与外部插件）。
 type PluginOverview struct {
-	ID           string
-	Name         string
-	Desc         string
-	Version      string
-	Source       PluginSource
-	Category     PluginCategory
-	Icon         *ui.SVG
-	Status       PluginStatus
-	Reason       string
-	CanDisable   bool
-	HasSettings  bool
-	ToolCount    int
-	SoftDeps     []string
-	Capabilities []string
+	ID                string
+	Name              string
+	Desc              string
+	Version           string
+	Source            PluginSource
+	Origin            string // 外部插件发现来源："market" | "local" | "env"
+	Runtime           string // 外部插件运行轨道："node" | "native-bin"
+	LocalTrustPending bool   // 外部本地或开发插件是否等待首次授权或变更复审
+	Category          PluginCategory
+	Icon              *ui.SVG
+	Status            PluginStatus
+	Reason            string
+	CanDisable        bool
+	HasSettings       bool
+	ToolCount         int
+	SoftDeps          []string
+	Capabilities      []string
 }
 
 // PluginPrefStore 为单个内置插件提供隔离的 JSON 配置读写句柄。

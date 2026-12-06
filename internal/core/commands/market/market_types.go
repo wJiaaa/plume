@@ -1,8 +1,9 @@
-// Package market 实现 Plume「插件市场」在线目录拉取、5 分钟缓存、安全校验解包与跨端纯声明式条目
-// （技能合集 kind="skill" 与 MCP 连接器 kind="connector"）的安装、列举与卸载。
+// Package market 实现 Plume「插件市场」v2 在线目录（registry-v2.json）拉取、5 分钟缓存、
+// 安全校验解包以及插件（kind="plugin"，runtime="node"|"native-bin"）、技能合集（kind="skill"）
+// 与 MCP 连接器（kind="connector"）的安装、列举、卸载与来源优先级解析。
 // 本包属于 L1 核心业务层：严格零 GUI 依赖、零 cgo、零外部 tar 进程依赖。
 //
-// market_types.go 定义市场目录条目、已安装记录、货架分组与筛选纯函数。
+// market_types.go 定义 v2 市场目录条目、已安装记录、货架分组、平台目标键与筛选纯函数。
 package market
 
 import (
@@ -12,7 +13,7 @@ import (
 	"time"
 )
 
-// Kind 区分市场条目的三类归属（对齐 Electron plume.kind）。
+// Kind 区分市场条目的三类归属（插件、技能合集、连接器）。
 type Kind string
 
 const (
@@ -20,9 +21,25 @@ const (
 	KindSkill     Kind = "skill"
 	KindConnector Kind = "connector"
 
+	// RegistryVersionV2 是当前市场索引唯一接受的 schema 版本号。
+	RegistryVersionV2 = 2
+	// ProtocolVersionV2 是 v2 插件要求的宿主协议版本号。
+	ProtocolVersionV2 = 2
+	// BuildTargetAny 是跨平台构建包（如 runtime="node" 插件、技能合集与连接器）使用的平台键。
+	BuildTargetAny = "any"
+
+	// RuntimeNode 标识基于跨平台 Node 运行时执行的 v2 插件。
+	RuntimeNode = "node"
+	// RuntimeNativeBin 标识按平台编译的原生二进制 v2 插件。
+	RuntimeNativeBin = "native-bin"
+
 	// UnfiledCategory 表示未声明 category 的条目所属默认货架标识。
 	UnfiledCategory = "__other__"
 )
+
+func isValidPluginRuntime(rt string) bool {
+	return rt == RuntimeNode || rt == RuntimeNativeBin
+}
 
 // NormalizeKind 将缺失或未知的 kind 归一化为 KindPlugin。
 func NormalizeKind(raw string) Kind {
@@ -36,20 +53,23 @@ func NormalizeKind(raw string) Kind {
 	}
 }
 
-// Entry 表示远端 marketplace.json 中的一条插件、技能合集或连接器记录。
+// Entry 表示远端 registry-v2.json 中的一条插件、技能合集或连接器记录。
 type Entry struct {
-	ID          string   `json:"id"`
-	Kind        Kind     `json:"kind"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Version     string   `json:"version"`
-	Author      string   `json:"author,omitempty"`
-	Category    string   `json:"category,omitempty"`
-	Keywords    []string `json:"keywords,omitempty"`
-	Homepage    string   `json:"homepage,omitempty"`
-	License     string   `json:"license,omitempty"`
-	Prompts     []string `json:"prompts,omitempty"`
-	SkillsCount int      `json:"skillsCount,omitempty"`
+	ID              string   `json:"id"`
+	Kind            Kind     `json:"kind"`
+	Name            string   `json:"name"`
+	Description     string   `json:"description"`
+	Version         string   `json:"version"`
+	Author          string   `json:"author,omitempty"`
+	Category        string   `json:"category,omitempty"`
+	Keywords        []string `json:"keywords,omitempty"`
+	Homepage        string   `json:"homepage,omitempty"`
+	License         string   `json:"license,omitempty"`
+	Prompts         []string `json:"prompts,omitempty"`
+	SkillsCount     int      `json:"skillsCount,omitempty"`
+	Runtime         string   `json:"runtime,omitempty"`
+	ProtocolVersion int      `json:"protocolVersion,omitempty"`
+	Permissions     []string `json:"permissions,omitempty"`
 
 	IconURL     string `json:"iconUrl,omitempty"`
 	ReadmeURL   string `json:"readmeUrl,omitempty"`
@@ -66,12 +86,12 @@ func (e Entry) EffectiveCategory() string {
 	return UnfiledCategory
 }
 
-// CanDirectInstall 报告该条目是否可由市场直接下载、校验并解包安装到本地（涵盖技能合集、连接器与原生插件）。
+// CanDirectInstall 报告该条目是否可由市场直接下载、校验并解包安装到本地（涵盖技能合集、连接器与 v2 插件）。
 func (e Entry) CanDirectInstall() bool {
 	return e.Kind == KindSkill || e.Kind == KindConnector || e.Kind == KindPlugin
 }
 
-// InstalledItem 记录已通过 Plume 市场安装到本机的技能合集或连接器元数据。
+// InstalledItem 记录已通过 Plume 市场安装到本机的插件、技能合集或连接器元数据。
 type InstalledItem struct {
 	ID          string   `json:"id"`
 	Kind        Kind     `json:"kind"`
@@ -85,7 +105,7 @@ type InstalledItem struct {
 	InstalledAt int64    `json:"installedAt"`
 }
 
-// ShelfGroup 按货架分组后的有序条目切片（对齐 Electron shelves() 规则：非空货架按名字排序，未分类排最后）。
+// ShelfGroup 按货架分组后的有序条目切片（非空货架按名字排序，未分类排最后）。
 type ShelfGroup struct {
 	Category string
 	Entries  []Entry
@@ -199,18 +219,7 @@ func MatchesQuery(e Entry, query string) bool {
 	return false
 }
 
-// TargetPlatform 将 Go GOOS/GOARCH 映射到 Electron 市场包目标键（如 darwin-arm64、win32-x64）。
+// TargetPlatform 返回当前宿主的 Go 标准平台目标键（如 darwin-arm64、windows-amd64、linux-amd64）。
 func TargetPlatform() string {
-	osName := runtime.GOOS
-	if osName == "windows" {
-		osName = "win32"
-	}
-	arch := runtime.GOARCH
-	switch arch {
-	case "amd64":
-		arch = "x64"
-	case "386":
-		arch = "ia32"
-	}
-	return osName + "-" + arch
+	return runtime.GOOS + "-" + runtime.GOARCH
 }

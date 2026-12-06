@@ -61,8 +61,10 @@ type Content struct {
 	// Type == "text"
 	Text string `json:"text,omitempty"`
 	// Type == "thinking"
-	Thinking  string `json:"thinking,omitempty"`
-	Signature string `json:"signature,omitempty"`
+	Thinking         string `json:"thinking,omitempty"`
+	Signature        string `json:"signature,omitempty"`
+	EncryptedContent string `json:"encryptedContent,omitempty"`
+	ReasoningField   string `json:"reasoningField,omitempty"`
 	// Type == "image"
 	MediaType string `json:"mediaType,omitempty"`
 	Data      string `json:"data,omitempty"`

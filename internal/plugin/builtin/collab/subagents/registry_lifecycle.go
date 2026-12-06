@@ -118,12 +118,19 @@ func (r *Registry) tryCheckpointContinuation(
 	todos guard.TodoProgress,
 ) bool {
 	dec := run.guard.EvaluateCheckpoint(todos)
+	rec, _ := r.store.GetTask(taskID)
 	switch dec.Action {
 	case guard.ActionContinue, guard.ActionNudgeTodos:
-		if runner != nil {
+		r.mu.Lock()
+		valid := r.runs[taskID] == run && !run.cancelled && r.epochs[parentID] == epoch
+		if valid {
+			run.stepBudget = dec.GrantSteps
+		}
+		r.mu.Unlock()
+		if valid && runner != nil {
 			return runner.StartChildTurn(context.Background(), StartChildTurnReq{
 				TaskID: taskID, ParentID: parentID, SessionID: sid,
-				Prompt: dec.Prompt, MaxSteps: dec.GrantSteps, IsContinue: true,
+				Prompt: dec.Prompt, Model: rec.Model, Thinking: rec.Thinking, MaxSteps: dec.GrantSteps, IsContinue: true,
 			}) == nil
 		}
 	case guard.ActionSalvage:
@@ -131,12 +138,13 @@ func (r *Registry) tryCheckpointContinuation(
 		valid := r.runs[taskID] == run && !run.cancelled && r.epochs[parentID] == epoch
 		if valid {
 			run.salvageMode = true
+			run.stepBudget = dec.GrantSteps
 		}
 		r.mu.Unlock()
 		if valid && runner != nil {
 			return runner.StartChildTurn(context.Background(), StartChildTurnReq{
 				TaskID: taskID, ParentID: parentID, SessionID: sid,
-				Prompt: dec.Prompt, MaxSteps: dec.GrantSteps, IsContinue: true, IsSalvage: true,
+				Prompt: dec.Prompt, Model: rec.Model, Thinking: rec.Thinking, MaxSteps: dec.GrantSteps, IsContinue: true, IsSalvage: true,
 			}) == nil
 		}
 	}

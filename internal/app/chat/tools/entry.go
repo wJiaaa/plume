@@ -2,6 +2,9 @@
 package tools
 
 import (
+	"encoding/json"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -9,6 +12,7 @@ import (
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -118,4 +122,92 @@ func RequestPermissionModeChange(a *state.App, h *Host, mode agent.PermissionMod
 
 func ResolveApproval(a *state.App, id string, dec agent.ApprovalDecision) {
 	(&view{App: a}).resolveApproval(id, dec)
+}
+
+// ToolLineExpandField 描述外部插件 ToolLineRule 求值返回的单个展开详情键值字段。
+type ToolLineExpandField struct {
+	Label string
+	Value string
+	Kind  string
+}
+
+type cachedToolJSONEntry struct {
+	raw string
+	val map[string]any
+}
+
+var toolJSONMapCache atomic.Pointer[[]cachedToolJSONEntry]
+
+func decodeToolJSONMap(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 {
+		return nil
+	}
+	key := string(raw)
+	if len(key) <= 32*1024 {
+		if snap := toolJSONMapCache.Load(); snap != nil {
+			for _, e := range *snap {
+				if e.raw == key {
+					return e.val
+				}
+			}
+		}
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	if len(key) <= 32*1024 {
+		var prev []cachedToolJSONEntry
+		if snap := toolJSONMapCache.Load(); snap != nil {
+			prev = *snap
+		}
+		keep := min(len(prev), 63)
+		next := make([]cachedToolJSONEntry, 1+keep)
+		next[0] = cachedToolJSONEntry{raw: key, val: m}
+		copy(next[1:], prev[:keep])
+		toolJSONMapCache.Store(&next)
+	}
+	return m
+}
+
+func toolLangFromMessages(m locales.Messages) string {
+	if strings.Contains(m.MenuAboutApp(), "关于") {
+		return "zh-Hans"
+	}
+	return "en"
+}
+
+// EvalToolExpandFields 对外部插件注册的 ToolLineRule 求值并返回展开详情字段（零 IPC）。
+func EvalToolExpandFields(m locales.Messages, tc *state.ToolCallEntry) []ToolLineExpandField {
+	if tc == nil {
+		return nil
+	}
+	if evalPtr := toolLineEval.Load(); evalPtr != nil && *evalPtr != nil {
+		args := tc.EnsureParsedArgs()
+		if _, _, _, fields, ok := (*evalPtr)(tc.Name, toolLangFromMessages(m), decodeToolJSONMap(args.Effective), decodeToolJSONMap(tc.Details)); ok && len(fields) > 0 {
+			return fields
+		}
+	}
+	return nil
+}
+
+type detailKVRow struct {
+	label string
+	value string
+	kind  string
+}
+
+func (a *view) renderToolMetaKVCard(c *ui.Context, itemKey string, rows []detailKVRow, p theme.Palette) {
+	ui.Column(c.Key(itemKey+"-meta")).FillWidth().Padding(7, 10).Gap(4).Radius(p.RBtn).
+		Background(p.Card).Border(1, p.LineSoft).Children(func() {
+		for _, r := range rows {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, r.label).FontSize(12).TextColor(p.InkFaint).Width(68).Shrink(0)
+				valEl := ui.Text(c, r.value).FontSize(12).LineHeight(1.45).TextColor(p.Ink).Selectable().Grow(1).MinWidth(0)
+				if r.kind == "code" || r.kind == "path" {
+					valEl.Font(a.ResolvedCodeFont())
+				}
+			})
+		}
+	})
 }

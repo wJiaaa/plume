@@ -74,24 +74,24 @@ import (
 )
 
 func main() {
-	srv := pluginsdk.New(pluginapi.Identity{
+	srv := pluginsdk.NewV2(pluginapi.Identity{
 		ID:      "com.private.sample",
 		Version: "1.0.0",
-		API:     pluginapi.V1Range,
+		API:     pluginapi.V2_0Range,
 	})
-	_ = srv.ToolWithSchema("ping_echo", pluginapi.ObjectSpec{Type: "object"}, func(ctx context.Context, call pluginapi.ToolCall, host pluginsdk.Host) (pluginapi.ToolResult, error) {
+	_ = srv.Tool("ping_echo", json.RawMessage(`{"type":"object","properties":{"msg":{"type":"string"}}}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		doc := uischema.Document{
-			SchemaVersion: 1,
-			Kind:          uischema.KindCard,
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotComposerAbove,
 			ID:            "status",
 			Title:         "状态",
-			Body:          []uischema.Block{{Kind: uischema.BlockText, Text: "ok"}},
+			Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "ok"}},
 		}
 		if err := doc.Validate(); err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		_ = host.Publish(ctx, 1, doc)
-		return pluginapi.ToolResult{Output: json.RawMessage(`{"ok":true}`)}, nil
+		_ = run.Host.PublishDocument(ctx, 1, doc)
+		return pluginapi.ToolResult{Content: "ok", Output: json.RawMessage(`{"ok":true}`)}, nil
 	})
 	if len(os.Args) > 99 {
 		_ = srv.Run(context.Background())
@@ -125,9 +125,11 @@ dec = json.JSONDecoder()
 idx, n = 0, len(text)
 allowed = {
     "example.invalid/private-consumer",
+    "github.com/wJiaaa/plume/pkg/internal/strictjson",
     "github.com/wJiaaa/plume/pkg/pluginapi",
     "github.com/wJiaaa/plume/pkg/uischema",
     "github.com/wJiaaa/plume/pkg/pluginsdk",
+    "github.com/wJiaaa/plume/pkg/pluginsdk/plugintest",
 }
 while idx < n:
     while idx < n and text[idx].isspace():

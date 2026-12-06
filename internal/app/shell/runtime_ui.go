@@ -14,6 +14,7 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
+	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
@@ -29,14 +30,20 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *app) buildPluginSurfaces(c *ui.Context, p theme.Palette) {
-	if a.PluginSurfaces == nil || !a.PluginSurfaces.HasSurfaces() {
+func (a *app) syncPluginUIFrame(p theme.Palette) {
+	if a.pluginUIMgr == nil {
 		return
 	}
-	a.PluginSurfaces.BuildDock(c, p)
+	a.pluginUIMgr.SyncTheme(p)
+	settingsOpen := a.Settings.SettingsOpen
+	secondaryAboveSettings := deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, false) ||
+		deskupdater.IsUpdateDialogOpen(&a.App) ||
+		(settingsOpen && setdialog.HasSettingsChildOverlay(&a.App, &a.settings.dialog))
+	mainModalOpen := secondaryAboveSettings || a.hasMainNonSettingsOverlayOpen()
+	a.pluginUIMgr.SetOcclusionState(mainModalOpen, settingsOpen, secondaryAboveSettings)
 }
 
-func (a *app) hasAnyOverlayOpen() bool {
+func (a *app) hasMainNonSettingsOverlayOpen() bool {
 	if a.Overlays.ActivePluginRailPage != "" && a.RT != nil && a.RT.Plugins != nil {
 		if rc := a.RT.Plugins.RailPageContributorFor(a.Overlays.ActivePluginRailPage, locales.Messages{}); rc != nil {
 			if oc, ok := rc.(stateplugins.RailPageOverlayContributor); ok && oc.HasRailPageOverlay() {
@@ -44,13 +51,17 @@ func (a *app) hasAnyOverlayOpen() bool {
 			}
 		}
 	}
-	return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) || a.HasSessionOverlay() || a.Workspace.ProjectMenu != nil ||
+	return a.HasSessionOverlay() || a.Workspace.ProjectMenu != nil ||
 		a.SessionList.ProjectSortMenuOpen || a.Workspace.ProjectPickerOpen || a.Workspace.BranchMenuOpen || a.Overlays.PermMenuOpen || a.Overlays.ModelMenuOpen ||
 		a.Overlays.NotifyMenuOpen || a.SkinStudio.QuickPopoverOpen || a.Overlays.ContextMenuOpen || a.Overlays.ThinkingMenuOpen || a.Panels.PanelAddMenuOpen ||
 		a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open || a.Overlays.EnvCard.HasOpenMenu() || a.Overlays.EnvCard.OverlayOpen || a.AgentRuntime.Workflow.HasOpenPopover() ||
 		a.HasOpenPreviewTreePopover() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen ||
 		panelframe.HasDiagnosticsPopoverOpen(&a.App) ||
 		panelframe.HasDiagnosticsModalOpen(&a.App)
+}
+
+func (a *app) hasAnyOverlayOpen() bool {
+	return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) || a.hasMainNonSettingsOverlayOpen()
 }
 
 // onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存、刷新当前项目配置，并在命令/常规设置页打开时立即重扫磁盘。

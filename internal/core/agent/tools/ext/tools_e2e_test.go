@@ -46,19 +46,13 @@ func TestSkillToolExposureDedupCompactionAndPathExpansion(t *testing.T) {
 	reg := agent.NewRegistry()
 	ext.RegisterTools(reg, bundle)
 
-	// 1. 无任何技能时：隐藏 skill 工具与系统提示词目录。
-	if ext.ShouldExposeSkillTool(bundle, wsDir) {
-		t.Fatalf("expected ShouldExposeSkillTool=false when no skills installed")
-	}
-	filteredDefs, _, _ := ext.FilterTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s1", wsDir)
-	for _, d := range filteredDefs {
-		if d.Name == "skill" {
-			t.Fatalf("skill tool should be hidden when no skills are available")
-		}
+	// 1. 全新空工作区默认内置暴露 $plume-plugin 技能（保证新建插件技能链路可用），不包含未安装的用户/项目技能。
+	if !ext.ShouldExposeSkillTool(bundle, wsDir) {
+		t.Fatalf("expected ShouldExposeSkillTool=true due to builtin $plume-plugin skill")
 	}
 	turnCtx := ext.BuildTurnContext(bundle, "s1", wsDir)
-	if turnCtx.ExposeSkillTool || strings.Contains(turnCtx.CombinedText, "<available_skills>") {
-		t.Fatalf("expected skill catalogue hidden when no skills installed, got: %q", turnCtx.CombinedText)
+	if !turnCtx.ExposeSkillTool || !strings.Contains(turnCtx.CombinedText, "plume-plugin") || strings.Contains(turnCtx.CombinedText, "deploy-check") {
+		t.Fatalf("expected builtin plume-plugin skill exposed and deploy-check absent, got: %q", turnCtx.CombinedText)
 	}
 
 	// 2. 安装项目技能与插件技能后：自动暴露，展开 ${CLAUDE_SKILL_DIR} 与 ${CLAUDE_PLUGIN_ROOT}。
@@ -74,7 +68,7 @@ func TestSkillToolExposureDedupCompactionAndPathExpansion(t *testing.T) {
 	if !ext.ShouldExposeSkillTool(bundle, wsDir) {
 		t.Fatalf("expected ShouldExposeSkillTool=true after installing skill")
 	}
-	filteredDefs, _, _ = ext.FilterTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s1", wsDir)
+	filteredDefs, _, _ := ext.FilterTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s1", wsDir)
 	foundSkill := false
 	for _, d := range filteredDefs {
 		if d.Name == "skill" {

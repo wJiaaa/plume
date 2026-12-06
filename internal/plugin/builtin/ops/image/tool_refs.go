@@ -60,7 +60,9 @@ func (t *Tool) collectSessionHistoryImages(ctx context.Context, tc *agent.ToolCo
 	}
 	if tc != nil && tc.Store != nil && tc.SessionID != "" {
 		if msgs, err := tc.Store.Messages(ctx, tc.SessionID); err == nil {
-			for _, msg := range msgs {
+			// 与旧版 pictures.ts 对齐：按消息从新到旧遍历，消息内保持原顺序并同时收齐顶层图片与 tool_result 嵌套图片（生成图/读图），确保 #1 恒为最新一张。
+			for i := len(msgs) - 1; i >= 0; i-- {
+				msg := msgs[i]
 				msgAsk := ""
 				if isHumanUserMessage(msg) {
 					msgAsk = extractUserAskText(msg)
@@ -69,28 +71,35 @@ func (t *Tool) collectSessionHistoryImages(ctx context.Context, tc *agent.ToolCo
 				if msg.Timestamp > 0 {
 					msgAt = time.UnixMilli(msg.Timestamp)
 				}
-				for _, blk := range msg.Content {
-					if blk.Type == "image" && (blk.Path != "" || blk.Data != "") {
-						recID := ""
-						if rec, ok := t.host.Store.FindByMediaPath(tc.SessionID, blk.Path); ok {
+				addImg := func(img llm.Content) {
+					if img.Path == "" && img.Data == "" {
+						return
+					}
+					recID := ""
+					if t.host.Store != nil && img.Path != "" {
+						if rec, ok := t.host.Store.FindByMediaPath(tc.SessionID, img.Path); ok {
 							recID = rec.ID
 						}
-						add(sessionImageCandidate{
-							Path: blk.Path, Data: blk.Data, MediaType: blk.MediaType,
-							RecordID: recID, AskText: msgAsk, At: msgAt,
-						})
+					}
+					add(sessionImageCandidate{Path: img.Path, Data: img.Data, MediaType: img.MediaType, RecordID: recID, AskText: msgAsk, At: msgAt})
+				}
+				for _, blk := range msg.Content {
+					if blk.Type == "image" {
+						addImg(blk)
+					} else if blk.Type == "tool_result" {
+						for _, img := range blk.Images {
+							addImg(img)
+						}
 					}
 				}
 			}
 		}
 	}
 	if t.host.Store != nil && tc != nil && tc.SessionID != "" {
-		for _, rec := range t.host.Store.SessionRecords(tc.SessionID) {
-			add(sessionImageCandidate{
-				Path:      rec.MediaPath,
-				MediaType: rec.MediaType,
-				RecordID:  rec.ID,
-			})
+		recs := t.host.Store.SessionRecords(tc.SessionID)
+		for i := len(recs) - 1; i >= 0; i-- {
+			rec := recs[i]
+			add(sessionImageCandidate{Path: rec.MediaPath, MediaType: rec.MediaType, RecordID: rec.ID})
 		}
 	}
 	return out

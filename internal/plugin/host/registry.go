@@ -1,18 +1,20 @@
-// Package pluginhost 实现原生插件统一宿主（发现、Ed25519 验签、私有 staging、进程生命周期、线协议与 60Hz UI 合批）。
-// 本文件承载 Host 核心定义、构造入口 New 以及内置插件适配器 builtinEntry 注册管理。
+// Package pluginhost 实现原生插件统一宿主（多目录发现、双轨验签与本地指纹授权、私有 staging、四通道并发进程生命周期与 60Hz UI 合批）。
+// 本文件承载 Host 核心定义、透明子包类型导出与构造入口 New。
 package pluginhost
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
+	"errors"
+	"log"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/host/trust"
 	"plume/internal/plugin/host/uibatch"
 )
@@ -25,6 +27,8 @@ type (
 	UIBatchStats      = uibatch.UIBatchStats
 	UIBatchConfig     = uibatch.UIBatchConfig
 	UIBatch           = uibatch.UIBatch
+	PluginOrigin      = trust.PluginOrigin
+	PluginRoot        = trust.PluginRoot
 	PluginStatus      = trust.PluginStatus
 	QualifiedTool     = trust.QualifiedTool
 	PluginEntry       = trust.PluginEntry
@@ -34,37 +38,48 @@ type (
 	TrustPolicy       = trust.TrustPolicy
 	VerifiedManifest  = trust.VerifiedManifest
 	Verifier          = trust.Verifier
+	LocalTrustRecord  = trust.LocalTrustRecord
+	LocalTrustStore   = trust.LocalTrustStore
+	CapabilityRouter  = capgate.Router
+	CallerIdentity    = capgate.CallerIdentity
+	CapabilityRequest = capgate.Request
+	CapabilityHandler = capgate.Handler
+	QuotaConfig       = capgate.QuotaConfig
 )
 
 const (
-	StatusEnabled          = trust.StatusEnabled
-	StatusDisabled         = trust.StatusDisabled
-	MaxBinaryBytes         = trust.MaxBinaryBytes
-	DevAllowUnsignedEnv    = trust.DevAllowUnsignedEnv
-	MaxTotalPendingUIBytes = uibatch.MaxTotalPendingUIBytes
+	OriginBuiltin                 = trust.OriginBuiltin
+	OriginEnvPath                 = trust.OriginEnvPath
+	OriginLocal                   = trust.OriginLocal
+	OriginMarket                  = trust.OriginMarket
+	StatusEnabled                 = trust.StatusEnabled
+	StatusDisabled                = trust.StatusDisabled
+	MaxBinaryBytes                = trust.MaxBinaryBytes
+	DevAllowUnsignedEnv           = trust.DevAllowUnsignedEnv
+	LocalTrustReasonRequired      = trust.LocalTrustReasonRequired
+	LocalTrustReasonDigestChanged = trust.LocalTrustReasonDigestChanged
+	MaxTotalPendingUIBytes        = uibatch.MaxTotalPendingUIBytes
 )
 
 var (
-	NewUIBatch         = uibatch.NewUIBatch
-	CurrentPlatform    = trust.CurrentPlatform
-	NewVerifier        = trust.NewVerifier
-	SignManifest       = trust.SignManifest
-	ReleaseTrustPolicy = trust.ReleasePolicy
+	NewUIBatch          = uibatch.NewUIBatch
+	CurrentPlatform     = trust.CurrentPlatform
+	NewVerifier         = trust.NewVerifier
+	SignManifest        = trust.SignManifest
+	ReleaseTrustPolicy  = trust.ReleasePolicy
+	OpenLocalTrustStore = trust.OpenLocalTrustStore
 )
 
-// BuiltinAdapter 是受信内置插件接入统一注册表的适配器契约。
-type BuiltinAdapter interface {
-	Invoke(ctx context.Context, call pluginapi.ToolCall) (pluginapi.ToolResult, error)
-	OnHook(ctx context.Context, event pluginapi.HookEvent) error
-	OnAction(ctx context.Context, event uischema.ActionEvent) error
-}
-
-// Config 配置插件宿主根路径、信任策略、隔离启动器、时钟与生命周期预算。
+// Config 配置插件宿主根路径、多目录优先级来源、双轨信任策略、能力网关、隔离启动器、时钟与生命周期预算。
 type Config struct {
 	DataDir             string
 	PluginsDir          string
+	PluginRoots         []PluginRoot
 	StagingDir          string
 	TrustPolicy         TrustPolicy
+	LocalTrust          *trust.LocalTrustStore
+	CapabilityRouter    capgate.Router
+	CapabilityQuota     capgate.QuotaConfig
 	Launcher            SandboxLauncher
 	Clock               Clock
 	UIBatch             *UIBatch
@@ -80,6 +95,16 @@ type Config struct {
 	CircuitOpenDuration time.Duration
 	CircuitThreshold    int
 	CloseBudget         time.Duration
+
+	OnToolsSync        func(pluginID string, tools []pluginapi.ToolDef)
+	OnHostAction       func(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest) (json.RawMessage, error)
+	OnUIHTMLPublish    func(pluginID string, body pluginapi.UIPublishBody)
+	OnServiceCall      func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
+	OnProviderChanged  func(pluginID string, body pluginapi.ProviderChangedBody)
+	OnStateSync        func(pluginID string, body pluginapi.StateSyncBody)
+	OnDiagnostic       func(op, pluginID string, err error)
+	InitialEnabledFn   func(pluginID string) bool
+	NodeBinaryResolver func(context.Context) (string, error)
 }
 
 // HostStats 汇报宿主生命周期与流控观测指标（不含任何敏感业务内容）。
@@ -92,162 +117,112 @@ type HostStats struct {
 	Restarts       uint64
 }
 
-type builtinEntry struct {
-	manifest    pluginapi.Manifest
-	adapter     BuiltinAdapter
-	tools       map[string]pluginapi.ToolDef
-	hooks       map[pluginapi.Hook]struct{}
-	instanceGen string
-
-	mu        sync.Mutex
-	slotBusy  bool
-	stopped   bool
-	hookQueue chan pluginapi.HookEvent
-	stopCh    chan struct{}
-	doneCh    chan struct{}
-	stopOnce  sync.Once
-}
-
-func (b *builtinEntry) tryAcquireSlot() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.stopped || b.slotBusy {
-		return false
-	}
-	b.slotBusy = true
-	return true
-}
-
-func (b *builtinEntry) releaseSlot() {
-	b.mu.Lock()
-	b.slotBusy = false
-	b.mu.Unlock()
-}
-
-func (b *builtinEntry) enqueueHook(ev pluginapi.HookEvent) bool {
-	select {
-	case <-b.stopCh:
-		return false
-	default:
-	}
-	select {
-	case b.hookQueue <- ev:
-		return true
-	default:
-		return false
-	}
-}
-
-func (b *builtinEntry) stop() {
-	b.stopOnce.Do(func() {
-		b.mu.Lock()
-		b.stopped = true
-		b.mu.Unlock()
-		close(b.stopCh)
-	})
-}
-
-func (b *builtinEntry) hookLoop(host *Host) {
-	defer close(b.doneCh)
-	for {
-		select {
-		case <-b.stopCh:
-			return
-		case ev := <-b.hookQueue:
-			if !b.waitAndAcquireHookSlot(time.Duration(defaultHookTimeoutMs) * time.Millisecond) {
-				host.droppedHooks.Add(1)
-				continue
-			}
-			hctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
-			_ = b.adapter.OnHook(hctx, ev)
-			cancel()
-			b.releaseSlot()
-		}
-	}
-}
-
-func (b *builtinEntry) waitAndAcquireHookSlot(budget time.Duration) bool {
-	if b.tryAcquireSlot() {
-		return true
-	}
-	deadline := time.NewTimer(budget)
-	defer deadline.Stop()
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-b.stopCh:
-			return false
-		case <-deadline.C:
-			return false
-		case <-ticker.C:
-			if b.tryAcquireSlot() {
-				return true
-			}
-		}
-	}
-}
-
 type pendingStart struct {
 	pluginID string
 	cancel   context.CancelFunc
 }
 
 type externalPlugin struct {
-	id          string
-	host        *Host
-	mu          sync.Mutex
-	state       RuntimeState
-	current     *trust.DiscoveredPlugin
-	stagedImage *VerifiedImage
-	tools       map[string]pluginapi.ToolDef
-	hooks       map[pluginapi.Hook]struct{}
+	id              string
+	host            *Host
+	mu              sync.Mutex
+	state           RuntimeState
+	userDisabled    bool
+	waitingDeps     bool
+	waitingDepsWhy  string
+	current         *trust.DiscoveredPlugin
+	stagedImage     *VerifiedImage
+	tools           map[string]pluginapi.ToolDef
+	toolAliases     map[string]string
+	dynamicTools    []pluginapi.ToolDef
+	hasDynamicTools bool
+	events          map[pluginapi.EventHook]struct{}
 
-	activeInst       *runningInstance
-	retired          []*runningInstance
-	startCancel      context.CancelFunc
-	startingKeyID    string
-	startingUnsigned bool
-	startingImage    *VerifiedImage
-	slotBusy         bool
-	breaker          circuitBreaker
-	restarts         uint64
+	activeInst          *runningInstance
+	retired             []*runningInstance
+	startCancel         context.CancelFunc
+	startDone           chan struct{}
+	lastStartErr        *pluginapi.Error
+	startingKeyID       string
+	startingUnsigned    bool
+	startingLocalTrust  bool
+	startingDirPath     string
+	startingManifestSHA string
+	startingArtifactSHA string
+	startingUIDigest    string
+	startingImage       *VerifiedImage
+	breaker             circuitBreaker
+	restarts            uint64
 }
 
 func (p *externalPlugin) clearStartingLocked() {
 	p.startCancel = nil
 	p.startingKeyID = ""
 	p.startingUnsigned = false
+	p.startingLocalTrust = false
+	p.startingDirPath = ""
+	p.startingManifestSHA = ""
+	p.startingArtifactSHA = ""
+	p.startingUIDigest = ""
 	p.startingImage = nil
 }
 
-// Host 是 Plume 插件统一调度与生命周期宿主，内置与外部插件共用同一注册表与校验链路。
-// 唯一合法锁序：Host.mu (L1) → externalPlugin.mu / builtinEntry.mu (L2) → runningInstance.mu (L3) → transport/uiBatch (L4)。
+type hostDynamicRouter struct {
+	host *Host
+}
+
+func (r hostDynamicRouter) Invoke(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+	r.host.cbMu.RLock()
+	downstream := r.host.capRouter
+	r.host.cbMu.RUnlock()
+	if downstream == nil {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "capability router is not configured")
+	}
+	return downstream.Invoke(ctx, req)
+}
+
+// Host 是 Plume v2 外部插件四通道并发调度与生命周期宿主。
+// 唯一合法锁序：Host.mu (L1) → externalPlugin.mu (L2) → runningInstance.mu (L3) → transport/uiBatch (L4)。
 type Host struct {
-	cfg      Config
-	verifier Verifier
-	launcher SandboxLauncher
-	clock    Clock
-	uiBatch  *UIBatch
-	steward  *stewardController
+	cfg        Config
+	verifier   Verifier
+	launcher   SandboxLauncher
+	clock      Clock
+	uiBatch    *UIBatch
+	steward    *stewardController
+	localTrust *trust.LocalTrustStore
+	capGate    *capgate.Gate
+	lifeCtx    context.Context
+	lifeCancel context.CancelFunc
+
+	cbMu               sync.RWMutex
+	capRouter          capgate.Router
+	onToolsSync        func(pluginID string, tools []pluginapi.ToolDef)
+	onHostAction       func(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest) (json.RawMessage, error)
+	onUIHTMLPublish    func(pluginID string, body pluginapi.UIPublishBody)
+	onServiceCall      func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
+	onProviderChanged  func(pluginID string, body pluginapi.ProviderChangedBody)
+	onStateSync        func(pluginID string, body pluginapi.StateSyncBody)
+	onDiagnostic       func(op, pluginID string, err error)
+	nodeBinaryResolver func(context.Context) (string, error)
 
 	closed atomic.Bool
 
-	mu            sync.RWMutex
-	snapshotSeq   uint64
-	builtins      map[string]*builtinEntry
-	externals     map[string]*externalPlugin
-	catalog       Catalog
-	reservedProcs int // 原子追踪从 Starting 入口直至 child.Wait() 结束的全局进程名额
-	allInsts      map[*runningInstance]struct{}
-	zeroProcsCh   chan struct{}
-	closeStarted  bool
-	closeDone     chan struct{}
-	closeErrs     []error
-	closeErr      error
-	nextStartID   uint64
-	pendingStarts map[uint64]*pendingStart
-	startWG       sync.WaitGroup
+	mu               sync.RWMutex
+	snapshotSeq      uint64
+	externals        map[string]*externalPlugin
+	catalog          Catalog
+	serviceConflicts map[string]string
+	reservedProcs    int // 原子追踪从 Starting 入口直至 child.Wait() 结束的全局进程名额
+	allInsts         map[*runningInstance]struct{}
+	zeroProcsCh      chan struct{}
+	closeStarted     bool
+	closeDone        chan struct{}
+	closeErrs        []error
+	closeErr         error
+	nextStartID      uint64
+	pendingStarts    map[uint64]*pendingStart
+	startWG          sync.WaitGroup
 
 	nextInstanceGen atomic.Uint64
 	launchAttempts  atomic.Uint64
@@ -257,13 +232,46 @@ type Host struct {
 	totalRestarts   atomic.Uint64
 }
 
-// New 构造插件宿主。未指定 Launcher 时固定使用拒绝型 DenySandboxLauncher，绝不以普通进程降级运行外部二进制。
+// New 构造 v2 插件宿主。未指定 Launcher 时固定使用拒绝型 DenySandboxLauncher，绝不以普通进程降级运行外部插件。
 func New(cfg Config) *Host {
+	if len(cfg.PluginRoots) == 0 {
+		switch {
+		case cfg.PluginsDir != "":
+			cfg.PluginRoots = []PluginRoot{{Origin: OriginMarket, Dir: filepath.Clean(cfg.PluginsDir)}}
+		case cfg.DataDir != "":
+			cfg.PluginRoots = []PluginRoot{
+				{Origin: OriginLocal, Dir: filepath.Join(cfg.DataDir, "local-plugins")},
+				{Origin: OriginMarket, Dir: filepath.Join(cfg.DataDir, "plugins")},
+			}
+		}
+	} else {
+		roots := make([]PluginRoot, len(cfg.PluginRoots))
+		copy(roots, cfg.PluginRoots)
+		cfg.PluginRoots = roots
+	}
 	if cfg.PluginsDir == "" && cfg.DataDir != "" {
 		cfg.PluginsDir = filepath.Join(cfg.DataDir, "plugins")
 	}
 	if cfg.StagingDir == "" && cfg.DataDir != "" {
 		cfg.StagingDir = filepath.Join(cfg.DataDir, ".plugin-staging")
+	}
+	if cfg.LocalTrust != nil {
+		if cfg.TrustPolicy.LocalTrust == nil {
+			cfg.TrustPolicy.LocalTrust = cfg.LocalTrust
+		}
+	} else if cfg.TrustPolicy.LocalTrust != nil {
+		cfg.LocalTrust = cfg.TrustPolicy.LocalTrust
+	} else if cfg.DataDir != "" {
+		store, err := trust.OpenLocalTrustStore(filepath.Join(cfg.DataDir, "trusted-local.json"))
+		if err != nil {
+			log.Printf("plugin host open local trust store failed: %v", err)
+			if cfg.OnDiagnostic != nil {
+				cfg.OnDiagnostic("local_trust_open", "", err)
+			}
+		} else {
+			cfg.LocalTrust = store
+			cfg.TrustPolicy.LocalTrust = store
+		}
 	}
 	if cfg.Launcher == nil {
 		cfg.Launcher = DenySandboxLauncher{}
@@ -272,7 +280,7 @@ func New(cfg Config) *Host {
 		cfg.Clock = uibatch.RealClock{}
 	}
 	if cfg.HostAPI.Major == 0 {
-		cfg.HostAPI = pluginapi.V1_1Range
+		cfg.HostAPI = pluginapi.V2_0Range
 	}
 	if cfg.Target == "" {
 		cfg.Target = CurrentPlatform()
@@ -311,18 +319,32 @@ func New(cfg Config) *Host {
 		cfg.UIBatch = NewUIBatch(UIBatchConfig{Clock: cfg.Clock})
 	}
 
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	h := &Host{
-		cfg:           cfg,
-		verifier:      NewVerifier(),
-		launcher:      cfg.Launcher,
-		clock:         cfg.Clock,
-		uiBatch:       cfg.UIBatch,
-		steward:       newStewardController(),
-		builtins:      make(map[string]*builtinEntry),
-		externals:     make(map[string]*externalPlugin),
-		allInsts:      make(map[*runningInstance]struct{}),
-		pendingStarts: make(map[uint64]*pendingStart),
+		cfg:                cfg,
+		verifier:           NewVerifier(),
+		launcher:           cfg.Launcher,
+		clock:              cfg.Clock,
+		uiBatch:            cfg.UIBatch,
+		steward:            newStewardController(),
+		localTrust:         cfg.LocalTrust,
+		lifeCtx:            lifeCtx,
+		lifeCancel:         lifeCancel,
+		capRouter:          cfg.CapabilityRouter,
+		onToolsSync:        cfg.OnToolsSync,
+		onHostAction:       cfg.OnHostAction,
+		onUIHTMLPublish:    cfg.OnUIHTMLPublish,
+		onServiceCall:      cfg.OnServiceCall,
+		onProviderChanged:  cfg.OnProviderChanged,
+		onStateSync:        cfg.OnStateSync,
+		onDiagnostic:       cfg.OnDiagnostic,
+		nodeBinaryResolver: cfg.NodeBinaryResolver,
+		externals:          make(map[string]*externalPlugin),
+		serviceConflicts:   make(map[string]string),
+		allInsts:           make(map[*runningInstance]struct{}),
+		pendingStarts:      make(map[uint64]*pendingStart),
 	}
+	h.capGate = capgate.NewGate(hostDynamicRouter{host: h}, cfg.CapabilityQuota)
 	h.rebuildCatalogLocked()
 	return h
 }
@@ -330,50 +352,32 @@ func New(cfg Config) *Host {
 // UIBatch 返回宿主关联的纯 Go 按帧 UI 合批器。
 func (h *Host) UIBatch() *UIBatch { return h.uiBatch }
 
-// RegisterBuiltin 在编译期/装配期登记受信内置插件，与外部插件共用同一工具命名空间、schema 校验、单并发槽与异步钩子路由。
-func (h *Host) RegisterBuiltin(manifest pluginapi.Manifest, adapter BuiltinAdapter) error {
-	if adapter == nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "builtin adapter must not be nil")
+// SetDiagnosticCallback 注册宿主后台诊断告警回调（用于本地信任库异常、常驻自启失败与服务冲突诊断）。
+func (h *Host) SetDiagnosticCallback(fn func(op, pluginID string, err error)) {
+	if h == nil {
+		return
 	}
-	if err := manifest.ValidateBuiltin(); err != nil {
-		return err
-	}
-	if _, err := pluginapi.Negotiate(h.cfg.HostAPI, manifest.API); err != nil {
-		return err
-	}
+	h.cbMu.Lock()
+	h.onDiagnostic = fn
+	h.cbMu.Unlock()
+}
 
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.closed.Load() {
-		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
+func (h *Host) reportDiagnostic(op, pluginID string, err error) {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return
 	}
-	if _, exists := h.builtins[manifest.ID]; exists {
-		return pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("duplicate builtin plugin id %q", manifest.ID))
+	if pluginID != "" {
+		log.Printf("plugin host %s [%s]: %v", op, pluginID, err)
+	} else {
+		log.Printf("plugin host %s: %v", op, err)
 	}
-	if _, extExists := h.externals[manifest.ID]; extExists {
-		return pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("plugin id %q already exists", manifest.ID))
+	if h == nil {
+		return
 	}
-
-	tools := make(map[string]pluginapi.ToolDef, len(manifest.Tools))
-	for _, td := range manifest.Tools {
-		tools[td.Name] = td
+	h.cbMu.RLock()
+	cb := h.onDiagnostic
+	h.cbMu.RUnlock()
+	if cb != nil {
+		cb(op, pluginID, err)
 	}
-	hooks := make(map[pluginapi.Hook]struct{}, len(manifest.Hooks))
-	for _, hk := range manifest.Hooks {
-		hooks[hk] = struct{}{}
-	}
-	entry := &builtinEntry{
-		manifest:    manifest,
-		adapter:     adapter,
-		tools:       tools,
-		hooks:       hooks,
-		instanceGen: fmt.Sprintf("builtin:%s:%d", manifest.ID, h.nextInstanceGen.Add(1)),
-		hookQueue:   make(chan pluginapi.HookEvent, defaultHookQueueCapacity),
-		stopCh:      make(chan struct{}),
-		doneCh:      make(chan struct{}),
-	}
-	h.builtins[manifest.ID] = entry
-	go entry.hookLoop(h)
-	h.rebuildCatalogLocked()
-	return nil
 }

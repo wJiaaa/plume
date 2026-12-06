@@ -135,6 +135,12 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 	if a.CurrentID == "" {
 		deskwin.MigrateDraftPanelState(a, summary.ID)
 		a.CurrentID = summary.ID
+		if a.RT != nil {
+			a.RT.SetCurrentSessionID(summary.ID)
+		}
+		if t.Sessions != nil && t.Sessions.OnSessionChanged != nil {
+			t.Sessions.OnSessionChanged(summary.ID)
+		}
 		a.History[a.HistoryIdx] = summary.ID
 	}
 	shellbuiltin.PublishSessionOpened(a, summary.ID)
@@ -193,10 +199,15 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 	a.SyncKeepAwake()
 	if view.Id != "" {
 		outcome := "completed"
-		if reply.Stopped {
+		switch {
+		case reply.Stopped || res.Stop.Reason == session.StopReasonAborted:
 			outcome = "cancelled"
-		} else if err != nil || stored.StopReason == llm.StopError {
+		case err != nil || stored.StopReason == llm.StopError || res.Stop.Reason == session.StopReasonError:
 			outcome = "failed"
+		case res.Stop.Reason == session.StopReasonMaxTurns:
+			outcome = "max_turns"
+		case res.Stop.Reason == session.StopReasonStalled:
+			outcome = "stalled"
 		}
 		shellbuiltin.PublishTurnFinished(a, view.Id, outcome)
 	}
@@ -253,6 +264,12 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 	}
 	t.UnsteerSessionQueue(view, !reply.Stopped && err == nil)
 	if !reply.Stopped && err == nil && len(view.Queue) == 0 {
+		if view.Id != "" && a.RT != nil && a.RT.CollabHub != nil && a.RT.CollabHub.ReadyCount(view.Id) > 0 && t.WakeCollabSession != nil {
+			t.WakeCollabSession(view.Id)
+			if view.Cancel != nil {
+				return
+			}
+		}
 		t.ScheduleIdleCompactionForView(view)
 	}
 

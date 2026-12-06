@@ -1,13 +1,20 @@
 // ext_hub_test.go 无头测试活动栏多页面导航与「扩展 / 插件市场」中心页：
 // 三类独立搜索互不串扰与 FocusBind Esc 真失焦、技能合集整组启停/内置常驻隐藏/虚线遮蔽对比与「改用那个」、
-// 移至废纸篓二次确认、连接器常驻与每会话独立开关/单工具审批/OAuth/增删弹窗及插件预留页。
+// 移至废纸篓二次确认、连接器常驻与每会话独立开关/单工具审批/OAuth/增删弹窗及 v2 插件本地上传与卸载恢复。
 package extensions
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -15,6 +22,7 @@ import (
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/oauth"
 	"plume/internal/core/agent/runtime/mcp/store"
+	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/skills"
 	"plume/internal/ui/tokens/theme"
 )
@@ -126,8 +134,13 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 		t.Fatalf("切换到插件标签失败：%v", err)
 	}
 	tester.Frame()
-	if _, ok := tester.Find("插件市场（Phase 10 即将开放）"); !ok {
-		t.Fatal("插件预留页应明确提示 Phase 10 即将开放")
+	if _, ok := tester.Find("v2 插件运行时（Node / Native 双轨）"); !ok {
+		t.Fatalf("插件页应展示 v2 双轨运行时说明，texts=%v", tester.Texts())
+	}
+	for _, txt := range tester.Texts() {
+		if strings.Contains(strings.ToLower(txt), "phase 10") {
+			t.Fatalf("插件页严禁残留旧 Phase 10 占位文案，命中：%q", txt)
+		}
 	}
 	hub.SetQuery(stateext.TabPlugins, "linear")
 	tester.Frame()
@@ -559,5 +572,324 @@ func writeSkillMD(t *testing.T, path, name, desc, body string) {
 	content := "---\nname: " + name + "\ndescription: " + desc + "\n---\n" + body + "\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("写入 SKILL.md 失败：%v", err)
+	}
+}
+
+func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T) {
+	p := testPalette()
+	localDir := filepath.Join(t.TempDir(), "demo-plugin")
+	if err := os.MkdirAll(localDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	artSum := sha256.Sum256([]byte("export default {};\n"))
+	uiSum := sha256.Sum256([]byte("<html></html>"))
+	manifestRaw := `{"manifestVersion":2,"id":"vendor.localdemo","version":"1.2.0","displayName":"Local Demo","runtime":"node","observe":"all","manage":"sessions","capabilities":[{"name":"network","domains":["api.example.com"]}]}`
+	if err := os.WriteFile(filepath.Join(localDir, "manifest.json"), []byte(manifestRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manSum := sha256.Sum256([]byte(manifestRaw))
+	wantManSHA := hex.EncodeToString(manSum[:])
+	wantArtSHA := hex.EncodeToString(artSum[:])
+	wantUIDigest := hex.EncodeToString(uiSum[:])
+
+	hub := &stateext.HubState{ActiveTab: stateext.TabPlugins}
+	hub.EnsureInit()
+	hub.Market.SetFilter(stateext.TabPlugins, stateext.FilterInstalled)
+
+	var createdWithAI bool
+	var inspectedDir string
+	var confirmedApproval LocalUploadApproval
+	var uninstalledIDs []string
+	renderOverlays := true
+	host := HubHost{
+		Reduced: true,
+		PluginSources: []coremarket.ResolvedPluginSource{
+			{ID: "vendor.shadow", Origin: coremarket.OriginLocal, Dir: "/tmp/local/vendor.shadow", Shadows: []string{"market:/tmp/market/vendor.shadow"}},
+			{ID: "vendor.onlylocal", Origin: coremarket.OriginLocal, Dir: "/tmp/local/vendor.onlylocal"},
+		},
+		OnCreatePluginWithAI: func() { createdWithAI = true },
+		OnPickLocalPluginDir: func(onPicked func(string)) { onPicked(localDir) },
+		OnInspectLocalDir:    func(dir string) { inspectedDir = dir },
+		OnConfirmLocalUpload: func(approval LocalUploadApproval) error {
+			confirmedApproval = approval
+			return nil
+		},
+		OnUninstallLocalPlugin: func(id string) error {
+			uninstalledIDs = append(uninstalledIDs, id)
+			return nil
+		},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildHubPage(c, p, hub, host)
+		if renderOverlays {
+			BuildHubOverlays(c, p, hub, host)
+		}
+	}, 1040, 820)
+	tester.Frame()
+	tester.Frame()
+
+	for _, txt := range tester.Texts() {
+		if strings.Contains(strings.ToLower(txt), "phase 10") {
+			t.Fatalf("插件已安装页严禁出现 Phase 10 占位文案：%q", txt)
+		}
+	}
+	if err := tester.Click("卸载本地版并恢复市场版"); err != nil {
+		t.Fatalf("点击卸载本地版并恢复市场版失败：%v", err)
+	}
+	if err := tester.Click("卸载本地版"); err != nil {
+		t.Fatalf("点击卸载本地版失败：%v", err)
+	}
+	if len(uninstalledIDs) != 2 || uninstalledIDs[0] != "vendor.shadow" || uninstalledIDs[1] != "vendor.onlylocal" {
+		t.Fatalf("本地插件卸载回调不符合预期：%v", uninstalledIDs)
+	}
+
+	// 验证「新建插件」下拉菜单的「让 Agent 写一个」与异步「从本地上传」权限指纹审阅流。
+	if err := tester.Click("新建插件"); err != nil {
+		t.Fatalf("点击新建插件下拉按钮失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("让 Agent 写一个"); err != nil {
+		t.Fatalf("点击让 Agent 写一个失败：%v", err)
+	}
+	tester.Frame()
+	if !createdWithAI {
+		t.Fatal("应触发 OnCreatePluginWithAI 回调")
+	}
+
+	if err := tester.Click("新建插件"); err != nil {
+		t.Fatalf("再次打开新建插件下拉菜单失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("从本地上传"); err != nil {
+		t.Fatalf("点击从本地上传失败：%v", err)
+	}
+	tester.Frame()
+	if inspectedDir != localDir || !hub.LocalUpload.Open || hub.LocalUpload.Preview.ID != "" {
+		t.Fatalf("配置 OnInspectLocalDir 后应异步打开校验中弹窗而非阻塞 UI 扫描：dir=%q state=%+v", inspectedDir, hub.LocalUpload)
+	}
+
+	// 验证 LocalUpload 弹窗已迁至顶层 BuildHubOverlays，不再嵌套在 BuildHubPage 滚动树中。
+	renderOverlays = false
+	tester.Frame()
+	if _, ok := tester.Find("审阅并信任本地插件"); ok {
+		t.Fatal("BuildHubPage 不应再直接渲染 LocalUpload 弹窗，应统一由 BuildHubOverlays 顶层渲染")
+	}
+	renderOverlays = true
+	tester.Frame()
+	if _, ok := tester.Find("正在后台校验插件清单并计算 SHA-256 指纹…"); !ok {
+		t.Fatalf("BuildHubOverlays 应展示后台校验中状态，texts=%v", tester.Texts())
+	}
+
+	// 模拟后台 goroutine 调用 pluginruntime.InspectLocalDir 完毕并回写主线程预览快照。
+	hub.OpenLocalUploadReview(stateext.LocalPluginPreview{
+		SrcDir:          localDir,
+		ID:              "vendor.localdemo",
+		Version:         "1.2.0",
+		DisplayName:     "Local Demo",
+		Runtime:         coremarket.RuntimeNode,
+		ProtocolVersion: coremarket.ProtocolVersionV2,
+		Capabilities:    []stateext.LocalPluginCapPreview{{Name: "network", Domains: []string{"api.example.com"}}},
+		NetworkDomains:  []string{"api.example.com"},
+		Observe:         "all",
+		Manage:          "sessions",
+		ManifestSHA256:  wantManSHA,
+		ArtifactPath:    "dist/index.mjs",
+		ArtifactSHA256:  wantArtSHA,
+		UIAssetsDigest:  wantUIDigest,
+	})
+	tester.Frame()
+	if _, ok := tester.Find("api.example.com"); !ok {
+		t.Fatalf("审阅弹窗应展示网络域名白名单，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("确认信任并安装"); err != nil {
+		t.Fatalf("点击确认信任并安装失败：%v", err)
+	}
+	tester.Frame()
+	if hub.LocalUpload.Open ||
+		confirmedApproval.Dir != localDir ||
+		confirmedApproval.PluginID != "vendor.localdemo" ||
+		confirmedApproval.ManifestSHA256 != wantManSHA ||
+		confirmedApproval.ArtifactSHA256 != wantArtSHA ||
+		confirmedApproval.UIAssetsDigest != wantUIDigest ||
+		confirmedApproval.DevMode {
+		t.Fatalf("确认信任后应透传完整 LocalUploadApproval 并关闭弹窗：approval=%+v open=%v", confirmedApproval, hub.LocalUpload.Open)
+	}
+}
+
+func makeHubTestPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(0, 0, color.NRGBA{R: 34, G: 197, B: 94, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(t *testing.T) {
+	p := testPalette()
+	localDir := filepath.Join(t.TempDir(), "pure-local-plugin")
+	if err := os.MkdirAll(filepath.Join(localDir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "assets", "preview.png"), makeHubTestPNG(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := &stateext.HubState{ActiveTab: stateext.TabPlugins}
+	hub.EnsureInit()
+	hub.Market.SetFilter(stateext.TabPlugins, stateext.FilterInstalled)
+	// 刻意置空在线市场目录，模拟未收录于市场索引的纯本地插件。
+	hub.Market.Catalog = coremarket.CatalogSnapshot{Loaded: true}
+
+	var loadedEntry coremarket.Entry
+	var claimedStewardID string
+	renderOverlays := true
+	host := HubHost{
+		Reduced: true,
+		PluginSources: []coremarket.ResolvedPluginSource{
+			{ID: "vendor.purelocal", Origin: coremarket.OriginLocal, Dir: localDir},
+		},
+		PluginMeta: map[string]stateext.InstalledPluginMeta{
+			"vendor.purelocal": {
+				ID:                "vendor.purelocal",
+				Dir:               localDir,
+				Origin:            "local",
+				Runtime:           coremarket.RuntimeNode,
+				Observe:           "all",
+				Manage:            "sessions",
+				Capabilities:      []string{"storage"},
+				HasSettings:       true,
+				HasInlineSettings: true,
+			},
+		},
+		PluginDetailMeta: func(id string) (PluginDetailInfo, bool) {
+			if id != "vendor.purelocal" {
+				return PluginDetailInfo{}, false
+			}
+			return PluginDetailInfo{
+				ID:                "vendor.purelocal",
+				Name:              "Pure Local Helper",
+				Description:       "仅保存在本地目录的 v2 助手插件",
+				Version:           "0.4.2",
+				Runtime:           coremarket.RuntimeNode,
+				ProtocolVersion:   coremarket.ProtocolVersionV2,
+				Observe:           "all",
+				Manage:            "sessions",
+				Permissions:       []string{"network"},
+				Dir:               localDir,
+				HasSettings:       true,
+				HasInlineSettings: true,
+			}, true
+		},
+		OnLoadMarketReadme: func(entry coremarket.Entry) {
+			loadedEntry = entry
+			hub.Market.Readmes[entry.ID+"@"+entry.Version] = "# 本地插件文档\n\n![本地截图](assets/preview.png)"
+		},
+		BuildPluginInlineSettings: func(pluginID string, c *ui.Context, pal theme.Palette) bool {
+			if pluginID != "vendor.purelocal" {
+				return false
+			}
+			ui.Text(c, "纯本地插件内联配置区").FontSize(theme.FontCaption).TextColor(pal.Ink)
+			return true
+		},
+		OnClaimSteward: func(pluginID string) error {
+			claimedStewardID = pluginID
+			return nil
+		},
+		OnUninstallLocalPlugin: func(string) error { return nil },
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		BuildHubPage(c, p, hub, host)
+		if renderOverlays {
+			BuildHubOverlays(c, p, hub, host)
+		}
+	}, 1040, 900)
+	tester.Frame()
+	tester.Frame()
+
+	// 1. 点击来源卡片直接进入纯本地插件详情页，而非被退回列表。
+	if err := tester.Click("vendor.purelocal"); err != nil {
+		t.Fatalf("点击本地插件来源卡片失败：%v", err)
+	}
+	tester.Frame()
+	if hub.Market.FocusedEntryID != "vendor.purelocal" {
+		t.Fatalf("纯本地插件点击后必须停留在详情页而非退回列表：focused=%q", hub.Market.FocusedEntryID)
+	}
+	if loadedEntry.ID != "vendor.purelocal" || loadedEntry.Kind != coremarket.KindPlugin || loadedEntry.Version != "0.4.2" {
+		t.Fatalf("进入详情页应以合成 Entry 触发 README 加载：got=%+v", loadedEntry)
+	}
+	for _, want := range []string{"Pure Local Helper", "v0.4.2", "Node", "Protocol v2", "可观察全部会话（observe: all）", "独占代管会话（Steward）", "本地插件文档", "卸载本地版"} {
+		if _, ok := tester.Find(want); !ok {
+			t.Fatalf("纯本地插件详情页缺少预期元素 %q，texts=%v", want, tester.Texts())
+		}
+	}
+	if _, ok := tester.Find("安装"); ok {
+		t.Fatal("纯本地已安装插件详情页不应渲染在线「安装」按钮")
+	}
+
+	// 2. 验证内联设置区可展开。
+	if err := tester.Click("展开配置"); err != nil {
+		t.Fatalf("点击展开配置失败：%v", err)
+	}
+	tester.Frame()
+	if _, ok := tester.Find("纯本地插件内联配置区"); !ok {
+		t.Fatalf("纯本地插件详情页应可展开内联配置区，texts=%v", tester.Texts())
+	}
+
+	// 3. 验证 Steward 二次确认弹窗已迁出滚动树、由 BuildHubOverlays 顶层渲染。
+	if err := tester.Click("开启独占代管"); err != nil {
+		t.Fatalf("点击开启独占代管失败：%v", err)
+	}
+	renderOverlays = false
+	tester.Frame()
+	if hub.StewardConfirmPluginID != "vendor.purelocal" {
+		t.Fatalf("点击开关应挂起 Steward 确认弹窗状态，got=%q", hub.StewardConfirmPluginID)
+	}
+	if _, ok := tester.Find("授权「Pure Local Helper」独占代管会话？"); ok {
+		t.Fatal("Steward 确认弹窗不应在 BuildHubPage 滚动树内渲染")
+	}
+	renderOverlays = true
+	tester.Frame()
+	if _, ok := tester.Find("授权「Pure Local Helper」独占代管会话？"); !ok {
+		t.Fatalf("BuildHubOverlays 应顶层渲染 Steward 确认弹窗，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("确认开启代管"); err != nil {
+		t.Fatalf("点击确认开启代管失败：%v", err)
+	}
+	tester.Frame()
+	if claimedStewardID != "vendor.purelocal" || hub.StewardConfirmPluginID != "" {
+		t.Fatalf("确认后应回调 OnClaimSteward 并关闭弹窗：claimed=%q pending=%q", claimedStewardID, hub.StewardConfirmPluginID)
+	}
+
+	// 4. 有界条件轮询确认本地 README 相对图片经 SafeReadmeImageLoader 解码完成。
+	countText := func(target string) int {
+		n := 0
+		for _, txt := range tester.Texts() {
+			if strings.TrimSpace(txt) == target {
+				n++
+			}
+		}
+		return n
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	timeout := time.NewTimer(2 * time.Second)
+	defer timeout.Stop()
+	for {
+		tester.Frame()
+		if countText("本地截图") == 1 {
+			break
+		}
+		select {
+		case <-timeout.C:
+			t.Fatalf("等待纯本地插件 README 图片加载超时，texts=%v", tester.Texts())
+		case <-ticker.C:
+		}
 	}
 }

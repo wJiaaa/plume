@@ -69,6 +69,19 @@ type PromptHook struct {
 
 var _ agent.SessionPromptHook = (*PromptHook)(nil)
 
+// StepBudgetForSession 返回指定子会话当前段落的步数上限（供 Agent.SendTurn 执行 60 步检查点与 2 步讨交接）。
+func (r *Registry) StepBudgetForSession(sessionID string) int {
+	if r == nil || strings.TrimSpace(sessionID) == "" {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if run := r.runBySession[strings.TrimSpace(sessionID)]; run != nil && !run.cancelled && run.stepBudget > 0 {
+		return run.stepBudget
+	}
+	return 0
+}
+
 // NewPromptHook 构造绑定指定调度器的会话提示词钩子。
 func NewPromptHook(reg *Registry) *PromptHook {
 	return &PromptHook{reg: reg}
@@ -90,8 +103,9 @@ func (r *Registry) AgentHook() agent.Hook {
 	}
 
 	return agent.Hook{
-		Name:       PluginID,
-		PromptHook: NewPromptHook(r),
+		Name:            PluginID,
+		PromptHook:      NewPromptHook(r),
+		SessionMaxSteps: r.StepBudgetForSession,
 		AfterTool: func(_ context.Context, tc *agent.ToolContext, call llm.Content, out agent.ToolOutput) agent.ToolOutput {
 			if tc == nil || !tc.IsTopLevel || tc.SessionID == "" {
 				return out

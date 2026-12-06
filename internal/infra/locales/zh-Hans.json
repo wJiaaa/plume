@@ -1553,6 +1553,33 @@
   "chatScrollLatest": "回到最新",
   "chatScrollNewContent": "有新内容",
   "chatScrollBottomLabel": "回到底部",
+  "chatShowEarlier": "显示更早的 {step} 轮（共 {total} 轮）",
+  "@chatShowEarlier": {
+    "placeholders": {
+      "step": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "chatShowEarlierRest": "显示更早的 {count} 轮",
+  "@chatShowEarlierRest": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatShowLater": "显示后面的 {count} 轮",
+  "@chatShowLater": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "chatQuoteSelectionLabel": "引用选中内容",
   "chatTimeToday": "今天 {time}",
   "@chatTimeToday": {
@@ -5126,7 +5153,6 @@
   "settingsPluginsStatusDisabled": "已停用",
   "settingsPluginsStatusUnavailable": "不可用",
   "settingsPluginsAlwaysOn": "核心内置",
-  "settingsPluginsReadOnly": "只读",
   "settingsPluginsToolCount": "{count} 个工具",
   "@settingsPluginsToolCount": {
     "description": "Plugin tool count badge.",

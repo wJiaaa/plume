@@ -13,8 +13,10 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -64,9 +66,15 @@ func sha256Of(b []byte) string {
 }
 
 func TestAllowedURLPolicy(t *testing.T) {
+	if DefaultCatalogURL != "https://wjiaaa.github.io/plume-market/registry-v2.json" {
+		t.Fatalf("DefaultCatalogURL 应指向全新 v2 索引，got=%q", DefaultCatalogURL)
+	}
+	if DefaultHostSDKVersion != "2.0.0" {
+		t.Fatalf("DefaultHostSDKVersion 应升级为 2.0.0，got=%q", DefaultHostSDKVersion)
+	}
 	for _, okURL := range []string{
-		"https://wjiaaa.github.io/plume-plugins/marketplace.json",
-		"http://127.0.0.1:8080/marketplace.json",
+		DefaultCatalogURL,
+		"http://127.0.0.1:8080/registry-v2.json",
 		"http://localhost:9000/a.tgz",
 		"http://[::1]:9000/a.tgz",
 	} {
@@ -75,13 +83,26 @@ func TestAllowedURLPolicy(t *testing.T) {
 		}
 	}
 	for _, badURL := range []string{
-		"http://example.com/marketplace.json",
+		"http://example.com/registry-v2.json",
 		"file:///etc/passwd",
 		"ftp://127.0.0.1/a.tgz",
 		"",
 	} {
 		if _, err := AllowedURL(badURL); err == nil {
 			t.Fatalf("应拒绝非法地址 %q", badURL)
+		}
+	}
+}
+
+func TestTargetPlatformUsesGoStandardKey(t *testing.T) {
+	got := TargetPlatform()
+	want := runtime.GOOS + "-" + runtime.GOARCH
+	if got != want {
+		t.Fatalf("TargetPlatform 应直接返回标准 Go 平台键 %q，got=%q", want, got)
+	}
+	for _, legacy := range []string{"win32", "x64", "ia32"} {
+		if strings.Contains(got, legacy) {
+			t.Fatalf("TargetPlatform 不应包含旧 Electron 平台标识 %q，got=%q", legacy, got)
 		}
 	}
 }
@@ -93,57 +114,78 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 	connPkg := buildTarGz(t, map[string]string{
 		".mcp.json": `{"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"],"env":{"GITHUB_TOKEN":"${GITHUB_TOKEN}"}}}}`,
 	}, nil)
-	pluginPkg := buildTarGz(t, map[string]string{
-		"package.json": `{"name":"demo-plugin","version":"1.0.0"}`,
+	nativePluginPkg := buildTarGz(t, map[string]string{
+		"manifest.json": `{"id":"native-demo","manifestVersion":2,"version":"0.1.0"}`,
+	}, nil)
+	nodePluginPkg := buildTarGz(t, map[string]string{
+		"manifest.json": `{"id":"node-demo","manifestVersion":2,"version":"0.2.0"}`,
 	}, nil)
 
 	var failIndex atomic.Bool
 	var indexHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/marketplace.json":
+		case "/registry-v2.json":
 			indexHits.Add(1)
 			if failIndex.Load() {
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
 			doc := map[string]any{
-				"plugins": []map[string]any{
+				"registryVersion": 2,
+				"entries": []map[string]any{
 					{
-						"name":        "design-pack",
-						"displayName": "设计合集",
+						"id":          "design-pack",
+						"name":        "设计合集",
 						"description": "高质量设计评审与检查技能",
 						"kind":        "skill",
 						"version":     "1.2.0",
 						"author":      "Plume",
 						"category":    "效率",
-						"skills":      1,
+						"skillsCount": 1,
 						"readme":      "assets/design-pack/README.md",
 						"builds": map[string]any{
-							"darwin-arm64": map[string]any{"path": "pkgs/design-pack.tgz", "sha256": sha256Of(skillPkg), "size": len(skillPkg)},
+							"any": map[string]any{"path": "pkgs/design-pack.tgz", "sha256": sha256Of(skillPkg), "size": len(skillPkg)},
 						},
 					},
 					{
-						"name":        "github-mcp",
-						"displayName": "GitHub 连接器",
+						"id":          "github-mcp",
+						"name":        "GitHub 连接器",
 						"description": "连接 GitHub 仓库与议题",
 						"kind":        "connector",
 						"version":     "2.0.0",
 						"author":      "Plume",
 						"category":    "开发",
 						"builds": map[string]any{
-							"linux-x64": map[string]any{"path": "pkgs/github-mcp.tgz", "sha256": sha256Of(connPkg), "size": len(connPkg)},
+							"any": map[string]any{"path": "pkgs/github-mcp.tgz", "sha256": sha256Of(connPkg), "size": len(connPkg)},
 						},
 					},
 					{
-						"name":        "native-demo",
-						"displayName": "原生演示插件",
-						"description": "Phase 10 原生插件示例",
-						"kind":        "plugin",
-						"version":     "0.1.0",
-						"author":      "Plume",
+						"id":              "native-demo",
+						"name":            "原生演示插件",
+						"description":     "v2 原生二进制插件示例",
+						"kind":            "plugin",
+						"version":         "0.1.0",
+						"author":          "Plume",
+						"runtime":         "native-bin",
+						"protocolVersion": 2,
+						"permissions":     []string{"fs.read", "net.http"},
 						"builds": map[string]any{
-							"darwin-arm64": map[string]any{"path": "pkgs/native-demo.tgz", "sha256": sha256Of(pluginPkg), "size": len(pluginPkg)},
+							"darwin-arm64": map[string]any{"path": "pkgs/native-demo.tgz", "sha256": sha256Of(nativePluginPkg), "size": len(nativePluginPkg)},
+						},
+					},
+					{
+						"id":              "node-demo",
+						"name":            "Node 跨平台插件",
+						"description":     "v2 Node 运行时插件示例",
+						"kind":            "plugin",
+						"version":         "0.2.0",
+						"author":          "Plume",
+						"runtime":         "node",
+						"protocolVersion": 2,
+						"permissions":     []string{"workspace.read"},
+						"builds": map[string]any{
+							"any": map[string]any{"path": "pkgs/node-demo.tgz", "sha256": sha256Of(nodePluginPkg), "size": len(nodePluginPkg)},
 						},
 					},
 				},
@@ -156,7 +198,9 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 		case "/pkgs/github-mcp.tgz":
 			_, _ = w.Write(connPkg)
 		case "/pkgs/native-demo.tgz":
-			_, _ = w.Write(pluginPkg)
+			_, _ = w.Write(nativePluginPkg)
+		case "/pkgs/node-demo.tgz":
+			_, _ = w.Write(nodePluginPkg)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -165,7 +209,7 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 
 	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	client := NewClient(ClientOptions{
-		CatalogURL: srv.URL + "/marketplace.json",
+		CatalogURL: srv.URL + "/registry-v2.json",
 		Target:     "darwin-arm64",
 		Clock:      func() time.Time { return now },
 	})
@@ -174,8 +218,8 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 	if err != nil {
 		t.Fatalf("首次拉取目录失败：%v", err)
 	}
-	if len(snap.Entries) != 3 {
-		t.Fatalf("期望 3 条目录记录（含跨平台回退的 connector），got=%d", len(snap.Entries))
+	if len(snap.Entries) != 4 {
+		t.Fatalf("期望 4 条 v2 目录记录（含 any 跨平台构建），got=%d", len(snap.Entries))
 	}
 
 	// 5 分钟缓存命中不应重复请求。
@@ -192,7 +236,7 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 	if err == nil {
 		t.Fatal("502 时应返回错误")
 	}
-	if len(stale.Entries) != 3 || stale.CatalogError == "" {
+	if len(stale.Entries) != 4 || stale.CatalogError == "" {
 		t.Fatalf("失败时应保旧并记录 CatalogError：entries=%d err=%q", len(stale.Entries), stale.CatalogError)
 	}
 
@@ -226,10 +270,20 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 		t.Fatalf("连接器解析异常：%+v", resConn.MCPServers)
 	}
 
-	// 3. 原生插件同样可直装解包至 <DataDir>/plugins/<id>。
-	pluginEntry, _ := snap.FindEntry("native-demo")
+	// 3. 原生二进制与 Node v2 插件均可直装解包至 <DataDir>/plugins/<id>，并完整保留元数据字段。
+	pluginEntry, ok := snap.FindEntry("native-demo")
+	if !ok || pluginEntry.Runtime != RuntimeNativeBin || pluginEntry.ProtocolVersion != ProtocolVersionV2 || len(pluginEntry.Permissions) != 2 {
+		t.Fatalf("native-demo v2 元数据解析异常：ok=%v entry=%+v", ok, pluginEntry)
+	}
 	if resPlug, err := st.Install(context.Background(), client, pluginEntry); err != nil || resPlug.Item.Kind != KindPlugin {
 		t.Fatalf("原生插件应正常安装至 plugins/<id>，err=%v res=%+v", err, resPlug)
+	}
+	nodeEntry, ok := snap.FindEntry("node-demo")
+	if !ok || nodeEntry.Runtime != RuntimeNode || nodeEntry.ProtocolVersion != ProtocolVersionV2 || len(nodeEntry.Permissions) != 1 || nodeEntry.Permissions[0] != "workspace.read" {
+		t.Fatalf("node-demo v2 元数据解析异常：ok=%v entry=%+v", ok, nodeEntry)
+	}
+	if resNode, err := st.Install(context.Background(), client, nodeEntry); err != nil || resNode.Item.Kind != KindPlugin {
+		t.Fatalf("Node v2 插件应正常安装至 plugins/<id>，err=%v res=%+v", err, resNode)
 	}
 
 	// 4. 卸载技能合集清理磁盘与登记。
@@ -238,6 +292,205 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 	}
 	if len(st.SkillPluginBundles()) != 0 {
 		t.Fatal("卸载后 SkillPluginBundles 应清空")
+	}
+}
+
+func TestParseCatalogV2StrictRejectsLegacyAndSelectsBuild(t *testing.T) {
+	base, err := url.Parse(DefaultCatalogURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validSHA := strings.Repeat("a", 64)
+
+	// 1. 旧版无 registryVersion 的 Electron marketplace.json 必须明确报错拒绝。
+	legacyRaw, _ := json.Marshal(map[string]any{
+		"plugins": []map[string]any{{
+			"name":    "legacy-demo",
+			"kind":    "plugin",
+			"version": "1.0.0",
+			"builds": map[string]any{
+				"darwin-arm64": map[string]any{"path": "pkgs/old.tgz", "sha256": validSHA, "size": 128},
+			},
+		}},
+	})
+	if _, err := parseCatalogJSON(legacyRaw, base, "darwin-arm64"); err == nil || !strings.Contains(err.Error(), "registryVersion") {
+		t.Fatalf("无 registryVersion 的旧 Electron 索引必须明确拒绝，got=%v", err)
+	}
+
+	// 2. 非 v2 版本号或缺失 entries 字段的索引必须明确报错拒绝。
+	for _, raw := range []string{
+		`{"registryVersion":1,"entries":[]}`,
+		`{"registryVersion":3,"entries":[]}`,
+		`{"registryVersion":2,"plugins":[]}`,
+	} {
+		if _, err := parseCatalogJSON([]byte(raw), base, "darwin-arm64"); err == nil {
+			t.Fatalf("非法 v2 索引头必须拒绝：%s", raw)
+		}
+	}
+
+	// 3. v2 索引内严格校验 builds[target] > builds["any"] 优先级、runtime、protocolVersion、路径安全与 SSRF。
+	doc, _ := json.Marshal(map[string]any{
+		"registryVersion": 2,
+		"entries": []map[string]any{
+			{
+				"id": "prefer-target", "name": "Prefer Target", "kind": "plugin", "version": "1.0.0",
+				"runtime": "node", "protocolVersion": 2, "permissions": []string{"fs.read"},
+				"builds": map[string]any{
+					"windows-amd64": map[string]any{"path": "pkgs/win.tgz", "sha256": validSHA, "size": 100},
+					"any":           map[string]any{"path": "pkgs/any.tgz", "sha256": validSHA, "size": 100},
+				},
+			},
+			{
+				"id": "fallback-any", "name": "Fallback Any", "kind": "plugin", "version": "1.0.0",
+				"runtime": "node", "protocolVersion": 2,
+				"builds": map[string]any{
+					"any": map[string]any{"path": "pkgs/any.tgz", "sha256": validSHA, "size": 100},
+				},
+			},
+			{
+				"id": "legacy-win32", "name": "Legacy Win32", "kind": "plugin", "version": "1.0.0",
+				"runtime": "native-bin", "protocolVersion": 2,
+				"builds": map[string]any{
+					"win32-x64": map[string]any{"path": "pkgs/win32.tgz", "sha256": validSHA, "size": 100},
+				},
+			},
+			{
+				"id": "bad-proto", "name": "Bad Proto", "kind": "plugin", "version": "1.0.0",
+				"runtime": "node", "protocolVersion": 1,
+				"builds": map[string]any{"any": map[string]any{"path": "pkgs/p.tgz", "sha256": validSHA, "size": 100}},
+			},
+			{
+				"id": "bad-runtime", "name": "Bad Runtime", "kind": "plugin", "version": "1.0.0",
+				"runtime": "electron", "protocolVersion": 2,
+				"builds": map[string]any{"any": map[string]any{"path": "pkgs/r.tgz", "sha256": validSHA, "size": 100}},
+			},
+			{
+				"id": "bad-kind", "name": "Bad Kind", "kind": "theme", "version": "1.0.0",
+				"builds": map[string]any{"any": map[string]any{"path": "pkgs/k.tgz", "sha256": validSHA, "size": 100}},
+			},
+			{
+				"id": "bad-trav", "name": "Bad Traversal", "kind": "skill", "version": "1.0.0",
+				"builds": map[string]any{"any": map[string]any{"path": "../secret.tgz", "sha256": validSHA, "size": 100}},
+			},
+			{
+				"id": "bad-ssrf-loop", "name": "Bad SSRF Loopback", "kind": "skill", "version": "1.0.0",
+				"builds": map[string]any{"any": map[string]any{"path": "http://127.0.0.1:8080/pwn.tgz", "sha256": validSHA, "size": 100}},
+			},
+			{
+				"id": "bad-ssrf-meta", "name": "Bad SSRF Metadata", "kind": "skill", "version": "1.0.0",
+				"builds": map[string]any{"any": map[string]any{"path": "https://169.254.169.254/latest/meta-data/", "sha256": validSHA, "size": 100}},
+			},
+			{
+				"id": "bad-sha", "name": "Bad SHA", "kind": "skill", "version": "1.0.0",
+				"builds": map[string]any{"any": map[string]any{"path": "pkgs/s.tgz", "sha256": "deadbeef", "size": 100}},
+			},
+			{
+				"id": "bad-size", "name": "Bad Size", "kind": "skill", "version": "1.0.0",
+				"builds": map[string]any{"any": map[string]any{"path": "pkgs/z.tgz", "sha256": validSHA, "size": 0}},
+			},
+			{
+				"id": "../unsafe-id", "name": "Unsafe ID", "kind": "skill", "version": "1.0.0",
+				"builds": map[string]any{"any": map[string]any{"path": "pkgs/u.tgz", "sha256": validSHA, "size": 100}},
+			},
+		},
+	})
+	entries, err := parseCatalogJSON(doc, base, "windows-amd64")
+	if err != nil {
+		t.Fatalf("合法 v2 索引解析失败：%v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("仅应保留 2 条合法条目，got=%d (%+v)", len(entries), entries)
+	}
+	if entries[0].ID != "prefer-target" || entries[0].BuildURL != "https://wjiaaa.github.io/plume-market/pkgs/win.tgz" {
+		t.Fatalf("builds[target] 必须优先于 builds[\"any\"]，got=%+v", entries[0])
+	}
+	if entries[1].ID != "fallback-any" || entries[1].BuildURL != "https://wjiaaa.github.io/plume-market/pkgs/any.tgz" {
+		t.Fatalf("缺省平台键时应回退 builds[\"any\"]，got=%+v", entries[1])
+	}
+}
+
+func TestRejectsLegacyElectronPackageJSONAndUnknownKind(t *testing.T) {
+	legacyPkg := buildTarGz(t, map[string]string{
+		"package.json": `{"name":"legacy-electron","version":"1.0.0"}`,
+	}, nil)
+	mismatchPkg := buildTarGz(t, map[string]string{
+		"manifest.json": `{"id":"other.plugin","manifestVersion":2,"version":"1.0.0"}`,
+	}, nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/pkgs/legacy.tgz":
+			_, _ = w.Write(legacyPkg)
+		case "/pkgs/mismatch.tgz":
+			_, _ = w.Write(mismatchPkg)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	st := NewStore(dataDir)
+	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/registry-v2.json"})
+
+	// 1. 仅含旧 Electron package.json 的插件包必须拒绝。
+	_, err := st.Install(context.Background(), client, Entry{
+		ID: "legacy-electron", Kind: KindPlugin, Version: "1.0.0",
+		Runtime: RuntimeNode, ProtocolVersion: ProtocolVersionV2,
+		BuildURL: srv.URL + "/pkgs/legacy.tgz", BuildSHA256: sha256Of(legacyPkg), BuildSize: int64(len(legacyPkg)),
+	})
+	if err == nil || !strings.Contains(err.Error(), "manifest.json") {
+		t.Fatalf("旧 Electron package.json 插件包必须明确拒绝，got=%v", err)
+	}
+
+	// 2. manifest.json 内 id 与市场条目不匹配必须拒绝。
+	_, err = st.Install(context.Background(), client, Entry{
+		ID: "expected.plugin", Kind: KindPlugin, Version: "1.0.0",
+		Runtime: RuntimeNativeBin, ProtocolVersion: ProtocolVersionV2,
+		BuildURL: srv.URL + "/pkgs/mismatch.tgz", BuildSHA256: sha256Of(mismatchPkg), BuildSize: int64(len(mismatchPkg)),
+	})
+	if err == nil || !strings.Contains(err.Error(), "不一致") {
+		t.Fatalf("manifest.id 不匹配必须拒绝，got=%v", err)
+	}
+
+	// 3. 未知 kind / 非法 protocolVersion / 非法 runtime 必须返回明确格式错误。
+	if _, err := st.Install(context.Background(), client, Entry{ID: "x", Kind: Kind("unknown")}); err == nil || !strings.Contains(err.Error(), "unsupported entry kind") {
+		t.Fatalf("未知 kind 必须返回明确错误，got=%v", err)
+	}
+	if _, err := st.Install(context.Background(), client, Entry{ID: "x", Kind: KindPlugin, ProtocolVersion: 1}); err == nil || !strings.Contains(err.Error(), "protocolVersion") {
+		t.Fatalf("非 v2 protocolVersion 必须拒绝，got=%v", err)
+	}
+	if _, err := st.Install(context.Background(), client, Entry{ID: "x", Kind: KindPlugin, Runtime: "electron", ProtocolVersion: 2}); err == nil || !strings.Contains(err.Error(), "runtime") {
+		t.Fatalf("非法 runtime 必须拒绝，got=%v", err)
+	}
+
+	// 4. 本地安装与来源发现均只认 manifest.json，拒绝仅含 package.json 的旧 Electron 目录。
+	legacyLocal := filepath.Join(t.TempDir(), "legacy-electron")
+	if err := os.MkdirAll(legacyLocal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyLocal, "package.json"), []byte(`{"name":"legacy-electron","version":"1.0.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if hasPluginDescriptor(legacyLocal) {
+		t.Fatal("hasPluginDescriptor 不应把仅含 package.json 的目录识别为插件")
+	}
+	if id := detectPluginDirID(legacyLocal); id != "" {
+		t.Fatalf("detectPluginDirID 不应读取 package.json 或目录名作为 ID，got=%q", id)
+	}
+	if _, err := st.InstallLocalPlugin(legacyLocal); err == nil || !strings.Contains(err.Error(), "manifest.json") {
+		t.Fatalf("InstallLocalPlugin 必须拒绝仅含 package.json 的旧目录，got=%v", err)
+	}
+
+	legacyMarketDir := filepath.Join(dataDir, "plugins", "legacy-electron")
+	if err := os.MkdirAll(legacyMarketDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyMarketDir, "package.json"), []byte(`{"name":"legacy-electron"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if sources := ResolvePluginSources(dataDir, legacyLocal, nil, DefaultHostSDKVersion); len(sources) != 0 {
+		t.Fatalf("ResolvePluginSources 必须忽略仅含 package.json 的旧目录，got=%+v", sources)
 	}
 }
 
@@ -261,7 +514,7 @@ func TestInstallRejectsChecksumMismatchAndTarTraversalOrSymlink(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/marketplace.json"})
+	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/registry-v2.json"})
 	st := NewStore(t.TempDir())
 
 	// SHA-256 篡改必拒。
@@ -315,7 +568,7 @@ func TestFetchIconsValidatesPNGAndCaches(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/marketplace.json"})
+	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/registry-v2.json"})
 	entries := []Entry{
 		{ID: "a", IconURL: srv.URL + "/ok.png"},
 		{ID: "b", IconURL: srv.URL + "/bad.png"},

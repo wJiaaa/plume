@@ -123,7 +123,7 @@ func (a *view) syncComposerAutocompleteFor(c *ui.Context, pc paneComposer) {
 	var items []state.AcItem
 	hasDynamicPlugins := a.RT != nil && a.RT.Plugins != nil &&
 		((trig.Kind == state.TriggerAt && len(a.RT.Plugins.MentionContributors()) > 0) ||
-			(trig.Kind == state.TriggerSlash && len(a.RT.Plugins.CommandContributors()) > 0))
+			((trig.Kind == state.TriggerSlash || trig.Kind == state.TriggerDollar) && len(a.RT.Plugins.CommandContributors()) > 0))
 	if !hasDynamicPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
 		items = ac.Items
 	} else {
@@ -285,7 +285,7 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 				Icon:      icons.Sparkles,
 			})
 		}
-		return out
+		return a.appendPluginDollarCommandItems(out, m, q)
 
 	case state.TriggerAt:
 		type scoredFile struct {

@@ -38,10 +38,12 @@ func (t *Controller) SubmitComposer(raw string, later bool, setText func(string)
 		t.SendFromComposerCore(raw, later, setText)
 		return
 	}
-	if inv, ok := commands.ParseInvocation(trimmed); ok && inv.Trigger == '/' &&
-		a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasSlashCommand(inv.Name) {
-		t.SendFromComposerCore(raw, later, setText)
-		return
+	if inv, ok := commands.ParseInvocation(trimmed); ok && a.RT != nil && a.RT.Plugins != nil {
+		if (inv.Trigger == '/' && a.RT.Plugins.HasSlashCommand(inv.Name)) ||
+			(inv.Trigger == '$' && chatcomposer.HasPluginDollarCommand(a, inv.Name)) {
+			t.SendFromComposerCore(raw, later, setText)
+			return
+		}
 	}
 	view := a.CurrentView()
 	loading := view != nil && view.Loading
@@ -88,6 +90,11 @@ func (t *Controller) SendFromComposerCore(text string, later bool, setText func(
 				return
 			}
 		}
+	}
+	if inv, ok := commands.ParseInvocation(strings.TrimSpace(text)); ok && inv.Trigger == '$' &&
+		chatcomposer.ExecutePluginDollarCommand(a, a.ActiveSessionID(), inv.Name, inv.Rest) {
+		chatcomposer.ClearComposerDraft(a, t.ChatComposer, setText)
+		return
 	}
 	if note, ok := turnhost.ParseAtCompactCommand(strings.TrimSpace(text)); ok {
 		t.ExecuteBuiltinCompact(note, setText)
@@ -154,6 +161,37 @@ func (t *Controller) DeliverBackgroundMessageToView(view *state.SessionView, pay
 	}
 	sessionops.MarkBackgroundWakeCause(t.App.RT, view.Id)
 	t.sendMessageToViewWithDeliveryCore(view, false, payload, nil, nil, commands.DeliveryFollowUp, false, false)
+}
+
+// PumpIdleQueueHead 在目标会话空闲时按 FIFO 队首顺序消费下一项排队任务（不抢占队首、不将子会话交办误记为人类触发，且在 StartTurn 拒启时不丢弃队列项）。
+func (t *Controller) PumpIdleQueueHead(view *state.SessionView) (string, bool) {
+	a := t.App
+	if view == nil || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting || view.PendingSendNow != nil || len(view.Queue) == 0 {
+		return "", false
+	}
+	model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id)
+	if !ok || a.RT == nil || a.RT.Agent == nil {
+		return "", false
+	}
+	next := view.Queue[0]
+	if next.Origin == "child" {
+		sessionops.MarkBackgroundWakeCause(a.RT, view.Id)
+	} else {
+		sessionops.MarkHumanTurnStart(a.RT, view.Id)
+	}
+	t.StartTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
+	if view.Cancel == nil {
+		return "", false
+	}
+	if len(view.Queue) > 0 && view.Queue[0].ID == next.ID {
+		view.Queue = view.Queue[1:]
+	}
+	if a.RT.Agent != nil && view.Id != "" {
+		a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, next.ID)
+	}
+	t.RemoveQueueItemDB(view.Id, next.ID)
+	t.NotifyQueueChanged()
+	return next.ID, true
 }
 
 // SendMessageToViewWithDelivery 按指定投递语义与排队模式向会话发送人类消息。

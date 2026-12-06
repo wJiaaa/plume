@@ -60,6 +60,7 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 	p.buildTofuModal(c, pal, m)
 	p.buildImportModal(c, pal, m)
 	p.buildBatchModal(c, pal, m)
+	p.buildSFTPDeleteModal(c, pal, m)
 }
 
 func (p *Plugin) buildRightAssistantColumn(c *ui.Context, pal theme.Palette, m locales.Messages, width float32) {

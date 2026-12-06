@@ -43,11 +43,20 @@ func (o *OpenAIResponses) Stream(ctx context.Context, history []llm.Message, onT
 	return o.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
 }
 
-// StreamWithOptions 发起带思考档位、多模态工具结果、工具定义与双轨热生效重试的 Responses 流式请求。
+// StreamWithOptions 发起带思考档位、多模态工具结果、运行期 400 降级自愈与双轨热生效重试的 Responses 流式请求。
 func (o *OpenAIResponses) StreamWithOptions(ctx context.Context, history []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
-	return llm.RunWithStreamRetry(ctx, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb, func(startedAt time.Time) (llm.Message, bool, error) {
-		return o.streamOnce(ctx, history, opts, cb, startedAt)
-	})
+	providerID := o.config.Provider
+	if providerID == "" {
+		providerID = "openai"
+	}
+	return runWithCompatRetry(ctx, providerID, o.config.Model, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
+		func(startedAt time.Time) (llm.Message, bool, llm.SentParams, error) {
+			return o.streamOnce(ctx, history, opts, cb, startedAt)
+		},
+		func(errText string, sent *llm.SentParams) bool {
+			return llm.LearnDroppedParam(providerID, o.config.Model, errText, sent)
+		},
+	)
 }
 
 func (o *OpenAIResponses) streamOnce(
@@ -56,7 +65,7 @@ func (o *OpenAIResponses) streamOnce(
 	opts llm.StreamOptions,
 	cb llm.StreamCallbacks,
 	startedAt time.Time,
-) (llm.Message, bool, error) {
+) (llm.Message, bool, llm.SentParams, error) {
 	providerName := o.config.Provider
 	if providerName == "" {
 		providerName = "openai"
@@ -70,19 +79,18 @@ func (o *OpenAIResponses) streamOnce(
 		StartedAt: startedAt.UnixMilli(),
 	}
 
-	var textBuf, thinkBuf, refusalBuf strings.Builder
+	var textBuf, refusalBuf strings.Builder
+	var reasoning respReasoningTracker
+	var sentParams llm.SentParams
 	var toolOrder []string
 	toolsByItem := map[string]*respToolAccum{}
 	emitted := false
 
-	finish := func(stopReason string, err error) (llm.Message, bool, error) {
+	finish := func(stopReason string, err error) (llm.Message, bool, llm.SentParams, error) {
 		nowMs := time.Now().UnixMilli()
 		reply.Timestamp = nowMs
 		reply.FinishedAt = nowMs
-		var content []llm.Content
-		if thinkBuf.Len() > 0 {
-			content = append(content, llm.Content{Type: "thinking", Thinking: thinkBuf.String()})
-		}
+		content := reasoning.toContents()
 		if textBuf.Len() > 0 {
 			content = append(content, llm.Content{Type: "text", Text: textBuf.String()})
 		}
@@ -102,16 +110,17 @@ func (o *OpenAIResponses) streamOnce(
 		if err != nil && stopReason == llm.StopError {
 			reply.ErrorMessage = err.Error()
 		}
-		return reply, emitted, err
+		return reply, emitted, sentParams, err
 	}
-	failed := func(err error) (llm.Message, bool, error) {
+	failed := func(err error) (llm.Message, bool, llm.SentParams, error) {
 		if ctx.Err() != nil {
 			return finish(llm.StopAborted, nil)
 		}
 		return finish(llm.StopError, err)
 	}
 
-	req, err := o.newRequest(ctx, history, opts)
+	req, sent, err := o.newRequestCompat(ctx, providerName, history, opts)
+	sentParams = sent
 	if err != nil {
 		return failed(err)
 	}
@@ -161,21 +170,13 @@ func (o *OpenAIResponses) streamOnce(
 				refusalBuf.WriteString(ev.Delta)
 			}
 		case "response.reasoning_summary_part.added":
-			if thinkBuf.Len() > 0 {
-				thinkBuf.WriteString("\n\n")
-				if cb.OnThinking != nil {
-					cb.OnThinking("\n\n")
-				}
-			}
+			reasoning.addSeparator(ev.ItemID, ev.OutputIndex, cb)
 		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
-			if ev.Delta != "" {
-				emitted = true
-				thinkBuf.WriteString(ev.Delta)
-				if cb.OnThinking != nil {
-					cb.OnThinking(ev.Delta)
-				}
-			}
+			reasoning.addDelta(ev.ItemID, ev.OutputIndex, ev.Delta, &emitted, cb)
 		case "response.output_item.added":
+			if ev.Item != nil && ev.Item.Type == "reasoning" {
+				reasoning.applyOutputItem(ev.OutputIndex, *ev.Item)
+			}
 			if ev.Item != nil && ev.Item.Type == "function_call" {
 				itemID := ev.Item.ID
 				if itemID == "" {
@@ -206,6 +207,9 @@ func (o *OpenAIResponses) streamOnce(
 				tc.args.WriteString(ev.Arguments)
 			}
 		case "response.output_item.done":
+			if ev.Item != nil && ev.Item.Type == "reasoning" {
+				reasoning.applyOutputItem(ev.OutputIndex, *ev.Item)
+			}
 			if ev.Item != nil && ev.Item.Type == "function_call" {
 				itemID := ev.Item.ID
 				if itemID == "" {
@@ -237,6 +241,12 @@ func (o *OpenAIResponses) streamOnce(
 			}
 		case "response.completed", "response.incomplete":
 			if ev.Response != nil {
+				for i, item := range ev.Response.Output {
+					if item.Type == "reasoning" {
+						idx := i
+						reasoning.applyOutputItem(&idx, item)
+					}
+				}
 				status = ev.Response.Status
 				if ev.Response.IncompleteDetails != nil {
 					incompleteReason = ev.Response.IncompleteDetails.Reason
@@ -323,6 +333,11 @@ func (o *OpenAIResponses) streamOnce(
 }
 
 func (o *OpenAIResponses) newRequest(ctx context.Context, history []llm.Message, opts llm.StreamOptions) (*http.Request, error) {
+	req, _, err := o.newRequestCompat(ctx, o.config.Provider, history, opts)
+	return req, err
+}
+
+func (o *OpenAIResponses) newRequestCompat(ctx context.Context, providerID string, history []llm.Message, opts llm.StreamOptions) (*http.Request, llm.SentParams, error) {
 	maxTokens := opts.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = o.config.MaxTokens
@@ -335,60 +350,28 @@ func (o *OpenAIResponses) newRequest(ctx context.Context, history []llm.Message,
 	if route == "" {
 		route = strings.TrimSpace(o.config.Route)
 	}
-	isChatGPTPlan := route == llm.ProviderRouteChatGPTPlan
-	toolNamespace := ""
-	if isChatGPTPlan {
-		toolNamespace = "plume"
-	}
-
-	input, err := encodeOpenAIResponsesInput(history, opts.MediaDir, llm.SupportsImagesFlag(opts.SupportsImages), opts.ResponsesImageMode, toolNamespace)
+	payload, sent, err := buildResponsesPayload(providerID, o.config.Model, route, maxTokens, history, opts)
 	if err != nil {
-		return nil, err
-	}
-	payload := map[string]any{
-		"model":  o.config.Model,
-		"input":  input,
-		"stream": true,
-		"store":  false,
-	}
-	// chatgpt-plan 订阅通道禁止发送 max_output_tokens / temperature / top_p。
-	if !isChatGPTPlan {
-		payload["max_output_tokens"] = maxTokens
-	}
-	if strings.TrimSpace(opts.SessionID) != "" {
-		payload["prompt_cache_key"] = strings.TrimSpace(opts.SessionID)
-	}
-	if strings.TrimSpace(opts.System) != "" {
-		payload["instructions"] = opts.System
-	}
-	supportsThinking := opts.SupportsThinking == nil || *opts.SupportsThinking
-	effort := llm.EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)
-	if supportsThinking && effort != llm.ThinkingOff {
-		payload["reasoning"] = map[string]any{"effort": string(effort), "summary": "auto"}
-	} else if supportsThinking && !llm.ThinkingAlwaysOn(o.config.Model) && !llm.ResponsesRefusesThinkingNone(o.config.Model) && opts.SupportsThinking != nil {
-		payload["reasoning"] = map[string]any{"effort": "none"}
-	}
-	if wireTools := buildResponsesToolsPayload(opts.Tools, isChatGPTPlan); len(wireTools) > 0 {
-		payload["tools"] = wireTools
+		return nil, sent, err
 	}
 
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, err
+		return nil, sent, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, llm.JoinURL(o.config.BaseURL, "/v1/responses"), bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, sent, err
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("accept", "text/event-stream")
 	req.Header.Set("user-agent", "Plume")
 	bearer, err := resolveResponsesBearer(ctx, o.config.APIKey, o.config.TokenSource)
 	if err != nil {
-		return nil, err
+		return nil, sent, err
 	}
 	if bearer != "" {
 		req.Header.Set("authorization", "Bearer "+bearer)
 	}
-	return req, nil
+	return req, sent, nil
 }

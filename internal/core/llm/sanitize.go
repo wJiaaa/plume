@@ -68,7 +68,7 @@ func SanitizeHistory(history []Message) []Message {
 					parts = append(parts, part)
 				}
 			case "thinking":
-				if msg.Role == RoleAssistant && part.Thinking != "" && part.Signature != "" {
+				if msg.Role == RoleAssistant && (part.Thinking != "" || part.EncryptedContent != "") {
 					parts = append(parts, part)
 				}
 			case "image":

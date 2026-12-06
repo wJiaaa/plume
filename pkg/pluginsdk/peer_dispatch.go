@@ -1,4 +1,4 @@
-// 插件端业务处理器（tool/hook/ui.action）单并发派发与入站响应/取消通知处理。
+// peer_dispatch.go 实现四通道入站请求的统一安全派发（工具、命令、拦截器、提及与供应商源）。
 package pluginsdk
 
 import (
@@ -6,10 +6,9 @@ import (
 	"encoding/json"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
-func (p *peer) dispatchBusiness(reqCtx context.Context, env pluginapi.Envelope, reqCancel context.CancelFunc) {
+func (p *peer) dispatchRequest(reqCtx context.Context, env pluginapi.Envelope, ch channelKind, reqCancel context.CancelFunc) {
 	released := false
 	release := func() {
 		if released {
@@ -19,7 +18,9 @@ func (p *peer) dispatchBusiness(reqCtx context.Context, env pluginapi.Envelope, 
 		reqCancel()
 		p.mu.Lock()
 		delete(p.activeInbound, env.ID)
-		p.busy = false
+		if p.inFlight[ch] > 0 {
+			p.inFlight[ch]--
+		}
 		p.mu.Unlock()
 	}
 	defer release()
@@ -35,165 +36,293 @@ func (p *peer) dispatchBusiness(reqCtx context.Context, env pluginapi.Envelope, 
 				callErr = pluginapi.NewError(pluginapi.CodeHandlerError, "handler panicked")
 			}
 		}()
-
-		switch env.Op {
-		case pluginapi.OpToolCall:
-			call, err := pluginapi.DecodeToolCall(env.Body)
-			if err != nil {
-				callErr = toPluginError(err, pluginapi.CodeInvalidArgument)
-				return
-			}
-			if call.CallID != env.ID {
-				callErr = pluginapi.NewError(pluginapi.CodeProtocolError, "tool.call callId must match envelope id")
-				return
-			}
-			fn := p.server.getTool(call.Tool)
-			if fn == nil {
-				callErr = pluginapi.NewError(pluginapi.CodeNotFound, "tool not registered")
-				return
-			}
-			spec, hasSpec := p.server.getToolSpec(call.Tool)
-			if !hasSpec || spec.Validate() != nil {
-				callErr = pluginapi.NewError(pluginapi.CodeInvalidManifest, "tool input schema is not bound")
-				return
-			}
-			if err := spec.ValidateValue(call.Input); err != nil {
-				callErr = pluginapi.NewError(pluginapi.CodeInvalidArgument, "tool input failed schema validation")
-				return
-			}
-			scope := &callScope{parentID: env.ID, allowCapability: true, allowPublish: true}
-			scope.active.Store(true)
-			defer scope.active.Store(false)
-
-			res, err := fn(withCallScope(reqCtx, scope), call, p)
-			if err != nil {
-				callErr = mapHandlerError(reqCtx, err)
-				return
-			}
-			out := res.Output
-			if len(out) == 0 {
-				out = json.RawMessage(`{}`)
-			}
-			if len(out) > pluginapi.MaxToolPayloadBytes {
-				callErr = pluginapi.NewError(pluginapi.CodeInvalidResult, "tool output exceeds 64 KiB limit")
-				return
-			}
-			encoded, err := json.Marshal(pluginapi.ToolResult{Output: out})
-			if err != nil {
-				callErr = pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode tool result")
-				return
-			}
-			respBody = encoded
-
-		case pluginapi.OpHookEvent:
-			ev, err := pluginapi.DecodeHookEvent(env.Body)
-			if err != nil {
-				callErr = toPluginError(err, pluginapi.CodeInvalidArgument)
-				return
-			}
-			fn := p.server.getHook(ev.Name)
-			if fn == nil {
-				callErr = pluginapi.NewError(pluginapi.CodeNotFound, "hook handler not registered")
-				return
-			}
-			if err := fn(reqCtx, ev); err != nil {
-				callErr = mapHandlerError(reqCtx, err)
-				return
-			}
-			respBody = json.RawMessage(`{}`)
-
-		case pluginapi.OpUIAction:
-			ev, err := uischema.DecodeActionEvent(env.Body)
-			if err != nil {
-				callErr = pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid ui action event")
-				return
-			}
-			fn := p.server.getAction()
-			if fn == nil {
-				callErr = pluginapi.NewError(pluginapi.CodeUnsupported, "action handler not registered")
-				return
-			}
-			scope := &callScope{parentID: env.ID, allowCapability: false, allowPublish: true}
-			scope.active.Store(true)
-			defer scope.active.Store(false)
-
-			if err := fn(withCallScope(reqCtx, scope), ev, p); err != nil {
-				callErr = mapHandlerError(reqCtx, err)
-				return
-			}
-			respBody = json.RawMessage(`{}`)
-		}
+		respBody, callErr = p.executeRequestOp(reqCtx, env)
 	}()
 
-	// 在 p.mu 临界区内先将终态响应入 FIFO 写队列再释放单并发占位：
-	// - 既保证响应入队前并发/管线化请求仍被 CodeBusy 拒绝、不产生帧乱序；
-	// - 又保证宿主收到回包后紧邻发出的下一笔串行请求看到 p.busy == false、绝不误撞 CodeBusy。
+	// 在 p.mu 临界区内先将终态响应入单 FIFO 写队列再释放通道并发槽位，
+	// 防止宿主收到响应后紧邻发出的下一次请求在并发上限为 1 时误撞 CodeBusy。
 	reqCancel()
 	p.mu.Lock()
 	if callErr != nil {
-		if err := p.sendError(env.ID, callErr, false); err != nil {
-			_ = p.sendError(env.ID, callErr, true)
-		}
+		p.sendResponseError(env.ID, callErr)
 	} else if err := p.sendOK(env.ID, respBody, false, nil); err != nil {
-		_ = p.sendError(env.ID, toPluginError(err, pluginapi.CodeBusy), true)
+		p.sendResponseError(env.ID, toPluginError(err, pluginapi.CodeBusy))
 	}
 	delete(p.activeInbound, env.ID)
-	p.busy = false
+	if p.inFlight[ch] > 0 {
+		p.inFlight[ch]--
+	}
 	released = true
 	p.mu.Unlock()
 }
 
-func (p *peer) handleInboundResponse(env pluginapi.Envelope) error {
-	prefix, _, ok := pluginapi.ParseRequestID(env.ID)
-	if !ok || prefix != 'p' {
-		return pluginapi.NewError(pluginapi.CodeProtocolError, "response id must match plugin-initiated p: request")
+func (p *peer) executeRequestOp(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
+	switch env.Op {
+	case pluginapi.OpToolCall:
+		return p.execToolCall(reqCtx, env)
+	case pluginapi.OpCommandList:
+		return p.execCommandList(reqCtx, env)
+	case pluginapi.OpCommandExec:
+		return p.execCommandExec(reqCtx, env)
+	case pluginapi.OpHookIntercept:
+		return p.execHookIntercept(reqCtx, env)
+	case pluginapi.OpMentionQuery:
+		return p.execMentionQuery(reqCtx, env)
+	case pluginapi.OpProviderList, pluginapi.OpProviderSave, pluginapi.OpProviderRemove, pluginapi.OpProviderFailed:
+		return p.execProviderOp(reqCtx, env)
+	case pluginapi.OpResourceList, pluginapi.OpResourceRead:
+		return p.execResourceOp(reqCtx, env)
+	case pluginapi.OpServiceCall:
+		return p.execServiceCall(reqCtx, env)
+	case pluginapi.OpUIMount:
+		return p.execUIMount(reqCtx, env)
+	case pluginapi.OpUIUnmount:
+		return p.execUIUnmount(reqCtx, env)
+	case pluginapi.OpUIRPC:
+		return p.execUIRPC(reqCtx, env)
+	case pluginapi.OpUIAction:
+		return p.execUIAction(reqCtx, env)
+	case pluginapi.OpHookEvent:
+		return p.execHookEventRequest(reqCtx, env)
+	default:
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported operation")
 	}
-	p.mu.Lock()
-	ch, active := p.pendingOutbound[env.ID]
-	if active {
-		delete(p.pendingOutbound, env.ID)
-		p.tombstones.add(env.ID)
-		p.mu.Unlock()
-		if env.OK != nil && *env.OK {
-			ch <- outboundResponse{body: env.Body}
-		} else {
-			ch <- outboundResponse{err: env.Error}
-		}
-		return nil
-	}
-	if p.tombstones.has(env.ID) {
-		p.mu.Unlock()
-		// 已终结请求的晚回包静默丢弃。
-		return nil
-	}
-	p.mu.Unlock()
-	return pluginapi.NewError(pluginapi.CodeProtocolError, "response for unknown request id")
 }
 
-func (p *peer) handleInboundNotify(env pluginapi.Envelope) error {
-	p.mu.Lock()
-	handshaked := p.handshaked
-	p.mu.Unlock()
-	if !handshaked {
-		return pluginapi.NewError(pluginapi.CodeProtocolError, "received notify before handshake")
-	}
-	if env.Op != pluginapi.OpCancel {
-		// 宿主到插件只允许 cancel 通知；ui.publish 是 P->H 方向，方向错误即协议错。
-		return pluginapi.NewError(pluginapi.CodeProtocolError, "invalid host-to-plugin notify op")
-	}
-	body, err := pluginapi.DecodeCancelBody(env.Body)
+func (p *peer) execToolCall(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
+	call, err := pluginapi.DecodeToolCall(env.Body)
 	if err != nil {
-		return err
+		return nil, toPluginError(err, pluginapi.CodeInvalidArgument)
 	}
-	prefix, _, ok := pluginapi.ParseRequestID(body.RequestID)
-	if !ok || prefix != 'h' {
-		return pluginapi.NewError(pluginapi.CodeProtocolError, "host cancel notify may only cancel h: requests")
+	fn, schema, ok := p.server.lookupTool(call.Tool)
+	if !ok {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "tool not registered")
 	}
-	p.mu.Lock()
-	cancel := p.activeInbound[body.RequestID]
-	p.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if len(schema) == 0 || pluginapi.ValidateJSONSchema(schema) != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidManifest, "tool input schema is not bound")
 	}
-	return nil
+	if err := pluginapi.ValidateJSONValue(schema, call.Input); err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "tool input failed schema validation")
+	}
+
+	scope := &callScope{
+		requestID: env.ID,
+		callID:    call.CallID,
+		sessionID: call.SessionID,
+	}
+	scope.active.Store(true)
+	defer scope.active.Store(false)
+
+	run := ToolRun{Call: call, Host: p.host}
+	res, err := fn(withCallScope(reqCtx, scope), run)
+	if err != nil {
+		return nil, mapHandlerError(reqCtx, err)
+	}
+	encoded, err := json.Marshal(res)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode tool result")
+	}
+	if _, err := pluginapi.DecodeToolResult(encoded); err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "tool result violates v2 schema")
+	}
+	return encoded, nil
+}
+
+func (p *peer) execCommandList(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
+	if err := pluginapi.DecodeEmptyObject(env.Body); err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "command.list body must be {}")
+	}
+	p.server.mu.RLock()
+	fn := p.server.onCommandList
+	manifestCmds := append([]pluginapi.CommandDecl(nil), p.server.manifestCommands...)
+	p.server.mu.RUnlock()
+
+	if fn == nil {
+		if len(manifestCmds) > 0 {
+			encoded, err := json.Marshal(pluginapi.CommandListResponse{Commands: manifestCmds})
+			if err != nil {
+				return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode command list")
+			}
+			return encoded, nil
+		}
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "command list handler not registered")
+	}
+
+	scope := &callScope{requestID: env.ID}
+	scope.active.Store(true)
+	defer scope.active.Store(false)
+
+	cmds, err := fn(withCallScope(reqCtx, scope), p.host)
+	if err != nil {
+		return nil, mapHandlerError(reqCtx, err)
+	}
+	if cmds == nil {
+		cmds = []pluginapi.CommandDecl{}
+	}
+	encoded, err := json.Marshal(pluginapi.CommandListResponse{Commands: cmds})
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode command list")
+	}
+	return encoded, nil
+}
+
+func (p *peer) execCommandExec(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
+	var req pluginapi.CommandExecRequest
+	if err := decodeStrictStruct(env.Body, &req); err != nil || req.Command == "" {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid command.exec request")
+	}
+	fn := p.server.lookupCommand(req.Prefix, req.Command)
+	if fn == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "command handler not registered")
+	}
+
+	scope := &callScope{requestID: env.ID, sessionID: req.SessionID}
+	scope.active.Store(true)
+	defer scope.active.Store(false)
+
+	res, err := fn(withCallScope(reqCtx, scope), req, p.host)
+	if err != nil {
+		return nil, mapHandlerError(reqCtx, err)
+	}
+	encoded, err := json.Marshal(res)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode command.exec response")
+	}
+	return encoded, nil
+}
+
+func (p *peer) execHookIntercept(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
+	req, err := pluginapi.DecodeHookInterceptRequest(env.Body)
+	if err != nil {
+		return nil, toPluginError(err, pluginapi.CodeInvalidArgument)
+	}
+	fn := p.server.lookupIntercept(req.Hook, req.Phase)
+	if fn == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "interceptor handler not registered")
+	}
+
+	scope := &callScope{requestID: env.ID, sessionID: req.SessionID}
+	scope.active.Store(true)
+	defer scope.active.Store(false)
+
+	res, err := fn(withCallScope(reqCtx, scope), req, p.host)
+	if err != nil {
+		return nil, mapHandlerError(reqCtx, err)
+	}
+	encoded, err := json.Marshal(res)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode hook.intercept response")
+	}
+	if _, err := pluginapi.DecodeHookInterceptResponse(encoded); err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "hook.intercept response violates v2 schema")
+	}
+	return encoded, nil
+}
+
+func (p *peer) execMentionQuery(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
+	var req pluginapi.MentionQueryRequest
+	if err := decodeStrictStruct(env.Body, &req); err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid mention.query request")
+	}
+	p.server.mu.RLock()
+	fn := p.server.onMention
+	p.server.mu.RUnlock()
+	if fn == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "mention handler not registered")
+	}
+
+	scope := &callScope{requestID: env.ID, sessionID: req.SessionID}
+	scope.active.Store(true)
+	defer scope.active.Store(false)
+
+	res, err := fn(withCallScope(reqCtx, scope), req, p.host)
+	if err != nil {
+		return nil, mapHandlerError(reqCtx, err)
+	}
+	if res.Items == nil {
+		res.Items = []pluginapi.MentionCandidate{}
+	}
+	encoded, err := json.Marshal(res)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode mention.query response")
+	}
+	return encoded, nil
+}
+
+func (p *peer) execProviderOp(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
+	p.server.mu.RLock()
+	h := p.server.providers
+	p.server.mu.RUnlock()
+	if h == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "provider handlers not registered")
+	}
+
+	scope := &callScope{requestID: env.ID}
+	scope.active.Store(true)
+	defer scope.active.Store(false)
+	ctx := withCallScope(reqCtx, scope)
+
+	switch env.Op {
+	case pluginapi.OpProviderList:
+		if err := pluginapi.DecodeEmptyObject(env.Body); err != nil {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "provider.list body must be {}")
+		}
+		if h.List == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "provider.list handler not registered")
+		}
+		list, err := h.List(ctx, p.host)
+		if err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		if list == nil {
+			list = []pluginapi.ProviderInfo{}
+		}
+		encoded, err := json.Marshal(pluginapi.ProviderListResponse{Providers: list})
+		if err != nil {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode provider list")
+		}
+		return encoded, nil
+
+	case pluginapi.OpProviderSave:
+		if h.Save == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "provider.save handler not registered")
+		}
+		var req pluginapi.ProviderSaveRequest
+		if err := decodeStrictStruct(env.Body, &req); err != nil || req.Provider.ID == "" || req.Provider.Name == "" {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid provider.save request")
+		}
+		if err := h.Save(ctx, req, p.host); err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		return json.RawMessage(`{}`), nil
+
+	case pluginapi.OpProviderRemove:
+		if h.Remove == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "provider.remove handler not registered")
+		}
+		var req pluginapi.ProviderRemoveRequest
+		if err := decodeStrictStruct(env.Body, &req); err != nil || req.ProviderID == "" {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid provider.remove request")
+		}
+		if err := h.Remove(ctx, req, p.host); err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		return json.RawMessage(`{}`), nil
+
+	case pluginapi.OpProviderFailed:
+		if h.Failed == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "provider.failed handler not registered")
+		}
+		var req pluginapi.ProviderFailedRequest
+		if err := decodeStrictStruct(env.Body, &req); err != nil || req.ProviderID == "" {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid provider.failed request")
+		}
+		if err := h.Failed(ctx, req, p.host); err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		return json.RawMessage(`{}`), nil
+
+	default:
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported provider operation")
+	}
 }

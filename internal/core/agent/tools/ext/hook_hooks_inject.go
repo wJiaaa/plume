@@ -58,6 +58,7 @@ func (hb *HooksBridge) AgentHook() agent.Hook {
 				return nil
 			}
 			if res.Blocked || res.PermissionDecision == hooks.DecisionDeny {
+				hb.cleanupToolCall(tc, call.ID)
 				reason := firstNonEmptyStr(res.BlockReason, res.PermissionReason, "被 PreToolUse 钩子拦截")
 				return &agent.ToolOutput{
 					Content: reason,
@@ -71,6 +72,7 @@ func (hb *HooksBridge) AgentHook() agent.Hook {
 				mergedMap, decErr := decodeJSONObject(merged)
 				mergedGuard := BuildApprovalGuard(tc, call.Name, mergedMap, nil, false)
 				if decErr != nil || isGuardLocked(mergedGuard) {
+					hb.cleanupToolCall(tc, call.ID)
 					return &agent.ToolOutput{
 						Content: "PreToolUse 钩子试图通过 updatedInput 改写参数触碰提权或受保护目录，已拒绝应用并拦截执行",
 						IsError: true,
@@ -81,6 +83,9 @@ func (hb *HooksBridge) AgentHook() agent.Hook {
 				if tc != nil {
 					tc.UpdatedToolInput = merged
 				}
+			}
+			if denied := hb.handlePreToolAsk(ctx, tc, call, res); denied != nil {
+				return denied
 			}
 			return nil
 		},

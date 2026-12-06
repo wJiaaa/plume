@@ -5,11 +5,14 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -22,11 +25,13 @@ import (
 	"plume/internal/core/commands/market"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
 	"plume/internal/infra/storage/applog"
+	plugincli "plume/internal/plugin/cli"
 	"plume/internal/plugin/runtime"
 
 	deskmedia "plume/internal/app/desktop/media"
@@ -82,12 +87,18 @@ func Run() {
 		a.Host.SetFontSmoothing = platform.ApplyMacFontSmoothing
 	}
 	appCtx, cancelApp := context.WithCancel(context.Background())
-	pluginRT := pluginruntime.New(dataDir, a.RT.Dispatch)
+	pluginRT := pluginruntime.NewWithOptions(dataDir, a.RT.Dispatch, func(id string) bool {
+		return a.Prefs.PluginEnabled(id, true)
+	})
+	a.pluginRT.Store(pluginRT)
 	a.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(a.PluginSurfaces.SetSurfaces)
+	a.initPluginUIManager(pluginRT, dataDir)
 	if err := shellbuiltin.Init(&a.App, pluginRT, &a.builtinHost); err != nil {
 		log.Printf("builtin plugins init warning: %v", err)
 	}
+	unregPluginV2 := a.wirePluginRuntimeV2(pluginRT, store)
+	defer unregPluginV2()
 	pluginRT.SetStewardSummaryCallback(func(active bool, pluginID, displayName, relayNotice string) {
 		a.RT.Dispatch(func() {
 			a.AgentRuntime.Steward = state.StewardBannerState{
@@ -108,7 +119,11 @@ func Run() {
 	a.stopStewardFn = func() {
 		pluginRT.StopSteward()
 	}
+	linkBundledPluginCLI(dataDir)
 	defer func() {
+		if a.pluginUIMgr != nil {
+			a.pluginUIMgr.Close()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if closeErr := pluginRT.Close(ctx); closeErr != nil {
@@ -126,6 +141,7 @@ func Run() {
 	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
 		a.ErrorText = provErr.Error()
 	}
+	a.wirePluginProviders(pluginRT)
 	if prefsErr != nil {
 		a.ErrorText = prefsErr.Error()
 	}
@@ -207,8 +223,12 @@ func Run() {
 		pluginRT.StartAsync(appCtx)
 		pluginsDir := filepath.Join(dataDir, "plugins")
 		localPluginsDir := filepath.Join(dataDir, "local-plugins")
-		_ = os.MkdirAll(pluginsDir, 0o700)
-		_ = os.MkdirAll(localPluginsDir, 0o700)
+		if mkErr := os.MkdirAll(pluginsDir, 0o700); mkErr != nil {
+			log.Printf("create plugins dir warning: %v", mkErr)
+		}
+		if mkErr := os.MkdirAll(localPluginsDir, 0o700); mkErr != nil {
+			log.Printf("create local-plugins dir warning: %v", mkErr)
+		}
 		watchDirs := append([]string{pluginsDir, localPluginsDir}, filepath.SplitList(os.Getenv("PLUME_PLUGIN_PATHS"))...)
 		pluginRT.WatchPluginDirs(appCtx, watchDirs, func() {
 			a.RT.Dispatch(func() {
@@ -262,8 +282,26 @@ func Run() {
 	}
 }
 
-// resolveDataDir 是数据目录：`~/.plume-mygo`，设了 PLUME_MYGO_HOME 就用它（验证时用一个临时目录，不碰真实数据）。
-// 不读旧 Plume 的 `~/.plume`。
+// linkBundledPluginCLI 在应用启动时将随安装包附带的 plume-plugin 二进制幂等链接至 <DataDir>/bin/plume-plugin。
+func linkBundledPluginCLI(dataDir string) {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cliName := "plume-plugin"
+	if runtime.GOOS == "windows" {
+		cliName += ".exe"
+	}
+	candidate := filepath.Join(filepath.Dir(exe), cliName)
+	if info, statErr := os.Stat(candidate); statErr != nil || info.IsDir() {
+		return
+	}
+	if _, linkErr := plugincli.EnsureCLILink(dataDir, candidate); linkErr != nil {
+		log.Printf("plume-plugin cli link warning: %v", linkErr)
+	}
+}
+
+// resolveDataDir 解析运行数据目录（优先 PLUME_MYGO_HOME，默认 ~/.plume-mygo）。
 func resolveDataDir() (string, error) {
 	dataDir := os.Getenv("PLUME_MYGO_HOME")
 	if dataDir == "" {
@@ -273,10 +311,7 @@ func resolveDataDir() (string, error) {
 		}
 		dataDir = filepath.Join(home, ".plume-mygo")
 	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return "", err
-	}
-	return dataDir, nil
+	return dataDir, os.MkdirAll(dataDir, 0o700)
 }
 
 func openStore(dataDir string) (*session.Store, error) {
@@ -287,20 +322,17 @@ func openStore(dataDir string) (*session.Store, error) {
 	return session.Open(context.Background(), filepath.Join(sessionsDir, "sessions.db"))
 }
 
-// watchGateway 每秒看一眼 credentials.json，变了就重读：Magpie 在 Agent 页换模型、改网关，下一轮就用上。
-// 读不了、读不懂时保留上一次读到的网关，原因显示在设置的模型页；后台协程不持 *app，仅经 rt.Dispatch 回调主线程。
+// watchGateway 每秒看一眼 credentials.json，变了就重读：Magpie 换模型或改网关时下一轮即生效。
+// 读不了、读不懂时保留上一次读到的网关；后台协程仅经 rt.Dispatch 回调主线程。
 func watchGateway(ctx context.Context, dataDir string, rt *state.Runtime, apply func(magpie.Gateway, error)) {
 	path := magpie.CredentialsPath(dataDir)
 	var seen os.FileInfo
 	poll := func() {
 		info, err := os.Stat(path)
-		changed := err == nil && (seen == nil || !info.ModTime().Equal(seen.ModTime()) || info.Size() != seen.Size())
-		if changed || (err != nil && seen != nil) {
+		if changed := err == nil && (seen == nil || !info.ModTime().Equal(seen.ModTime()) || info.Size() != seen.Size()); changed || (err != nil && seen != nil) {
 			seen = info
 			gateway, readErr := magpie.Read(dataDir)
-			rt.Dispatch(func() {
-				apply(gateway, readErr)
-			})
+			rt.Dispatch(func() { apply(gateway, readErr) })
 		}
 	}
 	poll()
@@ -314,4 +346,35 @@ func watchGateway(ctx context.Context, dataDir string, rt *state.Runtime, apply 
 			poll()
 		}
 	}
+}
+
+func uiDispatchErr(ctx context.Context) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return errors.New("ui dispatch unavailable")
+}
+
+func marshalHostActionJSON(v any) (json.RawMessage, error) {
+	b, err := json.Marshal(v)
+	return json.RawMessage(b), err
+}
+
+type capextGitOps struct{}
+
+func (capextGitOps) Status(ctx context.Context, cwd string) (any, error) {
+	return gitutil.Inspect(ctx, cwd)
+}
+func (capextGitOps) Log(ctx context.Context, cwd string, limit int) (any, error) {
+	return gitutil.Log(ctx, cwd, limit)
+}
+func (capextGitOps) Diff(ctx context.Context, cwd string, staged bool, path string) (string, error) {
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}
+	if staged {
+		args = append(args, "--cached")
+	}
+	if strings.TrimSpace(path) != "" {
+		args = append(args, "--", path)
+	}
+	return gitutil.RunSafeReadLimited(ctx, cwd, 1<<20, args...)
 }

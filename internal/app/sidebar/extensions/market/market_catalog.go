@@ -11,6 +11,7 @@ import (
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -21,6 +22,17 @@ type CatalogCallbacks struct {
 	OnOpenDetail func(entry coremarket.Entry)
 	OnInstall    func(entry coremarket.Entry)
 	OnBrowseAll  func()
+}
+
+// CountOutdatedEntries 统计目录快照中存在可用更新的已安装条目数量。
+func CountOutdatedEntries(snap coremarket.CatalogSnapshot) int {
+	n := 0
+	for _, e := range snap.Entries {
+		if snap.IsOutdated(e) {
+			n++
+		}
+	}
+	return n
 }
 
 // BuildCatalogView 根据当前分类（插件按货架分节；技能/连接器平铺网格）渲染市场目录。
@@ -261,4 +273,103 @@ func buildCatalogCardFooter(c *ui.Context, p theme.Palette, item coremarket.Entr
 			}
 		})
 	}
+}
+
+// RuntimeDisplayLabel 将清单运行轨道键归一化为可读徽标文案（Node / Native）。
+func RuntimeDisplayLabel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case coremarket.RuntimeNode:
+		return "Node"
+	case coremarket.RuntimeNativeBin:
+		return "Native"
+	default:
+		return strings.TrimSpace(raw)
+	}
+}
+
+// PluginSourceCardCallbacks 聚合已安装插件来源卡片触发的详情跳转与本地卸载回调。
+type PluginSourceCardCallbacks struct {
+	OnOpenDetail     func(id string)
+	OnUninstallLocal func(pluginID string) error
+}
+
+// BuildPluginSourceCard 渲染已安装插件来源卡片，支持点击进入详情页，对本地上传插件提供卸载本地版（及恢复市场版）操作按钮。
+func BuildPluginSourceCard(
+	c *ui.Context, p theme.Palette, st *stateext.HubState,
+	src coremarket.ResolvedPluginSource, cb PluginSourceCardCallbacks,
+) {
+	originText := "市场"
+	switch src.Origin {
+	case coremarket.OriginLocal:
+		originText = "本地"
+	case coremarket.OriginEnvPath:
+		originText = "开发路径"
+	case coremarket.OriginBuiltin:
+		originText = "内置"
+	}
+	shadowsMarket := false
+	for _, sh := range src.Shadows {
+		if strings.HasPrefix(sh, string(coremarket.OriginMarket)+":") {
+			shadowsMarket = true
+			break
+		}
+	}
+
+	id := src.ID
+	card := ui.Row(c.Key("ext-plugin-src-"+id)).FillWidth().FillHeight().MinHeight(92).
+		Padding(theme.Space12, theme.Space12+2).Gap(theme.Space12).Radius(p.RCard).AlignItems(ui.Start)
+	bg, border := CardSurfaceColors(p, card.Hovered(), false)
+	p.Hover(card.Background(bg).Border(1, border))
+	card.Children(func() {
+		BuildEntryIcon(c, p, id, st.Market.IconForEntryOrID(id, src.Dir, ""), 40, p.RBtn, false)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				titleBtn := ui.ButtonBase(c.Key("ext-plugin-src-open-" + id)).Grow(1).MinWidth(0).Label(id)
+				if cb.OnOpenDetail != nil {
+					titleBtn.Cursor(ui.CursorPointer).OnClick(func() { cb.OnOpenDetail(id) })
+				}
+				titleBtn.Children(func() {
+					ui.Text(c, id).Font("monospace").FontSize(theme.FontTitle).
+						FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().FillWidth()
+				})
+				display.Badge(c, p, display.BadgeSpec{Text: originText, Tone: display.BadgeInfo})
+				if shadowsMarket {
+					display.Badge(c, p, display.BadgeSpec{Text: "覆盖市场版", Tone: display.BadgeWarning})
+				}
+			})
+			detail := src.Dir
+			if src.SDKCompat.Notice != "" {
+				detail = src.SDKCompat.Notice
+			}
+			if detail != "" {
+				if cb.OnOpenDetail != nil {
+					descBtn := ui.ButtonBase(c.Key("ext-plugin-src-desc-" + id)).FillWidth().
+						Cursor(ui.CursorPointer).Label("查看详情 " + id)
+					descBtn.OnClick(func() { cb.OnOpenDetail(id) })
+					descBtn.Children(func() {
+						ui.Text(c, detail).FontSize(theme.FontControl).TextColor(p.InkFaint).MaxLines(2).FillWidth()
+					})
+				} else {
+					ui.Text(c, detail).FontSize(theme.FontControl).TextColor(p.InkFaint).MaxLines(2)
+				}
+			}
+			if src.Origin == coremarket.OriginLocal && cb.OnUninstallLocal != nil {
+				btnLabel, btnIcon := "卸载本地版", icons.Trash2
+				if shadowsMarket {
+					btnLabel, btnIcon = "卸载本地版并恢复市场版", icons.RotateCcw
+				}
+				ui.Row(c).FillWidth().Padding(theme.Space4, 0, 0, 0).Children(func() {
+					action.Button(c, p, action.ButtonSpec{
+						Key: "ext-plugin-uninstall-local-" + id, Label: btnLabel, Icon: btnIcon,
+						Tone: action.ToneDangerOutline, Size: action.SizeSM,
+						OnClick: func() {
+							if err := cb.OnUninstallLocal(id); err != nil {
+								st.ActionError = err.Error()
+							}
+						},
+					})
+				})
+			}
+		})
+	})
 }

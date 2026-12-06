@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -40,22 +41,34 @@ func (v *SessionView) RecordUnreadIfAway() {
 
 // TranscriptViewport 封装单视口列表滚动、跟底弹簧、问题导航与划词引用态，供主窗与独立窗隔离滚动。
 type TranscriptViewport struct {
-	ListState       ui.ListState
-	ScrollState     ui.ScrollState
-	FollowFlow      TranscriptFollowFlow
-	Returning       bool
-	ReturnEndAt     time.Time
-	ReturnGoal      float32
-	HoldUntil       time.Time
-	Slack           float32
-	UnreadWhileAway int
-	QnavHovered     int
-	QnavCenter      int
-	QnavEngaged     bool
-	QnavDismissed   bool
-	QnavKeyboard    bool
-	QnavLastCount   int
-	SelQuote        SelectionQuoteState
+	ListState        ui.ListState
+	ScrollState      ui.ScrollState
+	FollowFlow       TranscriptFollowFlow
+	Returning        bool
+	ReturnEndAt      time.Time
+	ReturnGoal       float32
+	HoldUntil        time.Time
+	Slack            float32
+	UnreadWhileAway  int
+	QnavHovered      int
+	QnavCenter       int
+	QnavEngaged      bool
+	QnavDismissed    bool
+	QnavKeyboard     bool
+	QnavLastCount    int
+	SelQuote         SelectionQuoteState
+	Window           kit.TranscriptWindow
+	WindowTotalTurns int
+	WindowLeftBottom bool
+	PendingJumpMsgID int
+	PendingAnchorKey string
+	WindowCacheValid bool
+	WindowCacheSig   uint64
+	WindowCacheCount int
+	WindowCacheStart int
+	WindowCacheEnd   int
+	WindowCacheTotal int
+	WindowCacheItems []TranscriptItem
 }
 
 type ChatMessage struct {
@@ -311,6 +324,8 @@ const (
 	ItemModelSwitch
 	// ItemSlack 为贴底收起时的虚拟垫底行，避免把 List 最小高度撑破视口。
 	ItemSlack
+	ItemShowEarlier
+	ItemShowLater
 )
 
 // turnFooterStats 汇总一轮对话的墙钟耗时、纯出字耗时、请求数与输出 token（对齐旧 Plume turns.ts TurnStats）。
@@ -323,28 +338,31 @@ type TurnFooterStats struct {
 }
 
 type TranscriptItem struct {
-	Kind          TranscriptItemKind
-	Key           string
-	TopGap        float32
-	Turn          int
-	Msg           *ChatMessage
-	ReplyDoc      *markdown.PreparedDocument
-	ReplyChunkIdx int
-	IsLastUser    bool
-	ShowTimeSep   bool
-	GroupKey      string
-	GroupMembers  []ToolGroupMember
-	ShowActions   bool
-	IsTurnTail    bool
-	TurnStats     *TurnFooterStats
-	ThinkingLive  bool
-	HasTail       bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长
-	TurnMessages  []*ChatMessage // 供末尾状态槽计算运行行与暂停/失败续写状态
-	LastReplyMsg  *ChatMessage   // 供末尾状态槽追踪流式进度与失败/停止状态
-	SessionActive bool
-	Compaction    *session.CompactionRun
-	FromModel     string
-	ToModel       string
+	Kind              TranscriptItemKind
+	Key               string
+	TopGap            float32
+	Turn              int
+	RoundIdx          int
+	WindowHiddenCount int
+	WindowStepCount   int
+	Msg               *ChatMessage
+	ReplyDoc          *markdown.PreparedDocument
+	ReplyChunkIdx     int
+	IsLastUser        bool
+	ShowTimeSep       bool
+	GroupKey          string
+	GroupMembers      []ToolGroupMember
+	ShowActions       bool
+	IsTurnTail        bool
+	TurnStats         *TurnFooterStats
+	ThinkingLive      bool
+	HasTail           bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长
+	TurnMessages      []*ChatMessage // 供末尾状态槽计算运行行与暂停/失败续写状态
+	LastReplyMsg      *ChatMessage   // 供末尾状态槽追踪流式进度与失败/停止状态
+	SessionActive     bool
+	Compaction        *session.CompactionRun
+	FromModel         string
+	ToModel           string
 }
 
 type ModelSwitchConfirmState struct {

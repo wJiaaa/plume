@@ -19,15 +19,16 @@ type tailToolCall struct {
 }
 
 type tailToolResultRef struct {
-	msgIdx    int
-	partIdx   int
-	toolUseID string
-	toolName  string
-	path      string
-	dupKey    string
-	isError   bool
-	hasImages bool
-	result    string
+	msgIdx       int
+	partIdx      int
+	toolUseID    string
+	toolName     string
+	path         string
+	dupKey       string
+	isError      bool
+	hasImages    bool
+	instructions bool
+	result       string
 }
 
 // PruneForCompaction 在上下文压缩确定保留尾部边界后，对保留尾部（tail）内的工具结果执行四类定向剪枝：
@@ -114,6 +115,11 @@ func PruneForCompaction(tail []llm.Message, store *scratch.ArtifactStore, sessio
 			continue
 		}
 
+		// 技能说明书正文（details.instructions=true）全程豁免剪枝，且不沿用历史已截断视图。
+		if ref.instructions {
+			continue
+		}
+
 		// 若该条目已有持久化视图（例如此前按规则 ④ 剪枝过），直接沿用避免重复落盘 artifact://。
 		if prev := existingViews[ref.toolUseID]; len(prev) > 0 {
 			nextViews[ref.toolUseID] = append([]string(nil), prev...)
@@ -178,19 +184,32 @@ func collectTailToolResults(tail []llm.Message, calls map[string]tailToolCall) [
 				dupKey = toolName + "\x00" + call.canonicalArgs + "\x00" + errFlag + "\x00" + part.Result
 			}
 			refs = append(refs, tailToolResultRef{
-				msgIdx:    i,
-				partIdx:   j,
-				toolUseID: part.ToolUseID,
-				toolName:  toolName,
-				path:      call.path,
-				dupKey:    dupKey,
-				isError:   part.IsError,
-				hasImages: len(part.Images) > 0,
-				result:    part.Result,
+				msgIdx:       i,
+				partIdx:      j,
+				toolUseID:    part.ToolUseID,
+				toolName:     toolName,
+				path:         call.path,
+				dupKey:       dupKey,
+				isError:      part.IsError,
+				hasImages:    len(part.Images) > 0,
+				instructions: IsInstructionDetails(part.Details),
+				result:       part.Result,
 			})
 		}
 	}
 	return refs
+}
+
+// IsInstructionDetails 报告工具结果详情是否标记为技能说明书正文（details.instructions=true）。
+// 带此标记的输出须在首次 FreshView 与后续旧结果剪枝中同步豁免截断。
+func IsInstructionDetails(details json.RawMessage) bool {
+	if len(details) == 0 {
+		return false
+	}
+	var meta struct {
+		Instructions bool `json:"instructions"`
+	}
+	return json.Unmarshal(details, &meta) == nil && meta.Instructions
 }
 
 func isFilePathOverwriteTool(toolName string) bool {

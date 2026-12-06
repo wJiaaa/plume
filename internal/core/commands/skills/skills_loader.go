@@ -28,6 +28,10 @@ type skillCandidate struct {
 // LoadSkills 按给定扫描源顺序读取全部技能，支持偏好覆写、单条/合集禁用、
 // 内置隐藏标记与同名遮蔽冲突列表输出。
 func LoadSkills(sources []SkillSource, opts LoadOptions) SkillLoadResult {
+	return loadSkillsWithEmbedded(sources, opts, nil)
+}
+
+func loadSkillsWithEmbedded(sources []SkillSource, opts LoadOptions, extra []skillCandidate) SkillLoadResult {
 	var diagnostics []SkillDiagnostic
 	byName := make(map[string][]skillCandidate)
 	var nameOrder []string
@@ -41,6 +45,12 @@ func LoadSkills(sources []SkillSource, opts LoadOptions) SkillLoadResult {
 			}
 			byName[c.skill.Name] = append(byName[c.skill.Name], c)
 		}
+	}
+	for _, c := range extra {
+		if _, exists := byName[c.skill.Name]; !exists {
+			nameOrder = append(nameOrder, c.skill.Name)
+		}
+		byName[c.skill.Name] = append(byName[c.skill.Name], c)
 	}
 
 	sort.Strings(nameOrder)

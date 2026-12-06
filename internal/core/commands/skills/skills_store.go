@@ -75,12 +75,12 @@ func (m *SkillManager) List(workspaceDir string) (SkillLoadResult, error) {
 		MagpieSkillDir: m.MagpieSkillDir,
 		Plugins:        plugins,
 	})
-	return LoadSkills(sources, LoadOptions{
+	return loadSkillsWithEmbedded(sources, LoadOptions{
 		Preferred:           settings.Preferred,
 		DisabledPaths:       sliceToPathSet(settings.Disabled),
 		DisabledCollections: sliceToStringSet(settings.DisabledCollections),
 		AllowSymlinks:       m.AllowSymlinks,
-	}), nil
+	}, builtinFallbackCandidates()), nil
 }
 
 // EnabledFor 返回当前工作区全部已启用（含内置常驻）的技能列表。

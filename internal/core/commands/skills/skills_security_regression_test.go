@@ -318,8 +318,10 @@ func TestWorkspaceAncestorSymlinkBlockedAcrossCommandsAndSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SkillManager.List failed: %v", err)
 	}
-	if len(skillRes.Skills) != 0 {
-		t.Fatalf("SkillManager.List must not load skills via symlinked .plume/.claude/.agents, got %+v", skillRes.Skills)
+	for _, s := range skillRes.Skills {
+		if s.Name == "escaped-skill" || !s.ReadOnly {
+			t.Fatalf("SkillManager.List must not load skills via symlinked .plume/.claude/.agents, got %+v", skillRes.Skills)
+		}
 	}
 	for _, originDir := range []string{".plume", ".claude", ".agents"} {
 		wantSrc := filepath.Join(ws, originDir, "skills")

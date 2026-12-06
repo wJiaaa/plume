@@ -2,9 +2,13 @@
 package shell
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chatcomposer "plume/internal/app/chat/composer"
 	chatfilelink "plume/internal/app/chat/filelink"
@@ -244,10 +248,120 @@ func (a *app) wireChatHosts() {
 				a.stopStewardFn()
 			}
 		},
+		SyncVisiblePluginCards: a.syncVisiblePluginCards,
 	}
 	a.sessions.ChatComposer = &a.chat.composer
 	a.sessions.ChatModelMenu = &a.chat.modelmenu
 	a.turns.ChatComposer = &a.chat.composer
 	a.turns.ChatModelMenu = &a.chat.modelmenu
 	a.turns.TurnHost = &a.turnHost
+}
+
+func (a *app) approveLocalTrust(ctx context.Context, pluginID string, devMode bool) error {
+	if rt := a.pluginRT.Load(); rt != nil {
+		return rt.ApproveLocalTrust(ctx, pluginID, devMode)
+	}
+	return errors.New("plugin runtime unavailable")
+}
+
+func (a *app) revokeLocalTrust(ctx context.Context, pluginID string) error {
+	if rt := a.pluginRT.Load(); rt != nil {
+		return rt.RevokeLocalTrust(ctx, pluginID)
+	}
+	return errors.New("plugin runtime unavailable")
+}
+
+func (a *app) refreshPlugins(ctx context.Context) error {
+	if rt := a.pluginRT.Load(); rt != nil {
+		return rt.RefreshAndSync(ctx)
+	}
+	return nil
+}
+
+func (a *app) onPluginUninstalled(pluginID string) {
+	if a == nil || a.pluginUIMgr == nil || pluginID == "" {
+		return
+	}
+	if a.RT != nil && a.RT.HasDispatch() {
+		a.RT.Dispatch(func() { a.pluginUIMgr.UnmountPlugin(pluginID) })
+		return
+	}
+	a.pluginUIMgr.UnmountPlugin(pluginID)
+}
+
+func (a *app) onAssistantDelta(sessionID, delta string) {
+	if rt := a.pluginRT.Load(); rt != nil && sessionID != "" && delta != "" {
+		rt.PublishObservationEvent("assistant.delta", sessionID, delta, true)
+	}
+}
+
+func (a *app) onActiveSessionChanged(sessionID string) {
+	if a.pluginUIMgr != nil {
+		a.pluginUIMgr.NotifySessionChanged(sessionID)
+	}
+}
+
+// syncVisiblePluginCards 根据本帧对话流虚拟列表实际渲染的调用与投递集合同步卡片 WebView 视口可见态，驱动离屏回收。
+func (a *app) syncVisiblePluginCards(paneID, sessionID string, callIDs map[string]struct{}, deliverySeqs map[int]struct{}) {
+	if a.pluginUIMgr == nil {
+		return
+	}
+	paneKey := paneID
+	if paneKey == "" {
+		paneKey = "primary"
+	}
+	cur := map[string]struct{}{}
+	if rt := a.pluginRT.Load(); rt != nil && (len(callIDs) > 0 || len(deliverySeqs) > 0) {
+		for _, e := range rt.CatalogSnapshot() {
+			if e.Status != "enabled" {
+				continue
+			}
+			for _, slot := range e.UISlots {
+				switch uischema.SlotKind(slot.Kind) {
+				case uischema.SlotToolCard:
+					for cid := range callIDs {
+						cur[fmt.Sprintf("ext:%s:%s:%s", e.ID, slot.ID, cid)] = struct{}{}
+					}
+				case uischema.SlotAgentDelivery:
+					if sessionID != "" {
+						for seq := range deliverySeqs {
+							cur[fmt.Sprintf("ext:%s:%s:%s:%d", e.ID, slot.ID, sessionID, seq)] = struct{}{}
+						}
+					}
+				}
+			}
+		}
+	}
+	for sid := range cur {
+		a.pluginUIMgr.MarkCardVisible(sid, true)
+	}
+	if a.visiblePluginCards == nil {
+		if len(cur) == 0 {
+			return
+		}
+		a.visiblePluginCards = map[string]map[string]struct{}{}
+	}
+	prev := a.visiblePluginCards[paneKey]
+	if len(cur) == 0 {
+		delete(a.visiblePluginCards, paneKey)
+	} else {
+		a.visiblePluginCards[paneKey] = cur
+	}
+	for oldID := range prev {
+		if _, still := cur[oldID]; still {
+			continue
+		}
+		visibleElsewhere := false
+		for otherPane, set := range a.visiblePluginCards {
+			if otherPane != paneKey {
+				if _, ok := set[oldID]; ok {
+					visibleElsewhere = true
+					break
+				}
+			}
+		}
+		if !visibleElsewhere {
+			a.pluginUIMgr.MarkCardVisible(oldID, false)
+		}
+	}
 }

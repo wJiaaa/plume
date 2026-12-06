@@ -42,6 +42,8 @@ func (a *app) view(c *ui.Context) {
 	if a.Overlays.ActivePluginRailPage != prevRailPage || a.AgentRuntime.SidebarNav.IsExtensions() {
 		railPage = a.resolveActiveRailPage(m)
 	}
+	// 先于所有页面分支（扩展中心/插件独立页/聊天/面板）同步主题与分层模态遮挡，避免首帧穿透与独立页漏同步。
+	a.syncPluginUIFrame(p)
 
 	// 窗口启用系统材质时外圈铺半透明 windowTint（过渡期柔和缓冲系统毛玻璃切换），避免在 app-root 上重复铺底把透明度叠深；
 	// 合体圆角卡片（sidebar + chat + panel）保持不透明。
@@ -177,7 +179,6 @@ func (a *app) view(c *ui.Context) {
 			if !slide.singleStacked {
 				panelframe.BuildPanel(&a.App, &a.panels.frame, c, p, geom.targetInnerW, slide.panelProgress, slide.maxProgress, hasHeaderBar, narrowDrawer, panelTogglePad)
 			}
-			a.buildPluginSurfaces(c, p)
 		})
 	}
 

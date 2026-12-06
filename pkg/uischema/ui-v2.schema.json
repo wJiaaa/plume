@@ -1,0 +1,347 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:plume:uischema:v2:document",
+  "title": "Plume UI Schema v2.0 (Dual-Layer UI & Native Light Slots)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "slot", "id"],
+  "properties": {
+    "schemaVersion": {"const": 2},
+    "slot": {"$ref": "#/$defs/nativeSlot"},
+    "id": {"$ref": "#/$defs/id"},
+    "title": {"$ref": "#/$defs/label"},
+    "subtitle": {"$ref": "#/$defs/tooltip"},
+    "priority": {"type": "integer", "minimum": -10000, "maximum": 10000},
+    "position": {"$ref": "#/$defs/envPosition"},
+    "badge": {"$ref": "#/$defs/label"},
+    "icon": {"$ref": "#/$defs/icon"},
+    "tooltip": {"$ref": "#/$defs/tooltip"},
+    "disabled": {"type": "boolean"},
+    "nodes": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/node"}}
+  },
+  "allOf": [
+    {
+      "anyOf": [
+        {"required": ["title"]},
+        {"required": ["badge"]},
+        {"required": ["nodes"]}
+      ]
+    },
+    {
+      "if": {"properties": {"slot": {"const": "native_settings"}}},
+      "then": {"required": ["title", "nodes"], "properties": {"nodes": {"minItems": 1}}}
+    },
+    {
+      "if": {"properties": {"slot": {"not": {"const": "env_section"}}}},
+      "then": {"not": {"required": ["position"]}}
+    }
+  ],
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+    "icon": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+    "label": {"type": "string", "minLength": 1, "maxLength": 128},
+    "tooltip": {"type": "string", "minLength": 1, "maxLength": 256},
+    "text": {"type": "string", "maxLength": 2048},
+    "hexColor": {"type": "string", "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"},
+    "safeUri": {"type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^(https?://\\S+|mailto:\\S+)$"},
+    "uiEntryPath": {"type": "string", "minLength": 8, "maxLength": 256, "pattern": "^ui/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.html?$"},
+    "toolName": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$"},
+    "gestureToken": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]{1,128}$"},
+    "expr": {"type": "string", "minLength": 3, "maxLength": 128, "pattern": "^(args|details)(\\.([A-Za-z_][A-Za-z0-9_-]{0,31}|0|[1-9][0-9]{0,2})){1,5}$"},
+    "htmlSlot": {
+      "enum": [
+        "page", "panel", "settings", "tool_card", "request_card",
+        "code_block", "document_viewer", "agent_delivery", "conversation_card"
+      ]
+    },
+    "nativeSlot": {
+      "enum": [
+        "composer_item", "composer_chip", "composer_above", "session_toolbar",
+        "turn_footer", "reply_action", "env_section", "session_mark",
+        "welcome_line", "composer_hint", "delete_note", "native_settings"
+      ]
+    },
+    "envPosition": {"enum": ["top", "before_tools", "after_tools", "footer", "inline"]},
+    "tone": {"enum": ["neutral", "info", "success", "warning", "danger"]},
+    "actionStyle": {"enum": ["primary", "secondary", "ghost", "danger"]},
+    "align": {"enum": ["start", "center", "end", "stretch", "between"]},
+    "option": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/label"}}
+    },
+    "node": {
+      "type": "object",
+      "required": ["kind"],
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": {"const": "text"},
+            "text": {"$ref": "#/$defs/text"},
+            "tone": {"$ref": "#/$defs/tone"},
+            "muted": {"type": "boolean"},
+            "mono": {"type": "boolean"},
+            "href": {"$ref": "#/$defs/safeUri"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": {"const": "badge"},
+            "text": {"$ref": "#/$defs/label"},
+            "tone": {"$ref": "#/$defs/tone"},
+            "icon": {"$ref": "#/$defs/icon"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "id", "label"],
+          "properties": {
+            "kind": {"const": "button"},
+            "id": {"$ref": "#/$defs/id"},
+            "label": {"$ref": "#/$defs/label"},
+            "style": {"$ref": "#/$defs/actionStyle"},
+            "icon": {"$ref": "#/$defs/icon"},
+            "tooltip": {"$ref": "#/$defs/tooltip"},
+            "disabled": {"type": "boolean"},
+            "href": {"$ref": "#/$defs/safeUri"},
+            "requiresGesture": {"type": "boolean"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "id", "label", "value"],
+          "properties": {
+            "kind": {"const": "toggle"},
+            "id": {"$ref": "#/$defs/id"},
+            "label": {"$ref": "#/$defs/label"},
+            "value": {"type": "boolean"},
+            "required": {"type": "boolean"},
+            "disabled": {"type": "boolean"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "id", "label"],
+          "properties": {
+            "kind": {"const": "input"},
+            "id": {"$ref": "#/$defs/id"},
+            "label": {"$ref": "#/$defs/label"},
+            "value": {"$ref": "#/$defs/text"},
+            "placeholder": {"$ref": "#/$defs/tooltip"},
+            "required": {"type": "boolean"},
+            "disabled": {"type": "boolean"},
+            "multiline": {"type": "boolean"},
+            "secret": {"type": "boolean"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "id", "label", "value", "options"],
+          "properties": {
+            "kind": {"const": "select"},
+            "id": {"$ref": "#/$defs/id"},
+            "label": {"$ref": "#/$defs/label"},
+            "value": {"$ref": "#/$defs/id"},
+            "options": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/option"}},
+            "required": {"type": "boolean"},
+            "disabled": {"type": "boolean"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "children"],
+          "properties": {
+            "kind": {"const": "row"},
+            "gap": {"type": "integer", "minimum": 0, "maximum": 32},
+            "align": {"$ref": "#/$defs/align"},
+            "wrap": {"type": "boolean"},
+            "children": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/node"}}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "children"],
+          "properties": {
+            "kind": {"const": "stack"},
+            "gap": {"type": "integer", "minimum": 0, "maximum": 32},
+            "align": {"$ref": "#/$defs/align"},
+            "children": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/node"}}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {"const": "progress"},
+            "label": {"$ref": "#/$defs/label"},
+            "value": {"type": "number", "minimum": 0, "maximum": 1000000},
+            "max": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000},
+            "tone": {"$ref": "#/$defs/tone"},
+            "indeterminate": {"type": "boolean"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind"],
+          "anyOf": [{"required": ["text"]}, {"required": ["children"]}],
+          "properties": {
+            "kind": {"const": "callout"},
+            "title": {"$ref": "#/$defs/label"},
+            "text": {"$ref": "#/$defs/text"},
+            "tone": {"$ref": "#/$defs/tone"},
+            "icon": {"$ref": "#/$defs/icon"},
+            "children": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/node"}}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {"const": "divider"},
+            "label": {"$ref": "#/$defs/label"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "key", "value"],
+          "properties": {
+            "kind": {"const": "kv"},
+            "key": {"$ref": "#/$defs/label"},
+            "value": {"$ref": "#/$defs/text"},
+            "tone": {"$ref": "#/$defs/tone"},
+            "mono": {"type": "boolean"},
+            "icon": {"$ref": "#/$defs/icon"},
+            "href": {"$ref": "#/$defs/safeUri"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        }
+      ]
+    },
+    "htmlSurfaceSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot", "id", "title", "entry"],
+      "properties": {
+        "slot": {"$ref": "#/$defs/htmlSlot"},
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"$ref": "#/$defs/label"},
+        "entry": {"$ref": "#/$defs/uiEntryPath"},
+        "icon": {"$ref": "#/$defs/icon"},
+        "extensions": {"type": "array", "maxItems": 32, "items": {"type": "string", "pattern": "^\\.[a-z0-9_-]{1,16}$"}},
+        "languages": {"type": "array", "maxItems": 32, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_+#-]{0,31}$"}},
+        "tools": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/toolName"}},
+        "order": {"type": "integer", "minimum": -10000, "maximum": 10000},
+        "multiInstance": {"type": "boolean"},
+        "preferredHeight": {"type": "integer", "minimum": 60, "maximum": 2400}
+      }
+    },
+    "skinBackdropSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": {"$ref": "#/$defs/hexColor"},
+        "to": {"$ref": "#/$defs/hexColor"},
+        "darkFrom": {"$ref": "#/$defs/hexColor"},
+        "darkTo": {"$ref": "#/$defs/hexColor"},
+        "angle": {"type": "integer", "minimum": 0, "maximum": 360},
+        "effect": {"enum": ["none", "gradient", "mesh", "grain"]}
+      }
+    },
+    "skinManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "anyOf": [{"required": ["light"]}, {"required": ["dark"]}],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/label"},
+        "description": {"type": "string", "maxLength": 512},
+        "light": {"type": "object", "maxProperties": 64, "additionalProperties": {"$ref": "#/$defs/hexColor"}},
+        "dark": {"type": "object", "maxProperties": 64, "additionalProperties": {"$ref": "#/$defs/hexColor"}},
+        "backdrop": {"$ref": "#/$defs/skinBackdropSpec"}
+      }
+    },
+    "replyTransformRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "match", "replace"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "match": {"type": "string", "minLength": 1, "maxLength": 256},
+        "replace": {"type": "string", "maxLength": 512},
+        "scope": {"enum": ["all", "prose", "code"]}
+      }
+    },
+    "toolLineField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "expr"],
+      "properties": {
+        "label": {"$ref": "#/$defs/label"},
+        "expr": {"$ref": "#/$defs/expr"},
+        "kind": {"enum": ["text", "path", "code", "badge", "count"]}
+      }
+    },
+    "toolLineRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "verb"],
+      "properties": {
+        "tool": {"$ref": "#/$defs/toolName"},
+        "aliases": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/toolName"}},
+        "verb": {"$ref": "#/$defs/label"},
+        "verbByLang": {"type": "object", "maxProperties": 16, "additionalProperties": {"$ref": "#/$defs/label"}},
+        "targetExpr": {"$ref": "#/$defs/expr"},
+        "pathExpr": {"$ref": "#/$defs/expr"},
+        "detailExpr": {"$ref": "#/$defs/expr"},
+        "expandFields": {"type": "array", "maxItems": 12, "items": {"$ref": "#/$defs/toolLineField"}}
+      }
+    },
+    "hostAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "notify", "openPanel", "closePanel", "openSession", "openExternal",
+            "draftInSession", "send", "pickDirectory", "setBadge", "setTitle",
+            "setUnread", "resize"
+          ]
+        },
+        "target": {"type": "string", "maxLength": 1024},
+        "payload": {"type": "object", "maxProperties": 32},
+        "gestureToken": {"$ref": "#/$defs/gestureToken"}
+      }
+    },
+    "actionEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["documentId", "slot", "revision", "actionId", "values"],
+      "properties": {
+        "documentId": {"$ref": "#/$defs/id"},
+        "slot": {"$ref": "#/$defs/nativeSlot"},
+        "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "actionId": {"$ref": "#/$defs/id"},
+        "values": {
+          "type": "object",
+          "maxProperties": 64,
+          "additionalProperties": {"type": ["string", "boolean"]}
+        },
+        "gestureToken": {"$ref": "#/$defs/gestureToken"}
+      }
+    }
+  }
+}

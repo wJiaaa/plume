@@ -203,7 +203,7 @@ func PersonalSkillsDir(appDataDir string) string {
 // 1. 项目 `.plume/skills`
 // 2. 项目 `.claude/skills`
 // 3. 项目 `.agents/skills`（兼容 origin/main 多工具共用项目目录）
-// 4. 用户 `<appDataDir>/skills`（`~/.plume/skills`）
+// 4. 用户 `<appDataDir>/skills`（`~/.plume-mygo/skills`）
 // 5. 用户 `<claudeHome>/skills`（`~/.claude/skills`）
 // 6. Magpie 资源库技能目录（只读）
 // 7. 已安装插件 / 内置插件 `skills/`（只读）

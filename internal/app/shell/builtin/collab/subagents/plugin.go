@@ -301,7 +301,13 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		}
 	case stateplugins.EventTurnFinished:
 		if _, isChild := reg.Store().FindBySession(ev.SessionID); isChild {
-			reg.OnChildTurnFinished(ev.SessionID, ev.Outcome, "")
+			errMsg := ""
+			if p.app != nil {
+				if v := p.app.Views[ev.SessionID]; v != nil && v.LastStop != nil {
+					errMsg = strings.TrimSpace(v.LastStop.Error)
+				}
+			}
+			reg.OnChildTurnFinished(ev.SessionID, ev.Outcome, errMsg)
 			return
 		}
 		if ev.Outcome == "cancelled" {

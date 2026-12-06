@@ -131,11 +131,11 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			user.Done = true
 			user.SentAt = now
 			d.View.Messages = append(d.View.Messages, user)
-			d.View.Returning = false
-			d.View.UnreadWhileAway = 0
-			d.View.Slack = 0
-			d.View.HoldUntil = time.Time{}
-			d.View.ListState.ScrollToEnd()
+			if d.App != nil {
+				d.App.ResetTranscriptToLatestForSession(d.View)
+			} else {
+				d.View.ResetToLatest()
+			}
 			// 气泡已落库并推入转录流后再撤排队条，彻底消除排队条消失的真空闪烁。
 			if d.OnSteeredRemoveItem != nil && copied.ID != "" {
 				d.OnSteeredRemoveItem(copied.ID)
@@ -160,6 +160,9 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		})
 	}
 	cb.OnText = func(delta string) {
+		if delta != "" && d.Host != nil && d.Host.OnAssistantDelta != nil && d.SessionID != "" {
+			d.Host.OnAssistantDelta(d.SessionID, delta)
+		}
 		d.UpdateAndNotify(func() {
 			cur := *d.CurReply
 			cur.Retry = nil

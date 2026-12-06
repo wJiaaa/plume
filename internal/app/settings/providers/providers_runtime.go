@@ -36,12 +36,14 @@ func (a *view) persistProviders(list []llm.ProviderConfig) error {
 	return nil
 }
 
-// allDisplayProviders 返回设置页左侧展示的全部供应商：用户自有供应商 + ChatGPT 订阅通道 + 已连接/报错的 Magpie 托管供应商。
+// allDisplayProviders 返回设置页左侧展示的全部供应商：用户自有供应商 + ChatGPT 订阅通道 + 外部插件托管供应商 + Magpie 网关。
 func (a *view) allDisplayProviders() []llm.ProviderConfig {
 	chatgptList := a.chatgptDisplayProviders()
-	out := make([]llm.ProviderConfig, 0, len(a.Providers)+len(chatgptList)+1)
+	pluginList := a.uniquePluginProviders(chatgptList)
+	out := make([]llm.ProviderConfig, 0, len(a.Providers)+len(chatgptList)+len(pluginList)+1)
 	out = append(out, a.Providers...)
 	out = append(out, chatgptList...)
+	out = append(out, pluginList...)
 	if a.Gateway.Connected || a.GatewayError != "" {
 		models := make([]llm.ProviderModel, 0, len(a.Gateway.Models))
 		for _, m := range a.Gateway.Models {
@@ -119,8 +121,10 @@ func (a *view) rebuildModels() {
 			}
 		}
 	}
+	chatgptList := a.chatgptDisplayProviders()
 	appendProviderModels(a.Providers)
-	appendProviderModels(a.chatgptDisplayProviders())
+	appendProviderModels(chatgptList)
+	appendProviderModels(a.uniquePluginProviders(chatgptList))
 
 	if a.Gateway.Connected && a.Gateway.IsEnabled() {
 		name := strings.TrimSpace(a.Gateway.Name)

@@ -173,11 +173,13 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		*pc.histCursor = -1
 		pc.draft.InputHistoryBackup = ""
 	}
-	// 仅在命中并成功执行已注册插件斜杠命令时短路清草稿；未命中（如绝对路径 /Users/...）须完整校验视图与模型，绝不静默丢草稿。
-	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && inv.Trigger == '/' &&
-		a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ExecuteSlashCommand(pc.sid, inv.Name, inv.Rest) {
-		clearDraft()
-		return
+	// 仅在命中并成功执行已注册插件斜杠或 $ 命令时短路清草稿；未命中（如绝对路径 /Users/...）须完整校验视图与模型，绝不静默丢草稿。
+	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok && a.RT != nil && a.RT.Plugins != nil {
+		if (inv.Trigger == '/' && a.RT.Plugins.ExecuteSlashCommand(pc.sid, inv.Name, inv.Rest)) ||
+			(inv.Trigger == '$' && ExecutePluginDollarCommand(a.App, pc.sid, inv.Name, inv.Rest)) {
+			clearDraft()
+			return
+		}
 	}
 	if targetView == nil || targetView.Loading || targetView.Compacting || targetView.Disposed || targetView.Truncating {
 		return

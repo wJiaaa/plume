@@ -2,6 +2,8 @@
 package composer
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
@@ -358,4 +360,34 @@ func (a *view) activeFollowupSuggestionFor(view *state.SessionView, pc *paneComp
 		return ""
 	}
 	return sug
+}
+
+// HasPluginDollarCommand 检查是否存在由外部插件注册的 `$name` 命令（用于提交时免模型放行）。
+func HasPluginDollarCommand(a *state.App, name string) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || strings.TrimSpace(name) == "" {
+		return false
+	}
+	for _, cc := range a.RT.Plugins.CommandContributors() {
+		if dc, ok := cc.(dollarCommandContributor); ok {
+			for _, e := range dc.DollarCommands(locales.Messages{}) {
+				if strings.EqualFold(e.Name, name) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// ExecutePluginDollarCommand 查找并分发执行由外部插件注册的 `$name` 命令。
+func ExecutePluginDollarCommand(a *state.App, sessionID, name, args string) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return false
+	}
+	for _, cc := range a.RT.Plugins.CommandContributors() {
+		if dc, ok := cc.(dollarCommandContributor); ok && dc.ExecuteDollarCommand(sessionID, name, args) {
+			return true
+		}
+	}
+	return false
 }

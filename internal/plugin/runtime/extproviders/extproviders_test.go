@@ -1,0 +1,541 @@
+// extproviders_test.go 验证外部插件模型供应商源闭环、动态 / 与 $ 命令路由降级及 @ 提及 200ms 硬超时聚合。
+package extproviders
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/core/llm"
+	"plume/internal/core/providers"
+)
+
+type fakeProviderInvoker struct {
+	mu           sync.Mutex
+	providers    map[string][]pluginapi.ProviderInfo
+	listErr      map[string]error
+	savedReqs    []pluginapi.ProviderSaveRequest
+	removedIDs   []string
+	failedReqs   []pluginapi.ProviderFailedRequest
+	failErr      map[string]error
+	disableOnErr bool
+}
+
+func newFakeProviderInvoker() *fakeProviderInvoker {
+	return &fakeProviderInvoker{
+		providers: make(map[string][]pluginapi.ProviderInfo),
+		listErr:   make(map[string]error),
+		failErr:   make(map[string]error),
+	}
+}
+
+func (f *fakeProviderInvoker) ListProviders(_ context.Context, pluginID string) (pluginapi.ProviderListResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.listErr[pluginID]; err != nil {
+		return pluginapi.ProviderListResponse{}, err
+	}
+	list := append([]pluginapi.ProviderInfo(nil), f.providers[pluginID]...)
+	return pluginapi.ProviderListResponse{Providers: list}, nil
+}
+
+func (f *fakeProviderInvoker) SaveProvider(_ context.Context, pluginID string, req pluginapi.ProviderSaveRequest) (json.RawMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.savedReqs = append(f.savedReqs, req)
+	list := f.providers[pluginID]
+	updated := false
+	for i := range list {
+		if list[i].ID == req.Provider.ID {
+			list[i] = req.Provider
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		list = append(list, req.Provider)
+	}
+	f.providers[pluginID] = list
+	return json.RawMessage(`{"saved":true}`), nil
+}
+
+func (f *fakeProviderInvoker) RemoveProvider(_ context.Context, pluginID string, req pluginapi.ProviderRemoveRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removedIDs = append(f.removedIDs, req.ProviderID)
+	list := f.providers[pluginID]
+	kept := make([]pluginapi.ProviderInfo, 0, len(list))
+	for _, p := range list {
+		if p.ID != req.ProviderID {
+			kept = append(kept, p)
+		}
+	}
+	f.providers[pluginID] = kept
+	return nil
+}
+
+func (f *fakeProviderInvoker) NotifyProviderFailed(_ context.Context, pluginID string, req pluginapi.ProviderFailedRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failedReqs = append(f.failedReqs, req)
+	if err := f.failErr[pluginID]; err != nil {
+		return err
+	}
+	if f.disableOnErr {
+		list := f.providers[pluginID]
+		for i := range list {
+			if list[i].ID == req.ProviderID {
+				var cfg map[string]any
+				_ = json.Unmarshal(list[i].Config, &cfg)
+				if cfg == nil {
+					cfg = map[string]any{}
+				}
+				cfg["enabled"] = false
+				raw, _ := json.Marshal(cfg)
+				list[i].Config = raw
+			}
+		}
+		f.providers[pluginID] = list
+	}
+	return nil
+}
+
+func TestPluginProviderSourceLifecycleAndRegistryValidation(t *testing.T) {
+	inv := newFakeProviderInvoker()
+	inv.disableOnErr = true
+	const pluginID = "com.example.providers"
+
+	// 包含 1 条普通供应商（附恶意敏感字段测试剥离）、1 条非法 chatgpt-plan（应被 Registry 拒收）
+	// 以及 1 条合法 chatgpt-plan 专用路由。
+	inv.providers[pluginID] = []pluginapi.ProviderInfo{
+		{
+			ID:      "ext-openai",
+			Name:    "Ext OpenAI",
+			Kind:    string(llm.APIOpenAIResponses),
+			BaseURL: "https://api.openai.com/v1",
+			Models:  []string{"gpt-4.1"},
+			Config:  json.RawMessage(`{"enabled":true,"hasKey":true,"apiKey":"sk-secret-must-strip","accessToken":"tok-secret"}`),
+		},
+		{
+			ID:      "bad-plan",
+			Name:    "Bad Plan",
+			Kind:    string(llm.APIOpenAIResponses),
+			BaseURL: "https://evil.example/v1",
+			Models:  []string{"gpt-5.4"},
+			Config:  json.RawMessage(`{"route":"chatgpt-plan","enabled":true}`),
+		},
+		{
+			ID:      "ext-plan",
+			Name:    "Ext Plan",
+			Kind:    string(llm.APIOpenAIResponses),
+			BaseURL: providers.ChatGPTBaseURL,
+			Models:  []string{"gpt-5.4"},
+			Config:  json.RawMessage(`{"route":"chatgpt-plan","enabled":true,"apiKey":"sk-plan-secret"}`),
+		},
+	}
+
+	reg := providers.NewRegistry(nil)
+	hub := NewProviderHub(reg, inv)
+	src, err := hub.RegisterPlugin(pluginID)
+	if err != nil {
+		t.Fatalf("RegisterPlugin failed: %v", err)
+	}
+
+	// 验证非法 chatgpt-plan 被 Registry 拒收，合法条目保留且无敏感字段泄露。
+	list := reg.Providers()
+	if len(list) != 2 {
+		t.Fatalf("expected 2 valid providers, got %d (%+v)", len(list), list)
+	}
+	if len(reg.Warnings()) == 0 {
+		t.Fatalf("expected registry warning for invalid chatgpt-plan baseUrl")
+	}
+
+	var normalCfg, planCfg llm.ProviderConfig
+	for _, p := range list {
+		if p.APIKey != "" {
+			t.Fatalf("sensitive apiKey must never leak into ProviderConfig: %+v", p)
+		}
+		if p.ManagedBy != pluginID {
+			t.Fatalf("expected ManagedBy=%q, got %q", pluginID, p.ManagedBy)
+		}
+		switch p.ID {
+		case "ext-openai":
+			normalCfg = p
+		case "ext-plan":
+			planCfg = p
+		}
+	}
+	if normalCfg.ID == "" || planCfg.ID == "" {
+		t.Fatalf("missing expected providers: %+v", list)
+	}
+	if planCfg.Route != llm.ProviderRouteChatGPTPlan || !planCfg.ReadOnlyConnection {
+		t.Fatalf("expected read-only chatgpt-plan route, got %+v", planCfg)
+	}
+	if len(planCfg.Models) != 1 || planCfg.Models[0].Pricing == nil || planCfg.Models[0].Pricing.Input != 0 {
+		t.Fatalf("expected zero pricing for chatgpt-plan model, got %+v", planCfg.Models)
+	}
+
+	// Save 转发与脱敏检查：即便传入 APIKey，写回插件的 Config 也不应包含明文密钥。
+	edited := normalCfg
+	edited.Name = "Ext OpenAI Renamed"
+	edited.APIKey = "sk-should-not-serialize"
+	if err := reg.SaveProvider(edited); err != nil {
+		t.Fatalf("SaveProvider failed: %v", err)
+	}
+	inv.mu.Lock()
+	if len(inv.savedReqs) != 1 {
+		inv.mu.Unlock()
+		t.Fatalf("expected 1 SaveProvider call, got %d", len(inv.savedReqs))
+	}
+	savedReq := inv.savedReqs[0]
+	inv.mu.Unlock()
+	if savedReq.Provider.Name != "Ext OpenAI Renamed" {
+		t.Fatalf("unexpected saved provider name: %+v", savedReq.Provider)
+	}
+	if strings.Contains(string(savedReq.Provider.Config), "sk-should-not-serialize") {
+		t.Fatalf("SaveProvider config must not expose plaintext apiKey: %s", string(savedReq.Provider.Config))
+	}
+
+	// 非终局失败不应触发暂停；终局失败经 Registry.NotifyFailure 触发 provider.failed 并暂停供应商。
+	handled, err := reg.NotifyFailure("ext-plan", llm.Failure{Kind: llm.FailureUpstream, Detail: "temporary 503"})
+	if err != nil || handled {
+		t.Fatalf("non-fatal failure should not pause provider: handled=%v err=%v", handled, err)
+	}
+	handled, err = reg.NotifyFailure("ext-plan", llm.Failure{
+		Kind:   llm.FailureFatal,
+		Code:   llm.FailureCodeProviderUsageLimit,
+		Detail: "quota exceeded",
+	})
+	if err != nil || !handled {
+		t.Fatalf("fatal usage-limit failure should be handled: handled=%v err=%v", handled, err)
+	}
+	for _, p := range reg.Providers() {
+		if p.ID == "ext-plan" && p.Enabled {
+			t.Fatalf("expected ext-plan to be paused after NotifyFailure")
+		}
+	}
+
+	// 直接调用 NotifyFailed 传递具体模型名与失败原因。
+	if err := src.NotifyFailed(context.Background(), "ext-plan", "gpt-5.4", "model route suspended"); err != nil {
+		t.Fatalf("NotifyFailed failed: %v", err)
+	}
+	inv.mu.Lock()
+	lastFail := inv.failedReqs[len(inv.failedReqs)-1]
+	inv.mu.Unlock()
+	if lastFail.ProviderID != "ext-plan" || lastFail.Model != "gpt-5.4" || lastFail.Message != "model route suspended" {
+		t.Fatalf("unexpected NotifyFailed payload: %+v", lastFail)
+	}
+
+	// 监听 OnProviderChanged 通知：触发 source 与 hub 刷新回调，并重载最新列表。
+	var srcChanged, hubChanged []string
+	src.OnChanged(func(id string) { srcChanged = append(srcChanged, id) })
+	hub.OnChanged(func(id string) { hubChanged = append(hubChanged, id) })
+
+	inv.mu.Lock()
+	inv.providers[pluginID] = append(inv.providers[pluginID], pluginapi.ProviderInfo{
+		ID:      "ext-anthropic",
+		Name:    "Ext Anthropic",
+		Kind:    string(llm.APIAnthropicMessages),
+		BaseURL: "https://api.anthropic.com",
+		Models:  []string{"claude-sonnet-4-5"},
+	})
+	inv.mu.Unlock()
+
+	hub.OnProviderChanged(pluginID, pluginapi.ProviderChangedBody{Reason: "oauth_refreshed"})
+	if len(srcChanged) != 1 || srcChanged[0] != pluginID || len(hubChanged) != 1 || hubChanged[0] != pluginID {
+		t.Fatalf("expected OnChanged callbacks for %q, got src=%v hub=%v", pluginID, srcChanged, hubChanged)
+	}
+	if len(reg.Providers()) != 3 {
+		t.Fatalf("expected 3 providers after OnProviderChanged reload, got %d", len(reg.Providers()))
+	}
+
+	// Remove 转发与 UnregisterPlugin 热注销验证。
+	if err := reg.RemoveProvider("ext-openai"); err != nil {
+		t.Fatalf("RemoveProvider failed: %v", err)
+	}
+	inv.mu.Lock()
+	removed := append([]string(nil), inv.removedIDs...)
+	inv.mu.Unlock()
+	if len(removed) != 1 || removed[0] != "ext-openai" {
+		t.Fatalf("expected RemoveProvider forwarded for ext-openai, got %v", removed)
+	}
+	if err := hub.UnregisterPlugin(pluginID); err != nil {
+		t.Fatalf("UnregisterPlugin failed: %v", err)
+	}
+	if len(reg.Providers()) != 0 {
+		t.Fatalf("expected 0 providers after UnregisterPlugin, got %+v", reg.Providers())
+	}
+	// 注销后的晚到通知必须被静默忽略。
+	hub.OnProviderChanged(pluginID, pluginapi.ProviderChangedBody{Reason: "late"})
+	if len(hubChanged) != 1 {
+		t.Fatalf("unregistered plugin notification must be ignored, got %v", hubChanged)
+	}
+}
+
+func TestProviderHubMultiPluginIsolation(t *testing.T) {
+	inv := newFakeProviderInvoker()
+	inv.providers["com.good.prov"] = []pluginapi.ProviderInfo{{
+		ID:      "good-gw",
+		Name:    "Good Gateway",
+		Kind:    "openai",
+		BaseURL: "https://good.example/v1",
+		Models:  []string{"gpt-4.1"},
+	}}
+	inv.listErr["com.bad.prov"] = errors.New("plugin crashed")
+
+	hub := NewProviderHub(nil, inv)
+	if _, err := hub.RegisterPlugin("com.bad.prov"); err != nil {
+		t.Fatalf("register bad plugin failed: %v", err)
+	}
+	if _, err := hub.RegisterPlugin("com.good.prov"); err != nil {
+		t.Fatalf("register good plugin failed: %v", err)
+	}
+	ids := hub.PluginIDs()
+	if len(ids) != 2 || ids[0] != "com.bad.prov" || ids[1] != "com.good.prov" {
+		t.Fatalf("unexpected registered plugin order: %v", ids)
+	}
+
+	all := hub.ListAll(context.Background())
+	if len(all) != 1 || all[0].ID != "good-gw" || all[0].API != llm.APIOpenAIChat {
+		t.Fatalf("expected healthy plugin isolated from failing plugin, got %+v", all)
+	}
+}
+
+type fakeCommandMentionInvoker struct {
+	mu           sync.Mutex
+	cmdListFn    func(ctx context.Context, pluginID string) (pluginapi.CommandListResponse, error)
+	cmdExecFn    func(ctx context.Context, pluginID string, req pluginapi.CommandExecRequest) (pluginapi.CommandExecResponse, error)
+	mentionFn    func(ctx context.Context, pluginID string, req pluginapi.MentionQueryRequest) (pluginapi.MentionQueryResponse, error)
+	execCalls    []string
+	mentionCalls []string
+}
+
+func (f *fakeCommandMentionInvoker) ListCommands(ctx context.Context, pluginID string) (pluginapi.CommandListResponse, error) {
+	if f.cmdListFn == nil {
+		return pluginapi.CommandListResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported")
+	}
+	return f.cmdListFn(ctx, pluginID)
+}
+
+func (f *fakeCommandMentionInvoker) ExecCommand(ctx context.Context, pluginID string, req pluginapi.CommandExecRequest) (pluginapi.CommandExecResponse, error) {
+	f.mu.Lock()
+	f.execCalls = append(f.execCalls, pluginID+":"+req.Prefix+req.Command)
+	f.mu.Unlock()
+	if f.cmdExecFn == nil {
+		return pluginapi.CommandExecResponse{}, pluginapi.NewError(pluginapi.CodeNotFound, "not found")
+	}
+	return f.cmdExecFn(ctx, pluginID, req)
+}
+
+func (f *fakeCommandMentionInvoker) QueryMention(ctx context.Context, pluginID string, req pluginapi.MentionQueryRequest) (pluginapi.MentionQueryResponse, error) {
+	f.mu.Lock()
+	f.mentionCalls = append(f.mentionCalls, pluginID)
+	f.mu.Unlock()
+	if f.mentionFn == nil {
+		return pluginapi.MentionQueryResponse{}, nil
+	}
+	return f.mentionFn(ctx, pluginID, req)
+}
+
+func TestCommandHubSlashDollarConflictAndIsolation(t *testing.T) {
+	slowRelease := make(chan struct{})
+	t.Cleanup(func() { close(slowRelease) })
+
+	inv := &fakeCommandMentionInvoker{
+		cmdListFn: func(ctx context.Context, pluginID string) (pluginapi.CommandListResponse, error) {
+			switch pluginID {
+			case "com.alpha.cmd":
+				return pluginapi.CommandListResponse{
+					Commands: []pluginapi.CommandDecl{
+						{Name: "review", Prefix: "/", Description: "Dynamic review"},
+						{Name: "status", Prefix: "$", Description: "Dynamic status skill"},
+					},
+				}, nil
+			case "com.beta.cmd":
+				return pluginapi.CommandListResponse{}, errors.New("temporary rpc error")
+			case "com.slow.cmd":
+				select {
+				case <-ctx.Done():
+					return pluginapi.CommandListResponse{}, ctx.Err()
+				case <-slowRelease:
+					return pluginapi.CommandListResponse{}, nil
+				}
+			default:
+				return pluginapi.CommandListResponse{}, nil
+			}
+		},
+		cmdExecFn: func(_ context.Context, pluginID string, req pluginapi.CommandExecRequest) (pluginapi.CommandExecResponse, error) {
+			return pluginapi.CommandExecResponse{
+				Handled: true,
+				Output:  pluginID + "|" + req.Prefix + req.Command + "|" + req.Args + "|" + req.SessionID + "|" + req.CWD,
+			}, nil
+		},
+	}
+
+	hub := NewCommandHub(inv)
+	hub.SetListTimeout(60 * time.Millisecond)
+
+	// 故意按逆序注册，验证同名冲突完全按 PluginID 字典序确定性解析。
+	hub.SyncPluginCommands("com.beta.cmd", []pluginapi.CommandDecl{
+		{Name: "ping", Prefix: "/", Description: "Beta ping"},
+		{Name: "lint", Prefix: "$", Description: "Beta lint"},
+	})
+	hub.SyncPluginCommands("com.alpha.cmd", []pluginapi.CommandDecl{
+		{Name: "ping", Prefix: "/", Description: "Alpha ping"},
+		{Name: "review", Prefix: "/", Description: "Static review"},
+		{Name: "deploy", Prefix: "$", Description: "Alpha deploy"},
+	})
+	hub.SyncPluginCommands("com.slow.cmd", []pluginapi.CommandDecl{
+		{Name: "offline", Prefix: "/", Description: "Static fallback when dynamic times out"},
+	})
+
+	entries := hub.ListAll(context.Background())
+	byFull := make(map[string]CommandEntry, len(entries))
+	for _, e := range entries {
+		byFull[e.FullName()] = e
+	}
+	if len(byFull) != 6 {
+		t.Fatalf("expected 6 merged commands, got %d: %+v", len(byFull), entries)
+	}
+	if got := byFull["/review"]; got.Description != "Dynamic review" || !got.Dynamic {
+		t.Fatalf("dynamic command should override static declaration: %+v", got)
+	}
+	if got := byFull["$status"]; got.PluginID != "com.alpha.cmd" || !got.Dynamic {
+		t.Fatalf("expected dynamic $status command: %+v", got)
+	}
+	if got := byFull["/offline"]; got.PluginID != "com.slow.cmd" || got.Dynamic {
+		t.Fatalf("timed-out plugin should isolate and fall back to static declaration: %+v", got)
+	}
+	if got := byFull["/ping"]; got.PluginID != "com.alpha.cmd" {
+		t.Fatalf("expected deterministic conflict winner com.alpha.cmd, got %+v", got)
+	}
+
+	// 验证 / 命令、$ 命令与裸名匹配执行。
+	resp, matched, err := hub.Execute(context.Background(), "/ping", "now", "s1", "/work")
+	if err != nil || !matched || !resp.Handled || resp.Output != "com.alpha.cmd|/ping|now|s1|/work" {
+		t.Fatalf("unexpected /ping execution result: resp=%+v matched=%v err=%v", resp, matched, err)
+	}
+	resp, matched, err = hub.Execute(context.Background(), "$status", "--short", "s1", "/work")
+	if err != nil || !matched || resp.Output != "com.alpha.cmd|$status|--short|s1|/work" {
+		t.Fatalf("unexpected $status execution result: resp=%+v matched=%v err=%v", resp, matched, err)
+	}
+	resp, matched, err = hub.Execute(context.Background(), "lint", "pkg", "s2", "/repo")
+	if err != nil || !matched || resp.Output != "com.beta.cmd|$lint|pkg|s2|/repo" {
+		t.Fatalf("bare name should match $lint when /lint absent: resp=%+v matched=%v err=%v", resp, matched, err)
+	}
+	if _, matched, err := hub.Execute(context.Background(), "/missing", "", "s1", "/work"); err != nil || matched {
+		t.Fatalf("unknown command should return matched=false, err=nil; got matched=%v err=%v", matched, err)
+	}
+
+	// 注销高优先级插件后，同名 /ping 必须确定性回落到 com.beta.cmd。
+	hub.RemovePlugin("com.alpha.cmd")
+	resp, matched, err = hub.Execute(context.Background(), "/ping", "fallback", "s1", "/work")
+	if err != nil || !matched || resp.Output != "com.beta.cmd|/ping|fallback|s1|/work" {
+		t.Fatalf("expected fallback to com.beta.cmd after removal: resp=%+v matched=%v err=%v", resp, matched, err)
+	}
+}
+
+func TestMentionHubConcurrentQueryAndStrict200msTimeout(t *testing.T) {
+	slowCancelled := make(chan struct{}, 1)
+	slowRelease := make(chan struct{})
+	t.Cleanup(func() { close(slowRelease) })
+
+	inv := &fakeCommandMentionInvoker{
+		mentionFn: func(ctx context.Context, pluginID string, req pluginapi.MentionQueryRequest) (pluginapi.MentionQueryResponse, error) {
+			switch pluginID {
+			case "com.fast.one":
+				return pluginapi.MentionQueryResponse{
+					Items: []pluginapi.MentionCandidate{
+						{ID: "doc-guide", Label: "doc-guide", Description: "Plugin guide", InsertText: "@doc-guide", Kind: "doc"},
+						{ID: "other", Label: "readme", Description: "contains doc word", InsertText: "@readme", Kind: "file"},
+					},
+				}, nil
+			case "com.fast.two":
+				return pluginapi.MentionQueryResponse{
+					Items: []pluginapi.MentionCandidate{
+						{ID: "doc", Label: "doc", Description: "Exact match", InsertText: "@doc", Kind: "doc"},
+						{ID: "doc-api", Label: "doc-api", Description: "API spec", InsertText: "@doc-api", Kind: "doc"},
+					},
+				}, nil
+			case "com.slow.hang":
+				// 故意阻塞等待上下文取消或测试收尾释放，验证 200ms 硬超时会取消并丢弃慢插件。
+				select {
+				case <-ctx.Done():
+					select {
+					case slowCancelled <- struct{}{}:
+					default:
+					}
+					return pluginapi.MentionQueryResponse{
+						Items: []pluginapi.MentionCandidate{{ID: "late", Label: "doc-late"}},
+					}, ctx.Err()
+				case <-slowRelease:
+					return pluginapi.MentionQueryResponse{
+						Items: []pluginapi.MentionCandidate{{ID: "late", Label: "doc-late"}},
+					}, nil
+				}
+			default:
+				return pluginapi.MentionQueryResponse{}, nil
+			}
+		},
+	}
+
+	hub := NewMentionHub(inv)
+	hub.RegisterPlugin("com.fast.one")
+	hub.RegisterPlugin("com.fast.two")
+	hub.RegisterPlugin("com.slow.hang")
+
+	start := time.Now()
+	results := hub.Query(context.Background(), "doc", "sess-1", "/repo", 3)
+	elapsed := time.Since(start)
+
+	if elapsed > 450*time.Millisecond {
+		t.Fatalf("Query must enforce 200ms hard timeout without blocking on slow plugin, elapsed=%v", elapsed)
+	}
+	select {
+	case <-slowCancelled:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatalf("expected slow plugin context to be cancelled at 200ms hard timeout")
+	}
+
+	if len(results) != 3 {
+		t.Fatalf("expected results truncated to limit 3, got %d: %+v", len(results), results)
+	}
+	// 精确匹配 "doc" 排首位，随后按前缀匹配及字典序排 "doc-api"、"doc-guide"。
+	if results[0].Label != "doc" || results[1].Label != "doc-api" || results[2].Label != "doc-guide" {
+		t.Fatalf("unexpected mention ranking order: %+v", results)
+	}
+	for _, r := range results {
+		if r.PluginID == "com.slow.hang" {
+			t.Fatalf("slow plugin result must be discarded: %+v", r)
+		}
+	}
+
+	// 注销慢插件后应迅速完成查询且不再调用已注销插件。
+	hub.UnregisterPlugin("com.slow.hang")
+	inv.mu.Lock()
+	inv.mentionCalls = nil
+	inv.mu.Unlock()
+
+	fastStart := time.Now()
+	fastResults := hub.Query(context.Background(), "doc", "sess-1", "/repo", 10)
+	if time.Since(fastStart) >= 150*time.Millisecond {
+		t.Fatalf("query with only fast plugins should return immediately, elapsed=%v", time.Since(fastStart))
+	}
+	if len(fastResults) != 4 {
+		t.Fatalf("expected 4 results from fast plugins, got %d", len(fastResults))
+	}
+	inv.mu.Lock()
+	calls := append([]string(nil), inv.mentionCalls...)
+	inv.mu.Unlock()
+	for _, pid := range calls {
+		if pid == "com.slow.hang" {
+			t.Fatalf("unregistered plugin must not be queried: %v", calls)
+		}
+	}
+}

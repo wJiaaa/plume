@@ -21,14 +21,33 @@ const (
 	SelectionDoubleClickWait = 320 * time.Millisecond
 )
 
-// RecordUnreadIfAway 在视口滚离底部超过 8px 时累加未读计数，供「回到底部」提示点展示。
+// RecordUnreadIfAway 在视口未钉在末尾窗口或滚离底部超过 8px 时累加未读计数，供「回到底部」提示点展示。
 func (vp *TranscriptViewport) RecordUnreadIfAway() {
 	if vp == nil {
 		return
 	}
-	if !vp.ListState.AtEnd() && vp.ScrollState.MaxY-vp.ScrollState.Y > 8 {
+	if vp.Window.HasLater(vp.WindowTotalTurns) || (!vp.ListState.AtEnd() && vp.ScrollState.MaxY-vp.ScrollState.Y > 8) {
 		vp.UnreadWhileAway++
 	}
+}
+
+// ResetToLatest 将视口窗口恢复到末尾并重置滚底相关临时状态，供发送新消息、插话或回底时复用。
+func (vp *TranscriptViewport) ResetToLatest() {
+	if vp == nil {
+		return
+	}
+	if vp.Window.End > 0 {
+		// 从历史窗跳回最新时重置为动态默认窗口，避免把历史窗固定容量带回末尾。
+		vp.Window.End = 0
+		vp.Window.Size = 0
+	}
+	vp.PendingJumpMsgID = 0
+	vp.PendingAnchorKey = ""
+	vp.Returning = false
+	vp.UnreadWhileAway = 0
+	vp.Slack = 0
+	vp.HoldUntil = time.Time{}
+	vp.ListState.ScrollToEnd()
 }
 
 // HoldTranscript 在读者点开、收起转录里的一段时调用：接下来 TranscriptHoldDuration 内暂停贴底跟随，
@@ -85,6 +104,19 @@ func (a *App) RecordUnreadIfAwayForSession(view *SessionView) {
 	if a != nil && view.Id != "" && a.Panels.SessionWindows != nil {
 		if sw := a.Panels.SessionWindows[view.Id]; sw != nil {
 			sw.Viewport.RecordUnreadIfAway()
+		}
+	}
+}
+
+// ResetTranscriptToLatestForSession 同时将主视口与同会话独立窗口的转录视口恢复至末尾最新位置。
+func (a *App) ResetTranscriptToLatestForSession(view *SessionView) {
+	if view == nil {
+		return
+	}
+	view.TranscriptViewport.ResetToLatest()
+	if a != nil && view.Id != "" && a.Panels.SessionWindows != nil {
+		if sw := a.Panels.SessionWindows[view.Id]; sw != nil {
+			sw.Viewport.ResetToLatest()
 		}
 	}
 }

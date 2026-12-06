@@ -1,4 +1,4 @@
-// 存活外部插件子进程实例的生命周期管理、故障清理与唯一 Wait 回收。
+// 存活外部插件子进程实例的创建、能力网关回调绑定、优雅关停与唯一 Wait 回收。
 package pluginhost
 
 import (
@@ -12,23 +12,37 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/host/transport"
+	"plume/internal/plugin/host/trust"
 )
 
-// runningInstance 封装单个存活外部子进程及其协议连接、心跳、空闲回收与唯一 Wait。
+// runningInstance 封装单个存活外部子进程及其 v2 四通道并发连接、心跳、空闲回收与唯一 Wait。
 // 严格区分安装映像身份 imageGen 与每次启动唯一的运行时实例代际 instanceGen。
 type runningInstance struct {
-	host        *Host
-	plugin      *externalPlugin
-	imageGen    string
-	instanceGen string
-	signerKeyID string
-	devUnsigned bool
-	manifest    pluginapi.Manifest
-	child       Child
-	pid         int
-	tempDir     string
-	transport   *transport.HostTransport
+	host           *Host
+	plugin         *externalPlugin
+	imageGen       string
+	instanceGen    string
+	origin         trust.PluginOrigin
+	originDir      string
+	manifestSHA256 string
+	artifactSHA256 string
+	uiAssetsDigest string
+	signerKeyID    string
+	devUnsigned    bool
+	localTrusted   bool
+	manifest       pluginapi.Manifest
+	child          Child
+	pid            int
+	tempDir        string
+	transport      *transport.HostTransport
+
+	// 四通道有界并发信号量：控制通道无阻塞，其余三通道严格有界隔离。
+	toolLimit  int
+	toolSem    chan struct{}
+	hookSem    chan struct{}
+	uiEventSem chan struct{}
 
 	releaseGlobalOnce sync.Once
 	releaseGlobal     func()
@@ -36,20 +50,22 @@ type runningInstance struct {
 	waitDone chan struct{}
 	waitErr  error
 
-	mu               sync.Mutex
-	stopping         bool
-	retired          bool
-	killErr          error
-	lastBusinessAt   time.Time
-	activeBusiness   bool
-	inflightBusiness int
-	stopOnce         sync.Once
-	forceKillOnce    sync.Once
-	forceKillCh      chan struct{}
-	stopSupervisor   chan struct{}
-	supervisorDone   chan struct{}
-	hookQueue        chan pluginapi.HookEvent
-	hookLoopDone     chan struct{}
+	mu                sync.Mutex
+	stopping          bool
+	retired           bool
+	killErr           error
+	lastBusinessAt    time.Time
+	inflightBusiness  int
+	mountedSurfaces   map[string]struct{}
+	stopOnce          sync.Once
+	forceKillOnce     sync.Once
+	forceKillCh       chan struct{}
+	stopSupervisor    chan struct{}
+	supervisorDone    chan struct{}
+	hookQueue         chan pluginapi.HookEvent
+	hookLoopDone      chan struct{}
+	sessionEventQueue chan pluginapi.SessionEventBody
+	sessionLoopDone   chan struct{}
 
 	// 关联同一次意外崩溃/协议故障的去重令牌，防止 read EOF + wait exit 重复计数。
 	instanceFailToken string
@@ -60,64 +76,53 @@ type runningInstance struct {
 func newRunningInstance(
 	host *Host,
 	p *externalPlugin,
-	manifest pluginapi.Manifest,
+	snap trust.DiscoveredPlugin,
 	img VerifiedImage,
 	instanceGen string,
-	signerKeyID string,
-	devUnsigned bool,
 	tempDir string,
 	child Child,
+	initialToolConc int,
 	bindInst func(*runningInstance),
 	releaseGlobal func(),
 ) *runningInstance {
 	now := host.clock.Now()
+	toolCap := clampToolConcurrency(initialToolConc)
 	inst := &runningInstance{
 		host:              host,
 		plugin:            p,
 		imageGen:          img.Generation,
 		instanceGen:       instanceGen,
-		signerKeyID:       signerKeyID,
-		devUnsigned:       devUnsigned,
-		manifest:          manifest,
+		origin:            snap.Origin,
+		originDir:         snap.DirPath,
+		manifestSHA256:    snap.ManifestSHA256,
+		artifactSHA256:    snap.ArtifactSHA256,
+		uiAssetsDigest:    snap.UIAssetsDigest,
+		signerKeyID:       snap.KeyID,
+		devUnsigned:       snap.Unsigned,
+		localTrusted:      snap.LocalTrusted,
+		manifest:          snap.Manifest,
 		child:             child,
 		pid:               child.PID(),
 		tempDir:           tempDir,
+		toolLimit:         toolCap,
+		toolSem:           make(chan struct{}, toolCap),
+		hookSem:           make(chan struct{}, defaultHookChannelConcurrency),
+		uiEventSem:        make(chan struct{}, defaultUIEventChannelConcurrency),
 		releaseGlobal:     releaseGlobal,
 		waitDone:          make(chan struct{}),
 		lastBusinessAt:    now,
+		mountedSurfaces:   make(map[string]struct{}),
 		forceKillCh:       make(chan struct{}),
 		stopSupervisor:    make(chan struct{}),
 		supervisorDone:    make(chan struct{}),
 		hookQueue:         make(chan pluginapi.HookEvent, defaultHookQueueCapacity),
 		hookLoopDone:      make(chan struct{}),
+		sessionEventQueue: make(chan pluginapi.SessionEventBody, defaultSessionEventQueueCapacity),
+		sessionLoopDone:   make(chan struct{}),
 		instanceFailToken: fmt.Sprintf("inst:%s:%d:%d", p.id, child.PID(), now.UnixNano()),
 	}
 
-	allowUI := false
-	for _, cap := range inst.manifest.Capabilities {
-		if cap == pluginapi.CapUIPublish {
-			allowUI = true
-			break
-		}
-	}
-	inst.transport = transport.NewHostTransport(child, transport.Callbacks{
-		PluginID:       p.id,
-		DisplayName:    inst.manifest.DisplayName,
-		Generation:     instanceGen, // UI 快照绑定本次启动唯一的运行时实例代际
-		AllowUIPublish: allowUI,
-		UIBatch:        host.uiBatch,
-		Clock:          host.clock,
-		CancelGrace:    host.cfg.CancelGrace,
-		OnFatal: func(err error, protocolFault bool) {
-			inst.handleTransportFatal(err, protocolFault)
-		},
-		OnCapabilityDeny: func() {
-			host.deniedCaps.Add(1)
-		},
-		OnUIDrop: func() {
-			host.droppedUI.Add(1)
-		},
-	})
+	inst.transport = transport.NewHostTransport(child, buildTransportCallbacks(host, p, inst, instanceGen))
 
 	// 在启动唯一 Wait 协程前先将实例登记到宿主全局受管表，确保 Close 绝不漏掉已被摘表或仍在握手的实例。
 	if bindInst != nil {
@@ -139,6 +144,85 @@ func newRunningInstance(
 	return inst
 }
 
+func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstance, instanceGen string) transport.Callbacks {
+	return transport.Callbacks{
+		PluginID:         p.id,
+		DisplayName:      inst.manifest.DisplayName,
+		Generation:       instanceGen,
+		AllowUIPublish:   hasCapabilityGrant(inst.manifest.Capabilities, pluginapi.CapUIPublish),
+		UIBatch:          host.uiBatch,
+		Clock:            host.clock,
+		CancelGrace:      host.cfg.CancelGrace,
+		CapabilityRouter: host.capGate,
+		Caller: func() capgate.CallerIdentity {
+			st := host.StewardState()
+			return capgate.CallerIdentity{
+				PluginID:      p.id,
+				Generation:    instanceGen,
+				Origin:        string(inst.origin),
+				DirPath:       inst.originDir,
+				Capabilities:  cloneCapabilityGrants(inst.manifest.Capabilities),
+				Observe:       inst.manifest.Observe,
+				Manage:        inst.manifest.Manage,
+				StewardActive: st.Active && st.PluginID == p.id,
+			}
+		},
+		OnFatal: func(err error, protocolFault bool) {
+			inst.handleTransportFatal(err, protocolFault)
+		},
+		OnCapabilityDeny: func() { host.deniedCaps.Add(1) },
+		OnUIDrop:         func() { host.droppedUI.Add(1) },
+		OnToolsSync: func(tools []pluginapi.ToolDef) {
+			host.applyToolsSync(p.id, inst, tools)
+		},
+		OnUIHTMLPublish: func(body pluginapi.UIPublishBody) {
+			host.cbMu.RLock()
+			cb := host.onUIHTMLPublish
+			host.cbMu.RUnlock()
+			if cb != nil {
+				cb(p.id, body)
+			}
+		},
+		OnHostAction: func(ctx context.Context, req pluginapi.UIHostActionRequest) (json.RawMessage, error) {
+			if !hasCapabilityGrant(inst.manifest.Capabilities, pluginapi.CapUIHostAction) {
+				return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "ui.host_action capability is not granted")
+			}
+			host.cbMu.RLock()
+			cb := host.onHostAction
+			host.cbMu.RUnlock()
+			if cb == nil {
+				return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "ui.host_action handler not configured")
+			}
+			return cb(ctx, p.id, req)
+		},
+		OnServiceCall: func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error) {
+			host.cbMu.RLock()
+			cb := host.onServiceCall
+			host.cbMu.RUnlock()
+			if cb == nil {
+				return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "service.call router not configured")
+			}
+			return cb(ctx, caller, req)
+		},
+		OnProviderChanged: func(body pluginapi.ProviderChangedBody) {
+			host.cbMu.RLock()
+			cb := host.onProviderChanged
+			host.cbMu.RUnlock()
+			if cb != nil {
+				cb(p.id, body)
+			}
+		},
+		OnStateSync: func(body pluginapi.StateSyncBody) {
+			host.cbMu.RLock()
+			cb := host.onStateSync
+			host.cbMu.RUnlock()
+			if cb != nil {
+				cb(p.id, body)
+			}
+		},
+	}
+}
+
 func (inst *runningInstance) releaseGlobalSlot() {
 	inst.releaseGlobalOnce.Do(func() {
 		if inst.releaseGlobal != nil {
@@ -150,54 +234,9 @@ func (inst *runningInstance) releaseGlobalSlot() {
 func (inst *runningInstance) startBackgroundLoops() {
 	go inst.superviseLoop()
 	go inst.hookDispatchLoop()
+	go inst.sessionEventDispatchLoop()
 }
 
-func (inst *runningInstance) handleTransportFatal(_ error, protocolFault bool) {
-	inst.mu.Lock()
-	stopping := inst.stopping
-	inst.mu.Unlock()
-	if stopping {
-		return
-	}
-	go inst.crashAndCleanup(protocolFault, "")
-}
-
-func (inst *runningInstance) handleChildExited() {
-	// 子进程已退出时，OS 管道缓冲中可能还残留其退出前写入的坏帧/半帧；
-	// 先有界等待 readStdoutLoop 读完管道并结算精确错误码（如 protocol_error），
-	// 防止此处抢先 terminate/closeClean 把协议错覆盖成 process_exited。
-	drainTimer := time.NewTimer(200 * time.Millisecond)
-	select {
-	case <-inst.transport.ReadDone():
-	case <-inst.forceKillCh:
-	case <-drainTimer.C:
-	}
-	drainTimer.Stop()
-
-	inst.mu.Lock()
-	stopping := inst.stopping
-	inst.mu.Unlock()
-	if stopping {
-		return
-	}
-	go inst.crashAndCleanup(false, "")
-}
-
-func (inst *runningInstance) crashAndCleanup(protocolFault bool, explicitToken string) {
-	tok := explicitToken
-	if tok == "" {
-		tok = inst.instanceFailToken
-	}
-	// 非预期崩溃/协议错：终止进程、仅作废本实例 UI 代际、记一次基础设施失败并从运行表中摘除。
-	_ = inst.terminate(false, 0)
-	if inst.failRecorded.CompareAndSwap(false, true) {
-		inst.plugin.onInstanceFailure(inst, tok, protocolFault)
-	} else {
-		inst.plugin.detachInstance(inst)
-	}
-}
-
-// cleanupErr 返回终止过程中由 Child.Kill 捕获的实际非超时清理错误。
 func (inst *runningInstance) cleanupErr() error {
 	inst.mu.Lock()
 	err := inst.killErr
@@ -205,7 +244,6 @@ func (inst *runningInstance) cleanupErr() error {
 	return err
 }
 
-// reportCloseCleanupErr 将本实例的清理错误幂等汇总至宿主的共享关闭错误列表。
 func (inst *runningInstance) reportCloseCleanupErr() {
 	err := inst.cleanupErr()
 	if err == nil {
@@ -216,7 +254,6 @@ func (inst *runningInstance) reportCloseCleanupErr() {
 	}
 }
 
-// forceKill 立即打断可能正在进行的优雅关闭宽限等待，并在尚未启动停机时以非优雅模式触发强杀，不阻塞等待 Wait。
 func (inst *runningInstance) forceKill() {
 	inst.forceKillOnce.Do(func() {
 		close(inst.forceKillCh)
@@ -235,7 +272,6 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 		inst.mu.Unlock()
 
 		close(inst.stopSupervisor)
-		// 仅作废本次已退出的实例代际，绝不封杀同一安装映像的未来新实例。
 		if inst.host.uiBatch != nil {
 			inst.host.uiBatch.InvalidatePlugin(inst.plugin.id, inst.instanceGen)
 		}
@@ -250,7 +286,7 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 				case <-stopWatch:
 				}
 			}()
-			_, _, _ = inst.transport.Request(sctx, pluginapi.OpShutdown, json.RawMessage(`{}`), int(grace/time.Millisecond), true, nil, nil)
+			_ = inst.transport.Shutdown(sctx)
 			close(stopWatch)
 			cancel()
 
@@ -283,7 +319,6 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 			}
 		}
 
-		// 等待管道排空结束（有界）。
 		select {
 		case <-inst.transport.ReadDone():
 		case <-time.After(200 * time.Millisecond):

@@ -136,6 +136,25 @@ func (r *Runtime) RetryPolicy() llm.RetryPolicy {
 	return r.Config().RetryPolicy
 }
 
+// SetCurrentSessionID 由主线程在打开或切换会话时原子发布当前活跃会话 ID，供后台协程无锁安全读取。
+func (r *Runtime) SetCurrentSessionID(id string) {
+	if r == nil {
+		return
+	}
+	r.currentSessionID.Store(id)
+}
+
+// CurrentSessionID 无锁读取最近一次由主线程发布的当前活跃会话 ID；未设置或零值 Runtime 返回空串。
+func (r *Runtime) CurrentSessionID() string {
+	if r == nil {
+		return ""
+	}
+	if v, ok := r.currentSessionID.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
 // Spawn 在受 Runtime 生命周期追踪的后台协程中执行 fn。
 func (r *Runtime) Spawn(fn func()) {
 	if r == nil || fn == nil {

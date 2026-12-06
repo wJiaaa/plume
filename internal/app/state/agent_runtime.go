@@ -101,6 +101,7 @@ type Runtime struct {
 	dispatchClosed    bool
 	closedCh          chan struct{}
 	config            atomic.Pointer[RuntimeConfig]
+	currentSessionID  atomic.Value
 	turnWG            sync.WaitGroup
 	closeOnce         sync.Once
 }

@@ -1,13 +1,15 @@
 {
-  "manifestVersion": 1,
+  "manifestVersion": 2,
   "id": "{{ID}}",
   "version": "{{VERSION}}",
   "displayName": "{{DISPLAY_NAME}}",
+  "description": "Plume v2 external native-bin test fixture plugin.",
   "api": {
-    "major": 1,
+    "major": 2,
     "minMinor": 0,
     "maxMinor": 0
   },
+  "runtime": "native-bin",
   "artifacts": {
     "{{TARGET}}": {
       "path": "{{ARTIFACT_PATH}}",
@@ -19,6 +21,7 @@
       "name": "echo",
       "title": "Echo",
       "description": "Pure computation echo returning text and child PID.",
+      "readOnly": true,
       "timeoutMs": 5000,
       "inputSchema": {
         "type": "object",
@@ -28,31 +31,32 @@
           "delay_ms": { "type": "integer" }
         },
         "required": ["text"]
-      },
-      "outputSchema": {
+      }
+    },
+    {
+      "name": "slow_echo",
+      "title": "Slow Echo",
+      "description": "Emits tool.progress steps before echoing text.",
+      "readOnly": true,
+      "timeoutMs": 15000,
+      "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "text": { "type": "string" },
-          "pid": { "type": "integer" },
-          "hooks": { "type": "integer" },
-          "actions": { "type": "integer" }
+          "delay_ms": { "type": "integer" },
+          "steps": { "type": "integer" }
         },
-        "required": ["text", "pid"]
+        "required": ["text"]
       }
     },
     {
       "name": "wait_cancel",
       "title": "Wait Cancel",
       "description": "Blocks until cancelled or deadline exceeded.",
+      "readOnly": true,
       "timeoutMs": 5000,
       "inputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {},
-        "required": []
-      },
-      "outputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {},
@@ -69,12 +73,6 @@
         "additionalProperties": false,
         "properties": {},
         "required": []
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {},
-        "required": []
       }
     },
     {
@@ -83,12 +81,6 @@
       "description": "Exits abruptly to test process crash recovery.",
       "timeoutMs": 5000,
       "inputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {},
-        "required": []
-      },
-      "outputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {},
@@ -107,60 +99,55 @@
           "code": { "type": "string" }
         },
         "required": ["code"]
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {},
-        "required": []
       }
     },
     {
       "name": "req_cap",
       "title": "Request Capability",
-      "description": "Requests a host capability to verify Wave 1 denial.",
+      "description": "Requests a host capability to verify permission enforcement.",
       "timeoutMs": 5000,
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "capability": { "type": "string" }
+          "capability": { "type": "string" },
+          "action": { "type": "string" },
+          "payload": { "type": "object" }
         },
         "required": ["capability"]
-      },
-      "outputSchema": {
+      }
+    },
+    {
+      "name": "capability_probe",
+      "title": "Capability Probe",
+      "description": "Probes any v2 host capability via capability.request.",
+      "timeoutMs": 5000,
+      "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "denied": { "type": "boolean" },
-          "code": { "type": "string" }
+          "capability": { "type": "string" },
+          "action": { "type": "string" },
+          "payload": { "type": "object" }
         },
-        "required": ["denied", "code"]
+        "required": ["capability"]
       }
     },
     {
       "name": "publish_ui",
       "title": "Publish UI",
-      "description": "Publishes declarative UI revisions.",
+      "description": "Publishes v2 native light-slot UI revisions.",
       "timeoutMs": 10000,
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "kind": { "type": "string" },
+          "slot": { "type": "string" },
           "doc_id": { "type": "string" },
           "count": { "type": "integer" },
           "start_rev": { "type": "integer" }
         },
-        "required": ["kind"]
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "published": { "type": "integer" }
-        },
-        "required": ["published"]
+        "required": []
       }
     },
     {
@@ -175,17 +162,40 @@
           "bytes": { "type": "integer" }
         },
         "required": []
-      },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "written": { "type": "integer" }
-        },
-        "required": ["written"]
       }
     }
   ],
-  "hooks": ["session.opened", "turn.finished"],
-  "capabilities": ["ui.publish", "workspace.read", "approval.request"]
+  "events": ["session.opened", "turn.finished"],
+  "interceptors": [
+    {
+      "hook": "prompt.submit",
+      "phase": "before",
+      "order": 0
+    }
+  ],
+  "commands": [
+    {
+      "name": "ping",
+      "prefix": "/",
+      "description": "Fixture ping command"
+    }
+  ],
+  "capabilities": [
+    { "name": "ui.publish" },
+    { "name": "ui.host_action" },
+    { "name": "workspace.read" },
+    { "name": "approval.request" },
+    { "name": "settings.read" },
+    { "name": "store.read" },
+    { "name": "store.write" }
+  ],
+  "uiSlots": [
+    { "kind": "composer_chip", "id": "fixture_chip", "title": "Fixture Chip" },
+    { "kind": "environment_section", "id": "fixture_env", "title": "Fixture Env" },
+    { "kind": "session_toolbar", "id": "fixture_bar", "title": "Fixture Bar" }
+  ],
+  "limits": {
+    "maxToolConcurrency": 4,
+    "maxMemoryMB": 128
+  }
 }

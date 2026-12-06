@@ -1,4 +1,4 @@
-// catalog.go 向应用壳层暴露不泄漏 internal/plugin/host 类型的外部插件只读目录快照与有界异步 Hook 转发入口。
+// catalog.go 向应用壳层暴露不泄漏 internal/plugin/host 类型的外部插件 v2 目录快照与有界异步事件转发入口。
 package pluginruntime
 
 import (
@@ -7,19 +7,60 @@ import (
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"plume/internal/plugin/host"
+	pluginhost "plume/internal/plugin/host"
 )
 
 const hookForwardQueueSize = 64
 
-// ExternalPluginEntry 是面向应用壳层与设置页暴露的外部插件只读目录摘要，仅包含基础类型。
+// ExternalPluginEntry 是面向应用壳层与设置页暴露的外部插件目录摘要，仅包含基础类型与公开契约类型。
 type ExternalPluginEntry struct {
-	ID        string
-	Name      string
-	Version   string
-	Status    string // "enabled" | "disabled" | "unavailable"
-	Reason    string
-	ToolCount int
+	ID                string
+	Name              string
+	Description       string
+	Version           string
+	Generation        string
+	Origin            string
+	Runtime           string
+	Dir               string
+	Shadows           []string
+	Status            string // "enabled" | "disabled" | "unavailable"
+	Reason            string
+	ToolCount         int
+	Capabilities      []string
+	HasSettings       bool
+	CanDisable        bool
+	LocalTrustPending bool
+	Observe           string
+	Manage            string
+	UISlots           []pluginapi.UISlotDecl
+}
+
+// CatalogVersion 返回外部插件目录与子系统同步完成后的原子单调递增版本号。
+func (rt *Runtime) CatalogVersion() uint64 {
+	if rt == nil {
+		return 0
+	}
+	return rt.catalogVersion.Load()
+}
+
+// SetOnPluginDisabledCallback 绑定外部插件停用、撤销信任、热重载消失或卸载时的清理回调（供壳层立即 UnmountPlugin）。
+func (rt *Runtime) SetOnPluginDisabledCallback(fn func(pluginID string)) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.onPluginDisabled = fn
+	rt.mu.Unlock()
+}
+
+// SetOnCatalogChangedCallback 绑定目录变化完成 syncSubsystems 后的通知回调（供壳层刷新命令/提及与 UI 槽位缓存）。
+func (rt *Runtime) SetOnCatalogChangedCallback(fn func()) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.onCatalogChanged = fn
+	rt.mu.Unlock()
 }
 
 // CatalogSnapshot 读取宿主当前已校验的不可变外部插件目录快照（绝不触发磁盘扫描或拉起进程）。
@@ -33,21 +74,37 @@ func (rt *Runtime) CatalogSnapshot() []ExternalPluginEntry {
 	}
 	out := make([]ExternalPluginEntry, 0, len(cat.Plugins))
 	for _, p := range cat.Plugins {
-		if p.Builtin {
-			continue
-		}
 		name := strings.TrimSpace(p.DisplayName)
 		if name == "" {
 			name = p.ID
 		}
 		status, reason := mapExternalStatus(p)
+		caps := make([]string, 0, len(p.Capabilities))
+		for _, g := range p.Capabilities {
+			if s := strings.TrimSpace(string(g.Name)); s != "" {
+				caps = append(caps, s)
+			}
+		}
 		out = append(out, ExternalPluginEntry{
-			ID:        p.ID,
-			Name:      name,
-			Version:   p.Version,
-			Status:    status,
-			Reason:    reason,
-			ToolCount: len(p.Tools),
+			ID:                p.ID,
+			Name:              name,
+			Description:       p.Description,
+			Version:           p.Version,
+			Generation:        p.Generation,
+			Origin:            string(p.Origin),
+			Runtime:           string(p.Runtime),
+			Dir:               p.Dir,
+			Shadows:           append([]string(nil), p.Shadows...),
+			Status:            status,
+			Reason:            reason,
+			ToolCount:         len(p.Tools),
+			Capabilities:      caps,
+			HasSettings:       p.HasSettings,
+			CanDisable:        true,
+			LocalTrustPending: p.LocalTrustPending,
+			Observe:           string(p.Observe),
+			Manage:            string(p.Manage),
+			UISlots:           append([]pluginapi.UISlotDecl(nil), p.UISlots...),
 		})
 	}
 	if len(out) == 0 {
@@ -57,6 +114,9 @@ func (rt *Runtime) CatalogSnapshot() []ExternalPluginEntry {
 }
 
 func mapExternalStatus(p pluginhost.PluginEntry) (status, reason string) {
+	if p.UserDisabled {
+		return "disabled", ""
+	}
 	if p.Status == pluginhost.StatusEnabled {
 		return "enabled", ""
 	}
@@ -74,7 +134,7 @@ func mapExternalStatus(p pluginhost.PluginEntry) (status, reason string) {
 	default:
 		reason = detail
 	}
-	if code != "" {
+	if code != "" || p.LocalTrustPending {
 		return "unavailable", reason
 	}
 	return "disabled", reason
@@ -129,12 +189,12 @@ func (rt *Runtime) ensureHookWorker() {
 }
 
 func (rt *Runtime) buildHookEvent(eventName string, payload map[string]any) (pluginapi.HookEvent, bool) {
-	hook := pluginapi.Hook(strings.TrimSpace(eventName))
-	if !pluginapi.ValidHook(hook) {
+	hook := pluginapi.EventHook(strings.TrimSpace(eventName))
+	if !pluginapi.ValidEventHook(hook) {
 		return pluginapi.HookEvent{}, false
 	}
-	sessionRef := firstPayloadString(payload, "sessionRef", "sessionId", "sessionID")
-	if sessionRef == "" {
+	sessionID := firstPayloadString(payload, "sessionId", "sessionID", "sessionRef")
+	if sessionID == "" {
 		return pluginapi.HookEvent{}, false
 	}
 	eventID := firstPayloadString(payload, "eventId", "eventID")
@@ -142,16 +202,16 @@ func (rt *Runtime) buildHookEvent(eventName string, payload map[string]any) (plu
 		eventID = fmt.Sprintf("rt-%d", rt.hookSeq.Add(1))
 	}
 	ev := pluginapi.HookEvent{
-		Name:       hook,
-		EventID:    eventID,
-		SessionRef: sessionRef,
+		Name:      hook,
+		EventID:   eventID,
+		SessionID: sessionID,
 	}
-	if hook == pluginapi.HookTurnFinished {
-		turnRef := firstPayloadString(payload, "turnRef", "turnId", "turnID")
-		if turnRef == "" {
-			turnRef = "turn-" + eventID
+	if hook == pluginapi.EventTurnFinished {
+		turnID := firstPayloadString(payload, "turnId", "turnID", "turnRef")
+		if turnID == "" {
+			turnID = "turn-" + eventID
 		}
-		ev.TurnRef = turnRef
+		ev.TurnID = turnID
 		ev.Outcome = normalizeHookOutcome(firstPayloadString(payload, "outcome"))
 	}
 	if err := ev.Validate(); err != nil {

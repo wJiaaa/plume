@@ -14,13 +14,15 @@ import (
 
 // Controller 封装主线程会话导航、草稿、引用与导出/附件编排。
 type Controller struct {
-	App            *state.App
-	SyncOpenPanels func(force bool)
-	SidebarProj    *sidebarproj.Host
-	SidebarSess    *sidebarsess.Host
-	DeskWin        *deskwin.Host
-	ChatComposer   *chatcomposer.Host
-	ChatModelMenu  *chatmodelmenu.Host
+	App              *state.App
+	SyncOpenPanels   func(force bool)
+	OnSessionLoaded  func(sessionID string)
+	OnSessionChanged func(sessionID string)
+	SidebarProj      *sidebarproj.Host
+	SidebarSess      *sidebarsess.Host
+	DeskWin          *deskwin.Host
+	ChatComposer     *chatcomposer.Host
+	ChatModelMenu    *chatmodelmenu.Host
 }
 
 // New 构造会话控制器。

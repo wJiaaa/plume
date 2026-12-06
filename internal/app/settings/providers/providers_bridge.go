@@ -3,11 +3,14 @@
 package providers
 
 import (
+	"context"
 	"errors"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/providers"
@@ -64,6 +67,58 @@ func (a *view) refreshChatGPTProviders() {
 
 func (a *view) chatgptDisplayProviders() []llm.ProviderConfig {
 	return a.ChatgptProviders
+}
+
+func (a *view) pluginDisplayProviders() []llm.ProviderConfig {
+	return a.PluginProviders
+}
+
+func (a *view) uniquePluginProviders(chatgptList []llm.ProviderConfig) []llm.ProviderConfig {
+	plugs := a.pluginDisplayProviders()
+	if len(plugs) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(a.Providers)+len(chatgptList)+1)
+	seen[MagpieVirtualProviderID] = true
+	for _, p := range a.Providers {
+		seen[p.ID] = true
+	}
+	for _, p := range chatgptList {
+		seen[p.ID] = true
+	}
+	var out []llm.ProviderConfig
+	for _, p := range plugs {
+		if p.ID != "" && !seen[p.ID] {
+			seen[p.ID] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (a *view) syncPluginProvidersFromRegistry() {
+	if a.ProviderRegistry == nil {
+		a.PluginProviders = nil
+		a.rebuildModels()
+		return
+	}
+	var out []llm.ProviderConfig
+	for _, p := range a.ProviderRegistry.Providers() {
+		if strings.TrimSpace(p.ManagedBy) == "" {
+			continue
+		}
+		if p.ID == MagpieVirtualProviderID || p.ID == providers.ChatGPTProviderID {
+			continue
+		}
+		out = append(out, p)
+	}
+	a.PluginProviders = out
+	a.rebuildModels()
+}
+
+// SyncPluginProviders 将 providers.Registry 中已注册的外部插件托管供应商同步至主线程状态并重建模型目录。
+func SyncPluginProviders(a *state.App, h *Host) {
+	(&view{App: a, host: h.orEmpty()}).syncPluginProvidersFromRegistry()
 }
 
 func (a *view) clearProviderAPIKey(providerID string) {
@@ -143,7 +198,20 @@ func (a *view) applyFetchedModels(providerID string, addIDs, removeIDs []string)
 }
 
 func (a *view) handleTurnProviderFailure(providerID string, err error) {
-	if err == nil || providerID != providers.ChatGPTProviderID {
+	if err == nil {
+		return
+	}
+	if providerID != providers.ChatGPTProviderID {
+		if a.ProviderRegistry == nil || providerID == "" || providerID == MagpieVirtualProviderID {
+			return
+		}
+		var fail llm.Failure
+		if !errors.As(err, &fail) {
+			return
+		}
+		if handled, nErr := a.ProviderRegistry.NotifyFailure(providerID, fail); nErr == nil && handled {
+			a.syncPluginProvidersFromRegistry()
+		}
 		return
 	}
 	src := a.ensureChatGPTSource()
@@ -265,4 +333,61 @@ func ParseModelRefString(fullID string) providers.ModelRef {
 		return providers.ModelRef{}
 	}
 	return providers.ModelRef{ProviderID: providerID, ModelID: modelID}
+}
+
+// ResolveTurnModel 按指定模型 ID/ModelID（留空回落当前激活模型）解析并构造可执行对话模型实例。
+func ResolveTurnModel(a *state.App, want string) (agent.Model, string) {
+	if a == nil {
+		return nil, ""
+	}
+	picked, _ := a.ActiveModel()
+	w := strings.TrimSpace(want)
+	for _, c := range a.Models {
+		if w != "" && (c.Id == w || c.ModelID == w) {
+			picked = c
+			break
+		}
+	}
+	if picked.Id == "" {
+		return nil, ""
+	}
+	return (&view{App: a}).createTurnModel(picked), picked.Id
+}
+
+// RunTextCompletion 以禁重试非思考模式执行一次纯文本模型补全并返回文本与 token 用量。
+func RunTextCompletion(ctx context.Context, model agent.Model, system string, msgs []llm.Message, maxTokens int) (text string, inTok, outTok int, err error) {
+	noRetry := llm.NoRetryPolicy()
+	var reply llm.Message
+	if rich, ok := model.(agent.RichModel); ok {
+		reply, err = rich.StreamWithOptions(ctx, msgs, llm.StreamOptions{System: system, Thinking: llm.ThinkingOff, MaxTokens: maxTokens, Retry: &noRetry}, llm.StreamCallbacks{})
+	} else {
+		reply, err = model.Stream(ctx, msgs, func(string) {})
+	}
+	if reply.Usage != nil {
+		inTok, outTok = reply.Usage.Input, reply.Usage.Output
+	}
+	return reply.Text(), inTok, outTok, err
+}
+
+// ResolveImageModelEndpoint 解析指定或默认生效的图像生成模型对应供应商端点与密钥。
+func ResolveImageModelEndpoint(a *state.App, h *Host, want string) (baseURL, apiKey, modelID string) {
+	if a == nil {
+		return "", "", ""
+	}
+	v := &view{App: a, host: h.orEmpty()}
+	w := strings.TrimSpace(want)
+	if w == "" {
+		w = v.effectiveImageModelID()
+	}
+	for _, p := range v.allDisplayProviders() {
+		if !p.Enabled {
+			continue
+		}
+		for _, md := range p.Models {
+			if llm.IsImageModel(md) && (w == "" || w == p.ID+"/"+md.ModelID || w == md.ModelID) {
+				return p.BaseURL, p.APIKey, md.ModelID
+			}
+		}
+	}
+	return "", "", ""
 }

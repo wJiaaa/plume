@@ -199,25 +199,35 @@ func (m *Manager) WaitStable(ctx context.Context, h PageHandle, maxWait time.Dur
 	defer ticker.Stop()
 
 	var lastSnap PageSnapshot
+	var collectedDialogs []DialogRecord
 	var lastSig string
 	stableHits := 0
+	attachDialogs := func(snap PageSnapshot) PageSnapshot {
+		if len(collectedDialogs) > 0 {
+			snap.Dialogs = append([]DialogRecord(nil), collectedDialogs...)
+		}
+		return snap
+	}
 	sample := func() (PageSnapshot, bool, error) {
 		snap, err := h.ReadSnapshot(ctx, PageReadRequest{MaxChars: DefaultReadChars})
 		if err != nil {
 			return PageSnapshot{}, false, err
 		}
-		lastSnap = snap
+		if len(snap.Dialogs) > 0 {
+			collectedDialogs = append(collectedDialogs, snap.Dialogs...)
+		}
+		lastSnap = attachDialogs(snap)
 		sig := fmt.Sprintf("%s|%d|%d", snap.Title, snap.TotalChars, len(snap.Elements))
 		if !h.IsLoading() && sig == lastSig && (snap.TotalChars > 0 || len(snap.Elements) > 0 || snap.Title != "") {
 			stableHits++
 			if stableHits >= 2 {
-				return snap, true, nil
+				return lastSnap, true, nil
 			}
 		} else {
 			lastSig = sig
 			stableHits = 0
 		}
-		return snap, false, nil
+		return lastSnap, false, nil
 	}
 	if snap, done, err := sample(); err != nil {
 		return PageSnapshot{}, err
@@ -227,12 +237,12 @@ func (m *Manager) WaitStable(ctx context.Context, h PageHandle, maxWait time.Dur
 	for {
 		select {
 		case <-ctx.Done():
-			return lastSnap, ctx.Err()
+			return attachDialogs(lastSnap), ctx.Err()
 		case <-deadline.C:
-			return lastSnap, nil
+			return attachDialogs(lastSnap), nil
 		case <-ticker.C:
 			if snap, done, err := sample(); err != nil {
-				return lastSnap, err
+				return attachDialogs(lastSnap), err
 			} else if done {
 				return snap, nil
 			}
