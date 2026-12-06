@@ -54,7 +54,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	jobDescs := cards.CollectJobDescriptions(messages)
 	lastUserIdx := -1
 	for i := len(messages) - 1; i >= 0; i-- {
-		if isRegularUserMsg(messages[i]) {
+		if isHumanUserMsg(messages[i]) {
 			lastUserIdx = i
 			break
 		}
@@ -270,11 +270,11 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				} else if m.Seq > 0 {
 					emitRunsUpTo(m.Seq - 1)
 				}
-				showTime := !m.Steered && !m.CreatedAt.IsZero() && (prevMsgTime.IsZero() ||
+				showTime := !m.Steered && m.Delivery == nil && m.Peer == nil && !m.CreatedAt.IsZero() && (prevMsgTime.IsZero() ||
 					m.CreatedAt.Sub(prevMsgTime) >= timeSeparatorPause ||
 					!kit.SameCalendarDay(prevMsgTime, m.CreatedAt))
 				gap := float32(16)
-				if m.Steered {
+				if m.Steered || m.Delivery != nil {
 					gap = 10
 				}
 				if len(items) == 0 {

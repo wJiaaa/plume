@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestChildPaneHidesForkButton(t *testing.T) {
@@ -456,5 +457,65 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	ttAbort.Frame()
 	if ttAbort.HasText(locales.In("").RetryConfirmButton()) {
 		t.Fatalf("请求被主动放弃时不应显示「重试」按钮，画面=%q", ttAbort.Texts())
+	}
+}
+
+func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
+	// 1. Subagent Delivery 与 Peer 消息不得进入 QuestionNav，也不得占用 lastUserIdx。
+	sv := &state.SessionView{
+		Id: "p1",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 1, Mine: true, Text: "真正的人类提问", Done: true},
+			{Id: 2, Seq: 2, Mine: false, Text: "已派出子智能体", Done: true},
+			{
+				Id: 3, Seq: 3, Mine: true, Done: true,
+				Text:     "[internal delivery prompt]",
+				Delivery: &session.RecordDeliveryMeta{Kind: "plume.subagents", Summary: "消息来自 @explore"},
+			},
+			{Id: 4, Seq: 4, Mine: false, Text: "汇总结论", Done: true},
+		},
+	}
+	items := BuildTranscriptItemsForViewWithOptions(sv, false, false, false)
+	qs := collectNavQuestionsFor(locales.In("zh-Hans"), items, sv.Messages)
+	if len(qs) != 1 || qs[0].msgID != 1 {
+		t.Fatalf("QuestionNav 应仅收录真实人类提问，排除 Delivery；got=%+v", qs)
+	}
+	if isHumanUserMsg(sv.Messages[2]) {
+		t.Fatal("Delivery 消息不应被视作人类用户消息")
+	}
+
+	// 2. 子会话内 Origin=="parent"（含 resume）走 RenderFirstUserMsg，且被 FilterReplyText 清空的回复不渲染孤立页脚。
+	childSV := &state.SessionView{
+		Id: "child-2",
+		Messages: []*state.ChatMessage{
+			{Id: 10, Seq: 1, Mine: true, Origin: "parent", Text: "raw", DisplayText: "主任务摘要", Done: true},
+			{Id: 11, Seq: 2, Mine: false, Text: "重复的结论文本", Done: true},
+			{Id: 12, Seq: 3, Mine: true, Origin: "parent", Text: "续跑补充说明", Done: true},
+		},
+	}
+	a := &state.App{CurrentID: "child-2", Views: map[string]*state.SessionView{"child-2": childSV}}
+	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	childPane := pane.NewChatPane("sub-pane", pane.ModeChild)
+	childPane.SessionID = "child-2"
+	briefByID := map[int]string{}
+	childPane.Child = pane.ChildHooks{
+		RenderFirstUserMsg: func(_ *ui.Context, _ theme.Palette, msgText string, msgID int, _ float32) bool {
+			briefByID[msgID] = msgText
+			return true
+		},
+		FilterReplyText: func(_ int, _ bool, _ string) string {
+			return ""
+		},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		BuildChatPaneFor(a, nil, c, p, childPane)
+	}, 720, 480)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if len(briefByID) != 2 || briefByID[10] != "主任务摘要" || briefByID[12] != "续跑补充说明" {
+		t.Fatalf("Origin==parent 与 DisplayText 应均进入 RenderFirstUserMsg，got=%v", briefByID)
+	}
+	if tt.HasText("复制") {
+		t.Fatalf("被 FilterReplyText 去重清空的回复不应留下孤立复制页脚，texts=%q", tt.Texts())
 	}
 }

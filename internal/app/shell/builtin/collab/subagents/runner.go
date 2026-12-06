@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -313,4 +314,83 @@ func (p *Plugin) hookStoreTruncation() {
 			p.requestRepaint()
 		}
 	})
+}
+
+func (p *Plugin) lookupTaskForCard(parentID, callID, taskID string) (domain.TaskRecord, bool) {
+	st := p.Registry().Store()
+	if taskID != "" {
+		if t, ok := st.GetTask(taskID); ok {
+			return t, true
+		}
+	}
+	if callID != "" {
+		for _, t := range st.ListTasks(parentID) {
+			if t.ToolCallID == callID {
+				return t, true
+			}
+		}
+	}
+	return domain.TaskRecord{}, false
+}
+
+func (p *Plugin) lookupTaskForDelivery(req stateplugins.DeliveryRowReq, taskID string) (domain.TaskRecord, bool) {
+	st := p.Registry().Store()
+	if taskID != "" {
+		if t, ok := st.GetTask(taskID); ok {
+			return t, true
+		}
+	}
+	if req.SourceSession != "" {
+		if t, ok := st.FindBySession(req.SourceSession); ok {
+			return t, true
+		}
+	}
+	if req.ToolCallID != "" {
+		for _, t := range st.ListTasks(req.SessionID) {
+			if t.ToolCallID == req.ToolCallID {
+				return t, true
+			}
+		}
+	}
+	return domain.TaskRecord{}, false
+}
+
+func (p *Plugin) sessionCWD(sessionID string) string {
+	if p.app == nil {
+		return ""
+	}
+	return p.app.SessionCWD(sessionID)
+}
+
+func (p *Plugin) resolveDeliveryEntries(req stateplugins.DeliveryRowReq) []domain.SubagentDeliveryEntry {
+	entries := domain.ParseSubagentDeliveryEntries(req.Details)
+	if len(entries) > 0 {
+		for i := range entries {
+			if t, ok := p.lookupTaskForDelivery(req, entries[i].TaskID); ok {
+				if entries[i].TaskID == "" {
+					entries[i].TaskID = t.ID
+				}
+				if entries[i].Agent == "" {
+					entries[i].Agent = t.Agent
+				}
+				if entries[i].Description == "" {
+					entries[i].Description = t.Description
+				}
+				if entries[i].Status == "" {
+					entries[i].Status = string(t.State)
+				}
+				if entries[i].StopReason == "" {
+					entries[i].StopReason = string(t.StopReason)
+				}
+			}
+			if entries[i].Agent == "" {
+				entries[i].Agent = "general"
+			}
+		}
+		return entries
+	}
+	if t, ok := p.lookupTaskForDelivery(req, ""); ok {
+		return []domain.SubagentDeliveryEntry{{TaskID: t.ID, SessionID: t.SessionID, Agent: t.Agent, Description: t.Description, Status: string(t.State), StopReason: string(t.StopReason)}}
+	}
+	return []domain.SubagentDeliveryEntry{{SessionID: req.SourceSession, Agent: "general", Description: strings.TrimSpace(req.Summary), Status: req.Status}}
 }

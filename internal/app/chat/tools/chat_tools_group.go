@@ -77,7 +77,7 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 		singleBgJob, singleBgLive = a.activeBgJobForCall(view.Id, calls[0])
 	}
 	isLive := tailLive || runningCount > 0 || tailLiveThink != nil || singleBgLive
-	expandable := !single || !calls[0].Pending || calls[0].Done
+	expandable := (!single || !calls[0].Pending || calls[0].Done) && !(single && calls[0].Name == "yield")
 	open := expandable && (view.IsGroupOpen(groupKey) || (single && calls[0].Expanded))
 	m, reduced := locales.In(c.Locale()), a.ReduceMotion(c)
 	const summaryKey = "summary"

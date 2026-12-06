@@ -93,7 +93,7 @@ func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem,
 			roundEnd++
 		}
 		u := messages[roundStart]
-		if isRegularUserMsg(u) {
+		if isHumanUserMsg(u) {
 			ans := ""
 			for k := roundStart + 1; k < roundEnd; k++ {
 				if !messages[k].Mine {
@@ -149,7 +149,7 @@ func questionWindowBounds(total, center int) (start, end int) {
 func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, items []state.TranscriptItem, startRound, totalRounds int, roundWeights []int, paneW float32, p theme.Palette) {
 	userCount := 0
 	for _, msg := range view.Messages {
-		if isRegularUserMsg(msg) {
+		if isHumanUserMsg(msg) {
 			userCount++
 			if userCount >= 2 {
 				break

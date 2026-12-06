@@ -12,6 +12,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -295,5 +296,51 @@ func TestComposerFitSettleAccountsForExternalLeftW(t *testing.T) {
 	gotWithExt := ComposerFitSettle(withExt)
 	if gotWithExt <= withoutExt {
 		t.Fatalf("expected ExternalLeftW to trigger tighter composer fit level: without=%d with=%d", withoutExt, gotWithExt)
+	}
+}
+
+func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
+	var sentDeliver commands.Delivery
+	var sentLater bool
+	var sentCount int
+
+	a := &state.App{
+		Models: []state.ComposerModel{{Id: "m1", Name: "TestModel"}},
+		Views: map[string]*state.SessionView{
+			"child-1": {Id: "child-1"},
+		},
+	}
+	v := newView(a, &Host{
+		SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, deliver commands.Delivery, later bool) {
+			sentCount++
+			sentDeliver = deliver
+			sentLater = later
+		},
+	})
+	cp := pane.NewChatPane("sub-1", pane.ModeChild)
+	cp.SessionID = "child-1"
+	cp.Child.SteerMode = true
+	cp.Child.ComposerDisabled = true
+	cp.Composer.Input = "改一下方向"
+	pc := v.composerBinding(cp)
+
+	// 1. ComposerDisabled=true 时必须阻断提交。
+	v.submitComposerForPane(pc, a.Views["child-1"], false)
+	if sentCount != 0 {
+		t.Fatalf("disabled child composer must not send, got %d", sentCount)
+	}
+
+	// 2. SteerMode 但目标子会话未运行（Cancel==nil）时绝不起新轮次。
+	cp.Child.ComposerDisabled = false
+	v.submitComposerForPane(pc, a.Views["child-1"], false)
+	if sentCount != 0 {
+		t.Fatalf("SteerMode with idle child session must not send, got %d", sentCount)
+	}
+
+	// 3. 运行中且用户按 ⌘+Enter（later=true）时，SteerMode 仍强制走 DeliverySteer 且 later=false。
+	a.Views["child-1"].Cancel = func() {}
+	v.submitComposerForPane(pc, a.Views["child-1"], true)
+	if sentCount != 1 || sentDeliver != commands.DeliverySteer || sentLater {
+		t.Fatalf("SteerMode must force DeliverySteer with later=false, got count=%d deliver=%q later=%v", sentCount, sentDeliver, sentLater)
 	}
 }

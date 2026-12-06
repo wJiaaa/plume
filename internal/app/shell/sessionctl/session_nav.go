@@ -307,7 +307,7 @@ func (s *Controller) applyLoadedSession(sessionID string, view *state.SessionVie
 	}
 	for i := 0; i < len(records); i++ {
 		rec := records[i]
-		if rec.Message.Synthetic {
+		if rec.Message.Synthetic && rec.Delivery == nil && rec.Peer == nil {
 			continue
 		}
 		if rec.Message.IsToolResultOnly() {

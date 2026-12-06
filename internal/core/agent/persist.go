@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -384,4 +385,15 @@ func ensureTurnID(id string) string {
 		return id
 	}
 	return newTurnID()
+}
+
+func batchDeliveryMeta(batch delivery.Batch) *session.RecordDeliveryMeta {
+	sum, ok := batch.DeliverySummary()
+	if !ok {
+		return nil
+	}
+	return &session.RecordDeliveryMeta{
+		Kind: sum.Kind, SourceSession: sum.SourceSession,
+		Status: sum.Status, Summary: sum.Summary, Details: sum.Details,
+	}
 }

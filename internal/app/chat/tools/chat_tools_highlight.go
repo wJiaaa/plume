@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/ui/tokens/theme"
 )
@@ -243,4 +244,45 @@ func tokenizeJSONSpans(src, fontFamily string, size float32, ct *editor.Theme, p
 		i = j
 	}
 	return out
+}
+
+// formatSubagentToolLabel 格式化子任务工具（stop_subagent / yield）标签。
+func formatSubagentToolLabel(tc *state.ToolCallEntry, running, zh bool) (ToolCallLabel, bool) {
+	if tc == nil {
+		return ToolCallLabel{}, false
+	}
+	switch tc.Name {
+	case "stop_subagent":
+		verb := "Stopped a subtask"
+		if running {
+			verb = "Stopping a subtask"
+		}
+		if zh {
+			verb = "停止子任务"
+			if running {
+				verb = "正在停止子任务"
+			}
+		}
+		subj := strings.TrimSpace(ExtractToolJSONString(tc.Details, "description"))
+		if subj == "" {
+			if ag := strings.TrimSpace(ExtractToolJSONString(tc.Details, "agent")); ag != "" {
+				subj = "@" + ag
+			}
+		}
+		return ToolCallLabel{Verb: verb, Subject: subj}, true
+	case "yield":
+		verb := "Submitted result"
+		if running {
+			verb = "Submitting result"
+		}
+		if zh {
+			verb = "提交结果"
+			if running {
+				verb = "正在提交结果"
+			}
+		}
+		return ToolCallLabel{Verb: verb}, true
+	default:
+		return ToolCallLabel{}, false
+	}
 }

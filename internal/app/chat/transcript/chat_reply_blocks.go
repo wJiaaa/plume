@@ -27,61 +27,69 @@ func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *
 	col := ui.Column(paneKey(cp, c, fmt.Sprintf("msg-%d", m.Id))).FillWidth().Gap(4)
 	cwd := a.paneCWD(cp, view)
 	revealed := true
+	suppressed := false
 	col.Children(func() {
 		if m.Text != "" {
-			if !m.Done || m.Pace != nil {
-				m.Streamed = true
-			}
-			chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
-			now := c.Now()
-			shown, wake := m.ReplyPrefix(now, a.ReduceMotion(c))
-			paced := shown < len(m.Text)
-			if !wake.IsZero() {
-				// 下一批字就在近两帧内时直接对齐屏幕 vsync（c.AnimationFrame），避免离拍 micro-timer 抖动；
-				// 较长等待（如扣着半个拉丁词等释放）仍按精确时刻 c.After 唤醒。
-				wait := wake.Sub(now)
-				if wait <= 25*time.Millisecond {
+			if m.Done && cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == "" {
+				suppressed = true
+			} else {
+				if !m.Done || m.Pace != nil {
+					m.Streamed = true
+				}
+				chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
+				now := c.Now()
+				shown, wake := m.ReplyPrefix(now, a.ReduceMotion(c))
+				paced := shown < len(m.Text)
+				if !wake.IsZero() {
+					// 下一批字就在近两帧内时直接对齐屏幕 vsync（c.AnimationFrame），避免离拍 micro-timer 抖动；
+					// 较长等待（如扣着半个拉丁词等释放）仍按精确时刻 c.After 唤醒。
+					wait := wake.Sub(now)
+					if wait <= 25*time.Millisecond {
+						c.AnimationFrame()
+					} else {
+						c.After(wait)
+					}
+				}
+				hideFollowup := a.shouldHideFollowupFor(view, cp, m)
+				var body ui.Element
+				vp := a.TranscriptViewportFor(cp, view)
+				// 正文按释放层和第一级弹簧长高（见 buildGrowingReply），追平以前操作栏不出来。
+				caughtUp := a.buildGrowingReply(c, vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), !m.Done || paced, func() ui.Element {
+					// 在父容器创建之后指定 key，Stream 和 View 在同一处接续淡入。
+					key := paneKey(cp, c, fmt.Sprintf("md-%d", m.Id))
+					if m.Done && !paced {
+						rendered := m.Text
+						if hideFollowup {
+							rendered = nativeui.StripFollowup(rendered)
+						}
+						if a.PluginSurfaces != nil {
+							rendered = a.PluginSurfaces.ApplyReplyTransforms(rendered)
+						}
+						if cp != nil && cp.Child.FilterReplyText != nil {
+							rendered = cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), rendered)
+						}
+						body = markdown.View(key, rendered, mdOpts)
+					} else {
+						rendered := m.Text[:shown]
+						if hideFollowup {
+							rendered = nativeui.StripStreamingFollowup(rendered)
+						}
+						if a.PluginSurfaces != nil {
+							rendered = a.PluginSurfaces.ApplyReplyTransforms(rendered)
+						}
+						body = markdown.Stream(key, rendered, mdOpts)
+					}
+					return body
+				})
+				revealed = m.Done && !paced && markdown.Revealed(body) && caughtUp
+				if revealed && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes &&
+					(vp.ListState.AtEnd() || vp.ScrollState.Y <= 1) {
+					m.ReplyRevealedOnce = true
 					c.AnimationFrame()
-				} else {
-					c.After(wait)
 				}
-			}
-			hideFollowup := a.shouldHideFollowupFor(view, cp, m)
-			var body ui.Element
-			vp := a.TranscriptViewportFor(cp, view)
-			// 正文按释放层和第一级弹簧长高（见 buildGrowingReply），追平以前操作栏不出来。
-			caughtUp := a.buildGrowingReply(c, vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), !m.Done || paced, func() ui.Element {
-				// 在父容器创建之后指定 key，Stream 和 View 在同一处接续淡入。
-				key := paneKey(cp, c, fmt.Sprintf("md-%d", m.Id))
-				if m.Done && !paced {
-					rendered := m.Text
-					if hideFollowup {
-						rendered = nativeui.StripFollowup(rendered)
-					}
-					if a.PluginSurfaces != nil {
-						rendered = a.PluginSurfaces.ApplyReplyTransforms(rendered)
-					}
-					body = markdown.View(key, rendered, mdOpts)
-				} else {
-					rendered := m.Text[:shown]
-					if hideFollowup {
-						rendered = nativeui.StripStreamingFollowup(rendered)
-					}
-					if a.PluginSurfaces != nil {
-						rendered = a.PluginSurfaces.ApplyReplyTransforms(rendered)
-					}
-					body = markdown.Stream(key, rendered, mdOpts)
-				}
-				return body
-			})
-			revealed = m.Done && !paced && markdown.Revealed(body) && caughtUp
-			if revealed && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes &&
-				(vp.ListState.AtEnd() || vp.ScrollState.Y <= 1) {
-				m.ReplyRevealedOnce = true
-				c.AnimationFrame()
 			}
 		}
-		if showActions && strings.TrimSpace(m.Text) != "" {
+		if showActions && !suppressed && strings.TrimSpace(m.Text) != "" {
 			if revealed {
 				a.buildReplyActionsFor(c, view, cp, m, col, false, stats, sessionRunning, p)
 			} else {

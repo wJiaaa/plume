@@ -244,7 +244,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		view.PendingSendNow = nil
 		t.UnsteerSessionQueue(view, false)
 		if model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id); ok {
-			t.StartTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
+			t.startTurnCore(view, next.Text, next.Attachments, false, model, next.Delivery, next.FileRefs...)
 			return
 		}
 		t.PrependToQueue(view, *next)
@@ -258,7 +258,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 				a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, next.ID)
 			}
 			t.RemoveQueueItemDB(view.Id, next.ID)
-			t.StartTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
+			t.startTurnCore(view, next.Text, next.Attachments, false, model, next.Delivery, next.FileRefs...)
 			return
 		}
 	}

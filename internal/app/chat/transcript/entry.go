@@ -269,7 +269,11 @@ func transcriptRoundWeights(messages []*state.ChatMessage) []int {
 }
 
 func isRegularUserMsg(m *state.ChatMessage) bool {
-	return m != nil && m.Mine && !m.Steered && !cards.IsBackgroundCommandDelivery(m)
+	return m != nil && m.Mine && !m.Steered && m.Delivery == nil && !cards.IsBackgroundCommandDelivery(m)
+}
+
+func isHumanUserMsg(m *state.ChatMessage) bool {
+	return isRegularUserMsg(m) && m.Delivery == nil && m.Peer == nil
 }
 
 // countTranscriptRounds 按与 buildTranscriptItemsInternal 一致的切轮规则统计会话总回合数。

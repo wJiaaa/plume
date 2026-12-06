@@ -3,6 +3,7 @@
 package delivery
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -60,7 +61,20 @@ type ReportItem struct {
 	ChildID   string
 	Title     string
 	Summary   string
+	Kind      string
+	Agent     string
+	Status    string
+	Details   json.RawMessage
 	QueuedAt  time.Time
+}
+
+// DeliverySummary 描述批次中可持久化的投递展示元数据（供上层转为 session.RecordDeliveryMeta）。
+type DeliverySummary struct {
+	Kind          string
+	SourceSession string
+	Status        string
+	Summary       string
+	Details       json.RawMessage
 }
 
 // SpawnedReportItem 表示派生顶层会话向来源会话回传的报告（ReadySpawned）。
@@ -155,6 +169,49 @@ func (b Batch) ChildIDs() []string {
 		}
 	}
 	return ids
+}
+
+// DeliverySummary 从批次中提取结构化投递元数据（合并同批子智能体回报）。
+func (b Batch) DeliverySummary() (DeliverySummary, bool) {
+	var reports []ReportItem
+	for _, it := range b.Items {
+		if it.Kind == ReadyOther && it.Report != nil && strings.TrimSpace(it.Report.Kind) != "" {
+			reports = append(reports, *it.Report)
+		}
+	}
+	if len(reports) == 0 {
+		return DeliverySummary{}, false
+	}
+	first := reports[0]
+	status := strings.TrimSpace(first.Status)
+	entries := make([]json.RawMessage, 0, len(reports))
+	for _, r := range reports {
+		if strings.EqualFold(strings.TrimSpace(r.Status), "failed") {
+			status = "failed"
+		}
+		if len(r.Details) > 0 {
+			entries = append(entries, append(json.RawMessage(nil), r.Details...))
+			continue
+		}
+		raw, err := json.Marshal(map[string]any{
+			"taskId":      r.ID,
+			"sessionId":   r.ChildID,
+			"agent":       r.Agent,
+			"description": r.Title,
+			"status":      r.Status,
+		})
+		if err == nil {
+			entries = append(entries, raw)
+		}
+	}
+	details, _ := json.Marshal(map[string]any{"reports": entries})
+	return DeliverySummary{
+		Kind:          strings.TrimSpace(first.Kind),
+		SourceSession: first.ChildID,
+		Status:        status,
+		Summary:       first.Title,
+		Details:       details,
+	}, true
 }
 
 // RebuildText 按 ReadyOther > ReadyLetter > ReadySpawned 稳定重排并重建带安全边界头的合成文本。

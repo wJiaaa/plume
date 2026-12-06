@@ -19,7 +19,8 @@ func TestAllIconsParsedAndValid(t *testing.T) {
 		"GitBranch": GitBranch, "Terminal": Terminal, "ShieldCheck": ShieldCheck, "Eraser": Eraser,
 		"SquareMenu": SquareMenu, "CloudUpload": CloudUpload, "CloudDownload": CloudDownload,
 		"SquareArrowOutUpRight": SquareArrowOutUpRight,
-		"Cloud":                 Cloud, "Workflow": Workflow, "Lightbulb": Lightbulb, "Briefcase": Briefcase,
+		"CornerRightDown":       CornerRightDown, "CornerLeftUp": CornerLeftUp, "UserX": UserX,
+		"Cloud": Cloud, "Workflow": Workflow, "Lightbulb": Lightbulb, "Briefcase": Briefcase,
 		"Users": Users, "Gamepad2": Gamepad2, "Cable": Cable, "Shapes": Shapes,
 		"Eye": Eye, "EyeOff": EyeOff,
 	}

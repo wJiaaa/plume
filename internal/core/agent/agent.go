@@ -40,6 +40,7 @@ type TurnRequest struct {
 	DisplayText         string
 	Attachments         []llm.Content
 	FileRefs            []llm.FileAttachment
+	Delivery            *session.RecordDeliveryMeta
 	Continue            bool
 	Options             llm.StreamOptions
 	Scope               workspace.Scope
@@ -70,6 +71,7 @@ type TurnCallbacks struct {
 	OnStepStart          func(step int, replySeq int)
 	OnStepSaved          func(step int, replySeq int)
 	OnSteered            func(item session.QueueItem, seq int)
+	OnDelivery           func(text string, meta *session.RecordDeliveryMeta, seq int)
 	OnCompaction         func(run session.CompactionRun)
 	OnCompactionProgress func(ev compaction.ProgressEvent)
 	OnContextEstimate    func(est session.ContextEstimate)
@@ -158,13 +160,13 @@ func (a *Agent) SendTurn(ctx context.Context, model Model, req TurnRequest, cb T
 		return result, nil
 	}
 	if !req.Continue {
-		a.drainHeldCollabIntoSession(ctx, req.SessionID)
+		a.drainHeldCollabIntoSession(ctx, req.SessionID, cb)
 		content := append([]llm.Content(nil), req.Attachments...)
 		if req.Text != "" || len(content) == 0 {
 			content = append(content, llm.Content{Type: "text", Text: req.Text})
 		}
-		user := llm.Message{Role: llm.RoleUser, Content: content, DisplayText: req.DisplayText, Timestamp: time.Now().UnixMilli(), Attachments: append([]llm.FileAttachment(nil), req.FileRefs...)}
-		seq, err := a.store.AppendReturningSeq(ctx, req.SessionID, user)
+		user := llm.Message{Role: llm.RoleUser, Content: content, DisplayText: req.DisplayText, Synthetic: req.Delivery != nil, Timestamp: time.Now().UnixMilli(), Attachments: append([]llm.FileAttachment(nil), req.FileRefs...)}
+		seq, err := a.store.AppendRecord(ctx, req.SessionID, session.Record{Message: user, Delivery: req.Delivery})
 		if err != nil {
 			return result, err
 		}

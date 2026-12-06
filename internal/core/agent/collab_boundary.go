@@ -50,7 +50,7 @@ func resolveTurnMaxSteps(reqMax int, sessionID string, hooks []Hook) int {
 }
 
 // drainHeldCollabIntoSession 在新一轮非 Continue 发送落库前，将暂存在 held 队列的同级来信/派生汇报按序写入历史。
-func (a *Agent) drainHeldCollabIntoSession(ctx context.Context, sessionID string) {
+func (a *Agent) drainHeldCollabIntoSession(ctx context.Context, sessionID string, cb TurnCallbacks) {
 	hub := a.CollabHub()
 	if hub == nil || a.store == nil || sessionID == "" {
 		return
@@ -59,19 +59,20 @@ func (a *Agent) drainHeldCollabIntoSession(ctx context.Context, sessionID string
 	if batch.Empty() {
 		return
 	}
-	msg := llm.Message{
-		Role:      llm.RoleUser,
-		Content:   []llm.Content{{Type: "text", Text: batch.Text}},
-		Synthetic: true,
-		Timestamp: time.Now().UnixMilli(),
-	}
-	if _, err := a.store.AppendReturningSeq(context.WithoutCancel(ctx), sessionID, msg); err != nil {
+	msg := llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: batch.Text}}, Synthetic: true, Timestamp: time.Now().UnixMilli()}
+	meta := batchDeliveryMeta(batch)
+	seq, err := a.store.AppendRecord(context.WithoutCancel(ctx), sessionID, session.Record{Message: msg, Delivery: meta})
+	if err != nil {
 		hub.RestoreHeld(sessionID, batch)
+		return
+	}
+	if meta != nil && cb.OnDelivery != nil {
+		cb.OnDelivery(batch.Text, meta, seq)
 	}
 }
 
 // consumeCollabBoundary 在步骤边界（ending=false）或轮次自然收尾（ending=true）消费就绪协作批次并持久化为 synthetic 消息。
-func (a *Agent) consumeCollabBoundary(ctx context.Context, sessionID string, ending bool) bool {
+func (a *Agent) consumeCollabBoundary(ctx context.Context, sessionID string, ending bool, cb TurnCallbacks) bool {
 	if ctx.Err() != nil || a.store == nil || sessionID == "" {
 		return false
 	}
@@ -94,9 +95,14 @@ func (a *Agent) consumeCollabBoundary(ctx context.Context, sessionID string, end
 		MidTurn:   true,
 		Timestamp: time.Now().UnixMilli(),
 	}
-	if _, err := a.store.AppendReturningSeq(context.WithoutCancel(ctx), sessionID, msg); err != nil {
+	meta := batchDeliveryMeta(batch)
+	seq, err := a.store.AppendRecord(context.WithoutCancel(ctx), sessionID, session.Record{Message: msg, Delivery: meta})
+	if err != nil {
 		hub.RestoreHeld(sessionID, batch)
 		return false
+	}
+	if meta != nil && cb.OnDelivery != nil {
+		cb.OnDelivery(batch.Text, meta, seq)
 	}
 	return true
 }
@@ -127,7 +133,7 @@ func (a *Agent) consumeStepBoundary(
 		*nextSyntheticNote = ""
 		return true
 	}
-	if a.consumeCollabBoundary(ctx, req.SessionID, ending) {
+	if a.consumeCollabBoundary(ctx, req.SessionID, ending, cb) {
 		if recovery != nil {
 			recovery.ResetNormalProgress()
 		}

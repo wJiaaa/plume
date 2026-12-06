@@ -249,3 +249,71 @@ func TestDiscoverPluginRootsRejectsSymlinkRoot(t *testing.T) {
 		t.Fatalf("expected CodeUntrusted for symlink root, got %v", err)
 	}
 }
+
+func TestDiscoverPluginRootsSkipsBuiltinDataDirsInMarketRoot(t *testing.T) {
+	base := t.TempDir()
+	marketDir := filepath.Join(base, "plugins")
+	localDir := filepath.Join(base, "local-plugins")
+
+	// 1. <DataDir>/plugins 下无 manifest.json 的 plume.* 内置插件数据目录应直接跳过。
+	for _, rel := range []string{
+		filepath.Join("plume.subagents", "subagents.json"),
+		filepath.Join("plume.side-chat", "bindings.json"),
+		filepath.Join("plume.scheduled", "tasks.json"),
+	} {
+		full := filepath.Join(marketDir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 2. 配对正例：带 manifest.json 的保留命名空间伪造包、普通第三方无清单坏目录、以及 local-plugins 下的 plume.* 仍须检出报错。
+	for _, spec := range []struct {
+		path string
+		body string
+	}{
+		{filepath.Join(marketDir, "plume.forged", "manifest.json"), `{"manifestVersion":2,"id":"plume.forged"}`},
+		{filepath.Join(marketDir, "vendor.broken", "readme.txt"), `missing manifest`},
+		{filepath.Join(localDir, "plume.local-bad", "data.json"), `{}`},
+	} {
+		if err := os.MkdirAll(filepath.Dir(spec.path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(spec.path, []byte(spec.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := DiscoverPluginRoots(
+		[]PluginRoot{
+			{Origin: OriginLocal, Dir: localDir},
+			{Origin: OriginMarket, Dir: marketDir},
+		},
+		NewVerifier(),
+		TrustPolicy{},
+		pluginapi.V2_0Range,
+		CurrentPlatform(),
+	)
+	if err != nil {
+		t.Fatalf("DiscoverPluginRoots failed: %v", err)
+	}
+
+	byID := make(map[string]*DiscoveredPlugin, len(got))
+	for _, cand := range got {
+		byID[cand.ID] = cand
+	}
+	for _, skipped := range []string{"plume.subagents", "plume.side-chat", "plume.scheduled"} {
+		if cand, exists := byID[skipped]; exists {
+			t.Fatalf("expected builtin data dir %q in market root to be skipped, got %+v", skipped, cand)
+		}
+	}
+	for _, wantErrID := range []string{"plume.forged", "vendor.broken", "plume.local-bad"} {
+		cand := byID[wantErrID]
+		if cand == nil || !cand.Disabled() {
+			t.Fatalf("expected %q to be reported as disabled diagnostic entry, got %+v", wantErrID, cand)
+		}
+	}
+}

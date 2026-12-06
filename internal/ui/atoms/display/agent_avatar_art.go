@@ -240,12 +240,45 @@ func avatarEyeMarkup(mood AvatarMood) string {
 	}
 }
 
+// desaturateHex 按 Rec.709 亮度对 #rrggbb 颜料做去饱和插值（对齐 Electron stopped 态 filter: saturate(0.25)）。
+func desaturateHex(hex string, sat float64) string {
+	s := strings.TrimPrefix(strings.TrimSpace(hex), "#")
+	if len(s) != 6 {
+		return hex
+	}
+	r, errR := strconv.ParseUint(s[0:2], 16, 8)
+	g, errG := strconv.ParseUint(s[2:4], 16, 8)
+	b, errB := strconv.ParseUint(s[4:6], 16, 8)
+	if errR != nil || errG != nil || errB != nil {
+		return hex
+	}
+	rf, gf, bf := float64(r), float64(g), float64(b)
+	lum := 0.2126*rf + 0.7152*gf + 0.0722*bf
+	clamp := func(v float64) uint8 {
+		if v < 0 {
+			return 0
+		}
+		if v > 255 {
+			return 255
+		}
+		return uint8(math.Round(v))
+	}
+	return fmt.Sprintf("#%02x%02x%02x",
+		clamp(lum+(rf-lum)*sat),
+		clamp(lum+(gf-lum)*sat),
+		clamp(lum+(bf-lum)*sat),
+	)
+}
+
 func buildAgentAvatarSVGBytes(shape AvatarShape, color AvatarColor, mood AvatarMood, boost float64) []byte {
 	art, ok := avatarShapeArtTable[shape]
 	if !ok {
 		art = avatarShapeArtTable["circle"]
 	}
 	fill := AvatarColorHex(color)
+	if mood == AvatarMoodStopped {
+		fill = desaturateHex(fill, 0.25)
+	}
 	gap := art.face.gap * (1 + (boost-1)*0.6)
 	scale := art.face.scale * boost
 	eyeMarkup := avatarEyeMarkup(mood)

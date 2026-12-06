@@ -300,7 +300,7 @@ func AgentAvatarSVG(avatar Avatar, mood AvatarMood) *ui.SVG {
 	return agentAvatarSVGTier(avatar, mood, 0)
 }
 
-// AgentAvatar 渲染指定尺寸与表情的子智能体形象；waiting 状态应用 0.62 淡化透明度。
+// AgentAvatar 渲染指定尺寸与表情的子智能体形象；waiting 与 stopped 分别按 Electron motion.css 淡化透明度（0.50 / 0.75）。
 func AgentAvatar(c *ui.Context, avatar Avatar, size float32, mood AvatarMood) ui.Element {
 	if size <= 0 {
 		size = 20
@@ -313,8 +313,11 @@ func AgentAvatar(c *ui.Context, avatar Avatar, size float32, mood AvatarMood) ui
 		tier = 1
 	}
 	el := ui.Image(c, agentAvatarSVGTier(avatar, mood, tier)).Size(size, size).Fit(ui.Contain).Shrink(0)
-	if mood == AvatarMoodWaiting {
-		el.Opacity(0.62)
+	switch mood {
+	case AvatarMoodWaiting:
+		el.Opacity(0.50)
+	case AvatarMoodStopped:
+		el.Opacity(0.75)
 	}
 	return el
 }

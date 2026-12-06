@@ -1,11 +1,11 @@
-// cards.go 实现 plume.subagents 的 ChatCardContributor（对话内 TaskCard 与 agentDelivery 送回行）
-// 以及 ComposerAboveContributor（主输入框上方 AgentsBar 运行/排队状态条）。
+// cards.go 实现 plume.subagents 的 ChatCardContributor（单行紧凑 TaskCard 与 24px 无框 FlowRow 投递行）
+// 以及 ComposerAboveContributor（主输入框上方 AgentsBar、向上 RosterMenu 浮层与 0→>0 首次自动展开）。
 package subagents
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -14,29 +14,17 @@ import (
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-type cardTaskMeta struct {
-	TaskID      string `json:"taskId"`
-	SessionID   string `json:"sessionId"`
-	Agent       string `json:"agent"`
-	Description string `json:"description"`
-	State       string `json:"state"`
-}
-
-// --- ChatCardContributor ---
-
-// MatchToolCard 声明接管对话流内 task 与 stop_subagent 工具调用卡片的自绘。
+// MatchToolCard 仅接管 task 工具调用卡片；stop_subagent 与 yield 按普通工具行渲染（对齐 Electron ui.tsx）。
 func (p *Plugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
-	if !p.enabled.Load() {
-		return false
-	}
-	return req.ToolName == "task" || req.ToolName == "stop_subagent"
+	return p.enabled.Load() && req.ToolName == "task"
 }
 
-// BuildToolCard 在对话流内渲染扁平克制的 TaskCard（展示角色头像、任务描述、实时状态、停止与打开面板联动）。
+// BuildToolCard 在对话流内渲染单行紧凑 TaskCard（18px 头像 + 描述 + @agent + 静默数字状态 + 外跳图标，无内部 ID 与停止按钮）。
 func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
 	if !p.enabled.Load() || c == nil {
 		return
@@ -45,11 +33,13 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 	meta := parseCardMeta(req)
 	liveTask, hasLive := p.lookupTaskForCard(req.SessionID, req.CallID, meta.TaskID)
 	if hasLive {
-		meta.TaskID = liveTask.ID
-		meta.SessionID = liveTask.SessionID
-		meta.Agent = liveTask.Agent
-		meta.Description = liveTask.Description
-		meta.State = string(liveTask.State)
+		meta.TaskID, meta.SessionID, meta.Agent = liveTask.ID, liveTask.SessionID, liveTask.Agent
+		meta.Description, meta.State = liveTask.Description, string(liveTask.State)
+	}
+	// 非真正派发出的错误调用（如参数非法/角色禁用）回退标准工具行，不画 @general 空壳卡。
+	if req.IsError && !hasLive && meta.TaskID == "" && req.BuildFallback != nil {
+		req.BuildFallback()
+		return
 	}
 	if meta.Agent == "" {
 		meta.Agent = "general"
@@ -57,107 +47,67 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 	if meta.Description == "" {
 		meta.Description = strings.TrimSpace(req.Summary)
 	}
+	if meta.Description == "" {
+		meta.Description = msg.DefaultTaskTitle
+	}
 
 	avatars := p.avatarMapFor(p.sessionCWD(req.SessionID))
 	av := avatarFor(avatars, meta.Agent)
 	st := domain.TaskState(meta.State)
-	if st == "" {
-		if req.IsError {
-			st = domain.TaskFailed
-		} else if req.Pending || !req.Done {
-			st = domain.TaskRunning
-		} else {
-			st = domain.TaskDone
-		}
+	if st == "" && req.IsError {
+		st = domain.TaskFailed
+	} else if st == "" && (req.Pending || !req.Done) {
+		st = domain.TaskRunning
+	} else if st == "" {
+		st = domain.TaskDone
 	}
 	waiting := meta.SessionID != "" && p.hasPendingApproval(meta.SessionID)
 	var metrics domain.TaskMetrics
 	if hasLive {
 		metrics = p.taskMetrics(liveTask, c.Now())
-	}
-
-	panePfx := ""
-	if pid := strings.TrimSpace(req.PaneID); pid != "" {
-		panePfx = pid + "-"
-	}
-	cardKey := "subagents-toolcard-" + panePfx + req.CallID
-	if req.CallID == "" {
-		cardKey = "subagents-toolcard-" + panePfx + meta.TaskID
-	}
-
-	// 外层为平级 Row，主点击区与停止按钮严格分离，杜绝点击停止穿透触发打开子 Agent 面板。
-	shell := ui.Row(c.Key(cardKey)).FillWidth().Radius(pal.RCard).AlignItems(ui.Center).
-		Background(pal.Card).Border(1, pal.LineSoft).Padding(theme.Space4, theme.Space6).Gap(theme.Space6)
-	shell.Children(func() {
-		openBtn := ui.ButtonBase(c.Key(cardKey+"-open")).Grow(1).MinWidth(0).
-			Padding(theme.Space4, theme.Space4).Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-			Label(fmt.Sprintf("@%s %s", meta.Agent, meta.Description))
-		bg := ui.Transparent
-		if openBtn.Hovered() {
-			bg = pal.CardHover
+		if st == domain.TaskRunning {
+			c.After(time.Second)
 		}
-		pal.Hover(openBtn.Background(bg))
-		openBtn.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-				buildRoleAvatar(c, av, taskAvatarMood(st, waiting), 22)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-					title := meta.Description
-					if req.ToolName == "stop_subagent" && title == "" {
-						title = msg.StoppedActionTitle
-					}
-					ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-						TextColor(pal.Ink).SingleLine()
-					sub := "@" + meta.Agent
-					if meta.TaskID != "" {
-						sub += " · " + meta.TaskID
-					}
-					if hasLive {
-						if summary := domain.FormatTaskMetricsSummary(metrics, msg.en); summary != "" {
-							sub += " · " + summary
-						}
-						if metrics.Incomplete {
-							sub += " · " + msg.IncompleteReportBadge
-						}
-					}
-					ui.Text(c, sub).FontSize(theme.FontLabel).TextColor(pal.InkFaint).SingleLine()
-				})
+	}
 
-				statusLabel := msg.statusLabel(st)
-				if waiting {
-					statusLabel = msg.StatusWaitingApproval
-				} else if metrics.Reconnecting {
-					statusLabel = msg.ReconnectingLabel
-				}
-				display.Badge(c, pal, display.BadgeSpec{
-					Key:  cardKey + "-status",
-					Text: statusLabel,
-					Tone: taskStatusTone(st, waiting || metrics.Reconnecting),
-					Dot:  true,
-				})
-				ui.Icon(c, icons.Chevron).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
-			})
-		})
-		openBtn.OnClick(func() {
-			p.OpenPanelForTask(c, req.SessionID, meta.TaskID)
-		})
+	cardID := req.CallID
+	if cardID == "" {
+		cardID = meta.TaskID
+	}
+	cardKey := "subagents-toolcard-" + strings.TrimSpace(req.PaneID) + "-" + cardID
 
-		if st.IsActive() && meta.TaskID != "" {
-			tid := meta.TaskID
-			action.IconButton(c, pal, action.IconSpec{
-				Key:        cardKey + "-stop",
-				Icon:       icons.Stop,
-				Label:      msg.StopBtn,
-				Tooltip:    msg.StopBtn,
-				Size:       theme.HeightXS,
-				IconSize:   10,
-				Tone:       action.IconToneDangerHover,
-				ShrinkZero: true,
-				OnClick: func() {
-					_, _ = p.Registry().StopTask("", tid)
-					c.Invalidate()
-				},
-			})
+	bg, borderCol, statusCol := pal.Card, pal.Line, pal.InkFaint
+	if st == domain.TaskFailed {
+		bg, borderCol, statusCol = pal.Danger.Alpha(0.10), pal.Danger.Alpha(0.40), pal.Danger
+	} else if waiting {
+		statusCol = pal.Accent
+	}
+	var statusText string
+	if hasLive || st == domain.TaskFailed {
+		statusText = msg.taskCardStatus(st, waiting, hasLive, metrics)
+	}
+	openTip := fmt.Sprintf("%s (@%s)", msg.OpenPanelTip, meta.Agent)
+
+	card := ui.Row(c.Key(cardKey)).FillWidth().Radius(pal.RCard).AlignItems(ui.Center).
+		Background(bg).Border(1, borderCol).Padding(theme.Space8, theme.Space12).Gap(theme.Space8)
+	card.Children(func() {
+		display.AgentAvatarAnimated(c, cardKey+"-av", av, 18, taskAvatarMood(st, waiting), pal, card.Hovered())
+		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+			ui.Text(c, meta.Description).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
+				TextColor(pal.Ink).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, "@"+meta.Agent).Font("monospace").FontSize(theme.FontLabel).
+				TextColor(pal.InkMuted).SingleLine().Shrink(0)
+		})
+		if statusText != "" {
+			ui.Text(c, statusText).FontSize(theme.FontLabel).FontFeatures("tnum").
+				TextColor(statusCol).SingleLine().Shrink(0)
 		}
+		action.IconButton(c, pal, action.IconSpec{
+			Key: cardKey + "-open", Icon: icons.SquareArrowOutUpRight,
+			Label: msg.OpenPanelTip, Tooltip: openTip,
+			Size: theme.HeightXS, IconSize: 12, ShrinkZero: true,
+			OnClick: func() { p.OpenPanelForTask(c, req.SessionID, meta.TaskID) },
+		})
 	})
 }
 
@@ -170,210 +120,269 @@ func (p *Plugin) MatchDeliveryRow(req stateplugins.DeliveryRowReq) bool {
 	return kind == domain.PluginID || kind == "subagent" || strings.HasPrefix(kind, "plume.subagents")
 }
 
-// BuildDeliveryRow 渲染紧凑可点击送回行「消息来自 @agent · 描述 ›」，点击打开子 Agent 面板并定位任务。
+func deliveryEntryMoodAndOutcome(e domain.SubagentDeliveryEntry, msg msgBundle) (display.AvatarMood, string, bool) {
+	st := domain.TaskState(strings.TrimSpace(e.Status))
+	sr := domain.StopReason(strings.TrimSpace(e.StopReason))
+	switch {
+	case st == domain.TaskFailed:
+		return display.AvatarMoodFailed, msg.DeliveryFailedOne, true
+	case st == domain.TaskStopped || (sr != domain.StopNone && sr != domain.StopDone):
+		return display.AvatarMoodStopped, msg.DeliveryIncomplete, false
+	default:
+		return display.AvatarMoodDone, "", false
+	}
+}
+
+// BuildDeliveryRow 渲染对齐 Electron FlowRow 的 24px 无框紧凑送回行（单条 14px 头像或同批 14px 叠堆，左对齐思考/工具行）。
 func (p *Plugin) BuildDeliveryRow(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.DeliveryRowReq) {
 	if !p.enabled.Load() || c == nil {
 		return
 	}
 	msg := bundleFor(c, m)
-	var meta cardTaskMeta
-	if len(req.Details) > 0 {
-		_ = json.Unmarshal(req.Details, &meta)
+	entries := p.resolveDeliveryEntries(req)
+	if len(entries) == 0 {
+		return
 	}
-	if task, ok := p.lookupTaskForDelivery(req, meta.TaskID); ok {
-		meta.TaskID = task.ID
-		meta.SessionID = task.SessionID
-		meta.Agent = task.Agent
-		meta.Description = task.Description
-		meta.State = string(task.State)
-	}
-	if meta.Agent == "" {
-		meta.Agent = "general"
-	}
-	desc := strings.TrimSpace(meta.Description)
-	if desc == "" {
-		desc = strings.TrimSpace(req.Summary)
-	}
-	headline := fmt.Sprintf(msg.DeliveryPrefix, meta.Agent, desc)
-
 	avatars := p.avatarMapFor(p.sessionCWD(req.SessionID))
-	av := avatarFor(avatars, meta.Agent)
-	st := domain.TaskState(meta.State)
-	if st == "" {
-		st = domain.TaskDone
+	first := entries[0]
+
+	var tipLines []string
+	failedCount := 0
+	for _, e := range entries {
+		_, outcome, isFail := deliveryEntryMoodAndOutcome(e, msg)
+		if isFail {
+			failedCount++
+		}
+		tipLines = append(tipLines, msg.deliveryTooltipLine(e, outcome))
+	}
+	tooltip := strings.Join(tipLines, "\n")
+
+	rowKey := fmt.Sprintf("subagents-deliv-%s-%s-%d-%s", strings.TrimSpace(req.PaneID), req.SessionID, req.MessageSeq, first.TaskID)
+	btn := ui.ButtonBase(c.Key(rowKey)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(24).
+		Padding(0).Radius(pal.RSM).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Label(tooltip).Tooltip(tooltip)
+	fg := pal.InkMuted
+	if btn.Hovered() {
+		fg = pal.Ink
+	}
+	pal.Hover(btn)
+	flowDot := func() {
+		ui.Box(c).Size(2, 2).Radius(1).Background(pal.InkFaint.Alpha(0.45)).Shrink(0)
 	}
 
-	rowKey := fmt.Sprintf("subagents-deliv-%s-%s-%d-%s", strings.TrimSpace(req.PaneID), req.SessionID, req.MessageSeq, meta.TaskID)
-	btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().Height(theme.HeightDefault).
-		Padding(0, theme.Space10).Radius(pal.RBtn).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Label(headline)
-	bg := pal.Card
-	if btn.Hovered() {
-		bg = pal.CardHover
-	}
-	pal.Hover(btn.Background(bg).Border(1, pal.LineSoft))
 	btn.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			buildRoleAvatar(c, av, taskAvatarMood(st, false), 18)
-			ui.Text(c, headline).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
-				TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-			ui.Box(c).Size(6, 6).Radius(3).Background(statusDotColor(st, false, pal)).Shrink(0)
-			ui.Icon(c, icons.Chevron).Size(12, 12).TextColor(pal.InkMuted).Shrink(0)
+		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).MaxWidthPercent(100).Children(func() {
+			if len(entries) == 1 {
+				mood, outcome, isFail := deliveryEntryMoodAndOutcome(first, msg)
+				display.AgentAvatar(c, avatarFor(avatars, first.Agent), 14, mood)
+				ui.Text(c, fmt.Sprintf(msg.DeliveryFromOne, first.Agent)).FontSize(theme.FontCaption).
+					TextColor(fg).SingleLine().Shrink(0)
+				if first.Description != "" {
+					flowDot()
+					ui.Text(c, first.Description).FontSize(theme.FontCaption).TextColor(pal.InkFaint).
+						SingleLine().Shrink(1).MinWidth(0)
+				}
+				if isFail && outcome != "" {
+					ui.Text(c, outcome).FontSize(theme.FontLabel).TextColor(pal.Danger).SingleLine().Shrink(0)
+				}
+			} else {
+				pileItems := make([]display.AvatarPileItem, 0, len(entries))
+				names := make([]string, 0, len(entries))
+				for _, e := range entries {
+					mood, _, _ := deliveryEntryMoodAndOutcome(e, msg)
+					pileItems = append(pileItems, display.AvatarPileItem{
+						ID: e.TaskID + ":" + e.Agent, Avatar: avatarFor(avatars, e.Agent), Mood: mood,
+					})
+					names = append(names, "@"+e.Agent)
+				}
+				display.AvatarPile(c, pal, display.AvatarPileOptions{
+					Key: rowKey + "-pile", Items: pileItems, Size: 14, Max: 4,
+					Surface: pal.Shell, Expanded: btn.Hovered(), Reduced: pal.Reduced,
+				})
+				ui.Text(c, fmt.Sprintf(msg.DeliveryFromMany, len(entries))).FontSize(theme.FontCaption).
+					TextColor(fg).SingleLine().Shrink(0)
+				flowDot()
+				ui.Text(c, strings.Join(names, " · ")).Font("monospace").FontSize(theme.FontLabel).
+					TextColor(pal.InkFaint).SingleLine().Shrink(1).MinWidth(0)
+				if failedCount > 0 {
+					ui.Text(c, fmt.Sprintf(msg.DeliveryFailedMany, failedCount)).FontSize(theme.FontLabel).
+						TextColor(pal.Danger).SingleLine().Shrink(0)
+				}
+			}
+			ui.Icon(c, icons.Chevron).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
 		})
 	})
 	btn.OnClick(func() {
-		p.OpenPanelForTask(c, req.SessionID, meta.TaskID)
+		targetID := first.TaskID
+		if targetID == "" && first.SessionID != "" {
+			if t, ok := p.Registry().Store().FindBySession(first.SessionID); ok {
+				targetID = t.ID
+			}
+		}
+		p.OpenPanelForTask(c, req.SessionID, targetID)
 	})
 }
 
-// --- ComposerAboveContributor ---
-
-// BuildComposerAbove 在父会话主输入框上方渲染运行/排队中的 AgentsBar，点击直达子 Agent 面板。
+// BuildComposerAbove 在父会话主输入框上方渲染 AgentsBar（单任务直跳、多任务向上弹出名单、退场保留快照与 0→>0 自动展开面板）。
 func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ComposerAboveReq) {
 	if !p.enabled.Load() || c == nil || req.IsChild || strings.TrimSpace(req.SessionID) == "" {
 		return
 	}
-	tasks := p.Registry().Store().ListTasks(req.SessionID)
 	var active []domain.TaskRecord
-	running, queued := 0, 0
-	anyWaiting := false
-	for _, t := range tasks {
-		if !t.State.IsActive() {
-			continue
-		}
-		active = append(active, t)
-		if t.State == domain.TaskRunning {
-			running++
-		} else {
-			queued++
-		}
-		if p.hasPendingApproval(t.SessionID) {
-			anyWaiting = true
+	for _, t := range p.Registry().Store().ListTasks(req.SessionID) {
+		if t.State.IsActive() {
+			active = append(active, t)
 		}
 	}
-	if len(active) == 0 {
+	active = orderRosterTasks(active)
+	p.maybeAutoOpenPanel(c, req.SessionID, active)
+
+	barKey := "subagents-agents-bar-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID
+	if len(active) > 0 {
+		p.ui.lastBarTasks[req.SessionID] = append([]domain.TaskRecord(nil), active...)
+		c.After(time.Second)
+	}
+	if len(active) == 1 {
+		p.ui.barMenuOpen[barKey] = false
+	}
+	menuOpen := p.ui.barMenuOpen[barKey]
+	shown := active
+	if len(shown) == 0 {
+		shown = p.ui.lastBarTasks[req.SessionID]
+	}
+	if len(shown) == 0 {
 		return
 	}
 
 	msg := bundleFor(c, m)
 	avatars := p.avatarMapFor(req.CWD)
-	summary := msg.barSummary(running, queued)
-	firstTask := active[0]
+	display.Collapse(c, barKey+"-collapse", len(active) > 0 || menuOpen, pal.Reduced, func() {
+		p.buildAgentsBarInner(c, pal, msg, req, barKey, shown, avatars)
+	})
+}
 
-	barKey := "subagents-agents-bar-" + strings.TrimSpace(req.PaneID) + "-" + req.SessionID
-	bar := ui.ButtonBase(c.Key(barKey)).FillWidth().
-		Height(theme.HeightForm).Padding(0, theme.Space10).Radius(pal.RBtn).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary)
-	bg := pal.Card
-	if bar.Hovered() {
-		bg = pal.CardHover
+func (p *Plugin) summarizeAgentsBar(active []domain.TaskRecord, now time.Time) (running, queued int, anyWaiting bool, lead domain.TaskRecord, elapsed string) {
+	for _, t := range active {
+		if t.State == domain.TaskRunning {
+			if running == 0 {
+				lead = t
+			}
+			running++
+		} else {
+			queued++
+		}
+		anyWaiting = anyWaiting || p.hasPendingApproval(t.SessionID)
 	}
+	if lead.ID == "" {
+		lead = active[0]
+	}
+	if running > 0 {
+		ts := lead.StartedAt
+		if ts <= 0 {
+			ts = lead.CreatedAt
+		}
+		if ts > 0 {
+			elapsed = domain.FormatElapsed(now.Sub(time.UnixMilli(ts)))
+		}
+	}
+	return running, queued, anyWaiting, lead, elapsed
+}
+
+func (p *Plugin) buildAgentsBarInner(
+	c *ui.Context, pal theme.Palette, msg msgBundle,
+	req stateplugins.ComposerAboveReq, barKey string, active []domain.TaskRecord, avatars map[string]display.Avatar,
+) {
+	running, queued, anyWaiting, lead, elapsedText := p.summarizeAgentsBar(active, c.Now())
+
+	menuOpen := p.ui.barMenuOpen[barKey]
 	borderCol := pal.LineSoft
 	if anyWaiting {
-		borderCol = pal.Warning.Alpha(0.55)
+		borderCol = pal.Accent.Alpha(0.45)
 	}
-	pal.Hover(bar.Background(bg).Border(1, borderCol))
+	anchor := anchorHandleFor(p.ui.barAnchors, barKey)
+	frame := ui.Row(c.Key(barKey+"-frame")).FillWidth().Height(36).Radius(pal.RBtn).
+		Border(1, borderCol).AlignItems(ui.Center).Bind(anchor)
+	frameBg := pal.Card.Alpha(0.60)
+	pileSurface := pal.Shell.Mix(pal.Card, 0.60)
+	if frame.Hovered() || menuOpen {
+		frameBg = pal.Card
+		pileSurface = pal.Card
+	}
+	pal.Hover(frame.Background(frameBg))
 
-	bar.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).Shrink(0).Children(func() {
-				limit := min(4, len(active))
-				for i := 0; i < limit; i++ {
-					t := active[i]
-					buildRoleAvatar(c, avatarFor(avatars, t.Agent), taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID)), 18)
+	headline, sub := msg.barHeadline(running, queued, lead.Description)
+	btnLabel := lead.Description
+	if len(active) > 1 {
+		btnLabel = headline
+	}
+	frame.Children(func() {
+		btn := ui.ButtonBase(c.Key(barKey)).FillWidth().FillHeight().Padding(0, theme.Space10).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(btnLabel)
+		headCol := pal.InkMuted
+		if btn.Hovered() || menuOpen {
+			headCol = pal.Ink
+		}
+		pal.Hover(btn)
+		btn.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+				if len(active) == 1 {
+					waiting := p.hasPendingApproval(lead.SessionID)
+					display.AgentAvatarAnimated(c, barKey+"-av", avatarFor(avatars, lead.Agent), 18, taskAvatarMood(lead.State, waiting), pal, btn.Hovered())
+					ui.Text(c, lead.Description).FontSize(theme.FontCaption).
+						TextColor(headCol).SingleLine().Shrink(1).MinWidth(0)
+					if act := p.liveTaskActivity(lead, msg); act != "" {
+						actCol := pal.InkFaint
+						if waiting {
+							actCol = pal.Accent
+						}
+						ui.Text(c, act).FontSize(theme.FontLabel).TextColor(actCol).SingleLine().Shrink(1).MinWidth(0)
+					}
+				} else {
+					pileItems := make([]display.AvatarPileItem, 0, len(active))
+					for _, t := range active {
+						pileItems = append(pileItems, display.AvatarPileItem{
+							ID: t.ID, Avatar: avatarFor(avatars, t.Agent),
+							Mood: taskAvatarMood(t.State, p.hasPendingApproval(t.SessionID)),
+						})
+					}
+					display.AvatarPile(c, pal, display.AvatarPileOptions{
+						Key: barKey + "-pile", Items: pileItems, Size: 22, Max: 4,
+						Surface: pileSurface, Expanded: btn.Hovered() || menuOpen, Reduced: pal.Reduced,
+					})
+					ui.Text(c, headline).FontSize(theme.FontCaption).
+						TextColor(headCol).SingleLine().Shrink(1).MinWidth(0)
+					if sub != "" {
+						ui.Text(c, sub).FontSize(theme.FontLabel).TextColor(pal.InkFaint).SingleLine().Shrink(0)
+					}
+				}
+				ui.Box(c).Grow(1)
+				if elapsedText != "" {
+					ui.Text(c, elapsedText).FontSize(theme.FontLabel).FontFeatures("tnum").
+						TextColor(pal.InkFaint).SingleLine().Shrink(0)
+				}
+				if len(active) > 1 {
+					var deg float32
+					if menuOpen {
+						deg = 180
+					}
+					chev := ui.Icon(c.Key(barKey+"-caret"), icons.ChevronDown).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
+					theme.AnimatePoseOrInstant(chev, ui.Pose{Rotate: deg}, ui.Animation{Duration: panelChevronDur, Ease: theme.EasePlumeOut}, pal.Reduced)
 				}
 			})
-			ui.Text(c, summary).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
-				TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-			if anyWaiting {
-				display.Badge(c, pal, display.BadgeSpec{
-					Key:  barKey + "-wait",
-					Text: msg.StatusWaitingApproval,
-					Tone: display.BadgeWarning,
-					Dot:  true,
-				})
+		})
+		btn.OnClick(func() {
+			if len(active) == 1 {
+				p.OpenPanelForTask(c, req.SessionID, lead.ID)
+				return
 			}
-			ui.Icon(c, icons.Chevron).Size(13, 13).TextColor(pal.InkMuted).Shrink(0)
+			p.ui.barMenuOpen[barKey] = !menuOpen
+			c.Invalidate()
 		})
 	})
-	bar.OnClick(func() {
-		p.OpenPanelForTask(c, req.SessionID, firstTask.ID)
-	})
-}
 
-func parseCardMeta(req stateplugins.ToolCardReq) cardTaskMeta {
-	var meta cardTaskMeta
-	if len(req.Details) > 0 {
-		_ = json.Unmarshal(req.Details, &meta)
+	if menuOpen && len(active) > 1 {
+		p.buildRosterPopover(c, pal, msg, barKey+"-popover", *anchor, overlay.PlacementTop, 348, req.SessionID, active, p.selectedTask[req.SessionID], avatars, func() {
+			p.ui.barMenuOpen[barKey] = false
+		})
 	}
-	if len(req.Input) > 0 {
-		var in struct {
-			ID           string `json:"id"`
-			Description  string `json:"description"`
-			SubagentType string `json:"subagent_type"`
-			Resume       string `json:"resume"`
-		}
-		if err := json.Unmarshal(req.Input, &in); err == nil {
-			if meta.TaskID == "" {
-				if in.ID != "" {
-					meta.TaskID = in.ID
-				} else if in.Resume != "" {
-					meta.TaskID = in.Resume
-				}
-			}
-			if meta.Description == "" {
-				meta.Description = in.Description
-			}
-			if meta.Agent == "" && in.SubagentType != "" {
-				meta.Agent = in.SubagentType
-			}
-		}
-	}
-	return meta
-}
-
-func (p *Plugin) lookupTaskForCard(parentID, callID, taskID string) (domain.TaskRecord, bool) {
-	st := p.Registry().Store()
-	if taskID != "" {
-		if t, ok := st.GetTask(taskID); ok {
-			return t, true
-		}
-	}
-	if callID != "" {
-		for _, t := range st.ListTasks(parentID) {
-			if t.ToolCallID == callID {
-				return t, true
-			}
-		}
-	}
-	return domain.TaskRecord{}, false
-}
-
-func (p *Plugin) lookupTaskForDelivery(req stateplugins.DeliveryRowReq, taskID string) (domain.TaskRecord, bool) {
-	st := p.Registry().Store()
-	if taskID != "" {
-		if t, ok := st.GetTask(taskID); ok {
-			return t, true
-		}
-	}
-	if req.SourceSession != "" {
-		if t, ok := st.FindBySession(req.SourceSession); ok {
-			return t, true
-		}
-	}
-	if req.ToolCallID != "" {
-		for _, t := range st.ListTasks(req.SessionID) {
-			if t.ToolCallID == req.ToolCallID {
-				return t, true
-			}
-		}
-	}
-	return domain.TaskRecord{}, false
-}
-
-func (p *Plugin) sessionCWD(sessionID string) string {
-	if p.app == nil {
-		return ""
-	}
-	return p.app.SessionCWD(sessionID)
 }

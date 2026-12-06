@@ -161,17 +161,22 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 	pct := int(math.Round(min(max(info.Ratio, 0), 1) * 100))
 	tip := m.ChatContextUsageTooltip(pct, kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))
 	btn := ui.ButtonBase(pc.key(c, "ctx-meter-btn")).Size(28, 28).Radius(p.RBtn).Center().
-		Cursor(ui.CursorPointer).Label(m.ChatContextUsageLabel()).Tooltip(tip).
+		Label(m.ChatContextUsageLabel()).Tooltip(tip).
 		Bind(&pc.cp.ContextBtnHandle)
 	if pc.isLegacy {
 		btn.Bind(&a.Overlays.ContextBtnHandle)
 	}
-	p.Hover(btn)
 	menuOpenHere := a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID)
-	if menuOpenHere || btn.Hovered() {
-		btn.Opacity(1.0)
+	if pc.cp.Child.ComposerDisabled {
+		btn.Disabled(true).Opacity(0.45)
 	} else {
-		btn.Opacity(0.80)
+		btn.Cursor(ui.CursorPointer)
+		p.Hover(btn)
+		if menuOpenHere || btn.Hovered() {
+			btn.Opacity(1.0)
+		} else {
+			btn.Opacity(0.80)
+		}
 	}
 
 	ratio := float32(min(max(info.Ratio, 0), 1))
@@ -187,16 +192,18 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 			painter.StrokePath(circleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
 		}
 	})
-	btn.OnClick(func() {
-		open := !menuOpenHere
-		a.CloseTransientPopovers()
-		a.Overlays.ContextMenuOpen = open
-		if open {
-			a.SetAnchorPane(pc.cp)
-		} else {
-			a.ClearAnchorPane()
-		}
-	})
+	if !pc.cp.Child.ComposerDisabled {
+		btn.OnClick(func() {
+			open := !menuOpenHere
+			a.CloseTransientPopovers()
+			a.Overlays.ContextMenuOpen = open
+			if open {
+				a.SetAnchorPane(pc.cp)
+			} else {
+				a.ClearAnchorPane()
+			}
+		})
+	}
 }
 
 // circleFromTop 构造从 12 点钟方向顺时针起笔的闭合圆路径（对齐 Electron ContextMeter rotate(-90) 表盘直觉）。

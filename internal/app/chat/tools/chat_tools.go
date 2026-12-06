@@ -121,6 +121,10 @@ func ToolSemanticIcon(name string) *ui.SVG {
 		return icons.Sliders
 	case "send_to_session":
 		return icons.Send
+	case "stop_subagent":
+		return icons.UserX
+	case "yield":
+		return icons.CornerLeftUp
 	case "bg_delivery":
 		return icons.Terminal
 	default:
@@ -226,6 +230,10 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return "控制主会话"
 	case "send_to_session":
 		return "发给其他会话"
+	case "stop_subagent":
+		return "停止子任务"
+	case "yield":
+		return "提交结果"
 	case "bg_delivery":
 		return "后台命令结束"
 	default:

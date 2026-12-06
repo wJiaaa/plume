@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
@@ -156,11 +157,16 @@ func (t *Controller) SendMessageToView(view *state.SessionView, allowCreateDraft
 
 // DeliverBackgroundMessageToView 由后台任务/唤醒器在主线程向目标会话投递非人类触发的跟进消息。
 func (t *Controller) DeliverBackgroundMessageToView(view *state.SessionView, payload string) {
+	t.DeliverBackgroundBatchToView(view, payload, nil)
+}
+
+// DeliverBackgroundBatchToView 向目标会话投递携带可选结构化投递元数据（如子智能体回报）的后台消息。
+func (t *Controller) DeliverBackgroundBatchToView(view *state.SessionView, payload string, deliveryMeta *session.RecordDeliveryMeta) {
 	if view == nil {
 		return
 	}
 	sessionops.MarkBackgroundWakeCause(t.App.RT, view.Id)
-	t.sendMessageToViewWithDeliveryCore(view, false, payload, nil, nil, commands.DeliveryFollowUp, false, false)
+	t.sendMessageToViewWithDeliveryCore(view, false, payload, nil, nil, commands.DeliveryFollowUp, false, false, deliveryMeta)
 }
 
 // PumpIdleQueueHead 在目标会话空闲时按 FIFO 队首顺序消费下一项排队任务（不抢占队首、不将子会话交办误记为人类触发，且在 StartTurn 拒启时不丢弃队列项）。
@@ -174,12 +180,12 @@ func (t *Controller) PumpIdleQueueHead(view *state.SessionView) (string, bool) {
 		return "", false
 	}
 	next := view.Queue[0]
-	if next.Origin == "child" {
+	if next.Origin == "child" || next.Origin == "background" || next.Delivery != nil {
 		sessionops.MarkBackgroundWakeCause(a.RT, view.Id)
 	} else {
 		sessionops.MarkHumanTurnStart(a.RT, view.Id)
 	}
-	t.StartTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
+	t.startTurnCore(view, next.Text, next.Attachments, false, model, next.Delivery, next.FileRefs...)
 	if view.Cancel == nil {
 		return "", false
 	}
@@ -196,10 +202,10 @@ func (t *Controller) PumpIdleQueueHead(view *state.SessionView) (string, bool) {
 
 // SendMessageToViewWithDelivery 按指定投递语义与排队模式向会话发送人类消息。
 func (t *Controller) SendMessageToViewWithDelivery(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool) {
-	t.sendMessageToViewWithDeliveryCore(view, allowCreateDraft, rawText, atts, quotes, deliver, later, true)
+	t.sendMessageToViewWithDeliveryCore(view, allowCreateDraft, rawText, atts, quotes, deliver, later, true, nil)
 }
 
-func (t *Controller) sendMessageToViewWithDeliveryCore(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool, isHuman bool) {
+func (t *Controller) sendMessageToViewWithDeliveryCore(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote, deliver commands.Delivery, later bool, isHuman bool, deliveryMeta *session.RecordDeliveryMeta) {
 	a := t.App
 	outText, images := deskmedia.ComposeOutgoingPayloadWithQuotes(rawText, quotes, atts)
 	if outText == "" && len(images) == 0 {
@@ -241,7 +247,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(view *state.SessionView, 
 			t.EnqueueSteeredToView(view, outText, images, fileRefs...)
 			return
 		}
-		t.EnqueueToView(view, outText, images, fileRefs...)
+		t.enqueueToViewWithDelivery(view, outText, images, deliveryMeta, fileRefs...)
 		return
 	}
 
@@ -250,16 +256,16 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(view *state.SessionView, 
 	}
 
 	if len(view.Queue) > 0 && (deliver != commands.DeliverySteer || later) {
-		t.EnqueueToView(view, outText, images, fileRefs...)
+		t.enqueueToViewWithDelivery(view, outText, images, deliveryMeta, fileRefs...)
 		next := view.Queue[0]
 		view.Queue = view.Queue[1:]
 		if a.RT.Agent != nil && view.Id != "" {
 			a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, next.ID)
 		}
 		t.RemoveQueueItemDB(view.Id, next.ID)
-		t.StartTurn(view, next.Text, next.Attachments, false, model, next.FileRefs...)
+		t.startTurnCore(view, next.Text, next.Attachments, false, model, next.Delivery, next.FileRefs...)
 		return
 	}
 
-	t.StartTurn(view, outText, images, false, model, fileRefs...)
+	t.startTurnCore(view, outText, images, false, model, deliveryMeta, fileRefs...)
 }

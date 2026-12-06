@@ -151,7 +151,11 @@ func (a *app) wakeCollabSessionOnUI(sessionID string) {
 	if !ok || batch.Empty() {
 		return
 	}
-	a.turns.DeliverBackgroundMessageToView(v, batch.Text)
+	var meta *session.RecordDeliveryMeta
+	if ds, hasMeta := batch.DeliverySummary(); hasMeta {
+		meta = &session.RecordDeliveryMeta{Kind: ds.Kind, SourceSession: ds.SourceSession, Status: ds.Status, Summary: ds.Summary, Details: ds.Details}
+	}
+	a.turns.DeliverBackgroundBatchToView(v, batch.Text, meta)
 	if v.Cancel == nil && len(v.Queue) == 0 {
 		a.RT.CollabHub.RestoreHeld(sid, batch)
 	}

@@ -60,7 +60,7 @@ func (b *Bridge) SyncPluginTools(pluginID string, tools []pluginapi.ToolDef) {
 		return
 	}
 	pid := strings.TrimSpace(pluginID)
-	if pid == "" {
+	if pid == "" || pluginapi.IsBuiltinNamespace(pid) {
 		return
 	}
 
@@ -122,7 +122,7 @@ func (b *Bridge) RemovePluginTools(pluginID string) {
 		return
 	}
 	pid := strings.TrimSpace(pluginID)
-	if pid == "" {
+	if pid == "" || pluginapi.IsBuiltinNamespace(pid) {
 		return
 	}
 
@@ -149,7 +149,7 @@ func (b *Bridge) SetPluginEnabled(pluginID string, enabled bool) {
 		return
 	}
 	pid := strings.TrimSpace(pluginID)
-	if pid == "" {
+	if pid == "" || pluginapi.IsBuiltinNamespace(pid) {
 		return
 	}
 

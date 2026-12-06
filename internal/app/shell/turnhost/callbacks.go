@@ -148,6 +148,26 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		case <-timer.C:
 		}
 	}
+	cb.OnDelivery = func(text string, meta *session.RecordDeliveryMeta, seq int) {
+		if meta == nil {
+			return
+		}
+		metaCopy := *meta
+		d.UpdateAndNotify(func() {
+			now := time.Now()
+			if cur := *d.CurReply; cur != nil && !cur.Done {
+				state.CloseThinkingTimer(cur)
+				cur.Done = true
+				cur.Retry = nil
+				cur.FinishedAt = now
+			}
+			msg := d.NewMessage(true, text, now)
+			msg.Seq = seq
+			msg.Delivery = &metaCopy
+			msg.Done = true
+			d.View.Messages = append(d.View.Messages, msg)
+		})
+	}
 	cb.OnReset = func() {
 		d.UpdateAndNotify(func() {
 			cur := *d.CurReply

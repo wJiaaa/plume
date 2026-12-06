@@ -207,48 +207,55 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 	}
 
 	bar.Children(func() {
-		// 左侧工具栏：固定不收缩（对齐 ComposerShell.tsx left shrink-0）。
+		steer, disabled := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled
+		// 左侧工具栏：固定不收缩（对齐 ComposerShell.tsx left shrink-0）；SteerMode 仅留附件按钮。
 		ui.Row(pc.key(c, "composer-bar-left")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
 			attBtn := ui.ButtonBase(pc.key(c, "composer-attach")).Size(28, 28).Radius(p.RBtn).Center().
-				Cursor(ui.CursorPointer).Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())
-			p.Hover(attBtn)
-			if attBtn.Hovered() {
-				attBtn.Background(p.CardHover)
+				Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())
+			if disabled {
+				attBtn.Disabled(true).Opacity(0.45)
+			} else {
+				attBtn.Cursor(ui.CursorPointer)
+				p.Hover(attBtn)
+				if attBtn.Hovered() {
+					attBtn.Background(p.CardHover)
+				}
+				attBtn.OnClick(func() { a.openAttachmentsDialogFor(pc) })
 			}
-			attBtn.Children(func() {
-				ui.Icon(c, icons.Plus).Size(16, 16).TextColor(p.Ink)
-			})
-			attBtn.OnClick(func() {
-				a.openAttachmentsDialogFor(pc)
-			})
-
-			if showMeter && a.showScreenshotInComposer(isChild) {
-				a.buildComposerScreenshotButtonFor(c, pc, p, m)
+			attBtn.Children(func() { ui.Icon(c, icons.Plus).Size(16, 16).TextColor(p.Ink) })
+			if !steer {
+				if showMeter && a.showScreenshotInComposer(isChild) {
+					a.buildComposerScreenshotButtonFor(c, pc, p, m)
+				}
+				chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, c, p, permIconOnly, pc.cp)
+				if !isChild && a.isTopLevelSessionForPlan(pc.sid) {
+					a.buildPlanModeChipFor(c, p, pc, permIconOnly, m)
+				}
+				*extItemsW = a.buildExternalComposerItemsFor(c, p, pc)
 			}
-			chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, c, p, permIconOnly, pc.cp)
-			if !isChild && a.isTopLevelSessionForPlan(pc.sid) {
-				a.buildPlanModeChipFor(c, p, pc, permIconOnly, m)
-			}
-			*extItemsW = a.buildExternalComposerItemsFor(c, p, pc)
 		})
 
 		// 右侧工具栏：允许模型选择器向内让位，发送按钮始终保持完整且贴齐卡片右内边距。
 		ui.Row(pc.key(c, "composer-bar-right")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
-			if hasCtx && showMeter {
+			if hasCtx && (showMeter || (steer && pc.sid != "")) {
 				a.buildContextRingTriggerFor(c, pc, ctxInfo, p)
 			}
-			if hasModel {
+			if hasModel && pc.cp.Child.ReadOnlyModelBadge {
+				if pc.sid != "" {
+					modelmenu.BuildReadOnlyModelBadgeFor(a.App, a.host.ModelMenu, c, p, pc.cp, pc.cp.Child.ModelBadgeTip)
+				}
+			} else if hasModel && !steer {
 				modelmenu.BuildModelTriggerFor(a.App, a.host.ModelMenu, c, p, thinkIconOnly, pc.cp)
 				chatrun.BuildThinkingTriggerFor(a.App, a.host.Running, c, p, thinkIconOnly, pc.cp)
-			} else {
+			} else if !steer {
 				a.buildConnectMagpieButtonFor(c, pc, p)
 			}
 
-			// 发送与停止始终是同一枚 28×28 按钮（对齐 ComposerSend，不在旁边另冒药丸按钮）。
+			// 发送与停止始终是同一枚 28×28 按钮；SteerMode 下始终维持发送键（停止按钮在面板顶栏）。
 			action := ui.ButtonBase(pc.key(c, "send-stop")).Size(28, 28).Shrink(0).Radius(p.RBtn).Center()
 			icon, iconSize, iconColor := icons.Send, float32(15), p.Shell
 			switch {
-			case running:
+			case running && !steer:
 				bg := p.Elevated
 				if action.Hovered() {
 					bg = p.CardHover
@@ -262,7 +269,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 						a.host.StopCurrent()
 					}
 				})
-			case canSend:
+			case canSend && !disabled:
 				bg := p.Ink
 				if action.Hovered() {
 					bg = p.Ink.Alpha(0.80)
@@ -270,11 +277,9 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 				action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonSend()).Tooltip(m.CommonSend())
 				action.OnClick(submit)
 			default:
-				action.Background(p.Ink.Alpha(0.50)).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
+				action.Background(p.Ink.Alpha(0.45)).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
 			}
-			action.Children(func() {
-				ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor)
-			})
+			action.Children(func() { ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(iconColor) })
 		})
 	})
 }

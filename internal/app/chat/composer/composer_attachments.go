@@ -377,3 +377,23 @@ func (a *view) appendPluginDollarCommandItems(out []state.AcItem, m locales.Mess
 	}
 	return out
 }
+
+func composerPlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane) string {
+	if cp != nil && cp.Child.SteerMode && cp.Composer.PlaceholderOverride != "" {
+		return cp.Composer.PlaceholderOverride
+	}
+	if running {
+		return "正在生成…（Enter 插进这一轮，⌘/Ctrl+Enter 排进下一轮，Esc 停止）"
+	}
+	if cp != nil && cp.Composer.PlaceholderOverride != "" {
+		return cp.Composer.PlaceholderOverride
+	}
+	return m.ChatComposerPlaceholder()
+}
+
+func (a *view) buildDisabledComposerInput(c *ui.Context, p theme.Palette, pc paneComposer, placeholder string, fontSize, lineH float32) {
+	minH := max(float32(56), lineH*2+24)
+	ui.Box(pc.key(c, "composer-input-disabled")).FillWidth().MinHeight(minH).Padding(12, 16, 12, 16).Opacity(0.55).Children(func() {
+		ui.Text(c, placeholder).FontSize(fontSize).LineHeight(lineH / max(1, fontSize)).TextColor(p.InkFaint)
+	})
+}

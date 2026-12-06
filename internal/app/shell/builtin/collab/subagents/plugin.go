@@ -71,7 +71,7 @@ type Plugin struct {
 	enabled   atomic.Bool
 
 	selectedTask map[string]string
-	sourceOpen   map[string]bool
+	ui           *panelUIState
 	manualClosed map[string]bool
 	truncHooked  bool
 	settings     *settingsUIState
@@ -95,7 +95,7 @@ func New(a *state.App, h *Host) *Plugin {
 		store:        st,
 		childPane:    childchat.New(sh.ChildChat),
 		selectedTask: map[string]string{},
-		sourceOpen:   map[string]bool{},
+		ui:           newPanelUIState(),
 		manualClosed: map[string]bool{},
 		settings:     newSettingsUIState(),
 	}
@@ -120,7 +120,7 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 		Name:           func(m locales.Messages) string { return bundleFor(nil, m).PluginName },
 		Desc:           func(m locales.Messages) string { return bundleFor(nil, m).PluginDesc },
 		Category:       stateplugins.CategoryCollaboration,
-		Icon:           icons.Layers,
+		Icon:           icons.Bot,
 		DefaultEnabled: true,
 		CanDisable:     true,
 		Capabilities: []string{
@@ -235,7 +235,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 		p.childPane.ReleaseAll()
 	}
 	clear(p.selectedTask)
-	clear(p.sourceOpen)
+	p.ui = newPanelUIState()
 	clear(p.manualClosed)
 	p.ResetSettingsOverlays()
 

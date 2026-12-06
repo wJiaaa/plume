@@ -32,7 +32,18 @@ func (t *Controller) EnqueueSteeredToView(view *state.SessionView, text string, 
 
 // EnqueueToView 将消息追加到会话待发队列末尾并异步写盘。
 func (t *Controller) EnqueueToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) {
+	t.enqueueToViewWithDelivery(view, text, images, nil, fileRefs...)
+}
+
+func (t *Controller) enqueueToViewWithDelivery(view *state.SessionView, text string, images []llm.Content, deliveryMeta *session.RecordDeliveryMeta, fileRefs ...llm.FileAttachment) {
 	item := sessionops.NewQueueItem(text, images, fileRefs...)
+	if deliveryMeta != nil {
+		cp := *deliveryMeta
+		item.Delivery = &cp
+		if item.Origin == "" {
+			item.Origin = "background"
+		}
+	}
 	view.Queue = append(view.Queue, item)
 	t.PersistQueueItem(view, item, 0)
 	t.NotifyQueueChanged()
@@ -206,8 +217,12 @@ func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
 		view.PendingSendNow = &cp
 		view.Cancel()
 	} else {
-		sessionops.MarkHumanTurnStart(a.RT, view.Id)
-		t.StartTurn(view, picked.Text, picked.Attachments, false, model, picked.FileRefs...)
+		if picked.Delivery != nil || picked.Origin == "background" || picked.Origin == "child" {
+			sessionops.MarkBackgroundWakeCause(a.RT, view.Id)
+		} else {
+			sessionops.MarkHumanTurnStart(a.RT, view.Id)
+		}
+		t.startTurnCore(view, picked.Text, picked.Attachments, false, model, picked.Delivery, picked.FileRefs...)
 	}
 	t.NotifyQueueChanged()
 }

@@ -233,9 +233,12 @@ func (a *view) buildReplyChunkSegmentFor(c *ui.Context, view *state.SessionView,
 	col := ui.Column(paneKey(cp, c, fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).FillWidth().Gap(4)
 	cwd := a.paneCWD(cp, view)
 	col.Children(func() {
-		chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
-		markdown.ViewChunk(paneKey(cp, c, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)), doc, chunkIdx, mdOpts)
-		if showActions && strings.TrimSpace(m.Text) != "" {
+		suppressed := cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
+		if !suppressed {
+			chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
+			markdown.ViewChunk(paneKey(cp, c, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)), doc, chunkIdx, mdOpts)
+		}
+		if showActions && strings.TrimSpace(m.Text) != "" && !suppressed {
 			a.buildReplyActionsFor(c, view, cp, m, col, turnHovered, stats, sessionRunning, p)
 		}
 	})
@@ -363,6 +366,10 @@ func (a *view) buildExternalTurnFooterFor(c *ui.Context, cp *pane.ChatPane, sid 
 }
 
 func (a *view) buildConversationCardsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, width float32, p theme.Palette) {
+	if cp != nil && cp.IsChild() && cp.Child.RenderTurnFooter != nil {
+		cp.Child.RenderTurnFooter(c, p, width)
+		return
+	}
 	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return
 	}

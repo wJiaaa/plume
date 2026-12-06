@@ -40,6 +40,7 @@ type ChatPane struct {
 	PaneRect            ui.Rect
 	TitleMenuHandle     ui.Handle
 	Composer            ComposerUIState
+	Child               ChildHooks
 	CollapsedApprovalID string
 	ModelBtnHandle      ui.Handle
 	ThinkingBtnHandle   ui.Handle

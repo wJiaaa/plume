@@ -86,7 +86,7 @@ func (rt *Runtime) syncManifestResources(cat pluginhost.Catalog) {
 
 	desired := make(map[string]map[string]string)
 	for _, p := range cat.Plugins {
-		if p.Status != pluginhost.StatusEnabled || p.UserDisabled || len(p.Resources) == 0 {
+		if pluginapi.IsBuiltinNamespace(p.ID) || p.Status != pluginhost.StatusEnabled || p.UserDisabled || len(p.Resources) == 0 {
 			continue
 		}
 		for _, decl := range p.Resources {

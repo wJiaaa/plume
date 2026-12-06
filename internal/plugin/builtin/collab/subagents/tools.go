@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/resources"
@@ -348,4 +349,45 @@ func (r *Registry) resolveResource(parentSessionID string, parsed resources.Pars
 		ContentType: "text/plain",
 		Label:       fmt.Sprintf("@%s · %s", t.Agent, t.Description),
 	}, nil
+}
+
+// SubagentDeliveryEntry 描述投递行中单个子智能体回报条目的展示元信息。
+type SubagentDeliveryEntry struct {
+	TaskID      string `json:"taskId"`
+	SessionID   string `json:"sessionId"`
+	Agent       string `json:"agent"`
+	Description string `json:"description"`
+	Status      string `json:"status"`
+	StopReason  string `json:"stopReason"`
+}
+
+func buildSubagentReportItem(rec TaskRecord) delivery.ReportItem {
+	entryRaw, _ := json.Marshal(SubagentDeliveryEntry{
+		TaskID: rec.ID, SessionID: rec.SessionID, Agent: rec.Agent,
+		Description: rec.Description, Status: string(rec.State), StopReason: string(rec.StopReason),
+	})
+	return delivery.ReportItem{
+		ID: rec.ID, SessionID: rec.ParentID, ChildID: rec.SessionID,
+		Title: fmt.Sprintf("@%s · %s", rec.Agent, rec.Description), Summary: FormatSubagentResult(rec),
+		Kind: PluginID, Agent: rec.Agent, Status: string(rec.State), Details: entryRaw,
+	}
+}
+
+// ParseSubagentDeliveryEntries 兼容解析批量 reports 数组与单条对象格式的子智能体投递详情。
+func ParseSubagentDeliveryEntries(raw json.RawMessage) []SubagentDeliveryEntry {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var batch struct {
+		Reports []SubagentDeliveryEntry `json:"reports"`
+	}
+	if err := json.Unmarshal(raw, &batch); err == nil && len(batch.Reports) > 0 {
+		return batch.Reports
+	}
+	var single SubagentDeliveryEntry
+	if err := json.Unmarshal(raw, &single); err == nil && (single.TaskID != "" || single.Agent != "" || single.SessionID != "" || single.Description != "") {
+		return []SubagentDeliveryEntry{single}
+	}
+	return nil
 }

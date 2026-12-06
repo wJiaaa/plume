@@ -64,6 +64,7 @@ type TaskRecord struct {
 	StopReason    StopReason      `json:"stopReason,omitempty"`
 	Error         string          `json:"error,omitempty"`
 	Resumable     bool            `json:"resumable"`
+	Reported      *bool           `json:"reported,omitempty"`
 	ResultText    string          `json:"resultText,omitempty"`
 	Yielded       json.RawMessage `json:"yielded,omitempty"`
 	YieldWarnings []string        `json:"yieldWarnings,omitempty"`
@@ -74,9 +75,21 @@ type TaskRecord struct {
 	FinishedAt    int64           `json:"finishedAt,omitempty"`
 }
 
+// IsReported 报告任务最终结果是否已送达父会话；未显式记录的历史条目按非中止/中断推断。
+func (t TaskRecord) IsReported() bool {
+	if t.Reported != nil {
+		return *t.Reported
+	}
+	return t.StopReason != StopAborted && t.StopReason != StopInterrupted
+}
+
 // Clone 返回任务记录的深拷贝副本，避免并发读写共享切片。
 func (t TaskRecord) Clone() TaskRecord {
 	cp := t
+	if t.Reported != nil {
+		v := *t.Reported
+		cp.Reported = &v
+	}
 	if len(t.Yielded) > 0 {
 		cp.Yielded = append(json.RawMessage(nil), t.Yielded...)
 	}

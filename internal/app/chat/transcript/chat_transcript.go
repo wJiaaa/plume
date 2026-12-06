@@ -78,7 +78,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 				Kind: state.ItemTodoCard, Key: "todo-transcript-" + view.UiKey(), RoundIdx: -1,
 			})
 		}
-		if !isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasConversationCards(sid) {
+		if (!isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasConversationCards(sid)) || (isChild && cp.Child.RenderTurnFooter != nil) {
 			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
 				Kind: state.ItemConversationCard, Key: "plugin-conv-cards-" + view.UiKey(), RoundIdx: -1,
 			})
@@ -200,13 +200,14 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 						case state.ItemShowEarlier, state.ItemShowLater:
 							a.buildTranscriptWindowButtonFor(c, cp, vp, it, items, totalRounds, roundWeights, p)
 						case state.ItemUser:
-							if it.ShowTimeSep {
+							if it.ShowTimeSep && !isChildFirstUserMsg(view, cp, it.Msg) {
 								a.buildConversationTime(c, it.Msg.CreatedAt, now, p)
 							}
 							if it.Msg != nil && it.Msg.Peer != nil {
 								a.buildPeerLetterMessageFor(c, cp, it.Msg, p)
 							} else if it.Msg != nil && it.Msg.Delivery != nil {
 								a.buildDeliveryMessageFor(c, view, cp, it.Msg, bubbleColMaxW, p)
+							} else if isChildFirstUserMsg(view, cp, it.Msg) && cp.Child.RenderFirstUserMsg(c, p, it.Msg.SpokenText(), it.Msg.Id, bubbleColMaxW) {
 							} else {
 								a.buildUserBubbleFor(c, view, cp, it.Msg, it.IsLastUser, running, freshMount, bubbleColMaxW, p, chipCopyMap)
 							}
@@ -234,11 +235,12 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 								}
 							}
 						case state.ItemFooter:
-							footer := ui.Column(paneKey(cp, c, fmt.Sprintf("footer-wrap-%d", it.Msg.Id))).FillWidth()
-							turnHovered := hoveredTurn == it.Turn
-							footer.Children(func() {
-								a.buildReplyActionsFor(c, view, cp, it.Msg, footer, turnHovered, it.TurnStats, running, p)
-							})
+							if !isChildSuppressedReply(view, cp, it.Msg) {
+								footer := ui.Column(paneKey(cp, c, fmt.Sprintf("footer-wrap-%d", it.Msg.Id))).FillWidth()
+								footer.Children(func() {
+									a.buildReplyActionsFor(c, view, cp, it.Msg, footer, hoveredTurn == it.Turn, it.TurnStats, running, p)
+								})
+							}
 						case state.ItemDelivery:
 							cards.BuildDeliveryCard(a.App, a.host.Cards, c, view, it.Key, it.TurnMessages, p)
 						case state.ItemPlanApproval:

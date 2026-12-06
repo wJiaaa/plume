@@ -30,6 +30,10 @@ import (
 
 // StartTurn 拍齐主线程不可变快照并在 Runtime.Spawn 中启动单轮 Agent 执行，结果仅经 rt.Dispatch 回流主线程。
 func (t *Controller) StartTurn(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment) {
+	t.startTurnCore(view, text, images, isContinue, model, nil, fileRefs...)
+}
+
+func (t *Controller) startTurnCore(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, deliveryMeta *session.RecordDeliveryMeta, fileRefs ...llm.FileAttachment) {
 	a := t.App
 	if fc := a.AgentRuntime.Workflow.FileChanges; fc != nil && fc.Lock.IsUndoing() {
 		reason := "正在退回文件变更，请稍候完成后再试"
@@ -59,6 +63,7 @@ func (t *Controller) StartTurn(view *state.SessionView, text string, images []ll
 		user.DisplayText = displayText
 		user.Images = images
 		user.FileRefs = append([]llm.FileAttachment(nil), fileRefs...)
+		user.Delivery = deliveryMeta
 		user.Done = true
 		if !fromWelcome {
 			user.SentAt = now
@@ -277,6 +282,7 @@ func (t *Controller) StartTurn(view *state.SessionView, text string, images []ll
 			DisplayText:         displayText,
 			Attachments:         images,
 			FileRefs:            fileRefs,
+			Delivery:            deliveryMeta,
 			Continue:            isContinue,
 			Options:             streamOpts,
 			Scope:               scopeSnap,
