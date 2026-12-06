@@ -105,19 +105,19 @@ func TestWelcomeLayoutTitleAndMascot(t *testing.T) {
 		t.Fatalf("问候纵坐标应接近 %.1f（40%% 窗高 - 150），实际 %.1f", wantGreetY, greetRect.Y)
 	}
 
-	// 半身像在浅色与深色模式下都能在灰色外层托盘右上沿上方绘制出非背景像素，不被裁掉。
+	// 浅色与深色模式下，托盘右上沿不再绘制人物半身像，保持区域干净与背景同色。
 	projChip, ok := h.tester.Find("项目：聊天")
 	if !ok {
 		t.Fatalf("欢迎页托盘顶部应显示无项目态「聊天」切换签，画面上是 %q", h.tester.Texts())
 	}
 	trayTop := projChip.Y - 6
-	checkPeekPixels := func(dark bool) {
+	checkNoPeekPixels := func(dark bool) {
 		t.Helper()
 		h.tester.SetDark(dark)
 		h.settle()
 		img := h.tester.Image()
 		bg := img.RGBAAt(int(paneLeft+24), int(kit.MainToolbarHeight+24))
-		// 托盘顶边上方 92px 内、距右 32..160px 区间是半身像区域。
+		// 原半身像占用的托盘顶边上方 92px 内、距右 32..160px 区间应完全为空白背景。
 		x0 := int(inputRect.X + inputRect.W - 32 - 128)
 		x1 := int(inputRect.X + inputRect.W - 32)
 		y0 := int(trayTop - 92)
@@ -130,12 +130,12 @@ func TestWelcomeLayoutTitleAndMascot(t *testing.T) {
 				}
 			}
 		}
-		if diff < 80 {
-			t.Fatalf("dark=%v 时托盘右上沿应绘出半身像（区域 %d..%d, %d..%d 仅 %d 个异色采样点，底色 %v）", dark, x0, x1, y0, y1, diff, bg)
+		if diff != 0 {
+			t.Fatalf("dark=%v 时托盘右上沿不应再绘出人物半身像（区域 %d..%d, %d..%d 检出 %d 个异色采样点，底色 %v）", dark, x0, x1, y0, y1, diff, bg)
 		}
 	}
-	checkPeekPixels(false)
-	checkPeekPixels(true)
+	checkNoPeekPixels(false)
+	checkNoPeekPixels(true)
 
 	// 模型选择按钮与发送按钮位于输入框底栏右端，且模型按钮在发送按钮左侧。
 	modelBtn, ok := h.tester.Find("模型 B")
