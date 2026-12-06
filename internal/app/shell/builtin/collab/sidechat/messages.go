@@ -139,11 +139,8 @@ func (t sideMessages) DispatchEffortLabel() string {
 func (t sideMessages) DispatchEffortInherit() string {
 	return t.pick("默认档位", "Default effort")
 }
-func (t sideMessages) DispatchStatusRunning() string {
-	return t.pick("运行中", "Running")
-}
 func (t sideMessages) DispatchStatusFailed() string {
-	return t.pick("未完成", "Unfinished")
+	return t.pick("没跑完", "Stopped short")
 }
 func (t sideMessages) DispatchSendToSessionPrompt(title, targetID, instruction string) string {
 	if t.en {

@@ -274,7 +274,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 					m.CreatedAt.Sub(prevMsgTime) >= timeSeparatorPause ||
 					!kit.SameCalendarDay(prevMsgTime, m.CreatedAt))
 				gap := float32(16)
-				if m.Steered || m.Delivery != nil {
+				if m.Steered || m.Delivery != nil || cards.IsSpawnedReportDelivery(m) {
 					gap = 10
 				}
 				if len(items) == 0 {

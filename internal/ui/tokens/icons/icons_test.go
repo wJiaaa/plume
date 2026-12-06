@@ -23,6 +23,7 @@ func TestAllIconsParsedAndValid(t *testing.T) {
 		"Cloud": Cloud, "Workflow": Workflow, "Lightbulb": Lightbulb, "Briefcase": Briefcase,
 		"Users": Users, "Gamepad2": Gamepad2, "Cable": Cable, "Shapes": Shapes,
 		"Eye": Eye, "EyeOff": EyeOff,
+		"BellOff": BellOff, "MessageSquarePlus": MessageSquarePlus, "Inbox": Inbox, "Forward": Forward,
 	}
 	for name, svg := range all {
 		if svg == nil {

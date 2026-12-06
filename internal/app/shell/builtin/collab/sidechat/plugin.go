@@ -64,6 +64,7 @@ type closeTabConfirmState struct {
 
 type dispatchCardUIState struct {
 	Destination     string // "" | "main" | "existing" | "new" | "here"
+	BusyDest        string // "" | "main" | "existing:<id>" | "new" | "here"
 	TargetSessionID string
 	TargetTitle     string
 	ReportBack      bool

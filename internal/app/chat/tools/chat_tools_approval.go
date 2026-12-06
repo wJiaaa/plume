@@ -46,7 +46,12 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 func (a *view) cancelApproval(id string) {
 	for i, pa := range a.Overlays.Approvals {
 		if pa.Req.ID == id {
-			pa.SettleOnce.Do(func() { pa.Answering = true })
+			pa.SettleOnce.Do(func() {
+				pa.Answering = true
+				if pa.OnDismiss != nil {
+					pa.OnDismiss()
+				}
+			})
 			a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
 			clearPaneCollapsedApproval(a.App, id)
 			if a.RT != nil && a.RT.Plugins != nil {
@@ -204,7 +209,7 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 			return
 		}
 	}
-	if a.tryBuildPluginRequestCard(c, cp, pa, srcLabel, p) {
+	if a.tryBuildPluginRequestCard(c, cp, pa, srcLabel, extraCount, p) {
 		return
 	}
 	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {

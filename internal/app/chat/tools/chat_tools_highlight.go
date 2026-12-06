@@ -246,12 +246,37 @@ func tokenizeJSONSpans(src, fontFamily string, size float32, ct *editor.Theme, p
 	return out
 }
 
-// formatSubagentToolLabel 格式化子任务工具（stop_subagent / yield）标签。
+// formatSubagentToolLabel 格式化子任务与协作会话工具（stop_subagent / yield / spawn_session / hand_off_to_session / dismiss_task / archive_session）标签。
 func formatSubagentToolLabel(tc *state.ToolCallEntry, running, zh bool) (ToolCallLabel, bool) {
 	if tc == nil {
 		return ToolCallLabel{}, false
 	}
+	raw := tc.EffectiveInput()
 	switch tc.Name {
+	case "spawn_session":
+		verb := "Suggesting a chat"
+		if zh {
+			verb = "建议新会话"
+		}
+		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+	case "hand_off_to_session":
+		verb := "Handed off to a new chat"
+		if zh {
+			verb = "移交给新会话"
+		}
+		return ToolCallLabel{Verb: verb, Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+	case "dismiss_task":
+		verb := "Withdrew a suggestion"
+		if zh {
+			verb = "撤回建议"
+		}
+		return ToolCallLabel{Verb: verb}, true
+	case "archive_session":
+		verb := "Archived the chat"
+		if zh {
+			verb = "归档会话"
+		}
+		return ToolCallLabel{Verb: verb}, true
 	case "stop_subagent":
 		verb := "Stopped a subtask"
 		if running {

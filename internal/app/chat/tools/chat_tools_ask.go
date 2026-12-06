@@ -25,20 +25,27 @@ type askCardState struct {
 	scroll      ui.ScrollState
 }
 
-// ActiveHumanRequestKindForSession 返回指定会话队首待响应请求类型（审批 / 问答 / 计划），供主窗与独立会话窗隔离使用。
-func ActiveHumanRequestKindForSession(a *state.App, sessionID string) statewf.HumanRequestKind {
+// ActiveHumanRequestWaitingForSession 返回指定会话队首待响应请求类型及可选自定义等待文案（供运行行展示）。
+func ActiveHumanRequestWaitingForSession(a *state.App, sessionID string) (statewf.HumanRequestKind, string) {
 	if a == nil {
-		return ""
+		return "", ""
 	}
 	for _, pa := range a.Overlays.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
-			if pa.Kind == "" {
-				return statewf.RequestKindApproval
+			kind := pa.Kind
+			if kind == "" {
+				kind = statewf.RequestKindApproval
 			}
-			return pa.Kind
+			return kind, strings.TrimSpace(pa.WaitingText)
 		}
 	}
-	return ""
+	return "", ""
+}
+
+// ActiveHumanRequestKindForSession 返回指定会话队首待响应请求类型（审批 / 问答 / 计划 / 另开会话询问），供主窗与独立会话窗隔离使用。
+func ActiveHumanRequestKindForSession(a *state.App, sessionID string) statewf.HumanRequestKind {
+	kind, _ := ActiveHumanRequestWaitingForSession(a, sessionID)
+	return kind
 }
 
 // ActiveHumanRequestKindForCurrent 返回当前会话队首待响应请求类型（审批 / 问答 / 计划），无则返回空串。

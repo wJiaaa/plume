@@ -37,12 +37,15 @@ func (a *view) buildRunningIndicatorFor(c *ui.Context, view *state.SessionView, 
 	if view != nil && view.Id != "" {
 		sid = view.Id
 	}
-	if reqKind := chattools.ActiveHumanRequestKindForSession(a.App, sid); reqKind != "" {
-		waitText := msgs.ChatWaitingApproval()
-		if reqKind == statewf.RequestKindQuestion {
-			waitText = msgs.ChatWaitingAnswer()
-		} else if reqKind == statewf.RequestKindPlan {
-			waitText = msgs.ChatWaitingPlan()
+	if reqKind, customWait := chattools.ActiveHumanRequestWaitingForSession(a.App, sid); reqKind != "" {
+		waitText := customWait
+		if waitText == "" {
+			waitText = msgs.ChatWaitingApproval()
+			if reqKind == statewf.RequestKindQuestion {
+				waitText = msgs.ChatWaitingAnswer()
+			} else if reqKind == statewf.RequestKindPlan {
+				waitText = msgs.ChatWaitingPlan()
+			}
 		}
 		ui.Row(paneKey(cp, c, "run-waiting-approval")).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
 			anim.DrawStatusSpinner(c, 14, p.InkMuted, reduced)

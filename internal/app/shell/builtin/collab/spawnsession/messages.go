@@ -1,6 +1,6 @@
 // Package spawnsession 实现 plume.spawn-session（开新会话 / 移交 / 归档）的 L3 原生 MyGo UI 插件。
 // 本包严禁反向导入 plume/internal/app/shell，亦严禁直引 internal/plugin/host 或 pkg/pluginsdk。
-// messages.go 提供本插件独立维护的中英双语界面文案，不改动核心 locales 目录。
+// messages.go 提供本插件独立维护的中英双语界面文案（对齐 Electron packages/builtin/spawn-session/src/messages.ts）。
 package spawnsession
 
 import (
@@ -15,27 +15,36 @@ import (
 type uiStrings struct {
 	pluginName         string
 	pluginDesc         string
-	cardBadgeProposal  string
-	cardContextFresh   string
-	cardContextFork    string
+	cardWritingPrefix  string
+	cardNotedPrefix    string
 	cardWorktreeLabel  string
+	worktreeOnTip      string
+	worktreeOffTip     string
 	cardModelLabel     string
 	cardEffortLabel    string
 	cardStartBtn       string
 	cardStartingBtn    string
-	cardDismissBtn     string
-	cardCollapseBtn    string
-	cardExpandBtn      string
+	cardStartTip       string
+	cardDismissTip     string
 	cardStartedPrefix  string
 	cardOpenTip        string
 	cardInheritedNote  string
 	cardDismissedBadge string
+	cardWithdrawnBadge string
 	cardExpiredBadge   string
 	handOffTitle       string
 	offerHeadline      string
+	offerWaiting       string
 	offerNeverAskBtn   string
+	offerNeverTip      string
 	offerStayHereBtn   string
 	offerOpenNewBtn    string
+	offerNewTip        string
+	offerOfferedPrefix string
+	offerChoiceNew     string
+	offerChoiceHere    string
+	offerCollapseTip   string
+	offerExpandTip     string
 	envSectionTitle    string
 	settingsOffersName string
 	settingsOffersDesc string
@@ -45,9 +54,10 @@ type uiStrings struct {
 	statusRunning      string
 	statusWaiting      string
 	statusDone         string
+	statusStopped      string
 	statusFailed       string
+	statusStarted      string
 	statusArchived     string
-	statusIdle         string
 	effortOff          string
 	effortLow          string
 	effortMedium       string
@@ -80,17 +90,17 @@ func (s uiStrings) envAttention(waiting int) string {
 	if waiting <= 0 {
 		return ""
 	}
-	if s.envSectionTitle == "Linked sessions" {
+	if s.envSectionTitle == "Related chats" {
 		if waiting == 1 {
-			return "1 linked session waiting for approval"
+			return "1 related chat waiting for approval"
 		}
-		return fmt.Sprintf("%d linked sessions waiting for approval", waiting)
+		return fmt.Sprintf("%d related chats waiting for approval", waiting)
 	}
 	return fmt.Sprintf("%d 个关联会话等待审批", waiting)
 }
 
 func (s uiStrings) cmdLinkedSubtitle(count int) string {
-	if s.envSectionTitle == "Linked sessions" {
+	if s.envSectionTitle == "Related chats" {
 		return fmt.Sprintf("%d linked", count)
 	}
 	return fmt.Sprintf("%d 个关联会话", count)
@@ -114,39 +124,49 @@ func (s uiStrings) effortLabel(effort string) string {
 var zhStrings = uiStrings{
 	pluginName:         "开新会话与移交",
 	pluginDesc:         "允许助手按需建议或开启新顶层会话、移交进行中任务、自动回传阶段汇报并在完成后归档。",
-	cardBadgeProposal:  "建议新会话",
-	cardContextFresh:   "独立上下文",
-	cardContextFork:    "分叉上下文",
-	cardWorktreeLabel:  "Git Worktree 隔离",
+	cardWritingPrefix:  "建议新会话",
+	cardNotedPrefix:    "建议了新会话",
+	cardWorktreeLabel:  "工作树",
+	worktreeOnTip:      "将在独立工作树里开始这个会话（点击关闭）",
+	worktreeOffTip:     "在独立工作树里开始这个会话",
 	cardModelLabel:     "模型",
 	cardEffortLabel:    "思考档位",
 	cardStartBtn:       "开始",
 	cardStartingBtn:    "正在开启…",
-	cardDismissBtn:     "忽略",
-	cardCollapseBtn:    "收起",
-	cardExpandBtn:      "展开",
-	cardStartedPrefix:  "已开启新会话",
+	cardStartTip:       "在这个项目里另开一个会话去做，当前对话不动",
+	cardDismissTip:     "收起这条建议",
+	cardStartedPrefix:  "新会话",
 	cardOpenTip:        "打开关联会话",
 	cardInheritedNote:  "在原对话里提的",
-	cardDismissedBadge: "已忽略",
+	cardDismissedBadge: "已收起",
+	cardWithdrawnBadge: "已撤回",
 	cardExpiredBadge:   "已过期",
-	handOffTitle:       "已移交至新会话",
+	handOffTitle:       "移交给新会话",
 	offerHeadline:      "要另开一个会话吗？",
+	offerWaiting:       "等你选要不要另开会话",
 	offerNeverAskBtn:   "以后不再问",
+	offerNeverTip:      "以后都在当前对话里做，不再弹这张卡",
 	offerStayHereBtn:   "就在这里做",
 	offerOpenNewBtn:    "开新会话",
+	offerNewTip:        "另开一个会话去做这件事，这个对话接着做手上的事",
+	offerOfferedPrefix: "问过要不要另开会话",
+	offerChoiceNew:     "另开会话",
+	offerChoiceHere:    "就在这里做",
+	offerCollapseTip:   "收起卡片",
+	offerExpandTip:     "展开卡片",
 	envSectionTitle:    "关联会话",
 	settingsOffersName: "另开会话前先问我",
-	settingsOffersDesc: "当助手判断某项任务适合另开独立会话处理时，先在输入框上方征求你的同意；关闭后将直接在当前会话继续。",
+	settingsOffersDesc: "你在对话里提了一件和手上的事无关的新任务时，先问你要另开一个会话，还是就在当前对话里做",
 	cmdViewLinkedTitle: "查看关联会话",
 	cmdViewLinkedEmpty: "当前会话暂无关联会话",
 	cmdOpenLinkedSub:   "跳转到关联会话",
-	statusRunning:      "运行中",
-	statusWaiting:      "等待审批",
+	statusRunning:      "进行中",
+	statusWaiting:      "等待处理",
 	statusDone:         "已完成",
-	statusFailed:       "失败",
+	statusStopped:      "已停止",
+	statusFailed:       "没跑完",
+	statusStarted:      "已开始",
 	statusArchived:     "已归档",
-	statusIdle:         "空闲",
 	effortOff:          "关闭",
 	effortLow:          "低",
 	effortMedium:       "中",
@@ -157,39 +177,49 @@ var zhStrings = uiStrings{
 var enStrings = uiStrings{
 	pluginName:         "Spawn & Hand Off Sessions",
 	pluginDesc:         "Propose or launch linked top-level sessions, hand off in-progress work, report summaries back, and archive on completion.",
-	cardBadgeProposal:  "Suggested session",
-	cardContextFresh:   "Fresh context",
-	cardContextFork:    "Forked context",
-	cardWorktreeLabel:  "Git Worktree",
+	cardWritingPrefix:  "Suggesting a chat",
+	cardNotedPrefix:    "Suggested a chat",
+	cardWorktreeLabel:  "Worktree",
+	worktreeOnTip:      "Starts in its own worktree (click to disable)",
+	worktreeOffTip:     "Start in an isolated worktree",
 	cardModelLabel:     "Model",
 	cardEffortLabel:    "Thinking",
 	cardStartBtn:       "Start",
 	cardStartingBtn:    "Starting…",
-	cardDismissBtn:     "Dismiss",
-	cardCollapseBtn:    "Collapse",
-	cardExpandBtn:      "Expand",
-	cardStartedPrefix:  "Opened session",
+	cardStartTip:       "Runs it as a separate chat in this project. You stay where you are.",
+	cardDismissTip:     "Dismiss suggestion",
+	cardStartedPrefix:  "New chat",
 	cardOpenTip:        "Open linked session",
-	cardInheritedNote:  "Proposed in original chat",
+	cardInheritedNote:  "Made in the original chat",
 	cardDismissedBadge: "Dismissed",
+	cardWithdrawnBadge: "Withdrawn",
 	cardExpiredBadge:   "Expired",
-	handOffTitle:       "Handed off to session",
-	offerHeadline:      "Open a new session?",
+	handOffTitle:       "Handed off to a new chat",
+	offerHeadline:      "Start a separate chat for this?",
+	offerWaiting:       "Waiting for you to choose where to do it",
 	offerNeverAskBtn:   "Don't ask again",
-	offerStayHereBtn:   "Stay here",
-	offerOpenNewBtn:    "Open new session",
-	envSectionTitle:    "Linked sessions",
-	settingsOffersName: "Ask before opening a new session",
-	settingsOffersDesc: "Ask above the composer before opening a separate session for a task. When turned off, the assistant continues in the current session.",
+	offerNeverTip:      "Always do it in the current chat and stop showing this card",
+	offerStayHereBtn:   "Do it here",
+	offerOpenNewBtn:    "New chat",
+	offerNewTip:        "Do it in a separate chat; this one keeps going with the current work",
+	offerOfferedPrefix: "Asked about a separate chat",
+	offerChoiceNew:     "Separate chat",
+	offerChoiceHere:    "Done here",
+	offerCollapseTip:   "Collapse card",
+	offerExpandTip:     "Expand card",
+	envSectionTitle:    "Related chats",
+	settingsOffersName: "Ask before starting a separate chat",
+	settingsOffersDesc: "When you bring up a task unrelated to the current work, ask whether to start a separate chat or do it in this one",
 	cmdViewLinkedTitle: "View linked sessions",
 	cmdViewLinkedEmpty: "No linked sessions for the current chat",
 	cmdOpenLinkedSub:   "Jump to linked session",
 	statusRunning:      "Running",
-	statusWaiting:      "Waiting for approval",
+	statusWaiting:      "Waiting",
 	statusDone:         "Done",
-	statusFailed:       "Failed",
+	statusStopped:      "Stopped",
+	statusFailed:       "Stopped short",
+	statusStarted:      "Started",
 	statusArchived:     "Archived",
-	statusIdle:         "Idle",
 	effortOff:          "Off",
 	effortLow:          "Low",
 	effortMedium:       "Medium",

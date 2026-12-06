@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 )
 
 func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
@@ -279,5 +280,53 @@ func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {
 	}, false, "")
 	if afterClear.Verb != "vendor.jira/issue_get" {
 		t.Fatalf("清除求值器后应回落通用工具标签，got=%+v", afterClear)
+	}
+}
+
+func TestCollabSpawnToolIconsAndLabels(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		wantIcon any
+		wantZH   string
+		wantEN   string
+		wantSubj string
+	}{
+		{"spawn_session", `{"title":"拆分测试"}`, icons.SquarePen, "建议新会话", "Suggesting a chat", "拆分测试"},
+		{"hand_off_to_session", `{"title":"继续迁移"}`, icons.Forward, "移交给新会话", "Handed off to a new chat", "继续迁移"},
+		{"dismiss_task", `{"proposal_id":"p1"}`, icons.Undo2, "撤回建议", "Withdrew a suggestion", ""},
+		{"archive_session", `{}`, icons.Archive, "归档会话", "Archived the chat", ""},
+	}
+	mZH := locales.In("zh-Hans")
+	mEN := locales.In("en")
+	for _, tc := range cases {
+		if got := ToolSemanticIcon(tc.name); got != tc.wantIcon {
+			t.Fatalf("%s 图标未对齐 Electron", tc.name)
+		}
+		entry := &state.ToolCallEntry{Name: tc.name, Input: json.RawMessage(tc.input), Done: true}
+		lblZH := FormatToolCallLabelFor(mZH, entry, false, "")
+		if lblZH.Verb != tc.wantZH || lblZH.Subject != tc.wantSubj {
+			t.Fatalf("%s 中文标签未对齐: got=%+v want=(%q,%q)", tc.name, lblZH, tc.wantZH, tc.wantSubj)
+		}
+		lblEN := FormatToolCallLabelFor(mEN, entry, false, "")
+		if lblEN.Verb != tc.wantEN || lblEN.Subject != tc.wantSubj {
+			t.Fatalf("%s 英文标签未对齐: got=%+v want=(%q,%q)", tc.name, lblEN, tc.wantEN, tc.wantSubj)
+		}
+	}
+
+	// 验证 RequestKindOffer 在审批队列中透传自定义等待文案，供 RunningRow 展示。
+	app := &state.App{
+		CurrentID: "sess-offer",
+		Overlays: state.OverlayUIState{
+			Approvals: []*state.PendingApproval{{
+				Kind:        state.RequestKindOffer,
+				Req:         agent.ApprovalRequest{ID: "off-1", SessionID: "sess-offer", Title: "拆分任务"},
+				WaitingText: "等你选要不要另开会话",
+			}},
+		},
+	}
+	kind, waitText := ActiveHumanRequestWaitingForSession(app, "sess-offer")
+	if kind != state.RequestKindOffer || waitText != "等你选要不要另开会话" {
+		t.Fatalf("ActiveHumanRequestWaitingForSession = (%q, %q), want (session_offer, 等你选要不要另开会话)", kind, waitText)
 	}
 }

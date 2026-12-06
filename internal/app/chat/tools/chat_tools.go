@@ -121,6 +121,14 @@ func ToolSemanticIcon(name string) *ui.SVG {
 		return icons.Sliders
 	case "send_to_session":
 		return icons.Send
+	case "spawn_session":
+		return icons.SquarePen
+	case "hand_off_to_session":
+		return icons.Forward
+	case "dismiss_task":
+		return icons.Undo2
+	case "archive_session":
+		return icons.Archive
 	case "stop_subagent":
 		return icons.UserX
 	case "yield":
@@ -230,6 +238,14 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return "控制主会话"
 	case "send_to_session":
 		return "发给其他会话"
+	case "spawn_session":
+		return "建议新会话"
+	case "hand_off_to_session":
+		return "移交给新会话"
+	case "dismiss_task":
+		return "撤回建议"
+	case "archive_session":
+		return "归档会话"
 	case "stop_subagent":
 		return "停止子任务"
 	case "yield":

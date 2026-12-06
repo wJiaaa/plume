@@ -519,3 +519,30 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 		t.Fatalf("被 FilterReplyText 去重清空的回复不应留下孤立复制页脚，texts=%q", tt.Texts())
 	}
 }
+
+func TestMidTurnDeliveryDoesNotSplitTranscriptRound(t *testing.T) {
+	now := time.Now()
+	msgs := []*state.ChatMessage{
+		{Id: 1, Seq: 1, Mine: true, Text: "请帮我检查", Done: true, CreatedAt: now},
+		{Id: 2, Seq: 2, Mine: false, Text: "已派出独立会话检查。", Done: true, CreatedAt: now.Add(time.Second)},
+		{
+			Id: 3, Seq: 3, Mine: true, Text: "<session-report id=\"c1\" title=\"勘察\" status=\"done\">\n完成\n</session-report>",
+			Done: true, CreatedAt: now.Add(10 * time.Minute),
+			Delivery: &session.RecordDeliveryMeta{Kind: "spawned_report", SourceSession: "c1", Status: "done", Summary: "勘察"},
+		},
+		{Id: 4, Seq: 4, Mine: false, Text: "收到独立会话汇报。", Done: true, CreatedAt: now.Add(10*time.Minute + time.Second)},
+	}
+	if rounds := countTranscriptRounds(msgs); rounds != 1 {
+		t.Fatalf("mid-turn Delivery must not split transcript rounds, got rounds=%d", rounds)
+	}
+	items := BuildTranscriptItems(msgs, false, false)
+	for _, it := range items {
+		if it.Msg != nil && it.Msg.Id == 3 {
+			if it.Turn != 1 || it.ShowTimeSep || it.TopGap != 10 {
+				t.Fatalf("mid-turn Delivery must stay in Turn 1 without ShowTimeSep and with TopGap=10, got %+v", it)
+			}
+			return
+		}
+	}
+	t.Fatalf("expected Delivery item in transcript items, got %+v", items)
+}

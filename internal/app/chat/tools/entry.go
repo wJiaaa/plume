@@ -62,7 +62,7 @@ func BuildApprovalBannerFor(a *state.App, h *Host, c *ui.Context, p theme.Palett
 func BuildPlanApprovalCard(a *state.App, h *Host, c *ui.Context, pa *state.PendingApproval, extraCount int, p theme.Palette) {
 	v := &view{App: a, host: h.orEmpty()}
 	cp := a.ActivePane()
-	if v.tryBuildPluginRequestCard(c, cp, pa, "", p) {
+	if v.tryBuildPluginRequestCard(c, cp, pa, "", extraCount, p) {
 		return
 	}
 	v.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
@@ -71,7 +71,7 @@ func BuildPlanApprovalCard(a *state.App, h *Host, c *ui.Context, pa *state.Pendi
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
 func BuildPlanApprovalCardFor(a *state.App, h *Host, c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
 	v := &view{App: a, host: h.orEmpty()}
-	if v.tryBuildPluginRequestCard(c, cp, pa, "", p) {
+	if v.tryBuildPluginRequestCard(c, cp, pa, "", extraCount, p) {
 		return
 	}
 	v.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
@@ -228,6 +228,9 @@ func isProtectedRequestCard(a *state.App, pa *state.PendingApproval) bool {
 	if pa == nil || pa.Req.IsEscalation {
 		return true
 	}
+	if pa.Kind == statewf.RequestKindOffer {
+		return false
+	}
 	var scope workspace.Scope
 	if a != nil {
 		sid := pa.Req.SessionID
@@ -244,7 +247,7 @@ func isProtectedRequestCard(a *state.App, pa *state.PendingApproval) bool {
 	return isEsc || isDataDir
 }
 
-func (a *view) tryBuildPluginRequestCard(c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, p theme.Palette) bool {
+func (a *view) tryBuildPluginRequestCard(c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, extraCount int, p theme.Palette) bool {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
 		return false
 	}
@@ -252,9 +255,16 @@ func (a *view) tryBuildPluginRequestCard(c *ui.Context, cp *state.ChatPane, pa *
 	if sid == "" {
 		sid = paneSessionID(a.App, cp)
 	}
+	paneID := ""
+	if cp != nil {
+		paneID = cp.ID
+	}
 	kind := "approval"
 	var payload json.RawMessage
 	switch {
+	case pa.Kind == statewf.RequestKindOffer:
+		kind = string(statewf.RequestKindOffer)
+		payload, _ = json.Marshal(map[string]any{"title": pa.Req.Title})
 	case pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil:
 		kind = "ask_user"
 		payload, _ = json.Marshal(pa.AskPayload)
@@ -276,6 +286,7 @@ func (a *view) tryBuildPluginRequestCard(c *ui.Context, cp *state.ChatPane, pa *
 	}
 	popout, windowID, newWV := state.ResolveSessionWebViewTarget(a.App, c, cp)
 	req := stateplugins.RequestCardReq{
+		PaneID:        paneID,
 		SessionID:     sid,
 		RequestID:     pa.Req.ID,
 		CallID:        pa.Req.CallID,
@@ -284,6 +295,8 @@ func (a *view) tryBuildPluginRequestCard(c *ui.Context, cp *state.ChatPane, pa *
 		Title:         pa.Req.Title,
 		Summary:       pa.Req.Summary,
 		Payload:       payload,
+		ExtraCount:    extraCount,
+		ExpiresAt:     pa.ExpiresAt,
 		Popout:        popout,
 		WindowID:      windowID,
 		NewWebView:    newWV,

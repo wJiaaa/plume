@@ -241,7 +241,8 @@ type SessionView struct {
 	QueueDragStartY float32
 	QueueDragDeltaY float32
 	QueueDragging   bool
-	// 最近完成的工具名与完成时间（供运行行在 2s 内延续语境，对齐 TOOL_HOLD_MS）。
+	// 最近完成的工具名与完成时间（供运行行在 2s 内延续语境，对齐 TOOL_HOLD_MS）；ActiveToolStep 供 HandedOffStrip 实时展示当前步。
+	ActiveToolStep     string
 	LastToolName       string
 	LastToolSummary    string
 	LastToolFinishedAt time.Time

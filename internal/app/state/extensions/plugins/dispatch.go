@@ -341,6 +341,11 @@ func (r *Registry) SettingsContributorFor(pluginID string) SettingsContributor {
 	return findExternalSettingsContributor(r, pluginID)
 }
 
+// GeneralSettingsContributors 返回所有已启用且向「设置 › 常规」贡献配置行的内置插件。
+func (r *Registry) GeneralSettingsContributors() []GeneralSettingsContributor {
+	return collectContributors[GeneralSettingsContributor](r)
+}
+
 // SettingsOverlayContributors 返回所有已启用且实现 SettingsOverlayContributor 的插件贡献者。
 func (r *Registry) SettingsOverlayContributors() []SettingsOverlayContributor {
 	return collectContributors[SettingsOverlayContributor](r)

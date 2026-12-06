@@ -195,7 +195,8 @@ func TestSpawnSessionThreeInitiationsAndHumanGuard(t *testing.T) {
 	}
 
 	// 非人类唤醒下 own_initiative 放行。
-	outProp := spawnTool.Execute(ctx, tcPeer, json.RawMessage(`{"initiation":"own_initiative","title":"Suggest Task","summary":"Split work","prompt":"run check"}`))
+	longBg := strings.Repeat("这是完整背景说明，涵盖当前目标、已确认约束与该独立子任务衔接点。", 3)
+	outProp := spawnTool.Execute(ctx, tcPeer, json.RawMessage(`{"initiation":"own_initiative","title":"Suggest Task","summary":"Split work","background":"`+longBg+`","prompt":"run check"}`))
 	if outProp.IsError {
 		t.Fatalf("own_initiative should be allowed on non-human turn: %+v", outProp)
 	}
@@ -203,7 +204,7 @@ func TestSpawnSessionThreeInitiationsAndHumanGuard(t *testing.T) {
 	// 2. 人类触发：user_asked 当场开启并写入 SpawnedFromMeta。
 	h.causes.SetCause(origin.ID, delivery.TurnCause{By: delivery.CauseHuman})
 	tcHuman := &agent.ToolContext{SessionID: origin.ID, TurnID: "turn-2", CallID: "c-user-asked", IsTopLevel: true}
-	outAsked := spawnTool.Execute(ctx, tcHuman, json.RawMessage(`{"initiation":"user_asked","title":"Audit API","prompt":"audit endpoints","name":"api-audit"}`))
+	outAsked := spawnTool.Execute(ctx, tcHuman, json.RawMessage(`{"initiation":"user_asked","title":"Audit API","background":"`+longBg+`","prompt":"audit endpoints","name":"api-audit"}`))
 	if outAsked.IsError {
 		t.Fatalf("user_asked failed: %+v", outAsked)
 	}
@@ -258,7 +259,7 @@ func TestSpawnSessionThreeInitiationsAndHumanGuard(t *testing.T) {
 	}
 	// 第二步带 proposal_id 与 prompt 启动，应沿用用户选定的 p/m2 与 high。
 	tcStep2 := &agent.ToolContext{SessionID: origin.ID, TurnID: "turn-2", CallID: "c-offer-2", IsTopLevel: true}
-	step2Out := spawnTool.Execute(ctx, tcStep2, json.RawMessage(`{"initiation":"user_asked","proposal_id":"`+pending.ID+`","title":"Refactor Auth","prompt":"clean up auth module"}`))
+	step2Out := spawnTool.Execute(ctx, tcStep2, json.RawMessage(`{"initiation":"user_asked","proposal_id":"`+pending.ID+`","title":"Refactor Auth","context":"fork","prompt":"clean up auth module"}`))
 	if step2Out.IsError {
 		t.Fatalf("offer step2 failed: %+v", step2Out)
 	}
@@ -298,13 +299,13 @@ func TestProposalLimitsExpirationInheritedAndDismissedCap(t *testing.T) {
 	// 1. 每轮 own_initiative ≤ 3 张硬约束。
 	for i := 1; i <= 3; i++ {
 		tc := &agent.ToolContext{SessionID: origin.ID, TurnID: "turn-limit", CallID: "call-p-" + string(rune('0'+i)), IsTopLevel: true}
-		out := spawnTool.Execute(ctx, tc, json.RawMessage(`{"initiation":"own_initiative","title":"Idea"}`))
+		out := spawnTool.Execute(ctx, tc, json.RawMessage(`{"initiation":"own_initiative","title":"Idea","summary":"Short card summary","context":"fork","prompt":"do idea"}`))
 		if out.IsError {
 			t.Fatalf("proposal %d should succeed: %+v", i, out)
 		}
 	}
 	tc4 := &agent.ToolContext{SessionID: origin.ID, TurnID: "turn-limit", CallID: "call-p-4", IsTopLevel: true}
-	if out4 := spawnTool.Execute(ctx, tc4, json.RawMessage(`{"initiation":"own_initiative","title":"Idea 4"}`)); !out4.IsError {
+	if out4 := spawnTool.Execute(ctx, tc4, json.RawMessage(`{"initiation":"own_initiative","title":"Idea 4","summary":"Short card summary","context":"fork","prompt":"do idea 4"}`)); !out4.IsError {
 		t.Fatalf("4th own_initiative proposal in same turn must be rejected: %+v", out4)
 	}
 
@@ -446,11 +447,18 @@ func TestArchiveSessionDelayedAndReportBackAndPromptHook(t *testing.T) {
 		t.Fatal("timed out waiting for CollabHub wake")
 	}
 	batch, ok := h.hub.ConsumeBoundary(origin.ID, false, nil, false)
-	if !ok || len(batch.Items) == 0 || batch.Items[0].Spawned == nil || len([]rune(batch.Items[0].Spawned.Body)) != delivery.ReportMaxChars {
-		t.Fatalf("expected 400-rune spawned report in CollabHub, got ok=%v batch=%+v", ok, batch)
+	if !ok || len(batch.Items) == 0 || batch.Items[0].Spawned == nil {
+		t.Fatalf("expected spawned report in CollabHub, got ok=%v batch=%+v", ok, batch)
 	}
-	if !strings.Contains(batch.Text, "<session-report") {
-		t.Fatalf("expected <session-report> envelope in batch text, got %q", batch.Text)
+	sp := batch.Items[0].Spawned
+	if sp.Title != "Worker" || sp.Name != "worker-1" || sp.Status != "done" ||
+		!strings.HasSuffix(sp.Body, "…") || len([]rune(sp.Body)) != delivery.ReportMaxChars+1 {
+		t.Fatalf("expected 400-rune + ellipsis report with human title Worker, got %+v", sp)
+	}
+	if !strings.Contains(batch.Text, delivery.SpawnedReportHead) ||
+		!strings.Contains(batch.Text, `name="worker-1" title="Worker" status="done"`) ||
+		!strings.Contains(batch.Text, delivery.SpawnedReportTailEnd) {
+		t.Fatalf("expected Electron report framing in batch text, got %q", batch.Text)
 	}
 }
 

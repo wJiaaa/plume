@@ -269,7 +269,7 @@ func transcriptRoundWeights(messages []*state.ChatMessage) []int {
 }
 
 func isRegularUserMsg(m *state.ChatMessage) bool {
-	return m != nil && m.Mine && !m.Steered && m.Delivery == nil && !cards.IsBackgroundCommandDelivery(m)
+	return m != nil && m.Mine && !m.Steered && m.Delivery == nil && !cards.IsBackgroundCommandDelivery(m) && !cards.IsSpawnedReportDelivery(m)
 }
 
 func isHumanUserMsg(m *state.ChatMessage) bool {

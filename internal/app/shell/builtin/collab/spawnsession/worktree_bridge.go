@@ -59,7 +59,7 @@ func (h *hostAdapter) WorktreeRootDirDefault() string {
 	return filepath.Join(os.TempDir(), "plume-worktrees")
 }
 
-// canShowWorktreeOption 判断当前会话所属工作目录是否为 Git 仓库（零子进程热路径，非 Git 项目隐藏 Worktree 开关）。
+// canShowWorktreeOption 判断当前会话是否归属项目且所在工作目录为 Git 仓库（对齐 Electron：非项目独立聊天不提供 Worktree 开关）。
 func (p *Plugin) canShowWorktreeOption(sessionID string) bool {
 	if p == nil || p.app == nil {
 		return false
@@ -69,11 +69,13 @@ func (p *Plugin) canShowWorktreeOption(sessionID string) bool {
 			return false
 		}
 	}
+	sum, found := p.app.FindSession(sessionID)
+	if !found || strings.TrimSpace(sum.ProjectID) == "" {
+		return false
+	}
 	cwd := strings.TrimSpace(p.app.SessionCWD(sessionID))
 	if cwd == "" {
-		if s, ok := p.app.FindSession(sessionID); ok {
-			cwd = strings.TrimSpace(s.CWD)
-		}
+		cwd = strings.TrimSpace(sum.CWD)
 	}
 	if cwd == "" {
 		return false

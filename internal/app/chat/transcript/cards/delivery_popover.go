@@ -283,3 +283,30 @@ func splitFileDisplay(rel string) (dir, name string) {
 	}
 	return slash[:idx], slash[idx+1:]
 }
+
+func activePopoutPane(c *ui.Context) *state.ChatPane {
+	return state.WindowPopoutPane(c)
+}
+
+func focusMainFromPopoutPane(a *state.App, popoutPane *state.ChatPane) {
+	if a == nil || popoutPane == nil {
+		return
+	}
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
+	}
+	if a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
+	}
+}
+
+func markConfirmTargetForPane(a *state.App, popoutPane *state.ChatPane, sessionID string) {
+	if a == nil {
+		return
+	}
+	if popoutPane != nil {
+		a.SetConfirmTarget(popoutPane.ID, sessionID)
+		return
+	}
+	a.SetConfirmTarget("", sessionID)
+}

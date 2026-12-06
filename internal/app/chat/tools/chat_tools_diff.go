@@ -258,7 +258,7 @@ func extractBgDeliveryCount(tc *state.ToolCallEntry) int {
 func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, running bool, zh bool) (ToolCallLabel, bool) {
 	raw := tc.EffectiveInput()
 	switch tc.Name {
-	case "stop_subagent", "yield":
+	case "stop_subagent", "yield", "spawn_session", "hand_off_to_session", "dismiss_task", "archive_session":
 		return formatSubagentToolLabel(tc, running, zh)
 	case "bg_delivery":
 		lbl := strings.TrimSpace(tc.Summary)

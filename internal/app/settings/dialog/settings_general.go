@@ -164,6 +164,11 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				a.SavePreferences()
 			})
 		})
+		if a.RT != nil && a.RT.Plugins != nil {
+			for _, gc := range a.RT.Plugins.GeneralSettingsContributors() {
+				gc.BuildGeneralSettingsRows(c, p, m)
+			}
+		}
 		kit.SettingsRow(c, m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), p, func() {
 			eds := kit.DetectInstalledEditors()
 			pref := strings.TrimSpace(a.Prefs.PreferredEditor)

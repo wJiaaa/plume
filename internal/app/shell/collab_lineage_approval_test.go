@@ -709,7 +709,7 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 		"普通人类消息回归检查",
 		"来自 架构会话",
 		"插件自绘投递行:子代理汇报",
-		"来自关联会话 · 后台调研完成",
+		"来自关联会话 后台调研完成",
 		"插件自绘工具卡:subagent_spawn",
 		"由 主会话管家 代答",
 	} {
@@ -735,7 +735,7 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 	if tester.HasText("插件自绘工具卡:subagent_spawn") || tester.HasText("插件自绘投递行:子代理汇报") {
 		t.Fatalf("插件停用后应退回宿主默认卡片渲染，实际=%q", tester.Texts())
 	}
-	if !tester.HasText("来自关联会话 · 子代理汇报") || !tester.HasText("由 主会话管家 代答") {
+	if !tester.HasText("来自关联会话 子代理汇报") || !tester.HasText("由 主会话管家 代答") {
 		t.Fatalf("插件停用后应保留通用投递行与 AnsweredBy 注脚，实际=%q", tester.Texts())
 	}
 }

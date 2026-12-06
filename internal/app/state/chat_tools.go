@@ -79,6 +79,10 @@ type ToolGroupMember struct {
 	ThinkingLive bool
 }
 
+// RequestKindOffer 转发另开会话询问请求类型常量，供壳层插件免直引 state/workflow。
+const RequestKindOffer = statewf.RequestKindOffer
+
+// PendingApproval 描述统一待审批/问答/计划/另开会话请求队列中的单条挂起项。
 type PendingApproval struct {
 	Kind        statewf.HumanRequestKind
 	Req         agent.ApprovalRequest
@@ -87,6 +91,8 @@ type PendingApproval struct {
 	HumanRespCh chan workflow.HumanResponse
 	AskPayload  *statewf.AskUserPayload
 	PlanPayload *statewf.PlanPayload
+	WaitingText string
+	OnDismiss   func()
 	DiffState   *editor.DiffState
 	DiffFits    bool
 	ExpiresAt   time.Time
@@ -271,7 +277,12 @@ func (a *App) DismissApprovalsForSession(sessionID string) {
 	kept := a.Overlays.Approvals[:0]
 	for _, pa := range a.Overlays.Approvals {
 		if pa != nil && pa.Req.SessionID == sessionID {
-			pa.SettleOnce.Do(func() { pa.Answering = true })
+			pa.SettleOnce.Do(func() {
+				pa.Answering = true
+				if pa.OnDismiss != nil {
+					pa.OnDismiss()
+				}
+			})
 			if pa.RespCh != nil {
 				select {
 				case pa.RespCh <- agent.DecisionDeny:

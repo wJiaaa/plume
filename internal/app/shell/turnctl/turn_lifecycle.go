@@ -196,6 +196,9 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		view.Cancel()
 		view.Cancel = nil
 	}
+	view.ActiveToolStep = ""
+	view.LastToolName = ""
+	view.LastToolSummary = ""
 	a.SyncKeepAwake()
 	if view.Id != "" {
 		outcome := "completed"

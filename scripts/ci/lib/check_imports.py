@@ -711,6 +711,7 @@ ALLOWED_MATRIX = {
     "plume/internal/app/shell/builtin/collab/sidechat": {
         "plume/internal/app/shell/builtin/childchat",
         "plume/internal/app/state",
+        "plume/internal/app/state/anim",
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/app/state/kit",
         "plume/internal/app/state/kit/modelpicker",
@@ -729,8 +730,8 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/shell/builtin/collab/spawnsession": {
-        "plume/internal/app/chat/transcript/cards",
         "plume/internal/app/state",
+        "plume/internal/app/state/anim",
         "plume/internal/app/state/environment",
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/app/state/kit",
@@ -747,6 +748,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
         "plume/internal/ui/molecules/form",
+        "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/molecules/table",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",

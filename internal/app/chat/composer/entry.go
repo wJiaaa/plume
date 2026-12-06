@@ -55,6 +55,13 @@ func (pc paneComposer) scoped(name string) string {
 	return name
 }
 
+func composerColWidth(stageW float32, outer ui.Element) float32 {
+	if stageW > 0 {
+		return stageW
+	}
+	return outer.Bounds().W
+}
+
 func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 	if cp == nil {
 		cp = a.ActivePane()

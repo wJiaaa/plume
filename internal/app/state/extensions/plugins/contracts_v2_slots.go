@@ -5,6 +5,7 @@ package plugins
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -12,10 +13,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// RequestCardReq 描述插件接管人工审批或提问卡片（request_card）时的纯值上下文。
+// RequestCardReq 描述插件接管人工审批、提问或另开会话询问卡片（request_card）时的纯值上下文。
 type RequestCardReq struct {
+	PaneID                                                       string
 	SessionID, RequestID, CallID, Kind, ToolName, Title, Summary string
 	Payload                                                      json.RawMessage
+	ExtraCount                                                   int
+	ExpiresAt                                                    time.Time
 	Width, Height                                                float32
 	Popout                                                       bool
 	WindowID                                                     string

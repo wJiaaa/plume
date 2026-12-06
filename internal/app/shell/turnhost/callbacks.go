@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	chattools "plume/internal/app/chat/tools"
@@ -264,6 +265,15 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			cur.Retry = nil
 			d.MarkWaitingRetries(cur, "recovered")
 			state.CloseThinkingTimer(cur)
+			// 在工具开始时即更新当前步（不改写 LastToolFinishedAt），用与转录一致的「动词 + 对象」供 HandedOffStrip 实时展示。
+			d.View.LastToolName = cCopy.Name
+			d.View.LastToolSummary = chattools.SummarizeToolInput(cCopy.Name, cCopy.Input)
+			stepLbl := chattools.FormatToolCallLabel(&state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input}, true, d.ScopeCWD)
+			if stepLbl.Subject != "" {
+				d.View.ActiveToolStep = strings.TrimSpace(stepLbl.Verb + " " + stepLbl.Subject)
+			} else {
+				d.View.ActiveToolStep = strings.TrimSpace(stepLbl.Verb)
+			}
 			started := time.Now()
 			for _, tc := range cur.ToolCalls {
 				if tc.Id == cCopy.ID {

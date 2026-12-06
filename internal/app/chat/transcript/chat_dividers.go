@@ -63,39 +63,91 @@ func (a *view) buildPeerLetterMessageFor(c *ui.Context, cp *pane.ChatPane, msg *
 }
 
 func (a *view) buildDeliveryMessageFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32, p theme.Palette) {
-	if msg == nil || msg.Delivery == nil {
+	if msg == nil {
 		return
 	}
-	msgs := locales.In(c.Locale())
-	body := strings.TrimSpace(msg.SpokenText())
-	if body == "" {
-		body = strings.TrimSpace(msg.Text)
+	rawBody := strings.TrimSpace(msg.SpokenText())
+	if rawBody == "" {
+		rawBody = strings.TrimSpace(msg.Text)
 	}
+	parsedTitle, cleanBody, parsedReport := cards.StripSpawnedReportEnvelope(rawBody)
+	if msg.Delivery == nil && !parsedReport {
+		return
+	}
+	body := rawBody
+	if parsedReport {
+		body = cleanBody
+	}
+	msgs := locales.In(c.Locale())
 	paneID := ""
 	if cp != nil {
 		paneID = cp.ID
 	}
+	sid := paneSessionID(cp, view)
 	var onOpen func(string)
 	if a.host.OpenSession != nil {
 		onOpen = a.host.OpenSession
 	}
-	cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, cards.DeliveryRowSpec{
-		Key:           paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)),
-		PaneID:        paneID,
-		SessionID:     paneSessionID(cp, view),
-		MessageSeq:    msg.Seq,
-		DeliveryKind:  msg.Delivery.Kind,
-		SourceSession: msg.Delivery.SourceSession,
-		TargetSession: msg.Delivery.TargetSession,
-		ToolCallID:    msg.Delivery.ToolCallID,
-		Status:        msg.Delivery.Status,
-		Summary:       msg.Delivery.Summary,
-		Body:          body,
-		Details:       msg.Delivery.Details,
-		Width:         width,
-		Reduced:       a.ReduceMotion(c),
-		OnOpenSource:  onOpen,
-	})
+	spec := cards.DeliveryRowSpec{
+		Key:          paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)),
+		PaneID:       paneID,
+		SessionID:    sid,
+		MessageSeq:   msg.Seq,
+		Body:         body,
+		Width:        width,
+		Reduced:      a.ReduceMotion(c),
+		OnOpenSource: onOpen,
+	}
+	if msg.Delivery != nil {
+		spec.DeliveryKind = msg.Delivery.Kind
+		spec.SourceSession = msg.Delivery.SourceSession
+		spec.TargetSession = msg.Delivery.TargetSession
+		spec.ToolCallID = msg.Delivery.ToolCallID
+		spec.Status = msg.Delivery.Status
+		spec.Summary = msg.Delivery.Summary
+		spec.Details = msg.Delivery.Details
+	} else {
+		spec.DeliveryKind = "spawned_report"
+		spec.Status = "done"
+		spec.Summary = parsedTitle
+		spec.Title = parsedTitle
+	}
+	if spec.Summary == "" && parsedTitle != "" {
+		spec.Summary = parsedTitle
+	}
+	if spec.Title == "" && parsedTitle != "" {
+		spec.Title = parsedTitle
+	}
+	specs := cards.ExtractSpawnedReportSpecs(spec, rawBody)
+	for i := range specs {
+		if specs[i].SourceSession == "" && a.App != nil {
+			matchTitle := strings.TrimSpace(specs[i].Title)
+			if matchTitle == "" {
+				matchTitle = strings.TrimSpace(specs[i].Summary)
+			}
+			if matchTitle != "" {
+				for _, s := range a.Sessions {
+					if s.SpawnOriginID() != sid {
+						continue
+					}
+					if (s.SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(s.SpawnedFromMeta.Name), matchTitle)) ||
+						strings.EqualFold(strings.TrimSpace(s.Title), matchTitle) {
+						specs[i].SourceSession = s.ID
+						break
+					}
+				}
+			}
+		}
+	}
+	if len(specs) > 1 {
+		ui.Column(c.Key(spec.Key + "-multi")).FillWidth().Gap(4).Children(func() {
+			for _, sp := range specs {
+				cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, sp)
+			}
+		})
+		return
+	}
+	cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, specs[0])
 }
 
 func (a *view) buildToolCardReqFor(c *ui.Context, cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {

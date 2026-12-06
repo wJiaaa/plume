@@ -106,6 +106,9 @@ func (a *app) wireChatHosts() {
 		},
 	}
 	a.chat.cards = chattranscript.CardsHost{
+		BuildMarkdown: func(c *ui.Context, key, text, docDir string, p theme.Palette) {
+			chatmd.BuildDocumentMarkdown(s, &a.chat.markdown, c, key, text, docDir, p)
+		},
 		CarryOnSession:        a.turns.CarryOnSession,
 		ContinueCurrent:       continueCurrent,
 		ContinueSession:       continueSession,

@@ -11,6 +11,7 @@ import (
 
 // Host 定义交付卡片、工具媒体条、协作跳转与待办卡片所需的最小跨大域回调契约。
 type Host struct {
+	BuildMarkdown         func(c *ui.Context, key, text, docDir string, p theme.Palette)
 	CarryOnSession        func(sessionID, prompt string)
 	ContinueCurrent       func()
 	ContinueSession       func(sessionID string)

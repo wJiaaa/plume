@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/delivery"
@@ -304,6 +305,20 @@ func taskRowLook(st delivery.ChildTaskStatus, pal theme.Palette, tr sideMessages
 	default:
 		return icons.Clock, pal.InkFaint, string(st)
 	}
+}
+
+func (p *Plugin) resolveDispatchModelInfo(modelID string) (state.ComposerModel, bool) {
+	if p.app == nil {
+		return state.ComposerModel{}, false
+	}
+	if id := strings.TrimSpace(modelID); id != "" {
+		for _, m := range p.app.Models {
+			if m.Id == id || m.ModelID == id {
+				return m, true
+			}
+		}
+	}
+	return p.app.ActiveModel()
 }
 
 func (p *Plugin) modelDisplayLabel(modelID, fallback string) string {

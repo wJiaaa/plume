@@ -205,7 +205,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 							}
 							if it.Msg != nil && it.Msg.Peer != nil {
 								a.buildPeerLetterMessageFor(c, cp, it.Msg, p)
-							} else if it.Msg != nil && it.Msg.Delivery != nil {
+							} else if it.Msg != nil && (it.Msg.Delivery != nil || cards.IsSpawnedReportDelivery(it.Msg)) {
 								a.buildDeliveryMessageFor(c, view, cp, it.Msg, bubbleColMaxW, p)
 							} else if isChildFirstUserMsg(view, cp, it.Msg) && cp.Child.RenderFirstUserMsg(c, p, it.Msg.SpokenText(), it.Msg.Id, bubbleColMaxW) {
 							} else {

@@ -340,6 +340,11 @@ type SettingsContributor interface {
 	BuildSettingsBody(c *ui.Context, p theme.Palette, m locales.Messages)
 }
 
+// GeneralSettingsContributor 允许内置插件向「设置 › 常规」行为分组贡献原生配置行（对齐 Electron page: "general"）。
+type GeneralSettingsContributor interface {
+	BuildGeneralSettingsRows(c *ui.Context, p theme.Palette, m locales.Messages)
+}
+
 // SettingsOverlayContributor 是 SettingsContributor 的可选扩展，用于将插件设置页的下拉浮层、
 // 模态编辑器与确认弹窗挂载到宿主顶层 Overlay，防止外侧点击或 Escape 误关外层设置弹窗。
 type SettingsOverlayContributor interface {

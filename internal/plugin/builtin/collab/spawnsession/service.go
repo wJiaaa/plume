@@ -21,6 +21,8 @@ var (
 	ErrProposalLimitReached = errors.New("spawnsession: maximum own_initiative proposals per turn reached")
 	ErrProposalNotStartable = errors.New("spawnsession: proposal cannot be started")
 	ErrProposalStarted      = errors.New("spawnsession: proposal has already started")
+	ErrOfferExpired         = errors.New("spawnsession: offer expired")
+	ErrOfferDismissed       = errors.New("spawnsession: offer dismissed")
 )
 
 // Host 定义 L1 领域服务向 L3 宿主（或单测假宿主）请求的最小无 GUI 依赖能力集合。
@@ -45,10 +47,17 @@ type WorktreeLifecycleHost interface {
 	RemoveSessionWorktree(ctx context.Context, sessionID string) error
 }
 
+// OfferApprovalHost 为可选宿主扩展，使 initiation="offer" 接入宿主统一审批队列（侧栏黄点、运行行等待文案、桌面通知与 +N 排队）。
+type OfferApprovalHost interface {
+	OnOfferPending(offer PendingOffer)
+	OnOfferSettled(offerID string)
+}
+
 type offerWaiter struct {
-	offer  PendingOffer
-	respCh chan OfferDecision
-	done   bool
+	offer       PendingOffer
+	respCh      chan OfferDecision
+	done        bool
+	settledHost bool
 }
 
 type acceptedOffer struct {
@@ -67,6 +76,7 @@ type Service struct {
 	dismissed *DismissedStore
 
 	mu                sync.Mutex
+	offerTimeout      time.Duration
 	pendingArchive    map[string]bool
 	pendingOffers     map[string]*offerWaiter
 	sessionOfferID    map[string]string
@@ -75,6 +85,7 @@ type Service struct {
 	turnCauseSnap     map[string]delivery.TurnCause
 	peerReadOrigin    map[string]bool
 	startedByProposal map[string]string
+	withdrawnIDs      map[string]bool
 }
 
 // NewService 构造 plume.spawn-session L1 服务实例。
@@ -82,6 +93,7 @@ func NewService(host Host, initialDismissed []string, onDismissedChange func([]s
 	return &Service{
 		host:              host,
 		dismissed:         NewDismissedStore(initialDismissed, onDismissedChange),
+		offerTimeout:      DefaultOfferTimeout,
 		pendingArchive:    map[string]bool{},
 		pendingOffers:     map[string]*offerWaiter{},
 		sessionOfferID:    map[string]string{},
@@ -90,7 +102,18 @@ func NewService(host Host, initialDismissed []string, onDismissedChange func([]s
 		turnCauseSnap:     map[string]delivery.TurnCause{},
 		peerReadOrigin:    map[string]bool{},
 		startedByProposal: map[string]string{},
+		withdrawnIDs:      map[string]bool{},
 	}
+}
+
+// SetOfferTimeout 覆盖 initiation="offer" 的等待超时（测试可用；<=0 表示不自动超时）。
+func (s *Service) SetOfferTimeout(d time.Duration) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.offerTimeout = d
+	s.mu.Unlock()
 }
 
 // Dismissed 返回上限 200 条的持久化已忽略建议卡存储。
@@ -99,6 +122,34 @@ func (s *Service) Dismissed() *DismissedStore {
 		return nil
 	}
 	return s.dismissed
+}
+
+// MarkWithdrawn 记录被模型调用 dismiss_task 撤回的建议卡 ID，用于 UI 区分「已撤回」与用户手动「已收起」。
+func (s *Service) MarkWithdrawn(id string) {
+	if s == nil {
+		return
+	}
+	pid := strings.TrimSpace(id)
+	if pid == "" {
+		return
+	}
+	s.mu.Lock()
+	s.withdrawnIDs[pid] = true
+	s.mu.Unlock()
+}
+
+// IsWithdrawn 查询指定建议卡 ID 是否已被模型通过 dismiss_task 撤回。
+func (s *Service) IsWithdrawn(id string) bool {
+	if s == nil {
+		return false
+	}
+	pid := strings.TrimSpace(id)
+	if pid == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.withdrawnIDs[pid]
 }
 
 // Now 返回宿主注入时钟或当前系统时间。
@@ -251,8 +302,11 @@ func (s *Service) dispatchSpawnedReport(ctx context.Context, sid, stopReason str
 		return false
 	}
 	body := extractLastAssistantReply(recs)
-	if body == "" {
-		return false
+	status := "done"
+	incomplete := false
+	if stopReason != "done" {
+		status = "failed"
+		incomplete = true
 	}
 	if cause.IsZero() && countAssistantMessages(recs) <= 1 {
 		cause = delivery.TurnCause{By: delivery.CauseLaunch, SourceID: originID, PluginID: PluginID}
@@ -261,15 +315,35 @@ func (s *Service) dispatchSpawnedReport(ctx context.Context, sid, stopReason str
 	if hub == nil {
 		return false
 	}
+	waitingLabels := make([]string, 0, len(sibStatus.WaitingApproval))
+	for _, sib := range sibStatus.WaitingApproval {
+		lbl := strings.TrimSpace(sib.Label)
+		if lbl == "" {
+			lbl = sib.SessionID
+		}
+		if sib.SessionID != "" && !strings.Contains(lbl, sib.SessionID) {
+			lbl = fmt.Sprintf("%s（%s）", lbl, sib.SessionID)
+		}
+		waitingLabels = append(waitingLabels, lbl)
+	}
+	title := firstNonEmpty(strings.TrimSpace(sum.Title), spawnedSessionLabel(sum))
+	name := ""
+	if sum.SpawnedFromMeta != nil {
+		name = strings.TrimSpace(sum.SpawnedFromMeta.Name)
+	}
 	hub.EnqueueSpawnedReport(delivery.SpawnedReportItem{
-		ID:           fmt.Sprintf("rep-%s-%d", sid, s.Now().UnixNano()),
-		OriginID:     destID,
-		SpawnedID:    sid,
-		Title:        spawnedSessionLabel(sum),
-		Body:         truncateRunes(body, delivery.ReportMaxChars),
-		Wake:         delivery.ShouldWakeOrigin(cause, readOrigin, stopReason),
-		ApprovalTail: sibStatus.ApprovalTail,
-		QueuedAt:     s.Now(),
+		ID:            fmt.Sprintf("rep-%s-%d", sid, s.Now().UnixNano()),
+		OriginID:      destID,
+		SpawnedID:     sid,
+		Name:          name,
+		Title:         title,
+		Status:        status,
+		Incomplete:    incomplete,
+		Body:          delivery.ExcerptRunes(body, delivery.ReportMaxChars),
+		Wake:          delivery.ShouldWakeOrigin(cause, readOrigin, stopReason),
+		ApprovalTail:  sibStatus.ApprovalTail,
+		WaitingLabels: waitingLabels,
+		QueuedAt:      s.Now(),
 	})
 	return true
 }

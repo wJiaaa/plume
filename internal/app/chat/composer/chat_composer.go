@@ -93,11 +93,18 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 		stack := ui.Column(pc.key(c, "composer-stack")).Grow(1).MinWidth(0).MaxWidth(maxW).Gap(8)
 		stack.Children(func() {
 			if !centered && view != nil {
-				colW := stageW
-				if colW <= 0 {
-					colW = outer.Bounds().W
+				if !isChild {
+					cards.BuildHandedOffStripForSession(a.App, a.host.Cards, c, p, m, pc.cp.ID, pc.sid)
 				}
-				cards.BuildInlineTodoCard(a.App, a.host.Cards, c, view, colW, p)
+				cards.BuildInlineTodoCard(a.App, a.host.Cards, c, view, composerColWidth(stageW, outer), p)
+			}
+			if !isChild && !isPopout && a.IsActivePane(pc.cp) {
+				if a.host.BuildSetupStatusBar != nil {
+					a.host.BuildSetupStatusBar(c, p)
+				}
+				if a.host.BuildComposerExtWidgets != nil {
+					a.host.BuildComposerExtWidgets(c, p)
+				}
 			}
 			if a.RT != nil && a.RT.Plugins != nil {
 				a.RT.Plugins.BuildComposerAbove(c, p, m, stateplugins.ComposerAboveReq{
@@ -108,14 +115,6 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 					Focused:   a.IsActivePane(pc.cp) || pc.compHandle.FocusWithin(c),
 					IsChild:   isChild,
 				})
-			}
-			if !isChild && !isPopout && a.IsActivePane(pc.cp) {
-				if a.host.BuildSetupStatusBar != nil {
-					a.host.BuildSetupStatusBar(c, p)
-				}
-				if a.host.BuildComposerExtWidgets != nil {
-					a.host.BuildComposerExtWidgets(c, p)
-				}
 			}
 			chattools.BuildApprovalBannerFor(a.App, a.host.Tools, c, p, pc.cp)
 			if view != nil && len(view.Queue) > 0 {

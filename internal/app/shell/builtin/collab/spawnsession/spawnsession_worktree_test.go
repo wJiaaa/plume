@@ -57,6 +57,7 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 	}
 
 	inputRaw, _ := json.Marshal(map[string]any{
+		"initiation":   "own_initiative",
 		"title":        "并行重构",
 		"summary":      "拆分任务",
 		"use_worktree": true,
@@ -64,7 +65,7 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 
-	// 1. 非 Git 项目建议卡应隐藏 Git Worktree 开关。
+	// 1. 非 Git 项目建议卡应隐藏工作树图标开关。
 	plainTester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
 		pl.BuildToolCard(c, p, locales.In(c.Locale()), stateplugins.ToolCardReq{
@@ -72,14 +73,16 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 			CallID:    "call-plain",
 			ToolName:  domain.ToolSpawnSession,
 			Input:     inputRaw,
+			Done:      true,
 		})
 	}, 600, 360)
+	plainTester.SetLocale("zh-Hans")
 	plainTester.Frame()
-	if strings.Contains(strings.Join(plainTester.Texts(), "\n"), "Worktree") || strings.Contains(strings.Join(plainTester.Texts(), "\n"), "工作树") {
-		t.Fatalf("非 Git 项目建议卡不应展示 Worktree 开关，texts=%v", plainTester.Texts())
+	if err := plainTester.Click("工作树"); err == nil {
+		t.Fatalf("非 Git 项目建议卡不应展示工作树图标开关，texts=%v", plainTester.Texts())
 	}
 
-	// 2. Git 项目建议卡应展示 Worktree 开关。
+	// 2. Git 项目建议卡应展示纯图标工作树开关且可点击切换。
 	gitTester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(p.Shell)
 		pl.BuildToolCard(c, p, locales.In(c.Locale()), stateplugins.ToolCardReq{
@@ -87,12 +90,16 @@ func TestSpawnCardWorktreeSwitchOnlyForGitProjectsAndSubDirMapped(t *testing.T) 
 			CallID:    "call-git",
 			ToolName:  domain.ToolSpawnSession,
 			Input:     inputRaw,
+			Done:      true,
 		})
 	}, 600, 360)
+	gitTester.SetLocale("zh-Hans")
 	gitTester.Frame()
-	joined := strings.Join(gitTester.Texts(), "\n")
-	if !strings.Contains(joined, "Worktree") && !strings.Contains(joined, "工作树") {
-		t.Fatalf("Git 项目建议卡应展示 Worktree 开关，texts=%v", gitTester.Texts())
+	if err := gitTester.Click("工作树"); err != nil {
+		t.Fatalf("Git 项目建议卡应展示可点击的工作树图标开关：%v，texts=%v", err, gitTester.Texts())
+	}
+	if dr := pl.cardOpts["s-git:call-git"]; dr == nil || dr.useWorktree {
+		t.Fatalf("点击工作树图标开关后应从默认 true 切换为 false，got=%+v", dr)
 	}
 
 	// 3. 验证 hostAdapter 复用新 Worktree 引擎并完成子目录相对路径映射。
