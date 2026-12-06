@@ -164,13 +164,15 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 	}
 
 	padX := min(opts.PadLeft, opts.PadRight)
-	padY := min(opts.PadTop, opts.PadBottom)
-	useEditorPadding := padX > 0 && padY > 0
+	// MyGo richtext.resolve 将 Padding[1]==0 回退为默认 10px；用精确二进制极小值保留横向 padX（全宽与右滚动条槽），
+	// 上下留白交由外层 wrap，使裁剪盒紧贴纯文本视口、滚动时不侵入顶部圆角边框或底部留白。
+	const editorMinPadY float32 = 1.0 / 256.0
+	useEditorPadX := padX > 0
 
 	h := minH
 	if ch, ok := doc.ContentHeight(); ok {
-		if useEditorPadding {
-			ch -= 2 * padY
+		if useEditorPadX {
+			ch -= 2 * editorMinPadY
 		}
 		h = max(minH, min(ch, maxH))
 		st.LastHeight = h
@@ -193,8 +195,8 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 	svc := c.Services()
 
 	wrap := ui.Box(c.Key(key + "-wrap")).FillWidth().Bind(&st.wrapHandle)
-	if useEditorPadding {
-		wrap.Padding(opts.PadTop-padY, opts.PadRight-padX, opts.PadBottom-padY, opts.PadLeft-padX)
+	if useEditorPadX {
+		wrap.Padding(opts.PadTop, opts.PadRight-padX, opts.PadBottom, opts.PadLeft-padX)
 	} else {
 		wrap.Padding(opts.PadTop, opts.PadRight, opts.PadBottom, opts.PadLeft)
 	}
@@ -247,8 +249,8 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 	}
 
 	rtTheme := ComposerTheme(p, fontSize, resolvedCodeFont, opts.CodeFontSize)
-	if useEditorPadding {
-		rtTheme.Padding = [2]float32{padX, padY}
+	if useEditorPadX {
+		rtTheme.Padding = [2]float32{padX, editorMinPadY}
 	}
 
 	var ed ui.Element
@@ -346,20 +348,25 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 		SpansVersion: opts.TokensVersion ^ (opts.ChipsVersion << 11) ^ (st.chipsLayoutGen << 3),
 	}
 
+	focusHandle := opts.Handle
+	if focusHandle == nil {
+		focusHandle = &st.editorHandle
+	}
 	wrap.Children(func() {
-		if useEditorPadding {
-			ed = richtext.Editor(c.Key(key), doc, editorOpts).
-				Radius(0).Background(ui.Color{}).Border(0, ui.Color{}).MinHeight(0).
-				FillWidth().Height(h + 2*padY)
-		} else {
-			ed = richtext.EditorBase(c.Key(key), doc, editorOpts).FocusRing(false).FillWidth().Height(h)
-		}
-		if opts.AutoFocus {
-			ed.AutoFocus()
-		}
-		if opts.Handle != nil {
-			ed.Bind(opts.Handle)
-		}
+		// MyGo v0.10.0 的 e.Clip() 仅裁剪子节点而不裁剪 e.Draw(v.paint)，外包紧贴视口的裁剪盒防文本溢出。
+		ui.Box(c.Key(key + "-clip")).FillWidth().Clip().Children(func() {
+			if useEditorPadX {
+				ed = richtext.Editor(c.Key(key), doc, editorOpts).
+					Radius(0).Background(ui.Color{}).Border(0, ui.Color{}).MinHeight(0).
+					FillWidth().Height(h + 2*editorMinPadY)
+			} else {
+				ed = richtext.EditorBase(c.Key(key), doc, editorOpts).FocusRing(false).FillWidth().Height(h)
+			}
+			if opts.AutoFocus {
+				ed.AutoFocus()
+			}
+			ed.Bind(focusHandle)
+		})
 		if !ed.Focused() && modState.composing {
 			modState.composing = false
 		}
@@ -372,8 +379,8 @@ func View(c *ui.Context, st *State, value *string, p theme.Palette, opts Options
 			}
 		}
 	})
-	if wrap.Pressed() && !ed.Focused() && opts.Handle != nil {
-		opts.Handle.Focus(c)
+	if wrap.Pressed() && !ed.Focused() {
+		focusHandle.Focus(c)
 	}
 
 	wasInSync := doc.Version() == st.LastDocVersion

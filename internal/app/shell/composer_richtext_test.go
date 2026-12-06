@@ -515,3 +515,84 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 		t.Fatalf("独立窗发送后双窗输入均应清空：sw=%q main=%q", swDraft.Input, h.app.Composer.Input)
 	}
 }
+
+func countImageDiffPixels(a, b *image.RGBA, x0, y0, x1, y1 int) int {
+	ab := a.Bounds().Intersect(b.Bounds())
+	x0, y0 = max(ab.Min.X, x0), max(ab.Min.Y, y0)
+	x1, y1 = min(ab.Max.X, x1), min(ab.Max.Y, y1)
+	diff := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+				diff++
+			}
+		}
+	}
+	return diff
+}
+
+func TestComposerLongInputDoesNotOverflowCardBorder(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, t.TempDir())
+	now := time.Now().UnixMilli()
+	s1 := seedTestSession(t, h, "长文本溢出验证", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "ok"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	h.app.sessions.OpenSession(s1.ID)
+	h.applyUntil("加载会话", func() bool { return h.app.Views[s1.ID] != nil && !h.app.Views[s1.ID].Loading })
+	h.settle()
+	if err := h.tester.Click("消息"); err != nil {
+		t.Fatalf("聚焦输入框失败：%v", err)
+	}
+	h.tester.Frame()
+
+	// 8 行短文本占满 MaxLines 且不滚动，用作上下留白、卡片边框、工作区条与底部工具栏的基线像素。
+	h.app.Composer.PendingDraft = "1\n2\n3\n4\n5\n6\n7\n8"
+	h.app.Composer.PendingDraftSet = true
+	h.settle()
+	baseRect, ok := h.tester.Find("消息")
+	if !ok {
+		t.Fatal("未找到主输入框")
+	}
+	baseImg := h.tester.Image()
+
+	const longPrompt = "请为 Plume 设计一套温和、清晰、适合长时间阅读的数据皮肤，优先考虑我在这条消息里补充的风格偏好。" +
+		"请使用 skin_studio_theme 工具，action=\"apply\"，提供 name、base (light 或 dark) 和完整的 12 色 colors，" +
+		"把它保存为新作品并立即应用，不要只在回复中输出 JSON。colors 必须含 bgRoot、bgMain、bgSidebar、bgElevated、" +
+		"bgHover、bgActive、textPrimary、textSecondary、textTertiary、accent、accentDim、border，所有值都用 #RRGGBB。" +
+		"textPrimary 和 textSecondary 对全部六种背景的对比度至少为 4.5:1，textTertiary 至少为 3:1。如需进一步细化卡片/输入框/浮层分层、" +
+		"半透明悬停与描边、状态色、代码与语法高亮或圆角，可通过可选的 tokens 覆盖对应 SkinToken。想让窗口外圈有渐变底纹时，" +
+		"可以再给 backdrop：from、to 两个 #RRGGBB，文字对 from、to 也要满足同样的对比度。" +
+		"继续补充一段同段落的长说明，确保在宽屏下单一段落自然折行超过 10 行，同时覆盖滚到底部与滚回顶部的上下边界裁剪。"
+
+	h.app.Composer.PendingDraft = longPrompt
+	h.app.Composer.PendingDraftSet = true
+	h.app.Composer.PendingFocusEnd = true
+	h.settle()
+	longRect, ok := h.tester.Find("消息")
+	if !ok || longRect != baseRect {
+		t.Fatalf("长文本态输入框几何异常：ok=%v base=%+v long=%+v", ok, baseRect, longRect)
+	}
+	x0, x1 := int(longRect.X), int(longRect.X+longRect.W)
+	imgBottom := h.tester.Image()
+	if n := countImageDiffPixels(baseImg, imgBottom, x0, int(longRect.Y)-28, x1, int(longRect.Y)); n > 0 {
+		t.Errorf("滚到底部时文字侵入顶部留白或越过卡片边框：diffPixels=%d rect=%+v", n, longRect)
+	}
+	if n := countImageDiffPixels(baseImg, imgBottom, x0, int(longRect.Y+longRect.H), x1, int(longRect.Y+longRect.H)+40); n > 0 {
+		t.Errorf("滚到底部时文字侵入底部留白或工具栏：diffPixels=%d rect=%+v", n, longRect)
+	}
+
+	h.app.Composer.ComposerField.SetCaret(0)
+	h.settle()
+	imgTop := h.tester.Image()
+	if n := countImageDiffPixels(baseImg, imgTop, x0, int(longRect.Y)-28, x1, int(longRect.Y)); n > 0 {
+		t.Errorf("滚回顶部时文字侵入顶部留白或越过卡片边框：diffPixels=%d rect=%+v", n, longRect)
+	}
+	if n := countImageDiffPixels(baseImg, imgTop, x0, int(longRect.Y+longRect.H), x1, int(longRect.Y+longRect.H)+40); n > 0 {
+		t.Errorf("滚回顶部时文字侵入底部留白或工具栏：diffPixels=%d rect=%+v", n, longRect)
+	}
+}

@@ -25,6 +25,7 @@ type State struct {
 	hoveredChipID   string
 	contextChipID   string
 	wrapHandle      ui.Handle
+	editorHandle    ui.Handle
 	chipVisuals     map[string]*chipVisual
 	chipAttachments map[string]*richtext.Attachment
 	chipsLayoutGen  int
