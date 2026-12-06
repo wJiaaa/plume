@@ -207,7 +207,7 @@ func (m *SkillManager) SetPreferred(workspaceDir, skillName, chosenPath string) 
 	})
 }
 
-// DeleteSkill 将指定技能的整个目录移至废纸篓；严格拒绝删除未加载路径及插件/内置/Magpie 只读技能。
+// DeleteSkill 将指定技能的整个目录移至废纸篓；严格拒绝删除未加载路径及插件/内置/Magpie/符号链接只读技能。
 func (m *SkillManager) DeleteSkill(workspaceDir, skillMDPath string) error {
 	if m.Trash == nil {
 		return ErrTrashFuncMissing

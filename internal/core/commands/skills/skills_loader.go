@@ -125,10 +125,18 @@ func EnabledSkills(res SkillLoadResult) []Skill {
 	return out
 }
 
+func allowSkillDirSymlink(src SkillSource, allowAll bool) bool {
+	if allowAll {
+		return true
+	}
+	return src.Scope == SkillScopeUser || src.Scope == SkillScopeMagpie
+}
+
 func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []SkillDiagnostic) {
 	if strings.TrimSpace(src.Dir) == "" {
 		return nil, nil
 	}
+	allowDirSymlink := allowSkillDirSymlink(src, allowSymlinks)
 	if !allowSymlinks {
 		if baseDir := skillSourceAncestorBase(src); baseDir != "" {
 			if err := rejectSymlinkParentSegments(baseDir, src.Dir); err != nil {
@@ -143,13 +151,15 @@ func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []S
 	if err != nil {
 		return nil, nil
 	}
+	rootSymlink := false
 	if dirInfo.Mode()&os.ModeSymlink != 0 {
-		if !allowSymlinks {
+		if !allowDirSymlink {
 			return nil, []SkillDiagnostic{{Path: src.Dir, Problem: SkillProblemSymlink}}
 		}
 		if st, sErr := os.Stat(src.Dir); sErr != nil || !st.IsDir() {
 			return nil, nil
 		}
+		rootSymlink = true
 	} else if !dirInfo.IsDir() {
 		return nil, nil
 	}
@@ -174,8 +184,9 @@ func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []S
 		if lErr != nil {
 			continue
 		}
+		entrySymlink := false
 		if linfo.Mode()&os.ModeSymlink != 0 {
-			if !allowSymlinks {
+			if !allowDirSymlink {
 				diags = append(diags, SkillDiagnostic{Path: dir, Problem: SkillProblemSymlink})
 				continue
 			}
@@ -183,6 +194,7 @@ func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []S
 			if sErr != nil || !st.IsDir() {
 				continue
 			}
+			entrySymlink = true
 		} else if !linfo.IsDir() {
 			continue
 		}
@@ -204,6 +216,9 @@ func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []S
 
 		cand, fileDiags, ok := parseSkillDocument(src, entryName, dir, skillFile, string(rawBytes))
 		if ok {
+			if rootSymlink || entrySymlink {
+				cand.skill.ReadOnly = true
+			}
 			cands = append(cands, cand)
 		} else {
 			diags = append(diags, fileDiags...)
@@ -335,6 +350,9 @@ func buildCollections(visible []Skill) []CollectionSummary {
 		}
 		col.SkillPaths = append(col.SkillPaths, s.Path)
 		col.Total++
+		if !s.ReadOnly {
+			col.ReadOnly = false
+		}
 		if s.Enabled {
 			col.EnabledCnt++
 		} else {
