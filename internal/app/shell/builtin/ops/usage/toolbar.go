@@ -75,7 +75,7 @@ func (p *Plugin) buildProviderMenuItem(c *ui.Context, pal theme.Palette, value, 
 	}
 	p.hoverRow(pal, row, bg)
 	row.Children(func() {
-		ui.Text(c, label).FontSize(theme.FontSmall).TextColor(pal.Ink).NoWrap().Clip().Grow(1).MinWidth(0)
+		ui.Text(c, label).FontSize(theme.FontSmall).TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
 		if selected {
 			ui.Icon(c, icons.Check).Size(13, 13).TextColor(pal.Accent).Shrink(0)
 		}

@@ -80,7 +80,7 @@ func (p *Plugin) buildRightAssistantColumn(c *ui.Context, pal theme.Palette, m l
 					BorderWidth(0, 0, 1, 0).BorderColor(hp.LineSoft).Children(func() {
 					ui.Icon(hc, icons.Bot).Size(15, 15).TextColor(hp.Accent).Shrink(0)
 					ui.Text(hc, m.SshAssistantTitle()).FontSize(theme.FontSmall).FontWeight(theme.WeightSemibold).
-						TextColor(hp.Ink).Grow(1).MinWidth(0).NoWrap().Clip()
+						TextColor(hp.Ink).Grow(1).MinWidth(0).SingleLine()
 					action.IconButton(hc, hp, action.IconSpec{
 						Key:      "ssh-assistant-close",
 						Icon:     icons.Close,

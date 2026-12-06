@@ -45,7 +45,7 @@ func (p *Plugin) buildCenterTerminalPane(c *ui.Context, pal theme.Palette, m loc
 					bg = pal.Card
 				}
 				pill := ui.Row(c.Key("ssh-tab-"+cur.SessionID)).Height(theme.HeightCompact).Padding(0, theme.Space8).
-					Gap(theme.Space6).Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					Gap(theme.Space6).Radius(pal.RSM).AlignItems(ui.Center).MinWidth(0).Cursor(ui.CursorPointer)
 				if active {
 					pill.Background(bg).Border(1, pal.LineSoft)
 				} else if pill.Hovered() {
@@ -66,7 +66,7 @@ func (p *Plugin) buildCenterTerminalPane(c *ui.Context, pal theme.Palette, m loc
 						dotCol = pal.Danger
 					}
 					ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
-					ui.Text(c, cur.Name).FontSize(theme.FontLabel).TextColor(pal.Ink).NoWrap().Clip()
+					ui.Text(c, cur.Name).FontSize(theme.FontLabel).TextColor(pal.Ink).SingleLine().MinWidth(0)
 					action.IconButton(c, pal, action.IconSpec{
 						Key:      "ssh-tab-close-" + cur.SessionID,
 						Icon:     icons.Close,
@@ -180,7 +180,7 @@ func (p *Plugin) buildMetricsBar(c *ui.Context, pal theme.Palette, m locales.Mes
 	ui.Row(c.Key("ssh-metrics-bar")).FillWidth().Height(28).Padding(0, theme.Space12).Gap(theme.Space12).
 		AlignItems(ui.Center).Background(pal.Card).BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
 		ui.Text(c, fmt.Sprintf("%s@%s", tab.User, tab.Addr)).FontSize(theme.FontMicro).FontWeight(theme.WeightMedium).
-			TextColor(pal.Ink).NoWrap().Clip()
+			TextColor(pal.Ink).SingleLine().MinWidth(0)
 		if paused {
 			ui.Text(c, m.SshMetricsPaused()).FontSize(theme.FontMicro).TextColor(pal.InkFaint).NoWrap()
 			return

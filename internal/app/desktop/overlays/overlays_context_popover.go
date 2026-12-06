@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -38,6 +39,7 @@ type ctxPopoverHoverState struct {
 	cacheRowHandles map[string]*ui.Handle
 	mainBarHandle   ui.Handle
 	cacheBarHandle  ui.Handle
+	memoryFilesOpen bool
 }
 
 func (s *ctxPopoverHoverState) handleFor(cache bool, key string) *ui.Handle {
@@ -62,6 +64,7 @@ type ctxPopoverView struct {
 	st          *ctxPopoverHoverState
 	info        state.ContextUsageInfo
 	reduced     bool
+	onOpenFile  func(path, title string)
 	mainSegs    []display.BarSegment
 	cacheReused int
 	newInput    int
@@ -108,7 +111,16 @@ func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
 		},
 		Body: func(card ui.Element) {
 			st := ui.Local(card, "ctx-popover-hover", func() ctxPopoverHoverState { return ctxPopoverHoverState{} })
-			v := &ctxPopoverView{p: p, m: m, st: st, info: info, reduced: reduced}
+			v := &ctxPopoverView{
+				p: p, m: m, st: st, info: info, reduced: reduced,
+				onOpenFile: func(path, title string) {
+					if a.host.OpenMemoryFilePreview != nil {
+						a.Overlays.ContextMenuOpen = false
+						a.ClearAnchorPane()
+						a.host.OpenMemoryFilePreview(path, title)
+					}
+				},
+			}
 			v.prepareSegments()
 			v.resolveHoverTargets(c, card)
 			v.render(c, card)
@@ -213,6 +225,12 @@ func (v *ctxPopoverView) render(c *ui.Context, card ui.Element) {
 		if v.info.Measured && v.stepTotal > 0 {
 			v.renderCacheSection(c, card)
 		}
+		if v.info.Ratio >= 0.80 {
+			ui.Box(c.Key("ctx-near-limit")).FillWidth().Padding(theme.Space6, 8, 0, 8).
+				BorderWidth(1, 0, 0, 0).BorderColor(v.p.LineSoft).Children(func() {
+				ui.Text(c, v.m.ContextNearLimit()).FontSize(theme.FontCaption).TextColor(v.p.Warning).Wrap()
+			})
+		}
 	})
 }
 
@@ -260,6 +278,10 @@ func (v *ctxPopoverView) renderLegendList(c *ui.Context) {
 	ui.Column(c).FillWidth().Gap(1).Children(func() {
 		if len(v.info.Segments) > 0 {
 			for _, seg := range v.info.Segments {
+				if seg.Key == "memoryFiles" && len(v.info.MemoryFiles) > 0 {
+					v.renderMemoryFilesSegment(c, seg.Tokens)
+					continue
+				}
 				v.renderMetricRow(c, "ctx-seg-"+seg.Key, v.st.handleFor(false, seg.Key),
 					ctxSwatchSquare, kit.ContextSegmentColor(seg.Key, v.p),
 					popoverSegmentLabel(v.m, seg.Key), seg.Tokens, v.info.WindowTotal, v.activeMain, seg.Key)
@@ -316,7 +338,14 @@ func (v *ctxPopoverView) animateBarOpacities(card ui.Element, prefix string, seg
 }
 
 func (v *ctxPopoverView) renderMetricRow(c *ui.Context, key string, handle *ui.Handle, kind ctxSwatchKind, col ui.Color, label string, tokens, total int, activeKey, selfKey string) {
+	v.renderMetricRowEl(c, key, handle, kind, col, label, tokens, total, activeKey, selfKey, false)
+}
+
+func (v *ctxPopoverView) renderMetricRowEl(c *ui.Context, key string, handle *ui.Handle, kind ctxSwatchKind, col ui.Color, label string, tokens, total int, activeKey, selfKey string, expandable bool) ui.Element {
 	row := ui.Row(c.Key(key)).FillWidth().Padding(5, 8).Radius(v.p.RBtn).AlignItems(ui.Center).Gap(theme.Space8).Bind(handle)
+	if expandable {
+		row.Cursor(ui.CursorPointer)
+	}
 
 	opTarget := float32(1)
 	if activeKey != "" && activeKey != selfKey {
@@ -335,6 +364,13 @@ func (v *ctxPopoverView) renderMetricRow(c *ui.Context, key string, handle *ui.H
 	row.Children(func() {
 		buildContextSwatch(c, v.p, kind, col)
 		ui.Text(c, label).FontSize(theme.FontControl).TextColor(v.p.Ink).SingleLine()
+		if expandable {
+			ic := icons.Chevron
+			if v.st.memoryFilesOpen {
+				ic = icons.ChevronDown
+			}
+			ui.Icon(c, ic).Size(12, 12).TextColor(v.p.InkFaint).Shrink(0)
+		}
 		ui.Spacer(c)
 		ui.Row(c).Width(ctxTokenColWidth).Justify(ui.End).Shrink(0).Children(func() {
 			ui.Text(c, kit.FormatTokens(tokens)).FontSize(theme.FontSmall).TextColor(v.p.InkMuted).FontFeatures("tnum").SingleLine()
@@ -343,56 +379,5 @@ func (v *ctxPopoverView) renderMetricRow(c *ui.Context, key string, handle *ui.H
 			ui.Text(c, formatContextPercent(tokens, total)).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(v.p.Ink).FontFeatures("tnum").SingleLine()
 		})
 	})
-}
-
-func buildContextSwatch(c *ui.Context, p theme.Palette, kind ctxSwatchKind, col ui.Color) {
-	switch kind {
-	case ctxSwatchFreeSquare:
-		ui.Box(c).Size(ctxSwatchSlotSize, ctxSwatchSlotSize).Radius(3).
-			Background(p.Ink.Alpha(0.10)).Border(1, p.Ink.Alpha(0.24)).Shrink(0)
-	case ctxSwatchCircle:
-		ui.Box(c).Size(ctxSwatchSlotSize, ctxSwatchSlotSize).Center().Shrink(0).Children(func() {
-			ui.Box(c).Size(8, 8).Radius(4).Background(col)
-		})
-	default:
-		ui.Box(c).Size(ctxSwatchSlotSize, ctxSwatchSlotSize).Radius(3).Background(col).Shrink(0)
-	}
-}
-
-func pointInRect(x, y float32, r ui.Rect) bool {
-	return r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
-}
-
-func formatContextPercent(part, total int) string {
-	if total <= 0 || part <= 0 {
-		return "0.0%"
-	}
-	pct := min(100.0, (float64(part)/float64(total))*100)
-	if pct < 0.05 {
-		return "<0.1%"
-	}
-	return fmt.Sprintf("%.1f%%", pct)
-}
-
-func popoverSegmentLabel(m locales.Messages, key string) string {
-	switch key {
-	case "systemPrompt":
-		return m.ContextSegSystem()
-	case "memoryFiles":
-		return m.ContextSegMemoryFiles()
-	case "tools":
-		return m.ContextSegTools()
-	case "subagents":
-		return m.ContextSegSubagents()
-	case "plugins":
-		return m.ContextSegPlugins()
-	case "mcpTools":
-		return m.ContextSegMCPTools()
-	case "skills":
-		return m.ContextSegSkills()
-	case "messages":
-		return m.ContextSegMessages()
-	default:
-		return m.ContextSegFree()
-	}
+	return row
 }

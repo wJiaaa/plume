@@ -72,9 +72,9 @@ func (p *Plugin) buildKPIGrid(c *ui.Context, pal theme.Palette, m locales.Messag
 			ui.Column(c.Key("usage-kpi-"+item.key)).Grow(1).Basis(126).MinWidth(120).
 				Padding(theme.Space12).Gap(theme.Space4).Radius(pal.RCard).
 				Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-				ui.Text(c, item.title).FontSize(theme.FontLabel).TextColor(pal.InkMuted).NoWrap().Clip()
-				ui.Text(c, item.value).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(item.accent).NoWrap().Clip()
-				ui.Text(c, item.sub).FontSize(theme.FontMicro).TextColor(pal.InkFaint).NoWrap().Clip()
+				ui.Text(c, item.title).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
+				ui.Text(c, item.value).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(item.accent).SingleLine()
+				ui.Text(c, item.sub).FontSize(theme.FontMicro).TextColor(pal.InkFaint).SingleLine()
 			})
 		}
 	})
@@ -114,7 +114,7 @@ func (p *Plugin) buildCacheMissCard(c *ui.Context, pal theme.Palette, m locales.
 				barFill := max(float32(0.02), float32(st.Share))
 				ui.Column(c.Key(fmt.Sprintf("usage-miss-row-%d", i))).FillWidth().Gap(theme.Space4).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-						ui.Text(c, label).FontSize(theme.FontSmall).TextColor(pal.Ink).Grow(1).MinWidth(0).NoWrap().Clip()
+						ui.Text(c, label).FontSize(theme.FontSmall).TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
 						ui.Text(c, fmt.Sprintf("%dx · %s (%.1f%%) · +%s",
 							st.Count, formatCompactInt(st.MissTokens), st.Share*100, formatCost(st.MissCost, false),
 						)).FontSize(theme.FontCaption).TextColor(pal.InkMuted).NoWrap().Shrink(0)

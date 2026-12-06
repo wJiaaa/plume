@@ -313,3 +313,138 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 		t.Fatalf("移出悬停后「对话消息」应恢复静息态亮度（像素差=%.2f）", diff)
 	}
 }
+
+func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	s, err := h.store.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	longPath := "/workspace/Documents/plume-project/very-deep-subdirectory/plume/AGENTS.md"
+	shortPath := "CLAUDE.md"
+	view := &state.SessionView{
+		Id:            s.ID,
+		GroupExpanded: map[string]bool{},
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: "检查规则文件", Done: true, CreatedAt: now},
+			{
+				Id: 2, Seq: 1, Mine: false, Text: "完成。", Done: true,
+				CreatedAt: now, FinishedAt: now,
+				Usage: &llm.Usage{Input: 1200, Output: 0, CacheRead: 9800, Total: 11000},
+			},
+		},
+		ContextEstimate: &session.ContextEstimate{
+			Messages:     3200,
+			Conventions:  7800,
+			SystemPrompt: 1200,
+			MemoryFiles: []session.MemoryFileToken{
+				{Path: longPath, Tokens: 4600},
+				{Path: shortPath, Tokens: 3200},
+			},
+		},
+	}
+	h.app.Views[s.ID] = view
+	h.app.CurrentID = s.ID
+	h.app.Models = []state.ComposerModel{
+		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
+	}
+	h.app.ModelIdx = 0
+	h.settle()
+
+	h.app.Overlays.ContextMenuOpen = true
+	for range 25 {
+		h.tester.Advance(20 * time.Millisecond)
+		h.tester.Frame()
+	}
+	h.settle()
+
+	m := locales.In("zh")
+	rulesRect, ok := h.tester.Find(m.ContextSegMemoryFiles())
+	if !ok {
+		t.Fatalf("找不到「规则」分段行，画面=%q", h.tester.Texts())
+	}
+	// 点击「规则」行展开记忆文件列表，随后移出指针以在无 hover 底色下采样真渲染像素。
+	h.tester.ClickAt(rulesRect.X+rulesRect.W/2, rulesRect.Y+rulesRect.H/2)
+	h.tester.Move(2, 2)
+	for range 25 {
+		h.tester.Advance(20 * time.Millisecond)
+		h.tester.Frame()
+	}
+	h.settle()
+
+	longRect, okLong := h.tester.Find(longPath)
+	longTokRect, okLongTok := h.tester.Find("4.6k")
+	shortTokRect, okShortTok := h.tester.Find("3.2k")
+	pctRect, okPct := h.tester.Find("1.5%")
+	if !okLong || !okLongTok || !okShortTok || !okPct {
+		t.Fatalf("找不到展开后的规则明细元素：long=%v longTok=%v shortTok=%v pct=%v，画面=%q",
+			okLong, okLongTok, okShortTok, okPct, h.tester.Texts())
+	}
+
+	if longRect.X+longRect.W+2 > longTokRect.X {
+		t.Errorf("长路径框不应与右侧 token 框重叠：long=%+v tok=%+v", longRect, longTokRect)
+	}
+	// 1. 右侧 token 文本不得被超长路径挤压变窄。
+	if diff := math.Abs(float64(longTokRect.W - shortTokRect.W)); diff > 1.0 {
+		t.Errorf("长路径行右侧 token 宽度不应被压缩：longTokW=%.2f shortTokW=%.2f", longTokRect.W, shortTokRect.W)
+	}
+	// 2. 子行右侧 token 右边缘应与父行百分比右边缘对齐。
+	longTokRight := longTokRect.X + longTokRect.W
+	pctRight := pctRect.X + pctRect.W
+	if diff := math.Abs(float64(longTokRight - pctRight)); diff > 1.5 {
+		t.Errorf("规则明细右侧 token 应与父行右边缘对齐：tokRight=%.2f pctRight=%.2f", longTokRight, pctRight)
+	}
+
+	// 3. 真渲染像素校验：两段文字均已绘出，且两者间隙带内不得出现路径字形溢出像素。
+	img := h.tester.Image()
+	bgX := max(0, int(math.Floor(float64(longRect.X)))-8)
+	bgY := int(math.Floor(float64(longRect.Y + longRect.H/2)))
+	bg := img.RGBAAt(bgX, bgY)
+	maxChanDiff := func(x, y int) int {
+		px := img.RGBAAt(x, y)
+		dr := int(px.R) - int(bg.R)
+		if dr < 0 {
+			dr = -dr
+		}
+		dg := int(px.G) - int(bg.G)
+		if dg < 0 {
+			dg = -dg
+		}
+		db := int(px.B) - int(bg.B)
+		if db < 0 {
+			db = -db
+		}
+		return max(dr, max(dg, db))
+	}
+	regionPeakDiff := func(x0, y0, x1, y1 int) int {
+		peak := 0
+		for y := y0; y <= y1; y++ {
+			for x := x0; x <= x1; x++ {
+				if d := maxChanDiff(x, y); d > peak {
+					peak = d
+				}
+			}
+		}
+		return peak
+	}
+
+	y0 := int(math.Floor(float64(longRect.Y)))
+	y1 := int(math.Ceil(float64(longRect.Y + longRect.H)))
+	if peak := regionPeakDiff(int(longRect.X), y0, int(longRect.X+longRect.W)-1, y1); peak < 25 {
+		t.Fatalf("正向校验失败：左侧路径区域未检测到前景文字像素（peak=%d）", peak)
+	}
+	if peak := regionPeakDiff(int(longTokRect.X), y0, int(longTokRect.X+longTokRect.W)-1, y1); peak < 25 {
+		t.Fatalf("正向校验失败：右侧 token 区域未检测到前景文字像素（peak=%d）", peak)
+	}
+	gapX0 := int(math.Ceil(float64(longRect.X+longRect.W))) + 1
+	gapX1 := int(math.Floor(float64(longTokRect.X))) - 1
+	if gapX1 < gapX0 {
+		t.Fatalf("路径与右侧 token 之间缺少可见间隙：gap=[%d,%d] long=%+v tok=%+v", gapX0, gapX1, longRect, longTokRect)
+	}
+	if peak := regionPeakDiff(gapX0, y0, gapX1, y1); peak > 4 {
+		t.Fatalf("路径文字向右溢出进入与 token 之间的间隙带（peak=%d, gap=[%d,%d], long=%+v, tok=%+v）",
+			peak, gapX0, gapX1, longRect, longTokRect)
+	}
+}

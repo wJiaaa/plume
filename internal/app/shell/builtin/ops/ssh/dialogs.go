@@ -201,7 +201,7 @@ func (p *Plugin) buildImportPreviewRow(c *ui.Context, pal theme.Palette, idx int
 			},
 		})
 		ui.Text(c, fmt.Sprintf("#%d %s (%s@%s)", row.RowNum, row.Name, row.User, domain.JoinEndpoint(row.Address, row.Port))).
-			FontSize(theme.FontCaption).TextColor(pal.Ink).Grow(1).MinWidth(0).NoWrap().Clip()
+			FontSize(theme.FontCaption).TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
 		if row.Reason != "" {
 			tone := display.BadgeDanger
 			if row.Duplicate {
