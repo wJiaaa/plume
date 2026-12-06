@@ -1,0 +1,202 @@
+package cards
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/core/workspace/filechanges"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+func saveDeliveryTestPNG(t *testing.T, dir, name string, tt *ui.Tester) {
+	t.Helper()
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
+	outDir := strings.TrimSpace(os.Getenv("PLUME_DELIVERY_VISUAL_DIR"))
+	dataDir := t.TempDir()
+	ws := t.TempDir()
+	mgr := filechanges.NewManager(dataDir)
+
+	specs := []struct {
+		rel    string
+		before string
+		after  string
+	}{
+		{"cfg/app.toml", "mode = 'dev'\n", "mode = 'prod'\nport = 8080\n"},
+		{"internal/app/chat/delivery.go", "package chat\n\nfunc old() {}\n", "package chat\n\nfunc next() {}\nfunc extra() {}\n"},
+		{"internal/ui/tokens/icons.go", "package icons\n", "package icons\nvar FileDiff = 1\n"},
+		{"README.md", "# Plume\nold line\n", "# Plume\nnew line\n"},
+	}
+	var toolCalls []*state.ToolCallEntry
+	var firstPath string
+	for i, s := range specs {
+		abs := filepath.Join(ws, s.rel)
+		if i == 0 {
+			firstPath = abs
+		}
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(s.before), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rel, bPtr, bStat, warn, err := mgr.CaptureBeforeToolWrite(abs, dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(s.after), 0o644); err != nil {
+			rel()
+			t.Fatal(err)
+		}
+		ref := mgr.RecordAfterToolWrite("sess-vis", ws, abs, bPtr, bStat, s.after, warn)
+		rel()
+		toolCalls = append(toolCalls, &state.ToolCallEntry{Id: s.rel, Name: "write", Done: true, Changes: ref})
+	}
+
+	view := &state.SessionView{
+		Id: "sess-vis",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: "请修改 4 个文件", Done: true},
+			{Id: 2, Seq: 1, Done: true, ToolCalls: toolCalls},
+			{Id: 3, Seq: 2, Text: "已完成。", Done: true},
+		},
+	}
+	a := &state.App{
+		DataDir:   dataDir,
+		CurrentID: "sess-vis",
+		Views:     map[string]*state.SessionView{"sess-vis": view},
+		RT:        &state.Runtime{},
+	}
+	a.AgentRuntime.Workflow.FileChanges = mgr
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.Sessions = []session.Summary{{ID: "sess-vis", CWD: ws}}
+
+	host := &Host{
+		OpenReviewPanel:     func(*ui.Context, string, string, string, string, string, filechanges.Summary) {},
+		RequestDeliveryUndo: func(string, string, string, string, []string) {},
+	}
+	dark := false
+	turnMsgs := view.Messages[1:]
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.PlumePalette(dark, theme.AccentBlue, 0)
+		ui.Column(c).Fill().Background(p.Shell).Padding(240, 28, 24, 28).Children(func() {
+			BuildDeliveryCard(a, host, c, view, "delivery-t1-3", turnMsgs, p)
+		})
+	}, 720, 480)
+	tt.Frame()
+	saveDeliveryTestPNG(t, outDir, "01_light_collapsed", tt)
+
+	m := locales.In("")
+	undoRect, okUndo := tt.Find(m.DeliveryUndoButton())
+	reviewRect, okReview := tt.Find(m.DeliveryReviewButton())
+	if !okUndo || !okReview || !(undoRect.X < reviewRect.X) {
+		t.Fatalf("顶栏应先「撤销」再「审核」，undo=%+v(%v) review=%+v(%v) texts=%q", undoRect, okUndo, reviewRect, okReview, tt.Texts())
+	}
+	for _, badge := range []string{"M", "A", "D"} {
+		if slices.Contains(tt.Texts(), badge) {
+			t.Fatalf("文件行不应渲染多余的 %s 状态字母徽标，texts=%q", badge, tt.Texts())
+		}
+	}
+
+	// 悬停第一行满 700ms 后，预览弹层应出现在文件行正上方（Y < rowRect.Y）。
+	firstRow, okRow := tt.Find("README.md")
+	if !okRow {
+		t.Fatalf("找不到首行 README.md，texts=%q", tt.Texts())
+	}
+	tt.Move(firstRow.X+firstRow.W/2, firstRow.Y+firstRow.H/2)
+	tt.Frame()
+	tt.Advance(750 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	saveDeliveryTestPNG(t, outDir, "02_light_hover_popover", tt)
+	entry := a.AgentRuntime.Workflow.Delivery.Entry(view.UiKey() + ":delivery-t1-3")
+	if entry.PreviewPath == "" {
+		t.Fatalf("悬停 750ms 后应弹出 Diff 预览弹层")
+	}
+	if popUndo, okPopUndo := tt.Find(m.DeliveryUndoFileTip()); okPopUndo && !(popUndo.Y < firstRow.Y) {
+		t.Fatalf("Diff 预览弹层应弹在文件行正上方，popUndo=%+v row=%+v", popUndo, firstRow)
+	}
+	// 移走鼠标关闭弹层，避免挡住后续展开按钮点击。
+	tt.Move(2, 2)
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+
+	// 展开更多文件 + 切深色主题。
+	if err := tt.Click(m.DeliveryShowMoreFiles(1)); err != nil {
+		t.Fatalf("点击展开其余文件失败：%v", err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	saveDeliveryTestPNG(t, outDir, "03_light_expanded", tt)
+
+	dark = true
+	tt.SetDark(true)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	saveDeliveryTestPNG(t, outDir, "04_dark_expanded", tt)
+
+	// 外部修改文件导致部分文件不可撤时，隐藏顶栏「撤销」按钮，保留「审核」。
+	if err := os.WriteFile(firstPath, []byte("mode = 'external'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.AgentRuntime.Workflow.Delivery.Bump()
+	tt.Frame()
+	saveDeliveryTestPNG(t, outDir, "05_dark_no_undo", tt)
+	if tt.HasText(m.DeliveryUndoButton()) {
+		t.Fatalf("存在不可撤销文件时顶栏应隐藏「撤销」，texts=%q", tt.Texts())
+	}
+	if !tt.HasText(m.DeliveryReviewButton()) {
+		t.Fatalf("存在不可撤销文件时顶栏应保留「审核」，texts=%q", tt.Texts())
+	}
+
+	// 零净文件变更但含警告时，BuildDeliveryCard 必须不渲染任何内容。
+	warnMsgs := []*state.ChatMessage{
+		{
+			Id: 10, Seq: 0, Done: true,
+			ToolCalls: []*state.ToolCallEntry{
+				{Id: "w1", Name: "bash", Done: true, Changes: &llm.FileChangeRef{
+					IDs:     []string{"00000000-0000-4000-8000-000000000001"},
+					Warning: "命令执行前已有超过 200 个未提交改动文件",
+				}},
+			},
+		},
+	}
+	ttWarn := ui.NewTester(func(c *ui.Context) {
+		p := kit.PlumePalette(false, theme.AccentBlue, 0)
+		BuildDeliveryCard(a, host, c, view, "delivery-warn-only", warnMsgs, p)
+	}, 640, 200)
+	ttWarn.Frame()
+	if len(ttWarn.Texts()) != 0 {
+		t.Fatalf("零净文件变更但带警告时不应渲染交付卡，texts=%q", ttWarn.Texts())
+	}
+}

@@ -129,7 +129,8 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 		Id: sess.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "修改五个文件", Done: true},
-			{Id: 2, Seq: 1, Text: "已修改 5 个文件。", Done: true, ToolCalls: toolCalls},
+			{Id: 2, Seq: 1, Done: true, ToolCalls: toolCalls},
+			{Id: 3, Seq: 2, Text: "已修改 5 个文件。", Done: true},
 		},
 	}
 	h.app.Views[sess.ID] = view

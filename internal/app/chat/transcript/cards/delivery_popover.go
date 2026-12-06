@@ -2,7 +2,9 @@
 package cards
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -16,7 +18,6 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -58,7 +59,7 @@ func updateDeliveryHoverState(c *ui.Context, entry *statewf.DeliveryEntry, hover
 	entry.HoverSince = time.Time{}
 }
 
-func buildDeliveryDiffPopover(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, f filechanges.ChangedFile, diffCacheKey *string, now time.Time, p theme.Palette, m locales.Messages) {
+func buildDeliveryDiffPopover(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, f filechanges.ChangedFile, diffCacheKey *string, now time.Time, detailSize, captionSize float32, p theme.Palette, m locales.Messages) {
 	anchor := entry.RowHandles[f.Path]
 	if anchor == nil {
 		return
@@ -81,12 +82,17 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, c *ui.Context, entry *state
 	ds.Indicators = a.Prefs.DiffIndicators()
 	ds.Wrap = a.Prefs.DiffWrapEnabled()
 
+	popW := anchorEl.Bounds().W
+	if popW <= 0 {
+		popW = 480
+	}
+
 	ui.Overlay(c, func() {
-		pop := ui.Column(c.Key("delivery-pop-"+entry.TurnKey)).Width(480).MaxHeight(360).
+		pop := ui.Column(c.Key("delivery-pop-"+entry.TurnKey)).Width(popW).MaxHeight(420).
 			Radius(p.RCard).Background(p.Float).Border(1, p.LineFloat).Clip().
-			AttachTo(anchorEl, ui.AnchorTopEnd, ui.AnchorTopStart).
-			AttachEdgeMargin(kit.PopoverEdgeMargin).AttachedOrigin().Margin(0, 0, 0, 8)
-		p.Motion(pop, kit.PopoverMotion(kit.PopoverRight))
+			AttachTo(anchorEl, ui.AnchorTopStart, ui.AnchorBottomStart).
+			AttachEdgeMargin(kit.PopoverEdgeMargin).AttachedOrigin().Margin(0, 0, 6, 0)
+		p.Motion(pop, kit.PopoverMotion(kit.PopoverTop))
 		kit.ApplyPopoverShadow(pop, p)
 
 		popHovered := pop.Hovered()
@@ -114,30 +120,34 @@ func buildDeliveryDiffPopover(a *state.App, h *Host, c *ui.Context, entry *state
 		}
 
 		pop.Children(func() {
-			ui.Row(c).Shrink(0).FillWidth().Height(32).Padding(0, 8, 0, 10).Gap(6).AlignItems(ui.Center).
+			ui.Row(c).Shrink(0).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-				ui.Text(c, f.DisplayPath).FontSize(12).FontWeight(500).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-				diffstream.StatRow(c, p, f.Added, f.Removed, false)
-				if f.CanUndo && h.RequestDeliveryUndo != nil {
+				buildDeliveryFileName(c, f.DisplayPath, detailSize, p)
+				buildDeliveryCounts(c, p, f.Added, f.Removed, captionSize)
+				if h.RequestDeliveryUndo != nil {
+					tip := m.DeliveryUndoFileTip()
+					if !f.CanUndo && f.UndoReason != "" {
+						tip = f.UndoReason
+					}
 					action.IconButton(c, p, action.IconSpec{
 						Key:        "delivery-pop-undo-" + entry.TurnKey,
-						Icon:       icons.Undo,
+						Icon:       icons.Undo2,
 						Label:      m.DeliveryUndoButton(),
-						Tooltip:    m.DeliveryUndoFileTip(),
+						Tooltip:    tip,
 						Size:       22,
-						IconSize:   12,
+						IconSize:   14,
 						Radius:     p.RBtn,
-						Disabled:   entry.Undoing,
+						Disabled:   entry.Undoing || !f.CanUndo,
 						ShrinkZero: true,
 						OnClick: func() {
-							entry.PreviewPath = ""
+							clearDeliveryHover(entry)
 							h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
 						},
 					})
 				}
 			})
 			layout.NativeScroll(c, p, "delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
-				MaxHeight:   318,
+				MaxHeight:   372,
 				GuardNested: true,
 				TopInset:    4,
 				BottomInset: 4,
@@ -231,4 +241,45 @@ func findChangedFile(files []filechanges.ChangedFile, path string) (filechanges.
 		}
 	}
 	return filechanges.ChangedFile{}, false
+}
+
+// buildDeliveryFileName 按旧版 FileName 渲染「dir/」(InkMuted) +「name」(Ink) 紧密拼接的单行路径。
+func buildDeliveryFileName(c *ui.Context, displayPath string, fontSize float32, p theme.Palette) {
+	dir, name := splitFileDisplay(displayPath)
+	ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Clip().Children(func() {
+		if dir != "" {
+			ui.Text(c, dir+"/").FontSize(fontSize).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, name).FontSize(fontSize).TextColor(p.Ink).SingleLine().Shrink(0)
+		} else {
+			ui.Text(c, name).FontSize(fontSize).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+		}
+	})
+}
+
+// buildDeliveryCounts 按旧版 Counts 渲染界面字体 + tnum 的 +added / −removed 统计。
+func buildDeliveryCounts(c *ui.Context, p theme.Palette, added, removed int, fontSize float32) {
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(5).Children(func() {
+		ui.Text(c, fmt.Sprintf("+%d", added)).FontSize(fontSize).FontFeatures("tnum").TextColor(p.Ok).SingleLine()
+		ui.Text(c, fmt.Sprintf("−%d", removed)).FontSize(fontSize).FontFeatures("tnum").TextColor(p.Danger).SingleLine()
+	})
+}
+
+func clearDeliveryHover(entry *statewf.DeliveryEntry) {
+	if entry == nil {
+		return
+	}
+	entry.HoverPath = ""
+	entry.HoverSince = time.Time{}
+	entry.LeaveSince = time.Time{}
+	entry.PreviewPath = ""
+	entry.PreviewFocus = false
+}
+
+func splitFileDisplay(rel string) (dir, name string) {
+	slash := filepath.ToSlash(rel)
+	idx := strings.LastIndex(slash, "/")
+	if idx < 0 {
+		return "", slash
+	}
+	return slash[:idx], slash[idx+1:]
 }

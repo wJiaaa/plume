@@ -244,3 +244,115 @@ func isSafeCopyOutFlag(opt string) bool {
 	}
 	return true
 }
+
+var (
+	gitConfigReadActions = map[string]bool{
+		"--get": true, "--get-all": true, "--get-regexp": true,
+		"--get-urlmatch": true, "--get-color": true, "--get-colorbool": true,
+		"--list": true, "-l": true,
+	}
+	gitConfigReadFlags = map[string]bool{
+		"--local": true, "--global": true, "--system": true, "--worktree": true,
+		"--show-origin": true, "--show-scope": true, "--includes": true, "--no-includes": true,
+		"--null": true, "-z": true, "--name-only": true, "--fixed-value": true,
+		"--bool": true, "--int": true, "--bool-or-int": true, "--path": true, "--expiry-date": true,
+	}
+	versionOnlyWithShortV = map[string]bool{
+		"node": true, "cargo": true, "rustc": true, "tsc": true,
+		"deno": true, "bun": true, "ruby": true, "perl": true, "php": true,
+	}
+	versionOnlyNoShortV = map[string]bool{
+		"python": true, "python3": true, "java": true,
+	}
+)
+
+// isReadOnlyGitRemoteArgs 仅放行 git remote 列出（含 -v/--verbose）、show <name> 与 get-url <name>。
+func isReadOnlyGitRemoteArgs(args []string) bool {
+	var flags, pos []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			flags = append(flags, a)
+		} else {
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) == 0 {
+		for _, f := range flags {
+			if f != "-v" && f != "--verbose" {
+				return false
+			}
+		}
+		return true
+	}
+	switch strings.ToLower(pos[0]) {
+	case "show":
+		if len(pos) != 2 {
+			return false
+		}
+		for _, f := range flags {
+			if f != "-n" {
+				return false
+			}
+		}
+		return true
+	case "get-url":
+		if len(pos) != 2 {
+			return false
+		}
+		for _, f := range flags {
+			if f != "--push" && f != "--all" {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+// isReadOnlyGitConfigArgs 仅放行带显式只读标志（--get/--list/-l 等）或 get/list 子命令的 git config 查询，
+// 严格拒绝写选项以及 -f/--file/--blob（防止经 git config 绕过读边界读取任意文件）。
+func isReadOnlyGitConfigArgs(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	hasReadAction := false
+	start := 0
+	if first := strings.ToLower(args[0]); first == "get" || first == "list" {
+		hasReadAction = true
+		start = 1
+	}
+	for i := start; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			continue
+		}
+		if gitConfigReadActions[a] {
+			hasReadAction = true
+			continue
+		}
+		if gitConfigReadFlags[a] {
+			continue
+		}
+		return false
+	}
+	return hasReadAction
+}
+
+// isReadOnlyVersionQuery 仅放行常见工具链的单参数版本/帮助查询（python/python3 排除进入交互详细模式的 -v）。
+func isReadOnlyVersionQuery(prog string, args []string) bool {
+	if len(args) != 1 {
+		return false
+	}
+	flag := args[0]
+	if versionOnlyWithShortV[prog] {
+		return flag == "--version" || flag == "-v" || flag == "-V" || flag == "--help" || flag == "-h"
+	}
+	if versionOnlyNoShortV[prog] {
+		return flag == "--version" || flag == "-V" || flag == "--help" || flag == "-h"
+	}
+	return false
+}

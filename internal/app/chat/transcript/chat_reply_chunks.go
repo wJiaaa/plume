@@ -245,12 +245,46 @@ func hasVisibleRetryRows(m *state.ChatMessage) bool {
 func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
 	for _, m := range turnMsgs {
 		for _, tc := range m.ToolCalls {
-			if tc != nil && tc.Changes != nil && (len(tc.Changes.IDs) > 0 || tc.Changes.Warning != "") {
+			if tc != nil && tc.Changes != nil && len(tc.Changes.IDs) > 0 {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// roundSettledForDelivery 判断回合末尾是否已真正结算（对齐旧 Plume turn-footer.ts latestFooterTimestamp 与 beforePlanTick）。
+// 仅当末尾消息为已结算助手回复，或为紧跟在已结算回答之后的静默 todo_write 补勾步时返回该结算消息。
+func roundSettledForDelivery(roundMsgs []*state.ChatMessage) (*state.ChatMessage, bool) {
+	if len(roundMsgs) == 0 {
+		return nil, false
+	}
+	last := roundMsgs[len(roundMsgs)-1]
+	if last == nil || last.Mine {
+		return nil, false
+	}
+	if replySettled(last) {
+		return last, true
+	}
+	if isSilentCompletedTodoTick(last) && len(roundMsgs) >= 2 {
+		prev := roundMsgs[len(roundMsgs)-2]
+		if prev != nil && !prev.Mine && replySettled(prev) {
+			return prev, true
+		}
+	}
+	return nil, false
+}
+
+func isSilentCompletedTodoTick(m *state.ChatMessage) bool {
+	if m == nil || m.Mine || !m.Done || m.Stopped || m.Failed != "" || strings.TrimSpace(m.Text) != "" || len(m.ToolCalls) == 0 {
+		return false
+	}
+	for _, tc := range m.ToolCalls {
+		if tc == nil || tc.Name != "todo_write" || !tc.Done {
+			return false
+		}
+	}
+	return true
 }
 
 func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state.ChatMessage, lastReply *state.ChatMessage, running bool) []state.TranscriptItem {

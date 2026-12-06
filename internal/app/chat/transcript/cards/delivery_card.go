@@ -15,8 +15,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -35,7 +33,7 @@ type deliveryCtxMenuState struct {
 	Point       ui.Point
 }
 
-// BuildDeliveryCard 在最末已完成回合底部渲染「文件交付卡」，支持默认 3 行折叠、700ms 悬停 Diff 预览与整轮/单文件撤销。
+// BuildDeliveryCard 在最末已结算回合底部渲染「文件交付卡」（样式与交互对齐旧版 plume.delivery）。
 func BuildDeliveryCard(a *state.App, h *Host, c *ui.Context, view *state.SessionView, turnKey string, turnMsgs []*state.ChatMessage, p theme.Palette) {
 	host := h.orEmpty()
 	if a == nil || view == nil || len(turnMsgs) == 0 {
@@ -87,73 +85,75 @@ func BuildDeliveryCard(a *state.App, h *Host, c *ui.Context, view *state.Session
 		}
 	}
 	sum := entry.Summary
-	if len(sum.Files) == 0 && len(sum.Warnings) == 0 {
+	if len(sum.Files) == 0 {
 		return
 	}
 
 	m := locales.In(c.Locale())
 	now := c.Now()
+	uiSize := a.Prefs.FontSizeValue()
+	detailSize := max(float32(11.5), uiSize-1)
+	captionSize := max(float32(10.5), uiSize-2)
+
 	var undoableIDs []string
-	firstBlockReason := ""
+	allCanUndo := true
 	for _, f := range sum.Files {
 		if f.CanUndo {
 			undoableIDs = append(undoableIDs, f.ChangeIDs...)
-		} else if firstBlockReason == "" && f.UndoReason != "" {
-			firstBlockReason = f.UndoReason
+		} else {
+			allCanUndo = false
 		}
 	}
 
 	card := ui.Column(c.Key("delivery-card-"+cacheKey)).FillWidth().
-		Radius(p.RCard).Background(p.Card).Border(1, p.Line).Clip()
+		Radius(p.RCard).Background(p.Card.Alpha(0.30)).Border(1, p.Line).Clip()
 	ctxMenu := ui.Local(card, "ctx-menu", func() deliveryCtxMenuState { return deliveryCtxMenuState{} })
 	diffCacheKey := ui.Local(card, "diff-cache-key", func() string { return "" })
 
 	var hoveredFile string
 	var focusedFile string
 	card.Children(func() {
-		buildDeliveryHeader(a, host, c, entry, sum, undoableIDs, firstBlockReason, p, m)
+		buildDeliveryHeader(a, host, c, entry, sum, allCanUndo, undoableIDs, detailSize, captionSize, p, m)
 
-		if len(sum.Warnings) > 0 {
-			ui.Row(c).FillWidth().Padding(5, 12).Gap(6).AlignItems(ui.Center).
-				Background(p.Warning.Alpha(0.08)).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-				ui.Icon(c, icons.TriangleAlert).Size(12.5, 12.5).TextColor(p.Warning).Shrink(0)
-				ui.Text(c, strings.Join(sum.Warnings, "；")).FontSize(11.5).TextColor(p.InkMuted).Grow(1).MinWidth(0)
-			})
-		}
-
-		baseCount := min(len(sum.Files), deliveryDefaultRows)
-		for idx, item := range sum.Files[:baseCount] {
-			f := item
-			hov, foc := buildDeliveryFileRow(a, host, c, entry, cacheKey, idx, f, ctxMenu, p, m)
-			if hov {
-				hoveredFile = f.Path
-			}
-			if foc {
-				focusedFile = f.Path
-			}
-		}
-		if len(sum.Files) > deliveryDefaultRows {
-			reduced := a.ReduceMotion(c)
-			extraShown := anim.PlumeCollapse(c, "delivery-extra-"+cacheKey, entry.Expanded, reduced, func() {
-				for idx, item := range sum.Files[deliveryDefaultRows:] {
-					f := item
-					hov, foc := buildDeliveryFileRow(a, host, c, entry, cacheKey, deliveryDefaultRows+idx, f, ctxMenu, p, m)
-					if hov {
-						hoveredFile = f.Path
-					}
-					if foc {
-						focusedFile = f.Path
-					}
+		ui.Column(c).FillWidth().Padding(3).Children(func() {
+			baseCount := min(len(sum.Files), deliveryDefaultRows)
+			for idx, item := range sum.Files[:baseCount] {
+				f := item
+				hov, foc := buildDeliveryFileRow(a, host, c, entry, cacheKey, idx, f, ctxMenu, detailSize, captionSize, p)
+				if hov {
+					hoveredFile = f.Path
 				}
-			})
-			buildDeliveryExpandFooter(a, c, view, entry, cacheKey, len(sum.Files)-deliveryDefaultRows, extraShown, reduced, p, m)
-		}
+				if foc {
+					focusedFile = f.Path
+				}
+			}
+			if len(sum.Files) > deliveryDefaultRows {
+				reduced := a.ReduceMotion(c)
+				extraShown := anim.PlumeCollapse(c, "delivery-extra-"+cacheKey, entry.Expanded, reduced, func() {
+					for idx, item := range sum.Files[deliveryDefaultRows:] {
+						f := item
+						hov, foc := buildDeliveryFileRow(a, host, c, entry, cacheKey, deliveryDefaultRows+idx, f, ctxMenu, detailSize, captionSize, p)
+						if hov {
+							hoveredFile = f.Path
+						}
+						if foc {
+							focusedFile = f.Path
+						}
+					}
+				})
+				buildDeliveryExpandFooter(a, c, view, entry, cacheKey, len(sum.Files)-deliveryDefaultRows, extraShown, captionSize, reduced, p, m)
+			}
+		})
 	})
 
-	updateDeliveryHoverState(c, entry, hoveredFile, focusedFile, now)
+	if ctxMenu.Open {
+		clearDeliveryHover(entry)
+	} else {
+		updateDeliveryHoverState(c, entry, hoveredFile, focusedFile, now)
+	}
 	if entry.PreviewPath != "" {
 		if target, ok := findChangedFile(sum.Files, entry.PreviewPath); ok {
-			buildDeliveryDiffPopover(a, host, c, entry, target, diffCacheKey, now, p, m)
+			buildDeliveryDiffPopover(a, host, c, entry, target, diffCacheKey, now, detailSize, captionSize, p, m)
 		} else {
 			entry.PreviewPath = ""
 		}
@@ -163,60 +163,106 @@ func BuildDeliveryCard(a *state.App, h *Host, c *ui.Context, view *state.Session
 	}
 }
 
-func buildDeliveryHeader(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, sum filechanges.Summary, undoableIDs []string, blockReason string, p theme.Palette, m locales.Messages) {
+func buildDeliveryHeader(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, sum filechanges.Summary, allCanUndo bool, undoableIDs []string, detailSize, captionSize float32, p theme.Palette, m locales.Messages) {
 	popoutPane := activePopoutPane(c)
-	ui.Row(c.Key("delivery-hd-"+entry.TurnKey)).FillWidth().Height(36).Padding(0, 10, 0, 12).
-		Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Icon(c, icons.FileCode).Size(13.5, 13.5).TextColor(p.InkMuted).Shrink(0)
-		ui.Text(c, m.DeliveryCardTitle(len(sum.Files))).FontSize(12.5).FontWeight(500).
-			TextColor(p.Ink).SingleLine().Shrink(0)
-		diffstream.StatRow(c, p, sum.TotalAdded, sum.TotalRemoved, false)
-		ui.Spacer(c).MinWidth(4)
-		if len(sum.Files) > 0 && h.OpenReviewPanel != nil {
-			action.Button(c, p, action.ButtonSpec{
-				Key:      "delivery-review-" + entry.TurnKey,
-				Label:    m.DeliveryReviewButton(),
-				Icon:     icons.Eye,
-				IconSize: 12,
-				Tone:     action.ToneGhost,
-				Size:     action.SizeSM,
-				OnClick: func() {
-					h.OpenReviewPanel(c, entry.SessionID, entry.CWD, entry.TurnKey, m.DeliveryReviewTab(), "", sum)
-					focusMainFromPopoutPane(a, popoutPane)
-				},
-			})
-		}
-		if len(sum.Files) > 0 && h.RequestDeliveryUndo != nil {
-			disabled := entry.Undoing || len(undoableIDs) == 0
-			tip := m.DeliveryUndoAllTip()
-			if len(undoableIDs) == 0 {
-				if blockReason != "" {
-					tip = blockReason
-				} else if sum.Unrecorded {
-					tip = m.RevertFilesUnrecordedHint()
-				}
-			} else if sum.Unrecorded {
-				tip = m.DeliveryUndoAllTip() + "（" + m.RevertFilesUnrecordedHint() + "）"
+	ui.Row(c.Key("delivery-hd-"+entry.TurnKey)).FillWidth().MinHeight(36).Padding(4, 6, 4, 10).
+		Gap(8).AlignItems(ui.Center).Background(p.Ink.Alpha(0.025)).
+		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
+		ui.Icon(c, icons.FileDiff).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
+		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, m.DeliveryCardTitle(len(sum.Files))).FontSize(detailSize).FontWeight(theme.WeightMedium).
+				TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+			buildDeliveryCounts(c, p, sum.TotalAdded, sum.TotalRemoved, captionSize)
+		})
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+			if allCanUndo && len(undoableIDs) > 0 && h.RequestDeliveryUndo != nil {
+				buildDeliveryHeadButton(c, p, deliveryHeadBtnSpec{
+					Key:      "delivery-undo-all-" + entry.TurnKey,
+					Label:    m.DeliveryUndoButton(),
+					Tooltip:  m.DeliveryUndoAllTip(),
+					Icon:     icons.Undo2,
+					FontSize: captionSize,
+					Soft:     false,
+					Loading:  entry.Undoing,
+					OnClick: func() {
+						clearDeliveryHover(entry)
+						markConfirmTargetForPane(a, popoutPane, entry.SessionID)
+						h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, "", undoableIDs)
+					},
+				})
 			}
-			action.Button(c, p, action.ButtonSpec{
-				Key:      "delivery-undo-all-" + entry.TurnKey,
-				Label:    m.DeliveryUndoButton(),
-				Tooltip:  tip,
-				Icon:     icons.Undo,
-				IconSize: 12,
-				Tone:     action.ToneGhost,
-				Size:     action.SizeSM,
-				Disabled: disabled,
-				OnClick: func() {
-					markConfirmTargetForPane(a, popoutPane, entry.SessionID)
-					h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, "", undoableIDs)
-				},
-			})
-		}
+			if h.OpenReviewPanel != nil {
+				buildDeliveryHeadButton(c, p, deliveryHeadBtnSpec{
+					Key:      "delivery-review-" + entry.TurnKey,
+					Label:    m.DeliveryReviewButton(),
+					Tooltip:  m.DeliveryReviewTab(),
+					Icon:     icons.Files,
+					FontSize: captionSize,
+					Soft:     true,
+					OnClick: func() {
+						clearDeliveryHover(entry)
+						h.OpenReviewPanel(c, entry.SessionID, entry.CWD, entry.TurnKey, m.DeliveryReviewTab(), "", sum)
+						focusMainFromPopoutPane(a, popoutPane)
+					},
+				})
+			}
+		})
 	})
 }
 
-func buildDeliveryFileRow(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, cacheKey string, idx int, f filechanges.ChangedFile, ctxMenu *deliveryCtxMenuState, p theme.Palette, m locales.Messages) (hovered, focused bool) {
+type deliveryHeadBtnSpec struct {
+	Key      string
+	Label    string
+	Tooltip  string
+	Icon     *ui.SVG
+	FontSize float32
+	Soft     bool
+	Loading  bool
+	OnClick  func()
+}
+
+// buildDeliveryHeadButton 对齐旧版 Electron Button size="sm"（26px 高、RBtn 圆角、12px 水平内边距、13px 图标与 caption 字号）。
+func buildDeliveryHeadButton(c *ui.Context, p theme.Palette, spec deliveryHeadBtnSpec) {
+	btn := ui.ButtonBase(c.Key(spec.Key)).Height(theme.HeightCompact).Padding(0, theme.Space12).
+		Radius(p.RBtn).Center().Label(spec.Label).Disabled(spec.Loading)
+	if !spec.Loading {
+		btn.Cursor(ui.CursorPointer)
+	}
+	if spec.Tooltip != "" {
+		btn.Tooltip(spec.Tooltip)
+	}
+	hovered := btn.Hovered()
+	pressed := btn.Pressed()
+	bg, fg := ui.Transparent, p.InkMuted
+	if spec.Soft {
+		bg, fg = p.Card, p.Ink
+	}
+	if !spec.Loading {
+		if pressed {
+			bg = p.Elevated
+			fg = p.Ink
+		} else if hovered {
+			bg = p.CardHover
+			fg = p.Ink
+		}
+	} else {
+		btn.Opacity(0.6)
+	}
+	p.Hover(btn.Background(bg))
+	btn.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			if spec.Icon != nil {
+				ui.Icon(c, spec.Icon).Size(13, 13).TextColor(fg).Shrink(0)
+			}
+			ui.Text(c, spec.Label).FontSize(spec.FontSize).TextColor(fg).SingleLine()
+		})
+	})
+	if !spec.Loading && spec.OnClick != nil {
+		btn.OnClick(spec.OnClick)
+	}
+}
+
+func buildDeliveryFileRow(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, cacheKey string, idx int, f filechanges.ChangedFile, ctxMenu *deliveryCtxMenuState, detailSize, captionSize float32, p theme.Palette) (hovered, focused bool) {
 	popoutPane := activePopoutPane(c)
 	if entry.RowHandles == nil {
 		entry.RowHandles = map[string]*ui.Handle{}
@@ -227,16 +273,23 @@ func buildDeliveryFileRow(a *state.App, h *Host, c *ui.Context, entry *statewf.D
 		entry.RowHandles[f.Path] = handle
 	}
 	rowKey := fmt.Sprintf("delivery-row-%s-%d", cacheKey, idx)
-	row := ui.Row(c.Key(rowKey)).Bind(handle).FillWidth().Height(32).Padding(0, 10, 0, 12).
-		Gap(8).AlignItems(ui.Center).Focusable().Cursor(ui.CursorPointer)
+	row := ui.Row(c.Key(rowKey)).Bind(handle).FillWidth().Height(theme.HeightMD).Padding(0, theme.Space8).
+		Gap(theme.Space10).Radius(p.RSM).AlignItems(ui.Center).Focusable().Cursor(ui.CursorPointer)
 	hovered = row.Hovered()
 	focused = row.Focused()
+	pressed := row.Pressed()
 	bg := ui.Transparent
-	if hovered || focused || entry.PreviewPath == f.Path {
+	if pressed {
+		bg = p.Elevated
+	} else if hovered || focused || entry.PreviewPath == f.Path {
 		bg = p.CardHover
 	}
 	p.Hover(row.Background(bg))
+	if pressed {
+		clearDeliveryHover(entry)
+	}
 	if row.RightClicked() {
+		clearDeliveryHover(entry)
 		pt := ui.Point{}
 		if px, py, ok := row.PointerPosition(); ok {
 			pt = ui.Point{X: px, Y: py}
@@ -247,93 +300,45 @@ func buildDeliveryFileRow(a *state.App, h *Host, c *ui.Context, entry *statewf.D
 		*ctxMenu = deliveryCtxMenuState{Open: true, Path: f.Path, DisplayPath: f.DisplayPath, IsDeleted: f.IsDeleted, Point: pt}
 	}
 	if row.Clicked() && h.OpenReviewPanel != nil {
+		clearDeliveryHover(entry)
 		h.OpenReviewPanel(c, entry.SessionID, entry.CWD, entry.TurnKey, filepath.Base(f.DisplayPath), f.Path, entry.Summary)
 		focusMainFromPopoutPane(a, popoutPane)
 	}
 
-	dir, name := splitFileDisplay(f.DisplayPath)
-	badge, badgeCol := fileStatusBadge(f, p)
 	row.Children(func() {
-		ui.Text(c, badge).Font("monospace").FontSize(11).FontWeight(600).
-			TextColor(badgeCol).SingleLine().Shrink(0)
-		nameCol := p.Ink
-		if f.IsDeleted {
-			nameCol = p.InkMuted
-		}
-		nameEl := ui.Text(c, name).FontSize(12.5).FontWeight(500).TextColor(nameCol).SingleLine().Shrink(0)
-		if f.IsDeleted {
-			nameEl.Strikethrough()
-		}
-		if dir != "" {
-			ui.Text(c, dir).FontSize(11.5).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
-		} else {
-			ui.Spacer(c).MinWidth(4)
-		}
-		if hovered || focused {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(3).Children(func() {
-				if h.OpenFilePreview != nil && !f.IsDeleted {
-					action.IconButton(c, p, action.IconSpec{
-						Key:        rowKey + "-open",
-						Icon:       icons.ExternalLink,
-						Label:      m.MdContextOpenInFiles(),
-						Tooltip:    m.MdContextOpenInFiles(),
-						Size:       22,
-						IconSize:   12,
-						Radius:     p.RBtn,
-						ShrinkZero: true,
-						OnClick: func() {
-							h.OpenFilePreview(c, f.Path)
-							focusMainFromPopoutPane(a, popoutPane)
-						},
-					})
-				}
-				if h.RequestDeliveryUndo != nil {
-					tip := m.DeliveryUndoFileTip()
-					if !f.CanUndo && f.UndoReason != "" {
-						tip = f.UndoReason
-					}
-					action.IconButton(c, p, action.IconSpec{
-						Key:        rowKey + "-undo",
-						Icon:       icons.Undo,
-						Label:      m.DeliveryUndoButton(),
-						Tooltip:    tip,
-						Size:       22,
-						IconSize:   12,
-						Radius:     p.RBtn,
-						Disabled:   entry.Undoing || !f.CanUndo,
-						ShrinkZero: true,
-						OnClick: func() {
-							markConfirmTargetForPane(a, popoutPane, entry.SessionID)
-							h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
-						},
-					})
-				}
-			})
-		}
-		diffstream.StatRow(c, p, f.Added, f.Removed, true)
+		buildDeliveryFileName(c, f.DisplayPath, detailSize, p)
+		buildDeliveryCounts(c, p, f.Added, f.Removed, captionSize)
 	})
 	return hovered, focused
 }
 
-func buildDeliveryExpandFooter(a *state.App, c *ui.Context, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, hiddenCount int, extraShown float32, reduced bool, p theme.Palette, m locales.Messages) {
+func buildDeliveryExpandFooter(a *state.App, c *ui.Context, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, hiddenCount int, extraShown, captionSize float32, reduced bool, p theme.Palette, m locales.Messages) {
 	popoutPane := activePopoutPane(c)
 	label := m.DeliveryCollapseFiles()
 	if !entry.Expanded {
 		label = m.DeliveryShowMoreFiles(hiddenCount)
 	}
-	btn := ui.ButtonBase(c.Key("delivery-expand-"+cacheKey)).FillWidth().Height(28).
-		Padding(0, 12).Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Label(label).Expanded(entry.Expanded)
+	btn := ui.ButtonBase(c.Key("delivery-expand-"+cacheKey)).FillWidth().Height(theme.HeightSM).
+		Padding(0, theme.Space8).Gap(theme.Space4).Radius(p.RSM).Justify(ui.Center).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Label(label).Expanded(entry.Expanded)
+	hovered := btn.Hovered()
+	pressed := btn.Pressed()
 	bg := ui.Transparent
-	if btn.Hovered() {
+	if pressed {
+		bg = p.Elevated
+	} else if hovered {
 		bg = p.CardHover
 	}
-	arrowCol := anim.ChevronHoverColor(p, btn, "delivery-chev-col", btn.Hovered(), p.InkFaint, p.InkMuted)
+	fg := p.InkMuted
+	if hovered || pressed {
+		fg = p.Ink
+	}
 	p.Hover(btn.Background(bg)).Children(func() {
-		anim.RotatingChevron(c, entry.Expanded, 11.5, arrowCol, 0, reduced)
-		ui.Text(c, label).FontSize(12).TextColor(p.InkMuted).SingleLine()
+		ui.Text(c, label).FontSize(captionSize).TextColor(fg).SingleLine()
+		anim.RotatingDropdownChevron(c, entry.Expanded, 13, fg, reduced)
 	})
 	btn.OnClick(func() {
+		clearDeliveryHover(entry)
 		next := !entry.Expanded
 		shrinking := float32(0)
 		if !next {
@@ -365,24 +370,4 @@ func collectTurnChangeRefs(turnMsgs []*state.ChatMessage, rev int) ([]*llm.FileC
 		return nil, ""
 	}
 	return refs, fmt.Sprintf("r%d:%s", rev, strings.Join(parts, "|"))
-}
-
-func splitFileDisplay(rel string) (dir, name string) {
-	slash := filepath.ToSlash(rel)
-	idx := strings.LastIndex(slash, "/")
-	if idx < 0 {
-		return "", slash
-	}
-	return slash[:idx], slash[idx+1:]
-}
-
-func fileStatusBadge(f filechanges.ChangedFile, p theme.Palette) (string, ui.Color) {
-	switch {
-	case f.IsNew:
-		return "A", p.Ok
-	case f.IsDeleted:
-		return "D", p.Danger
-	default:
-		return "M", p.Accent
-	}
 }

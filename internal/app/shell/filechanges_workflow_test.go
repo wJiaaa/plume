@@ -3,15 +3,20 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo"
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeContent, afterContent string) (string, *state.SessionView, string, int) {
@@ -149,6 +154,210 @@ func TestDeliveryCardRenderAndReviewPanelOpen(t *testing.T) {
 		got, err := os.ReadFile(absPath)
 		return err == nil && string(got) == "mode = 'dev'\n"
 	})
+}
+
+func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	cwd := t.TempDir()
+
+	sess, err := h.app.RT.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	sess.CWD = cwd
+	sess.Title = "零文件告警回归"
+	h.app.Sessions = []session.Summary{sess}
+
+	// 快照 ID 缺失会产生 Warnings 非空但 Files 为空的 Summary，绝不能渲染「已修改 0 个文件」卡片。
+	missingRef := &llm.FileChangeRef{
+		IDs:     []string{"00000000-0000-4000-8000-000000000001"},
+		Warning: "命令执行前已有超过 200 个未提交改动文件，本次命令变更未完整记录",
+	}
+	h.app.Views[sess.ID] = &state.SessionView{
+		Id: sess.ID,
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: "跑测试", Done: true},
+			{
+				Id: 2, Seq: 1, Done: true,
+				ToolCalls: []*state.ToolCallEntry{
+					{Id: "call-1", Name: "bash", Done: true, Changes: missingRef},
+				},
+			},
+			{Id: 3, Seq: 2, Text: "测试已完成，无源码改动。", Done: true},
+		},
+	}
+	h.app.CurrentID = sess.ID
+	h.settle()
+	h.applyUntil("等待异步交付摘要收敛", func() bool {
+		if h.app.AgentRuntime.Workflow.Delivery == nil {
+			return false
+		}
+		for _, e := range h.app.AgentRuntime.Workflow.Delivery.Entries {
+			if e != nil && e.Signature != "" && e.PendingSig == "" {
+				return true
+			}
+		}
+		return false
+	})
+	h.settle()
+
+	if h.tester.HasText("已修改 0 个文件") {
+		t.Fatalf("净变更文件数为 0 时绝不应渲染「已修改 0 个文件」交付卡，画面=%q", h.tester.Texts())
+	}
+	if h.tester.HasText("命令执行前已有超过 200 个未提交改动文件") {
+		t.Fatalf("净变更文件数为 0 时不应仅因警告渲染交付卡横幅，画面=%q", h.tester.Texts())
+	}
+}
+
+func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
+	outDir := strings.TrimSpace(os.Getenv("PLUME_DELIVERY_VISUAL_DIR"))
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.SidebarOpen = false
+	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.tester.SetDark(false)
+	cwd := t.TempDir()
+
+	sess, err := h.app.RT.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	sess.CWD = cwd
+	sess.Title = "交付卡视觉对齐"
+	h.app.Sessions = []session.Summary{sess}
+
+	mgr := h.app.AgentRuntime.Workflow.FileChanges
+	files := []struct {
+		rel    string
+		before string
+		after  string
+	}{
+		{"cfg/app.toml", "mode = 'dev'\n", "mode = 'prod'\nport = 8080\n"},
+		{"internal/app/chat/delivery.go", "package chat\n\nfunc old() {}\n", "package chat\n\nfunc next() {}\nfunc extra() {}\n"},
+		{"internal/ui/tokens/icons.go", "package icons\n", "package icons\nvar FileDiff = 1\n"},
+		{"README.md", "# Plume\nold line\n", "# Plume\nnew line\n"},
+	}
+	var toolCalls []*state.ToolCallEntry
+	var firstAbsPath string
+	for i, spec := range files {
+		absPath := filepath.Join(cwd, spec.rel)
+		if i == 0 {
+			firstAbsPath = absPath
+		}
+		if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(absPath, []byte(spec.before), 0o644); err != nil {
+			t.Fatalf("write before: %v", err)
+		}
+		rel, beforePtr, beforeStat, warn, err := mgr.CaptureBeforeToolWrite(absPath, "")
+		if err != nil {
+			t.Fatalf("capture before: %v", err)
+		}
+		if err := os.WriteFile(absPath, []byte(spec.after), 0o644); err != nil {
+			rel()
+			t.Fatalf("write after: %v", err)
+		}
+		ref := mgr.RecordAfterToolWrite(sess.ID, cwd, absPath, beforePtr, beforeStat, spec.after, warn)
+		rel()
+		toolCalls = append(toolCalls, &state.ToolCallEntry{
+			Id: fmt.Sprintf("call-%d", i), Name: "write", Done: true, Changes: ref,
+		})
+	}
+	h.app.Views[sess.ID] = &state.SessionView{
+		Id: sess.ID,
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: "请更新这四个文件", Done: true},
+			{Id: 2, Seq: 1, Done: true, ToolCalls: toolCalls},
+			{Id: 3, Seq: 2, Text: "已完成全部 4 处修改，并对齐了旧版样式。", Done: true},
+		},
+	}
+	h.app.CurrentID = sess.ID
+	h.settle()
+	h.applyUntil("等待 4 文件交付卡异步摘要加载", func() bool {
+		if h.app.AgentRuntime.Workflow.Delivery == nil {
+			return false
+		}
+		for _, e := range h.app.AgentRuntime.Workflow.Delivery.Entries {
+			if e != nil && len(e.Summary.Files) == 4 && e.PendingSig == "" {
+				return true
+			}
+		}
+		return false
+	})
+	h.settle()
+	saveTopbarCropPNG(t, outDir, "01_light_collapsed", h.tester.Image())
+
+	// 1. 顶栏按钮顺序：全部可撤时先「撤销」再「审核」。
+	undoRect, okUndo := h.tester.Find("撤销")
+	reviewRect, okReview := h.tester.Find("审核")
+	if !okUndo || !okReview {
+		t.Fatalf("全部文件可撤时顶栏应同时渲染「撤销」与「审核」，undo=%v review=%v 画面=%q", okUndo, okReview, h.tester.Texts())
+	}
+	if !(undoRect.X < reviewRect.X) {
+		t.Fatalf("「撤销」应在「审核」左侧，undo=%+v review=%+v", undoRect, reviewRect)
+	}
+
+	// 2. 文件行排版：目录前缀 cfg/ 在文件名 app.toml 左侧且同一行，无 M/A/D 字母徽标。
+	dirRect, okDir := h.tester.Find("cfg/")
+	nameRect, okName := h.tester.Find("app.toml")
+	if !okDir || !okName {
+		t.Fatalf("文件行应分别渲染目录前缀 cfg/ 与文件名 app.toml，dir=%v name=%v 画面=%q", okDir, okName, h.tester.Texts())
+	}
+	if !(dirRect.X < nameRect.X) || dirRect.Y-nameRect.Y > 4 || nameRect.Y-dirRect.Y > 4 {
+		t.Fatalf("目录前缀应在文件名左侧且同基线，dir=%+v name=%+v", dirRect, nameRect)
+	}
+	for _, badge := range []string{"M", "A", "D"} {
+		if slices.Contains(h.tester.Texts(), badge) {
+			t.Fatalf("文件行不应渲染多余的 %s 状态字母徽标，画面=%q", badge, h.tester.Texts())
+		}
+	}
+
+	// 3. 展开其余 1 个文件并移开指针避免停留触发悬停 Diff 弹层，随后切深色主题渲染验证。
+	m := locales.In("zh")
+	if err := h.tester.Click(m.DeliveryShowMoreFiles(1)); err != nil {
+		t.Fatalf("点击展开其余文件失败：%v", err)
+	}
+	h.tester.Move(2, 2)
+	h.settle()
+	if !h.tester.HasText("icons.go") {
+		t.Fatalf("展开后应露出第 4 个文件 icons.go，画面=%q", h.tester.Texts())
+	}
+	saveTopbarCropPNG(t, outDir, "02_light_expanded", h.tester.Image())
+
+	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.tester.SetDark(true)
+	h.settle()
+	saveTopbarCropPNG(t, outDir, "03_dark_expanded", h.tester.Image())
+
+	// 4. 文件在外部被改写后变为不可撤：顶栏「撤销」按钮自动隐藏（对齐 Electron files.every(canUndo)），保留「审核」。
+	if err := os.WriteFile(firstAbsPath, []byte("mode = 'external'\n"), 0o644); err != nil {
+		t.Fatalf("external edit: %v", err)
+	}
+	h.app.AgentRuntime.Workflow.Delivery.Bump()
+	h.settle()
+	h.applyUntil("等待外部修改后刷新 CanUndo=false", func() bool {
+		for _, e := range h.app.AgentRuntime.Workflow.Delivery.Entries {
+			if e == nil || len(e.Summary.Files) != 4 || e.PendingSig != "" {
+				continue
+			}
+			for _, f := range e.Summary.Files {
+				if f.DisplayPath == "cfg/app.toml" && !f.CanUndo {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	h.settle()
+	saveTopbarCropPNG(t, outDir, "04_dark_no_undo", h.tester.Image())
+	if h.tester.HasText("撤销") {
+		t.Fatalf("存在不可撤销文件时顶栏应隐藏整轮「撤销」按钮，画面=%q", h.tester.Texts())
+	}
+	if !h.tester.HasText("审核") {
+		t.Fatalf("存在不可撤销文件时顶栏仍应保留「审核」按钮，画面=%q", h.tester.Texts())
+	}
 }
 
 func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
