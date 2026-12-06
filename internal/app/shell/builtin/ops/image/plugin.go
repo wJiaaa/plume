@@ -48,13 +48,16 @@ type hostConfigSnapshot struct {
 
 // Host 定义 AI 生图与画廊插件对主壳层的显式回调依赖。
 type Host struct {
-	AllDisplayProviders   func() []llm.ProviderConfig
-	ApplyComposerDraft    func(sessionID, text string, appendMode bool, attachPaths []string)
-	AttachFilePaths       func(paths []string)
-	CopyImageToClipboard  func(svc ui.Services, path string) error
-	MediaThumbBitmapState func(path string, maxSide int) (*ui.Bitmap, bool)
-	OpenSession           func(sessionID string)
-	StopSession           func(sessionID string)
+	AllDisplayProviders      func() []llm.ProviderConfig
+	ApplyComposerDraft       func(sessionID, text string, appendMode bool, attachPaths []string)
+	AttachFilePaths          func(paths []string)
+	CopyImageToClipboard     func(svc ui.Services, path string) error
+	MediaThumbBitmapState    func(path string, maxSide int) (*ui.Bitmap, bool)
+	OpenAnnotateWithCallback func(srcPath, sessionID string, onAttach func(rawPNG []byte))
+	OpenFilePreview          func(c *ui.Context, path string)
+	OpenSession              func(sessionID string)
+	RevealPath               func(path string)
+	StopSession              func(sessionID string)
 }
 
 func (h *Host) orEmpty() *Host {

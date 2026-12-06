@@ -6275,7 +6275,7 @@
   "annotateTextPlaceholder": "输入标注文字…",
   "imgGenPluginName": "AI 生图与画廊",
   "imgGenPluginDesc": "在对话中生成或编辑图片，并在活动栏画廊按天浏览全部作品与衍生谱系。",
-  "imgGenGenerating": "正在生成图片…",
+  "imgGenGenerating": "正在生成图片",
   "imgGenGeneratingCount": "正在生成 {count} 张图片…",
   "@imgGenGeneratingCount": {
     "placeholders": {
@@ -6285,12 +6285,65 @@
       }
     }
   },
-  "imgGenFailedTitle": "图片生成失败",
-  "imgGenHoverEdit": "基于此图继续编辑",
-  "imgGenHoverDownload": "下载原图",
+  "imgGenStageBrief": "正在理解需求",
+  "imgGenStageDraft": "勾勒初稿",
+  "imgGenStageScene": "铺陈画面",
+  "imgGenStageDetail": "打磨细节",
+  "imgGenStageFinish": "最后润色",
+  "imgGenRetrying": "连接不稳，正在重试",
+  "imgGenEditBtn": "编辑",
+  "imgGenDownloadBtn": "下载",
+  "imgGenLoadFailed": "图片加载失败",
+  "imgGenPartial": "{count} 张没有生成出来",
+  "@imgGenPartial": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "imgGenFailedTitle": "图片没有生成出来",
+  "imgGenQuotaSpent": "{model} 的额度用完了",
+  "@imgGenQuotaSpent": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "gpt-image-1"
+      }
+    }
+  },
+  "imgGenResetsIn": "约 {time} 后恢复",
+  "@imgGenResetsIn": {
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "12m"
+      }
+    }
+  },
+  "imgGenNotAllowed": "这个密钥不能使用 {model}",
+  "@imgGenNotAllowed": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "gpt-image-1"
+      }
+    }
+  },
+  "imgGenNotAllowedHint": "到服务商后台给这个密钥开放该模型，或改用包含它的分组地址",
+  "imgGenRefused": "这次请求被内容安全策略拒绝了",
+  "imgGenRefusedHint": "同样的请求再发也会被拒，换个说法或去掉它不允许的内容",
+  "imgGenHoverEdit": "编辑",
+  "imgGenHoverDownload": "下载",
+  "imgGenMenuOpenInTab": "在新标签页中打开图片",
+  "imgGenMenuAddToChat": "添加到聊天",
   "imgGenMenuView": "查看大图",
   "imgGenMenuCopy": "复制图片",
-  "imgGenMenuDownload": "下载图片",
+  "imgGenMenuDownload": "下载副本",
+  "imgGenMenuRevealFinder": "在访达中显示",
+  "imgGenMenuRevealExplorer": "在资源管理器中显示",
+  "imgGenMenuRevealOther": "在文件管理器中显示",
   "imgGenMenuEdit": "基于此图继续编辑",
   "imgGenMenuGallery": "在画廊中查看",
   "imgGenCopiedToast": "已复制图片到剪贴板",

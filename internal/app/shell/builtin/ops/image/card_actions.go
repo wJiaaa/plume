@@ -1,0 +1,178 @@
+// card_actions.go 实现对话流生图卡片专属交互：多图灯箱、悬停直达标注与血缘回传、
+// 右键 5 项（在新标签页打开 / 添加到聊天 / 复制 / 在文件管理器显示 / 下载副本）。
+package image
+
+import (
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/infra/locales"
+	domain "plume/internal/plugin/builtin/ops/image"
+)
+
+func (p *Plugin) fullMediaPath(mediaPath string) string {
+	base := filepath.Base(strings.TrimSpace(mediaPath))
+	if base == "" || base == "." {
+		return ""
+	}
+	dir := domain.MediaDir(p.resolveDataDir(nil))
+	if dir == "" {
+		return base
+	}
+	return filepath.Join(dir, base)
+}
+
+func cardRevealMenuLabel(m locales.Messages) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return m.ImgGenMenuRevealFinder()
+	case "windows":
+		return m.ImgGenMenuRevealExplorer()
+	default:
+		return m.ImgGenMenuRevealOther()
+	}
+}
+
+// openCardLightbox 将本次调用的全部图片一并送入全屏灯箱（支持多图翻页与灯箱内标注回传血缘）。
+func (p *Plugin) openCardLightbox(m locales.Messages, recs []domain.Record, index int) {
+	if p.app == nil || len(recs) == 0 {
+		return
+	}
+	if index < 0 || index >= len(recs) {
+		index = 0
+	}
+	imgs := make([]state.LightboxImage, 0, len(recs))
+	for _, item := range recs {
+		rec := item
+		if strings.TrimSpace(rec.MediaPath) == "" {
+			continue
+		}
+		title := strings.TrimSpace(rec.Prompt)
+		if title == "" {
+			title = filepath.Base(rec.MediaPath)
+		}
+		imgs = append(imgs, state.LightboxImage{
+			Title:      title,
+			Path:       rec.MediaPath,
+			FromBubble: true,
+			OnAttach: func(rawPNG []byte) {
+				p.attachAnnotatedCardImage(m, rec, rawPNG)
+			},
+		})
+	}
+	if len(imgs) == 0 {
+		return
+	}
+	if index >= len(imgs) {
+		index = 0
+	}
+	p.app.OpenImageLightbox(imgs, index)
+}
+
+// editCardImageWithAnnotate 点击卡片悬停「编辑」时直达原图标注浮层；标注完成后回填来源会话输入框并建立谱系。
+func (p *Plugin) editCardImageWithAnnotate(m locales.Messages, rec domain.Record) {
+	if p.app == nil || strings.TrimSpace(rec.MediaPath) == "" {
+		return
+	}
+	full := p.fullMediaPath(rec.MediaPath)
+	if p.shellHost.OpenAnnotateWithCallback != nil {
+		targetRec := rec
+		p.shellHost.OpenAnnotateWithCallback(full, rec.SessionID, func(rawPNG []byte) {
+			p.attachAnnotatedCardImage(m, targetRec, rawPNG)
+		})
+		return
+	}
+	// 无标注弹窗接线时安全降级为将原图附加到来源会话输入框（不覆盖用户已有草稿）。
+	p.addCardImageToChat(m, rec)
+}
+
+// attachAnnotatedCardImage 将标注导出的 PNG 内容寻址存盘、登记 given 血缘节点，并附加到来源会话输入框。
+func (p *Plugin) attachAnnotatedCardImage(m locales.Messages, origin domain.Record, rawPNG []byte) {
+	if p.app == nil || len(rawPNG) == 0 {
+		return
+	}
+	dataDir := p.resolveDataDir(nil)
+	savedName, w, h, mimeType, err := domain.SaveContentAddressed(dataDir, rawPNG, "image/png")
+	if err != nil {
+		p.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		return
+	}
+	if st := p.Store(); st != nil {
+		_ = st.EnsureGiven(domain.Record{
+			Kind:            domain.RecordKindGiven,
+			SessionID:       origin.SessionID,
+			ParentSessionID: origin.ParentSessionID,
+			SessionTitle:    origin.SessionTitle,
+			MediaPath:       savedName,
+			MediaType:       mimeType,
+			Width:           w,
+			Height:          h,
+			FromMedia:       origin.MediaPath,
+			CreatedAt:       time.Now(),
+		})
+	}
+	p.attachPathToSessionComposer(m, origin.SessionID, p.fullMediaPath(savedName))
+}
+
+// addCardImageToChat 将生图原图附加到所属会话输入框（保护用户已有草稿，绝不覆写）。
+func (p *Plugin) addCardImageToChat(m locales.Messages, rec domain.Record) {
+	if p.app == nil || strings.TrimSpace(rec.MediaPath) == "" {
+		return
+	}
+	p.attachPathToSessionComposer(m, rec.SessionID, p.fullMediaPath(rec.MediaPath))
+}
+
+func (p *Plugin) attachPathToSessionComposer(m locales.Messages, sessionID, fullPath string) {
+	if p.app == nil || strings.TrimSpace(fullPath) == "" {
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid != "" {
+		p.app.Overlays.ActivePluginRailPage = ""
+		if p.shellHost.OpenSession != nil {
+			p.shellHost.OpenSession(sid)
+		}
+	}
+	if p.shellHost.ApplyComposerDraft != nil {
+		p.shellHost.ApplyComposerDraft(sid, "", true, []string{fullPath})
+	} else if p.shellHost.AttachFilePaths != nil {
+		p.shellHost.AttachFilePaths([]string{fullPath})
+	}
+	p.app.PushToast(ui.Toast{Title: m.ImgGenEditDraftSent(), Type: "success"})
+}
+
+// openCardImageInTab 在所属会话的文件预览标签页中打开托管图片。
+func (p *Plugin) openCardImageInTab(c *ui.Context, m locales.Messages, rec domain.Record) {
+	if p.app == nil || strings.TrimSpace(rec.MediaPath) == "" {
+		return
+	}
+	full := p.fullMediaPath(rec.MediaPath)
+	if sid := strings.TrimSpace(rec.SessionID); sid != "" && p.shellHost.OpenSession != nil {
+		p.app.Overlays.ActivePluginRailPage = ""
+		p.shellHost.OpenSession(sid)
+	}
+	if p.shellHost.OpenFilePreview != nil && c != nil {
+		p.shellHost.OpenFilePreview(c, full)
+		return
+	}
+	p.openCardLightbox(m, []domain.Record{rec}, 0)
+}
+
+// revealCardImageInFileManager 在系统文件管理器（访达/资源管理器）中定位托管图片。
+func (p *Plugin) revealCardImageInFileManager(rec domain.Record) {
+	full := p.fullMediaPath(rec.MediaPath)
+	if full == "" {
+		return
+	}
+	if p.shellHost.RevealPath != nil {
+		p.shellHost.RevealPath(full)
+		return
+	}
+	mygo.Shell.ShowItemInFolder(full)
+}

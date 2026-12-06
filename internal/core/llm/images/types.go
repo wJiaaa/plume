@@ -6,6 +6,8 @@ package images
 
 import (
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -61,6 +63,7 @@ type Request struct {
 	Background  Background
 	Images      []InputImage
 	Headers     map[string]string
+	OnRetry     func(attempt int, delayMs int64, reason string)
 }
 
 // GeneratedImage 保存单张生成结果图片的原始字节与元数据。
@@ -89,11 +92,12 @@ const (
 	ErrInvalid          ErrorKind = "invalid"
 )
 
-// APIError 封装生图上游返回的状态码、错误分类与可读消息。
+// APIError 封装生图上游返回的状态码、错误分类、限流恢复时间与可读消息。
 type APIError struct {
-	StatusCode int
-	Kind       ErrorKind
-	Message    string
+	StatusCode   int
+	Kind         ErrorKind
+	Message      string
+	RetryAfterMs int64
 }
 
 func (e *APIError) Error() string {
@@ -178,6 +182,33 @@ func AspectRatioToSize(ratio string) string {
 		}
 		return "1024x1024"
 	}
+}
+
+// ClassifyHTTPResponse 结合响应头（含 Retry-After）与正文精准分类上游生图错误。
+func ClassifyHTTPResponse(status int, header http.Header, body string) *APIError {
+	apiErr := ClassifyHTTPStatus(status, body)
+	if header != nil {
+		if ms := parseRetryAfterMs(header.Get("Retry-After"), time.Now()); ms > 0 {
+			apiErr.RetryAfterMs = ms
+		}
+	}
+	return apiErr
+}
+
+func parseRetryAfterMs(raw string, now time.Time) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0
+	}
+	if secs, err := strconv.ParseFloat(s, 64); err == nil && secs > 0 {
+		return int64(secs * 1000)
+	}
+	if t, err := http.ParseTime(s); err == nil {
+		if d := t.Sub(now); d > 0 {
+			return d.Milliseconds()
+		}
+	}
+	return 0
 }
 
 // ClassifyHTTPStatus 按 HTTP 状态码与响应正文精准分类错误，确保鉴权/配额/拒审不触发回退。

@@ -31,13 +31,23 @@ type Session struct {
 	SrcPath    string
 	FromBubble bool
 	SessionID  string
-	SrcImg     image.Image
-	SrcBmp     *ui.Bitmap
-	Doc        *eng.Document
-	Canvas     eng.CanvasState
+	// OnAttach 当设置回调时，完成标注将直接把合成 PNG 交给调用方而非写回对话输入框。
+	OnAttach func(rawPNG []byte)
+	SrcImg   image.Image
+	SrcBmp   *ui.Bitmap
+	Doc      *eng.Document
+	Canvas   eng.CanvasState
 }
 
 func openAnnotate(a *state.App, h *Host, srcPath string, fromBubble bool, sessionID string) {
+	openAnnotateSession(a, h, srcPath, fromBubble, sessionID, nil)
+}
+
+func openAnnotateWithCallback(a *state.App, h *Host, srcPath, sessionID string, onAttach func(rawPNG []byte)) {
+	openAnnotateSession(a, h, srcPath, false, sessionID, onAttach)
+}
+
+func openAnnotateSession(a *state.App, h *Host, srcPath string, fromBubble bool, sessionID string, onAttach func(rawPNG []byte)) {
 	if a == nil || h == nil || strings.TrimSpace(srcPath) == "" {
 		return
 	}
@@ -57,6 +67,7 @@ func openAnnotate(a *state.App, h *Host, srcPath string, fromBubble bool, sessio
 		SrcPath:    resolvedPath,
 		FromBubble: fromBubble,
 		SessionID:  strings.TrimSpace(sessionID),
+		OnAttach:   onAttach,
 		SrcImg:     img,
 		SrcBmp:     bmp,
 		Doc:        eng.NewDocument(b.Dx(), b.Dy()),
@@ -74,6 +85,11 @@ func commitInsertToComposer(a *state.App, h *Host, m locales.Messages) error {
 	if err != nil {
 		a.PushToast(ui.Toast{Title: m.AnnotateFailedToast(err.Error()), Type: "error"})
 		return err
+	}
+	if sess.OnAttach != nil {
+		sess.OnAttach(raw)
+		Close(h)
+		return nil
 	}
 	outName := m.AnnotateOutputName()
 	if strings.TrimSpace(outName) == "" {
@@ -233,7 +249,7 @@ func buildOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
 					Size:    action.SizeSM,
 					OnClick: func() { Close(h) },
 				})
-				if sess.FromBubble {
+				if sess.FromBubble || sess.OnAttach != nil {
 					action.Button(c, p, action.ButtonSpec{
 						Key:     "annotate-btn-insert",
 						Label:   m.AnnotateDoneInsert(),

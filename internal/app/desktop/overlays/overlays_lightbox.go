@@ -197,6 +197,10 @@ func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
 							}
 							src = validated
 						}
+						if cur.OnAttach != nil && host.Annotate != nil {
+							deskannotate.OpenWithCallback(a.App, host.Annotate, src, a.ActiveSessionID(), cur.OnAttach)
+							return
+						}
 						openAnnotate(src, cur.FromBubble, a.ActiveSessionID())
 					})
 				}

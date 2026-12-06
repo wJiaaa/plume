@@ -24863,11 +24863,11 @@ func (msgs Messages) ImgGenPluginDesc() string {
 	return Catalog.Format(msgs.locale, "imgGenPluginDesc", nil)
 }
 
-// ImgGenGenerating says "正在生成图片…"
+// ImgGenGenerating says "正在生成图片"
 // in the language the app shows.
 func ImgGenGenerating() string { return In(i18n.Locale()).ImgGenGenerating() }
 
-// ImgGenGenerating says "正在生成图片…"
+// ImgGenGenerating says "正在生成图片"
 // in the language of msgs.
 func (msgs Messages) ImgGenGenerating() string {
 	return Catalog.Format(msgs.locale, "imgGenGenerating", nil)
@@ -24883,34 +24883,214 @@ func (msgs Messages) ImgGenGeneratingCount(count int) string {
 	return Catalog.Format(msgs.locale, "imgGenGeneratingCount", map[string]any{"count": count})
 }
 
-// ImgGenFailedTitle says "图片生成失败"
+// ImgGenStageBrief says "正在理解需求"
+// in the language the app shows.
+func ImgGenStageBrief() string { return In(i18n.Locale()).ImgGenStageBrief() }
+
+// ImgGenStageBrief says "正在理解需求"
+// in the language of msgs.
+func (msgs Messages) ImgGenStageBrief() string {
+	return Catalog.Format(msgs.locale, "imgGenStageBrief", nil)
+}
+
+// ImgGenStageDraft says "勾勒初稿"
+// in the language the app shows.
+func ImgGenStageDraft() string { return In(i18n.Locale()).ImgGenStageDraft() }
+
+// ImgGenStageDraft says "勾勒初稿"
+// in the language of msgs.
+func (msgs Messages) ImgGenStageDraft() string {
+	return Catalog.Format(msgs.locale, "imgGenStageDraft", nil)
+}
+
+// ImgGenStageScene says "铺陈画面"
+// in the language the app shows.
+func ImgGenStageScene() string { return In(i18n.Locale()).ImgGenStageScene() }
+
+// ImgGenStageScene says "铺陈画面"
+// in the language of msgs.
+func (msgs Messages) ImgGenStageScene() string {
+	return Catalog.Format(msgs.locale, "imgGenStageScene", nil)
+}
+
+// ImgGenStageDetail says "打磨细节"
+// in the language the app shows.
+func ImgGenStageDetail() string { return In(i18n.Locale()).ImgGenStageDetail() }
+
+// ImgGenStageDetail says "打磨细节"
+// in the language of msgs.
+func (msgs Messages) ImgGenStageDetail() string {
+	return Catalog.Format(msgs.locale, "imgGenStageDetail", nil)
+}
+
+// ImgGenStageFinish says "最后润色"
+// in the language the app shows.
+func ImgGenStageFinish() string { return In(i18n.Locale()).ImgGenStageFinish() }
+
+// ImgGenStageFinish says "最后润色"
+// in the language of msgs.
+func (msgs Messages) ImgGenStageFinish() string {
+	return Catalog.Format(msgs.locale, "imgGenStageFinish", nil)
+}
+
+// ImgGenRetrying says "连接不稳，正在重试"
+// in the language the app shows.
+func ImgGenRetrying() string { return In(i18n.Locale()).ImgGenRetrying() }
+
+// ImgGenRetrying says "连接不稳，正在重试"
+// in the language of msgs.
+func (msgs Messages) ImgGenRetrying() string {
+	return Catalog.Format(msgs.locale, "imgGenRetrying", nil)
+}
+
+// ImgGenEditBtn says "编辑"
+// in the language the app shows.
+func ImgGenEditBtn() string { return In(i18n.Locale()).ImgGenEditBtn() }
+
+// ImgGenEditBtn says "编辑"
+// in the language of msgs.
+func (msgs Messages) ImgGenEditBtn() string {
+	return Catalog.Format(msgs.locale, "imgGenEditBtn", nil)
+}
+
+// ImgGenDownloadBtn says "下载"
+// in the language the app shows.
+func ImgGenDownloadBtn() string { return In(i18n.Locale()).ImgGenDownloadBtn() }
+
+// ImgGenDownloadBtn says "下载"
+// in the language of msgs.
+func (msgs Messages) ImgGenDownloadBtn() string {
+	return Catalog.Format(msgs.locale, "imgGenDownloadBtn", nil)
+}
+
+// ImgGenLoadFailed says "图片加载失败"
+// in the language the app shows.
+func ImgGenLoadFailed() string { return In(i18n.Locale()).ImgGenLoadFailed() }
+
+// ImgGenLoadFailed says "图片加载失败"
+// in the language of msgs.
+func (msgs Messages) ImgGenLoadFailed() string {
+	return Catalog.Format(msgs.locale, "imgGenLoadFailed", nil)
+}
+
+// ImgGenPartial says "{count} 张没有生成出来"
+// in the language the app shows.
+func ImgGenPartial(count int) string { return In(i18n.Locale()).ImgGenPartial(count) }
+
+// ImgGenPartial says "{count} 张没有生成出来"
+// in the language of msgs.
+func (msgs Messages) ImgGenPartial(count int) string {
+	return Catalog.Format(msgs.locale, "imgGenPartial", map[string]any{"count": count})
+}
+
+// ImgGenFailedTitle says "图片没有生成出来"
 // in the language the app shows.
 func ImgGenFailedTitle() string { return In(i18n.Locale()).ImgGenFailedTitle() }
 
-// ImgGenFailedTitle says "图片生成失败"
+// ImgGenFailedTitle says "图片没有生成出来"
 // in the language of msgs.
 func (msgs Messages) ImgGenFailedTitle() string {
 	return Catalog.Format(msgs.locale, "imgGenFailedTitle", nil)
 }
 
-// ImgGenHoverEdit says "基于此图继续编辑"
+// ImgGenQuotaSpent says "{model} 的额度用完了"
+// in the language the app shows.
+func ImgGenQuotaSpent(model string) string { return In(i18n.Locale()).ImgGenQuotaSpent(model) }
+
+// ImgGenQuotaSpent says "{model} 的额度用完了"
+// in the language of msgs.
+func (msgs Messages) ImgGenQuotaSpent(model string) string {
+	return Catalog.Format(msgs.locale, "imgGenQuotaSpent", map[string]any{"model": model})
+}
+
+// ImgGenResetsIn says "约 {time} 后恢复"
+// in the language the app shows.
+func ImgGenResetsIn(time_ string) string { return In(i18n.Locale()).ImgGenResetsIn(time_) }
+
+// ImgGenResetsIn says "约 {time} 后恢复"
+// in the language of msgs.
+func (msgs Messages) ImgGenResetsIn(time_ string) string {
+	return Catalog.Format(msgs.locale, "imgGenResetsIn", map[string]any{"time": time_})
+}
+
+// ImgGenNotAllowed says "这个密钥不能使用 {model}"
+// in the language the app shows.
+func ImgGenNotAllowed(model string) string { return In(i18n.Locale()).ImgGenNotAllowed(model) }
+
+// ImgGenNotAllowed says "这个密钥不能使用 {model}"
+// in the language of msgs.
+func (msgs Messages) ImgGenNotAllowed(model string) string {
+	return Catalog.Format(msgs.locale, "imgGenNotAllowed", map[string]any{"model": model})
+}
+
+// ImgGenNotAllowedHint says "到服务商后台给这个密钥开放该模型，或改用包含它的分组地址"
+// in the language the app shows.
+func ImgGenNotAllowedHint() string { return In(i18n.Locale()).ImgGenNotAllowedHint() }
+
+// ImgGenNotAllowedHint says "到服务商后台给这个密钥开放该模型，或改用包含它的分组地址"
+// in the language of msgs.
+func (msgs Messages) ImgGenNotAllowedHint() string {
+	return Catalog.Format(msgs.locale, "imgGenNotAllowedHint", nil)
+}
+
+// ImgGenRefused says "这次请求被内容安全策略拒绝了"
+// in the language the app shows.
+func ImgGenRefused() string { return In(i18n.Locale()).ImgGenRefused() }
+
+// ImgGenRefused says "这次请求被内容安全策略拒绝了"
+// in the language of msgs.
+func (msgs Messages) ImgGenRefused() string {
+	return Catalog.Format(msgs.locale, "imgGenRefused", nil)
+}
+
+// ImgGenRefusedHint says "同样的请求再发也会被拒，换个说法或去掉它不允许的内容"
+// in the language the app shows.
+func ImgGenRefusedHint() string { return In(i18n.Locale()).ImgGenRefusedHint() }
+
+// ImgGenRefusedHint says "同样的请求再发也会被拒，换个说法或去掉它不允许的内容"
+// in the language of msgs.
+func (msgs Messages) ImgGenRefusedHint() string {
+	return Catalog.Format(msgs.locale, "imgGenRefusedHint", nil)
+}
+
+// ImgGenHoverEdit says "编辑"
 // in the language the app shows.
 func ImgGenHoverEdit() string { return In(i18n.Locale()).ImgGenHoverEdit() }
 
-// ImgGenHoverEdit says "基于此图继续编辑"
+// ImgGenHoverEdit says "编辑"
 // in the language of msgs.
 func (msgs Messages) ImgGenHoverEdit() string {
 	return Catalog.Format(msgs.locale, "imgGenHoverEdit", nil)
 }
 
-// ImgGenHoverDownload says "下载原图"
+// ImgGenHoverDownload says "下载"
 // in the language the app shows.
 func ImgGenHoverDownload() string { return In(i18n.Locale()).ImgGenHoverDownload() }
 
-// ImgGenHoverDownload says "下载原图"
+// ImgGenHoverDownload says "下载"
 // in the language of msgs.
 func (msgs Messages) ImgGenHoverDownload() string {
 	return Catalog.Format(msgs.locale, "imgGenHoverDownload", nil)
+}
+
+// ImgGenMenuOpenInTab says "在新标签页中打开图片"
+// in the language the app shows.
+func ImgGenMenuOpenInTab() string { return In(i18n.Locale()).ImgGenMenuOpenInTab() }
+
+// ImgGenMenuOpenInTab says "在新标签页中打开图片"
+// in the language of msgs.
+func (msgs Messages) ImgGenMenuOpenInTab() string {
+	return Catalog.Format(msgs.locale, "imgGenMenuOpenInTab", nil)
+}
+
+// ImgGenMenuAddToChat says "添加到聊天"
+// in the language the app shows.
+func ImgGenMenuAddToChat() string { return In(i18n.Locale()).ImgGenMenuAddToChat() }
+
+// ImgGenMenuAddToChat says "添加到聊天"
+// in the language of msgs.
+func (msgs Messages) ImgGenMenuAddToChat() string {
+	return Catalog.Format(msgs.locale, "imgGenMenuAddToChat", nil)
 }
 
 // ImgGenMenuView says "查看大图"
@@ -24933,14 +25113,44 @@ func (msgs Messages) ImgGenMenuCopy() string {
 	return Catalog.Format(msgs.locale, "imgGenMenuCopy", nil)
 }
 
-// ImgGenMenuDownload says "下载图片"
+// ImgGenMenuDownload says "下载副本"
 // in the language the app shows.
 func ImgGenMenuDownload() string { return In(i18n.Locale()).ImgGenMenuDownload() }
 
-// ImgGenMenuDownload says "下载图片"
+// ImgGenMenuDownload says "下载副本"
 // in the language of msgs.
 func (msgs Messages) ImgGenMenuDownload() string {
 	return Catalog.Format(msgs.locale, "imgGenMenuDownload", nil)
+}
+
+// ImgGenMenuRevealFinder says "在访达中显示"
+// in the language the app shows.
+func ImgGenMenuRevealFinder() string { return In(i18n.Locale()).ImgGenMenuRevealFinder() }
+
+// ImgGenMenuRevealFinder says "在访达中显示"
+// in the language of msgs.
+func (msgs Messages) ImgGenMenuRevealFinder() string {
+	return Catalog.Format(msgs.locale, "imgGenMenuRevealFinder", nil)
+}
+
+// ImgGenMenuRevealExplorer says "在资源管理器中显示"
+// in the language the app shows.
+func ImgGenMenuRevealExplorer() string { return In(i18n.Locale()).ImgGenMenuRevealExplorer() }
+
+// ImgGenMenuRevealExplorer says "在资源管理器中显示"
+// in the language of msgs.
+func (msgs Messages) ImgGenMenuRevealExplorer() string {
+	return Catalog.Format(msgs.locale, "imgGenMenuRevealExplorer", nil)
+}
+
+// ImgGenMenuRevealOther says "在文件管理器中显示"
+// in the language the app shows.
+func ImgGenMenuRevealOther() string { return In(i18n.Locale()).ImgGenMenuRevealOther() }
+
+// ImgGenMenuRevealOther says "在文件管理器中显示"
+// in the language of msgs.
+func (msgs Messages) ImgGenMenuRevealOther() string {
+	return Catalog.Format(msgs.locale, "imgGenMenuRevealOther", nil)
 }
 
 // ImgGenMenuEdit says "基于此图继续编辑"

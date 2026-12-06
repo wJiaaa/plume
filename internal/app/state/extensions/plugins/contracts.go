@@ -4,6 +4,7 @@ package plugins
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -125,24 +126,27 @@ type SidebarContributor interface {
 
 // ToolCardReq 描述对话流内渲染单条工具调用卡片时的纯值上下文。
 type ToolCardReq struct {
-	PaneID     string
-	SessionID  string
-	CallID     string
-	ToolName   string
-	Input      json.RawMessage
-	Partial    string
-	Result     string
-	Details    json.RawMessage
-	Summary    string
-	Status     string
-	Pending    bool
-	Done       bool
-	IsError    bool
-	DurationMs int64
-	Width      float32
-	Popout     bool
-	WindowID   string
-	NewWebView func(mygo.WebViewOptions) *mygo.WebView
+	PaneID        string
+	SessionID     string
+	CallID        string
+	ToolName      string
+	Input         json.RawMessage
+	Partial       string
+	LiveOutput    string
+	Result        string
+	Details       json.RawMessage
+	Summary       string
+	Status        string
+	Pending       bool
+	Done          bool
+	IsError       bool
+	DurationMs    int64
+	StartedAt     time.Time
+	Width         float32
+	Popout        bool
+	WindowID      string
+	NewWebView    func(mygo.WebViewOptions) *mygo.WebView
+	BuildFallback func()
 }
 
 // DeliveryRowReq 描述对话流内渲染后台投递、汇报或会话互通行时的纯值上下文。

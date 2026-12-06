@@ -22,11 +22,16 @@ const (
 	PluginID = "plume.image"
 	// ToolName 是注册给 Agent 的生图/改图工具名。
 	ToolName = "image_generate"
+	// RecordKindDrawn 表示由 image_generate 生成的图片记录。
+	RecordKindDrawn = "drawn"
+	// RecordKindGiven 表示作为参考输入（附件、截图、标注副本等）记录的非生成图。
+	RecordKindGiven = "given"
 )
 
-// Record 描述画廊索引中的单张生成图及其衍生谱系元数据。
+// Record 描述画廊索引中的单张图片（生成图或参考输入图）及其衍生谱系元数据。
 type Record struct {
 	ID              string    `json:"id"`
+	Kind            string    `json:"kind,omitempty"` // 空串按 "drawn" 兼容旧索引
 	SessionID       string    `json:"sessionId"`
 	ParentSessionID string    `json:"parentSessionId,omitempty"` // 非空表示子会话生图，画廊主页默认过滤
 	SessionTitle    string    `json:"sessionTitle,omitempty"`
@@ -35,16 +40,23 @@ type Record struct {
 	Prompt          string    `json:"prompt"`
 	RevisedPrompt   string    `json:"revisedPrompt,omitempty"`
 	Model           string    `json:"model"`
+	ModelName       string    `json:"modelName,omitempty"`
+	AskText         string    `json:"askText,omitempty"`
 	Protocol        string    `json:"protocol,omitempty"`
 	AspectRatio     string    `json:"aspectRatio,omitempty"`
 	Quality         string    `json:"quality,omitempty"`
 	Background      string    `json:"background,omitempty"`
+	DurationMs      int64     `json:"durationMs,omitempty"`
+	BatchIndex      int       `json:"batchIndex,omitempty"`
+	BatchCount      int       `json:"batchCount,omitempty"`
 	MediaPath       string    `json:"mediaPath"` // 相对 session-media/ 文件名（内容寻址）
 	MediaType       string    `json:"mediaType"`
 	Width           int       `json:"width,omitempty"`
 	Height          int       `json:"height,omitempty"`
 	ParentImageID   string    `json:"parentImageId,omitempty"` // 改图来源谱系父 ID
 	SourceRefs      []string  `json:"sourceRefs,omitempty"`    // 输入来源引用（如 #1 或文件路径）
+	SourceMedia     []string  `json:"sourceMedia,omitempty"`   // 内容寻址来源媒体文件名（session-media/）
+	FromMedia       string    `json:"fromMedia,omitempty"`     // given 标注副本对应的原图媒体文件名
 	CreatedAt       time.Time `json:"createdAt"`
 }
 
@@ -154,6 +166,9 @@ func (s *Store) FindByMediaPath(sessionID, mediaPath string) (Record, bool) {
 	defer s.mu.RUnlock()
 	for i := len(s.records) - 1; i >= 0; i-- {
 		r := s.records[i]
+		if !isDrawnKind(r.Kind) {
+			continue
+		}
 		if filepath.Base(r.MediaPath) == base && (sessionID == "" || r.SessionID == sessionID) {
 			return cloneRecord(r), true
 		}
@@ -170,7 +185,7 @@ func (s *Store) SessionRecords(sessionID string) []Record {
 	defer s.mu.RUnlock()
 	var out []Record
 	for _, r := range s.records {
-		if r.SessionID == sessionID {
+		if r.SessionID == sessionID && isDrawnKind(r.Kind) {
 			out = append(out, cloneRecord(r))
 		}
 	}
@@ -189,7 +204,7 @@ func (s *Store) ListTopLevelByDay(query string) []DayGroup {
 	s.mu.RLock()
 	filtered := make([]Record, 0, len(s.records))
 	for _, r := range s.records {
-		if strings.TrimSpace(r.ParentSessionID) != "" {
+		if strings.TrimSpace(r.ParentSessionID) != "" || !isDrawnKind(r.Kind) {
 			continue
 		}
 		if q != "" {
@@ -299,6 +314,9 @@ func cloneRecord(r Record) Record {
 	out := r
 	if len(r.SourceRefs) > 0 {
 		out.SourceRefs = append([]string(nil), r.SourceRefs...)
+	}
+	if len(r.SourceMedia) > 0 {
+		out.SourceMedia = append([]string(nil), r.SourceMedia...)
 	}
 	return out
 }

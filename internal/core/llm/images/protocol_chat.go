@@ -86,7 +86,7 @@ func (c *Client) generateViaChat(ctx context.Context, req Request) (Result, erro
 		return Result{}, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Result{}, ClassifyHTTPStatus(resp.StatusCode, string(raw))
+		return Result{}, ClassifyHTTPResponse(resp.StatusCode, resp.Header, string(raw))
 	}
 
 	out, err := c.parseChatImagesResponse(ctx, raw)

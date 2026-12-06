@@ -54,6 +54,7 @@ type Host struct {
 	NewChatInProject                   func(projectID string)
 	NotifyPopoutWindows                func()
 	OnWorkspaceChanged                 func()
+	OpenAnnotateWithCallback           func(srcPath, sessionID string, onAttach func(rawPNG []byte))
 	OpenExternal                       func(rawURL, sessionID string, forceExternal bool) error
 	OpenFilePreview                    func(c *ui.Context, path string)
 	OpenSession                        func(sessionID string)
@@ -197,13 +198,15 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 		}),
 		dailyquote.New(a),
 		opsimage.New(a, &opsimage.Host{
-			AllDisplayProviders:   sh.AllDisplayProviders,
-			ApplyComposerDraft:    sh.ApplyComposerDraft,
-			AttachFilePaths:       sh.AttachFilePaths,
-			CopyImageToClipboard:  sh.CopyImageToClipboard,
-			MediaThumbBitmapState: sh.MediaThumbBitmapState,
-			OpenSession:           sh.OpenSession,
-			StopSession:           sh.StopSession,
+			AllDisplayProviders:      sh.AllDisplayProviders,
+			ApplyComposerDraft:       sh.ApplyComposerDraft,
+			AttachFilePaths:          sh.AttachFilePaths,
+			CopyImageToClipboard:     sh.CopyImageToClipboard,
+			MediaThumbBitmapState:    sh.MediaThumbBitmapState,
+			OpenAnnotateWithCallback: sh.OpenAnnotateWithCallback,
+			OpenFilePreview:          sh.OpenFilePreview,
+			OpenSession:              sh.OpenSession,
+			StopSession:              sh.StopSession,
 		}),
 		screenshot.New(a, &screenshot.Host{
 			NotifyPopoutWindows: sh.NotifyPopoutWindows,
