@@ -3,6 +3,7 @@
 package pane
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -24,6 +25,7 @@ type ComposerDraftState struct {
 	AttachmentChips    AttachmentChipSessionState
 	NextAttachmentID   int
 	Quotes             []DraftQuote
+	QuoteChips         QuoteChipSessionState
 	NextQuoteID        int
 	QuotePreviewID     string
 	InputHistoryBackup string
@@ -116,12 +118,80 @@ func (s *AttachmentChipSessionState) Reset() {
 	s.Version++
 }
 
-// DraftQuote 是输入框上方挂着的一条对话引用（对齐旧 Plume DraftQuote）。
+// QuoteChipPrefix 是行内引文芯片在 richinput 芯片 ID 与【…】占位符中的统一前缀，确保与附件 ID 零冲突。
+const QuoteChipPrefix = "quote:"
+
+// QuoteChipExcerptRunes 是行内引文芯片正文摘要的最大字符数（超出时尾部截断并加省略号）。
+const QuoteChipExcerptRunes = 25
+
+// QuoteChipSessionState 维护当前草稿内联引文芯片的撤销暂存池、已落位集合与预览弹层锚点矩形。
+type QuoteChipSessionState struct {
+	Detached   map[string]DraftQuote
+	Inserted   map[string]bool
+	AnchorRect ui.Rect
+	Version    int
+}
+
+// Reset 清空当前草稿内联引文芯片会话态（切会话、撤回覆盖或发送清空时调用）。
+func (s *QuoteChipSessionState) Reset() {
+	s.Detached = nil
+	s.Inserted = nil
+	s.AnchorRect = ui.Rect{}
+	s.Version++
+}
+
+// QuoteChipID 返回指定引文 ID 对应的 richinput 芯片唯一 ID（与附件芯片 ID 零冲突）。
+func QuoteChipID(id string) string {
+	if id == "" {
+		return ""
+	}
+	return QuoteChipPrefix + id
+}
+
+// ParseQuoteChipID 判断芯片 ID 是否属于引文芯片，并还原原始 DraftQuote.Id。
+func ParseQuoteChipID(chipID string) (string, bool) {
+	id, ok := strings.CutPrefix(chipID, QuoteChipPrefix)
+	return id, ok && id != ""
+}
+
+// DraftQuote 是输入框内联的一条对话引用。
 type DraftQuote struct {
-	Id     string
-	Text   string
-	From   string // "user" | "assistant"
-	Handle ui.Handle
+	Id            string
+	Text          string
+	From          string // "user" | "assistant"
+	Handle        ui.Handle
+	PendingInsert bool
+}
+
+// ChipToken 返回写入输入框草稿文本的占位符内部标识（格式 quote:<id>）；Id 为空时返回空串。
+func (q DraftQuote) ChipToken() string {
+	return QuoteChipID(q.Id)
+}
+
+// ChipLabel 返回展示在输入框行内引文芯片中的单行摘要（折叠空白与换行，最多保留 25 个字符后尾截断）。
+func (q DraftQuote) ChipLabel() string {
+	collapsed := strings.Join(strings.Fields(q.Text), " ")
+	if collapsed == "" {
+		return ""
+	}
+	runes := []rune(collapsed)
+	if len(runes) <= QuoteChipExcerptRunes {
+		return collapsed
+	}
+	head := strings.TrimRight(string(runes[:QuoteChipExcerptRunes]), " \t")
+	if head == "" {
+		head = string(runes[:QuoteChipExcerptRunes])
+	}
+	return head + "…"
+}
+
+// CopyText 返回从输入框复制含引文芯片选区时的可读纯文本。
+func (q DraftQuote) CopyText() string {
+	t := strings.TrimSpace(q.Text)
+	if t == "" {
+		return ""
+	}
+	return "“" + t + "”"
 }
 
 // ComposerTriggerKind 标识输入框自动补全的触发前缀类型。

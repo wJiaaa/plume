@@ -306,6 +306,9 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 	}
 	applyHistory := func(entry composerHistoryEntry) {
 		pc.draft.AttachmentChips.Reset()
+		pc.draft.QuoteChips.Reset()
+		pc.draft.Quotes = nil
+		pc.draft.QuotePreviewID = ""
 		if len(entry.Attachments) > 0 {
 			restored := make([]state.PendingAttachment, len(entry.Attachments))
 			for i, att := range entry.Attachments {
@@ -320,7 +323,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		pc.draft.ComposerField.SetMarkdown(entry.Text, &pc.draft.Input)
 		a.syncDraftCrossWindow(pc)
 	}
-	if key == ui.KeyUp && mods == 0 && (*pc.histCursor >= 0 || (len(pc.draft.Attachments) == 0 && strings.TrimSpace(curText) == "")) {
+	if key == ui.KeyUp && mods == 0 && (*pc.histCursor >= 0 || (len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 && strings.TrimSpace(curText) == "")) {
 		hist := a.userInputHistoryFor(targetView)
 		if len(hist) > 0 {
 			if *pc.histCursor < 0 {

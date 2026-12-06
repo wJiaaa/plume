@@ -160,9 +160,6 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 								}
 							}
 
-							if len(pc.draft.Quotes) > 0 {
-								a.buildQuoteStripFor(c, pc, p)
-							}
 							a.syncAttachmentLocaleOnChangeFor(c, pc, cardW, p)
 							if hasImageAttachments(pc.draft.Attachments) {
 								a.buildAttachmentStripFor(c, pc, cardW, p)
@@ -170,14 +167,15 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 
 							placeholder := composerPlaceholderFor(m, running, pc.cp)
 							availW, fontSize, lineH := a.composerChipMetrics(cardW)
-							chips := a.buildInlineAttachmentChipsFor(pc.draft, m, p)
+							chips := a.buildComposerInlineChipsFor(pc.draft, m, p)
 							prevSynced := pc.draft.ComposerField.LastSyncedMD
 							userTypedThisFrame := pc.draft.ComposerField.SyncExternalWithChips(&pc.draft.Input, chips, availW, fontSize, lineH)
 							if userTypedThisFrame {
 								a.reconcileAttachmentsFromEditorFor(c, pc, cardW, p)
-								chips = a.buildInlineAttachmentChipsFor(pc.draft, m, p)
+								a.reconcileQuotesFromEditorFor(pc)
+								chips = a.buildComposerInlineChipsFor(pc.draft, m, p)
 							} else if pc.draft.ComposerField.LastSyncedMD != prevSynced {
-								// 外部主动改写 Input（如切会话或测试直接写 Input）时刷新已落位芯片集合，不误删 unplaced 附件。
+								// 外部主动改写 Input（如切会话或测试直接写 Input）时刷新已落位芯片集合，不误删未落位条目。
 								syncInsertedChipSetFor(pc.draft)
 							}
 							if pc.draft.PendingDraft != "" || pc.draft.PendingDraftSet {
@@ -201,6 +199,9 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 								}
 							} else if userTypedThisFrame {
 								a.syncDraftCrossWindow(pc)
+							}
+							if a.materializePendingQuotesFor(pc, cardW) || (!userTypedThisFrame && a.pruneRemovedQuoteChipsFor(pc, cardW, m, p)) {
+								chips = a.buildComposerInlineChipsFor(pc.draft, m, p)
 							}
 							if pc.ac.PendingCursor >= 0 {
 								pc.draft.ComposerField.SetCaret(pc.ac.PendingCursor)
@@ -246,13 +247,23 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 								Handle:          pc.inputHandle,
 								TokensVersion:   tokensVersion,
 								Chips:           chips,
-								ChipsVersion:    pc.draft.AttachmentChips.Version,
-								OnChipClick: func(id string, _ ui.Rect) {
+								ChipsVersion:    pc.draft.AttachmentChips.Version ^ (pc.draft.QuoteChips.Version << 10),
+								OnChipClick: func(id string, rect ui.Rect) {
+									if qid, ok := pane.ParseQuoteChipID(id); ok {
+										a.toggleQuotePreviewFor(pc, qid, rect)
+										return
+									}
 									if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
 										a.openAttachmentTargetFor(c, pc, att)
 									}
 								},
 								OnChipContextMenu: func(id string, menu *ui.Menu) {
+									if qid, ok := pane.ParseQuoteChipID(id); ok {
+										if q, found := pc.draft.FindQuoteByID(qid); found {
+											a.buildQuoteChipContextMenuFor(c, pc, cardW, p, q, menu)
+										}
+										return
+									}
 									if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
 										a.buildAttachmentContextMenuFor(c, pc, cardW, p, att, menu)
 									}
@@ -287,6 +298,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 							editedAfterView := pc.draft.ComposerField.SyncExternalWithChips(&pc.draft.Input, chips, availW, fontSize, lineH)
 							if editedAfterView {
 								a.reconcileAttachmentsFromEditorFor(c, pc, cardW, p)
+								a.reconcileQuotesFromEditorFor(pc)
 							}
 							if editedAfterView || pc.draft.Input != prevAfterSync {
 								a.syncDraftCrossWindow(pc)
@@ -379,6 +391,7 @@ func (a *view) clearComposerDraft(setText func(string)) {
 	pc.draft.Attachments = nil
 	pc.draft.AttachmentChips.Reset()
 	pc.draft.Quotes = nil
+	pc.draft.QuoteChips.Reset()
 	pc.draft.QuotePreviewID = ""
 	a.clearComposerTextOnly(setText)
 }

@@ -28,10 +28,10 @@ const (
 // - 无路径：最多带至 12 万字；
 // - 文件夹 / 扫描件 PDF / 不可抽字二进制：生成结构化路径 stub。
 func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, atts []state.PendingAttachment) (outText string, images []llm.Content) {
+	bodyText, unplacedQuotes := expandInlineQuotesInText(text, quotes)
 	var parts []string
-	for _, item := range quotes {
-		if q := strings.TrimSpace(item.Text); q != "" {
-			quoted := "> " + strings.ReplaceAll(q, "\n", "\n> ")
+	for _, item := range unplacedQuotes {
+		if quoted := formatMarkdownBlockquote(item.Text); quoted != "" {
 			parts = append(parts, quoted)
 		}
 	}
@@ -51,10 +51,39 @@ func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, at
 			parts = append(parts, block)
 		}
 	}
-	if t := strings.TrimSpace(text); t != "" {
-		parts = append(parts, t)
+	if bodyText != "" {
+		parts = append(parts, bodyText)
 	}
 	return strings.Join(parts, "\n\n"), images
+}
+
+func formatMarkdownBlockquote(raw string) string {
+	q := strings.TrimSpace(raw)
+	if q == "" {
+		return ""
+	}
+	return "> " + strings.ReplaceAll(q, "\n", "\n> ")
+}
+
+// expandInlineQuotesInText 将正文中的【quote:<id>】内联占位符按原位展开为 Markdown 引用块，
+// 并返回展开后的正文与未在正文中引用的剩余引文（兼容旧调用方或未落位引文）。
+func expandInlineQuotesInText(text string, quotes []state.DraftQuote) (string, []state.DraftQuote) {
+	if len(quotes) == 0 {
+		return strings.TrimSpace(text), nil
+	}
+	slots := make([]kit.InlineQuoteSlot, len(quotes))
+	for i, q := range quotes {
+		slots[i] = kit.InlineQuoteSlot{Token: q.ChipToken(), Text: q.Text}
+	}
+	expanded, unplacedIdx := kit.ExpandInlineQuoteSlots(text, slots)
+	if len(unplacedIdx) == 0 {
+		return expanded, nil
+	}
+	unplaced := make([]state.DraftQuote, 0, len(unplacedIdx))
+	for _, idx := range unplacedIdx {
+		unplaced = append(unplaced, quotes[idx])
+	}
+	return expanded, unplaced
 }
 
 func sanitizeAttachmentName(name string) string {

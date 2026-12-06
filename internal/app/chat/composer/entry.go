@@ -165,6 +165,7 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		pc.draft.Attachments = nil
 		pc.draft.AttachmentChips.Reset()
 		pc.draft.Quotes = nil
+		pc.draft.QuoteChips.Reset()
 		pc.draft.QuotePreviewID = ""
 		pc.ac.Open = false
 		pc.ac.Items = nil
@@ -335,14 +336,6 @@ func OpenSentAttachmentTargetFor(a *state.App, h *Host, c *ui.Context, sessionID
 // BuildSentAttachmentContextMenu 构建已发消息附件芯片的只读右键菜单（与输入框同源，无剪切/移除项）。
 func BuildSentAttachmentContextMenu(a *state.App, h *Host, c *ui.Context, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu) {
 	newView(a, h).buildSentAttachmentContextMenu(c, target, onPreviewImage, nil, menu)
-}
-
-func quoteHoverExcerpt(text string) string {
-	t := strings.TrimSpace(text)
-	if r := []rune(t); len(r) > 600 {
-		return string(r[:600]) + "…"
-	}
-	return t
 }
 
 func (a *view) isPathInWorkspaceFor(sid, target string) bool {

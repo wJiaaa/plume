@@ -181,9 +181,10 @@ func (a *view) addQuoteForPane(c *ui.Context, cp *pane.ChatPane, rawText, from s
 	}
 	cp.Composer.NextQuoteID++
 	cp.Composer.Quotes = append(cp.Composer.Quotes, state.DraftQuote{
-		Id:   fmt.Sprintf("%s-q-%d", cp.ID, cp.Composer.NextQuoteID),
-		Text: text,
-		From: from,
+		Id:            fmt.Sprintf("%s-q-%d", cp.ID, cp.Composer.NextQuoteID),
+		Text:          text,
+		From:          from,
+		PendingInsert: true,
 	})
 	if c != nil {
 		cp.Composer.InputHandle.Focus(c)

@@ -133,3 +133,30 @@ func TestAttachmentFolderBinaryScanPDFAndPathlessMax(t *testing.T) {
 		t.Fatalf("同名不同路径附件还原串内容或截断：got=%+v", rAtts)
 	}
 }
+
+func TestComposeOutgoingPayloadWithInlineQuotes(t *testing.T) {
+	q1 := state.DraftQuote{Id: "q-1", Text: "临时副本中还原这两处后，阶段 1 静态门禁已全部通过。\n第二行说明", From: "assistant"}
+	q2 := state.DraftQuote{Id: "q-2", Text: "在干净的临时 worktree 中跑 make check", From: "assistant"}
+
+	// 1. 双引文与正文混排：按原位依次展开为 Markdown 引文块，不泄露【quote:...】占位符。
+	out, _ := ComposeOutgoingPayloadWithQuotes("测试 【quote:q-1】 测试完全 【quote:q-2】", []state.DraftQuote{q1, q2}, nil)
+	want := "测试\n\n> 临时副本中还原这两处后，阶段 1 静态门禁已全部通过。\n> 第二行说明\n\n测试完全\n\n> 在干净的临时 worktree 中跑 make check"
+	if out != want {
+		t.Fatalf("双引文原位展开不符:\ngot:\n%s\nwant:\n%s", out, want)
+	}
+
+	// 2. 仅单条引文无其余文字：展开为纯引文块。
+	onlyOut, _ := ComposeOutgoingPayloadWithQuotes("【quote:q-1】", []state.DraftQuote{q1}, nil)
+	wantOnly := "> 临时副本中还原这两处后，阶段 1 静态门禁已全部通过。\n> 第二行说明"
+	if onlyOut != wantOnly {
+		t.Fatalf("纯引文发送展开不符:\ngot:\n%s\nwant:\n%s", onlyOut, wantOnly)
+	}
+
+	// 3. 行内引文 + 文本附件：附件围栏位于头部，剥离附件块后完整保留原位引文与附件占位符。
+	att := state.PendingAttachment{Id: "a1", Name: "main.go", Kind: kit.AttachmentKindText, TextBody: "package main"}
+	mixed, _ := ComposeOutgoingPayloadWithQuotes("【quote:q-1】 请看 【main.go】", []state.DraftQuote{q1}, []state.PendingAttachment{att})
+	stripped := StripInlineAttachmentBlocks(mixed)
+	if strings.Contains(stripped, "// 附件：") || strings.Contains(stripped, "quote:q-1") || !strings.Contains(stripped, "> 临时副本中还原") || !strings.Contains(stripped, "请看 【main.go】") {
+		t.Fatalf("行内引文+附件剥离结果异常:\nmixed:\n%s\nstripped:\n%s", mixed, stripped)
+	}
+}

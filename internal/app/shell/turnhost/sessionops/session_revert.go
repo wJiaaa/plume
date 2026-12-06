@@ -157,6 +157,7 @@ func rollbackRevertedDraft(a *state.App, sid string, restored, prev state.Sessio
 			a.Composer.PendingDraftSet = true
 			a.Composer.PendingDraftFromPopout = false
 			a.Composer.AttachmentChips.Reset()
+			a.Composer.QuoteChips.Reset()
 			a.Composer.Attachments = append([]state.PendingAttachment(nil), prev.Attachments...)
 			a.Composer.Quotes = append([]state.DraftQuote(nil), prev.Quotes...)
 			deskwin.PushDraftToSessionWindow(a, sid, prev.Text)

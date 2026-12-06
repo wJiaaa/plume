@@ -193,7 +193,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 				qBtn.Background(p.CardHover)
 			}
 			qBtn.Children(func() {
-				ui.Icon(c, icons.ClipboardPen).Size(12.5, 12.5).TextColor(p.InkMuted)
+				ui.Icon(c, icons.QuoteOpen).Size(12.5, 12.5).TextColor(p.InkMuted)
 				ui.Text(c, m.ChatQuoteToComposer()).FontSize(12).FontWeight(500).TextColor(p.Ink).SingleLine()
 			})
 			qBtn.OnClick(func() {

@@ -337,6 +337,7 @@ func loadDraftState(a *state.App, sid string, dst *pane.ComposerDraftState, hist
 	dst.InputHistoryBackup = ""
 	dst.QuotePreviewID = ""
 	dst.AttachmentChips.Reset()
+	dst.QuoteChips.Reset()
 	d, ok := a.Drafts[sid]
 	if !ok && a.Composer.SessionUIStore != nil {
 		if entry := a.Composer.SessionUIStore[sid]; entry != nil &&

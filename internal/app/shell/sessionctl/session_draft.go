@@ -75,6 +75,7 @@ func (s *Controller) RestoreDraft(sessionID string) {
 	dst.InputHistoryBackup = ""
 	dst.QuotePreviewID = ""
 	dst.AttachmentChips.Reset()
+	dst.QuoteChips.Reset()
 	key := s.DraftStorageKey(sessionID)
 	d, ok := a.Drafts[key]
 	if !ok && a.Composer.SessionUIStore != nil {
@@ -157,9 +158,10 @@ func (s *Controller) AddQuote(c *ui.Context, rawText, from string) {
 	}
 	a.Composer.NextQuoteID++
 	a.Composer.Quotes = append(a.Composer.Quotes, state.DraftQuote{
-		Id:   fmt.Sprintf("q-%d", a.Composer.NextQuoteID),
-		Text: text,
-		From: from,
+		Id:            fmt.Sprintf("q-%d", a.Composer.NextQuoteID),
+		Text:          text,
+		From:          from,
+		PendingInsert: true,
 	})
 	if c != nil {
 		a.Composer.InputHandle.Focus(c)
@@ -171,6 +173,7 @@ func (s *Controller) RemoveQuote(id string) {
 	a := s.App
 	if a.Composer.QuotePreviewID == id {
 		a.Composer.QuotePreviewID = ""
+		a.Composer.QuoteChips.AnchorRect = ui.Rect{}
 	}
 	next := a.Composer.Quotes[:0]
 	for _, q := range a.Composer.Quotes {
@@ -179,6 +182,7 @@ func (s *Controller) RemoveQuote(id string) {
 		}
 	}
 	a.Composer.Quotes = next
+	a.Composer.QuoteChips.Version++
 }
 
 // QuoteMessage 把一条消息摘要引用到输入框上方。

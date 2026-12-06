@@ -55,6 +55,7 @@ const (
 type PopoverSpec struct {
 	Key          string
 	AnchorHandle ui.Handle
+	AnchorRect   ui.Rect
 	FromPoint    bool
 	Point        ui.Point
 	Placement    PopoverPlacement
@@ -167,8 +168,9 @@ func alignFraction(align PopoverAlign) float32 {
 
 // Popover 在顶层 Overlay 中渲染并精确定位一个锚点浮层。
 func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
+	hasRectAnchor := !spec.FromPoint && spec.AnchorRect.W > 0 && spec.AnchorRect.H > 0
 	var anchorEl ui.Element
-	if !spec.FromPoint {
+	if !spec.FromPoint && !hasRectAnchor {
 		anchorEl = c.Resolve(spec.AnchorHandle)
 		if !anchorEl.Valid() {
 			if spec.OnClose != nil {
@@ -208,6 +210,10 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 			px := min(max(float32(0), spec.Point.X), max(float32(0), winW))
 			py := min(max(float32(0), spec.Point.Y), max(float32(0), winH))
 			target = ui.Box(c.Key(spec.Key+"-pt")).Absolute().Left(px).Top(py).Size(0, 0).IgnoreInput(true)
+		} else if hasRectAnchor {
+			rx := min(max(float32(0), spec.AnchorRect.X), max(float32(0), winW))
+			ry := min(max(float32(0), spec.AnchorRect.Y), max(float32(0), winH))
+			target = ui.Box(c.Key(spec.Key+"-rect")).Absolute().Left(rx).Top(ry).Size(spec.AnchorRect.W, spec.AnchorRect.H).IgnoreInput(true)
 		}
 
 		card := p.Motion(ui.Column(c.Key(spec.Key)).
@@ -252,6 +258,9 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 		if !spec.FromPoint && spec.Placement != PlacementRight && cardW > 0 {
 			col := spec.ColumnHandle.Bounds(c)
 			t := target.Bounds()
+			if hasRectAnchor {
+				t = spec.AnchorRect
+			}
 			if col.W > 0 && t.W > 0 && col.W-8 >= cardW {
 				colLeft := max(PopoverEdgeMargin, col.X+4)
 				colRight := min(winW-PopoverEdgeMargin, col.X+col.W-4)

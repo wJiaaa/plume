@@ -128,6 +128,7 @@ func RestoreSessionDraft(a *state.App, c *ui.Context, sessionID, text string, at
 		a.Composer.PendingDraftSet = true
 		a.Composer.PendingFocusEnd = true
 		a.Composer.AttachmentChips.Reset()
+		a.Composer.QuoteChips.Reset()
 		a.Composer.Attachments = clonedAtts
 		if focus {
 			if c != nil {

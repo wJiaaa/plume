@@ -1,6 +1,10 @@
 package richinput
 
 import (
+	"image/png"
+	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -197,5 +201,248 @@ func TestChipAtomicEditClickAndClipboard(t *testing.T) {
 	st.SyncExternalWithChips(&value, chips, 440, 14, 20.0/14.0)
 	if !slices.Equal(st.PresentChipIDs(), []string{"img-1", "img-2"}) {
 		t.Fatalf("单次 Cmd+Z 应立刻恢复两枚芯片，实际 %v", st.PresentChipIDs())
+	}
+}
+
+func TestQuoteStyleChipTailTruncateTokenCopyAndUndo(t *testing.T) {
+	p := theme.Compute(true, theme.AccentBlue, 0)
+	var (
+		st          State
+		handle      ui.Handle
+		value       = "测试"
+		clickedID   string
+		clickedRect ui.Rect
+	)
+	q1 := InlineChip{
+		ID:       "quote:q-1",
+		Label:    "【重要】临时副本中还原这两处后，阶段 1 静态门禁已全部…",
+		Token:    "quote:q-1",
+		CopyText: "“【重要】临时副本中还原这两处后，阶段 1 静态门禁已全部通过。”",
+		Style:    ChipStyleQuote,
+		Icon:     icons.QuoteOpen,
+	}
+	q2 := InlineChip{
+		ID:       "quote:q-2",
+		Label:    "在干净的临时 worktree 中跑 make c…",
+		Token:    "quote:q-2",
+		CopyText: "“在干净的临时 worktree 中跑 make check”",
+		Style:    ChipStyleQuote,
+		Icon:     icons.QuoteOpen,
+	}
+
+	// 验证尾截断保留前缀而非像文件名那样中间截断扩展名。
+	font := ui.Font{Size: 14, LineHeight: 1.0}
+	disp, _, tw, _ := TruncateChipLabelEnd("在干净的临时 worktree 中跑 view.go 检查", 120, font)
+	if !strings.HasSuffix(disp, "…") || strings.Contains(disp, ".go") {
+		t.Fatalf("引文芯片应做尾部截断而非保留尾部扩展名，实际 %q", disp)
+	}
+	if tw > 120.5 {
+		t.Fatalf("引文尾截断后宽度超限：w=%v", tw)
+	}
+
+	chips := []InlineChip{q1, q2}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, &st, &value, p, Options{
+			Key:          "quote-chip-test",
+			Label:        "引文测试框",
+			Handle:       &handle,
+			AutoFocus:    true,
+			PadTop:       10,
+			PadRight:     16,
+			PadBottom:    10,
+			PadLeft:      16,
+			Chips:        chips,
+			ChipsVersion: 1,
+			OnChipClick: func(id string, rect ui.Rect) {
+				clickedID = id
+				clickedRect = rect
+			},
+		})
+	}, 720, 180)
+	tt.Frame()
+	tt.Frame()
+
+	// 在“测试”后插入引文 1，再输入“测试完全”，再插入引文 2。
+	st.SetCaretEnd()
+	st.InsertChipsAtCaret([]InlineChip{q1}, 680, 14, 20.0/14.0, &value)
+	tt.Frame()
+	if value != "测试 【quote:q-1】" {
+		t.Fatalf("插入引文 1 后 Markdown 异常：%q", value)
+	}
+	for _, r := range "测试完全" {
+		tt.Type(string(r))
+	}
+	tt.Frame()
+	st.SyncExternalWithChips(&value, chips, 680, 14, 20.0/14.0)
+	st.InsertChipsAtCaret([]InlineChip{q2}, 680, 14, 20.0/14.0, &value)
+	tt.Frame()
+	tt.Frame()
+
+	if value != "测试 【quote:q-1】测试完全 【quote:q-2】" {
+		t.Fatalf("双引文混排 Markdown 异常：%q", value)
+	}
+	if len(st.drawnChips) != 2 {
+		t.Fatalf("应绘制 2 枚行内引文芯片，实际 %d", len(st.drawnChips))
+	}
+
+	// 验证点击第 1 枚引文芯片命中回调。
+	r0 := st.ChipRect("quote:q-1")
+	tt.ClickAt(r0.X+r0.W/2, r0.Y+r0.H/2)
+	tt.Frame()
+	if clickedID != "quote:q-1" || clickedRect.W <= 0 {
+		t.Fatalf("点击行内引文芯片未触发回调：id=%q rect=%+v", clickedID, clickedRect)
+	}
+
+	// 验证复制选区时外拷纯文本使用 CopyText 而非内部【quote:q-1】占位符。
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(ui.Cmd, ui.KeyC)
+	tt.Frame()
+	plainBytes, err := tt.ClipboardData().Read(transfer.Text)
+	if err != nil || strings.Contains(string(plainBytes), "quote:q-1") || !strings.Contains(string(plainBytes), "阶段 1 静态门禁") {
+		t.Fatalf("复制含引文芯片选区应输出可读引文：err=%v plain=%q", err, string(plainBytes))
+	}
+
+	// 验证包含【重要】的引文芯片通过内部 Token 往返解析零破损。
+	var roundTrip State
+	valCopy := value
+	roundTrip.SyncExternalWithChips(&valCopy, chips, 680, 14, 20.0/14.0)
+	if !slices.Equal(roundTrip.PresentChipIDs(), []string{"quote:q-1", "quote:q-2"}) {
+		t.Fatalf("含【】字符的引文往返解析失败，got=%v", roundTrip.PresentChipIDs())
+	}
+}
+
+func TestInlineChipsZeroBaselineAndHeightShift(t *testing.T) {
+	// 1. 排版层硬断言：多字号下插入文件芯片或引文芯片，整行行高与基线偏移必须严格为 0。
+	for _, fs := range []float32{13, 14, 15, 16, 18} {
+		lh := float32(20.0 / 14.0)
+		font := ui.Font{Size: fs, LineHeight: lh}
+		plain := ui.ShapeRichText([]ui.Span{{Text: "c 嗯问问", Size: fs}}, font, 520)
+		pl := plain.Lines()[0]
+
+		for _, style := range []ChipStyle{ChipStylePill, ChipStyleQuote} {
+			var st State
+			ch := InlineChip{ID: "c1", Label: "Clash.yaml", Style: style, Icon: icons.FileCode}
+			at, _ := st.ensureChipAttachment(ch, 520, fs, lh)
+			spans := normalizeChipObjectSpans([]ui.Span{
+				{Text: "c 嗯问问 ", Size: fs},
+				{Text: string(richtext.ObjectReplacement), Size: fs, ObjectWidth: at.Width, ObjectHeight: at.Height},
+			})
+			withChip := ui.ShapeRichText(spans, font, 520)
+			wl := withChip.Lines()[0]
+			if math.Abs(float64(wl.Rect.H-pl.Rect.H)) > 0.001 {
+				t.Fatalf("fs=%.0f style=%d 插入芯片导致行高变化：plain=%.4f withChip=%.4f", fs, style, pl.Rect.H, wl.Rect.H)
+			}
+			if math.Abs(float64(wl.Baseline-pl.Baseline)) > 0.001 {
+				t.Fatalf("fs=%.0f style=%d 插入芯片导致基线抖动：plain=%.4f withChip=%.4f", fs, style, pl.Baseline, wl.Baseline)
+			}
+		}
+	}
+
+	// 2. 真实 View 渲染断言：纯文本 -> 插入文件芯片 -> 插入引文芯片 -> 全部删回纯文本，
+	// 编辑器 ContentHeight 与左侧正文“c 嗯问问”像素 Y 坐标保持 0px 漂移。
+	p := theme.Compute(true, theme.AccentBlue, 0)
+	var (
+		st     State
+		handle ui.Handle
+		value  = "c 嗯问问"
+	)
+	fileChip := InlineChip{ID: "att-1", Label: "Clash.yaml", Style: ChipStylePill, Icon: icons.FileCode, IconColor: p.Warning}
+	quoteChip := InlineChip{ID: "quote:q-1", Label: "第 35 行写 shell 含 bus_wire…", Token: "quote:q-1", Style: ChipStyleQuote, Icon: icons.QuoteOpen}
+	chips := []InlineChip{fileChip, quoteChip}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(p.Float).Children(func() {
+			View(c, &st, &value, p, Options{
+				Key:          "zero-shift-test",
+				Label:        "基线测试框",
+				Handle:       &handle,
+				AutoFocus:    true,
+				FontSize:     14,
+				LineHeight:   20.0 / 14.0,
+				MinLines:     2,
+				MaxLines:     8,
+				PadTop:       12,
+				PadRight:     16,
+				PadBottom:    12,
+				PadLeft:      16,
+				Chips:        chips,
+				ChipsVersion: 1,
+			})
+		})
+	}, 520, 120)
+	settle := func() {
+		for range 3 {
+			tt.Frame()
+		}
+	}
+	settle()
+	baseH, ok := st.EnsureDoc().ContentHeight()
+	if !ok {
+		t.Fatal("首帧后应获得有效 ContentHeight")
+	}
+	textYBounds := func() (int, int) {
+		img := tt.Image()
+		b := img.Bounds()
+		minY, maxY := b.Max.Y, b.Min.Y
+		for y := b.Min.Y; y < min(b.Max.Y, 44); y++ {
+			for x := 16; x < 54; x++ {
+				px := img.RGBAAt(x, y)
+				if int(px.R)+int(px.G)+int(px.B) > 260 {
+					if y < minY {
+						minY = y
+					}
+					if y > maxY {
+						maxY = y
+					}
+				}
+			}
+		}
+		return minY, maxY
+	}
+	plainMinY, plainMaxY := textYBounds()
+	if plainMinY >= plainMaxY {
+		t.Fatalf("未能采样到纯文本正文像素：(%d,%d)", plainMinY, plainMaxY)
+	}
+
+	saveSnap := func(name string) {
+		dir := os.Getenv("PLUME_CHIP_ALIGN_DIR")
+		if dir == "" {
+			return
+		}
+		_ = os.MkdirAll(dir, 0o755)
+		if f, err := os.Create(filepath.Join(dir, name)); err == nil {
+			_ = png.Encode(f, tt.Image())
+			_ = f.Close()
+		}
+	}
+	saveSnap("01-plain.png")
+
+	st.SetCaretEnd()
+	st.InsertChipsAtCaret([]InlineChip{fileChip}, 488, 14, 20.0/14.0, &value)
+	settle()
+	fileH, _ := st.EnsureDoc().ContentHeight()
+	fileMinY, fileMaxY := textYBounds()
+	saveSnap("02-file-chip.png")
+	if math.Abs(float64(fileH-baseH)) > 0.001 || fileMinY != plainMinY || fileMaxY != plainMaxY {
+		t.Fatalf("插入文件芯片引起高度或文字 Y 偏移：H %.3f->%.3f, Y (%d,%d)->(%d,%d)", baseH, fileH, plainMinY, plainMaxY, fileMinY, fileMaxY)
+	}
+
+	st.InsertChipsAtCaret([]InlineChip{quoteChip}, 488, 14, 20.0/14.0, &value)
+	settle()
+	quoteH, _ := st.EnsureDoc().ContentHeight()
+	quoteMinY, quoteMaxY := textYBounds()
+	saveSnap("03-file-and-quote.png")
+	if math.Abs(float64(quoteH-baseH)) > 0.001 || quoteMinY != plainMinY || quoteMaxY != plainMaxY {
+		t.Fatalf("插入引文芯片引起高度或文字 Y 偏移：H %.3f->%.3f, Y (%d,%d)->(%d,%d)", baseH, quoteH, plainMinY, plainMaxY, quoteMinY, quoteMaxY)
+	}
+
+	// 退格删除两枚芯片回到纯文本，高度与正文 Y 坐标依然零变化。
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyBackspace)
+	settle()
+	backH, _ := st.EnsureDoc().ContentHeight()
+	backMinY, backMaxY := textYBounds()
+	if math.Abs(float64(backH-baseH)) > 0.001 || backMinY != plainMinY || backMaxY != plainMaxY {
+		t.Fatalf("删除芯片回到纯文本引起高度或文字 Y 偏移：H %.3f->%.3f, Y (%d,%d)->(%d,%d)", baseH, backH, plainMinY, plainMaxY, backMinY, backMaxY)
 	}
 }

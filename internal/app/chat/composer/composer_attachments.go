@@ -104,19 +104,7 @@ func hasImageAttachments(atts []state.PendingAttachment) bool {
 }
 
 func syncInsertedChipSetFor(draft *pane.ComposerDraftState) {
-	if draft == nil {
-		return
-	}
-	present := draft.ComposerField.PresentChipIDs()
-	if len(present) == 0 {
-		draft.AttachmentChips.Inserted = nil
-		return
-	}
-	next := make(map[string]bool, len(present))
-	for _, id := range present {
-		next[id] = true
-	}
-	draft.AttachmentChips.Inserted = next
+	draft.SyncInsertedChips()
 }
 
 // attachPendingAttachmentsFor 为目标窗格新追加的一批附件续编同门类占位名，并在输入框光标处同步落下原子内联芯片。
@@ -243,7 +231,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(c *ui.Context, pc paneComposer,
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildInlineAttachmentChipsFor(draft, m, p)
+	chips := a.buildComposerInlineChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 }
@@ -280,7 +268,7 @@ func (a *view) detachAttachmentFor(c *ui.Context, pc paneComposer, cardW float32
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildInlineAttachmentChipsFor(draft, m, p)
+	chips := a.buildComposerInlineChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
@@ -302,7 +290,7 @@ func (a *view) syncAttachmentLocaleOnChangeFor(c *ui.Context, pc paneComposer, c
 	relabelPendingAttachments(draft.Attachments, m)
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildInlineAttachmentChipsFor(draft, m, p)
+	chips := a.buildComposerInlineChipsFor(draft, m, p)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 }
