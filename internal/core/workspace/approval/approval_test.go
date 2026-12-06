@@ -189,3 +189,56 @@ func TestReadGrantRootConvergesToGitRootAndRejectsHome(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyCommandAlignsGitRemoteConfigAndVersionQueries(t *testing.T) {
+	mustAllow := []string{
+		`git remote`,
+		`git remote -v`,
+		`git remote show origin`,
+		`git remote get-url origin`,
+		`git config --get user.name`,
+		`git config --list`,
+		`git config -l`,
+		`git config --local --get-all core.autocrlf`,
+		`git config get user.name`,
+		`git config list`,
+		`node --version`,
+		`node -v`,
+		`python3 --version`,
+		`python3 -V`,
+		`cargo --version`,
+		`rustc --version`,
+	}
+	for _, cmd := range mustAllow {
+		if !IsReadOnlyCommand(cmd) {
+			t.Errorf("只读查询命令应判为只读以避免无谓命令观测：%q", cmd)
+		}
+	}
+
+	mustReject := []string{
+		`git remote add origin https://example.com/a.git`,
+		`git remote set-url origin https://example.com/b.git`,
+		`git remote remove origin`,
+		`git remote rename origin upstream`,
+		`git remote prune origin`,
+		`git remote update`,
+		`git config user.name evil`,
+		`git config --add core.autocrlf false`,
+		`git config --replace-all user.name evil`,
+		`git config --unset user.name`,
+		`git config --edit`,
+		`git config -e`,
+		`git config -f /etc/passwd --list`,
+		`git config --file=/etc/passwd --list`,
+		`git config --blob=HEAD:.gitmodules --list`,
+		`python3 -v`,
+		`python3 -c 'print(1)'`,
+		`node app.js`,
+		`cargo build`,
+	}
+	for _, cmd := range mustReject {
+		if IsReadOnlyCommand(cmd) {
+			t.Errorf("写/编辑/任意文件读取或非版本查询命令绝不可判为只读：%q", cmd)
+		}
+	}
+}

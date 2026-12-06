@@ -49,6 +49,8 @@ type OverlayBuilders struct {
 	BuildFilesConfirmDialogs             func(c *ui.Context, p theme.Palette)
 	BuildFileCandidatesPopover           func(c *ui.Context, p theme.Palette)
 	BuildModelSwitchConfirmDialog        func(c *ui.Context, p theme.Palette)
+	BuildSkinStudioQuickPopover          func(c *ui.Context, p theme.Palette)
+	BuildSkinStudioOverlay               func(c *ui.Context, p theme.Palette)
 	BuildSkinStudioDialogs               func(c *ui.Context, p theme.Palette)
 	BuildSidebarHoverCard                func(c *ui.Context, p theme.Palette, topInset float32)
 	BuildSidebarCarriedPill              func(c *ui.Context, p theme.Palette)
@@ -81,7 +83,7 @@ type Host struct {
 	OpenScriptEditor             func(projectID, scriptID string)
 	OpenScriptsSettings          func(projectID string)
 	OpenSession                  func(sessionID string)
-	OpenSkinStudioPanel          func(c *ui.Context)
+	OpenSkinStudio               func(c *ui.Context)
 	OpenTasksPanel               func(c *ui.Context, locateJobID string)
 	OpenTracePanel               func(c *ui.Context, sessionID string)
 	OpenURL                      func(rawURL, sessionID string, forceExternal bool) error

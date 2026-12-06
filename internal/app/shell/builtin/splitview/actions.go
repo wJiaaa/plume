@@ -151,6 +151,7 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 		return
 	}
 	snap := p.captureDraftSnapshot()
+	prevPanelOpen := a.Panels.PanelOpen
 	deskwin.SaveCurrentSessionPanelState(a)
 
 	a.CurrentID = nextSessionID
@@ -179,6 +180,9 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 		p.shellHost.RestoreSessionPanelState(nextSessionID)
 	} else {
 		deskwin.RestoreSessionPanelState(a, nil, nextSessionID)
+	}
+	if !collapse {
+		deskwin.PreserveSplitPanelOpenState(a, prevPanelOpen, !snap.wasSplit)
 	}
 	if nextSessionID != "" && p.shellHost.SetSessionActivity != nil {
 		p.shellHost.SetSessionActivity(nextSessionID, state.ActivityNone)

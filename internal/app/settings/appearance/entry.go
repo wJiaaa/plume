@@ -15,7 +15,7 @@ type Host struct {
 	ActiveStudioSkinInfo       func(m locales.Messages) (name, base string, ok bool)
 	ApplySkinStudioID          func(id *string) bool
 	NotifyPopoutWindows        func()
-	OpenSkinStudioPanel        func(c *ui.Context)
+	OpenSkinStudio             func(c *ui.Context)
 	ResolvedDarkTarget         func(c *ui.Context) bool
 	SetFontSmoothingPreference func(on bool, restartToast string)
 	SetThemeSource             func(source mygo.ThemeSource)

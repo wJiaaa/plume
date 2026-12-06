@@ -114,10 +114,23 @@ func (p *Plugin) removeSnapshot(sessionID string) {
 				delete(p.composer.menuAnchors, k)
 			}
 		}
+		for k := range p.composer.failAnchors {
+			if k == sid || strings.HasSuffix(k, ":"+sid) {
+				delete(p.composer.failAnchors, k)
+			}
+		}
 		if p.composer.menuSessionID == sid {
 			p.composer.menuOpen = false
 			p.composer.menuSessionID = ""
 			p.composer.menuSlotKey = ""
+		}
+		if p.composer.menuNote != nil && p.composer.menuNote.sessionID == sid {
+			p.composer.menuNote = nil
+		}
+		if p.composer.failSessionID == sid {
+			p.composer.failOpen = false
+			p.composer.failSessionID = ""
+			p.composer.failSlotKey = ""
 		}
 	})
 }
@@ -295,23 +308,26 @@ func (p *Plugin) refreshManagedListWithSnapshot(activeSnap map[string]bool) {
 	}()
 }
 
-// SyncProjectSnapshotsOnUI 在 UI 主线程将项目 Worktree 开关、项目根路径与初始化回调同步至受锁快照，
+// SyncProjectSnapshotsOnUI 在 UI 主线程将项目 Worktree 内存开关、项目根路径与初始化回调同步至受锁快照，
 // 使后台首轮建树在主线程偶发卡顿超时时仍可可靠回落，杜绝静默跳过 Worktree 隔离。
 func (p *Plugin) SyncProjectSnapshotsOnUI() {
 	if p == nil || p.app == nil {
 		return
 	}
-	enabled := make(map[string]bool, len(p.app.Projects)+len(p.app.Prefs.WorktreeByProject))
+	curPicks := p.picks.Load()
+	enabled := make(map[string]bool, len(p.app.Projects)+lenMapBool(curPicks))
 	roots := make(map[string]string, len(p.app.Projects))
 	for _, pr := range p.app.Projects {
 		if pid := strings.TrimSpace(pr.ID); pid != "" {
-			enabled[pid] = p.app.Prefs.WorktreeEnabledForProject(pid)
+			enabled[pid] = p.WorktreePickForProject(pid)
 			roots[pid] = pr.Path
 		}
 	}
-	for pid, on := range p.app.Prefs.WorktreeByProject {
-		if clean := strings.TrimSpace(pid); clean != "" {
-			enabled[clean] = on
+	if curPicks != nil {
+		for pid, on := range *curPicks {
+			if clean := strings.TrimSpace(pid); clean != "" {
+				enabled[clean] = on
+			}
 		}
 	}
 	runInit := p.shellHost.RunWorktreeInit

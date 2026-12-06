@@ -194,6 +194,59 @@ func TestCommandObserverRecordsGitChangesAndDegradesSecretsAndBinary(t *testing.
 	}
 }
 
+func TestCommandObserverPinsPreCommandHeadSHA(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("环境无 git")
+	}
+	ws := t.TempDir()
+	dataDir := t.TempDir()
+	runGit := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = ws
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v %s", args, err, out)
+		}
+	}
+	runGit("init")
+	_ = os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v1\n"), 0o644)
+	runGit("add", "a.txt")
+	runGit("commit", "-m", "c1")
+	_ = os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v2\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(ws, "b.txt"), []byte("hello\n"), 0o644)
+	runGit("add", "a.txt", "b.txt")
+	runGit("commit", "-m", "c2")
+
+	mgr := NewManager(dataDir)
+
+	// 1. 仅执行 git reset --soft HEAD~1（磁盘内容零变化），不应误报任何文件改动。
+	obs, err := mgr.BeginCommandObservation(context.Background(), "s-soft-reset", ws, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit("reset", "--soft", "HEAD~1")
+	if ref := obs.Finish(context.Background()); ref != nil {
+		t.Fatalf("仅移动 HEAD 未改工作区文件时不应记录任何文件变更，got=%+v", ref)
+	}
+
+	// 2. 恢复到 c2 后，若同时 reset --soft 且修改了 a.txt，应仅记录 a.txt 且基线为命令前 c2 的 v2。
+	runGit("commit", "-m", "c2-recommit")
+	obs2, err := mgr.BeginCommandObservation(context.Background(), "s-soft-reset-edit", ws, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit("reset", "--soft", "HEAD~1")
+	_ = os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v3\n"), 0o644)
+	ref2 := obs2.Finish(context.Background())
+	if ref2 == nil || len(ref2.IDs) != 1 || len(ref2.Paths) != 1 || ref2.Paths[0] != "a.txt" {
+		t.Fatalf("reset --soft 同时修改 a.txt 时应仅记录 a.txt，got=%+v", ref2)
+	}
+	sum := mgr.CollectTurnSummary("s-soft-reset-edit", ws, []*llm.FileChangeRef{ref2})
+	if len(sum.Files) != 1 || strPtrVal(sum.Files[0].Before) != "v2\n" || strPtrVal(sum.Files[0].After) != "v3\n" {
+		t.Fatalf("a.txt 基线应为命令前 HEAD 内容 v2，got=%+v", sum.Files)
+	}
+}
+
 func TestChangeLockBackgroundMutationPerCWDAndUndoBlock(t *testing.T) {
 	projA := t.TempDir()
 	projB := t.TempDir()

@@ -329,7 +329,7 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 
-	// 为 s1 打开右侧面板状态，为 s2 预设关闭面板状态，验证原地切焦会同步保存/恢复各自右侧面板。
+	// 为 s1 打开右侧面板状态，为 s2 预设关闭且无标签状态，验证分屏内切焦保存 s1 状态并按 PreserveSplitPanelOpenState 保持单面板展开且为 s2 补齐独立开始页。
 	h.app.Panels.PanelOpen = true
 	h.app.Panels.PanelTabs = []*state.PanelTab{{Id: 101, Kind: state.PanelStart}}
 	h.app.Panels.ActivePanelTabID = 101
@@ -353,8 +353,11 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	if saved := h.app.Panels.SessionPanels[s1.ID]; saved == nil || !saved.Open {
 		t.Fatalf("切焦前应保存 s1 的面板开启态，实际 %+v", saved)
 	}
-	if h.app.Panels.PanelOpen {
-		t.Fatal("切焦后应恢复 s2 的面板关闭态")
+	if !h.app.Panels.PanelOpen {
+		t.Fatal("双分屏内原地切焦应按 PreserveSplitPanelOpenState 保持右侧单面板展开不跳动")
+	}
+	if activeTab := h.app.ActivePanelTab(); activeTab == nil || activeTab.Kind != state.PanelStart || activeTab.Id == 101 {
+		t.Fatalf("切焦到无标签的 s2 后应补齐 s2 独立开始页标签，实际 %+v", activeTab)
 	}
 	plug.mu.Lock()
 	var focusEv *stateplugins.SessionEvent

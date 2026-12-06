@@ -1,4 +1,4 @@
-// render.go 实现 8 种标注工具的纯 Go 原图像素离屏合成与无损 PNG 导出。
+// render.go 实现 8 种标注工具的纯 Go 原图像素离屏合成与无损 PNG 导出（支持整图与裁切选区导出）。
 package annotate
 
 import (
@@ -23,10 +23,30 @@ func Composite(src image.Image, doc *Document) *image.NRGBA {
 	if doc == nil {
 		return out
 	}
+	stepSeq := 0
 	for _, it := range doc.Items {
+		if it.Kind == ToolStep {
+			stepSeq++
+			it.StepNumber = stepSeq
+		}
 		renderItem(out, it)
 	}
 	return out
+}
+
+// CompositeRegion 将整屏原图与整屏标注合成后裁剪出 crop 像素区域（供原地选区截屏直接导出）。
+func CompositeRegion(src image.Image, doc *Document, crop image.Rectangle) *image.NRGBA {
+	full := Composite(src, doc)
+	if full == nil {
+		return nil
+	}
+	clipped := crop.Canon().Intersect(full.Bounds())
+	if clipped.Empty() {
+		return nil
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, clipped.Dx(), clipped.Dy()))
+	draw.Draw(dst, dst.Bounds(), full, clipped.Min, draw.Src)
+	return dst
 }
 
 // ExportPNG 将原图与全部标注合成为标准 PNG 字节流。
@@ -35,8 +55,22 @@ func ExportPNG(src image.Image, doc *Document) ([]byte, error) {
 	if composed == nil {
 		return nil, image.ErrFormat
 	}
+	return encodePNG(composed)
+}
+
+// ExportRegionPNG 将整屏原图与标注合成后仅导出指定选区 PNG 字节流。
+func ExportRegionPNG(src image.Image, doc *Document, crop image.Rectangle) ([]byte, *image.NRGBA, error) {
+	composed := CompositeRegion(src, doc, crop)
+	if composed == nil {
+		return nil, nil, image.ErrFormat
+	}
+	raw, err := encodePNG(composed)
+	return raw, composed, err
+}
+
+func encodePNG(img image.Image) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, composed); err != nil {
+	if err := png.Encode(&buf, img); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
@@ -45,13 +79,7 @@ func ExportPNG(src image.Image, doc *Document) ([]byte, error) {
 func renderItem(dst *image.NRGBA, it Item) {
 	switch it.Kind {
 	case ToolPen:
-		if len(it.Points) == 1 {
-			drawDisc(dst, it.Points[0].X, it.Points[0].Y, max(1.0, it.StrokeWidth/2), it.Color)
-			return
-		}
-		for i := 1; i < len(it.Points); i++ {
-			drawCapsule(dst, it.Points[i-1], it.Points[i], max(1.0, it.StrokeWidth/2), it.Color)
-		}
+		renderSmoothPen(dst, it.Points, max(1.0, it.StrokeWidth/2), it.Color)
 	case ToolLine:
 		drawCapsule(dst, it.Start, it.End, max(1.0, it.StrokeWidth/2), it.Color)
 	case ToolArrow:
@@ -61,15 +89,60 @@ func renderItem(dst *image.NRGBA, it Item) {
 	case ToolEllipse:
 		drawEllipseStroke(dst, it.Bounds(), max(1.0, it.StrokeWidth), it.Color)
 	case ToolStep:
-		r := max(12.0, it.FontSize*0.75)
-		drawDisc(dst, it.Start.X, it.Start.Y, r+1.5, color.NRGBA{R: 255, G: 255, B: 255, A: 245})
+		r := it.EffectiveStepRadius()
+		ring := max(2.0, r/7.0)
+		drawDisc(dst, it.Start.X, it.Start.Y, r+ring*0.5, color.NRGBA{R: 255, G: 255, B: 255, A: 242})
 		drawDisc(dst, it.Start.X, it.Start.Y, r, it.Color)
 		label := strconv.Itoa(max(1, it.StepNumber))
-		drawCenteredStepLabel(dst, label, it.Start.X, it.Start.Y, max(12.0, r*1.15), color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+		drawCenteredStepLabel(dst, label, it.Start.X, it.Start.Y+r*0.04, max(12.0, r*1.15), color.NRGBA{R: 255, G: 255, B: 255, A: 255})
 	case ToolText:
 		drawTextBox(dst, it)
 	case ToolMosaic:
-		applyMosaic(dst, it.Bounds(), max(4, it.MosaicBlock))
+		if len(it.Points) > 0 {
+			applyMosaicBrush(dst, it.Points, max(2, it.MosaicBlock), max(4.0, it.MosaicBrush))
+		} else {
+			applyMosaicRect(dst, it.Bounds(), max(2, it.MosaicBlock))
+		}
+	}
+}
+
+func renderSmoothPen(dst *image.NRGBA, pts []Point, r float64, col color.NRGBA) {
+	n := len(pts)
+	if n == 0 {
+		return
+	}
+	if n == 1 {
+		drawDisc(dst, pts[0].X, pts[0].Y, r, col)
+		return
+	}
+	if n == 2 {
+		drawCapsule(dst, pts[0], pts[1], r, col)
+		return
+	}
+	// 对齐旧版 paint.ts：用相邻中点作为端点的二次贝塞尔细分，消除尖角折痕。
+	prev := pts[0]
+	for i := 1; i < n-1; i++ {
+		ctrl := pts[i]
+		mid := Point{X: (pts[i].X + pts[i+1].X) / 2, Y: (pts[i].Y + pts[i+1].Y) / 2}
+		drawQuadBezier(dst, prev, ctrl, mid, r, col)
+		prev = mid
+	}
+	drawCapsule(dst, prev, pts[n-1], r, col)
+}
+
+func drawQuadBezier(dst *image.NRGBA, p0, ctrl, p1 Point, r float64, col color.NRGBA) {
+	approxLen := math.Hypot(ctrl.X-p0.X, ctrl.Y-p0.Y) + math.Hypot(p1.X-ctrl.X, p1.Y-ctrl.Y)
+	steps := max(2, min(24, int(math.Ceil(approxLen/4.0))))
+	prev := p0
+	for s := 1; s <= steps; s++ {
+		t := float64(s) / float64(steps)
+		mt := 1.0 - t
+		cur := Point{
+			X: mt*mt*p0.X + 2*mt*t*ctrl.X + t*t*p1.X,
+			Y: mt*mt*p0.Y + 2*mt*t*ctrl.Y + t*t*p1.Y,
+		}
+		drawCapsule(dst, prev, cur, r, col)
+		prev = cur
 	}
 }
 
@@ -131,22 +204,32 @@ func drawCapsule(dst *image.NRGBA, a, b Point, r float64, col color.NRGBA) {
 	}
 }
 
-func drawArrow(dst *image.NRGBA, a, b Point, width float64, col color.NRGBA) {
+// arrowGeometry 计算对齐旧版 paint.ts 的实心等腰箭头几何（head=stroke*4.5, wing=π/7, 杆收口 0.72*head）。
+func arrowGeometry(a, b Point, width float64) (shaftEnd, p1, p2, p3 Point, ok bool) {
 	dx, dy := b.X-a.X, b.Y-a.Y
 	length := math.Hypot(dx, dy)
 	if length < 1 {
+		return a, b, b, b, false
+	}
+	ux, uy := dx/length, dy/length
+	head := width * 4.5
+	shaftLen := max(0.0, length-head*0.72)
+	shaftEnd = Point{X: a.X + ux*shaftLen, Y: a.Y + uy*shaftLen}
+	ang := math.Atan2(dy, dx)
+	const wing = math.Pi / 7.0
+	p1 = b
+	p2 = Point{X: b.X - head*math.Cos(ang-wing), Y: b.Y - head*math.Sin(ang-wing)}
+	p3 = Point{X: b.X - head*math.Cos(ang+wing), Y: b.Y - head*math.Sin(ang+wing)}
+	return shaftEnd, p1, p2, p3, true
+}
+
+func drawArrow(dst *image.NRGBA, a, b Point, width float64, col color.NRGBA) {
+	shaftEnd, p1, p2, p3, ok := arrowGeometry(a, b, width)
+	if !ok {
 		drawDisc(dst, a.X, a.Y, width/2, col)
 		return
 	}
-	ux, uy := dx/length, dy/length
-	headLen := min(length*0.45, max(12.0, width*3.8))
-	headHalfW := headLen * 0.48
-	shaftEnd := Point{X: b.X - ux*(headLen*0.65), Y: b.Y - uy*(headLen*0.65)}
 	drawCapsule(dst, a, shaftEnd, width/2, col)
-
-	p1 := b
-	p2 := Point{X: b.X - ux*headLen - uy*headHalfW, Y: b.Y - uy*headLen + ux*headHalfW}
-	p3 := Point{X: b.X - ux*headLen + uy*headHalfW, Y: b.Y - uy*headLen - ux*headHalfW}
 	fillTriangle(dst, p1, p2, p3, col)
 }
 
@@ -180,10 +263,8 @@ func drawRectStroke(dst *image.NRGBA, r RectF, width float64, col color.NRGBA) {
 	if r.W < 1 && r.H < 1 {
 		return
 	}
-	tl := Point{X: r.X, Y: r.Y}
-	tr := Point{X: r.X + r.W, Y: r.Y}
-	br := Point{X: r.X + r.W, Y: r.Y + r.H}
-	bl := Point{X: r.X, Y: r.Y + r.H}
+	tl, tr := Point{r.X, r.Y}, Point{r.X + r.W, r.Y}
+	br, bl := Point{r.X + r.W, r.Y + r.H}, Point{r.X, r.Y + r.H}
 	hw := width / 2
 	drawCapsule(dst, tl, tr, hw, col)
 	drawCapsule(dst, tr, br, hw, col)
@@ -210,9 +291,7 @@ func drawEllipseStroke(dst *image.NRGBA, r RectF, width float64, col color.NRGBA
 			if norm < 1e-6 {
 				continue
 			}
-			// 近似欧氏距离到椭圆边界
-			gx, gy := dx/rx, dy/ry
-			grad := math.Hypot(gx, gy)
+			grad := math.Hypot(dx/rx, dy/ry)
 			if grad < 1e-6 {
 				continue
 			}
@@ -224,7 +303,56 @@ func drawEllipseStroke(dst *image.NRGBA, r RectF, width float64, col color.NRGBA
 	}
 }
 
-func applyMosaic(dst *image.NRGBA, r RectF, block int) {
+func averageBlockColor(src *image.NRGBA, x0, y0, x1, y1 int) color.NRGBA {
+	b := src.Bounds()
+	x0, y0 = max(b.Min.X, x0), max(b.Min.Y, y0)
+	x1, y1 = min(b.Max.X, x1), min(b.Max.Y, y1)
+	if x1 <= x0 || y1 <= y0 {
+		return color.NRGBA{}
+	}
+	var sr, sg, sb, sa, cnt int
+	for y := y0; y < y1; y++ {
+		row := (y - b.Min.Y) * src.Stride
+		for x := x0; x < x1; x++ {
+			i := row + (x-b.Min.X)*4
+			sr += int(src.Pix[i])
+			sg += int(src.Pix[i+1])
+			sb += int(src.Pix[i+2])
+			sa += int(src.Pix[i+3])
+			cnt++
+		}
+	}
+	if cnt == 0 {
+		return color.NRGBA{}
+	}
+	return color.NRGBA{R: uint8(sr / cnt), G: uint8(sg / cnt), B: uint8(sb / cnt), A: uint8(sa / cnt)}
+}
+
+func fillBlockColor(dst *image.NRGBA, x0, y0, x1, y1 int, col color.NRGBA) {
+	b := dst.Bounds()
+	x0, y0 = max(b.Min.X, x0), max(b.Min.Y, y0)
+	x1, y1 = min(b.Max.X, x1), min(b.Max.Y, y1)
+	for y := y0; y < y1; y++ {
+		row := (y - b.Min.Y) * dst.Stride
+		for x := x0; x < x1; x++ {
+			i := row + (x-b.Min.X)*4
+			dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = col.R, col.G, col.B, col.A
+		}
+	}
+}
+
+func applyMosaicBrush(dst *image.NRGBA, pts []Point, block int, brush float64) {
+	b := dst.Bounds()
+	cells := collectMosaicCells(pts, block, brush, b.Dx(), b.Dy())
+	for _, cell := range cells {
+		x0 := b.Min.X + cell.gx*block
+		y0 := b.Min.Y + cell.gy*block
+		col := averageBlockColor(dst, x0, y0, x0+block, y0+block)
+		fillBlockColor(dst, x0, y0, x0+block, y0+block, col)
+	}
+}
+
+func applyMosaicRect(dst *image.NRGBA, r RectF, block int) {
 	b := dst.Bounds()
 	x0 := max(b.Min.X, int(math.Floor(r.X)))
 	y0 := max(b.Min.Y, int(math.Floor(r.Y)))
@@ -234,32 +362,9 @@ func applyMosaic(dst *image.NRGBA, r RectF, block int) {
 		return
 	}
 	for by := y0; by < y1; by += block {
-		ey := min(y1, by+block)
 		for bx := x0; bx < x1; bx += block {
-			ex := min(x1, bx+block)
-			var sr, sg, sb, sa, cnt int
-			for y := by; y < ey; y++ {
-				row := (y - b.Min.Y) * dst.Stride
-				for x := bx; x < ex; x++ {
-					i := row + (x-b.Min.X)*4
-					sr += int(dst.Pix[i])
-					sg += int(dst.Pix[i+1])
-					sb += int(dst.Pix[i+2])
-					sa += int(dst.Pix[i+3])
-					cnt++
-				}
-			}
-			if cnt == 0 {
-				continue
-			}
-			avgR, avgG, avgB, avgA := uint8(sr/cnt), uint8(sg/cnt), uint8(sb/cnt), uint8(sa/cnt)
-			for y := by; y < ey; y++ {
-				row := (y - b.Min.Y) * dst.Stride
-				for x := bx; x < ex; x++ {
-					i := row + (x-b.Min.X)*4
-					dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = avgR, avgG, avgB, avgA
-				}
-			}
+			col := averageBlockColor(dst, bx, by, min(x1, bx+block), min(y1, by+block))
+			fillBlockColor(dst, bx, by, min(x1, bx+block), min(y1, by+block), col)
 		}
 	}
 }

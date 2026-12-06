@@ -31,13 +31,24 @@ type Session struct {
 	SrcPath    string
 	FromBubble bool
 	SessionID  string
-	SrcImg     image.Image
-	SrcBmp     *ui.Bitmap
-	Doc        *eng.Document
-	Canvas     eng.CanvasState
+	// OnAttach 当设置回调时，完成标注将直接把合成 PNG 交给调用方而非写回对话输入框。
+	OnAttach func(rawPNG []byte)
+	SrcImg   image.Image
+	SrcNRGBA *image.NRGBA
+	SrcBmp   *ui.Bitmap
+	Doc      *eng.Document
+	Canvas   eng.CanvasState
 }
 
 func openAnnotate(a *state.App, h *Host, srcPath string, fromBubble bool, sessionID string) {
+	openAnnotateSession(a, h, srcPath, fromBubble, sessionID, nil)
+}
+
+func openAnnotateWithCallback(a *state.App, h *Host, srcPath, sessionID string, onAttach func(rawPNG []byte)) {
+	openAnnotateSession(a, h, srcPath, false, sessionID, onAttach)
+}
+
+func openAnnotateSession(a *state.App, h *Host, srcPath string, fromBubble bool, sessionID string, onAttach func(rawPNG []byte)) {
 	if a == nil || h == nil || strings.TrimSpace(srcPath) == "" {
 		return
 	}
@@ -51,13 +62,16 @@ func openAnnotate(a *state.App, h *Host, srcPath string, fromBubble bool, sessio
 		a.PushToast(ui.Toast{Title: locales.AnnotateFailedToast(err.Error()), Type: "error"})
 		return
 	}
-	bmp := ui.NewBitmap(img)
-	b := img.Bounds()
+	nrgba := toNRGBAImage(img)
+	bmp := ui.NewBitmap(nrgba)
+	b := nrgba.Bounds()
 	h.session = &Session{
 		SrcPath:    resolvedPath,
 		FromBubble: fromBubble,
 		SessionID:  strings.TrimSpace(sessionID),
+		OnAttach:   onAttach,
 		SrcImg:     img,
+		SrcNRGBA:   nrgba,
 		SrcBmp:     bmp,
 		Doc:        eng.NewDocument(b.Dx(), b.Dy()),
 	}
@@ -74,6 +88,11 @@ func commitInsertToComposer(a *state.App, h *Host, m locales.Messages) error {
 	if err != nil {
 		a.PushToast(ui.Toast{Title: m.AnnotateFailedToast(err.Error()), Type: "error"})
 		return err
+	}
+	if sess.OnAttach != nil {
+		sess.OnAttach(raw)
+		Close(h)
+		return nil
 	}
 	outName := m.AnnotateOutputName()
 	if strings.TrimSpace(outName) == "" {
@@ -165,18 +184,7 @@ func buildOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
 		return
 	}
 	m := locales.In(c.Locale())
-	labels := eng.ToolbarLabels{
-		Pen:     m.AnnotateToolPen(),
-		Arrow:   m.AnnotateToolArrow(),
-		Line:    m.AnnotateToolLine(),
-		Rect:    m.AnnotateToolRect(),
-		Ellipse: m.AnnotateToolEllipse(),
-		Step:    m.AnnotateToolStep(),
-		Text:    m.AnnotateToolText(),
-		Mosaic:  m.AnnotateToolMosaic(),
-		Undo:    m.AnnotateUndo(),
-		Clear:   m.AnnotateClear(),
-	}
+	labels := buildToolbarLabels(m)
 
 	ui.Overlay(c, func() {
 		backdrop := ui.Box(c.Key("annotate-backdrop")).Absolute().Fill().
@@ -184,27 +192,16 @@ func buildOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
 			Role(ui.RoleDialog).Label(m.AnnotateTitle())
 		p.Motion(backdrop, theme.DialogBackdropTransition(p.Reduced))
 
-		if backdrop.OverlayShortcut(0, ui.KeyEscape) {
+		if handleModalShortcuts(c, backdrop, sess) {
 			Close(h)
 			return
 		}
-		textInputFocused := sess.Canvas.EditingTextID != 0 && sess.Canvas.TextHandle.Focused(c)
-		if !textInputFocused && backdrop.OverlayShortcut(ui.Cmd, ui.KeyZ) {
-			sess.Doc.Undo()
-		}
-		if !textInputFocused && (backdrop.OverlayShortcut(0, ui.KeyDelete) || backdrop.OverlayShortcut(0, ui.KeyBackspace)) {
-			if sess.Doc.DeleteSelected() && sess.Doc.FindItem(sess.Canvas.EditingTextID) == nil {
-				sess.Canvas.EditingTextID = 0
-			}
-		}
 
 		ui.Column(c.Key("annotate-shell")).Absolute().Fill().Padding(16, 20).Gap(12).Children(func() {
-			// 顶栏：标题 + 8 工具条 + 关闭按钮
+			// 顶栏：标题 + 关闭按钮
 			ui.Row(c.Key("annotate-header")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Text(c, m.AnnotateTitle()).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).
 					TextColor(ui.RGB(255, 255, 255)).SingleLine().Shrink(0)
-				ui.Spacer(c)
-				eng.BuildToolbar(c, "annotate-toolbar", sess.Doc, p, labels)
 				ui.Spacer(c)
 				closeBtn := ui.ButtonBase(c.Key("annotate-close")).Size(30, 30).Radius(15).Center().
 					Cursor(ui.CursorPointer).Label(m.AnnotateCancel()).Tooltip(m.AnnotateCancel())
@@ -221,11 +218,23 @@ func buildOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
 			// 主画布区
 			ui.Box(c.Key("annotate-canvas-wrap")).Grow(1).MinHeight(0).FillWidth().
 				Radius(p.RCard).Background(ui.RGBA(20, 20, 24, 0.9)).Border(1, ui.RGBA(255, 255, 255, 0.10)).Clip().Children(func() {
-				eng.BuildCanvas(c, "annotate-canvas", sess.SrcBmp, sess.Doc, &sess.Canvas, p, m.AnnotateTextPlaceholder())
+				eng.BuildCanvasWithOptions(c, "annotate-canvas", sess.SrcBmp, sess.Doc, &sess.Canvas, p, m.AnnotateTextPlaceholder(), eng.CanvasOptions{
+					SrcImg:     sess.SrcNRGBA,
+					ShowMosaic: true,
+				})
 			})
 
-			// 底栏导出操作
-			ui.Row(c.Key("annotate-footer")).FillWidth().AlignItems(ui.Center).Justify(ui.End).Gap(8).Children(func() {
+			// 底栏：深色玻璃标注工具条（气泡朝上展开） + 导出动作
+			ui.Row(c.Key("annotate-footer")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Spacer(c)
+				eng.BuildFloatingToolbar(c, "annotate-toolbar", sess.Doc, p, eng.ToolbarConfig{
+					Labels:     labels,
+					BubbleSide: eng.BubbleAbove,
+					OnSelectMutated: func() {
+						sess.Canvas.SyncTextSelection(sess.Doc)
+					},
+				})
+				ui.Spacer(c)
 				action.Button(c, p, action.ButtonSpec{
 					Key:     "annotate-btn-cancel",
 					Label:   m.AnnotateCancel(),
@@ -233,30 +242,39 @@ func buildOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
 					Size:    action.SizeSM,
 					OnClick: func() { Close(h) },
 				})
-				if sess.FromBubble {
+				if sess.FromBubble || sess.OnAttach != nil {
 					action.Button(c, p, action.ButtonSpec{
-						Key:     "annotate-btn-insert",
-						Label:   m.AnnotateDoneInsert(),
-						Tone:    action.ToneAccent,
-						Size:    action.SizeSM,
-						OnClick: func() { _ = commitInsertToComposer(a, h, m) },
+						Key:   "annotate-btn-insert",
+						Label: m.AnnotateDoneInsert(),
+						Tone:  action.ToneAccent,
+						Size:  action.SizeSM,
+						OnClick: func() {
+							sess.Canvas.FlushText(sess.Doc)
+							_ = commitInsertToComposer(a, h, m)
+						},
 					})
 				} else {
 					if filepath.IsAbs(sess.SrcPath) {
 						action.Button(c, p, action.ButtonSpec{
-							Key:     "annotate-btn-save-orig",
-							Label:   m.AnnotateSaveOriginal(),
-							Tone:    action.ToneOutline,
-							Size:    action.SizeSM,
-							OnClick: func() { _ = commitSaveOriginal(a, h, m) },
+							Key:   "annotate-btn-save-orig",
+							Label: m.AnnotateSaveOriginal(),
+							Tone:  action.ToneOutline,
+							Size:  action.SizeSM,
+							OnClick: func() {
+								sess.Canvas.FlushText(sess.Doc)
+								_ = commitSaveOriginal(a, h, m)
+							},
 						})
 					}
 					action.Button(c, p, action.ButtonSpec{
-						Key:     "annotate-btn-save-as",
-						Label:   m.AnnotateSaveAs(),
-						Tone:    action.ToneAccent,
-						Size:    action.SizeSM,
-						OnClick: func() { _ = commitSaveAs(a, h, m) },
+						Key:   "annotate-btn-save-as",
+						Label: m.AnnotateSaveAs(),
+						Tone:  action.ToneAccent,
+						Size:  action.SizeSM,
+						OnClick: func() {
+							sess.Canvas.FlushText(sess.Doc)
+							_ = commitSaveAs(a, h, m)
+						},
 					})
 				}
 			})

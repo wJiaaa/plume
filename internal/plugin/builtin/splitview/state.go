@@ -13,12 +13,12 @@ const (
 	PluginID = "plume.split-view"
 
 	// MinPaneWidth 是单个分屏窗格的最小逻辑像素宽度。
-	MinPaneWidth float32 = 420
+	MinPaneWidth float32 = 320
 	// CompactMaxWidth 是紧凑窄屏窗口阈值（小于该宽度时禁止新开分屏并将已开分屏临时退化为单屏）。
 	CompactMaxWidth float32 = 760
 	// DividerWidth 是左右分屏中间 1px 语义竖线宽度。
 	DividerWidth float32 = 1
-	// MinSplitStageWidth 是聊天主舞台能够同时渲染左右两屏与分割线的最小净宽（420 + 1 + 420 = 841）。
+	// MinSplitStageWidth 是聊天主舞台能够同时渲染左右两屏与分割线的最小净宽（320 + 1 + 320 = 641）。
 	MinSplitStageWidth float32 = MinPaneWidth*2 + DividerWidth
 
 	// DefaultShare 是未配置或双击重置后的默认左屏占比（仅内存态，不写盘）。

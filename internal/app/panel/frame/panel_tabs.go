@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/panel/files"
 	"plume/internal/app/panel/git"
-	"plume/internal/app/panel/skinstudio"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 )
@@ -199,8 +198,6 @@ func (a *view) launchPanelKind(c *ui.Context, kind state.PanelTabKind) {
 		git.OpenGitPanel(a.App, a.host.Git, c)
 	case state.PanelTerminal:
 		a.addTerminalTab(c)
-	case state.PanelSkinStudio:
-		skinstudio.OpenSkinStudioPanel(a.App, a.host.SkinStudio, c)
 	case state.PanelTasks:
 		a.openTasksPanel(c, "")
 	case state.PanelTrace:
@@ -236,8 +233,6 @@ func (a *view) togglePanelKindShortcut(c *ui.Context, kind state.PanelTabKind) {
 		files.OpenFilesPanel(a.App, a.host.Files, c)
 	case state.PanelGit:
 		git.OpenGitPanel(a.App, a.host.Git, c)
-	case state.PanelSkinStudio:
-		skinstudio.OpenSkinStudioPanel(a.App, a.host.SkinStudio, c)
 	case state.PanelTasks:
 		a.openTasksPanel(c, "")
 	case state.PanelTrace:

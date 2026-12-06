@@ -106,24 +106,26 @@ func TestTranscriptMergeConsecutiveBashOutputAndBgDeliveries(t *testing.T) {
 	}
 }
 
-func TestPerRoundDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
+func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	sv := &state.SessionView{
 		Id: "s1",
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "第一轮", Done: true},
 			{
-				Id: 2, Seq: 2, Mine: false, Text: "第一轮结果", Done: true,
+				Id: 2, Seq: 2, Mine: false, Done: true,
 				ToolCalls: []*state.ToolCallEntry{
 					{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}},
 				},
 			},
-			{Id: 3, Seq: 3, Mine: true, Text: "第二轮", Done: true},
+			{Id: 3, Seq: 3, Mine: false, Text: "第一轮结果", Done: true},
+			{Id: 4, Seq: 4, Mine: true, Text: "第二轮", Done: true},
 			{
-				Id: 4, Seq: 4, Mine: false, Text: "第二轮结果", Done: true,
+				Id: 5, Seq: 5, Mine: false, Done: true,
 				ToolCalls: []*state.ToolCallEntry{
 					{Id: "e2", Name: "write", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-2"}}},
 				},
 			},
+			{Id: 6, Seq: 6, Mine: false, Text: "第二轮结果", Done: true},
 		},
 	}
 	a := &state.App{CurrentID: "s1", Views: map[string]*state.SessionView{"s1": sv}}
@@ -137,18 +139,18 @@ func TestPerRoundDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 		}
 		return n
 	}
-	if got := countDelivery(cards.HasBlockingBackgroundWork(a, "s1")); got != 2 {
-		t.Fatalf("两轮有文件变更的已完成回合应挂出 2 张交付卡，got=%d", got)
+	if got := countDelivery(cards.HasBlockingBackgroundWork(a, "s1")); got != 1 {
+		t.Fatalf("两轮有文件变更的已完成会话应仅在最末已结算回合挂出 1 张交付卡，got=%d", got)
 	}
 
-	// 存在未返回子 Agent 时：最末轮暂缓挂出。
+	// 存在未返回子 Agent 时：最末轮暂缓挂出（整会话为 0 张）。
 	a.Sessions = []session.Summary{{ID: "sub-1", ParentSessionID: "s1", Kind: "subagent"}}
 	a.Views["sub-1"] = &state.SessionView{Id: "sub-1", Cancel: func() {}}
 	if !cards.HasBlockingBackgroundWork(a, "s1") {
 		t.Fatalf("运行中子 Agent 应判定为阻塞性后台工作")
 	}
-	if got := countDelivery(cards.HasBlockingBackgroundWork(a, "s1")); got != 1 {
-		t.Fatalf("存在运行中子 Agent 时最末轮应暂缓交付卡（仅保留首轮 1 张），got=%d", got)
+	if got := countDelivery(cards.HasBlockingBackgroundWork(a, "s1")); got != 0 {
+		t.Fatalf("存在运行中子 Agent 时最末轮应暂缓交付卡，got=%d", got)
 	}
 	delete(a.Views, "sub-1")
 	a.Sessions = nil
@@ -164,7 +166,7 @@ func TestPerRoundDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	if !cards.HasBlockingBackgroundWork(a, "s1") {
 		t.Fatalf("运行中一次性后台命令应判定为阻塞性后台工作")
 	}
-	if got := countDelivery(cards.HasBlockingBackgroundWork(a, "s1")); got != 1 {
+	if got := countDelivery(cards.HasBlockingBackgroundWork(a, "s1")); got != 0 {
 		t.Fatalf("运行中一次性后台命令应延后最末轮交付卡，got=%d", got)
 	}
 	_ = mgr.Kill(oneShot.ID, true)
@@ -179,8 +181,139 @@ func TestPerRoundDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	if cards.HasBlockingBackgroundWork(a, "s1") {
 		t.Fatalf("监视类常驻任务不应阻挡交付卡")
 	}
-	if got := countDelivery(cards.HasBlockingBackgroundWork(a, "s1")); got != 2 {
+	if got := countDelivery(cards.HasBlockingBackgroundWork(a, "s1")); got != 1 {
 		t.Fatalf("监视类常驻任务不应阻挡末轮交付卡，got=%d", got)
+	}
+}
+
+func TestDeliveryCardDisplayConditionsAlignElectron(t *testing.T) {
+	countDelivery := func(sv *state.SessionView, running, blockingBg bool) []state.TranscriptItem {
+		var out []state.TranscriptItem
+		for _, it := range BuildTranscriptItemsForViewWithOptions(sv, running, false, blockingBg) {
+			if it.Kind == state.ItemDelivery {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+
+	// 1. 仅含 Warning 无 IDs 的回合不应挂出交付卡。
+	svWarnOnly := &state.SessionView{
+		Id: "s-warn",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 1, Mine: true, Text: "跑测试", Done: true},
+			{
+				Id: 2, Seq: 2, Mine: false, Done: true,
+				ToolCalls: []*state.ToolCallEntry{
+					{Id: "b1", Name: "bash", Done: true, Changes: &llm.FileChangeRef{Warning: "命令执行前已有超过 200 个未提交改动文件"}},
+				},
+			},
+			{Id: 3, Seq: 3, Mine: false, Text: "测试通过。", Done: true},
+		},
+	}
+	if got := countDelivery(svWarnOnly, false, false); len(got) != 0 {
+		t.Fatalf("仅含观测警告且无文件 ID 时不应挂出交付卡，got=%d", len(got))
+	}
+
+	// 2. 首轮有文件改动，但最末轮为纯问答无改动时，整会话不挂交付卡。
+	svOldChange := &state.SessionView{
+		Id: "s-old",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
+			{
+				Id: 2, Seq: 2, Mine: false, Done: true,
+				ToolCalls: []*state.ToolCallEntry{
+					{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}},
+				},
+			},
+			{Id: 3, Seq: 3, Mine: false, Text: "已修改。", Done: true},
+			{Id: 4, Seq: 4, Mine: true, Text: "解释一下为什么", Done: true},
+			{Id: 5, Seq: 5, Mine: false, Text: "原因如下。", Done: true},
+		},
+	}
+	if got := countDelivery(svOldChange, false, false); len(got) != 0 {
+		t.Fatalf("最末已结算回合无文件变更时不应残留旧轮交付卡，got=%d", len(got))
+	}
+
+	// 3. 两轮都有文件变更且均已结算时，仅最末回合挂出 1 张交付卡。
+	svTwoRounds := &state.SessionView{
+		Id: "s-two",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 1, Mine: true, Text: "第一轮", Done: true},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 3, Seq: 3, Mine: false, Text: "第一轮完成", Done: true},
+			{Id: 4, Seq: 4, Mine: true, Text: "第二轮", Done: true},
+			{Id: 5, Seq: 5, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e2", Name: "write", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-2"}}}}},
+			{Id: 6, Seq: 6, Mine: false, Text: "第二轮完成", Done: true},
+		},
+	}
+	if got := countDelivery(svTwoRounds, false, false); len(got) != 1 || got[0].Turn != 2 {
+		t.Fatalf("两轮均有改动时应仅在最末已结算回合挂 1 张交付卡，got=%+v", got)
+	}
+
+	// 4. 停在未结算工具步（Done=true 但有 ToolCalls 且未 Stopped/Failed）时不得挂出。
+	svUnsettledTool := &state.SessionView{
+		Id: "s-unsettled",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+		},
+	}
+	if got := countDelivery(svUnsettledTool, false, false); len(got) != 0 {
+		t.Fatalf("停在未结算工具步时不应挂出交付卡，got=%d", len(got))
+	}
+
+	// 5. 主动停止或出错中断（Stopped/Failed）属于已结算，应保留交付卡供用户核对撤销。
+	svAborted := &state.SessionView{
+		Id: "s-aborted",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
+			{Id: 2, Seq: 2, Mine: false, Done: true, Stopped: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+		},
+	}
+	if got := countDelivery(svAborted, false, false); len(got) != 1 {
+		t.Fatalf("主动停止但已有文件改动时应挂出交付卡，got=%d", len(got))
+	}
+
+	// 6. 正式回答后仅补勾 todo_write 的静默收尾步，仍应保留本轮交付卡。
+	svPlanTick := &state.SessionView{
+		Id: "s-tick",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 3, Seq: 3, Mine: false, Text: "已修改完成。", Done: true},
+			{Id: 4, Seq: 4, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "t1", Name: "todo_write", Done: true}}},
+		},
+	}
+	if got := countDelivery(svPlanTick, false, false); len(got) != 1 {
+		t.Fatalf("回答后补勾 todo_write 不应吞掉本轮交付卡，got=%d", len(got))
+	}
+
+	// 7. 没有前置已结算回答、直接停在 todo_write 时属于未说完，不应挂出交付卡。
+	svBareTodo := &state.SessionView{
+		Id: "s-bare-todo",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 3, Seq: 3, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "t1", Name: "todo_write", Done: true}}},
+		},
+	}
+	if got := countDelivery(svBareTodo, false, false); len(got) != 0 {
+		t.Fatalf("无前置已结算回答而停在 todo_write 时不应挂出交付卡，got=%d", len(got))
+	}
+
+	// 8. 回答末尾紧跟未回复的用户插话（Mine=true）时不应挂出交付卡。
+	svTrailingSteer := &state.SessionView{
+		Id: "s-steer",
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 1, Mine: true, Text: "改代码", Done: true},
+			{Id: 2, Seq: 2, Mine: false, Done: true, ToolCalls: []*state.ToolCallEntry{{Id: "e1", Name: "edit", Done: true, Changes: &llm.FileChangeRef{IDs: []string{"chg-1"}}}}},
+			{Id: 3, Seq: 3, Mine: false, Text: "改好了。", Done: true},
+			{Id: 4, Seq: 4, Mine: true, Steered: true, Text: "顺便检查一下", Done: true},
+		},
+	}
+	if got := countDelivery(svTrailingSteer, false, false); len(got) != 0 {
+		t.Fatalf("末尾为待回复插话消息时不应挂出交付卡，got=%d", len(got))
 	}
 }
 

@@ -17,7 +17,6 @@ import (
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
-	"plume/internal/app/panel/skinstudio"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 )
@@ -80,25 +79,32 @@ func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProg
 }
 
 // sessionPanelPreferredWidth 严格按当前会话解析面板宽度，不再读写全局 Prefs.PanelWidth 互相覆盖；
-// 已建会话未拖过宽度时动态默认占工作区可用宽 40%；空白页（sid == ""）沿用 Prefs.PanelWidth。
-func (a *view) sessionPanelPreferredWidth(sid string, available float32) float32 {
+// 已建会话未拖过宽度时单屏默认占工作区可用宽 40%，双分屏下默认占 30%（上限 420px）；空白页（sid == ""）沿用 Prefs.PanelWidth。
+func (a *view) sessionPanelPreferredWidth(sid string, available float32, splitActive bool) float32 {
+	minW := kit.PanelMinWidth
+	if splitActive {
+		minW = splitPanelMinWidth
+	}
 	if sid == "" {
 		if a.Prefs.PanelWidth > 0 {
-			return state.NormalizePanelWidth(a.Prefs.PanelWidth)
+			return max(a.Prefs.PanelWidth, minW)
 		}
 		return kit.PanelDefaultWidth
 	}
 	if a.Panels.SessionPanels != nil {
 		if st := a.Panels.SessionPanels[sid]; st != nil && st.Width > 0 {
-			return state.NormalizePanelWidth(st.Width)
+			return max(st.Width, minW)
 		}
 	}
 	if a.Prefs.PanelSessions != nil {
 		if saved, ok := a.Prefs.PanelSessions[sid]; ok && saved.Width > 0 {
-			return state.NormalizePanelWidth(saved.Width)
+			return max(saved.Width, minW)
 		}
 	}
 	if available > 0 {
+		if splitActive {
+			return min(kit.PanelDefaultWidth, float32(math.Round(float64(available*splitPanelDefaultShare))))
+		}
 		return float32(math.Round(float64(available * paneDefaultShare)))
 	}
 	return kit.PanelDefaultWidth
@@ -276,8 +282,6 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 		preview.BuildPreviewPane(a.App, a.host.Preview, c, tab, p)
 	case state.PanelGit:
 		git.BuildGitPane(a.App, a.host.Git, c, tab, p)
-	case state.PanelSkinStudio:
-		skinstudio.BuildSkinStudioPane(a.App, a.host.SkinStudio, c, tab, p)
 	case state.PanelReview:
 		preview.BuildReviewPane(a.App, a.host.Preview, c, tab, p)
 	case state.PanelPlan:

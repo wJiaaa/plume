@@ -22,7 +22,7 @@ const (
 	ComposerFitAll = 0
 	// composerFitNoPermLabel 权限签收起文字与下拉箭头，仅保留图标与完整悬停提示。
 	ComposerFitNoPermLabel = 1
-	// composerFitNoMeter 在 Level 1 基础上进一步收起上下文圆环与换肤工坊快捷图标。
+	// composerFitNoMeter 在 Level 1 基础上进一步收起上下文圆环与截图快捷图标。
 	ComposerFitNoMeter = 2
 	// composerFitNoThinkLabel 在极窄三栏（如 760px 最小窗口同时展开侧栏与面板）下进一步收起推理强度文字，
 	// 仅保留 28×28 大脑图标并收紧模型按钮内边距，确保发送按钮始终完整留在卡片内且不叠绘。
@@ -47,7 +47,6 @@ type ComposerFitMetrics struct {
 	PermFullW           float32
 	PermIconW           float32
 	ShowPlanChip        bool
-	HideSkinStudio      bool
 	ShowScreenshot      bool
 	PlanChipFullW       float32
 	PlanChipIconW       float32
@@ -88,12 +87,9 @@ func composerFitTightAt(m ComposerFitMetrics, level int) bool {
 }
 
 func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
-	// 左侧组：附件按钮 + 截图快捷（Level 2 收起）+ 换肤工坊（Level 2 收起）+ 权限签（Level 1 起仅图标）。
+	// 左侧组：附件按钮 + 截图快捷（Level 2 收起）+ 权限签（Level 1 起仅图标）。
 	leftW := ComposerBarButtonSize
 	if m.ShowScreenshot && level < ComposerFitNoMeter {
-		leftW += composerBarGap + ComposerBarButtonSize
-	}
-	if !m.HideSkinStudio && level < ComposerFitNoMeter {
 		leftW += composerBarGap + ComposerBarButtonSize
 	}
 	permW := m.PermFullW
@@ -173,7 +169,6 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 		PermFullW:           56 + permTextW, // padX(16) + icon(16) + 2*gap(10) + chevron(14)
 		PermIconW:           ComposerBarButtonSize,
 		ShowPlanChip:        showPlan,
-		HideSkinStudio:      isChild,
 		ShowScreenshot:      a.showScreenshotInComposer(isChild),
 		PlanChipFullW:       34 + planTextW,
 		PlanChipIconW:       ComposerBarButtonSize,
@@ -197,16 +192,16 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 	return ComposerFitSettle(metrics)
 }
 
-// buildComposerToolbarFor 为目标 ChatPane 渲染输入框底部工具栏：左右分组防溢出，按 fitLevel 逐级退让，子窗格隐藏 Plan 与换肤工坊按钮。
+// buildComposerToolbarFor 为目标 ChatPane 渲染输入框底部工具栏：左右分组防溢出，按 fitLevel 逐级退让，子窗格隐藏 Plan 按钮。
 func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneComposer, cardW float32, hasModel, running, canSend bool, submit func()) {
 	m := locales.In(c.Locale())
 	isChild := pc.cp.Mode == pane.ModeChild
 	ctxInfo, hasCtx := a.contextUsageForPane(pc)
 	fitLevel := a.measureComposerFitLevelFor(c, pc, cardW, hasCtx, hasModel)
 	permIconOnly := fitLevel >= ComposerFitNoPermLabel
-	showMeterAndStudio := fitLevel < ComposerFitNoMeter
+	showMeter := fitLevel < ComposerFitNoMeter
 	thinkIconOnly := fitLevel >= ComposerFitNoThinkLabel
-	if !showMeterAndStudio && a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID) {
+	if !showMeter && a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID) {
 		a.Overlays.ContextMenuOpen = false
 	}
 
@@ -227,33 +222,8 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 				a.openAttachmentsDialogFor(pc)
 			})
 
-			if showMeterAndStudio && a.showScreenshotInComposer(isChild) {
+			if showMeter && a.showScreenshotInComposer(isChild) {
 				a.buildComposerScreenshotButtonFor(c, pc, p, m)
-			}
-
-			if showMeterAndStudio && !isChild {
-				studioBtn := ui.ButtonBase(pc.key(c, "composer-skin-studio")).Size(28, 28).Radius(p.RBtn).Center().
-					Cursor(ui.CursorPointer).Label(m.SkinStudioTitle()).Tooltip(m.SkinStudioTitle())
-				p.Hover(studioBtn)
-				if studioBtn.Hovered() {
-					studioBtn.Background(p.CardHover)
-				}
-				studioBtn.Children(func() {
-					ui.Icon(c, icons.Palette).Size(16, 16).TextColor(p.Ink)
-				})
-				studioBtn.OnClick(func() {
-					if a.host.OpenSkinStudioPanel != nil {
-						a.host.OpenSkinStudioPanel(c)
-					}
-					if pc.cp.IsPopout() {
-						if a.RT.HasDispatch() {
-							a.RT.Dispatch(func() {})
-						}
-						if a.Host.FocusMainWindow != nil {
-							a.Host.FocusMainWindow()
-						}
-					}
-				})
 			}
 			chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, c, p, permIconOnly, pc.cp)
 			if !isChild && a.isTopLevelSessionForPlan(pc.sid) {
@@ -263,7 +233,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 
 		// 右侧工具栏：允许模型选择器向内让位，发送按钮始终保持完整且贴齐卡片右内边距。
 		ui.Row(pc.key(c, "composer-bar-right")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
-			if hasCtx && showMeterAndStudio {
+			if hasCtx && showMeter {
 				a.buildContextRingTriggerFor(c, pc, ctxInfo, p)
 			}
 			if hasModel {

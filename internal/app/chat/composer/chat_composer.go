@@ -139,7 +139,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 						}
 
 						card := ui.Column(pc.key(c, "composer-card")).FillWidth().Radius(trayRadius).
-							Background(p.Float).
+							Background(p.Float).Clip().
 							Bind(pc.compHandle)
 						if pc.isLegacy {
 							card.Bind(&pc.cp.Composer.ComposerHandle)

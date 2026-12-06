@@ -326,10 +326,10 @@ func TestScreenshotAnnotateEditingTextShortcutsAndLoupeText(t *testing.T) {
 	}, 320, 260)
 	pickTester.Frame()
 	shot := pickTester.Image()
-	// 放大镜位于 (lx=38, ly=38)，宽 108，网格高 108，底部文字区在 x∈[68,144], y∈[146,178]。
+	// 对齐旧版 132×132 放大镜：位于 (lx=38, ly=38)，宽 132，镜片高 132，底部三行读数区在 x∈[44,164], y∈[170,224]。
 	brightPixels := 0
-	for y := 146; y < 178 && y < shot.Bounds().Max.Y; y++ {
-		for x := 68; x < 144 && x < shot.Bounds().Max.X; x++ {
+	for y := 170; y < 224 && y < shot.Bounds().Max.Y; y++ {
+		for x := 44; x < 164 && x < shot.Bounds().Max.X; x++ {
 			c := shot.RGBAAt(x, y)
 			if c.R > 160 && c.G > 160 && c.B > 160 {
 				brightPixels++

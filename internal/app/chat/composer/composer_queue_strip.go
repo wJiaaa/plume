@@ -46,7 +46,6 @@ type Host struct {
 	OpenFilePreview               func(c *ui.Context, path string)
 	CopyImageToClipboard          func(svc ui.Services, path string) error
 	CurrentScopeRoots             func() []string
-	OpenSkinStudioPanel           func(c *ui.Context)
 	OpenGlobalScreenshot          func()
 	SelectSettingsProvider        func(id string)
 	OpenCommandsSettings          func()

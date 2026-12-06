@@ -49,6 +49,11 @@ func Open(a *state.App, h *Host, srcPath string, fromBubble bool, sessionID stri
 	openAnnotate(a, h, srcPath, fromBubble, sessionID)
 }
 
+// OpenWithCallback 读取目标图片并打开标注模态浮层，完成时把合成 PNG 直接交回 onAttach 而非回填对话输入框。
+func OpenWithCallback(a *state.App, h *Host, srcPath, sessionID string, onAttach func(rawPNG []byte)) {
+	openAnnotateWithCallback(a, h, srcPath, sessionID, onAttach)
+}
+
 // CommitInsertToComposer 将当前标注合成导出 PNG，并以「标注图.png」回填至输入框附件。
 func CommitInsertToComposer(a *state.App, h *Host, m locales.Messages) error {
 	return commitInsertToComposer(a, h, m)

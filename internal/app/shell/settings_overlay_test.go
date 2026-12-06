@@ -169,9 +169,9 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	themeBtnRect, ok := h.tester.Find("切换明暗主题")
+	skinBtnRect, ok := h.tester.Find("换肤工坊")
 	if !ok {
-		t.Fatal("找不到活动栏明暗切换按钮")
+		t.Fatal("找不到活动栏换肤工坊按钮")
 	}
 
 	// 1. 从模型入口打开设置（打开前先聚焦消息输入框）：焦点应落在当前选中章节「模型」，关闭后应归还给输入框。
@@ -222,11 +222,10 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatal("关闭子弹窗时不得把底层设置弹窗一起关掉")
 	}
 
-	// 4. 点击磨砂遮罩上覆盖在活动栏「切换明暗主题」按钮的位置：
-	// 按下即关闭设置，且彻底拦截点击不穿透到底层明暗切换按钮。
-	prevTheme := h.app.Prefs.Theme
-	clickX := themeBtnRect.X + themeBtnRect.W/2
-	clickY := themeBtnRect.Y + themeBtnRect.H/2
+	// 4. 点击磨砂遮罩上覆盖在活动栏「换肤工坊」按钮的位置：
+	// 按下即关闭设置，且彻底拦截点击不穿透到底层换肤工坊按钮。
+	clickX := skinBtnRect.X + skinBtnRect.W/2
+	clickY := skinBtnRect.Y + skinBtnRect.H/2
 	h.tester.Press(clickX, clickY)
 	h.tester.Frame()
 	if h.app.Settings.SettingsOpen {
@@ -234,19 +233,20 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	}
 	h.tester.Release(clickX, clickY)
 	h.tester.Frame()
-	if h.app.Prefs.Theme != prevTheme {
-		t.Fatalf("点击设置磨砂遮罩关闭时不得穿透触发底层明暗按钮：prev=%q now=%q", prevTheme, h.app.Prefs.Theme)
+	if h.app.SkinStudio.DialogOpen {
+		t.Fatal("点击设置磨砂遮罩关闭时不得穿透触发底层换肤工坊按钮")
 	}
 
 	// 5. 退场 120ms 动画途中底层界面应立刻恢复可交互（不等待退场播完）。
 	h.tester.Advance(32 * time.Millisecond)
 	h.tester.Frame()
-	if err := h.tester.Click("切换明暗主题"); err != nil {
+	if err := h.tester.Click("换肤工坊"); err != nil {
 		t.Fatalf("退场动画期间应能立即点击底层活动栏按钮：%v", err)
 	}
-	if h.app.Prefs.Theme != string(mygo.ThemeDark) {
-		t.Fatalf("退场动画期间点击底层明暗按钮应生效：got=%q want=%q", h.app.Prefs.Theme, string(mygo.ThemeDark))
+	if !h.app.SkinStudio.DialogOpen {
+		t.Fatal("退场动画期间点击底层换肤工坊按钮应立即打开弹窗")
 	}
+	h.app.SkinStudio.DialogOpen = false
 	h.settle()
 
 	// 6. 紧凑导航断点对齐 compactWindowWidth (760px)，且窄屏打开设置自动收起侧栏抽屉。
@@ -301,9 +301,9 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	h.tester.SetDark(true)
 	h.settle()
 
-	themeBtnRect, ok := h.tester.Find("切换明暗主题")
+	skinBtnRect, ok := h.tester.Find("换肤工坊")
 	if !ok {
-		t.Fatal("找不到活动栏明暗切换按钮")
+		t.Fatal("找不到活动栏换肤工坊按钮")
 	}
 	// 打开前聚焦消息输入框，验证 Cmd+K 打开后聚焦搜索框、Esc 关闭后焦点准确归还给消息输入框。
 	if err := h.tester.Click("消息"); err != nil {
@@ -360,11 +360,10 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 		t.Fatal("关闭 Cmd+K 后焦点应归还给打开前聚焦的消息输入框")
 	}
 
-	// 3. 点击暗幕覆盖活动栏明暗切换按钮处：按下即关闭 Cmd+K 且不穿透切换主题；退场途中底层按钮立即响应。
+	// 3. 点击暗幕覆盖活动栏换肤工坊按钮处：按下即关闭 Cmd+K 且不穿透打开换肤工坊；退场途中底层按钮立即响应。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	prevTheme := h.app.Prefs.Theme
-	cx, cy := themeBtnRect.X+themeBtnRect.W/2, themeBtnRect.Y+themeBtnRect.H/2
+	cx, cy := skinBtnRect.X+skinBtnRect.W/2, skinBtnRect.Y+skinBtnRect.H/2
 	h.tester.Press(cx, cy)
 	h.tester.Frame()
 	if h.app.Overlays.CmdKOpen {
@@ -372,17 +371,19 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	}
 	h.tester.Release(cx, cy)
 	h.tester.Frame()
-	if h.app.Prefs.Theme != prevTheme {
-		t.Fatalf("按下 Cmd+K 暗幕关闭时不得穿透触发底层明暗按钮：prev=%q now=%q", prevTheme, h.app.Prefs.Theme)
+	if h.app.SkinStudio.DialogOpen {
+		t.Fatal("按下 Cmd+K 暗幕关闭时不得穿透触发底层换肤工坊按钮")
 	}
 	h.tester.Advance(32 * time.Millisecond)
 	h.tester.Frame()
-	if err := h.tester.Click("切换明暗主题"); err != nil {
+	if err := h.tester.Click("换肤工坊"); err != nil {
 		t.Fatalf("Cmd+K 退场动画途中应立即可点击底层活动栏按钮：%v", err)
 	}
-	if h.app.Prefs.Theme != string(mygo.ThemeLight) {
-		t.Fatalf("Cmd+K 退场途中点击底层明暗按钮应切为浅色，实际 %q", h.app.Prefs.Theme)
+	if !h.app.SkinStudio.DialogOpen {
+		t.Fatal("Cmd+K 退场途中点击底层换肤工坊按钮应打开弹窗")
 	}
+	h.app.SkinStudio.DialogOpen = false
+	h.settle()
 
 	// 4. 应用内 ReduceMotion="on"：打开与关闭单帧瞬时落定。
 	h.app.Prefs.ReduceMotion = "on"

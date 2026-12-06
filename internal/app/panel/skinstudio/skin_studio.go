@@ -143,10 +143,6 @@ func (a *view) effectiveDarkTarget(c *ui.Context) bool {
 	return a.host.ResolvedDarkTarget(c)
 }
 
-func (a *view) hasSkinStudioDialog() bool {
-	return a.SkinStudio.SaveDialogOpen || a.SkinStudio.ImportDialogOpen || a.SkinStudio.RemoveConfirm != nil
-}
-
 func (a *view) applySkinStudioID(id *string) bool {
 	return a.applySkinStudioIDWithSync(id, true)
 }
@@ -258,6 +254,9 @@ func (a *view) draftAISkinDesign(c *ui.Context, m locales.Messages) {
 	a.Composer.PendingDraftSet = true
 	a.Composer.PendingFocusEnd = true
 	a.Composer.PendingFocus = true
+	a.SkinStudio.DialogOpen = false
+	a.AgentRuntime.LeaveExtensions()
+	a.LeavePluginRailPage()
 	a.PushToast(ui.Toast{Title: m.SkinStudioAiReady(), Type: "success"})
 	if c != nil {
 		c.Invalidate()

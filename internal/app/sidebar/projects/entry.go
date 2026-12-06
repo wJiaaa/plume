@@ -22,6 +22,9 @@ type Host struct {
 
 	BuildSessionTreeNodes             func(c *ui.Context, keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette)
 	BuildWorktreeComposerBar          func(c *ui.Context, p theme.Palette, sessionID string)
+	SessionHasWorktree                func(sessionID string) bool
+	WorktreePickForProject            func(projectID string) bool
+	SetWorktreePickForProject         func(projectID string, on bool)
 	DisposeSessionView                func(view *state.SessionView)
 	InvalidateAutocompleteCaches      func()
 	NotifyPopoutWindows               func()

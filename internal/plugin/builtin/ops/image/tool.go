@@ -23,10 +23,11 @@ type ModelEndpoint struct {
 	Headers map[string]string
 }
 
-// SessionMeta 提供会话标题与父会话 ID（用于画廊按天过滤子会话）。
+// SessionMeta 提供会话标题、项目名与父会话 ID（用于画廊按天过滤子会话与详情元信息展示）。
 type SessionMeta struct {
-	Title    string
-	ParentID string
+	Title       string
+	ProjectName string
+	ParentID    string
 }
 
 // ToolHost 抽象宿主向 image_generate 提供的模型解析与会话元数据回调（保持零 GUI 依赖）。
@@ -39,26 +40,7 @@ type ToolHost struct {
 	OnSaved        func(recs []Record)
 }
 
-// ToolOutputDetails 是通过 ToolOutput.Details 传给 ChatCardContributor 渲染的结构化载荷。
-type ToolOutputDetails struct {
-	Prompt      string   `json:"prompt"`
-	Model       string   `json:"model"`
-	Protocol    string   `json:"protocol,omitempty"`
-	AspectRatio string   `json:"aspectRatio,omitempty"`
-	Quality     string   `json:"quality,omitempty"`
-	Background  string   `json:"background,omitempty"`
-	Count       int      `json:"count"`
-	Records     []Record `json:"records,omitempty"`
-	Error       string   `json:"error,omitempty"`
-}
-
-// ProgressPayload 是执行期间通过 EmitOutput 推送给流光占位进度卡的元数据。
-type ProgressPayload struct {
-	Stage       string `json:"stage"`
-	AspectRatio string `json:"aspectRatio,omitempty"`
-	Count       int    `json:"count"`
-	Prompt      string `json:"prompt,omitempty"`
-}
+// ToolOutputDetails 与 ProgressPayload 定义已迁至 types.go，保持单文件职责清晰。
 
 // Tool 实现 agent.Tool 接口，提供 image_generate 生图与改图能力。
 type Tool struct {
@@ -147,14 +129,18 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 	refs = append(refs, args.References...)
 
 	if t.host.ResolveModel == nil {
-		return errorToolOutput(prompt, "", args.AspectRatio, count, errors.New("image generation model resolver unavailable"))
+		return errorToolOutput(prompt, "", "", args.AspectRatio, count, errors.New("image generation model resolver unavailable"))
 	}
 	ep, err := t.host.ResolveModel(ctx, strings.TrimSpace(args.Model))
 	if err != nil {
-		return errorToolOutput(prompt, strings.TrimSpace(args.Model), args.AspectRatio, count, err)
+		return errorToolOutput(prompt, strings.TrimSpace(args.Model), strings.TrimSpace(args.Model), args.AspectRatio, count, err)
+	}
+	modelName := strings.TrimSpace(ep.Name)
+	if modelName == "" {
+		modelName = ep.ModelID
 	}
 
-	inputImgs, parentImgID, denied, refErr := t.resolveInputImages(ctx, tc, refs)
+	resolvedRefs, denied, refErr := t.resolveInputImages(ctx, tc, refs)
 	if denied {
 		return agent.ToolOutput{
 			Content: "User denied access to image path outside the project workspace.",
@@ -164,20 +150,40 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 		}
 	}
 	if refErr != nil {
-		return errorToolOutput(prompt, ep.ModelID, args.AspectRatio, count, refErr)
+		return errorToolOutput(prompt, ep.ModelID, modelName, args.AspectRatio, count, refErr)
+	}
+	inputImgs := resolvedRefs.Inputs
+	parentImgID := resolvedRefs.ParentImageID
+	sourceMedias := resolvedRefs.SourceMedias
+	shapeHint := 0.0
+	if strings.TrimSpace(args.AspectRatio) == "" || strings.EqualFold(strings.TrimSpace(args.AspectRatio), "auto") {
+		shapeHint = resolvedRefs.ShapeHint
 	}
 
-	if tc != nil {
-		if prog, mErr := json.Marshal(ProgressPayload{
-			Stage:       "generating",
-			AspectRatio: strings.TrimSpace(args.AspectRatio),
-			Count:       count,
-			Prompt:      prompt,
-		}); mErr == nil {
-			tc.EmitOutput(string(prog))
+	startedAt := time.Now()
+	baseProgress := ProgressPayload{
+		Stage:       "generating",
+		Model:       ep.ModelID,
+		ModelName:   modelName,
+		AspectRatio: strings.TrimSpace(args.AspectRatio),
+		Quality:     string(imgclient.NormalizeQuality(imgclient.Quality(args.Quality))),
+		Count:       count,
+		Edit:        len(inputImgs) > 0,
+		StartedAt:   startedAt.UnixMilli(),
+		ShapeHint:   shapeHint,
+		Prompt:      prompt,
+	}
+	emitProgress := func(p ProgressPayload) {
+		if tc == nil {
+			return
+		}
+		if prog, mErr := json.Marshal(p); mErr == nil {
+			tc.EmitOutput(string(prog) + "\n")
 		}
 	}
+	emitProgress(baseProgress)
 
+	var retryTimer *time.Timer
 	res, genErr := t.host.Client.Generate(ctx, imgclient.Request{
 		BaseURL:     ep.BaseURL,
 		APIKey:      ep.APIKey,
@@ -189,9 +195,25 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 		Background:  imgclient.Background(args.Background),
 		Images:      inputImgs,
 		Headers:     ep.Headers,
+		OnRetry: func(attempt int, delayMs int64, reason string) {
+			if retryTimer != nil {
+				retryTimer.Stop()
+			}
+			withRetry := baseProgress
+			withRetry.Retry = &RetryInfo{Attempt: attempt, DelayMs: delayMs, Reason: reason}
+			emitProgress(withRetry)
+			if delayMs > 0 {
+				retryTimer = time.AfterFunc(time.Duration(delayMs)*time.Millisecond, func() {
+					emitProgress(baseProgress)
+				})
+			}
+		},
 	})
+	if retryTimer != nil {
+		retryTimer.Stop()
+	}
 	if genErr != nil {
-		return errorToolOutput(prompt, ep.ModelID, args.AspectRatio, count, genErr)
+		return errorToolOutput(prompt, ep.ModelID, modelName, args.AspectRatio, count, genErr)
 	}
 
 	sessionID, callID := "", ""
@@ -202,37 +224,69 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 	if t.host.SessionMetaFor != nil && sessionID != "" {
 		meta = t.host.SessionMetaFor(sessionID)
 	}
+	askText := t.latestUserAskText(ctx, tc)
+	durationMs := time.Since(startedAt).Milliseconds()
+	if durationMs < 1 {
+		durationMs = 1
+	}
+	// 将非生图产出的参考输入图登记为 given 谱系节点，保障画廊完整追溯来源图与标注图。
+	if t.host.Store != nil {
+		for _, g := range resolvedRefs.GivenNodes {
+			g.SessionID = sessionID
+			g.ParentSessionID = meta.ParentID
+			g.SessionTitle = meta.Title
+			g.ProjectName = meta.ProjectName
+			if g.CreatedAt.IsZero() {
+				g.CreatedAt = startedAt
+			}
+			_ = t.host.Store.EnsureGiven(g) // 参考输入登记失败不阻断已生成图片的返回
+		}
+	}
 
 	now := time.Now()
 	records := make([]Record, 0, len(res.Images))
 	outImages := make([]llm.Content, 0, len(res.Images))
+	paths := make([]string, 0, len(res.Images))
+	revisedPrompt := ""
 	for i, img := range res.Images {
 		filename, w, h, mimeType, saveErr := SaveContentAddressed(t.host.DataDir, img.Data, img.MediaType)
 		if saveErr != nil {
-			return errorToolOutput(prompt, ep.ModelID, args.AspectRatio, count, saveErr)
+			return errorToolOutput(prompt, ep.ModelID, modelName, args.AspectRatio, count, saveErr)
+		}
+		if revisedPrompt == "" && strings.TrimSpace(img.RevisedPrompt) != "" {
+			revisedPrompt = strings.TrimSpace(img.RevisedPrompt)
 		}
 		rec := Record{
 			ID:              newImageRecordID(),
+			Kind:            RecordKindDrawn,
 			SessionID:       sessionID,
 			ParentSessionID: meta.ParentID,
 			SessionTitle:    meta.Title,
+			ProjectName:     meta.ProjectName,
 			ToolCallID:      callID,
 			Prompt:          prompt,
 			RevisedPrompt:   img.RevisedPrompt,
+			AskText:         askText,
 			Model:           ep.ModelID,
+			ModelName:       modelName,
 			Protocol:        string(res.Protocol),
 			AspectRatio:     strings.TrimSpace(args.AspectRatio),
 			Quality:         string(imgclient.NormalizeQuality(imgclient.Quality(args.Quality))),
 			Background:      string(imgclient.NormalizeBackground(imgclient.Background(args.Background))),
+			DurationMs:      durationMs,
+			BatchIndex:      i,
+			BatchCount:      len(res.Images),
 			MediaPath:       filename,
 			MediaType:       mimeType,
 			Width:           w,
 			Height:          h,
 			ParentImageID:   parentImgID,
+			SourceMedia:     excludeSelfMedia(sourceMedias, filename),
 			SourceRefs:      refs,
 			CreatedAt:       now.Add(time.Duration(i) * time.Millisecond),
 		}
 		records = append(records, rec)
+		paths = append(paths, filename)
 		outImages = append(outImages, llm.Content{
 			Type:      "image",
 			Name:      filename,
@@ -241,23 +295,31 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 		})
 	}
 	if t.host.Store != nil {
-		_ = t.host.Store.Add(records...)
+		_ = t.host.Store.Add(records...) // 画廊索引落盘失败不阻断已生成图片的返回
 	}
 	if t.host.OnSaved != nil {
 		t.host.OnSaved(records)
 	}
 
 	detailsBytes, _ := json.Marshal(ToolOutputDetails{
-		Prompt:      prompt,
-		Model:       ep.ModelID,
-		Protocol:    string(res.Protocol),
-		AspectRatio: strings.TrimSpace(args.AspectRatio),
-		Quality:     string(imgclient.NormalizeQuality(imgclient.Quality(args.Quality))),
-		Background:  string(imgclient.NormalizeBackground(imgclient.Background(args.Background))),
-		Count:       len(records),
-		Records:     records,
+		Prompt:         prompt,
+		Model:          ep.ModelID,
+		ModelName:      modelName,
+		Protocol:       string(res.Protocol),
+		AspectRatio:    strings.TrimSpace(args.AspectRatio),
+		Quality:        string(imgclient.NormalizeQuality(imgclient.Quality(args.Quality))),
+		Background:     string(imgclient.NormalizeBackground(imgclient.Background(args.Background))),
+		Count:          len(records),
+		RequestedCount: count,
+		Edit:           len(inputImgs) > 0,
+		DurationMs:     durationMs,
+		ShapeHint:      shapeHint,
+		SourceMedias:   sourceMedias,
+		Paths:          paths,
+		RevisedPrompt:  revisedPrompt,
+		Records:        records,
 	})
-	summary := fmt.Sprintf("Generated %d image(s) with %s", len(records), ep.ModelID)
+	summary := fmt.Sprintf("Generated %d image(s) with %s", len(records), modelName)
 	return agent.ToolOutput{
 		Content: summary,
 		Images:  outImages,
@@ -266,13 +328,19 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 	}
 }
 
-func errorToolOutput(prompt, model, ratio string, count int, err error) agent.ToolOutput {
+func errorToolOutput(prompt, model, modelName, ratio string, count int, err error) agent.ToolOutput {
+	if strings.TrimSpace(modelName) == "" {
+		modelName = model
+	}
 	detailsBytes, _ := json.Marshal(ToolOutputDetails{
-		Prompt:      prompt,
-		Model:       model,
-		AspectRatio: strings.TrimSpace(ratio),
-		Count:       count,
-		Error:       err.Error(),
+		Prompt:         prompt,
+		Model:          model,
+		ModelName:      modelName,
+		AspectRatio:    strings.TrimSpace(ratio),
+		Count:          count,
+		RequestedCount: count,
+		Error:          err.Error(),
+		ErrorInfo:      ClassifyToolError(err),
 	})
 	return agent.ToolOutput{
 		Content: "image_generate failed: " + err.Error(),
@@ -280,4 +348,21 @@ func errorToolOutput(prompt, model, ratio string, count int, err error) agent.To
 		Summary: "Image generation failed",
 		Details: detailsBytes,
 	}
+}
+
+func excludeSelfMedia(sources []string, self string) []string {
+	if len(sources) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(sources))
+	for _, s := range sources {
+		if s == "" || s == self {
+			continue
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

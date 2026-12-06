@@ -59,16 +59,17 @@ func TestSkinStudioBackdropCardAndLayerRender(t *testing.T) {
 	h := &Host{NotifyPopoutWindows: func() {}}
 	InitSkinStudio(app, h)
 
-	// 验证面板卡片与 3 个作用域背景层均可无错真渲染
+	app.SkinStudio.DialogOpen = true
+	// 验证弹窗卡片与 3 个作用域背景层均可无错真渲染
 	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c.Key("root")).Fill().Children(func() {
 			BuildBackdropLayer(app, h, c, p, "outer")
 			BuildBackdropLayer(app, h, c, p, "new_chat")
 			BuildBackdropLayer(app, h, c, p, "in_chat")
-			BuildSkinStudioPane(app, h, c, &state.PanelTab{Id: 1, Kind: state.PanelSkinStudio}, p)
 		})
-	}, 420, 640)
+		BuildSkinStudioOverlay(app, h, c, p)
+	}, 720, 680)
 	tester.Frame()
 
 	// 验证皮肤背景槽优先级高于全局图且互不覆盖

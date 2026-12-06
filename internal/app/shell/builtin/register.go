@@ -47,13 +47,16 @@ type Host struct {
 	ContinueSession                    func(sessionID string)
 	CopyImageToClipboard               func(svc ui.Services, path string) error
 	HasAnyWindowFocused                func() bool
+	HasAnnotateOpen                    func() bool
 	HasPendingApprovalForSession       func(sessionID string) bool
 	MainWindow                         func() *mygo.Window
+	MediaBitmapState                   func(path string) (*ui.Bitmap, bool)
 	MediaThumbBitmapState              func(path string, maxSide int) (*ui.Bitmap, bool)
 	ModelForSession                    func(sessionID string) (state.ComposerModel, bool)
 	NewChatInProject                   func(projectID string)
 	NotifyPopoutWindows                func()
 	OnWorkspaceChanged                 func()
+	OpenAnnotateWithCallback           func(srcPath, sessionID string, onAttach func(rawPNG []byte))
 	OpenExternal                       func(rawURL, sessionID string, forceExternal bool) error
 	OpenFilePreview                    func(c *ui.Context, path string)
 	OpenSession                        func(sessionID string)
@@ -197,16 +200,23 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 		}),
 		dailyquote.New(a),
 		opsimage.New(a, &opsimage.Host{
-			AllDisplayProviders:   sh.AllDisplayProviders,
-			ApplyComposerDraft:    sh.ApplyComposerDraft,
-			AttachFilePaths:       sh.AttachFilePaths,
-			CopyImageToClipboard:  sh.CopyImageToClipboard,
-			MediaThumbBitmapState: sh.MediaThumbBitmapState,
-			OpenSession:           sh.OpenSession,
-			StopSession:           sh.StopSession,
+			AllDisplayProviders:           sh.AllDisplayProviders,
+			ApplyComposerDraft:            sh.ApplyComposerDraft,
+			AttachFilePaths:               sh.AttachFilePaths,
+			CopyImageToClipboard:          sh.CopyImageToClipboard,
+			HasAnnotateOpen:               sh.HasAnnotateOpen,
+			MediaBitmapState:              sh.MediaBitmapState,
+			MediaThumbBitmapState:         sh.MediaThumbBitmapState,
+			OpenAnnotateWithCallback:      sh.OpenAnnotateWithCallback,
+			OpenFilePreview:               sh.OpenFilePreview,
+			OpenSession:                   sh.OpenSession,
+			SendMessageToViewWithDelivery: sendWithDelivery,
+			StopSession:                   sh.StopSession,
 		}),
 		screenshot.New(a, &screenshot.Host{
 			NotifyPopoutWindows: sh.NotifyPopoutWindows,
+			ApplyComposerDraft:  sh.ApplyComposerDraft,
+			MainWindow:          sh.MainWindow,
 		}),
 	}
 }

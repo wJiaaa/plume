@@ -4,6 +4,7 @@ package searchindex
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,7 +12,7 @@ import (
 	"plume/internal/core/commands/symbols"
 )
 
-// WebSearchState 维护网页搜索页的脱敏视图缓存、4 个密钥输入框草稿、FocusBind 焦点与可选确认状态。
+// WebSearchState 维护网页搜索页的脱敏视图缓存、单开密钥编辑抽屉、草稿、FocusBind 焦点与确认弹窗状态。
 type WebSearchState struct {
 	Loaded       bool
 	LoadedPath   string
@@ -20,11 +21,14 @@ type WebSearchState struct {
 	ActionError  string
 	StatusNotice string
 
+	ExpandedKey     websearch.KeyID
 	FocusField      string
 	DraftKeys       map[websearch.KeyID]string
 	KeyHandles      map[websearch.KeyID]*ui.Handle
 	ShowPlain       map[websearch.KeyID]bool
 	ConfirmClearKey websearch.KeyID
+	LastSavedKey    websearch.KeyID
+	LastSavedAt     time.Time
 }
 
 // WebSearchStateFor 从 *any 槽位惰性初始化并取回 *WebSearchState。
@@ -84,6 +88,7 @@ func (s *WebSearchState) ResetOverlays() {
 	}
 	s.ConfirmClearKey = ""
 	s.FocusField = ""
+	s.ExpandedKey = ""
 }
 
 // IndexState 维护符号索引统计快照、试搜输入/结果、FocusBind 焦点与 LSP 探测缓存。

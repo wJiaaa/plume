@@ -116,11 +116,11 @@ func TestPrepareAndRestoreWorktree_TimeoutNeverSilentlySkips(t *testing.T) {
 		}),
 	}
 	t.Cleanup(func() { aSnap.RT.Close(0, nil, nil) })
-	aSnap.Prefs.SetWorktreeForProject("p1", true)
 	plSnap := New(aSnap, nil)
 	if err := plSnap.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
+	plSnap.SetWorktreePickForProject("p1", true)
 	uiBlocked = true
 	wtCWD, err := plSnap.PrepareSessionWorktreeBeforeSend("sess-snap-ok", "p1", repo)
 	if err != nil || wtCWD == "" || wtCWD == repo {

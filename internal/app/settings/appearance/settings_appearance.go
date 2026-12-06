@@ -32,7 +32,9 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 			ui.Text(c, m.SkinStudioAppearanceBanner(skinName)).FontSize(12.5).TextColor(p.Ink).Grow(1).Basis(200).MinWidth(0).MaxWidthPercent(100)
 			kit.SettingsButton(c, "settings-skin-open", m.SkinStudioOpenPanel(), p, func() {
 				a.Settings.SettingsOpen = false
-				a.host.OpenSkinStudioPanel(c)
+				if a.host.OpenSkinStudio != nil {
+					a.host.OpenSkinStudio(c)
+				}
 			})
 			kit.SettingsButton(c, "settings-skin-restore", m.SkinStudioRestore(), p, func() {
 				a.host.ApplySkinStudioID(nil)

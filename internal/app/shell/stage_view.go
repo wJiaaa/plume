@@ -9,7 +9,6 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	deskoverlays "plume/internal/app/desktop/overlays"
-	panelframe "plume/internal/app/panel/frame"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -82,7 +81,7 @@ func (a *app) resolveStagePane(req stateplugins.PaneRenderReq) *pane.ChatPane {
 }
 
 // buildStagePaneTitleControls 为分屏顶栏渲染完整会话控件：标题 + 「更多」菜单 + 环境卡片开关 + 关闭分屏按钮。
-func (a *app) buildStagePaneTitleControls(c *ui.Context, p theme.Palette, req stateplugins.StagePaneTopRowReq, showPanelToggle bool) {
+func (a *app) buildStagePaneTitleControls(c *ui.Context, p theme.Palette, req stateplugins.StagePaneTopRowReq) {
 	cp := a.resolveStagePane(stateplugins.PaneRenderReq{PaneID: req.PaneID, SessionID: req.SessionID})
 	keySuffix := req.PaneID
 	if keySuffix == "" {
@@ -111,53 +110,19 @@ func (a *app) buildStagePaneTitleControls(c *ui.Context, p theme.Palette, req st
 			},
 		})
 	}
-	if showPanelToggle {
-		panelframe.BuildPanePanelToggle(&a.App, &a.panels.frame, c, p, req.SessionID, "split-"+keySuffix+"-", req.Focused, req.OnFocus)
-	}
 }
 
-func (a *app) makeStageTitleRenderer(c *ui.Context, p theme.Palette, compact bool) func(stateplugins.StagePaneTopRowReq) {
+func (a *app) makeStageTitleRenderer(c *ui.Context, p theme.Palette) func(stateplugins.StagePaneTopRowReq) {
 	return func(req stateplugins.StagePaneTopRowReq) {
-		g := panelframe.ComputePanePanelGeometry(&a.App, req.SessionID, req.Width, req.Height, compact)
 		keyPrefix := "split-" + req.PaneID + "-"
-		fadeBg := p.WindowOuterColor(c.Vibrancy())
-		switch {
-		case g.Shown && g.Arrangement == panelframe.ArrangeRow:
-			ui.Row(c.Key(keyPrefix+"top-chat")).Width(g.ChatWidth).Shrink(0).FillHeight().
-				AlignItems(ui.Center).Gap(6).Padding(0, 10, 0, req.PadLeft).DragWindow().Children(func() {
-				a.buildStagePaneTitleControls(c, p, req, false)
-			})
-			ui.Box(c.Key(keyPrefix + "top-panel-div")).Width(1).Shrink(0).FillHeight().Center().Children(func() {
-				ui.Box(c).Width(1).Height(20).Background(p.LineFloat)
-			})
-			ui.Row(c.Key(keyPrefix+"top-panel")).Grow(1).MinWidth(0).FillHeight().
-				AlignItems(ui.Center).Gap(4).Padding(0, req.PadRight, 0, 10).DragWindow().Children(func() {
-				panelframe.BuildPanePanelHeader(&a.App, &a.panels.frame, c, p, req.SessionID, keyPrefix, req.Focused, compact, false, fadeBg, req.OnFocus)
-				panelframe.BuildPanePanelToggle(&a.App, &a.panels.frame, c, p, req.SessionID, keyPrefix, req.Focused, req.OnFocus)
-			})
-		case g.Shown && g.Arrangement == panelframe.ArrangeSingle:
-			ui.Row(c.Key(keyPrefix+"top-single")).Grow(1).MinWidth(0).FillHeight().
-				AlignItems(ui.Center).Gap(4).Padding(0, req.PadRight, 0, req.PadLeft).DragWindow().Children(func() {
-				panelframe.BuildPanePanelHeader(&a.App, &a.panels.frame, c, p, req.SessionID, keyPrefix, req.Focused, compact, false, fadeBg, req.OnFocus)
-				if req.Split && req.OnClose != nil {
-					kit.IconButton(c, p, kit.IconButtonSpec{
-						Key: "split-close-" + req.PaneID, Icon: icons.Close,
-						Label: req.CloseTip, Tooltip: req.CloseTip, Size: 28, IconSize: 13, Radius: p.RBtn, ShrinkZero: true,
-						OnClick: func() { req.OnClose(c) },
-					})
-				}
-				panelframe.BuildPanePanelToggle(&a.App, &a.panels.frame, c, p, req.SessionID, keyPrefix, req.Focused, req.OnFocus)
-			})
-		default:
-			ui.Row(c.Key(keyPrefix+"top-full")).Grow(1).MinWidth(0).FillHeight().
-				AlignItems(ui.Center).Gap(6).Padding(0, req.PadRight, 0, req.PadLeft).DragWindow().Children(func() {
-				a.buildStagePaneTitleControls(c, p, req, !g.Shown)
-			})
-		}
+		ui.Row(c.Key(keyPrefix+"top-full")).Grow(1).MinWidth(0).FillHeight().
+			AlignItems(ui.Center).Gap(6).Padding(0, req.PadRight, 0, req.PadLeft).DragWindow().Children(func() {
+			a.buildStagePaneTitleControls(c, p, req)
+		})
 	}
 }
 
-func (a *app) makeStagePaneRenderer(c *ui.Context, p theme.Palette, compact bool) func(stateplugins.PaneRenderReq) {
+func (a *app) makeStagePaneRenderer(c *ui.Context, p theme.Palette, rightPad float32) func(stateplugins.PaneRenderReq) {
 	return func(req stateplugins.PaneRenderReq) {
 		cp := a.resolveStagePane(req)
 		if req.SessionID != "" && a.Views[req.SessionID] == nil && a.RT != nil && a.RT.Store != nil {
@@ -169,69 +134,37 @@ func (a *app) makeStagePaneRenderer(c *ui.Context, p theme.Palette, compact bool
 			a.Overlays.RenderPane, a.ChatSplit.StageW = prevRender, prevStageW
 		}()
 
-		if !req.Split {
-			if req.Width > 0 {
-				a.ChatSplit.StageW = req.Width
-			}
+		if req.Width > 0 {
+			cp.StageW = req.Width
+			a.ChatSplit.StageW = req.Width
+		}
+		if !req.Split || runtime.GOOS == "darwin" {
 			chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, c, p, cp)
 			return
 		}
 
-		g := panelframe.ComputePanePanelGeometry(&a.App, req.SessionID, req.Width, req.Height, compact)
 		keyPrefix := "split-" + cp.ID + "-"
-		inCardHeader := runtime.GOOS != "darwin"
-		renderChat := func(chatW float32) {
-			if chatW > 0 {
-				cp.StageW = chatW
-				a.ChatSplit.StageW = chatW
+		padRight := float32(8)
+		if cp.ID == pane.SecondaryID && rightPad > padRight {
+			padRight = rightPad
+		}
+		ui.Column(c.Key(keyPrefix + "card-col")).Fill().Children(func() {
+			topRow := ui.Row(c.Key(keyPrefix+"card-top")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().
+				AlignItems(ui.Center).Gap(6).Padding(0, padRight, 0, 10).
+				BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat)
+			if !req.Focused {
+				topRow.Opacity(0.6)
 			}
-			if !inCardHeader {
-				chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, c, p, cp)
-				return
-			}
-			ui.Column(c.Key(keyPrefix + "card-col")).Fill().Children(func() {
-				topRow := ui.Row(c.Key(keyPrefix+"card-top")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().
-					AlignItems(ui.Center).Gap(6).Padding(0, 8, 0, 10).
-					BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat)
-				if !req.Focused {
-					topRow.Opacity(0.6)
-				}
-				topRow.Children(func() {
-					a.buildStagePaneTitleControls(c, p, stateplugins.StagePaneTopRowReq{
-						PaneID: cp.ID, SessionID: req.SessionID, Focused: req.Focused, Split: true,
-						Width: chatW, Height: req.Height, CloseTip: req.HeaderSlot.CloseTip,
-						OnClose: req.HeaderSlot.OnClose, OnFocus: req.OnFocus,
-					}, !g.Shown)
-				})
-				ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-					chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, c, p, cp)
+			topRow.Children(func() {
+				a.buildStagePaneTitleControls(c, p, stateplugins.StagePaneTopRowReq{
+					PaneID: cp.ID, SessionID: req.SessionID, Focused: req.Focused, Split: true,
+					Width: req.Width, Height: req.Height, CloseTip: req.HeaderSlot.CloseTip,
+					OnClose: req.HeaderSlot.OnClose, OnFocus: req.OnFocus,
 				})
 			})
-		}
-
-		ui.Box(c.Key(keyPrefix + "pane-host")).Fill().Children(func() {
-			switch {
-			case !g.Shown:
-				renderChat(req.Width)
-			case g.Arrangement == panelframe.ArrangeSingle:
-				panelframe.BuildPanePanelBody(&a.App, &a.panels.frame, c, p, req.SessionID, keyPrefix, req.Focused, g, compact, inCardHeader, req.OnFocus)
-			case g.Arrangement == panelframe.ArrangeRow:
-				ui.Row(c.Key(keyPrefix + "pane-row")).Fill().AlignItems(ui.Stretch).Children(func() {
-					ui.Box(c.Key(keyPrefix + "chat-slot")).Width(g.ChatWidth).Shrink(0).FillHeight().Children(func() {
-						renderChat(g.ChatWidth)
-					})
-					panelframe.BuildPanePanelBody(&a.App, &a.panels.frame, c, p, req.SessionID, keyPrefix, req.Focused, g, compact, inCardHeader, req.OnFocus)
-				})
-				panelframe.BuildPanePanelResizer(&a.App, &a.panels.frame, c, req.SessionID, keyPrefix, g, req.Width, req.Height, req.Focused, req.OnFocus)
-			default:
-				ui.Column(c.Key(keyPrefix + "pane-col")).Fill().Children(func() {
-					ui.Box(c.Key(keyPrefix + "chat-slot")).Grow(1).MinHeight(0).FillWidth().Children(func() {
-						renderChat(req.Width)
-					})
-					panelframe.BuildPanePanelBody(&a.App, &a.panels.frame, c, p, req.SessionID, keyPrefix, req.Focused, g, compact, true, req.OnFocus)
-				})
-				panelframe.BuildPanePanelResizer(&a.App, &a.panels.frame, c, req.SessionID, keyPrefix, g, req.Width, req.Height, req.Focused, req.OnFocus)
-			}
+			ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+				chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, c, p, cp)
+			})
 		})
 	}
 }

@@ -178,6 +178,7 @@ func (a *view) buildToolCardReqFor(c *ui.Context, cp *pane.ChatPane, sid string,
 		ToolName:   tc.Name,
 		Input:      tc.EffectiveInput(),
 		Partial:    tc.PartialInput,
+		LiveOutput: tc.LiveOutput,
 		Result:     tc.Result,
 		Details:    tc.Details,
 		Summary:    tc.Summary,
@@ -186,6 +187,7 @@ func (a *view) buildToolCardReqFor(c *ui.Context, cp *pane.ChatPane, sid string,
 		Done:       tc.Done,
 		IsError:    tc.IsError,
 		DurationMs: tc.DurationMs,
+		StartedAt:  tc.StartedAt,
 		Width:      width,
 		Popout:     popout,
 		WindowID:   windowID,
@@ -221,6 +223,8 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 	msgs := locales.In(c.Locale())
 	ui.Column(paneKey(cp, c, "tgrp-collab-"+groupKey)).FillWidth().Gap(6).Children(func() {
 		var pending []state.ToolGroupMember
+		var nonPluginMembers []state.ToolGroupMember
+		var pluginMembers []state.ToolGroupMember
 		segIdx := 0
 		flushPending := func(isTail bool) {
 			if len(pending) == 0 {
@@ -245,6 +249,12 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 				req := a.buildToolCardReqFor(c, cp, sid, mb.Call, width)
 				if a.RT.Plugins.FindToolCardContributor(req) != nil {
 					flushPending(false)
+					pluginMembers = append(pluginMembers, mb)
+					singleMember := []state.ToolGroupMember{mb}
+					fbKey := fmt.Sprintf("%s-fb-%d", groupKey, idx)
+					req.BuildFallback = func() {
+						chattools.BuildToolGroupFor(a.App, a.host.Tools, c, view, cp, fbKey, singleMember, false, p)
+					}
 					cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
 					ui.Column(paneKey(cp, c, cardKey)).FillWidth().Children(func() {
 						cards.TryBuildPluginToolCard(a.App, c, p, msgs, req)
@@ -256,9 +266,12 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 				}
 			}
 			pending = append(pending, mb)
+			nonPluginMembers = append(nonPluginMembers, mb)
 		}
 		flushPending(tailLive)
-		cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, c, view, cp, sid, groupKey, members, p)
+		if len(nonPluginMembers) > 0 {
+			cards.BuildToolMediaStripForGroupExcluding(a.App, a.host.Cards, c, view, cp, sid, groupKey, nonPluginMembers, pluginMembers, p)
+		}
 	})
 }
 

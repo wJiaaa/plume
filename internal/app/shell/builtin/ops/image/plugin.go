@@ -16,10 +16,12 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	imgclient "plume/internal/core/llm/images"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -29,12 +31,13 @@ const (
 )
 
 var (
-	_ stateplugins.BuiltinPlugin          = (*Plugin)(nil)
-	_ stateplugins.Prioritized            = (*Plugin)(nil)
-	_ stateplugins.AgentContributor       = (*Plugin)(nil)
-	_ stateplugins.ChatCardContributor    = (*Plugin)(nil)
-	_ stateplugins.RailPageContributor    = (*Plugin)(nil)
-	_ stateplugins.SessionEventSubscriber = (*Plugin)(nil)
+	_ stateplugins.BuiltinPlugin              = (*Plugin)(nil)
+	_ stateplugins.Prioritized                = (*Plugin)(nil)
+	_ stateplugins.AgentContributor           = (*Plugin)(nil)
+	_ stateplugins.ChatCardContributor        = (*Plugin)(nil)
+	_ stateplugins.RailPageContributor        = (*Plugin)(nil)
+	_ stateplugins.RailPageOverlayContributor = (*Plugin)(nil)
+	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
 )
 
 type hostConfigSnapshot struct {
@@ -48,13 +51,19 @@ type hostConfigSnapshot struct {
 
 // Host 定义 AI 生图与画廊插件对主壳层的显式回调依赖。
 type Host struct {
-	AllDisplayProviders   func() []llm.ProviderConfig
-	ApplyComposerDraft    func(sessionID, text string, appendMode bool, attachPaths []string)
-	AttachFilePaths       func(paths []string)
-	CopyImageToClipboard  func(svc ui.Services, path string) error
-	MediaThumbBitmapState func(path string, maxSide int) (*ui.Bitmap, bool)
-	OpenSession           func(sessionID string)
-	StopSession           func(sessionID string)
+	AllDisplayProviders           func() []llm.ProviderConfig
+	ApplyComposerDraft            func(sessionID, text string, appendMode bool, attachPaths []string)
+	AttachFilePaths               func(paths []string)
+	CopyImageToClipboard          func(svc ui.Services, path string) error
+	HasAnnotateOpen               func() bool
+	MediaBitmapState              func(path string) (*ui.Bitmap, bool)
+	MediaThumbBitmapState         func(path string, maxSide int) (*ui.Bitmap, bool)
+	OpenAnnotateWithCallback      func(srcPath, sessionID string, onAttach func(rawPNG []byte))
+	OpenFilePreview               func(c *ui.Context, path string)
+	OpenSession                   func(sessionID string)
+	RevealPath                    func(path string)
+	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
+	StopSession                   func(sessionID string)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -82,16 +91,26 @@ type Plugin struct {
 	enabled  atomic.Bool
 
 	// 以下为 UI 主线程独占状态（零锁）。
-	galleryScroll ui.ScrollState
-	detailScroll  ui.ScrollState
-	searchQuery   string
-	selectedID    string
-	editDraft     string
-	editHandle    ui.Handle
-	flashCallID   string
-	flashMedia    string
-	flashUntil    time.Time
-	scrolledCall  string
+	galleryScroll     ui.ScrollState
+	detailScroll      ui.ScrollState
+	searchQuery       string
+	searchHandle      ui.Handle
+	searchFocused     bool
+	openMedia         string
+	panelWidth        float32
+	panelResizer      layout.EdgeResizerState
+	detailBackHandle  ui.Handle
+	editDraft         string
+	editHandle        ui.Handle
+	markedPNG         []byte
+	markedBmp         *ui.Bitmap
+	copiedPromptUntil time.Time
+	awaitEditFrom     string
+	awaitEditSince    time.Time
+	flashCallID       string
+	flashMedia        string
+	flashUntil        time.Time
+	scrolledCall      string
 }
 
 // New 构造绑定指定应用状态内核的 AI 生图与画廊内置插件实例。
@@ -161,8 +180,13 @@ func (p *Plugin) Deactivate(context.Context) error {
 		return true
 	})
 
-	p.selectedID = ""
+	p.openMedia = ""
+	p.searchQuery = ""
+	p.searchFocused = false
 	p.editDraft = ""
+	p.clearDetailTransient()
+	p.awaitEditFrom = ""
+	p.awaitEditSince = time.Time{}
 	p.flashCallID = ""
 	p.flashMedia = ""
 
@@ -301,7 +325,13 @@ func (p *Plugin) syncHostSnapshotOnUI() {
 	}
 	sessMap := make(map[string]domain.SessionMeta, len(p.app.Sessions))
 	for _, s := range p.app.Sessions {
-		sessMap[s.ID] = domain.SessionMeta{Title: s.Title, ParentID: s.ParentID()}
+		projName := ""
+		if s.ProjectID != "" {
+			if proj, _ := p.app.FindProject(s.ProjectID); proj != nil {
+				projName = proj.Name
+			}
+		}
+		sessMap[s.ID] = domain.SessionMeta{Title: s.Title, ProjectName: projName, ParentID: s.ParentID()}
 	}
 	snap := &hostConfigSnapshot{
 		ready:          true,

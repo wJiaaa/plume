@@ -54,6 +54,12 @@ type toolMediaImage struct {
 
 // BuildToolMediaStripForGroup 按工具组内调用 ID 精确匹配关联消息的 ToolImages，并渲染缩略图与 MCP 文档预览卡。
 func BuildToolMediaStripForGroup(a *state.App, h *Host, c *ui.Context, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, p theme.Palette) {
+	BuildToolMediaStripForGroupExcluding(a, h, c, view, cp, sid, groupKey, members, nil, p)
+}
+
+// BuildToolMediaStripForGroupExcluding 按工具组匹配关联消息的 ToolImages，并排除已由插件卡片自绘的图片路径。
+func BuildToolMediaStripForGroupExcluding(a *state.App, h *Host, c *ui.Context, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members, handled []state.ToolGroupMember, p theme.Palette) {
+	skip := collectHandledPluginImagePaths(handled)
 	var msgImages []llm.Content
 	if view != nil && len(members) > 0 {
 		callIDs := map[string]bool{}
@@ -75,12 +81,49 @@ func BuildToolMediaStripForGroup(a *state.App, h *Host, c *ui.Context, view *sta
 					}
 				}
 				if matched {
-					msgImages = append(msgImages, m.ToolImages...)
+					for _, img := range m.ToolImages {
+						if ip := strings.TrimSpace(img.Path); ip != "" && (skip[ip] || skip[filepath.Base(ip)]) {
+							continue
+						}
+						msgImages = append(msgImages, img)
+					}
 				}
 			}
 		}
 	}
 	BuildToolMediaStrip(a, h, c, cp, sid, groupKey, members, msgImages, p)
+}
+
+func collectHandledPluginImagePaths(members []state.ToolGroupMember) map[string]bool {
+	if len(members) == 0 {
+		return nil
+	}
+	skip := map[string]bool{}
+	for _, mb := range members {
+		if mb.Call == nil || len(mb.Call.Details) == 0 {
+			continue
+		}
+		var det struct {
+			Records []struct {
+				MediaPath string `json:"mediaPath"`
+			} `json:"records"`
+			Paths []string `json:"paths"`
+		}
+		if json.Unmarshal(mb.Call.Details, &det) != nil {
+			continue
+		}
+		for _, rec := range det.Records {
+			if p := strings.TrimSpace(rec.MediaPath); p != "" {
+				skip[p], skip[filepath.Base(p)] = true, true
+			}
+		}
+		for _, p := range det.Paths {
+			if clean := strings.TrimSpace(p); clean != "" {
+				skip[clean], skip[filepath.Base(clean)] = true, true
+			}
+		}
+	}
+	return skip
 }
 
 // BuildToolMediaStrip 在工具组下方渲染工具结果图片缩略图与 MCP 嵌入文档预览卡；无媒体/文档时零开销返回。

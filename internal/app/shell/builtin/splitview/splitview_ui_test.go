@@ -320,7 +320,7 @@ func TestNarrowRejectDegradeRestoreAndSettingsForm(t *testing.T) {
 		t.Fatalf("expected narrow warning toast %q, got %+v", m.SplitTooNarrow(), h.app.PendingToasts)
 	}
 
-	// 2. 宽屏打开分屏后缩窄工作区到 800px（< 841）：临时退化单屏，拉宽回 1200px 自动恢复且聚焦右屏不重挂。
+	// 2. 宽屏打开分屏后缩窄工作区到 600px（< 641）：临时退化单屏，拉宽回 1200px 自动恢复且聚焦右屏不重挂。
 	h.app.Overlays.LastWinW = 1200
 	if !h.plugin.OpenSplit(nil, "s2") {
 		t.Fatal("OpenSplit should succeed on 1200px")
@@ -358,10 +358,10 @@ func TestNarrowRejectDegradeRestoreAndSettingsForm(t *testing.T) {
 		t.Fatalf("expected dual render [s1 s2] with split top row, top=%v rendered=%v", lastTopRendered, renderedSessions)
 	}
 
-	stageW = 800
+	stageW = 600
 	tester.Frame()
 	if lastTopRendered || !slices.Equal(renderedSessions, []string{"s2"}) || !h.plugin.IsStageActive() {
-		t.Fatalf("stage < 841px should degrade to single focused [s2] and fall back top row: top=%v rendered=%v active=%v",
+		t.Fatalf("stage < 641px should degrade to single focused [s2] and fall back top row: top=%v rendered=%v active=%v",
 			lastTopRendered, renderedSessions, h.plugin.IsStageActive())
 	}
 	if vis := h.plugin.VisibleSessionIDs(); !slices.Equal(vis, []string{"s2"}) {

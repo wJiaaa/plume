@@ -34,6 +34,7 @@ type CommandObserver struct {
 	sessionID string
 	cwd       string
 	repoRoot  string
+	headSHA   string // 启动前固定的 HEAD 提交哈希，空串表示尚未有首次提交
 	dataDir   string
 	release   func()
 	before    map[string]snapshotEntry
@@ -63,8 +64,9 @@ func (m *Manager) BeginCommandObservation(ctx context.Context, sessionID, cwd, d
 		return obs, nil
 	}
 	obs.repoRoot = repoRoot
+	obs.headSHA = gitRepoHeadSHA(ctx, obs.repoRoot)
 	obs.active = true
-	paths, ok := listDirtyGitPaths(ctx, obs.repoRoot, obs.cwd)
+	paths, ok := listDirtyGitPaths(ctx, obs.repoRoot, obs.cwd, obs.headSHA)
 	if !ok {
 		obs.active = false
 		return obs, nil
@@ -108,7 +110,7 @@ func (o *CommandObserver) Finish(ctx context.Context) *llm.FileChangeRef {
 		return nil
 	}
 
-	afterPaths, ok := listDirtyGitPaths(ctx, o.repoRoot, o.cwd)
+	afterPaths, ok := listDirtyGitPaths(ctx, o.repoRoot, o.cwd, o.headSHA)
 	if !ok {
 		return nil
 	}
@@ -143,8 +145,8 @@ func (o *CommandObserver) Finish(ctx context.Context) *llm.FileChangeRef {
 			continue
 		}
 		if !hadBefore {
-			// 启动前未修改的文件：从隔离 HEAD 取原文（若 HEAD 中不存在则视作新建 nil）。
-			headText, headBytes, headWarn := readGitHeadContent(ctx, o.repoRoot, rel, abs, o.dataDir)
+			// 启动前未修改的文件：从固定命令前 HEAD 提交取原文（若当时不存在则视作新建 nil）。
+			headText, headBytes, headWarn := readGitHeadContent(ctx, o.repoRoot, o.headSHA, rel, abs, o.dataDir)
 			if headWarn != "" {
 				o.warnings = append(o.warnings, headWarn)
 				continue
@@ -195,8 +197,16 @@ func gitRepoTopLevel(ctx context.Context, dir string) (string, bool) {
 	return workspace.Canonical(top), true
 }
 
-// listDirtyGitPaths 统一在仓库根目录 repoRoot 执行 diff 与 ls-files，并过滤至 cwd 目录内，修复子目录仓库路径基准不一致。
-func listDirtyGitPaths(ctx context.Context, repoRoot, cwd string) ([]string, bool) {
+func gitRepoHeadSHA(ctx context.Context, repoRoot string) string {
+	out, err := gitutil.RunSafeReadLimited(ctx, repoRoot, 256, "rev-parse", "--verify", "-q", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// listDirtyGitPaths 统一在仓库根目录 repoRoot 基于固定命令前 headSHA 执行 diff 与 ls-files，并过滤至 cwd 目录内。
+func listDirtyGitPaths(ctx context.Context, repoRoot, cwd, headSHA string) ([]string, bool) {
 	seen := map[string]bool{}
 	var out []string
 	addNullList := func(raw string) {
@@ -212,14 +222,17 @@ func listDirtyGitPaths(ctx context.Context, repoRoot, cwd string) ([]string, boo
 			out = append(out, item)
 		}
 	}
-	tracked, err := gitutil.RunSafeReadLimited(ctx, repoRoot, 4*1024*1024,
-		"diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "HEAD", "--")
-	if err != nil {
+	var tracked string
+	var err error
+	if headSHA != "" {
+		tracked, err = gitutil.RunSafeReadLimited(ctx, repoRoot, 4*1024*1024,
+			"diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", headSHA, "--")
+	} else {
 		// 尚无 HEAD（空仓库初始提交前）回落列出已暂存文件。
 		tracked, err = gitutil.RunSafeReadLimited(ctx, repoRoot, 4*1024*1024, "ls-files", "--cached", "-z")
-		if err != nil {
-			return nil, false
-		}
+	}
+	if err != nil {
+		return nil, false
 	}
 	addNullList(tracked)
 	untracked, err := gitutil.RunSafeReadLimited(ctx, repoRoot, 4*1024*1024, "ls-files", "--others", "--exclude-standard", "-z")
@@ -263,16 +276,20 @@ func sampleFileForObservation(repoRoot, abs, dataDir string) (snapshotEntry, int
 	return snapshotEntry{content: &s, stat: id}, int64(len(raw)), ""
 }
 
-func readGitHeadContent(ctx context.Context, dir, rel, abs, dataDir string) (*string, int64, string) {
+func readGitHeadContent(ctx context.Context, dir, headSHA, rel, abs, dataDir string) (*string, int64, string) {
+	if headSHA == "" {
+		return nil, 0, ""
+	}
 	if workspace.IsSecretPath(abs) || (dataDir != "" && workspace.IsDataDirPath(dataDir, abs)) {
 		return nil, 0, "涉及敏感凭据文件，未保存快照"
 	}
-	// 先确认该路径在 HEAD 中是否存在。
-	treeOut, err := gitutil.RunSafeReadLimited(ctx, dir, 64*1024, "ls-tree", "HEAD", "--", rel)
+	// 先确认该路径在命令前 HEAD 提交中是否存在（--literal-pathspecs 避免文件名含通配符误匹配）。
+	treeOut, err := gitutil.RunSafeReadLimited(ctx, dir, 64*1024, "--literal-pathspecs", "ls-tree", "-z", headSHA, "--", rel)
 	if err != nil || strings.TrimSpace(treeOut) == "" {
 		return nil, 0, ""
 	}
-	raw, err := gitutil.RunSafeReadLimited(ctx, dir, MaxObservedFileBytes+1, "show", "HEAD:"+rel)
+	// 隔离视图已压空全部仓库外部过滤器，--filters 仅应用 Git 内置换行/编码转换，避免 CRLF 误报。
+	raw, err := gitutil.RunSafeReadLimited(ctx, dir, MaxObservedFileBytes+1, "cat-file", "--filters", headSHA+":"+rel)
 	if err != nil {
 		return nil, 0, "涉及超过 2 MiB 或不可读的历史文件，未保存快照"
 	}

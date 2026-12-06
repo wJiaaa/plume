@@ -88,7 +88,7 @@ func TestResetPreviewPopoutStateClearsDocWebViewFailed(t *testing.T) {
 	}
 }
 
-func TestPanelPopoutViewMountsSkinDialogsOverlaysAndShortcuts(t *testing.T) {
+func TestPanelPopoutViewMountsOverlaysAndShortcuts(t *testing.T) {
 	reg := stateplugins.NewRegistry()
 	plug := &stubPopoutPlugin{}
 	if err := reg.Register(plug); err != nil {
@@ -96,23 +96,21 @@ func TestPanelPopoutViewMountsSkinDialogsOverlaysAndShortcuts(t *testing.T) {
 	}
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
 
-	skinDialogsBuilt := 0
 	a := &state.App{
 		CurrentID: "sess-main",
 		RT:        &state.Runtime{Plugins: reg},
 	}
 	h := &Host{
-		PanelTabIcon:               func(*state.PanelTab) *ui.SVG { return icons.Palette },
-		PanelTabLabelFor:           func(*state.PanelTab, locales.Messages) string { return "换肤工坊" },
+		PanelTabIcon:               func(*state.PanelTab) *ui.SVG { return icons.Folder },
+		PanelTabLabelFor:           func(*state.PanelTab, locales.Messages) string { return "项目文件" },
 		PanelTabHasGitDialog:       func(*state.PanelTab) bool { return false },
 		BuildSinglePanelTabContent: func(c *ui.Context, _ *state.PanelTab, _ theme.Palette, _ float32) { ui.Box(c).Fill() },
-		BuildSkinStudioDialogs:     func(*ui.Context, theme.Palette) { skinDialogsBuilt++ },
 	}
 
 	pw := &state.PanelPopoutWindow{
 		Id:             7,
 		OwnerSessionID: "sess-pop",
-		Tab:            &state.PanelTab{Id: 11, Kind: state.PanelSkinStudio},
+		Tab:            &state.PanelTab{Id: 11, Kind: state.PanelFiles},
 		Win:            &stubPanelPopoutWin{focused: true},
 	}
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
@@ -123,9 +121,6 @@ func TestPanelPopoutViewMountsSkinDialogsOverlaysAndShortcuts(t *testing.T) {
 	}, 720, 560)
 	tester.Frame()
 
-	if skinDialogsBuilt == 0 {
-		t.Fatal("PanelSkinStudio 弹出窗必须通过 Host.BuildSkinStudioDialogs 挂载换肤模态框")
-	}
 	if plug.overlayBuilt == 0 {
 		t.Fatal("独立面板弹出窗必须挂接 BuildPanelTabOverlays")
 	}

@@ -49,7 +49,7 @@ func (a *view) syncPanelPersistence() {
 func isBuiltinPanelKind(kind state.PanelTabKind) bool {
 	switch kind {
 	case "", state.PanelStart, state.PanelTerminal, state.PanelFiles, state.PanelPreview,
-		state.PanelGit, state.PanelSkinStudio, state.PanelReview, state.PanelPlan,
+		state.PanelGit, state.PanelReview, state.PanelPlan,
 		state.PanelTasks, state.PanelTrace:
 		return true
 	default:

@@ -136,7 +136,7 @@ func (c *Client) doAndParseImagesResponse(ctx context.Context, httpReq *http.Req
 		return Result{}, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Result{}, ClassifyHTTPStatus(resp.StatusCode, string(raw))
+		return Result{}, ClassifyHTTPResponse(resp.StatusCode, resp.Header, string(raw))
 	}
 
 	var parsed struct {

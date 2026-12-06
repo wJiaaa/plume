@@ -56,7 +56,7 @@ func TestAllEightToolsExportUndoAndPerItemProperties(t *testing.T) {
 		Start: Point{40, 130},
 	})
 	textItem := doc.AddItem(Item{
-		Kind: ToolText, Color: PresetColors[5], FontSize: 18,
+		Kind: ToolText, Color: PresetColors[4], FontSize: 18,
 		Start: Point{70, 125}, Text: "HELLO WORLD", TextWidth: 90,
 	})
 	mosaicItem := doc.AddItem(Item{
@@ -274,4 +274,93 @@ func TestAnnotateCJKExportAndPreviewText(t *testing.T) {
 	if len(pDoc.undoStack) != undoCount {
 		t.Fatalf("0px click select must not push undo snapshot: before=%d after=%d", undoCount, len(pDoc.undoStack))
 	}
+}
+
+func TestAnnotateRedoWeightsBrushMosaicShiftAndDynamicSteps(t *testing.T) {
+	src := makeCheckeredImage(200, 160)
+	doc := NewDocumentWithUnit(200, 160, 2.0)
+	if doc.ActiveTool != ToolPen {
+		t.Fatalf("default active tool must be ToolPen, got %q", doc.ActiveTool)
+	}
+	if len(PresetColors) != 5 {
+		t.Fatalf("expected 5-color palette aligned with old version, got %d", len(PresetColors))
+	}
+
+	// 1. 撤销/重做与动态步骤序号重编
+	s1 := doc.AddItem(Item{Kind: ToolStep, Start: Point{30, 30}})
+	s2 := doc.AddItem(Item{Kind: ToolStep, Start: Point{60, 30}})
+	s3 := doc.AddItem(Item{Kind: ToolStep, Start: Point{90, 30}})
+	if doc.StepIndexFor(s1.ID) != 1 || doc.StepIndexFor(s2.ID) != 2 || doc.StepIndexFor(s3.ID) != 3 {
+		t.Fatalf("unexpected initial step indices")
+	}
+	if !doc.DeleteItem(s2.ID) {
+		t.Fatal("delete middle step failed")
+	}
+	if doc.StepIndexFor(s3.ID) != 2 {
+		t.Fatalf("deleting step 2 must renumber step 3 to 2, got %d", doc.StepIndexFor(s3.ID))
+	}
+	if !doc.Undo() || doc.StepIndexFor(s3.ID) != 3 {
+		t.Fatalf("undo must restore step 2 and renumber step 3 back to 3")
+	}
+	if !doc.CanRedo() || !doc.Redo() || doc.StepIndexFor(s3.ID) != 2 {
+		t.Fatalf("redo must re-delete step 2 and renumber step 3 to 2")
+	}
+
+	// 2. Shift 几何约束（正方形 + 15° 吸附）
+	sq := ConstrainEnd(ToolRect, Point{10, 10}, Point{50, 25}, true)
+	if sq.X != 50 || sq.Y != 50 {
+		t.Fatalf("Shift rect must constrain to square, got %+v", sq)
+	}
+	ln := ConstrainEnd(ToolLine, Point{0, 0}, Point{100, 10}, true)
+	if ln.Y > 1 || ln.Y < -1 {
+		t.Fatalf("Shift line near 0 deg must snap to horizontal, got %+v", ln)
+	}
+
+	// 3. 涂抹式马赛克笔刷 + 文字底色胶囊 + 区域裁切导出
+	doc.SetWeight(1.8)
+	doc.AddItem(Item{
+		Kind:        ToolMosaic,
+		MosaicBlock: 12,
+		MosaicBrush: 28,
+		Points:      []Point{{40, 80}, {70, 80}, {100, 80}},
+	})
+	doc.AddItem(Item{
+		Kind:      ToolText,
+		Color:     PresetColors[0],
+		TextBg:    TextBgPresets[3],
+		FontSize:  22,
+		Start:     Point{20, 110},
+		Text:      "高亮说明",
+		TextWidth: 120,
+	})
+	region := CompositeRegion(src, doc, image.Rect(10, 10, 180, 150))
+	if region == nil || region.Bounds().Dx() != 170 || region.Bounds().Dy() != 140 {
+		t.Fatalf("unexpected CompositeRegion bounds: %v", region)
+	}
+
+	// 4. 实时预览与属性气泡（上/下方向）真渲染无 panic
+	st := &CanvasState{}
+	bmp := ui.NewBitmap(src)
+	pal := theme.Compute(true, ui.RGB(59, 130, 246), 0.6)
+	doc.SetActiveTool(ToolText)
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c.Key("root")).Fill().Children(func() {
+			BuildCanvasWithOptions(c, "cv", bmp, doc, st, pal, "输入", CanvasOptions{
+				SrcImg:     src,
+				ShowMosaic: true,
+			})
+			ui.Box(c.Key("tb-wrap")).Absolute().Left(20).Top(80).Children(func() {
+				BuildFloatingToolbar(c, "tb", doc, pal, ToolbarConfig{
+					BubbleSide: BubbleBelow,
+					ViewportW:  800,
+					BarLeft:    20,
+					OnPin:      func() {},
+					OnDownload: func() {},
+					OnCancel:   func() {},
+					OnConfirm:  func() {},
+				})
+			})
+		})
+	}, 800, 480)
+	tester.Frame()
 }

@@ -2,29 +2,46 @@
 package image
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	imgclient "plume/internal/core/llm/images"
 )
 
-const maxRefImageBytes = 20 * 1024 * 1024
+const (
+	maxRefImageBytes = 20 * 1024 * 1024
+	maxAskRunes      = 600
+)
 
 var hashRefRe = regexp.MustCompile(`^#(\d+)$`)
+
+type resolvedInputImages struct {
+	Inputs        []imgclient.InputImage
+	ParentImageID string
+	SourceMedias  []string
+	ShapeHint     float64
+	GivenNodes    []Record
+}
 
 type sessionImageCandidate struct {
 	Path      string
 	Data      string
 	MediaType string
 	RecordID  string
+	AskText   string
+	At        time.Time
 }
 
 func (t *Tool) collectSessionHistoryImages(ctx context.Context, tc *agent.ToolContext) []sessionImageCandidate {
@@ -44,19 +61,23 @@ func (t *Tool) collectSessionHistoryImages(ctx context.Context, tc *agent.ToolCo
 	if tc != nil && tc.Store != nil && tc.SessionID != "" {
 		if msgs, err := tc.Store.Messages(ctx, tc.SessionID); err == nil {
 			for _, msg := range msgs {
+				msgAsk := ""
+				if isHumanUserMessage(msg) {
+					msgAsk = extractUserAskText(msg)
+				}
+				var msgAt time.Time
+				if msg.Timestamp > 0 {
+					msgAt = time.UnixMilli(msg.Timestamp)
+				}
 				for _, blk := range msg.Content {
 					if blk.Type == "image" && (blk.Path != "" || blk.Data != "") {
 						recID := ""
-						if t.host.Store != nil && blk.Path != "" {
-							if rec, ok := t.host.Store.FindByMediaPath(tc.SessionID, blk.Path); ok {
-								recID = rec.ID
-							}
+						if rec, ok := t.host.Store.FindByMediaPath(tc.SessionID, blk.Path); ok {
+							recID = rec.ID
 						}
 						add(sessionImageCandidate{
-							Path:      blk.Path,
-							Data:      blk.Data,
-							MediaType: blk.MediaType,
-							RecordID:  recID,
+							Path: blk.Path, Data: blk.Data, MediaType: blk.MediaType,
+							RecordID: recID, AskText: msgAsk, At: msgAt,
 						})
 					}
 				}
@@ -75,14 +96,110 @@ func (t *Tool) collectSessionHistoryImages(ctx context.Context, tc *agent.ToolCo
 	return out
 }
 
-func (t *Tool) resolveInputImages(ctx context.Context, tc *agent.ToolContext, refs []string) ([]imgclient.InputImage, string, bool, error) {
+func isHumanUserMessage(msg llm.Message) bool {
+	return msg.Role == llm.RoleUser && !msg.Synthetic && len(msg.ToolResults()) == 0
+}
+
+func extractUserAskText(msg llm.Message) string {
+	raw := msg.DisplayText
+	if raw == "" {
+		var parts []string
+		for _, blk := range msg.Content {
+			if blk.Type == "text" {
+				parts = append(parts, blk.Text)
+			}
+		}
+		raw = strings.Join(parts, "\n\n")
+	}
+	var attNames []string
+	appendName := func(label, name string) {
+		if n := strings.TrimSpace(label); n != "" {
+			attNames = append(attNames, n)
+		} else if n := strings.TrimSpace(name); n != "" {
+			attNames = append(attNames, n)
+		}
+	}
+	for _, blk := range msg.Content {
+		if blk.Type == "image" {
+			appendName(blk.Label, blk.Name)
+		}
+	}
+	for _, att := range msg.Attachments {
+		appendName(att.Label, att.Name)
+	}
+	cleaned := CleanAskText(raw, attNames)
+	if runes := []rune(cleaned); len(runes) > maxAskRunes {
+		return string(runes[:maxAskRunes])
+	}
+	return cleaned
+}
+
+func (t *Tool) latestUserAskText(ctx context.Context, tc *agent.ToolContext) string {
+	if tc == nil || tc.Store == nil || tc.SessionID == "" {
+		return ""
+	}
+	msgs, err := tc.Store.Messages(ctx, tc.SessionID)
+	if err != nil {
+		return ""
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if isHumanUserMessage(msgs[i]) {
+			return extractUserAskText(msgs[i])
+		}
+	}
+	return ""
+}
+
+func (t *Tool) resolveInputImages(ctx context.Context, tc *agent.ToolContext, refs []string) (resolvedInputImages, bool, error) {
+	var res resolvedInputImages
 	if len(refs) == 0 {
-		return nil, "", false, nil
+		return res, false, nil
 	}
 	var history []sessionImageCandidate
 	historyLoaded := false
-	var out []imgclient.InputImage
-	var parentID string
+	seenSource, seenGiven := map[string]bool{}, map[string]bool{}
+	isDrawn := func(mediaName string) bool {
+		_, ok := t.host.Store.FindByMediaPath("", mediaName)
+		return ok
+	}
+	recordSource := func(raw []byte, mt, mediaName string, knownDrawn bool, askText string, at time.Time) {
+		w, h := 0, 0
+		if cfg, _, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+			w, h = cfg.Width, cfg.Height
+			if res.ShapeHint <= 0 {
+				res.ShapeHint = float64(w) / float64(h)
+			}
+		}
+		resolvedMT := mt
+		if mediaName == "" && strings.TrimSpace(t.host.DataDir) != "" {
+			if savedName, sw, sh, smt, err := SaveContentAddressed(t.host.DataDir, raw, mt); err == nil {
+				mediaName, resolvedMT = savedName, smt
+				if sw > 0 && sh > 0 {
+					w, h = sw, sh
+				}
+			}
+		}
+		mediaName = normalizeMediaName(mediaName)
+		if mediaName == "" {
+			return
+		}
+		if !seenSource[mediaName] {
+			seenSource[mediaName] = true
+			res.SourceMedias = append(res.SourceMedias, mediaName)
+		}
+		if !knownDrawn && !seenGiven[mediaName] && !isDrawn(mediaName) {
+			seenGiven[mediaName] = true
+			res.GivenNodes = append(res.GivenNodes, Record{
+				Kind:      RecordKindGiven,
+				MediaPath: mediaName,
+				MediaType: resolvedMT,
+				Width:     w,
+				Height:    h,
+				AskText:   askText,
+				CreatedAt: at,
+			})
+		}
+	}
 
 	for _, rawRef := range refs {
 		ref := strings.TrimSpace(rawRef)
@@ -96,32 +213,37 @@ func (t *Tool) resolveInputImages(ctx context.Context, tc *agent.ToolContext, re
 			}
 			idx, _ := strconv.Atoi(m[1])
 			if idx < 1 || idx > len(history) {
-				return nil, "", false, fmt.Errorf("reference %s out of range (session has %d image(s))", ref, len(history))
+				return resolvedInputImages{}, false, fmt.Errorf("reference %s out of range (session has %d image(s))", ref, len(history))
 			}
 			cand := history[idx-1]
-			if parentID == "" && cand.RecordID != "" {
-				parentID = cand.RecordID
+			if res.ParentImageID == "" && cand.RecordID != "" {
+				res.ParentImageID = cand.RecordID
 			}
 			data, mt, err := t.readCandidateBytes(cand)
 			if err != nil {
-				return nil, "", false, fmt.Errorf("read %s: %w", ref, err)
+				return resolvedInputImages{}, false, fmt.Errorf("read %s: %w", ref, err)
 			}
 			name := filepath.Base(cand.Path)
 			if name == "" || name == "." {
 				name = fmt.Sprintf("ref-%d.png", idx)
 			}
-			out = append(out, imgclient.InputImage{Name: name, MediaType: mt, Data: data})
+			mediaName := ""
+			if cand.Path != "" && (!filepath.IsAbs(cand.Path) || (t.host.DataDir != "" && pathWithinDir(MediaDir(t.host.DataDir), cand.Path))) {
+				mediaName = filepath.Base(cand.Path)
+			}
+			recordSource(data, mt, mediaName, cand.RecordID != "", cand.AskText, cand.At)
+			res.Inputs = append(res.Inputs, imgclient.InputImage{Name: name, MediaType: mt, Data: data})
 			continue
 		}
 
 		// 本地路径：项目外路径必须经人工审批确认
 		resolved, outside, err := resolveLocalRefPath(tc, ref)
 		if err != nil {
-			return nil, "", false, err
+			return resolvedInputImages{}, false, err
 		}
 		if outside {
 			if tc == nil {
-				return nil, "", true, nil
+				return resolvedInputImages{}, true, nil
 			}
 			allowed, appErr := tc.Approve(ctx, agent.ApprovalRequest{
 				ToolName:    ToolName,
@@ -134,23 +256,35 @@ func (t *Tool) resolveInputImages(ctx context.Context, tc *agent.ToolContext, re
 				AllowAlways: true,
 			})
 			if appErr != nil {
-				return nil, "", false, appErr
+				return resolvedInputImages{}, false, appErr
 			}
 			if !allowed {
-				return nil, "", true, nil
+				return resolvedInputImages{}, true, nil
 			}
 		}
 		data, err := readBoundedRegularFile(resolved, maxRefImageBytes)
 		if err != nil {
-			return nil, "", false, fmt.Errorf("invalid image file %q: %w", ref, err)
+			return resolvedInputImages{}, false, fmt.Errorf("invalid image file %q: %w", ref, err)
 		}
 		mt, _, err := validateImageBytes(data)
 		if err != nil {
-			return nil, "", false, fmt.Errorf("reference %q is not a valid image: %w", ref, err)
+			return resolvedInputImages{}, false, fmt.Errorf("reference %q is not a valid image: %w", ref, err)
 		}
-		out = append(out, imgclient.InputImage{Name: filepath.Base(resolved), MediaType: mt, Data: data})
+		mediaName := ""
+		knownDrawn := false
+		if t.host.DataDir != "" && pathWithinDir(MediaDir(t.host.DataDir), resolved) {
+			mediaName = filepath.Base(resolved)
+			if rec, ok := t.host.Store.FindByMediaPath("", mediaName); ok {
+				knownDrawn = true
+				if res.ParentImageID == "" {
+					res.ParentImageID = rec.ID
+				}
+			}
+		}
+		recordSource(data, mt, mediaName, knownDrawn, "", time.Time{})
+		res.Inputs = append(res.Inputs, imgclient.InputImage{Name: filepath.Base(resolved), MediaType: mt, Data: data})
 	}
-	return out, parentID, false, nil
+	return res, false, nil
 }
 
 func readBoundedRegularFile(path string, maxBytes int64) ([]byte, error) {
@@ -177,22 +311,17 @@ func readBoundedRegularFile(path string, maxBytes int64) ([]byte, error) {
 }
 
 func (t *Tool) readCandidateBytes(cand sessionImageCandidate) ([]byte, string, error) {
+	var raw []byte
+	var err error
 	if cand.Path == "" && cand.Data != "" {
-		raw, err := base64.StdEncoding.DecodeString(cand.Data)
-		if err != nil {
-			return nil, "", err
+		raw, err = base64.StdEncoding.DecodeString(cand.Data)
+	} else {
+		full := cand.Path
+		if !filepath.IsAbs(full) {
+			full = filepath.Join(MediaDir(t.host.DataDir), filepath.Base(full))
 		}
-		mt, _, err := validateImageBytes(raw)
-		if err != nil {
-			return nil, "", err
-		}
-		return raw, mt, nil
+		raw, err = readBoundedRegularFile(full, maxRefImageBytes)
 	}
-	full := cand.Path
-	if !filepath.IsAbs(full) {
-		full = filepath.Join(MediaDir(t.host.DataDir), filepath.Base(full))
-	}
-	raw, err := readBoundedRegularFile(full, maxRefImageBytes)
 	if err != nil {
 		return nil, "", err
 	}
@@ -203,22 +332,30 @@ func (t *Tool) readCandidateBytes(cand sessionImageCandidate) ([]byte, string, e
 	return raw, mt, nil
 }
 
+func resolveAbsRealPath(raw string) (string, error) {
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", err
+	}
+	if realPath, err := filepath.EvalSymlinks(abs); err == nil {
+		return realPath, nil
+	}
+	return abs, nil
+}
+
 func resolveLocalRefPath(tc *agent.ToolContext, raw string) (resolved string, outside bool, err error) {
 	p := filepath.Clean(raw)
 	if !filepath.IsAbs(p) && tc != nil && strings.TrimSpace(tc.Scope.CWD) != "" {
 		p = filepath.Join(tc.Scope.CWD, p)
 	}
-	abs, err := filepath.Abs(p)
+	abs, err := resolveAbsRealPath(p)
 	if err != nil {
 		return "", true, err
-	}
-	if realPath, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = realPath
 	}
 	if tc == nil {
 		return abs, true, nil
 	}
-	roots := make([]string, 0, 1+len(tc.Scope.ExtraRoots)+len(tc.Scope.AllowedPaths))
+	roots := make([]string, 0, 1+len(tc.Scope.ExtraRoots))
 	if strings.TrimSpace(tc.Scope.CWD) != "" {
 		roots = append(roots, tc.Scope.CWD)
 	}
@@ -229,13 +366,8 @@ func resolveLocalRefPath(tc *agent.ToolContext, raw string) (resolved string, ou
 		}
 	}
 	for _, allowed := range tc.Scope.AllowedPaths {
-		if cleanAllowed, err := filepath.Abs(allowed); err == nil {
-			if realA, err := filepath.EvalSymlinks(cleanAllowed); err == nil {
-				cleanAllowed = realA
-			}
-			if cleanAllowed == abs {
-				return abs, false, nil
-			}
+		if cleanAllowed, err := resolveAbsRealPath(allowed); err == nil && cleanAllowed == abs {
+			return abs, false, nil
 		}
 	}
 	return abs, true, nil
@@ -245,12 +377,9 @@ func pathWithinDir(root, target string) bool {
 	if strings.TrimSpace(root) == "" {
 		return false
 	}
-	absRoot, err := filepath.Abs(root)
+	absRoot, err := resolveAbsRealPath(root)
 	if err != nil {
 		return false
-	}
-	if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
-		absRoot = realRoot
 	}
 	rel, err := filepath.Rel(absRoot, target)
 	if err != nil {

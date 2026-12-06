@@ -11,10 +11,10 @@ import (
 
 // Host 定义换肤工坊所需的最小跨大域回调契约。
 type Host struct {
-	NotifyPopoutWindows                func()
-	ResolvedDarkTarget                 func(c *ui.Context) bool
-	SetThemeSource                     func(source mygo.ThemeSource)
-	SyncCurrentSessionPanelPersistence func()
+	HasModalBackdropOpen func() bool
+	NotifyPopoutWindows  func()
+	ResolvedDarkTarget   func(c *ui.Context) bool
+	SetThemeSource       func(source mygo.ThemeSource)
 
 	backdrop *backdropRuntime
 }
@@ -47,8 +47,14 @@ func BuildSkinStudioDialogs(a *state.App, h *Host, c *ui.Context, p theme.Palett
 	(&view{App: a, host: h.orEmpty()}).buildSkinStudioDialogs(c, p)
 }
 
-func BuildSkinStudioPane(a *state.App, h *Host, c *ui.Context, arg0 *state.PanelTab, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSkinStudioPane(c, arg0, p)
+// BuildSkinStudioOverlay 渲染居中的「换肤工坊」模态弹窗（含原地微缩放淡入淡出与暗幕遮罩）。
+func BuildSkinStudioOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSkinStudioOverlay(c, p)
+}
+
+// BuildSkinStudioQuickPopover 渲染左侧栏「换肤工坊」按钮悬停时弹出的快捷切换浮层。
+func BuildSkinStudioQuickPopover(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSkinStudioQuickPopover(c, p)
 }
 
 func ChooseSkinStudioSystemTheme(a *state.App, h *Host, source mygo.ThemeSource) {
@@ -67,8 +73,9 @@ func InitSkinStudio(a *state.App, h *Host) {
 	(&view{App: a, host: h.orEmpty()}).initSkinStudio()
 }
 
-func OpenSkinStudioPanel(a *state.App, h *Host, c *ui.Context) {
-	(&view{App: a, host: h.orEmpty()}).openSkinStudioPanel(c)
+// OpenSkinStudio 打开「换肤工坊」模态弹窗并收起冲突的瞬态浮层与设置弹窗。
+func OpenSkinStudio(a *state.App, h *Host, c *ui.Context) {
+	(&view{App: a, host: h.orEmpty()}).openSkinStudio(c)
 }
 
 func ResolvedThemePalette(a *state.App, h *Host, c *ui.Context) theme.Palette {

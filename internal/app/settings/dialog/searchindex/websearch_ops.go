@@ -1,4 +1,4 @@
-// websearch_ops.go 定义 6 大搜索源元数据、Vault 加密密钥保存/清除、选源切换与确认弹窗挂载。
+// websearch_ops.go 实现网页搜索生效路由仲裁、Vault 加密密钥保存/清除、选源切换与清除确认弹窗。
 package searchindex
 
 import (
@@ -8,70 +8,47 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/websearch"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
-type providerMeta struct {
-	ID          string
-	Name        string
-	Description string
-	KeyID       websearch.KeyID
-	NeedsKey    bool
-	KeylessMode websearch.KeylessMode
+type webSearchRouting struct {
+	isAuto           bool
+	configuredKeys   []websearch.KeyID
+	configuredNames  []string
+	effectiveID      string
+	isAmbiguous      bool
+	pinnedMissingKey bool
+	pinnedKeyID      websearch.KeyID
 }
 
-var allProviderSpecs = []providerMeta{
-	{
-		ID:          websearch.ProviderTavily,
-		Name:        "Tavily",
-		Description: "专为 AI Agent 优化的联网搜索，返回干净正文摘要与高质量来源。",
-		KeyID:       websearch.KeyTavily,
-		NeedsKey:    true,
-	},
-	{
-		ID:          websearch.ProviderDeepSeek,
-		Name:        "DeepSeek",
-		Description: "使用 DeepSeek 兼容搜索端点检索最新网页资讯。",
-		KeyID:       websearch.KeyDeepSeek,
-		NeedsKey:    true,
-	},
-	{
-		ID:          websearch.ProviderBrave,
-		Name:        "Brave Search",
-		Description: "独立索引的高隐私网页搜索引擎，返回结构化结果与发布日期。",
-		KeyID:       websearch.KeyBrave,
-		NeedsKey:    true,
-	},
-	{
-		ID:          websearch.ProviderExa,
-		Name:        "Exa",
-		Description: "语义神经网络搜索，适合技术文档、论文与深度资料检索。",
-		KeyID:       websearch.KeyExa,
-		NeedsKey:    true,
-	},
-	{
-		ID:          websearch.ProviderDDGInstant,
-		Name:        "DuckDuckGo 速答",
-		Description: "无需 API Key，未配置任何密钥时作为自动选源默认后端提供即时百科与摘要。",
-		KeylessMode: websearch.KeylessDefault,
-	},
-	{
-		ID:          websearch.ProviderDuckDuckGo,
-		Name:        "DuckDuckGo 网页",
-		Description: "无需 API Key 的网页抓取模式，仅在显式选中时启用。",
-		KeylessMode: websearch.KeylessOptional,
-	},
-}
-
-func providerDisplayName(id string) string {
-	for _, spec := range allProviderSpecs {
-		if spec.ID == id {
-			return spec.Name
+func resolveWebSearchRouting(view websearch.SettingsView, en bool) webSearchRouting {
+	r := webSearchRouting{
+		isAuto: strings.TrimSpace(view.Provider) == "",
+	}
+	for _, id := range websearch.KeyIDs {
+		if view.Keys[id] {
+			r.configuredKeys = append(r.configuredKeys, id)
+			r.configuredNames = append(r.configuredNames, providerDisplayNameLocale(string(id), en))
 		}
 	}
-	return id
+	if !r.isAuto {
+		r.effectiveID = view.Provider
+		if spec, ok := providerMetaByID(view.Provider); ok && spec.NeedsKey && !view.Keys[spec.KeyID] {
+			r.pinnedMissingKey = true
+			r.pinnedKeyID = spec.KeyID
+		}
+		return r
+	}
+	switch len(r.configuredKeys) {
+	case 0:
+		r.effectiveID = websearch.ProviderDDGInstant
+	case 1:
+		r.effectiveID = string(r.configuredKeys[0])
+	default:
+		r.isAmbiguous = true
+	}
+	return r
 }
 
 func ensureWebSearchLoaded(st *WebSearchState, host WebSearchHost) {
@@ -123,6 +100,30 @@ func ToggleSearchProvider(st *WebSearchState, host WebSearchHost, providerID str
 	return nil
 }
 
+// SetSearchProvider 显式设置默认搜索源；传入空串表示恢复自动选源模式。
+func SetSearchProvider(st *WebSearchState, host WebSearchHost, providerID string) error {
+	if st == nil {
+		return nil
+	}
+	st.ActionError = ""
+	st.StatusNotice = ""
+	if host.Store == nil {
+		st.ActionError = host.Labels.Resolve().SearchStoreUnavailable
+		return errors.New(st.ActionError)
+	}
+	view, err := host.Store.SetProvider(providerID)
+	if err != nil {
+		st.ActionError = err.Error()
+		return err
+	}
+	st.View = view
+	st.Loaded = true
+	if host.OnChanged != nil {
+		host.OnChanged(view)
+	}
+	return nil
+}
+
 // SaveProviderKey 将用户输入的搜索 API Key 经 websearch.SettingsStore 加密落入 vault，并立即清空内存明文草稿。
 func SaveProviderKey(st *WebSearchState, host WebSearchHost, keyID websearch.KeyID) error {
 	if st == nil {
@@ -149,6 +150,9 @@ func SaveProviderKey(st *WebSearchState, host WebSearchHost, keyID websearch.Key
 	st.DraftKeys[keyID] = ""
 	st.ShowPlain[keyID] = false
 	st.FocusField = ""
+	if st.ExpandedKey == keyID {
+		st.ExpandedKey = ""
+	}
 	st.View = view
 	st.Loaded = true
 	if host.OnChanged != nil {
@@ -177,6 +181,9 @@ func ClearProviderKey(st *WebSearchState, host WebSearchHost, keyID websearch.Ke
 	st.DraftKeys[keyID] = ""
 	st.ShowPlain[keyID] = false
 	st.FocusField = ""
+	if st.LastSavedKey == keyID {
+		st.LastSavedKey = ""
+	}
 	st.View = view
 	st.Loaded = true
 	if host.OnChanged != nil {
@@ -190,10 +197,15 @@ func BuildWebSearchOverlays(c *ui.Context, p theme.Palette, st *WebSearchState, 
 	if st == nil || st.ConfirmClearKey == "" {
 		return
 	}
-	lbl := host.Labels.Resolve()
+	locale := ""
+	if c != nil {
+		locale = c.Locale()
+	}
+	en := isEnglishLocale(locale)
+	lbl := host.Labels.ResolveForLocale(locale)
 	ic := host.Icons.Resolve()
 	target := st.ConfirmClearKey
-	name := providerDisplayName(string(target))
+	name := providerDisplayNameLocale(string(target), en)
 
 	overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
 		BackdropKey:  "websearch-clear-backdrop",
@@ -215,50 +227,6 @@ func BuildWebSearchOverlays(c *ui.Context, p theme.Palette, st *WebSearchState, 
 			_ = ClearProviderKey(st, host, target) // 错误写入 st.ActionError 横幅。
 		},
 	})
-}
-
-func buildCompactActionBtn(
-	c *ui.Context,
-	p theme.Palette,
-	key, visibleText, accessLabel string,
-	tone action.ButtonTone,
-	disabled bool,
-	onClick func(),
-) {
-	btn := ui.ButtonBase(c.Key(key)).Height(theme.HeightDefault).Padding(0, theme.Space10).
-		Radius(p.RBtn).Center().Label(accessLabel).Disabled(disabled)
-	if !disabled {
-		btn.Cursor(ui.CursorPointer)
-	}
-	bg, fg, border := ui.Transparent, p.Ink, p.Line
-	hasBorder := true
-	switch tone {
-	case action.TonePrimary:
-		hasBorder = false
-		bg, fg = p.Ink, p.Shell
-		if !disabled && btn.Hovered() {
-			bg = p.Ink.Mix(p.Shell, 0.16)
-		}
-	case action.ToneDangerOutline:
-		bg, fg, border = ui.Transparent, p.Danger, p.Line
-		if !disabled && btn.Hovered() {
-			bg = p.Danger.Alpha(0.10)
-			border = p.Danger.Alpha(0.50)
-		}
-	}
-	if disabled {
-		btn.Opacity(0.42)
-	}
-	p.Hover(btn.Background(bg))
-	if hasBorder {
-		btn.Border(1, border)
-	}
-	btn.Children(func() {
-		ui.Text(c, visibleText).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
-	})
-	if !disabled && onClick != nil {
-		btn.OnClick(onClick)
-	}
 }
 
 func fieldBorder(p theme.Palette, focused, hovered bool) ui.Color {

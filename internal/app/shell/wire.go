@@ -51,6 +51,9 @@ func bind1[A any](s *state.App, fn func(*state.App, A)) func(A) { return func(x 
 func bind1R[A, R any](s *state.App, fn func(*state.App, A) R) func(A) R {
 	return func(x A) R { return fn(s, x) }
 }
+func bind1R2[A, R1, R2 any](s *state.App, fn func(*state.App, A) (R1, R2)) func(A) (R1, R2) {
+	return func(x A) (R1, R2) { return fn(s, x) }
+}
 func bind2H[H, A, B any](s *state.App, h *H, fn func(*state.App, *H, A, B)) func(A, B) {
 	return func(a A, b B) { fn(s, h, a, b) }
 }
@@ -121,6 +124,8 @@ func (a *app) wireHosts() {
 		BuildFilesConfirmDialogs:             bindOverlay2(s, &a.panels.files, panelfiles.BuildFilesConfirmDialogs),
 		BuildFileCandidatesPopover:           bindOverlay2(s, &a.chat.filelink, chatfilelink.BuildFileCandidatesPopover),
 		BuildModelSwitchConfirmDialog:        bindOverlay2(s, &a.chat.modelmenu, chatmodelmenu.BuildModelSwitchConfirmDialog),
+		BuildSkinStudioQuickPopover:          bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioQuickPopover),
+		BuildSkinStudioOverlay:               bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioOverlay),
 		BuildSkinStudioDialogs:               bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioDialogs),
 		BuildSidebarHoverCard:                bindOverlay3(s, &a.sidebar.sessions, sidebarsess.BuildSidebarHoverCard),
 		BuildSidebarCarriedPill:              bind2(s, sidebarproj.BuildSidebarCarriedPill),
@@ -158,15 +163,20 @@ func (a *app) wireRuntimeHosts() {
 		ContinueSession:              func(sid string) { sessionops.ContinueSession(s, &a.chat.modelmenu, sid, a.turns.StartTurn) },
 		CopyImageToClipboard:         bind2R(s, deskmedia.CopyMediaImageToClipboard),
 		HasAnyWindowFocused:          a.hasAnyWindowFocused,
+		HasAnnotateOpen:              func() bool { return deskannotate.HasOpen(&a.desktop.annotate) },
 		HasPendingApprovalForSession: bind1R(s, chattools.HasPendingApprovalForSession),
 		MainWindow:                   func() *mygo.Window { return a.mainWin.Load() },
+		MediaBitmapState:             bind1R2(s, deskmedia.MediaBitmapState),
 		MediaThumbBitmapState:        bind2R2(s, deskmedia.MediaThumbBitmapState),
 		ModelForSession: func(sid string) (state.ComposerModel, bool) {
 			return chatmodelmenu.ModelForSession(s, &a.chat.modelmenu, sid)
 		},
-		NewChatInProject:                   func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
-		NotifyPopoutWindows:                bind0(s, deskwin.NotifyPopoutWindows),
-		OnWorkspaceChanged:                 func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
+		NewChatInProject:    func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
+		NotifyPopoutWindows: bind0(s, deskwin.NotifyPopoutWindows),
+		OnWorkspaceChanged:  func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
+		OpenAnnotateWithCallback: func(srcPath, sessionID string, onAttach func(rawPNG []byte)) {
+			deskannotate.OpenWithCallback(s, &a.desktop.annotate, srcPath, sessionID, onAttach)
+		},
 		OpenExternal:                       a.defaultOpenExternalURL,
 		OpenFilePreview:                    func(c *ui.Context, path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, c, path) },
 		OpenSession:                        a.sessions.OpenSession,
@@ -282,7 +292,7 @@ func (a *app) wireDesktopHosts() {
 		OpenScriptEditor:           bind2(s, setdialog.OpenScriptEditor),
 		OpenScriptsSettings:        bind1(s, setdialog.OpenScriptsSettings),
 		OpenSession:                a.sessions.OpenSession,
-		OpenSkinStudioPanel:        func(c *ui.Context) { panelskinstudio.OpenSkinStudioPanel(s, &a.panels.skinstudio, c) },
+		OpenSkinStudio:             func(c *ui.Context) { panelskinstudio.OpenSkinStudio(s, &a.panels.skinstudio, c) },
 		OpenTasksPanel:             func(c *ui.Context, id string) { panelframe.OpenTasksPanel(s, &a.panels.frame, c, id) },
 		OpenTracePanel:             func(c *ui.Context, sid string) { panelframe.OpenTracePanel(s, &a.panels.frame, c, sid) },
 		OpenURL:                    a.openURL,
@@ -318,7 +328,6 @@ func (a *app) wireDesktopHosts() {
 		BuildSinglePanelTabContent: func(c *ui.Context, tab *state.PanelTab, p theme.Palette, frozenW float32) {
 			panelframe.BuildSinglePanelTabContent(s, &a.panels.frame, c, tab, p, frozenW)
 		},
-		BuildSkinStudioDialogs:   bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioDialogs),
 		CleanupPanelTab:          bind1(s, panelframe.CleanupPanelTab),
 		ClearComposerDraft:       func(fn func(string)) { chatcomposer.ClearComposerDraft(s, &a.chat.composer, fn) },
 		DisposeSessionView:       a.sessions.DisposeSessionView,
@@ -327,8 +336,7 @@ func (a *app) wireDesktopHosts() {
 		ExpandComposerForSessionAsync: func(sid, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
 			return chatcomposer.ExpandComposerForSessionAsync(s, sid, raw, onDone)
 		},
-		HasSkinStudioDialog: bind0R(s, panelskinstudio.HasSkinStudioDialog),
-		LoadFilePreview:     func(st *state.PreviewPanelState) { panelpreview.LoadFilePreview(s, &a.panels.preview, st) },
+		LoadFilePreview: func(st *state.PreviewPanelState) { panelpreview.LoadFilePreview(s, &a.panels.preview, st) },
 		ModelForSession: func(sid string) (state.ComposerModel, bool) {
 			return chatmodelmenu.ModelForSession(s, &a.chat.modelmenu, sid)
 		},

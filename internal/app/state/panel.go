@@ -56,16 +56,15 @@ type TerminalFactory func(opts terminal.Options) (*terminal.Terminal, error)
 type PanelTabKind string
 
 const (
-	PanelStart      PanelTabKind = "start"
-	PanelTerminal   PanelTabKind = "terminal"
-	PanelFiles      PanelTabKind = "files"
-	PanelPreview    PanelTabKind = "preview"
-	PanelGit        PanelTabKind = "git"
-	PanelSkinStudio PanelTabKind = "skin-studio"
-	PanelReview     PanelTabKind = "review"
-	PanelPlan       PanelTabKind = "plan"
-	PanelTasks      PanelTabKind = "tasks"
-	PanelTrace      PanelTabKind = "trace"
+	PanelStart    PanelTabKind = "start"
+	PanelTerminal PanelTabKind = "terminal"
+	PanelFiles    PanelTabKind = "files"
+	PanelPreview  PanelTabKind = "preview"
+	PanelGit      PanelTabKind = "git"
+	PanelReview   PanelTabKind = "review"
+	PanelPlan     PanelTabKind = "plan"
+	PanelTasks    PanelTabKind = "tasks"
+	PanelTrace    PanelTabKind = "trace"
 )
 
 // panelTab 是右侧边面板里的一个标签页。
@@ -340,14 +339,30 @@ type SkinStudioState struct {
 	OverrideRev int
 	OverrideVal *theme.SkinOverride
 
-	Scroll            ui.ScrollState
-	SaveDialogOpen    bool
-	SaveName          string
-	SaveInputHandle   ui.Handle
-	SaveFocusPending  bool
-	ImportDialogOpen  bool
-	ImportSource      string
-	ImportInputHandle ui.Handle
-	ImportFocusPend   bool
-	RemoveConfirm     *skinstudio.StudioSkin
+	DialogOpen            bool
+	SuppressBackdropPress bool
+	RailBtnHandle         ui.Handle
+	RailHovered           bool
+	QuickPopoverOpen      bool
+	QuickSuppressed       bool
+	QuickHoverSince       time.Time
+	QuickLeaveSince       time.Time
+	QuickScroll           ui.ScrollState
+	Scroll                ui.ScrollState
+	SaveDialogOpen        bool
+	SaveName              string
+	SaveInputHandle       ui.Handle
+	SaveFocusPending      bool
+	ImportDialogOpen      bool
+	ImportSource          string
+	ImportInputHandle     ui.Handle
+	ImportFocusPend       bool
+	RemoveConfirm         *skinstudio.StudioSkin
+}
+
+// DismissQuickPopover 立即关闭左侧栏换肤工坊悬停快捷浮层并清零悬停计时。
+func (s *SkinStudioState) DismissQuickPopover() {
+	s.QuickPopoverOpen = false
+	s.QuickHoverSince = time.Time{}
+	s.QuickLeaveSince = time.Time{}
 }

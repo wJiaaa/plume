@@ -14,7 +14,7 @@ import (
 	"plume/internal/core/session"
 )
 
-// BuildTranscriptItems 按回合规则组织消息流（时间分隔、连续工作归并、重试留痕、收尾页脚、逐轮交付卡与末尾状态槽）。
+// BuildTranscriptItems 按回合规则组织消息流（时间分隔、连续工作归并、重试留痕、收尾页脚、最末已结算回合交付卡与末尾状态槽）。
 func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking bool) []state.TranscriptItem {
 	return buildTranscriptItemsInternal(messages, nil, running, showThinking, false, false, false, false)
 }
@@ -328,12 +328,14 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				TopGap: 4, Turn: turn, Msg: footerTarget, TurnStats: roundStats,
 			})
 		}
-		// 每个已完成且有净文件变更的回合各自挂出交付卡；最末回合在运行中或存在未返回子 Agent / 运行中一次性后台命令时暂缓挂出。
-		if len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) && (!isLastRound || (!running && !blockingBg)) {
-			items = append(items, state.TranscriptItem{
-				Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, roundAssts[len(roundAssts)-1].Id),
-				TopGap: 10, Turn: turn, TurnMessages: roundAssts,
-			})
+		// 仅在最末已结算回合存在净文件变更时挂出唯一交付卡；运行中、停在未结算工具步或存在未返回子 Agent / 运行中一次性后台命令时不挂出。
+		if isLastRound && !running && !blockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
+			if settledMsg, ok := roundSettledForDelivery(messages[roundStart:roundEnd]); ok {
+				items = append(items, state.TranscriptItem{
+					Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, settledMsg.Id),
+					TopGap: 8, Turn: turn, TurnMessages: roundAssts,
+				})
+			}
 		}
 		if deferredRoundSeq >= 0 {
 			emitRunsUpTo(deferredRoundSeq)

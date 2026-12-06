@@ -1,6 +1,7 @@
 package richinput
 
 import (
+	"image"
 	"strings"
 	"testing"
 	"time"
@@ -271,5 +272,133 @@ func TestViewBoldShiftEnterDoesNotBleedToNextLine(t *testing.T) {
 	want := "**bold**\n- plain item"
 	if val != want {
 		t.Fatalf("format bled into next line:\nwant: %q\ngot:  %q", want, val)
+	}
+}
+
+func countNonBackgroundPixels(img *image.RGBA, x0, y0, x1, y1 int, bg ui.Color) int {
+	if img == nil {
+		return 0
+	}
+	b := img.Bounds()
+	x0 = max(b.Min.X, x0)
+	y0 = max(b.Min.Y, y0)
+	x1 = min(b.Max.X, x1)
+	y1 = min(b.Max.Y, y1)
+	diff := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := img.RGBAAt(x, y)
+			dr := int(c.R) - int(bg.R)
+			dg := int(c.G) - int(bg.G)
+			db := int(c.B) - int(bg.B)
+			if dr < 0 {
+				dr = -dr
+			}
+			if dg < 0 {
+				dg = -dg
+			}
+			if db < 0 {
+				db = -db
+			}
+			if dr > 4 || dg > 4 || db > 4 {
+				diff++
+			}
+		}
+	}
+	return diff
+}
+
+func TestViewMultilineScrollClipsWithinBounds(t *testing.T) {
+	const longPrompt = "请为 Plume 设计一套温和、清晰、适合长时间阅读的数据皮肤，优先考虑我在这条消息里补充的风格偏好。" +
+		"请使用 skin_studio_theme 工具，action=\"apply\"，提供 name、base (light 或 dark) 和完整的 12 色 colors，" +
+		"把它保存为新作品并立即应用，不要只在回复中输出 JSON。colors 必须含 bgRoot、bgMain、bgSidebar、bgElevated、" +
+		"bgHover、bgActive、textPrimary、textSecondary、textTertiary、accent、accentDim、border，所有值都用 #RRGGBB。" +
+		"textPrimary 和 textSecondary 对全部六种背景的对比度至少为 4.5:1，textTertiary 至少为 3:1。如需进一步细化卡片/输入框/浮层分层、" +
+		"半透明悬停与描边、状态色、代码与语法高亮或圆角，可通过可选的 tokens 覆盖对应 SkinToken。想让窗口外圈有渐变底纹时，" +
+		"可以再给 backdrop：from、to 两个 #RRGGBB，文字对 from、to 也要满足同样的对比度。"
+
+	cases := []struct {
+		name      string
+		padTop    float32
+		padRight  float32
+		padBottom float32
+		padLeft   float32
+	}{
+		{name: "editor_padding", padTop: 12, padRight: 16, padBottom: 12, padLeft: 16},
+		{name: "asymmetric_padding", padTop: 12, padRight: 16, padBottom: 0, padLeft: 16},
+		{name: "base_editor", padTop: 12, padRight: 0, padBottom: 12, padLeft: 0},
+	}
+
+	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	bg := p.Float
+	const topH = 40
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var st State
+			val := longPrompt
+
+			tt := ui.NewTester(func(c *ui.Context) {
+				st.SyncExternal(&val)
+				ui.Column(c).Fill().Background(bg).Children(func() {
+					ui.Box(c.Key("top-guard")).FillWidth().Height(topH)
+					View(c, &st, &val, p, Options{
+						Key:       "clip-test-" + tc.name,
+						Label:     "clip-editor",
+						MinLines:  2,
+						MaxLines:  5,
+						PadTop:    tc.padTop,
+						PadRight:  tc.padRight,
+						PadBottom: tc.padBottom,
+						PadLeft:   tc.padLeft,
+						OnSubmit:  func(bool) {},
+					})
+					ui.Box(c.Key("bottom-guard")).FillWidth().Grow(1)
+				})
+			}, 520, 320)
+
+			// 未传 Handle 时点击顶部留白区仍能聚焦编辑器。
+			if tc.padTop > 0 {
+				tt.ClickAt(20, topH+tc.padTop/2)
+				tt.Frame()
+				if !tt.Focused("clip-editor") {
+					t.Fatalf("clicking top padding did not focus editor")
+				}
+			}
+
+			// 先收口首帧排版，再分别验证滚到底部（光标在末尾）与滚回顶部（光标在开头）均不向视口外或留白区溢出。
+			st.SetCaretEnd()
+			tt.Frame()
+			tt.Frame()
+
+			rect, ok := tt.Find("clip-editor")
+			if !ok {
+				t.Fatal("clip-editor not found")
+			}
+
+			imgBottom := tt.Image()
+			topOverflow := countNonBackgroundPixels(imgBottom, 0, 0, 520, int(rect.Y), bg)
+			bottomOverflowAtEnd := countNonBackgroundPixels(imgBottom, 0, int(rect.Y+rect.H), 520, 320, bg)
+			if topOverflow > 0 {
+				t.Errorf("scrolled-to-end text overflowed above editor bounds (rect=%+v): %d leaked pixels", rect, topOverflow)
+			}
+			if bottomOverflowAtEnd > 0 {
+				t.Errorf("scrolled-to-end text overflowed below editor bounds (rect=%+v): %d leaked pixels", rect, bottomOverflowAtEnd)
+			}
+
+			st.SetCaret(0)
+			tt.Frame()
+			tt.Frame()
+
+			imgTop := tt.Image()
+			topOverflowAtStart := countNonBackgroundPixels(imgTop, 0, 0, 520, int(rect.Y), bg)
+			bottomOverflowAtStart := countNonBackgroundPixels(imgTop, 0, int(rect.Y+rect.H), 520, 320, bg)
+			if topOverflowAtStart > 0 {
+				t.Errorf("scrolled-to-start text overflowed above editor bounds (rect=%+v): %d leaked pixels", rect, topOverflowAtStart)
+			}
+			if bottomOverflowAtStart > 0 {
+				t.Errorf("scrolled-to-start text overflowed below editor bounds (rect=%+v): %d leaked pixels", rect, bottomOverflowAtStart)
+			}
+		})
 	}
 }

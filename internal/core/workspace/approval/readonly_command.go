@@ -19,6 +19,7 @@ var (
 	}
 	readOnlyGitSubs = map[string]bool{
 		"status": true, "log": true, "diff": true, "show": true, "branch": true,
+		"remote": true, "config": true,
 		"rev-parse": true, "ls-files": true, "ls-tree": true, "blame": true,
 		"describe": true, "shortlog": true, "cat-file": true, "merge-base": true, "rev-list": true,
 	}
@@ -198,7 +199,7 @@ func isReadOnlyStageSafe(prog string, args []string) bool {
 	case "go":
 		return isReadOnlyGoCommand(args)
 	default:
-		return false
+		return isReadOnlyVersionQuery(prog, args)
 	}
 }
 
@@ -248,7 +249,8 @@ func isReadOnlyGitCommand(args []string) bool {
 			return false
 		}
 	}
-	if sub == "branch" {
+	switch sub {
+	case "branch":
 		for _, f := range rest {
 			switch {
 			case f == "-a" || f == "--all" || f == "-r" || f == "--remotes" ||
@@ -261,6 +263,10 @@ func isReadOnlyGitCommand(args []string) bool {
 				return false
 			}
 		}
+	case "remote":
+		return isReadOnlyGitRemoteArgs(rest)
+	case "config":
+		return isReadOnlyGitConfigArgs(rest)
 	}
 	return true
 }

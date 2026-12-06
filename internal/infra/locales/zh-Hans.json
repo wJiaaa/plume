@@ -5526,8 +5526,56 @@
   "wtPluginName": "Git 工作树",
   "wtPluginDesc": "为对话创建隔离的 Git 工作树，支持归档收回、无检出合并、从基分支同步与自动清理。",
   "wtToggleLabel": "工作树",
-  "wtToggleTipOn": "已开启：首条消息将在独立 Git 工作树分支中开始",
-  "wtToggleTipOff": "开启后，新对话首条消息将自动创建隔离 Git 工作树",
+  "wtToggleTipOn": "会在新工作树里开始，不动主工作区。再点一下取消",
+  "wtToggleTipOff": "在新工作树里开始",
+  "wtChipTip": "这个对话的工作树：{branch}",
+  "@wtChipTip": {
+    "placeholders": {
+      "branch": {
+        "type": "String",
+        "example": "plume/session-12345678"
+      }
+    }
+  },
+  "wtFailedTitle": "没建成工作树",
+  "wtFailedDetail": "这个对话直接在项目目录里运行，改动会落在你自己的检出里。",
+  "wtStatusCutFrom": "从 {base} 切出",
+  "@wtStatusCutFrom": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtStatusTakenBack": "目录已移除，提交都在分支上",
+  "wtStatusAhead": "领先 {count}",
+  "@wtStatusAhead": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtStatusBehind": "落后 {count}",
+  "@wtStatusBehind": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "wtStatusUncommitted": "{count} 个文件未提交",
+  "@wtStatusUncommitted": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "wtChipTooltip": "工作树分支 {branch}（基分支 {base}）",
   "@wtChipTooltip": {
     "placeholders": {
@@ -5552,8 +5600,8 @@
   },
   "wtChipConflictTip": "工作树存在合并冲突，点击查看或处理",
   "wtChipRunningDisabled": "对话运行中，暂不可执行工作树合并或同步",
-  "wtMenuTitle": "工作树操作",
-  "wtMenuMergeToBase": "合并到基分支（{base}）",
+  "wtMenuTitle": "工作树",
+  "wtMenuMergeToBase": "合并到 {base}",
   "@wtMenuMergeToBase": {
     "placeholders": {
       "base": {
@@ -5563,7 +5611,7 @@
     }
   },
   "wtMenuMergeAndArchive": "合并到基分支并归档",
-  "wtMenuSyncFromBase": "从基分支同步（{base}）",
+  "wtMenuSyncFromBase": "从 {base} 同步",
   "@wtMenuSyncFromBase": {
     "placeholders": {
       "base": {
@@ -5572,9 +5620,118 @@
       }
     }
   },
+  "wtMenuConflicts": "同步 {base} 时有冲突",
+  "@wtMenuConflicts": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtMenuMoreFiles": "还有 {count} 个",
+  "@wtMenuMoreFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
   "wtMenuReveal": "在访达中显示",
+  "wtMenuRevealExplorer": "在资源管理器中显示",
+  "wtMenuRevealOther": "在文件管理器中显示",
+  "wtMenuArchive": "归档这个对话",
   "wtMenuResolveConflict": "交给这个对话解决",
   "wtMenuAbortSync": "放弃这次同步",
+  "wtWhyRunning": "对话还在运行",
+  "wtWhyConflicts": "先解决同步的冲突",
+  "wtWhyUncommitted": "先提交 {count} 个文件的改动",
+  "@wtWhyUncommitted": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "wtWhyNothing": "没有要合并的提交",
+  "wtWhyUpToDate": "已经是最新",
+  "wtWhyTakenBack": "工作树目录已移除",
+  "wtNoteMerged": "已把 {count} 个提交合并到 {base}",
+  "@wtNoteMerged": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtNoteSynced": "已从 {base} 同步 {count} 个提交",
+  "@wtNoteSynced": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtNoteMergeConflict": "合并会在这些文件上冲突：{files}。先从 {base} 同步，在这里解决之后再合并。",
+  "@wtNoteMergeConflict": {
+    "placeholders": {
+      "files": {
+        "type": "String",
+        "example": "README.md"
+      },
+      "base": {
+        "type": "String",
+        "example": "main"
+      }
+    }
+  },
+  "wtRefusedRunning": "对话还在运行，等它停下再试",
+  "wtRefusedElsewhere": "{base} 正检出在另一个工作树里：{path}",
+  "@wtRefusedElsewhere": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "example": "main"
+      },
+      "path": {
+        "type": "String",
+        "example": "/tmp/other"
+      }
+    }
+  },
+  "wtRefusedBusy": "项目目录里有一个没做完的合并",
+  "wtRefusedNoBase": "找不到可以合回去的分支",
+  "wtRefusedGone": "工作树已经不在了",
+  "wtRefusedFailed": "Git 报错：{err}",
+  "@wtRefusedFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "git"
+      }
+    }
+  },
+  "wtRevealFailed": "打不开：{err}",
+  "@wtRevealFailed": {
+    "placeholders": {
+      "err": {
+        "type": "String",
+        "example": "permission denied"
+      }
+    }
+  },
   "wtCreateFailedBanner": "工作树创建失败，已在原目录继续（点击查看详情）",
   "wtCreateFailedDialogTitle": "工作树创建失败",
   "wtCreateFailedDismiss": "我知道了",
@@ -5591,7 +5748,7 @@
       }
     }
   },
-  "wtConflictPrompt": "当前工作树从基分支 `{base}` 同步时产生合并冲突，请检查并解决以下冲突文件，确认无误后完成合并提交：\n{files}",
+  "wtConflictPrompt": "把 {base} 同步进这个工作树时，这些文件有冲突：{files}。请解决冲突，保留两边各自的意图，然后提交这次合并。",
   "@wtConflictPrompt": {
     "placeholders": {
       "base": {
@@ -6118,7 +6275,7 @@
   "annotateTextPlaceholder": "输入标注文字…",
   "imgGenPluginName": "AI 生图与画廊",
   "imgGenPluginDesc": "在对话中生成或编辑图片，并在活动栏画廊按天浏览全部作品与衍生谱系。",
-  "imgGenGenerating": "正在生成图片…",
+  "imgGenGenerating": "正在生成图片",
   "imgGenGeneratingCount": "正在生成 {count} 张图片…",
   "@imgGenGeneratingCount": {
     "placeholders": {
@@ -6128,12 +6285,65 @@
       }
     }
   },
-  "imgGenFailedTitle": "图片生成失败",
-  "imgGenHoverEdit": "基于此图继续编辑",
-  "imgGenHoverDownload": "下载原图",
+  "imgGenStageBrief": "正在理解需求",
+  "imgGenStageDraft": "勾勒初稿",
+  "imgGenStageScene": "铺陈画面",
+  "imgGenStageDetail": "打磨细节",
+  "imgGenStageFinish": "最后润色",
+  "imgGenRetrying": "连接不稳，正在重试",
+  "imgGenEditBtn": "编辑",
+  "imgGenDownloadBtn": "下载",
+  "imgGenLoadFailed": "图片加载失败",
+  "imgGenPartial": "{count} 张没有生成出来",
+  "@imgGenPartial": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "imgGenFailedTitle": "图片没有生成出来",
+  "imgGenQuotaSpent": "{model} 的额度用完了",
+  "@imgGenQuotaSpent": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "gpt-image-1"
+      }
+    }
+  },
+  "imgGenResetsIn": "约 {time} 后恢复",
+  "@imgGenResetsIn": {
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "12m"
+      }
+    }
+  },
+  "imgGenNotAllowed": "这个密钥不能使用 {model}",
+  "@imgGenNotAllowed": {
+    "placeholders": {
+      "model": {
+        "type": "String",
+        "example": "gpt-image-1"
+      }
+    }
+  },
+  "imgGenNotAllowedHint": "到服务商后台给这个密钥开放该模型，或改用包含它的分组地址",
+  "imgGenRefused": "这次请求被内容安全策略拒绝了",
+  "imgGenRefusedHint": "同样的请求再发也会被拒，换个说法或去掉它不允许的内容",
+  "imgGenHoverEdit": "编辑",
+  "imgGenHoverDownload": "下载",
+  "imgGenMenuOpenInTab": "在新标签页中打开图片",
+  "imgGenMenuAddToChat": "添加到聊天",
   "imgGenMenuView": "查看大图",
   "imgGenMenuCopy": "复制图片",
-  "imgGenMenuDownload": "下载图片",
+  "imgGenMenuDownload": "下载副本",
+  "imgGenMenuRevealFinder": "在访达中显示",
+  "imgGenMenuRevealExplorer": "在资源管理器中显示",
+  "imgGenMenuRevealOther": "在文件管理器中显示",
   "imgGenMenuEdit": "基于此图继续编辑",
   "imgGenMenuGallery": "在画廊中查看",
   "imgGenCopiedToast": "已复制图片到剪贴板",
@@ -6149,10 +6359,10 @@
   "imgGenEditDraftSent": "已将改图草稿带入对话",
   "galleryPageTitle": "画廊",
   "galleryPageTooltip": "生图画廊",
-  "galleryEmptyTitle": "还没有生成的图片",
-  "galleryEmptyBody": "在任意对话中让助手生成图片，所有主会话作品会自动按天归档于此。",
-  "gallerySearchPlaceholder": "搜索提示词或模型…",
-  "galleryCountLabel": "共 {count} 张",
+  "galleryEmptyTitle": "还没有生成过图片",
+  "galleryEmptyBody": "在任何对话里说一句「画一张……」，画出来的图都会收在这里。",
+  "gallerySearchPlaceholder": "搜索说过的话、提示词或对话",
+  "galleryCountLabel": "{count} 张图",
   "@galleryCountLabel": {
     "placeholders": {
       "count": {
@@ -6165,14 +6375,60 @@
   "galleryDetailPrompt": "提示词",
   "galleryDetailModel": "模型",
   "galleryDetailParams": "参数",
-  "galleryDetailLineage": "衍生谱系",
+  "galleryDetailLineage": "生成链路",
   "galleryDetailParent": "基于来源图",
   "galleryDetailChildren": "衍生作品",
-  "galleryEditPlaceholder": "输入改图说明，将自动回送至所属会话…",
-  "galleryEditSend": "回送改图草稿",
+  "galleryEditPlaceholder": "想怎么改？回车发到这张图所在的对话",
+  "galleryEditSend": "发到对话",
   "galleryStopTurn": "停止所属会话当前轮",
-  "galleryLocateChat": "跳回对话定位",
-  "galleryCloseDetail": "关闭详情",
+  "galleryLocateChat": "在对话中查看",
+  "galleryCloseDetail": "返回画廊",
+  "galleryNoMatch": "没有找到相关的图片",
+  "galleryToday": "今天",
+  "galleryYesterday": "昨天",
+  "galleryChainTip": "这张图的生成链路共 {count} 步",
+  "@galleryChainTip": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "galleryStepsCount": "{count} 步",
+  "@galleryStepsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "galleryMarkedStep": "在图上做了标注",
+  "galleryGivenStep": "你附上的图片",
+  "galleryStepEdited": "修改",
+  "galleryStepDrawn": "生成",
+  "galleryNoWords": "（没有文字说明）",
+  "galleryAnnotate": "在图上标注",
+  "galleryMarkedAlt": "标注过的图",
+  "galleryUnmark": "去掉标注",
+  "galleryEditMarkedPlaceholder": "照标注怎么改？回车发到对话里",
+  "galleryPrevious": "上一张",
+  "galleryNext": "下一张",
+  "galleryResizePanel": "调整信息栏宽度",
+  "galleryZoom": "放大查看",
+  "galleryUntitled": "未命名对话",
+  "gallerySaveAs": "另存为",
+  "galleryCopyPrompt": "复制提示词",
+  "galleryCopied": "已复制",
+  "galleryRevisedPrefix": "服务商改写为：",
+  "galleryFactSize": "尺寸",
+  "galleryFactRatio": "比例",
+  "galleryFactQuality": "清晰度",
+  "galleryFactAuto": "自动",
+  "galleryFactDuration": "耗时",
+  "galleryUnreadable": "读不到这张图，可能已经被删掉了",
+  "galleryConversationGone": "没能打开这张图所在的对话",
   "shotPluginName": "全局截屏",
   "shotPluginDesc": "系统级热键定格截屏、自动选窗、放大镜取色、标注与桌面置顶钉图。",
   "shotShortcutTitle": "全局截屏快捷键",
@@ -6265,6 +6521,77 @@
   "settingsSideChatModelDetail": "新建侧边聊天标签时使用的模型；选「跟随主会话」则继承当前主会话模型。",
   "settingsSideChatModelFollow": "跟随主会话",
   "settingsSideChatModelDisabledHint": "侧边聊天插件当前已停用，可在「插件」页重新启用",
+  "annotateRedo": "重做 ⇧⌘Z",
+  "annotateUndoShortcut": "撤销 ⌘Z",
+  "annotateDeleteSelected": "删除选中 ⌫",
+  "annotateThin": "细",
+  "annotateMedium": "中",
+  "annotateThick": "粗",
+  "annotateWeight": "粗细",
+  "annotateFontSize": "字号",
+  "annotateStepSize": "标号大小",
+  "annotateMosaicSize": "马赛克大小",
+  "annotateColorRed": "红色",
+  "annotateColorBlue": "蓝色",
+  "annotateColorGreen": "绿色",
+  "annotateColorYellow": "黄色",
+  "annotateColorBlack": "黑色",
+  "annotateBgTransparent": "透明",
+  "annotateBgWhite": "白色",
+  "annotateBgBlack": "黑色",
+  "annotateBgPaleYellow": "浅黄",
+  "shotSectionShortcut": "快捷键与入口",
+  "shotSectionSave": "保存与动作",
+  "shotEnableTitle": "启用屏幕截图",
+  "shotEnableDetail": "关闭后释放全局快捷键，方便使用其他截图工具。",
+  "shotShortcutPress": "点击设置快捷键",
+  "shotShortcutPressHint": "请按下快捷键…",
+  "shotShortcutClear": "清除",
+  "shotShortcutTaken": "这组快捷键被别的程序占用了，换一组试试。",
+  "shotShortcutInvalid": "这组快捷键不能用作全局快捷键，换一组试试。",
+  "shotTestTitle": "测试截图",
+  "shotTestDetail": "立即触发一次屏幕区域截图",
+  "shotSaveLocationTitle": "截图保存位置",
+  "shotSaveLocationEmpty": "未指定目录（仅保留在内存与剪贴板中，不占用磁盘文件）",
+  "shotSaveLocationTo": "已保存至: {path}",
+  "@shotSaveLocationTo": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "/Users/me/Screenshots"
+      }
+    }
+  },
+  "shotChooseSaveDir": "选择保存目录",
+  "shotChangeDir": "更改目录",
+  "shotDownloadDirTitle": "下载截图保存到",
+  "shotDownloadDirTo": "截图工具栏的「下载」按钮会存到: {path}",
+  "@shotDownloadDirTo": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "/Users/me/Downloads"
+      }
+    }
+  },
+  "shotDownloadDirDesktop": "截图工具栏的「下载」按钮会存到系统桌面",
+  "shotChooseDownloadDir": "选择下载目录",
+  "shotOpenEditorTitle": "截图后打开图片编辑/标注",
+  "shotOpenEditorDetail": "截取屏幕后立即打开图片标注工具，支持箭头、矩形、文字和画笔",
+  "shotAutoInsertTitle": "自动插入到对话框",
+  "shotAutoInsertDetail": "截图完成后将截图作为图片附件添加到当前的对话输入框（默认关闭）",
+  "shotCopyOnDoneTitle": "完成编辑后复制到剪贴板",
+  "shotCopyOnDoneDetail": "点击完成/保存标注时将图片写入系统剪贴板，方便随时 ⌘V 粘贴到其他应用",
+  "shotLoupeCoord": "坐标",
+  "shotLoupeColor": "色值",
+  "shotLoupeCopyHint": "按 ⌘C 复制色值",
+  "shotLoupeCopied": "已复制",
+  "shotToastColorCopied": "已复制色值",
+  "shotToastSaved": "已保存",
+  "shotToastSaveFailed": "保存失败",
+  "shotPinnedClose": "关闭置顶截图",
+  "shotActionDownloadTip": "下载截图",
+  "shotActionPinTip": "置顶在桌面",
   "settingsOnboardingTitle": "开始页",
   "settingsOnboardingDetail": "重新播放首次启动的液态玻璃开始页。",
   "settingsOnboardingReplay": "重新打开",

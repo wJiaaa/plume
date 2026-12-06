@@ -89,8 +89,6 @@ func TestRailAndTopEdgeTooltipPlacement(t *testing.T) {
 		ToggleCmdK:              func(*ui.Context) {},
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return true },
-		EffectiveDarkTarget:     func(*ui.Context) bool { return false },
-		HasActiveStudioSkin:     func() bool { return false },
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
@@ -120,7 +118,6 @@ func TestRailAndTopEdgeTooltipPlacement(t *testing.T) {
 		m.RailSearch(),
 		m.RailNotifications(),
 		m.RailUpdateLabel(),
-		m.RailThemeToggleLabel(),
 		m.SettingsTitle(),
 	}
 	chatBtn, _ := tester.Access("对话")
@@ -188,8 +185,6 @@ func TestRailInteractiveHoverClickAndThemeSnapshots(t *testing.T) {
 			ToggleCmdK:              func(*ui.Context) {},
 			UnreadNotificationCount: func() int { return 1 },
 			HasUpdateIndicator:      func() bool { return false },
-			EffectiveDarkTarget:     func(*ui.Context) bool { return dark },
-			HasActiveStudioSkin:     func() bool { return false },
 		}
 		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = false

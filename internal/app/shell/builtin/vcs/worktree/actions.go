@@ -1,4 +1,4 @@
-// actions.go 实现工作树合并到基分支、合并后一键归档、从基分支同步、冲突解决/放弃、手动清理与设置页删除动作。
+// actions.go 实现工作树合并到基分支、从基分支同步、冲突解决/放弃、菜单底部结果反馈、手动清理与设置页删除动作。
 package worktree
 
 import (
@@ -11,41 +11,78 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func (p *Plugin) setComposerBusy(sessionID string) bool {
-	cp := sessionID
-	if !p.busySessionID.CompareAndSwap(nil, &cp) {
+func (p *Plugin) setComposerBusy(sessionID, kind string) bool {
+	next := &composerBusyOp{sessionID: sessionID, kind: kind}
+	if !p.busyOp.CompareAndSwap(nil, next) {
 		return false
 	}
-	p.composer.menuOpen = false
+	p.composer.menuNote = nil
 	return true
 }
 
 func (p *Plugin) clearComposerBusy(sessionID string) {
 	for {
-		cur := p.busySessionID.Load()
-		if cur == nil || *cur != sessionID {
+		cur := p.busyOp.Load()
+		if cur == nil || cur.sessionID != sessionID {
 			return
 		}
-		if p.busySessionID.CompareAndSwap(cur, nil) {
+		if p.busyOp.CompareAndSwap(cur, nil) {
 			return
 		}
 	}
 }
 
 func (p *Plugin) isComposerBusy(sessionID string) bool {
-	cur := p.busySessionID.Load()
-	return cur != nil && *cur != "" && *cur == sessionID
+	cur := p.busyOp.Load()
+	return cur != nil && cur.sessionID != "" && cur.sessionID == sessionID
 }
 
-func (p *Plugin) runMergeToBase(sessionID string, archiveAfter bool) {
+func (p *Plugin) composerBusyKind(sessionID string) string {
+	cur := p.busyOp.Load()
+	if cur == nil || cur.sessionID != sessionID {
+		return ""
+	}
+	return cur.kind
+}
+
+func (p *Plugin) setMenuNoteOnUI(sessionID string, note *composerMenuNote) {
+	p.runUI(func() {
+		if note != nil {
+			cp := *note
+			cp.sessionID = sessionID
+			p.composer.menuNote = &cp
+		} else if p.composer.menuNote != nil && p.composer.menuNote.sessionID == sessionID {
+			p.composer.menuNote = nil
+		}
+	})
+}
+
+func (p *Plugin) isSessionArchivedAsync(ctx context.Context, sessionID string) bool {
+	archived := false
+	p.readOnUI(ctx, func() {
+		if p.app == nil {
+			return
+		}
+		for _, s := range p.app.Sessions {
+			if s.ID == sessionID {
+				archived = s.Archived
+				return
+			}
+		}
+	})
+	return archived
+}
+
+func (p *Plugin) runMergeToBase(sessionID string) {
 	if p.engine == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	if p.isSessionRunning(sessionID) {
-		p.pushToast(locales.WtChipRunningDisabled(), "warning")
+		p.composer.menuNote = &composerMenuNote{sessionID: sessionID, tone: "warn", text: locales.WtRefusedRunning()}
+		p.requestRepaint()
 		return
 	}
-	if !p.setComposerBusy(sessionID) {
+	if !p.setComposerBusy(sessionID, "merge") {
 		return
 	}
 	_, activeSnap := p.snapshotSessionsOnUI()
@@ -59,24 +96,22 @@ func (p *Plugin) runMergeToBase(sessionID string, archiveAfter bool) {
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 30*time.Second)
 		defer cancel()
 		res, err := p.engine.MergeToBase(ctx, sessionID, p.isSessionRunningAsync(ctx, sessionID))
-		if err != nil {
-			p.pushToast(locales.WtMergeFailedToast(err.Error()), "error")
-			return
+		base := strings.TrimSpace(res.BaseBranch)
+		if snap, ok := p.snapshotOf(sessionID); ok {
+			if base == "" {
+				base = strings.TrimSpace(snap.Record.Base)
+			}
+			if rec, rok, _ := p.engine.Store().GetSession(sessionID); rok {
+				st := wt.ProbeSession(ctx, rec)
+				p.setRecordSnapshot(sessionID, rec, &st)
+			}
 		}
-		if res.AlreadyUpToDate {
-			p.pushToast(locales.WtMergeUpToDateToast(res.SourceBranch, res.BaseBranch), "info")
-		} else {
-			p.pushToast(locales.WtMergeSuccessToast(res.SourceBranch, res.BaseBranch), "success")
+		if base == "" {
+			base = "main"
 		}
-		p.refreshProbeAsync(sessionID)
+		note := p.describeMergeOutcome(ctx, sessionID, base, res, err)
+		p.setMenuNoteOnUI(sessionID, note)
 		p.refreshGitAndManaged(sessionID, activeSnap)
-		if archiveAfter {
-			p.runUI(func() {
-				if p.shellHost.SetSessionArchived != nil {
-					p.shellHost.SetSessionArchived(sessionID, true)
-				}
-			})
-		}
 	}()
 }
 
@@ -85,10 +120,11 @@ func (p *Plugin) runSyncFromBase(sessionID string) {
 		return
 	}
 	if p.isSessionRunning(sessionID) {
-		p.pushToast(locales.WtChipRunningDisabled(), "warning")
+		p.composer.menuNote = &composerMenuNote{sessionID: sessionID, tone: "warn", text: locales.WtRefusedRunning()}
+		p.requestRepaint()
 		return
 	}
-	if !p.setComposerBusy(sessionID) {
+	if !p.setComposerBusy(sessionID, "sync") {
 		return
 	}
 	_, activeSnap := p.snapshotSessionsOnUI()
@@ -102,22 +138,19 @@ func (p *Plugin) runSyncFromBase(sessionID string) {
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 30*time.Second)
 		defer cancel()
 		res, err := p.engine.SyncFromBase(ctx, sessionID, p.isSessionRunningAsync(ctx, sessionID))
-		if err != nil {
-			p.pushToast(locales.WtSyncFailedToast(err.Error()), "error")
-			return
-		}
+		base := strings.TrimSpace(res.BaseBranch)
 		if rec, ok, _ := p.engine.Store().GetSession(sessionID); ok {
+			if base == "" {
+				base = strings.TrimSpace(rec.Base)
+			}
 			st := wt.ProbeSession(ctx, rec)
 			p.setRecordSnapshot(sessionID, rec, &st)
 		}
-		switch {
-		case res.Conflicted:
-			p.pushToast(locales.WtSyncConflictToast(res.BaseBranch, len(res.ConflictFiles)), "warning")
-		case res.AlreadyUpToDate:
-			p.pushToast(locales.WtSyncUpToDateToast(res.BaseBranch), "info")
-		default:
-			p.pushToast(locales.WtSyncSuccessToast(res.BaseBranch), "success")
+		if base == "" {
+			base = "main"
 		}
+		note := describeSyncOutcome(base, res, err)
+		p.setMenuNoteOnUI(sessionID, note)
 		p.refreshGitAndManaged(sessionID, activeSnap)
 	}()
 }
@@ -128,9 +161,12 @@ func (p *Plugin) runAbortSync(sessionID string) {
 	}
 	if p.isSessionRunning(sessionID) {
 		p.pushToast(locales.WtChipRunningDisabled(), "warning")
+		if p.composer.menuOpen && p.composer.menuSessionID == sessionID {
+			p.composer.menuNote = &composerMenuNote{sessionID: sessionID, tone: "warn", text: locales.WtRefusedRunning()}
+		}
 		return
 	}
-	if !p.setComposerBusy(sessionID) {
+	if !p.setComposerBusy(sessionID, "abort") {
 		return
 	}
 	_, activeSnap := p.snapshotSessionsOnUI()
@@ -145,32 +181,36 @@ func (p *Plugin) runAbortSync(sessionID string) {
 		defer cancel()
 		if p.isSessionRunningAsync(ctx, sessionID) {
 			p.pushToast(locales.WtChipRunningDisabled(), "warning")
+			p.setMenuNoteOnUI(sessionID, &composerMenuNote{tone: "warn", text: locales.WtRefusedRunning()})
 			return
 		}
 		if err := p.engine.AbortSync(ctx, sessionID); err != nil {
-			p.pushToast(locales.WtSyncFailedToast(err.Error()), "error")
+			p.setMenuNoteOnUI(sessionID, &composerMenuNote{tone: "warn", text: locales.WtRefusedFailed(err.Error())})
 			return
 		}
 		if rec, ok, _ := p.engine.Store().GetSession(sessionID); ok {
 			st := wt.ProbeSession(ctx, rec)
 			p.setRecordSnapshot(sessionID, rec, &st)
 		}
-		p.pushToast(locales.WtSyncAbortToast(), "success")
+		p.setMenuNoteOnUI(sessionID, nil)
 		p.refreshGitAndManaged(sessionID, activeSnap)
 	}()
+}
+
+func (p *Plugin) archiveWorktreeSession(sessionID string) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if p.shellHost.SetSessionArchived != nil {
+		p.shellHost.SetSessionArchived(sessionID, true)
+	}
 }
 
 func (p *Plugin) sendConflictToAgent(sessionID, base string, files []string) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	var b strings.Builder
-	for _, f := range files {
-		b.WriteString("- ")
-		b.WriteString(f)
-		b.WriteByte('\n')
-	}
-	prompt := locales.WtConflictPrompt(base, strings.TrimSpace(b.String()))
+	prompt := locales.WtConflictPrompt(base, strings.Join(files, ", "))
 	p.SendDiffCommentsToAgent(sessionID, prompt, false)
 }
 

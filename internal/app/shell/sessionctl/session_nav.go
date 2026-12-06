@@ -117,11 +117,13 @@ func (s *Controller) otherSplitPaneFor(sessionID string) *pane.ChatPane {
 func (s *Controller) focusOtherSplitPane(target *pane.ChatPane, sessionID string) {
 	a := s.App
 	keepFocus := a.Overlays.ComposerFocusedLast
+	prevPanelOpen := a.Panels.PanelOpen
 	s.SaveCurrentDraft()
 	deskwin.SaveCurrentSessionPanelState(a)
 	a.Composer.Panes.SetActive(target.ID)
 	a.CurrentID = sessionID
 	deskwin.RestoreSessionPanelState(a, s.DeskWin, sessionID)
+	deskwin.PreserveSplitPanelOpenState(a, prevPanelOpen, false)
 	if s.SyncOpenPanels != nil {
 		s.SyncOpenPanels(false)
 	}
@@ -135,16 +137,21 @@ func (s *Controller) focusOtherSplitPane(target *pane.ChatPane, sessionID string
 
 func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus bool) {
 	a := s.App
+	prevPanelOpen := a.Panels.PanelOpen
+	inSplit := a.Composer.Panes.IsSplit()
 	s.SaveCurrentDraft()
 	deskwin.SaveCurrentSessionPanelState(a)
 	a.CurrentID = sessionID
-	if a.Composer.Panes.IsSplit() {
+	if inSplit {
 		if ap := a.Composer.Panes.Active(); ap != nil {
 			ap.SessionID = sessionID
 		}
 	}
 	s.RestoreDraft(sessionID)
 	deskwin.RestoreSessionPanelState(a, s.DeskWin, sessionID)
+	if inSplit {
+		deskwin.PreserveSplitPanelOpenState(a, prevPanelOpen, false)
+	}
 	if keepFocus {
 		dst, _ := s.ActiveDraftStorage()
 		dst.PendingFocus = true

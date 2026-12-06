@@ -15,11 +15,13 @@ func TestAllIconsParsedAndValid(t *testing.T) {
 		"Pause": Pause, "PauseOutline": PauseOutline, "RotateCw": RotateCw, "CircleDashed": CircleDashed,
 		"ListTodo": ListTodo, "Settings": Settings,
 		"Sun": Sun, "Moon": Moon, "Globe": Globe, "Folder": Folder, "File": File,
+		"Files": Files, "FileDiff": FileDiff,
 		"GitBranch": GitBranch, "Terminal": Terminal, "ShieldCheck": ShieldCheck, "Eraser": Eraser,
 		"SquareMenu": SquareMenu, "CloudUpload": CloudUpload, "CloudDownload": CloudDownload,
 		"SquareArrowOutUpRight": SquareArrowOutUpRight,
 		"Cloud":                 Cloud, "Workflow": Workflow, "Lightbulb": Lightbulb, "Briefcase": Briefcase,
 		"Users": Users, "Gamepad2": Gamepad2, "Cable": Cable, "Shapes": Shapes,
+		"Eye": Eye, "EyeOff": EyeOff,
 	}
 	for name, svg := range all {
 		if svg == nil {

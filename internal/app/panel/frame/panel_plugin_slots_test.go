@@ -54,21 +54,23 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 		t.Fatalf("单屏公式不应变化：got=(%v, %v, %v)", wSingle, minSingle, maxSingle)
 	}
 
-	// 2. 双分屏激活：为中央双屏预留 2*ContentMinWidth+2 = 842px，防止挤破双屏。
+	// 2. 双分屏激活：在 1240px（avail=936 >= 642+260）下为中央双屏预留 2*320+2 = 642px，右侧面板最小压到 260px，三栏仍可共存。
 	stub.active = true
-	wSplit, minSplit, maxSplit := PanelWidthFor(a, 1500, 248)
-	wantMax := avail1500 - (kit.ContentMinWidth*2 + 2)
-	if wSplit != wantMax || minSplit != kit.PanelMinWidth || maxSplit != wantMax {
-		t.Fatalf("双分屏下应为两屏预留最小宽：got=(%v, %v, %v) wantMax=%v", wSplit, minSplit, maxSplit, wantMax)
+	avail1240 := float32(1240) - kit.RailWidth - kit.CardInset - 248
+	wSplit, minSplit, maxSplit := PanelWidthFor(a, 1240, 248)
+	wantMax := avail1240 - (splitPaneMinWidth*2 + 2)
+	if wSplit != wantMax || minSplit != splitPanelMinWidth || maxSplit != wantMax {
+		t.Fatalf("1240px 双分屏下应为两屏预留 642px 并允许面板压到 260px：got=(%v, %v, %v) wantMax=%v", wSplit, minSplit, maxSplit, wantMax)
 	}
-	if avail1500-wSplit < kit.ContentMinWidth*2+1 {
-		t.Fatalf("双分屏剩余舞台宽不足 841px：%v", avail1500-wSplit)
+	if avail1240-wSplit < splitPaneMinWidth*2+1 {
+		t.Fatalf("双分屏剩余舞台宽不足 641px：%v", avail1240-wSplit)
 	}
 
-	// 3. 更窄窗口（available < 842+300）无法同时容纳双屏与 300px 面板，优雅退回常规单屏最小内容宽公式。
-	wNarrow, minNarrow, maxNarrow := PanelWidthFor(a, 1240, 248)
-	if minNarrow != kit.PanelMinWidth || maxNarrow != (1240-kit.RailWidth-kit.CardInset-248)-kit.ContentMinWidth || wNarrow != 500 {
-		t.Fatalf("中等窗口回落常规公式不符：got=(%v, %v, %v)", wNarrow, minNarrow, maxNarrow)
+	// 3. 更窄窗口（1160px, available=856 < 642+260）无法同时容纳双屏与 260px 面板，优雅退回常规单屏最小内容宽公式。
+	avail1160 := float32(1160) - kit.RailWidth - kit.CardInset - 248
+	wNarrow, minNarrow, maxNarrow := PanelWidthFor(a, 1160, 248)
+	if minNarrow != kit.PanelMinWidth || maxNarrow != avail1160-kit.ContentMinWidth || wNarrow != maxNarrow {
+		t.Fatalf("过窄窗口回落常规公式不符：got=(%v, %v, %v) wantMax=%v", wNarrow, minNarrow, maxNarrow, avail1160-kit.ContentMinWidth)
 	}
 }
 

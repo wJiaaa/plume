@@ -26,6 +26,7 @@ type ProbeStatus struct {
 	Dirty         bool
 	Uncommitted   []string
 	UnmergedCount int
+	BehindCount   int
 	Conflicted    bool
 	ConflictFiles []string
 	CurrentBranch string
@@ -173,7 +174,7 @@ func ProbeSession(ctx context.Context, rec SessionRecord) ProbeStatus {
 	}
 
 	if st.Exists {
-		if out, err := runGit(ctx, root, "status", "--porcelain=v1", "-uall"); err == nil {
+		if out, err := runGit(ctx, root, "--no-optional-locks", "status", "--porcelain=v1", "-uall"); err == nil {
 			st.Uncommitted, st.ConflictFiles = parsePorcelainStatus(out)
 			st.Dirty = len(st.Uncommitted) > 0
 			st.Conflicted = len(st.ConflictFiles) > 0
@@ -199,11 +200,7 @@ func ProbeSession(ctx context.Context, rec SessionRecord) ProbeStatus {
 			st.BaseExists = branchExists(ctx, gitAnchor, rec.Base)
 		}
 		if st.BranchExists && st.BaseExists {
-			if cntOut, err := runGit(ctx, gitAnchor, "rev-list", "--count", "refs/heads/"+rec.Base+"..refs/heads/"+rec.Branch); err == nil {
-				if n, perr := strconv.Atoi(firstNonEmptyLine(cntOut)); perr == nil && n > 0 {
-					st.UnmergedCount = n
-				}
-			}
+			st.UnmergedCount, st.BehindCount = countAheadBehind(ctx, gitAnchor, rec.Base, rec.Branch)
 		}
 	}
 	return st
@@ -268,6 +265,28 @@ func isBranchMergedInto(ctx context.Context, repoDir, branch, base string) bool 
 	}
 	_, err := runGit(ctx, repoDir, "merge-base", "--is-ancestor", "refs/heads/"+branch, "refs/heads/"+base)
 	return err == nil
+}
+
+// countAheadBehind 返回 branch 相对 base 的领先（ahead）与落后（behind）提交数。
+func countAheadBehind(ctx context.Context, repoDir, base, branch string) (ahead, behind int) {
+	if strings.TrimSpace(base) == "" || strings.TrimSpace(branch) == "" {
+		return 0, 0
+	}
+	out, err := runGit(ctx, repoDir, "rev-list", "--left-right", "--count", "refs/heads/"+base+"...refs/heads/"+branch)
+	if err != nil {
+		return 0, 0
+	}
+	fields := strings.Fields(firstNonEmptyLine(out))
+	if len(fields) != 2 {
+		return 0, 0
+	}
+	if b, err := strconv.Atoi(fields[0]); err == nil && b > 0 {
+		behind = b
+	}
+	if a, err := strconv.Atoi(fields[1]); err == nil && a > 0 {
+		ahead = a
+	}
+	return ahead, behind
 }
 
 func dirExists(p string) bool {

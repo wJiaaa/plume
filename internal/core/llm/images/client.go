@@ -147,7 +147,7 @@ func (c *Client) Generate(ctx context.Context, req Request) (Result, error) {
 	}
 
 	first := c.PreferredProtocol(req.BaseURL, req.ModelID)
-	res, err := c.callProtocol(ctx, first, req)
+	res, err := c.callProtocolWithRetry(ctx, first, req)
 	if err == nil {
 		c.remember(req.BaseURL, req.ModelID, first)
 		return res, nil
@@ -159,12 +159,46 @@ func (c *Client) Generate(ctx context.Context, req Request) (Result, error) {
 	}
 
 	second := alternateProtocol(first)
-	res2, err2 := c.callProtocol(ctx, second, req)
+	res2, err2 := c.callProtocolWithRetry(ctx, second, req)
 	if err2 == nil {
 		c.remember(req.BaseURL, req.ModelID, second)
 		return res2, nil
 	}
 	return Result{}, err2
+}
+
+func (c *Client) callProtocolWithRetry(ctx context.Context, proto Protocol, req Request) (Result, error) {
+	const maxTransientRetries = 2
+	for attempt := 0; ; attempt++ {
+		res, err := c.callProtocol(ctx, proto, req)
+		if err == nil || attempt >= maxTransientRetries || req.OnRetry == nil || !isTransientImageError(ctx, err) {
+			return res, err
+		}
+		delay := time.Duration(1200*(attempt+1)) * time.Millisecond
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.RetryAfterMs > 0 && apiErr.RetryAfterMs <= 15_000 {
+			delay = time.Duration(apiErr.RetryAfterMs) * time.Millisecond
+		}
+		req.OnRetry(attempt+1, delay.Milliseconds(), err.Error())
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Result{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func isTransientImageError(ctx context.Context, err error) bool {
+	if err == nil || (ctx != nil && ctx.Err() != nil) {
+		return false
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Kind == ErrUpstream && (apiErr.StatusCode == 0 || apiErr.StatusCode >= 500 || apiErr.StatusCode == 408)
+	}
+	return true
 }
 
 func (c *Client) callProtocol(ctx context.Context, proto Protocol, req Request) (Result, error) {

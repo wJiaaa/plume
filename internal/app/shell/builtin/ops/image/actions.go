@@ -254,9 +254,98 @@ func (p *Plugin) openInGallery(rec domain.Record) {
 	if p.app == nil {
 		return
 	}
-	p.selectedID = rec.ID
+	media := filepath.Base(strings.TrimSpace(rec.MediaPath))
+	if media == "." {
+		media = ""
+	}
+	p.openMedia = media
 	p.editDraft = ""
+	p.clearDetailTransient()
 	p.app.AgentRuntime.LeaveExtensions()
 	p.app.Overlays.ActivePluginRailPage = galleryRailPageID
 	p.requestRepaint()
+}
+
+// openGalleryLightbox 打开画廊详情页大图灯箱，标注完成后把合成 PNG 直接交回画廊改图条暂存。
+func (p *Plugin) openGalleryLightbox(entry domain.GalleryEntry) {
+	if p.app == nil || strings.TrimSpace(entry.Record.MediaPath) == "" {
+		return
+	}
+	title := ""
+	if entry.IsDrawn() {
+		title = strings.TrimSpace(entry.Record.Prompt)
+	}
+	if title == "" {
+		title = filepath.Base(entry.Record.MediaPath)
+	}
+	p.app.OpenImageLightbox([]state.LightboxImage{{
+		Title:      title,
+		Path:       entry.Record.MediaPath,
+		FromBubble: true,
+		OnAttach:   p.setMarkedImage,
+	}}, 0)
+}
+
+// galleryFullMediaPath 返回 session-media 下托管图片的完整本地路径。
+func (p *Plugin) galleryFullMediaPath(mediaPath string) string {
+	base := filepath.Base(strings.TrimSpace(mediaPath))
+	if base == "" || base == "." {
+		return ""
+	}
+	dir := domain.MediaDir(p.resolveDataDir(nil))
+	if dir == "" {
+		return base
+	}
+	return filepath.Join(dir, base)
+}
+
+// openGalleryAnnotate 从画廊改图条直达原图标注浮层，完成标注后将合成 PNG 停靠到改图条缩略图位。
+func (p *Plugin) openGalleryAnnotate(entry domain.GalleryEntry) {
+	if p.app == nil || strings.TrimSpace(entry.Record.MediaPath) == "" {
+		return
+	}
+	if p.shellHost.OpenAnnotateWithCallback != nil {
+		p.shellHost.OpenAnnotateWithCallback(p.galleryFullMediaPath(entry.Record.MediaPath), entry.Record.SessionID, p.setMarkedImage)
+		return
+	}
+	p.openGalleryLightbox(entry)
+}
+
+func (p *Plugin) setMarkedImage(rawPNG []byte) {
+	if len(rawPNG) == 0 {
+		return
+	}
+	cp := append([]byte(nil), rawPNG...)
+	p.markedPNG = cp
+	bmp, err := ui.DecodeBitmapScaled(cp, 128)
+	if err != nil {
+		bmp, _ = ui.DecodeBitmap(cp)
+	}
+	p.markedBmp = bmp
+	p.requestRepaint()
+}
+
+func (p *Plugin) clearMarkedImage() {
+	p.markedPNG = nil
+	p.markedBmp = nil
+}
+
+func (p *Plugin) clearDetailTransient() {
+	p.clearMarkedImage()
+	p.copiedPromptUntil = time.Time{}
+}
+
+func (p *Plugin) openGalleryMedia(mediaPath string) {
+	wasClosed := p.openMedia == ""
+	p.openMedia = filepath.Base(strings.TrimSpace(mediaPath))
+	p.clearDetailTransient()
+	if wasClosed && p.openMedia != "" {
+		p.detailBackHandle.Focus()
+	}
+}
+
+func (p *Plugin) closeGalleryDetail() {
+	p.openMedia = ""
+	p.editDraft = ""
+	p.clearDetailTransient()
 }

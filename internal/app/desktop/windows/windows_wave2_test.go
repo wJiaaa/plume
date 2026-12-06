@@ -57,7 +57,7 @@ func TestSessionPanelPersistenceIsolatesWidthWithoutTouchingGlobalPref(t *testin
 		Panels: state.PanelHostState{
 			PanelOpen:        true,
 			ActivePanelTabID: 1,
-			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelSkinStudio}},
+			PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelGit, Git: &state.GitPanelState{Cwd: dir}}},
 			SessionPanels: map[string]*state.SessionPanelState{
 				"s-a": {Open: true, Width: 510},
 			},
@@ -91,6 +91,17 @@ func TestSessionPanelPersistenceIsolatesWidthWithoutTouchingGlobalPref(t *testin
 	}
 	if a.Prefs.PanelWidth != 420 {
 		t.Fatalf("恢复会话面板不得反向污染全局 Prefs.PanelWidth，实际=%v", a.Prefs.PanelWidth)
+	}
+
+	// 3. 旧版持久化残留的 skin-studio 面板标签应静默忽略，不产生损坏标签也不强行展开空面板。
+	a.Prefs.PanelSessions["s-legacy"] = state.SavedPanelState{
+		Open: true,
+		Tabs: []state.SavedPanelTab{{Kind: "skin-studio"}},
+	}
+	a.CurrentID = "s-legacy"
+	RestoreSessionPanelState(a, h, "s-legacy")
+	if a.Panels.PanelOpen || len(a.Panels.PanelTabs) != 0 {
+		t.Fatalf("旧版 skin-studio 面板记录应被安全跳过，实际 open=%v tabs=%d", a.Panels.PanelOpen, len(a.Panels.PanelTabs))
 	}
 }
 

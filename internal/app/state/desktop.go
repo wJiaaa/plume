@@ -88,6 +88,8 @@ type OverlayUIState struct {
 type LightboxImage struct {
 	Title, Path, Root, Data string
 	FromBubble              bool
+	// OnAttach 当设置回调时，看图器内完成标注会把合成 PNG 直接交回调用方而非写回对话输入框。
+	OnAttach func(rawPNG []byte)
 }
 
 type ImageLightboxState struct {
@@ -154,18 +156,13 @@ type PopoutWindow interface {
 
 type PopoutWindowFactory func(opts mygo.WindowOptions) PopoutWindow
 
-// sessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话不重建，
-// 并在双会话分屏下为左右两屏分别提供独立的展开态、排布比例与滚动/拖拽状态。
+// SessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话或分屏切焦时不重建，
+// 右侧单面板在切焦时直接按当前聚焦会话恢复其展开态、宽度、堆叠比例与标签页列表。
 type SessionPanelState struct {
 	Open, Maximized                bool
 	Width, VerticalShare           float32
 	Tabs                           []*PanelTab
 	ActiveTabID                    int
-	TabScroll                      ui.ScrollState
-	PanelHandle                    ui.Handle
-	PanelRect                      ui.Rect
-	RowDragActive                  bool
-	RowDragStartW, RowDragDeltaX   float32
 	VertDragActive                 bool
 	VertDragStartH, VertDragDeltaY float32
 }

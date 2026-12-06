@@ -13,6 +13,14 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func (a *view) hasSkinStudioChildDialog() bool {
+	return a.SkinStudio.SaveDialogOpen || a.SkinStudio.ImportDialogOpen || a.SkinStudio.RemoveConfirm != nil
+}
+
+func (a *view) hasSkinStudioDialog() bool {
+	return a.SkinStudio.DialogOpen || a.hasSkinStudioChildDialog()
+}
+
 func (a *view) buildSkinStudioDialogs(c *ui.Context, p theme.Palette) {
 	if a.SkinStudio.SaveDialogOpen {
 		a.buildSkinStudioSaveDialog(c, p)

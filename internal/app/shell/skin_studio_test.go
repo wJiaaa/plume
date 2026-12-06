@@ -3,21 +3,29 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	chattools "plume/internal/app/chat/tools"
+	deskbridge "plume/internal/app/desktop/bridge"
 	deskwin "plume/internal/app/desktop/windows"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
 
-func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
+func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
@@ -26,17 +34,30 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	h.app.Host.WriteClipboardText = func(s string) { copiedText = s }
 	h.settle()
 
-	// 1. 通过输入框快捷图标打开「换肤工坊」面板，确认展示预设画廊。
+	// 1. 验证「换肤工坊」已从输入框移至左侧活动栏，点击后以模态弹窗打开（不展开右侧边面板）。
+	railBtnRect, ok := h.tester.Find("换肤工坊")
+	if !ok {
+		t.Fatal("未找到左侧活动栏「换肤工坊」入口按钮")
+	}
+	if railBtnRect.X+railBtnRect.W > kit.RailWidth+2 {
+		t.Fatalf("「换肤工坊」入口应位于左侧活动栏内而非输入框：rect=%+v railW=%.1f", railBtnRect, kit.RailWidth)
+	}
 	if err := h.tester.Click("换肤工坊"); err != nil {
-		t.Fatalf("click composer skin studio button failed: %v", err)
+		t.Fatalf("click rail skin studio button failed: %v", err)
 	}
 	h.settle()
-	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelSkinStudio {
-		t.Fatalf("expected skin studio panel open and active")
+	if !h.app.SkinStudio.DialogOpen {
+		t.Fatal("expected skin studio modal dialog open")
+	}
+	if h.app.Panels.PanelOpen {
+		t.Fatal("opening skin studio modal must not open side panel")
+	}
+	if !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
+		t.Fatal("skin studio modal open must report HasModalBackdropOpen=true")
 	}
 	for _, want := range []string{"换肤工坊", "配色皮肤", "系统外观", "Clawd 浅色", "晴空", "保存当前皮肤"} {
 		if !h.tester.HasText(want) {
-			t.Fatalf("expected skin studio panel text %q in %q", want, h.tester.Texts())
+			t.Fatalf("expected skin studio modal text %q in %q", want, h.tester.Texts())
 		}
 	}
 
@@ -153,7 +174,18 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 		t.Fatalf("expected imported skin 分享的晴空 active, got %+v (ok=%v)", imp, ok)
 	}
 
-	// 7. 一键「让 AI 设计皮肤」：写入提示词草稿到输入框。
+	// 7. 导入子弹窗打开时按 Escape 仅关闭子弹窗，不误关换肤工坊主弹窗。
+	if err := h.tester.Click("导入别人分享的皮肤"); err != nil {
+		t.Fatalf("re-open import dialog failed: %v", err)
+	}
+	h.settle()
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if h.app.SkinStudio.ImportDialogOpen || !h.app.SkinStudio.DialogOpen {
+		t.Fatalf("Escape 应仅关闭导入子弹窗并保持换肤工坊主弹窗开启：import=%v dialog=%v", h.app.SkinStudio.ImportDialogOpen, h.app.SkinStudio.DialogOpen)
+	}
+
+	// 8. 一键「让 AI 设计皮肤」：写入提示词草稿到输入框并自动关闭换肤工坊弹窗，让用户立即看到输入框。
 	if err := h.tester.Click("让 AI 设计皮肤"); err != nil {
 		t.Fatalf("click ai design button failed: %v", err)
 	}
@@ -161,18 +193,26 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	if !strings.Contains(h.app.Composer.Input, "skin_studio_theme") {
 		t.Fatalf("expected AI design prompt in composer input, got %q", h.app.Composer.Input)
 	}
+	if h.app.SkinStudio.DialogOpen {
+		t.Fatal("点击「让 AI 设计皮肤」后应关闭换肤工坊弹窗以聚焦输入框")
+	}
 
-	// 8. 打开设置「外观」页，确认显示换肤工坊接管横幅。
+	// 9. 打开设置「外观」页，确认显示换肤工坊接管横幅，且点击「打开换肤工坊」能关闭设置并打开换肤工坊弹窗。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAppearance
 	h.settle()
 	if !h.tester.HasText("分享的晴空") {
 		t.Fatalf("expected appearance settings banner naming active skin: %q", h.tester.Texts())
 	}
-	h.app.Settings.SettingsOpen = false
+	if err := h.tester.Click("打开换肤工坊"); err != nil {
+		t.Fatalf("click open skin studio from appearance settings failed: %v", err)
+	}
 	h.settle()
+	if h.app.Settings.SettingsOpen || !h.app.SkinStudio.DialogOpen {
+		t.Fatalf("从外观设置打开换肤工坊应关闭设置并开启弹窗：settings=%v dialog=%v", h.app.Settings.SettingsOpen, h.app.SkinStudio.DialogOpen)
+	}
 
-	// 9. 点击「系统外观：深色」：先撤下工坊皮肤，再改用户主题偏好为 dark。
+	// 10. 点击「系统外观：深色」：先撤下工坊皮肤，再改用户主题偏好为 dark。
 	if err := h.tester.Click("深色"); err != nil {
 		t.Fatalf("click system dark theme failed: %v", err)
 	}
@@ -182,6 +222,29 @@ func TestSkinStudioPanelGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	}
 	if h.app.Prefs.Theme != string(mygo.ThemeDark) {
 		t.Fatalf("expected user theme pref switched to dark, got %q", h.app.Prefs.Theme)
+	}
+
+	// 11. 关闭按钮、Escape 与点击外侧暗幕均可正常关闭弹窗。
+	if err := h.tester.Click(locales.In("zh-Hans").SettingsCloseTooltip()); err != nil {
+		t.Fatalf("click skin studio close button failed: %v", err)
+	}
+	h.settle()
+	if h.app.SkinStudio.DialogOpen {
+		t.Fatal("点击关闭按钮后应关闭换肤工坊弹窗")
+	}
+	panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio, nil)
+	h.settle()
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if h.app.SkinStudio.DialogOpen {
+		t.Fatal("按 Escape 后应关闭换肤工坊弹窗")
+	}
+	panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio, nil)
+	h.settle()
+	h.tester.ClickAt(8, 8)
+	h.settle()
+	if h.app.SkinStudio.DialogOpen {
+		t.Fatal("点击外侧暗幕后应关闭换肤工坊弹窗")
 	}
 }
 
@@ -217,11 +280,13 @@ func TestSkinStudioAgentToolLiveSyncAndFormatting(t *testing.T) {
 		t.Fatalf("unexpected tool label: %+v", lbl)
 	}
 
-	// 验证会话面板持久化与恢复支持换肤工坊标签页。
-	panelskinstudio.OpenSkinStudioPanel(&h.app.App, &h.app.panels.skinstudio, nil)
-	saved := deskwin.PanelStateForSave(&h.app.App, h.app.Panels.PanelOpen, h.app.Prefs.PanelWidth, h.app.Panels.PanelTabs, h.app.Panels.ActivePanelTabID)
-	if len(saved.Tabs) != 1 || saved.Tabs[0].Kind != string(state.PanelSkinStudio) {
-		t.Fatalf("expected skin-studio tab persisted, got %+v", saved)
+	// 验证旧版持久化残留的 skin-studio 面板标签恢复时被安全忽略，不打开损坏的侧边面板。
+	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{
+		"legacy-sess": {Open: true, Tabs: []state.SavedPanelTab{{Kind: "skin-studio"}}},
+	}
+	deskwin.RestoreSessionPanelState(&h.app.App, &h.app.desktop.windows, "legacy-sess")
+	if h.app.Panels.PanelOpen || len(h.app.Panels.PanelTabs) != 0 {
+		t.Fatalf("legacy skin-studio panel tab should be skipped on restore, got open=%v tabs=%d", h.app.Panels.PanelOpen, len(h.app.Panels.PanelTabs))
 	}
 }
 
@@ -246,8 +311,7 @@ func TestSkinStudioElectronLayoutParity(t *testing.T) {
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	h.tester.SetSize(1280, 900)
-	h.app.Prefs.PanelWidth = 600
-	panelskinstudio.OpenSkinStudioPanel(&h.app.App, &h.app.panels.skinstudio, nil)
+	panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio, nil)
 	h.settle()
 
 	// 2. 面板主体不渲染副标题说明，只保留「换肤工坊」标题。
@@ -290,6 +354,48 @@ func TestSkinStudioElectronLayoutParity(t *testing.T) {
 	}
 	if leftInset := nameRect.X - c1.X; leftInset < 6 || leftInset > 18 {
 		t.Fatalf("卡片名称应左对齐贴近 10px 左内距，而非居中：leftInset=%.1f card=%+v name=%+v", leftInset, c1, nameRect)
+	}
+
+	if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
+		dumpSkinStudioPNG(t, filepath.Join(dir, "skin_modal_dark_1280x900.png"), h.tester.Image())
+
+		h.app.SkinStudio.DialogOpen = false
+		h.app.Prefs.Theme = string(mygo.ThemeLight)
+		h.tester.SetDark(false)
+		h.settle()
+		dumpSkinStudioPNG(t, filepath.Join(dir, "main_light_rail_composer_1280x900.png"), h.tester.Image())
+
+		panelskinstudio.OpenSkinStudio(&h.app.App, &h.app.panels.skinstudio, nil)
+		h.settle()
+		dumpSkinStudioPNG(t, filepath.Join(dir, "skin_modal_light_1280x900.png"), h.tester.Image())
+
+		sky := "light-tone-sky"
+		panelskinstudio.ApplySkinStudioID(&h.app.App, &h.app.panels.skinstudio, &sky)
+		h.settle()
+		dumpSkinStudioPNG(t, filepath.Join(dir, "skin_modal_sky_1280x900.png"), h.tester.Image())
+
+		h.tester.SetSize(760, 560)
+		h.settle()
+		dumpSkinStudioPNG(t, filepath.Join(dir, "skin_modal_narrow_760x560.png"), h.tester.Image())
+
+		h.tester.SetSize(460, 620)
+		h.settle()
+		dumpSkinStudioPNG(t, filepath.Join(dir, "skin_modal_compact_460x620.png"), h.tester.Image())
+	}
+}
+
+func dumpSkinStudioPNG(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	if img == nil {
+		return
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create %s: %v", path, err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatalf("encode %s: %v", path, err)
 	}
 }
 
@@ -418,6 +524,50 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 	panelskinstudio.SyncNativeAppearance(&restarted.App)
 	if len(restartApplied) != 1 || restartApplied[0] != mygo.ThemeDark {
 		t.Fatalf("重启加载持久化深色皮肤时应同步原生外观为 dark，got=%v", restartApplied)
+	}
+}
+
+func TestSkinStudioRailHoverPopoverAndClickModal(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.tester.SetDark(false)
+	h.settle()
+
+	railBtn, ok := h.tester.Find("换肤工坊")
+	if !ok {
+		t.Fatal("未找到左侧活动栏「换肤工坊」按钮")
+	}
+	bx, by := railBtn.X+railBtn.W/2, railBtn.Y+railBtn.H/2
+
+	// 1. 鼠标移入满 120ms 弹出快捷切换浮层，可直接切换皮肤与系统深色。
+	h.tester.Move(bx, by)
+	h.tester.Frame()
+	h.tester.Advance(140 * time.Millisecond)
+	h.tester.Frame()
+	if !h.app.SkinStudio.QuickPopoverOpen {
+		t.Fatal("鼠标移入左侧「换肤工坊」按钮后应弹出快捷切换浮层")
+	}
+	if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
+		h.settle()
+		dumpSkinStudioPNG(t, filepath.Join(dir, "shell_quick_popover_light.png"), h.tester.Image())
+	}
+	if err := h.tester.Click("应用「晴空」"); err != nil {
+		t.Fatalf("快捷浮层点击「晴空」失败: %v", err)
+	}
+	h.settle()
+	if active, ok := panelskinstudio.ActiveStudioSkin(&h.app.App); !ok || active.ID != "light-tone-sky" {
+		t.Fatalf("快捷浮层切换皮肤未生效：ok=%v id=%q", ok, active.ID)
+	}
+	if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
+		dumpSkinStudioPNG(t, filepath.Join(dir, "shell_quick_popover_sky.png"), h.tester.Image())
+	}
+
+	// 2. 浮层开启期间点击左侧「换肤工坊」按钮应关闭浮层并打开完整弹窗。
+	h.tester.ClickAt(bx, by)
+	h.settle()
+	if !h.app.SkinStudio.DialogOpen || h.app.SkinStudio.QuickPopoverOpen {
+		t.Fatalf("点击左侧按钮应关闭快捷浮层并打开完整弹窗：dialog=%v popover=%v", h.app.SkinStudio.DialogOpen, h.app.SkinStudio.QuickPopoverOpen)
 	}
 }
 

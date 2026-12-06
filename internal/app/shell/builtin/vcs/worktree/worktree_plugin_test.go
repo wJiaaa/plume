@@ -72,7 +72,6 @@ func TestPlugin_PrepareAndSendDiffComments(t *testing.T) {
 		},
 	}
 	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
-	a.Prefs.SetWorktreeForProject("p1", true)
 
 	pl := New(a, &Host{
 		RunWorktreeInit: func(_ context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error) {
@@ -89,11 +88,15 @@ func TestPlugin_PrepareAndSendDiffComments(t *testing.T) {
 	if err := pl.Activate(nil); err != nil {
 		t.Fatal(err)
 	}
+	pl.SetWorktreePickForProject("p1", true)
 
-	// 1. 首条发送前建树：应创建工作树、更新会话 CWD、触发 Host.RunWorktreeInit。
+	// 1. 首条发送前建树：应消费并复位内存开关、创建工作树、更新会话 CWD、触发 Host.RunWorktreeInit。
 	newCWD, err := pl.PrepareSessionWorktreeBeforeSend("sess12345678", "p1", repo)
 	if err != nil || newCWD == "" || newCWD == repo {
 		t.Fatalf("应创建隔离工作树并返回新 CWD：cwd=%q err=%v", newCWD, err)
+	}
+	if pl.WorktreePickForProject("p1") {
+		t.Fatal("首条发送消费后工作树开关应自动复位为关闭")
 	}
 	if a.Sessions[0].CWD != newCWD {
 		t.Fatalf("会话摘要 CWD 应已同步为新工作树：got=%q want=%q", a.Sessions[0].CWD, newCWD)
@@ -185,18 +188,74 @@ func TestPlugin_ComposerBarSettingsAndModals(t *testing.T) {
 	}, 640, 480)
 	tester.Frame()
 
-	// 点击建树失败琥珀提醒应展开包含 git 原话的模态弹窗。
-	if err := tester.Click(locales.WtCreateFailedBanner()); err != nil {
-		t.Fatalf("应展示建树失败常驻琥珀提醒：%v (texts=%v)", err, tester.Texts())
+	// 点击建树失败琥珀图标按钮应展开轻量 Popover 并展示说明与完整 git 原话。
+	if err := tester.Click(locales.WtFailedTitle()); err != nil {
+		t.Fatalf("应展示建树失败常驻琥珀图标按钮：%v (texts=%v)", err, tester.Texts())
 	}
 	tester.Frame()
-	if !strings.Contains(strings.Join(tester.Texts(), "\n"), "invalid reference: broken-branch") {
-		t.Fatalf("失败详情弹窗应展示完整 git 原话，实际=%v", tester.Texts())
+	failTexts := strings.Join(tester.Texts(), "\n")
+	if !strings.Contains(failTexts, locales.WtFailedDetail()) || !strings.Contains(failTexts, "invalid reference: broken-branch") {
+		t.Fatalf("失败详情 Popover 应展示说明与完整 git 原话，实际=%v", tester.Texts())
+	}
+
+	// 验证工作树签（↑↓ 距离标）与菜单状态摘要、禁用原因、冲突区块与底部归档结果。
+	// 占位 s-1 正在探测中，避免异步后台对虚构路径 /tmp/wt-1 覆盖预置 UI 探测快照。
+	pl.probing.Store("s-1", struct{}{})
+	defer pl.probing.Delete("s-1")
+	wtRec := wt.SessionRecord{Project: "p1", Root: "/tmp/wt-1", CWD: "/tmp/wt-1", Branch: "plume/session-11112222", Base: "main"}
+	_ = pl.engine.Store().PutSession("s-1", wtRec)
+	pl.setRecordSnapshot("s-1", wtRec, &wt.ProbeStatus{
+		Exists:        true,
+		Dirty:         true,
+		Uncommitted:   []string{"x.go"},
+		UnmergedCount: 2,
+		BehindCount:   1,
+	})
+	chipTester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		pl.BuildWorktreeComposerBar(c, p, "s-1")
+	}, 640, 480)
+	chipTester.Frame()
+	chipJoined := strings.Join(chipTester.Texts(), "\n")
+	if !strings.Contains(chipJoined, "plume/session-11112222") || !strings.Contains(chipJoined, "↑2") || !strings.Contains(chipJoined, "↓1") {
+		t.Fatalf("工作树签应展示完整分支名与 ↑2 ↓1 距离标，实际=%v", chipTester.Texts())
+	}
+	if err := chipTester.Click("plume/session-11112222"); err != nil {
+		t.Fatalf("点击工作树签打开菜单失败：%v", err)
+	}
+	chipTester.Frame()
+	menuJoined := strings.Join(chipTester.Texts(), "\n")
+	if !strings.Contains(menuJoined, locales.WtStatusCutFrom("main")) || !strings.Contains(menuJoined, locales.WtWhyUncommitted(1)) {
+		t.Fatalf("工作树菜单应展示状态摘要与禁用原因，实际=%v", chipTester.Texts())
+	}
+
+	// 冲突态菜单：显示冲突文件点名（4 个 + 还有 1 个）、解决/放弃项，并隐藏同步项；且底部可展示合并结果与归档项。
+	pl.setRecordSnapshot("s-1", wtRec, &wt.ProbeStatus{
+		Exists:        true,
+		Conflicted:    true,
+		ConflictFiles: []string{"a.go", "b.go", "c.go", "d.go", "e.go"},
+		UnmergedCount: 2,
+		BehindCount:   1,
+	})
+	pl.composer.menuNote = &composerMenuNote{
+		sessionID: "s-1",
+		tone:      "ok",
+		text:      locales.WtNoteMerged(2, "main"),
+		archive:   true,
+	}
+	chipTester.Frame()
+	conflictJoined := strings.Join(chipTester.Texts(), "\n")
+	if !strings.Contains(conflictJoined, locales.WtMenuConflicts("main")) || !strings.Contains(conflictJoined, locales.WtMenuMoreFiles(1)) {
+		t.Fatalf("冲突态菜单应展示冲突标题与 4+N 文件列表，实际=%v", chipTester.Texts())
+	}
+	if strings.Contains(conflictJoined, locales.WtMenuSyncFromBase("main")) {
+		t.Fatalf("冲突态菜单应隐藏「从基分支同步」，实际=%v", chipTester.Texts())
+	}
+	if !strings.Contains(conflictJoined, locales.WtMenuArchive()) {
+		t.Fatalf("合并结果底部应附带「归档这个对话」，实际=%v", chipTester.Texts())
 	}
 
 	// 验证设置页与删除确认浮层（写入 sessions.json 走真实 ListManaged 路径）。
-	wtRec := wt.SessionRecord{Project: "p1", Root: "/tmp/wt-1", Branch: "plume/session-11112222", Base: "main"}
-	_ = pl.engine.Store().PutSession("s-1", wtRec)
 	managed := []wt.ManagedWorktree{{
 		SessionID: "s-1",
 		Record:    wtRec,
@@ -249,7 +308,9 @@ func TestPlugin_ConcurrentLifecycleZeroRace(t *testing.T) {
 	}
 	t.Cleanup(func() { a.RT.Close(0, nil, nil) })
 
-	// 模拟真实 UI 主线程：串行排空 Update 队列并持续写入 Prefs/Views/Projects/Sessions/CurrentID。
+	pl := New(a, nil)
+
+	// 模拟真实 UI 主线程：串行排空 Update 队列并持续写入内存开关/Views/Projects/Sessions/CurrentID。
 	go func() {
 		defer close(uiDone)
 		for i := 0; ; i++ {
@@ -259,8 +320,8 @@ func TestPlugin_ConcurrentLifecycleZeroRace(t *testing.T) {
 			case fn := <-uiQueue:
 				fn()
 			default:
-				a.Prefs.SetWorktreeForProject("p1", i%2 == 0)
-				a.Prefs.SetWorktreeForProject("p-other", i%3 == 0)
+				pl.SetWorktreePickForProject("p1", i%2 == 0)
+				pl.SetWorktreePickForProject("p-other", i%3 == 0)
 				a.CurrentID = "s-race-1"
 				if i%2 == 0 {
 					a.Views["s-race-1"] = &state.SessionView{Cancel: func() {}}
@@ -280,7 +341,6 @@ func TestPlugin_ConcurrentLifecycleZeroRace(t *testing.T) {
 		}
 	}()
 
-	pl := New(a, nil)
 	actDone := make(chan error, 1)
 	uiQueue <- func() {
 		actDone <- pl.Activate(nil)
@@ -392,7 +452,7 @@ func TestPlugin_ComposerBarPerSessionMenuHandleIsolation(t *testing.T) {
 		t.Fatalf("不同分屏/会话的工作树签必须绑定独立 menuAnchor 句柄：left=%p right=%p", hLeft, hRight)
 	}
 
-	if err := tester.Click("left-branch"); err != nil {
+	if err := tester.Click("plume/left-branch"); err != nil {
 		t.Fatalf("点击左屏分支签失败：%v", err)
 	}
 	tester.Frame()

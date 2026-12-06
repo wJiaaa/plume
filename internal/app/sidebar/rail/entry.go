@@ -4,7 +4,6 @@ package rail
 import (
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -17,13 +16,11 @@ type Host struct {
 	Projects *sidebarproj.Host
 	Sessions *sidebarsess.Host
 
-	ChooseSkinStudioSystemTheme   func(source mygo.ThemeSource)
-	EffectiveDarkTarget           func(c *ui.Context) bool
-	HasActiveStudioSkin           func() bool
 	HasModalBackdropOpen          func() bool
 	HasUpdateIndicator            func() bool
 	IsSessionHighlightedInSidebar func(sessionID string) bool
 	OpenSession                   func(sessionID string)
+	OpenSkinStudio                func(c *ui.Context)
 	OpenUpdateDialog              func()
 	SessionWorktreeMark           func(sessionID string) (branch string, detached bool, conflict bool, ok bool)
 	StepHistory                   func(delta int)

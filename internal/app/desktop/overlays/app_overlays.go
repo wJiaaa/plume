@@ -53,6 +53,7 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	if a.Overlays.NotifyMenuOpen {
 		a.buildNotifyMenu(c, p)
 	}
+	callOverlay(b.BuildSkinStudioQuickPopover, c, p)
 	if !anchorInPopout && a.Overlays.ContextMenuOpen {
 		a.buildContextPopover(c, p)
 	}
@@ -81,6 +82,7 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	}
 	a.buildCmdKOverlay(c, p)
 	callOverlay(b.BuildSettingsOverlay, c, p)
+	callOverlay(b.BuildSkinStudioOverlay, c, p)
 	if a.Settings.SettingsOpen {
 		callOverlay(b.BuildSettingsModelsOverlays, c, p)
 		callOverlay(b.BuildCommandsSettingsOverlays, c, p)

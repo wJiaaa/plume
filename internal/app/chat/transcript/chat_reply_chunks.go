@@ -245,7 +245,7 @@ func hasVisibleRetryRows(m *state.ChatMessage) bool {
 func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
 	for _, m := range turnMsgs {
 		for _, tc := range m.ToolCalls {
-			if tc != nil && tc.Changes != nil && (len(tc.Changes.IDs) > 0 || tc.Changes.Warning != "") {
+			if tc != nil && tc.Changes != nil && len(tc.Changes.IDs) > 0 {
 				return true
 			}
 		}

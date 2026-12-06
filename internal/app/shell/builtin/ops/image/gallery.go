@@ -1,21 +1,31 @@
-// gallery.go 实现 RailPageContributor：
-// 在活动栏注册独立「画廊」主舞台页，按天倒序汇总非子会话生图作品，
-// 支持详情谱系链路浏览、页内改图草稿回送、停止所属会话当前轮与跳回转录定位闪烁。
+// gallery.go 实现画廊活动栏主舞台页（RailPageContributor）：
+// 对齐旧版 Electron GalleryPage.tsx：相册层常驻保留滚动位、页头随内容滚动无底边、
+// 空库与无匹配区分、搜索实时多词过滤与 Esc 清空、改图完成自动切到新图及全页详情覆盖层。
 package image
 
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
-	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
+)
+
+const (
+	galleryNarrowBreakpoint float32 = 760
+	galleryMaxContentWidth  float32 = 1320
+	galleryAwaitEditTimeout         = 10 * time.Minute
+	galleryPanelDefaultW    float32 = 340
+	galleryPanelMinW        float32 = 280
+	galleryPanelMaxW        float32 = 520
 )
 
 // RailPages 向左侧活动栏注册「画廊」顶层页面入口。
@@ -28,321 +38,257 @@ func (p *Plugin) RailPages(m locales.Messages) []stateplugins.RailPageSpec {
 		ID:      galleryRailPageID,
 		Title:   m.GalleryPageTitle(),
 		Tooltip: m.GalleryPageTooltip(),
-		Icon:    icons.FileImage,
+		Icon:    icons.Images,
 		Order:   40,
 	}}
 }
 
-// BuildRailPage 渲染画廊主舞台（左：按天分组画廊网格，右：选中作品详情与衍生谱系抽屉）。
-func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messages, pageID string, width, _ float32) {
+// HasRailPageOverlay 报告画廊页内是否正展示全页作品详情层或搜索框带查询聚焦，使 Escape 优先关闭详情或清空搜索。
+func (p *Plugin) HasRailPageOverlay() bool {
+	if p == nil || !p.enabled.Load() {
+		return false
+	}
+	return p.openMedia != "" || (p.searchFocused && p.searchQuery != "")
+}
+
+// BuildRailPage 渲染画廊主舞台：底层常驻按天相册保留滚动位置，选中图片时叠加全页详情覆盖层。
+func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messages, pageID string, width, height float32) {
 	if pageID != galleryRailPageID || !p.enabled.Load() {
 		return
 	}
 	reduced := p.app != nil && p.app.ReduceMotion(c)
 
-	query := p.searchQuery
-	selectedID := p.selectedID
+	records := p.Store().ListTopLevelRecords()
+	p.reconcileAwaitEdit(records)
+	idx := domain.IndexRecords(records)
 
-	st := p.Store()
-	groups := st.ListTopLevelByDay(query)
-	total := 0
-	for _, g := range groups {
-		total += len(g.Records)
+	var opened domain.GalleryEntry
+	hasOpened := false
+	if p.openMedia != "" {
+		if entry, ok := idx.ByMedia[p.openMedia]; ok {
+			opened = entry
+			hasOpened = true
+		} else {
+			p.closeGalleryDetail()
+		}
 	}
 
-	var selectedRec domain.Record
-	hasSelected := false
-	if selectedID != "" {
-		selectedRec, hasSelected = st.Get(selectedID)
+	shown := make([]domain.GalleryEntry, 0, len(idx.Drawn))
+	for _, entry := range idx.Drawn {
+		if domain.MatchesQuery(entry, p.liveSessionTitle(entry.Record), p.searchQuery) {
+			shown = append(shown, entry)
+		}
 	}
 
-	ui.Row(c.Key("gallery-root")).Fill().AlignItems(ui.Stretch).Children(func() {
-		// 左侧主画廊列表区
-		ui.Column(c.Key("gallery-main")).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			p.buildGalleryHeader(c, pal, m, total)
+	narrow := width > 0 && width < galleryNarrowBreakpoint
+	padX := float32(32)
+	if narrow {
+		padX = 16
+	}
+	contentW := width
+	if contentW <= 0 {
+		contentW = 960
+	}
+	if contentW > galleryMaxContentWidth {
+		contentW = galleryMaxContentWidth
+	}
+	gridW := max(float32(120), contentW-2*padX)
 
-			if len(groups) == 0 {
-				ui.Column(c.Key("gallery-empty")).Grow(1).FillWidth().Center().Padding(32).Gap(10).Children(func() {
-					ui.Icon(c, icons.FileImage).Size(32, 32).TextColor(pal.InkFaint)
-					ui.Text(c, m.GalleryEmptyTitle()).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
-					ui.Text(c, m.GalleryEmptyBody()).FontSize(theme.FontControl).LineHeight(1.5).TextColor(pal.InkMuted).MaxWidth(420)
-				})
-				return
-			}
+	// 搜索框聚焦且不在详情层时按 Esc 清空查询，保持与 Electron SearchField onEscape 一致。
+	p.searchFocused = !hasOpened && p.searchHandle.Focused(c)
+	if p.searchFocused && p.searchQuery != "" && c.Shortcut(0, ui.KeyEscape) {
+		p.searchQuery = ""
+	}
 
-			gridW := width
-			if hasSelected && width > 780 {
-				gridW -= 340
-			}
-			cols := max(2, min(5, int((gridW-48)/190)))
-
-			anim.NativeScroll(c, pal, "gallery-scroll", &p.galleryScroll, anim.NativeScrollOptions{
+	ui.Box(c.Key("gallery-page")).Fill().Background(pal.Shell).Children(func() {
+		// 第一层：相册层始终挂载，打开详情时仅忽略输入以保留滚动位。
+		album := ui.Column(c.Key("gallery-album")).Absolute().Fill()
+		if hasOpened {
+			album.IgnoreInput(true)
+		}
+		album.Children(func() {
+			layout.NativeScroll(c, pal, "gallery-scroll", &p.galleryScroll, layout.NativeScrollOptions{
 				Reduced:     reduced,
 				TopInset:    6,
 				BottomInset: 6,
 			}, func() {
-				ui.Column(c.Key("gallery-days")).FillWidth().Padding(16, 24, 32, 24).Gap(22).Children(func() {
-					for _, grp := range groups {
-						g := grp
-						ui.Column(c.Key("gallery-day-" + g.Day)).FillWidth().Gap(10).Children(func() {
-							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-								ui.Text(c, g.Day).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
-								ui.Text(c, m.GalleryCountLabel(len(g.Records))).FontSize(theme.FontCaption).TextColor(pal.InkFaint)
-							})
-							for start := 0; start < len(g.Records); start += cols {
-								ui.Row(c.Key(fmt.Sprintf("gday-%s-r-%d", g.Day, start))).FillWidth().Gap(12).Children(func() {
-									for col := 0; col < cols; col++ {
-										idx := start + col
-										if idx < len(g.Records) {
-											p.buildGalleryGridCard(c, pal, m, g.Records[idx], hasSelected && g.Records[idx].ID == selectedRec.ID)
-										} else {
-											ui.Box(c).Grow(1).MinWidth(0)
-										}
-									}
-								})
-							}
-						})
-					}
-				})
-			})
-		})
-
-		// 右侧作品详情、衍生谱系与页内改图抽屉
-		if hasSelected {
-			p.buildGalleryDetailPane(c, pal, m, selectedRec, reduced)
-		}
-	})
-}
-
-func (p *Plugin) buildGalleryHeader(c *ui.Context, pal theme.Palette, m locales.Messages, total int) {
-	ui.Row(c.Key("gallery-header")).FillWidth().Height(52).Padding(0, 24).Gap(12).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).Shrink(0).Children(func() {
-		ui.Icon(c, icons.FileImage).Size(17, 17).TextColor(pal.InkMuted)
-		ui.Text(c, m.GalleryPageTitle()).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
-		ui.Text(c, m.GalleryCountLabel(total)).FontSize(theme.FontCaption).TextColor(pal.InkFaint)
-		ui.Spacer(c)
-
-		q := p.searchQuery
-		inp := ui.TextInput(c.Key("gallery-search"), &q).Width(220).Height(30).Padding(0, 10).
-			Radius(pal.RBtn).Background(pal.Input).Border(1, pal.Line).TextColor(pal.Ink).
-			FontSize(theme.FontCaption).Placeholder(m.GallerySearchPlaceholder())
-		if inp.Changed() {
-			p.searchQuery = q
-		}
-	})
-}
-
-func (p *Plugin) buildGalleryGridCard(c *ui.Context, pal theme.Palette, m locales.Messages, rec domain.Record, selected bool) {
-	card := ui.ButtonBase(c.Key("gcard-" + rec.ID)).Grow(1).MinWidth(0).Radius(pal.RCard).
-		Background(pal.Card).Clip().Cursor(ui.CursorPointer).Label(rec.Prompt)
-	borderCol := pal.Line
-	if selected || card.Hovered() {
-		borderCol = pal.Accent
-	}
-	pal.Hover(card.Border(1, borderCol))
-	card.Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Box(c).FillWidth().Height(148).Background(pal.Elevated).Clip().Center().Children(func() {
-				var bmp *ui.Bitmap
-				if p.shellHost.MediaThumbBitmapState != nil {
-					bmp, _ = p.shellHost.MediaThumbBitmapState(rec.MediaPath, 800)
-				}
-				if bmp != nil {
-					ui.Image(c, bmp).Absolute().Fill().Fit(ui.Cover)
-				} else {
-					ui.Icon(c, icons.FileImage).Size(22, 22).TextColor(pal.InkFaint)
-				}
-			})
-			ui.Column(c).FillWidth().Padding(8, 10).Gap(2).Children(func() {
-				ui.Text(c, rec.Prompt).FontSize(theme.FontCaption).TextColor(pal.Ink).SingleLine()
-				ui.Text(c, rec.Model).FontSize(11).TextColor(pal.InkFaint).SingleLine()
-			})
-		})
-	})
-	card.OnClick(func() {
-		p.selectedID = rec.ID
-		p.editDraft = ""
-	})
-}
-
-func (p *Plugin) buildGalleryDetailPane(c *ui.Context, pal theme.Palette, m locales.Messages, rec domain.Record, reduced bool) {
-	ancestors, children := p.Store().Lineage(rec.ID)
-	sessRunning := p.isSessionRunning(rec.SessionID)
-
-	ui.Column(c.Key("gallery-detail")).Width(340).Shrink(0).FillHeight().Background(pal.Sidebar).
-		BorderWidth(0, 0, 0, 1).BorderColor(pal.Line).Children(func() {
-		// 详情顶栏
-		ui.Row(c.Key("gallery-detail-head")).FillWidth().Height(48).Padding(0, 14).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(pal.Line).Shrink(0).Children(func() {
-			ui.Text(c, m.GalleryDetailTitle()).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
-			ui.Spacer(c)
-			closeBtn := ui.ButtonBase(c.Key("gallery-detail-close")).Size(26, 26).Radius(pal.RBtn).Center().
-				Cursor(ui.CursorPointer).Label(m.GalleryCloseDetail())
-			if closeBtn.Hovered() {
-				pal.Hover(closeBtn.Background(pal.CardHover))
-			}
-			closeBtn.Children(func() {
-				ui.Icon(c, icons.Close).Size(14, 14).TextColor(pal.InkMuted)
-			})
-			closeBtn.OnClick(func() {
-				p.selectedID = ""
-			})
-		})
-
-		anim.NativeScroll(c, pal, "gallery-detail-scroll", &p.detailScroll, anim.NativeScrollOptions{
-			Reduced: reduced, TopInset: 4, BottomInset: 4,
-		}, func() {
-			ui.Column(c.Key("gallery-detail-body")).FillWidth().Padding(14).Gap(14).Children(func() {
-				// 预览大图（点击进灯箱）
-				previewBtn := ui.ButtonBase(c.Key("gallery-detail-img-"+rec.ID)).FillWidth().Height(200).
-					Radius(pal.RCard).Background(pal.Card).Border(1, pal.Line).Clip().Center().Cursor(ui.CursorPointer).Label(m.ImgGenMenuView())
-				previewBtn.Children(func() {
-					var bmp *ui.Bitmap
-					if p.shellHost.MediaThumbBitmapState != nil {
-						bmp, _ = p.shellHost.MediaThumbBitmapState(rec.MediaPath, 800)
-					}
-					if bmp != nil {
-						ui.Image(c, bmp).Absolute().Fill().Fit(ui.Contain)
-					} else {
-						ui.Icon(c, icons.FileImage).Size(28, 28).TextColor(pal.InkFaint)
-					}
-				})
-				previewBtn.OnClick(func() { p.openLightboxForRecord(rec) })
-
-				// 快捷操作行：跳回对话定位 / 停止所属会话 / 下载 / 复制
-				ui.Row(c.Key("gallery-detail-actions")).FillWidth().Wrap().Gap(6).Children(func() {
-					if rec.SessionID != "" {
-						action.Button(c, pal, action.ButtonSpec{
-							Key:     "gallery-locate-" + rec.ID,
-							Label:   m.GalleryLocateChat(),
-							Tone:    action.ToneOutline,
-							Size:    action.SizeXS,
-							OnClick: func() { p.locateInTranscript(rec) },
-						})
-					}
-					if sessRunning && p.shellHost.StopSession != nil {
-						action.Button(c, pal, action.ButtonSpec{
-							Key:     "gallery-stop-" + rec.ID,
-							Label:   m.GalleryStopTurn(),
-							Tone:    action.ToneDanger,
-							Size:    action.SizeXS,
-							OnClick: func() { p.shellHost.StopSession(rec.SessionID) },
-						})
-					}
-					action.Button(c, pal, action.ButtonSpec{
-						Key:     "gallery-dl-" + rec.ID,
-						Label:   m.ImgGenMenuDownload(),
-						Tone:    action.ToneOutline,
-						Size:    action.SizeXS,
-						OnClick: func() { p.downloadRecordImage(m, rec) },
-					})
-					action.Button(c, pal, action.ButtonSpec{
-						Key:     "gallery-cp-" + rec.ID,
-						Label:   m.ImgGenMenuCopy(),
-						Tone:    action.ToneOutline,
-						Size:    action.SizeXS,
-						OnClick: func() { p.copyRecordImage(c, m, rec) },
+				ui.Column(c.Key("gallery-center")).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Column(c.Key("gallery-content")).FillWidth().MaxWidth(galleryMaxContentWidth).
+						Padding(24, padX, 40, padX).Children(func() {
+						p.buildGalleryAlbumHeader(c, pal, m, len(idx.Drawn), width, padX)
+						switch {
+						case len(idx.Drawn) == 0:
+							p.buildGalleryEmptyState(c, pal, m)
+						case len(shown) == 0:
+							p.buildGalleryNoMatchState(c, pal, m)
+						default:
+							p.buildGalleryGrid(c, pal, m, shown, idx, narrow, gridW, reduced)
+						}
 					})
 				})
-
-				// 提示词与参数
-				ui.Column(c).FillWidth().Gap(4).Children(func() {
-					ui.Text(c, m.GalleryDetailPrompt()).FontSize(theme.FontCaption).FontWeight(theme.WeightSemibold).TextColor(pal.InkMuted)
-					ui.Text(c, rec.Prompt).FontSize(theme.FontControl).LineHeight(1.45).TextColor(pal.Ink)
-				})
-				params := formatRecordParams(rec)
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					ui.Text(c, m.GalleryDetailModel()+": "+rec.Model).FontSize(theme.FontCaption).TextColor(pal.InkMuted)
-					if params != "" {
-						ui.Text(c, m.GalleryDetailParams()+": "+params).FontSize(theme.FontCaption).TextColor(pal.InkFaint)
-					}
-				})
-
-				// 页内改图回送草稿表单
-				p.buildGalleryInlineEditBox(c, pal, m, rec)
-
-				// 衍生谱系链路
-				if len(ancestors) > 0 || len(children) > 0 {
-					p.buildGalleryLineageSection(c, pal, m, ancestors, children)
-				}
 			})
 		})
-	})
-}
 
-func (p *Plugin) buildGalleryInlineEditBox(c *ui.Context, pal theme.Palette, m locales.Messages, rec domain.Record) {
-	draft := p.editDraft
-	ui.Column(c.Key("gallery-inline-edit")).FillWidth().Gap(6).Padding(10).
-		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		inp := ui.TextInput(c.Key("gallery-edit-input-"+rec.ID), &draft).FillWidth().Height(32).
-			Padding(0, 8).Radius(pal.RBtn).Background(pal.Input).Border(1, pal.Line).
-			TextColor(pal.Ink).FontSize(theme.FontCaption).Placeholder(m.GalleryEditPlaceholder()).Bind(&p.editHandle)
-		if inp.Changed() {
-			p.editDraft = draft
+		// 第二层：全页作品详情覆盖层。
+		if hasOpened {
+			p.buildGalleryDetail(c, pal, m, opened, idx, shown, narrow, width, height, reduced)
 		}
-		action.Button(c, pal, action.ButtonSpec{
-			Key:   "gallery-edit-send-" + rec.ID,
-			Label: m.GalleryEditSend(),
-			Tone:  action.ToneAccent,
-			Size:  action.SizeXS,
-			OnClick: func() {
-				p.sendEditDraftToSession(m, rec, draft)
-				p.editDraft = ""
-			},
-		})
 	})
 }
 
-func (p *Plugin) buildGalleryLineageSection(c *ui.Context, pal theme.Palette, m locales.Messages, ancestors, children []domain.Record) {
-	ui.Column(c.Key("gallery-lineage")).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, m.GalleryDetailLineage()).FontSize(theme.FontCaption).FontWeight(theme.WeightSemibold).TextColor(pal.InkMuted)
-		if len(ancestors) > 0 {
-			ui.Text(c, m.GalleryDetailParent()).FontSize(11).TextColor(pal.InkFaint)
-			for _, anc := range ancestors {
-				p.buildLineageRow(c, pal, "anc", anc)
+func (p *Plugin) buildGalleryAlbumHeader(c *ui.Context, pal theme.Palette, m locales.Messages, total int, width, padX float32) {
+	ui.Row(c.Key("gallery-header")).FillWidth().Wrap().AlignItems(ui.End).Justify(ui.SpaceBetween).
+		Gap(12).Padding(0, 0, 8, 0).Children(func() {
+		ui.Column(c.Key("gallery-heading")).MinWidth(0).Children(func() {
+			ui.Text(c, m.GalleryPageTitle()).FontSize(theme.FontH1).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
+			ui.Text(c, m.GalleryCountLabel(total)).Margin(6, 0, 0, 0).
+				FontSize(theme.FontControl).TextColor(pal.InkMuted).FontFeatures("tnum")
+		})
+		if total > 0 {
+			searchW := float32(240)
+			if width > 0 {
+				searchW = min(float32(240), max(float32(140), width-2*padX))
+			}
+			ui.Row(c.Key("gallery-search-wrap")).Width(searchW).Shrink(0).Children(func() {
+				form.SearchBox(c, pal, form.SearchBoxSpec{
+					BoxKey:      "gallery-search-box",
+					InputKey:    "gallery-search-input",
+					ClearKey:    "gallery-search-clear",
+					Query:       &p.searchQuery,
+					Label:       m.GallerySearchPlaceholder(),
+					Placeholder: m.GallerySearchPlaceholder(),
+					ClearLabel:  m.CommonClearSearch(),
+					Handle:      &p.searchHandle,
+				})
+			})
+		}
+	})
+}
+
+func (p *Plugin) buildGalleryEmptyState(c *ui.Context, pal theme.Palette, m locales.Messages) {
+	ui.Column(c.Key("gallery-empty")).FillWidth().Padding(112, 0).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Icon(c, icons.Images).Size(28, 28).TextColor(pal.InkFaint).Margin(0, 0, 8, 0)
+		ui.Text(c, m.GalleryEmptyTitle()).FontSize(theme.FontBody).TextColor(pal.Ink).TextAlign(ui.Center)
+		ui.Text(c, m.GalleryEmptyBody()).MaxWidth(360).FontSize(theme.FontControl).LineHeight(1.5).
+			TextColor(pal.InkMuted).TextAlign(ui.Center)
+	})
+}
+
+func (p *Plugin) buildGalleryNoMatchState(c *ui.Context, pal theme.Palette, m locales.Messages) {
+	ui.Column(c.Key("gallery-no-match")).FillWidth().Padding(96, 0).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, m.GalleryNoMatch()).FontSize(theme.FontControl).TextColor(pal.InkMuted).TextAlign(ui.Center)
+	})
+}
+
+// reconcileAwaitEdit 在主线程检查从画廊发出的改图请求是否已生成新图：
+// 若当前仍停留在原图则自动切到新图，超过 10 分钟或人已翻走则停止等待。
+func (p *Plugin) reconcileAwaitEdit(records []domain.Record) {
+	if p.awaitEditFrom == "" {
+		return
+	}
+	if time.Since(p.awaitEditSince) > galleryAwaitEditTimeout {
+		p.awaitEditFrom = ""
+		p.awaitEditSince = time.Time{}
+		return
+	}
+	made, ok := domain.EditedFrom(records, p.awaitEditFrom, p.awaitEditSince)
+	if !ok {
+		return
+	}
+	from := p.awaitEditFrom
+	p.awaitEditFrom = ""
+	p.awaitEditSince = time.Time{}
+	if p.openMedia == from {
+		p.openGalleryMedia(made.MediaPath)
+	}
+}
+
+func (p *Plugin) liveSessionTitle(rec domain.Record) string {
+	if p.app != nil && strings.TrimSpace(rec.SessionID) != "" {
+		if sum, ok := p.app.FindSession(rec.SessionID); ok && strings.TrimSpace(sum.Title) != "" {
+			return strings.TrimSpace(sum.Title)
+		}
+	}
+	return strings.TrimSpace(rec.SessionTitle)
+}
+
+func (p *Plugin) liveProjectName(rec domain.Record) string {
+	if p.app != nil && strings.TrimSpace(rec.SessionID) != "" {
+		if sum, ok := p.app.FindSession(rec.SessionID); ok && strings.TrimSpace(sum.ProjectID) != "" {
+			if proj, _ := p.app.FindProject(sum.ProjectID); proj != nil && strings.TrimSpace(proj.Name) != "" {
+				return strings.TrimSpace(proj.Name)
 			}
 		}
-		if len(children) > 0 {
-			ui.Text(c, m.GalleryDetailChildren()).FontSize(11).TextColor(pal.InkFaint)
-			for _, ch := range children {
-				p.buildLineageRow(c, pal, "ch", ch)
-			}
+	}
+	return strings.TrimSpace(rec.ProjectName)
+}
+
+func (p *Plugin) thumbBitmapState(mediaPath string, maxSide int) (*ui.Bitmap, bool) {
+	if p.shellHost.MediaThumbBitmapState == nil || strings.TrimSpace(mediaPath) == "" {
+		return nil, false
+	}
+	return p.shellHost.MediaThumbBitmapState(mediaPath, maxSide)
+}
+
+func (p *Plugin) fullBitmapState(mediaPath string) (*ui.Bitmap, bool) {
+	if p.shellHost.MediaBitmapState == nil || strings.TrimSpace(mediaPath) == "" {
+		return nil, false
+	}
+	return p.shellHost.MediaBitmapState(mediaPath)
+}
+
+func entryAskWords(rec domain.Record) string {
+	if ask := strings.TrimSpace(rec.AskText); ask != "" {
+		return ask
+	}
+	return strings.TrimSpace(rec.Prompt)
+}
+
+func isGalleryZhLocale(c *ui.Context) bool {
+	if c == nil {
+		return true
+	}
+	low := strings.ToLower(strings.TrimSpace(c.Locale()))
+	return low == "" || strings.HasPrefix(low, "zh")
+}
+
+func containStageBox(spaceW, spaceH, aspect float32, naturalW int) (float32, float32) {
+	if spaceW <= 0 || spaceH <= 0 {
+		return 0, 0
+	}
+	if aspect <= 0 {
+		aspect = 1
+	}
+	w := min(spaceW, spaceH*aspect)
+	if naturalW > 0 {
+		w = min(w, float32(naturalW))
+	}
+	w = max(float32(0), w)
+	return w, w / aspect
+}
+
+func (p *Plugin) resolvedPanelWidth(availW float32) (curW, maxW float32) {
+	if p.panelWidth <= 0 {
+		if saved := p.Store().PanelWidth(); saved >= galleryPanelMinW && saved <= galleryPanelMaxW {
+			p.panelWidth = saved
+		} else {
+			p.panelWidth = galleryPanelDefaultW
 		}
-	})
+	}
+	maxW = galleryPanelMaxW
+	if availW > 0 {
+		maxW = min(galleryPanelMaxW, max(galleryPanelMinW, availW*0.48))
+	}
+	return min(max(p.panelWidth, galleryPanelMinW), maxW), maxW
 }
 
-func (p *Plugin) buildLineageRow(c *ui.Context, pal theme.Palette, kind string, rec domain.Record) {
-	btn := ui.ButtonBase(c.Key("glin-"+kind+"-"+rec.ID)).FillWidth().Padding(6, 8).Radius(pal.RBtn).
-		Border(1, pal.LineSoft).Cursor(ui.CursorPointer).Label(rec.Prompt)
-	bg := pal.Card
-	if btn.Hovered() {
-		bg = pal.CardHover
+func formatGalleryWhen(c *ui.Context, ts time.Time) string {
+	if ts.IsZero() {
+		return ""
 	}
-	pal.Hover(btn.Background(bg))
-	btn.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Icon(c, icons.FileImage).Size(14, 14).TextColor(pal.Accent).Shrink(0)
-			ui.Text(c, rec.Prompt).FontSize(theme.FontCaption).TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-		})
-	})
-	btn.OnClick(func() {
-		p.selectedID = rec.ID
-	})
-}
-
-func formatRecordParams(rec domain.Record) string {
-	var parts []string
-	if rec.Width > 0 && rec.Height > 0 {
-		parts = append(parts, fmt.Sprintf("%dx%d", rec.Width, rec.Height))
+	local := ts.In(time.Local)
+	if isGalleryZhLocale(c) {
+		return fmt.Sprintf("%d月%d日 %s", int(local.Month()), local.Day(), local.Format("15:04"))
 	}
-	if rec.AspectRatio != "" {
-		parts = append(parts, rec.AspectRatio)
-	}
-	if rec.Quality != "" {
-		parts = append(parts, rec.Quality)
-	}
-	if rec.Background != "" {
-		parts = append(parts, rec.Background)
-	}
-	return strings.Join(parts, " · ")
+	return local.Format("Jan 2, 15:04")
 }
