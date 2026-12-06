@@ -1,7 +1,4 @@
-// Package screenshot 实现 plume.screenshot 全局截屏内置插件的 L3 原生宿主适配：
-// 注册系统全局热键（默认 Alt+A，冲突首次提示）、在后台协程检查与引导 macOS 屏幕录制权限、
-// 打开无边框透明置顶定格选区窗（选区/选窗/放大镜取色/8工具标注/完成写剪贴板与可选存盘/下载桌面/置顶钉图小窗），
-// 并向设置页 SecScreenshot 贡献原生配置表单。
+// Package screenshot 实现 plume.screenshot 全局截屏内置插件的 L3 原生宿主适配。
 // plugin.go 定义 Plugin 结构体、生命周期、权限异步探测与全局热键集成。
 package screenshot
 
@@ -39,6 +36,8 @@ var (
 // Host 定义全局截屏插件对主壳层的显式回调依赖。
 type Host struct {
 	NotifyPopoutWindows func()
+	ApplyComposerDraft  func(sessionID, text string, appendMode bool, attachPaths []string)
+	MainWindow          func() *mygo.Window
 }
 
 func (h *Host) orEmpty() *Host {
@@ -97,8 +96,7 @@ type Plugin struct {
 	pinWins       sync.Map // uint64 -> WindowHandle
 
 	// 以下为 UI 主线程独占状态（零锁）。
-	shortcutDraft string
-	shortcutH     ui.Handle
+	recorder shortcutRecorderState
 }
 
 // New 构造绑定指定应用状态的全局截屏内置插件实例。
@@ -115,9 +113,24 @@ func New(a *state.App, h *Host) *Plugin {
 	return p
 }
 
-// Enabled 报告全局截屏插件当前是否处于激活态（供壳层决定是否展示输入框截图快捷钮）。
+// Enabled 报告全局截屏插件与功能开关当前是否处于激活态（供壳层决定是否展示输入框截图快捷钮）。
 func (p *Plugin) Enabled() bool {
-	return p != nil && p.enabled.Load()
+	if p == nil || !p.enabled.Load() {
+		return false
+	}
+	return p.currentSettings().EffectiveEnabled()
+}
+
+// FormattedShortcut 返回当前全局快捷键的平台可读文本（如 macOS 下的 "⌥A"），未设置时为空。
+func (p *Plugin) FormattedShortcut() string {
+	if p == nil {
+		return ""
+	}
+	acc := p.currentSettings().ActiveShortcut()
+	if acc == "" {
+		return ""
+	}
+	return strings.ReplaceAll(domain.FormatShortcutLabel(acc, runtime.GOOS), " ", "")
 }
 
 // Manifest 声明 plume.screenshot 的身份、双语名称简介、分类与相机图标。
@@ -170,12 +183,8 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	cfgCopy := cfg
 	p.settings.Store(&cfgCopy)
 	p.rt.Store(&screenshotRuntime{host: ctx, hotkeys: ctrl})
-
-	p.shortcutDraft = cfg.Shortcut
 	p.enabled.Store(true)
 
-	// 生产启动阶段 Activate 早于 App.Run() 时经 WhenReady 延迟注册全局热键，防止触发 needsApp panic；
-	// 注入自定义测试 binder 或 App 已就绪时立即绑定并做首次冲突提示。
 	_, isProdBinder := binder.(mygoHotkeyBinder)
 	if isProdBinder && !mygo.App.IsReady() {
 		mygo.App.WhenReady(func() {
@@ -187,7 +196,6 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		p.bindActiveShortcut()
 	}
 
-	// 严格在后台协程检查屏幕录制权限，绝不在 UI 主线程调用 permissionflow。
 	p.probePermissionAsync()
 	return nil
 }
@@ -197,8 +205,8 @@ func (p *Plugin) bindActiveShortcut() {
 	if rt == nil || rt.hotkeys == nil {
 		return
 	}
-	shortcut := p.currentSettings().Shortcut
-	status, shouldNotify := rt.hotkeys.Bind(shortcut, func() {
+	shortcut := p.currentSettings().ActiveShortcut()
+	status, shouldNotify := rt.hotkeys.BindOptional(shortcut, func() {
 		p.TriggerCapture()
 	})
 	if shouldNotify && status.Conflict {
@@ -248,7 +256,7 @@ func (p *Plugin) HotkeyStatus() domain.HotkeyStatus {
 
 // TriggerCapture 启动一次全局定格截屏（防重入、后台抓屏、主线程弹全屏透明置顶覆盖窗）。
 func (p *Plugin) TriggerCapture() {
-	if p == nil || !p.enabled.Load() {
+	if !p.Enabled() {
 		return
 	}
 	if !p.capturing.CompareAndSwap(false, true) {
@@ -262,7 +270,6 @@ func (p *Plugin) TriggerCapture() {
 		ctx, cancel := context.WithTimeout(p.lifeContext(), 15*time.Second)
 		defer cancel()
 
-		// macOS 未授权录屏权限时先触发后台权限引导（绝不在主线程阻塞）；测试注入 Fake Capturer 时跳过系统权限门。
 		if runtime.GOOS == "darwin" && !p.isFakeCapturerActive() {
 			if !permissionflow.Allowed(permissionflow.ScreenRecording) {
 				p.permChecked.Store(true)
@@ -286,7 +293,7 @@ func (p *Plugin) TriggerCapture() {
 			p.notifyToast(locales.ShotFailedToast(msg), true)
 			return
 		}
-		if !p.enabled.Load() {
+		if !p.Enabled() {
 			p.capturing.Store(false)
 			return
 		}

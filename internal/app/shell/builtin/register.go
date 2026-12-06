@@ -215,6 +215,8 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 		}),
 		screenshot.New(a, &screenshot.Host{
 			NotifyPopoutWindows: sh.NotifyPopoutWindows,
+			ApplyComposerDraft:  sh.ApplyComposerDraft,
+			MainWindow:          sh.MainWindow,
 		}),
 	}
 }

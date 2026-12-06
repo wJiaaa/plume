@@ -26,12 +26,14 @@ type WindowRect struct {
 	Layer  int
 }
 
-// CaptureResult 封装一次整屏定格抓拍的像素位图、逻辑范围、缩放因子与窗口矩形列表。
+// CaptureResult 封装一次整屏定格抓拍的像素位图、逻辑范围、缩放因子、窗口矩形列表与可选光标坐标。
 type CaptureResult struct {
-	Image   *image.NRGBA
-	Bounds  image.Rectangle // 桌面逻辑坐标范围
-	Scale   float64         // 像素/逻辑点缩放比（如 Retina 2.0）
-	Windows []WindowRect    // 可见顶层窗口矩形（逻辑坐标）
+	Image     *image.NRGBA
+	Bounds    image.Rectangle // 桌面逻辑坐标范围
+	Scale     float64         // 像素/逻辑点缩放比（如 Retina 2.0）
+	Windows   []WindowRect    // 可见顶层窗口矩形（逻辑坐标）
+	Cursor    image.Point     // 抓屏时的光标全局逻辑坐标（HasCursor 为 true 时有效）
+	HasCursor bool
 }
 
 // Capturer 定义可替换的屏幕抓取接口，便于全平台无头单测注入 Fake Capturer。

@@ -6520,5 +6520,76 @@
   "settingsSideChatModelTitle": "侧边聊天默认模型",
   "settingsSideChatModelDetail": "新建侧边聊天标签时使用的模型；选「跟随主会话」则继承当前主会话模型。",
   "settingsSideChatModelFollow": "跟随主会话",
-  "settingsSideChatModelDisabledHint": "侧边聊天插件当前已停用，可在「插件」页重新启用"
+  "settingsSideChatModelDisabledHint": "侧边聊天插件当前已停用，可在「插件」页重新启用",
+  "annotateRedo": "重做 ⇧⌘Z",
+  "annotateUndoShortcut": "撤销 ⌘Z",
+  "annotateDeleteSelected": "删除选中 ⌫",
+  "annotateThin": "细",
+  "annotateMedium": "中",
+  "annotateThick": "粗",
+  "annotateWeight": "粗细",
+  "annotateFontSize": "字号",
+  "annotateStepSize": "标号大小",
+  "annotateMosaicSize": "马赛克大小",
+  "annotateColorRed": "红色",
+  "annotateColorBlue": "蓝色",
+  "annotateColorGreen": "绿色",
+  "annotateColorYellow": "黄色",
+  "annotateColorBlack": "黑色",
+  "annotateBgTransparent": "透明",
+  "annotateBgWhite": "白色",
+  "annotateBgBlack": "黑色",
+  "annotateBgPaleYellow": "浅黄",
+  "shotSectionShortcut": "快捷键与入口",
+  "shotSectionSave": "保存与动作",
+  "shotEnableTitle": "启用屏幕截图",
+  "shotEnableDetail": "关闭后释放全局快捷键，方便使用其他截图工具。",
+  "shotShortcutPress": "点击设置快捷键",
+  "shotShortcutPressHint": "请按下快捷键…",
+  "shotShortcutClear": "清除",
+  "shotShortcutTaken": "这组快捷键被别的程序占用了，换一组试试。",
+  "shotShortcutInvalid": "这组快捷键不能用作全局快捷键，换一组试试。",
+  "shotTestTitle": "测试截图",
+  "shotTestDetail": "立即触发一次屏幕区域截图",
+  "shotSaveLocationTitle": "截图保存位置",
+  "shotSaveLocationEmpty": "未指定目录（仅保留在内存与剪贴板中，不占用磁盘文件）",
+  "shotSaveLocationTo": "已保存至: {path}",
+  "@shotSaveLocationTo": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "/Users/me/Screenshots"
+      }
+    }
+  },
+  "shotChooseSaveDir": "选择保存目录",
+  "shotChangeDir": "更改目录",
+  "shotDownloadDirTitle": "下载截图保存到",
+  "shotDownloadDirTo": "截图工具栏的「下载」按钮会存到: {path}",
+  "@shotDownloadDirTo": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "/Users/me/Downloads"
+      }
+    }
+  },
+  "shotDownloadDirDesktop": "截图工具栏的「下载」按钮会存到系统桌面",
+  "shotChooseDownloadDir": "选择下载目录",
+  "shotOpenEditorTitle": "截图后打开图片编辑/标注",
+  "shotOpenEditorDetail": "截取屏幕后立即打开图片标注工具，支持箭头、矩形、文字和画笔",
+  "shotAutoInsertTitle": "自动插入到对话框",
+  "shotAutoInsertDetail": "截图完成后将截图作为图片附件添加到当前的对话输入框（默认关闭）",
+  "shotCopyOnDoneTitle": "完成编辑后复制到剪贴板",
+  "shotCopyOnDoneDetail": "点击完成/保存标注时将图片写入系统剪贴板，方便随时 ⌘V 粘贴到其他应用",
+  "shotLoupeCoord": "坐标",
+  "shotLoupeColor": "色值",
+  "shotLoupeCopyHint": "按 ⌘C 复制色值",
+  "shotLoupeCopied": "已复制",
+  "shotToastColorCopied": "已复制色值",
+  "shotToastSaved": "已保存",
+  "shotToastSaveFailed": "保存失败",
+  "shotPinnedClose": "关闭置顶截图",
+  "shotActionDownloadTip": "下载截图",
+  "shotActionPinTip": "置顶在桌面"
 }

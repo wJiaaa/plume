@@ -1,83 +1,47 @@
-// capture_export.go 实现截屏放大镜像素取色渲染、合成导出 PNG、写剪贴板与可选自动落盘/下载桌面。
+// capture_export.go 实现截屏合成导出（支持整屏标注按选区无损裁切）、写剪贴板、
+// 可选自动存盘、下载至独立下载目录（默认桌面）与自动插入当前对话输入框。
 package screenshot
 
 import (
-	"fmt"
 	"image"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/screencap"
 	domain "plume/internal/plugin/builtin/ops/screenshot"
 	eng "plume/internal/ui/engines/annotate"
-	"plume/internal/ui/tokens/theme"
 )
 
-func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, py int, pal theme.Palette) {
-	if painter == nil || src == nil {
-		return
-	}
-	r, g, b, hex, ok := screencap.SampleColor(src, px, py)
-	if !ok {
-		return
-	}
-	const cells = 9
-	const cellPx float32 = 12
-	boxW := float32(cells) * cellPx
-	const infoBarH float32 = 34
-	boxH := boxW + infoBarH
-	lx := bounds.X + float32(px)*bounds.W/max(float32(1), float32(src.Bounds().Dx())) + 18
-	ly := bounds.Y + float32(py)*bounds.H/max(float32(1), float32(src.Bounds().Dy())) + 18
-	if lx+boxW > bounds.X+bounds.W-8 {
-		lx -= boxW + 36
-	}
-	if ly+boxH > bounds.Y+bounds.H-8 {
-		ly -= boxH + 36
-	}
-	if lx < bounds.X+8 {
-		lx = bounds.X + 8
-	}
-	if ly < bounds.Y+8 {
-		ly = bounds.Y + 8
-	}
-	outer := ui.Rect{X: lx, Y: ly, W: boxW, H: boxH}
-	painter.Fill(outer, ui.RGBA(18, 18, 22, 0.92), 6)
-	painter.Stroke(outer, ui.RGBA(255, 255, 255, 0.25), 6, 1)
-
-	half := cells / 2
-	for dy := -half; dy <= half; dy++ {
-		for dx := -half; dx <= half; dx++ {
-			cr, cg, cb, _, valid := screencap.SampleColor(src, px+dx, py+dy)
-			if !valid {
-				continue
-			}
-			cellRect := ui.Rect{
-				X: lx + float32(dx+half)*cellPx,
-				Y: ly + float32(dy+half)*cellPx,
-				W: cellPx, H: cellPx,
-			}
-			painter.Fill(cellRect, ui.RGB(cr, cg, cb), 0)
-		}
-	}
-	center := ui.Rect{X: lx + float32(half)*cellPx, Y: ly + float32(half)*cellPx, W: cellPx, H: cellPx}
-	painter.Stroke(center, pal.Accent, 0, 1.5)
-	swatch := ui.Rect{X: lx + 8, Y: ly + boxW + 9, W: 16, H: 16}
-	painter.Fill(swatch, ui.RGB(r, g, b), 3)
-	textX := lx + 30
-	painter.Text(textX, ly+boxW+4, hex, 10.5, ui.RGB(245, 245, 245))
-	painter.Text(textX, ly+boxW+18, fmt.Sprintf("%d,%d", px, py), 9.5, ui.RGBA(215, 218, 226, 0.88))
-}
-
 func (p *Plugin) exportSessionPNG(sess *captureSession) ([]byte, *image.NRGBA, error) {
-	if sess == nil || sess.croppedImg == nil {
+	if sess == nil || sess.res == nil || sess.res.Image == nil {
 		return nil, nil, os.ErrInvalid
 	}
-	composed := eng.Composite(sess.croppedImg, sess.doc)
+	if sess.doc != nil {
+		sess.canvas.FlushText(sess.doc)
+	}
+	crop := sess.selection.Canon().Intersect(sess.res.Image.Bounds())
+	if crop.Empty() {
+		if sess.croppedImg != nil {
+			composed := eng.Composite(sess.croppedImg, sess.doc)
+			raw, err := screencap.EncodePNG(composed)
+			return raw, composed, err
+		}
+		return nil, nil, os.ErrInvalid
+	}
+	// 整屏坐标系下直接将全屏标注与原图合成为选区裁剪图；兼容单测里以裁剪尺寸构造的 doc。
+	if sess.doc != nil && sess.doc.Width == sess.res.Image.Bounds().Dx() && sess.doc.Height == sess.res.Image.Bounds().Dy() {
+		return eng.ExportRegionPNG(sess.res.Image, sess.doc, crop)
+	}
+	cropped := screencap.CropImage(sess.res.Image, crop)
+	if cropped == nil {
+		return nil, nil, os.ErrInvalid
+	}
+	composed := eng.Composite(cropped, sess.doc)
 	raw, err := screencap.EncodePNG(composed)
 	return raw, composed, err
 }
@@ -88,38 +52,87 @@ func (p *Plugin) finishCaptureToClipboard(m locales.Messages, sess *captureSessi
 		p.notifyToast(m.ShotFailedToast(err.Error()), true)
 		return
 	}
-	if err := p.writeClipboardImage(raw); err != nil {
-		p.notifyToast(m.ShotFailedToast(err.Error()), true)
-		return
-	}
 	cfg := p.currentSettings()
-	if cfg.AutoSave {
-		dst := domain.BuildSaveFilePath(cfg.SaveDir, time.Now())
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
-			_ = os.WriteFile(dst, raw, 0o644)
+	if cfg.EffectiveCopyToClipboard() {
+		if err := p.writeClipboardImage(raw); err != nil {
+			p.notifyToast(m.ShotFailedToast(err.Error()), true)
+			return
 		}
 	}
+	if cfg.ShouldAutoSaveOnFinish() {
+		dst := domain.BuildSaveFilePath(cfg.SaveDir, time.Now())
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
+			_ = os.WriteFile(dst, raw, 0o644) // 可选留档失败不阻塞主交付流程
+		}
+	}
+	if cfg.InsertIntoComposer {
+		p.insertScreenshotIntoComposer(raw)
+	}
 	p.closeCaptureWindow()
-	p.notifyToast(m.ShotCopiedToast(), false)
+	if cfg.EffectiveCopyToClipboard() {
+		p.notifyToast(m.ShotCopiedToast(), false)
+	}
+}
+
+func (p *Plugin) insertScreenshotIntoComposer(raw []byte) {
+	if len(raw) == 0 || p.shellHost == nil || p.shellHost.ApplyComposerDraft == nil {
+		return
+	}
+	tmpDir, err := os.MkdirTemp("", "plume-shot-*")
+	if err != nil {
+		return
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	tmpPath := filepath.Join(tmpDir, "screenshot.png")
+	if err := os.WriteFile(tmpPath, raw, 0o600); err != nil {
+		return
+	}
+	sid := ""
+	if p.app != nil {
+		sid = strings.TrimSpace(p.app.CurrentID)
+	}
+	p.shellHost.ApplyComposerDraft(sid, "", true, []string{tmpPath})
+	if p.shellHost.MainWindow != nil {
+		if mw := p.shellHost.MainWindow(); mw != nil {
+			mw.Show()
+			mw.Focus()
+		}
+	}
 }
 
 func (p *Plugin) downloadCaptureToDesktop(m locales.Messages, sess *captureSession) {
-	raw, _, err := p.exportSessionPNG(sess)
-	if err != nil {
-		p.notifyToast(m.ShotFailedToast(err.Error()), true)
+	if sess == nil || sess.downloading {
 		return
 	}
-	saveDir := p.currentSettings().SaveDir
-	dst := domain.BuildSaveFilePath(saveDir, time.Now())
+	sess.downloading = true
+	sess.toast = nil
+
+	raw, _, err := p.exportSessionPNG(sess)
+	if err != nil {
+		sess.downloading = false
+		sess.toast = &overlayToast{text: m.ShotToastSaveFailed(), detail: err.Error(), failed: true}
+		p.requestRepaint()
+		return
+	}
+	cfg := p.currentSettings()
+	dst := domain.BuildSaveFilePath(cfg.DownloadDir, time.Now())
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		p.notifyToast(m.ShotFailedToast(err.Error()), true)
+		sess.downloading = false
+		sess.toast = &overlayToast{text: m.ShotToastSaveFailed(), detail: err.Error(), failed: true}
+		p.requestRepaint()
 		return
 	}
 	if err := os.WriteFile(dst, raw, 0o644); err != nil {
-		p.notifyToast(m.ShotFailedToast(err.Error()), true)
+		sess.downloading = false
+		sess.toast = &overlayToast{text: m.ShotToastSaveFailed(), detail: err.Error(), failed: true}
+		p.requestRepaint()
 		return
 	}
-	p.closeCaptureWindow()
+	if cfg.EffectiveCopyToClipboard() {
+		_ = p.writeClipboardImage(raw) // 剪贴板为可选附加动作，不覆盖文件已保存成功的事实
+	}
+	sess.downloading = false
+	p.leaveCaptureWithToast(sess, &overlayToast{text: m.ShotToastSaved()}, 3500*time.Millisecond)
 	p.notifyToast(m.ShotSavedToast(filepath.Base(dst)), false)
 }
 

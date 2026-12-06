@@ -124,7 +124,12 @@ func (darwinCapturer) ListWindows(_ context.Context) ([]WindowRect, error) {
 		if !fnCGRectMakeWithDictionaryRepresentation(boundsDict, &r) {
 			continue
 		}
-		if r.Size.Width < 16 || r.Size.Height < 16 {
+		if r.Size.Width < 60 || r.Size.Height < 60 {
+			// 对齐旧版 windows.ts 过滤 1px/极小辅助窗，避免干扰单击整窗高亮
+			continue
+		}
+		title := readCFString(fnCFDictionaryGetValue(dict, keyName))
+		if title == "Plume Screenshot" {
 			continue
 		}
 		x0 := int(math.Round(r.Origin.X))
@@ -133,7 +138,7 @@ func (darwinCapturer) ListWindows(_ context.Context) ([]WindowRect, error) {
 		y1 := int(math.Round(r.Origin.Y + r.Size.Height))
 		out = append(out, WindowRect{
 			ID:     uint64(max(int64(0), readCFInt64(fnCFDictionaryGetValue(dict, keyNumber)))),
-			Title:  readCFString(fnCFDictionaryGetValue(dict, keyName)),
+			Title:  title,
 			Owner:  readCFString(fnCFDictionaryGetValue(dict, keyOwner)),
 			Bounds: image.Rect(x0, y0, x1, y1),
 			Layer:  int(layer),

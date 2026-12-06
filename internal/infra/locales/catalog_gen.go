@@ -26298,3 +26298,553 @@ func SettingsSideChatModelDisabledHint() string {
 func (msgs Messages) SettingsSideChatModelDisabledHint() string {
 	return Catalog.Format(msgs.locale, "settingsSideChatModelDisabledHint", nil)
 }
+
+// AnnotateRedo says "重做 ⇧⌘Z"
+// in the language the app shows.
+func AnnotateRedo() string { return In(i18n.Locale()).AnnotateRedo() }
+
+// AnnotateRedo says "重做 ⇧⌘Z"
+// in the language of msgs.
+func (msgs Messages) AnnotateRedo() string {
+	return Catalog.Format(msgs.locale, "annotateRedo", nil)
+}
+
+// AnnotateUndoShortcut says "撤销 ⌘Z"
+// in the language the app shows.
+func AnnotateUndoShortcut() string { return In(i18n.Locale()).AnnotateUndoShortcut() }
+
+// AnnotateUndoShortcut says "撤销 ⌘Z"
+// in the language of msgs.
+func (msgs Messages) AnnotateUndoShortcut() string {
+	return Catalog.Format(msgs.locale, "annotateUndoShortcut", nil)
+}
+
+// AnnotateDeleteSelected says "删除选中 ⌫"
+// in the language the app shows.
+func AnnotateDeleteSelected() string { return In(i18n.Locale()).AnnotateDeleteSelected() }
+
+// AnnotateDeleteSelected says "删除选中 ⌫"
+// in the language of msgs.
+func (msgs Messages) AnnotateDeleteSelected() string {
+	return Catalog.Format(msgs.locale, "annotateDeleteSelected", nil)
+}
+
+// AnnotateThin says "细"
+// in the language the app shows.
+func AnnotateThin() string { return In(i18n.Locale()).AnnotateThin() }
+
+// AnnotateThin says "细"
+// in the language of msgs.
+func (msgs Messages) AnnotateThin() string {
+	return Catalog.Format(msgs.locale, "annotateThin", nil)
+}
+
+// AnnotateMedium says "中"
+// in the language the app shows.
+func AnnotateMedium() string { return In(i18n.Locale()).AnnotateMedium() }
+
+// AnnotateMedium says "中"
+// in the language of msgs.
+func (msgs Messages) AnnotateMedium() string {
+	return Catalog.Format(msgs.locale, "annotateMedium", nil)
+}
+
+// AnnotateThick says "粗"
+// in the language the app shows.
+func AnnotateThick() string { return In(i18n.Locale()).AnnotateThick() }
+
+// AnnotateThick says "粗"
+// in the language of msgs.
+func (msgs Messages) AnnotateThick() string {
+	return Catalog.Format(msgs.locale, "annotateThick", nil)
+}
+
+// AnnotateWeight says "粗细"
+// in the language the app shows.
+func AnnotateWeight() string { return In(i18n.Locale()).AnnotateWeight() }
+
+// AnnotateWeight says "粗细"
+// in the language of msgs.
+func (msgs Messages) AnnotateWeight() string {
+	return Catalog.Format(msgs.locale, "annotateWeight", nil)
+}
+
+// AnnotateFontSize says "字号"
+// in the language the app shows.
+func AnnotateFontSize() string { return In(i18n.Locale()).AnnotateFontSize() }
+
+// AnnotateFontSize says "字号"
+// in the language of msgs.
+func (msgs Messages) AnnotateFontSize() string {
+	return Catalog.Format(msgs.locale, "annotateFontSize", nil)
+}
+
+// AnnotateStepSize says "标号大小"
+// in the language the app shows.
+func AnnotateStepSize() string { return In(i18n.Locale()).AnnotateStepSize() }
+
+// AnnotateStepSize says "标号大小"
+// in the language of msgs.
+func (msgs Messages) AnnotateStepSize() string {
+	return Catalog.Format(msgs.locale, "annotateStepSize", nil)
+}
+
+// AnnotateMosaicSize says "马赛克大小"
+// in the language the app shows.
+func AnnotateMosaicSize() string { return In(i18n.Locale()).AnnotateMosaicSize() }
+
+// AnnotateMosaicSize says "马赛克大小"
+// in the language of msgs.
+func (msgs Messages) AnnotateMosaicSize() string {
+	return Catalog.Format(msgs.locale, "annotateMosaicSize", nil)
+}
+
+// AnnotateColorRed says "红色"
+// in the language the app shows.
+func AnnotateColorRed() string { return In(i18n.Locale()).AnnotateColorRed() }
+
+// AnnotateColorRed says "红色"
+// in the language of msgs.
+func (msgs Messages) AnnotateColorRed() string {
+	return Catalog.Format(msgs.locale, "annotateColorRed", nil)
+}
+
+// AnnotateColorBlue says "蓝色"
+// in the language the app shows.
+func AnnotateColorBlue() string { return In(i18n.Locale()).AnnotateColorBlue() }
+
+// AnnotateColorBlue says "蓝色"
+// in the language of msgs.
+func (msgs Messages) AnnotateColorBlue() string {
+	return Catalog.Format(msgs.locale, "annotateColorBlue", nil)
+}
+
+// AnnotateColorGreen says "绿色"
+// in the language the app shows.
+func AnnotateColorGreen() string { return In(i18n.Locale()).AnnotateColorGreen() }
+
+// AnnotateColorGreen says "绿色"
+// in the language of msgs.
+func (msgs Messages) AnnotateColorGreen() string {
+	return Catalog.Format(msgs.locale, "annotateColorGreen", nil)
+}
+
+// AnnotateColorYellow says "黄色"
+// in the language the app shows.
+func AnnotateColorYellow() string { return In(i18n.Locale()).AnnotateColorYellow() }
+
+// AnnotateColorYellow says "黄色"
+// in the language of msgs.
+func (msgs Messages) AnnotateColorYellow() string {
+	return Catalog.Format(msgs.locale, "annotateColorYellow", nil)
+}
+
+// AnnotateColorBlack says "黑色"
+// in the language the app shows.
+func AnnotateColorBlack() string { return In(i18n.Locale()).AnnotateColorBlack() }
+
+// AnnotateColorBlack says "黑色"
+// in the language of msgs.
+func (msgs Messages) AnnotateColorBlack() string {
+	return Catalog.Format(msgs.locale, "annotateColorBlack", nil)
+}
+
+// AnnotateBgTransparent says "透明"
+// in the language the app shows.
+func AnnotateBgTransparent() string { return In(i18n.Locale()).AnnotateBgTransparent() }
+
+// AnnotateBgTransparent says "透明"
+// in the language of msgs.
+func (msgs Messages) AnnotateBgTransparent() string {
+	return Catalog.Format(msgs.locale, "annotateBgTransparent", nil)
+}
+
+// AnnotateBgWhite says "白色"
+// in the language the app shows.
+func AnnotateBgWhite() string { return In(i18n.Locale()).AnnotateBgWhite() }
+
+// AnnotateBgWhite says "白色"
+// in the language of msgs.
+func (msgs Messages) AnnotateBgWhite() string {
+	return Catalog.Format(msgs.locale, "annotateBgWhite", nil)
+}
+
+// AnnotateBgBlack says "黑色"
+// in the language the app shows.
+func AnnotateBgBlack() string { return In(i18n.Locale()).AnnotateBgBlack() }
+
+// AnnotateBgBlack says "黑色"
+// in the language of msgs.
+func (msgs Messages) AnnotateBgBlack() string {
+	return Catalog.Format(msgs.locale, "annotateBgBlack", nil)
+}
+
+// AnnotateBgPaleYellow says "浅黄"
+// in the language the app shows.
+func AnnotateBgPaleYellow() string { return In(i18n.Locale()).AnnotateBgPaleYellow() }
+
+// AnnotateBgPaleYellow says "浅黄"
+// in the language of msgs.
+func (msgs Messages) AnnotateBgPaleYellow() string {
+	return Catalog.Format(msgs.locale, "annotateBgPaleYellow", nil)
+}
+
+// ShotSectionShortcut says "快捷键与入口"
+// in the language the app shows.
+func ShotSectionShortcut() string { return In(i18n.Locale()).ShotSectionShortcut() }
+
+// ShotSectionShortcut says "快捷键与入口"
+// in the language of msgs.
+func (msgs Messages) ShotSectionShortcut() string {
+	return Catalog.Format(msgs.locale, "shotSectionShortcut", nil)
+}
+
+// ShotSectionSave says "保存与动作"
+// in the language the app shows.
+func ShotSectionSave() string { return In(i18n.Locale()).ShotSectionSave() }
+
+// ShotSectionSave says "保存与动作"
+// in the language of msgs.
+func (msgs Messages) ShotSectionSave() string {
+	return Catalog.Format(msgs.locale, "shotSectionSave", nil)
+}
+
+// ShotEnableTitle says "启用屏幕截图"
+// in the language the app shows.
+func ShotEnableTitle() string { return In(i18n.Locale()).ShotEnableTitle() }
+
+// ShotEnableTitle says "启用屏幕截图"
+// in the language of msgs.
+func (msgs Messages) ShotEnableTitle() string {
+	return Catalog.Format(msgs.locale, "shotEnableTitle", nil)
+}
+
+// ShotEnableDetail says "关闭后释放全局快捷键，方便使用其他截图工具。"
+// in the language the app shows.
+func ShotEnableDetail() string { return In(i18n.Locale()).ShotEnableDetail() }
+
+// ShotEnableDetail says "关闭后释放全局快捷键，方便使用其他截图工具。"
+// in the language of msgs.
+func (msgs Messages) ShotEnableDetail() string {
+	return Catalog.Format(msgs.locale, "shotEnableDetail", nil)
+}
+
+// ShotShortcutPress says "点击设置快捷键"
+// in the language the app shows.
+func ShotShortcutPress() string { return In(i18n.Locale()).ShotShortcutPress() }
+
+// ShotShortcutPress says "点击设置快捷键"
+// in the language of msgs.
+func (msgs Messages) ShotShortcutPress() string {
+	return Catalog.Format(msgs.locale, "shotShortcutPress", nil)
+}
+
+// ShotShortcutPressHint says "请按下快捷键…"
+// in the language the app shows.
+func ShotShortcutPressHint() string { return In(i18n.Locale()).ShotShortcutPressHint() }
+
+// ShotShortcutPressHint says "请按下快捷键…"
+// in the language of msgs.
+func (msgs Messages) ShotShortcutPressHint() string {
+	return Catalog.Format(msgs.locale, "shotShortcutPressHint", nil)
+}
+
+// ShotShortcutClear says "清除"
+// in the language the app shows.
+func ShotShortcutClear() string { return In(i18n.Locale()).ShotShortcutClear() }
+
+// ShotShortcutClear says "清除"
+// in the language of msgs.
+func (msgs Messages) ShotShortcutClear() string {
+	return Catalog.Format(msgs.locale, "shotShortcutClear", nil)
+}
+
+// ShotShortcutTaken says "这组快捷键被别的程序占用了，换一组试试。"
+// in the language the app shows.
+func ShotShortcutTaken() string { return In(i18n.Locale()).ShotShortcutTaken() }
+
+// ShotShortcutTaken says "这组快捷键被别的程序占用了，换一组试试。"
+// in the language of msgs.
+func (msgs Messages) ShotShortcutTaken() string {
+	return Catalog.Format(msgs.locale, "shotShortcutTaken", nil)
+}
+
+// ShotShortcutInvalid says "这组快捷键不能用作全局快捷键，换一组试试。"
+// in the language the app shows.
+func ShotShortcutInvalid() string { return In(i18n.Locale()).ShotShortcutInvalid() }
+
+// ShotShortcutInvalid says "这组快捷键不能用作全局快捷键，换一组试试。"
+// in the language of msgs.
+func (msgs Messages) ShotShortcutInvalid() string {
+	return Catalog.Format(msgs.locale, "shotShortcutInvalid", nil)
+}
+
+// ShotTestTitle says "测试截图"
+// in the language the app shows.
+func ShotTestTitle() string { return In(i18n.Locale()).ShotTestTitle() }
+
+// ShotTestTitle says "测试截图"
+// in the language of msgs.
+func (msgs Messages) ShotTestTitle() string {
+	return Catalog.Format(msgs.locale, "shotTestTitle", nil)
+}
+
+// ShotTestDetail says "立即触发一次屏幕区域截图"
+// in the language the app shows.
+func ShotTestDetail() string { return In(i18n.Locale()).ShotTestDetail() }
+
+// ShotTestDetail says "立即触发一次屏幕区域截图"
+// in the language of msgs.
+func (msgs Messages) ShotTestDetail() string {
+	return Catalog.Format(msgs.locale, "shotTestDetail", nil)
+}
+
+// ShotSaveLocationTitle says "截图保存位置"
+// in the language the app shows.
+func ShotSaveLocationTitle() string { return In(i18n.Locale()).ShotSaveLocationTitle() }
+
+// ShotSaveLocationTitle says "截图保存位置"
+// in the language of msgs.
+func (msgs Messages) ShotSaveLocationTitle() string {
+	return Catalog.Format(msgs.locale, "shotSaveLocationTitle", nil)
+}
+
+// ShotSaveLocationEmpty says "未指定目录（仅保留在内存与剪贴板中，不占用磁盘文件）"
+// in the language the app shows.
+func ShotSaveLocationEmpty() string { return In(i18n.Locale()).ShotSaveLocationEmpty() }
+
+// ShotSaveLocationEmpty says "未指定目录（仅保留在内存与剪贴板中，不占用磁盘文件）"
+// in the language of msgs.
+func (msgs Messages) ShotSaveLocationEmpty() string {
+	return Catalog.Format(msgs.locale, "shotSaveLocationEmpty", nil)
+}
+
+// ShotSaveLocationTo says "已保存至: {path}"
+// in the language the app shows.
+func ShotSaveLocationTo(path string) string { return In(i18n.Locale()).ShotSaveLocationTo(path) }
+
+// ShotSaveLocationTo says "已保存至: {path}"
+// in the language of msgs.
+func (msgs Messages) ShotSaveLocationTo(path string) string {
+	return Catalog.Format(msgs.locale, "shotSaveLocationTo", map[string]any{"path": path})
+}
+
+// ShotChooseSaveDir says "选择保存目录"
+// in the language the app shows.
+func ShotChooseSaveDir() string { return In(i18n.Locale()).ShotChooseSaveDir() }
+
+// ShotChooseSaveDir says "选择保存目录"
+// in the language of msgs.
+func (msgs Messages) ShotChooseSaveDir() string {
+	return Catalog.Format(msgs.locale, "shotChooseSaveDir", nil)
+}
+
+// ShotChangeDir says "更改目录"
+// in the language the app shows.
+func ShotChangeDir() string { return In(i18n.Locale()).ShotChangeDir() }
+
+// ShotChangeDir says "更改目录"
+// in the language of msgs.
+func (msgs Messages) ShotChangeDir() string {
+	return Catalog.Format(msgs.locale, "shotChangeDir", nil)
+}
+
+// ShotDownloadDirTitle says "下载截图保存到"
+// in the language the app shows.
+func ShotDownloadDirTitle() string { return In(i18n.Locale()).ShotDownloadDirTitle() }
+
+// ShotDownloadDirTitle says "下载截图保存到"
+// in the language of msgs.
+func (msgs Messages) ShotDownloadDirTitle() string {
+	return Catalog.Format(msgs.locale, "shotDownloadDirTitle", nil)
+}
+
+// ShotDownloadDirTo says "截图工具栏的「下载」按钮会存到: {path}"
+// in the language the app shows.
+func ShotDownloadDirTo(path string) string { return In(i18n.Locale()).ShotDownloadDirTo(path) }
+
+// ShotDownloadDirTo says "截图工具栏的「下载」按钮会存到: {path}"
+// in the language of msgs.
+func (msgs Messages) ShotDownloadDirTo(path string) string {
+	return Catalog.Format(msgs.locale, "shotDownloadDirTo", map[string]any{"path": path})
+}
+
+// ShotDownloadDirDesktop says "截图工具栏的「下载」按钮会存到系统桌面"
+// in the language the app shows.
+func ShotDownloadDirDesktop() string { return In(i18n.Locale()).ShotDownloadDirDesktop() }
+
+// ShotDownloadDirDesktop says "截图工具栏的「下载」按钮会存到系统桌面"
+// in the language of msgs.
+func (msgs Messages) ShotDownloadDirDesktop() string {
+	return Catalog.Format(msgs.locale, "shotDownloadDirDesktop", nil)
+}
+
+// ShotChooseDownloadDir says "选择下载目录"
+// in the language the app shows.
+func ShotChooseDownloadDir() string { return In(i18n.Locale()).ShotChooseDownloadDir() }
+
+// ShotChooseDownloadDir says "选择下载目录"
+// in the language of msgs.
+func (msgs Messages) ShotChooseDownloadDir() string {
+	return Catalog.Format(msgs.locale, "shotChooseDownloadDir", nil)
+}
+
+// ShotOpenEditorTitle says "截图后打开图片编辑/标注"
+// in the language the app shows.
+func ShotOpenEditorTitle() string { return In(i18n.Locale()).ShotOpenEditorTitle() }
+
+// ShotOpenEditorTitle says "截图后打开图片编辑/标注"
+// in the language of msgs.
+func (msgs Messages) ShotOpenEditorTitle() string {
+	return Catalog.Format(msgs.locale, "shotOpenEditorTitle", nil)
+}
+
+// ShotOpenEditorDetail says "截取屏幕后立即打开图片标注工具，支持箭头、矩形、文字和画笔"
+// in the language the app shows.
+func ShotOpenEditorDetail() string { return In(i18n.Locale()).ShotOpenEditorDetail() }
+
+// ShotOpenEditorDetail says "截取屏幕后立即打开图片标注工具，支持箭头、矩形、文字和画笔"
+// in the language of msgs.
+func (msgs Messages) ShotOpenEditorDetail() string {
+	return Catalog.Format(msgs.locale, "shotOpenEditorDetail", nil)
+}
+
+// ShotAutoInsertTitle says "自动插入到对话框"
+// in the language the app shows.
+func ShotAutoInsertTitle() string { return In(i18n.Locale()).ShotAutoInsertTitle() }
+
+// ShotAutoInsertTitle says "自动插入到对话框"
+// in the language of msgs.
+func (msgs Messages) ShotAutoInsertTitle() string {
+	return Catalog.Format(msgs.locale, "shotAutoInsertTitle", nil)
+}
+
+// ShotAutoInsertDetail says "截图完成后将截图作为图片附件添加到当前的对话输入框（默认关闭）"
+// in the language the app shows.
+func ShotAutoInsertDetail() string { return In(i18n.Locale()).ShotAutoInsertDetail() }
+
+// ShotAutoInsertDetail says "截图完成后将截图作为图片附件添加到当前的对话输入框（默认关闭）"
+// in the language of msgs.
+func (msgs Messages) ShotAutoInsertDetail() string {
+	return Catalog.Format(msgs.locale, "shotAutoInsertDetail", nil)
+}
+
+// ShotCopyOnDoneTitle says "完成编辑后复制到剪贴板"
+// in the language the app shows.
+func ShotCopyOnDoneTitle() string { return In(i18n.Locale()).ShotCopyOnDoneTitle() }
+
+// ShotCopyOnDoneTitle says "完成编辑后复制到剪贴板"
+// in the language of msgs.
+func (msgs Messages) ShotCopyOnDoneTitle() string {
+	return Catalog.Format(msgs.locale, "shotCopyOnDoneTitle", nil)
+}
+
+// ShotCopyOnDoneDetail says "点击完成/保存标注时将图片写入系统剪贴板，方便随时 ⌘V 粘贴到其他应用"
+// in the language the app shows.
+func ShotCopyOnDoneDetail() string { return In(i18n.Locale()).ShotCopyOnDoneDetail() }
+
+// ShotCopyOnDoneDetail says "点击完成/保存标注时将图片写入系统剪贴板，方便随时 ⌘V 粘贴到其他应用"
+// in the language of msgs.
+func (msgs Messages) ShotCopyOnDoneDetail() string {
+	return Catalog.Format(msgs.locale, "shotCopyOnDoneDetail", nil)
+}
+
+// ShotLoupeCoord says "坐标"
+// in the language the app shows.
+func ShotLoupeCoord() string { return In(i18n.Locale()).ShotLoupeCoord() }
+
+// ShotLoupeCoord says "坐标"
+// in the language of msgs.
+func (msgs Messages) ShotLoupeCoord() string {
+	return Catalog.Format(msgs.locale, "shotLoupeCoord", nil)
+}
+
+// ShotLoupeColor says "色值"
+// in the language the app shows.
+func ShotLoupeColor() string { return In(i18n.Locale()).ShotLoupeColor() }
+
+// ShotLoupeColor says "色值"
+// in the language of msgs.
+func (msgs Messages) ShotLoupeColor() string {
+	return Catalog.Format(msgs.locale, "shotLoupeColor", nil)
+}
+
+// ShotLoupeCopyHint says "按 ⌘C 复制色值"
+// in the language the app shows.
+func ShotLoupeCopyHint() string { return In(i18n.Locale()).ShotLoupeCopyHint() }
+
+// ShotLoupeCopyHint says "按 ⌘C 复制色值"
+// in the language of msgs.
+func (msgs Messages) ShotLoupeCopyHint() string {
+	return Catalog.Format(msgs.locale, "shotLoupeCopyHint", nil)
+}
+
+// ShotLoupeCopied says "已复制"
+// in the language the app shows.
+func ShotLoupeCopied() string { return In(i18n.Locale()).ShotLoupeCopied() }
+
+// ShotLoupeCopied says "已复制"
+// in the language of msgs.
+func (msgs Messages) ShotLoupeCopied() string {
+	return Catalog.Format(msgs.locale, "shotLoupeCopied", nil)
+}
+
+// ShotToastColorCopied says "已复制色值"
+// in the language the app shows.
+func ShotToastColorCopied() string { return In(i18n.Locale()).ShotToastColorCopied() }
+
+// ShotToastColorCopied says "已复制色值"
+// in the language of msgs.
+func (msgs Messages) ShotToastColorCopied() string {
+	return Catalog.Format(msgs.locale, "shotToastColorCopied", nil)
+}
+
+// ShotToastSaved says "已保存"
+// in the language the app shows.
+func ShotToastSaved() string { return In(i18n.Locale()).ShotToastSaved() }
+
+// ShotToastSaved says "已保存"
+// in the language of msgs.
+func (msgs Messages) ShotToastSaved() string {
+	return Catalog.Format(msgs.locale, "shotToastSaved", nil)
+}
+
+// ShotToastSaveFailed says "保存失败"
+// in the language the app shows.
+func ShotToastSaveFailed() string { return In(i18n.Locale()).ShotToastSaveFailed() }
+
+// ShotToastSaveFailed says "保存失败"
+// in the language of msgs.
+func (msgs Messages) ShotToastSaveFailed() string {
+	return Catalog.Format(msgs.locale, "shotToastSaveFailed", nil)
+}
+
+// ShotPinnedClose says "关闭置顶截图"
+// in the language the app shows.
+func ShotPinnedClose() string { return In(i18n.Locale()).ShotPinnedClose() }
+
+// ShotPinnedClose says "关闭置顶截图"
+// in the language of msgs.
+func (msgs Messages) ShotPinnedClose() string {
+	return Catalog.Format(msgs.locale, "shotPinnedClose", nil)
+}
+
+// ShotActionDownloadTip says "下载截图"
+// in the language the app shows.
+func ShotActionDownloadTip() string { return In(i18n.Locale()).ShotActionDownloadTip() }
+
+// ShotActionDownloadTip says "下载截图"
+// in the language of msgs.
+func (msgs Messages) ShotActionDownloadTip() string {
+	return Catalog.Format(msgs.locale, "shotActionDownloadTip", nil)
+}
+
+// ShotActionPinTip says "置顶在桌面"
+// in the language the app shows.
+func ShotActionPinTip() string { return In(i18n.Locale()).ShotActionPinTip() }
+
+// ShotActionPinTip says "置顶在桌面"
+// in the language of msgs.
+func (msgs Messages) ShotActionPinTip() string {
+	return Catalog.Format(msgs.locale, "shotActionPinTip", nil)
+}
