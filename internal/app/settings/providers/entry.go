@@ -62,10 +62,6 @@ func BootstrapProvidersAndGateway(a *state.App, h *Host) error {
 	return (&view{App: a, host: h.orEmpty()}).bootstrapProvidersAndGateway()
 }
 
-func BuildImageModelPreference(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildImageModelPreference(c, p)
-}
-
 func BuildLegacyPlumeImportDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette, m locales.Messages) {
 	(&view{App: a, host: h.orEmpty()}).buildLegacyPlumeImportDialog(c, p, m)
 }

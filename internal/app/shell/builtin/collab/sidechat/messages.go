@@ -172,15 +172,6 @@ func (t sideMessages) QueueOpenLabel() string {
 	return t.pick("在侧边聊天中打开", "Open in side chat")
 }
 
-func (t sideMessages) SettingsModelLabel() string {
-	return t.pick("侧边聊天默认模型", "Default model for side chats")
-}
-func (t sideMessages) SettingsModelHint() string {
-	return t.pick("用于新的侧边聊天，留空则跟随主会话。", "Used by every new side chat; follows the main session when unset.")
-}
-func (t sideMessages) SettingsModelFollowMain() string {
-	return t.pick("跟随主会话", "Follow the main session")
-}
 func (t sideMessages) SettingsConfirmCloseLabel() string {
 	return t.pick("关闭标签前确认", "Confirm before closing tab")
 }

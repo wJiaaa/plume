@@ -20,7 +20,7 @@ type SettingsUIState struct {
 	SettingsSection               SettingsSectionID
 	SettingsScroll                ui.ScrollState
 	SettingsGeneralActive         bool
-	SettingsGeneralTitleModel     any // 惰性持有 *state/kit/modelpicker.State，经 modelpicker.StateFor 访问
+	SettingsDefaultModels         any // 惰性持有 *settings/dialog/defaultmodels.State，经 defaultmodels.StateFor 访问
 	SettingsPersonalization       any // 惰性持有 *settings/dialog/personalization.State，经 StateFor 强类型访问
 	SettingsPersonalizationActive bool
 	SettingsCommands              any // 惰性持有 *settings/commands.State，经 settings/commands.StateFor 强类型访问
@@ -68,6 +68,7 @@ const (
 	SecGeneral         SettingsSectionID = "general"         // 常规与项目配置层
 	SecPersonalization SettingsSectionID = "personalization" // 个性化（全局指令、语气、身份预设）
 	SecModels          SettingsSectionID = "models"          // 模型与供应商
+	SecDefaultModels   SettingsSectionID = "default-models"  // 默认模型（对话、生图、标题、记忆与侧边聊天）
 	SecAgents          SettingsSectionID = "agents"          // 智能体与子智能体配置
 	SecCommands        SettingsSectionID = "commands"        // 自定义斜杠命令
 	SecPlugins         SettingsSectionID = "plugins"         // 内置与外部插件管理
@@ -365,6 +366,7 @@ var SettingsNavGroups = []SettingsNavGroup{
 		{ID: SecGeneral, Label: func(m locales.Messages) string { return m.SettingsNavGeneral() }, Icon: icons.Settings2},
 		{ID: SecAppearance, Label: func(m locales.Messages) string { return m.SettingsNavAppearance() }, Icon: icons.Palette},
 		{ID: SecModels, Label: func(m locales.Messages) string { return m.SettingsNavModels() }, Icon: icons.Layers},
+		{ID: SecDefaultModels, Label: func(m locales.Messages) string { return m.SettingsNavDefaultModels() }, Icon: icons.Sliders},
 		{ID: SecPersonalization, Label: func(m locales.Messages) string { return m.SettingsNavPersonalization() }, Icon: icons.Sparkles},
 		{ID: SecMemory, Label: func(m locales.Messages) string { return m.SettingsNavMemory() }, Icon: icons.Brain},
 	}},

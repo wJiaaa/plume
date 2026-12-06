@@ -1,19 +1,20 @@
-// settings_general.go 渲染通用偏好页（界面语言、开机启动、思考深度、权限与重试策略）。
+// settings_general.go 渲染常规偏好页（界面语言、开机启动、思考深度、权限与「以后不再问」永久授权清单）。
 package dialog
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -86,9 +87,6 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				a.SavePreferences()
 			})
 		})
-		if a.Prefs.AutoTitleEnabled() {
-			a.buildTitleModelRow(c, p, m)
-		}
 		kit.SettingsRow(c, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), p, func() {
 			cur := a.Prefs.ResolvedThinkingEffort()
 			curLabel := ""
@@ -237,10 +235,6 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 		})
 	})
 
-	if len(setproviders.ImageModels(a.App)) > 0 {
-		setproviders.BuildImageModelPreference(a.App, a.host.Providers, c, p)
-	}
-
 	a.buildRetrySettingsSection(c, p, m)
 
 	kit.SettingsSectionBlock(c, m.SettingsGeneralDesktopGroup(), p, func() {
@@ -270,64 +264,83 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 	})
 }
 
-func (a *view) titleModelPickerState() *modelpicker.State {
-	return modelpicker.StateFor(&a.Settings.SettingsGeneralTitleModel)
+func formatAlwaysAllowSubject(m locales.Messages, grant agent.AlwaysAllowGrant) string {
+	if rest, ok := strings.CutPrefix(grant.Subject, "read:"); ok {
+		return m.SettingsAlwaysAllowRead(rest)
+	}
+	if rest, ok := strings.CutPrefix(grant.Subject, "write:"); ok {
+		return m.SettingsAlwaysAllowWrite(rest)
+	}
+	if rest, ok := strings.CutPrefix(grant.Subject, "bash:"); ok {
+		return m.SettingsAlwaysAllowBash(rest)
+	}
+	return grant.Subject
 }
 
-func (a *view) deactivateGeneralSettings() {
-	if a.Settings.SettingsGeneralTitleModel != nil {
-		a.titleModelPickerState().Close()
+func formatAlwaysAllowOwner(m locales.Messages, plugin string) string {
+	switch plugin {
+	case "":
+		return m.SettingsAlwaysAllowCore()
+	case "plume.tools":
+		return m.SettingsAlwaysAllowTools()
+	default:
+		return plugin
 	}
 }
 
-func (a *view) composerModelPickerOptions() []modelpicker.Option {
-	opts := make([]modelpicker.Option, 0, len(a.Models))
-	for _, mdl := range a.Models {
-		id := strings.TrimSpace(mdl.Id)
-		if id == "" {
-			continue
+func (a *view) buildAlwaysAllowRow(c *ui.Context, p theme.Palette, m locales.Messages) {
+	grants := a.RT.AlwaysAllow.List()
+	detail := m.SettingsAlwaysAllowEmpty()
+	if len(grants) > 0 {
+		detail = m.SettingsAlwaysAllowDetail()
+	}
+
+	ui.Column(c.Key("set-always-allow")).FillWidth().Padding(14, 16).Gap(10).Children(func() {
+		ui.Row(c).FillWidth().Wrap().GapX(16).GapY(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(3).Children(func() {
+				ui.Text(c, m.SettingsAlwaysAllowTitle()).FontSize(13.5).FontWeight(500).TextColor(p.Ink)
+				ui.Text(c, detail).FontSize(11.5).TextColor(p.InkFaint).Selectable()
+			})
+			if len(grants) > 0 {
+				action.Button(c, p, action.ButtonSpec{
+					Key:   "set-always-allow-clear",
+					Label: m.SettingsAlwaysAllowClear(),
+					Tone:  action.ToneGhost,
+					Size:  action.SizeSM,
+					OnClick: func() {
+						if err := a.RT.AlwaysAllow.Clear(); err != nil {
+							a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+						}
+					},
+				})
+			}
+		})
+
+		if len(grants) > 0 {
+			ui.Column(c).FillWidth().Dividers(1, p.LineSoft).Children(func() {
+				for idx, item := range grants {
+					grant := item
+					owner := formatAlwaysAllowOwner(m, grant.Plugin)
+					what := formatAlwaysAllowSubject(m, grant)
+					ui.Row(c.Key(fmt.Sprintf("set-aa-item-%d", idx))).FillWidth().Wrap().Padding(8, 0).GapX(12).GapY(6).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(2).Children(func() {
+							ui.Text(c, what).Font("monospace").FontSize(12).TextColor(p.Ink).Selectable()
+							ui.Text(c, owner).FontSize(11).TextColor(p.InkFaint)
+						})
+						action.Button(c, p, action.ButtonSpec{
+							Key:   fmt.Sprintf("set-aa-revoke-%d", idx),
+							Label: m.SettingsAlwaysAllowRevoke(),
+							Tone:  action.ToneGhost,
+							Size:  action.SizeSM,
+							OnClick: func() {
+								if err := a.RT.AlwaysAllow.Revoke(grant); err != nil {
+									a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+								}
+							},
+						})
+					})
+				}
+			})
 		}
-		opts = append(opts, modelpicker.Option{
-			ID:       id,
-			ModelID:  strings.TrimSpace(mdl.ModelID),
-			Name:     strings.TrimSpace(mdl.Name),
-			Provider: strings.TrimSpace(mdl.Provider),
-			Window:   strings.TrimSpace(mdl.Window),
-		})
-	}
-	return opts
-}
-
-func (a *view) buildTitleModelRow(c *ui.Context, p theme.Palette, m locales.Messages) {
-	chosen := strings.TrimSpace(a.Prefs.TitleModel)
-	kit.SettingsRow(c, m.SettingsTitleModel(), m.SettingsTitleModelDesc(), p, func() {
-		modelpicker.BuildTrigger(c, p, a.titleModelPickerState(), modelpicker.TriggerSpec{
-			Key:                "set-title-model",
-			Label:              m.SettingsTitleModel(),
-			SelectedID:         chosen,
-			Options:            a.composerModelPickerOptions(),
-			FollowDefaultLabel: m.SettingsTitleModelFollow(),
-			Width:              220,
-		})
-	})
-}
-
-func (a *view) buildGeneralSettingsOverlays(c *ui.Context, p theme.Palette) {
-	st := a.titleModelPickerState()
-	if !st.Open {
-		return
-	}
-	m := locales.In(c.Locale())
-	modelpicker.BuildPopover(c, p, st, modelpicker.Spec{
-		Key:                "general-title-model-popover",
-		Label:              m.SettingsTitleModel(),
-		SelectedID:         strings.TrimSpace(a.Prefs.TitleModel),
-		Options:            a.composerModelPickerOptions(),
-		FollowDefaultLabel: m.SettingsTitleModelFollow(),
-		Reduced:            a.ReduceMotion(c),
-		OnSelect: func(modelID string) {
-			a.Prefs.TitleModel = strings.TrimSpace(modelID)
-			a.SavePreferences()
-		},
 	})
 }

@@ -281,42 +281,18 @@ func queueItemToPendingAttachments(item session.QueueItem) []state.PendingAttach
 
 // --- SettingsContributor ---
 
-// BuildSettingsBody 在「设置 › 插件 › 侧边聊天」中渲染默认模型选择器、关标签确认开关与快捷入口说明。
+// BuildSettingsBody 在「设置 › 插件 › 侧边聊天」中渲染关标签确认开关与快捷入口说明。
 func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
 	if c == nil {
 		return
 	}
 	tr := msgFor(c, m)
-	curModel := p.prefs.DefaultModelID
 	confirmClose := p.prefs.confirmCloseEnabled()
-	menuOpen := p.settingsModelOpen
 	reduced := p.app != nil && p.app.ReduceMotion(c)
 
 	ui.Column(c.Key("sidechat-settings")).FillWidth().Gap(theme.Space12).Children(func() {
-		// 1. 侧边聊天默认模型。
-		ui.Row(c.Key("sidechat-settings-model-row")).FillWidth().Wrap().AlignItems(ui.Center).GapX(theme.Space10).GapY(theme.Space8).Children(func() {
-			ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space2).Children(func() {
-				ui.Text(c, tr.SettingsModelLabel()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
-				ui.Text(c, tr.SettingsModelHint()).FontSize(theme.FontLabel).TextColor(pal.InkFaint)
-			})
-			form.Select(c, pal, form.SelectSpec{
-				Key:    "sidechat-settings-model-select",
-				Label:  tr.SettingsModelLabel(),
-				Value:  p.modelDisplayLabel(curModel, tr.SettingsModelFollowMain()),
-				Width:  200,
-				Height: theme.HeightMD,
-				Open:   menuOpen,
-				Anchor: &p.settingsModelBtn,
-				OnClick: func() {
-					p.settingsModelOpen = !p.settingsModelOpen
-					c.Invalidate()
-				},
-			})
-		})
-
-		// 2. 关闭标签前确认开关。
-		ui.Row(c.Key("sidechat-settings-confirm-row")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).
-			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
+		// 1. 关闭标签前确认开关。
+		ui.Row(c.Key("sidechat-settings-confirm-row")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
 				ui.Text(c, tr.SettingsConfirmCloseLabel()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
 				ui.Text(c, tr.SettingsConfirmCloseHint()).FontSize(theme.FontLabel).TextColor(pal.InkFaint)
@@ -328,7 +304,7 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 			})
 		})
 
-		// 3. 快捷键提示。
+		// 2. 快捷键提示。
 		ui.Row(c.Key("sidechat-settings-shortcuts")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Wrap().
 			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
 			ui.Text(c, tr.SettingsShortcutsLabel()).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(pal.InkMuted)
@@ -336,34 +312,6 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 			buildKeycapHint(c, pal, tr.SettingsShortcutBtw(), "/btw")
 		})
 	})
-}
-
-// HasSettingsOverlay 报告侧边聊天设置页默认模型下拉框当前是否展开（用于宿主 Esc 拦截与外侧点击屏蔽）。
-func (p *Plugin) HasSettingsOverlay() bool {
-	return p.settingsModelOpen
-}
-
-// BuildSettingsOverlays 在设置模态框顶层 Overlay 渲染侧边聊天默认模型选择器弹层。
-func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil || !p.HasSettingsOverlay() {
-		return
-	}
-	tr := msgFor(c, m)
-	curModel := p.prefs.DefaultModelID
-	p.buildModelPickerPopover(c, pal, "sidechat-settings-model-pop", p.settingsModelBtn, curModel, tr.SettingsModelFollowMain(), func(id string) {
-		p.prefs.DefaultModelID = id
-		p.settingsModelOpen = false
-		p.savePrefs()
-		c.Invalidate()
-	}, func() {
-		p.settingsModelOpen = false
-		c.Invalidate()
-	})
-}
-
-// ResetSettingsOverlays 在设置窗关闭或切换页签时收起侧边聊天设置页全部瞬态浮层。
-func (p *Plugin) ResetSettingsOverlays() {
-	p.settingsModelOpen = false
 }
 
 func buildKeycapHint(c *ui.Context, pal theme.Palette, label, keys string) {

@@ -278,6 +278,25 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 			}
 		})
 
+		t.Run("default_models", func(t *testing.T) {
+			app := newNarrowSettingsApp(t)
+			app.Models = []state.ComposerModel{
+				{Id: "magpie/claude-opus-4-6", ModelID: "claude-opus-4-6", Name: "Claude Opus 4.6", Provider: "Magpie", Window: "200K"},
+				{Id: "magpie/gpt-5.4", ModelID: "gpt-5.4", Name: "GPT-5.4", Provider: "Magpie", Window: "400K"},
+			}
+			tester, dlg := renderSettingsAt(t, app, state.SecDefaultModels, w, h)
+			for _, label := range []string{"默认对话模型", "自动标题模型"} {
+				title, ok := tester.Find(label)
+				if !ok {
+					t.Fatalf("%dx%d 默认模型页缺少标题 %q", w, h, label)
+				}
+				if title.W < 60 || title.H > 32 {
+					t.Fatalf("%dx%d 默认模型页标题 %q 被挤成竖排：title=%#v", w, h, label, title)
+				}
+				assertInsideRight(t, label, findControlByLabel(t, tester, label), dlg)
+			}
+		})
+
 		t.Run("archived", func(t *testing.T) {
 			app := newNarrowSettingsApp(t)
 			tester, dlg := renderSettingsAt(t, app, state.SecArchived, w, h)
@@ -321,8 +340,11 @@ func TestSettingsGeneralCustomThinkingEffortPreservedAndResettable(t *testing.T)
 func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 	t.Run("en_760", func(t *testing.T) {
 		m := locales.In("en")
-		for _, sec := range []state.SettingsSectionID{state.SecGeneral, state.SecAbout, state.SecModels} {
+		for _, sec := range []state.SettingsSectionID{state.SecGeneral, state.SecAbout, state.SecModels, state.SecDefaultModels} {
 			app := newNarrowSettingsApp(t)
+			app.Models = []state.ComposerModel{
+				{Id: "magpie/claude-opus-4-6", ModelID: "claude-opus-4-6", Name: "Claude Opus 4.6", Provider: "Magpie", Window: "200K"},
+			}
 			tester, dlg := renderSettingsInLocale(t, app, sec, "en", 760, 640)
 			switch sec {
 			case state.SecGeneral:
@@ -345,6 +367,12 @@ func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 					}
 					assertInsideRight(t, "en API/"+label, r, dlg)
 				}
+			case state.SecDefaultModels:
+				title, ok := tester.Find(m.SettingsDefaultChatModelTitle())
+				if !ok || title.W < 80 || title.H > 36 {
+					t.Fatalf("en 760x640 default chat model title crushed: ok=%v rect=%#v", ok, title)
+				}
+				assertInsideRight(t, "en default chat select", findControlByLabel(t, tester, m.SettingsDefaultChatModelTitle()), dlg)
 			}
 		}
 	})

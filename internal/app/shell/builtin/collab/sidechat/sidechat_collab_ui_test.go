@@ -256,33 +256,28 @@ func TestBtwSelectionQuoteQueueTransferAndSettingsForm(t *testing.T) {
 		t.Fatalf("expected queue item + 2 attachments moved to earliest side tab %s, got %+v", firstTabSideID, lastSent)
 	}
 
-	// 4. SettingsContributor 渲染默认模型选择与关标签确认开关并落盘。
+	// 4. SettingsContributor 仅渲染关标签确认开关与快捷键（默认模型已归入「设置 › 默认模型」），
+	// 且通过 SetDefaultModelID 写入的默认模型可正确落盘并在运行期生效。
 	dark := false
 	settingsTester := ui.NewTester(func(c *ui.Context) {
 		p := theme.Compute(dark, ui.RGB(59, 130, 246), 1.0)
 		p.Reduced = true
 		mEn := locales.In("en")
 		h.plugin.BuildSettingsBody(c, p, mEn)
-		h.plugin.BuildSettingsOverlays(c, p, mEn)
 	}, 600, 320)
 	settingsTester.SetLocale("en")
 	settingsTester.Frame()
-	if !settingsTester.HasText("Default model for side chats") || !settingsTester.HasText("Confirm before closing tab") {
-		t.Fatalf("expected bilingual English settings labels, texts=%q", settingsTester.Texts())
+	if !settingsTester.HasText("Confirm before closing tab") {
+		t.Fatalf("expected bilingual English settings label, texts=%q", settingsTester.Texts())
 	}
-	if err := settingsTester.Click("Follow the main session"); err != nil {
-		t.Fatalf("click settings model dropdown failed: %v", err)
+	if settingsTester.HasText("Default model for side chats") {
+		t.Fatalf("sidechat plugin settings should no longer duplicate model selector, texts=%q", settingsTester.Texts())
 	}
-	settingsTester.Frame()
-	if !h.plugin.HasSettingsOverlay() {
-		t.Fatal("expected HasSettingsOverlay()=true while model picker popover is open")
+	if err := h.plugin.SetDefaultModelID("gpt-5"); err != nil {
+		t.Fatalf("SetDefaultModelID failed: %v", err)
 	}
-	if err := settingsTester.Click("GPT-5"); err != nil {
-		t.Fatalf("select GPT-5 in settings failed: %v", err)
-	}
-	settingsTester.Frame()
-	if h.plugin.HasSettingsOverlay() {
-		t.Fatal("expected HasSettingsOverlay()=false after selecting model")
+	if got := h.plugin.DefaultModelID(); got != "gpt-5" {
+		t.Fatalf("expected DefaultModelID=gpt-5, got %q", got)
 	}
 	if !strings.Contains(string(h.host.prefs.raw), `"defaultModelId":"gpt-5"`) {
 		t.Fatalf("expected defaultModelId=gpt-5 persisted, raw=%s", string(h.host.prefs.raw))

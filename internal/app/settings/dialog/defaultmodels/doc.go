@@ -1,0 +1,147 @@
+// Package defaultmodels 实现「设置 › 默认模型」独立设置页，
+// 集中管理默认对话模型、默认生图模型、自动标题模型、记忆整理模型与侧边聊天默认模型，
+// 统一复用共享 modelpicker 弹层，零 *state.App 与业务壳层耦合。
+package defaultmodels
+
+import "plume/internal/app/state/kit/modelpicker"
+
+// Slot 标识当前页 5 个默认模型选择器各自的逻辑槽位。
+type Slot string
+
+const (
+	SlotNone     Slot = ""
+	SlotChat     Slot = "chat"
+	SlotImage    Slot = "image"
+	SlotTitle    Slot = "title"
+	SlotMemory   Slot = "memory"
+	SlotSideChat Slot = "sidechat"
+)
+
+// Host 定义「设置 › 默认模型」页读取各场景默认模型与回写持久化的最小宿主契约。
+type Host struct {
+	ChatModels  []modelpicker.Option
+	ImageModels []modelpicker.Option
+
+	DefaultChatModel   string // 当前生效或已保存的全局默认对话模型 ID
+	DefaultImageModel  string // 已保存的默认生图模型 ID（空串表示自动）
+	EffectiveImageHint string // 自动模式下实际命中的生图模型名称（可选）
+	TitleModel         string // 自动标题模型 ID（空串表示跟随当前会话模型）
+	AutoTitleEnabled   bool   // 常规页自动生成会话标题开关状态
+	MemoryModel        string // 记忆整理模型 ID（空串表示跟随默认模型）
+	MemoryAvailable    bool   // 长期记忆存储是否就绪
+	MemoryAutoEnabled  bool   // 项目记忆与后台自动整理开关是否均开启
+	SideChatModel      string // 侧边聊天默认模型 ID（空串表示跟随主会话）
+	SideChatEnabled    bool   // 内置侧边聊天插件是否处于启用态
+
+	Reduced bool
+
+	OnSelectChatModel     func(modelID string)
+	OnSelectImageModel    func(modelID string)
+	OnSelectTitleModel    func(modelID string)
+	OnSelectMemoryModel   func(modelID string) error
+	OnSelectSideChatModel func(modelID string) error
+	OnOpenModelsSettings  func()
+}
+
+// State 持有「设置 › 默认模型」页 5 个模型选择弹层的独立交互状态、记忆设置快照缓存与内联错误提示。
+type State struct {
+	Chat              modelpicker.State
+	Image             modelpicker.State
+	Title             modelpicker.State
+	Memory            modelpicker.State
+	SideChat          modelpicker.State
+	MemoryLoaded      bool
+	MemoryModel       string
+	MemoryAutoEnabled bool
+	ActionError       string
+}
+
+// StateFor 惰性初始化并从 *any 槽位取回强类型 *State。
+func StateFor(slot *any) *State {
+	if slot == nil {
+		return &State{}
+	}
+	if existing, ok := (*slot).(*State); ok && existing != nil {
+		return existing
+	}
+	st := &State{}
+	*slot = st
+	return st
+}
+
+// pickerFor 返回指定槽位对应的共享模型选择器状态指针。
+func (s *State) pickerFor(slot Slot) *modelpicker.State {
+	if s == nil {
+		return nil
+	}
+	switch slot {
+	case SlotChat:
+		return &s.Chat
+	case SlotImage:
+		return &s.Image
+	case SlotTitle:
+		return &s.Title
+	case SlotMemory:
+		return &s.Memory
+	case SlotSideChat:
+		return &s.SideChat
+	default:
+		return nil
+	}
+}
+
+// ActiveSlot 返回当前处于展开态的模型选择器槽位（同一时刻至多展开一个）。
+func (s *State) ActiveSlot() Slot {
+	if s == nil {
+		return SlotNone
+	}
+	for _, slot := range []Slot{SlotChat, SlotImage, SlotTitle, SlotMemory, SlotSideChat} {
+		if st := s.pickerFor(slot); st != nil && st.Open {
+			return slot
+		}
+	}
+	return SlotNone
+}
+
+// HasChildOverlay 报告当前页是否展开了任一模型选择弹层（用于设置弹窗 Esc 与外侧点击拦截）。
+func (s *State) HasChildOverlay() bool {
+	return s.ActiveSlot() != SlotNone
+}
+
+// ToggleSlot 切换目标槽位弹层开关；展开前先收起其他槽位，确保屏幕上仅存在一个模型弹层。
+func (s *State) ToggleSlot(target Slot) {
+	if s == nil {
+		return
+	}
+	st := s.pickerFor(target)
+	if st == nil {
+		return
+	}
+	wasOpen := st.Open
+	s.ClosePickers()
+	if !wasOpen {
+		st.Toggle()
+	}
+}
+
+// ClosePickers 关闭全部 5 个模型选择器的展开弹层。
+func (s *State) ClosePickers() {
+	if s == nil {
+		return
+	}
+	s.Chat.Close()
+	s.Image.Close()
+	s.Title.Close()
+	s.Memory.Close()
+	s.SideChat.Close()
+}
+
+// ResetOverlays 在关闭设置弹窗或切换离开「默认模型」页时收起全部子浮层、失效记忆快照并清空旧错误提示。
+func (s *State) ResetOverlays() {
+	if s == nil {
+		return
+	}
+	s.ClosePickers()
+	s.MemoryLoaded = false
+	s.ActionError = ""
+}

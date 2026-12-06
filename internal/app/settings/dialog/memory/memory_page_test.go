@@ -337,20 +337,18 @@ func TestCommandDiagnosticsCacheTTLWorkspaceSwitchAndManualRefresh(t *testing.T)
 	}
 }
 
-func TestMemoryPageSummarizeModelSelectorPersistsAndFollowsDefault(t *testing.T) {
+func TestMemoryPageOmitsSummarizeModelSelectorAndPreservesSavedModel(t *testing.T) {
 	store := corememory.NewStore(t.TempDir(), nil)
+	seed := corememory.DefaultSettings()
+	seed.SummarizeModel = "anthropic/claude-haiku-4-5"
+	if err := store.SaveSettings(seed); err != nil {
+		t.Fatalf("预置记忆配置失败：%v", err)
+	}
+
 	st := StateFor(nil)
-	var callbackModels []string
 	host := Host{
 		Store:   store,
 		Reduced: true,
-		Models: []ModelChoice{
-			{ID: "anthropic/claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic"},
-			{ID: "openai/gpt-5-mini", Name: "GPT-5 Mini", Provider: "OpenAI"},
-		},
-		OnSettingsChanged: func(cfg corememory.Settings) {
-			callbackModels = append(callbackModels, cfg.SummarizeModel)
-		},
 	}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -362,49 +360,20 @@ func TestMemoryPageSummarizeModelSelectorPersistsAndFollowsDefault(t *testing.T)
 	}, 920, 960)
 	tester.Frame()
 
-	// 初始为「跟随默认模型」。
-	if _, ok := tester.Find("记忆整理模型"); !ok {
-		t.Fatalf("记忆设置页应渲染「记忆整理模型」设置项，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find("跟随默认模型"); !ok {
-		t.Fatalf("未设置整理模型时应展示「跟随默认模型」，texts=%v", tester.Texts())
+	// 记忆整理模型已统一归入「设置 › 默认模型」，记忆页不应重复渲染选择器。
+	if _, ok := tester.Find("记忆整理模型"); ok {
+		t.Fatalf("记忆设置页不应再重复渲染「记忆整理模型」行，texts=%v", tester.Texts())
 	}
 
-	// 打开选择器并选择 Claude Haiku 4.5，验证立即写回并持久化。
-	clickModelSelect := func() {
-		t.Helper()
-		for _, info := range tester.AccessAll() {
-			if info.Name == "记忆整理模型" && (info.Role == ui.RoleButton || info.Role == ui.RoleComboBox) {
-				tester.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
-				return
-			}
-		}
-		t.Fatalf("找不到可点击的「记忆整理模型」选择器控件，access=%+v", tester.AccessAll())
+	// 切换记忆页开关时必须保留已持久化的 SummarizeModel，不得意外清零。
+	next := st.Settings
+	next.AutoSummarizeEnabled = false
+	if err := SaveSettings(st, host, next); err != nil {
+		t.Fatalf("保存记忆开关失败：%v", err)
 	}
-	clickModelSelect()
-	tester.Frame()
-	if !st.ModelMenuOpen || !st.HasChildOverlay() {
-		t.Fatalf("点击选择器后应打开模型下拉浮层：open=%v", st.ModelMenuOpen)
-	}
-	if err := tester.Click("记忆整理模型 · Claude Haiku 4.5"); err != nil {
-		t.Fatalf("选择 Claude Haiku 4.5 失败：%v", err)
-	}
-	tester.Frame()
 	saved, err := store.Settings()
-	if err != nil || saved.SummarizeModel != "anthropic/claude-haiku-4-5" || st.Settings.SummarizeModel != "anthropic/claude-haiku-4-5" {
-		t.Fatalf("选择后应立即持久化 SummarizeModel：err=%v saved=%+v state=%+v", err, saved, st.Settings)
-	}
-
-	// 再次切回「跟随默认模型」，验证写回空串并持久化。
-	clickModelSelect()
-	tester.Frame()
-	if err := tester.Click("记忆整理模型 · 跟随默认模型"); err != nil {
-		t.Fatalf("切回跟随默认模型失败：%v", err)
-	}
-	tester.Frame()
-	saved, err = store.Settings()
-	if err != nil || saved.SummarizeModel != "" || len(callbackModels) != 2 || callbackModels[1] != "" {
-		t.Fatalf("切回跟随默认模型后应持久化空值：err=%v saved=%+v callbacks=%v", err, saved, callbackModels)
+	if err != nil || saved.SummarizeModel != "anthropic/claude-haiku-4-5" || saved.AutoSummarizeEnabled {
+		t.Fatalf("切换记忆开关应保留 SummarizeModel：err=%v saved=%+v", err, saved)
 	}
 }
 
@@ -434,9 +403,6 @@ func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
 		Projects: []ProjectChoice{
 			{ID: "p-eim", Name: "Eim", RootPath: projA},
 			{ID: "p-plume", Name: "Plume", RootPath: projB},
-		},
-		Models: []ModelChoice{
-			{ID: "anthropic/claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic"},
 		},
 		Reduced: true,
 	}
@@ -490,14 +456,13 @@ func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
 	}
 	savePNG("memory_dark_closed.png")
 
-	// 打开项目切换浮层时应关闭模型菜单，并展示带路径副标题的项目选项。
-	st.ModelMenuOpen = true
+	// 打开项目切换浮层，展示带路径副标题的项目选项。
 	tester.ClickAt(wsBounds.X+wsBounds.W/2, wsBounds.Y+wsBounds.H/2)
 	tester.Frame()
 	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
-	if !st.ProjectMenuOpen || st.ModelMenuOpen {
-		t.Fatalf("点击项目切换按钮后应打开项目菜单并关闭模型菜单：proj=%v model=%v", st.ProjectMenuOpen, st.ModelMenuOpen)
+	if !st.ProjectMenuOpen {
+		t.Fatalf("点击项目切换按钮后应打开项目菜单：proj=%v", st.ProjectMenuOpen)
 	}
 	savePNG("memory_dark_open.png")
 

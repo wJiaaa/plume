@@ -1,18 +1,11 @@
-// image_model_settings.go 管理独立默认生图模型的候选、持久化选择与设置页控件。
+// image_model_settings.go 管理独立默认生图模型的候选列表、项目覆写解析与持久化选择。
 package providers
 
 import (
-	"plume/internal/app/state/kit"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
-	"plume/internal/core/llm"
-	"plume/internal/infra/locales"
-
 	"plume/internal/app/state"
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/tokens/theme"
+	"plume/internal/core/llm"
 )
 
 func (a *view) imageModels() []state.ComposerModel {
@@ -86,38 +79,4 @@ func (a *view) setImageModelID(id string) {
 	}
 	a.Prefs.ImageModel = id
 	a.SavePreferences()
-}
-
-func (a *view) buildImageModelPreference(c *ui.Context, p theme.Palette) {
-	m := locales.In(c.Locale())
-	models := a.imageModels()
-	explicit := strings.TrimSpace(a.Prefs.ImageModel)
-	explicitMatched := false
-	for _, model := range models {
-		if explicit != "" && model.Id == explicit {
-			explicitMatched = true
-			break
-		}
-	}
-	kit.SettingsRow(c, m.SettingsImageModelTitle(), m.SettingsImageModelDetail(), p, func() {
-		ui.Row(c).Gap(theme.Space6).Wrap().AlignItems(ui.Center).Children(func() {
-			if len(models) == 0 {
-				display.Badge(c, p, display.BadgeSpec{Text: m.SettingsImageModelNone(), Tone: display.BadgeNeutral, FontSize: theme.FontMicro})
-				return
-			}
-			for _, model := range models {
-				label := model.Name
-				if explicitMatched && model.Id == explicit {
-					label += " ✓"
-				}
-				candidate := model.Id
-				kit.SettingsButton(c, "image-model-"+candidate, label, p, func() { a.setImageModelID(candidate) })
-			}
-			autoLabel := m.SettingsImageModelAuto()
-			if !explicitMatched {
-				autoLabel += " ✓"
-			}
-			kit.SettingsButton(c, "image-model-auto", autoLabel, p, func() { a.setImageModelID("") })
-		})
-	})
 }

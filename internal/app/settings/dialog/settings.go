@@ -70,7 +70,7 @@ func (a *view) buildSettingsOverlay(c *ui.Context, p theme.Palette) {
 
 	if !a.Settings.SettingsOpen && !moving && progress <= settingsOverlayEpsilon {
 		a.Settings.SettingsGeneralActive = false
-		a.deactivateGeneralSettings()
+		a.deactivateDefaultModelsSettings()
 		a.deactivateCommandsSettings()
 		a.deactivatePersonalizationSettings()
 		a.deactivateScriptsSettings()
@@ -97,7 +97,9 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 		}
 	} else {
 		a.Settings.SettingsGeneralActive = false
-		a.deactivateGeneralSettings()
+	}
+	if leaving || a.Settings.SettingsSection != state.SecDefaultModels {
+		a.deactivateDefaultModelsSettings()
 	}
 	if leaving || a.Settings.SettingsSection != state.SecCommands {
 		// 退场或切离命令页时立即清理激活态与子浮层；buildCommandsSettingsPage 在 !SettingsOpen 时仅静态渲染不再重扫。
@@ -269,6 +271,8 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 									appearance.BuildAppearancePage(a.App, a.host.Appearance, c, p, m)
 								case state.SecGeneral:
 									a.buildGeneralPage(c, p, m)
+								case state.SecDefaultModels:
+									a.buildDefaultModelsSettingsPage(c, p, m)
 								case state.SecPersonalization:
 									a.buildPersonalizationSettingsPage(c, p, m)
 								case state.SecAgents:

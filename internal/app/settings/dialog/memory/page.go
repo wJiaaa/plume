@@ -1,4 +1,4 @@
-// page.go 渲染「设置 › 个性化 › 记忆」页面壳层：标题栏、全局开关与记忆整理模型卡片、
+// page.go 渲染「设置 › 个性化 › 记忆」页面壳层：标题栏、全局开关卡片、
 // 用户全局记忆区（含新增输入条与 USER_MEMORY.md），并组合按主仓归属的项目记忆区。
 package memory
 
@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
-	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
@@ -102,31 +101,6 @@ func buildSwitchesCard(c *ui.Context, p theme.Palette, st *State, host Host, lbl
 			next := st.Settings
 			next.AutoSummarizeEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
-		})
-		buildSummarizeModelRow(c, p, st, host, lbl)
-	})
-}
-
-func buildSummarizeModelRow(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels) {
-	ui.Row(c.Key("memory-summarize-model-row")).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
-		AlignItems(ui.Center).GapX(theme.Space12).GapY(theme.Space10).
-		BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space2).Children(func() {
-			ui.Text(c, lbl.SummarizeModelTitle).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-			ui.Text(c, lbl.SummarizeModelDetail).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
-		})
-		modelpicker.BuildTrigger(c, p, &st.ModelPicker, modelpicker.TriggerSpec{
-			Key:                "memory-summarize-model-select",
-			Label:              lbl.SummarizeModelTitle,
-			SelectedID:         st.Settings.SummarizeModel,
-			Options:            modelPickerOptions(host.Models),
-			FollowDefaultLabel: lbl.SummarizeModelFollowDefault,
-			Width:              220,
-			OnClick: func() {
-				st.ProjectMenuOpen = false
-				st.ModelPicker.Toggle()
-				st.ModelMenuOpen = st.ModelPicker.Open
-			},
 		})
 	})
 }

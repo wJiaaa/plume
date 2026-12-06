@@ -221,8 +221,6 @@ func buildProjectContextBar(
 				})
 			})
 			btn.OnClick(func() {
-				st.ModelMenuOpen = false
-				st.ModelPicker.Close()
 				st.ProjectMenuOpen = !st.ProjectMenuOpen
 			})
 		} else {

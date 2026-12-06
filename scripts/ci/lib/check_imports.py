@@ -386,6 +386,7 @@ ALLOWED_MATRIX = {
     "plume/internal/app/settings/dialog": {
         "plume/internal/app/settings/appearance",
         "plume/internal/app/settings/commands",
+        "plume/internal/app/settings/dialog/defaultmodels",
         "plume/internal/app/settings/dialog/hooks",
         "plume/internal/app/settings/dialog/memory",
         "plume/internal/app/settings/dialog/personalization",
@@ -414,6 +415,16 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/app/settings/dialog/defaultmodels": {
+        "plume/internal/app/state/kit/modelpicker",
+        "plume/internal/infra/locales",
+        "plume/internal/ui/atoms/action",
+        "plume/internal/ui/atoms/display",
+        "plume/internal/ui/atoms/feedback",
+        "plume/internal/ui/molecules/table",
+        "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/theme",
+    },
     "plume/internal/app/settings/dialog/hooks": {
         "plume/internal/core/agent/runtime/hooks",
         "plume/internal/ui/atoms/action",
@@ -426,7 +437,6 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/app/settings/dialog/memory": {
-        "plume/internal/app/state/kit/modelpicker",
         "plume/internal/core/commands",
         "plume/internal/core/commands/memory",
         "plume/internal/core/commands/skills",

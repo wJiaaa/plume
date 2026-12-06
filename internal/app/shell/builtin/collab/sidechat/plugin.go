@@ -36,7 +36,6 @@ var (
 	_ stateplugins.SelectionActionContributor = (*Plugin)(nil)
 	_ stateplugins.QueueActionContributor     = (*Plugin)(nil)
 	_ stateplugins.SettingsContributor        = (*Plugin)(nil)
-	_ stateplugins.SettingsOverlayContributor = (*Plugin)(nil)
 	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
 )
 
@@ -113,16 +112,14 @@ type Plugin struct {
 	enabled     atomic.Bool
 
 	// 以下均为 UI 主线程独占状态（零锁）。
-	prefs             PluginPrefs
-	panelTabBindings  map[int]string
-	unreadSideIDs     map[string]bool
-	dismissedTasks    map[string]bool
-	spawnedBySide     map[string][]string
-	tabSeq            uint64
-	closeConfirm      *closeTabConfirmState
-	dispatchCards     map[string]*dispatchCardUIState
-	settingsModelOpen bool
-	settingsModelBtn  ui.Handle
+	prefs            PluginPrefs
+	panelTabBindings map[int]string
+	unreadSideIDs    map[string]bool
+	dismissedTasks   map[string]bool
+	spawnedBySide    map[string][]string
+	tabSeq           uint64
+	closeConfirm     *closeTabConfirmState
+	dispatchCards    map[string]*dispatchCardUIState
 }
 
 // New 构造绑定指定共享状态内核的侧边聊天内置插件实例。
@@ -211,7 +208,6 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.childPane.ReleaseAll()
 
 	p.closeConfirm = nil
-	p.settingsModelOpen = false
 	clear(p.panelTabBindings)
 	p.mu.Lock()
 	host := p.host
@@ -342,6 +338,29 @@ func (p *Plugin) handleTurnFinished(sessionID string) {
 			}
 		}
 	}
+}
+
+// DefaultModelID 返回侧边聊天插件当前配置的默认模型 ID（空串表示跟随主会话）。
+func (p *Plugin) DefaultModelID() string {
+	return strings.TrimSpace(p.prefs.DefaultModelID)
+}
+
+// SetDefaultModelID 更新侧边聊天插件默认模型（空串表示跟随主会话）并立即持久化。
+func (p *Plugin) SetDefaultModelID(modelID string) error {
+	p.prefs.DefaultModelID = strings.TrimSpace(modelID)
+	p.mu.RLock()
+	host := p.host
+	p.mu.RUnlock()
+	if host != nil && host.Prefs() != nil {
+		return host.Prefs().Save(p.prefs)
+	}
+	if p.app != nil {
+		if err := p.app.Prefs.SavePluginSettings(sidechatdomain.PluginID, p.prefs); err != nil {
+			return err
+		}
+		p.app.SavePreferences()
+	}
+	return nil
 }
 
 // Bindings 返回当前插件持有的绑定存储（供测试与诊断核验）。

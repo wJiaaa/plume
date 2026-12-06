@@ -131,6 +131,8 @@ func (a *app) wireSettingsHosts() {
 		RefreshPendingHooks:               bind1(s, turnhost.RefreshPendingHooksForWorkspace),
 		RequestPermissionModeChange:       func(mode agent.PermissionMode) { chattools.RequestPermissionModeChange(s, &a.chat.tools, mode) },
 		SetSessionArchived:                func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
+		SetSideChatDefaultModel:           func(modelID string) error { return shellbuiltin.SetSideChatDefaultModel(s, modelID) },
+		SideChatDefaultModel:              func() (string, bool) { return shellbuiltin.SideChatDefaultModel(s) },
 		SyncSessionModelAndEffortOnSwitch: func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) },
 		ToggleCmdK:                        bind1(s, deskoverlays.ToggleCmdK),
 		ToggleOpenAtLogin:                 bind1(s, deskupdater.ToggleOpenAtLogin),

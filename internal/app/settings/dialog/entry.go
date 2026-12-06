@@ -37,6 +37,8 @@ type Host struct {
 	RefreshPendingHooks               func(cwd string)
 	RequestPermissionModeChange       func(mode agent.PermissionMode)
 	SetSessionArchived                func(id string, archived bool)
+	SetSideChatDefaultModel           func(modelID string) error
+	SideChatDefaultModel              func() (modelID string, enabled bool)
 	SyncSessionModelAndEffortOnSwitch func()
 	ToggleCmdK                        func(c *ui.Context)
 	ToggleOpenAtLogin                 func(enabled bool)

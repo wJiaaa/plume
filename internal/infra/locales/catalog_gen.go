@@ -25298,3 +25298,199 @@ func FollowupTabHint() string { return In(i18n.Locale()).FollowupTabHint() }
 func (msgs Messages) FollowupTabHint() string {
 	return Catalog.Format(msgs.locale, "followupTabHint", nil)
 }
+
+// SettingsNavDefaultModels says "默认模型"
+// in the language the app shows.
+func SettingsNavDefaultModels() string { return In(i18n.Locale()).SettingsNavDefaultModels() }
+
+// SettingsNavDefaultModels says "默认模型"
+// in the language of msgs.
+func (msgs Messages) SettingsNavDefaultModels() string {
+	return Catalog.Format(msgs.locale, "settingsNavDefaultModels", nil)
+}
+
+// SettingsDefaultModelsSubtitle says "集中管理对话、生图、自动标题、记忆整理与侧边聊天的默认模型。"
+// in the language the app shows.
+func SettingsDefaultModelsSubtitle() string { return In(i18n.Locale()).SettingsDefaultModelsSubtitle() }
+
+// SettingsDefaultModelsSubtitle says "集中管理对话、生图、自动标题、记忆整理与侧边聊天的默认模型。"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultModelsSubtitle() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultModelsSubtitle", nil)
+}
+
+// SettingsDefaultModelsCoreGroup says "对话与生成"
+// in the language the app shows.
+func SettingsDefaultModelsCoreGroup() string {
+	return In(i18n.Locale()).SettingsDefaultModelsCoreGroup()
+}
+
+// SettingsDefaultModelsCoreGroup says "对话与生成"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultModelsCoreGroup() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultModelsCoreGroup", nil)
+}
+
+// SettingsDefaultModelsFeaturesGroup says "功能与后台"
+// in the language the app shows.
+func SettingsDefaultModelsFeaturesGroup() string {
+	return In(i18n.Locale()).SettingsDefaultModelsFeaturesGroup()
+}
+
+// SettingsDefaultModelsFeaturesGroup says "功能与后台"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultModelsFeaturesGroup() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultModelsFeaturesGroup", nil)
+}
+
+// SettingsDefaultChatModelTitle says "默认对话模型"
+// in the language the app shows.
+func SettingsDefaultChatModelTitle() string { return In(i18n.Locale()).SettingsDefaultChatModelTitle() }
+
+// SettingsDefaultChatModelTitle says "默认对话模型"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultChatModelTitle() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultChatModelTitle", nil)
+}
+
+// SettingsDefaultChatModelDetail says "新建对话与未单独指定模型的功能默认使用此模型；若项目配置覆写了 defaultModel…"
+// in the language the app shows.
+func SettingsDefaultChatModelDetail() string {
+	return In(i18n.Locale()).SettingsDefaultChatModelDetail()
+}
+
+// SettingsDefaultChatModelDetail says "新建对话与未单独指定模型的功能默认使用此模型；若项目配置覆写了 defaultModel…"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultChatModelDetail() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultChatModelDetail", nil)
+}
+
+// SettingsDefaultChatModelNone says "尚未配置对话模型"
+// in the language the app shows.
+func SettingsDefaultChatModelNone() string { return In(i18n.Locale()).SettingsDefaultChatModelNone() }
+
+// SettingsDefaultChatModelNone says "尚未配置对话模型"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultChatModelNone() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultChatModelNone", nil)
+}
+
+// SettingsDefaultModelsOpenProviders says "前往模型设置"
+// in the language the app shows.
+func SettingsDefaultModelsOpenProviders() string {
+	return In(i18n.Locale()).SettingsDefaultModelsOpenProviders()
+}
+
+// SettingsDefaultModelsOpenProviders says "前往模型设置"
+// in the language of msgs.
+func (msgs Messages) SettingsDefaultModelsOpenProviders() string {
+	return Catalog.Format(msgs.locale, "settingsDefaultModelsOpenProviders", nil)
+}
+
+// SettingsTitleModelDisabledHint says "当前已在「常规」关闭自动生成会话标题"
+// in the language the app shows.
+func SettingsTitleModelDisabledHint() string {
+	return In(i18n.Locale()).SettingsTitleModelDisabledHint()
+}
+
+// SettingsTitleModelDisabledHint says "当前已在「常规」关闭自动生成会话标题"
+// in the language of msgs.
+func (msgs Messages) SettingsTitleModelDisabledHint() string {
+	return Catalog.Format(msgs.locale, "settingsTitleModelDisabledHint", nil)
+}
+
+// SettingsMemoryModelTitle says "记忆整理模型"
+// in the language the app shows.
+func SettingsMemoryModelTitle() string { return In(i18n.Locale()).SettingsMemoryModelTitle() }
+
+// SettingsMemoryModelTitle says "记忆整理模型"
+// in the language of msgs.
+func (msgs Messages) SettingsMemoryModelTitle() string {
+	return Catalog.Format(msgs.locale, "settingsMemoryModelTitle", nil)
+}
+
+// SettingsMemoryModelDetail says "…"
+// in the language the app shows.
+func SettingsMemoryModelDetail() string { return In(i18n.Locale()).SettingsMemoryModelDetail() }
+
+// SettingsMemoryModelDetail says "…"
+// in the language of msgs.
+func (msgs Messages) SettingsMemoryModelDetail() string {
+	return Catalog.Format(msgs.locale, "settingsMemoryModelDetail", nil)
+}
+
+// SettingsMemoryModelFollow says "跟随默认模型"
+// in the language the app shows.
+func SettingsMemoryModelFollow() string { return In(i18n.Locale()).SettingsMemoryModelFollow() }
+
+// SettingsMemoryModelFollow says "跟随默认模型"
+// in the language of msgs.
+func (msgs Messages) SettingsMemoryModelFollow() string {
+	return Catalog.Format(msgs.locale, "settingsMemoryModelFollow", nil)
+}
+
+// SettingsMemoryModelDisabledHint says "当前未开启自动整理项目记忆，可在「记忆」页启用"
+// in the language the app shows.
+func SettingsMemoryModelDisabledHint() string {
+	return In(i18n.Locale()).SettingsMemoryModelDisabledHint()
+}
+
+// SettingsMemoryModelDisabledHint says "当前未开启自动整理项目记忆，可在「记忆」页启用"
+// in the language of msgs.
+func (msgs Messages) SettingsMemoryModelDisabledHint() string {
+	return Catalog.Format(msgs.locale, "settingsMemoryModelDisabledHint", nil)
+}
+
+// SettingsMemoryModelUnavailable says "记忆存储当前不可用"
+// in the language the app shows.
+func SettingsMemoryModelUnavailable() string {
+	return In(i18n.Locale()).SettingsMemoryModelUnavailable()
+}
+
+// SettingsMemoryModelUnavailable says "记忆存储当前不可用"
+// in the language of msgs.
+func (msgs Messages) SettingsMemoryModelUnavailable() string {
+	return Catalog.Format(msgs.locale, "settingsMemoryModelUnavailable", nil)
+}
+
+// SettingsSideChatModelTitle says "侧边聊天默认模型"
+// in the language the app shows.
+func SettingsSideChatModelTitle() string { return In(i18n.Locale()).SettingsSideChatModelTitle() }
+
+// SettingsSideChatModelTitle says "侧边聊天默认模型"
+// in the language of msgs.
+func (msgs Messages) SettingsSideChatModelTitle() string {
+	return Catalog.Format(msgs.locale, "settingsSideChatModelTitle", nil)
+}
+
+// SettingsSideChatModelDetail says "新建侧边聊天标签时使用的模型；选「跟随主会话」则继承当前主会话模型。"
+// in the language the app shows.
+func SettingsSideChatModelDetail() string { return In(i18n.Locale()).SettingsSideChatModelDetail() }
+
+// SettingsSideChatModelDetail says "新建侧边聊天标签时使用的模型；选「跟随主会话」则继承当前主会话模型。"
+// in the language of msgs.
+func (msgs Messages) SettingsSideChatModelDetail() string {
+	return Catalog.Format(msgs.locale, "settingsSideChatModelDetail", nil)
+}
+
+// SettingsSideChatModelFollow says "跟随主会话"
+// in the language the app shows.
+func SettingsSideChatModelFollow() string { return In(i18n.Locale()).SettingsSideChatModelFollow() }
+
+// SettingsSideChatModelFollow says "跟随主会话"
+// in the language of msgs.
+func (msgs Messages) SettingsSideChatModelFollow() string {
+	return Catalog.Format(msgs.locale, "settingsSideChatModelFollow", nil)
+}
+
+// SettingsSideChatModelDisabledHint says "侧边聊天插件当前已停用，可在「插件」页重新启用"
+// in the language the app shows.
+func SettingsSideChatModelDisabledHint() string {
+	return In(i18n.Locale()).SettingsSideChatModelDisabledHint()
+}
+
+// SettingsSideChatModelDisabledHint says "侧边聊天插件当前已停用，可在「插件」页重新启用"
+// in the language of msgs.
+func (msgs Messages) SettingsSideChatModelDisabledHint() string {
+	return Catalog.Format(msgs.locale, "settingsSideChatModelDisabledHint", nil)
+}
