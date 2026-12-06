@@ -142,34 +142,37 @@ func BuildTasksPanel(c *ui.Context, p theme.Palette, st *statediag.JobsPanelStat
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {
-			ui.Column(c.Key("diag-tasks-list")).FillWidth().Padding(theme.Space8, theme.Space10, theme.Space12, theme.Space10).
-				Gap(theme.Space12).Children(func() {
-				if len(runningJobs)+len(runningSubs) > 0 {
-					alertTip := ""
-					if st.DiscoveryError != "" {
-						alertTip = lbl.PortFailed(st.DiscoveryError)
+			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+				ui.Column(c.Key("diag-tasks-list")).Grow(1).MinWidth(0).MaxWidth(896).
+					Padding(theme.Space8, theme.Space10, theme.Space12, theme.Space10).
+					Gap(theme.Space12).Children(func() {
+					if len(runningJobs)+len(runningSubs) > 0 {
+						alertTip := ""
+						if st.DiscoveryError != "" {
+							alertTip = lbl.PortFailed(st.DiscoveryError)
+						}
+						buildTaskGroup(c, p, "running", lbl.JobRunning, len(runningJobs)+len(runningSubs), alertTip, true, nil, ic, func() {
+							for _, sub := range runningSubs {
+								buildSubagentCard(c, p, st, host, sub, lbl, ic, now)
+							}
+							for _, job := range runningJobs {
+								buildJobCard(c, p, st, host, job, lbl, ic, now, job.ID == locatedID)
+							}
+						})
 					}
-					buildTaskGroup(c, p, "running", lbl.JobRunning, len(runningJobs)+len(runningSubs), alertTip, true, nil, ic, func() {
-						for _, sub := range runningSubs {
-							buildSubagentCard(c, p, st, host, sub, lbl, ic, now)
-						}
-						for _, job := range runningJobs {
-							buildJobCard(c, p, st, host, job, lbl, ic, now, job.ID == locatedID)
-						}
-					})
-				}
-				if len(endedJobs)+len(endedSubs) > 0 {
-					buildTaskGroup(c, p, "ended", lbl.JobEnded, len(endedJobs)+len(endedSubs), "", st.EndedOpen, func() {
-						st.EndedOpen = !st.EndedOpen
-					}, ic, func() {
-						for _, sub := range endedSubs {
-							buildSubagentCard(c, p, st, host, sub, lbl, ic, now)
-						}
-						for _, job := range endedJobs {
-							buildJobCard(c, p, st, host, job, lbl, ic, now, job.ID == locatedID)
-						}
-					})
-				}
+					if len(endedJobs)+len(endedSubs) > 0 {
+						buildTaskGroup(c, p, "ended", lbl.JobEnded, len(endedJobs)+len(endedSubs), "", st.EndedOpen, func() {
+							st.EndedOpen = !st.EndedOpen
+						}, ic, func() {
+							for _, sub := range endedSubs {
+								buildSubagentCard(c, p, st, host, sub, lbl, ic, now)
+							}
+							for _, job := range endedJobs {
+								buildJobCard(c, p, st, host, job, lbl, ic, now, job.ID == locatedID)
+							}
+						})
+					}
+				})
 			})
 		})
 	})

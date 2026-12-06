@@ -95,15 +95,20 @@ func (p *Plugin) BuildPanelBody(c *ui.Context, pal theme.Palette, m locales.Mess
 		// 1. 顶部头像叠放切换条。
 		p.buildAvatarSwitcher(c, pal, req.SessionID, tasks, selected.ID, avatars)
 
-		// 2. 选中任务元信息头、可折叠来源卡与结构化汇报作为 ChildPane 顶部插槽。
+		// 2. 选中任务元信息头、可折叠来源卡与结构化汇报作为 ChildPane 顶部插槽；宽屏展开时按 ChatMaxWidth 居中收束。
 		headerSlot := func(hc *ui.Context, hp theme.Palette) {
 			metrics := p.taskMetrics(selected, hc.Now())
-			ui.Column(hc.Key(fmt.Sprintf("subagents-detail-hdr-%d-%s", req.TabID, selected.ID))).FillWidth().
-				Padding(theme.Space8, theme.Space10).Gap(theme.Space8).
+			ui.Row(hc.Key(fmt.Sprintf("subagents-detail-hdr-%d-%s", req.TabID, selected.ID))).FillWidth().Justify(ui.Center).
 				BorderWidth(0, 0, 1, 0).BorderColor(hp.LineSoft).Children(func() {
-				p.buildTaskMetaRow(hc, hp, msg, selected, selectedAvatar, waiting, metrics)
-				p.buildCollapsibleSourceCard(hc, hp, msg, req.TabID, selected)
-				p.buildFinalReportCard(hc, hp, msg, req.TabID, selected, metrics)
+				col := ui.Column(hc).Grow(1).MinWidth(0).Padding(theme.Space8, theme.Space10).Gap(theme.Space8)
+				if p.app != nil {
+					col.MaxWidth(p.app.ChatMaxWidth())
+				}
+				col.Children(func() {
+					p.buildTaskMetaRow(hc, hp, msg, selected, selectedAvatar, waiting, metrics)
+					p.buildCollapsibleSourceCard(hc, hp, msg, req.TabID, selected)
+					p.buildFinalReportCard(hc, hp, msg, req.TabID, selected, metrics)
+				})
 			})
 		}
 

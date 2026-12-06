@@ -174,7 +174,7 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	var chipRect ui.Rect
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Width(640).Height(680).Children(func() {
-			BuildMainStageLayout(a, h, c, p, 680, progress, stacked, false, func() {
+			BuildMainStageLayout(a, h, c, p, 680, progress, 0, stacked, false, func() {
 				ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
 					chip := ui.Box(c.Key("welcome-chip")).Size(80, 28).Background(p.Accent)
 					chipRect = chip.Bounds()

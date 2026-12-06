@@ -306,6 +306,7 @@ type PanelHeaderState struct {
 	LastActiveLabel   string
 	LastPanelOpen     bool
 	LastMaximized     bool
+	LastMaxMoving     bool
 	LastScrollMaxX    float32
 	LastScrollViewW   float32
 	LastWheelAt       time.Time

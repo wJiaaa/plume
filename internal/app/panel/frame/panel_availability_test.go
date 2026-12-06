@@ -129,7 +129,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	p := kit.PlumePalette(true, state.AccentPresets[0].Color, 1.0)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Fill().Background(p.Shell).Children(func() {
-			BuildPanel(a, h, c, p, 420, 1, true, false, false, 10)
+			BuildPanel(a, h, c, p, 420, 1, 0, true, false, 10)
 		})
 		BuildDiagnosticsOverlays(a, h, c, p)
 	}, 420, 620)

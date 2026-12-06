@@ -49,14 +49,14 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 		if outerW <= 0 {
 			outerW = pc.paneHandle.Bounds(c).W
 		}
-		// 子会话输入框对齐旧版 Electron ChildComposer（.plume-composer-dock[data-compact]）：左右 16px、底 19px（与主对话底边齐平）。
+		// 子会话输入框窄栏左右 16px、底 19px 铺满，展开宽屏时按 ChatMaxWidth 居中收束，与上方消息流对齐且不过宽。
 		padX, padB := float32(16), float32(19)
 		if isPopout {
 			padX, padB = 16, 14
 		}
 		outer.Padding(0, padX, padB, padX)
 		if outerW > 0 {
-			cardW = max(0, outerW-2*padX)
+			cardW = min(maxW, max(0, outerW-2*padX))
 		}
 	case centered:
 		maxW = kit.WelcomeMaxWidth
@@ -90,10 +90,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 	}
 
 	outer.Children(func() {
-		stack := ui.Column(pc.key(c, "composer-stack")).Grow(1).MinWidth(0).Gap(8)
-		if !isChild && !isPopout {
-			stack.MaxWidth(maxW)
-		}
+		stack := ui.Column(pc.key(c, "composer-stack")).Grow(1).MinWidth(0).MaxWidth(maxW).Gap(8)
 		stack.Children(func() {
 			if !centered && view != nil {
 				colW := stageW

@@ -222,7 +222,8 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 	cp.syncClaim(a, entry, id, opts)
 
 	root := ui.Column(c.Key("childchat-root-" + id)).Background(p.Shell).Clip()
-	if opts.Width > 0 {
+	// 仅在显式定宽高（独立定框测试）时锁定宽度；停靠面板与弹出窗由外层容器掌宽，避免单帧滞后引发右溢裁切或右侧空缝。
+	if opts.Width > 0 && opts.Height > 0 {
 		root.Width(opts.Width).Shrink(0)
 	} else {
 		root.Grow(1).MinWidth(0).FillWidth()

@@ -332,7 +332,7 @@ func (a *view) refreshTraceEntriesAsync(sessionID string) {
 	}()
 }
 
-func (a *view) traceHost(c *ui.Context, shown bool) diagpanel.TraceHost {
+func (a *view) traceHost(c *ui.Context, shown bool, panelW float32) diagpanel.TraceHost {
 	sid := a.traceSessionID()
 	if shown && sid != "" && (a.RT != nil && a.RT.Diagnostics != nil || a.RT != nil && a.RT.Store != nil) {
 		if cache := a.AgentRuntime.TracePanel.SessionCache(sid); !cache.Loading && cache.Version != a.traceCacheVersion(sid) {
@@ -343,9 +343,12 @@ func (a *view) traceHost(c *ui.Context, shown bool) diagpanel.TraceHost {
 	if sid != "" && a.host.SessionTitleByID != nil {
 		title = a.host.SessionTitleByID(sid)
 	}
+	if panelW <= 0 {
+		panelW = a.Panels.PanelRect.W
+	}
 	cache := a.AgentRuntime.TracePanel.SessionCache(sid)
 	return diagpanel.TraceHost{
-		SessionID: sid, SessionTitle: title, PanelWidth: a.Panels.PanelRect.W,
+		SessionID: sid, SessionTitle: title, PanelWidth: panelW,
 		Shown: shown, Reduced: a.ReduceMotion(c),
 		Entries: cache.Entries, Version: cache.Version, Loading: cache.Loading, LoadError: cache.Error,
 		OnRefresh: func(targetSID string) {
@@ -371,8 +374,8 @@ func (a *view) buildTasksPane(c *ui.Context, p theme.Palette) {
 	diagpanel.BuildTasksPanel(c, p, &a.AgentRuntime.JobsPanel, a.tasksHost(c, true))
 }
 
-func (a *view) buildTracePane(c *ui.Context, p theme.Palette) {
-	diagpanel.BuildTracePanel(c, p, &a.AgentRuntime.TracePanel, a.traceHost(c, true))
+func (a *view) buildTracePane(c *ui.Context, p theme.Palette, bodyW float32) {
+	diagpanel.BuildTracePanel(c, p, &a.AgentRuntime.TracePanel, a.traceHost(c, true, bodyW))
 }
 
 // HasDiagnosticsModalOpen 报告右侧诊断面板（后台任务强杀二次确认弹窗或完整日志抽屉）当前是否打开全屏模态暗幕。
@@ -390,7 +393,7 @@ func (a *view) buildDiagnosticsOverlays(c *ui.Context, p theme.Palette) {
 		diagpanel.BuildTasksOverlays(c, p, &a.AgentRuntime.JobsPanel, a.tasksHost(c, true))
 	}
 	if HasDiagnosticsPopoverOpen(a.App) {
-		diagpanel.BuildTraceOverlays(c, p, &a.AgentRuntime.TracePanel, a.traceHost(c, true))
+		diagpanel.BuildTraceOverlays(c, p, &a.AgentRuntime.TracePanel, a.traceHost(c, true, 0))
 	}
 	a.buildPluginPanelOverlays(c, p)
 }

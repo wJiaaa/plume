@@ -143,7 +143,7 @@ func TestTraceHostFallsBackToSessionHistoryAndCaches(t *testing.T) {
 	})
 
 	v := &view{App: a, host: &Host{}}
-	_ = v.traceHost(nil, true)
+	_ = v.traceHost(nil, true, 0)
 	select {
 	case fn := <-uiQueue:
 		fn()
@@ -151,7 +151,11 @@ func TestTraceHostFallsBackToSessionHistoryAndCaches(t *testing.T) {
 		t.Fatal("等待历史轨迹回退加载超时")
 	}
 
-	host := v.traceHost(nil, true)
+	a.Panels.PanelRect.W = 400
+	host := v.traceHost(nil, true, 820)
+	if host.PanelWidth != 820 {
+		t.Fatalf("traceHost 应优先采用当帧 bodyW 避免跨阈值滞后 1 帧：got=%.1f want=820", host.PanelWidth)
+	}
 	if len(host.Entries) != 2 {
 		t.Fatalf("diagnostics.db 为空时应回退还原历史会话 2 条记录，got=%d (%+v)", len(host.Entries), host.Entries)
 	}
@@ -160,7 +164,7 @@ func TestTraceHostFallsBackToSessionHistoryAndCaches(t *testing.T) {
 	}
 	// 再次渲染不应重复查库触发 Update。
 	before := updateCalls.Load()
-	_ = v.traceHost(nil, true)
+	_ = v.traceHost(nil, true, 0)
 	if updateCalls.Load() != before {
 		t.Fatalf("版本未变时 traceHost 应命中缓存，不应重复加载：before=%d after=%d", before, updateCalls.Load())
 	}

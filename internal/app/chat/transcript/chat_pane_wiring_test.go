@@ -15,6 +15,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -271,7 +272,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 		t.Fatalf("空子会话不应出现 QuestionNav")
 	}
 
-	// 2. 多轮对话态：1280px 宽屏下对齐 Electron，保留 QuestionNav、消息流按 864px 居中，输入框铺满（左右 16px、底 19px）。
+	// 2. 多轮对话态：1280px 宽屏下保留 QuestionNav、消息流与输入框统一按 864px 居中（底边距 19px）。
 	a.Views["sess-child"].Messages = []*state.ChatMessage{
 		{Id: 1, Seq: 0, Mine: true, Text: "第一问", Done: true},
 		{Id: 2, Seq: 1, Mine: false, Text: "第一答", Done: true},
@@ -301,15 +302,16 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	if replyRect.X < 200 || replyRect.X > 220 {
 		t.Fatalf("1280px 宽子会话消息流应按 864px 居中，实际回复 X=%.1f", replyRect.X)
 	}
-	// 输入框卡片按 ChildComposer（data-compact）左右 16px、底 19px，不限 864px（1280 - 32 = 1248）。
-	if math.Abs(float64(composerCardRect.X-16)) > 1 || math.Abs(float64(1280-(composerCardRect.X+composerCardRect.W)-16)) > 1 {
-		t.Fatalf("ModeChild 输入框左右外边距应为 16px，实际 rect=%+v", composerCardRect)
+	// 1280px 宽屏展开态下输入框同样按 864px 居中（X=208, W=864），底边距 19px 与主对话齐平。
+	if math.Abs(float64(composerCardRect.W-kit.ContentMaxWidth)) > 1 {
+		t.Fatalf("1280px 宽子会话输入框应按 ChatMaxWidth(%.0f) 收束居中，实际 rect=%+v", kit.ContentMaxWidth, composerCardRect)
+	}
+	wantCenteredX := (float32(1280) - kit.ContentMaxWidth) / 2
+	if math.Abs(float64(composerCardRect.X-wantCenteredX)) > 1 {
+		t.Fatalf("1280px 宽子会话输入框应水平居中于 X=%.1f，实际 rect=%+v", wantCenteredX, composerCardRect)
 	}
 	if math.Abs(float64(760-(composerCardRect.Y+composerCardRect.H)-19)) > 1 {
 		t.Fatalf("ModeChild 输入框底边距应为 19px（与主对话底边齐平），实际 rect=%+v", composerCardRect)
-	}
-	if composerCardRect.W <= 900 {
-		t.Fatalf("ModeChild 输入框应保持 ChildComposer 铺满宽度，实际宽度=%.1f", composerCardRect.W)
 	}
 }
 

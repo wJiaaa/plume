@@ -254,14 +254,18 @@ func (a *view) launchPluginPanelKind(c *ui.Context, kind state.PanelTabKind) {
 	}
 }
 
-func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
+func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p theme.Palette, bodyW float32) {
 	m := locales.In(c.Locale())
 	sessionID, ownerSessionID, popout, windowID, newWebView := a.resolvePanelSessionContext(tab)
 	cwd := a.SessionCWD(sessionID)
 
 	host := ui.Column(c.Key(fmt.Sprintf("panel-plugin-host-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().MinWidth(0)
 	rect := host.Bounds()
-	panelW := rect.W
+	// 停靠面板优先使用当前帧已确定的 bodyW，避免展开/折叠或拖拽调宽时读到上一帧滞后的 host.Bounds().W 造成内容右溢或留黑边。
+	panelW := bodyW
+	if popout || panelW <= 0 {
+		panelW = rect.W
+	}
 	if panelW <= 0 {
 		if popout {
 			winW, _ := c.Size()

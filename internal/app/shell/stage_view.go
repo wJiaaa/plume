@@ -9,12 +9,50 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	deskoverlays "plume/internal/app/desktop/overlays"
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+const (
+	pluginSurfaceDockWidth float32 = 308
+	splitProgressSnapEps   float32 = 0.002
+)
+
+// snapSplitProgress 钳制弹簧滑行进度并吸附极小尾帧，消除回弹亚像素抖动导致的尾帧重排。
+func snapSplitProgress(raw float32, open bool) (progress float32, moving bool) {
+	progress = min(float32(1), max(float32(0), raw))
+	if open {
+		if progress >= 1-splitProgressSnapEps {
+			return 1, false
+		}
+		return progress, true
+	}
+	if progress <= splitProgressSnapEps {
+		return 0, false
+	}
+	return progress, true
+}
+
+func (a *app) resolvePanelSlideLayout(root ui.Element, panelTarget, maxTarget float32, wantPanelMax, baseStacked bool, slideAnim ui.Animation, reduced bool) panelSlideLayout {
+	panelProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "panel-open", panelTarget, slideAnim, reduced), a.Panels.PanelOpen)
+	// 窄窗在全屏态点击收起面板时直接归零全屏进度，保持在底部向下收起而不泄漏到顶栏。
+	maxReduced := reduced || (!a.Panels.PanelOpen && baseStacked)
+	maxProgress, maxMoving := snapSplitProgress(anim.AnimateToOrJump(root, "panel-maximized", maxTarget, slideAnim, maxReduced), wantPanelMax)
+	fullyMaximized := wantPanelMax && maxProgress >= 1 && panelProgress >= 1
+	return panelSlideLayout{
+		open:           a.Panels.PanelOpen,
+		wantMax:        wantPanelMax,
+		panelProgress:  panelProgress,
+		maxProgress:    maxProgress,
+		maxMoving:      maxMoving,
+		fullyMaximized: fullyMaximized,
+		singleStacked:  baseStacked && !fullyMaximized,
+	}
+}
 
 func (a *app) computeStageWidth(winW, curSidebarW, curPanelW float32) float32 {
 	if winW <= 0 {
@@ -33,6 +71,98 @@ func (a *app) computeStageWidth(winW, curSidebarW, curPanelW float32) float32 {
 		actualPanelW = 0
 	}
 	return max(float32(1), frameInnerW-actualSideW-actualPanelW)
+}
+
+// panelSlideLayout 收敛右侧面板在开关滑行与全屏展开/折叠过渡期间的统一几何态，
+// 避免主卡片、macOS 顶行与窄窗堆叠各自维护彼此失步的布尔条件。
+type panelSlideLayout struct {
+	open           bool
+	wantMax        bool
+	panelProgress  float32
+	maxProgress    float32
+	maxMoving      bool
+	fullyMaximized bool
+	singleStacked  bool
+}
+
+type panelHorizontalGeometry struct {
+	regularInnerW  float32
+	fullInnerW     float32
+	targetInnerW   float32
+	curPanelW      float32
+	basePanelW     float32
+	chatRemainingW float32
+}
+
+func (s panelSlideLayout) horizontalGeometry(frameInnerW, curSidebarW, panelW float32) panelHorizontalGeometry {
+	if s.singleStacked {
+		return panelHorizontalGeometry{}
+	}
+	regularInnerW := max(float32(0), panelW-1)
+	fullInnerW := regularInnerW
+	if frameInnerW > 0 {
+		fullInnerW = max(regularInnerW, frameInnerW-curSidebarW)
+	}
+	targetInnerW := kit.LerpFloat32(regularInnerW, fullInnerW, s.maxProgress)
+	if s.maxProgress > 0 && s.maxProgress < 1 {
+		targetInnerW = float32(math.Round(float64(targetInnerW)))
+	}
+	curPanelW := kit.SplitShellWidth(targetInnerW, s.panelProgress)
+	basePanelW := kit.SplitShellWidth(regularInnerW, s.panelProgress)
+	chatRemainingW := max(float32(0), fullInnerW-curPanelW)
+	return panelHorizontalGeometry{
+		regularInnerW:  regularInnerW,
+		fullInnerW:     fullInnerW,
+		targetInnerW:   targetInnerW,
+		curPanelW:      curPanelW,
+		basePanelW:     basePanelW,
+		chatRemainingW: chatRemainingW,
+	}
+}
+
+// buildStageBodySlot 为主聊天舞台包一层稳定键控槽位：横排面板全屏展开/折叠途中冻结舞台宽度并叠加同底色遮罩，
+// 避免主对话流和双分屏在覆盖动画期间被挤窄折行或中途塌缩为单屏。
+func (a *app) buildStageBodySlot(c *ui.Context, p theme.Palette, baseStageW float32, freeze bool, maxProgress float32, content func()) {
+	clip := ui.Row(c.Key("main-stage-clip")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Stretch)
+	if freeze {
+		clip.Clip().IgnoreInput(true)
+	}
+	clip.Children(func() {
+		inner := ui.Row(c.Key("main-stage-inner")).FillHeight().AlignItems(ui.Stretch)
+		if freeze && baseStageW > 0 {
+			inner.Width(baseStageW).Shrink(0)
+			scrim := p.Shell.Alpha(min(float32(1), maxProgress))
+			inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(r, scrim, 0)
+			})
+		} else {
+			inner.Grow(1).MinWidth(0)
+		}
+		inner.Children(content)
+	})
+}
+
+// buildStageTopSlot 为 macOS 顶行对话标题区包一层稳定键控槽位：全屏展开/折叠途中保持定宽裁剪并柔和淡隐，避免标题控件挤压重叠。
+func (a *app) buildStageTopSlot(c *ui.Context, p theme.Palette, baseTopW float32, freeze bool, maxProgress float32, content func()) {
+	clip := ui.Row(c.Key("stage-top-clip")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Stretch)
+	if freeze || maxProgress > 0 {
+		clip.Clip().IgnoreInput(true)
+	}
+	clip.Children(func() {
+		inner := ui.Row(c.Key("stage-top-inner")).FillHeight().AlignItems(ui.Stretch)
+		if freeze && baseTopW > 0 {
+			inner.Width(baseTopW).Shrink(0)
+		} else {
+			inner.Grow(1).MinWidth(0)
+		}
+		if !c.Vibrancy() && maxProgress > 0 {
+			scrim := p.WindowOuterColor(false).Alpha(min(float32(1), maxProgress))
+			inner.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(r, scrim, 0)
+			})
+		}
+		inner.Children(content)
+	})
 }
 
 func (a *app) stageColumnSigSlot(stageActive bool) float32 {

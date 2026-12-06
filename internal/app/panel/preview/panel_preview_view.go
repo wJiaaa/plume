@@ -261,8 +261,11 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 					TopInset:    6,
 					BottomInset: 6,
 				}, func() {
-					ui.Box(c).FillWidth().Padding(16, 20, 32, 20).Children(func() {
-						markdown.View(c.Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen)), st.Text, &st.Md)
+					ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+						ui.Box(c.Key(fmt.Sprintf("prev-md-wrap-%d", tab.Id))).Grow(1).MinWidth(0).MaxWidth(896).
+							Padding(16, 20, 32, 20).Children(func() {
+							markdown.View(c.Key(fmt.Sprintf("prev-md-view-%d-%d", tab.Id, st.ContentGen)), st.Text, &st.Md)
+						})
 					})
 				})
 			}
