@@ -1,6 +1,7 @@
 package childchat
 
 import (
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -62,6 +63,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	headerClicks := 0
 	aboveClicks := 0
 
+	var compCardRect ui.Rect
 	tester := ui.NewTester(func(c *ui.Context) {
 		p := theme.Compute(dark, ui.RGB(59, 130, 246), 1.0)
 		opts := Options{
@@ -90,10 +92,13 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 			}
 		}
 		cp.Build(a, c, p, opts)
+		if sub := cp.Lookup("subagent-detail"); sub != nil {
+			compCardRect = sub.Composer.ComposerHandle.Bounds(c)
+		}
 	}, 340, 640)
 	tester.SetLocale("zh-Hans")
 
-	// 1. 浅色模式 + HeaderSlot + AboveComposerSlot：完整渲染消息流、队列条与插槽，无 QuestionNav。
+	// 1. 浅色模式 + HeaderSlot + AboveComposerSlot：完整渲染消息流、队列条、插槽与 Electron 对齐边距/QuestionNav。
 	tester.Frame()
 	tester.Frame()
 	for _, want := range []string{"子智能体头部槽", "输入框上方协作槽", "请核查并发锁边界", "后续再补一轮压测"} {
@@ -101,11 +106,18 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 			t.Fatalf("340x640 浅色子窗格应渲染 %q，实际画面=%q", want, tester.Texts())
 		}
 	}
-	if _, ok := tester.AccessByRole(ui.RoleGroup, locales.In("zh-Hans").ChatQuestionNavLabel()); ok {
-		t.Fatal("子会话窗格不应渲染左侧 QuestionNav")
+	navInfo, ok := tester.AccessByRole(ui.RoleGroup, locales.In("zh-Hans").ChatQuestionNavLabel())
+	if !ok {
+		t.Fatal("多轮子会话窗格应对齐 Electron 渲染左侧 QuestionNav")
+	}
+	if math.Abs(float64(navInfo.Bounds.X)) > 1 {
+		t.Fatalf("340px 窄子会话下 QuestionNav 应贴左 X=0，实际 X=%.1f", navInfo.Bounds.X)
 	}
 	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); !ok {
 		t.Fatalf("非只读模式应渲染富文本输入框，实际画面=%q", tester.Texts())
+	}
+	if math.Abs(float64(compCardRect.X-16)) > 1 || math.Abs(float64(340-(compCardRect.X+compCardRect.W)-16)) > 1 || math.Abs(float64(640-(compCardRect.Y+compCardRect.H)-19)) > 1 {
+		t.Fatalf("340x640 子会话输入框应保持左右 16px、底 19px 外边距，实际 rect=%+v", compCardRect)
 	}
 	if got := cp.Lookup("subagent-detail"); got == nil || got.Mode != pane.ModeChild || got.StageW != 340 || got.SessionID != "child-s1" {
 		t.Fatalf("ChatPane 元数据不符：%+v", got)

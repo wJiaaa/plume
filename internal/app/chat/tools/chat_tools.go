@@ -336,12 +336,8 @@ func planCardActionMetrics(a *state.App, c *ui.Context, cp *state.ChatPane, card
 	winW, _ := c.Size()
 	cardW := card.Bounds().W
 	if cardW <= 0 && stageW > 0 {
-		if cp != nil && cp.IsChild() {
-			cardW = min(planCardMaxWidth, max(0, stageW-24))
-		} else {
-			pl, pr := kit.ChatColumnInsets(stageW, a.ChatMaxWidth())
-			cardW = min(planCardMaxWidth, max(0, stageW-pl-pr))
-		}
+		pl, pr := kit.ChatColumnInsets(stageW, a.ChatMaxWidth())
+		cardW = min(planCardMaxWidth, max(0, stageW-pl-pr))
 	} else if cardW <= 0 && winW > 0 {
 		cardW = min(planCardMaxWidth, max(0, winW-96))
 	}

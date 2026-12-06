@@ -131,9 +131,6 @@ func questionWindowBounds(total, center int) (start, end int) {
 // - 最多展示 15 道刻痕，悬停时呈放大镜波浪梯度（24 / 19 / 14 / 9 / 6px）平滑过渡；
 // - 悬停刻痕时右侧浮出单问预览卡片（2 行问题 + 3 行回答摘要），点击立即跳转并收起预览。
 func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, items []state.TranscriptItem, paneW float32, p theme.Palette) {
-	if cp != nil && cp.Mode == pane.ModeChild {
-		return
-	}
 	userCount := 0
 	for _, it := range items {
 		if it.Kind == state.ItemUser && it.Msg != nil && !it.Msg.Steered {

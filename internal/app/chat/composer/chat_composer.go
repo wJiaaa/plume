@@ -49,7 +49,8 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 		if outerW <= 0 {
 			outerW = pc.paneHandle.Bounds(c).W
 		}
-		padX, padB := float32(12), float32(12)
+		// 子会话输入框对齐旧版 Electron ChildComposer（.plume-composer-dock[data-compact]）：左右 16px、底 19px（与主对话底边齐平）。
+		padX, padB := float32(16), float32(19)
 		if isPopout {
 			padX, padB = 16, 14
 		}

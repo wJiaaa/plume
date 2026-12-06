@@ -135,14 +135,14 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 	if width <= 0 && isLegacy {
 		width = a.ChatPaneHandle.Bounds(c).W
 	}
-	var padLeft, padRight, bubbleColMaxW float32
+	// 对齐旧版 Electron ChildConversation 直接复用 Transcript（conversation.css `.plume-transcript-view`）：
+	// 主会话与子会话共用 ChatColumnInsets（<520px 左右 28px，>=520px 左 48px / 右 24–48px）与最大内容列宽。
+	padLeft, padRight := kit.ChatColumnInsets(width, maxW)
+	minColW := float32(240)
 	if isChild {
-		padLeft, padRight = 12, 12
-		bubbleColMaxW = max(float32(200), width-padLeft-padRight)
-	} else {
-		padLeft, padRight = kit.ChatColumnInsets(width, maxW)
-		bubbleColMaxW = max(float32(240), min(maxW, max(float32(240), width-padLeft-padRight)))
+		minColW = 200
 	}
+	bubbleColMaxW := max(minColW, min(maxW, max(minColW, width-padLeft-padRight)))
 
 	// 跟踪末尾流式渐显是否完成，防止答完后末尾还在淡入时提前把运行行收走或闪回。
 	lastReplyRevealed := true
@@ -180,10 +180,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 					focusedRowRect = rowEl.Bounds()
 				}
 				rowEl.Children(func() {
-					innerCol := ui.Column(c).Grow(1).MinWidth(0)
-					if !isChild {
-						innerCol.MaxWidth(maxW)
-					}
+					innerCol := ui.Column(c).Grow(1).MinWidth(0).MaxWidth(maxW)
 					innerCol.Children(func() {
 						switch it.Kind {
 						case state.ItemUser:
@@ -309,10 +306,8 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		// 划词选中后在选区正上方浮出「引用到输入框」及插件扩展动作浮条。
 		a.buildSelectionQuotePopoverFor(c, view, cp, listEl, listRect, focusedRowRect, selectedQuote, selectedFrom, now, p)
 
-		// 左侧放大镜式问题导航（子会话模式跳过；主/分屏/独立窗 >= 2 个用户提问时显示）。
-		if !isChild {
-			a.buildQuestionNavFor(c, view, cp, items, width, p)
-		}
+		// 左侧放大镜式问题导航（对齐 Electron Transcript.tsx：主会话、分屏、独立窗与子会话 >= 2 个用户提问时均显示）。
+		a.buildQuestionNavFor(c, view, cp, items, width, p)
 
 		// 正圆「回到底部」按钮（带离底新内容强调色提示点，常驻居中容器保证原位退场不塌陷）。
 		ui.Row(paneKey(cp, c, "scroll-bottom-wrap")).Absolute().Left(0).Right(0).Bottom(12).Height(32).Justify(ui.Center).PassThrough().ZIndex(20).Children(func() {

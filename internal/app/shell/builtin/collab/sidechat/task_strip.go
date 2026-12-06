@@ -72,11 +72,14 @@ func (p *Plugin) buildTaskStrip(c *ui.Context, pal theme.Palette, tr sideMessage
 		return
 	}
 
-	ui.Column(c.Key("sidechat-taskstrip-"+childID)).FillWidth().Shrink(0).
-		Padding(0, theme.Space8, theme.Space4, theme.Space8).Gap(1).Children(func() {
-		for _, task := range shown {
-			p.buildTaskStripRow(c, pal, tr, parentID, task)
-		}
+	// 对齐 Electron side-chat.css `.plume-side-tasks-list`：窄栏铺满、宽栏按 ChatMaxWidth 居中，左右 8px、底 4px。
+	ui.Row(c.Key("sidechat-taskstrip-" + childID)).FillWidth().Shrink(0).Justify(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).MaxWidth(p.app.ChatMaxWidth()).
+			Padding(0, theme.Space8, theme.Space4, theme.Space8).Gap(1).Children(func() {
+			for _, task := range shown {
+				p.buildTaskStripRow(c, pal, tr, parentID, task)
+			}
+		})
 	})
 }
 
