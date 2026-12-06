@@ -46,33 +46,50 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 
 	tester.Frame()
 
-	// 1. 验证精确 6 大搜索源全部渲染。
-	for _, id := range websearch.ProviderIDs {
-		if _, ok := tester.Find(id); !ok {
-			t.Fatalf("网页搜索页缺少搜索源 %q，texts=%v", id, tester.Texts())
+	// 1. 验证精确 6 大搜索源全部渲染，且无原始内部 ID 噪音。
+	if len(allProviderSpecs) != len(websearch.ProviderIDs) {
+		t.Fatalf("allProviderSpecs 数量应与 ProviderIDs 一致：got=%d want=%d", len(allProviderSpecs), len(websearch.ProviderIDs))
+	}
+	for i, id := range websearch.ProviderIDs {
+		if allProviderSpecs[i].ID != id {
+			t.Fatalf("allProviderSpecs[%d] 顺序漂移：got=%q want=%q", i, allProviderSpecs[i].ID, id)
+		}
+		if _, ok := tester.Find(allProviderSpecs[i].Name); !ok {
+			t.Fatalf("网页搜索页缺少搜索源 %q，texts=%v", allProviderSpecs[i].Name, tester.Texts())
 		}
 	}
 
-	// 2. 输入并保存 Tavily 与 Brave 两把 Key -> 磁盘必须加密存储（不含明文）且自动模式出现多 Key 歧义 Banner。
+	// 2. 通过 FocusField 展开并聚焦 Tavily 密钥抽屉，按 Esc 真失焦。
 	st.FocusField = "key-tavily"
 	tester.Frame()
-	if !tavilyFocused {
-		t.Fatal("设置 FocusField=key-tavily 后 Tavily 输入框应聚焦")
+	if st.ExpandedKey != websearch.KeyTavily || !tavilyFocused {
+		t.Fatalf("设置 FocusField=key-tavily 后 Tavily 密钥抽屉应展开并聚焦：expanded=%q focused=%v", st.ExpandedKey, tavilyFocused)
 	}
-	// 验证 FocusBind 按 Esc 真失焦。
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
 	if st.FocusField != "" || tavilyFocused {
 		t.Fatalf("密钥输入框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, tavilyFocused)
 	}
 
+	// 输入并保存 Tavily 密钥 -> 自动收起抽屉。
 	st.DraftKeys[websearch.KeyTavily] = "tvly-secret-123456"
 	tester.Frame()
 	if err := tester.Click("保存 Tavily 密钥"); err != nil {
 		t.Fatalf("点击保存 Tavily 密钥失败：%v", err)
 	}
 	tester.Frame()
+	if st.ExpandedKey != "" {
+		t.Fatalf("保存 Tavily 密钥后抽屉应收起，got=%q", st.ExpandedKey)
+	}
 
+	// 点击 Brave Search 的「配置密钥」展开抽屉并保存第二把 Key。
+	if err := tester.Click("配置 Brave Search 密钥"); err != nil {
+		t.Fatalf("点击配置 Brave Search 密钥失败：%v", err)
+	}
+	tester.Frame()
+	if st.ExpandedKey != websearch.KeyBrave {
+		t.Fatalf("点击后应展开 Brave 密钥抽屉，got=%q", st.ExpandedKey)
+	}
 	st.DraftKeys[websearch.KeyBrave] = "brv-secret-654321"
 	tester.Frame()
 	if err := tester.Click("保存 Brave Search 密钥"); err != nil {
@@ -89,64 +106,100 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 		t.Fatalf("search.json 严禁包含明文 API Key：%s", string(rawDisk))
 	}
 
-	// 自动模式下配置 2 把 Key 必须高亮多 Key 歧义 Banner。
-	if _, ok := tester.Find("自动模式下已配置多把 API Key（SEARCH_PROVIDER_AMBIGUOUS）"); !ok {
+	// 自动模式下配置 2 把 Key 必须高亮多 Key 歧义告警并提供一键选源入口。
+	ambTitle := DefaultLabels().AmbiguousTitle
+	if _, ok := tester.Find(ambTitle); !ok {
 		t.Fatalf("多 Key 自动模式应显示歧义提醒 Banner，texts=%v", tester.Texts())
 	}
 
-	// 3. 点击 Tavily 卡片设为默认源 -> 歧义 Banner 消失。
-	if err := tester.Click("Tavily"); err != nil {
-		t.Fatalf("点击 Tavily 设为默认失败：%v", err)
+	clickBtn := func(name string) {
+		t.Helper()
+		info, ok := tester.AccessByRole(ui.RoleButton, name)
+		if !ok {
+			t.Fatalf("找不到按钮 %q，access=%+v", name, tester.AccessAll())
+		}
+		tester.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 	}
+
+	// 3. 点击 Tavily 设为默认源 -> 歧义 Banner 消失，顶部显示「恢复自动」按钮。
+	clickBtn("Tavily")
 	tester.Frame()
 	if st.View.Provider != websearch.ProviderTavily {
 		t.Fatalf("点击后默认源应为 tavily，got=%q", st.View.Provider)
 	}
-	if _, ok := tester.Find("自动模式下已配置多把 API Key（SEARCH_PROVIDER_AMBIGUOUS）"); ok {
+	if _, ok := tester.Find(ambTitle); ok {
 		t.Fatal("显式选定默认源后多 Key 歧义提醒应消失")
 	}
-
-	// 4. 再次点击已选中的 Tavily -> 调用 ToggleProvider 取消选择回到自动模式 -> 歧义 Banner 恢复。
-	if err := tester.Click("Tavily"); err != nil {
-		t.Fatalf("再次点击 Tavily 取消选源失败：%v", err)
+	if _, ok := tester.Find("恢复自动"); !ok {
+		t.Fatalf("固定搜索源后应显示「恢复自动」按钮，texts=%v", tester.Texts())
 	}
+
+	// 4. 再次点击已选中的 Tavily -> 取消选择回到自动模式 -> 歧义 Banner 恢复；再测试一键「使用 Tavily」与「恢复自动」。
+	clickBtn("Tavily")
 	tester.Frame()
 	if st.View.Provider != "" {
 		t.Fatalf("再次点击已选源应回到自动模式（空串），got=%q", st.View.Provider)
 	}
-	if _, ok := tester.Find("自动模式下已配置多把 API Key（SEARCH_PROVIDER_AMBIGUOUS）"); !ok {
+	if _, ok := tester.Find(ambTitle); !ok {
 		t.Fatalf("取消选源回到自动模式后应重新显示歧义提醒 Banner，texts=%v", tester.Texts())
 	}
-
-	// 5. 点击显式清除按钮 -> 弹出二次确认弹窗（先取消不删，再次点击并确认清除）-> 仅剩 1 把 Key，歧义 Banner 消失。
-	if err := tester.Click("清除 Brave Search 密钥"); err != nil {
-		t.Fatalf("点击清除 Brave Search 密钥失败：%v", err)
+	clickBtn("使用 Tavily")
+	tester.Frame()
+	if st.View.Provider != websearch.ProviderTavily {
+		t.Fatalf("点击「使用 Tavily」后应固定为 tavily，got=%q", st.View.Provider)
 	}
+	clickBtn("恢复自动")
+	tester.Frame()
+	if st.View.Provider != "" {
+		t.Fatalf("点击「恢复自动」后应回到自动模式，got=%q", st.View.Provider)
+	}
+
+	// 5. 展开 Brave 密钥抽屉并点击清除 -> 弹出二次确认弹窗（先取消不删，再确认清除）-> 仅剩 1 把 Key，歧义 Banner 消失。
+	clickBtn("管理 Brave Search 密钥")
+	tester.Frame()
+	clickBtn("清除 Brave Search 密钥")
 	tester.Frame()
 	if st.ConfirmClearKey != websearch.KeyBrave || !st.View.Keys[websearch.KeyBrave] {
 		t.Fatalf("点击清除密钥应先弹出二次确认而非直接删除：confirm=%q hasKey=%v", st.ConfirmClearKey, st.View.Keys[websearch.KeyBrave])
 	}
-	if err := tester.Click("取消"); err != nil {
-		t.Fatalf("点击取消清除弹窗失败：%v", err)
-	}
+	clickBtn("取消")
 	tester.Frame()
 	if st.ConfirmClearKey != "" || !st.View.Keys[websearch.KeyBrave] {
 		t.Fatalf("取消后应保留 Brave Search 密钥：confirm=%q hasKey=%v", st.ConfirmClearKey, st.View.Keys[websearch.KeyBrave])
 	}
 
-	if err := tester.Click("清除 Brave Search 密钥"); err != nil {
-		t.Fatalf("再次点击清除 Brave Search 密钥失败：%v", err)
-	}
+	clickBtn("清除 Brave Search 密钥")
 	tester.Frame()
-	if err := tester.Click("清除"); err != nil {
-		t.Fatalf("点击确认清除弹窗按钮失败：%v", err)
-	}
+	clickBtn("清除")
 	tester.Frame()
 	if st.View.Keys[websearch.KeyBrave] {
 		t.Fatal("二次确认清除后 Brave Search Key 状态应为 false")
 	}
-	if _, ok := tester.Find("自动模式下已配置多把 API Key（SEARCH_PROVIDER_AMBIGUOUS）"); ok {
+	if _, ok := tester.Find(ambTitle); ok {
 		t.Fatal("清除后仅剩 1 把 Key 时不应再显示歧义提醒")
+	}
+
+	// 6. 选择未配置密钥的 Exa -> 自动展开其密钥抽屉、聚焦输入框并提示缺少密钥；收起抽屉后出现一键「填写密钥」。
+	clickBtn("Exa")
+	tester.Frame()
+	if st.View.Provider != websearch.ProviderExa || st.ExpandedKey != websearch.KeyExa || st.FocusField != "key-exa" {
+		t.Fatalf("选择未配置 Key 的搜索源应自动展开并聚焦其密钥框：provider=%q expanded=%q focus=%q", st.View.Provider, st.ExpandedKey, st.FocusField)
+	}
+	if _, ok := tester.Find(DefaultLabels().MissingKeyTitle("Exa")); !ok {
+		t.Fatalf("固定无密钥搜索源时顶部应展示缺密钥提醒，texts=%v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "填写密钥"); ok {
+		t.Fatal("密钥抽屉已展开时不应重复显示「填写密钥」按钮")
+	}
+	clickBtn("配置 Exa 密钥")
+	tester.Frame()
+	if st.ExpandedKey != "" {
+		t.Fatalf("点击收起后 Exa 抽屉应关闭，got=%q", st.ExpandedKey)
+	}
+	clickBtn("填写密钥")
+	tester.Frame()
+	if st.ExpandedKey != websearch.KeyExa || st.FocusField != "key-exa" {
+		t.Fatalf("点击「填写密钥」应重新展开并聚焦 Exa 输入框：expanded=%q focus=%q", st.ExpandedKey, st.FocusField)
 	}
 }
 

@@ -46,11 +46,16 @@ type Icons struct {
 	Refresh      *ui.SVG
 	Lock         *ui.SVG
 	Check        *ui.SVG
+	CheckBold    *ui.SVG
 	Alert        *ui.SVG
+	Info         *ui.SVG
 	Trash        *ui.SVG
 	ExternalLink *ui.SVG
 	Folder       *ui.SVG
 	Eye          *ui.SVG
+	EyeOff       *ui.SVG
+	ChevronDown  *ui.SVG
+	ChevronUp    *ui.SVG
 	Close        *ui.SVG
 }
 
@@ -70,36 +75,53 @@ func (ic Icons) Resolve() Icons {
 		Refresh:      pick(ic.Refresh, icons.RefreshCw),
 		Lock:         pick(ic.Lock, icons.Lock),
 		Check:        pick(ic.Check, icons.CheckCircle),
+		CheckBold:    pick(ic.CheckBold, icons.CheckBold),
 		Alert:        pick(ic.Alert, icons.CircleAlert),
+		Info:         pick(ic.Info, icons.Info),
 		Trash:        pick(ic.Trash, icons.Trash2),
 		ExternalLink: pick(ic.ExternalLink, icons.ExternalLink),
 		Folder:       pick(ic.Folder, icons.Folder),
 		Eye:          pick(ic.Eye, icons.Eye),
+		EyeOff:       pick(ic.EyeOff, icons.EyeOff),
+		ChevronDown:  pick(ic.ChevronDown, icons.ChevronDown),
+		ChevronUp:    pick(ic.ChevronUp, icons.ChevronUp),
 		Close:        pick(ic.Close, icons.Close),
 	}
 }
 
-// Labels 定义网页搜索页、符号索引库页与 LSP 探测卡片的全部默认中文文案。
+// Labels 定义网页搜索页、符号索引库页与 LSP 探测卡片的全部界面文案。
 type Labels struct {
 	// 网页搜索页文案
 	WebTitle               string
 	WebSubtitle            string
-	ModeAutoBadge          string
-	ModePinnedBadge        func(providerName string) string
-	ModeAutoDetail         string
-	ModePinnedDetail       func(providerName string) string
+	ActiveProviderLabel    string
+	ModeAutoTag            string
+	ModeAutoFallbackTag    string
+	ModePinnedTag          string
+	ResetAutoAction        string
+	MissingKeyTitle        func(providerName string) string
+	MissingKeyDetail       string
+	FillKeyAction          string
 	AmbiguousTitle         string
 	AmbiguousDetail        func(names []string) string
-	SelectedBadge          string
-	ClickToUnselectHint    string
-	ClickToSelectHint      string
-	KeyConfiguredBadge     string
-	KeyNotConfiguredBadge  string
-	KeylessDefaultBadge    string
-	KeylessOptionalBadge   string
+	QuickUseProvider       func(providerName string) string
+	KeyedGroupTitle        string
+	KeylessGroupTitle      string
+	KeyConfiguredStatus    string
+	KeySavedStatus         string
+	KeyMissingStatus       string
+	KeylessAutoHint        string
+	ConfigureKeyAction     string
+	ManageKeyAction        string
+	CollapseKeyAction      string
+	ConfigureKeyNamed      func(providerName string) string
+	ManageKeyNamed         func(providerName string) string
+	VaultHint              string
+	VaultSavedHint         string
 	MaskedKeyPlaceholder   string
 	EmptyKeyPlaceholder    string
-	MaskedKeyToken         string
+	ShowKeyLabel           func(providerName string) string
+	HideKeyLabel           func(providerName string) string
 	SaveKeyAction          string
 	ClearKeyAction         string
 	GetKeyAction           string
@@ -109,6 +131,7 @@ type Labels struct {
 	SearchStoreUnavailable string
 	ClearConfirmTitle      func(providerName string) string
 	ClearConfirmDetail     string
+	TrustNote              string
 	Cancel                 string
 
 	// 索引库与语言服务页文案
@@ -149,28 +172,40 @@ type Labels struct {
 // DefaultLabels 返回网页搜索页与索引库页默认中文文案。
 func DefaultLabels() Labels {
 	return Labels{
-		WebTitle:        "网页搜索",
-		WebSubtitle:     "选择默认搜索源并配置 API Key；再次点击已选中的搜索源可取消固定选择并回到自动选源模式。",
-		ModeAutoBadge:   "自动选源",
-		ModePinnedBadge: func(name string) string { return "默认：" + name },
-		ModeAutoDetail:  "当前为自动选源模式：仅配置 1 把 Key 时自动使用该源；未配置 Key 时默认使用 DuckDuckGo 速答。",
-		ModePinnedDetail: func(name string) string {
-			return fmt.Sprintf("当前固定使用 %s；再次点击该卡片可回到自动选源。", name)
+		WebTitle:            "网页搜索",
+		WebSubtitle:         "让 Agent 能联网检索最新资料。中文搜索建议至少配置一个需密钥的搜索源。",
+		ActiveProviderLabel: "当前生效",
+		ModeAutoTag:         "自动选源",
+		ModeAutoFallbackTag: "自动兜底",
+		ModePinnedTag:       "已固定",
+		ResetAutoAction:     "恢复自动",
+		MissingKeyTitle: func(name string) string {
+			return fmt.Sprintf("已固定使用 %s，但尚未配置 API Key", name)
 		},
-		AmbiguousTitle: "自动模式下已配置多把 API Key（SEARCH_PROVIDER_AMBIGUOUS）",
+		MissingKeyDetail: "填写并保存该搜索源密钥后即可正常搜索，也可先恢复自动选源。",
+		FillKeyAction:    "填写密钥",
+		AmbiguousTitle:   "已配置多把 API Key，请指定默认搜索源",
 		AmbiguousDetail: func(names []string) string {
-			return fmt.Sprintf("已同时配置 %s 的密钥但尚未指定默认源；请点击下方任意一家搜索源设为默认，否则搜索工具将报错。", strings.Join(names, "、"))
+			return fmt.Sprintf("当前已保存 %s 的密钥，处于自动模式时无法判断优先使用哪一家。请任选其一设为默认。", strings.Join(names, "、"))
 		},
-		SelectedBadge:          "默认搜索源",
-		ClickToUnselectHint:    "已选中 · 再次点击回自动",
-		ClickToSelectHint:      "点击设为默认",
-		KeyConfiguredBadge:     "已加密保存",
-		KeyNotConfiguredBadge:  "未配置 Key",
-		KeylessDefaultBadge:    "免 Key · 自动默认",
-		KeylessOptionalBadge:   "免 Key · 仅点名启用",
-		MaskedKeyPlaceholder:   "••••••••••••••••（已加密保存，输入新密钥可覆盖）",
-		EmptyKeyPlaceholder:    "粘贴 API Key，保存后经 Vault 加密落盘",
-		MaskedKeyToken:         "••••••••••••",
+		QuickUseProvider:       func(name string) string { return "使用 " + name },
+		KeyedGroupTitle:        "推荐搜索源（需 API Key）",
+		KeylessGroupTitle:      "免配置搜索源",
+		KeyConfiguredStatus:    "已配置",
+		KeySavedStatus:         "已保存",
+		KeyMissingStatus:       "缺少密钥",
+		KeylessAutoHint:        "未配密钥时自动使用",
+		ConfigureKeyAction:     "配置密钥",
+		ManageKeyAction:        "管理密钥",
+		CollapseKeyAction:      "收起",
+		ConfigureKeyNamed:      func(name string) string { return "配置 " + name + " 密钥" },
+		ManageKeyNamed:         func(name string) string { return "管理 " + name + " 密钥" },
+		VaultHint:              "经本地 Vault 加密存储，页面不回显明文。",
+		VaultSavedHint:         "已加密保存于本地 Vault，页面不回显明文。",
+		MaskedKeyPlaceholder:   "粘贴新 API Key 以替换",
+		EmptyKeyPlaceholder:    "粘贴 API Key",
+		ShowKeyLabel:           func(name string) string { return "显示 " + name + " 输入内容" },
+		HideKeyLabel:           func(name string) string { return "隐藏 " + name + " 输入内容" },
 		SaveKeyAction:          "保存",
 		ClearKeyAction:         "清除",
 		GetKeyAction:           "获取密钥",
@@ -179,7 +214,8 @@ func DefaultLabels() Labels {
 		KeyRequiredError:       "请先输入非空 API Key。",
 		SearchStoreUnavailable: "网页搜索配置存储尚未初始化。",
 		ClearConfirmTitle:      func(name string) string { return fmt.Sprintf("清除 %s 的 API Key？", name) },
-		ClearConfirmDetail:     "将从加密保险箱配置中移除该密钥，之后可随时重新填写。",
+		ClearConfirmDetail:     "将从本地加密保险箱中移除该密钥，之后可随时重新填写。",
+		TrustNote:              "搜索会将查询发往所选服务商；返回结果一律视为外部不可信数据，不会作为 Agent 指令执行。",
 		Cancel:                 "取消",
 
 		IndexTitle:       "索引库与语言服务",
@@ -225,18 +261,38 @@ func DefaultLabels() Labels {
 
 // Resolve 补齐空文案与闭包字段。
 func (l Labels) Resolve() Labels {
+	return l.ResolveForLocale("")
+}
+
+// ResolveForLocale 按界面语言补齐默认文案与闭包字段；调用方未覆盖 WebTitle 时自动随 locale 切换中英文。
+func (l Labels) ResolveForLocale(locale string) Labels {
 	d := DefaultLabels()
+	if isEnglishLocale(locale) {
+		d = englishWebSearchLabels(d)
+	}
 	if l.WebTitle == "" {
 		return d
 	}
-	if l.ModePinnedBadge == nil {
-		l.ModePinnedBadge = d.ModePinnedBadge
-	}
-	if l.ModePinnedDetail == nil {
-		l.ModePinnedDetail = d.ModePinnedDetail
+	if l.MissingKeyTitle == nil {
+		l.MissingKeyTitle = d.MissingKeyTitle
 	}
 	if l.AmbiguousDetail == nil {
 		l.AmbiguousDetail = d.AmbiguousDetail
+	}
+	if l.QuickUseProvider == nil {
+		l.QuickUseProvider = d.QuickUseProvider
+	}
+	if l.ConfigureKeyNamed == nil {
+		l.ConfigureKeyNamed = d.ConfigureKeyNamed
+	}
+	if l.ManageKeyNamed == nil {
+		l.ManageKeyNamed = d.ManageKeyNamed
+	}
+	if l.ShowKeyLabel == nil {
+		l.ShowKeyLabel = d.ShowKeyLabel
+	}
+	if l.HideKeyLabel == nil {
+		l.HideKeyLabel = d.HideKeyLabel
 	}
 	if l.SaveKeyNamed == nil {
 		l.SaveKeyNamed = d.SaveKeyNamed
