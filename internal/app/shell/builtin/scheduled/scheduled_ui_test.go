@@ -4,6 +4,8 @@ package scheduled
 
 import (
 	"context"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"sync"
@@ -169,6 +171,7 @@ func newUIHarness(t *testing.T) *uiHarness {
 		},
 		Views: map[string]*state.SessionView{},
 	}
+	a.Prefs.SelectedProjectID = "proj-beta"
 	a.Prefs.ReduceMotion = "on"
 
 	h := &uiHarness{
@@ -244,78 +247,98 @@ func TestScheduledPageCreateInlineEditToggleRunAndDelete(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	// 2. 空态渲染与校验拦截。
-	for _, want := range []string{"定时任务", "还没有定时任务", "新建定时任务"} {
+	// 2. 空态渲染：页头大标题 + 简介 + 方形「新建」图标钮 + 两行淡色提示（无大图标与重复按钮）。
+	for _, want := range []string{"定时任务", "定时自动发起新会话执行提示词。", "还没有安排任务。", "常见用途：每天早上审一遍未提交改动、每小时跑一次测试并报告失败。"} {
 		if !tester.HasText(want) {
 			t.Fatalf("empty page missing %q in %q", want, tester.Texts())
 		}
 	}
-	if err := tester.Click("新建定时任务"); err != nil {
-		t.Fatalf("click new task failed: %v", err)
-	}
-	tester.Frame()
-	if err := tester.Click("创建任务"); err != nil {
-		t.Fatalf("click create with empty fields failed: %v", err)
-	}
-	tester.Frame()
-	if !tester.HasText("请填写任务名称。") {
-		t.Fatalf("expected inline name validation error, got %q", tester.Texts())
+	if _, found := tester.Find("新建"); !found {
+		t.Fatalf("expected header '+' add button labeled 新建")
 	}
 
-	// 3. 填写名称、提示词并选择绑定项目 Beta 后创建任务。
-	if err := tester.Click(zhText.NamePlaceholder); err != nil {
-		t.Fatalf("focus name input failed: %v", err)
-	}
-	tester.Type("每日代码巡检")
-	tester.Frame()
-	if err := tester.Click(zhText.PromptPlaceholder); err != nil {
-		t.Fatalf("focus prompt textarea failed: %v", err)
-	}
-	tester.Type("检查昨天的提交与失败测试")
-	tester.Frame()
-	if err := tester.Click(zhText.ProjectLabel); err != nil {
-		t.Fatalf("open project selector failed: %v", err)
-	}
-	tester.Frame()
-	if err := tester.Click("Beta"); err != nil {
-		t.Fatalf("select project Beta failed: %v", err)
-	}
-	tester.Frame()
-	if err := tester.Click("创建任务"); err != nil {
-		t.Fatalf("click create task failed: %v", err)
+	// 3. 点击「+」立即创建并落盘默认停用任务（绑定当前选中项目 Beta），且亮起卡片边框 1200ms。
+	if err := tester.Click("新建"); err != nil {
+		t.Fatalf("click new task failed: %v", err)
 	}
 	tester.Frame()
 
 	tasks := h.plugin.Store().List()
 	if len(tasks) != 1 {
-		t.Fatalf("expected 1 created task, got %d", len(tasks))
+		t.Fatalf("expected 1 immediately created task, got %d", len(tasks))
 	}
 	created := tasks[0]
-	if created.Name != "每日代码巡检" || created.Prompt != "检查昨天的提交与失败测试" || created.ProjectID != "proj-beta" || created.CWD != h.betaDir || !created.Enabled {
-		t.Fatalf("unexpected created task: %+v", created)
+	if created.Name != zhText.NewTaskName || created.Prompt != zhText.SamplePrompt || created.ProjectID != "proj-beta" || created.CWD != h.betaDir || created.Enabled || created.Kind != domain.ScheduleDaily || created.DailyTime != "09:00" {
+		t.Fatalf("unexpected immediately created task: %+v", created)
+	}
+	if h.plugin.litTaskID != created.ID {
+		t.Fatalf("expected newly created card to be highlighted, litTaskID=%q want=%q", h.plugin.litTaskID, created.ID)
 	}
 	if _, err := os.Stat(domain.StorePath(h.app.DataDir)); err != nil {
 		t.Fatalf("expected persisted tasks.json on disk: %v", err)
 	}
-
-	// 4. 卡片内联编辑：修改任务名点保存、切换为「每隔 N 分钟」并切换启用开关。
-	if err := tester.Click(zhText.NamePlaceholder); err != nil {
-		t.Fatalf("focus existing task name failed: %v", err)
+	for _, want := range []string{"提示", "每天", "每隔", h.betaDir, "上次运行：从未", "下次运行：已停用"} {
+		if !tester.HasText(want) {
+			t.Fatalf("task card missing %q in %q", want, tester.Texts())
+		}
 	}
-	tester.Type(" v2")
-	tester.Frame()
-	if !tester.HasText("保存") {
-		t.Fatalf("expected save button after inline name edit, got %q", tester.Texts())
-	}
-	if err := tester.Click("保存"); err != nil {
-		t.Fatalf("click save inline edit failed: %v", err)
-	}
-	tester.Frame()
-	if renamed, _ := h.plugin.Store().Get(created.ID); renamed.Name != "每日代码巡检 v2" {
-		t.Fatalf("expected inline edited name persisted, got %q", renamed.Name)
+	if tester.HasText("保存") || tester.HasText("撤销") || tester.HasText("待运行") {
+		t.Fatalf("aligned Electron card must not render save/reset/idle badges, got %q", tester.Texts())
 	}
 
-	if err := tester.Click("每隔 N 分钟"); err != nil {
+	// 4. 卡片内联编辑：名称按回车立即落盘、提示词失焦立即落盘、时间双下拉选择、切换「每隔」与开关启停。
+	if err := tester.Click(zhText.NameAriaLabel); err != nil {
+		t.Fatalf("focus task name failed: %v", err)
+	}
+	tester.Frame()
+	tester.Type("·巡检")
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if renamed, _ := h.plugin.Store().Get(created.ID); renamed.Name != "新任务·巡检" {
+		t.Fatalf("expected inline edited name persisted on Enter, got %q", renamed.Name)
+	}
+
+	if err := tester.Click(zhText.PromptLabel); err != nil {
+		t.Fatalf("focus prompt textarea failed: %v", err)
+	}
+	tester.Frame()
+	tester.Type(" 额外检查失败测试")
+	tester.Frame()
+	// 点击其他控件触发提示词失焦即存。
+	if err := tester.Click(zhText.hoursAriaLabel()); err != nil {
+		t.Fatalf("open hour select popover failed: %v", err)
+	}
+	tester.Frame()
+	if !h.plugin.HasRailPageOverlay() {
+		t.Fatal("open time picker popover must report HasRailPageOverlay()=true")
+	}
+	if edited, _ := h.plugin.Store().Get(created.ID); edited.Prompt != zhText.SamplePrompt+" 额外检查失败测试" {
+		t.Fatalf("expected prompt persisted on blur, got %q", edited.Prompt)
+	}
+	if err := tester.Click("10"); err != nil {
+		t.Fatalf("pick hour 10 failed: %v", err)
+	}
+	tester.Frame()
+	if afterHour, _ := h.plugin.Store().Get(created.ID); afterHour.DailyTime != "10:00" {
+		t.Fatalf("expected dailyTime 10:00 after picking hour, got %q", afterHour.DailyTime)
+	}
+	if h.plugin.HasRailPageOverlay() {
+		t.Fatal("picking hour must close time picker popover")
+	}
+
+	if err := tester.Click(zhText.minutesAriaLabel()); err != nil {
+		t.Fatalf("open minute select popover failed: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("05"); err != nil {
+		t.Fatalf("pick minute 05 failed: %v", err)
+	}
+	tester.Frame()
+	if afterMin, _ := h.plugin.Store().Get(created.ID); afterMin.DailyTime != "10:05" {
+		t.Fatalf("expected dailyTime 10:05 after picking minute, got %q", afterMin.DailyTime)
+	}
+
+	if err := tester.Click("每隔"); err != nil {
 		t.Fatalf("switch schedule kind to interval failed: %v", err)
 	}
 	tester.Frame()
@@ -323,26 +346,28 @@ func TestScheduledPageCreateInlineEditToggleRunAndDelete(t *testing.T) {
 	if afterKind.Kind != domain.ScheduleInterval || afterKind.IntervalMinutes != domain.DefaultIntervalMinutes {
 		t.Fatalf("expected interval schedule persisted, got %+v", afterKind)
 	}
+	if !tester.HasText("分钟") {
+		t.Fatalf("expected minutes unit next to interval NumberField, got %q", tester.Texts())
+	}
 
-	if err := tester.Click(zhText.EnabledLabel); err != nil {
-		t.Fatalf("toggle switch off failed: %v", err)
-	}
-	tester.Frame()
-	if got, _ := h.plugin.Store().Get(created.ID); got.Enabled {
-		t.Fatal("expected task disabled after clicking switch")
-	}
-	if err := tester.Click(zhText.EnabledLabel); err != nil {
+	if err := tester.Click(zhText.EnabledAriaLabel); err != nil {
 		t.Fatalf("toggle switch on failed: %v", err)
 	}
 	tester.Frame()
+	if got, _ := h.plugin.Store().Get(created.ID); !got.Enabled {
+		t.Fatal("expected task enabled after clicking switch")
+	}
+	if tester.HasText("下次运行：已停用") {
+		t.Fatalf("enabled task must show concrete next run time instead of 已停用, got %q", tester.Texts())
+	}
 
-	// 5. 点击 ▶「立即运行一次」：开新顶层会话、记 CauseRuntime、调 Bus.StartTurn、并支持跳转上次会话。
+	// 5. 点击 ▶「立即运行一次」图标钮：开新顶层会话、显示「正在执行」、支持打开上次会话，并在 1500ms 内防连点。
 	if err := tester.Click("立即运行一次"); err != nil {
 		t.Fatalf("click run now failed: %v", err)
 	}
 	tester.Frame()
 
-	if len(h.turns) != 1 || h.turns[0].prompt != "检查昨天的提交与失败测试" || h.turns[0].modelID != "m-main" {
+	if len(h.turns) != 1 || h.turns[0].prompt != zhText.SamplePrompt+" 额外检查失败测试" || h.turns[0].modelID != "m-main" {
 		t.Fatalf("unexpected StartTurn calls: %+v", h.turns)
 	}
 	launchedSID := h.turns[0].sessionID
@@ -354,34 +379,58 @@ func TestScheduledPageCreateInlineEditToggleRunAndDelete(t *testing.T) {
 	if !hasCause || cause.By != delivery.CauseRuntime || cause.PluginID != domain.PluginID {
 		t.Fatalf("expected TurnCause=CauseRuntime, got has=%v cause=%+v", hasCause, cause)
 	}
-	if !tester.HasText("运行中") || !tester.HasText("查看上次会话") {
-		t.Fatalf("card should show running badge and open-last-session button, got %q", tester.Texts())
+	if !tester.HasText("正在执行") {
+		t.Fatalf("card header should show 正在执行 while running, got %q", tester.Texts())
 	}
-
-	if err := tester.Click("查看上次会话"); err != nil {
+	if _, found := tester.Find("打开上次会话"); !found {
+		t.Fatalf("card runs row should render 打开上次会话 icon button")
+	}
+	if err := tester.Click("打开上次会话"); err != nil {
 		t.Fatalf("click open last session failed: %v", err)
 	}
 	if len(h.openedSess) != 1 || h.openedSess[0] != launchedSID {
 		t.Fatalf("expected OpenSession(%s), got %v", launchedSID, h.openedSess)
 	}
 
-	// 6. 轮次完成事件驱动状态变为已完成，随后点击删除按钮回到空态。
+	// 6. 轮次完成事件后状态标消失（不显示多余「已完成」胶囊），点击删除先弹确认框，取消保留、确认才删。
 	h.reg.PublishEvent(stateplugins.SessionEvent{
 		Kind:      stateplugins.EventTurnFinished,
 		SessionID: launchedSID,
 		Outcome:   "completed",
 	})
 	tester.Frame()
-	if !tester.HasText("已完成") {
-		t.Fatalf("expected done badge after EventTurnFinished, got %q", tester.Texts())
+	if tester.HasText("正在执行") || tester.HasText("已完成") {
+		t.Fatalf("idle/done card must hide status indicator, got %q", tester.Texts())
 	}
 
-	if err := tester.Click(zhText.DeleteTip); err != nil {
+	if err := tester.Click(zhText.deleteOne("新任务·巡检")); err != nil {
 		t.Fatalf("click delete task failed: %v", err)
 	}
 	tester.Frame()
-	if len(h.plugin.Store().List()) != 0 || !tester.HasText("还没有定时任务") {
-		t.Fatalf("expected empty list after delete, tasks=%d texts=%q", len(h.plugin.Store().List()), tester.Texts())
+	if !h.plugin.HasRailPageOverlay() || !tester.HasText("删除「新任务·巡检」？") || !tester.HasText(zhText.DeleteDetail) {
+		t.Fatalf("clicking delete must open ConfirmDialog instead of deleting immediately, texts=%q", tester.Texts())
+	}
+	if len(h.plugin.Store().List()) != 1 {
+		t.Fatal("task must not be deleted before confirming dialog")
+	}
+	if err := tester.Click("取消"); err != nil {
+		t.Fatalf("click cancel delete failed: %v", err)
+	}
+	tester.Frame()
+	if h.plugin.HasRailPageOverlay() || len(h.plugin.Store().List()) != 1 {
+		t.Fatalf("cancel delete should close dialog and keep task")
+	}
+
+	if err := tester.Click(zhText.deleteOne("新任务·巡检")); err != nil {
+		t.Fatalf("re-open delete confirm failed: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("删除"); err != nil {
+		t.Fatalf("confirm delete task failed: %v", err)
+	}
+	tester.Frame()
+	if len(h.plugin.Store().List()) != 0 || !tester.HasText("还没有安排任务。") {
+		t.Fatalf("expected empty list after confirming delete, tasks=%d texts=%q", len(h.plugin.Store().List()), tester.Texts())
 	}
 }
 
@@ -440,7 +489,7 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 		t.Fatalf("expected 2 unread notification items, got %+v", notifs)
 	}
 
-	// 2. 渲染主输入框上方 ScheduledAlert（含子会话不渲染与亮暗主题切换），并验证点击「忽略」。
+	// 2. 渲染主输入框上方 ScheduledAlert（单行折叠条：另有 1 个 + 查看 + 知道了），验证子会话不渲染与亮暗主题切换。
 	dark := false
 	isChild := false
 	alertTester := ui.NewTester(func(c *ui.Context) {
@@ -456,10 +505,13 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	alertTester.SetLocale("zh-Hans")
 	alertTester.Frame()
 
-	for _, want := range []string{"定时任务运行失败", "查看", "忽略"} {
+	for _, want := range []string{"另有 1 个", "查看"} {
 		if !alertTester.HasText(want) {
 			t.Fatalf("ScheduledAlert missing %q in %q", want, alertTester.Texts())
 		}
+	}
+	if _, found := alertTester.Find("知道了"); !found {
+		t.Fatalf("ScheduledAlert missing dismiss icon button 知道了")
 	}
 	lightImg := alertTester.Image()
 	dark = true
@@ -470,7 +522,7 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	}
 	isChild = true
 	alertTester.Frame()
-	if alertTester.HasText("忽略") {
+	if alertTester.HasText("查看") {
 		t.Fatal("ScheduledAlert must not render in child sessions")
 	}
 	isChild = false
@@ -494,7 +546,7 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 		t.Fatalf("expected scheduled rail page opened for launch failure notification, got %v", h.openedRail)
 	}
 
-	// 再次产生未看失败，测试 ScheduledAlert「查看」按钮跳失败会话并标已看，以及「忽略」按钮关闭提醒。
+	// 再次产生未看失败，测试 ScheduledAlert「查看」打开定时任务页并聚焦对应卡片、以及「知道了」收起提醒。
 	h.reg.PublishEvent(stateplugins.SessionEvent{
 		Kind:      stateplugins.EventTurnFinished,
 		SessionID: ran1.LastSessionID,
@@ -502,15 +554,16 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 		Metadata:  map[string]string{"error": "rate limited"},
 	})
 	alertTester.Frame()
-	if !alertTester.HasText("夜间回归") || !alertTester.HasText("rate limited") {
-		t.Fatalf("expected task name & error in alert, got %q", alertTester.Texts())
+	if !alertTester.HasText("定时任务「夜间回归」失败：rate limited") {
+		t.Fatalf("expected aligned failure message in alert, got %q", alertTester.Texts())
 	}
 	if err := alertTester.Click("查看"); err != nil {
-		t.Fatalf("click view alert failed: %v", err)
+		t.Fatalf("click look alert failed: %v", err)
 	}
 	alertTester.Frame()
-	if h.plugin.UnseenFailureCount() != 0 || len(h.openedSess) != 2 || h.openedSess[1] != ran1.LastSessionID {
-		t.Fatalf("view alert should mark seen and open failed session: unseen=%d opened=%v", h.plugin.UnseenFailureCount(), h.openedSess)
+	if h.plugin.UnseenFailureCount() != 0 || len(h.openedRail) != 2 || h.openedRail[1] != domain.RailPageID || h.plugin.focusTaskID != t1.ID {
+		t.Fatalf("look alert should mark seen, open scheduled page, and focus task: unseen=%d rail=%v focus=%q",
+			h.plugin.UnseenFailureCount(), h.openedRail, h.plugin.focusTaskID)
 	}
 
 	h.reg.PublishEvent(stateplugins.SessionEvent{
@@ -520,11 +573,11 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 		Metadata:  map[string]string{"error": "second failure"},
 	})
 	alertTester.Frame()
-	if err := alertTester.Click("忽略"); err != nil {
+	if err := alertTester.Click("知道了"); err != nil {
 		t.Fatalf("click dismiss alert failed: %v", err)
 	}
 	alertTester.Frame()
-	if h.plugin.UnseenFailureCount() != 0 || alertTester.HasText("忽略") {
+	if h.plugin.UnseenFailureCount() != 0 || alertTester.HasText("查看") {
 		t.Fatalf("dismiss should clear unseen failure and hide alert, unseen=%d texts=%q", h.plugin.UnseenFailureCount(), alertTester.Texts())
 	}
 
@@ -538,7 +591,7 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	}
 	cmdkEN[0].Run(nil)
 	cmdkEN[1].Run(nil)
-	if len(h.openedRail) != 2 {
+	if len(h.openedRail) != 3 {
 		t.Fatalf("Cmd+K open page should invoke OpenScheduledPage, got %v", h.openedRail)
 	}
 	if len(h.app.PendingToasts) == 0 {
@@ -564,7 +617,7 @@ func TestScheduledAlertNotificationsCmdKAndSettings(t *testing.T) {
 	if err := settingsTester.Click("打开定时任务页"); err != nil {
 		t.Fatalf("click settings open page failed: %v", err)
 	}
-	if h.app.Settings.SettingsOpen || len(h.openedRail) != 3 {
+	if h.app.Settings.SettingsOpen || len(h.openedRail) != 4 {
 		t.Fatalf("settings quick open should close settings and open rail page: open=%v rail=%v", h.app.Settings.SettingsOpen, h.openedRail)
 	}
 }
@@ -611,8 +664,8 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 	if h.plugin.UnseenFailureCount() != 0 {
 		t.Fatalf("entering scheduled page must mark unseen failures as seen, got %d", h.plugin.UnseenFailureCount())
 	}
-	if !tester.HasText("运行失败") || !tester.HasText("disk full") {
-		t.Fatalf("page card should still display failed badge & error text: %q", tester.Texts())
+	if !tester.HasText("失败：disk full") {
+		t.Fatalf("page card should still display inline failure reason: %q", tester.Texts())
 	}
 
 	lightImg := tester.Image()
@@ -624,8 +677,11 @@ func TestScheduledHotDisableDualThemesSessionDeleteAndRace(t *testing.T) {
 	if lightImg.RGBAAt(4, 4) == tester.Image().RGBAAt(4, 4) {
 		t.Fatal("scheduled page dark theme background must differ from light theme")
 	}
-	if !tester.HasText("Scheduled") || !tester.HasText("New Scheduled Task") {
+	if !tester.HasText("Scheduled") || !tester.HasText("Start a conversation on a schedule and run a prompt in it.") || !tester.HasText("Failed: disk full") {
 		t.Fatalf("English scheduled page missing labels: %q", tester.Texts())
+	}
+	if _, found := tester.Find("New"); !found {
+		t.Fatal("English scheduled page missing New button")
 	}
 
 	// 会话删除事件应清理失效 LastSessionID。
@@ -779,7 +835,7 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 		t.Fatal("stopped one-shot command should release overlap guard")
 	}
 
-	// 3. 卡片「等待你的批准」状态识别与徽标展示（覆盖审批请求与 ask_user 问答请求）。
+	// 3. 卡片「等待你处理」状态识别与琥珀点展示（覆盖审批请求与 ask_user 问答请求）。
 	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
 		Req:      agent.ApprovalRequest{SessionID: sid, ToolName: "ask_user", Title: "请确认发布环境"},
 		HumanReq: &workflow.HumanRequest{SessionID: sid},
@@ -791,8 +847,8 @@ func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
 	}, 760, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
-	if !tester.HasText("等待你的批准") {
-		t.Fatalf("scheduled card must display waiting-for-approval badge, texts=%q", tester.Texts())
+	if !tester.HasText("等待你处理") {
+		t.Fatalf("scheduled card must display waiting-on-you indicator, texts=%q", tester.Texts())
 	}
 }
 
@@ -838,4 +894,182 @@ func TestScheduledDeactivateDuringIsSessionRunningNoDeadlock(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Deactivate 取消后 IsSessionRunning 未及时解除阻塞")
 	}
+}
+
+func saveOptionalShot(t *testing.T, name string, img image.Image) {
+	t.Helper()
+	dir := os.Getenv("PLUME_SCHEDULED_SHOT_DIR")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir shot dir: %v", err)
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatalf("create shot %s: %v", name, err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatalf("encode shot %s: %v", name, err)
+	}
+}
+
+func TestScheduledVisualParitySnapshotsAndStates(t *testing.T) {
+	h := newUIHarness(t)
+	loc := "zh-Hans"
+	dark := false
+	w, ht := float32(1060), float32(760)
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		pal := theme.Compute(dark, theme.AccentBlue, 0.5)
+		pal.Reduced = true
+		h.plugin.BuildRailPage(c, pal, locales.In(loc), domain.RailPageID, w, ht)
+	}, int(w), int(ht))
+	tester.SetLocale(loc)
+	tester.Frame()
+	saveOptionalShot(t, "01-empty-light-zh.png", tester.Image())
+
+	dark = true
+	tester.SetDark(true)
+	tester.Frame()
+	saveOptionalShot(t, "02-empty-dark-zh.png", tester.Image())
+
+	// 构造覆盖全部状态的卡片：已停用每日任务、运行中每隔任务、等待处理任务、失败任务与刚新建高亮卡片。
+	dark = false
+	tester.SetDark(false)
+	st := h.plugin.Store()
+	_, _ = st.Create(domain.Task{
+		ID:        "t-daily-paused",
+		Name:      "每日代码巡检",
+		Prompt:    "检查一下未提交的改动，指出其中的问题。",
+		ProjectID: "proj-alpha",
+		CWD:       "/Users/dev/workspace/plume",
+		Enabled:   false,
+		Kind:      domain.ScheduleDaily,
+		DailyTime: "09:00",
+		CreatedAt: h.clock.Now().Add(-3 * time.Hour).UnixMilli(),
+	})
+	tRun, _ := st.Create(domain.Task{
+		ID:              "t-interval-running",
+		Name:            "每小时测试回归",
+		Prompt:          "运行单元测试并汇总任何失败的用例与根因。",
+		ProjectID:       "proj-beta",
+		CWD:             "/Users/dev/workspace/api-server",
+		Enabled:         true,
+		Kind:            domain.ScheduleInterval,
+		IntervalMinutes: 60,
+		CreatedAt:       h.clock.Now().Add(-2 * time.Hour).UnixMilli(),
+	})
+	ran, _ := h.plugin.RunNow(context.Background(), tRun.ID)
+	tWait, _ := st.Create(domain.Task{
+		ID:        "t-daily-waiting",
+		Name:      "依赖升级检查",
+		Prompt:    "检查是否有安全漏洞更新，提炼升级建议。",
+		Enabled:   true,
+		Kind:      domain.ScheduleDaily,
+		DailyTime: "18:30",
+		CreatedAt: h.clock.Now().Add(-time.Hour).UnixMilli(),
+	})
+	ranWait, _ := h.plugin.RunNow(context.Background(), tWait.ID)
+	h.app.Overlays.Approvals = append(h.app.Overlays.Approvals, &state.PendingApproval{
+		Req: agent.ApprovalRequest{SessionID: ranWait.LastSessionID, ToolName: "bash", Title: "允许运行 npm audit"},
+	})
+	tFail, _ := st.Create(domain.Task{
+		ID:        "t-failed",
+		Name:      "夜间构建巡检",
+		Prompt:    "拉取最新构建日志并定位报错。",
+		CWD:       "/Users/dev/workspace/plume",
+		Enabled:   true,
+		Kind:      domain.ScheduleDaily,
+		DailyTime: "02:00",
+		CreatedAt: h.clock.Now().Add(-30 * time.Minute).UnixMilli(),
+	})
+	ranFail, _ := h.plugin.RunNow(context.Background(), tFail.ID)
+	h.reg.PublishEvent(stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnFinished,
+		SessionID: ranFail.LastSessionID,
+		Outcome:   "failed",
+		Metadata:  map[string]string{"error": "provider 503 overloaded"},
+	})
+	_ = ran
+
+	h.plugin.focusTaskID = tFail.ID
+	tester.Frame()
+	if h.plugin.litTaskID != tFail.ID {
+		t.Fatalf("expected focused card litTaskID=%q, got %q", tFail.ID, h.plugin.litTaskID)
+	}
+	saveOptionalShot(t, "03-populated-light-zh.png", tester.Image())
+
+	dark = true
+	tester.SetDark(true)
+	tester.Frame()
+	tester.Advance(time.Second)
+	tester.Frame()
+	saveOptionalShot(t, "04-populated-dark-zh.png", tester.Image())
+
+	// 打开第一张卡片的「小时」下拉弹层并截图（推进时间完成浮层 150ms 淡入）。
+	dark = false
+	tester.SetDark(false)
+	h.plugin.litTaskID = ""
+	h.plugin.pageScroll.Y = 0
+	tester.Frame()
+	tester.Advance(time.Second)
+	tester.Frame()
+	h.plugin.openTimeMenu = &openTimePicker{taskID: "t-daily-paused", part: timePartHour, justOpened: true}
+	tester.Frame()
+	tester.Advance(time.Second)
+	tester.Frame()
+	saveOptionalShot(t, "05-time-popover-light.png", tester.Image())
+	h.plugin.openTimeMenu = nil
+
+	// 打开删除确认弹窗并截图（浅色与暗色）。
+	h.plugin.confirmDelete = &pendingDeleteConfirm{taskID: "t-daily-paused", taskName: "每日代码巡检"}
+	tester.Frame()
+	tester.Advance(time.Second)
+	tester.Frame()
+	saveOptionalShot(t, "06-delete-confirm-light.png", tester.Image())
+	dark = true
+	tester.SetDark(true)
+	tester.Frame()
+	tester.Advance(time.Second)
+	tester.Frame()
+	saveOptionalShot(t, "07-delete-confirm-dark.png", tester.Image())
+	h.plugin.confirmDelete = nil
+
+	// 英文界面快照。
+	dark = false
+	loc = "en"
+	tester.SetDark(false)
+	tester.SetLocale("en")
+	tester.Frame()
+	tester.Advance(time.Second)
+	tester.Frame()
+	saveOptionalShot(t, "08-populated-light-en.png", tester.Image())
+
+	// ScheduledAlert 亮/暗双色快照（2 条未看失败：主消息 + 另有 1 个 + 查看 + X）。
+	_, _ = st.RecordLaunchError("t-daily-paused", h.clock.Now().Add(time.Second), "no available model configured")
+	h.reg.PublishEvent(stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnFinished,
+		SessionID: ranFail.LastSessionID,
+		Outcome:   "failed",
+		Metadata:  map[string]string{"error": "provider 503 overloaded"},
+	})
+	alertDark := false
+	alertTester := ui.NewTester(func(c *ui.Context) {
+		pal := theme.Compute(alertDark, theme.AccentBlue, 0.5)
+		pal.Reduced = true
+		ui.Column(c.Key("alert-shot-root")).Fill().Padding(20).Background(pal.Shell).Children(func() {
+			h.reg.BuildComposerAbove(c, pal, locales.In("zh-Hans"), stateplugins.ComposerAboveReq{
+				SessionID: "s-main",
+			})
+		})
+	}, 864, 96)
+	alertTester.SetLocale("zh-Hans")
+	alertTester.Frame()
+	saveOptionalShot(t, "09-alert-light-zh.png", alertTester.Image())
+	alertDark = true
+	alertTester.SetDark(true)
+	alertTester.Frame()
+	saveOptionalShot(t, "10-alert-dark-zh.png", alertTester.Image())
 }

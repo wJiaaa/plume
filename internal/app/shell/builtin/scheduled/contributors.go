@@ -16,7 +16,6 @@ import (
 	domain "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -67,8 +66,8 @@ func (p *Plugin) OpenScheduledPage(c *ui.Context) {
 
 // --- ComposerAboveContributor (ScheduledAlert) ---
 
-// BuildComposerAbove 在存在未查看失败的定时任务时，于主输入框上方渲染安静语义提醒条 ScheduledAlert。
-// 支持点击「查看」跳至失败会话或定时任务页并标为已看，以及点击「忽略」关闭提醒。
+// BuildComposerAbove 在存在未查看失败的定时任务时，于主输入框上方渲染与旧版 Electron 对齐的单行折叠提醒条。
+// 点击「查看」打开定时任务页并将对应卡片滚入视野与高亮边框，同时标为已看；点击叉号「知道了」收起提醒。
 func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ComposerAboveReq) {
 	if c == nil || !p.enabled.Load() || req.IsChild {
 		return
@@ -77,56 +76,78 @@ func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.
 	if st == nil {
 		return
 	}
+	t := textForUI(c, m)
+	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
 	unseen := st.UnseenFailures()
-	if len(unseen) == 0 {
+	open := len(unseen) > 0
+	if open {
+		latest := unseen[0]
+		p.alertShown = &alertSnapshot{
+			taskID:  latest.ID,
+			message: t.failureLine(latest),
+			others:  len(unseen) - 1,
+		}
+	}
+	if !open && p.alertShown == nil {
 		return
 	}
-
-	t := textForUI(c, m)
-	first := unseen[0]
-	detail := clipRunes(first.LastError, 140)
 
 	panePfx := ""
 	if pid := strings.TrimSpace(req.PaneID); pid != "" {
 		panePfx = pid + "-"
 	}
-	feedback.Banner(c, pal, feedback.BannerSpec{
-		Key:    panePfx + "scheduled-alert-banner",
-		Tone:   feedback.BannerDanger,
-		Icon:   icons.CircleAlert,
-		Title:  formatAlertTitle(t, unseen),
-		Detail: detail,
-		Actions: func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).Shrink(0).Children(func() {
-				action.Button(c, pal, action.ButtonSpec{
-					Key:   panePfx + "scheduled-alert-view",
-					Label: t.AlertViewBtn,
-					Tone:  action.ToneOutline,
-					Size:  action.SizeSM,
-					OnClick: func() {
-						if len(unseen) == 1 && strings.TrimSpace(first.LastSessionID) != "" {
-							_, _ = st.MarkSeen(first.ID)
-							p.openSession(first.LastSessionID)
-						} else {
-							_, _ = st.MarkAllSeen()
-							p.OpenScheduledPage(c)
-						}
-						c.Invalidate()
-					},
-				})
-				action.Button(c, pal, action.ButtonSpec{
-					Key:   panePfx + "scheduled-alert-dismiss",
-					Label: t.AlertDismissBtn,
-					Tone:  action.ToneGhost,
-					Size:  action.SizeSM,
-					OnClick: func() {
-						_, _ = st.MarkAllSeen()
-						p.requestRepaint()
-						c.Invalidate()
-					},
-				})
+	shown := p.alertShown
+	alertBg := pal.Shell.MixOklab(pal.Card, 0.60)
+
+	display.Collapse(c, panePfx+"scheduled-alert-collapse", open, reduced, func() {
+		if shown == nil {
+			return
+		}
+		ui.Row(c.Key(panePfx+"scheduled-alert-banner")).FillWidth().AlignItems(ui.Center).
+			Gap(theme.Space8).Padding(theme.Space2, theme.Space8).
+			Radius(pal.RBtn).Background(alertBg).Border(1, pal.LineSoft).Children(func() {
+			ui.Icon(c, icons.Clock).Size(13, 13).TextColor(pal.Danger).Shrink(0)
+
+			ui.Box(c).Grow(1).MinWidth(0).Padding(theme.Space4, 0).Tooltip(shown.message).Children(func() {
+				ui.Text(c, shown.message).FontSize(theme.FontSmall).TextColor(pal.InkMuted).SingleLine()
 			})
-		},
+
+			if shown.others > 0 {
+				ui.Text(c, t.otherFailures(shown.others)).FontSize(theme.FontCaption).
+					FontFeatures("tnum").TextColor(pal.InkFaint).SingleLine().Shrink(0)
+			}
+
+			targetID := shown.taskID
+			action.Button(c, pal, action.ButtonSpec{
+				Key:   panePfx + "scheduled-alert-look",
+				Label: t.LookBtn,
+				Tone:  action.ToneGhost,
+				Size:  action.SizeSM,
+				OnClick: func() {
+					p.focusTaskID = targetID
+					_, _ = st.MarkAllSeen()
+					p.OpenScheduledPage(c)
+					c.Invalidate()
+				},
+			})
+
+			action.IconButton(c, pal, action.IconSpec{
+				Key:        panePfx + "scheduled-alert-dismiss",
+				Icon:       icons.Close,
+				Label:      t.DismissFailures,
+				Tooltip:    t.DismissFailures,
+				Size:       theme.HeightXS,
+				IconSize:   12,
+				Radius:     pal.RBtn,
+				Tone:       action.IconToneGhost,
+				ShrinkZero: true,
+				OnClick: func() {
+					_, _ = st.MarkAllSeen()
+					p.requestRepaint()
+					c.Invalidate()
+				},
+			})
+		})
 	})
 }
 
@@ -165,6 +186,7 @@ func (p *Plugin) NotificationItems(pal theme.Palette, m locales.Messages) []stat
 				if strings.TrimSpace(task.LastSessionID) != "" {
 					p.openSession(task.LastSessionID)
 				} else {
+					p.focusTaskID = task.ID
 					p.OpenScheduledPage(c)
 				}
 				p.requestRepaint()
@@ -244,7 +266,6 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 	}
 
 	ui.Column(c.Key("scheduled-settings")).FillWidth().Gap(theme.Space12).Children(func() {
-		// 1. 当前任务数 / 启用数 / 未看失败数概览。
 		ui.Row(c.Key("scheduled-settings-stats")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
 			display.Badge(c, pal, display.BadgeSpec{
 				Key:  "scheduled-stat-total",
@@ -265,14 +286,12 @@ func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.M
 			})
 		})
 
-		// 2. 启动补跑与不叠跑策略说明。
 		ui.Column(c.Key("scheduled-settings-policy")).FillWidth().Gap(theme.Space4).
 			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
 			ui.Text(c, t.SettingsPolicyTitle).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
 			ui.Text(c, t.SettingsPolicyDesc).FontSize(theme.FontLabel).LineHeight(1.45).TextColor(pal.InkMuted)
 		})
 
-		// 3. 快捷打开定时任务页按钮。
 		ui.Row(c.Key("scheduled-settings-actions")).FillWidth().AlignItems(ui.Center).Children(func() {
 			action.Button(c, pal, action.ButtonSpec{
 				Key:      "scheduled-settings-open-btn",

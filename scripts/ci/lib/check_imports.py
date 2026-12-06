@@ -810,6 +810,7 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/app/shell/builtin/scheduled": {
         "plume/internal/app/state",
+        "plume/internal/app/state/anim",
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/core/agent/delivery",
         "plume/internal/core/commands",
@@ -822,6 +823,7 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/feedback",
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/molecules/form",
+        "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },

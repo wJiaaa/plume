@@ -146,32 +146,33 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID {
 		t.Fatalf("进入定时任务页后 ActivePluginRailPage 应为 %q，实际=%q", scheduleddomain.RailPageID, h.app.Overlays.ActivePluginRailPage)
 	}
-	if !h.tester.HasText("还没有定时任务") || h.tester.HasText("主聊天唯一标识文本") {
+	if !h.tester.HasText("还没有安排任务。") || h.tester.HasText("主聊天唯一标识文本") {
 		t.Fatalf("定时任务独立页应全屏呈现并隐藏主聊天正文，texts=%q", h.tester.Texts())
 	}
 
-	// 3. 在定时任务页创建任务并点击 ▶「立即运行一次」。
-	if err := h.tester.Click("新建定时任务"); err != nil {
-		t.Fatalf("点击新建定时任务失败: %v", err)
-	}
-	h.settle()
-	if err := h.tester.Click("任务名称，例如：每日代码巡检"); err != nil {
-		t.Fatalf("聚焦任务名称输入失败: %v", err)
-	}
-	h.tester.Type("构建健康巡检")
-	h.settle()
-	if err := h.tester.Click("输入到点后要发给新会话的提示词…"); err != nil {
-		t.Fatalf("聚焦提示词输入失败: %v", err)
-	}
-	h.tester.Type("检查最新构建与失败用例")
-	h.settle()
-	if err := h.tester.Click("创建任务"); err != nil {
-		t.Fatalf("点击创建任务失败: %v", err)
+	// 3. 在定时任务页点击「+」立即创建任务，编辑名称与提示词并点击 ▶「立即运行一次」。
+	if err := h.tester.Click("新建"); err != nil {
+		t.Fatalf("点击新建失败: %v", err)
 	}
 	h.settle()
 	if len(plg.Store().List()) != 1 {
-		t.Fatalf("创建后存储应有 1 条定时任务，实际=%d", len(plg.Store().List()))
+		t.Fatalf("点击新建后存储应立即有 1 条定时任务，实际=%d", len(plg.Store().List()))
 	}
+	if err := h.tester.Click("任务名称"); err != nil {
+		t.Fatalf("聚焦任务名称输入失败: %v", err)
+	}
+	h.settle()
+	h.tester.Key(ui.Cmd, ui.KeyA)
+	h.tester.Type("构建健康巡检")
+	h.tester.Key(0, ui.KeyEnter)
+	h.settle()
+	if err := h.tester.Click("提示"); err != nil {
+		t.Fatalf("聚焦提示词输入失败: %v", err)
+	}
+	h.settle()
+	h.tester.Key(ui.Cmd, ui.KeyA)
+	h.tester.Type("检查最新构建与失败用例")
+	h.settle()
 
 	if err := h.tester.Click("立即运行一次"); err != nil {
 		t.Fatalf("点击立即运行一次失败: %v", err)
@@ -204,7 +205,35 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 		t.Fatalf("定时任务会话应标记 CauseRuntime：has=%v cause=%+v", hasCause, cause)
 	}
 
-	// 4. 按 Esc 退出定时任务页回到主聊天，再打开定时任务页后经 openSession 返回聊天。
+	// 4. 页内浮层（时间下拉弹层、删除确认框）打开时按 Esc 应先关闭浮层而不离页；浮层关闭后再按 Esc 退出定时任务页回到主聊天。
+	if err := h.tester.Click("每天运行时间：小时"); err != nil {
+		t.Fatalf("点击小时下拉失败: %v", err)
+	}
+	h.settle()
+	if !plg.HasRailPageOverlay() {
+		t.Fatal("展开时间下拉弹层应上报 HasRailPageOverlay()=true")
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || plg.HasRailPageOverlay() {
+		t.Fatalf("时间下拉打开期间按 Esc 应仅关闭弹层并留在定时任务页：page=%q overlay=%v", h.app.Overlays.ActivePluginRailPage, plg.HasRailPageOverlay())
+	}
+
+	if err := h.tester.Click("删除定时任务「构建健康巡检」"); err != nil {
+		t.Fatalf("点击删除图标失败: %v", err)
+	}
+	h.settle()
+	if !h.tester.HasText("删除「构建健康巡检」？") || !plg.HasRailPageOverlay() {
+		t.Fatalf("点击删除应弹出确认框并上报 HasRailPageOverlay，texts=%q", h.tester.Texts())
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	// 移开指针避免按钮 Tooltip 接管下一次 Esc。
+	h.tester.Move(8, 8)
+	h.settle()
+	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || plg.HasRailPageOverlay() {
+		t.Fatalf("确认框打开期间按 Esc 应仅关闭确认框并留在定时任务页：page=%q overlay=%v", h.app.Overlays.ActivePluginRailPage, plg.HasRailPageOverlay())
+	}
+
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != "" || !h.tester.HasText("主聊天唯一标识文本") {
@@ -236,10 +265,13 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	if !ok || !railRectHasDangerDot(h.tester.Image(), railBtnAfter, lightPal.Danger) {
 		t.Fatal("存在未看失败时活动栏「定时任务」图标应亮红色徽标点")
 	}
-	for _, want := range []string{"定时任务运行失败：构建健康巡检", "upstream gateway timeout", "查看", "忽略"} {
+	for _, want := range []string{"定时任务「构建健康巡检」失败：upstream gateway timeout", "查看"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("主输入框上方 ScheduledAlert 缺少 %q，texts=%q", want, h.tester.Texts())
 		}
+	}
+	if _, found := h.tester.Find("知道了"); !found {
+		t.Fatalf("主输入框上方 ScheduledAlert 缺少「知道了」关闭图标按钮")
 	}
 
 	// 打开活动栏通知菜单，确认聚合了该失败条目。
@@ -269,14 +301,14 @@ func TestScheduledM5HotDisableAutoExitAndDualThemes(t *testing.T) {
 	// 打开定时任务独立页并验证亮暗双主题渲染零 panic。
 	h.app.OpenPluginRailPage(scheduleddomain.RailPageID)
 	h.settle()
-	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("新建定时任务") {
+	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("定时自动发起新会话执行提示词。") {
 		t.Fatalf("前置应打开定时任务独立页：page=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 
 	h.app.Prefs.Theme = "dark"
 	h.tester.SetDark(true)
 	h.settle()
-	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("新建定时任务") {
+	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID || !h.tester.HasText("定时自动发起新会话执行提示词。") {
 		t.Fatalf("暗色主题下定时任务独立页应保持稳定渲染：page=%q", h.app.Overlays.ActivePluginRailPage)
 	}
 

@@ -1,7 +1,7 @@
 // Package scheduled 实现 plume.scheduled 定时任务内置插件的 L3 原生 MyGo UI、调度宿主适配与扩展槽贡献。
 // 本包严禁反向导入 plume/internal/app/shell，亦严禁直引 internal/plugin/host 或 pkg/pluginsdk。
 //
-// plugin.go 定义 Plugin 结构体、Manifest/Activate/Deactivate 生命周期、SessionEventSubscriber 与调度宿主桥接。
+// plugin.go 定义 Plugin 结构体、Manifest/Activate/Deactivate 生命周期、SessionEventSubscriber 与页内浮层保护。
 package scheduled
 
 import (
@@ -23,15 +23,40 @@ import (
 const scheduledPluginPriority = 50
 
 var (
-	_ stateplugins.BuiltinPlugin            = (*Plugin)(nil)
-	_ stateplugins.Prioritized              = (*Plugin)(nil)
-	_ stateplugins.RailPageContributor      = (*Plugin)(nil)
-	_ stateplugins.ComposerAboveContributor = (*Plugin)(nil)
-	_ stateplugins.NotificationContributor  = (*Plugin)(nil)
-	_ stateplugins.CommandContributor       = (*Plugin)(nil)
-	_ stateplugins.SettingsContributor      = (*Plugin)(nil)
-	_ stateplugins.SessionEventSubscriber   = (*Plugin)(nil)
+	_ stateplugins.BuiltinPlugin              = (*Plugin)(nil)
+	_ stateplugins.Prioritized                = (*Plugin)(nil)
+	_ stateplugins.RailPageContributor        = (*Plugin)(nil)
+	_ stateplugins.RailPageOverlayContributor = (*Plugin)(nil)
+	_ stateplugins.ComposerAboveContributor   = (*Plugin)(nil)
+	_ stateplugins.NotificationContributor    = (*Plugin)(nil)
+	_ stateplugins.CommandContributor         = (*Plugin)(nil)
+	_ stateplugins.SettingsContributor        = (*Plugin)(nil)
+	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
 )
+
+type pendingDeleteConfirm struct {
+	taskID   string
+	taskName string
+}
+
+type timePickerPart uint8
+
+const (
+	timePartHour timePickerPart = iota + 1
+	timePartMinute
+)
+
+type openTimePicker struct {
+	taskID     string
+	part       timePickerPart
+	justOpened bool
+}
+
+type alertSnapshot struct {
+	taskID  string
+	message string
+	others  int
+}
 
 // Plugin 是 plume.scheduled 定时任务内置插件的 L3 原生宿主适配器。
 type Plugin struct {
@@ -49,10 +74,15 @@ type Plugin struct {
 	onOpenRailPage  func(pageID string)
 	enabled         atomic.Bool
 
-	pageScroll  ui.ScrollState
-	creatingNew bool
-	newDraft    *taskCardDraft
-	drafts      map[string]*taskCardDraft
+	// 以下字段仅在 UI 主线程读写。
+	pageScroll    ui.ScrollState
+	focusTaskID   string
+	litTaskID     string
+	litUntil      time.Time
+	confirmDelete *pendingDeleteConfirm
+	openTimeMenu  *openTimePicker
+	alertShown    *alertSnapshot
+	drafts        map[string]*taskCardDraft
 }
 
 // New 构造绑定指定应用状态内核的定时任务内置插件实例。
@@ -83,6 +113,15 @@ func (p *Plugin) Manifest() stateplugins.BuiltinManifest {
 // Priority 返回定时任务插件的确定性贡献派发优先级。
 func (p *Plugin) Priority() int {
 	return scheduledPluginPriority
+}
+
+// HasRailPageOverlay 报告定时任务页内是否存在打开的删除确认弹窗或时间下拉弹层，
+// 防止宿主 Escape 直接退出定时任务页而非先关闭页内浮层。
+func (p *Plugin) HasRailPageOverlay() bool {
+	if p == nil || !p.enabled.Load() {
+		return false
+	}
+	return p.confirmDelete != nil || p.openTimeMenu != nil
 }
 
 // Activate 激活定时任务插件：加载原子存储并启动绑定宿主生命周期子 context 的后台调度器。
@@ -158,8 +197,12 @@ func (p *Plugin) Deactivate(ctx context.Context) error {
 	p.schedCtx = nil
 	p.mu.Unlock()
 
-	p.creatingNew = false
-	p.newDraft = nil
+	p.focusTaskID = ""
+	p.litTaskID = ""
+	p.litUntil = time.Time{}
+	p.confirmDelete = nil
+	p.openTimeMenu = nil
+	p.alertShown = nil
 	clear(p.drafts)
 
 	if host != nil {
