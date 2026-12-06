@@ -220,3 +220,69 @@ func TestAnnotateTextBoxDeleteCmdZAndApplyComposerDraft(t *testing.T) {
 		t.Fatalf("应走 ApplyComposerDraft 同步目标会话附件：sid=%q name=%q", draftSID, draftAttachName)
 	}
 }
+
+func TestOpenWithCallbackDeliversPNGWithoutTouchingComposer(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "gallery.png")
+	writeSamplePNGFile(t, imgPath)
+	before, err := os.ReadFile(imgPath)
+	if err != nil {
+		t.Fatalf("read sample png: %v", err)
+	}
+
+	var gotPNG []byte
+	callbackCalls := 0
+	draftCalls := 0
+	app := &state.App{DataDir: dir, CurrentID: "sess-1"}
+	h := &Host{
+		ApplyComposerDraft: func(string, string, bool, []string) {
+			draftCalls++
+		},
+	}
+
+	OpenWithCallback(app, h, imgPath, "sess-1", func(raw []byte) {
+		callbackCalls++
+		gotPNG = append([]byte(nil), raw...)
+	})
+	if !HasOpen(h) {
+		t.Fatal("expected annotate modal open")
+	}
+	sess := Active(h)
+	sess.Doc.AddItem(eng.Item{Kind: eng.ToolRect, Color: eng.PresetColors[0], StrokeWidth: 4, Start: eng.Point{X: 4, Y: 4}, End: eng.Point{X: 40, Y: 30}})
+
+	m := locales.In("zh-Hans")
+	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	tester := ui.NewTester(func(c *ui.Context) {
+		BuildOverlay(app, h, c, p)
+	}, 900, 640)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	if err := tester.Click(m.AnnotateDoneInsert()); err != nil {
+		t.Fatalf("click primary insert button: %v", err)
+	}
+	tester.Frame()
+
+	if callbackCalls != 1 || len(gotPNG) == 0 {
+		t.Fatalf("expected OnAttach callback once with PNG bytes, calls=%d len=%d", callbackCalls, len(gotPNG))
+	}
+	decoded, err := png.Decode(bytes.NewReader(gotPNG))
+	if err != nil {
+		t.Fatalf("OnAttach payload must be valid PNG: %v", err)
+	}
+	if decoded.Bounds().Dx() != 64 || decoded.Bounds().Dy() != 48 {
+		t.Fatalf("unexpected PNG bounds: %v", decoded.Bounds())
+	}
+	if bytes.Equal(before, gotPNG) {
+		t.Fatal("expected exported PNG to include annotation marks")
+	}
+	if HasOpen(h) {
+		t.Fatal("expected annotate modal closed after callback commit")
+	}
+	if draftCalls != 0 || len(app.Composer.Attachments) != 0 || len(app.Drafts) != 0 {
+		t.Fatalf("expected composer attachments untouched, draftCalls=%d attachments=%d drafts=%d", draftCalls, len(app.Composer.Attachments), len(app.Drafts))
+	}
+	if len(app.PendingToasts) != 0 {
+		t.Fatalf("expected no composer-insert toast pushed, got %+v", app.PendingToasts)
+	}
+}

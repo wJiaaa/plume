@@ -127,7 +127,7 @@ func extractUserAskText(msg llm.Message) string {
 	for _, att := range msg.Attachments {
 		appendName(att.Label, att.Name)
 	}
-	cleaned := StripAttachmentMarkers(raw, attNames)
+	cleaned := CleanAskText(raw, attNames)
 	if runes := []rune(cleaned); len(runes) > maxAskRunes {
 		return string(runes[:maxAskRunes])
 	}

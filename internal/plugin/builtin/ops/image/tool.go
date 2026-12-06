@@ -23,10 +23,11 @@ type ModelEndpoint struct {
 	Headers map[string]string
 }
 
-// SessionMeta 提供会话标题与父会话 ID（用于画廊按天过滤子会话）。
+// SessionMeta 提供会话标题、项目名与父会话 ID（用于画廊按天过滤子会话与详情元信息展示）。
 type SessionMeta struct {
-	Title    string
-	ParentID string
+	Title       string
+	ProjectName string
+	ParentID    string
 }
 
 // ToolHost 抽象宿主向 image_generate 提供的模型解析与会话元数据回调（保持零 GUI 依赖）。
@@ -228,13 +229,13 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 	if durationMs < 1 {
 		durationMs = 1
 	}
-
 	// 将非生图产出的参考输入图登记为 given 谱系节点，保障画廊完整追溯来源图与标注图。
 	if t.host.Store != nil {
 		for _, g := range resolvedRefs.GivenNodes {
 			g.SessionID = sessionID
 			g.ParentSessionID = meta.ParentID
 			g.SessionTitle = meta.Title
+			g.ProjectName = meta.ProjectName
 			if g.CreatedAt.IsZero() {
 				g.CreatedAt = startedAt
 			}
@@ -261,10 +262,11 @@ func (t *Tool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Ra
 			SessionID:       sessionID,
 			ParentSessionID: meta.ParentID,
 			SessionTitle:    meta.Title,
+			ProjectName:     meta.ProjectName,
 			ToolCallID:      callID,
-			AskText:         askText,
 			Prompt:          prompt,
 			RevisedPrompt:   img.RevisedPrompt,
+			AskText:         askText,
 			Model:           ep.ModelID,
 			ModelName:       modelName,
 			Protocol:        string(res.Protocol),

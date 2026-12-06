@@ -114,6 +114,11 @@ func commitSaveOriginal(a *state.App, h *Host, m locales.Messages) error {
 		a.PushToast(ui.Toast{Title: m.AnnotateFailedToast(err.Error()), Type: "error"})
 		return err
 	}
+	if sess.OnAttach != nil {
+		sess.OnAttach(raw)
+		Close(h)
+		return nil
+	}
 	dst := sess.SrcPath
 	if !filepath.IsAbs(dst) {
 		return commitSaveAs(a, h, m)
@@ -136,6 +141,11 @@ func commitSaveAs(a *state.App, h *Host, m locales.Messages) error {
 	if err != nil {
 		a.PushToast(ui.Toast{Title: m.AnnotateFailedToast(err.Error()), Type: "error"})
 		return err
+	}
+	if sess.OnAttach != nil {
+		sess.OnAttach(raw)
+		Close(h)
+		return nil
 	}
 	saveDlg := a.Host.SaveFileDialog
 	if saveDlg == nil {

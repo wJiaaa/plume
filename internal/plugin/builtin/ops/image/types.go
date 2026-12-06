@@ -4,9 +4,7 @@ package image
 import (
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
-	"time"
 
 	imgclient "plume/internal/core/llm/images"
 )
@@ -181,92 +179,4 @@ func StripAttachmentMarkers(text string, attachmentNames []string) string {
 		cleaned = strings.ReplaceAll(cleaned, "\n\n\n", "\n\n")
 	}
 	return strings.TrimSpace(cleaned)
-}
-
-func isDrawnKind(kind string) bool {
-	return kind == "" || kind == RecordKindDrawn
-}
-
-func normalizeMediaName(path string) string {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
-		return ""
-	}
-	base := filepath.Base(trimmed)
-	if base == "" || base == "." || base == string(filepath.Separator) {
-		return ""
-	}
-	return base
-}
-
-// EnsureGiven 按 MediaPath 幂等写入参考输入图或标注副本节点。
-func (s *Store) EnsureGiven(rec Record) error {
-	if s == nil {
-		return nil
-	}
-	media := normalizeMediaName(rec.MediaPath)
-	if media == "" {
-		return nil
-	}
-	from := normalizeMediaName(rec.FromMedia)
-	if from == media {
-		from = ""
-	}
-	ask := strings.TrimSpace(rec.AskText)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	givenIdx := -1
-	for i, existing := range s.records {
-		if normalizeMediaName(existing.MediaPath) != media {
-			continue
-		}
-		if isDrawnKind(existing.Kind) {
-			return nil
-		}
-		if givenIdx == -1 {
-			givenIdx = i
-		}
-	}
-	if givenIdx >= 0 {
-		changed := false
-		if s.records[givenIdx].FromMedia == "" && from != "" {
-			s.records[givenIdx].FromMedia = from
-			changed = true
-		}
-		if s.records[givenIdx].AskText == "" && ask != "" {
-			s.records[givenIdx].AskText = ask
-			changed = true
-		}
-		if !changed {
-			return nil
-		}
-		return s.saveLocked()
-	}
-	cp := cloneRecord(rec)
-	cp.Kind, cp.MediaPath, cp.FromMedia, cp.AskText = RecordKindGiven, media, from, ask
-	if strings.TrimSpace(cp.ID) == "" {
-		cp.ID = newImageRecordID()
-	}
-	if cp.CreatedAt.IsZero() {
-		cp.CreatedAt = time.Now()
-	}
-	s.records = append(s.records, cp)
-	return s.saveLocked()
-}
-
-// ListTopLevelRecords 返回全部非子会话记录（含 drawn 与 given）的副本。
-func (s *Store) ListTopLevelRecords() []Record {
-	if s == nil {
-		return nil
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]Record, 0, len(s.records))
-	for _, r := range s.records {
-		if strings.TrimSpace(r.ParentSessionID) != "" {
-			continue
-		}
-		out = append(out, cloneRecord(r))
-	}
-	return out
 }

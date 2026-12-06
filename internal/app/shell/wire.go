@@ -50,6 +50,9 @@ func bind1[A any](s *state.App, fn func(*state.App, A)) func(A) { return func(x 
 func bind1R[A, R any](s *state.App, fn func(*state.App, A) R) func(A) R {
 	return func(x A) R { return fn(s, x) }
 }
+func bind1R2[A, R1, R2 any](s *state.App, fn func(*state.App, A) (R1, R2)) func(A) (R1, R2) {
+	return func(x A) (R1, R2) { return fn(s, x) }
+}
 func bind2H[H, A, B any](s *state.App, h *H, fn func(*state.App, *H, A, B)) func(A, B) {
 	return func(a A, b B) { fn(s, h, a, b) }
 }
@@ -159,8 +162,10 @@ func (a *app) wireRuntimeHosts() {
 		ContinueSession:              func(sid string) { sessionops.ContinueSession(s, &a.chat.modelmenu, sid, a.turns.StartTurn) },
 		CopyImageToClipboard:         bind2R(s, deskmedia.CopyMediaImageToClipboard),
 		HasAnyWindowFocused:          a.hasAnyWindowFocused,
+		HasAnnotateOpen:              func() bool { return deskannotate.HasOpen(&a.desktop.annotate) },
 		HasPendingApprovalForSession: bind1R(s, chattools.HasPendingApprovalForSession),
 		MainWindow:                   func() *mygo.Window { return a.mainWin.Load() },
+		MediaBitmapState:             bind1R2(s, deskmedia.MediaBitmapState),
 		MediaThumbBitmapState:        bind2R2(s, deskmedia.MediaThumbBitmapState),
 		ModelForSession: func(sid string) (state.ComposerModel, bool) {
 			return chatmodelmenu.ModelForSession(s, &a.chat.modelmenu, sid)

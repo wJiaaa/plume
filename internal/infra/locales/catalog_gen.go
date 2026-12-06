@@ -25223,41 +25223,41 @@ func (msgs Messages) GalleryPageTooltip() string {
 	return Catalog.Format(msgs.locale, "galleryPageTooltip", nil)
 }
 
-// GalleryEmptyTitle says "还没有生成的图片"
+// GalleryEmptyTitle says "还没有生成过图片"
 // in the language the app shows.
 func GalleryEmptyTitle() string { return In(i18n.Locale()).GalleryEmptyTitle() }
 
-// GalleryEmptyTitle says "还没有生成的图片"
+// GalleryEmptyTitle says "还没有生成过图片"
 // in the language of msgs.
 func (msgs Messages) GalleryEmptyTitle() string {
 	return Catalog.Format(msgs.locale, "galleryEmptyTitle", nil)
 }
 
-// GalleryEmptyBody says "在任意对话中让助手生成图片，所有主会话作品会自动按天归档于此。"
+// GalleryEmptyBody says "在任何对话里说一句「画一张……」，画出来的图都会收在这里。"
 // in the language the app shows.
 func GalleryEmptyBody() string { return In(i18n.Locale()).GalleryEmptyBody() }
 
-// GalleryEmptyBody says "在任意对话中让助手生成图片，所有主会话作品会自动按天归档于此。"
+// GalleryEmptyBody says "在任何对话里说一句「画一张……」，画出来的图都会收在这里。"
 // in the language of msgs.
 func (msgs Messages) GalleryEmptyBody() string {
 	return Catalog.Format(msgs.locale, "galleryEmptyBody", nil)
 }
 
-// GallerySearchPlaceholder says "搜索提示词或模型…"
+// GallerySearchPlaceholder says "搜索说过的话、提示词或对话"
 // in the language the app shows.
 func GallerySearchPlaceholder() string { return In(i18n.Locale()).GallerySearchPlaceholder() }
 
-// GallerySearchPlaceholder says "搜索提示词或模型…"
+// GallerySearchPlaceholder says "搜索说过的话、提示词或对话"
 // in the language of msgs.
 func (msgs Messages) GallerySearchPlaceholder() string {
 	return Catalog.Format(msgs.locale, "gallerySearchPlaceholder", nil)
 }
 
-// GalleryCountLabel says "共 {count} 张"
+// GalleryCountLabel says "{count} 张图"
 // in the language the app shows.
 func GalleryCountLabel(count int) string { return In(i18n.Locale()).GalleryCountLabel(count) }
 
-// GalleryCountLabel says "共 {count} 张"
+// GalleryCountLabel says "{count} 张图"
 // in the language of msgs.
 func (msgs Messages) GalleryCountLabel(count int) string {
 	return Catalog.Format(msgs.locale, "galleryCountLabel", map[string]any{"count": count})
@@ -25303,11 +25303,11 @@ func (msgs Messages) GalleryDetailParams() string {
 	return Catalog.Format(msgs.locale, "galleryDetailParams", nil)
 }
 
-// GalleryDetailLineage says "衍生谱系"
+// GalleryDetailLineage says "生成链路"
 // in the language the app shows.
 func GalleryDetailLineage() string { return In(i18n.Locale()).GalleryDetailLineage() }
 
-// GalleryDetailLineage says "衍生谱系"
+// GalleryDetailLineage says "生成链路"
 // in the language of msgs.
 func (msgs Messages) GalleryDetailLineage() string {
 	return Catalog.Format(msgs.locale, "galleryDetailLineage", nil)
@@ -25333,21 +25333,21 @@ func (msgs Messages) GalleryDetailChildren() string {
 	return Catalog.Format(msgs.locale, "galleryDetailChildren", nil)
 }
 
-// GalleryEditPlaceholder says "输入改图说明，将自动回送至所属会话…"
+// GalleryEditPlaceholder says "想怎么改？回车发到这张图所在的对话"
 // in the language the app shows.
 func GalleryEditPlaceholder() string { return In(i18n.Locale()).GalleryEditPlaceholder() }
 
-// GalleryEditPlaceholder says "输入改图说明，将自动回送至所属会话…"
+// GalleryEditPlaceholder says "想怎么改？回车发到这张图所在的对话"
 // in the language of msgs.
 func (msgs Messages) GalleryEditPlaceholder() string {
 	return Catalog.Format(msgs.locale, "galleryEditPlaceholder", nil)
 }
 
-// GalleryEditSend says "回送改图草稿"
+// GalleryEditSend says "发到对话"
 // in the language the app shows.
 func GalleryEditSend() string { return In(i18n.Locale()).GalleryEditSend() }
 
-// GalleryEditSend says "回送改图草稿"
+// GalleryEditSend says "发到对话"
 // in the language of msgs.
 func (msgs Messages) GalleryEditSend() string {
 	return Catalog.Format(msgs.locale, "galleryEditSend", nil)
@@ -25363,24 +25363,324 @@ func (msgs Messages) GalleryStopTurn() string {
 	return Catalog.Format(msgs.locale, "galleryStopTurn", nil)
 }
 
-// GalleryLocateChat says "跳回对话定位"
+// GalleryLocateChat says "在对话中查看"
 // in the language the app shows.
 func GalleryLocateChat() string { return In(i18n.Locale()).GalleryLocateChat() }
 
-// GalleryLocateChat says "跳回对话定位"
+// GalleryLocateChat says "在对话中查看"
 // in the language of msgs.
 func (msgs Messages) GalleryLocateChat() string {
 	return Catalog.Format(msgs.locale, "galleryLocateChat", nil)
 }
 
-// GalleryCloseDetail says "关闭详情"
+// GalleryCloseDetail says "返回画廊"
 // in the language the app shows.
 func GalleryCloseDetail() string { return In(i18n.Locale()).GalleryCloseDetail() }
 
-// GalleryCloseDetail says "关闭详情"
+// GalleryCloseDetail says "返回画廊"
 // in the language of msgs.
 func (msgs Messages) GalleryCloseDetail() string {
 	return Catalog.Format(msgs.locale, "galleryCloseDetail", nil)
+}
+
+// GalleryNoMatch says "没有找到相关的图片"
+// in the language the app shows.
+func GalleryNoMatch() string { return In(i18n.Locale()).GalleryNoMatch() }
+
+// GalleryNoMatch says "没有找到相关的图片"
+// in the language of msgs.
+func (msgs Messages) GalleryNoMatch() string {
+	return Catalog.Format(msgs.locale, "galleryNoMatch", nil)
+}
+
+// GalleryToday says "今天"
+// in the language the app shows.
+func GalleryToday() string { return In(i18n.Locale()).GalleryToday() }
+
+// GalleryToday says "今天"
+// in the language of msgs.
+func (msgs Messages) GalleryToday() string {
+	return Catalog.Format(msgs.locale, "galleryToday", nil)
+}
+
+// GalleryYesterday says "昨天"
+// in the language the app shows.
+func GalleryYesterday() string { return In(i18n.Locale()).GalleryYesterday() }
+
+// GalleryYesterday says "昨天"
+// in the language of msgs.
+func (msgs Messages) GalleryYesterday() string {
+	return Catalog.Format(msgs.locale, "galleryYesterday", nil)
+}
+
+// GalleryChainTip says "这张图的生成链路共 {count} 步"
+// in the language the app shows.
+func GalleryChainTip(count int) string { return In(i18n.Locale()).GalleryChainTip(count) }
+
+// GalleryChainTip says "这张图的生成链路共 {count} 步"
+// in the language of msgs.
+func (msgs Messages) GalleryChainTip(count int) string {
+	return Catalog.Format(msgs.locale, "galleryChainTip", map[string]any{"count": count})
+}
+
+// GalleryStepsCount says "{count} 步"
+// in the language the app shows.
+func GalleryStepsCount(count int) string { return In(i18n.Locale()).GalleryStepsCount(count) }
+
+// GalleryStepsCount says "{count} 步"
+// in the language of msgs.
+func (msgs Messages) GalleryStepsCount(count int) string {
+	return Catalog.Format(msgs.locale, "galleryStepsCount", map[string]any{"count": count})
+}
+
+// GalleryMarkedStep says "在图上做了标注"
+// in the language the app shows.
+func GalleryMarkedStep() string { return In(i18n.Locale()).GalleryMarkedStep() }
+
+// GalleryMarkedStep says "在图上做了标注"
+// in the language of msgs.
+func (msgs Messages) GalleryMarkedStep() string {
+	return Catalog.Format(msgs.locale, "galleryMarkedStep", nil)
+}
+
+// GalleryGivenStep says "你附上的图片"
+// in the language the app shows.
+func GalleryGivenStep() string { return In(i18n.Locale()).GalleryGivenStep() }
+
+// GalleryGivenStep says "你附上的图片"
+// in the language of msgs.
+func (msgs Messages) GalleryGivenStep() string {
+	return Catalog.Format(msgs.locale, "galleryGivenStep", nil)
+}
+
+// GalleryStepEdited says "修改"
+// in the language the app shows.
+func GalleryStepEdited() string { return In(i18n.Locale()).GalleryStepEdited() }
+
+// GalleryStepEdited says "修改"
+// in the language of msgs.
+func (msgs Messages) GalleryStepEdited() string {
+	return Catalog.Format(msgs.locale, "galleryStepEdited", nil)
+}
+
+// GalleryStepDrawn says "生成"
+// in the language the app shows.
+func GalleryStepDrawn() string { return In(i18n.Locale()).GalleryStepDrawn() }
+
+// GalleryStepDrawn says "生成"
+// in the language of msgs.
+func (msgs Messages) GalleryStepDrawn() string {
+	return Catalog.Format(msgs.locale, "galleryStepDrawn", nil)
+}
+
+// GalleryNoWords says "（没有文字说明）"
+// in the language the app shows.
+func GalleryNoWords() string { return In(i18n.Locale()).GalleryNoWords() }
+
+// GalleryNoWords says "（没有文字说明）"
+// in the language of msgs.
+func (msgs Messages) GalleryNoWords() string {
+	return Catalog.Format(msgs.locale, "galleryNoWords", nil)
+}
+
+// GalleryAnnotate says "在图上标注"
+// in the language the app shows.
+func GalleryAnnotate() string { return In(i18n.Locale()).GalleryAnnotate() }
+
+// GalleryAnnotate says "在图上标注"
+// in the language of msgs.
+func (msgs Messages) GalleryAnnotate() string {
+	return Catalog.Format(msgs.locale, "galleryAnnotate", nil)
+}
+
+// GalleryMarkedAlt says "标注过的图"
+// in the language the app shows.
+func GalleryMarkedAlt() string { return In(i18n.Locale()).GalleryMarkedAlt() }
+
+// GalleryMarkedAlt says "标注过的图"
+// in the language of msgs.
+func (msgs Messages) GalleryMarkedAlt() string {
+	return Catalog.Format(msgs.locale, "galleryMarkedAlt", nil)
+}
+
+// GalleryUnmark says "去掉标注"
+// in the language the app shows.
+func GalleryUnmark() string { return In(i18n.Locale()).GalleryUnmark() }
+
+// GalleryUnmark says "去掉标注"
+// in the language of msgs.
+func (msgs Messages) GalleryUnmark() string {
+	return Catalog.Format(msgs.locale, "galleryUnmark", nil)
+}
+
+// GalleryEditMarkedPlaceholder says "照标注怎么改？回车发到对话里"
+// in the language the app shows.
+func GalleryEditMarkedPlaceholder() string { return In(i18n.Locale()).GalleryEditMarkedPlaceholder() }
+
+// GalleryEditMarkedPlaceholder says "照标注怎么改？回车发到对话里"
+// in the language of msgs.
+func (msgs Messages) GalleryEditMarkedPlaceholder() string {
+	return Catalog.Format(msgs.locale, "galleryEditMarkedPlaceholder", nil)
+}
+
+// GalleryPrevious says "上一张"
+// in the language the app shows.
+func GalleryPrevious() string { return In(i18n.Locale()).GalleryPrevious() }
+
+// GalleryPrevious says "上一张"
+// in the language of msgs.
+func (msgs Messages) GalleryPrevious() string {
+	return Catalog.Format(msgs.locale, "galleryPrevious", nil)
+}
+
+// GalleryNext says "下一张"
+// in the language the app shows.
+func GalleryNext() string { return In(i18n.Locale()).GalleryNext() }
+
+// GalleryNext says "下一张"
+// in the language of msgs.
+func (msgs Messages) GalleryNext() string {
+	return Catalog.Format(msgs.locale, "galleryNext", nil)
+}
+
+// GalleryResizePanel says "调整信息栏宽度"
+// in the language the app shows.
+func GalleryResizePanel() string { return In(i18n.Locale()).GalleryResizePanel() }
+
+// GalleryResizePanel says "调整信息栏宽度"
+// in the language of msgs.
+func (msgs Messages) GalleryResizePanel() string {
+	return Catalog.Format(msgs.locale, "galleryResizePanel", nil)
+}
+
+// GalleryZoom says "放大查看"
+// in the language the app shows.
+func GalleryZoom() string { return In(i18n.Locale()).GalleryZoom() }
+
+// GalleryZoom says "放大查看"
+// in the language of msgs.
+func (msgs Messages) GalleryZoom() string {
+	return Catalog.Format(msgs.locale, "galleryZoom", nil)
+}
+
+// GalleryUntitled says "未命名对话"
+// in the language the app shows.
+func GalleryUntitled() string { return In(i18n.Locale()).GalleryUntitled() }
+
+// GalleryUntitled says "未命名对话"
+// in the language of msgs.
+func (msgs Messages) GalleryUntitled() string {
+	return Catalog.Format(msgs.locale, "galleryUntitled", nil)
+}
+
+// GallerySaveAs says "另存为"
+// in the language the app shows.
+func GallerySaveAs() string { return In(i18n.Locale()).GallerySaveAs() }
+
+// GallerySaveAs says "另存为"
+// in the language of msgs.
+func (msgs Messages) GallerySaveAs() string {
+	return Catalog.Format(msgs.locale, "gallerySaveAs", nil)
+}
+
+// GalleryCopyPrompt says "复制提示词"
+// in the language the app shows.
+func GalleryCopyPrompt() string { return In(i18n.Locale()).GalleryCopyPrompt() }
+
+// GalleryCopyPrompt says "复制提示词"
+// in the language of msgs.
+func (msgs Messages) GalleryCopyPrompt() string {
+	return Catalog.Format(msgs.locale, "galleryCopyPrompt", nil)
+}
+
+// GalleryCopied says "已复制"
+// in the language the app shows.
+func GalleryCopied() string { return In(i18n.Locale()).GalleryCopied() }
+
+// GalleryCopied says "已复制"
+// in the language of msgs.
+func (msgs Messages) GalleryCopied() string {
+	return Catalog.Format(msgs.locale, "galleryCopied", nil)
+}
+
+// GalleryRevisedPrefix says "服务商改写为："
+// in the language the app shows.
+func GalleryRevisedPrefix() string { return In(i18n.Locale()).GalleryRevisedPrefix() }
+
+// GalleryRevisedPrefix says "服务商改写为："
+// in the language of msgs.
+func (msgs Messages) GalleryRevisedPrefix() string {
+	return Catalog.Format(msgs.locale, "galleryRevisedPrefix", nil)
+}
+
+// GalleryFactSize says "尺寸"
+// in the language the app shows.
+func GalleryFactSize() string { return In(i18n.Locale()).GalleryFactSize() }
+
+// GalleryFactSize says "尺寸"
+// in the language of msgs.
+func (msgs Messages) GalleryFactSize() string {
+	return Catalog.Format(msgs.locale, "galleryFactSize", nil)
+}
+
+// GalleryFactRatio says "比例"
+// in the language the app shows.
+func GalleryFactRatio() string { return In(i18n.Locale()).GalleryFactRatio() }
+
+// GalleryFactRatio says "比例"
+// in the language of msgs.
+func (msgs Messages) GalleryFactRatio() string {
+	return Catalog.Format(msgs.locale, "galleryFactRatio", nil)
+}
+
+// GalleryFactQuality says "清晰度"
+// in the language the app shows.
+func GalleryFactQuality() string { return In(i18n.Locale()).GalleryFactQuality() }
+
+// GalleryFactQuality says "清晰度"
+// in the language of msgs.
+func (msgs Messages) GalleryFactQuality() string {
+	return Catalog.Format(msgs.locale, "galleryFactQuality", nil)
+}
+
+// GalleryFactAuto says "自动"
+// in the language the app shows.
+func GalleryFactAuto() string { return In(i18n.Locale()).GalleryFactAuto() }
+
+// GalleryFactAuto says "自动"
+// in the language of msgs.
+func (msgs Messages) GalleryFactAuto() string {
+	return Catalog.Format(msgs.locale, "galleryFactAuto", nil)
+}
+
+// GalleryFactDuration says "耗时"
+// in the language the app shows.
+func GalleryFactDuration() string { return In(i18n.Locale()).GalleryFactDuration() }
+
+// GalleryFactDuration says "耗时"
+// in the language of msgs.
+func (msgs Messages) GalleryFactDuration() string {
+	return Catalog.Format(msgs.locale, "galleryFactDuration", nil)
+}
+
+// GalleryUnreadable says "读不到这张图，可能已经被删掉了"
+// in the language the app shows.
+func GalleryUnreadable() string { return In(i18n.Locale()).GalleryUnreadable() }
+
+// GalleryUnreadable says "读不到这张图，可能已经被删掉了"
+// in the language of msgs.
+func (msgs Messages) GalleryUnreadable() string {
+	return Catalog.Format(msgs.locale, "galleryUnreadable", nil)
+}
+
+// GalleryConversationGone says "没能打开这张图所在的对话"
+// in the language the app shows.
+func GalleryConversationGone() string { return In(i18n.Locale()).GalleryConversationGone() }
+
+// GalleryConversationGone says "没能打开这张图所在的对话"
+// in the language of msgs.
+func (msgs Messages) GalleryConversationGone() string {
+	return Catalog.Format(msgs.locale, "galleryConversationGone", nil)
 }
 
 // ShotPluginName says "全局截屏"

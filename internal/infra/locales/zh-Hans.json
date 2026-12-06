@@ -6359,10 +6359,10 @@
   "imgGenEditDraftSent": "已将改图草稿带入对话",
   "galleryPageTitle": "画廊",
   "galleryPageTooltip": "生图画廊",
-  "galleryEmptyTitle": "还没有生成的图片",
-  "galleryEmptyBody": "在任意对话中让助手生成图片，所有主会话作品会自动按天归档于此。",
-  "gallerySearchPlaceholder": "搜索提示词或模型…",
-  "galleryCountLabel": "共 {count} 张",
+  "galleryEmptyTitle": "还没有生成过图片",
+  "galleryEmptyBody": "在任何对话里说一句「画一张……」，画出来的图都会收在这里。",
+  "gallerySearchPlaceholder": "搜索说过的话、提示词或对话",
+  "galleryCountLabel": "{count} 张图",
   "@galleryCountLabel": {
     "placeholders": {
       "count": {
@@ -6375,14 +6375,60 @@
   "galleryDetailPrompt": "提示词",
   "galleryDetailModel": "模型",
   "galleryDetailParams": "参数",
-  "galleryDetailLineage": "衍生谱系",
+  "galleryDetailLineage": "生成链路",
   "galleryDetailParent": "基于来源图",
   "galleryDetailChildren": "衍生作品",
-  "galleryEditPlaceholder": "输入改图说明，将自动回送至所属会话…",
-  "galleryEditSend": "回送改图草稿",
+  "galleryEditPlaceholder": "想怎么改？回车发到这张图所在的对话",
+  "galleryEditSend": "发到对话",
   "galleryStopTurn": "停止所属会话当前轮",
-  "galleryLocateChat": "跳回对话定位",
-  "galleryCloseDetail": "关闭详情",
+  "galleryLocateChat": "在对话中查看",
+  "galleryCloseDetail": "返回画廊",
+  "galleryNoMatch": "没有找到相关的图片",
+  "galleryToday": "今天",
+  "galleryYesterday": "昨天",
+  "galleryChainTip": "这张图的生成链路共 {count} 步",
+  "@galleryChainTip": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "galleryStepsCount": "{count} 步",
+  "@galleryStepsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "galleryMarkedStep": "在图上做了标注",
+  "galleryGivenStep": "你附上的图片",
+  "galleryStepEdited": "修改",
+  "galleryStepDrawn": "生成",
+  "galleryNoWords": "（没有文字说明）",
+  "galleryAnnotate": "在图上标注",
+  "galleryMarkedAlt": "标注过的图",
+  "galleryUnmark": "去掉标注",
+  "galleryEditMarkedPlaceholder": "照标注怎么改？回车发到对话里",
+  "galleryPrevious": "上一张",
+  "galleryNext": "下一张",
+  "galleryResizePanel": "调整信息栏宽度",
+  "galleryZoom": "放大查看",
+  "galleryUntitled": "未命名对话",
+  "gallerySaveAs": "另存为",
+  "galleryCopyPrompt": "复制提示词",
+  "galleryCopied": "已复制",
+  "galleryRevisedPrefix": "服务商改写为：",
+  "galleryFactSize": "尺寸",
+  "galleryFactRatio": "比例",
+  "galleryFactQuality": "清晰度",
+  "galleryFactAuto": "自动",
+  "galleryFactDuration": "耗时",
+  "galleryUnreadable": "读不到这张图，可能已经被删掉了",
+  "galleryConversationGone": "没能打开这张图所在的对话",
   "shotPluginName": "全局截屏",
   "shotPluginDesc": "系统级热键定格截屏、自动选窗、放大镜取色、标注与桌面置顶钉图。",
   "shotShortcutTitle": "全局截屏快捷键",

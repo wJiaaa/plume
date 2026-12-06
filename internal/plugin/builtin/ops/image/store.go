@@ -35,6 +35,7 @@ type Record struct {
 	SessionID       string    `json:"sessionId"`
 	ParentSessionID string    `json:"parentSessionId,omitempty"` // 非空表示子会话生图，画廊主页默认过滤
 	SessionTitle    string    `json:"sessionTitle,omitempty"`
+	ProjectName     string    `json:"projectName,omitempty"`
 	ToolCallID      string    `json:"toolCallId,omitempty"`
 	MessageSeq      int       `json:"messageSeq,omitempty"`
 	Prompt          string    `json:"prompt"`
@@ -60,6 +61,12 @@ type Record struct {
 	CreatedAt       time.Time `json:"createdAt"`
 }
 
+// IsGiven 返回该记录是否为非生成参考输入图。
+func (r Record) IsGiven() bool { return r.Kind == RecordKindGiven }
+
+// IsDrawn 返回该记录是否为生成图（空 Kind 兼容旧索引视为生成图）。
+func (r Record) IsDrawn() bool { return isDrawnKind(r.Kind) }
+
 // DayGroup 按本地日期（YYYY-MM-DD）汇总当天的非子会话生成图（时间倒序）。
 type DayGroup struct {
 	Day     string
@@ -67,15 +74,17 @@ type DayGroup struct {
 }
 
 type persistedIndex struct {
-	Version int      `json:"version"`
-	Records []Record `json:"records"`
+	Version    int      `json:"version"`
+	PanelWidth float32  `json:"panelWidth,omitempty"`
+	Records    []Record `json:"records"`
 }
 
 // Store 维护 <dataDir>/image-gallery/index.json 的线程安全读写与衍生谱系检索。
 type Store struct {
-	filePath string
-	mu       sync.RWMutex
-	records  []Record
+	filePath   string
+	mu         sync.RWMutex
+	panelWidth float32
+	records    []Record
 }
 
 // NewStore 在 dataDir 下打开或初始化生图画廊谱系索引。
@@ -98,28 +107,100 @@ func (s *Store) Reload() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.panelWidth, s.records = 0, nil
 	if s.filePath == "" {
-		s.records = nil
 		return nil
 	}
 	raw, err := os.ReadFile(s.filePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			s.records = nil
 			return nil
 		}
 		return err
 	}
 	if len(strings.TrimSpace(string(raw))) == 0 {
-		s.records = nil
 		return nil
 	}
 	var idx persistedIndex
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return err
 	}
-	s.records = idx.Records
+	s.panelWidth, s.records = idx.PanelWidth, idx.Records
 	return nil
+}
+
+// PanelWidth 返回已持久化的画廊详情抽屉宽度（未设置时返回 0）。
+func (s *Store) PanelWidth() float32 {
+	if s == nil {
+		return 0
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.panelWidth
+}
+
+// SetPanelWidth 更新并原子持久化画廊详情抽屉宽度。
+func (s *Store) SetPanelWidth(w float32) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.panelWidth = max(float32(0), w)
+	return s.saveLocked()
+}
+
+// EnsureGiven 按 MediaPath 幂等写入参考输入图记录：
+// 若已有同 MediaPath 的 drawn 记录则忽略；若已有 given 记录仅补全空的 FromMedia/AskText；否则新增并落盘。
+func (s *Store) EnsureGiven(rec Record) error {
+	media := normalizeMediaName(rec.MediaPath)
+	if s == nil || media == "" {
+		return nil
+	}
+	from := normalizeMediaName(rec.FromMedia)
+	if from == media {
+		from = ""
+	}
+	ask := strings.TrimSpace(rec.AskText)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	givenIdx := -1
+	for i, existing := range s.records {
+		if normalizeMediaName(existing.MediaPath) != media {
+			continue
+		}
+		if isDrawnKind(existing.Kind) {
+			return nil
+		}
+		if givenIdx == -1 {
+			givenIdx = i
+		}
+	}
+	if givenIdx >= 0 {
+		dst := &s.records[givenIdx]
+		changed := false
+		if dst.FromMedia == "" && from != "" {
+			dst.FromMedia, changed = from, true
+		}
+		if dst.AskText == "" && ask != "" {
+			dst.AskText, changed = ask, true
+		}
+		if !changed {
+			return nil
+		}
+		return s.saveLocked()
+	}
+	cp := cloneRecord(rec)
+	cp.Kind, cp.MediaPath, cp.FromMedia, cp.AskText = RecordKindGiven, media, from, ask
+	if strings.TrimSpace(cp.ID) == "" {
+		cp.ID = newImageRecordID()
+	}
+	if cp.CreatedAt.IsZero() {
+		cp.CreatedAt = time.Now()
+	}
+	s.records = append(s.records, cp)
+	return s.saveLocked()
 }
 
 // Add 追加一条或多条生成图记录并原子落盘。
@@ -166,10 +247,7 @@ func (s *Store) FindByMediaPath(sessionID, mediaPath string) (Record, bool) {
 	defer s.mu.RUnlock()
 	for i := len(s.records) - 1; i >= 0; i-- {
 		r := s.records[i]
-		if !isDrawnKind(r.Kind) {
-			continue
-		}
-		if filepath.Base(r.MediaPath) == base && (sessionID == "" || r.SessionID == sessionID) {
+		if isDrawnKind(r.Kind) && filepath.Base(r.MediaPath) == base && (sessionID == "" || r.SessionID == sessionID) {
 			return cloneRecord(r), true
 		}
 	}
@@ -189,9 +267,23 @@ func (s *Store) SessionRecords(sessionID string) []Record {
 			out = append(out, cloneRecord(r))
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].CreatedAt.Before(out[j].CreatedAt)
-	})
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
+}
+
+// ListTopLevelRecords 返回全部非子会话记录（包含 drawn 与 given）的副本，供 IndexRecords 构建画廊视图。
+func (s *Store) ListTopLevelRecords() []Record {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Record, 0, len(s.records))
+	for _, r := range s.records {
+		if strings.TrimSpace(r.ParentSessionID) == "" {
+			out = append(out, cloneRecord(r))
+		}
+	}
 	return out
 }
 
@@ -207,19 +299,13 @@ func (s *Store) ListTopLevelByDay(query string) []DayGroup {
 		if strings.TrimSpace(r.ParentSessionID) != "" || !isDrawnKind(r.Kind) {
 			continue
 		}
-		if q != "" {
-			hay := strings.ToLower(r.Prompt + " " + r.Model + " " + r.SessionTitle)
-			if !strings.Contains(hay, q) {
-				continue
-			}
+		if q != "" && !strings.Contains(strings.ToLower(r.Prompt+" "+r.Model+" "+r.SessionTitle), q) {
+			continue
 		}
 		filtered = append(filtered, cloneRecord(r))
 	}
 	s.mu.RUnlock()
-
-	sort.SliceStable(filtered, func(i, j int) bool {
-		return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
-	})
+	sort.SliceStable(filtered, func(i, j int) bool { return filtered[i].CreatedAt.After(filtered[j].CreatedAt) })
 
 	var groups []DayGroup
 	byDay := map[string]int{}
@@ -243,7 +329,6 @@ func (s *Store) Lineage(id string) (ancestors []Record, children []Record) {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-
 	byID := make(map[string]Record, len(s.records))
 	for _, r := range s.records {
 		byID[r.ID] = r
@@ -252,8 +337,7 @@ func (s *Store) Lineage(id string) (ancestors []Record, children []Record) {
 		}
 	}
 	seen := map[string]bool{id: true}
-	cur, ok := byID[id]
-	for ok && cur.ParentImageID != "" && !seen[cur.ParentImageID] {
+	for cur, ok := byID[id]; ok && cur.ParentImageID != "" && !seen[cur.ParentImageID]; {
 		seen[cur.ParentImageID] = true
 		parent, exists := byID[cur.ParentImageID]
 		if !exists {
@@ -262,13 +346,10 @@ func (s *Store) Lineage(id string) (ancestors []Record, children []Record) {
 		ancestors = append(ancestors, cloneRecord(parent))
 		cur = parent
 	}
-	// 反转为最远祖先 -> 直接父图顺序
 	for i, j := 0, len(ancestors)-1; i < j; i, j = i+1, j-1 {
 		ancestors[i], ancestors[j] = ancestors[j], ancestors[i]
 	}
-	sort.SliceStable(children, func(i, j int) bool {
-		return children[i].CreatedAt.After(children[j].CreatedAt)
-	})
+	sort.SliceStable(children, func(i, j int) bool { return children[i].CreatedAt.After(children[j].CreatedAt) })
 	return ancestors, children
 }
 
@@ -280,14 +361,12 @@ func (s *Store) DeleteBySession(sessionID string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	kept := make([]Record, 0, len(s.records))
-	removed := 0
 	for _, r := range s.records {
-		if r.SessionID == sessionID {
-			removed++
-			continue
+		if r.SessionID != sessionID {
+			kept = append(kept, r)
 		}
-		kept = append(kept, r)
 	}
+	removed := len(s.records) - len(kept)
 	if removed == 0 {
 		return 0, nil
 	}
@@ -299,26 +378,11 @@ func (s *Store) saveLocked() error {
 	if s.filePath == "" {
 		return nil
 	}
-	body, err := json.MarshalIndent(persistedIndex{
-		Version: 1,
-		Records: s.records,
-	}, "", "  ")
+	body, err := json.MarshalIndent(persistedIndex{Version: 1, PanelWidth: s.panelWidth, Records: s.records}, "", "  ")
 	if err != nil {
 		return err
 	}
-	body = append(body, '\n')
-	return writeFileAtomic(s.filePath, body, 0o600)
-}
-
-func cloneRecord(r Record) Record {
-	out := r
-	if len(r.SourceRefs) > 0 {
-		out.SourceRefs = append([]string(nil), r.SourceRefs...)
-	}
-	if len(r.SourceMedia) > 0 {
-		out.SourceMedia = append([]string(nil), r.SourceMedia...)
-	}
-	return out
+	return writeFileAtomic(s.filePath, append(body, '\n'), 0o600)
 }
 
 func newImageRecordID() string {
