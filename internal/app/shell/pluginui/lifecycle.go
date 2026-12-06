@@ -150,6 +150,30 @@ func (m *Manager) UnmountSurface(surfaceID, reason string) {
 	}
 }
 
+// UnmountMatching 按断言批量主动卸载匹配的已挂载视图，用于审批结算或预览切页时立即回收 WebView 配额。
+func (m *Manager) UnmountMatching(pred func(SurfaceDescriptor) bool, reason string) int {
+	if m == nil || pred == nil {
+		return 0
+	}
+	var removed []*surfaceInstance
+	m.mutate(func(next *managerState) bool {
+		removed = removed[:0]
+		for id, inst := range next.instances {
+			if inst != nil && pred(inst.desc) {
+				removed = append(removed, detachSurfaceLocked(next, id))
+				clearSurfaceGesturesLocked(next, id)
+				clearSurfaceSlotMetaLocked(next, id)
+			}
+		}
+		return len(removed) > 0
+	})
+	if len(removed) > 0 {
+		m.teardownAll(removed, firstNonEmptyStr(reason, "unmounted"))
+		m.invalidate()
+	}
+	return len(removed)
+}
+
 // UnmountPlugin 在插件停用或卸载时立即销毁其全部关联 WebView、解绑页面、清零手势与元数据并通知后端 UnmountUI。
 func (m *Manager) UnmountPlugin(pluginID string) {
 	if pluginID = strings.TrimSpace(pluginID); m == nil || pluginID == "" {

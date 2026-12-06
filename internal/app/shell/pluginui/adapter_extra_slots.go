@@ -104,13 +104,13 @@ func (*ExternalUIAdapter) InterceptSessionClick(_ *ui.Context, _ string, _ ui.Mo
 }
 
 // MatchRequestCard 报告是否有外部插件声明接管目标审批/人工提问卡片（request_card）。
-func (a *ExternalUIAdapter) MatchRequestCard(req RequestCardReq) bool {
+func (a *ExternalUIAdapter) MatchRequestCard(req stateplugins.RequestCardReq) bool {
 	_, ok := a.matchRequestCard(req)
 	return ok
 }
 
 // BuildRequestCard 渲染外部插件接管的 request_card 隔离 HTML 卡片，挂载失败时回退至 BuildFallback。
-func (a *ExternalUIAdapter) BuildRequestCard(c *ui.Context, p theme.Palette, req RequestCardReq) bool {
+func (a *ExternalUIAdapter) BuildRequestCard(c *ui.Context, p theme.Palette, req stateplugins.RequestCardReq) bool {
 	e, ok := a.matchRequestCard(req)
 	if !ok || c == nil {
 		if req.BuildFallback != nil {
@@ -132,13 +132,13 @@ func (a *ExternalUIAdapter) BuildRequestCard(c *ui.Context, p theme.Palette, req
 }
 
 // MatchCodeBlock 报告是否有外部插件声明接管目标围栏语言的代码块 HTML 渲染（code_block）。
-func (a *ExternalUIAdapter) MatchCodeBlock(req CodeBlockReq) bool {
+func (a *ExternalUIAdapter) MatchCodeBlock(req stateplugins.CodeBlockReq) bool {
 	_, ok := a.matchCodeBlock(req.Language)
 	return ok
 }
 
 // BuildCodeBlock 渲染外部插件接管的 code_block 隔离 HTML 视图，挂载失败时回退至 BuildFallback。
-func (a *ExternalUIAdapter) BuildCodeBlock(c *ui.Context, p theme.Palette, req CodeBlockReq) bool {
+func (a *ExternalUIAdapter) BuildCodeBlock(c *ui.Context, p theme.Palette, req stateplugins.CodeBlockReq) bool {
 	e, ok := a.matchCodeBlock(req.Language)
 	if !ok || c == nil {
 		if req.BuildFallback != nil {
@@ -155,13 +155,13 @@ func (a *ExternalUIAdapter) BuildCodeBlock(c *ui.Context, p theme.Palette, req C
 }
 
 // MatchDocumentViewer 报告是否有外部插件声明接管目标文件扩展名的只读文档查看器（document_viewer）。
-func (a *ExternalUIAdapter) MatchDocumentViewer(req DocumentViewerReq) bool {
+func (a *ExternalUIAdapter) MatchDocumentViewer(req stateplugins.DocumentViewerReq) bool {
 	_, ok := a.matchDocumentViewer(req.FilePath)
 	return ok
 }
 
 // BuildDocumentViewer 渲染外部插件只读文档查看器 HTML 视图，严格绑定 DocumentPath 供 ResolveDocumentFile 校验。
-func (a *ExternalUIAdapter) BuildDocumentViewer(c *ui.Context, p theme.Palette, req DocumentViewerReq) bool {
+func (a *ExternalUIAdapter) BuildDocumentViewer(c *ui.Context, p theme.Palette, req stateplugins.DocumentViewerReq) bool {
 	e, ok := a.matchDocumentViewer(req.FilePath)
 	if !ok || c == nil {
 		if req.BuildFallback != nil {
@@ -170,7 +170,14 @@ func (a *ExternalUIAdapter) BuildDocumentViewer(c *ui.Context, p theme.Palette, 
 		return false
 	}
 	cleanPath := filepath.Clean(strings.TrimSpace(req.FilePath))
-	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), sanitizeSurfaceSegment(firstNonEmptyStr(req.ViewerID, filepath.Base(cleanPath), "doc")))
+	seg := sanitizeSurfaceSegment(firstNonEmptyStr(req.ViewerID, filepath.Base(cleanPath), "doc"))
+	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), seg)
+	if strings.TrimSpace(req.ViewerID) != "" && a.cfg.Manager != nil {
+		suffix := ":" + seg
+		a.cfg.Manager.UnmountMatching(func(d SurfaceDescriptor) bool {
+			return d.Slot == uischema.SlotDocumentViewer && strings.HasSuffix(d.SurfaceID, suffix) && d.SurfaceID != sid
+		}, "viewer_switched")
+	}
 	fileURL := "/" + url.PathEscape(sid) + "/__plume_file?path=" + url.QueryEscape(cleanPath)
 	ctxRaw, _ := json.Marshal(map[string]any{
 		"sessionId": req.SessionID, "viewerId": req.ViewerID,
@@ -186,7 +193,7 @@ func (a *ExternalUIAdapter) HasConversationCards(_ string) bool {
 }
 
 // BuildConversationCards 依次渲染全部已启用外部插件声明的 conversation_card 隔离 HTML 卡片。
-func (a *ExternalUIAdapter) BuildConversationCards(c *ui.Context, p theme.Palette, req ConversationCardReq) bool {
+func (a *ExternalUIAdapter) BuildConversationCards(c *ui.Context, p theme.Palette, req stateplugins.ConversationCardReq) bool {
 	entries := a.slotsByKind(pluginapi.UISlotConversationCard, strings.TrimSpace(req.PluginID))
 	if len(entries) == 0 || c == nil {
 		if req.BuildFallback != nil {
@@ -214,13 +221,13 @@ func (a *ExternalUIAdapter) BuildConversationCards(c *ui.Context, p theme.Palett
 }
 
 // MatchConversationCard 报告是否有外部插件声明提供 conversation_card 对话流富卡片。
-func (a *ExternalUIAdapter) MatchConversationCard(req ConversationCardReq) bool {
+func (a *ExternalUIAdapter) MatchConversationCard(req stateplugins.ConversationCardReq) bool {
 	_, ok := a.matchConversationCard(req)
 	return ok
 }
 
 // BuildConversationCard 渲染外部插件声明的 conversation_card 隔离 HTML 卡片，挂载失败时回退至 BuildFallback。
-func (a *ExternalUIAdapter) BuildConversationCard(c *ui.Context, p theme.Palette, req ConversationCardReq) bool {
+func (a *ExternalUIAdapter) BuildConversationCard(c *ui.Context, p theme.Palette, req stateplugins.ConversationCardReq) bool {
 	e, ok := a.matchConversationCard(req)
 	if !ok || c == nil {
 		if req.BuildFallback != nil {
@@ -309,7 +316,7 @@ func (a *ExternalUIAdapter) CurrentWelcomeLine(_ string) (string, bool) {
 // RefreshWelcomeLine 实现 WelcomeLineContributor（外部原生轻槽位由插件按需主动 ui.publish，宿主无需轮询）。
 func (*ExternalUIAdapter) RefreshWelcomeLine(_ context.Context, _ string) {}
 
-func (a *ExternalUIAdapter) matchRequestCard(req RequestCardReq) (ExternalSlotEntry, bool) {
+func (a *ExternalUIAdapter) matchRequestCard(req stateplugins.RequestCardReq) (ExternalSlotEntry, bool) {
 	entries := a.slotsByKind(pluginapi.UISlotRequestCard, "")
 	tool, kind := strings.TrimSpace(req.ToolName), strings.TrimSpace(req.Kind)
 	for _, e := range entries {
@@ -355,7 +362,7 @@ func (a *ExternalUIAdapter) matchDocumentViewer(filePath string) (ExternalSlotEn
 	return ExternalSlotEntry{}, false
 }
 
-func (a *ExternalUIAdapter) matchConversationCard(req ConversationCardReq) (ExternalSlotEntry, bool) {
+func (a *ExternalUIAdapter) matchConversationCard(req stateplugins.ConversationCardReq) (ExternalSlotEntry, bool) {
 	entries := a.slotsByKind(pluginapi.UISlotConversationCard, strings.TrimSpace(req.PluginID))
 	if len(entries) == 0 {
 		return ExternalSlotEntry{}, false

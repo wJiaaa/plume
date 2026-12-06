@@ -161,6 +161,9 @@ func (a *view) buildMermaidBlock(c *ui.Context, cb *markdown.CodeBlockView, p th
 		a.buildCodeBlock(c, cb, p, msgID, sessionID, paneID)
 		return
 	}
+	if a.tryBuildPluginCodeBlock(c, cb, p, msgID, sessionID, paneID) {
+		return
+	}
 	res, err := diagram.RenderMermaid(cb.Code(), p)
 	if err != nil || res.SVG == nil {
 		a.buildCodeBlock(c, cb, p, msgID, sessionID, paneID)

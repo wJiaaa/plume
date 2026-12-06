@@ -319,6 +319,7 @@ const (
 	ItemDelivery
 	ItemPlanApproval
 	ItemTodoCard
+	ItemConversationCard
 	ItemTail
 	ItemCompaction
 	ItemModelSwitch

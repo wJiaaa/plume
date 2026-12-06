@@ -10,8 +10,10 @@ import (
 	"github.com/egoist/mygo/ui"
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -58,12 +60,21 @@ func BuildApprovalBannerFor(a *state.App, h *Host, c *ui.Context, p theme.Palett
 }
 
 func BuildPlanApprovalCard(a *state.App, h *Host, c *ui.Context, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPlanApprovalCardFor(c, a.ActivePane(), pa, extraCount, p)
+	v := &view{App: a, host: h.orEmpty()}
+	cp := a.ActivePane()
+	if v.tryBuildPluginRequestCard(c, cp, pa, "", p) {
+		return
+	}
+	v.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
 }
 
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
 func BuildPlanApprovalCardFor(a *state.App, h *Host, c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, extraCount int, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
+	v := &view{App: a, host: h.orEmpty()}
+	if v.tryBuildPluginRequestCard(c, cp, pa, "", p) {
+		return
+	}
+	v.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
 }
 
 func PendingPlanApprovalForSession(a *state.App, sessionID string) (*state.PendingApproval, int) {
@@ -210,4 +221,91 @@ func (a *view) renderToolMetaKVCard(c *ui.Context, itemKey string, rows []detail
 			})
 		}
 	})
+}
+
+// isProtectedRequestCard 复用核心权威判定 agent.IsProtectedApproval，拦截提权审批与写入 Plume DataDir 的高敏审批，严禁交由外部 request_card 插件呈现。
+func isProtectedRequestCard(a *state.App, pa *state.PendingApproval) bool {
+	if pa == nil || pa.Req.IsEscalation {
+		return true
+	}
+	var scope workspace.Scope
+	if a != nil {
+		sid := pa.Req.SessionID
+		if sid == "" {
+			sid = a.CurrentID
+		}
+		scope.CWD = a.SessionCWD(sid)
+		if proj := a.ProjectForSession(sid); proj != nil {
+			scope.ExtraRoots = proj.ExtraFolders()
+		}
+		scope.DataDir = a.DataDir
+	}
+	isEsc, isDataDir := agent.IsProtectedApproval(scope, pa.Req)
+	return isEsc || isDataDir
+}
+
+func (a *view) tryBuildPluginRequestCard(c *ui.Context, cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, p theme.Palette) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || isProtectedRequestCard(a.App, pa) {
+		return false
+	}
+	sid := pa.Req.SessionID
+	if sid == "" {
+		sid = paneSessionID(a.App, cp)
+	}
+	kind := "approval"
+	var payload json.RawMessage
+	switch {
+	case pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil:
+		kind = "ask_user"
+		payload, _ = json.Marshal(pa.AskPayload)
+	case pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil:
+		kind = "plan_approval"
+		payload, _ = json.Marshal(pa.PlanPayload)
+	default:
+		obj := map[string]any{
+			"reason":      pa.Req.Reason,
+			"detail":      pa.Req.Detail,
+			"diffPath":    pa.Req.DiffPath,
+			"subject":     pa.Req.Subject,
+			"allowAlways": pa.Req.AllowAlways && !a.IsStewardActiveNow(),
+		}
+		if len(pa.Req.ToolInput) > 0 && json.Valid(pa.Req.ToolInput) {
+			obj["toolInput"] = pa.Req.ToolInput
+		}
+		payload, _ = json.Marshal(obj)
+	}
+	popout, windowID, newWV := state.ResolveSessionWebViewTarget(a.App, c, cp)
+	req := stateplugins.RequestCardReq{
+		SessionID:     sid,
+		RequestID:     pa.Req.ID,
+		CallID:        pa.Req.CallID,
+		Kind:          kind,
+		ToolName:      pa.Req.ToolName,
+		Title:         pa.Req.Title,
+		Summary:       pa.Req.Summary,
+		Payload:       payload,
+		Popout:        popout,
+		WindowID:      windowID,
+		NewWebView:    newWV,
+		BuildFallback: func() {},
+	}
+	rc := a.RT.Plugins.FindRequestCardContributor(req)
+	if rc == nil {
+		return false
+	}
+	rendered := false
+	wrap := ui.Column(paneKey(cp, c, "plugin-reqcard-"+pa.Req.ID)).FillWidth()
+	if srcLabel != "" {
+		wrap.Gap(4)
+	}
+	wrap.Children(func() {
+		if srcLabel != "" {
+			buildApprovalSourceBadge(c, paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel, p)
+		}
+		rendered = rc.BuildRequestCard(c, p, req)
+	})
+	if !rendered && srcLabel != "" {
+		wrap.Height(0).Clip()
+	}
+	return rendered
 }

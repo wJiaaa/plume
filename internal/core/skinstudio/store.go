@@ -31,11 +31,13 @@ type persistedLibrary struct {
 type Store struct {
 	filePath string
 
-	mu       sync.Mutex
-	custom   []StudioSkin
-	activeID *string
-	loadErr  error
-	onChange func(View)
+	mu              sync.Mutex
+	custom          []StudioSkin
+	externalByOwner map[string][]StudioSkin
+	external        []StudioSkin
+	activeID        *string
+	loadErr         error
+	onChange        func(View)
 }
 
 // NewStore 在 dataDir/skin-studio/skins.json 处打开或初始化皮肤库。
@@ -83,7 +85,12 @@ func (s *Store) Reload() error {
 		return err
 	}
 	s.custom = custom
-	s.activeID = activeID
+	// 保留当前已激活且仍在内存中的外部插件只读皮肤（外部皮肤不落盘 skins.json，避免 Reload 误清回默认外观）。
+	if s.activeID != nil && IsExternalSkinID(*s.activeID) && hasSkinID(s.external, *s.activeID) {
+		// keep current runtime external activeID
+	} else {
+		s.activeID = activeID
+	}
 	s.loadErr = nil
 	return nil
 }
@@ -105,7 +112,7 @@ func (s *Store) Apply(id *string) (View, error) {
 			return custom, nil, nil
 		}
 		target := *id
-		if !hasSkinID(custom, target) {
+		if _, ok := s.findSkinByIDLocked(custom, target); !ok {
 			return nil, nil, newCodeError(ErrMissingSkin, nil)
 		}
 		cp := target
@@ -144,7 +151,7 @@ func (s *Store) SaveCurrent(name string, applyNow bool) (View, error) {
 		if active == nil || *active == "" {
 			return nil, nil, newCodeError(ErrNoCurrent, nil)
 		}
-		cur, ok := findSkinByID(custom, *active)
+		cur, ok := s.findSkinByIDLocked(custom, *active)
 		if !ok {
 			return nil, nil, newCodeError(ErrNoCurrent, nil)
 		}
@@ -168,10 +175,10 @@ func (s *Store) SaveCurrent(name string, applyNow bool) (View, error) {
 	})
 }
 
-// Remove 删除一套自定义皮肤；内置预设拒绝删除；若删除的是当前激活皮肤则恢复原外观。
+// Remove 删除一套自定义皮肤；内置预设与外置插件只读皮肤拒绝删除；若删除的是当前激活皮肤则恢复原外观。
 func (s *Store) Remove(id string) (View, error) {
 	return s.mutate(func(custom []StudioSkin, active *string) ([]StudioSkin, *string, error) {
-		if isBuiltinID(id) {
+		if isBuiltinID(id) || s.isExternalIDLocked(id) {
 			return nil, nil, newCodeError(ErrBuiltinSkin, nil)
 		}
 		idx := -1
@@ -211,9 +218,14 @@ func (s *Store) mutate(edit func(custom []StudioSkin, active *string) ([]StudioS
 		return View{}, err
 	}
 	if s.filePath != "" {
+		persistedActive := nextActive
+		if persistedActive != nil && IsExternalSkinID(*persistedActive) {
+			// 外置插件只读皮肤不写入 skins.json，避免重启早于插件加载时误判库文件损坏。
+			persistedActive = nil
+		}
 		if err := writeLibraryFileAtomic(s.filePath, persistedLibrary{
 			Custom:   nonNilSlice(nextCustom),
-			ActiveID: nextActive,
+			ActiveID: persistedActive,
 		}); err != nil {
 			s.mu.Unlock()
 			return View{}, err
@@ -231,9 +243,12 @@ func (s *Store) mutate(edit func(custom []StudioSkin, active *string) ([]StudioS
 }
 
 func (s *Store) snapshotLocked() View {
-	skins := make([]StudioSkin, 0, len(builtinPresets)+len(s.custom))
+	skins := make([]StudioSkin, 0, len(builtinPresets)+len(s.external)+len(s.custom))
 	for _, p := range builtinPresets {
 		skins = append(skins, p.Clone())
+	}
+	for _, ext := range s.external {
+		skins = append(skins, ext.Clone())
 	}
 	for _, c := range s.custom {
 		skins = append(skins, c.Clone())

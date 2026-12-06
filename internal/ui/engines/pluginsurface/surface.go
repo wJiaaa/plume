@@ -29,14 +29,18 @@ type Palette = theme.Palette
 // State 持有主窗口上的原生轻槽位快照索引、本地表单草稿态与零 IPC 工具行规则索引。
 // 仅在主 UI 线程读写，草稿态绝不写入全局 preferences.json。
 type State struct {
-	surfaces         []Surface
-	bySlot           map[uischema.SlotKind][]Surface
-	drafts           map[string]*draftState
-	toolRulesByOwner map[string][]uischema.ToolLineRule
-	toolRuleOwners   []string
-	toolRuleIndex    map[string]uischema.ToolLineRule
-	gestureSeq       uint64
-	onAction         ActionCallback
+	surfaces          []Surface
+	bySlot            map[uischema.SlotKind][]Surface
+	drafts            map[string]*draftState
+	toolRulesByOwner  map[string][]uischema.ToolLineRule
+	toolRuleOwners    []string
+	toolRuleIndex     map[string]uischema.ToolLineRule
+	replyRulesByOwner map[string][]compiledReplyRule
+	replyRuleOwners   []string
+	replyRules        []compiledReplyRule
+	replyRuleVersion  uint64
+	gestureSeq        uint64
+	onAction          ActionCallback
 }
 
 // NewState 创建原生轻槽位插件渲染状态。

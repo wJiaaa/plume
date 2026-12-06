@@ -16,8 +16,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
-
-	stateplugins "plume/internal/app/state/extensions/plugins"
 )
 
 const (
@@ -114,24 +112,13 @@ type SlotMeta struct {
 
 // ExternalSlotEntry 描述已启用外部插件声明的单个 UI 槽位元信息，供壳层从目录快照投影传入。
 type ExternalSlotEntry struct {
-	PluginID    string
-	DisplayName string
-	Generation  string
-	Slot        pluginapi.UISlotDecl
-	BadgeCount  int
+	PluginID     string
+	DisplayName  string
+	Generation   string
+	EnabledOrder uint64
+	Slot         pluginapi.UISlotDecl
+	BadgeCount   int
 }
-
-// RequestCardReq 复用状态层共享契约，描述外部插件接管人工审批或提问卡片（request_card）时的纯值上下文。
-type RequestCardReq = stateplugins.RequestCardReq
-
-// CodeBlockReq 复用状态层共享契约，描述外部插件接管围栏代码块（code_block）HTML 渲染时的纯值上下文。
-type CodeBlockReq = stateplugins.CodeBlockReq
-
-// DocumentViewerReq 复用状态层共享契约，描述外部插件接管本地只读文档查看器（document_viewer）时的纯值上下文。
-type DocumentViewerReq = stateplugins.DocumentViewerReq
-
-// ConversationCardReq 复用状态层共享契约，描述外部插件渲染对话流富卡片（conversation_card）时的纯值上下文。
-type ConversationCardReq = stateplugins.ConversationCardReq
 
 // BridgeReceiver 由 Manager 实现并注册给 protocol.go，确保零跨包依赖与无头可测性。
 type BridgeReceiver interface {
@@ -230,6 +217,10 @@ type slotCatalogCache struct {
 	toolIndex   map[string]ExternalSlotEntry
 }
 
+func isTakeoverSlot(kind pluginapi.UISlotKind) bool {
+	return kind == pluginapi.UISlotTerminalOpener || kind == pluginapi.UISlotTerminalRunner
+}
+
 func buildSlotCatalogCache(raw []ExternalSlotEntry, hasVer bool, ver, fp uint64) *slotCatalogCache {
 	cache := &slotCatalogCache{
 		hasVersion: hasVer, version: ver, rawLen: len(raw), fingerprint: fp,
@@ -237,18 +228,42 @@ func buildSlotCatalogCache(raw []ExternalSlotEntry, hasVer bool, ver, fp uint64)
 		byKey:     make(map[pluginapi.UISlotKind]map[string]ExternalSlotEntry),
 		toolIndex: make(map[string]ExternalSlotEntry),
 	}
-	for _, e := range raw {
+	type indexedEntry struct {
+		entry ExternalSlotEntry
+		idx   int
+	}
+	byKindIdx := make(map[pluginapi.UISlotKind][]indexedEntry)
+	for i, e := range raw {
 		if strings.TrimSpace(e.PluginID) != "" && strings.TrimSpace(e.Slot.ID) != "" {
-			cache.byKind[e.Slot.Kind] = append(cache.byKind[e.Slot.Kind], e)
+			byKindIdx[e.Slot.Kind] = append(byKindIdx[e.Slot.Kind], indexedEntry{entry: e, idx: i})
 		}
 	}
-	for kind, list := range cache.byKind {
-		slices.SortStableFunc(list, func(x, y ExternalSlotEntry) int {
-			return cmp.Or(cmp.Compare(x.Slot.Order, y.Slot.Order), cmp.Compare(x.PluginID, y.PluginID), cmp.Compare(x.Slot.ID, y.Slot.ID))
-		})
-		cache.byKind[kind] = list
-		km := make(map[string]ExternalSlotEntry, len(list))
-		for _, e := range list {
+	for kind, indexed := range byKindIdx {
+		if isTakeoverSlot(kind) {
+			// 接管类槽位按显式 Order 升序，同优先级下「后启用/后注册优先」，停用后自动回落前者。
+			slices.SortStableFunc(indexed, func(x, y indexedEntry) int {
+				return cmp.Or(
+					cmp.Compare(x.entry.Slot.Order, y.entry.Slot.Order),
+					cmp.Compare(y.entry.EnabledOrder, x.entry.EnabledOrder),
+					cmp.Compare(y.idx, x.idx),
+					cmp.Compare(y.entry.PluginID, x.entry.PluginID),
+					cmp.Compare(y.entry.Slot.ID, x.entry.Slot.ID),
+				)
+			})
+		} else {
+			slices.SortStableFunc(indexed, func(x, y indexedEntry) int {
+				return cmp.Or(
+					cmp.Compare(x.entry.Slot.Order, y.entry.Slot.Order),
+					cmp.Compare(x.entry.PluginID, y.entry.PluginID),
+					cmp.Compare(x.entry.Slot.ID, y.entry.Slot.ID),
+				)
+			})
+		}
+		list := make([]ExternalSlotEntry, len(indexed))
+		km := make(map[string]ExternalSlotEntry, len(indexed))
+		for i, item := range indexed {
+			e := item.entry
+			list[i] = e
 			km[externalSlotKey(e.PluginID, e.Slot.ID)] = e
 			if kind == pluginapi.UISlotToolCard {
 				for _, tn := range e.Slot.Tools {
@@ -258,6 +273,7 @@ func buildSlotCatalogCache(raw []ExternalSlotEntry, hasVer bool, ver, fp uint64)
 				}
 			}
 		}
+		cache.byKind[kind] = list
 		cache.byKey[kind] = km
 	}
 	return cache
@@ -285,6 +301,7 @@ func catalogFingerprint(raw []ExternalSlotEntry) uint64 {
 		putStr(e.Slot.Entry)
 		putStr(e.Slot.Icon)
 		putU64(uint64(e.Slot.Order))
+		putU64(e.EnabledOrder)
 		putU64(uint64(e.BadgeCount))
 		if e.Slot.MultiInstance {
 			putU64(1)

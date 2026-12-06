@@ -57,16 +57,22 @@ type Skin struct {
 	Background *background.SkinBackground `json:"background,omitempty"`
 }
 
-// StudioSkin 是皮肤库内保存的完整作品条目（内置预设或用户自定义作品）。
+// StudioSkin 是皮肤库内保存的完整作品条目（内置预设、外置插件只读皮肤或用户自定义作品）。
 type StudioSkin struct {
 	ID         string                     `json:"id"`
 	Builtin    bool                       `json:"builtin"`
+	PluginID   string                     `json:"pluginId,omitempty"`
 	Name       string                     `json:"name"`
 	Base       string                     `json:"base"`
 	Colors     SkinColors                 `json:"colors"`
 	Backdrop   *Backdrop                  `json:"backdrop,omitempty"`
 	Tokens     map[string]string          `json:"tokens,omitempty"`
 	Background *background.SkinBackground `json:"background,omitempty"`
+}
+
+// IsReadOnly 报告该皮肤是否为不可直接删除的内置预设或外部插件只读皮肤。
+func (s StudioSkin) IsReadOnly() bool {
+	return s.Builtin || s.PluginID != ""
 }
 
 func newCustomStudioSkin(id string, skin Skin) StudioSkin {

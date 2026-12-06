@@ -208,6 +208,12 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 		a.buildPreviewHeader(c, tab, st, p)
 
 		// 主体渲染区
+		if st.Mode != state.PreviewLoading && st.Mode != state.PreviewError && a.tryBuildPluginDocumentViewer(c, tab, st, p) {
+			return
+		}
+		if st.PluginDocViewerMounted {
+			a.cleanupPluginDocumentViewer(tab, st)
+		}
 		switch st.Mode {
 		case state.PreviewLoading:
 			ui.Column(c).Grow(1).MinHeight(0).FillWidth().Center().Children(func() {

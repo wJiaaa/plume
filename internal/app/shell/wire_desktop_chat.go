@@ -4,11 +4,9 @@ package shell
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chatcomposer "plume/internal/app/chat/composer"
 	chatfilelink "plume/internal/app/chat/filelink"
@@ -28,6 +26,7 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	setproviders "plume/internal/app/settings/providers"
 	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -82,9 +81,10 @@ func (a *app) wireChatHosts() {
 		StartTurn:             a.turns.StartTurn,
 	}
 	a.chat.markdown = chatmd.Host{
-		FileLink:              &a.chat.filelink,
-		DismissChoiceCard:     func(sid, cardKey string) { turnhost.DismissChoiceCard(s, sid, cardKey) },
-		OpenFilePreviewAtLine: openFilePreviewAtLine,
+		FileLink:                  &a.chat.filelink,
+		DismissChoiceCard:         func(sid, cardKey string) { turnhost.DismissChoiceCard(s, sid, cardKey) },
+		OpenFilePreviewAtLine:     openFilePreviewAtLine,
+		OnPluginCodeBlockRendered: a.recordVisiblePluginCodeBlock,
 		OpenMarkdownImageLightbox: func(sid, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
 			deskmedia.OpenMarkdownImageLightbox(s, sid, paneID, cwd, msgID, clickedDest, clickedAlt)
 		},
@@ -301,8 +301,27 @@ func (a *app) onActiveSessionChanged(sessionID string) {
 	}
 }
 
-// syncVisiblePluginCards 根据本帧对话流虚拟列表实际渲染的调用与投递集合同步卡片 WebView 视口可见态，驱动离屏回收。
-func (a *app) syncVisiblePluginCards(paneID, sessionID string, callIDs map[string]struct{}, deliverySeqs map[int]struct{}) {
+func (a *app) recordVisiblePluginCodeBlock(paneID, blockID string) {
+	if a == nil || blockID == "" {
+		return
+	}
+	paneKey := paneID
+	if paneKey == "" {
+		paneKey = "primary"
+	}
+	if a.frameVisibleCodeBlocks == nil {
+		a.frameVisibleCodeBlocks = map[string]map[string]struct{}{}
+	}
+	set := a.frameVisibleCodeBlocks[paneKey]
+	if set == nil {
+		set = map[string]struct{}{}
+		a.frameVisibleCodeBlocks[paneKey] = set
+	}
+	set[blockID] = struct{}{}
+}
+
+// syncVisiblePluginCards 根据本帧对话流虚拟列表实际渲染的调用、投递、对话富卡与代码块集合同步卡片 WebView 视口可见态，驱动离屏回收。
+func (a *app) syncVisiblePluginCards(paneID, sessionID string, visible chattranscript.VisiblePluginCards) {
 	if a.pluginUIMgr == nil {
 		return
 	}
@@ -310,26 +329,19 @@ func (a *app) syncVisiblePluginCards(paneID, sessionID string, callIDs map[strin
 	if paneKey == "" {
 		paneKey = "primary"
 	}
+	var codeBlocks map[string]struct{}
+	if a.frameVisibleCodeBlocks != nil {
+		codeBlocks = a.frameVisibleCodeBlocks[paneKey]
+		delete(a.frameVisibleCodeBlocks, paneKey)
+	}
+	hasAny := len(visible.CallIDs) > 0 || len(visible.DeliverySeqs) > 0 || len(visible.ConversationCardIDs) > 0 || len(codeBlocks) > 0
 	cur := map[string]struct{}{}
-	if rt := a.pluginRT.Load(); rt != nil && (len(callIDs) > 0 || len(deliverySeqs) > 0) {
+	if rt := a.pluginRT.Load(); rt != nil && hasAny {
 		for _, e := range rt.CatalogSnapshot() {
 			if e.Status != "enabled" {
 				continue
 			}
-			for _, slot := range e.UISlots {
-				switch uischema.SlotKind(slot.Kind) {
-				case uischema.SlotToolCard:
-					for cid := range callIDs {
-						cur[fmt.Sprintf("ext:%s:%s:%s", e.ID, slot.ID, cid)] = struct{}{}
-					}
-				case uischema.SlotAgentDelivery:
-					if sessionID != "" {
-						for seq := range deliverySeqs {
-							cur[fmt.Sprintf("ext:%s:%s:%s:%d", e.ID, slot.ID, sessionID, seq)] = struct{}{}
-						}
-					}
-				}
-			}
+			pluginui.CollectVisibleCardSurfaceIDs(e.ID, e.UISlots, sessionID, visible.CallIDs, visible.DeliverySeqs, visible.ConversationCardIDs, codeBlocks, cur)
 		}
 	}
 	for sid := range cur {

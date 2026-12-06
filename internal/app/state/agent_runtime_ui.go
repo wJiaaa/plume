@@ -2,10 +2,12 @@
 package state
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
@@ -289,4 +291,91 @@ func (a *App) ResolveDesktopNotifySessionID(sessionID string) (string, bool) {
 // DrawActionSpinner 绘制动作按钮与状态条的统一旋转指示器，并自动遵循当前减弱动效偏好。
 func (a *App) DrawActionSpinner(c *ui.Context, size float32, col ui.Color) {
 	anim.DrawActionSpinner(c, size, col, a.ReduceMotion(c))
+}
+
+// WrapWebViewFactory 将返回 (*mygo.WebView, error) 的宿主工厂统一包装为外部插件槽位所需的无错工厂。
+func WrapWebViewFactory(fn func(mygo.WebViewOptions) (*mygo.WebView, error)) func(mygo.WebViewOptions) *mygo.WebView {
+	if fn == nil {
+		return nil
+	}
+	return func(opts mygo.WebViewOptions) *mygo.WebView {
+		wv, err := fn(opts)
+		if err != nil {
+			return nil
+		}
+		return wv
+	}
+}
+
+// ExtractPopoutWebViewFactory 从独立弹出窗口句柄中提取兼容两类签名的 WebView 构造工厂。
+func ExtractPopoutWebViewFactory(win PopoutWindow) func(mygo.WebViewOptions) *mygo.WebView {
+	if win == nil {
+		return nil
+	}
+	if f, ok := win.(interface {
+		NewWebView(mygo.WebViewOptions) *mygo.WebView
+	}); ok {
+		return f.NewWebView
+	}
+	if f, ok := win.(interface {
+		NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
+	}); ok {
+		return WrapWebViewFactory(f.NewWebView)
+	}
+	return nil
+}
+
+// ResolveSessionWebViewTarget 解析当前对话流/审批/代码块所属窗口（主窗或独立会话弹出窗）及其 WebView 构造工厂。
+func ResolveSessionWebViewTarget(a *App, c *ui.Context, cp *ChatPane) (popout bool, windowID string, newWV func(mygo.WebViewOptions) *mygo.WebView) {
+	windowID = "main"
+	if sw := WindowPopout(c); sw != nil {
+		return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
+	}
+	if a != nil {
+		for _, cand := range []*ChatPane{a.Overlays.RenderPane, cp} {
+			if cand == nil || !cand.IsPopout() {
+				continue
+			}
+			if sw := a.PopoutWindowForPane(cand.ID); sw != nil {
+				return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
+			}
+			if cand.SessionID != "" {
+				if sw := a.Panels.SessionWindows[cand.SessionID]; sw != nil {
+					return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
+				}
+				return true, "session-" + cand.SessionID, nil
+			}
+			return true, "session-", nil
+		}
+		newWV = WrapWebViewFactory(a.Host.NewWebView)
+	}
+	return false, windowID, newWV
+}
+
+// ResolvePanelWebViewTarget 解析右侧面板或独立弹出面板窗所属窗口、归属会话与 WebView 构造工厂。
+func ResolvePanelWebViewTarget(a *App, tab *PanelTab, override func(mygo.WebViewOptions) (*mygo.WebView, error)) (popout bool, windowID, sessionID string, newWV func(mygo.WebViewOptions) *mygo.WebView) {
+	windowID = "main"
+	if a != nil {
+		sessionID = a.CurrentID
+	}
+	rawFactory := override
+	if a != nil && tab != nil {
+		for _, pw := range a.Panels.PanelWindows {
+			if pw != nil && pw.Tab == tab {
+				popout = true
+				windowID = fmt.Sprintf("panel-%d", tab.Id)
+				if pw.OwnerSessionID != "" {
+					sessionID = pw.OwnerSessionID
+				}
+				if rawFactory != nil {
+					return popout, windowID, sessionID, WrapWebViewFactory(rawFactory)
+				}
+				return popout, windowID, sessionID, ExtractPopoutWebViewFactory(pw.Win)
+			}
+		}
+		if rawFactory == nil {
+			rawFactory = a.Host.NewWebView
+		}
+	}
+	return popout, windowID, sessionID, WrapWebViewFactory(rawFactory)
 }

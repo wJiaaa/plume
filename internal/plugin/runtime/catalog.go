@@ -32,6 +32,7 @@ type ExternalPluginEntry struct {
 	LocalTrustPending bool
 	Observe           string
 	Manage            string
+	EnabledOrder      uint64
 	UISlots           []pluginapi.UISlotDecl
 }
 
@@ -73,6 +74,12 @@ func (rt *Runtime) CatalogSnapshot() []ExternalPluginEntry {
 		return nil
 	}
 	out := make([]ExternalPluginEntry, 0, len(cat.Plugins))
+	rt.mu.RLock()
+	enabledOrder := make(map[string]uint64, len(rt.enabledOrder))
+	for k, v := range rt.enabledOrder {
+		enabledOrder[k] = v
+	}
+	rt.mu.RUnlock()
 	for _, p := range cat.Plugins {
 		name := strings.TrimSpace(p.DisplayName)
 		if name == "" {
@@ -104,6 +111,7 @@ func (rt *Runtime) CatalogSnapshot() []ExternalPluginEntry {
 			LocalTrustPending: p.LocalTrustPending,
 			Observe:           string(p.Observe),
 			Manage:            string(p.Manage),
+			EnabledOrder:      enabledOrder[p.ID],
 			UISlots:           append([]pluginapi.UISlotDecl(nil), p.UISlots...),
 		})
 	}

@@ -13,6 +13,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -361,4 +362,28 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		return true
 	}
 	return false
+}
+
+func (a *view) buildExternalComposerItemsFor(c *ui.Context, p theme.Palette, pc paneComposer) float32 {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || pc.cp.Mode == pane.ModeChild {
+		return 0
+	}
+	rendered := false
+	row := ui.Row(pc.key(c, "composer-ext-items")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap)
+	row.Children(func() {
+		rendered = a.RT.Plugins.BuildComposerItems(c, p, pc.sid)
+	})
+	if !rendered {
+		return 0
+	}
+	return row.Bounds().W
+}
+
+func (a *view) buildExternalComposerHintFor(c *ui.Context, p theme.Palette, pc paneComposer) {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.HasComposerHint(pc.sid) {
+		return
+	}
+	ui.Column(pc.key(c, "composer-ext-hint")).FillWidth().Padding(0, 16, 6, 16).Children(func() {
+		a.RT.Plugins.BuildComposerHint(c, p, pc.sid)
+	})
 }

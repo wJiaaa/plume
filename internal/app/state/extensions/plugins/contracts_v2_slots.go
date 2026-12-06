@@ -80,10 +80,20 @@ type DocumentViewerContributor interface {
 	BuildDocumentViewer(c *ui.Context, p theme.Palette, req DocumentViewerReq) bool
 }
 
+// DocumentViewerCleanupContributor 允许文档查看器贡献者在关闭预览页签、切换源码或切走文件时主动卸载 WebView。
+type DocumentViewerCleanupContributor interface {
+	CleanupDocumentViewer(viewerID string)
+}
+
 // RequestCardContributor 允许插件接管普通人工审批、Plan 审批或提问卡片的呈现（提权与 DataDir 写入由调用方硬拦截）。
 type RequestCardContributor interface {
 	MatchRequestCard(req RequestCardReq) bool
 	BuildRequestCard(c *ui.Context, p theme.Palette, req RequestCardReq) bool
+}
+
+// RequestCardCleanupContributor 允许请求卡片贡献者在审批/提问/计划结算或取消时立即卸载对应 WebView。
+type RequestCardCleanupContributor interface {
+	CleanupRequestCard(requestID string)
 }
 
 // ConversationCardContributor 允许插件向对话流尾部贡献独立富卡片视图。
@@ -94,12 +104,14 @@ type ConversationCardContributor interface {
 
 // ComposerSlotContributor 允许插件向聊天输入框工具栏项（composer_item）与提示区（composer_hint）贡献原生轻 UI。
 type ComposerSlotContributor interface {
+	HasComposerHint(sessionID string) bool
 	BuildComposerItems(c *ui.Context, p theme.Palette, sessionID string) bool
 	BuildComposerHint(c *ui.Context, p theme.Palette, sessionID string) bool
 }
 
 // TurnSlotContributor 允许插件向助手回复页脚（turn_footer）与回复操作条（reply_action）贡献原生轻 UI。
 type TurnSlotContributor interface {
+	HasTurnFooter(sessionID string) bool
 	BuildTurnFooter(c *ui.Context, p theme.Palette, sessionID string) bool
 	BuildReplyActions(c *ui.Context, p theme.Palette, sessionID string) bool
 }

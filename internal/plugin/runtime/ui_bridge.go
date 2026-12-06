@@ -17,9 +17,10 @@ import (
 )
 
 type uiBridgeCallbacks struct {
-	setToolLineRules   func(owner string, rules []uischema.ToolLineRule)
+	toolLines          manifestRuleSyncer[uischema.ToolLineRule]
+	skins              manifestRuleSyncer[uischema.SkinManifest]
+	replyTransforms    manifestRuleSyncer[uischema.ReplyTransformRule]
 	onProvidersChanged func(pluginID string)
-	toolLineOwners     map[string]struct{}
 }
 
 // InvokeUIRPC 将 HTML 插件视图发起的远端调用转发至目标插件后端。
@@ -109,23 +110,7 @@ func (rt *Runtime) dispatchHTMLEvent(pluginID, surfaceID, topic string, payload 
 // AttachToolLineRules 绑定零 IPC 工具行摘要规则同步目标（通常接入 pluginsurface.State.SetToolLineRules）。
 // 传入非 nil 回调时立即同步一次当前已验证目录的全部 tool_line 规则。
 func (rt *Runtime) AttachToolLineRules(fn func(owner string, rules []uischema.ToolLineRule)) {
-	if rt == nil {
-		return
-	}
-	rt.mu.Lock()
-	rt.uiBridge.setToolLineRules = fn
-	rt.mu.Unlock()
-	if fn == nil || rt.host == nil {
-		return
-	}
-	cat := rt.host.List()
-	seenIDs := make(map[string]struct{}, len(cat.Plugins))
-	for _, p := range cat.Plugins {
-		seenIDs[p.ID] = struct{}{}
-		active := p.Status == pluginhost.StatusEnabled && !p.UserDisabled
-		rt.syncToolLineRules(p.ID, active, p.UISlots)
-	}
-	rt.pruneRemovedToolLineOwners(seenIDs)
+	attachManifestRules(rt, &rt.uiBridge.toolLines, fn, rt.extractToolLineRules)
 }
 
 // SetHostActionBridge 以 uischema.HostAction 契约桥接外部插件 ui.host_action 请求，执行严格解码与校验后转发至桌面壳层。
@@ -200,32 +185,7 @@ func (rt *Runtime) notifyProvidersChanged(pluginID string) {
 }
 
 func (rt *Runtime) syncToolLineRules(pluginID string, active bool, slots []pluginapi.UISlotDecl) {
-	if rt == nil {
-		return
-	}
-	pid := strings.TrimSpace(pluginID)
-	if pid == "" {
-		return
-	}
-	rt.mu.RLock()
-	setter := rt.uiBridge.setToolLineRules
-	rt.mu.RUnlock()
-	if setter == nil {
-		return
-	}
-	if !active {
-		rt.trackToolLineOwner(pid, false)
-		setter(pid, nil)
-		return
-	}
-	rules := rt.extractToolLineRules(slots)
-	if len(rules) == 0 {
-		rt.trackToolLineOwner(pid, false)
-		setter(pid, nil)
-		return
-	}
-	rt.trackToolLineOwner(pid, true)
-	setter(pid, rules)
+	syncManifestRules(rt, &rt.uiBridge.toolLines, pluginID, active, slots, rt.extractToolLineRules)
 }
 
 func (rt *Runtime) extractToolLineRules(slots []pluginapi.UISlotDecl) []uischema.ToolLineRule {
@@ -266,39 +226,8 @@ func (rt *Runtime) extractToolLineRules(slots []pluginapi.UISlotDecl) []uischema
 	return rules
 }
 
-func (rt *Runtime) trackToolLineOwner(pluginID string, present bool) {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if present {
-		if rt.uiBridge.toolLineOwners == nil {
-			rt.uiBridge.toolLineOwners = make(map[string]struct{})
-		}
-		rt.uiBridge.toolLineOwners[pluginID] = struct{}{}
-		return
-	}
-	delete(rt.uiBridge.toolLineOwners, pluginID)
-}
-
 func (rt *Runtime) pruneRemovedToolLineOwners(seenIDs map[string]struct{}) {
-	if rt == nil {
-		return
-	}
-	rt.mu.Lock()
-	setter := rt.uiBridge.setToolLineRules
-	var stale []string
-	for id := range rt.uiBridge.toolLineOwners {
-		if _, ok := seenIDs[id]; !ok {
-			stale = append(stale, id)
-			delete(rt.uiBridge.toolLineOwners, id)
-		}
-	}
-	rt.mu.Unlock()
-	if setter == nil {
-		return
-	}
-	for _, id := range stale {
-		setter(id, nil)
-	}
+	pruneManifestRuleOwners(rt, &rt.uiBridge.toolLines, seenIDs)
 }
 
 func decodeHostActionRequest(req pluginapi.UIHostActionRequest) (uischema.HostAction, error) {

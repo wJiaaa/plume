@@ -19,6 +19,7 @@ type Host struct {
 
 	DismissChoiceCard               func(sessionID, cardKey string)
 	OpenFilePreviewAtLine           func(c *ui.Context, filePath string, line int)
+	OnPluginCodeBlockRendered       func(paneID, blockID string)
 	OpenMarkdownImageLightbox       func(sessionID, paneID, cwd string, msgID int, clickedDest, clickedAlt string)
 	OpenSingleMarkdownImageLightbox func(c *ui.Context, root, path, title string)
 	OpenURL                         func(rawURL, sessionID string, forceExternal bool) error

@@ -441,6 +441,33 @@ export interface CapabilityGrant {
   reason?: string;
 }
 
+export interface SkinBackdropSpec {
+  from: string;
+  to: string;
+  darkFrom?: string;
+  darkTo?: string;
+  angle?: number;
+  effect?: "" | "none" | "gradient" | "mesh" | "grain";
+}
+
+export interface SkinManifest {
+  id: string;
+  name: string;
+  description?: string;
+  light?: Record<string, string>;
+  dark?: Record<string, string>;
+  backdrop?: SkinBackdropSpec;
+}
+
+export type ReplyTransformScope = "all" | "prose" | "code";
+
+export interface ReplyTransformRule {
+  id: string;
+  match: string;
+  replace: string;
+  scope?: ReplyTransformScope;
+}
+
 export interface UISlotDecl {
   kind: UISlotKind;
   id: string;
@@ -453,6 +480,9 @@ export interface UISlotDecl {
   order?: number;
   multiInstance?: boolean;
   toolbar?: boolean;
+  toolLine?: ToolLineRule;
+  skin?: SkinManifest;
+  replyTransform?: ReplyTransformRule;
 }
 
 export interface ResourceLimits {

@@ -200,7 +200,7 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 	// 1. CatalogVersionFn 命中缓存，多次查询零重复扫描。
 	_ = adapter.RailPages(m)
 	_ = adapter.PanelSpecs(m)
-	_ = adapter.MatchCodeBlock(CodeBlockReq{Language: "MERMAID"})
+	_ = adapter.MatchCodeBlock(stateplugins.CodeBlockReq{Language: "MERMAID"})
 	if catalogCalls.Load() != 1 {
 		t.Fatalf("expected cached single CatalogFn scan, got %d", catalogCalls.Load())
 	}
@@ -255,10 +255,10 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 	}
 
 	// 6. 新增 HTML 槽位匹配（request_card/code_block/document_viewer/conversation_card）。
-	if !adapter.MatchRequestCard(RequestCardReq{ToolName: "bash"}) ||
-		!adapter.MatchCodeBlock(CodeBlockReq{Language: "mermaid"}) ||
-		!adapter.MatchDocumentViewer(DocumentViewerReq{FilePath: "/tmp/spec.PDF"}) ||
-		!adapter.MatchConversationCard(ConversationCardReq{}) {
+	if !adapter.MatchRequestCard(stateplugins.RequestCardReq{ToolName: "bash"}) ||
+		!adapter.MatchCodeBlock(stateplugins.CodeBlockReq{Language: "mermaid"}) ||
+		!adapter.MatchDocumentViewer(stateplugins.DocumentViewerReq{FilePath: "/tmp/spec.PDF"}) ||
+		!adapter.MatchConversationCard(stateplugins.ConversationCardReq{}) {
 		t.Fatal("expected all extra HTML slots to match declared manifests")
 	}
 }

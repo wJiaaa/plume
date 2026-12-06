@@ -38,6 +38,29 @@ func (r *Registry) FindDocumentViewerContributor(req DocumentViewerReq) Document
 	return nil
 }
 
+// CleanupDocumentViewer 通知全部文档查看器贡献者（含已热停用外部适配器）主动卸载指定 viewerID 关联的视图资源。
+func (r *Registry) CleanupDocumentViewer(viewerID string) {
+	if r == nil || viewerID == "" {
+		return
+	}
+	r.mu.RLock()
+	var builtins []DocumentViewerCleanupContributor
+	for _, e := range r.sorted {
+		if dc, ok := e.plugin.(DocumentViewerCleanupContributor); ok {
+			builtins = append(builtins, dc)
+		}
+	}
+	r.mu.RUnlock()
+	for _, dc := range builtins {
+		dc.CleanupDocumentViewer(viewerID)
+	}
+	for _, entry := range snapshotExternalEntries(r) {
+		if dc, ok := entry.contributor.(DocumentViewerCleanupContributor); ok {
+			dc.CleanupDocumentViewer(viewerID)
+		}
+	}
+}
+
 // RequestCardContributors 返回全部已启用的人工审批/提问卡片贡献者（含内置与外部）。
 func (r *Registry) RequestCardContributors() []RequestCardContributor {
 	return collectMergedContributors[RequestCardContributor](r, false)
@@ -51,6 +74,29 @@ func (r *Registry) FindRequestCardContributor(req RequestCardReq) RequestCardCon
 		}
 	}
 	return nil
+}
+
+// CleanupRequestCard 通知全部请求卡片贡献者（含已热停用外部适配器）在审批/提问结算或取消时立即卸载对应视图。
+func (r *Registry) CleanupRequestCard(requestID string) {
+	if r == nil || requestID == "" {
+		return
+	}
+	r.mu.RLock()
+	var builtins []RequestCardCleanupContributor
+	for _, e := range r.sorted {
+		if rc, ok := e.plugin.(RequestCardCleanupContributor); ok {
+			builtins = append(builtins, rc)
+		}
+	}
+	r.mu.RUnlock()
+	for _, rc := range builtins {
+		rc.CleanupRequestCard(requestID)
+	}
+	for _, entry := range snapshotExternalEntries(r) {
+		if rc, ok := entry.contributor.(RequestCardCleanupContributor); ok {
+			rc.CleanupRequestCard(requestID)
+		}
+	}
 }
 
 // ConversationCardContributors 返回全部已启用的对话流富卡片贡献者（含内置与外部）。
@@ -95,6 +141,16 @@ func (r *Registry) BuildComposerItems(c *ui.Context, p theme.Palette, sessionID 
 	return rendered
 }
 
+// HasComposerHint 报告当前是否存在至少一个面向输入框提示区的原生轻槽位贡献。
+func (r *Registry) HasComposerHint(sessionID string) bool {
+	for _, cs := range r.ComposerSlotContributors() {
+		if cs.HasComposerHint(sessionID) {
+			return true
+		}
+	}
+	return false
+}
+
 // BuildComposerHint 依次渲染输入框提示区中的扩展提示，任一有内容输出返回 true。
 func (r *Registry) BuildComposerHint(c *ui.Context, p theme.Palette, sessionID string) bool {
 	rendered := false
@@ -109,6 +165,16 @@ func (r *Registry) BuildComposerHint(c *ui.Context, p theme.Palette, sessionID s
 // TurnSlotContributors 返回全部已启用的助手回复页脚与操作条贡献者（含内置与外部）。
 func (r *Registry) TurnSlotContributors() []TurnSlotContributor {
 	return collectMergedContributors[TurnSlotContributor](r, false)
+}
+
+// HasTurnFooter 报告当前是否存在至少一个面向助手回复页脚的原生轻槽位贡献。
+func (r *Registry) HasTurnFooter(sessionID string) bool {
+	for _, ts := range r.TurnSlotContributors() {
+		if ts.HasTurnFooter(sessionID) {
+			return true
+		}
+	}
+	return false
 }
 
 // BuildTurnFooter 依次渲染助手回复页脚扩展槽，任一有内容输出返回 true。

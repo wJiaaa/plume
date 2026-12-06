@@ -1490,6 +1490,7 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/locales",
     },
     "plume/internal/core/skinstudio": {
+        f"{P}/uischema",
         "plume/internal/core/agent",
         "plume/internal/core/agent/prompt",
         "plume/internal/core/llm",

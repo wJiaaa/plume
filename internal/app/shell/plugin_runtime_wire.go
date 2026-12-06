@@ -28,6 +28,7 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
+	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/icons"
@@ -70,7 +71,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			for _, e := range pluginRT.CatalogSnapshot() {
 				for _, slot := range e.UISlots {
 					if e.Status == "enabled" {
-						out = append(out, pluginui.ExternalSlotEntry{PluginID: e.ID, DisplayName: e.Name, Generation: e.Generation, Slot: slot})
+						out = append(out, pluginui.ExternalSlotEntry{PluginID: e.ID, DisplayName: e.Name, Generation: e.Generation, EnabledOrder: e.EnabledOrder, Slot: slot})
 					}
 				}
 			}
@@ -104,6 +105,26 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	pluginRT.AttachToolLineRules(func(owner string, rules []uischema.ToolLineRule) {
 		if copied := slices.Clone(rules); rt != nil {
 			rt.PostUI(func() { a.PluginSurfaces.SetToolLineRules(owner, copied) })
+		}
+	})
+	pluginRT.AttachSkinManifests(func(owner string, skins []uischema.SkinManifest) {
+		if a.SkinStudio.Store == nil {
+			return
+		}
+		var converted []skinstudio.StudioSkin
+		for _, sm := range skins {
+			items, err := skinstudio.ConvertPluginSkinManifest(owner, sm)
+			if err != nil {
+				log.Printf("plugin skin %s/%s rejected: %v", owner, sm.ID, err)
+				continue
+			}
+			converted = append(converted, items...)
+		}
+		a.SkinStudio.Store.SetExternalSkins(owner, converted)
+	})
+	pluginRT.AttachReplyTransformRules(func(owner string, rules []uischema.ReplyTransformRule) {
+		if copied := slices.Clone(rules); rt != nil {
+			rt.PostUI(func() { a.PluginSurfaces.SetReplyTransformRules(owner, copied) })
 		}
 	})
 	chattools.SetToolLineEvaluator(func(toolName, lang string, args, details map[string]any) (string, string, string, []chattools.ToolLineExpandField, bool) {

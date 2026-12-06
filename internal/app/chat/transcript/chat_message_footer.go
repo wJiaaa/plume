@@ -347,7 +347,11 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 				}
 			})
 		}
+		if a.RT != nil && a.RT.Plugins != nil {
+			a.RT.Plugins.BuildReplyActions(c, p, sid)
+		}
 	})
+	a.buildExternalTurnFooterFor(c, cp, sid, m.Id, p)
 }
 
 func formatTurnStatsBadge(stats *state.TurnFooterStats) (badge, tip string) {

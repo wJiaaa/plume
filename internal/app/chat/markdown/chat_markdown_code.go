@@ -10,7 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -87,6 +89,9 @@ func codeBlockHasRunnableShell(b *markdown.CodeBlockView) bool {
 // 右上角提供复制按钮，可执行 shell 代码块在复制左侧增加「在终端运行」▶ 按钮。
 func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) {
 	if a.tryBuildChoicesBlock(c, b, p, msgID, sessionID, paneID) {
+		return
+	}
+	if a.tryBuildPluginCodeBlock(c, b, p, msgID, sessionID, paneID) {
 		return
 	}
 	m := locales.In(c.Locale())
@@ -277,4 +282,37 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 			})
 		})
 	})
+}
+
+func (a *view) tryBuildPluginCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.Palette, msgID int, sessionID, paneID string) bool {
+	if b == nil || b.Open || strings.TrimSpace(b.Language) == "" || a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return false
+	}
+	blockID := fmt.Sprintf("%d:%d", msgID, b.Index)
+	if paneID != "" {
+		blockID = fmt.Sprintf("%s:%d:%d", paneID, msgID, b.Index)
+	}
+	popout, windowID, newWV := state.ResolveSessionWebViewTarget(a.App, c, nil)
+	req := stateplugins.CodeBlockReq{
+		SessionID:     sessionID,
+		BlockID:       blockID,
+		Language:      strings.TrimSpace(b.Language),
+		Code:          strings.TrimSuffix(b.Code(), "\n"),
+		Popout:        popout,
+		WindowID:      windowID,
+		NewWebView:    newWV,
+		BuildFallback: func() {},
+	}
+	cb := a.RT.Plugins.FindCodeBlockContributor(req)
+	if cb == nil {
+		return false
+	}
+	rendered := false
+	ui.Column(c.Key("plugin-codeblock-"+blockID)).FillWidth().Margin(3, 0).Children(func() {
+		rendered = cb.BuildCodeBlock(c, p, req)
+	})
+	if rendered && a.host.OnPluginCodeBlockRendered != nil {
+		a.host.OnPluginCodeBlockRendered(paneID, blockID)
+	}
+	return rendered
 }

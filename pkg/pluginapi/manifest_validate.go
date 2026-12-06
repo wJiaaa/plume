@@ -2,6 +2,7 @@
 package pluginapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -354,13 +355,25 @@ func validateManifestUISlots(slots []UISlotDecl, uiAssets map[string]struct{}) e
 				return fmt.Errorf("uiSlot %q has invalid tool ref %q", s.ID, tool)
 			}
 		}
-		if len(s.ToolLine) > 0 {
-			if len(s.ToolLine) > MaxPayloadBytes {
-				return fmt.Errorf("uiSlot %q toolLine exceeds %d byte limit", s.ID, MaxPayloadBytes)
+		for _, it := range [3]struct {
+			want  UISlotKind
+			field string
+			raw   json.RawMessage
+		}{{"", "toolLine", s.ToolLine}, {UISlotSkin, "skin", s.Skin}, {UISlotReplyTransform, "replyTransform", s.ReplyTransform}} {
+			if len(it.raw) == 0 {
+				if it.want != "" && s.Kind == it.want {
+					return fmt.Errorf("uiSlot %q (%s) requires %s object", s.ID, it.want, it.field)
+				}
+				continue
 			}
-			node, err := strictjson.Parse(s.ToolLine, MaxJSONDepth)
-			if err != nil || node.Kind != strictjson.KindObject {
-				return fmt.Errorf("uiSlot %q toolLine must be a valid JSON object", s.ID)
+			if it.want != "" && s.Kind != it.want {
+				return fmt.Errorf("uiSlot %q (%s) must not declare %s", s.ID, s.Kind, it.field)
+			}
+			if len(it.raw) > MaxPayloadBytes {
+				return fmt.Errorf("uiSlot %q %s exceeds %d byte limit", s.ID, it.field, MaxPayloadBytes)
+			}
+			if node, err := strictjson.Parse(it.raw, MaxJSONDepth); err != nil || node.Kind != strictjson.KindObject {
+				return fmt.Errorf("uiSlot %q %s must be a valid JSON object", s.ID, it.field)
 			}
 		}
 	}

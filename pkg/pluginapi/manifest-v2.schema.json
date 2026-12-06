@@ -328,7 +328,9 @@
         "order": { "type": "integer", "minimum": -10000, "maximum": 10000 },
         "multiInstance": { "type": "boolean" },
         "toolbar": { "type": "boolean" },
-        "toolLine": { "type": "object" }
+        "toolLine": { "type": "object" },
+        "skin": { "type": "object" },
+        "replyTransform": { "type": "object" }
       }
     }
   }

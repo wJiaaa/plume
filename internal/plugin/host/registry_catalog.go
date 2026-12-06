@@ -340,6 +340,8 @@ func cloneUISlots(slots []pluginapi.UISlotDecl) []pluginapi.UISlotDecl {
 		cp.Languages = slices.Clone(s.Languages)
 		cp.Tools = slices.Clone(s.Tools)
 		cp.ToolLine = append(json.RawMessage(nil), s.ToolLine...)
+		cp.Skin = append(json.RawMessage(nil), s.Skin...)
+		cp.ReplyTransform = append(json.RawMessage(nil), s.ReplyTransform...)
 		out[i] = cp
 	}
 	return out

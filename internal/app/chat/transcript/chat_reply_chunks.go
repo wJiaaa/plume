@@ -11,6 +11,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
@@ -20,13 +21,14 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func transcriptItemsSignature(v *state.SessionView, running, showThinking, blockingBg, stripFollowup bool) uint64 {
+func transcriptItemsSignature(v *state.SessionView, running, showThinking, blockingBg, stripFollowup bool, replyTransformVer uint64) uint64 {
 	messages := v.Messages
 	h := uint64(14695981039346656037)
 	h = kit.FnvMixBool(h, running)
 	h = kit.FnvMixBool(h, showThinking)
 	h = kit.FnvMixBool(h, blockingBg)
 	h = kit.FnvMixBool(h, stripFollowup)
+	h = kit.FnvMixUint64(h, replyTransformVer)
 	if !running {
 		h = kit.FnvMixUint64(h, uint64(cards.CountIncompleteTodos(v)))
 	}
@@ -91,12 +93,12 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking, block
 
 // SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
 func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
-	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, false, false)
+	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, false, false, 0, nil)
 }
 
-func transcriptAppBuildFlags(a *state.App, v *state.SessionView, isChild bool) (blockingBg, stripFollowup bool) {
+func transcriptAppBuildFlags(a *state.App, v *state.SessionView, isChild bool) (blockingBg, stripFollowup bool, replyTransformVer uint64, replyTransform func(string) string) {
 	if a == nil || v == nil {
-		return false, false
+		return false, false, 0, nil
 	}
 	blockingBg = cards.HasBlockingBackgroundWork(a, v.Id)
 	stripFollowup = !isChild && a.IsNativeUIPluginEnabled()
@@ -105,13 +107,17 @@ func transcriptAppBuildFlags(a *state.App, v *state.SessionView, isChild bool) (
 			stripFollowup = false
 		}
 	}
-	return blockingBg, stripFollowup
+	if a.PluginSurfaces != nil && a.PluginSurfaces.HasReplyTransforms() {
+		replyTransformVer = a.PluginSurfaces.ReplyTransformVersion()
+		replyTransform = a.PluginSurfaces.ApplyReplyTransforms
+	}
+	return blockingBg, stripFollowup, replyTransformVer, replyTransform
 }
 
 // SessionTranscriptItemsCachedForApp 结合会话后台阻塞任务状态、子窗格标记与插件启用态返回按签名缓存的对话流条目列表。
 func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, running, showThinking, isChild bool) []state.TranscriptItem {
-	blockingBg, stripFollowup := transcriptAppBuildFlags(a, v, isChild)
-	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, blockingBg, stripFollowup)
+	blockingBg, stripFollowup, rtVer, rtFn := transcriptAppBuildFlags(a, v, isChild)
+	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, blockingBg, stripFollowup, rtVer, rtFn)
 }
 
 // sessionTranscriptItemsWindowedForApp 按视口回合窗口（轮数 + 字符预算双上限）构建并缓存对话流条目，跳过窗外前置回合的 Markdown 拆块解析。
@@ -121,9 +127,9 @@ func sessionTranscriptItemsWindowedForApp(a *state.App, v *state.SessionView, vp
 	}
 	roundWeights = transcriptRoundWeights(v.Messages)
 	totalRounds = len(roundWeights)
-	blockingBg, stripFollowup := transcriptAppBuildFlags(a, v, isChild)
+	blockingBg, stripFollowup, rtVer, rtFn := transcriptAppBuildFlags(a, v, isChild)
 	if vp == nil {
-		items = sessionTranscriptItemsCachedWithBg(v, running, showThinking, blockingBg, stripFollowup)
+		items = sessionTranscriptItemsCachedWithBg(v, running, showThinking, blockingBg, stripFollowup, rtVer, rtFn)
 		return items, 0, totalRounds, totalRounds, roundWeights
 	}
 	vp.WindowTotalTurns = totalRounds
@@ -131,23 +137,29 @@ func sessionTranscriptItemsWindowedForApp(a *state.App, v *state.SessionView, vp
 		vp.Window.End = 0
 	}
 	startRound, endRound = vp.Window.BoundsForWeights(roundWeights)
-	sig := transcriptItemsSignature(v, running, showThinking, blockingBg, stripFollowup)
+	sig := transcriptItemsSignature(v, running, showThinking, blockingBg, stripFollowup, rtVer)
 	if vp.WindowCacheValid && vp.WindowCacheSig == sig && vp.WindowCacheCount == len(v.Messages) &&
 		vp.WindowCacheStart == startRound && vp.WindowCacheEnd == endRound && vp.WindowCacheTotal == totalRounds {
 		return vp.WindowCacheItems[:len(vp.WindowCacheItems):len(vp.WindowCacheItems)], startRound, endRound, totalRounds, roundWeights
 	}
-	items = buildTranscriptItemsForViewEx(v, running, showThinking, blockingBg, stripFollowup, startRound, endRound, roundWeights)
+	items = buildTranscriptItemsForViewEx(v, transcriptBuildOpts{
+		Running: running, ShowThinking: showThinking, BlockingBg: blockingBg, StripFollowup: stripFollowup,
+		ReplyTransform: rtFn, WinStart: startRound, WinEnd: endRound, RoundWeights: roundWeights,
+	})
 	vp.WindowCacheItems, vp.WindowCacheSig, vp.WindowCacheCount = items, sig, len(v.Messages)
 	vp.WindowCacheStart, vp.WindowCacheEnd, vp.WindowCacheTotal, vp.WindowCacheValid = startRound, endRound, totalRounds, true
 	return items[:len(items):len(items)], startRound, endRound, totalRounds, roundWeights
 }
 
-func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThinking, blockingBg, stripFollowup bool) []state.TranscriptItem {
-	sig := transcriptItemsSignature(v, running, showThinking, blockingBg, stripFollowup)
+func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThinking, blockingBg, stripFollowup bool, rtVer uint64, rtFn func(string) string) []state.TranscriptItem {
+	sig := transcriptItemsSignature(v, running, showThinking, blockingBg, stripFollowup, rtVer)
 	if v.TranscriptCacheValid && v.TranscriptCacheSig == sig && v.TranscriptCacheCount == len(v.Messages) {
 		return v.TranscriptCacheItems[:len(v.TranscriptCacheItems):len(v.TranscriptCacheItems)]
 	}
-	items := buildTranscriptItemsForViewEx(v, running, showThinking, blockingBg, stripFollowup, 0, -1, nil)
+	items := buildTranscriptItemsForViewEx(v, transcriptBuildOpts{
+		Running: running, ShowThinking: showThinking, BlockingBg: blockingBg, StripFollowup: stripFollowup,
+		ReplyTransform: rtFn, WinEnd: -1,
+	})
 	v.TranscriptCacheItems = items
 	v.TranscriptCacheSig = sig
 	v.TranscriptCacheCount = len(v.Messages)
@@ -159,34 +171,45 @@ func joinSelectedTexts(parts []ui.SelectedText) string {
 	return display.FormatSelectedTexts(parts, nil)
 }
 
+type replyItemOpts struct {
+	TopGap                                 float32
+	Turn                                   int
+	ShowActions, IsTurnTail, StripFollowup bool
+	ReplyTransform                         func(string) string
+	Stats                                  *state.TurnFooterStats
+}
+
 // appendReplyTranscriptItems 把单条助手正文消息追加为 1 行（短/流式回复）或多个块级虚拟化行（长已完成回复）。
-func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessage, topGap float32, turn int, showActions, isTurnTail, stripFollowup bool, stats *state.TurnFooterStats) []state.TranscriptItem {
+func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessage, opts replyItemOpts) []state.TranscriptItem {
 	src := m.Text
-	if stripFollowup && len(m.ToolCalls) == 0 {
+	if opts.StripFollowup && len(m.ToolCalls) == 0 {
 		src = nativeui.StripFollowup(src)
+	}
+	if opts.ReplyTransform != nil {
+		src = opts.ReplyTransform(src)
 	}
 	if doc := m.SettledReplyDocFor(src); doc != nil {
 		n := doc.ChunkCount()
 		for idx := 0; idx < n; idx++ {
 			rowGap := float32(0)
 			if idx == 0 {
-				rowGap = topGap
+				rowGap = opts.TopGap
 			}
 			isLast := idx == n-1
 			var rowStats *state.TurnFooterStats
 			if isLast {
-				rowStats = stats
+				rowStats = opts.Stats
 			}
 			items = append(items, state.TranscriptItem{
 				Kind:          state.ItemReply,
 				Key:           fmt.Sprintf("reply-%d-c%d", m.Id, idx),
 				TopGap:        rowGap,
-				Turn:          turn,
+				Turn:          opts.Turn,
 				Msg:           m,
 				ReplyDoc:      doc,
 				ReplyChunkIdx: idx,
-				ShowActions:   isLast && showActions,
-				IsTurnTail:    isLast && isTurnTail,
+				ShowActions:   isLast && opts.ShowActions,
+				IsTurnTail:    isLast && opts.IsTurnTail,
 				TurnStats:     rowStats,
 			})
 		}
@@ -195,13 +218,13 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 	return append(items, state.TranscriptItem{
 		Kind:          state.ItemReply,
 		Key:           fmt.Sprintf("reply-%d", m.Id),
-		TopGap:        topGap,
-		Turn:          turn,
+		TopGap:        opts.TopGap,
+		Turn:          opts.Turn,
 		Msg:           m,
 		ReplyChunkIdx: -1,
-		ShowActions:   showActions,
-		IsTurnTail:    isTurnTail,
-		TurnStats:     stats,
+		ShowActions:   opts.ShowActions,
+		IsTurnTail:    opts.IsTurnTail,
+		TurnStats:     opts.Stats,
 	})
 }
 
@@ -328,4 +351,36 @@ func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, 
 		})
 	}
 	return workflow.RenderChoicesForCopy(text)
+}
+
+func (a *view) buildExternalTurnFooterFor(c *ui.Context, cp *pane.ChatPane, sid string, msgID int, p theme.Palette) {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.HasTurnFooter(sid) {
+		return
+	}
+	ui.Row(paneKey(cp, c, fmt.Sprintf("ext-turn-footer-%d", msgID))).FillWidth().Padding(2, 0, 0, 0).Children(func() {
+		a.RT.Plugins.BuildTurnFooter(c, p, sid)
+	})
+}
+
+func (a *view) buildConversationCardsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, width float32, p theme.Palette) {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return
+	}
+	sid := paneSessionID(cp, view)
+	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.App, c, cp)
+	cardID := sid
+	if cardID == "" && view != nil {
+		cardID = view.UiKey()
+	}
+	ui.Column(paneKey(cp, c, "plugin-conv-cards-"+cardID)).FillWidth().Padding(8, 0, 6, 0).Children(func() {
+		a.RT.Plugins.BuildConversationCards(c, p, stateplugins.ConversationCardReq{
+			SessionID:     sid,
+			CardID:        cardID,
+			Width:         width,
+			Popout:        popout,
+			WindowID:      windowID,
+			NewWebView:    newWebView,
+			BuildFallback: func() {},
+		})
+	})
 }

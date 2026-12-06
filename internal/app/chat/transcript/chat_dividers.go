@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
@@ -99,80 +98,12 @@ func (a *view) buildDeliveryMessageFor(c *ui.Context, view *state.SessionView, c
 	})
 }
 
-func wrapToolCardWebViewFactory(fn func(mygo.WebViewOptions) (*mygo.WebView, error)) func(mygo.WebViewOptions) *mygo.WebView {
-	if fn == nil {
-		return nil
-	}
-	return func(opts mygo.WebViewOptions) *mygo.WebView {
-		wv, err := fn(opts)
-		if err != nil {
-			return nil
-		}
-		return wv
-	}
-}
-
-func extractSessionPopoutWebViewFactory(win state.PopoutWindow) func(mygo.WebViewOptions) *mygo.WebView {
-	if win == nil {
-		return nil
-	}
-	if f, ok := win.(interface {
-		NewWebView(mygo.WebViewOptions) *mygo.WebView
-	}); ok {
-		return f.NewWebView
-	}
-	if f, ok := win.(interface {
-		NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
-	}); ok {
-		return wrapToolCardWebViewFactory(f.NewWebView)
-	}
-	return nil
-}
-
-func (a *view) resolvePopoutWindowForToolCard(c *ui.Context, cp *pane.ChatPane) (*state.SessionPopoutWindow, string, bool) {
-	if a == nil || a.App == nil {
-		return nil, "", false
-	}
-	if sw := state.WindowPopout(c); sw != nil {
-		return sw, sw.SessionID, true
-	}
-	for _, cand := range []*pane.ChatPane{a.Overlays.RenderPane, cp} {
-		if cand == nil || !cand.IsPopout() {
-			continue
-		}
-		if sw := a.PopoutWindowForPane(cand.ID); sw != nil {
-			return sw, sw.SessionID, true
-		}
-		if cand.SessionID != "" {
-			if sw := a.Panels.SessionWindows[cand.SessionID]; sw != nil {
-				return sw, sw.SessionID, true
-			}
-			return nil, cand.SessionID, true
-		}
-		return nil, "", true
-	}
-	return nil, "", false
-}
-
 func (a *view) buildToolCardReqFor(c *ui.Context, cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
 	paneID := ""
 	if cp != nil {
 		paneID = cp.ID
 	}
-	popout := false
-	windowID := "main"
-	var newWebView func(mygo.WebViewOptions) *mygo.WebView
-	if a != nil && a.App != nil {
-		if sw, popSID, isPopout := a.resolvePopoutWindowForToolCard(c, cp); isPopout {
-			popout = true
-			windowID = fmt.Sprintf("session-%s", popSID)
-			if sw != nil {
-				newWebView = extractSessionPopoutWebViewFactory(sw.Win)
-			}
-		} else {
-			newWebView = wrapToolCardWebViewFactory(a.Host.NewWebView)
-		}
-	}
+	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.App, c, cp)
 	return stateplugins.ToolCardReq{
 		PaneID:     paneID,
 		SessionID:  sid,

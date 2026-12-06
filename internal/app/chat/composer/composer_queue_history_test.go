@@ -275,3 +275,25 @@ func TestAutocompleteAtCompactAndSubsessionFiltering(t *testing.T) {
 		t.Fatalf("非侧边聊天子会话应保留 @ 补全（含 @compact），got=%+v", subAt)
 	}
 }
+
+func TestComposerFitSettleAccountsForExternalLeftW(t *testing.T) {
+	base := ComposerFitMetrics{
+		InnerW:              420,
+		PermFullW:           96,
+		PermIconW:           ComposerBarButtonSize,
+		HasMeter:            true,
+		HasModel:            true,
+		ModelNameW:          120,
+		ModelChromeW:        ComposerModelChromeWidth,
+		ModelCompactChromeW: ComposerModelCompactChromeWidth,
+		ThinkingW:           84,
+		ThinkingIconW:       ComposerBarButtonSize,
+	}
+	withoutExt := ComposerFitSettle(base)
+	withExt := base
+	withExt.ExternalLeftW = 90
+	gotWithExt := ComposerFitSettle(withExt)
+	if gotWithExt <= withoutExt {
+		t.Fatalf("expected ExternalLeftW to trigger tighter composer fit level: without=%d with=%d", withoutExt, gotWithExt)
+	}
+}

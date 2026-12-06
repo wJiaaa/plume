@@ -241,23 +241,25 @@ func decodeCapabilityGrantNode(n *strictjson.Node) (CapabilityGrant, error) {
 
 func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
 	req := []string{"kind", "id"}
-	opt := []string{"title", "entry", "icon", "extensions", "languages", "tools", "order", "multiInstance", "toolbar", "toolLine"}
+	opt := []string{"title", "entry", "icon", "extensions", "languages", "tools", "order", "multiInstance", "toolbar", "toolLine", "skin", "replyTransform"}
 	if err := n.CheckObjectFields(req, opt); err != nil {
 		return UISlotDecl{}, err
 	}
 	r := strictjson.FieldReader{Node: n}
 	s := UISlotDecl{
-		Kind:          UISlotKind(r.ReqStr("kind")),
-		ID:            r.ReqStr("id"),
-		Title:         r.OptStr("title"),
-		Entry:         r.OptStr("entry"),
-		Icon:          r.OptStr("icon"),
-		Extensions:    r.OptStrs("extensions"),
-		Languages:     r.OptStrs("languages"),
-		Tools:         r.OptStrs("tools"),
-		MultiInstance: r.OptBool("multiInstance"),
-		Toolbar:       r.OptBool("toolbar"),
-		ToolLine:      r.RawMax("toolLine", false, true, MaxPayloadBytes),
+		Kind:           UISlotKind(r.ReqStr("kind")),
+		ID:             r.ReqStr("id"),
+		Title:          r.OptStr("title"),
+		Entry:          r.OptStr("entry"),
+		Icon:           r.OptStr("icon"),
+		Extensions:     r.OptStrs("extensions"),
+		Languages:      r.OptStrs("languages"),
+		Tools:          r.OptStrs("tools"),
+		MultiInstance:  r.OptBool("multiInstance"),
+		Toolbar:        r.OptBool("toolbar"),
+		ToolLine:       r.RawMax("toolLine", false, true, MaxPayloadBytes),
+		Skin:           r.RawMax("skin", false, true, MaxPayloadBytes),
+		ReplyTransform: r.RawMax("replyTransform", false, true, MaxPayloadBytes),
 	}
 	if r.Err != nil {
 		return UISlotDecl{}, r.Err

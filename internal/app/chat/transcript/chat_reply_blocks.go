@@ -58,11 +58,17 @@ func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *
 					if hideFollowup {
 						rendered = nativeui.StripFollowup(rendered)
 					}
+					if a.PluginSurfaces != nil {
+						rendered = a.PluginSurfaces.ApplyReplyTransforms(rendered)
+					}
 					body = markdown.View(key, rendered, mdOpts)
 				} else {
 					rendered := m.Text[:shown]
 					if hideFollowup {
 						rendered = nativeui.StripStreamingFollowup(rendered)
+					}
+					if a.PluginSurfaces != nil {
+						rendered = a.PluginSurfaces.ApplyReplyTransforms(rendered)
 					}
 					body = markdown.Stream(key, rendered, mdOpts)
 				}

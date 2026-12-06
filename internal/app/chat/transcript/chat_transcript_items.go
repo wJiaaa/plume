@@ -14,9 +14,16 @@ import (
 	"plume/internal/core/session"
 )
 
+type transcriptBuildOpts struct {
+	Running, ShowThinking, HasStopTail, BlockingBg, HasIncompleteTodos, StripFollowup bool
+	ReplyTransform                                                                    func(string) string
+	WinStart, WinEnd                                                                  int
+	RoundWeights                                                                      []int
+}
+
 // BuildTranscriptItems 按回合规则组织消息流（时间分隔、连续工作归并、重试留痕、收尾页脚、最末已结算回合交付卡与末尾状态槽）。
 func BuildTranscriptItems(messages []*state.ChatMessage, running, showThinking bool) []state.TranscriptItem {
-	return buildTranscriptItemsInternal(messages, nil, running, showThinking, false, false, false, false, 0, -1, nil)
+	return buildTranscriptItemsInternal(messages, nil, transcriptBuildOpts{Running: running, ShowThinking: showThinking, WinEnd: -1})
 }
 
 // BuildTranscriptItemsForView 在保留原分组规则的同时感知会话持久化的停机状态与压缩分隔行。
@@ -26,21 +33,21 @@ func BuildTranscriptItemsForView(view *state.SessionView, running, showThinking 
 
 // BuildTranscriptItemsForViewWithOptions 额外感知阻塞性后台任务（未返回子 Agent / 运行中一次性后台命令）以控制末轮交付卡延后挂出。
 func BuildTranscriptItemsForViewWithOptions(view *state.SessionView, running, showThinking, blockingBg bool) []state.TranscriptItem {
-	return buildTranscriptItemsForViewEx(view, running, showThinking, blockingBg, false, 0, -1, nil)
+	return buildTranscriptItemsForViewEx(view, transcriptBuildOpts{Running: running, ShowThinking: showThinking, BlockingBg: blockingBg, WinEnd: -1})
 }
 
-func buildTranscriptItemsForViewEx(view *state.SessionView, running, showThinking, blockingBg, stripFollowup bool, winStart, winEnd int, roundWeights []int) []state.TranscriptItem {
+func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuildOpts) []state.TranscriptItem {
 	if view == nil {
 		return nil
 	}
-	hasStop := view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != "done"
-	hasIncompleteTodos := !running && cards.CountIncompleteTodos(view) > 0
-	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, running, showThinking, hasStop, blockingBg, hasIncompleteTodos, stripFollowup, winStart, winEnd, roundWeights)
+	opts.HasStopTail = view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != "done"
+	opts.HasIncompleteTodos = !opts.Running && cards.CountIncompleteTodos(view) > 0
+	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, opts)
 }
 
-func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, running, showThinking, hasStopTail, blockingBg, hasIncompleteTodos, stripFollowup bool, winStart, winEnd int, roundWeights []int) []state.TranscriptItem {
-	windowed := winEnd >= 0
-	totalRounds := len(roundWeights)
+func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, opts transcriptBuildOpts) []state.TranscriptItem {
+	windowed := opts.WinEnd >= 0
+	totalRounds := len(opts.RoundWeights)
 	if windowed && totalRounds == 0 {
 		totalRounds = countTranscriptRounds(messages)
 	}
@@ -54,14 +61,14 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	}
 
 	var items []state.TranscriptItem
-	if windowed && winStart > 0 {
-		step := kit.EarlierStepForWeights(roundWeights, winStart)
+	if windowed && opts.WinStart > 0 {
+		step := kit.EarlierStepForWeights(opts.RoundWeights, opts.WinStart)
 		if step <= 0 {
-			step = min(winStart, kit.DefaultTranscriptWindowTurns)
+			step = min(opts.WinStart, kit.DefaultTranscriptWindowTurns)
 		}
 		items = append(items, state.TranscriptItem{
-			Kind: state.ItemShowEarlier, Key: fmt.Sprintf("transcript-show-earlier-%d", winStart),
-			Turn: -1, RoundIdx: -1, WindowHiddenCount: winStart, WindowStepCount: step,
+			Kind: state.ItemShowEarlier, Key: fmt.Sprintf("transcript-show-earlier-%d", opts.WinStart),
+			Turn: -1, RoundIdx: -1, WindowHiddenCount: opts.WinStart, WindowStepCount: step,
 		})
 	}
 	var prevMsgTime time.Time
@@ -163,7 +170,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 					Kind: state.ItemRetry, Key: fmt.Sprintf("retry-%d", m.Id), TopGap: gapBefore(8), Turn: turn, Msg: m,
 				})
 			}
-			if showThinking && m.Thinking != "" {
+			if opts.ShowThinking && m.Thinking != "" {
 				if len(pendingMembers) > 0 {
 					pendingMembers = append(pendingMembers, state.ToolGroupMember{ThinkingMsg: m, ThinkingLive: thinkingStillWriting(m)})
 				} else {
@@ -178,7 +185,10 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				if isFooter {
 					itemStats = stats
 				}
-				items = appendReplyTranscriptItems(items, m, gapBefore(10), turn, isFooter && !trailer, isNewest, stripFollowup, itemStats)
+				items = appendReplyTranscriptItems(items, m, replyItemOpts{
+					TopGap: gapBefore(10), Turn: turn, ShowActions: isFooter && !trailer,
+					IsTurnTail: isNewest, StripFollowup: opts.StripFollowup, ReplyTransform: opts.ReplyTransform, Stats: itemStats,
+				})
 			}
 			if len(m.ToolCalls) > 0 {
 				appendToolCalls(m.Id, m.ToolCalls)
@@ -231,12 +241,12 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		if isRegularUserMsg(messages[roundStart]) {
 			turn++
 		}
-		if windowed && roundIdx < winStart {
+		if windowed && roundIdx < opts.WinStart {
 			skipTranscriptRound(messages[roundStart:roundEnd], compactionRuns, emittedRun, &prevMsgTime, &lastCompletedModel)
 			roundStart = roundEnd
 			continue
 		}
-		if windowed && roundIdx >= winEnd {
+		if windowed && roundIdx >= opts.WinEnd {
 			break
 		}
 		roundItemsStart := len(items)
@@ -248,7 +258,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		}
 		roundStats := computeTurnStats(roundAssts)
 		isLastRound := roundEnd == len(messages)
-		footerTarget, roundTrailer := planRoundFooter(roundAssts, running, isLastRound)
+		footerTarget, roundTrailer := planRoundFooter(roundAssts, opts.Running, isLastRound)
 		deferredRoundSeq := -1
 
 		for k := roundStart; k < roundEnd; {
@@ -351,7 +361,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 			})
 		}
 		// 仅在最末已结算回合存在净文件变更时挂出唯一交付卡；运行中、停在未结算工具步或存在未返回子 Agent / 运行中一次性后台命令时不挂出。
-		if isLastRound && !running && !blockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
+		if isLastRound && !opts.Running && !opts.BlockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
 			if settledMsg, ok := roundSettledForDelivery(messages[roundStart:roundEnd]); ok {
 				items = append(items, state.TranscriptItem{
 					Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, settledMsg.Id),
@@ -367,14 +377,14 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		}
 		roundStart = roundEnd
 	}
-	if windowed && winEnd < totalRounds {
-		step := kit.LaterStepForWeights(roundWeights, winEnd)
+	if windowed && opts.WinEnd < totalRounds {
+		step := kit.LaterStepForWeights(opts.RoundWeights, opts.WinEnd)
 		if step <= 0 {
-			step = min(totalRounds-winEnd, kit.DefaultTranscriptWindowTurns)
+			step = min(totalRounds-opts.WinEnd, kit.DefaultTranscriptWindowTurns)
 		}
 		items = append(items, state.TranscriptItem{
-			Kind: state.ItemShowLater, Key: fmt.Sprintf("transcript-show-later-%d", winEnd),
-			TopGap: 12, Turn: -1, RoundIdx: -1, WindowHiddenCount: totalRounds - winEnd, WindowStepCount: step,
+			Kind: state.ItemShowLater, Key: fmt.Sprintf("transcript-show-later-%d", opts.WinEnd),
+			TopGap: 12, Turn: -1, RoundIdx: -1, WindowHiddenCount: totalRounds - opts.WinEnd, WindowStepCount: step,
 		})
 		return items
 	}
@@ -386,5 +396,5 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 			})
 		}
 	}
-	return appendTranscriptTailIfNeeded(items, messages, running, hasStopTail, hasIncompleteTodos)
+	return appendTranscriptTailIfNeeded(items, messages, opts.Running, opts.HasStopTail, opts.HasIncompleteTodos)
 }

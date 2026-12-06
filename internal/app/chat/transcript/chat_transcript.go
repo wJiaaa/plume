@@ -78,6 +78,11 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 				Kind: state.ItemTodoCard, Key: "todo-transcript-" + view.UiKey(), RoundIdx: -1,
 			})
 		}
+		if !isChild && a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.HasConversationCards(sid) {
+			items = spliceTranscriptBeforeTail(items, state.TranscriptItem{
+				Kind: state.ItemConversationCard, Key: "plugin-conv-cards-" + view.UiKey(), RoundIdx: -1,
+			})
+		}
 	}
 
 	maxW := a.ChatMaxWidth()
@@ -158,17 +163,16 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 		var listEl ui.Element
 		chipCopyMap := map[uint64]map[int]string{}
 		trackCards := a.host.SyncVisiblePluginCards != nil
-		var visibleCardCalls map[string]struct{}
-		var visibleDeliverySeqs map[int]struct{}
+		var visibleCards VisiblePluginCards
 		if trackCards {
-			visibleCardCalls, visibleDeliverySeqs = map[string]struct{}{}, map[int]struct{}{}
+			visibleCards = VisiblePluginCards{CallIDs: map[string]struct{}{}, DeliverySeqs: map[int]struct{}{}, ConversationCardIDs: map[string]struct{}{}}
 		}
 		sessionHost.Children(func() {
 			applyTranscriptWindowPendingScroll(vp, items)
 			listEl = ui.List(paneKey(cp, c, "transcript-"+sessionKey), &vp.ListState, len(items), func(i int) {
 				it := items[i]
 				if trackCards {
-					recordVisiblePluginCardItem(it, visibleCardCalls, visibleDeliverySeqs)
+					recordVisiblePluginCardItem(it, sid, view, &visibleCards)
 				}
 				if it.Kind == state.ItemSlack {
 					*slackMeasured = vp.Slack
@@ -245,6 +249,8 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 							ui.Column(c).FillWidth().Padding(10, 0, 6, 0).Children(func() {
 								cards.BuildTranscriptTodoCard(a.App, a.host.Cards, c, view, p)
 							})
+						case state.ItemConversationCard:
+							a.buildConversationCardsFor(c, view, cp, bubbleColMaxW, p)
 						case state.ItemTail:
 							a.buildTranscriptTailFor(c, view, cp, it.TurnMessages, it.LastReplyMsg, it.SessionActive, lastReplyRevealed, p)
 						}
@@ -259,7 +265,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 				Scrollbars(false)
 		})
 		if trackCards {
-			a.host.SyncVisiblePluginCards(paneID(cp), sid, visibleCardCalls, visibleDeliverySeqs)
+			a.host.SyncVisiblePluginCards(paneID(cp), sid, visibleCards)
 		}
 		listRect := listEl.Bounds()
 		vp.SelQuote.ListRect = listRect

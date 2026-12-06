@@ -57,6 +57,8 @@ type Runtime struct {
 	htmlEventCb         func(pluginID, surfaceID, topic string, payload any)
 	uiBridge            uiBridgeCallbacks
 	activePlugins       map[string]struct{}
+	enabledOrder        map[string]uint64
+	enableSeq           uint64
 	knownPlugins        map[string]struct{}
 	manifestResMu       sync.Mutex
 	resourceRouterBound bool

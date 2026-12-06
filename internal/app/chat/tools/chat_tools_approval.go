@@ -49,6 +49,9 @@ func (a *view) cancelApproval(id string) {
 			pa.SettleOnce.Do(func() { pa.Answering = true })
 			a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
 			clearPaneCollapsedApproval(a.App, id)
+			if a.RT != nil && a.RT.Plugins != nil {
+				a.RT.Plugins.CleanupRequestCard(id)
+			}
 			return
 		}
 	}
@@ -71,6 +74,9 @@ func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
 			}
 			a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
 			clearPaneCollapsedApproval(a.App, id)
+			if a.RT != nil && a.RT.Plugins != nil {
+				a.RT.Plugins.CleanupRequestCard(id)
+			}
 			select {
 			case pa.RespCh <- dec:
 			default:
@@ -192,6 +198,15 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 	pa := current[0]
 	extraCount := len(current) - 1
 	srcLabel := approvalSourceLabel(a.App, sid, pa.Req.SessionID)
+	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
+		// 对齐 Electron（place: "transcript"）：当前会话已有消息流时由 buildTranscript 在末尾左对齐渲染，不压在输入框上方。
+		if v := a.ViewForPane(cp); v != nil && len(v.Messages) > 0 {
+			return
+		}
+	}
+	if a.tryBuildPluginRequestCard(c, cp, pa, srcLabel, p) {
+		return
+	}
 	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {
 		if srcLabel != "" {
 			ui.Column(paneKey(cp, c, "approval-ask-bubbled-"+pa.Req.ID)).FillWidth().Gap(4).Children(func() {
@@ -204,10 +219,6 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 		return
 	}
 	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
-		// 对齐 Electron（place: "transcript"）：当前会话已有消息流时由 buildTranscript 在末尾左对齐渲染，不压在输入框上方。
-		if v := a.ViewForPane(cp); v != nil && len(v.Messages) > 0 {
-			return
-		}
 		a.buildPlanApprovalCardFor(c, cp, pa, extraCount, p)
 		return
 	}

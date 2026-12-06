@@ -41,6 +41,9 @@ func (rt *Runtime) syncSubsystemsWithDisabled(explicitDisabledID string) {
 	seenIDs := make(map[string]struct{}, len(cat.Plugins))
 	nextActive := make(map[string]struct{}, len(cat.Plugins))
 	for _, p := range cat.Plugins {
+		if pluginapi.IsBuiltinNamespace(p.ID) {
+			continue
+		}
 		seenIDs[p.ID] = struct{}{}
 		active := p.Status == pluginhost.StatusEnabled && !p.UserDisabled
 		if active {
@@ -50,6 +53,8 @@ func (rt *Runtime) syncSubsystemsWithDisabled(explicitDisabledID string) {
 	}
 	rt.pruneRemovedSubsystems(seenIDs, br, ha, ph)
 	rt.pruneRemovedToolLineOwners(seenIDs)
+	rt.pruneRemovedSkinOwners(seenIDs)
+	rt.pruneRemovedReplyTransformOwners(seenIDs)
 	rt.syncManifestResources(cat)
 
 	newlyDisabled, onDisabled, onChanged := rt.finishCatalogSyncState(seenIDs, nextActive, explicitDisabledID)
@@ -120,6 +125,8 @@ func (rt *Runtime) syncPluginSubsystems(
 		}
 	}
 	rt.syncToolLineRules(p.ID, active, p.UISlots)
+	rt.syncSkinManifests(p.ID, active, p.UISlots)
+	rt.syncReplyTransformRules(p.ID, active, p.UISlots)
 }
 
 func (rt *Runtime) pruneRemovedSubsystems(
@@ -138,6 +145,9 @@ func (rt *Runtime) pruneRemovedSubsystems(
 	rt.mu.RUnlock()
 	slices.Sort(removed)
 	for _, id := range removed {
+		if pluginapi.IsBuiltinNamespace(id) {
+			continue
+		}
 		if br != nil {
 			br.RemovePluginTools(id)
 			br.SetPluginEnabled(id, false)
@@ -190,6 +200,25 @@ func (rt *Runtime) finishCatalogSyncState(
 		newlyDisabled = append(newlyDisabled, id)
 	}
 	slices.Sort(newlyDisabled)
+	if rt.enabledOrder == nil {
+		rt.enabledOrder = make(map[string]uint64, len(nextActive))
+	}
+	for id := range rt.enabledOrder {
+		if _, stillActive := nextActive[id]; !stillActive {
+			delete(rt.enabledOrder, id)
+		}
+	}
+	var newlyEnabled []string
+	for id := range nextActive {
+		if _, wasActive := rt.activePlugins[id]; !wasActive {
+			newlyEnabled = append(newlyEnabled, id)
+		}
+	}
+	slices.Sort(newlyEnabled)
+	for _, id := range newlyEnabled {
+		rt.enableSeq++
+		rt.enabledOrder[id] = rt.enableSeq
+	}
 	rt.activePlugins = nextActive
 	rt.knownPlugins = seenIDs
 	onDisabled = rt.onPluginDisabled
@@ -213,6 +242,9 @@ func (rt *Runtime) reconcileServices(cat pluginhost.Catalog) {
 	}
 	specs := make([]services.PluginSpec, 0, len(cat.Plugins))
 	for _, p := range cat.Plugins {
+		if pluginapi.IsBuiltinNamespace(p.ID) {
+			continue
+		}
 		enabled := (p.Status == pluginhost.StatusEnabled || p.DisabledCode == pluginapi.CodeDependencyMissing) && !p.UserDisabled
 		gen := strings.TrimSpace(p.Generation)
 		if gen == "" {

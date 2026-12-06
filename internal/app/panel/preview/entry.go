@@ -3,10 +3,13 @@ package preview
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -80,4 +83,46 @@ func PreviewRelPath(a *state.App, clean string) string {
 
 func RefreshPreviewIfChanged(a *state.App, h *Host, st *state.PreviewPanelState) {
 	(&view{App: a, host: h.orEmpty()}).refreshPreviewIfChanged(st)
+}
+
+func (a *view) hasPluginDocumentViewer(st *state.PreviewPanelState) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || st == nil || strings.TrimSpace(st.Path) == "" {
+		return false
+	}
+	return a.RT.Plugins.FindDocumentViewerContributor(stateplugins.DocumentViewerReq{FilePath: st.Path}) != nil
+}
+
+func (a *view) cleanupPluginDocumentViewer(tab *state.PanelTab, st *state.PreviewPanelState) {
+	if st != nil {
+		st.PluginDocViewerMounted = false
+	}
+	if a != nil && a.RT != nil && a.RT.Plugins != nil && tab != nil {
+		a.RT.Plugins.CleanupDocumentViewer(fmt.Sprintf("tab-%d", tab.Id))
+	}
+}
+
+func (a *view) tryBuildPluginDocumentViewer(c *ui.Context, tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) bool {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil || tab == nil || st == nil || st.ShowSource || strings.TrimSpace(st.Path) == "" {
+		return false
+	}
+	popout, windowID, sid, newWV := state.ResolvePanelWebViewTarget(a.App, tab, st.NewWebView)
+	req := stateplugins.DocumentViewerReq{
+		SessionID:     sid,
+		ViewerID:      fmt.Sprintf("tab-%d", tab.Id),
+		FilePath:      st.Path,
+		Popout:        popout,
+		WindowID:      windowID,
+		NewWebView:    newWV,
+		BuildFallback: func() {},
+	}
+	dv := a.RT.Plugins.FindDocumentViewerContributor(req)
+	if dv == nil {
+		return false
+	}
+	rendered := false
+	ui.Column(c.Key(fmt.Sprintf("prev-plugin-doc-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Clip().Children(func() {
+		rendered = dv.BuildDocumentViewer(c, p, req)
+	})
+	st.PluginDocViewerMounted = rendered
+	return rendered
 }

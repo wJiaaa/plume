@@ -308,6 +308,7 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 							if hintName, argHint, ok := a.activeCommandArgHintFor(m, pc); ok {
 								kit.BuildCommandArgHintRow(c, p, pc.scoped("composer-arg-hint"), 16, hintName, argHint)
 							}
+							a.buildExternalComposerHintFor(c, p, pc)
 
 							trimmedInput := strings.TrimSpace(pc.draft.Input)
 							isBuiltinCmd := kit.IsOfflineExecutableCommand(trimmedInput)

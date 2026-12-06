@@ -107,25 +107,26 @@ type chatHosts struct {
 // app 值嵌入共享状态内核 state.App，并组合无窗口依赖的会话控制器 sessions 与轮次控制器 turns。
 type app struct {
 	state.App
-	sessions           *sessionctl.Controller
-	turns              *turnctl.Controller
-	overlayBuilders    deskoverlays.OverlayBuilders
-	settings           settingsHosts
-	panels             panelHosts
-	sidebar            sidebarHosts
-	desktop            desktopHosts
-	onboarding         deskonboarding.State
-	chat               chatHosts
-	turnHost           turnhost.Host
-	builtinHost        shellbuiltin.Host
-	pluginUIMgr        *pluginui.Manager
-	extUI              *pluginui.ExternalUIAdapter
-	visiblePluginCards map[string]map[string]struct{}
-	pluginRT           atomic.Pointer[pluginruntime.Runtime]
-	mainWin            atomic.Pointer[mygo.Window]
-	buildBackdropLayer func(c *ui.Context, p theme.Palette, scope string)
-	claimStewardFn     func(pluginID string) error
-	stopStewardFn      func()
+	sessions               *sessionctl.Controller
+	turns                  *turnctl.Controller
+	overlayBuilders        deskoverlays.OverlayBuilders
+	settings               settingsHosts
+	panels                 panelHosts
+	sidebar                sidebarHosts
+	desktop                desktopHosts
+	onboarding             deskonboarding.State
+	chat                   chatHosts
+	turnHost               turnhost.Host
+	builtinHost            shellbuiltin.Host
+	pluginUIMgr            *pluginui.Manager
+	extUI                  *pluginui.ExternalUIAdapter
+	visiblePluginCards     map[string]map[string]struct{}
+	frameVisibleCodeBlocks map[string]map[string]struct{}
+	pluginRT               atomic.Pointer[pluginruntime.Runtime]
+	mainWin                atomic.Pointer[mygo.Window]
+	buildBackdropLayer     func(c *ui.Context, p theme.Palette, scope string)
+	claimStewardFn         func(pluginID string) error
+	stopStewardFn          func()
 }
 
 // newApp 构造停在新对话上的主应用，并一次性建齐并发安全 Runtime、全部协作句柄与串行落盘队列。

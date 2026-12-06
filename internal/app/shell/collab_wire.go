@@ -335,23 +335,33 @@ func (a *app) resolvePluginApprovalDecision(pa *state.PendingApproval, dec strin
 	case "decline", "deny", "reject":
 		return agent.DecisionDeny, nil
 	case "answer", "allow_once", "once", "":
+		if a.isProtectedPluginApproval(pa) {
+			return agent.DecisionDeny, fmt.Errorf("protected approval cannot be approved by plugin: %w", os.ErrPermission)
+		}
 		return agent.DecisionAllowOnce, nil
 	case "allowauto", "always_allow", "always":
 		if a.IsStewardActiveNow() {
 			return agent.DecisionDeny, fmt.Errorf("steward active: always_allow is forbidden: %w", os.ErrPermission)
 		}
-		scope := sidebarproj.ScopeForSession(&a.App, pa.Req.SessionID)
-		if strings.TrimSpace(scope.DataDir) == "" {
-			scope.DataDir = a.DataDir
-		}
-		isEsc, isDataDir := agent.IsProtectedApproval(scope, pa.Req)
-		if pa.Req.IsEscalation || isEsc || isDataDir || !pa.Req.AllowAlways {
+		if a.isProtectedPluginApproval(pa) || !pa.Req.AllowAlways {
 			return agent.DecisionDeny, fmt.Errorf("protected or non-repeatable approval cannot use always_allow: %w", os.ErrPermission)
 		}
 		return agent.DecisionAlwaysAllow, nil
 	default:
 		return agent.DecisionDeny, fmt.Errorf("unsupported approval decision %q", dec)
 	}
+}
+
+func (a *app) isProtectedPluginApproval(pa *state.PendingApproval) bool {
+	if pa == nil || pa.Req.IsEscalation {
+		return true
+	}
+	scope := sidebarproj.ScopeForSession(&a.App, pa.Req.SessionID)
+	if strings.TrimSpace(scope.DataDir) == "" {
+		scope.DataDir = a.DataDir
+	}
+	isEsc, isDataDir := agent.IsProtectedApproval(scope, pa.Req)
+	return isEsc || isDataDir
 }
 
 func parseHostBadgeCount(payload map[string]any) int {

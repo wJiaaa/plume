@@ -125,6 +125,9 @@ func removePendingHumanRequest(a *state.App, id string) {
 				if a.Overlays.CollapsedApprovalID == id {
 					a.Overlays.CollapsedApprovalID = ""
 				}
+				if a.RT != nil && a.RT.Plugins != nil {
+					a.RT.Plugins.CleanupRequestCard(id)
+				}
 				break
 			}
 		}
@@ -173,6 +176,9 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 		a.Overlays.Approvals = append(a.Overlays.Approvals[:i], a.Overlays.Approvals[i+1:]...)
 		if a.Overlays.CollapsedApprovalID == id {
 			a.Overlays.CollapsedApprovalID = ""
+		}
+		if a.RT != nil && a.RT.Plugins != nil {
+			a.RT.Plugins.CleanupRequestCard(id)
 		}
 		if pa.HumanRespCh != nil {
 			select {

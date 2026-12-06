@@ -25,6 +25,13 @@ import (
 // CardsHost 复用 cards.Host 契约（经 transcript 转发，满足 shell 导入白名单）。
 type CardsHost = cards.Host
 
+// VisiblePluginCards 汇总单帧虚拟列表视口内可见的外部插件卡片标识，供壳层驱动离屏 WebView 回收。
+type VisiblePluginCards struct {
+	CallIDs             map[string]struct{}
+	DeliverySeqs        map[int]struct{}
+	ConversationCardIDs map[string]struct{}
+}
+
 // Host 声明 transcript 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。
 type Host struct {
 	Composer *composer.Host
@@ -56,7 +63,7 @@ type Host struct {
 	SubmitInlineEdit        func(m *state.ChatMessage)
 	CancelInlineEdit        func(m *state.ChatMessage)
 	StopSteward             func()
-	SyncVisiblePluginCards  func(paneID, sessionID string, callIDs map[string]struct{}, deliverySeqs map[int]struct{})
+	SyncVisiblePluginCards  func(paneID, sessionID string, visible VisiblePluginCards)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -354,14 +361,29 @@ func appendOrEmbedTranscriptTail(items []state.TranscriptItem, lastTurn []*state
 	})
 }
 
-func recordVisiblePluginCardItem(it state.TranscriptItem, calls map[string]struct{}, deliveries map[int]struct{}) {
-	if it.Kind == state.ItemToolGroup {
+func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *state.SessionView, out *VisiblePluginCards) {
+	switch it.Kind {
+	case state.ItemToolGroup:
 		for _, tc := range it.GroupMembers {
 			if tc.Call != nil && tc.Call.Id != "" {
-				calls[tc.Call.Id] = struct{}{}
+				out.CallIDs[tc.Call.Id] = struct{}{}
 			}
 		}
-	} else if (it.Kind == state.ItemUser || (it.Kind == state.ItemReply && it.ReplyChunkIdx == 0)) && it.Msg != nil && it.Msg.Delivery != nil && it.Msg.Seq >= 0 {
-		deliveries[it.Msg.Seq] = struct{}{}
+	case state.ItemUser:
+		if it.Msg != nil && it.Msg.Delivery != nil && it.Msg.Seq >= 0 {
+			out.DeliverySeqs[it.Msg.Seq] = struct{}{}
+		}
+	case state.ItemReply:
+		if it.ReplyChunkIdx == 0 && it.Msg != nil && it.Msg.Delivery != nil && it.Msg.Seq >= 0 {
+			out.DeliverySeqs[it.Msg.Seq] = struct{}{}
+		}
+	case state.ItemConversationCard:
+		cardID := sessionID
+		if cardID == "" && sv != nil {
+			cardID = sv.UiKey()
+		}
+		if cardID != "" {
+			out.ConversationCardIDs[cardID] = struct{}{}
+		}
 	}
 }

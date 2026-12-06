@@ -45,21 +45,13 @@ const (
 )
 
 type ComposerFitMetrics struct {
-	InnerW              float32
-	PermFullW           float32
-	PermIconW           float32
-	ShowPlanChip        bool
-	ShowScreenshot      bool
-	PlanChipFullW       float32
-	PlanChipIconW       float32
-	HasMeter            bool
-	HasModel            bool
-	ModelNameW          float32
-	ModelChromeW        float32
-	ModelCompactChromeW float32
-	ThinkingW           float32
-	ThinkingIconW       float32
-	ConnectMagpieW      float32
+	InnerW, PermFullW, PermIconW, ExternalLeftW float32
+	ShowPlanChip, ShowScreenshot                bool
+	PlanChipFullW, PlanChipIconW                float32
+	HasMeter, HasModel                          bool
+	ModelNameW, ModelChromeW                    float32
+	ModelCompactChromeW                         float32
+	ThinkingW, ThinkingIconW, ConnectMagpieW    float32
 }
 
 // composerFitSettle 从全量展示开始逐级试探，停在第一个不再紧迫或不再溢出的级别（纯函数，对齐 fit.ts settle）。
@@ -109,6 +101,9 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 		}
 		leftW += composerBarGap + planW
 	}
+	if m.ExternalLeftW > 0 {
+		leftW += composerBarGap + m.ExternalLeftW
+	}
 
 	// 右侧组：上下文圆环（Level 2 收起）+ 模型非文字部分/连接按钮 + 推理强度 + 发送按钮。
 	var rightW float32
@@ -148,7 +143,7 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 }
 
 // measureComposerFitLevelFor 根据当前帧目标窗格卡片宽度与各按钮文案实测宽度同步计算退让级别。
-func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW float32, hasCtx, hasModel bool) int {
+func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW float32, hasCtx, hasModel bool, extLeftW float32) int {
 	if cardW <= 0 {
 		return ComposerFitAll
 	}
@@ -172,6 +167,7 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 		PermIconW:           ComposerBarButtonSize,
 		ShowPlanChip:        showPlan,
 		ShowScreenshot:      a.showScreenshotInComposer(isChild),
+		ExternalLeftW:       extLeftW,
 		PlanChipFullW:       34 + planTextW,
 		PlanChipIconW:       ComposerBarButtonSize,
 		HasMeter:            hasCtx,
@@ -199,7 +195,10 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 	m := locales.In(c.Locale())
 	isChild := pc.cp.Mode == pane.ModeChild
 	ctxInfo, hasCtx := a.contextUsageForPane(pc)
-	fitLevel := a.measureComposerFitLevelFor(c, pc, cardW, hasCtx, hasModel)
+	bar := ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(0, 16, 12, 12).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(composerBarGap)
+	extItemsW := ui.Local(bar, pc.scoped("composer-ext-items-w"), func() float32 { return 0 })
+	fitLevel := a.measureComposerFitLevelFor(c, pc, cardW, hasCtx, hasModel, *extItemsW)
 	permIconOnly := fitLevel >= ComposerFitNoPermLabel
 	showMeter := fitLevel < ComposerFitNoMeter
 	thinkIconOnly := fitLevel >= ComposerFitNoThinkLabel
@@ -207,8 +206,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 		a.Overlays.ContextMenuOpen = false
 	}
 
-	ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(0, 16, 12, 12).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(composerBarGap).Children(func() {
+	bar.Children(func() {
 		// 左侧工具栏：固定不收缩（对齐 ComposerShell.tsx left shrink-0）。
 		ui.Row(pc.key(c, "composer-bar-left")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
 			attBtn := ui.ButtonBase(pc.key(c, "composer-attach")).Size(28, 28).Radius(p.RBtn).Center().
@@ -231,6 +229,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 			if !isChild && a.isTopLevelSessionForPlan(pc.sid) {
 				a.buildPlanModeChipFor(c, p, pc, permIconOnly, m)
 			}
+			*extItemsW = a.buildExternalComposerItemsFor(c, p, pc)
 		})
 
 		// 右侧工具栏：允许模型选择器向内让位，发送按钮始终保持完整且贴齐卡片右内边距。
