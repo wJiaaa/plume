@@ -15,6 +15,7 @@ import (
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
+	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
@@ -207,6 +208,12 @@ func (a *app) wireDesktopHosts() {
 	s := &a.App
 	a.desktop.annotate = deskannotate.Host{
 		ApplyComposerDraft: a.applyComposerDraft,
+	}
+	a.desktop.onboarding = deskonboarding.Host{
+		SetScreenshotSuspended: bind1(s, shellbuiltin.SetScreenshotSuspended),
+		BuildWindowsCaptionButtons: func(c *ui.Context, p theme.Palette, h float32) {
+			deskbridge.BuildWindowsCaptionButtons(s, &a.desktop.bridge, c, p, h)
+		},
 	}
 	a.desktop.updater = deskupdater.Host{
 		ResolvedThemePalette: func(c *ui.Context) theme.Palette {

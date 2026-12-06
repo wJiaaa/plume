@@ -450,3 +450,51 @@ func TestScreenshotOverlayOriginZeroAvoidsMyGoAutoCenterAndUsesLogicalBounds(t *
 		t.Fatalf("overlay window must be positioned back to %+v after creation, got setBnd=%v bounds=%+v", wantBounds, created.setBnd, created.bounds)
 	}
 }
+
+func TestScreenshotPluginSuspendedDuringOnboarding(t *testing.T) {
+	app := &state.App{DataDir: t.TempDir()}
+	app.Overlays.OnboardingOpen = true
+
+	binder := &stubHotkeyBinder{}
+	plg := New(app, nil)
+	var opened bool
+	plg.SetTestHooks(binder, func(opts mygo.WindowOptions) WindowHandle {
+		opened = true
+		return &stubWin{opts: opts}
+	})
+	if err := plg.Activate(nil); err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	t.Cleanup(func() { _ = plg.Deactivate(context.Background()) })
+
+	// 欢迎页打开期间不应抢占绑定系统全局热键，也不响应 TriggerCapture。
+	binder.mu.Lock()
+	boundCount := len(binder.bound)
+	binder.mu.Unlock()
+	if boundCount != 0 {
+		t.Fatalf("expected no hotkey bound while onboarding is open, got %d", boundCount)
+	}
+	plg.TriggerCapture()
+	if opened || len(app.PendingToasts) != 0 {
+		t.Fatalf("expected TriggerCapture to be ignored during onboarding, opened=%v toasts=%d", opened, len(app.PendingToasts))
+	}
+
+	// 欢迎页结束并恢复截屏插件后，自动重新绑定默认全局热键。
+	app.Overlays.OnboardingOpen = false
+	plg.SetSuspended(false)
+	binder.mu.Lock()
+	_, hasBound := binder.bound[domain.DefaultShortcut]
+	binder.mu.Unlock()
+	if !hasBound {
+		t.Fatalf("expected hotkey %q bound after SetSuspended(false)", domain.DefaultShortcut)
+	}
+
+	// 再次挂起（如设置页重开欢迎引导）应立即反注册全局热键。
+	plg.SetSuspended(true)
+	binder.mu.Lock()
+	boundCount = len(binder.bound)
+	binder.mu.Unlock()
+	if boundCount != 0 {
+		t.Fatalf("expected hotkey unbound after SetSuspended(true), got %d", boundCount)
+	}
+}

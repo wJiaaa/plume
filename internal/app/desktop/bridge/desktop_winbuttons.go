@@ -14,7 +14,7 @@ import (
 )
 
 func (a *view) hasModalBackdropOpen() bool {
-	return a.Settings.SettingsOpen || a.Overlays.Lightbox != nil || a.Overlays.CmdKOpen ||
+	return a.Overlays.OnboardingOpen || a.Settings.SettingsOpen || a.Overlays.Lightbox != nil || a.Overlays.CmdKOpen ||
 		a.HasSessionDialog() || a.HasProjectDialog() || callBool(a.host.HasSkinStudioDialog) || callBool(a.host.HasMainGitDialog) ||
 		a.Overlays.EnvCard.GitWork.ConfirmDefault != nil ||
 		(a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
@@ -32,6 +32,9 @@ func (a *view) hasModalBackdropOpen() bool {
 // hasBlockingNavModal 判定是否存在不可被菜单/托盘导航动作直接顶掉的阻塞模态弹窗；
 // 若设置页正开着子弹窗/确认框，同样视为阻塞，杜绝 !a.settingsOpen 短路穿透造成双模态叠层。
 func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
+	if a.Overlays.OnboardingOpen {
+		return true
+	}
 	if a.Settings.SettingsOpen && callBool(a.host.HasSettingsChildOverlay) {
 		return true
 	}

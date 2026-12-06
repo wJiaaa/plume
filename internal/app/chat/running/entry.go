@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -58,15 +57,6 @@ func BuildWelcomeFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, cp *
 	(&view{App: a, host: h.orEmpty()}).buildWelcomeFor(c, p, cp, buildComposer)
 }
 
-func BuildWelcomePeek(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildWelcomePeekFor(c, p, a.ActivePane())
-}
-
-// BuildWelcomePeekFor 为指定 ChatPane 渲染输入框右上沿半身像。
-func BuildWelcomePeekFor(a *state.App, c *ui.Context, p theme.Palette, cp *state.ChatPane) {
-	(&view{App: a}).buildWelcomePeekFor(c, p, cp)
-}
-
 func paneKey(cp *state.ChatPane, c *ui.Context, name string) *ui.Context {
 	if cp != nil {
 		return cp.Key(c, name)
@@ -79,21 +69,4 @@ func paneScopedKey(cp *state.ChatPane, name string) string {
 		return cp.ScopedKey(name)
 	}
 	return name
-}
-
-func (a *view) isCompactPane(c *ui.Context, cp *state.ChatPane) bool {
-	winW, _ := c.Size()
-	if winW > 0 && winW < kit.CompactWindowWidth {
-		return true
-	}
-	if a.Composer.Panes.IsSplit() && cp != nil {
-		paneW := cp.StageW
-		if paneW <= 0 {
-			paneW = cp.PaneHandle.Bounds(c).W
-		}
-		if paneW > 0 && paneW < kit.CompactWindowWidth {
-			return true
-		}
-	}
-	return false
 }

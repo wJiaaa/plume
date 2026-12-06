@@ -21,6 +21,7 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
+	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
@@ -82,11 +83,12 @@ type sidebarHosts struct {
 }
 
 type desktopHosts struct {
-	annotate deskannotate.Host
-	bridge   deskbridge.Host
-	overlays deskoverlays.Host
-	updater  deskupdater.Host
-	windows  deskwin.Host
+	annotate   deskannotate.Host
+	bridge     deskbridge.Host
+	onboarding deskonboarding.Host
+	overlays   deskoverlays.Host
+	updater    deskupdater.Host
+	windows    deskwin.Host
 }
 
 type chatHosts struct {
@@ -110,6 +112,7 @@ type app struct {
 	panels             panelHosts
 	sidebar            sidebarHosts
 	desktop            desktopHosts
+	onboarding         deskonboarding.State
 	chat               chatHosts
 	turnHost           turnhost.Host
 	builtinHost        shellbuiltin.Host

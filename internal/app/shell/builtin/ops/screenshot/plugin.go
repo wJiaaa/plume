@@ -87,6 +87,7 @@ type Plugin struct {
 	binder        atomic.Pointer[hotkeyBinderRef]
 	winFactory    atomic.Pointer[WindowFactory]
 	enabled       atomic.Bool
+	suspended     atomic.Bool
 	capturing     atomic.Bool
 	permChecked   atomic.Bool
 	permGranted   atomic.Bool
@@ -173,17 +174,20 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 
 	p.shortcutDraft = cfg.Shortcut
 	p.enabled.Store(true)
+	if p.app != nil && p.app.Overlays.OnboardingOpen {
+		p.suspended.Store(true)
+	}
 
 	// 生产启动阶段 Activate 早于 App.Run() 时经 WhenReady 延迟注册全局热键，防止触发 needsApp panic；
-	// 注入自定义测试 binder 或 App 已就绪时立即绑定并做首次冲突提示。
+	// 注入自定义测试 binder 或 App 已就绪时立即绑定并做首次冲突提示；欢迎引导期间暂缓绑定。
 	_, isProdBinder := binder.(mygoHotkeyBinder)
 	if isProdBinder && !mygo.App.IsReady() {
 		mygo.App.WhenReady(func() {
-			if p.enabled.Load() {
+			if p.enabled.Load() && !p.suspended.Load() {
 				p.bindActiveShortcut()
 			}
 		})
-	} else {
+	} else if !p.suspended.Load() {
 		p.bindActiveShortcut()
 	}
 
@@ -248,7 +252,7 @@ func (p *Plugin) HotkeyStatus() domain.HotkeyStatus {
 
 // TriggerCapture 启动一次全局定格截屏（防重入、后台抓屏、主线程弹全屏透明置顶覆盖窗）。
 func (p *Plugin) TriggerCapture() {
-	if p == nil || !p.enabled.Load() {
+	if p == nil || !p.enabled.Load() || p.suspended.Load() || (p.app != nil && p.app.Overlays.OnboardingOpen) {
 		return
 	}
 	if !p.capturing.CompareAndSwap(false, true) {

@@ -77,6 +77,7 @@ type OverlayUIState struct {
 	TargetSessionID      string
 	RenderPane           *ChatPane
 	ActivePluginRailPage string
+	OnboardingOpen       bool
 
 	// 独立弹出窗聚焦原子态，供后台协程/跨线程无锁查询 HasFocusedPopoutAtomic（零 sync.Mutex）。
 	focusedPopouts   sync.Map

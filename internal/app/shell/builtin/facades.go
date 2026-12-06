@@ -51,6 +51,13 @@ func OpenGlobalScreenshot(a *state.App) {
 	}
 }
 
+// SetScreenshotSuspended 在首次欢迎引导等全屏流程期间临时挂起或恢复全局截屏热键绑定。
+func SetScreenshotSuspended(a *state.App, suspended bool) {
+	if sp, ok := enabledPlugin[*screenshot.Plugin](a, "plume.screenshot"); ok {
+		sp.SetSuspended(suspended)
+	}
+}
+
 // RecordNativeUIDiagnostic 向已启用的原生界面块插件记录单条诊断。
 func RecordNativeUIDiagnostic(a *state.App, sessionID, blockKey, message string) {
 	if np, ok := enabledPlugin[*opsnativeui.Plugin](a, "plume.native-ui"); ok {

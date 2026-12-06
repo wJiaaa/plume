@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskbridge "plume/internal/app/desktop/bridge"
+	deskonboarding "plume/internal/app/desktop/onboarding"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands/market"
@@ -70,6 +71,10 @@ func Run() {
 	// 最先注册 defer store.Close()，按 LIFO 最后关闭 SQLite，确保内置/外部插件与写盘队列全部排空后再关库。
 	defer store.Close()
 	a := newApp(dataDir, store, prefs, nil)
+	// 若本次启动需展示首次欢迎引导，先于内置插件初始化标记 OnboardingOpen，确保全局截屏等热键在欢迎页期间保持挂起。
+	if deskonboarding.ShouldAutoShow(prefs) {
+		deskonboarding.Open(&a.App, &a.onboarding, time.Now())
+	}
 	// 生产启动先声明异步 UI 模式，防止内置插件在主窗绑定前把 UI 回调内联到后台协程执行。
 	a.RT.ExpectAsyncDispatch()
 	panelskinstudio.SyncNativeAppearance(&a.App)

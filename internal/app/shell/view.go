@@ -9,6 +9,7 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	deskbridge "plume/internal/app/desktop/bridge"
+	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/shell/turnhost"
@@ -43,8 +44,8 @@ func (a *app) view(c *ui.Context) {
 	a.ResetVisibleChildPanes()
 	panelframe.FlushPendingPanelHeaderActions(&a.App, &a.panels.frame, c)
 
-	// 把后台或事件里排队的 Toast 冲进 MyGo 原生 Toast 管理器。
-	if len(a.PendingToasts) > 0 {
+	// 把后台或事件里排队的 Toast 冲进 MyGo 原生 Toast 管理器；首次欢迎引导期间暂缓展示后台告警 Toast。
+	if !a.Overlays.OnboardingOpen && len(a.PendingToasts) > 0 {
 		for _, t := range a.PendingToasts {
 			c.AddToast(t)
 		}
@@ -392,4 +393,5 @@ func (a *app) view(c *ui.Context) {
 		drawerTop = max(bar.Height, kit.NativeHeaderHeight)
 	}
 	deskoverlays.BuildGlobalOverlays(&a.App, &a.desktop.overlays, c, p, drawerTop)
+	deskonboarding.BuildOnboardingLayer(&a.App, &a.desktop.onboarding, &a.onboarding, c, p)
 }

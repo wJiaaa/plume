@@ -32,6 +32,7 @@ type Host struct {
 	NotifyPopoutWindows               func()
 	OpenFilePreviewAtLine             func(c *ui.Context, filePath string, line int)
 	OpenHookRunsModal                 func(sessionID string)
+	OpenOnboarding                    func()
 	OpenSession                       func(sessionID string)
 	OpenSessionDeleteConfirm          func(s session.Summary)
 	RefreshPendingHooks               func(cwd string)

@@ -13,6 +13,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
+	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
@@ -125,7 +126,11 @@ func (a *app) wireSettingsHosts() {
 		OpenFilePreviewAtLine: func(c *ui.Context, filePath string, line int) {
 			panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, c, filePath, line)
 		},
-		OpenHookRunsModal:                 bind1(s, turnhost.OpenHookRunsModal),
+		OpenHookRunsModal: bind1(s, turnhost.OpenHookRunsModal),
+		OpenOnboarding: func() {
+			deskonboarding.Open(s, &a.onboarding, time.Now())
+			shellbuiltin.SetScreenshotSuspended(s, true)
+		},
 		OpenSession:                       a.sessions.OpenSession,
 		OpenSessionDeleteConfirm:          func(sum session.Summary) { sidebarsess.OpenSessionDeleteConfirm(s, &a.sidebar.sessions, sum) },
 		RefreshPendingHooks:               bind1(s, turnhost.RefreshPendingHooksForWorkspace),

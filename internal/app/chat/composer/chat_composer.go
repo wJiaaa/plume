@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
-	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
@@ -125,9 +124,6 @@ func (a *view) buildComposerFor(c *ui.Context, p theme.Palette, centered bool, c
 				a.buildQueueStripFor(c, view, pc, p)
 			}
 			ui.Box(pc.key(c, "composer-tray-wrap")).FillWidth().Children(func() {
-				if centered {
-					chatrun.BuildWelcomePeekFor(a.App, c, p, pc.cp)
-				}
 				trayRadius := min(2*p.RBtn, 16)
 				// 外层灰色托盘包住顶部工作区条与内部输入卡片，只由外层投射阴影避免两层间出现暗缝（对齐旧 Plume .plume-composer-tray）。
 				ui.Column(pc.key(c, "composer-tray")).FillWidth().Radius(trayRadius).

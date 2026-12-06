@@ -6264,5 +6264,11 @@
   "settingsSideChatModelTitle": "侧边聊天默认模型",
   "settingsSideChatModelDetail": "新建侧边聊天标签时使用的模型；选「跟随主会话」则继承当前主会话模型。",
   "settingsSideChatModelFollow": "跟随主会话",
-  "settingsSideChatModelDisabledHint": "侧边聊天插件当前已停用，可在「插件」页重新启用"
+  "settingsSideChatModelDisabledHint": "侧边聊天插件当前已停用，可在「插件」页重新启用",
+  "settingsOnboardingTitle": "开始页",
+  "settingsOnboardingDetail": "重新播放首次启动的液态玻璃开始页。",
+  "settingsOnboardingReplay": "重新打开",
+  "onboardingLaunchTitle": "思绪，就此起风。",
+  "onboardingSlideLabel": "滑动开启",
+  "onboardingSlidePending": "正在开启"
 }

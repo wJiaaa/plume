@@ -220,7 +220,7 @@ func (p *Plugin) applyShortcut(raw string) {
 
 	p.shortcutDraft = norm
 
-	if ctrl != nil {
+	if ctrl != nil && !p.suspended.Load() {
 		st, _ := ctrl.Bind(norm, func() { p.TriggerCapture() })
 		if st.Conflict {
 			p.notifyToast(locales.ShotShortcutConflict(st.ConflictError), true)
@@ -228,6 +228,27 @@ func (p *Plugin) applyShortcut(raw string) {
 	}
 	p.saveSettings(updated)
 	p.requestRepaint()
+}
+
+// SetSuspended 在首次欢迎引导等全屏流程期间临时挂起或恢复全局截屏热键，避免抢占用户其他截图工具或弹出录屏权限提示。
+func (p *Plugin) SetSuspended(suspended bool) {
+	if p == nil {
+		return
+	}
+	prev := p.suspended.Swap(suspended)
+	if prev == suspended {
+		return
+	}
+	rt := p.rt.Load()
+	if suspended {
+		if rt != nil && rt.hotkeys != nil {
+			rt.hotkeys.Unbind()
+		}
+		return
+	}
+	if p.enabled.Load() && rt != nil && rt.hotkeys != nil {
+		p.bindActiveShortcut()
+	}
 }
 
 func (p *Plugin) pickSaveDir(m locales.Messages) {

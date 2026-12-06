@@ -25494,3 +25494,63 @@ func SettingsSideChatModelDisabledHint() string {
 func (msgs Messages) SettingsSideChatModelDisabledHint() string {
 	return Catalog.Format(msgs.locale, "settingsSideChatModelDisabledHint", nil)
 }
+
+// SettingsOnboardingTitle says "开始页"
+// in the language the app shows.
+func SettingsOnboardingTitle() string { return In(i18n.Locale()).SettingsOnboardingTitle() }
+
+// SettingsOnboardingTitle says "开始页"
+// in the language of msgs.
+func (msgs Messages) SettingsOnboardingTitle() string {
+	return Catalog.Format(msgs.locale, "settingsOnboardingTitle", nil)
+}
+
+// SettingsOnboardingDetail says "重新播放首次启动的液态玻璃开始页。"
+// in the language the app shows.
+func SettingsOnboardingDetail() string { return In(i18n.Locale()).SettingsOnboardingDetail() }
+
+// SettingsOnboardingDetail says "重新播放首次启动的液态玻璃开始页。"
+// in the language of msgs.
+func (msgs Messages) SettingsOnboardingDetail() string {
+	return Catalog.Format(msgs.locale, "settingsOnboardingDetail", nil)
+}
+
+// SettingsOnboardingReplay says "重新打开"
+// in the language the app shows.
+func SettingsOnboardingReplay() string { return In(i18n.Locale()).SettingsOnboardingReplay() }
+
+// SettingsOnboardingReplay says "重新打开"
+// in the language of msgs.
+func (msgs Messages) SettingsOnboardingReplay() string {
+	return Catalog.Format(msgs.locale, "settingsOnboardingReplay", nil)
+}
+
+// OnboardingLaunchTitle says "思绪，就此起风。"
+// in the language the app shows.
+func OnboardingLaunchTitle() string { return In(i18n.Locale()).OnboardingLaunchTitle() }
+
+// OnboardingLaunchTitle says "思绪，就此起风。"
+// in the language of msgs.
+func (msgs Messages) OnboardingLaunchTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingLaunchTitle", nil)
+}
+
+// OnboardingSlideLabel says "滑动开启"
+// in the language the app shows.
+func OnboardingSlideLabel() string { return In(i18n.Locale()).OnboardingSlideLabel() }
+
+// OnboardingSlideLabel says "滑动开启"
+// in the language of msgs.
+func (msgs Messages) OnboardingSlideLabel() string {
+	return Catalog.Format(msgs.locale, "onboardingSlideLabel", nil)
+}
+
+// OnboardingSlidePending says "正在开启"
+// in the language the app shows.
+func OnboardingSlidePending() string { return In(i18n.Locale()).OnboardingSlidePending() }
+
+// OnboardingSlidePending says "正在开启"
+// in the language of msgs.
+func (msgs Messages) OnboardingSlidePending() string {
+	return Catalog.Format(msgs.locale, "onboardingSlidePending", nil)
+}

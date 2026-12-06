@@ -186,6 +186,14 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/doctext",
         "plume/internal/infra/locales",
     },
+    "plume/internal/app/desktop/onboarding": {
+        "plume/internal/app/state",
+        "plume/internal/infra/assets",
+        "plume/internal/infra/locales",
+        "plume/internal/ui/engines/backdrop/liquidglass",
+        "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/theme",
+    },
     "plume/internal/app/desktop/overlays": {
         "plume/internal/app/desktop/annotate",
         "plume/internal/app/desktop/media",
@@ -552,6 +560,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/desktop/annotate",
         "plume/internal/app/desktop/bridge",
         "plume/internal/app/desktop/media",
+        "plume/internal/app/desktop/onboarding",
         "plume/internal/app/desktop/overlays",
         "plume/internal/app/desktop/updater",
         "plume/internal/app/desktop/windows",
@@ -1639,6 +1648,9 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/backdrop": set(),
+    "plume/internal/ui/engines/backdrop/liquidglass": {
+        "plume/internal/ui/tokens/theme",
+    },
     "plume/internal/ui/engines/markdown": {
         "plume/internal/ui/engines/markdown/spans",
         "plume/internal/ui/engines/markdown/syntax",

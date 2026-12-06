@@ -155,6 +155,8 @@ type Preferences struct {
 	WorktreeByProject map[string]bool `json:"worktreeByProject,omitempty"`
 	// ScreenshotInComposer 控制输入框底部是否显示全局截图快捷相机按钮（缺省 nil 表示关闭）。
 	ScreenshotInComposer *bool `json:"screenshotInComposer,omitempty"`
+	// OnboardingCompleted 记录首次使用三步欢迎引导是否已完成或跳过。
+	OnboardingCompleted bool `json:"onboardingCompleted,omitempty"`
 }
 
 // savedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签。

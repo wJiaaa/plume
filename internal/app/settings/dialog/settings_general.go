@@ -258,6 +258,13 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				})
 			})
 		}
+		if a.host.OpenOnboarding != nil {
+			kit.SettingsRow(c, m.SettingsOnboardingTitle(), m.SettingsOnboardingDetail(), p, func() {
+				kit.SettingsButton(c, "set-onboarding-replay", m.SettingsOnboardingReplay(), p, func() {
+					a.host.OpenOnboarding()
+				})
+			})
+		}
 		kit.SettingsRow(c, m.SettingsPlatformTitle(), m.SettingsPlatformDetail(), p, func() {
 			ui.Text(c, runtime.GOOS).Font("monospace").FontSize(12.5).TextColor(p.InkFaint)
 		})

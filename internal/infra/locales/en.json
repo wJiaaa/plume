@@ -2448,5 +2448,11 @@
   "settingsSideChatModelTitle": "Side chat default model",
   "settingsSideChatModelDetail": "Used for new side chat tabs; follows the main session when unset.",
   "settingsSideChatModelFollow": "Follow main session",
-  "settingsSideChatModelDisabledHint": "The Side chat plugin is currently disabled in Plugins"
+  "settingsSideChatModelDisabledHint": "The Side chat plugin is currently disabled in Plugins",
+  "settingsOnboardingTitle": "Welcome screen",
+  "settingsOnboardingDetail": "Replay the Liquid Glass launch screen.",
+  "settingsOnboardingReplay": "Open",
+  "onboardingLaunchTitle": "Let thoughts take flight.",
+  "onboardingSlideLabel": "Slide to begin",
+  "onboardingSlidePending": "Opening"
 }
