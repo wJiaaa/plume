@@ -128,13 +128,6 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			multiple:     false,
 			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session },
 		},
-		{
-			kind:        state.PanelSkinStudio,
-			title:       m.SkinStudioTitle(),
-			description: m.SkinStudioDesc(),
-			icon:        icons.Palette,
-			multiple:    false,
-		},
 	}
 }
 
@@ -155,8 +148,6 @@ func PanelTabLabelFor(tab *state.PanelTab, m locales.Messages) string {
 		return m.PanelPreviewTab()
 	case state.PanelGit:
 		return "Git"
-	case state.PanelSkinStudio:
-		return m.SkinStudioTitle()
 	case state.PanelReview:
 		if tab.Review != nil && strings.TrimSpace(tab.Review.Title) != "" {
 			return tab.Review.Title
@@ -194,8 +185,6 @@ func PanelTabIcon(tab *state.PanelTab) *ui.SVG {
 		return icons.File
 	case state.PanelGit:
 		return icons.GitBranch
-	case state.PanelSkinStudio:
-		return icons.Palette
 	case state.PanelReview:
 		return icons.FileCode
 	case state.PanelPlan:
@@ -233,8 +222,6 @@ func panelTabTooltip(tab *state.PanelTab, m locales.Messages) string {
 			return kit.ShortenHomePath(tab.Git.Cwd)
 		}
 		return "Git"
-	case state.PanelSkinStudio:
-		return m.SkinStudioTitle()
 	case state.PanelReview:
 		if tab.Review != nil && strings.TrimSpace(tab.Review.Title) != "" {
 			return tab.Review.Title

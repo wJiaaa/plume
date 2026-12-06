@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -138,44 +139,68 @@ func TestWindowVibrancySmoothOuterEnvelope(t *testing.T) {
 	}
 }
 
-func TestRailThemeQuickToggleButton(t *testing.T) {
+func TestRailSkinStudioModalAndThemeTransition(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(false)
 	h.settle()
 
+	if _, ok := h.tester.Find("切换明暗主题"); ok {
+		t.Fatal("左侧活动栏旧的「切换明暗主题」按钮应已替换为「换肤工坊」")
+	}
+	railSkinRect, ok := h.tester.Find("换肤工坊")
+	if !ok {
+		t.Fatal("左侧活动栏应渲染「换肤工坊」按钮")
+	}
+	if railSkinRect.X+railSkinRect.W > kit.RailWidth+2 {
+		t.Fatalf("「换肤工坊」按钮应位于左侧活动栏内，rect=%+v railW=%.1f", railSkinRect, kit.RailWidth)
+	}
+
 	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
 	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
-	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
 
-	if err := h.tester.Click("切换明暗主题"); err != nil {
-		t.Fatalf("找不到或无法点击活动栏明暗主题切换按钮：%v", err)
+	if err := h.tester.Click("换肤工坊"); err != nil {
+		t.Fatalf("点击左侧活动栏「换肤工坊」按钮失败：%v", err)
+	}
+	h.settle()
+	if !h.app.SkinStudio.DialogOpen || h.app.Panels.PanelOpen {
+		t.Fatalf("点击左侧「换肤工坊」应以弹窗打开且不展开侧边面板：dialog=%v panel=%v", h.app.SkinStudio.DialogOpen, h.app.Panels.PanelOpen)
+	}
+
+	// 采样弹窗内部空白背景像素（标题栏右侧空白区），确认点击弹窗内「深色」触发平滑 Oklab 主题过渡并落定深色。
+	closeRect, ok := h.tester.Find("关闭 (Esc)")
+	if !ok {
+		t.Fatal("换肤工坊弹窗关闭按钮应可见")
+	}
+	sampleX := int(closeRect.X - 24)
+	sampleY := int(closeRect.Y + closeRect.H/2)
+	if err := h.tester.Click("深色"); err != nil {
+		t.Fatalf("点击换肤工坊弹窗内「深色」失败：%v", err)
 	}
 	if h.app.Prefs.Theme != string(mygo.ThemeDark) {
-		t.Fatalf("浅色下点击活动栏明暗切换应切为深色，实际 %q", h.app.Prefs.Theme)
+		t.Fatalf("浅色下在换肤工坊点击「深色」应切为深色，实际 %q", h.app.Prefs.Theme)
 	}
-	// 点击后 48ms 应迅速推进到明显过渡态，240ms 内精准落定深色。
 	h.tester.Advance(48 * time.Millisecond)
 	h.tester.Frame()
-	midLuma := pixelLuma(h.tester.Image().RGBAAt(chatX, chatY))
+	midLuma := pixelLuma(h.tester.Image().RGBAAt(sampleX, sampleY))
 	if !(midLuma < float64(lightPal.Shell.R)-25 && midLuma > float64(darkPal.Shell.R)+10) {
-		t.Fatalf("点击活动栏明暗切换后应迅速响应并平滑过渡，48ms 亮度=%.1f", midLuma)
+		t.Fatalf("点击「深色」后应迅速响应并平滑过渡，48ms 亮度=%.1f", midLuma)
 	}
 	h.tester.Advance(240 * time.Millisecond)
 	h.tester.Frame()
-	if got := h.tester.Image().RGBAAt(chatX, chatY); got.R != darkPal.Shell.R {
-		t.Fatalf("点击切换深色后应落定深色底色：got=%v want=%+v", got, darkPal.Shell)
+	if got := h.tester.Image().RGBAAt(sampleX, sampleY); got.R != darkPal.Shell.R {
+		t.Fatalf("切换深色后应落定深色底色：got=%v want=%+v", got, darkPal.Shell)
 	}
 
-	if err := h.tester.Click("切换明暗主题"); err != nil {
-		t.Fatalf("深色下再次点击活动栏明暗切换失败：%v", err)
+	if err := h.tester.Click("浅色"); err != nil {
+		t.Fatalf("深色下点击换肤工坊弹窗内「浅色」失败：%v", err)
 	}
 	if h.app.Prefs.Theme != string(mygo.ThemeLight) {
-		t.Fatalf("深色下点击活动栏明暗切换应切为浅色，实际 %q", h.app.Prefs.Theme)
+		t.Fatalf("深色下在换肤工坊点击「浅色」应切为浅色，实际 %q", h.app.Prefs.Theme)
 	}
 	h.tester.Advance(240 * time.Millisecond)
 	h.tester.Frame()
-	if got := h.tester.Image().RGBAAt(chatX, chatY); got.R != lightPal.Shell.R {
-		t.Fatalf("再次点击切换浅色后应落定浅色底色：got=%v want=%+v", got, lightPal.Shell)
+	if got := h.tester.Image().RGBAAt(sampleX, sampleY); got.R != lightPal.Shell.R {
+		t.Fatalf("再次切换浅色后应落定浅色底色：got=%v want=%+v", got, lightPal.Shell)
 	}
 }
 
@@ -203,9 +228,8 @@ func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
 	}
 
 	// 1. 浅 → 深：45ms 采样，输入框卡片与背景必须同步变暗，绝不能滞留在纯白（复现录屏 00:01 的核心缺陷场景）。
-	if err := h.tester.Click("切换明暗主题"); err != nil {
-		t.Fatalf("点击活动栏明暗切换失败：%v", err)
-	}
+	panelskinstudio.ChooseSkinStudioSystemTheme(&h.app.App, &h.app.panels.skinstudio, mygo.ThemeDark)
+	h.tester.Frame()
 	h.tester.Advance(45 * time.Millisecond)
 	h.tester.Frame()
 	midImg := h.tester.Image()
@@ -232,9 +256,8 @@ func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
 	}
 
 	// 2. 深 → 浅：45ms 采样，输入框卡片同样与背景同步提亮，240ms 精准回到浅色纯白。
-	if err := h.tester.Click("切换明暗主题"); err != nil {
-		t.Fatalf("深色下点击活动栏明暗切换失败：%v", err)
-	}
+	panelskinstudio.ChooseSkinStudioSystemTheme(&h.app.App, &h.app.panels.skinstudio, mygo.ThemeLight)
+	h.tester.Frame()
 	h.tester.Advance(45 * time.Millisecond)
 	h.tester.Frame()
 	revImg := h.tester.Image()

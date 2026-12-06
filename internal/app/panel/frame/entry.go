@@ -7,20 +7,18 @@ import (
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
-	"plume/internal/app/panel/skinstudio"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义右侧面板框架所需的最小跨大域回调与 6 个叶子面板子 Host。
+// Host 定义右侧面板框架所需的最小跨大域回调与 5 个叶子面板子 Host。
 type Host struct {
-	Files      *files.Host
-	Git        *git.Host
-	Plan       *plan.Host
-	Preview    *preview.Host
-	SkinStudio *skinstudio.Host
-	Terminal   *terminal.Host
+	Files    *files.Host
+	Git      *git.Host
+	Plan     *plan.Host
+	Preview  *preview.Host
+	Terminal *terminal.Host
 
 	ClosePanelWindow                   func(pw *state.PanelPopoutWindow, cleanup bool)
 	PopoutPanelTab                     func(c *ui.Context, tabID int)

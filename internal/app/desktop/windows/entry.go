@@ -23,14 +23,12 @@ type Host struct {
 	BuildChatTitleControlFor         func(c *ui.Context, p theme.Palette, sessionID string, cp *state.ChatPane)
 	BuildComposerFor                 func(c *ui.Context, p theme.Palette, cp *state.ChatPane)
 	BuildSinglePanelTabContent       func(c *ui.Context, tab *state.PanelTab, p theme.Palette, frozenTermW float32)
-	BuildSkinStudioDialogs           func(c *ui.Context, p theme.Palette)
 	CleanupPanelTab                  func(tab *state.PanelTab)
 	ClearComposerDraft               func(setText func(string))
 	DisposeSessionView               func(view *state.SessionView)
 	EffectiveDarkTarget              func(c *ui.Context) bool
 	ExecuteCompactForSession         func(sessionID, note string, clearDraft func(), pushToast func(ui.Toast))
 	ExpandComposerForSessionAsync    func(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool)
-	HasSkinStudioDialog              func() bool
 	LoadFilePreview                  func(st *state.PreviewPanelState)
 	ModelForSession                  func(sessionID string) (state.ComposerModel, bool)
 	ObserveSelectionQuotePopoutInput func(sw *state.SessionPopoutWindow, ev ui.InputEvent)

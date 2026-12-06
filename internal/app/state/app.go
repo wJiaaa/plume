@@ -331,8 +331,8 @@ func (a *App) CloseTransientPopovers() {
 	a.Overlays.ModelMenuOpen = false
 	a.Overlays.NotifyMenuOpen = false
 	a.Overlays.ContextMenuOpen = false
-	a.Overlays.ThinkingMenuOpen = false
-	a.Overlays.ThinkingHelpOpen = false
+	a.Overlays.ThinkingMenuOpen, a.Overlays.ThinkingHelpOpen = false, false
+	a.SkinStudio.DismissQuickPopover()
 	a.ClosePanelAddMenu()
 	a.Composer.QuotePreviewID = ""
 	a.Overlays.FileCandidatesMenu = nil

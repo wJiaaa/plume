@@ -1,10 +1,12 @@
-// panel_skin_studio.go 渲染右侧「换肤工坊」原生面板框架、配色皮肤标题工具条、系统外观分段器与异常提示。
+// panel_skin_studio.go 渲染居中的「换肤工坊」模态弹窗壳层、配色皮肤标题工具条、系统外观分段器与异常提示。
 package skinstudio
 
 import (
+	"math"
+	"runtime"
+
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -13,47 +15,31 @@ import (
 )
 
 const (
-	skinStudioThumbHeight  float32 = 84
-	skinStudioNameHeight   float32 = 36
-	skinStudioAddMinHeight float32 = 122
-	skinStudioGridGap      float32 = 12
-	skinStudioCardMinWidth float32 = 120
-	skinStudioContentPadX  float32 = 16
+	skinStudioThumbHeight   float32 = 84
+	skinStudioNameHeight    float32 = 36
+	skinStudioAddMinHeight  float32 = 122
+	skinStudioGridGap       float32 = 12
+	skinStudioCardMinWidth  float32 = 120
+	skinStudioContentPadX   float32 = 16
+	skinStudioModalMaxWidth float32 = 660
+	skinStudioModalMaxH     float32 = 760
+	skinStudioModalHeaderH  float32 = 48
 )
 
-// openSkinStudioPanel 单实例打开或聚焦右侧「换肤工坊」面板；若已弹出为独立窗口则直接聚焦它。
-func (a *view) openSkinStudioPanel(c *ui.Context) {
+// openSkinStudio 打开「换肤工坊」居中模态弹窗，并收起设置页、命令面板与瞬态弹层。
+func (a *view) openSkinStudio(c *ui.Context) {
+	a.CloseTransientPopovers()
 	a.ClosePanelAddMenu()
-	for _, pw := range a.Panels.PanelWindows {
-		if pw != nil && pw.Tab != nil && pw.Tab.Kind == state.PanelSkinStudio && pw.Win != nil {
-			pw.Win.Focus()
-			return
-		}
-	}
-	if existing := a.FindPanelTabByKind(state.PanelSkinStudio); existing != nil {
-		a.DropActiveStartTab()
-		a.Panels.PanelOpen = true
-		a.Panels.ActivePanelTabID = existing.Id
-		a.host.SyncCurrentSessionPanelPersistence()
-		if c != nil {
-			c.Invalidate()
-		}
-		return
-	}
-	a.Panels.NextPanelTabID++
-	tab := &state.PanelTab{
-		Id:   a.Panels.NextPanelTabID,
-		Kind: state.PanelSkinStudio,
-	}
-	a.Panels.PanelOpen = true
-	a.InsertPanelTab(tab)
-	a.host.SyncCurrentSessionPanelPersistence()
+	a.SkinStudio.DismissQuickPopover()
+	a.Overlays.CmdKOpen = false
+	a.Settings.SettingsOpen = false
+	a.SkinStudio.DialogOpen = true
 	if c != nil {
 		c.Invalidate()
 	}
 }
 
-// skinStudioGridCols 按 Electron CSS `repeat(auto-fill, minmax(min(100%, 120px), 1fr))` 与 12px 间距推导列数。
+// SkinStudioGridCols 按 Electron CSS `repeat(auto-fill, minmax(min(100%, 120px), 1fr))` 与 12px 间距推导列数。
 func SkinStudioGridCols(scrollW float32) int {
 	if scrollW <= 0 {
 		return 2
@@ -69,7 +55,134 @@ func SkinStudioGridCols(scrollW float32) int {
 	return cols
 }
 
-func (a *view) buildSkinStudioPane(c *ui.Context, _ *state.PanelTab, p theme.Palette) {
+func skinStudioModalSize(winW, winH float32) (width, height float32) {
+	margin := float32(64)
+	switch {
+	case winW < 520:
+		margin = 16
+	case winW < 760:
+		margin = 24
+	}
+	width = min(winW-margin, skinStudioModalMaxWidth)
+	if minW := min(winW, float32(320)); width < minW {
+		width = minW
+	}
+	maxAvailH := max(float32(0), winH-32)
+	if maxAvailH <= 0 {
+		maxAvailH = winH
+	}
+	height = min(winH*0.86, skinStudioModalMaxH)
+	if height > maxAvailH {
+		height = maxAvailH
+	}
+	if minH := min(maxAvailH, float32(300)); height < minH {
+		height = minH
+	}
+	return width, height
+}
+
+// buildSkinStudioOverlay 渲染「换肤工坊」模态弹窗：复用统一开关轨迹动效、半透明暗幕（保持底层换肤实时可见）与子弹窗关闭守卫。
+func (a *view) buildSkinStudioOverlay(c *ui.Context, p theme.Palette) {
+	winW, winH := c.Size()
+	reduced := a.ReduceMotion(c)
+	track, progress, moving := kit.DialogOverlayMotion(c, "skin-studio-overlay-open", a.SkinStudio.DialogOpen, reduced)
+	if a.SkinStudio.DialogOpen && winW > 0 && winW < kit.CompactWindowWidth && a.SidebarOpen {
+		a.SidebarOpen = false
+	}
+	if !a.SkinStudio.DialogOpen && !moving && progress <= kit.DialogOverlayEpsilon {
+		a.SkinStudio.SuppressBackdropPress = false
+		return
+	}
+
+	leaving := !a.SkinStudio.DialogOpen
+	m := locales.In(c.Locale())
+	dialogW, dialogH := skinStudioModalSize(winW, winH)
+	scrimAlpha := kit.LerpFloat32(0.40, 0.50, p.DarkMix)
+
+	ui.Overlay(c, func() {
+		backdrop := ui.Box(c.Key("skin-studio-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		backdropPressed := false
+		if leaving {
+			backdrop.IgnoreInput(true).AccessHidden(true)
+		} else {
+			backdropPressed = backdrop.Pressed()
+		}
+		backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
+			cur, animating, _ := track.Sample(painter.Now())
+			if animating {
+				painter.AnimationFrame()
+			}
+			if cur <= kit.DialogOverlayEpsilon {
+				return
+			}
+			painter.Fill(r, ui.RGBA(0, 0, 0, scrimAlpha*cur), 0)
+		})
+
+		left := float32(math.Round(float64((winW - dialogW) / 2)))
+		top := float32(math.Round(float64((winH - dialogH) / 2)))
+		card := ui.Column(c.Key("skin-studio-dialog")).Absolute().Left(left).Top(top).
+			Size(dialogW, dialogH).Radius(p.RDialog).Background(p.Shell).Border(1, p.LineSoft).Clip().
+			Role(ui.RoleDialog).Label(m.SkinStudioTitle())
+		if leaving {
+			card.IgnoreInput(true).AccessHidden(true)
+		} else {
+			card.Modal()
+		}
+		fx := kit.DialogOverlayEffect(track, progress, moving)
+		p.CacheLayerIf(card, fx != nil)
+		kit.ApplyDialogShadow(card, p)
+		card.Effect(fx)
+
+		// backdrop 覆盖整屏拦截卡片外点击；不用 card.PressedOutside()，避免点击浮在更上层的 Toast 时误关弹窗。
+		// 当保存/导入/删除确认子弹窗开启时锁存 SuppressBackdropPress 至松手，避免子弹窗关闭同一次按压穿透关闭主弹窗。
+		hasChild := a.hasSkinStudioChildDialog()
+		if hasChild && backdropPressed {
+			a.SkinStudio.SuppressBackdropPress = true
+		} else if !backdropPressed {
+			a.SkinStudio.SuppressBackdropPress = false
+		}
+		if !leaving && !hasChild {
+			if (backdropPressed && !a.SkinStudio.SuppressBackdropPress) || card.OverlayShortcut(0, ui.KeyEscape) {
+				a.SkinStudio.DialogOpen = false
+				c.Invalidate()
+			}
+		}
+
+		card.Children(func() {
+			header := ui.Row(c.Key("skin-studio-modal-header")).Height(skinStudioModalHeaderH).Shrink(0).FillWidth().
+				AlignItems(ui.Center).Padding(0, 10, 0, 16).Gap(8).
+				BorderWidth(0, 0, 1, 0).BorderColor(p.Line)
+			if runtime.GOOS == "darwin" {
+				header.DragWindow()
+			}
+			header.Children(func() {
+				ui.Icon(c, icons.Palette).Size(16, 16).TextColor(p.InkMuted).Shrink(0)
+				ui.Text(c, m.SkinStudioTitle()).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).
+					TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+				ui.Spacer(c)
+				kit.IconButton(c, p, kit.IconButtonSpec{
+					Key:      "skin-studio-close",
+					Icon:     icons.Close,
+					Label:    m.SettingsCloseTooltip(),
+					Tooltip:  m.SettingsCloseTooltip(),
+					Size:     30,
+					IconSize: 15,
+					Radius:   p.RBtn,
+					Tone:     kit.IconToneMuted,
+					OnClick: func() {
+						if leaving {
+							return
+						}
+						a.SkinStudio.DialogOpen = false
+					},
+				})
+			})
+			a.buildSkinStudioBody(c, p, max(float32(0), dialogW-2))
+		})
+	})
+}
+
+func (a *view) buildSkinStudioBody(c *ui.Context, p theme.Palette, fallbackW float32) {
 	m := locales.In(c.Locale())
 	activeSkin, hasActive := a.activeStudioSkin()
 	ready := a.SkinStudio.LoadErr == nil
@@ -83,17 +196,15 @@ func (a *view) buildSkinStudioPane(c *ui.Context, _ *state.PanelTab, p theme.Pal
 			scrollW = sc.Bounds().W
 		},
 	}, func() {
-		if scrollW <= 0 && a.Panels.PanelRect.W > 0 {
-			scrollW = a.Panels.PanelRect.W
+		if scrollW <= 0 && fallbackW > 0 {
+			scrollW = fallbackW
 		}
 		cols := SkinStudioGridCols(scrollW)
-		ui.Column(c.Key("skin-studio-content")).FillWidth().Padding(12, skinStudioContentPadX, 28, skinStudioContentPadX).Gap(12).Children(func() {
-			ui.Text(c, m.SkinStudioTitle()).FontSize(17).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-
+		ui.Column(c.Key("skin-studio-content")).FillWidth().Padding(14, skinStudioContentPadX, 24, skinStudioContentPadX).Gap(14).Children(func() {
 			// 顶部「首页背景与质感」独立卡片：全局背景图、7 滤镜、5 档浓度、位置开关与无偏色磨砂质感。
 			a.buildSkinStudioBackdropCard(c, p, m)
 
-			// 配色皮肤分区：无外层卡片框，直接铺在面板底色上（对齐 .skin-studio-skins）。
+			// 配色皮肤分区：无外层卡片框，直接铺在弹窗页面底色上（对齐 .skin-studio-skins）。
 			ui.Column(c.Key("skin-studio-skins")).FillWidth().Gap(12).Children(func() {
 				a.buildSkinStudioHead(c, p, m, ready, hasActive)
 				a.buildSkinStudioSystemThemeRow(c, p, m, ready, hasActive)
@@ -101,7 +212,7 @@ func (a *view) buildSkinStudioPane(c *ui.Context, _ *state.PanelTab, p theme.Pal
 				if a.SkinStudio.LoadErr != nil {
 					a.buildSkinStudioProblemBanner(c, p, m)
 				}
-				if a.SkinStudio.ActionErr != nil && !a.hasSkinStudioDialog() {
+				if a.SkinStudio.ActionErr != nil && !a.hasSkinStudioChildDialog() {
 					ui.Text(c, skinStudioErrorText(m, a.SkinStudio.ActionErr)).
 						FontSize(theme.FontControl).TextColor(p.Danger)
 				}

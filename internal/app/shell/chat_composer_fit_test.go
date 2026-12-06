@@ -31,29 +31,29 @@ func TestComposerFitSettleLevels(t *testing.T) {
 
 	// 2. 模型名仅被截断几个像素且仍 >= 88px 时，不为几个像素藏权限文字（对齐 fit.ts）。
 	slightTrunc := base
-	slightTrunc.InnerW = 480 // Level 0 固定占位 361，剩余 119px >= 88px
+	slightTrunc.InnerW = 480 // Level 0 固定占位 329，剩余 151px >= 88px
 	if got := chatcomposer.ComposerFitSettle(slightTrunc); got != chatcomposer.ComposerFitAll {
 		t.Fatalf("轻微截断且可读宽度 >= 88px 时应保持 Level 0，实际 %d", got)
 	}
 
-	// 3. 缺权限文字宽度时收起权限文字即停在 Level 1（保留换肤工坊与上下文圆环）。
+	// 3. 缺权限文字宽度时收起权限文字即停在 Level 1（保留上下文圆环）。
 	needLevel1 := base
-	needLevel1.InnerW = 390 // Level 0 剩 29 < 88；Level 1 固定 277，剩 113 >= 88
+	needLevel1.InnerW = 390 // Level 0 剩 61 < 88；Level 1 固定 245，剩 145 >= 88
 	if got := chatcomposer.ComposerFitSettle(needLevel1); got != chatcomposer.ComposerFitNoPermLabel {
 		t.Fatalf("收起权限文字后已够用时应停在 Level 1，实际 %d", got)
 	}
 
-	// 4. Level 1 仍放不下可读模型名（如 364px 卡片 innerW=334），退到 Level 2 收起上下文圆环与换肤按钮。
+	// 4. Level 1 仍放不下可读模型名（如 innerW=302），退到 Level 2 收起上下文圆环。
 	needLevel2 := base
-	needLevel2.InnerW = 334 // Level 1 剩 57 < 88；Level 2 固定 213，剩 121 >= 88
+	needLevel2.InnerW = 302 // Level 1 剩 57 < 88；Level 2 固定 213，剩 89 >= 88
 	if got := chatcomposer.ComposerFitSettle(needLevel2); got != chatcomposer.ComposerFitNoMeter {
 		t.Fatalf("Level 1 仍紧时应退到 Level 2，实际 %d", got)
 	}
 
-	// 5. 短模型名（如 gpt-5 ≈ 40px）在 Level 1 不截断时不继续藏圆环与换肤按钮。
+	// 5. 短模型名（如 gpt-5 ≈ 40px）在 Level 1 不截断时不继续藏上下文圆环。
 	shortModel := base
 	shortModel.ModelNameW = 40
-	shortModel.InnerW = 334 // Level 0 固定 361 会溢出 -> 进 Level 1；Level 1 剩 57 >= 40 不截断 -> 停在 Level 1
+	shortModel.InnerW = 302 // Level 0 固定 329 会溢出 -> 进 Level 1；Level 1 剩 57 >= 40 不截断 -> 停在 Level 1
 	if got := chatcomposer.ComposerFitSettle(shortModel); got != chatcomposer.ComposerFitNoPermLabel {
 		t.Fatalf("短模型名在 Level 1 未截断时应停在 Level 1，实际 %d", got)
 	}
@@ -164,8 +164,8 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	inputRectWide, _ := h.tester.Find("消息")
 	cardRightWide := inputRectWide.X + inputRectWide.W + 1
 	studioRectWide, ok := h.tester.Find("换肤工坊")
-	if !ok || studioRectWide.X < inputRectWide.X || studioRectWide.X+studioRectWide.W > cardRightWide {
-		t.Fatalf("拉宽窗口后输入框内换肤工坊按钮应恢复显示，实际 ok=%v rect=%+v input=%+v", ok, studioRectWide, inputRectWide)
+	if !ok || studioRectWide.X >= inputRectWide.X {
+		t.Fatalf("换肤工坊按钮已迁至左侧活动栏，宽窗口下应留在左侧栏且不出现在输入框内，实际 ok=%v rect=%+v input=%+v", ok, studioRectWide, inputRectWide)
 	}
 	if _, ok := h.tester.Find("上下文用量"); !ok {
 		t.Fatalf("拉宽窗口后上下文圆环应恢复显示")

@@ -4,7 +4,6 @@ package shell
 import (
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
@@ -68,7 +67,7 @@ func (a *app) wireSettingsHosts() {
 		},
 		ApplySkinStudioID:          func(id *string) bool { return panelskinstudio.ApplySkinStudioID(s, &a.panels.skinstudio, id) },
 		NotifyPopoutWindows:        bind0(s, deskwin.NotifyPopoutWindows),
-		OpenSkinStudioPanel:        func(c *ui.Context) { panelskinstudio.OpenSkinStudioPanel(s, &a.panels.skinstudio, c) },
+		OpenSkinStudio:             func(c *ui.Context) { panelskinstudio.OpenSkinStudio(s, &a.panels.skinstudio, c) },
 		ResolvedDarkTarget:         a.resolvedDarkTarget,
 		SetFontSmoothingPreference: a.setFontSmoothingPreference,
 		SetThemeSource:             a.setThemeSource,
@@ -223,18 +222,17 @@ func (a *app) wirePanelHosts() {
 		ToggleSidebarClean:                 bind0(s, deskbridge.ToggleSidebarClean),
 	}
 	a.panels.skinstudio = panelskinstudio.Host{
-		NotifyPopoutWindows:                notifyPopout,
-		ResolvedDarkTarget:                 a.resolvedDarkTarget,
-		SetThemeSource:                     a.setThemeSource,
-		SyncCurrentSessionPanelPersistence: syncPanelPersist,
+		HasModalBackdropOpen: func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) },
+		NotifyPopoutWindows:  notifyPopout,
+		ResolvedDarkTarget:   a.resolvedDarkTarget,
+		SetThemeSource:       a.setThemeSource,
 	}
 	a.panels.frame = panelframe.Host{
-		Files:      &a.panels.files,
-		Git:        &a.panels.git,
-		Plan:       &a.panels.plan,
-		Preview:    &a.panels.preview,
-		SkinStudio: &a.panels.skinstudio,
-		Terminal:   &a.panels.terminal,
+		Files:    &a.panels.files,
+		Git:      &a.panels.git,
+		Plan:     &a.panels.plan,
+		Preview:  &a.panels.preview,
+		Terminal: &a.panels.terminal,
 		ClosePanelWindow: func(pw *state.PanelPopoutWindow, cleanup bool) {
 			deskwin.ClosePanelWindow(s, &a.desktop.windows, pw, cleanup)
 		},
@@ -301,13 +299,11 @@ func (a *app) wireSidebarHosts() {
 	a.sidebar.rail = sidebarrail.Host{
 		Projects:                      &a.sidebar.projects,
 		Sessions:                      &a.sidebar.sessions,
-		ChooseSkinStudioSystemTheme:   func(src mygo.ThemeSource) { panelskinstudio.ChooseSkinStudioSystemTheme(s, &a.panels.skinstudio, src) },
-		EffectiveDarkTarget:           func(c *ui.Context) bool { return panelskinstudio.EffectiveDarkTarget(s, &a.panels.skinstudio, c) },
-		HasActiveStudioSkin:           func() bool { _, ok := panelskinstudio.ActiveStudioSkin(s); return ok },
 		HasModalBackdropOpen:          func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) },
 		HasUpdateIndicator:            bind0R(s, deskupdater.HasUpdateIndicator),
 		IsSessionHighlightedInSidebar: bind1R(s, deskwin.IsSessionHighlightedInSidebar),
 		OpenSession:                   a.sessions.OpenSession,
+		OpenSkinStudio:                func(c *ui.Context) { panelskinstudio.OpenSkinStudio(s, &a.panels.skinstudio, c) },
 		OpenUpdateDialog:              bind0(s, deskupdater.OpenUpdateDialog),
 		SessionWorktreeMark: func(sid string) (string, bool, bool, bool) {
 			return shellbuiltin.SessionWorktreeMark(s, sid)

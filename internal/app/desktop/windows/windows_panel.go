@@ -251,7 +251,7 @@ func (a *view) notifyAndFocusMainWindow() {
 }
 
 func isSingletonPanelKind(kind state.PanelTabKind) bool {
-	return kind == state.PanelFiles || kind == state.PanelGit || kind == state.PanelSkinStudio ||
+	return kind == state.PanelFiles || kind == state.PanelGit ||
 		kind == state.PanelPlan || kind == state.PanelReview
 }
 

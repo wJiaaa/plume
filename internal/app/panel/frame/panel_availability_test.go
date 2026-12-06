@@ -135,14 +135,14 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}, 420, 620)
 	tester.SetLocale("zh-Hans")
 
-	// 1. 新对话 + 无项目（Session=false, CWD=""）：仅展示终端与换肤工坊；Git/项目文件/后台任务/调用轨迹/侧边聊天/子 Agent 全部隐藏。
+	// 1. 新对话 + 无项目（Session=false, CWD=""）：仅展示终端；Git/项目文件/后台任务/调用轨迹/换肤工坊/侧边聊天/子 Agent 全部隐藏。
 	tester.Frame()
-	for _, shown := range []string{"终端", "换肤工坊"} {
+	for _, shown := range []string{"终端"} {
 		if !tester.HasText(shown) {
 			t.Fatalf("无项目新对话开始页应显示 %q，texts=%q", shown, tester.Texts())
 		}
 	}
-	for _, hidden := range []string{"Git", "项目文件", "后台任务", "调用轨迹", "侧边聊天", "子 Agent"} {
+	for _, hidden := range []string{"Git", "项目文件", "后台任务", "调用轨迹", "换肤工坊", "侧边聊天", "子 Agent"} {
 		if tester.HasText(hidden) {
 			t.Fatalf("无项目新对话开始页不应显示 %q，texts=%q", hidden, tester.Texts())
 		}
@@ -159,15 +159,15 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		}
 	}
 
-	// 2. 新对话 + 已选项目（Session=false, CWD=projDir）：新增展示 Git，其余需会话面板仍隐藏。
+	// 2. 新对话 + 已选项目（Session=false, CWD=projDir）：新增展示 Git，其余需会话面板与已改弹窗的换肤工坊仍隐藏。
 	a.Prefs.SelectedProjectID = "p1"
 	tester.Frame()
-	for _, shown := range []string{"Git", "终端", "换肤工坊"} {
+	for _, shown := range []string{"Git", "终端"} {
 		if !tester.HasText(shown) {
 			t.Fatalf("项目内新对话开始页应显示 %q，texts=%q", shown, tester.Texts())
 		}
 	}
-	for _, hidden := range []string{"项目文件", "后台任务", "调用轨迹", "侧边聊天", "子 Agent"} {
+	for _, hidden := range []string{"项目文件", "后台任务", "调用轨迹", "换肤工坊", "侧边聊天", "子 Agent"} {
 		if tester.HasText(hidden) {
 			t.Fatalf("项目内新对话开始页不应显示 %q，texts=%q", hidden, tester.Texts())
 		}
@@ -176,28 +176,31 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		dumpPNG(t, filepath.Join(dir, "start_new_chat_in_project.png"), tester.Image())
 	}
 
-	// 3. 已有无项目会话（Session=true, CWD=""）：展示终端/后台任务/调用轨迹/换肤工坊/侧边聊天/子 Agent；Git 与项目文件隐藏。
+	// 3. 已有无项目会话（Session=true, CWD=""）：展示终端/后台任务/调用轨迹/侧边聊天/子 Agent；Git、项目文件与换肤工坊隐藏。
 	a.Prefs.SelectedProjectID = ""
 	a.CurrentID = "s-noproj"
 	tester.Frame()
-	for _, shown := range []string{"终端", "后台任务", "调用轨迹", "换肤工坊", "侧边聊天", "子 Agent"} {
+	for _, shown := range []string{"终端", "后台任务", "调用轨迹", "侧边聊天", "子 Agent"} {
 		if !tester.HasText(shown) {
 			t.Fatalf("无项目已有会话开始页应显示 %q，texts=%q", shown, tester.Texts())
 		}
 	}
-	for _, hidden := range []string{"Git", "项目文件"} {
+	for _, hidden := range []string{"Git", "项目文件", "换肤工坊"} {
 		if tester.HasText(hidden) {
 			t.Fatalf("无项目已有会话开始页不应显示 %q，texts=%q", hidden, tester.Texts())
 		}
 	}
 
-	// 4. 已有项目会话（Session=true, CWD=projDir）：全部 8 个面板均可用；且支持动态标签标题、未读点与关闭确认拦截。
+	// 4. 已有项目会话（Session=true, CWD=projDir）：全部 7 个侧边面板均可用，换肤工坊已改为弹窗不再出现在侧边面板目录。
 	a.CurrentID = "s-proj"
 	tester.Frame()
-	for _, shown := range []string{"Git", "项目文件", "终端", "后台任务", "调用轨迹", "换肤工坊", "侧边聊天", "子 Agent"} {
+	for _, shown := range []string{"Git", "项目文件", "终端", "后台任务", "调用轨迹", "侧边聊天", "子 Agent"} {
 		if !tester.HasText(shown) {
 			t.Fatalf("项目内已有会话开始页应显示全部面板，缺少 %q，texts=%q", shown, tester.Texts())
 		}
+	}
+	if tester.HasText("换肤工坊") {
+		t.Fatalf("换肤工坊已移出侧边面板，开始页不应显示「换肤工坊」，texts=%q", tester.Texts())
 	}
 
 	LaunchPanelKind(a, h, nil, state.PanelTabKind("side-chat"))

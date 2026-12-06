@@ -1,4 +1,4 @@
-// sidebar.go 渲染左侧活动栏（含快捷明暗主题切换、更新与通知按钮）及侧栏宽度拖拽控制。
+// sidebar.go 渲染左侧活动栏（含搜索、通知、更新、换肤工坊与设置按钮）及侧栏宽度拖拽控制。
 package rail
 
 import (
@@ -6,9 +6,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
@@ -83,6 +81,7 @@ func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
 				OnSelectPage: func(_ stateext.SidebarPage) {
 					a.LeavePluginRailPage()
 					a.Settings.SettingsOpen = false
+					a.SkinStudio.DialogOpen = false
 					a.Overlays.CmdKOpen = false
 					a.CloseTransientPopovers()
 				},
@@ -97,10 +96,28 @@ func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
 			if a.host.HasUpdateIndicator() {
 				a.buildRailUpdateButton(c, p)
 			}
-			a.buildRailThemeButton(c, p)
+			skinBtn := kit.IconButton(c, p, kit.IconButtonSpec{
+				Key:       "rail-skin-studio",
+				Icon:      icons.Palette,
+				Label:     m.SkinStudioTitle(),
+				NoTooltip: true,
+				Size:      32,
+				IconSize:  17,
+				Radius:    p.RBtn,
+				Tone:      kit.IconToneMuted,
+				Active:    a.SkinStudio.DialogOpen || a.SkinStudio.QuickPopoverOpen,
+				OnClick: func() {
+					if a.host.OpenSkinStudio != nil {
+						a.host.OpenSkinStudio(c)
+					}
+				},
+			})
+			skinBtn.Bind(&a.SkinStudio.RailBtnHandle)
+			a.SkinStudio.RailHovered = skinBtn.Hovered() && !skinBtn.Pressed()
 			a.railIconButton(c, "btn-settings", m.SettingsTitle(), m.RailSettingsTooltip(kit.ShortcutLabel(",")), icons.Settings, a.Settings.SettingsOpen, p, func() {
 				a.CloseTransientPopovers()
 				a.Overlays.CmdKOpen = false
+				a.SkinStudio.DialogOpen = false
 				a.Settings.SettingsOpen = true
 			})
 		})
@@ -153,60 +170,6 @@ func (a *view) buildRailUpdateButton(c *ui.Context, p theme.Palette) {
 	})
 }
 
-// buildRailThemeButton 画活动栏底部的快捷明暗主题切换按钮：
-// 太阳与月亮图标随 p.darkMix 同步交叉旋转淡入淡出，点击即刻触发全屏丝滑 Oklab 主题过渡。
-func (a *view) buildRailThemeButton(c *ui.Context, p theme.Palette) {
-	m := locales.In(c.Locale())
-	isDark := a.host.EffectiveDarkTarget(c)
-	tip := m.RailThemeSwitchToDark()
-	if isDark {
-		tip = m.RailThemeSwitchToLight()
-	}
-	if (a.host.HasActiveStudioSkin == nil || !a.host.HasActiveStudioSkin()) && (a.Prefs.Theme == string(mygo.ThemeSystem) || a.Prefs.Theme == "") {
-		tip = m.RailThemeFollowingSystem(tip)
-	}
-	btn := ui.ButtonBase(c.Key("rail-theme")).Size(32, 32).Radius(p.RBtn).Center().
-		Cursor(ui.CursorPointer).Label(m.RailThemeToggleLabel()).Tooltip(tip)
-	bg := ui.Transparent
-	fg := p.InkMuted
-	if btn.Hovered() {
-		bg = p.CardHover
-		fg = p.Ink
-	}
-	p.Hover(btn.Background(bg)).TextColor(fg)
-	reduced := a.ReduceMotion(c)
-	btn.Children(func() {
-		if reduced {
-			ic := icons.Sun
-			if isDark {
-				ic = icons.Moon
-			}
-			ui.Icon(c.Key("rail-theme-icon"), ic).Size(17, 17).TextColor(fg)
-			return
-		}
-		glyphAnim := ui.Animation{Duration: kit.ThemeTransitionDuration, Ease: motion.EaseOutStrong, NonMotion: true}
-		sunPose := ui.Pose{}
-		moonPose := ui.Pose{Rotate: -90, Scale: 0.82, Fade: 1}
-		if isDark {
-			sunPose = ui.Pose{Rotate: 90, Scale: 0.82, Fade: 1}
-			moonPose = ui.Pose{}
-		}
-		ui.Box(c.Key("rail-theme-glyph")).Size(17, 17).Center().Children(func() {
-			ui.Icon(c.Key("rail-theme-sun"), icons.Sun).Absolute().Left(0).Top(0).Size(17, 17).
-				TextColor(fg).AnimatePose(sunPose, glyphAnim)
-			ui.Icon(c.Key("rail-theme-moon"), icons.Moon).Absolute().Left(0).Top(0).Size(17, 17).
-				TextColor(fg).AnimatePose(moonPose, glyphAnim)
-		})
-	})
-	btn.OnClick(func() {
-		if isDark {
-			a.host.ChooseSkinStudioSystemTheme(mygo.ThemeLight)
-			return
-		}
-		a.host.ChooseSkinStudioSystemTheme(mygo.ThemeDark)
-	})
-}
-
 func (a *view) buildRailNotifyButton(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
 	unread := a.host.UnreadNotificationCount()
@@ -236,8 +199,8 @@ func (a *view) buildRailNotifyButton(c *ui.Context, p theme.Palette) {
 	})
 }
 
-func (a *view) railIconButton(c *ui.Context, key, label, tip string, icon *ui.SVG, active bool, p theme.Palette, onClick func()) {
-	kit.IconButton(c, p, kit.IconButtonSpec{
+func (a *view) railIconButton(c *ui.Context, key, label, tip string, icon *ui.SVG, active bool, p theme.Palette, onClick func()) ui.Element {
+	return kit.IconButton(c, p, kit.IconButtonSpec{
 		Key:      key,
 		Icon:     icon,
 		Label:    label,

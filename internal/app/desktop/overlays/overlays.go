@@ -21,6 +21,7 @@ func (a *view) toggleCmdK(c *ui.Context) {
 		return
 	}
 	a.CloseTransientPopovers()
+	a.SkinStudio.DialogOpen = false
 	a.Overlays.CmdKOpen = true
 	a.Overlays.CmdKQuery = ""
 	a.Overlays.CmdKPrevQuery = ""
@@ -160,17 +161,8 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			},
 		}, "git", "diff", "commit")
 	}
-	add(CmdKEntry{
-		ID: "act-skin-studio", Group: m.CmdKGroupPanel(), Title: m.SkinStudioTitle(), Subtitle: m.SkinStudioDesc(), Icon: icons.Palette,
-		Run: func(c *ui.Context) {
-			leaveStandalonePages()
-			if a.host.OpenSkinStudioPanel != nil {
-				a.host.OpenSkinStudioPanel(c)
-			}
-		},
-	}, "skin", "studio", "theme", "palette", "换肤", "皮肤")
 
-	// 去处：独立页面与设置总入口
+	// 去处：独立页面、换肤工坊与设置总入口
 	placesGroup := "去处"
 	add(CmdKEntry{
 		ID: "place-extensions", Group: placesGroup, Title: "扩展", Subtitle: "技能、连接器与插件市场", Icon: icons.Puzzle,
@@ -215,9 +207,18 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 		}
 	}
 	add(CmdKEntry{
+		ID: "act-skin-studio", Group: placesGroup, Title: m.SkinStudioTitle(), Subtitle: m.SkinStudioDesc(), Icon: icons.Palette,
+		Run: func(c *ui.Context) {
+			if a.host.OpenSkinStudio != nil {
+				a.host.OpenSkinStudio(c)
+			}
+		},
+	}, "skin", "studio", "theme", "palette", "换肤", "皮肤")
+	add(CmdKEntry{
 		ID: "place-settings", Group: placesGroup, Title: m.SettingsTitle(), Subtitle: kit.ShortcutLabel(","), Icon: icons.Settings,
 		Run: func(_ *ui.Context) {
 			a.CloseTransientPopovers()
+			a.SkinStudio.DialogOpen = false
 			a.Settings.SettingsOpen = true
 		},
 	}, "settings", "preferences", "设置")
@@ -287,6 +288,7 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			add(CmdKEntry{
 				ID: "set-" + string(sec.ID), Group: m.CmdKGroupSettings(), Title: m.CmdKSettingsPrefix(sec.Label(m)), Icon: sec.Icon,
 				Run: func(_ *ui.Context) {
+					a.SkinStudio.DialogOpen = false
 					a.Settings.SettingsSection = sec.ID
 					a.Settings.SettingsOpen = true
 				},

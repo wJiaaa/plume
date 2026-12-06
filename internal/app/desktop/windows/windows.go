@@ -66,8 +66,6 @@ func (a *view) panelStateForSave(open bool, width float32, tabs []*state.PanelTa
 			saved = state.SavedPanelTab{Kind: string(state.PanelGit), Dir: dir}
 		case state.PanelTerminal:
 			saved = state.SavedPanelTab{Kind: string(state.PanelTerminal), Dir: tab.Dir, CustomTitle: tab.CustomTitle}
-		case state.PanelSkinStudio:
-			saved = state.SavedPanelTab{Kind: string(state.PanelSkinStudio)}
 		default:
 			continue
 		}
@@ -221,9 +219,6 @@ func (a *view) restoreSessionPanelState(sessionID string) {
 			if a.host.StartTerminal != nil {
 				a.host.StartTerminal(tab)
 			}
-		case state.PanelSkinStudio:
-			a.Panels.NextPanelTabID++
-			tab = &state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: state.PanelSkinStudio}
 		}
 		if tab != nil {
 			restored = append(restored, tab)

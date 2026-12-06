@@ -204,17 +204,18 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 		TogglePanelKindShortcut: func(_ *ui.Context, kind state.PanelTabKind) { called["term"] = kind == state.PanelTerminal },
 		OpenFilesPanel:          func(*ui.Context) { called["files"] = true },
 		OpenGitPanel:            func(*ui.Context) { called["git"] = true },
-		OpenSkinStudioPanel:     func(*ui.Context) { called["skin"] = true },
+		OpenSkinStudio:          func(*ui.Context) { called["skin"] = true },
 		ProjectNameForSession:   func(session.Summary) string { return "" },
 	}
 	v := &view{App: a, host: h}
-	entries := v.cmdKEntries(locales.In("zh-Hans"), "")
+	m := locales.In("zh-Hans")
+	entries := v.cmdKEntries(m, "")
 	byID := map[string]CmdKEntry{}
 	for _, e := range entries {
 		byID[e.ID] = e
 	}
 
-	for _, id := range []string{"act-panel", "act-files-panel", "act-git-panel", "act-skin-studio"} {
+	for _, id := range []string{"act-panel", "act-files-panel", "act-git-panel"} {
 		e, ok := byID[id]
 		if !ok {
 			t.Fatalf("Cmd+K 缺少预期动作 %q", id)
@@ -227,9 +228,23 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 				id, a.AgentRuntime.SidebarNav.IsExtensions(), a.Overlays.ActivePluginRailPage)
 		}
 	}
+	skinEntry, ok := byID["act-skin-studio"]
+	if !ok {
+		t.Fatal("Cmd+K 缺少预期动作 act-skin-studio")
+	}
+	if skinEntry.Group != "去处" {
+		t.Fatalf("换肤工坊改为弹窗后应归入去处分组，实际=%q", skinEntry.Group)
+	}
+	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
+	a.Overlays.ActivePluginRailPage = "usage"
+	skinEntry.Run(nil)
+	if !a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "usage" {
+		t.Fatalf("打开换肤工坊弹窗不应强制离开当前独立页：ext=%v rail=%q",
+			a.AgentRuntime.SidebarNav.IsExtensions(), a.Overlays.ActivePluginRailPage)
+	}
 	for _, k := range []string{"term", "files", "git", "skin"} {
 		if !called[k] {
-			t.Fatalf("Cmd+K 动作 %q 未触发对应面板回调", k)
+			t.Fatalf("Cmd+K 动作 %q 未触发对应回调", k)
 		}
 	}
 }

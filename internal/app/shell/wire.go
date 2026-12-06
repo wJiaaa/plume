@@ -120,6 +120,8 @@ func (a *app) wireHosts() {
 		BuildFilesConfirmDialogs:             bindOverlay2(s, &a.panels.files, panelfiles.BuildFilesConfirmDialogs),
 		BuildFileCandidatesPopover:           bindOverlay2(s, &a.chat.filelink, chatfilelink.BuildFileCandidatesPopover),
 		BuildModelSwitchConfirmDialog:        bindOverlay2(s, &a.chat.modelmenu, chatmodelmenu.BuildModelSwitchConfirmDialog),
+		BuildSkinStudioQuickPopover:          bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioQuickPopover),
+		BuildSkinStudioOverlay:               bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioOverlay),
 		BuildSkinStudioDialogs:               bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioDialogs),
 		BuildSidebarHoverCard:                bindOverlay3(s, &a.sidebar.sessions, sidebarsess.BuildSidebarHoverCard),
 		BuildSidebarCarriedPill:              bind2(s, sidebarproj.BuildSidebarCarriedPill),
@@ -275,7 +277,7 @@ func (a *app) wireDesktopHosts() {
 		OpenScriptEditor:           bind2(s, setdialog.OpenScriptEditor),
 		OpenScriptsSettings:        bind1(s, setdialog.OpenScriptsSettings),
 		OpenSession:                a.sessions.OpenSession,
-		OpenSkinStudioPanel:        func(c *ui.Context) { panelskinstudio.OpenSkinStudioPanel(s, &a.panels.skinstudio, c) },
+		OpenSkinStudio:             func(c *ui.Context) { panelskinstudio.OpenSkinStudio(s, &a.panels.skinstudio, c) },
 		OpenTasksPanel:             func(c *ui.Context, id string) { panelframe.OpenTasksPanel(s, &a.panels.frame, c, id) },
 		OpenTracePanel:             func(c *ui.Context, sid string) { panelframe.OpenTracePanel(s, &a.panels.frame, c, sid) },
 		OpenURL:                    a.openURL,
@@ -311,7 +313,6 @@ func (a *app) wireDesktopHosts() {
 		BuildSinglePanelTabContent: func(c *ui.Context, tab *state.PanelTab, p theme.Palette, frozenW float32) {
 			panelframe.BuildSinglePanelTabContent(s, &a.panels.frame, c, tab, p, frozenW)
 		},
-		BuildSkinStudioDialogs:   bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioDialogs),
 		CleanupPanelTab:          bind1(s, panelframe.CleanupPanelTab),
 		ClearComposerDraft:       func(fn func(string)) { chatcomposer.ClearComposerDraft(s, &a.chat.composer, fn) },
 		DisposeSessionView:       a.sessions.DisposeSessionView,
@@ -320,8 +321,7 @@ func (a *app) wireDesktopHosts() {
 		ExpandComposerForSessionAsync: func(sid, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
 			return chatcomposer.ExpandComposerForSessionAsync(s, sid, raw, onDone)
 		},
-		HasSkinStudioDialog: bind0R(s, panelskinstudio.HasSkinStudioDialog),
-		LoadFilePreview:     func(st *state.PreviewPanelState) { panelpreview.LoadFilePreview(s, &a.panels.preview, st) },
+		LoadFilePreview: func(st *state.PreviewPanelState) { panelpreview.LoadFilePreview(s, &a.panels.preview, st) },
 		ModelForSession: func(sid string) (state.ComposerModel, bool) {
 			return chatmodelmenu.ModelForSession(s, &a.chat.modelmenu, sid)
 		},

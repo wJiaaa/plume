@@ -44,8 +44,7 @@ func TestRailNumericBadgeCapsAndHidesWhenActive(t *testing.T) {
 		ToggleCmdK:              func(*ui.Context) {},
 		UnreadNotificationCount: func() int { return 0 },
 		HasUpdateIndicator:      func() bool { return false },
-		EffectiveDarkTarget:     func(*ui.Context) bool { return false },
-		HasActiveStudioSkin:     func() bool { return false },
+		OpenSkinStudio:          func(*ui.Context) {},
 	}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)

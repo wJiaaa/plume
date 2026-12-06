@@ -96,7 +96,6 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 	}
 	for _, wantLabel := range []string{
 		m.AppAttachDialogTitle(),
-		m.SkinStudioTitle(),
 		m.PlanChipLabel(),
 		m.ChatContextUsageLabel(),
 		"Model Alpha",
@@ -105,6 +104,9 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 		if _, ok := swTester.Find(wantLabel); !ok && !swTester.HasText(wantLabel) {
 			t.Fatalf("独立会话窗应渲染完整工具栏控件 %q，实际文本=%v", wantLabel, swTester.Texts())
 		}
+	}
+	if _, ok := swTester.Find(m.SkinStudioTitle()); ok {
+		t.Fatalf("换肤工坊入口已迁至左侧活动栏，输入框工具栏不应再渲染 %q", m.SkinStudioTitle())
 	}
 
 	// 2. 460px 最小窗口宽度下自动分级退让，发送按钮必须完整留在输入框卡片内不溢出。

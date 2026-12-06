@@ -134,6 +134,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyComma) {
 		a.CloseTransientPopovers()
 		a.Overlays.CmdKOpen = false
+		a.SkinStudio.DialogOpen = false
 		a.Settings.SettingsOpen = true
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.Overlays.CmdKOpen && !a.Settings.SettingsOpen && !a.AgentRuntime.SidebarNav.IsExtensions() && !inPluginPage {

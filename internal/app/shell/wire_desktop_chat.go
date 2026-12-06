@@ -20,7 +20,6 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
-	panelskinstudio "plume/internal/app/panel/skinstudio"
 	panelterminal "plume/internal/app/panel/terminal"
 	setdialog "plume/internal/app/settings/dialog"
 	setproviders "plume/internal/app/settings/providers"
@@ -180,7 +179,6 @@ func (a *app) wireChatHosts() {
 			}
 			return roots
 		},
-		OpenSkinStudioPanel:      func(c *ui.Context) { panelskinstudio.OpenSkinStudioPanel(s, &a.panels.skinstudio, c) },
 		OpenGlobalScreenshot:     func() { shellbuiltin.OpenGlobalScreenshot(s) },
 		SelectSettingsProvider:   bind1(s, setproviders.SelectSettingsProvider),
 		OpenCommandsSettings:     bind0(s, setdialog.OpenCommandsSettings),

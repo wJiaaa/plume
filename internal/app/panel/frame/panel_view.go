@@ -17,7 +17,6 @@ import (
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
-	"plume/internal/app/panel/skinstudio"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 )
@@ -283,8 +282,6 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 		preview.BuildPreviewPane(a.App, a.host.Preview, c, tab, p)
 	case state.PanelGit:
 		git.BuildGitPane(a.App, a.host.Git, c, tab, p)
-	case state.PanelSkinStudio:
-		skinstudio.BuildSkinStudioPane(a.App, a.host.SkinStudio, c, tab, p)
 	case state.PanelReview:
 		preview.BuildReviewPane(a.App, a.host.Preview, c, tab, p)
 	case state.PanelPlan:

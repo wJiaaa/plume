@@ -34,31 +34,9 @@ func resetPreviewPopoutState(st *state.PreviewPanelState) {
 	st.NewWebView = nil
 }
 
-func (a *view) hasSkinStudioDialog() bool {
-	host := a.host.orEmpty()
-	if host.HasSkinStudioDialog != nil {
-		return host.HasSkinStudioDialog()
-	}
-	return host.Bridge != nil && host.Bridge.HasSkinStudioDialog != nil && host.Bridge.HasSkinStudioDialog()
-}
-
-func (a *view) buildSkinStudioDialogs(c *ui.Context, p theme.Palette) {
-	host := a.host.orEmpty()
-	if host.BuildSkinStudioDialogs != nil {
-		host.BuildSkinStudioDialogs(c, p)
-		return
-	}
-	if host.Overlays != nil && host.Overlays.Builders != nil && host.Overlays.Builders.BuildSkinStudioDialogs != nil {
-		host.Overlays.Builders.BuildSkinStudioDialogs(c, p)
-	}
-}
-
 // dispatchPanelWindowShortcuts 在独立面板弹出窗内派发已启用插件的全局快捷键（如弹出浏览器窗 ⌘T 新建标签页）。
 func (a *view) dispatchPanelWindowShortcuts(c *ui.Context, pw *state.PanelPopoutWindow) {
 	if a == nil || a.App == nil || c == nil || pw == nil || a.RT == nil || a.RT.Plugins == nil {
-		return
-	}
-	if pw.Tab != nil && pw.Tab.Kind == state.PanelSkinStudio && a.hasSkinStudioDialog() {
 		return
 	}
 	sid := pw.OwnerSessionID
@@ -68,13 +46,10 @@ func (a *view) dispatchPanelWindowShortcuts(c *ui.Context, pw *state.PanelPopout
 	a.RT.Plugins.HandleGlobalShortcut(c, sid)
 }
 
-// buildPanelWindowExtras 为独立面板弹出窗挂载换肤工坊模态框（经 Host 回调零跨域 import）及插件面板关闭确认浮层。
+// buildPanelWindowExtras 为独立面板弹出窗挂载插件面板关闭确认浮层。
 func (a *view) buildPanelWindowExtras(c *ui.Context, pw *state.PanelPopoutWindow, p theme.Palette, m locales.Messages) {
 	if a == nil || a.App == nil || c == nil || pw == nil {
 		return
-	}
-	if pw.Tab != nil && pw.Tab.Kind == state.PanelSkinStudio {
-		a.buildSkinStudioDialogs(c, p)
 	}
 	if a.RT != nil && a.RT.Plugins != nil {
 		a.RT.Plugins.BuildPanelTabOverlays(c, p, m)
