@@ -1,4 +1,4 @@
-// page_review.go 实现拉取请求底部的评论/批准/请求修改操作栏与确认弹窗（按 PR 隔离草稿、失败保草稿、防切 PR 串发）。
+// page_review.go 实现拉取请求底部的审查条与确认弹窗：对齐旧版通透底色、左轻操作（批准/请求修改）右主操作（发表评论）与按 PR 隔离草稿。
 package pullrequests
 
 import (
@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
@@ -50,57 +51,76 @@ func (p *Plugin) buildReviewComposerBar(c *ui.Context, pal theme.Palette, m loca
 	errText := d.errText
 	submitting := d.submitting
 
+	// 对齐旧版 .plume-pr-review：融合在 pal.Shell 底部，无厚重灰底与顶横线
 	ui.Column(c.Key("pr-review-bar-"+prKey)).Shrink(0).FillWidth().
-		Padding(theme.Space10, theme.Space16).Gap(theme.Space8).
-		Background(pal.Sidebar).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-		// 多行评论输入框：key 带 prKey 确保切 PR 时立即绑定对应 PR 的独立草稿槽，杜绝串草稿。
-		box := ui.Box(c.Key("pr-review-ta-box-"+prKey)).FillWidth().Height(68).Radius(pal.RBtn).
-			Background(pal.Input).Border(1, pal.LineSoft).Padding(theme.Space6, theme.Space10).Clip()
+		Padding(theme.Space4, theme.Space16, theme.Space12, theme.Space16).Gap(theme.Space6).
+		Background(pal.Shell).Children(func() {
+		if errText != "" {
+			ui.Text(c, errText).FontSize(theme.FontCaption).TextColor(pal.Danger).LineHeight(1.4)
+		}
+
+		// 多行评论输入框（key 带 prKey 确保切 PR 时独立绑定草稿槽）
+		box := ui.Box(c.Key("pr-review-ta-box-"+prKey)).FillWidth().Height(66).Radius(pal.RBtn).
+			Background(pal.Card).Padding(theme.Space8, theme.Space12).Clip()
+		borderCol := pal.LineSoft
+		if box.Hovered() {
+			borderCol = pal.Line
+		}
+		pal.HoverWith(box.Border(1, borderCol), motion.FieldFocus())
 		box.Children(func() {
 			ta := ui.TextAreaBase(c.Key("pr-review-ta-"+prKey), &d.body).Fill().
-				FontSize(theme.FontSmall).TextColor(pal.Ink).
-				Placeholder(m.PrReviewPlaceholder()).Label(m.PrReviewPlaceholder()).
-				ReadOnly(submitting).Disabled(submitting)
+				FontSize(theme.FontSmall).TextColor(pal.Ink).CaretColor(pal.Ink).
+				Placeholder(m.PrReviewPlaceholder()).PlaceholderColor(pal.InkFaint).
+				Label(m.PrReviewPlaceholder()).ReadOnly(submitting).Disabled(submitting).
+				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ta.OnTextKey(func(key ui.TextKey) bool {
+				if key.Key == ui.KeyEnter && (key.Mods == ui.Cmd || key.Mods == ui.Ctrl) {
+					p.requestReviewConfirm(c, m, pr, forge.ActionComment)
+					return true
+				}
+				return false
+			})
 			layout.ProtectInnerScroll(c, ta)
 		})
 
-		if errText != "" {
-			ui.Text(c, errText).FontSize(theme.FontLabel).TextColor(pal.Danger).LineHeight(1.4)
-		}
-
-		ui.Row(c.Key("pr-review-actions-" + prKey)).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Spacer(c)
+		// 按钮层级对齐旧版 ReviewBar：左「批准」「请求修改」（克制无框 subtle/ghost），右唯一主按钮「发表评论」
+		ui.Row(c.Key("pr-review-actions-" + prKey)).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 			action.Button(c, pal, action.ButtonSpec{
-				Key:      "pr-btn-comment-" + prKey,
-				Label:    m.PrActionComment(),
-				Icon:     icons.MessageSquare,
-				Tone:     action.ToneOutline,
+				Key:      "pr-btn-approve-" + prKey,
+				Label:    m.PrActionApprove(),
+				Icon:     icons.Check,
+				IconSize: 13,
+				Tone:     action.ToneGhost,
 				Size:     action.SizeSM,
 				Disabled: submitting,
 				OnClick: func() {
-					p.requestReviewConfirm(c, m, pr, forge.ActionComment)
+					p.requestReviewConfirm(c, m, pr, forge.ActionApprove)
 				},
 			})
 			action.Button(c, pal, action.ButtonSpec{
 				Key:      "pr-btn-reqchanges-" + prKey,
 				Label:    m.PrActionRequestChanges(),
-				Icon:     icons.XCircle,
-				Tone:     action.ToneDanger,
+				Tooltip:  m.PrRequestChangesTip(),
+				Icon:     icons.Close,
+				IconSize: 13,
+				Tone:     action.ToneGhost,
 				Size:     action.SizeSM,
 				Disabled: submitting,
 				OnClick: func() {
 					p.requestReviewConfirm(c, m, pr, forge.ActionRequestChanges)
 				},
 			})
+			ui.Spacer(c)
 			action.Button(c, pal, action.ButtonSpec{
-				Key:      "pr-btn-approve-" + prKey,
-				Label:    m.PrActionApprove(),
-				Icon:     icons.CheckCircle,
+				Key:      "pr-btn-comment-" + prKey,
+				Label:    m.PrActionPostComment(),
+				Icon:     icons.SendPlane,
+				IconSize: 13,
 				Tone:     action.TonePrimary,
 				Size:     action.SizeSM,
 				Disabled: submitting,
 				OnClick: func() {
-					p.requestReviewConfirm(c, m, pr, forge.ActionApprove)
+					p.requestReviewConfirm(c, m, pr, forge.ActionComment)
 				},
 			})
 		})
@@ -231,7 +251,6 @@ func (p *Plugin) executeReviewSubmission(c *ui.Context, m locales.Messages, sub 
 				p.notifyToast(m.PrSubmitFailed(err.Error()), true)
 			} else {
 				p.notifyToast(m.PrSubmitSuccess(sub.Number), false)
-				// 重新拉取该 PR 最新评论与状态
 				for _, item := range svc.Snapshot().Items {
 					if item.Key() == prKey {
 						p.loadPRDetailAsync(item, true)

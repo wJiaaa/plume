@@ -6225,6 +6225,105 @@
   "prSettingsVaultWarning": "当前 Vault 密钥不可读，已保护已有密文不被清空；修复后刷新即可恢复。",
   "prCmdOpenTitle": "打开拉取请求",
   "prCmdOpenSub": "浏览与审查已连接代码托管平台的拉取请求",
+  "prFilterAll": "全部",
+  "prFilterReviewing": "正在审查",
+  "prTabCode": "代码",
+  "prReload": "重新读取",
+  "prShowList": "显示列表",
+  "prFillWidth": "展开占满",
+  "prAllInBrowser": "在浏览器中查看全部",
+  "prSectionDescription": "描述",
+  "prMetaBranch": "分支",
+  "prMetaReviewers": "审查者",
+  "prMetaNoReviewers": "还没有人",
+  "prMetaComments": "评论",
+  "prMetaCommentCount": "{n} 条评论",
+  "@prMetaCommentCount": {
+    "description": "Comment count shown in pull request metadata.",
+    "placeholders": {
+      "n": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "prMetaFiles": "{n} 个文件",
+  "@prMetaFiles": {
+    "description": "Changed file count shown in pull request metadata and code tab.",
+    "placeholders": {
+      "n": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "prMetaStatus": "状态",
+  "prChecksFailedSummary": "{failed} 项失败 · 共 {total} 项",
+  "@prChecksFailedSummary": {
+    "description": "Summary of failed checks in pull request metadata.",
+    "placeholders": {
+      "failed": {
+        "type": "int",
+        "example": "1"
+      },
+      "total": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "prChecksRunningSummary": "{running} 项进行中 · 共 {total} 项",
+  "@prChecksRunningSummary": {
+    "description": "Summary of running checks in pull request metadata.",
+    "placeholders": {
+      "running": {
+        "type": "int",
+        "example": "1"
+      },
+      "total": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "prChecksPassedSummary": "{n} 项全部通过",
+  "@prChecksPassedSummary": {
+    "description": "Summary when all checks pass in pull request metadata.",
+    "placeholders": {
+      "n": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "prStateOpen": "开放中",
+  "prStateMerged": "已合并",
+  "prStateClosed": "已关闭",
+  "prStateDraft": "草稿",
+  "prStateConflicted": "有冲突，不能合并",
+  "prStateReviewable": "可供审查",
+  "prVerdictApproved": "已批准",
+  "prVerdictRequested": "待审查",
+  "prVerdictDismissed": "已忽略",
+  "prVerdictCommented": "已评论",
+  "prCheckPassed": "已通过",
+  "prCheckFailed": "失败",
+  "prCheckPending": "进行中",
+  "prActivityOpened": "{author} 打开了此 Pull Request",
+  "@prActivityOpened": {
+    "description": "Timeline event for opening a pull request.",
+    "placeholders": {
+      "author": {
+        "type": "String",
+        "example": "octocat"
+      }
+    }
+  },
+  "prActivityNoText": "（没有留下文字）",
+  "prEmptyAddAccount": "添加账号",
+  "prHostsSupported": "支持 GitHub、GitLab、Gitee、Gitea",
+  "prActionPostComment": "发表评论",
+  "prRequestChangesTip": "请求修改，需要写明理由",
   "backdropCardTitle": "首页背景与质感",
   "backdropImageLabel": "背景图片",
   "backdropUpload": "选择图片",

@@ -122,7 +122,7 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 		t.Fatalf("expected 1 rail page with badge 1, got %+v", pages)
 	}
 
-	// 2. 宽窗无头渲染：验证三分组、详情、diffstream 文件行均正确呈现
+	// 2. 宽窗无头渲染：验证三分组、摘要（描述+失败检查自动展开）、展开活动与切换代码 Tab 均正确呈现
 	pal := theme.Compute(false, ui.Hex("#339cff"), 0.5)
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.Root().Background(pal.Shell)
@@ -130,11 +130,32 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 	}, 1080, 720)
 	tester.Frame()
 
-	for _, want := range []string{"等你审查", "由我创建", "Fix deadlock", "Fix lock ordering.", "unit-test", "Looks close!", "lock.go"} {
+	for _, want := range []string{"等你审查", "由我创建", "Fix deadlock", "Fix lock ordering.", "unit-test"} {
 		if !tester.HasText(want) {
-			t.Fatalf("wide PR page missing %q, texts=%q", want, tester.Texts())
+			t.Fatalf("wide PR summary page missing %q, texts=%q", want, tester.Texts())
 		}
 	}
+	if err := tester.Click(msg.PrSectionActivity()); err != nil {
+		t.Fatalf("click activity disclosure failed: %v", err)
+	}
+	for range 20 {
+		tester.Advance(16 * time.Millisecond)
+		tester.Frame()
+	}
+	if !tester.HasText("Looks close!") {
+		t.Fatalf("expanded activity missing comment, texts=%q", tester.Texts())
+	}
+	if err := tester.Click(msg.PrTabCode()); err != nil {
+		t.Fatalf("click code tab failed: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("lock.go") {
+		t.Fatalf("code tab missing diff file, texts=%q", tester.Texts())
+	}
+	if err := tester.Click(msg.PrSectionSummary()); err != nil {
+		t.Fatalf("click summary tab failed: %v", err)
+	}
+	tester.Frame()
 
 	// 3. 按 PR 隔离草稿 + 请求修改空理由拦截 + 切 PR 防串发 + 失败保留草稿
 	p.requestReviewConfirm(nil, msg, pr10, forge.ActionRequestChanges)

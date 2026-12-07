@@ -173,12 +173,20 @@ func (c *githubClient) GetDetail(ctx context.Context, repoFull string, number in
 		State        string `json:"state"`
 		Draft        bool   `json:"draft"`
 		HTMLURL      string `json:"html_url"`
+		CreatedAt    string `json:"created_at"`
 		UpdatedAt    string `json:"updated_at"`
 		Additions    int    `json:"additions"`
 		Deletions    int    `json:"deletions"`
 		ChangedFiles int    `json:"changed_files"`
 		Comments     int    `json:"comments"`
-		User         struct {
+		Mergeable    *bool  `json:"mergeable"`
+		Labels       []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+		RequestedReviewers []struct {
+			Login string `json:"login"`
+		} `json:"requested_reviewers"`
+		User struct {
 			Login     string `json:"login"`
 			AvatarURL string `json:"avatar_url"`
 		} `json:"user"`
@@ -191,6 +199,20 @@ func (c *githubClient) GetDetail(ctx context.Context, repoFull string, number in
 	}
 
 	checks := c.fetchChecks(ctx, owner, repo, raw.Head.SHA)
+	labels := make([]string, 0, len(raw.Labels))
+	for _, lb := range raw.Labels {
+		if lb.Name != "" {
+			labels = append(labels, lb.Name)
+		}
+	}
+	mergeable := ""
+	if raw.Mergeable != nil {
+		if *raw.Mergeable {
+			mergeable = "MERGEABLE"
+		} else {
+			mergeable = "CONFLICTING"
+		}
+	}
 	det := PRDetail{
 		Summary: PRSummary{
 			AccountID: c.account.ID, AccountLabel: c.account.DisplayTitle(),
@@ -198,12 +220,18 @@ func (c *githubClient) GetDetail(ctx context.Context, repoFull string, number in
 			RepoFullName: owner + "/" + repo, Number: raw.Number, Title: raw.Title,
 			State: raw.State, Draft: raw.Draft, Author: raw.User.Login, AuthorAvatar: raw.User.AvatarURL,
 			HeadBranch: raw.Head.Ref, BaseBranch: raw.Base.Ref, HeadSHA: raw.Head.SHA,
-			WebURL: raw.HTMLURL, UpdatedAt: parseTimeFlexible(raw.UpdatedAt),
-			Checks: aggregateCheckState(checks), Additions: raw.Additions, Deletions: raw.Deletions,
+			WebURL: raw.HTMLURL, CreatedAt: parseTimeFlexible(raw.CreatedAt), UpdatedAt: parseTimeFlexible(raw.UpdatedAt),
+			Checks: aggregateCheckState(checks), Mergeable: mergeable, Labels: labels,
+			Additions: raw.Additions, Deletions: raw.Deletions,
 			ChangedFiles: raw.ChangedFiles, CommentCount: raw.Comments,
 		},
 		Body:   c.http.sanitizeString(raw.Body),
 		Checks: checks,
+	}
+	for _, rr := range raw.RequestedReviewers {
+		if rr.Login != "" {
+			det.Reviewers = append(det.Reviewers, PRReviewer{Login: rr.Login, State: "REQUESTED"})
+		}
 	}
 	if includeComments {
 		det.Comments = c.fetchComments(ctx, baseRepoURL, number)
