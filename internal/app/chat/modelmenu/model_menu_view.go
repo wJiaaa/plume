@@ -32,12 +32,9 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 
 	cache := a.ensureModelMenuCache()
 	targetPane := state.AnchorPane(a.App)
+	targetSID := a.paneSessionID(targetPane)
 	selectedIdx := a.modelIndexForPane(targetPane)
-	groups := cache.Groups
 	clashes := cache.Clashes
-	total := len(a.Models)
-	searchable := total >= modelMenuSearchFrom
-	houses := cache.Houses
 	starred := a.Prefs.StarredModels
 	if a.host.ProjectModelOverrideFor != nil {
 		if cwd := a.SessionCWD(state.AnchorSessionID(a.App)); cwd != "" {
@@ -46,7 +43,13 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 			}
 		}
 	}
-	allFavs := favouriteIndicesFromMap(cache.IndexMap, starred)
+	lock := a.sessionEngineLockFor(targetSID)
+	scope := a.scopeModelMenuForLock(cache, lock, starred)
+	groups := scope.groups
+	total := scope.allowedCount
+	searchable := total >= modelMenuSearchFrom
+	houses := scope.houses
+	allFavs := scope.allFavs
 	hasStarred := len(allFavs) > 0
 	railed := searchable && len(houses) >= 2
 
@@ -77,7 +80,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 
 	baseGroups := groups
 	if view != state.RailPickAll && view != state.RailPickFavourites {
-		baseGroups = cache.ByHouse[kit.ModelBrand(view)]
+		baseGroups = scope.byHouse[kit.ModelBrand(view)]
 	}
 	shown := a.filterModelGroups(baseGroups, a.Overlays.ModelMenuQuery)
 
@@ -140,6 +143,9 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 	if railed {
 		spec.Aside = func() { a.buildModelRail(c, houses, hasStarred, view, p) }
 	}
+	if notice := modelMenuLockNotice(m, lock, scope.hiddenCount); notice != "" {
+		spec.Footer = func() { buildModelMenuLockFooter(c, p, notice) }
+	}
 
 	pointerMoved := false
 	spec.OnCard = func(card ui.Element) {
@@ -194,7 +200,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 		}
 	}
 	spec.Body = func(_ ui.Element) {
-		if total == 0 {
+		if len(a.Models) == 0 {
 			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
 				Key: "model-menu-add-provider", Icon: icons.Plus, Title: m.ModelSettingsAddProvider(),
 				OnClick: func() {

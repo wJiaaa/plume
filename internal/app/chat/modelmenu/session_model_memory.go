@@ -259,6 +259,10 @@ func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
 	targetSID := a.paneSessionID(cp)
 	curIdx := a.modelIndexForSession(targetSID)
 	chosen := a.Models[index]
+	// 已有消息的会话禁止跨外部执行引擎切换，避免割裂黑盒引擎的原生会话与工具账本。
+	if !a.sessionEngineLockFor(targetSID).Allows(chosen) {
+		return
+	}
 	if curIdx != index && a.sessionIsConnectingOrRetrying(targetSID) {
 		a.Overlays.ModelSwitchConfirm = &state.ModelSwitchConfirmState{
 			SessionID: targetSID,
