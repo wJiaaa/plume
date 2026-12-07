@@ -83,5 +83,6 @@ func (a *view) hasSettingsChildOverlay() bool {
 		a.Overlays.RevertConfirm != nil ||
 		a.Overlays.RetryConfirm ||
 		a.Overlays.Lightbox != nil ||
-		a.Settings.ColorPickerKey != ""
+		a.Settings.ColorPickerKey != "" ||
+		a.Settings.StorageDatePickerOpen
 }

@@ -77,6 +77,7 @@ func (a *view) buildSettingsOverlay(c *ui.Context, p theme.Palette) {
 		a.deactivateExtSettings()
 		a.deactivatePluginsSettings()
 		a.Settings.ColorPickerKey = ""
+		a.Settings.StorageDatePickerOpen = false
 		if settingsPrewarmDue(c) {
 			// 关闭态复用退场的静态渲染路径：进度为 0 时遮罩与卡片都不绘制，这一帧只为排版并光栅化页面文字。
 			a.buildSettingsOverlayBody(c, p, track, progress, moving, windowWidth, windowHeight)

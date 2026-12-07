@@ -58,3 +58,100 @@ func TestParseDateRangeAndPickerPresets(t *testing.T) {
 		}
 	}
 }
+
+func TestDateRangePickerCalendarSelectionAndEscape(t *testing.T) {
+	now := time.Now().In(time.Local)
+	dStart := time.Date(now.Year(), now.Month(), 5, 0, 0, 0, 0, time.Local).Format("2006-01-02")
+	dEnd := time.Date(now.Year(), now.Month(), 12, 0, 0, 0, 0, time.Local).Format("2006-01-02")
+	dEarly := time.Date(now.Year(), now.Month(), 2, 0, 0, 0, 0, time.Local).Format("2006-01-02")
+
+	startVal, endVal := "", ""
+	open := false
+	changes := 0
+	p := theme.Compute(true, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Padding(16).Children(func() {
+			DateRangePicker(c, p, DateRangeSpec{
+				Key:        "dr-cal",
+				Start:      &startVal,
+				End:        &endVal,
+				StartLabel: "开始日期",
+				EndLabel:   "结束日期",
+				Open:       &open,
+				OnChange:   func() { changes++ },
+			})
+		})
+	}, 520, 480)
+	tester.SetDark(true)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	// 1. 点击开始日期日历触发钮打开弹层，依次点选起止日期自动完成区间并收起弹层。
+	if err := tester.Click("打开日历：开始日期"); err != nil {
+		t.Fatalf("点击日历触发钮失败：%v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if !open {
+		t.Fatal("点击日历触发钮后应打开日历弹层")
+	}
+
+	if err := tester.Click(dStart); err != nil {
+		t.Fatalf("点选开始日期 %s 失败：%v", dStart, err)
+	}
+	tester.Frame()
+	if startVal != dStart || !open {
+		t.Fatalf("点选开始日期后应写入 start 并保持弹层打开等待选结束：start=%q open=%v", startVal, open)
+	}
+
+	if err := tester.Click(dEnd); err != nil {
+		t.Fatalf("点选结束日期 %s 失败：%v", dEnd, err)
+	}
+	tester.Frame()
+	if endVal != dEnd || open {
+		t.Fatalf("点选结束日期后应写入 end 并自动收起弹层：end=%q open=%v", endVal, open)
+	}
+	if changes != 2 {
+		t.Fatalf("两次点选应触发 2 次 OnChange，got=%d", changes)
+	}
+
+	// 2. 点击结束日期日历触发钮并选择早于开始日期的天，应自动互换为合法闭区间。
+	if err := tester.Click("打开日历：结束日期"); err != nil {
+		t.Fatalf("打开结束日历失败：%v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if !open {
+		t.Fatal("点击结束日历触发钮后应打开弹层")
+	}
+	if err := tester.Click(dEarly); err != nil {
+		t.Fatalf("反序点选日期 %s 失败：%v", dEarly, err)
+	}
+	tester.Frame()
+	if startVal != dEarly || endVal != dStart || open {
+		t.Fatalf("反序选结束日期应自动互换并收起：start=%q(want %q) end=%q(want %q) open=%v",
+			startVal, dEarly, endVal, dStart, open)
+	}
+
+	// 3. 再次打开日历，测试清空与 Escape 关闭。
+	if err := tester.Click("打开日历：开始日期"); err != nil {
+		t.Fatalf("再次打开日历失败：%v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if err := tester.Click("清空"); err != nil {
+		t.Fatalf("点击清空失败：%v", err)
+	}
+	tester.Frame()
+	if startVal != "" || endVal != "" {
+		t.Fatalf("点击清空后起止日期应为空：start=%q end=%q", startVal, endVal)
+	}
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if open {
+		t.Fatal("按 Escape 应关闭日历弹层")
+	}
+}

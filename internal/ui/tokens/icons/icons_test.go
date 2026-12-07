@@ -13,7 +13,7 @@ func TestAllIconsParsedAndValid(t *testing.T) {
 		"Plus": Plus, "Minus": Minus, "Close": Close, "Check": Check, "CheckBold": CheckBold, "Search": Search,
 		"Copy": Copy, "Send": Send, "Stop": Stop, "Play": Play, "PlayOutline": PlayOutline,
 		"Pause": Pause, "PauseOutline": PauseOutline, "RotateCw": RotateCw, "CircleDashed": CircleDashed,
-		"ListTodo": ListTodo, "Settings": Settings,
+		"ListTodo": ListTodo, "Settings": Settings, "Calendar": Calendar,
 		"Sun": Sun, "Moon": Moon, "Globe": Globe, "Folder": Folder, "File": File,
 		"Files": Files, "FileDiff": FileDiff,
 		"GitBranch": GitBranch, "Terminal": Terminal, "ShieldCheck": ShieldCheck, "Eraser": Eraser,
