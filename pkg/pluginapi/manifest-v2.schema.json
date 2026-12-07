@@ -343,7 +343,7 @@
             "welcome_line", "composer_hint", "delete_note", "session_menu_item",
             "queue_action", "quote_action", "mentions", "tool_line", "skin",
             "reply_transform", "link_opener", "terminal_opener", "terminal_runner",
-            "rail_meter", "page_sidebar"
+            "native_settings", "rail_meter", "page_sidebar"
           ]
         },
         "id": { "$ref": "#/$defs/tagName" },

@@ -482,6 +482,12 @@ func TestWireV2ReadWriteAndBodyDecoders(t *testing.T) {
 	if ss, err := DecodeStateSyncBody(json.RawMessage(`{"scope":"settings","revision":2,"data":{"k":"v"}}`)); err != nil || ss.Scope != "settings" {
 		t.Fatalf("DecodeStateSyncBody failed: %+v err=%v", ss, err)
 	}
+	if ss, err := DecodeStateSyncBody(json.RawMessage(`{"scope":"locale","data":{"locale":"en"}}`)); err != nil || ss.Scope != StateScopeLocale {
+		t.Fatalf("DecodeStateSyncBody(locale) failed: %+v err=%v", ss, err)
+	}
+	if NormalizeLocale("zh-CN") != LocaleZhHans || NormalizeLocale("zh_Hant") != LocaleZhHans || NormalizeLocale("") != LocaleZhHans || NormalizeLocale("en-US") != LocaleEn || NormalizeLocale("ja") != LocaleEn {
+		t.Fatal("NormalizeLocale mismatch")
+	}
 	if up, err := DecodeUIPublishBody(json.RawMessage(`{"surfaceId":"surf-1","event":"refresh","payload":{"n":1}}`)); err != nil || up.Event != "refresh" {
 		t.Fatalf("DecodeUIPublishBody HTML event failed: %+v err=%v", up, err)
 	}

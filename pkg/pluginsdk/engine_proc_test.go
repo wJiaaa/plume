@@ -680,3 +680,45 @@ func TestEngineModelsCommandsTurnActionResetAndDiffEvents(t *testing.T) {
 		t.Fatalf("expected action=compact resetSession=true, got action=%q reset=%v", gotAction, gotReset)
 	}
 }
+
+func TestEngineProcStateBuffersEarlyEventsInFIFOOrder(t *testing.T) {
+	st := newEngineProcState()
+	st.dispatchProcEvent(pluginapi.ProcessStdioEvent{ProcID: "p-early", Kind: "stdout", Text: "v1.5.22\n"})
+	st.dispatchProcEvent(pluginapi.ProcessStdioEvent{ProcID: "p-early", Kind: "exit", ExitCode: 0})
+
+	var mu sync.Mutex
+	var got []string
+	earlyDone := make(chan struct{})
+	unsub := st.subscribeProc("p-early", func(ev pluginapi.ProcessStdioEvent) {
+		mu.Lock()
+		got = append(got, ev.Kind+":"+ev.Text)
+		done := len(got) == 2
+		mu.Unlock()
+		if done {
+			close(earlyDone)
+		}
+	})
+	defer unsub()
+
+	waitChan(t, earlyDone, "early stdout+exit replay")
+	mu.Lock()
+	if len(got) != 2 || got[0] != "stdout:v1.5.22\n" || got[1] != "exit:" {
+		mu.Unlock()
+		t.Fatalf("expected early stdout+exit replayed in FIFO order, got %v", got)
+	}
+	mu.Unlock()
+
+	// 早到事件超限时仍保留终态 exit 不丢失。
+	for i := 0; i < maxEarlyProcEvents+10; i++ {
+		st.dispatchProcEvent(pluginapi.ProcessStdioEvent{ProcID: "p-cap", Kind: "stdout", Text: "x"})
+	}
+	st.dispatchProcEvent(pluginapi.ProcessStdioEvent{ProcID: "p-cap", Kind: "exit", ExitCode: 0})
+	sawExitCh := make(chan struct{})
+	unsubCap := st.subscribeProc("p-cap", func(ev pluginapi.ProcessStdioEvent) {
+		if ev.Kind == "exit" {
+			close(sawExitCh)
+		}
+	})
+	defer unsubCap()
+	waitChan(t, sawExitCh, "terminal exit event preserved when early buffer is capped")
+}

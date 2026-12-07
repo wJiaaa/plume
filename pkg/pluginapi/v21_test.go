@@ -297,14 +297,35 @@ func TestV21EngineDecodersValidAndInvalid(t *testing.T) {
 		}
 	}
 
-	// 3. engine.turn_steer 请求与响应
-	if sr, err := DecodeEngineTurnSteerRequest(json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"focus on tests"}`)); err != nil || sr.Text != "focus on tests" {
+	// 3. engine.turn_steer 请求与响应（含可选 permissionMode / readOnly）
+	if sr, err := DecodeEngineTurnSteerRequest(json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"focus on tests"}`)); err != nil || sr.Text != "focus on tests" || sr.PermissionMode != "" || sr.ReadOnly != nil {
 		t.Fatalf("DecodeEngineTurnSteerRequest failed: %+v err=%v", sr, err)
+	}
+	if sr, err := DecodeEngineTurnSteerRequest(json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"switch mode","permissionMode":"plan","readOnly":true}`)); err != nil || sr.PermissionMode != "plan" || sr.ReadOnly == nil || !*sr.ReadOnly {
+		t.Fatalf("DecodeEngineTurnSteerRequest with permissionMode/readOnly=true failed: %+v err=%v", sr, err)
+	}
+	if sr, err := DecodeEngineTurnSteerRequest(json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"allow edits","permissionMode":"default","readOnly":false}`)); err != nil || sr.PermissionMode != "default" || sr.ReadOnly == nil || *sr.ReadOnly {
+		t.Fatalf("DecodeEngineTurnSteerRequest with readOnly=false failed: %+v err=%v", sr, err)
+	}
+	steerEncoded, err := json.Marshal(EngineTurnSteerRequest{
+		TurnID: "t-1", SessionID: "s-1", EngineID: "demo-engine", Text: "go",
+		PermissionMode: "accept_edits", ReadOnly: BoolPtr(false),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sr, err := DecodeEngineTurnSteerRequest(steerEncoded); err != nil || sr.PermissionMode != "accept_edits" || sr.ReadOnly == nil || *sr.ReadOnly {
+		t.Fatalf("EngineTurnSteerRequest roundtrip failed: %+v err=%v", sr, err)
 	}
 	for _, bad := range []string{
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":""}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine"}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","extra":1}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","permissionMode":"bad\nmode"}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","permissionMode":"` + strings.Repeat("p", 65) + `"}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","permissionMode":123}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","readOnly":"true"}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","readOnly":null}`,
 	} {
 		if _, err := DecodeEngineTurnSteerRequest(json.RawMessage(bad)); err == nil {
 			t.Fatalf("expected error for bad engine.turn_steer request: %s", bad)

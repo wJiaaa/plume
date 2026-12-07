@@ -160,6 +160,7 @@ const (
 	UISlotLinkOpener         UISlotKind = "link_opener"
 	UISlotTerminalOpener     UISlotKind = "terminal_opener"
 	UISlotTerminalRunner     UISlotKind = "terminal_runner"
+	UISlotNativeSettings     UISlotKind = "native_settings"
 	UISlotRailMeter          UISlotKind = "rail_meter"
 	UISlotPageSidebar        UISlotKind = "page_sidebar"
 )
@@ -174,7 +175,7 @@ func ValidUISlotKind(k UISlotKind) bool {
 		UISlotWelcomeLine, UISlotComposerHint, UISlotDeleteNote, UISlotSessionMenuItem,
 		UISlotQueueAction, UISlotQuoteAction, UISlotMentions, UISlotToolLine, UISlotSkin,
 		UISlotReplyTransform, UISlotLinkOpener, UISlotTerminalOpener, UISlotTerminalRunner,
-		UISlotRailMeter, UISlotPageSidebar:
+		UISlotNativeSettings, UISlotRailMeter, UISlotPageSidebar:
 		return true
 	default:
 		return false

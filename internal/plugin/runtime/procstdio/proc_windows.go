@@ -6,6 +6,7 @@ package procstdio
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -69,11 +70,21 @@ type osProcHandle struct {
 	closed bool
 }
 
-func configureProcAttr(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: winCreateNoWindow,
+func init() {
+	setWindowsRawCmdLine = func(cmd *exec.Cmd, cmdLine string) {
+		if cmd.SysProcAttr == nil {
+			cmd.SysProcAttr = &syscall.SysProcAttr{}
+		}
+		cmd.SysProcAttr.CmdLine = cmdLine
 	}
+}
+
+func configureProcAttr(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags = winCreateNoWindow
 }
 
 // attachProcTree 在进程启动后创建匿名 Job Object（配置 KILL_ON_JOB_CLOSE）并绑定子进程。
@@ -185,7 +196,7 @@ func terminateProcessTree(
 		handle.terminateAndClose()
 	}
 	if pid > 0 {
-		killCmd := exec.Command("taskkill.exe", "/PID", strconv.Itoa(pid), "/T", "/F")
+		killCmd := exec.Command(windowsSystem32Binary(os.Getenv("SystemRoot"), "taskkill.exe"), "/PID", strconv.Itoa(pid), "/T", "/F")
 		killCmd.SysProcAttr = &syscall.SysProcAttr{
 			HideWindow:    true,
 			CreationFlags: winCreateNoWindow,

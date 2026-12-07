@@ -15,6 +15,14 @@ type Host struct {
 	peer *peer
 }
 
+// Locale 返回当前宿主解析后的界面语言（zh-Hans 或 en），供插件界面与错误文案按语言渲染。
+func (h *Host) Locale() string {
+	if h == nil || h.peer == nil || h.peer.server == nil {
+		return pluginapi.LocaleZhHans
+	}
+	return h.peer.server.Locale()
+}
+
 // Capability 经 capability.request 向宿主 CapabilityRouter 发起受控能力请求。
 func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, action, callID, sessionID string, payload json.RawMessage) (pluginapi.CapabilityResult, error) {
 	if h == nil || h.peer == nil {
@@ -52,8 +60,11 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode capability request")
 	}
 	budgetMs := defaultCapabilityBudget
-	if capability == pluginapi.CapHumanRequest {
+	switch capability {
+	case pluginapi.CapHumanRequest:
 		budgetMs = defaultHumanRequestBudget
+	case pluginapi.CapApprovalRequest:
+		budgetMs = defaultApprovalRequestBudget
 	}
 	respBody, err := h.peer.sendRequest(ctx, pluginapi.OpCapabilityRequest, reqBody, budgetMs)
 	if err != nil {
@@ -79,7 +90,7 @@ func (h *Host) ToolProgress(ctx context.Context, progress pluginapi.ToolProgress
 	if _, err := pluginapi.DecodeToolProgress(raw); err != nil {
 		return err
 	}
-	return h.peer.sendNotify(pluginapi.OpToolProgress, raw, false)
+	return h.peer.sendNotifyWait(ctx, pluginapi.OpToolProgress, raw)
 }
 
 // EngineTurnEvent 向宿主发送 v2.1 engine.turn_event 外部引擎回合流式事件通知。
@@ -102,7 +113,7 @@ func (h *Host) EngineTurnEvent(ctx context.Context, ev pluginapi.EngineTurnEvent
 	if _, err := pluginapi.DecodeEngineTurnEvent(raw); err != nil {
 		return err
 	}
-	return h.peer.sendNotify(pluginapi.OpEngineTurnEvent, raw, false)
+	return h.peer.sendNotifyWait(ctx, pluginapi.OpEngineTurnEvent, raw)
 }
 
 // PublishUI 向宿主发送 ui.publish 通知（原生轻槽位文档快照或 HTML 视图增量事件）。
@@ -125,7 +136,7 @@ func (h *Host) PublishUI(ctx context.Context, body pluginapi.UIPublishBody) erro
 	if _, err := pluginapi.DecodeUIPublishBody(raw); err != nil {
 		return err
 	}
-	return h.peer.sendNotify(pluginapi.OpUIPublish, raw, false)
+	return h.peer.sendNotifyWait(ctx, pluginapi.OpUIPublish, raw)
 }
 
 // PublishDocument 校验并发布一份 v2 原生轻槽位声明式文档快照。

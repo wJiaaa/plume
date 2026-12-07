@@ -126,22 +126,72 @@ func (r *Router) runSandboxedCommand(
 	})
 }
 
+func normalizeHumanOptions(raw json.RawMessage) (json.RawMessage, int, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, 0, false
+	}
+	var strOpts []string
+	if json.Unmarshal(trimmed, &strOpts) == nil {
+		type askOpt struct {
+			Label string `json:"label"`
+		}
+		opts := make([]askOpt, 0, len(strOpts))
+		for _, s := range strOpts {
+			if lbl := strings.TrimSpace(s); lbl != "" {
+				opts = append(opts, askOpt{Label: lbl})
+			}
+		}
+		if encoded, err := json.Marshal(opts); err == nil {
+			return encoded, len(opts), true
+		}
+		return raw, len(opts), false
+	}
+	var objOpts []struct {
+		Label string `json:"label"`
+	}
+	if json.Unmarshal(trimmed, &objOpts) == nil {
+		count := 0
+		for _, opt := range objOpts {
+			if strings.TrimSpace(opt.Label) != "" {
+				count++
+			}
+		}
+		return raw, count, false
+	}
+	var rawList []json.RawMessage
+	if json.Unmarshal(trimmed, &rawList) == nil {
+		return raw, len(rawList), false
+	}
+	return raw, 0, false
+}
+
 func applyHumanPayloadReply(out *humanRespResult, raw json.RawMessage) {
 	var obj struct {
 		Answer   any  `json:"answer"`
+		Skipped  bool `json:"skipped"`
 		Declined bool `json:"declined"`
 		Expired  bool `json:"expired"`
 	}
 	if json.Unmarshal(raw, &obj) == nil {
+		if obj.Skipped {
+			out.Skipped = true
+		}
 		if obj.Declined {
 			out.Declined = true
 		}
 		if obj.Expired {
 			out.Expired = true
 		}
+		if out.Skipped || out.Declined || out.Expired {
+			return
+		}
 		switch v := obj.Answer.(type) {
 		case string:
 			out.Answer = v
+			if v != "" {
+				out.Answers = []string{v}
+			}
 			return
 		case []any:
 			parts := make([]string, 0, len(v))
@@ -150,16 +200,22 @@ func applyHumanPayloadReply(out *humanRespResult, raw json.RawMessage) {
 					parts = append(parts, s)
 				}
 			}
-			out.Answer = strings.Join(parts, ", ")
+			if len(parts) > 0 {
+				out.Answers = parts
+				out.Answer = strings.Join(parts, ", ")
+			}
 			return
 		}
 	}
 	var str string
 	if json.Unmarshal(raw, &str) == nil {
 		out.Answer = str
+		if str != "" {
+			out.Answers = []string{str}
+		}
 		return
 	}
-	if !out.Declined && !out.Expired {
+	if !out.Declined && !out.Expired && !out.Skipped {
 		out.Answer = string(raw)
 	}
 }

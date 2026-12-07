@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"sync"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -286,4 +287,85 @@ func (p *peer) handleEngineTurnCancel(env pluginapi.Envelope, draining bool) err
 		}
 	}()
 	return nil
+}
+
+type activeTurnEntry struct {
+	engineID string
+	cancel   context.CancelFunc
+}
+
+type engineProcState struct {
+	mu           sync.Mutex
+	activeTurns  map[string]activeTurnEntry
+	nextListener uint64
+	procBuckets  map[string]*procEventBucket
+	earlyOrder   []string
+	closed       bool
+	stopCh       <-chan struct{}
+	wg           *sync.WaitGroup
+}
+
+func newEngineProcState() *engineProcState {
+	return &engineProcState{
+		activeTurns: make(map[string]activeTurnEntry),
+		procBuckets: make(map[string]*procEventBucket),
+	}
+}
+
+func (st *engineProcState) bindLifecycle(stopCh <-chan struct{}, wg *sync.WaitGroup) {
+	st.mu.Lock()
+	st.stopCh = stopCh
+	st.wg = wg
+	st.mu.Unlock()
+}
+
+func (st *engineProcState) isStopped() bool {
+	if st.stopCh == nil {
+		return false
+	}
+	select {
+	case <-st.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+func (st *engineProcState) close() {
+	st.mu.Lock()
+	st.closed = true
+	st.earlyOrder = nil
+	for procID, bucket := range st.procBuckets {
+		bucket.clearPending()
+		if !bucket.draining {
+			delete(st.procBuckets, procID)
+		}
+	}
+	st.mu.Unlock()
+}
+
+func (st *engineProcState) registerTurn(turnID, engineID string, cancel context.CancelFunc) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, exists := st.activeTurns[turnID]; exists {
+		return false
+	}
+	st.activeTurns[turnID] = activeTurnEntry{engineID: engineID, cancel: cancel}
+	return true
+}
+
+func (st *engineProcState) unregisterTurn(turnID string) {
+	st.mu.Lock()
+	delete(st.activeTurns, turnID)
+	st.mu.Unlock()
+}
+
+func (st *engineProcState) cancelTurn(turnID string) (string, bool) {
+	st.mu.Lock()
+	entry, ok := st.activeTurns[turnID]
+	st.mu.Unlock()
+	if ok && entry.cancel != nil {
+		entry.cancel()
+	}
+	return entry.engineID, ok
 }

@@ -59,6 +59,9 @@ type SessionEventHandler func(context.Context, pluginapi.SessionEventBody) error
 // StateSyncHandler 处理宿主推送的 settings/store/sessionStore 状态同步通知（state.sync）。
 type StateSyncHandler func(context.Context, pluginapi.StateSyncBody) error
 
+// LocaleChangeHandler 处理宿主界面语言切换通知（state.sync scope="locale"）。
+type LocaleChangeHandler func(context.Context, string, *Host) error
+
 // UIMountHandler 处理视图或原生轻槽位挂载通知/请求（ui.mount）。
 type UIMountHandler func(context.Context, pluginapi.UIMountRequest, *Host) error
 
@@ -102,11 +105,13 @@ type Server struct {
 	engines          map[string]EngineHandler
 	onSessionEvent   SessionEventHandler
 	onStateSync      StateSyncHandler
+	onLocaleChanged  LocaleChangeHandler
 	onUIMount        UIMountHandler
 	onUIUnmount      UIUnmountHandler
 	onUIRPC          UIRPCHandler
 	onUIAction       UIActionHandler
 
+	locale        atomic.Value
 	droppedEvents atomic.Uint64
 }
 
@@ -116,7 +121,7 @@ func New(identity pluginapi.Identity) *Server {
 	if identity.API == (pluginapi.VersionRange{}) {
 		identity.API = pluginapi.V2_1Range
 	}
-	return &Server{
+	srv := &Server{
 		identity:            identity,
 		toolConcurrency:     pluginapi.DefaultToolConcurrency,
 		syncHookConcurrency: defaultSyncHookConcurrency,
@@ -132,6 +137,8 @@ func New(identity pluginapi.Identity) *Server {
 		services:            make(map[string]ServiceHandler),
 		engines:             make(map[string]EngineHandler),
 	}
+	srv.locale.Store(pluginapi.NormalizeLocale(os.Getenv(pluginapi.EnvPluginLocale)))
+	return srv
 }
 
 // NewV2 是 New 的显式 v2 语义别名，便于按 v2 文档示例构造服务端。

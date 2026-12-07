@@ -153,7 +153,13 @@ func (tc *ToolContext) EmitOutput(chunk string) {
 // Approve 请求人工审批；按 Order 执行 tool.approve 洋葱链（plume.approval 默认 order=1000），
 // 并强校验提权与写 Plume 数据目录硬不变量、原 Reason/Detail 不可隐藏不变量及永久授权名单。
 func (tc *ToolContext) Approve(ctx context.Context, req ApprovalRequest) (bool, error) {
-	return tc.approveWithHooks(ctx, req)
+	dec, err := tc.ApproveDecision(ctx, req)
+	return dec == DecisionAllowOnce || dec == DecisionAlwaysAllow, err
+}
+
+// ApproveDecision 请求人工审批并返回最终裁决（deny / allow_once / always_allow），完整保留洋葱钩子与安全不变量。
+func (tc *ToolContext) ApproveDecision(ctx context.Context, req ApprovalRequest) (ApprovalDecision, error) {
+	return tc.approveDecisionWithHooks(ctx, req)
 }
 
 // ToolMetadataProvider 由工具按需实现，声明所属插件、内置身份与行为类别，用于确定性工具排序与提示词点名。

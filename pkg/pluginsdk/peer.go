@@ -43,7 +43,7 @@ type peer struct {
 }
 
 func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
-	sctx, cancel := context.WithCancel(parent)
+	sctx, rawCancel := context.WithCancel(parent)
 	server.mu.RLock()
 	toolLimit := server.toolConcurrency
 	syncLimit := server.syncHookConcurrency
@@ -54,12 +54,17 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 		server:          server,
 		v21:             newEngineProcState(),
 		sessionCtx:      sctx,
-		cancelSession:   cancel,
 		activeInbound:   make(map[string]context.CancelFunc),
 		pendingOutbound: make(map[string]chan outboundResponse),
 		tombstones:      newTombstoneRing(),
 		shutdownDone:    make(chan struct{}),
 	}
+	// cancelSession 同步取消会话上下文并关闭 v21 异步事件分发，确保发生在 Serve 的 businessWG.Wait 之前且零竞态。
+	p.cancelSession = func() {
+		rawCancel()
+		p.v21.close()
+	}
+	p.v21.bindLifecycle(sctx.Done(), &p.businessWG)
 	p.limits[channelControl] = maxControlHandlers
 	p.limits[channelTool] = toolLimit
 	p.limits[channelSyncHook] = syncLimit

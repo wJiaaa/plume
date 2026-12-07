@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -111,21 +112,6 @@ func (p *peer) cancelOutbound(reqID string) {
 	}, true, nil)
 }
 
-func (p *peer) sendNotify(op pluginapi.Op, body json.RawMessage, control bool) error {
-	p.mu.Lock()
-	ready := p.handshaked && !p.draining
-	p.mu.Unlock()
-	if !ready {
-		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin session is not ready")
-	}
-	return p.writer.enqueue(pluginapi.Envelope{
-		V:    pluginapi.ProtocolVersion,
-		Kind: pluginapi.KindNotify,
-		Op:   op,
-		Body: body,
-	}, control, nil)
-}
-
 func (p *peer) sendOK(id string, body json.RawMessage, control bool, flushCh chan struct{}) error {
 	return p.writer.enqueue(pluginapi.Envelope{
 		V:    pluginapi.ProtocolVersion,
@@ -221,4 +207,182 @@ func remainingBudgetMs(ctx context.Context, defaultMs int) int {
 		ms = pluginapi.MaxTimeoutMs
 	}
 	return ms
+}
+
+const (
+	maxEarlyProcBuckets = 64
+	maxEarlyProcEvents  = 256
+)
+
+type procEventBucket struct {
+	listeners map[uint64]func(pluginapi.ProcessStdioEvent)
+	pending   []pluginapi.ProcessStdioEvent
+	head      int
+	draining  bool
+	hadSub    bool
+}
+
+func (b *procEventBucket) pendingLen() int { return len(b.pending) - b.head }
+
+func (b *procEventBucket) clearPending() {
+	b.pending = nil
+	b.head = 0
+}
+
+func (b *procEventBucket) popPending() pluginapi.ProcessStdioEvent {
+	ev := b.pending[b.head]
+	b.pending[b.head] = pluginapi.ProcessStdioEvent{}
+	b.head++
+	if b.head == len(b.pending) {
+		b.clearPending()
+	} else if b.head >= 64 && b.head*2 >= len(b.pending) {
+		n := copy(b.pending, b.pending[b.head:])
+		clear(b.pending[n:])
+		b.pending = b.pending[:n]
+		b.head = 0
+	}
+	return ev
+}
+
+func (st *engineProcState) removeEarlyOrderLocked(procID string) {
+	for i, id := range st.earlyOrder {
+		if id == procID {
+			copy(st.earlyOrder[i:], st.earlyOrder[i+1:])
+			st.earlyOrder[len(st.earlyOrder)-1] = ""
+			st.earlyOrder = st.earlyOrder[:len(st.earlyOrder)-1]
+			return
+		}
+	}
+}
+
+func (st *engineProcState) startDrainLocked(procID string, bucket *procEventBucket) {
+	if st.closed || st.isStopped() || bucket.draining || bucket.pendingLen() == 0 || len(bucket.listeners) == 0 {
+		return
+	}
+	bucket.draining = true
+	if st.wg != nil {
+		st.wg.Add(1)
+	}
+	go st.drainProcBucket(procID, bucket)
+}
+
+func (st *engineProcState) subscribeProc(procID string, fn func(pluginapi.ProcessStdioEvent)) func() {
+	st.mu.Lock()
+	if st.closed || st.isStopped() {
+		st.mu.Unlock()
+		return func() {}
+	}
+	st.nextListener++
+	id := st.nextListener
+	bucket := st.procBuckets[procID]
+	if bucket == nil {
+		bucket = &procEventBucket{listeners: make(map[uint64]func(pluginapi.ProcessStdioEvent))}
+		st.procBuckets[procID] = bucket
+	} else if !bucket.hadSub {
+		st.removeEarlyOrderLocked(procID)
+	}
+	bucket.listeners[id] = fn
+	bucket.hadSub = true
+	// 异步启动单 procID 保序投递协程，确保 OnEvent 先返回 unsub 且回调内调用 Host.Capability 绝不阻塞 runReadLoop。
+	st.startDrainLocked(procID, bucket)
+	st.mu.Unlock()
+
+	return func() {
+		st.mu.Lock()
+		if cur := st.procBuckets[procID]; cur != nil {
+			delete(cur.listeners, id)
+			if len(cur.listeners) == 0 && !cur.draining {
+				cur.clearPending()
+				delete(st.procBuckets, procID)
+				st.removeEarlyOrderLocked(procID)
+			}
+		}
+		st.mu.Unlock()
+	}
+}
+
+func (st *engineProcState) dispatchProcEvent(ev pluginapi.ProcessStdioEvent) {
+	st.mu.Lock()
+	if st.closed || st.isStopped() {
+		st.mu.Unlock()
+		return
+	}
+	bucket := st.procBuckets[ev.ProcID]
+	if bucket == nil {
+		bucket = &procEventBucket{listeners: make(map[uint64]func(pluginapi.ProcessStdioEvent))}
+		st.procBuckets[ev.ProcID] = bucket
+		st.earlyOrder = append(st.earlyOrder, ev.ProcID)
+		for len(st.earlyOrder) > maxEarlyProcBuckets {
+			oldest := st.earlyOrder[0]
+			st.earlyOrder = st.earlyOrder[1:]
+			if b := st.procBuckets[oldest]; b != nil && !b.hadSub && !b.draining {
+				delete(st.procBuckets, oldest)
+			}
+		}
+	}
+	if !bucket.hadSub {
+		if len(bucket.pending) < maxEarlyProcEvents {
+			bucket.pending = append(bucket.pending, ev)
+		} else if ev.Kind == "exit" || ev.Kind == "error" {
+			bucket.pending[len(bucket.pending)-1] = ev
+		}
+		st.mu.Unlock()
+		return
+	}
+	if len(bucket.listeners) == 0 {
+		if !bucket.draining {
+			delete(st.procBuckets, ev.ProcID)
+		}
+		st.mu.Unlock()
+		return
+	}
+	bucket.pending = append(bucket.pending, ev)
+	st.startDrainLocked(ev.ProcID, bucket)
+	st.mu.Unlock()
+}
+
+func (st *engineProcState) drainProcBucket(procID string, bucket *procEventBucket) {
+	if st.wg != nil {
+		defer st.wg.Done()
+	}
+	for {
+		st.mu.Lock()
+		if st.closed || st.isStopped() || bucket.pendingLen() == 0 || len(bucket.listeners) == 0 {
+			if st.closed || st.isStopped() || len(bucket.listeners) == 0 {
+				bucket.clearPending()
+			}
+			bucket.draining = false
+			if (st.closed || st.isStopped() || len(bucket.listeners) == 0) && bucket.hadSub && st.procBuckets[procID] == bucket {
+				delete(st.procBuckets, procID)
+			}
+			st.mu.Unlock()
+			return
+		}
+		ev := bucket.popPending()
+		ids := make([]uint64, 0, len(bucket.listeners))
+		for id := range bucket.listeners {
+			ids = append(ids, id)
+		}
+		if len(ids) > 1 {
+			sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		}
+		st.mu.Unlock()
+
+		for _, id := range ids {
+			st.mu.Lock()
+			if st.closed || st.isStopped() {
+				st.mu.Unlock()
+				break
+			}
+			fn, ok := bucket.listeners[id]
+			st.mu.Unlock()
+			if !ok {
+				continue
+			}
+			func() {
+				defer func() { _ = recover() }()
+				fn(ev)
+			}()
+		}
+	}
 }

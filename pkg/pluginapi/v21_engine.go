@@ -94,10 +94,12 @@ type EngineTurnRequest struct {
 
 // EngineTurnSteerRequest 是宿主向运行中回合追加指令的 engine.turn_steer 请求载荷。
 type EngineTurnSteerRequest struct {
-	TurnID    string `json:"turnId"`
-	SessionID string `json:"sessionId"`
-	EngineID  string `json:"engineId"`
-	Text      string `json:"text"`
+	TurnID         string `json:"turnId"`
+	SessionID      string `json:"sessionId"`
+	EngineID       string `json:"engineId"`
+	Text           string `json:"text"`
+	PermissionMode string `json:"permissionMode,omitempty"`
+	ReadOnly       *bool  `json:"readOnly,omitempty"`
 }
 
 // EngineTurnSteerResponse 是插件对 engine.turn_steer 请求的受理响应载荷。

@@ -262,6 +262,8 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return "提交结果"
 	case "bg_delivery":
 		return "后台命令结束"
+	case "guardian_review":
+		return "自动审批审查"
 	default:
 		if strings.HasPrefix(name, "mcp__") {
 			return m.ToolVerbMCPCall()

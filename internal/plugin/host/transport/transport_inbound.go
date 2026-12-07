@@ -165,12 +165,24 @@ func (t *HostTransport) execCapabilityRequest(ctx context.Context, raw json.RawM
 	if t.cb.CapabilityRouter == nil {
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "capability router not configured")
 	}
+	capCtx := ctx
 	if req.CallID != "" {
 		if turnEntry := t.beginEngineTurnCap(req.CallID); turnEntry != nil {
 			defer t.endEngineTurnCap(turnEntry)
+			if turnEntry.turnCtx != nil {
+				var capCancel context.CancelFunc
+				capCtx, capCancel = context.WithCancel(ctx)
+				defer capCancel()
+				if turnEntry.turnCtx.Err() != nil {
+					capCancel()
+				} else {
+					stop := context.AfterFunc(turnEntry.turnCtx, capCancel)
+					defer stop()
+				}
+			}
 		}
 	}
-	data, err := t.cb.CapabilityRouter.Invoke(ctx, capgate.Request{
+	data, err := t.cb.CapabilityRouter.Invoke(capCtx, capgate.Request{
 		Caller:     t.callerIdentity(),
 		Capability: req.Capability,
 		Action:     req.Action,
@@ -179,7 +191,7 @@ func (t *HostTransport) execCapabilityRequest(ctx context.Context, raw json.RawM
 		Payload:    req.Payload,
 	})
 	if err != nil {
-		return nil, mapInboundErr(ctx, err)
+		return nil, mapInboundErr(capCtx, err)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		data = json.RawMessage(`{}`)

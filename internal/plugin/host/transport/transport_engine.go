@@ -83,11 +83,14 @@ func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.Engin
 	t.nextHostSeq++
 	reqID := pluginapi.FormatRequestID('h', t.nextHostSeq)
 	respCh := make(chan hostCallResult, 1)
+	turnCtx, turnCancel := context.WithCancel(ctx)
 	entry := &activeEngineTurn{
-		reqID:     reqID,
-		sessionID: req.SessionID,
-		onEvent:   onEvent,
-		renewCh:   make(chan struct{}, 1),
+		reqID:      reqID,
+		sessionID:  req.SessionID,
+		onEvent:    onEvent,
+		renewCh:    make(chan struct{}, 1),
+		turnCtx:    turnCtx,
+		turnCancel: turnCancel,
 	}
 	t.pending[reqID] = respCh
 	t.engineTurns[req.TurnID] = entry
@@ -102,6 +105,7 @@ func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.Engin
 		Body:      raw,
 	}
 	if enqErr := t.writer.enqueue(env, false); enqErr != nil {
+		turnCancel()
 		closedNow, termErr := t.cleanupFailedEngineTurnSend(reqID, req.TurnID, entry)
 		t.sendReqMu.Unlock()
 		if closedNow {
@@ -112,6 +116,7 @@ func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.Engin
 	t.sendReqMu.Unlock()
 
 	defer func() {
+		turnCancel()
 		t.mu.Lock()
 		if t.engineTurns[req.TurnID] == entry {
 			delete(t.engineTurns, req.TurnID)
@@ -119,7 +124,7 @@ func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.Engin
 		t.mu.Unlock()
 	}()
 
-	return t.awaitEngineTurnResult(ctx, reqID, req.TurnID, req.SessionID, respCh, entry.renewCh, idleDur, hardDur)
+	return t.awaitEngineTurnResult(ctx, reqID, req.TurnID, req.SessionID, respCh, entry.renewCh, turnCancel, idleDur, hardDur)
 }
 
 func (t *HostTransport) cleanupFailedEngineTurnSend(reqID, turnID string, entry *activeEngineTurn) (bool, *pluginapi.Error) {
@@ -142,6 +147,7 @@ func (t *HostTransport) awaitEngineTurnResult(
 	sessionID string,
 	respCh <-chan hostCallResult,
 	renewCh <-chan struct{},
+	turnCancel context.CancelFunc,
 	idleDur time.Duration,
 	hardDur time.Duration,
 ) (pluginapi.EngineTurnResult, error) {
@@ -151,6 +157,9 @@ func (t *HostTransport) awaitEngineTurnResult(
 	defer hardTimer.Stop()
 
 	abortTurn := func(reason string) {
+		if turnCancel != nil {
+			turnCancel()
+		}
 		// 尽力通知插件取消当前回合；连接已断开或队列满时忽略发送错误，外层随即返回错误。
 		_ = t.CancelEngineTurn(pluginapi.EngineTurnCancelBody{
 			TurnID:    turnID,

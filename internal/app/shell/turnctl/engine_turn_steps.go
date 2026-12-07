@@ -5,10 +5,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"log"
 	"strings"
 	"time"
 
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
 type engineToolAcc struct {
@@ -107,23 +110,103 @@ func (acc *engineTurnAcc) findPendingToolLocked(id string) *engineToolAcc {
 	return nil
 }
 
-func (acc *engineTurnAcc) flushCompletedPendingStepsLocked(ctx context.Context) {
-	for len(acc.pendingSteps) > 0 && acc.pendingSteps[0].allToolsDone() {
-		snap := acc.pendingSteps[0]
-		acc.pendingSteps = acc.pendingSteps[1:]
-		_, _, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+type savedStepSeq struct {
+	stepIdx int
+	seq     int
+}
+
+func (acc *engineTurnAcc) makeStepSavedPostFn(saved []savedStepSeq) func() {
+	if len(saved) == 0 || acc.cb.OnStepSaved == nil {
+		return nil
+	}
+	cb := acc.cb.OnStepSaved
+	return func() {
+		for _, s := range saved {
+			cb(s.stepIdx, s.seq)
+		}
 	}
 }
 
-func (acc *engineTurnAcc) flushAllPendingStepsLocked(ctx context.Context) error {
-	var firstErr error
+func (acc *engineTurnAcc) flushCompletedPendingStepsLocked(ctx context.Context) func() {
+	var saved []savedStepSeq
+	for len(acc.pendingSteps) > 0 && acc.pendingSteps[0].allToolsDone() {
+		snap := acc.pendingSteps[0]
+		acc.pendingSteps = acc.pendingSteps[1:]
+		if _, savedSeq, _ := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil); savedSeq >= 0 {
+			saved = append(saved, savedStepSeq{stepIdx: snap.stepIdx, seq: savedSeq})
+		}
+	}
+	return acc.makeStepSavedPostFn(saved)
+}
+
+func (acc *engineTurnAcc) flushAllPendingStepsLocked(ctx context.Context) (func(), error) {
+	var (
+		firstErr error
+		saved    []savedStepSeq
+	)
 	for _, snap := range acc.pendingSteps {
-		if _, _, err := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil); err != nil && firstErr == nil {
+		_, savedSeq, err := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+		if savedSeq >= 0 {
+			saved = append(saved, savedStepSeq{stepIdx: snap.stepIdx, seq: savedSeq})
+		}
+		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	acc.pendingSteps = nil
-	return firstErr
+	return acc.makeStepSavedPostFn(saved), firstErr
+}
+
+// applyCompactionEventLocked 处理外部引擎回合中途发出的自动压缩事件：更新上下文估算、持久化 CompactionRun 并回传回调闭包。
+func (acc *engineTurnAcc) applyCompactionEventLocked(ctx context.Context, ev EngineTurnEvent) func() {
+	nowMs := time.Now().UnixMilli()
+	status := "done"
+	errText := ""
+	if ev.IsError {
+		status = "failed"
+		errText = strings.TrimSpace(ev.Text)
+	}
+	run := session.CompactionRun{
+		ID:       fmt.Sprintf("cmp-engine-%d-%d", nowMs, engineTurnSeq.Add(1)),
+		At:       nowMs,
+		AfterSeq: acc.lastReplySeq,
+		Manual:   false,
+		Status:   status,
+		Via:      "engine",
+		Error:    errText,
+	}
+	var estPtr *session.ContextEstimate
+	if ev.UsedTokens > 0 || ev.WindowTokens > 0 {
+		est := mergeEngineContextEstimate(acc.lastEstimate, ev.UsedTokens, ev.WindowTokens)
+		est.At = nowMs
+		est.Compacted = !ev.IsError
+		acc.lastEstimate = &est
+		cp := est
+		estPtr = &cp
+	}
+	if acc.store != nil && acc.sessionID != "" {
+		if err := acc.store.UpdateContext(context.WithoutCancel(ctx), acc.sessionID, func(cur *session.ContextRecord) {
+			cur.Runs = append(cur.Runs, run)
+			if estPtr != nil {
+				if estPtr.WindowTokens == 0 && cur.Estimate != nil && cur.Estimate.WindowTokens > 0 {
+					estPtr.WindowTokens = cur.Estimate.WindowTokens
+				}
+				cp := *estPtr
+				cur.Estimate = &cp
+			}
+		}); err != nil {
+			log.Printf("plume: persist mid-turn engine compaction for %q failed: %v", acc.sessionID, err)
+		} else if estPtr != nil {
+			cp := *estPtr
+			acc.lastEstimate = &cp
+		}
+	}
+	return func() {
+		if estPtr != nil {
+			callIf(acc.cb.OnContextEstimate, *estPtr)
+		}
+		callIf(acc.cb.OnCompaction, run)
+	}
 }
 
 func (acc *engineTurnAcc) persistStepSnapLocked(
@@ -186,4 +269,55 @@ func combinePostFns(first, second func()) func() {
 		first()
 		second()
 	}
+}
+
+// acceptSteer 在持有 acc.sem 期间顺序落盘已受理的外部引擎插话消息：
+// 若当前步已有输出且存在 OnSteered 回调，先收口旧步再落盘插话并返回回调闭包（OnStepSaved -> OnSteered -> OnStepStart）；
+// 否则仅按序落盘用户消息，交由调用方插在流式占位气泡之前。
+func (acc *engineTurnAcc) acceptSteer(ctx context.Context, store *session.Store, sessionID string, item session.QueueItem) (handled bool, userSeq int, postFn func()) {
+	acc.sem <- struct{}{}
+	if !acc.finished && acc.hasContentLocked() && acc.cb.OnSteered != nil {
+		snap := acc.takeStepSnapLocked()
+		acc.stepIdx++
+		acc.startedAt = time.Now().UnixMilli()
+		nextStep := acc.stepIdx
+		savedSeq := -1
+		if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
+			_, savedSeq, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+		} else {
+			acc.pendingSteps = append(acc.pendingSteps, snap)
+		}
+		userSeq = persistSteeredEngineUserMessage(ctx, store, sessionID, item)
+		<-acc.sem
+		onStepSaved, onSteered, onStepStart := acc.cb.OnStepSaved, acc.cb.OnSteered, acc.cb.OnStepStart
+		return true, userSeq, func() {
+			if savedSeq >= 0 {
+				callIf2(onStepSaved, snap.stepIdx, savedSeq)
+			}
+			onSteered(item, userSeq)
+			callIf2(onStepStart, nextStep, -1)
+		}
+	}
+	userSeq = persistSteeredEngineUserMessage(ctx, store, sessionID, item)
+	<-acc.sem
+	return false, userSeq, nil
+}
+
+func persistSteeredEngineUserMessage(ctx context.Context, store *session.Store, sessionID string, item session.QueueItem) int {
+	if store == nil || sessionID == "" {
+		return -1
+	}
+	msg := llm.Message{
+		Role:        llm.RoleUser,
+		Content:     []llm.Content{{Type: "text", Text: item.Text}},
+		DisplayText: item.DisplayText,
+		Timestamp:   time.Now().UnixMilli(),
+		Steered:     true,
+	}
+	seq, err := store.AppendReturningSeq(context.WithoutCancel(ctx), sessionID, msg)
+	if err != nil {
+		log.Printf("plume: persist steered engine message for %q failed: %v", sessionID, err)
+		return -1
+	}
+	return seq
 }

@@ -375,3 +375,24 @@ func IsSafeRelativePath(p string) bool {
 	}
 	return true
 }
+
+const (
+	// EnvPluginLocale 是宿主向外部插件子进程传递初始解析后界面语言的环境变量名。
+	EnvPluginLocale = "PLUME_LOCALE"
+	// LocaleZhHans 表示简体中文界面语言。
+	LocaleZhHans = "zh-Hans"
+	// LocaleEn 表示英文界面语言。
+	LocaleEn = "en"
+	// StateScopeLocale 是 state.sync 用于广播宿主界面语言变更的作用域标识。
+	StateScopeLocale = "locale"
+)
+
+// NormalizeLocale 将任意 BCP-47 语言标签收敛为 Plume 支持的两种界面语言（zh-Hans 或 en）；
+// 空字符串回落为 zh-Hans，中文变体收敛为 zh-Hans，其余非中文标签统一收敛为 en。
+func NormalizeLocale(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "_", "-")))
+	if s == "" || s == "zh" || strings.HasPrefix(s, "zh-") {
+		return LocaleZhHans
+	}
+	return LocaleEn
+}

@@ -152,7 +152,10 @@ func prepareSpawn(req SpawnRequest, dataDir string) (*preparedSpawn, error) {
 	if prep.tempDir != "" {
 		scratchDirs = append(scratchDirs, prep.tempDir)
 	}
-	cmd := buildPlatformExecCmd(resolved.Path, req.Args, mode, resolvedCwd, dataDir, scratchDirs)
+	cmd, err := buildPlatformExecCmd(resolved.Path, req.Args, mode, resolvedCwd, dataDir, scratchDirs)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Dir = resolvedCwd
 	cmd.Env = envSlice
 	configureProcAttr(cmd)
@@ -216,20 +219,33 @@ func createPrivateDir(pattern string) (string, error) {
 	return workspace.Canonical(dir), nil
 }
 
-func buildPlatformExecCmd(binaryPath string, args []string, mode, resolvedCwd, dataDir string, scratchDirs []string) *exec.Cmd {
-	if mode == SandboxModeNone || runtime.GOOS != "darwin" {
-		return exec.Command(binaryPath, args...)
+func buildPlatformExecCmd(binaryPath string, args []string, mode, resolvedCwd, dataDir string, scratchDirs []string) (*exec.Cmd, error) {
+	return buildPlatformExecCmdForOS(runtime.GOOS, os.Getenv("SystemRoot"), binaryPath, args, mode, resolvedCwd, dataDir, scratchDirs)
+}
+
+func buildPlatformExecCmdForOS(goos, systemRoot, binaryPath string, args []string, mode, resolvedCwd, dataDir string, scratchDirs []string) (*exec.Cmd, error) {
+	if goos == "windows" && isWindowsBatchPath(binaryPath) {
+		cmdExe, cmdLine, err := buildWindowsCmdLine(systemRoot, binaryPath, args)
+		if err != nil {
+			return nil, err
+		}
+		cmd := exec.Command(cmdExe)
+		setWindowsRawCmdLine(cmd, cmdLine)
+		return cmd, nil
+	}
+	if mode == SandboxModeNone || goos != "darwin" {
+		return exec.Command(binaryPath, args...), nil
 	}
 	sbPath, ok := sandbox.ProbeSeatbelt()
 	if !ok {
-		return exec.Command(binaryPath, args...)
+		return exec.Command(binaryPath, args...), nil
 	}
 	sbMode := sandbox.ModeWorkspaceWrite
 	if mode == SandboxModeReadOnly {
 		sbMode = sandbox.ModeReadOnly
 	}
 	policy := sandbox.Policy{Mode: sbMode, WorkspaceRoot: resolvedCwd, DataDir: dataDir, ScratchDirs: scratchDirs}
-	return exec.Command(sbPath, append(append(sandbox.SeatbeltArgs(policy), binaryPath), args...)...)
+	return exec.Command(sbPath, append(append(sandbox.SeatbeltArgs(policy), binaryPath), args...)...), nil
 }
 
 // isDangerousEnvKey 大小写不敏感判断环境变量键是否属于高危注入键（LD_*/DYLD_* 及解释器/路径覆盖键）。

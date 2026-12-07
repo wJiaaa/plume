@@ -234,8 +234,14 @@ type ExecResult struct {
 type ApproveRequest struct {
 	Title       string          `json:"title"`
 	Description string          `json:"description,omitempty"`
+	Reason      string          `json:"reason,omitempty"`
 	Action      string          `json:"action,omitempty"`
 	Risk        string          `json:"risk,omitempty"`
+	AllowAlways bool            `json:"allowAlways,omitempty"`
+	Subject     string          `json:"subject,omitempty"`
+	DiffPath    string          `json:"diffPath,omitempty"`
+	DiffOld     string          `json:"diffOld,omitempty"`
+	DiffNew     string          `json:"diffNew,omitempty"`
 	Details     json.RawMessage `json:"details,omitempty"`
 }
 
@@ -248,19 +254,24 @@ type ApproveResult struct {
 
 // AskHumanRequest 描述非审批人工提问请求（human.request）。
 type AskHumanRequest struct {
-	Question    string   `json:"question"`
-	Placeholder string   `json:"placeholder,omitempty"`
-	Options     []string `json:"options,omitempty"`
-	Multiline   bool     `json:"multiline,omitempty"`
-	ActionURL   string   `json:"actionUrl,omitempty"`
-	ActionLabel string   `json:"actionLabel,omitempty"`
+	Question         string   `json:"question"`
+	Placeholder      string   `json:"placeholder,omitempty"`
+	Options          []string `json:"options,omitempty"`
+	SelectionMode    string   `json:"selectionMode,omitempty"`
+	AllowCustomInput bool     `json:"allowCustomInput,omitempty"`
+	AllowSkip        bool     `json:"allowSkip,omitempty"`
+	Multiline        bool     `json:"multiline,omitempty"`
+	ActionURL        string   `json:"actionUrl,omitempty"`
+	ActionLabel      string   `json:"actionLabel,omitempty"`
 }
 
 // AskHumanResult 是人工提问通道返回的用户回答。
 type AskHumanResult struct {
-	Answered bool   `json:"answered"`
-	Answer   string `json:"answer,omitempty"`
-	Declined bool   `json:"declined,omitempty"`
+	Answered bool     `json:"answered"`
+	Answer   string   `json:"answer,omitempty"`
+	Answers  []string `json:"answers,omitempty"`
+	Declined bool     `json:"declined,omitempty"`
+	Skipped  bool     `json:"skipped,omitempty"`
 }
 
 // FetchRequest 描述经宿主网络代理发起的 HTTP(S) 请求（net.fetch）。

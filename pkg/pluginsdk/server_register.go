@@ -346,3 +346,35 @@ func (s *Server) listResourceSchemes() []string {
 	sort.Strings(schemes)
 	return schemes
 }
+
+// Locale 返回当前宿主解析后的界面语言（zh-Hans 或 en）。
+func (s *Server) Locale() string {
+	if s == nil {
+		return pluginapi.LocaleZhHans
+	}
+	if v, ok := s.locale.Load().(string); ok && v != "" {
+		return v
+	}
+	return pluginapi.LocaleZhHans
+}
+
+func (s *Server) setLocale(raw string) bool {
+	if s == nil {
+		return false
+	}
+	next := pluginapi.NormalizeLocale(raw)
+	prev := s.Locale()
+	s.locale.Store(next)
+	return prev != next
+}
+
+// OnLocaleChanged 注册宿主界面语言切换回调（state.sync scope="locale"）。
+func (s *Server) OnLocaleChanged(fn LocaleChangeHandler) error {
+	return s.registerOnce("locale change handler", fn == nil, func() bool {
+		if s.onLocaleChanged != nil {
+			return false
+		}
+		s.onLocaleChanged = fn
+		return true
+	})
+}

@@ -4,25 +4,28 @@ package pluginsdk
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
-	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 const (
-	maxWriterFrames           = 128
-	maxWriterBytes            = 4 * 1024 * 1024 // 4 MiB
-	reservedControlFrames     = 32
-	reservedControlBytes      = 1024 * 1024 // 1 MiB
-	maxNormalWriterFrames     = maxWriterFrames - reservedControlFrames
-	maxNormalWriterBytes      = maxWriterBytes - reservedControlBytes
-	maxOutboundInflight       = 64
-	tombstoneCapacity         = 128
-	defaultCapabilityBudget   = 10000
-	defaultHumanRequestBudget = pluginapi.MaxTimeoutMs
+	maxWriterFrames               = 1024
+	maxWriterBytes                = 8 * 1024 * 1024 // 8 MiB
+	reservedControlFrames         = 32
+	reservedControlBytes          = 1024 * 1024 // 1 MiB
+	maxNormalWriterFrames         = maxWriterFrames - reservedControlFrames
+	maxNormalWriterBytes          = maxWriterBytes - reservedControlBytes
+	defaultWriterBackpressureWait = 2 * time.Second
+	maxOutboundInflight           = 64
+	tombstoneCapacity             = 128
+	defaultCapabilityBudget       = 10000
+	defaultHumanRequestBudget     = pluginapi.MaxTimeoutMs
+	defaultApprovalRequestBudget  = pluginapi.MaxTimeoutMs
 
 	defaultSyncHookConcurrency = 4
 	defaultUIEventConcurrency  = 8
@@ -134,13 +137,14 @@ type queuedFrame struct {
 	flushed chan struct{}
 }
 
-// boundedWriter 是唯一串行写协程，维护严格单一 FIFO（<=128 帧且 <=4 MiB）。
+// boundedWriter 是唯一串行写协程，维护严格单一 FIFO（<=1024 帧且 <=8 MiB）。
 // 控制帧享有独立的预留容量预算（32 帧 / 1 MiB），绝不重排已入队帧的落线顺序。
 type boundedWriter struct {
 	out io.Writer
 
 	mu           sync.Mutex
 	cond         *sync.Cond
+	spaceCh      chan struct{}
 	queue        []queuedFrame
 	totalBytes   int
 	normalFrames int
@@ -162,44 +166,129 @@ func newBoundedWriter(out io.Writer, onWriteError func(error)) *boundedWriter {
 	return w
 }
 
-func (w *boundedWriter) enqueue(env pluginapi.Envelope, control bool, flushCh chan struct{}) error {
-	raw, err := pluginapi.EncodeFrame(env)
-	if err != nil {
-		return err
+func (w *boundedWriter) closedErrLocked() error {
+	if w.writeErr != nil {
+		return w.writeErr
 	}
-	frame := make([]byte, len(raw)+1)
-	copy(frame, raw)
-	frame[len(raw)] = '\n'
+	return pluginapi.NewError(pluginapi.CodeProcessExited, "transport closed")
+}
 
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed {
-		if w.writeErr != nil {
-			return w.writeErr
-		}
-		return pluginapi.NewError(pluginapi.CodeProcessExited, "transport closed")
-	}
-
-	if len(w.queue)+1 > maxWriterFrames || w.totalBytes+len(frame) > maxWriterBytes {
+func (w *boundedWriter) canFitLocked(frameLen int, control bool) error {
+	if len(w.queue)+1 > maxWriterFrames || w.totalBytes+frameLen > maxWriterBytes {
 		return pluginapi.NewError(pluginapi.CodeBusy, "outbound frame queue is full")
 	}
+	if !control && (w.normalFrames+1 > maxNormalWriterFrames || w.normalBytes+frameLen > maxNormalWriterBytes) {
+		return pluginapi.NewError(pluginapi.CodeBusy, "outbound business frame queue is full")
+	}
+	return nil
+}
+
+func (w *boundedWriter) pushLocked(frame []byte, control bool, flushCh chan struct{}) {
 	if !control {
-		if w.normalFrames+1 > maxNormalWriterFrames || w.normalBytes+len(frame) > maxNormalWriterBytes {
-			return pluginapi.NewError(pluginapi.CodeBusy, "outbound business frame queue is full")
-		}
 		w.normalFrames++
 		w.normalBytes += len(frame)
 	}
 	w.queue = append(w.queue, queuedFrame{data: frame, control: control, flushed: flushCh})
 	w.totalBytes += len(frame)
 	w.cond.Signal()
+}
+
+func (w *boundedWriter) notifySpaceLocked() {
+	if w.spaceCh != nil {
+		close(w.spaceCh)
+		w.spaceCh = nil
+	}
+}
+
+func encodeLineFrame(env pluginapi.Envelope) ([]byte, error) {
+	raw, err := pluginapi.EncodeFrame(env)
+	if err != nil {
+		return nil, err
+	}
+	frame := make([]byte, len(raw)+1)
+	copy(frame, raw)
+	frame[len(raw)] = '\n'
+	return frame, nil
+}
+
+func (w *boundedWriter) enqueue(env pluginapi.Envelope, control bool, flushCh chan struct{}) error {
+	frame, err := encodeLineFrame(env)
+	if err != nil {
+		return err
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return w.closedErrLocked()
+	}
+	if err := w.canFitLocked(len(frame), control); err != nil {
+		return err
+	}
+	w.pushLocked(frame, control, flushCh)
 	return nil
+}
+
+// enqueueWait 在普通业务队列瞬时满载时短暂等待排空，始终尊重 ctx、会话关闭信号与最大等待上限，不阻塞控制帧。
+func (w *boundedWriter) enqueueWait(ctx context.Context, stopCh <-chan struct{}, env pluginapi.Envelope, maxWait time.Duration) error {
+	frame, err := encodeLineFrame(env)
+	if err != nil {
+		return err
+	}
+	var ctxDone <-chan struct{}
+	if ctx != nil {
+		ctxDone = ctx.Done()
+	}
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for {
+		w.mu.Lock()
+		if w.closed {
+			err := w.closedErrLocked()
+			w.mu.Unlock()
+			return err
+		}
+		if err := w.canFitLocked(len(frame), false); err == nil {
+			w.pushLocked(frame, false, nil)
+			w.mu.Unlock()
+			return nil
+		} else if maxWait <= 0 || len(frame) > maxNormalWriterBytes {
+			w.mu.Unlock()
+			return err
+		}
+		if w.spaceCh == nil {
+			w.spaceCh = make(chan struct{})
+		}
+		waitCh := w.spaceCh
+		w.mu.Unlock()
+
+		if timer == nil {
+			timer = time.NewTimer(maxWait)
+		}
+		select {
+		case <-waitCh:
+		case <-stopCh:
+			return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin session closed")
+		case <-ctxDone:
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "outbound write deadline exceeded")
+			}
+			return pluginapi.NewError(pluginapi.CodeCancelled, "outbound write cancelled")
+		case <-timer.C:
+			return pluginapi.NewError(pluginapi.CodeBusy, "outbound business frame queue is full")
+		}
+	}
 }
 
 func (w *boundedWriter) close() {
 	w.mu.Lock()
 	if !w.closed {
 		w.closed = true
+		w.notifySpaceLocked()
 		w.cond.Broadcast()
 	}
 	w.mu.Unlock()
@@ -224,6 +313,7 @@ func (w *boundedWriter) loop() {
 			w.normalFrames--
 			w.normalBytes -= len(item.data)
 		}
+		w.notifySpaceLocked()
 		w.mu.Unlock()
 
 		n, err := w.out.Write(item.data)
@@ -246,6 +336,7 @@ func (w *boundedWriter) loop() {
 			w.totalBytes = 0
 			w.normalFrames = 0
 			w.normalBytes = 0
+			w.notifySpaceLocked()
 			w.cond.Broadcast()
 			w.mu.Unlock()
 			if w.onWriteError != nil {
@@ -261,101 +352,34 @@ type outboundResponse struct {
 	err  *pluginapi.Error
 }
 
-type activeTurnEntry struct {
-	engineID string
-	cancel   context.CancelFunc
+func (p *peer) sendNotify(op pluginapi.Op, body json.RawMessage, control bool) error {
+	p.mu.Lock()
+	ready := p.handshaked && !p.draining
+	p.mu.Unlock()
+	if !ready {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin session is not ready")
+	}
+	return p.writer.enqueue(pluginapi.Envelope{
+		V:    pluginapi.ProtocolVersion,
+		Kind: pluginapi.KindNotify,
+		Op:   op,
+		Body: body,
+	}, control, nil)
 }
 
-type engineProcState struct {
-	mu            sync.Mutex
-	activeTurns   map[string]activeTurnEntry
-	nextListener  uint64
-	procListeners map[string]map[uint64]func(pluginapi.ProcessStdioEvent)
-}
-
-func newEngineProcState() *engineProcState {
-	return &engineProcState{
-		activeTurns:   make(map[string]activeTurnEntry),
-		procListeners: make(map[string]map[uint64]func(pluginapi.ProcessStdioEvent)),
+func (p *peer) sendNotifyWait(ctx context.Context, op pluginapi.Op, body json.RawMessage) error {
+	p.mu.Lock()
+	ready := p.handshaked && !p.draining
+	p.mu.Unlock()
+	if !ready {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin session is not ready")
 	}
-}
-
-func (st *engineProcState) registerTurn(turnID, engineID string, cancel context.CancelFunc) bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if _, exists := st.activeTurns[turnID]; exists {
-		return false
-	}
-	st.activeTurns[turnID] = activeTurnEntry{engineID: engineID, cancel: cancel}
-	return true
-}
-
-func (st *engineProcState) unregisterTurn(turnID string) {
-	st.mu.Lock()
-	delete(st.activeTurns, turnID)
-	st.mu.Unlock()
-}
-
-func (st *engineProcState) cancelTurn(turnID string) (string, bool) {
-	st.mu.Lock()
-	entry, ok := st.activeTurns[turnID]
-	st.mu.Unlock()
-	if ok && entry.cancel != nil {
-		entry.cancel()
-	}
-	return entry.engineID, ok
-}
-
-func (st *engineProcState) subscribeProc(procID string, fn func(pluginapi.ProcessStdioEvent)) func() {
-	st.mu.Lock()
-	st.nextListener++
-	id := st.nextListener
-	bucket := st.procListeners[procID]
-	if bucket == nil {
-		bucket = make(map[uint64]func(pluginapi.ProcessStdioEvent))
-		st.procListeners[procID] = bucket
-	}
-	bucket[id] = fn
-	st.mu.Unlock()
-
-	return func() {
-		st.mu.Lock()
-		if cur := st.procListeners[procID]; cur != nil {
-			delete(cur, id)
-			if len(cur) == 0 {
-				delete(st.procListeners, procID)
-			}
-		}
-		st.mu.Unlock()
-	}
-}
-
-func (st *engineProcState) dispatchProcEvent(ev pluginapi.ProcessStdioEvent) {
-	st.mu.Lock()
-	bucket := st.procListeners[ev.ProcID]
-	if len(bucket) == 0 {
-		st.mu.Unlock()
-		return
-	}
-	ids := make([]uint64, 0, len(bucket))
-	for id := range bucket {
-		ids = append(ids, id)
-	}
-	if len(ids) > 1 {
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	}
-	fns := make([]func(pluginapi.ProcessStdioEvent), len(ids))
-	for i, id := range ids {
-		fns[i] = bucket[id]
-	}
-	st.mu.Unlock()
-
-	for _, fn := range fns {
-		func() {
-			defer func() { _ = recover() }()
-			fn(ev)
-		}()
-	}
+	return p.writer.enqueueWait(ctx, p.sessionCtx.Done(), pluginapi.Envelope{
+		V:    pluginapi.ProtocolVersion,
+		Kind: pluginapi.KindNotify,
+		Op:   op,
+		Body: body,
+	}, defaultWriterBackpressureWait)
 }
 
 func (p *peer) handleProcessStdioEvent(env pluginapi.Envelope, draining bool) error {

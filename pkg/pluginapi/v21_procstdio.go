@@ -240,17 +240,29 @@ func decodeEngineMCPServerNode(n *strictjson.Node) (EngineMCPServer, error) {
 
 // DecodeEngineTurnSteerRequest 严格解码 v2.1 engine.turn_steer 请求载荷。
 func DecodeEngineTurnSteerRequest(raw json.RawMessage) (EngineTurnSteerRequest, error) {
-	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.turn_steer", []string{"turnId", "sessionId", "engineId", "text"}, nil)
+	opt := []string{"permissionMode", "readOnly"}
+	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.turn_steer", []string{"turnId", "sessionId", "engineId", "text"}, opt)
 	if err != nil {
 		return EngineTurnSteerRequest{}, err
 	}
 	r := strictjson.FieldReader{Node: root}
 	out := EngineTurnSteerRequest{
-		TurnID: r.ReqStr("turnId"), SessionID: r.ReqStr("sessionId"),
-		EngineID: r.ReqStr("engineId"), Text: r.ReqStr("text"),
+		TurnID:         r.ReqStr("turnId"),
+		SessionID:      r.ReqStr("sessionId"),
+		EngineID:       r.ReqStr("engineId"),
+		Text:           r.ReqStr("text"),
+		PermissionMode: r.OptStr("permissionMode"),
+	}
+	if rn := root.Get("readOnly"); rn != nil {
+		ro, err := rn.AsBool()
+		if err != nil {
+			return EngineTurnSteerRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_steer request")
+		}
+		out.ReadOnly = BoolPtr(ro)
 	}
 	if r.Err != nil || !isValidOpaqueRef(out.TurnID) || !isValidOpaqueRef(out.SessionID) || !isValidTagName(out.EngineID) ||
-		len(out.Text) == 0 || len(out.Text) > MaxPayloadBytes {
+		len(out.Text) == 0 || len(out.Text) > MaxPayloadBytes ||
+		(out.PermissionMode != "" && !isValidDisplayText(out.PermissionMode, 1, 64)) {
 		return EngineTurnSteerRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_steer request")
 	}
 	return out, nil

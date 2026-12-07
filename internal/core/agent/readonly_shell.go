@@ -265,9 +265,9 @@ func (tc *ToolContext) SetApprover(fn Approver) {
 	}
 }
 
-func (tc *ToolContext) approveWithHooks(ctx context.Context, req ApprovalRequest) (bool, error) {
+func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req ApprovalRequest) (ApprovalDecision, error) {
 	if tc == nil {
-		return false, nil
+		return DecisionDeny, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -316,7 +316,7 @@ func (tc *ToolContext) approveWithHooks(ctx context.Context, req ApprovalRequest
 			Request: reqCopy, IsEscalation: isEsc, IsDataDirWrite: isDataWrite, Protected: protected,
 		}
 	}
-	finish := func(approved bool, dec ApprovalDecision, source string, retErr error) (bool, error) {
+	finish := func(approved bool, dec ApprovalDecision, source string, retErr error) (ApprovalDecision, error) {
 		outcome := ToolApproveOutcome{
 			SessionID: tc.SessionID, TurnID: tc.TurnID, CallID: req.CallID, Request: req,
 			Approved: approved, Decision: dec, Source: source, IsEscalation: isEsc, IsDataDirWrite: isDataWrite,
@@ -332,7 +332,7 @@ func (tc *ToolContext) approveWithHooks(ctx context.Context, req ApprovalRequest
 		if source != "always_allow" {
 			observeApproval(tc, req, approved, retErr)
 		}
-		return approved, retErr
+		return dec, retErr
 	}
 
 	preDec := ToolApprovePass
@@ -368,6 +368,9 @@ func (tc *ToolContext) approveWithHooks(ctx context.Context, req ApprovalRequest
 		if appErr != nil {
 			dec, source = DecisionDeny, "error"
 		} else if dec == DecisionAlwaysAllow || dec == DecisionAllowOnce {
+			if dec == DecisionAlwaysAllow && (protected || !req.AllowAlways || strings.TrimSpace(req.Subject) == "") {
+				dec = DecisionAllowOnce
+			}
 			approved, source = true, "human"
 		} else {
 			dec, source = DecisionDeny, "human"

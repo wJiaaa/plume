@@ -538,6 +538,39 @@ func TestAskHuman30mTimeoutAndUnifiedCapabilityContracts(t *testing.T) {
 	}
 }
 
+func TestLocaleInitialAndDynamicSync(t *testing.T) {
+	t.Setenv(pluginapi.EnvPluginLocale, "en-US")
+	srv := NewV2(pluginapi.Identity{ID: "fixture.locale", Version: "2.0.0"})
+	if got := srv.Locale(); got != pluginapi.LocaleEn {
+		t.Fatalf("expected initial PLUME_LOCALE=en-US -> %q, got %q", pluginapi.LocaleEn, got)
+	}
+
+	changedCh := make(chan string, 2)
+	mustNoErr(t, srv.OnLocaleChanged(func(_ context.Context, loc string, host *Host) error {
+		if host.Locale() != loc {
+			t.Errorf("host.Locale()=%q mismatch callback loc=%q", host.Locale(), loc)
+		}
+		changedCh <- loc
+		return nil
+	}))
+
+	h := startServer(t, srv)
+	h.handshake("fixture.locale", "2.0.0", 2)
+
+	// 切换到简体中文触发回调；再次切换回英文同样触发回调。
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpStateSync, Body: json.RawMessage(`{"scope":"locale","data":{"locale":"zh-CN"}}`)})
+	if got := waitChan(t, changedCh, "locale change to zh-Hans"); got != pluginapi.LocaleZhHans {
+		t.Fatalf("expected %q, got %q", pluginapi.LocaleZhHans, got)
+	}
+	if srv.Locale() != pluginapi.LocaleZhHans {
+		t.Fatalf("expected srv.Locale()=%q, got %q", pluginapi.LocaleZhHans, srv.Locale())
+	}
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpStateSync, Body: json.RawMessage(`{"scope":"locale","data":{"locale":"en"}}`)})
+	if got := waitChan(t, changedCh, "locale change to en"); got != pluginapi.LocaleEn {
+		t.Fatalf("expected %q, got %q", pluginapi.LocaleEn, got)
+	}
+}
+
 func mustNoErr(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

@@ -97,10 +97,8 @@ type EngineTurnOutput struct {
 
 // EngineTurnSteerInput 描述向运行中的外部引擎回合追加指令的输入参数。
 type EngineTurnSteerInput struct {
-	TurnID    string
-	SessionID string
-	EngineID  string
-	Text      string
+	TurnID, SessionID, EngineID, Text, PermissionMode string
+	ReadOnly                                          *bool
 }
 
 func (rt *Runtime) initEngineAndProcSubsystems() {
@@ -349,10 +347,12 @@ func (rt *Runtime) SteerEngineTurn(ctx context.Context, pluginID string, in Engi
 		return false, "", pluginapi.NewError(pluginapi.CodeProcessExited, "engine runtime unavailable")
 	}
 	resp, err := rt.engineHub.SteerTurn(ctx, pluginID, pluginapi.EngineTurnSteerRequest{
-		TurnID:    strings.TrimSpace(in.TurnID),
-		SessionID: strings.TrimSpace(in.SessionID),
-		EngineID:  strings.TrimSpace(in.EngineID),
-		Text:      in.Text,
+		TurnID:         strings.TrimSpace(in.TurnID),
+		SessionID:      strings.TrimSpace(in.SessionID),
+		EngineID:       strings.TrimSpace(in.EngineID),
+		Text:           in.Text,
+		PermissionMode: strings.TrimSpace(in.PermissionMode),
+		ReadOnly:       in.ReadOnly,
 	})
 	if err != nil {
 		return false, "", err

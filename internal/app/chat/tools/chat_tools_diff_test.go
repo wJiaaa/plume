@@ -58,6 +58,24 @@ func TestSummarizeToolInputGenericFallback(t *testing.T) {
 			want:  "代码检索助手",
 		},
 		{
+			name:  "guardian_review falls back to action when standard keys absent",
+			tool:  "guardian_review",
+			input: `{"action":"git push --force","summary":"强制推送分支"}`,
+			want:  "git push --force",
+		},
+		{
+			name:  "guardian_review falls back to summary when action absent or blank",
+			tool:  "guardian_review",
+			input: `{"action":"   ","summary":"审核高风险命令"}`,
+			want:  "审核高风险命令",
+		},
+		{
+			name:  "label still takes priority over action and summary",
+			tool:  "guardian_review",
+			input: `{"label":"安全审核","action":"write","summary":"写入文件"}`,
+			want:  "安全审核",
+		},
+		{
 			name:  "unknown keys return empty string",
 			tool:  "custom_tool",
 			input: `{"foo":"bar"}`,

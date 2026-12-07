@@ -23,11 +23,7 @@ import (
 )
 
 func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.ApprovalDecision, expiresAt time.Time) {
-	pa := &state.PendingApproval{
-		Req:       req,
-		RespCh:    respCh,
-		ExpiresAt: expiresAt,
-	}
+	pa := &state.PendingApproval{Req: req, RespCh: respCh, ExpiresAt: expiresAt}
 	if req.DiffPath != "" && (req.DiffOld != "" || req.DiffNew != "") {
 		pa.DiffState, pa.DiffFits = buildInlineDiffState(req.DiffPath, req.DiffOld, req.DiffNew)
 	}
@@ -288,6 +284,9 @@ func (a *view) buildApprovalBannerFor(c *ui.Context, p theme.Palette, cp *state.
 		anim.PlumeCollapsibleBlock(c, paneScopedKey(cp, "approval-collapse-"+req.ID), !collapsed, reduced, func() {
 			anim.NativeScroll(c, p, paneScopedKey(cp, "approval-body-scroll-"+req.ID), nil, anim.NativeScrollOptions{MaxHeight: 220, GuardNested: true, Reduced: reduced, TopInset: 2, BottomInset: 2}, func() {
 				ui.Column(c).FillWidth().Padding(2, 16, 6, 16).Gap(6).Children(func() {
+					if sum := strings.TrimSpace(req.Summary); sum != "" && sum != strings.TrimSpace(req.Title) && sum != strings.TrimSpace(req.Reason) && !strings.Contains(req.Reason, sum) {
+						ui.Text(c, sum).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+					}
 					if req.Reason != "" && strings.TrimSpace(req.Reason) != strings.TrimSpace(req.Detail) {
 						ui.Text(c, req.Reason).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
 					}

@@ -63,20 +63,25 @@ type approveResult struct {
 }
 
 type humanReqPayload struct {
-	Kind        string          `json:"kind,omitempty"`
-	Title       string          `json:"title,omitempty"`
-	Question    string          `json:"question,omitempty"`
-	Placeholder string          `json:"placeholder,omitempty"`
-	Options     json.RawMessage `json:"options,omitempty"`
-	Multiline   bool            `json:"multiline,omitempty"`
-	Payload     json.RawMessage `json:"payload,omitempty"`
-	ActionURL   string          `json:"actionUrl,omitempty"`
-	ActionLabel string          `json:"actionLabel,omitempty"`
+	Kind             string          `json:"kind,omitempty"`
+	Title            string          `json:"title,omitempty"`
+	Question         string          `json:"question,omitempty"`
+	Placeholder      string          `json:"placeholder,omitempty"`
+	Options          json.RawMessage `json:"options,omitempty"`
+	SelectionMode    string          `json:"selectionMode,omitempty"`
+	AllowCustomInput bool            `json:"allowCustomInput,omitempty"`
+	AllowSkip        bool            `json:"allowSkip,omitempty"`
+	Multiline        bool            `json:"multiline,omitempty"`
+	Payload          json.RawMessage `json:"payload,omitempty"`
+	ActionURL        string          `json:"actionUrl,omitempty"`
+	ActionLabel      string          `json:"actionLabel,omitempty"`
 }
 
 type humanRespResult struct {
 	Answered bool            `json:"answered"`
 	Answer   string          `json:"answer,omitempty"`
+	Answers  []string        `json:"answers,omitempty"`
+	Skipped  bool            `json:"skipped,omitempty"`
 	Declined bool            `json:"declined,omitempty"`
 	Expired  bool            `json:"expired,omitempty"`
 	Payload  json.RawMessage `json:"payload,omitempty"`
@@ -176,11 +181,11 @@ func (r *Router) handleApprovalRequest(ctx context.Context, req capgate.Request)
 		subject = ""
 	}
 	// 硬安全不变量：强硬覆写 req.Plugin = caller.PluginID，彻底封堵伪造核心命名空间绕过「以后不再问」。
-	approved, aErr := tc.Approve(ctx, agent.ApprovalRequest{
+	dec, aErr := tc.ApproveDecision(ctx, agent.ApprovalRequest{
 		ToolName:    firstNonEmpty(in.ToolName, in.Action, string(req.Capability)),
 		Title:       title,
 		Summary:     summary,
-		Reason:      firstNonEmpty(in.Reason, in.Risk, in.Description),
+		Reason:      firstNonEmpty(in.Reason, in.Description, in.Risk),
 		Detail:      firstNonEmpty(in.Detail, strings.TrimSpace(string(in.Details))),
 		DiffPath:    in.DiffPath,
 		DiffOld:     in.DiffOld,
@@ -192,7 +197,11 @@ func (r *Router) handleApprovalRequest(ctx context.Context, req capgate.Request)
 	if aErr != nil {
 		return nil, mapApproveError(ctx, aErr)
 	}
-	return marshalJSON(approveResult{Approved: approved})
+	approved := dec == agent.DecisionAllowOnce || dec == agent.DecisionAlwaysAllow
+	return marshalJSON(approveResult{
+		Approved: approved,
+		Always:   dec == agent.DecisionAlwaysAllow,
+	})
 }
 
 func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -251,7 +260,7 @@ func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (j
 	if len(bytes.TrimSpace(resp.Payload)) > 0 {
 		applyHumanPayloadReply(&out, resp.Payload)
 	}
-	out.Answered = !out.Declined && !out.Expired
+	out.Answered = !out.Declined && !out.Expired && !out.Skipped
 	return marshalJSON(out)
 }
 
@@ -302,23 +311,33 @@ func buildHumanRequestPayload(rawReq json.RawMessage, in humanReqPayload, kind w
 				changed = true
 			}
 		}
+		optCount := 0
 		if rawOpts, hasOpts := obj["options"]; hasOpts {
-			var strOpts []string
-			if json.Unmarshal(rawOpts, &strOpts) == nil {
-				type askOpt struct {
-					Label string `json:"label"`
-				}
-				opts := make([]askOpt, 0, len(strOpts))
-				for _, s := range strOpts {
-					if trimmed := strings.TrimSpace(s); trimmed != "" {
-						opts = append(opts, askOpt{Label: trimmed})
-					}
-				}
-				if encoded, err := json.Marshal(opts); err == nil {
-					obj["options"] = encoded
-					changed = true
-				}
+			norm, count, optChanged := normalizeHumanOptions(rawOpts)
+			optCount = count
+			if optChanged {
+				obj["options"] = norm
+				changed = true
 			}
+		} else if len(bytes.TrimSpace(in.Options)) > 0 {
+			norm, count, _ := normalizeHumanOptions(in.Options)
+			optCount = count
+			if len(norm) > 0 {
+				obj["options"] = norm
+				changed = true
+			}
+		}
+		if optCount == 0 || in.AllowCustomInput {
+			obj["allowCustomInput"] = json.RawMessage("true")
+			changed = true
+		}
+		if strings.EqualFold(strings.TrimSpace(in.SelectionMode), "multi") {
+			obj["selectionMode"] = json.RawMessage(`"multi"`)
+			changed = true
+		}
+		if in.AllowSkip {
+			obj["allowSkip"] = json.RawMessage("true")
+			changed = true
 		}
 	}
 	if !changed {

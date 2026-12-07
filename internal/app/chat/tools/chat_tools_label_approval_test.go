@@ -330,3 +330,100 @@ func TestCollabSpawnToolIconsAndLabels(t *testing.T) {
 		t.Fatalf("ActiveHumanRequestWaitingForSession = (%q, %q), want (session_offer, 等你选要不要另开会话)", kind, waitText)
 	}
 }
+
+func TestApprovalCardRendersSummaryWhenDistinctFromTitleAndReason(t *testing.T) {
+	render := func(req agent.ApprovalRequest) []string {
+		a := &state.App{
+			CurrentID: "s1",
+			Overlays: state.OverlayUIState{
+				Approvals: []*state.PendingApproval{
+					{Req: req, ExpiresAt: time.Now().Add(time.Minute)},
+				},
+			},
+		}
+		v := &view{App: a, host: &Host{}}
+		p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+		cp := a.EnsurePanes().Primary
+		cp.SessionID = "s1"
+		tt := ui.NewTester(func(c *ui.Context) {
+			v.buildApprovalBannerFor(c, p, cp)
+		}, 760, 420)
+		tt.Frame()
+		return tt.Texts()
+	}
+
+	t.Run("distinct_summary_and_reason_both_visible", func(t *testing.T) {
+		texts := render(agent.ApprovalRequest{
+			ID: "ap-sum-1", SessionID: "s1", ToolName: "plugin_tool",
+			Title: "允许外部插件操作", Summary: "将覆盖工作区配置文件", Reason: "插件请求写入配置",
+		})
+		joined := strings.Join(texts, "\n")
+		if !strings.Contains(joined, "将覆盖工作区配置文件") || !strings.Contains(joined, "插件请求写入配置") {
+			t.Fatalf("distinct Summary 与 Reason 均应渲染在审批卡中，画面=%q", texts)
+		}
+	})
+
+	t.Run("summary_equal_to_title_not_duplicated", func(t *testing.T) {
+		texts := render(agent.ApprovalRequest{
+			ID: "ap-sum-2", SessionID: "s1", ToolName: "plugin_tool",
+			Title: "相同标题", Summary: "相同标题",
+		})
+		count := 0
+		for _, txt := range texts {
+			if strings.TrimSpace(txt) == "相同标题" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("Summary 与 Title 相同时不应重复渲染，count=%d texts=%q", count, texts)
+		}
+	})
+
+	t.Run("summary_contained_in_reason_not_duplicated", func(t *testing.T) {
+		texts := render(agent.ApprovalRequest{
+			ID: "ap-sum-3", SessionID: "s1", ToolName: "bash",
+			Title: "运行命令", Summary: "git push", Reason: "需要执行 git push 推送改动",
+		})
+		count := 0
+		for _, txt := range texts {
+			if strings.TrimSpace(txt) == "git push" {
+				count++
+			}
+		}
+		if count != 0 {
+			t.Fatalf("Summary 已包含在 Reason 中时不应再单独渲染，texts=%q", texts)
+		}
+	})
+
+	t.Run("summary_without_title_or_reason_is_visible", func(t *testing.T) {
+		texts := render(agent.ApprovalRequest{
+			ID: "ap-sum-4", SessionID: "s1", ToolName: "mcp__github__create_issue",
+			Summary: "创建 GitHub Issue", Detail: `{"repo":"plume"}`,
+		})
+		if !strings.Contains(strings.Join(texts, "\n"), "创建 GitHub Issue") {
+			t.Fatalf("仅提供 Summary 时必须在审批卡正文中可见，texts=%q", texts)
+		}
+	})
+}
+
+func TestGuardianReviewToolDisplayNameAndSummary(t *testing.T) {
+	m := locales.In("zh-Hans")
+	entry := &state.ToolCallEntry{
+		Name:  "guardian_review",
+		Input: json.RawMessage(`{"action":"rm -rf dist","summary":"清理构建产物"}`),
+		Done:  true,
+	}
+	lbl := FormatToolCallLabelFor(m, entry, false, "")
+	if lbl.Verb != "自动审批审查" || lbl.Subject != "rm -rf dist" {
+		t.Fatalf("guardian_review 标签异常: got=%+v want=(Verb=自动审批审查 Subject=rm -rf dist)", lbl)
+	}
+	entrySummaryOnly := &state.ToolCallEntry{
+		Name:  "guardian_review",
+		Input: json.RawMessage(`{"summary":"检查敏感路径写入"}`),
+		Done:  true,
+	}
+	lbl2 := FormatToolCallLabelFor(m, entrySummaryOnly, false, "")
+	if lbl2.Verb != "自动审批审查" || lbl2.Subject != "检查敏感路径写入" {
+		t.Fatalf("guardian_review summary 兜底异常: got=%+v", lbl2)
+	}
+}

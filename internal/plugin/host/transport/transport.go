@@ -49,6 +49,8 @@ type activeEngineTurn struct {
 	sessionID  string
 	onEvent    func(pluginapi.EngineTurnEvent)
 	renewCh    chan struct{}
+	turnCtx    context.Context
+	turnCancel context.CancelFunc
 	activeCaps int
 }
 
@@ -243,6 +245,11 @@ func (t *HostTransport) closeInternal(err error, protocolFault bool, notifyFatal
 	for id, cancel := range t.inboundCaps {
 		delete(t.inboundCaps, id)
 		cancel()
+	}
+	for _, entry := range t.engineTurns {
+		if entry.turnCancel != nil {
+			entry.turnCancel()
+		}
 	}
 	clear(t.toolCalls)
 	clear(t.engineTurns)

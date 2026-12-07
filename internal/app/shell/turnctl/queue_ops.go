@@ -11,8 +11,10 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -240,6 +242,7 @@ type activeEngineRun struct {
 	pluginID  string
 	engineID  string
 	sessionID string
+	acc       *engineTurnAcc
 }
 
 func (t *Controller) registerActiveEngine(run activeEngineRun) {
@@ -295,23 +298,80 @@ func (t *Controller) trySteerActiveEngineTurn(view *state.SessionView, item sess
 	if rt == nil {
 		return false
 	}
-	runner, itemID := t.EngineRunner, item.ID
+	runner := t.EngineRunner
+	copied := item
+	permMode := string(agent.NormalizePermissionMode(sessionops.ResolveSessionBasePermission(t.App, view.Id)))
+	readOnly := turnhost.IsSessionPlanMode(t.App, view.Id)
 	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
 	rt.Spawn(func() {
 		steerCtx, cancel := context.WithTimeout(parentCtx, engineSteerTimeout)
 		defer cancel()
 		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.pluginID, EngineTurnSteerRequest{
-			TurnID:    run.turnID,
-			SessionID: run.sessionID,
-			EngineID:  run.engineID,
-			Text:      steerText,
+			TurnID:         run.turnID,
+			SessionID:      run.sessionID,
+			EngineID:       run.engineID,
+			Text:           steerText,
+			PermissionMode: permMode,
+			ReadOnly:       &readOnly,
 		})
 		if err != nil || !accepted {
 			return
 		}
-		rt.Dispatch(func() {
-			t.TakeQueueItem(view, itemID)
-		})
+		t.applyAcceptedEngineSteer(parentCtx, view, run, copied)
 	})
 	return true
+}
+
+func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *state.SessionView, run activeEngineRun, item session.QueueItem) {
+	rt := t.App.RT
+	sessionops.MarkHumanSteer(rt, run.sessionID)
+	if run.acc != nil {
+		if handled, userSeq, postFn := run.acc.acceptSteer(parentCtx, rt.Store, run.sessionID, item); handled {
+			if rt.Agent != nil && run.sessionID != "" && item.ID != "" {
+				rt.Agent.DeliveryBus().RemoveSteered(run.sessionID, item.ID)
+			}
+			if run.sessionID != "" && item.ID != "" {
+				t.RemoveQueueItemDB(run.sessionID, item.ID)
+			}
+			if postFn != nil {
+				postFn()
+			}
+			rt.Dispatch(func() { t.NotifyQueueChanged() })
+			return
+		} else {
+			t.dispatchSteeredBubbleToView(view, item, userSeq)
+			return
+		}
+	}
+	userSeq := persistSteeredEngineUserMessage(parentCtx, rt.Store, run.sessionID, item)
+	t.dispatchSteeredBubbleToView(view, item, userSeq)
+}
+
+func (t *Controller) dispatchSteeredBubbleToView(view *state.SessionView, item session.QueueItem, seq int) {
+	rt := t.App.RT
+	rt.Dispatch(func() {
+		t.TakeQueueItem(view, item.ID)
+		if view == nil || view.Disposed {
+			return
+		}
+		now := time.Now()
+		user := t.NewMessage(true, item.Text, now)
+		user.DisplayText = item.DisplayText
+		user.Seq = seq
+		user.Steered = true
+		user.Done = true
+		user.SentAt = now
+		n := len(view.Messages)
+		if n > 0 && isEmptyStreamingAssistant(view.Messages[n-1]) {
+			tail := view.Messages[n-1]
+			view.Messages = append(view.Messages[:n-1], user, tail)
+		} else {
+			view.Messages = append(view.Messages, user)
+		}
+		t.App.ResetTranscriptToLatestForSession(view)
+	})
+}
+
+func isEmptyStreamingAssistant(m *state.ChatMessage) bool {
+	return m != nil && !m.Mine && !m.Done && m.Text == "" && m.Thinking == "" && len(m.ToolCalls) == 0
 }

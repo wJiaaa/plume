@@ -45,7 +45,8 @@ type EngineTurnRequest struct {
 
 // EngineTurnSteerRequest 描述向运行中外部引擎轮次注入实时插话的请求载荷。
 type EngineTurnSteerRequest struct {
-	TurnID, SessionID, EngineID, Text string
+	TurnID, SessionID, EngineID, Text, PermissionMode string
+	ReadOnly                                          *bool
 }
 
 // EngineTurnEvent 描述外部执行引擎在轮次期间推送的单条流式事件。
@@ -133,13 +134,13 @@ func (t *Controller) runPluginEngineTurn(ctx context.Context, store *session.Sto
 	mcpServers, unbindMCP := bindEngineTurnMCP(runner, req, turnID, effReadOnly, tc)
 	defer unbindMCP()
 
-	activeRun := activeEngineRun{turnID: turnID, pluginID: pluginID, engineID: engineID, sessionID: req.SessionID}
+	acc := &engineTurnAcc{sem: make(chan struct{}, 1), ctrl: t, store: store, sessionID: req.SessionID, model: model, cb: cb, fileObs: fileObs, startedAt: time.Now().UnixMilli(), lastReplySeq: -1}
+	activeRun := activeEngineRun{turnID: turnID, pluginID: pluginID, engineID: engineID, sessionID: req.SessionID, acc: acc}
 	t.registerActiveEngine(activeRun)
 	defer t.unregisterActiveEngine(activeRun)
 
 	stopCancelWatch := watchEngineCancel(ctx, runner, pluginID, turnID, req.SessionID)
 	resetSession := t.TakeEngineSessionReset(req.SessionID)
-	acc := &engineTurnAcc{sem: make(chan struct{}, 1), ctrl: t, store: store, sessionID: req.SessionID, model: model, cb: cb, fileObs: fileObs, startedAt: time.Now().UnixMilli(), lastReplySeq: -1}
 	engRes, runErr := runner.RunEngineTurn(ctx, pluginID, EngineTurnRequest{
 		TurnID: turnID, SessionID: req.SessionID, EngineID: engineID, ModelID: cmp.Or(req.ModelID, model.ModelID),
 		Text: req.Text, DisplayText: req.DisplayText, CWD: req.Scope.CWD,
@@ -243,6 +244,8 @@ func (acc *engineTurnAcc) applyEventLocked(ctx context.Context, ev EngineTurnEve
 			acc.lastEstimate = &est
 			return func() { callIf(acc.cb.OnContextEstimate, est) }
 		}
+	case "compaction":
+		return acc.applyCompactionEventLocked(ctx, ev)
 	case "session_title":
 		if title := strings.TrimSpace(ev.Text); title != "" && acc.ctrl != nil {
 			ctrl, store, sid := acc.ctrl, acc.store, acc.sessionID
@@ -303,11 +306,12 @@ func (acc *engineTurnAcc) applyToolEventLocked(ctx context.Context, ev EngineTur
 		}
 		tc.result = &tr
 		acc.fileObs.recordToolResultIfNeeded(tr)
+		var flushPost func()
 		if inPending {
-			acc.flushCompletedPendingStepsLocked(ctx)
+			flushPost = acc.flushCompletedPendingStepsLocked(ctx)
 		}
 		call := tc.callBlock()
-		return func() { callIf2(acc.cb.OnToolDone, call, tr) }
+		return combinePostFns(flushPost, func() { callIf2(acc.cb.OnToolDone, call, tr) })
 	}
 	return nil
 }
@@ -333,7 +337,7 @@ func (acc *engineTurnAcc) finalize(ctx context.Context, result agent.TurnResult,
 	}
 	llmStop, stopReason, stopErr, finalErr := resolveEngineStopOutcome(ctx, engRes, runErr)
 	finalChanges := acc.fileObs.finish(ctx)
-	pendingErr := acc.flushAllPendingStepsLocked(ctx)
+	pendingPost, pendingErr := acc.flushAllPendingStepsLocked(ctx)
 	usage, lastEst, stepIdx := buildEngineUsage(engRes), acc.lastEstimate, acc.stepIdx
 	nowMs := time.Now().UnixMilli()
 	replyMsg := llm.Message{
@@ -361,6 +365,9 @@ func (acc *engineTurnAcc) finalize(ctx context.Context, result agent.TurnResult,
 	}
 	callIfText(acc.cb.OnThinking, fbThink)
 	callIfText(acc.cb.OnText, fbText)
+	if pendingPost != nil {
+		pendingPost()
+	}
 	if savedSeq >= 0 {
 		callIf2(acc.cb.OnStepSaved, stepIdx, savedSeq)
 	}

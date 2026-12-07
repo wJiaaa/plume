@@ -205,7 +205,8 @@ func SummarizeToolInput(name string, raw json.RawMessage) string {
 		return cmd
 	default:
 		return cmp.Or(ExtractToolJSONString(raw, "path"), SummarizeToolInput("bash", raw),
-			ExtractToolJSONString(raw, "pattern"), ExtractToolJSONString(raw, "query"), ExtractToolJSONString(raw, "label"))
+			ExtractToolJSONString(raw, "pattern"), ExtractToolJSONString(raw, "query"), ExtractToolJSONString(raw, "label"),
+			strings.TrimSpace(ExtractToolJSONString(raw, "action")), strings.TrimSpace(ExtractToolJSONString(raw, "summary")))
 	}
 }
 
