@@ -17,21 +17,26 @@ import (
 )
 
 // buildSessionMenuProjectsPage 在同一菜单卡片内渲染「返回 / 项目列表 / 从 X 中移除」页面（对齐旧版 SessionMenu mode="projects"）。
-func (a *view) buildSessionMenuProjectsPage(c *ui.Context, menu *state.SessionMenuState, summary session.Summary, p theme.Palette) {
-	m := locales.In(c.Locale())
+func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summary session.Summary, p theme.Palette) {
+	m := locales.In(ui.Current().Locale())
 	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)
 	curProj, _ := a.FindProject(summary.ProjectID)
+	closeMenu := func() {
+		a.CloseSessionMenu()
+		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	}
 
-	kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+	kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
 		Key:      "smenu-proj-back",
 		Icon:     icons.FolderInput,
 		IconSize: 13,
 		Title:    m.CommonBack(),
 		OnClick: func() {
 			menu.Mode = ""
+			a.Signals.Notify(kit.DomainOverlays)
 		},
 	})
-	kit.PopoverMenuSeparator(c, p)
+	kit.PopoverMenuSeparator(p)
 
 	for _, proj := range a.Projects {
 		prj := proj
@@ -40,7 +45,7 @@ func (a *view) buildSessionMenuProjectsPage(c *ui.Context, menu *state.SessionMe
 		if isCurrent {
 			trailing = m.SessionMenuCurrentProject()
 		}
-		kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+		kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
 			Key:          "smenu-proj-" + prj.ID,
 			Icon:         icons.Folder,
 			IconSize:     13,
@@ -48,8 +53,10 @@ func (a *view) buildSessionMenuProjectsPage(c *ui.Context, menu *state.SessionMe
 			TrailingText: trailing,
 			Disabled:     isRunning || isCurrent,
 			OnClick: func() {
-				a.CloseSessionMenu()
-				a.host.MoveSessionToProject(summary.ID, prj.ID)
+				closeMenu()
+				if a.host.MoveSessionToProject != nil {
+					a.host.MoveSessionToProject(summary.ID, prj.ID)
+				}
 			},
 		})
 	}
@@ -59,23 +66,25 @@ func (a *view) buildSessionMenuProjectsPage(c *ui.Context, menu *state.SessionMe
 		if curProj != nil && curProj.Name != "" {
 			removeName = curProj.Name
 		}
-		kit.PopoverMenuSeparator(c, p)
-		kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+		kit.PopoverMenuSeparator(p)
+		kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
 			Key:      "smenu-proj-remove",
 			Icon:     icons.FolderInput,
 			IconSize: 13,
 			Title:    m.SessionMenuRemoveFrom(removeName),
 			Disabled: isRunning,
 			OnClick: func() {
-				a.CloseSessionMenu()
-				a.host.MoveSessionToProject(summary.ID, "")
+				closeMenu()
+				if a.host.MoveSessionToProject != nil {
+					a.host.MoveSessionToProject(summary.ID, "")
+				}
 			},
 		})
 	}
 }
 
 // renderSidebarPluginMenuItems 渲染由侧栏插件贡献的上下文或「打开方式」子菜单条目。
-func (a *view) renderSidebarPluginMenuItems(c *ui.Context, p theme.Palette, keyPrefix string, items []stateplugins.SidebarMenuItem) {
+func (a *view) renderSidebarPluginMenuItems(p theme.Palette, keyPrefix string, items []stateplugins.SidebarMenuItem) {
 	for idx, item := range items {
 		if item.Title == "" {
 			continue
@@ -85,7 +94,7 @@ func (a *view) renderSidebarPluginMenuItems(c *ui.Context, p theme.Palette, keyP
 			key = fmt.Sprintf("%d", idx)
 		}
 		onClick := item.OnClick
-		kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+		kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
 			Key:          keyPrefix + "-" + key,
 			Icon:         item.Icon,
 			IconSize:     13,
@@ -95,65 +104,62 @@ func (a *view) renderSidebarPluginMenuItems(c *ui.Context, p theme.Palette, keyP
 			Danger:       item.Danger,
 			OnClick: func() {
 				a.CloseSessionMenu()
+				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 				if onClick != nil {
-					onClick(c)
+					onClick()
 				}
 			},
 		})
 	}
 }
 
-// buildSessionOpenInSubmenu 渲染「打开方式 ›」右侧悬停子菜单，并维护 160ms 离开宽限计时。
-func (a *view) buildSessionOpenInSubmenu(c *ui.Context, menu *state.SessionMenuState, summary session.Summary, openInItems []stateplugins.SidebarMenuItem, openInRowHovered, parentCardHovered bool, p theme.Palette) {
+// buildSessionOpenInSubmenu 渲染「打开方式 ›」右侧悬停子菜单，并经 onHover 协同 160ms 离开宽限计时。
+func (a *view) buildSessionOpenInSubmenu(
+	menu *state.SessionMenuState,
+	summary session.Summary,
+	openInItems []stateplugins.SidebarMenuItem,
+	onHover func(bool),
+	p theme.Palette,
+) {
 	if a.SessionList.Menu != menu || menu.Mode != "" || !menu.OpenInSubmenu {
 		return
 	}
-	m := locales.In(c.Locale())
-	var submenuHovered bool
-	kit.Popover(c, p, kit.PopoverSpec{
-		Key:          "session-openin-submenu-" + summary.ID,
-		AnchorHandle: menu.OpenInAnchorHandle,
-		Placement:    kit.PopoverRight,
-		Align:        kit.PopoverAlignStart,
-		Width:        SessionMenuWidth,
-		MaxHeight:    kit.PopoverMaxHeight,
-		Role:         ui.RoleMenu,
-		Label:        m.SessionMenuOpenIn(),
+	m := locales.In(ui.Current().Locale())
+	kit.Popover(p, kit.PopoverSpec{
+		Key:       "session-openin-submenu-" + summary.ID,
+		Anchor:    menu.OpenInAnchorHandle,
+		Placement: kit.PopoverRight,
+		Align:     kit.PopoverAlignStart,
+		Width:     SessionMenuWidth,
+		MaxHeight: kit.PopoverMaxHeight,
+		Role:      ui.RoleMenu,
+		Label:     m.SessionMenuOpenIn(),
 		OnClose: func() {
 			menu.OpenInSubmenu = false
 			menu.OpenInLeaveAt = time.Time{}
 			menu.OpenInPointerInside = false
+			a.Signals.Notify(kit.DomainOverlays)
 		},
 		OnCard: func(card ui.Element) {
-			submenuHovered = card.Hovered()
+			if onHover != nil {
+				card.OnHover(onHover)
+			}
 		},
 		Body: func(_ ui.Element) {
-			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
+			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
 				Key:      "smenu-open-window",
 				Icon:     icons.ExternalLink,
 				IconSize: 13,
 				Title:    m.SessionMenuNewWindow(),
 				OnClick: func() {
 					a.CloseSessionMenu()
-					a.host.OpenSessionWindow(summary.ID)
+					a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+					if a.host.OpenSessionWindow != nil {
+						a.host.OpenSessionWindow(summary.ID)
+					}
 				},
 			})
-			a.renderSidebarPluginMenuItems(c, p, "smenu-openin-plugin", openInItems)
+			a.renderSidebarPluginMenuItems(p, "smenu-openin-plugin", openInItems)
 		},
 	})
-
-	if a.SessionList.Menu != menu || !menu.OpenInSubmenu {
-		return
-	}
-	if openInRowHovered || submenuHovered {
-		menu.OpenInPointerInside = true
-		menu.OpenInLeaveAt = time.Time{}
-	} else if menu.OpenInPointerInside || parentCardHovered {
-		if menu.OpenInLeaveAt.IsZero() {
-			menu.OpenInLeaveAt = c.Now()
-			c.After(sessionSubmenuLeaveDelay)
-		} else if elapsed := c.Now().Sub(menu.OpenInLeaveAt); elapsed < sessionSubmenuLeaveDelay {
-			c.After(sessionSubmenuLeaveDelay - elapsed)
-		}
-	}
 }

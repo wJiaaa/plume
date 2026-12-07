@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -28,17 +29,22 @@ func (a *view) isSidebarDragging() bool {
 }
 
 func (a *view) hasHoverCardBlocker() bool {
-	return a.host.HasAnyOverlayOpen() || a.HasProjectDialog() || a.isSidebarDragging()
+	if a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen() {
+		return true
+	}
+	return a.HasProjectDialog() || a.isSidebarDragging()
 }
 
-// beginSidebarHoverCardFrame 在每帧构建侧栏前检查滚动变化和阻断浮层，并重置本帧悬停标记。
+// beginSidebarHoverCardFrame 在构建侧栏前检查滚动变化与阻断浮层，并重置本帧悬停标记。
 func (a *view) beginSidebarHoverCardFrame() {
 	hc := &a.SessionList.HoverCard
 	hc.SeenThisFrame = false
-	if a.SidebarScroll.Y != hc.LastScrollY || a.SidebarDrawerScroll.Y != hc.LastDrawerScrollY ||
-		a.SidebarScroll.Scrolling() || a.SidebarDrawerScroll.Scrolling() {
-		hc.LastScrollY = a.SidebarScroll.Y
-		hc.LastDrawerScrollY = a.SidebarDrawerScroll.Y
+	sbScroll := kit.EnsureScroll(&a.SidebarScroll)
+	drScroll := kit.EnsureScroll(&a.SidebarDrawerScroll)
+	if sbScroll.Y() != hc.LastScrollY || drScroll.Y() != hc.LastDrawerScrollY ||
+		sbScroll.Scrolling() || drScroll.Scrolling() {
+		hc.LastScrollY = sbScroll.Y()
+		hc.LastDrawerScrollY = drScroll.Y()
 		a.DismissSidebarHoverCard()
 		return
 	}
@@ -47,109 +53,160 @@ func (a *view) beginSidebarHoverCardFrame() {
 	}
 }
 
-func (a *view) trackSidebarHoverCard(c *ui.Context, kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
+func (a *view) trackSidebarHoverCard(kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
 	if id == "" || rect.W <= 0 || rect.H <= 0 || a.hasHoverCardBlocker() {
 		return
 	}
 	if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
 		a.DismissSidebarHoverCard()
+		a.Signals.Notify(kit.DomainOverlays)
 		return
+	}
+	now := time.Now()
+	c := ui.Current()
+	if c != nil {
+		now = c.Now()
 	}
 	hc := &a.SessionList.HoverCard
 	hc.SeenThisFrame = true
+	if hc.ShownKind == kind && hc.ShownID == id {
+		hc.Leaving = false
+		hc.LeaveSince = time.Time{}
+		hc.ShownRect = rect
+		hc.HoverKind = kind
+		hc.HoverID = id
+		hc.HoverRect = rect
+		a.Signals.Notify(kit.DomainOverlays)
+		return
+	}
 	if hc.HoverKind != kind || hc.HoverID != id {
 		hc.HoverKind = kind
 		hc.HoverID = id
 		hc.HoverRect = rect
-		hc.HoverSince = c.Now()
-		c.After(hoverCardOpenDelay)
+		hc.HoverSince = now
+		if c != nil {
+			expectedKind, expectedID, expectedSince := kind, id, now
+			c.After(hoverCardOpenDelay, func() {
+				cur := &a.SessionList.HoverCard
+				if cur.HoverKind != expectedKind || cur.HoverID != expectedID || !cur.HoverSince.Equal(expectedSince) {
+					return
+				}
+				if a.hasHoverCardBlocker() || (a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused()) {
+					a.DismissSidebarHoverCard()
+					a.Signals.Notify(kit.DomainOverlays)
+					return
+				}
+				cur.ShownKind = expectedKind
+				cur.ShownID = expectedID
+				cur.ShownRect = cur.HoverRect
+				cur.Leaving = false
+				cur.LeaveSince = time.Time{}
+				cur.MeasuredH = 0
+				a.Signals.Notify(kit.DomainOverlays)
+			})
+		}
 		return
 	}
 	hc.HoverRect = rect
 }
 
-// buildSidebarHoverCard 结算悬停计时并在 Overlay 中渲染会话悬停卡或项目悬停卡。
-func (a *view) buildSidebarHoverCard(c *ui.Context, p theme.Palette, topInset float32) {
+func (a *view) leaveSidebarHoverCard(kind state.SidebarHoverCardKind, id string) {
 	hc := &a.SessionList.HoverCard
-	if a.hasHoverCardBlocker() || (a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused()) {
-		a.DismissSidebarHoverCard()
-		return
-	}
-	now := c.Now()
-	reduced := a.ReduceMotion(c)
-
-	if hc.SeenThisFrame {
-		if hc.ShownKind == hc.HoverKind && hc.ShownID == hc.HoverID {
-			hc.Leaving = false
-			hc.LeaveSince = time.Time{}
-			hc.ShownRect = hc.HoverRect
-		} else if !hc.HoverSince.IsZero() {
-			elapsed := now.Sub(hc.HoverSince)
-			if elapsed >= hoverCardOpenDelay {
-				hc.ShownKind = hc.HoverKind
-				hc.ShownID = hc.HoverID
-				hc.ShownRect = hc.HoverRect
-				hc.Leaving = false
-				hc.LeaveSince = time.Time{}
-				hc.MeasuredH = 0
-			} else {
-				c.After(hoverCardOpenDelay - elapsed)
-			}
-		}
-	} else {
+	if hc.HoverKind == kind && hc.HoverID == id {
 		hc.HoverKind = state.HoverCardNone
 		hc.HoverID = ""
 		hc.HoverSince = time.Time{}
-		if hc.ShownKind != state.HoverCardNone {
-			if reduced {
-				a.DismissSidebarHoverCard()
-				return
-			}
-			if !hc.Leaving {
-				hc.Leaving = true
-				hc.LeaveSince = now
-			}
-			elapsed := now.Sub(hc.LeaveSince)
-			if elapsed >= HoverCardLeaveDuration {
-				a.DismissSidebarHoverCard()
-				return
-			}
-			c.After(HoverCardLeaveDuration - elapsed)
-		}
+		hc.SeenThisFrame = false
 	}
-
-	if hc.ShownKind == state.HoverCardNone || hc.ShownID == "" {
+	if hc.ShownKind != kind || hc.ShownID != id {
 		return
 	}
-
-	switch hc.ShownKind {
-	case state.HoverCardSession:
-		summary, ok := a.FindSession(hc.ShownID)
-		if !ok {
+	if a.ReduceMotion() {
+		a.DismissSidebarHoverCard()
+		a.Signals.Notify(kit.DomainOverlays)
+		return
+	}
+	now := time.Now()
+	c := ui.Current()
+	if c != nil {
+		now = c.Now()
+	}
+	hc.Leaving = true
+	hc.LeaveSince = now
+	a.Signals.Notify(kit.DomainOverlays)
+	if c != nil {
+		expectedSince := now
+		c.After(HoverCardLeaveDuration, func() {
+			cur := &a.SessionList.HoverCard
+			if !cur.Leaving || !cur.LeaveSince.Equal(expectedSince) {
+				return
+			}
 			a.DismissSidebarHoverCard()
-			return
-		}
-		a.buildSessionHoverCard(c, summary, hc.ShownRect, hc.Leaving, reduced, topInset, p)
-	case state.HoverCardProject:
-		proj, _ := a.FindProject(hc.ShownID)
-		if proj == nil {
-			a.DismissSidebarHoverCard()
-			return
-		}
-		groups := a.sidebarGroups()
-		count := len(groups.ByProject[proj.ID])
-		a.buildProjectHoverCard(c, *proj, count, hc.ShownRect, hc.Leaving, reduced, topInset, p)
+			a.Signals.Notify(kit.DomainOverlays)
+		})
 	}
 }
 
+// buildSidebarHoverCard 订阅悬停卡状态与侧栏滚动，在 Overlay 中渲染会话悬停卡或项目悬停卡。
+func (a *view) buildSidebarHoverCard(p theme.Palette, topInset float32) {
+	sbScroll := kit.EnsureScroll(&a.SidebarScroll)
+	drScroll := kit.EnsureScroll(&a.SidebarDrawerScroll)
+	type scrollPos struct{ mainY, drawerY float32 }
+	ui.Watch(func() scrollPos {
+		return scrollPos{mainY: sbScroll.Y(), drawerY: drScroll.Y()}
+	}, func(cur, prev scrollPos) {
+		hc := &a.SessionList.HoverCard
+		if cur == prev {
+			hc.LastScrollY = cur.mainY
+			hc.LastDrawerScrollY = cur.drawerY
+			return
+		}
+		hc.LastScrollY = cur.mainY
+		hc.LastDrawerScrollY = cur.drawerY
+		if hc.ShownKind != state.HoverCardNone || hc.HoverKind != state.HoverCardNone {
+			a.DismissSidebarHoverCard()
+			a.Signals.Notify(kit.DomainOverlays)
+		}
+	})
+
+	ui.Dynamic(func() {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		hc := &a.SessionList.HoverCard
+		if a.hasHoverCardBlocker() || (a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused()) {
+			return
+		}
+		if hc.ShownKind == state.HoverCardNone || hc.ShownID == "" {
+			return
+		}
+		reduced := a.ReduceMotion() || p.Reduced
+		switch hc.ShownKind {
+		case state.HoverCardSession:
+			summary, ok := a.FindSession(hc.ShownID)
+			if !ok {
+				return
+			}
+			a.buildSessionHoverCard(summary, hc.ShownRect, hc.Leaving, reduced, topInset, p)
+		case state.HoverCardProject:
+			proj, _ := a.FindProject(hc.ShownID)
+			if proj == nil {
+				return
+			}
+			groups := a.sidebarGroups()
+			count := len(groups.ByProject[proj.ID])
+			a.buildProjectHoverCard(*proj, count, hc.ShownRect, hc.Leaving, reduced, topInset, p)
+		}
+	})
+}
+
 func (a *view) buildSessionHoverCard(
-	c *ui.Context,
 	summary session.Summary,
 	anchor ui.Rect,
 	leaving, reduced bool,
 	topInset float32,
 	p theme.Palette,
 ) {
+	c := ui.Current()
 	m := locales.In(c.Locale())
 	now := c.Now()
 	stats, spend, hasSpend, loaded := a.ensureSessionCardStats(summary)
@@ -169,7 +226,11 @@ func (a *view) buildSessionHoverCard(
 		}
 	}
 
-	costStr, priced := FormatSessionSpendOrEstimate(stats, spend, hasSpend, a.host.AllDisplayProviders(), m)
+	var allProviders []llm.ProviderConfig
+	if a.host.AllDisplayProviders != nil {
+		allProviders = a.host.AllDisplayProviders()
+	}
+	costStr, priced := FormatSessionSpendOrEstimate(stats, spend, hasSpend, allProviders, m)
 	fresh := sessionFreshTokens(stats)
 	cacheRate := FormatCardCacheRate(stats.Reply)
 	turnsStr := "–"
@@ -177,98 +238,88 @@ func (a *view) buildSessionHoverCard(
 		turnsStr = m.SessionCardTurnsSteps(stats.Turns, stats.Steps)
 	}
 
-	winW, winH := c.Size()
+	winSz := c.Size().Get()
 	estH := a.SessionList.HoverCard.MeasuredH
 	if estH <= 0 {
 		estH = 224
 	}
-	x, y := computeHoverCardPosition(anchor, sessionCardWidth, estH, winW, winH, topInset)
+	x, y := computeHoverCardPosition(anchor, sessionCardWidth, estH, winSz.Width, winSz.Height, topInset)
 
-	ui.Overlay(c, func() {
-		card := ui.Column(c.Key("sidebar-session-card-"+summary.ID)).Absolute().Left(x).Top(y).Width(sessionCardWidth).
-			Radius(p.RCard).Background(p.Float).Border(1, p.LineFloat).Clip().IgnoreInput(true)
-		p.ApplyPopoverShadow(card)
-		p.Motion(card, hoverCardEnterTransition())
-		targetOpacity := float32(1)
+	ui.Overlay(func() {
+		attrs := []s.Attr{
+			s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(sessionCardWidth),
+			s.Radius(p.RCard), s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Overflow(s.Clip),
+		}
 		if leaving {
-			targetOpacity = 0
+			attrs = append(attrs, s.Opacity(0))
 		}
-		alpha := anim.AnimateToOrJump(card, "card-alpha", targetOpacity, ui.Animation{
-			Duration: HoverCardLeaveDuration,
-			Ease:     motion.EaseOutStrong,
-		}, reduced)
-		if alpha < 1 {
-			card.Opacity(alpha)
+		card := ui.Column().Key("sidebar-session-card-" + summary.ID).Style(attrs...).IgnoreInput(true)
+		p.ApplyPopoverShadow(card)
+		if !reduced {
+			p.Motion(card, hoverCardEnterTransition())
 		}
-		if b := card.Bounds(); b.H > 0 {
-			a.SessionList.HoverCard.MeasuredH = b.H
-		}
+		ui.Watch(card.Size().Get, func(sz, _ ui.Size) {
+			if sz.Height > 0 {
+				a.SessionList.HoverCard.MeasuredH = sz.Height
+			}
+		})
 
 		card.Children(func() {
 			// 顶部：标题（最多 3 行）+ 时间
-			ui.Row(c).FillWidth().Padding(10, 12, 8, 12).Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, title).FontSize(14).LineHeight(1.35).TextColor(p.Ink).MaxLines(3).Grow(1).MinWidth(0)
+			ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12, 8, 12), s.Gap(8), s.Align(s.Start)).Children(func() {
+				ui.Text(title).Style(s.FontSize(14), s.LineHeight(1.35), s.TextColor(p.Ink), s.MaxLines(3), s.Grow(1), s.MinWidth(0))
 				if summary.UpdatedAt > 0 {
-					ui.Text(c, formatCardWhen(time.UnixMilli(summary.UpdatedAt), now, m)).FontSize(12).TextColor(p.InkFaint).SingleLine().Shrink(0)
+					ui.Text(formatCardWhen(time.UnixMilli(summary.UpdatedAt), now, m)).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
 				}
 			})
 			// 位置：项目名或目录名
 			if location != "" {
-				ui.Row(c).FillWidth().Padding(0, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icons.FolderOpen).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
-					ui.Text(c, location).FontSize(13).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
+				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 12, 8, 12), s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Icon(icons.FolderOpen).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
+					ui.Text(location).Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				})
 			}
 			// 费用 + 总 token + 主会话缓存命中率
-			ui.Row(c).FillWidth().Padding(6, 12, 2, 12).Gap(8).AlignItems(ui.End).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 12, 2, 12), s.Gap(8), s.Align(s.End)).Children(func() {
 				if priced {
-					ui.Text(c, costStr).FontSize(18).FontWeight(600).TextColor(p.Ink).SingleLine().Shrink(0)
+					ui.Text(costStr).Style(s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink), s.SingleLine(true), s.NoShrink(true))
 				} else {
-					ui.Text(c, costStr).FontSize(14).TextColor(p.InkFaint).SingleLine().Shrink(0)
+					ui.Text(costStr).Style(s.FontSize(14), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
 				}
-				ui.Spacer(c)
-				ui.Column(c).AlignItems(ui.End).Gap(2).Children(func() {
-					ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, FormatCardTokens(fresh)).FontSize(12).FontWeight(500).TextColor(p.InkMuted).SingleLine()
-						ui.Text(c, m.SessionCardTokens()).FontSize(12).TextColor(p.InkFaint).SingleLine()
+				ui.Spacer()
+				ui.Column().Style(s.Align(s.End), s.Gap(2)).Children(func() {
+					ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
+						ui.Text(FormatCardTokens(fresh)).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true))
+						ui.Text(m.SessionCardTokens()).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true))
 					})
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, m.SessionCardMainCache()).FontSize(12).TextColor(p.InkFaint).SingleLine()
-						ui.Text(c, cacheRate).FontSize(12).FontWeight(500).TextColor(p.InkMuted).SingleLine()
+					ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+						ui.Text(m.SessionCardMainCache()).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true))
+						ui.Text(cacheRate).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true))
 					})
 				})
 			})
 			// 三列网格：第一行轮次/输入/输出；第二行起按主会话 + 各建有子会话的插件分格展示用量。
 			pluginParts := a.sessionHoverPluginParts(summary)
-			ui.Column(c).FillWidth().Padding(8, 12).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					sessionCardStatCell(c, icons.MessagesSquare, m.SessionCardTurns(), turnsStr, p)
-					sessionCardStatCell(c, icons.ArrowDownToLine, m.SessionCardInput(), FormatCardTokens(stats.Input+stats.CacheWrite), p)
-					sessionCardStatCell(c, icons.ArrowUpFromLine, m.SessionCardOutput(), FormatCardTokens(stats.Output), p)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					sessionCardStatCell(icons.MessagesSquare, m.SessionCardTurns(), turnsStr, p)
+					sessionCardStatCell(icons.ArrowDownToLine, m.SessionCardInput(), FormatCardTokens(stats.Input+stats.CacheWrite), p)
+					sessionCardStatCell(icons.ArrowUpFromLine, m.SessionCardOutput(), FormatCardTokens(stats.Output), p)
 				})
 				cells := make([]sessionCardUsageCell, 0, 1+len(pluginParts))
-				cells = append(cells, sessionCardUsageCell{
-					icon:  icons.MessageSquare,
-					label: m.SessionCardPartMain(),
-					value: formatCardTokensOrDash(fresh),
-				})
+				cells = append(cells, sessionCardUsageCell{icon: icons.MessageSquare, label: m.SessionCardPartMain(), value: formatCardTokensOrDash(fresh)})
 				for _, part := range pluginParts {
 					label, ic := a.pluginDisplayMeta(part.Owner, m)
-					cells = append(cells, sessionCardUsageCell{
-						icon:  ic,
-						label: label,
-						value: formatCardTokensOrDash(part.Tokens),
-					})
+					cells = append(cells, sessionCardUsageCell{icon: ic, label: label, value: formatCardTokensOrDash(part.Tokens)})
 				}
 				for start := 0; start < len(cells); start += 3 {
-					end := min(start+3, len(cells))
-					rowCells := cells[start:end]
-					ui.Row(c).FillWidth().Gap(8).Children(func() {
+					rowCells := cells[start:min(start+3, len(cells))]
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 						for _, cell := range rowCells {
-							sessionCardStatCell(c, cell.icon, cell.label, cell.value, p)
+							sessionCardStatCell(cell.icon, cell.label, cell.value, p)
 						}
 						for pad := len(rowCells); pad < 3; pad++ {
-							ui.Box(c).Grow(1).MinWidth(0)
+							ui.Box().Style(s.Grow(1), s.MinWidth(0))
 						}
 					})
 				}
@@ -278,19 +329,19 @@ func (a *view) buildSessionHoverCard(
 			if summary.CreatedAt > 0 {
 				foot = fmt.Sprintf("%s · %s", m.SessionCardStarted(formatCardStarted(time.UnixMilli(summary.CreatedAt), now)), foot)
 			}
-			ui.Box(c).FillWidth().Padding(0, 12, 10, 12).Children(func() {
-				ui.Text(c, foot).FontSize(12).TextColor(p.InkFaint).SingleLine()
+			ui.Box().Style(s.Width(s.Fill), s.Padding(0, 12, 10, 12)).Children(func() {
+				ui.Text(foot).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true))
 			})
 		})
 	})
 }
 
-func sessionCardStatCell(c *ui.Context, icon *ui.SVG, label, value string, p theme.Palette) {
-	ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon).Size(11, 11).TextColor(p.InkFaint).Shrink(0)
-			ui.Text(c, label).FontSize(12).TextColor(p.InkFaint).SingleLine()
+func sessionCardStatCell(icon *ui.SVG, label, value string, p theme.Palette) {
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(2)).Children(func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			ui.Icon(icon).Style(s.Width(11), s.Height(11), s.TextColor(p.InkFaint), s.NoShrink(true))
+			ui.Text(label).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true))
 		})
-		ui.Text(c, value).FontSize(13).TextColor(p.Ink).SingleLine()
+		ui.Text(value).Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
 	})
 }

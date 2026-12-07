@@ -1,16 +1,32 @@
-// about_release_notes_test.go 无头验证关于页底部常驻展示当前版本对应语言（zh-Hans / en）更新日志。
+// about_release_notes_test.go 无头验证关于页更新日志常驻展示、存储页与确认弹窗交互及 MyGo 1.0 信号干净度。
 package storage
 
 import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
 
 func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	a := &state.App{
@@ -28,11 +44,11 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	p.Reduced = true
 
 	// 1. 默认中文环境应展示当前版本中文更新日志，不混入英文段。
-	zhTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Scroll(c.Key("about-zh-scroll")).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(16).Gap(16).Children(func() {
-				BuildAboutPage(a, host, c, p, locales.In("zh-Hans"))
+	zhTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.ScrollView().Key("about-zh-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
+				BuildAboutPage(a, host, p, locales.In("zh-Hans"))
 			})
 		})
 	}, 920, 1400)
@@ -44,6 +60,7 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if strings.Contains(zhText, "Native Go/MyGo desktop UI") {
 		t.Fatalf("中文关于页不应混入英文更新日志：%s", zhText)
 	}
+	assertCleanSignals(t, zhTester)
 
 	// 2. 验证英文切分纯函数返回英文段且不混入中文。
 	enNotes := CurrentVersionAboutNotes("0.1.0", "en")
@@ -57,4 +74,50 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if got := SelectAboutReleaseNotes(bilingual, "zh-Hans"); got != "- 仅中文可见" {
 		t.Fatalf("SelectAboutReleaseNotes 中文切分失败：%q", got)
 	}
+}
+
+func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
+	a := &state.App{
+		DataDir: t.TempDir(),
+		Prefs:   state.DefaultPreferences(),
+	}
+	a.Settings.StorageLoaded = true
+	a.Settings.StorageStats = session.StorageStats{
+		Path:          "/tmp/plume.db",
+		SizeBytes:     2048,
+		SessionCount:  3,
+		ArchivedCount: 1,
+		MessageCount:  12,
+	}
+	host := &Host{}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	m := locales.In("zh-Hans")
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.ScrollView().Key("storage-test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
+				BuildStoragePage(a, host, p, m)
+			})
+		})
+		BuildStorageAndArchiveConfirmDialogs(a, host, p)
+	}, 920, 1200)
+	tester.Frame()
+
+	// 模拟打开存储清理确认弹窗并点击取消，验证响应式挂载卸载与信号干净度。
+	a.Overlays.StoragePurgeConfirm = &state.StoragePurgeConfirmState{Days: 30}
+	a.Signals.Notify(kit.DomainOverlays)
+	tester.Frame()
+	if _, ok := tester.Find(m.SettingsStoragePurgeConfirmTitle()); !ok {
+		t.Fatalf("确认弹窗未渲染：%v", tester.Texts())
+	}
+	if err := tester.Click(m.CommonCancel()); err != nil {
+		t.Fatalf("点击确认弹窗取消失败：%v", err)
+	}
+	tester.Frame()
+	if a.Overlays.StoragePurgeConfirm != nil {
+		t.Fatalf("取消后应清空 StoragePurgeConfirm")
+	}
+	assertCleanSignals(t, tester)
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/session"
@@ -270,6 +271,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 				Loaded:    true,
 			}
 			setHoverPluginParts(&a.SessionList.HoverCard, sid, subSig, parts)
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		})
 	}()
 	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded {

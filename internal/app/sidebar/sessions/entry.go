@@ -2,7 +2,9 @@
 package sessions
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -23,7 +25,7 @@ type Host struct {
 	OnSessionArchivedOrDeleted        func(sessionID string, deleted, wasArchived bool)
 	OnWorkspaceChanged                func()
 	OpenSessionWindow                 func(sessionID string)
-	OpenTracePanel                    func(c *ui.Context, sessionID string)
+	OpenTracePanel                    func(sessionID string)
 	ReloadSessions                    func()
 	RestoreDraft                      func(sessionID string)
 	RestoreSessionPanelState          func(sessionID string)
@@ -50,36 +52,36 @@ func BeginSidebarHoverCardFrame(a *state.App, h *Host) {
 	(&view{App: a, host: h.orEmpty()}).beginSidebarHoverCardFrame()
 }
 
-func BuildGroupActivity(a *state.App, h *Host, c *ui.Context, sessions []session.Summary, count int, countColor ui.Color, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildGroupActivity(c, sessions, count, countColor, p)
+func BuildGroupActivity(a *state.App, h *Host, sessions []session.Summary, count int, countColor s.Color, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildGroupActivity(sessions, count, countColor, p)
 }
 
-func BuildProjectSortMenu(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildProjectSortMenu(c, p)
+func BuildProjectSortMenu(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildProjectSortMenu(p)
 }
 
-func BuildSessionDeleteDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSessionDeleteDialog(c, p)
+func BuildSessionDeleteDialog(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionDeleteDialog(p)
 }
 
-func BuildSessionMenu(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSessionMenu(c, p)
+func BuildSessionMenu(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSessionMenu(p)
 }
 
-func BuildSessionRenameDialog(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildSessionRenameDialog(c, p)
+func BuildSessionRenameDialog(a *state.App, p theme.Palette) {
+	(&view{App: a}).buildSessionRenameDialog(p)
 }
 
-func BuildSidebarHoverCard(a *state.App, h *Host, c *ui.Context, p theme.Palette, topInset float32) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebarHoverCard(c, p, topInset)
+func BuildSidebarHoverCard(a *state.App, h *Host, p theme.Palette, topInset float32) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarHoverCard(p, topInset)
 }
 
-func BuildThreadFoldButton(a *state.App, c *ui.Context, key, sessionID, title string, collapsed, reduced bool, p theme.Palette, onRightClick func(ui.Element)) (focusVisible, pressed bool) {
-	return (&view{App: a}).buildThreadFoldButton(c, key, sessionID, title, collapsed, reduced, p, onRightClick)
+func BuildThreadFoldButton(a *state.App, key, sessionID, title string, collapsed, reduced bool, p theme.Palette, onRightClick func(ui.Element)) ui.Element {
+	return (&view{App: a}).buildThreadFoldButton(key, sessionID, title, collapsed, reduced, p, onRightClick)
 }
 
-func BuildThreadFoldedBadge(a *state.App, h *Host, c *ui.Context, children []session.Summary, p theme.Palette, reduced bool) {
-	(&view{App: a, host: h.orEmpty()}).buildThreadFoldedBadge(c, children, p, reduced)
+func BuildThreadFoldedBadge(a *state.App, h *Host, children []session.Summary, p theme.Palette, reduced bool) {
+	(&view{App: a, host: h.orEmpty()}).buildThreadFoldedBadge(children, p, reduced)
 }
 
 func CanStepHistory(a *state.App, delta int) bool {
@@ -122,12 +124,16 @@ func IsSidebarDragging(a *state.App) bool {
 	return (&view{App: a}).isSidebarDragging()
 }
 
+func LeaveSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKind, id string) {
+	(&view{App: a, host: h.orEmpty()}).leaveSidebarHoverCard(kind, id)
+}
+
 func MarkSessionViewed(a *state.App, h *Host, id string) {
 	(&view{App: a, host: h.orEmpty()}).markSessionViewed(id)
 }
 
-func OpenSessionDeleteConfirm(a *state.App, h *Host, s session.Summary) {
-	(&view{App: a, host: h.orEmpty()}).openSessionDeleteConfirm(s)
+func OpenSessionDeleteConfirm(a *state.App, h *Host, sum session.Summary) {
+	(&view{App: a, host: h.orEmpty()}).openSessionDeleteConfirm(sum)
 }
 
 func OpenSessionMenuAtAnchor(a *state.App, sessionID, anchorKey string) {
@@ -146,8 +152,8 @@ func OpenSessionMenuBelowAnchor(a *state.App, sessionID string) {
 	(&view{App: a}).openSessionMenuBelowAnchor(sessionID)
 }
 
-func ProjectNameForSession(a *state.App, s session.Summary) string {
-	return (&view{App: a}).projectNameForSession(s)
+func ProjectNameForSession(a *state.App, sum session.Summary) string {
+	return (&view{App: a}).projectNameForSession(sum)
 }
 
 func PruneHistorySession(a *state.App, deletedID string) {
@@ -180,8 +186,8 @@ func SessionStatusRollup(a *state.App, h *Host, id string) SessionRollupStatus {
 	return (&view{App: a, host: h.orEmpty()}).sessionStatusRollup(id)
 }
 
-func SessionMenuItem(a *state.App, c *ui.Context, key string, icon *ui.SVG, label string, danger bool, arg0 float32, p theme.Palette, onClick func()) {
-	(&view{App: a}).sessionMenuItem(c, key, icon, label, danger, arg0, p, onClick)
+func SessionMenuItem(a *state.App, key string, icon *ui.SVG, label string, danger bool, arg0 float32, p theme.Palette, onClick func()) {
+	(&view{App: a}).sessionMenuItem(key, icon, label, danger, arg0, p, onClick)
 }
 
 func SetSessionActivity(a *state.App, id string, mark state.SessionActivity) {
@@ -200,8 +206,8 @@ func SetSessionUnreadWithToast(a *state.App, h *Host, id string, unread, notifyS
 	(&view{App: a, host: h.orEmpty()}).setSessionUnreadWithToast(id, unread, notifySuccess)
 }
 
-func ShouldShowSessionInSidebar(a *state.App, h *Host, s session.Summary) bool {
-	return (&view{App: a, host: h.orEmpty()}).shouldShowSessionInSidebar(s)
+func ShouldShowSessionInSidebar(a *state.App, h *Host, sum session.Summary) bool {
+	return (&view{App: a, host: h.orEmpty()}).shouldShowSessionInSidebar(sum)
 }
 
 func SidebarGroups(a *state.App, h *Host) *state.SidebarGroupsCache {
@@ -216,6 +222,6 @@ func ToggleSectionCollapsed(a *state.App, key string) {
 	(&view{App: a}).toggleSectionCollapsed(key)
 }
 
-func TrackSidebarHoverCard(a *state.App, h *Host, c *ui.Context, kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
-	(&view{App: a, host: h.orEmpty()}).trackSidebarHoverCard(c, kind, id, rect)
+func TrackSidebarHoverCard(a *state.App, h *Host, kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
+	(&view{App: a, host: h.orEmpty()}).trackSidebarHoverCard(kind, id, rect)
 }

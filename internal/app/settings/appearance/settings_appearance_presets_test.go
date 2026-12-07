@@ -1,5 +1,5 @@
 // settings_appearance_presets_test.go 无头验证外观页浅/深独立主题预设、行内代码描边、代码字距、
-// 指针光标开关以及整页「恢复默认」将 FontSmoothing 置为 false 并通知宿主。
+// 指针光标开关、取色弹层以及整页「恢复默认」将 FontSmoothing 置为 false 并通知宿主，且全链路零信号违规。
 package appearance
 
 import (
@@ -7,12 +7,27 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
 
 func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 	var fontSmoothCalls []bool
@@ -26,7 +41,7 @@ func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 		ActiveStudioSkinInfo: func(locales.Messages) (string, string, bool) { return "", "", false },
 		ActiveSkinOverride:   func() *theme.SkinOverride { return nil },
 		ApplySkinStudioID:    func(*string) bool { return false },
-		ResolvedDarkTarget:   func(*ui.Context) bool { return *darkTarget },
+		ResolvedDarkTarget:   func() bool { return *darkTarget },
 		SetThemeSource:       func(src mygo.ThemeSource) { a.Prefs.Theme = string(src) },
 		NotifyPopoutWindows:  func() {},
 		SetFontSmoothingPreference: func(on bool, _ string) {
@@ -47,11 +62,11 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	p.Reduced = true
 	m := locales.In("zh-Hans")
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Scroll(c.Key("test-app-scroll")).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(16).Gap(16).Children(func() {
-				BuildAppearancePage(a, host, c, p, m)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.ScrollView().Key("test-app-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
+				BuildAppearancePage(a, host, p, m)
 			})
 		})
 	}, 960, 2200)
@@ -67,8 +82,9 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 			a.Prefs.LightAccentColor, a.Prefs.LightBackground, a.Prefs.DarkAccentColor, a.Prefs.DarkBackground)
 	}
 
-	// 2. 切到深色模式并点选 Moss 预设，仅更新 Dark*，保留浅色 Sage 配置。
+	// 2. 切到深色模式并通知 Theme 域信号，点选 Moss 预设，仅更新 Dark*，保留浅色 Sage 配置。
 	darkMode = true
+	a.Signals.Notify(kit.DomainTheme)
 	tester.Frame()
 	if err := tester.Click("Moss"); err != nil {
 		t.Fatalf("深色模式点击 Moss 预设失败：%v", err)
@@ -84,7 +100,7 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 		t.Helper()
 		for _, info := range tester.AccessAll() {
 			if info.Role == ui.RoleSwitch && info.Name == name {
-				tester.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+				tester.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 				return
 			}
 		}
@@ -133,6 +149,7 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 		OnNewChat: state.BoolPtr(true),
 		InChat:    state.BoolPtr(true),
 	}
+	a.Signals.Notify(kit.DomainSettings)
 	tester.Frame()
 	var resetRect ui.Rect
 	foundReset := false
@@ -147,7 +164,7 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	if !foundReset {
 		t.Fatal("找不到整页底部「恢复默认」按钮")
 	}
-	tester.ClickAt(resetRect.X+resetRect.W/2, resetRect.Y+resetRect.H/2)
+	tester.ClickAt(ui.Point{X: resetRect.X + resetRect.W/2, Y: resetRect.Y + resetRect.H/2})
 	tester.Frame()
 	if a.Prefs.LightAccentColor != "" || a.Prefs.DarkAccentColor != "" || a.Prefs.CodeLetterSpacing != 0 || a.Prefs.InlineCodeBorderEnabled() || a.Prefs.UsePointerCursorEnabled() {
 		t.Fatalf("恢复默认后新增外观偏好未清空：%+v", a.Prefs)
@@ -164,4 +181,5 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	if !slices.Equal(*fontSmoothCalls, []bool{false}) {
 		t.Fatalf("恢复默认应调用 SetFontSmoothing(false)，实际回调=%v", *fontSmoothCalls)
 	}
+	assertCleanSignals(t, tester)
 }

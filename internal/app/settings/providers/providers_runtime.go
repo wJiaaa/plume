@@ -172,6 +172,7 @@ func (a *view) rebuildModels() {
 	}
 	a.Overlays.ModelsGen++
 	a.notifyPopoutWindows()
+	a.Signals.Notify(kit.DomainSettings, kit.DomainComposer)
 }
 
 // createTurnModel 根据当前模型所属供应商与协议构造对应的 agent.Model 客户端。
@@ -230,13 +231,8 @@ func (a *view) addProvider(name, baseURL string, api llm.APIFormat, apiKey strin
 		takenNames = append(takenNames, existing.Name)
 	}
 	p := llm.ProviderConfig{
-		ID:      llm.MakeProviderID(name, a.Providers),
-		Name:    llm.UniqueProviderName(takenNames, strings.TrimSpace(name)),
-		API:     api,
-		BaseURL: strings.TrimSpace(baseURL),
-		APIKey:  strings.TrimSpace(apiKey),
-		Enabled: true,
-		Models:  []llm.ProviderModel{},
+		ID: llm.MakeProviderID(name, a.Providers), Name: llm.UniqueProviderName(takenNames, strings.TrimSpace(name)),
+		API: api, BaseURL: strings.TrimSpace(baseURL), APIKey: strings.TrimSpace(apiKey), Enabled: true, Models: []llm.ProviderModel{},
 	}
 	clean, err := llm.ValidateProvider(p)
 	if err != nil {

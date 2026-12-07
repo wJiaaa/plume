@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -32,6 +34,7 @@ func (a *view) toggleParentSessionCollapsed(parentID string) {
 		a.Prefs.CollapsedThreads = append(a.Prefs.CollapsedThreads, parentID)
 	}
 	a.SavePreferences()
+	a.Signals.Notify(kit.DomainSidebar)
 }
 
 func (a *view) removeCollapsedThread(ids ...string) {
@@ -52,6 +55,7 @@ func (a *view) removeCollapsedThread(ids ...string) {
 	}
 	a.Prefs.CollapsedThreads = kept
 	a.SavePreferences()
+	a.Signals.Notify(kit.DomainSidebar)
 }
 
 func (a *view) expandParentForSession(sessionID string) {
@@ -62,11 +66,11 @@ func (a *view) expandParentForSession(sessionID string) {
 	visited := map[string]bool{cur: true}
 	var toExpand []string
 	for {
-		s, ok := a.FindSession(cur)
+		sum, ok := a.FindSession(cur)
 		if !ok {
 			break
 		}
-		pid := s.ParentID()
+		pid := sum.ParentID()
 		if pid == "" || visited[pid] {
 			break
 		}
@@ -79,9 +83,9 @@ func (a *view) expandParentForSession(sessionID string) {
 	a.removeCollapsedThread(toExpand...)
 }
 
-// drawThreadBranchConnector 在嵌套后续会话行的状态槽前绘制 L 形连接线（左外边距 5px、宽 14px，左下圆角）。
-func DrawThreadBranchConnector(c *ui.Context, col ui.Color) {
-	ui.Box(c).Margin(0, 0, 0, 5).Width(14).Height(32).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
+// DrawThreadBranchConnector 在嵌套后续会话行的状态槽前绘制 L 形连接线（左外边距 5px、宽 14px，左下圆角）。
+func DrawThreadBranchConnector(col s.Color) {
+	ui.Box().Style(s.Margin(0, 0, 0, 5), s.Width(14), s.Height(32), s.NoShrink(true)).Draw(func(painter *ui.Painter, r ui.Rect) {
 		x0 := r.X + 6.5
 		y0 := r.Y + 5
 		yMid := r.Y + r.H/2 - 0.5
@@ -97,86 +101,100 @@ func DrawThreadBranchConnector(c *ui.Context, col ui.Color) {
 }
 
 // buildThreadFoldedBadge 画后续会话折起时的状态摘要徽章（waiting > running > failed > done）或条数胶囊。
-func (a *view) buildThreadFoldedBadge(c *ui.Context, children []session.Summary, p theme.Palette, reduced bool) {
+func (a *view) buildThreadFoldedBadge(children []session.Summary, p theme.Palette, reduced bool) {
 	if len(children) == 0 {
 		return
 	}
-	m := locales.In(c.Locale())
+	m := locales.In(ui.Current().Locale())
 	mark, activeCount := a.groupActivityOf(children)
 	switch mark {
 	case GroupMarkApproval:
-		a.groupActivityDot(c, m.SidebarGroupApproval(activeCount), p.Warning)
+		a.groupActivityDot(m.SidebarGroupApproval(activeCount), p.Warning)
 		return
 	case GroupMarkRunning:
 		tip := m.SidebarGroupRunning(activeCount)
-		ui.Box(c).Size(14, 16).Shrink(0).Center().Label(tip).Tooltip(tip).Children(func() {
-			anim.DrawActionSpinner(c, 14, p.Accent, reduced)
+		ui.Box().Style(s.Width(14), s.Height(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center)).Label(tip).Tooltip(tip).Children(func() {
+			anim.DrawActionSpinner(14, p.Accent, reduced)
 		})
 		return
 	case GroupMarkFailed:
-		a.groupActivityDot(c, m.SidebarStatusFailedUnread(), p.Danger)
+		a.groupActivityDot(m.SidebarStatusFailedUnread(), p.Danger)
 		return
 	case GroupMarkDone:
-		a.groupActivityDot(c, m.SidebarStatusDoneUnread(), p.Ok)
+		a.groupActivityDot(m.SidebarStatusDoneUnread(), p.Ok)
 		return
 	}
-	ui.Box(c).Height(16).MinWidth(18).Padding(0, 6).Radius(8).Shrink(0).Center().
-		Background(p.Ink.Alpha(0.10)).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d", len(children))).FontSize(12).TextColor(p.InkMuted).SingleLine()
+	ui.Box().Style(
+		s.Height(16), s.MinWidth(18), s.Padding(0, 6), s.Radius(8), s.NoShrink(true),
+		s.Justify(s.Center), s.Align(s.Center), s.Background(p.Ink.Alpha(0.10)),
+	).Children(func() {
+		ui.Text(fmt.Sprintf("%d", len(children))).Style(s.FontSize(12), s.TextColor(p.InkMuted), s.SingleLine(true))
 	})
 }
 
 // buildThreadFoldButton 画有后续会话的父行行首 20×20（size=xs）折叠箭头按钮，悬停或聚焦时盖在状态槽原位。
 func (a *view) buildThreadFoldButton(
-	c *ui.Context,
 	key, sessionID, title string,
 	collapsed, reduced bool,
 	p theme.Palette,
 	onRightClick func(ui.Element),
-) (focusVisible, pressed bool) {
-	m := locales.In(c.Locale())
+) ui.Element {
+	m := locales.In(ui.Current().Locale())
 	tip := m.SidebarCollapseFollowUps()
 	ariaLabel := m.SidebarCollapseFollowUpsOne(title)
 	if collapsed {
 		tip = m.SidebarExpandFollowUps()
 		ariaLabel = m.SidebarExpandFollowUpsOne(title)
 	}
+	var btn ui.Element
 	wrap := p.Motion(
-		ui.Box(c.Key(key+"-wrap")).Absolute().Left(7).Top(6).Size(20, 20).Center(),
+		ui.Box().Key(key+"-wrap").Style(
+			s.Position(s.Absolute), s.Left(7), s.Top(6), s.Width(20), s.Height(20),
+			s.Justify(s.Center), s.Align(s.Center),
+		),
 		anim.HoverRevealTransition(),
 	)
 	wrap.Children(func() {
-		btn := ui.ButtonBase(c.Key(key)).Size(20, 20).Radius(p.RSM).Center().
-			Cursor(ui.CursorPointer).Label(ariaLabel).Tooltip(tip)
-		focusVisible = btn.FocusVisible()
-		pressed = btn.Pressed()
-		bg := ui.Transparent
-		fg := p.InkMuted
-		if pressed {
-			bg = p.Elevated
-			fg = p.Ink
-		} else if btn.Hovered() {
-			bg = p.CardHover
-			fg = p.Ink
-		}
-		p.Hover(btn.Background(bg)).TextColor(fg)
-		if onRightClick != nil && btn.RightClicked() {
-			onRightClick(btn)
+		btn = ui.ButtonBase().Key(key).Style(
+			s.Width(20), s.Height(20), s.Radius(p.RSM),
+			s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
+			s.Background(s.Transparent), s.TextColor(p.InkMuted),
+			s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+			s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+			theme.HoverAttr(p.Animating),
+		).Label(ariaLabel).Tooltip(tip)
+		if onRightClick != nil {
+			btn.OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind == ui.PointerPress && ev.Button == 1 {
+					onRightClick(btn)
+				}
+			})
 		}
 		btn.Children(func() {
-			pose := ui.Pose{}
+			rot := float32(0)
 			if !collapsed {
-				pose.Rotate = 90
+				rot = 90
 			}
-			ic := ui.Icon(c.Key(key+"-icon"), icons.ChevronBold).Size(12, 12).TextColor(fg).Shrink(0)
-			anim.AnimatePoseOrInstant(ic, pose, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, reduced)
+			icAttrs := []s.Attr{
+				s.Width(12), s.Height(12), s.NoShrink(true),
+				s.Pose(s.Transform{Rotate: rot}),
+			}
+			if !reduced {
+				icAttrs = append(icAttrs, theme.MotionAttr(motion.Spec{
+					Transition: ui.Transition{
+						Animation: ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong},
+						Pose:      true,
+					},
+				}))
+			}
+			ui.Icon(icons.ChevronBold).Key(key + "-icon").Style(icAttrs...)
 		})
 		sid := sessionID
 		btn.OnClick(func() {
 			a.toggleParentSessionCollapsed(sid)
 		})
 	})
-	return focusVisible, pressed
+	return btn
 }
 
 // collectDirectTreeIDs 返回 rootID 及其全部内存已知的直接真子会话 ID（根会话位于首位）。
@@ -186,13 +204,13 @@ func (a *view) collectDirectTreeIDs(rootID string) []string {
 	}
 	ids := []string{rootID}
 	seen := map[string]bool{rootID: true}
-	for _, s := range a.Sessions {
-		if s.ID == "" || seen[s.ID] {
+	for _, sum := range a.Sessions {
+		if sum.ID == "" || seen[sum.ID] {
 			continue
 		}
-		if s.ParentSessionID == rootID || (s.IsSubsession() && s.ParentID() == rootID) {
-			seen[s.ID] = true
-			ids = append(ids, s.ID)
+		if sum.ParentSessionID == rootID || (sum.IsSubsession() && sum.ParentID() == rootID) {
+			seen[sum.ID] = true
+			ids = append(ids, sum.ID)
 		}
 	}
 	return ids
@@ -203,18 +221,20 @@ func (a *view) cleanupDeletedSessionLocal(cid string) {
 	if cid == "" {
 		return
 	}
-	if view := a.Views[cid]; view != nil {
+	if v := a.Views[cid]; v != nil {
 		if a.host.DisposeSessionView != nil {
-			a.host.DisposeSessionView(view)
-		} else if view.Cancel != nil {
-			view.Cancel()
-			view.Cancel = nil
+			a.host.DisposeSessionView(v)
+		} else if v.Cancel != nil {
+			v.Cancel()
+			v.Cancel = nil
 		}
 		delete(a.Views, cid)
 	}
 	a.DismissApprovalsForSession(cid)
 	a.AgentRuntime.Workflow.CleanupSession(cid, "")
-	a.RT.OnSessionDeleted(cid)
+	if a.RT != nil {
+		a.RT.OnSessionDeleted(cid)
+	}
 	delete(a.Drafts, cid)
 	delete(a.Composer.SessionUIStore, cid)
 	a.removeCollapsedThread(cid)
@@ -234,9 +254,9 @@ func (a *view) removeSessionsFromSlice(removed map[string]bool) {
 		return
 	}
 	filtered := a.Sessions[:0]
-	for _, s := range a.Sessions {
-		if !removed[s.ID] {
-			filtered = append(filtered, s)
+	for _, sum := range a.Sessions {
+		if !removed[sum.ID] {
+			filtered = append(filtered, sum)
 		}
 	}
 	a.Sessions = filtered
@@ -257,7 +277,7 @@ func (a *view) applyArchivedLocalForIDs(ids []string, wasArchived bool) map[stri
 		if a.Overlays.RevertConfirm != nil && a.Overlays.RevertConfirm.SessionID == cid {
 			a.Overlays.RevertConfirm = nil
 		}
-		if !wasArchived {
+		if !wasArchived && a.RT != nil {
 			a.RT.OnSessionArchived(cid)
 		}
 		a.notifySessionArchivedOrDeleted(cid, false, wasArchived)
@@ -272,10 +292,10 @@ func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived 
 		var extraChildren []string
 		if archived && !wasArchived {
 			if listed, lErr := store.ListWithChildren(context.Background(), id); lErr == nil {
-				for _, s := range listed {
-					if !notified[s.ID] {
-						rt.OnSessionArchived(s.ID)
-						extraChildren = append(extraChildren, s.ID)
+				for _, item := range listed {
+					if !notified[item.ID] {
+						rt.OnSessionArchived(item.ID)
+						extraChildren = append(extraChildren, item.ID)
 					}
 				}
 			}
@@ -312,9 +332,9 @@ func (a *view) deleteSessionTreeAsync(id string, initialIDs []string, cleaned ma
 	rt, store := a.RT, a.RT.Store
 	run := func(async bool) {
 		if listed, lErr := store.ListWithChildren(context.Background(), id); lErr == nil {
-			for _, s := range listed {
-				if !cleaned[s.ID] {
-					rt.OnSessionDeleted(s.ID)
+			for _, item := range listed {
+				if !cleaned[item.ID] {
+					rt.OnSessionDeleted(item.ID)
 				}
 			}
 		}
@@ -340,6 +360,7 @@ func (a *view) deleteSessionTreeAsync(id string, initialIDs []string, cleaned ma
 			if len(extra) > 0 {
 				a.removeSessionsFromSlice(extra)
 				a.SyncKeepAwake()
+				a.Signals.Notify(kit.DomainSidebar)
 			}
 			if a.host.ForgetSessionScratchAsync != nil {
 				a.host.ForgetSessionScratchAsync(allIDs...)

@@ -18,6 +18,7 @@ func (a *view) requestPurgeSessionsOlderThan(days int) {
 		return
 	}
 	a.Overlays.StoragePurgeConfirm = &state.StoragePurgeConfirmState{Days: days}
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *view) requestPurgeSessionsInDateRange() {
@@ -26,6 +27,7 @@ func (a *view) requestPurgeSessionsInDateRange() {
 	}
 	if _, _, ok := form.ParseDateRange(a.Settings.StorageDateStart, a.Settings.StorageDateEnd); !ok {
 		a.Settings.StorageDateErr = locales.SettingsStorageDateInvalid()
+		a.Signals.Notify(kit.DomainSettings)
 		return
 	}
 	a.Settings.StorageDateErr = ""
@@ -33,6 +35,7 @@ func (a *view) requestPurgeSessionsInDateRange() {
 		Start: a.Settings.StorageDateStart,
 		End:   a.Settings.StorageDateEnd,
 	}
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
@@ -64,72 +67,87 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 		}
 		if update != nil {
 			update(func() {
-				if len(deleted) > 0 {
+				if len(deleted) > 0 && a.host.ForgetSessionScratchAsync != nil {
 					a.host.ForgetSessionScratchAsync(deleted...)
 				}
 				if firstErr != nil {
 					a.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(firstErr.Error()), Type: "error"})
-					a.host.ReloadSessions()
+					if a.host.ReloadSessions != nil {
+						a.host.ReloadSessions()
+					}
 				}
-				a.host.GarbageCollectMediaAsync()
+				if a.host.GarbageCollectMediaAsync != nil {
+					a.host.GarbageCollectMediaAsync()
+				}
 				a.refreshStorageInfo()
 			})
 		}
 	}()
 }
 
-func (a *view) buildStorageAndArchiveConfirmDialogs(c *ui.Context, p theme.Palette) {
-	m := locales.In(c.Locale())
-	if pc := a.Overlays.StoragePurgeConfirm; pc != nil {
-		detail := m.SettingsStoragePurgeRangeConfirmDetail(pc.Start, pc.End)
-		if pc.Days > 0 {
-			detail = m.SettingsStoragePurgeDaysConfirmDetail(pc.Days)
+func (a *view) buildStorageAndArchiveConfirmDialogs(p theme.Palette) {
+	ui.Dynamic(func() {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		m := locales.In(ui.Current().Locale())
+		if pc := a.Overlays.StoragePurgeConfirm; pc != nil {
+			detail := m.SettingsStoragePurgeRangeConfirmDetail(pc.Start, pc.End)
+			if pc.Days > 0 {
+				detail = m.SettingsStoragePurgeDaysConfirmDetail(pc.Days)
+			}
+			kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+				BackdropKey:  "storage-purge-backdrop",
+				DialogKey:    "storage-purge-confirm",
+				Width:        400,
+				EstHeight:    176,
+				Title:        m.SettingsStoragePurgeConfirmTitle(),
+				Detail:       detail,
+				CancelKey:    "storage-purge-cancel",
+				ConfirmKey:   "storage-purge-ok",
+				ConfirmLabel: m.SettingsStoragePurgeConfirmAction(),
+				ConfirmTone:  kit.DialogToneDanger,
+				OnCancel: func() {
+					a.Overlays.StoragePurgeConfirm = nil
+					a.Signals.Notify(kit.DomainOverlays)
+				},
+				OnConfirm: func() {
+					req := a.Overlays.StoragePurgeConfirm
+					a.Overlays.StoragePurgeConfirm = nil
+					a.Signals.Notify(kit.DomainOverlays)
+					if req == nil {
+						return
+					}
+					if req.Days > 0 {
+						a.purgeSessionsOlderThan(req.Days)
+					} else {
+						a.purgeSessionsInDateRange()
+					}
+				},
+			})
 		}
-		kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
-			BackdropKey:  "storage-purge-backdrop",
-			DialogKey:    "storage-purge-confirm",
-			Width:        400,
-			EstHeight:    176,
-			Title:        m.SettingsStoragePurgeConfirmTitle(),
-			Detail:       detail,
-			CancelKey:    "storage-purge-cancel",
-			ConfirmKey:   "storage-purge-ok",
-			ConfirmLabel: m.SettingsStoragePurgeConfirmAction(),
-			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel:     func() { a.Overlays.StoragePurgeConfirm = nil },
-			OnConfirm: func() {
-				req := a.Overlays.StoragePurgeConfirm
-				a.Overlays.StoragePurgeConfirm = nil
-				if req == nil {
-					return
-				}
-				if req.Days > 0 {
-					a.purgeSessionsOlderThan(req.Days)
-				} else {
-					a.purgeSessionsInDateRange()
-				}
-			},
-		})
-	}
-	if len(a.Overlays.ArchivedBatchDeleteIDs) > 0 {
-		ids := a.Overlays.ArchivedBatchDeleteIDs
-		kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
-			BackdropKey:  "arch-bdel-backdrop",
-			DialogKey:    "arch-bdel-confirm",
-			Width:        400,
-			EstHeight:    176,
-			Title:        m.SettingsArchivedBatchDeleteConfirmTitle(),
-			Detail:       m.SettingsArchivedBatchDeleteConfirmDetail(len(ids)),
-			CancelKey:    "arch-bdel-cancel",
-			ConfirmKey:   "arch-bdel-ok",
-			ConfirmLabel: m.CommonDelete(),
-			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel:     func() { a.Overlays.ArchivedBatchDeleteIDs = nil },
-			OnConfirm: func() {
-				pending := a.Overlays.ArchivedBatchDeleteIDs
-				a.Overlays.ArchivedBatchDeleteIDs = nil
-				a.confirmBatchDeleteArchivedSessions(pending)
-			},
-		})
-	}
+		if len(a.Overlays.ArchivedBatchDeleteIDs) > 0 {
+			ids := a.Overlays.ArchivedBatchDeleteIDs
+			kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+				BackdropKey:  "arch-bdel-backdrop",
+				DialogKey:    "arch-bdel-confirm",
+				Width:        400,
+				EstHeight:    176,
+				Title:        m.SettingsArchivedBatchDeleteConfirmTitle(),
+				Detail:       m.SettingsArchivedBatchDeleteConfirmDetail(len(ids)),
+				CancelKey:    "arch-bdel-cancel",
+				ConfirmKey:   "arch-bdel-ok",
+				ConfirmLabel: m.CommonDelete(),
+				ConfirmTone:  kit.DialogToneDanger,
+				OnCancel: func() {
+					a.Overlays.ArchivedBatchDeleteIDs = nil
+					a.Signals.Notify(kit.DomainOverlays)
+				},
+				OnConfirm: func() {
+					pending := a.Overlays.ArchivedBatchDeleteIDs
+					a.Overlays.ArchivedBatchDeleteIDs = nil
+					a.Signals.Notify(kit.DomainOverlays)
+					a.confirmBatchDeleteArchivedSessions(pending)
+				},
+			})
+		}
+	})
 }

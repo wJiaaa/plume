@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
@@ -62,18 +63,19 @@ func CurrentVersionAboutNotes(version, locale string) string {
 	return SelectAboutReleaseNotes(raw, locale)
 }
 
-func (a *view) buildCurrentVersionNotesSection(c *ui.Context, curVersion string, p theme.Palette, _ locales.Messages) {
-	notes := CurrentVersionAboutNotes(curVersion, c.Locale())
+func (a *view) buildCurrentVersionNotesSection(curVersion string, p theme.Palette, _ locales.Messages) {
+	locale := ui.Current().Locale()
+	notes := CurrentVersionAboutNotes(curVersion, locale)
 	if notes == "" {
 		return
 	}
 	sectionTitle := fmt.Sprintf("当前版本更新日志（v%s）", strings.TrimPrefix(strings.TrimSpace(curVersion), "v"))
-	if !isZhLocale(c.Locale()) {
+	if !isZhLocale(locale) {
 		sectionTitle = fmt.Sprintf("What's New in v%s", strings.TrimPrefix(strings.TrimSpace(curVersion), "v"))
 	}
-	kit.SettingsSectionBlock(c, sectionTitle, p, func() {
-		ui.Column(c.Key("about-current-release-notes")).FillWidth().Padding(12, 16).Gap(6).Children(func() {
-			ui.Text(c, notes).FontSize(12.5).LineHeight(1.55).TextColor(p.InkMuted)
+	kit.SettingsSectionBlock(sectionTitle, p, func() {
+		ui.Column().Key("about-current-release-notes").Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(6)).Children(func() {
+			ui.Text(notes).Style(s.FontSize(12.5), s.LineHeight(1.55), s.TextColor(p.InkMuted))
 		})
 	})
 }
@@ -157,8 +159,8 @@ func splitAboutNotesByRule(text string, wantZh bool) (string, bool) {
 	return right, true
 }
 
-func hasAboutCJK(s string) bool {
-	for _, r := range s {
+func hasAboutCJK(str string) bool {
+	for _, r := range str {
 		if unicode.Is(unicode.Han, r) {
 			return true
 		}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -74,9 +75,10 @@ func (a *view) setSessionActivity(id string, mark state.SessionActivity) {
 	}
 	if mark == state.ActivityNone {
 		delete(a.SessionList.Activity, id)
-		return
+	} else {
+		a.SessionList.Activity[id] = mark
 	}
-	a.SessionList.Activity[id] = mark
+	a.Signals.Notify(kit.DomainSidebar)
 }
 
 // markSessionViewed 在用户主动打开某个会话时清除未查看记号与手动未读标记（对齐旧 Plume sessions.ts:select）。
@@ -102,6 +104,7 @@ func (a *view) toggleSectionCollapsed(key string) {
 		a.Prefs.CollapsedSections = append(a.Prefs.CollapsedSections, key)
 	}
 	a.SavePreferences()
+	a.Signals.Notify(kit.DomainSidebar)
 }
 
 // IsHiddenSubsession 判断会话是否为应从侧栏隐藏的真子会话（subagent / sidechat / 具名子会话），
@@ -326,7 +329,7 @@ func (a *view) clearActivePaneIfMatch(id string) {
 }
 
 // BuildSidebarBadges 在侧栏会话行右侧渲染插件贡献的紧凑语义角标；无角标时零额外节点。
-func BuildSidebarBadges(c *ui.Context, rowKey string, badges []stateplugins.SidebarBadge, p theme.Palette) {
+func BuildSidebarBadges(rowKey string, badges []stateplugins.SidebarBadge, p theme.Palette) {
 	for idx, b := range badges {
 		if b.Label == "" && b.Icon == nil {
 			continue
@@ -336,27 +339,29 @@ func BuildSidebarBadges(c *ui.Context, rowKey string, badges []stateplugins.Side
 			key = fmt.Sprintf("b%d", idx)
 		}
 		fg := b.Color
-		if fg == (ui.Color{}) {
+		if fg == (s.Color{}) {
 			fg = p.InkMuted
 			if b.Muted {
 				fg = p.InkFaint
 			}
 		}
 		bg := p.Ink.Alpha(0.08)
-		if !b.Muted && b.Color != (ui.Color{}) {
+		if !b.Muted && b.Color != (s.Color{}) {
 			bg = b.Color.Alpha(0.14)
 		}
-		pill := ui.Row(c.Key(rowKey+"-badge-"+key)).Height(16).MinWidth(16).Padding(0, 5).Radius(4).Shrink(0).
-			AlignItems(ui.Center).Gap(3).Background(bg)
+		pill := ui.Row().Key(rowKey+"-badge-"+key).Style(
+			s.Height(16), s.MinWidth(16), s.Padding(0, 5), s.Radius(4), s.NoShrink(true),
+			s.Align(s.Center), s.Gap(3), s.Background(bg),
+		)
 		if b.Tooltip != "" {
 			pill.Tooltip(b.Tooltip)
 		}
 		pill.Children(func() {
 			if b.Icon != nil {
-				ui.Icon(c, b.Icon).Size(10, 10).TextColor(fg).Shrink(0)
+				ui.Icon(b.Icon).Style(s.Width(10), s.Height(10), s.TextColor(fg), s.NoShrink(true))
 			}
 			if b.Label != "" {
-				ui.Text(c, b.Label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(b.Label).Style(s.FontSize(10.5), s.FontWeight(theme.WeightMedium), s.TextColor(fg), s.SingleLine(true))
 			}
 		})
 	}
