@@ -38,14 +38,14 @@ type settingsMsg struct {
 	avatarShapes, avatarColors, avatarTaken                                   string
 }
 
-func settingsMsgFor(c *ui.Context, m locales.Messages) settingsMsg {
+func settingsMsgFor(m locales.Messages) settingsMsg {
 	binZH, binEN := "回收站", "the Trash"
 	if runtime.GOOS == "darwin" {
 		binZH = "废纸篓"
 	} else if runtime.GOOS == "windows" {
 		binEN = "the Recycle Bin"
 	}
-	if isEnglishLocale(c, m) {
+	if isEnglishLocale(m) {
 		return settingsMsg{
 			en: true, agentsTitle: "Subagents", searchPlaceholder: "Search subagents...",
 			groupInstalled: "Installed", groupBuiltin: "Built-in subagents",
@@ -169,17 +169,17 @@ var avatarColorNamesZH = map[display.AvatarColor]string{
 	"rose": "玫红", "mint": "薄荷", "coral": "珊瑚", "plum": "梅紫",
 }
 
-func shapeDisplayName(s display.AvatarShape, en bool) string {
+func shapeDisplayName(sh display.AvatarShape, en bool) string {
 	if en {
-		if v, ok := avatarShapeNamesEN[s]; ok {
+		if v, ok := avatarShapeNamesEN[sh]; ok {
 			return v
 		}
-		return string(s)
+		return string(sh)
 	}
-	if v, ok := avatarShapeNamesZH[s]; ok {
+	if v, ok := avatarShapeNamesZH[sh]; ok {
 		return v
 	}
-	return string(s)
+	return string(sh)
 }
 
 func colorDisplayName(col display.AvatarColor, en bool) string {

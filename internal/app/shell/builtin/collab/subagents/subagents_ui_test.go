@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/builtin/childchat"
 	"plume/internal/app/state"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -25,6 +27,38 @@ import (
 	domain "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	assertReactiveAudit(t, tt, false)
+}
+
+// assertCleanReactiveChildPane 用于挂载禁用态 childchat.ChildPane 的面板测试：
+// 严格要求 Untracked/OwnedWrites 全零，仅忽略上游禁用输入框短路导致的 theme/tokens.go:215 静态动画效应。
+func assertCleanReactiveChildPane(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	assertReactiveAudit(t, tt, true)
+}
+
+func assertReactiveAudit(t *testing.T, tt *ui.Tester, allowDisabledComposerStatic bool) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在视图/绑定内写信号 OwnedWrites=%v", w)
+	}
+	var extra []string
+	for _, se := range tt.StaticEffects() {
+		if allowDisabledComposerStatic && strings.HasSuffix(se, "internal/ui/tokens/theme/tokens.go:215") {
+			continue
+		}
+		extra = append(extra, se)
+	}
+	if len(extra) > 0 {
+		t.Fatalf("存在静态无依赖副作用 StaticEffects=%v", extra)
+	}
+}
 
 type uiTestHarness struct {
 	app            *state.App
@@ -136,6 +170,7 @@ func seedPanelTasks(t *testing.T, h *uiTestHarness) (runningTask, stoppedTask do
 		PinModel:    true,
 		Resumable:   true,
 	}
+	nowMs := time.Now().UnixMilli()
 	stoppedTask = domain.TaskRecord{
 		ID:          "sa-stop1",
 		ParentID:    "parent-1",
@@ -149,6 +184,8 @@ func seedPanelTasks(t *testing.T, h *uiTestHarness) (runningTask, stoppedTask do
 		Thinking:    "high",
 		State:       domain.TaskStopped,
 		StopReason:  domain.StopInterrupted,
+		StartedAt:   nowMs - 500,
+		FinishedAt:  nowMs,
 		PinModel:    true,
 		Resumable:   true,
 		Yielded: json.RawMessage(`{
@@ -171,20 +208,23 @@ func seedPanelTasks(t *testing.T, h *uiTestHarness) (runningTask, stoppedTask do
 func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	h := newUITestHarness(t)
 	_, stoppedTask := seedPanelTasks(t, h)
-	h.plugin.OpenPanelForTask(nil, "parent-1", stoppedTask.ID)
+	h.plugin.OpenPanelForTask("parent-1", stoppedTask.ID)
 
-	dark := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, theme.AccentBlue, 0.6)
-		pal.Reduced = true
-		w, hh := c.Size()
-		h.plugin.BuildPanelBody(c, pal, locales.In(c.Locale()), stateplugins.PanelBodyReq{
-			TabID:     1,
-			Kind:      domain.PanelKind,
-			SessionID: "parent-1",
-			CWD:       h.wsDir,
-			PanelW:    w,
-			PanelH:    hh,
+	darkSig := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
+			pal.Reduced = true
+			c := ui.Current()
+			sz := c.Size().Get()
+			h.plugin.BuildPanelBody(pal, locales.In(c.Locale()), stateplugins.PanelBodyReq{
+				TabID:     1,
+				Kind:      domain.PanelKind,
+				SessionID: "parent-1",
+				CWD:       h.wsDir,
+				PanelW:    sz.Width,
+				PanelH:    sz.Height,
+			})
 		})
 	}, 380, 720)
 	tester.SetLocale("zh-Hans")
@@ -230,7 +270,7 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 	if err := tester.Click("@explore 梳理调用链"); err != nil {
 		t.Fatalf("switch to running task via roster menu failed: %v", err)
 	}
-	dark = true
+	darkSig.Set(true)
 	tester.Frame()
 	tester.Frame()
 	if !tester.HasText("正在扫描 internal/app/shell/builtin/register.go") {
@@ -240,6 +280,7 @@ func TestAgentsPanelSwitchSourceReportChildPaneAndDraftOnly(t *testing.T) {
 		t.Fatal("subagents panel must NOT claim approvals so they bubble above main composer")
 	}
 
+	assertCleanReactiveChildPane(t, tester)
 	// 关闭面板标签页无异常。
 	h.plugin.CleanupPanelTab(1, domain.PanelKind)
 }
@@ -280,27 +321,34 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 		TaskID: stoppedTask.ID, SessionID: stoppedTask.SessionID, Agent: stoppedTask.Agent, Description: stoppedTask.Description, State: string(stoppedTask.State),
 	})
 
-	dark := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, theme.AccentBlue, 0.6)
-		pal.Reduced = true
-		m := locales.In(c.Locale())
-		ui.Column(c.Key("all-slots")).FillWidth().Padding(8).Gap(8).Background(pal.Shell).Children(func() {
-			h.plugin.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
-				SessionID: "parent-1", CallID: runningTask.ToolCallID, ToolName: "task", Details: taskDetails, Done: true,
+	darkSig := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
+			pal.Reduced = true
+			m := locales.In(ui.Current().Locale())
+			ui.Column().Key("all-slots").Style(
+				s.Width(s.Fill), s.Padding(8), s.Gap(8), s.Background(pal.Shell),
+			).Children(func() {
+				h.plugin.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+					SessionID: "parent-1", CallID: runningTask.ToolCallID, ToolName: "task", Details: taskDetails, Done: true,
+				})
+				h.plugin.BuildDeliveryRow(pal, m, stateplugins.DeliveryRowReq{
+					SessionID: "parent-1", MessageSeq: 5, DeliveryKind: domain.PluginID, SourceSession: stoppedTask.SessionID, Details: delivDetails,
+				})
+				h.plugin.BuildComposerAbove(pal, m, stateplugins.ComposerAboveReq{
+					SessionID: "parent-1", CWD: h.wsDir, Width: 600,
+				})
+				envSecs[0].Render(pal)
+				h.plugin.BuildSettingsBody(pal, m)
 			})
-			h.plugin.BuildDeliveryRow(c, pal, m, stateplugins.DeliveryRowReq{
-				SessionID: "parent-1", MessageSeq: 5, DeliveryKind: domain.PluginID, SourceSession: stoppedTask.SessionID, Details: delivDetails,
+			ui.Dynamic(func() {
+				_ = h.app.Signals.Watch(kit.DomainOverlays)
+				if h.plugin.HasSettingsOverlay() {
+					h.plugin.BuildSettingsOverlays(pal, m)
+				}
 			})
-			h.plugin.BuildComposerAbove(c, pal, m, stateplugins.ComposerAboveReq{
-				SessionID: "parent-1", CWD: h.wsDir, Width: 600,
-			})
-			envSecs[0].Render(c, pal)
-			h.plugin.BuildSettingsBody(c, pal, m)
 		})
-		if h.plugin.HasSettingsOverlay() {
-			h.plugin.BuildSettingsOverlays(c, pal, m)
-		}
 	}, 920, 1200)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -359,9 +407,10 @@ func TestCardsAgentsBarMentionsEnvSettingsAndHotDeactivate(t *testing.T) {
 	}
 
 	// 切换暗色主题渲染验证零 panic。
-	dark = true
+	darkSig.Set(true)
 	tester.Frame()
 	tester.Frame()
+	assertCleanReactive(t, tester)
 
 	// 4. 热停用（Deactivate）优雅退场：所有扩展槽立即返回空/false，不再暴露面板、卡片与提及。
 	if err := h.reg.SetEnabled(domain.PluginID, false, nil); err != nil {
@@ -385,12 +434,14 @@ func TestEmptyPanelShortcutsEventsAndRoleDisableSwitch(t *testing.T) {
 	mEN := locales.In("en")
 
 	// 1. 空态面板在亮暗双主题下正常渲染（含英文文案验证）。
-	dark := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(dark, theme.AccentBlue, 0.6)
-		pal.Reduced = true
-		h.plugin.BuildPanelBody(c, pal, locales.In(c.Locale()), stateplugins.PanelBodyReq{
-			TabID: 2, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 360, PanelH: 600,
+	darkSig := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
+			pal.Reduced = true
+			h.plugin.BuildPanelBody(pal, locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
+				TabID: 2, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 360, PanelH: 600,
+			})
 		})
 	}, 360, 600)
 	tester.SetLocale("en")
@@ -398,15 +449,16 @@ func TestEmptyPanelShortcutsEventsAndRoleDisableSwitch(t *testing.T) {
 	if !tester.HasText("No sub-agents yet") {
 		t.Fatalf("expected English empty state text, got %q", tester.Texts())
 	}
-	dark = true
+	darkSig.Set(true)
 	tester.Frame()
+	assertCleanReactiveChildPane(t, tester)
 
 	// 2. Cmd+K 条目包含开关子 Agent 面板。
 	entries := h.plugin.CmdKEntries("parent-1", mEN)
 	if len(entries) == 0 || entries[0].ID != "subagents-toggle-panel" {
 		t.Fatalf("expected toggle panel Cmd+K entry, got %+v", entries)
 	}
-	entries[0].Run(nil)
+	entries[0].Run()
 	if !h.app.Panels.PanelOpen {
 		t.Fatal("Cmd+K toggle entry should open subagents panel")
 	}
@@ -496,16 +548,16 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 	h.app.Views[stoppedTask.SessionID].Messages = append(h.app.Views[stoppedTask.SessionID].Messages, &state.ChatMessage{
 		ToolCalls: []*state.ToolCallEntry{{Id: "tc3"}},
 	})
-	h.plugin.OpenPanelForTask(nil, parent.ID, stoppedTask.ID)
+	h.plugin.OpenPanelForTask(parent.ID, stoppedTask.ID)
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		ui.Column(c.Key("metrics-wrap")).FillWidth().Gap(8).Children(func() {
-			h.plugin.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+		ui.Column().Key("metrics-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+			h.plugin.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 				SessionID: parent.ID, CallID: runningTask.ToolCallID, ToolName: "task", Done: false, Pending: true,
 			})
-			h.plugin.BuildPanelBody(c, pal, mZH, stateplugins.PanelBodyReq{
+			h.plugin.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
 				TabID: 1, Kind: domain.PanelKind, SessionID: parent.ID, CWD: h.wsDir, PanelW: 380, PanelH: 520,
 			})
 		})
@@ -522,6 +574,7 @@ func TestPanelTabMetaMetricsCopyButtonAndParentTruncationStopsSubagent(t *testin
 	if err := tester.Click("复制报告"); err != nil {
 		t.Fatalf("click copy report button failed: %v", err)
 	}
+	assertCleanReactiveChildPane(t, tester)
 
 	// 3. 主会话截断（TruncateFrom）精准停止挂在被截断区间上的运行中子智能体，不误伤保留区间的子智能体。
 	keptTask := runningTask

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -49,10 +50,10 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 		ID: "sa-pre1", ParentID: "parent-pre", SessionID: "child-pre",
 		Agent: "explore", Description: "已有后台任务", State: domain.TaskRunning, StartedAt: now - 4000, CreatedAt: now - 4000,
 	})
-	preTester := ui.NewTester(func(c *ui.Context) {
+	preTester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildComposerAbove(c, pal, locales.In(c.Locale()), stateplugins.ComposerAboveReq{
+		h.plugin.BuildComposerAbove(pal, locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
 			PaneID: "primary", SessionID: "parent-pre", CWD: h.wsDir, Width: 560,
 		})
 	}, 640, 200)
@@ -61,12 +62,15 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	if h.app.Panels.PanelOpen {
 		t.Fatal("first visit to session with pre-existing active tasks must NOT hijack/auto-open panel")
 	}
+	assertCleanReactive(t, preTester)
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		ui.Column(c.Key("bar-stage")).Fill().Justify(ui.End).Padding(16).Children(func() {
-			h.plugin.BuildComposerAbove(c, pal, locales.In(c.Locale()), stateplugins.ComposerAboveReq{
+		ui.Column().Key("bar-stage").Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(16),
+		).Children(func() {
+			h.plugin.BuildComposerAbove(pal, locales.In(ui.Current().Locale()), stateplugins.ComposerAboveReq{
 				PaneID: "primary", SessionID: "parent-1", CWD: h.wsDir, Width: 560,
 			})
 		})
@@ -95,6 +99,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	_ = st.SaveTask(t1)
 	_ = st.SaveTask(t2)
 	_ = st.SaveTask(t3)
+	h.plugin.requestRepaint()
 
 	tester.Frame()
 	if !h.app.Panels.PanelOpen {
@@ -109,6 +114,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	// 3. 手动关闭面板后，后续渲染不得再次抢占打开。
 	h.app.Panels.PanelOpen = false
 	h.plugin.CleanupPanelTab(1, domain.PanelKind)
+	h.plugin.requestRepaint()
 	tester.Frame()
 	if h.app.Panels.PanelOpen {
 		t.Fatal("manually closed panel must not be re-opened while tasks keep running")
@@ -125,6 +131,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	if err := tester.Click("@verify 跑门禁检查"); err != nil {
 		t.Fatalf("click roster item in AgentsBar popover failed: %v", err)
 	}
+	tester.Frame()
 	if !h.app.Panels.PanelOpen || h.plugin.selectedTask["parent-1"] != "sa-r2" {
 		t.Fatalf("expected panel open on sa-r2, open=%v selected=%q", h.app.Panels.PanelOpen, h.plugin.selectedTask["parent-1"])
 	}
@@ -138,6 +145,7 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	t3.State = domain.TaskDone
 	_ = st.SaveTask(t2)
 	_ = st.SaveTask(t3)
+	h.plugin.requestRepaint()
 	tester.Frame()
 	if h.plugin.ui.barMenuOpen["subagents-agents-bar-primary-parent-1"] {
 		t.Fatal("barMenuOpen must reset when active tasks drop below 2")
@@ -145,15 +153,18 @@ func TestElectronParityAgentsBarMultiTaskPopoverAndAutoOpenOnce(t *testing.T) {
 	t1.State = domain.TaskDone
 	_ = st.SaveTask(t1)
 	h.app.Panels.PanelOpen = false
+	h.plugin.requestRepaint()
 	tester.Frame() // 活跃数归零，重置 manualClosed
 	_ = st.SaveTask(domain.TaskRecord{
 		ID: "sa-r4", ParentID: "parent-1", SessionID: "child-run",
 		Agent: "explore", Description: "第二波任务", State: domain.TaskRunning, StartedAt: now, CreatedAt: now,
 	})
+	h.plugin.requestRepaint()
 	tester.Frame()
 	if !h.app.Panels.PanelOpen {
 		t.Fatal("new 0 -> >0 wave after returning to 0 active should auto-open panel again")
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestElectronParityTaskBriefFoldStructuredReportDedupAndWayBack(t *testing.T) {
@@ -183,12 +194,12 @@ func TestElectronParityTaskBriefFoldStructuredReportDedupAndWayBack(t *testing.T
 		YieldWarnings: []string{"缺少可选字段 duration"},
 	}
 	_ = st.SaveTask(failedTask)
-	h.plugin.OpenPanelForTask(nil, "parent-1", failedTask.ID)
+	h.plugin.OpenPanelForTask("parent-1", failedTask.ID)
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildPanelBody(c, pal, locales.In(c.Locale()), stateplugins.PanelBodyReq{
+		h.plugin.BuildPanelBody(pal, locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
 			TabID: 3, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 420, PanelH: 900,
 		})
 	}, 420, 900)
@@ -234,6 +245,7 @@ func TestElectronParityTaskBriefFoldStructuredReportDedupAndWayBack(t *testing.T
 		!strings.Contains(h.app.Composer.PendingDraft, "检查这一段超长子任务说明") {
 		t.Fatalf("expected drafted state and full redispatch draft, texts=%q draft=%q", tester.Texts(), h.app.Composer.PendingDraft)
 	}
+	assertCleanReactiveChildPane(t, tester)
 }
 
 func TestElectronParityBatchDeliveryFlowRowAndCollabHubPlumbing(t *testing.T) {
@@ -269,10 +281,10 @@ func TestElectronParityBatchDeliveryFlowRowAndCollabHubPlumbing(t *testing.T) {
 		t.Fatalf("expected subagent batch delivery summary with failed status, got ok=%v ds=%+v", ok, ds)
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildDeliveryRow(c, pal, locales.In(c.Locale()), stateplugins.DeliveryRowReq{
+		h.plugin.BuildDeliveryRow(pal, locales.In(ui.Current().Locale()), stateplugins.DeliveryRowReq{
 			SessionID: "parent-1", MessageSeq: 9, DeliveryKind: ds.Kind, SourceSession: ds.SourceSession, Status: ds.Status, Details: ds.Details,
 		})
 	}, 520, 80)
@@ -283,6 +295,7 @@ func TestElectronParityBatchDeliveryFlowRowAndCollabHubPlumbing(t *testing.T) {
 			t.Fatalf("multi-report FlowRow missing %q; texts=%q", want, tester.Texts())
 		}
 	}
+	assertCleanReactive(t, tester)
 	_ = context.Background()
 }
 
@@ -312,11 +325,11 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 		}
 	}
 
-	h.plugin.OpenPanelForTask(nil, "parent-1", doneTask.ID)
-	tester := ui.NewTester(func(c *ui.Context) {
+	h.plugin.OpenPanelForTask("parent-1", doneTask.ID)
+	tester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildPanelBody(c, pal, locales.In(c.Locale()), stateplugins.PanelBodyReq{
+		h.plugin.BuildPanelBody(pal, locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
 			TabID: 4, Kind: domain.PanelKind, SessionID: "parent-1", CWD: h.wsDir, PanelW: 420, PanelH: 900,
 		})
 	}, 420, 900)
@@ -339,7 +352,7 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 		StopReason: domain.StopError, Error: "模型返回 429 限流",
 	}
 	_ = st.SaveTask(pureErr)
-	h.plugin.OpenPanelForTask(nil, "parent-1", pureErr.ID)
+	h.plugin.OpenPanelForTask("parent-1", pureErr.ID)
 	tester.Frame()
 	tester.Frame()
 	if !tester.HasText("模型返回 429 限流") {
@@ -355,7 +368,7 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 		Agent: "explore", Description: "排队任务", State: domain.TaskQueued,
 	}
 	_ = st.SaveTask(queuedTask)
-	h.plugin.OpenPanelForTask(nil, "parent-1", queuedTask.ID)
+	h.plugin.OpenPanelForTask("parent-1", queuedTask.ID)
 	tester.Frame()
 	tester.Frame()
 	if !tester.HasText("排队等待开始…") {
@@ -369,19 +382,20 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 	}
 	_ = st.SaveTask(waitTask)
 	h.pendingApprove["child-run"] = true
-	h.plugin.OpenPanelForTask(nil, "parent-1", waitTask.ID)
+	h.plugin.OpenPanelForTask("parent-1", waitTask.ID)
 	tester.Frame()
 	tester.Frame()
 	if cnt := strings.Count(strings.Join(tester.Texts(), "\n"), "等待审批"); cnt != 1 {
 		t.Fatalf("waiting-approval header should show 等待审批 once without duplicate activity, got %d in %q", cnt, tester.Texts())
 	}
+	assertCleanReactiveChildPane(t, tester)
 
 	// 5. TaskCard 非派发错误调用走 BuildFallback()，不渲染 @general 空壳卡。
 	fallbackCalled := false
-	fbTester := ui.NewTester(func(c *ui.Context) {
+	fbTester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildToolCard(c, pal, locales.In(c.Locale()), stateplugins.ToolCardReq{
+		h.plugin.BuildToolCard(pal, locales.In(ui.Current().Locale()), stateplugins.ToolCardReq{
 			SessionID: "parent-1", CallID: "bad-call", ToolName: "task", IsError: true, Done: true,
 			BuildFallback: func() { fallbackCalled = true },
 		})
@@ -390,6 +404,7 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 	if !fallbackCalled || fbTester.HasText("@general") {
 		t.Fatalf("failed non-dispatched task call should invoke BuildFallback without @general card: fallback=%v texts=%q", fallbackCalled, fbTester.Texts())
 	}
+	assertCleanReactive(t, fbTester)
 
 	// 6. 4 个子智能体批量 FlowRow 展示全部 @agent 名称，行尾不拼「没做完」（放 tooltip 与头像表情，对齐 Electron ui.tsx:221）。
 	fourEntries, _ := json.Marshal(map[string]any{
@@ -400,10 +415,10 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 			{TaskID: "s4", Agent: "plan", Status: "stopped", StopReason: "interrupted"},
 		},
 	})
-	rowTester := ui.NewTester(func(c *ui.Context) {
+	rowTester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		h.plugin.BuildDeliveryRow(c, pal, locales.In(c.Locale()), stateplugins.DeliveryRowReq{
+		h.plugin.BuildDeliveryRow(pal, locales.In(ui.Current().Locale()), stateplugins.DeliveryRowReq{
 			SessionID: "parent-1", MessageSeq: 12, DeliveryKind: domain.PluginID, Details: fourEntries,
 		})
 	}, 600, 80)
@@ -417,6 +432,7 @@ func TestElectronParityReviewRegressions(t *testing.T) {
 	if !strings.Contains(strings.Join(rowTester.Texts(), "\n"), "@plan — 没做完") {
 		t.Fatalf("expected tooltip label to retain incomplete outcome for @plan; texts=%q", rowTester.Texts())
 	}
+	assertCleanReactive(t, rowTester)
 }
 
 func TestElectronParitySecondWaveFullAlignment(t *testing.T) {
@@ -432,14 +448,16 @@ func TestElectronParitySecondWaveFullAlignment(t *testing.T) {
 		ResultText: "已扫描 12 个模块",
 	}
 	_ = st.SaveTask(unsentTask)
-	h.plugin.OpenPanelForTask(nil, "parent-1", unsentTask.ID)
+	h.plugin.OpenPanelForTask("parent-1", unsentTask.ID)
 
-	curSession := "parent-1"
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(false, theme.AccentBlue, 0.6)
-		pal.Reduced = true
-		h.plugin.BuildPanelBody(c, pal, locales.In(c.Locale()), stateplugins.PanelBodyReq{
-			TabID: 6, Kind: domain.PanelKind, SessionID: curSession, CWD: h.wsDir, PanelW: 420, PanelH: 900,
+	curSession := ui.NewSignal("parent-1")
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(false, theme.AccentBlue, 0.6)
+			pal.Reduced = true
+			h.plugin.BuildPanelBody(pal, locales.In(ui.Current().Locale()), stateplugins.PanelBodyReq{
+				TabID: 6, Kind: domain.PanelKind, SessionID: curSession.Get(), CWD: h.wsDir, PanelW: 420, PanelH: 900,
+			})
 		})
 	}, 420, 900)
 	tester.SetLocale("zh-Hans")
@@ -473,7 +491,7 @@ func TestElectronParitySecondWaveFullAlignment(t *testing.T) {
 			t.Fatalf("BuildReportCopyText missing record extra text/nested field %q; got:\n%s", want, copyTxt)
 		}
 	}
-	h.plugin.OpenPanelForTask(nil, "parent-1", partialStructured.ID)
+	h.plugin.OpenPanelForTask("parent-1", partialStructured.ID)
 	tester.Frame()
 	tester.Frame()
 	for _, want := range []string{"未完成的回报", "已达续跑轮次上限，以下为阶段性交接。", "拼接 paneID 作为前缀", "composer"} {
@@ -483,22 +501,23 @@ func TestElectronParitySecondWaveFullAlignment(t *testing.T) {
 	}
 
 	// 3. 无打开会话时显示「先打开一个对话」；无 prompt 且无输出的终态任务显示「没有最终回报」。
-	curSession = ""
+	curSession.Set("")
 	tester.Frame()
 	if !tester.HasText("先打开一个对话") {
 		t.Fatalf("empty session panel should show NoSessionTitle; texts=%q", tester.Texts())
 	}
-	curSession = "parent-1"
+	curSession.Set("parent-1")
 	emptyDone := domain.TaskRecord{
 		ID: "sa-empty-out", ParentID: "parent-1", SessionID: "",
 		Agent: "general", Description: "无输出任务", State: domain.TaskDone, StopReason: domain.StopDone,
 	}
 	_ = st.SaveTask(emptyDone)
-	h.plugin.OpenPanelForTask(nil, "parent-1", emptyDone.ID)
+	h.plugin.OpenPanelForTask("parent-1", emptyDone.ID)
 	tester.Frame()
 	if !tester.HasText("没有最终回报") {
 		t.Fatalf("terminal task without prompt/output should show NoOutputTitle; texts=%q", tester.Texts())
 	}
+	assertCleanReactiveChildPane(t, tester)
 
 	// 4. EnvironmentSection 提供文字版「停止」按钮且点击后立即停任务；Attention 不拼接「等待审批」。
 	runTask := domain.TaskRecord{
@@ -511,10 +530,10 @@ func TestElectronParitySecondWaveFullAlignment(t *testing.T) {
 	if len(secs) != 1 || strings.Contains(secs[0].Attention, "等待审批") {
 		t.Fatalf("env attention should only report running/queued counts, got %+v", secs)
 	}
-	envTester := ui.NewTester(func(c *ui.Context) {
+	envTester := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.6)
 		pal.Reduced = true
-		secs[0].Render(c, pal)
+		secs[0].Render(pal)
 	}, 420, 200)
 	envTester.SetLocale("zh-Hans")
 	envTester.Frame()
@@ -524,8 +543,10 @@ func TestElectronParitySecondWaveFullAlignment(t *testing.T) {
 	if err := envTester.Click("停止"); err != nil {
 		t.Fatalf("click env stop button failed: %v", err)
 	}
+	envTester.Frame()
 	gotStopped, _ := st.GetTask(runTask.ID)
 	if gotStopped.State != domain.TaskStopped {
 		t.Fatalf("clicking env text stop button should stop task, got %s", gotStopped.State)
 	}
+	assertCleanReactive(t, envTester)
 }

@@ -8,27 +8,36 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func newSettingsTester(t *testing.T, h *uiTestHarness, dark *bool) *ui.Tester {
+func newSettingsTester(t *testing.T, h *uiTestHarness, darkSig *ui.Signal[bool]) *ui.Tester {
 	t.Helper()
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(*dark, theme.AccentBlue, 0.6)
-		pal.Reduced = true
-		m := locales.In(c.Locale())
-		ui.Scroll(c.Key("settings-test-scroll")).FillWidth().FillHeight().Background(pal.Shell).Children(func() {
-			ui.Column(c).FillWidth().Padding(16).Children(func() {
-				h.plugin.BuildSettingsBody(c, pal, m)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
+			pal.Reduced = true
+			m := locales.In(ui.Current().Locale())
+			ui.ScrollView().Key("settings-test-scroll").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell),
+			).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+					h.plugin.BuildSettingsBody(pal, m)
+				})
+			})
+			ui.Dynamic(func() {
+				_ = h.app.Signals.Watch(kit.DomainOverlays)
+				if h.plugin.HasSettingsOverlay() {
+					h.plugin.BuildSettingsOverlays(pal, m)
+				}
 			})
 		})
-		if h.plugin.HasSettingsOverlay() {
-			h.plugin.BuildSettingsOverlays(c, pal, m)
-		}
 	}, 960, 760)
 	tester.SetLocale("zh-Hans")
 	return tester
@@ -62,8 +71,8 @@ func TestSettingsScopeFilteringOverridesAndModelThinking(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dark := false
-	tester := newSettingsTester(t, h, &dark)
+	darkSig := ui.NewSignal(false)
+	tester := newSettingsTester(t, h, darkSig)
 	tester.Frame()
 	tester.Frame()
 
@@ -105,17 +114,17 @@ func TestSettingsScopeFilteringOverridesAndModelThinking(t *testing.T) {
 	}
 
 	// 3. 搜索过滤：搜工具名 grep 仅命中包含该工具的角色，搜不存在关键词显示空态卡片。
-	h.plugin.settings.query = "proj-helper"
+	h.plugin.settings.setQuery("proj-helper")
 	tester.Frame()
 	if !tester.HasText("proj-helper") || tester.HasText("verify") {
 		t.Fatalf("search filter mismatch; texts=%q", tester.Texts())
 	}
-	h.plugin.settings.query = "no-such-agent-xyz"
+	h.plugin.settings.setQuery("no-such-agent-xyz")
 	tester.Frame()
 	if !tester.HasText("没有找到智能体") {
 		t.Fatalf("expected empty search state; texts=%q", tester.Texts())
 	}
-	h.plugin.settings.query = ""
+	h.plugin.settings.setQuery("")
 	tester.Frame()
 
 	// 4. 模型与思考档位下拉：Claude Sonnet 支持思考（显示思考触发器），选择「高」持久化；切到 GPT-5（不支持思考）后思考触发器消失且思考覆盖清空。
@@ -151,9 +160,10 @@ func TestSettingsScopeFilteringOverridesAndModelThinking(t *testing.T) {
 	}
 
 	// 暗色主题渲染验证零 panic。
-	dark = true
+	darkSig.Set(true)
 	tester.Frame()
 	tester.Frame()
+	assertCleanReactive(t, tester)
 }
 
 func TestSettingsEditorCreateEditRestoreDeleteAndDrafts(t *testing.T) {
@@ -164,8 +174,8 @@ func TestSettingsEditorCreateEditRestoreDeleteAndDrafts(t *testing.T) {
 		return os.Remove(path)
 	}
 
-	dark := false
-	tester := newSettingsTester(t, h, &dark)
+	darkSig := ui.NewSignal(false)
+	tester := newSettingsTester(t, h, darkSig)
 	tester.Frame()
 	tester.Frame()
 
@@ -208,8 +218,11 @@ func TestSettingsEditorCreateEditRestoreDeleteAndDrafts(t *testing.T) {
 
 	// 填写表单并勾选自定义工具 bash。
 	ed.draft.Name = "doc-auditor"
+	ed.nameSig.Set("doc-auditor")
 	ed.draft.Description = "Audit technical docs"
+	ed.descSig.Set("Audit technical docs")
 	ed.draft.Prompt = "Verify documentation accuracy against source code."
+	ed.promptSig.Set("Verify documentation accuracy against source code.")
 	tester.Frame()
 	if err := tester.Click("bash"); err != nil {
 		t.Fatalf("toggle bash tool checkbox failed: %v", err)
@@ -290,6 +303,7 @@ func TestSettingsEditorCreateEditRestoreDeleteAndDrafts(t *testing.T) {
 		t.Fatalf("expected builtin edit dialog subtitle; texts=%q", tester.Texts())
 	}
 	h.plugin.settings.editor.draft.Description = "My custom explore"
+	h.plugin.settings.editor.descSig.Set("My custom explore")
 	if err := tester.Click("保存"); err != nil {
 		t.Fatalf("save builtin override failed: %v", err)
 	}
@@ -311,7 +325,8 @@ func TestSettingsEditorCreateEditRestoreDeleteAndDrafts(t *testing.T) {
 	}
 
 	// 暗色模式完整冒烟。
-	dark = true
+	darkSig.Set(true)
 	tester.Frame()
 	tester.Frame()
+	assertCleanReactive(t, tester)
 }
