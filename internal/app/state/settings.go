@@ -49,14 +49,15 @@ type SettingsUIState struct {
 	ArchivedAllCount       int
 	ArchivedFiltered       []session.Summary
 
-	StorageStats     session.StorageStats
-	StorageLoaded    bool
-	StorageLoading   bool
-	StoragePurgeBusy bool
-	StorageDateStart string
-	StorageDateEnd   string
-	StorageDateErr   string
-	StorageRangeBusy bool
+	StorageStats          session.StorageStats
+	StorageLoaded         bool
+	StorageLoading        bool
+	StoragePurgeBusy      bool
+	StorageDateStart      string
+	StorageDateEnd        string
+	StorageDateErr        string
+	StorageDatePickerOpen bool
+	StorageRangeBusy      bool
 }
 
 // SettingsSectionID 标识设置弹窗左侧导航的各个分组。

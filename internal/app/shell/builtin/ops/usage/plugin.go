@@ -64,6 +64,7 @@ type Plugin struct {
 	searchHandle      ui.Handle
 	providerBtnHandle ui.Handle
 	providerMenuOpen  bool
+	datePickerOpen    bool
 	exportBusy        bool
 
 	// 悬停与图例显隐状态

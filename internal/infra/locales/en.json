@@ -249,6 +249,8 @@
   "modelMenuAll": "All models",
   "modelMenuFavoriteTooltip": "Favorite",
   "modelMenuUnfavoriteTooltip": "Unfavorite",
+  "modelMenuLockedToEngine": "Locked to {engine}. Start a new session to switch engines.",
+  "modelMenuNativeLockedEnginesHidden": "Native session. Start a new session to use an external engine.",
   "effortOffDetail": "No reasoning; answer directly. Fastest.",
   "effortLowDetail": "Good enough for simple tasks.",
   "effortMediumDetail": "Default for everyday coding.",

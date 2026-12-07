@@ -21,16 +21,17 @@ var (
 	refreshSteps = []int64{0, 5, 30, 60}
 )
 
-// HasSettingsOverlay 报告供应商筛选下拉浮层是否打开，防止外侧点击或 Escape 误关设置弹窗。
+// HasSettingsOverlay 报告供应商筛选下拉浮层或自定义日期日历弹层是否打开，防止外侧点击或 Escape 误关设置弹窗。
 func (p *Plugin) HasSettingsOverlay() bool {
 	p.syncPageVisible()
-	return p.providerMenuOpen
+	return p.providerMenuOpen || p.datePickerOpen
 }
 
 // ResetSettingsOverlays 在切换设置章节或关闭设置弹窗时收起使用统计页子浮层。
 func (p *Plugin) ResetSettingsOverlays() {
 	p.pageVisible.Store(false)
 	p.providerMenuOpen = false
+	p.datePickerOpen = false
 }
 
 // BuildSettingsOverlays 在宿主顶层 Overlay 中渲染供应商下拉选择菜单。
@@ -196,6 +197,7 @@ func (p *Plugin) buildToolbar(c *ui.Context, pal theme.Palette, m locales.Messag
 				Start:     &p.filter.CustomStart,
 				End:       &p.filter.CustomEnd,
 				ErrorText: errText,
+				Open:      &p.datePickerOpen,
 				OnChange: func() {
 					p.recomputeReport()
 					c.Invalidate()

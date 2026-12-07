@@ -2679,6 +2679,30 @@ func (msgs Messages) ModelMenuUnfavoriteTooltip() string {
 	return Catalog.Format(msgs.locale, "modelMenuUnfavoriteTooltip", nil)
 }
 
+// ModelMenuLockedToEngine says "已锁定为 {engine}，换引擎请新建会话"
+// in the language the app shows.
+func ModelMenuLockedToEngine(engine string) string {
+	return In(i18n.Locale()).ModelMenuLockedToEngine(engine)
+}
+
+// ModelMenuLockedToEngine says "已锁定为 {engine}，换引擎请新建会话"
+// in the language of msgs.
+func (msgs Messages) ModelMenuLockedToEngine(engine string) string {
+	return Catalog.Format(msgs.locale, "modelMenuLockedToEngine", map[string]any{"engine": engine})
+}
+
+// ModelMenuNativeLockedEnginesHidden says "当前会话使用原生模型，切换外部引擎请新建会话"
+// in the language the app shows.
+func ModelMenuNativeLockedEnginesHidden() string {
+	return In(i18n.Locale()).ModelMenuNativeLockedEnginesHidden()
+}
+
+// ModelMenuNativeLockedEnginesHidden says "当前会话使用原生模型，切换外部引擎请新建会话"
+// in the language of msgs.
+func (msgs Messages) ModelMenuNativeLockedEnginesHidden() string {
+	return Catalog.Format(msgs.locale, "modelMenuNativeLockedEnginesHidden", nil)
+}
+
 // EffortOffDetail says "不推理，直接作答。最快。"
 // in the language the app shows.
 func EffortOffDetail() string { return In(i18n.Locale()).EffortOffDetail() }

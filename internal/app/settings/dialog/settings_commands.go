@@ -29,6 +29,7 @@ func (a *view) switchSettingsSection(id state.SettingsSectionID) {
 	a.Settings.SettingsSection = id
 	a.Settings.SettingsScroll = ui.ScrollState{}
 	a.Settings.ColorPickerKey = ""
+	a.Settings.StorageDatePickerOpen = false
 	if id != state.SecDefaultModels {
 		a.deactivateDefaultModelsSettings()
 	}

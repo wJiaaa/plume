@@ -527,3 +527,57 @@ func TestExpandedMarkdownPreviewCentersAtReadingWidth(t *testing.T) {
 		t.Fatalf("全屏 Markdown 预览标题应按 896px 居中，gotX=%.1f wantX≈%.1f panel=%+v", headingR.X, wantHeadingX, fullPR)
 	}
 }
+
+func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SidebarWidth = 297
+	h.app.SidebarOpen = true
+	h.tester.SetSize(1508, 946)
+
+	now := time.Now().UnixMilli()
+	s := seedTestSession(t, h, "侧栏收起稳定性验证", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查收起侧边栏时右侧面板宽度"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "右侧面板应保持稳定。"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	h.app.sessions.OpenSession(s.ID)
+	h.applyUntil("加载会话", func() bool { return !h.app.CurrentView().Loading })
+	h.settle()
+	openPreviewTabs(t, h, "main.go")
+	h.settle()
+
+	openPanelW := h.app.Panels.PanelRect.W
+	openChatW := h.app.ActivePane().PaneRect.W
+	if openPanelW < 300 || openChatW < 400 {
+		t.Fatalf("前置条件失败：panelW=%.1f chatW=%.1f", openPanelW, openChatW)
+	}
+
+	assertPanelStable := func(phase string, steps int) {
+		t.Helper()
+		for step := 0; step < steps; step++ {
+			if step > 0 {
+				h.tester.Advance(16 * time.Millisecond)
+			}
+			h.tester.Frame()
+			if diff := math.Abs(float64(h.app.Panels.PanelRect.W - openPanelW)); diff > 1.5 {
+				t.Fatalf("%s 第 %d 帧右侧面板宽度发生跳变：got=%.1f want=%.1f", phase, step, h.app.Panels.PanelRect.W, openPanelW)
+			}
+		}
+		h.settle()
+		if diff := math.Abs(float64(h.app.Panels.PanelRect.W - openPanelW)); diff > 1.5 {
+			t.Fatalf("%s 落位后右侧面板宽度变化：got=%.1f want=%.1f", phase, h.app.Panels.PanelRect.W, openPanelW)
+		}
+	}
+
+	// 收起侧栏：动画全程及落位后右侧面板宽度不变，释放的宽度全部分配给中间对话区。
+	h.app.SidebarOpen = false
+	assertPanelStable("收起侧栏", 24)
+	if gotChatW := h.app.ActivePane().PaneRect.W; gotChatW < openChatW+250 {
+		t.Fatalf("收起侧栏后释放空间应给对话区：before=%.1f after=%.1f", openChatW, gotChatW)
+	}
+
+	// 再次展开侧栏：动画全程及落位后右侧面板宽度仍不变。
+	h.app.SidebarOpen = true
+	assertPanelStable("展开侧栏", 24)
+}

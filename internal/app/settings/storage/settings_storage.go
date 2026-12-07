@@ -190,10 +190,16 @@ func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messag
 				kit.SettingsDangerButton(c, "purge-7d", m.SettingsStoragePurgeButton(7), p, func() { a.requestPurgeSessionsOlderThan(7) })
 			})
 		})
-		kit.SettingsRow(c, m.SettingsStorageCustomRangeTitle(), m.SettingsStorageCustomRangeDetail(), p, func() {
-			kit.SettingsDangerButton(c, "purge-range", m.SettingsStorageCustomRangeButton(), p, a.requestPurgeSessionsInDateRange)
-		})
-		ui.Box(c).FillWidth().Padding(0, 16, 14, 16).Children(func() {
+		ui.Column(c).FillWidth().Padding(14, theme.Space16).Gap(theme.Space12).Children(func() {
+			ui.Row(c).FillWidth().Wrap().GapX(theme.Space16).GapY(theme.Space10).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(3).Children(func() {
+					ui.Text(c, m.SettingsStorageCustomRangeTitle()).FontSize(theme.FontBody).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+					ui.Text(c, m.SettingsStorageCustomRangeDetail()).FontSize(theme.FontCaption).TextColor(p.InkFaint).Selectable()
+				})
+				ui.Box(c).Shrink(0).MaxWidthPercent(100).Children(func() {
+					kit.SettingsDangerButton(c, "purge-range", m.SettingsStorageCustomRangeButton(), p, a.requestPurgeSessionsInDateRange)
+				})
+			})
 			form.DateRangePicker(c, p, form.DateRangeSpec{
 				Key:        "storage-date-range",
 				Start:      &a.Settings.StorageDateStart,
@@ -201,6 +207,7 @@ func (a *view) buildStoragePage(c *ui.Context, p theme.Palette, m locales.Messag
 				StartLabel: m.SettingsStorageDateStart(),
 				EndLabel:   m.SettingsStorageDateEnd(),
 				ErrorText:  a.Settings.StorageDateErr,
+				Open:       &a.Settings.StorageDatePickerOpen,
 				OnChange:   func() { a.Settings.StorageDateErr = "" },
 				Presets: []form.DateRangePreset{
 					{Key: "7d", Label: m.SettingsStorageDatePreset(7), Days: 7},

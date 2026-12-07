@@ -1853,6 +1853,7 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/ui/molecules/form": {
         "plume/internal/ui/atoms/action",
+        "plume/internal/ui/molecules/overlay",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },

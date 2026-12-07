@@ -578,6 +578,15 @@
   "modelMenuAll": "全部模型",
   "modelMenuFavoriteTooltip": "收藏",
   "modelMenuUnfavoriteTooltip": "取消收藏",
+  "modelMenuLockedToEngine": "已锁定为 {engine}，换引擎请新建会话",
+  "@modelMenuLockedToEngine": {
+    "placeholders": {
+      "engine": {
+        "type": "String"
+      }
+    }
+  },
+  "modelMenuNativeLockedEnginesHidden": "当前会话使用原生模型，切换外部引擎请新建会话",
   "effortOffDetail": "不推理，直接作答。最快。",
   "effortLowDetail": "简单任务够用。",
   "effortMediumDetail": "日常编码的默认档。",

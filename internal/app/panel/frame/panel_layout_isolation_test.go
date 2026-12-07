@@ -85,6 +85,44 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	}
 }
 
+func TestPanelDefaultWidthInvariantAcrossSidebarToggle(t *testing.T) {
+	reg := stateplugins.NewRegistry()
+	stub := &stubStagePlugin{active: false}
+	if err := reg.Register(stub); err != nil {
+		t.Fatal(err)
+	}
+	reg.ConfigureEnabled(func(string, bool) bool { return true })
+
+	a := &state.App{
+		CurrentID: "sess-undragged",
+		RT:        &state.Runtime{Plugins: reg},
+	}
+
+	const winW float32 = 1508
+	wOpenDefault, _, _ := PanelWidthFor(a, winW, kit.SidebarDefaultWidth)
+	wOpenWide, _, _ := PanelWidthFor(a, winW, 297)
+	wCollapsed, _, _ := PanelWidthFor(a, winW, 0)
+	if wOpenDefault != wCollapsed || wOpenWide != wCollapsed {
+		t.Fatalf("未拖过宽度的会话收起或拖动侧栏不应改变右侧面板宽度：openDefault=%v openWide=%v collapsed=%v", wOpenDefault, wOpenWide, wCollapsed)
+	}
+
+	// 双分屏模式下收起侧栏同样保持默认宽度稳定。
+	stub.active = true
+	wSplitOpen, _, _ := PanelWidthFor(a, winW, kit.SidebarDefaultWidth)
+	wSplitCollapsed, _, _ := PanelWidthFor(a, winW, 0)
+	if wSplitOpen != wSplitCollapsed {
+		t.Fatalf("双分屏未拖过宽度的会话收起侧栏不应改变右侧面板宽度：open=%v collapsed=%v", wSplitOpen, wSplitCollapsed)
+	}
+
+	// 窄窗触发 ContentMinWidth 空间保护时，仍按当前可用宽度的 maxWidth 钳制。
+	stub.active = false
+	wTight, _, maxTight := PanelWidthFor(a, 1050, 320)
+	wantTightMax := float32(1050) - 320 - kit.CardInset - kit.ContentMinWidth
+	if maxTight != wantTightMax || wTight != wantTightMax {
+		t.Fatalf("窄窗带侧栏时仍应受可用空间 maxWidth 钳制：got=%v max=%v wantMax=%v", wTight, maxTight, wantTightMax)
+	}
+}
+
 func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-narrow",

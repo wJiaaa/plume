@@ -24,6 +24,9 @@ func (a *view) confirmModelSwitchAndResend() {
 	if idx < 0 {
 		return
 	}
+	if !a.sessionEngineLockFor(st.SessionID).Allows(a.Models[idx]) {
+		return
+	}
 	if st.SessionID == a.ActiveSessionID() {
 		a.ModelIdx = idx
 	}
