@@ -160,6 +160,10 @@ var (
 	BadgeTodo = dualBadge("todo", "Todo",
 		`<rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="#ecfdf5" stroke="#10b981" stroke-width="1.4"/><path d="m7.8 10.2 1.7 1.7 3.2-3.4M7.8 15.2h8.4" fill="none" stroke="#059669" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,
 		`<rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="#064e3b" stroke="#34d399" stroke-width="1.4"/><path d="m7.8 10.2 1.7 1.7 3.2-3.4M7.8 15.2h8.4" fill="none" stroke="#34d399" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`)
+
+	BadgeSkill = dualBadge("skill", "Skill",
+		`<circle cx="12" cy="12" r="10.2" fill="#e0e7ff"/><path d="M6.8 8.3c1.6 0 3.2.5 4.4 1.5v6.8c-1.2-.9-2.8-1.4-4.4-1.4V8.3Zm10.4 0c-1.6 0-3.2.5-4.4 1.5v6.8c1.2-.9 2.8-1.4 4.4-1.4V8.3Z" fill="#818cf8" stroke="#4f46e5" stroke-width="1.3" stroke-linejoin="round"/>`,
+		`<circle cx="12" cy="12" r="10.2" fill="#1e1b4b"/><path d="M6.8 8.3c1.6 0 3.2.5 4.4 1.5v6.8c-1.2-.9-2.8-1.4-4.4-1.4V8.3Zm10.4 0c-1.6 0-3.2.5-4.4 1.5v6.8c1.2-.9 2.8-1.4 4.4-1.4V8.3Z" fill="#6366f1" stroke="#a5b4fc" stroke-width="1.3" stroke-linejoin="round"/>`)
 )
 
 // ResolveBrandBadgeForHost 根据域名返回对应官方品牌彩色图标，未命中特定品牌时返回彩色地球。
@@ -286,6 +290,8 @@ func ResolveColoredToolBadge(toolName, path, command, hintText string) *BrandBad
 		}
 	case "todo_write":
 		return BadgeTodo
+	case "skill":
+		return BadgeSkill
 	case "mcp_search", "mcp_call":
 		return BadgeMCP
 	default:

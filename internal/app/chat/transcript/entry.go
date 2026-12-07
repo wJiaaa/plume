@@ -340,11 +340,6 @@ func appendTranscriptTailIfNeeded(items []state.TranscriptItem, messages []*stat
 	if !needTail {
 		return items
 	}
-	if running && !hasStopTail && lastReply != nil && lastReply.Failed == "" && !lastReply.Stopped {
-		if promoted, ok := promoteRunningTailAboveRoundTools(items, lastTurn, lastReply); ok {
-			return promoted
-		}
-	}
 	return appendOrEmbedTranscriptTail(items, lastTurn, lastReply, running)
 }
 

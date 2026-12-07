@@ -277,3 +277,90 @@ func TestRunningRowKeepsVisibleOnMidTurnCommentary(t *testing.T) {
 		t.Fatal("超过 150 字的正文应判定为结论并隐藏运行行（looksLikeAnswer）")
 	}
 }
+
+// TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice 验证运行状态指示器按时间顺序固定在工具胶囊下方，
+// 技能工具显示技能名，且末尾流式卡片仍能插在运行行之前。
+func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T) {
+	skillIn, _ := json.Marshal(map[string]any{"name": "poteto-mode"})
+	now := time.Now()
+	step1 := &state.ChatMessage{
+		Id:        20,
+		Seq:       1,
+		Done:      true,
+		StartedAt: now.Add(-10 * time.Second),
+		ToolCalls: []*state.ToolCallEntry{{
+			Id:         "tc-skill-1",
+			Name:       "skill",
+			Input:      skillIn,
+			Done:       true,
+			StartedAt:  now.Add(-9 * time.Second),
+			FinishedAt: now.Add(-8 * time.Second),
+		}},
+	}
+	step2 := &state.ChatMessage{
+		Id:        21,
+		Seq:       2,
+		Done:      false,
+		StartedAt: now.Add(-4 * time.Second),
+		Thinking:  "正在读取技能要求并核对代码路径，准备继续执行下一步排查。",
+	}
+	v := &state.SessionView{
+		Id: "sess-skill-order",
+		Messages: []*state.ChatMessage{
+			{Id: 19, Seq: 0, Mine: true, Text: "查一下指示器位置", Done: true},
+			step1,
+			step2,
+		},
+		Cancel: func() {},
+	}
+	// 默认关闭 ShowThinking：本轮无顶层 ItemThinking 与 ItemReply，运行行仍必须排在工具胶囊下方。
+	a := &state.App{CurrentID: v.Id, Views: map[string]*state.SessionView{v.Id: v}}
+	p := kit.PlumePalette(true, ui.Hex("#339cff"), 0)
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Background(p.Shell).Children(func() {
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, c, v, p)
+		})
+	}, 760, 260)
+	tt.SetLocale("zh-Hans")
+	for range 5 {
+		step2.Thinking += "继续分析渲染链路和状态机。"
+		tt.Frame()
+		tt.Advance(400 * time.Millisecond)
+	}
+
+	const wantSkill = "加载技能 poteto-mode"
+	pillRect, okPill := tt.Find(wantSkill)
+	if !okPill {
+		t.Fatalf("skill 工具胶囊应展示技能名 %q，画面上是 %q", wantSkill, tt.Texts())
+	}
+	var rateRect ui.Rect
+	okRate := false
+	for _, acc := range tt.AccessAll() {
+		if acc.Role == ui.RoleText && strings.Contains(acc.Name, "tok/s") {
+			rateRect = acc.Bounds
+			okRate = true
+			break
+		}
+	}
+	if !okRate {
+		t.Fatalf("运行状态指示器应显示实时速率 tok/s，画面上是 %q", tt.Texts())
+	}
+	if pillRect.Y >= rateRect.Y {
+		t.Fatalf("已执行的工具胶囊应位于底部运行状态指示器上方：pill=%+v rate=%+v", pillRect, rateRect)
+	}
+
+	// 验证条目列表中末尾仍是带尾槽的工具组或 ItemTail，确保后续插卡能落在运行行之前。
+	items := chattranscript.BuildTranscriptItems(v.Messages, true, false)
+	if len(items) == 0 {
+		t.Fatal("期望非空转录条目列表")
+	}
+	for i := 0; i < len(items)-1; i++ {
+		if items[i].Kind == state.ItemTail || items[i].HasTail {
+			t.Fatalf("运行状态槽不应提前插在中间位置（idx=%d/%d）：items=%+v", i, len(items), items)
+		}
+	}
+	last := items[len(items)-1]
+	if last.Kind != state.ItemTail && !last.HasTail {
+		t.Fatalf("运行状态槽应位于转录最末尾：last=%+v", last)
+	}
+}

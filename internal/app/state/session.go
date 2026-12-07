@@ -366,7 +366,6 @@ type TranscriptItem struct {
 	ShowTimeSep       bool
 	GroupKey          string
 	GroupMembers      []ToolGroupMember
-	ToolIndented      bool // 紧跟思考/运行状态头下方时向右缩进 26px，与模型 Logo 右侧文字起点对齐（对齐 Arc 参考图）
 	ShowActions       bool
 	IsTurnTail        bool
 	IsLastRound       bool

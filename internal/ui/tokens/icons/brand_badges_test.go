@@ -23,10 +23,13 @@ func TestBrandBadgesResolveDomainsFilesAndTools(t *testing.T) {
 	if got := ResolveColoredToolBadge("bash", "", "git status", ""); got != BadgeGit {
 		t.Fatalf("git 命令应命中 Git 朱橙徽标，实际=%v", got)
 	}
+	if got := ResolveColoredToolBadge("skill", "", "", ""); got != BadgeSkill {
+		t.Fatalf("skill 工具应命中专用技能徽标而非默认搜索放大镜，实际=%v", got)
+	}
 }
 
 func TestBrandBadgesRenderTrueMulticolorPixels(t *testing.T) {
-	for _, b := range []*BrandBadge{BadgePostgreSQL, BadgeGoogle, BadgeWeather, BadgeGit, BadgeGo, BadgeTypeScript} {
+	for _, b := range []*BrandBadge{BadgePostgreSQL, BadgeGoogle, BadgeWeather, BadgeGit, BadgeGo, BadgeTypeScript, BadgeSkill} {
 		tester := ui.NewTester(func(c *ui.Context) {
 			// 在显式带纯黑 TextColor 的父容器内使用 ui.Image 渲染，验证绝不会被单色蒙版糊黑。
 			ui.Box(c).Fill().Background(ui.Hex("#ffffff")).TextColor(ui.Hex("#000000")).Center().Children(func() {

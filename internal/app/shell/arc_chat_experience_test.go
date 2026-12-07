@@ -332,7 +332,7 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 		t.Fatalf("全局圆角 Token 应遵循大圆角与全胶囊阶梯：RCard=%v RDialog=%v RPill=%v", lightPal.RCard, lightPal.RDialog, lightPal.RPill)
 	}
 
-	// 2. 验证运行中前置工具胶囊不倒挂：OpenAI 动态模型 Logo + 运行行稳居工具胶囊正上方，且工具胶囊向右缩进对齐。
+	// 2. 验证运行中按发生顺序排布：已完成的前置工具胶囊位于上方，OpenAI 动态模型 Logo + 实时运行行固定在底部且严格左对齐。
 	s := seedTestSession(t, h, "模型徽标与审批队列任务核验", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "帮我去互联网上查询下最新的 AI 热点新闻"}}, Timestamp: time.Now().UnixMilli() - 5000},
 	})
@@ -378,11 +378,11 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	if !ok {
 		t.Fatalf("应渲染前置工具胶囊，texts=%q", h.tester.Texts())
 	}
-	if logoRect.Y >= pillRect.Y {
-		t.Fatalf("运行状态行与模型 Logo 应位于工具胶囊正上方（严禁倒挂）：logo=%+v pill=%+v", logoRect, pillRect)
+	if pillRect.Y >= logoRect.Y {
+		t.Fatalf("已完成的前置工具胶囊应位于底部运行状态行上方：pill=%+v logo=%+v", pillRect, logoRect)
 	}
 	if math.Abs(float64(pillRect.X-logoRect.X)) > 2 {
-		t.Fatalf("工具胶囊应与上方模型 Logo 严格左对齐：logoX=%.1f pillX=%.1f", logoRect.X, pillRect.X)
+		t.Fatalf("工具胶囊应与下方运行行模型 Logo 严格左对齐：logoX=%.1f pillX=%.1f", logoRect.X, pillRect.X)
 	}
 	// 验证底部悬浮输入框下方存在真实柔和投影（浅色下不再与纯白背景 255,255,255 融为一体）。
 	if stopRect, ok := h.tester.Find("停止"); ok {

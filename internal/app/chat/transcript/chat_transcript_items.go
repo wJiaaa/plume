@@ -362,7 +362,6 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		if deferredRoundSeq >= 0 {
 			emitRunsUpTo(deferredRoundSeq)
 		}
-		markIndentedRoundTools(items, roundItemsStart)
 		for i := roundItemsStart; i < len(items); i++ {
 			items[i].RoundIdx = roundIdx
 		}
