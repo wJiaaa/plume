@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestComputeImageFitScale(t *testing.T) {
@@ -90,7 +92,7 @@ func TestZoomImageAtPointerCenterClampingAndHugePoster(t *testing.T) {
 		t.Fatalf("超大海报缩小操作绝不能反向放大至 0.05，got=%v", poster.Scale)
 	}
 	resetImageFit(poster)
-	handleImageViewportInput(poster, 16000, 10000, ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 2, X: 250, Y: 200})
+	handleImagePointer(poster, 16000, 10000, ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 2, X: 250, Y: 200})
 	if math.Abs(float64(poster.Scale-1.0)) > 1e-3 {
 		t.Fatalf("超大海报适应态双击应精准落到 100%%，got=%v", poster.Scale)
 	}
@@ -133,56 +135,93 @@ func TestHandleImageViewportInputGesturesPanGuardsAndTripleClick(t *testing.T) {
 	imgW, imgH := 3200, 2400
 
 	// 1. 适应态下左键单击不进入拖拽态（避免闪 CursorGrabbing 与拖偏小图）。
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 1, X: 400, Y: 300})
+	handleImagePointer(iv, imgW, imgH, ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 1, X: 400, Y: 300})
 	if iv.Dragging {
 		t.Fatal("适应态图像完全在视口内时，单击不应进入拖拽态")
 	}
 
 	// 2. 离散鼠标滚轮向上放大启用 Gliding；精密触控板滚轮关闭 Gliding。
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputScroll, DY: -160, X: 400, Y: 300, Precise: false})
+	handleImageScroll(iv, imgW, imgH, ui.ScrollEvent{DY: -160, X: 400, Y: 300, Precise: false})
 	if !iv.HasCustomScale || iv.Scale <= 0.25 || !iv.Gliding {
 		t.Fatalf("离散滚轮应放大并开启滑行：%+v", iv)
 	}
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputScroll, DY: -40, X: 400, Y: 300, Precise: true})
+	handleImageScroll(iv, imgW, imgH, ui.ScrollEvent{DY: -40, X: 400, Y: 300, Precise: true})
 	if iv.Gliding {
 		t.Fatal("精密触控板滚轮应关闭滑行即时跟手")
 	}
 
 	// 3. 触控板捏合关闭滑行即时跟手。
 	before := iv.Scale
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputZoom, Scale: 1.5, X: 400, Y: 300})
+	handleImagePinch(iv, imgW, imgH, ui.Pinch{Scale: 1.5, X: 400, Y: 300})
 	if iv.Scale <= before || iv.Gliding {
-		t.Fatalf("InputZoom 应放大且关闭滑行：before=%v got=%+v", before, iv)
+		t.Fatalf("Pinch 应放大且关闭滑行：before=%v got=%+v", before, iv)
 	}
 
 	// 4. 双击自定义缩放态复位回适应，快速三击绝不进入拖拽。
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 2, X: 400, Y: 300})
+	handleImagePointer(iv, imgW, imgH, ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 2, X: 400, Y: 300})
 	if iv.HasCustomScale || iv.Dragging || iv.OffsetX != 0 || iv.OffsetY != 0 {
 		t.Fatalf("双击应复位回适应：%+v", iv)
 	}
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 3, X: 400, Y: 300})
+	handleImagePointer(iv, imgW, imgH, ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 3, X: 400, Y: 300})
 	if iv.Dragging {
 		t.Fatal("快速三击（Clicks==3）绝不应进入拖拽态")
 	}
 
-	// 5. 放大至 100% 后可拖拽平移且被边界夹紧，Canceled 强制清态。
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 2, X: 400, Y: 300})
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 1, X: 100, Y: 100})
+	// 5. 放大至 100% 后可拖拽平移且被边界夹紧，PointerCancel 强制清态。
+	handleImagePointer(iv, imgW, imgH, ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 2, X: 400, Y: 300})
+	handleImagePointer(iv, imgW, imgH, ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 1, X: 100, Y: 100})
 	if !iv.Dragging || iv.Gliding {
 		t.Fatalf("放大超过视口后单击应进入拖拽且关闭滑行：%+v", iv)
 	}
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputPointerMove, X: 145, Y: 130})
+	handleImagePointer(iv, imgW, imgH, ui.PointerEvent{Kind: ui.PointerMove, X: 145, Y: 130})
 	if iv.OffsetX != 45 || iv.OffsetY != 30 {
 		t.Fatalf("拖拽偏移不符预期：got=(%.1f,%.1f) want=(45,30)", iv.OffsetX, iv.OffsetY)
 	}
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputPointerMove, X: 99999, Y: 99999})
+	handleImagePointer(iv, imgW, imgH, ui.PointerEvent{Kind: ui.PointerMove, X: 99999, Y: 99999})
 	if iv.OffsetX > 2000 || iv.OffsetY > 1600 {
 		t.Fatalf("拖拽极端偏移应被夹紧保留可见边缘：got=(%.1f,%.1f)", iv.OffsetX, iv.OffsetY)
 	}
-	handleImageViewportInput(iv, imgW, imgH, ui.InputEvent{Kind: ui.InputPointerUp, Button: 1, Canceled: true})
+	handleImagePointer(iv, imgW, imgH, ui.PointerEvent{Kind: ui.PointerCancel, Button: 1})
 	if iv.Dragging {
-		t.Fatal("收到 Canceled 的 PointerUp 必须强制退出拖拽态")
+		t.Fatal("收到 PointerCancel 必须强制退出拖拽态")
 	}
+}
+
+func TestBuildImagePreviewPaneRenderAndInteractions(t *testing.T) {
+	bmp := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1200, 800)))
+	a := &state.App{}
+	h := &Host{}
+	tab := &state.PanelTab{
+		Id:   1,
+		Kind: state.PanelPreview,
+		Preview: &state.PreviewPanelState{
+			Path:   "/tmp/photo.png",
+			Mode:   state.PreviewImage,
+			Bitmap: bmp,
+			ImgW:   1200,
+			ImgH:   800,
+		},
+	}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPreviewPane(a, h, tab, p)
+		})
+	}, 640, 440)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	if !tester.HasText("1200 × 800") {
+		t.Fatalf("图片预览底栏应展示分辨率，texts=%v", tester.Texts())
+	}
+	tester.Wheel(ui.Point{X: 320, Y: 200}, 0, -160, true, 0)
+	if !tab.Preview.ImgView.HasCustomScale {
+		t.Fatal("滚轮缩放后应进入自定义缩放态")
+	}
+	tester.Pinch(ui.Point{X: 320, Y: 200}, 1.25)
+	assertPreviewSignalHygiene(t, tester)
 }
 
 func TestLoadImagePreviewSVGAVIFAndICO(t *testing.T) {

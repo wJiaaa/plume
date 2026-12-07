@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -48,7 +49,7 @@ func TestOpenMemoryDocumentPreviewAndRenderDocGrid(t *testing.T) {
 	h := &Host{}
 	raw := buildMinimalXLSXForPreview(t)
 
-	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-1", "doc-abc", "budget.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, "sess-1", "doc-abc", "budget.xlsx", raw); err != nil {
 		t.Fatalf("OpenMemoryDocumentPreview failed: %v", err)
 	}
 	if !a.Panels.PanelOpen || len(a.Panels.PanelTabs) != 1 {
@@ -60,7 +61,7 @@ func TestOpenMemoryDocumentPreviewAndRenderDocGrid(t *testing.T) {
 	}
 
 	// 同 docID 再次打开应复用既有标签，不重复创建。
-	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-1", "doc-abc", "budget.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, "sess-1", "doc-abc", "budget.xlsx", raw); err != nil {
 		t.Fatalf("reopen memory doc failed: %v", err)
 	}
 	if len(a.Panels.PanelTabs) != 1 {
@@ -68,19 +69,34 @@ func TestOpenMemoryDocumentPreviewAndRenderDocGrid(t *testing.T) {
 	}
 
 	// 无头渲染整个预览面板，验证 docgrid 渲染出工作表名、单元格内容与只读内存文档标识。
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Children(func() {
-			BuildPreviewPane(a, h, c, tab, p)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPreviewPane(a, h, tab, p)
 		})
 	}, 640, 400)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	for _, want := range []string{"budget.xlsx", "预算", "项目名", "2048"} {
 		if !tester.HasText(want) {
 			t.Fatalf("preview pane missing %q, texts=%q", want, tester.Texts())
 		}
+	}
+	assertPreviewSignalHygiene(t, tester)
+}
+
+func assertPreviewSignalHygiene(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if got := tester.Untracked(); len(got) > 0 {
+		t.Fatalf("unexpected Untracked reads: %v", got)
+	}
+	if got := tester.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("unexpected OwnedWrites: %v", got)
+	}
+	if got := tester.StaticEffects(); len(got) > 0 {
+		t.Fatalf("unexpected StaticEffects: %v", got)
 	}
 }
 
@@ -131,7 +147,7 @@ func TestOpenMemoryDocumentPreviewSessionIsolationNoLeak(t *testing.T) {
 	raw := buildMinimalXLSXForPreview(t)
 
 	// 1. 后台会话 sess-bg 打开内存文档：绝不弹出覆盖当前激活会话面板，应写入 SessionPanels["sess-bg"]。
-	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-bg", "doc-shared", "bg.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, "sess-bg", "doc-shared", "bg.xlsx", raw); err != nil {
 		t.Fatalf("bg OpenMemoryDocumentPreview failed: %v", err)
 	}
 	if a.Panels.PanelOpen || len(a.Panels.PanelTabs) != 0 {
@@ -146,7 +162,7 @@ func TestOpenMemoryDocumentPreviewSessionIsolationNoLeak(t *testing.T) {
 	}
 
 	// 同会话同 docID 再次打开应复用该会话内的既有标签
-	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-bg", "doc-shared", "bg.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, "sess-bg", "doc-shared", "bg.xlsx", raw); err != nil {
 		t.Fatalf("reopen bg doc failed: %v", err)
 	}
 	if len(spBG.Tabs) != 1 {
@@ -154,7 +170,7 @@ func TestOpenMemoryDocumentPreviewSessionIsolationNoLeak(t *testing.T) {
 	}
 
 	// 2. 当前激活会话 sess-active 打开同名 doc-shared，独立挂载到当前面板而不串扰 sess-bg。
-	if err := OpenMemoryDocumentPreview(a, h, nil, "sess-active", "doc-shared", "active.xlsx", raw); err != nil {
+	if err := OpenMemoryDocumentPreview(a, h, "sess-active", "doc-shared", "active.xlsx", raw); err != nil {
 		t.Fatalf("active OpenMemoryDocumentPreview failed: %v", err)
 	}
 	if !a.Panels.PanelOpen || len(a.Panels.PanelTabs) != 1 || a.Panels.PanelTabs[0].Preview.DocMemoryName != "active.xlsx" {

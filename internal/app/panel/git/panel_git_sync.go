@@ -8,15 +8,18 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
+// GitSyncButton 描述同步栏单个操作按钮（拉取/推送）的禁用、强调与角标状态。
 type GitSyncButton struct {
 	Disabled bool
 	Tip      string
@@ -25,6 +28,7 @@ type GitSyncButton struct {
 	HasCount bool
 }
 
+// GitSyncPlan 描述分支状态、上游详情、拉推按钮计划与空改动提示文案。
 type GitSyncPlan struct {
 	Branch         string
 	Detail         string
@@ -55,68 +59,46 @@ func ComputeGitSyncPlan(st gitutil.Status, m locales.Messages) GitSyncPlan {
 		what := gitOperationLabel(st.Operation, m)
 		pull, push := blocked(m.GitSyncFinishFirst())
 		return GitSyncPlan{
-			Branch:    branch,
-			Detail:    m.GitSyncInProgress(what),
-			Pull:      pull,
-			Push:      push,
+			Branch: branch, Detail: m.GitSyncInProgress(what), Pull: pull, Push: push,
 			EmptyBody: m.GitSyncFinishFirstOf(what),
 		}
 	case gitutil.RemoteDetached:
 		pull, push := blocked(m.GitSyncNotOnBranch())
 		return GitSyncPlan{
-			Branch:    m.GitSyncDetached(),
-			Detail:    st.Head,
-			Pull:      pull,
-			Push:      push,
+			Branch: m.GitSyncDetached(), Detail: st.Head, Pull: pull, Push: push,
 			EmptyBody: m.GitSyncNotOnBranch(),
 		}
 	case gitutil.RemoteNoCommits:
 		pull, push := blocked(m.GitSyncNoCommits())
 		return GitSyncPlan{
-			Branch:    branch,
-			Pull:      pull,
-			Push:      push,
-			EmptyBody: m.GitSyncNoCommitsDot(),
+			Branch: branch, Pull: pull, Push: push, EmptyBody: m.GitSyncNoCommitsDot(),
 		}
 	case gitutil.RemoteNone, "":
 		pull, push := blocked(m.GitSyncNoRemoteDetail())
 		return GitSyncPlan{
-			Branch:    branch,
-			Detail:    m.GitSyncNoRemote(),
-			Pull:      pull,
-			Push:      push,
+			Branch: branch, Detail: m.GitSyncNoRemote(), Pull: pull, Push: push,
 			EmptyBody: m.GitSyncClean(),
 		}
 	case gitutil.RemoteNoUpstream:
 		noUp := GitSyncButton{Disabled: true, Tip: m.GitSyncNoUpstream()}
 		if st.Remote == "" {
 			return GitSyncPlan{
-				Branch:    branch,
-				Detail:    m.GitSyncUntracked(),
-				Pull:      noUp,
-				Push:      GitSyncButton{Disabled: true, Tip: m.GitSyncManyRemotes()},
-				EmptyBody: m.GitSyncManyRemotes(),
+				Branch: branch, Detail: m.GitSyncUntracked(), Pull: noUp,
+				Push: GitSyncButton{Disabled: true, Tip: m.GitSyncManyRemotes()}, EmptyBody: m.GitSyncManyRemotes(),
 			}
 		}
 		if st.Unpushed == nil {
 			return GitSyncPlan{
-				Branch:         branch,
-				Detail:         m.GitSyncUntracked(),
-				Pull:           noUp,
-				Push:           GitSyncButton{Tip: m.GitSyncPublishTo(st.Remote), Emphasis: true},
-				EmptyBody:      m.GitSyncNotPublished(st.Remote),
-				NeverPublished: true,
-				CanPush:        true,
+				Branch: branch, Detail: m.GitSyncUntracked(), Pull: noUp,
+				Push:      GitSyncButton{Tip: m.GitSyncPublishTo(st.Remote), Emphasis: true},
+				EmptyBody: m.GitSyncNotPublished(st.Remote), NeverPublished: true, CanPush: true,
 			}
 		}
 		cnt := *st.Unpushed
 		return GitSyncPlan{
-			Branch:    branch,
-			Detail:    m.GitSyncUntracked(),
-			Pull:      noUp,
+			Branch: branch, Detail: m.GitSyncUntracked(), Pull: noUp,
 			Push:      GitSyncButton{Tip: m.GitSyncPushTo(st.Remote, branch), Emphasis: true, Count: cnt, HasCount: cnt > 0},
-			EmptyBody: m.GitSyncUnpushed(cnt, st.Remote+"/"+branch),
-			CanPush:   true,
+			EmptyBody: m.GitSyncUnpushed(cnt, st.Remote+"/"+branch), CanPush: true,
 		}
 	default: // gitutil.RemoteTracking
 		ahead := st.Ahead
@@ -124,21 +106,11 @@ func ComputeGitSyncPlan(st gitutil.Status, m locales.Messages) GitSyncPlan {
 			ahead = *st.Unpushed
 		}
 		behind := st.Behind
-		pull := GitSyncButton{
-			Tip:      m.GitSyncUpToDate(st.Upstream),
-			Emphasis: behind > 0,
-			Count:    behind,
-			HasCount: behind > 0,
-		}
+		pull := GitSyncButton{Tip: m.GitSyncUpToDate(st.Upstream), Emphasis: behind > 0, Count: behind, HasCount: behind > 0}
 		if behind > 0 {
 			pull.Tip = m.GitSyncPullFf(behind)
 		}
-		push := GitSyncButton{
-			Tip:      m.GitSyncUpToDate(st.Upstream),
-			Emphasis: ahead > 0,
-			Count:    ahead,
-			HasCount: ahead > 0,
-		}
+		push := GitSyncButton{Tip: m.GitSyncUpToDate(st.Upstream), Emphasis: ahead > 0, Count: ahead, HasCount: ahead > 0}
 		if ahead > 0 {
 			push.Tip = m.GitSyncPushToUpstream(st.Upstream)
 		}
@@ -151,14 +123,7 @@ func ComputeGitSyncPlan(st gitutil.Status, m locales.Messages) GitSyncPlan {
 		case behind > 0:
 			body = m.GitSyncBehindBy(behind)
 		}
-		return GitSyncPlan{
-			Branch:    branch,
-			Detail:    st.Upstream,
-			Pull:      pull,
-			Push:      push,
-			EmptyBody: body,
-			CanPush:   true,
-		}
+		return GitSyncPlan{Branch: branch, Detail: st.Upstream, Pull: pull, Push: push, EmptyBody: body, CanPush: true}
 	}
 }
 
@@ -215,10 +180,10 @@ func formatGitRelativeTime(t, now time.Time, m locales.Messages) string {
 	}
 }
 
-// gitFileLookFor 按 Electron fileIcon.tsx 色表返回文件图标与按 p.darkMix 平滑插值的语义色。
-func gitFileLookFor(name string, isDir bool, p theme.Palette) (*ui.SVG, ui.Color) {
-	mix := func(lightHex, darkHex string) ui.Color {
-		return ui.Hex(lightHex).MixOklab(ui.Hex(darkHex), p.DarkMix)
+// gitFileLookFor 按 Electron fileIcon.tsx 色表返回文件图标与按 p.DarkMix 平滑插值的语义色。
+func gitFileLookFor(name string, isDir bool, p theme.Palette) (*ui.SVG, s.Color) {
+	mix := func(lightHex, darkHex string) s.Color {
+		return s.Hex(lightHex).MixOklab(s.Hex(darkHex), p.DarkMix)
 	}
 	if isDir {
 		return icons.Folder, mix("#6f8ab0", "#93aed6")
@@ -287,7 +252,9 @@ func (a *view) syncGitPanelAndWorkspace(st *state.GitPanelState) {
 		return
 	}
 	a.refreshGitPanel(st)
-	a.host.NotifyPopoutWindows()
+	if a.host.NotifyPopoutWindows != nil {
+		a.host.NotifyPopoutWindows()
+	}
 }
 
 func (a *view) isTrackedGitPanelState(target *state.GitPanelState) bool {
@@ -338,6 +305,7 @@ func (a *view) syncAfterEnvOrPanelGitMutation(cwd string) {
 		sameGitScope(a.Workspace.EnvCommitState.Cwd, a.Workspace.EnvCommitState.Status.Root, cwd, root) {
 		a.refreshGitPanel(a.Workspace.EnvCommitState)
 	}
+	a.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
 	if a.host.NotifyPopoutWindows != nil {
 		a.host.NotifyPopoutWindows()
 	}

@@ -25,6 +25,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 )
 
 const (
@@ -315,6 +316,7 @@ func (a *view) maybeStartPixelatedDecode(st *state.PreviewPanelState) {
 				return
 			}
 			st.ImgView.PixelatedBmp = bmp
+			a.Signals.Notify(kit.DomainPanel)
 			if a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}

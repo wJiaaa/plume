@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -48,7 +49,7 @@ func getCheckerTileBitmap() *ui.Bitmap {
 	return checkerTileBmp
 }
 
-func drawImageCheckerboard(painter *ui.Painter, r ui.Rect, tint ui.Color) {
+func drawImageCheckerboard(painter *ui.Painter, r ui.Rect, tint s.Color) {
 	tile := getCheckerTileBitmap()
 	if tile == nil || r.W <= 0 || r.H <= 0 || tint.A <= 0 {
 		return
@@ -65,89 +66,110 @@ func drawImageCheckerboard(painter *ui.Painter, r ui.Rect, tint ui.Color) {
 	}
 }
 
-func (a *view) buildImagePreviewPane(c *ui.Context, tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
+type imageViewSnapshot struct {
+	scale    float32
+	offX     float32
+	offY     float32
+	gliding  bool
+	dragging bool
+	canPan   bool
+}
+
+func (a *view) buildImagePreviewPane(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
 	iv := &st.ImgView
 	if st.Bitmap == nil && iv.SVG == nil {
 		return
 	}
+	imgRev := ui.NewSignal(0)
+	bump := func() { imgRev.Set(imgRev.Peek() + 1) }
 
-	bounds := st.ImgViewportHandle.Bounds(c)
-	viewW, viewH := bounds.W, bounds.H
-	needsConverge := viewW <= 0 || viewH <= 0
-	if needsConverge {
-		// 首帧布局尚未落定前先估算尺寸，并请求下一帧立即按真实 Bounds 收敛。
-		winW, winH := c.Size()
-		viewW = max(float32(240), winW*0.45)
-		viewH = max(float32(200), winH-110)
-		c.AnimationFrame()
-	}
-	resized := math.Abs(float64(viewW-iv.LastViewW)) > 0.5 || math.Abs(float64(viewH-iv.LastViewH)) > 0.5
-	iv.LastViewW, iv.LastViewH = viewW, viewH
-	iv.FittedScale = computeImageFitScale(viewW, viewH, st.ImgW, st.ImgH)
-	if resized {
-		if !iv.HasCustomScale {
-			// 面板拖宽拖窄时适应倍率即时跟随，不触发滞后滑行。
-			iv.Gliding = false
-		} else {
-			clampImageOffset(iv, st.ImgW, st.ImgH)
-		}
-	}
+	ui.Column().Key(fmt.Sprintf("prev-img-wrap-%d", tab.Id)).Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+	).Children(func() {
+		viewport := ui.Box().Key(fmt.Sprintf("prev-img-stage-%d-%d", tab.Id, st.ContentGen)).Style(
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
+		).Ref(&st.ImgViewportHandle)
 
-	effective := effectiveImageScale(iv)
-	if effective >= imagePixelatedMinScale && !st.ImgScaled && st.Bitmap != nil && iv.SVG == nil {
-		a.maybeStartPixelatedDecode(st)
-	}
+		vpSize := viewport.Size()
+		viewSnap := ui.NewMemo(func() imageViewSnapshot {
+			_ = imgRev.Get()
+			sz := vpSize.Get()
+			if sz.Width > 0 && sz.Height > 0 {
+				resized := math.Abs(float64(sz.Width-iv.LastViewW)) > 0.5 || math.Abs(float64(sz.Height-iv.LastViewH)) > 0.5
+				iv.LastViewW, iv.LastViewH = sz.Width, sz.Height
+				iv.FittedScale = computeImageFitScale(sz.Width, sz.Height, st.ImgW, st.ImgH)
+				if resized {
+					if !iv.HasCustomScale {
+						// 面板拖宽拖窄时适应倍率即时跟随，不触发滞后滑行。
+						iv.Gliding = false
+					} else {
+						clampImageOffset(iv, st.ImgW, st.ImgH)
+					}
+				}
+			}
+			return imageViewSnapshot{
+				scale:    effectiveImageScale(iv),
+				offX:     iv.OffsetX,
+				offY:     iv.OffsetY,
+				gliding:  iv.Gliding,
+				dragging: iv.Dragging,
+				canPan:   canPanImage(iv, st.ImgW, st.ImgH),
+			}
+		})
 
-	ui.Column(c.Key(fmt.Sprintf("prev-img-wrap-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		viewport := ui.Box(c.Key(fmt.Sprintf("prev-img-stage-%d-%d", tab.Id, st.ContentGen))).
-			Grow(1).MinHeight(0).FillWidth().Clip().Bind(&st.ImgViewportHandle)
-
-		switch {
-		case iv.Dragging:
-			viewport.Cursor(ui.CursorGrabbing)
-		case canPanImage(iv, st.ImgW, st.ImgH):
-			viewport.Cursor(ui.CursorGrab)
-		default:
-			viewport.Cursor(ui.CursorDefault)
-		}
+		viewport.Style(s.Cursor(func() s.CursorShape {
+			snap := viewSnap.Get()
+			switch {
+			case snap.dragging:
+				return s.CursorGrabbing
+			case snap.canPan:
+				return s.CursorGrab
+			default:
+				return s.CursorDefault
+			}
+		}))
 
 		// 平滑过渡（对齐 Electron 120ms linear）与减弱动效瞬切（严禁零值 ui.Animation{}）。
-		var shownScale, shownOffX, shownOffY float32
-		if iv.Gliding && !iv.Dragging && !a.ReduceMotion(c) {
-			anim := ui.Animation{Duration: imageGlideDuration, Ease: ui.Linear}
-			shownScale = viewport.AnimateTo("img-scale", effective, anim)
-			shownOffX = viewport.AnimateTo("img-ox", iv.OffsetX, anim)
-			shownOffY = viewport.AnimateTo("img-oy", iv.OffsetY, anim)
-		} else {
-			shownScale = viewport.Jump("img-scale", effective)
-			shownOffX = viewport.Jump("img-ox", iv.OffsetX)
-			shownOffY = viewport.Jump("img-oy", iv.OffsetY)
+		glideAnim := ui.Animation{Duration: imageGlideDuration, Ease: ui.Linear}
+		shouldJump := func() bool {
+			snap := viewSnap.Get()
+			return !snap.gliding || snap.dragging || a.ReduceMotion()
 		}
-		animatingScale := math.Abs(float64(shownScale-effective)) > 1e-4
+		scaleAnim := theme.AnimateToOrJump(func() float32 { return viewSnap.Get().scale }, glideAnim, shouldJump)
+		offXAnim := theme.AnimateToOrJump(func() float32 { return viewSnap.Get().offX }, glideAnim, shouldJump)
+		offYAnim := theme.AnimateToOrJump(func() float32 { return viewSnap.Get().offY }, glideAnim, shouldJump)
+
+		ui.Effect(func() {
+			snap := viewSnap.Get()
+			if snap.scale >= imagePixelatedMinScale && !st.ImgScaled && st.Bitmap != nil && iv.SVG == nil {
+				a.maybeStartPixelatedDecode(st)
+			}
+		})
+		ui.Effect(func() {
+			_ = scaleAnim.Get()
+			_ = offXAnim.Get()
+			_ = offYAnim.Get()
+			_ = viewSnap.Get()
+			viewport.Repaint()
+		})
 
 		checkerTint := p.Ink.Alpha(0.06)
-		activeBmp := st.Bitmap
-		if shownScale >= imagePixelatedMinScale && iv.PixelatedBmp != nil {
-			activeBmp = iv.PixelatedBmp
-		}
 		svgSrc := iv.SVG
 		imgW, imgH := st.ImgW, st.ImgH
-		hasCustom := iv.HasCustomScale
-		lastW, lastH := iv.LastViewW, iv.LastViewH
-		svc := c.Services()
 
 		viewport.Draw(func(painter *ui.Painter, r ui.Rect) {
 			drawImageCheckerboard(painter, r, checkerTint)
-			drawScale := shownScale
-			drawOffX, drawOffY := shownOffX, shownOffY
-			// 首帧或窗口尺寸刚突变（如一键全屏、拖拽调高、独立窗缩放）时，按真实画布尺寸即时拟合，
-			// 并通过 Services.Invalidate 触发下帧完整视图重建以同步底栏百分比与 LastViewW/H（严禁 painter.AnimationFrame 仅重绘旧树导致死循环）。
-			if r.W > 0 && r.H > 0 && (math.Abs(float64(r.W-lastW)) > 0.5 || math.Abs(float64(r.H-lastH)) > 0.5) {
-				svc.Invalidate()
-				if !hasCustom {
-					drawScale = computeImageFitScale(r.W, r.H, imgW, imgH)
-					drawOffX, drawOffY = 0, 0
-				}
+			snap := viewSnap.Peek()
+			drawScale := scaleAnim.Peek()
+			drawOffX, drawOffY := offXAnim.Peek(), offYAnim.Peek()
+			if r.W > 0 && r.H > 0 && !iv.HasCustomScale && (iv.LastViewW <= 0 || math.Abs(float64(r.W-iv.LastViewW)) > 0.5 || math.Abs(float64(r.H-iv.LastViewH)) > 0.5) {
+				drawScale = computeImageFitScale(r.W, r.H, imgW, imgH)
+				drawOffX, drawOffY = 0, 0
+			}
+			animatingScale := math.Abs(float64(drawScale-snap.scale)) > 1e-4
+			activeBmp := st.Bitmap
+			if drawScale >= imagePixelatedMinScale && iv.PixelatedBmp != nil {
+				activeBmp = iv.PixelatedBmp
 			}
 			if svgSrc != nil && imgW > 0 && imgH > 0 {
 				drawW := float32(imgW) * drawScale
@@ -175,23 +197,44 @@ func (a *view) buildImagePreviewPane(c *ui.Context, tab *state.PanelTab, st *sta
 			}
 		})
 
-		viewport.HandleInput(func(ev ui.InputEvent) bool {
-			return handleImageViewportInput(iv, st.ImgW, st.ImgH, ev)
+		viewport.OnScroll(func(ev ui.ScrollEvent) bool {
+			if handleImageScroll(iv, st.ImgW, st.ImgH, ev) {
+				bump()
+				return true
+			}
+			return false
+		})
+		viewport.OnPinch(func(ev ui.Pinch) {
+			if handleImagePinch(iv, st.ImgW, st.ImgH, ev) {
+				bump()
+			}
+		})
+		viewport.OnPointer(func(ev ui.PointerEvent) {
+			if handleImagePointer(iv, st.ImgW, st.ImgH, ev) {
+				bump()
+			}
 		})
 
-		a.buildImageControlBar(c, tab, st, effective, p)
+		a.buildImageControlBar(tab, st, viewSnap, bump, p)
 	})
 }
 
-func (a *view) buildImageControlBar(c *ui.Context, tab *state.PanelTab, st *state.PreviewPanelState, effective float32, p theme.Palette) {
-	m := locales.In(c.Locale())
+func (a *view) buildImageControlBar(
+	tab *state.PanelTab,
+	st *state.PreviewPanelState,
+	viewSnap *ui.Memo[imageViewSnapshot],
+	bump func(),
+	p theme.Palette,
+) {
+	m := locales.In(ui.Current().Locale())
 	iv := &st.ImgView
-	pctText := fmt.Sprintf("%d%%", int(math.Round(float64(effective)*100)))
 
-	ui.Row(c.Key(fmt.Sprintf("prev-img-bar-%d", tab.Id))).Shrink(0).FillWidth().Padding(6, 8).Gap(4).
-		AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
+	ui.Row().Key(fmt.Sprintf("prev-img-bar-%d", tab.Id)).Style(
+		s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 8), s.Gap(4),
+		s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft),
+	).Children(func() {
 		ctrlBtn := func(suffix string, ic *ui.SVG, label string, onClick func()) {
-			kit.IconButton(c, p, kit.IconButtonSpec{
+			kit.IconButton(p, kit.IconButtonSpec{
 				Key:        fmt.Sprintf("prev-img-%s-%d", suffix, tab.Id),
 				Icon:       ic,
 				Label:      label,
@@ -206,28 +249,36 @@ func (a *view) buildImageControlBar(c *ui.Context, tab *state.PanelTab, st *stat
 
 		ctrlBtn("zoom-out", icons.Minus, m.LightboxZoomOutLabel(), func() {
 			zoomImageAt(iv, 1.0/imageZoomStep, iv.LastViewW, iv.LastViewH, 0, 0, false, true, st.ImgW, st.ImgH)
+			bump()
 		})
 		ctrlBtn("zoom-in", icons.Plus, m.LightboxZoomInLabel(), func() {
 			zoomImageAt(iv, imageZoomStep, iv.LastViewW, iv.LastViewH, 0, 0, false, true, st.ImgW, st.ImgH)
+			bump()
 		})
 		ctrlBtn("actual", icons.Maximize2, m.PreviewImageActualSize(), func() {
 			from := effectiveImageScale(iv)
 			zoomImageAt(iv, 1.0/from, iv.LastViewW, iv.LastViewH, 0, 0, false, true, st.ImgW, st.ImgH)
+			bump()
 		})
 		ctrlBtn("fit", icons.RotateCcw, m.LightboxZoomFitLabel(), func() {
 			resetImageFit(iv)
+			bump()
 		})
 
-		ui.Text(c, pctText).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").Padding(0, 0, 0, 4).SingleLine().Shrink(0)
-		ui.Spacer(c).MinWidth(8)
+		ui.Text(func() string {
+			return fmt.Sprintf("%d%%", int(math.Round(float64(viewSnap.Get().scale)*100)))
+		}).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.Padding(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true))
+		ui.Spacer().Style(s.MinWidth(8))
 
 		if st.ImgW > 0 && st.ImgH > 0 {
 			dimText := fmt.Sprintf("%d × %d", st.ImgW, st.ImgH)
 			if st.ImgScaled {
 				dimText = m.PreviewImageScaledMeta(st.ImgW, st.ImgH)
 			}
-			ui.Text(c, dimText).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").
-				Tooltip(dimText).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(dimText).Style(
+				s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"),
+				s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			).Tooltip(dimText)
 		}
 	})
 }

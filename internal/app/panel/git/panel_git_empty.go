@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -20,108 +21,74 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildGitBrokenRepoEmpty(c *ui.Context, tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
-	kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
-		Key:       fmt.Sprintf("git-broken-%d", tabID),
-		Icon:      icons.CircleAlert,
-		IconSize:  30,
-		IconColor: p.InkFaint,
-		Title:     m.GitBrokenRepoTitle(),
-		Gap:       10,
+func (a *view) buildGitBrokenRepoEmpty(tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
+	kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+		Key: fmt.Sprintf("git-broken-%d", tabID), Icon: icons.CircleAlert, IconSize: 30, IconColor: p.InkFaint,
+		Title: m.GitBrokenRepoTitle(), Gap: 10,
 		Actions: func() {
-			ui.Column(c).Width(280).MaxWidthPercent(100).AlignItems(ui.Center).Gap(12).Children(func() {
-				layout.NativeScroll(c, p, fmt.Sprintf("git-problem-scroll-%d", tabID), nil, layout.NativeScrollOptions{
-					MaxHeight:     144,
-					DisableBounce: true,
-					Reduced:       a.ReduceMotion(c),
-					TopInset:      4,
-					BottomInset:   4,
+			ui.Column().Style(s.Width(280), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(12)).Children(func() {
+				layout.NativeScroll(p, fmt.Sprintf("git-problem-scroll-%d", tabID), nil, layout.NativeScrollOptions{
+					MaxHeight: 144, DisableBounce: true, Reduced: a.ReduceMotion() || p.Reduced, TopInset: 4, BottomInset: 4,
 				}, func() {
-					ui.Box(c).FillWidth().Padding(10).Children(func() {
-						ui.Text(c, st.ErrText).Font("monospace").FontSize(12).LineHeight(1.5).TextColor(p.InkMuted).Selectable()
+					ui.Box().Style(s.Width(s.Fill), s.Padding(10)).Children(func() {
+						ui.Text(st.ErrText).Style(s.Font("monospace"), s.FontSize(12), s.LineHeight(1.5), s.TextColor(p.InkMuted)).Selectable()
 					})
-				}).Radius(p.RSM).Background(p.Card).Border(1, p.Line)
-				kit.ActionButton(c, p, kit.ActionButtonSpec{
-					Key:      fmt.Sprintf("git-diagnose-%d", tabID),
-					Label:    m.GitDiagnose(),
-					Icon:     icons.Sparkles,
-					IconSize: 13,
-					Tone:     kit.ActionTonePrimary,
-					Size:     kit.ActionSizeSM,
-					Disabled: st.Busy,
-					OnClick: func() {
-						a.draftGitPrompt(c, m.GitBrokenRepoPrompt(st.ErrText))
-					},
+				}).Style(s.Radius(p.RSM), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.Line))
+				kit.ActionButton(p, kit.ActionButtonSpec{
+					Key: fmt.Sprintf("git-diagnose-%d", tabID), Label: m.GitDiagnose(),
+					Icon: icons.Sparkles, IconSize: 13, Tone: kit.ActionTonePrimary, Size: kit.ActionSizeSM, Disabled: st.Busy,
+					OnClick: func() { a.draftGitPrompt(m.GitBrokenRepoPrompt(st.ErrText)) },
 				})
 			})
 		},
 	})
 }
 
-func (a *view) buildGitNoRepoEmpty(c *ui.Context, tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
+func (a *view) buildGitNoRepoEmpty(tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
 	subTitle := ""
 	if len(st.SubRepos) > 0 {
 		subTitle = m.GitSubReposHint()
 	}
-	kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
-		Key:       fmt.Sprintf("git-notrepo-%d", tabID),
-		Icon:      icons.GitBranch,
-		IconSize:  30,
-		IconColor: p.InkFaint,
-		Title:     m.GitNoRepoTitle(),
-		Subtitle:  subTitle,
-		SubColor:  p.InkFaint,
-		SubSize:   12,
-		Gap:       10,
+	kit.PanelPlaceholder(p, kit.PlaceholderSpec{
+		Key: fmt.Sprintf("git-notrepo-%d", tabID), Icon: icons.GitBranch, IconSize: 30, IconColor: p.InkFaint,
+		Title: m.GitNoRepoTitle(), Subtitle: subTitle, SubColor: p.InkFaint, SubSize: 12, Gap: 10,
 		Actions: func() {
-			ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 				if len(st.SubRepos) > 0 {
-					ui.Text(c, m.GitSubReposTitle()).FontSize(11.5).FontWeight(500).TextColor(p.InkMuted)
-					ui.Column(c).MaxWidth(280).FillWidth().Gap(4).Children(func() {
+					ui.Text(m.GitSubReposTitle()).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.InkMuted))
+					ui.Column().Style(s.MaxWidth(280), s.Width(s.Fill), s.Gap(4)).Children(func() {
 						for _, repoDir := range st.SubRepos {
 							targetDir := repoDir
 							rel := targetDir
 							if r, rerr := filepath.Rel(st.Cwd, targetDir); rerr == nil && r != "" {
 								rel = r
 							}
-							btn := ui.ButtonBase(c.Key("git-subrepo-"+targetDir)).FillWidth().Height(28).Padding(0, 8).
-								Radius(p.RSM).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).
-								Cursor(ui.CursorPointer).Label(rel).Tooltip(kit.ShortenHomePath(targetDir))
-							if btn.Hovered() {
-								btn.Background(p.CardHover)
-							}
-							p.Hover(btn).Children(func() {
-								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Icon(c, icons.GitBranch).Size(12.5, 12.5).TextColor(p.InkMuted).Shrink(0)
-									ui.Text(c, rel).FontSize(12).TextColor(p.Ink).SingleLine().TruncateMiddle().Grow(1).MinWidth(0)
+							btn := ui.ButtonBase().Key("git-subrepo-"+targetDir).Style(
+								s.Width(s.Fill), s.Height(28), s.Padding(0, 8),
+								s.Radius(p.RSM), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+								s.Align(s.Center), s.Cursor(s.CursorPointer),
+								s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
+							).Label(rel).Tooltip(kit.ShortenHomePath(targetDir))
+							btn.Children(func() {
+								ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+									ui.Icon(icons.GitBranch).Style(s.Width(12.5), s.Height(12.5), s.TextColor(p.InkMuted), s.NoShrink(true))
+									ui.Text(rel).Style(s.FontSize(12), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateMiddle()
 								})
 							})
 							btn.OnClick(func() { a.switchGitPanelCWD(st, targetDir) })
 						}
 					})
 				}
-				ui.Row(c).Wrap().Center().Gap(8).Children(func() {
-					kit.ActionButton(c, p, kit.ActionButtonSpec{
-						Key:      fmt.Sprintf("git-init-%d", tabID),
-						Label:    m.GitInitRepo(),
-						Icon:     icons.GitBranch,
-						IconSize: 13,
-						Tone:     kit.ActionTonePrimary,
-						Size:     kit.ActionSizeSM,
-						Disabled: st.Busy,
-						OnClick:  func() { a.initGitRepoInPanel(st) },
+				ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					kit.ActionButton(p, kit.ActionButtonSpec{
+						Key: fmt.Sprintf("git-init-%d", tabID), Label: m.GitInitRepo(),
+						Icon: icons.GitBranch, IconSize: 13, Tone: kit.ActionTonePrimary, Size: kit.ActionSizeSM, Disabled: st.Busy,
+						OnClick: func() { a.initGitRepoInPanel(st) },
 					})
-					kit.ActionButton(c, p, kit.ActionButtonSpec{
-						Key:      fmt.Sprintf("git-let-agent-%d", tabID),
-						Label:    m.GitLetAgent(),
-						Icon:     icons.Sparkles,
-						IconSize: 13,
-						Tone:     kit.ActionToneOutline,
-						Size:     kit.ActionSizeSM,
-						Disabled: st.Busy,
-						OnClick: func() {
-							a.draftGitPrompt(c, m.GitNoRepoPrompt(st.Cwd))
-						},
+					kit.ActionButton(p, kit.ActionButtonSpec{
+						Key: fmt.Sprintf("git-let-agent-%d", tabID), Label: m.GitLetAgent(),
+						Icon: icons.Sparkles, IconSize: 13, Tone: kit.ActionToneOutline, Size: kit.ActionSizeSM, Disabled: st.Busy,
+						OnClick: func() { a.draftGitPrompt(m.GitNoRepoPrompt(st.Cwd)) },
 					})
 				})
 			})
@@ -173,106 +140,112 @@ func gitRepoPickerEntries(st *state.GitPanelState, baseCWD string) []gitRepoPick
 	return out
 }
 
-func (a *view) buildGitRepoPickerPopover(c *ui.Context, tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
-	if !st.RepoMenuOpen || (len(st.Worktrees) <= 1 && len(st.SubRepos) <= 1) {
-		return
-	}
-	entries := gitRepoPickerEntries(st, a.CurrentSessionCWD())
-	if len(entries) <= 1 {
-		return
-	}
-	overlay.Popover(c, p, overlay.PopoverSpec{
-		Key:          fmt.Sprintf("git-repo-menu-%d", tabID),
-		AnchorHandle: st.RepoMenuAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignStart,
-		Width:        overlay.PopoverWidthWide,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Label:        m.GitRepoSwitch(),
-		OnClose:      func() { st.RepoMenuOpen = false },
-		Body: func(ui.Element) {
-			for i, ent := range entries {
-				entry := ent
-				ic := icons.Folder
-				if entry.IsWorktree {
-					ic = icons.GitBranchPlus
+func (a *view) buildGitRepoPickerPopover(tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
+	ui.Show(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainPanel)
+		return st.RepoMenuOpen && (len(st.Worktrees) > 1 || len(st.SubRepos) > 1)
+	}, func() {
+		entries := gitRepoPickerEntries(st, a.CurrentSessionCWD())
+		if len(entries) <= 1 {
+			return
+		}
+		overlay.Popover(p, overlay.PopoverSpec{
+			Key: fmt.Sprintf("git-repo-menu-%d", tabID), Anchor: st.RepoMenuAnchor,
+			Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
+			Width: overlay.PopoverWidthWide, MaxHeight: overlay.PopoverMaxHeight, Label: m.GitRepoSwitch(),
+			OnClose: func() {
+				st.RepoMenuOpen = false
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			Body: func(ui.Element) {
+				for i, ent := range entries {
+					entry := ent
+					ic := icons.Folder
+					if entry.IsWorktree {
+						ic = icons.GitBranchPlus
+					}
+					selected := sameGitScope(st.Cwd, st.Status.Root, entry.Path, entry.Path)
+					sub := entry.Branch
+					if sub == "" && entry.IsWorktree {
+						sub = m.GitSyncDetached()
+					}
+					overlay.MenuItem(p, overlay.MenuItemSpec{
+						Key: fmt.Sprintf("git-wt-%d-%d", tabID, i), Title: entry.Label, Subtitle: sub,
+						Tooltip: entry.Path, Icon: ic, IconSize: 13, Selected: selected,
+						OnClick: func() {
+							st.RepoMenuOpen = false
+							a.Signals.Notify(kit.DomainOverlays)
+							if !selected {
+								a.switchGitPanelCWD(st, entry.Path)
+							}
+						},
+					})
 				}
-				selected := sameGitScope(st.Cwd, st.Status.Root, entry.Path, entry.Path)
-				sub := entry.Branch
-				if sub == "" && entry.IsWorktree {
-					sub = m.GitSyncDetached()
-				}
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
-					Key:      fmt.Sprintf("git-wt-%d-%d", tabID, i),
-					Title:    entry.Label,
-					Subtitle: sub,
-					Tooltip:  entry.Path,
-					Icon:     ic,
-					IconSize: 13,
-					Selected: selected,
-					OnClick: func() {
-						st.RepoMenuOpen = false
-						if !selected {
-							a.switchGitPanelCWD(st, entry.Path)
-						}
-					},
+			},
+		})
+	})
+}
+
+func (a *view) buildGitDiscardConfirmDialog(tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
+	ui.Show(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return st.DiscardConfirm != nil
+	}, func() {
+		if st.DiscardConfirm == nil {
+			return
+		}
+		dc := *st.DiscardConfirm
+		overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+			DialogKey: fmt.Sprintf("git-discard-dlg-%d", tabID),
+			Title:     m.GitDiscardConfirm(filepath.Base(dc.Path)), Detail: m.GitDiscardDetail(),
+			Icon: icons.TriangleAlert, IconColor: p.Danger,
+			CancelKey: fmt.Sprintf("git-dc-cancel-%d", tabID), CancelLabel: m.CommonCancel(),
+			ConfirmKey: fmt.Sprintf("git-dc-ok-%d", tabID), ConfirmLabel: m.GitDiscardChange(), ConfirmTone: overlay.DialogToneDanger,
+			OnCancel: func() {
+				st.DiscardConfirm = nil
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: func() {
+				st.DiscardConfirm = nil
+				a.Signals.Notify(kit.DomainOverlays)
+				a.runGitMutation(st, m.GitDiscardChange(), func(ctx context.Context, root string) error {
+					return gitutil.Discard(ctx, root, dc)
+				}, nil)
+			},
+		})
+	})
+}
+
+func (a *view) buildGitDeleteBranchConfirmDialog(tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
+	ui.Show(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return st.DeleteBranchConfirm != ""
+	}, func() {
+		branch := st.DeleteBranchConfirm
+		if branch == "" {
+			return
+		}
+		overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
+			DialogKey: fmt.Sprintf("git-del-branch-dlg-%d", tabID),
+			Title:     m.GitBranchesDeleteConfirm(branch), Detail: m.GitBranchesDeleteDetail(),
+			Icon: icons.TriangleAlert, IconColor: p.Danger,
+			CancelKey: fmt.Sprintf("git-db-cancel-%d", tabID), CancelLabel: m.CommonCancel(),
+			ConfirmKey: fmt.Sprintf("git-db-ok-%d", tabID), ConfirmLabel: m.CommonDelete(), ConfirmTone: overlay.DialogToneDanger,
+			OnCancel: func() {
+				st.DeleteBranchConfirm = ""
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: func() {
+				st.DeleteBranchConfirm = ""
+				a.Signals.Notify(kit.DomainOverlays)
+				a.runGitMutation(st, m.GitBranchesDelete(), func(ctx context.Context, root string) error {
+					return gitutil.DeleteBranch(ctx, root, branch)
+				}, func() {
+					a.loadGitBranches(st, true)
 				})
-			}
-		},
-	})
-}
-
-func (a *view) buildGitDiscardConfirmDialog(c *ui.Context, tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
-	if st.DiscardConfirm == nil {
-		return
-	}
-	dc := *st.DiscardConfirm
-	overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
-		DialogKey:    fmt.Sprintf("git-discard-dlg-%d", tabID),
-		Title:        m.GitDiscardConfirm(filepath.Base(dc.Path)),
-		Detail:       m.GitDiscardDetail(),
-		Icon:         icons.TriangleAlert,
-		IconColor:    p.Danger,
-		CancelKey:    fmt.Sprintf("git-dc-cancel-%d", tabID),
-		CancelLabel:  m.CommonCancel(),
-		ConfirmKey:   fmt.Sprintf("git-dc-ok-%d", tabID),
-		ConfirmLabel: m.GitDiscardChange(),
-		ConfirmTone:  overlay.DialogToneDanger,
-		OnCancel:     func() { st.DiscardConfirm = nil },
-		OnConfirm: func() {
-			st.DiscardConfirm = nil
-			a.runGitMutation(st, m.GitDiscardChange(), func(ctx context.Context, root string) error {
-				return gitutil.Discard(ctx, root, dc)
-			}, nil)
-		},
-	})
-}
-
-func (a *view) buildGitDeleteBranchConfirmDialog(c *ui.Context, tabID int, st *state.GitPanelState, p theme.Palette, m locales.Messages) {
-	if st.DeleteBranchConfirm == "" {
-		return
-	}
-	branch := st.DeleteBranchConfirm
-	overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
-		DialogKey:    fmt.Sprintf("git-del-branch-dlg-%d", tabID),
-		Title:        m.GitBranchesDeleteConfirm(branch),
-		Detail:       m.GitBranchesDeleteDetail(),
-		Icon:         icons.TriangleAlert,
-		IconColor:    p.Danger,
-		CancelKey:    fmt.Sprintf("git-db-cancel-%d", tabID),
-		CancelLabel:  m.CommonCancel(),
-		ConfirmKey:   fmt.Sprintf("git-db-ok-%d", tabID),
-		ConfirmLabel: m.CommonDelete(),
-		ConfirmTone:  overlay.DialogToneDanger,
-		OnCancel:     func() { st.DeleteBranchConfirm = "" },
-		OnConfirm: func() {
-			st.DeleteBranchConfirm = ""
-			a.runGitMutation(st, m.GitBranchesDelete(), func(ctx context.Context, root string) error {
-				return gitutil.DeleteBranch(ctx, root, branch)
-			}, func() {
-				a.loadGitBranches(st, true)
-			})
-		},
+			},
+		})
 	})
 }
 
@@ -324,7 +297,7 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 	cwd = strings.TrimSpace(cwd)
 	hasProject := a.CurrentProject() != nil
 	if !hasProject && host.SessionID != "" {
-		if s, ok := a.FindSession(host.SessionID); ok && strings.TrimSpace(s.ProjectID) != "" {
+		if ses, ok := a.FindSession(host.SessionID); ok && strings.TrimSpace(ses.ProjectID) != "" {
 			hasProject = true
 		}
 	}
@@ -334,7 +307,7 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 		return
 	}
 	st, checked := a.cachedGitStatusFor(cwd)
-	if !checked && !a.Workspace.GitStatusBusy {
+	if !checked && !a.Workspace.GitStatusBusy && a.host.RefreshGitStatusFor != nil {
 		a.host.RefreshGitStatusFor(cwd, false)
 	}
 	if checked && st != nil {
@@ -355,10 +328,12 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 		if a.Workspace.GitStatusBusy && a.Workspace.GitStatusPath == dir {
 			return
 		}
-		a.host.RefreshGitStatusFor(dir, true)
+		if a.host.RefreshGitStatusFor != nil {
+			a.host.RefreshGitStatusFor(dir, true)
+		}
 	}
 	host.OnLoadBranches = func(dir string) {
-		if a.Workspace.BranchLoadingCWD != dir {
+		if a.Workspace.BranchLoadingCWD != dir && a.host.LoadBranchesFor != nil {
 			a.host.LoadBranchesFor(dir)
 		}
 	}
@@ -377,6 +352,7 @@ func (a *view) initEnvGitRepo(cwd string) {
 		return
 	}
 	a.Overlays.EnvCard.GitWork.Initializing = true
+	a.Signals.Notify(kit.DomainOverlays)
 	update := a.RT.Dispatch
 	go func() {
 		err := gitutil.InitRepo(context.Background(), cwd)
@@ -384,6 +360,7 @@ func (a *view) initEnvGitRepo(cwd string) {
 			a.Overlays.EnvCard.GitWork.Initializing = false
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(locales.GitInitRepo(), err.Error()), Type: "error"})
+				a.Signals.Notify(kit.DomainOverlays)
 				return
 			}
 			a.syncAfterEnvOrPanelGitMutation(cwd)

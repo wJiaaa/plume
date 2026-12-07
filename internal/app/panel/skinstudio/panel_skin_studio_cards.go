@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
@@ -15,22 +15,24 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildSkinStudioGrid(c *ui.Context, p theme.Palette, m locales.Messages, cols int, active skinstudio.StudioSkin, hasActive bool) {
+func (a *view) buildSkinStudioGrid(p theme.Palette, m locales.Messages, cols int, active skinstudio.StudioSkin, hasActive bool) {
 	skins := a.SkinStudio.View.Skins
 	totalItems := len(skins) + 1 // 最后一项为「保存当前皮肤」虚线卡
-	ui.Column(c.Key("skin-studio-grid")).FillWidth().Gap(skinStudioGridGap).Children(func() {
+	ui.Column().Key("skin-studio-grid").Style(s.Width(s.Fill), s.Gap(skinStudioGridGap)).Children(func() {
 		for start := 0; start < totalItems; start += cols {
-			ui.Row(c.Key(fmt.Sprintf("skin-row-%d", start))).FillWidth().Gap(skinStudioGridGap).AlignItems(ui.Stretch).Children(func() {
+			ui.Row().Key(fmt.Sprintf("skin-row-%d", start)).Style(
+				s.Width(s.Fill), s.Gap(skinStudioGridGap), s.Align(s.Stretch),
+			).Children(func() {
 				for col := 0; col < cols; col++ {
 					idx := start + col
 					if idx < len(skins) {
 						sk := skins[idx]
 						selected := hasActive && sk.ID == active.ID
-						a.buildSkinStudioCard(c, p, m, sk, selected)
+						a.buildSkinStudioCard(p, m, sk, selected)
 					} else if idx == len(skins) {
-						a.buildSkinStudioAddCard(c, p, m, active, hasActive)
+						a.buildSkinStudioAddCard(p, m, active, hasActive)
 					} else {
-						ui.Box(c).Grow(1).MinWidth(0)
+						ui.Box().Style(s.Grow(1), s.MinWidth(0))
 					}
 				}
 			})
@@ -38,48 +40,55 @@ func (a *view) buildSkinStudioGrid(c *ui.Context, p theme.Palette, m locales.Mes
 	})
 }
 
-func (a *view) buildSkinStudioCard(c *ui.Context, p theme.Palette, m locales.Messages, skin skinstudio.StudioSkin, selected bool) {
+func (a *view) buildSkinStudioCard(p theme.Palette, m locales.Messages, skin skinstudio.StudioSkin, selected bool) {
 	name := SkinStudioDisplayName(m, skin)
-	card := ui.Box(c.Key("skin-card-" + skin.ID)).Grow(1).MinWidth(0).
-		Radius(p.RCard).Background(p.Card).Clip()
-	hovered := card.Hovered()
-	reveal := hovered || card.FocusWithin()
-
 	borderCol := p.Line
-	if selected || hovered {
+	if selected {
 		borderCol = p.Accent
 	}
-	p.Hover(card.Border(1, borderCol))
+	cardAttrs := []s.Attr{
+		s.Grow(1), s.MinWidth(0),
+		s.Radius(p.RCard), s.Background(p.Card), s.Overflow(s.Clip),
+		s.BorderWidth(1), s.BorderColor(borderCol),
+		theme.HoverAttr(p.Animating),
+	}
+	if !selected {
+		cardAttrs = append(cardAttrs, s.Hover(s.BorderColor(p.Accent)))
+	}
+	card := ui.Box().Key("skin-card-" + skin.ID).Group().Style(cardAttrs...)
 	if selected {
 		card.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			inner := ui.Rect{X: r.X + 2, Y: r.Y + 2, W: max(float32(0), r.W-4), H: max(float32(0), r.H-4)}
-			painter.Stroke(inner, p.AccentDim, max(float32(0), p.RCard-2), 2)
+			painter.Border(inner, p.AccentDim, 2, max(float32(0), p.RCard-2))
 		})
 	}
 
-	nameRightPad := float32(10)
-	if reveal {
-		actionsW := float32(20)
-		if !skin.IsReadOnly() {
-			actionsW = 44
-		}
-		nameRightPad = 10 + actionsW + 6
+	actionsW := float32(20)
+	if !skin.IsReadOnly() {
+		actionsW = 44
 	}
-	reduced := a.ReduceMotion(c)
+	revealRightPad := 10 + actionsW + 6
 
 	card.Children(func() {
-		choice := ui.ButtonBase(c.Key("skin-pick-" + skin.ID)).FillWidth().
-			Cursor(ui.CursorPointer).Label(m.SkinStudioApply(name))
+		choice := ui.ButtonBase().Key("skin-pick-"+skin.ID).Style(
+			s.Width(s.Fill), s.Cursor(s.CursorPointer),
+		).Label(m.SkinStudioApply(name))
 		choice.Children(func() {
-			ui.Column(c).FillWidth().Children(func() {
-				buildSkinThumb(c, "skin-thumb-"+skin.ID, skin.ToSkin(), skinStudioThumbHeight)
-				ui.Row(c).FillWidth().MinHeight(skinStudioNameHeight).Padding(6, nameRightPad, 6, 10).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Column().Style(s.Width(s.Fill)).Children(func() {
+				buildSkinThumb("skin-thumb-"+skin.ID, skin.ToSkin(), skinStudioThumbHeight)
+				ui.Row().Style(
+					s.Width(s.Fill), s.MinHeight(skinStudioNameHeight),
+					s.Padding(6, 10, 6, 10),
+					s.GroupHover(s.Padding(6, revealRightPad, 6, 10)),
+					s.GroupFocusWithin(s.Padding(6, revealRightPad, 6, 10)),
+					s.Gap(5), s.Align(s.Center),
+				).Children(func() {
 					if skin.PluginID != "" {
-						ui.Box(c.Key("skin-plugin-badge-" + skin.ID)).Shrink(0).Tooltip(skin.PluginID).Children(func() {
-							ui.Icon(c, icons.Puzzle).Size(12, 12).TextColor(p.InkFaint)
+						ui.Box().Key("skin-plugin-badge-" + skin.ID).Style(s.NoShrink(true)).Tooltip(skin.PluginID).Children(func() {
+							ui.Icon(icons.Puzzle).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint))
 						})
 					}
-					ui.Text(c, name).FontSize(theme.FontControl).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+					ui.Text(name).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				})
 			})
 		})
@@ -91,23 +100,25 @@ func (a *view) buildSkinStudioCard(c *ui.Context, p theme.Palette, m locales.Mes
 		})
 
 		if selected {
-			ui.Box(c).Absolute().Top(6).Right(6).Size(18, 18).Radius(9).
-				Background(p.Accent).Center().IgnoreInput(true).Children(func() {
-				ui.Icon(c, icons.Check).Size(12, 12).TextColor(p.OnAccent)
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Top(6), s.Right(6), s.Width(18), s.Height(18), s.Radius(9),
+				s.Background(p.Accent), s.Align(s.Center), s.Justify(s.Center),
+			).IgnoreInput(true).Children(func() {
+				ui.Icon(icons.Check).Style(s.Width(12), s.Height(12), s.TextColor(p.OnAccent))
 			})
 		}
 
 		// 复制/删除迷你圆按钮：常态透明、悬停或聚焦卡片时淡入（保持挂载以支持键盘焦点与测试点击）。
-		actionsWrap := ui.Row(c.Key("skin-actions-" + skin.ID)).Absolute().Right(10).Bottom(8).
-			Height(20).Gap(4).AlignItems(ui.Center)
-		targetAlpha := float32(0)
-		if reveal {
-			targetAlpha = 1
-		}
-		alpha := anim.AnimateToOrJump(actionsWrap, "skin-actions-alpha", targetAlpha, anim.HoverFadeAnimation(), reduced)
-		actionsWrap.Opacity(alpha)
+		actionsWrap := ui.Row().Key("skin-actions-"+skin.ID).Style(
+			s.Position(s.Absolute), s.Right(10), s.Bottom(8),
+			s.Height(20), s.Gap(4), s.Align(s.Center),
+			s.Opacity(0),
+			s.GroupHover(s.Opacity(1)),
+			s.GroupFocusWithin(s.Opacity(1)),
+			theme.HoverAttr(p.Animating),
+		)
 		actionsWrap.Children(func() {
-			kit.IconButton(c, p, kit.IconButtonSpec{
+			kit.IconButton(p, kit.IconButtonSpec{
 				Key:        "skin-copy-" + skin.ID,
 				Icon:       icons.Copy,
 				Label:      m.SkinStudioCopyNamed(name),
@@ -121,7 +132,7 @@ func (a *view) buildSkinStudioCard(c *ui.Context, p theme.Palette, m locales.Mes
 			})
 			if !skin.IsReadOnly() {
 				target := skin.Clone()
-				kit.IconButton(c, p, kit.IconButtonSpec{
+				kit.IconButton(p, kit.IconButtonSpec{
 					Key:        "skin-del-" + skin.ID,
 					Icon:       icons.Trash2,
 					Label:      m.SkinStudioRemoveNamed(name),
@@ -131,36 +142,46 @@ func (a *view) buildSkinStudioCard(c *ui.Context, p theme.Palette, m locales.Mes
 					Radius:     10,
 					Tone:       kit.IconToneSubtle,
 					ShrinkZero: true,
-					OnClick:    func() { a.SkinStudio.RemoveConfirm = &target },
+					OnClick: func() {
+						a.SkinStudio.RemoveConfirm = &target
+						a.Signals.Notify(kit.DomainOverlays)
+					},
 				})
 			}
 		})
 	})
 }
 
-func (a *view) buildSkinStudioAddCard(c *ui.Context, p theme.Palette, m locales.Messages, active skinstudio.StudioSkin, hasActive bool) {
-	btn := ui.ButtonBase(c.Key("skin-save-current")).Grow(1).MinWidth(0).MinHeight(skinStudioAddMinHeight).
-		Padding(8).Radius(p.RCard).BorderStyle(ui.BorderDashed).Center().
-		Label(m.SkinStudioSaveCurrent()).Disabled(!hasActive)
-
-	borderCol := p.Line
-	fg := p.InkFaint
-	bg := ui.Transparent
+func (a *view) buildSkinStudioAddCard(p theme.Palette, m locales.Messages, active skinstudio.StudioSkin, hasActive bool) {
+	attrs := []s.Attr{
+		s.Grow(1), s.MinWidth(0), s.MinHeight(skinStudioAddMinHeight),
+		s.Padding(8), s.Radius(p.RCard),
+		s.BorderWidth(1), s.BorderColor(p.Line), s.BorderStyle(s.Dashed),
+		s.Background(s.Transparent),
+		s.Align(s.Center), s.Justify(s.Center),
+	}
 	if !hasActive {
-		btn.Border(1, borderCol).Background(bg).Tooltip(m.SkinStudioSaveNeedsSkin()).Opacity(0.45)
+		attrs = append(attrs, s.Opacity(0.45))
 	} else {
-		btn.Cursor(ui.CursorPointer)
-		if btn.Hovered() {
-			borderCol = p.Accent
-			fg = p.Accent
-			bg = p.CardHover
-		}
-		p.Hover(btn.Border(1, borderCol).Background(bg))
+		attrs = append(attrs,
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.BorderColor(p.Accent), s.Background(p.CardHover)),
+			theme.HoverAttr(p.Animating),
+		)
+	}
+	btn := ui.ButtonBase().Key("skin-save-current").Group().Style(attrs...).
+		Label(m.SkinStudioSaveCurrent()).Disabled(!hasActive)
+	if !hasActive {
+		btn.Tooltip(m.SkinStudioSaveNeedsSkin())
 	}
 	btn.Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Icon(c, icons.Plus).Size(20, 20).TextColor(fg)
-			ui.Text(c, m.SkinStudioSaveCurrent()).FontSize(theme.FontControl).TextColor(fg).SingleLine()
+		fgAttrs := []s.Attr{s.TextColor(p.InkFaint)}
+		if hasActive {
+			fgAttrs = append(fgAttrs, s.GroupHover(s.TextColor(p.Accent)))
+		}
+		ui.Column().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Icon(icons.Plus).Style(append([]s.Attr{s.Width(20), s.Height(20)}, fgAttrs...)...)
+			ui.Text(m.SkinStudioSaveCurrent()).Style(append([]s.Attr{s.FontSize(theme.FontControl), s.SingleLine(true)}, fgAttrs...)...)
 		})
 	})
 	btn.OnClick(func() {
@@ -176,17 +197,18 @@ func (a *view) buildSkinStudioAddCard(c *ui.Context, p theme.Palette, m locales.
 		}
 		a.SkinStudio.SaveDialogOpen = true
 		a.SkinStudio.SaveFocusPending = true
+		a.Signals.Notify(kit.DomainOverlays)
 	})
 }
 
 // buildSkinThumb 对齐 Electron .skin-studio-thumb：全出血 84px 双栏缩略图（左 30% 侧栏/160° 渐变，右 70% 两条文字条与一颗强调色胶囊）。
-func buildSkinThumb(c *ui.Context, key string, skin skinstudio.Skin, height float32) {
+func buildSkinThumb(key string, skin skinstudio.Skin, height float32) {
 	res := skinstudio.ResolveSkinTokens(skin)
-	col := func(tok, fallbackHex string) ui.Color {
+	col := func(tok, fallbackHex string) s.Color {
 		if rgba, ok := res.Colors[tok]; ok {
 			return studioRGBAToUI(rgba)
 		}
-		return ui.Hex(fallbackHex)
+		return s.Hex(fallbackHex)
 	}
 	sideBg := col("sidebar", skin.Colors.BgSidebar)
 	mainBg := col("shell", skin.Colors.BgMain)
@@ -194,13 +216,13 @@ func buildSkinThumb(c *ui.Context, key string, skin skinstudio.Skin, height floa
 	inkFaint := col("ink-faint", skin.Colors.TextTertiary)
 	accent := col("accent", skin.Colors.Accent)
 	hasBD := skin.Backdrop != nil
-	var bdFrom, bdTo ui.Color
+	var bdFrom, bdTo s.Color
 	if hasBD {
-		bdFrom = ui.Hex(skin.Backdrop.From)
-		bdTo = ui.Hex(skin.Backdrop.To)
+		bdFrom = s.Hex(skin.Backdrop.From)
+		bdTo = s.Hex(skin.Backdrop.To)
 	}
 
-	ui.Box(c.Key(key)).FillWidth().Height(height).Draw(func(painter *ui.Painter, r ui.Rect) {
+	ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(height)).Draw(func(painter *ui.Painter, r ui.Rect) {
 		painter.Fill(r, mainBg, 0)
 
 		sideW := r.W * 0.30
@@ -216,5 +238,40 @@ func buildSkinThumb(c *ui.Context, key string, skin skinstudio.Skin, height floa
 		painter.Fill(ui.Rect{X: mx, Y: r.Y + 10, W: mw * 0.70, H: 5}, inkMuted.Alpha(0.55), 2.5)
 		painter.Fill(ui.Rect{X: mx, Y: r.Y + 20, W: mw * 0.45, H: 5}, inkFaint.Alpha(0.55), 2.5)
 		painter.Fill(ui.Rect{X: mx, Y: r.Y + 34, W: min(float32(26), mw), H: 8}, accent, 4)
+	})
+}
+
+// buildQuickSkinSwatch 绘制 18×18 双栏迷你色块（左 42% 侧栏/渐变，右 58% 主底色与强调色点），直观区分浅/深与色调皮肤。
+func buildQuickSkinSwatch(key string, skin skinstudio.Skin, border s.Color) {
+	res := skinstudio.ResolveSkinTokens(skin)
+	col := func(tok, fallbackHex string) s.Color {
+		if rgba, ok := res.Colors[tok]; ok {
+			return studioRGBAToUI(rgba)
+		}
+		return s.Hex(fallbackHex)
+	}
+	sideBg := col("sidebar", skin.Colors.BgSidebar)
+	mainBg := col("shell", skin.Colors.BgMain)
+	accent := col("accent", skin.Colors.Accent)
+	hasBD := skin.Backdrop != nil
+	var bdFrom, bdTo s.Color
+	if hasBD {
+		bdFrom = s.Hex(skin.Backdrop.From)
+		bdTo = s.Hex(skin.Backdrop.To)
+	}
+
+	ui.Box().Key(key).Style(s.Width(18), s.Height(18), s.NoShrink(true), s.Radius(5), s.Overflow(s.Clip)).Draw(func(painter *ui.Painter, r ui.Rect) {
+		painter.Clip(r, 5, func() {
+			painter.Fill(r, mainBg, 0)
+			sideW := r.W * 0.42
+			sideRect := ui.Rect{X: r.X, Y: r.Y, W: sideW, H: r.H}
+			if hasBD {
+				painter.FillGradient(sideRect, ui.LinearGradient{From: bdFrom, To: bdTo, Angle: 160, Oklab: true}, 0)
+			} else {
+				painter.Fill(sideRect, sideBg, 0)
+			}
+			painter.Fill(ui.Rect{X: r.X + sideW + 2.5, Y: r.Y + r.H - 6.5, W: 5.5, H: 3.5}, accent, 1.75)
+		})
+		painter.Border(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: max(float32(0), r.W-1), H: max(float32(0), r.H-1)}, border, 1, 4.5)
 	})
 }

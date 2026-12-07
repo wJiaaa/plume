@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -51,10 +52,11 @@ func TestReviewPaneFileItemRightClickOpensContextMenu(t *testing.T) {
 	m := locales.In("zh-Hans")
 	v := &view{App: a, host: h}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		v.buildReviewPane(c, tab, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		v.buildReviewPane(tab, p)
 	}, 640, 480)
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	// 右键文件行右侧元数据区（落在 head 上、避开内层 toggle ButtonBase）触发 DiffStream OnRightClick -> 渲染审核文件右键菜单。
@@ -62,8 +64,7 @@ func TestReviewPaneFileItemRightClickOpensContextMenu(t *testing.T) {
 	if !ok {
 		t.Fatalf("审核面板未渲染状态徽标，texts=%v", tester.Texts())
 	}
-	tester.RightClickAt(b.X+b.W/2, b.Y+b.H/2)
-	tester.Frame()
+	tester.RightClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 
 	for _, want := range []string{
 		m.MdContextOpenInFiles(),
@@ -82,8 +83,8 @@ func TestReviewPaneFileItemRightClickOpensContextMenu(t *testing.T) {
 	if err := tester.Click(m.DeliveryUndoButton()); err != nil {
 		t.Fatalf("点击右键菜单撤销项失败：%v", err)
 	}
-	tester.Frame()
 	if !undoCalled {
 		t.Fatal("点击审核右键菜单撤销项应触发 RequestDeliveryUndo")
 	}
+	assertPreviewSignalHygiene(t, tester)
 }

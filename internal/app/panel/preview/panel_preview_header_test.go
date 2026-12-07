@@ -176,7 +176,7 @@ func TestPickPreviewFileFromTreeInPopoutSameFileDoesNotResetOrReload(t *testing.
 	app.Panels.PanelWindows = []*state.PanelPopoutWindow{{Id: 1, Tab: tab}}
 	v := &view{App: app, host: &Host{}}
 
-	v.pickPreviewFileFromTree(nil, tab, st, filePath)
+	v.pickPreviewFileFromTree(tab, st, filePath)
 	if st.Mode != state.PreviewCode {
 		t.Fatalf("独立弹窗下拉树重复选中当前文件不应切回加载态，got mode=%v", st.Mode)
 	}

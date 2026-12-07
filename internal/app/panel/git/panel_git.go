@@ -18,6 +18,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// GitChangeDiffKey 构造暂存/未暂存作用域下的唯一 Diff 缓存键。
 func GitChangeDiffKey(path string, staged bool) string {
 	if staged {
 		return "s:" + path
@@ -25,11 +26,11 @@ func GitChangeDiffKey(path string, staged bool) string {
 	return "u:" + path
 }
 
-func (a *view) openGitPanel(c *ui.Context) {
-	a.openGitPanelFor(c, a.CurrentSessionCWD())
+func (a *view) openGitPanel() {
+	a.openGitPanelFor(a.CurrentSessionCWD())
 }
 
-func (a *view) openGitPanelFor(c *ui.Context, cwd string) {
+func (a *view) openGitPanelFor(cwd string) {
 	a.ClosePanelAddMenu()
 	a.Panels.PanelOpen = true
 	if existing := a.FindPanelTabByKind(state.PanelGit); existing != nil {
@@ -46,25 +47,21 @@ func (a *view) openGitPanelFor(c *ui.Context, cwd string) {
 			}
 			a.refreshGitPanel(existing.Git)
 		}
-		a.host.SyncCurrentSessionPanelPersistence()
-		if c != nil {
-			c.Invalidate()
+		if a.host.SyncCurrentSessionPanelPersistence != nil {
+			a.host.SyncCurrentSessionPanelPersistence()
 		}
+		a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 		return
 	}
 	a.Panels.NextPanelTabID++
 	st := &state.GitPanelState{Cwd: cwd}
-	tab := &state.PanelTab{
-		Id:   a.Panels.NextPanelTabID,
-		Kind: state.PanelGit,
-		Git:  st,
-	}
+	tab := &state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: state.PanelGit, Git: st}
 	a.InsertPanelTab(tab)
 	a.refreshGitPanel(st)
-	a.host.SyncCurrentSessionPanelPersistence()
-	if c != nil {
-		c.Invalidate()
+	if a.host.SyncCurrentSessionPanelPersistence != nil {
+		a.host.SyncCurrentSessionPanelPersistence()
 	}
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 }
 
 func (a *view) switchGitPanelCWD(st *state.GitPanelState, cwd string) {
@@ -95,6 +92,7 @@ func (a *view) switchGitPanelCWD(st *state.GitPanelState, cwd string) {
 	st.DiscardConfirm = nil
 	st.DeleteBranchConfirm = ""
 	a.refreshGitPanel(st)
+	a.Signals.Notify(kit.DomainPanel)
 }
 
 func (a *view) refreshGitPanel(st *state.GitPanelState) {
@@ -111,6 +109,7 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 		st.StatusRev++
 		st.Worktrees = nil
 		st.SubRepos = nil
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	st.Loading = true
@@ -146,6 +145,7 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 					st.Status = res
 					st.StatusRev++
 				}
+				a.Signals.Notify(kit.DomainPanel)
 				if a.host.NotifyPopoutWindows != nil {
 					a.host.NotifyPopoutWindows()
 				}
@@ -169,6 +169,7 @@ func (a *view) refreshGitPanel(st *state.GitPanelState) {
 			if risky == gitutil.RiskyRepoNone && res.IsRepo && res.Root != "" && res.RemoteState != gitutil.RemoteNone && res.RemoteState != "" {
 				a.triggerSilentGitFetch(st, res.Root)
 			}
+			a.Signals.Notify(kit.DomainPanel)
 			if a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
@@ -234,6 +235,7 @@ func (a *view) reconcileGitOpenDiffs(st *state.GitPanelState) {
 	}
 }
 
+// PanelTabHasGitDialog 报告单个右侧面板标签页的 Git 状态是否正展示任意模态弹窗。
 func PanelTabHasGitDialog(tab *state.PanelTab) bool {
 	if tab == nil || tab.Git == nil {
 		return false
@@ -255,27 +257,11 @@ func (a *view) hasMainGitDialog() bool {
 	return false
 }
 
-func (a *view) hasGitDialog() bool {
-	if a.hasMainGitDialog() {
-		return true
-	}
-	for _, pw := range a.Panels.PanelWindows {
-		if pw != nil && PanelTabHasGitDialog(pw.Tab) {
-			return true
-		}
-	}
-	return false
-}
-
 // gitSmallPillButton 保留给审批条等已有调用方复用的紧凑卡片按钮。
-func (a *view) gitSmallPillButton(c *ui.Context, key, label string, p theme.Palette, disabled bool, onClick func()) {
-	kit.ActionButton(c, p, kit.ActionButtonSpec{
-		Key:      key,
-		Label:    label,
-		Tone:     kit.ActionToneCard,
-		Size:     kit.ActionSizeXS,
-		Disabled: disabled,
-		OnClick:  onClick,
+func (a *view) gitSmallPillButton(key, label string, p theme.Palette, disabled bool, onClick func()) {
+	kit.ActionButton(p, kit.ActionButtonSpec{
+		Key: key, Label: label, Tone: kit.ActionToneCard, Size: kit.ActionSizeXS,
+		Disabled: disabled, OnClick: onClick,
 	})
 }
 
@@ -333,24 +319,32 @@ func (a *view) openEnvCommitDialog(cwd string) {
 }
 
 // buildEnvCommitDialogOverlay 在未打开右侧 Git 面板时，经主窗口全局浮层独立挂载提交与推送弹窗。
-func (a *view) buildEnvCommitDialogOverlay(c *ui.Context, p theme.Palette) {
-	st := a.Workspace.EnvCommitState
-	if st == nil || !st.CommitDialogOpen {
-		return
-	}
-	if cached, ok := a.cachedGitStatusFor(st.Cwd); ok && cached != nil && cached.IsRepo {
-		st.Status = *cached
-	}
-	m := locales.In(c.Locale())
-	staged, unstaged := splitGitChanges(st.Status.Changes)
-	plan := ComputeGitSyncPlan(st.Status, m)
-	a.buildGitCommitDialog(c, -1, st, staged, unstaged, plan, p)
+func (a *view) buildEnvCommitDialogOverlay(p theme.Palette) {
+	ui.Show(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainPanel)
+		st := a.Workspace.EnvCommitState
+		return st != nil && st.CommitDialogOpen
+	}, func() {
+		st := a.Workspace.EnvCommitState
+		if st == nil {
+			return
+		}
+		if cached, ok := a.cachedGitStatusFor(st.Cwd); ok && cached != nil && cached.IsRepo {
+			st.Status = *cached
+		}
+		m := locales.In(ui.Current().Locale())
+		staged, unstaged := splitGitChanges(st.Status.Changes)
+		plan := ComputeGitSyncPlan(st.Status, m)
+		a.buildGitCommitDialog(-1, st, staged, unstaged, plan, p)
+	})
 }
 
 func (a *view) setEnvGitInlineSuccess(cwd, label string) {
 	if a.Overlays.EnvCard.ActiveCWD == cwd {
 		a.Overlays.EnvCard.GitWork.InlineSuccess = label
 		a.Overlays.EnvCard.GitWork.SuccessUntil = time.Time{}
+		a.Signals.Notify(kit.DomainOverlays)
 	}
 }
 
@@ -374,6 +368,7 @@ func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 		progress, doneLabel, opLabel = locales.EnvGitPublishing(), locales.EnvGitPublished(), locales.GitPublishBranch()
 	}
 	a.Overlays.EnvCard.GitWork.ProgressLabel = progress
+	a.Signals.Notify(kit.DomainOverlays)
 	update := a.RT.Dispatch
 	go func() {
 		ctx := context.Background()
@@ -389,6 +384,7 @@ func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
 				a.syncAfterEnvOrPanelGitMutation(cwd)
+				a.Signals.Notify(kit.DomainOverlays)
 				return
 			}
 			a.syncAfterEnvOrPanelGitMutation(cwd)

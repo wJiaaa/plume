@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -92,7 +93,7 @@ func (a *view) shouldRouteMemoryDocToSessionPanel(targetSID string) bool {
 	return exists
 }
 
-func (a *view) openMemoryDocumentPreview(c *ui.Context, sessionID, docID, name string, data []byte) error {
+func (a *view) openMemoryDocumentPreview(sessionID, docID, name string, data []byte) error {
 	cleanID := strings.TrimSpace(docID)
 	cleanName := filepath.Base(strings.TrimSpace(name))
 	if cleanID == "" || cleanName == "" || cleanName == "." {
@@ -162,9 +163,7 @@ func (a *view) openMemoryDocumentPreview(c *ui.Context, sessionID, docID, name s
 			a.Panels.ActivePanelTabID = tab.Id
 			a.Panels.PanelHeader.RevealActiveTab = true
 			a.loadMemoryDocumentPreview(st, effectiveSID)
-			if c != nil {
-				c.Invalidate()
-			}
+			a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 			return nil
 		}
 	}
@@ -178,9 +177,7 @@ func (a *view) openMemoryDocumentPreview(c *ui.Context, sessionID, docID, name s
 	tab := &state.PanelTab{Id: a.Panels.NextPanelTabID, Kind: state.PanelPreview, Preview: st}
 	a.InsertPanelTab(tab)
 	a.loadMemoryDocumentPreview(st, effectiveSID)
-	if c != nil {
-		c.Invalidate()
-	}
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	return nil
 }
 
@@ -260,6 +257,7 @@ func (a *view) loadMemoryDocumentPreview(st *state.PreviewPanelState, sessionID 
 			st.Mode = state.PreviewDocument
 		}
 		st.ContentGen++
+		a.Signals.Notify(kit.DomainPanel)
 		if a.host != nil && a.host.NotifyPopoutWindows != nil {
 			a.host.NotifyPopoutWindows()
 		}
@@ -282,11 +280,11 @@ func (a *view) loadMemoryDocumentPreview(st *state.PreviewPanelState, sessionID 
 	}()
 }
 
-func (a *view) buildDocumentPreviewPane(c *ui.Context, tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
-	m := locales.In(c.Locale())
+func (a *view) buildDocumentPreviewPane(tab *state.PanelTab, st *state.PreviewPanelState, p theme.Palette) {
+	m := locales.In(ui.Current().Locale())
 	rt, ok := st.DocState.(*docPreviewRuntimeState)
 	if !ok || rt == nil || rt.Preview == nil {
-		kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
+		kit.PanelPlaceholder(p, kit.PlaceholderSpec{
 			Key:       fmt.Sprintf("prev-doc-empty-%d", tab.Id),
 			Icon:      icons.FileText,
 			IconSize:  24,
@@ -302,12 +300,12 @@ func (a *view) buildDocumentPreviewPane(c *ui.Context, tab *state.PanelTab, st *
 		if st.DocMemoryID != "" {
 			badge = m.DocPrevMemoryBadge()
 		}
-		docgrid.Build(c, p, &rt.GridState, docgrid.Spec{
+		docgrid.Build(p, &rt.GridState, docgrid.Spec{
 			Key:             fmt.Sprintf("prev-doc-grid-%d-%d", tab.Id, st.ContentGen),
 			Tables:          rt.GridData,
 			TotalTables:     rt.Preview.TotalTables,
 			TruncatedTables: rt.Preview.TruncatedTables,
-			Reduced:         a.ReduceMotion(c),
+			Reduced:         a.ReduceMotion(),
 			Labels: docgrid.Labels{
 				EmptyNoTables:  m.DocPrevNoTables(),
 				EmptyTable:     m.DocPrevEmptyTable(),
@@ -324,8 +322,8 @@ func (a *view) buildDocumentPreviewPane(c *ui.Context, tab *state.PanelTab, st *
 	// Word / PPT 静态安全 HTML 渲染：单只读 Untrusted WebView，严格 CSP 与导航拦截。
 	a.ensureDocWebView(st, rt)
 	if st.DocWebView != nil && !st.DocWebView.IsDestroyed() {
-		ui.WebView(c.Key(fmt.Sprintf("prev-doc-wv-%d-%d", tab.Id, st.ContentGen)), st.DocWebView).
-			Grow(1).MinHeight(0).FillWidth()
+		ui.WebView(st.DocWebView).Key(fmt.Sprintf("prev-doc-wv-%d-%d", tab.Id, st.ContentGen)).
+			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 		return
 	}
 
@@ -337,7 +335,7 @@ func (a *view) buildDocumentPreviewPane(c *ui.Context, tab *state.PanelTab, st *
 	if st.Path != "" {
 		title = filepath.Base(st.Path)
 	}
-	kit.PanelPlaceholder(c, p, kit.PlaceholderSpec{
+	kit.PanelPlaceholder(p, kit.PlaceholderSpec{
 		Key:      fmt.Sprintf("prev-doc-fb-%d", tab.Id),
 		Icon:     icons.FileText,
 		Title:    title,
@@ -346,11 +344,11 @@ func (a *view) buildDocumentPreviewPane(c *ui.Context, tab *state.PanelTab, st *
 			if st.Path == "" {
 				return
 			}
-			ui.Row(c).Gap(8).Children(func() {
-				kit.PanelActionButton(c, fmt.Sprintf("prev-doc-open-%d", tab.Id), m.PreviewOpenDefault(), p, func() {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				kit.PanelActionButton(fmt.Sprintf("prev-doc-open-%d", tab.Id), m.PreviewOpenDefault(), p, func() {
 					a.openPreviewExternally(st)
 				})
-				kit.PanelActionButton(c, fmt.Sprintf("prev-doc-show-%d", tab.Id), m.SettingsRevealInFinder(), p, func() {
+				kit.PanelActionButton(fmt.Sprintf("prev-doc-show-%d", tab.Id), m.SettingsRevealInFinder(), p, func() {
 					mygo.Shell.ShowItemInFolder(st.Path)
 				})
 			})
