@@ -10,13 +10,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
 // Host 封装开始页所需的最小跨大域回调，由 internal/app/shell 统一装配。
 type Host struct {
 	SetScreenshotSuspended     func(suspended bool)
-	BuildWindowsCaptionButtons func(c *ui.Context, p theme.Palette, height float32)
+	BuildWindowsCaptionButtons func(p theme.Palette, height float32)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -63,6 +64,7 @@ func Open(a *state.App, st *State, now time.Time) {
 	a.Overlays.CmdKOpen = false
 	a.Overlays.OnboardingOpen = true
 	st.Reset(now)
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 // IsActive 报告开始页或全屏液态玻璃波面转场是否正在显示。
@@ -74,9 +76,15 @@ func IsActive(a *state.App, st *State) bool {
 }
 
 // BuildOnboardingLayer 在主窗口最顶层渲染极简液态玻璃开始页与全屏波面转场。
-func BuildOnboardingLayer(a *state.App, h *Host, st *State, c *ui.Context, p theme.Palette) {
-	if a == nil || st == nil || !IsActive(a, st) {
+func BuildOnboardingLayer(a *state.App, h *Host, st *State, p theme.Palette) {
+	if a == nil || st == nil {
 		return
 	}
-	(&view{App: a, host: h.orEmpty(), st: st}).buildRoot(c, p)
+	host := h.orEmpty()
+	ui.Show(func() bool {
+		a.Signals.Watch(kit.DomainOverlays)
+		return IsActive(a, st)
+	}, func() {
+		(&view{App: a, host: host, st: st}).buildRoot(p)
+	})
 }

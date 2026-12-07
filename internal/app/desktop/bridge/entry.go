@@ -2,7 +2,6 @@
 package bridge
 
 import (
-	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
 	"plume/internal/ui/tokens/theme"
 )
@@ -29,7 +28,7 @@ type Host struct {
 	SaveCurrentSessionPanelState func()
 	StartAutoUpdateLoop          func(stopCh <-chan struct{})
 	ToggleOpenAtLogin            func(enabled bool)
-	TogglePanelKindShortcut      func(c *ui.Context, kind state.PanelTabKind)
+	TogglePanelKindShortcut      func(kind state.PanelTabKind)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -48,12 +47,12 @@ type view struct {
 	host *Host
 }
 
-func BuildWindowsCaptionButtons(a *state.App, h *Host, c *ui.Context, p theme.Palette, height float32) {
-	(&view{App: a, host: h.orEmpty()}).buildWindowsCaptionButtons(c, p, height)
+func BuildWindowsCaptionButtons(a *state.App, h *Host, p theme.Palette, height float32) {
+	(&view{App: a, host: h.orEmpty()}).buildWindowsCaptionButtons(p, height)
 }
 
-func BuildWindowsCaptionButtonsFor(a *state.App, c *ui.Context, p theme.Palette, h float32, keyPrefix string, dimmed bool, onMin, onMax, onClose func()) {
-	(&view{App: a}).buildWindowsCaptionButtonsFor(c, p, h, keyPrefix, dimmed, onMin, onMax, onClose)
+func BuildWindowsCaptionButtonsFor(a *state.App, p theme.Palette, h float32, keyPrefix string, dimmed bool, onMin, onMax, onClose func()) {
+	(&view{App: a}).buildWindowsCaptionButtonsFor(p, h, keyPrefix, dimmed, onMin, onMax, onClose)
 }
 
 func ChangeLocale(a *state.App, tag string) {

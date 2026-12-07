@@ -4,9 +4,11 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func findMenuItemByLabel(items []*mygo.MenuItem, label string) *mygo.MenuItem {
@@ -104,5 +106,45 @@ func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
 	win.onFocusFn()
 	if !a.Host.IsWindowFocused() || focusCallback != 1 {
 		t.Fatalf("OnFocus 后应恢复聚焦态并调用 OnMainWindowFocused：focused=%v cb=%d", a.Host.IsWindowFocused(), focusCallback)
+	}
+}
+
+func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
+	a := &state.App{Prefs: state.DefaultPreferences()}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	minClicks, maxClicks, closeClicks := 0, 0, 0
+	m := locales.In("zh-Hans")
+
+	tester := ui.NewTester(func() {
+		(&view{App: a}).buildWindowsCaptionButtonsContent(
+			p, 38, "testwin", false,
+			func() { minClicks++ },
+			func() { maxClicks++ },
+			func() { closeClicks++ },
+		)
+	}, 260, 60)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	if err := tester.Click(m.WindowMinimizeLabel()); err != nil {
+		t.Fatalf("点击最小化按钮失败：%v", err)
+	}
+	if err := tester.Click(m.WindowMaximizeLabel()); err != nil {
+		t.Fatalf("点击最大化按钮失败：%v", err)
+	}
+	if err := tester.Click(m.WindowCloseLabel()); err != nil {
+		t.Fatalf("点击关闭按钮失败：%v", err)
+	}
+	if minClicks != 1 || maxClicks != 1 || closeClicks != 1 {
+		t.Fatalf("窗口控制钮回调次数异常：min=%d max=%d close=%d", minClicks, maxClicks, closeClicks)
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("检测到 Untracked 信号读取: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("检测到 OwnedWrites 违规写入: %v", w)
+	}
+	if sf := tester.StaticEffects(); len(sf) > 0 {
+		t.Fatalf("检测到 StaticEffects 死监听: %v", sf)
 	}
 }

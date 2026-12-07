@@ -48,9 +48,11 @@ func TestPureLiquidGlassLaunchFlowAndScreenshotRestore(t *testing.T) {
 		SetScreenshotSuspended: func(s bool) { screenshotSuspended = s },
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	var ctx *ui.Context
+	tester := ui.NewTester(func() {
+		ctx = ui.Current()
 		p := theme.Compute(false, theme.AccentBlue, 0.6)
-		BuildOnboardingLayer(app, host, &st, c, p)
+		BuildOnboardingLayer(app, host, &st, p)
 	}, 1160, 740)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -69,7 +71,7 @@ func TestPureLiquidGlassLaunchFlowAndScreenshotRestore(t *testing.T) {
 	}
 
 	// 触发自动滑入 -> Opening -> 亮蓝 ✓ -> 全屏液态玻璃波面横扫 -> 完成并恢复截图插件
-	st.Slide.TriggerAutoSlide(tester.Now())
+	st.Slide.TriggerAutoSlide(ctx.Now())
 	for range 260 {
 		tester.Advance(25 * time.Millisecond)
 		tester.Frame()
@@ -89,6 +91,10 @@ func TestPureLiquidGlassLaunchFlowAndScreenshotRestore(t *testing.T) {
 	if st.Slide.Phase != liquidglass.SlideSweepTriggered {
 		t.Fatalf("期望滑块达到 SlideSweepTriggered，实际 %v", st.Slide.Phase)
 	}
+	if _, ok := tester.Find("思绪，就此起风。"); ok {
+		t.Fatal("开始页退出后 Retained 子树应自动卸载")
+	}
+	assertNoReactiveViolations(t, tester)
 }
 
 func TestReducedMotionAndNarrowViewportLaunch(t *testing.T) {
@@ -97,9 +103,9 @@ func TestReducedMotionAndNarrowViewportLaunch(t *testing.T) {
 	var st State
 	Open(app, &st, time.Date(2026, 12, 6, 13, 0, 0, 0, time.UTC))
 
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
 		p := theme.Compute(true, theme.AccentBlue, 0.6)
-		BuildOnboardingLayer(app, &Host{}, &st, c, p)
+		BuildOnboardingLayer(app, &Host{}, &st, p)
 	}, 760, 500)
 	tester.SetLocale("en")
 	tester.Frame()
@@ -111,7 +117,8 @@ func TestReducedMotionAndNarrowViewportLaunch(t *testing.T) {
 		t.Fatal("英文环境开始页应渲染「Slide to begin」")
 	}
 
-	st.Slide.TriggerAutoSlide(tester.Now())
+	// 通过 Enter 快捷键触发自动滑入，验证 1.0 ui.Shortcut 正常响应
+	tester.Key(0, ui.KeyEnter)
 	for range 40 {
 		tester.Advance(25 * time.Millisecond)
 		tester.Frame()
@@ -121,5 +128,19 @@ func TestReducedMotionAndNarrowViewportLaunch(t *testing.T) {
 	}
 	if IsActive(app, &st) || !app.Prefs.OnboardingCompleted {
 		t.Fatalf("减弱动效模式下自动滑入应快速完成进入主界面: active=%v completed=%v", IsActive(app, &st), app.Prefs.OnboardingCompleted)
+	}
+	assertNoReactiveViolations(t, tester)
+}
+
+func assertNoReactiveViolations(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("检测到 Untracked 信号读取: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("检测到 OwnedWrites 违规写入: %v", w)
+	}
+	if sf := tester.StaticEffects(); len(sf) > 0 {
+		t.Fatalf("检测到 StaticEffects 死监听: %v", sf)
 	}
 }

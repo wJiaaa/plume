@@ -2,15 +2,13 @@
 package updater
 
 import (
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义独立更新对话框所需的最小可选跨大域回调契约。
 type Host struct {
-	ResolvedThemePalette func(c *ui.Context) theme.Palette
+	ResolvedThemePalette func() theme.Palette
 }
 
 func (h *Host) orEmpty() *Host {
@@ -93,6 +91,6 @@ func IsUpdateDialogOpen(a *state.App) bool {
 }
 
 // BuildUpdateDialog 渲染独立更新对话框，允许注入主题解析回退宿主。
-func BuildUpdateDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildUpdateDialog(c, p)
+func BuildUpdateDialog(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildUpdateDialog(p)
 }

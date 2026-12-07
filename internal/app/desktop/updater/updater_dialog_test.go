@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -152,9 +153,9 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 		t.Fatal("OpenUpdateDialog 后应处于打开状态")
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildUpdateDialog(a, nil, c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildUpdateDialog(a, nil, p)
 	}, 900, 680)
 	tester.Frame()
 
@@ -230,6 +231,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 	if IsUpdateDialogOpen(a) {
 		t.Fatal("按 Esc 后更新对话框应关闭")
 	}
+	assertNoReactiveViolations(t, tester)
 }
 
 func TestUpdateDialogPausedStateRendersResumeAndCancel(t *testing.T) {
@@ -244,13 +246,27 @@ func TestUpdateDialogPausedStateRendersResumeAndCancel(t *testing.T) {
 	p.Reduced = true
 	OpenUpdateDialog(a)
 	defer CloseUpdateDialog(a)
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildUpdateDialog(a, nil, c, p)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildUpdateDialog(a, nil, p)
 	}, 900, 680)
 	tester.Frame()
 	if !tester.HasText("继续") || !tester.HasText("取消") {
 		t.Fatalf("暂停态更新弹窗应渲染继续与取消按钮，texts=%q", tester.Texts())
+	}
+	assertNoReactiveViolations(t, tester)
+}
+
+func assertNoReactiveViolations(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("检测到 Untracked 信号读取: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("检测到 OwnedWrites 违规写入: %v", w)
+	}
+	if sf := tester.StaticEffects(); len(sf) > 0 {
+		t.Fatalf("检测到 StaticEffects 死监听: %v", sf)
 	}
 }
 

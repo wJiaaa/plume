@@ -296,6 +296,7 @@ func (a *view) openMarkdownImageLightbox(sessionID, paneID, cwd string, msgID in
 		startIdx = 0
 	}
 	a.OpenImageLightboxFor(paneID, images, startIdx)
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // collectMessageMarkdownImages 从单条回复 Markdown 文本中按顺序采集所有非链接嵌套的独立本地图片。

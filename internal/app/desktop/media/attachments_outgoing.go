@@ -30,7 +30,7 @@ func ComposeOutgoingPayload(text, quote string, atts []state.PendingAttachment) 
 }
 
 // copyMediaImageToClipboard 将 session-media 中的图片转为 PNG 写入系统剪贴板。
-func (a *view) copyMediaImageToClipboard(svc ui.Services, relPath string) error {
+func (a *view) copyMediaImageToClipboard(cb ui.Clipboard, relPath string) error {
 	if strings.TrimSpace(relPath) == "" {
 		return errors.New(locales.AttachImageEmpty())
 	}
@@ -54,6 +54,6 @@ func (a *view) copyMediaImageToClipboard(svc ui.Services, relPath string) error 
 		}
 		pngBytes = buf.Bytes()
 	}
-	svc.WriteClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngBytes))))
+	cb.SetData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngBytes))))
 	return nil
 }

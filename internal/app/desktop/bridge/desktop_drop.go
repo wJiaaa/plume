@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 )
 
 func rectContainsPoint(r ui.Rect, x, y float32) bool {
@@ -39,6 +40,7 @@ func (a *view) dispatchAttachToPane(target *state.ChatPane, paths []string) {
 		if a.Composer.Panes.PaneByID(target.ID) != nil {
 			a.Composer.Panes.SetActive(target.ID)
 		}
+		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	}
 	if a.host.AttachFilePathsFor != nil {
 		a.host.AttachFilePathsFor(target, paths)

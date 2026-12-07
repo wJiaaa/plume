@@ -7,11 +7,15 @@ import (
 	"math"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -20,10 +24,11 @@ func (a *view) openUpdateDialog() {
 		return
 	}
 	a.Host.Upd.DialogOpen = true
-	a.Host.Upd.NotesScroll.Y = 0
+	kit.EnsureScroll(&a.Host.Upd.NotesScroll).ScrollTo(0, 0)
 	if a.Host.Upd.Status == state.UpdateIdle {
 		a.checkForUpdates(false)
 	}
+	a.Signals.Notify(kit.DomainOverlays)
 	a.RT.Dispatch(func() {})
 }
 
@@ -32,6 +37,7 @@ func (a *view) closeUpdateDialog() {
 		return
 	}
 	a.Host.Upd.DialogOpen = false
+	a.Signals.Notify(kit.DomainOverlays)
 	a.RT.Dispatch(func() {})
 }
 
@@ -39,138 +45,184 @@ func (a *view) isUpdateDialogOpen() bool {
 	return a.App != nil && a.Host.Upd.DialogOpen
 }
 
-func resolveDialogPalette(h *Host, c *ui.Context, p theme.Palette) theme.Palette {
-	if p.Card.A > 0 {
+func resolveDialogPalette(h *Host, p theme.Palette) theme.Palette {
+	if p.Card.IsSet() && p.Card.A > 0 {
 		return p
 	}
-	if h != nil && h.ResolvedThemePalette != nil && c != nil {
-		return h.ResolvedThemePalette(c)
+	if h != nil && h.ResolvedThemePalette != nil {
+		return h.ResolvedThemePalette()
 	}
 	return theme.Compute(false, theme.AccentBlue, 0.5)
 }
 
-func (a *view) buildUpdateDialog(c *ui.Context, p theme.Palette) {
-	if a.App == nil || c == nil || !a.Host.Upd.DialogOpen {
+func (a *view) targetVersion(curVer string) string {
+	if v := strings.TrimSpace(a.Host.Upd.Version); v != "" {
+		return v
+	}
+	return curVer
+}
+
+func (a *view) buildUpdateDialog(p theme.Palette) {
+	if a.App == nil {
 		return
 	}
+	c := ui.Current()
+	if c == nil {
+		return
+	}
+	ui.Show(func() bool {
+		a.Signals.Watch(kit.DomainOverlays)
+		return a.Host.Upd.DialogOpen
+	}, func() {
+		a.buildUpdateDialogContent(c, p)
+	})
+}
 
-	p = resolveDialogPalette(a.host, c, p)
+func (a *view) buildUpdateDialogContent(c *ui.Context, p theme.Palette) {
+	p = resolveDialogPalette(a.host, p)
+	p.Reduced = p.Reduced || a.ReduceMotion()
 	m := locales.In(c.Locale())
 	isZH := NormalizeReleaseLocale(c.Locale()) == LocaleZhHans
 	curVer := a.appVersionString()
-	targetVer := strings.TrimSpace(a.Host.Upd.Version)
-	if targetVer == "" {
-		targetVer = curVer
-	}
 	closeModal := func() { a.closeUpdateDialog() }
 
-	winW, winH := c.Size()
-	dlgW := float32(480)
-	if winW > 0 && winW-48 < dlgW {
-		dlgW = max(300, winW-48)
-	}
+	winH := c.Size().Peek().Height
 	maxNotesH := float32(260)
 	if winH > 0 && winH*0.36 < maxNotesH {
 		maxNotesH = max(120, winH*0.36)
 	}
 
-	notesText := ""
-	if strings.TrimSpace(a.Host.Upd.Notes) != "" {
-		notesText = SelectReleaseNotesForLocale(a.Host.Upd.Notes, c.Locale())
-	} else {
-		notesText = CurrentVersionReleaseNotes(targetVer, c.Locale())
-	}
+	dlgLabel := dlgPickText(isZH, "软件更新", "Software Update")
+	statusMemo := ui.NewMemo(func() state.UpdateStatus {
+		a.Signals.Watch(kit.DomainOverlays)
+		return a.Host.Upd.Status
+	})
+	notesMemo := ui.NewMemo(func() string {
+		a.Signals.Watch(kit.DomainOverlays)
+		loc := c.Locale()
+		if strings.TrimSpace(a.Host.Upd.Notes) != "" {
+			return SelectReleaseNotesForLocale(a.Host.Upd.Notes, loc)
+		}
+		return CurrentVersionReleaseNotes(a.targetVersion(curVer), loc)
+	})
 
-	dlgLabel := "Software Update"
-	if isZH {
-		dlgLabel = "软件更新"
-	}
-	backdropClose, escapeClose := false, false
-	ui.Overlay(c, func() {
-		backdrop := ui.Box(c.Key("upd-dialog-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(ui.RGBA(0, 0, 0, 0.45))
-		backdropClose = backdrop.Pressed()
-
-		host := ui.Box(c.Key("upd-dialog-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough()
-		var card ui.Element
-		host.Children(func() {
-			card = ui.Column(c.Key("upd-dialog-card")).Width(dlgW).Radius(p.RDialog).
-				Background(p.Card).Border(1, p.Line).Padding(20).Gap(14).
-				Modal().Role(ui.RoleDialog).Label(dlgLabel)
-			card.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					title := dlgLabel
-					if a.Host.Upd.Status == state.UpdateAvailable || a.Host.Upd.Status == state.UpdateDownloading || a.Host.Upd.Status == state.UpdatePaused || a.Host.Upd.Status == state.UpdateReady {
-						if isZH {
-							title = fmt.Sprintf("发现新版本 v%s", targetVer)
-						} else {
-							title = fmt.Sprintf("Update Available v%s", targetVer)
+	overlay.ModalDialog(p, overlay.ModalDialogSpec{
+		BackdropKey: "upd-dialog-backdrop",
+		DialogKey:   "upd-dialog-card",
+		Label:       dlgLabel,
+		Width:       480,
+		MinWidth:    300,
+		OnClose:     closeModal,
+		Body: func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(14)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(func() string {
+						st := statusMemo.Get()
+						if st == state.UpdateAvailable || st == state.UpdateDownloading || st == state.UpdatePaused || st == state.UpdateReady {
+							ver := a.targetVersion(curVer)
+							if isZH {
+								return fmt.Sprintf("发现新版本 v%s", ver)
+							}
+							return fmt.Sprintf("Update Available v%s", ver)
 						}
-					}
-					ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(p.Ink).Grow(1).MinWidth(0)
-					ui.Box(c).Padding(2, 8).Radius(p.RSM).Background(p.Shell).Border(1, p.LineSoft).Children(func() {
-						ui.Text(c, "v"+targetVer).Font("monospace").FontSize(11.5).TextColor(p.InkMuted)
+						return dlgLabel
+					}).Style(
+						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold),
+						s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0),
+					)
+					ui.Box().Style(
+						s.Padding(2, 8), s.Radius(p.RSM),
+						s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+					).Children(func() {
+						ui.Text(func() string {
+							a.Signals.Watch(kit.DomainOverlays)
+							return "v" + a.targetVersion(curVer)
+						}).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(p.InkMuted))
 					})
 				})
 
-				ui.Text(c, a.updateDialogStatusLine(m, curVer, isZH)).FontSize(12.5).TextColor(p.InkMuted)
+				ui.Text(func() string {
+					a.Signals.Watch(kit.DomainOverlays)
+					return a.updateDialogStatusLine(m, curVer, isZH)
+				}).Style(s.FontSize(theme.FontSmall), s.TextColor(p.InkMuted))
 
-				if a.Host.Upd.Status == state.UpdateDownloading || a.Host.Upd.Status == state.UpdatePaused {
-					ratio := a.updateProgressRatio()
-					pct := int(math.Round(float64(ratio * 100)))
-					barCol := p.Accent
-					if a.Host.Upd.Status == state.UpdatePaused {
-						barCol = p.Warning
-					}
-					ui.Column(c.Key("upd-dialog-progress")).FillWidth().Gap(6).Children(func() {
-						ui.Box(c.Key("upd-dialog-progress-track")).FillWidth().Height(6).Draw(func(painter *ui.Painter, r ui.Rect) {
-							painter.Fill(r, p.LineSoft, 3)
-							if ratio > 0 {
-								painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * ratio, H: r.H}, barCol, 3)
-							}
-						})
-						ui.Text(c, a.updateProgressMeta(pct, isZH)).FontSize(11.5).FontFeatures("tnum").TextColor(p.InkFaint)
+				ui.Show(func() bool {
+					st := statusMemo.Get()
+					return st == state.UpdateDownloading || st == state.UpdatePaused
+				}, func() {
+					a.buildUpdateProgressBlock(p, isZH)
+				})
+
+				ui.Show(func() bool {
+					a.Signals.Watch(kit.DomainOverlays)
+					return a.Host.Upd.Status == state.UpdateError && strings.TrimSpace(a.Host.Upd.ErrText) != ""
+				}, func() {
+					ui.Box().Key("upd-dialog-error").Style(
+						s.Width(s.Fill), s.Padding(10, 12), s.Radius(p.RBtn),
+						s.Background(p.Danger.Alpha(0.08)), s.BorderWidth(1), s.BorderColor(p.Danger.Alpha(0.32)),
+					).Children(func() {
+						ui.Text(func() string {
+							a.Signals.Watch(kit.DomainOverlays)
+							return a.Host.Upd.ErrText
+						}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.Danger))
 					})
-				}
+				})
 
-				if a.Host.Upd.Status == state.UpdateError && strings.TrimSpace(a.Host.Upd.ErrText) != "" {
-					ui.Box(c.Key("upd-dialog-error")).FillWidth().Padding(10, 12).Radius(p.RBtn).
-						Background(p.Danger.Alpha(0.08)).Border(1, p.Danger.Alpha(0.32)).Children(func() {
-						ui.Text(c, a.Host.Upd.ErrText).FontSize(12).LineHeight(1.45).TextColor(p.Danger)
-					})
-				}
-
-				if notesText != "" {
-					notesHeading := "What's New"
-					if isZH {
-						notesHeading = "更新内容"
-					}
-					ui.Column(c.Key("upd-dialog-notes-wrap")).FillWidth().Radius(p.RCard).
-						Background(p.Shell).Border(1, p.LineSoft).Clip().Children(func() {
-						layout.NativeScroll(c, p, "upd-dialog-notes-scroll", &a.Host.Upd.NotesScroll, layout.NativeScrollOptions{
-							Reduced:     a.ReduceMotion(c),
+				ui.Show(func() bool { return notesMemo.Get() != "" }, func() {
+					notesHeading := dlgPickText(isZH, "更新内容", "What's New")
+					ui.Column().Key("upd-dialog-notes-wrap").Style(
+						s.Width(s.Fill), s.Radius(p.RCard),
+						s.Background(p.Shell), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+					).Children(func() {
+						layout.NativeScroll(p, "upd-dialog-notes-scroll", kit.EnsureScroll(&a.Host.Upd.NotesScroll), layout.NativeScrollOptions{
+							Reduced:     p.Reduced,
 							MaxHeight:   maxNotesH,
+							Shrink:      true,
 							TopInset:    4,
 							BottomInset: 4,
 						}, func() {
-							ui.Column(c).FillWidth().Padding(12, 14).Gap(6).Children(func() {
-								ui.Text(c, notesHeading).FontSize(12).FontWeight(600).TextColor(p.Ink)
-								ui.Text(c, notesText).FontSize(12.5).LineHeight(1.55).TextColor(p.InkMuted)
+							ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(6)).Children(func() {
+								ui.Text(notesHeading).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+								ui.Text(notesMemo).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.55), s.TextColor(p.InkMuted))
 							})
 						})
 					})
-				}
+				})
 
-				ui.Row(c.Key("upd-dialog-footer")).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-					a.buildUpdateDialogButtons(c, p, isZH, closeModal)
+				ui.Row().Key("upd-dialog-footer").Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+					ui.Dynamic(func() {
+						a.buildUpdateDialogButtons(p, statusMemo.Get(), isZH, closeModal)
+					})
 				})
 			})
-		})
-		escapeClose = card.OverlayShortcut(0, ui.KeyEscape)
+		},
 	})
-	if backdropClose || escapeClose {
-		closeModal()
-	}
+}
+
+func (a *view) buildUpdateProgressBlock(p theme.Palette, isZH bool) {
+	ui.Column().Key("upd-dialog-progress").Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		var track ui.Element
+		track = ui.Box().Key("upd-dialog-progress-track").Style(s.Width(s.Fill), s.Height(6)).Ref(&track).Draw(func(painter *ui.Painter, r ui.Rect) {
+			ratio := a.updateProgressRatio()
+			barCol := p.Accent
+			if a.Host.Upd.Status == state.UpdatePaused {
+				barCol = p.Warning
+			}
+			painter.Fill(r, p.LineSoft, 3)
+			if ratio > 0 {
+				painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * ratio, H: r.H}, barCol, 3)
+			}
+		})
+		ui.Effect(func() {
+			a.Signals.Watch(kit.DomainOverlays)
+			track.Repaint()
+		})
+		ui.Text(func() string {
+			a.Signals.Watch(kit.DomainOverlays)
+			pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
+			return a.updateProgressMeta(pct, isZH)
+		}).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(p.InkFaint))
+	})
 }
 
 func (a *view) updateProgressMeta(pct int, isZH bool) string {
@@ -238,20 +290,20 @@ func dlgPickText(isZH bool, zh, en string) string {
 	return en
 }
 
-func (a *view) buildUpdateDialogButtons(c *ui.Context, p theme.Palette, isZH bool, closeModal func()) {
-	switch a.Host.Upd.Status {
+func (a *view) buildUpdateDialogButtons(p theme.Palette, status state.UpdateStatus, isZH bool, closeModal func()) {
+	switch status {
 	case state.UpdateAvailable:
-		buildUpdateDlgBtn(c, p, "upd-dlg-later", dlgPickText(isZH, "稍后", "Later"), false, false, closeModal)
-		buildUpdateDlgBtn(c, p, "upd-dlg-install", dlgPickText(isZH, "下载并安装", "Download & Install"), true, false, a.installPendingUpdate)
+		buildUpdateDlgBtn(p, "upd-dlg-later", dlgPickText(isZH, "稍后", "Later"), false, false, closeModal)
+		buildUpdateDlgBtn(p, "upd-dlg-install", dlgPickText(isZH, "下载并安装", "Download & Install"), true, false, a.installPendingUpdate)
 	case state.UpdateDownloading:
-		buildUpdateDlgBtn(c, p, "upd-dlg-pause", dlgPickText(isZH, "暂停", "Pause"), false, false, a.pausePendingUpdate)
-		buildUpdateDlgBtn(c, p, "upd-dlg-cancel", dlgPickText(isZH, "取消", "Cancel"), false, false, a.cancelPendingUpdate)
+		buildUpdateDlgBtn(p, "upd-dlg-pause", dlgPickText(isZH, "暂停", "Pause"), false, false, a.pausePendingUpdate)
+		buildUpdateDlgBtn(p, "upd-dlg-cancel", dlgPickText(isZH, "取消", "Cancel"), false, false, a.cancelPendingUpdate)
 	case state.UpdatePaused:
-		buildUpdateDlgBtn(c, p, "upd-dlg-cancel", dlgPickText(isZH, "取消", "Cancel"), false, false, a.cancelPendingUpdate)
-		buildUpdateDlgBtn(c, p, "upd-dlg-resume", dlgPickText(isZH, "继续", "Resume"), true, false, a.resumePendingUpdate)
+		buildUpdateDlgBtn(p, "upd-dlg-cancel", dlgPickText(isZH, "取消", "Cancel"), false, false, a.cancelPendingUpdate)
+		buildUpdateDlgBtn(p, "upd-dlg-resume", dlgPickText(isZH, "继续", "Resume"), true, false, a.resumePendingUpdate)
 	case state.UpdateError:
-		buildUpdateDlgBtn(c, p, "upd-dlg-close", dlgPickText(isZH, "关闭", "Close"), false, false, closeModal)
-		buildUpdateDlgBtn(c, p, "upd-dlg-retry", dlgPickText(isZH, "重试", "Retry"), true, false, func() {
+		buildUpdateDlgBtn(p, "upd-dlg-close", dlgPickText(isZH, "关闭", "Close"), false, false, closeModal)
+		buildUpdateDlgBtn(p, "upd-dlg-retry", dlgPickText(isZH, "重试", "Retry"), true, false, func() {
 			if a.Host.Upd.Release != nil {
 				a.installPendingUpdate()
 				return
@@ -259,41 +311,30 @@ func (a *view) buildUpdateDialogButtons(c *ui.Context, p theme.Palette, isZH boo
 			a.checkForUpdates(true)
 		})
 	case state.UpdateReady:
-		buildUpdateDlgBtn(c, p, "upd-dlg-later", dlgPickText(isZH, "稍后重启", "Restart Later"), false, false, closeModal)
-		buildUpdateDlgBtn(c, p, "upd-dlg-relaunch", dlgPickText(isZH, "立即重启", "Restart Now"), true, false, a.relaunchForUpdate)
+		buildUpdateDlgBtn(p, "upd-dlg-later", dlgPickText(isZH, "稍后重启", "Restart Later"), false, false, closeModal)
+		buildUpdateDlgBtn(p, "upd-dlg-relaunch", dlgPickText(isZH, "立即重启", "Restart Now"), true, false, a.relaunchForUpdate)
 	default:
-		buildUpdateDlgBtn(c, p, "upd-dlg-close", dlgPickText(isZH, "关闭", "Close"), false, false, closeModal)
-		checking := a.Host.Upd.Status == state.UpdateChecking
+		buildUpdateDlgBtn(p, "upd-dlg-close", dlgPickText(isZH, "关闭", "Close"), false, false, closeModal)
+		checking := status == state.UpdateChecking
 		lbl := dlgPickText(isZH, "检查更新", "Check for Updates")
 		if checking {
 			lbl = dlgPickText(isZH, "正在检查…", "Checking…")
 		}
-		buildUpdateDlgBtn(c, p, "upd-dlg-check", lbl, true, checking, func() { a.checkForUpdates(true) })
+		buildUpdateDlgBtn(p, "upd-dlg-check", lbl, true, checking, func() { a.checkForUpdates(true) })
 	}
 }
 
-func buildUpdateDlgBtn(c *ui.Context, p theme.Palette, key, label string, primary, disabled bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, 14).Radius(p.RBtn).Center().
-		Label(label).Disabled(disabled)
-	if !disabled {
-		btn.Cursor(ui.CursorPointer)
-	}
-	bg, fg, borderCol := p.Shell, p.Ink, p.Line
+func buildUpdateDlgBtn(p theme.Palette, key, label string, primary, disabled bool, onClick func()) {
+	tone := action.ToneOutline
 	if primary {
-		bg, fg, borderCol = p.Accent, p.OnAccent, p.Accent
-		if !disabled && btn.Hovered() {
-			bg = p.Accent.Alpha(0.88)
-		}
-	} else if !disabled && btn.Hovered() {
-		bg = p.CardHover
+		tone = action.ToneAccent
 	}
-	if disabled {
-		btn.Opacity(0.55)
-	}
-	p.Hover(btn.Background(bg).Border(1, borderCol)).Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
+	action.Button(p, action.ButtonSpec{
+		Key:      key,
+		Label:    label,
+		Tone:     tone,
+		Size:     action.SizeLG,
+		Disabled: disabled,
+		OnClick:  onClick,
 	})
-	if !disabled && onClick != nil {
-		btn.OnClick(onClick)
-	}
 }

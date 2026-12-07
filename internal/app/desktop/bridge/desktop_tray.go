@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
@@ -110,6 +111,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 						b.App.Settings.SettingsOpen = false
 						b.App.Overlays.CmdKOpen = false
 						b.App.CloseTransientPopovers()
+						b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 						host.OpenSession(sid)
 					})
 				},
@@ -137,6 +139,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					b.App.Settings.SettingsOpen = false
 					b.App.Overlays.CmdKOpen = false
 					b.App.CloseTransientPopovers()
+					b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 					host.OpenSession("")
 				})
 			},
@@ -154,6 +157,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 				b.window.Update(func() {
 					if b.App.Overlays.CmdKOpen {
 						b.App.Overlays.CmdKOpen = false
+						b.App.Signals.Notify(kit.DomainOverlays)
 						return
 					}
 					if v.hasBlockingNavModal(true, false) {
@@ -164,6 +168,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					b.App.Overlays.CmdKOpen = true
 					b.App.Overlays.CmdKQuery = ""
 					b.App.Overlays.CmdKActive = 0
+					b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				})
 			},
 		},
@@ -179,6 +184,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					b.App.Overlays.CmdKOpen = false
 					b.App.CloseTransientPopovers()
 					b.App.Settings.SettingsOpen = true
+					b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				})
 			},
 		},

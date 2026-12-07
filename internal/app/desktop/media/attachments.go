@@ -77,6 +77,7 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 			update(func() {
 				delete(a.Composer.MediaBitmaps.Failed, MediaThumbPath(dir, filename, MediaThumbLargeMax))
 				delete(a.Composer.MediaBitmaps.Failed, MediaThumbPath(dir, filename, MediaThumbSmallMax))
+				a.Signals.Notify(kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
 			})
 		}()
 	} else {
@@ -330,6 +331,7 @@ func (a *view) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) 
 			}
 			update(func() {
 				a.finishMediaBitmapLoad(key, decoded, err)
+				a.Signals.Notify(kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
 			})
 		}()
 	}
