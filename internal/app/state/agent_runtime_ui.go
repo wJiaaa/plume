@@ -386,6 +386,8 @@ type RailMeterPopoverState struct {
 	HoveredID, ShownID, Suppressed string
 	HoverSince, LeaveSince         time.Time
 	Handles                        map[string]ui.Handle
+	TopRight                       bool
+	VisibleCount                   int
 }
 
 // 侧栏环形指标与自定义页侧栏纯值类型别名，供 sidebar/rail 域直接消费而无需引用插件扩展注册表包。

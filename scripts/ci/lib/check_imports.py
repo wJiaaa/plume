@@ -1161,6 +1161,7 @@ ALLOWED_MATRIX = {
     "plume/internal/app/sidebar/rail": {
         "plume/internal/app/sidebar/extensions",
         "plume/internal/app/sidebar/projects",
+        "plume/internal/app/sidebar/rail/meters",
         "plume/internal/app/sidebar/sessions",
         "plume/internal/app/state",
         "plume/internal/app/state/anim",
@@ -1168,6 +1169,13 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/app/state/kit",
         "plume/internal/core/session",
+        "plume/internal/infra/locales",
+        "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/theme",
+    },
+    "plume/internal/app/sidebar/rail/meters": {
+        "plume/internal/app/state",
+        "plume/internal/app/state/kit",
         "plume/internal/infra/locales",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",

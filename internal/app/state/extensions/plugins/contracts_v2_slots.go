@@ -145,23 +145,25 @@ type RailMeterKV struct {
 	Mono  bool
 }
 
-// RailMeterItem 描述单个插件发布到左侧活动栏底部的原生环形指标项。
+// RailMeterItem 描述单个插件发布到顶部/侧栏状态槽位的原生环形指标项。
+// 当 RenderPopover 非空时，宿主仅绘制通用槽位外壳与标题栏，浮层主体完全交由插件声明式文档渲染。
 type RailMeterItem struct {
-	ID         string
-	PluginID   string
-	SlotID     string
-	Title      string
-	Subtitle   string
-	Badge      string
-	IconName   string
-	Icon       *ui.SVG
-	Rings      []RailMeterRing
-	Details    []RailMeterKV
-	Notice     string
-	NoticeTone string
-	Disabled   bool
-	Order      int
-	OnRefresh  func()
+	ID            string
+	PluginID      string
+	SlotID        string
+	Title         string
+	Subtitle      string
+	Badge         string
+	IconName      string
+	Icon          *ui.SVG
+	Rings         []RailMeterRing
+	Details       []RailMeterKV
+	Notice        string
+	NoticeTone    string
+	Disabled      bool
+	Order         int
+	OnRefresh     func()
+	RenderPopover func(c *ui.Context, p theme.Palette)
 }
 
 // RailMeterContributor 允许插件向左侧活动栏底部贡献原生环形指标（rail_meter 轻槽位）。

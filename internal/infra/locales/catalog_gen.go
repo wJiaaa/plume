@@ -27445,11 +27445,11 @@ func (msgs Messages) SessionCardsPluginName() string {
 	return Catalog.Format(msgs.locale, "sessionCardsPluginName", nil)
 }
 
-// SessionCardsPluginDesc says "为已完成的侧栏会话展示绿色描边卡片与耗时胶囊，运行中保持原生样式。"
+// SessionCardsPluginDesc says "…"
 // in the language the app shows.
 func SessionCardsPluginDesc() string { return In(i18n.Locale()).SessionCardsPluginDesc() }
 
-// SessionCardsPluginDesc says "为已完成的侧栏会话展示绿色描边卡片与耗时胶囊，运行中保持原生样式。"
+// SessionCardsPluginDesc says "…"
 // in the language of msgs.
 func (msgs Messages) SessionCardsPluginDesc() string {
 	return Catalog.Format(msgs.locale, "sessionCardsPluginDesc", nil)
@@ -27465,21 +27465,21 @@ func (msgs Messages) SessionCardsSettingsSection() string {
 	return Catalog.Format(msgs.locale, "sessionCardsSettingsSection", nil)
 }
 
-// SessionCardsShowTimerTitle says "显示完成耗时"
+// SessionCardsShowTimerTitle says "显示耗时胶囊"
 // in the language the app shows.
 func SessionCardsShowTimerTitle() string { return In(i18n.Locale()).SessionCardsShowTimerTitle() }
 
-// SessionCardsShowTimerTitle says "显示完成耗时"
+// SessionCardsShowTimerTitle says "显示耗时胶囊"
 // in the language of msgs.
 func (msgs Messages) SessionCardsShowTimerTitle() string {
 	return Catalog.Format(msgs.locale, "sessionCardsShowTimerTitle", nil)
 }
 
-// SessionCardsShowTimerDetail says "在绿色完成胶囊中显示本轮总耗时（MM:SS）"
+// SessionCardsShowTimerDetail says "在待审批与已完成卡片中显示本轮耗时胶囊（MM:SS）"
 // in the language the app shows.
 func SessionCardsShowTimerDetail() string { return In(i18n.Locale()).SessionCardsShowTimerDetail() }
 
-// SessionCardsShowTimerDetail says "在绿色完成胶囊中显示本轮总耗时（MM:SS）"
+// SessionCardsShowTimerDetail says "在待审批与已完成卡片中显示本轮耗时胶囊（MM:SS）"
 // in the language of msgs.
 func (msgs Messages) SessionCardsShowTimerDetail() string {
 	return Catalog.Format(msgs.locale, "sessionCardsShowTimerDetail", nil)
@@ -27503,4 +27503,84 @@ func SessionCardsClearOnViewDetail() string { return In(i18n.Locale()).SessionCa
 // in the language of msgs.
 func (msgs Messages) SessionCardsClearOnViewDetail() string {
 	return Catalog.Format(msgs.locale, "sessionCardsClearOnViewDetail", nil)
+}
+
+// RailMeterMoreStatus says "更多状态"
+// in the language the app shows.
+func RailMeterMoreStatus() string { return In(i18n.Locale()).RailMeterMoreStatus() }
+
+// RailMeterMoreStatus says "更多状态"
+// in the language of msgs.
+func (msgs Messages) RailMeterMoreStatus() string {
+	return Catalog.Format(msgs.locale, "railMeterMoreStatus", nil)
+}
+
+// RailMeterMoreStatusCount says "更多状态 (%d)"
+// in the language the app shows.
+func RailMeterMoreStatusCount() string { return In(i18n.Locale()).RailMeterMoreStatusCount() }
+
+// RailMeterMoreStatusCount says "更多状态 (%d)"
+// in the language of msgs.
+func (msgs Messages) RailMeterMoreStatusCount() string {
+	return Catalog.Format(msgs.locale, "railMeterMoreStatusCount", nil)
+}
+
+// RailMeterRefreshAll says "全部刷新"
+// in the language the app shows.
+func RailMeterRefreshAll() string { return In(i18n.Locale()).RailMeterRefreshAll() }
+
+// RailMeterRefreshAll says "全部刷新"
+// in the language of msgs.
+func (msgs Messages) RailMeterRefreshAll() string {
+	return Catalog.Format(msgs.locale, "railMeterRefreshAll", nil)
+}
+
+// RailMeterRefresh says "刷新"
+// in the language the app shows.
+func RailMeterRefresh() string { return In(i18n.Locale()).RailMeterRefresh() }
+
+// RailMeterRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) RailMeterRefresh() string {
+	return Catalog.Format(msgs.locale, "railMeterRefresh", nil)
+}
+
+// RailMeterRefreshItem says "刷新 %s"
+// in the language the app shows.
+func RailMeterRefreshItem() string { return In(i18n.Locale()).RailMeterRefreshItem() }
+
+// RailMeterRefreshItem says "刷新 %s"
+// in the language of msgs.
+func (msgs Messages) RailMeterRefreshItem() string {
+	return Catalog.Format(msgs.locale, "railMeterRefreshItem", nil)
+}
+
+// RailMeterOpenSettings says "打开插件设置"
+// in the language the app shows.
+func RailMeterOpenSettings() string { return In(i18n.Locale()).RailMeterOpenSettings() }
+
+// RailMeterOpenSettings says "打开插件设置"
+// in the language of msgs.
+func (msgs Messages) RailMeterOpenSettings() string {
+	return Catalog.Format(msgs.locale, "railMeterOpenSettings", nil)
+}
+
+// RailMeterClickOpenSettings says "点击打开插件设置"
+// in the language the app shows.
+func RailMeterClickOpenSettings() string { return In(i18n.Locale()).RailMeterClickOpenSettings() }
+
+// RailMeterClickOpenSettings says "点击打开插件设置"
+// in the language of msgs.
+func (msgs Messages) RailMeterClickOpenSettings() string {
+	return Catalog.Format(msgs.locale, "railMeterClickOpenSettings", nil)
+}
+
+// RailMeterMetricFallback says "指标"
+// in the language the app shows.
+func RailMeterMetricFallback() string { return In(i18n.Locale()).RailMeterMetricFallback() }
+
+// RailMeterMetricFallback says "指标"
+// in the language of msgs.
+func (msgs Messages) RailMeterMetricFallback() string {
+	return Catalog.Format(msgs.locale, "railMeterMetricFallback", nil)
 }

@@ -20,6 +20,7 @@ import (
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/shell/turnhost"
+	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -77,7 +78,7 @@ func (a *app) resolvePageToolbarFn(c *ui.Context, p theme.Palette, m locales.Mes
 	}
 }
 
-func (a *app) buildMainSessionToolbar(c *ui.Context, p theme.Palette, m locales.Messages) {
+func (a *app) buildMainSessionToolbar(c *ui.Context, p theme.Palette, m locales.Messages, stageW float32) {
 	if a.RT.Plugins != nil && a.CurrentID != "" {
 		for _, plug := range a.RT.Plugins.EnabledPlugins() {
 			if tc, ok := plug.(sessionToolbarContributor); ok {
@@ -109,6 +110,7 @@ func (a *app) buildMainSessionToolbar(c *ui.Context, p theme.Palette, m locales.
 			btn.OnClick(func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files, c) })
 		}
 	}
+	sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, c, p, stageW, false)
 	deskoverlays.BuildEnvironmentToggle(&a.App, &a.desktop.overlays, c, p)
 }
 

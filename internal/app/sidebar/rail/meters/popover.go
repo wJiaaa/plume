@@ -1,5 +1,6 @@
-// rail_meters_popover.go 渲染左侧活动栏环形配额指示器的右侧悬停详情浮层（120ms 移入延迟、200ms 跨隙保活与手动刷新动作）。
-package rail
+// popover.go 渲染插件状态槽位（rail_meter）的通用悬停浮层外壳（120ms 移入延迟、200ms 跨隙保活）；
+// 浮层主体优先交由插件声明式渲染器（RenderPopover）绘制，无自定义渲染器时回退到中性指标摘要。
+package meters
 
 import (
 	"fmt"
@@ -11,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -79,6 +81,16 @@ func (a *view) buildRailMeterPopover(c *ui.Context, p theme.Palette) {
 		rm.LeaveSince = time.Time{}
 	}
 
+	placement, align := kit.PopoverRight, kit.PopoverAlignEnd
+	if rm.TopRight {
+		placement, align = kit.PopoverBottom, kit.PopoverAlignEnd
+	}
+
+	if rm.ShownID == OverflowID {
+		a.buildRailMeterOverflowPopover(c, p, items, now, placement, align)
+		return
+	}
+
 	active, ok := findItem(rm.ShownID)
 	if !ok {
 		rm.ShownID = ""
@@ -103,9 +115,9 @@ func (a *view) buildRailMeterPopover(c *ui.Context, p theme.Palette) {
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "rail-meter-popover-" + active.ID,
 		AnchorHandle: handle,
-		Placement:    kit.PopoverRight,
-		Align:        kit.PopoverAlignEnd,
-		Width:        272,
+		Placement:    placement,
+		Align:        align,
+		Width:        280,
 		MaxHeight:    420,
 		Surface:      kit.PopoverSurfacePanel,
 		NoScroll:     true,
@@ -113,25 +125,10 @@ func (a *view) buildRailMeterPopover(c *ui.Context, p theme.Palette) {
 		Label:        active.Title,
 		OnClose:      dismiss,
 		OnCard: func(card ui.Element) {
-			if rm.HoveredID != "" || card.Hovered() {
-				rm.LeaveSince = time.Time{}
-				return
-			}
-			if rm.LeaveSince.IsZero() {
-				rm.LeaveSince = now
-				c.After(railMeterPopoverCloseDelay)
-				return
-			}
-			if elapsed := now.Sub(rm.LeaveSince); elapsed < railMeterPopoverCloseDelay {
-				c.After(railMeterPopoverCloseDelay - elapsed)
-			} else {
-				rm.ShownID = ""
-				rm.LeaveSince = time.Time{}
-				c.Invalidate()
-			}
+			a.trackRailMeterCardLeave(c, rm, card, now)
 		},
 		Header: func() {
-			buildRailMeterPopoverHeader(c, p, active)
+			a.buildRailMeterPopoverHeader(c, p, active)
 		},
 		Body: func(_ ui.Element) {
 			buildRailMeterPopoverBody(c, p, active)
@@ -139,7 +136,27 @@ func (a *view) buildRailMeterPopover(c *ui.Context, p theme.Palette) {
 	})
 }
 
-func buildRailMeterPopoverHeader(c *ui.Context, p theme.Palette, item state.RailMeterItem) {
+func (a *view) trackRailMeterCardLeave(c *ui.Context, rm *state.RailMeterPopoverState, card ui.Element, now time.Time) {
+	if rm.HoveredID != "" || card.Hovered() {
+		rm.LeaveSince = time.Time{}
+		return
+	}
+	if rm.LeaveSince.IsZero() {
+		rm.LeaveSince = now
+		c.After(railMeterPopoverCloseDelay)
+		return
+	}
+	if elapsed := now.Sub(rm.LeaveSince); elapsed < railMeterPopoverCloseDelay {
+		c.After(railMeterPopoverCloseDelay - elapsed)
+	} else {
+		rm.ShownID = ""
+		rm.LeaveSince = time.Time{}
+		c.Invalidate()
+	}
+}
+
+func (a *view) buildRailMeterPopoverHeader(c *ui.Context, p theme.Palette, item state.RailMeterItem) {
+	m := locales.In(c.Locale())
 	ui.Row(c.Key("rail-meter-pop-hdr")).FillWidth().Padding(10, 10, 8, 12).AlignItems(ui.Center).Gap(6).Children(func() {
 		svg, mono := resolveRailMeterVisualIcon(item.IconName, item.Icon)
 		if svg != nil {
@@ -150,35 +167,51 @@ func buildRailMeterPopoverHeader(c *ui.Context, p theme.Palette, item state.Rail
 		}
 		ui.Text(c, item.Title).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).
 			TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
-		if plan := strings.TrimSpace(item.Subtitle); plan != "" {
+		if sub := strings.TrimSpace(item.Subtitle); sub != "" {
 			ui.Box(c).Padding(2, 6).Radius(p.RSM).Background(p.Sidebar).Border(1, p.LineSoft).Shrink(0).Children(func() {
-				ui.Text(c, plan).FontSize(theme.FontMicro).TextColor(p.InkMuted).SingleLine()
+				ui.Text(c, sub).FontSize(theme.FontMicro).TextColor(p.InkMuted).SingleLine()
 			})
 		}
 		ui.Spacer(c)
-		if item.OnRefresh != nil {
-			btn := ui.ButtonBase(c.Key("rail-meter-refresh-"+item.ID)).Size(24, 24).Radius(p.RSM).
-				Center().Cursor(ui.CursorPointer).Label("刷新配额")
-			bg, fg := ui.Transparent, p.InkMuted
-			if btn.Pressed() {
-				bg, fg = p.Elevated, p.Ink
-			} else if btn.Hovered() {
-				bg, fg = p.CardHover, p.Ink
-			}
-			p.Hover(btn.Background(bg))
-			btn.Children(func() {
-				ui.Icon(c, icons.RefreshCw).Size(12, 12).TextColor(fg)
+		// 插件接管浮层主体时由插件文档自行提供操作按钮，宿主仅在回退模式展示通用刷新入口。
+		if item.RenderPopover == nil && item.OnRefresh != nil {
+			a.buildRailMeterHeaderIconBtn(c, p, "rail-meter-refresh-"+item.ID, m.RailMeterRefresh(), icons.RefreshCw, item.OnRefresh)
+		}
+		if a.host.OpenPluginSettings != nil && item.PluginID != "" {
+			pluginID := item.PluginID
+			a.buildRailMeterHeaderIconBtn(c, p, "rail-meter-settings-"+item.ID, m.RailMeterOpenSettings(), icons.Settings, func() {
+				a.CloseTransientPopovers()
+				a.SessionList.RailMeter.Suppressed = item.ID
+				a.Overlays.CmdKOpen = false
+				a.SkinStudio.DialogOpen = false
+				a.host.OpenPluginSettings(pluginID)
 			})
-			btn.OnClick(item.OnRefresh)
 		}
 	})
 }
 
+func (a *view) buildRailMeterHeaderIconBtn(c *ui.Context, p theme.Palette, key, label string, icon *ui.SVG, onClick func()) {
+	btn := ui.ButtonBase(c.Key(key)).Size(24, 24).Radius(p.RSM).Center().Cursor(ui.CursorPointer).Label(label)
+	bg, fg := ui.Transparent, p.InkMuted
+	if btn.Pressed() {
+		bg, fg = p.Elevated, p.Ink
+	} else if btn.Hovered() {
+		bg, fg = p.CardHover, p.Ink
+	}
+	p.Hover(btn.Background(bg))
+	theme.ApplyPressMotion(btn, btn.Pressed(), a.ReduceMotion(c))
+	btn.Children(func() {
+		ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+	})
+	btn.OnClick(onClick)
+}
+
 func buildRailMeterPopoverBody(c *ui.Context, p theme.Palette, item state.RailMeterItem) {
+	if item.RenderPopover != nil {
+		item.RenderPopover(c, p)
+		return
+	}
 	ui.Column(c.Key("rail-meter-pop-body")).FillWidth().Padding(8, 12, 10, 12).Gap(10).Children(func() {
-		if len(item.Rings) == 2 {
-			buildRailMeterLegend(c, p, item.Rings)
-		}
 		for i, ring := range item.Rings {
 			buildRailMeterRingRow(c, p, fmt.Sprintf("%s-%d", item.ID, i), ring)
 		}
@@ -191,24 +224,6 @@ func buildRailMeterPopoverBody(c *ui.Context, p theme.Palette, item state.RailMe
 				for _, kv := range item.Details {
 					buildRailMeterKVRow(c, p, kv)
 				}
-			})
-		}
-		ui.Text(c, "点击左侧图标打开插件设置").FontSize(theme.FontMicro).TextColor(p.InkFaint)
-	})
-}
-
-func buildRailMeterLegend(c *ui.Context, p theme.Palette, rings []state.RailMeterRing) {
-	labels := [2]string{"外环", "内环"}
-	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-		for i := 0; i < 2; i++ {
-			col := railMeterColor(rings[i].RemainingPercent, p)
-			text := labels[i]
-			if lbl := strings.TrimSpace(rings[i].Label); lbl != "" {
-				text = labels[i] + " · " + lbl
-			}
-			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(col).Shrink(0)
-				ui.Text(c, text).FontSize(theme.FontMicro).TextColor(p.InkMuted).SingleLine()
 			})
 		}
 	})
@@ -224,12 +239,12 @@ func buildRailMeterRingRow(c *ui.Context, p theme.Palette, key string, ring stat
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 			lbl := strings.TrimSpace(ring.Label)
 			if lbl == "" {
-				lbl = "配额"
+				lbl = locales.In(c.Locale()).RailMeterMetricFallback()
 			}
 			ui.Text(c, lbl).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
 				TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-			ui.Text(c, fmt.Sprintf("剩余 %d%%", pct)).FontSize(theme.FontCaption).
-				FontWeight(theme.WeightSemibold).TextColor(col).SingleLine().Shrink(0)
+			ui.Text(c, fmt.Sprintf("%d%%", pct)).FontSize(theme.FontCaption).
+				FontWeight(theme.WeightSemibold).FontFeatures("tnum").TextColor(col).SingleLine().Shrink(0)
 		})
 		ui.Box(c.Key("rail-meter-bar-" + key)).FillWidth().Height(5).Radius(2.5).
 			Background(trackCol).Clip().Draw(func(painter *ui.Painter, r ui.Rect) {

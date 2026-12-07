@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -260,4 +261,72 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		t.Fatalf("窄窗口下长标题应截断让位给按钮：title=%v more=%v", longTitleRect, longMoreRect)
 	}
 	saveTitlebarShot(t, h, shotDir, "06-narrow-long-breadcrumb.png")
+}
+
+type stubTitlebarMeterContributor struct {
+	items []stateplugins.RailMeterItem
+}
+
+func (s *stubTitlebarMeterContributor) RailMeters() []stateplugins.RailMeterItem {
+	return s.items
+}
+
+func TestTopRightMetersPlacedLeftOfEnvironmentToggle(t *testing.T) {
+	h := newHarness(t)
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 72})
+	h.tester.SetSize(1280, 820)
+
+	reg := h.app.RT.Plugins
+	if reg == nil {
+		reg = stateplugins.NewRegistry()
+		h.app.RT.Plugins = reg
+	}
+	reg.RegisterExternalContributor(stateplugins.ExternalContributor{
+		ID: "ext-titlebar-meters",
+		Contributor: &stubTitlebarMeterContributor{
+			items: []stateplugins.RailMeterItem{
+				{
+					ID:       "ext:codex:quota",
+					PluginID: "com.plumeai.codex",
+					Title:    "Codex CLI",
+					IconName: "openai",
+					Order:    10,
+					Rings:    []stateplugins.RailMeterRing{{Label: "每周配额", RemainingPercent: 80}},
+				},
+				{
+					ID:       "ext:gemini:quota",
+					PluginID: "com.plumeai.gemini",
+					Title:    "Gemini",
+					IconName: "gemini",
+					Order:    20,
+					Rings:    []stateplugins.RailMeterRing{{Label: "每周配额", RemainingPercent: 90}},
+				},
+			},
+		},
+	})
+
+	sess := seedTestSession(t, h, "顶栏环位置校验", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: time.Now().UnixMilli()},
+	})
+	h.app.sessions.OpenSession(sess.ID)
+	h.settle()
+
+	m := locales.In("zh-Hans")
+	codexRect, okCodex := h.tester.Find("Codex CLI")
+	geminiRect, okGemini := h.tester.Find("Gemini")
+	envRect, okEnv := h.tester.Find(m.EnvToggleLabel())
+	if !okCodex || !okGemini || !okEnv {
+		t.Fatalf("顶栏缺少用量环或环境开关：codex=%v gemini=%v env=%v", okCodex, okGemini, okEnv)
+	}
+	if !(codexRect.X+codexRect.W <= geminiRect.X+1 && geminiRect.X+geminiRect.W <= envRect.X+1) {
+		t.Fatalf("用量环应位于环境按钮左侧：codex=%+v gemini=%+v env=%+v", codexRect, geminiRect, envRect)
+	}
+
+	// 回到无项目空白欢迎页（无环境按钮）时，用量环仍应在顶栏可见。
+	h.app.sessions.OpenSession("")
+	h.settle()
+	if _, ok := h.tester.Find("Codex CLI"); !ok {
+		t.Fatal("无项目空白欢迎页顶栏应保留用量环")
+	}
 }

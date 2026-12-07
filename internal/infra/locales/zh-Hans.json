@@ -6758,10 +6758,18 @@
   "onboardingSlideLabel": "滑动开启",
   "onboardingSlidePending": "正在开启",
   "sessionCardsPluginName": "会话状态卡片",
-  "sessionCardsPluginDesc": "为已完成的侧栏会话展示绿色描边卡片与耗时胶囊，运行中保持原生样式。",
+  "sessionCardsPluginDesc": "为待审批会话展示琥珀色描边卡片与定格计时胶囊、为已完成会话展示绿色卡片与耗时胶囊，运行中保持原生样式。",
   "sessionCardsSettingsSection": "侧栏会话卡片",
-  "sessionCardsShowTimerTitle": "显示完成耗时",
-  "sessionCardsShowTimerDetail": "在绿色完成胶囊中显示本轮总耗时（MM:SS）",
+  "sessionCardsShowTimerTitle": "显示耗时胶囊",
+  "sessionCardsShowTimerDetail": "在待审批与已完成卡片中显示本轮耗时胶囊（MM:SS）",
   "sessionCardsClearOnViewTitle": "查看会话后清除完成绿框",
-  "sessionCardsClearOnViewDetail": "关闭后，刚完成的会话在下次发送前会继续保留绿色完成卡片"
+  "sessionCardsClearOnViewDetail": "关闭后，刚完成的会话在下次发送前会继续保留绿色完成卡片",
+  "railMeterMoreStatus": "更多状态",
+  "railMeterMoreStatusCount": "更多状态 (%d)",
+  "railMeterRefreshAll": "全部刷新",
+  "railMeterRefresh": "刷新",
+  "railMeterRefreshItem": "刷新 %s",
+  "railMeterOpenSettings": "打开插件设置",
+  "railMeterClickOpenSettings": "点击打开插件设置",
+  "railMeterMetricFallback": "指标"
 }

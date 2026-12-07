@@ -267,7 +267,10 @@ func (a *app) view(c *ui.Context) {
 									a.Overlays.EnvCard.SyncStageWidth(a.ChatSplit.StageW)
 									a.sessions.BuildChatTitleControl(c, p)
 									ui.Spacer(c).MinWidth(4)
-									a.buildMainSessionToolbar(c, p, m)
+									a.buildMainSessionToolbar(c, p, m, a.ChatSplit.StageW)
+								} else {
+									ui.Spacer(c)
+									sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, c, p, a.ChatSplit.StageW, false)
 								}
 							})
 							ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
@@ -321,6 +324,8 @@ func (a *app) view(c *ui.Context) {
 							if pageToolbarFn != nil {
 								ui.Row(c.Key("page-toolbar-slot")).Height(28).AlignItems(ui.Center).Gap(4).Children(pageToolbarFn)
 							}
+							ui.Spacer(c)
+							sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, c, p, winW, false)
 						})
 						return
 					}
@@ -352,7 +357,10 @@ func (a *app) view(c *ui.Context) {
 										a.Overlays.EnvCard.SyncStageWidth(topStageW)
 										a.sessions.BuildChatTitleControl(c, p)
 										ui.Spacer(c).MinWidth(4)
-										a.buildMainSessionToolbar(c, p, m)
+										a.buildMainSessionToolbar(c, p, m, topStageW)
+									} else {
+										ui.Spacer(c)
+										sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, c, p, topStageW, false)
 									}
 								})
 							}

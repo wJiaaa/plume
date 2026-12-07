@@ -2640,10 +2640,18 @@
   "onboardingSlideLabel": "Slide to begin",
   "onboardingSlidePending": "Opening",
   "sessionCardsPluginName": "Session Status Cards",
-  "sessionCardsPluginDesc": "Highlights completed sidebar sessions with a green bordered card and duration pill while keeping running rows native.",
+  "sessionCardsPluginDesc": "Highlights approval-pending sidebar sessions with an amber card and frozen timer pill, and completed sessions with a green card and duration pill, while keeping running rows native.",
   "sessionCardsSettingsSection": "Sidebar session cards",
-  "sessionCardsShowTimerTitle": "Show completion duration",
-  "sessionCardsShowTimerDetail": "Show the total turn duration (MM:SS) inside the green completion pill",
+  "sessionCardsShowTimerTitle": "Show duration pill",
+  "sessionCardsShowTimerDetail": "Show the turn elapsed/completion duration (MM:SS) in approval and completed pills",
   "sessionCardsClearOnViewTitle": "Clear green state after viewing",
-  "sessionCardsClearOnViewDetail": "When off, recently completed sessions keep their green card until the next turn"
+  "sessionCardsClearOnViewDetail": "When off, recently completed sessions keep their green card until the next turn",
+  "railMeterMoreStatus": "More status",
+  "railMeterMoreStatusCount": "More status (%d)",
+  "railMeterRefreshAll": "Refresh all",
+  "railMeterRefresh": "Refresh",
+  "railMeterRefreshItem": "Refresh %s",
+  "railMeterOpenSettings": "Open plugin settings",
+  "railMeterClickOpenSettings": "Click to open plugin settings",
+  "railMeterMetricFallback": "Metric"
 }

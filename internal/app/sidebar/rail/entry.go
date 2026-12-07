@@ -6,10 +6,16 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	sidebarproj "plume/internal/app/sidebar/projects"
+	railmeters "plume/internal/app/sidebar/rail/meters"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+const railMeterOverflowID = railmeters.OverflowID
 
 // Host 定义侧栏外壳、顶部自定义快捷区、底栏工具与顶行导航区所需的最小跨大域回调与子 Host。
 type Host struct {
@@ -38,6 +44,14 @@ func (h *Host) orEmpty() *Host {
 	return h
 }
 
+func (h *Host) metersHost() *railmeters.Host {
+	h = h.orEmpty()
+	return &railmeters.Host{
+		HasModalBackdropOpen: h.HasModalBackdropOpen,
+		OpenPluginSettings:   h.OpenPluginSettings,
+	}
+}
+
 type view struct {
 	*state.App
 	host *Host
@@ -48,9 +62,53 @@ func BuildRail(a *state.App, h *Host, c *ui.Context, p theme.Palette, topSpacerH
 	(&view{App: a, host: h.orEmpty()}).buildRail(c, p, topSpacerH)
 }
 
-// BuildRailMeterPopover 渲染环形配额指示器的右侧悬停详情浮层。
+// buildRail 渲染轻量兼容竖条容器（底部挂接配额环与搜索入口，供独立槽位验证测试使用）。
+func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
+	m := locales.In(c.Locale())
+	ui.Column(c.Key("app-rail")).Width(48).FillHeight().Shrink(0).Background(p.WindowBg).Children(func() {
+		if topSpacerH > 0 {
+			ui.Box(c).Height(topSpacerH).Shrink(0)
+		}
+		ui.Box(c).Grow(1)
+		ui.Column(c.Key("rail-bottom")).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(6, 0, 8, 0).Gap(6).Children(func() {
+			railmeters.BuildRailMeters(a.App, a.host.metersHost(), c, p)
+			kit.IconButton(c, p, kit.IconButtonSpec{
+				Key:      "rail-search",
+				Icon:     icons.Search,
+				Label:    m.RailSearch(),
+				Size:     32,
+				IconSize: 17,
+				Radius:   p.RBtn,
+				Tone:     kit.IconToneMuted,
+				Active:   a.Overlays.CmdKOpen,
+				OnClick: func() {
+					if a.host.ToggleCmdK != nil {
+						a.host.ToggleCmdK(c)
+					}
+				},
+			})
+		})
+	})
+}
+
+// BuildRailMeterPopover 渲染环形配额指示器的悬停详情浮层（顶栏模式向下右对齐，兼容竖条模式向右弹出）。
 func BuildRailMeterPopover(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildRailMeterPopover(c, p)
+	railmeters.BuildPopover(a, h.metersHost(), c, p)
+}
+
+// TopRightMetersReservedWidth 返回顶栏右上角用量环组（含可选分隔线）需要额外预留的横向宽度。
+func TopRightMetersReservedWidth(a *state.App, winW float32, withSeparator bool) float32 {
+	return railmeters.TopRightReservedWidth(a, winW, withSeparator)
+}
+
+// BuildTopRightMeters 在 macOS 顶栏右上角（右侧面板切换钮左侧）浮动渲染紧凑用量环组与溢出 `···` 按钮。
+func BuildTopRightMeters(a *state.App, h *Host, c *ui.Context, p theme.Palette, topBarH, right, winW float32, withSeparator bool) {
+	railmeters.BuildTopRight(a, h.metersHost(), c, p, topBarH, right, winW, withSeparator)
+}
+
+// BuildTopRightMetersInline 在 Windows/Linux 顶带右侧内联渲染紧凑用量环组。
+func BuildTopRightMetersInline(a *state.App, h *Host, c *ui.Context, p theme.Palette, winW float32, withSeparator bool) {
+	railmeters.BuildTopRightInline(a, h.metersHost(), c, p, winW, withSeparator)
 }
 
 func BuildSessionTreeNodes(a *state.App, h *Host, c *ui.Context, keyPrefix string, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette) {
