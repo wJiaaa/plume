@@ -58,23 +58,42 @@ type SlideState struct {
 	LastTick     time.Time
 	PhaseStart   time.Time
 	LastHintAt   time.Time
-	Handle       ui.Handle
-	ThumbCenter  ui.Point // 窗口坐标系下玻璃圆球最新中心点（供全屏波面转场作圆心）
+	Element      ui.Element // 1.0 Retained 元素引用（通过 .Ref(&st.Element) 绑定）
+	ThumbCenter  ui.Point   // 窗口坐标系下玻璃圆球最新中心点（供全屏波面转场作圆心）
 	samples      [8]velSample
 	sampleCount  int
 	sampleHead   int
+	viewWake     *func()
+	hostWake     *func()
 }
 
-// Reset 将滑块恢复到初始静止态。
+func (s *SlideState) notifyWake() {
+	if s == nil {
+		return
+	}
+	if s.viewWake != nil && *s.viewWake != nil {
+		(*s.viewWake)()
+	}
+	if s.hostWake != nil && *s.hostWake != nil {
+		(*s.hostWake)()
+	}
+}
+
+// Reset 将滑块恢复到初始静止态，同时保留已挂载的 Retained 元素与帧循环唤醒回调。
 func (s *SlideState) Reset(now time.Time) {
 	if s == nil {
 		return
 	}
+	el, vw, hw := s.Element, s.viewWake, s.hostWake
 	*s = SlideState{
 		Phase:      SlideIdle,
 		LastTick:   now,
 		LastHintAt: now,
+		Element:    el,
+		viewWake:   vw,
+		hostWake:   hw,
 	}
+	s.notifyWake()
 }
 
 // TriggerAutoSlide 供键盘回车/空格触发一次完整的平滑自动右滑确认体验。
@@ -85,6 +104,7 @@ func (s *SlideState) TriggerAutoSlide(now time.Time) {
 	s.AutoSliding = true
 	s.Dragging = false
 	s.PhaseStart = now
+	s.notifyWake()
 }
 
 // BeginDrag 在指针按下开始拖动时记录基准位移。
@@ -99,6 +119,7 @@ func (s *SlideState) BeginDrag(now time.Time) {
 	s.sampleCount = 0
 	s.sampleHead = 0
 	s.pushSample(now, s.Pos.X)
+	s.notifyWake()
 }
 
 // UpdateDrag 按水平增量推进目标位置，到达终点立即进入 SlidePending。
@@ -119,6 +140,7 @@ func (s *SlideState) UpdateDrag(dx float64, travel float64, now time.Time) {
 	if raw >= travel-1.5 && travel > 0 {
 		s.enterPending(travel, now)
 	}
+	s.notifyWake()
 }
 
 // EndDrag 结束拖动：达到终点阈值或快速前甩时确认，否则松手弹簧回弹。
@@ -128,26 +150,30 @@ func (s *SlideState) EndDrag(travel float64, now time.Time) {
 	}
 	s.Dragging = false
 	if s.Phase != SlideIdle || travel <= 0 {
+		s.notifyWake()
 		return
 	}
 	prog := s.Pos.X / travel
 	vel := s.recentVelocity(now)
 	if prog >= slideConfirmProg || (prog >= slideFlingMinProg && vel >= slideFlingMinVel) {
 		s.enterPending(travel, now)
+		s.notifyWake()
 		return
 	}
 	// 将释放瞬时速度带入弹簧，回弹触左壁时自然产生挤压感。
 	s.Pos.V = Clamp64(vel, -2400, 1400)
 	s.LastHintAt = now
+	s.notifyWake()
 }
 
-// CancelDrag 在失焦/手势打断时安全清态（符合 MyGo PressCanceled 契约）。
+// CancelDrag 在失焦/手势打断时安全清态（对应 MyGo 1.0 ui.PointerCancel 契约）。
 func (s *SlideState) CancelDrag(now time.Time) {
 	if s == nil || !s.Dragging {
 		return
 	}
 	s.Dragging = false
 	s.LastHintAt = now
+	s.notifyWake()
 }
 
 func (s *SlideState) enterPending(travel float64, now time.Time) {
@@ -302,54 +328,36 @@ func (s *SlideState) Step(now time.Time, travel float64, reduced bool) (animatin
 		}
 	}
 
-	// 各物理弹簧目标
-	pressTarget := 0.0
+	// 各物理弹簧目标（避免短路求值，确保全部弹簧同步步进）。
+	pressTarget, collapseTarget, spinTarget, dissolveTarget, morphTarget, memTarget := 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 	if s.Dragging || s.AutoSliding || s.Phase != SlideIdle {
 		pressTarget = 1.0
 	}
-	collapseTarget := 0.0
 	if s.Phase != SlideIdle {
 		collapseTarget = 1.0
 	}
-	spinTarget := 0.0
 	if s.Phase == SlidePending && s.Collapse.X > 0.55 {
 		spinTarget = 1.0
 	}
-	dissolveTarget := 0.0
-	morphTarget := 0.0
 	if s.Phase == SlideSuccess || s.Phase == SlideSweepTriggered {
-		dissolveTarget = 1.0
-		morphTarget = 1.0
+		dissolveTarget, morphTarget = 1.0, 1.0
 	}
-	memTarget := 0.0
 	if s.Dragging || s.AutoSliding {
 		memTarget = 1.0
 	}
-
-	if StepSpring(&s.Press, pressTarget, SpringPress, dt) {
-		animating = true
+	step := func(sp *Spring, target float64, p SpringParams) {
+		if StepSpring(sp, target, p, dt) {
+			animating = true
+		}
 	}
-	if StepSpring(&s.Collapse, collapseTarget, SpringDraw, dt) {
-		animating = true
-	}
-	if StepSpring(&s.Spin, spinTarget, SpringSpin, dt) {
-		animating = true
-	}
-	if StepSpring(&s.Dissolve, dissolveTarget, SpringDissolve, dt) {
-		animating = true
-	}
-	if StepSpring(&s.Morph, morphTarget, SpringMorph, dt) {
-		animating = true
-	}
-	if StepSpring(&s.PopX, 0, SpringHoverX, dt) {
-		animating = true
-	}
-	if StepSpring(&s.PopY, 0, SpringHoverY, dt) {
-		animating = true
-	}
-	if StepSpring(&s.Membrane, memTarget, SpringMembrane, dt) {
-		animating = true
-	}
+	step(&s.Press, pressTarget, SpringPress)
+	step(&s.Collapse, collapseTarget, SpringDraw)
+	step(&s.Spin, spinTarget, SpringSpin)
+	step(&s.Dissolve, dissolveTarget, SpringDissolve)
+	step(&s.Morph, morphTarget, SpringMorph)
+	step(&s.PopX, 0, SpringHoverX)
+	step(&s.PopY, 0, SpringHoverY)
+	step(&s.Membrane, memTarget, SpringMembrane)
 	if s.Flash > 0.002 {
 		s.Flash *= math.Exp(-5.2 * dt)
 		animating = true

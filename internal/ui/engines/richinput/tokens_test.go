@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -53,14 +54,14 @@ func TestFindURLByteRanges(t *testing.T) {
 }
 
 func TestApplyTokenSpansPreservesBytesAndSkipsCodeAndLinks(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, style.Hex("#339cff"), 0.5)
 	const codeFont = "JetBrains Mono"
 
 	spans := []ui.Span{
 		{Text: "/review @a.go "},
-		{Text: "@in_code.go https://code.example", Font: codeFont},
+		{Text: "@in_code.go https://code.example", Style: style.Font(codeFont)},
 		{Text: " https://plume.dev "},
-		{Text: "https://linked.dev", Underline: true, Color: p.Accent},
+		{Text: "https://linked.dev", Style: style.Of(style.Underline(true), style.TextColor(p.Accent))},
 		{Text: " 中文@忽略 @文档.md"},
 	}
 
@@ -100,28 +101,34 @@ func TestApplyTokenSpansPreservesBytesAndSkipsCodeAndLinks(t *testing.T) {
 	}
 
 	cmdSpan, ok := findSpan("/review")
-	if !ok || cmdSpan.Color != p.Accent || cmdSpan.Background != p.Accent.Alpha(0.09) || cmdSpan.Radius != p.RXS {
+	cmdStyle := style.Resolve(cmdSpan.Style)
+	if !ok || cmdStyle.TextColor() != p.Accent || cmdStyle.Background() != p.Accent.Alpha(0.09) || cmdStyle.Radius() != p.RXS {
 		t.Fatalf("command span styled wrongly: ok=%v span=%+v", ok, cmdSpan)
 	}
 	mentionSpan, ok := findSpan("@a.go")
-	if !ok || mentionSpan.Color != p.Accent || mentionSpan.Background != p.Accent.Alpha(0.09) || mentionSpan.Radius != p.RXS {
+	mentionStyle := style.Resolve(mentionSpan.Style)
+	if !ok || mentionStyle.TextColor() != p.Accent || mentionStyle.Background() != p.Accent.Alpha(0.09) || mentionStyle.Radius() != p.RXS {
 		t.Fatalf("mention span styled wrongly: ok=%v span=%+v", ok, mentionSpan)
 	}
 	cjkMention, ok := findSpan("@文档.md")
-	if !ok || cjkMention.Color != p.Accent || cjkMention.Background != p.Accent.Alpha(0.09) {
+	cjkStyle := style.Resolve(cjkMention.Style)
+	if !ok || cjkStyle.TextColor() != p.Accent || cjkStyle.Background() != p.Accent.Alpha(0.09) {
 		t.Fatalf("CJK mention span styled wrongly: ok=%v span=%+v", ok, cjkMention)
 	}
 	urlSpan, ok := findSpan("https://plume.dev")
-	if !ok || urlSpan.Color != p.Accent || urlSpan.Weight != 500 || urlSpan.Background.A != 0 {
+	urlStyle := style.Resolve(urlSpan.Style)
+	if !ok || urlStyle.TextColor() != p.Accent || urlStyle.FontWeight() != 500 || urlStyle.Background().A != 0 {
 		t.Fatalf("URL span styled wrongly: ok=%v span=%+v", ok, urlSpan)
 	}
 	// 行内代码与既有下划线链接 span 必须保持原样不被切分。
 	codeSpan, ok := findSpan("@in_code.go https://code.example")
-	if !ok || codeSpan.Color.A != 0 || codeSpan.Background.A != 0 {
+	codeStyle := style.Resolve(codeSpan.Style)
+	if !ok || codeStyle.TextColor().A != 0 || codeStyle.Background().A != 0 {
 		t.Fatalf("code span must remain untouched: ok=%v span=%+v", ok, codeSpan)
 	}
 	linkSpan, ok := findSpan("https://linked.dev")
-	if !ok || !linkSpan.Underline || linkSpan.Weight != 0 {
+	linkStyle := style.Resolve(linkSpan.Style)
+	if !ok || !linkStyle.Underline() || linkStyle.FontWeight() != 0 {
 		t.Fatalf("existing link span must remain untouched: ok=%v span=%+v", ok, linkSpan)
 	}
 }

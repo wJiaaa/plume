@@ -7,12 +7,40 @@ import (
 	"image/color"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildPropertiesBubble(c *ui.Context, key string, doc *Document, p theme.Palette, cfg ToolbarConfig) {
+var (
+	bubbleWeightBaseStyle = s.Of(
+		s.Width(28), s.Height(28), s.Radius(6),
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+	)
+	bubbleWeightIdleStyle = s.Of(
+		s.Background(s.Transparent), s.Hover(s.Background(bubbleBtnHover)),
+	)
+	bubbleWeightActiveStyle = s.Background(bubbleBtnActive)
+	swatchSelectedStyle     = s.Of(
+		s.BorderWidth(1.5), s.BorderColor(s.RGBA(255, 255, 255, 0.85)), s.Opacity(1),
+	)
+	swatchIdleStyle = s.Of(
+		s.BorderWidth(0), s.Opacity(0.84), s.Hover(s.Opacity(1)),
+	)
+)
+
+type bubbleMetrics struct {
+	left       float32
+	top        float32
+	arrowX     float32
+	side       BubbleSide
+	showColors bool
+	showTextBg bool
+}
+
+func computeBubbleMetrics(doc *Document, cfg ToolbarConfig) bubbleMetrics {
+	_ = doc.Rev()
 	toolIdx := activeToolIndex(doc.ActiveTool)
 	activeKind := doc.ActiveTool
 	if sel := doc.FindItem(doc.SelectedID); sel != nil {
@@ -24,42 +52,61 @@ func buildPropertiesBubble(c *ui.Context, key string, doc *Document, p theme.Pal
 	// 精确估算气泡宽度以便居中对准工具按钮并做视口左右 8px 防溢出钳制。
 	bubbleW := estimateBubbleWidth(showColors, showTextBg)
 	anchorCenter := float32(toolIdx)*40 + 26
-	idealLeft := anchorCenter - bubbleW/2
-	left := idealLeft
-	if cfg.ViewportW > 0 {
+	left := anchorCenter - bubbleW/2
+	vw := cfg.viewportW()
+	barLeft := cfg.barLeft()
+	if vw > 0 {
 		const margin float32 = 8
-		absLeft := cfg.BarLeft + left
+		absLeft := barLeft + left
 		if absLeft < margin {
-			left = margin - cfg.BarLeft
-		} else if absLeft+bubbleW > cfg.ViewportW-margin {
-			left = (cfg.ViewportW - margin - bubbleW) - cfg.BarLeft
+			left = margin - barLeft
+		} else if absLeft+bubbleW > vw-margin {
+			left = (vw - margin - bubbleW) - barLeft
 		}
 	}
 	// 尖角始终指向原激活按钮中心，限制在气泡内侧圆角之间。
 	arrowX := min(bubbleW-14, max(14, anchorCenter-left))
-
+	side := cfg.bubbleSide()
 	top := -(bubbleHeight + bubbleGap)
-	if cfg.BubbleSide == BubbleBelow {
+	if side == BubbleBelow {
 		top = toolbarHeight + bubbleGap
 	}
-
-	curWeight := activeWeightFor(doc)
-	curColor := doc.Color
-	curTextBg := doc.TextBg
-	if sel := doc.FindItem(doc.SelectedID); sel != nil {
-		if sel.Kind != ToolMosaic {
-			curColor = sel.Color
-		}
-		if sel.Kind == ToolText {
-			curTextBg = sel.TextBg
-		}
+	return bubbleMetrics{
+		left:       left,
+		top:        top,
+		arrowX:     arrowX,
+		side:       side,
+		showColors: showColors,
+		showTextBg: showTextBg,
 	}
+}
 
-	bubble := ui.Row(c.Key(key)).Absolute().Left(left).Top(top).Height(bubbleHeight).
-		Padding(6, 10).Gap(6).Radius(12).Background(bubbleGlassBg).Border(1, glassBorder).
-		Shadow(0, 8, 32, 0, glassShadow).AlignItems(ui.Center).KeepFocus()
+func buildPropertiesBubble(key string, doc *Document, p theme.Palette, cfg ToolbarConfig) {
+	metrics := ui.NewMemo(func() bubbleMetrics {
+		return computeBubbleMetrics(doc, cfg)
+	})
+
+	var curArrowX float32
+	var curSide BubbleSide
+	var bubble ui.Element
+	bubble = ui.Row().Key(key).Ref(&bubble).Style(
+		s.Position(s.Absolute),
+		s.Left(func() s.Length { return s.Px(metrics.Get().left) }),
+		s.Top(func() s.Length { return s.Px(metrics.Get().top) }),
+		s.Height(bubbleHeight), s.Padding(6, 10), s.Gap(6), s.Radius(12),
+		s.Background(bubbleGlassBg), s.BorderWidth(1), s.BorderColor(glassBorder),
+		s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 32, Spread: 0, Color: glassShadow}),
+		s.Align(s.Center),
+	).KeepFocus()
+
+	ui.Effect(func() {
+		m := metrics.Get()
+		curArrowX = m.arrowX
+		curSide = m.side
+		bubble.Repaint()
+	})
 	bubble.Draw(func(painter *ui.Painter, r ui.Rect) {
-		drawBubbleArrow(painter, r, arrowX, cfg.BubbleSide)
+		drawBubbleArrow(painter, r, curArrowX, curSide)
 	})
 
 	sizeNames := [3]string{
@@ -82,80 +129,113 @@ func buildPropertiesBubble(c *ui.Context, key string, doc *Document, p theme.Pal
 		nonEmpty(cfg.Labels.BgPaleYellow, "Pale yellow"),
 	}
 
+	curColor := func() color.NRGBA {
+		_ = doc.Rev()
+		if sel := doc.FindItem(doc.SelectedID); sel != nil && sel.Kind != ToolMosaic {
+			return sel.Color
+		}
+		return doc.Color
+	}
+	curTextBg := func() color.NRGBA {
+		_ = doc.Rev()
+		if sel := doc.FindItem(doc.SelectedID); sel != nil && sel.Kind == ToolText {
+			return sel.TextBg
+		}
+		return doc.TextBg
+	}
+
 	bubble.Children(func() {
 		// 1. 3 档圆点粗细 / 字号 / 标号大小 / 马赛克大小
-		ui.Row(c.Key(key + "-weights")).Gap(2).AlignItems(ui.Center).KeepFocus().Children(func() {
+		ui.Row().Key(key+"-weights").Style(s.Gap(2), s.Align(s.Center)).KeepFocus().Children(func() {
 			for i, w := range WeightPresets {
 				wt := w
 				dot := dotSizes[i]
-				selected := math.Abs(curWeight-wt) < 0.15
-				btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-w-%d", key, i))).Size(28, 28).Radius(6).Center().
-					Cursor(ui.CursorPointer).KeepFocus().Label(sizeNames[i]).Tooltip(sizeNames[i])
-				bg, fg := ui.Transparent, bubbleDotIdle
-				switch {
-				case selected:
-					bg, fg = bubbleBtnActive, glassIconHover
-				case btn.Hovered():
-					bg, fg = bubbleBtnHover, glassIconHover
+				hovered := ui.NewSignal(false)
+				isSelected := func() bool {
+					_ = doc.Rev()
+					return math.Abs(activeWeightFor(doc)-wt) < 0.15
 				}
-				p.Hover(btn.Background(bg))
+				btn := ui.ButtonBase().Key(fmt.Sprintf("%s-w-%d", key, i)).KeepFocus().
+					Label(sizeNames[i]).Tooltip(sizeNames[i]).
+					Style(
+						bubbleWeightBaseStyle,
+						theme.HoverAttr(p.Animating),
+						s.Dynamic(func() s.Attr {
+							if isSelected() {
+								return bubbleWeightActiveStyle
+							}
+							return bubbleWeightIdleStyle
+						}),
+					).
+					OnHover(hovered.Set).
+					OnClick(func() { doc.SetWeight(wt) })
 				btn.Children(func() {
-					ui.Box(c).Size(dot, dot).Radius(dot / 2).Background(fg)
+					ui.Box().Style(
+						s.Width(dot), s.Height(dot), s.Radius(dot/2),
+						s.Background(func() s.Color {
+							if isSelected() || hovered.Get() {
+								return glassIconHover
+							}
+							return bubbleDotIdle
+						}),
+					)
 				})
-				btn.OnClick(func() { doc.SetWeight(wt) })
 			}
 		})
 
 		// 2. 5 色圆点调色盘（马赛克隐藏）
-		if showColors {
-			ui.Box(c).Width(1).Height(16).Margin(0, 4).Background(glassDivider)
-			ui.Row(c.Key(key + "-colors")).Gap(6).AlignItems(ui.Center).KeepFocus().Children(func() {
+		ui.Show(func() bool { return metrics.Get().showColors }, func() {
+			ui.Box().Style(s.Width(1), s.Height(16), s.Margin(0, 4), s.Background(glassDivider))
+			ui.Row().Key(key+"-colors").Style(s.Gap(6), s.Align(s.Center)).KeepFocus().Children(func() {
 				for i, col := range PresetColors {
 					target := col
-					selected := curColor == target
 					lbl := colorNames[min(i, len(colorNames)-1)]
-					buildColorSwatch(c, fmt.Sprintf("%s-col-%d", key, i), target, lbl, selected, true, func() {
-						doc.SetColor(target)
-					})
+					buildColorSwatch(fmt.Sprintf("%s-col-%d", key, i), target, lbl,
+						func() bool { return curColor() == target }, true,
+						func() { doc.SetColor(target) },
+					)
 				}
 			})
-		}
+		})
 
 		// 3. 4 档文字背景色（仅文字工具/选中文字项显示）
-		if showTextBg {
-			ui.Box(c).Width(1).Height(16).Margin(0, 4).Background(glassDivider)
-			ui.Row(c.Key(key + "-textbg")).Gap(6).AlignItems(ui.Center).KeepFocus().Children(func() {
+		ui.Show(func() bool { return metrics.Get().showTextBg }, func() {
+			ui.Box().Style(s.Width(1), s.Height(16), s.Margin(0, 4), s.Background(glassDivider))
+			ui.Row().Key(key+"-textbg").Style(s.Gap(6), s.Align(s.Center)).KeepFocus().Children(func() {
 				for i, bgCol := range TextBgPresets {
 					target := bgCol
-					selected := curTextBg == target
 					lbl := bgNames[min(i, len(bgNames)-1)]
-					buildColorSwatch(c, fmt.Sprintf("%s-bg-%d", key, i), target, lbl, selected, false, func() {
-						doc.SetTextBg(target)
-					})
+					buildColorSwatch(fmt.Sprintf("%s-bg-%d", key, i), target, lbl,
+						func() bool { return curTextBg() == target }, false,
+						func() { doc.SetTextBg(target) },
+					)
 				}
 			})
-		}
+		})
 	})
 }
 
-func buildColorSwatch(c *ui.Context, key string, col color.NRGBA, label string, selected, round bool, onClick func()) {
+func buildColorSwatch(key string, col color.NRGBA, label string, selectedFn func() bool, round bool, onClick func()) {
 	rad := float32(3)
 	if round {
 		rad = 9
 	}
-	outer := ui.ButtonBase(c.Key(key)).Size(22, 22).Radius(rad + 2).Center().
-		Cursor(ui.CursorPointer).KeepFocus().Label(label).Tooltip(label)
-	if selected {
-		outer.Border(1.5, ui.RGBA(255, 255, 255, 0.85))
-	} else if !outer.Hovered() {
-		outer.Opacity(0.84)
-	}
+	outer := ui.ButtonBase().Key(key).KeepFocus().Label(label).Tooltip(label).Style(
+		s.Width(22), s.Height(22), s.Radius(rad+2),
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+		s.Dynamic(func() s.Attr {
+			if selectedFn != nil && selectedFn() {
+				return swatchSelectedStyle
+			}
+			return swatchIdleStyle
+		}),
+	)
 	outer.Children(func() {
-		inner := ui.Box(c).Size(16, 16).Radius(max(float32(2), rad-1))
+		inner := ui.Box().Style(s.Width(16), s.Height(16), s.Radius(max(float32(2), rad-1)))
 		if col.A == 0 {
 			// 透明底色画 8x8 亮白棋盘格，对齐旧版 .plume-image-checker。
-			inner.Clip().Draw(func(painter *ui.Painter, r ui.Rect) {
-				painter.Fill(r, ui.RGBA(255, 255, 255, 0.16), 2)
+			inner.Style(s.Overflow(s.Clip)).Draw(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(r, s.RGBA(255, 255, 255, 0.16), 2)
 				cell := r.W / 4
 				for row := range 4 {
 					for colIdx := range 4 {
@@ -164,13 +244,13 @@ func buildColorSwatch(c *ui.Context, key string, col color.NRGBA, label string, 
 								X: r.X + float32(colIdx)*cell,
 								Y: r.Y + float32(row)*cell,
 								W: cell, H: cell,
-							}, ui.RGBA(255, 255, 255, 0.55), 0)
+							}, s.RGBA(255, 255, 255, 0.55), 0)
 						}
 					}
 				}
 			})
 		} else {
-			inner.Background(toUIColor(col)).Border(1, ui.RGBA(255, 255, 255, 0.22))
+			inner.Style(s.Background(toUIColor(col)), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.22)))
 		}
 	})
 	outer.OnClick(onClick)

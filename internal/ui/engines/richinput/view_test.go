@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -18,9 +19,22 @@ func typeRunes(tt *ui.Tester, s string) {
 	}
 }
 
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("unexpected untracked reads: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("unexpected owned writes: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("unexpected static effects: %v", got)
+	}
+}
+
 func TestComposerThemeLightDarkAndMix(t *testing.T) {
-	light := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-	dark := theme.Compute(true, ui.Hex("#339cff"), 0.5)
+	light := theme.Compute(false, mygostyle.Hex("#339cff"), 0.5)
+	dark := theme.Compute(true, mygostyle.Hex("#339cff"), 0.5)
 	mid := theme.Mix(light, dark, 0.5)
 
 	tl := ComposerTheme(light, 14, "", 0)
@@ -48,16 +62,15 @@ func TestComposerThemeLightDarkAndMix(t *testing.T) {
 
 func TestViewLiveMarkdownTypingAndSubmit(t *testing.T) {
 	var st State
-	val := ""
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	val := ui.NewSignal("")
+	pal := ui.NewSignal(theme.Compute(false, mygostyle.Hex("#339cff"), 0.5))
 
 	var submits []bool
 	pasteImages := 0
 	interceptPaste := false
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		st.SyncExternal(&val)
-		View(c, &st, &val, p, Options{
+	tt := ui.NewTester(func() {
+		View(&st, val, pal, Options{
 			Key:         "composer-test",
 			Placeholder: "Ask anything...",
 			AutoFocus:   true,
@@ -153,8 +166,8 @@ func TestViewLiveMarkdownTypingAndSubmit(t *testing.T) {
 		"tail",
 	}
 	for _, sub := range wantSubstrings {
-		if !strings.Contains(val, sub) {
-			t.Fatalf("synced Markdown missing %q:\n%s", sub, val)
+		if !strings.Contains(val.Peek(), sub) {
+			t.Fatalf("synced Markdown missing %q:\n%s", sub, val.Peek())
 		}
 	}
 
@@ -172,18 +185,17 @@ func TestViewLiveMarkdownTypingAndSubmit(t *testing.T) {
 	if pasteImages != 1 || st.PlainText() != beforePaste {
 		t.Fatalf("Cmd+V image intercept failed: count=%d textChanged=%v", pasteImages, st.PlainText() != beforePaste)
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestViewHeightGrowsAndDarkThemeAndLinkClick(t *testing.T) {
 	var st State
-	val := ""
-	dark := false
-	var handle ui.Handle
+	val := ui.NewSignal("")
+	pal := ui.NewSignal(theme.Compute(false, mygostyle.Hex("#339cff"), 0.5))
+	var ed ui.Element
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
-		st.SyncExternal(&val)
-		View(c, &st, &val, p, Options{
+	tt := ui.NewTester(func() {
+		View(&st, val, pal, Options{
 			Key:       "grow-test",
 			Label:     "grow-editor",
 			MinLines:  2,
@@ -192,7 +204,7 @@ func TestViewHeightGrowsAndDarkThemeAndLinkClick(t *testing.T) {
 			PadRight:  10,
 			PadBottom: 10,
 			PadLeft:   10,
-			Handle:    &handle,
+			Ref:       &ed,
 			TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []TokenSpan {
 				if paraIndex == 0 && strings.HasPrefix(text, "/help") {
 					return []TokenSpan{{StartByte: 0, EndByte: 5, Kind: TokenCommand}}
@@ -207,7 +219,7 @@ func TestViewHeightGrowsAndDarkThemeAndLinkClick(t *testing.T) {
 	if rect, ok := tt.Find("grow-editor"); !ok || rect.W != 480 {
 		t.Fatalf("editor bounds should span full container width including padding: ok=%v rect=%+v", ok, rect)
 	}
-	tt.ClickAt(4, 4)
+	tt.ClickAt(ui.Point{X: 4, Y: 4})
 	tt.Frame()
 
 	initialH := st.LastHeight
@@ -219,6 +231,7 @@ func TestViewHeightGrowsAndDarkThemeAndLinkClick(t *testing.T) {
 	tt.Key(ui.Shift, ui.KeyEnter)
 	typeRunes(tt, "line4")
 	tt.Frame()
+	tt.Frame()
 
 	if st.LastHeight <= initialH {
 		t.Fatalf("expected height to grow with lines: initial=%.1f current=%.1f", initialH, st.LastHeight)
@@ -229,35 +242,37 @@ func TestViewHeightGrowsAndDarkThemeAndLinkClick(t *testing.T) {
 	}
 
 	// 切换深色主题无报错渲染。
-	dark = true
+	pal.Set(theme.Compute(true, mygostyle.Hex("#339cff"), 0.5))
 	tt.Frame()
 	if img := tt.Image(); img == nil || img.Bounds().Dx() != 480 {
 		t.Fatalf("dark theme render failed")
 	}
 
 	// 普通单击链接不打开浏览器，按住 Cmd 单击链接才调用 OpenURL。
-	val = "[Plume](https://example.com)"
+	val.Set("[Plume](https://example.com)")
 	tt.Frame()
-	tt.ClickAt(24, 18)
+	tt.ClickAt(ui.Point{X: 24, Y: 18})
 	if opened := tt.OpenedURLs(); len(opened) != 0 {
 		t.Fatalf("plain click should not open URL, got %v", opened)
 	}
 	// 推进虚拟时钟，避免连续同点单击被识别为双击选词。
 	tt.Advance(time.Second)
-	tt.ClickAtWith(ui.Cmd, 24, 18)
+	tt.HoldModifiers(ui.Cmd)
+	tt.ClickAt(ui.Point{X: 24, Y: 18})
+	tt.HoldModifiers(0)
 	if opened := tt.OpenedURLs(); len(opened) != 1 || opened[0] != "https://example.com" {
 		t.Fatalf("Cmd+Click should open URL, got %v", opened)
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestViewBoldShiftEnterDoesNotBleedToNextLine(t *testing.T) {
 	var st State
-	val := ""
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	val := ui.NewSignal("")
+	pal := ui.NewSignal(theme.Compute(false, mygostyle.Hex("#339cff"), 0.5))
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		st.SyncExternal(&val)
-		View(c, &st, &val, p, Options{
+	tt := ui.NewTester(func() {
+		View(&st, val, pal, Options{
 			Key:       "bleed-test",
 			AutoFocus: true,
 			OnSubmit:  func(bool) {},
@@ -270,12 +285,13 @@ func TestViewBoldShiftEnterDoesNotBleedToNextLine(t *testing.T) {
 	tt.Frame()
 
 	want := "**bold**\n- plain item"
-	if val != want {
-		t.Fatalf("format bled into next line:\nwant: %q\ngot:  %q", want, val)
+	if got := val.Peek(); got != want {
+		t.Fatalf("format bled into next line:\nwant: %q\ngot:  %q", want, got)
 	}
+	assertCleanReactive(t, tt)
 }
 
-func countNonBackgroundPixels(img *image.RGBA, x0, y0, x1, y1 int, bg ui.Color) int {
+func countNonBackgroundPixels(img *image.RGBA, x0, y0, x1, y1 int, bg mygostyle.Color) int {
 	if img == nil {
 		return 0
 	}
@@ -329,20 +345,20 @@ func TestViewMultilineScrollClipsWithinBounds(t *testing.T) {
 		{name: "base_editor", padTop: 12, padRight: 0, padBottom: 12, padLeft: 0},
 	}
 
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, mygostyle.Hex("#339cff"), 0.5)
 	bg := p.Float
 	const topH = 40
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var st State
-			val := longPrompt
+			val := ui.NewSignal(longPrompt)
+			pal := ui.NewSignal(p)
 
-			tt := ui.NewTester(func(c *ui.Context) {
-				st.SyncExternal(&val)
-				ui.Column(c).Fill().Background(bg).Children(func() {
-					ui.Box(c.Key("top-guard")).FillWidth().Height(topH)
-					View(c, &st, &val, p, Options{
+			tt := ui.NewTester(func() {
+				ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(bg)).Children(func() {
+					ui.Box().Key("top-guard").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(topH))
+					View(&st, val, pal, Options{
 						Key:       "clip-test-" + tc.name,
 						Label:     "clip-editor",
 						MinLines:  2,
@@ -353,13 +369,13 @@ func TestViewMultilineScrollClipsWithinBounds(t *testing.T) {
 						PadLeft:   tc.padLeft,
 						OnSubmit:  func(bool) {},
 					})
-					ui.Box(c.Key("bottom-guard")).FillWidth().Grow(1)
+					ui.Box().Key("bottom-guard").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Grow(1))
 				})
 			}, 520, 320)
 
-			// 未传 Handle 时点击顶部留白区仍能聚焦编辑器。
+			// 未传 Ref 时点击顶部留白区仍能聚焦编辑器。
 			if tc.padTop > 0 {
-				tt.ClickAt(20, topH+tc.padTop/2)
+				tt.ClickAt(ui.Point{X: 20, Y: topH + tc.padTop/2})
 				tt.Frame()
 				if !tt.Focused("clip-editor") {
 					t.Fatalf("clicking top padding did not focus editor")
@@ -399,6 +415,7 @@ func TestViewMultilineScrollClipsWithinBounds(t *testing.T) {
 			if bottomOverflowAtStart > 0 {
 				t.Errorf("scrolled-to-start text overflowed below editor bounds (rect=%+v): %d leaked pixels", rect, bottomOverflowAtStart)
 			}
+			assertCleanReactive(t, tt)
 		})
 	}
 }

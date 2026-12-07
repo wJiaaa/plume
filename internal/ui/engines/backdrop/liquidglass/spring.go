@@ -6,7 +6,7 @@ package liquidglass
 import (
 	"math"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // SpringParams 定义阻尼谐振子角频率 omega（rad/s）与阻尼比 zeta。
@@ -141,7 +141,7 @@ func CosinePaletteRGB(t float64) [3]float32 {
 }
 
 // BrandBlue 返回参考站点确认态核心亮蓝 #3291FF。
-var BrandBlue = ui.RGB(50, 145, 255)
+var BrandBlue = style.RGB(50, 145, 255)
 
 // Clamp64 将浮点值钳制到 [lo, hi]。
 func Clamp64(v, lo, hi float64) float64 {
@@ -175,11 +175,7 @@ func Lerp32(a, b, t float32) float32 {
 	return a + (b-a)*t
 }
 
-// MixColor 在 sRGB 空间混合两种颜色。
-func MixColor(a, b ui.Color, t float32) ui.Color {
-	t = Clamp32(t, 0, 1)
-	mix8 := func(x, y uint8) uint8 {
-		return uint8(math.Round(float64(x) + (float64(y)-float64(x))*float64(t)))
-	}
-	return ui.Color{R: mix8(a.R, b.R), G: mix8(a.G, b.G), B: mix8(a.B, b.B), A: mix8(a.A, b.A)}
+// MixColor 在 sRGB 空间混合两种颜色，返回带 1.0 IsSet() 标记的 style.Color。
+func MixColor(a, b style.Color, t float32) style.Color {
+	return a.Mix(b, Clamp32(t, 0, 1))
 }

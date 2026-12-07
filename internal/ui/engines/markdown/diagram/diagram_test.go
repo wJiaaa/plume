@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -285,9 +286,9 @@ func TestMermaidCyclicFlowchartLimitsSubgraphAndCacheKey(t *testing.T) {
 	src := "flowchart TD\n  A --> B --> C"
 	p1 := theme.Compute(false, theme.AccentBlue, 0.5)
 	p2 := p1
-	p2.Ok = ui.Hex("#11aa22")
-	p2.Card = ui.Hex("#f5f0e8")
-	p2.Line = ui.Hex("#445566")
+	p2.Ok = style.Hex("#11aa22")
+	p2.Card = style.Hex("#f5f0e8")
+	p2.Line = style.Hex("#445566")
 	r1, err := RenderMermaid(src, p1)
 	if err != nil {
 		t.Fatalf("render p1 failed: %v", err)
@@ -298,5 +299,48 @@ func TestMermaidCyclicFlowchartLimitsSubgraphAndCacheKey(t *testing.T) {
 	}
 	if r1.RawSVG == r2.RawSVG {
 		t.Fatal("expected Mermaid cache key to distinguish Card/Line/Series[1..4] changes")
+	}
+}
+
+func TestDiagramRenderInMyGo1Tester(t *testing.T) {
+	ClearCaches()
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	mathRes, err := RenderMath(`\frac{a + b}{c^2 + d^2}`, true, 16)
+	if err != nil || mathRes.SVG == nil {
+		t.Fatalf("RenderMath failed: %v", err)
+	}
+	mermRes, err := RenderMermaid("flowchart LR\n  A[Start] --> B[End]", p)
+	if err != nil || mermRes.SVG == nil {
+		t.Fatalf("RenderMermaid failed: %v", err)
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(p.Shell), style.Gap(8), style.Padding(8)).Children(func() {
+			ui.Image(mathRes.SVG).Fit(ui.Contain).Style(style.Width(mathRes.Width), style.Height(mathRes.Height), style.TextColor(p.Ink))
+			ui.Box().Style(style.Width(mermRes.Width), style.Height(mermRes.Height)).Draw(func(painter *ui.Painter, r ui.Rect) {
+				painter.Image(mermRes.SVG, r, ui.Contain)
+				painter.Border(r, p.Line, 1, 6)
+			})
+		})
+	}, 420, 260)
+	tester.Frame()
+
+	img := tester.Image()
+	bg := img.RGBAAt(2, 2)
+	diffPixels := 0
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y += 2 {
+		for x := b.Min.X; x < b.Max.X; x += 2 {
+			if img.RGBAAt(x, y) != bg {
+				diffPixels++
+			}
+		}
+	}
+	if diffPixels < 20 {
+		t.Fatalf("期望 1.0 Tester 真渲染出 Math/Mermaid 非空像素，实际差异采样点=%d", diffPixels)
+	}
+	if len(tester.Untracked()) > 0 || len(tester.OwnedWrites()) > 0 || len(tester.StaticEffects()) > 0 {
+		t.Fatalf("diagram 1.0 渲染出现响应式违规: untracked=%v ownedWrites=%v static=%v",
+			tester.Untracked(), tester.OwnedWrites(), tester.StaticEffects())
 	}
 }

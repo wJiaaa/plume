@@ -72,8 +72,8 @@ func (s *State) InsertChipsAtCaret(chips []InlineChip, availW, fontSize, lineHei
 		e.Select(pos, pos)
 	})
 	doc.SetTypingAttributes(richtext.Attributes{})
-	s.chipsLayoutGen++
 	s.writeBackMarkdown(value)
+	s.bumpChips()
 }
 
 type chipEditOp struct {
@@ -166,14 +166,14 @@ func (s *State) SyncChipsInDoc(chips []InlineChip, removeMissing bool, availW, f
 			caret = max(0, min(caret, n))
 			e.Select(anchor, caret)
 		})
-		s.chipsLayoutGen++
 		s.writeBackMarkdown(value)
+		s.bumpChips()
 		return true
 	}
 
 	if visualChanged {
-		s.chipsLayoutGen++
 		s.writeBackMarkdown(value)
+		s.bumpChips()
 		return true
 	}
 	return false
@@ -226,6 +226,39 @@ func (s *State) writeBackMarkdown(value *string) {
 	s.LastSyncedMD = md
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
+	s.pruneDrawnChips()
+}
+
+func (s *State) upsertDrawnChip(id string, rect ui.Rect) {
+	for i := range s.drawnChips {
+		if s.drawnChips[i].ID == id {
+			s.drawnChips[i].Rect = rect
+			return
+		}
+	}
+	s.drawnChips = append(s.drawnChips, drawnChipRect{ID: id, Rect: rect})
+}
+
+func (s *State) pruneDrawnChips() {
+	if len(s.drawnChips) == 0 {
+		return
+	}
+	ids := s.PresentChipIDs()
+	if len(ids) == 0 {
+		s.drawnChips = s.drawnChips[:0]
+		return
+	}
+	keep := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		keep[id] = struct{}{}
+	}
+	out := s.drawnChips[:0]
+	for _, dc := range s.drawnChips {
+		if _, ok := keep[dc.ID]; ok {
+			out = append(out, dc)
+		}
+	}
+	s.drawnChips = out
 }
 
 func (s *State) hitChipAtWindowPoint(wx, wy float32) (string, ui.Rect, bool) {
@@ -292,7 +325,7 @@ func selectionHasChip(t richtext.Text) bool {
 }
 
 // handleChipCopyOrCut 当选区包含内联芯片时接管 copy/cut，确保外部粘贴保留【label】且不克隆重复的内部 ID。
-func handleChipCopyOrCut(doc *richtext.Document, svc ui.Services, isCut bool) bool {
+func handleChipCopyOrCut(doc *richtext.Document, c *ui.Context, isCut bool) bool {
 	if doc == nil {
 		return false
 	}
@@ -307,7 +340,7 @@ func handleChipCopyOrCut(doc *richtext.Document, svc ui.Services, isCut bool) bo
 	}
 	plain := chipAwarePlainText(slice)
 	md := SerializeMarkdown(slice)
-	svc.WriteClipboardData(transfer.New(transfer.NewItem(
+	c.Clipboard().SetData(transfer.New(transfer.NewItem(
 		transfer.Bytes(transfer.Text, []byte(plain)),
 		transfer.Bytes(transfer.Markdown, []byte(md)),
 	)))

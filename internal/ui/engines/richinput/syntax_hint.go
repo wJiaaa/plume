@@ -1,4 +1,4 @@
-// syntax_hint.go 实现光标所在段的只读 Markdown 原始标记提示与行内未转换语法标记柔和着色，
+// syntax_hint.go 实现富文本主题工厂 ComposerTheme、段落 Span 着色管线、光标所在段只读 Markdown 标记提示与浮标组件。
 // 全程不改写文档字节，100% 兼容中文 IME 组合态、附件芯片与 Shift+Enter 续标。
 package richinput
 
@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -156,13 +157,128 @@ func FindMarkdownSyntaxByteRanges(text string) []TokenSpan {
 }
 
 // buildActiveSyntaxBadge 在编辑器右下角以非侵入浮标显示光标所在段的 Markdown 原始标记提示。
-func buildActiveSyntaxBadge(c *ui.Context, key, hint string, p theme.Palette, padRight, padBottom float32) {
-	if hint == "" {
-		return
-	}
-	ui.Box(c.Key(key+"-md-hint")).Absolute().Right(max(float32(6), padRight-2)).Bottom(max(float32(2), padBottom-8)).
-		Padding(1, 6).Radius(p.RXS).Background(p.Card.Alpha(theme.Lerp(0.88, 0.80, p.DarkMix))).
-		Border(1, p.LineSoft).PassThrough().Children(func() {
-		ui.Text(c, hint).Font("monospace").FontSize(theme.FontMicro).TextColor(p.InkFaint).SingleLine().Unselectable()
+func buildActiveSyntaxBadge(key string, hintFn func() string, pal ui.Reader[theme.Palette], padRight, padBottom float32) {
+	ui.Box().Key(key+"-md-hint").Style(
+		s.Position(s.Absolute),
+		s.Right(max(float32(6), padRight-2)),
+		s.Bottom(max(float32(2), padBottom-8)),
+		s.Padding(1, 6),
+		s.BorderWidth(1),
+		s.Dynamic(func() s.Attr {
+			p := pal.Get()
+			return s.Of(
+				s.Radius(p.RXS),
+				s.Background(p.Card.Alpha(theme.Lerp(0.88, 0.80, p.DarkMix))),
+				s.BorderColor(p.LineSoft),
+			)
+		}),
+	).PassThrough(true).Children(func() {
+		ui.Text(hintFn).Style(
+			s.Font("monospace"),
+			s.FontSize(theme.FontMicro),
+			s.TextColor(func() s.Color { return pal.Get().InkFaint }),
+			s.SingleLine(true),
+		).Unselectable()
 	})
+}
+
+// ComposerTheme 根据全站语义色板与字号生成与旧版 composer.css 对齐的 richtext.Theme。
+// 明暗代码块底色通过连续 p.DarkMix + theme.Lerp 插值，严禁布尔硬切。
+func ComposerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontSize float32) *richtext.Theme {
+	if fontSize <= 0 {
+		fontSize = defaultFontSize
+	}
+	if codeFont == "" {
+		codeFont = "monospace"
+	}
+	codeSize := float32(0.90)
+	if codeFontSize > 0 {
+		codeSize = codeFontSize / fontSize
+	}
+	h1 := richtext.HeadingStyle{Size: (fontSize + 4) / fontSize, Weight: 600, Color: p.Ink, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
+	h2 := richtext.HeadingStyle{Size: (fontSize + 2) / fontSize, Weight: 600, Color: p.Ink, Top: 0.06, Bottom: 0.04, LineHeight: 1.3}
+	h3 := richtext.HeadingStyle{Size: 1.0, Weight: 600, Color: p.Ink, Top: 0.04, Bottom: 0.03, LineHeight: 1.3}
+	return &richtext.Theme{
+		Text:                p.Ink,
+		Muted:               p.InkFaint,
+		Link:                p.Accent,
+		Caret:               p.Ink,
+		Selection:           p.Accent.Alpha(0.22),
+		CodeFont:            codeFont,
+		CodeSize:            codeSize,
+		Code:                p.Ink,
+		CodeBackground:      p.CardHover,
+		CodeBlockBackground: p.Ink.Alpha(theme.Lerp(0.04, 0.05, p.DarkMix)),
+		CodeBlockRadius:     0.43,
+		CodeBlockPadding:    [2]float32{0.57, 0.28},
+		Headings:            [6]richtext.HeadingStyle{h1, h2, h3, h3, h3, h3},
+		Indent:              1.3,
+		Marker:              p.InkFaint,
+		Checkbox:            p.Accent,
+		Checkmark:           p.OnAccent,
+		QuoteBar:            p.Line,
+		QuoteText:           p.InkMuted,
+		QuoteBarWidth:       2,
+		ParagraphSpacing:    0,
+	}
+}
+
+func styleEditorSpans(c *ui.Context, doc *richtext.Document, composingSig *ui.Signal[bool], initPal, p theme.Palette, codeFont string, matcher TokenMatcher, paraIndex int, pStyle richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
+	if len(spans) == 0 {
+		syncIMEComposingFromEmptyDoc(c, composingSig, paraIndex, doc, "")
+		return spans
+	}
+	spans = normalizeChipObjectSpans(spans)
+	if pStyle.CodeBlock {
+		return spans
+	}
+	objText := string(richtext.ObjectReplacement)
+	for i := range spans {
+		rs := s.Resolve(spans[i].Style)
+		col := rs.TextColor()
+		bg := rs.Background()
+		var extras []s.Attr
+		switch {
+		case rs.Strikethrough() && (!col.IsSet() || col == initPal.Ink):
+			extras = append(extras, s.TextColor(p.InkMuted))
+		case !col.IsSet() && spans[i].Text != objText:
+			if pStyle.Quote {
+				extras = append(extras, s.TextColor(p.InkMuted))
+			} else {
+				extras = append(extras, s.TextColor(p.Ink))
+			}
+		case col == initPal.Accent && p.Accent != initPal.Accent:
+			extras = append(extras, s.TextColor(p.Accent))
+		case col == initPal.Ink && p.Ink != initPal.Ink && spans[i].Text != objText:
+			extras = append(extras, s.TextColor(p.Ink))
+		case col == initPal.InkMuted && p.InkMuted != initPal.InkMuted:
+			extras = append(extras, s.TextColor(p.InkMuted))
+		}
+		if bg == initPal.CardHover && p.CardHover != initPal.CardHover {
+			extras = append(extras, s.Background(p.CardHover))
+		}
+		if len(extras) > 0 {
+			spans[i].Style = s.Of(append([]s.Attr{spans[i].Style}, extras...)...)
+		}
+	}
+	var sb strings.Builder
+	for _, sp := range spans {
+		sb.WriteString(sp.Text)
+	}
+	text := sb.String()
+	syncIMEComposingFromEmptyDoc(c, composingSig, paraIndex, doc, text)
+	if text == "" {
+		return spans
+	}
+	var tokens []TokenSpan
+	if matcher != nil {
+		tokens = append(tokens, matcher(paraIndex, pStyle, text)...)
+	}
+	tokens = append(tokens, FindMentionByteRanges(text)...)
+	tokens = append(tokens, FindURLByteRanges(text)...)
+	tokens = append(tokens, FindMarkdownSyntaxByteRanges(text)...)
+	if len(tokens) == 0 {
+		return spans
+	}
+	return ApplyTokenSpans(spans, tokens, codeFont, p)
 }

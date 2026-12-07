@@ -24,14 +24,46 @@ type State struct {
 	drawnChips      []drawnChipRect
 	hoveredChipID   string
 	contextChipID   string
-	wrapHandle      ui.Handle
-	editorHandle    ui.Handle
+	wrapEl          ui.Element
+	editorEl        ui.Element
 	chipVisuals     map[string]*chipVisual
 	chipAttachments map[string]*richtext.Attachment
 	chipsLayoutGen  int
+	chipsRev        *ui.Signal[int]
 	lastAvailW      float32
 	lastFontSize    float32
 	lastLineHeight  float32
+}
+
+func (s *State) ensureSignals() {
+	if s != nil && s.chipsRev == nil {
+		s.chipsRev = ui.NewSignal(s.chipsLayoutGen)
+	}
+}
+
+func (s *State) bumpChips() {
+	if s == nil {
+		return
+	}
+	s.chipsLayoutGen++
+	if s.chipsRev != nil {
+		s.chipsRev.Set(s.chipsLayoutGen)
+	}
+}
+
+func (s *State) chipsVersion() int {
+	if s == nil || s.chipsRev == nil {
+		return 0
+	}
+	return s.chipsRev.Get()
+}
+
+// Editor 返回当前挂载的底层 richtext 编辑器元素（未挂载时 Valid() 为 false）。
+func (s *State) Editor() ui.Element {
+	if s == nil {
+		return ui.Element{}
+	}
+	return s.editorEl
 }
 
 // EnsureDoc 懒初始化并返回非 nil 的底层 richtext.Document。
@@ -99,6 +131,7 @@ func (s *State) SetMarkdownWithChips(md string, value *string, chips []InlineChi
 	s.LastSyncedMD = md
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
+	s.pruneDrawnChips()
 }
 
 // ReplaceMarkdown 将当前文档作为单步可撤销编辑替换为 md 解析出的富文本，光标落于末尾并同步写回 value。
@@ -132,6 +165,7 @@ func (s *State) ReplaceMarkdownWithChips(md string, value *string, chips []Inlin
 	s.LastSyncedMD = md
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
+	s.pruneDrawnChips()
 }
 
 func (s *State) rememberChipMetrics(availW, fontSize, lineHeight float32) {
@@ -178,6 +212,7 @@ func (s *State) ReplacePlainRange(startRune, endRune int, replacement string, cu
 	s.LastSyncedMD = md
 	s.LastDocVersion = doc.Version()
 	s.initialized = true
+	s.pruneDrawnChips()
 }
 
 // PlainText 返回文档去除全部富文本属性后的纯文本内容。

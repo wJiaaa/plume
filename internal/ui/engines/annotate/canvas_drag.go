@@ -4,9 +4,158 @@ package annotate
 
 import (
 	"math"
+	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func (st *CanvasState) ensureSignals() {
+	if st == nil {
+		return
+	}
+	if st.textDraftSig == nil {
+		st.textDraftSig = ui.NewSignal(st.TextDraft)
+	}
+	if st.textFocusSig == nil {
+		st.textFocusSig = ui.NewSignal(false)
+	}
+	if st.uiRev == nil {
+		st.uiRev = ui.NewSignal(uint64(0))
+	}
+	if st.hoverRev == nil {
+		st.hoverRev = ui.NewSignal(uint64(0))
+	}
+}
+
+func (st *CanvasState) rev() uint64 {
+	if st == nil || st.uiRev == nil {
+		return 0
+	}
+	return st.uiRev.Get()
+}
+
+func (st *CanvasState) bump() {
+	if st != nil && st.uiRev != nil {
+		st.uiRev.Set(st.uiRev.Peek() + 1)
+	}
+}
+
+func (st *CanvasState) bumpHover() {
+	if st != nil && st.hoverRev != nil {
+		st.hoverRev.Set(st.hoverRev.Peek() + 1)
+	}
+}
+
+func (st *CanvasState) syncDraftSig() {
+	if st != nil && st.textDraftSig != nil && st.textDraftSig.Peek() != st.TextDraft {
+		st.textDraftSig.Set(st.TextDraft)
+	}
+}
+
+// TextFocused 报告当前行内文字编辑框是否持有键盘焦点（无副作用，可在 Draw 或快捷键回调中安全调用）。
+func (st *CanvasState) TextFocused() bool {
+	if st == nil || st.EditingTextID == 0 {
+		return false
+	}
+	if st.textFocusSig != nil && st.textFocusSig.Peek() {
+		return true
+	}
+	return st.TextEl.Valid() && ui.Untrack(st.TextEl.Focused)
+}
+
+// FocusText 请求将键盘焦点切入当前行内文字编辑框。
+func (st *CanvasState) FocusText() {
+	if st == nil {
+		return
+	}
+	st.PendingTextFocus = true
+	if st.textFocusSig != nil {
+		st.textFocusSig.Set(true)
+	}
+	if st.TextEl.Valid() {
+		st.TextEl.Focus()
+	}
+}
+
+// BlurText 取消行内文字编辑框的键盘焦点。
+func (st *CanvasState) BlurText() {
+	if st == nil {
+		return
+	}
+	st.PendingTextFocus = false
+	if st.textFocusSig != nil {
+		st.textFocusSig.Set(false)
+	}
+}
+
+// SyncTextSelection 将画布文本草稿与当前选中的 ToolText 项保持双向同步（Undo 后自动刷新 TextDraft）。
+func (st *CanvasState) SyncTextSelection(doc *Document) *Item {
+	if st == nil || doc == nil {
+		return nil
+	}
+	sel := doc.FindItem(doc.SelectedID)
+	if sel == nil || sel.Kind != ToolText {
+		changed := st.EditingTextID != 0 || st.TextSynced != ""
+		st.EditingTextID = 0
+		st.TextSynced = ""
+		st.TextUndoPushed = false
+		st.PendingTextFocus = false
+		if st.textFocusSig != nil && st.textFocusSig.Peek() {
+			st.textFocusSig.Set(false)
+		}
+		if changed {
+			st.bump()
+		}
+		return nil
+	}
+	if st.EditingTextID != sel.ID || sel.Text != st.TextSynced {
+		st.EditingTextID = sel.ID
+		st.TextDraft = sel.Text
+		st.TextSynced = sel.Text
+		st.TextUndoPushed = false
+		st.syncDraftSig()
+		st.bump()
+	}
+	return sel
+}
+
+// ApplyTextDraftChange 将用户输入的文本变化压入撤销栈（每次编辑会话首次变更入栈）并写入模型。
+func (st *CanvasState) ApplyTextDraftChange(doc *Document, sel *Item) {
+	if st == nil || doc == nil || sel == nil || st.TextDraft == sel.Text {
+		return
+	}
+	if !st.TextUndoPushed {
+		doc.PushUndo()
+		st.TextUndoPushed = true
+	}
+	sel.Text = st.TextDraft
+	st.TextSynced = st.TextDraft
+	st.syncDraftSig()
+	doc.Notify()
+}
+
+// FlushText 提交当前编辑中的文字项（空白文字自动删除），用于导出前或按 Esc/⌘Enter 提交。
+func (st *CanvasState) FlushText(doc *Document) bool {
+	if st == nil || doc == nil || st.EditingTextID == 0 {
+		return false
+	}
+	sel := doc.FindItem(st.EditingTextID)
+	if sel == nil || sel.Kind != ToolText {
+		st.EditingTextID = 0
+		st.TextSynced = ""
+		st.TextUndoPushed = false
+		st.bump()
+		return false
+	}
+	st.ApplyTextDraftChange(doc, sel)
+	if strings.TrimSpace(sel.Text) == "" {
+		doc.DeleteItem(sel.ID)
+	}
+	st.TextUndoPushed = false
+	st.bump()
+	return true
+}
 
 // ResetDrag 强制清空瞬态拖拽与草稿状态（用于 !held 与 PressCanceled 兜底防卡死）。
 func (s *CanvasState) ResetDrag() {
@@ -41,30 +190,30 @@ func (s *CanvasState) CancelDrag(doc *Document) {
 	s.ResetDrag()
 }
 
-func resolveCanvasCursor(doc *Document, st *CanvasState, hitRadius float64) ui.Cursor {
+func resolveCanvasCursor(doc *Document, st *CanvasState, hitRadius float64) style.CursorShape {
 	if st.Dragging && st.DragMode == dragEdit {
-		return ui.CursorGrabbing
+		return style.CursorGrabbing
 	}
 	if st.HasHover {
 		if id, h := doc.HitTest(st.HoverPt.X, st.HoverPt.Y, hitRadius); id != 0 {
 			if h == HandleTextRight {
-				return ui.CursorResizeEW
+				return style.CursorResizeEW
 			}
 			if h != HandleMove {
-				return ui.CursorResizeNWSE
+				return style.CursorResizeNWSE
 			}
 			if !isPaintTool(doc.ActiveTool) || id == doc.SelectedID {
-				return ui.CursorMove
+				return style.CursorMove
 			}
 		}
 	}
 	switch doc.ActiveTool {
 	case ToolText:
-		return ui.CursorText
+		return style.CursorText
 	case ToolStep:
-		return ui.CursorCopy
+		return style.CursorCopy
 	default:
-		return ui.CursorCrosshair
+		return style.CursorCrosshair
 	}
 }
 
@@ -92,6 +241,7 @@ func (s *CanvasState) beginDrag(doc *Document, imgPt Point, hitRadius float64, t
 	canPick := id != 0 && (h != HandleMove || !isPaintTool(doc.ActiveTool) || id == doc.SelectedID)
 	if canPick {
 		doc.SelectedID = id
+		doc.Notify()
 		if found := doc.FindItem(id); found != nil {
 			s.DragMode = dragEdit
 			s.DragItemID = id
@@ -142,6 +292,7 @@ func (s *CanvasState) finishDrag(doc *Document, hitRadius float64) {
 	case dragCreate:
 		if !s.DragMoved && s.TapCandidateID != 0 {
 			doc.SelectedID = s.TapCandidateID
+			doc.Notify()
 		} else if s.Draft != nil {
 			commitDraftItem(doc, s)
 		}
@@ -157,6 +308,7 @@ func (s *CanvasState) finishDrag(doc *Document, hitRadius float64) {
 						for idx, id := range stack {
 							if id == sel.ID {
 								doc.SelectedID = stack[(idx+1)%len(stack)]
+								doc.Notify()
 								break
 							}
 						}
@@ -231,10 +383,12 @@ func commitDraftItem(doc *Document, st *CanvasState) {
 		st.TextDraft = added.Text
 		st.TextSynced = added.Text
 		st.PendingTextFocus = true
+		st.syncDraftSig()
 	case ToolPen, ToolMosaic:
 		if len(draft.Points) > 0 {
 			doc.AddItem(*draft)
 			doc.SelectedID = 0
+			doc.Notify()
 		}
 	default:
 		if math.Hypot(draft.End.X-draft.Start.X, draft.End.Y-draft.Start.Y) >= 4 {

@@ -9,18 +9,18 @@ import (
 )
 
 func TestGhostSuggestionDisplayAndTabAccept(t *testing.T) {
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
 	st := &State{}
-	val := ""
-	var handle ui.Handle
+	val := ui.NewSignal("")
+	var ed ui.Element
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, st, &val, p, Options{
+	tt := ui.NewTester(func() {
+		View(st, val, pal, Options{
 			Key:             "ghost-test",
 			Placeholder:     "默认占位",
-			GhostSuggestion: "运行测试并汇报差异",
+			GhostSuggestion: func() string { return "运行测试并汇报差异" },
 			GhostHint:       "Tab 填入",
-			Handle:          &handle,
+			Ref:             &ed,
 			AutoFocus:       true,
 			PadTop:          12,
 			PadLeft:         16,
@@ -38,12 +38,13 @@ func TestGhostSuggestionDisplayAndTabAccept(t *testing.T) {
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
 
-	if val != "运行测试并汇报差异" {
-		t.Fatalf("after Tab val=%q, want %q", val, "运行测试并汇报差异")
+	if got := val.Peek(); got != "运行测试并汇报差异" {
+		t.Fatalf("after Tab val=%q, want %q", got, "运行测试并汇报差异")
 	}
 	if tt.HasText("Tab 填入") {
 		t.Fatalf("ghost hint should disappear once filled, texts=%q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestActiveMarkdownSyntaxHintPreservesChineseIME(t *testing.T) {
@@ -83,18 +84,18 @@ func TestActiveMarkdownSyntaxHintPreservesChineseIME(t *testing.T) {
 
 func TestGhostSuggestionHiddenAndTabIgnoredDuringIMEComposition(t *testing.T) {
 	// L3-10: IME 组字（preedit）期间必须隐藏幽灵提示且忽略 Tab 接受建议
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
 	st := &State{}
-	val := ""
-	var handle ui.Handle
+	val := ui.NewSignal("")
+	var ed ui.Element
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, st, &val, p, Options{
+	tt := ui.NewTester(func() {
+		View(st, val, pal, Options{
 			Key:             "ghost-ime-test",
 			Placeholder:     "默认占位",
-			GhostSuggestion: "后续建议内容",
+			GhostSuggestion: func() string { return "后续建议内容" },
 			GhostHint:       "Tab 填入",
-			Handle:          &handle,
+			Ref:             &ed,
 			AutoFocus:       true,
 			PadTop:          12,
 			PadLeft:         16,
@@ -117,8 +118,8 @@ func TestGhostSuggestionHiddenAndTabIgnoredDuringIMEComposition(t *testing.T) {
 	// 组字期间按 Tab 不得吞掉输入并填入建议
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if val != "" {
-		t.Fatalf("Tab during IME composition must not accept ghost suggestion, got val=%q", val)
+	if got := val.Peek(); got != "" {
+		t.Fatalf("Tab during IME composition must not accept ghost suggestion, got val=%q", got)
 	}
 
 	// 退出预编辑态后幽灵提示恢复可见
@@ -127,4 +128,5 @@ func TestGhostSuggestionHiddenAndTabIgnoredDuringIMEComposition(t *testing.T) {
 	if !tt.HasText("后续建议内容") {
 		t.Fatalf("ghost suggestion should reappear after IME composition ends, got %q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
 }

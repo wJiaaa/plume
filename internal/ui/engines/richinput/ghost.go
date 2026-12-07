@@ -1,51 +1,92 @@
-// ghost.go 实现输入框空态下的 :followup 灰字幽灵建议层与 Tab 一键填入逻辑。
+// ghost.go 实现输入框空态下的幽灵建议层、占位符兜底、选项访问器以及外层指针/IME/键盘交互分发。
 package richinput
 
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/ui/tokens/theme"
 )
 
-func canShowGhostSuggestion(doc *richtext.Document, value *string, opts Options, composing bool) bool {
+func canShowGhostSuggestion(doc *richtext.Document, value *ui.Signal[string], opts Options, composing bool) bool {
 	if composing {
 		return false
 	}
-	if strings.TrimSpace(opts.GhostSuggestion) == "" {
+	if strings.TrimSpace(opts.ghostSuggestion()) == "" {
 		return false
 	}
-	if value != nil && *value != "" {
+	if value != nil && value.Get() != "" {
 		return false
 	}
 	return doc == nil || doc.Text().Len() == 0
 }
 
-func buildGhostSuggestionOverlay(c *ui.Context, key string, p theme.Palette, opts Options, fontSize, lineHeight float32) {
-	sug := strings.TrimSpace(opts.GhostSuggestion)
-	if sug == "" {
-		return
+func canShowGhostOrPlaceholder(doc *richtext.Document, value *ui.Signal[string], opts Options, composing bool) bool {
+	if composing {
+		return false
 	}
+	if value != nil && value.Get() != "" {
+		return false
+	}
+	if doc != nil && doc.Text().Len() != 0 {
+		return false
+	}
+	if strings.TrimSpace(opts.ghostSuggestion()) != "" {
+		return true
+	}
+	return opts.GhostSuggestion != nil && strings.TrimSpace(opts.Placeholder) != ""
+}
+
+func buildGhostSuggestionOverlay(key string, pal ui.Reader[theme.Palette], opts Options, fontSize, lineHeight float32) {
 	hint := strings.TrimSpace(opts.GhostHint)
 	if hint == "" {
 		hint = "Tab"
 	}
-	row := ui.Row(c.Key(key + "-ghost")).Absolute().Top(opts.PadTop).Left(opts.PadLeft).Right(opts.PadRight).
-		AlignItems(ui.Center).Gap(theme.Space8).PassThrough()
+	hasGhost := func() bool { return strings.TrimSpace(opts.ghostSuggestion()) != "" }
+	row := ui.Row().Key(key+"-ghost").Style(
+		s.Position(s.Absolute),
+		s.Top(opts.PadTop), s.Left(opts.PadLeft), s.Right(opts.PadRight),
+		s.Align(s.Center), s.Gap(theme.Space8),
+	).PassThrough(true)
 	row.Children(func() {
-		ui.Text(c, sug).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.InkFaint).
-			SingleLine().Shrink(1).MinWidth(0).Unselectable()
-		ui.Box(c).Height(18).Padding(0, 5).Radius(p.RXS).Border(1, p.LineSoft).
-			Background(p.Card.Alpha(theme.Lerp(0.65, 0.55, p.DarkMix))).Center().Shrink(0).Children(func() {
-			ui.Text(c, hint).FontSize(theme.FontMicro).TextColor(p.InkFaint).SingleLine().Unselectable()
+		ui.Text(func() string {
+			if sug := strings.TrimSpace(opts.ghostSuggestion()); sug != "" {
+				return sug
+			}
+			return opts.Placeholder
+		}).Style(
+			s.FontSize(fontSize), s.LineHeight(lineHeight),
+			s.TextColor(func() s.Color { return pal.Get().InkFaint }),
+			s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+		).Unselectable()
+		ui.Show(hasGhost, func() {
+			ui.Box().Style(
+				s.Height(18), s.Padding(0, 5), s.BorderWidth(1),
+				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Dynamic(func() s.Attr {
+					p := pal.Get()
+					return s.Of(
+						s.Radius(p.RXS),
+						s.BorderColor(p.LineSoft),
+						s.Background(p.Card.Alpha(theme.Lerp(0.65, 0.55, p.DarkMix))),
+					)
+				}),
+			).Children(func() {
+				ui.Text(hint).Style(
+					s.FontSize(theme.FontMicro),
+					s.TextColor(func() s.Color { return pal.Get().InkFaint }),
+					s.SingleLine(true),
+				).Unselectable()
+			})
 		})
 	})
 }
 
-func acceptGhostSuggestion(st *State, value *string, opts Options, availW, fontSize, lineHeight float32) bool {
-	sug := strings.TrimSpace(opts.GhostSuggestion)
+func acceptGhostSuggestion(st *State, value *ui.Signal[string], opts Options, availW, fontSize, lineHeight float32) bool {
+	sug := strings.TrimSpace(opts.ghostSuggestion())
 	if sug == "" {
 		return false
 	}
@@ -53,32 +94,162 @@ func acceptGhostSuggestion(st *State, value *string, opts Options, availW, fontS
 		opts.OnAcceptGhost(sug)
 		return true
 	}
-	st.ReplaceMarkdownWithChips(sug, value, opts.Chips, availW, fontSize, lineHeight)
+	var out string
+	st.ReplaceMarkdownWithChips(sug, &out, opts.chips(), availW, fontSize, lineHeight)
 	st.SetCaretEnd()
+	if value != nil && value.Peek() != out {
+		value.Set(out)
+	}
 	return true
 }
 
-func updateIMEComposingFromEvent(mod *pointerModState, ev ui.InputEvent, svc ui.Services) {
+func updateIMEComposingFromEvent(composingSig *ui.Signal[bool], ev ui.InputEvent) {
 	switch ev.Kind {
 	case ui.InputCompose:
-		if next := ev.Text != ""; mod.composing != next {
-			mod.composing = next
-			svc.Invalidate()
+		next := ev.Text != ""
+		if composingSig.Peek() != next {
+			composingSig.Set(next)
 		}
 	case ui.InputText:
-		if mod.composing {
-			mod.composing = false
-			svc.Invalidate()
+		if composingSig.Peek() {
+			composingSig.Set(false)
 		}
 	}
 }
 
-func syncIMEComposingFromEmptyDoc(mod *pointerModState, paraIndex int, doc *richtext.Document, text string, svc ui.Services) {
-	if paraIndex != 0 || doc.Text().Len() != 0 {
+func syncIMEComposingFromEmptyDoc(c *ui.Context, composingSig *ui.Signal[bool], paraIndex int, doc *richtext.Document, text string) {
+	if paraIndex != 0 || ui.Untrack(func() int { return doc.Text().Len() }) != 0 {
 		return
 	}
-	if next := text != ""; mod.composing != next {
-		mod.composing = next
-		svc.Invalidate()
+	next := text != ""
+	if composingSig.Peek() != next {
+		c.Post(func() {
+			if composingSig.Peek() != next {
+				composingSig.Set(next)
+			}
+		})
 	}
+}
+
+func (o Options) tokensVersion() int {
+	if o.TokensVersion != nil {
+		return o.TokensVersion()
+	}
+	return 0
+}
+
+func (o Options) chips() []InlineChip {
+	if o.Chips != nil {
+		return o.Chips()
+	}
+	return nil
+}
+
+func (o Options) chipsVersion() int {
+	if o.ChipsVersion != nil {
+		return o.ChipsVersion()
+	}
+	return 0
+}
+
+func (o Options) ghostSuggestion() string {
+	if o.GhostSuggestion != nil {
+		return o.GhostSuggestion()
+	}
+	return ""
+}
+
+func (o Options) maxHeight(minH, lineMaxH float32) float32 {
+	mh := o.MaxHeight
+	if o.MaxHeightFunc != nil {
+		mh = o.MaxHeightFunc()
+	}
+	if mh > 0 {
+		return max(minH, min(lineMaxH, mh))
+	}
+	return lineMaxH
+}
+
+func wireWrapInteractions(st *State, wrap ui.Element, ed *ui.Element, composingSig *ui.Signal[bool], hoverChipRev *ui.Signal[int], modsDown, modsUp *ui.Modifiers) {
+	wrap.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			*modsDown, *modsUp = ev.Mods, ev.Mods
+			if ev.Button == 1 {
+				wb := wrap.Bounds()
+				if id, _, ok := st.hitChipAtWindowPoint(wb.X+ev.X, wb.Y+ev.Y); ok {
+					st.contextChipID = id
+				} else {
+					st.contextChipID = ""
+				}
+			}
+		case ui.InputPointerUp:
+			*modsUp = ev.Mods
+		case ui.InputCompose, ui.InputText:
+			updateIMEComposingFromEvent(composingSig, ev)
+		}
+	})
+	wrap.OnPointerMove(func(x, y float32) {
+		wb := wrap.Bounds()
+		nextHover := ""
+		if id, _, ok := st.hitChipAtWindowPoint(wb.X+x, wb.Y+y); ok {
+			nextHover = id
+		}
+		if nextHover != st.hoveredChipID {
+			st.hoveredChipID = nextHover
+			hoverChipRev.Set(hoverChipRev.Peek() + 1)
+		}
+	})
+	wrap.OnHover(func(in bool) {
+		if !in && st.hoveredChipID != "" {
+			st.hoveredChipID = ""
+			hoverChipRev.Set(hoverChipRev.Peek() + 1)
+		}
+	})
+	wrap.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ed.Valid() && !ui.Untrack(ed.Focused) {
+			ed.Focus()
+		}
+	})
+}
+
+func handleEditorKey(
+	c *ui.Context,
+	st *State,
+	doc *richtext.Document,
+	value *ui.Signal[string],
+	composingSig *ui.Signal[bool],
+	opts Options,
+	currentAvailW func() float32,
+	fontSize, lineHeight float32,
+	syncDocToValue func(),
+	k ui.Key,
+	mods ui.Modifiers,
+) bool {
+	if opts.OnKey != nil && opts.OnKey(k, mods) {
+		return true
+	}
+	if k == ui.KeyTab && mods == 0 && !composingSig.Peek() &&
+		ui.Untrack(func() bool { return canShowGhostSuggestion(doc, value, opts, false) }) {
+		return acceptGhostSuggestion(st, value, opts, currentAvailW(), fontSize, lineHeight)
+	}
+	if (k == ui.KeyC || k == ui.KeyX) && mods == ui.Cmd && handleChipCopyOrCut(doc, c, k == ui.KeyX) {
+		syncDocToValue()
+		return true
+	}
+	if k == ui.KeyV && mods == ui.Cmd && opts.OnPasteImage != nil && opts.OnPasteImage() {
+		return true
+	}
+	if k == ui.KeyEnter && (mods == 0 || mods == ui.Cmd) && opts.OnSubmit != nil {
+		syncDocToValue()
+		opts.OnSubmit(mods == ui.Cmd)
+		return true
+	}
+	if k == ui.KeyEnter && mods == ui.Shift {
+		if handleShiftEnter(doc) {
+			syncDocToValue()
+			return true
+		}
+	}
+	return false
 }

@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -135,15 +136,24 @@ func TestAnnotateCanvasAndToolbarRender(t *testing.T) {
 	doc := NewDocument(120, 90)
 	doc.AddItem(Item{Kind: ToolArrow, Start: Point{10, 10}, End: Point{80, 60}})
 	st := &CanvasState{}
-	p := theme.Compute(true, ui.RGB(59, 130, 246), 0.6)
+	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("root")).Fill().Gap(8).Children(func() {
-			BuildToolbar(c, "ann-tb", doc, p, ToolbarLabels{})
-			BuildCanvas(c, "ann-cv", bmp, doc, st, p, "Type...")
+	tester := ui.NewTester(func() {
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+			BuildToolbar("ann-tb", doc, p, ToolbarLabels{})
+			BuildCanvas("ann-cv", bmp, doc, st, p, "Type...")
 		})
 	}, 640, 480)
 	tester.Frame()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("owned writes: %v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
 }
 
 func TestAnnotateMoveClampNoSquashUndoCancelAndTextSync(t *testing.T) {
@@ -259,9 +269,9 @@ func TestAnnotateCJKExportAndPreviewText(t *testing.T) {
 	pDoc.AddItem(Item{Kind: ToolText, Color: PresetColors[3], FontSize: 18, Start: Point{70, 20}, Text: "预览中文", TextWidth: 80})
 	pDoc.SelectedID = 0 // 非选中态触发 painter.Text 预览渲染
 	st := &CanvasState{}
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		BuildCanvas(c, "ann-preview-cjk", bmp, pDoc, st, p, "输入")
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
+	tester := ui.NewTester(func() {
+		BuildCanvas("ann-preview-cjk", bmp, pDoc, st, p, "输入")
 	}, 320, 200)
 	tester.Frame()
 
@@ -269,10 +279,19 @@ func TestAnnotateCJKExportAndPreviewText(t *testing.T) {
 	undoCount := len(pDoc.undoStack)
 	st.ResetDrag()
 	// 验证点击步骤圆心（在 320x200 中 160x80 Contain 映射后 scale=2, 40*2=80, y=20+40*2=100）
-	tester.ClickAt(80, 100)
+	tester.ClickAt(ui.Point{X: 80, Y: 100})
 	tester.Frame()
 	if len(pDoc.undoStack) != undoCount {
 		t.Fatalf("0px click select must not push undo snapshot: before=%d after=%d", undoCount, len(pDoc.undoStack))
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("owned writes: %v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
 	}
 }
 
@@ -341,16 +360,16 @@ func TestAnnotateRedoWeightsBrushMosaicShiftAndDynamicSteps(t *testing.T) {
 	// 4. 实时预览与属性气泡（上/下方向）真渲染无 panic
 	st := &CanvasState{}
 	bmp := ui.NewBitmap(src)
-	pal := theme.Compute(true, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 	doc.SetActiveTool(ToolText)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c.Key("root")).Fill().Children(func() {
-			BuildCanvasWithOptions(c, "cv", bmp, doc, st, pal, "输入", CanvasOptions{
+	tester := ui.NewTester(func() {
+		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildCanvasWithOptions("cv", bmp, doc, st, pal, "输入", CanvasOptions{
 				SrcImg:     src,
 				ShowMosaic: true,
 			})
-			ui.Box(c.Key("tb-wrap")).Absolute().Left(20).Top(80).Children(func() {
-				BuildFloatingToolbar(c, "tb", doc, pal, ToolbarConfig{
+			ui.Box().Key("tb-wrap").Style(s.Position(s.Absolute), s.Left(20), s.Top(80)).Children(func() {
+				BuildFloatingToolbar("tb", doc, pal, ToolbarConfig{
 					BubbleSide: BubbleBelow,
 					ViewportW:  800,
 					BarLeft:    20,
@@ -363,4 +382,90 @@ func TestAnnotateRedoWeightsBrushMosaicShiftAndDynamicSteps(t *testing.T) {
 		})
 	}, 800, 480)
 	tester.Frame()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("owned writes: %v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+}
+
+func TestAnnotateRetainedInteractions(t *testing.T) {
+	src := makeCheckeredImage(200, 160)
+	bmp := ui.NewBitmap(src)
+	doc := NewDocument(200, 160)
+	st := &CanvasState{}
+	pal := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
+	dragEvents := 0
+	var lastDragDX float32
+
+	tester := ui.NewTester(func() {
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+			BuildFloatingToolbar("tb", doc, pal, ToolbarConfig{
+				BubbleSide: BubbleBelow,
+				ViewportW:  800,
+				BarLeft:    0,
+				OnBarDrag: func(dx, dy float32, held, canceled bool) {
+					dragEvents++
+					lastDragDX += dx
+				},
+			})
+			BuildCanvas("cv", bmp, doc, st, pal, "输入标注")
+		})
+	}, 800, 520)
+	tester.Frame()
+
+	// 1. 点击工具栏切换为矩形工具，再在画布上拖拽创建一个矩形
+	if err := tester.Click("Rect"); err != nil {
+		t.Fatalf("click Rect tool failed: %v", err)
+	}
+	if doc.ActiveTool != ToolRect {
+		t.Fatalf("expected active tool ToolRect, got %q", doc.ActiveTool)
+	}
+	tester.Press(ui.Point{X: 250, Y: 200}, 0)
+	tester.MoveTo(ui.Point{X: 350, Y: 280})
+	tester.Release(ui.Point{X: 350, Y: 280})
+	tester.Frame()
+	if len(doc.Items) != 1 || doc.Items[0].Kind != ToolRect {
+		t.Fatalf("expected 1 rect item after drag, got %+v", doc.Items)
+	}
+
+	// 2. 切换为文字工具，点击画布创建文字项并自动聚焦输入，⌘Enter 提交
+	if err := tester.Click("Text"); err != nil {
+		t.Fatalf("click Text tool failed: %v", err)
+	}
+	tester.ClickAt(ui.Point{X: 420, Y: 260})
+	tester.Frame()
+	if st.EditingTextID == 0 || !st.TextFocused() {
+		t.Fatalf("expected new text item focused: editing=%d focused=%v", st.EditingTextID, st.TextFocused())
+	}
+	tester.Type("标注OK")
+	tester.Frame()
+	if sel := doc.FindItem(st.EditingTextID); sel == nil || sel.Text != "标注OK" {
+		t.Fatalf("expected text draft synced to doc, got %+v", sel)
+	}
+	tester.Key(ui.Cmd, ui.KeyEnter)
+	tester.Frame()
+	if st.TextFocused() {
+		t.Fatal("expected Cmd+Enter to blur inline text editor")
+	}
+
+	// 3. 点击撤销按钮验证工具栏响应式交互
+	if err := tester.Click("Undo"); err != nil {
+		t.Fatalf("click Undo failed: %v", err)
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("owned writes: %v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+	_ = dragEvents
+	_ = lastDragDX
 }

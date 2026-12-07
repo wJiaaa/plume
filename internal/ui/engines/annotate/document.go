@@ -4,6 +4,8 @@ package annotate
 import (
 	"image/color"
 	"math"
+
+	"github.com/egoist/mygo/ui"
 )
 
 const maxUndoSnapshots = 100
@@ -30,6 +32,8 @@ type Document struct {
 
 	undoStack [][]Item
 	redoStack [][]Item
+
+	rev *ui.Signal[uint64]
 }
 
 // NewDocument 针对指定原图像素尺寸创建全新标注文档（Unit=1.0，默认画笔工具）。
@@ -56,7 +60,39 @@ func NewDocumentWithUnit(width, height int, unit float64) *Document {
 		MosaicBrush: MosaicBrushForWeight(w, u),
 		NextID:      1,
 		NextStep:    1,
+		rev:         ui.NewSignal(uint64(0)),
 	}
+}
+
+func (d *Document) ensureRev() {
+	if d != nil && d.rev == nil {
+		d.rev = ui.NewSignal(uint64(0))
+	}
+}
+
+// Rev 返回文档当前响应式修订号并订阅变更（用于 Retained 视图绑定与重绘 Effect）。
+func (d *Document) Rev() uint64 {
+	if d == nil || d.rev == nil {
+		return 0
+	}
+	return d.rev.Get()
+}
+
+// Notify 递增文档修订号，通知所有订阅该文档的画布与工具栏刷新。
+func (d *Document) Notify() {
+	if d == nil || d.rev == nil {
+		return
+	}
+	d.rev.Set(d.rev.Peek() + 1)
+}
+
+// Select 更新当前选中标注 ID 并通知订阅视图刷新。
+func (d *Document) Select(id int) {
+	if d == nil || d.SelectedID == id {
+		return
+	}
+	d.SelectedID = id
+	d.Notify()
 }
 
 // Dirty 报告文档是否包含至少一条标注。
@@ -71,6 +107,7 @@ func (d *Document) SetActiveTool(t ToolKind) {
 	}
 	d.ActiveTool = t
 	d.SelectedID = 0
+	d.Notify()
 }
 
 // SetWeight 切换 3 档权重，更新工具默认尺寸，并同步修改当前选中标注（记入撤销栈）。
@@ -88,12 +125,14 @@ func (d *Document) SetWeight(w float64) {
 
 	sel := d.FindItem(d.SelectedID)
 	if sel == nil {
+		d.Notify()
 		return
 	}
 	switch sel.Kind {
 	case ToolText:
 		nextFS := d.FontSize
 		if math.Abs(sel.FontSize-nextFS) < 0.01 {
+			d.Notify()
 			return
 		}
 		d.PushUndo()
@@ -104,6 +143,7 @@ func (d *Document) SetWeight(w float64) {
 	case ToolStep:
 		nextR := d.StepRadius
 		if math.Abs(sel.EffectiveStepRadius()-nextR) < 0.01 {
+			d.Notify()
 			return
 		}
 		d.PushUndo()
@@ -111,6 +151,7 @@ func (d *Document) SetWeight(w float64) {
 		sel.FontSize = d.FontSize
 	case ToolMosaic:
 		if sel.MosaicBlock == d.MosaicBlock && math.Abs(sel.MosaicBrush-d.MosaicBrush) < 0.01 {
+			d.Notify()
 			return
 		}
 		d.PushUndo()
@@ -118,11 +159,13 @@ func (d *Document) SetWeight(w float64) {
 		sel.MosaicBrush = d.MosaicBrush
 	default:
 		if math.Abs(sel.StrokeWidth-d.StrokeWidth) < 0.01 {
+			d.Notify()
 			return
 		}
 		d.PushUndo()
 		sel.StrokeWidth = d.StrokeWidth
 	}
+	d.Notify()
 }
 
 // SetColor 设置当前前景色，并同步修改当前选中标注颜色（无变化不入撤销栈）。
@@ -135,6 +178,7 @@ func (d *Document) SetColor(col color.NRGBA) {
 		d.PushUndo()
 		sel.Color = col
 	}
+	d.Notify()
 }
 
 // SetTextBg 设置文字背景色，并同步修改当前选中文字项背景色。
@@ -147,6 +191,7 @@ func (d *Document) SetTextBg(bg color.NRGBA) {
 		d.PushUndo()
 		sel.TextBg = bg
 	}
+	d.Notify()
 }
 
 func cloneItems(items []Item) []Item {
@@ -188,6 +233,7 @@ func (d *Document) Undo() bool {
 	if d.FindItem(d.SelectedID) == nil {
 		d.SelectedID = 0
 	}
+	d.Notify()
 	return true
 }
 
@@ -202,6 +248,7 @@ func (d *Document) Redo() bool {
 	d.Items = next
 	d.SelectedID = 0
 	d.recomputeNextStep()
+	d.Notify()
 	return true
 }
 
@@ -214,6 +261,7 @@ func (d *Document) Clear() {
 	d.Items = nil
 	d.SelectedID = 0
 	d.NextStep = 1
+	d.Notify()
 }
 
 // DeleteSelected 删除当前选中的标注项（可撤销）。
@@ -237,6 +285,7 @@ func (d *Document) DeleteItem(id int) bool {
 				d.SelectedID = 0
 			}
 			d.recomputeNextStep()
+			d.Notify()
 			return true
 		}
 	}
@@ -298,6 +347,7 @@ func (d *Document) AddItem(it Item) Item {
 	d.Items = append(d.Items, it)
 	d.SelectedID = it.ID
 	d.recomputeNextStep()
+	d.Notify()
 	return it
 }
 
