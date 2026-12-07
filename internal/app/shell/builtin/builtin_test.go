@@ -674,6 +674,10 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		"plume.daily-quote": true,
 		"plume.image":       true,
 	}
+	// 挂载到「设置 › 常规」行为分组而非插件独立设置页的内置插件。
+	generalSettingsIDs := map[string]bool{
+		"plume.spawn-session": true,
+	}
 	if got := len(reg.Catalog(locales.In("zh-Hans"))); got != len(wantIDs) {
 		t.Fatalf("expected %d default builtin plugins in catalog, got %d", len(wantIDs), got)
 	}
@@ -681,9 +685,26 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		if !reg.IsEnabled(id) {
 			t.Fatalf("expected default builtin plugin %q enabled after Init", id)
 		}
-		if !noSettingsIDs[id] && reg.SettingsContributorFor(id) == nil {
-			t.Fatalf("expected default builtin plugin %q to implement SettingsContributor", id)
+		switch {
+		case generalSettingsIDs[id]:
+			if reg.SettingsContributorFor(id) != nil {
+				t.Fatalf("expected general-settings builtin plugin %q not to implement SettingsContributor", id)
+			}
+			p, ok := reg.Plugin(id)
+			if !ok {
+				t.Fatalf("expected default builtin plugin %q registered", id)
+			}
+			if _, ok := p.(stateplugins.GeneralSettingsContributor); !ok {
+				t.Fatalf("expected default builtin plugin %q to implement GeneralSettingsContributor", id)
+			}
+		case !noSettingsIDs[id]:
+			if reg.SettingsContributorFor(id) == nil {
+				t.Fatalf("expected default builtin plugin %q to implement SettingsContributor", id)
+			}
 		}
+	}
+	if got := len(reg.GeneralSettingsContributors()); got < len(generalSettingsIDs) {
+		t.Fatalf("expected at least %d GeneralSettingsContributors, got %d", len(generalSettingsIDs), got)
 	}
 	// plume.browser 不可停用（CanDisable: false）。
 	if err := SetPluginEnabled(a, nil, "plume.browser", false); err == nil {
