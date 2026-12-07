@@ -1,0 +1,187 @@
+// harvest.go 从当前会话消息流与工具调用中零 I/O 采集计划、文档、产物、改动文件、链接、上传附件与使用过的技能，
+// 并借助轻量签名缓存避免同一会话在无变更帧重复扫描。
+package startpane
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"plume/internal/app/state"
+	"plume/internal/core/agent/workflow"
+	"plume/internal/core/llm"
+)
+
+type harvestPlan struct {
+	title    string
+	filePath string
+	markdown string
+}
+
+type sessionMessageHarvest struct {
+	plans         []harvestPlan
+	docPaths      []string
+	artifactPaths []string
+	modifiedPaths []string
+	links         []string
+	uploadImages  []llm.Content
+	uploadFiles   []string
+	skillNames    []string
+}
+
+func harvestSessionCached(a *state.App, sid, cwd string) *sessionMessageHarvest {
+	if a == nil || sid == "" || a.Views == nil {
+		return &sessionMessageHarvest{}
+	}
+	sv := a.Views[sid]
+	if sv == nil || len(sv.Messages) == 0 {
+		return &sessionMessageHarvest{}
+	}
+	last := sv.Messages[len(sv.Messages)-1]
+	lastSig := 0
+	if last != nil {
+		lastSig = last.Seq*31 + len(last.Text) + len(last.ToolCalls)*7 + len(last.Images)*3 + len(last.FileRefs)*5
+	}
+	sig := fmt.Sprintf("m:%d:l:%d:t:%d:c:%s", len(sv.Messages), lastSig, len(sv.TouchedFiles), cwd)
+	if a.Panels.StartPane.CacheSessionID == sid && a.Panels.StartPane.CacheSignature == sig {
+		if cached, ok := a.Panels.StartPane.CacheData.(*sessionMessageHarvest); ok && cached != nil {
+			return cached
+		}
+	}
+
+	out := harvestSessionMessages(sv, cwd)
+	a.Panels.StartPane.CacheSessionID = sid
+	a.Panels.StartPane.CacheSignature = sig
+	a.Panels.StartPane.CacheData = out
+	return out
+}
+
+func harvestSessionMessages(sv *state.SessionView, cwd string) *sessionMessageHarvest {
+	h := &sessionMessageHarvest{}
+	seenDoc := map[string]struct{}{}
+	seenArt := map[string]struct{}{}
+	seenMod := map[string]struct{}{}
+	seenLink := map[string]struct{}{}
+	seenImg := map[string]struct{}{}
+	seenUpFile := map[string]struct{}{}
+	seenSkill := map[string]struct{}{}
+
+	addUnique := func(dst *[]string, seen map[string]struct{}, val string) {
+		val = strings.TrimSpace(val)
+		if val == "" {
+			return
+		}
+		if _, dup := seen[val]; dup {
+			return
+		}
+		seen[val] = struct{}{}
+		*dst = append(*dst, val)
+	}
+	addPath := func(raw string, edited bool) {
+		abs := ResolveAbsPath(raw, cwd)
+		if abs == "" {
+			return
+		}
+		if skill := SkillNameFromSkillMDPath(abs); skill != "" {
+			addUnique(&h.skillNames, seenSkill, skill)
+		}
+		if IsDocumentPath(abs) {
+			addUnique(&h.docPaths, seenDoc, abs)
+		}
+		if edited {
+			addUnique(&h.modifiedPaths, seenMod, abs)
+			if IsImagePath(abs) || strings.HasSuffix(strings.ToLower(abs), ".html") {
+				addUnique(&h.artifactPaths, seenArt, abs)
+			}
+		}
+	}
+
+	for _, msg := range sv.Messages {
+		if msg == nil {
+			continue
+		}
+		for _, u := range ExtractURLs(msg.Text) {
+			addUnique(&h.links, seenLink, u)
+		}
+		if msg.Mine {
+			for _, sk := range ExtractDollarSkills(msg.Text) {
+				addUnique(&h.skillNames, seenSkill, sk)
+			}
+			for _, f := range msg.FileRefs {
+				abs := ResolveAbsPath(f.Path, cwd)
+				addUnique(&h.uploadFiles, seenUpFile, abs)
+				addPath(abs, false)
+			}
+			for _, img := range msg.Images {
+				key := strings.TrimSpace(img.Path)
+				if key == "" {
+					key = strings.TrimSpace(img.Data)
+				}
+				if key != "" {
+					if _, dup := seenImg[key]; !dup {
+						seenImg[key] = struct{}{}
+						h.uploadImages = append(h.uploadImages, img)
+					}
+				}
+			}
+		}
+		for _, tc := range msg.ToolCalls {
+			if tc == nil {
+				continue
+			}
+			harvestToolCall(tc, h, seenLink, seenSkill, addUnique, addPath)
+		}
+	}
+	if len(sv.TouchedFiles) > 0 {
+		keys := make([]string, 0, len(sv.TouchedFiles))
+		for k := range sv.TouchedFiles {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			addPath(k, false)
+		}
+	}
+	return h
+}
+
+func harvestToolCall(
+	tc *state.ToolCallEntry,
+	h *sessionMessageHarvest,
+	seenLink, seenSkill map[string]struct{},
+	addUnique func(*[]string, map[string]struct{}, string),
+	addPath func(string, bool),
+) {
+	name := strings.ToLower(strings.TrimSpace(tc.Name))
+	if name == "submit_plan" && !tc.IsError && len(tc.Details) > 0 {
+		var det workflow.PlanDetails
+		if json.Unmarshal(tc.Details, &det) == nil && (strings.TrimSpace(det.Title) != "" || strings.TrimSpace(det.File) != "") {
+			title := strings.TrimSpace(det.Title)
+			if title == "" {
+				title = filepath.Base(det.File)
+			}
+			h.plans = append(h.plans, harvestPlan{title: title, filePath: det.File, markdown: det.Plan})
+		}
+	}
+	if name == "skill" || name == "load_skill" || name == "use_skill" {
+		for _, s := range ExtractJSONStringFields(tc.Input, "name", "skill", "skill_name") {
+			addUnique(&h.skillNames, seenSkill, s)
+		}
+	}
+	for _, u := range ExtractJSONStringFields(tc.Input, "url", "uri", "href") {
+		for _, clean := range ExtractURLs(u) {
+			addUnique(&h.links, seenLink, clean)
+		}
+	}
+	edited := IsFileEditTool(name)
+	if edited || IsFileReadTool(name) {
+		if tc.DiffPath != "" {
+			addPath(tc.DiffPath, true)
+		}
+		for _, fp := range ExtractJSONStringFields(tc.Input, "path", "file_path", "filePath", "target_file", "TargetFile") {
+			addPath(fp, edited)
+		}
+	}
+}

@@ -1,4 +1,5 @@
-// left_hosts.go 实现左栏可收起加密主机库列表、分组过滤、收藏排序、快捷入口与新建/编辑主机模态框（密码绝不回显）。
+// left_hosts.go 实现 plume.ssh 的 RailPageSidebarContributor：以与 Plume 左侧主侧边栏同源的极简无框风格
+// 渲染顶部「新建主机」胶囊、轻量融底搜索框、单行运维工具条及可折叠吸顶主机分组列表。
 package ssh
 
 import (
@@ -9,345 +10,302 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/molecules/form"
-	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-type hostFormModal struct {
-	EditingID string // 空表示新建；编辑时 Password 留空保持原密码不回显
-	Name      string
-	Group     string
-	Address   string
-	Port      string
-	User      string
-	Password  string
-	Tags      string
-	Notes     string
-	Favorite  bool
-	ErrText   string
+const (
+	sshSecPinned    = "__pinned__"
+	sshSecUngrouped = "__ungrouped__"
+	sshSecSearch    = "__search__"
+)
+
+type hostSection struct {
+	Key         string
+	Title       string
+	GroupToAdd  string
+	Collapsible bool
+	Hosts       []domain.PublicHost
 }
 
-func (p *Plugin) buildLeftHostsColumn(c *ui.Context, pal theme.Palette, m locales.Messages, width float32) {
-	st := p.Store()
-	reduced := p.app != nil && p.app.ReduceMotion(c)
+// HasRailPageSidebar 报告 plume.ssh 为其独立页提供自定义左侧主侧边栏。
+func (p *Plugin) HasRailPageSidebar(pageID string) bool {
+	return p.enabled.Load() && pageID == domain.RailPageID
+}
 
-	ui.Column(c.Key("ssh-left-col")).Width(width).Shrink(0).FillHeight().
-		Background(pal.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(pal.Line).Clip().Children(func() {
-		// 1. 头部：标题 + 新建 / 收起按钮
-		ui.Row(c.Key("ssh-left-hdr")).FillWidth().Height(38).Padding(0, theme.Space10).Gap(theme.Space6).
-			AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Icon(c, icons.Server).Size(14, 14).TextColor(pal.InkMuted).Shrink(0)
-			ui.Text(c, m.SshHostsTitle()).FontSize(theme.FontSmall).FontWeight(theme.WeightSemibold).
-				TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
-			action.IconButton(c, pal, action.IconSpec{
-				Key:      "ssh-add-host-btn",
-				Icon:     icons.Plus,
-				Label:    m.SshHostsAdd(),
-				Tooltip:  m.SshHostsAdd(),
-				Size:     24,
-				IconSize: 14,
-				OnClick: func() {
-					p.hostModal = &hostFormModal{Port: "22"}
-					c.Invalidate()
-				},
-			})
-			action.IconButton(c, pal, action.IconSpec{
-				Key:      "ssh-collapse-hosts-btn",
-				Icon:     icons.ChevronLeft,
-				Label:    m.SshTermToggleHosts(),
-				Tooltip:  m.SshTermToggleHosts(),
-				Size:     24,
-				IconSize: 13,
-				OnClick: func() {
-					p.leftCollapsed = true
-					c.Invalidate()
-				},
-			})
-		})
+// BuildRailPageSidebar 在宿主左侧主侧栏主体区（顶部导航胶囊栏下方、底部系统栏上方）渲染同风格加密主机库。
+func (p *Plugin) BuildRailPageSidebar(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.PageSidebarReq) {
+	if c == nil || !p.enabled.Load() || req.PageID != domain.RailPageID {
+		return
+	}
+	kp := req.KeyPrefix
+	reduced := req.ReducedMotion || (p.app != nil && p.app.ReduceMotion(c))
+	scroll := &p.hostsScroll
+	if kp != "" {
+		scroll = &p.drawerScroll
+	}
 
-		// 2. 搜索框 + 导入/导出模板/批量按钮 + 分组过滤芯片
-		ui.Column(c.Key("ssh-left-controls")).FillWidth().Padding(theme.Space8, theme.Space10).Gap(theme.Space6).
-			BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
-			form.SearchBox(c, pal, form.SearchBoxSpec{
-				BoxKey:      "ssh-host-search-box",
-				InputKey:    "ssh-host-search-in",
-				ClearKey:    "ssh-host-search-clr",
-				Query:       &p.hostSearch,
-				Label:       m.SshHostsSearchPlaceholder(),
-				Placeholder: m.SshHostsSearchPlaceholder(),
-				Height:      theme.HeightMD,
-				Handle:      &p.hostSearchH,
-			})
-			ui.Row(c.Key("ssh-left-actions")).FillWidth().Wrap().Gap(theme.Space4).Children(func() {
-				action.Button(c, pal, action.ButtonSpec{
-					Key:   "ssh-import-xlsx-btn",
-					Label: m.SshHostsImport(),
-					Icon:  icons.FileSpreadsheet,
-					Tone:  action.ToneOutline,
-					Size:  action.SizeXS,
-					OnClick: func() {
-						p.openImportDialog(c, m)
-					},
-				})
-				action.Button(c, pal, action.ButtonSpec{
-					Key:   "ssh-export-tpl-btn",
-					Label: m.SshHostsExportTemplate(),
-					Icon:  icons.Download,
-					Tone:  action.ToneOutline,
-					Size:  action.SizeXS,
-					OnClick: func() {
-						p.exportTemplateToDownloads(m)
-					},
-				})
-				action.Button(c, pal, action.ButtonSpec{
-					Key:   "ssh-batch-open-btn",
-					Label: m.SshHostsBatch(),
-					Icon:  icons.Terminal,
-					Tone:  action.ToneOutline,
-					Size:  action.SizeXS,
-					OnClick: func() {
-						p.openBatchModal()
-						c.Invalidate()
-					},
-				})
-			})
-			if st != nil {
-				groups := st.Groups()
-				if len(groups) > 0 {
-					ui.Row(c.Key("ssh-group-chips")).FillWidth().Wrap().Gap(theme.Space4).Children(func() {
-						action.Chip(c, pal, action.ChipSpec{
-							Key:      "ssh-grp-all",
-							Label:    m.SshHostsAllGroups(),
-							Selected: p.groupFilter == "",
-							Accent:   true,
-							OnClick: func() {
-								p.groupFilter = ""
-								c.Invalidate()
-							},
-						})
-						for _, g := range groups {
-							grp := g
-							action.Chip(c, pal, action.ChipSpec{
-								Key:      "ssh-grp-" + grp,
-								Label:    grp,
-								Selected: p.groupFilter == grp,
-								Accent:   true,
-								OnClick: func() {
-									p.groupFilter = grp
-									c.Invalidate()
-								},
-							})
-						}
-					})
-				}
+	// 1. 顶部固定区：padTop=0 使「新建主机」胶囊与默认侧栏「新对话」保持 0px 垂直像素对齐，左右 10px 同轴。
+	ui.Column(c.Key(kp+"ssh-sidebar-top")).FillWidth().Shrink(0).Padding(0, 10, 4, 10).Gap(6).Children(func() {
+		p.buildNewHostCapsule(c, pal, m, kp, reduced)
+		p.buildSidebarSearchBox(c, pal, m, kp)
+		p.buildSidebarOpsBar(c, pal, m, kp, reduced)
+	})
+
+	// 2. 中部可滚动加密主机列表（复用主侧栏同款吸顶毛玻璃底板、可折叠分组与悬停操作浮现动效）。
+	var scrollTopY float32
+	applyStickyBg := func(el ui.Element) {
+		if !req.VibrantOuter {
+			el.Background(req.StickyBg)
+			return
+		}
+		pinned := false
+		if scroll != nil && scroll.Y > 1 {
+			if r := el.Bounds(); r.H > 0 && r.Y <= scrollTopY+14 {
+				pinned = true
 			}
-		})
+		}
+		target := float32(0)
+		if pinned {
+			target = 1
+		}
+		alpha := anim.AnimateToOrJump(el, "ssh-sticky-pin-bg", target, anim.HoverFadeAnimation(), reduced)
+		if alpha > 0.005 {
+			el.Radius(pal.RBtn).Background(pal.WindowBg.Alpha(theme.Lerp(0.84, 0.86, pal.DarkMix) * alpha))
+		}
+	}
 
-		// 3. 加密主机列表（收藏优先 → 最近连接 → 名称）
-		anim.NativeScroll(c, pal, "ssh-hosts-scroll", &p.hostsScroll, anim.NativeScrollOptions{
-			Reduced: reduced,
-		}, func() {
-			ui.Column(c.Key("ssh-hosts-list")).FillWidth().Padding(theme.Space8).Gap(theme.Space4).Children(func() {
-				var hosts []domain.PublicHost
-				if st != nil {
-					hosts = st.ListPublic(p.groupFilter, p.hostSearch)
-				}
-				if len(hosts) == 0 {
-					ui.Text(c, m.SshHostsEmpty()).FontSize(theme.FontCaption).LineHeight(1.45).
-						TextColor(pal.InkFaint).Padding(theme.Space12, theme.Space8)
-					return
-				}
-				for _, item := range hosts {
-					p.buildHostRow(c, pal, m, item)
-				}
-			})
+	anim.NativeScroll(c, pal, kp+"ssh-hosts-scroll", scroll, anim.NativeScrollOptions{
+		Reduced:         reduced,
+		TopInset:        4,
+		BottomInset:     4,
+		OnScrollElement: func(sc ui.Element) { scrollTopY = sc.Bounds().Y },
+	}, func() {
+		ui.Column(c.Key(kp+"ssh-hosts-list")).FillWidth().Padding(6, 10, 8, 10).Children(func() {
+			p.buildHostSections(c, pal, m, kp, applyStickyBg, reduced)
 		})
 	})
 }
 
-func (p *Plugin) buildHostRow(c *ui.Context, pal theme.Palette, m locales.Messages, item domain.PublicHost) {
-	connected := p.isHostConnected(item.ID)
-	row := ui.Column(c.Key("ssh-host-row-"+item.ID)).FillWidth().Padding(theme.Space8).Gap(theme.Space4).
-		Radius(pal.RBtn).Border(1, pal.LineSoft).Background(pal.Card).Cursor(ui.CursorPointer)
-	if row.Hovered() {
-		row.Background(pal.CardHover)
+func (p *Plugin) buildNewHostCapsule(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, reduced bool) {
+	row := ui.ButtonBase(c.Key(kp+"ssh-add-host-btn")).FillWidth().Height(32).Padding(0, 10).Radius(pal.RBtn).
+		Cursor(ui.CursorPointer).Label(m.SshHostsAdd())
+	bg := pal.Ink.Alpha(theme.Lerp(0.045, 0.06, pal.DarkMix))
+	if row.Pressed() {
+		bg = pal.Elevated
+	} else if row.Hovered() {
+		bg = pal.Ink.Alpha(theme.Lerp(0.08, 0.11, pal.DarkMix))
 	}
-	pal.Hover(row)
-	if row.DoubleClicked() {
-		p.connectHostAsync(item.ID, pal)
-	}
-
+	pal.Hover(row.Background(bg).TextColor(pal.Ink))
+	theme.ApplyPressMotion(row, row.Pressed(), reduced)
 	row.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			dotCol := pal.InkFaint.Alpha(0.35)
-			if connected {
-				dotCol = pal.Ok
-			}
-			ui.Box(c).Size(7, 7).Radius(4).Background(dotCol).Shrink(0)
-			ui.Text(c, item.Name).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-				TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
-			starIcon := icons.Star
-			if item.Favorite {
-				starIcon = icons.StarFilled
-			}
-			action.IconButton(c, pal, action.IconSpec{
-				Key:      "ssh-star-" + item.ID,
-				Icon:     starIcon,
-				Label:    item.Name,
-				Size:     20,
-				IconSize: 12,
-				OnClick: func() {
-					if st := p.Store(); st != nil {
-						_, _ = st.ToggleFavorite(item.ID)
-						c.Invalidate()
-					}
-				},
-			})
-			action.IconButton(c, pal, action.IconSpec{
-				Key:      "ssh-edit-" + item.ID,
-				Icon:     icons.Pencil,
-				Label:    m.SshHostEditTitle(),
-				Size:     20,
-				IconSize: 11.5,
-				OnClick: func() {
-					p.hostModal = &hostFormModal{
-						EditingID: item.ID,
-						Name:      item.Name,
-						Group:     item.Group,
-						Address:   item.Address,
-						Port:      strconv.Itoa(item.Port),
-						User:      item.User,
-						Password:  "", // 密码绝不回显界面！
-						Tags:      strings.Join(item.Tags, ", "),
-						Notes:     item.Notes,
-						Favorite:  item.Favorite,
-					}
-					c.Invalidate()
-				},
-			})
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			kit.AnimatedIcon(c, kp+"ssh-add-host-plus", icons.Plus, 15, pal.Ink, row.Hovered(), reduced)
+			ui.Text(c, m.SshHostsAdd()).FontSize(13.5).FontWeight(theme.WeightMedium).TextColor(pal.Ink).SingleLine()
 		})
+	})
+	row.OnClick(func() {
+		p.openNewHostModal("")
+		c.Invalidate()
+	})
+}
 
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Text(c, fmt.Sprintf("%s@%s", item.User, item.Endpoint())).
-				FontSize(theme.FontMicro).TextColor(pal.InkMuted).Grow(1).MinWidth(0).SingleLine()
-			action.Button(c, pal, action.ButtonSpec{
-				Key:   "ssh-conn-" + item.ID,
-				Label: m.SshHostConnect(),
-				Tone:  action.ToneSoft,
-				Size:  action.SizeXS,
-				OnClick: func() {
-					p.connectHostAsync(item.ID, pal)
-				},
-			})
-		})
-
-		if item.Group != "" || len(item.Tags) > 0 {
-			ui.Row(c).FillWidth().Wrap().Gap(theme.Space4).Children(func() {
-				if item.Group != "" {
-					display.Badge(c, pal, display.BadgeSpec{Key: "ssh-hb-g-" + item.ID, Text: item.Group, Tone: display.BadgeNeutral})
-				}
-				for i, tag := range item.Tags {
-					if i >= 3 {
-						break
-					}
-					display.Badge(c, pal, display.BadgeSpec{Key: fmt.Sprintf("ssh-hb-t-%s-%d", item.ID, i), Text: tag, Tone: display.BadgeInfo})
-				}
-			})
+func (p *Plugin) buildSidebarSearchBox(c *ui.Context, pal theme.Palette, m locales.Messages, kp string) {
+	box := ui.Row(c.Key(kp+"ssh-host-search-box")).FillWidth().Height(30).Padding(0, 8).Gap(6).
+		Radius(pal.RBtn).AlignItems(ui.Center)
+	focused := p.hostSearchH.Focused(c)
+	bg := pal.Ink.Alpha(theme.Lerp(0.035, 0.08, pal.DarkMix))
+	if focused {
+		bg = pal.Ink.Alpha(theme.Lerp(0.06, 0.12, pal.DarkMix))
+		box.Border(1, pal.Accent.Alpha(theme.Lerp(0.45, 0.55, pal.DarkMix)))
+	} else if box.Hovered() {
+		bg = pal.Ink.Alpha(theme.Lerp(0.05, 0.105, pal.DarkMix))
+	}
+	pal.Hover(box.Background(bg))
+	box.Children(func() {
+		ui.Icon(c, icons.Search).Size(13.5, 13.5).TextColor(pal.InkFaint).Shrink(0)
+		in := ui.TextInputBase(c.Key(kp+"ssh-host-search-in"), &p.hostSearch).
+			Label(m.SshHostsSearchPlaceholder()).Placeholder(m.SshHostsSearchPlaceholder()).PlaceholderColor(pal.InkFaint).
+			FontSize(12.5).TextColor(pal.Ink).Grow(1).MinWidth(0).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		if kp == "" {
+			in.Bind(&p.hostSearchH)
+		}
+		if in.Shortcut(0, ui.KeyEscape) && p.hostSearch != "" {
+			p.hostSearch = ""
+			c.Invalidate()
+		}
+		if p.hostSearch != "" {
+			kit.SidebarSmallIconButton(c, kp+"ssh-host-search-clr", m.CommonCancel(), m.CommonCancel(), icons.Close, false, pal, func() {
+				p.hostSearch = ""
+				c.Invalidate()
+			}, nil)
 		}
 	})
 }
 
-func (p *Plugin) buildHostFormModal(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	d := p.hostModal
-	if d == nil {
+func (p *Plugin) buildSidebarOpsBar(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, reduced bool) {
+	ui.Row(c.Key(kp + "ssh-left-actions")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+		p.buildSidebarOpsButton(c, pal, kp+"ssh-batch-open-btn", m.SshHostsBatch(), icons.Terminal, reduced, func() {
+			p.openBatchModal()
+			c.Invalidate()
+		})
+		p.buildSidebarOpsButton(c, pal, kp+"ssh-import-xlsx-btn", m.SshHostsImport(), icons.FileSpreadsheet, reduced, func() {
+			p.openImportDialog(c, m)
+		})
+		expBtn := ui.ButtonBase(c.Key(kp+"ssh-export-tpl-btn")).Size(28, 28).Radius(pal.RBtn).Center().Shrink(0).
+			Cursor(ui.CursorPointer).Label(m.SshHostsExportTemplate())
+		theme.AttachTooltip(c, expBtn, m.SshHostsExportTemplate(), theme.TooltipBottom)
+		bg, fg := ui.Transparent, pal.Icon
+		if expBtn.Pressed() {
+			bg, fg = pal.Elevated, pal.Ink
+		} else if expBtn.Hovered() {
+			bg, fg = pal.CardHover, pal.Ink
+		}
+		pal.Hover(expBtn.Background(bg))
+		theme.ApplyPressMotion(expBtn, expBtn.Pressed(), reduced)
+		expBtn.Children(func() {
+			kit.AnimatedIcon(c, kp+"ssh-export-tpl-ic", icons.Download, 14, fg, expBtn.Hovered(), reduced)
+		})
+		expBtn.OnClick(func() {
+			p.exportTemplateToDownloads(m)
+		})
+	})
+}
+
+func (p *Plugin) buildSidebarOpsButton(c *ui.Context, pal theme.Palette, key, label string, icon *ui.SVG, reduced bool, onClick func()) {
+	btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).Height(28).Padding(0, 6).Radius(pal.RBtn).
+		Cursor(ui.CursorPointer).Label(label)
+	theme.AttachTooltip(c, btn, label, theme.TooltipBottom)
+	bg, fg := pal.Ink.Alpha(theme.Lerp(0.025, 0.065, pal.DarkMix)), pal.InkMuted
+	if btn.Pressed() {
+		bg, fg = pal.Elevated, pal.Ink
+	} else if btn.Hovered() {
+		bg, fg = pal.CardHover, pal.Ink
+	}
+	pal.Hover(btn.Background(bg).TextColor(fg))
+	theme.ApplyPressMotion(btn, btn.Pressed(), reduced)
+	btn.Children(func() {
+		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			kit.AnimatedIcon(c, key+"-ic", icon, 13.5, fg, btn.Hovered(), reduced)
+			ui.Text(c, label).FontSize(12).FontWeight(theme.WeightRegular).TextColor(fg).SingleLine().MinWidth(0)
+		})
+	})
+	btn.OnClick(onClick)
+}
+
+func (p *Plugin) buildHostSections(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, applyStickyBg func(ui.Element), reduced bool) {
+	st := p.Store()
+	var hosts []domain.PublicHost
+	if st != nil {
+		hosts = st.ListPublic("", p.hostSearch)
+	}
+	if len(hosts) == 0 {
+		msg := m.SshHostsEmpty()
+		if strings.TrimSpace(p.hostSearch) != "" {
+			msg = "未找到匹配的主机"
+		}
+		ui.Column(c.Key(kp+"ssh-sidebar-empty")).FillWidth().Padding(24, 8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, msg).FontSize(13).LineHeight(1.625).TextColor(pal.InkFaint)
+		})
 		return
 	}
-	title := m.SshHostNewTitle()
-	if d.EditingID != "" {
-		title = m.SshHostEditTitle()
-	}
-	closeFn := func() {
-		p.hostModal = nil
-		c.Invalidate()
-	}
 
-	overlay.ModalDialog(c, pal, overlay.ModalDialogSpec{
-		DialogKey: "ssh-host-form-dialog",
-		Label:     title,
-		Width:     460,
-		OnClose:   closeFn,
-		Body: func() {
-			ui.Column(c.Key("ssh-host-form-body")).FillWidth().Padding(theme.Space16).Gap(theme.Space10).Children(func() {
-				ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
-				form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-name", Value: &d.Name, Label: m.SshHostFieldName(), Placeholder: m.SshHostFieldName()})
-				ui.Row(c).FillWidth().Gap(theme.Space8).Children(func() {
-					b1, _ := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-addr", Value: &d.Address, Label: m.SshHostFieldAddress(), Placeholder: "10.0.0.10"})
-					b1.Grow(3).MinWidth(0)
-					b2, _ := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-port", Value: &d.Port, Label: m.SshHostFieldPort(), Placeholder: "22"})
-					b2.Grow(1).MinWidth(68)
-				})
-				form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-user", Value: &d.User, Label: m.SshHostFieldUser(), Placeholder: "root"})
-
-				// 密码输入：严格调用 .Password() 掩码，编辑已有主机时绝不回显旧密码。
-				pwdPh := m.SshHostFieldPassword()
-				if d.EditingID != "" {
-					pwdPh = m.SshHostPasswordKeepHint()
-				}
-				_, pwdIn := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-pwd", Value: &d.Password, Label: m.SshHostFieldPassword(), Placeholder: pwdPh})
-				pwdIn.Password()
-
-				ui.Row(c).FillWidth().Gap(theme.Space8).Children(func() {
-					g1, _ := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-group", Value: &d.Group, Label: m.SshHostFieldGroup(), Placeholder: m.SshHostFieldGroup()})
-					g1.Grow(1).MinWidth(0)
-					t1, _ := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-tags", Value: &d.Tags, Label: m.SshHostFieldTags(), Placeholder: "web, prod"})
-					t1.Grow(1).MinWidth(0)
-				})
-				form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-notes", Value: &d.Notes, Label: m.SshHostFieldNotes(), Placeholder: m.SshHostFieldNotes()})
-				if d.ErrText != "" {
-					ui.Text(c, d.ErrText).FontSize(theme.FontCaption).TextColor(pal.Danger)
-				}
-
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Padding(theme.Space6, 0, 0, 0).Children(func() {
-					if d.EditingID != "" {
-						overlay.DialogActionButton(c, pal, "ssh-host-del", m.SshHostDelete(), overlay.DialogToneDanger, false, func() {
-							if st := p.Store(); st != nil {
-								_ = st.Delete(d.EditingID)
-							}
-							p.hostModal = nil
-							c.Invalidate()
-						})
+	sections := p.groupHostsForSidebar(hosts, m)
+	for i, sec := range sections {
+		cur := sec
+		wrap := ui.Column(c.Key(kp + "ssh-sec-wrap-" + cur.Key)).FillWidth()
+		if i > 0 {
+			wrap.Padding(14, 0, 0, 0)
+		}
+		wrap.Children(func() {
+			open := !cur.Collapsible || !p.isHostSectionCollapsed(cur.Key)
+			p.buildHostSectionHeader(c, pal, m, kp, cur, open, applyStickyBg, reduced)
+			anim.PlumeCollapse(c, kp+"ssh-col-"+cur.Key, open, reduced, func() {
+				ui.Column(c).FillWidth().Gap(2).Children(func() {
+					for _, item := range cur.Hosts {
+						p.buildSidebarHostRow(c, pal, m, kp, item, reduced)
 					}
-					ui.Box(c).Grow(1)
-					overlay.DialogActionButton(c, pal, "ssh-host-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeFn)
-					overlay.DialogActionButton(c, pal, "ssh-host-save", m.SshHostSave(), overlay.DialogTonePrimary, false, func() {
-						port, err := strconv.Atoi(strings.TrimSpace(d.Port))
-						if err != nil || port < 1 || port > 65535 {
-							d.ErrText = "端口须为 1-65535"
-							return
-						}
-						st := p.Store()
-						if st == nil {
-							return
-						}
-						if _, uerr := st.Upsert(domain.HostInput{
-							ID: d.EditingID, Name: d.Name, Group: d.Group, Address: d.Address,
-							Port: port, User: d.User, Password: d.Password,
-							Tags: strings.Split(d.Tags, ","), Favorite: d.Favorite, Notes: d.Notes,
-						}); uerr != nil {
-							d.ErrText = uerr.Error()
-							return
-						}
-						p.hostModal = nil
-						c.Invalidate()
-					})
 				})
 			})
-		},
+		})
+	}
+}
+
+func (p *Plugin) buildHostSectionHeader(
+	c *ui.Context,
+	pal theme.Palette,
+	m locales.Messages,
+	kp string,
+	sec hostSection,
+	open bool,
+	applyStickyBg func(ui.Element),
+	reduced bool,
+) {
+	key := kp + "ssh-sec-" + sec.Key
+	wrap := ui.Box(c.Key("box-" + key)).FillWidth().Sticky().Top(0).ZIndex(20)
+	if applyStickyBg != nil {
+		applyStickyBg(wrap)
+	}
+	hovered := wrap.Hovered()
+	fg := pal.InkFaint
+	if hovered {
+		fg = pal.InkMuted
+	}
+	liveCount := p.connectedCountIn(sec.Hosts)
+	canAdd := sec.Key != sshSecSearch
+
+	wrap.Children(func() {
+		renderContent := func() {
+			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, sec.Title).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().MinWidth(0)
+				if sec.Collapsible {
+					anim.RotatingChevronReveal(c, open, hovered, 12, fg, reduced)
+				}
+				ui.Spacer(c)
+				if !open || liveCount > 0 {
+					summaryAlpha := float32(1)
+					if canAdd && hovered {
+						summaryAlpha = 0
+					}
+					summaryBox := ui.Row(c.Key(key + "-summary")).Gap(4).AlignItems(ui.Center)
+					alpha := anim.AnimateToOrJump(summaryBox, "alpha", summaryAlpha, anim.HoverFadeAnimation(), reduced)
+					summaryBox.Opacity(alpha).Children(func() {
+						if liveCount > 0 {
+							ui.Box(c).Size(6, 6).Radius(3).Background(pal.Ok).Shrink(0)
+							ui.Text(c, fmt.Sprintf("%d/%d", liveCount, len(sec.Hosts))).FontSize(11.5).TextColor(fg).SingleLine()
+						} else {
+							ui.Text(c, strconv.Itoa(len(sec.Hosts))).FontSize(11.5).TextColor(fg).SingleLine()
+						}
+					})
+				}
+			})
+		}
+		if sec.Collapsible {
+			hdr := ui.ButtonBase(c.Key(key)).FillWidth().Height(28).Padding(0, 8).Radius(pal.RBtn).
+				Cursor(ui.CursorPointer).Label(sec.Title)
+			hdr.Children(renderContent)
+			hdr.OnClick(func() {
+				p.toggleHostSectionCollapsed(sec.Key)
+				c.Invalidate()
+			})
+		} else {
+			ui.Row(c.Key(key)).FillWidth().Height(28).Padding(0, 8).AlignItems(ui.Center).Children(renderContent)
+		}
+		if canAdd && hovered {
+			pal.Motion(
+				ui.Row(c.Key(key+"-actions")).Absolute().Right(6).Bottom(0).Height(28).AlignItems(ui.Center).Gap(2),
+				anim.HoverRevealTransition(),
+			).Children(func() {
+				kit.SidebarSmallIconButton(c, key+"-add", m.SshHostsAdd(), m.SshHostsAdd(), icons.Plus, false, pal, func() {
+					p.openNewHostModal(sec.GroupToAdd)
+					c.Invalidate()
+				}, nil)
+			})
+		}
 	})
 }

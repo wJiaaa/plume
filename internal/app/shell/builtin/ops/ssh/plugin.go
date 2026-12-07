@@ -46,6 +46,7 @@ var (
 	_ stateplugins.BuiltinPlugin              = (*Plugin)(nil)
 	_ stateplugins.Prioritized                = (*Plugin)(nil)
 	_ stateplugins.RailPageContributor        = (*Plugin)(nil)
+	_ stateplugins.RailPageSidebarContributor = (*Plugin)(nil)
 	_ stateplugins.RailPageOverlayContributor = (*Plugin)(nil)
 	_ stateplugins.NotificationContributor    = (*Plugin)(nil)
 	_ stateplugins.AgentContributor           = (*Plugin)(nil)
@@ -73,18 +74,18 @@ type Plugin struct {
 	onSSHPage     atomic.Bool
 	windowFocused atomic.Bool
 
-	// 三栏界面与会话交互态（仅主线程访问）
-	tabs          []*sshTab
-	activeTabID   string
-	leftCollapsed bool
-	rightOpen     bool
-	sftpOpen      bool
-	hostSearch    string
-	hostSearchH   ui.Handle
-	groupFilter   string
-	hostsScroll   ui.ScrollState
-	sftpScroll    ui.ScrollState
-	childPane     *childchat.ChildPane
+	// 运维台与自定义左侧栏交互态（仅主线程访问）
+	tabs            []*sshTab
+	activeTabID     string
+	rightOpen       bool
+	sftpOpen        bool
+	hostSearch      string
+	hostSearchH     ui.Handle
+	collapsedGroups map[string]bool
+	hostsScroll     ui.ScrollState
+	drawerScroll    ui.ScrollState
+	sftpScroll      ui.ScrollState
+	childPane       *childchat.ChildPane
 
 	// 审批卡编辑草稿（按 approvalID 保存操作员改写的命令）
 	approvalDrafts map[string]string
@@ -220,6 +221,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	}
 	p.closeAllTabs()
 	p.sftpOpen = false
+	p.hostSearch, p.collapsedGroups = "", nil
 	p.hostModal = nil
 	p.tofuModal = nil
 	p.importGen++

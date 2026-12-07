@@ -139,6 +139,7 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 		}
 	}
 	scopeSnap := sidebarproj.ScopeForSession(a, sessionID)
+	chatWSSnap := captureTurnChatWorkspaceSnap(a, sessionID, newProjectID, scopeSnap)
 	allowedSet := map[string]bool{}
 	addAllowed := func(p string) {
 		c := filepath.Clean(p)
@@ -232,6 +233,7 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 		}
 
 		// 发送前实时按目标会话目录的 `.plume/config.json` 计算收紧后的权限、个性化覆写与重试策略。
+		prepareTurnChatWorkspace(&scopeSnap, sessionID, chatWSSnap)
 		promptParentID := ""
 		if isSubsessionSnap {
 			promptParentID = parentIDSnap
@@ -322,11 +324,13 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 		}, turnhost.BuildTurnCallbacks(deps))
 		// 先于主线程 FinishReply 归还总线世代，确保续发新轮或调度空闲压缩时总线已干净回到 StateIdle。
 		finishBusTurn()
+		persistedChatCWD := finalizeTurnChatWorkspace(store, sessionID, scopeSnap, chatWSSnap)
 		updateAndNotify(func() {
 			state.CloseThinkingTimer(curReply)
 			if user != nil && res.UserSeq >= 0 {
 				user.Seq = res.UserSeq
 			}
+			applyPersistedChatWorkspaceOnUI(a, sessionID, persistedChatCWD)
 			t.FinishReply(view, curReply, res, err)
 			setproviders.HandleTurnProviderFailure(a, modelSnap.ProviderID, err)
 			t.Sessions.ReloadSessions()

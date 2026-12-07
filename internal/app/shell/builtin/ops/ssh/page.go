@@ -1,4 +1,5 @@
-// page.go 编排活动栏「SSH 主机」三栏独立主舞台（左主机库 + 中终端/监控/SFTP + 右 childchat 运维助手）与全部模态弹窗。
+// page.go 编排「SSH 主机」主舞台（中栏多连接终端/监控/SFTP + 右栏 childchat 运维助手）与全部顶层模态弹窗。
+// 左侧加密主机库已通过 RailPageSidebarContributor 接管宿主左侧主侧边栏主体区，避免出现双侧边栏。
 package ssh
 
 import (
@@ -18,7 +19,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildRailPage 渲染左侧活动栏「SSH 主机」三栏独立运维台页面。
+// BuildRailPage 渲染「SSH 主机」独立主舞台（中栏终端/监控/SFTP + 右栏 AI 运维助手）；
+// 主机库由 BuildRailPageSidebar 渲染在宿主左侧主侧边栏中。
 func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messages, pageID string, width, height float32) {
 	if c == nil || !p.enabled.Load() || pageID != domain.RailPageID {
 		return
@@ -28,16 +30,7 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 
 	root := ui.Row(c.Key("ssh-rail-page")).Fill().Background(pal.Shell).AlignItems(ui.Stretch).Clip()
 	root.Children(func() {
-		// 1. 左栏：加密主机库（可收起）
-		if !p.leftCollapsed {
-			leftW := float32(256)
-			if width > 0 && width < 960 {
-				leftW = 216
-			}
-			p.buildLeftHostsColumn(c, pal, m, leftW)
-		}
-
-		// 2. 中栏：多连接终端 + 5s 资源监控条 + 可展开 SFTP 抽屉
+		// 1. 中栏：多连接终端 + 5s 资源监控条 + 可展开 SFTP 抽屉
 		ui.Column(c.Key("ssh-center-col")).Grow(1).MinWidth(260).FillHeight().Background(pal.Shell).Clip().Children(func() {
 			p.buildCenterTerminalPane(c, pal, m)
 			if p.sftpOpen {
@@ -45,7 +38,7 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 			}
 		})
 
-		// 3. 右栏：独立 AI 运维助手（复用 childchat，输入框上方挂 ssh_run 强制审批卡）
+		// 2. 右栏：独立 AI 运维助手（复用 childchat，输入框上方挂 ssh_run 强制审批卡）
 		if p.rightOpen {
 			rightW := float32(340)
 			if width > 0 && width < 1080 {

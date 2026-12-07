@@ -15,62 +15,10 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
-
-// BuildChatTitleControl 画主窗顶行对话标题与「更多」菜单按钮。
-func (s *Controller) BuildChatTitleControl(c *ui.Context, p theme.Palette) {
-	s.BuildChatTitleControlForPane(c, p, s.App.CurrentID, nil)
-}
-
-// BuildChatTitleControlForPane 为指定会话与窗格画顶行标题与「更多」会话菜单（单屏、双分屏与独立窗共用）。
-func (s *Controller) BuildChatTitleControlForPane(c *ui.Context, p theme.Palette, sessionID string, cp *state.ChatPane) {
-	a := s.App
-	m := locales.In(c.Locale())
-	if sessionID != "" {
-		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(p.Icon).Shrink(0)
-	}
-	ui.Text(c, s.SessionTitleOrFallback(sessionID, m)).FontSize(a.Prefs.FontSizeValue()).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
-	if sessionID == "" {
-		return
-	}
-	isPopout := cp != nil && cp.IsPopout()
-	handle := &a.ChatTitleMenuHandle
-	btnKey := "chat-title-menu"
-	if cp != nil {
-		handle = &cp.TitleMenuHandle
-		if cp.ID != "" {
-			btnKey = "chat-title-menu-" + cp.ID
-		}
-	}
-	menuOpen := a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == sessionID && a.SessionList.Menu.BelowAnchor &&
-		(!isPopout || a.Overlays.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(a.Overlays.AnchorPaneID))
-	kit.IconButton(c, p, kit.IconButtonSpec{
-		Key: btnKey, Icon: icons.MoreHorizontal,
-		Label: m.SidebarSessionActions(), Tooltip: m.SidebarSessionActions(), NoTooltip: menuOpen,
-		Size: 28, IconSize: 15, Radius: p.RBtn,
-		Active: menuOpen, Expanded: menuOpen, HasExpanded: true, Handle: handle,
-		OnClick: func() {
-			if menuOpen {
-				a.CloseSessionMenu()
-				a.ClearAnchorPane()
-				return
-			}
-			sidebarsess.OpenSessionMenuBelowAnchor(a, sessionID)
-			if isPopout {
-				a.SetAnchorPane(cp)
-			} else {
-				a.ClearAnchorPane()
-			}
-		},
-	})
-}
 
 // PrepareSessionSwitch 在切换会话前清理跨会话瞬态弹窗与审批上下文。
 func (s *Controller) PrepareSessionSwitch(sessionID string) {
@@ -175,6 +123,36 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 		s.publishSessionMetaEvent(stateplugins.EventSessionClosed, prevID, "")
 		s.publishSessionMetaEvent(stateplugins.EventSessionOpened, sessionID, "")
 	}
+}
+
+// OpenLooseNewChat 清空当前项目选中态并进入无项目新对话，避免顶部「新对话」与 ⌘N 被先前项目粘住。
+func (s *Controller) OpenLooseNewChat() {
+	a := s.App
+	if a.Prefs.SelectedProjectID == "" {
+		s.OpenSession("")
+		return
+	}
+	if a.CurrentID == "" {
+		s.SaveCurrentDraft()
+	}
+	a.Prefs.SelectedProjectID = ""
+	a.SavePreferences()
+	if a.CurrentID != "" {
+		if a.Draft != nil {
+			s.DisposeSessionView(a.Draft)
+			a.Draft = nil
+		}
+		s.OpenSession("")
+		return
+	}
+	s.PrepareSessionSwitch("")
+	if a.Draft != nil {
+		s.DisposeSessionView(a.Draft)
+		a.Draft = nil
+	}
+	s.RestoreDraft("")
+	s.ShowSession("")
+	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
 }
 
 // OpenSession 换到 sessionID 这个会话，"" 是新对话；隐藏子会话自动折回顶层父会话，后退、前进、草稿、双分屏焦点与面板状态跟着走。

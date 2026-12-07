@@ -137,15 +137,23 @@ func (a *view) buildPanelHeaderControls(c *ui.Context, p theme.Palette, compact 
 	hasAddable := a.hasAddablePanel(m)
 	ui.Row(c.Key("panel-heading")).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
 		scroll := ui.ScrollHorizontal(c.Key("panel-tabs-scroll")).Scrollbars(false).TrackScroll(&a.Panels.PanelTabScroll).
-			Role(ui.RoleTabList).Label(m.PanelTabListLabel()).
-			Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(2)
-		a.bindPanelTabScrollWheel(scroll, reduced)
+			Role(ui.RoleTabList).Label(m.PanelTabListLabel()).Shrink(1).MinWidth(0).AlignItems(ui.Center)
+		overX := layout.AttachNativeHorizontalPhysics(c, scroll, &a.Panels.PanelTabScroll, layout.NativeScrollHorizontalOptions{
+			Reduced: reduced,
+			OnInput: func(ev ui.InputEvent) bool { return a.handlePanelTabScrollInput(ev, reduced) },
+		})
 		a.applyPanelTabFadeEdge(c, scroll, fadeBg)
 		scroll.Children(func() {
-			for _, tab := range a.Panels.PanelTabs {
-				current := tab.Id == activeID
-				a.buildPanelTabChip(c, tab, current, current && needReveal, p)
+			inner := ui.Row(c.Key("panel-tabs-inner")).AlignItems(ui.Center).Gap(2).Shrink(0)
+			if overX != 0 {
+				inner.Translate(-overX, 0)
 			}
+			inner.Children(func() {
+				for _, tab := range a.Panels.PanelTabs {
+					current := tab.Id == activeID
+					a.buildPanelTabChip(c, tab, current, current && needReveal, p)
+				}
+			})
 		})
 
 		if hasAddable {
@@ -219,14 +227,8 @@ func (a *view) panelTopActionButton(c *ui.Context, key, label string, icon *ui.S
 	})
 }
 
-// bindPanelTabScrollWheel 对齐旧版 Sideways(plainWheel: true)：
+// handlePanelTabScrollInput 对齐旧版 Sideways(plainWheel: true)：
 // 普通鼠标垂直滚轮直接横滚标签条，忽略 Ctrl+滚轮（缩放），触摸板原生横划 250ms 内防抖不叠加垂直量，Shift+滚轮留给 MyGo 原生横滚。
-func (a *view) bindPanelTabScrollWheel(scroll ui.Element, reduced bool) {
-	scroll.HandleInput(func(ev ui.InputEvent) bool {
-		return a.handlePanelTabScrollInput(ev, reduced)
-	})
-}
-
 func (a *view) handlePanelTabScrollInput(ev ui.InputEvent, reduced bool) bool {
 	if ev.Kind != ui.InputScroll || ev.Mods&ui.Ctrl != 0 {
 		return false

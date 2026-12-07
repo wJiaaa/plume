@@ -2,16 +2,12 @@
 package frame
 
 import (
-	"fmt"
 	"math"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/files"
 	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 
 	"plume/internal/app/panel/git"
@@ -176,86 +172,4 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 	default:
 		a.buildPluginPanelTabContent(c, tab, p, bodyW)
 	}
-}
-
-// buildPanelStartPane 渲染极简无底框单行开始页列表：贴顶排开全部可用面板入口，
-// 左侧纯中性线形图标与标题平齐，右侧极淡纯文字快捷键提示，详细说明收纳进悬停 Tooltip。
-func (a *view) buildPanelStartPane(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
-	a.buildPanelStartPaneScoped(c, tab, a.currentPanelSessionID(), "", p, nil)
-}
-
-func (a *view) buildPanelStartPaneScoped(c *ui.Context, tab *state.PanelTab, sid, keyPrefix string, p theme.Palette, onLaunch func(state.PanelTabKind)) {
-	m := locales.In(c.Locale())
-	entries := a.availablePanelCatalog(sid, m)
-	key := keyPrefix + "panel-start-scroll"
-	if tab != nil {
-		key = fmt.Sprintf("%spanel-start-scroll-%d", keyPrefix, tab.Id)
-	}
-	var startScroll *ui.ScrollState
-	if tab != nil {
-		startScroll = &tab.StartScroll
-	}
-	reduced := p.Reduced || a.ReduceMotion(c)
-	colorAnim := ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-
-	layout.NativeScroll(c, p, key, startScroll, layout.NativeScrollOptions{
-		Reduced:     reduced,
-		TopInset:    6,
-		BottomInset: 6,
-	}, func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Start).Children(func() {
-			ui.Column(c.Key(keyPrefix+"panel-start-inner")).FillWidth().MaxWidth(420).
-				Padding(theme.Space12, theme.Space12, theme.Space16, theme.Space12).Gap(theme.Space2).Children(func() {
-				for _, item := range entries {
-					entry := item
-					rowKey := keyPrefix + "panel-start-item-" + string(entry.kind)
-					row := ui.ButtonBase(c.Key(rowKey)).FillWidth().Height(theme.HeightLG).
-						Padding(0, theme.Space10).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(entry.title)
-					if entry.description != "" {
-						theme.AttachTooltip(c, row, entry.description, theme.TooltipLeft)
-					}
-					hovered := row.Hovered()
-					pressed := row.Pressed()
-					bg := ui.Transparent
-					if pressed {
-						bg = p.Elevated
-					} else if hovered {
-						bg = p.CardHover
-					}
-					p.Hover(row.Background(bg))
-					theme.ApplyPressMotion(row, pressed, reduced)
-
-					targetIconFg := p.Icon
-					targetHintFg := p.InkFaint
-					if hovered || pressed {
-						targetIconFg = p.Ink
-						targetHintFg = p.InkMuted
-					}
-					iconFg := p.AnimateColor(row, "icon-fg", targetIconFg, colorAnim)
-					hintFg := p.AnimateColor(row, "hint-fg", targetHintFg, colorAnim)
-
-					row.Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
-							ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
-								kit.AnimatedIcon(c, keyPrefix+"panel-start-ic-"+string(entry.kind), entry.icon, 15, iconFg, hovered, reduced)
-							})
-							ui.Text(c, entry.title).FontSize(theme.FontBody).FontWeight(theme.WeightRegular).
-								TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-							if entry.shortcutHint != "" {
-								ui.Text(c, entry.shortcutHint).FontSize(theme.FontLabel).FontFeatures("tnum").
-									TextColor(hintFg).SingleLine().Shrink(0)
-							}
-						})
-					})
-					row.OnClick(func() {
-						if onLaunch != nil {
-							onLaunch(entry.kind)
-							return
-						}
-						a.launchPanelKind(c, entry.kind)
-					})
-				}
-			})
-		})
-	})
 }

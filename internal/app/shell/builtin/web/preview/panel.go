@@ -276,3 +276,43 @@ func (p *Plugin) openInRightPanel(c *ui.Context, snap domain.Snapshot) {
 		c.Invalidate()
 	}
 }
+
+// ListStartPaneArtifacts 返回当前会话已产生的交互预览产物列表，供开始页「产物」分区展示。
+func (p *Plugin) ListStartPaneArtifacts(sessionID string) []state.StartPanePreviewItem {
+	if p == nil || !p.enabled.Load() || p.store == nil {
+		return nil
+	}
+	snaps := p.store.ListForSession(strings.TrimSpace(sessionID))
+	if len(snaps) == 0 {
+		return nil
+	}
+	out := make([]state.StartPanePreviewItem, 0, len(snaps))
+	for _, snap := range snaps {
+		title := strings.TrimSpace(snap.Title)
+		if title == "" {
+			title = snap.ID
+		}
+		out = append(out, state.StartPanePreviewItem{
+			ID:        snap.ID,
+			SessionID: snap.SessionID,
+			Title:     title,
+			Draft:     !snap.Published,
+		})
+	}
+	return out
+}
+
+// OpenSnapshotInPanel 在右侧交互预览面板中激活并展示指定快照 ID。
+func (p *Plugin) OpenSnapshotInPanel(c *ui.Context, sessionID, snapID string) {
+	if p == nil || !p.enabled.Load() || p.store == nil {
+		return
+	}
+	snap, ok := p.store.Get(strings.TrimSpace(snapID))
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(snap.SessionID) == "" {
+		snap.SessionID = strings.TrimSpace(sessionID)
+	}
+	p.openInRightPanel(c, snap)
+}

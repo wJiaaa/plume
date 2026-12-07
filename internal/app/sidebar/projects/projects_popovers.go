@@ -55,11 +55,16 @@ func (a *view) buildProjectPickerPopover(c *ui.Context, p theme.Palette) {
 	}
 
 	rowRadius := kit.PopoverRowRadius(p)
+	anchorHandle := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ProjectPickerHandle }, a.Workspace.ProjectPickerHandle)
+	placement := kit.PopoverTop
+	if b := anchorHandle.Bounds(c); b.H > 0 && b.Y < 160 {
+		placement = kit.PopoverBottom
+	}
 	kit.Popover(c, p, kit.PopoverSpec{
 		Key:          "project-picker-popover",
-		AnchorHandle: state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Handle { return cp.ProjectPickerHandle }, a.Workspace.ProjectPickerHandle),
+		AnchorHandle: anchorHandle,
 		ColumnHandle: state.AnchorPaneHandle(a.App),
-		Placement:    kit.PopoverTop,
+		Placement:    placement,
 		Align:        kit.PopoverAlignStart,
 		Width:        kit.PopoverWidthWide,
 		MaxHeight:    kit.PopoverMaxHeight,

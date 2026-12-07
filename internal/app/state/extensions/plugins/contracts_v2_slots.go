@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -166,4 +167,23 @@ type RailMeterItem struct {
 // RailMeterContributor 允许插件向左侧活动栏底部贡献原生环形指标（rail_meter 轻槽位）。
 type RailMeterContributor interface {
 	RailMeters() []RailMeterItem
+}
+
+// PageSidebarReq 描述插件自定义接管左侧主侧边栏主体区时的纯值渲染上下文。
+// 宿主始终保留顶部横向胶囊导航栏与底部系统底栏（设置/通知/换肤/配额），
+// 中间主体区（原「新对话」、快捷列表与项目/会话滚动区）整体交由声明自定义侧栏的独立页插件绘制。
+type PageSidebarReq struct {
+	PageID        string
+	KeyPrefix     string // 外置常驻侧栏为 ""，窄窗抽屉为 "drawer-"，用于隔离控件状态键
+	Width         float32
+	StickyBg      ui.Color
+	VibrantOuter  bool
+	ReducedMotion bool
+}
+
+// RailPageSidebarContributor 允许独立页插件（内置或外部）为指定 pageID 自定义左侧主侧边栏主体区。
+// 切入声明了自定义侧栏的独立页时由宿主自动切换渲染，切回主页/扩展中心或其他页面时自动还原默认会话侧栏。
+type RailPageSidebarContributor interface {
+	HasRailPageSidebar(pageID string) bool
+	BuildRailPageSidebar(c *ui.Context, p theme.Palette, m locales.Messages, req PageSidebarReq)
 }

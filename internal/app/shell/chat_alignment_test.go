@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
@@ -1737,60 +1738,51 @@ func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
 	h.tester.Frame()
 	h.settle()
 
-	// 2. 验证 bash 命令框与输出框的复制按钮：输出框复制按钮应更靠左，完整让开右侧 8px 滚动条轨道。
+	// 2. 验证一体化 bash 执行卡顶栏的复制命令 / 复制输出按钮与超长输出折叠切换（无内部滚动条遮挡）。
 	dollarRect, ok := h.tester.Find("$")
 	if !ok {
 		t.Fatalf("找不到 bash 命令框 $ 前缀，画面上是 %q", h.tester.Texts())
 	}
-	h.tester.Move(dollarRect.X+20, dollarRect.Y+dollarRect.H/2)
-	h.tester.Frame()
 	cmdCopyRect, ok := h.tester.Find("复制命令")
 	if !ok {
-		t.Fatalf("悬停命令框后未显示复制命令按钮，画面上是 %q", h.tester.Texts())
+		t.Fatalf("一体化 bash 命令区顶栏应常驻「复制命令」按钮，画面上是 %q", h.tester.Texts())
 	}
-
-	outTextRect, ok := h.tester.Find(longOut)
-	if !ok {
-		t.Fatalf("找不到 bash 输出文本，画面上是 %q", h.tester.Texts())
-	}
-	h.tester.Move(outTextRect.X+20, outTextRect.Y+10)
-	h.tester.Frame()
 	outCopyRect, ok := h.tester.Find("复制输出")
 	if !ok {
-		t.Fatalf("悬停输出框后未显示复制输出按钮，画面上是 %q", h.tester.Texts())
+		t.Fatalf("一体化 bash 输出区顶栏应常驻「复制输出」按钮，画面上是 %q", h.tester.Texts())
 	}
-	// 命令框按钮 Right(6)，输出框按钮 Right(14)，右缘应至少左移 8px，避开右侧 8px 滚动条轨道。
-	cmdRight := cmdCopyRect.X + cmdCopyRect.W
-	outRight := outCopyRect.X + outCopyRect.W
-	if gap := cmdRight - outRight; gap < 7.5 {
-		t.Fatalf("输出框复制按钮未充分左移避开滚动条：cmdCopy=%+v outCopy=%+v 右缘差=%.1f", cmdCopyRect, outCopyRect, gap)
+	if cmdCopyRect.Y >= dollarRect.Y || outCopyRect.Y <= dollarRect.Y {
+		t.Fatalf("复制命令与复制输出按钮应分别位于各自顶栏且与正文零遮挡：dollar=%+v cmdCopy=%+v outCopy=%+v", dollarRect, cmdCopyRect, outCopyRect)
 	}
-	// 确认在当前悬停状态下滚动条所在区域与复制按钮无重叠。
-	boxRight := cmdRight + 6 // cmdCopy 在 Right(6)
-	scrollbarLeft := boxRight - 8
-	if outRight > scrollbarLeft-2 {
-		t.Fatalf("输出框复制按钮右缘 %.1f 与滚动条轨道左缘 %.1f 过近或重叠", outRight, scrollbarLeft)
+	if err := h.tester.Click("复制输出"); err != nil {
+		t.Fatalf("点击复制输出失败：%v", err)
+	}
+	h.tester.Frame()
+	if h.tester.Clipboard() != longOut {
+		t.Fatalf("点击复制输出应复制完整 40 行结果，实际长度=%d 期望=%d", len(h.tester.Clipboard()), len(longOut))
+	}
+	if !h.tester.HasText("展开全部（共 40 行）") {
+		t.Fatalf("40 行 bash 输出默认应折叠预览并展示「展开全部（共 40 行）」，画面上是 %q", h.tester.Texts())
+	}
+	if err := h.tester.Click("展开全部（共 40 行）"); err != nil {
+		t.Fatalf("点击展开全部失败：%v", err)
+	}
+	h.settle()
+	if !h.tester.HasText("output line 40") || !h.tester.HasText("收起") {
+		t.Fatalf("点击展开全部后应展示完整 40 行输出并切为「收起」，画面上是 %q", h.tester.Texts())
 	}
 	if outDir := os.Getenv("PLUME_TOOL_SNAPSHOT_DIR"); outDir != "" {
 		saveTesterPNG(t, outDir, "tool-output-copy.png", h.tester)
 	}
-	// 悬停在复制按钮本身上截一张，核验悬停底色同样不压滚动条。
-	h.tester.Move(outCopyRect.X+outCopyRect.W/2, outCopyRect.Y+outCopyRect.H/2)
-	h.tester.Frame()
-	if outDir := os.Getenv("PLUME_TOOL_SNAPSHOT_DIR"); outDir != "" {
-		saveTesterPNG(t, outDir, "tool-output-copy-hover.png", h.tester)
+	if err := h.tester.Click("收起"); err != nil {
+		t.Fatalf("点击收起失败：%v", err)
 	}
-	// 竖向滚动条位于 boxRight-8..boxRight；把指针移到轨道上并拖动滚动，不应被复制按钮遮挡。
-	scrollX := boxRight - 4
-	scrollY := outCopyRect.Y + outCopyRect.H/2
-	beforeOutScroll := bytes.Clone(h.tester.Image().Pix)
-	h.tester.Scroll(scrollX, scrollY, 0, 120)
-	h.tester.Frame()
-	if bytes.Equal(beforeOutScroll, h.tester.Image().Pix) {
-		t.Fatal("输出框右侧滚动条区域应可正常竖向滚动，不应被复制按钮遮挡")
+	h.settle()
+	if h.tester.HasText("output line 40") || !h.tester.HasText("展开全部（共 40 行）") {
+		t.Fatalf("点击收起后应恢复默认预览态，画面上是 %q", h.tester.Texts())
 	}
 
-	// 3. 切到 read 条目展开，验证均开启自动换行、超长宽行文件限高竖滚、短文件自适应高度。
+	// 3. 切到 read 条目展开，验证均开启自动换行、长文件默认折叠切换、短文件无折叠栏。
 	v.Messages[1].ToolCalls[0].Expanded = false
 	v.Messages[1].ToolCalls[1].Expanded = true
 	v.Messages[1].ToolCalls[2].Expanded = true
@@ -1804,20 +1796,17 @@ func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
 	if readLongTC.ReadEdState == nil || !readLongTC.ReadEdState.SoftWrap {
 		t.Fatalf("长文件 read 视图应开启 SoftWrap：state=%+v", readLongTC.ReadEdState)
 	}
-	if readLongTC.ReadEdFits {
-		t.Fatal("30 行长文件不应 FitContent")
-	}
 	if readWideTC.ReadEdState == nil || !readWideTC.ReadEdState.SoftWrap {
 		t.Fatalf("超长单行 read 视图应开启 SoftWrap：state=%+v", readWideTC.ReadEdState)
-	}
-	if readWideTC.ReadEdFits {
-		t.Fatal("折行后超过 18 行的宽行文件应限高竖滚，不应 FitContent 无限拉长")
 	}
 	if readSmallTC.ReadEdState == nil || !readSmallTC.ReadEdState.SoftWrap {
 		t.Fatalf("短文件 read 视图应开启 SoftWrap：state=%+v", readSmallTC.ReadEdState)
 	}
-	if !readSmallTC.ReadEdFits {
-		t.Fatal("2 行短文件应保持 FitContent")
+	if !h.tester.HasText("展开全部（共 30 行）") {
+		t.Fatalf("30 行 read 文件默认应折叠预览并展示「展开全部（共 30 行）」，画面上是 %q", h.tester.Texts())
+	}
+	if h.tester.HasText("展开全部（共 2 行）") {
+		t.Fatal("2 行短文件不应出现折叠切换栏")
 	}
 
 	// 只留长文件 app.go 展开以便稳妥停在主视口内，验证横向滚轮不会横向滚动且无横向滚动条。
@@ -1964,7 +1953,11 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 		}
 		assertShellPixel("read 代码框背景", readPathRect.X+260, readPathRect.Y+readPathRect.H+20)
 
-		// 5. edit DiffView 框未改上下文行（第一行 `package main` 右侧空白）应为页面底色。
+		// 5. 先滚动到底部让 edit DiffView 完整暴露在底部输入框上方，再采样未改上下文行背景。
+		v.ScrollState.Y = v.ScrollState.MaxY
+		h.tester.Frame()
+		h.settle()
+		img = h.tester.Image()
 		editPathRect, ok := h.tester.Find("打开文件：demo.go")
 		if !ok {
 			t.Fatalf("找不到 edit 文件路径按钮")
@@ -2629,167 +2622,144 @@ func TestNestedScrollLockStateMachine(t *testing.T) {
 }
 
 func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
-	h := newHarness(t)
-	h.app.setGateway(testGateway)
-	now := time.Now().UnixMilli()
-
+	p := kit.PlumePalette(false, ui.Color{}, 0.5)
 	var outLines []string
 	for i := 1; i <= 40; i++ {
 		outLines = append(outLines, fmt.Sprintf("nested-scroll-output-line-%02d: verifying boundary lock", i))
 	}
 	longOut := strings.Join(outLines, "\n")
 
-	var readLines []string
-	for i := 1; i <= 35; i++ {
-		readLines = append(readLines, fmt.Sprintf("%d: func nestedLine%02d() { println(%d) }", i, i, i))
+	var edLines []string
+	for i := 1; i <= 40; i++ {
+		edLines = append(edLines, fmt.Sprintf("func nestedLine%02d() { println(%d) }", i, i))
 	}
-	longRead := strings.Join(readLines, "\n")
-
-	bashIn, _ := json.Marshal(map[string]any{"command": "echo nested"})
-	readIn, _ := json.Marshal(map[string]any{"path": "nested.go"})
-	filler := strings.Repeat("外层占位段落，用于确保外层对话列表有充足的上下滚动空间。\n\n", 10)
-
-	s := seedTestSession(t, h, "内层滚动不穿透外层", []llm.Message{
-		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "第一问"}}, Timestamp: now - 30_000},
-		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: filler}}, StopReason: llm.StopDone, Timestamp: now - 28_000},
-		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "第二问"}}, Timestamp: now - 25_000},
-		{
-			Role: llm.RoleAssistant,
-			Content: []llm.Content{
-				{Type: "tool_use", ID: "t-bash", Name: "bash", Input: bashIn},
-				{Type: "tool_use", ID: "t-read", Name: "read", Input: readIn},
-			},
-			StopReason: llm.StopToolUse,
-			Timestamp:  now - 20_000,
-		},
-		{
-			Role: llm.RoleUser,
-			Content: []llm.Content{
-				{Type: "tool_result", ToolUseID: "t-bash", Result: longOut},
-				{Type: "tool_result", ToolUseID: "t-read", Result: longRead},
-			},
-			Timestamp: now - 18_000,
-		},
-		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: filler + "\n" + filler}}, StopReason: llm.StopDone, Timestamp: now - 10_000},
-	})
-	h.app.sessions.OpenSession(s.ID)
-	h.applyUntil("加载会话", func() bool {
-		v := h.app.CurrentView()
-		return v != nil && !v.Loading && len(v.Messages) == 5
-	})
-	h.settle()
-
-	v := h.app.CurrentView()
-	// 先滚到工具组所在行并点击展开工具组与 bash 输出框（此时外层下方仍有充足余量）。
-	v.ListState.ScrollTo(3, ui.Start)
-	h.tester.Frame()
-	h.settle()
-	if err := h.tester.Click("运行 1 个命令，查看 1 个文件"); err != nil {
-		t.Fatalf("展开工具组失败：%v（画面：%q）", err, h.tester.Texts())
-	}
-	v.Messages[3].ToolCalls[0].Expanded = true
-	v.ListState.ScrollTo(3, ui.Start)
-	h.tester.Frame()
-	h.settle()
-
-	if v.ScrollState.MaxY-v.ScrollState.Y < 200 {
-		t.Fatalf("外层下方剩余滚动空间不足：y=%.1f maxY=%.1f", v.ScrollState.Y, v.ScrollState.MaxY)
+	edState := &editor.State{
+		Buffer:          editor.NewBuffer(strings.Join(edLines, "\n")),
+		ReadOnly:        true,
+		SoftWrap:        true,
+		LineNumbers:     editor.LineNumbersOn,
+		NoFolding:       true,
+		NoActiveLine:    true,
+		NoScrollPastEnd: true,
+		FitContent:      false,
+		Font:            ui.Font{Family: "monospace", Size: 12},
+		LineHeight:      1.5,
 	}
 
-	// 1. bash 输出区（ui.Scroll）：同一波连续 Scroll 滑到底并继续推，外层不能跟着滚。
-	outRect, ok := h.tester.Find(longOut)
+	var outerScroll ui.ScrollState
+	var innerScroll ui.ScrollState
+	showEditor := false
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c.Key("outer-scroll")).Fill().TrackScroll(&outerScroll).Children(func() {
+			ui.Column(c).FillWidth().Padding(20).Gap(12).Children(func() {
+				for i := 0; i < 6; i++ {
+					ui.Text(c, "外层上方占位段落，用于提供充足的上下滚动空间。").FontSize(14).LineHeight(1.6)
+				}
+				if !showEditor {
+					anim.NativeScroll(c, p, "inner-nested-scroll", &innerScroll, anim.NativeScrollOptions{
+						MaxHeight:   200,
+						GuardNested: true,
+						Reduced:     true,
+						TopInset:    2,
+						BottomInset: 2,
+					}, func() {
+						ui.Box(c).FillWidth().Padding(6).Children(func() {
+							ui.Text(c, longOut).Font("monospace").FontSize(12).LineHeight(1.5)
+						})
+					})
+				} else {
+					box := ui.Box(c.Key("inner-ed-box")).FillWidth().Height(200).Clip()
+					kit.GuardNestedEditorScroll(c, box, edState.ScrollY)
+					box.Children(func() {
+						editor.View(c.Key("inner-ed"), edState).Fill()
+					})
+				}
+				for i := 0; i < 24; i++ {
+					ui.Text(c, "外层下方占位段落，用于确保外层列表有充足的向下滚动余量。").FontSize(14).LineHeight(1.6)
+				}
+			})
+		})
+	}, 760, 640)
+	tester.Frame()
+
+	if outerScroll.MaxY < 200 {
+		t.Fatalf("外层滚动余量不足：maxY=%.1f", outerScroll.MaxY)
+	}
+
+	// 1. 内层 anim.NativeScroll（GuardNested: true）：同一波连续 Scroll 滑到底并继续推，外层不能跟着滚。
+	outRect, ok := tester.Find(longOut)
 	if !ok {
-		t.Fatalf("找不到 bash 输出区域，画面上是 %q", h.tester.Texts())
+		t.Fatalf("找不到内层滚动文本区域，画面上是 %q", tester.Texts())
 	}
 	sx, sy := outRect.X+80, outRect.Y+60
-	outerBefore := v.ScrollState.Y
-	beforeOutPix := bytes.Clone(h.tester.Image().Pix)
+	outerBefore := outerScroll.Y
 	for range 20 {
-		h.tester.Scroll(sx, sy, 0, 120)
-		h.tester.Advance(16 * time.Millisecond)
+		tester.Scroll(sx, sy, 0, 120)
+		tester.Advance(16 * time.Millisecond)
 	}
-	if bytes.Equal(beforeOutPix, h.tester.Image().Pix) {
-		t.Fatal("bash 输出内层应先滚动到底部，画面不应毫无变化")
+	if innerScroll.Y <= 100 {
+		t.Fatalf("内层应先滚动到底部，实际 innerScroll.Y=%.1f", innerScroll.Y)
 	}
-	if math.Abs(float64(v.ScrollState.Y-outerBefore)) > 0.5 {
-		t.Fatalf("bash 输出同波连续滚到底时不应穿透滚动外层：before=%.1f after=%.1f", outerBefore, v.ScrollState.Y)
+	if math.Abs(float64(outerScroll.Y-outerBefore)) > 0.5 {
+		t.Fatalf("内层同波连续滚到底时不应穿透滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
 	}
 
 	// 停顿后再次主动往下滚：此时外层应正常向下滚动。
-	h.tester.Advance(300 * time.Millisecond)
-	h.tester.Scroll(sx, sy, 0, 120)
-	h.tester.Frame()
-	if v.ScrollState.Y <= outerBefore+20 {
-		t.Fatalf("停顿后再次主动滚应开始滚动外层：before=%.1f after=%.1f", outerBefore, v.ScrollState.Y)
+	tester.Advance(300 * time.Millisecond)
+	tester.Scroll(sx, sy, 0, 120)
+	tester.Frame()
+	if outerScroll.Y <= outerBefore+20 {
+		t.Fatalf("停顿后再次主动滚应开始滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
 	}
 
-	// 2. bash 输出区鼠标滚轮（Wheel，带 150ms glide）：先回到顶部，再连滚到底也不得穿透外层。
-	h.tester.Advance(300 * time.Millisecond)
-	v.ListState.ScrollTo(3, ui.Start)
-	h.tester.Frame()
-	h.settle()
-	outRect, ok = h.tester.Find(longOut)
+	// 2. 鼠标滚轮（Wheel，带 glide）：复位后再连滚到底同样不得穿透外层，停顿后再次滚轮才滚外层。
+	tester.Advance(300 * time.Millisecond)
+	outerScroll.Y = 0
+	innerScroll.Y = 0
+	tester.Frame()
+	outRect, ok = tester.Find(longOut)
 	if !ok {
-		t.Fatalf("回顶后找不到 bash 输出区域")
+		t.Fatalf("复位后找不到内层滚动区域")
 	}
 	sx, sy = outRect.X+80, outRect.Y+60
-	// 先把内层滚回顶部（注意内层本来在底，先向上滚到底部→顶部）。
-	for range 20 {
-		h.tester.Scroll(sx, sy, 0, -120)
-		h.tester.Advance(16 * time.Millisecond)
-	}
-	h.tester.Advance(300 * time.Millisecond)
-	v.ListState.ScrollTo(3, ui.Start)
-	h.tester.Frame()
-	h.settle()
-	outRect, ok = h.tester.Find(longOut)
-	if !ok {
-		t.Fatalf("重置后找不到 bash 输出区域")
-	}
-	sx, sy = outRect.X+80, outRect.Y+60
-	outerBefore = v.ScrollState.Y
+	outerBefore = outerScroll.Y
 	for range 12 {
-		h.tester.Wheel(sx, sy, 0, 120)
-		h.tester.Advance(30 * time.Millisecond)
+		tester.Wheel(sx, sy, 0, 120)
+		tester.Advance(30 * time.Millisecond)
 	}
-	h.tester.Advance(250 * time.Millisecond)
-	if math.Abs(float64(v.ScrollState.Y-outerBefore)) > 0.5 {
-		t.Fatalf("鼠标滚轮连滚到底（含 glide）不应提前穿透外层：before=%.1f after=%.1f", outerBefore, v.ScrollState.Y)
+	tester.Advance(250 * time.Millisecond)
+	if math.Abs(float64(outerScroll.Y-outerBefore)) > 0.5 {
+		t.Fatalf("鼠标滚轮连滚到底（含 glide）不应提前穿透外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
 	}
-	// 停顿后再次滚轮：外层应滚动。
-	h.tester.Wheel(sx, sy, 0, 120)
-	h.tester.Advance(250 * time.Millisecond)
-	if v.ScrollState.Y <= outerBefore+20 {
-		t.Fatalf("鼠标滚轮停顿后再次滚动应滚动外层：before=%.1f after=%.1f", outerBefore, v.ScrollState.Y)
+	tester.Wheel(sx, sy, 0, 120)
+	tester.Advance(250 * time.Millisecond)
+	if outerScroll.Y <= outerBefore+20 {
+		t.Fatalf("鼠标滚轮停顿后再次滚动应滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
 	}
 
-	// 3. read 代码框（editor.View）：同一波连续滚到底不应穿透外层，停顿后再次主动滚才滚外层。
-	v.Messages[3].ToolCalls[0].Expanded = false
-	v.Messages[3].ToolCalls[1].Expanded = true
-	v.ListState.ScrollTo(3, ui.Start)
-	h.tester.Frame()
-	h.settle()
-	readPathRect, ok := h.tester.Find("打开文件：nested.go")
-	if !ok {
-		t.Fatalf("找不到 read 文件路径按钮，画面上是 %q", h.tester.Texts())
-	}
-	rx, ry := readPathRect.X+120, readPathRect.Y+readPathRect.H+80
-	outerBefore = v.ScrollState.Y
+	// 3. GuardNestedEditorScroll（editor.View）：同波连续滚到底不穿透外层，停顿后再次主动滚才滚外层。
+	tester.Advance(300 * time.Millisecond)
+	outerScroll.Y = 0
+	showEditor = true
+	tester.Frame()
+	rx, ry := float32(200), float32(260)
+	outerBefore = outerScroll.Y
 	for range 20 {
-		h.tester.Scroll(rx, ry, 0, 120)
-		h.tester.Advance(16 * time.Millisecond)
+		tester.Scroll(rx, ry, 0, 120)
+		tester.Advance(16 * time.Millisecond)
 	}
-	if got := v.Messages[3].ToolCalls[1].ReadEdState.ScrollY(); got <= 100 {
-		t.Fatalf("read 代码框内层应先滚到底部，实际 ScrollY=%.1f", got)
+	if got := edState.ScrollY(); got <= 100 {
+		t.Fatalf("editor.View 内层应先滚到底部，实际 ScrollY=%.1f", got)
 	}
-	if math.Abs(float64(v.ScrollState.Y-outerBefore)) > 0.5 {
-		t.Fatalf("read 代码框同波连续滚到底时不应穿透外层：before=%.1f after=%.1f", outerBefore, v.ScrollState.Y)
+	if math.Abs(float64(outerScroll.Y-outerBefore)) > 0.5 {
+		t.Fatalf("editor.View 同波连续滚到底时不应穿透外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
 	}
-	h.tester.Advance(300 * time.Millisecond)
-	h.tester.Scroll(rx, ry, 0, 120)
-	h.tester.Frame()
-	if v.ScrollState.Y <= outerBefore+20 {
-		t.Fatalf("read 代码框停顿后再次主动滚应滚动外层：before=%.1f after=%.1f", outerBefore, v.ScrollState.Y)
+	tester.Advance(300 * time.Millisecond)
+	tester.Scroll(rx, ry, 0, 120)
+	tester.Frame()
+	if outerScroll.Y <= outerBefore+20 {
+		t.Fatalf("editor.View 停顿后再次主动滚应滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y)
 	}
 }
 

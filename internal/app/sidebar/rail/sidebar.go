@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -68,7 +69,8 @@ func (a *view) newChatRow(c *ui.Context, p theme.Palette) {
 		background = p.Ink.Alpha(theme.Lerp(0.08, 0.11, p.DarkMix))
 	}
 	p.Hover(row.Background(background).TextColor(p.Ink))
-	theme.ApplyPressMotion(row, row.Pressed(), p.Reduced)
+	// 长按满 420ms 触发编辑态瞬间立即释压回正全宽，与下方展开的编辑槽像素级齐平。
+	theme.ApplyPressMotion(row, row.Pressed() && !a.SessionList.Shortcuts.LongPressFired, p.Reduced)
 	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.AnimatedIcon(c, "btn-new-chat-plus", icons.Plus, 15, p.Ink, row.Hovered(), p.Reduced)
@@ -86,15 +88,28 @@ func (a *view) newChatRow(c *ui.Context, p theme.Palette) {
 		})
 	}
 	if !lpSuppressed && row.Clicked() {
-		a.SessionList.Shortcuts.EditMode = false
+		a.SessionList.Shortcuts.ExitAllEditModes()
 		a.LeavePluginRailPage()
 		a.AgentRuntime.LeaveExtensions()
-		if a.host.OpenSession != nil {
-			a.host.OpenSession("")
-		}
+		a.openLooseNewChat()
 		if winW, _ := c.Size(); winW > 0 && winW < kit.CompactWindowWidth {
 			a.SidebarOpen = false
 		}
+	}
+}
+
+// openLooseNewChat 清空先前选中的项目并打开无项目自由新对话。
+func (a *view) openLooseNewChat() {
+	if a.Prefs.SelectedProjectID != "" && a.host.Projects != nil {
+		projects.SelectWorkspaceProject(a.App, a.host.Projects, "")
+		return
+	}
+	if a.Prefs.SelectedProjectID != "" {
+		a.Prefs.SelectedProjectID = ""
+		a.SavePreferences()
+	}
+	if a.host.OpenSession != nil {
+		a.host.OpenSession("")
 	}
 }
 
@@ -256,5 +271,81 @@ func (a *view) buildFooterNotifyButton(c *ui.Context, p theme.Palette, keyPrefix
 		}
 		a.CloseTransientPopovers()
 		a.Overlays.NotifyMenuOpen = true
+	})
+}
+
+// activePageSidebar 返回当前激活独立页对应的自定义左侧栏贡献者（扩展中心或默认对话态返回 nil）。
+func (a *view) activePageSidebar(m locales.Messages) (state.RailPageSidebarContributor, string) {
+	if a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage == "" || a.RT == nil || a.RT.Plugins == nil {
+		return nil, ""
+	}
+	pageID := a.Overlays.ActivePluginRailPage
+	if sc := a.RT.Plugins.RailPageSidebarContributorFor(pageID, m); sc != nil {
+		return sc, pageID
+	}
+	return nil, ""
+}
+
+// buildTopNavEditControls 在顶部横向胶囊栏末尾原地平滑滑出/收回专属虚线「+」与「完成」按钮，绝不牵动下方快捷列表。
+func (a *view) buildTopNavEditControls(c *ui.Context, p theme.Palette, keyPrefix string, activeEdit bool, editP float32, reduced bool) {
+	st := &a.SessionList.Shortcuts
+	alpha := editP
+	if !activeEdit {
+		alpha = max(float32(0), min(float32(1), (editP-0.35)/0.65))
+	}
+	if alpha <= 0.01 {
+		return
+	}
+	wrap := ui.Row(c.Key(keyPrefix + "topnav-edit-ctrl")).Width(78 * editP).Height(topNavItemHeight).
+		Gap(topNavEditGap).AlignItems(ui.Center).Shrink(0).Clip().Opacity(alpha)
+	if !activeEdit {
+		wrap.IgnoreInput(true)
+	}
+	if editP < 0.995 {
+		s := 0.92 + 0.08*editP
+		wrap.Translate(-6*(1-editP), 0).Scale(s, s)
+	}
+	wrap.Children(func() {
+		radius := topNavItemHeight / 2
+		addBtn := ui.ButtonBase(c.Key(keyPrefix+"btn-topnav-add")).Size(topNavItemHeight, topNavItemHeight).Radius(radius).
+			Center().Shrink(0).Cursor(ui.CursorPointer).Label("自定义顶部导航")
+		theme.AttachTooltip(c, addBtn, "添加或管理顶部导航", theme.TooltipBottom)
+		addHover, addPress := activeEdit && addBtn.Hovered(), activeEdit && addBtn.Pressed()
+		fillBg, strokeCol, fg := ui.Transparent, p.Ink.Alpha(theme.Lerp(0.22, 0.30, p.DarkMix)), p.InkMuted
+		switch {
+		case addPress:
+			fillBg, strokeCol, fg = p.Elevated, p.Ink.Alpha(theme.Lerp(0.40, 0.50, p.DarkMix)), p.Ink
+		case activeEdit && st.TopNavPickerOpen:
+			fillBg, strokeCol, fg = p.CardHover, p.Ink.Alpha(theme.Lerp(0.36, 0.46, p.DarkMix)), p.Ink
+		case addHover:
+			fillBg, strokeCol, fg = p.Ink.Alpha(theme.Lerp(0.05, 0.08, p.DarkMix)), p.Ink.Alpha(theme.Lerp(0.36, 0.46, p.DarkMix)), p.Ink
+		}
+		p.Hover(addBtn.Background(fillBg).TextColor(fg))
+		theme.ApplyPressMotion(addBtn, addPress, reduced)
+		addBtn.Draw(func(painter *ui.Painter, r ui.Rect) {
+			if r.W > 2 && r.H > 2 {
+				painter.StrokePath(dashedRoundedRectPath(r, radius), 1, strokeCol)
+			}
+		})
+		addBtn.Children(func() {
+			kit.AnimatedIcon(c, keyPrefix+"btn-topnav-plus", icons.Plus, 14, fg, addHover, reduced)
+		})
+		addBtn.OnClick(func() { a.toggleTopNavPicker(c) })
+
+		doneBtn := ui.ButtonBase(c.Key(keyPrefix+"btn-topnav-done")).Height(26).Padding(0, 9).Radius(13).
+			Center().Shrink(0).Cursor(ui.CursorPointer).Label("完成顶部导航自定义")
+		doneHover, donePress := activeEdit && doneBtn.Hovered(), activeEdit && doneBtn.Pressed()
+		doneBg, doneFg := p.Ink.Alpha(theme.Lerp(0.06, 0.10, p.DarkMix)), p.InkMuted
+		if donePress {
+			doneBg, doneFg = p.Elevated, p.Ink
+		} else if doneHover {
+			doneBg, doneFg = p.CardHover, p.Ink
+		}
+		p.Hover(doneBtn.Background(doneBg).TextColor(doneFg))
+		theme.ApplyPressMotion(doneBtn, donePress, reduced)
+		doneBtn.Children(func() {
+			ui.Text(c, "完成").FontSize(12).FontWeight(theme.WeightMedium).TextColor(doneFg).SingleLine()
+		})
+		doneBtn.OnClick(func() { a.exitTopNavEditMode(c) })
 	})
 }

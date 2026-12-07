@@ -81,6 +81,24 @@ func CopyIconButton(c *ui.Context, p theme.Palette, spec CopyButtonSpec) (ui.Ele
 	return action.CopyButton(c, p, spec)
 }
 
+// CopyPillSpec 透传带文字标签的固定宽度复制按钮参数。
+type CopyPillSpec = action.CopyPillSpec
+
+// CopyPillButton 渲染固定宽度、零抖动的图标+文字复制按钮（自动填充默认本地化文案）。
+func CopyPillButton(c *ui.Context, p theme.Palette, spec CopyPillSpec) (ui.Element, bool) {
+	m := locales.In(c.Locale())
+	if spec.CopyText == "" {
+		spec.CopyText = m.CommonCopy()
+	}
+	if spec.CopiedText == "" {
+		spec.CopiedText = m.CommonCopied()
+	}
+	if spec.Label == "" {
+		spec.Label = spec.CopyText
+	}
+	return action.CopyPillButton(c, p, spec)
+}
+
 // BuildEdgeResizer 渲染带统一 CardInset 底边距的面板边缘拖拽调节器。
 func BuildEdgeResizer(c *ui.Context, st *EdgeResizerState, spec EdgeResizerSpec) (width float32, active bool) {
 	if spec.BottomInset == 0 {

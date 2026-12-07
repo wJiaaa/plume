@@ -43,6 +43,10 @@ type Scope struct {
 	AllowedPaths []string
 	// ScratchDirs 记录当前会话及同脉临时目录，允许模型免审批读写且不触发 DataDir 拦截。
 	ScratchDirs []string
+	// ChatWorkspace 标记 CWD 是否为散聊会话自动分配的惰性临时工作区（独立于 DataDir）。
+	ChatWorkspace bool
+	// ChatWorkspaceRoot 记录已校验的聊天工作区根目录，供工具执行前安全物化与边界复核。
+	ChatWorkspaceRoot string
 }
 
 // ExpandAndAbs 将相对路径按 cwd 解析并展开开头的 ~。
@@ -99,10 +103,10 @@ func expandAndAbsChecked(cwd, raw string) (string, bool) {
 		if cwd != "" {
 			return canonicalDepth(cwd, 0)
 		}
-		if wd, err := os.Getwd(); err == nil {
+		if wd, err := os.Getwd(); err == nil && !IsFilesystemRoot(wd) {
 			return canonicalDepth(wd, 0)
 		}
-		return ".", true
+		return "", false
 	}
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -113,13 +117,14 @@ func expandAndAbsChecked(cwd, raw string) (string, bool) {
 	if !filepath.IsAbs(p) {
 		base := cwd
 		if base == "" {
-			base, _ = os.Getwd()
+			if wd, err := os.Getwd(); err == nil && !IsFilesystemRoot(wd) {
+				base = wd
+			}
 		}
-		if base != "" {
-			p = joinRawPath(base, p)
-		} else if abs, err := filepath.Abs(p); err == nil {
-			p = abs
+		if base == "" {
+			return "", false
 		}
+		p = joinRawPath(base, p)
 	}
 	return canonicalDepth(p, 0)
 }

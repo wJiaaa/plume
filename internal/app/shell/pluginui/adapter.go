@@ -53,11 +53,13 @@ var (
 	_ stateplugins.TerminalOpenerContributor        = (*ExternalUIAdapter)(nil)
 	_ stateplugins.TerminalRunnerContributor        = (*ExternalUIAdapter)(nil)
 	_ stateplugins.RailMeterContributor             = (*ExternalUIAdapter)(nil)
+	_ stateplugins.RailPageSidebarContributor       = (*ExternalUIAdapter)(nil)
 
 	slotIconMap = map[string]*ui.SVG{
 		"grid": icons.LayoutGrid, "code": icons.Code2, "terminal": icons.Terminal, "git": icons.GitBranch,
 		"settings": icons.Settings, "search": icons.Search, "bell": icons.Bell, "clock": icons.Clock,
 		"file": icons.FileText, "globe": icons.Globe, "sparkles": icons.Sparkles, "wrench": icons.Wrench,
+		"house": icons.House, "home": icons.House, "server": icons.Server, "images": icons.Images,
 	}
 	envPositionMap = map[uischema.EnvPosition]environment.Place{
 		uischema.EnvPositionTop: environment.PlaceHead, uischema.EnvPositionBeforeTools: environment.PlaceVCS,
@@ -168,6 +170,8 @@ func (a *ExternalUIAdapter) RailPages(_ locales.Messages) (out []stateplugins.Ra
 		out = append(out, stateplugins.RailPageSpec{
 			ID: externalSlotKey(e.PluginID, e.Slot.ID), Title: t, Tooltip: t,
 			Icon: resolveSlotIcon(e.Slot.Icon), BadgeCount: e.BadgeCount, Order: e.Slot.Order,
+			NavPlacement:   stateplugins.RailNavPlacement(e.Slot.NavPlacement),
+			DefaultNavSlot: stateplugins.RailNavSlot(e.Slot.DefaultNavSlot),
 		})
 	}
 	return out

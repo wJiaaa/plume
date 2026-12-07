@@ -179,7 +179,7 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 	var catalogVer atomic.Uint64
 	catalogVer.Store(1)
 	slots := []ExternalSlotEntry{
-		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "home", Title: "Home", Entry: "ui/index.html"}},
+		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "home", Title: "Home", Entry: "ui/index.html", NavPlacement: pluginapi.NavPlacementTopBar, DefaultNavSlot: pluginapi.NavSlotTopBar}},
 		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "inspect", Title: "Inspect", Entry: "ui/panel.html", MultiInstance: true}},
 		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotLinkOpener, ID: "opener"}},
 		{PluginID: "com.demo.ext", DisplayName: "Ext", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotRequestCard, ID: "approval", Entry: "ui/req.html", Tools: []string{"bash"}}},
@@ -207,8 +207,10 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 
 	// 2. 动态 Badge/Title/Unread 穿透 RailPages 与 PanelTabMeta。
 	mgr.SetSlotBadge("com.demo.ext", "home", 9)
-	if pages := adapter.RailPages(m); len(pages) != 1 || pages[0].BadgeCount != 9 {
-		t.Fatalf("expected live BadgeCount=9 in RailPages, got %+v", pages)
+	if pages := adapter.RailPages(m); len(pages) != 1 || pages[0].BadgeCount != 9 ||
+		pages[0].NavPlacement != stateplugins.RailNavPlacementTopBar ||
+		pages[0].DefaultNavSlot != stateplugins.RailNavSlotTopBar {
+		t.Fatalf("expected live BadgeCount=9 and navPlacement/defaultNavSlot forwarded in RailPages, got %+v", pages)
 	}
 	panelKind := externalSlotKey("com.demo.ext", "inspect")
 	mgr.SetSlotTitle("com.demo.ext", panelSurfaceID(panelKind, 4, true), "Inspect (4)")

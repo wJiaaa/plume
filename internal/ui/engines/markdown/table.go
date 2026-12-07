@@ -3,6 +3,8 @@ package markdown
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
+
+	"plume/internal/ui/atoms/layout"
 )
 
 // tableState keeps a table's column widths, which only grow while the
@@ -62,8 +64,14 @@ func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
 	}
 	ts.widths = append(ts.widths[:0], widths...)
 	scroll := ui.ScrollHorizontal(c).AlignSelf(ui.Stretch)
+	overX := layout.AttachNativeHorizontalPhysics(c, scroll, nil, layout.NativeScrollHorizontalOptions{
+		Reduced: c.Preferences().ReduceMotion,
+	})
 	return scroll.Children(func() {
 		grid := ui.Column(c).Border(1, th.TableBorder).Radius(th.Em(0.3)).Clip().Shrink(0).Role(ui.RoleTable)
+		if overX != 0 {
+			grid.Translate(-overX, 0)
+		}
 		grid.Children(func() {
 			n := 0
 			for r := i + 1; r < d.Block(i).Next; r = d.Block(r).Next {

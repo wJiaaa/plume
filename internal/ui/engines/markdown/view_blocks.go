@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
+
+	"plume/internal/ui/atoms/layout"
 )
 
 // BlockKindMask 返回指定 parser.Kind 集合对应的 Options.BlockKinds 位掩码。
@@ -265,8 +267,14 @@ func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanSty
 			return box.Children(func() { st.o.Math(c, tex) })
 		}
 		box := ui.ScrollHorizontal(c).AlignSelf(ui.Stretch)
+		overX := layout.AttachNativeHorizontalPhysics(c, box, nil, layout.NativeScrollHorizontalOptions{
+			Reduced: c.Preferences().ReduceMotion,
+		})
 		return box.Children(func() {
 			el := ui.Text(c, tex).Font(th.CodeFont).FontSize(th.Em(th.CodeSize)).TextColor(th.Muted).LetterSpacing(0).NoWrap().Margin(0, ui.Auto)
+			if overX != 0 {
+				el.Translate(-overX, 0)
+			}
 			st.note(el.ID(), i, 0)
 		})
 	case parser.Quote:

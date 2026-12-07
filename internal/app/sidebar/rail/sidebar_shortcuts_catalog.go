@@ -17,38 +17,54 @@ import (
 
 const dashedRectBezierControl = float32(0.55228475)
 
-// sidebarShortcutItem 描述一个可被用户固定到「新对话」下方的顶层功能入口。
+// sidebarShortcutItem 描述一个可被挂载到双自定义导航入口（顶部胶囊栏 / 快捷列表）的顶层功能入口。
 type sidebarShortcutItem struct {
-	ID          string
-	Title       string
-	Description string
-	Tooltip     string
-	Icon        *ui.SVG
-	BadgeCount  int
-	BadgeDanger bool
-	IsBuiltin   bool
+	ID             string
+	Title          string
+	Description    string
+	Tooltip        string
+	Icon           *ui.SVG
+	BadgeCount     int
+	BadgeDanger    bool
+	IsBuiltin      bool
+	Locked         bool
+	NavPlacement   state.RailNavPlacement
+	DefaultNavSlot state.RailNavSlot
 }
 
-// buildShortcutCatalog 汇总当前全部可固定到侧栏的功能入口：内置「插件市场」+ 已启用插件注册的动态 RailPages。
+// buildShortcutCatalog 汇总当前全部导航入口：常驻「主页」+ 内置「插件市场」+ 已启用插件注册的动态 RailPages。
 func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 	extLabels := (sidebarext.Labels{}).Resolve()
 	extBadge := a.AgentRuntime.PendingHooks.PendingCount()
 	items := []sidebarShortcutItem{
 		{
-			ID:          state.SidebarShortcutExtensions,
-			Title:       extLabels.RailExtensions,
-			Description: "技能、连接器与插件市场",
-			Tooltip:     extLabels.RailExtensions,
-			Icon:        icons.Puzzle,
-			BadgeCount:  extBadge,
-			BadgeDanger: true,
-			IsBuiltin:   true,
+			ID:             state.SidebarTopNavHome,
+			Title:          "主页",
+			Description:    "返回对话主舞台",
+			Tooltip:        "主页 · 返回对话",
+			Icon:           icons.House,
+			IsBuiltin:      true,
+			Locked:         true,
+			NavPlacement:   state.RailNavPlacementTopBar,
+			DefaultNavSlot: state.RailNavSlotTopBar,
+		},
+		{
+			ID:           state.SidebarShortcutExtensions,
+			Title:        extLabels.RailExtensions,
+			Description:  "技能、连接器与插件市场",
+			Tooltip:      extLabels.RailExtensions,
+			Icon:         icons.Puzzle,
+			BadgeCount:   extBadge,
+			BadgeDanger:  true,
+			IsBuiltin:    true,
+			NavPlacement: state.RailNavPlacementAny,
 		},
 	}
 	if a.RT == nil || a.RT.Plugins == nil {
 		return items
 	}
 	seen := map[string]struct{}{
+		state.SidebarTopNavHome:         {},
 		state.SidebarShortcutExtensions: {},
 	}
 	for _, spec := range a.RT.Plugins.RailPages(m) {
@@ -73,13 +89,15 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 			ic = icons.Layers
 		}
 		items = append(items, sidebarShortcutItem{
-			ID:          id,
-			Title:       title,
-			Description: shortcutDescriptionFor(id, title, tip),
-			Tooltip:     tip,
-			Icon:        ic,
-			BadgeCount:  spec.BadgeCount,
-			BadgeDanger: true,
+			ID:             id,
+			Title:          title,
+			Description:    shortcutDescriptionFor(id, title, tip),
+			Tooltip:        tip,
+			Icon:           ic,
+			BadgeCount:     spec.BadgeCount,
+			BadgeDanger:    true,
+			NavPlacement:   state.NormalizedRailNavPlacement(spec.NavPlacement),
+			DefaultNavSlot: spec.DefaultNavSlot,
 		})
 	}
 	return items
@@ -103,19 +121,100 @@ func shortcutDescriptionFor(id, title, tip string) string {
 	}
 }
 
-func (a *view) resolvedPinnedShortcuts(catalog []sidebarShortcutItem) []sidebarShortcutItem {
+// resolveDualNavPinned 解析双自定义导航入口（入口一顶部胶囊栏 + 入口二快捷列表）的最终可见条目，
+// 严格落实插件声明的唯一入口位置约束（NavPlacement）、默认落点（DefaultNavSlot）与双入口全局互斥去重。
+func (a *view) resolveDualNavPinned(catalog []sidebarShortcutItem) (topNav, shortcuts []sidebarShortcutItem) {
 	byID := make(map[string]sidebarShortcutItem, len(catalog))
 	for _, item := range catalog {
 		byID[item.ID] = item
 	}
-	ids := a.Prefs.ResolvedSidebarShortcuts()
-	out := make([]sidebarShortcutItem, 0, len(ids))
-	for _, id := range ids {
-		if item, ok := byID[id]; ok {
-			out = append(out, item)
+
+	topIDs := a.Prefs.ResolvedSidebarTopNav()
+	listIDs := a.Prefs.ResolvedSidebarShortcuts()
+	listExplicit := make(map[string]struct{}, len(listIDs))
+	for _, id := range listIDs {
+		listExplicit[id] = struct{}{}
+	}
+
+	topSeen := make(map[string]struct{}, len(topIDs)+2)
+	if home, ok := byID[state.SidebarTopNavHome]; ok {
+		topNav = append(topNav, home)
+		topSeen[home.ID] = struct{}{}
+	}
+	for _, id := range topIDs {
+		if _, dup := topSeen[id]; dup {
+			continue
+		}
+		item, ok := byID[id]
+		if !ok || !item.NavPlacement.AllowsSlot(state.RailNavSlotTopBar) {
+			continue
+		}
+		topSeen[id] = struct{}{}
+		topNav = append(topNav, item)
+	}
+	if a.Prefs.SidebarTopNav == nil {
+		for _, item := range catalog {
+			if _, dup := topSeen[item.ID]; dup {
+				continue
+			}
+			if _, inList := listExplicit[item.ID]; inList && item.NavPlacement != state.RailNavPlacementTopBar {
+				continue
+			}
+			if state.EffectiveRailNavDefaultSlot(item.NavPlacement, item.DefaultNavSlot) == state.RailNavSlotTopBar {
+				topSeen[item.ID] = struct{}{}
+				topNav = append(topNav, item)
+			}
 		}
 	}
-	return out
+
+	listSeen := make(map[string]struct{}, len(listIDs)+2)
+	for _, id := range listIDs {
+		if _, inTop := topSeen[id]; inTop {
+			continue
+		}
+		if _, dup := listSeen[id]; dup {
+			continue
+		}
+		item, ok := byID[id]
+		if !ok || !item.NavPlacement.AllowsSlot(state.RailNavSlotShortcutList) {
+			continue
+		}
+		listSeen[id] = struct{}{}
+		shortcuts = append(shortcuts, item)
+	}
+	if a.Prefs.SidebarShortcuts == nil {
+		for _, item := range catalog {
+			if _, inTop := topSeen[item.ID]; inTop {
+				continue
+			}
+			if _, dup := listSeen[item.ID]; dup {
+				continue
+			}
+			if state.EffectiveRailNavDefaultSlot(item.NavPlacement, item.DefaultNavSlot) == state.RailNavSlotShortcutList {
+				listSeen[item.ID] = struct{}{}
+				shortcuts = append(shortcuts, item)
+			}
+		}
+	}
+	return topNav, shortcuts
+}
+
+func (a *view) resolvedPinnedShortcuts(catalog []sidebarShortcutItem) []sidebarShortcutItem {
+	_, shortcuts := a.resolveDualNavPinned(catalog)
+	return shortcuts
+}
+
+// drawTopNavVerticalDropLine 绘制顶部横向胶囊导航拖拽重排时的竖向落点指示线。
+func drawTopNavVerticalDropLine(c *ui.Context, key string, col ui.Color) {
+	ui.Box(c.Key(key)).Width(6).Height(30).Shrink(0).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+		if r.H <= 8 {
+			return
+		}
+		cx := r.X + r.W/2
+		painter.Fill(ui.Rect{X: cx - 1, Y: r.Y + 4, W: 2, H: r.H - 8}, col, 1)
+		painter.Fill(ui.Rect{X: cx - 2.5, Y: r.Y + 2, W: 5, H: 5}, col, 2.5)
+		painter.Fill(ui.Rect{X: cx - 2.5, Y: r.Y + r.H - 7, W: 5, H: 5}, col, 2.5)
+	})
 }
 
 // syncShortcutOrderTrack 计算兼顾「新增从 0 展开」「移出原地收拢」「拖拽即时重排」的稳定渲染序列。
@@ -225,12 +324,12 @@ func drawShortcutDropLine(c *ui.Context, key string, col ui.Color) {
 	})
 }
 
-// drawLongPressChargeOverlay 在长按蓄力超过 100ms 时于按钮底部绘制柔和渐进强调色进度线。
+// drawLongPressChargeOverlay 在长按蓄力超过 100ms 时于按钮底部绘制贴合圆角内缩的柔和渐进强调色进度线。
 func drawLongPressChargeOverlay(painter *ui.Painter, r ui.Rect, progress float32, col ui.Color) {
-	if progress <= 0.01 || r.W <= 12 {
+	if progress <= 0.01 || r.W <= 20 {
 		return
 	}
-	inset := float32(6)
+	inset := min(float32(10), r.W/4)
 	barW := (r.W - inset*2) * min(float32(1), progress)
 	alpha := min(float32(0.85), 0.35+0.5*progress)
 	painter.Fill(ui.Rect{X: r.X + inset, Y: r.Y + r.H - 2.5, W: max(float32(4), barW), H: 2}, col.Alpha(alpha), 1)

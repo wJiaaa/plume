@@ -110,6 +110,17 @@ func BuildProjectPickerPopover(a *state.App, h *Host, c *ui.Context, p theme.Pal
 	(&view{App: a, host: h.orEmpty()}).buildProjectPickerPopover(c, p)
 }
 
+// ToggleProjectPickerFor 切换打开或关闭目标窗格的项目选择器浮层（供顶栏项目面包屑与工作区条共用）。
+func ToggleProjectPickerFor(a *state.App, c *ui.Context, cp *state.ChatPane) {
+	v := &view{App: a}
+	pickerOpen := a.Workspace.ProjectPickerOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+	if pickerOpen {
+		v.closeProjectPicker(c)
+		return
+	}
+	v.openProjectPickerFor(c, cp)
+}
+
 func BuildProjectRemoveDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
 	(&view{App: a, host: h.orEmpty()}).buildProjectRemoveDialog(c, p)
 }
@@ -140,6 +151,16 @@ func MoveProject(a *state.App, from, to int) {
 
 func MoveSessionToProject(a *state.App, h *Host, sessionID, projectID string) {
 	(&view{App: a, host: h.orEmpty()}).moveSessionToProject(sessionID, projectID)
+}
+
+// PromoteChatWorkspace 打开目录选择器将散聊临时工作区一键升级为正式项目。
+func PromoteChatWorkspace(a *state.App, h *Host, sessionID, chatDir string) {
+	(&view{App: a, host: h.orEmpty()}).promoteChatWorkspaceDialog(sessionID, chatDir)
+}
+
+// PromoteChatWorkspaceToDir 将散聊临时工作区同步迁移并升级为指定目录的正式项目。
+func PromoteChatWorkspaceToDir(a *state.App, h *Host, sessionID, chatDir, targetDir string) (*project.Project, int, error) {
+	return (&view{App: a, host: h.orEmpty()}).promoteChatWorkspaceToDir(sessionID, chatDir, targetDir)
 }
 
 func NewChatInProject(a *state.App, h *Host, projectID string) {

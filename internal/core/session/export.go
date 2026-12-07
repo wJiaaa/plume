@@ -46,6 +46,13 @@ func (s *Store) MoveToProject(ctx context.Context, sessionID, projectID, cwd str
 	})
 }
 
+// SetCWD 更新会话绑定的工作目录（不改变归属项目与 updatedAt）。
+func (s *Store) SetCWD(ctx context.Context, sessionID, cwd string) (Summary, error) {
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.CWD = strings.TrimSpace(cwd)
+	})
+}
+
 // Rename 修改会话标题并记为手动命名，之后自动标题不再覆盖；不改变排序用的 updatedAt。
 func (s *Store) Rename(ctx context.Context, sessionID, title string) (Summary, error) {
 	trimmed := strings.TrimSpace(title)

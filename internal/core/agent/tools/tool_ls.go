@@ -83,6 +83,10 @@ func (lsTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Raw
 	}
 	info, err := os.Stat(abs)
 	if err != nil || !info.IsDir() {
+		if isUnmaterializedChatWorkspace(tc.Scope, abs, err) {
+			shown := workspace.DisplayPath(tc.Scope.CWD, abs)
+			return agent.ToolOutput{Content: "(empty directory)", Summary: locales.ToolSummaryListDir(shown, 0)}
+		}
 		return agent.ToolOutput{
 			Content: fmt.Sprintf("Not a directory or not found: %s", workspace.DisplayPath(tc.Scope.CWD, abs)),
 			IsError: true,

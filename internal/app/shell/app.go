@@ -46,6 +46,7 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
@@ -55,6 +56,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/platform"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
@@ -355,4 +357,19 @@ func (a *app) installedPluginMetaMap() map[string]turnhost.InstalledPluginMeta {
 		}
 	}
 	return out
+}
+
+func installScrollGestureBridge() func() {
+	stopMon := platform.InstallMacScrollPhaseMonitor()
+	restore := anim.SetScrollGestureResolver(func(ev ui.InputEvent) anim.ScrollGestureInfo {
+		m, ok := platform.LookupMacScrollWheelMeta(ev.Time, ev.DX, ev.DY, ev.Precise, ev.Momentum)
+		if !ok {
+			return anim.ScrollGestureInfo{Precise: ev.Precise}
+		}
+		return anim.ScrollGestureInfo{
+			Known: true, Precise: m.Precise, Phase: anim.ScrollPhase(m.Phase),
+			MomentumPhase: anim.ScrollPhase(m.MomentumPhase), RealTouchGesture: m.RealTouchGesture,
+		}
+	})
+	return func() { restore(); stopMon() }
 }

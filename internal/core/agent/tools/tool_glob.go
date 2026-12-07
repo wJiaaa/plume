@@ -130,6 +130,9 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	info, err := os.Stat(root)
 	if err != nil {
+		if isUnmaterializedChatWorkspace(tc.Scope, root, err) {
+			return agent.ToolOutput{Content: "未找到匹配的文件。", Summary: locales.ToolSummaryGlobMatches(args.Pattern, 0)}
+		}
 		return agent.ToolOutput{Content: fmt.Sprintf("目录不存在或不可访问：%s (%v)", workspace.DisplayPath(tc.Scope.CWD, root), err), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
 	}
 	if !info.IsDir() {

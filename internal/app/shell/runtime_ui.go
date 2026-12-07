@@ -52,7 +52,7 @@ func (a *app) hasMainNonSettingsOverlayOpen() bool {
 		}
 	}
 	return a.HasSessionOverlay() || a.Workspace.ProjectMenu != nil ||
-		a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.PickerOpen || a.SessionList.Shortcuts.ContextMenu != nil || a.Workspace.ProjectPickerOpen || a.Workspace.BranchMenuOpen || a.Overlays.PermMenuOpen || a.Overlays.ModelMenuOpen ||
+		a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() || a.Workspace.ProjectPickerOpen || a.Workspace.BranchMenuOpen || a.Overlays.PermMenuOpen || a.Overlays.ModelMenuOpen ||
 		a.Overlays.NotifyMenuOpen || a.SkinStudio.QuickPopoverOpen || a.Overlays.ContextMenuOpen || a.Overlays.ThinkingMenuOpen || a.Panels.PanelAddMenuOpen ||
 		a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open || a.Overlays.EnvCard.HasOpenMenu() || a.Overlays.EnvCard.OverlayOpen || a.AgentRuntime.Workflow.HasOpenPopover() ||
 		a.HasOpenPreviewTreePopover() || a.AgentRuntime.EnvRuntime.ScriptsMenuOpen ||

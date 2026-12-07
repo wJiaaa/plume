@@ -2,6 +2,8 @@
 package layout
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -93,4 +95,39 @@ func VerticalFadeMask(topFrac, bottomFrac float32) ui.LinearGradient {
 		stops = append(stops, ui.GradientStop{Color: solid, At: 1})
 	}
 	return ui.LinearGradient{Angle: 180, Stops: stops}
+}
+
+// VerticalEdgeFade 在滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐遮罩，
+// 通过 140ms 平滑淡入淡出避免刚滚动 1px 时突兀闪现，全程 IgnoreInput(true) 零输入拦截。
+func VerticalEdgeFade(c *ui.Context, key string, bg ui.Color, fadeH float32, showTop, showBottom, reduced bool) {
+	if bg.A == 0 {
+		return
+	}
+	if fadeH <= 0 {
+		fadeH = 26
+	}
+	topTarget, botTarget := float32(0), float32(0)
+	if showTop {
+		topTarget = 1
+	}
+	if showBottom {
+		botTarget = 1
+	}
+	fadeAnim := ui.Animation{Duration: 140 * time.Millisecond, Ease: easeOut, NonMotion: true}
+	topEl := ui.Box(c.Key(key + "-fade-top")).Absolute().Top(0).Left(0).Right(0).Height(fadeH).
+		IgnoreInput(true).ZIndex(20)
+	if topAlpha := theme.AnimateToOrJump(topEl, "edge-fade-top", topTarget, fadeAnim, reduced); topAlpha > 0.004 {
+		grad := EdgeFadeGradient(bg, 180)
+		topEl.Opacity(topAlpha).Draw(func(painter *ui.Painter, r ui.Rect) {
+			painter.FillGradient(r, grad, 0)
+		})
+	}
+	botEl := ui.Box(c.Key(key + "-fade-bot")).Absolute().Bottom(0).Left(0).Right(0).Height(fadeH).
+		IgnoreInput(true).ZIndex(20)
+	if botAlpha := theme.AnimateToOrJump(botEl, "edge-fade-bot", botTarget, fadeAnim, reduced); botAlpha > 0.004 {
+		grad := EdgeFadeGradient(bg, 0)
+		botEl.Opacity(botAlpha).Draw(func(painter *ui.Painter, r ui.Rect) {
+			painter.FillGradient(r, grad, 0)
+		})
+	}
 }

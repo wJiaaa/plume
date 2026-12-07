@@ -57,6 +57,8 @@ func (a *view) panelConsumesEscape(c *ui.Context) bool {
 		return false
 	}
 	switch tab.Kind {
+	case state.PanelStart:
+		return a.Panels.StartPane.HasOpenMenu() || (a.Panels.StartPane.Query != "" && a.Panels.StartPane.QueryHandle.Focused(c))
 	case state.PanelTerminal:
 		return tab.Handle.Focused(c) || (tab.SearchOpen && tab.SearchHandle.Focused(c))
 	case state.PanelFiles:

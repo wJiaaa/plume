@@ -3,7 +3,6 @@ package markdown
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -96,14 +95,20 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 	if th.CodeColors != nil && th.CodeColors.Text.A > 0 {
 		codeInk = th.CodeColors.Text
 	}
+	const codeCollapseThreshold = 22
+	const codePreviewLines = 16
+	lineCount := b.LineCount()
+	canFold := !b.Open && lineCount > codeCollapseThreshold
+
 	box := ui.Column(c.Key("mdcode-"+copyKey)).FillWidth().Margin(4, 0).
 		Background(th.CodeBlockBackground).Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).Clip()
+	expanded := ui.Local(box, "mdcode-expanded", func() bool { return false })
 
 	box.Children(func() {
-		ui.Row(c).FillWidth().Height(36).Padding(4, 8, 0, 16).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Height(36).Padding(0, 8, 0, 14).Gap(6).AlignItems(ui.Center).Children(func() {
 			langLabel := strings.ToLower(strings.TrimSpace(b.Language))
 			if langLabel != "" {
-				ui.Text(c, langLabel).Font("monospace").FontSize(12).TextColor(codeInk.Alpha(0.50)).SingleLine().Unselectable().Shrink(1).MinWidth(0)
+				ui.Text(c, langLabel).Font("monospace").FontSize(12).TextColor(codeInk.Alpha(0.55)).SingleLine().Unselectable().Shrink(1).MinWidth(0)
 			}
 			ui.Spacer(c)
 			if runnable {
@@ -128,78 +133,70 @@ func (a *view) buildCodeBlock(c *ui.Context, b *markdown.CodeBlockView, p theme.
 				}
 			}
 
-			// 锁定按钮固定宽度容纳「复制」与「已复制」中更宽者，杜绝切换时按钮左缘横向跳动；
-			// 图标与文案通过状态分离 Key 干脆切换，彻底消除白色渐隐遮罩、新旧叠影与颜色错拍。
-			copyLabel := m.CommonCopy()
-			copiedLabel := m.CommonCopied()
-			wCopy, _ := c.MeasureText(0, ui.Span{Text: copyLabel, Size: 12})
-			wCopied, _ := c.MeasureText(0, ui.Span{Text: copiedLabel, Size: 12})
-			stableBtnW := float32(math.Ceil(float64(max(wCopy, wCopied)))) + 40
-
-			copyBtn := ui.ButtonBase(c.Key("code-copy-"+copyKey)).Height(26).Width(stableBtnW).Padding(0, 8).Radius(p.RSM).
-				Justify(ui.Center).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.MdCopyCode()).Tooltip(m.MdCopyCode())
-			p.Hover(copyBtn)
-			copiedUntil := ui.Local(copyBtn, "copy-until", func() time.Time { return time.Time{} })
-			if copyBtn.Clicked() {
-				copyCode := b.Code()
-				if !b.Open {
-					copyCode = strings.TrimSuffix(copyCode, "\n")
-				}
-				c.WriteClipboard(copyCode)
-				*copiedUntil = c.Now().Add(kit.CopyFeedbackDuration)
+			copyCode := b.Code()
+			if !b.Open {
+				copyCode = strings.TrimSuffix(copyCode, "\n")
 			}
-			copied := c.Now().Before(*copiedUntil)
-			if copied {
-				c.After(copiedUntil.Sub(c.Now()))
-			}
-			copyFg := codeInk.Alpha(0.76)
-			copyBg := ui.Transparent
-			if copyBtn.Pressed() {
-				copyBg = codeInk.Alpha(0.12)
-				copyFg = codeInk
-			} else if copyBtn.Hovered() {
-				copyBg = codeInk.Alpha(0.07)
-				copyFg = codeInk
-			}
-			copyBtn.Background(copyBg)
-			theme.ApplyPressMotion(copyBtn, copyBtn.Pressed(), reduced)
-
-			copyIcon, copyText, stateTag := icons.Copy, copyLabel, "copy"
-			if copied {
-				copyIcon, copyText, stateTag = icons.Check, copiedLabel, "copied"
-				copyFg = p.Ok
-			}
-			copyBtn.Children(func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					if !copied {
-						kit.AnimatedIcon(c, "code-copy-ico-"+copyKey+"-copy", icons.Copy, 13.5, copyFg, copyBtn.Hovered(), reduced)
-					} else {
-						icoSlot := ui.Box(c.Key("code-copy-ico-"+copyKey+"-copied")).Size(13.5, 13.5).Center().Shrink(0)
-						if !reduced {
-							popped := ui.Local(icoSlot, "pop", func() bool { return false })
-							if !*popped {
-								*popped = true
-								icoSlot.Scale(0.68, 0.68)
-								c.AnimationFrame()
-							} else {
-								icoSlot.AnimatePose(ui.Pose{Scale: 1}, ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.22}})
-							}
-						}
-						icoSlot.Children(func() {
-							ui.Icon(c, copyIcon).Size(13.5, 13.5).TextColor(copyFg)
-						})
-					}
-					ui.Text(c.Key("code-copy-txt-"+copyKey+"-"+stateTag), copyText).FontSize(12).TextColor(copyFg).SingleLine().Unselectable()
-				})
+			kit.CopyPillButton(c, p, kit.CopyPillSpec{
+				Key:        "code-copy-" + copyKey,
+				Label:      m.MdCopyCode(),
+				Tooltip:    m.MdCopyCode(),
+				CopyText:   m.CommonCopy(),
+				CopiedText: m.CommonCopied(),
+				Text:       copyCode,
+				Height:     26,
+				FontSize:   12,
+				IconSize:   13.5,
+				Radius:     p.RSM,
+				Ink:        codeInk,
 			})
 		})
+		ui.Box(c).FillWidth().Height(1).Background(th.CodeBlockBorder.Alpha(0.68))
 
-		ui.Column(c).FillWidth().Padding(4, 2, 8, 2).FontSize(codeSize).Children(func() {
+		bodyWrap := ui.Column(c).FillWidth().Padding(8, 2, 10, 2).FontSize(codeSize)
+		if canFold && !*expanded {
+			previewH := float32(codePreviewLines)*codeSize*th.CodeLineHeight + 18
+			bodyWrap.MaxHeight(previewH).ClipY()
+		}
+		bodyWrap.Children(func() {
 			bodyEl := b.BodyWithFontSize(c, codeSize)
 			if letterSpacing != 0 {
 				bodyEl.LetterSpacing(letterSpacing)
 			}
 		})
+		if canFold {
+			ui.Box(c).FillWidth().Height(1).Background(th.CodeBlockBorder.Alpha(0.68))
+			en := strings.HasPrefix(strings.ToLower(c.Locale()), "en")
+			toggleLabel := fmt.Sprintf("展开全部（共 %d 行）", lineCount)
+			if en {
+				toggleLabel = fmt.Sprintf("Show all (%d lines)", lineCount)
+			}
+			if *expanded {
+				toggleLabel = "收起"
+				if en {
+					toggleLabel = "Collapse"
+				}
+			}
+			btn := ui.ButtonBase(c.Key("mdcode-toggle-"+copyKey)).FillWidth().Height(28).Padding(0, 10).Gap(4).
+				Justify(ui.Center).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(toggleLabel).Expanded(*expanded)
+			bg, fg := ui.Transparent, p.InkMuted
+			if btn.Hovered() {
+				bg, fg = p.CardHover, p.Ink
+			}
+			p.Hover(btn.Background(bg)).Children(func() {
+				ui.Text(c, toggleLabel).FontSize(11.5).TextColor(fg).SingleLine()
+				deg := float32(0)
+				if *expanded {
+					deg = 180
+				}
+				ic := ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(fg).Shrink(0)
+				theme.AnimatePoseOrInstant(ic, ui.Pose{Rotate: deg}, ui.Animation{
+					Duration: 120 * time.Millisecond,
+					Ease:     theme.EasePlumeOut,
+				}, reduced)
+			})
+			btn.OnClick(func() { *expanded = !*expanded })
+		}
 	})
 }
 

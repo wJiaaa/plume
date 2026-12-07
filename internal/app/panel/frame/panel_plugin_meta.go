@@ -42,12 +42,27 @@ func (a *view) panelAvailabilityContextFor(sid string) stateplugins.PanelAvailab
 	}
 }
 
+func (a *view) isChatWorkspaceWithoutGit(cwd string) bool {
+	if a == nil || a.App == nil || cwd == "" || !a.IsChatWorkspacePath(cwd) {
+		return false
+	}
+	if a.Workspace.WorkspaceCache != nil {
+		if entry := a.Workspace.WorkspaceCache[cwd]; entry != nil && entry.GitStatus.IsRepo {
+			return false
+		}
+	}
+	return true
+}
+
 // availablePanelCatalog 按当前会话与工作目录过滤出允许新开的面板目录（对齐 Electron listPanels(cwd, hasSession)）。
 func (a *view) availablePanelCatalog(sid string, m locales.Messages) []panelCatalogEntry {
 	ctx := a.panelAvailabilityContextFor(sid)
 	all := a.listedPanelCatalog(m)
 	out := make([]panelCatalogEntry, 0, len(all))
 	for _, entry := range all {
+		if entry.kind == state.PanelGit && a.isChatWorkspaceWithoutGit(ctx.CWD) {
+			continue
+		}
 		if entry.isAvailable(ctx) {
 			out = append(out, entry)
 		}
@@ -57,6 +72,9 @@ func (a *view) availablePanelCatalog(sid string, m locales.Messages) []panelCata
 
 func (a *view) isPanelKindAvailable(sid string, kind state.PanelTabKind, m locales.Messages) bool {
 	ctx := a.panelAvailabilityContextFor(sid)
+	if kind == state.PanelGit && a.isChatWorkspaceWithoutGit(ctx.CWD) {
+		return false
+	}
 	for _, entry := range a.listedPanelCatalog(m) {
 		if entry.kind == kind {
 			return entry.isAvailable(ctx)

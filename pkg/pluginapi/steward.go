@@ -3,6 +3,7 @@ package pluginapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
@@ -117,4 +118,51 @@ func DecodeSessionEventBody(raw json.RawMessage) (SessionEventBody, error) {
 		return SessionEventBody{}, NewError(CodeInvalidArgument, "invalid session.event event or sessionId")
 	}
 	return ev, nil
+}
+
+// NavSlot 表示侧栏两大自定义导航入口槽位：顶部横向胶囊栏与新对话下方快捷列表。
+type NavSlot string
+
+const (
+	NavSlotTopBar       NavSlot = "top_bar"       // 入口一：顶部横向胶囊导航栏
+	NavSlotShortcutList NavSlot = "shortcut_list" // 入口二：新对话下方快捷列表
+)
+
+// NavPlacement 表示 page 槽位允许挂载的侧栏导航入口位置策略（空值等同 any）。
+type NavPlacement string
+
+const (
+	NavPlacementAny          NavPlacement = "any"           // 自由分配到入口一或入口二（全局互斥）
+	NavPlacementTopBar       NavPlacement = "top_bar"       // 锁定入口一（顶部横向胶囊导航栏）
+	NavPlacementShortcutList NavPlacement = "shortcut_list" // 锁定入口二（新对话下方快捷列表）
+)
+
+// ValidNavSlot 报告 slot 是否为合法的侧栏导航槽位枚举。
+func ValidNavSlot(slot NavSlot) bool {
+	return slot == NavSlotTopBar || slot == NavSlotShortcutList
+}
+
+// ValidNavPlacement 报告 p 是否为合法的导航入口位置声明枚举。
+func ValidNavPlacement(p NavPlacement) bool {
+	return p == NavPlacementAny || p == NavPlacementTopBar || p == NavPlacementShortcutList
+}
+
+func validateUISlotNav(s UISlotDecl) error {
+	if s.NavPlacement == "" && s.DefaultNavSlot == "" {
+		return nil
+	}
+	if s.Kind != UISlotPage {
+		return fmt.Errorf("uiSlot %q (%s) must not declare navPlacement or defaultNavSlot", s.ID, s.Kind)
+	}
+	if s.NavPlacement != "" && !ValidNavPlacement(s.NavPlacement) {
+		return fmt.Errorf("uiSlot %q has invalid navPlacement %q", s.ID, s.NavPlacement)
+	}
+	if s.DefaultNavSlot != "" && !ValidNavSlot(s.DefaultNavSlot) {
+		return fmt.Errorf("uiSlot %q has invalid defaultNavSlot %q", s.ID, s.DefaultNavSlot)
+	}
+	if (s.NavPlacement == NavPlacementTopBar && s.DefaultNavSlot == NavSlotShortcutList) ||
+		(s.NavPlacement == NavPlacementShortcutList && s.DefaultNavSlot == NavSlotTopBar) {
+		return fmt.Errorf("uiSlot %q navPlacement %q conflicts with defaultNavSlot %q", s.ID, s.NavPlacement, s.DefaultNavSlot)
+	}
+	return nil
 }

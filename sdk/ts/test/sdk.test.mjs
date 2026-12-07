@@ -38,6 +38,8 @@ import {
   isValidEngineTurnAction,
   isValidEngineTurnEventKind,
   isValidOp,
+  isValidUISlotKind,
+  UI_SLOT_KINDS,
   validateAskHumanAction,
 } from "../src/index.ts";
 import { createTestHarness } from "../src/testing.ts";
@@ -2962,4 +2964,9 @@ test("v2.1 engine.models commands 128 cap and strict validation in server.ts and
   } finally {
     await rawHarness.close();
   }
+});
+
+test("protocol accepts page_sidebar native slot kind", () => {
+  assert.ok(UI_SLOT_KINDS.includes("page_sidebar"));
+  assert.equal(isValidUISlotKind("page_sidebar"), true);
 });

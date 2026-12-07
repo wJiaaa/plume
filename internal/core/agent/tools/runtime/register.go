@@ -86,10 +86,12 @@ func AuthorizeCommand(ctx context.Context, tc *agent.ToolContext, toolName, comm
 		return sandbox.Policy{}, &out
 	}
 	policy := sandbox.Policy{
-		Mode:          sandbox.Mode(dec.Sandbox),
-		WorkspaceRoot: tc.Scope.CWD,
-		ScratchDirs:   tc.Scope.ScratchDirs,
-		DataDir:       tc.Scope.DataDir,
+		Mode:              sandbox.Mode(dec.Sandbox),
+		WorkspaceRoot:     tc.Scope.CWD,
+		ScratchDirs:       tc.Scope.ScratchDirs,
+		DataDir:           tc.Scope.DataDir,
+		ChatWorkspace:     tc.Scope.ChatWorkspace,
+		ChatWorkspaceRoot: tc.Scope.ChatWorkspaceRoot,
 	}
 	if !dec.NeedAsk {
 		return policy, nil

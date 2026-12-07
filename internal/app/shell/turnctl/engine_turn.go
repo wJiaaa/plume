@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace"
 )
 
 var engineTurnSeq atomic.Uint64
@@ -96,6 +97,11 @@ func (t *Controller) runPluginEngineTurn(ctx context.Context, store *session.Sto
 		return fail(fmt.Errorf("plugin engine provider %q not found", model.ProviderID))
 	}
 	effReadOnly := resolveEngineEffectiveReadOnly(ctx, store, turnAgent, req)
+	if req.Scope.ChatWorkspace {
+		if mkErr := workspace.EnsureScopeWorkspace(req.Scope); mkErr != nil {
+			return fail(mkErr)
+		}
+	}
 	fileObs, obsErr := t.beginEngineFileObservation(ctx, req, effReadOnly)
 	if obsErr != nil {
 		return result, obsErr

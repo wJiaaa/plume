@@ -210,7 +210,7 @@ type detailKVRow struct {
 
 func (a *view) renderToolMetaKVCard(c *ui.Context, itemKey string, rows []detailKVRow, p theme.Palette) {
 	ui.Column(c.Key(itemKey+"-meta")).FillWidth().Padding(7, 10).Gap(4).Radius(p.RBtn).
-		Background(p.Card).Border(1, p.LineSoft).Children(func() {
+		Background(p.Shell).Border(1, p.LineSoft).Children(func() {
 		for _, r := range rows {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, r.label).FontSize(12).TextColor(p.InkFaint).Width(68).Shrink(0)

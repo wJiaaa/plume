@@ -30,11 +30,13 @@ const (
 
 // Policy 描述一次命令执行要套用的沙箱策略。
 type Policy struct {
-	Mode           Mode
-	WorkspaceRoot  string
-	ScratchDirs    []string // 同脉会话临时目录（workspace-write 下允许写入）
-	DataDir        string   // Plume 数据目录（workspace-write 下强制只读，除 ScratchDirs 外禁写）
-	AnnouncedShell string   // 可选：会话声明的 Shell（提权时保持一致）
+	Mode              Mode
+	WorkspaceRoot     string
+	ScratchDirs       []string // 同脉会话临时目录（workspace-write 下允许写入）
+	DataDir           string   // Plume 数据目录（workspace-write 下强制只读，除 ScratchDirs 外禁写）
+	AnnouncedShell    string   // 可选：会话声明的 Shell（提权时保持一致）
+	ChatWorkspace     bool     // 当前工作区是否为散聊惰性临时工作区
+	ChatWorkspaceRoot string   // 已校验的聊天工作区根目录
 }
 
 // PreparedCmd 封装已就绪的沙箱命令及其清理回调（释放临时 .ps1 脚本与 Windows 令牌句柄）。
@@ -285,6 +287,16 @@ func ProbeSeatbelt() (execPath string, ok bool) {
 
 // PrepareCommand 按沙箱策略、消毒环境与跨平台 Shell 解析构造可执行对象，推荐调用方使用其 Run() 或 defer Cleanup()。
 func PrepareCommand(ctx context.Context, policy Policy, command, cwd string) (*PreparedCmd, error) {
+	effectiveCWD := strings.TrimSpace(cwd)
+	if policy.ChatWorkspace && effectiveCWD != "" {
+		if policy.Mode != ModeReadOnly {
+			if err := workspace.EnsureChatWorkspacePath(effectiveCWD, policy.ChatWorkspaceRoot, policy.DataDir); err != nil {
+				return nil, err
+			}
+		} else if _, statErr := os.Stat(effectiveCWD); statErr != nil {
+			effectiveCWD = os.TempDir()
+		}
+	}
 	spec := ResolveShell(policy.Mode, policy.AnnouncedShell)
 	shellArgs, shellCleanup, err := BuildShellArgs(spec, command)
 	if err != nil {
@@ -297,8 +309,10 @@ func PrepareCommand(ctx context.Context, policy Policy, command, cwd string) (*P
 		}
 		return nil, err
 	}
-	if cwd != "" {
-		cmd.Dir = filepath.Clean(cwd)
+	if effectiveCWD != "" {
+		cmd.Dir = filepath.Clean(effectiveCWD)
+	} else if wd, werr := os.Getwd(); werr == nil && workspace.IsFilesystemRoot(wd) {
+		cmd.Dir = os.TempDir()
 	}
 	cmd.Stdin = nil // 强制不继承父进程标准输入（os/exec 自动绑定 DevNull）
 	cmd.Env = CommandEnv(extraEnv)

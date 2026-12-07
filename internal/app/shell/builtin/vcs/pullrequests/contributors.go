@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
@@ -241,4 +242,57 @@ func checkStateColor(pal theme.Palette, st forge.CheckState) ui.Color {
 	default:
 		return pal.InkFaint
 	}
+}
+
+// ListStartPanePRs 返回缓存的拉取请求列表（优先匹配当前工作区仓库），零同步网络/磁盘阻塞。
+func (p *Plugin) ListStartPanePRs(cwd string) []state.StartPanePRItem {
+	if p == nil || !p.enabled.Load() {
+		return nil
+	}
+	svc := p.Service()
+	if svc == nil {
+		return nil
+	}
+	snap := svc.Snapshot()
+	if len(snap.Items) == 0 {
+		return nil
+	}
+	var headRepo string
+	if strings.TrimSpace(cwd) != "" {
+		if info, ok := p.cachedRepoHeadInfo(cwd); ok {
+			headRepo = strings.ToLower(strings.TrimSpace(info.OriginURL))
+		}
+	}
+	matched := make([]state.StartPanePRItem, 0, len(snap.Items))
+	others := make([]state.StartPanePRItem, 0, len(snap.Items))
+	for _, pr := range snap.Items {
+		st := "open"
+		switch {
+		case pr.Draft:
+			st = "draft"
+		case strings.EqualFold(string(pr.State), "merged"):
+			st = "merged"
+		case strings.EqualFold(string(pr.State), "closed"):
+			st = "closed"
+		}
+		sameRepo := headRepo != "" && pr.RepoFullName != "" && strings.Contains(headRepo, strings.ToLower(pr.RepoFullName))
+		item := state.StartPanePRItem{
+			Key:        pr.Key(),
+			Number:     pr.Number,
+			Title:      strings.TrimSpace(pr.Title),
+			Repo:       strings.TrimSpace(pr.RepoFullName),
+			State:      st,
+			CheckState: string(pr.Checks),
+			SameRepo:   sameRepo,
+		}
+		if sameRepo {
+			matched = append(matched, item)
+		} else {
+			others = append(others, item)
+		}
+	}
+	if len(matched) > 0 {
+		return matched
+	}
+	return others
 }

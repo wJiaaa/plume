@@ -7,8 +7,12 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestTopToolbarOrderAndSearchClick(t *testing.T) {
@@ -84,5 +88,136 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	}
 	if !a.Settings.SettingsOpen {
 		t.Fatal("点击侧栏左下角设置按钮应打开设置弹窗")
+	}
+}
+
+type stubPageSidebarPlugin struct {
+	stubShortcutPlugin
+	sidebarPageID string
+	clicked       int
+}
+
+func (s *stubPageSidebarPlugin) HasRailPageSidebar(pageID string) bool {
+	return pageID == s.sidebarPageID
+}
+
+func (s *stubPageSidebarPlugin) BuildRailPageSidebar(c *ui.Context, p theme.Palette, _ locales.Messages, req state.PageSidebarReq) {
+	ui.Column(c.Key(req.KeyPrefix+"stub-custom-sb")).Grow(1).FillWidth().Padding(8, 10).Gap(6).Children(func() {
+		ui.Text(c, "插件自定义侧栏头部").FontSize(13).TextColor(p.Ink)
+		btn := ui.ButtonBase(c.Key(req.KeyPrefix+"stub-custom-sb-act")).FillWidth().Height(30).Padding(0, 10).Radius(p.RBtn).Cursor(ui.CursorPointer).Label("执行侧栏动作")
+		btn.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "触发动作").FontSize(13).TextColor(p.Ink).SingleLine()
+			})
+		})
+		btn.OnClick(func() { s.clicked++ })
+	})
+}
+
+func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
+	reg := stateplugins.NewRegistry()
+	sshStub := &stubPageSidebarPlugin{
+		stubShortcutPlugin: stubShortcutPlugin{
+			id: "plume.ssh",
+			specs: []stateplugins.RailPageSpec{{
+				ID: "ssh", Title: "SSH 主机", Tooltip: "SSH 主机", Icon: icons.Server, Order: 10,
+			}},
+		},
+		sidebarPageID: "ssh",
+	}
+	schedStub := &stubShortcutPlugin{
+		id: "plume.scheduled",
+		specs: []stateplugins.RailPageSpec{{
+			ID: "scheduled", Title: "定时任务", Tooltip: "定时任务", Icon: icons.Clock, Order: 20,
+		}},
+	}
+	if err := reg.Register(sshStub); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(schedStub); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.ActivateAll(nil); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &state.App{
+		SidebarOpen: true,
+		RT:          &state.Runtime{Plugins: reg},
+		Sessions:    []session.Summary{{ID: "s1", Title: "普通聊天记录"}},
+	}
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, "ssh", "scheduled"})
+	h := &Host{Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}}
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.WindowBg)
+		BuildSidebar(a, h, c, p, 248, 1, 40)
+	}, 1200, 600)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	// 1. 默认主页态：显示「新对话」与聊天记录，不显示插件自定义侧栏。
+	m := locales.In("zh-Hans")
+	if !tester.HasText(m.MenuNewChat()) || !tester.HasText("普通聊天记录") || tester.HasText("插件自定义侧栏头部") {
+		t.Fatalf("默认主页态应展示常规会话侧栏，got=%v", tester.Texts())
+	}
+
+	// 2. 点击顶部导航「SSH 主机」切入声明了自定义侧栏的页面：
+	//    保留顶部导航栏（主页/SSH 主机）与左下角「设置」，主体替换为插件自定义侧栏。
+	if err := tester.Click("SSH 主机"); err != nil {
+		t.Fatalf("点击顶部导航 SSH 主机失败: %v", err)
+	}
+	tester.Frame()
+	if a.Overlays.ActivePluginRailPage != "ssh" {
+		t.Fatalf("期望切换到 ssh 页，实际=%q", a.Overlays.ActivePluginRailPage)
+	}
+	if tester.HasText(m.MenuNewChat()) || tester.HasText("普通聊天记录") {
+		t.Fatalf("切入自定义侧栏页后应替换默认新对话与聊天列表，got=%v", tester.Texts())
+	}
+	if !tester.HasText("插件自定义侧栏头部") || !tester.HasText(m.SettingsTitle()) {
+		t.Fatalf("自定义侧栏页应展示插件自定义侧栏并保留底部设置栏，got=%v", tester.Texts())
+	}
+	if err := tester.Click("执行侧栏动作"); err != nil {
+		t.Fatalf("点击插件自定义侧栏按钮失败: %v", err)
+	}
+	tester.Frame()
+	if sshStub.clicked != 1 {
+		t.Fatalf("期望插件侧栏按钮点击 1 次，实际=%d", sshStub.clicked)
+	}
+
+	// 3. 窄窗抽屉同样渲染自定义侧栏。
+	drawerTester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.WindowBg)
+		BuildSidebarDrawer(a, h, c, p, 40)
+	}, 520, 600)
+	drawerTester.SetLocale("zh-Hans")
+	drawerTester.Frame()
+	if !drawerTester.HasText("插件自定义侧栏头部") || drawerTester.HasText(m.MenuNewChat()) {
+		t.Fatalf("窄窗抽屉应同样呈现插件自定义侧栏，got=%v", drawerTester.Texts())
+	}
+
+	// 4. 切到未声明自定义侧栏的「定时任务」页：自动回落默认会话侧栏。
+	if err := tester.Click("定时任务"); err != nil {
+		t.Fatalf("点击定时任务失败: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText(m.MenuNewChat()) || !tester.HasText("普通聊天记录") || tester.HasText("插件自定义侧栏头部") {
+		t.Fatalf("未自定义侧栏的插件页应恢复默认会话侧栏，got=%v", tester.Texts())
+	}
+
+	// 5. 切回「SSH 主机」再点「主页」：完整恢复默认会话侧栏。
+	_ = tester.Click("SSH 主机")
+	tester.Frame()
+	if !tester.HasText("插件自定义侧栏头部") {
+		t.Fatal("重新切入 SSH 主机应再次显示自定义侧栏")
+	}
+	if err := tester.Click("主页"); err != nil {
+		t.Fatalf("点击主页切回失败: %v", err)
+	}
+	tester.Frame()
+	if a.Overlays.ActivePluginRailPage != "" || !tester.HasText(m.MenuNewChat()) || !tester.HasText("普通聊天记录") {
+		t.Fatalf("点击主页后应完整恢复默认会话侧栏，page=%q texts=%v", a.Overlays.ActivePluginRailPage, tester.Texts())
 	}
 }

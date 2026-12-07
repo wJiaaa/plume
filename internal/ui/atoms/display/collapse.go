@@ -11,10 +11,22 @@ import (
 )
 
 const (
-	collapseDurationBase = 200 * time.Millisecond
-	collapseDurationSlow = 300 * time.Millisecond
-	revealRowsTauMs      = 70.0
+	collapseDuration = 240 * time.Millisecond
+	revealRowsTauMs  = 70.0
 )
+
+func collapseBottomFade(base ui.Color) ui.LinearGradient {
+	return ui.LinearGradient{
+		Angle: 0,
+		Stops: []ui.GradientStop{
+			{Color: base.Alpha(1.00), At: 0.00},
+			{Color: base.Alpha(0.88), At: 0.24},
+			{Color: base.Alpha(0.56), At: 0.56},
+			{Color: base.Alpha(0.18), At: 0.84},
+			{Color: base.Alpha(0.00), At: 1.00},
+		},
+	}
+}
 
 // CollapseTransition 返回柔和展开上浮过渡（不保留收起残影，避免下方兄弟行上移重叠）。
 func CollapseTransition() ui.ElementTransition {
@@ -30,7 +42,8 @@ func CollapsibleBlock(c *ui.Context, key string, open, reduced bool, body func()
 	Collapse(c, key, open, reduced, body)
 }
 
-// Collapse 以 300ms 高度裁切 + 200ms 透明度缓动（对齐旧 Plume .plume-reveal）展开/收起内容，
+// Collapse 以同步的 240ms 高度裁切与联动透明度缓动展开/收起内容：
+// 消除收起中段透明度提前清零导致的空白残影空洞，并在裁切底边叠加柔化渐隐防止文字横向硬腰斩；
 // 收起途中阻断内部输入（对齐 inert），返回上一帧露出的高度供调用方补偿滚动锚点。
 func Collapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 {
 	target := float32(0)
@@ -39,12 +52,7 @@ func Collapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 
 	}
 	clip := ui.Column(c.Key(key)).FillWidth().Shrink(0)
 	grow := theme.AnimateToOrJump(clip, "collapse-grow", target, ui.Animation{
-		Duration:  collapseDurationSlow,
-		Ease:      theme.EasePlumeOut,
-		NonMotion: true,
-	}, reduced)
-	fade := theme.AnimateToOrJump(clip, "collapse-fade", target, ui.Animation{
-		Duration:  collapseDurationBase,
+		Duration:  collapseDuration,
 		Ease:      theme.EasePlumeOut,
 		NonMotion: true,
 	}, reduced)
@@ -52,6 +60,14 @@ func Collapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 
 		return 0
 	}
 	shown := clip.Bounds().H
+	fade := float32(1)
+	if grow < 1 {
+		if open {
+			fade = min(float32(1), grow*1.35)
+		} else {
+			fade = min(float32(1), grow*1.15)
+		}
+	}
 	if fade < 1 {
 		clip.Opacity(fade)
 	}
@@ -63,6 +79,20 @@ func Collapse(c *ui.Context, key string, open, reduced bool, fn func()) float32 
 		}
 		if fn != nil {
 			body.Children(fn)
+		}
+		if grow > 0.02 && grow < 0.995 {
+			clipH := grow * body.Bounds().H
+			if clipH > 8 {
+				fadeBg := c.Theme().Background
+				if fadeBg.A > 0 {
+					fadeH := min(float32(22), clipH*0.42)
+					grad := collapseBottomFade(fadeBg)
+					ui.Box(c.Key(key + "-clip-fade")).Absolute().Bottom(0).Left(0).Right(0).Height(fadeH).
+						IgnoreInput(true).ZIndex(20).Draw(func(painter *ui.Painter, r ui.Rect) {
+						painter.FillGradient(r, grad, 0)
+					})
+				}
+			}
 		}
 	})
 	if grow < 1 {

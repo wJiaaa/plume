@@ -165,7 +165,8 @@ func BuildDeliveryCard(a *state.App, h *Host, c *ui.Context, view *state.Session
 
 func buildDeliveryHeader(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, sum filechanges.Summary, allCanUndo bool, undoableIDs []string, detailSize, captionSize float32, p theme.Palette, m locales.Messages) {
 	popoutPane := activePopoutPane(c)
-	ui.Row(c.Key("delivery-hd-"+entry.TurnKey)).FillWidth().MinHeight(36).Padding(4, 6, 4, 10).
+	// 左内边距 9px 配合 15px FileDiff SVG 内缩 ~1.9px，与下方文件行 3+8=11px 文字左缘严格光学齐平。
+	ui.Row(c.Key("delivery-hd-"+entry.TurnKey)).FillWidth().MinHeight(36).Padding(4, 6, 4, 9).
 		Gap(8).AlignItems(ui.Center).Background(p.Ink.Alpha(0.025)).
 		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
 		ui.Icon(c, icons.FileDiff).Size(15, 15).TextColor(p.InkMuted).Shrink(0)

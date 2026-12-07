@@ -167,10 +167,17 @@ func Run() {
 		})
 	}
 	// LIFO 清理顺序：先取消全局监听与后台任务、刷完偏好/项目写盘，再关闭 SQLite 与插件运行时。
+	var stopScrollMonitor func()
+	defer func() {
+		if stopScrollMonitor != nil {
+			stopScrollMonitor()
+		}
+	}()
 	defer a.close()
 	defer cancelApp()
 
 	mygo.App.WhenReady(func() {
+		stopScrollMonitor = installScrollGestureBridge()
 		options := mygo.WindowOptions{
 			Title:          "Plume",
 			Width:          1240,

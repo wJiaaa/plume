@@ -168,6 +168,38 @@ func (st *State) NativeSettingsFor(owner string) []Surface {
 	return cloneSurfaces(st.nativeSettingsSurfaces(owner))
 }
 
+// PageSidebarSurface 查找指定插件已发布的 page_sidebar 原生侧栏快照；
+// 优先精确匹配 docID（对应清单 uiSlot.id），未命中且该插件仅发布一份 page_sidebar 文档时回落命中该文档。
+func (st *State) PageSidebarSurface(owner, docID string) (Surface, bool) {
+	if st == nil || owner == "" {
+		return Surface{}, false
+	}
+	src := st.bySlot[uischema.SlotPageSidebar]
+	if len(src) == 0 {
+		return Surface{}, false
+	}
+	var fallback *Surface
+	count := 0
+	for i := range src {
+		s := src[i]
+		if s.Owner != owner {
+			continue
+		}
+		if docID != "" && s.Document.ID == docID {
+			return cloneSurface(s), true
+		}
+		if fallback == nil {
+			cp := s
+			fallback = &cp
+		}
+		count++
+	}
+	if fallback != nil && (docID == "" || count == 1) {
+		return cloneSurface(*fallback), true
+	}
+	return Surface{}, false
+}
+
 func (st *State) slotSurfaces(slot uischema.SlotKind) []Surface {
 	if st == nil {
 		return nil

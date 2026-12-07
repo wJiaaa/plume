@@ -2,7 +2,9 @@
 package modelmenu
 
 import (
+	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -200,21 +202,45 @@ func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool
 	}
 	p.Hover(btn.Background(background))
 
-	// 厂商标和名字按模型换 key：换模型时旧的一组带着 Exit 退场，新的一组带着 Enter 进场，两者交叠成一次翻落。
+	// 厂商标和名字按模型换 key：外层宽度以无过冲临界阻尼弹簧平滑伸缩，内部先轻快退旧再接力落新，丝滑高级且零重影。
 	roll := anim.VerticalRollTransition()
 	innerGap := float32(5)
+	padH := float32(13) // PaddingLeft(7) + PaddingRight(6)
+	outerGap := float32(4)
 	if compact {
 		innerGap = 3
+		padH = 8
+		outerGap = 3
 	}
 	chevKey := "composer-model-chev"
 	if cp != nil && cp.ID != "" {
 		chevKey = cp.ID + ":" + chevKey
 	}
 	reduced := a.ReduceMotion(c)
+	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: theme.FontControl, Weight: theme.WeightMedium})
+	maxSlotW := float32(260) - padH - outerGap - 12
+	targetSlotW := min(maxSlotW, 14+innerGap+textW+2)
 	btn.Children(func() {
-		p.Motion(ui.Row(keyCtx("composer-model-"+model.Id)).Gap(innerGap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Clip(), roll).Children(func() {
-			kit.BuildModelBrandIcon(c, brand, 14, p)
-			ui.Text(c, label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+		slot := ui.Box(keyCtx("composer-model-slot")).Height(24).Shrink(1).MinWidth(0).Justify(ui.Center).AlignItems(ui.Start).Clip()
+		animW := anim.AnimateToOrJump(slot, "model-slot-w", targetSlotW, ui.Animation{
+			Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0},
+		}, reduced)
+		slot.Width(animW)
+		movingW := !reduced && math.Abs(float64(animW-targetSlotW)) > 0.5
+		slot.Children(func() {
+			row := ui.Row(keyCtx("composer-model-" + model.Id)).FillWidth().Height(24).Gap(innerGap).AlignItems(ui.Center)
+			if !reduced {
+				p.Motion(row, roll)
+			}
+			row.Children(func() {
+				kit.BuildModelBrandIcon(c, brand, 14, p)
+				txt := ui.Text(c, label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+				if movingW {
+					txt.NoWrap()
+				} else {
+					txt.SingleLine().Shrink(1).MinWidth(0)
+				}
+			})
 		})
 		kit.AnimatedIcon(c, chevKey, icons.ChevronDown, 12, p.IconMuted, menuOpenHere || btn.Hovered(), reduced)
 	})

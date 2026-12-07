@@ -9,6 +9,8 @@ import (
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	"plume/internal/core/llm"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -25,6 +27,20 @@ type Host struct {
 	SessionTitleByID                   func(id string) string
 	StopSession                        func(sessionID string)
 	SyncCurrentSessionPanelPersistence func()
+
+	// 开始页搜索/网址导航与 11 类会话动态分区跨大域回调。
+	OpenBrowserOmnibox      func(c *ui.Context, sessionID, cwd, raw string)
+	OpenURL                 func(rawURL, sessionID string, forceExternal bool) error
+	OpenFilePreview         func(c *ui.Context, filePath string)
+	OpenPlanPanel           func(c *ui.Context, sessionID, reqID, title, filePath, md string)
+	OpenImagesLightbox      func(c *ui.Context, imgs []llm.Content, index int)
+	OpenPluginMarket        func(c *ui.Context)
+	OpenRailPage            func(c *ui.Context, pageID string)
+	CollectStartPanePlugins func(sessionID, cwd string, m locales.Messages) state.StartPanePluginSnapshot
+	OpenPullRequest         func(c *ui.Context, prKey string)
+	OpenSubagentTask        func(c *ui.Context, sessionID, taskID string)
+	OpenSideChatSession     func(c *ui.Context, parentID, sideID string)
+	OpenPreviewArtifact     func(c *ui.Context, sessionID, snapID string)
 }
 
 func (h *Host) orEmpty() *Host {
@@ -154,6 +170,11 @@ func OpenTracePanel(a *state.App, h *Host, c *ui.Context, sessionID string) {
 
 func BuildDiagnosticsOverlays(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
 	(&view{App: a, host: h.orEmpty()}).buildDiagnosticsOverlays(c, p)
+}
+
+// BuildStartPaneOverlays 挂载右侧面板「开始」页的自定义分区勾选菜单与插件扩展子菜单浮层。
+func BuildStartPaneOverlays(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildStartPaneOverlays(c, p)
 }
 
 const (

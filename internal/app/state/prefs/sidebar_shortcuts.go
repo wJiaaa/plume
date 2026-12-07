@@ -1,4 +1,4 @@
-// sidebar_shortcuts.go 定义侧栏顶部自定义快捷功能 ID 常量、默认列表及纯函数增删排序逻辑。
+// sidebar_shortcuts.go 定义侧栏双自定义导航入口（顶部横向胶囊栏 + 新对话下方快捷列表）ID 常量、默认值、全局互斥与排序逻辑。
 package prefs
 
 import (
@@ -7,19 +7,43 @@ import (
 )
 
 const (
+	// SidebarTopNavHome 是顶部横向胶囊导航栏常驻置首的「对话主页」固定标识（不可移出）。
+	SidebarTopNavHome = "home"
 	// SidebarShortcutExtensions 是侧栏「插件市场 / 扩展」快捷入口的固定标识。
 	SidebarShortcutExtensions = "extensions"
-	// SidebarShortcutScheduled 是内置定时任务独立页的默认快捷标识。
+	// SidebarShortcutScheduled 是内置定时任务独立页的快捷标识。
 	SidebarShortcutScheduled = "scheduled"
-	// SidebarShortcutGallery 是内置画廊独立页的默认快捷标识。
+	// SidebarShortcutGallery 是内置画廊独立页的快捷标识。
 	SidebarShortcutGallery = "gallery"
+	// SidebarShortcutSSH 是内置 SSH 主机独立页的快捷标识。
+	SidebarShortcutSSH = "ssh"
+	// SidebarShortcutPullRequests 是内置拉取请求独立页的快捷标识。
+	SidebarShortcutPullRequests = "pull-requests"
+
+	// SidebarNavSlotTopBar 表示第一自定义导航入口（新对话上方横向胶囊导航栏）。
+	SidebarNavSlotTopBar = "top_bar"
+	// SidebarNavSlotShortcutList 表示第二自定义导航入口（新对话下方纵向快捷列表）。
+	SidebarNavSlotShortcutList = "shortcut_list"
+
+	// SidebarTopNavMaxVisible 是顶部横向胶囊导航栏默认直出最大项数（同时受实时侧栏宽度动态约束）。
+	SidebarTopNavMaxVisible = 5
+	// SidebarShortcutMaxVisible 是新对话下方快捷列表非编辑态最大直出项数，超出项自动收纳至「更多」菜单。
+	SidebarShortcutMaxVisible = 4
 )
 
-// DefaultSidebarShortcuts 返回未自定义时「新对话」下方默认展示的 3 个高频功能入口顺序。
+// DefaultSidebarTopNav 返回未自定义时「新对话」上方横向胶囊导航栏默认展示的 3 个高频入口。
+func DefaultSidebarTopNav() []string {
+	return []string{
+		SidebarTopNavHome,
+		SidebarShortcutScheduled,
+		SidebarShortcutSSH,
+	}
+}
+
+// DefaultSidebarShortcuts 返回未自定义时「新对话」下方快捷列表默认展示的入口顺序（与顶部导航零重复）。
 func DefaultSidebarShortcuts() []string {
 	return []string{
 		SidebarShortcutExtensions,
-		SidebarShortcutScheduled,
 		SidebarShortcutGallery,
 	}
 }
@@ -30,6 +54,24 @@ func normalizeShortcutIDs(ids []string) []string {
 	}
 	out := make([]string, 0, len(ids))
 	seen := make(map[string]struct{}, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || id == SidebarTopNavHome {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func normalizeTopNavIDs(ids []string) []string {
+	out := make([]string, 0, len(ids)+1)
+	out = append(out, SidebarTopNavHome)
+	seen := map[string]struct{}{SidebarTopNavHome: {}}
 	for _, raw := range ids {
 		id := strings.TrimSpace(raw)
 		if id == "" {
@@ -44,16 +86,55 @@ func normalizeShortcutIDs(ids []string) []string {
 	return out
 }
 
-// ResolvedSidebarShortcuts 返回生效的侧栏快捷入口 ID 顺序：
-// nil 表示从未自定义（自动采用默认集合），非 nil 空切片表示用户主动全部移出。
-func (p Preferences) ResolvedSidebarShortcuts() []string {
-	if p.SidebarShortcuts == nil {
-		return DefaultSidebarShortcuts()
+func filterOutIDs(ids, exclude []string) []string {
+	if len(ids) == 0 || len(exclude) == 0 {
+		return ids
 	}
-	return normalizeShortcutIDs(*p.SidebarShortcuts)
+	ban := make(map[string]struct{}, len(exclude))
+	for _, id := range exclude {
+		ban[id] = struct{}{}
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, skip := ban[id]; !skip {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
-// HasCustomSidebarShortcuts 报告用户是否偏离了默认侧栏快捷集合（用于决定是否展示「恢复默认」）。
+// ResolvedSidebarTopNav 返回生效的顶部横向胶囊导航栏 ID 顺序（永远保证 home 位于首位且与自定义快捷列表互斥去重）。
+func (p Preferences) ResolvedSidebarTopNav() []string {
+	if p.SidebarTopNav != nil {
+		return normalizeTopNavIDs(*p.SidebarTopNav)
+	}
+	base := DefaultSidebarTopNav()
+	if p.SidebarShortcuts != nil {
+		// 兼容旧版偏好迁移：用户此前已手动放到快捷列表的条目不再重复出现在默认顶部导航中。
+		base = normalizeTopNavIDs(filterOutIDs(base, normalizeShortcutIDs(*p.SidebarShortcuts)))
+	}
+	return base
+}
+
+// ResolvedSidebarShortcuts 返回生效的新对话下方快捷入口 ID 顺序：
+// nil 表示从未自定义（自动采用默认集合并剔除顶部导航已有项），非 nil 空切片表示用户主动全部移出。
+func (p Preferences) ResolvedSidebarShortcuts() []string {
+	topNav := p.ResolvedSidebarTopNav()
+	if p.SidebarShortcuts == nil {
+		return filterOutIDs(DefaultSidebarShortcuts(), topNav)
+	}
+	return filterOutIDs(normalizeShortcutIDs(*p.SidebarShortcuts), topNav)
+}
+
+// HasCustomSidebarTopNav 报告顶部横向胶囊导航栏是否偏离默认集合。
+func (p Preferences) HasCustomSidebarTopNav() bool {
+	if p.SidebarTopNav == nil {
+		return false
+	}
+	return !slices.Equal(normalizeTopNavIDs(*p.SidebarTopNav), DefaultSidebarTopNav())
+}
+
+// HasCustomSidebarShortcuts 报告新对话下方快捷列表是否偏离默认集合（用于决定是否展示「恢复默认」）。
 func (p Preferences) HasCustomSidebarShortcuts() bool {
 	if p.SidebarShortcuts == nil {
 		return false
@@ -61,7 +142,21 @@ func (p Preferences) HasCustomSidebarShortcuts() bool {
 	return !slices.Equal(normalizeShortcutIDs(*p.SidebarShortcuts), DefaultSidebarShortcuts())
 }
 
-// IsSidebarShortcutPinned 返回指定功能 ID 当前是否已固定在侧栏顶部。
+// HasCustomSidebarNav 报告双自定义导航入口中是否存在任一自定义改动。
+func (p Preferences) HasCustomSidebarNav() bool {
+	return p.HasCustomSidebarTopNav() || p.HasCustomSidebarShortcuts()
+}
+
+// IsSidebarTopNavPinned 返回指定功能 ID 当前是否已固定在顶部横向胶囊导航栏。
+func (p Preferences) IsSidebarTopNavPinned(id string) bool {
+	target := strings.TrimSpace(id)
+	if target == "" {
+		return false
+	}
+	return slices.Contains(p.ResolvedSidebarTopNav(), target)
+}
+
+// IsSidebarShortcutPinned 返回指定功能 ID 当前是否已固定在新对话下方快捷列表。
 func (p Preferences) IsSidebarShortcutPinned(id string) bool {
 	target := strings.TrimSpace(id)
 	if target == "" {
@@ -70,22 +165,70 @@ func (p Preferences) IsSidebarShortcutPinned(id string) bool {
 	return slices.Contains(p.ResolvedSidebarShortcuts(), target)
 }
 
-// SetSidebarShortcuts 显式保存一组自定义快捷入口 ID 顺序（空切片会持久化为空而非回退默认）。
+// SetSidebarTopNav 显式保存顶部横向胶囊导航栏 ID 顺序（自动保证 home 置首并与快捷列表全局互斥）。
+func (p *Preferences) SetSidebarTopNav(ids []string) {
+	if p == nil {
+		return
+	}
+	next := normalizeTopNavIDs(ids)
+	p.SidebarTopNav = &next
+	if p.SidebarShortcuts != nil {
+		cleaned := filterOutIDs(normalizeShortcutIDs(*p.SidebarShortcuts), next)
+		p.SidebarShortcuts = &cleaned
+	}
+}
+
+// SetSidebarShortcuts 显式保存新对话下方快捷入口 ID 顺序（空切片会持久化为空，并与顶部导航全局互斥）。
 func (p *Preferences) SetSidebarShortcuts(ids []string) {
 	if p == nil {
 		return
 	}
 	next := normalizeShortcutIDs(ids)
 	p.SidebarShortcuts = &next
+	if p.SidebarTopNav != nil {
+		cleaned := normalizeTopNavIDs(filterOutIDs(normalizeTopNavIDs(*p.SidebarTopNav), next))
+		p.SidebarTopNav = &cleaned
+	}
 }
 
-// ToggleSidebarShortcut 切换指定功能在侧栏顶部的固定状态，返回切换后的最新固定态。
-func (p *Preferences) ToggleSidebarShortcut(id string) bool {
+// ToggleSidebarTopNav 切换指定功能在顶部横向胶囊导航栏的固定状态（home 不可移出；加入时自动从快捷列表迁出实现互斥）。
+func (p *Preferences) ToggleSidebarTopNav(id string) bool {
 	if p == nil {
 		return false
 	}
 	target := strings.TrimSpace(id)
 	if target == "" {
+		return false
+	}
+	if target == SidebarTopNavHome {
+		return true
+	}
+	cur := p.ResolvedSidebarTopNav()
+	if idx := slices.Index(cur, target); idx >= 0 {
+		next := append(cur[:idx:idx], cur[idx+1:]...)
+		p.SetSidebarTopNav(next)
+		return false
+	}
+	// 全局互斥：若当前正位于快捷列表（含默认集合），先固化迁出再加入顶部导航。
+	if p.IsSidebarShortcutPinned(target) {
+		curList := p.ResolvedSidebarShortcuts()
+		if li := slices.Index(curList, target); li >= 0 {
+			nextList := append(curList[:li:li], curList[li+1:]...)
+			p.SidebarShortcuts = &nextList
+		}
+	}
+	next := append(cur, target)
+	p.SetSidebarTopNav(next)
+	return true
+}
+
+// ToggleSidebarShortcut 切换指定功能在快捷列表的固定状态（home 不可加入；加入时自动从顶部导航迁出实现互斥）。
+func (p *Preferences) ToggleSidebarShortcut(id string) bool {
+	if p == nil {
+		return false
+	}
+	target := strings.TrimSpace(id)
+	if target == "" || target == SidebarTopNavHome {
 		return false
 	}
 	cur := p.ResolvedSidebarShortcuts()
@@ -94,8 +237,50 @@ func (p *Preferences) ToggleSidebarShortcut(id string) bool {
 		p.SetSidebarShortcuts(next)
 		return false
 	}
+	// 全局互斥：若当前正位于顶部导航（含默认集合），先固化迁出再加入快捷列表。
+	if p.IsSidebarTopNavPinned(target) {
+		curTop := p.ResolvedSidebarTopNav()
+		if ti := slices.Index(curTop, target); ti >= 0 {
+			nextTop := normalizeTopNavIDs(append(curTop[:ti:ti], curTop[ti+1:]...))
+			p.SidebarTopNav = &nextTop
+		}
+	}
 	next := append(cur, target)
 	p.SetSidebarShortcuts(next)
+	return true
+}
+
+// MoveSidebarTopNav 将顶部导航可见有序列表中下标 from 的非 home 条目拖动至下标 to，并保留暂不可见的已固定项。
+func (p *Preferences) MoveSidebarTopNav(visibleIDs []string, from, to int) bool {
+	if p == nil || from == to || from < 0 || to < 0 || from >= len(visibleIDs) || to >= len(visibleIDs) {
+		return false
+	}
+	if visibleIDs[from] == SidebarTopNavHome {
+		return false
+	}
+	if to == 0 && len(visibleIDs) > 0 && visibleIDs[0] == SidebarTopNavHome {
+		to = 1
+		if from == to {
+			return false
+		}
+	}
+	reordered := make([]string, len(visibleIDs))
+	copy(reordered, visibleIDs)
+	moved := reordered[from]
+	reordered = append(reordered[:from], reordered[from+1:]...)
+	reordered = append(reordered[:to], append([]string{moved}, reordered[to:]...)...)
+
+	cur := p.ResolvedSidebarTopNav()
+	inVisible := make(map[string]struct{}, len(reordered))
+	for _, id := range reordered {
+		inVisible[id] = struct{}{}
+	}
+	for _, id := range cur {
+		if _, ok := inVisible[id]; !ok {
+			reordered = append(reordered, id)
+		}
+	}
+	p.SetSidebarTopNav(reordered)
 	return true
 }
 
@@ -125,10 +310,35 @@ func (p *Preferences) MoveSidebarShortcut(visibleIDs []string, from, to int) boo
 	return true
 }
 
-// ResetSidebarShortcuts 恢复默认侧栏快捷入口集合。
+// ResetSidebarTopNav 恢复顶部横向胶囊导航栏默认集合，并与自定义快捷列表保持互斥。
+func (p *Preferences) ResetSidebarTopNav() {
+	if p == nil {
+		return
+	}
+	p.SidebarTopNav = nil
+	if p.SidebarShortcuts != nil {
+		cleaned := filterOutIDs(normalizeShortcutIDs(*p.SidebarShortcuts), DefaultSidebarTopNav())
+		p.SidebarShortcuts = &cleaned
+	}
+}
+
+// ResetSidebarShortcuts 恢复新对话下方快捷列表默认集合，并与自定义顶部导航保持互斥。
 func (p *Preferences) ResetSidebarShortcuts() {
 	if p == nil {
 		return
 	}
+	p.SidebarShortcuts = nil
+	if p.SidebarTopNav != nil {
+		cleaned := normalizeTopNavIDs(filterOutIDs(normalizeTopNavIDs(*p.SidebarTopNav), DefaultSidebarShortcuts()))
+		p.SidebarTopNav = &cleaned
+	}
+}
+
+// ResetAllSidebarNav 同时恢复双自定义导航入口至出厂默认配置。
+func (p *Preferences) ResetAllSidebarNav() {
+	if p == nil {
+		return
+	}
+	p.SidebarTopNav = nil
 	p.SidebarShortcuts = nil
 }

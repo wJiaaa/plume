@@ -16,6 +16,7 @@ type Host struct {
 	NotifyPopoutWindows                func()
 	OpenFilePreview                    func(c *ui.Context, filePath string)
 	PreviewRelPath                     func(clean string) string
+	PromoteChatWorkspace               func(sessionID, chatDir string)
 	RefreshGitStatusFor                func(cwd string, force bool)
 	StartTerminal                      func(tab *state.PanelTab)
 	SyncCurrentSessionPanelPersistence func()

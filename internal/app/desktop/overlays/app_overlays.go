@@ -46,7 +46,7 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	if a.SessionList.ProjectSortMenuOpen {
 		callOverlay(b.BuildProjectSortMenu, c, p)
 	}
-	if a.SessionList.Shortcuts.PickerOpen || a.SessionList.Shortcuts.ContextMenu != nil {
+	if a.SessionList.Shortcuts.HasOverlay() {
 		callOverlay(b.BuildSidebarShortcutsPicker, c, p)
 	}
 	if !anchorInPopout && a.Workspace.ProjectPickerOpen {
@@ -78,6 +78,9 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	}
 	if a.Panels.PanelAddMenuOpen {
 		callOverlay(b.BuildPanelAddMenu, c, p)
+	}
+	if a.Panels.StartPane.HasOpenMenu() {
+		callOverlay(b.BuildStartPaneOverlays, c, p)
 	}
 	if !anchorInPopout && a.Overlays.ModelMenuOpen {
 		callOverlay(b.BuildModelMenu, c, p)

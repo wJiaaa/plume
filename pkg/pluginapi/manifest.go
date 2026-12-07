@@ -161,6 +161,7 @@ const (
 	UISlotTerminalOpener     UISlotKind = "terminal_opener"
 	UISlotTerminalRunner     UISlotKind = "terminal_runner"
 	UISlotRailMeter          UISlotKind = "rail_meter"
+	UISlotPageSidebar        UISlotKind = "page_sidebar"
 )
 
 // ValidUISlotKind 报告 k 是否为合法的 v2 界面槽位类型。
@@ -173,7 +174,7 @@ func ValidUISlotKind(k UISlotKind) bool {
 		UISlotWelcomeLine, UISlotComposerHint, UISlotDeleteNote, UISlotSessionMenuItem,
 		UISlotQueueAction, UISlotQuoteAction, UISlotMentions, UISlotToolLine, UISlotSkin,
 		UISlotReplyTransform, UISlotLinkOpener, UISlotTerminalOpener, UISlotTerminalRunner,
-		UISlotRailMeter:
+		UISlotRailMeter, UISlotPageSidebar:
 		return true
 	default:
 		return false
@@ -187,12 +188,15 @@ type UISlotDecl struct {
 	Title          string          `json:"title,omitempty"`
 	Entry          string          `json:"entry,omitempty"`
 	Icon           string          `json:"icon,omitempty"`
+	PageID         string          `json:"pageId,omitempty"`
 	Extensions     []string        `json:"extensions,omitempty"`
 	Languages      []string        `json:"languages,omitempty"`
 	Tools          []string        `json:"tools,omitempty"`
 	Order          int             `json:"order,omitempty"`
 	MultiInstance  bool            `json:"multiInstance,omitempty"`
 	Toolbar        bool            `json:"toolbar,omitempty"`
+	NavPlacement   NavPlacement    `json:"navPlacement,omitempty"`
+	DefaultNavSlot NavSlot         `json:"defaultNavSlot,omitempty"`
 	ToolLine       json.RawMessage `json:"toolLine,omitempty"`
 	Skin           json.RawMessage `json:"skin,omitempty"`
 	ReplyTransform json.RawMessage `json:"replyTransform,omitempty"`

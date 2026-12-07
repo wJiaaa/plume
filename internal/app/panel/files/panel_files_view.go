@@ -71,6 +71,26 @@ func (a *view) buildFilesPane(c *ui.Context, tab *state.PanelTab, p theme.Palett
 			})
 		})
 
+		// 无项目散聊的临时工作区操作条：提供访达直达与一键转为正式项目入口。
+		if a.CurrentProject() == nil && a.IsChatWorkspacePath(st.RootPath) {
+			rootDir := st.RootPath
+			sid := a.CurrentID
+			ui.Row(c.Key(fmt.Sprintf("files-chat-ws-bar-%d", tab.Id))).Shrink(0).FillWidth().Padding(6, 10).Gap(6).
+				AlignItems(ui.Center).Background(p.Card).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
+				ui.Icon(c, icons.FolderOpen).Size(13, 13).TextColor(p.InkMuted).Shrink(0)
+				ui.Text(c, "临时工作区").FontSize(11.5).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).
+					Tooltip(rootDir).SingleLine().Grow(1).MinWidth(0)
+				kit.MiniActionButton(c, fmt.Sprintf("files-chat-ws-reveal-%d", tab.Id), icons.ExternalLink, m.SettingsRevealInFinder(), p, func() {
+					mygo.Shell.ShowItemInFolder(rootDir)
+				})
+				if a.host.PromoteChatWorkspace != nil && sid != "" {
+					kit.PanelActionButton(c, fmt.Sprintf("files-chat-ws-promote-%d", tab.Id), "转为项目", p, func() {
+						a.host.PromoteChatWorkspace(sid, rootDir)
+					})
+				}
+			})
+		}
+
 		// 范围搜索胶囊（选定了「在此文件夹中搜索」时显示，可一键清除恢复全工作区搜索）
 		if st.SearchScope != "" {
 			ui.Row(c.Key(fmt.Sprintf("files-scope-bar-%d", tab.Id))).Shrink(0).FillWidth().Padding(4, 10).Gap(6).

@@ -53,30 +53,32 @@ const (
 
 // PopoverSpec 描述锚点浮层的定位、尺寸、槽位与关闭行为。
 type PopoverSpec struct {
-	Key          string
-	AnchorHandle ui.Handle
-	AnchorRect   ui.Rect
-	FromPoint    bool
-	Point        ui.Point
-	Placement    PopoverPlacement
-	Align        PopoverAlign
-	NoGap        bool
-	Width        float32
-	Height       float32
-	MaxHeight    float32
-	ColumnHandle ui.Handle
-	Surface      PopoverSurface
-	NoScroll     bool
-	Role         ui.Role
-	Label        string
-	ScrollState  *ui.ScrollState
-	Header       func()
-	Aside        func()
-	Body         func(card ui.Element)
-	Footer       func()
-	HandleEscape bool
-	OnClose      func()
-	OnCard       func(card ui.Element)
+	Key             string
+	AnchorHandle    ui.Handle
+	AnchorRect      ui.Rect
+	FromPoint       bool
+	Point           ui.Point
+	Placement       PopoverPlacement
+	Align           PopoverAlign
+	NoGap           bool
+	Width           float32
+	Height          float32
+	MaxHeight       float32
+	ColumnHandle    ui.Handle
+	Surface         PopoverSurface
+	NoScroll        bool
+	Role            ui.Role
+	Label           string
+	ScrollState     *ui.ScrollState
+	Header          func()
+	NoHeaderDivider bool // 为 true 时隐藏 Header 下方 1px 分隔线，用于清爽轻量菜单标题
+	Aside           func()
+	Body            func(card ui.Element)
+	Footer          func()
+	NoExit          bool // 为 true 时关闭立即卸载，避免选择项后浮层半透明滞留造成拖影
+	HandleEscape    bool
+	OnClose         func()
+	OnCard          func(card ui.Element)
 }
 
 // PopoverRowRadius 返回与浮层卡片同心的行圆角（卡片圆角减去 4px 内衬）。
@@ -203,6 +205,10 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 
 	at, self := popoverAnchors(spec.Placement, spec.Align)
 	popTrans := PopoverMotion(spec.Placement)
+	if spec.NoExit {
+		popTrans.Exit = nil
+		popTrans.ExitDuration = -1
+	}
 
 	ui.Overlay(c, func() {
 		target := anchorEl
@@ -350,8 +356,11 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 
 		card.Children(func() {
 			if spec.Header != nil {
-				ui.Column(c.Key(spec.Key+"-header")).FillWidth().Shrink(0).
-					BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat).Children(spec.Header)
+				hdr := ui.Column(c.Key(spec.Key + "-header")).FillWidth().Shrink(0)
+				if !spec.NoHeaderDivider {
+					hdr.BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat)
+				}
+				hdr.Children(spec.Header)
 			}
 			if spec.Aside != nil {
 				ui.Row(c.Key(spec.Key + "-middle")).FillWidth().Grow(1).Shrink(1).MinHeight(0).

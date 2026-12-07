@@ -131,6 +131,9 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 	info, err := os.Stat(root)
 	if err != nil {
+		if isUnmaterializedChatWorkspace(tc.Scope, root, err) {
+			return finalizeGrepOutput(ctx, tc, args.Pattern, nil, nil, false)
+		}
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
 	}
 
@@ -158,7 +161,6 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	hits, usedLiteralFallback := runGoGrepSearch(ctx, effTC, root, info, args, explicitIgnored, usedResource, displayFn, &deniedFiles)
 	return finalizeGrepOutput(ctx, tc, args.Pattern, hits, deniedFiles, usedLiteralFallback)
 }
-
 func finalizeGrepOutput(ctx context.Context, tc *agent.ToolContext, pattern string, hits, deniedFiles []string, usedLiteralFallback bool) agent.ToolOutput {
 	if ctx.Err() != nil {
 		return agent.ToolOutput{Content: "搜索已中止。", IsError: true, Status: "stopped", Summary: locales.ToolSummaryGrepMatches(pattern, len(hits))}
@@ -375,10 +377,8 @@ func runGoGrepSearch(ctx context.Context, tc *agent.ToolContext, root string, in
 			return nil
 		}
 		if d.IsDir() {
-			if p != root {
-				if d.Name() == ".git" || (!explicitIgnored && defaultSkipDirs[d.Name()]) || workspace.IsSecretPath(p) || (tc.Scope.DataDir != "" && workspace.IsDataDirPath(tc.Scope.DataDir, p) && !workspace.IsScratchPath(tc.Scope.ScratchDirs, p)) {
-					return filepath.SkipDir
-				}
+			if p != root && (d.Name() == ".git" || (!explicitIgnored && defaultSkipDirs[d.Name()]) || workspace.IsSecretPath(p) || (tc.Scope.DataDir != "" && workspace.IsDataDirPath(tc.Scope.DataDir, p) && !workspace.IsScratchPath(tc.Scope.ScratchDirs, p))) {
+				return filepath.SkipDir
 			}
 			return nil
 		}

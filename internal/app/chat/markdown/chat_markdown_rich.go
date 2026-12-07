@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/markdown/diagram"
@@ -138,8 +139,13 @@ func (a *view) buildDisplayMathBlock(c *ui.Context, tex string, p theme.Palette,
 	res, err := diagram.RenderMath(tex, true, fontSize*1.08)
 	if err != nil || res.SVG == nil {
 		// 解析或 trust:false 失败时安静退回等宽源码文本，宽公式允许横向滚动。
-		ui.ScrollHorizontal(c).FillWidth().Padding(theme.Space6, theme.Space8).Children(func() {
-			ui.Text(c, tex).Font("monospace").FontSize(theme.FontSmall).TextColor(p.InkMuted).NoWrap().Margin(0, ui.Auto).Selectable()
+		sc := ui.ScrollHorizontal(c).FillWidth().Padding(theme.Space6, theme.Space8)
+		overX := anim.AttachNativeHorizontalPhysics(c, sc, nil, anim.NativeScrollHorizontalOptions{Reduced: p.Reduced})
+		sc.Children(func() {
+			el := ui.Text(c, tex).Font("monospace").FontSize(theme.FontSmall).TextColor(p.InkMuted).NoWrap().Margin(0, ui.Auto).Selectable()
+			if overX != 0 {
+				el.Translate(-overX, 0)
+			}
 		})
 		return
 	}
@@ -147,8 +153,14 @@ func (a *view) buildDisplayMathBlock(c *ui.Context, tex string, p theme.Palette,
 	if kind == KindThinking {
 		col = p.InkFaint
 	}
-	ui.ScrollHorizontal(c).FillWidth().Margin(theme.Space6, 0).Padding(theme.Space6, theme.Space4).Children(func() {
-		ui.Row(c).MinWidthPercent(100).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+	sc := ui.ScrollHorizontal(c).FillWidth().Margin(theme.Space6, 0).Padding(theme.Space6, theme.Space4)
+	overX := anim.AttachNativeHorizontalPhysics(c, sc, nil, anim.NativeScrollHorizontalOptions{Reduced: p.Reduced})
+	sc.Children(func() {
+		row := ui.Row(c).MinWidthPercent(100).Justify(ui.Center).AlignItems(ui.Center)
+		if overX != 0 {
+			row.Translate(-overX, 0)
+		}
+		row.Children(func() {
 			// 必须走 ui.Image（drawSVG 管线）配合 TextColor 传递 currentColor，避免 drawIcon 对含 <text> SVG 死锁。
 			ui.Image(c, res.SVG).Size(res.Width, res.Height).Fit(ui.Contain).TextColor(col).Shrink(0)
 		})
@@ -174,8 +186,14 @@ func (a *view) buildMermaidBlock(c *ui.Context, cb *markdown.CodeBlockView, p th
 		Radius(p.RCard).Background(p.Card.Alpha(theme.Lerp(0.35, 0.28, p.DarkMix))).
 		Border(1, p.LineSoft).Clip()
 	wrap.Children(func() {
-		ui.ScrollHorizontal(c.Key(boxKey+"-sc")).FillWidth().Padding(theme.Space12, theme.Space12).Children(func() {
-			ui.Row(c).MinWidthPercent(100).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+		sc := ui.ScrollHorizontal(c.Key(boxKey+"-sc")).FillWidth().Padding(theme.Space12, theme.Space12)
+		overX := anim.AttachNativeHorizontalPhysics(c, sc, nil, anim.NativeScrollHorizontalOptions{Reduced: p.Reduced})
+		sc.Children(func() {
+			row := ui.Row(c).MinWidthPercent(100).Justify(ui.Center).AlignItems(ui.Center)
+			if overX != 0 {
+				row.Translate(-overX, 0)
+			}
+			row.Children(func() {
 				ui.Image(c, res.SVG).Size(res.Width, res.Height).Fit(ui.Contain).Shrink(0)
 			})
 		})

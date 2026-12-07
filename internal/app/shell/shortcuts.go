@@ -14,6 +14,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskoverlays "plume/internal/app/desktop/overlays"
+	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
@@ -87,6 +88,27 @@ func (a *app) buildMainSessionToolbar(c *ui.Context, p theme.Palette, m locales.
 	if a.extUI != nil && a.CurrentID != "" {
 		a.extUI.BuildSessionToolbar(c, p, a.CurrentID)
 	}
+	if a.CurrentID != "" && a.CurrentProject() == nil {
+		if chatCWD := a.CurrentSessionCWD(); a.IsChatWorkspacePath(chatCWD) {
+			btn := ui.ButtonBase(c.Key("chat-ws-top-btn")).Height(24).Padding(0, 8).Radius(p.RBtn).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("临时工作区")
+			theme.AttachTooltip(c, btn, "临时工作区："+chatCWD+" · 点击查看文件", theme.TooltipBottom)
+			bg := p.Ink.Alpha(theme.Lerp(0.04, 0.06, p.DarkMix))
+			if btn.Pressed() {
+				bg = p.Elevated
+			} else if btn.Hovered() {
+				bg = p.CardHover
+			}
+			p.Hover(btn.Background(bg))
+			btn.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+					ui.Icon(c, icons.FolderOpen).Size(12.5, 12.5).TextColor(p.Icon).Shrink(0)
+					ui.Text(c, "临时工作区").FontSize(11.5).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine()
+				})
+			})
+			btn.OnClick(func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files, c) })
+		}
+	}
 	deskoverlays.BuildEnvironmentToggle(&a.App, &a.desktop.overlays, c, p)
 }
 
@@ -131,7 +153,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 				a.Overlays.CmdKOpen = false
 				a.CloseTransientPopovers()
 				leaveStandalonePages()
-				a.sessions.OpenSession("")
+				a.sessions.OpenLooseNewChat()
 				return
 			}
 		}
@@ -155,7 +177,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyN) && !a.Overlays.CmdKOpen {
 		leaveStandalonePages()
-		a.sessions.OpenSession("")
+		a.sessions.OpenLooseNewChat()
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyBackquote) && !a.Overlays.CmdKOpen {
 		a.CloseTransientPopovers()
@@ -198,9 +220,8 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 	if !a.hasAnyOverlayOpen() {
 		inExt := a.AgentRuntime.SidebarNav.IsExtensions()
 		escapeHandled := false
-		if a.SessionList.Shortcuts.EditMode && c.Shortcut(0, ui.KeyEscape) {
-			a.SessionList.Shortcuts.EditMode = false
-			a.SessionList.Shortcuts.Drag = state.SidebarShortcutDragState{}
+		if a.SessionList.Shortcuts.HasAnyEditMode() && c.Shortcut(0, ui.KeyEscape) {
+			a.SessionList.Shortcuts.ExitAllEditModes()
 			escapeHandled = true
 		}
 		if !escapeHandled && inPluginPage && c.Shortcut(0, ui.KeyEscape) {

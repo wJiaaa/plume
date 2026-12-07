@@ -32,16 +32,19 @@ import (
 	storageprefs "plume/internal/infra/storage/prefs"
 )
 
-// WorkspaceScope 转发自 core/workspace.Scope，便于 shell/turnhost 透传完整工作区边界。
+// WorkspaceScope / PersonalizationPrefs / RailNav* 转发自底层契约包，便于垂直业务域统一经 state 引用。
 type WorkspaceScope = workspace.Scope
-
-// PersonalizationPrefs 转发自 state/prefs，便于垂直业务域直接引用全局个性化偏好结构。
 type PersonalizationPrefs = prefs.PersonalizationPrefs
+type RailNavSlot = stateplugins.RailNavSlot
+type RailNavPlacement = stateplugins.RailNavPlacement
+
+const RailNavSlotTopBar, RailNavSlotShortcutList = stateplugins.RailNavSlotTopBar, stateplugins.RailNavSlotShortcutList
+const RailNavPlacementAny, RailNavPlacementTopBar, RailNavPlacementShortcutList = stateplugins.RailNavPlacementAny, stateplugins.RailNavPlacementTopBar, stateplugins.RailNavPlacementShortcutList
+
+var NormalizedRailNavPlacement, EffectiveRailNavDefaultSlot = stateplugins.NormalizedRailNavPlacement, stateplugins.EffectiveRailNavDefaultSlot
 
 // RuntimeConfig 是主线程单向发布给后台协程的只读配置快照，作为两域之间唯一的运行期热读配置通道。
-type RuntimeConfig struct {
-	RetryPolicy llm.RetryPolicy
-}
+type RuntimeConfig struct{ RetryPolicy llm.RetryPolicy }
 
 // RuntimeOptions 描述 NewRuntime 构造期所需的持久化存储与回调配置。
 type RuntimeOptions struct {

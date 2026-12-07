@@ -106,6 +106,7 @@ type Section struct {
 // SystemPromptInput 汇总构造系统提示词 8 段所需的会话与环境上下文（故意不含当前日期以保护跨日缓存）。
 type SystemPromptInput struct {
 	CWD                 string
+	ChatWorkspace       bool
 	ProjectRoots        []string
 	DataDir             string
 	Platform            string
@@ -219,39 +220,6 @@ func buildProjectInstructionsSection(items []ProjectInstruction) (Section, bool)
 		Text:     "<project_context>\n\nProject-specific instructions and guidelines:\n\n" + strings.Join(blocks, "\n\n") + "\n\n</project_context>",
 		Files:    files,
 	}, true
-}
-
-func buildWorkspaceSectionText(in SystemPromptInput, cwd string) string {
-	var b strings.Builder
-	b.WriteString("Current working directory: ")
-	b.WriteString(cwd)
-	var otherRoots []string
-	for _, root := range in.ProjectRoots {
-		norm := filepath.ToSlash(strings.TrimSpace(root))
-		if norm != "" && norm != cwd {
-			otherRoots = append(otherRoots, norm)
-		}
-	}
-	if len(otherRoots) > 0 {
-		b.WriteString("\n\nThis project also covers these folders — read, search and list them without asking:\n")
-		for _, r := range otherRoots {
-			b.WriteString("- ")
-			b.WriteString(r)
-			b.WriteByte('\n')
-		}
-		b.WriteString("Use absolute paths there; a relative path resolves against the working directory.")
-		if strings.TrimSpace(in.PermissionMode) == "ask" {
-			b.WriteString(" Writing there is not free: ")
-			b.WriteString(writersAsk(in.Tools))
-			b.WriteString(", as for any path outside the working directory.")
-		}
-	}
-	if scratch := filepath.ToSlash(strings.TrimSpace(in.ScratchDir)); scratch != "" {
-		b.WriteString("\n\nScratch directory: ")
-		b.WriteString(scratch)
-		b.WriteString("\nFiles that exist only to get this answer — a script to check a hypothesis, downloaded sample data, output you needed once — go here, whether or not the user said so; it is deleted with the conversation. Files the user will keep, run or commit go in the working directory, and nothing else does: no documentation, README or example files they did not ask for.")
-	}
-	return b.String()
 }
 
 // JoinSections 将非空语义段按 \n\n 连接成最终系统提示词字符串。

@@ -25,13 +25,21 @@ func (a *view) currentScope() workspace.Scope {
 func (a *view) scopeForSession(sessionID string) workspace.Scope {
 	cwd := a.SessionCWD(sessionID)
 	var extra []string
-	if p := a.ProjectForSession(sessionID); p != nil {
+	p := a.ProjectForSession(sessionID)
+	if p != nil {
 		extra = p.ExtraFolders()
 	}
+	isChatWS := p == nil && cwd != "" && a.IsChatWorkspacePath(cwd)
+	chatRoot := ""
+	if isChatWS {
+		chatRoot = a.ChatWorkspaceRoot()
+	}
 	return workspace.Scope{
-		CWD:        cwd,
-		ExtraRoots: extra,
-		DataDir:    a.DataDir,
+		CWD:               cwd,
+		ExtraRoots:        extra,
+		DataDir:           a.DataDir,
+		ChatWorkspace:     isChatWS,
+		ChatWorkspaceRoot: chatRoot,
 	}
 }
 

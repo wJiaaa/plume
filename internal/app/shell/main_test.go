@@ -519,7 +519,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 		t.Fatalf("顶栏四个导航按钮应垂直对齐：toggle=%v back=%v forward=%v search=%v", toggle, back, forward, search)
 	}
 
-	// 对话标题位于卡片外圈的 40px 顶行中：展开时左缘紧跟侧栏右侧 10px 留白与 15px 图标，右侧紧跟 28×28 的「⋯」按钮。
+	// 对话标题位于卡片外圈的 40px 顶行中：展开时左缘紧跟侧栏右侧 10px 留白（无多余文件夹图标），右侧紧跟 28×28 的「⋯」按钮。
 	var titleOpen ui.Rect
 	foundTitleOpen := false
 	for _, info := range h.tester.AccessAll() {
@@ -532,9 +532,8 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	if !foundTitleOpen {
 		t.Fatal("找不到顶行对话标题")
 	}
-	const folderOffset float32 = 15 + 6
-	if titleOpen.Y >= kit.MainToolbarHeight || titleOpen.X != kit.SidebarDefaultWidth+10+folderOffset {
-		t.Fatalf("展开时对话标题应位于顶行且紧跟侧栏右侧 10px 留白与 15px 图标：title=%v", titleOpen)
+	if titleOpen.Y >= kit.MainToolbarHeight || titleOpen.X != kit.SidebarDefaultWidth+10 {
+		t.Fatalf("展开时对话标题应位于顶行且紧跟侧栏右侧 10px 留白：title=%v", titleOpen)
 	}
 	titleActionOpen, ok := h.tester.Find("会话操作")
 	if !ok || titleActionOpen.Y >= kit.MainToolbarHeight || titleActionOpen.W != 28 || titleActionOpen.H != 28 || titleActionOpen.X != titleOpen.X+titleOpen.W+6 {
@@ -576,8 +575,8 @@ func TestShellStructureAndTopBar(t *testing.T) {
 		t.Fatalf("收起后顶栏搜索按钮位置不应变化：before=%v after=%v", search, searchCollapsed)
 	}
 	titleCollapsed, ok := h.tester.Find("外壳测试会话")
-	if !ok || titleCollapsed.Y >= kit.MainToolbarHeight || titleCollapsed.X != searchCollapsed.X+searchCollapsed.W+10+folderOffset {
-		t.Fatalf("收起后标题应留在顶行且在搜索按钮右侧 10px 留白与 15px 图标之后：search=%v title=%v", searchCollapsed, titleCollapsed)
+	if !ok || titleCollapsed.Y >= kit.MainToolbarHeight || titleCollapsed.X != searchCollapsed.X+searchCollapsed.W+10 {
+		t.Fatalf("收起后标题应留在顶行且在搜索按钮右侧 10px 留白之后：search=%v title=%v", searchCollapsed, titleCollapsed)
 	}
 	if _, ok := h.tester.Find("设置"); ok {
 		t.Fatal("收起侧栏后左下角侧栏设置按钮应随侧栏一同收起")

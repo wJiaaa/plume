@@ -343,19 +343,22 @@
             "welcome_line", "composer_hint", "delete_note", "session_menu_item",
             "queue_action", "quote_action", "mentions", "tool_line", "skin",
             "reply_transform", "link_opener", "terminal_opener", "terminal_runner",
-            "rail_meter"
+            "rail_meter", "page_sidebar"
           ]
         },
         "id": { "$ref": "#/$defs/tagName" },
         "title": { "type": "string", "minLength": 1, "maxLength": 80 },
         "entry": { "type": "string", "pattern": "^ui/.+\\.html$" },
         "icon": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "pageId": { "$ref": "#/$defs/tagName" },
         "extensions": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 16 } },
         "languages": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 32 } },
         "tools": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/serviceName" } },
         "order": { "type": "integer", "minimum": -10000, "maximum": 10000 },
         "multiInstance": { "type": "boolean" },
         "toolbar": { "type": "boolean" },
+        "navPlacement": { "enum": ["any", "top_bar", "shortcut_list"] },
+        "defaultNavSlot": { "enum": ["top_bar", "shortcut_list"] },
         "toolLine": { "type": "object" },
         "skin": { "type": "object" },
         "replyTransform": { "type": "object" }

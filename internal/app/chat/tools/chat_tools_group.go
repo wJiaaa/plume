@@ -13,15 +13,12 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/codeview"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildToolGroupFor 对齐旧 Plume ToolGroup.tsx，按目标 ChatPane 隔离所有控件 key 与会话 CWD：
-// - 支持工作流聚合（连续 explore/files/terminal 及穿插在其中的思考合为一段 Step）；
-// - 标题无框按字宽，pending 单调用不显箭头不可点开；展开/收起走 Collapse 过渡；
-// - 多调用汇总句支持「思考 N 次」、末尾正在思考时尾部紧跟 LiveThought；
-// - 单条已返回但仍在后台运行的 bash/monitor 同样叠加运行态徽标/摘要与任务面板跳转入口。
+// buildToolGroupFor 按目标 ChatPane 隔离控件 key 与会话 CWD，支持工作流聚合与后台运行态徽标。
 func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
 	if len(members) == 0 {
 		return
@@ -134,8 +131,9 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 	wrap.Children(func() {
 		var hdr ui.Element
 		renderHead := func() {
+			pillRadius := min(p.RPill, float32(14))
 			hdr = ui.ButtonBase(paneKey(cp, c, "toolgrp-hdr-"+groupKey)).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(26).
-				Padding(3, 10, 3, 9).Radius(p.RPill).AlignItems(ui.Center).Label(shownHeadline).Disabled(!expandable).DimDisabled(false)
+				Padding(3, 10, 3, 9).Radius(pillRadius).AlignItems(ui.Center).Label(shownHeadline).Disabled(!expandable).DimDisabled(false)
 			if expandable {
 				hdr.Cursor(ui.CursorPointer).Expanded(open)
 			}
@@ -201,6 +199,9 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 					if tailLiveThink != nil && runningCount == 0 {
 						a.buildTailLiveThought(c, cp, groupKey, tailLiveThink, p, reduced)
 					}
+					if expandable {
+						anim.ToolChevron(c, paneScopedKey(cp, "toolgrp-chev-"+groupKey), open, true, baseFg, reduced)
+					}
 				})
 			})
 		}
@@ -228,13 +229,13 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 			})
 			cardShown = anim.PlumeCollapse(c, paneScopedKey(cp, "toolgrp-body-"+groupKey), open, reduced, func() {
 				ui.Box(c).FillWidth().Padding(6, 0, 0, 0).Children(func() {
-					// 对齐 Arc 截图 2：轻盈扁平展开列表（无厚重外框、透明底与页面自然融合）。
-					card := ui.Column(paneKey(cp, c, "toolgrp-card-"+groupKey)).FillWidth().Gap(2)
+					if single {
+						ui.Box(c).FillWidth().Padding(6, 0, 8, 0).Children(func() { a.buildToolCallDetail(c, sid, paneScopedKey(cp, groupKey+"-single"), calls[0], cwd, p) })
+						return
+					}
+					// 展开即随主对话流完整铺开，不嵌套内部滚动条，点击顶部胶囊一键收起。
+					card := ui.Column(paneKey(cp, c, "toolgrp-card-"+groupKey)).FillWidth().Gap(2).Padding(2, 0, 4, 0)
 					card.Children(func() {
-						if single {
-							ui.Box(c).FillWidth().Padding(4, 2).Children(func() { a.buildToolCallDetail(c, sid, paneScopedKey(cp, groupKey+"-single"), calls[0], cwd, p) })
-							return
-						}
 						a.buildToolGroupRows(c, view, cp, card, groupKey, members, open && isLive, cwd, p, reduced)
 					})
 				})
@@ -243,30 +244,28 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 	})
 }
 
-func (a *view) buildTailLiveThought(c *ui.Context, cp *state.ChatPane, groupKey string, liveThink *state.ChatMessage, p theme.Palette, reduced bool) {
-	var elapsed time.Duration
-	if !liveThink.ThinkingStartedAt.IsZero() {
-		elapsed = max(time.Duration(0), c.Now().Sub(liveThink.ThinkingStartedAt))
-		c.After(250 * time.Millisecond)
-	}
-	word := kit.LiveThinkingWord(elapsed)
-	ui.Box(c).Size(2, 2).Radius(1).Background(p.InkFaint.Alpha(0.45)).Shrink(0)
-	anim.PlumeRollText(c, paneScopedKey(cp, "grp-think-"+groupKey), word, word, 12.5, p.InkFaint, p.Ink, true, reduced)
-	if elapsed >= time.Second {
-		ui.Text(c, kit.FormatElapsed(elapsed)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
-	}
-}
-
 func (a *view) buildToolGroupRows(c *ui.Context, view *state.SessionView, cp *state.ChatPane, card ui.Element, groupKey string, members []state.ToolGroupMember, revealLive bool, cwd string, p theme.Palette, reduced bool) {
+	const defaultVisibleRows = 8
 	rowsAtOpen := ui.Local(card, "rows-at-open", func() int { return -1 })
+	showAll := ui.Local(card, "rows-show-all", func() bool { return false })
 	visible := make([]state.ToolGroupMember, 0, len(members))
 	for _, mb := range members {
 		if (mb.Call != nil && !IsUnclassifiedPendingTool(mb.Call)) || (mb.Call == nil && mb.ThinkingMsg != nil) {
 			visible = append(visible, mb)
 		}
 	}
-	anim.PlumeRevealRows(c, paneScopedKey(cp, "toolgrp-rows-"+groupKey), len(visible), revealLive, reduced, func() {
-		for idx, mb := range visible {
+	hasOverflow := len(visible) > defaultVisibleRows
+	shown := visible
+	if hasOverflow && !*showAll {
+		if revealLive {
+			// 实时运行中始终展示最新一组，避免正在执行的工具被折叠隐藏。
+			shown = visible[len(visible)-defaultVisibleRows:]
+		} else {
+			shown = visible[:defaultVisibleRows]
+		}
+	}
+	anim.PlumeRevealRows(c, paneScopedKey(cp, "toolgrp-rows-"+groupKey), len(shown), revealLive, reduced, func() {
+		for idx, mb := range shown {
 			rowWrap := ui.Column(paneKey(cp, c, fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
 			if revealLive && *rowsAtOpen >= 0 && idx >= *rowsAtOpen {
 				anim.AnimateArrivalFade(c, rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
@@ -282,24 +281,19 @@ func (a *view) buildToolGroupRows(c *ui.Context, view *state.SessionView, cp *st
 			})
 		}
 	})
-	if *rowsAtOpen < 0 {
-		*rowsAtOpen = len(visible)
-	}
-}
-
-func (a *view) buildInlineGroupThought(c *ui.Context, view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, m *state.ChatMessage, live bool, p theme.Palette) {
-	box := ui.Box(paneKey(cp, c, fmt.Sprintf("tthink-%s-%d-%d", groupKey, idx, m.Id))).FillWidth().Padding(4, 10)
-	if idx > 0 {
-		box.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
-	}
-	box.Children(func() {
-		if a.host.BuildThinkingBlock != nil {
-			prev := a.Overlays.RenderPane
-			a.Overlays.RenderPane = cp
-			a.host.BuildThinkingBlock(c, view, m, live, p)
-			a.Overlays.RenderPane = prev
+	if hasOverflow {
+		lb := codeviewLabelsForLocale(c.Locale())
+		toggleLabel := fmt.Sprintf(lb.ExpandAllItemsFmt, len(visible))
+		if *showAll {
+			toggleLabel = lb.Collapse
 		}
-	})
+		codeview.BuildExpandToggleBar(c, p, paneScopedKey(cp, "toolgrp-more-"+groupKey), toggleLabel, *showAll, false, reduced, func() {
+			*showAll = !*showAll
+		})
+	}
+	if *rowsAtOpen < 0 {
+		*rowsAtOpen = len(shown)
+	}
 }
 
 func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
@@ -318,9 +312,10 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 
 	item := ui.Column(c.Key(itemKey)).FillWidth()
 	item.Children(func() {
-		row := ui.ButtonBase(c.Key(itemKey+"-row")).FillWidth().MinHeight(32).Padding(4, 8).Radius(p.RSM).
+		// 左右内边距 10px 与顶部胶囊（1px 边框 + 9px 左内边距）精确一致，悬停背景外缘齐平 0px，行首图标与胶囊图标垂直成线。
+		row := ui.ButtonBase(c.Key(itemKey+"-row")).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(32).Padding(4, 10).Radius(p.RSM).
 			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable).DimDisabled(false)
-		p.Hover(row)
+		p.HoverWith(row, ui.ElementTransition{Duration: 65 * time.Millisecond, Ease: ui.EaseOut, Colors: true})
 		if expandable {
 			row.Cursor(ui.CursorPointer).Expanded(tc.Expanded)
 		}
@@ -334,7 +329,7 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 		}
 
 		row.Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).MaxWidthPercent(100).Gap(6).AlignItems(ui.Center).Children(func() {
 				if running {
 					anim.DrawStatusSpinner(c, 12.5, p.Icon, reduced)
 				} else if tc.IsRealFailure() {
@@ -359,7 +354,6 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 				}
 				anim.ToolChevron(c, itemKey+"-chev", tc.Expanded, expandable, verbCol, reduced)
 				if running && !tc.StartedAt.IsZero() {
-					ui.Spacer(c)
 					elapsed := max(time.Duration(0), c.Now().Sub(tc.StartedAt))
 					c.After(time.Second - elapsed%time.Second)
 					ui.Text(c, kit.FormatElapsed(elapsed)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -389,7 +383,7 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 				tc.Expanded = !tc.Expanded
 			})
 			detailShown = anim.PlumeCollapse(c, itemKey+"-body", tc.Expanded, reduced, func() {
-				ui.Box(c).FillWidth().Padding(0, 8, 8, 8).Children(func() {
+				ui.Box(c).FillWidth().Padding(6, 0, 10, 0).Children(func() {
 					a.buildToolCallDetail(c, view.Id, itemKey, tc, cwd, p)
 				})
 			})

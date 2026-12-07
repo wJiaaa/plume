@@ -388,9 +388,11 @@ type RailMeterPopoverState struct {
 	Handles                        map[string]ui.Handle
 }
 
-// 侧栏环形指标纯值类型别名，供 sidebar/rail 域直接消费而无需引用插件扩展注册表包。
+// 侧栏环形指标与自定义页侧栏纯值类型别名，供 sidebar/rail 域直接消费而无需引用插件扩展注册表包。
 type (
-	RailMeterRing = stateplugins.RailMeterRing
-	RailMeterKV   = stateplugins.RailMeterKV
-	RailMeterItem = stateplugins.RailMeterItem
+	RailMeterRing              = stateplugins.RailMeterRing
+	RailMeterKV                = stateplugins.RailMeterKV
+	RailMeterItem              = stateplugins.RailMeterItem
+	PageSidebarReq             = stateplugins.PageSidebarReq
+	RailPageSidebarContributor = stateplugins.RailPageSidebarContributor
 )

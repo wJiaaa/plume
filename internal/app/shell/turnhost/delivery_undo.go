@@ -2,6 +2,8 @@
 package turnhost
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -346,4 +348,37 @@ func pathWithinDir(base, target string) bool {
 		return err == nil && rel == "."
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// persistSessionChatWorkspaceOnTouch 在工具首次向散聊临时工作区落盘后异步校验非空并持久化 session.CWD，
+// 让用户在回合进行中即可直接预览刚生成的文件并打开文件树。
+func persistSessionChatWorkspaceOnTouch(a *state.App, sessionID, scopeCWD string) {
+	if a == nil || sessionID == "" || scopeCWD == "" || !a.IsChatWorkspacePath(scopeCWD) {
+		return
+	}
+	s, ok := a.FindSession(sessionID)
+	if !ok || s.ProjectID != "" || s.CWD != "" || a.RT == nil || a.RT.Store == nil {
+		return
+	}
+	store, hasDispatch, update, sid, cwd := a.RT.Store, a.RT.HasDispatch(), a.RT.Dispatch, sessionID, scopeCWD
+	a.RT.Spawn(func() {
+		entries, err := os.ReadDir(cwd)
+		if err != nil || len(entries) == 0 {
+			return
+		}
+		if _, err := store.SetCWD(context.Background(), sid, cwd); err != nil {
+			return
+		}
+		if !hasDispatch {
+			return
+		}
+		update(func() {
+			for i := range a.Sessions {
+				if a.Sessions[i].ID == sid && a.Sessions[i].ProjectID == "" && a.Sessions[i].CWD == "" {
+					a.Sessions[i].CWD = cwd
+					break
+				}
+			}
+		})
+	})
 }

@@ -17,7 +17,7 @@ import (
 // - 厂商 >= 2 且可搜索时左侧加一列厂商标（ModelRail），卡片宽度 380px（否则 272px）；
 // - 支持方向键 / 回车 / Escape（先清搜索再关闭）、鼠标悬停与键盘共享高亮且滚动不抢焦点、长模型名右边渐隐与悬停跑马灯、悬停窗口↔收藏星交换。
 func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
-	// 关上时不再构建卡片，退场由卡片自己的过渡播完（只重绘）。
+	// 关上时不再构建卡片，配合 NoExit 干脆收起，避免半透明菜单滞留在输入框上方形成拖影。
 	if !a.Overlays.ModelMenuOpen {
 		return
 	}
@@ -128,6 +128,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 		Role:         ui.RoleMenu,
 		Label:        m.ModelMenuTitle(),
 		ScrollState:  &a.Overlays.ModelMenuScroll,
+		NoExit:       true,
 		HandleEscape: true,
 		OnClose:      func() { a.closeModelMenu(c) },
 	}

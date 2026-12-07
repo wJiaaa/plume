@@ -343,6 +343,7 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 		if touchedPath == "" && (call.Name == "write" || call.Name == "edit") {
 			touchedPath = chattools.ExtractToolJSONString(call.Input, "path")
 		}
+		persistSessionChatWorkspaceOnTouch(d.App, d.SessionID, d.ScopeCWD)
 		RefreshWorkspaceAfterDiskChange(d.App, d.Host, d.ScopeCWD, touchedPath)
 	}
 }

@@ -349,3 +349,50 @@ func (p *Plugin) closeGalleryDetail() {
 	p.editDraft = ""
 	p.clearDetailTransient()
 }
+
+// ListStartPaneImages 返回当前会话产生的 AI 生图产物摘要（按最近优先），供开始页「产物」分区展示。
+func (p *Plugin) ListStartPaneImages(sessionID string) []state.StartPaneImageItem {
+	if p == nil || !p.enabled.Load() {
+		return nil
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return nil
+	}
+	st := p.Store()
+	if st == nil {
+		return nil
+	}
+	records := st.ListTopLevelRecords()
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]state.StartPaneImageItem, 0, 4)
+	for _, rec := range records {
+		if strings.TrimSpace(rec.SessionID) != sid {
+			continue
+		}
+		fullPath := p.galleryFullMediaPath(rec.MediaPath)
+		if fullPath == "" {
+			continue
+		}
+		title := strings.TrimSpace(rec.AskText)
+		if title == "" {
+			title = strings.TrimSpace(rec.Prompt)
+		}
+		if title == "" {
+			title = filepath.Base(fullPath)
+		}
+		sizeLabel := ""
+		if rec.Width > 0 && rec.Height > 0 {
+			sizeLabel = fmt.Sprintf("%d×%d", rec.Width, rec.Height)
+		}
+		out = append(out, state.StartPaneImageItem{
+			ID:        rec.ID,
+			Title:     title,
+			FullPath:  fullPath,
+			SizeLabel: sizeLabel,
+		})
+	}
+	return out
+}

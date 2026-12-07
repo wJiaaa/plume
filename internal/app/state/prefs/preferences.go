@@ -106,9 +106,9 @@ type Preferences struct {
 	// KeepAwake 控制有会话在跑时是否阻止系统休眠，默认开。
 	KeepAwake *bool `json:"keepAwake,omitempty"`
 
-	// SidebarWidth 是人拖过的侧栏偏好宽度，落盘后下次打开沿用。
-	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
-	// SidebarShortcuts 保存「新对话」下方用户自定义的快捷功能 ID 顺序（nil 为默认集合，空切片为手动清空）。
+	// SidebarWidth 是人拖过的侧栏偏好宽度；SidebarTopNav / SidebarShortcuts 分别保存新对话上方胶囊导航与下方快捷列表顺序。
+	SidebarWidth     float32   `json:"sidebarWidth,omitempty"`
+	SidebarTopNav    *[]string `json:"sidebarTopNav,omitempty"`
 	SidebarShortcuts *[]string `json:"sidebarShortcuts,omitempty"`
 	// PanelWidth 是人拖过的右侧面板偏好宽度，落盘后下次打开沿用。
 	PanelWidth float32 `json:"panelWidth,omitempty"`
@@ -127,6 +127,8 @@ type Preferences struct {
 	AlwaysAllow []agent.AlwaysAllowGrant `json:"alwaysAllow,omitempty"`
 	// SelectedProjectID 记住新对话欢迎页当前选中的项目，便于连续在项目内开新对话。
 	SelectedProjectID string `json:"selectedProjectId,omitempty"`
+	// ChatWorkspaceRoot 自定义无项目散聊临时工作区根目录（空表示默认 ~/Plume/Workspaces）。
+	ChatWorkspaceRoot string `json:"chatWorkspaceRoot,omitempty"`
 	// DiffSplit 控制 Git Diff 面板采用分栏（true）或统一（false，默认）视图。
 	DiffSplit bool `json:"diffSplit,omitempty"`
 	// DiffWrap 控制 Git Diff 面板是否自动换行（缺省 nil/false 表示不折行，与既有默认一致）。
@@ -145,6 +147,8 @@ type Preferences struct {
 	CollapseProjectOnArchive bool `json:"collapseProjectOnArchive,omitempty"`
 	// EnvironmentCard 记住会话右上角环境卡片的开合、隐藏分区与收起分组。
 	EnvironmentCard *envview.Prefs `json:"environmentCard,omitempty"`
+	// StartPane 记住右侧面板开始页自定义分区的显隐勾选状态。
+	StartPane *StartPanePrefs `json:"startPane,omitempty"`
 	// Plugins 保存内置插件的启停状态与专属 JSON 设置。
 	Plugins map[string]PluginPref `json:"plugins,omitempty"`
 	// ChatSplitRatio 记住双会话分屏的左右宽度比例（默认 0.5，合法区间 [0.2, 0.8]）。

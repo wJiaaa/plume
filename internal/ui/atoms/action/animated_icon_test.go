@@ -143,6 +143,7 @@ func TestAnimatedIconHoverMotionAndReducedMode(t *testing.T) {
 		{"moon", icons.Moon, true},
 		{"compass", icons.Compass, true},
 		{"camera", icons.Camera, true},
+		{"house", icons.House, true},
 		{"clipboard_pen", icons.ClipboardPen, true},
 		{"paperclip", icons.Paperclip, true},
 		{"webhook", icons.Webhook, true},

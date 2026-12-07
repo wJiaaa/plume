@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -254,4 +255,28 @@ func (r *Registry) RailMeters() []RailMeterItem {
 		return cmp.Compare(a.ID, b.ID)
 	})
 	return out
+}
+
+// RailPageSidebarContributors 返回全部已启用的自定义页面左侧栏贡献者（含内置与外部）。
+func (r *Registry) RailPageSidebarContributors() []RailPageSidebarContributor {
+	return collectMergedContributors[RailPageSidebarContributor](r, false)
+}
+
+// RailPageSidebarContributorFor 返回为目标独立页 pageID 提供自定义左侧主侧边栏的已启用贡献者；
+// 优先复用声明该 pageID 的 RailPageContributor，未命中时再按确定性顺序回落查找。
+func (r *Registry) RailPageSidebarContributorFor(pageID string, m locales.Messages) RailPageSidebarContributor {
+	if r == nil || pageID == "" {
+		return nil
+	}
+	if rc := r.RailPageContributorFor(pageID, m); rc != nil {
+		if sc, ok := rc.(RailPageSidebarContributor); ok && sc.HasRailPageSidebar(pageID) {
+			return sc
+		}
+	}
+	for _, sc := range r.RailPageSidebarContributors() {
+		if sc.HasRailPageSidebar(pageID) {
+			return sc
+		}
+	}
+	return nil
 }

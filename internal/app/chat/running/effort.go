@@ -94,8 +94,14 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 		roll := anim.VerticalRollTransition()
 		btn.Children(func() {
 			kit.AnimatedIcon(c, paneScopedKey(cp, "effort-brain"), icons.Brain, 14, iconFg, activeHover, reduced)
-			p.Motion(ui.Box(paneKey(cp, c, "effort-trigger-label-"+string(opt.Value))), roll).Children(func() {
-				ui.Text(c, optLabel).FontSize(theme.FontControl).FontWeight(theme.WeightRegular).TextColor(fg).SingleLine()
+			ui.Box(paneKey(cp, c, "effort-trigger-slot")).Height(22).Justify(ui.Center).AlignItems(ui.Center).Clip().Children(func() {
+				lblBox := ui.Box(paneKey(cp, c, "effort-trigger-label-"+string(opt.Value)))
+				if !reduced {
+					p.Motion(lblBox, roll)
+				}
+				lblBox.Children(func() {
+					ui.Text(c, optLabel).FontSize(theme.FontControl).FontWeight(theme.WeightRegular).TextColor(fg).SingleLine()
+				})
 			})
 			kit.AnimatedIcon(c, paneScopedKey(cp, "effort-chev"), icons.ChevronDown, 12, p.IconMuted, activeHover, reduced)
 		})

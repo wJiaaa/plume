@@ -279,3 +279,71 @@ func (p *Plugin) pruneOwnPanelTabs() {
 		a.Panels.ActivePanelTabID = a.Panels.PanelTabs[0].Id
 	}
 }
+
+// OpenSideSession 在右侧面板激活或恢复打开绑定到指定侧边子会话 ID 的侧边聊天标签页。
+func (p *Plugin) OpenSideSession(c *ui.Context, parentID, sideID string) {
+	a := p.app
+	if a == nil || !p.enabled.Load() {
+		return
+	}
+	sid := strings.TrimSpace(sideID)
+	pid := p.resolveTopParentID(parentID)
+	if sid == "" || pid == "" {
+		return
+	}
+	kind := state.PanelTabKind(sidechatdomain.PanelKind)
+	for _, tab := range a.Panels.PanelTabs {
+		if tab != nil && tab.Kind == kind && p.sideIDForPanelTab(tab.Id) == sid {
+			a.DropActiveStartTab()
+			a.Panels.PanelOpen = true
+			a.Panels.ActivePanelTabID = tab.Id
+			delete(p.unreadSideIDs, sid)
+			if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+				p.shellHost.SyncCurrentSessionPanelPersistence()
+			}
+			if c != nil {
+				c.Invalidate()
+			}
+			return
+		}
+	}
+	p.mu.RLock()
+	bs := p.bindings
+	p.mu.RUnlock()
+	if bs == nil {
+		return
+	}
+	var bindingTabID string
+	for _, ent := range bs.TabsForParent(pid) {
+		if ent.Binding.SideID() == sid {
+			bindingTabID = ent.TabID
+			break
+		}
+	}
+	if bindingTabID == "" {
+		bindingTabID = p.nextTabID(pid)
+		if _, err := bs.Bind(bindingTabID, pid, sid); err != nil {
+			return
+		}
+	}
+	title := msgFor(c, locales.Messages{}).PanelTitle()
+	if sum, ok := a.FindSession(sid); ok && strings.TrimSpace(sum.Title) != "" {
+		title = strings.TrimSpace(sum.Title)
+	}
+	a.Panels.NextPanelTabID++
+	tab := &state.PanelTab{
+		Id:    a.Panels.NextPanelTabID,
+		Kind:  kind,
+		Title: title,
+	}
+	p.panelTabBindings[tab.Id] = bindingTabID
+	delete(p.unreadSideIDs, sid)
+	a.Panels.PanelOpen = true
+	a.InsertPanelTab(tab)
+	if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
+		p.shellHost.SyncCurrentSessionPanelPersistence()
+	}
+	if c != nil {
+		c.Invalidate()
+	}
+}

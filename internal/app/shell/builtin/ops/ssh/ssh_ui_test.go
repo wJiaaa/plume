@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/tokens/theme"
@@ -102,20 +103,29 @@ func TestSSHRailPageApprovalNotificationIsolationAndRedaction(t *testing.T) {
 		t.Fatalf("离页等批应在通知菜单产出未读项，got=%+v", notifs)
 	}
 
-	// 回到 SSH 页进行三栏无头渲染（浅色 + 深色过渡）。
+	// 回到 SSH 页进行联合无头渲染（左侧自定义主侧栏 + 右侧主舞台；浅色 + 深色过渡）。
 	app.Overlays.ActivePluginRailPage = domain.RailPageID
 	for _, mix := range []float32{0, 1} {
 		pal := theme.Compute(mix > 0.5, theme.AccentBlue, 0.6)
 		pal.DarkMix = mix
 		pal.Reduced = true
 		tester := ui.NewTester(func(c *ui.Context) {
-			plug.BuildRailPage(c, pal, locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
+			ui.Row(c).Fill().Children(func() {
+				ui.Column(c).Width(248).FillHeight().Children(func() {
+					plug.BuildRailPageSidebar(c, pal, locales.In("zh-Hans"), stateplugins.PageSidebarReq{
+						PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
+					})
+				})
+				ui.Box(c).Grow(1).FillHeight().Children(func() {
+					plug.BuildRailPage(c, pal, locales.In("zh-Hans"), domain.RailPageID, 1032, 760)
+				})
+			})
 		}, 1280, 760)
 		tester.SetLocale("zh-Hans")
 		tester.Frame()
 		tester.Frame()
 		if !tester.HasText("prod-api-01") || !tester.HasText("远程命令强制审批") {
-			t.Fatalf("三栏页缺少主机或强制审批卡文案: %v", tester.Texts())
+			t.Fatalf("联合运维台缺少主机或强制审批卡文案: %v", tester.Texts())
 		}
 		if tester.HasText("ultra-secret-ssh-pass") {
 			t.Fatal("界面渲染绝不允许回显主机明文密码")
@@ -192,5 +202,143 @@ func TestSSHRailPageApprovalNotificationIsolationAndRedaction(t *testing.T) {
 	testerBatch.Frame()
 	if !testerBatch.HasText("SHA256:testfp123456") || !testerBatch.HasText("$ uptime") {
 		t.Fatalf("批量二次确认弹窗应展示主机指纹与完整命令，got=%v", testerBatch.Texts())
+	}
+}
+
+func TestSSHSidebarInteractionsAndNoDuplicateColumn(t *testing.T) {
+	app := &state.App{DataDir: t.TempDir(), Views: map[string]*state.SessionView{}}
+	app.Overlays.ActivePluginRailPage = domain.RailPageID
+	plug := New(app, nil)
+	if err := plug.Activate(nil); err != nil {
+		t.Fatalf("Activate 失败: %v", err)
+	}
+	defer func() { _ = plug.Deactivate(context.Background()) }()
+
+	if !plug.HasRailPageSidebar(domain.RailPageID) || plug.HasRailPageSidebar("other") {
+		t.Fatal("HasRailPageSidebar 应仅对 ssh 页面返回 true")
+	}
+
+	pal := theme.Compute(false, theme.AccentBlue, 0.6)
+	pal.Reduced = true
+	m := locales.In("zh-Hans")
+
+	// 1. 验证 BuildRailPage 不再自绘二级主机库栏（零重复新建主机/收起主机库控件）。
+	stageOnly := ui.NewTester(func(c *ui.Context) {
+		plug.BuildRailPage(c, pal, m, domain.RailPageID, 1032, 760)
+	}, 1032, 760)
+	stageOnly.SetLocale("zh-Hans")
+	stageOnly.Frame()
+	if stageOnly.HasText(m.SshHostsAdd()) || stageOnly.HasText(m.SshHostsBatch()) {
+		t.Fatalf("BuildRailPage 不得再渲染二级主机库侧栏，got=%v", stageOnly.Texts())
+	}
+
+	// 2. 空态渲染 + 点击顶部「新建主机」胶囊弹出新建弹窗。
+	renderCombined := func(c *ui.Context) {
+		ui.Row(c).Fill().Children(func() {
+			ui.Column(c).Width(248).FillHeight().Children(func() {
+				plug.BuildRailPageSidebar(c, pal, m, stateplugins.PageSidebarReq{
+					PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
+				})
+			})
+			ui.Box(c).Grow(1).FillHeight().Children(func() {
+				plug.BuildRailPage(c, pal, m, domain.RailPageID, 1032, 760)
+			})
+		})
+	}
+	tester := ui.NewTester(renderCombined, 1280, 760)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	if !tester.HasText(m.SshHostsEmpty()) {
+		t.Fatalf("空主机库应展示引导提示，got=%v", tester.Texts())
+	}
+	if err := tester.Click(m.SshHostsAdd()); err != nil {
+		t.Fatalf("点击新建主机胶囊失败: %v", err)
+	}
+	tester.Frame()
+	if plug.hostModal == nil || !tester.HasText(m.SshHostSave()) {
+		t.Fatalf("点击新建主机后应打开表单弹窗，texts=%v", tester.Texts())
+	}
+	plug.hostModal = nil
+
+	// 3. 写入收藏、分组与未分组主机，验证分组展示、分组折叠/展开、搜索过滤、悬停操作按钮（收藏/编辑不回显密码）与批量命令弹窗。
+	if _, err := plug.Store().Upsert(domain.HostInput{
+		Name: "prod-web-01", Group: "生产", Address: "10.0.1.11", Port: 22, User: "ops", Password: "secret-password-1", Tags: []string{"nginx"}, Favorite: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plug.Store().Upsert(domain.HostInput{
+		Name: "prod-db-01", Group: "生产", Address: "10.0.1.12", Port: 22, User: "dba", Password: "secret-password-2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plug.Store().Upsert(domain.HostInput{
+		Name: "dev-box", Address: "192.168.1.9", Port: 2222, User: "dev", Password: "secret-password-3",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	for _, want := range []string{m.SidebarSectionPinned(), "prod-web-01", "生产", "prod-db-01", "未分组", "dev-box"} {
+		if !tester.HasText(want) {
+			t.Fatalf("自定义侧栏缺少预期分组或主机 %q，texts=%v", want, tester.Texts())
+		}
+	}
+
+	// 折叠「生产」分组再展开。
+	if err := tester.Click("生产"); err != nil {
+		t.Fatalf("点击「生产」分组折叠失败: %v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if !plug.isHostSectionCollapsed("grp-生产") {
+		t.Fatal("点击「生产」分组标题后应进入折叠态")
+	}
+	if err := tester.Click("生产"); err != nil {
+		t.Fatalf("点击「生产」分组展开失败: %v", err)
+	}
+	tester.Frame()
+	if plug.isHostSectionCollapsed("grp-生产") {
+		t.Fatal("再次点击「生产」分组标题后应恢复展开态")
+	}
+
+	// 悬停 prod-db-01 主机行，浮出编辑按钮并点击打开编辑弹窗，核验明文密码绝不回显。
+	rRow, ok := tester.Find("prod-db-01")
+	if !ok {
+		t.Fatalf("未找到主机行 prod-db-01，texts=%v", tester.Texts())
+	}
+	tester.Move(rRow.X+rRow.W/2, rRow.Y+rRow.H/2)
+	tester.Frame()
+	if err := tester.Click(m.SshHostEditTitle()); err != nil {
+		t.Fatalf("悬停后点击编辑主机按钮失败: %v", err)
+	}
+	tester.Frame()
+	if plug.hostModal == nil || plug.hostModal.Name != "prod-db-01" || plug.hostModal.Password != "" {
+		t.Fatalf("编辑主机弹窗状态异常（密码必须为空）: %+v", plug.hostModal)
+	}
+	if tester.HasText("secret-password-2") {
+		t.Fatal("编辑主机弹窗绝不得回显明文密码")
+	}
+	plug.hostModal = nil
+
+	// 搜索过滤命中与无命中空态。
+	plug.hostSearch = "dev-box"
+	tester.Frame()
+	if !tester.HasText("dev-box") || tester.HasText("prod-db-01") {
+		t.Fatalf("搜索过滤 dev-box 结果不符: %v", tester.Texts())
+	}
+	plug.hostSearch = "non-existent-host"
+	tester.Frame()
+	if !tester.HasText("未找到匹配的主机") {
+		t.Fatalf("无命中搜索应展示空提示: %v", tester.Texts())
+	}
+	plug.hostSearch = ""
+	tester.Frame()
+
+	// 点击工具条「批量命令」弹出二次核验弹窗。
+	if err := tester.Click(m.SshHostsBatch()); err != nil {
+		t.Fatalf("点击批量命令失败: %v", err)
+	}
+	tester.Frame()
+	if plug.batchModal == nil || !tester.HasText(m.SshBatchTitle()) {
+		t.Fatalf("点击批量命令应弹出批量执行弹窗，texts=%v", tester.Texts())
 	}
 }

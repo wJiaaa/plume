@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -125,8 +126,12 @@ func Table(c *ui.Context, p theme.Palette, spec TableSpec) ui.Element {
 		}
 		var inner ui.Element
 		sc := ui.ScrollHorizontal(c.Key(spec.Key + "-scroll")).FillWidth().Scrollbars(false).TrackScroll(spec.Scroll)
+		overX := layout.AttachNativeHorizontalPhysics(c, sc, spec.Scroll, layout.NativeScrollHorizontalOptions{Reduced: spec.Reduced})
 		sc.Children(func() {
 			inner = ui.Column(c.Key(spec.Key + "-inner")).MinWidthPercent(100)
+			if overX != 0 {
+				inner.Translate(-overX, 0)
+			}
 			inner.Children(buildBody)
 		})
 		HorizontalScrollThumb(c, p, spec.Key+"-hthumb", spec.Scroll, sc.Bounds().W, inner.Bounds().W, wrap.Hovered(), spec.Reduced)

@@ -58,7 +58,8 @@
       "enum": [
         "composer_item", "composer_chip", "composer_above", "session_toolbar",
         "turn_footer", "reply_action", "env_section", "session_mark",
-        "welcome_line", "composer_hint", "delete_note", "native_settings"
+        "welcome_line", "composer_hint", "delete_note", "native_settings",
+        "rail_meter", "page_sidebar"
       ]
     },
     "envPosition": {"enum": ["top", "before_tools", "after_tools", "footer", "inline"]},

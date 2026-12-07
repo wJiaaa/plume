@@ -57,6 +57,9 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 	}
+	if msg := rejectEmptyCWDRelativePath(tc.Scope, resolvedArg); msg != "" {
+		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+	}
 	abs := workspace.ExpandAndAbs(tc.Scope.CWD, resolvedArg)
 	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
 
@@ -112,6 +115,11 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 		return agent.ToolOutput{Content: fcErr.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 	}
 	defer releaseFC()
+	if tc.Scope.ChatWorkspace && workspace.WithinOrIs(tc.Scope.CWD, approvedPath) {
+		if err := workspace.EnsureScopeWorkspace(tc.Scope); err != nil {
+			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryCreateDirFailed()}
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(approvedPath), 0o755); err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryCreateDirFailed()}
 	}
@@ -179,6 +187,9 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	resolvedArg, err := resolveScratchURI(tc, args.Path)
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
+	}
+	if msg := rejectEmptyCWDRelativePath(tc.Scope, resolvedArg); msg != "" {
+		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
 	}
 	// 编辑前先校验读权限，防止审批前借匹配报错探测敏感文件内容；审批通过后再持写锁复核防跨审批阻塞。
 	abs, readDenied := checkReadApproval(ctx, tc, "edit", resolvedArg)

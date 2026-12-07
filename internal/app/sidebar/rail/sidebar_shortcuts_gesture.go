@@ -18,6 +18,11 @@ const (
 	shortcutLongPressNewChat  = "__new_chat__"
 )
 
+func (a *view) isHomeActive() bool {
+	// 设置弹窗为覆盖于主工作台之上的临时模态遮罩，开关期间保持底层顶部导航胶囊稳定，避免背后缩回再回弹。
+	return a.Overlays.ActivePluginRailPage == "" && !a.AgentRuntime.SidebarNav.IsExtensions()
+}
+
 func (a *view) isShortcutActive(id string) bool {
 	if a.Settings.SettingsOpen {
 		return false
@@ -28,10 +33,103 @@ func (a *view) isShortcutActive(id string) bool {
 	return a.Overlays.ActivePluginRailPage == id
 }
 
+func (a *view) isTopNavItemActive(id string) bool {
+	if id == state.SidebarTopNavHome {
+		return a.isHomeActive()
+	}
+	return a.isShortcutActive(id)
+}
+
+func (a *view) activeTopNavID() string {
+	if a.isHomeActive() {
+		return state.SidebarTopNavHome
+	}
+	if a.Overlays.ActivePluginRailPage != "" {
+		return a.Overlays.ActivePluginRailPage
+	}
+	if a.AgentRuntime.SidebarNav.IsExtensions() {
+		return state.SidebarShortcutExtensions
+	}
+	return ""
+}
+
+func (a *view) activateNavItem(c *ui.Context, id string) {
+	if id == state.SidebarTopNavHome {
+		a.activateTopNavHome(c)
+		return
+	}
+	a.activateShortcut(c, id)
+}
+
+func (a *view) activateTopNavHome(c *ui.Context) {
+	a.DismissSidebarHoverCard()
+	a.CloseTransientPopovers()
+	a.SessionList.Shortcuts.ExitAllEditModes()
+	a.Overlays.CmdKOpen = false
+	a.SkinStudio.DialogOpen = false
+	a.Settings.SettingsOpen = false
+	a.LeavePluginRailPage()
+	a.AgentRuntime.LeaveExtensions()
+	if c != nil {
+		if winW, _ := c.Size(); winW > 0 && winW < kit.CompactWindowWidth {
+			a.SidebarOpen = false
+		}
+	}
+}
+
+func (a *view) enterTopNavEditMode(c *ui.Context, openPicker bool) {
+	a.DismissSidebarHoverCard()
+	a.CloseTransientPopovers()
+	st := &a.SessionList.Shortcuts
+	st.EditMode = false
+	st.Drag = state.SidebarShortcutDragState{}
+	st.TopNavEditMode = true
+	st.TopNavPickerOpen = openPicker
+	st.TopNavPickerClosedAt = time.Time{}
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *view) exitTopNavEditMode(c *ui.Context) {
+	st := &a.SessionList.Shortcuts
+	st.TopNavEditMode = false
+	st.TopNavPickerOpen = false
+	st.ContextMenu = nil
+	st.TopNavDrag = state.SidebarShortcutDragState{}
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *view) toggleTopNavPicker(c *ui.Context) {
+	st := &a.SessionList.Shortcuts
+	if st.TopNavPickerOpen {
+		st.TopNavPickerOpen = false
+		if c != nil {
+			st.TopNavPickerClosedAt = c.Now()
+		}
+		return
+	}
+	if c != nil && !st.TopNavPickerClosedAt.IsZero() && c.Now().Sub(st.TopNavPickerClosedAt) < shortcutToggleDebounce {
+		st.TopNavPickerClosedAt = time.Time{}
+		return
+	}
+	a.CloseTransientPopovers()
+	st.EditMode = false
+	st.TopNavEditMode = true
+	st.TopNavPickerOpen = true
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
 func (a *view) enterShortcutsEditMode(c *ui.Context, openPicker bool) {
 	a.DismissSidebarHoverCard()
 	a.CloseTransientPopovers()
 	st := &a.SessionList.Shortcuts
+	st.TopNavEditMode = false
+	st.TopNavDrag = state.SidebarShortcutDragState{}
 	st.EditMode = true
 	st.PickerOpen = openPicker
 	st.PickerClosedAt = time.Time{}
@@ -51,6 +149,19 @@ func (a *view) exitShortcutsEditMode(c *ui.Context) {
 	}
 }
 
+func (a *view) openTopNavContextMenu(slotEl ui.Element, itemID, itemTitle string) {
+	a.DismissSidebarHoverCard()
+	a.CloseTransientPopovers()
+	b := slotEl.Bounds()
+	// 紧贴顶部导航图标正下方底边展开，绝不压住图标本身。
+	a.SessionList.Shortcuts.ContextMenu = &state.SidebarShortcutMenuState{
+		ItemID:    itemID,
+		ItemTitle: itemTitle,
+		Slot:      state.SidebarNavSlotTopBar,
+		Point:     ui.Point{X: b.X, Y: b.Y + b.H + 4},
+	}
+}
+
 func (a *view) openShortcutContextMenu(src ui.Element, itemID, itemTitle string) {
 	a.DismissSidebarHoverCard()
 	a.CloseTransientPopovers()
@@ -59,14 +170,55 @@ func (a *view) openShortcutContextMenu(src ui.Element, itemID, itemTitle string)
 	a.SessionList.Shortcuts.ContextMenu = &state.SidebarShortcutMenuState{
 		ItemID:    itemID,
 		ItemTitle: itemTitle,
+		Slot:      state.SidebarNavSlotShortcutList,
 		Point:     ui.Point{X: b.X + px, Y: b.Y + py},
+	}
+}
+
+func (a *view) toggleTopNavMore(c *ui.Context) {
+	st := &a.SessionList.Shortcuts
+	if st.TopMoreOpen {
+		st.TopMoreOpen = false
+		if c != nil {
+			st.TopMoreClosedAt = c.Now()
+		}
+		return
+	}
+	if c != nil && !st.TopMoreClosedAt.IsZero() && c.Now().Sub(st.TopMoreClosedAt) < shortcutToggleDebounce {
+		st.TopMoreClosedAt = time.Time{}
+		return
+	}
+	a.CloseTransientPopovers()
+	st.TopMoreOpen = true
+	if c != nil {
+		c.Invalidate()
+	}
+}
+
+func (a *view) toggleListMore(c *ui.Context) {
+	st := &a.SessionList.Shortcuts
+	if st.ListMoreOpen {
+		st.ListMoreOpen = false
+		if c != nil {
+			st.ListMoreClosedAt = c.Now()
+		}
+		return
+	}
+	if c != nil && !st.ListMoreClosedAt.IsZero() && c.Now().Sub(st.ListMoreClosedAt) < shortcutToggleDebounce {
+		st.ListMoreClosedAt = time.Time{}
+		return
+	}
+	a.CloseTransientPopovers()
+	st.ListMoreOpen = true
+	if c != nil {
+		c.Invalidate()
 	}
 }
 
 func (a *view) activateShortcut(c *ui.Context, id string) {
 	a.DismissSidebarHoverCard()
 	a.CloseTransientPopovers()
-	a.SessionList.Shortcuts.EditMode = false
+	a.SessionList.Shortcuts.ExitAllEditModes()
 	a.Overlays.CmdKOpen = false
 	a.SkinStudio.DialogOpen = false
 	a.Settings.SettingsOpen = false
@@ -102,6 +254,7 @@ func (a *view) toggleShortcutsPicker(c *ui.Context) {
 		return
 	}
 	a.CloseTransientPopovers()
+	st.TopNavEditMode = false
 	st.EditMode = true
 	st.PickerOpen = true
 	if c != nil {
@@ -115,14 +268,11 @@ func (a *view) trackLongPressHold(c *ui.Context, btn ui.Element, targetID string
 	dx, dy, held := btn.Dragged()
 	now := c.Now()
 	if held {
-		if st.LongPressID != targetID {
-			st.LongPressID = targetID
-			st.LongPressSince = now
-			st.LongPressFired = false
+		if st.LongPressID != targetID || st.LongPressSlot != state.SidebarNavSlotShortcutList {
+			st.LongPressID, st.LongPressSlot, st.LongPressSince, st.LongPressFired = targetID, state.SidebarNavSlotShortcutList, now, false
 		}
 		if math.Hypot(float64(dx), float64(dy)) >= float64(state.SidebarDragThreshold) {
-			st.LongPressID = ""
-			st.LongPressSince = time.Time{}
+			st.LongPressID, st.LongPressSlot, st.LongPressSince = "", "", time.Time{}
 			return 0, false
 		}
 		if st.LongPressFired {
@@ -136,27 +286,22 @@ func (a *view) trackLongPressHold(c *ui.Context, btn ui.Element, targetID string
 		}
 		if elapsed >= shortcutLongPressVisualAt {
 			c.AnimationFrame()
-			span := float32(shortcutLongPressDuration - shortcutLongPressVisualAt)
-			return min(float32(1), float32(elapsed-shortcutLongPressVisualAt)/span), false
+			return min(float32(1), float32(elapsed-shortcutLongPressVisualAt)/float32(shortcutLongPressDuration-shortcutLongPressVisualAt)), false
 		}
 		c.After(shortcutLongPressVisualAt - elapsed)
 		return 0, false
 	}
-	if st.LongPressID == targetID {
+	if st.LongPressID == targetID && st.LongPressSlot == state.SidebarNavSlotShortcutList {
 		suppressed = st.LongPressFired
-		st.LongPressID = ""
-		st.LongPressSince = time.Time{}
-		st.LongPressFired = false
+		st.LongPressID, st.LongPressSlot, st.LongPressSince, st.LongPressFired = "", "", time.Time{}, false
 	}
-	if btn.PressCanceled() && st.LongPressID == targetID {
-		st.LongPressID = ""
-		st.LongPressSince = time.Time{}
-		st.LongPressFired = false
+	if btn.PressCanceled() && st.LongPressID == targetID && st.LongPressSlot == state.SidebarNavSlotShortcutList {
+		st.LongPressID, st.LongPressSlot, st.LongPressSince, st.LongPressFired = "", "", time.Time{}, false
 	}
 	return 0, suppressed
 }
 
-// handleShortcutPointer 仲裁快捷行的三态手势：短按切换页、按住移动无缝拖拽重排、按住不动 420ms 蓄力进自定义编辑态。
+// handleShortcutPointer 仲裁快捷行的三态手势：短按切换页、按住移动无缝拖拽重排、按住不动 420ms 蓄力进快捷列表编辑态。
 func (a *view) handleShortcutPointer(
 	c *ui.Context,
 	mainBtn, shell ui.Element,
@@ -170,10 +315,8 @@ func (a *view) handleShortcutPointer(
 	dx, dy, held := mainBtn.Dragged()
 	now := c.Now()
 	if held {
-		if st.LongPressID != item.ID && (!st.Drag.Active || st.Drag.ItemID != item.ID) {
-			st.LongPressID = item.ID
-			st.LongPressSince = now
-			st.LongPressFired = false
+		if (st.LongPressID != item.ID || st.LongPressSlot != state.SidebarNavSlotShortcutList) && (!st.Drag.Active || st.Drag.ItemID != item.ID) {
+			st.LongPressID, st.LongPressSlot, st.LongPressSince, st.LongPressFired = item.ID, state.SidebarNavSlotShortcutList, now, false
 		}
 		if canDrag {
 			sd := &st.Drag
@@ -184,23 +327,18 @@ func (a *view) handleShortcutPointer(
 				if ok {
 					startX, startY = b.X+px, b.Y+py
 				}
-				sd.Active, sd.Started = true, false
-				sd.ItemID, sd.Title = item.ID, item.Title
-				sd.From, sd.To = idx, idx
-				sd.StartX, sd.StartY = startX, startY
-				sd.DeltaX, sd.DeltaY = 0, 0
-				sd.PointerX, sd.PointerY = startX, startY
-				sd.IDs = pinnedIDs
+				*sd = state.SidebarShortcutDragState{
+					Active: true, ItemID: item.ID, Title: item.Title, From: idx, To: idx,
+					StartX: startX, StartY: startY, PointerX: startX, PointerY: startY, IDs: pinnedIDs,
+				}
 			}
 			if sd.ItemID == item.ID {
 				sd.DeltaX += dx
 				sd.DeltaY += dy
-				sd.PointerX = sd.StartX + sd.DeltaX
-				sd.PointerY = sd.StartY + sd.DeltaY
+				sd.PointerX, sd.PointerY = sd.StartX+sd.DeltaX, sd.StartY+sd.DeltaY
 				if !sd.Started && float32(math.Abs(float64(sd.DeltaY))) >= state.SidebarDragThreshold {
 					sd.Started = true
-					st.LongPressID = ""
-					st.LongPressSince = time.Time{}
+					st.LongPressID, st.LongPressSlot, st.LongPressSince = "", "", time.Time{}
 				}
 				if sd.Started {
 					sd.To = kit.ComputeDropTargetIndex(pinnedIDs, st.ItemRects, "", sd.From, sd.PointerY)
@@ -208,10 +346,9 @@ func (a *view) handleShortcutPointer(
 				}
 			}
 		} else if math.Hypot(float64(dx), float64(dy)) >= float64(state.SidebarDragThreshold) {
-			st.LongPressID = ""
-			st.LongPressSince = time.Time{}
+			st.LongPressID, st.LongPressSlot, st.LongPressSince = "", "", time.Time{}
 		}
-		if st.LongPressID == item.ID && !st.LongPressFired {
+		if st.LongPressID == item.ID && st.LongPressSlot == state.SidebarNavSlotShortcutList && !st.LongPressFired {
 			elapsed := now.Sub(st.LongPressSince)
 			if elapsed >= shortcutLongPressDuration {
 				st.LongPressFired = true
@@ -221,20 +358,17 @@ func (a *view) handleShortcutPointer(
 			}
 			if elapsed >= shortcutLongPressVisualAt {
 				c.AnimationFrame()
-				span := float32(shortcutLongPressDuration - shortcutLongPressVisualAt)
-				*chargeOut = min(float32(1), float32(elapsed-shortcutLongPressVisualAt)/span)
+				*chargeOut = min(float32(1), float32(elapsed-shortcutLongPressVisualAt)/float32(shortcutLongPressDuration-shortcutLongPressVisualAt))
 			} else {
 				c.After(shortcutLongPressVisualAt - elapsed)
 			}
 		}
-		return false, st.LongPressID == item.ID && st.LongPressFired
+		return false, st.LongPressID == item.ID && st.LongPressSlot == state.SidebarNavSlotShortcutList && st.LongPressFired
 	}
 
-	if st.LongPressID == item.ID {
+	if st.LongPressID == item.ID && st.LongPressSlot == state.SidebarNavSlotShortcutList {
 		lpSuppressed = st.LongPressFired
-		st.LongPressID = ""
-		st.LongPressSince = time.Time{}
-		st.LongPressFired = false
+		st.LongPressID, st.LongPressSlot, st.LongPressSince, st.LongPressFired = "", "", time.Time{}, false
 	}
 	if st.Drag.Active && st.Drag.ItemID == item.ID {
 		sd := st.Drag
@@ -250,10 +384,8 @@ func (a *view) handleShortcutPointer(
 		if st.Drag.Active && st.Drag.ItemID == item.ID {
 			st.Drag = state.SidebarShortcutDragState{}
 		}
-		if st.LongPressID == item.ID {
-			st.LongPressID = ""
-			st.LongPressSince = time.Time{}
-			st.LongPressFired = false
+		if st.LongPressID == item.ID && st.LongPressSlot == state.SidebarNavSlotShortcutList {
+			st.LongPressID, st.LongPressSlot, st.LongPressSince, st.LongPressFired = "", "", time.Time{}, false
 		}
 	}
 	return dragSuppressed, lpSuppressed

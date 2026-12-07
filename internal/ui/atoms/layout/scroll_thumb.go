@@ -37,6 +37,7 @@ type OverlayScrollbarSpec struct {
 	BottomInset float32
 	RightInset  float32
 	AlwaysShow  bool
+	ShowOnHover bool
 	OnUserDrag  func()
 }
 
@@ -221,6 +222,8 @@ func OverlayScrollbar(c *ui.Context, p theme.Palette, spec OverlayScrollbarSpec)
 			targetWidth = overlayBarHoverWidth
 		case recentlyActive || spec.AlwaysShow:
 			targetOpacity = theme.Lerp(0.36, 0.44, p.DarkMix)
+		case spec.ShowOnHover && spec.HostHovered:
+			targetOpacity = theme.Lerp(0.28, 0.36, p.DarkMix)
 		}
 
 		opDur := 150 * time.Millisecond

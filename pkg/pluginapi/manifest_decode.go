@@ -258,7 +258,7 @@ func decodeCapabilityGrantNode(n *strictjson.Node) (CapabilityGrant, error) {
 
 func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
 	req := []string{"kind", "id"}
-	opt := []string{"title", "entry", "icon", "extensions", "languages", "tools", "order", "multiInstance", "toolbar", "toolLine", "skin", "replyTransform"}
+	opt := []string{"title", "entry", "icon", "pageId", "extensions", "languages", "tools", "order", "multiInstance", "toolbar", "navPlacement", "defaultNavSlot", "toolLine", "skin", "replyTransform"}
 	if err := n.CheckObjectFields(req, opt); err != nil {
 		return UISlotDecl{}, err
 	}
@@ -269,11 +269,14 @@ func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
 		Title:          r.OptStr("title"),
 		Entry:          r.OptStr("entry"),
 		Icon:           r.OptStr("icon"),
+		PageID:         r.OptStr("pageId"),
 		Extensions:     r.OptStrs("extensions"),
 		Languages:      r.OptStrs("languages"),
 		Tools:          r.OptStrs("tools"),
 		MultiInstance:  r.OptBool("multiInstance"),
 		Toolbar:        r.OptBool("toolbar"),
+		NavPlacement:   NavPlacement(r.OptStr("navPlacement")),
+		DefaultNavSlot: NavSlot(r.OptStr("defaultNavSlot")),
 		ToolLine:       r.RawMax("toolLine", false, true, MaxPayloadBytes),
 		Skin:           r.RawMax("skin", false, true, MaxPayloadBytes),
 		ReplyTransform: r.RawMax("replyTransform", false, true, MaxPayloadBytes),
@@ -327,4 +330,32 @@ func expectedArtifactPath(target string) string {
 		return "bin/" + target + "/plugin.exe"
 	}
 	return "bin/" + target + "/plugin"
+}
+
+func validateUISlotPageSidebars(slots []UISlotDecl) error {
+	pages, bound := make(map[string]struct{}), make(map[string]struct{})
+	for _, s := range slots {
+		if s.Kind == UISlotPage {
+			pages[s.ID] = struct{}{}
+		}
+	}
+	for _, s := range slots {
+		if s.Kind != UISlotPageSidebar {
+			if s.PageID != "" {
+				return fmt.Errorf("uiSlot %q (%s) must not declare pageId", s.ID, s.Kind)
+			}
+			continue
+		}
+		if !isValidTagName(s.PageID) || s.Entry != "" {
+			return fmt.Errorf("uiSlot %q (page_sidebar) requires valid pageId and must not declare entry", s.ID)
+		}
+		if _, ok := pages[s.PageID]; !ok {
+			return fmt.Errorf("uiSlot %q (page_sidebar) references unknown pageId %q", s.ID, s.PageID)
+		}
+		if _, dup := bound[s.PageID]; dup {
+			return fmt.Errorf("duplicate page_sidebar bound to pageId %q", s.PageID)
+		}
+		bound[s.PageID] = struct{}{}
+	}
+	return nil
 }

@@ -228,6 +228,7 @@ func (a *Agent) prepareStepContext(
 	}
 	freshSections := prompt.BuildSections(prompt.SystemPromptInput{
 		CWD:                 req.Scope.CWD,
+		ChatWorkspace:       req.Scope.ChatWorkspace,
 		ProjectRoots:        req.Scope.ExtraRoots,
 		DataDir:             req.Scope.DataDir,
 		Shell:               sh,

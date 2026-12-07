@@ -317,3 +317,36 @@ func TestRailMeterDocumentDecodeAndRefreshAction(t *testing.T) {
 		t.Fatalf("unexpected hidden rail_meter doc: %+v", hiddenDoc)
 	}
 }
+
+func TestPageSidebarDocumentDecodeAndAction(t *testing.T) {
+	if !SlotPageSidebar.IsNativeSlot() || SlotPageSidebar.IsHTMLSurface() || !SlotPageSidebar.Valid() {
+		t.Fatalf("SlotPageSidebar classification mismatch: native=%v html=%v valid=%v",
+			SlotPageSidebar.IsNativeSlot(), SlotPageSidebar.IsHTMLSurface(), SlotPageSidebar.Valid())
+	}
+	raw := `{
+		"schemaVersion": 2,
+		"slot": "page_sidebar",
+		"id": "ops-sidebar",
+		"title": "集群节点",
+		"subtitle": "2 台在线",
+		"nodes": [
+			{"kind": "button", "id": "new-node", "label": "新建节点", "style": "primary"},
+			{"kind": "kv", "key": "prod-01", "value": "online"}
+		]
+	}`
+	doc, err := DecodeDocument([]byte(raw))
+	if err != nil {
+		t.Fatalf("DecodeDocument page_sidebar failed: %v", err)
+	}
+	if doc.Slot != SlotPageSidebar || doc.ID != "ops-sidebar" || len(doc.Nodes) != 2 {
+		t.Fatalf("unexpected page_sidebar doc: %+v", doc)
+	}
+	if err := ValidateAction(doc, ActionEvent{
+		DocumentID: "ops-sidebar",
+		Slot:       SlotPageSidebar,
+		Revision:   1,
+		ActionID:   "new-node",
+	}); err != nil {
+		t.Fatalf("ValidateAction on page_sidebar failed: %v", err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/engines/markdown"
 )
@@ -370,6 +371,28 @@ func (a *App) HasOpenPreviewTreePopover() bool {
 	}
 	active := a.ActivePanelTab()
 	return active != nil && active.Kind == PanelPreview && active.Preview != nil && active.Preview.TreePopoverOpen
+}
+
+// ValidateChatWorkspaceRoot 校验用户选定的自定义聊天工作区根目录是否安全合法。
+func (a *App) ValidateChatWorkspaceRoot(raw string) (string, error) {
+	return workspace.ValidateChatWorkspaceRoot(raw, a.DataDir)
+}
+
+// InspectChatWorkspace 检查指定聊天临时工作区的存在状态与用户文件计数。
+func (a *App) InspectChatWorkspace(dir string) workspace.ChatWorkspaceInfo {
+	return workspace.InspectChatWorkspace(dir)
+}
+
+// CleanupChatWorkspaces 在后台协程中安全清理聊天工作区目录（纯值参数，无主线程字段访问）。
+func CleanupChatWorkspaces(configuredRoot, dataDir string, dirs []string, removeNonEmpty bool) {
+	for _, dir := range dirs {
+		if !workspace.IsChatWorkspacePath(configuredRoot, dataDir, dir) {
+			continue
+		}
+		if info := workspace.InspectChatWorkspace(dir); info.Exists && (removeNonEmpty || info.FileCount == 0) {
+			_ = workspace.RemoveChatWorkspace(configuredRoot, dataDir, dir)
+		}
+	}
 }
 
 // panelHeaderState 聚合右侧面板顶栏的瞬态交互状态：全屏开关、自动滚入视野、横滚渐隐同步、普通滚轮平滑与中键关闭。

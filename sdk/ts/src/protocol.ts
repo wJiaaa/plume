@@ -358,7 +358,7 @@ export function isValidCapability(cap: string): cap is Capability {
   return CAPABILITY_SET.has(cap);
 }
 
-/** 隔离 HTML 视图槽位（9 类）与原生轻槽位/菜单/接管者（22 类）完整枚举。 */
+/** 隔离 HTML 视图槽位（9 类）与原生轻槽位/菜单/接管者（23 类）完整枚举。 */
 export const UI_SLOT_KINDS = [
   "page",
   "panel",
@@ -391,6 +391,7 @@ export const UI_SLOT_KINDS = [
   "terminal_opener",
   "terminal_runner",
   "rail_meter",
+  "page_sidebar",
 ] as const;
 
 export type UISlotKind = (typeof UI_SLOT_KINDS)[number];
@@ -399,6 +400,14 @@ const UI_SLOT_KIND_SET: ReadonlySet<string> = new Set<string>(UI_SLOT_KINDS);
 export function isValidUISlotKind(kind: string): kind is UISlotKind {
   return UI_SLOT_KIND_SET.has(kind);
 }
+
+/** 侧栏双自定义导航入口槽位：顶部横向胶囊导航栏与新对话下方快捷列表。 */
+export const NAV_SLOTS = ["top_bar", "shortcut_list"] as const;
+export type NavSlot = (typeof NAV_SLOTS)[number];
+
+/** page 槽位导航入口位置声明：自由双入口或锁定唯一入口。 */
+export const NAV_PLACEMENTS = ["any", "top_bar", "shortcut_list"] as const;
+export type NavPlacement = (typeof NAV_PLACEMENTS)[number];
 
 export interface Artifact {
   path: string;
@@ -506,12 +515,15 @@ export interface UISlotDecl {
   title?: string;
   entry?: string;
   icon?: string;
+  pageId?: string;
   extensions?: string[];
   languages?: string[];
   tools?: string[];
   order?: number;
   multiInstance?: boolean;
   toolbar?: boolean;
+  navPlacement?: NavPlacement;
+  defaultNavSlot?: NavSlot;
   toolLine?: ToolLineRule;
   skin?: SkinManifest;
   replyTransform?: ReplyTransformRule;

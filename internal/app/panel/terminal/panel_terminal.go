@@ -3,6 +3,7 @@ package terminal
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -121,6 +122,11 @@ func (a *view) startTerminalWithEnvAndExit(tab *state.PanelTab, extraEnv map[str
 	dir := tab.Dir
 	if dir == "" {
 		dir = a.CurrentSessionCWD()
+		if dir == "" {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				dir = home
+			}
+		}
 		tab.Dir = dir
 	}
 	initTheme := plumeTerminalLightTheme

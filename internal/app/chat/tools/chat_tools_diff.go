@@ -108,8 +108,6 @@ func buildInlineDiffStateWithClamp(path, oldText, newText string) (ds *editor.Di
 		oldBuf.SetLanguage(lang)
 		newBuf.SetLanguage(lang)
 	}
-	lines := max(strings.Count(cOld, "\n"), strings.Count(cNew, "\n")) + 1
-	fit := lines <= 120
 	return &editor.DiffState{
 		Old:          oldBuf,
 		New:          newBuf,
@@ -118,8 +116,8 @@ func buildInlineDiffStateWithClamp(path, oldText, newText string) (ds *editor.Di
 		Indicators:   editor.DiffBars,
 		ContextLines: 3,
 		Wrap:         true,
-		FitContent:   fit,
-	}, fit, omitted
+		FitContent:   true,
+	}, true, omitted
 }
 
 // parseReadToolOutput 解析 read 工具输出的 "%d: %s" 编号行和尾部省略说明，用于构造语法高亮 + 独立行号栏视图。

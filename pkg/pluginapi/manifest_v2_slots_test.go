@@ -100,3 +100,143 @@ func TestParseManifestRejectsInvalidSkinAndReplyTransformSlots(t *testing.T) {
 		})
 	}
 }
+
+func TestParseManifestPageNavPlacementAndDefaultNavSlot(t *testing.T) {
+	m := baseManifestForSlotTest([]UISlotDecl{
+		{
+			Kind:           UISlotPage,
+			ID:             "top-only",
+			Title:          "Top Only",
+			Entry:          "ui/top.html",
+			NavPlacement:   NavPlacementTopBar,
+			DefaultNavSlot: NavSlotTopBar,
+		},
+		{
+			Kind:           UISlotPage,
+			ID:             "free-slot",
+			Title:          "Free",
+			Entry:          "ui/free.html",
+			NavPlacement:   NavPlacementAny,
+			DefaultNavSlot: NavSlotShortcutList,
+		},
+	})
+	m.UIAssets = []AssetDigest{
+		{Path: "ui/top.html", SHA256: strings.Repeat("b", 64)},
+		{Path: "ui/free.html", SHA256: strings.Repeat("c", 64)},
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	parsed, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("ParseManifest valid navPlacement failed: %v", err)
+	}
+	if parsed.UISlots[0].NavPlacement != NavPlacementTopBar || parsed.UISlots[0].DefaultNavSlot != NavSlotTopBar {
+		t.Fatalf("expected top_bar nav fields preserved, got %+v", parsed.UISlots[0])
+	}
+	if parsed.UISlots[1].NavPlacement != NavPlacementAny || parsed.UISlots[1].DefaultNavSlot != NavSlotShortcutList {
+		t.Fatalf("expected any/shortcut_list nav fields preserved, got %+v", parsed.UISlots[1])
+	}
+
+	badCases := []struct {
+		name string
+		slot UISlotDecl
+	}{
+		{
+			name: "non-page slot declares navPlacement",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "bad-panel", Entry: "ui/top.html", NavPlacement: NavPlacementTopBar},
+		},
+		{
+			name: "invalid navPlacement value",
+			slot: UISlotDecl{Kind: UISlotPage, ID: "bad-enum", Entry: "ui/top.html", NavPlacement: "footer"},
+		},
+		{
+			name: "invalid defaultNavSlot value",
+			slot: UISlotDecl{Kind: UISlotPage, ID: "bad-def", Entry: "ui/top.html", DefaultNavSlot: "bottom"},
+		},
+		{
+			name: "top_bar placement conflicts with shortcut_list default",
+			slot: UISlotDecl{Kind: UISlotPage, ID: "conflict-top", Entry: "ui/top.html", NavPlacement: NavPlacementTopBar, DefaultNavSlot: NavSlotShortcutList},
+		},
+		{
+			name: "shortcut_list placement conflicts with top_bar default",
+			slot: UISlotDecl{Kind: UISlotPage, ID: "conflict-list", Entry: "ui/top.html", NavPlacement: NavPlacementShortcutList, DefaultNavSlot: NavSlotTopBar},
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			bm := baseManifestForSlotTest([]UISlotDecl{tc.slot})
+			bm.UIAssets = []AssetDigest{{Path: "ui/top.html", SHA256: strings.Repeat("b", 64)}}
+			braw, err := json.Marshal(bm)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if _, err := ParseManifest(braw); err == nil {
+				t.Fatalf("expected ParseManifest error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestParseManifestPageSidebarSlot(t *testing.T) {
+	m := baseManifestForSlotTest([]UISlotDecl{
+		{Kind: UISlotPage, ID: "ops", Title: "Ops", Entry: "ui/ops.html"},
+		{Kind: UISlotPageSidebar, ID: "ops-sidebar", Title: "Hosts", Icon: "server", PageID: "ops"},
+	})
+	m.UIAssets = []AssetDigest{{Path: "ui/ops.html", SHA256: strings.Repeat("b", 64)}}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	parsed, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("ParseManifest valid page_sidebar failed: %v", err)
+	}
+	if len(parsed.UISlots) != 2 || parsed.UISlots[1].Kind != UISlotPageSidebar || parsed.UISlots[1].PageID != "ops" {
+		t.Fatalf("unexpected parsed page_sidebar slot: %+v", parsed.UISlots)
+	}
+
+	badCases := []struct {
+		name  string
+		slots []UISlotDecl
+	}{
+		{
+			name:  "missing pageId",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageSidebar, ID: "ops-sb"}},
+		},
+		{
+			name:  "unknown pageId",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageSidebar, ID: "ops-sb", PageID: "missing"}},
+		},
+		{
+			name:  "declares html entry",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageSidebar, ID: "ops-sb", PageID: "ops", Entry: "ui/ops.html"}},
+		},
+		{
+			name:  "non-sidebar slot declares pageId",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPanel, ID: "p1", Entry: "ui/ops.html", PageID: "ops"}},
+		},
+		{
+			name: "duplicate page_sidebar bound to same pageId",
+			slots: []UISlotDecl{
+				{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"},
+				{Kind: UISlotPageSidebar, ID: "sb-1", PageID: "ops"},
+				{Kind: UISlotPageSidebar, ID: "sb-2", PageID: "ops"},
+			},
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			bm := baseManifestForSlotTest(tc.slots)
+			bm.UIAssets = []AssetDigest{{Path: "ui/ops.html", SHA256: strings.Repeat("b", 64)}}
+			braw, err := json.Marshal(bm)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if _, err := ParseManifest(braw); err == nil {
+				t.Fatalf("expected ParseManifest error for %s", tc.name)
+			}
+		})
+	}
+}

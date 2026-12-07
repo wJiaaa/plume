@@ -59,14 +59,15 @@ func ArcPressAnim(pressed bool) ui.Animation {
 	return ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.08}}
 }
 
-// AnimateArcStaggerItem 为展开面板内的第 idx 项施加 Arc 风格交错轻落淡入（每项间隔 35ms，最多累计 210ms）。
+// AnimateArcStaggerItem 为展开面板内首屏前 6 项施加轻盈微交错上浮淡入（每项间隔 18ms，最高 90ms），
+// 超出首屏视野的后续项直接就位，避免长列表在展开途中出现大面积空白空洞与集体骤闪。
 func AnimateArcStaggerItem(c *ui.Context, el ui.Element, idx int, reduced bool) {
-	if reduced {
+	if reduced || idx >= 6 {
 		return
 	}
-	delay := time.Duration(min(idx, 6)) * 35 * time.Millisecond
-	AnimateFrom(c, el, ui.Pose{Y: 4, Fade: 1}, ui.Pose{}, ui.Animation{
-		Duration: 180 * time.Millisecond,
+	delay := time.Duration(idx) * 18 * time.Millisecond
+	AnimateFrom(c, el, ui.Pose{Y: 3, Fade: 0.45}, ui.Pose{}, ui.Animation{
+		Duration: 160 * time.Millisecond,
 		Delay:    delay,
 		Ease:     ui.CubicBezier(0.22, 1, 0.36, 1),
 	})

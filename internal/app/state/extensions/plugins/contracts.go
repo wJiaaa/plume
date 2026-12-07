@@ -296,14 +296,16 @@ type EnvironmentSectionContributor interface {
 	EnvironmentSections(req EnvironmentSectionReq, m locales.Messages) []environment.SectionSnapshot
 }
 
-// RailPageSpec 声明插件向左侧活动栏贡献的一个顶层页面入口（如定时任务页）。
+// RailPageSpec 声明插件向左侧侧栏贡献的一个顶层页面入口（如定时任务页）。
 type RailPageSpec struct {
-	ID         string
-	Title      string
-	Tooltip    string
-	Icon       *ui.SVG
-	BadgeCount int
-	Order      int
+	ID             string
+	Title          string
+	Tooltip        string
+	Icon           *ui.SVG
+	BadgeCount     int
+	Order          int
+	NavPlacement   RailNavPlacement
+	DefaultNavSlot RailNavSlot
 }
 
 // 12. RailPageContributor 向左侧活动栏注册并渲染独立主舞台页面。

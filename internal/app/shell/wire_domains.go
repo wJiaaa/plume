@@ -165,6 +165,7 @@ func (a *app) wirePanelHosts() {
 		NotifyPopoutWindows:                notifyPopout,
 		OpenFilePreview:                    func(c *ui.Context, path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, c, path) },
 		PreviewRelPath:                     bind1R(s, panelpreview.PreviewRelPath),
+		PromoteChatWorkspace:               func(sid, dir string) { sidebarproj.PromoteChatWorkspace(s, &a.sidebar.projects, sid, dir) },
 		RefreshGitStatusFor:                bind2(s, sidebarproj.RefreshGitStatusFor),
 		StartTerminal:                      func(tab *state.PanelTab) { panelterminal.StartTerminal(s, &a.panels.terminal, tab) },
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
@@ -248,6 +249,29 @@ func (a *app) wirePanelHosts() {
 		SessionTitleByID:                   a.sessions.SessionTitleByID,
 		StopSession:                        a.turns.StopSession,
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
+		OpenBrowserOmnibox:                 func(c *ui.Context, sid, cwd, raw string) { shellbuiltin.OpenBrowserOmnibox(s, c, sid, cwd, raw) },
+		OpenURL:                            a.openURL,
+		OpenFilePreview:                    func(c *ui.Context, path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, c, path) },
+		OpenPlanPanel: func(c *ui.Context, sid, reqID, title, filePath, md string) {
+			panelplan.OpenPlanPanel(s, &a.panels.plan, c, sid, reqID, title, filePath, md)
+		},
+		OpenImagesLightbox: func(c *ui.Context, imgs []llm.Content, idx int) {
+			deskoverlays.OpenContentImagesLightbox(s, c, imgs, idx)
+		},
+		OpenPluginMarket: func(c *ui.Context) {
+			s.OpenPluginMarket()
+			if c != nil {
+				c.Invalidate()
+			}
+		},
+		OpenRailPage: func(c *ui.Context, pageID string) { shellbuiltin.OpenRailPage(s, c, pageID) },
+		CollectStartPanePlugins: func(sid, cwd string, m locales.Messages) state.StartPanePluginSnapshot {
+			return shellbuiltin.CollectStartPanePlugins(s, sid, cwd, m)
+		},
+		OpenPullRequest:     func(c *ui.Context, prKey string) { shellbuiltin.OpenPullRequest(s, c, prKey) },
+		OpenSubagentTask:    func(c *ui.Context, sid, taskID string) { shellbuiltin.OpenSubagentTask(s, c, sid, taskID) },
+		OpenSideChatSession: func(c *ui.Context, pid, sideID string) { shellbuiltin.OpenSideChatSession(s, c, pid, sideID) },
+		OpenPreviewArtifact: func(c *ui.Context, sid, snapID string) { shellbuiltin.OpenPreviewArtifact(s, c, sid, snapID) },
 	}
 }
 

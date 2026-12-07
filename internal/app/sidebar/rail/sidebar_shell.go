@@ -90,8 +90,8 @@ func (a *view) toolbarIconButton(c *ui.Context, key, label, tip string, icon *ui
 	})
 }
 
-// buildSidebarInner 画侧栏顶部新建对话、中部可滚动会话列表与底部左下角「设置」入口，供外置常驻侧栏与窄窗抽屉共用。
-func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix string, scroll *ui.ScrollState, stickyBg ui.Color, vibrantOuter bool) {
+// buildSidebarInner 画侧栏顶部双自定义导航区、中部可滚动会话列表与底部左下角「设置」入口，供外置常驻侧栏与窄窗抽屉共用。
+func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix string, scroll *ui.ScrollState, stickyBg ui.Color, vibrantOuter bool, sidebarW float32) {
 	sidebarsess.BeginSidebarHoverCardFrame(a.App, a.host.Sessions)
 	if a.SessionList.ProjDrag.Active {
 		if _, idx := a.FindProject(a.SessionList.ProjDrag.ProjID); idx < 0 || sidebarsess.IsSectionCollapsed(a.App, state.SectionKeyProjects) {
@@ -104,9 +104,31 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 		}
 	}
 	m := locales.In(c.Locale())
-	a.buildSidebarTopZone(c, p, keyPrefix)
-	// 两头都不渐隐：顶上有吸顶的「聊天」标题盖住滚过去的行（对齐旧 Plume Sidebar.tsx）。
 	reduced := a.ReduceMotion(c)
+	if customSidebar, pageID := a.activePageSidebar(m); customSidebar != nil {
+		// 切入自定义侧栏页时收起默认会话侧栏入口二编辑浮层，仅保留入口一顶部胶囊栏与底部系统栏。
+		a.SessionList.Shortcuts.EditMode = false
+		a.SessionList.Shortcuts.PickerOpen = false
+		a.SessionList.Shortcuts.ListMoreOpen = false
+		a.buildSidebarTopNavOnly(c, p, keyPrefix, max(float32(0), sidebarW-20))
+		ui.Column(c.Key(keyPrefix + "plugin-sidebar-body")).Grow(1).MinHeight(0).FillWidth().Clip().Children(func() {
+			customSidebar.BuildRailPageSidebar(c, p, m, state.PageSidebarReq{
+				PageID:        pageID,
+				KeyPrefix:     keyPrefix,
+				Width:         sidebarW,
+				StickyBg:      stickyBg,
+				VibrantOuter:  vibrantOuter,
+				ReducedMotion: reduced,
+			})
+		})
+		ui.Column(c.Key(keyPrefix+"sidebar-footer")).Shrink(0).FillWidth().Padding(4, 10, 10, 10).Children(func() {
+			a.buildSidebarMeters(c, p, keyPrefix)
+			a.settingsFooterRow(c, p, keyPrefix)
+		})
+		return
+	}
+	a.buildSidebarTopZone(c, p, keyPrefix, max(float32(0), sidebarW-20))
+	// 两头都不渐隐：顶上有吸顶的「聊天」标题盖住滚过去的行（对齐旧 Plume Sidebar.tsx）。
 	var scrollTopY float32
 	applyStickyBg := func(el ui.Element) {
 		if !vibrantOuter {
@@ -199,7 +221,7 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 					a.sectionHeader(c, keyPrefix+"sec-recent", m.SidebarSectionChats(), true, true, open, loose, len(loose), p, applyStickyBg, func() {
 						sidebarsess.ToggleSectionCollapsed(a.App, state.SectionKeyRecent)
 					}, m.SidebarNewLooseChat(), func() {
-						a.host.OpenSession("")
+						a.openLooseNewChat()
 					}, nil)
 					anim.PlumeCollapse(c, keyPrefix+"col-recent", open, reduced, func() {
 						a.buildSessionTreeNodes(c, keyPrefix+"sess-", "", groups.LooseTree, groups.LooseRootIDs, false, now, p)
@@ -243,12 +265,12 @@ func (a *view) buildSidebarDrawer(c *ui.Context, p theme.Palette, topInset float
 			Role(ui.RoleNavigation).Label(m.SidebarNavLabel())
 		p.Motion(drawer, motion.Drawer(false))
 		kit.ApplyDialogShadow(drawer, p)
-		hasTopOverlay := a.HasSessionOverlay() || a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.PickerOpen || a.SessionList.Shortcuts.ContextMenu != nil || a.HasProjectDialog() || (a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen())
+		hasTopOverlay := a.HasSessionOverlay() || a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() || a.HasProjectDialog() || (a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen())
 		if !hasTopOverlay && (backdropPressed || drawer.OverlayShortcut(0, ui.KeyEscape)) {
 			a.SidebarOpen = false
 		}
 		drawer.Children(func() {
-			a.buildSidebarInner(c, p, "drawer-", &a.SidebarDrawerScroll, p.SidebarSurface, false)
+			a.buildSidebarInner(c, p, "drawer-", &a.SidebarDrawerScroll, p.SidebarSurface, false, drawerW)
 		})
 	})
 }
@@ -285,7 +307,7 @@ func (a *view) buildSidebar(c *ui.Context, p theme.Palette, sidebarW, openProgre
 				content.IgnoreInput(true)
 			}
 			content.Children(func() {
-				a.buildSidebarInner(c, p, "", &a.SidebarScroll, stickyBg, c.Vibrancy())
+				a.buildSidebarInner(c, p, "", &a.SidebarScroll, stickyBg, c.Vibrancy(), sidebarW)
 			})
 		})
 	})

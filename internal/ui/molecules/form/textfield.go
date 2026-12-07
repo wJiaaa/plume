@@ -24,7 +24,9 @@ type TextFieldSpec struct {
 	FontSize    float32
 	PadX        float32
 	Radius      float32
-	CardBg      bool // true 时使用 Card 底色（工具栏/搜索）；false 使用 Input 底色（表单/弹窗）
+	BorderWidth float32 // 0 时默认 1px
+	CardBg      bool    // true 时使用 Card 底色（工具栏/搜索）；false 使用 Input 底色（表单/弹窗）
+	FocusAccent bool    // true 时聚焦态使用主题强调色边框（如胶囊 Omnibox 搜索框）
 	Invalid     bool
 	Clearable   bool
 	AutoFocus   bool
@@ -82,10 +84,21 @@ func TextField(c *ui.Context, p theme.Palette, spec TextFieldSpec) (box, input u
 	box = ui.Row(c.Key(boxKey)).FillWidth().Height(h).Padding(0, padX).Gap(theme.Space6).
 		Radius(radius).Background(bg).AlignItems(ui.Center)
 	focused := spec.Handle != nil && spec.Handle.Focused(c)
-	if !spec.Invalid && !spec.Disabled && (focused || box.Hovered()) {
-		border = p.InkFaint.Alpha(0.55)
+	bw := spec.BorderWidth
+	if bw <= 0 {
+		bw = 1
 	}
-	p.HoverWith(box.Border(1, border), motion.FieldFocus())
+	if !spec.Invalid && !spec.Disabled {
+		if focused && spec.FocusAccent {
+			border = p.Accent.Alpha(0.75)
+			if spec.BorderWidth <= 0 {
+				bw = 1.5
+			}
+		} else if focused || box.Hovered() {
+			border = p.InkFaint.Alpha(0.55)
+		}
+	}
+	p.HoverWith(box.Border(bw, border), motion.FieldFocus())
 	if spec.Disabled {
 		box.Opacity(0.50)
 	}

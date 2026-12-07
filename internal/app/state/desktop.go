@@ -202,35 +202,35 @@ type (
 )
 
 const (
-	DefaultLightBgHex         = stateprefs.DefaultLightBgHex
-	DefaultLightFgHex         = stateprefs.DefaultLightFgHex
-	DefaultDarkBgHex          = stateprefs.DefaultDarkBgHex
-	DefaultDarkFgHex          = stateprefs.DefaultDarkFgHex
-	MaxFontStackLen           = stateprefs.MaxFontStackLen
-	SidebarShortcutExtensions = stateprefs.SidebarShortcutExtensions
-	SidebarShortcutScheduled  = stateprefs.SidebarShortcutScheduled
-	SidebarShortcutGallery    = stateprefs.SidebarShortcutGallery
+	DefaultLightBgHex, DefaultLightFgHex = stateprefs.DefaultLightBgHex, stateprefs.DefaultLightFgHex
+	DefaultDarkBgHex, DefaultDarkFgHex   = stateprefs.DefaultDarkBgHex, stateprefs.DefaultDarkFgHex
+	MaxFontStackLen                      = stateprefs.MaxFontStackLen
+	SidebarTopNavHome                    = stateprefs.SidebarTopNavHome
+	SidebarShortcutExtensions            = stateprefs.SidebarShortcutExtensions
+	SidebarShortcutScheduled             = stateprefs.SidebarShortcutScheduled
+	SidebarShortcutGallery               = stateprefs.SidebarShortcutGallery
+	SidebarNavSlotTopBar                 = stateprefs.SidebarNavSlotTopBar
+	SidebarNavSlotShortcutList           = stateprefs.SidebarNavSlotShortcutList
+	SidebarTopNavMaxVisible              = stateprefs.SidebarTopNavMaxVisible
+	SidebarShortcutMaxVisible            = stateprefs.SidebarShortcutMaxVisible
 
 	// 跨垂直大域共享的媒体缩略图尺寸与虚拟供应商标识常量。
-	MediaThumbLargeMax      = 800
-	MediaThumbSmallMax      = 128
-	MagpieVirtualProviderID = "magpie"
+	MediaThumbLargeMax, MediaThumbSmallMax = 800, 128
+	MagpieVirtualProviderID                = "magpie"
 )
 
 var (
-	AccentPresets         = stateprefs.AccentPresets
-	IntPtr                = stateprefs.IntPtr
-	BoolPtr               = stateprefs.BoolPtr
-	DefaultPreferences    = stateprefs.DefaultPreferences
-	NormalizeSidebarWidth = stateprefs.NormalizeSidebarWidth
-	NormalizePanelWidth   = stateprefs.NormalizePanelWidth
-	PreferencesPath       = stateprefs.PreferencesPath
-	LoadPreferences       = stateprefs.LoadPreferences
-	WritePreferences      = stateprefs.WritePreferences
-	SanitizeFontStack     = stateprefs.SanitizeFontStack
-	WithHanFallback       = stateprefs.WithHanFallback
-	SplitFontStack        = stateprefs.SplitFontStack
-	UnquoteFontName       = stateprefs.UnquoteFontName
+	AccentPresets, IntPtr, BoolPtr = stateprefs.AccentPresets, stateprefs.IntPtr, stateprefs.BoolPtr
+	DefaultPreferences             = stateprefs.DefaultPreferences
+	NormalizeSidebarWidth          = stateprefs.NormalizeSidebarWidth
+	NormalizePanelWidth            = stateprefs.NormalizePanelWidth
+	PreferencesPath                = stateprefs.PreferencesPath
+	LoadPreferences                = stateprefs.LoadPreferences
+	WritePreferences               = stateprefs.WritePreferences
+	SanitizeFontStack              = stateprefs.SanitizeFontStack
+	WithHanFallback                = stateprefs.WithHanFallback
+	SplitFontStack                 = stateprefs.SplitFontStack
+	UnquoteFontName                = stateprefs.UnquoteFontName
 )
 
 // IsCompactWindow 报告主窗口当前是否处于窄屏紧凑形态（< 760px，与 Electron layoutMode=="compact" 对齐）。

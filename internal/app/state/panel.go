@@ -16,6 +16,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// 透明转导出 state/workflow 开始页状态与跨插件纯数据摘要类型，保持单包 ≤ 12 生产文件红线。
+type (
+	StartPaneState          = statewf.StartPaneState
+	StartPanePRItem         = statewf.StartPanePRItem
+	StartPaneSubagentItem   = statewf.StartPaneSubagentItem
+	StartPanePreviewItem    = statewf.StartPanePreviewItem
+	StartPaneImageItem      = statewf.StartPaneImageItem
+	StartPaneLinkItem       = statewf.StartPaneLinkItem
+	StartPaneRailPageItem   = statewf.StartPaneRailPageItem
+	StartPanePluginSnapshot = statewf.StartPanePluginSnapshot
+)
+
 // PluginPanelMeta 缓存动态插件面板在停用或重连前的最后展示元信息（主线程独占，零锁）。
 type PluginPanelMeta struct {
 	Title string
@@ -42,6 +54,7 @@ type PanelHostState struct {
 	PanelAddMenuIdx      int
 	PanelAddBtnHandle    ui.Handle
 	PanelAddMenuHandle   ui.Handle
+	StartPane            StartPaneState
 	SessionPanels        map[string]*SessionPanelState
 	SessionWindows       map[string]*SessionPopoutWindow
 	PanelWindows         []*PanelPopoutWindow
@@ -215,10 +228,11 @@ const (
 	MaxPreviewForceFullTextBytes = 16 * 1024 * 1024
 )
 
-// ClosePanelAddMenu 关闭右侧面板顶部的「+」添加菜单以及预览顶栏下拉文件树浮层。
+// ClosePanelAddMenu 关闭右侧面板顶部的「+」添加菜单、开始页浮层以及预览顶栏下拉文件树浮层。
 func (a *App) ClosePanelAddMenu() {
 	a.Panels.PanelAddMenuOpen = false
 	a.Panels.PanelAddMenuIdx = -1
+	a.Panels.StartPane.CloseMenus()
 	a.ClosePreviewTreePopovers()
 }
 

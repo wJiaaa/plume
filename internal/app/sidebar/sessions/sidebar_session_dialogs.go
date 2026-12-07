@@ -2,9 +2,11 @@
 package sessions
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -105,7 +107,7 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 	m := locales.In(c.Locale())
 	sessionID := st.SessionID
 	descendants := append([]string(nil), st.Descendants...)
-	if len(descendants) == 0 && !st.HasWorktree {
+	if len(descendants) == 0 && !st.HasWorktree && !st.HasChatWorkspace {
 		kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
 			BackdropKey:  "delete-backdrop",
 			DialogKey:    "delete-dialog",
@@ -135,7 +137,7 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 		return
 	}
 	estH := float32(214)
-	if st.HasWorktree {
+	if st.HasWorktree || st.HasChatWorkspace {
 		estH = 290
 	}
 	kit.ModalDialog(c, p, kit.ModalDialogSpec{
@@ -162,6 +164,9 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 				if st.HasWorktree {
 					buildDeleteWorktreeWarningBox(c, st, p, m)
 				}
+				if st.HasChatWorkspace {
+					a.buildDeleteChatWorkspaceBox(c, st, p, m)
+				}
 			})
 			ui.Row(c).FillWidth().Padding(12, 20, 20, 20).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.DialogActionButton(c, "delete-cancel", m.CommonCancel(), kit.DialogToneSecondary, false, p, func() {
@@ -169,29 +174,52 @@ func (a *view) buildSessionDeleteDialog(c *ui.Context, p theme.Palette) {
 					a.ClearConfirmTarget()
 				})
 				ui.Spacer(c)
+				removeWS := st.DeleteChatWorkspace
 				if len(descendants) == 0 {
 					kit.DialogActionButton(c, "delete-confirm", m.CommonDelete(), kit.DialogToneDanger, false, p, func() {
 						a.SessionList.ConfirmDelete = nil
 						a.ClearConfirmTarget()
-						a.deleteSession(sessionID)
+						a.deleteSessionWithOptions(sessionID, removeWS)
 					})
 					return
 				}
 				kit.DialogActionButton(c, "delete-confirm", m.SessionDeleteOnlyThis(), kit.DialogToneSecondary, false, p, func() {
 					a.SessionList.ConfirmDelete = nil
 					a.ClearConfirmTarget()
-					a.deleteSession(sessionID)
+					a.deleteSessionWithOptions(sessionID, removeWS)
 				})
 				kit.DialogActionButton(c, "delete-with-children", m.SessionDeleteWithNested(len(descendants)+1), kit.DialogToneDanger, false, p, func() {
 					a.SessionList.ConfirmDelete = nil
 					a.ClearConfirmTarget()
 					for _, cid := range descendants {
-						a.deleteSession(cid)
+						a.deleteSessionWithOptions(cid, removeWS)
 					}
-					a.deleteSession(sessionID)
+					a.deleteSessionWithOptions(sessionID, removeWS)
 				})
 			})
 		},
+	})
+}
+
+func (a *view) buildDeleteChatWorkspaceBox(c *ui.Context, st *state.SessionDeleteState, p theme.Palette, m locales.Messages) {
+	wsPath := st.ChatWorkspacePath
+	ui.Column(c.Key("delete-chat-ws-box")).FillWidth().Padding(10, 12).Gap(8).Radius(p.RBtn).
+		Background(p.Card).Border(1, p.LineSoft).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Icon(c, icons.FolderOpen).Size(13, 13).TextColor(p.InkMuted).Shrink(0)
+			ui.Text(c, fmt.Sprintf("临时工作区包含 %d 个文件", st.ChatWorkspaceFileCount)).
+				FontSize(12.5).FontWeight(500).TextColor(p.Ink).Grow(1).MinWidth(0)
+			kit.MiniActionButton(c, "delete-chat-ws-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), p, func() {
+				mygo.Shell.ShowItemInFolder(wsPath)
+			})
+		})
+		ui.Text(c, wsPath).Font("monospace").FontSize(11).TextColor(p.InkFaint).SingleLine()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, "同时删除临时工作区文件（默认保留）").FontSize(12).TextColor(p.InkMuted).Grow(1).MinWidth(0)
+			kit.SettingsSwitch(c, "delete-chat-ws-toggle", "同时删除临时工作区文件", st.DeleteChatWorkspace, a.ReduceMotion(c), p, func(on bool) {
+				st.DeleteChatWorkspace = on
+			})
+		})
 	})
 }
 

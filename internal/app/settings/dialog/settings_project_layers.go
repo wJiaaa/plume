@@ -8,11 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -183,4 +186,61 @@ func (a *view) buildProjectLayerCardsSection(c *ui.Context, p theme.Palette, m l
 			})
 		}
 	})
+}
+
+// buildChatWorkspaceRootRow 渲染通用设置页的「聊天临时工作区目录」行，支持原生目录选择、安全校验内联提示与一键恢复默认。
+func (a *view) buildChatWorkspaceRootRow(c *ui.Context, p theme.Palette, m locales.Messages) {
+	errMsg := ui.Local(c.Root(), "set-chat-ws-root-err", func() string { return "" })
+	curRoot := a.ChatWorkspaceRoot()
+	hasCustom := strings.TrimSpace(a.Prefs.ChatWorkspaceRoot) != ""
+	detail := "无项目聊天写脚本或运行命令时使用的默认沙箱目录：" + curRoot
+	kit.SettingsRow(c, "聊天临时工作区", detail, p, func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			kit.MiniActionButton(c, "set-chat-ws-reveal", icons.ExternalLink, m.SettingsRevealInFinder(), p, func() {
+				mygo.Shell.ShowItemInFolder(curRoot)
+			})
+			if hasCustom {
+				kit.SettingsButton(c, "set-chat-ws-reset", "恢复默认", p, func() {
+					a.Prefs.ChatWorkspaceRoot = ""
+					*errMsg = ""
+					a.SavePreferences()
+					a.PushToast(ui.Toast{Title: "已恢复默认聊天临时工作区目录", Type: "success"})
+				})
+			}
+			kit.SettingsButton(c, "set-chat-ws-pick", "更改目录", p, func() {
+				dlg := a.Host.OpenDirDialog
+				if dlg == nil || a.RT == nil || !a.RT.HasDispatch() {
+					return
+				}
+				update := a.RT.Dispatch
+				go func() {
+					paths, err := dlg(mygo.OpenDialogOptions{
+						Title:     "选择聊天临时工作区根目录",
+						Directory: true,
+					})
+					if err != nil || len(paths) == 0 {
+						return
+					}
+					picked := paths[0]
+					update(func() {
+						valid, vErr := a.ValidateChatWorkspaceRoot(picked)
+						if vErr != nil {
+							*errMsg = "该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）"
+							a.PushToast(ui.Toast{Title: *errMsg, Type: "error"})
+							return
+						}
+						*errMsg = ""
+						a.Prefs.ChatWorkspaceRoot = valid
+						a.SavePreferences()
+						a.PushToast(ui.Toast{Title: "已更新聊天临时工作区目录", Type: "success"})
+					})
+				}()
+			})
+		})
+	})
+	if *errMsg != "" {
+		ui.Row(c.Key("set-chat-ws-err-row")).FillWidth().Padding(0, 14, 10, 14).Children(func() {
+			ui.Text(c, *errMsg).FontSize(12).TextColor(p.Danger)
+		})
+	}
 }

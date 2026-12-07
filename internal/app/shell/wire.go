@@ -102,6 +102,7 @@ func (a *app) wireHosts() {
 		BuildComposerAutocompletePopover:     bindOverlay2(s, &a.chat.composer, chatcomposer.BuildComposerAutocompletePopover),
 		BuildThinkingMenu:                    bindOverlay2(s, &a.chat.running, chatrun.BuildThinkingMenu),
 		BuildPanelAddMenu:                    bindOverlay2(s, &a.panels.frame, panelframe.BuildPanelAddMenu),
+		BuildStartPaneOverlays:               bindOverlay2(s, &a.panels.frame, panelframe.BuildStartPaneOverlays),
 		BuildModelMenu:                       bindOverlay2(s, &a.chat.modelmenu, chatmodelmenu.BuildModelMenu),
 		BuildDiagnosticsOverlays:             bindOverlay2(s, &a.panels.frame, panelframe.BuildDiagnosticsOverlays),
 		BuildEnvCommitDialogOverlay:          bindOverlay2(s, &a.panels.git, panelgit.BuildEnvCommitDialogOverlay),

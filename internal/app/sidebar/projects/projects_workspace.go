@@ -114,9 +114,14 @@ func (a *view) newChatInProject(projectID string) {
 			sessions.ToggleSectionCollapsed(a.App, secKey)
 		}
 	}
-	if a.Prefs.SelectedProjectID != projectID {
+	changed := a.Prefs.SelectedProjectID != projectID
+	if changed {
 		a.Prefs.SelectedProjectID = projectID
 		a.SavePreferences()
+	}
+	if changed && a.CurrentID == "" && a.Draft != nil {
+		a.host.DisposeSessionView(a.Draft)
+		a.Draft = nil
 	}
 	a.host.OpenSession("")
 	a.onWorkspaceChanged()

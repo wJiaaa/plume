@@ -26,6 +26,7 @@ type OverlayBuilders struct {
 	BuildComposerAutocompletePopover     func(c *ui.Context, p theme.Palette)
 	BuildThinkingMenu                    func(c *ui.Context, p theme.Palette)
 	BuildPanelAddMenu                    func(c *ui.Context, p theme.Palette)
+	BuildStartPaneOverlays               func(c *ui.Context, p theme.Palette)
 	BuildModelMenu                       func(c *ui.Context, p theme.Palette)
 	BuildDiagnosticsOverlays             func(c *ui.Context, p theme.Palette)
 	BuildEnvCommitDialogOverlay          func(c *ui.Context, p theme.Palette)

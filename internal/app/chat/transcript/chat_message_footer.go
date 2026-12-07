@@ -322,8 +322,13 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 	}
 	metaTip := strings.Join(tipParts, " · ")
 
+	// 补偿首个 30×30（或 26×26 版本切换）透明图标按钮的内部留白，使首图标光学左缘严格与正文左缘齐平。
+	leftOffset := float32(-8)
+	if verTotal >= 2 {
+		leftOffset = -7
+	}
 	actions := anim.AnimatePoseOrInstant(
-		ui.Row(paneKey(cp, c, fmt.Sprintf("actions-%d", m.Id))).Height(30).Gap(4).Margin(0, 0, 0, -4).AlignItems(ui.Center),
+		ui.Row(paneKey(cp, c, fmt.Sprintf("actions-%d", m.Id))).Height(30).Gap(4).Margin(0, 0, 0, leftOffset).AlignItems(ui.Center),
 		reveal, anim.HoverFadeAnimation(), a.ReduceMotion(c),
 	)
 	actions.Children(func() {

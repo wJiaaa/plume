@@ -46,12 +46,47 @@ func PlumeSubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.Scrollbar
 // NativeScrollOptions 透传 L2 原子层原生滚动与独立 Overlay 滚动块配置。
 type NativeScrollOptions = layout.NativeScrollOptions
 
+// NativeScrollHorizontalOptions 透传 L2 原子层横向原生滚动配置。
+type NativeScrollHorizontalOptions = layout.NativeScrollHorizontalOptions
+
+// ScrollPhase 与 ScrollGestureInfo 透传 L2 原子层滚动手势阶段类型与常量，供壳层桥接平台监听器。
+type (
+	ScrollPhase           = layout.ScrollPhase
+	ScrollGestureInfo     = layout.ScrollGestureInfo
+	ScrollGestureResolver = layout.ScrollGestureResolver
+)
+
+const (
+	ScrollPhaseNone       = layout.ScrollPhaseNone
+	ScrollPhaseBegan      = layout.ScrollPhaseBegan
+	ScrollPhaseStationary = layout.ScrollPhaseStationary
+	ScrollPhaseChanged    = layout.ScrollPhaseChanged
+	ScrollPhaseEnded      = layout.ScrollPhaseEnded
+	ScrollPhaseCancelled  = layout.ScrollPhaseCancelled
+	ScrollPhaseMayBegin   = layout.ScrollPhaseMayBegin
+)
+
+// SetScrollGestureResolver 注册全局只读滚动手势解析器并返回恢复函数。
+func SetScrollGestureResolver(fn ScrollGestureResolver) func() {
+	return layout.SetScrollGestureResolver(fn)
+}
+
 // OverlayScrollbarSpec 透传独立 Overlay 滚动条外观与联动配置。
 type OverlayScrollbarSpec = layout.OverlayScrollbarSpec
 
 // NativeScroll 构建带 macOS 原生滚动物理与独立统一 Overlay 滚动条的竖向滚动容器。
 func NativeScroll(c *ui.Context, p theme.Palette, key string, st *ui.ScrollState, opts NativeScrollOptions, children func()) ui.Element {
 	return layout.NativeScroll(c, p, key, st, opts, children)
+}
+
+// AttachNativeHorizontalPhysics 为横向滚动容器挂载「触控板橡皮筋回弹 + 鼠标滚轮零回弹」物理，返回水平越界位移。
+func AttachNativeHorizontalPhysics(c *ui.Context, sc ui.Element, st *ui.ScrollState, opts NativeScrollHorizontalOptions) float32 {
+	return layout.AttachNativeHorizontalPhysics(c, sc, st, opts)
+}
+
+// NativeScrollHorizontal 构建带横向原生滚动物理的水平滚动容器。
+func NativeScrollHorizontal(c *ui.Context, key string, st *ui.ScrollState, opts NativeScrollHorizontalOptions, configure func(sc ui.Element), children func()) ui.Element {
+	return layout.NativeScrollHorizontal(c, key, st, opts, configure, children)
 }
 
 // AttachNativeListPhysics 为虚拟列表（ui.List）挂载纯 GPU 橡皮筋弹性回弹、平滑滚轮与独立 Overlay 滚动条。
@@ -75,6 +110,11 @@ func PlumeScrollThumb(c *ui.Context, key string, st *ui.ScrollState, viewH float
 
 func PlumeEdgeFadeGradient(base ui.Color, angle float32) ui.LinearGradient {
 	return layout.EdgeFadeGradient(base, angle)
+}
+
+// PaintVerticalEdgeFade 在可滚动容器（含 editor.View / DiffView）上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。
+func PaintVerticalEdgeFade(c *ui.Context, key string, bg ui.Color, fadeH float32, showTop, showBottom, reduced bool) {
+	layout.VerticalEdgeFade(c, key, bg, fadeH, showTop, showBottom, reduced)
 }
 
 type heldKeyState struct {

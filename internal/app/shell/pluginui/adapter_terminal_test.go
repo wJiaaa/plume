@@ -6,10 +6,12 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -256,5 +258,86 @@ func TestExternalUIAdapterRailMetersMappingHiddenAndCap(t *testing.T) {
 
 	if items[1].PluginID != "com.anthropic.claude" || items[1].IconName != "claude" || !items[1].Disabled || items[1].Notice != "配额接口暂时超时" || items[1].OnRefresh == nil {
 		t.Fatalf("unexpected degraded claude rail meter: %+v", items[1])
+	}
+}
+
+func TestExternalUIAdapterPageSidebarContributor(t *testing.T) {
+	var gotOwner, gotGen, gotDocID, gotAction string
+	var gotRev uint64
+	surfaces := pluginsurface.NewState(func(owner, gen string, ev uischema.ActionEvent) error {
+		gotOwner, gotGen, gotDocID, gotRev, gotAction = owner, gen, ev.DocumentID, ev.Revision, ev.ActionID
+		return nil
+	})
+	catalog := []ExternalSlotEntry{
+		{
+			PluginID: "com.acme.ops", DisplayName: "Ops Console", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "console", Title: "Ops", Entry: "ui/index.html"},
+		},
+		{
+			PluginID: "com.acme.ops", DisplayName: "Ops Console", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "ops-sidebar", Title: "集群列表", Icon: "server", PageID: "console"},
+		},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Surfaces:  surfaces,
+		CatalogFn: func() []ExternalSlotEntry { return catalog },
+	})
+
+	pageID := "ext:com.acme.ops:console"
+	if !adapter.HasRailPageSidebar(pageID) {
+		t.Fatalf("expected HasRailPageSidebar(%q) to be true", pageID)
+	}
+	if adapter.HasRailPageSidebar("ext:com.acme.ops:other") {
+		t.Fatal("expected unrelated pageID to return false")
+	}
+
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+	testerEmpty := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			adapter.BuildRailPageSidebar(c, pal, locales.In("zh-Hans"), stateplugins.PageSidebarReq{
+				PageID: pageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
+			})
+		})
+	}, 248, 520)
+	testerEmpty.SetLocale("zh-Hans")
+	testerEmpty.Frame()
+	if !testerEmpty.HasText("集群列表") || !testerEmpty.HasText("等待插件推送侧栏内容…") {
+		t.Fatalf("未发布快照时应展示占位标题与提示，got=%v", testerEmpty.Texts())
+	}
+
+	surfaces.SetSurfaces([]pluginsurface.Surface{{
+		Owner: "com.acme.ops", OwnerName: "Ops Console", Generation: "g1", Revision: 4,
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotPageSidebar,
+			ID:            "ops-sidebar",
+			Title:         "生产节点",
+			Subtitle:      "2 台在线",
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeButton, ID: "connect-prod", Label: "连接 prod-01", Style: uischema.StylePrimary},
+				{Kind: uischema.NodeKV, Key: "region", Value: "ap-east-1"},
+			},
+		},
+	}})
+	testerLive := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			adapter.BuildRailPageSidebar(c, pal, locales.In("zh-Hans"), stateplugins.PageSidebarReq{
+				PageID: pageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
+			})
+		})
+	}, 248, 520)
+	testerLive.SetLocale("zh-Hans")
+	testerLive.Frame()
+	if !testerLive.HasText("生产节点") || !testerLive.HasText("连接 prod-01") || !testerLive.HasText("ap-east-1") {
+		t.Fatalf("发布 page_sidebar 后应渲染自定义节点，got=%v", testerLive.Texts())
+	}
+	if err := testerLive.Click("连接 prod-01"); err != nil {
+		t.Fatalf("点击 page_sidebar 按钮失败: %v", err)
+	}
+	testerLive.Frame()
+	if gotOwner != "com.acme.ops" || gotGen != "g1" || gotDocID != "ops-sidebar" || gotRev != 4 || gotAction != "connect-prod" {
+		t.Fatalf("unexpected page_sidebar action dispatch: owner=%q gen=%q doc=%q rev=%d act=%q",
+			gotOwner, gotGen, gotDocID, gotRev, gotAction)
 	}
 }

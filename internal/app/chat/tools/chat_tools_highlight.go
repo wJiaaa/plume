@@ -1,251 +1,36 @@
-// chat_tools_highlight.go 提供轻量 Shell 与 JSON 语法高亮分词器。
+// chat_tools_highlight.go 提供工具品牌徽章聚合渲染，并代理 Shell/JSON 高亮至 L2 codeview 分子包。
 package tools
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
-	"unicode"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/core/agent"
+	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/codeview"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// tokenizeShellSpans 对齐旧 Plume detail/tokens.ts tokenizeShell：对命令名、flag、字符串、变量、运算符和注释做词法着色。
 func tokenizeShellSpans(cmd, fontFamily string, size float32, ct *editor.Theme, p theme.Palette) []ui.Span {
-	colOf := func(kind editor.TokenKind, fallback ui.Color) ui.Color {
-		if ct != nil && ct.Tokens[kind].Color.A > 0 {
-			return ct.Tokens[kind].Color
-		}
-		return fallback
-	}
-	colCmd := colOf(editor.TokenFunction, p.Ink)
-	colFlag := colOf(editor.TokenProperty, p.InkMuted)
-	colStr := colOf(editor.TokenString, p.Ok)
-	colVar := colOf(editor.TokenVariable, p.Accent)
-	colOp := colOf(editor.TokenOperator, p.Violet)
-	colNum := colOf(editor.TokenNumber, p.Accent)
-	colCmt := colOf(editor.TokenComment, p.InkFaint)
-	colPlain := p.Ink
-
-	var out []ui.Span
-	emit := func(text string, col ui.Color) {
-		if text == "" {
-			return
-		}
-		out = append(out, ui.Span{Text: text, Font: fontFamily, Size: size, Color: col})
-	}
-
-	atCmdStart := true
-	n := len(cmd)
-	for i := 0; i < n; {
-		ch := cmd[i]
-		// 空白
-		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
-			j := i + 1
-			for j < n && (cmd[j] == ' ' || cmd[j] == '\t' || cmd[j] == '\r' || cmd[j] == '\n') {
-				if cmd[j] == '\n' {
-					atCmdStart = true
-				}
-				j++
-			}
-			if ch == '\n' {
-				atCmdStart = true
-			}
-			emit(cmd[i:j], colPlain)
-			i = j
-			continue
-		}
-		// 注释
-		if ch == '#' && (i == 0 || cmd[i-1] == ' ' || cmd[i-1] == '\t' || cmd[i-1] == '\n') {
-			j := i + 1
-			for j < n && cmd[j] != '\n' {
-				j++
-			}
-			emit(cmd[i:j], colCmt)
-			i = j
-			continue
-		}
-		// 字符串
-		if ch == '\'' || ch == '"' {
-			quote := ch
-			j := i + 1
-			for j < n {
-				if quote == '"' && cmd[j] == '\\' && j+1 < n {
-					j += 2
-					continue
-				}
-				if cmd[j] == quote {
-					j++
-					break
-				}
-				j++
-			}
-			emit(cmd[i:j], colStr)
-			atCmdStart = false
-			i = j
-			continue
-		}
-		// 运算符
-		if ch == '|' || ch == '&' || ch == ';' || ch == '>' || ch == '<' {
-			j := i + 1
-			if j < n && (cmd[j] == ch || (ch == '>' && cmd[j] == '&')) {
-				j++
-			}
-			emit(cmd[i:j], colOp)
-			if ch == '|' || ch == '&' || ch == ';' {
-				atCmdStart = true
-			}
-			i = j
-			continue
-		}
-		// 环境变量 $VAR / ${VAR}
-		if ch == '$' {
-			j := i + 1
-			if j < n && cmd[j] == '{' {
-				for j < n && cmd[j] != '}' {
-					j++
-				}
-				if j < n {
-					j++
-				}
-			} else {
-				for j < n && (cmd[j] == '_' || unicode.IsLetter(rune(cmd[j])) || unicode.IsDigit(rune(cmd[j]))) {
-					j++
-				}
-			}
-			emit(cmd[i:j], colVar)
-			atCmdStart = false
-			i = j
-			continue
-		}
-		// 常规词
-		j := i + 1
-		for j < n && !strings.ContainsRune(" \t\r\n|&;><'\"#", rune(cmd[j])) {
-			j++
-		}
-		word := cmd[i:j]
-		switch {
-		case atCmdStart && !agent.IsShellEnvAssign(word):
-			emit(word, colCmd)
-			atCmdStart = false
-		case strings.HasPrefix(word, "-"):
-			emit(word, colFlag)
-		case isAllDigits(word):
-			emit(word, colNum)
-		default:
-			emit(word, colPlain)
-			if !agent.IsShellEnvAssign(word) {
-				atCmdStart = false
-			}
-		}
-		i = j
-	}
-	return out
+	return codeview.TokenizeShell(cmd, fontFamily, size, ct, p)
 }
 
-func isAllDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-// tokenizeJSONSpans 对齐旧 Plume detail/tokens.ts tokenizeJson：对 JSON key/string/number/keyword/标点着色。
 func tokenizeJSONSpans(src, fontFamily string, size float32, ct *editor.Theme, p theme.Palette) []ui.Span {
-	colOf := func(kind editor.TokenKind, fallback ui.Color) ui.Color {
-		if ct != nil && ct.Tokens[kind].Color.A > 0 {
-			return ct.Tokens[kind].Color
-		}
-		return fallback
-	}
-	colKey := colOf(editor.TokenProperty, p.Accent)
-	colStr := colOf(editor.TokenString, p.Ok)
-	colNum := colOf(editor.TokenNumber, p.Accent)
-	colKw := colOf(editor.TokenKeyword, p.Violet)
-	colPunc := colOf(editor.TokenPunctuation, p.InkFaint)
+	return codeview.TokenizeJSON(src, fontFamily, size, ct, p)
+}
 
-	var out []ui.Span
-	emit := func(text string, col ui.Color) {
-		if text == "" {
-			return
-		}
-		out = append(out, ui.Span{Text: text, Font: fontFamily, Size: size, Color: col})
-	}
-	n := len(src)
-	for i := 0; i < n; {
-		ch := src[i]
-		if ch == '"' {
-			j := i + 1
-			for j < n {
-				if src[j] == '\\' && j+1 < n {
-					j += 2
-					continue
-				}
-				if src[j] == '"' {
-					j++
-					break
-				}
-				j++
-			}
-			k := j
-			for k < n && (src[k] == ' ' || src[k] == '\t') {
-				k++
-			}
-			if k < n && src[k] == ':' {
-				emit(src[i:j], colKey)
-			} else {
-				emit(src[i:j], colStr)
-			}
-			i = j
-			continue
-		}
-		if (ch >= '0' && ch <= '9') || (ch == '-' && i+1 < n && src[i+1] >= '0' && src[i+1] <= '9') {
-			j := i + 1
-			for j < n && strings.ContainsRune("0123456789.eE+-", rune(src[j])) {
-				j++
-			}
-			emit(src[i:j], colNum)
-			i = j
-			continue
-		}
-		if strings.HasPrefix(src[i:], "true") {
-			emit("true", colKw)
-			i += 4
-			continue
-		}
-		if strings.HasPrefix(src[i:], "false") {
-			emit("false", colKw)
-			i += 5
-			continue
-		}
-		if strings.HasPrefix(src[i:], "null") {
-			emit("null", colKw)
-			i += 4
-			continue
-		}
-		if strings.ContainsRune("{}[]:,", rune(ch)) {
-			emit(src[i:i+1], colPunc)
-			i++
-			continue
-		}
-		j := i + 1
-		for j < n && !strings.ContainsRune("\"{}[]:,-0123456789tfn", rune(src[j])) {
-			j++
-		}
-		emit(src[i:j], p.InkMuted)
-		i = j
-	}
-	return out
+func isWebToolName(name string) bool {
+	return name == "web_search" || name == "web_fetch"
 }
 
 // extractURLsFromText 从工具参数或返回结果中轻量扫描去重的 http(s) URL（上限 limit 条）。
@@ -295,13 +80,16 @@ func ToolCallColoredBadge(tc *state.ToolCallEntry) *icons.BrandBadge {
 		ExtractToolJSONString(raw, "query"),
 		tc.Summary,
 	}, " ")
-	if urls := extractURLsFromText(tc.Result, 1); len(urls) > 0 {
-		hint += " " + urls[0]
+	if isWebToolName(tc.Name) {
+		if urls := extractURLsFromText(tc.Result, 1); len(urls) > 0 {
+			hint += " " + urls[0]
+		}
 	}
 	return icons.ResolveColoredToolBadge(tc.Name, args.Path, args.Command, hint)
 }
 
 // CollectGroupBrandBadges 从整组工具调用提取去重的彩色官方品牌图标（具体品牌优先，最多返回 maxCount 枚）。
+// 仅对联网工具（web_search / web_fetch）解析返回正文中的 URL，避免读取本地代码文件里的 import URL 误挂网站图标。
 func CollectGroupBrandBadges(calls []*state.ToolCallEntry, maxCount int) []*icons.BrandBadge {
 	if maxCount <= 0 {
 		maxCount = 4
@@ -328,8 +116,10 @@ func CollectGroupBrandBadges(calls []*state.ToolCallEntry, maxCount int) []*icon
 		if u := ExtractToolJSONString(raw, "url"); u != "" {
 			push(icons.ResolveBrandBadgeForHost(u))
 		}
-		for _, u := range extractURLsFromText(tc.Result, 4) {
-			push(icons.ResolveBrandBadgeForHost(u))
+		if isWebToolName(tc.Name) {
+			for _, u := range extractURLsFromText(tc.Result, 4) {
+				push(icons.ResolveBrandBadgeForHost(u))
+			}
 		}
 		push(ToolCallColoredBadge(tc))
 	}
@@ -394,4 +184,127 @@ func countDistinctWebSources(calls []*state.ToolCallEntry) int {
 		}
 	}
 	return len(seen)
+}
+
+func codeviewLabelsForLocale(loc string) codeview.Labels {
+	m := locales.In(loc)
+	if strings.HasPrefix(strings.ToLower(loc), "en") {
+		return codeview.Labels{
+			Shell: "shell", JSON: "json", Result: "Result", Error: "Error",
+			Directory: "Directory", Matches: "Matches", Output: "Output",
+			Copy: m.CommonCopy(), Copied: m.CommonCopied(),
+			CopyCommand: m.ToolCopyCommand(), CopyOutput: m.ToolCopyOutput(),
+			ExpandAllFmt: "Show all (%d lines)", ExpandAllItemsFmt: "Show all (%d items)", Collapse: "Collapse",
+			LinesFmt: "%d lines", ItemsFmt: "%d items",
+			TruncatedNotice: m.ToolOutputTruncatedNotice(),
+		}
+	}
+	return codeview.Labels{
+		Shell: "shell", JSON: "json", Result: "运行结果", Error: "错误输出",
+		Directory: "目录列表", Matches: "匹配结果", Output: "输出结果",
+		Copy: m.CommonCopy(), Copied: m.CommonCopied(),
+		CopyCommand: m.ToolCopyCommand(), CopyOutput: m.ToolCopyOutput(),
+		ExpandAllFmt: "展开全部（共 %d 行）", ExpandAllItemsFmt: "展开全部（共 %d 项）", Collapse: "收起",
+		LinesFmt: "%d 行", ItemsFmt: "%d 项",
+		TruncatedNotice: m.ToolOutputTruncatedNotice(),
+	}
+}
+
+func isRedundantLSPathInput(toolName string, raw json.RawMessage) bool {
+	if toolName != "ls" || len(raw) == 0 {
+		return false
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || len(obj) == 0 {
+		return false
+	}
+	if len(obj) == 1 {
+		_, hasPath := obj["path"]
+		return hasPath
+	}
+	return false
+}
+
+func (a *view) runningElapsedText(c *ui.Context, m locales.Messages, tc *state.ToolCallEntry) string {
+	if tc.StartedAt.IsZero() {
+		return m.ToolWaitingOutput()
+	}
+	elapsed := max(time.Duration(0), c.Now().Sub(tc.StartedAt))
+	c.After(time.Second - elapsed%time.Second)
+	return m.ToolRunningElapsed(kit.FormatElapsed(elapsed))
+}
+
+func (a *view) emptyResultStatusText(sessionID string, m locales.Messages, tc *state.ToolCallEntry) string {
+	switch a.effectiveToolCallStatus(sessionID, tc) {
+	case "stopped":
+		return m.ToolStatusStopped()
+	case "denied":
+		return m.ToolStatusCanceled()
+	case "unanswered":
+		return "没人回答"
+	default:
+		return m.ToolNoOutput()
+	}
+}
+
+func (a *view) bgJobTerminalStatusNotice(sessionID string, tc *state.ToolCallEntry, p theme.Palette) (string, ui.Color) {
+	if tc == nil || !tc.Done {
+		return "", ui.Transparent
+	}
+	if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok {
+		switch snap.Status {
+		case bgjobs.StatusExited:
+			if snap.ExitCode != nil {
+				return fmt.Sprintf("在后台跑完了（退出码 %d）", *snap.ExitCode), p.Ok
+			}
+			return "在后台跑完了", p.Ok
+		case bgjobs.StatusFailed:
+			if snap.ExitCode != nil {
+				return fmt.Sprintf("在后台失败（退出码 %d）", *snap.ExitCode), p.Danger
+			}
+			return "在后台失败", p.Danger
+		case bgjobs.StatusStopped:
+			return "已停止", p.InkFaint
+		}
+	}
+	if tc.Name == "bash_output" || tc.Name == "bg_delivery" {
+		switch strings.ToLower(strings.TrimSpace(ExtractToolJSONString(tc.Details, "status"))) {
+		case "exited":
+			return "在后台跑完了", p.Ok
+		case "failed":
+			return "在后台失败", p.Danger
+		case "stopped":
+			return "已停止", p.InkFaint
+		}
+	}
+	return "", ui.Transparent
+}
+
+func (a *view) buildTailLiveThought(c *ui.Context, cp *state.ChatPane, groupKey string, liveThink *state.ChatMessage, p theme.Palette, reduced bool) {
+	var elapsed time.Duration
+	if !liveThink.ThinkingStartedAt.IsZero() {
+		elapsed = max(time.Duration(0), c.Now().Sub(liveThink.ThinkingStartedAt))
+		c.After(250 * time.Millisecond)
+	}
+	word := kit.LiveThinkingWord(elapsed)
+	ui.Box(c).Size(2, 2).Radius(1).Background(p.InkFaint.Alpha(0.45)).Shrink(0)
+	anim.PlumeRollText(c, paneScopedKey(cp, "grp-think-"+groupKey), word, word, 12.5, p.InkFaint, p.Ink, true, reduced)
+	if elapsed >= time.Second {
+		ui.Text(c, kit.FormatElapsed(elapsed)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+	}
+}
+
+func (a *view) buildInlineGroupThought(c *ui.Context, view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, m *state.ChatMessage, live bool, p theme.Palette) {
+	box := ui.Box(paneKey(cp, c, fmt.Sprintf("tthink-%s-%d-%d", groupKey, idx, m.Id))).FillWidth().Padding(4, 10)
+	if idx > 0 {
+		box.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+	}
+	box.Children(func() {
+		if a.host.BuildThinkingBlock != nil {
+			prev := a.Overlays.RenderPane
+			a.Overlays.RenderPane = cp
+			a.host.BuildThinkingBlock(c, view, m, live, p)
+			a.Overlays.RenderPane = prev
+		}
+	})
 }

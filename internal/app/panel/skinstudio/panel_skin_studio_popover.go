@@ -33,7 +33,7 @@ func (a *view) hasQuickPopoverBlocker() bool {
 	}
 	return a.Settings.SettingsOpen || a.Overlays.CmdKOpen || a.Overlays.Lightbox != nil ||
 		a.Overlays.NotifyMenuOpen || a.SessionList.Menu != nil ||
-		a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.PickerOpen || a.SessionList.Shortcuts.ContextMenu != nil ||
+		a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() ||
 		a.Overlays.PermMenuOpen || a.Overlays.ModelMenuOpen ||
 		a.Overlays.ThinkingMenuOpen || a.Overlays.ContextMenuOpen || a.Panels.PanelAddMenuOpen
 }

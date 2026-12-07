@@ -241,6 +241,29 @@ func ComputeDropTargetIndex(ids []string, rects map[string]ui.Rect, keyPrefix st
 	return target
 }
 
+// ComputeHorizontalDropTargetIndex 根据拖拽指针横坐标与各槽位包围盒计算横向重排目标下标。
+func ComputeHorizontalDropTargetIndex(ids []string, rects map[string]ui.Rect, keyPrefix string, from int, pointerX float32) int {
+	target := from
+	for idx, id := range ids {
+		r, ok := rects[keyPrefix+id]
+		if !ok || r.W <= 0 {
+			continue
+		}
+		mid := r.X + r.W/2
+		if pointerX < mid {
+			if idx < from {
+				return idx
+			}
+			if idx > from {
+				return idx - 1
+			}
+			return from
+		}
+		target = idx
+	}
+	return target
+}
+
 // FreshWindow 定义消息流与输入框入场动画的新鲜度窗口。
 const FreshWindow = 400 * time.Millisecond
 

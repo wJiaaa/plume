@@ -10,6 +10,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -43,6 +44,12 @@ func (st *State) BuildSlot(c *ui.Context, p Palette, slot uischema.SlotKind) boo
 		ui.Column(c.Key("pslot-" + string(slot))).FillWidth().Gap(theme.Space6).Children(func() {
 			for _, s := range items {
 				st.buildBannerSurface(c, p, s)
+			}
+		})
+	case uischema.SlotPageSidebar:
+		ui.Column(c.Key("pslot-" + string(slot))).FillWidth().Gap(theme.Space10).Children(func() {
+			for _, s := range items {
+				st.BuildPageSidebar(c, p, "", s)
 			}
 		})
 	default:
@@ -270,6 +277,73 @@ func (st *State) buildBannerSurface(c *ui.Context, p Palette, s Surface) {
 			ui.Text(c, sub).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
 		}
 		st.buildNodes(c, p, keyPrefix, s, doc.Nodes, false)
+		st.buildValidationSummary(c, p, s)
+	})
+}
+
+// BuildPageSidebarPane 在宿主左侧主侧栏主体区内提供原生滚动容器并渲染目标插件的 page_sidebar 文档；
+// 当插件尚未推送文档时调用 fallback 展示极简占位，保持外置毛玻璃侧栏与窄窗抽屉滚动态隔离。
+func (st *State) BuildPageSidebarPane(c *ui.Context, p Palette, scrollKey, keyPrefix, owner, slotID string, reduced bool, fallback func()) {
+	if c == nil {
+		return
+	}
+	host := ui.Column(c.Key(scrollKey + "-host")).Grow(1).MinHeight(0).FillWidth()
+	scroll := ui.Local(host, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	host.Children(func() {
+		layout.NativeScroll(c, p, scrollKey, scroll, layout.NativeScrollOptions{
+			Reduced:     reduced,
+			TopInset:    4,
+			BottomInset: 4,
+		}, func() {
+			ui.Column(c).FillWidth().Padding(8, 10, 8, 10).Gap(theme.Space8).Children(func() {
+				if st != nil {
+					if surf, found := st.PageSidebarSurface(owner, slotID); found {
+						st.BuildPageSidebar(c, p, keyPrefix, surf)
+						return
+					}
+				}
+				if fallback != nil {
+					fallback()
+				}
+			})
+		})
+	})
+}
+
+// BuildPageSidebar 以与 Plume 左侧主侧栏一致的极简无框通透风格渲染独立页插件自定义的 page_sidebar 文档。
+func (st *State) BuildPageSidebar(c *ui.Context, p Palette, keyPrefix string, s Surface) {
+	doc := s.Document
+	kp := keyPrefix + surfaceKeyPrefix(s)
+	col := ui.Column(c.Key(kp + "-sidebar")).FillWidth().Gap(theme.Space8)
+	if doc.Disabled {
+		col.Opacity(0.55)
+	}
+	if tip := strings.TrimSpace(doc.Tooltip); tip != "" {
+		col.Tooltip(tip)
+	}
+	col.Children(func() {
+		title := strings.TrimSpace(doc.Title)
+		badge := strings.TrimSpace(doc.Badge)
+		if title != "" || badge != "" {
+			ui.Row(c.Key(kp+"-hd")).FillWidth().Height(24).Padding(0, 4).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				if title != "" {
+					ui.Text(c, title).FontSize(13).FontWeight(theme.WeightMedium).
+						TextColor(p.InkMuted).Grow(1).MinWidth(0).SingleLine()
+				}
+				if badge != "" {
+					display.Badge(c, p, display.BadgeSpec{
+						Key:      kp + "-badge",
+						Text:     badge,
+						Tone:     display.BadgeNeutral,
+						FontSize: theme.FontMicro,
+					})
+				}
+			})
+		}
+		if sub := strings.TrimSpace(doc.Subtitle); sub != "" {
+			ui.Text(c, sub).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkFaint).Padding(0, 4)
+		}
+		st.buildNodes(c, p, kp, s, doc.Nodes, false)
 		st.buildValidationSummary(c, p, s)
 	})
 }

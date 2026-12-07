@@ -1,4 +1,4 @@
-// chat_tools_detail.go 渲染工具调用展开详情、路径头、命令代码框、JSON 框与输出滚动区。
+// chat_tools_detail.go 渲染工具调用展开详情、路径顶栏、一体化命令执行卡、只读代码/Diff 预览与输出卡。
 package tools
 
 import (
@@ -14,213 +14,278 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/codeview"
 	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) buildToolCallDetail(c *ui.Context, sessionID, itemKey string, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
 	m := locales.In(c.Locale())
 	rawInput := tc.EffectiveInput()
+	codeTheme := chatmd.ReplyMarkdownTheme(a.App, p).CodeColors
+	codeFont := a.ResolvedCodeFont()
+	codeSize := max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)
+	reduced := a.ReduceMotion(c)
+	lb := codeviewLabelsForLocale(c.Locale())
+	const maxOutputRunes = 20000
+
 	ui.Column(c.Key(itemKey + "-detail")).FillWidth().Gap(6).Children(func() {
-		// 1. edit / write 带前后文本：路径行 + 内嵌 DiffView（DiffBars 左缘色条 + 词级差异）。
+		// 1. edit / write 带前后文本：一体化路径顶栏 + 内嵌 DiffView + 溢出上下虚化边界。
 		if tc.DiffPath != "" && (tc.DiffOld != "" || tc.DiffNew != "") {
-			if tc.DiffState == nil {
-				tc.DiffState, tc.DiffFits, tc.DiffTruncated = buildInlineDiffStateWithClamp(tc.DiffPath, tc.DiffOld, tc.DiffNew)
-			}
-			diffPath := tc.DiffPath
-			a.buildToolPathHeader(c, itemKey+"-diffpath", kit.RelativeDisplayPath(cwd, diffPath), diffPath, p)
-			tc.DiffState.Indicators = a.Prefs.DiffIndicators()
-			tc.DiffState.Theme = chatmd.PlumeEditorTheme(a.App, p, p.Shell)
-			tc.DiffState.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)}
-			tc.DiffState.LineHeight = a.Prefs.CodeLineHeightValue()
-			box := ui.Box(c.Key(itemKey+"-diffbox")).FillWidth().Radius(p.RBtn).Border(1, p.LineSoft).Background(tc.DiffState.Theme.Background).Clip()
-			if !tc.DiffFits {
-				box.Height(260)
-				diffState := tc.DiffState
-				kit.GuardNestedEditorScroll(c, box, diffState.ScrollY)
-			}
-			box.Children(func() {
-				dv := editor.DiffView(c.Key(itemKey+"-diff"), tc.DiffState).FillWidth()
-				if !tc.DiffFits {
-					dv.FillHeight()
-				}
-			})
-			if tc.DiffTruncated > 0 {
-				ui.Text(c, m.ToolDiffTruncatedNotice(tc.DiffTruncated)).
-					FontSize(11.5).TextColor(p.InkFaint)
-			}
+			a.buildToolDiffCard(c, itemKey, tc, cwd, codeFont, codeSize, reduced, p)
 			return
 		}
 
-		// 2. read 工具：路径头 + 语法高亮只读 editor.View（带独立行号栏，复制不粘行号）。
-		if tc.Name == "read" {
-			fp := tc.EnsureParsedArgs().Path
-			resolved := fp
-			if resolved != "" && !filepath.IsAbs(resolved) && cwd != "" {
-				resolved = filepath.Join(cwd, resolved)
-			}
-			if resolved != "" {
-				a.buildToolPathHeader(c, itemKey+"-readpath", kit.RelativeDisplayPath(cwd, resolved), resolved, p)
-			}
-			if tc.Done && !tc.IsError && tc.Result != "" {
-				if !tc.ReadEdParsed {
-					tc.ReadEdParsed = true
-					if code, _, note, ok := ParseReadToolOutput(tc.Result); ok {
-						buf := editor.NewBuffer(code)
-						if lang := editor.LanguageFor(filepath.Base(resolved)); lang != nil {
-							buf.SetLanguage(lang)
-						}
-						visualRows := 0
-						for _, line := range strings.Split(code, "\n") {
-							visualRows += max(1, (len(line)+71)/72)
-						}
-						fit := visualRows <= 18
-						tc.ReadEdFits = fit
-						tc.ReadEdTailNote = note
-						tc.ReadEdState = &editor.State{
-							Buffer:          buf,
-							ReadOnly:        true,
-							SoftWrap:        true,
-							LineNumbers:     editor.LineNumbersOn,
-							NoFolding:       true,
-							NoActiveLine:    true,
-							NoScrollPastEnd: true,
-							FitContent:      fit,
-						}
-					}
-				}
-				if tc.ReadEdState != nil {
-					tc.ReadEdState.Theme = chatmd.PlumeEditorTheme(a.App, p, p.Shell)
-					tc.ReadEdState.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)}
-					tc.ReadEdState.LineHeight = a.Prefs.CodeLineHeightValue()
-					edBox := ui.Box(c.Key(itemKey+"-readbox")).FillWidth().Radius(p.RBtn).Border(1, p.LineSoft).Background(tc.ReadEdState.Theme.Background).Clip()
-					if !tc.ReadEdFits {
-						edBox.Height(260)
-						readEdState := tc.ReadEdState
-						kit.GuardNestedEditorScroll(c, edBox, readEdState.ScrollY)
-					}
-					edBox.Children(func() {
-						ev := editor.View(c.Key(itemKey+"-readview"), tc.ReadEdState).FillWidth()
-						if !tc.ReadEdFits {
-							ev.FillHeight()
-						}
-					})
-					if tc.ReadEdTailNote != "" {
-						ui.Text(c, tc.ReadEdTailNote).FontSize(12).TextColor(p.InkFaint)
-					}
-					return
-				}
-			}
+		// 2. read 工具：一体化路径顶栏（含复制源码）+ 语法高亮只读 editor.View + 溢出上下虚化边界。
+		if tc.Name == "read" && a.tryBuildToolReadCard(c, itemKey, tc, cwd, codeFont, codeSize, reduced, p) {
+			return
 		}
 
-		// 3. bash / monitor 命令框与专属结构化详情（协作工具、定时唤醒与后台任务终态）。
+		// 3. bash / monitor：命令与结果合为一体化圆角细框执行卡片（对标 Arc 执行详情卡）。
 		if tc.Name == "bash" || tc.Name == "monitor" {
 			cmd := tc.EnsureParsedArgs().Command
 			if cmd == "" {
 				cmd = ExtractToolJSONString(rawInput, "command")
 			}
-			if cmd != "" {
-				a.buildCommandCodeBox(c, itemKey+"-cmd", cmd, &tc.CopiedUntil, false, p)
+			bgNotice, bgNoticeCol := a.bgJobTerminalStatusNotice(sessionID, tc, p)
+			spec := codeview.ExecCardSpec{
+				Key:            itemKey + "-exec",
+				Command:        cmd,
+				IsError:        tc.IsRealFailure(),
+				Running:        !tc.Done,
+				NoticeText:     bgNotice,
+				NoticeColor:    bgNoticeCol,
+				MaxRunes:       maxOutputRunes,
+				FontFamily:     codeFont,
+				FontSize:       codeSize,
+				CodeTheme:      codeTheme,
+				CmdCopiedUntil: &tc.CopiedUntil,
+				OutCopiedUntil: &tc.OutCopiedUntil,
+				Reduced:        reduced,
+				Labels:         lb,
 			}
-		} else if a.buildSpecializedToolMetaRows(c, sessionID, itemKey, tc, p) {
+			if !tc.Done {
+				if tc.LiveOutput != "" {
+					spec.Output = tc.LiveOutput
+					spec.HasOutput = true
+				}
+				spec.StatusText = a.runningElapsedText(c, m, tc)
+				spec.StatusColor = p.InkFaint
+			} else if tc.Result != "" {
+				spec.Output = tc.Result
+				spec.HasOutput = true
+			} else {
+				spec.StatusText = a.emptyResultStatusText(sessionID, m, tc)
+				spec.StatusColor = p.InkFaint
+			}
+			codeview.ExecCard(c, p, spec)
+			return
+		}
+
+		// 4. 专属结构化详情（协作工具、定时唤醒与插件规则）或通用 JSON 参数框。
+		// ls 若仅传了已在行标题展示的 path，跳过冗余 JSON 参数卡，直接呈现干净的目录列表卡片。
+		if a.buildSpecializedToolMetaRows(c, sessionID, itemKey, tc, p) {
 			// 已渲染结构化详情，跳过冗余裸 JSON 框。
-		} else if tc.Name != "read" && tc.Name != "bg_delivery" && len(rawInput) > 0 && string(bytes.TrimSpace(rawInput)) != "{}" {
-			// 4. 通用工具（ls / glob / grep 等）：展示带 JSON 词法着色的参数框（对齐 JsonBox）。
+		} else if tc.Name != "read" && tc.Name != "bg_delivery" && !isRedundantLSPathInput(tc.Name, rawInput) && len(rawInput) > 0 && string(bytes.TrimSpace(rawInput)) != "{}" {
 			a.buildJSONCodeBox(c, itemKey+"-args", rawInput, false, p)
 		}
 		if bgStatusText, bgStatusCol := a.bgJobTerminalStatusNotice(sessionID, tc, p); bgStatusText != "" {
 			ui.Text(c, bgStatusText).FontSize(12).FontWeight(500).TextColor(bgStatusCol)
 		}
 
-		// 5. 输出区：运行中展示实时流式输出 + 计时；完成后展示带悬停复制键的输出框（上限 20,000 字）。
-		const maxOutputRunes = 20000
+		// 5. 通用工具输出区：包裹在带细框、顶栏复制、格式化高亮与上下虚化边界的 OutputCard 内。
 		if !tc.Done {
 			if tc.LiveOutput != "" {
-				a.buildToolOutputBox(c, itemKey+"-liveout", tc.LiveOutput, false, &tc.OutCopiedUntil, maxOutputRunes, p)
+				codeview.OutputCard(c, p, codeview.OutputCardSpec{
+					Key:         itemKey + "-liveout",
+					Raw:         tc.LiveOutput,
+					ToolHint:    tc.Name,
+					MaxRunes:    maxOutputRunes,
+					FontFamily:  codeFont,
+					FontSize:    codeSize,
+					CodeTheme:   codeTheme,
+					CopiedUntil: &tc.OutCopiedUntil,
+					Reduced:     reduced,
+					Labels:      lb,
+				})
 			}
-			elapsedText := m.ToolWaitingOutput()
-			if !tc.StartedAt.IsZero() {
-				elapsed := max(time.Duration(0), c.Now().Sub(tc.StartedAt))
-				c.After(time.Second - elapsed%time.Second)
-				elapsedText = m.ToolRunningElapsed(kit.FormatElapsed(elapsed))
-			}
-			ui.Text(c, elapsedText).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum")
+			ui.Text(c, a.runningElapsedText(c, m, tc)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum")
 			return
 		}
 		if tc.Result != "" {
-			a.buildToolOutputBox(c, itemKey+"-out", tc.Result, tc.IsRealFailure(), &tc.OutCopiedUntil, maxOutputRunes, p)
+			codeview.OutputCard(c, p, codeview.OutputCardSpec{
+				Key:         itemKey + "-out",
+				Raw:         tc.Result,
+				ToolHint:    tc.Name,
+				IsError:     tc.IsRealFailure(),
+				MaxRunes:    maxOutputRunes,
+				FontFamily:  codeFont,
+				FontSize:    codeSize,
+				CodeTheme:   codeTheme,
+				CopiedUntil: &tc.OutCopiedUntil,
+				Reduced:     reduced,
+				Labels:      lb,
+			})
 			return
 		}
-		switch a.effectiveToolCallStatus(sessionID, tc) {
-		case "stopped":
-			ui.Text(c, m.ToolStatusStopped()).FontSize(12).TextColor(p.InkFaint)
-		case "denied":
-			ui.Text(c, m.ToolStatusCanceled()).FontSize(12).TextColor(p.InkFaint)
-		case "unanswered":
-			ui.Text(c, "没人回答").FontSize(12).TextColor(p.InkFaint)
-		default:
-			ui.Text(c, m.ToolNoOutput()).FontSize(12).TextColor(p.InkFaint)
-		}
+		ui.Text(c, a.emptyResultStatusText(sessionID, m, tc)).FontSize(12).TextColor(p.InkFaint)
 	})
 }
 
-func (a *view) buildToolOutputBox(c *ui.Context, key, raw string, isErr bool, copiedUntil *time.Time, maxRunes int, p theme.Palette) {
+func (a *view) buildToolDiffCard(c *ui.Context, itemKey string, tc *state.ToolCallEntry, cwd, codeFont string, codeSize float32, reduced bool, p theme.Palette) {
 	m := locales.In(c.Locale())
-	out := raw
-	if r := []rune(out); len(r) > maxRunes {
-		out = string(r[:maxRunes]) + "\n" + m.ToolOutputTruncatedNotice()
+	if tc.DiffState == nil {
+		tc.DiffState, tc.DiffFits, tc.DiffTruncated = buildInlineDiffStateWithClamp(tc.DiffPath, tc.DiffOld, tc.DiffNew)
 	}
-	col := p.Ink
-	if isErr {
-		col = p.Danger
-	}
-	copied := copiedUntil != nil && c.Now().Before(*copiedUntil)
-	if copied {
-		c.After(copiedUntil.Sub(c.Now()))
-	}
-	// 对齐旧 Plume ToolBody.tsx Output：输出区无背景色、无外框，直接以等宽文本呈现。
-	wrap := ui.Box(c.Key(key + "-wrap")).FillWidth()
-	hovered := wrap.Hovered()
-	wrap.Children(func() {
-		anim.NativeScroll(c, p, key+"-scroll", nil, anim.NativeScrollOptions{
-			MaxHeight:   300,
-			GuardNested: true,
-			Reduced:     a.ReduceMotion(c),
-			TopInset:    2,
-			BottomInset: 2,
-		}, func() {
-			// 右侧为滚动条轨道（10px）与悬停复制按钮（22px，Right(15)）留出余量，避免互相遮挡。
-			ui.Box(c).FillWidth().Padding(2, 40, 2, 2).Children(func() {
-				ui.Text(c, out).Font(a.ResolvedCodeFont()).FontSize(max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)).
-					LineHeight(1.5).TextColor(col).Selectable()
-			})
+	surface := codeview.CardSurface(p, nil)
+	tc.DiffState.Indicators = a.Prefs.DiffIndicators()
+	tc.DiffState.Theme = chatmd.PlumeEditorTheme(a.App, p, surface)
+	tc.DiffState.Font = ui.Font{Family: codeFont, Size: codeSize}
+	tc.DiffState.LineHeight = a.Prefs.CodeLineHeightValue()
+	bg := tc.DiffState.Theme.Background
+
+	card := ui.Column(c.Key(itemKey+"-diffcard")).FillWidth().Radius(p.RBtn).
+		Border(1, codeview.CardBorder(p)).Background(bg).Clip()
+	card.Children(func() {
+		a.buildToolCardFileHeader(c, itemKey+"-diffhdr", kit.RelativeDisplayPath(cwd, tc.DiffPath), tc.DiffPath, tc.DiffNew, &tc.OutCopiedUntil, bg, p)
+		ui.Box(c).FillWidth().Height(1).Background(codeview.SectionDivider(p))
+		box := ui.Box(c.Key(itemKey + "-diffbox")).FillWidth().Background(bg).Clip()
+		box.Children(func() {
+			editor.DiffView(c.Key(itemKey+"-diff"), tc.DiffState).FillWidth()
 		})
-		if hovered || copied {
-			btn, _ := kit.CopyIconButton(c, p, kit.CopyButtonSpec{
+	})
+	if tc.DiffTruncated > 0 {
+		ui.Text(c, m.ToolDiffTruncatedNotice(tc.DiffTruncated)).FontSize(11.5).TextColor(p.InkFaint)
+	}
+}
+
+func (a *view) tryBuildToolReadCard(c *ui.Context, itemKey string, tc *state.ToolCallEntry, cwd, codeFont string, codeSize float32, reduced bool, p theme.Palette) bool {
+	fp := tc.EnsureParsedArgs().Path
+	resolved := fp
+	if resolved != "" && !filepath.IsAbs(resolved) && cwd != "" {
+		resolved = filepath.Join(cwd, resolved)
+	}
+	if !tc.Done || tc.IsError || tc.Result == "" {
+		if resolved != "" {
+			a.buildToolPathHeader(c, itemKey+"-readpath", kit.RelativeDisplayPath(cwd, resolved), resolved, p)
+		}
+		return false
+	}
+	if !tc.ReadEdParsed {
+		tc.ReadEdParsed = true
+		if code, _, note, ok := ParseReadToolOutput(tc.Result); ok {
+			buf := editor.NewBuffer(code)
+			if lang := editor.LanguageFor(filepath.Base(resolved)); lang != nil {
+				buf.SetLanguage(lang)
+			}
+			tc.ReadEdFits = true
+			tc.ReadEdTailNote = note
+			tc.ReadEdState = &editor.State{
+				Buffer:          buf,
+				ReadOnly:        true,
+				SoftWrap:        true,
+				LineNumbers:     editor.LineNumbersOn,
+				NoFolding:       true,
+				NoActiveLine:    true,
+				NoScrollPastEnd: true,
+				FitContent:      true,
+			}
+		}
+	}
+	if tc.ReadEdState == nil {
+		if resolved != "" {
+			a.buildToolPathHeader(c, itemKey+"-readpath", kit.RelativeDisplayPath(cwd, resolved), resolved, p)
+		}
+		return false
+	}
+	surface := codeview.CardSurface(p, nil)
+	tc.ReadEdState.Theme = chatmd.PlumeEditorTheme(a.App, p, surface)
+	tc.ReadEdState.Font = ui.Font{Family: codeFont, Size: codeSize}
+	tc.ReadEdState.LineHeight = a.Prefs.CodeLineHeightValue()
+	bg := tc.ReadEdState.Theme.Background
+
+	const readPreviewLines = 16
+	totalLines := tc.ReadEdState.Buffer.LineCount()
+	canFold := totalLines > readPreviewLines
+	card := ui.Column(c.Key(itemKey+"-readcard")).FillWidth().Radius(p.RBtn).
+		Border(1, codeview.CardBorder(p)).Background(bg).Clip()
+	readExpanded := ui.Local(card, "read-expanded", func() bool { return false })
+	var previewState *editor.State
+	if canFold && !*readExpanded {
+		previewState = *ui.Local(card, "read-preview-ed", func() *editor.State {
+			lines := strings.SplitN(tc.ReadEdState.Buffer.String(), "\n", readPreviewLines+1)
+			buf := editor.NewBuffer(strings.Join(lines[:min(readPreviewLines, len(lines))], "\n"))
+			if lang := editor.LanguageFor(filepath.Base(resolved)); lang != nil {
+				buf.SetLanguage(lang)
+			}
+			return &editor.State{
+				Buffer: buf, ReadOnly: true, SoftWrap: true, LineNumbers: editor.LineNumbersOn,
+				NoFolding: true, NoActiveLine: true, NoScrollPastEnd: true, FitContent: true,
+			}
+		})
+		previewState.Theme = tc.ReadEdState.Theme
+		previewState.Font = tc.ReadEdState.Font
+		previewState.LineHeight = tc.ReadEdState.LineHeight
+	}
+	card.Children(func() {
+		if resolved != "" {
+			a.buildToolCardFileHeader(c, itemKey+"-readhdr", kit.RelativeDisplayPath(cwd, resolved), resolved, tc.ReadEdState.Buffer.String(), &tc.OutCopiedUntil, bg, p)
+			ui.Box(c).FillWidth().Height(1).Background(codeview.SectionDivider(p))
+		}
+		edBox := ui.Box(c.Key(itemKey + "-readbox")).FillWidth().Background(bg).Clip()
+		edBox.Children(func() {
+			if previewState != nil {
+				editor.View(c.Key(itemKey+"-readview-preview"), previewState).FillWidth()
+			} else {
+				editor.View(c.Key(itemKey+"-readview"), tc.ReadEdState).FillWidth()
+			}
+		})
+		if canFold {
+			lb := codeviewLabelsForLocale(c.Locale())
+			toggleLabel := fmt.Sprintf(lb.ExpandAllFmt, totalLines)
+			if *readExpanded {
+				toggleLabel = lb.Collapse
+			}
+			codeview.BuildExpandToggleBar(c, p, itemKey+"-read-toggle", toggleLabel, *readExpanded, true, reduced, func() {
+				*readExpanded = !*readExpanded
+			})
+		}
+	})
+	if tc.ReadEdTailNote != "" {
+		ui.Text(c, tc.ReadEdTailNote).FontSize(12).TextColor(p.InkFaint)
+	}
+	return true
+}
+
+func (a *view) buildToolCardFileHeader(c *ui.Context, key, shownPath, openPath, copyText string, copiedUntil *time.Time, _ ui.Color, p theme.Palette) {
+	m := locales.In(c.Locale())
+	ui.Row(c.Key(key)).FillWidth().Height(30).Padding(0, 6, 0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+		a.buildToolPathHeader(c, key+"-path", shownPath, openPath, p)
+		ui.Spacer(c)
+		if copyText != "" {
+			kit.CopyPillButton(c, p, kit.CopyPillSpec{
 				Key:      key + "-copy",
 				Label:    m.ToolCopyOutput(),
-				Text:     raw,
+				Text:     copyText,
 				Until:    copiedUntil,
-				Size:     22,
+				Height:   22,
+				FontSize: 11.5,
 				IconSize: 12,
 				Radius:   p.RSM,
 			})
-			btn.Absolute().Top(2).Right(15)
 		}
 	})
 }
 
 func (a *view) buildToolPathHeader(c *ui.Context, key, shownPath, openPath string, p theme.Palette) {
 	m := locales.In(c.Locale())
-	btn := ui.ButtonBase(c.Key(key)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(22).Padding(0, 4).
-		Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ToolOpenFileLabel(shownPath)).Tooltip(m.ToolOpenInPreviewTooltip())
+	btn := ui.ButtonBase(c.Key(key)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(22).Padding(0, 5).
+		Radius(p.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ToolOpenFileLabel(shownPath)).Tooltip(m.ToolOpenInPreviewTooltip()).Shrink(1).MinWidth(0)
 	p.Hover(btn)
-	fg := p.InkFaint
+	fg := p.InkMuted
 	if btn.Hovered() {
-		btn.Background(p.CardHover)
+		btn.Background(p.Ink.Alpha(theme.Lerp(0.06, 0.10, p.DarkMix)))
 		fg = p.Ink
 	}
 	btn.Children(func() {
@@ -230,66 +295,37 @@ func (a *view) buildToolPathHeader(c *ui.Context, key, shownPath, openPath strin
 }
 
 func (a *view) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *time.Time, softFill bool, p theme.Palette) {
-	m := locales.In(c.Locale())
-	// 右侧常驻留出复制按钮的位置：按钮悬停才出现，若参与排版会挤窄命令文字、让折行来回跳。
-	box := ui.Row(c.Key(key)).FillWidth().Gap(6).Radius(p.RBtn).AlignItems(ui.Start)
-	if softFill {
-		box.Padding(7, 30, 7, 10).Background(p.Card)
-	} else {
-		box.Padding(6, 32, 6, 10).Border(1, p.LineSoft)
-	}
-	copied := copiedUntil != nil && c.Now().Before(*copiedUntil)
-	if copied {
-		c.After(copiedUntil.Sub(c.Now()))
-	}
-	codeFont := a.ResolvedCodeFont()
-	codeSize := max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)
-	spans := tokenizeShellSpans(cmd, codeFont, codeSize, chatmd.ReplyMarkdownTheme(a.App, p).CodeColors, p)
-	box.Children(func() {
-		ui.Text(c, "$").Font(codeFont).FontSize(codeSize).LineHeight(1.45).TextColor(p.InkFaint).Shrink(0)
-		ui.RichText(c, spans...).LineHeight(1.45).Selectable().Grow(1).MinWidth(0)
-		if box.Hovered() || copied {
-			btn, _ := kit.CopyIconButton(c, p, kit.CopyButtonSpec{
-				Key:      key + "-copy",
-				Label:    m.ToolCopyCommand(),
-				Text:     cmd,
-				Until:    copiedUntil,
-				Size:     22,
-				IconSize: 12,
-				Radius:   p.RSM,
-			})
-			btn.Absolute().Top(5).Right(5)
-		}
+	codeview.CodeBox(c, p, codeview.CodeBoxSpec{
+		Key:         key,
+		Raw:         cmd,
+		IsShell:     true,
+		SoftFill:    softFill,
+		FontFamily:  a.ResolvedCodeFont(),
+		FontSize:    max(float32(11.5), a.Prefs.CodeFontSizeValue()-1),
+		CodeTheme:   chatmd.ReplyMarkdownTheme(a.App, p).CodeColors,
+		CopiedUntil: copiedUntil,
+		Reduced:     a.ReduceMotion(c),
+		Labels:      codeviewLabelsForLocale(c.Locale()),
 	})
 }
 
 func (a *view) buildJSONCodeBox(c *ui.Context, key string, raw json.RawMessage, softFill bool, p theme.Palette) {
-	var pretty bytes.Buffer
 	src := strings.TrimSpace(string(raw))
-	if json.Indent(&pretty, raw, "", "  ") == nil {
-		src = pretty.String()
-	}
 	if src == "" || src == "{}" {
 		return
 	}
-	codeSize := max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)
-	spans := tokenizeJSONSpans(src, a.ResolvedCodeFont(), codeSize, chatmd.ReplyMarkdownTheme(a.App, p).CodeColors, p)
-	sc := anim.NativeScroll(c, p, key, nil, anim.NativeScrollOptions{
-		MaxHeight:   160,
-		GuardNested: true,
-		Reduced:     a.ReduceMotion(c),
-		TopInset:    2,
-		BottomInset: 2,
-	}, func() {
-		ui.Box(c).FillWidth().Padding(7, 10).Children(func() {
-			ui.RichText(c, spans...).LineHeight(1.45).Selectable()
-		})
-	}).Radius(p.RBtn)
-	if softFill {
-		sc.Background(p.Card)
-	} else {
-		sc.Border(1, p.LineSoft)
-	}
+	codeview.CodeBox(c, p, codeview.CodeBoxSpec{
+		Key:        key,
+		Raw:        src,
+		IsJSON:     true,
+		SoftFill:   softFill,
+		MaxHeight:  160,
+		FontFamily: a.ResolvedCodeFont(),
+		FontSize:   max(float32(11.5), a.Prefs.CodeFontSizeValue()-1),
+		CodeTheme:  chatmd.ReplyMarkdownTheme(a.App, p).CodeColors,
+		Reduced:    a.ReduceMotion(c),
+		Labels:     codeviewLabelsForLocale(c.Locale()),
+	})
 }
 
 // buildSpecializedToolMetaRows 为协作工具、定时唤醒工具与外部插件 ToolLineRule 渲染可读的结构化键值对详情。
@@ -356,37 +392,4 @@ func (a *view) buildSpecializedToolMetaRows(c *ui.Context, sessionID, itemKey st
 	}
 	a.renderToolMetaKVCard(c, itemKey, rows, p)
 	return true
-}
-
-func (a *view) bgJobTerminalStatusNotice(sessionID string, tc *state.ToolCallEntry, p theme.Palette) (string, ui.Color) {
-	if tc == nil || !tc.Done {
-		return "", ui.Transparent
-	}
-	if snap, ok := a.bgJobSnapshotForCall(sessionID, tc); ok {
-		switch snap.Status {
-		case bgjobs.StatusExited:
-			if snap.ExitCode != nil {
-				return fmt.Sprintf("在后台跑完了（退出码 %d）", *snap.ExitCode), p.Ok
-			}
-			return "在后台跑完了", p.Ok
-		case bgjobs.StatusFailed:
-			if snap.ExitCode != nil {
-				return fmt.Sprintf("在后台失败（退出码 %d）", *snap.ExitCode), p.Danger
-			}
-			return "在后台失败", p.Danger
-		case bgjobs.StatusStopped:
-			return "已停止", p.InkFaint
-		}
-	}
-	if tc.Name == "bash_output" || tc.Name == "bg_delivery" {
-		switch strings.ToLower(strings.TrimSpace(ExtractToolJSONString(tc.Details, "status"))) {
-		case "exited":
-			return "在后台跑完了", p.Ok
-		case "failed":
-			return "在后台失败", p.Danger
-		case "stopped":
-			return "已停止", p.InkFaint
-		}
-	}
-	return "", ui.Transparent
 }

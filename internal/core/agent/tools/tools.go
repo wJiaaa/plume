@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -304,4 +305,25 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 		return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedEdit(filepath.Base(shown))}
 	}
 	return dec.Path, nil
+}
+
+// isUnmaterializedChatWorkspace 判断目标路径是否恰好指向尚未惰性创建的聊天工作区根目录，
+// 以便只读探测工具（ls/glob/grep）零副作用返回空结果而非报错。
+func isUnmaterializedChatWorkspace(scope workspace.Scope, abs string, statErr error) bool {
+	if !scope.ChatWorkspace || strings.TrimSpace(scope.CWD) == "" || !os.IsNotExist(statErr) {
+		return false
+	}
+	return workspace.SameFilePath(workspace.Canonical(abs), workspace.Canonical(scope.CWD))
+}
+
+// rejectEmptyCWDRelativePath 防止在 CWD 为空时用相对路径意外落向只读根目录 `/`。
+func rejectEmptyCWDRelativePath(scope workspace.Scope, raw string) string {
+	if strings.TrimSpace(scope.CWD) != "" {
+		return ""
+	}
+	p := strings.TrimSpace(raw)
+	if p == "" || p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) || filepath.IsAbs(p) {
+		return ""
+	}
+	return "当前会话尚未绑定可写工作目录，无法解析相对路径 " + p + "，请先选择项目或改用绝对路径。"
 }

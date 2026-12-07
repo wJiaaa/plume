@@ -172,52 +172,23 @@ func (a *view) buildThinkingBlockFor(c *ui.Context, view *state.SessionView, cp 
 			}
 		})
 
-		_, winH := c.Size()
-		maxH := float32(220)
-		if winH > 0 {
-			maxH = min(float32(240), max(float32(140), winH*0.36))
-		}
 		bodyShown = anim.PlumeCollapse(c, paneScopedKey(cp, "think-body-"+stateKey), open, reduced, func() {
+			// 展开态随主对话流完整呈现思考内容，不嵌套内部滚动条，点击标题行即可一键收起。
 			ui.Box(c).FillWidth().Margin(4, 0, 2, 0).BorderWidth(0, 0, 0, 1.5).BorderColor(p.Line).Padding(2, 0, 2, 12).Children(func() {
 				if live {
-					if m.ThinkingScroll.MaxY > 0 {
-						dist := m.ThinkingScroll.MaxY - m.ThinkingScroll.Y
-						if m.ThinkingPinned && dist > 24 && !m.ThinkingScroll.Scrolling() {
-							m.ThinkingPinned = false
-						} else if !m.ThinkingPinned && dist <= 8 {
-							m.ThinkingPinned = true
+					shown, omitted := liveThinkingTail(m.Thinking, 16000, 4000)
+					ui.Column(c).FillWidth().Gap(6).Children(func() {
+						if omitted > 0 {
+							ui.Text(c, msgs.ChatThinkingOmitted(omitted)).
+								FontSize(12).Italic().TextColor(p.InkFaint)
 						}
-					}
-					if m.ThinkingPinned {
-						if a.ReduceMotion(c) {
-							m.ThinkingScroll.Y = math.MaxFloat32
-						} else {
-							m.ThinkingScroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: 150 * time.Millisecond, Ease: anim.EasePlumeOut})
-						}
-					}
+						ui.Text(c, shown).FontSize(max(float32(12), a.Prefs.FontSizeValue()-1)).
+							LineHeight(1.5).TextColor(p.InkFaint).Selectable()
+					})
+				} else {
+					thinkMD := chatmd.OptionsForPane(a.App, a.host.Markdown, c, cp, p, cwd, m.Id, chatmd.KindThinking)
+					markdown.View(paneKey(cp, c, "think-md-"+stateKey), m.Thinking, thinkMD)
 				}
-				anim.NativeScroll(c, p, paneScopedKey(cp, "think-scroll-"+stateKey), &m.ThinkingScroll, anim.NativeScrollOptions{
-					MaxHeight:   maxH,
-					GuardNested: true,
-					Reduced:     a.ReduceMotion(c),
-					TopInset:    2,
-					BottomInset: 2,
-				}, func() {
-					if live {
-						shown, omitted := liveThinkingTail(m.Thinking, 16000, 4000)
-						ui.Column(c).FillWidth().Gap(6).Children(func() {
-							if omitted > 0 {
-								ui.Text(c, msgs.ChatThinkingOmitted(omitted)).
-									FontSize(12).Italic().TextColor(p.InkFaint)
-							}
-							ui.Text(c, shown).FontSize(max(float32(12), a.Prefs.FontSizeValue()-1)).
-								LineHeight(1.5).TextColor(p.InkFaint).Selectable()
-						})
-					} else {
-						thinkMD := chatmd.OptionsForPane(a.App, a.host.Markdown, c, cp, p, cwd, m.Id, chatmd.KindThinking)
-						markdown.View(paneKey(cp, c, "think-md-"+stateKey), m.Thinking, thinkMD)
-					}
-				})
 			})
 		})
 	})
@@ -358,17 +329,10 @@ func (a *view) buildRetryRowFor(c *ui.Context, view *state.SessionView, cp *pane
 
 			if expandable {
 				detailShown = anim.PlumeCollapse(c, paneScopedKey(cp, rowKey+"-detail-collapse"), entry.Expanded, reduced, func() {
-					anim.NativeScroll(c, p, paneScopedKey(cp, rowKey+"-detail"), nil, anim.NativeScrollOptions{
-						MaxHeight:   160,
-						GuardNested: true,
-						Reduced:     reduced,
-						TopInset:    2,
-						BottomInset: 2,
-					}, func() {
-						ui.Box(c).FillWidth().Padding(8, 10).Children(func() {
-							ui.Text(c, entry.Detail).Font("monospace").FontSize(12).LineHeight(1.45).TextColor(p.InkFaint).Selectable()
-						})
-					}).Radius(p.RBtn).Background(p.Input).Border(1, p.LineSoft)
+					ui.Box(paneKey(cp, c, rowKey+"-detail")).FillWidth().Padding(8, 10).
+						Radius(p.RBtn).Background(p.Shell).Border(1, p.LineSoft).Children(func() {
+						ui.Text(c, entry.Detail).Font("monospace").FontSize(12).LineHeight(1.45).TextColor(p.InkFaint).Selectable()
+					})
 				})
 			}
 		}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/anim"
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/llm"
@@ -360,5 +361,103 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 	}
 	if visibleCards < 6 {
 		t.Fatalf("拖拽市场页右侧 Overlay 滚动条后视口内必须可见至少 6 张卡片（零白屏），got=%d at Y=%.1f", visibleCards, hub.HubScroll.Y)
+	}
+}
+
+func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing.T) {
+	var curGesture anim.ScrollGestureInfo
+	restore := anim.SetScrollGestureResolver(func(ev ui.InputEvent) anim.ScrollGestureInfo {
+		return curGesture
+	})
+	defer restore()
+
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.SidebarOpen = false
+	now := time.Now().UnixMilli()
+
+	wideTable := strings.Join([]string{
+		"| ColumnAlpha | ColumnBetaLongHeader | ColumnGammaLongHeader | ColumnDeltaLongHeader | ColumnEpsilonLongHeader | ColumnZetaLongHeader | ColumnEtaLongHeader |",
+		"| --- | --- | --- | --- | --- | --- | --- |",
+		"| Row1AlphaValue | Row1BetaPayloadLongText | Row1GammaPayloadLongText | Row1DeltaPayloadLongText | Row1EpsilonPayloadLongText | Row1ZetaPayloadLongText | Row1EtaPayloadLongText |",
+		"| Row2AlphaValue | Row2BetaPayloadLongText | Row2GammaPayloadLongText | Row2DeltaPayloadLongText | Row2EpsilonPayloadLongText | Row2ZetaPayloadLongText | Row2EtaPayloadLongText |",
+	}, "\n")
+	longPara := strings.Repeat("验证平滑滚轮鼠标竖向与横向均零回弹、触控板横向与竖向保持橡皮筋回弹的占位正文。\n\n", 24)
+	sess := seedTestSession(t, h, "双轴滚动鼠标无回弹测试", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "请展示宽表格与长正文"}}, Timestamp: now - 6_000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: wideTable + "\n\n" + longPara}}, StopReason: llm.StopDone, Timestamp: now - 4_000},
+	})
+
+	h.app.sessions.OpenSession(sess.ID)
+	h.applyUntil("加载宽表格会话", func() bool {
+		v := h.app.CurrentView()
+		return v != nil && !v.Loading && len(v.Messages) == 2
+	})
+	h.settle()
+
+	v := h.app.CurrentView()
+	v.ListState.ScrollTo(0, ui.Start)
+	h.tester.Frame()
+	h.settle()
+
+	cellRect, ok := h.tester.Find("Row1AlphaValue")
+	if !ok {
+		t.Fatal("未找到宽表格首行单元格 Row1AlphaValue")
+	}
+	tx, ty := cellRect.X+cellRect.W/2, cellRect.Y+cellRect.H/2
+	h.tester.Move(tx, ty)
+	h.tester.Frame()
+	for range 80 {
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	if v.ScrollState.MaxY < 200 {
+		t.Fatalf("对话流应产生竖向溢出，got MaxY=%.1f", v.ScrollState.MaxY)
+	}
+
+	x0 := max(0, int(cellRect.X)-20)
+	y0 := max(0, int(cellRect.Y)-30)
+	x1 := min(h.tester.Image().Bounds().Max.X, int(cellRect.X)+620)
+	y1 := min(h.tester.Image().Bounds().Max.Y, int(cellRect.Y)+160)
+	restPix := cropImageRegion(h.tester.Image(), x0, y0, x1, y1)
+
+	// 1. 平滑滚轮鼠标（Logi Options+ / Mos：Precise=true, Phase=None）竖向顶部越界：严格 0px 位移、零回弹。
+	curGesture = anim.ScrollGestureInfo{Known: true, Precise: true, Phase: anim.ScrollPhaseNone, RealTouchGesture: false}
+	for range 4 {
+		h.tester.Scroll(tx, ty, 0, -45)
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	afterSmoothMouseV := cropImageRegion(h.tester.Image(), x0, y0, x1, y1)
+	if !bytes.Equal(restPix, afterSmoothMouseV) {
+		t.Fatal("平滑滚轮鼠标（Precise=true, Phase=None）在竖向顶边越界滚绝不可产生任何橡皮筋像素位移")
+	}
+
+	// 2. 平滑滚轮鼠标在宽表格左端越界横滚：严格 0px 位移、零回弹。
+	for range 4 {
+		h.tester.Scroll(tx, ty, -45, 0)
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	afterSmoothMouseH := cropImageRegion(h.tester.Image(), x0, y0, x1, y1)
+	if !bytes.Equal(restPix, afterSmoothMouseH) {
+		t.Fatal("平滑滚轮鼠标（Precise=true, Phase=None）在宽表格左端越界横滚绝不可产生任何橡皮筋像素位移")
+	}
+
+	// 3. 真实触控板（Precise=true, Phase=Changed）在宽表格左端越界横划：真实产生 GPU 横向橡皮筋位移，抬手后干净复位。
+	curGesture = anim.ScrollGestureInfo{Known: true, Precise: true, Phase: anim.ScrollPhaseChanged, RealTouchGesture: true}
+	for range 4 {
+		h.tester.Scroll(tx, ty, -45, 0)
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	stretchedH := cropImageRegion(h.tester.Image(), x0, y0, x1, y1)
+	if bytes.Equal(restPix, stretchedH) {
+		t.Fatal("触控板在宽表格左端越界横划应产生真实 GPU 横向橡皮筋位移")
+	}
+	curGesture = anim.ScrollGestureInfo{Known: true, Precise: true, Phase: anim.ScrollPhaseEnded, RealTouchGesture: true}
+	h.tester.Scroll(tx, ty, 0, 0)
+	for range 90 {
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	settledH := cropImageRegion(h.tester.Image(), x0, y0, x1, y1)
+	if !bytes.Equal(restPix, settledH) {
+		t.Fatal("触控板宽表格横向回弹收敛后像素应与静止基线 100% 字节一致")
 	}
 }

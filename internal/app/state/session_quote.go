@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace"
 	"plume/internal/ui/engines/markdown"
 )
 
@@ -372,4 +373,14 @@ func (s *SelectionQuoteState) ObserveCardInput(ev ui.InputEvent) {
 		s.Dismissed = s.PrevSnapshot.Dismissed
 		s.ClickingCard = true
 	}
+}
+
+// ChatWorkspaceRoot 返回经过安全校验的散聊临时工作区根目录（默认 ~/Plume/Workspaces）。
+func (a *App) ChatWorkspaceRoot() string {
+	return workspace.ResolveChatWorkspaceRoot(a.Prefs.ChatWorkspaceRoot, a.DataDir)
+}
+
+// IsChatWorkspacePath 判断指定路径是否属于散聊临时工作区目录。
+func (a *App) IsChatWorkspacePath(path string) bool {
+	return workspace.IsChatWorkspacePath(a.Prefs.ChatWorkspaceRoot, a.DataDir, path)
 }

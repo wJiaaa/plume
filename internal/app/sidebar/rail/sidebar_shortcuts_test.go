@@ -152,7 +152,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 		}
 	}
 
-	// 4. 点「恢复默认」恢复默认 3 项，Esc 关闭浮层后留在编辑态，点「完成自定义」退出编辑态。
+	// 4. 点「恢复默认」恢复默认快捷项，Esc 关闭浮层后留在编辑态，点「完成自定义」退出编辑态。
 	if err := tester.Click("恢复默认"); err != nil {
 		t.Fatalf("点击「恢复默认」失败: %v", err)
 	}
@@ -165,12 +165,12 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	if a.SessionList.Shortcuts.PickerOpen || !a.SessionList.Shortcuts.EditMode {
 		t.Fatalf("按 Esc 关浮层后应保留编辑态便于继续排顺序：picker=%v edit=%v", a.SessionList.Shortcuts.PickerOpen, a.SessionList.Shortcuts.EditMode)
 	}
-	if err := tester.Click("从侧栏移出 定时任务"); err != nil {
+	if err := tester.Click("从侧栏移出 画廊"); err != nil {
 		t.Fatalf("编辑态点击行尾移除按钮失败: %v", err)
 	}
 	tester.Frame()
-	if a.Prefs.IsSidebarShortcutPinned("scheduled") {
-		t.Fatal("编辑态点击「×」应移出定时任务")
+	if a.Prefs.IsSidebarShortcutPinned("gallery") {
+		t.Fatal("编辑态点击「×」应移出画廊")
 	}
 	if err := tester.Click("完成自定义"); err != nil {
 		t.Fatalf("点击「完成」退出编辑态失败: %v", err)
@@ -184,7 +184,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	}
 
 	// 5. 右键「画廊」弹出上下文菜单，点击「从侧栏移出」；右键「新对话」弹出上下文菜单进入自定义浮层。
-	a.Prefs.ResetSidebarShortcuts()
+	a.Prefs.ResetAllSidebarNav()
 	tester.Frame()
 	if err := tester.RightClick("画廊"); err != nil {
 		t.Fatalf("右键「画廊」失败: %v", err)
@@ -231,7 +231,8 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	}
 	a.SessionList.Shortcuts.EditMode = false
 	a.SessionList.Shortcuts.PickerOpen = false
-	a.Prefs.ResetSidebarShortcuts()
+	a.Prefs.ResetAllSidebarNav()
+	a.Prefs.ToggleSidebarShortcut("pull-requests")
 	tester.Frame()
 
 	// 7. 静息态短按直接切页、再点切回；按住拖动直接重排且不误触发长按或切页。
@@ -247,21 +248,21 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	}
 	tester.Frame()
 	if a.Overlays.ActivePluginRailPage != "" {
-		t.Fatalf("再次短按当前激活快捷项应切回聊天，实际=%q", a.Overlays.ActivePluginRailPage)
+		t.Fatalf("再次短按当前激活项应切回聊天，实际=%q", a.Overlays.ActivePluginRailPage)
 	}
 
 	rExt, ok1 := tester.Find("插件市场")
-	rGal2, ok2 := tester.Find("画廊")
+	rPR, ok2 := tester.Find("拉取请求")
 	if !ok1 || !ok2 {
 		t.Fatalf("未找到拖拽起止项：ok=%v/%v", ok1, ok2)
 	}
 	tester.Move(rExt.X+24, rExt.Y+rExt.H/2)
 	tester.Press(rExt.X+24, rExt.Y+rExt.H/2)
-	tester.Move(rExt.X+24, rGal2.Y+rGal2.H-2)
+	tester.Move(rExt.X+24, rPR.Y+rPR.H-2)
 	tester.Frame()
-	tester.Release(rExt.X+24, rGal2.Y+rGal2.H-2)
+	tester.Release(rExt.X+24, rPR.Y+rPR.H-2)
 	tester.Frame()
-	wantReordered := []string{state.SidebarShortcutScheduled, state.SidebarShortcutGallery, state.SidebarShortcutExtensions}
+	wantReordered := []string{state.SidebarShortcutGallery, "pull-requests", state.SidebarShortcutExtensions}
 	if got := a.Prefs.ResolvedSidebarShortcuts(); !slices.Equal(got, wantReordered) {
 		t.Fatalf("拖拽重排顺序不匹配：want=%v got=%v", wantReordered, got)
 	}
@@ -322,8 +323,8 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 		t.Fatalf("新增快捷项应通过平滑高度过渡推开下方列表：idle=%v mid=%v done=%v", projIdle.Y, projMid.Y, projDone.Y)
 	}
 
-	// 移出「定时任务」：90ms 时应处于收拢中段（仍在原地保活 LeavingCollapses），400ms 后彻底收拢消失。
-	a.Prefs.ToggleSidebarShortcut("scheduled")
+	// 移出「画廊」：90ms 时应处于收拢中段（仍在原地保活 LeavingCollapses），400ms 后彻底收拢消失。
+	a.Prefs.ToggleSidebarShortcut("gallery")
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
 	tester.Frame()

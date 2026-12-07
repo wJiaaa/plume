@@ -134,9 +134,14 @@ func (a *view) buildAttachmentStripFor(c *ui.Context, pc paneComposer, cardW flo
 		return
 	}
 
-	ui.ScrollHorizontal(pc.key(c, "composer-attachments-scroll")).FillWidth().Scrollbars(false).
-		TrackScroll(&pc.draft.AttachmentChips.StripScroll).Children(func() {
-		ui.Row(pc.key(c, "composer-attachments")).Padding(10, 16, 0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+	sc := ui.ScrollHorizontal(pc.key(c, "composer-attachments-scroll")).FillWidth().Scrollbars(false).TrackScroll(&pc.draft.AttachmentChips.StripScroll)
+	overX := anim.AttachNativeHorizontalPhysics(c, sc, &pc.draft.AttachmentChips.StripScroll, anim.NativeScrollHorizontalOptions{Reduced: p.Reduced})
+	sc.Children(func() {
+		row := ui.Row(pc.key(c, "composer-attachments")).Padding(10, 16, 0, 16).Gap(8).AlignItems(ui.Center)
+		if overX != 0 {
+			row.Translate(-overX, 0)
+		}
+		row.Children(func() {
 			for idx, item := range imageAtts {
 				att := item
 				imgIdx := idx
@@ -145,7 +150,7 @@ func (a *view) buildAttachmentStripFor(c *ui.Context, pc paneComposer, cardW flo
 				hovered := wrap.Hovered()
 				wrap.Children(func() {
 					var bmp *ui.Bitmap
-					var imgLoading bool
+					imgLoading := false
 					if a.host.MediaThumbBitmapState != nil {
 						bmp, imgLoading = a.host.MediaThumbBitmapState(att.MediaPath, state.MediaThumbSmallMax)
 					}
@@ -153,9 +158,7 @@ func (a *view) buildAttachmentStripFor(c *ui.Context, pc paneComposer, cardW flo
 					tile := ui.ButtonBase(pc.key(c, "att-tile-"+att.Id)).Size(56, 56).Radius(p.RBtn).
 						Border(1, p.Line).Background(p.Card).Clip().Cursor(ui.CursorPointer).Center().
 						Label(m.ChatPreviewImageLabel(att.Name)).Tooltip(tip).
-						ContextMenu(func(menu *ui.Menu) {
-							a.buildAttachmentContextMenuFor(c, pc, cardW, p, att, menu)
-						})
+						ContextMenu(func(menu *ui.Menu) { a.buildAttachmentContextMenuFor(c, pc, cardW, p, att, menu) })
 					if tile.Hovered() {
 						tile.Border(1, p.LineFloat).Opacity(0.92)
 					}
@@ -180,12 +183,8 @@ func (a *view) buildAttachmentStripFor(c *ui.Context, pc paneComposer, cardW flo
 						rm.Background(p.CardHover)
 						rmFg = p.Ink
 					}
-					rm.Children(func() {
-						ui.Icon(c, icons.Close).Size(10, 10).TextColor(rmFg)
-					})
-					rm.OnClick(func() {
-						a.detachAttachmentFor(c, pc, cardW, p, att.Id)
-					})
+					rm.Children(func() { ui.Icon(c, icons.Close).Size(10, 10).TextColor(rmFg) })
+					rm.OnClick(func() { a.detachAttachmentFor(c, pc, cardW, p, att.Id) })
 				})
 			}
 		})

@@ -258,3 +258,87 @@ func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
 		t.Fatal("Reduced=true 时 ModalDialog 关闭应单帧瞬时卸载")
 	}
 }
+
+func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
+	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	var anchor ui.Handle
+	popOpen := false
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.Shell)
+		ui.Column(c.Key("root")).Fill().Padding(24).Gap(8).Children(func() {
+			ui.Text(c, "底板基准文字").FontSize(14).TextColor(p.Ink)
+			ui.Box(c).Height(120)
+			ui.ButtonBase(c.Key("trigger")).Size(100, 30).Label("打开浮层").Bind(&anchor)
+		})
+		if popOpen {
+			Popover(c, p, PopoverSpec{
+				Key:             "clean-pop",
+				AnchorHandle:    anchor,
+				Placement:       PlacementTop,
+				Align:           AlignStart,
+				Width:           220,
+				Surface:         SurfaceMenu,
+				Label:           "清爽浮层",
+				NoHeaderDivider: true,
+				NoExit:          true,
+				OnClose:         func() { popOpen = false },
+				Header: func() {
+					ui.Row(c.Key("clean-hdr")).FillWidth().Padding(8, 10, 2, 10).Children(func() {
+						ui.Text(c, "标题无分隔线").FontSize(12).TextColor(p.InkMuted)
+					})
+				},
+				Body: func(_ ui.Element) {
+					MenuItem(c, p, MenuItemSpec{
+						Key:   "clean-item-1",
+						Title: "第一项",
+						OnClick: func() {
+							popOpen = false
+						},
+					})
+				},
+			})
+		}
+	}, 420, 320)
+
+	tester.Frame()
+	basePix := bytes.Clone(tester.Image().Pix)
+
+	// 1. 打开浮层并落定，校验标题与第一项之间不存在横贯卡片宽度的 1px 分隔线。
+	popOpen = true
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	hdrRect, okHdr := tester.Find("标题无分隔线")
+	itemRect, okItem := tester.Find("第一项")
+	if !okHdr || !okItem {
+		t.Fatalf("未找到浮层标题或条目：hdr=%v item=%v texts=%q", okHdr, okItem, tester.Texts())
+	}
+	img := tester.Image()
+	scanX0 := int(hdrRect.X) + 4
+	scanX1 := int(hdrRect.X) + 170
+	for y := int(hdrRect.Y+hdrRect.H) + 1; y < int(itemRect.Y)-1; y++ {
+		nonFloat := 0
+		for x := scanX0; x < scanX1; x++ {
+			px := img.RGBAAt(x, y)
+			if px.R != p.Float.R || px.G != p.Float.G || px.B != p.Float.B {
+				nonFloat++
+			}
+		}
+		if nonFloat > (scanX1-scanX0)/2 {
+			t.Fatalf("NoHeaderDivider=true 时标题与首项之间 y=%d 存在意外横线（nonFloat=%d/%d）", y, nonFloat, scanX1-scanX0)
+		}
+	}
+
+	// 2. 点击菜单项关闭浮层：NoExit=true 必须在当帧瞬间彻底还原底图，无半透明滞留残影。
+	if err := tester.Click("第一项"); err != nil {
+		t.Fatalf("点击第一项失败：%v", err)
+	}
+	tester.Frame()
+	if popOpen {
+		t.Fatal("点击第一项后浮层应关闭")
+	}
+	if !bytes.Equal(basePix, tester.Image().Pix) {
+		t.Fatal("NoExit=true 关闭当帧应立刻还原底图，不得残留半透明退场拖影")
+	}
+}

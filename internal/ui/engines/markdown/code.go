@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/egoist/mygo/ui/editor"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown/spans"
 )
 
@@ -188,10 +189,14 @@ func (b *CodeBlockView) body(c *ui.Context, fontSize, padding float32) ui.Elemen
 	cs := st.codeState(b.Index)
 	st.highlight(cs, b.Index)
 	var outer ui.Element
+	var overX float32
 	if st.o.WrapCode {
 		outer = ui.Column(c)
 	} else {
 		outer = ui.ScrollHorizontal(c)
+		overX = layout.AttachNativeHorizontalPhysics(c, outer, nil, layout.NativeScrollHorizontalOptions{
+			Reduced: c.Preferences().ReduceMotion,
+		})
 	}
 	// 代码在从右到左的界面中也保持编辑器惯用的从左到右阅读方向。
 	outer.Direction(ui.LeftToRight).AlignSelf(ui.Stretch).Font(th.CodeFont).FontSize(fontSize).LineHeight(th.CodeLineHeight).LetterSpacing(0)
@@ -199,6 +204,9 @@ func (b *CodeBlockView) body(c *ui.Context, fontSize, padding float32) ui.Elemen
 		col := ui.Column(c).Padding(fontSize*0.25, padding, padding, padding)
 		if !st.o.WrapCode {
 			col.Shrink(0)
+			if overX != 0 {
+				col.Translate(-overX, 0)
+			}
 		}
 		col.Children(func() {
 			for k := range cs.chunks {

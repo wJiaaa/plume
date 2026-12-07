@@ -53,7 +53,9 @@ func (s *Controller) CurrentTitle(m locales.Messages) string {
 	return s.SessionTitleOrFallback(s.App.CurrentID, m)
 }
 
-// HasActiveChatTitle 说明顶行是否应显示对话标题：空白欢迎页无标题。
+// HasActiveChatTitle 说明顶行是否应显示对话标题或项目面包屑：无项目空白欢迎页不显示。
 func (s *Controller) HasActiveChatTitle() bool {
-	return s.App.CurrentID != "" || (s.App.Draft != nil && len(s.App.Draft.Messages) > 0)
+	return s.App.CurrentID != "" ||
+		(s.App.Draft != nil && len(s.App.Draft.Messages) > 0) ||
+		s.App.CurrentProject() != nil
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
@@ -27,14 +28,7 @@ type ProjectMenuState struct {
 	FromPoint bool
 	Point     ui.Point
 }
-
-type ProjectRemoveState struct {
-	ProjectID string
-	Name      string
-	Path      string
-}
-
-// projectCreateState 是「创建项目」对话框的草稿：名称可空（空时用主文件夹名），第一个源文件夹是主文件夹。
+type ProjectRemoveState struct{ ProjectID, Name, Path string }
 type ProjectCreateState struct {
 	Name      string
 	Folders   []string
@@ -72,14 +66,18 @@ type SessionRenameState struct {
 }
 
 type SessionDeleteState struct {
-	SessionID           string
-	Title               string
-	Messages            int
-	Descendants         []string
-	HasWorktree         bool
-	WorktreeBranch      string
-	WorktreeUncommitted []string
-	WorktreeUnmerged    int
+	SessionID              string
+	Title                  string
+	Messages               int
+	Descendants            []string
+	HasWorktree            bool
+	WorktreeBranch         string
+	WorktreeUncommitted    []string
+	WorktreeUnmerged       int
+	HasChatWorkspace       bool
+	ChatWorkspacePath      string
+	ChatWorkspaceFileCount int
+	DeleteChatWorkspace    bool
 }
 
 type SidebarProjectDragState struct {
@@ -89,7 +87,6 @@ type SidebarProjectDragState struct {
 	StartX, StartY, DeltaX, DeltaY float32
 	PointerX, PointerY             float32
 }
-
 type SidebarSessionDragState struct {
 	Active, Started                bool
 	ProjectID, SessionID, Title    string
@@ -98,7 +95,6 @@ type SidebarSessionDragState struct {
 	PointerX, PointerY             float32
 	RootIDs                        []string
 }
-
 type SessionTreeNode struct {
 	Summary  session.Summary
 	Children []session.Summary
@@ -153,25 +149,46 @@ type SidebarShortcutDragState struct {
 	IDs                            []string
 }
 
-// SidebarShortcutMenuState 描述右键快捷项或「新对话」时在指针处弹出的上下文菜单。
+// SidebarShortcutMenuState 描述右键快捷项、顶部导航项或「新对话」时在指针处弹出的上下文菜单。
 type SidebarShortcutMenuState struct {
-	ItemID, ItemTitle string
-	Point             ui.Point
+	ItemID, ItemTitle, Slot string
+	Point                   ui.Point
 }
 
-// SidebarShortcutsUIState 聚合侧栏顶部快捷区的编辑态、稳锚自定义浮层、右键菜单、长按蓄力与进退场保活状态。
+// SidebarShortcutsUIState 聚合侧栏两套完全独立的自定义导航交互（顶部胶囊栏 + 下方快捷列表）状态。
 type SidebarShortcutsUIState struct {
-	EditMode, PickerOpen bool
-	PickerClosedAt       time.Time
-	TopAnchorHandle      ui.Handle
-	ContextMenu          *SidebarShortcutMenuState
-	LongPressID          string
-	LongPressSince       time.Time
-	LongPressFired       bool
-	Drag                 SidebarShortcutDragState
-	ItemRects            map[string]ui.Rect
-	OrderTrack           []string
-	LeavingCollapses     map[string]bool
+	EditMode, PickerOpen, ListMoreOpen                bool
+	TopNavEditMode, TopNavPickerOpen, TopMoreOpen     bool
+	LongPressFired                                    bool
+	LongPressID, LongPressSlot                        string
+	PickerClosedAt, TopNavPickerClosedAt              time.Time
+	TopMoreClosedAt, ListMoreClosedAt, LongPressSince time.Time
+	TopAnchorHandle, TopNavAnchorHandle               ui.Handle
+	TopMoreHandle, ListMoreHandle                     ui.Handle
+	ContextMenu                                       *SidebarShortcutMenuState
+	Drag, TopNavDrag                                  SidebarShortcutDragState
+	ItemRects, TopNavRects                            map[string]ui.Rect
+	OrderTrack                                        []string
+	LeavingCollapses                                  map[string]bool
+}
+
+// HasOverlay 报告两套自定义导航入口是否存在打开中的自定义浮层、右键菜单或溢出「更多」菜单。
+func (s SidebarShortcutsUIState) HasOverlay() bool {
+	return s.PickerOpen || s.TopNavPickerOpen || s.ContextMenu != nil || s.TopMoreOpen || s.ListMoreOpen
+}
+
+// HasAnyEditMode 报告两套自定义导航入口中是否存在任一编辑态。
+func (s SidebarShortcutsUIState) HasAnyEditMode() bool { return s.EditMode || s.TopNavEditMode }
+
+// CloseTransient 统一关闭两套自定义导航入口的全部临时浮层与溢出菜单（不退出编辑态）。
+func (s *SidebarShortcutsUIState) CloseTransient() {
+	s.PickerOpen, s.TopNavPickerOpen, s.TopMoreOpen, s.ListMoreOpen, s.ContextMenu = false, false, false, false, nil
+}
+
+// ExitAllEditModes 退出两套自定义导航的编辑态并清空拖拽状态。
+func (s *SidebarShortcutsUIState) ExitAllEditModes() {
+	s.EditMode, s.TopNavEditMode = false, false
+	s.Drag, s.TopNavDrag = SidebarShortcutDragState{}, SidebarShortcutDragState{}
 }
 
 type SidebarHoverCardKind int
@@ -235,24 +252,14 @@ func (hc *SidebarHoverCardState) CancelLoad() {
 // DismissSidebarHoverCard 清空侧栏会话/项目悬停预览卡状态。
 func (a *App) DismissSidebarHoverCard() {
 	hc := &a.SessionList.HoverCard
-	hc.HoverKind = HoverCardNone
-	hc.HoverID = ""
-	hc.HoverSince = time.Time{}
-	hc.ShownKind = HoverCardNone
-	hc.ShownID = ""
-	hc.Leaving = false
-	hc.LeaveSince = time.Time{}
-	hc.MeasuredH = 0
+	hc.HoverKind, hc.HoverID, hc.HoverRect, hc.HoverSince = HoverCardNone, "", ui.Rect{}, time.Time{}
+	hc.ShownKind, hc.ShownID, hc.ShownRect, hc.Leaving, hc.LeaveSince, hc.MeasuredH = HoverCardNone, "", ui.Rect{}, false, time.Time{}, 0
 	rm := &a.SessionList.RailMeter
-	rm.ShownID = ""
-	rm.HoverSince = time.Time{}
-	rm.LeaveSince = time.Time{}
+	rm.ShownID, rm.HoverSince, rm.LeaveSince = "", time.Time{}, time.Time{}
 }
 
 // CloseSessionMenu 关闭侧栏会话右键菜单。
-func (a *App) CloseSessionMenu() {
-	a.SessionList.Menu = nil
-}
+func (a *App) CloseSessionMenu() { a.SessionList.Menu = nil }
 
 // HasSessionDialog 判断是否存在打开中的会话重命名或删除确认框。
 func (a *App) HasSessionDialog() bool {
@@ -260,9 +267,7 @@ func (a *App) HasSessionDialog() bool {
 }
 
 // HasSessionOverlay 判断侧栏会话菜单或会话弹窗是否打开。
-func (a *App) HasSessionOverlay() bool {
-	return a.SessionList.Menu != nil || a.HasSessionDialog()
-}
+func (a *App) HasSessionOverlay() bool { return a.SessionList.Menu != nil || a.HasSessionDialog() }
 
 // HasProjectDialog 判断项目目录编辑、移除或新建弹窗是否打开。
 func (a *App) HasProjectDialog() bool {
@@ -377,11 +382,15 @@ func (a *App) CurrentSessionCWD() string {
 	return a.SessionCWD(a.CurrentID)
 }
 
+// OpenPluginMarket 导航至侧栏扩展中心的「插件市场」页。
+func (a *App) OpenPluginMarket() {
+	if a != nil {
+		a.AgentRuntime.SidebarNav.OpenExtensions(&a.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
+	}
+}
+
 // 侧栏分区折叠键与拖拽阈值常量。
 const (
-	SectionKeyPinned     = "§pinned"
-	SectionKeyRecent     = "§recent"
-	SectionKeyProjects   = "§projects"
-	ProjectKeyPrefix     = "proj:"
-	SidebarDragThreshold = float32(4)
+	SectionKeyPinned, SectionKeyRecent, SectionKeyProjects = "§pinned", "§recent", "§projects"
+	ProjectKeyPrefix, SidebarDragThreshold                 = "proj:", float32(4)
 )

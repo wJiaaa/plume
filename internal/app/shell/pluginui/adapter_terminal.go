@@ -12,11 +12,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -285,4 +288,42 @@ func CollectVisibleCardSurfaceIDs(
 			}
 		}
 	}
+}
+
+func (a *ExternalUIAdapter) findPageSidebarSlot(pageID string) (ExternalSlotEntry, bool) {
+	if a == nil || !strings.HasPrefix(pageID, externalSlotPrefix) {
+		return ExternalSlotEntry{}, false
+	}
+	for _, e := range a.slotsByKind(pluginapi.UISlotPageSidebar, "") {
+		if e.Slot.PageID != "" && externalSlotKey(e.PluginID, e.Slot.PageID) == pageID {
+			return e, true
+		}
+	}
+	return ExternalSlotEntry{}, false
+}
+
+// HasRailPageSidebar 报告目标外部插件独立页是否声明了自定义 page_sidebar 原生侧栏槽位。
+func (a *ExternalUIAdapter) HasRailPageSidebar(pageID string) bool {
+	_, ok := a.findPageSidebarSlot(pageID)
+	return ok
+}
+
+// BuildRailPageSidebar 在宿主左侧主侧栏主体区内零 WebView 渲染外部插件发布的 page_sidebar 原生轻槽位文档。
+func (a *ExternalUIAdapter) BuildRailPageSidebar(c *ui.Context, p theme.Palette, _ locales.Messages, req stateplugins.PageSidebarReq) {
+	if c == nil {
+		return
+	}
+	entry, ok := a.findPageSidebarSlot(req.PageID)
+	if !ok {
+		return
+	}
+	scrollKey := req.KeyPrefix + "ext-page-sidebar-scroll-" + sanitizeSurfaceSegment(req.PageID)
+	title := firstNonEmptyStr(entry.Slot.Title, entry.DisplayName, entry.PluginID)
+	a.cfg.Surfaces.BuildPageSidebarPane(c, p, scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, req.ReducedMotion, func() {
+		ui.Row(c).FillWidth().Padding(4, 4).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, resolveSlotIcon(entry.Slot.Icon)).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+			ui.Text(c, title).FontSize(13).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine().MinWidth(0)
+		})
+		ui.Text(c, "等待插件推送侧栏内容…").FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkFaint).Padding(4, 4)
+	})
 }

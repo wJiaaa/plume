@@ -80,16 +80,18 @@ func EaseOutCubic(t float32) float32 {
 	return 1 - u*u*u
 }
 
-// verticalRollTransition 是换项时纵向轻落淡入/淡出（Y: -7 → 0 → +7），供模型触发器与推理档位共用。
+// VerticalRollTransition 是换项时先快退再接力落入的清爽微动效：
+// 旧项 75ms 向下轻落淡出，AfterExits 确保其彻底清除后新项再从 Y:-9 优雅滑入 170ms，兼顾高级滚筒质感与绝对零重影。
 func VerticalRollTransition() ui.ElementTransition {
 	return ui.ElementTransition{
-		Duration:     motion.DurationSmall,
+		Duration:     170 * time.Millisecond,
 		Ease:         motion.EaseOutStrong,
-		ExitDuration: motion.DurationSmallOut,
+		ExitDuration: 75 * time.Millisecond,
 		ExitEase:     motion.EaseIn,
 		Colors:       true,
-		Enter:        &ui.Motion{Y: -7},
-		Exit:         &ui.Motion{Y: 7},
+		AfterExits:   true,
+		Enter:        &ui.Motion{Y: -9, Opacity: 0},
+		Exit:         &ui.Motion{Y: 9, Opacity: 0},
 	}
 }
 
@@ -335,10 +337,10 @@ func RotatingChevron(c *ui.Context, open bool, size float32, col ui.Color, offse
 	return AnimatePoseOrInstant(ic, pose, ui.Animation{Duration: PlumeDurationBase, Ease: EasePlumeOut}, reduced)
 }
 
-// toolChevron 对齐旧 Plume tool-group.css .tool-chevron：12px、下沉 0.25px 居中、
-// 旋转走 200ms --plume-e-out，显隐走 120ms --plume-e-soft（可展开时 0.80 透明度，不可展开时透明占位防行内跳动）。
+// toolChevron 对齐旧 Plume tool-group.css .tool-chevron：12px 正中心旋转、
+// 旋转走 240ms --plume-e-out 与 Collapse 同频，显隐走 120ms --plume-e-soft（可展开时 0.80 透明度，不可展开时透明占位防行内跳动）。
 func ToolChevron(c *ui.Context, key string, open, shown bool, col ui.Color, reduced bool) ui.Element {
-	ic := ui.Icon(c.Key(key), icons.Chevron).Size(12, 12).TextColor(col).Shrink(0)
+	ic := ui.Icon(c.Key(key), icons.Chevron).Size(12, 12).TextColor(col).TransformOrigin(0.5, 0.5).Shrink(0)
 	targetAlpha := float32(0)
 	if shown {
 		targetAlpha = 0.80
@@ -349,11 +351,11 @@ func ToolChevron(c *ui.Context, key string, open, shown bool, col ui.Color, redu
 		NonMotion: true,
 	}, reduced)
 	ic.Opacity(alpha)
-	pose := ui.Pose{Y: 0.25}
+	pose := ui.Pose{}
 	if open {
 		pose.Rotate = 90
 	}
-	return AnimatePoseOrInstant(ic, pose, ui.Animation{Duration: PlumeDurationBase, Ease: EasePlumeOut}, reduced)
+	return AnimatePoseOrInstant(ic, pose, ui.Animation{Duration: 240 * time.Millisecond, Ease: EasePlumeOut}, reduced)
 }
 
 // rotatingChevronReveal 画带悬停显隐的 0°→90° 折叠箭头（用于侧栏分组头）。

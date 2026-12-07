@@ -103,6 +103,13 @@ func (a *view) openSessionDeleteConfirmFor(s session.Summary, popoutPaneID strin
 			delState.WorktreeUnmerged = unmerged
 		}
 	}
+	if s.ProjectID == "" && a.IsChatWorkspacePath(s.CWD) {
+		if info := a.InspectChatWorkspace(s.CWD); info.Exists && info.FileCount > 0 {
+			delState.HasChatWorkspace = true
+			delState.ChatWorkspacePath = s.CWD
+			delState.ChatWorkspaceFileCount = info.FileCount
+		}
+	}
 	a.SessionList.ConfirmDelete = delState
 }
 
@@ -277,11 +284,27 @@ func (a *view) submitSessionRename() {
 }
 
 func (a *view) deleteSession(id string) {
+	a.deleteSessionWithOptions(id, false)
+}
+
+func (a *view) deleteSessionWithOptions(id string, removeChatWorkspace bool) {
 	ids := a.collectDirectTreeIDs(id)
+	var chatDirs []string
+	seenDirs := map[string]bool{}
+	for _, cid := range ids {
+		if s, ok := a.FindSession(cid); ok && s.ProjectID == "" && a.IsChatWorkspacePath(s.CWD) && !seenDirs[s.CWD] {
+			seenDirs[s.CWD] = true
+			chatDirs = append(chatDirs, s.CWD)
+		}
+	}
+	chatRootSnap, dataDirSnap := a.Prefs.ChatWorkspaceRoot, a.DataDir
 	cleaned := make(map[string]bool, len(ids))
 	for _, cid := range ids {
 		cleaned[cid] = true
 		a.cleanupDeletedSessionLocal(cid)
+	}
+	if len(chatDirs) > 0 {
+		go state.CleanupChatWorkspaces(chatRootSnap, dataDirSnap, chatDirs, removeChatWorkspace)
 	}
 	a.removeSessionsFromSlice(cleaned)
 	a.SyncKeepAwake()

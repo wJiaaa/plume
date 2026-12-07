@@ -358,8 +358,11 @@ func validateManifestUISlots(slots []UISlotDecl, uiAssets map[string]struct{}) e
 		if err := validateSlotPayloads(s); err != nil {
 			return err
 		}
+		if err := validateUISlotNav(s); err != nil {
+			return err
+		}
 	}
-	return nil
+	return validateUISlotPageSidebars(slots)
 }
 
 func validateSlotPayloads(s UISlotDecl) error {

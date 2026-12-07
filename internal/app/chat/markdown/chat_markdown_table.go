@@ -172,8 +172,11 @@ func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx in
 
 	wrapBox.Children(func() {
 		var headRowH float32
-		renderGrid := func(fillParent, wrapCells bool) {
+		renderGrid := func(fillParent, wrapCells bool, overX float32) {
 			grid := ui.Column(c.Key(mdTableElemKey{kind: 2, paneID: paneID, msgID: msgID, start: b.Start})).Role(ui.RoleTable)
+			if overX != 0 {
+				grid.Translate(-overX, 0)
+			}
 			if fillParent {
 				grid.FillWidth()
 			} else {
@@ -249,17 +252,19 @@ func (a *view) buildMarkdownTable(c *ui.Context, d *parser.Document, tableIdx in
 
 		if wrapped {
 			hscroll.X = 0
-			renderGrid(true, true)
+			renderGrid(true, true, 0)
 		} else if !overflow {
 			hscroll.X = 0
-			renderGrid(true, false)
+			renderGrid(true, false, 0)
 		} else {
 			if tableKey == "" {
 				tableKey = formatTableKey()
 			}
-			ui.ScrollHorizontal(c.Key(mdTableElemKey{kind: 4, paneID: paneID, msgID: msgID, start: b.Start})).FillWidth().
-				TrackScroll(hscroll).Scrollbars(false).Children(func() {
-				renderGrid(false, false)
+			sc := ui.ScrollHorizontal(c.Key(mdTableElemKey{kind: 4, paneID: paneID, msgID: msgID, start: b.Start})).FillWidth().
+				TrackScroll(hscroll).Scrollbars(false)
+			overX := anim.AttachNativeHorizontalPhysics(c, sc, hscroll, anim.NativeScrollHorizontalOptions{Reduced: reduced})
+			sc.Children(func() {
+				renderGrid(false, false, overX)
 			})
 			if hscroll.X < displayNaturalW-availW-2 {
 				ui.Box(c.Key(mdTableElemKey{kind: 5, paneID: paneID, msgID: msgID, start: b.Start})).Absolute().Top(0).Right(0).Bottom(0).Width(20).PassThrough().

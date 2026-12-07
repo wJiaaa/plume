@@ -17,24 +17,9 @@ import (
 func (p *Plugin) buildCenterTerminalPane(c *ui.Context, pal theme.Palette, m locales.Messages) {
 	tab := p.activeTab()
 
-	// 1. 顶部标签条 + 操作按钮（展开左栏 / SFTP / 问 AI / 批量 / AI 助手开关）
+	// 1. 顶部标签条 + 操作按钮（SFTP / 问 AI / AI 助手开关）
 	ui.Row(c.Key("ssh-term-topbar")).FillWidth().Height(38).Padding(0, theme.Space10).Gap(theme.Space6).
 		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
-		if p.leftCollapsed {
-			action.IconButton(c, pal, action.IconSpec{
-				Key:      "ssh-expand-hosts-btn",
-				Icon:     icons.Server,
-				Label:    m.SshTermToggleHosts(),
-				Tooltip:  m.SshTermToggleHosts(),
-				Size:     24,
-				IconSize: 13.5,
-				OnClick: func() {
-					p.leftCollapsed = false
-					c.Invalidate()
-				},
-			})
-		}
-
 		// 多连接标签页
 		ui.Row(c.Key("ssh-tab-strip")).Grow(1).MinWidth(0).Gap(theme.Space4).AlignItems(ui.Center).Clip().Children(func() {
 			for _, t := range p.tabs {

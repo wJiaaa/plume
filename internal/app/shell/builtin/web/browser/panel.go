@@ -3,12 +3,14 @@
 package browser
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/web/browser"
@@ -332,4 +334,52 @@ func (p *Plugin) buildWebViewViewport(
 			Subtitle: tab.URL + "\n" + m.BrowserWebViewUnavailable(),
 		})
 	})
+}
+
+// OpenOmniboxInPanel 将开始页搜索/网址输入解析为 URL 或搜索引擎查询，并在右侧内置浏览器面板打开。
+func (p *Plugin) OpenOmniboxInPanel(sessionID, cwd, raw string) error {
+	if p == nil || !p.enabled.Load() {
+		return errors.New("browser: plugin disabled")
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" && p.app != nil {
+		sid = p.app.ActiveSessionID()
+	}
+	dataDir := ""
+	if p.app != nil {
+		if strings.TrimSpace(cwd) == "" {
+			cwd = p.app.SessionCWD(sid)
+		}
+		dataDir = p.app.DataDir
+	}
+	target, err := domain.ResolveOmniboxInput(raw, p.settings.Get(), domain.PolicyOptions{CWD: cwd, DataDir: dataDir})
+	if err != nil {
+		return err
+	}
+	info, _, err := p.mgr.OpenTab(p.lifeCtx(), sid, target, true, false)
+	if err != nil {
+		return err
+	}
+	p.addrDrafts[sid] = info.URL
+	p.ensurePanelOpen(sid)
+	p.requestRepaint()
+	return nil
+}
+
+// SessionTabLinks 返回当前会话在内置浏览器中已打开的网页链接列表，供开始页「链接」分区聚合。
+func (p *Plugin) SessionTabLinks(sessionID string) []state.StartPaneLinkItem {
+	if p == nil || !p.enabled.Load() || p.mgr == nil {
+		return nil
+	}
+	tabs := p.mgr.ListTabs(strings.TrimSpace(sessionID))
+	if len(tabs) == 0 {
+		return nil
+	}
+	out := make([]state.StartPaneLinkItem, 0, len(tabs))
+	for _, t := range tabs {
+		if u := strings.TrimSpace(t.URL); u != "" {
+			out = append(out, state.StartPaneLinkItem{Title: strings.TrimSpace(t.Title), URL: u})
+		}
+	}
+	return out
 }

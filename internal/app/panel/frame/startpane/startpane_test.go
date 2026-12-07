@@ -1,0 +1,393 @@
+// startpane_test.go 全面验证开始页 URL 判定、宽/窄屏水平居中几何、实时搜索、
+// Customize Sections 11 类分区勾选与持久化、4 条截断/查看全部展开以及插件子菜单交互。
+package startpane_test
+
+import (
+	"fmt"
+	"image"
+	"image/png"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/panel/frame/startpane"
+	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/prefs"
+	"plume/internal/ui/tokens/icons"
+)
+
+func TestLooksLikeDirectURLAndExtractors(t *testing.T) {
+	urlCases := map[string]bool{
+		"https://github.com/wJiaaa/plume": true,
+		"http://127.0.0.1:5192/site/":     true,
+		"localhost:3000":                  true,
+		"github.com":                      true,
+		"docs.rs/tokio":                   true,
+		"index.html":                      true,
+		"main.go":                         false,
+		"README.md":                       false,
+		"app.tsx":                         false,
+		"后台任务":                            false,
+		"go test race":                    false,
+	}
+	for input, want := range urlCases {
+		if got := startpane.LooksLikeDirectURL(input); got != want {
+			t.Fatalf("LooksLikeDirectURL(%q) = %v, want %v", input, got, want)
+		}
+	}
+
+	urls := startpane.ExtractURLs("参考 https://example.com/a，以及 (https://docs.go.dev/spec). 重复 https://example.com/a")
+	if len(urls) != 2 || urls[0] != "https://example.com/a" || urls[1] != "https://docs.go.dev/spec" {
+		t.Fatalf("ExtractURLs 异常: %v", urls)
+	}
+
+	skills := startpane.ExtractDollarSkills("用 $unslop 和 $mygo-maintenance 处理 $HOME 路径")
+	if len(skills) != 2 || skills[0] != "unslop" || skills[1] != "mygo-maintenance" {
+		t.Fatalf("ExtractDollarSkills 异常: %v", skills)
+	}
+
+	name, dir := startpane.SplitFileDisplay("/repo/cmd/deneb/locales/catalog_gen.go", "/repo")
+	if name != "catalog_gen.go" || dir != "cmd/deneb/locales" {
+		t.Fatalf("SplitFileDisplay = (%q, %q)", name, dir)
+	}
+
+	if got := startpane.SkillNameFromSkillMDPath("/Users/me/.agents/skills/ui/SKILL.md"); got != "ui" {
+		t.Fatalf("SkillNameFromSkillMDPath = %q, want ui", got)
+	}
+}
+
+func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
+	dumpDir := os.Getenv("PLUME_STARTPANE_VISUAL_DIR")
+
+	for _, dark := range []bool{false, true} {
+		st := &state.StartPaneState{}
+		spPrefs := prefs.StartPanePrefs{}
+
+		var (
+			launchedQuick  string
+			openedBrowser  string
+			openedMarket   bool
+			openedRailPage string
+			clickedSection string
+		)
+
+		makeSections := func() []startpane.SectionSnapshot {
+			out := make([]startpane.SectionSnapshot, 0, len(startpane.SectionCatalog))
+			for idx, spec := range startpane.SectionCatalog {
+				id := spec.ID
+				count := 2
+				if id == startpane.SectionBackgroundTasks || id == startpane.SectionModifiedFiles {
+					count = 6
+				}
+				items := make([]startpane.SectionItem, 0, count)
+				for j := 1; j <= count; j++ {
+					title := fmt.Sprintf("%s-item-%d", id, j)
+					sub := ""
+					if id == startpane.SectionModifiedFiles {
+						title = fmt.Sprintf("live_%d.go", j)
+						sub = "client"
+					} else if id == startpane.SectionBackgroundTasks {
+						title = fmt.Sprintf("Run verification suite #%d", j)
+					} else if id == startpane.SectionSkillsUsed {
+						title = fmt.Sprintf("skill-%d", j)
+					}
+					itTitle := title
+					items = append(items, startpane.SectionItem{
+						Key:        fmt.Sprintf("%s-%d", id, j),
+						Title:      itTitle,
+						Subtitle:   sub,
+						Icon:       spec.Icon,
+						Running:    id == startpane.SectionBackgroundTasks && j == 1,
+						Trailing:   fmt.Sprintf("#%d", j),
+						SearchText: itTitle + " " + sub,
+						OnClick: func(_ *ui.Context) {
+							clickedSection = string(id) + ":" + itTitle
+						},
+					})
+				}
+				out = append(out, startpane.SectionSnapshot{
+					ID:         id,
+					Items:      items,
+					TotalCount: len(items),
+					Running:    idx == 3,
+				})
+			}
+			return out
+		}
+
+		data := startpane.ViewData{
+			ScrollKey: "test-start-scroll",
+			Quick: []startpane.QuickEntry{
+				{Key: "git", Title: "Git", Icon: icons.GitBranch, ShortcutHint: "⌘⇧R", OnClick: func(*ui.Context) { launchedQuick = "git" }},
+				{Key: "files", Title: "项目文件", Icon: icons.Folder, ShortcutHint: "⌘P", OnClick: func(*ui.Context) { launchedQuick = "files" }},
+				{Key: "terminal", Title: "终端", Icon: icons.SquareTerminal, ShortcutHint: "⌃`", OnClick: func(*ui.Context) { launchedQuick = "terminal" }},
+				{Key: "browser", Title: "浏览器", Icon: icons.Compass, ShortcutHint: "⌘⇧B", OnClick: func(*ui.Context) { launchedQuick = "browser" }},
+			},
+			PluginItems: []startpane.PluginMenuItem{
+				{Key: "ext-chart", Title: "图表扩展", Icon: icons.BarChart3, Group: "panel", OnClick: func(*ui.Context) { launchedQuick = "ext-chart" }},
+				{Key: "page-gallery", Title: "AI 画廊", Icon: icons.FileImage, Group: "page", OnClick: func(*ui.Context) { openedRailPage = "gallery" }},
+			},
+			Sections: makeSections(),
+			Reduced:  true,
+		}
+		host := startpane.Host{
+			IsSectionHidden:     func(id startpane.SectionID) bool { return spPrefs.IsSectionHidden(string(id)) },
+			ToggleSectionHidden: func(id startpane.SectionID) { spPrefs = spPrefs.ToggleSectionHidden(string(id)) },
+			ShowAllSections:     func() { spPrefs = spPrefs.ShowAllSections() },
+			HiddenCount:         func() int { return spPrefs.HiddenCount() },
+			OpenBrowserOmnibox:  func(_ *ui.Context, raw string) { openedBrowser = raw },
+			OpenPluginMarket:    func(*ui.Context) { openedMarket = true },
+		}
+
+		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
+		p.Reduced = true
+
+		const winW, winH = 820, 760
+		tester := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(p.Shell).Children(func() {
+				startpane.Build(c, p, st, data, host)
+				startpane.BuildOverlays(c, p, st, data, host)
+			})
+		}, winW, winH)
+		tester.SetLocale("zh-Hans")
+		tester.Frame()
+		tester.Frame()
+
+		// 1. 严格几何验证：820px 宽屏下，内容列必须水平居中（左右边距误差 <= 2.5px，且左右均留白 > 140px）。
+		gitRect, ok := tester.Find("Git")
+		if !ok {
+			t.Fatalf("dark=%v 未找到 Git 快捷入口", dark)
+		}
+		leftMargin := gitRect.X
+		rightMargin := float32(winW) - (gitRect.X + gitRect.W)
+		if math.Abs(float64(leftMargin-rightMargin)) > 2.5 || leftMargin < 140 {
+			t.Fatalf("dark=%v 宽屏下开始页未水平居中：winW=%d gitRect=%+v left=%.1f right=%.1f", dark, winW, gitRect, leftMargin, rightMargin)
+		}
+
+		// 导出默认宽屏居中截图（浅色 + 暗黑）。
+		if dumpDir != "" {
+			name := "startpane_wide_light.png"
+			if dark {
+				name = "startpane_wide_dark.png"
+			}
+			savePNG(t, filepath.Join(dumpDir, name), tester.Image())
+		}
+
+		// 2. 验证默认 4 条截断与「查看全部」展开/收起。
+		if !tester.HasText("Run verification suite #4") {
+			t.Fatalf("dark=%v 后台任务第 4 条应可见", dark)
+		}
+		if tester.HasText("Run verification suite #5") {
+			t.Fatalf("dark=%v 后台任务默认仅显示前 4 条，第 5 条不应直接露出", dark)
+		}
+		if err := tester.Click("查看全部"); err != nil {
+			t.Fatalf("dark=%v 点击后台任务查看全部失败: %v", dark, err)
+		}
+		tester.Frame()
+		if !tester.HasText("Run verification suite #6") {
+			t.Fatalf("dark=%v 点击查看全部后应展开第 5-6 条", dark)
+		}
+
+		// 3. 验证「自定义分区」下拉菜单（全部 11 项）：点击 ⋮ 打开菜单、勾选切换即时隐藏分区且菜单不关闭。
+		if err := tester.Click("自定义分区"); err != nil {
+			t.Fatalf("dark=%v 点击 ⋮ 按钮失败: %v", dark, err)
+		}
+		tester.Frame()
+		tester.Frame()
+		if !st.CustomizeMenuOpen {
+			t.Fatalf("dark=%v 点击 ⋮ 后自定义分区菜单应展开", dark)
+		}
+		lbl := startpane.LabelsFor("zh-Hans")
+		for _, spec := range startpane.SectionCatalog {
+			if !tester.HasText(lbl.SectionTitle(spec.ID)) {
+				t.Fatalf("dark=%v 自定义分区菜单缺少 %q", dark, lbl.SectionTitle(spec.ID))
+			}
+		}
+		tester.Advance(250 * time.Millisecond)
+		tester.Frame()
+		// 校验「自定义分区」菜单标题（排除上方同名的 ⋮ 触发按钮）与首个勾选行「拉取请求」之间无横向间隔线。
+		if firstItemRect, okFirst := tester.Find(lbl.ToggleSectionAria(lbl.SectionTitle(startpane.SectionCatalog[0].ID))); okFirst {
+			var titleRect ui.Rect
+			okTitle := false
+			for _, acc := range tester.AccessAll() {
+				if acc.Role == ui.RoleText && acc.Name == lbl.CustomizeSections && acc.Bounds.Y < firstItemRect.Y && acc.Bounds.X >= firstItemRect.X-16 {
+					titleRect = acc.Bounds
+					okTitle = true
+					break
+				}
+			}
+			if !okTitle {
+				t.Fatalf("dark=%v 未找到自定义分区菜单内部标题文本", dark)
+			}
+			menuImg := tester.Image()
+			x0 := int(firstItemRect.X) + 8
+			x1 := int(firstItemRect.X+firstItemRect.W) - 8
+			// 取菜单卡片顶部内衬纯背景像素作为基准色（兼容深/浅色任意透明度合成），确认标题下方无任何横贯分隔线。
+			refBg := menuImg.RGBAAt(x0, max(0, int(titleRect.Y)-3))
+			for y := int(titleRect.Y+titleRect.H) + 1; y < int(firstItemRect.Y)-1; y++ {
+				diffCnt := 0
+				for x := x0; x < x1; x++ {
+					px := menuImg.RGBAAt(x, y)
+					if px.R != refBg.R || px.G != refBg.G || px.B != refBg.B {
+						diffCnt++
+					}
+				}
+				if x1 > x0 && diffCnt > (x1-x0)/2 {
+					t.Fatalf("dark=%v 自定义分区标题与列表项间 y=%d 不应绘制间隔线（diff=%d/%d, refBg=%v, title=%+v, first=%+v）",
+						dark, y, diffCnt, x1-x0, refBg, titleRect, firstItemRect)
+				}
+			}
+		}
+		if dumpDir != "" {
+			name := "startpane_customize_menu_light.png"
+			if dark {
+				name = "startpane_customize_menu_dark.png"
+			}
+			savePNG(t, filepath.Join(dumpDir, name), tester.Image())
+		}
+
+		// 取消勾选「后台任务」（通过菜单内条目点击）：菜单保持打开，且背后「后台任务」分区立即隐藏。
+		if err := tester.Click(lbl.ToggleSectionAria(lbl.SectionTitle(startpane.SectionBackgroundTasks))); err != nil {
+			t.Fatalf("dark=%v 切换后台任务显隐失败: %v", dark, err)
+		}
+		tester.Frame()
+		if !st.CustomizeMenuOpen {
+			t.Fatalf("dark=%v 勾选自定义分区条目后菜单应保持展开便于连续勾选", dark)
+		}
+		if !spPrefs.IsSectionHidden(string(startpane.SectionBackgroundTasks)) {
+			t.Fatalf("dark=%v 后台任务应被标记为隐藏", dark)
+		}
+		if tester.HasText("Run verification suite #1") {
+			t.Fatalf("dark=%v 隐藏后台任务后其条目不应再显示", dark)
+		}
+		// 一键「全部显示」恢复。
+		if err := tester.Click("全部显示"); err != nil {
+			t.Fatalf("dark=%v 点击全部显示重置按钮失败: %v", dark, err)
+		}
+		tester.Frame()
+		if spPrefs.HiddenCount() != 0 || !tester.HasText("Run verification suite #1") {
+			t.Fatalf("dark=%v 点击全部显示后应恢复所有分区", dark)
+		}
+		// 关闭自定义菜单。
+		st.CloseMenus()
+		tester.Frame()
+
+		// 4. 验证「插件 >」子菜单（含扩展面板、扩展工作区页与插件市场）。
+		if err := tester.Click("插件"); err != nil {
+			t.Fatalf("dark=%v 点击插件入口失败: %v", dark, err)
+		}
+		tester.Frame()
+		tester.Frame()
+		if !st.PluginsMenuOpen || !tester.HasText("图表扩展") || !tester.HasText("AI 画廊") || !tester.HasText("打开插件市场") {
+			t.Fatalf("dark=%v 插件子菜单缺少预期条目，texts=%q", dark, tester.Texts())
+		}
+		if dumpDir != "" && !dark {
+			tester.Advance(250 * time.Millisecond)
+			tester.Frame()
+			savePNG(t, filepath.Join(dumpDir, "startpane_plugins_menu_light.png"), tester.Image())
+		}
+		if err := tester.Click("AI 画廊"); err != nil {
+			t.Fatalf("dark=%v 点击 AI 画廊失败: %v", dark, err)
+		}
+		tester.Frame()
+		if openedRailPage != "gallery" {
+			t.Fatalf("dark=%v 应触发打开 gallery 页，实际=%q", dark, openedRailPage)
+		}
+		// 再次打开并点插件市场。
+		if err := tester.Click("插件"); err != nil {
+			t.Fatalf("dark=%v 再次点击插件入口失败: %v", dark, err)
+		}
+		tester.Frame()
+		if err := tester.Click("打开插件市场"); err != nil {
+			t.Fatalf("dark=%v 点击打开插件市场失败: %v", dark, err)
+		}
+		tester.Frame()
+		if !openedMarket {
+			t.Fatalf("dark=%v 应触发打开插件市场回调", dark)
+		}
+
+		// 5. 验证实时搜索过滤 + 穿透插件项 + 回车响应（网址直达 / 首条匹配 / 无匹配浏览器搜索）。
+		st.Query = "图表"
+		tester.Frame()
+		if !tester.HasText("图表扩展") {
+			t.Fatalf("dark=%v 搜索应穿透收纳在插件子菜单里的条目", dark)
+		}
+		if tester.HasText("Run verification suite #1") {
+			t.Fatalf("dark=%v 搜索「图表」时应过滤掉不匹配的后台任务", dark)
+		}
+		// 模拟回车命中首条匹配。
+		filteredQuick := startpane.FilterQuickEntries(data.Quick, data.PluginItems, st.Query)
+		filteredSec := startpane.BuildFilteredSections(data.Sections, host.IsSectionHidden, st.Query, lbl)
+		if !startpane.HandleOmniboxSubmit(nil, st.Query, filteredQuick, filteredSec.Sections, host) || launchedQuick != "ext-chart" {
+			t.Fatalf("dark=%v 搜索词回车应触发首条匹配 ext-chart，实际=%q", dark, launchedQuick)
+		}
+
+		// 输入明确网址 -> 回车直接走内置浏览器。
+		if !startpane.HandleOmniboxSubmit(nil, "https://go.dev/doc", filteredQuick, filteredSec.Sections, host) || openedBrowser != "https://go.dev/doc" {
+			t.Fatalf("dark=%v 明确网址回车应直达内置浏览器，实际=%q", dark, openedBrowser)
+		}
+
+		// 无本地匹配时展示「在内置浏览器搜索」兜底行并可点击触发。
+		openedBrowser = ""
+		st.Query = "quantum entanglement xyz"
+		tester.Frame()
+		if err := tester.Click(lbl.SearchInBrowser("quantum entanglement xyz")); err != nil {
+			t.Fatalf("dark=%v 无匹配时应渲染浏览器兜底建议行并可点击: %v", dark, err)
+		}
+		tester.Frame()
+		if openedBrowser != "quantum entanglement xyz" {
+			t.Fatalf("dark=%v 点击兜底行应调用浏览器搜索，实际=%q", dark, openedBrowser)
+		}
+
+		// 点击动态分区具体条目回调。
+		st.Query = "live_2.go"
+		tester.Frame()
+		if err := tester.Click("live_2.go"); err != nil {
+			t.Fatalf("dark=%v 点击搜索命中的动态分区条目失败: %v", dark, err)
+		}
+		tester.Frame()
+		if clickedSection != "modified_files:live_2.go" {
+			t.Fatalf("dark=%v 动态分区条目点击未触发，实际=%q", dark, clickedSection)
+		}
+
+		// 验证悬停态触发动画与背景高亮。
+		st.Query = ""
+		tester.Frame()
+		termRect, ok := tester.Find("终端")
+		if !ok {
+			t.Fatalf("dark=%v 未找到终端快捷入口", dark)
+		}
+		before := tester.Image()
+		sx, sy := int(termRect.X+termRect.W/2), int(termRect.Y+termRect.H/2)
+		br, bg, bb, _ := before.At(sx, sy).RGBA()
+		tester.Move(termRect.X+termRect.W/2, termRect.Y+termRect.H/2)
+		tester.Frame()
+		tester.Advance(200 * time.Millisecond)
+		tester.Frame()
+		after := tester.Image()
+		ar, ag, ab, _ := after.At(sx, sy).RGBA()
+		if br == ar && bg == ag && bb == ab {
+			t.Fatalf("dark=%v 悬停快捷入口应产生背景高亮变化", dark)
+		}
+	}
+}
+
+func savePNG(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create png failed: %v", err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatalf("encode png failed: %v", err)
+	}
+}

@@ -103,6 +103,8 @@ var (
 	animTriMark     = animSVG(`<path d="M12 9v4"/><path d="M12 17h.01"/>`)
 	animSet2Track   = animSVG(`<path d="M9 7h12M3 17h12"/>`)
 	animSet2TopKnob = animSVG(`<circle cx="6" cy="7" r="3"/>`)
+	animHouseFrame  = animSVG(`<path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`)
+	animHouseDoor   = animSVG(`<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/>`)
 	animSet2BotKnob = animSVG(`<circle cx="18" cy="17" r="3"/>`)
 )
 
@@ -297,6 +299,11 @@ func animatedUIIconLayers(icon *ui.SVG) []iconMotionLayer {
 		return []iconMotionLayer{
 			{suffix: "tri", svg: animAlertTri, hoverPos: ui.Pose{}, anim: iconSpringSnappy},
 			{suffix: "mark", svg: animTriMark, hoverPos: ui.Pose{Y: -0.85}, anim: iconSpringBouncy},
+		}
+	case icons.House:
+		return []iconMotionLayer{
+			{suffix: "frame", svg: animHouseFrame, hoverPos: ui.Pose{Y: -0.55}, anim: iconSpringSnappy},
+			{suffix: "door", svg: animHouseDoor, originX: 0.5, originY: 1, hasOrig: true, hoverPos: ui.Pose{Y: -0.95, Scale: 1.08}, anim: iconSpringBouncy},
 		}
 	default:
 		return nil

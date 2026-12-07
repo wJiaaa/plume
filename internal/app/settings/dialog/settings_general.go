@@ -238,6 +238,7 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				}
 			})
 		})
+		a.buildChatWorkspaceRootRow(c, p, m)
 	})
 
 	a.buildRetrySettingsSection(c, p, m)
