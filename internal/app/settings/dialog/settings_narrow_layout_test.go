@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/settings/appearance"
@@ -13,6 +14,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
@@ -71,7 +73,7 @@ func newNarrowSettingsHost() *Host {
 	}
 	return &Host{
 		Appearance: &appearance.Host{
-			ResolvedDarkTarget:  func(*ui.Context) bool { return true },
+			ResolvedDarkTarget:  func() bool { return true },
 			ActiveSkinOverride:  func() *theme.SkinOverride { return nil },
 			NotifyPopoutWindows: func() {},
 		},
@@ -92,18 +94,31 @@ func newNarrowSettingsHost() *Host {
 	}
 }
 
+func assertCleanDialogInternalSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
+}
+
 func renderSettingsInLocale(t *testing.T, app *state.App, sec state.SettingsSectionID, locale string, w, h int) (*ui.Tester, ui.Rect) {
 	t.Helper()
 	app.Settings.SettingsOpen = true
 	app.Settings.SettingsSection = sec
-	app.Settings.SettingsScroll.Y = 0
+	kit.EnsureScroll(&app.Settings.SettingsScroll).ScrollTo(0, 0)
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	host := newNarrowSettingsHost()
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildSettingsOverlay(app, host, c, p)
-	}, w, h)
+	tester := ui.NewTesterWith(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildSettingsOverlay(app, host, p)
+	}, float32(w), float32(h), ui.TesterOptions{Now: time.Now()})
 	tester.SetLocale(locale)
 	tester.Frame()
 	tester.Frame()
@@ -112,6 +127,7 @@ func renderSettingsInLocale(t *testing.T, app *state.App, sec state.SettingsSect
 	if !ok {
 		t.Fatalf("locale=%s sec=%s %dx%d 未找到设置弹窗 Dialog 节点", locale, sec, w, h)
 	}
+	assertCleanDialogInternalSignals(t, tester)
 	return tester, dlg.Bounds
 }
 
@@ -171,7 +187,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 			assertInsideRight(t, "默认推理强度下拉框", btnBounds, dlg)
 
 			// 打开下拉菜单并选择「高」，确认偏好写入生效。
-			tester.ClickAt(btnBounds.X+btnBounds.W/2, btnBounds.Y+btnBounds.H/2)
+			tester.ClickAt(ui.Point{X: btnBounds.X + btnBounds.W/2, Y: btnBounds.Y + btnBounds.H/2})
 			tester.Frame()
 			if err := tester.ChooseMenuItem("高"); err != nil {
 				t.Fatalf("%dx%d 选择默认推理强度「高」失败：%v (menu=%v)", w, h, err, tester.Menu())
@@ -201,7 +217,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 			assertInsideRight(t, "自动检查更新频率下拉框", btnBounds, dlg)
 
 			// 打开下拉菜单并选择「12 小时」，确认持久化字段更新。
-			tester.ClickAt(btnBounds.X+btnBounds.W/2, btnBounds.Y+btnBounds.H/2)
+			tester.ClickAt(ui.Point{X: btnBounds.X + btnBounds.W/2, Y: btnBounds.Y + btnBounds.H/2})
 			tester.Frame()
 			if err := tester.ChooseMenuItem("12 小时"); err != nil {
 				t.Fatalf("%dx%d 选择更新频率「12 小时」失败：%v (menu=%v)", w, h, err, tester.Menu())
@@ -257,7 +273,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 				assertInsideRight(t, "API格式/"+label, r, dlg)
 			}
 			// 窄屏折行后连接卡变高，滚动编辑器确保 API Key 与操作按钮均落在可视区内再测几何边界。
-			app.Settings.SettingsModels.EditorScroll.Y = 180
+			kit.EnsureScroll(&app.Settings.SettingsModels.EditorScroll).ScrollTo(0, 180)
 			tester.Frame()
 			tester.Frame()
 			// API Key 输入框不得被压成极窄细缝，测试连接与断开按钮均完整留在弹窗内。
@@ -326,7 +342,7 @@ func TestSettingsGeneralCustomThinkingEffortPreservedAndResettable(t *testing.T)
 	btnBounds := findControlByLabel(t, tester, "默认推理强度")
 	assertInsideRight(t, "默认推理强度下拉框", btnBounds, dlg)
 
-	tester.ClickAt(btnBounds.X+btnBounds.W/2, btnBounds.Y+btnBounds.H/2)
+	tester.ClickAt(ui.Point{X: btnBounds.X + btnBounds.W/2, Y: btnBounds.Y + btnBounds.H/2})
 	tester.Frame()
 	if err := tester.ChooseMenuItem(locales.In("zh-Hans").ProviderModelsDefaultBadge()); err != nil {
 		t.Fatalf("选择默认项恢复清空失败：%v (menu=%v)", err, tester.Menu())

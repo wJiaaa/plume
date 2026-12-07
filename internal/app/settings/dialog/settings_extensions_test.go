@@ -4,6 +4,7 @@ package dialog
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/settings/dialog/defaultmodels"
@@ -26,7 +27,7 @@ func TestMemorySettingsHostPassesProjects(t *testing.T) {
 		},
 	}
 
-	host := v.memorySettingsHost(nil)
+	host := v.memorySettingsHost()
 	if len(host.Projects) != 1 || host.Projects[0].Name != "Plume" {
 		t.Fatalf("应正确透传项目列表：%+v", host.Projects)
 	}
@@ -85,12 +86,12 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 	p.Reduced = true
 	m := locales.In("zh-Hans")
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).FillWidth().Padding(24).Children(func() {
-			v.buildDefaultModelsSettingsPage(c, p, m)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
+			v.buildDefaultModelsSettingsPage(p, m)
 		})
-		v.buildExtSettingsOverlays(c, p)
+		v.buildExtSettingsOverlays(p)
 	}, 760, 760)
 	tester.Frame()
 
@@ -102,7 +103,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		t.Helper()
 		for _, info := range tester.AccessAll() {
 			if info.Name == label && (info.Role == ui.RoleButton || info.Role == ui.RoleComboBox) {
-				tester.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+				tester.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 				return
 			}
 		}
@@ -179,4 +180,6 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 	if genTester.HasText(m.SettingsImageModelTitle()) {
 		t.Fatalf("常规页不应再渲染「%s」", m.SettingsImageModelTitle())
 	}
+	assertCleanDialogInternalSignals(t, tester)
+	assertCleanDialogInternalSignals(t, genTester)
 }

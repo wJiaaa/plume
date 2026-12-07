@@ -2,37 +2,140 @@
 package dialog
 
 import (
-	"fmt"
 	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messages) {
-	reduced := a.ReduceMotion(c)
+func (a *view) buildGeneralPage(p theme.Palette, m locales.Messages) {
+	reduced := a.ReduceMotion()
 	thinkingLabels := make([]string, len(thinkingValues))
 	for i, level := range thinkingValues {
 		thinkingLabels[i] = kit.ThinkingEffortOption(level).Label(m)
 	}
 	permissionLabels := []string{m.SettingsPermissionAsk(), m.SettingsPermissionAuto(), m.SettingsPermissionFull()}
 
-	a.buildProjectLayerCardsSection(c, p, m)
+	a.buildProjectLayerCardsSection(p, m)
+	a.buildLanguageSection(reduced, p, m)
 
-	kit.SettingsSectionBlock(c, m.SettingsLanguageGroup(), p, func() {
+	kit.SettingsSectionBlock(m.SettingsGeneralBehaviorGroup(), p, func() {
+		a.buildBoolSettingRow("set-autotitle", m.SettingsAutoTitleTitle(), m.SettingsAutoTitleDetail(),
+			func() bool { return a.Prefs.AutoTitleEnabled() }, reduced, p,
+			func(on bool) {
+				a.Prefs.AutoTitle = state.BoolPtr(on)
+				a.SavePreferences()
+				a.Signals.Notify(kit.DomainSettings)
+			},
+		)
+		a.buildThinkingEffortRow(thinkingLabels, p, m)
+		a.buildBoolSettingRow("set-show-thinking", m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(),
+			func() bool { return a.Prefs.ShowThinking }, reduced, p,
+			func(on bool) { a.Prefs.ShowThinking = on; a.SavePreferences(); a.Signals.Notify(kit.DomainSettings) },
+		)
+		kit.SettingsRow(m.SettingsDefaultPermissionTitle(), m.SettingsDefaultPermissionDetail(), p, func() {
+			ui.Text(m.SettingsDefaultPermissionAlwaysOn()).Style(s.FontSize(12.5), s.TextColor(p.InkFaint))
+		})
+		a.buildPermissionModeRow(permissionLabels, reduced, p, m)
+		a.buildAlwaysAllowRow(p, m)
+		a.buildBoolSettingRow("set-collapse-archive", m.SettingsCollapseArchiveTitle(), m.SettingsCollapseArchiveDetail(),
+			func() bool { return a.Prefs.CollapseProjectOnArchive }, reduced, p,
+			func(on bool) {
+				a.Prefs.CollapseProjectOnArchive = on
+				a.SavePreferences()
+				a.Signals.Notify(kit.DomainSettings)
+			},
+		)
+		if a.RT != nil && a.RT.Plugins != nil {
+			for _, gc := range a.RT.Plugins.GeneralSettingsContributors() {
+				gc.BuildGeneralSettingsRows(p, m)
+			}
+		}
+		a.buildPreferredEditorRow(p, m)
+		a.buildChatWorkspaceRootRow(p, m)
+	})
+
+	a.buildRetrySettingsSection(p, m)
+
+	kit.SettingsSectionBlock(m.SettingsGeneralDesktopGroup(), p, func() {
+		a.buildBoolSettingRow("set-notify", m.SettingsNotificationsTitle(), m.SettingsNotificationsDetail(),
+			func() bool { return a.Prefs.NotificationsEnabled() }, reduced, p,
+			func(on bool) {
+				a.Prefs.SystemNotifications = state.BoolPtr(on)
+				a.SavePreferences()
+				a.Signals.Notify(kit.DomainSettings)
+			},
+		)
+		a.buildBoolSettingRow("set-keepawake", m.SettingsKeepAwakeTitle(), m.SettingsKeepAwakeDetail(),
+			func() bool { return a.Prefs.KeepAwakeEnabled() }, reduced, p,
+			func(on bool) {
+				a.Prefs.KeepAwake = state.BoolPtr(on)
+				a.SavePreferences()
+				a.SyncKeepAwake()
+				a.Signals.Notify(kit.DomainSettings)
+			},
+		)
+		if a.Host.SetOpenAtLogin != nil {
+			a.buildBoolSettingRow("set-open-at-login", m.SettingsLaunchAtLoginTitle(), m.SettingsLaunchAtLoginDetail(),
+				func() bool {
+					if a.host.IsOpenAtLogin == nil {
+						return false
+					}
+					return a.host.IsOpenAtLogin()
+				}, reduced, p,
+				func(on bool) {
+					if a.host.ToggleOpenAtLogin != nil {
+						a.host.ToggleOpenAtLogin(on)
+					}
+					a.Signals.Notify(kit.DomainSettings)
+				},
+			)
+		}
+		if a.host.OpenOnboarding != nil {
+			kit.SettingsRow(m.SettingsOnboardingTitle(), m.SettingsOnboardingDetail(), p, func() {
+				kit.SettingsButton("set-onboarding-replay", m.SettingsOnboardingReplay(), p, func() {
+					a.host.OpenOnboarding()
+				})
+			})
+		}
+		kit.SettingsRow(m.SettingsPlatformTitle(), m.SettingsPlatformDetail(), p, func() {
+			ui.Text(runtime.GOOS).Style(s.Font("monospace"), s.FontSize(12.5), s.TextColor(p.InkFaint))
+		})
+	})
+}
+
+func (a *view) buildBoolSettingRow(key, title, detail string, read func() bool, reduced bool, p theme.Palette, onChange func(bool)) {
+	sig := ui.NewSignal(read())
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+		if next := read(); sig.Peek() != next {
+			sig.Set(next)
+		}
+	})
+	kit.SettingsRow(title, detail, p, func() {
+		kit.SettingsSwitch(key, title, sig, reduced, p, onChange)
+	})
+}
+
+func (a *view) buildLanguageSection(reduced bool, p theme.Palette, m locales.Messages) {
+	chosenLocale := func() string {
+		if a.host.CurrentChosenLocale == nil {
+			return ""
+		}
+		return a.host.CurrentChosenLocale()
+	}
+	kit.SettingsSectionBlock(m.SettingsLanguageGroup(), p, func() {
 		langDetail := m.SettingsLanguageDetail()
-		if a.host.CurrentChosenLocale() == "" {
+		if chosenLocale() == "" {
 			if matched := i18n.Match(i18n.Languages(), locales.Catalog.Languages()); matched != "" {
 				detected := i18n.Autonym(matched)
 				if detected == "" {
@@ -41,7 +144,7 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				langDetail = langDetail + " · " + m.SettingsLanguageSystemDetected(detected)
 			}
 		}
-		kit.SettingsRow(c, m.SettingsLanguageTitle(), langDetail, p, func() {
+		kit.SettingsRow(m.SettingsLanguageTitle(), langDetail, p, func() {
 			langs := locales.Catalog.Languages()
 			tags := make([]string, 0, 1+len(langs))
 			labels := make([]string, 0, 1+len(langs))
@@ -55,39 +158,44 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				}
 				labels = append(labels, name)
 			}
-			chosen := a.host.CurrentChosenLocale()
-			selected := 0
-			for i, tag := range tags {
-				if tag != "" && tag == chosen {
-					selected = i
-					break
+			resolveIdx := func() int {
+				chosen := chosenLocale()
+				for i, tag := range tags {
+					if tag != "" && tag == chosen {
+						return i
+					}
 				}
-			}
-			if chosen != "" && selected == 0 {
-				if matched := i18n.Match([]string{chosen}, langs); matched != "" {
-					for i, tag := range tags {
-						if tag == matched {
-							selected = i
-							break
+				if chosen != "" {
+					if matched := i18n.Match([]string{chosen}, langs); matched != "" {
+						for i, tag := range tags {
+							if tag == matched {
+								return i
+							}
 						}
 					}
 				}
+				return 0
 			}
-			if anim.PlumeSegmented(c, "set-language", &selected, labels, false, reduced, p) {
-				a.host.ChangeLocale(tags[selected])
-				c.Invalidate()
-			}
-		})
-	})
-
-	kit.SettingsSectionBlock(c, m.SettingsGeneralBehaviorGroup(), p, func() {
-		kit.SettingsRow(c, m.SettingsAutoTitleTitle(), m.SettingsAutoTitleDetail(), p, func() {
-			kit.SettingsSwitch(c, "set-autotitle", m.SettingsAutoTitleTitle(), a.Prefs.AutoTitleEnabled(), a.ReduceMotion(c), p, func(on bool) {
-				a.Prefs.AutoTitle = state.BoolPtr(on)
-				a.SavePreferences()
+			selSig := ui.NewSignal(resolveIdx())
+			ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+				if idx := resolveIdx(); selSig.Peek() != idx {
+					selSig.Set(idx)
+				}
+			})
+			anim.PlumeSegmented(p, "set-language", selSig, labels, false, reduced, func(idx int) {
+				if a.host.ChangeLocale != nil {
+					a.host.ChangeLocale(tags[idx])
+				}
+				a.Signals.Notify(kit.DomainSettings)
 			})
 		})
-		kit.SettingsRow(c, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), p, func() {
+	})
+}
+
+func (a *view) buildThinkingEffortRow(thinkingLabels []string, p theme.Palette, m locales.Messages) {
+	kit.SettingsRow(m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), p, func() {
+		ui.Dynamic(func() {
+			_ = a.Signals.Watch(kit.DomainSettings)
 			cur := a.Prefs.ResolvedThinkingEffort()
 			curLabel := ""
 			matchedStandard := cur == ""
@@ -101,7 +209,18 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 			if !matchedStandard {
 				curLabel = string(cur)
 			}
-			sel := form.Select(c, p, form.SelectSpec{
+			applyEffort := func(val string) {
+				a.Prefs.ThinkingEffort = val
+				a.SavePreferences()
+				if a.host.SyncSessionModelAndEffortOnSwitch != nil {
+					a.host.SyncSessionModelAndEffortOnSwitch()
+				}
+				if a.host.NotifyPopoutWindows != nil {
+					a.host.NotifyPopoutWindows()
+				}
+				a.Signals.Notify(kit.DomainSettings)
+			}
+			sel := form.Select(p, form.SelectSpec{
 				Key:         "set-thinking",
 				Label:       m.SettingsThinkingEffortTitle(),
 				Value:       curLabel,
@@ -109,67 +228,51 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				Width:       156,
 			})
 			sel.Menu(func(menu *ui.Menu) {
-				if menu.Item(m.ProviderModelsDefaultBadge()).Checked(cur == "").Chosen() {
-					a.Prefs.ThinkingEffort = ""
-					a.SavePreferences()
-					a.host.SyncSessionModelAndEffortOnSwitch()
-					a.host.NotifyPopoutWindows()
-				}
+				menu.Item(m.ProviderModelsDefaultBadge()).Checked(cur == "").OnClick(func() { applyEffort("") })
 				menu.Separator()
 				for i, v := range thinkingValues {
-					effort := v
-					if menu.Item(thinkingLabels[i]).Checked(cur == effort).Chosen() {
-						a.Prefs.ThinkingEffort = string(effort)
-						a.SavePreferences()
-						a.host.SyncSessionModelAndEffortOnSwitch()
-						a.host.NotifyPopoutWindows()
-					}
+					effort := string(v)
+					menu.Item(thinkingLabels[i]).Checked(cur == v).OnClick(func() { applyEffort(effort) })
 				}
 				if !matchedStandard {
 					menu.Separator()
-					if menu.Item(curLabel).Checked(true).Chosen() {
-						a.Prefs.ThinkingEffort = string(cur)
-						a.SavePreferences()
-						a.host.SyncSessionModelAndEffortOnSwitch()
-						a.host.NotifyPopoutWindows()
-					}
+					menu.Item(curLabel).Checked(true).OnClick(func() { applyEffort(string(cur)) })
 				}
 			})
 		})
-		kit.SettingsRow(c, m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(), p, func() {
-			kit.SettingsSwitch(c, "set-show-thinking", m.SettingsShowThinkingTitle(), a.Prefs.ShowThinking, a.ReduceMotion(c), p, func(on bool) {
-				a.Prefs.ShowThinking = on
-				a.SavePreferences()
-			})
-		})
-		kit.SettingsRow(c, m.SettingsDefaultPermissionTitle(), m.SettingsDefaultPermissionDetail(), p, func() {
-			ui.Text(c, m.SettingsDefaultPermissionAlwaysOn()).FontSize(12.5).TextColor(p.InkFaint)
-		})
-		kit.SettingsRow(c, m.SettingsPermissionModeTitle(), m.SettingsPermissionModeDetail(), p, func() {
-			selected := 1
-			cur := a.Prefs.ResolvedPermissionMode()
-			for i, v := range permissionValues {
-				if v == cur {
-					selected = i
-				}
-			}
-			if anim.PlumeSegmented(c, "set-permission", &selected, permissionLabels, false, reduced, p) {
-				a.host.RequestPermissionModeChange(permissionValues[selected])
-			}
-		})
-		a.buildAlwaysAllowRow(c, p, m)
-		kit.SettingsRow(c, m.SettingsCollapseArchiveTitle(), m.SettingsCollapseArchiveDetail(), p, func() {
-			kit.SettingsSwitch(c, "set-collapse-archive", m.SettingsCollapseArchiveTitle(), a.Prefs.CollapseProjectOnArchive, a.ReduceMotion(c), p, func(on bool) {
-				a.Prefs.CollapseProjectOnArchive = on
-				a.SavePreferences()
-			})
-		})
-		if a.RT != nil && a.RT.Plugins != nil {
-			for _, gc := range a.RT.Plugins.GeneralSettingsContributors() {
-				gc.BuildGeneralSettingsRows(c, p, m)
+	})
+}
+
+func (a *view) buildPermissionModeRow(permissionLabels []string, reduced bool, p theme.Palette, m locales.Messages) {
+	resolveIdx := func() int {
+		cur := a.Prefs.ResolvedPermissionMode()
+		for i, v := range permissionValues {
+			if v == cur {
+				return i
 			}
 		}
-		kit.SettingsRow(c, m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), p, func() {
+		return 1
+	}
+	selSig := ui.NewSignal(resolveIdx())
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+		if idx := resolveIdx(); selSig.Peek() != idx {
+			selSig.Set(idx)
+		}
+	})
+	kit.SettingsRow(m.SettingsPermissionModeTitle(), m.SettingsPermissionModeDetail(), p, func() {
+		anim.PlumeSegmented(p, "set-permission", selSig, permissionLabels, false, reduced, func(idx int) {
+			if a.host.RequestPermissionModeChange != nil {
+				a.host.RequestPermissionModeChange(permissionValues[idx])
+			}
+			a.Signals.Notify(kit.DomainSettings)
+		})
+	})
+}
+
+func (a *view) buildPreferredEditorRow(p theme.Palette, m locales.Messages) {
+	kit.SettingsRow(m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), p, func() {
+		ui.Dynamic(func() {
+			_ = a.Signals.Watch(kit.DomainSettings)
 			eds := kit.DetectInstalledEditors()
 			pref := strings.TrimSpace(a.Prefs.PreferredEditor)
 			curLabel := m.SettingsPreferredEditorAuto()
@@ -196,7 +299,15 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 					curLabel = m.SettingsPreferredEditorNotInstalled(kit.KnownEditorDisplayName(pref))
 				}
 			}
-			sel := form.Select(c, p, form.SelectSpec{
+			applyEditor := func(val string) {
+				a.Prefs.PreferredEditor = val
+				a.SavePreferences()
+				if a.host.NotifyPopoutWindows != nil {
+					a.host.NotifyPopoutWindows()
+				}
+				a.Signals.Notify(kit.DomainSettings)
+			}
+			sel := form.Select(p, form.SelectSpec{
 				Key:          "set-preferred-editor",
 				Label:        m.SettingsPreferredEditorTitle(),
 				Value:        curLabel,
@@ -204,16 +315,8 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 				Width:        196,
 			})
 			sel.Menu(func(menu *ui.Menu) {
-				if menu.Item(m.SettingsPreferredEditorAuto()).Checked(pref == "").Chosen() {
-					a.Prefs.PreferredEditor = ""
-					a.SavePreferences()
-					a.host.NotifyPopoutWindows()
-				}
-				if menu.Item(kit.PreferredEditorRevealLabel(m)).Checked(pref == kit.PreferredEditorReveal).Chosen() {
-					a.Prefs.PreferredEditor = kit.PreferredEditorReveal
-					a.SavePreferences()
-					a.host.NotifyPopoutWindows()
-				}
+				menu.Item(m.SettingsPreferredEditorAuto()).Checked(pref == "").OnClick(func() { applyEditor("") })
+				menu.Item(kit.PreferredEditorRevealLabel(m)).Checked(pref == kit.PreferredEditorReveal).OnClick(func() { applyEditor(kit.PreferredEditorReveal) })
 				if len(eds) > 0 || !matchedInstalled {
 					menu.Separator()
 				}
@@ -223,137 +326,12 @@ func (a *view) buildGeneralPage(c *ui.Context, p theme.Palette, m locales.Messag
 					if choice.MenuIcon != nil {
 						item.Icon(choice.MenuIcon)
 					}
-					if item.Chosen() {
-						a.Prefs.PreferredEditor = choice.ID
-						a.SavePreferences()
-						a.host.NotifyPopoutWindows()
-					}
+					item.OnClick(func() { applyEditor(choice.ID) })
 				}
 				if !matchedInstalled {
-					if menu.Item(curLabel).Checked(true).Chosen() {
-						a.Prefs.PreferredEditor = pref
-						a.SavePreferences()
-						a.host.NotifyPopoutWindows()
-					}
+					menu.Item(curLabel).Checked(true).OnClick(func() { applyEditor(pref) })
 				}
 			})
 		})
-		a.buildChatWorkspaceRootRow(c, p, m)
-	})
-
-	a.buildRetrySettingsSection(c, p, m)
-
-	kit.SettingsSectionBlock(c, m.SettingsGeneralDesktopGroup(), p, func() {
-		kit.SettingsRow(c, m.SettingsNotificationsTitle(), m.SettingsNotificationsDetail(), p, func() {
-			kit.SettingsSwitch(c, "set-notify", m.SettingsNotificationsTitle(), a.Prefs.NotificationsEnabled(), a.ReduceMotion(c), p, func(on bool) {
-				a.Prefs.SystemNotifications = state.BoolPtr(on)
-				a.SavePreferences()
-			})
-		})
-		kit.SettingsRow(c, m.SettingsKeepAwakeTitle(), m.SettingsKeepAwakeDetail(), p, func() {
-			kit.SettingsSwitch(c, "set-keepawake", m.SettingsKeepAwakeTitle(), a.Prefs.KeepAwakeEnabled(), a.ReduceMotion(c), p, func(on bool) {
-				a.Prefs.KeepAwake = state.BoolPtr(on)
-				a.SavePreferences()
-				a.SyncKeepAwake()
-			})
-		})
-		if a.Host.SetOpenAtLogin != nil {
-			kit.SettingsRow(c, m.SettingsLaunchAtLoginTitle(), m.SettingsLaunchAtLoginDetail(), p, func() {
-				kit.SettingsSwitch(c, "set-open-at-login", m.SettingsLaunchAtLoginTitle(), a.host.IsOpenAtLogin(), a.ReduceMotion(c), p, func(on bool) {
-					a.host.ToggleOpenAtLogin(on)
-				})
-			})
-		}
-		if a.host.OpenOnboarding != nil {
-			kit.SettingsRow(c, m.SettingsOnboardingTitle(), m.SettingsOnboardingDetail(), p, func() {
-				kit.SettingsButton(c, "set-onboarding-replay", m.SettingsOnboardingReplay(), p, func() {
-					a.host.OpenOnboarding()
-				})
-			})
-		}
-		kit.SettingsRow(c, m.SettingsPlatformTitle(), m.SettingsPlatformDetail(), p, func() {
-			ui.Text(c, runtime.GOOS).Font("monospace").FontSize(12.5).TextColor(p.InkFaint)
-		})
-	})
-}
-
-func formatAlwaysAllowSubject(m locales.Messages, grant agent.AlwaysAllowGrant) string {
-	if rest, ok := strings.CutPrefix(grant.Subject, "read:"); ok {
-		return m.SettingsAlwaysAllowRead(rest)
-	}
-	if rest, ok := strings.CutPrefix(grant.Subject, "write:"); ok {
-		return m.SettingsAlwaysAllowWrite(rest)
-	}
-	if rest, ok := strings.CutPrefix(grant.Subject, "bash:"); ok {
-		return m.SettingsAlwaysAllowBash(rest)
-	}
-	return grant.Subject
-}
-
-func formatAlwaysAllowOwner(m locales.Messages, plugin string) string {
-	switch plugin {
-	case "":
-		return m.SettingsAlwaysAllowCore()
-	case "plume.tools":
-		return m.SettingsAlwaysAllowTools()
-	default:
-		return plugin
-	}
-}
-
-func (a *view) buildAlwaysAllowRow(c *ui.Context, p theme.Palette, m locales.Messages) {
-	grants := a.RT.AlwaysAllow.List()
-	detail := m.SettingsAlwaysAllowEmpty()
-	if len(grants) > 0 {
-		detail = m.SettingsAlwaysAllowDetail()
-	}
-
-	ui.Column(c.Key("set-always-allow")).FillWidth().Padding(14, 16).Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Wrap().GapX(16).GapY(8).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(3).Children(func() {
-				ui.Text(c, m.SettingsAlwaysAllowTitle()).FontSize(13.5).FontWeight(500).TextColor(p.Ink)
-				ui.Text(c, detail).FontSize(11.5).TextColor(p.InkFaint).Selectable()
-			})
-			if len(grants) > 0 {
-				action.Button(c, p, action.ButtonSpec{
-					Key:   "set-always-allow-clear",
-					Label: m.SettingsAlwaysAllowClear(),
-					Tone:  action.ToneGhost,
-					Size:  action.SizeSM,
-					OnClick: func() {
-						if err := a.RT.AlwaysAllow.Clear(); err != nil {
-							a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-						}
-					},
-				})
-			}
-		})
-
-		if len(grants) > 0 {
-			ui.Column(c).FillWidth().Dividers(1, p.LineSoft).Children(func() {
-				for idx, item := range grants {
-					grant := item
-					owner := formatAlwaysAllowOwner(m, grant.Plugin)
-					what := formatAlwaysAllowSubject(m, grant)
-					ui.Row(c.Key(fmt.Sprintf("set-aa-item-%d", idx))).FillWidth().Wrap().Padding(8, 0).GapX(12).GapY(6).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(2).Children(func() {
-							ui.Text(c, what).Font("monospace").FontSize(12).TextColor(p.Ink).Selectable()
-							ui.Text(c, owner).FontSize(11).TextColor(p.InkFaint)
-						})
-						action.Button(c, p, action.ButtonSpec{
-							Key:   fmt.Sprintf("set-aa-revoke-%d", idx),
-							Label: m.SettingsAlwaysAllowRevoke(),
-							Tone:  action.ToneGhost,
-							Size:  action.SizeSM,
-							OnClick: func() {
-								if err := a.RT.AlwaysAllow.Revoke(grant); err != nil {
-									a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-								}
-							},
-						})
-					})
-				}
-			})
-		}
 	})
 }

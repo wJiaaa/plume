@@ -2,13 +2,15 @@
 package models
 
 import (
-	"math"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	setcatalog "plume/internal/app/settings/catalog"
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
@@ -19,97 +21,77 @@ import (
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
-
-	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state"
 )
 
-// parseModelPrice 解析一个价格框：空是「未设置」，否则要是有限且不为负的数。
-func parseModelPrice(raw string) (value *float64, ok bool) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return nil, true
-	}
-	v, err := strconv.ParseFloat(text, 64)
-	if err != nil || v < 0 || math.IsInf(v, 0) || math.IsNaN(v) {
-		return nil, false
-	}
-	return &v, true
-}
-
-func (a *view) buildModelEditorDialog(c *ui.Context, p theme.Palette, m locales.Messages) {
-	d := a.Settings.SettingsModels.ModelModal
-	if d == nil {
-		return
-	}
-	closeModal := func() { a.Settings.SettingsModels.ModelModal = nil }
-
-	// 显示名称还跟着模型 ID 走（没人改过）时一起变。
-	if d.ModelID != d.LastModelID {
-		if strings.TrimSpace(d.Name) == "" || d.Name == d.LastModelID {
-			d.Name = d.ModelID
-		}
-		if !d.ImageTouched {
-			d.ImageOutput = llm.IsImageModelID(d.ModelID)
-		}
-		d.LastModelID = d.ModelID
-	}
-
-	title := m.ModelEditorAddTitle()
-	if d.OrigModelID != "" {
-		title = m.ModelEditorEditTitle()
-	}
-	trimmedID := strings.TrimSpace(d.ModelID)
-	ctxVal, ctxErr := strconv.Atoi(strings.TrimSpace(d.ContextWindow))
-	outVal, outErr := strconv.Atoi(strings.TrimSpace(d.MaxOutputTokens))
-	ctxOK := ctxErr == nil && ctxVal > 0 && ctxVal <= 100_000_000
-	outOK := outErr == nil && outVal > 0 && outVal <= ctxVal
-
-	var parsed [4]*float64
-	var priceValid [4]bool
-	pricesOK, pricingEmpty := true, true
-	for i, raw := range d.Prices {
-		parsed[i], priceValid[i] = parseModelPrice(raw)
-		pricesOK = pricesOK && priceValid[i]
-		pricingEmpty = pricingEmpty && strings.TrimSpace(raw) == ""
-	}
-	isChatGPT := d.ProviderID == providers.ChatGPTProviderID
-	pricingComplete := parsed[0] != nil && parsed[1] != nil
-	pricingOK := isChatGPT || (pricesOK && (pricingComplete || pricingEmpty))
-	limitsOK := d.ImageOutput || (ctxOK && outOK)
-	ready := trimmedID != "" && limitsOK && pricingOK
-	stored := d.StoredPricing
-	if d.Prices != d.PricesAtStore {
-		stored = nil
-	}
-
-	submit := func() {
-		if !ready {
+func (a *view) buildModelEditorDialog(p theme.Palette, m locales.Messages) {
+	ui.DynamicOn(func() *state.ModelEditorModalState {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Settings.SettingsModels.ModelModal
+	}, func(d *state.ModelEditorModalState) {
+		if d == nil {
 			return
 		}
-		pricing := stored
-		if pricing == nil && pricingComplete {
-			pricing = &llm.ModelPricing{Input: *parsed[0], Output: *parsed[1], CacheRead: parsed[2], CacheWrite: parsed[3], Source: llm.PricingSourceManual}
+		a.buildModelEditorDialogBody(d, p, m)
+	})
+}
+
+func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, p theme.Palette, m locales.Messages) {
+	closeModal := func() {
+		a.Settings.SettingsModels.ModelModal = nil
+		a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	}
+	ms := newModelEditorSignals(d)
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+		ms.syncFrom(d)
+	})
+
+	readPrices := func(peek bool) [4]string {
+		var out [4]string
+		for i := range ms.prices {
+			if peek {
+				out[i] = ms.prices[i].Peek()
+			} else {
+				out[i] = ms.prices[i].Get()
+			}
+		}
+		return out
+	}
+	valMemo := ui.NewMemo(func() modelEditorValidation {
+		return computeModelValidation(d, ms.id.Get(), ms.ctx.Get(), ms.out.Get(), ms.imageOut.Get(), readPrices(false))
+	})
+
+	submit := func() {
+		v := computeModelValidation(d, ms.id.Peek(), ms.ctx.Peek(), ms.out.Peek(), ms.imageOut.Peek(), readPrices(true))
+		if !v.ready {
+			return
+		}
+		pricing := v.stored
+		if pricing == nil && v.pricingComplete {
+			pricing = &llm.ModelPricing{
+				Input: *v.parsed[0], Output: *v.parsed[1],
+				CacheRead: v.parsed[2], CacheWrite: v.parsed[3], Source: llm.PricingSourceManual,
+			}
 		}
 		next := d.Base
-		next.ModelID = trimmedID
-		next.Name = strings.TrimSpace(d.Name)
-		if ctxOK && outOK {
-			next.ContextWindow = ctxVal
-			next.MaxOutputTokens = outVal
+		next.ModelID = v.trimmedID
+		next.Name = strings.TrimSpace(ms.name.Peek())
+		if v.ctxOK && v.outOK {
+			next.ContextWindow = v.ctxVal
+			next.MaxOutputTokens = v.outVal
 		}
-		next.SupportsThinking = d.SupportsThinking
-		if d.SupportsThinking && len(d.ThinkingOptions) > 0 {
+		next.SupportsThinking = ms.thinking.Peek()
+		if next.SupportsThinking && len(d.ThinkingOptions) > 0 {
 			next.ThinkingOptions = llm.EncodeThinkingOptions(d.ThinkingOptions)
 		} else {
 			next.ThinkingOptions = nil
 		}
-		next.SupportsImages = d.SupportsImages
-		next.SupportsTools = d.SupportsTools
+		next.SupportsImages = ms.images.Peek()
+		next.SupportsTools = ms.tools.Peek()
 		next.Pricing = pricing
 		next.ImageOutput = nil
-		if d.ImageOutput != llm.IsImageModelID(trimmedID) {
-			on := d.ImageOutput
+		if imageOut := ms.imageOut.Peek(); imageOut != llm.IsImageModelID(v.trimmedID) {
+			on := imageOut
 			next.ImageOutput = &on
 		}
 		next = llm.ApplyImageModelDefaults(next)
@@ -121,168 +103,208 @@ func (a *view) buildModelEditorDialog(c *ui.Context, p theme.Palette, m locales.
 		}
 		if errMsg != "" {
 			d.ErrText = errMsg
+			ms.errText.Set(errMsg)
 			return
 		}
 		closeModal()
 	}
 
-	_, winH := c.Size()
-	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
+	title := m.ModelEditorAddTitle()
+	if d.OrigModelID != "" {
+		title = m.ModelEditorEditTitle()
+	}
+	isChatGPT := d.ProviderID == providers.ChatGPTProviderID
+	scrollSt := kit.EnsureScroll(&d.BodyScroll)
+	winH := ui.Untrack(func() float32 { return ui.Current().Size().Get().Height })
+	reduced := a.ReduceMotion()
+
+	overlay.ModalDialog(p, overlay.ModalDialogSpec{
 		DialogKey: "model-editor-dialog",
 		Label:     title,
 		Width:     560,
 		EstHeight: min(winH-48, 680),
 		OnClose:   closeModal,
 		Body: func() {
-			ui.Column(c).FillWidth().Padding(theme.Space20).Gap(theme.Space16).Children(func() {
-				ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-				if d.ErrText != "" {
-					feedback.Banner(c, p, feedback.BannerSpec{Key: "medit-err", Tone: feedback.BannerDanger, Icon: icons.CircleAlert, Detail: d.ErrText})
-				}
+			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
+				ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+				ui.DynamicOn(ms.errText.Get, func(errMsg string) {
+					if errMsg == "" {
+						return
+					}
+					feedback.Banner(p, feedback.BannerSpec{Key: "medit-err", Tone: feedback.BannerDanger, Icon: icons.CircleAlert, Detail: errMsg})
+				})
 				// 这是一张表单：正文在固定上限里滚动，标题和按钮一直看得见。
-				anim.NativeScroll(c, p, "medit-body-scroll", &d.BodyScroll, anim.NativeScrollOptions{
-					MaxHeight:   min(560, winH*0.58),
-					Reduced:     a.ReduceMotion(c),
+				anim.NativeScroll(p, "medit-body-scroll", scrollSt, anim.NativeScrollOptions{
+					MaxHeight:   min(560, max(float32(200), winH*0.58)),
+					Reduced:     reduced,
 					TopInset:    4,
 					BottomInset: 4,
 				}, func() {
-					ui.Column(c).FillWidth().Gap(theme.Space16).Padding(0, theme.Space2).Children(func() {
-						a.buildModelEditorIdentity(c, d, submit, p, m)
-						setcatalog.BuildModelCatalogFill(a.App, a.host.catalogHost(), c, d, trimmedID, p, m)
-						if !d.ImageOutput {
-							a.buildModelEditorLimits(c, d, ctxOK, outOK, p, m)
-						}
-						kit.SettingsSectionBlock(c, m.ModelEditorCapabilities(), p, func() {
-							reduced := a.ReduceMotion(c)
-							buildCapSwitchRow(c, "medit-cap-image-output", m.ModelCapImageOutput(), d.ImageOutput, reduced, p, func(on bool) { d.ImageTouched = true; d.ImageOutput = on })
-							if !d.ImageOutput {
-								buildCapSwitchRow(c, "medit-cap-think", m.ModelCapThinking(), d.SupportsThinking, reduced, p, func(on bool) { d.SupportsThinking = on })
-								if d.SupportsThinking {
-									buildModelThinkingLevels(c, d, p, m)
-								}
-							}
-							buildCapSwitchRow(c, "medit-cap-img", m.ModelCapImages(), d.SupportsImages, reduced, p, func(on bool) { d.SupportsImages = on })
-							if !d.ImageOutput {
-								buildCapSwitchRow(c, "medit-cap-tools", m.ModelCapTools(), d.SupportsTools, reduced, p, func(on bool) { d.SupportsTools = on })
-							}
+					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space16), s.Padding(0, theme.Space2)).Children(func() {
+						buildModelEditorIdentity(d, ms, submit, p, m)
+						setcatalog.BuildModelCatalogFill(a.App, a.host.catalogHost(), d, func() string { return strings.TrimSpace(ms.id.Get()) }, func() { ms.syncFrom(d) }, p, m)
+						ui.Show(func() bool { return !ms.imageOut.Get() }, func() {
+							buildModelEditorLimits(d, ms, valMemo, p, m)
+						})
+						kit.SettingsSectionBlock(m.ModelEditorCapabilities(), p, func() {
+							buildCapSwitchRow("medit-cap-image-output", m.ModelCapImageOutput(), ms.imageOut, reduced, p, func(on bool) {
+								d.ImageTouched = true
+								d.ImageOutput = on
+							})
+							ui.Show(func() bool { return !ms.imageOut.Get() }, func() {
+								buildCapSwitchRow("medit-cap-think", m.ModelCapThinking(), ms.thinking, reduced, p, func(on bool) {
+									d.SupportsThinking = on
+								})
+								ui.Show(ms.thinking.Get, func() {
+									buildModelThinkingLevels(d, ms.thinkingRev, p, m)
+								})
+							})
+							buildCapSwitchRow("medit-cap-img", m.ModelCapImages(), ms.images, reduced, p, func(on bool) {
+								d.SupportsImages = on
+							})
+							ui.Show(func() bool { return !ms.imageOut.Get() }, func() {
+								buildCapSwitchRow("medit-cap-tools", m.ModelCapTools(), ms.tools, reduced, p, func(on bool) {
+									d.SupportsTools = on
+								})
+							})
 						})
 						if isChatGPT {
-							feedback.Banner(c, p, feedback.BannerSpec{
-								Key:    "medit-chatgpt-pricing-lock",
-								Tone:   feedback.BannerInfo,
-								Icon:   icons.Info,
-								Detail: m.ProviderChatGPTPricingLocked(),
+							feedback.Banner(p, feedback.BannerSpec{
+								Key: "medit-chatgpt-pricing-lock", Tone: feedback.BannerInfo, Icon: icons.Info, Detail: m.ProviderChatGPTPricingLocked(),
 							})
 						} else {
-							buildModelEditorPrices(c, d, priceValid, pricesOK && !pricingComplete && !pricingEmpty, stored, pricingEmpty, p, m)
+							buildModelEditorPrices(d, ms, valMemo, p, m)
 						}
 					})
 				})
-				ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-					ui.Spacer(c)
-					overlay.DialogActionButton(c, p, "medit-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeModal)
-					overlay.DialogActionButton(c, p, "medit-save", m.CommonSave(), overlay.DialogTonePrimary, !ready, submit)
+				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+					ui.Spacer()
+					overlay.DialogActionButton(p, "medit-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeModal)
+					ui.DynamicOn(func() bool { return valMemo.Get().ready }, func(ready bool) {
+						overlay.DialogActionButton(p, "medit-save", m.CommonSave(), overlay.DialogTonePrimary, !ready, submit)
+					})
 				})
 			})
 		},
 	})
 }
 
-func (a *view) buildModelEditorIdentity(c *ui.Context, d *state.ModelEditorModalState, submit func(), p theme.Palette, m locales.Messages) {
-	form.Field(c, p, form.FieldSpec{Key: "medit-id-f", Label: m.ModelEditorModelId(), Hint: m.ModelEditorModelIdHint(), Required: true}, func() {
-		_, in := form.TextField(c, p, form.TextFieldSpec{
-			BoxKey: "medit-id-box", InputKey: "medit-id-in", Value: &d.ModelID, Label: m.ModelEditorModelId(),
-			Placeholder: "deepseek-v4-flash", Height: theme.HeightForm, AutoFocus: true, Handle: &d.IdH,
+func buildModelEditorIdentity(d *state.ModelEditorModalState, ms *modelEditorSignals, submit func(), p theme.Palette, m locales.Messages) {
+	form.Field(p, form.FieldSpec{Key: "medit-id-f", Label: m.ModelEditorModelId(), Hint: m.ModelEditorModelIdHint(), Required: true}, func() {
+		_, in := form.TextField(p, form.TextFieldSpec{
+			BoxKey: "medit-id-box", InputKey: "medit-id-in", Value: ms.id, Label: m.ModelEditorModelId(),
+			Placeholder: "deepseek-v4-flash", Height: theme.HeightForm, AutoFocus: true, Ref: &d.IdH,
+			OnChange: func(v string) {
+				d.ModelID = v
+				if v != d.LastModelID {
+					if strings.TrimSpace(d.Name) == "" || d.Name == d.LastModelID {
+						d.Name = v
+						ms.name.Set(v)
+					}
+					if !d.ImageTouched {
+						img := llm.IsImageModelID(v)
+						d.ImageOutput = img
+						ms.imageOut.Set(img)
+					}
+					d.LastModelID = v
+				}
+			},
+			OnSubmit: submit,
 		})
-		in.Font("monospace")
-		if in.Submitted() {
-			submit()
-		}
+		in.Style(s.Font("monospace"))
 	})
-	form.Field(c, p, form.FieldSpec{Key: "medit-name-f", Label: m.ModelEditorDisplayName(), Hint: m.ModelEditorDisplayNameHint()}, func() {
-		_, in := form.TextField(c, p, form.TextFieldSpec{
-			BoxKey: "medit-name-box", InputKey: "medit-name-in", Value: &d.Name, Label: m.ModelEditorDisplayName(),
-			Placeholder: "DeepSeek V4 Flash", Height: theme.HeightForm, Handle: &d.NameH,
+	form.Field(p, form.FieldSpec{Key: "medit-name-f", Label: m.ModelEditorDisplayName(), Hint: m.ModelEditorDisplayNameHint()}, func() {
+		form.TextField(p, form.TextFieldSpec{
+			BoxKey: "medit-name-box", InputKey: "medit-name-in", Value: ms.name, Label: m.ModelEditorDisplayName(),
+			Placeholder: "DeepSeek V4 Flash", Height: theme.HeightForm, Ref: &d.NameH,
+			OnChange: func(v string) { d.Name = v },
+			OnSubmit: submit,
 		})
-		if in.Submitted() {
-			submit()
-		}
 	})
 }
 
-func (a *view) buildModelEditorLimits(c *ui.Context, d *state.ModelEditorModalState, ctxOK, outOK bool, p theme.Palette, m locales.Messages) {
-	ui.Row(c).FillWidth().Gap(theme.Space12).Children(func() {
-		limitField := func(key, label string, value *string, ok bool, handle *ui.Handle) {
-			errText := ""
-			if !ok {
-				errText = m.ModelEditorInvalidNumber()
-			}
-			ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				form.Field(c, p, form.FieldSpec{Key: key + "-f", Label: label, Error: errText}, func() {
-					_, in := form.TextField(c, p, form.TextFieldSpec{
-						BoxKey: key + "-box", InputKey: key + "-in", Value: value, Label: label,
-						Height: theme.HeightForm, Invalid: errText != "", Handle: handle,
+func buildModelEditorLimits(d *state.ModelEditorModalState, ms *modelEditorSignals, valMemo *ui.Memo[modelEditorValidation], p theme.Palette, m locales.Messages) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
+		limitField := func(key, label string, sig *ui.Signal[string], okFn func() bool, dst *string, ref *ui.Element) {
+			ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+				form.Field(p, form.FieldSpec{
+					Key:   key + "-f",
+					Label: label,
+					ErrorFunc: func() string {
+						if !okFn() {
+							return m.ModelEditorInvalidNumber()
+						}
+						return ""
+					},
+				}, func() {
+					box, in := form.TextField(p, form.TextFieldSpec{
+						BoxKey: key + "-box", InputKey: key + "-in", Value: sig, Label: label,
+						Height: theme.HeightForm, Ref: ref, OnChange: func(v string) { *dst = v },
 					})
-					in.Font("monospace")
+					box.Style(s.When(func() bool { return !okFn() }, s.BorderColor(p.Danger)))
+					in.Style(s.Font("monospace"))
 				})
 			})
 		}
-		limitField("medit-ctx", m.ModelEditorContextWindow(), &d.ContextWindow, ctxOK, &d.CtxH)
-		limitField("medit-out", m.ModelEditorMaxOutput(), &d.MaxOutputTokens, outOK, &d.OutH)
+		limitField("medit-ctx", m.ModelEditorContextWindow(), ms.ctx, func() bool { return valMemo.Get().ctxOK }, &d.ContextWindow, &d.CtxH)
+		limitField("medit-out", m.ModelEditorMaxOutput(), ms.out, func() bool { return valMemo.Get().outOK }, &d.MaxOutputTokens, &d.OutH)
 	})
 }
 
-func buildModelEditorPrices(
-	c *ui.Context,
-	d *state.ModelEditorModalState,
-	valid [4]bool,
-	incomplete bool,
-	stored *llm.ModelPricing,
-	empty bool,
-	p theme.Palette,
-	m locales.Messages,
-) {
+func buildModelEditorPrices(d *state.ModelEditorModalState, ms *modelEditorSignals, valMemo *ui.Memo[modelEditorValidation], p theme.Palette, m locales.Messages) {
 	labels := [4]string{m.ModelEditorInputPrice(), m.ModelEditorOutputPrice(), m.ModelEditorCacheReadPrice(), m.ModelEditorCacheWritePrice()}
-	ui.Column(c.Key("medit-prices")).FillWidth().Gap(theme.Space10).Children(func() {
+	ui.Column().Key("medit-prices").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
 		for rowStart := 0; rowStart < 4; rowStart += 2 {
-			ui.Row(c).FillWidth().Gap(theme.Space12).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 				for i := rowStart; i < rowStart+2; i++ {
-					key := "medit-price-" + strconv.Itoa(i)
-					errText := ""
-					if !valid[i] {
-						errText = m.ModelEditorInvalidPrice()
-					}
-					ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-						form.Field(c, p, form.FieldSpec{Key: key + "-f", Label: labels[i], Error: errText}, func() {
-							_, in := form.TextField(c, p, form.TextFieldSpec{
-								BoxKey: key + "-box", InputKey: key + "-in", Value: &d.Prices[i], Label: labels[i],
-								Placeholder: m.ModelEditorPriceNotSet(), Height: theme.HeightForm, Invalid: errText != "",
+					idx := i
+					key := "medit-price-" + strconv.Itoa(idx)
+					ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+						form.Field(p, form.FieldSpec{
+							Key:   key + "-f",
+							Label: labels[idx],
+							ErrorFunc: func() string {
+								if !valMemo.Get().priceValid[idx] {
+									return m.ModelEditorInvalidPrice()
+								}
+								return ""
+							},
+						}, func() {
+							box, in := form.TextField(p, form.TextFieldSpec{
+								BoxKey: key + "-box", InputKey: key + "-in", Value: ms.prices[idx], Label: labels[idx],
+								Placeholder: m.ModelEditorPriceNotSet(), Height: theme.HeightForm,
+								OnChange: func(v string) { d.Prices[idx] = v },
 							})
-							in.Font("monospace")
+							box.Style(s.When(func() bool { return !valMemo.Get().priceValid[idx] }, s.BorderColor(p.Danger)))
+							in.Style(s.Font("monospace"))
 						})
 					})
 				}
 			})
 		}
-		status, statusCol := m.ModelEditorManualPrice(), p.InkFaint
-		switch {
-		case incomplete:
-			status, statusCol = m.ModelEditorPriceIncomplete(), p.Danger
-		case empty:
-			status = m.ModelEditorNoPriceDetail()
-		case stored != nil && stored.Source == llm.PricingSourceCatalog:
-			status = m.ModelEditorCatalogPrice()
-			if len(stored.Tiers) > 0 {
-				status += m.ModelEditorCatalogTiers(len(stored.Tiers))
+		ui.Dynamic(func() {
+			v := valMemo.Get()
+			incomplete := v.pricesOK && !v.pricingComplete && !v.pricingEmpty
+			status, statusCol := m.ModelEditorManualPrice(), p.InkFaint
+			switch {
+			case incomplete:
+				status, statusCol = m.ModelEditorPriceIncomplete(), p.Danger
+			case v.pricingEmpty:
+				status = m.ModelEditorNoPriceDetail()
+			case v.stored != nil && v.stored.Source == llm.PricingSourceCatalog:
+				status = m.ModelEditorCatalogPrice()
+				if len(v.stored.Tiers) > 0 {
+					status += m.ModelEditorCatalogTiers(len(v.stored.Tiers))
+				}
 			}
-		}
-		ui.Text(c, status).FontSize(theme.FontLabel).LineHeight(1.4).TextColor(statusCol)
+			ui.Text(status).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(statusCol))
+		})
 	})
 }
 
-func buildCapSwitchRow(c *ui.Context, key, label string, checked, reduced bool, p theme.Palette, onChange func(bool)) {
-	ui.Row(c).FillWidth().Padding(theme.Space10, theme.Space12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(theme.FontControl).TextColor(p.Ink).Grow(1).MinWidth(0)
-		kit.PlumeSwitch(c, key, label, checked, reduced, p, onChange)
+func buildCapSwitchRow(key, label string, checked *ui.Signal[bool], reduced bool, p theme.Palette, onChange func(bool)) {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0))
+		kit.PlumeSwitch(key, label, checked, reduced, p, onChange)
 	})
 }

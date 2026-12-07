@@ -1,10 +1,11 @@
-// settings_extensions.go 承载 Phase 6 设置子页（钩子、网页搜索、索引库与 LSP、长期记忆与命令增强诊断）的宿主接线。
+// settings_extensions.go 承载 Phase 6 设置子页（钩子、网页搜索、索引库与 LSP、长期记忆、插件与命令增强诊断）的宿主接线。
 package dialog
 
 import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	commandsview "plume/internal/app/settings/commands"
@@ -14,6 +15,7 @@ import (
 	searchset "plume/internal/app/settings/dialog/searchindex"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -85,15 +87,14 @@ func (a *view) hasPluginSettingsChildOverlay() bool {
 	return false
 }
 
-func (a *view) hooksSettingsHost(c *ui.Context) hooksset.Host {
-	b := a.RT.ExtBundle
+func (a *view) hooksSettingsHost() hooksset.Host {
 	projects := make([]hooksset.ProjectChoice, 0, len(a.Projects))
 	for _, pr := range a.Projects {
 		projects = append(projects, hooksset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
 	}
 	h := hooksset.Host{
 		Projects: projects,
-		Reduced:  a.ReduceMotion(c),
+		Reduced:  a.ReduceMotion(),
 		OnViewRecords: func() {
 			if a.host.OpenHookRunsModal != nil {
 				// 设置页为全局运行记录入口，传空 sessionID 展示全部会话记录。
@@ -104,12 +105,11 @@ func (a *view) hooksSettingsHost(c *ui.Context) hooksset.Host {
 			if a.host.RefreshPendingHooks != nil {
 				a.host.RefreshPendingHooks(a.CurrentSessionCWD())
 			}
-			if a.RT.HasDispatch() {
-				a.RT.Dispatch(func() {})
-			}
+			a.Signals.Notify(kit.DomainSettings)
 		},
 	}
-	if b != nil {
+	if a.RT != nil && a.RT.ExtBundle != nil {
+		b := a.RT.ExtBundle
 		h.Store = b.HooksStore
 		if b.Hooks != nil && b.Hooks.Records() != nil {
 			h.RecentRecordsCount = len(b.Hooks.Records().RecentAll())
@@ -118,22 +118,22 @@ func (a *view) hooksSettingsHost(c *ui.Context) hooksset.Host {
 	return h
 }
 
-func (a *view) webSearchSettingsHost(c *ui.Context) searchset.WebSearchHost {
+func (a *view) webSearchSettingsHost() searchset.WebSearchHost {
 	h := searchset.WebSearchHost{
-		Reduced: a.ReduceMotion(c),
+		Reduced: a.ReduceMotion(),
 		OnOpenURL: func(rawURL string) {
 			if err := mygo.Shell.OpenExternal(rawURL); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
 		},
 	}
-	if b := a.RT.ExtBundle; b != nil {
-		h.Store = b.WebSearchStore
+	if a.RT != nil && a.RT.ExtBundle != nil {
+		h.Store = a.RT.ExtBundle.WebSearchStore
 	}
 	return h
 }
 
-func (a *view) indexSettingsHost(c *ui.Context) searchset.IndexHost {
+func (a *view) indexSettingsHost() searchset.IndexHost {
 	projects := make([]searchset.ProjectChoice, 0, len(a.Projects))
 	for _, pr := range a.Projects {
 		projects = append(projects, searchset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
@@ -141,14 +141,13 @@ func (a *view) indexSettingsHost(c *ui.Context) searchset.IndexHost {
 	h := searchset.IndexHost{
 		WorkspaceRoot: a.CurrentSessionCWD(),
 		Projects:      projects,
-		Reduced:       a.ReduceMotion(c),
-		LifeCtx:       a.RT.LifeCtx,
-		Update:        a.RT.DispatchFn(),
+		Reduced:       a.ReduceMotion(),
 		OnOpenFileAtLine: func(filePath string, line int) {
 			a.Settings.SettingsOpen = false
 			a.AgentRuntime.LeaveExtensions()
+			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			if a.host.OpenFilePreviewAtLine != nil {
-				a.host.OpenFilePreviewAtLine(c, filePath, line)
+				a.host.OpenFilePreviewAtLine(filePath, line)
 				return
 			}
 			if err := mygo.Shell.OpenPath(filePath); err != nil {
@@ -156,22 +155,26 @@ func (a *view) indexSettingsHost(c *ui.Context) searchset.IndexHost {
 			}
 		},
 		OnCopyText: func(text, toastMsg string) {
-			c.WriteClipboard(text)
+			ui.Current().WriteClipboard(text)
 			if toastMsg != "" {
 				a.PushToast(ui.Toast{Title: toastMsg, Type: "success"})
 			}
 		},
 	}
-	if b := a.RT.ExtBundle; b != nil {
-		h.Indexer = b.Symbols
-		if b.LSP != nil {
-			h.ActiveLSPServers = b.LSP.ActiveServers
+	if a.RT != nil {
+		h.LifeCtx = a.RT.LifeCtx
+		h.Update = a.RT.DispatchFn()
+		if b := a.RT.ExtBundle; b != nil {
+			h.Indexer = b.Symbols
+			if b.LSP != nil {
+				h.ActiveLSPServers = b.LSP.ActiveServers
+			}
 		}
 	}
 	return h
 }
 
-func (a *view) memorySettingsHost(c *ui.Context) memset.Host {
+func (a *view) memorySettingsHost() memset.Host {
 	projects := make([]memset.ProjectChoice, 0, len(a.Projects))
 	for _, pr := range a.Projects {
 		projects = append(projects, memset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
@@ -179,16 +182,14 @@ func (a *view) memorySettingsHost(c *ui.Context) memset.Host {
 	h := memset.Host{
 		WorkspaceDir: a.CurrentSessionCWD(),
 		Projects:     projects,
-		Reduced:      a.ReduceMotion(c),
+		Reduced:      a.ReduceMotion(),
 		OnOpenPath: func(path string) {
 			if err := mygo.Shell.OpenPath(path); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
 		},
 		OnChanged: func() {
-			if a.RT.HasDispatch() {
-				a.RT.Dispatch(func() {})
-			}
+			a.Signals.Notify(kit.DomainSettings)
 		},
 	}
 	if a.RT != nil && a.RT.ExtBundle != nil {
@@ -197,63 +198,71 @@ func (a *view) memorySettingsHost(c *ui.Context) memset.Host {
 	return h
 }
 
-func (a *view) buildHooksSettingsPage(c *ui.Context, p theme.Palette) {
-	hooksset.BuildPage(c, p, a.hooksSettingsState(), a.hooksSettingsHost(c))
+func (a *view) buildHooksSettingsPage(p theme.Palette) {
+	hooksset.BuildPage(p, a.hooksSettingsState(), a.hooksSettingsHost())
 }
 
-func (a *view) buildWebSearchSettingsPage(c *ui.Context, p theme.Palette) {
-	searchset.BuildWebSearchPage(c, p, a.webSearchSettingsState(), a.webSearchSettingsHost(c))
+func (a *view) buildWebSearchSettingsPage(p theme.Palette) {
+	searchset.BuildWebSearchPage(p, a.webSearchSettingsState(), a.webSearchSettingsHost())
 }
 
-func (a *view) buildIndexSettingsPage(c *ui.Context, p theme.Palette) {
-	searchset.BuildIndexPage(c, p, a.indexSettingsState(), a.indexSettingsHost(c))
+func (a *view) buildIndexSettingsPage(p theme.Palette) {
+	searchset.BuildIndexPage(p, a.indexSettingsState(), a.indexSettingsHost())
 }
 
-func (a *view) buildMemorySettingsPage(c *ui.Context, p theme.Palette) {
-	memset.BuildMemoryPage(c, p, a.memorySettingsState(), a.memorySettingsHost(c))
+func (a *view) buildMemorySettingsPage(p theme.Palette) {
+	memset.BuildMemoryPage(p, a.memorySettingsState(), a.memorySettingsHost())
 }
 
-func (a *view) buildExtSettingsOverlays(c *ui.Context, p theme.Palette) {
-	if !a.Settings.SettingsOpen {
-		return
+func (a *view) buildExtSettingsOverlays(p theme.Palette) {
+	c := ui.Current()
+	type overlayKey struct {
+		open bool
+		sec  state.SettingsSectionID
 	}
-	switch a.Settings.SettingsSection {
-	case state.SecDefaultModels:
-		a.buildDefaultModelsSettingsOverlays(c, p)
-	case state.SecHooks:
-		if st := a.hooksSettingsState(); st.HasChildOverlay() {
-			hooksset.BuildOverlays(c, p, st, a.hooksSettingsHost(c))
+	keyMemo := ui.NewMemo(func() overlayKey {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return overlayKey{open: a.Settings.SettingsOpen, sec: a.Settings.SettingsSection}
+	})
+	ui.DynamicOn(keyMemo.Get, func(k overlayKey) {
+		if !k.open {
+			return
 		}
-	case state.SecWebSearch:
-		if st := a.webSearchSettingsState(); st.HasChildOverlay() {
-			searchset.BuildWebSearchOverlays(c, p, st, a.webSearchSettingsHost(c))
-		}
-	case state.SecIndex:
-		if st := a.indexSettingsState(); st.HasChildOverlay() {
-			searchset.BuildIndexOverlays(c, p, st, a.indexSettingsHost(c))
-		}
-	case state.SecMemory:
-		if st := a.memorySettingsState(); st.HasChildOverlay() {
-			memset.BuildMemoryOverlays(c, p, st, a.memorySettingsHost(c))
-		}
-	default:
-		if isPluginSettingsSection(a.Settings.SettingsSection) && a.RT != nil && a.RT.Plugins != nil {
-			m := locales.In(c.Locale())
-			for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
-				if soc.HasSettingsOverlay() {
-					soc.BuildSettingsOverlays(c, p, m)
-				}
+		switch k.sec {
+		case state.SecDefaultModels:
+			a.buildDefaultModelsSettingsOverlays(p)
+		case state.SecHooks:
+			hooksset.BuildOverlays(p, a.hooksSettingsState(), a.hooksSettingsHost())
+		case state.SecWebSearch:
+			searchset.BuildWebSearchOverlays(p, a.webSearchSettingsState(), a.webSearchSettingsHost())
+		case state.SecIndex:
+			searchset.BuildIndexOverlays(p, a.indexSettingsState(), a.indexSettingsHost())
+		case state.SecMemory:
+			memset.BuildMemoryOverlays(p, a.memorySettingsState(), a.memorySettingsHost())
+		default:
+			if isPluginSettingsSection(k.sec) && a.RT != nil && a.RT.Plugins != nil {
+				ui.Dynamic(func() {
+					_ = a.Signals.Watch(kit.DomainSettings)
+					_ = a.Signals.Watch(kit.DomainOverlays)
+					m := locales.In(c.Locale())
+					for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
+						if soc.HasSettingsOverlay() {
+							soc.BuildSettingsOverlays(p, m)
+						}
+					}
+				})
 			}
 		}
-	}
+	})
 }
 
-func (a *view) buildCommandDiagnosticsExtras(c *ui.Context, p theme.Palette, st *commandsview.State, host commandsview.Host) {
-	if (a.RT == nil || a.RT.ExtBundle == nil) || a.RT.ExtBundle.Commands == nil {
+func (a *view) buildCommandDiagnosticsExtras(p theme.Palette, st *commandsview.State, host commandsview.Host) {
+	if a.RT == nil || a.RT.ExtBundle == nil || a.RT.ExtBundle.Commands == nil {
 		return
 	}
 	cwd := commands.IsAbsoluteProject(st.ActiveCWD(host.Projects))
-	memset.BuildCommandDiagnosticsSection(c, p, memset.CommandDiagnosticsHost{
+	memset.BuildCommandDiagnosticsSection(p, memset.CommandDiagnosticsHost{
 		Manager:      a.RT.ExtBundle.Commands,
 		AppDataDir:   a.DataDir,
 		WorkspaceDir: strings.TrimSpace(cwd),
@@ -276,8 +285,10 @@ func (a *view) openPluginSettings(pluginID string) {
 	st := a.pluginsState()
 	st.ResetTransient()
 	if id := strings.TrimSpace(pluginID); id != "" {
-		st.Expanded[id] = true
+		st.SetExpanded(id, true)
 	}
+	st.Notify()
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) deactivatePluginsSettings() {
@@ -290,9 +301,9 @@ func (a *view) deactivatePluginsSettings() {
 	}
 }
 
-func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
+func (a *view) pluginsHost() pluginsview.Host {
 	return pluginsview.Host{
-		Reduced: a.ReduceMotion(c),
+		Reduced: a.ReduceMotion(),
 		Catalog: func(m locales.Messages) []stateplugins.PluginOverview {
 			if a.RT == nil || a.RT.Plugins == nil {
 				return nil
@@ -311,9 +322,10 @@ func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
 			}
 			a.Prefs.SetPluginEnabled(pluginID, enabled)
 			a.SavePreferences()
+			a.Signals.Notify(kit.DomainSettings)
 			return nil
 		},
-		BuildSettingsBody: func(pluginID string, ctx *ui.Context, p theme.Palette, m locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string, p theme.Palette, m locales.Messages) bool {
 			if a.RT == nil || a.RT.Plugins == nil {
 				return false
 			}
@@ -321,47 +333,48 @@ func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
 			if sc == nil {
 				return false
 			}
-			sc.BuildSettingsBody(ctx, p, m)
+			sc.BuildSettingsBody(p, m)
 			return true
 		},
 	}
 }
 
-func (a *view) buildPluginsSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
+func (a *view) buildPluginsSettingsPage(p theme.Palette, m locales.Messages) {
 	st := a.pluginsState()
 	if a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecPlugins && !a.AgentRuntime.SettingsPluginsActive {
 		a.AgentRuntime.SettingsPluginsActive = true
 		st.ResetTransient()
 	}
-	pluginsview.BuildPage(c, p, m, st, a.pluginsHost(c))
+	pluginsview.BuildPage(p, m, st, a.pluginsHost())
 }
 
-func (a *view) buildAgentsSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
-	a.buildPluginDrivenSettingsPageWithDisabled(c, p, m, "plume.subagents", m.SettingsNavAgents(), m.SettingsAgentsIntro(), m.SettingsAgentsPluginDisabled(), icons.Bot)
+func (a *view) buildAgentsSettingsPage(p theme.Palette, m locales.Messages) {
+	a.buildPluginDrivenSettingsPageWithDisabled(p, m, "plume.subagents", m.SettingsNavAgents(), m.SettingsAgentsIntro(), m.SettingsAgentsPluginDisabled(), icons.Bot)
 }
 
-func (a *view) buildPluginDrivenSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages, pluginID, title, intro string, icon *ui.SVG) {
-	a.buildPluginDrivenSettingsPageWithDisabled(c, p, m, pluginID, title, intro, m.SettingsPluginDisabledGeneric(), icon)
+func (a *view) buildPluginDrivenSettingsPage(p theme.Palette, m locales.Messages, pluginID, title, intro string, icon *ui.SVG) {
+	a.buildPluginDrivenSettingsPageWithDisabled(p, m, pluginID, title, intro, m.SettingsPluginDisabledGeneric(), icon)
 }
 
-func (a *view) buildPluginDrivenSettingsPageWithDisabled(c *ui.Context, p theme.Palette, m locales.Messages, pluginID, title, intro, disabledMsg string, icon *ui.SVG) {
-	ui.Column(c.Key("plugin-settings-page-" + pluginID)).FillWidth().Gap(theme.Space24).Children(func() {
-		ui.Column(c.Key("plugin-settings-header-" + pluginID)).FillWidth().Gap(theme.Space4).Children(func() {
-			ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-			ui.Text(c, intro).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+func (a *view) buildPluginDrivenSettingsPageWithDisabled(p theme.Palette, m locales.Messages, pluginID, title, intro, disabledMsg string, icon *ui.SVG) {
+	ui.Column().Key("plugin-settings-page-"+pluginID).Style(s.Width(s.Fill), s.Gap(theme.Space24)).Children(func() {
+		ui.Column().Key("plugin-settings-header-"+pluginID).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+			ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+			ui.Text(intro).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
 		})
 		if a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.IsEnabled(pluginID) {
 			if sc := a.RT.Plugins.SettingsContributorFor(pluginID); sc != nil {
-				sc.BuildSettingsBody(c, p, m)
+				sc.BuildSettingsBody(p, m)
 				return
 			}
 		}
-		ui.Row(c.Key("plugin-settings-disabled-"+pluginID)).FillWidth().Padding(theme.Space16).Gap(theme.Space12).
-			Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon).Size(18, 18).TextColor(p.InkFaint).Shrink(0)
-			ui.Text(c, disabledMsg).FontSize(theme.FontCaption).LineHeight(1.45).
-				TextColor(p.InkMuted).Grow(1).MinWidth(0)
-			action.Button(c, p, action.ButtonSpec{
+		ui.Row().Key("plugin-settings-disabled-"+pluginID).Style(
+			s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12),
+			s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center),
+		).Children(func() {
+			ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(p.InkFaint), s.NoShrink(true))
+			ui.Text(disabledMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted), s.Grow(1), s.MinWidth(0))
+			action.Button(p, action.ButtonSpec{
 				Key:   "plugin-open-plugins-" + pluginID,
 				Label: m.SettingsAgentsOpenPlugins(),
 				Tone:  action.ToneOutline,

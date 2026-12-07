@@ -3,28 +3,29 @@ package dialog_test
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/codetheme"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestCodeThemesCatalogAndLegacyMigration(t *testing.T) {
 	if len(codetheme.LightThemes) != 9 || len(codetheme.DarkThemes) != 10 {
 		t.Fatalf("代码主题数量不符：light=%d(want 9) dark=%d(want 10)", len(codetheme.LightThemes), len(codetheme.DarkThemes))
 	}
-	pLight := kit.PlumePalette(false, ui.Hex("#339cff"), 0.6)
-	pDark := kit.PlumePalette(true, ui.Hex("#339cff"), 0.6)
+	pLight := theme.Compute(false, s.Hex("#339cff"), 0.6)
+	pDark := theme.Compute(true, s.Hex("#339cff"), 0.6)
 
 	for _, spec := range codetheme.LightThemes {
 		ct := codetheme.SyntaxColors(pLight, pLight.CodeBg, spec.ID, codetheme.DefaultDarkID)
 		if ct.Added.A != 255 || ct.Deleted.A != 255 {
 			t.Fatalf("浅色主题 %s 的 Added/Deleted 必须是不透明基色：added=%+v deleted=%+v", spec.ID, ct.Added, ct.Deleted)
 		}
-		if !spec.Inherit && ct.Background != ui.Hex(spec.Background) {
+		if !spec.Inherit && ct.Background != s.Hex(spec.Background) {
 			t.Fatalf("非 Inherit 浅色主题 %s 应使用自带底色：got=%+v want=%s", spec.ID, ct.Background, spec.Background)
 		}
 	}
@@ -33,7 +34,7 @@ func TestCodeThemesCatalogAndLegacyMigration(t *testing.T) {
 		if ct.Added.A != 255 || ct.Deleted.A != 255 {
 			t.Fatalf("深色主题 %s 的 Added/Deleted 必须是不透明基色：added=%+v deleted=%+v", spec.ID, ct.Added, ct.Deleted)
 		}
-		if !spec.Inherit && ct.Background != ui.Hex(spec.Background) {
+		if !spec.Inherit && ct.Background != s.Hex(spec.Background) {
 			t.Fatalf("非 Inherit 深色主题 %s 应使用自带底色：got=%+v want=%s", spec.ID, ct.Background, spec.Background)
 		}
 	}
@@ -73,14 +74,14 @@ func TestReadableInkWCAGAndInlineCodeModes(t *testing.T) {
 		}
 	}
 
-	pDark := kit.PlumePalette(true, ui.Hex("#339cff"), 0.6)
+	pDark := theme.Compute(true, s.Hex("#339cff"), 0.6)
 	pr := state.Preferences{
 		InlineCodeMode:   codetheme.InlineModeCustom,
 		InlineCodeDarkBg: "#112233",
 		InlineCodeDarkFg: "#AABBCC",
 	}
 	bg, fg := codetheme.ResolveInlineColors(pDark, pDark.CodeBg, codetheme.FindLight("plume-light"), codetheme.FindDark("dracula"), pr.InlineCodeSpec())
-	if bg != ui.Hex("#112233") || fg != ui.Hex("#AABBCC") {
+	if bg != s.Hex("#112233") || fg != s.Hex("#AABBCC") {
 		t.Fatalf("自定义行内代码颜色解析错误：bg=%+v fg=%+v", bg, fg)
 	}
 }
@@ -139,4 +140,5 @@ func TestSettingsBatch1HeadlessRenderAndPreferredEditorReveal(t *testing.T) {
 	if !h.tester.HasText("cursor-missing-custom（未安装）") {
 		t.Fatalf("未安装的外部编辑器应保留展示，实际未找到预期文案")
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }

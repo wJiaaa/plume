@@ -9,6 +9,7 @@ import (
 	"plume/internal/app/settings/dialog/defaultmodels"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -72,10 +73,11 @@ func (a *view) saveSideChatDefaultModel(modelID string) error {
 		return err
 	}
 	a.SavePreferences()
+	a.Signals.Notify(kit.DomainSettings)
 	return nil
 }
 
-func (a *view) defaultModelsHost(c *ui.Context, st *defaultmodels.State) defaultmodels.Host {
+func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 	chatID := strings.TrimSpace(a.Prefs.Model)
 	if chatID == "" || a.ModelIndexByID(chatID) < 0 {
 		if active, ok := a.ActiveModel(); ok {
@@ -114,7 +116,7 @@ func (a *view) defaultModelsHost(c *ui.Context, st *defaultmodels.State) default
 		MemoryAutoEnabled:  st.MemoryAutoEnabled,
 		SideChatModel:      sideModel,
 		SideChatEnabled:    sideEnabled,
-		Reduced:            a.ReduceMotion(c),
+		Reduced:            a.ReduceMotion(),
 		OnSelectChatModel: func(modelID string) {
 			setproviders.SetDefaultModelID(a.App, a.host.Providers, modelID)
 		},
@@ -124,6 +126,7 @@ func (a *view) defaultModelsHost(c *ui.Context, st *defaultmodels.State) default
 		OnSelectTitleModel: func(modelID string) {
 			a.Prefs.TitleModel = strings.TrimSpace(modelID)
 			a.SavePreferences()
+			a.Signals.Notify(kit.DomainSettings)
 		},
 		OnSelectMemoryModel: func(modelID string) error {
 			if a.RT == nil || a.RT.ExtBundle == nil || a.RT.ExtBundle.Memory == nil {
@@ -142,6 +145,7 @@ func (a *view) defaultModelsHost(c *ui.Context, st *defaultmodels.State) default
 			st.MemoryAutoEnabled = cfg.ProjectEnabled && cfg.AutoSummarizeEnabled
 			st.MemoryLoaded = true
 			a.memorySettingsState().Invalidate()
+			a.Signals.Notify(kit.DomainSettings)
 			return nil
 		},
 		OnSelectSideChatModel: a.saveSideChatDefaultModel,
@@ -149,15 +153,15 @@ func (a *view) defaultModelsHost(c *ui.Context, st *defaultmodels.State) default
 	}
 }
 
-func (a *view) buildDefaultModelsSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
+func (a *view) buildDefaultModelsSettingsPage(p theme.Palette, m locales.Messages) {
 	st := a.defaultModelsState()
-	defaultmodels.BuildPage(c, p, m, st, a.defaultModelsHost(c, st))
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+		st.SyncHost(a.defaultModelsHost(st))
+	})
+	defaultmodels.BuildPage(p, m, st, a.defaultModelsHost(st))
 }
 
-func (a *view) buildDefaultModelsSettingsOverlays(c *ui.Context, p theme.Palette) {
+func (a *view) buildDefaultModelsSettingsOverlays(p theme.Palette) {
 	st := a.defaultModelsState()
-	if !st.HasChildOverlay() {
-		return
-	}
-	defaultmodels.BuildOverlays(c, p, locales.In(c.Locale()), st, a.defaultModelsHost(c, st))
+	defaultmodels.BuildOverlays(p, locales.In(ui.Current().Locale()), st, a.defaultModelsHost(st))
 }

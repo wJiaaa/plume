@@ -1,4 +1,4 @@
-// settings_models_state.go 定义模型设置页的状态结构、弹窗草稿初始化与确定性色相供应商头像控件。
+// settings_models_state.go 定义模型设置页的共享常量、API 格式映射、确定性色相供应商头像与密码输入框辅助组件。
 package models
 
 import (
@@ -6,9 +6,12 @@ import (
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/core/llm"
+	"plume/internal/core/providers/magpie"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -24,8 +27,17 @@ var providerAPIFormatLabels = []string{
 	"Messages",
 }
 
+func apiFormatIndex(api llm.APIFormat, fallback int) int {
+	for i, f := range providerAPIFormats {
+		if f == api {
+			return i
+		}
+	}
+	return fallback
+}
+
 // buildProviderAvatar 对齐 Electron ProviderAvatar：按名称稳定哈希生成色相，在浅/深色下自动与 ink 混合保证可读性。
-func buildProviderAvatar(c *ui.Context, name string, size float32, dimmed bool, p theme.Palette) {
+func buildProviderAvatar(name string, size float32, dimmed bool, p theme.Palette) {
 	hue := 7
 	for _, r := range name {
 		hue = (hue*31 + int(r)) % 360
@@ -45,17 +57,20 @@ func buildProviderAvatar(c *ui.Context, name string, size float32, dimmed bool, 
 	if size >= 32 {
 		radius, fontSize = p.RBtn, theme.FontH3
 	}
-	box := ui.Box(c).Size(size, size).Radius(radius).Background(bg).Center().Shrink(0)
-	if dimmed {
-		box.Opacity(0.5)
+	attrs := []s.Attr{
+		s.Width(size), s.Height(size), s.Radius(radius), s.Background(bg),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 	}
-	box.Children(func() {
-		ui.Text(c, initial).FontSize(fontSize).FontWeight(theme.WeightSemibold).TextColor(fg).SingleLine()
+	if dimmed {
+		attrs = append(attrs, s.Opacity(0.5))
+	}
+	ui.Box().Style(attrs...).Children(func() {
+		ui.Text(initial).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightSemibold), s.TextColor(fg), s.SingleLine(true))
 	})
 }
 
-func hslColor(h, s, l float64) ui.Color {
-	c := (1 - math.Abs(2*l-1)) * s
+func hslColor(h, sat, l float64) s.Color {
+	c := (1 - math.Abs(2*l-1)) * sat
 	x := c * (1 - math.Abs(math.Mod(h/60.0, 2)-1))
 	m := l - c/2
 	var r, g, b float64
@@ -83,5 +98,84 @@ func hslColor(h, s, l float64) ui.Color {
 		}
 		return uint8(n)
 	}
-	return ui.RGB(toByte(r), toByte(g), toByte(b))
+	return s.RGB(toByte(r), toByte(g), toByte(b))
+}
+
+type passwordFieldSpec struct {
+	boxKey      string
+	inputKey    string
+	label       string
+	placeholder func() string
+	value       *ui.Signal[string]
+	showPlain   *ui.Signal[bool]
+	ref         *ui.Element
+	onChange    func(string)
+	onSubmit    func()
+	onTextKey   func(ui.TextKey) bool
+}
+
+// buildPasswordTextField 渲染等宽密码单行输入框，响应式切换明文/密文掩码且保持焦点不断。
+func buildPasswordTextField(p theme.Palette, spec passwordFieldSpec) {
+	box := ui.Row().Key(spec.boxKey).Style(
+		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space8), s.Gap(theme.Space6),
+		s.Radius(p.RBtn), s.Background(p.Input), s.BorderWidth(1), s.BorderColor(p.Line),
+		s.Align(s.Center),
+		s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
+		s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))),
+		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+	)
+	box.Children(func() {
+		ti := ui.TextInputBase(spec.value).
+			Placeholder(spec.placeholder).
+			Password(func() bool { return !spec.showPlain.Get() })
+		if spec.onTextKey != nil {
+			ti.OnTextKey(spec.onTextKey)
+		}
+		if spec.onSubmit != nil {
+			ti.OnSubmit(spec.onSubmit)
+		}
+		if spec.onChange != nil {
+			ti.OnChange(func() { spec.onChange(spec.value.Peek()) })
+		}
+		el := ti.Key(spec.inputKey).
+			Label(spec.label).
+			Style(
+				s.PlaceholderColor(p.InkFaint), s.Font("monospace"),
+				s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0),
+			).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		if spec.ref != nil {
+			el.Ref(spec.ref)
+		}
+	})
+}
+
+func mergeMagpieFetchedModels(existing, fetched []magpie.Model) []magpie.Model {
+	byID := make(map[string]magpie.Model, len(existing))
+	for _, m := range existing {
+		byID[m.ID] = m
+	}
+	out := make([]magpie.Model, 0, len(fetched))
+	for _, m := range fetched {
+		if prev, ok := byID[m.ID]; ok {
+			if m.Context <= 0 && prev.Context > 0 {
+				m.Context = prev.Context
+			}
+			if m.Name == m.ID && prev.Name != "" && prev.Name != prev.ID {
+				m.Name = prev.Name
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func (a *view) pickedMagpieModelIDs(prov llm.ProviderConfig) []string {
+	var out []string
+	for _, mod := range prov.Models {
+		if a.Settings.SettingsModels.SelectedModels[mod.ModelID] {
+			out = append(out, mod.ModelID)
+		}
+	}
+	return out
 }

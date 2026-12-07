@@ -226,21 +226,36 @@ func (a *view) buildStoragePage(p theme.Palette, m locales.Messages) {
 		})
 	})
 
-	startSig := ui.NewSignal(a.Settings.StorageDateStart)
-	endSig := ui.NewSignal(a.Settings.StorageDateEnd)
-	openSig := ui.NewSignal(a.Settings.StorageDatePickerOpen)
-	ui.Watch(startSig.Get, func(v, _ string) { a.Settings.StorageDateStart = v })
-	ui.Watch(endSig.Get, func(v, _ string) { a.Settings.StorageDateEnd = v })
-	ui.Watch(openSig.Get, func(v, _ bool) { a.Settings.StorageDatePickerOpen = v })
+	lastStart := a.Settings.StorageDateStart
+	lastEnd := a.Settings.StorageDateEnd
+	lastOpen := a.Settings.StorageDatePickerOpen
+	startSig := ui.NewSignal(lastStart)
+	endSig := ui.NewSignal(lastEnd)
+	openSig := ui.NewSignal(lastOpen)
+	ui.Watch(startSig.Get, func(v, _ string) {
+		a.Settings.StorageDateStart = v
+		lastStart = v
+	})
+	ui.Watch(endSig.Get, func(v, _ string) {
+		a.Settings.StorageDateEnd = v
+		lastEnd = v
+	})
+	ui.Watch(openSig.Get, func(v, _ bool) {
+		a.Settings.StorageDatePickerOpen = v
+		lastOpen = v
+	})
 	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
-		if startSig.Peek() != a.Settings.StorageDateStart {
-			startSig.Set(a.Settings.StorageDateStart)
+		if a.Settings.StorageDateStart != lastStart {
+			lastStart = a.Settings.StorageDateStart
+			startSig.Set(lastStart)
 		}
-		if endSig.Peek() != a.Settings.StorageDateEnd {
-			endSig.Set(a.Settings.StorageDateEnd)
+		if a.Settings.StorageDateEnd != lastEnd {
+			lastEnd = a.Settings.StorageDateEnd
+			endSig.Set(lastEnd)
 		}
-		if openSig.Peek() != a.Settings.StorageDatePickerOpen {
-			openSig.Set(a.Settings.StorageDatePickerOpen)
+		if a.Settings.StorageDatePickerOpen != lastOpen {
+			lastOpen = a.Settings.StorageDatePickerOpen
+			openSig.Set(lastOpen)
 		}
 	})
 

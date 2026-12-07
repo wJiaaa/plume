@@ -46,8 +46,8 @@ func shiftCalendarMonth(year int, month time.Month, delta int) (int, time.Month)
 	return d.Year(), d.Month()
 }
 
-// applyCalendarDayPick 按当前激活槽位写入起止日期：先选开始自动切到结束，结束早于开始时自动互换，选完结束自动收起弹层。
-func applyCalendarDayPick(st *dateRangeState, spec DateRangeSpec, day time.Time) (closeAfter bool) {
+// applyCalendarDayPick 按当前激活槽位写入起止日期：先选开始自动切到结束，结束早于开始时自动互换，选完结束返回 closeAfter=true。
+func applyCalendarDayPick(st *dateRangeState, day time.Time) (closeAfter bool) {
 	picked := formatISODate(day)
 	startVal, startOK := parseISODate(st.start.Peek())
 	endVal, endOK := parseISODate(st.end.Peek())
@@ -75,9 +75,6 @@ func applyCalendarDayPick(st *dateRangeState, spec DateRangeSpec, day time.Time)
 	st.viewYear.Set(day.Year())
 	st.viewMonth.Set(day.Month())
 	st.hoverISO.Set("")
-	if spec.OnChange != nil {
-		spec.OnChange()
-	}
 	return closeAfter
 }
 
@@ -345,8 +342,11 @@ func (rc *calendarRenderCtx) buildDayGrid() {
 								st.hoverISO.Set("")
 							}
 						}).OnClick(func() {
-							if applyCalendarDayPick(st, rc.spec, day) {
+							if applyCalendarDayPick(st, day) {
 								rc.setOpen(false)
+							}
+							if rc.spec.OnChange != nil {
+								rc.spec.OnChange()
 							}
 						})
 						cell.Children(func() {
@@ -367,8 +367,11 @@ func (rc *calendarRenderCtx) buildFooter() {
 			OnClick: func() {
 				st.monthGrid.Set(false)
 				today := time.Date(rc.now.Year(), rc.now.Month(), rc.now.Day(), 0, 0, 0, 0, time.Local)
-				if applyCalendarDayPick(st, rc.spec, today) {
+				if applyCalendarDayPick(st, today) {
 					rc.setOpen(false)
+				}
+				if rc.spec.OnChange != nil {
+					rc.spec.OnChange()
 				}
 			},
 		})

@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 )
 
 func retryChevronRect(rowRect ui.Rect) image.Rectangle {
@@ -27,7 +28,7 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	h.settle()
 
 	// 滚动常规页，使「请求重试」整张卡片完整落在可见视口内。
-	h.app.Settings.SettingsScroll.Y = 560
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 560)
 	h.settle()
 
 	netBefore, ok := h.tester.Find("网络中断")
@@ -47,9 +48,18 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	chevRect := retryChevronRect(netBefore)
 	chevBeforeHover := regionPix(h.tester.Image(), chevRect)
 
-	h.tester.Move(netBefore.X+netBefore.W*0.5, netBefore.Y+netBefore.H/2)
-	h.tester.Advance(180 * time.Millisecond)
-	h.tester.Frame()
+	// MyGo 1.0 的 Tester.Advance(d) 末尾会调用一次 Frame()（时钟再 +16ms），扣除一帧时长确保采样点精确落在目标毫秒。
+	advanceBy := func(d time.Duration) {
+		const frameStep = 16 * time.Millisecond
+		if d > frameStep {
+			h.tester.Advance(d - frameStep)
+			return
+		}
+		h.tester.Frame()
+	}
+
+	h.tester.MoveTo(ui.Point{X: netBefore.X + netBefore.W*0.5, Y: netBefore.Y + netBefore.H/2})
+	advanceBy(180 * time.Millisecond)
 	bgHover := h.tester.Image().RGBAAt(bgSampleX, bgSampleY)
 	chevAfterHover := regionPix(h.tester.Image(), chevRect)
 	if bgHover != bgBefore {
@@ -60,9 +70,8 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	}
 
 	// 移走鼠标恢复静息态。
-	h.tester.Move(10, 10)
-	h.tester.Advance(180 * time.Millisecond)
-	h.tester.Frame()
+	h.tester.MoveTo(ui.Point{X: 10, Y: 10})
+	advanceBy(180 * time.Millisecond)
 
 	// 2. 点击「网络中断」展开：先收集帧序列，核对兄弟行「上游故障」逐帧平滑下移且箭头平滑旋转。
 	chevClosed := regionPix(h.tester.Image(), chevRect)
@@ -73,17 +82,14 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	if !ok {
 		t.Fatal("展开首帧找不到「上游故障」")
 	}
-	h.tester.Advance(45 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(45 * time.Millisecond)
 	upAt45, _ := h.tester.Find("上游故障")
 	chevAt45 := regionPix(h.tester.Image(), chevRect)
 
-	h.tester.Advance(65 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(65 * time.Millisecond)
 	upAt110, _ := h.tester.Find("上游故障")
 
-	h.tester.Advance(260 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(260 * time.Millisecond)
 	upSettled, _ := h.tester.Find("上游故障")
 	chevOpen := regionPix(h.tester.Image(), chevRect)
 	t.Logf("expand upstream Y: before=%.1f t0=%.1f t45=%.1f t110=%.1f settled=%.1f",
@@ -111,11 +117,9 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 		t.Fatalf("点击「上游故障」切换失败：%v", err)
 	}
 	upSwitch0, _ := h.tester.Find("上游故障")
-	h.tester.Advance(55 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(55 * time.Millisecond)
 	upSwitch55, _ := h.tester.Find("上游故障")
-	h.tester.Advance(320 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(320 * time.Millisecond)
 	upSwitchSettled, _ := h.tester.Find("上游故障")
 	t.Logf("switch upstream Y: open=%.1f t0=%.1f t55=%.1f settled=%.1f",
 		upSettled.Y, upSwitch0.Y, upSwitch55.Y, upSwitchSettled.Y)
@@ -137,8 +141,7 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	if err := h.tester.Click("上游故障"); err != nil {
 		t.Fatalf("点击收起「上游故障」失败：%v", err)
 	}
-	h.tester.Advance(55 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(55 * time.Millisecond)
 	if !h.tester.HasText("间隔方式") {
 		t.Fatal("收起 55ms 时「上游故障」内容区不应瞬间被卸载裁没")
 	}
@@ -149,8 +152,7 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	if (h.app.Prefs.ResolvedRetryPolicy().Upstream.Retries == nil) != wasUnlimited {
 		t.Fatal("收起动画途中内部开关不应接受点击输入")
 	}
-	h.tester.Advance(320 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(320 * time.Millisecond)
 	if h.tester.HasText("间隔方式") {
 		t.Fatal("收起 375ms 后「上游故障」内容区应彻底卸载")
 	}
@@ -159,28 +161,28 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	if err := h.tester.Click("网络中断"); err != nil {
 		t.Fatalf("再次展开「网络中断」失败：%v", err)
 	}
-	h.tester.Advance(50 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(50 * time.Millisecond)
 	upMidOpen, _ := h.tester.Find("上游故障")
 	if err := h.tester.Click("网络中断"); err != nil {
 		t.Fatalf("展开中途反点「网络中断」失败：%v", err)
 	}
 	upRev0, _ := h.tester.Find("上游故障")
-	h.tester.Advance(40 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(40 * time.Millisecond)
 	upRev40, _ := h.tester.Find("上游故障")
-	if math.Abs(float64(upRev0.Y-upMidOpen.Y)) > 1.5 {
-		t.Fatalf("中途反向收起首帧应衔接当前高度：mid=%.1f rev0=%.1f", upMidOpen.Y, upRev0.Y)
+	// MyGo 1.0 Click() 结束后会推进 1 帧（16ms）：反向收起应从当前中间高度平滑开始回落（既不先跳满，也不瞬间塌回关闭位）。
+	midDelta := upMidOpen.Y - upBefore.Y
+	if upRev0.Y > upMidOpen.Y+1.5 || upMidOpen.Y-upRev0.Y > midDelta*0.35 || upRev0.Y <= upBefore.Y+10 {
+		t.Fatalf("中途反向收起首帧应衔接当前高度并平滑开始回落：closed=%.1f mid=%.1f rev0=%.1f", upBefore.Y, upMidOpen.Y, upRev0.Y)
 	}
 	if !(upRev40.Y < upRev0.Y-2 && upRev40.Y > upBefore.Y+1) {
 		t.Fatalf("中途反向收起 40ms 应继续平滑回落：rev0=%.1f rev40=%.1f closed=%.1f", upRev0.Y, upRev40.Y, upBefore.Y)
 	}
-	h.tester.Advance(320 * time.Millisecond)
-	h.tester.Frame()
+	advanceBy(320 * time.Millisecond)
 	upRevFinal, _ := h.tester.Find("上游故障")
 	if math.Abs(float64(upRevFinal.Y-upBefore.Y)) > 0.5 {
 		t.Fatalf("中途反向收起落定后应回到原位：got=%.1f want=%.1f", upRevFinal.Y, upBefore.Y)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }
 
 func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
@@ -192,7 +194,7 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 	h.app.Settings.SettingsSection = state.SecGeneral
 	h.app.Settings.RetryOpenKind = ""
 	h.settle()
-	h.app.Settings.SettingsScroll.Y = 560
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 560)
 	h.settle()
 
 	upBefore, ok := h.tester.Find("上游故障")
@@ -217,6 +219,9 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 	// 2. 应用内 ReduceMotion="off" 且系统开启 ReduceMotion：仍完整播放平滑过渡。
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.Prefs.ReduceMotion = "off"
+	h.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+	h.settle()
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 560)
 	h.settle()
 	if err := h.tester.Click("网络中断"); err != nil {
 		t.Fatalf("ReduceMotion=off 点击「网络中断」失败：%v", err)
@@ -231,4 +236,5 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 		t.Fatalf("ReduceMotion=off 应覆盖系统减少动态并播放平滑展开：before=%.1f t45=%.1f settled=%.1f",
 			upBefore.Y, upOff45.Y, upOffSettled.Y)
 	}
+	assertCleanDialogTestSignals(t, h.tester)
 }

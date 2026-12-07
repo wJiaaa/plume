@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	setappearance "plume/internal/app/settings/appearance"
@@ -37,6 +38,7 @@ var testGateway = magpie.Gateway{
 
 type settingsTestApp struct {
 	state.App
+	winCtx         *ui.Context
 	providersHost  setproviders.Host
 	modelsHost     setmodels.Host
 	appearanceHost setappearance.Host
@@ -49,6 +51,19 @@ type settingsHarness struct {
 	app     *settingsTestApp
 	tester  *ui.Tester
 	updates chan func()
+}
+
+func assertCleanDialogTestSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
 }
 
 func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispatch func(func())) *settingsTestApp {
@@ -86,20 +101,24 @@ func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispat
 				a.Prefs.StarredModels = append(a.Prefs.StarredModels, id)
 			}
 			a.SavePreferences()
+			a.Signals.Notify(kit.DomainSettings)
 		},
 	}
 	a.appearanceHost = setappearance.Host{
 		ActiveSkinOverride:   func() *theme.SkinOverride { return nil },
 		ActiveStudioSkinInfo: func(locales.Messages) (string, string, bool) { return "", "", false },
 		NotifyPopoutWindows:  func() {},
-		ResolvedDarkTarget: func(c *ui.Context) bool {
+		ResolvedDarkTarget: func() bool {
 			switch a.Prefs.Theme {
 			case string(mygo.ThemeDark):
 				return true
 			case string(mygo.ThemeLight):
 				return false
 			default:
-				return c.Theme().Dark
+				if a.winCtx != nil {
+					return a.winCtx.Theme().Dark
+				}
+				return false
 			}
 		},
 		SetThemeSource: func(src mygo.ThemeSource) { a.setThemeSource(src) },
@@ -134,9 +153,11 @@ func (a *settingsTestApp) setGateway(gateway magpie.Gateway) {
 		if wasMagpieModel {
 			setproviders.RestorePreMagpieModel(&a.App, &a.providersHost)
 		}
+		a.Signals.Notify(kit.DomainSettings)
 		return
 	}
 	setproviders.RebuildModels(&a.App, &a.providersHost)
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 func (a *settingsTestApp) setThemeSource(src mygo.ThemeSource) {
@@ -145,6 +166,7 @@ func (a *settingsTestApp) setThemeSource(src mygo.ThemeSource) {
 	if a.Host.ApplyThemeSource != nil {
 		a.Host.ApplyThemeSource(src)
 	}
+	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 }
 
 func newSettingsHarness(t *testing.T) *settingsHarness {
@@ -154,21 +176,28 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 		updates: make(chan func(), 256),
 	}
 	h.app = newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { h.updates <- fn })
-	h.tester = ui.NewTester(func(c *ui.Context) {
-		if len(h.app.PendingToasts) > 0 {
-			for _, toast := range h.app.PendingToasts {
-				c.AddToast(toast)
-			}
-			h.app.PendingToasts = h.app.PendingToasts[:0]
+	h.tester = ui.NewTesterWith(func() {
+		h.app.winCtx = ui.Current()
+		type themeKey struct {
+			dark    bool
+			reduced bool
 		}
-		dark := h.app.appearanceHost.ResolvedDarkTarget(c)
-		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
-		p.Reduced = h.app.ReduceMotion(c)
-		ui.Box(c).Fill().Background(p.Shell).Children(func() {
-			setdialog.BuildSettingsOverlay(&h.app.App, &h.app.dialogHost, c, p)
-			setmodels.BuildSettingsModelsOverlays(&h.app.App, &h.app.modelsHost, c, p)
+		ui.DynamicOn(func() themeKey {
+			_ = h.app.Signals.Watch(kit.DomainTheme)
+			_ = h.app.Signals.Watch(kit.DomainSettings)
+			return themeKey{
+				dark:    h.app.appearanceHost.ResolvedDarkTarget(),
+				reduced: h.app.ReduceMotion(),
+			}
+		}, func(tk themeKey) {
+			p := theme.Compute(tk.dark, state.AccentPresets[0].Color, 0.5)
+			p.Reduced = tk.reduced
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				setdialog.BuildSettingsOverlay(&h.app.App, &h.app.dialogHost, p)
+				setmodels.BuildSettingsModelsOverlays(&h.app.App, &h.app.modelsHost, p)
+			})
 		})
-	}, 1240, 760)
+	}, 1240, 760, ui.TesterOptions{Now: time.Now()})
 	h.tester.SetLocale("zh-Hans")
 	h.app.Host.ApplyThemeSource = func(source mygo.ThemeSource) {
 		switch source {
@@ -194,6 +223,7 @@ func (h *settingsHarness) drain() {
 
 func (h *settingsHarness) settle() {
 	h.drain()
+	h.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	h.tester.Frame()
 	h.tester.Advance(400 * time.Millisecond)
 	h.drain()

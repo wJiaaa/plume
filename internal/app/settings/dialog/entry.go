@@ -2,13 +2,13 @@
 package dialog
 
 import (
-	"github.com/egoist/mygo/ui"
 	"plume/internal/app/settings/appearance"
 	commandsview "plume/internal/app/settings/commands"
 	"plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
@@ -30,7 +30,7 @@ type Host struct {
 	InvalidateAutocompleteCaches      func()
 	IsOpenAtLogin                     func() bool
 	NotifyPopoutWindows               func()
-	OpenFilePreviewAtLine             func(c *ui.Context, filePath string, line int)
+	OpenFilePreviewAtLine             func(filePath string, line int)
 	OpenHookRunsModal                 func(sessionID string)
 	OpenOnboarding                    func()
 	OpenSession                       func(sessionID string)
@@ -41,7 +41,7 @@ type Host struct {
 	SetSideChatDefaultModel           func(modelID string) error
 	SideChatDefaultModel              func() (modelID string, enabled bool)
 	SyncSessionModelAndEffortOnSwitch func()
-	ToggleCmdK                        func(c *ui.Context)
+	ToggleCmdK                        func()
 	ToggleOpenAtLogin                 func(enabled bool)
 }
 
@@ -57,10 +57,12 @@ type view struct {
 	host *Host
 }
 
-func BuildSettingsOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSettingsOverlay(c, p)
+// BuildSettingsOverlay 渲染主设置模态浮层壳与当前分组页。
+func BuildSettingsOverlay(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSettingsOverlay(p)
 }
 
+// HasSettingsChildOverlay 报告设置弹窗上方是否存在未关闭的子浮层或弹窗。
 func HasSettingsChildOverlay(a *state.App, h *Host) bool {
 	return (&view{App: a, host: h.orEmpty()}).hasSettingsChildOverlay()
 }
@@ -76,8 +78,8 @@ func OpenPluginSettings(a *state.App, pluginID string) {
 }
 
 // BuildCommandsSettingsOverlays 渲染设置命令页的表单与删除确认子浮层。
-func BuildCommandsSettingsOverlays(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildCommandsSettingsOverlays(c, p)
+func BuildCommandsSettingsOverlays(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildCommandsSettingsOverlays(p)
 }
 
 // HasSettingsCommandsOverlay 报告设置命令页当前是否打开了子浮层。
@@ -87,8 +89,8 @@ func HasSettingsCommandsOverlay(a *state.App) bool {
 }
 
 // BuildPersonalizationSettingsOverlays 渲染设置个性化页的语气下拉、预设编辑与确认子浮层。
-func BuildPersonalizationSettingsOverlays(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildPersonalizationSettingsOverlays(c, p)
+func BuildPersonalizationSettingsOverlays(a *state.App, p theme.Palette) {
+	(&view{App: a}).buildPersonalizationSettingsOverlays(p)
 }
 
 // OpenScriptsSettings 打开设置弹窗并定位到「项目脚本」页（可选指定初始项目作用域）。
@@ -102,24 +104,25 @@ func OpenScriptEditor(a *state.App, projectID, scriptID string) {
 }
 
 // BuildScriptsSettingsOverlays 渲染项目脚本设置页的作用域菜单、480px 编辑弹窗与确认弹窗。
-func BuildScriptsSettingsOverlays(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildScriptsSettingsOverlays(c, p)
+func BuildScriptsSettingsOverlays(a *state.App, p theme.Palette) {
+	(&view{App: a}).buildScriptsSettingsOverlays(p)
 }
 
 // BuildSetupStatusBar 渲染工作树初始化同步屏障期间位于输入框上方的等待状态条。
-func BuildSetupStatusBar(a *state.App, c *ui.Context, p theme.Palette) {
-	(&view{App: a}).buildSetupStatusBar(c, p)
+func BuildSetupStatusBar(a *state.App, p theme.Palette) {
+	(&view{App: a}).buildSetupStatusBar(p)
 }
 
-// BuildSettingsExtOverlays 渲染 Phase 6 钩子、网页搜索、索引库与记忆设置页的子弹窗和下拉浮层。
-func BuildSettingsExtOverlays(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildExtSettingsOverlays(c, p)
+// BuildSettingsExtOverlays 渲染 Phase 6 钩子、网页搜索、索引库、默认模型、记忆与插件设置页的子浮层。
+func BuildSettingsExtOverlays(a *state.App, h *Host, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildExtSettingsOverlays(p)
 }
 
 // RefreshSettingsPersonalization 失效个性化设置页的预设与指令缓存，以便主窗回前台时重读磁盘。
 func RefreshSettingsPersonalization(a *state.App) {
 	st := (&view{App: a}).personalizationState()
 	st.PresetsLoaded = false
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 // RefreshSettingsCommands 刷新设置命令页当前选定项目与全局目录的命令列表。

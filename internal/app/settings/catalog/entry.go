@@ -2,7 +2,6 @@
 package catalog
 
 import (
-	"github.com/egoist/mygo/ui"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
@@ -28,22 +27,27 @@ type view struct {
 	host *Host
 }
 
-func BuildFetchModelsDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildFetchModelsDialog(c, p, m)
+// BuildFetchModelsDialog 渲染拉取远端模型同步弹窗（响应 FetchModal 与 Settings 域信号）。
+func BuildFetchModelsDialog(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildFetchModelsDialog(p, m)
 }
 
-func BuildModelCatalogFill(a *state.App, h *Host, c *ui.Context, d *state.ModelEditorModalState, trimmedID string, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildModelCatalogFill(c, d, trimmedID, p, m)
+// BuildModelCatalogFill 渲染模型编辑弹窗内的「从模型目录填入」区块；trimmedID 提供响应式当前模型 ID，onFilled 在点选填入后触发。
+func BuildModelCatalogFill(a *state.App, h *Host, d *state.ModelEditorModalState, trimmedID func() string, onFilled func(), p theme.Palette, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildModelCatalogFill(d, trimmedID, onFilled, p, m)
 }
 
-func BuildProviderImportDialog(a *state.App, h *Host, c *ui.Context, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildProviderImportDialog(c, p, m)
+// BuildProviderImportDialog 渲染导入供应商预览确认弹窗。
+func BuildProviderImportDialog(a *state.App, h *Host, p theme.Palette, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildProviderImportDialog(p, m)
 }
 
-func BuildProviderModelRow(a *state.App, h *Host, c *ui.Context, prov llm.ProviderConfig, mod llm.ProviderModel, topDivider, managed bool, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildProviderModelRow(c, prov, mod, topDivider, managed, p, m)
+// BuildProviderModelRow 渲染单个供应商模型行（支持批量选择、只读托管星标与行内操作菜单）。
+func BuildProviderModelRow(a *state.App, h *Host, prov llm.ProviderConfig, mod llm.ProviderModel, topDivider, managed bool, p theme.Palette, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildProviderModelRow(prov, mod, topDivider, managed, p, m)
 }
 
-func BuildProviderModelsSection(a *state.App, h *Host, c *ui.Context, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
-	(&view{App: a, host: h.orEmpty()}).buildProviderModelsSection(c, prov, p, m)
+// BuildProviderModelsSection 渲染供应商模型列表区与工具条。
+func BuildProviderModelsSection(a *state.App, h *Host, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
+	(&view{App: a, host: h.orEmpty()}).buildProviderModelsSection(prov, p, m)
 }

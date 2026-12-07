@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -94,6 +95,7 @@ func TestStorageSettingsDatePickerInteractionAndSpacing(t *testing.T) {
 		t.Fatalf("点选起止日期后状态不符：start=%q end=%q open=%v",
 			app.Settings.StorageDateStart, app.Settings.StorageDateEnd, app.Settings.StorageDatePickerOpen)
 	}
+	assertCleanDialogInternalSignals(t, tester)
 }
 
 func TestStorageSettingsVisualSnapshots(t *testing.T) {
@@ -119,10 +121,10 @@ func TestStorageSettingsVisualSnapshots(t *testing.T) {
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
 		p.Reduced = true
 		host := newNarrowSettingsHost()
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			BuildSettingsOverlay(app, host, c, p)
-		}, w, h)
+		tester := ui.NewTesterWith(func() {
+			ui.Current().Root().Style(s.Background(p.Shell))
+			BuildSettingsOverlay(app, host, p)
+		}, float32(w), float32(h), ui.TesterOptions{Now: now})
 		tester.SetDark(dark)
 		tester.SetLocale("zh-Hans")
 		tester.Frame()

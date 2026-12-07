@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
@@ -107,6 +108,7 @@ func (a *view) deleteMagpieModels(modelIDs []string) {
 	if a.DataDir != "" {
 		if err := magpie.Write(a.DataDir, nextGW); err != nil {
 			a.Settings.SettingsModels.SaveError = err.Error()
+			a.Signals.Notify(kit.DomainSettings)
 			return
 		}
 	}
@@ -126,6 +128,7 @@ func (a *view) fetchMagpieModels() {
 	}
 	st.FetchingProviders[setproviders.MagpieVirtualProviderID] = true
 	st.FetchError = ""
+	a.Signals.Notify(kit.DomainSettings)
 
 	gwSnap := a.Gateway
 	client := a.ProviderHTTPClient
@@ -143,10 +146,12 @@ func (a *view) fetchMagpieModels() {
 				if a.Settings.SettingsModels.SelectedID == setproviders.MagpieVirtualProviderID {
 					a.Settings.SettingsModels.FetchError = err.Error()
 				}
+				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
 			if len(fetched) == 0 {
 				a.PushToast(ui.Toast{Title: "未从 Magpie 网关拉取到新模型", Type: "info"})
+				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
 			a.updateMagpieGateway(func(gw *magpie.Gateway) {
@@ -167,42 +172,26 @@ func (a *view) fetchMagpieModels() {
 	rt.Spawn(func() { run(true) })
 }
 
-func mergeMagpieFetchedModels(existing, fetched []magpie.Model) []magpie.Model {
-	byID := make(map[string]magpie.Model, len(existing))
-	for _, m := range existing {
-		byID[m.ID] = m
-	}
-	out := make([]magpie.Model, 0, len(fetched))
-	for _, m := range fetched {
-		if prev, ok := byID[m.ID]; ok {
-			if m.Context <= 0 && prev.Context > 0 {
-				m.Context = prev.Context
-			}
-			if m.Name == m.ID && prev.Name != "" && prev.Name != prev.ID {
-				m.Name = prev.Name
-			}
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
-func (a *view) buildMagpieModelsSection(c *ui.Context, prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
+func (a *view) buildMagpieModelsSection(prov llm.ProviderConfig, p theme.Palette, m locales.Messages) {
 	st := &a.Settings.SettingsModels
 	fetching := st.FetchingProviders[prov.ID]
 	testingProvider := st.TestingProviders[prov.ID]
 	canEdit := a.Gateway.Connected
 
-	ui.Column(c.Key("magpie-models-sec")).FillWidth().Gap(theme.Space10).Children(func() {
-		ui.Row(c.Key("magpie-models-head")).FillWidth().Wrap().Justify(ui.SpaceBetween).AlignItems(ui.Center).GapX(theme.Space6).GapY(theme.Space6).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Text(c, m.ProviderModelsTitle()).FontSize(theme.FontBody).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+	ui.Column().Key("magpie-models-sec").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
+		ui.Row().Key("magpie-models-head").Style(
+			s.Width(s.Fill), s.Wrap(true), s.Justify(s.SpaceBetween), s.Align(s.Center),
+			s.GapX(theme.Space6), s.GapY(theme.Space6),
+		).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+				ui.Text(m.ProviderModelsTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
 				if len(prov.Models) > 0 {
-					ui.Text(c, fmt.Sprintf("%d", len(prov.Models))).FontSize(theme.FontCaption).FontFeatures("tnum").
-						TextColor(p.InkFaint).Padding(0, 0, 0, theme.Space2)
+					ui.Text(fmt.Sprintf("%d", len(prov.Models))).Style(
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.Padding(0, 0, 0, theme.Space2),
+					)
 				}
 			})
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(theme.Space6).Shrink(0).MaxWidthPercent(100).Children(func() {
+			ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
 				if canEdit && st.SelectingModels {
 					picked := a.pickedMagpieModelIDs(prov)
 					allPicked := len(prov.Models) > 0 && len(picked) == len(prov.Models)
@@ -210,42 +199,53 @@ func (a *view) buildMagpieModelsSection(c *ui.Context, prov llm.ProviderConfig, 
 					if allPicked {
 						selAllLbl = m.SettingsArchivedDeselectAll()
 					}
-					action.Button(c, p, action.ButtonSpec{
+					action.Button(p, action.ButtonSpec{
 						Key: "magpie-sel-all", Label: selAllLbl, Tone: action.ToneGhost, Size: action.SizeSM,
 						OnClick: func() {
 							if allPicked {
 								st.SelectedModels = nil
-								return
+							} else {
+								st.SelectedModels = map[string]bool{}
+								for _, mod := range prov.Models {
+									st.SelectedModels[mod.ModelID] = true
+								}
 							}
-							st.SelectedModels = map[string]bool{}
-							for _, mod := range prov.Models {
-								st.SelectedModels[mod.ModelID] = true
-							}
+							a.Signals.Notify(kit.DomainSettings)
 						},
 					})
-					action.Button(c, p, action.ButtonSpec{
+					action.Button(p, action.ButtonSpec{
 						Key: "magpie-del-picked", Label: m.ProviderModelsDeleteSelected(len(picked)),
 						Icon: icons.Trash2, Tone: action.ToneDangerOutline, Size: action.SizeSM, Disabled: len(picked) == 0,
 						OnClick: func() {
 							st.DeleteModelsConf = &state.ModelDeleteConfirmState{ProviderID: prov.ID, ModelIDs: picked}
+							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 						},
 					})
-					action.Button(c, p, action.ButtonSpec{
+					action.Button(p, action.ButtonSpec{
 						Key: "magpie-sel-done", Label: m.SettingsArchivedBatchDone(), Tone: action.ToneGhost, Size: action.SizeSM,
-						OnClick: func() { st.SelectingModels = false; st.SelectedModels = nil },
+						OnClick: func() {
+							st.SelectingModels = false
+							st.SelectedModels = nil
+							a.Signals.Notify(kit.DomainSettings)
+						},
 					})
 				} else if canEdit {
-					setproviders.BuildFetchModelsButton(a.App, c, "magpie-fetch-models", fetching, testingProvider, p, m, a.fetchMagpieModels)
-					action.Button(c, p, action.ButtonSpec{
-						Key: "magpie-add-model", Label: m.ProviderModelsAdd(), Icon: icons.Plus,
-						Tone: action.ToneGhost, Size: action.SizeSM,
-						OnClick: func() { st.OpenModelModal(prov, nil) },
+					setproviders.BuildFetchModelsButton(a.App, "magpie-fetch-models", fetching, testingProvider, p, m, a.fetchMagpieModels)
+					action.Button(p, action.ButtonSpec{
+						Key: "magpie-add-model", Label: m.ProviderModelsAdd(), Icon: icons.Plus, Tone: action.ToneGhost, Size: action.SizeSM,
+						OnClick: func() {
+							st.OpenModelModal(prov, nil)
+							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+						},
 					})
 					if len(prov.Models) > 1 {
-						action.Button(c, p, action.ButtonSpec{
-							Key: "magpie-select-models", Label: m.ProviderModelsSelect(), Icon: icons.CheckSquare,
-							Tone: action.ToneGhost, Size: action.SizeSM,
-							OnClick: func() { st.SelectingModels = true; st.SelectedModels = map[string]bool{} },
+						action.Button(p, action.ButtonSpec{
+							Key: "magpie-select-models", Label: m.ProviderModelsSelect(), Icon: icons.CheckSquare, Tone: action.ToneGhost, Size: action.SizeSM,
+							OnClick: func() {
+								st.SelectingModels = true
+								st.SelectedModels = map[string]bool{}
+								a.Signals.Notify(kit.DomainSettings)
+							},
 						})
 					}
 				}
@@ -253,37 +253,28 @@ func (a *view) buildMagpieModelsSection(c *ui.Context, prov llm.ProviderConfig, 
 		})
 
 		if st.FetchError != "" {
-			feedback.Banner(c, p, feedback.BannerSpec{
+			feedback.Banner(p, feedback.BannerSpec{
 				Key: "magpie-fetch-error", Tone: feedback.BannerDanger, Icon: icons.CircleAlert, Detail: st.FetchError,
 			})
 		}
 
-		ui.Column(c.Key("magpie-models-card")).FillWidth().Radius(p.RCard).
-			Background(p.Card).Border(1, p.LineSoft).Clip().Children(func() {
+		ui.Column().Key("magpie-models-card").Style(
+			s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+		).Children(func() {
 			if len(prov.Models) == 0 {
-				ui.Box(c).FillWidth().Padding(24, theme.Space16).Center().Children(func() {
-					ui.Text(c, m.ProviderModelsEmpty()).FontSize(theme.FontControl).TextColor(p.InkFaint)
+				ui.Box().Style(s.Width(s.Fill), s.Padding(24, theme.Space16), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(m.ProviderModelsEmpty()).Style(s.FontSize(theme.FontControl), s.TextColor(p.InkFaint))
 				})
 				return
 			}
 			for i, mod := range prov.Models {
-				a.buildMagpieModelRow(c, prov, mod, i > 0, canEdit, p, m)
+				a.buildMagpieModelRow(prov, mod, i > 0, canEdit, p, m)
 			}
 		})
 	})
 }
 
-func (a *view) pickedMagpieModelIDs(prov llm.ProviderConfig) []string {
-	var out []string
-	for _, mod := range prov.Models {
-		if a.Settings.SettingsModels.SelectedModels[mod.ModelID] {
-			out = append(out, mod.ModelID)
-		}
-	}
-	return out
-}
-
-func (a *view) buildMagpieModelRow(c *ui.Context, prov llm.ProviderConfig, mod llm.ProviderModel, topDivider, canEdit bool, p theme.Palette, m locales.Messages) {
+func (a *view) buildMagpieModelRow(prov llm.ProviderConfig, mod llm.ProviderModel, topDivider, canEdit bool, p theme.Palette, m locales.Messages) {
 	st := &a.Settings.SettingsModels
 	fullID := prov.ID + "/" + mod.ModelID
 	activeModel, hasActive := a.ActiveModel()
@@ -298,46 +289,48 @@ func (a *view) buildMagpieModelRow(c *ui.Context, prov llm.ProviderConfig, mod l
 	checked := st.SelectedModels[mod.ModelID]
 	rowKey := "pmrow-" + prov.ID + "-" + mod.ModelID
 
-	wrap := ui.Column(c.Key(rowKey + "-wrap")).FillWidth()
+	wrapAttrs := []s.Attr{s.Width(s.Fill)}
 	if topDivider {
-		wrap.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+		wrapAttrs = append(wrapAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
 	}
-	wrap.Children(func() {
-		row := ui.Row(c.Key(rowKey)).FillWidth().Padding(theme.Space8, theme.Space10, theme.Space8, theme.Space12).
-			Gap(theme.Space8).AlignItems(ui.Center)
-		bg := ui.Transparent
+	ui.Column().Key(rowKey + "-wrap").Style(wrapAttrs...).Children(func() {
+		baseBg := s.Transparent
 		if isDefault && !selecting {
-			bg = p.Accent.Alpha(0.06)
+			baseBg = p.Accent.Alpha(0.06)
 		}
-		if row.Hovered() {
-			bg = p.CardHover
-		}
-		p.Hover(row.Background(bg)).Children(func() {
+		ui.Row().Key(rowKey).Style(
+			s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10, theme.Space8, theme.Space12),
+			s.Gap(theme.Space8), s.Align(s.Center),
+			s.Background(baseBg), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
+		).Children(func() {
 			rowLabel := m.ProviderModelsEdit() + " " + mod.ModelID
 			if selecting {
 				rowLabel = m.SettingsArchivedSelectItemLabel(mod.ModelID)
 			}
-			mainBtn := ui.ButtonBase(c.Key(rowKey+"-main")).Grow(1).MinWidth(0).Clip().Padding(theme.Space2, 0).
-				Gap(theme.Space10).AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer).
-				Label(rowLabel).Tooltip(mod.ModelID)
+			mainBtn := ui.ButtonBase().Key(rowKey+"-main").Style(
+				s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Padding(theme.Space2, 0),
+				s.Gap(theme.Space10), s.Align(s.Center), s.Justify(s.Start), s.Cursor(s.CursorPointer),
+			).Label(rowLabel).Tooltip(mod.ModelID)
 			mainBtn.Children(func() {
 				if selecting {
 					cbIcon, cbCol := icons.Square, p.InkFaint
 					if checked {
 						cbIcon, cbCol = icons.CheckSquare, p.Accent
 					}
-					ui.Icon(c, cbIcon).Size(15, 15).TextColor(cbCol).Shrink(0)
+					ui.Icon(cbIcon).Style(s.Width(15), s.Height(15), s.TextColor(cbCol), s.NoShrink(true))
 				}
-				ui.Box(c).Size(24, 24).Radius(p.RSM).Background(p.Shell).Border(1, p.LineSoft).Center().Shrink(0).Children(func() {
-					kit.BuildModelBrandIcon(c, brand, 13, p)
+				ui.Box().Style(
+					s.Width(24), s.Height(24), s.Radius(p.RSM), s.Background(p.Shell),
+					s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				).Children(func() {
+					kit.BuildModelBrandIcon(brand, 13, p)
 				})
-				ui.Text(c, mod.ModelID).Font("monospace").FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
-					TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(mod.ModelID).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				if alias != "" {
-					ui.Text(c, alias).FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
+					ui.Text(alias).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				}
 				if isDefault {
-					display.Badge(c, p, display.BadgeSpec{Text: m.ProviderModelsDefaultBadge(), Tone: display.BadgeInfo, FontSize: theme.FontMicro})
+					display.Badge(p, display.BadgeSpec{Text: m.ProviderModelsDefaultBadge(), Tone: display.BadgeInfo, FontSize: theme.FontMicro})
 				}
 			})
 			modSnap := mod
@@ -351,35 +344,41 @@ func (a *view) buildMagpieModelRow(c *ui.Context, prov llm.ProviderConfig, mod l
 					} else {
 						st.SelectedModels[modSnap.ModelID] = true
 					}
+					a.Signals.Notify(kit.DomainSettings)
 					return
 				}
 				if canEdit {
 					st.OpenModelModal(prov, &modSnap)
+					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				}
 			})
 
-			ui.Row(c).Shrink(0).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				if !isImage {
 					winText := kit.FormatWindow(mod.ContextWindow)
-					ui.Row(c).Width(48).Height(20).Shrink(0).Radius(p.RXS).Background(p.Shell).Border(1, p.LineSoft).Center().Children(func() {
-						ui.Text(c, winText).Font("monospace").FontFeatures("tnum").FontSize(theme.FontMicro).TextColor(p.InkMuted).SingleLine()
+					ui.Row().Style(
+						s.Width(48), s.Height(20), s.NoShrink(true), s.Radius(p.RXS), s.Background(p.Shell),
+						s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), s.Justify(s.Center),
+					).Children(func() {
+						ui.Text(winText).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro), s.TextColor(p.InkMuted), s.SingleLine(true))
 					})
 				}
 				if !selecting && canEdit {
 					menuOpen := st.RowMenuProviderID == prov.ID && st.RowMenuModelID == mod.ModelID
-					moreBtn := action.IconButton(c, p, action.IconSpec{
+					action.IconButton(p, action.IconSpec{
 						Key: rowKey + "-more", Icon: icons.MoreHorizontal, Label: m.CommonMore() + " " + mod.ModelID,
 						Tooltip: m.CommonMore(), Size: theme.HeightCompact, IconSize: 14, Tone: action.IconToneGhost,
 						Active: menuOpen, HasExpanded: true, Expanded: menuOpen,
+						Ref: st.RowMenuHandleFor(prov.ID, mod.ModelID),
 						OnClick: func() {
-							if menuOpen {
+							if st.RowMenuProviderID == prov.ID && st.RowMenuModelID == modSnap.ModelID {
 								st.RowMenuModelID, st.RowMenuProviderID = "", ""
-								return
+							} else {
+								st.RowMenuProviderID, st.RowMenuModelID = prov.ID, modSnap.ModelID
 							}
-							st.RowMenuProviderID, st.RowMenuModelID = prov.ID, modSnap.ModelID
+							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 						},
 					})
-					moreBtn.Bind(st.RowMenuHandleFor(prov.ID, mod.ModelID))
 				}
 			})
 		})

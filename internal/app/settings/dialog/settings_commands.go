@@ -27,7 +27,9 @@ func (a *view) deactivateCommandsSettings() {
 
 func (a *view) switchSettingsSection(id state.SettingsSectionID) {
 	a.Settings.SettingsSection = id
-	a.Settings.SettingsScroll = ui.ScrollState{}
+	if a.Settings.SettingsScroll != nil {
+		a.Settings.SettingsScroll.ScrollTo(0, 0)
+	}
 	a.Settings.ColorPickerKey = ""
 	a.Settings.StorageDatePickerOpen = false
 	if id != state.SecDefaultModels {
@@ -42,15 +44,19 @@ func (a *view) switchSettingsSection(id state.SettingsSectionID) {
 	if id == state.SecStorage {
 		storage.RefreshStorageInfo(a.App)
 	}
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) openCommandsSettings() {
 	a.CloseTransientPopovers()
 	a.Overlays.CmdKOpen = false
-	a.commandsState().ResetOverlays()
+	st := a.commandsState()
+	st.ResetOverlays()
 	a.Settings.SettingsCommandsActive = false
 	a.Settings.SettingsSection = state.SecCommands
 	a.Settings.SettingsOpen = true
+	st.Notify()
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) commandsSettingsProjects() []commandsview.ProjectChoice {
@@ -75,7 +81,7 @@ func (a *view) commandsSettingsActiveCWD() string {
 	return commands.IsAbsoluteProject(a.commandsState().ActiveCWD(a.commandsSettingsProjects()))
 }
 
-func (a *view) commandsSettingsHost(c *ui.Context, m locales.Messages) commandsview.Host {
+func (a *view) commandsSettingsHost(m locales.Messages) commandsview.Host {
 	entries := kit.BuiltinCommandEntries(m)
 	builtins := make([]commandsview.BuiltinItem, 0, len(entries))
 	for _, entry := range entries {
@@ -89,7 +95,7 @@ func (a *view) commandsSettingsHost(c *ui.Context, m locales.Messages) commandsv
 		Projects:       a.commandsSettingsProjects(),
 		Builtins:       builtins,
 		DataDir:        a.DataDir,
-		Reduced:        a.ReduceMotion(c),
+		Reduced:        a.ReduceMotion(),
 		OnRefresh:      func() { a.refreshSettingsCommands(true) },
 		OnScopeChanged: func(_ string) { a.refreshSettingsCommands(true) },
 		OnOpenPath:     func(path string) { a.openCommandFile(path) },
@@ -99,11 +105,11 @@ func (a *view) commandsSettingsHost(c *ui.Context, m locales.Messages) commandsv
 	}
 }
 
-func (a *view) buildCommandsSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages) {
+func (a *view) buildCommandsSettingsPage(p theme.Palette, m locales.Messages) {
 	st := a.commandsState()
-	host := a.commandsSettingsHost(c, m)
+	host := a.commandsSettingsHost(m)
 	if !a.Settings.SettingsOpen {
-		commandsview.BuildPage(c, p, m, st, host)
+		commandsview.BuildPage(p, m, st, host)
 		return
 	}
 	if a.Settings.SettingsSection == state.SecCommands {
@@ -114,17 +120,24 @@ func (a *view) buildCommandsSettingsPage(c *ui.Context, p theme.Palette, m local
 			a.refreshSettingsCommands(true)
 		}
 	}
-	commandsview.BuildPage(c, p, m, st, host)
-	a.buildCommandDiagnosticsExtras(c, p, st, host)
+	commandsview.BuildPage(p, m, st, host)
+	a.buildCommandDiagnosticsExtras(p, st, host)
 }
 
-func (a *view) buildCommandsSettingsOverlays(c *ui.Context, p theme.Palette) {
-	st := a.commandsState()
-	if !a.Settings.SettingsOpen || a.Settings.SettingsSection != state.SecCommands || !st.HasChildOverlay() {
-		return
-	}
-	m := locales.In(c.Locale())
-	commandsview.BuildOverlays(c, p, m, st, a.commandsSettingsHost(c, m))
+func (a *view) buildCommandsSettingsOverlays(p theme.Palette) {
+	c := ui.Current()
+	active := ui.NewMemo(func() bool {
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecCommands
+	})
+	ui.DynamicOn(active.Get, func(on bool) {
+		if !on {
+			return
+		}
+		m := locales.In(c.Locale())
+		commandsview.BuildOverlays(p, m, a.commandsState(), a.commandsSettingsHost(m))
+	})
 }
 
 func (a *view) refreshSettingsCommands(force bool) {
@@ -147,7 +160,7 @@ func (a *view) refreshSettingsCommands(force bool) {
 	st.Loading = true
 	update := a.RT.DispatchFn()
 
-	apply := func(res commands.LoadResult) {
+	apply := func(res commands.LoadResult, notify bool) {
 		if st.LoadGen != gen {
 			return
 		}
@@ -164,14 +177,17 @@ func (a *view) refreshSettingsCommands(force bool) {
 		st.Loaded = true
 		st.Loading = false
 		st.LoadedKey = key
+		if notify {
+			st.Notify()
+		}
 	}
 	if update == nil {
-		apply(commands.LoadForWorkspace(dataDir, cwd))
+		apply(commands.LoadForWorkspace(dataDir, cwd), false)
 		return
 	}
 	go func() {
 		res := commands.LoadForWorkspace(dataDir, cwd)
-		update(func() { apply(res) })
+		update(func() { apply(res, true) })
 	}()
 }
 
@@ -228,6 +244,7 @@ func (a *view) createCommandFromSettings(name string, scope commands.Scope, cwd 
 	st := a.commandsState()
 	st.CreateBusy = true
 	st.CreateError = ""
+	st.Notify()
 	dataDir := a.DataDir
 	tpl := m.CmdTemplate(name)
 	update := a.RT.DispatchFn()
@@ -236,6 +253,7 @@ func (a *view) createCommandFromSettings(name string, scope commands.Scope, cwd 
 		if err != nil {
 			st.CreateError = commandCreateErrorText(err, name, m)
 			st.CreateBusy = false
+			st.Notify()
 			return
 		}
 		st.Creating = false
@@ -246,8 +264,11 @@ func (a *view) createCommandFromSettings(name string, scope commands.Scope, cwd 
 		if scope == commands.ScopeUser {
 			st.ShownProject = ""
 		}
-		a.host.InvalidateAutocompleteCaches()
+		if a.host.InvalidateAutocompleteCaches != nil {
+			a.host.InvalidateAutocompleteCaches()
+		}
 		a.refreshSettingsCommands(true)
+		st.Notify()
 	}
 	if update == nil {
 		file, err := commands.CreateFile(dataDir, cwd, scope, name, tpl)
@@ -284,8 +305,11 @@ func (a *view) removeCommandFromSettings(cmd commands.DiskCommand, cwd string, m
 			a.PushToast(ui.Toast{Title: m.CmdDeleteFailed(err.Error()), Type: "error"})
 		}
 		st.SetPending(cmd.Path, false)
-		a.host.InvalidateAutocompleteCaches()
+		if a.host.InvalidateAutocompleteCaches != nil {
+			a.host.InvalidateAutocompleteCaches()
+		}
 		a.refreshSettingsCommands(true)
+		st.Notify()
 	}
 	if update == nil {
 		notLoaded, err := run()
