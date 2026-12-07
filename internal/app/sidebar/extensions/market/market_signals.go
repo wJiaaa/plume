@@ -1,0 +1,270 @@
+// market_signals.go 提供与 *stateext.HubState 绑定的 MyGo 1.0 信号协调器，
+// 使顶栏面包屑、扩展中心主页面、筛选条与顶层 Overlay 弹窗共享响应式信号并随组件卸载自动回收。
+package market
+
+import (
+	"strings"
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+
+	stateext "plume/internal/app/state/extensions"
+)
+
+// HubSignals 维护与单个 *stateext.HubState 对应的全部 1.0 响应式信号（主线程读写）。
+type HubSignals struct {
+	st   *stateext.HubState
+	refs int
+
+	Rev               *ui.Signal[uint64]
+	ActiveTab         *ui.Signal[stateext.HubTab]
+	DrillCollectionID *ui.Signal[string]
+	SelectedServerID  *ui.Signal[string]
+
+	SkillsQuery     *ui.Signal[string]
+	ConnectorsQuery *ui.Signal[string]
+	PluginsQuery    *ui.Signal[string]
+
+	SkillsFocus     *ui.Signal[string]
+	ConnectorsFocus *ui.Signal[string]
+	PluginsFocus    *ui.Signal[string]
+
+	SkillsFilter     *ui.Signal[string]
+	ConnectorsFilter *ui.Signal[string]
+	PluginsFilter    *ui.Signal[string]
+
+	SelectedProjectPath *ui.Signal[string]
+	FocusedEntryID      *ui.Signal[string]
+	OpenMenu            *ui.Signal[string]
+
+	DiagFailedOpen *ui.Signal[bool]
+	DiagWarnOpen   *ui.Signal[bool]
+	ConflictsOpen  *ui.Signal[bool]
+
+	LocalUploadOpen  *ui.Signal[bool]
+	StewardConfirmID *ui.Signal[string]
+
+	TrashOpen        *ui.Signal[bool]
+	SkillEditorOpen  *ui.Signal[bool]
+	ServerEditorOpen *ui.Signal[bool]
+	DeleteServerOpen *ui.Signal[bool]
+
+	SkillEditorContent *ui.Signal[string]
+	SkillEditorFocus   *ui.Signal[string]
+	SkillEditorError   *ui.Signal[string]
+	SkillEditorSaving  *ui.Signal[bool]
+
+	ServerEditorFocus  *ui.Signal[string]
+	ServerEditorError  *ui.Signal[string]
+	ServerEditorSaving *ui.Signal[bool]
+
+	ActionError  *ui.Signal[string]
+	ActionNotice *ui.Signal[string]
+
+	ViewWidth          *ui.Signal[float32]
+	ScrollViewH        *ui.Signal[float32]
+	ScrollContentTop   *ui.Signal[float32]
+	ScrollContentReady *ui.Signal[bool]
+}
+
+type hubSigKey struct {
+	ctx *ui.Context
+	st  *stateext.HubState
+}
+
+var (
+	hubSigMu  sync.Mutex
+	hubSigMap = map[hubSigKey]*HubSignals{}
+)
+
+// AcquireHubSignals 获取或创建与当前 ui.Context 及 st 关联的 1.0 信号协调器，并在当前组件卸载时自动递减引用计数回收。
+func AcquireHubSignals(st *stateext.HubState) (*HubSignals, bool) {
+	if st == nil {
+		return nil, false
+	}
+	key := hubSigKey{ctx: ui.Current(), st: st}
+	hubSigMu.Lock()
+	sig, ok := hubSigMap[key]
+	created := false
+	if !ok {
+		st.EnsureInit()
+		sig = &HubSignals{
+			st:                  st,
+			Rev:                 ui.NewSignal[uint64](0),
+			ActiveTab:           ui.NewSignal(st.ActiveTab),
+			DrillCollectionID:   ui.NewSignal(st.DrillCollectionID),
+			SelectedServerID:    ui.NewSignal(st.SelectedServerID),
+			SkillsQuery:         ui.NewSignal(st.SkillsQuery),
+			ConnectorsQuery:     ui.NewSignal(st.ConnectorsQuery),
+			PluginsQuery:        ui.NewSignal(st.PluginsQuery),
+			SkillsFocus:         ui.NewSignal(st.SkillsFocusField),
+			ConnectorsFocus:     ui.NewSignal(st.ConnectorsFocusField),
+			PluginsFocus:        ui.NewSignal(st.PluginsFocusField),
+			SkillsFilter:        ui.NewSignal(st.Market.FilterFor(stateext.TabSkills)),
+			ConnectorsFilter:    ui.NewSignal(st.Market.FilterFor(stateext.TabConnectors)),
+			PluginsFilter:       ui.NewSignal(st.Market.FilterFor(stateext.TabPlugins)),
+			SelectedProjectPath: ui.NewSignal(st.Market.SelectedProjectPath),
+			FocusedEntryID:      ui.NewSignal(st.Market.FocusedEntryID),
+			OpenMenu:            ui.NewSignal(st.Market.OpenMenu),
+			DiagFailedOpen:      ui.NewSignal(st.Market.DiagFailedOpen),
+			DiagWarnOpen:        ui.NewSignal(st.Market.DiagWarnOpen),
+			ConflictsOpen:       ui.NewSignal(st.Market.ConflictsOpen || st.DiffConflict != nil),
+			LocalUploadOpen:     ui.NewSignal(st.LocalUpload.Open),
+			StewardConfirmID:    ui.NewSignal(strings.TrimSpace(st.StewardConfirmPluginID)),
+			TrashOpen:           ui.NewSignal(st.TrashTarget != nil),
+			SkillEditorOpen:     ui.NewSignal(st.SkillEditor.Open),
+			ServerEditorOpen:    ui.NewSignal(st.ServerEditor.Open),
+			DeleteServerOpen:    ui.NewSignal(st.DeleteServerTarget != nil),
+			SkillEditorContent:  ui.NewSignal(st.SkillEditor.Content),
+			SkillEditorFocus:    ui.NewSignal(st.SkillEditor.FocusField),
+			SkillEditorError:    ui.NewSignal(st.SkillEditor.Error),
+			SkillEditorSaving:   ui.NewSignal(st.SkillEditor.Saving),
+			ServerEditorFocus:   ui.NewSignal(st.ServerEditor.FocusField),
+			ServerEditorError:   ui.NewSignal(st.ServerEditor.Error),
+			ServerEditorSaving:  ui.NewSignal(st.ServerEditor.Saving),
+			ActionError:         ui.NewSignal(st.ActionError),
+			ActionNotice:        ui.NewSignal(st.ActionNotice),
+			ViewWidth:           ui.NewSignal(st.Market.LastWidth),
+			ScrollViewH:         ui.NewSignal(st.Market.ScrollViewH),
+			ScrollContentTop:    ui.NewSignal(st.Market.ScrollContentTop),
+			ScrollContentReady:  ui.NewSignal(st.Market.ScrollContentReady),
+		}
+		hubSigMap[key] = sig
+		created = true
+	}
+	sig.refs++
+	hubSigMu.Unlock()
+
+	ui.OnCleanup(func() {
+		hubSigMu.Lock()
+		sig.refs--
+		if sig.refs <= 0 && hubSigMap[key] == sig {
+			delete(hubSigMap, key)
+		}
+		hubSigMu.Unlock()
+	})
+	return sig, created
+}
+
+// QuerySignal 返回指定分类页签对应的独立搜索词信号。
+func (s *HubSignals) QuerySignal(tab stateext.HubTab) *ui.Signal[string] {
+	switch stateext.NormalizeHubTab(tab) {
+	case stateext.TabConnectors:
+		return s.ConnectorsQuery
+	case stateext.TabPlugins:
+		return s.PluginsQuery
+	default:
+		return s.SkillsQuery
+	}
+}
+
+// FocusSignal 返回指定分类页签搜索框对应的 FocusBind 焦点信号。
+func (s *HubSignals) FocusSignal(tab stateext.HubTab) *ui.Signal[string] {
+	switch stateext.NormalizeHubTab(tab) {
+	case stateext.TabConnectors:
+		return s.ConnectorsFocus
+	case stateext.TabPlugins:
+		return s.PluginsFocus
+	default:
+		return s.SkillsFocus
+	}
+}
+
+// FilterSignal 返回指定分类页签对应的货架筛选信号。
+func (s *HubSignals) FilterSignal(tab stateext.HubTab) *ui.Signal[string] {
+	switch stateext.NormalizeHubTab(tab) {
+	case stateext.TabConnectors:
+		return s.ConnectorsFilter
+	case stateext.TabPlugins:
+		return s.PluginsFilter
+	default:
+		return s.SkillsFilter
+	}
+}
+
+// Bump 递增通用修订号，驱动订阅动态列表或状态快照的 Memo 与视图分支刷新。
+func (s *HubSignals) Bump() {
+	if s == nil {
+		return
+	}
+	s.Rev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+// SyncFromState 将普通 *stateext.HubState 字段合批同步至全部 1.0 信号并递增修订号。
+func (s *HubSignals) SyncFromState() {
+	if s == nil || s.st == nil {
+		return
+	}
+	st := s.st
+	st.EnsureInit()
+	s.ActiveTab.Set(st.ActiveTab)
+	s.DrillCollectionID.Set(st.DrillCollectionID)
+	s.SelectedServerID.Set(st.SelectedServerID)
+	s.SkillsQuery.Set(st.SkillsQuery)
+	s.ConnectorsQuery.Set(st.ConnectorsQuery)
+	s.PluginsQuery.Set(st.PluginsQuery)
+	s.SkillsFocus.Set(st.SkillsFocusField)
+	s.ConnectorsFocus.Set(st.ConnectorsFocusField)
+	s.PluginsFocus.Set(st.PluginsFocusField)
+	s.SkillsFilter.Set(st.Market.FilterFor(stateext.TabSkills))
+	s.ConnectorsFilter.Set(st.Market.FilterFor(stateext.TabConnectors))
+	s.PluginsFilter.Set(st.Market.FilterFor(stateext.TabPlugins))
+	s.SelectedProjectPath.Set(st.Market.SelectedProjectPath)
+	s.FocusedEntryID.Set(st.Market.FocusedEntryID)
+	s.OpenMenu.Set(st.Market.OpenMenu)
+	s.DiagFailedOpen.Set(st.Market.DiagFailedOpen)
+	s.DiagWarnOpen.Set(st.Market.DiagWarnOpen)
+	s.ConflictsOpen.Set(st.Market.ConflictsOpen || st.DiffConflict != nil)
+	s.LocalUploadOpen.Set(st.LocalUpload.Open)
+	s.StewardConfirmID.Set(strings.TrimSpace(st.StewardConfirmPluginID))
+	s.TrashOpen.Set(st.TrashTarget != nil)
+	s.SkillEditorOpen.Set(st.SkillEditor.Open)
+	s.ServerEditorOpen.Set(st.ServerEditor.Open)
+	s.DeleteServerOpen.Set(st.DeleteServerTarget != nil)
+	s.SkillEditorContent.Set(st.SkillEditor.Content)
+	s.SkillEditorFocus.Set(st.SkillEditor.FocusField)
+	s.SkillEditorError.Set(st.SkillEditor.Error)
+	s.SkillEditorSaving.Set(st.SkillEditor.Saving)
+	s.ServerEditorFocus.Set(st.ServerEditor.FocusField)
+	s.ServerEditorError.Set(st.ServerEditor.Error)
+	s.ServerEditorSaving.Set(st.ServerEditor.Saving)
+	s.ActionError.Set(st.ActionError)
+	s.ActionNotice.Set(st.ActionNotice)
+	if st.Market.LastWidth > 0 {
+		s.ViewWidth.Set(st.Market.LastWidth)
+	}
+	if st.Market.ScrollViewH > 0 {
+		s.ScrollViewH.Set(st.Market.ScrollViewH)
+	}
+	s.ScrollContentTop.Set(st.Market.ScrollContentTop)
+	s.ScrollContentReady.Set(st.Market.ScrollContentReady)
+	s.Rev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+// SyncHubState 在外部宿主、异步回调或单测直接修改 HubState 后，将状态推送至全部已挂载的 1.0 信号图。
+func SyncHubState(st *stateext.HubState) {
+	if st == nil {
+		return
+	}
+	hubSigMu.Lock()
+	var list []*HubSignals
+	for k, sig := range hubSigMap {
+		if k.st == st {
+			list = append(list, sig)
+		}
+	}
+	hubSigMu.Unlock()
+	for _, sig := range list {
+		sig.SyncFromState()
+	}
+}
+
+// WatchExternalRevision 监听外部修订号信号变更并触发 syncFn（仅变更时执行，避免首帧重复写入）。
+func WatchExternalRevision(rev *ui.Signal[uint64], syncFn func()) {
+	if rev == nil || syncFn == nil {
+		return
+	}
+	ui.Watch(rev.Get, func(_, _ uint64) {
+		syncFn()
+	})
+}

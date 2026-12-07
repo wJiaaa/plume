@@ -5,9 +5,11 @@ package extensions
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -18,224 +20,262 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildServerEditorDialog(c *ui.Context, p theme.Palette, st *stateext.HubState, host HubHost, lbl Labels, ic Icons, reduced bool) {
-	ed := &st.ServerEditor
-	if !ed.Open {
-		return
-	}
-	editing := ed.EditingID != ""
-	title := lbl.AddConnector
-	if editing {
-		title = "编辑连接器"
-	}
+func buildServerEditorDialog(p theme.Palette, st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, lbl Labels, ic Icons, reduced bool) {
+	ui.Show(sig.ServerEditorOpen, func() {
+		ed := &st.ServerEditor
+		title := lbl.AddConnector
+		if ed.EditingID != "" {
+			title = "编辑连接器"
+		}
+		ui.Watch(sig.ServerEditorFocus.Get, func(cur, _ string) {
+			ed.FocusField = cur
+		})
+		isInputFocused := func() bool {
+			f := sig.ServerEditorFocus.Peek()
+			return f != "" && f != "dialog"
+		}
 
-	inputFocused := serverEditorHasInputFocus(c, ed)
-
-	overlay.ModalDialog(c, p, overlay.ModalDialogSpec{
-		BackdropKey: "ext-srv-ed-backdrop",
-		DialogKey:   "ext-srv-ed-dialog",
-		Label:       title,
-		Width:       stateext.ServerEditorWidth,
-		BlockClose:  ed.Saving,
-		BlockEscape: inputFocused,
-		OnClose:     ed.Close,
-		Body: func() {
-			if inputFocused {
-				c.OnShortcut(0, ui.KeyEscape, func() {
-					ed.FocusField = "dialog"
+		overlay.ModalDialog(p, overlay.ModalDialogSpec{
+			BackdropKey:     "ext-srv-ed-backdrop",
+			DialogKey:       "ext-srv-ed-dialog",
+			Label:           title,
+			Width:           stateext.ServerEditorWidth,
+			BlockCloseFunc:  sig.ServerEditorSaving.Peek,
+			BlockEscapeFunc: isInputFocused,
+			OnClose:         func() { ed.Close(); sig.SyncFromState() },
+			Body: func() {
+				shell := ui.Column().Key("ext-srv-ed-shell").
+					Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space12))
+				shell.OnShortcut(0, ui.KeyEscape, func() {
+					if isInputFocused() {
+						ed.FocusField = "dialog"
+						sig.ServerEditorFocus.Set("dialog")
+					}
 				})
-			}
-			ui.Column(c.Key("ext-srv-ed-shell")).FillWidth().Grow(1).MinHeight(0).
-				Padding(theme.Space20).Gap(theme.Space12).FocusBind(&ed.FocusField, "dialog").Children(func() {
-				ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-					ui.Icon(c, ic.Connectors).Size(16, 16).TextColor(p.InkMuted).Shrink(0)
-					ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-				})
+				shell.Children(func() {
+					ui.Box().Key("ext-srv-ed-focus-anchor").Style(s.Position(s.Absolute), s.Width(0), s.Height(0)).FocusBind(sig.ServerEditorFocus, "dialog")
+					ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+						ui.Icon(ic.Connectors).Style(s.Width(16), s.Height(16), s.TextColor(p.InkMuted), s.NoShrink(true))
+						ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(p.Ink))
+					})
 
-				layout.NativeScroll(c, p, "ext-srv-ed-scroll", nil, layout.NativeScrollOptions{
-					Reduced:     reduced,
-					TopInset:    4,
-					BottomInset: 4,
-				}, func() {
-					buildServerEditorFields(c, p, ed, lbl, ic, reduced)
-				})
+					layout.NativeScroll(p, "ext-srv-ed-scroll", nil, layout.NativeScrollOptions{
+						Reduced: reduced, TopInset: 4, BottomInset: 4,
+					}, func() {
+						buildServerEditorFields(p, ed, sig, lbl, ic, reduced)
+					})
 
-				if ed.Error != "" {
-					ui.Text(c, ed.Error).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Danger)
-				}
+					ui.Show(func() bool { return sig.ServerEditorError.Get() != "" }, func() {
+						ui.Text(sig.ServerEditorError).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Danger))
+					})
 
-				ui.Row(c.Key("ext-srv-ed-footer")).FillWidth().Shrink(0).Justify(ui.End).Gap(theme.Space8).Children(func() {
-					overlay.DialogActionButton(c, p, "ext-srv-ed-cancel", lbl.Cancel, overlay.DialogToneSecondary, ed.Saving, ed.Close)
-					overlay.DialogActionButton(c, p, "ext-srv-ed-save", lbl.Save, overlay.DialogTonePrimary, ed.Saving, func() {
-						saveServerEditor(st, host)
+					ui.Dynamic(func() {
+						saving := sig.ServerEditorSaving.Get()
+						ui.Row().Key("ext-srv-ed-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Justify(s.End), s.Gap(theme.Space8)).Children(func() {
+							overlay.DialogActionButton(p, "ext-srv-ed-cancel", lbl.Cancel, overlay.DialogToneSecondary, saving, func() {
+								ed.Close()
+								sig.SyncFromState()
+							})
+							overlay.DialogActionButton(p, "ext-srv-ed-save", lbl.Save, overlay.DialogTonePrimary, saving, func() {
+								saveServerEditor(st, sig, host)
+							})
+						})
 					})
 				})
-			})
-		},
+			},
+		})
 	})
 }
 
-func buildServerEditorFields(c *ui.Context, p theme.Palette, ed *stateext.ServerEditorState, lbl Labels, ic Icons, reduced bool) {
-	ui.Column(c.Key("ext-srv-ed-fields")).FillWidth().Gap(theme.Space12).Children(func() {
+func buildServerEditorFields(p theme.Palette, ed *stateext.ServerEditorState, sig *extmarket.HubSignals, lbl Labels, ic Icons, reduced bool) {
+	transportSig := ui.NewSignal(ed.Transport)
+	trIdxSig := ui.NewSignal(transportIndex(ed.Transport))
+	varsRev := ui.NewSignal[uint64](0)
+	pinnedSig := ui.NewSignal(ed.Pinned)
+	perSessSig := ui.NewSignal(ed.PerSession)
+	trustSig := ui.NewSignal(ed.TrustReadOnly)
+	ui.Watch(sig.Rev.Get, func(_, _ uint64) {
+		transportSig.Set(ed.Transport)
+		trIdxSig.Set(transportIndex(ed.Transport))
+		pinnedSig.Set(ed.Pinned)
+		perSessSig.Set(ed.PerSession)
+		trustSig.Set(ed.TrustReadOnly)
+		varsRev.Update(func(v uint64) uint64 { return v + 1 })
+	})
+	clearErr := func() { ed.Error = ""; sig.ServerEditorError.Set("") }
+
+	ui.Column().Key("ext-srv-ed-fields").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		// 1. 名称
-		ui.Column(c).FillWidth().Gap(theme.Space6).Children(func() {
-			ui.Text(c, "服务器名称").FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-			buildModalFocusInput(c, p, "ext-srv-name", &ed.Name, &ed.NameHandle, &ed.FocusField, "name", "服务器名称", "例如：GitHub / Postgres", false, func() { ed.Error = "" })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+			ui.Text("服务器名称").Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
+			buildModalFocusInput(p, "ext-srv-name", &ed.Name, &ed.NameHandle, sig.ServerEditorFocus, "name", "服务器名称", "例如：GitHub / Postgres", false, sig.Rev, clearErr)
 		})
 
 		// 2. 作用域（仅新建时可选）与传输协议
-		ui.Row(c).FillWidth().Wrap().Gap(theme.Space12).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
 			if ed.EditingID == "" {
-				scopeSel := 0
+				scopeInit := 0
 				if ed.Scope == store.ScopeProject {
-					scopeSel = 1
+					scopeInit = 1
 				}
-				ui.Column(c).Gap(theme.Space4).Children(func() {
-					ui.Text(c, "配置作用域").FontSize(theme.FontCaption).TextColor(p.InkMuted)
-					if form.Segmented(c, p, "ext-srv-scope", &scopeSel, []string{"用户级", "项目级"}, true, reduced) {
-						if scopeSel == 1 {
+				scopeSig := ui.NewSignal(scopeInit)
+				ui.Column().Style(s.Gap(theme.Space4)).Children(func() {
+					ui.Text("配置作用域").Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
+					form.Segmented(p, "ext-srv-scope", scopeSig, []string{"用户级", "项目级"}, true, reduced, func(sel int) {
+						if sel == 1 {
 							ed.Scope = store.ScopeProject
 						} else {
 							ed.Scope = store.ScopeUser
 						}
-					}
+					})
 				})
 			}
 
-			trSel := transportIndex(ed.Transport)
-			ui.Column(c).Gap(theme.Space4).Children(func() {
-				ui.Text(c, "传输协议").FontSize(theme.FontCaption).TextColor(p.InkMuted)
-				if form.Segmented(c, p, "ext-srv-transport", &trSel, []string{"stdio", "http", "sse"}, true, reduced) {
-					ed.Transport = indexToTransport(trSel)
-					ed.Error = ""
-				}
+			ui.Column().Style(s.Gap(theme.Space4)).Children(func() {
+				ui.Text("传输协议").Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted))
+				form.Segmented(p, "ext-srv-transport", trIdxSig, []string{"stdio", "http", "sse"}, true, reduced, func(sel int) {
+					ed.Transport = indexToTransport(sel)
+					transportSig.Set(ed.Transport)
+					clearErr()
+				})
 			})
 		})
 
 		// 3. 协议专属字段
-		if ed.Transport == mcp.TransportStdio {
-			ui.Column(c).FillWidth().Gap(theme.Space6).Children(func() {
-				ui.Text(c, "启动命令").FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-				buildModalFocusInput(c, p, "ext-srv-cmd", &ed.Command, &ed.CommandHandle, &ed.FocusField, "command", "启动命令", "例如：npx / uvx / python3", true, func() { ed.Error = "" })
-			})
-			ui.Column(c).FillWidth().Gap(theme.Space6).Children(func() {
-				ui.Text(c, "命令参数（每行一个）").FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-				box := ui.Box(c.Key("ext-srv-args-box")).FillWidth().Padding(theme.Space8, theme.Space10).
-					Radius(p.RBtn).Background(p.Input)
-				p.HoverWith(box.Border(1, focusBorderColor(p, ed.ArgsHandle.Focused(c), box.Hovered())), motion.FieldFocus())
-				box.Children(func() {
-					ta := ui.TextAreaBase(c.Key("ext-srv-args-in"), &ed.ArgsText).
-						Bind(&ed.ArgsHandle).
-						FocusBind(&ed.FocusField, "args").
-						FillWidth().MinHeight(56).MaxHeight(100).
-						Font("monospace").FontSize(theme.FontControl).LineHeight(1.4).
-						TextColor(p.Ink).Placeholder("-y\n@modelcontextprotocol/server-github").PlaceholderColor(p.InkFaint).
-						Label("命令参数").ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-					layout.ProtectInnerScroll(c, ta)
-					ta.OnTextKey(func(k ui.TextKey) bool {
-						if k.Mods == 0 && k.Key == ui.KeyEscape {
-							ed.FocusField = "dialog"
-							return true
-						}
-						return false
+		ui.DynamicOn(transportSig.Get, func(tr mcp.TransportKind) {
+			if tr == mcp.TransportStdio {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+					ui.Text("启动命令").Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
+					buildModalFocusInput(p, "ext-srv-cmd", &ed.Command, &ed.CommandHandle, sig.ServerEditorFocus, "command", "启动命令", "例如：npx / uvx / python3", true, sig.Rev, clearErr)
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+					ui.Text("命令参数（每行一个）").Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
+					argsSig := ui.NewSignal(ed.ArgsText)
+					ui.Watch(sig.Rev.Get, func(_, _ uint64) { argsSig.Set(ed.ArgsText) })
+					ui.Box().Key("ext-srv-args-box").Style(
+						s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Radius(p.RBtn), s.Background(p.Input),
+						s.BorderWidth(1), s.BorderColor(p.Line),
+						s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
+						s.FocusWithin(s.BorderColor(p.Accent.Alpha(0.55))),
+						theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+					).Children(func() {
+						ta := ui.TextAreaBase(argsSig).
+							Placeholder("-y\n@modelcontextprotocol/server-github").
+							OnChange(func() { ed.ArgsText = argsSig.Peek() }).
+							OnTextKey(func(k ui.TextKey) bool {
+								if k.Mods == 0 && k.Key == ui.KeyEscape {
+									ed.FocusField = "dialog"
+									sig.ServerEditorFocus.Set("dialog")
+									return true
+								}
+								return false
+							}).
+							Key("ext-srv-args-in").
+							Ref(&ed.ArgsHandle).
+							FocusBind(sig.ServerEditorFocus, "args").
+							Style(s.Width(s.Fill), s.MinHeight(56), s.MaxHeight(100), s.Font("monospace"), s.FontSize(theme.FontControl), s.LineHeight(1.4), s.TextColor(p.Ink), s.PlaceholderColor(p.InkFaint)).
+							Label("命令参数").ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+						layout.ProtectInnerScroll(ta)
 					})
 				})
+				return
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+				ui.Text("服务端点 URL").Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
+				buildModalFocusInput(p, "ext-srv-url", &ed.URL, &ed.URLHandle, sig.ServerEditorFocus, "url", "服务端点 URL", "https://mcp.example.com/sse", true, sig.Rev, clearErr)
 			})
-		} else {
-			ui.Column(c).FillWidth().Gap(theme.Space6).Children(func() {
-				ui.Text(c, "服务端点 URL").FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-				buildModalFocusInput(c, p, "ext-srv-url", &ed.URL, &ed.URLHandle, &ed.FocusField, "url", "服务端点 URL", "https://mcp.example.com/sse", true, func() { ed.Error = "" })
-			})
-		}
+		})
 
 		// 4. 环境变量 / 请求头动态键值行
-		varTitle := "环境变量（机密值自动掩码保护）"
-		if ed.Transport != mcp.TransportStdio {
-			varTitle = "HTTP 请求头（机密值自动掩码保护）"
-		}
-		ui.Column(c.Key("ext-srv-vars-sec")).FillWidth().Gap(theme.Space6).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, varTitle).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-				ui.Spacer(c)
-				action.Button(c, p, action.ButtonSpec{
-					Key:   "ext-srv-add-var",
-					Label: "添加变量",
-					Icon:  ic.Plus,
-					Tone:  action.ToneOutline,
-					Size:  action.SizeSM,
-					OnClick: func() {
-						ed.AddVarRow()
-					},
+		ui.Column().Key("ext-srv-vars-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string {
+					if transportSig.Get() != mcp.TransportStdio {
+						return "HTTP 请求头（机密值自动掩码保护）"
+					}
+					return "环境变量（机密值自动掩码保护）"
+				}).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
+				ui.Spacer()
+				action.Button(p, action.ButtonSpec{
+					Key: "ext-srv-add-var", Label: "添加变量", Icon: ic.Plus,
+					Tone: action.ToneOutline, Size: action.SizeSM,
+					OnClick: func() { ed.AddVarRow(); varsRev.Update(func(v uint64) uint64 { return v + 1 }) },
 				})
 			})
-			for i := range ed.Vars {
-				idx := i
-				row := &ed.Vars[idx]
-				valHolder := "值"
-				if row.Secret && row.Filled && !row.Changed {
-					valHolder = "••••••••（已保存，留空保持不变）"
-				}
-				ui.Row(c.Key(fmt.Sprintf("ext-srv-var-%d", idx))).FillWidth().Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-						buildModalFocusInput(c, p, fmt.Sprintf("ext-srv-vn-%d", idx), &row.Name, &row.NameHandle, &ed.FocusField, fmt.Sprintf("vn-%d", idx), "键名", "KEY_NAME", true, func() {
-							ed.MarkVarNameChanged(idx, row.Name)
-						})
-					})
-					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-						buildModalFocusInput(c, p, fmt.Sprintf("ext-srv-vv-%d", idx), &row.Value, &row.ValueHandle, &ed.FocusField, fmt.Sprintf("vv-%d", idx), "值", valHolder, true, func() {
-							ed.MarkVarValueChanged(idx, row.Value)
-						})
-					})
-					action.IconButton(c, p, action.IconSpec{
-						Key:      fmt.Sprintf("ext-srv-vdel-%d", idx),
-						Icon:     ic.Trash,
-						Label:    "删除变量行",
-						Tone:     action.IconToneDangerHover,
-						Size:     theme.HeightMD,
-						IconSize: 13,
-						OnClick:  func() { ed.RemoveVarRow(idx) },
-					})
+			ui.Dynamic(func() {
+				_ = varsRev.Get()
+				varFocus := ui.NewSignal("")
+				ui.Watch(varFocus.Get, func(cur, _ string) {
+					if cur == "dialog" {
+						sig.ServerEditorFocus.Set("dialog")
+					} else if cur != "" {
+						sig.ServerEditorFocus.Set(cur)
+					}
 				})
-			}
+				for i := range ed.Vars {
+					idx := i
+					row := &ed.Vars[idx]
+					valHolder := "值"
+					if row.Secret && row.Filled && !row.Changed {
+						valHolder = "••••••••（已保存，留空保持不变）"
+					}
+					ui.Row().Key(fmt.Sprintf("ext-srv-var-%d", idx)).Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+						ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+							buildModalFocusInput(p, fmt.Sprintf("ext-srv-vn-%d", idx), &row.Name, &row.NameHandle, varFocus, fmt.Sprintf("vn-%d", idx), "键名", "KEY_NAME", true, nil, func() {
+								ed.MarkVarNameChanged(idx, row.Name)
+							})
+						})
+						ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+							buildModalFocusInput(p, fmt.Sprintf("ext-srv-vv-%d", idx), &row.Value, &row.ValueHandle, varFocus, fmt.Sprintf("vv-%d", idx), "值", valHolder, true, nil, func() {
+								ed.MarkVarValueChanged(idx, row.Value)
+							})
+						})
+						action.IconButton(p, action.IconSpec{
+							Key: fmt.Sprintf("ext-srv-vdel-%d", idx), Icon: ic.Trash, Label: "删除变量行",
+							Tone: action.IconToneDangerHover, Size: theme.HeightMD, IconSize: 13,
+							OnClick: func() { ed.RemoveVarRow(idx); varsRev.Update(func(v uint64) uint64 { return v + 1 }) },
+						})
+					})
+				}
+			})
 		})
 
 		// 5. 高级行为开关组：常驻 / 每会话独立 / 信任只读注解
-		ui.Column(c.Key("ext-srv-switches")).FillWidth().Radius(p.RCard).Background(p.Card).
-			Border(1, p.LineSoft).Clip().Children(func() {
-			buildExtSwitchRow(c, p, "ext-srv-sw-pinned", lbl.ConnectorPinned+"（Pinned）", "直接向模型暴露全部工具，跳过按需搜索代理。", ed.Pinned, reduced, false, func(on bool) {
-				ed.Pinned = on
-			})
-			buildExtSwitchRow(c, p, "ext-srv-sw-persess", lbl.ConnectorPerSession+"（PerSession）", "每个会话启动独立进程与上下文，不跨会话复用。", ed.PerSession, reduced, true, func(on bool) {
-				ed.PerSession = on
-			})
-			buildExtSwitchRow(c, p, "ext-srv-sw-ro", lbl.ConnectorTrustRO, "信任服务端声明的只读非破坏性注解以减少重复审批。", ed.TrustReadOnly, reduced, true, func(on bool) {
-				ed.TrustReadOnly = on
-			})
+		ui.Column().Key("ext-srv-switches").Style(s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip)).Children(func() {
+			buildExtSwitchRow(p, "ext-srv-sw-pinned", lbl.ConnectorPinned+"（Pinned）", "直接向模型暴露全部工具，跳过按需搜索代理。", pinnedSig, reduced, false, func(on bool) { ed.Pinned = on })
+			buildExtSwitchRow(p, "ext-srv-sw-persess", lbl.ConnectorPerSession+"（PerSession）", "每个会话启动独立进程与上下文，不跨会话复用。", perSessSig, reduced, true, func(on bool) { ed.PerSession = on })
+			buildExtSwitchRow(p, "ext-srv-sw-ro", lbl.ConnectorTrustRO, "信任服务端声明的只读非破坏性注解以减少重复审批。", trustSig, reduced, true, func(on bool) { ed.TrustReadOnly = on })
 		})
 	})
 }
 
-func saveServerEditor(st *stateext.HubState, host HubHost) {
+func saveServerEditor(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost) {
 	ed := &st.ServerEditor
 	if code := ed.ValidateCode(); code != "" {
 		ed.Error = serverDraftErrorText(code)
+		sig.ServerEditorError.Set(ed.Error)
 		return
 	}
 	draft := ed.BuildDraft()
 	if host.OnSaveServer == nil {
 		ed.Close()
+		sig.SyncFromState()
 		return
 	}
 	ed.Saving = true
+	sig.ServerEditorSaving.Set(true)
 	err := host.OnSaveServer(ed.Scope, ed.EditingID, draft)
 	ed.Saving = false
+	sig.ServerEditorSaving.Set(false)
 	if err != nil {
 		ed.Error = err.Error()
+		sig.ServerEditorError.Set(ed.Error)
 		return
 	}
 	st.ActionError = ""
 	st.ActionNotice = fmt.Sprintf("已保存连接器「%s」。", draft.Name)
 	ed.Close()
+	sig.SyncFromState()
 }
 
 func serverDraftErrorText(code string) string {
@@ -253,83 +293,70 @@ func serverDraftErrorText(code string) string {
 	}
 }
 
-func serverEditorHasInputFocus(c *ui.Context, ed *stateext.ServerEditorState) bool {
-	if ed.FocusField != "" && ed.FocusField != "dialog" {
-		return true
-	}
-	if ed.NameHandle.Focused(c) || ed.CommandHandle.Focused(c) || ed.ArgsHandle.Focused(c) || ed.URLHandle.Focused(c) {
-		return true
-	}
-	for i := range ed.Vars {
-		if ed.Vars[i].NameHandle.Focused(c) || ed.Vars[i].ValueHandle.Focused(c) {
-			return true
-		}
-	}
-	return false
-}
-
 func buildModalFocusInput(
-	c *ui.Context,
-	p theme.Palette,
-	key string,
-	val *string,
-	handle *ui.Handle,
-	focusField *string,
-	focusValue, label, placeholder string,
-	mono bool,
-	onChanged func(),
+	p theme.Palette, key string, valPtr *string, ref *ui.Element,
+	focusSig *ui.Signal[string], focusValue, label, placeholder string,
+	mono bool, syncRev *ui.Signal[uint64], onChanged func(),
 ) {
-	box := ui.Row(c.Key(key+"-box")).FillWidth().Height(theme.HeightForm).Padding(0, theme.Space10).
-		Radius(p.RBtn).Background(p.Input).AlignItems(ui.Center)
-	p.HoverWith(box.Border(1, focusBorderColor(p, handle.Focused(c), box.Hovered())), motion.FieldFocus())
+	valSig := ui.NewSignal(*valPtr)
+	if syncRev != nil {
+		ui.Watch(syncRev.Get, func(_, _ uint64) {
+			valSig.Set(*valPtr)
+		})
+	}
+	box := ui.Row().Key(key+"-box").Style(
+		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space10),
+		s.Radius(p.RBtn), s.Background(p.Input), s.Align(s.Center),
+		s.BorderWidth(1), s.BorderColor(p.Line),
+		s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
+		s.FocusWithin(s.BorderColor(p.Accent.Alpha(0.55))),
+		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+	)
 	box.Children(func() {
-		in := ui.TextInputBase(c.Key(key+"-in"), val).
-			Bind(handle).
-			FocusBind(focusField, focusValue).
-			Label(label).Placeholder(placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(theme.FontControl).TextColor(p.Ink).Grow(1).MinWidth(0).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		styleAttrs := []s.Attr{s.PlaceholderColor(p.InkFaint), s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)}
 		if mono {
-			in.Font("monospace")
+			styleAttrs = append(styleAttrs, s.Font("monospace"))
 		}
-		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Mods == 0 && k.Key == ui.KeyEscape {
-				*focusField = "dialog"
-				return true
-			}
-			return false
-		})
-		if in.Changed() && onChanged != nil {
-			onChanged()
+		el := ui.TextInputBase(valSig).
+			Placeholder(placeholder).
+			OnChange(func() {
+				*valPtr = valSig.Peek()
+				if onChanged != nil {
+					onChanged()
+				}
+			}).
+			OnTextKey(func(k ui.TextKey) bool {
+				if k.Mods == 0 && k.Key == ui.KeyEscape {
+					focusSig.Set("dialog")
+					return true
+				}
+				return false
+			}).
+			Key(key+"-in").
+			FocusBind(focusSig, focusValue).
+			Label(label).
+			Style(styleAttrs...).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		if ref != nil {
+			el.Ref(ref)
 		}
 	})
 }
 
-func buildExtSwitchRow(c *ui.Context, p theme.Palette, key, title, detail string, checked, reduced, topDivider bool, onChange func(bool)) {
-	row := ui.Row(c.Key(key+"-row")).FillWidth().Padding(theme.Space10, theme.Space12).
-		AlignItems(ui.Center).Gap(theme.Space12)
+func buildExtSwitchRow(p theme.Palette, key, title, detail string, checked *ui.Signal[bool], reduced, topDivider bool, onChange func(bool)) {
+	attrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Align(s.Center), s.Gap(theme.Space12)}
 	if topDivider {
-		row.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
 	}
-	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+	ui.Row().Key(key + "-row").Style(attrs...).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(p.Ink))
 			if detail != "" {
-				ui.Text(c, detail).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkFaint)
+				ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkFaint))
 			}
 		})
-		form.Switch(c, p, key, title, checked, reduced, onChange)
+		form.Switch(p, key, title, checked, reduced, onChange)
 	})
-}
-
-func focusBorderColor(p theme.Palette, focused, hovered bool) ui.Color {
-	if focused {
-		return p.Accent.Alpha(0.55)
-	}
-	if hovered {
-		return p.InkFaint.Alpha(0.55)
-	}
-	return p.Line
 }
 
 func transportIndex(t mcp.TransportKind) int {

@@ -2,16 +2,16 @@
 // 响应式 1/2/3 列等宽卡片网格、6 色首字母圆角标记、清爽无边框分组头、
 // 大标题字页头、单行货架筛选条、市场目录卡片以及详情页 README 视图。
 //
-// market_grid.go 提供响应式列数计算、等宽网格排版、6 色首字母标记与分组头组件。
+// market_grid.go 提供响应式列数计算、等宽网格排版、6 色首字母标记、卡片表面样式与分组头组件。
 package market
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/assets"
@@ -39,22 +39,22 @@ func GridColsForWidth(width float32) int {
 }
 
 // BuildCardGrid 将 count 张卡片按 cols 列均匀排成等宽等高网格，末行自动补齐隐形占位格避免卡片被拉伸。
-func BuildCardGrid(c *ui.Context, key string, cols, count int, render func(idx int)) {
+func BuildCardGrid(key string, cols, count int, render func(idx int)) {
 	if count <= 0 || render == nil {
 		return
 	}
 	if cols < 1 {
 		cols = 1
 	}
-	ui.Column(c.Key(key)).FillWidth().Gap(theme.Space12).Children(func() {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		for start := 0; start < count; start += cols {
-			buildCardGridRow(c, key, cols, count, start/cols, render)
+			buildCardGridRow(key, cols, count, start/cols, render)
 		}
 	})
 }
 
 // TintForName 按名称 Unicode 码点哈希稳定分配 6 种语义色相之一（对齐 Electron skills.css TINTS=6）。
-func TintForName(p theme.Palette, name string) ui.Color {
+func TintForName(p theme.Palette, name string) s.Color {
 	sum := 0
 	for _, r := range name {
 		sum += int(r)
@@ -62,7 +62,7 @@ func TintForName(p theme.Palette, name string) ui.Color {
 	if sum < 0 {
 		sum = -sum
 	}
-	palette := [6]ui.Color{p.Accent, p.Chart2, p.Chart3, p.Violet, p.Chart5, p.Ok}
+	palette := [6]s.Color{p.Accent, p.Chart2, p.Chart3, p.Violet, p.Chart5, p.Ok}
 	return palette[sum%len(palette)]
 }
 
@@ -76,7 +76,7 @@ func FirstMarkLetter(name string) string {
 	return "?"
 }
 
-// SemanticGlyphFor 按扩展/技能/连接器名称智能匹配精致语义矢量图标，彻底替代难看的单字符字母方块。
+// SemanticGlyphFor 按扩展/技能/连接器名称智能匹配精致语义矢量图标，彻底替代单字符字母方块。
 func SemanticGlyphFor(name string) *ui.SVG {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	rules := []struct {
@@ -208,67 +208,72 @@ func OfficialPluginBitmapFor(name string) *ui.Bitmap {
 	return res
 }
 
-// BuildEntryIcon 优先渲染远端/本地真实 PNG Logo；无图时无缝回退至内嵌的 23 枚 Plume 官方 192×192 设计师 PNG（严禁单字符或廉价彩框）。
-func BuildEntryIcon(c *ui.Context, p theme.Palette, name string, bmp *ui.Bitmap, size, radius float32, dimmed bool) {
+// BuildEntryIcon 优先渲染远端/本地真实 PNG Logo；无图时无缝回退至内嵌的 23 枚 Plume 官方 192×192 设计师 PNG。
+func BuildEntryIcon(p theme.Palette, name string, bmp *ui.Bitmap, size, radius float32, dimmed bool) {
 	if bmp == nil {
 		bmp = OfficialPluginBitmapFor(name)
 	}
 	if bmp != nil {
-		wrap := ui.Box(c).Size(size, size).Radius(radius).
-			Border(1, p.LineSoft.Alpha(theme.Lerp(0.45, 0.65, p.DarkMix))).Clip().Shrink(0)
-		if dimmed {
-			wrap.Opacity(0.48)
+		attrs := []s.Attr{
+			s.Width(size), s.Height(size),
+			s.Radius(radius),
+			s.BorderWidth(1), s.BorderColor(p.LineSoft.Alpha(theme.Lerp(0.45, 0.65, p.DarkMix))),
+			s.Overflow(s.Clip), s.NoShrink(true),
 		}
-		wrap.Children(func() {
-			ui.Image(c, bmp).Fill().Fit(ui.Cover)
+		if dimmed {
+			attrs = append(attrs, s.Opacity(0.48))
+		}
+		ui.Box().Style(attrs...).Children(func() {
+			ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 		return
 	}
-	BuildTintMark(c, p, name, size, radius, dimmed)
+	BuildTintMark(p, name, size, radius, dimmed)
 }
 
 // BuildTintMark 优先渲染官方 192×192 设计师高清 PNG；仅极端解码异常时退回中性单色矢量图标槽。
-func BuildTintMark(c *ui.Context, p theme.Palette, name string, size, radius float32, dimmed bool) {
+func BuildTintMark(p theme.Palette, name string, size, radius float32, dimmed bool) {
 	if bmp := OfficialPluginBitmapFor(name); bmp != nil {
-		BuildEntryIcon(c, p, name, bmp, size, radius, dimmed)
+		BuildEntryIcon(p, name, bmp, size, radius, dimmed)
 		return
 	}
-	iconSize := size * 0.46
-	if iconSize < 14 {
-		iconSize = 14
-	}
+	iconSize := max(float32(14), size*0.46)
 	fg := p.InkMuted
 	if dimmed {
 		fg = p.InkFaint.Alpha(0.50)
 	}
-	ui.Box(c).Size(size, size).Radius(radius).
-		Background(p.CardHover.Alpha(theme.Lerp(0.65, 0.72, p.DarkMix))).
-		Border(1, p.LineSoft.Alpha(0.85)).Center().Shrink(0).Children(func() {
-		ui.Icon(c, SemanticGlyphFor(name)).Size(iconSize, iconSize).TextColor(fg)
+	ui.Box().Style(
+		s.Width(size), s.Height(size), s.Radius(radius),
+		s.Background(p.CardHover.Alpha(theme.Lerp(0.65, 0.72, p.DarkMix))),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft.Alpha(0.85)),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	).Children(func() {
+		ui.Icon(SemanticGlyphFor(name)).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(fg))
 	})
 }
 
 // BuildShelfHeader 绘制 Electron 风格无外框分组头（语义标题 + 淡色数字 + 可选截断路径/说明 + 右侧轻动作）。
-func BuildShelfHeader(c *ui.Context, p theme.Palette, key, title string, count int, meta string, monoMeta bool, actions func()) {
-	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(theme.Space12).Padding(0, 0, theme.Space12, 0).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Text(c, title).FontSize(marketFontLabel).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Shrink(0)
-			ui.Text(c, fmt.Sprintf("%d", count)).FontSize(marketFontDetail).TextColor(p.InkFaint).SingleLine().Shrink(0)
+func BuildShelfHeader(p theme.Palette, key, title string, count int, meta string, monoMeta bool, actions func()) {
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12), s.Padding(0, 0, theme.Space12, 0)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+			ui.Text(title).Style(s.FontSize(marketFontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink), s.SingleLine(true), s.NoShrink(true))
+			ui.Textf("%d", count).Style(s.FontSize(marketFontDetail), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
 			if m := strings.TrimSpace(meta); m != "" {
-				txt := ui.Text(c, m).FontSize(marketFontDetail).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+				metaAttrs := []s.Attr{s.FontSize(marketFontDetail), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0)}
 				if monoMeta {
-					txt.Font("monospace")
+					metaAttrs = append(metaAttrs, s.Font("monospace"))
 				}
+				ui.Text(m).Style(metaAttrs...)
 			}
 		})
 		if actions != nil {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(theme.Space4).Children(actions)
+			ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space4)).Children(actions)
 		}
 	})
 }
 
 // CardSurfaceColors 计算统一市场/技能/连接器卡片的常态与悬停底色和描边色（对齐 Electron .skl-card / .mcp-card）。
-func CardSurfaceColors(p theme.Palette, hovered, selected bool) (bg, border ui.Color) {
+func CardSurfaceColors(p theme.Palette, hovered, selected bool) (bg, border s.Color) {
 	bg = p.Card.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))
 	border = p.LineSoft.Alpha(0.82)
 	if hovered {
@@ -279,4 +284,17 @@ func CardSurfaceColors(p theme.Palette, hovered, selected bool) (bg, border ui.C
 		border = p.Accent.Alpha(0.58)
 	}
 	return bg, border
+}
+
+// CardInteractiveStyle 返回 1.0 声明式卡片表面与悬停样式属性（零 Hovered() 轮询、自动遵循主题过渡）。
+func CardInteractiveStyle(p theme.Palette, selected bool) s.Attr {
+	bg, border := CardSurfaceColors(p, false, selected)
+	hbg, hborder := CardSurfaceColors(p, true, selected)
+	return s.Of(
+		s.Background(bg),
+		s.BorderWidth(1),
+		s.BorderColor(border),
+		s.Hover(s.Background(hbg), s.BorderColor(hborder)),
+		theme.HoverAttr(p.Animating),
+	)
 }

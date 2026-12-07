@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
@@ -31,6 +32,19 @@ func testPalette() theme.Palette {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	return p
+}
+
+func assertCleanExtSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
 }
 
 func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
@@ -62,26 +76,30 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 	}
 
 	var switchedPages []stateext.SidebarPage
-	skillsSearchFocused := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Row(c).Fill().Children(func() {
-			ui.Column(c).Width(48).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
-				BuildRailNavItems(c, p, &nav, RailNavHost{
+	pageSig := ui.NewSignal(nav.Page())
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(48), s.Height(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				BuildRailNavItems(p, &nav, RailNavHost{
 					ExtensionsBadge: 2,
-					OnSelectPage:    func(page stateext.SidebarPage) { switchedPages = append(switchedPages, page) },
+					OnSelectPage: func(page stateext.SidebarPage) {
+						switchedPages = append(switchedPages, page)
+						pageSig.Set(page)
+					},
 				})
 			})
-			ui.Box(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
-				if nav.IsExtensions() {
-					BuildHubPage(c, p, &hub, host)
-					BuildHubOverlays(c, p, &hub, host)
-				} else {
-					ui.Text(c, "对话工作台视图")
-				}
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+				ui.DynamicOn(pageSig.Get, func(page stateext.SidebarPage) {
+					if page == stateext.PageExtensions {
+						BuildHubPage(p, &hub, host)
+						BuildHubOverlays(p, &hub, host)
+						return
+					}
+					ui.Text("对话工作台视图")
+				})
 			})
 		})
-		skillsSearchFocused = hub.SkillsSearchHandle.Focused(c)
 	}, 960, 700)
 
 	// 1. 活动栏切到「插件市场」中心页。
@@ -99,15 +117,17 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 
 	// 2. 技能页搜索框经 FocusBind 聚焦输入 "alpha"，按 Esc 真正失焦清空 FocusField。
 	hub.SkillsFocusField = stateext.SearchFocusTag(stateext.TabSkills)
+	SyncHubState(&hub)
 	tester.Frame()
-	if !skillsSearchFocused {
+	if !hub.SkillsSearchHandle.Focused() {
 		t.Fatal("技能搜索框应通过 FocusBind 获焦")
 	}
 	hub.SetQuery(stateext.TabSkills, "alpha")
+	SyncHubState(&hub)
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if hub.SkillsFocusField != "" || skillsSearchFocused {
-		t.Fatalf("按 Esc 后技能搜索框必须真正失焦：focusField=%q focused=%v", hub.SkillsFocusField, skillsSearchFocused)
+	if hub.SkillsFocusField != "" || hub.SkillsSearchHandle.Focused() {
+		t.Fatalf("按 Esc 后技能搜索框必须真正失焦：focusField=%q focused=%v", hub.SkillsFocusField, hub.SkillsSearchHandle.Focused())
 	}
 	if _, ok := tester.Find("alpha-skill"); !ok {
 		t.Fatal("技能搜索后应保留匹配项 alpha-skill")
@@ -122,6 +142,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 	}
 	tester.Frame()
 	hub.SetQuery(stateext.TabConnectors, "postgres")
+	SyncHubState(&hub)
 	tester.Frame()
 	if _, ok := tester.Find("Postgres MCP"); !ok {
 		t.Fatal("连接器搜索应匹配 Postgres MCP")
@@ -143,6 +164,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 		}
 	}
 	hub.SetQuery(stateext.TabPlugins, "linear")
+	SyncHubState(&hub)
 	tester.Frame()
 	if _, ok := tester.Find("acme.linear"); !ok {
 		t.Fatal("插件预留页应展示匹配条目 acme.linear")
@@ -162,6 +184,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 	if _, ok := tester.Find("alpha-skill"); !ok {
 		t.Fatal("切回技能页后应仍保持原有搜索过滤结果")
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func TestSkillsTabBuiltinHiddenCollectionToggleConflictOverrideAndTrash(t *testing.T) {
@@ -205,8 +228,9 @@ func TestSkillsTabBuiltinHiddenCollectionToggleConflictOverrideAndTrash(t *testi
 	var toggledColVal bool
 	var savedSkillPath, savedSkillBody string
 	host := HubHost{
-		WorkspaceDir: wsDir,
-		Reduced:      true,
+		WorkspaceDir:    wsDir,
+		Reduced:         true,
+		SkillResultFunc: func() skills.SkillLoadResult { return res },
 		OnReadSkillFile: func(skillPath string) (string, error) {
 			raw, err := os.ReadFile(skillPath)
 			return string(raw), err
@@ -248,13 +272,10 @@ func TestSkillsTabBuiltinHiddenCollectionToggleConflictOverrideAndTrash(t *testi
 		},
 	}
 
-	skillEditFocused := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		host.SkillResult = res
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
-		BuildHubOverlays(c, p, hub, host)
-		skillEditFocused = hub.SkillEditor.ContentHandle.Focused(c)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
+		BuildHubOverlays(p, hub, host)
 	}, 980, 900)
 
 	tester.Frame()
@@ -308,15 +329,16 @@ func TestSkillsTabBuiltinHiddenCollectionToggleConflictOverrideAndTrash(t *testi
 		t.Fatalf("点击编辑技能按钮失败：%v", err)
 	}
 	tester.Frame()
-	if !hub.SkillEditor.Open || !skillEditFocused {
-		t.Fatalf("打开编辑技能弹窗后文本域应经 FocusBind 获焦：open=%v focused=%v", hub.SkillEditor.Open, skillEditFocused)
+	if !hub.SkillEditor.Open || !hub.SkillEditor.ContentHandle.Focused() {
+		t.Fatalf("打开编辑技能弹窗后文本域应经 FocusBind 获焦：open=%v focused=%v", hub.SkillEditor.Open, hub.SkillEditor.ContentHandle.Focused())
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if !hub.SkillEditor.Open || hub.SkillEditor.FocusField != "dialog" || skillEditFocused {
-		t.Fatalf("编辑弹窗按 Esc 应先退焦而不关窗：open=%v focus=%q focused=%v", hub.SkillEditor.Open, hub.SkillEditor.FocusField, skillEditFocused)
+	if !hub.SkillEditor.Open || hub.SkillEditor.FocusField != "dialog" || hub.SkillEditor.ContentHandle.Focused() {
+		t.Fatalf("编辑弹窗按 Esc 应先退焦而不关窗：open=%v focus=%q focused=%v", hub.SkillEditor.Open, hub.SkillEditor.FocusField, hub.SkillEditor.ContentHandle.Focused())
 	}
 	hub.SkillEditor.Content += "\nextra line\n"
+	SyncHubState(hub)
 	tester.Frame()
 	if err := tester.Click("保存"); err != nil {
 		t.Fatalf("点击保存技能失败：%v", err)
@@ -341,6 +363,7 @@ func TestSkillsTabBuiltinHiddenCollectionToggleConflictOverrideAndTrash(t *testi
 	if !strings.HasSuffix(trashedDir, "clean-code") {
 		t.Fatalf("二次确认后应经 TrashFunc 删除技能目录，got=%q", trashedDir)
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
@@ -385,7 +408,8 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 	var savedDraft *mcp.ServerDraft
 
 	host := HubHost{
-		Reduced: true,
+		Reduced:        true,
+		ConnectorsFunc: func() []stateext.ConnectorItem { return connectors },
 		Magpie: stateext.MagpieSummary{
 			Connected:                true,
 			RootDir:                  "/Users/demo/.plume/magpie",
@@ -424,13 +448,10 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 		},
 	}
 
-	serverNameFocused := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		host.Connectors = connectors
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
-		BuildHubOverlays(c, p, hub, host)
-		serverNameFocused = hub.ServerEditor.NameHandle.Focused(c)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
+		BuildHubOverlays(p, hub, host)
 	}, 980, 860)
 
 	tester.Frame()
@@ -482,18 +503,19 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 		t.Fatalf("点击添加连接器失败：%v", err)
 	}
 	tester.Frame()
-	if !hub.ServerEditor.Open || !serverNameFocused {
+	if !hub.ServerEditor.Open || !hub.ServerEditor.NameHandle.Focused() {
 		t.Fatal("打开添加连接器弹窗后名称输入框应经 FocusBind 获焦")
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if !hub.ServerEditor.Open || hub.ServerEditor.FocusField != "dialog" || serverNameFocused {
-		t.Fatalf("输入框聚焦时按 Esc 应先退回模态壳体而不关窗：open=%v focus=%q focused=%v", hub.ServerEditor.Open, hub.ServerEditor.FocusField, serverNameFocused)
+	if !hub.ServerEditor.Open || hub.ServerEditor.FocusField != "dialog" || hub.ServerEditor.NameHandle.Focused() {
+		t.Fatalf("输入框聚焦时按 Esc 应先退回模态壳体而不关窗：open=%v focus=%q focused=%v", hub.ServerEditor.Open, hub.ServerEditor.FocusField, hub.ServerEditor.NameHandle.Focused())
 	}
 	hub.ServerEditor.Name = "Local SQLite"
 	hub.ServerEditor.Command = "uvx"
 	hub.ServerEditor.ArgsText = "mcp-server-sqlite\n--db\n./test.db"
 	hub.ServerEditor.Pinned = true
+	SyncHubState(hub)
 	tester.Frame()
 	if err := tester.Click("保存"); err != nil {
 		t.Fatalf("点击保存连接器失败：%v", err)
@@ -502,6 +524,7 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 	if savedDraft == nil || savedDraft.Name != "Local SQLite" || !savedDraft.Pinned || len(savedDraft.Args) != 3 {
 		t.Fatalf("保存连接器草稿不符合预期：%+v", savedDraft)
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func TestSkillsGridHidesCardAbsolutePathsAndExpandsDiagnostics(t *testing.T) {
@@ -524,12 +547,11 @@ func TestSkillsGridHidesCardAbsolutePathsAndExpandsDiagnostics(t *testing.T) {
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
 	}, 1180, 760)
 	tester.Frame()
-	// 第二帧消费首帧记录的容器宽度并渲染 3 列网格。
 	tester.Frame()
 
 	// 1. 卡片内绝不再每行重复打印完整 SKILL.md 绝对路径。
@@ -562,6 +584,7 @@ func TestSkillsGridHidesCardAbsolutePathsAndExpandsDiagnostics(t *testing.T) {
 	if _, ok := tester.Find("/u/.agents/skills/broken-link/SKILL.md — 检测到符号链接，已出于安全原因跳过"); !ok {
 		t.Fatalf("展开后应展示精确出错路径与中文原因，texts=%v", tester.Texts())
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func writeSkillMD(t *testing.T, path, name, desc, body string) {
@@ -600,7 +623,7 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 	var inspectedDir string
 	var confirmedApproval LocalUploadApproval
 	var uninstalledIDs []string
-	renderOverlays := true
+	renderOverlays := ui.NewSignal(true)
 	host := HubHost{
 		Reduced: true,
 		PluginSources: []coremarket.ResolvedPluginSource{
@@ -620,12 +643,12 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
-		if renderOverlays {
-			BuildHubOverlays(c, p, hub, host)
-		}
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
+		ui.Show(renderOverlays, func() {
+			BuildHubOverlays(p, hub, host)
+		})
 	}, 1040, 820)
 	tester.Frame()
 	tester.Frame()
@@ -671,12 +694,12 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 	}
 
 	// 验证 LocalUpload 弹窗已迁至顶层 BuildHubOverlays，不再嵌套在 BuildHubPage 滚动树中。
-	renderOverlays = false
+	renderOverlays.Set(false)
 	tester.Frame()
 	if _, ok := tester.Find("审阅并信任本地插件"); ok {
 		t.Fatal("BuildHubPage 不应再直接渲染 LocalUpload 弹窗，应统一由 BuildHubOverlays 顶层渲染")
 	}
-	renderOverlays = true
+	renderOverlays.Set(true)
 	tester.Frame()
 	if _, ok := tester.Find("正在后台校验插件清单并计算 SHA-256 指纹…"); !ok {
 		t.Fatalf("BuildHubOverlays 应展示后台校验中状态，texts=%v", tester.Texts())
@@ -699,6 +722,7 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 		ArtifactSHA256:  wantArtSHA,
 		UIAssetsDigest:  wantUIDigest,
 	})
+	SyncHubState(hub)
 	tester.Frame()
 	if _, ok := tester.Find("api.example.com"); !ok {
 		t.Fatalf("审阅弹窗应展示网络域名白名单，texts=%v", tester.Texts())
@@ -716,6 +740,7 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 		confirmedApproval.DevMode {
 		t.Fatalf("确认信任后应透传完整 LocalUploadApproval 并关闭弹窗：approval=%+v open=%v", confirmedApproval, hub.LocalUpload.Open)
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func makeHubTestPNG(t *testing.T) []byte {
@@ -747,7 +772,7 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 
 	var loadedEntry coremarket.Entry
 	var claimedStewardID string
-	renderOverlays := true
+	renderOverlays := ui.NewSignal(true)
 	host := HubHost{
 		Reduced: true,
 		PluginSources: []coremarket.ResolvedPluginSource{
@@ -789,11 +814,11 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 			loadedEntry = entry
 			hub.Market.Readmes[entry.ID+"@"+entry.Version] = "# 本地插件文档\n\n![本地截图](assets/preview.png)"
 		},
-		BuildPluginInlineSettings: func(pluginID string, c *ui.Context, pal theme.Palette) bool {
+		BuildPluginInlineSettings: func(pluginID string, pal theme.Palette) bool {
 			if pluginID != "vendor.purelocal" {
 				return false
 			}
-			ui.Text(c, "纯本地插件内联配置区").FontSize(theme.FontCaption).TextColor(pal.Ink)
+			ui.Text("纯本地插件内联配置区").Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
 			return true
 		},
 		OnClaimSteward: func(pluginID string) error {
@@ -803,12 +828,12 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 		OnUninstallLocalPlugin: func(string) error { return nil },
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
-		if renderOverlays {
-			BuildHubOverlays(c, p, hub, host)
-		}
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
+		ui.Show(renderOverlays, func() {
+			BuildHubOverlays(p, hub, host)
+		})
 	}, 1040, 900)
 	tester.Frame()
 	tester.Frame()
@@ -846,7 +871,7 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 	if err := tester.Click("开启独占代管"); err != nil {
 		t.Fatalf("点击开启独占代管失败：%v", err)
 	}
-	renderOverlays = false
+	renderOverlays.Set(false)
 	tester.Frame()
 	if hub.StewardConfirmPluginID != "vendor.purelocal" {
 		t.Fatalf("点击开关应挂起 Steward 确认弹窗状态，got=%q", hub.StewardConfirmPluginID)
@@ -854,7 +879,7 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 	if _, ok := tester.Find("授权「Pure Local Helper」独占代管会话？"); ok {
 		t.Fatal("Steward 确认弹窗不应在 BuildHubPage 滚动树内渲染")
 	}
-	renderOverlays = true
+	renderOverlays.Set(true)
 	tester.Frame()
 	if _, ok := tester.Find("授权「Pure Local Helper」独占代管会话？"); !ok {
 		t.Fatalf("BuildHubOverlays 应顶层渲染 Steward 确认弹窗，texts=%v", tester.Texts())
@@ -867,29 +892,22 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 		t.Fatalf("确认后应回调 OnClaimSteward 并关闭弹窗：claimed=%q pending=%q", claimedStewardID, hub.StewardConfirmPluginID)
 	}
 
-	// 4. 有界条件轮询确认本地 README 相对图片经 SafeReadmeImageLoader 解码完成。
-	countText := func(target string) int {
-		n := 0
-		for _, txt := range tester.Texts() {
-			if strings.TrimSpace(txt) == target {
-				n++
-			}
-		}
-		return n
-	}
+	// 4. 有界条件轮询确认本地 README 相对 4×4 PNG 图片经 SafeReadmeImageLoader 解码完成。
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	timeout := time.NewTimer(2 * time.Second)
 	defer timeout.Stop()
 	for {
 		tester.Frame()
-		if countText("本地截图") == 1 {
+		if r, ok := tester.Find("本地截图"); ok && r.W > 0 && r.W <= 8 && r.H > 0 && r.H <= 8 {
 			break
 		}
 		select {
 		case <-timeout.C:
-			t.Fatalf("等待纯本地插件 README 图片加载超时，texts=%v", tester.Texts())
+			r, _ := tester.Find("本地截图")
+			t.Fatalf("等待纯本地插件 README 图片加载超时，rect=%+v texts=%v", r, tester.Texts())
 		case <-ticker.C:
 		}
 	}
+	assertCleanExtSignals(t, tester)
 }

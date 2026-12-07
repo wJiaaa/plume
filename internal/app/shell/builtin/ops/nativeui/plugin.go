@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -140,13 +141,10 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 }
 
 // BuildSettingsBody 在「设置 › 插件 › 原生界面块与下一步建议」展示能力摘要。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil {
-		return
-	}
-	ui.Column(c.Key("nativeui-settings")).FillWidth().Gap(theme.Space6).Children(func() {
-		ui.Text(c, m.RichUiSettingsSummary()).FontSize(theme.FontSmall).LineHeight(1.5).TextColor(pal.InkMuted)
-		ui.Text(c, m.RichUiSettingsLimits()).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(pal.InkFaint)
+func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
+	ui.Column().Key("nativeui-settings").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+		ui.Text(m.RichUiSettingsSummary()).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(pal.InkMuted))
+		ui.Text(m.RichUiSettingsLimits()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(pal.InkFaint))
 	})
 }
 

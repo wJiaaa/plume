@@ -10,10 +10,10 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
@@ -26,6 +26,19 @@ func testMarketPalette() theme.Palette {
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	return p
+}
+
+func assertCleanMarketSignals(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在在反应体内写信号 OwnedWrites=%v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
+	}
 }
 
 func TestResponsiveCardGridGeometryAndTintMark(t *testing.T) {
@@ -55,10 +68,10 @@ func TestResponsiveCardGridGeometryAndTintMark(t *testing.T) {
 	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
 
 	var openedID, installedID string
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			BuildCatalogView(c, p, &hub, stateext.TabSkills, 3, entries, "", "其他", CatalogCallbacks{
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			BuildCatalogView(p, &hub, stateext.TabSkills, 3, entries, "", "其他", CatalogCallbacks{
 				OnOpenDetail: func(e coremarket.Entry) { openedID = e.ID },
 				OnInstall:    func(e coremarket.Entry) { installedID = e.ID },
 			})
@@ -91,6 +104,7 @@ func TestResponsiveCardGridGeometryAndTintMark(t *testing.T) {
 	if openedID != "pack-b" {
 		t.Fatalf("应触发 pack-b 详情回调，got=%q", openedID)
 	}
+	assertCleanMarketSignals(t, tester)
 }
 
 func TestFilterBarAndDetailViewFlow(t *testing.T) {
@@ -113,11 +127,11 @@ func TestFilterBarAndDetailViewFlow(t *testing.T) {
 
 	var triedPrompt string
 	var uninstalled bool
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
-			BuildFilterBar(c, p, &hub, stateext.TabSkills, []string{"效率", "设计", "工程", "文档"}, "已安装", "全部分类", "更多", "其他", 2)
-			BuildDetailView(c, p, &hub, entry, "# 详细介绍\n\n这是 Markdown 正文。", false, "", "其他", DetailCallbacks{
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
+			BuildFilterBar(p, &hub, stateext.TabSkills, []string{"效率", "设计", "工程", "文档"}, "已安装", "全部分类", "更多", "其他", 2)
+			BuildDetailView(p, &hub, entry, "# 详细介绍\n\n这是 Markdown 正文。", false, "", "其他", DetailCallbacks{
 				OnUninstall: func(coremarket.Entry) { uninstalled = true },
 				OnTryPrompt: func(pr string) { triedPrompt = pr },
 			})
@@ -143,6 +157,7 @@ func TestFilterBarAndDetailViewFlow(t *testing.T) {
 	if !uninstalled {
 		t.Fatal("应触发卸载回调")
 	}
+	assertCleanMarketSignals(t, tester)
 }
 
 func TestBuildEntryIconRendersBitmapInsteadOfLetterFallback(t *testing.T) {
@@ -168,10 +183,10 @@ func TestBuildEntryIconRendersBitmapInsteadOfLetterFallback(t *testing.T) {
 		{ID: "chatgpt", Kind: coremarket.KindPlugin, Name: "ChatGPT", Description: "真实图标渲染测试", IconURL: iconURL, Author: "Plume", Category: "工作流"},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			BuildCatalogView(c, p, &hub, stateext.TabPlugins, 2, entries, "", "其他", CatalogCallbacks{})
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			BuildCatalogView(p, &hub, stateext.TabPlugins, 2, entries, "", "其他", CatalogCallbacks{})
 		})
 	}, 960, 420)
 	tester.Frame()
@@ -182,6 +197,7 @@ func TestBuildEntryIconRendersBitmapInsteadOfLetterFallback(t *testing.T) {
 	if _, fallbackLetter := tester.Find("C"); fallbackLetter {
 		t.Fatal("已提供真实 PNG 图标时不应退化显示文字首字母 C")
 	}
+	assertCleanMarketSignals(t, tester)
 }
 
 func TestBuildTintMarkNeverRendersSingleLetterFallback(t *testing.T) {
@@ -200,11 +216,11 @@ func TestBuildTintMarkNeverRendersSingleLetterFallback(t *testing.T) {
 		t.Fatalf("12 个不同领域的本地技能应命中各不相同的官方高清 PNG 图标，got=%d (%v)", len(seenOfficial), seenOfficial)
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Row(c).Gap(8).Padding(12).Children(func() {
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Gap(8), s.Padding(12)).Children(func() {
 			for _, n := range names {
-				BuildEntryIcon(c, p, n, nil, 40, p.RBtn, false)
+				BuildEntryIcon(p, n, nil, 40, p.RBtn, false)
 			}
 		})
 	}, 720, 120)
@@ -215,6 +231,7 @@ func TestBuildTintMarkNeverRendersSingleLetterFallback(t *testing.T) {
 			t.Fatalf("无图兜底严禁渲染单字符文字标记 %q", forbidden)
 		}
 	}
+	assertCleanMarketSignals(t, tester)
 }
 
 func TestCardGridWindowedCullsOffscreenRowsAndSupportsInstantJump(t *testing.T) {
@@ -236,27 +253,48 @@ func TestCardGridWindowedCullsOffscreenRowsAndSupportsInstantJump(t *testing.T) 
 	}
 	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
 
-	renderedCount := 0
-	tester := ui.NewTester(func(c *ui.Context) {
-		renderedCount = 0
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Children(func() {
-			layout.NativeScroll(c, p, "win-grid-test", &hub.HubScroll, layout.NativeScrollOptions{
+	mounted := map[int]bool{}
+	tester := ui.NewTester(func() {
+		sig, _ := AcquireHubSignals(&hub)
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			layout.NativeScroll(p, "win-grid-test", hub.HubScrollState(), layout.NativeScrollOptions{
 				OnScrollElement: func(sc ui.Element) {
-					if sb := sc.LayoutBounds(); sb.H > 0 {
-						hub.Market.ScrollViewH = sb.H
-					}
+					scSize := sc.Size()
+					ui.Watch(scSize.Get, func(sz, _ ui.Size) {
+						if sz.Height > 0 {
+							hub.Market.ScrollViewH = sz.Height
+							sig.ScrollViewH.Set(sz.Height)
+						}
+					})
 				},
 			}, func() {
-				center := ui.Column(c.Key("win-grid-center")).FillWidth().Padding(0, 24, 48, 24)
-				if cb := center.LayoutBounds(); cb.H > 0 {
-					hub.Market.ScrollContentTop = cb.Y
-					hub.Market.ScrollContentReady = true
-				}
+				center := ui.Column().Key("win-grid-center").Style(s.Width(s.Fill), s.Padding(0, 24, 48, 24))
+				cSize := center.Size()
+				ui.Watch(cSize.Get, func(sz, _ ui.Size) {
+					if sz.Height > 0 {
+						y := center.LayoutBounds().Y
+						hub.Market.ScrollContentTop = y
+						hub.Market.ScrollContentReady = true
+						sig.ScrollContentTop.Set(y)
+						sig.ScrollContentReady.Set(true)
+					}
+				})
 				center.Children(func() {
-					BuildCardGridWindowed(c, "win-grid", 3, len(entries), hub.HubScroll.Y, hub.Market.ScrollContentTop, hub.Market.ScrollContentReady, hub.Market.ScrollViewH, func(idx int) {
-						renderedCount++
-						BuildCatalogCard(c, p, entries[idx], hub.Market.Catalog, nil, "", "其他", CatalogCallbacks{})
+					BuildCardGridWindowed(CardGridWindowSpec{
+						Key:            "win-grid",
+						Cols:           3,
+						Count:          len(entries),
+						ScrollState:    hub.HubScrollState(),
+						ViewHeightFunc: sig.ScrollViewH.Get,
+						ContentTopFunc: func() (float32, bool) {
+							return sig.ScrollContentTop.Get(), sig.ScrollContentReady.Get()
+						},
+						Render: func(idx int) {
+							mounted[idx] = true
+							ui.OnCleanup(func() { delete(mounted, idx) })
+							BuildCatalogCard(p, entries[idx], hub.Market.Catalog, nil, "", "其他", CatalogCallbacks{})
+						},
 					})
 				})
 			})
@@ -265,21 +303,23 @@ func TestCardGridWindowedCullsOffscreenRowsAndSupportsInstantJump(t *testing.T) 
 	tester.Frame()
 	tester.Frame()
 
-	if renderedCount >= 54 {
-		t.Fatalf("78 张卡片大网格必须裁剪屏幕外行以保持 120Hz，got rendered=%d", renderedCount)
+	if len(mounted) >= 54 {
+		t.Fatalf("78 张卡片大网格必须裁剪屏幕外行以保持 120Hz，got mounted=%d", len(mounted))
 	}
-	if hub.HubScroll.MaxY < 2000 {
-		t.Fatalf("窗口化裁剪后总滚动高度 MaxY 必须与完整网格保持一致，got=%.1f", hub.HubScroll.MaxY)
+	if maxY := hub.HubScrollState().MaxY(); maxY < 2000 {
+		t.Fatalf("窗口化裁剪后总滚动高度 MaxY 必须与完整网格保持一致，got=%.1f", maxY)
 	}
-	// 模拟拖拽滚动条瞬间跳到底部：当帧立即可见末张卡片，0 帧延迟露白。
-	hub.HubScroll.Y = hub.HubScroll.MaxY
+	// 模拟拖拽滚动条瞬间跳到底部：窗口立即响应并挂载末张卡片。
+	hub.HubScrollState().ScrollTo(0, hub.HubScrollState().MaxY())
+	tester.Frame()
 	tester.Frame()
 	if _, ok := tester.Find("Connector Service 78"); !ok {
-		t.Fatal("滚动条瞬间跳到底部后首帧应立即可见末张卡片 Connector Service 78")
+		t.Fatal("滚动条瞬间跳到底部后应立即可见末张卡片 Connector Service 78")
 	}
-	if renderedCount >= 54 {
-		t.Fatalf("跳到底部后仍应仅构建底部可见窗口卡片，got rendered=%d", renderedCount)
+	if len(mounted) >= 54 {
+		t.Fatalf("跳到底部后仍应仅构建底部可见窗口卡片，got mounted=%d", len(mounted))
 	}
+	assertCleanMarketSignals(t, tester)
 }
 
 func TestCardGridWindowedScrollbarDragAndClampNeverBlank(t *testing.T) {
@@ -299,27 +339,40 @@ func TestCardGridWindowedScrollbarDragAndClampNeverBlank(t *testing.T) {
 			Category:    "工作流",
 		}
 	}
-	curEntries := allEntries
+	entriesSig := ui.NewSignalFunc(allEntries, func(_, _ []coremarket.Entry) bool { return false })
 	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: allEntries, Loaded: true}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Children(func() {
-			layout.NativeScroll(c, p, "win-drag-test", &hub.HubScroll, layout.NativeScrollOptions{
+	tester := ui.NewTester(func() {
+		sig, _ := AcquireHubSignals(&hub)
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			layout.NativeScroll(p, "win-drag-test", hub.HubScrollState(), layout.NativeScrollOptions{
 				OnScrollElement: func(sc ui.Element) {
-					if sb := sc.LayoutBounds(); sb.H > 0 {
-						hub.Market.ScrollViewH = sb.H
-					}
+					scSize := sc.Size()
+					ui.Watch(scSize.Get, func(sz, _ ui.Size) {
+						if sz.Height > 0 {
+							hub.Market.ScrollViewH = sz.Height
+							sig.ScrollViewH.Set(sz.Height)
+						}
+					})
 				},
 			}, func() {
-				center := ui.Column(c.Key("win-drag-center")).FillWidth().Padding(0, 24, 48, 24)
-				if cb := center.LayoutBounds(); cb.H > 0 {
-					hub.Market.ScrollContentTop = cb.Y
-					hub.Market.ScrollContentReady = true
-				}
+				center := ui.Column().Key("win-drag-center").Style(s.Width(s.Fill), s.Padding(0, 24, 48, 24))
+				cSize := center.Size()
+				ui.Watch(cSize.Get, func(sz, _ ui.Size) {
+					if sz.Height > 0 {
+						y := center.LayoutBounds().Y
+						hub.Market.ScrollContentTop = y
+						hub.Market.ScrollContentReady = true
+						sig.ScrollContentTop.Set(y)
+						sig.ScrollContentReady.Set(true)
+					}
+				})
 				center.Children(func() {
-					ui.Box(c).FillWidth().Height(120) // 模拟页头 + 筛选条占位
-					BuildCatalogView(c, p, &hub, stateext.TabConnectors, 3, curEntries, "", "其他", CatalogCallbacks{})
+					ui.Box().Style(s.Width(s.Fill), s.Height(120))
+					BuildCatalogView(p, &hub, stateext.TabConnectors, 3, nil, "", "其他", CatalogCallbacks{
+						EntriesFunc: entriesSig.Get,
+					})
 				})
 			})
 		})
@@ -338,38 +391,41 @@ func TestCardGridWindowedScrollbarDragAndClampNeverBlank(t *testing.T) {
 	}
 
 	// 1. 真实唤醒并向下、再向上大幅拖动右侧 Overlay 滚动条滑块，断言每一帧视口内均零白屏。
-	tester.Move(1155, 60)
+	tester.MoveTo(ui.Point{X: 1155, Y: 60})
 	tester.Frame()
 	tester.Advance(64 * time.Millisecond)
-	tester.Press(1155, 60)
-	tester.Move(1155, 520)
+	tester.Press(ui.Point{X: 1155, Y: 60}, 0)
+	tester.MoveTo(ui.Point{X: 1155, Y: 520})
 	tester.Frame()
-	if n := countVisible(curEntries); n < 6 {
-		t.Fatalf("大幅向下拖拽滚动条当帧发生白屏：visible=%d at Y=%.1f", n, hub.HubScroll.Y)
+	if n := countVisible(allEntries); n < 6 {
+		t.Fatalf("大幅向下拖拽滚动条当帧发生白屏：visible=%d at Y=%.1f", n, hub.HubScrollState().Y())
 	}
-	tester.Move(1155, 80)
+	tester.MoveTo(ui.Point{X: 1155, Y: 80})
 	tester.Frame()
-	if n := countVisible(curEntries); n < 6 {
-		t.Fatalf("大幅向上回拖滚动条当帧发生白屏：visible=%d at Y=%.1f", n, hub.HubScroll.Y)
+	if n := countVisible(allEntries); n < 6 {
+		t.Fatalf("大幅向上回拖滚动条当帧发生白屏：visible=%d at Y=%.1f", n, hub.HubScrollState().Y())
 	}
-	tester.Move(1155, 420)
+	tester.MoveTo(ui.Point{X: 1155, Y: 420})
 	tester.Frame()
-	tester.Release(1155, 420)
+	tester.Release(ui.Point{X: 1155, Y: 420})
 	tester.Frame()
-	if hub.HubScroll.Y < 400 {
-		t.Fatalf("拖拽右侧 Overlay 滚动条滑块应明显向下滚动，got Y=%.1f", hub.HubScroll.Y)
+	if y := hub.HubScrollState().Y(); y < 400 {
+		t.Fatalf("拖拽右侧 Overlay 滚动条滑块应明显向下滚动，got Y=%.1f", y)
 	}
-	if n := countVisible(curEntries); n < 6 {
-		t.Fatalf("拖拽滚动条松手后视口内必须可见至少 6 张卡片（零白屏），got visible=%d at Y=%.1f", n, hub.HubScroll.Y)
+	if n := countVisible(allEntries); n < 6 {
+		t.Fatalf("拖拽滚动条松手后视口内必须可见至少 6 张卡片（零白屏），got visible=%d at Y=%.1f", n, hub.HubScrollState().Y())
 	}
 
 	// 2. 位于高偏移处突然切换为较短筛选结果（24 张卡片触发 MaxY clamp）：首帧与次帧均绝不白屏。
-	curEntries = allEntries[:24]
+	shortList := allEntries[:24]
+	entriesSig.Set(shortList)
 	tester.Frame()
 	tester.Frame()
-	if n := countVisible(curEntries); n < 6 {
-		t.Fatalf("筛选收缩触发滚动偏移 clamp 后视口必须仍正常渲染卡片（零白屏），got visible=%d at Y=%.1f MaxY=%.1f", n, hub.HubScroll.Y, hub.HubScroll.MaxY)
+	if n := countVisible(shortList); n < 6 {
+		t.Fatalf("筛选收缩触发滚动偏移 clamp 后视口必须仍正常渲染卡片（零白屏），got visible=%d at Y=%.1f MaxY=%.1f",
+			n, hub.HubScrollState().Y(), hub.HubScrollState().MaxY())
 	}
+	assertCleanMarketSignals(t, tester)
 }
 
 func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
@@ -386,11 +442,11 @@ func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
 	}
 
 	shelves := []string{"云与运维", "媒体", "工作流", "开发", "思考", "数据", "安全"}
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Padding(0, 24).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(1040).Children(func() {
-				BuildKindHeader(c, p, &hub, KindHeaderSpec{
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 24)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040)).Children(func() {
+				BuildKindHeader(p, &hub, KindHeaderSpec{
 					TabPluginsLabel:    "插件",
 					TabSkillsLabel:     "技能",
 					TabConnectorsLabel: "连接器",
@@ -402,7 +458,7 @@ func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
 					RefreshLabel:       "刷新",
 					OnRefresh:          func() {},
 				})
-				BuildFilterBar(c, p, &hub, stateext.TabSkills, shelves, "已安装", "全部分类", "更多", "其他", 5)
+				BuildFilterBar(p, &hub, stateext.TabSkills, shelves, "已安装", "全部分类", "更多", "其他", 5)
 			})
 		})
 	}, 1088, 220)
@@ -436,6 +492,7 @@ func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
 	if moreChip.X+moreChip.W > 1064 {
 		t.Fatalf("1040px 容器内 5 个内联货架 + 更多芯片不应溢出右边界：right=%.1f", moreChip.X+moreChip.W)
 	}
+	assertCleanMarketSignals(t, tester)
 }
 
 func makeTestPNGBytes(t *testing.T) []byte {
@@ -475,9 +532,9 @@ func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 
 	var gotApproval LocalUploadApproval
 	var confirmCalls int
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildLocalUploadReviewDialog(c, p, &hub, func(approval LocalUploadApproval) error {
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildLocalUploadReviewDialog(p, &hub, func(approval LocalUploadApproval) error {
 			confirmCalls++
 			gotApproval = approval
 			return nil
@@ -513,6 +570,7 @@ func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 		UIAssetsDigest:  wantUIDigest,
 	}
 	hub.OpenLocalUploadReview(preview)
+	SyncHubState(&hub)
 	tester.Frame()
 
 	for _, want := range []string{
@@ -549,6 +607,7 @@ func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 	if !hub.LocalUpload.Open || hub.LocalUpload.Error == "" || hub.LocalUpload.Preview.ID != "" {
 		t.Fatalf("缺少 manifest.json 的目录应在弹窗内展示错误：%+v", hub.LocalUpload)
 	}
+	assertCleanMarketSignals(t, tester)
 }
 
 func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
@@ -592,41 +651,41 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 		Loaded:    true,
 	}
 
-	activeSteward := ""
+	activeSteward := ui.NewSignal("")
 	claimedID := ""
 	stoppedCount := 0
 	openedSettingsID := ""
-	renderStewardOverlay := true
+	renderStewardOverlay := ui.NewSignal(true)
 	claimSteward := func(id string) error {
 		claimedID = id
-		activeSteward = id
+		activeSteward.Set(id)
 		return nil
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Padding(16).Children(func() {
-			BuildDetailView(c, p, &hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
-				PluginDir:             pluginDir,
-				Runtime:               coremarket.RuntimeNode,
-				ObserveScope:          "all",
-				ManageScope:           "sessions",
-				StewardActivePluginID: activeSteward,
-				HasSettings:           true,
-				OnClaimSteward:        claimSteward,
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			BuildDetailView(p, &hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
+				PluginDir:         pluginDir,
+				Runtime:           coremarket.RuntimeNode,
+				ObserveScope:      "all",
+				ManageScope:       "sessions",
+				StewardActiveFunc: activeSteward.Get,
+				HasSettings:       true,
+				OnClaimSteward:    claimSteward,
 				OnStopSteward: func() {
 					stoppedCount++
-					activeSteward = ""
+					activeSteward.Set("")
 				},
 				OnOpenPluginSettings: func(id string) { openedSettingsID = id },
-				BuildInlineSettings: func(ctx *ui.Context, pal theme.Palette) bool {
-					ui.Text(ctx, "内联插件配置表单内容").FontSize(theme.FontCaption).TextColor(pal.Ink)
+				BuildInlineSettings: func(pal theme.Palette) bool {
+					ui.Text("内联插件配置表单内容").Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink))
 					return true
 				},
 			})
 		})
-		if renderStewardOverlay {
-			BuildStewardConfirmDialog(c, p, &hub, claimSteward)
-		}
+		ui.Show(renderStewardOverlay, func() {
+			BuildStewardConfirmDialog(p, &hub, claimSteward)
+		})
 	}, 960, 960)
 	tester.Frame()
 
@@ -655,7 +714,7 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 	if err := tester.Click("开启独占代管"); err != nil {
 		t.Fatalf("点击开启独占代管开关失败：%v", err)
 	}
-	renderStewardOverlay = false
+	renderStewardOverlay.Set(false)
 	tester.Frame()
 	if claimedID != "" {
 		t.Fatalf("未经二次确认前绝不能直接调用 ClaimSteward，got=%q", claimedID)
@@ -663,7 +722,7 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 	if _, ok := tester.Find("授权「Steward Agent」独占代管会话？"); ok {
 		t.Fatal("BuildDetailView 不应在滚动树内直接渲染 Steward 确认弹窗")
 	}
-	renderStewardOverlay = true
+	renderStewardOverlay.Set(true)
 	tester.Frame()
 	if _, ok := tester.Find("授权「Steward Agent」独占代管会话？"); !ok {
 		t.Fatalf("顶层 Overlay 应弹出 Steward 二次确认弹窗，texts=%v", tester.Texts())
@@ -672,8 +731,8 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 		t.Fatalf("点击确认开启代管失败：%v", err)
 	}
 	tester.Frame()
-	if claimedID != "vendor.steward" || activeSteward != "vendor.steward" {
-		t.Fatalf("二次确认后应调用 ClaimSteward：claimed=%q active=%q", claimedID, activeSteward)
+	if claimedID != "vendor.steward" || activeSteward.Get() != "vendor.steward" {
+		t.Fatalf("二次确认后应调用 ClaimSteward：claimed=%q active=%q", claimedID, activeSteward.Get())
 	}
 	if _, ok := tester.Find("当前代管中"); !ok {
 		t.Fatalf("代管激活后应展示当前代管中状态，texts=%v", tester.Texts())
@@ -684,44 +743,40 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 		t.Fatalf("点击停止独占代管开关失败：%v", err)
 	}
 	tester.Frame()
-	if stoppedCount != 1 || activeSteward != "" {
-		t.Fatalf("关闭开关应触发 StopSteward：stopped=%d active=%q", stoppedCount, activeSteward)
+	if stoppedCount != 1 || activeSteward.Get() != "" {
+		t.Fatalf("关闭开关应触发 StopSteward：stopped=%d active=%q", stoppedCount, activeSteward.Get())
 	}
 
-	// 有界条件轮询等待本地相对路径图片异步解码完成：
-	// markdown 占位框同时输出 RoleImage Label 与占位 Text（计数=2），解码成功后替换为真实 ui.Image 节点（仅含 1 条 Alt Label）。
-	countText := func(target string) int {
-		n := 0
-		for _, txt := range tester.Texts() {
-			if strings.TrimSpace(txt) == target {
-				n++
-			}
-		}
-		return n
-	}
+	// 有界条件轮询等待本地相对路径 4×4 PNG 异步解码完成：
+	// 未完成前 markdown 渲染带文字与内边距的占位盒（宽 > 20px、高 > 16px），解码成功后替换为真实 4×4 图像节点。
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	timeout := time.NewTimer(2 * time.Second)
 	defer timeout.Stop()
+	var shotRect ui.Rect
 	loaded := false
 	for !loaded {
 		tester.Frame()
-		if countText("合法截图") == 1 {
+		if r, ok := tester.Find("合法截图"); ok && r.W > 0 && r.W <= 8 && r.H > 0 && r.H <= 8 {
+			shotRect = r
 			loaded = true
 			break
 		}
 		select {
 		case <-timeout.C:
-			t.Fatalf("等待本地 README 相对图片解码超时，texts=%v", tester.Texts())
+			r, _ := tester.Find("合法截图")
+			t.Fatalf("等待本地 README 相对图片解码超时，rect=%+v texts=%v", r, tester.Texts())
 		case <-ticker.C:
 		}
 	}
-	if _, ok := tester.Find("合法截图"); !ok {
-		t.Fatal("已加载的本地相对图片应渲染为带 Alt Label 的图像节点")
+	if shotRect.W <= 0 || shotRect.H <= 0 {
+		t.Fatalf("已加载的本地相对图片应具有有效图像尺寸，got=%+v", shotRect)
 	}
-	if got := countText("越界图"); got < 2 {
-		t.Fatalf("越界相对图片 ../outside.png 必须被拦截并停留在占位状态（Label+占位Text），got=%d texts=%v", got, tester.Texts())
+	badRect, ok := tester.Find("越界图")
+	if !ok || badRect.W <= 20 || badRect.H <= 16 {
+		t.Fatalf("越界相对图片 ../outside.png 必须被拦截并停留在占位文字盒（而非 4×4 真实图像），ok=%v rect=%+v", ok, badRect)
 	}
+	assertCleanMarketSignals(t, tester)
 }
 
 func TestPluginSourceCardOnOpenDetailAndUninstallCallbacks(t *testing.T) {
@@ -736,11 +791,11 @@ func TestPluginSourceCardOnOpenDetailAndUninstallCallbacks(t *testing.T) {
 		{ID: "vendor.devtwo", Origin: coremarket.OriginEnvPath, Dir: "/tmp/dev/vendor.devtwo"},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 			for _, src := range sources {
-				BuildPluginSourceCard(c, p, &hub, src, PluginSourceCardCallbacks{
+				BuildPluginSourceCard(p, &hub, src, PluginSourceCardCallbacks{
 					OnOpenDetail: func(id string) { openedIDs = append(openedIDs, id) },
 					OnUninstallLocal: func(id string) error {
 						uninstalledIDs = append(uninstalledIDs, id)
@@ -767,4 +822,5 @@ func TestPluginSourceCardOnOpenDetailAndUninstallCallbacks(t *testing.T) {
 	if len(uninstalledIDs) != 1 || uninstalledIDs[0] != "vendor.localone" {
 		t.Fatalf("来源卡片卸载回调不符合预期：%v", uninstalledIDs)
 	}
+	assertCleanMarketSignals(t, tester)
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
@@ -34,9 +35,9 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 		Original:   "initial content",
 		FocusField: "content",
 	}
-	skillTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHubOverlays(c, p, hub, HubHost{Reduced: true})
+	skillTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubOverlays(p, hub, HubHost{Reduced: true})
 	}, 960, 760)
 	skillTester.Frame()
 	if !hub.SkillEditor.Open || hub.SkillEditor.FocusField != "content" {
@@ -44,50 +45,54 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 	}
 	// Saving=true 时点击暗幕不得关闭。
 	hub.SkillEditor.Saving = true
+	SyncHubState(hub)
 	skillTester.Frame()
-	skillTester.Press(8, 8)
+	skillTester.Press(ui.Point{X: 8, Y: 8}, 0)
 	skillTester.Frame()
-	skillTester.Release(8, 8)
+	skillTester.Release(ui.Point{X: 8, Y: 8})
 	skillTester.Frame()
 	if !hub.SkillEditor.Open {
 		t.Fatal("Saving=true 时点击暗幕不应关闭技能编辑弹窗")
 	}
 	// Saving=false 且输入框聚焦时点击暗幕必须关闭。
 	hub.SkillEditor.Saving = false
+	SyncHubState(hub)
 	skillTester.Frame()
-	skillTester.Press(8, 8)
+	skillTester.Press(ui.Point{X: 8, Y: 8}, 0)
 	skillTester.Frame()
-	skillTester.Release(8, 8)
+	skillTester.Release(ui.Point{X: 8, Y: 8})
 	skillTester.Frame()
 	if hub.SkillEditor.Open {
 		t.Fatal("输入框聚焦但未保存中时，点击暗幕应立即关闭技能编辑弹窗")
 	}
+	assertCleanExtSignals(t, skillTester)
 
 	// 2. MCP 连接器编辑弹窗：名称框获焦时点击暗幕直接关闭。
 	hub.ServerEditor.OpenNew("user")
-	srvTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHubOverlays(c, p, hub, HubHost{Reduced: true})
+	srvTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubOverlays(p, hub, HubHost{Reduced: true})
 	}, 960, 760)
 	srvTester.Frame()
 	if !hub.ServerEditor.Open || hub.ServerEditor.FocusField != "name" {
 		t.Fatalf("连接器编辑弹窗打开后名称输入框应获焦：open=%v focus=%q", hub.ServerEditor.Open, hub.ServerEditor.FocusField)
 	}
-	srvTester.Press(8, 8)
+	srvTester.Press(ui.Point{X: 8, Y: 8}, 0)
 	srvTester.Frame()
-	srvTester.Release(8, 8)
+	srvTester.Release(ui.Point{X: 8, Y: 8})
 	srvTester.Frame()
 	if hub.ServerEditor.Open {
 		t.Fatal("连接器编辑弹窗输入框聚焦时点击暗幕应立即关闭")
 	}
+	assertCleanExtSignals(t, srvTester)
 
 	// 3. 钩子运行记录弹窗：搜索框获焦时按 Esc 先退焦不关窗，聚焦态点击暗幕直接关闭。
 	runs := &stateext.HookRunsModalState{}
 	runs.Show("s1")
 	runs.FocusField = "search"
-	runsTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHookRunsModal(c, p, runs, HookRunsHost{})
+	runsTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHookRunsModal(p, runs, HookRunsHost{})
 	}, 960, 760)
 	runsTester.Frame()
 	runsTester.Key(0, ui.KeyEscape)
@@ -96,14 +101,16 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 		t.Fatalf("搜索框聚焦按 Esc 应先退焦不关窗：open=%v focus=%q", runs.Open, runs.FocusField)
 	}
 	runs.FocusField = "search"
+	SyncHookRunsState(runs)
 	runsTester.Frame()
-	runsTester.Press(8, 8)
+	runsTester.Press(ui.Point{X: 8, Y: 8}, 0)
 	runsTester.Frame()
-	runsTester.Release(8, 8)
+	runsTester.Release(ui.Point{X: 8, Y: 8})
 	runsTester.Frame()
 	if runs.Open {
 		t.Fatal("运行记录弹窗搜索框聚焦时点击暗幕应立即关闭")
 	}
+	assertCleanExtSignals(t, runsTester)
 }
 
 func TestElicitationCardSessionIsolationAndFIFOAdvance(t *testing.T) {
@@ -136,14 +143,14 @@ func TestElicitationCardSessionIsolationAndFIFOAdvance(t *testing.T) {
 		return nil
 	})
 
-	currentSID := "s2"
+	currentSID := ui.NewSignal("s2")
 	switchedTo := ""
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildElicitationCard(c, p, st, ElicitationHost{
-			Reduced:          true,
-			CurrentSessionID: currentSID,
-			OnSwitchSession:  func(sid string) { switchedTo = sid },
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildElicitationCard(p, st, ElicitationHost{
+			Reduced:              true,
+			CurrentSessionIDFunc: currentSID.Get,
+			OnSwitchSession:      func(sid string) { switchedTo = sid },
 		})
 	}, 640, 680)
 
@@ -163,7 +170,7 @@ func TestElicitationCardSessionIsolationAndFIFOAdvance(t *testing.T) {
 	}
 
 	// 2. 切回会话 s1：展示 Alpha MCP 表单卡与 +1 排队；点击拒绝后自动出队激活 Beta MCP。
-	currentSID = "s1"
+	currentSID.Set("s1")
 	tester.Frame()
 	if _, ok := tester.Find("Alpha MCP 请求补充信息"); !ok {
 		t.Fatalf("匹配会话应渲染 Alpha MCP 表单卡，texts=%v", tester.Texts())
@@ -184,6 +191,7 @@ func TestElicitationCardSessionIsolationAndFIFOAdvance(t *testing.T) {
 	if len(answered) != 1 || answered[0] != "s1:decline" {
 		t.Fatalf("首条决议回调异常：%v", answered)
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func TestElicitationCardWelcomePageIsolatesBackgroundSession(t *testing.T) {
@@ -199,15 +207,15 @@ func TestElicitationCardWelcomePageIsolatesBackgroundSession(t *testing.T) {
 		},
 	}, func(mcp.ElicitAnswer) error { return nil })
 
-	currentSID := ""
+	currentSID := ui.NewSignal("")
 	switchedTo := ""
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildElicitationCard(c, p, st, ElicitationHost{
-			Reduced:          true,
-			FilterBySession:  true,
-			CurrentSessionID: currentSID,
-			OnSwitchSession:  func(sid string) { switchedTo = sid },
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildElicitationCard(p, st, ElicitationHost{
+			Reduced:              true,
+			FilterBySession:      true,
+			CurrentSessionIDFunc: currentSID.Get,
+			OnSwitchSession:      func(sid string) { switchedTo = sid },
 		})
 	}, 640, 680)
 
@@ -230,7 +238,7 @@ func TestElicitationCardWelcomePageIsolatesBackgroundSession(t *testing.T) {
 	}
 
 	// 2. 切回源会话 s1 后恢复渲染完整表单卡。
-	currentSID = "s1"
+	currentSID.Set("s1")
 	tester.Frame()
 	if _, ok := tester.Find("SecretMCP 请求补充信息"); !ok {
 		t.Fatalf("切回源会话 s1 后应渲染完整表单卡，texts=%v", tester.Texts())
@@ -238,6 +246,7 @@ func TestElicitationCardWelcomePageIsolatesBackgroundSession(t *testing.T) {
 	if _, ok := tester.Find("提交"); !ok {
 		t.Fatalf("切回源会话 s1 后应显示提交按钮，texts=%v", tester.Texts())
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.T) {
@@ -285,9 +294,9 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 		OnOAuthLogin:      func(string) error { oauthCalled = true; return nil },
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHubPage(c, p, hub, host)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(p, hub, host)
 	}, 960, 820)
 	tester.Frame()
 
@@ -319,6 +328,7 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 	if !allowCalled || !reconnectCalled || !oauthCalled || toggleErrCalls != 0 {
 		t.Fatalf("只读托管连接器回调状态异常：allow=%v reconnect=%v oauth=%v errCalls=%d", allowCalled, reconnectCalled, oauthCalled, toggleErrCalls)
 	}
+	assertCleanExtSignals(t, tester)
 }
 
 func TestMemoryPreviewModalCapsLargeFilesAndHookRunsFiltersSession(t *testing.T) {
@@ -338,9 +348,9 @@ func TestMemoryPreviewModalCapsLargeFilesAndHookRunsFiltersSession(t *testing.T)
 	memState := &stateext.MemoryPreviewState{}
 	memState.Show(memory.MemoryFileRef{Kind: "summary", Path: "/repo/MEMORY.md", Chars: len(fullContent)}, "大记忆文件", fullContent)
 	var copied string
-	memTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildMemoryFileModal(c, p, memState, MemoryModalHost{
+	memTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildMemoryFileModal(p, memState, MemoryModalHost{
 			OnCopyText: func(text string) { copied = text },
 		})
 	}, 860, 720)
@@ -368,13 +378,14 @@ func TestMemoryPreviewModalCapsLargeFilesAndHookRunsFiltersSession(t *testing.T)
 	if copied != fullContent {
 		t.Fatal("点击复制应仍复制完整记忆正文")
 	}
+	assertCleanExtSignals(t, memTester)
 
 	// 2. HookRunsModal 按会话精确隔离，混入其他会话记录不串显也不计入总数。
 	runsState := &stateext.HookRunsModalState{}
 	runsState.Show("s1")
-	runsTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildHookRunsModal(c, p, runsState, HookRunsHost{
+	runsTester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHookRunsModal(p, runsState, HookRunsHost{
 			Records: []hooks.RunRecord{
 				{ID: "hk-s1", SessionID: "s1", Event: hooks.EventPreToolUse, Command: "cmd-s1", Status: hooks.RunStatusOK},
 				{ID: "hk-s2", SessionID: "s2", Event: hooks.EventPreToolUse, Command: "cmd-s2", Status: hooks.RunStatusBlocked},
@@ -388,4 +399,5 @@ func TestMemoryPreviewModalCapsLargeFilesAndHookRunsFiltersSession(t *testing.T)
 	if _, ok := runsTester.Find("cmd-s2"); ok {
 		t.Fatal("其他会话 s2 的钩子运行记录绝不应串显")
 	}
+	assertCleanExtSignals(t, runsTester)
 }
