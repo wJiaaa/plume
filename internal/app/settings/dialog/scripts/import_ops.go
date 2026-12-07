@@ -57,6 +57,7 @@ func SaveEditorScript(st *statediag.ScriptsSettingsState, host Host, lbl Labels)
 	built, errMsg := st.Editor.BuildScript(lbl.NameRequired, lbl.CommandRequired)
 	if errMsg != "" {
 		st.Editor.Error = errMsg
+		Notify(st)
 		return nil
 	}
 
@@ -90,10 +91,12 @@ func SaveEditorScript(st *statediag.ScriptsSettingsState, host Host, lbl Labels)
 
 	if err := persistScopeScripts(host, proj, updated, preferWT); err != nil {
 		st.Editor.Error = err.Error()
+		Notify(st)
 		return err
 	}
 	st.Editor.Close()
 	st.ActionError = ""
+	Notify(st)
 	return nil
 }
 
@@ -110,11 +113,13 @@ func DeleteScopeScript(st *statediag.ScriptsSettingsState, host Host, scriptID s
 	if err := persistScopeScripts(host, proj, next, ""); err != nil {
 		if st != nil {
 			st.ActionError = err.Error()
+			Notify(st)
 		}
 		return err
 	}
 	if st != nil {
 		st.ActionError = ""
+		Notify(st)
 	}
 	return nil
 }
@@ -132,11 +137,13 @@ func MoveScopeScript(st *statediag.ScriptsSettingsState, host Host, index, delta
 	if err := persistScopeScripts(host, proj, next, ""); err != nil {
 		if st != nil {
 			st.ActionError = err.Error()
+			Notify(st)
 		}
 		return err
 	}
 	if st != nil {
 		st.ActionError = ""
+		Notify(st)
 	}
 	return nil
 }
@@ -150,6 +157,7 @@ func ResetProjectScope(st *statediag.ScriptsSettingsState, host Host) error {
 	if err := host.Store.ResetProject(proj.ID); err != nil {
 		if st != nil {
 			st.ActionError = err.Error()
+			Notify(st)
 		}
 		return err
 	}
@@ -159,6 +167,7 @@ func ResetProjectScope(st *statediag.ScriptsSettingsState, host Host) error {
 	if st != nil {
 		st.ActionError = ""
 		st.ConfirmReset = false
+		Notify(st)
 	}
 	return nil
 }
@@ -190,10 +199,12 @@ func ImportFromRepoScripts(st *statediag.ScriptsSettingsState, host Host, lbl La
 		if st.Import.Error == "" {
 			st.Import.Error = lbl.RepoInvalidTitle
 		}
+		Notify(st)
 		return 0, 0, nil
 	case corescripts.RepoScriptsMissing:
 		st.Import.LastNotice = lbl.RepoMissingNotice
 		st.Import.LastNoticeAt = now
+		Notify(st)
 		return 0, 0, nil
 	}
 
@@ -205,6 +216,7 @@ func ImportFromRepoScripts(st *statediag.ScriptsSettingsState, host Host, lbl La
 		st.Import.LastSkippedCount = skipped
 		st.Import.LastNotice = lbl.ImportAllDuplicate
 		st.Import.LastNoticeAt = now
+		Notify(st)
 		return 0, skipped, nil
 	}
 
@@ -222,6 +234,7 @@ func ImportFromRepoScripts(st *statediag.ScriptsSettingsState, host Host, lbl La
 	}
 	if err := persistScopeScripts(host, proj, merged, ""); err != nil {
 		st.Import.Error = err.Error()
+		Notify(st)
 		return 0, skipped, err
 	}
 
@@ -229,6 +242,7 @@ func ImportFromRepoScripts(st *statediag.ScriptsSettingsState, host Host, lbl La
 	st.Import.LastSkippedCount = skipped
 	st.Import.LastNotice = lbl.ImportedSummary(actuallyImported, skipped)
 	st.Import.LastNoticeAt = now
+	Notify(st)
 	return actuallyImported, skipped, nil
 }
 
@@ -246,16 +260,19 @@ func ImportSingleRepoCandidate(st *statediag.ScriptsSettingsState, host Host, ca
 	if len(filtered) == 0 {
 		st.Import.LastNotice = lbl.ImportAllDuplicate
 		st.Import.LastNoticeAt = now
+		Notify(st)
 		return false, nil
 	}
 	merged := append(append([]corescripts.ProjectScript(nil), existing...), filtered[0])
 	if err := persistScopeScripts(host, proj, merged, ""); err != nil {
 		st.ActionError = err.Error()
+		Notify(st)
 		return false, err
 	}
 	st.Import.LastImportedCount = 1
 	st.Import.LastSkippedCount = 0
 	st.Import.LastNotice = lbl.ImportedSummary(1, 0)
 	st.Import.LastNoticeAt = now
+	Notify(st)
 	return true, nil
 }

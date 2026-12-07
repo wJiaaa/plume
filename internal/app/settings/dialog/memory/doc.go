@@ -319,14 +319,15 @@ type Host struct {
 
 // CommandDiagnosticsHost 注入命令增强只读诊断片段所需的数据源、缓存 TTL 与可选目录打开回调。
 type CommandDiagnosticsHost struct {
-	Manager      *skills.CommandManager
-	Result       *skills.CommandLoadResult
-	AppDataDir   string
-	WorkspaceDir string
-	ClaudeHome   string
-	CacheTTL     time.Duration
-	Labels       Labels
-	Icons        Icons
-	OnOpenDir    func(dir string)
-	OnScan       func()
+	Manager          *skills.CommandManager
+	Result           *skills.CommandLoadResult
+	AppDataDir       string
+	WorkspaceDir     string
+	WorkspaceDirFunc func() string // 可选响应式工作区路径读取器，非空时优先于 WorkspaceDir 并监听切换重扫
+	ClaudeHome       string
+	CacheTTL         time.Duration
+	Labels           Labels
+	Icons            Icons
+	OnOpenDir        func(dir string)
+	OnScan           func()
 }

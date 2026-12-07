@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	corehooks "plume/internal/core/agent/runtime/hooks"
@@ -60,10 +61,11 @@ func TestHooksPageProjectPendingTrustApproveRejectAndRecords(t *testing.T) {
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildPage(c, p, st, host)
-		BuildOverlays(c, p, st, host)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildPage(p, st, host)
+		BuildOverlays(p, st, host)
 	}, 900, 960)
 
 	tester.Frame()
@@ -117,6 +119,7 @@ func TestHooksPageProjectPendingTrustApproveRejectAndRecords(t *testing.T) {
 	if _, ok := tester.Find("已拒绝"); !ok {
 		t.Fatalf("拒绝后应显示「已拒绝」徽标，texts=%v", tester.Texts())
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestHooksEditorProjectAutoTrustFocusBindAndDeleteConfirm(t *testing.T) {
@@ -140,27 +143,30 @@ func TestHooksEditorProjectAutoTrustFocusBindAndDeleteConfirm(t *testing.T) {
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	cmdFocused := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildPage(c, p, st, host)
-		BuildOverlays(c, p, st, host)
-		cmdFocused = st.Editor.CommandHandle.Focused(c)
+	cmdFocused := func() bool {
+		return st.Editor.CommandHandle.Valid() && ui.Untrack(st.Editor.CommandHandle.Focused)
+	}
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildPage(p, st, host)
+		BuildOverlays(p, st, host)
 	}, 900, 960)
 
 	tester.Frame()
 
 	// 1. 打开新建钩子弹窗 -> 命令输入框经 FocusBind 自动获焦 -> 按 Esc 先退出输入框焦点而不关窗。
 	st.Editor.OpenCreate(corehooks.EventPostToolUse)
+	st.Notify()
 	tester.Frame()
-	if !cmdFocused {
+	if !cmdFocused() {
 		t.Fatal("打开新建钩子弹窗后命令输入框应经 FocusBind 自动聚焦")
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if !st.Editor.Open || st.Editor.FocusField != "dialog" || cmdFocused {
+	if !st.Editor.Open || st.Editor.FocusField != "dialog" || cmdFocused() {
 		t.Fatalf("输入框聚焦时按 Esc 应真失焦且保留弹窗：open=%v focus=%q cmdFocused=%v",
-			st.Editor.Open, st.Editor.FocusField, cmdFocused)
+			st.Editor.Open, st.Editor.FocusField, cmdFocused())
 	}
 
 	// 2. 填写进程模式钩子并点击保存 -> 断言落盘 .plume/config.json 且自动信任！
@@ -171,6 +177,7 @@ func TestHooksEditorProjectAutoTrustFocusBindAndDeleteConfirm(t *testing.T) {
 	st.Editor.ArgsText = `-s -w "internal/app"`
 	st.Editor.TimeoutText = "45"
 	st.Editor.Async = false
+	st.Notify()
 	tester.Frame()
 
 	if err := tester.Click("保存"); err != nil {
@@ -232,28 +239,32 @@ func TestHooksEditorProjectAutoTrustFocusBindAndDeleteConfirm(t *testing.T) {
 
 	// 4. 验证 BlockEscape 拆分：输入框聚焦时点击暗幕可直接关闭，Saving=true 时仍阻止。
 	st.Editor.OpenCreate(corehooks.EventPreToolUse)
+	st.Notify()
 	tester.Frame()
-	if !st.Editor.Open || !cmdFocused {
+	if !st.Editor.Open || !cmdFocused() {
 		t.Fatal("打开钩子编辑弹窗后命令输入框应获焦")
 	}
 	st.Editor.Saving = true
+	st.Notify()
 	tester.Frame()
-	tester.Press(8, 8)
+	tester.Press(ui.Point{X: 8, Y: 8}, 0)
 	tester.Frame()
-	tester.Release(8, 8)
+	tester.Release(ui.Point{X: 8, Y: 8})
 	tester.Frame()
 	if !st.Editor.Open {
 		t.Fatal("Saving=true 时点击暗幕不应关闭钩子编辑弹窗")
 	}
 	st.Editor.Saving = false
+	st.Notify()
 	tester.Frame()
-	tester.Press(8, 8)
+	tester.Press(ui.Point{X: 8, Y: 8}, 0)
 	tester.Frame()
-	tester.Release(8, 8)
+	tester.Release(ui.Point{X: 8, Y: 8})
 	tester.Frame()
 	if st.Editor.Open {
 		t.Fatal("输入框聚焦但非保存中时，点击暗幕应立即关闭钩子编辑弹窗")
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestHooksGlobalScopeCreateEditAndProjectDropdownSwitch(t *testing.T) {
@@ -274,10 +285,11 @@ func TestHooksGlobalScopeCreateEditAndProjectDropdownSwitch(t *testing.T) {
 
 	p := theme.Compute(true, theme.AccentViolet, 0.5)
 	p.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildPage(c, p, st, host)
-		BuildOverlays(c, p, st, host)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		BuildPage(p, st, host)
+		BuildOverlays(p, st, host)
 	}, 900, 960)
 
 	tester.Frame()
@@ -287,6 +299,7 @@ func TestHooksGlobalScopeCreateEditAndProjectDropdownSwitch(t *testing.T) {
 	st.Editor.Name = "Prompt Guard"
 	st.Editor.Command = "echo ok"
 	st.Editor.TimeoutText = "60"
+	st.Notify()
 	tester.Frame()
 	if err := tester.Click("保存"); err != nil {
 		t.Fatalf("全局作用域保存钩子失败：%v", err)
@@ -304,6 +317,7 @@ func TestHooksGlobalScopeCreateEditAndProjectDropdownSwitch(t *testing.T) {
 	tester.Frame()
 	st.Editor.Event = corehooks.EventSessionStart
 	st.Editor.Matcher = "startup"
+	st.Notify()
 	tester.Frame()
 	if err := tester.Click("保存"); err != nil {
 		t.Fatalf("保存编辑后的钩子失败：%v", err)
@@ -330,5 +344,19 @@ func TestHooksGlobalScopeCreateEditAndProjectDropdownSwitch(t *testing.T) {
 	tester.Frame()
 	if st.SelectedProjectID != "pb" {
 		t.Fatalf("项目下拉切换失败：got=%q want=pb", st.SelectedProjectID)
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func assertNoReactiveIssues(t *testing.T, tester *ui.Tester) {
+	t.Helper()
+	if got := tester.Untracked(); len(got) != 0 {
+		t.Fatalf("期望 Untracked() 为空，实际=%v", got)
+	}
+	if got := tester.OwnedWrites(); len(got) != 0 {
+		t.Fatalf("期望 OwnedWrites() 为空，实际=%v", got)
+	}
+	if got := tester.StaticEffects(); len(got) != 0 {
+		t.Fatalf("期望 StaticEffects() 为空，实际=%v", got)
 	}
 }

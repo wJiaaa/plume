@@ -102,6 +102,7 @@ func RebuildIndex(st *IndexState, host IndexHost, wsRoot string) error {
 	gen := st.rebuildGen
 	st.StatsError = ""
 	st.Rebuilding = true
+	st.notifyIndex()
 
 	runRebuild := func(ctx context.Context) (symbols.IndexStats, error) {
 		if host.OnRebuildIndex != nil {
@@ -125,11 +126,13 @@ func RebuildIndex(st *IndexState, host IndexHost, wsRoot string) error {
 		st.rebuildCancel = nil
 		if err != nil {
 			st.StatsError = err.Error()
+			st.notifyIndex()
 			return
 		}
 		st.Stats = stats
 		st.HasStats = true
 		st.LoadedWorkspace = wsRoot
+		st.notifyIndex()
 		// 若试搜框已有 ≥ 2 字符查询，重建后自动用新索引刷新结果。
 		if utf8.RuneCountInString(strings.TrimSpace(st.Query)) >= symbols.MinInteractiveQueryRunes {
 			_ = RunInteractiveSearch(st, host, wsRoot) // 错误写入 st.SearchError 横幅。
@@ -182,6 +185,7 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 		st.LastQuery = ""
 		st.Result = symbols.SearchResult{}
 		st.HasResult = false
+		st.notifySearch()
 		return nil
 	}
 	if utf8.RuneCountInString(trimmed) < symbols.MinInteractiveQueryRunes {
@@ -189,12 +193,14 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 		st.LastQuery = ""
 		st.Result = symbols.SearchResult{}
 		st.HasResult = false
+		st.notifySearch()
 		return symbols.ErrQueryTooShort
 	}
 
 	st.QueryHint = ""
 	if strings.TrimSpace(wsRoot) == "" {
 		st.SearchError = lbl.NoWorkspaceHint
+		st.notifySearch()
 		return symbols.ErrWorkspaceRequired
 	}
 
@@ -222,6 +228,7 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 				st.SearchError = err.Error()
 			}
 			st.HasResult = false
+			st.notifySearch()
 			return
 		}
 		st.Result = res
@@ -230,7 +237,9 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 		if res.Stats.WorkspaceRoot != "" || res.Stats.FileCount > 0 || res.Stats.SymbolCount > 0 {
 			st.Stats = res.Stats
 			st.HasStats = true
+			st.notifyIndex()
 		}
+		st.notifySearch()
 	}
 
 	if !shouldRunAsync(host) {
@@ -240,6 +249,7 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 	}
 
 	st.Searching = true
+	st.notifySearch()
 	ctx, cancel := context.WithCancel(hostBaseCtx(host))
 	st.searchCancel = cancel
 	dispatchAsync(host, func() {
@@ -259,43 +269,46 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 }
 
 // BuildIndexOverlays 挂载索引库设置页的工作区选择 Popover。
-func BuildIndexOverlays(c *ui.Context, p theme.Palette, st *IndexState, host IndexHost) {
-	if st == nil || !st.ProjectMenuOpen || len(host.Projects) == 0 {
+func BuildIndexOverlays(p theme.Palette, st *IndexState, host IndexHost) {
+	if st == nil || len(host.Projects) == 0 {
 		return
 	}
+	st.ensureSignals()
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
-	wsRoot, _ := activeWorkspace(st, host)
 
-	overlay.Popover(c, p, overlay.PopoverSpec{
-		Key:          "index-ws-popover",
-		AnchorHandle: st.ProjectAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignStart,
-		Width:        260,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        lbl.WorkspaceLabel,
-		OnClose: func() {
-			st.ProjectMenuOpen = false
-		},
-		Body: func(ui.Element) {
-			for _, raw := range host.Projects {
-				pr := raw
-				overlay.MenuItem(c, p, overlay.MenuItemSpec{
-					Key:      "index-ws-opt-" + pr.ID,
-					Title:    pr.Name,
-					Label:    lbl.WorkspaceLabel + " · " + pr.Name,
-					Icon:     ic.Folder,
-					IconSize: 14,
-					Selected: pr.RootPath == wsRoot,
-					OnClick: func() {
-						st.SelectWorkspace(pr.RootPath)
-					},
-				})
-			}
-		},
+	ui.Show(st.projectMenuSig, func() {
+		wsRoot, _ := activeWorkspace(st, host)
+		overlay.Popover(p, overlay.PopoverSpec{
+			Key:       "index-ws-popover",
+			Anchor:    st.ProjectAnchor,
+			Placement: overlay.PlacementBottom,
+			Align:     overlay.AlignStart,
+			Width:     260,
+			MaxHeight: overlay.PopoverMaxHeight,
+			Surface:   overlay.SurfaceMenu,
+			Role:      ui.RoleMenu,
+			Label:     lbl.WorkspaceLabel,
+			OnClose: func() {
+				st.setProjectMenu(false)
+			},
+			Body: func(ui.Element) {
+				for _, raw := range host.Projects {
+					pr := raw
+					overlay.MenuItem(p, overlay.MenuItemSpec{
+						Key:      "index-ws-opt-" + pr.ID,
+						Title:    pr.Name,
+						Label:    lbl.WorkspaceLabel + " · " + pr.Name,
+						Icon:     ic.Folder,
+						IconSize: 14,
+						Selected: pr.RootPath == wsRoot,
+						OnClick: func() {
+							st.SelectWorkspace(pr.RootPath)
+						},
+					})
+				}
+			},
+		})
 	})
 }
 

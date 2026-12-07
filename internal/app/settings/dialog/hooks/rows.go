@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	corehooks "plume/internal/core/agent/runtime/hooks"
@@ -15,53 +16,38 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildEventGroups(
-	c *ui.Context,
-	p theme.Palette,
-	st *State,
-	host Host,
-	grouped map[corehooks.Event][]HookEntry,
-	lbl Labels,
-	ic Icons,
-) {
-	ui.Column(c.Key("hooks-event-groups")).FillWidth().Gap(theme.Space12).Children(func() {
+func buildEventGroups(p theme.Palette, st *State, host Host, grouped map[corehooks.Event][]HookEntry, lbl Labels, ic Icons) {
+	ui.Column().Key("hooks-event-groups").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		for _, ev := range corehooks.AllEvents {
 			items := grouped[ev]
 			if !st.ShowAllEvents && len(items) == 0 {
 				continue
 			}
-			buildSingleEventGroup(c, p, st, host, ev, items, lbl, ic)
+			buildSingleEventGroup(p, st, host, ev, items, lbl, ic)
 		}
 	})
 }
 
-func buildSingleEventGroup(
-	c *ui.Context,
-	p theme.Palette,
-	st *State,
-	host Host,
-	ev corehooks.Event,
-	items []HookEntry,
-	lbl Labels,
-	ic Icons,
-) {
-	ui.Column(c.Key("hooks-group-"+string(ev))).FillWidth().Radius(p.RCard).Background(p.Card).
-		Border(1, p.LineSoft).Clip().Children(func() {
+func buildSingleEventGroup(p theme.Palette, st *State, host Host, ev corehooks.Event, items []HookEntry, lbl Labels, ic Icons) {
+	ui.Column().Key("hooks-group-"+string(ev)).Style(
+		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+	).Children(func() {
 		// 分组头：事件名 + 条数 + 说明 + 快捷添加
-		ui.Row(c.Key("hooks-group-head-"+string(ev))).FillWidth().Padding(theme.Space10, theme.Space16).
-			AlignItems(ui.Center).Gap(theme.Space8).Background(p.Elevated.Alpha(theme.Lerp(0.45, 0.35, p.DarkMix))).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					ui.Text(c, string(ev)).Font("monospace").FontSize(theme.FontControl).
-						FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-					ui.Text(c, strconv.Itoa(len(items))).Font("monospace").FontFeatures("tnum").
-						FontSize(theme.FontCaption).TextColor(p.InkFaint)
+		ui.Row().Key("hooks-group-head-"+string(ev)).Style(
+			s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
+			s.Background(p.Elevated.Alpha(theme.Lerp(0.45, 0.35, p.DarkMix))),
+		).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+					ui.Text(string(ev)).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+					ui.Text(strconv.Itoa(len(items))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
 				})
 				if desc := lbl.EventDescriptions[ev]; desc != "" {
-					ui.Text(c, desc).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine().Ellipsis("…")
+					ui.Text(desc).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"))
 				}
 			})
-			action.IconButton(c, p, action.IconSpec{
+			action.IconButton(p, action.IconSpec{
 				Key:      "hooks-group-add-" + string(ev),
 				Icon:     ic.Add,
 				Label:    lbl.AddForEvent(ev),
@@ -70,43 +56,38 @@ func buildSingleEventGroup(
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
 				OnClick: func() {
-					st.Editor.OpenCreate(ev)
+					st.openEditorCreate(ev)
 				},
 			})
 		})
 
 		if len(items) == 0 {
-			ui.Row(c.Key("hooks-group-empty-"+string(ev))).FillWidth().Padding(theme.Space8, theme.Space16).
-				BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-				ui.Text(c, lbl.EmptyEventHint).FontSize(theme.FontCaption).TextColor(p.InkFaint)
+			ui.Row().Key("hooks-group-empty-"+string(ev)).Style(
+				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space16),
+				s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0),
+			).Children(func() {
+				ui.Text(lbl.EmptyEventHint).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
 			})
 			return
 		}
 
 		for _, raw := range items {
 			entry := raw
-			buildHookRow(c, p, st, host, entry, lbl, ic)
+			buildHookRow(p, st, host, entry, lbl, ic)
 		}
 	})
 }
 
-func buildHookRow(
-	c *ui.Context,
-	p theme.Palette,
-	st *State,
-	host Host,
-	entry HookEntry,
-	lbl Labels,
-	ic Icons,
-) {
+func buildHookRow(p theme.Palette, st *State, host Host, entry HookEntry, lbl Labels, ic Icons) {
 	rowKey := fmt.Sprintf("hooks-row-%s-%d-%d", entry.Event, entry.GroupIndex, entry.HookIndex)
-	row := ui.Row(c.Key(rowKey)).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
-		AlignItems(ui.Center).GapX(theme.Space12).GapY(theme.Space8).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
-	bg := ui.Transparent
-	if row.Hovered() {
-		bg = p.CardHover.Alpha(0.6)
-	}
-	p.Hover(row.Background(bg))
+	row := ui.Row().Key(rowKey).Style(
+		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
+		s.Align(s.Center), s.GapX(theme.Space12), s.GapY(theme.Space8),
+		s.BorderColor(p.LineSoft), s.BorderWidth(1, 0, 0, 0),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(p.CardHover.Alpha(0.6))),
+		theme.HoverAttr(p.Animating),
+	)
 
 	name := entry.DisplayName()
 	matcherText := strings.TrimSpace(entry.Matcher)
@@ -124,30 +105,29 @@ func buildHookRow(
 	}
 
 	row.Children(func() {
-		ui.Column(c).Grow(1).Basis(200).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space4).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
-				ui.Text(c, name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-				display.Badge(c, p, display.BadgeSpec{Text: matcherText, Tone: display.BadgeNeutral})
-				display.Badge(c, p, display.BadgeSpec{Text: modeText, Tone: display.BadgeInfo})
-				display.Badge(c, p, display.BadgeSpec{Text: lbl.TimeoutSeconds(timeoutSec), Tone: display.BadgeNeutral})
+		ui.Column().Style(s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(theme.Space4)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
+				ui.Text(name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+				display.Badge(p, display.BadgeSpec{Text: matcherText, Tone: display.BadgeNeutral})
+				display.Badge(p, display.BadgeSpec{Text: modeText, Tone: display.BadgeInfo})
+				display.Badge(p, display.BadgeSpec{Text: lbl.TimeoutSeconds(timeoutSec), Tone: display.BadgeNeutral})
 				if entry.Definition.IsAsync() {
-					display.Badge(c, p, display.BadgeSpec{Text: lbl.AsyncBadge, Tone: display.BadgeInfo})
+					display.Badge(p, display.BadgeSpec{Text: lbl.AsyncBadge, Tone: display.BadgeInfo})
 				}
 				if !entry.Definition.IsEnabled() {
-					display.Badge(c, p, display.BadgeSpec{Text: lbl.DisabledBadge, Tone: display.BadgeNeutral})
+					display.Badge(p, display.BadgeSpec{Text: lbl.DisabledBadge, Tone: display.BadgeNeutral})
 				}
 				if entry.Scope == corehooks.ScopeProject {
-					buildTrustBadge(c, p, entry.Trust, lbl)
+					buildTrustBadge(p, entry.Trust, lbl)
 				}
 			})
-			ui.Text(c, cmdPreview).Font("monospace").FontSize(theme.FontCaption).
-				TextColor(p.InkMuted).SingleLine().Ellipsis("…")
+			ui.Text(cmdPreview).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true), s.Ellipsis("…"))
 		})
 
-		ui.Row(c.Key(rowKey + "-acts")).Wrap().MaxWidthPercent(100).AlignItems(ui.Center).Gap(theme.Space4).Shrink(0).Children(func() {
+		ui.Row().Key(rowKey+"-acts").Style(s.Wrap(true), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
 			if entry.Scope == corehooks.ScopeProject {
 				if entry.Trust != corehooks.TrustApproved {
-					action.Button(c, p, action.ButtonSpec{
+					action.Button(p, action.ButtonSpec{
 						Key:     rowKey + "-approve",
 						Label:   lbl.ApproveAction,
 						Tooltip: lbl.ApproveNamed(name),
@@ -160,7 +140,7 @@ func buildHookRow(
 					})
 				}
 				if entry.Trust != corehooks.TrustRejected {
-					action.Button(c, p, action.ButtonSpec{
+					action.Button(p, action.ButtonSpec{
 						Key:     rowKey + "-reject",
 						Label:   lbl.RejectAction,
 						Tooltip: lbl.RejectNamed(name),
@@ -173,7 +153,7 @@ func buildHookRow(
 					})
 				}
 			}
-			action.IconButton(c, p, action.IconSpec{
+			action.IconButton(p, action.IconSpec{
 				Key:      rowKey + "-edit",
 				Icon:     ic.Edit,
 				Label:    lbl.EditNamed(name),
@@ -182,10 +162,10 @@ func buildHookRow(
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
 				OnClick: func() {
-					st.Editor.OpenEdit(entry)
+					st.openEditorEdit(entry)
 				},
 			})
-			action.IconButton(c, p, action.IconSpec{
+			action.IconButton(p, action.IconSpec{
 				Key:      rowKey + "-del",
 				Icon:     ic.Delete,
 				Label:    lbl.DeleteNamed(name),
@@ -194,26 +174,26 @@ func buildHookRow(
 				IconSize: 13,
 				Tone:     action.IconToneDangerHover,
 				OnClick: func() {
-					st.DeleteTarget = &DeleteTarget{
+					st.setDeleteTarget(&DeleteTarget{
 						Event:      entry.Event,
 						GroupIndex: entry.GroupIndex,
 						HookIndex:  entry.HookIndex,
 						Name:       name,
 						Command:    entry.Definition.Command,
-					}
+					})
 				},
 			})
 		})
 	})
 }
 
-func buildTrustBadge(c *ui.Context, p theme.Palette, trust corehooks.TrustStatus, lbl Labels) {
+func buildTrustBadge(p theme.Palette, trust corehooks.TrustStatus, lbl Labels) {
 	switch trust {
 	case corehooks.TrustApproved:
-		display.Badge(c, p, display.BadgeSpec{Text: lbl.TrustApproved, Tone: display.BadgeSuccess, Dot: true})
+		display.Badge(p, display.BadgeSpec{Text: lbl.TrustApproved, Tone: display.BadgeSuccess, Dot: true})
 	case corehooks.TrustRejected:
-		display.Badge(c, p, display.BadgeSpec{Text: lbl.TrustRejected, Tone: display.BadgeDanger, Dot: true})
+		display.Badge(p, display.BadgeSpec{Text: lbl.TrustRejected, Tone: display.BadgeDanger, Dot: true})
 	default:
-		display.Badge(c, p, display.BadgeSpec{Text: lbl.TrustPending, Tone: display.BadgeWarning, Dot: true})
+		display.Badge(p, display.BadgeSpec{Text: lbl.TrustPending, Tone: display.BadgeWarning, Dot: true})
 	}
 }

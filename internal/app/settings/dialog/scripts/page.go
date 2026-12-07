@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -18,154 +19,145 @@ import (
 )
 
 // BuildPage 渲染「设置 › 代码与版本控制 › 项目脚本」管理页主体内容（子浮层与弹窗由 BuildOverlays 挂载）。
-func BuildPage(c *ui.Context, p theme.Palette, st *statediag.ScriptsSettingsState, host Host) {
+func BuildPage(p theme.Palette, st *statediag.ScriptsSettingsState, host Host) {
 	if st == nil {
 		return
 	}
 	st.EnsureInit()
+	sig := bindSignals(st)
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
-	proj := selectedProject(st, host.Projects)
-	if st.Scope == statediag.ScopeProject && proj == nil {
-		st.SelectGlobal()
-	}
 
-	list, overridden := currentScriptsForScope(host, proj)
-	var importable []corescripts.ProjectScript
-	if proj != nil && st.Import.Status == corescripts.RepoScriptsOK && len(st.Import.Candidates) > 0 {
-		importable = corescripts.FilterImportableScripts(list, st.Import.Candidates)
-	}
-
-	ui.Column(c.Key("scripts-settings-page")).FillWidth().Gap(theme.Space16).Children(func() {
+	ui.Column().Key("scripts-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
 		// 标题与说明
-		ui.Column(c).FillWidth().Gap(theme.Space4).Children(func() {
-			ui.Text(c, lbl.Title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-			ui.Text(c, lbl.Subtitle).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+			ui.Text(lbl.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+			ui.Text(lbl.Subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
 		})
 
-		// 顶部作用域切换栏（全局默认 / 当前项目覆写）+ 重置为全局默认按钮
-		buildScopeBar(c, p, st, host, proj, overridden, lbl, ic)
+		// 顶部作用域切换栏保持常驻，稳定 ScopeAnchor 引用。
+		buildScopeBar(p, st, sig, host, lbl, ic)
 
-		// 项目作用域继承/覆写说明条
-		if proj != nil {
-			note := lbl.InheritingGlobal
-			if overridden {
-				note = lbl.ProjectOverride
+		// 作用域相关的继承说明、导入横幅、脚本列表与仓库候选区随 pageRev 增量更新。
+		ui.Dynamic(func() {
+			_ = sig.pageRev.Get()
+			proj := selectedProject(st, host.Projects)
+			if st.Scope == statediag.ScopeProject && proj == nil {
+				st.SelectGlobal()
 			}
-			ui.Text(c, note).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkFaint)
-		}
-
-		// .plume/scripts.json 解析失败红框错误横幅
-		if proj != nil && st.Import.Error != "" {
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key:    "scripts-repo-error-banner",
-				Tone:   feedback.BannerDanger,
-				Icon:   ic.Alert,
-				Title:  lbl.RepoInvalidTitle,
-				Detail: st.Import.Error,
-			})
-		}
-
-		// 导入结果反馈横幅
-		if proj != nil && st.Import.Error == "" && st.Import.LastNotice != "" {
-			tone := feedback.BannerInfo
-			if st.Import.LastImportedCount > 0 {
-				tone = feedback.BannerSuccess
+			list, overridden := currentScriptsForScope(host, proj)
+			var importable []corescripts.ProjectScript
+			if proj != nil && st.Import.Status == corescripts.RepoScriptsOK && len(st.Import.Candidates) > 0 {
+				importable = corescripts.FilterImportableScripts(list, st.Import.Candidates)
 			}
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key:    "scripts-repo-notice-banner",
-				Tone:   tone,
-				Icon:   ic.Import,
-				Detail: st.Import.LastNotice,
-			})
-		}
 
-		if st.ActionError != "" {
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key:    "scripts-action-error-banner",
-				Tone:   feedback.BannerDanger,
-				Icon:   ic.Alert,
-				Detail: st.ActionError,
-			})
-		}
+			if proj != nil {
+				note := lbl.InheritingGlobal
+				if overridden {
+					note = lbl.ProjectOverride
+				}
+				ui.Text(note).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkFaint))
+			}
 
-		// 列表操作头：计数 + 从 .plume/scripts.json 导入 + 添加脚本
-		buildScriptsListHeader(c, p, st, host, proj, len(list), lbl, ic)
+			if proj != nil && st.Import.Error != "" {
+				feedback.Banner(p, feedback.BannerSpec{
+					Key:    "scripts-repo-error-banner",
+					Tone:   feedback.BannerDanger,
+					Icon:   ic.Alert,
+					Title:  lbl.RepoInvalidTitle,
+					Detail: st.Import.Error,
+				})
+			}
 
-		// 脚本列表或空态卡片
-		if len(list) == 0 {
-			buildEmptyScriptsCard(c, p, st, proj != nil, lbl, ic)
-		} else {
-			buildScriptsListCard(c, p, st, host, list, lbl, ic)
-		}
+			if proj != nil && st.Import.Error == "" && st.Import.LastNotice != "" {
+				tone := feedback.BannerInfo
+				if st.Import.LastImportedCount > 0 {
+					tone = feedback.BannerSuccess
+				}
+				feedback.Banner(p, feedback.BannerSpec{
+					Key:    "scripts-repo-notice-banner",
+					Tone:   tone,
+					Icon:   ic.Import,
+					Detail: st.Import.LastNotice,
+				})
+			}
 
-		// 若已扫描出未导入的仓库脚本候选，提供单条导入列表（绝不自动运行）
-		if proj != nil && len(importable) > 0 {
-			buildRepoCandidatesSection(c, p, st, host, importable, lbl, ic)
-		}
+			if st.ActionError != "" {
+				feedback.Banner(p, feedback.BannerSpec{
+					Key:    "scripts-action-error-banner",
+					Tone:   feedback.BannerDanger,
+					Icon:   ic.Alert,
+					Detail: st.ActionError,
+				})
+			}
+
+			buildScriptsListHeader(p, st, host, proj, len(list), lbl, ic)
+
+			if len(list) == 0 {
+				buildEmptyScriptsCard(p, st, proj != nil, lbl, ic)
+			} else {
+				buildScriptsListCard(p, st, sig, host, list, lbl, ic)
+			}
+
+			if proj != nil && len(importable) > 0 {
+				buildRepoCandidatesSection(p, st, host, importable, lbl, ic)
+			}
+		})
 	})
 }
 
-func buildScopeBar(
-	c *ui.Context,
-	p theme.Palette,
-	st *statediag.ScriptsSettingsState,
-	host Host,
-	proj *statediag.ProjectChoice,
-	overridden bool,
-	lbl Labels,
-	ic Icons,
-) {
-	scopeVal := lbl.GlobalDefaults
-	if proj != nil {
-		scopeVal = proj.Name
-	}
-
-	ui.Row(c.Key("scripts-scope-bar")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-		form.Select(c, p, form.SelectSpec{
-			Key:    "scripts-scope-select",
-			Label:  lbl.ScopeLabel,
-			Value:  scopeVal,
-			Width:  220,
-			Open:   st.ScopeMenuOpen,
-			Anchor: &st.ScopeAnchor,
+func buildScopeBar(p theme.Palette, st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, lbl Labels, ic Icons) {
+	ui.Row().Key("scripts-scope-bar").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
+		form.Select(p, form.SelectSpec{
+			Key:   "scripts-scope-select",
+			Label: lbl.ScopeLabel,
+			ValueFunc: func() string {
+				_ = sig.pageRev.Get()
+				if proj := selectedProject(st, host.Projects); proj != nil {
+					return proj.Name
+				}
+				return lbl.GlobalDefaults
+			},
+			Width: 220,
+			Open:  sig.scopeMenuSig,
+			Ref:   &st.ScopeAnchor,
 			OnClick: func() {
-				st.ScopeMenuOpen = !st.ScopeMenuOpen
+				setScopeMenuOpen(st, !st.ScopeMenuOpen)
 			},
 		})
-		if proj != nil && overridden {
-			action.Button(c, p, action.ButtonSpec{
+		ui.Show(func() bool {
+			_ = sig.pageRev.Get()
+			proj := selectedProject(st, host.Projects)
+			if proj == nil {
+				return false
+			}
+			_, overridden := currentScriptsForScope(host, proj)
+			return overridden
+		}, func() {
+			action.Button(p, action.ButtonSpec{
 				Key:   "scripts-reset-global-btn",
 				Label: lbl.ResetToGlobal,
 				Icon:  ic.Reset,
 				Tone:  action.ToneOutline,
 				Size:  action.SizeMD,
 				OnClick: func() {
-					st.ConfirmReset = true
+					setConfirmReset(st, true)
 				},
 			})
-		}
+		})
 	})
 }
 
-func buildScriptsListHeader(
-	c *ui.Context,
-	p theme.Palette,
-	st *statediag.ScriptsSettingsState,
-	host Host,
-	proj *statediag.ProjectChoice,
-	count int,
-	lbl Labels,
-	ic Icons,
-) {
-	ui.Row(c.Key("scripts-list-head")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Text(c, lbl.Title).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-			ui.Text(c, strconv.Itoa(count)).FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint)
+func buildScriptsListHeader(p theme.Palette, st *statediag.ScriptsSettingsState, host Host, proj *statediag.ProjectChoice, count int, lbl Labels, ic Icons) {
+	c := ui.Current()
+	ui.Row().Key("scripts-list-head").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			ui.Text(lbl.Title).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+			ui.Text(strconv.Itoa(count)).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint))
 		})
-		ui.Spacer(c)
+		ui.Spacer()
 		if proj != nil {
-			action.Button(c, p, action.ButtonSpec{
+			action.Button(p, action.ButtonSpec{
 				Key:   "scripts-import-repo-btn",
 				Label: lbl.ImportFromRepoBtn,
 				Icon:  ic.Import,
@@ -176,109 +168,100 @@ func buildScriptsListHeader(
 				},
 			})
 		}
-		action.Button(c, p, action.ButtonSpec{
+		action.Button(p, action.ButtonSpec{
 			Key:   "scripts-add-btn",
 			Label: lbl.AddScript,
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeSM,
 			OnClick: func() {
-				st.Editor.OpenCreate()
+				openEditorCreate(st)
 			},
 		})
 	})
 }
 
-func buildEmptyScriptsCard(c *ui.Context, p theme.Palette, st *statediag.ScriptsSettingsState, isProject bool, lbl Labels, ic Icons) {
+func buildEmptyScriptsCard(p theme.Palette, st *statediag.ScriptsSettingsState, isProject bool, lbl Labels, ic Icons) {
 	title, detail := lbl.EmptyGlobalTitle, lbl.EmptyGlobalDetail
 	if isProject {
 		title, detail = lbl.EmptyProjectTitle, lbl.EmptyProjectDetail
 	}
-	ui.Column(c.Key("scripts-empty-card")).FillWidth().Padding(theme.Space24, theme.Space16).
-		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-		ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-		ui.Text(c, detail).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkFaint).TextAlign(ui.Center)
-		action.Button(c, p, action.ButtonSpec{
+	ui.Column().Key("scripts-empty-card").Style(
+		s.Width(s.Fill), s.Padding(theme.Space24, theme.Space16),
+		s.Radius(p.RCard), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Align(s.Center), s.Gap(theme.Space8),
+	).Children(func() {
+		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+		ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkFaint), s.TextAlign(s.Center))
+		action.Button(p, action.ButtonSpec{
 			Key:   "scripts-empty-add-btn",
 			Label: lbl.AddScript,
 			Icon:  ic.Add,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeMD,
 			OnClick: func() {
-				st.Editor.OpenCreate()
+				openEditorCreate(st)
 			},
 		})
 	})
 }
 
-func buildScriptsListCard(
-	c *ui.Context,
-	p theme.Palette,
-	st *statediag.ScriptsSettingsState,
-	host Host,
-	list []corescripts.ProjectScript,
-	lbl Labels,
-	ic Icons,
-) {
-	ui.Column(c.Key("scripts-list-card")).FillWidth().Radius(p.RCard).Background(p.Card).
-		Border(1, p.LineSoft).Clip().Children(func() {
+func buildScriptsListCard(p theme.Palette, st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, list []corescripts.ProjectScript, lbl Labels, ic Icons) {
+	ui.Column().Key("scripts-list-card").Style(
+		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+	).Children(func() {
 		for idx, raw := range list {
 			sc := raw
-			buildScriptRow(c, p, st, host, sc, idx, len(list), lbl, ic)
+			buildScriptRow(p, st, sig, host, sc, idx, len(list), lbl, ic)
 		}
 	})
 }
 
-func buildScriptRow(
-	c *ui.Context,
-	p theme.Palette,
-	st *statediag.ScriptsSettingsState,
-	host Host,
-	sc corescripts.ProjectScript,
-	idx, total int,
-	lbl Labels,
-	ic Icons,
-) {
-	row := ui.Row(c.Key("scripts-row-"+sc.ID)).FillWidth().Padding(theme.Space12, theme.Space16).
-		AlignItems(ui.Center).Gap(theme.Space12)
+func buildScriptRow(p theme.Palette, st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, sc corescripts.ProjectScript, idx, total int, lbl Labels, ic Icons) {
+	rowAttrs := []s.Attr{
+		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
+		s.Align(s.Center), s.Gap(theme.Space12),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(p.CardHover.Alpha(0.6))),
+		theme.HoverAttr(p.Animating),
+	}
 	if idx > 0 {
-		row.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
 	}
-	bg := ui.Transparent
-	if row.Hovered() {
-		bg = p.CardHover.Alpha(0.6)
-	}
-	p.Hover(row.Background(bg))
+	row := ui.Row().Key("scripts-row-" + sc.ID).Style(rowAttrs...)
 
 	row.Children(func() {
-		ui.Box(c).Size(28, 28).Radius(p.RSM).Background(p.Elevated).Center().Shrink(0).Children(func() {
-			ui.Icon(c, ic.ForScript(sc.Icon)).Size(15, 15).TextColor(p.InkMuted)
+		ui.Box().Style(
+			s.Width(28), s.Height(28), s.Radius(p.RSM), s.Background(p.Elevated),
+			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		).Children(func() {
+			ui.Icon(ic.ForScript(sc.Icon)).Style(s.Width(15), s.Height(15), s.TextColor(p.InkMuted))
 		})
 
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
-				ui.Text(c, sc.Name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
+				ui.Text(sc.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 				if sc.RunOnWorktreeCreate {
-					display.Badge(c, p, display.BadgeSpec{Text: lbl.BadgeInit, Tone: display.BadgeInfo})
+					display.Badge(p, display.BadgeSpec{Text: lbl.BadgeInit, Tone: display.BadgeInfo})
 				}
 				if sc.RunOnWorktreeCreate && sc.WaitForSetup {
-					display.Badge(c, p, display.BadgeSpec{Text: lbl.BadgeWait, Tone: display.BadgeWarning})
+					display.Badge(p, display.BadgeSpec{Text: lbl.BadgeWait, Tone: display.BadgeWarning})
 				}
 				if sc.StopOnArchive {
-					display.Badge(c, p, display.BadgeSpec{Text: lbl.BadgeStopOnArchive, Tone: display.BadgeNeutral})
+					display.Badge(p, display.BadgeSpec{Text: lbl.BadgeStopOnArchive, Tone: display.BadgeNeutral})
 				}
 				if sc.PreviewURL != "" && sc.AutoOpenPreview {
-					display.Badge(c, p, display.BadgeSpec{Text: lbl.BadgePreview, Tone: display.BadgeSuccess})
+					display.Badge(p, display.BadgeSpec{Text: lbl.BadgePreview, Tone: display.BadgeSuccess})
 				} else if isDevLikeScript(sc) {
-					display.Badge(c, p, display.BadgeSpec{Text: lbl.BadgeDev, Tone: display.BadgeNeutral})
+					display.Badge(p, display.BadgeSpec{Text: lbl.BadgeDev, Tone: display.BadgeNeutral})
 				}
 			})
-			ui.Text(c, sc.Command).Font("monospace").FontSize(theme.FontCaption).
-				TextColor(p.InkMuted).SingleLine().Ellipsis("…")
+			ui.Text(sc.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true), s.Ellipsis("…"))
 		})
 
-		ui.Row(c.Key("scripts-row-acts-" + sc.ID)).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
-			action.IconButton(c, p, action.IconSpec{
+		ui.Row().Key("scripts-row-acts-"+sc.ID).Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
+			action.IconButton(p, action.IconSpec{
 				Key:      "scripts-up-" + sc.ID,
 				Icon:     ic.MoveUp,
 				Label:    lbl.MoveUp + " " + sc.Name,
@@ -291,7 +274,7 @@ func buildScriptRow(
 					_ = MoveScopeScript(st, host, idx, -1) // 错误写入 st.ActionError 横幅。
 				},
 			})
-			action.IconButton(c, p, action.IconSpec{
+			action.IconButton(p, action.IconSpec{
 				Key:      "scripts-down-" + sc.ID,
 				Icon:     ic.MoveDown,
 				Label:    lbl.MoveDown + " " + sc.Name,
@@ -304,7 +287,7 @@ func buildScriptRow(
 					_ = MoveScopeScript(st, host, idx, 1) // 错误写入 st.ActionError 横幅。
 				},
 			})
-			action.IconButton(c, p, action.IconSpec{
+			action.IconButton(p, action.IconSpec{
 				Key:      "scripts-edit-" + sc.ID,
 				Icon:     ic.Edit,
 				Label:    lbl.EditNamed(sc.Name),
@@ -314,9 +297,10 @@ func buildScriptRow(
 				Tone:     action.IconToneMuted,
 				OnClick: func() {
 					st.Editor.OpenEdit(sc)
+					openEditorEdit(st, sig)
 				},
 			})
-			action.IconButton(c, p, action.IconSpec{
+			action.IconButton(p, action.IconSpec{
 				Key:      "scripts-del-" + sc.ID,
 				Icon:     ic.Delete,
 				Label:    lbl.DeleteNamed(sc.Name),
@@ -327,42 +311,38 @@ func buildScriptRow(
 				OnClick: func() {
 					cp := sc
 					st.DeleteTarget = &cp
+					setDeleteTarget(st, true)
 				},
 			})
 		})
 	})
 }
 
-func buildRepoCandidatesSection(
-	c *ui.Context,
-	p theme.Palette,
-	st *statediag.ScriptsSettingsState,
-	host Host,
-	importable []corescripts.ProjectScript,
-	lbl Labels,
-	ic Icons,
-) {
-	ui.Column(c.Key("scripts-repo-candidates")).FillWidth().Gap(theme.Space8).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Text(c, lbl.RepoSectionTitle).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-			ui.Text(c, strconv.Itoa(len(importable))).FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint)
+func buildRepoCandidatesSection(p theme.Palette, st *statediag.ScriptsSettingsState, host Host, importable []corescripts.ProjectScript, lbl Labels, ic Icons) {
+	c := ui.Current()
+	ui.Column().Key("scripts-repo-candidates").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			ui.Text(lbl.RepoSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+			ui.Text(strconv.Itoa(len(importable))).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(p.InkFaint))
 		})
-		ui.Text(c, lbl.RepoSectionDetail).FontSize(theme.FontCaption).TextColor(p.InkFaint)
-		ui.Column(c).FillWidth().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).Clip().Children(func() {
+		ui.Text(lbl.RepoSectionDetail).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint))
+		ui.Column().Style(
+			s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
+			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+		).Children(func() {
 			for idx, raw := range importable {
 				cand := raw
-				row := ui.Row(c.Key(fmt.Sprintf("scripts-repo-cand-%d", idx))).FillWidth().
-					Padding(theme.Space10, theme.Space16).AlignItems(ui.Center).Gap(theme.Space12)
+				rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space12)}
 				if idx > 0 {
-					row.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+					rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
 				}
-				row.Children(func() {
-					ui.Icon(c, ic.ForScript(cand.Icon)).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, cand.Name).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-						ui.Text(c, cand.Command).Font("monospace").FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine().Ellipsis("…")
+				ui.Row().Key(fmt.Sprintf("scripts-repo-cand-%d", idx)).Style(rowAttrs...).Children(func() {
+					ui.Icon(ic.ForScript(cand.Icon)).Style(s.Width(15), s.Height(15), s.TextColor(p.InkMuted), s.NoShrink(true))
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(cand.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+						ui.Text(cand.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true), s.Ellipsis("…"))
 					})
-					action.Button(c, p, action.ButtonSpec{
+					action.Button(p, action.ButtonSpec{
 						Key:   fmt.Sprintf("scripts-repo-import-%d", idx),
 						Label: lbl.ImportSingleAction,
 						Icon:  ic.Import,

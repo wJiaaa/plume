@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	domaincmd "plume/internal/core/commands"
@@ -17,19 +18,33 @@ func testMessages() locales.Messages {
 	return locales.In("zh-Hans")
 }
 
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现视图/绑定内写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
+
 func newViewTester(st *State, host *Host, dark bool) *ui.Tester {
-	p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
 	p.Reduced = true
 	m := testMessages()
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Scroll(c.Key("test-scroll")).Fill().Children(func() {
-			ui.Column(c.Key("test-root")).FillWidth().Padding(24).Children(func() {
-				BuildPage(c, p, m, st, *host)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Key("test-root").Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
+				BuildPage(p, m, st, *host)
 			})
 		})
-		ui.Overlay(c, func() {})
-		BuildOverlays(c, p, m, st, *host)
+		ui.Overlay(func() {})
+		BuildOverlays(p, m, st, *host)
 	}, 900, 760)
 	tester.SetDark(dark)
 	return tester
@@ -136,6 +151,7 @@ func TestEmptyStateAndOpenCreateDialog(t *testing.T) {
 	if !tester.HasText(wantPreview) {
 		t.Fatalf("空输入时路径预览应包含 %q，实际=%q", wantPreview, tester.Texts())
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestCreateDialogLiveValidationAndClaudeNonBlocking(t *testing.T) {
@@ -192,6 +208,7 @@ func TestCreateDialogLiveValidationAndClaudeNonBlocking(t *testing.T) {
 
 	// 2. 输入已有 Plume 同名 deploy：显示重名提示且主按钮禁用。
 	st.CreateName = "deploy"
+	st.Notify()
 	tester.Frame()
 	if !tester.HasText(m.CmdNameTaken("deploy")) {
 		t.Fatalf("已有 Plume 命令名应显示重名提示 %q，实际=%q", m.CmdNameTaken("deploy"), tester.Texts())
@@ -204,6 +221,7 @@ func TestCreateDialogLiveValidationAndClaudeNonBlocking(t *testing.T) {
 
 	// 3. 输入与 .claude 同名的 review：不挡新建，点击创建并编辑成功回调。
 	st.CreateName = "review"
+	st.Notify()
 	tester.Frame()
 	if tester.HasText(m.CmdNameTaken("review")) {
 		t.Fatalf(".claude 同名命令不应阻挡新建：%q", tester.Texts())
@@ -219,6 +237,7 @@ func TestCreateDialogLiveValidationAndClaudeNonBlocking(t *testing.T) {
 	if createCalls != 1 || createdName != "review" || createdScope != domaincmd.ScopeUser || createdCWD != "" {
 		t.Fatalf("OnCreate 参数不符：calls=%d name=%q scope=%q cwd=%q", createCalls, createdName, createdScope, createdCWD)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestProjectScopeSwitchAndCreateScopeToggle(t *testing.T) {
@@ -263,11 +282,12 @@ func TestProjectScopeSwitchAndCreateScopeToggle(t *testing.T) {
 		t.Fatal("找不到顶部项目范围按钮")
 	}
 	sx, sy := scopeRect.X+scopeRect.W/2, scopeRect.Y+scopeRect.H/2
+	scopePt := ui.Point{X: sx, Y: sy}
 
 	// 点击顶部范围按钮打开菜单，应看到去重后的 "Alpha / AlphaUI" 与 "Beta"。
-	tester.Press(sx, sy)
+	tester.Press(scopePt, 0)
 	tester.Frame()
-	tester.Release(sx, sy)
+	tester.Release(scopePt)
 	tester.Frame()
 	if !st.ScopeMenuOpen {
 		t.Fatal("点击范围按钮后 ScopeMenuOpen 应为 true")
@@ -277,18 +297,18 @@ func TestProjectScopeSwitchAndCreateScopeToggle(t *testing.T) {
 	}
 
 	// 在范围按钮坐标再次 mousedown+mouseup 应关闭菜单而不是立刻重开。
-	tester.Press(sx, sy)
+	tester.Press(scopePt, 0)
 	tester.Frame()
-	tester.Release(sx, sy)
+	tester.Release(scopePt)
 	tester.Frame()
 	if st.ScopeMenuOpen {
 		t.Fatal("再次点击范围按钮应关闭范围菜单")
 	}
 
 	// 重新打开并切到合并项目 "Alpha / AlphaUI"。
-	tester.Press(sx, sy)
+	tester.Press(scopePt, 0)
 	tester.Frame()
-	tester.Release(sx, sy)
+	tester.Release(scopePt)
 	tester.Frame()
 	if err := tester.Click("Alpha / AlphaUI"); err != nil {
 		t.Fatalf("选择项目失败：%v", err)
@@ -329,6 +349,7 @@ func TestProjectScopeSwitchAndCreateScopeToggle(t *testing.T) {
 	}
 	tester.Frame()
 	st.CreateFocus = true
+	st.Notify()
 	tester.Frame()
 	tester.Type("ship-release")
 	tester.Frame()
@@ -338,6 +359,7 @@ func TestProjectScopeSwitchAndCreateScopeToggle(t *testing.T) {
 	if createdName != "ship-release" || createdScope != domaincmd.ScopeWorkspace || createdCWD != "/work/alpha" {
 		t.Fatalf("回车提交 OnCreate 参数不符：name=%q scope=%q cwd=%q", createdName, createdScope, createdCWD)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestInstalledListOriginsActionsDiagnosticsAndBuiltins(t *testing.T) {
@@ -513,6 +535,7 @@ func TestInstalledListOriginsActionsDiagnosticsAndBuiltins(t *testing.T) {
 	// 7. 切到项目视图验证「项目」「Claude · 项目」来源标签与项目目录按钮。
 	st.ShownProject = "/work/app"
 	st.ProjectDir = "/work/app/.plume/commands"
+	st.Notify()
 	tester.Frame()
 	for _, want := range []string{
 		"/release",
@@ -534,4 +557,5 @@ func TestInstalledListOriginsActionsDiagnosticsAndBuiltins(t *testing.T) {
 	if openedFolderScope != domaincmd.ScopeWorkspace || openedFolderCWD != "/work/app" {
 		t.Fatalf("项目目录回调不符：scope=%q cwd=%q", openedFolderScope, openedFolderCWD)
 	}
+	assertNoReactiveIssues(t, tester)
 }

@@ -66,6 +66,7 @@ func TestCreateDialogBusyErrorProjectDirFallbackAndEscape(t *testing.T) {
 
 	// CreateBusy 期间按 Esc 或回车不得关闭弹窗或重复提交。
 	st.CreateBusy = true
+	st.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
@@ -80,12 +81,14 @@ func TestCreateDialogBusyErrorProjectDirFallbackAndEscape(t *testing.T) {
 
 	// 退出忙碌态后按 Esc 正常关闭弹窗。
 	st.CreateBusy = false
+	st.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
 	if st.Creating {
 		t.Fatal("非忙碌态按 Esc 应关闭新建弹窗")
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestDeleteCancelUnreadableDiagAndEmptyBuiltins(t *testing.T) {
@@ -140,6 +143,7 @@ func TestDeleteCancelUnreadableDiagAndEmptyBuiltins(t *testing.T) {
 	if st.DeleteTarget != nil || removeCalls != 0 {
 		t.Fatalf("取消删除后状态异常：target=%v removeCalls=%d", st.DeleteTarget, removeCalls)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestNilStateDoesNotPanic(t *testing.T) {
@@ -223,6 +227,7 @@ func TestScopeSwitchBeforeScanUpdatesProjectDirAndClearsStaleTaken(t *testing.T)
 			},
 		},
 	}
+	st.Notify()
 	tester.Frame()
 
 	if err := tester.Click(m.CmdProjectScope()); err != nil {
@@ -260,6 +265,7 @@ func TestScopeSwitchBeforeScanUpdatesProjectDirAndClearsStaleTaken(t *testing.T)
 	if createCalls != 1 || gotName != "deploy" || gotScope != domaincmd.ScopeWorkspace || gotCWD != "/work/beta" {
 		t.Fatalf("OnCreate 参数不符：calls=%d name=%q scope=%q cwd=%q", createCalls, gotName, gotScope, gotCWD)
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestResetOverlaysPreservesShownProject(t *testing.T) {

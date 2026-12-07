@@ -9,44 +9,49 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildOverlays 挂载项目脚本设置页当前打开的全部下拉浮层与模态确认弹窗。
-func BuildOverlays(c *ui.Context, p theme.Palette, st *statediag.ScriptsSettingsState, host Host) {
+// BuildOverlays 挂载项目脚本设置页的全部响应式下拉浮层与模态确认弹窗。
+func BuildOverlays(p theme.Palette, st *statediag.ScriptsSettingsState, host Host) {
 	if st == nil {
 		return
 	}
+	sig := bindSignals(st)
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 
-	if st.ScopeMenuOpen {
-		buildScopePopover(c, p, st, host, lbl, ic)
-	}
-	if st.Editor.Open {
-		buildScriptEditorDialog(c, p, st, host, lbl, ic)
-	}
-	if st.ConfirmReset {
-		buildResetConfirmDialog(c, p, st, host, lbl, ic)
-	}
-	if st.DeleteTarget != nil {
-		buildDeleteConfirmDialog(c, p, st, host, lbl, ic)
-	}
+	ui.Show(sig.scopeMenuSig, func() {
+		buildScopePopover(p, st, host, lbl, ic)
+	})
+	ui.Show(sig.editorOpenSig, func() {
+		ui.DynamicOn(sig.editorRev.Get, func(uint64) {
+			buildScriptEditorDialog(p, st, sig, host, lbl, ic)
+		})
+	})
+	ui.Show(sig.resetOpenSig, func() {
+		buildResetConfirmDialog(p, st, host, lbl, ic)
+	})
+	ui.Show(sig.deleteOpenSig, func() {
+		ui.DynamicOn(sig.deleteRev.Get, func(uint64) {
+			buildDeleteConfirmDialog(p, st, host, lbl, ic)
+		})
+	})
 }
 
-func buildScopePopover(c *ui.Context, p theme.Palette, st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
-	overlay.Popover(c, p, overlay.PopoverSpec{
-		Key:          "scripts-scope-popover",
-		AnchorHandle: st.ScopeAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignStart,
-		Width:        240,
-		MaxHeight:    overlay.PopoverMaxHeight,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        lbl.ScopeLabel,
+func buildScopePopover(p theme.Palette, st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
+	overlay.Popover(p, overlay.PopoverSpec{
+		Key:       "scripts-scope-popover",
+		Anchor:    st.ScopeAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     240,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     lbl.ScopeLabel,
 		OnClose: func() {
-			st.ScopeMenuOpen = false
+			setScopeMenuOpen(st, false)
 		},
 		Body: func(ui.Element) {
-			overlay.MenuItem(c, p, overlay.MenuItemSpec{
+			overlay.MenuItem(p, overlay.MenuItemSpec{
 				Key:      "scripts-scope-global",
 				Title:    lbl.GlobalDefaults,
 				Label:    lbl.ScopeLabel + " · " + lbl.GlobalDefaults,
@@ -55,14 +60,15 @@ func buildScopePopover(c *ui.Context, p theme.Palette, st *statediag.ScriptsSett
 				Selected: st.Scope == statediag.ScopeGlobal,
 				OnClick: func() {
 					st.SelectGlobal()
+					Notify(st)
 				},
 			})
 			if len(host.Projects) > 0 {
-				overlay.MenuSeparator(c, p)
-				overlay.MenuSection(c, p, "scripts-scope-projects-head", lbl.ProjectsGroup, theme.Space4)
+				overlay.MenuSeparator(p)
+				overlay.MenuSection(p, "scripts-scope-projects-head", lbl.ProjectsGroup, theme.Space4)
 				for _, raw := range host.Projects {
 					pr := raw
-					overlay.MenuItem(c, p, overlay.MenuItemSpec{
+					overlay.MenuItem(p, overlay.MenuItemSpec{
 						Key:      "scripts-scope-proj-" + pr.ID,
 						Title:    pr.Name,
 						Label:    lbl.ScopeLabel + " · " + pr.Name,
@@ -71,6 +77,7 @@ func buildScopePopover(c *ui.Context, p theme.Palette, st *statediag.ScriptsSett
 						Selected: st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID,
 						OnClick: func() {
 							st.SelectProject(pr.ID)
+							Notify(st)
 						},
 					})
 				}
@@ -79,13 +86,12 @@ func buildScopePopover(c *ui.Context, p theme.Palette, st *statediag.ScriptsSett
 	})
 }
 
-func buildResetConfirmDialog(c *ui.Context, p theme.Palette, st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
+func buildResetConfirmDialog(p theme.Palette, st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
 	proj := selectedProject(st, host.Projects)
 	if proj == nil {
-		st.ConfirmReset = false
 		return
 	}
-	overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
+	overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
 		BackdropKey:  "scripts-reset-backdrop",
 		DialogKey:    "scripts-reset-confirm",
 		Icon:         ic.Reset,
@@ -98,7 +104,7 @@ func buildResetConfirmDialog(c *ui.Context, p theme.Palette, st *statediag.Scrip
 		ConfirmLabel: lbl.ResetConfirmAction,
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
-			st.ConfirmReset = false
+			setConfirmReset(st, false)
 		},
 		OnConfirm: func() {
 			_ = ResetProjectScope(st, host) // 错误写入 st.ActionError 横幅。
@@ -106,12 +112,12 @@ func buildResetConfirmDialog(c *ui.Context, p theme.Palette, st *statediag.Scrip
 	})
 }
 
-func buildDeleteConfirmDialog(c *ui.Context, p theme.Palette, st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
+func buildDeleteConfirmDialog(p theme.Palette, st *statediag.ScriptsSettingsState, host Host, lbl Labels, ic Icons) {
 	target := st.DeleteTarget
 	if target == nil {
 		return
 	}
-	overlay.ConfirmDialog(c, p, overlay.ConfirmDialogSpec{
+	overlay.ConfirmDialog(p, overlay.ConfirmDialogSpec{
 		BackdropKey:  "scripts-del-backdrop",
 		DialogKey:    "scripts-del-confirm",
 		Icon:         ic.Delete,
@@ -125,12 +131,14 @@ func buildDeleteConfirmDialog(c *ui.Context, p theme.Palette, st *statediag.Scri
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			st.DeleteTarget = nil
+			setDeleteTarget(st, false)
 		},
 		OnConfirm: func() {
 			id := target.ID
 			st.DeleteTarget = nil
+			setDeleteTarget(st, false)
 			if err := DeleteScopeScript(st, host, id); err == nil && st.Editor.Open && st.Editor.EditingID == id {
-				st.Editor.Close()
+				closeEditor(st)
 			}
 		},
 	})

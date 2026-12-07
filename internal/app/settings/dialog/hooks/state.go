@@ -1,4 +1,4 @@
-// state.go 定义「设置 › 钩子」页面的独立状态树、新建/编辑表单状态与子浮层生命周期管理。
+// state.go 定义「设置 › 钩子」页面的独立状态树、新建/编辑表单状态与 MyGo 1.0 信号生命周期管理。
 package hooks
 
 import (
@@ -76,11 +76,11 @@ type EditorState struct {
 	Saving      bool
 
 	FocusField    string
-	NameHandle    ui.Handle
-	MatcherHandle ui.Handle
-	CommandHandle ui.Handle
-	ArgsHandle    ui.Handle
-	TimeoutHandle ui.Handle
+	NameHandle    ui.Element
+	MatcherHandle ui.Element
+	CommandHandle ui.Element
+	ArgsHandle    ui.Element
+	TimeoutHandle ui.Element
 }
 
 // OpenCreate 打开新建钩子弹窗，默认超时 60s、Shell 模式、启用状态并经 FocusBind 聚焦命令框。
@@ -144,11 +144,12 @@ func (e *EditorState) Close() {
 }
 
 // State 维护「设置 › 钩子」页面的当前作用域、已加载钩子快照、项目审核结果及子浮层状态。
+// 外部直接修改导出字段后应调用 Notify()，以同步内部 MyGo 1.0 信号。
 type State struct {
 	Scope             Scope
 	SelectedProjectID string
 	ProjectMenuOpen   bool
-	ProjectAnchor     ui.Handle
+	ProjectAnchor     ui.Element
 	ShowAllEvents     bool
 
 	LoadedKey   string
@@ -160,6 +161,18 @@ type State struct {
 
 	Editor       EditorState
 	DeleteTarget *DeleteTarget
+
+	// 内部 MyGo 1.0 细粒度响应式信号（惰性初始化）。
+	pageRev        *ui.Signal[uint64]
+	scopeSegSig    *ui.Signal[int]
+	showAllSig     *ui.Signal[bool]
+	projectMenuSig *ui.Signal[bool]
+	editorOpenSig  *ui.Signal[bool]
+	editorRev      *ui.Signal[uint64]
+	editorGen      uint64
+	syncEditor     func()
+	deleteOpenSig  *ui.Signal[bool]
+	deleteRev      *ui.Signal[uint64]
 }
 
 // StateFor 惰性初始化并从 *any 槽位取回强类型 *State，避免上层 state 包反向依赖本包。
@@ -175,6 +188,130 @@ func StateFor(slot *any) *State {
 	return st
 }
 
+func scopeSegValue(sc Scope) int {
+	if sc == ScopeProject {
+		return 1
+	}
+	return 0
+}
+
+func (s *State) ensureSignals() {
+	if s == nil || s.pageRev != nil {
+		return
+	}
+	s.pageRev = ui.NewSignal(uint64(0))
+	s.scopeSegSig = ui.NewSignal(scopeSegValue(s.Scope))
+	s.showAllSig = ui.NewSignal(s.ShowAllEvents)
+	s.projectMenuSig = ui.NewSignal(s.ProjectMenuOpen)
+	s.editorOpenSig = ui.NewSignal(s.Editor.Open)
+	s.editorRev = ui.NewSignal(uint64(0))
+	s.deleteOpenSig = ui.NewSignal(s.DeleteTarget != nil)
+	s.deleteRev = ui.NewSignal(uint64(0))
+}
+
+// Notify 将导出字段的最新变更同步到内部响应式信号并触发增量刷新。
+func (s *State) Notify() {
+	if s == nil || s.pageRev == nil {
+		return
+	}
+	wantSeg := scopeSegValue(s.Scope)
+	if s.scopeSegSig.Peek() != wantSeg {
+		s.scopeSegSig.Set(wantSeg)
+	}
+	if s.showAllSig.Peek() != s.ShowAllEvents {
+		s.showAllSig.Set(s.ShowAllEvents)
+	}
+	s.projectMenuSig.Set(s.ProjectMenuOpen)
+
+	wasEditorOpen := s.editorOpenSig.Peek()
+	if s.Editor.Open {
+		if !wasEditorOpen {
+			s.editorRev.Set(s.editorRev.Peek() + 1)
+			s.editorOpenSig.Set(true)
+		} else if s.syncEditor != nil {
+			s.syncEditor()
+		}
+	} else if wasEditorOpen {
+		s.editorOpenSig.Set(false)
+	}
+
+	if s.DeleteTarget != nil {
+		s.deleteRev.Set(s.deleteRev.Peek() + 1)
+		s.deleteOpenSig.Set(true)
+	} else {
+		s.deleteOpenSig.Set(false)
+	}
+	s.pageRev.Set(s.pageRev.Peek() + 1)
+}
+
+func (s *State) notifyPage() {
+	if s == nil || s.pageRev == nil {
+		return
+	}
+	wantSeg := scopeSegValue(s.Scope)
+	if s.scopeSegSig.Peek() != wantSeg {
+		s.scopeSegSig.Set(wantSeg)
+	}
+	s.pageRev.Set(s.pageRev.Peek() + 1)
+}
+
+func (s *State) setProjectMenuOpen(open bool) {
+	if s == nil {
+		return
+	}
+	s.ProjectMenuOpen = open
+	if s.projectMenuSig != nil {
+		s.projectMenuSig.Set(open)
+	}
+}
+
+func (s *State) openEditorCreate(ev corehooks.Event) {
+	if s == nil {
+		return
+	}
+	s.Editor.OpenCreate(ev)
+	if s.editorOpenSig != nil {
+		s.editorRev.Set(s.editorRev.Peek() + 1)
+		s.editorOpenSig.Set(true)
+	}
+}
+
+func (s *State) openEditorEdit(entry HookEntry) {
+	if s == nil {
+		return
+	}
+	s.Editor.OpenEdit(entry)
+	if s.editorOpenSig != nil {
+		s.editorRev.Set(s.editorRev.Peek() + 1)
+		s.editorOpenSig.Set(true)
+	}
+}
+
+func (s *State) closeEditor() {
+	if s == nil {
+		return
+	}
+	s.Editor.Close()
+	if s.editorOpenSig != nil {
+		s.editorOpenSig.Set(false)
+	}
+}
+
+func (s *State) setDeleteTarget(target *DeleteTarget) {
+	if s == nil {
+		return
+	}
+	s.DeleteTarget = target
+	if s.deleteOpenSig != nil {
+		if target != nil {
+			s.deleteRev.Set(s.deleteRev.Peek() + 1)
+			s.deleteOpenSig.Set(true)
+		} else {
+			s.deleteOpenSig.Set(false)
+		}
+	}
+}
+
 // SelectGlobal 切换至全局用户钩子作用域并关闭项目下拉。
 func (s *State) SelectGlobal() {
 	if s == nil {
@@ -184,6 +321,10 @@ func (s *State) SelectGlobal() {
 	s.ProjectMenuOpen = false
 	s.ActionError = ""
 	s.LoadedKey = ""
+	if s.pageRev != nil {
+		s.projectMenuSig.Set(false)
+		s.scopeSegSig.Set(0)
+	}
 }
 
 // SelectProject 切换至指定项目作用域并关闭项目下拉。
@@ -196,9 +337,13 @@ func (s *State) SelectProject(projectID string) {
 	s.ProjectMenuOpen = false
 	s.ActionError = ""
 	s.LoadedKey = ""
+	if s.pageRev != nil {
+		s.projectMenuSig.Set(false)
+		s.scopeSegSig.Set(1)
+	}
 }
 
-// Invalidate 失效磁盘快照缓存，使下次渲染重新加载配置与信任状态。
+// Invalidate 失效磁盘快照缓存，使下次刷新重新加载配置与信任状态。
 func (s *State) Invalidate() {
 	if s == nil {
 		return
@@ -222,4 +367,9 @@ func (s *State) ResetOverlays() {
 	s.ProjectMenuOpen = false
 	s.Editor.Close()
 	s.DeleteTarget = nil
+	if s.pageRev != nil {
+		s.projectMenuSig.Set(false)
+		s.editorOpenSig.Set(false)
+		s.deleteOpenSig.Set(false)
+	}
 }

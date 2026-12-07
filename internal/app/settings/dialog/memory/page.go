@@ -5,6 +5,7 @@ package memory
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -16,26 +17,30 @@ import (
 )
 
 // BuildMemoryPage 渲染「设置 › 个性化 › 记忆」管理页主体内容（弹窗与浮层由 BuildMemoryOverlays 挂载）。
-func BuildMemoryPage(c *ui.Context, p theme.Palette, st *State, host Host) {
+func BuildMemoryPage(p theme.Palette, st *State, host Host) {
 	if st == nil {
 		return
 	}
-	ensureLoaded(st, host)
+	loadInitial(st, host)
+	st.ensureSignals()
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 	reduced := host.Reduced || p.Reduced
-	wsRoot, wsName := activeWorkspace(st, host)
 
-	ui.Column(c.Key("memory-settings-page")).FillWidth().Gap(theme.Space20).Children(func() {
-		ui.Row(c.Key("memory-header")).FillWidth().AlignItems(ui.Start).Gap(theme.Space12).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-					ui.Icon(c, ic.Brain).Size(17, 17).TextColor(p.InkMuted).Shrink(0)
-					ui.Text(c, lbl.Title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+	ui.Watch(st.focusSig.Get, func(next, _ string) {
+		st.FocusField = next
+	})
+
+	ui.Column().Key("memory-settings-page").Style(s.Width(s.Fill), s.Gap(theme.Space20)).Children(func() {
+		ui.Row().Key("memory-header").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space12)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+					ui.Icon(ic.Brain).Style(s.Width(17), s.Height(17), s.TextColor(p.InkMuted), s.NoShrink(true))
+					ui.Text(lbl.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
 				})
-				ui.Text(c, lbl.Subtitle).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+				ui.Text(lbl.Subtitle).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkMuted))
 			})
-			action.IconButton(c, p, action.IconSpec{
+			action.IconButton(p, action.IconSpec{
 				Key:      "memory-refresh-btn",
 				Icon:     ic.Refresh,
 				Label:    lbl.Refresh,
@@ -50,54 +55,59 @@ func BuildMemoryPage(c *ui.Context, p theme.Palette, st *State, host Host) {
 			})
 		})
 
-		buildSwitchesCard(c, p, st, host, lbl, reduced)
+		buildSwitchesCard(p, st, host, lbl, reduced)
 
-		if !st.Settings.ProjectEnabled {
-			feedback.Banner(c, p, feedback.BannerSpec{
+		ui.Show(func() bool { return !st.projectEnabledSig.Get() }, func() {
+			feedback.Banner(p, feedback.BannerSpec{
 				Key:    "memory-project-disabled-banner",
 				Tone:   feedback.BannerWarning,
 				Icon:   ic.Alert,
 				Title:  lbl.ProjectDisabledBanner,
 				Detail: lbl.ProjectDisabledDetail,
 			})
-		}
+		})
 
-		if st.LoadError != "" {
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key:    "memory-load-error",
-				Tone:   feedback.BannerDanger,
-				Icon:   ic.Alert,
-				Detail: st.LoadError,
-			})
-		}
-		if st.ActionError != "" {
-			feedback.Banner(c, p, feedback.BannerSpec{
-				Key:    "memory-action-error",
-				Tone:   feedback.BannerDanger,
-				Icon:   ic.Alert,
-				Detail: st.ActionError,
-			})
-		}
+		ui.Dynamic(func() {
+			_ = st.pageRev.Get()
+			if st.LoadError != "" {
+				feedback.Banner(p, feedback.BannerSpec{
+					Key:    "memory-load-error",
+					Tone:   feedback.BannerDanger,
+					Icon:   ic.Alert,
+					Detail: st.LoadError,
+				})
+			}
+			if st.ActionError != "" {
+				feedback.Banner(p, feedback.BannerSpec{
+					Key:    "memory-action-error",
+					Tone:   feedback.BannerDanger,
+					Icon:   ic.Alert,
+					Detail: st.ActionError,
+				})
+			}
+		})
 
-		buildUserMemorySection(c, p, st, host, lbl, ic)
-		buildProjectMemorySection(c, p, st, host, wsRoot, wsName, lbl, ic, reduced)
+		buildUserMemorySection(p, st, host, lbl, ic)
+		buildProjectMemorySection(p, st, host, lbl, ic, reduced)
 	})
 }
 
-func buildSwitchesCard(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels, reduced bool) {
-	ui.Column(c.Key("memory-switches-card")).FillWidth().Radius(p.RCard).Background(p.Card).
-		Border(1, p.LineSoft).Clip().Children(func() {
-		buildSwitchRow(c, p, "memory-sw-user", lbl.SwitchUserTitle, lbl.SwitchUserDetail, st.Settings.UserEnabled, reduced, false, func(on bool) {
+func buildSwitchesCard(p theme.Palette, st *State, host Host, lbl Labels, reduced bool) {
+	ui.Column().Key("memory-switches-card").Style(
+		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+	).Children(func() {
+		buildSwitchRow(p, "memory-sw-user", lbl.SwitchUserTitle, lbl.SwitchUserDetail, st.userEnabledSig, reduced, false, func(on bool) {
 			next := st.Settings
 			next.UserEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(c, p, "memory-sw-project", lbl.SwitchProjectTitle, lbl.SwitchProjectDetail, st.Settings.ProjectEnabled, reduced, true, func(on bool) {
+		buildSwitchRow(p, "memory-sw-project", lbl.SwitchProjectTitle, lbl.SwitchProjectDetail, st.projectEnabledSig, reduced, true, func(on bool) {
 			next := st.Settings
 			next.ProjectEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
 		})
-		buildSwitchRow(c, p, "memory-sw-autosum", lbl.SwitchAutoSumTitle, lbl.SwitchAutoSumDetail, st.Settings.AutoSummarizeEnabled, reduced, true, func(on bool) {
+		buildSwitchRow(p, "memory-sw-autosum", lbl.SwitchAutoSumTitle, lbl.SwitchAutoSumDetail, st.autoSumEnabledSig, reduced, true, func(on bool) {
 			next := st.Settings
 			next.AutoSummarizeEnabled = on
 			_ = SaveSettings(st, host, next) // 错误写入 st.ActionError 横幅。
@@ -105,120 +115,126 @@ func buildSwitchesCard(c *ui.Context, p theme.Palette, st *State, host Host, lbl
 	})
 }
 
-func buildSwitchRow(c *ui.Context, p theme.Palette, key, title, detail string, checked, reduced, topDivider bool, onChange func(bool)) {
-	row := ui.Row(c.Key(key+"-row")).FillWidth().Padding(theme.Space12, theme.Space16).
-		AlignItems(ui.Center).Gap(theme.Space12)
+func buildSwitchRow(p theme.Palette, key, title, detail string, checked *ui.Signal[bool], reduced, topDivider bool, onChange func(bool)) {
+	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.Gap(theme.Space12)}
 	if topDivider {
-		row.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
+		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft))
 	}
-	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-			ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-			ui.Text(c, detail).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
+	ui.Row().Key(key + "-row").Style(rowAttrs...).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
+			ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
+			ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkMuted))
 		})
-		form.Switch(c, p, key, "开关："+title, checked, reduced, onChange)
+		form.Switch(p, key, "开关："+title, checked, reduced, onChange)
 	})
 }
 
-func buildUserMemorySection(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+func buildUserMemorySection(p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
 	userPath := ""
 	if host.Store != nil {
 		userPath = host.Store.UserMemoryFilePath()
 	}
-	userPrompted := userLatestPromptedAt(st.UserEntries)
 
-	ui.Column(c.Key("memory-user-section")).FillWidth().Gap(theme.Space8).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Text(c, lbl.UserSectionTitle).FontSize(theme.FontH3).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+	ui.Column().Key("memory-user-section").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+			ui.Text(lbl.UserSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
 		})
 
-		ui.Column(c.Key("memory-user-card")).FillWidth().Radius(p.RCard).Background(p.Card).
-			Border(1, p.LineSoft).Clip().Children(func() {
-			buildAddUserMemoryBar(c, p, st, host, lbl, ic)
-			buildMemoryFileRow(c, p, memoryRowSpec{
-				Key:            "memory-file-user",
-				Icon:           ic.Book,
-				Title:          lbl.UserFileTitle,
-				Badge:          lbl.UserFileBadge,
-				BadgeTone:      display.BadgeInfo,
-				StatusText:     lbl.EntriesCount(len(st.UserEntries)),
-				Path:           userPath,
-				LastPromptedAt: userPrompted,
-				ClearDisabled:  len(st.UserEntries) == 0,
-				TopDivider:     true,
-				OnView: func() {
-					st.Preview = &PreviewFile{
-						Kind:           "user",
-						Title:          lbl.UserFileTitle,
-						Badge:          lbl.UserFileBadge,
-						Path:           userPath,
-						Content:        formatUserMemoryContent(st.UserEntries),
-						LastPromptedAt: userPrompted,
-					}
-				},
-				OnClear: func() {
-					st.ClearTarget = &ClearTarget{
-						Kind:        ClearKindUserAll,
-						Title:       lbl.ClearUserTitle,
-						Detail:      lbl.ClearUserDetail(len(st.UserEntries)),
-						ConfirmText: lbl.ConfirmDelete,
-					}
-				},
-			}, lbl, ic)
-		})
-	})
-}
-
-func buildAddUserMemoryBar(c *ui.Context, p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
-	ui.Row(c.Key("memory-add-user-bar")).FillWidth().Padding(theme.Space12, theme.Space16).
-		AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-		box := ui.Row(c.Key("memory-add-user-box")).Grow(1).MinWidth(0).Height(theme.HeightForm).
-			Padding(0, theme.Space10).Radius(p.RBtn).Background(p.Input).AlignItems(ui.Center)
-		focused := st.NewUserHandle.Focused(c)
-		p.HoverWith(box.Border(1, fieldBorderColor(p, focused, box.Hovered())), motion.FieldFocus())
-		box.Children(func() {
-			in := ui.TextInputBase(c.Key("memory-add-user-in"), &st.NewUserDraft).
-				Bind(&st.NewUserHandle).
-				FocusBind(&st.FocusField, "new-user-memory").
-				Label(lbl.AddUserAction).
-				Placeholder(lbl.AddUserPlaceholder).PlaceholderColor(p.InkFaint).
-				FontSize(theme.FontControl).TextColor(p.Ink).Grow(1).MinWidth(0).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Mods == 0 && k.Key == ui.KeyEscape {
-					st.FocusField = ""
-					return true
-				}
-				if k.Mods == 0 && k.Key == ui.KeyEnter {
-					_ = AddUserMemory(st, host) // 错误写入 st.ActionError 横幅。
-					return true
-				}
-				return false
+		ui.Column().Key("memory-user-card").Style(
+			s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card),
+			s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+		).Children(func() {
+			buildAddUserMemoryBar(p, st, host, lbl, ic)
+			ui.Dynamic(func() {
+				_ = st.pageRev.Get()
+				userPrompted := userLatestPromptedAt(st.UserEntries)
+				buildMemoryFileRow(p, memoryRowSpec{
+					Key:            "memory-file-user",
+					Icon:           ic.Book,
+					Title:          lbl.UserFileTitle,
+					Badge:          lbl.UserFileBadge,
+					BadgeTone:      display.BadgeInfo,
+					StatusText:     lbl.EntriesCount(len(st.UserEntries)),
+					Path:           userPath,
+					LastPromptedAt: userPrompted,
+					ClearDisabled:  len(st.UserEntries) == 0,
+					TopDivider:     true,
+					OnView: func() {
+						st.setPreview(&PreviewFile{
+							Kind:           "user",
+							Title:          lbl.UserFileTitle,
+							Badge:          lbl.UserFileBadge,
+							Path:           userPath,
+							Content:        formatUserMemoryContent(st.UserEntries),
+							LastPromptedAt: userPrompted,
+						})
+					},
+					OnClear: func() {
+						st.setClearTarget(&ClearTarget{
+							Kind:        ClearKindUserAll,
+							Title:       lbl.ClearUserTitle,
+							Detail:      lbl.ClearUserDetail(len(st.UserEntries)),
+							ConfirmText: lbl.ConfirmDelete,
+						})
+					},
+				}, lbl, ic)
 			})
-			if in.Changed() {
-				st.ActionError = ""
-			}
-		})
-		action.Button(c, p, action.ButtonSpec{
-			Key:      "memory-add-user-btn",
-			Label:    lbl.AddUserAction,
-			Icon:     ic.Plus,
-			Tone:     action.ToneOutline,
-			Size:     action.SizeMD,
-			Disabled: strings.TrimSpace(st.NewUserDraft) == "",
-			OnClick: func() {
-				_ = AddUserMemory(st, host) // 错误写入 st.ActionError 横幅。
-			},
 		})
 	})
 }
 
-func fieldBorderColor(p theme.Palette, focused, hovered bool) ui.Color {
-	if focused {
-		return p.Accent.Alpha(0.55)
-	}
-	if hovered {
-		return p.InkFaint.Alpha(0.55)
-	}
-	return p.Line
+func buildAddUserMemoryBar(p theme.Palette, st *State, host Host, lbl Labels, ic Icons) {
+	ui.Row().Key("memory-add-user-bar").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+		ui.Row().Key("memory-add-user-box").Style(
+			s.Grow(1), s.MinWidth(0), s.Height(theme.HeightForm), s.Padding(0, theme.Space10),
+			s.Radius(p.RBtn), s.Background(p.Input), s.Align(s.Center),
+			s.BorderWidth(1), s.BorderColor(p.Line),
+			s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
+			s.FocusWithin(s.BorderColor(p.Accent.Alpha(0.55))),
+			theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+		).Children(func() {
+			ti := ui.TextInputBase(st.newUserDraftSig).
+				Placeholder(lbl.AddUserPlaceholder).
+				OnChange(func() {
+					st.NewUserDraft = st.newUserDraftSig.Peek()
+					if st.ActionError != "" {
+						st.ActionError = ""
+						st.notifyPage()
+					}
+				}).
+				OnTextKey(func(k ui.TextKey) bool {
+					if k.Mods == 0 && k.Key == ui.KeyEscape {
+						st.FocusField = ""
+						st.focusSig.Set("")
+						return true
+					}
+					if k.Mods == 0 && k.Key == ui.KeyEnter {
+						_ = AddUserMemory(st, host) // 错误写入 st.ActionError 横幅。
+						return true
+					}
+					return false
+				})
+			ti.Key("memory-add-user-in").
+				Ref(&st.NewUserHandle).
+				FocusBind(st.focusSig, "new-user-memory").
+				Label(lbl.AddUserAction).
+				Style(s.PlaceholderColor(p.InkFaint), s.FontSize(theme.FontControl), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		})
+
+		emptyDraft := ui.NewMemo(func() bool { return strings.TrimSpace(st.newUserDraftSig.Get()) == "" })
+		ui.DynamicOn(emptyDraft.Get, func(isEmpty bool) {
+			action.Button(p, action.ButtonSpec{
+				Key:      "memory-add-user-btn",
+				Label:    lbl.AddUserAction,
+				Icon:     ic.Plus,
+				Tone:     action.ToneOutline,
+				Size:     action.SizeMD,
+				Disabled: isEmpty,
+				OnClick: func() {
+					_ = AddUserMemory(st, host) // 错误写入 st.ActionError 横幅。
+				},
+			})
+		})
+	})
 }

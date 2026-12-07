@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -14,27 +15,58 @@ import (
 )
 
 // BuildSetupStatusBar 在工作树初始化同步等待期间渲染紧凑状态条；bar 未激活时直接返回。
-func BuildSetupStatusBar(c *ui.Context, p theme.Palette, bar *statediag.SetupStatusBar, lbl Labels, ic Icons, now time.Time) {
+func BuildSetupStatusBar(p theme.Palette, bar *statediag.SetupStatusBar, lbl Labels, ic Icons, now time.Time) {
+	c := ui.Current()
 	if bar == nil || !bar.Active {
 		return
 	}
 	lbl = lbl.Resolve()
 	ic = ic.Resolve()
-	if now.IsZero() && c != nil {
-		now = c.Now()
-	}
-	if c != nil {
-		c.After(time.Second)
-	}
-	elapsed := formatSetupElapsed(bar.ElapsedSeconds(now))
 
-	ui.Row(c.Key("scripts-setup-status-bar")).FillWidth().Padding(theme.Space8, theme.Space12).
-		Gap(theme.Space8).AlignItems(ui.Center).Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).Children(func() {
-		feedback.StatusDot(c, 7, p.Accent, false)
-		ui.Text(c, lbl.SetupRunning(bar.ScriptName)).FontSize(theme.FontCaption).TextColor(p.InkMuted).
-			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		ui.Text(c, elapsed).FontSize(theme.FontCaption).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine().Shrink(0)
-		action.Button(c, p, action.ButtonSpec{
+	mountClock := c.Now()
+	baseNow := now
+	if baseNow.IsZero() {
+		baseNow = mountClock
+	}
+	elapsedSig := ui.NewSignal(bar.ElapsedSeconds(baseNow))
+
+	var cancelTimer func()
+	var scheduleTick func()
+	scheduleTick = func() {
+		cancelTimer = c.After(time.Second, func() {
+			if !bar.Active {
+				return
+			}
+			cur := baseNow.Add(c.Now().Sub(mountClock))
+			elapsedSig.Set(bar.ElapsedSeconds(cur))
+			scheduleTick()
+		})
+	}
+	scheduleTick()
+	ui.OnCleanup(func() {
+		if cancelTimer != nil {
+			cancelTimer()
+			cancelTimer = nil
+		}
+	})
+
+	ui.Row().Key("scripts-setup-status-bar").Style(
+		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8),
+		s.Align(s.Center), s.Radius(p.RBtn), s.Background(p.Card),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+	).Children(func() {
+		feedback.StatusDot(7, p.Accent, false)
+		ui.Text(lbl.SetupRunning(bar.ScriptName)).Style(
+			s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted),
+			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+		)
+		ui.Text(func() string {
+			return formatSetupElapsed(elapsedSig.Get())
+		}).Style(
+			s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+			s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true),
+		)
+		action.Button(p, action.ButtonSpec{
 			Key:      "scripts-setup-open-terminal",
 			Label:    lbl.ViewTerminal,
 			Icon:     ic.Terminal,

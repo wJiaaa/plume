@@ -3,13 +3,28 @@ package personalization
 
 import (
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/prompt"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现视图/绑定内写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
 
 func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	store := prompt.NewPresetStore(t.TempDir(), nil)
@@ -34,13 +49,11 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	}
 
 	m := locales.In("zh")
-	p := theme.Compute(false, ui.Hex("#3B82F6"), 0)
+	p := theme.Compute(false, s.Hex("#3B82F6"), 0)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		host.GlobalInstructions = savedInst
-		host.Tone = selectedTone
-		BuildPage(c, p, m, st, host)
-		BuildOverlays(c, p, m, st, host)
+	tester := ui.NewTester(func() {
+		BuildPage(p, m, st, host)
+		BuildOverlays(p, m, st, host)
 	}, 800, 720)
 
 	tester.Frame()
@@ -59,7 +72,7 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	st.Editor.Name = "My Custom"
 	st.Editor.Identity = "You are My Custom Agent."
 	st.StashEditorDraft()
-	st.Editor = nil
+	st.closeEditor()
 	tester.Frame()
 
 	st.OpenNewEditor(m.PromptPresetNewTitle())
@@ -83,6 +96,44 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	if st.Editor != nil || len(st.Drafts) != 0 {
 		t.Fatalf("确认放弃后应关闭弹窗并清空草稿")
 	}
+
+	// 3. 保存全局自定义指令：进入 2 秒「已保存」反馈并在超时后自动回落。
+	st.InstructionsDraft = "Always reply concisely."
+	st.Notify()
+	tester.Frame()
+	if err := tester.Click(m.CommonSave()); err != nil {
+		t.Fatalf("点击保存指令失败: %v", err)
+	}
+	tester.Frame()
+	if savedInst != "Always reply concisely." {
+		t.Fatalf("SaveInstructions 未写入期望值，got=%q", savedInst)
+	}
+	if !tester.HasText(m.CommonSaved()) {
+		t.Fatalf("保存后应展示已保存反馈 %q，实际=%q", m.CommonSaved(), tester.Texts())
+	}
+	tester.Advance(savedFeedbackDuration + 50*time.Millisecond)
+	tester.Frame()
+	if tester.HasText(m.CommonSaved()) {
+		t.Fatalf("2 秒后已保存反馈应自动回落，实际=%q", tester.Texts())
+	}
+
+	// 4. 语气下拉选择切换。
+	if err := tester.Click(m.PersonalizationToneTitle()); err != nil {
+		t.Fatalf("点击语气下拉失败: %v", err)
+	}
+	tester.Frame()
+	if !st.ToneMenuOpen {
+		t.Fatal("点击语气选择框后应打开下拉菜单")
+	}
+	if err := tester.Click(m.ToneTerse()); err != nil {
+		t.Fatalf("选择精炼语气失败: %v", err)
+	}
+	tester.Frame()
+	if st.ToneMenuOpen || selectedTone != prompt.ToneConcise {
+		t.Fatalf("选择语气后状态异常：open=%v tone=%q", st.ToneMenuOpen, selectedTone)
+	}
+
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestPersonalizationEditorScrollsAndKeepsFooterVisibleInShortViewport(t *testing.T) {
@@ -97,13 +148,13 @@ func TestPersonalizationEditorScrollsAndKeepsFooterVisibleInShortViewport(t *tes
 		RemovePreset: func(id string) error { return store.Remove(id) },
 	}
 	m := locales.In("zh")
-	p := theme.Compute(false, ui.Hex("#3B82F6"), 0)
+	p := theme.Compute(false, s.Hex("#3B82F6"), 0)
 
 	// 440px 矮视口下打开 640px 预设编辑弹窗：中间表单必须包在滚动容器内，底栏保存/取消按钮保持在视口内可见可点击。
 	const vpH = 440
-	tester := ui.NewTester(func(c *ui.Context) {
-		BuildPage(c, p, m, st, host)
-		BuildOverlays(c, p, m, st, host)
+	tester := ui.NewTester(func() {
+		BuildPage(p, m, st, host)
+		BuildOverlays(p, m, st, host)
 	}, 720, vpH)
 
 	tester.Frame()
@@ -125,4 +176,5 @@ func TestPersonalizationEditorScrollsAndKeepsFooterVisibleInShortViewport(t *tes
 	if st.Editor != nil {
 		t.Fatal("点击取消后弹窗应关闭")
 	}
+	assertNoReactiveIssues(t, tester)
 }
