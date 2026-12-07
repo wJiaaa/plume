@@ -1,4 +1,4 @@
-// welcome_quote.go 接入通用 WelcomeLineContributor（如外部插件声明的 welcome_line 轻槽位）：
+// welcome_line.go 接入通用 WelcomeLineContributor（如外部插件声明的 welcome_line 轻槽位）：
 // 启用时在欢迎问候语下方保留 1 行空占位防输入框跳动，内容就绪后居中原地淡入；无插件提供或空值时保持极简空白。
 package running
 
@@ -49,7 +49,7 @@ func (a *view) resolveWelcomeLine(c *ui.Context) welcomeLineState {
 		}
 		wc.RefreshWelcomeLine(lifeCtx, locale)
 		return welcomeLineState{
-			key:     "quote-placeholder",
+			key:     "placeholder",
 			loading: true,
 		}
 	}
@@ -60,16 +60,16 @@ func (a *view) resolveWelcomeLine(c *ui.Context) welcomeLineState {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(clean))
 	return welcomeLineState{
-		key:  "quote-" + strconv.FormatUint(h.Sum64(), 36),
+		key:  "text-" + strconv.FormatUint(h.Sum64(), 36),
 		text: clean,
 	}
 }
 
-func (a *view) buildWelcomeQuoteLine(c *ui.Context, p theme.Palette, cp *state.ChatPane, st welcomeLineState, subSize, subLH, subTracking float32, reduced bool) {
+func (a *view) buildWelcomeLine(c *ui.Context, p theme.Palette, cp *state.ChatPane, st welcomeLineState, subSize, subLH, subTracking float32, reduced bool) {
 	if !st.loading && st.text == "" {
 		return
 	}
-	// 始终保留 1lh 最小高度，加载占位与语录到达之间零跳动，就绪后居中原地淡入。
+	// 始终保留 1lh 最小高度，加载占位与文案到达之间零跳动，就绪后居中原地淡入。
 	ui.Column(paneKey(cp, c, "welcome-line-slot")).FillWidth().MinHeight(subSize * subLH).AlignItems(ui.Center).Children(func() {
 		if st.loading || st.text == "" {
 			return

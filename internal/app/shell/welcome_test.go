@@ -454,17 +454,17 @@ func TestWelcomeExternalWelcomeLineSlotAndToggle(t *testing.T) {
 		t.Fatalf("外部插件发布 welcome_line 后欢迎页应显示 %q，画面上是 %q", wantLine, h.tester.Texts())
 	}
 	greetRect, okG := h.tester.Find(chatrun.Greeting(h.tester.Now()))
-	quoteRect, okQ := h.tester.Find(wantLine)
+	lineRect, okL := h.tester.Find(wantLine)
 	inputRect, okI := h.tester.Find("消息")
-	if !okG || !okQ || !okI {
-		t.Fatalf("应同时定位问候语/欢迎页扩展行/输入框：okG=%v okQ=%v okI=%v", okG, okQ, okI)
+	if !okG || !okL || !okI {
+		t.Fatalf("应同时定位问候语/欢迎页扩展行/输入框：okG=%v okL=%v okI=%v", okG, okL, okI)
 	}
-	if quoteRect.Y <= greetRect.Y+greetRect.H-1 || quoteRect.Y+quoteRect.H >= inputRect.Y {
-		t.Fatalf("欢迎页扩展行应位于问候语下方且在输入框上方：greet=%+v line=%+v input=%+v", greetRect, quoteRect, inputRect)
+	if lineRect.Y <= greetRect.Y+greetRect.H-1 || lineRect.Y+lineRect.H >= inputRect.Y {
+		t.Fatalf("欢迎页扩展行应位于问候语下方且在输入框上方：greet=%+v line=%+v input=%+v", greetRect, lineRect, inputRect)
 	}
 	paneCenter := (kit.SidebarDefaultWidth + (1240 - kit.CardInset)) / 2
-	if math.Abs(float64((quoteRect.X+quoteRect.W/2)-paneCenter)) > 5 {
-		t.Fatalf("欢迎页扩展行应在对话区水平居中：paneCenter=%.1f line=%+v", paneCenter, quoteRect)
+	if math.Abs(float64((lineRect.X+lineRect.W/2)-paneCenter)) > 5 {
+		t.Fatalf("欢迎页扩展行应在对话区水平居中：paneCenter=%.1f line=%+v", paneCenter, lineRect)
 	}
 
 	// 3. 外部插件通过 Disabled 文档隐藏展示时，文案立即消失且不回退旧副标题。

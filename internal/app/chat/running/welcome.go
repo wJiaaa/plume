@@ -146,7 +146,7 @@ func greetingFor(m locales.Messages, now time.Time) string {
 func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPane, buildComposer func()) {
 	m := locales.In(c.Locale())
 	lineState := a.resolveWelcomeLine(c)
-	hasQuoteSlot := lineState.loading || lineState.text != ""
+	hasWelcomeLine := lineState.loading || lineState.text != ""
 
 	winW, _ := c.Size()
 	compact := winW > 0 && winW < kit.CompactWindowWidth
@@ -166,7 +166,7 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 	heroGap := float32(16)
 	textGroupGap := float32(8)
 	composerGap := float32(28)
-	if hasQuoteSlot {
+	if hasWelcomeLine {
 		composerGap = 24
 	}
 	heroSize, heroLH, heroTracking := float32(24)*fontScale, float32(1.3), float32(-0.35)*fontScale
@@ -176,7 +176,7 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 		heroGap = 12
 		textGroupGap = 6
 		composerGap = 20
-		if hasQuoteSlot {
+		if hasWelcomeLine {
 			composerGap = 18
 		}
 		heroSize, heroLH, heroTracking = 19*fontScale, 1.3, -0.25*fontScale
@@ -216,7 +216,7 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 						FontSize(heroSize).FontWeight(theme.WeightRegular).
 						LineHeight(heroLH).LetterSpacing(heroTracking).
 						TextColor(p.Ink).TextAlign(ui.Center)
-					a.buildWelcomeQuoteLine(c, p, cp, lineState, subSize, subLH, subTracking, reduced)
+					a.buildWelcomeLine(c, p, cp, lineState, subSize, subLH, subTracking, reduced)
 				})
 			})
 

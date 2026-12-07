@@ -47,7 +47,7 @@ func (p *stubWelcomePlugin) RefreshWelcomeLine(context.Context, string) {
 	p.mu.Unlock()
 }
 
-func TestWelcomeQuotePlaceholderFadeInAndDisable(t *testing.T) {
+func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 	reg := stateplugins.NewRegistry()
 	stub := &stubWelcomePlugin{has: true, ready: false}
 	if err := reg.Register(stub); err != nil {
@@ -88,7 +88,7 @@ func TestWelcomeQuotePlaceholderFadeInAndDisable(t *testing.T) {
 		t.Fatal("expected RefreshWelcomeLine called when not ready")
 	}
 
-	// 2. 语录就绪：原地淡入展示语录，输入框垂直坐标保持不变（零跳动）。
+	// 2. 欢迎页扩展行就绪：原地淡入展示文案，输入框垂直坐标保持不变（零跳动）。
 	stub.mu.Lock()
 	stub.text = "Keep the surface calm."
 	stub.ready = true
@@ -97,20 +97,20 @@ func TestWelcomeQuotePlaceholderFadeInAndDisable(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 	if !tester.HasText("Keep the surface calm.") {
-		t.Fatalf("expected quote text rendered in welcome view, texts=%q", tester.Texts())
+		t.Fatalf("expected welcome line text rendered in welcome view, texts=%q", tester.Texts())
 	}
 	yReady := composerY
 	if math.Abs(float64(yReady-yLoading)) > 1.0 {
-		t.Fatalf("composer jumped vertically on quote arrival: loadingY=%.2f readyY=%.2f", yLoading, yReady)
+		t.Fatalf("composer jumped vertically on welcome line arrival: loadingY=%.2f readyY=%.2f", yLoading, yReady)
 	}
 
-	// 3. 语录为空或插件停用：不回退渲染冗余旧副标题「想聊点什么？」。
+	// 3. 欢迎页扩展行为空或插件停用：不回退渲染冗余旧副标题「想聊点什么？」。
 	stub.mu.Lock()
 	stub.text = "   "
 	stub.ready = true
 	stub.mu.Unlock()
 	tester.Frame()
 	if tester.HasText("想聊点什么？") || tester.HasText("Keep the surface calm.") {
-		t.Fatalf("empty quote should stay clean without legacy fallback, texts=%q", tester.Texts())
+		t.Fatalf("empty welcome line should stay clean without legacy fallback, texts=%q", tester.Texts())
 	}
 }

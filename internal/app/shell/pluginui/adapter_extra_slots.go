@@ -284,11 +284,6 @@ func (a *ExternalUIAdapter) BuildReplyActions(c *ui.Context, p theme.Palette, _ 
 	return a.BuildNativeSlot(c, p, uischema.SlotReplyAction)
 }
 
-// BuildWelcomeLine 渲染 welcome_line 原生轻槽位。
-func (a *ExternalUIAdapter) BuildWelcomeLine(c *ui.Context, p theme.Palette) bool {
-	return a.BuildNativeSlot(c, p, uischema.SlotWelcomeLine)
-}
-
 // BuildComposerHint 渲染 composer_hint 原生轻槽位。
 func (a *ExternalUIAdapter) BuildComposerHint(c *ui.Context, p theme.Palette, _ string) bool {
 	return a.BuildNativeSlot(c, p, uischema.SlotComposerHint)
