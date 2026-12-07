@@ -123,7 +123,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Width(260).Height(540).Children(func() {
-			BuildSidebar(a, h, c, p, 260, 1)
+			BuildSidebar(a, h, c, p, 260, 1, 0)
 		})
 	}, 280, 560)
 	tester.SetLocale("zh-Hans")

@@ -683,11 +683,17 @@ func TestPhase6EndToEndWiring_Wave6ExtensionsNarrowDrawerShortcutsAndWelcomeElic
 		}
 	}
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.SidebarOpen = true
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
-	if !h.app.AgentRuntime.SidebarNav.IsExtensions() {
-		t.Fatal("无侧栏的扩展页按 Cmd+B 应忽略，不应强行退出扩展页")
+	if !h.app.AgentRuntime.SidebarNav.IsExtensions() || h.app.SidebarOpen {
+		t.Fatalf("扩展页按 Cmd+B 应保持留在扩展页并收起常驻侧栏：ext=%v open=%v", h.app.AgentRuntime.SidebarNav.IsExtensions(), h.app.SidebarOpen)
+	}
+	h.tester.Key(ui.Cmd, ui.KeyB)
+	h.settle()
+	if !h.app.AgentRuntime.SidebarNav.IsExtensions() || !h.app.SidebarOpen {
+		t.Fatalf("扩展页再次按 Cmd+B 应重新展开侧栏且不离开扩展页：ext=%v open=%v", h.app.AgentRuntime.SidebarNav.IsExtensions(), h.app.SidebarOpen)
 	}
 
 	// 4. UI P2-2：回到欢迎页（CurrentID == ""），后台会话 s1 发起 MCP Elicitation 时绝不串显敏感表单，仅展示轻提示。

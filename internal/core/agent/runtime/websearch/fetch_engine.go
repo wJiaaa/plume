@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -72,18 +73,22 @@ type FetcherConfig struct {
 	BlockPrivateNetworks bool
 	// CharsetDecoders 可选附加字符集解码表（键为小写字符集名）。
 	CharsetDecoders map[string]func([]byte) (string, error)
+	// BrowserRenderer 可选注入内置浏览器页面渲染器，供 403/429/空壳 SPA 与代理连接受阻时自动降级。
+	BrowserRenderer BrowserPageRenderer
 }
 
 // Fetcher 实现安全的单页抓取、内容转换与超长溢出落盘。
 type Fetcher struct {
-	client         *http.Client
-	scratch        *scratch.Manager
-	maxBytes       int
-	maxRedirects   int
-	hopTimeout     time.Duration
-	resultMaxChars int
-	blockPrivate   bool
-	extraCharsets  map[string]func([]byte) (string, error)
+	client          *http.Client
+	scratch         *scratch.Manager
+	maxBytes        int
+	maxRedirects    int
+	hopTimeout      time.Duration
+	resultMaxChars  int
+	blockPrivate    bool
+	extraCharsets   map[string]func([]byte) (string, error)
+	rendererMu      sync.RWMutex
+	browserRenderer BrowserPageRenderer
 }
 
 // NewFetcher 创建 web_fetch 执行引擎。
@@ -120,15 +125,36 @@ func NewFetcher(cfg FetcherConfig) *Fetcher {
 		resultMaxChars = ResultMaxChars
 	}
 	return &Fetcher{
-		client:         &clientCopy,
-		scratch:        cfg.Scratch,
-		maxBytes:       maxBytes,
-		maxRedirects:   maxRedirects,
-		hopTimeout:     hopTimeout,
-		resultMaxChars: resultMaxChars,
-		blockPrivate:   cfg.BlockPrivateNetworks,
-		extraCharsets:  cfg.CharsetDecoders,
+		client:          &clientCopy,
+		scratch:         cfg.Scratch,
+		maxBytes:        maxBytes,
+		maxRedirects:    maxRedirects,
+		hopTimeout:      hopTimeout,
+		resultMaxChars:  resultMaxChars,
+		blockPrivate:    cfg.BlockPrivateNetworks,
+		extraCharsets:   cfg.CharsetDecoders,
+		browserRenderer: cfg.BrowserRenderer,
 	}
+}
+
+// SetBrowserRenderer 线程安全地注入或卸载内置浏览器页面渲染兜底器。
+func (f *Fetcher) SetBrowserRenderer(r BrowserPageRenderer) {
+	if f == nil {
+		return
+	}
+	f.rendererMu.Lock()
+	f.browserRenderer = r
+	f.rendererMu.Unlock()
+}
+
+func (f *Fetcher) getBrowserRenderer() BrowserPageRenderer {
+	f.rendererMu.RLock()
+	r := f.browserRenderer
+	f.rendererMu.RUnlock()
+	if r == nil || !r.Available() {
+		return nil
+	}
+	return r
 }
 
 // Fetch 执行受控网页抓取并返回包裹不可信安全提示的转换正文。
@@ -166,11 +192,18 @@ func (f *Fetcher) fetchHop(
 	}
 	httpReq.Header.Set("User-Agent", FetchUserAgent)
 	httpReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/json,application/xml,text/plain,*/*")
+	httpReq.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 	// 仅声明纯 Go 标准库稳定支持的解压格式，避免响应返回不支持的编码。
 	httpReq.Header.Set("Accept-Encoding", "gzip, deflate")
 
 	resp, derr := f.client.Do(httpReq)
 	if derr != nil {
+		// 严禁把 SSRF Refused 拦截降级到浏览器，仅在网络连通/代理受阻时尝试内置浏览器渲染。
+		if ctx.Err() == nil && !isSSRFRefusal(derr) {
+			if rendered, ok := f.tryBrowserFallback(ctx, current.String(), req); ok {
+				return rendered, nil, true, nil
+			}
+		}
 		return FetchOutput{}, nil, false, fmt.Errorf("Request failed: %s", formatHopError(ctx, hopCtx, f.hopTimeout, current, derr))
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -203,6 +236,11 @@ func (f *Fetcher) fetchHop(
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if req.Format != FetchFormatRaw && isBrowserRecoverableStatus(resp.StatusCode) {
+			if rendered, ok := f.tryBrowserFallback(ctx, current.String(), req); ok {
+				return rendered, nil, true, nil
+			}
+		}
 		return FetchOutput{}, nil, false, fmt.Errorf("HTTP %d %s for %s", resp.StatusCode, http.StatusText(resp.StatusCode), sanitizeURLForError(current))
 	}
 
@@ -227,7 +265,43 @@ func (f *Fetcher) fetchHop(
 	}
 
 	converted := convertFetchedContent(rawText, kind, req.Format)
+	if kind == contentKindHTML && req.Format != FetchFormatRaw && looksLikeEmptySPAShell(rawText, converted) {
+		if rendered, ok := f.tryBrowserFallback(ctx, current.String(), req); ok {
+			return rendered, nil, true, nil
+		}
+	}
 	return f.packageOutput(current.String(), resp.StatusCode, contentType, len(bodyBytes), converted, req), nil, true, nil
+}
+
+func (f *Fetcher) tryBrowserFallback(ctx context.Context, targetURL string, req FetchRequest) (FetchOutput, bool) {
+	renderer := f.getBrowserRenderer()
+	if renderer == nil || ctx.Err() != nil {
+		return FetchOutput{}, false
+	}
+	rCtx, cancel := context.WithTimeout(ctx, f.hopTimeout)
+	defer cancel()
+	page, err := renderer.RenderPage(rCtx, targetURL)
+	if err != nil || strings.TrimSpace(page.Text) == "" {
+		return FetchOutput{}, false
+	}
+	text := page.Text
+	ct := page.ContentType
+	if page.IsHTML {
+		if ct == "" {
+			ct = "text/html; charset=utf-8"
+		}
+		text = HTMLToMarkdown(page.Text)
+	} else if ct == "" {
+		ct = "text/plain; charset=utf-8"
+	}
+	if strings.TrimSpace(text) == "" {
+		return FetchOutput{}, false
+	}
+	finalURL := strings.TrimSpace(page.URL)
+	if finalURL == "" {
+		finalURL = targetURL
+	}
+	return f.packageOutput(finalURL, http.StatusOK, ct, len(page.Text), text, req), true
 }
 
 // DescribeFetch 生成会话导出与转录使用的简洁描述（对齐原版 describe）。

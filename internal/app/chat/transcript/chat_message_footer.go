@@ -121,14 +121,16 @@ func (a *view) buildTranscriptTailFor(c *ui.Context, view *state.SessionView, cp
 	}
 
 	m := locales.In(c.Locale())
-	// 失败态：对齐旧 Plume HiccupRow gave_up 中性卡片（无红字、按 hint 给设置或继续入口，不再叠加重复 ResumeRow）。
+	// 失败态：对齐 Arc .chat_error（微透淡红柔边 16px 圆角卡片 + 告警红图标 + 右侧恢复/重试入口）。
 	if last.Failed != "" {
-		card := ui.Column(paneKey(cp, c, fmt.Sprintf("fail-card-%d", last.Id))).FillWidth().MaxWidth(540).
-			Padding(12, 14).Gap(6).Radius(p.RCard).Background(p.Card).Border(1, p.Line)
+		errBg := p.Danger.Alpha(0.05).Over(p.Card)
+		errBorder := p.Danger.Alpha(0.26).Over(p.Line)
+		card := ui.Column(paneKey(cp, c, fmt.Sprintf("fail-card-%d", last.Id))).FillWidth().MaxWidth(560).
+			Padding(12, 14).Gap(6).Radius(p.RCard).Background(errBg).Border(1, errBorder)
 		card.Children(func() {
 			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icons.CircleAlert).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
-				ui.Text(c, last.Failed).FontSize(13.5).LineHeight(1.45).TextColor(p.InkMuted).Selectable().Grow(1).MinWidth(0)
+				ui.Icon(c, icons.CircleAlert).Size(15, 15).TextColor(p.Danger).Shrink(0)
+				ui.Text(c, last.Failed).FontSize(13.5).LineHeight(1.45).TextColor(p.Ink).Selectable().Grow(1).MinWidth(0)
 				if last.FailedHint == "check-key" || last.FailedHint == "check-model" {
 					tip := m.ChatOpenSettingsCheckKey()
 					if last.FailedHint == "check-model" {
@@ -247,7 +249,7 @@ func (a *view) buildUserMessageActionsFor(c *ui.Context, view *state.SessionView
 	sid := paneSessionID(cp, view)
 	reveal := anim.FadeRevealPose(hoverTarget.Hovered() || hoverTarget.FocusWithin() || c.Now().Before(m.CopiedUntil))
 	actions := anim.AnimatePoseOrInstant(
-		ui.Row(paneKey(cp, c, fmt.Sprintf("actions-%d", m.Id))).Height(26).Gap(6).AlignItems(ui.Center),
+		ui.Row(paneKey(cp, c, fmt.Sprintf("actions-%d", m.Id))).Height(30).Gap(6).AlignItems(ui.Center),
 		reveal, anim.HoverFadeAnimation(), a.ReduceMotion(c),
 	)
 	actions.Children(func() {
@@ -298,28 +300,35 @@ func (a *view) buildUserMessageActionsFor(c *ui.Context, view *state.SessionView
 	})
 }
 
-// buildReplyActionsFor 对齐旧 Plume MessageActions.tsx，分叉动作优先派发到目标会话。
-func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, turnHovered bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) {
+// buildReplyActionsFor 完全对齐 Arc 参考图：最新回复常显、历史回复悬停/聚焦平滑淡入，
+// 仅保留纯净图标按钮（版本切换 / 复制 / 重试 / 赞 / 踩），将时间戳与耗时速率收进悬停提示，零灰字噪点。
+func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, userSeq int, isLastRound, turnHovered bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) {
 	msgs := locales.In(c.Locale())
 	sid := paneSessionID(cp, view)
-	reveal := anim.FadeRevealPose(turnHovered || hoverTarget.Hovered() || hoverTarget.FocusWithin() || c.Now().Before(m.CopiedUntil))
+	_, verTotal := view.TurnVersionInfo(userSeq)
+	alwaysShow := isLastRound || verTotal >= 2 || m.Feedback != 0
+	visible := alwaysShow || turnHovered || hoverTarget.Hovered() || hoverTarget.FocusWithin() || c.Now().Before(m.CopiedUntil)
+	reveal := anim.FadeRevealPose(visible)
 	badge, badgeTip := formatTurnStatsBadgeFor(msgs, stats)
+	var tipParts []string
+	tipParts = append(tipParts, msgs.ChatCopyMessageTooltip())
+	if !m.CreatedAt.IsZero() {
+		tipParts = append(tipParts, kit.FormatSentAtFor(msgs, m.CreatedAt, c.Now()))
+	}
+	if badge != "" {
+		tipParts = append(tipParts, badge)
+	}
+	if badgeTip != "" {
+		tipParts = append(tipParts, badgeTip)
+	}
+	metaTip := strings.Join(tipParts, " · ")
+
 	actions := anim.AnimatePoseOrInstant(
-		ui.Row(paneKey(cp, c, fmt.Sprintf("actions-%d", m.Id))).Height(26).Gap(6).AlignItems(ui.Center),
+		ui.Row(paneKey(cp, c, fmt.Sprintf("actions-%d", m.Id))).Height(30).Gap(4).Margin(0, 0, 0, -4).AlignItems(ui.Center),
 		reveal, anim.HoverFadeAnimation(), a.ReduceMotion(c),
 	)
 	actions.Children(func() {
-		if !m.CreatedAt.IsZero() {
-			ui.Text(c, kit.FormatSentAtFor(msgs, m.CreatedAt, c.Now())).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").
-				Tooltip(m.CreatedAt.Format("2006/01/02 15:04:05"))
-		}
-		if badge != "" {
-			t := ui.Text(c, badge).Font("monospace").FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").Padding(2, 4)
-			if badgeTip != "" {
-				t.Tooltip(badgeTip)
-			}
-		}
-		a.copyMiniButtonFor(c, view, cp, m, p)
+		a.buildArcReplyCoreControlsFor(c, view, cp, m, sid, userSeq, isLastRound, sessionRunning, metaTip, p)
 		hookSID := sid
 		if hookSID == "" {
 			hookSID = a.CurrentID
@@ -335,15 +344,6 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 					if a.Host.FocusMainWindow != nil {
 						a.Host.FocusMainWindow()
 					}
-				}
-			})
-		}
-		if m.Seq >= 0 && len(m.ToolCalls) == 0 && m.Done && (cp == nil || !cp.IsChild()) {
-			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("fork-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
-				if sid != "" && a.host.ForkAtMessageFor != nil {
-					a.host.ForkAtMessageFor(sid, m)
-				} else if a.host.ForkAtMessage != nil {
-					a.host.ForkAtMessage(m)
 				}
 			})
 		}
@@ -378,16 +378,23 @@ func formatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (
 }
 
 func (a *view) copyMiniButtonFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
+	a.copyMiniButtonWithTipFor(c, view, cp, m, locales.In(c.Locale()).ChatCopyMessageTooltip(), p)
+}
+
+func (a *view) copyMiniButtonWithTipFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, tip string, p theme.Palette) {
 	msgs := locales.In(c.Locale())
+	if tip == "" {
+		tip = msgs.ChatCopyMessageTooltip()
+	}
 	copyText := a.formatMessageForCopy(view, cp, m)
 	kit.CopyIconButton(c, p, kit.CopyButtonSpec{
 		Key:      paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)),
 		Label:    msgs.CommonCopy(),
-		Tooltip:  msgs.ChatCopyMessageTooltip(),
+		Tooltip:  tip,
 		Text:     copyText,
 		Until:    &m.CopiedUntil,
-		Size:     26,
-		IconSize: 12.5,
+		Size:     30,
+		IconSize: 15,
 		Radius:   p.RBtn,
 	})
 }

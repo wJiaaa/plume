@@ -78,7 +78,7 @@ func (a *view) buildPlanApprovalCardFor(c *ui.Context, cp *state.ChatPane, pa *s
 	// 对齐 Electron .plume-plan-card：非浮层内联卡（无毛玻璃、无投影），左对齐于消息正文列，最宽 600px；
 	// 外层设 Unselectable 防止标题与评论混入消息流跨行框选而被当成助手回复引用。
 	card := ui.Column(paneKey(cp, c, "plan-card-"+reqID)).FillWidth().MaxWidth(planCardMaxWidth).MaxHeight(maxCardH).
-		AlignSelf(ui.Start).Radius(p.RCard).Border(1, p.Line).Background(p.Card.Alpha(0.30)).Clip().
+		AlignSelf(ui.Start).Radius(p.RDialog).Border(1, p.LineSoft).Background(p.Float).Clip().
 		Unselectable().Role(ui.RoleDialog).Label(m.PlanApprovalHeading())
 	p.Motion(card, anim.PlumeCollapseTransition())
 	st.actionsW, st.showKeys = planCardActionMetrics(a.App, c, cp, card, stageW)
@@ -161,20 +161,19 @@ func (a *view) submitPlanRevision(st *planCardState) {
 
 func (a *view) buildPlanCardHeader(c *ui.Context, st *planCardState, p theme.Palette) {
 	pp := st.pa.PlanPayload
-	ui.Row(paneKey(st.cp, c, "plan-head-"+st.reqID)).FillWidth().Shrink(0).Padding(10, planCardMainPadX).Gap(10).AlignItems(ui.Center).
-		Background(p.Card).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Icon(c, icons.ListOrdered).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
+	ui.Row(paneKey(st.cp, c, "plan-head-"+st.reqID)).FillWidth().Shrink(0).Padding(10, 14, 4, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icons.ListOrdered).Size(15, 15).TextColor(p.Icon).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, st.m.PlanApprovalHeading()).FontSize(theme.FontBody).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine()
+			ui.Text(c, st.m.PlanApprovalHeading()).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine()
 			if st.subject != "" {
-				ui.Text(c, st.subject).FontSize(theme.FontCaption).TextColor(p.InkMuted).SingleLine().Tooltip(st.subject)
+				ui.Text(c, st.subject).FontSize(theme.FontLabel).TextColor(p.InkMuted).SingleLine().Tooltip(st.subject)
 			}
 		})
 		if st.expiryText != "" {
-			ui.Text(c, st.expiryText).FontSize(theme.FontCaption).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+			ui.Text(c, st.expiryText).FontSize(theme.FontLabel).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 		if st.extraCount > 0 {
-			ui.Text(c, fmt.Sprintf("+%d", st.extraCount)).FontSize(theme.FontCaption).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+			ui.Text(c, fmt.Sprintf("+%d", st.extraCount)).FontSize(theme.FontLabel).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 		if a.host.OpenPlanPanel != nil {
 			openBtn := ui.ButtonBase(paneKey(st.cp, c, "plan-open-panel-"+st.reqID)).Shrink(0).Padding(2, 4).Radius(p.RSM).
@@ -257,13 +256,13 @@ func (a *view) buildPlanReviseInput(c *ui.Context, st *planCardState, p theme.Pa
 
 func (a *view) buildPlanActions(c *ui.Context, st *planCardState, p theme.Palette) {
 	planBtn := func(key, label, tip string, primary, disabled bool, keyKind string, maxW float32, onClick func()) {
-		tone, weight := kit.ActionToneSoft, theme.WeightRegular
+		tone, weight := kit.ActionToneOutline, theme.WeightMedium
 		if primary {
 			tone, weight = kit.ActionTonePrimary, theme.WeightMedium
 		}
 		kit.ActionButton(c, p, kit.ActionButtonSpec{
-			Key: paneScopedKey(st.cp, key), Label: label, Tooltip: tip, Tone: tone, Size: kit.ActionSizeLG,
-			FontWeight: weight, MaxWidth: maxW, Keycaps: kit.ShortcutKeycaps(st.showKeys, keyKind), Disabled: disabled, OnClick: onClick,
+			Key: paneScopedKey(st.cp, key), Label: label, Tooltip: tip, Tone: tone, Size: kit.ActionSizeMD,
+			Pill: true, FontWeight: weight, MaxWidth: maxW, Keycaps: kit.ShortcutKeycaps(st.showKeys, keyKind), Disabled: disabled, OnClick: onClick,
 		})
 	}
 
@@ -334,7 +333,7 @@ func (a *view) buildPlanHandoffSplit(
 			tip = def.Provider + " · " + def.Name + " · " + st.m.PlanHandoffModelDetail()
 		}
 		mBtn := ui.ButtonBase(paneKey(st.cp, c, "plan-model-btn-"+st.reqID)).Bind(&st.rev.ModelBtnHandle).Shrink(0).
-			Height(theme.HeightDefault).Padding(0, 6).Radius(p.RBtn).Center().
+			Height(theme.HeightMD).Padding(0, 6).Radius(p.RBtn).Center().
 			Disabled(st.pa.Answering).Label(st.m.PlanHandoffModelAria()).Tooltip(tip)
 		mBg := p.Card
 		if st.pa.Answering {

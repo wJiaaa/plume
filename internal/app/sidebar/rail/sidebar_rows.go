@@ -249,6 +249,7 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 		})
 		sessionID := summary.ID
 		if !dragSuppressed && mainBtn.Clicked() {
+			a.SessionList.Shortcuts.EditMode = false
 			a.DismissSidebarHoverCard()
 			mods := mainBtn.ClickModifiers()
 			if (a.RT == nil || a.RT.Plugins == nil) || !a.RT.Plugins.InterceptSidebarClick(c, sessionID, mods) {

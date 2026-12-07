@@ -1,0 +1,73 @@
+// brand_mark.go 提供纯净 Plume 品牌羽毛微动效姿态计算与 Arc 弹性按压、交错入场原语（零资产耦合）。
+package anim
+
+import (
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	// BrandMarkCycleMs 是 Plume 品牌羽毛呼吸微动效周期（与 1.8s 流光同频共振）。
+	BrandMarkCycleMs = 1800.0
+)
+
+// PlumeBrandMarkTransform 计算纯净 Plume 羽毛本体的微动效姿态（完全无圆圈背景）：
+// - active=true（思考/运行中）：1.8s 羽毛本体柔浮（±1.2px）、微摆（±4.8°）、微缩放（0.965~1.045）与细腻透明度呼吸（0.74~1.0）；
+// - hovered=true（悬停）：轻快微翘（-1.0px、-6°、1.09）；
+// - idle 或 reduced=true：静谧归位（0, 0, 1, 1）。
+func PlumeBrandMarkTransform(elapsed time.Duration, active, hovered, reduced bool) (dy, rotDeg, scale, opacity float32) {
+	if reduced {
+		return 0, 0, 1, 1
+	}
+	if active {
+		ms := math.Mod(float64(max(time.Duration(0), elapsed).Milliseconds()), BrandMarkCycleMs)
+		phase := (ms / BrandMarkCycleMs) * 2 * math.Pi
+		wave := float32(math.Sin(phase))
+		sway := float32(math.Sin(phase - 0.65))
+		breath := float32(0.5 + 0.5*math.Sin(phase-math.Pi/2))
+		dy = -1.2 * wave
+		rotDeg = 4.8 * sway
+		scale = 1.0 + 0.042*wave
+		opacity = 0.74 + 0.26*breath
+		if hovered {
+			scale += 0.04
+			opacity = 1
+		}
+		return dy, rotDeg, scale, opacity
+	}
+	if hovered {
+		return -1.0, -6.0, 1.09, 1
+	}
+	return 0, 0, 1, 1
+}
+
+// ArcPressPose 返回对齐 Arc UI 按钮按压微动效的缩放姿态（按下 scale(0.94)，松手回弹 1.0）。
+func ArcPressPose(pressed bool) ui.Pose {
+	if pressed {
+		return ui.Pose{Scale: 0.94}
+	}
+	return ui.Pose{Scale: 1}
+}
+
+// ArcPressAnim 返回按压 100ms 干脆落指、松手 320ms 柔和回弹的动画参数。
+func ArcPressAnim(pressed bool) ui.Animation {
+	if pressed {
+		return ui.Animation{Duration: 100 * time.Millisecond, Ease: ui.CubicBezier(0.22, 1, 0.36, 1)}
+	}
+	return ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.08}}
+}
+
+// AnimateArcStaggerItem 为展开面板内的第 idx 项施加 Arc 风格交错轻落淡入（每项间隔 35ms，最多累计 210ms）。
+func AnimateArcStaggerItem(c *ui.Context, el ui.Element, idx int, reduced bool) {
+	if reduced {
+		return
+	}
+	delay := time.Duration(min(idx, 6)) * 35 * time.Millisecond
+	AnimateFrom(c, el, ui.Pose{Y: 4, Fade: 1}, ui.Pose{}, ui.Animation{
+		Duration: 180 * time.Millisecond,
+		Delay:    delay,
+		Ease:     ui.CubicBezier(0.22, 1, 0.36, 1),
+	})
+}

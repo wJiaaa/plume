@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -19,7 +18,6 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	panelskinstudio "plume/internal/app/panel/skinstudio"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -34,16 +32,13 @@ func TestSkinStudioModalGalleryApplySaveImportRemoveAndAI(t *testing.T) {
 	h.app.Host.WriteClipboardText = func(s string) { copiedText = s }
 	h.settle()
 
-	// 1. 验证「换肤工坊」已从输入框移至左侧活动栏，点击后以模态弹窗打开（不展开右侧边面板）。
-	railBtnRect, ok := h.tester.Find("换肤工坊")
-	if !ok {
-		t.Fatal("未找到左侧活动栏「换肤工坊」入口按钮")
+	// 1. 通过顶栏「搜索」打开 Cmd+K 命令面板并点击「换肤工坊」，以模态弹窗打开（不展开右侧边面板）。
+	if err := h.tester.Click("搜索"); err != nil {
+		t.Fatalf("click top search button failed: %v", err)
 	}
-	if railBtnRect.X+railBtnRect.W > kit.RailWidth+2 {
-		t.Fatalf("「换肤工坊」入口应位于左侧活动栏内而非输入框：rect=%+v railW=%.1f", railBtnRect, kit.RailWidth)
-	}
+	h.settle()
 	if err := h.tester.Click("换肤工坊"); err != nil {
-		t.Fatalf("click rail skin studio button failed: %v", err)
+		t.Fatalf("click Cmd+K skin studio entry failed: %v", err)
 	}
 	h.settle()
 	if !h.app.SkinStudio.DialogOpen {
@@ -524,50 +519,6 @@ func TestSkinStudioSyncsNativeAppearanceWithoutMutatingThemePref(t *testing.T) {
 	panelskinstudio.SyncNativeAppearance(&restarted.App)
 	if len(restartApplied) != 1 || restartApplied[0] != mygo.ThemeDark {
 		t.Fatalf("重启加载持久化深色皮肤时应同步原生外观为 dark，got=%v", restartApplied)
-	}
-}
-
-func TestSkinStudioRailHoverPopoverAndClickModal(t *testing.T) {
-	h := newHarness(t)
-	h.app.setGateway(testGateway)
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.tester.SetDark(false)
-	h.settle()
-
-	railBtn, ok := h.tester.Find("换肤工坊")
-	if !ok {
-		t.Fatal("未找到左侧活动栏「换肤工坊」按钮")
-	}
-	bx, by := railBtn.X+railBtn.W/2, railBtn.Y+railBtn.H/2
-
-	// 1. 鼠标移入满 120ms 弹出快捷切换浮层，可直接切换皮肤与系统深色。
-	h.tester.Move(bx, by)
-	h.tester.Frame()
-	h.tester.Advance(140 * time.Millisecond)
-	h.tester.Frame()
-	if !h.app.SkinStudio.QuickPopoverOpen {
-		t.Fatal("鼠标移入左侧「换肤工坊」按钮后应弹出快捷切换浮层")
-	}
-	if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
-		h.settle()
-		dumpSkinStudioPNG(t, filepath.Join(dir, "shell_quick_popover_light.png"), h.tester.Image())
-	}
-	if err := h.tester.Click("应用「晴空」"); err != nil {
-		t.Fatalf("快捷浮层点击「晴空」失败: %v", err)
-	}
-	h.settle()
-	if active, ok := panelskinstudio.ActiveStudioSkin(&h.app.App); !ok || active.ID != "light-tone-sky" {
-		t.Fatalf("快捷浮层切换皮肤未生效：ok=%v id=%q", ok, active.ID)
-	}
-	if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
-		dumpSkinStudioPNG(t, filepath.Join(dir, "shell_quick_popover_sky.png"), h.tester.Image())
-	}
-
-	// 2. 浮层开启期间点击左侧「换肤工坊」按钮应关闭浮层并打开完整弹窗。
-	h.tester.ClickAt(bx, by)
-	h.settle()
-	if !h.app.SkinStudio.DialogOpen || h.app.SkinStudio.QuickPopoverOpen {
-		t.Fatalf("点击左侧按钮应关闭快捷浮层并打开完整弹窗：dialog=%v popover=%v", h.app.SkinStudio.DialogOpen, h.app.SkinStudio.QuickPopoverOpen)
 	}
 }
 

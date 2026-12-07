@@ -52,6 +52,7 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 	k := float32(0.5 + contrast)
 	bg, fg := base.ResolvePair(dark)
 	if dark {
+		windowBg := bg.Mix(ui.RGB(0, 0, 0), 0.20)
 		sidebarBase := bg.Mix(fg, 0.042*k)
 		sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
 		floatCol := bg.Mix(fg, 0.10*k)
@@ -59,8 +60,8 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 			Dark:            true,
 			DarkMix:         1,
 			HasCustomColors: true,
-			WindowBg:        bg,
-			WindowTint:      floatCol.Alpha(0.60),
+			WindowBg:        windowBg,
+			WindowTint:      windowBg.Alpha(0.76),
 			Shell:           bg,
 			Sidebar:         sidebarBase,
 			SidebarSurface:  sidebarSurface,
@@ -73,8 +74,10 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 			LineSoft:        bg.Mix(fg, 0.05*k),
 			LineFloat:       fg.Alpha(0.10),
 			Ink:             fg,
-			InkMuted:        bg.Mix(fg, 0.70),
+			InkMuted:        bg.Mix(fg, 0.72),
 			InkFaint:        bg.Mix(fg, 0.56),
+			Icon:            bg.Mix(fg, 0.80),
+			IconMuted:       bg.Mix(fg, 0.64),
 			Accent:          accent,
 			AccentDim:       accent.Alpha(0.14),
 			OnAccent:        ui.Hex("#ffffff"),
@@ -95,9 +98,12 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 			RBtn:            rBtn,
 			RCard:           rCard,
 			RDialog:         rDialog,
+			RBubble:         20,
+			RPill:           999,
 		}
 	}
 
+	windowBg := bg.Mix(fg, 0.03*k*0.6)
 	sidebarBase := bg.Mix(fg, 0.042*k*0.45)
 	sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
 	inputBg := bg
@@ -110,8 +116,8 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 		Dark:            false,
 		DarkMix:         0,
 		HasCustomColors: true,
-		WindowBg:        bg,
-		WindowTint:      bg.Alpha(0.70),
+		WindowBg:        windowBg,
+		WindowTint:      bg.Alpha(0.80),
 		Shell:           bg,
 		Sidebar:         sidebarBase,
 		SidebarSurface:  sidebarSurface,
@@ -124,8 +130,10 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 		LineSoft:        bg.Mix(fg, 0.05*k*1.7),
 		LineFloat:       fg.Alpha(0.10),
 		Ink:             fg,
-		InkMuted:        bg.Mix(fg, 0.70),
-		InkFaint:        bg.Mix(fg, 0.52),
+		InkMuted:        bg.Mix(fg, 0.72),
+		InkFaint:        bg.Mix(fg, 0.54),
+		Icon:            bg.Mix(fg, 0.80),
+		IconMuted:       bg.Mix(fg, 0.64),
 		Accent:          accent,
 		AccentDim:       accent.Alpha(0.10),
 		OnAccent:        ui.Hex("#ffffff"),
@@ -146,5 +154,7 @@ func ComputeWithColors(dark bool, accent ui.Color, contrast float64, base BaseCo
 		RBtn:            rBtn,
 		RCard:           rCard,
 		RDialog:         rDialog,
+		RBubble:         20,
+		RPill:           999,
 	}
 }

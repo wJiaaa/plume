@@ -65,6 +65,10 @@
     if (!style || style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") <= 0.01) {
       return false;
     }
+    // 后台未挂载视口（0x0）下跳过几何宽高检查，确保隐藏 WebView 仍能提取可见元素。
+    if (window.innerWidth === 0 && window.innerHeight === 0) {
+      return true;
+    }
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   }
@@ -148,6 +152,7 @@
   }
 
   function readSnapshot(selector, offset, maxChars) {
+    if (!document.body && !document.documentElement) return "";
     let root = document.body || document.documentElement;
     let fallbackFullPage = false;
     if (selector) {
@@ -160,6 +165,9 @@
       }
     }
     const fullText = (root && root.innerText ? root.innerText : "").trim();
+    if (document.readyState === "loading" && fullText.length === 0) {
+      return "";
+    }
     const chars = arrayFrom(fullText);
     const totalChars = chars.length;
     const off = Math.max(0, offset | 0);

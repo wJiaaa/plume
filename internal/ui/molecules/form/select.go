@@ -4,6 +4,7 @@ package form
 import (
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -92,7 +93,11 @@ func Select(c *ui.Context, p theme.Palette, spec SelectSpec) ui.Element {
 				ui.Image(c, spec.LeadingImage).Size(imgSize, imgSize).Fit(ui.Contain).Shrink(0)
 			}
 			ui.Text(c, display).FontSize(theme.FontControl).TextColor(textCol).SingleLine().Grow(1).MinWidth(0)
-			ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+			chevKey := spec.Key
+			if chevKey == "" {
+				chevKey = spec.Label
+			}
+			action.AnimatedIcon(c, chevKey+"-chev", icons.ChevronDown, 14, p.IconMuted, !spec.Disabled && (spec.Open || btn.Hovered()), p.Reduced)
 		})
 	})
 	if !spec.Disabled && spec.OnClick != nil {

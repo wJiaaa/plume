@@ -99,38 +99,48 @@ func (a *app) view(c *ui.Context) {
 	panelTogglePad := max(kit.PanelToggleRoom, bar.Right+8+28+6-kit.CardInset)
 	inExtensions := a.AgentRuntime.SidebarNav.IsExtensions()
 	inStandalonePage := inExtensions || railPage != nil
+	type standaloneDrawerGuard struct{ standalone, narrow bool }
+	guard := ui.Local(c.Root(), "standalone-drawer-guard", func() standaloneDrawerGuard { return standaloneDrawerGuard{} })
+	if inStandalonePage && narrowDrawer && (!guard.standalone || !guard.narrow) && a.SidebarOpen {
+		a.SidebarOpen = false
+	}
+	*guard = standaloneDrawerGuard{standalone: inStandalonePage, narrow: narrowDrawer}
 	pageToolbarFn := a.resolvePageToolbarFn(c, p, m, railPage)
+	effectiveInlineOpen := func(openProgress float32) float32 {
+		if narrowDrawer {
+			return 0
+		}
+		return openProgress
+	}
+	leftCardInset := func(inlineOpen float32) float32 {
+		return kit.CardInset * (1 - inlineOpen)
+	}
 	isSingleStacked := func(topInsetH, openProgress float32) bool {
 		if inStandalonePage || winW <= 0 {
 			return false
 		}
-		inlineOpen := openProgress
-		if narrowDrawer {
-			inlineOpen = 0
-		}
-		curSideW := kit.SplitShellWidth(max(float32(0), sidebarW-1), inlineOpen)
-		return panelframe.ShouldStackSinglePanel(&a.App, max(float32(0), winW-kit.RailWidth-kit.CardInset-curSideW), max(float32(0), winH-topInsetH-kit.CardInset-2), panelFull)
+		inlineOpen := effectiveInlineOpen(openProgress)
+		curSideW := kit.SplitShellWidth(sidebarW, inlineOpen)
+		leftInset := leftCardInset(inlineOpen)
+		return panelframe.ShouldStackSinglePanel(&a.App, max(float32(0), winW-curSideW-leftInset-kit.CardInset), max(float32(0), winH-topInsetH-kit.CardInset-2), panelFull)
 	}
 
 	buildUnifiedFrame := func(topInsetH, sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth, panelProgress float32, panelEdgeActive, singleStacked bool, chatPadRight float32, chatContent func()) {
-		inlineOpen := openProgress
-		if narrowDrawer {
-			inlineOpen = 0
-		}
-		innerSidebarW := max(float32(0), sidebarWidth-1)
+		inlineOpen := effectiveInlineOpen(openProgress)
+		leftInset := leftCardInset(inlineOpen)
 		innerPanelW := max(float32(0), panelWidth-1)
 		if singleStacked {
 			innerPanelW = 0
 			panelEdgeActive = false
 		}
-		curSidebarW := kit.SplitShellWidth(innerSidebarW, inlineOpen)
+		curSidebarW := kit.SplitShellWidth(sidebarWidth, inlineOpen)
 		curPanelW := kit.SplitShellWidth(innerPanelW, panelProgress)
 		var frameInnerW, stageW, stageH float32
 		if winW > 0 {
-			frameInnerW = max(float32(1), winW-kit.RailWidth-kit.CardInset-2)
+			frameInnerW = max(float32(1), winW-curSidebarW-leftInset-kit.CardInset-2)
 		}
 		if !panelFull && winW > 0 {
-			stageW = a.computeStageWidth(winW, curSidebarW, curPanelW)
+			stageW = a.computeStageWidth(winW, curSidebarW, curPanelW, leftInset)
 		}
 		if winH > 0 {
 			stageH = max(float32(1), winH-topInsetH-kit.CardInset-2)
@@ -159,7 +169,7 @@ func (a *app) view(c *ui.Context) {
 			mainFrame.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 				painter.Clip(r, p.RCard, func() {
 					if showSidebarEdge {
-						painter.Fill(ui.Rect{X: r.X + curSidebarW, Y: r.Y + 1, W: 2, H: r.H - 2}, p.Ink.Alpha(maxAlpha*sidebarEdgeAlpha), 0)
+						painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 2, H: r.H - 2}, p.Ink.Alpha(maxAlpha*sidebarEdgeAlpha), 0)
 					}
 					if showPanelEdge {
 						painter.Fill(ui.Rect{X: r.X + r.W - 2 - curPanelW, Y: r.Y + 1, W: 2, H: r.H - 2}, p.Ink.Alpha(maxAlpha*panelEdgeAlpha), 0)
@@ -178,7 +188,6 @@ func (a *app) view(c *ui.Context) {
 				})
 				return
 			}
-			sidebarrail.BuildSidebar(&a.App, &a.sidebar.rail, c, p, innerSidebarW, inlineOpen)
 			if !panelFull {
 				panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, c, p, stageH, panelProgress, singleStacked, narrowDrawer, func() {
 					a.ChatSplit.StageW = stageW
@@ -204,10 +213,10 @@ func (a *app) view(c *ui.Context) {
 		}
 		var minPanelW, maxPanelW float32
 		panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-		if inStandalonePage {
-			return panelW, false, false
-		}
 		sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, topInset)
+		if inStandalonePage {
+			return panelW, resizeEdgeActive, false
+		}
 		if singleStacked {
 			return 0, resizeEdgeActive, false
 		}
@@ -237,7 +246,7 @@ func (a *app) view(c *ui.Context) {
 			}
 			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
 				Padding(0, headerEnd, 0, headerStart).DragWindow().Children(func() {
-				sidebarrail.BuildTopToolbarControlsForPage(&a.App, &a.sidebar.rail, c, p, !inStandalonePage, pageToolbarFn)
+				sidebarrail.BuildTopToolbarControlsForPage(&a.App, &a.sidebar.rail, c, p, true, pageToolbarFn)
 				if runtime.GOOS == "windows" {
 					ui.Spacer(c)
 					deskbridge.BuildWindowsCaptionButtons(&a.App, &a.desktop.bridge, c, p, headerH)
@@ -245,9 +254,13 @@ func (a *app) view(c *ui.Context) {
 			})
 			ui.Row(c.Key("shell-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
 				panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(0, openProgress, panelProgress, singleStacked)
-				sidebarrail.BuildRail(&a.App, &a.sidebar.rail, c, p, 0)
+				inlineOpen := effectiveInlineOpen(openProgress)
+				leftInset := leftCardInset(inlineOpen)
+				if !narrowDrawer {
+					sidebarrail.BuildSidebar(&a.App, &a.sidebar.rail, c, p, sidebarW, inlineOpen, 0)
+				}
 				ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().
-					Padding(0, kit.CardInset, kit.CardInset, 0).Children(func() {
+					Padding(0, kit.CardInset, kit.CardInset, leftInset).Children(func() {
 					chatPadRight := 14 + (1-panelProgress)*(panelTogglePad-14)
 					if singleStacked {
 						chatPadRight = panelTogglePad
@@ -285,7 +298,7 @@ func (a *app) view(c *ui.Context) {
 		if bar.Left > 0 {
 			navStartX = bar.Left + 10
 		}
-		collapsedPad := max(float32(10), navStartX+sidebarrail.TopToolbarWidth+10-kit.RailWidth)
+		collapsedPad := max(float32(10), navStartX+sidebarrail.TopToolbarWidth+10)
 
 		root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch)
 		openProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "sidebar-open", target, slideAnim, reduced), inlineSidebarOpen)
@@ -300,10 +313,14 @@ func (a *app) view(c *ui.Context) {
 				})
 			}
 			panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(topBarH, openProgress, panelProgress, singleStacked)
-			sidebarrail.BuildRail(&a.App, &a.sidebar.rail, c, p, topBarH)
+			inlineOpen := effectiveInlineOpen(openProgress)
+			leftInset := leftCardInset(inlineOpen)
+			if !narrowDrawer {
+				sidebarrail.BuildSidebar(&a.App, &a.sidebar.rail, c, p, sidebarW, inlineOpen, topBarH)
+			}
 
 			ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				titlePadLeft := 10 + (1-openProgress)*(collapsedPad-10)
+				titlePadLeft := 10 + (1-inlineOpen)*(collapsedPad-10)
 				titlePadRight := 14 + (1-panelProgress)*(panelTogglePad-14)
 				if singleStacked {
 					titlePadRight = panelTogglePad
@@ -311,23 +328,23 @@ func (a *app) view(c *ui.Context) {
 				ui.Row(c.Key("shell-top-row")).Height(topBarH).Shrink(0).FillWidth().
 					Padding(0, kit.CardInset, 0, 0).AlignItems(ui.Stretch).Children(func() {
 					if inStandalonePage {
-						ui.Box(c.Key("ext-top-drag")).Grow(1).FillHeight().DragWindow()
+						ui.Row(c.Key("ext-top-drag")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).
+							Padding(0, 14, 0, titlePadLeft).DragWindow().Children(func() {
+							if pageToolbarFn != nil {
+								ui.Row(c.Key("page-toolbar-slot")).Height(28).AlignItems(ui.Center).Gap(4).Children(pageToolbarFn)
+							}
+						})
 						return
 					}
-					inlineOpen := openProgress
-					if narrowDrawer {
-						inlineOpen = 0
-					}
-					curSidebarW := kit.SplitShellWidth(max(float32(0), sidebarW-1), inlineOpen)
+					curSidebarW := kit.SplitShellWidth(sidebarW, inlineOpen)
 					curPanelW := kit.SplitShellWidth(max(float32(0), panelW-1), panelProgress)
 					if singleStacked {
 						curPanelW = 0
 					}
-					topStageW := a.computeStageWidth(winW, curSidebarW, curPanelW)
+					topStageW := a.computeStageWidth(winW, curSidebarW, curPanelW, leftInset)
 					topStage, hasTopStage := stage.(stateplugins.StageTopRowContributor)
 					splitRendered := hasTopStage && topStage.IsSplitRendered(winW, topStageW)
 					showTitle := a.sessions.HasActiveChatTitle() && (stage == nil || hasTopStage)
-					sidebarrail.BuildSidebarTopRow(&a.App, c, p, topBarH, sidebarW, openProgress, navStartX+sidebarrail.TopToolbarWidth, showTitle || panelFull || splitRendered)
 					if !panelFull {
 						renderedSplitTop := false
 						if splitRendered {
@@ -354,13 +371,13 @@ func (a *app) view(c *ui.Context) {
 					}
 				})
 				ui.Column(c.Key("frame-wrap")).Grow(1).MinHeight(0).FillWidth().
-					Padding(0, kit.CardInset, kit.CardInset, 0).Children(func() {
+					Padding(0, kit.CardInset, kit.CardInset, leftInset).Children(func() {
 					buildUnifiedFrame(topBarH, sidebarW, openProgress, resizeEdgeActive, panelW, panelProgress, panelEdgeActive, singleStacked, titlePadRight, func() {
 						chattranscript.BuildChatPane(&a.App, &a.chat.transcript, c, p)
 					})
 				})
 			})
-			sidebarrail.BuildTopToolbarForPage(&a.App, &a.sidebar.rail, c, p, navStartX, topBarH, !inStandalonePage, pageToolbarFn)
+			sidebarrail.BuildTopToolbarForPage(&a.App, &a.sidebar.rail, c, p, navStartX, topBarH, true, nil)
 			if !inStandalonePage {
 				panelframe.BuildPanelToggle(&a.App, &a.panels.frame, c, p, (topBarH-28)/2, panelToggleRight)
 			}

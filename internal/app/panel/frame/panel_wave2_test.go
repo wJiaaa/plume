@@ -1,7 +1,10 @@
 package frame
 
 import (
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,8 +13,11 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 )
 
 func TestGitPanelCatalogShortcutAlignedToR(t *testing.T) {
@@ -260,5 +266,179 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	}
 	if !inputFocused || chipPixelDiff() < 40 {
 		t.Fatalf("关闭落位后对话区不应重挂载：focused=%v chipDiff=%d", inputFocused, chipPixelDiff())
+	}
+}
+
+func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
+	// 1. 快捷键文案规整：macOS 符号快捷键统一去空格，非 macOS 保持原样。
+	cases := [][2]string{
+		{"⌘ ⇧ B", "⌘⇧B"},
+		{"⌘ J", "⌘J"},
+		{"⌃ `", "⌃`"},
+		{"⌥⌘S", "⌥⌘S"},
+		{"Ctrl+Shift+R", "Ctrl+Shift+R"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := formatPanelShortcutHint(tc[0]); got != tc[1] {
+			t.Fatalf("formatPanelShortcutHint(%q)=%q, want %q", tc[0], got, tc[1])
+		}
+	}
+
+	reg := stateplugins.NewRegistry()
+	plug := &stubAvailabilityPlugin{
+		id: "plume.test-start-minimal",
+		specs: []stateplugins.PluginPanelSpec{
+			{
+				Kind:         "browser",
+				Title:        "浏览器",
+				Description:  "在工作区旁打开网页与本地 HTML 文档",
+				Icon:         icons.Compass,
+				ShortcutHint: "⌘ ⇧ B",
+				Multiple:     true,
+				Order:        20,
+			},
+			{
+				Kind:         "side-chat",
+				Title:        "侧边聊天",
+				Description:  "围绕当前对话聊一聊，不进这个对话",
+				Icon:         icons.MessagesSquare,
+				ShortcutHint: "⌥⌘S",
+				Multiple:     true,
+				Order:        30,
+				Available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session },
+			},
+			{
+				Kind:         "subagents",
+				Title:        "子 Agent",
+				Description:  "查看后台智能体运行进度、结构化结论与细节",
+				Icon:         icons.Layers,
+				ShortcutHint: "⌥⌘U",
+				Multiple:     false,
+				Order:        31,
+				Available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session },
+			},
+		},
+		metaByTab: map[int]stateplugins.PanelTabMeta{},
+	}
+	if err := reg.Register(plug); err != nil {
+		t.Fatal(err)
+	}
+	reg.ConfigureEnabled(func(string, bool) bool { return true })
+	if err := reg.ActivateAll(func(string) stateplugins.HostContext { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, dark := range []bool{false, true} {
+		a := &state.App{
+			CurrentID: "sess-start-minimal",
+			Prefs:     state.Preferences{PanelWidth: 360},
+			Sessions:  []session.Summary{{ID: "sess-start-minimal", Title: "开始页测试"}},
+			Panels: state.PanelHostState{
+				PanelOpen:        true,
+				PanelTabs:        []*state.PanelTab{{Id: 1, Kind: state.PanelStart}},
+				ActivePanelTabID: 1,
+				NextPanelTabID:   1,
+			},
+			RT: &state.Runtime{Plugins: reg},
+		}
+		h := &Host{
+			SyncCurrentSessionPanelPersistence: func() {},
+			PopoutPanelTab:                     func(*ui.Context, int) {},
+		}
+		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
+		p.Reduced = true
+
+		tester := ui.NewTester(func(c *ui.Context) {
+			ui.Row(c).Fill().Background(p.Shell).Children(func() {
+				BuildPanel(a, h, c, p, 360, 1, true, false, false, 10)
+			})
+		}, 360, 620)
+		tester.SetLocale("zh-Hans")
+		tester.Frame()
+		tester.Frame()
+
+		m := locales.In("zh-Hans")
+		// 去掉居中「打开面板」装饰标题与冗长行内副标题。
+		for _, forbidden := range []string{m.PanelToggleOpen(), m.PanelTasksDesc(), "在工作区旁打开网页与本地 HTML 文档"} {
+			if tester.HasText(forbidden) {
+				t.Fatalf("dark=%v 开始页不应展示冗余标题或行内副标题 %q，texts=%q", dark, forbidden, tester.Texts())
+			}
+		}
+		// 统一规整后的插件快捷键应原样无空格显示。
+		for _, wantHint := range []string{"⌘⇧B", "⌥⌘S", "⌥⌘U"} {
+			if !tester.HasText(wantHint) {
+				t.Fatalf("dark=%v 开始页应显示统一格式的快捷键 %q，texts=%q", dark, wantHint, tester.Texts())
+			}
+		}
+
+		// 首行应贴顶排布（而非大段空白后的居中大卡片），且单行高度紧凑。
+		termRect, ok := tester.Find(m.PanelTerminalTitle())
+		if !ok {
+			t.Fatalf("dark=%v 开始页未找到终端入口", dark)
+		}
+		if termRect.Y > 120 {
+			t.Fatalf("dark=%v 开始页列表应贴顶排布（Y<=120），实际=%v", dark, termRect.Y)
+		}
+		if termRect.H > 38 {
+			t.Fatalf("dark=%v 开始页行高应为紧凑单行（<=38），实际=%v", dark, termRect.H)
+		}
+
+		// 开始页正文区不应残留浅蓝图标方块底托。
+		img := tester.Image()
+		bluePixels := 0
+		for y := int(termRect.Y); y < 400; y++ {
+			for x := 8; x < 352; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				r8, g8, b8 := int(r>>8), int(g>>8), int(b>>8)
+				if b8-r8 > 32 && b8-g8 > 14 {
+					bluePixels++
+				}
+			}
+		}
+		if bluePixels > 0 {
+			t.Fatalf("dark=%v 开始页不应残留浅蓝图标底托，检测到蓝色像素=%d", dark, bluePixels)
+		}
+
+		// 悬停高亮色变与截图导出。
+		browserRect, ok := tester.Find("浏览器")
+		if !ok {
+			t.Fatalf("dark=%v 未找到浏览器入口", dark)
+		}
+		sx, sy := int(browserRect.X+browserRect.W/2), int(browserRect.Y+browserRect.H/2)
+		br, bg, bb, _ := img.At(sx, sy).RGBA()
+		tester.Move(browserRect.X+browserRect.W/2, browserRect.Y+browserRect.H/2)
+		tester.Frame()
+		tester.Advance(220 * time.Millisecond)
+		tester.Frame()
+		hoverImg := tester.Image()
+		ar, ag, ab, _ := hoverImg.At(sx, sy).RGBA()
+		if br == ar && bg == ag && bb == ab {
+			t.Fatalf("dark=%v 悬停开始页条目应触发背景高亮色变", dark)
+		}
+		if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatalf("创建截图目录失败: %v", err)
+			}
+			name := "panel_start_light_hover.png"
+			if dark {
+				name = "panel_start_dark_hover.png"
+			}
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatalf("创建截图文件失败: %v", err)
+			}
+			_ = png.Encode(f, hoverImg)
+			_ = f.Close()
+		}
+
+		// 点击条目应直接在当前标签启动对应面板。
+		if err := tester.Click("浏览器"); err != nil {
+			t.Fatalf("dark=%v 点击浏览器入口失败: %v", dark, err)
+		}
+		tester.Frame()
+		if cur := a.ActivePanelTab(); cur == nil || cur.Kind != state.PanelTabKind("browser") {
+			t.Fatalf("dark=%v 点击开始页「浏览器」后应打开 browser 面板，实际=%+v", dark, cur)
+		}
 	}
 }

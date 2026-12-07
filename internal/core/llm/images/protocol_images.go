@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"plume/internal/infra/netguard"
 )
 
 const (
@@ -299,7 +301,7 @@ func resolveAndVerifyPublicIP(ctx context.Context, host string) (netip.Addr, err
 		return netip.Addr{}, &APIError{Kind: ErrUpstream, Message: "resolve image download host failed"}
 	}
 	for _, ip := range ips {
-		if isBlockedDownloadAddr(ip) {
+		if isBlockedDownloadAddr(ip) && !netguard.IsAllowedTUNFakeIP(host, ip) {
 			return netip.Addr{}, &APIError{Kind: ErrInvalid, Message: "blocked private/loopback image download IP"}
 		}
 	}

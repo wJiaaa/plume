@@ -384,9 +384,6 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 	if _, ok := h.tester.Find(m.EnvGitBranchLabel(newBranch)); !ok {
 		t.Fatalf("环境卡片分支行应同步显示 %q，画面=%q", m.EnvGitBranchLabel(newBranch), h.tester.Texts())
 	}
-	if _, ok := h.tester.Find(m.WorkspaceGitBranchLabel(newBranch)); !ok {
-		t.Fatalf("底部输入框分支芯片应同步显示 %q，画面=%q", m.WorkspaceGitBranchLabel(newBranch), h.tester.Texts())
-	}
 	if got := runEnvTestGit(t, cwd, "rev-parse", "--abbrev-ref", "HEAD"); got != newBranch {
 		t.Fatalf("仓库实际当前分支=%q, want %q", got, newBranch)
 	}

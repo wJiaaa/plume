@@ -341,3 +341,41 @@ func (s *SelectionQuoteState) ObserveCardInput(ev ui.InputEvent) {
 		s.ClickingCard = true
 	}
 }
+
+// ResolveMessageModel 解析指定消息或当前会话实际使用的模型 ID 与展示名，供思考/运行行动态展示对应厂商微动效图标。
+func (a *App) ResolveMessageModel(cp *ChatPane, view *SessionView, msgs ...*ChatMessage) (modelID, displayName string) {
+	pick := func(id string) (string, string) {
+		id = strings.TrimSpace(id)
+		if id == "" || a == nil {
+			return id, ""
+		}
+		if idx := a.ModelIndexByID(id); idx >= 0 {
+			return id, a.Models[idx].Name
+		}
+		return id, ""
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i] != nil && strings.TrimSpace(msgs[i].ModelID) != "" {
+			return pick(msgs[i].ModelID)
+		}
+	}
+	if cp != nil && strings.TrimSpace(cp.Composer.DraftModelID) != "" {
+		return pick(cp.Composer.DraftModelID)
+	}
+	if a != nil {
+		if m, ok := a.ActiveModel(); ok && strings.TrimSpace(m.Id) != "" {
+			return m.Id, m.Name
+		}
+		if strings.TrimSpace(a.Prefs.Model) != "" {
+			return pick(a.Prefs.Model)
+		}
+	}
+	if view != nil {
+		for i := len(view.Messages) - 1; i >= 0; i-- {
+			if m := view.Messages[i]; m != nil && strings.TrimSpace(m.ModelID) != "" {
+				return pick(m.ModelID)
+			}
+		}
+	}
+	return "", ""
+}

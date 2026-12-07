@@ -150,6 +150,9 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 			a.CurrentID = pc.cp.SessionID
 		}
 		if a.host.SubmitComposer != nil {
+			if pc.draft.ComposerLastCentered && (strings.TrimSpace(pc.draft.Input) != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0) {
+				pc.draft.ComposerFlightPending = true
+			}
 			a.host.SubmitComposer(pc.draft.Input, later, func(s string) {
 				pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input)
 			})

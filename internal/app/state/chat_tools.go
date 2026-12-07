@@ -293,3 +293,101 @@ func (a *App) DismissApprovalsForSession(sessionID string) {
 	}
 	a.Overlays.Approvals = kept
 }
+
+func isTurnAnchorUserMessage(m *ChatMessage) bool {
+	return m != nil && m.Mine && !m.Steered && m.Delivery == nil && m.Peer == nil
+}
+
+func (v *SessionView) turnReplyRange(userSeq int) (start, end int, ok bool) {
+	if v == nil || userSeq < 0 {
+		return 0, 0, false
+	}
+	uIdx := -1
+	for i, m := range v.Messages {
+		if isTurnAnchorUserMessage(m) && (m.Seq == userSeq || (m.Seq < 0 && m.Id == userSeq)) {
+			uIdx = i
+			break
+		}
+	}
+	if uIdx < 0 {
+		return 0, 0, false
+	}
+	start = uIdx + 1
+	end = start
+	for end < len(v.Messages) && !isTurnAnchorUserMessage(v.Messages[end]) {
+		end++
+	}
+	return start, end, true
+}
+
+// SaveTurnVersionBeforeRetry 在重试当前回合前，将现有助手回复保存为历史版本快照并预留新版本槽位。
+func (v *SessionView) SaveTurnVersionBeforeRetry(userSeq int) {
+	start, end, ok := v.turnReplyRange(userSeq)
+	if !ok || end <= start {
+		return
+	}
+	snap := append([]*ChatMessage(nil), v.Messages[start:end]...)
+	if v.TurnVersions == nil {
+		v.TurnVersions = map[int]*TurnVersionHistory{}
+	}
+	h := v.TurnVersions[userSeq]
+	if h == nil {
+		v.TurnVersions[userSeq] = &TurnVersionHistory{
+			Versions: [][]*ChatMessage{snap, nil},
+			Active:   1,
+		}
+		return
+	}
+	if h.Active >= 0 && h.Active < len(h.Versions) {
+		h.Versions[h.Active] = snap
+	}
+	h.Versions = append(h.Versions, nil)
+	h.Active = len(h.Versions) - 1
+}
+
+// TurnVersionInfo 返回指定回合当前的版本索引（0-based）与总版本数；不足 2 版时返回 (0, 0)。
+func (v *SessionView) TurnVersionInfo(userSeq int) (active, total int) {
+	if v == nil || userSeq < 0 || v.TurnVersions == nil {
+		return 0, 0
+	}
+	h := v.TurnVersions[userSeq]
+	if h == nil || len(h.Versions) < 2 {
+		return 0, 0
+	}
+	active = max(0, min(h.Active, len(h.Versions)-1))
+	return active, len(h.Versions)
+}
+
+// SwitchTurnVersion 在指定回合的已保存助手回复版本间前后切换，并同步更新当前版本快照。
+func (v *SessionView) SwitchTurnVersion(userSeq, delta int) bool {
+	if v == nil || delta == 0 || v.TurnVersions == nil || v.Cancel != nil || v.Truncating {
+		return false
+	}
+	h := v.TurnVersions[userSeq]
+	if h == nil || len(h.Versions) < 2 {
+		return false
+	}
+	target := h.Active + delta
+	if target < 0 || target >= len(h.Versions) {
+		return false
+	}
+	start, end, ok := v.turnReplyRange(userSeq)
+	if !ok {
+		return false
+	}
+	if end > start && h.Active >= 0 && h.Active < len(h.Versions) {
+		h.Versions[h.Active] = append([]*ChatMessage(nil), v.Messages[start:end]...)
+	}
+	nextMsgs := h.Versions[target]
+	if len(nextMsgs) == 0 {
+		return false
+	}
+	merged := make([]*ChatMessage, 0, start+len(nextMsgs)+(len(v.Messages)-end))
+	merged = append(merged, v.Messages[:start]...)
+	merged = append(merged, nextMsgs...)
+	merged = append(merged, v.Messages[end:]...)
+	v.Messages = merged
+	h.Active = target
+	v.TranscriptCacheValid = false
+	return true
+}

@@ -261,7 +261,8 @@ func (p *mygoPage) ReadSnapshot(ctx context.Context, req domain.PageReadRequest)
 	}
 	raw, _ := val.(string)
 	if strings.TrimSpace(raw) == "" {
-		return domain.PageSnapshot{URL: p.URL(), Title: p.Title()}, nil
+		// preload 尚未就绪或页面仍处于初始空文档时，不回填占位域名标题，避免 WaitStable 提前误判稳定。
+		return domain.PageSnapshot{URL: p.URL()}, nil
 	}
 	var parsed struct {
 		domain.PageSnapshot

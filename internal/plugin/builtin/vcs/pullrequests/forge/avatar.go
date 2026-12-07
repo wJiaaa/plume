@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"plume/internal/infra/netguard"
 )
 
 var (
@@ -134,7 +136,7 @@ func FetchAvatarBytes(ctx context.Context, rawURL string, opts AvatarFetchOption
 				return nil, ErrAvatarPrivateIPBlocked
 			}
 			for _, addr := range addrs {
-				if isBlockedPrivateAddr(addr) {
+				if isBlockedPrivateAddr(addr) && !netguard.IsAllowedTUNFakeIP(host, addr) {
 					return nil, ErrAvatarPrivateIPBlocked
 				}
 			}
@@ -199,7 +201,7 @@ func newAvatarTransport(sameInstance bool, lookup func(ctx context.Context, host
 				return nil, ErrAvatarPrivateIPBlocked
 			}
 			for _, addr := range addrs {
-				if isBlockedPrivateAddr(addr) {
+				if isBlockedPrivateAddr(addr) && !netguard.IsAllowedTUNFakeIP(host, addr) {
 					return nil, ErrAvatarPrivateIPBlocked
 				}
 			}

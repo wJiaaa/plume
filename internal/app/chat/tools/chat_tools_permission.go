@@ -61,7 +61,10 @@ func (a *view) buildPermissionTriggerFor(c *ui.Context, p theme.Palette, iconOnl
 	eff, tightened, _ := a.effectivePermissionForCWD(a.SessionCWD(sid))
 	label := PermissionModeLabelFor(m, eff)
 	tip := label
-	icon := icons.CircleAlert
+	icon := icons.Shield
+	if eff == agent.PermissionFull {
+		icon = icons.ShieldAlert
+	}
 	if tightened {
 		icon = icons.FolderLock
 		tip = m.PermRestrictedTooltip(label)
@@ -78,31 +81,34 @@ func (a *view) buildPermissionTriggerFor(c *ui.Context, p theme.Palette, iconOnl
 	if iconOnly {
 		btn.Size(28, 28).Center()
 	} else {
-		btn.Height(28).Padding(0, 8).Gap(5).AlignItems(ui.Center)
+		btn.Height(28).Padding(0, 7).Gap(4).AlignItems(ui.Center)
 	}
 	p.Hover(btn)
 	menuOpenHere := a.Overlays.PermMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+	iconFg := p.Icon
 	fg := p.InkMuted
 	if menuOpenHere || btn.Hovered() {
-		fg = p.Ink
+		iconFg, fg = p.Ink, p.Ink
 	}
 	if eff == agent.PermissionFull {
-		fg = p.Danger
+		iconFg, fg = p.Danger, p.Danger
 		if menuOpenHere || btn.Hovered() {
 			btn.Background(p.Danger.Alpha(0.10))
 		}
 	} else if menuOpenHere || btn.Hovered() {
 		btn.Background(p.CardHover)
 	}
+	reduced := a.ReduceMotion(c)
+	activeHover := menuOpenHere || btn.Hovered()
 	btn.Children(func() {
-		ui.Icon(c, icon).Size(16, 16).TextColor(fg).Shrink(0)
+		kit.AnimatedIcon(c, paneScopedKey(cp, "composer-perm-ico"), icon, 14, iconFg, activeHover, reduced)
 		if !iconOnly {
-			ui.Text(c, label).FontSize(14).TextColor(fg).SingleLine()
-			chevronCol := p.InkMuted
+			ui.Text(c, label).FontSize(theme.FontControl).TextColor(fg).SingleLine()
+			chevronCol := p.IconMuted
 			if eff == agent.PermissionFull {
 				chevronCol = p.Danger
 			}
-			ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(chevronCol).Shrink(0)
+			kit.AnimatedIcon(c, paneScopedKey(cp, "composer-perm-chev"), icons.ChevronDown, 12, chevronCol, activeHover, reduced)
 		}
 	})
 	btn.OnClick(func() {
@@ -136,7 +142,7 @@ func (a *view) buildPermissionMenu(c *ui.Context, p theme.Palette) {
 		AnchorHandle: anchorBtn,
 		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
-		Align:        kit.PopoverAlignStart,
+		Align:        kit.PopoverAlignEnd,
 		Width:        kit.PopoverWidthWide,
 		Role:         ui.RoleMenu,
 		Label:        m.PermMenuLabel(),

@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -67,7 +66,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	})
 	h.settle()
 
-	// 1. 权限菜单（即使包含项目收紧横幅导致高度变高，也必须紧贴触发按钮上方 8px、左对齐且零遮挡）。
+	// 1. 权限菜单（即使包含项目收紧横幅导致高度变高，也必须紧贴触发按钮上方 8px、右对齐且零遮挡）。
 	permBtn, ok := h.tester.Find("权限模式：请求批准")
 	if !ok {
 		t.Fatalf("找不到权限模式触发按钮，画面上是 %q", h.tester.Texts())
@@ -81,7 +80,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 		t.Fatal("点击权限按钮后未弹出权限菜单")
 	}
 	assertNear(t, "权限菜单宽度", permCard.W, kit.PopoverWidthWide)
-	assertNear(t, "权限菜单左对齐触发器", permCard.X, permBtn.X)
+	assertNear(t, "权限菜单右对齐触发器", permCard.X+permCard.W, permBtn.X+permBtn.W)
 	assertNear(t, "权限菜单底边与触发器顶边间距", permCard.Y+permCard.H, permBtn.Y-kit.PopoverGap)
 
 	// 再点一次触发按钮应直接关闭，不能被 PressedOutside 抢关后又重新打开。
@@ -93,70 +92,15 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 		t.Fatal("再次点击权限触发按钮应关闭权限菜单")
 	}
 
-	// 2. 项目选择器（先加多个项目触发滚动上限，验证高度封顶 340px、底边仍距项目签上方 8px、页脚可见）。
-	repoProjID := h.app.Projects[0].ID
-	for i := range 12 {
-		dir := filepath.Join(t.TempDir(), fmt.Sprintf("extra-proj-%02d", i))
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dir)
+	// 2. 极简单层输入框已移除顶部工作区条（不再显示项目签与分支签）。
+	if _, ok := h.tester.Find("项目：" + filepath.Base(repo)); ok {
+		t.Fatal("极简输入框不应再渲染顶部项目签")
 	}
-	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, s.ID, repoProjID)
-	h.applyUntil("切回 Git 仓库项目", func() bool {
-		return h.app.CurrentProject() != nil && h.app.CurrentProject().ID == repoProjID
-	})
-	h.settle()
-
-	projChipLabel := "项目：" + filepath.Base(repo)
-	projChip, ok := h.tester.Find(projChipLabel)
-	if !ok {
-		t.Fatalf("找不到项目签 %q", projChipLabel)
-	}
-	if err := h.tester.Click(projChipLabel); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	projCard, ok := h.tester.Find("切换项目")
-	if !ok {
-		t.Fatal("点击项目签后未弹出项目选择器")
-	}
-	assertNear(t, "项目选择器宽度", projCard.W, kit.PopoverWidthWide)
-	assertNear(t, "项目选择器左对齐项目签", projCard.X, projChip.X)
-	assertNear(t, "项目选择器底边与项目签顶边间距", projCard.Y+projCard.H, projChip.Y-kit.PopoverGap)
-	if projCard.H > kit.PopoverMaxHeight+1 {
-		t.Fatalf("项目选择器高度 %.1f 超过了上限 %.1f", projCard.H, kit.PopoverMaxHeight)
-	}
-	addRow, ok := h.tester.Find("新建项目")
-	if !ok || addRow.Y+addRow.H > projCard.Y+projCard.H+1 {
-		t.Fatalf("项目选择器底部「新建项目」应固定在卡片内：row=%v card=%v (ok=%v)", addRow, projCard, ok)
+	if _, ok := h.tester.Find("Git 分支：main"); ok {
+		t.Fatal("极简输入框不应再渲染顶部 Git 分支签")
 	}
 
-	// 3. Git 分支菜单（点击分支签时自动关掉项目选择器并停在分支签上方 8px）。
-	branchChip, ok := h.tester.Find("Git 分支：main")
-	if !ok {
-		t.Fatal("找不到 Git 分支签")
-	}
-	if err := h.tester.Click("Git 分支：main"); err != nil {
-		t.Fatal(err)
-	}
-	cwd := h.app.CurrentSessionCWD()
-	h.applyUntil("分支列表加载完", func() bool {
-		return h.app.Workspace.BranchMenuOpen && len(h.app.Workspace.BranchCache[cwd].Local) == 2
-	})
-	h.settle()
-	if h.app.Workspace.ProjectPickerOpen {
-		t.Fatal("打开分支菜单时应关闭项目选择器")
-	}
-	branchCard, ok := h.tester.Find("切换分支")
-	if !ok {
-		t.Fatal("点击分支签后未弹出分支菜单")
-	}
-	assertNear(t, "分支菜单宽度", branchCard.W, kit.PopoverWidthWide)
-	assertNear(t, "分支菜单左对齐分支签", branchCard.X, branchChip.X)
-	assertNear(t, "分支菜单底边与分支签顶边间距", branchCard.Y+branchCard.H, branchChip.Y-kit.PopoverGap)
-
-	// 4. 推理强度（思考档位）弹层。
+	// 3. 推理强度（思考档位）弹层。
 	thinkBtn, ok := h.tester.Find("推理强度：关")
 	if !ok {
 		t.Fatalf("找不到推理强度按钮，画面上是 %q", h.tester.Texts())
@@ -228,24 +172,9 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	h.app.sessions.OpenSession(s.ID)
 	h.settle()
 
-	// 1. 左侧活动栏通知按钮：贴在铃铛右侧 8px，且不越出窗口底边。
-	notifyBtn, ok := h.tester.Find("通知")
-	if !ok {
-		t.Fatal("找不到活动栏通知按钮")
-	}
-	if err := h.tester.Click("通知"); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	notifyCard, ok := h.tester.Find("暂无待查看通知")
-	if !ok {
-		t.Fatal("点击通知铃后未弹出通知菜单")
-	}
-	if notifyCard.X <= notifyBtn.X+notifyBtn.W+kit.PopoverGap-1 {
-		t.Fatalf("通知菜单应位于铃铛右侧至少 8px：card=%v btn=%v", notifyCard, notifyBtn)
-	}
-	if notifyCard.Y+notifyCard.H > 760-kit.PopoverEdgeMargin+1 {
-		t.Fatalf("通知菜单越出窗口底边：card=%v", notifyCard)
+	// 1. 左侧活动栏通知铃已移除，确认不再渲染活动栏通知按钮。
+	if _, ok := h.tester.Find("通知"); ok {
+		t.Fatal("已移除左侧活动栏，不应再渲染旧活动栏通知按钮")
 	}
 
 	// 2. 顶行标题右侧「⋯」会话菜单：贴在 28×28 按钮下方 8px、左缘对齐。
@@ -605,6 +534,7 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 	})
 	h.app.sessions.OpenSession(s.ID)
 	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, "")
+	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
 	h.applyUntil("会话就绪", func() bool {
 		v := h.app.Views[s.ID]
 		return v != nil && !v.Loading && h.app.CurrentProject() == nil
@@ -621,117 +551,82 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		t.Fatal("点击空白后消息输入框应失焦")
 	}
 
-	// 1. 无项目态「聊天」项目签：点开 -> 再点一次关闭，不应聚焦消息输入框。
-	if err := h.tester.Click("项目：聊天"); err != nil {
+	// 1. 权限菜单：点开 -> 再点一次关闭，不应聚焦消息输入框。
+	if err := h.tester.Click("权限模式：帮我批准"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.Workspace.ProjectPickerOpen {
-		t.Fatal("点击「聊天」应打开项目选择器")
+	if !h.app.Overlays.PermMenuOpen {
+		t.Fatal("点击权限按钮应打开权限菜单")
 	}
-	if err := h.tester.Click("项目：聊天"); err != nil {
+	if err := h.tester.Click("权限模式：帮我批准"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.Workspace.ProjectPickerOpen {
-		t.Fatal("再次点击「聊天」应关闭项目选择器")
+	if h.app.Overlays.PermMenuOpen {
+		t.Fatal("再次点击权限按钮应关闭权限菜单")
 	}
 	if h.tester.Focused("消息") {
-		t.Fatal("再次点击「聊天」关闭项目选择器后不应聚焦消息输入框")
+		t.Fatal("再次点击权限按钮关闭菜单后不应聚焦消息输入框")
 	}
 
-	// 2. 打开项目选择器后点外部空白关闭、或选中项目关闭，都不应聚焦消息输入框。
-	if err := h.tester.Click("项目：聊天"); err != nil {
+	// 2. 打开权限菜单后点外部空白关闭、或选中权限项关闭，都不应聚焦消息输入框。
+	if err := h.tester.Click("权限模式：帮我批准"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
 	h.tester.ClickAt(450, 120)
 	h.settle()
-	if h.app.Workspace.ProjectPickerOpen {
-		t.Fatal("点击外部空白应关闭项目选择器")
+	if h.app.Overlays.PermMenuOpen {
+		t.Fatal("点击外部空白应关闭权限菜单")
 	}
 	if h.tester.Focused("消息") {
-		t.Fatal("点击外部关闭项目选择器后不应聚焦消息输入框")
+		t.Fatal("点击外部关闭权限菜单后不应聚焦消息输入框")
 	}
 
-	if err := h.tester.Click("项目：聊天"); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	projName := filepath.Base(repo)
-	projItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, projName)
-	if !ok {
-		t.Fatalf("项目选择器中找不到项目项 %q", projName)
-	}
-	h.tester.ClickAt(projItem.Bounds.X+projItem.Bounds.W/2, projItem.Bounds.Y+projItem.Bounds.H/2)
-	h.applyUntil("选中项目后 Git 就绪", func() bool {
-		return h.app.CurrentProject() != nil && h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.IsRepo
-	})
-	h.settle()
-	if h.app.Workspace.ProjectPickerOpen {
-		t.Fatal("选中项目后应关闭项目选择器")
-	}
-	if h.tester.Focused("消息") {
-		t.Fatal("选中项目关闭项目选择器后不应聚焦消息输入框")
-	}
-
-	// 3. 已选项目态：点击项目签左侧打开 -> 再点一次关闭，不应聚焦消息输入框。
-	projChip, ok := h.tester.Find("项目：" + projName)
-	if !ok {
-		t.Fatalf("找不到项目签 %q", "项目："+projName)
-	}
-	chipX, chipY := projChip.X+16, projChip.Y+projChip.H/2
-	h.tester.ClickAt(chipX, chipY)
-	h.settle()
-	if !h.app.Workspace.ProjectPickerOpen {
-		t.Fatal("点击项目签应打开项目选择器")
-	}
-	h.tester.ClickAt(chipX, chipY)
-	h.settle()
-	if h.app.Workspace.ProjectPickerOpen {
-		t.Fatal("再次点击项目签应关闭项目选择器")
-	}
-	if h.tester.Focused("消息") {
-		t.Fatal("已选项目态再次点击项目签关闭后不应聚焦消息输入框")
-	}
-
-	// 4. 打开项目选择器后转点「权限模式」，焦点不应被抢回消息输入框。
-	h.tester.ClickAt(chipX, chipY)
-	h.settle()
 	if err := h.tester.Click("权限模式：帮我批准"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.Workspace.ProjectPickerOpen || !h.app.Overlays.PermMenuOpen {
-		t.Fatalf("转点权限模式应关闭项目选择器并打开权限菜单：proj=%v perm=%v", h.app.Workspace.ProjectPickerOpen, h.app.Overlays.PermMenuOpen)
+	if err := h.tester.Click("请求批准"); err != nil {
+		t.Fatalf("点击权限项「请求批准」失败：%v", err)
+	}
+	h.settle()
+	if h.app.Overlays.PermMenuOpen {
+		t.Fatal("选中权限项后应关闭权限菜单")
 	}
 	if h.tester.Focused("消息") {
-		t.Fatal("从项目选择器转点权限模式按钮后不应聚焦消息输入框")
+		t.Fatal("选中权限项关闭权限菜单后不应聚焦消息输入框")
 	}
-	h.tester.Key(0, ui.KeyEscape)
-	h.settle()
 
-	// 5. Git 分支菜单：点开 -> 再点一次关闭，不应聚焦消息输入框。
-	if err := h.tester.Click("Git 分支：main"); err != nil {
+	// 3. 打开权限菜单后转点推理强度按钮，焦点不应被抢回消息输入框；再点一次推理强度按钮关闭也不应抢焦。
+	if err := h.tester.Click("权限模式：请求批准"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.Workspace.BranchMenuOpen {
-		t.Fatal("点击分支签应打开分支菜单")
-	}
-	if err := h.tester.Click("Git 分支：main"); err != nil {
+	if err := h.tester.Click("推理强度：关"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.Workspace.BranchMenuOpen {
-		t.Fatal("再次点击分支签应关闭分支菜单")
+	if h.app.Overlays.PermMenuOpen || !h.app.Overlays.ThinkingMenuOpen {
+		t.Fatalf("转点推理强度应关闭权限菜单并打开推理强度菜单：perm=%v think=%v", h.app.Overlays.PermMenuOpen, h.app.Overlays.ThinkingMenuOpen)
 	}
 	if h.tester.Focused("消息") {
-		t.Fatal("再次点击分支签关闭分支菜单后不应聚焦消息输入框")
+		t.Fatal("从权限菜单转点推理强度按钮后不应聚焦消息输入框")
+	}
+	if err := h.tester.Click("推理强度：关"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if h.app.Overlays.ThinkingMenuOpen {
+		t.Fatal("再次点击推理强度按钮应关闭菜单")
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("再次点击推理强度按钮关闭菜单后不应聚焦消息输入框")
 	}
 
-	// 6. 模型菜单：点开 -> 再点一次关闭，不应聚焦消息输入框。
-	modelName := testGateway.Models[1].Name
+	// 4. 模型菜单：点开 -> 再点一次关闭，不应聚焦消息输入框。
+	modelName := testGateway.Models[0].Name
 	if err := h.tester.Click(modelName); err != nil {
 		t.Fatal(err)
 	}

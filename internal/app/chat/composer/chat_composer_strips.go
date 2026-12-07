@@ -302,12 +302,14 @@ func (a *view) buildConnectMagpieButtonFor(c *ui.Context, pc paneComposer, p the
 	m := locales.In(c.Locale())
 	button := ui.ButtonBase(pc.key(c, "connect-magpie")).Height(28).Shrink(1).MinWidth(0).Padding(0, 8).Radius(p.RBtn).Gap(5).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.ChatConnectMagpie())
+	fg := p.InkMuted
 	if button.Hovered() {
 		button.Background(p.CardHover)
+		fg = p.Ink
 	}
 	p.Hover(button).Children(func() {
-		ui.Icon(c, icons.Layers).Size(13, 13).TextColor(p.InkMuted).Shrink(0)
-		ui.Text(c, m.ChatConnectMagpie()).FontSize(13).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
+		ui.Icon(c, icons.Layers).Size(13, 13).TextColor(fg).Shrink(0)
+		ui.Text(c, m.ChatConnectMagpie()).FontSize(theme.FontControl).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
 	})
 	button.OnClick(func() {
 		if a.Gateway.Connected && a.host.SelectSettingsProvider != nil {
@@ -332,14 +334,16 @@ func (a *view) showScreenshotInComposer(isChild bool) bool {
 }
 
 func (a *view) buildComposerScreenshotButtonFor(c *ui.Context, pc paneComposer, p theme.Palette, m locales.Messages) {
-	shotBtn := ui.ButtonBase(pc.key(c, "composer-screenshot")).Size(28, 28).Radius(p.RBtn).Center().
+	shotBtn := ui.ButtonBase(pc.key(c, "composer-screenshot")).Size(28, 28).Shrink(0).Radius(14).Center().
 		Cursor(ui.CursorPointer).Label(m.SettingsNavScreenshot()).Tooltip(m.ShotTriggerNow())
 	p.Hover(shotBtn)
+	fg := p.InkMuted
 	if shotBtn.Hovered() {
 		shotBtn.Background(p.CardHover)
+		fg = p.Ink
 	}
 	shotBtn.Children(func() {
-		ui.Icon(c, icons.Camera).Size(16, 16).TextColor(p.Ink)
+		ui.Icon(c, icons.Camera).Size(15, 15).TextColor(fg)
 	})
 	shotBtn.OnClick(func() {
 		if a.host.OpenGlobalScreenshot != nil {

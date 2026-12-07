@@ -44,7 +44,7 @@ func (a *view) buildWorkspaceWorktreeControl(c *ui.Context, cp *state.ChatPane, 
 		return
 	}
 
-	// 新对话首条前：仅在 Git 项目下展示无边框 28px 开关（关闭态纯 16px 图标，开启态展开「工作树」与强调色淡底）。
+	// 新对话首条前：仅在 Git 项目下展示无边框 24px 开关（关闭态纯 14px 图标，开启态展开「工作树」与强调色淡底）。
 	if sid == "" {
 		if curProj == nil || gitSt == nil || !gitSt.IsRepo {
 			return
@@ -57,10 +57,10 @@ func (a *view) buildWorkspaceWorktreeControl(c *ui.Context, cp *state.ChatPane, 
 		if enabled {
 			tip = m.WtToggleTipOn()
 		}
-		uiSize := a.Prefs.FontSizeValue()
+		uiSize := max(float32(12), a.Prefs.FontSizeValue()-1)
 
-		// 开关两态保持同一左右 6px 内边距（关态 6+16+6=28px 正方块），点击切换时图标不横向跳动。
-		btn := ui.ButtonBase(paneKey(cp, c, "workspace-wt-toggle")).Height(28).MinWidth(28).Padding(0, 6).Radius(p.RBtn).
+		// 开关两态保持同一左右 5px 内边距（关态 5+14+5=24px 正方块），点击切换时图标不横向跳动。
+		btn := ui.ButtonBase(paneKey(cp, c, "workspace-wt-toggle")).Height(24).MinWidth(24).Padding(0, 5).Radius(p.RBtn).
 			AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
 
 		bg := ui.Transparent
@@ -81,9 +81,9 @@ func (a *view) buildWorkspaceWorktreeControl(c *ui.Context, cp *state.ChatPane, 
 		p.Hover(btn.Background(bg))
 		btn.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Icon(c, icons.GitFork).Size(16, 16).TextColor(fgCol).Shrink(0)
+				ui.Icon(c, icons.GitFork).Size(14, 14).TextColor(fgCol).Shrink(0)
 				if enabled {
-					ui.Text(c, m.WtToggleLabel()).FontSize(uiSize).FontWeight(400).TextColor(fgCol).SingleLine().Padding(0, 2, 0, 0)
+					ui.Text(c, m.WtToggleLabel()).FontSize(uiSize).FontWeight(theme.WeightRegular).TextColor(fgCol).SingleLine().Padding(0, 2, 0, 0)
 				}
 			})
 		})

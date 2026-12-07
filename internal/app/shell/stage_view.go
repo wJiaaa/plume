@@ -16,23 +16,23 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *app) computeStageWidth(winW, curSidebarW, curPanelW float32) float32 {
+func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32) float32 {
 	if winW <= 0 {
 		return 1
-	}
-	frameInnerW := max(float32(0), winW-kit.RailWidth-kit.CardInset-2)
-	if a.PluginSurfaces != nil && a.PluginSurfaces.HasSurfaces() {
-		frameInnerW = max(float32(0), frameInnerW-pluginSurfaceDockWidth)
 	}
 	actualSideW := curSidebarW
 	if actualSideW < 0.5 {
 		actualSideW = 0
 	}
+	frameInnerW := max(float32(0), winW-actualSideW-leftInset-kit.CardInset-2)
+	if a.PluginSurfaces != nil && a.PluginSurfaces.HasSurfaces() {
+		frameInnerW = max(float32(0), frameInnerW-pluginSurfaceDockWidth)
+	}
 	actualPanelW := curPanelW
 	if actualPanelW < 0.5 && !a.Panels.PanelOpen {
 		actualPanelW = 0
 	}
-	return max(float32(1), frameInnerW-actualSideW-actualPanelW)
+	return max(float32(1), frameInnerW-actualPanelW)
 }
 
 func (a *app) stageColumnSigSlot(stageActive bool) float32 {

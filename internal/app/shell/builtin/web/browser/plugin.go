@@ -56,15 +56,16 @@ type browserLifecycle struct {
 
 // Plugin 是 plume.browser 内置插件的 L3 原生宿主适配器（不可停用）。
 type Plugin struct {
-	app       *state.App
-	shellHost *Host
-	settings  *domain.SettingsStore
-	driver    *MyGoDriver
-	mgr       *domain.Manager
-	syncer    *domain.ChromeSyncer
-	tools     []agent.Tool
-	hooks     []agent.Hook
-	batchSC   *domain.BatchShortCircuit
+	app          *state.App
+	shellHost    *Host
+	settings     *domain.SettingsStore
+	driver       *MyGoDriver
+	mgr          *domain.Manager
+	syncer       *domain.ChromeSyncer
+	searchRunner *WebViewSearchRunner
+	tools        []agent.Tool
+	hooks        []agent.Hook
+	batchSC      *domain.BatchShortCircuit
 
 	life    atomic.Pointer[browserLifecycle]
 	enabled atomic.Bool
@@ -110,6 +111,7 @@ func New(a *state.App, h *Host) *Plugin {
 	p.driver.SetApprovedOriginChecker(p.mgr.IsOriginApproved)
 	p.syncer = domain.NewChromeSyncer(nil, p.driver)
 	p.syncer.SetOnStatus(func(domain.ChromeSyncStatus) { p.requestRepaint() })
+	p.searchRunner = NewWebViewSearchRunner(p)
 	p.tools, p.batchSC = domain.NewTools(p.mgr, domain.ToolOptions{
 		DataDir:      dataDir,
 		OnPageOpened: p.onAgentOpenedPage,
@@ -179,6 +181,14 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 		}
 	}
 	p.enabled.Store(true)
+	if p.app != nil && p.app.RT != nil && p.app.RT.ExtBundle != nil {
+		if p.app.RT.ExtBundle.SearchEngine != nil {
+			p.app.RT.ExtBundle.SearchEngine.SetBrowserBackend(p.searchRunner)
+		}
+		if p.app.RT.ExtBundle.Fetcher != nil {
+			p.app.RT.ExtBundle.Fetcher.SetBrowserRenderer(p.searchRunner)
+		}
+	}
 
 	if cur.ChromeCookieSync {
 		go func() {
@@ -194,10 +204,19 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 停用并立即取消插件运行上下文、释放后台同步协程、吊销全部本地令牌与关闭 WebView 句柄。
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
+	if p.app != nil && p.app.RT != nil && p.app.RT.ExtBundle != nil {
+		if p.app.RT.ExtBundle.SearchEngine != nil {
+			p.app.RT.ExtBundle.SearchEngine.SetBrowserBackend(nil)
+		}
+		if p.app.RT.ExtBundle.Fetcher != nil {
+			p.app.RT.ExtBundle.Fetcher.SetBrowserRenderer(nil)
+		}
+	}
 	old := p.life.Swap(nil)
 	if old != nil && old.runCancel != nil {
 		old.runCancel()
 	}
+	p.searchRunner.Close()
 	p.syncer.Stop()
 	p.mgr.CloseAll()
 	RevokeAllLocalHTML()

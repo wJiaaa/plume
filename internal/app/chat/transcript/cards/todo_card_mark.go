@@ -3,11 +3,12 @@ package cards
 
 import (
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -16,7 +17,7 @@ import (
 )
 
 const (
-	todoMarkBoxSize  float32 = 13
+	todoMarkBoxSize  float32 = 15
 	todoDotSize      float32 = 7
 	todoHeadActSize  float32 = 20
 	todoHeadIconSize float32 = 11.5
@@ -214,20 +215,62 @@ func buildTodoLeadingMark(
 func renderTodoMarkGlyph(c *ui.Context, it workflow.TodoItem, st todoStepState, reduced bool, p theme.Palette, m locales.Messages) {
 	switch {
 	case it.Status == workflow.TodoCompleted:
-		ui.Icon(c, icons.CheckBold).Size(todoRowIconSize, todoRowIconSize).TextColor(p.Ok)
+		drawTodoCompletedGlyph(c, p.IconMuted)
 	case it.Status == workflow.TodoInProgress && st.Failed:
 		ui.Box(c).Size(todoDotSize, todoDotSize).Radius(todoDotSize / 2).
 			Background(p.Danger).Label(m.TodoFailed())
 	case it.Status == workflow.TodoInProgress && st.Paused:
 		ui.Row(c).Gap(2).Center().Label(m.TodoPaused()).Children(func() {
-			ui.Box(c).Size(2, 8).Radius(1).Background(p.InkFaint)
-			ui.Box(c).Size(2, 8).Radius(1).Background(p.InkFaint)
+			ui.Box(c).Size(2, 8).Radius(1).Background(p.Icon)
+			ui.Box(c).Size(2, 8).Radius(1).Background(p.Icon)
 		})
 	case it.Status == workflow.TodoInProgress && st.Idle:
-		ui.Box(c).Size(todoDotSize, todoDotSize).Radius(todoDotSize / 2).Background(p.Accent)
+		drawTodoPulseMatrix(c, p.Ink, true)
 	case it.Status == workflow.TodoInProgress:
-		anim.DrawActionSpinner(c, todoMarkBoxSize, p.Accent, reduced)
+		drawTodoPulseMatrix(c, p.Ink, reduced)
 	default:
-		ui.Icon(c, icons.CircleDashed).Size(todoMarkBoxSize, todoMarkBoxSize).TextColor(p.InkFaint)
+		drawTodoPendingGlyph(c, p.IconMuted)
 	}
+}
+
+func drawTodoCompletedGlyph(c *ui.Context, col ui.Color) {
+	ui.Icon(c, icons.CheckCircle).Size(15, 15).TextColor(col).Shrink(0)
+}
+
+func drawTodoPendingGlyph(c *ui.Context, col ui.Color) {
+	ui.Box(c).Size(15, 15).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		dia := float32(13.5)
+		painter.Stroke(ui.Rect{X: cx - dia/2, Y: cy - dia/2, W: dia, H: dia}, col, dia/2, 1.25)
+	})
+}
+
+// drawTodoPulseMatrix 绘制对齐任务列表参考图的 3×2 横向六点呼吸脉冲点阵动画（每颗清晰可见且与竖排拖拽手柄明确区分）。
+func drawTodoPulseMatrix(c *ui.Context, col ui.Color, static bool) {
+	el := ui.Box(c).Size(15, 15).Shrink(0)
+	var phase float64
+	if !static {
+		const periodMs = 1200.0
+		phase = float64(c.Now().UnixMilli()%int64(periodMs)) / periodMs * 2 * math.Pi
+		c.After(33 * time.Millisecond)
+	}
+	el.Draw(func(painter *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		const dx, dy = float32(4.2), float32(4.2)
+		// 顺时针 3×2 六点拓扑：上排左中右 → 下排右中左，波浪流转且最低亮度保持清晰不隐形。
+		pts := [6][2]float32{
+			{-dx, -dy / 2}, {0, -dy / 2}, {dx, -dy / 2},
+			{dx, dy / 2}, {0, dy / 2}, {-dx, dy / 2},
+		}
+		for i, pt := range pts {
+			alpha := float32(0.88)
+			rad := float32(1.4)
+			if !static {
+				wave := 0.5 + 0.5*math.Sin(phase-float64(i)*math.Pi/3)
+				alpha = float32(0.42 + 0.58*wave)
+				rad = float32(1.25 + 0.30*wave)
+			}
+			painter.Fill(ui.Rect{X: cx + pt[0] - rad, Y: cy + pt[1] - rad, W: rad * 2, H: rad * 2}, col.Alpha(alpha), rad)
+		}
+	})
 }

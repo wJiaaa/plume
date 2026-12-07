@@ -20,7 +20,6 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -116,8 +115,14 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 	h.applyUntil("项目 A 已添加", func() bool { return len(h.app.Projects) == 1 })
 	h.settle()
 
-	if !h.tester.HasText("要在 alpha-repo 里开发什么？") {
-		t.Fatalf("选中项目后欢迎页副标题应更新，当前文本：%q", h.tester.Texts())
+	if h.app.CurrentProject() == nil || h.app.CurrentProject().Name != "alpha-repo" {
+		t.Fatalf("添加项目后当前项目应切换为 alpha-repo，实际=%+v", h.app.CurrentProject())
+	}
+	if _, ok := h.tester.Find("项目：alpha-repo"); ok {
+		t.Fatalf("极简单层输入框不应再渲染顶部工作区项目签，当前文本：%q", h.tester.Texts())
+	}
+	if h.tester.HasText("要在 alpha-repo 里开发什么？") {
+		t.Fatalf("欢迎页不应再展示旧副标题，当前文本：%q", h.tester.Texts())
 	}
 	if !h.tester.HasText("项目") || !h.tester.HasText("alpha-repo") {
 		t.Fatalf("侧栏应展示项目分组与项目名，当前文本：%q", h.tester.Texts())
@@ -337,8 +342,8 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 	})
 	h.settle()
 
-	if !h.tester.HasText("main") {
-		t.Fatalf("输入框工作区条应显示当前分支 main，画面上是 %q", h.tester.Texts())
+	if h.app.Workspace.GitStatus.Branch != "main" {
+		t.Fatalf("工作区 Git 分支应为 main，实际=%q", h.app.Workspace.GitStatus.Branch)
 	}
 
 	// ⇧⌘R 打开 Git 面板，校验工具栏、改动列表与手风琴内联 editor.DiffView 加载。
@@ -655,12 +660,12 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.settle()
 
-	// 未选项目时显示「聊天」，没有分支签、改动计数和「打开项目文件」按钮。
-	if _, ok := h.tester.Find("项目：聊天"); !ok {
-		t.Fatalf("未选项目时托盘顶部应显示「项目：聊天」，画面上是 %q", h.tester.Texts())
+	// 极简单层输入框不再渲染顶部灰底工作区托盘条（「项目：聊天」/「打开项目文件」）。
+	if _, ok := h.tester.Find("项目：聊天"); ok {
+		t.Fatalf("极简单层输入框不应再渲染「项目：聊天」顶条，画面上是 %q", h.tester.Texts())
 	}
 	if _, ok := h.tester.Find("打开项目文件"); ok {
-		t.Fatal("输入框顶部栏不应再出现旧「打开项目文件」按钮")
+		t.Fatal("输入框不应出现旧「打开项目文件」按钮")
 	}
 
 	repo := initTempGitRepo(t)
@@ -680,83 +685,41 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 	})
 	h.settle()
 
-	projName := filepath.Base(repo)
-	projChip, ok := h.tester.Find("项目：" + projName)
-	if !ok {
-		t.Fatalf("选中项目后应显示项目签 %q，画面上是 %q", projName, h.tester.Texts())
+	if h.app.Workspace.GitStatus.Branch != "main" {
+		t.Fatalf("当前仓库分支应为 main，实际 %q", h.app.Workspace.GitStatus.Branch)
 	}
-	branchChip, ok := h.tester.Find("Git 分支：main")
-	if !ok {
-		t.Fatalf("应显示 Git 分支签 main，画面上是 %q", h.tester.Texts())
-	}
-	changesBtn, ok := h.tester.Find("未提交改动 +5 −1")
-	if !ok {
-		t.Fatalf("右侧应显示未提交改动 +5 −1，画面上是 %q", h.tester.Texts())
-	}
-	openGitBtn, ok := h.tester.Find("在 Git 面板中查看并提交")
-	if !ok {
-		t.Fatalf("最右侧应显示提交图标按钮，画面上是 %q", h.tester.Texts())
+	if _, ok := h.tester.Find("项目：" + filepath.Base(repo)); ok {
+		t.Fatal("极简单层输入框选中项目后也不应渲染顶部项目签")
 	}
 	if _, ok := h.tester.Find("打开项目文件"); ok {
-		t.Fatal("选中项目后输入框顶部栏不应出现「打开项目文件」按钮")
-	}
-	// 几何顺序：项目签 → 分支签 → 弹性空白 → +5 −1 → 提交图标，都在同一水平行内。
-	if !(projChip.X < branchChip.X && branchChip.X+branchChip.W < changesBtn.X && changesBtn.X < openGitBtn.X) {
-		t.Fatalf("顶部栏水平顺序异常：proj=%v branch=%v changes=%v openGit=%v", projChip, branchChip, changesBtn, openGitBtn)
-	}
-	// 灰色外层托盘底色在浅色模式下应区别于纯白对话区底色。
-	img := h.tester.Image()
-	shellBg := img.RGBAAt(int(kit.RailWidth+kit.SidebarDefaultWidth+24), int(kit.MainToolbarHeight+24))
-	trayMidX := int((branchChip.X + branchChip.W + changesBtn.X) / 2)
-	trayMidY := int(projChip.Y + projChip.H/2)
-	trayCol := img.RGBAAt(trayMidX, trayMidY)
-	if colorDiff(trayCol, shellBg) < 4 {
-		t.Fatalf("外层托盘顶栏背景应区别于页面底色：tray=%v shell=%v at (%d,%d)", trayCol, shellBg, trayMidX, trayMidY)
+		t.Fatal("选中项目后输入框不应出现「打开项目文件」按钮")
 	}
 
-	// 点击改动计数应打开 Git 面板。
-	if err := h.tester.Click("未提交改动 +5 −1"); err != nil {
-		t.Fatal(err)
-	}
+	// 通过快捷键 ⇧⌘R 打开 Git 面板核验当前项目 Git 改动面板正常挂载。
+	h.tester.Key(ui.Cmd|ui.Shift, ui.KeyR)
 	h.settle()
 	if !h.app.Panels.PanelOpen || h.app.ActivePanelTab() == nil || h.app.ActivePanelTab().Kind != state.PanelGit {
-		t.Fatalf("点击 +5 −1 应打开 Git 面板：panelOpen=%v tab=%v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
+		t.Fatalf("⇧⌘R 应打开 Git 面板：panelOpen=%v tab=%v", h.app.Panels.PanelOpen, h.app.ActivePanelTab())
 	}
 	h.app.Panels.PanelOpen = false
 	h.settle()
 
-	// 点击分支签打开分支切换菜单并切换到 dev 分支。
-	if err := h.tester.Click("Git 分支：main"); err != nil {
-		t.Fatal(err)
-	}
+	// 加载分支列表并切换到 dev 分支，验证工作区 Git 状态同步更新。
 	cwd := h.app.CurrentSessionCWD()
+	sidebarproj.LoadBranchesFor(&h.app.App, &h.app.sidebar.projects, cwd)
 	h.applyUntil("分支列表加载完", func() bool {
-		return h.app.Workspace.BranchMenuOpen && len(h.app.Workspace.BranchCache[cwd].Local) == 2
+		return len(h.app.Workspace.BranchCache[cwd].Local) == 2
 	})
-	h.settle()
-	if err := h.tester.Click("dev"); err != nil {
-		t.Fatal(err)
-	}
+	sidebarproj.SwitchGitBranch(&h.app.App, &h.app.sidebar.projects, cwd, "dev")
 	h.applyUntil("切到 dev 分支完成", func() bool {
 		return !h.app.Workspace.BranchSwitching && h.app.Workspace.GitStatus != nil && h.app.Workspace.GitStatus.Branch == "dev"
 	})
-	h.settle()
-	if _, ok := h.tester.Find("Git 分支：dev"); !ok {
-		t.Fatalf("切分支后分支签应更新为 dev，画面上是 %q", h.tester.Texts())
-	}
 
-	// 悬停项目签应浮出「不在项目中工作」清除按钮，点击后恢复无项目态「聊天」。
-	h.tester.Move(projChip.X+projChip.W/2, projChip.Y+projChip.H/2)
-	h.settle()
-	if err := h.tester.Click("不在项目中工作"); err != nil {
-		t.Fatalf("悬停项目签后应可点击「不在项目中工作」清除按钮：%v", err)
-	}
+	// 清除当前项目选择应恢复无项目态。
+	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, "")
 	h.settle()
 	if h.app.CurrentProject() != nil {
-		t.Fatal("点击清除按钮后当前项目应为空")
-	}
-	if _, ok := h.tester.Find("项目：聊天"); !ok {
-		t.Fatalf("清除项目后应恢复显示「项目：聊天」，画面上是 %q", h.tester.Texts())
+		t.Fatal("清除项目选择后当前项目应为空")
 	}
 }
 
@@ -815,74 +778,30 @@ func TestComposerProjectPickerStartsNewSessionWithoutMovingCurrent(t *testing.T)
 		}
 	}
 
-	// 1. 在项目会话里打开项目选择器，点击菜单底部「不在项目中工作」：应新开无项目会话，原会话留在项目 A。
-	chipLabelA := "项目：" + pA.Name
-	projChip, ok := h.tester.Find(chipLabelA)
-	if !ok {
-		t.Fatalf("找不到项目签 %q，画面上是 %q", chipLabelA, h.tester.Texts())
-	}
-	h.tester.ClickAt(projChip.X+16, projChip.Y+projChip.H/2)
-	h.settle()
-	if !h.app.Workspace.ProjectPickerOpen {
-		t.Fatal("点击项目签后应打开项目选择器")
-	}
-	noneItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, "不在项目中工作")
-	if !ok {
-		t.Fatalf("项目选择器菜单中找不到「不在项目中工作」，画面上是 %q", h.tester.Texts())
-	}
-	h.tester.ClickAt(noneItem.Bounds.X+noneItem.Bounds.W/2, noneItem.Bounds.Y+noneItem.Bounds.H/2)
+	// 1. 在项目会话里切回无项目工作区：应新开无项目会话回到欢迎页并聚焦输入框，原会话留在项目 A。
+	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, "")
 	h.settle()
 	if h.app.CurrentID != "" {
-		t.Fatalf("点击「不在项目中工作」后应切到新会话，实际 currentID=%q", h.app.CurrentID)
+		t.Fatalf("切到无项目后应新开会话，实际 currentID=%q", h.app.CurrentID)
 	}
 	if h.app.CurrentProject() != nil {
 		t.Fatalf("新开的会话不应归属任何项目，实际 %+v", h.app.CurrentProject())
 	}
-	if _, ok := h.tester.Find("项目：聊天"); !ok {
-		t.Fatalf("新开无项目会话后项目签应显示「项目：聊天」，画面上是 %q", h.tester.Texts())
+	if _, ok := h.tester.Find("Plume Logo"); !ok {
+		t.Fatalf("新开无项目会话后应展示欢迎页 Plume Logo，画面上是 %q", h.tester.Texts())
 	}
-	if !h.tester.HasText("想聊点什么？") {
-		t.Fatalf("新开无项目会话后应展示无项目欢迎语，画面上是 %q", h.tester.Texts())
+	if h.tester.HasText("想聊点什么？") {
+		t.Fatalf("新开无项目会话后不应再展示旧副标题，画面上是 %q", h.tester.Texts())
 	}
 	if !h.tester.Focused("消息") {
 		t.Fatal("新开无项目会话后消息输入框应自动聚焦")
 	}
-	assertSessionStillInA("菜单点击不在项目中工作")
+	assertSessionStillInA("切换至无项目工作区")
 
-	// 2. 切回原会话，悬停项目签点击 ×「不在项目中工作」：同样应新开无项目会话，不挪走原会话。
+	// 2. 切回原会话后再切换到项目 B：应新开项目 B 的会话，原会话仍留在项目 A。
 	h.app.sessions.OpenSession(s.ID)
 	h.settle()
-	projChip, ok = h.tester.Find(chipLabelA)
-	if !ok {
-		t.Fatalf("切回原会话后找不到项目签 %q，画面上是 %q", chipLabelA, h.tester.Texts())
-	}
-	h.tester.Move(projChip.X+projChip.W/2, projChip.Y+projChip.H/2)
-	h.settle()
-	clearBtn, ok := h.tester.AccessByRole(ui.RoleButton, "不在项目中工作")
-	if !ok {
-		t.Fatalf("悬停项目签后找不到 ×「不在项目中工作」按钮，画面上是 %q", h.tester.Texts())
-	}
-	h.tester.ClickAt(clearBtn.Bounds.X+clearBtn.Bounds.W/2, clearBtn.Bounds.Y+clearBtn.Bounds.H/2)
-	h.settle()
-	if h.app.CurrentID != "" || h.app.CurrentProject() != nil {
-		t.Fatalf("点击 ×「不在项目中工作」后应处于无项目新会话，实际 currentID=%q proj=%+v", h.app.CurrentID, h.app.CurrentProject())
-	}
-	assertSessionStillInA("悬停点击清除按钮")
-
-	// 3. 切回原会话，在项目选择器里点选项目 B：应新开项目 B 的会话，原会话仍留在项目 A。
-	h.app.sessions.OpenSession(s.ID)
-	h.settle()
-	projChip, ok = h.tester.Find(chipLabelA)
-	if !ok {
-		t.Fatalf("切回原会话后找不到项目签 %q", chipLabelA)
-	}
-	h.tester.ClickAt(projChip.X+16, projChip.Y+projChip.H/2)
-	h.settle()
-	itemB, ok := h.tester.AccessByRole(ui.RoleMenuItem, pB.Name)
-	if !ok {
-		t.Fatalf("项目选择器中找不到项目 %q", pB.Name)
-	}
-	h.tester.ClickAt(itemB.Bounds.X+itemB.Bounds.W/2, itemB.Bounds.Y+itemB.Bounds.H/2)
+	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, pB.ID)
 	h.settle()
 	if h.app.CurrentID != "" {
 		t.Fatalf("在已有会话中选择其他项目应新开会话，实际 currentID=%q", h.app.CurrentID)
@@ -890,8 +809,8 @@ func TestComposerProjectPickerStartsNewSessionWithoutMovingCurrent(t *testing.T)
 	if h.app.CurrentProject() == nil || h.app.CurrentProject().ID != pB.ID {
 		t.Fatalf("新开的会话应归属项目 B，实际 %+v", h.app.CurrentProject())
 	}
-	if !h.tester.HasText("要在 " + pB.Name + " 里开发什么？") {
-		t.Fatalf("新开项目 B 会话后应展示项目 B 欢迎语，画面上是 %q", h.tester.Texts())
+	if h.tester.HasText("要在 " + pB.Name + " 里开发什么？") {
+		t.Fatalf("新开项目 B 会话后不应再展示旧副标题，画面上是 %q", h.tester.Texts())
 	}
-	assertSessionStillInA("选择器点选其他项目")
+	assertSessionStillInA("切换至项目 B")
 }

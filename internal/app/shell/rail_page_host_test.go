@@ -107,9 +107,13 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 		t.Fatalf("前置应打开终端面板: open=%v tab=%+v", h.app.Panels.PanelOpen, termTab)
 	}
 
-	// 1. 点击活动栏插件页入口，渲染独立主舞台并隐藏聊天顶栏与右侧面板。
+	// 1. 通过顶栏「搜索」打开 Cmd+K 点击插件页入口，渲染独立主舞台并隐藏聊天顶栏与右侧面板。
+	if err := h.tester.Click("搜索"); err != nil {
+		t.Fatalf("点击顶栏「搜索」失败: %v", err)
+	}
+	h.settle()
 	if err := h.tester.Click("定时任务"); err != nil {
-		t.Fatalf("点击活动栏「定时任务」失败: %v", err)
+		t.Fatalf("点击命令面板「定时任务」失败: %v", err)
 	}
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != "scheduled" {
@@ -124,8 +128,19 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	if _, found := h.tester.Find("会话操作"); found {
 		t.Fatal("插件独立页开启时应隐藏聊天顶栏会话操作菜单按钮")
 	}
-	if plug.lastPageID != "scheduled" || plug.lastW < 1000 || plug.lastH < 500 {
-		t.Fatalf("BuildRailPage 应收到完整主工作区尺寸（非扣除侧栏/面板后残宽）：id=%q w=%v h=%v", plug.lastPageID, plug.lastW, plug.lastH)
+	if plug.lastPageID != "scheduled" || plug.lastW < 950 || plug.lastH < 500 {
+		t.Fatalf("BuildRailPage 在侧栏展开时应收到完整右侧主工作区尺寸（不扣除已开面板宽度）：id=%q w=%v h=%v", plug.lastPageID, plug.lastW, plug.lastH)
+	}
+	// 1b. 独立页支持按 Cmd+B 随时收起侧栏获得全宽视野，再按 Cmd+B 恢复常驻侧栏。
+	h.tester.Key(ui.Cmd, ui.KeyB)
+	h.settle()
+	if h.app.SidebarOpen || plug.lastW < 1150 {
+		t.Fatalf("插件独立页按 Cmd+B 应可收起侧栏获得全宽工作区：open=%v w=%v", h.app.SidebarOpen, plug.lastW)
+	}
+	h.tester.Key(ui.Cmd, ui.KeyB)
+	h.settle()
+	if !h.app.SidebarOpen {
+		t.Fatal("插件独立页再次按 Cmd+B 应重新展开常驻侧栏")
 	}
 
 	// 2. 窄窗下展开侧栏不应弹出侧栏抽屉遮挡插件独立页。
@@ -261,13 +276,17 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 		t.Fatalf("插件热停用回退后应恢复聊天正文，texts=%q", h.tester.Texts())
 	}
 
-	// 4. 热重启插件并切暗黑主题渲染独立页无崩溃。
+	// 4. 热重启插件后经命令面板重新进入，并切暗黑主题渲染独立页无崩溃。
 	if err := reg.SetEnabled(plug.id, true, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatalf("热启用插件失败: %v", err)
 	}
 	h.settle()
+	if err := h.tester.Click("搜索"); err != nil {
+		t.Fatalf("点击顶栏「搜索」失败: %v", err)
+	}
+	h.settle()
 	if err := h.tester.Click("定时任务"); err != nil {
-		t.Fatalf("重新启用后点击活动栏「定时任务」失败: %v", err)
+		t.Fatalf("重新启用后经命令面板点击「定时任务」失败: %v", err)
 	}
 	h.tester.SetDark(true)
 	h.settle()

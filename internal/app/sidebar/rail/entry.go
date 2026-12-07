@@ -11,7 +11,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// Host 定义侧边活动栏与主侧栏框架所需的最小跨大域回调与子 Host。
+// Host 定义侧栏外壳、顶部自定义快捷区、底栏工具与顶行导航区所需的最小跨大域回调与子 Host。
 type Host struct {
 	Projects *sidebarproj.Host
 	Sessions *sidebarsess.Host
@@ -42,28 +42,25 @@ type view struct {
 	host *Host
 }
 
-func BuildRail(a *state.App, h *Host, c *ui.Context, p theme.Palette, topSpacerH float32) {
-	(&view{App: a, host: h.orEmpty()}).buildRail(c, p, topSpacerH)
-}
-
 func BuildSessionTreeNodes(a *state.App, h *Host, c *ui.Context, keyPrefix string, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette) {
 	(&view{App: a, host: h.orEmpty()}).buildSessionTreeNodes(c, keyPrefix, projectID, nodes, rootIDs, draggable, now, p)
 }
 
-func BuildSidebar(a *state.App, h *Host, c *ui.Context, p theme.Palette, innerSidebarW, openProgress float32) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebar(c, p, innerSidebarW, openProgress)
+func BuildSidebar(a *state.App, h *Host, c *ui.Context, p theme.Palette, sidebarW, openProgress, topSpacerH float32) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebar(c, p, sidebarW, openProgress, topSpacerH)
 }
 
 func BuildSidebarDrawer(a *state.App, h *Host, c *ui.Context, p theme.Palette, topInset float32) {
 	(&view{App: a, host: h.orEmpty()}).buildSidebarDrawer(c, p, topInset)
 }
 
-func BuildSidebarResizer(a *state.App, c *ui.Context, winW, sidebarW, maxSidebarW, openProgress, topInset float32) (width float32, active bool) {
-	return (&view{App: a}).buildSidebarResizer(c, winW, sidebarW, maxSidebarW, openProgress, topInset)
+// BuildSidebarShortcutsPicker 渲染紧贴侧栏右缘滑出的「自定义侧栏」快捷功能管理浮层。
+func BuildSidebarShortcutsPicker(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarShortcutsPicker(c, p)
 }
 
-func BuildSidebarTopRow(a *state.App, c *ui.Context, p theme.Palette, topBarH, sidebarW, openProgress, toolbarEndX float32, showDivider bool) {
-	(&view{App: a}).buildSidebarTopRow(c, p, topBarH, sidebarW, openProgress, toolbarEndX, showDivider)
+func BuildSidebarResizer(a *state.App, c *ui.Context, winW, sidebarW, maxSidebarW, openProgress, topInset float32) (width float32, active bool) {
+	return (&view{App: a}).buildSidebarResizer(c, winW, sidebarW, maxSidebarW, openProgress, topInset)
 }
 
 func BuildTopToolbar(a *state.App, h *Host, c *ui.Context, p theme.Palette, left, topBarH float32) {

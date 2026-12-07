@@ -44,7 +44,7 @@ func (a *view) buildRunningIndicatorFor(c *ui.Context, view *state.SessionView, 
 		} else if reqKind == statewf.RequestKindPlan {
 			waitText = msgs.ChatWaitingPlan()
 		}
-		ui.Row(paneKey(cp, c, "run-waiting-approval")).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(paneKey(cp, c, "run-waiting-approval")).Height(28).Gap(8).AlignItems(ui.Center).Children(func() {
 			anim.DrawStatusSpinner(c, 14, p.InkMuted, reduced)
 			ui.Text(c, waitText).FontSize(13).TextColor(p.InkMuted).SingleLine()
 		})
@@ -82,7 +82,7 @@ func (a *view) buildRunningIndicatorFor(c *ui.Context, view *state.SessionView, 
 		if !m.Done {
 			c.After(runningRowStall - proseQuiet)
 		}
-		ui.Box(paneKey(cp, c, fmt.Sprintf("run-slot-%d", turnKey))).Height(24)
+		ui.Box(paneKey(cp, c, fmt.Sprintf("run-slot-%d", turnKey))).Height(28)
 		return
 	}
 
@@ -145,7 +145,7 @@ func (a *view) buildRunningIndicatorFor(c *ui.Context, view *state.SessionView, 
 	}
 
 	// 按回合首条消息建 key：跨多步工具调用不卸载重挂，思考球、650ms 保持与读数缓走全程连贯。
-	row := ui.Row(paneKey(cp, c, fmt.Sprintf("run-%d", turnKey))).Height(24).AlignItems(ui.Center).Clip()
+	row := ui.Row(paneKey(cp, c, fmt.Sprintf("run-%d", turnKey))).Height(28).AlignItems(ui.Center).Clip()
 	anim.AnimateArrivalFade(c, row, motion.DurationSmall, motion.EaseOut, reduced)
 
 	// 对齐原版 RunningIndicator useRunningFact：工具短语至少保持 650ms，快工具结束时不闪回闲话。
@@ -161,11 +161,10 @@ func (a *view) buildRunningIndicatorFor(c *ui.Context, view *state.SessionView, 
 	}
 	shownPhrase := ""
 	phraseKey := ""
-	phraseGlide := false
 	if !retrying {
 		if heldFactKey != "idle" {
 			if heldText := (*said)[heldFactKey]; heldText != "" {
-				shownPhrase, phraseKey, phraseGlide = heldText, heldFactKey, true
+				shownPhrase, phraseKey = heldText, heldFactKey
 			}
 		}
 		if shownPhrase == "" {
@@ -193,16 +192,13 @@ func (a *view) buildRunningIndicatorFor(c *ui.Context, view *state.SessionView, 
 	shownStatus := *lastStatus
 	sep := anim.PlumeReadoutSeparator(c, p)
 
+	modelID, modelName := a.ResolveMessageModel(cp, view, append(turnMsgs, m)...)
 	row.Children(func() {
-		anim.DrawThinkingOrbForMood(paneKey(cp, c, "run-orb"), 20, mood, p, reduced)
+		kit.DrawModelBrandMark(c, paneScopedKey(cp, fmt.Sprintf("run-brand-%d", turnKey)), modelID, modelName, 20, true, row.Hovered(), p, reduced)
 		if shownPhrase != "" {
-			// 有调用在跑时那一句扫光（faint→ink，对齐 .plume-glide）；闲话是这一行的 muted 色，不扫。
-			baseCol := p.InkMuted
-			if phraseGlide {
-				baseCol = p.InkFaint
-			}
-			ui.Box(c).Width(8).Shrink(0)
-			anim.PlumeSwapText(c, paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), phraseKey, shownPhrase, 13, baseCol, p.Ink, phraseGlide, reduced)
+			// 对齐 Arc AI Chat：运行/思考状态统一启用 1.8s 轻盈流光扫过。
+			ui.Box(c).Width(6).Shrink(0)
+			anim.PlumeSwapText(c, paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)), phraseKey, shownPhrase, 13, p.InkFaint, p.Ink, true, reduced)
 		}
 		anim.PlumeReadout(c, p, paneScopedKey(cp, "run-elapsed"), true, shownPhrase != "", sep, reduced, readoutText(kit.FormatElapsed(elapsed)))
 		anim.PlumeReadout(c, p, paneScopedKey(cp, "run-tokens"), shownTokens > 0, true, sep, reduced, readoutText("↓ "+kit.FormatTokens(shownTokens)+" tokens"))

@@ -299,7 +299,7 @@ func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, re
 	chipHovered := chip.Hovered()
 
 	bg := ui.Transparent
-	fg := p.InkFaint
+	fg := p.Icon
 	if current {
 		bg = p.CardHover
 		fg = p.Ink
@@ -346,7 +346,7 @@ func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, re
 		sel.Children(func() {
 			unread := a.panelTabUnread(tab, m)
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				a.buildPanelTabIconWithBadge(c, tab, fg, unread, p)
+				a.buildPanelTabIconWithBadge(c, tab, fg, unread, chipHovered, p)
 				ui.Text(c, label).FontSize(13).TextColor(fg).MaxWidth(160).SingleLine()
 			})
 		})
@@ -378,7 +378,7 @@ func (a *view) buildPanelTabChip(c *ui.Context, tab *state.PanelTab, current, re
 		}
 		p.Hover(closeBtn.Background(closeBg).Opacity(opacity))
 		closeBtn.Children(func() {
-			ui.Icon(c, icons.Close).Size(11, 11).TextColor(fg)
+			kit.AnimatedIcon(c, fmt.Sprintf("panel-tab-close-ico-%d", tabID), icons.Close, 11, fg, closeHovered, a.ReduceMotion(c))
 		})
 		closeBtn.OnClick(func() { a.closePanelTab(c, tabID) })
 	})

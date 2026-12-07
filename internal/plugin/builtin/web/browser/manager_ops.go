@@ -208,7 +208,8 @@ func (m *Manager) WaitStable(ctx context.Context, h PageHandle, maxWait time.Dur
 		}
 		lastSnap = snap
 		sig := fmt.Sprintf("%s|%d|%d", snap.Title, snap.TotalChars, len(snap.Elements))
-		if !h.IsLoading() && sig == lastSig && (snap.TotalChars > 0 || len(snap.Elements) > 0 || snap.Title != "") {
+		hasRealContent := snap.TotalChars > 0 || len(snap.Elements) > 0 || hasRealPageTitle(snap.Title, snap.URL)
+		if !h.IsLoading() && sig == lastSig && hasRealContent {
 			stableHits++
 			if stableHits >= 2 {
 				return snap, true, nil
@@ -283,7 +284,7 @@ func (m *Manager) ApproveOrigin(sessionID, rawURL string) {
 	m.mu.Unlock()
 }
 
-// IsOriginApproved 判断给定 URL 或 origin 是否已位于指定会话的已获批站点集合中。
+// IsOriginApproved 判断给定 URL 或 origin 是否已位于指定会话的已获批站点集合中（兼容官方规范镜像站点）。
 func (m *Manager) IsOriginApproved(sessionID, rawURL string) bool {
 	_, origin, _, ok := NormalizeOrigin(rawURL)
 	if !ok {
@@ -296,8 +297,15 @@ func (m *Manager) IsOriginApproved(sessionID, rawURL string) bool {
 	if set == nil {
 		return false
 	}
-	_, allowed := set[origin]
-	return allowed
+	if _, allowed := set[origin]; allowed {
+		return true
+	}
+	for approvedOrigin := range set {
+		if isCanonicalMirrorOrigin(approvedOrigin, origin) {
+			return true
+		}
+	}
+	return false
 }
 
 // ApproveFile 将已通过用户审批的本地单 .html 规范绝对路径记入指定会话的获批文件白名单。

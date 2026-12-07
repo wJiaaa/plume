@@ -1,8 +1,15 @@
+// welcome.go 渲染新对话空状态欢迎页：居中柔灰渐变 Plume 双瓣羽毛 Logo + 个性化引导问候语 + 底部居中停靠输入框。
 package running
 
 import (
 	"fmt"
+	"os"
+	"os/user"
+	"strings"
+	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
@@ -11,78 +18,113 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// WelcomePrompt 对应旧 Plume Welcome.tsx 的四个快捷建议芯片。
-type WelcomePrompt struct {
-	Icon   *ui.SVG
-	Label  string
-	Prompt string
+var (
+	welcomeUserNameOnce sync.Once
+	welcomeUserNameVal  string
+)
+
+func resolveWelcomeUserName() string {
+	welcomeUserNameOnce.Do(func() {
+		var displayName, username string
+		if u, err := user.Current(); err == nil && u != nil {
+			displayName = u.Name
+			username = u.Username
+		}
+		if username == "" {
+			if v := strings.TrimSpace(os.Getenv("USER")); v != "" {
+				username = v
+			} else {
+				username = strings.TrimSpace(os.Getenv("USERNAME"))
+			}
+		}
+		welcomeUserNameVal = formatWelcomeUserName(displayName, username)
+	})
+	return welcomeUserNameVal
 }
 
-// WelcomePrompts 保留默认中文模板供测试兼容；界面渲染请走 localizedWelcomePrompts。
-var WelcomePrompts = localizedWelcomePrompts(locales.In("zh-Hans"))
-
-func localizedWelcomePrompts(m locales.Messages) []WelcomePrompt {
-	return []WelcomePrompt{
-		{
-			Icon:   icons.Telescope,
-			Label:  m.WelcomePromptUnderstandLabel(),
-			Prompt: m.WelcomePromptUnderstandBody(),
-		},
-		{
-			Icon:   icons.Hammer,
-			Label:  m.WelcomePromptFeatureLabel(),
-			Prompt: m.WelcomePromptFeatureBody(),
-		},
-		{
-			Icon:   icons.RefreshCw,
-			Label:  m.WelcomePromptReviewLabel(),
-			Prompt: m.WelcomePromptReviewBody(),
-		},
-		{
-			Icon:   icons.Bug,
-			Label:  m.WelcomePromptDebugLabel(),
-			Prompt: m.WelcomePromptDebugBody(),
-		},
+// formatWelcomeUserName 从系统显示名与登录名中提取简短称呼（优先显示名首段，回退清洗后的登录名）。
+func formatWelcomeUserName(displayName, username string) string {
+	if name := cleanWelcomeName(displayName, false); name != "" {
+		return name
 	}
+	return cleanWelcomeName(username, true)
 }
 
-// greeting 按本机时间给出 6 个时段的问候（对齐旧 Plume Welcome.tsx 与 zh-CN.ts）。
-func Greeting(now time.Time) string {
-	return greetingFor(locales.In(i18n.Locale()), now)
-}
-
-func greetingFor(m locales.Messages, now time.Time) string {
-	switch hour := now.Hour(); {
-	case hour < 5:
-		return m.WelcomeGreetingLateNight()
-	case hour < 9:
-		return m.WelcomeGreetingEarlyMorning()
-	case hour < 11:
-		return m.WelcomeGreetingMorning()
-	case hour < 13:
-		return m.WelcomeGreetingNoon()
-	case hour < 18:
-		return m.WelcomeGreetingAfternoon()
+func cleanWelcomeName(raw string, isUsername bool) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
 	}
-	return m.WelcomeGreetingEvening()
+	if i := strings.IndexByte(s, ','); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	if i := strings.LastIndexByte(s, '\\'); i >= 0 {
+		s = strings.TrimSpace(s[i+1:])
+	}
+	if s == "" {
+		return ""
+	}
+	if parts := strings.Fields(s); len(parts) > 1 {
+		s = parts[0]
+	}
+	if isUsername && isAllLowerASCII(s) {
+		r, size := utf8.DecodeRuneInString(s)
+		if r != utf8.RuneError && size > 0 {
+			s = string(unicode.ToUpper(r)) + s[size:]
+		}
+	}
+	return s
 }
 
-// buildWelcome 对齐旧 Plume Welcome.tsx：
-// 顶部按 max(16, 40% 窗高 - 150) 留白、整页可滚；左对齐问候和副标题（右边让出插图宽度）；
-// 半身像趴在输入框右上沿露出肩膀以上；下方左对齐排四个快捷建议芯片，点击填入草稿并把光标移到末尾。
+func isAllLowerASCII(s string) bool {
+	if s == "" {
+		return false
+	}
+	hasLetter := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			hasLetter = true
+			continue
+		}
+		if c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' {
+			continue
+		}
+		return false
+	}
+	return hasLetter
+}
+
+// Greeting 返回当前语言与本机用户对应的欢迎引导文案；无可用用户名时回退通用文案。
+func Greeting(_ time.Time) string {
+	return GreetingForName(locales.In(i18n.Locale()), resolveWelcomeUserName())
+}
+
+// GreetingForName 按指定语言与称呼生成欢迎引导文案，供界面渲染与单元测试复用。
+func GreetingForName(m locales.Messages, name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return m.WelcomeHeroPromptGeneric()
+	}
+	return m.WelcomeHeroPrompt(name)
+}
+
+func greetingFor(m locales.Messages, _ time.Time) string {
+	return GreetingForName(m, resolveWelcomeUserName())
+}
+
+// buildWelcomeFor 渲染极简新对话欢迎页：
+// 柔灰渐变 Plume 双瓣羽毛 Logo、个性化问候语、可选居中「每日一句」与极简单层输入框整体光学垂直居中；
+// 矮窗或多行草稿超出视口时由外层 NativeScroll 接管平滑纵向滚动。
 func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPane, buildComposer func()) {
 	m := locales.In(c.Locale())
-	sid := a.CurrentID
-	if cp != nil {
-		sid = cp.SessionID
-	}
-	lineState := a.resolveWelcomeLine(c, m, sid)
+	lineState := a.resolveWelcomeLine(c)
+	hasQuoteSlot := lineState.loading || lineState.text != ""
 
-	winW, winH := c.Size()
+	winW, _ := c.Size()
 	compact := winW > 0 && winW < kit.CompactWindowWidth
 	if a.Composer.Panes.IsSplit() && cp != nil {
 		paneW := cp.StageW
@@ -96,13 +138,26 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 	reduced := a.ReduceMotion(c)
 
 	fontScale := a.Prefs.FontSizeValue() / 14.0
-	heroSize, heroLH, heroTracking := float32(36)*fontScale, float32(1.15), float32(-0.9)*fontScale
-	subSize, subLH, subTracking := float32(17)*fontScale, float32(1.4), float32(-0.17)*fontScale
-	if compact {
-		heroSize, heroLH, heroTracking = 30*fontScale, 1.2, -0.66*fontScale
-		subSize, subLH, subTracking = 14*fontScale, 1.7, 0
+	logoSize := float32(70)
+	heroGap := float32(16)
+	textGroupGap := float32(8)
+	composerGap := float32(28)
+	if hasQuoteSlot {
+		composerGap = 24
 	}
-	topGap := max(float32(16), winH*0.40-150)
+	heroSize, heroLH, heroTracking := float32(24)*fontScale, float32(1.3), float32(-0.35)*fontScale
+	subSize, subLH, subTracking := float32(14)*fontScale, float32(1.45), float32(-0.05)*fontScale
+	if compact {
+		logoSize = 56
+		heroGap = 12
+		textGroupGap = 6
+		composerGap = 20
+		if hasQuoteSlot {
+			composerGap = 18
+		}
+		heroSize, heroLH, heroTracking = 19*fontScale, 1.3, -0.25*fontScale
+		subSize, subLH, subTracking = 13*fontScale, 1.45, 0
+	}
 
 	welcomeShown := a.Composer.WelcomeShown
 	welcomeScroll := &a.Composer.WelcomeScroll
@@ -118,21 +173,32 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 		BottomInset:     6,
 		OnScrollElement: func(sc ui.Element) { viewportH = sc.Bounds().H },
 	}, func() {
-		ui.Column(c).FillWidth().MinHeight(viewportH).AlignItems(ui.Center).Padding(0, 24, 16, 24).Children(func() {
-			ui.Box(c).FillWidth().Height(topGap).Shrink(0)
+		ui.Column(c).FillWidth().MinHeight(viewportH).AlignItems(ui.Center).Padding(0, 24, 24, 24).Children(func() {
+			// 上 9 / 下 11 光学居中，让品牌标志、问候语与极简输入框整体稳落画布视觉中心。
+			ui.Box(c).FillWidth().MinHeight(24).Grow(9)
 
-			// 问候与副标题：和输入框左右缘自然对齐。
-			ui.Column(c).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).Padding(0, 2, 0, 2).Gap(8).Children(func() {
-				ui.Text(c, greetingFor(m, c.Now())).FontSize(heroSize).FontWeight(500).
-					LineHeight(heroLH).LetterSpacing(heroTracking).TextColor(p.Ink)
-
-				// 保留 1lh 最小高度，副标题/每日一句占位与切换时不把输入框往下推。
-				a.buildWelcomeSubtitleLine(c, p, cp, lineState, subSize, subLH, subTracking, reduced)
+			hero := ui.Column(paneKey(cp, c, "welcome-hero")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).
+				AlignItems(ui.Center).Gap(heroGap)
+			if !reduced {
+				anim.AnimateFrom(c, hero, ui.Pose{Y: 10, Scale: 0.96, Fade: 1}, ui.Pose{}, ui.Animation{
+					Duration: anim.PlumeDurationReveal,
+					Ease:     anim.EasePlumeOut,
+				})
+			}
+			hero.Children(func() {
+				buildWelcomeBrandMark(c, p, cp, logoSize)
+				ui.Column(paneKey(cp, c, "welcome-copy")).FillWidth().AlignItems(ui.Center).Gap(textGroupGap).Children(func() {
+					ui.Text(paneKey(cp, c, "welcome-greeting"), greetingFor(m, c.Now())).
+						FontSize(heroSize).FontWeight(theme.WeightRegular).
+						LineHeight(heroLH).LetterSpacing(heroTracking).
+						TextColor(p.Ink).TextAlign(ui.Center)
+					a.buildWelcomeQuoteLine(c, p, cp, lineState, subSize, subLH, subTracking, reduced)
+				})
 			})
 
-			ui.Box(c).FillWidth().Height(28).Shrink(0) // mt-7
+			ui.Box(c).Height(composerGap).Shrink(0)
 
-			// 居中对话输入框托盘。
+			// 紧随问候语下方的垂直居中极简输入框；发送首条消息后通过非线性 FLIP 弹簧飞落到底部。
 			ui.Box(paneKey(cp, c, "welcome-composer-wrap")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).Children(func() {
 				if buildComposer != nil {
 					buildComposer()
@@ -141,58 +207,7 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 				}
 			})
 
-			ui.Box(c).FillWidth().Height(24).Shrink(0) // mt-6
-
-			// 四个快捷建议芯片：按 1/4 展开时长错峰展开，点击填入草稿并把光标移到末尾。
-			ui.Row(paneKey(cp, c, "welcome-prompts")).FillWidth().MaxWidth(kit.WelcomeMaxWidth).Shrink(0).
-				Wrap().AlignItems(ui.Center).GapX(16).GapY(12).Children(func() {
-				for i, item := range localizedWelcomePrompts(m) {
-					a.buildWelcomePromptChip(c, cp, i, item, reduced, p)
-				}
-			})
-
-			ui.Box(c).FillWidth().MinHeight(16).Grow(1)
-		})
-	})
-}
-
-func (a *view) buildWelcomePromptChip(c *ui.Context, cp *state.ChatPane, index int, item WelcomePrompt, reduced bool, p theme.Palette) {
-	// 外层按 32px 高裁剪，配合 Y: -12 → 0 形成自上而下的展开，且动画帧只重绘、不重跑视图。
-	ui.Box(paneKey(cp, c, fmt.Sprintf("welcome-chip-clip-%d", index))).Height(32).Shrink(0).Clip().Children(func() {
-		chip := ui.ButtonBase(paneKey(cp, c, fmt.Sprintf("welcome-chip-%d", index))).Height(32).Padding(0, 12).
-			Radius(p.RBtn).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(item.Label)
-		borderCol := p.Ink.Alpha(0.10)
-		bgCol := ui.Transparent
-		contentCol := p.Ink.Alpha(0.70)
-		if chip.Hovered() {
-			borderCol = p.Ink.Alpha(0.15)
-			bgCol = p.Float.Alpha(0.50)
-			contentCol = p.Ink
-		}
-		p.Hover(chip.Border(1, borderCol).Background(bgCol))
-		if !reduced {
-			delay := time.Duration(index) * (anim.PlumeDurationReveal / 4)
-			anim.AnimateFrom(c, chip, ui.Pose{Y: -12, Fade: 1}, ui.Pose{}, ui.Animation{
-				Duration: anim.PlumeDurationReveal,
-				Ease:     anim.EasePlumeOut,
-				Delay:    delay,
-			})
-		}
-		chip.Children(func() {
-			p.Hover(ui.Icon(c, item.Icon).Size(16, 16).TextColor(contentCol).Shrink(0))
-			p.Hover(ui.Text(c, item.Label).FontSize(14).TextColor(contentCol).MaxWidth(256).SingleLine())
-		})
-		prompt := item.Prompt
-		chip.OnClick(func() {
-			if cp != nil && !a.IsLegacyPrimaryPane(cp) {
-				cp.Composer.PendingDraft = prompt
-				cp.Composer.PendingFocusEnd = true
-				cp.Composer.InputHandle.Focus(c)
-				return
-			}
-			a.Composer.PendingDraft = prompt
-			a.Composer.PendingFocusEnd = true
-			a.Composer.InputHandle.Focus(c)
+			ui.Box(c).FillWidth().MinHeight(24).Grow(11)
 		})
 	})
 }

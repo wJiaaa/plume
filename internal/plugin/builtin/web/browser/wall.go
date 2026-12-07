@@ -265,7 +265,7 @@ func CheckAgentNavigation(currentURL, nextURL string, isApproved func(origin str
 	if !ok {
 		return false, fmt.Sprintf("Agent 模式下禁止跳转至非 http/https 地址 %q，请通过 browser_open 重新审批", trimmed)
 	}
-	if _, curOrigin, _, curOK := NormalizeOrigin(currentURL); curOK && curOrigin == nextOrigin {
+	if _, curOrigin, _, curOK := NormalizeOrigin(currentURL); curOK && (curOrigin == nextOrigin || isCanonicalMirrorOrigin(curOrigin, nextOrigin)) {
 		return true, ""
 	}
 	if isApproved != nil && isApproved(nextOrigin) {

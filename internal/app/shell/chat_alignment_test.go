@@ -345,35 +345,32 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 	})
 	h.settle()
 
-	// 1. 连续工作流工具（read + edit + bash）连同调用前的那段推理合为同一 Step 组并带 DiffCount +2 −1：
-	// 推理前面还没有活时等下一次调用开新的一段，不自己占一行（对齐 turn-blocks.ts）。
-	const mergedHeadline = "思考 1 次，查看 2 个文件，修改 1 个文件，运行 1 个命令"
+	// 1. 对齐 Arc AI Chat：调用前的思考行独立显示在顶部（带 Plume 品牌微动效 Logo），
+	// 连续工作流工具（read + edit + bash）紧随其下合为圆角工具胶囊 Pill 并带 DiffCount +2 −1。
+	const mergedHeadline = "查看 2 个文件，修改 1 个文件，运行 1 个命令"
 	if !h.tester.HasText(mergedHeadline) || !h.tester.HasText("+2") || !h.tester.HasText("−1") {
-		t.Fatalf("连续工作流工具应聚合为统一 Step 并带 DiffCount，画面上是 %q", h.tester.Texts())
+		t.Fatalf("连续工作流工具应聚合为统一工具胶囊并带 DiffCount，画面上是 %q", h.tester.Texts())
 	}
-	if h.tester.HasText("思考了一会儿") || h.tester.HasText("现有工具分组实现") {
-		t.Fatalf("调用前的推理应并进工具组，不单独成行，画面上是 %q", h.tester.Texts())
+	if !h.tester.HasText("思考了一会儿") || h.tester.HasText("现有工具分组实现") {
+		t.Fatalf("调用前的思考行应独立展示且默认收起正文，画面上是 %q", h.tester.Texts())
 	}
-	// 中途交给工具的回复没有页脚：时间和复制只挂在这一轮收尾那句底下。
-	if n := strings.Count(strings.Join(h.tester.Texts(), "\n"), "从这里分叉"); n != 2 {
-		t.Fatalf("应只有用户气泡与收尾回复各一个分叉按钮，实际 %d 个：%q", n, h.tester.Texts())
+	// 中途交给工具的回复没有页脚，且 AI 底栏已对齐参考图保持极简（仅保留用户气泡分叉入口）。
+	if n := strings.Count(strings.Join(h.tester.Texts(), "\n"), "从这里分叉"); n != 1 {
+		t.Fatalf("应仅在用户气泡保留 1 个分叉按钮，实际 %d 个：%q", n, h.tester.Texts())
 	}
 
-	// 2. 点击展开工具组：卡片里推理默认收起，点开是 Markdown 全文；再展开 bash 行应看到 $ 前缀命令框与输出。
-	if err := h.tester.Click(mergedHeadline); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	if h.tester.HasText("现有工具分组实现") {
-		t.Fatal("卡片里的思考块默认应处于收起态")
-	}
+	// 2. 点击思考行独立展开推理正文；点击工具胶囊展开工具列表并展开 bash 行看到 $ 命令框与输出。
 	if err := h.tester.Click("思考过程：思考了一会儿"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
 	if !h.tester.HasText("现有工具分组实现") {
-		t.Fatalf("点击思考块后应展开思考内容，画面上是 %q", h.tester.Texts())
+		t.Fatalf("点击思考行后应展开思考内容，画面上是 %q", h.tester.Texts())
 	}
+	if err := h.tester.Click(mergedHeadline); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
 	if err := h.tester.Click("运行 go test ./..."); err != nil {
 		t.Fatal(err)
 	}
@@ -382,11 +379,11 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 		t.Fatalf("展开 bash 工具后应看到命令框与输出，画面上是 %q", h.tester.Texts())
 	}
 
-	// 关掉「显示思考过程」后推理整个不画，标题也不再数「思考 N 次」。
+	// 关掉「显示思考过程」后推理行整个不画，工具胶囊保留。
 	h.app.Prefs.ShowThinking = false
 	h.settle()
-	if !h.tester.HasText("查看 2 个文件，修改 1 个文件，运行 1 个命令") || h.tester.HasText(mergedHeadline) || h.tester.HasText("现有工具分组实现") {
-		t.Fatalf("不显示思考时推理不应出现在工具组里，画面上是 %q", h.tester.Texts())
+	if !h.tester.HasText(mergedHeadline) || h.tester.HasText("思考了一会儿") || h.tester.HasText("现有工具分组实现") {
+		t.Fatalf("不显示思考时推理行不应出现且工具胶囊应保留，画面上是 %q", h.tester.Texts())
 	}
 	h.app.Prefs.ShowThinking = true
 	h.settle()
@@ -990,12 +987,12 @@ func TestChatTranscriptAndComposerAlignAtEveryColumnWidth(t *testing.T) {
 		if !ok {
 			t.Fatalf("窗口宽 %d：找不到输入框", width)
 		}
-		// 输入框在卡片 1px 描边里面，左右各内缩 1。
+		// 单层极简输入框外缘与正文列左右严格对齐；内嵌文本域位于卡片 1px 描边内，左右各对称内缩 1px。
 		leftGap := inputRect.X - replyRect.X
 		rightGap := (replyRect.X + replyRect.W) - (inputRect.X + inputRect.W)
-		if leftGap < 0 || leftGap > 1.5 || rightGap < 0 || rightGap > 1.5 {
-			t.Fatalf("窗口宽 %d：正文 %.1f～%.1f，输入框 %.1f～%.1f，左右没对齐", width,
-				replyRect.X, replyRect.X+replyRect.W, inputRect.X, inputRect.X+inputRect.W)
+		if leftGap < 0 || leftGap > 2 || rightGap < 0 || rightGap > 2 || math.Abs(float64(leftGap-rightGap)) > 1 {
+			t.Fatalf("窗口宽 %d：正文 %.1f～%.1f，输入框 %.1f～%.1f，左右未对称对齐（leftGap=%.1f rightGap=%.1f）", width,
+				replyRect.X, replyRect.X+replyRect.W, inputRect.X, inputRect.X+inputRect.W, leftGap, rightGap)
 		}
 	}
 }
@@ -1590,11 +1587,8 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		// 切回仓库会话：在后台 gitutil.Inspect 尚未回报前，首帧即应命中缓存立即显示分支与改动，不闪空。
 		h.app.sessions.OpenSession(s.ID)
 		h.tester.Frame()
-		if h.app.Workspace.GitStatus == nil || !h.app.Workspace.GitStatus.IsRepo || len(h.app.Workspace.GitStatus.Changes) != 1 {
-			t.Fatalf("切回已查过的仓库目录时应立即展示缓存 Git 状态，实际 %+v", h.app.Workspace.GitStatus)
-		}
-		if !h.tester.HasText(branch) {
-			t.Fatalf("切回首帧应立即显示 Git 分支 %q，画面上是 %q", branch, h.tester.Texts())
+		if h.app.Workspace.GitStatus == nil || !h.app.Workspace.GitStatus.IsRepo || h.app.Workspace.GitStatus.Branch != branch || len(h.app.Workspace.GitStatus.Changes) != 1 {
+			t.Fatalf("切回已查过的仓库目录时应立即命中缓存 Git 状态（含分支 %q 与改动数 1），实际 %+v", branch, h.app.Workspace.GitStatus)
 		}
 
 		// 后台静默刷新仍应正常完成。
@@ -2847,10 +2841,10 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 		v.Cancel = nil
 		h.tester.Frame()
 
-		// 淡入期间页脚先占槽、不提前显露速率文案；记录稳定后的用户气泡基准位置。
+		// 淡入期间页脚先占槽、不提前构建操作栏按钮；记录稳定后的用户气泡基准位置。
 		h.tester.Advance(33 * time.Millisecond)
-		if h.tester.HasText("tok/s") {
-			t.Fatalf("淡入收尾期间不应提前构建页脚速率文案，画面上是 %q", h.tester.Texts())
+		if h.tester.HasText("重新生成") {
+			t.Fatalf("淡入收尾期间不应提前构建最新回复操作栏，画面上是 %q", h.tester.Texts())
 		}
 		baseUser, ok := h.tester.Find("收到")
 		if !ok {
@@ -2861,7 +2855,7 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 		sawActions := false
 		for step := 0; step < 40; step++ {
 			h.tester.Advance(33 * time.Millisecond)
-			if h.tester.HasText("tok/s") {
+			if h.tester.HasText("重新生成") {
 				sawActions = true
 			}
 			curUser, ok := h.tester.Find("收到")
@@ -2905,7 +2899,7 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 		sawActions := false
 		for step := 0; step < 40; step++ {
 			h.tester.Advance(33 * time.Millisecond)
-			if h.tester.HasText("tok/s") {
+			if h.tester.HasText("重新生成") {
 				sawActions = true
 			}
 			curUser, ok := h.tester.Find("收到")

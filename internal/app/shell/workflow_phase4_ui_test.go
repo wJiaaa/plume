@@ -157,10 +157,10 @@ func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	h.app.CurrentID = sess.ID
 	h.app.AgentRuntime.Workflow.EnsureInit()
 
-	// 点击输入框「计划」芯片切换计划模式。
+	// 极简输入框底栏已移除「计划」按钮，通过 /plan 命令或 TogglePlanModeFor 切换计划模式依然生效。
 	h.settle()
-	if !h.tester.HasText("计划") {
-		t.Fatalf("顶层会话输入框应显示「计划」模式芯片，画面=%q", h.tester.Texts())
+	if _, ok := h.tester.Find("计划"); ok {
+		t.Fatalf("极简输入框底栏不应再渲染「计划」模式芯片，画面=%q", h.tester.Texts())
 	}
 	turnhost.TogglePlanModeFor(&h.app.App, nil, h.app.CurrentID)
 	if !h.app.AgentRuntime.Workflow.PlanModeBySess[sess.ID] {
@@ -517,13 +517,16 @@ func TestAskUserCardElectronParity(t *testing.T) {
 	})
 	h.settle()
 
-	// 1. 固定顶栏标题、说明行、完整问题正文、推荐徽标、其他行与底栏按钮/默认提示均对齐 Electron。
+	// 1. 紧凑顶栏直接呈现完整问题正文（不再堆叠独立「需要你的意见 / 这是业务提问…」说明行）、
+	// 渲染顺排数字键帽 1/2/3、推荐徽标、自定义行与右上角关闭「取消」及底栏「跳过此步 / 确认选择」。
 	for _, want := range []string{
-		"需要你的意见",
-		"这是业务提问。完全访问免除操作审批，仍需你决定问题的答案。",
 		longQ,
 		"展开讲某段内容",
 		"推荐",
+		"聊天区渲染有问题",
+		"1",
+		"2",
+		"3",
 		"其他",
 		"跳过此步",
 		"取消",
@@ -531,28 +534,25 @@ func TestAskUserCardElectronParity(t *testing.T) {
 		"跳过将采用：展开讲某段内容",
 	} {
 		if !h.tester.HasText(want) {
-			t.Fatalf("ask_user 卡片应渲染 Electron 对齐文案 %q，实际画面=%q", want, h.tester.Texts())
+			t.Fatalf("ask_user 卡片应渲染紧凑风格文案与数字键帽 %q，实际画面=%q", want, h.tester.Texts())
 		}
 	}
-	// 选项区与自定义行不再渲染左侧 1/2/0 序号方框。
-	for _, txt := range h.tester.Texts() {
-		if txt == "1" || txt == "2" || txt == "0" {
-			t.Fatalf("Electron 对齐后 ask_user 选项不应渲染独立序号方块 %q，画面=%q", txt, h.tester.Texts())
-		}
+	if h.tester.HasText("这是业务提问。完全访问免除操作审批，仍需你决定问题的答案。") {
+		t.Fatalf("紧凑问答卡不应再在顶栏下堆砌冗长说明行，画面=%q", h.tester.Texts())
 	}
 
-	// 2. 底栏布局：「跳过此步」居左，「取消」与「确认选择」靠右成组。
+	// 2. 右上角关闭按钮「取消」位于卡片顶部，底栏「跳过此步」紧邻主按钮「确认选择」靠右排布，按钮高度紧凑对齐 28px 工具栏。
 	skipRect, okSkip := h.tester.Find("跳过此步")
-	cancelRect, okCancel := h.tester.Find("取消")
+	cancelAcc, okCancel := h.tester.Access("取消")
 	submitRect, okSubmit := h.tester.Find("确认选择")
 	if !okSkip || !okCancel || !okSubmit {
-		t.Fatalf("未找到底栏三按钮：skip=%v cancel=%v submit=%v", okSkip, okCancel, okSubmit)
+		t.Fatalf("未找到动作按钮：skip=%v cancel=%v submit=%v", okSkip, okCancel, okSubmit)
 	}
-	if !(skipRect.X < cancelRect.X && cancelRect.X < submitRect.X) {
-		t.Fatalf("底栏按钮顺序应为 跳过此步 < 取消 < 确认选择，实际 skip=%+v cancel=%+v submit=%+v", skipRect, cancelRect, submitRect)
+	if !(cancelAcc.Bounds.Y < skipRect.Y && skipRect.X < submitRect.X) {
+		t.Fatalf("关闭按钮应居顶栏右侧、「跳过此步」应位于「确认选择」左侧：cancel=%+v skip=%+v submit=%+v", cancelAcc.Bounds, skipRect, submitRect)
 	}
-	if gapLeft, gapRight := cancelRect.X-(skipRect.X+skipRect.W), submitRect.X-(cancelRect.X+cancelRect.W); gapLeft <= gapRight*2 {
-		t.Fatalf("「取消」应紧邻「确认选择」靠右排布而非贴近「跳过此步」，gapLeft=%.1f gapRight=%.1f", gapLeft, gapRight)
+	if submitBtn, ok := h.tester.AccessByRole(ui.RoleButton, "确认选择"); !ok || submitBtn.Bounds.H > 29 {
+		t.Fatalf("问答主操作按钮高度应紧凑对齐 28px 输入框工具栏，actual=%+v ok=%v", submitBtn.Bounds, ok)
 	}
 
 	// 3. 选中「其他」输入时，主按钮文案切换为「发送回答」，输入后点击提交可回传自定义答案。

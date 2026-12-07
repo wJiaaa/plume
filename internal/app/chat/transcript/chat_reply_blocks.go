@@ -23,7 +23,7 @@ import (
 )
 
 // buildReplySegmentFor 为目标 ChatPane 渲染一段回复正文与操作栏，返回流式 Markdown 是否已经完全淡入。
-func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) bool {
+func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, userSeq int, isLastRound, showActions bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) bool {
 	col := ui.Column(paneKey(cp, c, fmt.Sprintf("msg-%d", m.Id))).FillWidth().Gap(4)
 	cwd := a.paneCWD(cp, view)
 	revealed := true
@@ -77,10 +77,10 @@ func (a *view) buildReplySegmentFor(c *ui.Context, view *state.SessionView, cp *
 		}
 		if showActions && strings.TrimSpace(m.Text) != "" {
 			if revealed {
-				a.buildReplyActionsFor(c, view, cp, m, col, false, stats, sessionRunning, p)
+				a.buildReplyActionsFor(c, view, cp, m, col, userSeq, isLastRound, false, stats, sessionRunning, p)
 			} else {
 				// 流式淡入收尾期间先占住与操作栏等高的透明槽，避免淡入完成后突然撑高 30dp 把对话往上顶。
-				ui.Box(paneKey(cp, c, fmt.Sprintf("actions-slot-%d", m.Id))).Height(26)
+				ui.Box(paneKey(cp, c, fmt.Sprintf("actions-slot-%d", m.Id))).Height(30)
 			}
 		}
 	})
@@ -110,26 +110,40 @@ func (a *view) buildThinkingBlockFor(c *ui.Context, view *state.SessionView, cp 
 
 	reduced := a.ReduceMotion(c)
 	ui.Column(paneKey(cp, c, "think-wrap-"+stateKey)).FillWidth().Children(func() {
-		hdr := ui.ButtonBase(paneKey(cp, c, "think-hdr-"+stateKey)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(24).
-			Padding(0).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(msgs.ChatThinkingLabel(summaryText)).Expanded(open)
-		fg := anim.ChevronHoverColor(p, hdr, "think-hdr-fg", hdr.Hovered(), p.InkFaint, p.InkMuted)
-		p.Hover(hdr).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
-				ui.Icon(c, icons.Brain).Size(13, 13).TextColor(fg).Shrink(0)
-				if live {
-					anim.PlumeRollText(c, paneScopedKey(cp, "think-word-"+stateKey), summaryText, summaryText, 13.5, p.InkFaint, p.Ink, true, reduced)
-					if elapsedText != "" {
-						ui.Box(c).Size(2, 2).Radius(1).Background(fg.Alpha(0.45)).Shrink(0)
-						ui.Text(c, elapsedText).FontSize(13).TextColor(fg).FontFeatures("tnum").SingleLine().Shrink(0)
+		headRow := ui.Row(paneKey(cp, c, "think-head-"+stateKey)).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(26).
+			Gap(4).AlignItems(ui.Center)
+		var hdr ui.Element
+		var bodyShown float32
+		headRow.Children(func() {
+			modelID, modelName := a.ResolveMessageModel(cp, view, m)
+			kit.DrawModelBrandMark(c, paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, live, headRow.Hovered(), p, reduced)
+			hdr = ui.ButtonBase(paneKey(cp, c, "think-hdr-"+stateKey)).AlignSelf(ui.Start).MaxWidthPercent(100).Height(26).
+				Padding(0, 8, 0, 2).Radius(p.RPill).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				Label(msgs.ChatThinkingLabel(summaryText)).Expanded(open)
+			hdrBg := ui.Transparent
+			if hdr.Hovered() {
+				hdrBg = p.CardHover
+			}
+			fg := anim.ChevronHoverColor(p, hdr, "think-hdr-fg", hdr.Hovered(), p.InkMuted, p.Ink)
+			p.Hover(hdr.Background(hdrBg))
+			theme.ApplyPressMotion(hdr, hdr.Pressed(), reduced)
+			hdr.Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
+					swapKey := "done:" + summaryText
+					if live {
+						swapKey = "live:" + summaryText
 					}
-				} else {
-					ui.Text(c, summaryText).FontSize(13.5).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
-				}
-				anim.RotatingChevron(c, open, 12, fg.Alpha(0.80), 0.25, reduced)
+					anim.PlumeSwapText(c, paneScopedKey(cp, "think-word-"+stateKey), swapKey, summaryText, 13, fg, p.Ink, live, reduced)
+					if live && elapsedText != "" {
+						ui.Box(c).Size(2, 2).Radius(1).Background(fg.Alpha(0.45)).Shrink(0)
+						ui.Text(c, elapsedText).FontSize(12.5).TextColor(fg).FontFeatures("tnum").SingleLine().Shrink(0)
+					}
+					if !live {
+						anim.RotatingChevron(c, open, 12, fg.Alpha(0.75), 0.25, reduced)
+					}
+				})
 			})
 		})
-		// 正文上一帧露出的高度；OnClick 在这次构建完才跑，读得到下面赋的值。
-		var bodyShown float32
 		hdr.OnClick(func() {
 			next := !open
 			shrinking := float32(0)
@@ -145,13 +159,12 @@ func (a *view) buildThinkingBlockFor(c *ui.Context, view *state.SessionView, cp 
 		})
 
 		_, winH := c.Size()
-		maxH := float32(320)
+		maxH := float32(220)
 		if winH > 0 {
-			maxH = min(float32(320), max(float32(140), winH*0.40))
+			maxH = min(float32(240), max(float32(140), winH*0.36))
 		}
 		bodyShown = anim.PlumeCollapse(c, paneScopedKey(cp, "think-body-"+stateKey), open, reduced, func() {
-			ui.Box(c).FillWidth().Margin(6, 0, 0, 0).
-				BorderWidth(0, 0, 0, 2).BorderColor(p.Line).Padding(0, 0, 0, 12).Children(func() {
+			ui.Box(c).FillWidth().Margin(4, 0, 2, 0).BorderWidth(0, 0, 0, 1.5).BorderColor(p.Line).Padding(2, 0, 2, 12).Children(func() {
 				if live {
 					if m.ThinkingScroll.MaxY > 0 {
 						dist := m.ThinkingScroll.MaxY - m.ThinkingScroll.Y

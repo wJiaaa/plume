@@ -84,14 +84,14 @@ func BuildElicitationCard(c *ui.Context, p theme.Palette, st *stateext.Elicitati
 		st.Close()
 	}
 
-	ui.Column(c.Key("ext-elicit-card")).FillWidth().Radius(p.RCard).Background(p.Card).
-		Border(1, p.LineFloat).Clip().Children(func() {
-		// 顶部标题栏：服务器名 + 协议徽标 + 排队计数
+	d := p.DarkMix
+	ui.Column(c.Key("ext-elicit-card")).FillWidth().Radius(p.RDialog).Background(p.Float).
+		Border(1, p.Ink.Alpha(theme.Lerp(0.11, 0.15, d))).Clip().Children(func() {
+		// 顶部标题栏：服务器名 + 排队计数（无底部分隔线）
 		ui.Row(c.Key("ext-elicit-head")).FillWidth().Shrink(0).
-			Padding(theme.Space10, theme.Space12).Gap(theme.Space8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-			ui.Icon(c, ic.Connectors).Size(15, 15).TextColor(p.Accent).Shrink(0)
-			ui.Text(c, fmt.Sprintf("%s 请求补充信息", title)).FontSize(theme.FontTitle).
+			Padding(10, 14, 4, 14).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, ic.Connectors).Size(15, 15).TextColor(p.Icon).Shrink(0)
+			ui.Text(c, fmt.Sprintf("%s 请求补充信息", title)).FontSize(theme.FontControl).
 				FontWeight(theme.WeightSemibold).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 			if st.QueuedCount > 0 {
 				display.Badge(c, p, display.BadgeSpec{
@@ -103,18 +103,18 @@ func BuildElicitationCard(c *ui.Context, p theme.Palette, st *stateext.Elicitati
 
 		// 可滚动表单主体
 		layout.NativeScroll(c, p, "ext-elicit-scroll", &st.Scroll, layout.NativeScrollOptions{
-			MaxHeight:   320,
+			MaxHeight:   280,
 			GuardNested: true,
 			Reduced:     reduced,
-			TopInset:    4,
-			BottomInset: 4,
+			TopInset:    2,
+			BottomInset: 2,
 		}, func() {
-			ui.Column(c.Key("ext-elicit-body")).FillWidth().Padding(theme.Space12).Gap(theme.Space12).Children(func() {
+			ui.Column(c.Key("ext-elicit-body")).FillWidth().Padding(2, 14, 6, 14).Gap(theme.Space10).Children(func() {
 				if msg := strings.TrimSpace(req.Request.Message); msg != "" {
-					ui.Text(c, msg).FontSize(theme.FontBody).LineHeight(1.45).TextColor(p.Ink)
+					ui.Text(c, msg).FontSize(theme.FontControl).LineHeight(1.45).TextColor(p.Ink)
 				}
 				ui.Text(c, fmt.Sprintf("提交后的内容将发送给连接器「%s」。", title)).
-					FontSize(theme.FontCaption).TextColor(p.InkFaint)
+					FontSize(theme.FontLabel).TextColor(p.InkFaint)
 
 				for _, field := range req.Request.Fields {
 					buildElicitationField(c, p, st, field, reduced)
@@ -126,39 +126,46 @@ func BuildElicitationCard(c *ui.Context, p theme.Palette, st *stateext.Elicitati
 			})
 		})
 
-		// 底部三出口动作栏：取消 / 拒绝提供 / 提交
+		// 底部三出口动作栏：取消 / 拒绝提供 / 提交（无顶部分隔线，紧凑胶囊对齐输入框）
 		ui.Row(c.Key("ext-elicit-actions")).FillWidth().Shrink(0).
-			Padding(theme.Space10, theme.Space12).Gap(theme.Space8).AlignItems(ui.Center).
-			BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
+			Padding(4, 14, 10, 14).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
 			action.Button(c, p, action.ButtonSpec{
-				Key:      "ext-elicit-cancel",
-				Label:    lbl.ElicitCancel,
-				Tone:     action.ToneGhost,
-				Size:     action.SizeLG,
-				Disabled: st.Submitting,
+				Key:        "ext-elicit-cancel",
+				Label:      lbl.ElicitCancel,
+				Tone:       action.ToneGhost,
+				Size:       action.SizeMD,
+				Pill:       true,
+				FontWeight: theme.WeightMedium,
+				Disabled:   st.Submitting,
 				OnClick: func() {
 					resolve(st.CancelAnswer())
 				},
 			})
 			ui.Spacer(c)
 			action.Button(c, p, action.ButtonSpec{
-				Key:      "ext-elicit-decline",
-				Label:    lbl.ElicitDecline,
-				Icon:     ic.Close,
-				Tone:     action.ToneSecondary,
-				Size:     action.SizeLG,
-				Disabled: st.Submitting,
+				Key:        "ext-elicit-decline",
+				Label:      lbl.ElicitDecline,
+				Icon:       ic.Close,
+				IconSize:   12.5,
+				Tone:       action.ToneOutline,
+				Size:       action.SizeMD,
+				Pill:       true,
+				FontWeight: theme.WeightMedium,
+				Disabled:   st.Submitting,
 				OnClick: func() {
 					resolve(st.DeclineAnswer())
 				},
 			})
 			action.Button(c, p, action.ButtonSpec{
-				Key:      "ext-elicit-accept",
-				Label:    lbl.ElicitSubmit,
-				Icon:     ic.Check,
-				Tone:     action.TonePrimary,
-				Size:     action.SizeLG,
-				Disabled: st.Submitting,
+				Key:        "ext-elicit-accept",
+				Label:      lbl.ElicitSubmit,
+				Icon:       ic.Check,
+				IconSize:   12.5,
+				Tone:       action.TonePrimary,
+				Size:       action.SizeMD,
+				Pill:       true,
+				FontWeight: theme.WeightMedium,
+				Disabled:   st.Submitting,
 				OnClick: func() {
 					ans, ok := st.TryAccept()
 					if !ok {

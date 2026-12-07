@@ -124,6 +124,8 @@ type ChatMessage struct {
 	OutputTokens int
 	Usage        *llm.Usage
 	CopiedUntil  time.Time
+	// Feedback 记录用户对助手回答的轻量反馈（0=无，1=赞，-1=踩）。
+	Feedback int
 
 	// runStartedAt 供运行行按视图时钟 c.Now 计本轮耗时（历史与单测可直接预设）。
 	RunStartedAt time.Time
@@ -244,6 +246,14 @@ type SessionView struct {
 	TranscriptCacheCount int
 	TranscriptCacheItems []TranscriptItem
 	NativeUI             SessionNativeUIStates
+	// TurnVersions 按回合用户消息序号保存重试产生的多版本助手回复快照（支持 < 1 / 2 > 切换）。
+	TurnVersions map[int]*TurnVersionHistory
+}
+
+// TurnVersionHistory 保存单回合通过重新生成产生的多版本助手回复快照与当前激活版本下标。
+type TurnVersionHistory struct {
+	Versions [][]*ChatMessage
+	Active   int
 }
 
 // uiKey 返回当前 sessionView 在转录列表与滚动条上的稳定 key：
@@ -334,8 +344,11 @@ type TranscriptItem struct {
 	ShowTimeSep   bool
 	GroupKey      string
 	GroupMembers  []ToolGroupMember
+	ToolIndented  bool // 紧跟思考/运行状态头下方时向右缩进 26px，与模型 Logo 右侧文字起点对齐（对齐 Arc 参考图）
 	ShowActions   bool
 	IsTurnTail    bool
+	IsLastRound   bool
+	UserSeq       int
 	TurnStats     *TurnFooterStats
 	ThinkingLive  bool
 	HasTail       bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长

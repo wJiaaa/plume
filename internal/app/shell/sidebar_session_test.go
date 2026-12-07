@@ -509,14 +509,14 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 		{
 			name:        "light",
 			dark:        false,
-			wantWindow:  ui.RGB(255, 255, 255),
+			wantWindow:  ui.RGB(247, 247, 248),
 			wantSidebar: ui.RGB(250, 250, 250),
 			wantSurface: ui.RGB(253, 253, 253),
 		},
 		{
 			name:        "dark",
 			dark:        true,
-			wantWindow:  ui.RGB(25, 25, 25),
+			wantWindow:  ui.RGB(20, 20, 20),
 			wantSidebar: ui.RGB(35, 35, 35),
 			wantSurface: ui.RGB(29, 29, 29),
 		},
@@ -540,20 +540,20 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 			h.settle()
 			img := h.tester.Image()
 
-			gotRail := img.RGBAAt(12, 300)
-			gotSidebar := img.RGBAAt(int(kit.RailWidth)+40, 300)
-			gotChat := img.RGBAAt(int(kit.RailWidth+kit.SidebarDefaultWidth)+40, 300)
+			gotTopOuter := img.RGBAAt(12, 20)
+			gotSidebar := img.RGBAAt(40, 300)
+			gotChat := img.RGBAAt(int(kit.SidebarDefaultWidth)+40, 300)
 			match := func(gotR, gotG, gotB uint8, want ui.Color) bool {
 				return gotR == want.R && gotG == want.G && gotB == want.B
 			}
-			if !match(gotRail.R, gotRail.G, gotRail.B, tc.wantWindow) {
-				t.Fatalf("外圈活动栏像素 = %v, want %+v", gotRail, tc.wantWindow)
+			if !match(gotTopOuter.R, gotTopOuter.G, gotTopOuter.B, tc.wantWindow) {
+				t.Fatalf("顶行外圈像素 = %v, want %+v", gotTopOuter, tc.wantWindow)
 			}
-			if !match(gotSidebar.R, gotSidebar.G, gotSidebar.B, tc.wantSurface) {
-				t.Fatalf("会话列表背景像素 = %v, want %+v", gotSidebar, tc.wantSurface)
+			if !match(gotSidebar.R, gotSidebar.G, gotSidebar.B, tc.wantWindow) {
+				t.Fatalf("外置无框侧栏背景像素应与顶行外圈融为一体 = %v, want %+v", gotSidebar, tc.wantWindow)
 			}
-			if !match(gotChat.R, gotChat.G, gotChat.B, tc.wantWindow) {
-				t.Fatalf("对话区背景像素 = %v, want %+v", gotChat, tc.wantWindow)
+			if !match(gotChat.R, gotChat.G, gotChat.B, p.Shell) {
+				t.Fatalf("独立悬浮主卡片对话区背景像素 = %v, want %+v", gotChat, p.Shell)
 			}
 		})
 	}
@@ -587,9 +587,9 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := kit.PlumePalette(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
-			wantTint := p.Shell.Alpha(0.70)
+			wantTint := p.Shell.Alpha(0.80)
 			if tc.dark {
-				wantTint = p.Float.Alpha(0.60)
+				wantTint = p.WindowBg.Alpha(0.76)
 			}
 			if p.WindowTint != wantTint {
 				t.Fatalf("windowTint = %+v, want %+v", p.WindowTint, wantTint)
@@ -606,7 +606,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 				label string
 				x, y  int
 			}{
-				{"左侧活动栏", 12, 300},
+				{"外置无框侧栏", 40, 300},
 				{"顶行外圈", 200, 12},
 			} {
 				px := img.RGBAAt(pt.x, pt.y)
@@ -616,12 +616,8 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 				}
 			}
 
-			// 合体圆角卡片内部保持不透明，侧栏和对话区不透底。
-			gotSidebar := img.RGBAAt(int(kit.RailWidth)+40, 300)
-			if gotSidebar.A != 255 || gotSidebar.R != p.SidebarSurface.R || gotSidebar.G != p.SidebarSurface.G || gotSidebar.B != p.SidebarSurface.B {
-				t.Fatalf("开启毛玻璃时会话列表仍应保持不透明 sidebarSurface=%+v, 实际 %v", p.SidebarSurface, gotSidebar)
-			}
-			gotChat := img.RGBAAt(int(kit.RailWidth+kit.SidebarDefaultWidth)+40, 300)
+			// 右侧独立悬浮圆角主卡片保持不透明，对话区不透底。
+			gotChat := img.RGBAAt(int(kit.SidebarDefaultWidth)+40, 300)
 			if gotChat.A != 255 || gotChat.R != p.Shell.R || gotChat.G != p.Shell.G || gotChat.B != p.Shell.B {
 				t.Fatalf("开启毛玻璃时对话区仍应保持不透明 shell=%+v, 实际 %v", p.Shell, gotChat)
 			}

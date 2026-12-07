@@ -8,88 +8,13 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	stateext "plume/internal/app/state/extensions"
-	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/icons"
 )
-
-func TestRailNumericBadgeCapsAndHidesWhenActive(t *testing.T) {
-	reg := stateplugins.NewRegistry()
-	stub := &stubRailPagePlugin{
-		id: "plume.test-badge-cap",
-		specs: []stateplugins.RailPageSpec{
-			{ID: "scheduled", Title: "定时任务", Tooltip: "管理定时任务", Icon: icons.Clock, BadgeCount: 120, Order: 10},
-		},
-	}
-	if err := reg.Register(stub); err != nil {
-		t.Fatalf("Register failed: %v", err)
-	}
-	reg.ConfigureEnabled(func(string, bool) bool { return true })
-
-	a := &state.App{
-		RT: &state.Runtime{Plugins: reg},
-	}
-	a.AgentRuntime.PendingHooks.SyncWorkspace("/tmp/ws", "/tmp/ws/.claude/settings.json", []hooks.ResolvedHook{
-		{Event: hooks.EventPreToolUse, Fingerprint: "fp-1"},
-		{Event: hooks.EventPostToolUse, Fingerprint: "fp-2"},
-	})
-	h := &Host{
-		ToggleCmdK:              func(*ui.Context) {},
-		UnreadNotificationCount: func() int { return 0 },
-		HasUpdateIndicator:      func() bool { return false },
-		OpenSkinStudio:          func(*ui.Context) {},
-	}
-
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	p.Reduced = true
-
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		BuildRail(a, h, c, p, 0)
-	}, 80, 480)
-	tester.SetLocale("zh-Hans")
-	tester.Frame()
-
-	// 1. 超过 99 时显示胶囊 99+，扩展页透传待处理计数 2。
-	if !tester.HasText("99+") {
-		t.Fatalf("BadgeCount=120 未激活时应渲染胶囊 99+，texts=%q", tester.Texts())
-	}
-	if !tester.HasText("2") {
-		t.Fatalf("扩展页存在 2 条待审核钩子且未在扩展页时应透传角标 2，texts=%q", tester.Texts())
-	}
-
-	// 2. 设为 7 时渲染精确数字 7。
-	stub.specs[0].BadgeCount = 7
-	tester.Frame()
-	if !tester.HasText("7") {
-		t.Fatalf("BadgeCount=7 时应渲染胶囊数字 7，texts=%q", tester.Texts())
-	}
-
-	// 3. 进入该插件页（active == true）时隐藏胶囊数字角标。
-	a.OpenPluginRailPage("scheduled")
-	tester.Frame()
-	if tester.HasText("7") {
-		t.Fatalf("处于该插件页（active==true）时应隐藏待处理胶囊角标，texts=%q", tester.Texts())
-	}
-
-	// 4. 进入扩展页时隐藏扩展页待处理角标，插件页退出后重新显示 7。
-	a.LeavePluginRailPage()
-	a.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
-	tester.Frame()
-	if tester.HasText("2") {
-		t.Fatalf("正处于扩展页时应隐藏扩展页待处理角标，texts=%q", tester.Texts())
-	}
-	if !tester.HasText("7") {
-		t.Fatalf("离开插件页后未处理的插件角标 7 应重新显示，texts=%q", tester.Texts())
-	}
-}
 
 func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testing.T) {
 	mgr := bgjobs.NewManager(scratch.NewManager(t.TempDir()), nil, nil)
@@ -167,7 +92,7 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 	p.Reduced = true
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Width(260).Height(320).Children(func() {
-			BuildSidebar(a, h, c, p, 260, 1)
+			BuildSidebar(a, h, c, p, 260, 1, 0)
 		})
 	}, 280, 360)
 	tester.SetLocale("zh-Hans")
@@ -229,6 +154,9 @@ func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
 	}
 	if _, ok := tester.Find(m.ToolbarForward()); !ok {
 		t.Fatal("独立页应保留前进按钮")
+	}
+	if _, ok := tester.Find(m.RailSearch()); !ok {
+		t.Fatal("独立页应保留顶栏搜索按钮")
 	}
 	if _, ok := tester.Find(m.ToolbarCollapseSidebar(kit.ShortcutLabel("B"))); ok {
 		t.Fatal("独立页应隐藏切换侧栏按钮")

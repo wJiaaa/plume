@@ -65,7 +65,7 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 		btn = ui.ButtonBase(paneKey(cp, c, "thinking-btn")).Size(28, 28).Shrink(0).Radius(p.RBtn).Center().
 			Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
 	} else {
-		btn = ui.ButtonBase(paneKey(cp, c, "thinking-btn")).Height(28).Shrink(0).Padding(0, 6).Radius(p.RBtn).Gap(4).
+		btn = ui.ButtonBase(paneKey(cp, c, "thinking-btn")).Height(28).Shrink(0).Padding(0, 6).Radius(p.RBtn).Gap(3).
 			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
 	}
 	if cp != nil {
@@ -76,23 +76,28 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 	}
 	menuOpenHere := a.Overlays.ThinkingMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
 	bg := ui.Transparent
+	iconFg := p.Icon
+	fg := p.InkMuted
 	if menuOpenHere || btn.Hovered() {
 		bg = p.CardHover
+		iconFg, fg = p.Ink, p.Ink
 	}
 	p.Hover(btn.Background(bg))
+	reduced := a.ReduceMotion(c)
+	activeHover := menuOpenHere || btn.Hovered()
 
 	if iconOnly {
 		btn.Children(func() {
-			ui.Icon(c, icons.Brain).Size(16, 16).TextColor(p.Ink)
+			kit.AnimatedIcon(c, paneScopedKey(cp, "effort-brain"), icons.Brain, 14, iconFg, activeHover, reduced)
 		})
 	} else {
 		roll := anim.VerticalRollTransition()
 		btn.Children(func() {
-			ui.Icon(c, icons.Brain).Size(16, 16).TextColor(p.Ink).Shrink(0)
+			kit.AnimatedIcon(c, paneScopedKey(cp, "effort-brain"), icons.Brain, 14, iconFg, activeHover, reduced)
 			p.Motion(ui.Box(paneKey(cp, c, "effort-trigger-label-"+string(opt.Value))), roll).Children(func() {
-				ui.Text(c, optLabel).FontSize(14).FontWeight(400).TextColor(p.Ink).SingleLine()
+				ui.Text(c, optLabel).FontSize(theme.FontControl).FontWeight(theme.WeightRegular).TextColor(fg).SingleLine()
 			})
-			ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+			kit.AnimatedIcon(c, paneScopedKey(cp, "effort-chev"), icons.ChevronDown, 12, p.IconMuted, activeHover, reduced)
 		})
 	}
 	btn.OnClick(func() {

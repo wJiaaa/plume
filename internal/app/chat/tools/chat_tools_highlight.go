@@ -2,13 +2,16 @@
 package tools
 
 import (
+	"net/url"
 	"strings"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -243,4 +246,152 @@ func tokenizeJSONSpans(src, fontFamily string, size float32, ct *editor.Theme, p
 		i = j
 	}
 	return out
+}
+
+// extractURLsFromText 从工具参数或返回结果中轻量扫描去重的 http(s) URL（上限 limit 条）。
+func extractURLsFromText(text string, limit int) []string {
+	if text == "" || limit <= 0 {
+		return nil
+	}
+	var urls []string
+	seen := map[string]bool{}
+	rest := text
+	for len(urls) < limit {
+		idx := strings.Index(rest, "https://")
+		if alt := strings.Index(rest, "http://"); alt >= 0 && (idx < 0 || alt < idx) {
+			idx = alt
+		}
+		if idx < 0 {
+			break
+		}
+		rest = rest[idx:]
+		end := 0
+		for end < len(rest) {
+			ch := rest[end]
+			if ch <= ' ' || strings.ContainsRune(`"'<>()[]{}`, rune(ch)) {
+				break
+			}
+			end++
+		}
+		raw := strings.TrimRight(rest[:end], ".,;:!?")
+		rest = rest[end:]
+		if u, err := url.Parse(raw); err == nil && u.Host != "" && !seen[raw] {
+			seen[raw] = true
+			urls = append(urls, raw)
+		}
+	}
+	return urls
+}
+
+// ToolCallColoredBadge 返回单条工具调用对应的多色官方品牌/语义图标。
+func ToolCallColoredBadge(tc *state.ToolCallEntry) *icons.BrandBadge {
+	if tc == nil {
+		return icons.BadgeSearch
+	}
+	args := tc.EnsureParsedArgs()
+	raw := tc.EffectiveInput()
+	hint := strings.Join([]string{
+		ExtractToolJSONString(raw, "url"),
+		ExtractToolJSONString(raw, "query"),
+		tc.Summary,
+	}, " ")
+	if urls := extractURLsFromText(tc.Result, 1); len(urls) > 0 {
+		hint += " " + urls[0]
+	}
+	return icons.ResolveColoredToolBadge(tc.Name, args.Path, args.Command, hint)
+}
+
+// CollectGroupBrandBadges 从整组工具调用提取去重的彩色官方品牌图标（具体品牌优先，最多返回 maxCount 枚）。
+func CollectGroupBrandBadges(calls []*state.ToolCallEntry, maxCount int) []*icons.BrandBadge {
+	if maxCount <= 0 {
+		maxCount = 4
+	}
+	var specific, generic []*icons.BrandBadge
+	seen := map[string]bool{}
+	push := func(b *icons.BrandBadge) {
+		if b == nil || seen[b.ID] {
+			return
+		}
+		seen[b.ID] = true
+		switch b.ID {
+		case "web", "search", "file-code":
+			generic = append(generic, b)
+		default:
+			specific = append(specific, b)
+		}
+	}
+	for _, tc := range calls {
+		if tc == nil {
+			continue
+		}
+		raw := tc.EffectiveInput()
+		if u := ExtractToolJSONString(raw, "url"); u != "" {
+			push(icons.ResolveBrandBadgeForHost(u))
+		}
+		for _, u := range extractURLsFromText(tc.Result, 4) {
+			push(icons.ResolveBrandBadgeForHost(u))
+		}
+		push(ToolCallColoredBadge(tc))
+	}
+	out := append(specific, generic...)
+	if len(out) > maxCount {
+		return out[:maxCount]
+	}
+	return out
+}
+
+// renderColoredBadge 按 DarkMix 连续插值使用 ui.Image 渲染原色多色官方 SVG（绝不用 ui.Icon 避免单色蒙版糊黑）。
+func renderColoredBadge(c *ui.Context, b *icons.BrandBadge, size, darkMix float32) {
+	if b == nil {
+		return
+	}
+	if b.Dark == nil || b.Dark == b.Light {
+		if b.Light != nil {
+			ui.Image(c, b.Light).Size(size, size).Fit(ui.Contain).Shrink(0)
+		}
+		return
+	}
+	ui.Box(c).Size(size, size).Shrink(0).Children(func() {
+		if b.Light != nil && darkMix < 0.999 {
+			ui.Image(c, b.Light).Absolute().Fill().Fit(ui.Contain).Opacity(1 - darkMix)
+		}
+		if b.Dark != nil && darkMix > 0.001 {
+			ui.Image(c, b.Dark).Absolute().Fill().Fit(ui.Contain).Opacity(darkMix)
+		}
+	})
+}
+
+// renderBrandBadgeCluster 渲染工具胶囊内聚合微叠的彩色官方品牌图标组（带底色外环隔离叠层）。
+func renderBrandBadgeCluster(c *ui.Context, badges []*icons.BrandBadge, chipBg ui.Color, darkMix float32) {
+	if len(badges) == 0 {
+		return
+	}
+	ui.Row(c).AlignItems(ui.Center).Shrink(0).Children(func() {
+		for idx, b := range badges {
+			slot := ui.Box(c).Size(17, 17).Radius(8.5).Background(chipBg).Border(1.2, chipBg).Center().Shrink(0)
+			if idx > 0 {
+				slot.Margin(0, 0, 0, -4)
+			}
+			slot.Children(func() {
+				renderColoredBadge(c, b, 15, darkMix)
+			})
+		}
+	})
+}
+
+// countDistinctWebSources 统计工具组命中的去重网页来源链接数量，供胶囊右侧「N 个来源」展示。
+func countDistinctWebSources(calls []*state.ToolCallEntry) int {
+	seen := map[string]bool{}
+	for _, tc := range calls {
+		if tc == nil {
+			continue
+		}
+		if u := ExtractToolJSONString(tc.EffectiveInput(), "url"); u != "" {
+			seen[u] = true
+		}
+		for _, u := range extractURLsFromText(tc.Result, 8) {
+			seen[u] = true
+		}
+	}
+	return len(seen)
 }

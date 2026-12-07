@@ -11,6 +11,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"plume/internal/infra/netguard"
 )
 
 type ipLookupFunc func(ctx context.Context, network, host string) ([]net.IP, error)
@@ -133,7 +135,7 @@ func newSafeDialContext(allowLoopback bool, lookup ipLookupFunc, dial rawDialFun
 				return nil, fmt.Errorf("mcp oauth: refused IPv6 zone address (%s)", redactText(host))
 			}
 			norm := literal.Unmap().WithZone("")
-			if cerr := checkDialAddr(norm, allowHostLoopback, host); cerr != nil {
+			if cerr := checkDialAddr(norm, allowHostLoopback, host, false); cerr != nil {
 				return nil, cerr
 			}
 			allowed = []netip.Addr{norm}
@@ -155,7 +157,7 @@ func newSafeDialContext(allowLoopback bool, lookup ipLookupFunc, dial rawDialFun
 					return nil, fmt.Errorf("mcp oauth: resolved invalid address for host (%s)", redactText(host))
 				}
 				norm := addr.Unmap().WithZone("")
-				if cerr := checkDialAddr(norm, allowHostLoopback, host); cerr != nil {
+				if cerr := checkDialAddr(norm, allowHostLoopback, host, true); cerr != nil {
 					return nil, cerr
 				}
 				allowed = append(allowed, norm)
@@ -180,7 +182,7 @@ func newSafeDialContext(allowLoopback bool, lookup ipLookupFunc, dial rawDialFun
 	}
 }
 
-func checkDialAddr(norm netip.Addr, allowHostLoopback bool, origHost string) error {
+func checkDialAddr(norm netip.Addr, allowHostLoopback bool, origHost string, fromDNS bool) error {
 	if !norm.IsValid() {
 		return fmt.Errorf("mcp oauth: refused invalid IP for host (%s)", redactText(origHost))
 	}
@@ -190,7 +192,7 @@ func checkDialAddr(norm netip.Addr, allowHostLoopback bool, origHost string) err
 		}
 		return fmt.Errorf("mcp oauth: refused loopback IP for host (%s)", redactText(origHost))
 	}
-	if isBlockedIP(norm) {
+	if isBlockedIP(norm) && !(fromDNS && netguard.IsAllowedTUNFakeIP(origHost, norm)) {
 		return fmt.Errorf("mcp oauth: refused private or reserved IP for host (%s)", redactText(origHost))
 	}
 	return nil

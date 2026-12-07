@@ -191,7 +191,7 @@ func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool
 	if compact {
 		btn.Padding(0, 4, 0, 4).Gap(3)
 	} else {
-		btn.Padding(0, 6, 0, 8).Gap(4)
+		btn.Padding(0, 6, 0, 7).Gap(4)
 	}
 	menuOpenHere := a.Overlays.ModelMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
 	background := ui.Transparent
@@ -202,16 +202,21 @@ func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool
 
 	// 厂商标和名字按模型换 key：换模型时旧的一组带着 Exit 退场，新的一组带着 Enter 进场，两者交叠成一次翻落。
 	roll := anim.VerticalRollTransition()
-	innerGap := float32(4)
+	innerGap := float32(5)
 	if compact {
 		innerGap = 3
 	}
+	chevKey := "composer-model-chev"
+	if cp != nil && cp.ID != "" {
+		chevKey = cp.ID + ":" + chevKey
+	}
+	reduced := a.ReduceMotion(c)
 	btn.Children(func() {
 		p.Motion(ui.Row(keyCtx("composer-model-"+model.Id)).Gap(innerGap).AlignItems(ui.Center).Shrink(1).MinWidth(0).Clip(), roll).Children(func() {
-			kit.BuildModelBrandIcon(c, brand, 13, p)
-			ui.Text(c, label).FontSize(14).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+			kit.BuildModelBrandIcon(c, brand, 14, p)
+			ui.Text(c, label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 		})
-		ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+		kit.AnimatedIcon(c, chevKey, icons.ChevronDown, 12, p.IconMuted, menuOpenHere || btn.Hovered(), reduced)
 	})
 	if btn.Clicked() {
 		if menuOpenHere {

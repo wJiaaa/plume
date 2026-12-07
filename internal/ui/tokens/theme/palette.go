@@ -8,8 +8,8 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 )
 
-// CornerRadius 是全站圆角基准（固定 8px，全站 0 胶囊圆角）。
-const CornerRadius float32 = 8
+// CornerRadius 是全站主控件圆角基准（10px，推导 6/8/10/16/22 + 全胶囊 999 统一圆角令牌阶梯）。
+const CornerRadius float32 = 10
 
 // Palette 汇总 Plume 全站语义色板、圆角梯度与当前明暗过渡态。
 // 本包高内聚管理色板、Oklab 插值、毛玻璃与过渡安全门面，零业务逻辑依赖。
@@ -35,6 +35,8 @@ type Palette struct {
 	Ink             ui.Color
 	InkMuted        ui.Color
 	InkFaint        ui.Color
+	Icon            ui.Color // 全局可交互图标统一默认色（更深沉清晰，悬停/按下统一提亮至 Ink）
+	IconMuted       ui.Color // 次级装饰图标与折叠指示箭头默认色
 	Accent          ui.Color
 	AccentDim       ui.Color
 	OnAccent        ui.Color
@@ -57,20 +59,22 @@ type Palette struct {
 	HasSkin         bool
 	HasCustomColors bool
 
-	RXS     float32 // 4
-	RSM     float32 // 6
-	RBtn    float32 // 8
-	RCard   float32 // 12
-	RDialog float32 // 14.4
+	RXS     float32 // 6
+	RSM     float32 // 8
+	RBtn    float32 // 10
+	RCard   float32 // 16
+	RDialog float32 // 22
+	RBubble float32 // 20（用户气泡）
+	RPill   float32 // 999（全胶囊：工具胶囊、审批主次胶囊按钮）
 }
 
-// ComputeRadii 根据统一圆角基准推导五档圆角梯度。
+// ComputeRadii 根据统一圆角令牌基准推导五档圆角梯度（6 / 8 / 10 / 16 / 22）。
 func ComputeRadii() (rXS, rSM, rBtn, rCard, rDialog float32) {
-	rXS = CornerRadius * 0.5
-	rSM = CornerRadius * 0.75
+	rXS = 6
+	rSM = 8
 	rBtn = CornerRadius
-	rCard = CornerRadius * 1.5
-	rDialog = CornerRadius * 1.8
+	rCard = 16
+	rDialog = 22
 	return
 }
 
@@ -107,14 +111,15 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 	if dark {
 		bg := ui.Hex("#191919")
 		fg := ui.Hex("#eeeeee")
+		windowBg := ui.Hex("#141414")
 		sidebarBase := bg.Mix(fg, 0.042*k)
 		sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
 		floatCol := bg.Mix(fg, 0.10*k)
 		return Palette{
 			Dark:           true,
 			DarkMix:        1,
-			WindowBg:       bg,
-			WindowTint:     floatCol.Alpha(0.60),
+			WindowBg:       windowBg,
+			WindowTint:     windowBg.Alpha(0.76),
 			Shell:          bg,
 			Sidebar:        sidebarBase,
 			SidebarSurface: sidebarSurface,
@@ -127,8 +132,10 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 			LineSoft:       bg.Mix(fg, 0.05*k),
 			LineFloat:      fg.Alpha(0.10),
 			Ink:            fg,
-			InkMuted:       bg.Mix(fg, 0.70),
+			InkMuted:       bg.Mix(fg, 0.72),
 			InkFaint:       bg.Mix(fg, 0.56),
+			Icon:           bg.Mix(fg, 0.80),
+			IconMuted:      bg.Mix(fg, 0.64),
 			Accent:         accent,
 			AccentDim:      accent.Alpha(0.14),
 			OnAccent:       ui.Hex("#ffffff"),
@@ -152,18 +159,21 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 			RBtn:           rBtn,
 			RCard:          rCard,
 			RDialog:        rDialog,
+			RBubble:        20,
+			RPill:          999,
 		}
 	}
 
 	bg := ui.Hex("#ffffff")
 	fg := ui.Hex("#262626")
+	windowBg := ui.Hex("#f7f7f8")
 	sidebarBase := bg.Mix(fg, 0.042*k*0.45)
 	sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
 	return Palette{
 		Dark:           false,
 		DarkMix:        0,
-		WindowBg:       bg,
-		WindowTint:     bg.Alpha(0.70),
+		WindowBg:       windowBg,
+		WindowTint:     bg.Alpha(0.80),
 		Shell:          bg,
 		Sidebar:        sidebarBase,
 		SidebarSurface: sidebarSurface,
@@ -176,8 +186,10 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 		LineSoft:       bg.Mix(fg, 0.05*k*1.7),
 		LineFloat:      fg.Alpha(0.10),
 		Ink:            fg,
-		InkMuted:       bg.Mix(fg, 0.70),
-		InkFaint:       bg.Mix(fg, 0.52),
+		InkMuted:       bg.Mix(fg, 0.72),
+		InkFaint:       bg.Mix(fg, 0.54),
+		Icon:           bg.Mix(fg, 0.80),
+		IconMuted:      bg.Mix(fg, 0.64),
 		Accent:         accent,
 		AccentDim:      accent.Alpha(0.10),
 		OnAccent:       ui.Hex("#ffffff"),
@@ -201,6 +213,8 @@ func Compute(dark bool, accent ui.Color, contrast float64) Palette {
 		RBtn:           rBtn,
 		RCard:          rCard,
 		RDialog:        rDialog,
+		RBubble:        20,
+		RPill:          999,
 	}
 }
 
@@ -243,6 +257,8 @@ func Mix(from, to Palette, t float32) Palette {
 		Ink:            from.Ink.MixOklab(to.Ink, t),
 		InkMuted:       from.InkMuted.MixOklab(to.InkMuted, t),
 		InkFaint:       from.InkFaint.MixOklab(to.InkFaint, t),
+		Icon:           from.Icon.MixOklab(to.Icon, t),
+		IconMuted:      from.IconMuted.MixOklab(to.IconMuted, t),
 		Accent:         from.Accent.MixOklab(to.Accent, t),
 		AccentDim:      from.AccentDim.MixOklab(to.AccentDim, t),
 		OnAccent:       from.OnAccent.MixOklab(to.OnAccent, t),
@@ -268,6 +284,8 @@ func Mix(from, to Palette, t float32) Palette {
 		RBtn:           Lerp(from.RBtn, to.RBtn, t),
 		RCard:          Lerp(from.RCard, to.RCard, t),
 		RDialog:        Lerp(from.RDialog, to.RDialog, t),
+		RBubble:        Lerp(from.RBubble, to.RBubble, t),
+		RPill:          Lerp(from.RPill, to.RPill, t),
 	}
 }
 

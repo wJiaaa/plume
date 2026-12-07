@@ -185,10 +185,25 @@ func TestMainUIEnglishRender(t *testing.T) {
 	h.tester.SetLocale("en")
 	h.settle()
 
-	// 1. 欢迎页与侧栏在英文模式下应完整渲染英文。
-	for _, want := range []string{"New chat", "No chats yet.", "Understand code", "Build a feature", "Review changes", "Fix an error", "Connect Magpie"} {
+	// 1. 欢迎页与侧栏在英文模式下应完整渲染英文，且不再展示已移除的快捷建议按钮与 Plan 按钮。
+	for _, want := range []string{"New chat", "No chats yet.", "Connect Magpie", "Auto-approve"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("英文欢迎页/侧栏缺少 %q，当前文本：%q", want, h.tester.Texts())
+		}
+	}
+	if h.tester.HasText("Plan") {
+		t.Fatalf("极简输入框不应再展示已移除的 Plan 按钮，当前文本：%q", h.tester.Texts())
+	}
+	if !strings.Contains(strings.Join(h.tester.Texts(), "\n"), "what should we build today?") &&
+		!strings.Contains(strings.Join(h.tester.Texts(), "\n"), "What should we build today?") {
+		t.Fatalf("英文欢迎页应展示构建引导文案，当前文本：%q", h.tester.Texts())
+	}
+	if _, ok := h.tester.Find("Plume Logo"); !ok {
+		t.Fatalf("英文欢迎页应展示居中 Plume Logo，当前文本：%q", h.tester.Texts())
+	}
+	for _, removed := range []string{"Understand code", "Build a feature", "Review changes", "Fix an error"} {
+		if h.tester.HasText(removed) {
+			t.Fatalf("英文欢迎页不应再展示已移除建议芯片 %q，当前文本：%q", removed, h.tester.Texts())
 		}
 	}
 

@@ -130,7 +130,7 @@ func (a *view) buildUserBubbleFor(c *ui.Context, view *state.SessionView, cp *pa
 			foldable := estLines > bubbleFoldAt
 			folded := foldable && !m.BubbleExpanded
 
-			ui.Column(c).MaxWidth(bubbleMaxW).Padding(10, 16).Radius(min(2*p.RBtn, 16)).Background(p.BubbleUserBg).Children(func() {
+			ui.Column(c).MaxWidth(bubbleMaxW).Padding(10, 16).Radius(p.RBubble).Background(p.BubbleUserBg).Children(func() {
 				bodyBox := ui.Box(paneKey(cp, c, fmt.Sprintf("ubody-%d", m.Id)))
 				foldH := float32(bubbleFoldTo) * lineH
 				if folded {
@@ -254,8 +254,8 @@ func (a *view) buildInlineMessageEditorFor(c *ui.Context, view *state.SessionVie
 		}
 	}
 
-	box := ui.Column(paneKey(cp, c, fmt.Sprintf("msgedit-%d", m.Id))).FillWidth().Radius(min(2*p.RBtn, 16)).
-		Border(1, p.LineSoft).Background(ui.Transparent).Padding(12, 16).Gap(8)
+	box := ui.Column(paneKey(cp, c, fmt.Sprintf("msgedit-%d", m.Id))).FillWidth().Radius(p.RBubble).
+		Border(1, p.LineFloat).Background(p.Card).Padding(12, 16).Gap(8)
 	box.Children(func() {
 		in := ui.TextAreaBase(paneKey(cp, c, fmt.Sprintf("msgedit-in-%d", m.Id)), &m.InlineEditDraft).
 			Label(msgs.ChatEditMessageLabel()).FontSize(a.Prefs.FontSizeValue()).LineHeight(1.6).

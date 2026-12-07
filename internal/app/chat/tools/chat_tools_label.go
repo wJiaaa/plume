@@ -253,6 +253,8 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 				fp = tc.Id
 			}
 			add(tc.Name, fp, failed)
+		case "web_search", "web_fetch":
+			add("web", "", failed)
 		case "ls", "glob", "grep", "bash", "bash_output", "recall", "symbol":
 			add(tc.Name, "", failed)
 		case "bg_delivery":
@@ -275,6 +277,8 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 		b := buckets[kind]
 		var phrase string
 		switch kind {
+		case "web":
+			phrase = m.ToolVerbWebSearch()
 		case "read":
 			phrase = m.ToolGroupReadFiles(b.count)
 		case "ls":

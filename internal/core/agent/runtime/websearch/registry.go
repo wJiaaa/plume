@@ -3,17 +3,19 @@ package websearch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 )
 
-// ProviderOptions 控制默认 6 大搜索源适配器的 HTTP 客户端、端点覆盖与退避策略（便于本地 mock 单测）。
+// ProviderOptions 控制默认搜索源适配器的 HTTP 客户端、端点覆盖、退避策略与内置浏览器后端。
 type ProviderOptions struct {
 	Client            *http.Client
 	EndpointOverrides map[string]string
 	DDGBackoff        []time.Duration
+	BrowserBackend    BrowserSearchBackend
 }
 
 // Registry 管理已注册的搜索提供方并执行确定性选源与结果条数上限约束。
@@ -66,6 +68,7 @@ func DefaultProviders(readKeys func() SearchKeys, opts ProviderOptions) []Search
 		}
 	}
 	return []SearchProvider{
+		newBrowserSearchProvider(opts.BrowserBackend, client, endpoint(ProviderBrowser, bingNewsRSSEndpoint)),
 		newDuckDuckGoProvider(client, endpoint(ProviderDuckDuckGo, ddgHTMLEndpoint), opts.DDGBackoff),
 		newInstantAnswerProvider(client, endpoint(ProviderDDGInstant, ddgInstantEndpoint)),
 		newKeyedProvider(ProviderTavily, keyFor(KeyTavily), client, endpoint(ProviderTavily, keyedSpecs[ProviderTavily].endpoint)),
@@ -137,24 +140,69 @@ func (r *Registry) Select(configuredID string) (SearchProvider, error) {
 	if len(defaults) == 1 {
 		return defaults[0], nil
 	}
+	// 当桌面内置浏览器搜索可用时优先于 ddg-instant 成为默认免费主力。
+	for _, p := range defaults {
+		if p.ID() == ProviderBrowser {
+			return p, nil
+		}
+	}
 	return nil, ambiguousProviderError(usable)
 }
 
 // Search 选源后调用对应后端执行搜索，并在注册表出口强制执行 MaxResults 截断。
+// 若需 Key 源遇到限流、超时或上游异常且内置浏览器搜索可用，自动降级至内置浏览器保证任务不中断。
 func (r *Registry) Search(ctx context.Context, req SearchRequest, configuredID string) (SearchResult, string, error) {
 	provider, err := r.Select(configuredID)
 	if err != nil {
 		return SearchResult{}, "", err
 	}
 	res, err := provider.Search(ctx, req)
+	usedID := provider.ID()
+	if err != nil && shouldFallbackToBrowser(ctx, provider, err) {
+		if bp, ok := r.providers[ProviderBrowser]; ok && bp != nil && bp.Available() {
+			if fbRes, fbErr := bp.Search(ctx, req); fbErr == nil && (len(fbRes.Sources) > 0 || strings.TrimSpace(fbRes.Content) != "") {
+				note := fmt.Sprintf("[提示: %s 暂时不可用（%s），已自动切换至内置浏览器搜索]", provider.Name(), fallbackReasonText(err))
+				if strings.TrimSpace(fbRes.Content) != "" {
+					fbRes.Content = note + "\n\n" + strings.TrimSpace(fbRes.Content)
+				} else {
+					fbRes.Content = note
+				}
+				res, err, usedID = fbRes, nil, ProviderBrowser
+			}
+		}
+	}
 	if err != nil {
-		return SearchResult{}, provider.ID(), err
+		return SearchResult{}, usedID, err
 	}
 	if req.MaxResults > 0 && len(res.Sources) > req.MaxResults {
 		res.Sources = append([]SearchSource(nil), res.Sources[:req.MaxResults]...)
 		res.Truncated = true
 	}
-	return res, provider.ID(), nil
+	return res, usedID, nil
+}
+
+func shouldFallbackToBrowser(ctx context.Context, p SearchProvider, err error) bool {
+	if p == nil || p.ID() == ProviderBrowser || ctx.Err() != nil {
+		return false
+	}
+	var se *SearchError
+	if errors.As(err, &se) {
+		switch se.Code {
+		case ErrCodeRateLimited, ErrCodeTimeout, ErrCodeProviderError:
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func fallbackReasonText(err error) string {
+	var se *SearchError
+	if errors.As(err, &se) && strings.TrimSpace(se.Message) != "" {
+		return se.Message
+	}
+	return "请求异常"
 }
 
 func ambiguousProviderError(candidates []SearchProvider) *SearchError {

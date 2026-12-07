@@ -91,6 +91,7 @@ func (a *app) wireHosts() {
 	}
 	a.overlayBuilders = deskoverlays.OverlayBuilders{
 		BuildSidebarDrawer:                   bindOverlay3(s, &a.sidebar.rail, sidebarrail.BuildSidebarDrawer),
+		BuildSidebarShortcutsPicker:          bindOverlay2(s, &a.sidebar.rail, sidebarrail.BuildSidebarShortcutsPicker),
 		BuildSessionMenu:                     bindOverlay2(s, &a.sidebar.sessions, sidebarsess.BuildSessionMenu),
 		BuildProjectMenu:                     bindOverlay2(s, &a.sidebar.projects, sidebarproj.BuildProjectMenu),
 		BuildProjectSortMenu:                 bindOverlay2(s, &a.sidebar.sessions, sidebarsess.BuildProjectSortMenu),

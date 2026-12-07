@@ -119,3 +119,49 @@ func RequestPermissionModeChange(a *state.App, h *Host, mode agent.PermissionMod
 func ResolveApproval(a *state.App, id string, dec agent.ApprovalDecision) {
 	(&view{App: a}).resolveApproval(id, dec)
 }
+
+// ActiveHumanRequestKindForSession 返回指定会话队首待响应请求类型（审批 / 问答 / 计划），供主窗与独立会话窗隔离使用。
+func ActiveHumanRequestKindForSession(a *state.App, sessionID string) statewf.HumanRequestKind {
+	if a == nil {
+		return ""
+	}
+	for _, pa := range a.Overlays.Approvals {
+		if pa.Req.SessionID == "" || pa.Req.SessionID == sessionID {
+			if pa.Kind == "" {
+				return statewf.RequestKindApproval
+			}
+			return pa.Kind
+		}
+	}
+	return ""
+}
+
+// ActiveHumanRequestKindForCurrent 返回当前会话队首待响应请求类型（审批 / 问答 / 计划），无则返回空串。
+func ActiveHumanRequestKindForCurrent(a *state.App) statewf.HumanRequestKind {
+	if a == nil {
+		return ""
+	}
+	return ActiveHumanRequestKindForSession(a, a.CurrentID)
+}
+
+// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan 或活跃的 MCP Elicitation 交互卡（阻止全局 Esc 抢跑停机）。
+func HasActiveHumanCardForCurrent(a *state.App) bool {
+	if a == nil {
+		return false
+	}
+	if active := a.AgentRuntime.Elicitation.Active; active != nil && active.SessionID == a.CurrentID {
+		return true
+	}
+	for _, pa := range a.Overlays.Approvals {
+		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
+			if pa.Kind == statewf.RequestKindPlan {
+				return true
+			}
+			if pa.Req.ID != "" && pa.Req.ID == a.Overlays.CollapsedApprovalID {
+				return false
+			}
+			return pa.Kind == statewf.RequestKindQuestion
+		}
+	}
+	return false
+}

@@ -118,8 +118,8 @@ func BuildSidebarCarriedPill(a *state.App, c *ui.Context, p theme.Palette) {
 	(&view{App: a}).buildSidebarCarriedPill(c, p)
 }
 
-func BuildSidebarProjectGroup(a *state.App, h *Host, c *ui.Context, keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary, nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette) {
-	(&view{App: a, host: h.orEmpty()}).buildSidebarProjectGroup(c, keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, p)
+func BuildSidebarProjectGroup(a *state.App, h *Host, c *ui.Context, keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary, nodes []state.SessionTreeNode, rootIDs []string, now time.Time, p theme.Palette, applyStickyBg func(ui.Element)) {
+	(&view{App: a, host: h.orEmpty()}).buildSidebarProjectGroup(c, keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, p, applyStickyBg)
 }
 
 func CreateProject(a *state.App, h *Host, name string, folders []string) *project.Project {

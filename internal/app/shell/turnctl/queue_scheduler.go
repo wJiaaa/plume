@@ -186,6 +186,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(view *state.SessionView, 
 		}
 		a.Draft = view
 		a.Composer.ComposerArriveAt = time.Now()
+		a.Composer.ComposerFlightPending = true
 	}
 	if view.Loading || view.Truncating {
 		return

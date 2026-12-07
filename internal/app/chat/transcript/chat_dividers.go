@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -300,4 +301,67 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 		}
 	}
 	return append(out, card)
+}
+
+// buildArcReplyCoreControlsFor 渲染对齐 Arc 参考图的极简回复操作栏（< 1 / 2 > 版本切换、复制、重试、赞、踩）。
+func (a *view) buildArcReplyCoreControlsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, sid string, userSeq int, isLastRound, sessionRunning bool, metaTip string, p theme.Palette) {
+	msgs := locales.In(c.Locale())
+	reduced := a.ReduceMotion(c)
+	if active, total := view.TurnVersionInfo(userSeq); total >= 2 {
+		verBtn := func(key string, icon *ui.SVG, label string, disabled bool, delta int) {
+			kit.IconButton(c, p, kit.IconButtonSpec{
+				Key: key, Icon: icon, Label: label, Tooltip: label,
+				Size: 26, IconSize: 13.5, Radius: p.RSM, Disabled: disabled,
+				OnClick: func() {
+					if view.SwitchTurnVersion(userSeq, delta) {
+						c.Invalidate()
+					}
+				},
+			})
+		}
+		ui.Row(paneKey(cp, c, fmt.Sprintf("versions-%d-%d", userSeq, m.Id))).Height(30).Gap(2).AlignItems(ui.Center).
+			Label(msgs.ChatVersionStatus(active+1, total)).Children(func() {
+			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-prev-%d", m.Id)), icons.ChevronLeft, msgs.ChatVersionPrev(), sessionRunning || active <= 0, -1)
+			ui.Text(c, fmt.Sprintf("%d / %d", active+1, total)).FontSize(12).TextColor(p.InkMuted).
+				FontFeatures("tnum").Padding(0, 4).SingleLine().Unselectable()
+			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-next-%d", m.Id)), icons.Chevron, msgs.ChatVersionNext(), sessionRunning || active >= total-1, +1)
+		})
+	}
+	a.copyMiniButtonWithTipFor(c, view, cp, m, metaTip, p)
+	hasTailStopRow := m.Stopped || m.Failed != "" ||
+		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
+	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" {
+		kit.IconButton(c, p, kit.IconButtonSpec{
+			Key: paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)), Icon: icons.RotateCcw,
+			Label: msgs.RetryConfirmButton(), Tooltip: msgs.ChatRegenerateTooltip(),
+			Size: 30, IconSize: 15, Radius: p.RBtn, OnClick: func() { a.host.RetryLastTurnFor(sid) },
+		})
+	}
+	feedbackBtn := func(suffix string, active bool, offIcon, onIcon *ui.SVG, label string, val int) {
+		ic := offIcon
+		if active {
+			ic = onIcon
+		}
+		btn := kit.IconButton(c, p, kit.IconButtonSpec{
+			Key: paneScopedKey(cp, fmt.Sprintf("reply-%s-%d", suffix, m.Id)), Icon: ic,
+			Label: label, Tooltip: label, Size: 30, IconSize: 15, Radius: p.RBtn, Emphasis: active,
+			OnClick: func() {
+				if m.Feedback == val {
+					m.Feedback = 0
+				} else {
+					m.Feedback = val
+				}
+			},
+		})
+		if !reduced {
+			prev := ui.Local(btn, "fb-prev", func() bool { return active })
+			if active && !*prev {
+				btn.Scale(1.22, 1.22)
+				c.AnimationFrame()
+			}
+			*prev = active
+		}
+	}
+	feedbackBtn("up", m.Feedback > 0, icons.ThumbsUp, icons.ThumbsUpFilled, msgs.ChatGoodResponse(), 1)
+	feedbackBtn("down", m.Feedback < 0, icons.ThumbsDown, icons.ThumbsDownFilled, msgs.ChatBadResponse(), -1)
 }

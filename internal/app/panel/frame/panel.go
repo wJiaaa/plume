@@ -35,7 +35,6 @@ type panelCatalogEntry struct {
 	title        string
 	description  string
 	icon         *ui.SVG
-	shortcutKeys []string
 	shortcutHint string
 	tailKey      ui.Key
 	multiple     bool
@@ -49,27 +48,17 @@ func (e panelCatalogEntry) isAvailable(ctx stateplugins.PanelAvailabilityContext
 // listedPanelCatalog 返回开始页与「+」菜单中列出的面板定义，顺序与文案对齐旧 Plume。
 func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	mac := runtime.GOOS == "darwin"
-	gitKeys := []string{"Ctrl", "Shift", "R"}
 	gitHint := "Ctrl+Shift+R"
-	filesKeys := []string{"Ctrl", "P"}
 	filesHint := "Ctrl+P"
-	termKeys := []string{"Ctrl", "`"}
 	termHint := "Ctrl+`"
-	tasksKeys := []string{"Ctrl", "J"}
 	tasksHint := "Ctrl+J"
-	traceKeys := []string{"Ctrl", "L"}
 	traceHint := "Ctrl+L"
 	if mac {
-		gitKeys = []string{"⌘", "⇧", "R"}
-		gitHint = "⌘ ⇧ R"
-		filesKeys = []string{"⌘", "P"}
-		filesHint = "⌘ P"
-		termKeys = []string{"⌃", "`"}
-		termHint = "⌃ `"
-		tasksKeys = []string{"⌘", "J"}
-		tasksHint = "⌘ J"
-		traceKeys = []string{"⌘", "L"}
-		traceHint = "⌘ L"
+		gitHint = "⌘⇧R"
+		filesHint = "⌘P"
+		termHint = "⌃`"
+		tasksHint = "⌘J"
+		traceHint = "⌘L"
 	}
 	return []panelCatalogEntry{
 		{
@@ -77,7 +66,6 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			title:        "Git",
 			description:  m.PanelGitDesc(),
 			icon:         icons.GitBranch,
-			shortcutKeys: gitKeys,
 			shortcutHint: gitHint,
 			tailKey:      ui.KeyR,
 			multiple:     false,
@@ -88,7 +76,6 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			title:        m.MenuProjectFiles(),
 			description:  m.PanelFilesDesc(),
 			icon:         icons.Folder,
-			shortcutKeys: filesKeys,
 			shortcutHint: filesHint,
 			tailKey:      ui.KeyP,
 			multiple:     false,
@@ -101,7 +88,6 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			title:        m.PanelTerminalTitle(),
 			description:  m.PanelTerminalDesc(),
 			icon:         icons.SquareTerminal,
-			shortcutKeys: termKeys,
 			shortcutHint: termHint,
 			tailKey:      ui.KeyBackquote,
 			multiple:     true,
@@ -111,7 +97,6 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			title:        m.PanelTasksTitle(),
 			description:  m.PanelTasksDesc(),
 			icon:         icons.ListTodo,
-			shortcutKeys: tasksKeys,
 			shortcutHint: tasksHint,
 			tailKey:      ui.KeyJ,
 			multiple:     false,
@@ -122,7 +107,6 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			title:        m.PanelTraceTitle(),
 			description:  m.PanelTraceDesc(),
 			icon:         icons.History,
-			shortcutKeys: traceKeys,
 			shortcutHint: traceHint,
 			tailKey:      ui.KeyL,
 			multiple:     false,
@@ -248,8 +232,11 @@ func (a *view) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth
 		preferred := a.sessionPanelPreferredWidth(a.CurrentID, 0, splitActive)
 		return preferred, kit.PanelMinWidth, preferred
 	}
-	workspaceW := max(float32(0), windowWidth-kit.RailWidth-kit.CardInset)
-	available := max(float32(0), workspaceW-sidebarWidth)
+	leftInset := float32(0)
+	if sidebarWidth <= 0 {
+		leftInset = kit.CardInset
+	}
+	available := max(float32(0), windowWidth-sidebarWidth-leftInset-kit.CardInset)
 	if available <= 0 {
 		return 0, 0, 0
 	}
@@ -279,7 +266,11 @@ func (a *view) finishPanelDrag() {
 // 有会话时按当前会话独立改宽、双击回 40% 动态默认；空白页兼容沿用 Prefs.PanelWidth。
 func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, topInset float32) (width float32, active bool) {
 	m := locales.In(c.Locale())
-	avail := max(float32(0), winW-kit.RailWidth-kit.CardInset-sidebarW)
+	leftInset := float32(0)
+	if sidebarW <= 0 {
+		leftInset = kit.CardInset
+	}
+	avail := max(float32(0), winW-sidebarW-leftInset-kit.CardInset)
 	prefPtr := &a.Prefs.PanelWidth
 	defW := kit.PanelDefaultWidth
 	onCommit := a.SavePreferences

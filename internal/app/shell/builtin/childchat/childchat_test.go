@@ -133,7 +133,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	currentSID = "child-empty"
 	tester.Frame()
 	tester.Frame()
-	if tester.HasText(locales.In("zh-Hans").WelcomePromptUnderstandLabel()) {
+	if _, ok := tester.Find("Plume Logo"); ok {
 		t.Fatalf("空白子会话不应渲染主舞台欢迎大卡，画面=%q", tester.Texts())
 	}
 	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); !ok {

@@ -1,9 +1,10 @@
-// panel_view.go 渲染右侧面板外框、窗格路由、开始页入口卡片与面板内二级工具栏按钮。
+// panel_view.go 渲染右侧面板外框、窗格路由、极简开始页入口列表与面板内二级工具栏按钮。
 package frame
 
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,7 +12,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 
 	"plume/internal/app/panel/git"
@@ -297,8 +297,8 @@ func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 	}
 }
 
-// buildPanelStartPane 画对齐旧 Plume PanelStart 的开始页：
-// 居中展示所有可用面板卡片，含主题浅底图标块、标题与说明、右侧键帽式快捷键；点击一项即在当前标签启动该面板。
+// buildPanelStartPane 渲染极简无底框单行开始页列表：贴顶排开全部可用面板入口，
+// 左侧纯中性线形图标与标题平齐，右侧极淡纯文字快捷键提示，详细说明收纳进悬停 Tooltip。
 func (a *view) buildPanelStartPane(c *ui.Context, tab *state.PanelTab, p theme.Palette) {
 	a.buildPanelStartPaneScoped(c, tab, a.currentPanelSessionID(), "", p, nil)
 }
@@ -314,81 +314,67 @@ func (a *view) buildPanelStartPaneScoped(c *ui.Context, tab *state.PanelTab, sid
 	if tab != nil {
 		startScroll = &tab.StartScroll
 	}
-	var viewportH float32
+	reduced := p.Reduced || a.ReduceMotion(c)
+	colorAnim := ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+
 	layout.NativeScroll(c, p, key, startScroll, layout.NativeScrollOptions{
-		Reduced:         a.ReduceMotion(c),
-		TopInset:        6,
-		BottomInset:     6,
-		OnScrollElement: func(sc ui.Element) { viewportH = sc.Bounds().H },
+		Reduced:     reduced,
+		TopInset:    6,
+		BottomInset: 6,
 	}, func() {
-		if viewportH <= 0 {
-			_, winH := c.Size()
-			if winH > kit.MainToolbarHeight+kit.CardInset*2 {
-				viewportH = winH - kit.MainToolbarHeight - kit.CardInset*2
-			}
-		}
-		// 用 MinHeight(viewportH) + 上下 Spacer 复刻 CSS my-auto：放得下时上下居中，溢出时贴顶往下滚。
-		ui.Column(c).FillWidth().MinHeight(viewportH).AlignItems(ui.Center).Padding(32, 20).Children(func() {
-			ui.Spacer(c)
-			ui.Column(c.Key(keyPrefix + "panel-start-inner")).FillWidth().MaxWidth(400).AlignItems(ui.Center).Gap(14).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Icon(c, icons.Compass).Size(14, 14).TextColor(p.InkFaint)
-					ui.Text(c, m.PanelToggleOpen()).FontSize(13).TextColor(p.InkFaint).SingleLine()
-				})
-				ui.Column(c.Key(keyPrefix+"panel-start-card")).FillWidth().Radius(p.RCard).Border(1, p.Line).Background(p.Card).Clip().Children(func() {
-					for i, item := range entries {
-						entry := item
-						row := ui.ButtonBase(c.Key(keyPrefix+"panel-start-item-"+string(entry.kind))).FillWidth().
-							Padding(8, 12).Cursor(ui.CursorPointer).Label(entry.title)
-						if entry.description != "" {
-							row.Tooltip(entry.title + "\n" + entry.description)
-						} else {
-							row.Tooltip(entry.title)
-						}
-						if i > 0 {
-							row.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
-						}
-						bg := ui.Transparent
-						if row.Pressed() {
-							bg = p.Elevated
-						} else if row.Hovered() {
-							bg = p.CardHover
-						}
-						p.Hover(row.Background(bg))
-						row.Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-								ui.Box(c).Size(28, 28).Shrink(0).Radius(p.RBtn).Background(p.AccentDim).Center().Children(func() {
-									ui.Icon(c, entry.icon).Size(16, 16).TextColor(p.Accent)
-								})
-								ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-									ui.Text(c, entry.title).FontSize(14).TextColor(p.Ink).SingleLine()
-									if entry.description != "" {
-										ui.Text(c, entry.description).FontSize(12).TextColor(p.InkMuted).SingleLine()
-									}
-								})
-								if len(entry.shortcutKeys) > 0 {
-									ui.Row(c).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
-										for _, k := range entry.shortcutKeys {
-											ui.Box(c).MinWidth(20).Height(20).Padding(0, 4).Radius(p.RSM).
-												BorderWidth(1, 1, 2, 1).BorderColor(p.Line).Center().Children(func() {
-												ui.Text(c, k).FontSize(12).TextColor(p.InkMuted).SingleLine()
-											})
-										}
-									})
-								}
-							})
-						})
-						row.OnClick(func() {
-							if onLaunch != nil {
-								onLaunch(entry.kind)
-								return
-							}
-							a.launchPanelKind(c, entry.kind)
-						})
+		ui.Column(c).FillWidth().AlignItems(ui.Start).Children(func() {
+			ui.Column(c.Key(keyPrefix+"panel-start-inner")).FillWidth().MaxWidth(420).
+				Padding(theme.Space12, theme.Space12, theme.Space16, theme.Space12).Gap(theme.Space2).Children(func() {
+				for _, item := range entries {
+					entry := item
+					rowKey := keyPrefix + "panel-start-item-" + string(entry.kind)
+					row := ui.ButtonBase(c.Key(rowKey)).FillWidth().Height(theme.HeightLG).
+						Padding(0, theme.Space10).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(entry.title)
+					if entry.description != "" {
+						theme.AttachTooltip(c, row, entry.description, theme.TooltipLeft)
 					}
-				})
+					hovered := row.Hovered()
+					pressed := row.Pressed()
+					bg := ui.Transparent
+					if pressed {
+						bg = p.Elevated
+					} else if hovered {
+						bg = p.CardHover
+					}
+					p.Hover(row.Background(bg))
+					theme.ApplyPressMotion(row, pressed, reduced)
+
+					targetIconFg := p.Icon
+					targetHintFg := p.InkFaint
+					if hovered || pressed {
+						targetIconFg = p.Ink
+						targetHintFg = p.InkMuted
+					}
+					iconFg := p.AnimateColor(row, "icon-fg", targetIconFg, colorAnim)
+					hintFg := p.AnimateColor(row, "hint-fg", targetHintFg, colorAnim)
+
+					row.Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
+							ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
+								kit.AnimatedIcon(c, keyPrefix+"panel-start-ic-"+string(entry.kind), entry.icon, 15, iconFg, hovered, reduced)
+							})
+							ui.Text(c, entry.title).FontSize(theme.FontBody).FontWeight(theme.WeightRegular).
+								TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+							if entry.shortcutHint != "" {
+								ui.Text(c, entry.shortcutHint).FontSize(theme.FontLabel).FontFeatures("tnum").
+									TextColor(hintFg).SingleLine().Shrink(0)
+							}
+						})
+					})
+					row.OnClick(func() {
+						if onLaunch != nil {
+							onLaunch(entry.kind)
+							return
+						}
+						a.launchPanelKind(c, entry.kind)
+					})
+				}
 			})
-			ui.Spacer(c)
 		})
 	})
 }

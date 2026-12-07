@@ -18,6 +18,7 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -90,13 +91,12 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
 
-	// 1. 780px 正常宽度下完整渲染全部底部工具栏控件与工作区条，不再出现旧版「0 字」。
+	// 1. 780px 正常宽度下完整渲染极简底部工具栏控件，不再出现旧版「0 字」和已移除的「计划」按钮。
 	if swTester.HasText(m.WindowCharCount(0)) {
 		t.Fatalf("独立窗切换为完整工具栏后不应再渲染旧版字数统计 %q，texts=%v", m.WindowCharCount(0), swTester.Texts())
 	}
 	for _, wantLabel := range []string{
 		m.AppAttachDialogTitle(),
-		m.PlanChipLabel(),
 		m.ChatContextUsageLabel(),
 		"Model Alpha",
 		m.CommonSend(),
@@ -104,6 +104,9 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 		if _, ok := swTester.Find(wantLabel); !ok && !swTester.HasText(wantLabel) {
 			t.Fatalf("独立会话窗应渲染完整工具栏控件 %q，实际文本=%v", wantLabel, swTester.Texts())
 		}
+	}
+	if _, ok := swTester.Find(m.PlanChipLabel()); ok {
+		t.Fatalf("极简输入框底栏已移除「计划」按钮，独立会话窗不应再渲染 %q", m.PlanChipLabel())
 	}
 	if _, ok := swTester.Find(m.SkinStudioTitle()); ok {
 		t.Fatalf("换肤工坊入口已迁至左侧活动栏，输入框工具栏不应再渲染 %q", m.SkinStudioTitle())
@@ -206,10 +209,8 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 	h.app.CloseTransientPopovers()
 	h.app.ClearAnchorPane()
 
-	// 3. 独立窗切换 Plan 模式仅作用于 sB，不开启 sA。
-	if err := swTester.Click(m.PlanChipLabel()); err != nil {
-		t.Fatalf("独立窗点击 Plan 开关失败：%v", err)
-	}
+	// 3. 独立窗通过命令切换 Plan 模式仅作用于 sB，不开启 sA。
+	turnhost.TogglePlanModeFor(&h.app.App, nil, sB.ID)
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	if !h.app.AgentRuntime.Workflow.PlanModeBySess[sB.ID] || h.app.AgentRuntime.Workflow.PlanModeBySess[sA.ID] {
 		t.Fatalf("独立窗 Plan 模式应按会话隔离：sB=%v sA=%v",

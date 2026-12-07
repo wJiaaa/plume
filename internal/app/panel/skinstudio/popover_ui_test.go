@@ -43,7 +43,7 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 		c.Root().Background(p.WindowBg)
 		m := locales.In(c.Locale())
 		ui.Row(c.Key("test-root")).Fill().AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c.Key("test-rail")).Width(kit.RailWidth).Shrink(0).FillHeight().
+			ui.Column(c.Key("test-rail")).Width(48).Shrink(0).FillHeight().
 				AlignItems(ui.Center).Justify(ui.End).Padding(0, 0, 48, 0).Children(func() {
 				btn := kit.IconButton(c, p, kit.IconButtonSpec{
 					Key:       "rail-skin-studio",

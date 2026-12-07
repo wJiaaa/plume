@@ -42,7 +42,7 @@ func resolveWebSearchRouting(view websearch.SettingsView, en bool) webSearchRout
 	}
 	switch len(r.configuredKeys) {
 	case 0:
-		r.effectiveID = websearch.ProviderDDGInstant
+		r.effectiveID = websearch.ProviderBrowser
 	case 1:
 		r.effectiveID = string(r.configuredKeys[0])
 	default:

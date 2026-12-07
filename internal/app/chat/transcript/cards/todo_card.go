@@ -12,7 +12,6 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -229,10 +228,9 @@ func buildTodoCardBody(a *state.App, h *Host, c *ui.Context, view *state.Session
 		toggleLabel += " · " + m.TodoPendingCount(pendingCount)
 	}
 
-	surface := p.Card
+	surface := p.Float
 	borderCol := p.LineSoft
 	if floating {
-		surface = p.Float
 		borderCol = p.LineFloat
 	}
 	card := ui.Column(c.Key("todo-card-"+sid)).FillWidth().Radius(p.RCard).
@@ -252,7 +250,7 @@ func buildTodoCardBody(a *state.App, h *Host, c *ui.Context, view *state.Session
 
 		var hoveredActive string
 		anim.PlumeCollapse(c, "todo-body-"+sid, open, reduced, func() {
-			ui.Box(c).FillWidth().BorderWidth(1, 0, 0, 0).BorderColor(borderCol).Children(func() {
+			ui.Box(c).FillWidth().Children(func() {
 				layout.NativeScroll(c, p, "todo-list-scroll-"+sid, scrollSt, layout.NativeScrollOptions{
 					MaxHeight:   listMaxH,
 					GuardNested: true,
@@ -260,7 +258,7 @@ func buildTodoCardBody(a *state.App, h *Host, c *ui.Context, view *state.Session
 					TopInset:    2,
 					BottomInset: 2,
 				}, func() {
-					ui.Column(c).FillWidth().Padding(6).Children(func() {
+					ui.Column(c).FillWidth().Padding(2, 12, 10, 12).Gap(2).Children(func() {
 						for idx, item := range todos {
 							it := item
 							isActive := it.Status == workflow.TodoInProgress
@@ -269,7 +267,7 @@ func buildTodoCardBody(a *state.App, h *Host, c *ui.Context, view *state.Session
 								itemKey = fmt.Sprintf("#%d", idx)
 							}
 							row := ui.Row(c.Key(fmt.Sprintf("todo-row-%s-%d", sid, idx))).FillWidth().
-								Padding(5, 6).Gap(8).Radius(p.RSM).AlignItems(ui.Center)
+								Padding(5, 4).Gap(10).Radius(p.RSM).AlignItems(ui.Center)
 							rowHovered := row.Hovered()
 							showAction := false
 							if rowHovered && isActive && hasAction {
@@ -285,27 +283,25 @@ func buildTodoCardBody(a *state.App, h *Host, c *ui.Context, view *state.Session
 							}
 							row.Children(func() {
 								buildTodoLeadingMark(a, h, c, sid, view.Id, idx, it, st, act, hasAction, showAction, unfinished, reduced, p, m)
-								txtCol := p.Ink
-								var strike bool
-								var strikeCol ui.Color
+								txtCol := p.Ink.Alpha(0.88)
+								weight := theme.WeightRegular
 								if it.Status == workflow.TodoCompleted {
 									txtCol = p.InkFaint
-									strike = true
-									strikeCol = p.InkFaint.Alpha(0.45)
-								} else if it.Status == workflow.TodoPending {
-									txtCol = p.InkMuted
+								} else if isActive {
+									txtCol = p.Ink
+									weight = theme.WeightMedium
 								}
 								anim.PlumeScrollTextStyled(
 									c,
 									fmt.Sprintf("todo-txt-%s-%d", sid, idx),
 									it.Content,
-									theme.FontControl,
-									theme.WeightRegular,
+									theme.FontBody,
+									weight,
 									txtCol,
 									rowHovered,
 									reduced,
-									strike,
-									strikeCol,
+									false,
+									ui.Color{},
 								)
 							})
 						}
@@ -351,18 +347,17 @@ func buildTodoCardHead(
 		p.Hover(toggle.Background(toggleBg))
 		toggle.OnClick(func() { a.AgentRuntime.Workflow.TodoOpen[sid] = !open })
 
-		ui.Row(c).Absolute().Fill().ZIndex(1).Padding(0, 12).Gap(8).AlignItems(ui.Center).PassThrough().Children(func() {
-			ui.Icon(c, icons.ListTodo).Size(13, 13).TextColor(p.InkFaint).Shrink(0).IgnoreInput(true)
+		ui.Row(c).Absolute().Fill().ZIndex(1).Padding(0, 14).Gap(8).AlignItems(ui.Center).PassThrough().Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
-				anim.PlumeScrollText(c, "todo-hd-txt-"+sid, headline, theme.FontBody, theme.WeightRegular, p.Ink, headHovered, reduced)
+				anim.PlumeScrollText(c, "todo-hd-txt-"+sid, headline, theme.FontCaption, theme.WeightMedium, p.InkMuted, headHovered, reduced)
 			})
-			ui.Text(c, countLabel).FontSize(theme.FontCaption).TextColor(p.InkFaint).
+			ui.Text(c, countLabel).FontSize(theme.FontLabel).TextColor(p.InkFaint).
 				FontFeatures("tnum").SingleLine().Shrink(0).IgnoreInput(true)
 			if hasAction {
 				buildTodoHeadActionButton(a, h, c, "todo-hd-act-"+sid, sessionID, act, st, unfinished, p)
 			}
 			ui.Box(c).Shrink(0).IgnoreInput(true).Children(func() {
-				anim.RotatingDropdownChevron(c, open, 12.5, p.InkFaint, reduced)
+				anim.RotatingDropdownChevron(c, open, 12.5, p.IconMuted, reduced)
 			})
 		})
 	})

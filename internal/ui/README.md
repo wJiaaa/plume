@@ -11,10 +11,10 @@
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
 | **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、Oklab 插值与安全过渡门面 | `Palette`、`Compute`、`Mix`、`QuantizedDarkMix`、`CanonicalHex`、`Hover`、`Motion`、`CacheLayer`、`AnimateColor`、`AnimateToOrJump`、`AnimatePoseOrInstant` |
-| **L2-0 Tokens** | `tokens/icons/` | 统一 24×24 线形 SVG 图标库（100+ 语义图标） | `ArrowLeft`、`Search`、`Settings`、`Store`、`Blocks`、`MessageCircle`、`SkipForward`、`ShieldCheck` 等 |
+| **L2-0 Tokens** | `tokens/icons/` | 统一 24×24 Lucide 线形 SVG 图标库（202 枚，stroke-width 1.85）与官方彩色品牌图标 | `ArrowLeft`、`Search`、`Settings`、`Store`、`Blocks`、`MessageCircle`、`ThumbsUp`、`BrandBadge` 等 |
 | **L2-0 Tokens** | `tokens/codetheme/` | 19 款浅/深代码高亮主题与 WCAG AA 行内代码对比度引擎 | `LightThemes`、`DarkThemes`、`SyntaxColors`、`ReadableInk`、`ResolveInlineColors` |
 | **L2-1 Atoms** | `atoms/layout/` | 全站原生滚动物理引擎、独立统一 Overlay 滚动块、内嵌滚动保护、分栏调宽器、分栏开关与边缘渐隐遮罩 | `NativeScroll`、`AttachNativeListPhysics`、`ProtectInnerScroll`、`EdgeResizer`、`SplitPaneToggle`、`ScrollbarStyle`、`VerticalScrollThumb`、`EdgeFadeGradient` |
-| **L2-1 Atoms** | `atoms/action/` | 扁平动作按钮、纯图标按钮、复制反馈按钮、单选芯片 | `Button`（8 语义 × 5 尺寸）、`IconButton`、`CopyButton`、`Chip` |
+| **L2-1 Atoms** | `atoms/action/` | 扁平动作按钮、纯图标按钮、复制反馈按钮、单选芯片与全站 **Lucide Animated** 原生部件级分段微动效引擎（70 枚专属分段图层 + 全站默认启用） | `Button`（8 语义 × 5 尺寸）、`IconButton`、`CopyButton`、`AnimatedIcon`、`Chip` |
 | **L2-1 Atoms** | `atoms/feedback/` | 空状态占位、状态圆点、内联语义横幅、标准化 Toast 卡片 | `EmptyState`、`StatusDot`、`Banner`、`ToastCard` |
 | **L2-1 Atoms** | `atoms/display/` | 实面卡片、克制徽标、角色头像、分隔行、分段进度条、内联芯片、代码改动 +N/−M 统计、平滑折叠与行露出 | `Card`、`Badge`、`AgentAvatar`、`AssignAvatars`、`DiffStat`、`DividerRow`、`SegmentedBar`、`Collapse`、`RevealRows` |
 | **L2-2 Molecules** | `molecules/form/` | 字段容器、单行输入框、搜索框、开关、液态分段器、滑杆、下拉选择框、日期区间选择器 | `Field`、`TextField`、`SearchBox`、`Switch`、`Segmented`、`Slider`、`Select`、`DateRangePicker` |

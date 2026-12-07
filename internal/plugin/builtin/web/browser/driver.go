@@ -107,18 +107,18 @@ type PageSnapshot struct {
 	WallSignals      WallSignals          `json:"-"`
 }
 
-// ActRequest 描述 browser_act 的单次交互参数。
+// ActRequest 描述 browser_act 的单次交互参数（JSON 字段名与 preload.js 桥接契约严格一致）。
 type ActRequest struct {
-	Action   string
-	Selector string
-	Text     string
-	X        int
-	Y        int
-	DX       int
-	DY       int
-	Key      string
-	Script   string
-	WaitMs   int
+	Action   string `json:"action"`
+	Selector string `json:"selector,omitempty"`
+	Text     string `json:"text,omitempty"`
+	X        int    `json:"x,omitempty"`
+	Y        int    `json:"y,omitempty"`
+	DX       int    `json:"dx,omitempty"`
+	DY       int    `json:"dy,omitempty"`
+	Key      string `json:"key,omitempty"`
+	Script   string `json:"script,omitempty"`
+	WaitMs   int    `json:"waitMs,omitempty"`
 }
 
 // ActOutcome 描述一次交互动作的执行回执。

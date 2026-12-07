@@ -66,11 +66,11 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 		t.Fatalf("双分屏剩余舞台宽不足 641px：%v", avail1240-wSplit)
 	}
 
-	// 3. 更窄窗口（1160px, available=856 < 642+260）无法同时容纳双屏与 260px 面板，优雅退回常规单屏最小内容宽公式。
-	avail1160 := float32(1160) - kit.RailWidth - kit.CardInset - 248
-	wNarrow, minNarrow, maxNarrow := PanelWidthFor(a, 1160, 248)
-	if minNarrow != kit.PanelMinWidth || maxNarrow != avail1160-kit.ContentMinWidth || wNarrow != maxNarrow {
-		t.Fatalf("过窄窗口回落常规公式不符：got=(%v, %v, %v) wantMax=%v", wNarrow, minNarrow, maxNarrow, avail1160-kit.ContentMinWidth)
+	// 3. 更窄窗口（1112px, available=856 < 642+260）无法同时容纳双屏与 260px 面板，优雅退回常规单屏最小内容宽公式。
+	avail1112 := float32(1112) - kit.CardInset - 248
+	wNarrow, minNarrow, maxNarrow := PanelWidthFor(a, 1112, 248)
+	if minNarrow != kit.PanelMinWidth || maxNarrow != avail1112-kit.ContentMinWidth || wNarrow != maxNarrow {
+		t.Fatalf("过窄窗口回落常规公式不符：got=(%v, %v, %v) wantMax=%v", wNarrow, minNarrow, maxNarrow, avail1112-kit.ContentMinWidth)
 	}
 }
 

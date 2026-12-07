@@ -213,9 +213,9 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 							} else if it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Delivery != nil {
 								a.buildDeliveryMessageFor(c, view, cp, it.Msg, bubbleColMaxW, p)
 							} else if it.ReplyDoc != nil {
-								a.buildReplyChunkSegmentFor(c, view, cp, mdOpts, it.Msg, it.ReplyDoc, it.ReplyChunkIdx, it.ShowActions, hoveredTurn == it.Turn, it.TurnStats, running, p)
+								a.buildReplyChunkSegmentFor(c, view, cp, mdOpts, it.Msg, it.ReplyDoc, it.ReplyChunkIdx, it.UserSeq, it.IsLastRound, it.ShowActions, hoveredTurn == it.Turn, it.TurnStats, running, p)
 							} else {
-								revealed := a.buildReplySegmentFor(c, view, cp, mdOpts, it.Msg, it.ShowActions, it.TurnStats, running, p)
+								revealed := a.buildReplySegmentFor(c, view, cp, mdOpts, it.Msg, it.UserSeq, it.IsLastRound, it.ShowActions, it.TurnStats, running, p)
 								if it.IsTurnTail {
 									lastReplyRevealed = revealed
 								}
@@ -224,7 +224,7 @@ func (a *view) buildTranscriptFor(c *ui.Context, view *state.SessionView, cp *pa
 							footer := ui.Column(paneKey(cp, c, fmt.Sprintf("footer-wrap-%d", it.Msg.Id))).FillWidth()
 							turnHovered := hoveredTurn == it.Turn
 							footer.Children(func() {
-								a.buildReplyActionsFor(c, view, cp, it.Msg, footer, turnHovered, it.TurnStats, running, p)
+								a.buildReplyActionsFor(c, view, cp, it.Msg, footer, it.UserSeq, it.IsLastRound, turnHovered, it.TurnStats, running, p)
 							})
 						case state.ItemDelivery:
 							cards.BuildDeliveryCard(a.App, a.host.Cards, c, view, it.Key, it.TurnMessages, p)

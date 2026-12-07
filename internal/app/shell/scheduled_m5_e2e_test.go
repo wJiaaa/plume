@@ -4,7 +4,6 @@
 package shell
 
 import (
-	"image/color"
 	"sync"
 	"testing"
 	"time"
@@ -15,38 +14,11 @@ import (
 	shellbuiltin "plume/internal/app/shell/builtin"
 	scheduledplugin "plume/internal/app/shell/builtin/scheduled"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	scheduleddomain "plume/internal/plugin/builtin/scheduled"
 )
-
-func railRectHasDangerDot(img interface{ RGBAAt(x, y int) color.RGBA }, rect ui.Rect, want ui.Color) bool {
-	x0, y0 := int(rect.X), int(rect.Y)
-	x1, y1 := int(rect.X+rect.W), int(rect.Y+rect.H)
-	for y := y0; y < y1; y++ {
-		for x := x0; x < x1; x++ {
-			got := img.RGBAAt(x, y)
-			dr := int(got.R) - int(want.R)
-			dg := int(got.G) - int(want.G)
-			db := int(got.B) - int(want.B)
-			if dr < 0 {
-				dr = -dr
-			}
-			if dg < 0 {
-				dg = -dg
-			}
-			if db < 0 {
-				db = -db
-			}
-			if dr <= 24 && dg <= 24 && db <= 24 {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 func lookupScheduledPlugin(t *testing.T, a *state.App) *scheduledplugin.Plugin {
 	t.Helper()
@@ -129,18 +101,15 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 		turnMu.Unlock()
 	}
 
-	// 2. 点击左侧活动栏「定时任务」图标进入独立主舞台页面。
-	railBtn, ok := h.tester.Find("定时任务")
-	if !ok {
-		t.Fatalf("左侧活动栏未渲染「定时任务」入口，texts=%q", h.tester.Texts())
+	// 2. 通过顶栏「搜索」打开 Cmd+K 过滤并点击「定时任务」进入独立主舞台页面。
+	if err := h.tester.Click("搜索"); err != nil {
+		t.Fatalf("点击顶栏「搜索」失败: %v", err)
 	}
-	lightPal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	if railRectHasDangerDot(h.tester.Image(), railBtn, lightPal.Danger) {
-		t.Fatal("无未看失败时活动栏「定时任务」按钮不应亮红点")
-	}
-
+	h.settle()
+	h.tester.Type("定时任务")
+	h.settle()
 	if err := h.tester.Click("定时任务"); err != nil {
-		t.Fatalf("点击活动栏「定时任务」失败: %v", err)
+		t.Fatalf("点击命令面板「定时任务」失败: %v", err)
 	}
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != scheduleddomain.RailPageID {
@@ -261,10 +230,6 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	if plg.UnseenFailureCount() != 1 {
 		t.Fatalf("失败后未查看失败数应为 1，实际=%d", plg.UnseenFailureCount())
 	}
-	railBtnAfter, ok := h.tester.Find("定时任务")
-	if !ok || !railRectHasDangerDot(h.tester.Image(), railBtnAfter, lightPal.Danger) {
-		t.Fatal("存在未看失败时活动栏「定时任务」图标应亮红色徽标点")
-	}
 	for _, want := range []string{"定时任务「构建健康巡检」失败：upstream gateway timeout", "查看"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("主输入框上方 ScheduledAlert 缺少 %q，texts=%q", want, h.tester.Texts())
@@ -345,7 +310,13 @@ func TestScheduledM5HotDisableAutoExitAndDualThemes(t *testing.T) {
 	if plg.Scheduler() == nil || !plg.Scheduler().IsRunning() {
 		t.Fatal("重新热启用后调度器应重启运行")
 	}
-	if _, found := h.tester.Find("定时任务"); !found {
-		t.Fatal("重新热启用后活动栏「定时任务」入口应恢复")
+	if err := h.tester.Click("搜索"); err != nil {
+		t.Fatalf("打开命令面板失败: %v", err)
+	}
+	h.settle()
+	h.tester.Type("定时任务")
+	h.settle()
+	if !h.tester.HasText("定时任务") {
+		t.Fatal("重新热启用后命令面板中的「定时任务」入口应恢复")
 	}
 }

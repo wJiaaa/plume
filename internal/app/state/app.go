@@ -324,7 +324,7 @@ func (a *App) CloseTransientPopovers() {
 	a.DismissSidebarHoverCard()
 	a.CloseSessionMenu()
 	a.Workspace.ProjectMenu = nil
-	a.SessionList.ProjectSortMenuOpen = false
+	a.SessionList.ProjectSortMenuOpen, a.SessionList.Shortcuts.PickerOpen, a.SessionList.Shortcuts.ContextMenu = false, false, nil
 	a.Workspace.ProjectPickerOpen = false
 	a.Workspace.BranchMenuOpen = false
 	a.Overlays.PermMenuOpen = false

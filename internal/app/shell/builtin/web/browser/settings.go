@@ -360,5 +360,5 @@ func searchEngineLabel(id string) string {
 	if strings.EqualFold(id, "custom") {
 		return "Custom URL"
 	}
-	return "Google"
+	return "Bing"
 }

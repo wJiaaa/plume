@@ -90,11 +90,12 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话完成", func() bool { return !h.app.CurrentView().Loading })
 
-	// 场景 1：打开侧栏 + 右侧面板，窗口 1020px（对话列约 420px，卡片宽约 364px，与截图场景一致）。
+	// 场景 1：打开侧栏 + 右侧面板，窗口 980px（并排下对话列压至最小宽 ~424px），触发 Level 1 退让：
+	// 权限签收起文字仅留 28×28 图标按钮、模型名保有可读宽度、发送按钮绝不溢出卡片右边界。
 	h.app.SidebarOpen = true
 	h.app.Panels.PanelOpen = true
 	h.app.Prefs.PanelWidth = 300
-	h.tester.SetSize(1020, 760)
+	h.tester.SetSize(980, 760)
 	h.settle()
 
 	inputRect, ok := h.tester.Find("消息")
@@ -113,9 +114,6 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 			sendRect, sendRight, inputRect, cardRight)
 	}
 
-	// 窄栏（约 364px 卡片）下应触发退让：
-	// 1) 权限签收起文字仅留 28×28 图标按钮（保留完整无障碍名）；
-	// 2) 换肤工坊与上下文圆环收起，模型按钮仍保有可读宽度。
 	permRect, ok := h.tester.Find("权限模式：完全访问")
 	if !ok {
 		t.Fatalf("权限签收起文字后仍应保留图标按钮与无障碍名，画面上是 %q", h.tester.Texts())
@@ -123,20 +121,18 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	if permRect.W > 30 {
 		t.Fatalf("窄栏下权限签应切换为 28×28 纯图标，实际 rect=%+v", permRect)
 	}
-	if _, ok := h.tester.Find("上下文用量"); ok {
-		t.Fatalf("极窄触发 Level 2 退让时应收起上下文圆环")
-	}
 	if studioRect, ok := h.tester.Find("换肤工坊"); ok && studioRect.X >= inputRect.X && studioRect.X+studioRect.W <= cardRight {
-		t.Fatalf("极窄触发 Level 2 退让时输入框内应收起换肤工坊按钮，实际 rect=%+v", studioRect)
+		t.Fatalf("窄栏下输入框内不应渲染换肤工坊按钮，实际 rect=%+v", studioRect)
 	}
 	modelRect, ok := h.tester.Find("deepseek-reasoner-long-v3")
 	if !ok || modelRect.W < chatcomposer.ComposerMinModelNameWidth {
 		t.Fatalf("退让后模型名应保有可读宽度 (>= %.0f)，实际 ok=%v rect=%+v", chatcomposer.ComposerMinModelNameWidth, ok, modelRect)
 	}
 
-	// 场景 2：窗口进一步缩到紧凑 480px（单列极窄），发送按钮仍绝不越界。
+	// 场景 2：极窄单列 350px 下触发 Level 2 退让：收起上下文圆环，权限保持纯图标，发送按钮绝不越界。
+	h.app.SidebarOpen = false
 	h.app.Panels.PanelOpen = false
-	h.tester.SetSize(480, 760)
+	h.tester.SetSize(350, 760)
 	h.settle()
 
 	inputRectNarrow, ok := h.tester.Find("消息")
@@ -148,8 +144,14 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 		t.Fatal("极窄窗口下未找到发送按钮")
 	}
 	if got, limit := sendRectNarrow.X+sendRectNarrow.W, inputRectNarrow.X+inputRectNarrow.W+1-8; got > limit {
-		t.Fatalf("480px 紧凑窗口下发送按钮溢出卡片右边界：sendRight=%.1f > limit=%.1f (send=%+v input=%+v)",
+		t.Fatalf("350px 极窄窗口下发送按钮溢出卡片右边界：sendRight=%.1f > limit=%.1f (send=%+v input=%+v)",
 			got, limit, sendRectNarrow, inputRectNarrow)
+	}
+	if _, ok := h.tester.Find("上下文用量"); ok {
+		t.Fatalf("350px 极窄触发 Level 2 退让时应收起上下文圆环")
+	}
+	if permNarrow, ok := h.tester.Find("权限模式：完全访问"); !ok || permNarrow.W > 30 {
+		t.Fatalf("350px 极窄下权限签应保持 28×28 纯图标，实际 ok=%v rect=%+v", ok, permNarrow)
 	}
 
 	// 场景 3：窗口拉宽到 1440px 并收起面板，退让级别自动恢复到全量展示。
@@ -163,9 +165,8 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	}
 	inputRectWide, _ := h.tester.Find("消息")
 	cardRightWide := inputRectWide.X + inputRectWide.W + 1
-	studioRectWide, ok := h.tester.Find("换肤工坊")
-	if !ok || studioRectWide.X >= inputRectWide.X {
-		t.Fatalf("换肤工坊按钮已迁至左侧活动栏，宽窗口下应留在左侧栏且不出现在输入框内，实际 ok=%v rect=%+v input=%+v", ok, studioRectWide, inputRectWide)
+	if studioRectWide, ok := h.tester.Find("换肤工坊"); ok && studioRectWide.X >= inputRectWide.X {
+		t.Fatalf("宽窗口下换肤工坊按钮不应出现在输入框内，实际 rect=%+v input=%+v", studioRectWide, inputRectWide)
 	}
 	if _, ok := h.tester.Find("上下文用量"); !ok {
 		t.Fatalf("拉宽窗口后上下文圆环应恢复显示")

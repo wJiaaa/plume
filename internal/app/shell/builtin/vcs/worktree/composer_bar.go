@@ -174,7 +174,7 @@ func (p *Plugin) buildCreateFailedChip(c *ui.Context, pal theme.Palette, m local
 	open := p.composer.failOpen && p.composer.failSessionID == sid && p.composer.failSlotKey == slotKey
 	anchorPtr := p.failAnchorFor(slotKey)
 
-	btn := ui.ButtonBase(c.Key("wt-fail-chip-"+slotKey)).Height(28).Padding(0, 8).Radius(pal.RBtn).
+	btn := ui.ButtonBase(c.Key("wt-fail-chip-"+slotKey)).Height(24).Padding(0, 7).Radius(pal.RBtn).
 		AlignItems(ui.Center).Shrink(0).Cursor(ui.CursorPointer).
 		Label(m.WtFailedTitle()).Tooltip(m.WtFailedTitle()).Expanded(open).Bind(anchorPtr)
 	bg := ui.Transparent
@@ -183,7 +183,7 @@ func (p *Plugin) buildCreateFailedChip(c *ui.Context, pal theme.Palette, m local
 	}
 	pal.Hover(btn.Background(bg))
 	btn.Children(func() {
-		ui.Icon(c, icons.CircleAlert).Size(16, 16).TextColor(pal.Warning).Shrink(0)
+		ui.Icon(c, icons.CircleAlert).Size(14, 14).TextColor(pal.Warning).Shrink(0)
 	})
 	btn.OnClick(func() {
 		if p.composer.failOpen && p.composer.failSessionID == sid && p.composer.failSlotKey == slotKey {
@@ -241,33 +241,35 @@ func (p *Plugin) buildCreateFailedPopover(c *ui.Context, pal theme.Palette, m lo
 
 func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.Messages, slotKey, sid string, snap sessionSnapshot, detached, conflicted bool) {
 	rec := snap.Record
-	uiSize := p.uiFontSize()
+	uiSize := max(float32(12), p.uiFontSize()-1)
 	open := p.composer.menuOpen && p.composer.menuSessionID == sid && p.composer.menuSlotKey == slotKey
 	anchorPtr := p.menuAnchorFor(slotKey)
 
-	btn := ui.ButtonBase(c.Key("wt-chip-"+slotKey)).Height(28).Padding(0, 8, 0, 12).Radius(pal.RBtn).
+	btn := ui.ButtonBase(c.Key("wt-chip-"+slotKey)).Height(24).Padding(0, 8, 0, 8).Radius(pal.RBtn).
 		AlignItems(ui.Center).MinWidth(0).Shrink(1).Cursor(ui.CursorPointer).
 		Label(rec.Branch).Tooltip(m.WtChipTip(rec.Branch)).Expanded(open).Bind(anchorPtr)
 
 	bg := ui.Transparent
+	fg := pal.InkMuted
 	if open || btn.Hovered() {
 		bg = pal.CardHover
+		fg = pal.Ink
 	}
 	pal.Hover(btn.Background(bg))
 
-	nameCol := pal.Ink
+	nameCol := fg
 	if detached {
-		nameCol = pal.InkMuted
+		nameCol = pal.InkFaint
 	}
 	ahead := snap.Probe.UnmergedCount
 	behind := snap.Probe.BehindCount
 
 	btn.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(4).MinWidth(0).Children(func() {
-			ui.Icon(c, icons.GitFork).Size(16, 16).TextColor(pal.InkMuted).Shrink(0)
-			ui.Text(c, rec.Branch).FontSize(uiSize).FontWeight(400).TextColor(nameCol).MaxWidth(180).SingleLine().MinWidth(0)
+		ui.Row(c).AlignItems(ui.Center).Gap(5).MinWidth(0).Children(func() {
+			ui.Icon(c, icons.GitFork).Size(14, 14).TextColor(fg).Shrink(0)
+			ui.Text(c, rec.Branch).FontSize(uiSize).FontWeight(theme.WeightRegular).TextColor(nameCol).MaxWidth(180).SingleLine().MinWidth(0)
 			if ahead > 0 || behind > 0 || conflicted {
-				markSize := max(float32(11), uiSize-2)
+				markSize := max(float32(11), uiSize-1.5)
 				ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
 					if ahead > 0 {
 						ui.Text(c, fmt.Sprintf("↑%d", ahead)).FontSize(markSize).TextColor(pal.InkFaint).FontFeatures("tnum").SingleLine()
@@ -280,7 +282,7 @@ func (p *Plugin) buildWorktreeChip(c *ui.Context, pal theme.Palette, m locales.M
 					}
 				})
 			}
-			ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(pal.InkMuted).Shrink(0)
+			ui.Icon(c, icons.ChevronDown).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
 		})
 	})
 	btn.OnClick(func() {

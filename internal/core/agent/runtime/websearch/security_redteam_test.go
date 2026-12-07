@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"plume/internal/infra/netguard"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -415,5 +417,57 @@ func TestRedTeamDNSRebindingSafeDialAndNoProxyBypass(t *testing.T) {
 	}
 	if len(dialedAddrs) != 1 {
 		t.Fatalf("e2e DNS rebinding must not dial blocked IP, dialed=%v", dialedAddrs)
+	}
+}
+
+func TestSafeDialContextTUNFakeIPPolicy(t *testing.T) {
+	var dialed []string
+	fakeDial := func(_ context.Context, _ string, address string) (net.Conn, error) {
+		dialed = append(dialed, address)
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	fakeLookup := func(_ context.Context, _, host string) ([]net.IP, error) {
+		switch host {
+		case "arxiv.org":
+			return []net.IP{net.ParseIP("198.18.4.211")}, nil
+		case "mixed-tun.example":
+			return []net.IP{net.ParseIP("198.18.4.211"), net.ParseIP("127.0.0.1")}, nil
+		case "router.local":
+			return []net.IP{net.ParseIP("198.18.4.212")}, nil
+		default:
+			return nil, errors.New("unexpected host")
+		}
+	}
+
+	safeDial := newSafeDialContext(fakeLookup, fakeDial)
+
+	// 1. 无活跃 TUN 时：公网域名解析出 198.18.x.x 必须拒绝。
+	restoreOff := netguard.SetTUNFakeIPDetectorForTest(func() bool { return false })
+	if c, err := safeDial(context.Background(), "tcp", "arxiv.org:443"); err == nil {
+		_ = c.Close()
+		restoreOff()
+		t.Fatal("expected 198.18.4.211 to be refused without active TUN")
+	}
+	restoreOff()
+
+	// 2. 有活跃 TUN 时：公网域名放行 Fake-IP；字面 IP、内网后缀与混入回环的多记录仍严格拦截。
+	restoreOn := netguard.SetTUNFakeIPDetectorForTest(func() bool { return true })
+	defer restoreOn()
+
+	c, err := safeDial(context.Background(), "tcp", "arxiv.org:443")
+	if err != nil {
+		t.Fatalf("expected arxiv.org via TUN Fake-IP to succeed, got %v", err)
+	}
+	_ = c.Close()
+	if len(dialed) != 1 || dialed[0] != "198.18.4.211:443" {
+		t.Fatalf("expected dialed 198.18.4.211:443, got %v", dialed)
+	}
+	for _, bad := range []string{"198.18.4.211:443", "router.local:443", "mixed-tun.example:443"} {
+		if bc, berr := safeDial(context.Background(), "tcp", bad); berr == nil {
+			_ = bc.Close()
+			t.Fatalf("expected %q to stay blocked even with active TUN", bad)
+		}
 	}
 }

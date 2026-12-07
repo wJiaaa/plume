@@ -204,6 +204,7 @@ func RetryLastTurnFor(a *state.App, modelMenu *chatmodelmenu.Host, sessionID str
 	if lastUser == nil {
 		return
 	}
+	view.SaveTurnVersionBeforeRetry(lastUser.Seq)
 	truncateAndRun(view, lastUser.Seq, lastUser.Text, lastUser.Images, model, lastUser.FileRefs...)
 }
 

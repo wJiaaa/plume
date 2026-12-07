@@ -35,18 +35,20 @@ const (
 
 // ButtonSpec 描述文字或图标+文字动作按钮的外观、状态与点击回调。
 type ButtonSpec struct {
-	Key        string
-	Label      string
-	Tooltip    string
-	Icon       *ui.SVG
-	IconSize   float32
-	Tone       ButtonTone
-	Size       ButtonSize
-	FontWeight int
-	MaxWidth   float32
-	Keycaps    []string
-	Disabled   bool
-	OnClick    func()
+	Key          string
+	Label        string
+	Tooltip      string
+	Icon         *ui.SVG
+	TrailingIcon *ui.SVG
+	IconSize     float32
+	Tone         ButtonTone
+	Size         ButtonSize
+	FontWeight   int
+	MaxWidth     float32
+	Keycaps      []string
+	Pill         bool // 为真时采用全局 RPill 全胶囊圆角（对齐审批/对话框主次胶囊按钮规范）
+	Disabled     bool
+	OnClick      func()
 }
 
 // Button 渲染统一尺寸节奏、悬停/按下反馈与禁用态的扁平动作按钮。
@@ -79,6 +81,27 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 		weight = defaultWeight
 	}
 
+	if spec.Pill {
+		radius = p.RPill
+		switch spec.Size {
+		case SizeXS, SizeSM:
+			if padX < theme.Space10 {
+				padX = theme.Space10
+			}
+		case SizeMD:
+			if padX < theme.Space12 {
+				padX = theme.Space12
+			}
+		case SizeLG:
+			if padX < 14 {
+				padX = 14
+			}
+		default:
+			if padX < theme.Space16 {
+				padX = theme.Space16
+			}
+		}
+	}
 	btn := ui.ButtonBase(c.Key(spec.Key)).Height(h).Padding(0, padX).Radius(radius).
 		Center().Label(spec.Label).Disabled(spec.Disabled)
 	if spec.MaxWidth > 0 {
@@ -171,16 +194,25 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 			}
 		}
 	case ToneGhost:
-		bg, fg = ui.Transparent, p.InkMuted
-		if !spec.Disabled && hovered {
-			bg = p.CardHover
-			fg = p.Ink
+		bg, fg = ui.Transparent, p.Icon
+		if !spec.Disabled {
+			if pressed {
+				bg = p.Elevated
+				fg = p.Ink
+			} else if hovered {
+				bg = p.CardHover
+				fg = p.Ink
+			}
 		}
 	default: // ToneOutline
 		hasBorder = true
 		bg, fg, border = ui.Transparent, p.Ink, p.Line
-		if !spec.Disabled && hovered {
-			bg = p.CardHover
+		if !spec.Disabled {
+			if pressed {
+				bg = p.Elevated
+			} else if hovered {
+				bg = p.CardHover
+			}
 		}
 	}
 
@@ -188,22 +220,33 @@ func Button(c *ui.Context, p theme.Palette, spec ButtonSpec) ui.Element {
 		btn.Opacity(0.42)
 	}
 	p.Hover(btn.Background(bg))
+	if !spec.Disabled {
+		theme.ApplyPressMotion(btn, pressed, p.Reduced)
+	}
 	if hasBorder {
 		btn.Border(1, border)
 	}
 	btn.Children(func() {
-		if spec.Icon != nil || len(spec.Keycaps) > 0 {
+		if spec.Icon != nil || spec.TrailingIcon != nil || len(spec.Keycaps) > 0 {
 			row := ui.Row(c).AlignItems(ui.Center).Gap(gap)
 			if spec.MaxWidth > 0 {
 				row.Shrink(1).MinWidth(0)
 			}
 			row.Children(func() {
 				if spec.Icon != nil {
-					ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(fg).Shrink(0)
+					iconKey := spec.Key
+					if iconKey == "" {
+						iconKey = spec.Label
+					}
+					AnimatedIcon(c, iconKey+"-ico", spec.Icon, iconSize, fg, !spec.Disabled && hovered, p.Reduced)
 				}
 				lbl := ui.Text(c, spec.Label).FontSize(fontSize).FontWeight(weight).TextColor(fg).SingleLine()
 				if spec.MaxWidth > 0 {
 					lbl.Shrink(1).MinWidth(0)
+				}
+				if spec.TrailingIcon != nil {
+					trailSize := max(float32(11), iconSize-1)
+					ui.Icon(c, spec.TrailingIcon).Size(trailSize, trailSize).TextColor(fg.Alpha(0.84)).Shrink(0)
 				}
 				if len(spec.Keycaps) > 0 {
 					ui.Row(c).AlignItems(ui.Center).Gap(3).Margin(0, 0, 0, 2).Shrink(0).Children(func() {

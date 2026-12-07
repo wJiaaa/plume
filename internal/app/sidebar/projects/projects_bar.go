@@ -170,11 +170,11 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 	a.ensureWorkspaceConfigFor(cwd)
 	gitSt := a.gitStatusForCWD(cwd)
 
-	uiSize := a.Prefs.FontSizeValue()
+	uiSize := max(float32(12), a.Prefs.FontSizeValue()-1)
 	pickerOpenHere := a.Workspace.ProjectPickerOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
 	branchOpenHere := a.Workspace.BranchMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
 
-	ui.Row(paneKey(cp, c, "composer-workspace-bar")).FillWidth().AlignItems(ui.Center).Padding(6).Gap(2).Children(func() {
+	ui.Row(paneKey(cp, c, "composer-workspace-bar")).FillWidth().AlignItems(ui.Center).Padding(4, 8, 3, 8).Gap(2).Children(func() {
 		// 1. 项目切换签
 		projLabel := m.SidebarSectionChats()
 		projIcon := icons.MessageSquare
@@ -190,7 +190,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 		showClear := curProj != nil && wrapHovered
 
 		projWrap.Children(func() {
-			pBtn := ui.ButtonBase(paneKey(cp, c, "workspace-project-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.RBtn).
+			pBtn := ui.ButtonBase(paneKey(cp, c, "workspace-project-chip")).Height(24).Padding(0, 8, 0, 8).Radius(p.RBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.WorkspaceProjectLabel(projLabel)).
 				Tooltip(projTip)
 			if cp != nil {
@@ -201,17 +201,22 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 			}
 			p.Hover(pBtn)
 			bg := ui.Transparent
+			fg, icFg := p.InkMuted, p.Icon
 			if pickerOpenHere || wrapHovered {
 				bg = p.CardHover
+				fg, icFg = p.Ink, p.Ink
 			}
 			pBtn.Background(bg)
+			reduced := a.ReduceMotion(c)
+			projHover := pickerOpenHere || wrapHovered
 			pBtn.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(4).MinWidth(0).Children(func() {
-					ui.Icon(c, projIcon).Size(16, 16).TextColor(p.InkMuted).Shrink(0)
-					ui.Text(c, projLabel).FontSize(uiSize).FontWeight(400).TextColor(p.Ink).MaxWidth(200).SingleLine().MinWidth(0)
-					chev := ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
-					if showClear {
-						chev.Opacity(0)
+				ui.Row(c).AlignItems(ui.Center).Gap(5).MinWidth(0).Children(func() {
+					kit.AnimatedIcon(c, paneScopedKey(cp, "ws-proj-ico"), projIcon, 14, icFg, projHover, reduced)
+					ui.Text(c, projLabel).FontSize(uiSize).FontWeight(theme.WeightRegular).TextColor(fg).MaxWidth(200).SingleLine().MinWidth(0)
+					if !showClear {
+						kit.AnimatedIcon(c, paneScopedKey(cp, "ws-proj-chev"), icons.ChevronDown, 12, p.IconMuted, projHover, reduced)
+					} else {
+						ui.Box(c).Size(12, 12).Shrink(0)
 					}
 				})
 			})
@@ -228,8 +233,8 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 					Key:      paneScopedKey(cp, "workspace-project-clear"),
 					Icon:     icons.Close,
 					Label:    m.WorkspaceNoProject(),
-					Size:     22,
-					IconSize: 14,
+					Size:     20,
+					IconSize: 12,
 					Radius:   p.RBtn,
 					OnClick: func() {
 						a.closeProjectPicker(c)
@@ -243,7 +248,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 							}
 						}
 					},
-				}).Absolute().Right(4).Top(3)
+				}).Absolute().Right(3).Top(2)
 			}
 		})
 
@@ -264,7 +269,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 				}
 			}
 
-			gBtn := ui.ButtonBase(paneKey(cp, c, "workspace-git-chip")).Height(28).Padding(0, 8, 0, 12).Radius(p.RBtn).
+			gBtn := ui.ButtonBase(paneKey(cp, c, "workspace-git-chip")).Height(24).Padding(0, 8, 0, 8).Radius(p.RBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(m.WorkspaceGitBranchLabel(branch)).
 				Tooltip(gitTip)
 			if cp != nil {
@@ -274,18 +279,22 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 				gBtn.Bind(&a.Workspace.BranchChipHandle)
 			}
 			p.Hover(gBtn)
-			if branchOpenHere || gBtn.Hovered() {
+			gFg, gIcFg := p.InkMuted, p.Icon
+			gHover := branchOpenHere || gBtn.Hovered()
+			if gHover {
 				gBtn.Background(p.CardHover)
+				gFg, gIcFg = p.Ink, p.Ink
 			}
 			if a.Workspace.BranchSwitching {
 				gBtn.Opacity(0.6)
 			}
+			reduced := a.ReduceMotion(c)
 			gBtn.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(4).MinWidth(0).Children(func() {
-					ui.Icon(c, icons.GitBranch).Size(16, 16).TextColor(p.InkMuted).Shrink(0)
-					ui.Text(c, branch).FontSize(uiSize).FontWeight(400).TextColor(p.Ink).MaxWidth(180).SingleLine().MinWidth(0)
+				ui.Row(c).AlignItems(ui.Center).Gap(5).MinWidth(0).Children(func() {
+					kit.AnimatedIcon(c, paneScopedKey(cp, "ws-git-ico"), icons.GitBranch, 14, gIcFg, gHover, reduced)
+					ui.Text(c, branch).FontSize(uiSize).FontWeight(theme.WeightRegular).TextColor(gFg).MaxWidth(180).SingleLine().MinWidth(0)
 					if gitSt.Ahead > 0 || gitSt.Behind > 0 {
-						markSize := max(float32(11), uiSize-2)
+						markSize := max(float32(11), uiSize-1.5)
 						ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
 							if gitSt.Ahead > 0 {
 								ui.Text(c, fmt.Sprintf("↑%d", gitSt.Ahead)).FontSize(markSize).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine()
@@ -295,7 +304,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 							}
 						})
 					}
-					ui.Icon(c, icons.ChevronDown).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
+					kit.AnimatedIcon(c, paneScopedKey(cp, "ws-git-chev"), icons.ChevronDown, 12, p.IconMuted, gHover, reduced)
 				})
 			})
 			targetCWD := cwd
@@ -308,7 +317,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 			})
 		} else if cwd != "" && gitSt != nil && gitSt.ErrReason != "" {
 			warnTip := m.WorkspaceGitUnreadable(gitSt.ErrReason)
-			ui.Row(paneKey(cp, c, "workspace-git-unreadable")).Height(28).Padding(0, 8).Radius(p.RBtn).
+			ui.Row(paneKey(cp, c, "workspace-git-unreadable")).Height(24).Padding(0, 8).Radius(p.RBtn).
 				AlignItems(ui.Center).Gap(4).Tooltip(warnTip).Label(warnTip).Children(func() {
 				ui.Icon(c, icons.TriangleAlert).Size(14, 14).TextColor(p.Warning).Shrink(0)
 				ui.Text(c, "Git").FontSize(max(float32(11.5), uiSize-1)).TextColor(p.Warning).SingleLine()
@@ -343,7 +352,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 				}
 			}
 
-			cBtn := ui.ButtonBase(paneKey(cp, c, "workspace-git-changes")).Height(28).Padding(0, 8).Radius(p.RBtn).
+			cBtn := ui.ButtonBase(paneKey(cp, c, "workspace-git-changes")).Height(24).Padding(0, 8).Radius(p.RBtn).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 				Label(m.WorkspaceUncommittedLabel(addedText, removedText)).
 				Tooltip(m.WorkspaceUncommittedTooltip(fileCount))
@@ -361,7 +370,7 @@ func (a *view) buildComposerWorkspaceBarFor(c *ui.Context, p theme.Palette, cp *
 				Icon:       icons.GitCommitVertical,
 				Label:      m.WorkspaceOpenGitPanel(),
 				Tooltip:    m.WorkspaceOpenGitPanelTooltip(kit.ShiftShortcutLabel("R")),
-				Size:       26,
+				Size:       24,
 				IconSize:   14,
 				Radius:     p.RBtn,
 				ShrinkZero: true,

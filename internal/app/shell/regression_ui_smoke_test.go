@@ -238,16 +238,16 @@ func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
 		t.Fatalf("未设全局思考偏好时 EffectiveThinking 应命中模型默认档位 medium，实际=%q", gotEffort)
 	}
 
-	// 宽屏对话固定 1120px，深色毛玻璃 WindowTint 保持 0.60 透明度。
+	// 宽屏对话固定 1120px，深色毛玻璃 WindowTint 保持 0.42 半透明通透度。
 	h.app.Prefs.WideChat = true
 	h.app.Overlays.LastWinW = 1240
 	if got := h.app.ChatMaxWidth(); math.Abs(float64(got-kit.ContentWideMaxWidth)) > 0.5 {
 		t.Fatalf("宽屏对话最大宽应保持 %v，实际=%v", kit.ContentWideMaxWidth, got)
 	}
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.6)
-	wantAlpha := uint8(math.Round(0.60 * 255))
+	wantAlpha := uint8(math.Round(0.76 * 255))
 	if math.Abs(float64(int(darkPal.WindowTint.A)-int(wantAlpha))) > 2 {
-		t.Fatalf("深色模式毛玻璃 WindowTint.A 应保持 0.60（~%d），实际=%d", wantAlpha, darkPal.WindowTint.A)
+		t.Fatalf("深色模式毛玻璃 WindowTint.A 应保持 0.76（~%d），实际=%d", wantAlpha, darkPal.WindowTint.A)
 	}
 }
 

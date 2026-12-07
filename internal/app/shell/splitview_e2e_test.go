@@ -68,6 +68,8 @@ func findSidebarRowRect(t *testing.T, h *harness, title string) ui.Rect {
 
 func openSplitViaSidebarMenu(t *testing.T, h *harness, m locales.Messages, sessionID string) {
 	t.Helper()
+	h.tester.Move(800, 450)
+	h.tester.Frame()
 	sidebarsess.OpenSessionMenuAtAnchor(&h.app.App, sessionID, "sess-"+sessionID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
 	h.settle()

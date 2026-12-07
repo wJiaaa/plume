@@ -175,61 +175,71 @@ func (a *view) buildNotifyMenu(c *ui.Context, p theme.Palette) {
 	entries := a.notificationEntries(m, p)
 	rowRadius := kit.PopoverRowRadius(p)
 
-	kit.Popover(c, p, kit.PopoverSpec{
+	spec := kit.PopoverSpec{
 		Key:          "notify-menu",
 		AnchorHandle: a.Overlays.NotifyBtnHandle,
-		Placement:    kit.PopoverRight,
+		Placement:    kit.PopoverTop,
 		Align:        kit.PopoverAlignStart,
 		Width:        kit.PopoverWidthPanel,
 		MaxHeight:    kit.PopoverMaxHeight,
 		Role:         ui.RoleMenu,
 		Label:        m.RailNotifications(),
-		OnClose:      func() { a.Overlays.NotifyMenuOpen = false },
-		Body: func(_ ui.Element) {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				ui.Row(c).FillWidth().Padding(4, 8, 6, 8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, m.RailNotifications()).FontSize(12.5).FontWeight(500).TextColor(p.InkMuted)
-					ui.Spacer(c)
-					if len(entries) > 0 {
-						ui.Text(c, m.NotifyItemCount(len(entries))).FontSize(11.5).TextColor(p.InkFaint)
-					}
-				})
-				if len(entries) == 0 {
-					kit.PopoverMenuEmpty(c, m.NotifyEmpty(), p)
-					return
-				}
-				for idx, item := range entries {
-					e := item
-					rowKey := fmt.Sprintf("notif-%d-%s-%s", idx, e.ID, e.SessionID)
-					row := ui.ButtonBase(c.Key(rowKey)).FillWidth().Padding(8, 8).Radius(rowRadius).
-						Cursor(ui.CursorPointer).Role(ui.RoleMenuItem).Label(e.Title + " · " + e.Status)
-					if row.Hovered() {
-						row.Background(p.CardHover)
-					}
-					p.Hover(row).Children(func() {
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							kit.StatusDot(c, 7, e.Color, false)
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, e.Title).FontSize(13).TextColor(p.Ink).SingleLine()
-								ui.Text(c, e.Status).FontSize(11.5).TextColor(e.Color).SingleLine()
-							})
-							ui.Icon(c, icons.ArrowUpRight).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
-						})
-					})
-					row.OnClick(func() {
-						a.Overlays.NotifyMenuOpen = false
-						if e.OnClick != nil {
-							e.OnClick(c)
-							return
-						}
-						if e.SessionID != "" && a.host.OpenSession != nil {
-							a.host.OpenSession(e.SessionID)
-						}
-					})
+		OnClose: func() {
+			a.Overlays.NotifyMenuOpen = false
+			a.Overlays.NotifyClosedAt = c.Now()
+		},
+	}
+	if !c.Resolve(a.Overlays.NotifyBtnHandle).Valid() {
+		spec.AnchorHandle = ui.Handle{}
+		spec.FromPoint = true
+		spec.Point = ui.Point{X: 16, Y: kit.MainToolbarHeight + 8}
+		spec.Placement = kit.PopoverBottom
+	}
+	spec.Body = func(_ ui.Element) {
+		ui.Column(c).FillWidth().Gap(2).Children(func() {
+			ui.Row(c).FillWidth().Padding(4, 8, 6, 8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, m.RailNotifications()).FontSize(12.5).FontWeight(500).TextColor(p.InkMuted)
+				ui.Spacer(c)
+				if len(entries) > 0 {
+					ui.Text(c, m.NotifyItemCount(len(entries))).FontSize(11.5).TextColor(p.InkFaint)
 				}
 			})
-		},
-	})
+			if len(entries) == 0 {
+				kit.PopoverMenuEmpty(c, m.NotifyEmpty(), p)
+				return
+			}
+			for idx, item := range entries {
+				e := item
+				rowKey := fmt.Sprintf("notif-%d-%s-%s", idx, e.ID, e.SessionID)
+				row := ui.ButtonBase(c.Key(rowKey)).FillWidth().Padding(8, 8).Radius(rowRadius).
+					Cursor(ui.CursorPointer).Role(ui.RoleMenuItem).Label(e.Title + " · " + e.Status)
+				if row.Hovered() {
+					row.Background(p.CardHover)
+				}
+				p.Hover(row).Children(func() {
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						kit.StatusDot(c, 7, e.Color, false)
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, e.Title).FontSize(13).TextColor(p.Ink).SingleLine()
+							ui.Text(c, e.Status).FontSize(11.5).TextColor(e.Color).SingleLine()
+						})
+						ui.Icon(c, icons.ArrowUpRight).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
+					})
+				})
+				row.OnClick(func() {
+					a.Overlays.NotifyMenuOpen = false
+					if e.OnClick != nil {
+						e.OnClick(c)
+						return
+					}
+					if e.SessionID != "" && a.host.OpenSession != nil {
+						a.host.OpenSession(e.SessionID)
+					}
+				})
+			}
+		})
+	}
+	kit.Popover(c, p, spec)
 }
 
 func (a *view) buildRevertConfirmDialog(c *ui.Context, p theme.Palette) {

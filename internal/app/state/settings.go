@@ -381,7 +381,7 @@ var SettingsNavGroups = []SettingsNavGroup{
 		{ID: SecPlugins, Label: func(m locales.Messages) string { return m.SettingsNavPlugins() }, Icon: icons.Box},
 	}},
 	{ID: "vcs", Title: func(m locales.Messages) string { return m.SettingsNavGroupVCS() }, Items: []SettingsNavItem{
-		{ID: SecScripts, Label: func(m locales.Messages) string { return m.SettingsNavScripts() }, Icon: icons.Play},
+		{ID: SecScripts, Label: func(m locales.Messages) string { return m.SettingsNavScripts() }, Icon: icons.PlayOutline},
 		{ID: SecWorktree, Label: func(m locales.Messages) string { return m.SettingsNavWorktree() }, Icon: icons.GitFork},
 		{ID: SecHosting, Label: func(m locales.Messages) string { return m.SettingsNavHosting() }, Icon: icons.GitPullRequestArrow},
 	}},

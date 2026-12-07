@@ -4,6 +4,7 @@ package overlay
 import (
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -78,7 +79,7 @@ func MenuItem(c *ui.Context, p theme.Palette, spec MenuItemSpec) ui.Element {
 
 	bg := ui.Transparent
 	textCol := p.Ink
-	iconCol := p.InkMuted
+	iconCol := p.Icon
 	switch {
 	case spec.Disabled:
 		btn.Opacity(0.45)
@@ -167,16 +168,20 @@ func MenuItem(c *ui.Context, p theme.Palette, spec MenuItemSpec) ui.Element {
 		}
 		ui.Row(c).FillWidth().Gap(theme.Space8).AlignItems(align).Children(func() {
 			if spec.Icon != nil {
+				iconKey := spec.Key
+				if iconKey == "" {
+					iconKey = spec.Title
+				}
 				if slotW > 0 {
 					ui.Box(c).Width(slotW).Shrink(0).Center().Children(func() {
-						ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(iconCol)
+						action.AnimatedIcon(c, iconKey+"-ico", spec.Icon, iconSize, iconCol, hovered, p.Reduced)
 					})
 				} else if spec.MultilineSubtitle {
 					ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
-						ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(iconCol)
+						action.AnimatedIcon(c, iconKey+"-ico", spec.Icon, iconSize, iconCol, hovered, p.Reduced)
 					})
 				} else {
-					ui.Icon(c, spec.Icon).Size(iconSize, iconSize).TextColor(iconCol).Shrink(0)
+					action.AnimatedIcon(c, iconKey+"-ico", spec.Icon, iconSize, iconCol, hovered, p.Reduced)
 				}
 			}
 

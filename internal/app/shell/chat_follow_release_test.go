@@ -321,7 +321,7 @@ func TestFollowReleasePinsHeightOnNewLineArrival(t *testing.T) {
 	close(h.model.next)
 	h.applyUntil("回复答完", func() bool { return h.app.CurrentView().Cancel == nil })
 	h.settle()
-	h.tester.SetSize(320, 760)
+	h.tester.SetSize(272, 760)
 	immediateMaxY := view.ScrollState.MaxY
 	h.tester.Advance(600 * time.Millisecond)
 	h.tester.Frame()

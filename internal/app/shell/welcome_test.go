@@ -8,49 +8,65 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	chatcomposer "plume/internal/app/chat/composer"
 	chatrun "plume/internal/app/chat/running"
+	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	dailyquotedomain "plume/internal/plugin/builtin/ops/dailyquote"
 )
 
-func TestWelcomeGreetingBuckets(t *testing.T) {
-	cases := []struct {
-		hour int
-		want string
-	}{
-		{0, "夜深了"},
-		{4, "夜深了"},
-		{5, "早上好"},
-		{8, "早上好"},
-		{9, "上午好"},
-		{10, "上午好"},
-		{11, "中午好"},
-		{12, "中午好"},
-		{13, "下午好"},
-		{17, "下午好"},
-		{18, "晚上好"},
-		{23, "晚上好"},
+func TestWelcomeGreetingPromptLocalizedAndTimeIndependent(t *testing.T) {
+	zh := locales.In("zh-Hans")
+	if got := chatrun.GreetingForName(zh, "Kittors"); got != "嗨 Kittors，今天想做点什么？" {
+		t.Fatalf("中文欢迎文案不符：got=%q", got)
 	}
-	for _, tc := range cases {
-		at := time.Date(2026, 11, 30, tc.hour, 15, 0, 0, time.Local)
-		if got := chatrun.Greeting(at); got != tc.want {
-			t.Errorf("hour=%d: greeting=%q, want %q", tc.hour, got, tc.want)
-		}
+	if got := chatrun.GreetingForName(zh, ""); got != "今天想做点什么？" {
+		t.Fatalf("中文无名兜底欢迎文案不符：got=%q", got)
+	}
+	en := locales.In("en")
+	if got := chatrun.GreetingForName(en, "Kittors"); got != "Hey Kittors, what should we build today?" {
+		t.Fatalf("英文欢迎文案不符：got=%q", got)
+	}
+	if got := chatrun.GreetingForName(en, ""); got != "What should we build today?" {
+		t.Fatalf("英文无名兜底欢迎文案不符：got=%q", got)
+	}
+
+	// 新欢迎文案不随本机小时段变化，且不再显示旧的「晚上好/夜深了」时段词。
+	morning := chatrun.Greeting(time.Date(2026, 11, 30, 8, 15, 0, 0, time.Local))
+	evening := chatrun.Greeting(time.Date(2026, 11, 30, 21, 15, 0, 0, time.Local))
+	if morning != evening {
+		t.Fatalf("欢迎文案不应随时间段变化：morning=%q evening=%q", morning, evening)
+	}
+	if !strings.Contains(morning, "今天想做点什么？") || strings.Contains(morning, "晚上好") {
+		t.Fatalf("默认中文欢迎文案应为引导语而非时段词：got=%q", morning)
 	}
 }
 
-func TestWelcomeLayoutTitleAndMascot(t *testing.T) {
+func TestWelcomeMinimalLayoutLogoAndBottomComposer(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.settle()
 
-	// 欢迎页：副标题为「想聊点什么？」，四个建议芯片全部就位。
-	if !h.tester.HasText("想聊点什么？") {
-		t.Fatalf("已接 Magpie 时欢迎页副标题应为「想聊点什么？」，画面上是 %q", h.tester.Texts())
-	}
-	for _, item := range chatrun.WelcomePrompts {
-		if _, ok := h.tester.Find(item.Label); !ok {
-			t.Fatalf("找不到欢迎页建议芯片 %q，画面上是 %q", item.Label, h.tester.Texts())
+	// 已移除旧副标题、旧时段问候语、4 个快捷建议按钮、输入框顶部「聊天」条与底栏「计划」按钮。
+	for _, removed := range []string{
+		"晚上好",
+		"早上好",
+		"下午好",
+		"想聊点什么？",
+		"先在设置 › 模型里把 Plume 接到 Magpie",
+		"理解代码",
+		"开发功能",
+		"审查改动",
+		"报错修复",
+		"计划",
+	} {
+		if h.tester.HasText(removed) {
+			t.Fatalf("欢迎页不应再展示已移除元素 %q，画面上是 %q", removed, h.tester.Texts())
 		}
+	}
+	if _, ok := h.tester.Find("项目：聊天"); ok {
+		t.Fatal("极简单层输入框不应再渲染顶部「项目：聊天」工作区条")
 	}
 
 	// 欢迎页顶行不显示「新对话」标题；侧栏里的「新对话」按钮位于 40px 顶行下方。
@@ -62,102 +78,131 @@ func TestWelcomeLayoutTitleAndMascot(t *testing.T) {
 		t.Fatalf("欢迎页顶行不应显示「新对话」标题，命中的 rect=%v", newChatBtn)
 	}
 
-	// 左对齐与居中宽度：问候、副标题、输入框、首个建议芯片左缘对齐，且输入框宽度不超过 672px。
+	// 居中柔灰渐变 Plume Logo + 单行问候语 + 紧随下方的极简单层垂直居中输入框。
+	logoRect, ok := h.tester.Find("Plume Logo")
+	if !ok {
+		t.Fatalf("找不到欢迎页居中 Plume Logo，画面上是 %q", h.tester.Texts())
+	}
+	if math.Abs(float64(logoRect.W-70)) > 0.5 || math.Abs(float64(logoRect.H-70)) > 0.5 {
+		t.Fatalf("常规窗口下欢迎页 Logo 应为 70×70，实际 %+v", logoRect)
+	}
 	greetRect, ok := h.tester.Find(chatrun.Greeting(h.tester.Now()))
 	if !ok {
 		t.Fatal("找不到欢迎页问候语")
-	}
-	subRect, ok := h.tester.Find("想聊点什么？")
-	if !ok {
-		t.Fatal("找不到欢迎页副标题")
 	}
 	inputRect, ok := h.tester.Find("消息")
 	if !ok {
 		t.Fatal("找不到输入框")
 	}
-	chip0, ok := h.tester.Find(chatrun.WelcomePrompts[0].Label)
-	if !ok {
-		t.Fatal("找不到首个建议芯片")
-	}
-	if math.Abs(float64(greetRect.X-subRect.X)) > 2 {
-		t.Fatalf("问候与副标题应左对齐：greet=%v sub=%v", greetRect, subRect)
-	}
-	if math.Abs(float64(chip0.X-(inputRect.X-1))) > 3 {
-		t.Fatalf("建议芯片应与输入框左缘对齐：chip=%v input=%v", chip0, inputRect)
-	}
-	if math.Abs(float64(greetRect.X-(chip0.X+2))) > 3 {
-		t.Fatalf("问候左缘应与输入框（+2px pl-0.5）对齐：greet=%v chip=%v", greetRect, chip0)
-	}
-	// 输入框外框宽 672（内含左右各 1px 描边，文本域宽约 670），且水平居中在对话区内。
-	if inputRect.W > kit.WelcomeMaxWidth+1 || inputRect.W < kit.WelcomeMaxWidth-4 {
-		t.Fatalf("常规窗口下欢迎页输入框宽度应接近 %v，实际 %v", kit.WelcomeMaxWidth, inputRect)
-	}
+
 	paneLeft := kit.RailWidth + kit.SidebarDefaultWidth
 	paneRight := float32(1240) - kit.CardInset
 	paneCenter := (paneLeft + paneRight) / 2
-	inputCenter := inputRect.X + inputRect.W/2
-	if math.Abs(float64(inputCenter-paneCenter)) > 3 {
-		t.Fatalf("欢迎页输入框应在对话区水平居中：paneCenter=%.1f inputCenter=%.1f", paneCenter, inputCenter)
+
+	if math.Abs(float64((logoRect.X+logoRect.W/2)-paneCenter)) > 3 {
+		t.Fatalf("欢迎页 Logo 应在对话区水平居中：paneCenter=%.1f logo=%+v", paneCenter, logoRect)
 	}
-	// 顶部留白按 max(16, 40% 窗高 - 150) 计算（760 高时约 154px，加上 40px 顶行约 194px）。
-	wantGreetY := kit.MainToolbarHeight + max(float32(16), 760*0.40-150)
-	if math.Abs(float64(greetRect.Y-wantGreetY)) > 8 {
-		t.Fatalf("问候纵坐标应接近 %.1f（40%% 窗高 - 150），实际 %.1f", wantGreetY, greetRect.Y)
+	if math.Abs(float64((greetRect.X+greetRect.W/2)-paneCenter)) > 4 {
+		t.Fatalf("欢迎页问候语应在对话区水平居中：paneCenter=%.1f greet=%+v", paneCenter, greetRect)
+	}
+	if greetRect.Y <= logoRect.Y+logoRect.H {
+		t.Fatalf("问候语应位于 Logo 下方：logo=%+v greet=%+v", logoRect, greetRect)
+	}
+	// 输入框紧跟问候语下方一起光学垂直居中（而非停在舞台底边），上下均保留显著画布留白。
+	if gap := inputRect.Y - (greetRect.Y + greetRect.H); gap < 16 || gap > 64 {
+		t.Fatalf("欢迎页输入框应紧随问候语下方垂直居中（间距 16~64px）：gap=%.1f greet=%+v input=%+v", gap, greetRect, inputRect)
+	}
+	if inputRect.Y > 520 {
+		t.Fatalf("欢迎页输入框应处于垂直居中位置而非贴底：input=%+v", inputRect)
+	}
+	// 输入框外层托盘宽 kit.WelcomeMaxWidth（含 1px 描边 + 4px 同心内边距 + 内卡 1px 描边）。
+	if inputRect.W > kit.WelcomeMaxWidth || inputRect.W < kit.WelcomeMaxWidth-16 {
+		t.Fatalf("常规窗口下欢迎页输入框宽度应贴合 %v 同心内嵌卡片，实际 %+v", kit.WelcomeMaxWidth, inputRect)
+	}
+	if math.Abs(float64((inputRect.X+inputRect.W/2)-paneCenter)) > 3 {
+		t.Fatalf("欢迎页输入框应在对话区水平居中：paneCenter=%.1f input=%+v", paneCenter, inputRect)
+	}
+	// 空态输入框采用单行扁平高度（约 20px），避免留出多余的空白行；多行输入时再自适应撑高。
+	if inputRect.H < 18 || inputRect.H > 26 {
+		t.Fatalf("空态输入框应保持单行扁平高度（18~26px），实际 %+v", inputRect)
 	}
 
-	// 浅色与深色模式下，托盘右上沿不再绘制人物半身像，保持区域干净与背景同色。
-	projChip, ok := h.tester.Find("项目：聊天")
-	if !ok {
-		t.Fatalf("欢迎页托盘顶部应显示无项目态「聊天」切换签，画面上是 %q", h.tester.Texts())
-	}
-	trayTop := projChip.Y - 6
-	checkNoPeekPixels := func(dark bool) {
+	// 浅色与深色模式下，Logo 区域均能渲染出柔和非背景像素（证明双主题柔灰渐变位图生效）。
+	checkLogoRendered := func(dark bool) {
 		t.Helper()
 		h.tester.SetDark(dark)
 		h.settle()
 		img := h.tester.Image()
 		bg := img.RGBAAt(int(paneLeft+24), int(kit.MainToolbarHeight+24))
-		// 原半身像占用的托盘顶边上方 92px 内、距右 32..160px 区间应完全为空白背景。
-		x0 := int(inputRect.X + inputRect.W - 32 - 128)
-		x1 := int(inputRect.X + inputRect.W - 32)
-		y0 := int(trayTop - 92)
-		y1 := int(trayTop - 4)
 		diff := 0
-		for y := y0; y < y1; y += 2 {
-			for x := x0; x < x1; x += 2 {
+		for y := int(logoRect.Y); y < int(logoRect.Y+logoRect.H); y += 2 {
+			for x := int(logoRect.X); x < int(logoRect.X+logoRect.W); x += 2 {
 				if colorDiff(img.RGBAAt(x, y), bg) > 12 {
 					diff++
 				}
 			}
 		}
-		if diff != 0 {
-			t.Fatalf("dark=%v 时托盘右上沿不应再绘出人物半身像（区域 %d..%d, %d..%d 检出 %d 个异色采样点，底色 %v）", dark, x0, x1, y0, y1, diff, bg)
+		if diff < 30 {
+			t.Fatalf("dark=%v 时居中 Plume Logo 未有效绘出（异色采样点=%d，rect=%+v，底色=%v）", dark, diff, logoRect, bg)
 		}
 	}
-	checkNoPeekPixels(false)
-	checkNoPeekPixels(true)
+	checkLogoRendered(false)
+	checkLogoRendered(true)
 
-	// 模型选择按钮与发送按钮位于输入框底栏右端，且模型按钮在发送按钮左侧。
+	// 底部工具栏布局：模型选择按钮在左侧（紧跟 + 按钮），权限与正圆形 30×30 发送按钮在右侧。
+	attachBtn, ok := h.tester.Find("添加附件")
+	if !ok {
+		t.Fatal("找不到左侧附件按钮")
+	}
 	modelBtn, ok := h.tester.Find("模型 B")
 	if !ok {
 		t.Fatal("找不到模型选择按钮")
+	}
+	permBtn, ok := h.tester.Find("权限模式：帮我批准")
+	if !ok {
+		t.Fatalf("找不到右侧权限选择按钮，画面上是 %q", h.tester.Texts())
 	}
 	sendBtn, ok := h.tester.Find("发送")
 	if !ok {
 		t.Fatal("找不到发送按钮")
 	}
-	if modelBtn.X+modelBtn.W > sendBtn.X || sendBtn.X < inputRect.X+inputRect.W-60 {
-		t.Fatalf("模型按钮应在发送按钮左侧、同排靠右：model=%v send=%v input=%v", modelBtn, sendBtn, inputRect)
+	if modelBtn.X <= attachBtn.X || modelBtn.X+modelBtn.W >= permBtn.X {
+		t.Fatalf("模型选择按钮应位于 + 按钮右侧、权限按钮左侧：attach=%+v model=%+v perm=%+v", attachBtn, modelBtn, permBtn)
 	}
-	if sendBtn.W != 28 || sendBtn.H != 28 {
-		t.Fatalf("发送按钮尺寸应为 28×28，实际 %v", sendBtn)
+	if permBtn.X+permBtn.W >= sendBtn.X || sendBtn.X < inputRect.X+inputRect.W-60 {
+		t.Fatalf("权限与发送按钮应位于输入框底栏右端：perm=%+v send=%+v input=%+v", permBtn, sendBtn, inputRect)
+	}
+	if sendBtn.W != chatcomposer.ComposerSendButtonSize || sendBtn.H != chatcomposer.ComposerSendButtonSize {
+		t.Fatalf("正圆发送按钮尺寸应为 %.0f×%.0f，实际 %+v", chatcomposer.ComposerSendButtonSize, chatcomposer.ComposerSendButtonSize, sendBtn)
+	}
+	// 内嵌白卡从输入区顶到发送按钮底总跨度应落在舒适扁平区间（54~72px，既不局促也不臃肿）。
+	if span := (sendBtn.Y + sendBtn.H) - inputRect.Y; span < 54 || span > 72 {
+		t.Fatalf("空态输入框输入区到发送按钮底部垂直跨度不在舒适区间（54~72px）：span=%.1f input=%+v send=%+v", span, inputRect, sendBtn)
 	}
 
-	// 窄窗（compact < 760px）：问候与副标题缩档、芯片自动换行不溢出。
+	// 多行输入应平滑撑高输入框，清空后回弹恢复单行扁平高度。
+	h.app.Composer.Input = "第一行内容\n第二行内容\n第三行内容"
+	h.settle()
+	grownInput, ok := h.tester.Find("消息")
+	if !ok || grownInput.H <= inputRect.H+20 {
+		t.Fatalf("输入多行内容后输入框应自适应增高：empty=%+v grown=%+v", inputRect, grownInput)
+	}
+	h.app.Composer.Input = ""
+	h.settle()
+	restoredInput, ok := h.tester.Find("消息")
+	if !ok || math.Abs(float64(restoredInput.H-inputRect.H)) > 1 {
+		t.Fatalf("清空内容后输入框应恢复单行扁平高度：empty=%+v restored=%+v", inputRect, restoredInput)
+	}
+
+	// 窄窗（compact < 760px）：Logo 与问候语同步缩档且输入框不溢出窗口右缘。
 	h.tester.SetDark(false)
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.tester.SetSize(640, 620)
 	h.settle()
+	compactLogo, ok := h.tester.Find("Plume Logo")
+	if !ok || math.Abs(float64(compactLogo.W-56)) > 0.5 || math.Abs(float64(compactLogo.H-56)) > 0.5 {
+		t.Fatalf("compact 档 Logo 应缩至 56×56，实际 ok=%v rect=%+v", ok, compactLogo)
+	}
 	compactGreet, ok := h.tester.Find(chatrun.Greeting(h.tester.Now()))
 	if !ok {
 		t.Fatal("窄窗下找不到问候语")
@@ -165,58 +210,42 @@ func TestWelcomeLayoutTitleAndMascot(t *testing.T) {
 	if compactGreet.H >= greetRect.H {
 		t.Fatalf("compact 档问候字号应小于常规档：regularH=%.1f compactH=%.1f", greetRect.H, compactGreet.H)
 	}
-	for _, item := range chatrun.WelcomePrompts {
-		r, ok := h.tester.Find(item.Label)
-		if !ok {
-			t.Fatalf("窄窗下找不到建议芯片 %q", item.Label)
-		}
-		if r.X+r.W > 640-kit.CardInset {
-			t.Fatalf("窄窗下建议芯片 %q 超出窗口右缘：%v", item.Label, r)
-		}
+	compactSend, ok := h.tester.Find("发送")
+	if !ok || compactSend.X+compactSend.W > 640-kit.CardInset {
+		t.Fatalf("窄窗下发送按钮不应溢出窗口右缘：ok=%v rect=%+v", ok, compactSend)
 	}
 }
 
-func TestWelcomePromptChipFillCaretUndoAndSend(t *testing.T) {
+func TestWelcomeSendAndReturnToNewChat(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
+	h.app.Prefs.ReduceMotion = "off"
 	h.settle()
 
-	// 点击第一个建议芯片：填入草稿、不自动发送、聚焦输入框且光标落在末尾。
-	if err := h.tester.Click(chatrun.WelcomePrompts[0].Label); err != nil {
-		t.Fatal(err)
-	}
-	h.tester.Frame()
-	if h.app.CurrentView() != nil {
-		t.Fatal("点击建议芯片应只填入草稿，不应直接发送")
-	}
-	if h.app.Composer.Input != chatrun.WelcomePrompts[0].Prompt {
-		t.Fatalf("点击「%s」后草稿应为 %q，实际 %q", chatrun.WelcomePrompts[0].Label, chatrun.WelcomePrompts[0].Prompt, h.app.Composer.Input)
+	centeredInput, ok := h.tester.Find("消息")
+	if !ok || centeredInput.Y > 520 {
+		t.Fatalf("发送前欢迎页输入框应处于垂直居中位置：ok=%v rect=%+v", ok, centeredInput)
 	}
 
-	// 紧接着直接打字应追加在末尾（证明焦点已回到输入框且光标位于末尾，而非开头）。
-	h.tester.Type(" 补充")
-	h.tester.Frame()
-	wantEdited := chatrun.WelcomePrompts[0].Prompt + " 补充"
-	if h.app.Composer.Input != wantEdited {
-		t.Fatalf("点完芯片后继续输入应追加到末尾：got %q, want %q", h.app.Composer.Input, wantEdited)
-	}
-
-	// 点击另一个建议芯片替换草稿，按 Cmd+Z 可撤销回上一份草稿。
-	if err := h.tester.Click(chatrun.WelcomePrompts[3].Label); err != nil {
-		t.Fatal(err)
-	}
-	h.tester.Frame()
-	if h.app.Composer.Input != chatrun.WelcomePrompts[3].Prompt {
-		t.Fatalf("点击「%s」应替换草稿，实际 %q", chatrun.WelcomePrompts[3].Label, h.app.Composer.Input)
-	}
-	h.tester.Key(ui.Cmd, ui.KeyZ)
-	h.tester.Frame()
-	if h.app.Composer.Input != wantEdited {
-		t.Fatalf("Cmd+Z 应撤销回点击芯片前的草稿：got %q, want %q", h.app.Composer.Input, wantEdited)
-	}
-
-	// 按回车发出后进入对话并显示顶行标题；再按 Cmd+N 回到欢迎页并清空顶行标题。
+	// 输入草稿并按回车发出：触发非线性 FLIP 弹簧飞落动画从中央飞到底部，进入对话并显示顶行标题。
+	h.tester.Type("你好 Plume")
 	h.tester.Key(0, ui.KeyEnter)
+	h.tester.Frame()
+	if !h.app.Composer.ComposerFlightActive || h.app.Composer.ComposerFlightDeltaY >= -80 {
+		t.Fatalf("欢迎页发送消息首帧应激活大跨度非线性飞落动画：active=%v deltaY=%.1f",
+			h.app.Composer.ComposerFlightActive, h.app.Composer.ComposerFlightDeltaY)
+	}
+	h.tester.Advance(120 * time.Millisecond)
+	h.tester.Frame()
+	if !h.app.Composer.ComposerFlightActive {
+		t.Fatal("飞落 120ms 时应仍处于 380ms 非线性弹簧行程中")
+	}
+	h.tester.Advance(320 * time.Millisecond)
+	h.tester.Frame()
+	if h.app.Composer.ComposerFlightActive {
+		t.Fatal("超过 380ms 飞行时长后应精准落定并结束飞行状态")
+	}
+
 	h.applyUntil("会话建好", func() bool { return h.app.CurrentID != "" })
 	close(h.model.next)
 	h.applyUntil("回复答完", func() bool { return h.app.CurrentView().Cancel == nil })
@@ -224,14 +253,26 @@ func TestWelcomePromptChipFillCaretUndoAndSend(t *testing.T) {
 	if !h.app.sessions.HasActiveChatTitle() {
 		t.Fatal("进入会话后顶行应显示标题")
 	}
+	dockedInput, ok := h.tester.Find("消息")
+	if !ok || dockedInput.Y <= centeredInput.Y+120 {
+		t.Fatalf("发送进入对话后输入框应停靠在底部：centered=%+v docked=%+v", centeredInput, dockedInput)
+	}
 
+	// 再按 Cmd+N 回到欢迎页并恢复居中 Logo、问候语与居中输入框。
 	h.tester.Key(ui.Cmd, ui.KeyN)
 	h.settle()
 	if h.app.sessions.HasActiveChatTitle() {
 		t.Fatal("Cmd+N 回到欢迎页后顶行不应显示标题")
 	}
-	if !h.tester.HasText("想聊点什么？") {
-		t.Fatalf("回到欢迎页后应重新显示副标题，画面上是 %q", h.tester.Texts())
+	if _, ok := h.tester.Find("Plume Logo"); !ok {
+		t.Fatalf("回到欢迎页后应重新显示居中 Plume Logo，画面上是 %q", h.tester.Texts())
+	}
+	if !h.tester.HasText(chatrun.Greeting(h.tester.Now())) {
+		t.Fatalf("回到欢迎页后应重新显示问候语，画面上是 %q", h.tester.Texts())
+	}
+	recenteredInput, ok := h.tester.Find("消息")
+	if !ok || recenteredInput.Y > 520 {
+		t.Fatalf("回到欢迎页后输入框应恢复垂直居中：ok=%v rect=%+v", ok, recenteredInput)
 	}
 }
 
@@ -239,23 +280,22 @@ func TestWelcomeScrollAndReduceMotion(t *testing.T) {
 	h := newHarness(t)
 	h.app.setGateway(testGateway)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	// 很矮的窗口 + 多行草稿：欢迎页可滚动，滚到底部仍能看到建议芯片。
-	h.tester.SetSize(1000, 380)
+	// 很矮的窗口 + 多行草稿：欢迎页可滚动，滚到底部发送按钮完整可见。
+	h.tester.SetSize(1000, 320)
 	h.app.Composer.Input = strings.Repeat("多行测试输入用来撑高输入框。\n", 9)
 	h.tester.Frame()
 
 	if h.app.Composer.WelcomeScroll.MaxY <= 0 {
 		t.Fatalf("矮窗下多行输入时欢迎页应允许纵向滚动，MaxY=%.1f", h.app.Composer.WelcomeScroll.MaxY)
 	}
-	// 在欢迎页空白处向下滚（避开多行文本域自身的滚动区），确认建议芯片滚入视口。
 	h.tester.Scroll(kit.RailWidth+kit.SidebarDefaultWidth+40, kit.MainToolbarHeight+40, 0, 400)
 	h.tester.Frame()
 	if h.app.Composer.WelcomeScroll.Y <= 0 {
 		t.Fatalf("向下滚动欢迎页应更新滚动偏移，Y=%.1f MaxY=%.1f", h.app.Composer.WelcomeScroll.Y, h.app.Composer.WelcomeScroll.MaxY)
 	}
-	chip, ok := h.tester.Find(chatrun.WelcomePrompts[0].Label)
-	if !ok || chip.Y+chip.H > 380 {
-		t.Fatalf("滚到底部后建议芯片应在视口内可见：ok=%v rect=%v", ok, chip)
+	sendBtn, ok := h.tester.Find("发送")
+	if !ok || sendBtn.Y+sendBtn.H > 320 {
+		t.Fatalf("滚到底部后发送按钮应在视口内可见：ok=%v rect=%+v", ok, sendBtn)
 	}
 
 	// 回到新对话时重置欢迎页滚动位置。
@@ -266,6 +306,94 @@ func TestWelcomeScrollAndReduceMotion(t *testing.T) {
 	}
 }
 
+func TestComposerInteractiveStatesAndPopovers(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.settle()
+
+	// 1. 空草稿时正圆发送按钮为柔和灰禁用态；输入草稿后转为高对比实心深色可发态。
+	sendRect, ok := h.tester.Find("发送")
+	if !ok {
+		t.Fatal("找不到发送按钮")
+	}
+	cx, cy := int(sendRect.X+sendRect.W/2), int(sendRect.Y+sendRect.H/2)
+	sampleLuma := func(c color.RGBA) float64 {
+		return 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+	}
+	// 避开中心白色箭头线，采样圆形内环背景像素（左偏 9px）。
+	disabledBg := h.tester.Image().RGBAAt(cx-9, cy)
+
+	h.tester.Type("验证发送按钮实心深色态")
+	h.settle()
+	enabledBg := h.tester.Image().RGBAAt(cx-9, cy)
+	if sampleLuma(enabledBg) >= sampleLuma(disabledBg)-40 {
+		t.Fatalf("输入草稿后正圆发送按钮应切换为高对比深色实心态：disabled=%v enabled=%v", disabledBg, enabledBg)
+	}
+
+	// 2. 悬停并点击左侧模型按钮：弹出菜单左对齐展开并可切换模型，再次关闭正常。
+	modelBtn, ok := h.tester.Find("模型 B")
+	if !ok {
+		t.Fatal("找不到左侧模型按钮")
+	}
+	h.tester.Move(modelBtn.X+modelBtn.W/2, modelBtn.Y+modelBtn.H/2)
+	h.tester.Frame()
+	if err := h.tester.Click("模型 B"); err != nil {
+		t.Fatalf("点击模型按钮失败：%v", err)
+	}
+	h.settle()
+	if !h.app.Overlays.ModelMenuOpen {
+		t.Fatal("点击左侧模型按钮应打开模型菜单")
+	}
+	if err := h.tester.Click("模型 A"); err != nil {
+		t.Fatalf("在模型菜单中切换模型 A 失败：%v", err)
+	}
+	h.settle()
+	if h.app.Overlays.ModelMenuOpen {
+		t.Fatal("选中模型后应自动关闭模型菜单")
+	}
+	if !h.tester.HasText("模型 A") {
+		t.Fatalf("切换后左侧模型触发器应显示「模型 A」，画面上是 %q", h.tester.Texts())
+	}
+
+	// 3. 点击右侧权限盾牌按钮：弹出权限菜单并切换为「请求批准」。
+	permBtn, ok := h.tester.Find("权限模式：帮我批准")
+	if !ok {
+		t.Fatal("找不到右侧权限按钮")
+	}
+	h.tester.Move(permBtn.X+permBtn.W/2, permBtn.Y+permBtn.H/2)
+	h.tester.Frame()
+	if err := h.tester.Click("权限模式：帮我批准"); err != nil {
+		t.Fatalf("点击权限按钮失败：%v", err)
+	}
+	h.settle()
+	if !h.app.Overlays.PermMenuOpen {
+		t.Fatal("点击权限按钮应打开权限菜单")
+	}
+	if err := h.tester.Click("请求批准"); err != nil {
+		t.Fatalf("点击权限菜单「请求批准」项失败：%v", err)
+	}
+	h.settle()
+	if h.app.Overlays.PermMenuOpen {
+		t.Fatal("切换权限后应关闭权限菜单")
+	}
+	if _, ok := h.tester.Find("权限模式：请求批准"); !ok {
+		t.Fatalf("切换后权限按钮应更新为「请求批准」，画面上是 %q", h.tester.Texts())
+	}
+
+	// 4. 确认「计划」按钮与顶部「聊天」条均已移除，并验证悬停与点击正圆发送按钮发出消息。
+	if h.tester.HasText("计划") {
+		t.Fatal("极简输入框底栏不应再渲染已移除的「计划」按钮")
+	}
+	h.tester.Move(sendRect.X+sendRect.W/2, sendRect.Y+sendRect.H/2)
+	h.tester.Frame()
+	if err := h.tester.Click("发送"); err != nil {
+		t.Fatalf("点击正圆发送按钮失败：%v", err)
+	}
+	h.applyUntil("会话建好", func() bool { return h.app.CurrentID != "" })
+	close(h.model.next)
+	h.applyUntil("回复答完", func() bool { return h.app.CurrentView().Cancel == nil })
+}
+
 func colorDiff(a, b color.RGBA) int {
 	abs := func(v int) int {
 		if v < 0 {
@@ -274,4 +402,52 @@ func colorDiff(a, b color.RGBA) int {
 		return v
 	}
 	return abs(int(a.R)-int(b.R)) + abs(int(a.G)-int(b.G)) + abs(int(a.B)-int(b.B))
+}
+
+func TestWelcomeDailyQuoteRestoredAndToggleable(t *testing.T) {
+	h := newHarness(t)
+	if err := shellbuiltin.Init(&h.app.App, nil, &h.app.builtinHost); err != nil {
+		t.Fatalf("shellbuiltin.Init 失败：%v", err)
+	}
+	h.app.setGateway(testGateway)
+	h.tester.Frame()
+
+	wantQuote := dailyquotedomain.PickBuiltin("zh-Hans", time.Now())
+	if wantQuote == "" {
+		t.Fatal("内置中文每日一句不应为空")
+	}
+	h.applyUntil("每日一句异步就绪并请求重绘", func() bool {
+		if wc := h.app.RT.Plugins.ActiveWelcomeLineContributor(); wc != nil {
+			txt, ready := wc.CurrentWelcomeLine("zh-Hans")
+			return ready && txt != ""
+		}
+		return false
+	})
+	h.settle()
+
+	if !h.tester.HasText(wantQuote) {
+		t.Fatalf("启用每日一句插件后欢迎页应显示当日语录 %q，画面上是 %q", wantQuote, h.tester.Texts())
+	}
+	greetRect, okG := h.tester.Find(chatrun.Greeting(h.tester.Now()))
+	quoteRect, okQ := h.tester.Find(wantQuote)
+	inputRect, okI := h.tester.Find("消息")
+	if !okG || !okQ || !okI {
+		t.Fatalf("应同时定位问候语/每日一句/输入框：okG=%v okQ=%v okI=%v", okG, okQ, okI)
+	}
+	if quoteRect.Y <= greetRect.Y+greetRect.H-1 || quoteRect.Y+quoteRect.H >= inputRect.Y {
+		t.Fatalf("每日一句应位于问候语下方且在输入框上方：greet=%+v quote=%+v input=%+v", greetRect, quoteRect, inputRect)
+	}
+	paneCenter := (kit.SidebarDefaultWidth + (1240 - kit.CardInset)) / 2
+	if math.Abs(float64((quoteRect.X+quoteRect.W/2)-paneCenter)) > 5 {
+		t.Fatalf("每日一句应在对话区水平居中：paneCenter=%.1f quote=%+v", paneCenter, quoteRect)
+	}
+
+	// 热停用每日一句后，语录立即隐藏且不冒出旧副标题。
+	if err := h.app.RT.Plugins.SetEnabled(dailyquotedomain.PluginID, false, nil); err != nil {
+		t.Fatalf("停用每日一句插件失败：%v", err)
+	}
+	h.settle()
+	if h.tester.HasText(wantQuote) || h.tester.HasText("想聊点什么？") {
+		t.Fatalf("停用每日一句插件后不应再显示语录或旧副标题，画面上是 %q", h.tester.Texts())
+	}
 }

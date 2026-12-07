@@ -2,7 +2,11 @@
 // 所有 internal/ui/* 组件与业务界面应优先引用本文件常量，杜绝散落魔法数字。
 package theme
 
-import "github.com/egoist/mygo/ui"
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // 字阶刻度（对齐 Satin 桌面产品字阶，正文字重以 400/500/600 三档为主）。
 const (
@@ -166,6 +170,26 @@ func AnimateToOrJump(el ui.Element, key any, target float32, anim ui.Animation, 
 		return target
 	}
 	return el.AnimateTo(key, target, anim)
+}
+
+// 统一按压微动效令牌（全局图标按钮、胶囊按钮与动作按钮共用同一触感曲线）。
+const (
+	PressScaleDown     float32 = 0.94
+	PressDownDuration          = 100 * time.Millisecond
+	PressReleaseSpring         = 280 * time.Millisecond
+	PressReleaseBounce         = 0.06
+	IconDisabledAlpha          = float32(0.34)
+)
+
+// ApplyPressMotion 对可交互按钮施加全站统一的按压缩放与弹性回弹微动效（尊重 reduced）。
+func ApplyPressMotion(el ui.Element, pressed, reduced bool) ui.Element {
+	pose := ui.Pose{Scale: 1}
+	anim := ui.Animation{Spring: ui.SpringOptions{Duration: PressReleaseSpring, Bounce: PressReleaseBounce}}
+	if pressed {
+		pose = ui.Pose{Scale: PressScaleDown}
+		anim = ui.Animation{Duration: PressDownDuration, Ease: ui.CubicBezier(0.22, 1, 0.36, 1)}
+	}
+	return AnimatePoseOrInstant(el, pose, anim, reduced)
 }
 
 // AnimatePoseOrInstant 在 instant 为 false 时调用 el.AnimatePose(pose, anim)；

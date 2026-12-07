@@ -153,7 +153,39 @@ type SessionListState struct {
 	SessRects map[string]ui.Rect
 
 	HoverCard   SidebarHoverCardState
+	Shortcuts   SidebarShortcutsUIState
 	GroupsCache SidebarGroupsCache
+}
+
+// SidebarShortcutDragState 追踪侧栏顶部自定义功能行的拖拽排序态。
+type SidebarShortcutDragState struct {
+	Active, Started                bool
+	ItemID, Title                  string
+	From, To                       int
+	StartX, StartY, DeltaX, DeltaY float32
+	PointerX, PointerY             float32
+	IDs                            []string
+}
+
+// SidebarShortcutMenuState 描述右键快捷项或「新对话」时在指针处弹出的上下文菜单。
+type SidebarShortcutMenuState struct {
+	ItemID, ItemTitle string
+	Point             ui.Point
+}
+
+// SidebarShortcutsUIState 聚合侧栏顶部快捷区的编辑态、稳锚自定义浮层、右键菜单、长按蓄力与进退场保活状态。
+type SidebarShortcutsUIState struct {
+	EditMode, PickerOpen bool
+	PickerClosedAt       time.Time
+	TopAnchorHandle      ui.Handle
+	ContextMenu          *SidebarShortcutMenuState
+	LongPressID          string
+	LongPressSince       time.Time
+	LongPressFired       bool
+	Drag                 SidebarShortcutDragState
+	ItemRects            map[string]ui.Rect
+	OrderTrack           []string
+	LeavingCollapses     map[string]bool
 }
 
 type SidebarHoverCardKind int

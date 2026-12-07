@@ -173,10 +173,10 @@ type Labels struct {
 func DefaultLabels() Labels {
 	return Labels{
 		WebTitle:            "网页搜索",
-		WebSubtitle:         "让 Agent 能联网检索最新资料。中文搜索建议至少配置一个需密钥的搜索源。",
+		WebSubtitle:         "让 Agent 免费联网检索最新资料：默认通过内置浏览器搜必应，也可按需配置高速 API 搜索源。",
 		ActiveProviderLabel: "当前生效",
 		ModeAutoTag:         "自动选源",
-		ModeAutoFallbackTag: "自动兜底",
+		ModeAutoFallbackTag: "默认免费",
 		ModePinnedTag:       "已固定",
 		ResetAutoAction:     "恢复自动",
 		MissingKeyTitle: func(name string) string {

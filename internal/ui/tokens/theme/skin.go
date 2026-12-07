@@ -89,6 +89,8 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 	out.Ink = pickColor(skin.Ink, out.Ink)
 	out.InkMuted = pickColor(skin.InkMuted, out.InkMuted)
 	out.InkFaint = pickColor(skin.InkFaint, out.InkFaint)
+	out.Icon = out.Shell.Mix(out.Ink, 0.80)
+	out.IconMuted = out.Shell.Mix(out.Ink, 0.64)
 	out.Accent = pickColor(skin.Accent, out.Accent)
 	out.AccentDim = pickColor(skin.AccentDim, out.AccentDim)
 	out.OnAccent = pickColor(skin.OnAccent, out.OnAccent)
@@ -132,7 +134,14 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 	}
 	if skin.HasRadiusCard {
 		out.RCard = skin.RadiusCard
-		out.RDialog = skin.RadiusCard * 1.15
+		out.RDialog = max(skin.RadiusCard*1.35, skin.RadiusCard+6)
+		out.RBubble = max(skin.RadiusCard+4, 18)
+	}
+	if out.RPill <= 0 {
+		out.RPill = 999
+	}
+	if out.RBubble <= 0 {
+		out.RBubble = 20
 	}
 	return out
 }

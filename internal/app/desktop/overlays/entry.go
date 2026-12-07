@@ -16,6 +16,7 @@ import (
 // OverlayBuilders 汇总所有由顶层壳层注入的跨业务域浮层与模态弹窗渲染器，取代原 state.Bus 上的 36 个 Build* 插槽。
 type OverlayBuilders struct {
 	BuildSidebarDrawer                   func(c *ui.Context, p theme.Palette, topInset float32)
+	BuildSidebarShortcutsPicker          func(c *ui.Context, p theme.Palette)
 	BuildSessionMenu                     func(c *ui.Context, p theme.Palette)
 	BuildProjectMenu                     func(c *ui.Context, p theme.Palette)
 	BuildProjectSortMenu                 func(c *ui.Context, p theme.Palette)

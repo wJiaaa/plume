@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"plume/internal/infra/netguard"
 	"plume/internal/infra/redact"
 )
 
@@ -183,7 +184,7 @@ func newSafeDialContext(lookup ipLookupFunc, dial rawDialFunc) func(ctx context.
 					return nil, fmt.Errorf("Refused: 目标主机解析出非法地址 (%s)", redact.Text(host))
 				}
 				norm := addr.Unmap().WithZone("")
-				if isPrivateAddr(norm) {
+				if isPrivateAddr(norm) && !netguard.IsAllowedTUNFakeIP(trimmed, norm) {
 					return nil, fmt.Errorf("Refused: 不允许访问本机或私网地址 (%s)", redact.Text(host))
 				}
 				allowed = append(allowed, norm)

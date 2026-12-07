@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -151,6 +152,8 @@ func toolKindCategory(name string, raw json.RawMessage) string {
 			return "explore"
 		}
 		return "terminal"
+	case "web_search", "web_fetch":
+		return "web"
 	case "mcp_search", "mcp_call":
 		return "mcp"
 	default:
@@ -161,9 +164,16 @@ func toolKindCategory(name string, raw json.RawMessage) string {
 	}
 }
 
-// toolCategoryMerges 对齐旧 Plume turn-blocks.ts MERGES：连续的探索、改文件和终端调用合为同一工作流 Step。
+// ToolCategoryMerges 控制连续工具调用是否聚合为同一颗高质感工具胶囊：
+// 除独立交互卡片（ask_user / submit_plan / todo_write / skin_studio_theme）外，
+// 连续的联网搜索、网页抓取、文件探索、修改、终端命令与 MCP 调用统一顺滑聚合，避免堆叠多颗零散胶囊。
 func ToolCategoryMerges(cat string) bool {
-	return cat == "explore" || cat == "files" || cat == "terminal"
+	switch cat {
+	case "", "ask_user", "submit_plan", "todo_write", "skin_studio_theme":
+		return false
+	default:
+		return true
+	}
 }
 
 func toolDisplayNameFor(m locales.Messages, name string) string {
@@ -349,4 +359,35 @@ func planCardActionMetrics(a *state.App, c *ui.Context, cp *state.ChatPane, card
 		actionsW = max(0, cardW-2*planCardMainPadX)
 	}
 	return actionsW, cardW <= 0 || actionsW > planCardHideKeysWidth
+}
+
+func buildAskReply(ap *statewf.AskUserPayload, st *askCardState, isMulti bool) (statewf.AskUserReply, bool) {
+	custom := strings.TrimSpace(st.customText)
+	if isMulti {
+		var vals []string
+		for i, opt := range ap.Options {
+			if st.selected[i] {
+				vals = append(vals, opt.Label)
+			}
+		}
+		if st.customOn && custom != "" {
+			vals = append(vals, custom)
+		}
+		if len(vals) == 0 {
+			return statewf.AskUserReply{}, false
+		}
+		return statewf.AskUserReply{Answer: vals}, true
+	}
+	if st.customOn {
+		if custom == "" {
+			return statewf.AskUserReply{}, false
+		}
+		return statewf.AskUserReply{Answer: custom}, true
+	}
+	for i, opt := range ap.Options {
+		if st.selected[i] {
+			return statewf.AskUserReply{Answer: opt.Label}, true
+		}
+	}
+	return statewf.AskUserReply{}, false
 }

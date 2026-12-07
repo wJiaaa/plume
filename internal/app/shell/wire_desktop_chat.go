@@ -219,9 +219,12 @@ func (a *app) wireChatHosts() {
 		BuildEnvironmentCard: func(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {
 			deskoverlays.BuildEnvironmentCard(s, &a.desktop.overlays, c, sv, width, p)
 		},
-		OpenSession:             a.sessions.OpenSession,
-		ContinueSession:         continueSession,
-		ContinueCurrent:         continueCurrent,
+		OpenSession:     a.sessions.OpenSession,
+		ContinueSession: continueSession,
+		ContinueCurrent: continueCurrent,
+		RetryLastTurnFor: func(sid string) {
+			sessionops.RetryLastTurnFor(s, &a.chat.modelmenu, sid, a.turns.TruncateAndRunTurn)
+		},
 		RequestRevertMessageFor: reqRevertFor,
 		RequestRevertMessage:    func(c *ui.Context, msg *state.ChatMessage, isLastUser bool) { reqRevertFor(c, "", msg, isLastUser) },
 		BeginInlineEditFor:      func(c *ui.Context, sid string, msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, c, sid, msg) },

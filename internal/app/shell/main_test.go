@@ -140,8 +140,11 @@ func (h *harness) sendByEnter(text string) {
 
 func TestWithoutMagpie(t *testing.T) {
 	h := newHarness(t)
-	if !h.tester.HasText("先在设置 › 模型里把 Plume 接到 Magpie") {
-		t.Errorf("没接 Magpie 时欢迎页应说明，画面上是 %q", h.tester.Texts())
+	if h.tester.HasText("先在设置 › 模型里把 Plume 接到 Magpie") {
+		t.Errorf("欢迎页不应再展示旧副标题提示，画面上是 %q", h.tester.Texts())
+	}
+	if !h.tester.HasText("连接 Magpie") {
+		t.Errorf("没接 Magpie 时输入框底栏应展示连接 Magpie 按钮，画面上是 %q", h.tester.Texts())
 	}
 	h.tester.Type("你好")
 	h.tester.Key(0, ui.KeyEnter)
@@ -415,12 +418,12 @@ func TestSidebarResize(t *testing.T) {
 	if h.app.Prefs.SidebarWidth != 400 {
 		t.Fatalf("窗口缩窄不应改写偏好宽度，实际 %v", h.app.Prefs.SidebarWidth)
 	}
-	if shown, _ := sidebarrail.SidebarWidthFor(&h.app.App, 760); shown != 292 {
-		t.Fatalf("760px 窗口下扣除 48px 活动栏后侧栏显示宽度应夹到 292，实际 %v", shown)
+	if shown, _ := sidebarrail.SidebarWidthFor(&h.app.App, 760); shown != 336 {
+		t.Fatalf("760px 窗口下扣除内容最小宽与边距后侧栏显示宽度应夹到 336，实际 %v", shown)
 	}
-	h.tester.Move(kit.RailWidth+292, 300)
+	h.tester.Move(336, 300)
 	if got := h.tester.Cursor(); got != ui.CursorResizeColumn {
-		t.Fatalf("窄窗下侧栏分界应在 %v，实际光标 %v", kit.RailWidth+292, got)
+		t.Fatalf("窄窗下侧栏分界应在 336，实际光标 %v", got)
 	}
 	h.tester.SetSize(1240, 760)
 	h.tester.Frame()
@@ -477,26 +480,26 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	h.app.CurrentID = "s1"
 	h.settle()
 
-	// 活动栏：48px 固定在最左侧，顶部是对话入口，底部是设置入口。
-	railChat, ok := h.tester.Find("对话")
+	// 无左侧 48px 活动栏：不再渲染旧活动栏「对话」按钮，设置入口固定置底在侧栏左下角。
+	if _, ok := h.tester.Find("对话"); ok {
+		t.Fatal("已移除左侧活动栏，不应再渲染旧活动栏「对话」按钮")
+	}
+	sidebarSettings, ok := h.tester.Find("设置")
 	if !ok {
-		t.Fatal("找不到活动栏对话按钮")
+		t.Fatal("找不到侧栏左下角设置按钮")
 	}
-	railSettings, ok := h.tester.Find("设置")
-	if !ok {
-		t.Fatal("找不到活动栏设置按钮")
+	if sidebarSettings.X < 0 || sidebarSettings.X+sidebarSettings.W > kit.SidebarDefaultWidth {
+		t.Fatalf("设置按钮应位于左侧栏内：settings=%v", sidebarSettings)
 	}
-	if railChat.X < 0 || railChat.X+railChat.W > kit.RailWidth || railSettings.X < 0 || railSettings.X+railSettings.W > kit.RailWidth {
-		t.Fatalf("对话与设置按钮应在最左侧 48px 活动栏内：chat=%v settings=%v", railChat, railSettings)
-	}
-	if railChat.Y < kit.MainToolbarHeight {
-		t.Fatalf("活动栏对话按钮应在 40px 顶行下方：chat=%v", railChat)
-	}
-	if railSettings.Y <= railChat.Y+400 {
-		t.Fatalf("活动栏设置按钮应在活动栏底部：chat=%v settings=%v", railChat, railSettings)
+	if sidebarSettings.Y < 680 {
+		t.Fatalf("设置按钮应固定贴底于侧栏左下角：settings=%v", sidebarSettings)
 	}
 
-	// 顶行按钮：后退、前进、侧栏开关固定排在红绿灯右侧，位置不随侧栏开合变化。
+	// 顶行按钮：[侧栏开关] [后退] [前进] [搜索] 固定排在红绿灯右侧，位置不随侧栏开合变化。
+	toggle, ok := h.tester.Find("收起侧边栏 (" + kit.ShortcutLabel("B") + ")")
+	if !ok {
+		t.Fatal("找不到侧栏开关")
+	}
 	back, ok := h.tester.Find("后退")
 	if !ok {
 		t.Fatal("找不到后退按钮")
@@ -505,24 +508,32 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到前进按钮")
 	}
-	toggle, ok := h.tester.Find("收起侧边栏 (" + kit.ShortcutLabel("B") + ")")
+	search, ok := h.tester.Find("搜索")
 	if !ok {
-		t.Fatal("找不到侧栏开关")
+		t.Fatal("找不到顶栏搜索按钮")
 	}
-	if back.X != 82 || forward.X != back.X+28+6 || toggle.X != forward.X+28+2 {
-		t.Fatalf("后退/前进/侧栏开关应紧挨红绿灯右侧固定排列（x=82 起，间距 6/2）：back=%v forward=%v toggle=%v", back, forward, toggle)
+	if toggle.X != 82 || back.X != toggle.X+28+2 || forward.X != back.X+28+2 || search.X != forward.X+28+2 {
+		t.Fatalf("顶栏按钮应按 [侧栏] [后退] [前进] [搜索] 紧挨红绿灯右侧固定排列（x=82 起，间距 2）：toggle=%v back=%v forward=%v search=%v", toggle, back, forward, search)
 	}
-	if back.Y != toggle.Y || forward.Y != toggle.Y {
-		t.Fatalf("后退/前进应与侧栏开关垂直对齐：back=%v forward=%v toggle=%v", back, forward, toggle)
+	if back.Y != toggle.Y || forward.Y != toggle.Y || search.Y != toggle.Y {
+		t.Fatalf("顶栏四个导航按钮应垂直对齐：toggle=%v back=%v forward=%v search=%v", toggle, back, forward, search)
 	}
 
-	// 对话标题位于卡片外圈的 40px 顶行中：展开时左缘留白 10px + 15px 文件夹图标 + 6px 间距，右侧紧跟 28×28 的「⋯」按钮。
-	titleOpen, ok := h.tester.Find("外壳测试会话")
-	if !ok {
+	// 对话标题位于卡片外圈的 40px 顶行中：展开时左缘紧跟侧栏右侧 10px 留白与 15px 图标，右侧紧跟 28×28 的「⋯」按钮。
+	var titleOpen ui.Rect
+	foundTitleOpen := false
+	for _, info := range h.tester.AccessAll() {
+		if info.Name == "外壳测试会话" && info.Bounds.Y < kit.MainToolbarHeight {
+			titleOpen = info.Bounds
+			foundTitleOpen = true
+			break
+		}
+	}
+	if !foundTitleOpen {
 		t.Fatal("找不到顶行对话标题")
 	}
 	const folderOffset float32 = 15 + 6
-	if titleOpen.Y >= kit.MainToolbarHeight || titleOpen.X != kit.RailWidth+kit.SidebarDefaultWidth+10+folderOffset {
+	if titleOpen.Y >= kit.MainToolbarHeight || titleOpen.X != kit.SidebarDefaultWidth+10+folderOffset {
 		t.Fatalf("展开时对话标题应位于顶行且紧跟侧栏右侧 10px 留白与 15px 图标：title=%v", titleOpen)
 	}
 	titleActionOpen, ok := h.tester.Find("会话操作")
@@ -530,16 +541,26 @@ func TestShellStructureAndTopBar(t *testing.T) {
 		t.Fatalf("展开时会话操作按钮应为 28×28 并位于标题右侧 6px：title=%v action=%v", titleOpen, titleActionOpen)
 	}
 
-	// 侧栏展开时，侧栏内「新对话」落在活动栏右侧、顶行下方的合体圆角卡片左半边。
+	// 侧栏展开时，侧栏内「新对话」落在顶行下方的外置左侧栏内。
 	newChat, ok := h.tester.Find("新对话")
 	if !ok {
 		t.Fatal("找不到侧栏内的新对话按钮")
 	}
-	if newChat.X <= kit.RailWidth || newChat.X+newChat.W >= kit.RailWidth+kit.SidebarDefaultWidth || newChat.Y < kit.MainToolbarHeight {
-		t.Fatalf("新对话按钮应在活动栏右侧、顶行下方的卡片侧栏内：newChat=%v", newChat)
+	if newChat.X < 0 || newChat.X+newChat.W > kit.SidebarDefaultWidth || newChat.Y < kit.MainToolbarHeight {
+		t.Fatalf("新对话按钮应在顶行下方的外置侧栏内：newChat=%v", newChat)
 	}
 
-	// 收起侧栏：后退/前进/侧栏开关与活动栏按钮位置全部不变，顶行图标与标题左移并避开侧栏开关右侧 10px。
+	// 点击侧栏左下角的设置按钮打开设置弹窗。
+	if err := h.tester.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if !h.app.Settings.SettingsOpen {
+		t.Fatal("点击侧栏左下角设置按钮应打开设置弹窗")
+	}
+	h.app.Settings.SettingsOpen = false
+	h.settle()
+
+	// 收起侧栏：顶栏四个按钮位置全部不变，顶行标题左移并避开搜索按钮右侧 10px；左侧栏完全收起。
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
 	backCollapsed, ok := h.tester.Find("后退")
@@ -550,60 +571,41 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	if !ok || toggleCollapsed.X != toggle.X {
 		t.Fatalf("收起后侧栏开关位置不应变化：before=%v after=%v", toggle, toggleCollapsed)
 	}
-	titleCollapsed, ok := h.tester.Find("外壳测试会话")
-	if !ok || titleCollapsed.Y >= kit.MainToolbarHeight || titleCollapsed.X != toggleCollapsed.X+toggleCollapsed.W+10+folderOffset {
-		t.Fatalf("收起后标题应留在顶行且在侧栏开关右侧 10px 留白与 15px 图标之后：toggle=%v title=%v", toggleCollapsed, titleCollapsed)
+	searchCollapsed, ok := h.tester.Find("搜索")
+	if !ok || searchCollapsed.X != search.X {
+		t.Fatalf("收起后顶栏搜索按钮位置不应变化：before=%v after=%v", search, searchCollapsed)
 	}
-	railSettingsCollapsed, ok := h.tester.Find("设置")
-	if !ok || railSettingsCollapsed.X != railSettings.X || railSettingsCollapsed.Y != railSettings.Y {
-		t.Fatalf("收起后活动栏设置按钮位置不应变化：before=%v after=%v", railSettings, railSettingsCollapsed)
+	titleCollapsed, ok := h.tester.Find("外壳测试会话")
+	if !ok || titleCollapsed.Y >= kit.MainToolbarHeight || titleCollapsed.X != searchCollapsed.X+searchCollapsed.W+10+folderOffset {
+		t.Fatalf("收起后标题应留在顶行且在搜索按钮右侧 10px 留白与 15px 图标之后：search=%v title=%v", searchCollapsed, titleCollapsed)
+	}
+	if _, ok := h.tester.Find("设置"); ok {
+		t.Fatal("收起侧栏后左下角侧栏设置按钮应随侧栏一同收起")
 	}
 
-	// 点击活动栏底部的设置按钮打开设置弹窗。
-	if err := h.tester.Click("设置"); err != nil {
+	// 收起侧栏状态下，点击顶栏「搜索」图标应打开 Cmd+K 命令面板。
+	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatal(err)
 	}
-	if !h.app.Settings.SettingsOpen {
-		t.Fatal("点击活动栏设置按钮应打开设置弹窗")
+	h.settle()
+	if !h.app.Overlays.CmdKOpen {
+		t.Fatal("点击顶栏搜索图标应打开命令面板")
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.Overlays.CmdKOpen = false
 	h.settle()
 
-	// 展开侧栏途中：顶行 20px 分隔线越过按钮区后即与下方卡片 1px 分隔线同列同步显出，不延迟到滑完后再淡入。
+	// 重新展开侧栏，确认顶行保持无多余竖向分隔线的极简外观，右侧独立白卡左边框清晰可辨。
 	h.tester.Key(ui.Cmd, ui.KeyB)
-	h.tester.Advance(180 * time.Millisecond)
-	img := h.tester.Image()
-	bg := img.RGBAAt(int(kit.RailWidth+kit.SidebarDefaultWidth)+100, 20)
-	// 找到顶行 20px 竖线当前所在的像素列，并核对卡片内侧栏右描边正好落在同一列。
-	foundTopX := -1
-	for x := int(toggleCollapsed.X+toggleCollapsed.W) + 10; x < int(kit.RailWidth+kit.SidebarDefaultWidth)+4; x++ {
-		if img.RGBAAt(x, 20) != bg {
-			foundTopX = x
-			break
-		}
-	}
-	if foundTopX < 0 {
-		t.Fatal("展开侧栏 180ms（越过按钮区后）顶行分隔线应已同步显现，不应延迟到展开结束后才出现")
-	}
-	cardDivider := img.RGBAAt(foundTopX, 120)
-	cardSidebarBg := img.RGBAAt(foundTopX-4, 120)
-	cardChatBg := img.RGBAAt(foundTopX+4, 120)
-	if cardDivider == cardSidebarBg || cardDivider == cardChatBg {
-		t.Fatalf("展开途中顶行分隔线（x=%d）应与下方卡片内 1px 分隔线严格同列：divider=%v sidebar=%v chat=%v", foundTopX, cardDivider, cardSidebarBg, cardChatBg)
-	}
-
-	// 回到新对话（无顶行标题）：顶行 20px 分隔线隐藏，下方卡片内 1px 分隔线保留。
 	h.settle()
-	h.app.sessions.OpenSession("")
-	h.settle()
-	welcomeImg := h.tester.Image()
-	dividerX := int(kit.RailWidth + kit.SidebarDefaultWidth - 1)
-	welcomeBg := welcomeImg.RGBAAt(dividerX+40, 20)
-	if got := welcomeImg.RGBAAt(dividerX, 20); got != welcomeBg {
-		t.Fatalf("新对话无标题时顶行不应显示竖向分隔线（x=%d）：got=%v bg=%v", dividerX, got, welcomeBg)
+	openImg := h.tester.Image()
+	outerBg := openImg.RGBAAt(int(kit.SidebarDefaultWidth)-20, 20)
+	if got := openImg.RGBAAt(int(kit.SidebarDefaultWidth), 20); got != outerBg {
+		t.Fatalf("极简两栏顶行不应绘制多余竖向分隔线：got=%v outerBg=%v", got, outerBg)
 	}
-	if welcomeImg.RGBAAt(dividerX, 120) == welcomeImg.RGBAAt(dividerX-4, 120) {
-		t.Fatalf("新对话时下方卡片内侧栏 1px 分隔线应继续显示（x=%d）", dividerX)
+	sidebarPx := openImg.RGBAAt(int(kit.SidebarDefaultWidth)-20, 300)
+	chatPx := openImg.RGBAAt(int(kit.SidebarDefaultWidth)+20, 300)
+	if sidebarPx == chatPx {
+		t.Fatalf("外置侧栏与右侧悬浮主卡片应有清晰层次区分：sidebar=%v chat=%v", sidebarPx, chatPx)
 	}
 }
 

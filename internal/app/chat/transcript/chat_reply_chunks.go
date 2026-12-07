@@ -129,7 +129,7 @@ func joinSelectedTexts(parts []ui.SelectedText) string {
 }
 
 // appendReplyTranscriptItems 把单条助手正文消息追加为 1 行（短/流式回复）或多个块级虚拟化行（长已完成回复）。
-func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessage, topGap float32, turn int, showActions, isTurnTail, stripFollowup bool, stats *state.TurnFooterStats) []state.TranscriptItem {
+func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessage, topGap float32, turn, userSeq int, isLastRound, showActions, isTurnTail, stripFollowup bool, stats *state.TurnFooterStats) []state.TranscriptItem {
 	src := m.Text
 	if stripFollowup && len(m.ToolCalls) == 0 {
 		src = nativeui.StripFollowup(src)
@@ -151,6 +151,8 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 				Key:           fmt.Sprintf("reply-%d-c%d", m.Id, idx),
 				TopGap:        rowGap,
 				Turn:          turn,
+				UserSeq:       userSeq,
+				IsLastRound:   isLastRound,
 				Msg:           m,
 				ReplyDoc:      doc,
 				ReplyChunkIdx: idx,
@@ -166,6 +168,8 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 		Key:           fmt.Sprintf("reply-%d", m.Id),
 		TopGap:        topGap,
 		Turn:          turn,
+		UserSeq:       userSeq,
+		IsLastRound:   isLastRound,
 		Msg:           m,
 		ReplyChunkIdx: -1,
 		ShowActions:   showActions,
@@ -175,14 +179,14 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 }
 
 // buildReplyChunkSegmentFor 渲染已拆块长回复中的单个分块，使用目标窗格独占 Markdown 选项槽并挂载操作栏。
-func (a *view) buildReplyChunkSegmentFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, doc *markdown.PreparedDocument, chunkIdx int, showActions, turnHovered bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) {
+func (a *view) buildReplyChunkSegmentFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, mdOpts *markdown.Options, m *state.ChatMessage, doc *markdown.PreparedDocument, chunkIdx, userSeq int, isLastRound, showActions, turnHovered bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) {
 	col := ui.Column(paneKey(cp, c, fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).FillWidth().Gap(4)
 	cwd := a.paneCWD(cp, view)
 	col.Children(func() {
 		chatmd.ConfigureMarkdownOptionsForPane(a.App, a.host.Markdown, c, cp, mdOpts, p, cwd, m.Id, chatmd.KindReply)
 		markdown.ViewChunk(paneKey(cp, c, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)), doc, chunkIdx, mdOpts)
 		if showActions && strings.TrimSpace(m.Text) != "" {
-			a.buildReplyActionsFor(c, view, cp, m, col, turnHovered, stats, sessionRunning, p)
+			a.buildReplyActionsFor(c, view, cp, m, col, userSeq, isLastRound, turnHovered, stats, sessionRunning, p)
 		}
 	})
 }

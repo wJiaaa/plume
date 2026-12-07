@@ -54,7 +54,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	var items []state.TranscriptItem
 	var prevMsgTime time.Time
 
-	emitAssistantSeg := func(seg []*state.ChatMessage, isTailSeg bool, turn int, stats *state.TurnFooterStats, footerTarget *state.ChatMessage, trailer bool) {
+	emitAssistantSeg := func(seg []*state.ChatMessage, isTailSeg bool, turn, userSeq int, isLastRound bool, stats *state.TurnFooterStats, footerTarget *state.ChatMessage, trailer bool) {
 		if len(seg) == 0 {
 			return
 		}
@@ -111,16 +111,15 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 					flushTools()
 				}
 				if len(pendingMembers) == 0 {
+					// 对齐 Arc AI Chat：工具调用之前的思考行始终独立呈现在顶部（带 Plume 品牌微动效 Logo），
+					// 工具胶囊 Pill 紧随其下，不再被合并吞进工具折叠标题里。
+					settleThoughts()
 					pendingCat = cat
 					if tc.Id != "" {
 						pendingKey = fmt.Sprintf("%d-%s-%d", msgID, tc.Id, idx)
 					} else {
 						pendingKey = fmt.Sprintf("%d-%s-%d", msgID, tc.Name, idx)
 					}
-					for _, tm := range thoughts {
-						pendingMembers = append(pendingMembers, state.ToolGroupMember{ThinkingMsg: tm, ThinkingLive: thinkingStillWriting(tm)})
-					}
-					thoughts = nil
 				} else if chattools.ToolCategoryMerges(cat) {
 					pendingCat = cat
 				}
@@ -166,7 +165,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				if isFooter {
 					itemStats = stats
 				}
-				items = appendReplyTranscriptItems(items, m, gapBefore(10), turn, isFooter && !trailer, isNewest, stripFollowup, itemStats)
+				items = appendReplyTranscriptItems(items, m, gapBefore(12), turn, userSeq, isLastRound, isFooter && !trailer, isNewest, stripFollowup, itemStats)
 			}
 			if len(m.ToolCalls) > 0 {
 				appendToolCalls(m.Id, m.ToolCalls)
@@ -215,8 +214,14 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		for roundEnd < len(messages) && !isRegularUser(messages[roundEnd]) {
 			roundEnd++
 		}
+		roundUserSeq := -1
 		if isRegularUser(messages[roundStart]) {
 			turn++
+			if messages[roundStart].Seq >= 0 {
+				roundUserSeq = messages[roundStart].Seq
+			} else {
+				roundUserSeq = messages[roundStart].Id
+			}
 		}
 		var roundAssts []*state.ChatMessage
 		for k := roundStart; k < roundEnd; k++ {
@@ -229,6 +234,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		footerTarget, roundTrailer := planRoundFooter(roundAssts, running, isLastRound)
 		deferredRoundSeq := -1
 
+		var itemsStartOfRound = len(items)
 		for k := roundStart; k < roundEnd; {
 			m := messages[k]
 			if m.Mine && !cards.IsBackgroundCommandDelivery(m) {
@@ -241,7 +247,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				showTime := !m.Steered && !m.CreatedAt.IsZero() && (prevMsgTime.IsZero() ||
 					m.CreatedAt.Sub(prevMsgTime) >= timeSeparatorPause ||
 					!kit.SameCalendarDay(prevMsgTime, m.CreatedAt))
-				gap := float32(16)
+				gap := float32(24)
 				if m.Steered {
 					gap = 10
 				}
@@ -291,7 +297,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				needRunCut := cutSeq >= 0 && hasPendingRunBefore(cutSeq)
 				modelChanged := tm.Done && tm.ModelID != "" && lastCompletedModel != "" && lastCompletedModel != tm.ModelID
 				if (needRunCut || modelChanged) && idx > subStart {
-					emitAssistantSeg(seg[subStart:idx], false, turn, roundStats, footerTarget, roundTrailer)
+					emitAssistantSeg(seg[subStart:idx], false, turn, roundUserSeq, isLastRound, roundStats, footerTarget, roundTrailer)
 					subStart = idx
 				}
 				if needRunCut {
@@ -312,7 +318,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 				}
 			}
 			if subStart < len(seg) {
-				emitAssistantSeg(seg[subStart:], isLastRound && isFinalSegOfRound, turn, roundStats, footerTarget, roundTrailer)
+				emitAssistantSeg(seg[subStart:], isLastRound && isFinalSegOfRound, turn, roundUserSeq, isLastRound, roundStats, footerTarget, roundTrailer)
 			}
 			if maxSegSeq >= 0 {
 				if isFinalSegOfRound && roundTrailer && footerTarget != nil {
@@ -325,7 +331,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		if roundTrailer && footerTarget != nil {
 			items = append(items, state.TranscriptItem{
 				Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", footerTarget.Id),
-				TopGap: 4, Turn: turn, Msg: footerTarget, TurnStats: roundStats,
+				TopGap: 6, Turn: turn, UserSeq: roundUserSeq, IsLastRound: isLastRound, Msg: footerTarget, TurnStats: roundStats,
 			})
 		}
 		// 仅在最末已结算回合存在净文件变更时挂出唯一交付卡；运行中、停在未结算工具步或存在未返回子 Agent / 运行中一次性后台命令时不挂出。
@@ -340,6 +346,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		if deferredRoundSeq >= 0 {
 			emitRunsUpTo(deferredRoundSeq)
 		}
+		markIndentedRoundTools(items, itemsStartOfRound)
 		roundStart = roundEnd
 	}
 	for rIdx := range compactionRuns {
@@ -371,6 +378,11 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 	}
 	needTail := running || hasStopTail || hasIncompleteTodos || (lastReply != nil && (!lastReply.Done || lastReply.Stopped || lastReply.Failed != ""))
 	if needTail {
+		if running && !hasStopTail && lastReply != nil && lastReply.Failed == "" && !lastReply.Stopped {
+			if promoted, ok := promoteRunningTailAboveRoundTools(items, lastTurn, lastReply); ok {
+				return promoted
+			}
+		}
 		items = appendOrEmbedTranscriptTail(items, lastTurn, lastReply, running)
 	}
 	return items

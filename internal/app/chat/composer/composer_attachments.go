@@ -88,8 +88,8 @@ func (a *view) composerChipMetrics(cardW float32) (availW, fontSize, lineH float
 		fontSize = 14
 	}
 	lineH = composerDefaultLineHeight
-	if cardW > 32 {
-		availW = cardW - 32
+	if cardW > 36 {
+		availW = cardW - 36
 	}
 	return availW, fontSize, lineH
 }
@@ -350,4 +350,35 @@ func (a *view) checkSentPathExists(m locales.Messages, label, name, srcPath stri
 
 func (a *view) checkAttachmentPathExists(m locales.Messages, att state.PendingAttachment) bool {
 	return a.checkSentPathExists(m, att.Label, att.Name, att.SourcePath)
+}
+
+func (h *Host) disposeView(v *state.SessionView) {
+	if h.DisposeSessionView != nil {
+		h.DisposeSessionView(v)
+	}
+}
+
+func (h *Host) showSession(id string) {
+	if h.ShowSession != nil {
+		h.ShowSession(id)
+	}
+}
+
+func (h *Host) openSession(id string) {
+	if h.OpenSession != nil {
+		h.OpenSession(id)
+	}
+}
+
+func (h *Host) openCommandsSettings() {
+	if h.OpenCommandsSettings != nil {
+		h.OpenCommandsSettings()
+	}
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
 }

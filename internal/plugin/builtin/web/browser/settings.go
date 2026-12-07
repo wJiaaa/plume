@@ -16,9 +16,9 @@ import (
 const (
 	settingsFileName  = "browser.json"
 	maxBookmarkCount  = 200
-	defaultEngineID   = "google"
+	defaultEngineID   = "bing"
 	customEngineID    = "custom"
-	defaultCustomTmpl = "https://www.google.com/search?q=%s"
+	defaultCustomTmpl = "https://www.bing.com/search?q=%s"
 )
 
 // SearchEnginePreset 描述内置搜索引擎选项。
@@ -28,11 +28,11 @@ type SearchEnginePreset struct {
 	Template string `json:"template"`
 }
 
-// BuiltinSearchEngines 返回所有预置搜索引擎。
+// BuiltinSearchEngines 返回所有预置搜索引擎（默认必应，兼容国内直连与代理环境）。
 func BuiltinSearchEngines() []SearchEnginePreset {
 	return []SearchEnginePreset{
-		{ID: "google", Name: "Google", Template: "https://www.google.com/search?q=%s"},
 		{ID: "bing", Name: "Bing", Template: "https://www.bing.com/search?q=%s"},
+		{ID: "google", Name: "Google", Template: "https://www.google.com/search?q=%s"},
 		{ID: "duckduckgo", Name: "DuckDuckGo", Template: "https://duckduckgo.com/?q=%s"},
 		{ID: "baidu", Name: "Baidu", Template: "https://www.baidu.com/s?wd=%s"},
 	}

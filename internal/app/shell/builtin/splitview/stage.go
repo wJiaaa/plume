@@ -174,7 +174,7 @@ func (p *Plugin) buildFallbackTopTitle(
 	req stateplugins.StagePaneTopRowReq,
 ) {
 	if slot.SessionID != "" {
-		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(pal.InkFaint).Shrink(0)
+		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(pal.Icon).Shrink(0)
 	}
 	ui.Text(c, p.resolveSessionTitle(slot.SessionID, m)).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
 		TextColor(pal.Ink).SingleLine().Shrink(1).MinWidth(0)

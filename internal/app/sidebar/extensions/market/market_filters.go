@@ -6,6 +6,7 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -69,19 +70,20 @@ func BuildFilterBar(
 			btn := ui.ButtonBase(c.Key("market-f-more-"+string(tab))).Bind(&st.Market.MoreShelvesAnchor).
 				Height(theme.HeightForm).Padding(0, 14).Radius(16).
 				Cursor(ui.CursorPointer).Label(moreText)
-			bg, fg, weight := ui.Transparent, p.InkMuted, theme.WeightRegular
+			bg, fg, icFg, weight := ui.Transparent, p.InkMuted, p.Icon, theme.WeightRegular
 			if moreActive {
-				bg, fg, weight = p.CardHover, p.Ink, theme.WeightMedium
+				bg, fg, icFg, weight = p.CardHover, p.Ink, p.Ink, theme.WeightMedium
 			} else if btn.Hovered() {
-				bg, fg = p.CardHover.Alpha(0.6), p.Ink
+				bg, fg, icFg = p.CardHover.Alpha(0.6), p.Ink, p.Ink
 			}
 			p.Hover(btn.Background(bg))
 			btn.OnClick(func() { st.Market.ToggleMenu("more-shelves") })
+			moreHov := btn.Hovered() || st.Market.OpenMenu == "more-shelves"
 			btn.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					ui.Icon(c, moreIcon).Size(15, 15).TextColor(fg).Shrink(0)
+					action.AnimatedIcon(c, "market-f-more-ico-"+string(tab), moreIcon, 15, icFg, moreHov, p.Reduced)
 					ui.Text(c, moreText).FontSize(marketFontLabel).FontWeight(weight).TextColor(fg).SingleLine()
-					ui.Icon(c, icons.ChevronDown).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
+					action.AnimatedIcon(c, "market-f-more-chev-"+string(tab), icons.ChevronDown, 13, p.IconMuted, moreHov, p.Reduced)
 				})
 			})
 			if st.Market.OpenMenu == "more-shelves" {
@@ -110,18 +112,18 @@ func BuildFilterBar(
 func buildFilterChip(c *ui.Context, p theme.Palette, key, label string, icon *ui.SVG, active bool, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).Height(theme.HeightForm).Padding(0, 14).
 		Radius(16).Cursor(ui.CursorPointer).Label(label)
-	bg, fg, weight := ui.Transparent, p.InkMuted, theme.WeightRegular
+	bg, fg, icFg, weight := ui.Transparent, p.InkMuted, p.Icon, theme.WeightRegular
 	if active {
-		bg, fg, weight = p.CardHover, p.Ink, theme.WeightMedium
+		bg, fg, icFg, weight = p.CardHover, p.Ink, p.Ink, theme.WeightMedium
 	} else if btn.Hovered() {
-		bg, fg = p.CardHover.Alpha(0.6), p.Ink
+		bg, fg, icFg = p.CardHover.Alpha(0.6), p.Ink, p.Ink
 	}
 	p.Hover(btn.Background(bg))
 	btn.OnClick(onClick)
 	btn.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 			if icon != nil {
-				ui.Icon(c, icon).Size(15, 15).TextColor(fg).Shrink(0)
+				action.AnimatedIcon(c, key+"-ico", icon, 15, icFg, btn.Hovered(), p.Reduced)
 			}
 			ui.Text(c, label).FontSize(marketFontLabel).FontWeight(weight).TextColor(fg).SingleLine()
 		})

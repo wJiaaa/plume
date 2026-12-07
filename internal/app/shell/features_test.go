@@ -69,7 +69,15 @@ func TestTitleBarMenuHistoryShortcutsAndNarrowDrawer(t *testing.T) {
 	h.settle()
 
 	// 点击顶行纯文本标题本身不弹菜单（仅用于显示与拖窗），点击右侧 28×28 的「⋯」按钮才打开下拉会话菜单。
-	titleRect, ok := h.tester.Find("会话二")
+	var titleRect ui.Rect
+	ok := false
+	for _, info := range h.tester.AccessAll() {
+		if info.Name == "会话二" && info.Bounds.Y < kit.MainToolbarHeight {
+			titleRect = info.Bounds
+			ok = true
+			break
+		}
+	}
 	if !ok || titleRect.Y >= kit.MainToolbarHeight {
 		t.Fatalf("找不到顶行会话标题：rect=%v ok=%v", titleRect, ok)
 	}
@@ -552,13 +560,10 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 		t.Fatalf("点击命令面板项应切换会话并关闭面板：current=%q open=%v", h.app.CurrentID, h.app.Overlays.CmdKOpen)
 	}
 
-	// 通知铃菜单：展示待查看会话并点击跳转。
+	// 通知菜单浮层逻辑保留：直接开启通知浮层仍能展示待查看失败会话并点击跳转。
 	h.app.sessions.OpenSession("")
 	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, state.ActivityFailed)
-	h.settle()
-	if err := h.tester.Click("通知"); err != nil {
-		t.Fatal(err)
-	}
+	h.app.Overlays.NotifyMenuOpen = true
 	h.settle()
 	if !h.tester.HasText("执行失败") {
 		t.Fatalf("通知菜单应显示失败会话，画面上是 %q", h.tester.Texts())

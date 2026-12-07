@@ -10,8 +10,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// CopyFeedbackDuration 是复制成功后保持对勾状态的标准时长。
-const CopyFeedbackDuration = 1500 * time.Millisecond
+// CopyFeedbackDuration 是复制成功后保持对勾状态的标准时长（对齐 Arc CopyButton 1800ms）。
+const CopyFeedbackDuration = 1800 * time.Millisecond
 
 // CopySpec 描述复制按钮的尺寸、文本来源与外部状态同步参数。
 type CopySpec struct {
@@ -94,14 +94,17 @@ func CopyButton(c *ui.Context, p theme.Palette, spec CopySpec) (ui.Element, bool
 	}
 	fg := spec.IdleFg
 	if fg == (ui.Color{}) {
-		fg = p.InkFaint
+		fg = p.Icon
 	}
 	hoverFg := spec.HoverFg
 	if hoverFg == (ui.Color{}) {
 		hoverFg = p.Ink
 	}
 
-	if btn.Hovered() {
+	if btn.Pressed() {
+		bg = p.Elevated
+		fg = hoverFg
+	} else if btn.Hovered() {
 		bg = hoverBg
 		fg = hoverFg
 	}
@@ -111,8 +114,28 @@ func CopyButton(c *ui.Context, p theme.Palette, spec CopySpec) (ui.Element, bool
 		fg = p.Ok
 	}
 
-	btn.Background(bg).Children(func() {
-		ui.Icon(c, ic).Size(iconSize, iconSize).TextColor(fg).ContentTransition(ui.ContentTransition{})
+	btn.Background(bg)
+	theme.ApplyPressMotion(btn, btn.Pressed(), p.Reduced)
+	btn.Children(func() {
+		// 未复制态启用 Lucide Animated 双页错开微动效；点击切对勾时从 0.68 轻盈弹性弹出至 1.0，零模糊零抖动。
+		if !copied {
+			AnimatedIcon(c, spec.Key+"-copy-anim", icons.Copy, iconSize, fg, btn.Hovered(), p.Reduced)
+			return
+		}
+		glyph := ui.Box(c.Key(spec.Key+"-check")).Size(iconSize, iconSize).Center()
+		if !p.Reduced {
+			seen := ui.Local(glyph, "popped", func() bool { return false })
+			if !*seen {
+				*seen = true
+				glyph.Scale(0.68, 0.68)
+				c.AnimationFrame()
+			} else {
+				glyph.AnimatePose(ui.Pose{Scale: 1}, ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.25}})
+			}
+		}
+		glyph.Children(func() {
+			ui.Icon(c, ic).Size(iconSize, iconSize).TextColor(fg)
+		})
 	})
 	return btn, copied
 }

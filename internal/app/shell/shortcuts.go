@@ -137,7 +137,7 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 		a.SkinStudio.DialogOpen = false
 		a.Settings.SettingsOpen = true
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.Overlays.CmdKOpen && !a.Settings.SettingsOpen && !a.AgentRuntime.SidebarNav.IsExtensions() && !inPluginPage {
+	if c.Shortcut(ui.Cmd, ui.KeyB) && !a.Overlays.CmdKOpen && !a.Settings.SettingsOpen {
 		deskbridge.ToggleSidebarClean(&a.App)
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyN) && !a.Overlays.CmdKOpen {
@@ -185,7 +185,12 @@ func (a *app) handleGlobalShortcuts(c *ui.Context) {
 	if !a.hasAnyOverlayOpen() {
 		inExt := a.AgentRuntime.SidebarNav.IsExtensions()
 		escapeHandled := false
-		if inPluginPage && c.Shortcut(0, ui.KeyEscape) {
+		if a.SessionList.Shortcuts.EditMode && c.Shortcut(0, ui.KeyEscape) {
+			a.SessionList.Shortcuts.EditMode = false
+			a.SessionList.Shortcuts.Drag = state.SidebarShortcutDragState{}
+			escapeHandled = true
+		}
+		if !escapeHandled && inPluginPage && c.Shortcut(0, ui.KeyEscape) {
 			a.LeavePluginRailPage()
 			escapeHandled = true
 		}

@@ -414,6 +414,22 @@
   "commonSave": "保存",
   "commonDone": "完成",
   "commonCopy": "复制",
+  "commonCopied": "已复制",
+  "chatGoodResponse": "赞同这条回答",
+  "chatBadResponse": "不满意这条回答",
+  "chatVersionPrev": "上一版回答",
+  "chatVersionNext": "下一版回答",
+  "chatVersionStatus": "第 {current} 版，共 {total} 版",
+  "@chatVersionStatus": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "commonClearSearch": "清空搜索",
   "commonRemove": "移除",
   "commonAdd": "添加",
@@ -512,6 +528,15 @@
   "welcomeGreetingNoon": "中午好",
   "welcomeGreetingAfternoon": "下午好",
   "welcomeGreetingEvening": "晚上好",
+  "welcomeHeroPrompt": "嗨 {name}，今天想做点什么？",
+  "@welcomeHeroPrompt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "welcomeHeroPromptGeneric": "今天想做点什么？",
   "welcomeSubtitleDefault": "想聊点什么？",
   "welcomeSubtitleProject": "要在 {project} 里开发什么？",
   "@welcomeSubtitleProject": {
@@ -1782,9 +1807,9 @@
   "chatAttachTooltip": "添加附件文件或图片",
   "chatQueuePausedStatus": "这一轮已停止；点「现在就发」，或再说一句把队伍推起来",
   "chatQueueSendNow": "现在就发",
-  "chatQueueWaitingStatus": "等这一轮结束后发出",
+  "chatQueueWaitingStatus": "当前任务完成后自动发送",
   "chatQueueSendNowBusyTooltip": "现在就发：停下正在跑的这一轮，拿这条重新开始",
-  "chatQueueListLabel": "排队中的消息",
+  "chatQueueListLabel": "排队消息",
   "chatQueueAttachmentsPreview": "[{count} 个附件]",
   "@chatQueueAttachmentsPreview": {
     "placeholders": {

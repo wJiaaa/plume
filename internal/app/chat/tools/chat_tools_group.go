@@ -3,6 +3,7 @@ package tools
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -12,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -101,10 +103,12 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 		}
 	}
 	marks := toolMarks{added: totalAdded, removed: totalRemoved}
-	if failedCount > 0 {
-		marks.status = "failed"
-	} else if current != nil {
-		marks.status = a.effectiveToolCallStatus(sid, current)
+	if current != nil {
+		if current.IsRealFailure() {
+			marks.status = "failed"
+		} else {
+			marks.status = a.effectiveToolCallStatus(sid, current)
+		}
 	} else if stoppedCount > 0 && stoppedCount == len(calls) {
 		marks.status = "stopped"
 	} else if deniedCount > 0 && deniedCount == len(calls) {
@@ -131,43 +135,72 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 		var hdr ui.Element
 		renderHead := func() {
 			hdr = ui.ButtonBase(paneKey(cp, c, "toolgrp-hdr-"+groupKey)).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(26).
-				Padding(2, 0).AlignItems(ui.Center).Label(shownHeadline).Disabled(!expandable).DimDisabled(false)
+				Padding(3, 10, 3, 9).Radius(p.RPill).AlignItems(ui.Center).Label(shownHeadline).Disabled(!expandable).DimDisabled(false)
 			if expandable {
 				hdr.Cursor(ui.CursorPointer).Expanded(open)
 			}
+			hovered := expandable && hdr.Hovered()
 			baseFg := p.InkMuted
-			if (expandable && hdr.Hovered()) || open || singleBgLive {
+			chipBg := p.Ink.Alpha(theme.Lerp(0.04, 0.06, p.DarkMix))
+			chipBorder := ui.Transparent
+			if open {
+				chipBg = p.Ink.Alpha(theme.Lerp(0.065, 0.095, p.DarkMix))
+				chipBorder = p.LineSoft.Alpha(0.75)
+				baseFg = p.Ink
+			} else if hovered || singleBgLive {
+				chipBg = p.Ink.Alpha(theme.Lerp(0.075, 0.10, p.DarkMix))
 				baseFg = p.Ink
 			}
-			p.Hover(hdr).Children(func() {
+			p.Hover(hdr.Background(chipBg).Border(1, chipBorder))
+			if expandable {
+				theme.ApplyPressMotion(hdr, hdr.Pressed(), reduced)
+			}
+			badges := CollectGroupBrandBadges(calls, 4)
+			webSources := 0
+			for _, tc := range calls {
+				if tc.Name == "web_search" || tc.Name == "web_fetch" {
+					webSources = countDistinctWebSources(calls)
+					break
+				}
+			}
+			ringBg := chipBg.Over(p.Shell)
+			hdr.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
-					if single {
-						if singleBgLive {
-							anim.DrawStatusSpinner(c, 13, p.Ink, reduced)
-						} else {
-							iconCol := p.InkFaint
-							if calls[0].IsRealFailure() {
-								iconCol = p.Danger
-							} else if (expandable && hdr.Hovered()) || open {
-								iconCol = baseFg
-							}
-							ui.Icon(c, ToolSemanticIcon(calls[0].Name)).Size(13, 13).TextColor(iconCol).Shrink(0)
-						}
+					activeSpin := singleBgLive || (runningCount > 0 && (!single || !calls[0].StartedAt.IsZero()))
+					switch {
+					case activeSpin:
+						anim.DrawStatusSpinner(c, 12.5, p.Icon, reduced)
+					case failedCount > 0 && failedCount == len(calls):
+						ui.Icon(c, icons.CircleAlert).Size(13.5, 13.5).TextColor(p.Danger).Shrink(0)
+					case len(badges) == 1:
+						renderColoredBadge(c, badges[0], 14, p.DarkMix)
+					default:
+						// 多品牌聚合时，左端展示语义动作图标、文案后紧跟彩色官方品牌聚合簇，避免首图标与聚合簇重复。
+						ui.Icon(c, ToolSemanticIcon(calls[0].Name)).Size(13.5, 13.5).TextColor(p.Icon).Shrink(0)
 					}
 					var words []ui.Span
 					if !headGlide {
 						if current != nil {
-							words = toolLabelSpans(currentLbl, baseFg, p.Ink, p.InkFaint, 13.5)
+							words = toolLabelSpans(currentLbl, baseFg, p.Ink, p.InkFaint, 12.5)
 						} else {
-							words = []ui.Span{{Text: shownHeadline, Size: 13.5, Color: baseFg}}
+							words = []ui.Span{{Text: shownHeadline, Size: 12.5, Color: baseFg}}
 						}
 					}
 					toolWordsSwap(c, paneScopedKey(cp, "grp-swap-"+groupKey), swapKey, shownHeadline, headGlide, words,
-						toolMarkSpans(m, marks, 13.5, p), 13.5, p, reduced)
+						toolMarkSpans(m, marks, 12.5, p), 12.5, p, reduced)
+					if !headGlide && len(badges) > 1 {
+						renderBrandBadgeCluster(c, badges, ringBg, p.DarkMix)
+					}
+					if !headGlide && webSources > 0 {
+						srcText := fmt.Sprintf("%d 个来源", webSources)
+						if strings.HasPrefix(strings.ToLower(string(c.Locale())), "en") {
+							srcText = fmt.Sprintf("%d sources", webSources)
+						}
+						ui.Text(c, srcText).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+					}
 					if tailLiveThink != nil && runningCount == 0 {
 						a.buildTailLiveThought(c, cp, groupKey, tailLiveThink, p, reduced)
 					}
-					anim.ToolChevron(c, paneScopedKey(cp, "toolgrp-chev-"+groupKey), open, expandable, baseFg, reduced)
 				})
 			})
 		}
@@ -195,10 +228,11 @@ func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *sta
 			})
 			cardShown = anim.PlumeCollapse(c, paneScopedKey(cp, "toolgrp-body-"+groupKey), open, reduced, func() {
 				ui.Box(c).FillWidth().Padding(6, 0, 0, 0).Children(func() {
-					card := ui.Column(paneKey(cp, c, "toolgrp-card-"+groupKey)).FillWidth().Radius(p.RCard).Border(1, p.Line).Clip()
+					// 对齐 Arc 截图 2：轻盈扁平展开列表（无厚重外框、透明底与页面自然融合）。
+					card := ui.Column(paneKey(cp, c, "toolgrp-card-"+groupKey)).FillWidth().Gap(2)
 					card.Children(func() {
 						if single {
-							ui.Box(c).FillWidth().Padding(8).Children(func() { a.buildToolCallDetail(c, sid, paneScopedKey(cp, groupKey+"-single"), calls[0], cwd, p) })
+							ui.Box(c).FillWidth().Padding(4, 2).Children(func() { a.buildToolCallDetail(c, sid, paneScopedKey(cp, groupKey+"-single"), calls[0], cwd, p) })
 							return
 						}
 						a.buildToolGroupRows(c, view, cp, card, groupKey, members, open && isLive, cwd, p, reduced)
@@ -236,6 +270,8 @@ func (a *view) buildToolGroupRows(c *ui.Context, view *state.SessionView, cp *st
 			rowWrap := ui.Column(paneKey(cp, c, fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
 			if revealLive && *rowsAtOpen >= 0 && idx >= *rowsAtOpen {
 				anim.AnimateArrivalFade(c, rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
+			} else {
+				anim.AnimateArcStaggerItem(c, rowWrap, idx, reduced)
 			}
 			rowWrap.Children(func() {
 				if mb.Call != nil {
@@ -281,11 +317,8 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 	reduced := a.ReduceMotion(c)
 
 	item := ui.Column(c.Key(itemKey)).FillWidth()
-	if idx > 0 {
-		item.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
-	}
 	item.Children(func() {
-		row := ui.ButtonBase(c.Key(itemKey+"-row")).FillWidth().MinHeight(32).Padding(5, 10).
+		row := ui.ButtonBase(c.Key(itemKey+"-row")).FillWidth().MinHeight(32).Padding(4, 8).Radius(p.RSM).
 			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable).DimDisabled(false)
 		p.Hover(row)
 		if expandable {
@@ -295,21 +328,21 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 		if hovered {
 			row.Background(p.CardHover)
 		}
-		// 对齐 tool-group.css：跑完的行淡一档、对象略深一档；开跑/展开/悬停的行正文色。
-		verbCol, subjectCol, iconCol := p.InkFaint, p.InkMuted, p.InkFaint
+		verbCol, subjectCol := p.InkMuted, p.Ink
 		if running || tc.Expanded || hovered {
-			verbCol, subjectCol, iconCol = p.Ink, p.Ink, p.Ink
-		}
-		if tc.IsRealFailure() {
-			iconCol = p.Danger
+			verbCol, subjectCol = p.Ink, p.Ink
 		}
 
 		row.Children(func() {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				if running {
-					anim.DrawStatusSpinner(c, 13, p.Ink, reduced)
+					anim.DrawStatusSpinner(c, 12.5, p.Icon, reduced)
+				} else if tc.IsRealFailure() {
+					ui.Icon(c, icons.CircleAlert).Size(13.5, 13.5).TextColor(p.Danger).Shrink(0)
+				} else if badge := ToolCallColoredBadge(tc); badge != nil {
+					renderColoredBadge(c, badge, 14, p.DarkMix)
 				} else {
-					ui.Icon(c, ToolSemanticIcon(tc.Name)).Size(13, 13).TextColor(iconCol).Shrink(0)
+					ui.Icon(c, ToolSemanticIcon(tc.Name)).Size(13.5, 13.5).TextColor(p.Icon).Shrink(0)
 				}
 				var marks []ui.Span
 				if !live {
@@ -317,10 +350,10 @@ func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *stat
 					if tc.IsRealFailure() {
 						statusMark = "failed"
 					}
-					marks = toolMarkSpans(m, toolMarks{status: statusMark, added: tc.DiffAdded, removed: tc.DiffRemoved}, 13.5, p)
+					marks = toolMarkSpans(m, toolMarks{status: statusMark, added: tc.DiffAdded, removed: tc.DiffRemoved}, 13, p)
 				}
 				toolWordsSwap(c, itemKey+"-swap", toolSwapKey("row", live, lbl), lbl.plainText(), live,
-					toolLabelSpans(lbl, verbCol, subjectCol, p.InkFaint, 13.5), marks, 13.5, p, reduced)
+					toolLabelSpans(lbl, verbCol, subjectCol, p.InkFaint, 13), marks, 13, p, reduced)
 				if live && a.hasPendingApprovalForCall(tc.Id) {
 					ui.Text(c, m.ApprovalWaitingTag()).FontSize(12).FontWeight(500).TextColor(p.Warning).SingleLine().Shrink(0)
 				}

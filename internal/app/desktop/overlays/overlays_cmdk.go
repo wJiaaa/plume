@@ -218,13 +218,13 @@ func (a *view) buildCmdKOverlayBody(c *ui.Context, p theme.Palette, st *cmdKOver
 									}
 									selected = true
 								}
-								bg := ui.Transparent
+								bg, icCol := ui.Transparent, p.Icon
 								if selected {
-									bg = p.CardHover
+									bg, icCol = p.CardHover, p.Ink
 								}
 								p.Hover(row.Background(bg)).Children(func() {
 									ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-										ui.Icon(c, entry.Icon).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
+										kit.AnimatedIcon(c, "cmdk-ic-"+entry.ID, entry.Icon, 15, icCol, !leaving && (selected || row.Hovered()), a.ReduceMotion(c))
 										ui.Text(c, entry.Title).FontSize(13.5).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 										if entry.Subtitle != "" {
 											ui.Text(c, entry.Subtitle).FontSize(12).TextColor(p.InkFaint).SingleLine().Shrink(0)

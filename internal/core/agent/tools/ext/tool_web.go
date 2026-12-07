@@ -44,13 +44,18 @@ func (*webSearchTool) Meta() prompt.ToolMeta {
 func (*webSearchTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "web_search",
-		Description: "在互联网上检索实时信息（只读，最多返回 8 条结果、30 秒超时，结果已标注为不可信外部内容；若配置了多个搜索源密钥须在设置页选定默认源）。",
+		Description: "在互联网上检索实时信息（只读，最多返回 8 条结果、30 秒超时，结果已标注为不可信外部内容）。免配置默认通过内置浏览器搜必应（支持中英文、实时天气卡片、新闻与常规网页）；检索近期新闻或动态时可传 topic=\"news\" 以命中高速新闻通道。",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"query": map[string]any{
 					"type":        "string",
 					"description": "搜索关键词或问题（兼容别名 pattern / search）",
+				},
+				"topic": map[string]any{
+					"type":        "string",
+					"enum":        []string{"general", "news"},
+					"description": "可选搜索主题：general（默认，常规网页/文档/天气/实时问答）或 news（新闻与近期热点，带时间戳）",
 				},
 			},
 			"required": []string{"query"},
@@ -69,6 +74,7 @@ func (t *webSearchTool) Execute(ctx context.Context, _ *agent.ToolContext, input
 	norm := remapJSONAliases(input, aliasMap)
 	var args struct {
 		Query string `json:"query"`
+		Topic string `json:"topic"`
 	}
 	if err := json.Unmarshal(norm, &args); err != nil || strings.TrimSpace(args.Query) == "" {
 		return agent.ToolOutput{
@@ -79,7 +85,10 @@ func (t *webSearchTool) Execute(ctx context.Context, _ *agent.ToolContext, input
 		}
 	}
 
-	out, err := t.bundle.SearchEngine.Search(ctx, args.Query)
+	out, err := t.bundle.SearchEngine.SearchWithRequest(ctx, websearch.SearchRequest{
+		Query: args.Query,
+		Topic: args.Topic,
+	})
 	if err != nil {
 		status := ""
 		if ctx.Err() != nil {
@@ -146,7 +155,7 @@ func (*webFetchTool) Meta() prompt.ToolMeta {
 func (*webFetchTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "web_fetch",
-		Description: "抓取单个网页或文本接口内容并转为可读 Markdown/原文（只读，≤2MB、同站 ≤3 跳、标注不可信内容，超长全文自动落盘 scratch 供分段 read）。",
+		Description: "抓取单个网页或文本接口内容并转为可读 Markdown/原文（只读，≤2MB、同站 ≤3 跳、标注不可信内容，遇反爬或 JS 动态页自动通过内置浏览器渲染提取，超长全文自动落盘 scratch 供分段 read）。",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

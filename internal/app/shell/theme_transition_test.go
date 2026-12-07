@@ -145,25 +145,22 @@ func TestRailSkinStudioModalAndThemeTransition(t *testing.T) {
 	h.settle()
 
 	if _, ok := h.tester.Find("切换明暗主题"); ok {
-		t.Fatal("左侧活动栏旧的「切换明暗主题」按钮应已替换为「换肤工坊」")
-	}
-	railSkinRect, ok := h.tester.Find("换肤工坊")
-	if !ok {
-		t.Fatal("左侧活动栏应渲染「换肤工坊」按钮")
-	}
-	if railSkinRect.X+railSkinRect.W > kit.RailWidth+2 {
-		t.Fatalf("「换肤工坊」按钮应位于左侧活动栏内，rect=%+v railW=%.1f", railSkinRect, kit.RailWidth)
+		t.Fatal("不应再渲染旧活动栏「切换明暗主题」按钮")
 	}
 
 	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
 	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValue())
 
+	if err := h.tester.Click("搜索"); err != nil {
+		t.Fatalf("点击顶栏「搜索」打开命令面板失败：%v", err)
+	}
+	h.settle()
 	if err := h.tester.Click("换肤工坊"); err != nil {
-		t.Fatalf("点击左侧活动栏「换肤工坊」按钮失败：%v", err)
+		t.Fatalf("点击命令面板「换肤工坊」入口失败：%v", err)
 	}
 	h.settle()
 	if !h.app.SkinStudio.DialogOpen || h.app.Panels.PanelOpen {
-		t.Fatalf("点击左侧「换肤工坊」应以弹窗打开且不展开侧边面板：dialog=%v panel=%v", h.app.SkinStudio.DialogOpen, h.app.Panels.PanelOpen)
+		t.Fatalf("打开「换肤工坊」应以弹窗呈现且不展开侧边面板：dialog=%v panel=%v", h.app.SkinStudio.DialogOpen, h.app.Panels.PanelOpen)
 	}
 
 	// 采样弹窗内部空白背景像素（标题栏右侧空白区），确认点击弹窗内「深色」触发平滑 Oklab 主题过渡并落定深色。

@@ -79,22 +79,16 @@ func (a *view) fallbackPluginPanelIcon(tab *state.PanelTab) *ui.SVG {
 	return icons.Puzzle
 }
 
-func parseShortcutHintKeys(hint string) []string {
+// formatPanelShortcutHint 规整面板快捷键提示，统一 macOS 符号快捷键为紧凑无空格样式（如 ⌘⇧B、⌥⌘S、⌃`）。
+func formatPanelShortcutHint(hint string) string {
 	trimmed := strings.TrimSpace(hint)
 	if trimmed == "" {
-		return nil
+		return ""
 	}
-	if strings.Contains(trimmed, " ") {
-		return strings.Fields(trimmed)
+	if strings.ContainsAny(trimmed, "⌘⇧⌥⌃") {
+		return strings.Join(strings.Fields(trimmed), "")
 	}
-	parts := strings.Split(trimmed, "+")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if p := strings.TrimSpace(part); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
+	return trimmed
 }
 
 // listedPanelCatalog 返回内建面板与已启用插件动态面板合并后的完整面板目录。
@@ -130,8 +124,7 @@ func (a *view) listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			title:        title,
 			description:  strings.TrimSpace(spec.Description),
 			icon:         icon,
-			shortcutKeys: parseShortcutHintKeys(spec.ShortcutHint),
-			shortcutHint: strings.TrimSpace(spec.ShortcutHint),
+			shortcutHint: formatPanelShortcutHint(spec.ShortcutHint),
 			tailKey:      spec.TailKey,
 			multiple:     spec.Multiple,
 			available:    spec.Available,

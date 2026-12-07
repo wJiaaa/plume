@@ -123,13 +123,13 @@ func (a *view) buildToolCallDetail(c *ui.Context, sessionID, itemKey string, tc 
 				cmd = ExtractToolJSONString(rawInput, "command")
 			}
 			if cmd != "" {
-				a.buildCommandCodeBox(c, itemKey+"-cmd", cmd, &tc.CopiedUntil, p)
+				a.buildCommandCodeBox(c, itemKey+"-cmd", cmd, &tc.CopiedUntil, false, p)
 			}
 		} else if a.buildSpecializedToolMetaRows(c, sessionID, itemKey, tc, p) {
 			// 已渲染结构化详情，跳过冗余裸 JSON 框。
 		} else if tc.Name != "read" && tc.Name != "bg_delivery" && len(rawInput) > 0 && string(bytes.TrimSpace(rawInput)) != "{}" {
 			// 4. 通用工具（ls / glob / grep 等）：展示带 JSON 词法着色的参数框（对齐 JsonBox）。
-			a.buildJSONCodeBox(c, itemKey+"-args", rawInput, p)
+			a.buildJSONCodeBox(c, itemKey+"-args", rawInput, false, p)
 		}
 		if bgStatusText, bgStatusCol := a.bgJobTerminalStatusNotice(sessionID, tc, p); bgStatusText != "" {
 			ui.Text(c, bgStatusText).FontSize(12).FontWeight(500).TextColor(bgStatusCol)
@@ -229,12 +229,15 @@ func (a *view) buildToolPathHeader(c *ui.Context, key, shownPath, openPath strin
 	btn.OnClick(func() { a.host.OpenFilePreview(c, openPath) })
 }
 
-func (a *view) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *time.Time, p theme.Palette) {
+func (a *view) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *time.Time, softFill bool, p theme.Palette) {
 	m := locales.In(c.Locale())
 	// 右侧常驻留出复制按钮的位置：按钮悬停才出现，若参与排版会挤窄命令文字、让折行来回跳。
-	// 对齐旧 Plume CommandBox：沿用页面底色，不铺 Markdown 代码块的下沉灰底。
-	box := ui.Row(c.Key(key)).FillWidth().Padding(6, 32, 6, 10).Gap(6).Radius(p.RBtn).
-		Border(1, p.LineSoft).AlignItems(ui.Start)
+	box := ui.Row(c.Key(key)).FillWidth().Gap(6).Radius(p.RBtn).AlignItems(ui.Start)
+	if softFill {
+		box.Padding(7, 30, 7, 10).Background(p.Card)
+	} else {
+		box.Padding(6, 32, 6, 10).Border(1, p.LineSoft)
+	}
 	copied := copiedUntil != nil && c.Now().Before(*copiedUntil)
 	if copied {
 		c.After(copiedUntil.Sub(c.Now()))
@@ -243,8 +246,8 @@ func (a *view) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *
 	codeSize := max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)
 	spans := tokenizeShellSpans(cmd, codeFont, codeSize, chatmd.ReplyMarkdownTheme(a.App, p).CodeColors, p)
 	box.Children(func() {
-		ui.Text(c, "$").Font(codeFont).FontSize(codeSize).LineHeight(1.5).TextColor(p.InkFaint).Shrink(0)
-		ui.RichText(c, spans...).LineHeight(1.5).Selectable().Grow(1).MinWidth(0)
+		ui.Text(c, "$").Font(codeFont).FontSize(codeSize).LineHeight(1.45).TextColor(p.InkFaint).Shrink(0)
+		ui.RichText(c, spans...).LineHeight(1.45).Selectable().Grow(1).MinWidth(0)
 		if box.Hovered() || copied {
 			btn, _ := kit.CopyIconButton(c, p, kit.CopyButtonSpec{
 				Key:      key + "-copy",
@@ -255,12 +258,12 @@ func (a *view) buildCommandCodeBox(c *ui.Context, key, cmd string, copiedUntil *
 				IconSize: 12,
 				Radius:   p.RSM,
 			})
-			btn.Absolute().Top(6).Right(6)
+			btn.Absolute().Top(5).Right(5)
 		}
 	})
 }
 
-func (a *view) buildJSONCodeBox(c *ui.Context, key string, raw json.RawMessage, p theme.Palette) {
+func (a *view) buildJSONCodeBox(c *ui.Context, key string, raw json.RawMessage, softFill bool, p theme.Palette) {
 	var pretty bytes.Buffer
 	src := strings.TrimSpace(string(raw))
 	if json.Indent(&pretty, raw, "", "  ") == nil {
@@ -271,7 +274,7 @@ func (a *view) buildJSONCodeBox(c *ui.Context, key string, raw json.RawMessage, 
 	}
 	codeSize := max(float32(11.5), a.Prefs.CodeFontSizeValue()-1)
 	spans := tokenizeJSONSpans(src, a.ResolvedCodeFont(), codeSize, chatmd.ReplyMarkdownTheme(a.App, p).CodeColors, p)
-	anim.NativeScroll(c, p, key, nil, anim.NativeScrollOptions{
+	sc := anim.NativeScroll(c, p, key, nil, anim.NativeScrollOptions{
 		MaxHeight:   160,
 		GuardNested: true,
 		Reduced:     a.ReduceMotion(c),
@@ -279,9 +282,14 @@ func (a *view) buildJSONCodeBox(c *ui.Context, key string, raw json.RawMessage, 
 		BottomInset: 2,
 	}, func() {
 		ui.Box(c).FillWidth().Padding(7, 10).Children(func() {
-			ui.RichText(c, spans...).LineHeight(1.5).Selectable()
+			ui.RichText(c, spans...).LineHeight(1.45).Selectable()
 		})
-	}).Radius(p.RBtn).Border(1, p.LineSoft)
+	}).Radius(p.RBtn)
+	if softFill {
+		sc.Background(p.Card)
+	} else {
+		sc.Border(1, p.LineSoft)
+	}
 }
 
 type detailKVRow struct {

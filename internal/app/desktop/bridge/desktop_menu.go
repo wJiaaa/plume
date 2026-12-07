@@ -123,7 +123,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+B",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) || a.Settings.SettingsOpen || a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "" {
+							if v.hasBlockingNavModal(false, false) || a.Settings.SettingsOpen {
 								showMain()
 								return
 							}

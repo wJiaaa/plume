@@ -108,6 +108,8 @@ type Preferences struct {
 
 	// SidebarWidth 是人拖过的侧栏偏好宽度，落盘后下次打开沿用。
 	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
+	// SidebarShortcuts 保存「新对话」下方用户自定义的快捷功能 ID 顺序（nil 为默认集合，空切片为手动清空）。
+	SidebarShortcuts *[]string `json:"sidebarShortcuts,omitempty"`
 	// PanelWidth 是人拖过的右侧面板偏好宽度，落盘后下次打开沿用。
 	PanelWidth float32 `json:"panelWidth,omitempty"`
 	// CollapsedSections 记录侧栏里被折起来的分区键（§pinned、§recent、§projects、proj:<id>），重启后保持。

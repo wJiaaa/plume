@@ -84,14 +84,24 @@ var allProviderSpecs = []providerMeta{
 		NeedsKey:      true,
 	},
 	{
+		ID:            websearch.ProviderBrowser,
+		Name:          "内置浏览器",
+		NameEN:        "Built-in Browser",
+		Cost:          "免配置 · 免费默认",
+		CostEN:        "No setup · Free default",
+		Description:   "后台复用 Plume 内置浏览器执行实时网页搜索（默认必应，可在「浏览器」设置切换引擎），支持天气卡片与新闻直链。",
+		DescriptionEN: "Runs live web searches in Plume's built-in browser (Bing by default; switch engines in Browser settings) with instant cards and clean links.",
+		KeylessMode:   websearch.KeylessDefault,
+	},
+	{
 		ID:            websearch.ProviderDDGInstant,
 		Name:          "DuckDuckGo 速答",
 		NameEN:        "DuckDuckGo Instant Answer",
-		Cost:          "免配置 · 稳定",
-		CostEN:        "No setup · steady",
-		Description:   "官方速答接口，不限流，但仅提供百科式摘要且主要覆盖英文词条。",
-		DescriptionEN: "Official no-limit endpoint, but encyclopaedic and mainly covers English topics.",
-		KeylessMode:   websearch.KeylessDefault,
+		Cost:          "免配置 · 百科兜底",
+		CostEN:        "No setup · Encyclopaedic",
+		Description:   "官方速答接口，不限流，但仅提供百科式摘要且主要覆盖英文词条（无头环境回落源）。",
+		DescriptionEN: "Official no-limit endpoint, encyclopaedic and mainly English (headless fallback).",
+		KeylessMode:   websearch.KeylessOptional,
 	},
 	{
 		ID:            websearch.ProviderDuckDuckGo,
@@ -127,10 +137,10 @@ func isEnglishLocale(locale string) bool {
 
 func englishWebSearchLabels(base Labels) Labels {
 	base.WebTitle = "Web search"
-	base.WebSubtitle = "Let the agent search the web. For reliable non-English results, configure at least one API key."
+	base.WebSubtitle = "Let the agent search the live web. Built-in browser search (Bing) works free out of the box, or configure an API key below."
 	base.ActiveProviderLabel = "Active"
 	base.ModeAutoTag = "Auto"
-	base.ModeAutoFallbackTag = "Auto fallback"
+	base.ModeAutoFallbackTag = "Free default"
 	base.ModePinnedTag = "Pinned"
 	base.ResetAutoAction = "Use auto"
 	base.MissingKeyTitle = func(name string) string {

@@ -34,7 +34,7 @@ func (s *Controller) BuildChatTitleControlForPane(c *ui.Context, p theme.Palette
 	a := s.App
 	m := locales.In(c.Locale())
 	if sessionID != "" {
-		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(p.InkFaint).Shrink(0)
+		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(p.Icon).Shrink(0)
 	}
 	ui.Text(c, s.SessionTitleOrFallback(sessionID, m)).FontSize(a.Prefs.FontSizeValue()).FontWeight(400).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 	if sessionID == "" {

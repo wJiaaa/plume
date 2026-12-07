@@ -29,6 +29,7 @@ func (a *view) buildSidebarProjectGroup(
 	rootIDs []string,
 	now time.Time,
 	p theme.Palette,
+	applyStickyBg func(ui.Element),
 ) {
 	m := locales.In(c.Locale())
 	secKey := state.ProjectKeyPrefix + proj.ID
@@ -55,7 +56,12 @@ func (a *view) buildSidebarProjectGroup(
 	}
 	reduced := a.ReduceMotion(c)
 	wrap.Children(func() {
-		headWrap := ui.Box(c.Key(rowKey + "-head")).FillWidth().Sticky().Top(0).ZIndex(20).Background(p.SidebarSurface)
+		headWrap := ui.Box(c.Key(rowKey + "-head")).FillWidth().Sticky().Top(0).ZIndex(20)
+		if applyStickyBg != nil {
+			applyStickyBg(headWrap)
+		} else {
+			headWrap.Background(p.SidebarSurface)
+		}
 		headWrap.Children(func() {
 			shell := ui.Box(c.Key(rowKey)).FillWidth().Height(32).Radius(p.RBtn)
 			hovered := shell.Hovered()

@@ -2,6 +2,7 @@
 package composer
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -75,41 +76,11 @@ func (h *Host) sendMessage(v *state.SessionView, allowCreate bool, raw string, a
 	}
 }
 
-func (h *Host) disposeView(v *state.SessionView) {
-	if h.DisposeSessionView != nil {
-		h.DisposeSessionView(v)
-	}
-}
-
-func (h *Host) showSession(id string) {
-	if h.ShowSession != nil {
-		h.ShowSession(id)
-	}
-}
-
-func (h *Host) openSession(id string) {
-	if h.OpenSession != nil {
-		h.OpenSession(id)
-	}
-}
-
-func (h *Host) openCommandsSettings() {
-	if h.OpenCommandsSettings != nil {
-		h.OpenCommandsSettings()
-	}
-}
-
-func (h *Host) orEmpty() *Host {
-	if h == nil {
-		return &Host{}
-	}
-	return h
-}
-
-// buildQueueStripFor 为指定 ChatPane 渲染待发送队列条并接入插件 QueueActions 扩展槽。
+// buildQueueStripFor 复刻现代极简排队卡片：独立圆角浮层白卡 + 可折叠顶栏（排队消息 + 计数徽标 + 自动发送说明）+ 极净消息列表与右侧深色操作图标。
 func (a *view) buildQueueStripFor(c *ui.Context, view *state.SessionView, pc paneComposer, p theme.Palette) {
 	m := locales.In(c.Locale())
 	running := view.Cancel != nil
+	reduced := a.ReduceMotion(c)
 	statusText := m.ChatQueuePausedStatus()
 	nowTip := m.ChatQueueSendNow()
 	if running {
@@ -121,14 +92,35 @@ func (a *view) buildQueueStripFor(c *ui.Context, view *state.SessionView, pc pan
 	if view.QueueDragging && (!normalSortable || !queueHasDragTarget(view)) {
 		resetQueueDrag(view)
 	}
-	p.Motion(
-		ui.Column(pc.key(c, "queue-strip")).FillWidth().Radius(p.RCard).Background(p.Card.Alpha(0.65)).
-			Border(1, p.LineSoft).Clip().Role(ui.RoleList).Label(m.ChatQueueListLabel()),
-		motion.Collapse(),
-	).Children(func() {
-		for idx, item := range view.Queue {
-			a.buildQueueItemRow(c, view, pc, idx, item, steeredCount, normalSortable, running, statusText, nowTip, m, p)
-		}
+	d := p.DarkMix
+	strip := ui.Column(pc.key(c, "queue-strip")).FillWidth().Padding(8, 12, 8, 14).Gap(2).Radius(p.RCard).
+		Background(p.Float).Border(1, p.LineSoft).Clip().Role(ui.RoleList).Label(m.ChatQueueListLabel())
+	strip.Shadow(0, 3, 12, -5, ui.RGBA(0, 0, 0, kit.LerpFloat32(0.06, 0.28, d)))
+	p.Motion(strip, motion.Collapse())
+	openPtr := ui.Local(strip, "queue-open", func() bool { return true })
+	strip.Children(func() {
+		head := ui.ButtonBase(pc.key(c, "queue-head")).FillWidth().Height(26).Padding(0, 2).Radius(p.RSM).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(fmt.Sprintf("%s (%d)", m.ChatQueueListLabel(), len(view.Queue))).Expanded(*openPtr)
+		p.Hover(head)
+		head.Children(func() {
+			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, m.ChatQueueListLabel()).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine().Shrink(0)
+				ui.Box(c).Padding(1, 7).Radius(p.RPill).Background(p.CardHover).Shrink(0).Center().Children(func() {
+					ui.Text(c, fmt.Sprintf("%d", len(view.Queue))).FontSize(11).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).FontFeatures("tnum").SingleLine()
+				})
+				ui.Text(c, statusText).FontSize(theme.FontCaption).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+				anim.RotatingDropdownChevron(c, *openPtr, 13, p.IconMuted, reduced)
+			})
+		})
+		head.OnClick(func() { *openPtr = !*openPtr })
+
+		anim.PlumeCollapse(c, pc.scoped("queue-list-body"), *openPtr, reduced, func() {
+			ui.Column(c).FillWidth().Padding(2, 0, 0, 0).Gap(1).Children(func() {
+				for idx, item := range view.Queue {
+					a.buildQueueItemRow(c, view, pc, idx, item, steeredCount, normalSortable, running, statusText, nowTip, m, p)
+				}
+			})
+		})
 	})
 }
 
@@ -187,7 +179,7 @@ func (a *view) buildQueueItemRow(c *ui.Context, view *state.SessionView, pc pane
 	offsetY := queueRowDragOffset(view, idx, q.Steered, rowH)
 	draggingThis := view.QueueDragging && view.QueueDragID == q.ID
 
-	row := ui.Row(pc.key(c, "qitem-"+q.ID)).FillWidth().Height(rowH).Padding(0, 8).AlignItems(ui.Center).Gap(8)
+	row := ui.Row(pc.key(c, "qitem-"+q.ID)).FillWidth().Height(rowH).Padding(0, 2).Radius(p.RSM).AlignItems(ui.Center).Gap(8)
 	p.Hover(row)
 	if draggingThis {
 		row.Background(p.CardHover).ZIndex(2)
@@ -204,36 +196,36 @@ func (a *view) buildQueueItemRow(c *ui.Context, view *state.SessionView, pc pane
 	}
 
 	row.Children(func() {
-		a.buildQueueGrip(c, view, pc, idx, q, steeredCount, rowSortable, rowH, m, p)
+		if rowSortable && (row.Hovered() || draggingThis) {
+			a.buildQueueGrip(c, view, pc, idx, q, steeredCount, rowSortable, rowH, m, p)
+		}
 		if q.Steered {
-			ui.Row(pc.key(c, "qsteer-badge-"+q.ID)).Shrink(0).Padding(2, 6).Radius(p.RSM).
+			ui.Row(pc.key(c, "qsteer-badge-"+q.ID)).Shrink(0).Padding(2, 6).Radius(p.RPill).
 				Background(p.Accent.Alpha(0.14)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, m.QueueSteerBadge()).FontSize(11).FontWeight(theme.WeightMedium).TextColor(p.Accent).SingleLine()
 			})
 		}
-		ui.Text(c, preview).FontSize(13.5).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0).
-			Tooltip(preview + "\n\n" + statusText)
+		ui.Text(c, preview).FontSize(theme.FontBody).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
 		a.buildQueueRowActions(c, view, pc, q, running, nowTip, m, p)
 	})
+	if rowSortable {
+		a.handleQueueGripDrag(row, view, idx, q.ID, steeredCount, rowH)
+	}
 }
 
 func (a *view) buildQueueGrip(c *ui.Context, view *state.SessionView, pc paneComposer, idx int, q session.QueueItem, steeredCount int, rowSortable bool, rowH float32, m locales.Messages, p theme.Palette) {
-	grip := ui.ButtonBase(pc.key(c, "qgrip-"+q.ID)).Size(16, 24).Center().Disabled(!rowSortable).
-		Label(m.ChatQueueDragTooltip())
+	grip := ui.ButtonBase(pc.key(c, "qgrip-"+q.ID)).Size(14, 24).Center().Disabled(!rowSortable).Label(m.ChatQueueDragTooltip())
 	if rowSortable {
 		grip.Cursor(ui.CursorGrab).Tooltip(m.ChatQueueDragTooltip())
 	}
-	gripFg := p.InkFaint
+	gripFg := p.IconMuted
 	if rowSortable && grip.Hovered() {
-		gripFg = p.InkMuted
+		gripFg = p.Ink
 	}
-	grip.Children(func() {
-		ui.Icon(c, icons.GripVertical).Size(13, 13).TextColor(gripFg)
-	})
-	if !rowSortable {
-		return
+	grip.Children(func() { ui.Icon(c, icons.GripVertical).Size(12.5, 12.5).TextColor(gripFg) })
+	if rowSortable {
+		a.handleQueueGripDrag(grip, view, idx, q.ID, steeredCount, rowH)
 	}
-	a.handleQueueGripDrag(grip, view, idx, q.ID, steeredCount, rowH)
 }
 
 func (a *view) handleQueueGripDrag(grip ui.Element, view *state.SessionView, idx int, itemID string, steeredCount int, rowH float32) {
@@ -281,23 +273,18 @@ func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, pc p
 			IsChild:   pc.cp.IsChild(),
 		}, m)
 	}
-	row := ui.Row(pc.key(c, "qacts-"+q.ID)).Shrink(0).AlignItems(ui.Center).Gap(4)
+	row := ui.Row(pc.key(c, "qacts-"+q.ID)).Shrink(0).AlignItems(ui.Center).Gap(2)
 	moreOpen := ui.Local(row, "qmore-open", func() bool { return false })
 	moreHandle := ui.Local(row, "qmore-handle", func() ui.Handle { return ui.Handle{} })
 	row.Children(func() {
 		if running && !q.Steered && a.host.PromoteQueueItemToSteer != nil {
-			a.queueIconButton(c, pc.scoped("qsteer-"+q.ID), icons.CornerUpRight, m.QueuePromoteSteer(), m.QueuePromoteSteer(), false, false, p, func() {
+			a.queueIconButton(c, pc.scoped("qsteer-"+q.ID), icons.Zap, m.QueuePromoteSteer(), m.QueuePromoteSteer(), false, false, p, func() {
 				a.host.PromoteQueueItemToSteer(view, q.ID)
 			})
 		}
-		a.queueIconButton(c, pc.scoped("qnow-"+q.ID), icons.CornerDownLeft, m.ChatQueueSendNow(), nowTip, false, false, p, func() {
+		a.queueIconButton(c, pc.scoped("qnow-"+q.ID), icons.ArrowRight, m.ChatQueueSendNow(), nowTip, false, false, p, func() {
 			if a.host.SendQueueItemNow != nil {
 				a.host.SendQueueItemNow(view, q.ID)
-			}
-		})
-		a.queueIconButton(c, pc.scoped("qdel-"+q.ID), icons.Trash2, m.ChatQueueDeleteItem(), m.ChatQueueDeleteItem(), true, false, p, func() {
-			if a.host.RemoveQueueItem != nil {
-				a.host.RemoveQueueItem(view, q.ID)
 			}
 		})
 		if len(pluginActs) == 0 {
@@ -306,6 +293,13 @@ func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, pc p
 					a.host.EditQueueItem(c, view, q.ID)
 				}
 			})
+		}
+		a.queueIconButton(c, pc.scoped("qdel-"+q.ID), icons.Trash2, m.ChatQueueDeleteItem(), m.ChatQueueDeleteItem(), true, false, p, func() {
+			if a.host.RemoveQueueItem != nil {
+				a.host.RemoveQueueItem(view, q.ID)
+			}
+		})
+		if len(pluginActs) == 0 {
 			return
 		}
 		kit.IconButton(c, p, kit.IconButtonSpec{
@@ -313,8 +307,8 @@ func (a *view) buildQueueRowActions(c *ui.Context, view *state.SessionView, pc p
 			Icon:        icons.MoreHorizontal,
 			Label:       "更多操作",
 			Tooltip:     "更多操作",
-			Size:        22,
-			IconSize:    13.5,
+			Size:        26,
+			IconSize:    14,
 			Radius:      p.RSM,
 			Active:      *moreOpen,
 			Expanded:    *moreOpen,
@@ -374,16 +368,8 @@ func (a *view) queueIconButton(c *ui.Context, key string, icon *ui.SVG, label, t
 		tone = kit.IconToneDangerHover
 	}
 	kit.IconButton(c, p, kit.IconButtonSpec{
-		Key:      key,
-		Icon:     icon,
-		Label:    label,
-		Tooltip:  tip,
-		Size:     22,
-		IconSize: 13.5,
-		Radius:   p.RSM,
-		Tone:     tone,
-		Disabled: disabled,
-		OnClick:  onClick,
+		Key: key, Icon: icon, Label: label, Tooltip: tip,
+		Size: 26, IconSize: 14, Radius: p.RSM, Tone: tone, Disabled: disabled, OnClick: onClick,
 	})
 }
 

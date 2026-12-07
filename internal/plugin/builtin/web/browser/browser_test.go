@@ -522,3 +522,76 @@ func TestSettingsStorePersistenceAndBookmarks(t *testing.T) {
 	}
 	_ = time.Second
 }
+
+func TestActRequestJSONTagsAndDefaultBingAndMirrorNav(t *testing.T) {
+	// 1. ActRequest 必须序列化为小写 JSON 键，与 preload.js 桥接契约一致。
+	raw, err := json.Marshal(ActRequest{Action: "click", Selector: "#submit", Text: "go", X: 10, Y: 20, Key: "Enter"})
+	if err != nil {
+		t.Fatalf("marshal ActRequest: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("unmarshal ActRequest: %v", err)
+	}
+	if m["action"] != "click" || m["selector"] != "#submit" || m["text"] != "go" || m["key"] != "Enter" {
+		t.Fatalf("ActRequest JSON keys must be lowercase for preload.js, got %s", string(raw))
+	}
+
+	// 2. 默认搜索引擎为必应（Bing）。
+	def := DefaultSettings()
+	if def.SearchEngine != "bing" || !strings.HasPrefix(def.SearchURL("AI news"), "https://www.bing.com/search?q=") {
+		t.Fatalf("expected default engine bing, got %+v url=%q", def, def.SearchURL("AI news"))
+	}
+
+	// 3. 必应官方区域镜像与 www. 切换允许，跨子域与降级仍拒绝。
+	mgr := NewManager(newFakeDriver(), NewSettingsStore(t.TempDir()))
+	mgr.ApproveOrigin("s1", "https://www.bing.com")
+	if !mgr.IsOriginApproved("s1", "https://cn.bing.com/search?q=test") {
+		t.Fatal("expected cn.bing.com mirror to be approved when www.bing.com is approved")
+	}
+	if ok, reason := CheckAgentNavigation("https://www.bing.com/search?q=1", "https://cn.bing.com/search?q=1", nil); !ok {
+		t.Fatalf("expected www.bing.com -> cn.bing.com mirror nav allowed, got %s", reason)
+	}
+	if ok, reason := CheckAgentNavigation("https://en.wikipedia.org/wiki/Math", "https://en.m.wikipedia.org/wiki/Math", nil); !ok {
+		t.Fatalf("expected wikipedia desktop->mobile mirror nav allowed, got %s", reason)
+	}
+	if ok, _ := CheckAgentNavigation("https://www.bing.com/search?q=1", "http://cn.bing.com/search?q=1", nil); ok {
+		t.Fatal("https->http downgrade to mirror must be blocked")
+	}
+	if ok, _ := CheckAgentNavigation("https://safe.example.com/a", "https://bank.example.com/b", nil); ok {
+		t.Fatal("sibling subdomain navigation must stay blocked")
+	}
+
+	// 4. WaitStable 不得把仅含初始占位 URL 标题的空快照判为稳定。
+	var reads int
+	base := &fakePage{
+		url:   "https://en.wikipedia.org/wiki/Portal:Mathematics",
+		title: "https://en.wikipedia.org",
+	}
+	h := &seqReadPage{
+		fakePage: base,
+		onRead: func() PageSnapshot {
+			reads++
+			if reads <= 3 {
+				return PageSnapshot{URL: base.url, Title: "https://en.wikipedia.org", Text: "", TotalChars: 0}
+			}
+			return PageSnapshot{URL: base.url, Title: "Portal:Mathematics - Wikipedia", Text: "Mathematics news", TotalChars: 16}
+		},
+	}
+	snap, err := mgr.WaitStable(context.Background(), h, 2*time.Second)
+	if err != nil {
+		t.Fatalf("WaitStable: %v", err)
+	}
+	if snap.TotalChars == 0 || snap.Title != "Portal:Mathematics - Wikipedia" {
+		t.Fatalf("WaitStable returned premature placeholder snapshot: %+v (reads=%d)", snap, reads)
+	}
+}
+
+type seqReadPage struct {
+	*fakePage
+	onRead func() PageSnapshot
+}
+
+func (s *seqReadPage) ReadSnapshot(_ context.Context, _ PageReadRequest) (PageSnapshot, error) {
+	return s.onRead(), nil
+}

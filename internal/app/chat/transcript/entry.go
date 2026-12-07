@@ -41,6 +41,7 @@ type Host struct {
 	OpenSession             func(id string)
 	ContinueSession         func(sessionID string)
 	ContinueCurrent         func()
+	RetryLastTurnFor        func(sessionID string)
 	RequestRevertMessageFor func(c *ui.Context, sessionID string, m *state.ChatMessage, isLastUser bool)
 	RequestRevertMessage    func(c *ui.Context, m *state.ChatMessage, isLastUser bool)
 	BeginInlineEditFor      func(c *ui.Context, sessionID string, m *state.ChatMessage)

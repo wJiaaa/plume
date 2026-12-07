@@ -20,10 +20,10 @@ type swapStyle struct {
 }
 
 var (
-	// swapStyleSwap 对齐 SwapText：原地交叉淡入淡出（旧句 120ms、新句 200ms e-soft），宽度 200ms e-out，装不下时可缩窄。
-	SwapStyleSwap = swapStyle{slot: "swap-w", widthDur: PlumeDurationBase, enterDur: PlumeDurationBase, enterEase: EasePlumeSoft, shrinkable: true}
-	// swapStyleRoll 对齐 RollWords：新词从上方 5px 落入（200ms e-out），宽度 260ms。
-	swapStyleRoll = swapStyle{slot: "roll-w", widthDur: PlumeDurationReveal, enterDur: PlumeDurationBase, enterEase: EasePlumeOut, enterY: -5}
+	// SwapStyleSwap 对齐 Arc motionTokens：旧项 100ms 轻抬淡出、新项 160ms 轻落淡入，宽度采用无过冲弹簧（260ms, bounce=0）。
+	SwapStyleSwap = swapStyle{slot: "swap-w", widthDur: 260 * time.Millisecond, enterDur: 160 * time.Millisecond, enterEase: ui.CubicBezier(0.22, 1, 0.36, 1), enterY: 2.5, shrinkable: true}
+	// swapStyleRoll 对齐 RollWords：新词从上方 4px 轻落（180ms），宽度临界阻尼弹簧平滑自适应。
+	swapStyleRoll = swapStyle{slot: "roll-w", widthDur: 260 * time.Millisecond, enterDur: 180 * time.Millisecond, enterEase: ui.CubicBezier(0.22, 1, 0.36, 1), enterY: -4}
 )
 
 // swapState 是换句内核跨帧记下的东西。draw 是上一帧画那一句的函数：换句时它就是要淡出去的那一层，
@@ -93,7 +93,7 @@ func PlumeSwapContent(c *ui.Context, key, swapKey string, contentW, boxH float32
 	if reduced {
 		wrap.Jump(style.slot, targetW)
 	} else {
-		w = wrap.AnimateTo(style.slot, targetW, ui.Animation{Duration: style.widthDur, Ease: EasePlumeOut})
+		w = wrap.AnimateTo(style.slot, targetW, ui.Animation{Spring: ui.SpringOptions{Duration: style.widthDur, Bounce: 0}})
 	}
 	wrap.Width(w)
 
@@ -118,7 +118,8 @@ func PlumeSwapContent(c *ui.Context, key, swapKey string, contentW, boxH float32
 		if showLeaving {
 			out := ui.Row(c.Key(fmt.Sprintf("%s-out-%d", key, st.leaveSeq))).
 				Absolute().Top(0).Left(0).Height(boxH).AlignItems(ui.Center).IgnoreInput(true)
-			AnimateFrom(c, out, ui.Pose{}, ui.Pose{Fade: 1}, ui.Animation{Duration: plumeDurationQuick, Ease: EasePlumeSoft})
+			exitY := -style.enterY
+			AnimateFrom(c, out, ui.Pose{}, ui.Pose{Y: exitY, Fade: 1}, ui.Animation{Duration: 100 * time.Millisecond, Ease: ui.CubicBezier(0.22, 1, 0.36, 1)})
 			st.leaveStarted = true
 			leave := st.leaveDraw
 			out.Children(func() { leave(true) })

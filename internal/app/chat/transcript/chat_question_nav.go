@@ -187,6 +187,8 @@ func (a *view) buildQuestionNavFor(c *ui.Context, view *state.SessionView, cp *p
 			vp.QnavKeyboard = false
 		}
 		keyboardActive := vp.QnavKeyboard && railFocus
+		// 对齐极简参考图：问题导航条默认隐形，仅鼠标靠近左缘热区或键盘聚焦时平滑淡入，不干扰对话流视野。
+		anim.AnimatePoseOrInstant(rail, anim.FadeRevealPose(railHovered || keyboardActive), anim.HoverFadeAnimation(), a.ReduceMotion(c))
 		prevHovered := vp.QnavHovered
 		prevDismissed := vp.QnavDismissed
 		if !railHovered && !keyboardActive {

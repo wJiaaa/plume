@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -90,14 +91,16 @@ func (a *view) panelTabUnread(tab *state.PanelTab, m locales.Messages) bool {
 }
 
 // buildPanelTabIconWithBadge 绘制面板标签图标并在存在未读状态时于左上角叠加 6px 强调色圆点（对齐 Electron TabIcon）。
-func (a *view) buildPanelTabIconWithBadge(c *ui.Context, tab *state.PanelTab, fg ui.Color, unread bool, p theme.Palette) {
+func (a *view) buildPanelTabIconWithBadge(c *ui.Context, tab *state.PanelTab, fg ui.Color, unread, hovered bool, p theme.Palette) {
 	icon := a.panelTabIcon(tab)
+	icoKey := fmt.Sprintf("panel-tab-ico-%d", tab.Id)
+	reduced := a.ReduceMotion(c)
 	if !unread {
-		ui.Icon(c, icon).Size(13, 13).TextColor(fg).Shrink(0)
+		kit.AnimatedIcon(c, icoKey, icon, 13, fg, hovered, reduced)
 		return
 	}
 	ui.Box(c).Size(13, 13).Shrink(0).Children(func() {
-		ui.Icon(c, icon).Size(13, 13).TextColor(fg)
+		kit.AnimatedIcon(c, icoKey, icon, 13, fg, hovered, reduced)
 		ui.Box(c).Absolute().Top(-2).Left(-2).Size(6, 6).Radius(3).Background(p.Accent)
 	})
 }

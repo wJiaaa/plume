@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -48,7 +47,7 @@ func (p *stubWelcomePlugin) RefreshWelcomeLine(context.Context, string) {
 	p.mu.Unlock()
 }
 
-func TestWelcomeQuotePlaceholderFadeInAndFallback(t *testing.T) {
+func TestWelcomeQuotePlaceholderFadeInAndDisable(t *testing.T) {
 	reg := stateplugins.NewRegistry()
 	stub := &stubWelcomePlugin{has: true, ready: false}
 	if err := reg.Register(stub); err != nil {
@@ -78,7 +77,7 @@ func TestWelcomeQuotePlaceholderFadeInAndFallback(t *testing.T) {
 		composerY = composerHandle.Bounds(c).Y
 	}, 900, 680)
 
-	// 1. 未就绪态：留 1 行空占位（不渲染默认副标题），触发 RefreshWelcomeLine
+	// 1. 未就绪态：留 1 行空占位防输入框跳动，同时触发 RefreshWelcomeLine。
 	tester.Frame()
 	tester.Frame()
 	yLoading := composerY
@@ -89,7 +88,7 @@ func TestWelcomeQuotePlaceholderFadeInAndFallback(t *testing.T) {
 		t.Fatal("expected RefreshWelcomeLine called when not ready")
 	}
 
-	// 2. 语录就绪：原地淡入展示语录，输入框垂直坐标保持不变（零跳动）
+	// 2. 语录就绪：原地淡入展示语录，输入框垂直坐标保持不变（零跳动）。
 	stub.mu.Lock()
 	stub.text = "Keep the surface calm."
 	stub.ready = true
@@ -97,24 +96,21 @@ func TestWelcomeQuotePlaceholderFadeInAndFallback(t *testing.T) {
 
 	tester.Frame()
 	tester.Frame()
+	if !tester.HasText("Keep the surface calm.") {
+		t.Fatalf("expected quote text rendered in welcome view, texts=%q", tester.Texts())
+	}
 	yReady := composerY
 	if math.Abs(float64(yReady-yLoading)) > 1.0 {
 		t.Fatalf("composer jumped vertically on quote arrival: loadingY=%.2f readyY=%.2f", yLoading, yReady)
 	}
 
-	// 3. 失败或空值：回退到默认副标题
+	// 3. 语录为空或插件停用：不回退渲染冗余旧副标题「想聊点什么？」。
 	stub.mu.Lock()
 	stub.text = "   "
 	stub.ready = true
 	stub.mu.Unlock()
-
-	v := &view{App: app}
-	m := locales.In("zh-Hans")
-	tester2 := ui.NewTester(func(c *ui.Context) {
-		st := v.resolveWelcomeLine(c, m, "")
-		if st.loading || st.text != m.WelcomeSubtitleDefault() {
-			t.Fatalf("expected fallback default subtitle %q, got %+v", m.WelcomeSubtitleDefault(), st)
-		}
-	}, 600, 400)
-	tester2.Frame()
+	tester.Frame()
+	if tester.HasText("想聊点什么？") || tester.HasText("Keep the surface calm.") {
+		t.Fatalf("empty quote should stay clean without legacy fallback, texts=%q", tester.Texts())
+	}
 }

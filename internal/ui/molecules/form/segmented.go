@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -77,7 +78,7 @@ func SegmentedOptions(c *ui.Context, p theme.Palette, key string, selected *int,
 			} else if opt.IconOnly && opt.Label != "" {
 				btn.Tooltip(opt.Label)
 			}
-			fg := p.InkMuted
+			fg := p.Icon
 			if act || btn.Hovered() {
 				fg = p.Ink
 			}
@@ -86,12 +87,13 @@ func SegmentedOptions(c *ui.Context, p theme.Palette, key string, selected *int,
 				icSize = defaultIconSize
 			}
 			btn.Children(func() {
+				icoKey := fmt.Sprintf("%s-opt-%d-ico", key, i)
 				switch {
 				case opt.Icon != nil && opt.IconOnly:
-					ui.Icon(c, opt.Icon).Size(icSize, icSize).TextColor(fg)
+					action.AnimatedIcon(c, icoKey, opt.Icon, icSize, fg, btn.Hovered(), reduced)
 				case opt.Icon != nil:
 					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-						ui.Icon(c, opt.Icon).Size(icSize, icSize).TextColor(fg).Shrink(0)
+						action.AnimatedIcon(c, icoKey, opt.Icon, icSize, fg, btn.Hovered(), reduced)
 						ui.Text(c, opt.Label).FontSize(fontSize).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine()
 					})
 				default:

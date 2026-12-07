@@ -2053,6 +2053,68 @@ func (msgs Messages) CommonCopy() string {
 	return Catalog.Format(msgs.locale, "commonCopy", nil)
 }
 
+// CommonCopied says "已复制"
+// in the language the app shows.
+func CommonCopied() string { return In(i18n.Locale()).CommonCopied() }
+
+// CommonCopied says "已复制"
+// in the language of msgs.
+func (msgs Messages) CommonCopied() string {
+	return Catalog.Format(msgs.locale, "commonCopied", nil)
+}
+
+// ChatGoodResponse says "赞同这条回答"
+// in the language the app shows.
+func ChatGoodResponse() string { return In(i18n.Locale()).ChatGoodResponse() }
+
+// ChatGoodResponse says "赞同这条回答"
+// in the language of msgs.
+func (msgs Messages) ChatGoodResponse() string {
+	return Catalog.Format(msgs.locale, "chatGoodResponse", nil)
+}
+
+// ChatBadResponse says "不满意这条回答"
+// in the language the app shows.
+func ChatBadResponse() string { return In(i18n.Locale()).ChatBadResponse() }
+
+// ChatBadResponse says "不满意这条回答"
+// in the language of msgs.
+func (msgs Messages) ChatBadResponse() string {
+	return Catalog.Format(msgs.locale, "chatBadResponse", nil)
+}
+
+// ChatVersionPrev says "上一版回答"
+// in the language the app shows.
+func ChatVersionPrev() string { return In(i18n.Locale()).ChatVersionPrev() }
+
+// ChatVersionPrev says "上一版回答"
+// in the language of msgs.
+func (msgs Messages) ChatVersionPrev() string {
+	return Catalog.Format(msgs.locale, "chatVersionPrev", nil)
+}
+
+// ChatVersionNext says "下一版回答"
+// in the language the app shows.
+func ChatVersionNext() string { return In(i18n.Locale()).ChatVersionNext() }
+
+// ChatVersionNext says "下一版回答"
+// in the language of msgs.
+func (msgs Messages) ChatVersionNext() string {
+	return Catalog.Format(msgs.locale, "chatVersionNext", nil)
+}
+
+// ChatVersionStatus says "第 {current} 版，共 {total} 版"
+// in the language the app shows.
+func ChatVersionStatus(current int, total int) string {
+	return In(i18n.Locale()).ChatVersionStatus(current, total)
+}
+
+// ChatVersionStatus says "第 {current} 版，共 {total} 版"
+// in the language of msgs.
+func (msgs Messages) ChatVersionStatus(current int, total int) string {
+	return Catalog.Format(msgs.locale, "chatVersionStatus", map[string]any{"current": current, "total": total})
+}
+
 // CommonClearSearch says "清空搜索"
 // in the language the app shows.
 func CommonClearSearch() string { return In(i18n.Locale()).CommonClearSearch() }
@@ -2451,6 +2513,26 @@ func WelcomeGreetingEvening() string { return In(i18n.Locale()).WelcomeGreetingE
 // in the language of msgs.
 func (msgs Messages) WelcomeGreetingEvening() string {
 	return Catalog.Format(msgs.locale, "welcomeGreetingEvening", nil)
+}
+
+// WelcomeHeroPrompt says "嗨 {name}，今天想做点什么？"
+// in the language the app shows.
+func WelcomeHeroPrompt(name string) string { return In(i18n.Locale()).WelcomeHeroPrompt(name) }
+
+// WelcomeHeroPrompt says "嗨 {name}，今天想做点什么？"
+// in the language of msgs.
+func (msgs Messages) WelcomeHeroPrompt(name string) string {
+	return Catalog.Format(msgs.locale, "welcomeHeroPrompt", map[string]any{"name": name})
+}
+
+// WelcomeHeroPromptGeneric says "今天想做点什么？"
+// in the language the app shows.
+func WelcomeHeroPromptGeneric() string { return In(i18n.Locale()).WelcomeHeroPromptGeneric() }
+
+// WelcomeHeroPromptGeneric says "今天想做点什么？"
+// in the language of msgs.
+func (msgs Messages) WelcomeHeroPromptGeneric() string {
+	return Catalog.Format(msgs.locale, "welcomeHeroPromptGeneric", nil)
 }
 
 // WelcomeSubtitleDefault says "想聊点什么？"
@@ -6855,11 +6937,11 @@ func (msgs Messages) ChatQueueSendNow() string {
 	return Catalog.Format(msgs.locale, "chatQueueSendNow", nil)
 }
 
-// ChatQueueWaitingStatus says "等这一轮结束后发出"
+// ChatQueueWaitingStatus says "当前任务完成后自动发送"
 // in the language the app shows.
 func ChatQueueWaitingStatus() string { return In(i18n.Locale()).ChatQueueWaitingStatus() }
 
-// ChatQueueWaitingStatus says "等这一轮结束后发出"
+// ChatQueueWaitingStatus says "当前任务完成后自动发送"
 // in the language of msgs.
 func (msgs Messages) ChatQueueWaitingStatus() string {
 	return Catalog.Format(msgs.locale, "chatQueueWaitingStatus", nil)
@@ -6875,11 +6957,11 @@ func (msgs Messages) ChatQueueSendNowBusyTooltip() string {
 	return Catalog.Format(msgs.locale, "chatQueueSendNowBusyTooltip", nil)
 }
 
-// ChatQueueListLabel says "排队中的消息"
+// ChatQueueListLabel says "排队消息"
 // in the language the app shows.
 func ChatQueueListLabel() string { return In(i18n.Locale()).ChatQueueListLabel() }
 
-// ChatQueueListLabel says "排队中的消息"
+// ChatQueueListLabel says "排队消息"
 // in the language of msgs.
 func (msgs Messages) ChatQueueListLabel() string {
 	return Catalog.Format(msgs.locale, "chatQueueListLabel", nil)

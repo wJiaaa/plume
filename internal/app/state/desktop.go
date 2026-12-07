@@ -38,6 +38,7 @@ type OverlayUIState struct {
 	CmdKInputHandle          ui.Handle
 	CmdKScroll               ui.ScrollState
 	NotifyMenuOpen           bool
+	NotifyClosedAt           time.Time
 	NotifyBtnHandle          ui.Handle
 	ContextMenuOpen          bool
 	ContextBtnHandle         ui.Handle
@@ -201,11 +202,14 @@ type (
 )
 
 const (
-	DefaultLightBgHex = stateprefs.DefaultLightBgHex
-	DefaultLightFgHex = stateprefs.DefaultLightFgHex
-	DefaultDarkBgHex  = stateprefs.DefaultDarkBgHex
-	DefaultDarkFgHex  = stateprefs.DefaultDarkFgHex
-	MaxFontStackLen   = stateprefs.MaxFontStackLen
+	DefaultLightBgHex         = stateprefs.DefaultLightBgHex
+	DefaultLightFgHex         = stateprefs.DefaultLightFgHex
+	DefaultDarkBgHex          = stateprefs.DefaultDarkBgHex
+	DefaultDarkFgHex          = stateprefs.DefaultDarkFgHex
+	MaxFontStackLen           = stateprefs.MaxFontStackLen
+	SidebarShortcutExtensions = stateprefs.SidebarShortcutExtensions
+	SidebarShortcutScheduled  = stateprefs.SidebarShortcutScheduled
+	SidebarShortcutGallery    = stateprefs.SidebarShortcutGallery
 
 	// 跨垂直大域共享的媒体缩略图尺寸与虚拟供应商标识常量。
 	MediaThumbLargeMax      = 800

@@ -42,11 +42,11 @@ func plumeMarkdownTheme(p theme.Palette, uiFont, codeFont string, bodyFontSize, 
 	darkSpec := codetheme.FindDark(darkThemeID)
 	codeColors := codetheme.SyntaxColors(p, fallbackCodeBg, lightThemeID, darkThemeID)
 	inlineCodeBg, inlineCodeFg := codetheme.ResolveInlineColors(p, fallbackCodeBg, lightSpec, darkSpec, inline)
-	codeBlockBorder := p.Ink.Alpha(0.10)
+	codeBlockBorder := p.LineSoft
 	if inlineCodeBorder {
 		// 行内代码描边开启时，同步提升行内代码底色对比与代码框边界清晰度。
 		inlineCodeBg = inlineCodeBg.Mix(p.Ink, kit.LerpFloat32(0.06, 0.10, d))
-		codeBlockBorder = p.Ink.Alpha(0.16)
+		codeBlockBorder = p.Line
 	}
 	markBg := p.Warning.Alpha(kit.LerpFloat32(0.26, 0.32, d))
 
@@ -75,8 +75,8 @@ func plumeMarkdownTheme(p theme.Palette, uiFont, codeFont string, bodyFontSize, 
 		Rule:                p.Ink.Alpha(0.20),
 		CodeBlockBackground: codeColors.Background,
 		CodeBlockBorder:     codeBlockBorder,
-		CodeBlockRadius:     p.RBtn,
-		CodeBlockPadding:    12 / bodyFontSize,
+		CodeBlockRadius:     p.RCard,
+		CodeBlockPadding:    14 / bodyFontSize,
 		CodeColors:          codeColors,
 		TableBorder:         p.Line,
 		TableHeader:         p.Card,

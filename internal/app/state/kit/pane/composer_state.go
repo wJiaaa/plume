@@ -37,6 +37,13 @@ type ComposerDraftState struct {
 	WelcomeShown           int
 	WelcomeScroll          ui.ScrollState
 	ComposerArriveAt       time.Time
+	ComposerLastCardY      float32
+	ComposerLastCardH      float32
+	ComposerLastCentered   bool
+	ComposerFlightPending  bool
+	ComposerFlightStart    time.Time
+	ComposerFlightDeltaY   float32
+	ComposerFlightActive   bool
 	DraftModelID           string
 	DraftThinkingEffort    string
 }

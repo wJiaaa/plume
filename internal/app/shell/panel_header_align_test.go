@@ -11,12 +11,12 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	chatrun "plume/internal/app/chat/running"
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
-	"plume/internal/infra/locales"
 )
 
 func openPreviewTabs(t *testing.T, h *harness, names ...string) []*state.PanelTab {
@@ -386,10 +386,10 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 		h := newHarness(t)
 		h.app.setGateway(testGateway)
 		h.app.Prefs.ReduceMotion = "off"
-		h.app.SidebarOpen = false
+		h.app.SidebarOpen = true
 		h.app.Panels.PanelOpen = false
-		// 760x660：非 compact（全屏按钮可见），但可用宽 760-48-8=704 < 720 且高度充足，触发单屏上下排。
-		h.tester.SetSize(760, 660)
+		// 940x660 + 侧栏展开：非 compact（全屏按钮可见），右侧可用宽 940-248-8=684 < 720 且高度充足，触发单屏上下排。
+		h.tester.SetSize(940, 660)
 		h.settle()
 		chatBefore := h.app.ActivePane().PaneRect
 		if chatBefore.W < 600 {
@@ -401,21 +401,22 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 
 	t.Run("OpenStaysBottomWithoutRemountReplay", func(t *testing.T) {
 		h, chatBefore, shellBg := newNarrowHarness(t)
-		chipBefore, ok := h.tester.Find("理解代码")
+		greetText := chatrun.Greeting(h.tester.Now())
+		greetBefore, ok := h.tester.Find(greetText)
 		if !ok {
-			t.Fatalf("初始欢迎页应可见「理解代码」快捷芯片，texts=%q", h.tester.Texts())
+			t.Fatalf("初始欢迎页应可见问候语 %q，texts=%q", greetText, h.tester.Texts())
 		}
-		if delta := maxColorDeltaInRect(h.tester.Image(), chipBefore, shellBg); delta < 25 {
-			t.Fatalf("前置条件失败：静息欢迎页「理解代码」芯片应清晰可见，最大色差=%d", delta)
+		if delta := maxColorDeltaInRect(h.tester.Image(), greetBefore, shellBg); delta < 25 {
+			t.Fatalf("前置条件失败：静息欢迎页问候语应清晰可见，最大色差=%d", delta)
 		}
 
 		if err := h.tester.Click("打开面板"); err != nil {
 			t.Fatalf("点击打开面板失败：%v", err)
 		}
 		h.tester.Frame()
-		if chipNow, ok := h.tester.Find("理解代码"); ok {
-			if delta := maxColorDeltaInRect(h.tester.Image(), chipNow, shellBg); delta < 25 {
-				t.Fatalf("打开窄窗面板首帧「理解代码」芯片不应因重挂载回退到透明重播入场动画，最大色差=%d rect=%+v", delta, chipNow)
+		if greetNow, ok := h.tester.Find(greetText); ok {
+			if delta := maxColorDeltaInRect(h.tester.Image(), greetNow, shellBg); delta < 25 {
+				t.Fatalf("打开窄窗面板首帧问候语不应因重挂载回退到透明重播入场动画，最大色差=%d rect=%+v", delta, greetNow)
 			}
 		}
 		for step := 0; step < 25; step++ {
@@ -435,7 +436,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 
 	t.Run("CloseSlidesDownWithoutRightTeleportOrHeaderOverlap", func(t *testing.T) {
 		h, chatBefore, shellBg := newNarrowHarness(t)
-		subLabel := locales.In("zh-Hans").WelcomeSubtitleDefault()
+		greetLabel := chatrun.Greeting(h.tester.Now())
 		if err := h.tester.Click("打开面板"); err != nil {
 			t.Fatalf("点击打开面板失败：%v", err)
 		}
@@ -444,8 +445,8 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 		if openPanelR.H < 150 || openPanelR.W < chatBefore.W-4 {
 			t.Fatalf("展开落位后面板应占满底部区域：chat=%+v panel=%+v", chatBefore, openPanelR)
 		}
-		if subOpen, ok := h.tester.Find(subLabel); !ok || maxColorDeltaInRect(h.tester.Image(), subOpen, shellBg) < 25 {
-			t.Fatalf("前置条件失败：展开底部面板后上半区欢迎副标题 %q 应保持可见，ok=%v rect=%+v", subLabel, ok, subOpen)
+		if greetOpen, ok := h.tester.Find(greetLabel); !ok || maxColorDeltaInRect(h.tester.Image(), greetOpen, shellBg) < 25 {
+			t.Fatalf("前置条件失败：展开底部面板后上半区欢迎问候语 %q 应保持可见，ok=%v rect=%+v", greetLabel, ok, greetOpen)
 		}
 
 		if err := h.tester.Click("收起面板"); err != nil {
@@ -460,10 +461,10 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 			chatR := h.app.ActivePane().PaneRect
 			pr := h.app.Panels.PanelRect
 			if step == 0 {
-				if subNow, ok := h.tester.Find(subLabel); !ok {
-					t.Fatalf("收起窄窗面板首帧找不到欢迎副标题 %q", subLabel)
-				} else if delta := maxColorDeltaInRect(h.tester.Image(), subNow, shellBg); delta < 25 {
-					t.Fatalf("收起窄窗面板首帧欢迎副标题不应因重挂载回退到透明重播入场动画，最大色差=%d rect=%+v", delta, subNow)
+				if greetNow, ok := h.tester.Find(greetLabel); !ok {
+					t.Fatalf("收起窄窗面板首帧找不到欢迎问候语 %q", greetLabel)
+				} else if delta := maxColorDeltaInRect(h.tester.Image(), greetNow, shellBg); delta < 25 {
+					t.Fatalf("收起窄窗面板首帧欢迎问候语不应因重挂载回退到透明重播入场动画，最大色差=%d rect=%+v", delta, greetNow)
 				}
 			}
 			if chatR.W < chatBefore.W-4 {

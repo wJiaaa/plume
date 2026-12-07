@@ -41,10 +41,11 @@ type Spec struct {
 var LightThemes = []Spec{
 	{
 		ID: "plume-light", Label: "Plume", UseDefault: true, Inherit: true,
-		Background: "#ffffff", Foreground: "#1a1c1f",
+		Background: "#f7f7f8", Foreground: "#1a1c1f",
 		AddedColor: ui.RGB(16, 185, 129), RemovedColor: ui.RGB(239, 68, 68),
 		AddedBg: ui.RGBA(16, 185, 129, 0.13), RemovedBg: ui.RGBA(239, 68, 68, 0.12),
-		tokens: syntaxColorSpec{"#d6285a", "#16803c", "#0369a1", "#6b7280", "#6d28d9", "#0e7490", "#1a1c1f", "#6d28d9", "#6b7280", "#a21caf", "#b45309"},
+		// 对齐 Arc 参考图的高阶克制三色语法体系（沉静海蓝关键字 + 松青绿字符串 + 暖琥珀数字 + 干净中性标识符）。
+		tokens: syntaxColorSpec{"#1f7dcf", "#0c8a6d", "#c96f00", "#8a8e96", "#1d63b8", "#9e5a16", "#1a1c1f", "#6c717a", "#7d828c", "#1f7dcf", "#2f333a"},
 	},
 	{
 		ID: "solarized-light", Label: "Solarized Light",
@@ -108,10 +109,11 @@ var LightThemes = []Spec{
 var DarkThemes = []Spec{
 	{
 		ID: "plume-dark", Label: "Plume", UseDefault: true, Dark: true, Inherit: true,
-		Background: "#171717", Foreground: "#ededed",
+		Background: "#1d1d1f", Foreground: "#e6e7ea",
 		AddedColor: ui.RGB(8, 196, 128), RemovedColor: ui.RGB(242, 85, 90),
 		AddedBg: ui.RGBA(8, 196, 128, 0.13), RemovedBg: ui.RGBA(242, 85, 90, 0.14),
-		tokens: syntaxColorSpec{"#ff678d", "#5dcd70", "#68cdf2", "#787c82", "#a77bfa", "#38c6f4", "#ffa35a", "#b388ff", "#7d8288", "#d568ea", "#ffa35a"},
+		// 对齐 Arc 参考图的高阶克制三色语法体系（柔和天蓝关键字 + 翡翠绿字符串 + 暖琥珀数字/参数 + 纯净冷白标识符）。
+		tokens: syntaxColorSpec{"#6ab4ff", "#34c287", "#eb8b34", "#787c85", "#8bc5ff", "#e09f5a", "#e6e7ea", "#9ba0a8", "#7e838c", "#6ab4ff", "#d0d4dc"},
 	},
 	{
 		ID: "github-dark", Label: "GitHub Dark", Dark: true,

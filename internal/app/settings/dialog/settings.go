@@ -356,19 +356,27 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 									button.Tooltip(label)
 								}
 							}
-							background := ui.Transparent
-							if selected || button.Hovered() {
-								background = p.CardHover
+							background, iconFg, labelWeight := ui.Transparent, p.Icon, theme.WeightRegular
+							if button.Pressed() {
+								background, iconFg = p.Elevated, p.Ink
+							} else if selected || button.Hovered() {
+								background, iconFg = p.CardHover, p.Ink
 							}
+							if selected {
+								labelWeight = theme.WeightMedium
+							}
+							reduced := a.ReduceMotion(c)
 							p.Hover(button.Background(background))
+							theme.ApplyPressMotion(button, button.Pressed(), reduced)
+							hovered := !leaving && button.Hovered()
 							button.Children(func() {
 								if compact {
-									ui.Icon(c, item.Icon).Size(16, 16).TextColor(p.InkMuted)
+									kit.AnimatedIcon(c, "snav-ic-"+string(item.ID), item.Icon, 16, iconFg, hovered, reduced)
 									return
 								}
 								ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-									ui.Icon(c, item.Icon).Size(16, 16).TextColor(p.InkMuted).Shrink(0)
-									ui.Text(c, label).FontSize(fontSize).FontWeight(theme.WeightRegular).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+									kit.AnimatedIcon(c, "snav-ic-"+string(item.ID), item.Icon, 16, iconFg, hovered, reduced)
+									ui.Text(c, label).FontSize(fontSize).FontWeight(labelWeight).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 								})
 							})
 							id := item.ID

@@ -54,7 +54,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		dx += tile
 	}
 	d := dx*0.98480775 + (pos.y-h*0.5)*0.17364818
-	glow := clamp(1.0-abs(d)/half, 0.0, 1.0)
+	t := clamp(1.0-abs(d)/half, 0.0, 1.0)
+	glow := t * t * (3.0 - 2.0*t)
 
 	col := mix(BaseColor, LitColor, glow)
 	return vec4(col.rgb*col.a, col.a)
@@ -205,6 +206,7 @@ func PlumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 			} else if glow > 1 {
 				glow = 1
 			}
+			glow = glow * glow * (3.0 - 2.0*glow)
 			col := lerpColorSRGB(baseCol, litCol, glow)
 			if i == 0 {
 				runCol = col

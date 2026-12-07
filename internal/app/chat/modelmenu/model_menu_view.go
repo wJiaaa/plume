@@ -123,7 +123,7 @@ func (a *view) buildModelMenu(c *ui.Context, p theme.Palette) {
 		AnchorHandle: anchorBtn,
 		ColumnHandle: state.AnchorPaneHandle(a.App),
 		Placement:    kit.PopoverTop,
-		Align:        kit.PopoverAlignEnd,
+		Align:        kit.PopoverAlignStart,
 		Width:        menuW,
 		Role:         ui.RoleMenu,
 		Label:        m.ModelMenuTitle(),

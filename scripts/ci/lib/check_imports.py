@@ -904,6 +904,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/app/state/kit",
         "plume/internal/core/agent",
+        "plume/internal/core/agent/runtime/websearch",
         "plume/internal/core/commands",
         "plume/internal/infra/locales",
         "plume/internal/plugin/builtin/web/browser",
@@ -1333,6 +1334,7 @@ ALLOWED_MATRIX = {
         "plume/internal/core/workspace/scratch",
     },
     "plume/internal/core/agent/runtime/mcp/oauth": {
+        "plume/internal/infra/netguard",
         "plume/internal/infra/storage/vault",
     },
     "plume/internal/core/agent/runtime/mcp/store": {
@@ -1345,6 +1347,7 @@ ALLOWED_MATRIX = {
     "plume/internal/core/agent/runtime/wakeups": set(),
     "plume/internal/core/agent/runtime/websearch": {
         "plume/internal/core/workspace/scratch",
+        "plume/internal/infra/netguard",
         "plume/internal/infra/redact",
         "plume/internal/infra/storage/vault",
     },
@@ -1424,7 +1427,9 @@ ALLOWED_MATRIX = {
     "plume/internal/core/llm/catalog": {
         "plume/internal/core/llm",
     },
-    "plume/internal/core/llm/images": set(),
+    "plume/internal/core/llm/images": {
+        "plume/internal/infra/netguard",
+    },
     "plume/internal/core/llm/openai": {
         "plume/internal/core/llm",
         "plume/internal/infra/locales",
@@ -1495,6 +1500,7 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/assets": set(),
     "plume/internal/infra/doctext": set(),
     "plume/internal/infra/locales": set(),
+    "plume/internal/infra/netguard": set(),
     "plume/internal/infra/platform": set(),
     "plume/internal/infra/platform/screencap": set(),
     "plume/internal/infra/redact": set(),
@@ -1585,6 +1591,7 @@ ALLOWED_MATRIX = {
         "plume/internal/plugin/builtin/vcs/pullrequests/forge",
     },
     "plume/internal/plugin/builtin/vcs/pullrequests/forge": {
+        "plume/internal/infra/netguard",
         "plume/internal/infra/redact",
     },
     "plume/internal/plugin/builtin/web/browser": {
@@ -1778,6 +1785,7 @@ DOMAIN_OR_BASE = {
     "plume/internal/infra/assets",
     "plume/internal/infra/doctext",
     "plume/internal/infra/locales",
+    "plume/internal/infra/netguard",
     "plume/internal/infra/platform",
     "plume/internal/infra/platform/screencap",
     "plume/internal/infra/redact",

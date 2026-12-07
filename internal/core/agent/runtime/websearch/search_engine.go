@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"plume/internal/infra/redact"
@@ -29,8 +30,10 @@ type SearchEngineConfig struct {
 	MaxResults int
 	// Timeout 单次搜索超时上限，<=0 时采用 DefaultSearchTimeout(30s)。
 	Timeout time.Duration
-	// CustomProviders 可选覆盖默认 6 大搜索源列表。
+	// CustomProviders 可选覆盖默认搜索源列表。
 	CustomProviders []SearchProvider
+	// BrowserBackend 可选注入 L3 内置浏览器搜索后端（开启后成为默认零配置主力）。
+	BrowserBackend BrowserSearchBackend
 }
 
 // SearchOutput 封装一次 web_search 的结构化结果与带安全标注的模型可读文本。
@@ -49,6 +52,9 @@ type SearchEngine struct {
 	timeout        time.Duration
 	providerOpts   ProviderOptions
 	customRegistry *Registry
+
+	mu             sync.RWMutex
+	browserBackend BrowserSearchBackend
 }
 
 // NewSearchEngine 构造网页搜索执行引擎。
@@ -63,8 +69,9 @@ func NewSearchEngine(cfg SearchEngineConfig) *SearchEngine {
 	}
 
 	e := &SearchEngine{
-		maxResults: maxRes,
-		timeout:    timeout,
+		maxResults:     maxRes,
+		timeout:        timeout,
+		browserBackend: cfg.BrowserBackend,
 		providerOpts: ProviderOptions{
 			Client:            cfg.Client,
 			EndpointOverrides: cfg.EndpointOverrides,
@@ -88,10 +95,36 @@ func NewSearchEngine(cfg SearchEngineConfig) *SearchEngine {
 	return e
 }
 
-// Search 执行一次网页搜索，返回最多 MaxResults（默认 8）条结果并包裹不可信外部网页内容标注。
+// SetBrowserBackend 线程安全地注入或卸载 L3 内置浏览器搜索后端。
+func (e *SearchEngine) SetBrowserBackend(b BrowserSearchBackend) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.browserBackend = b
+	e.mu.Unlock()
+}
+
+// HasBrowserBackend 报告当前是否已绑定可用的内置浏览器搜索后端。
+func (e *SearchEngine) HasBrowserBackend() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.RLock()
+	b := e.browserBackend
+	e.mu.RUnlock()
+	return b != nil && b.Available()
+}
+
+// Search 执行一次常规网页搜索，返回最多 MaxResults（默认 8）条结果并包裹不可信外部网页内容标注。
 // 任何错误文本在返回前均经 redact.Text 脱敏，绝不泄漏 API Key。
 func (e *SearchEngine) Search(ctx context.Context, rawQuery string) (SearchOutput, error) {
-	query := strings.TrimSpace(rawQuery)
+	return e.SearchWithRequest(ctx, SearchRequest{Query: rawQuery})
+}
+
+// SearchWithRequest 支持指定 topic（general / news）等高级参数执行网页搜索。
+func (e *SearchEngine) SearchWithRequest(ctx context.Context, req SearchRequest) (SearchOutput, error) {
+	query := strings.TrimSpace(req.Query)
 	if query == "" {
 		return SearchOutput{}, &SearchError{Code: ErrCodeProviderError, Message: "`query` is required."}
 	}
@@ -110,15 +143,24 @@ func (e *SearchEngine) Search(ctx context.Context, rawQuery string) (SearchOutpu
 	if reg == nil {
 		// 每次搜索使用本次读取的独立密钥快照构建轻量注册表，避免并发请求互相污染密钥状态。
 		keysSnapshot := settings.Keys
-		reg = NewRegistry(DefaultProviders(func() SearchKeys { return keysSnapshot }, e.providerOpts))
+		e.mu.RLock()
+		opts := e.providerOpts
+		opts.BrowserBackend = e.browserBackend
+		e.mu.RUnlock()
+		reg = NewRegistry(DefaultProviders(func() SearchKeys { return keysSnapshot }, opts))
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 
+	maxRes := e.maxResults
+	if req.MaxResults > 0 && req.MaxResults < maxRes {
+		maxRes = req.MaxResults
+	}
 	res, providerID, err := reg.Search(callCtx, SearchRequest{
 		Query:      query,
-		MaxResults: e.maxResults,
+		MaxResults: maxRes,
+		Topic:      NormalizeSearchTopic(req.Topic),
 	}, settings.Provider)
 	if err != nil {
 		if errors.Is(callCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {

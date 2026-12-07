@@ -1,5 +1,5 @@
-// welcome_quote.go 接入 WelcomeLineContributor（如「每日一句」）：
-// 有活跃插件时先留 1 行空占位防输入框跳动，返回后原地淡入，失败或空值回退默认副标题。
+// welcome_quote.go 接入 WelcomeLineContributor（如内置「每日一句」插件）：
+// 启用时在欢迎问候语下方保留 1 行空占位防输入框跳动，异步返回后居中原地淡入；未启用或空值时保持极简空白。
 package running
 
 import (
@@ -8,46 +8,39 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
 type welcomeLineState struct {
-	key        string
-	text       string
-	isQuote    bool
-	loading    bool
-	allowFadeY bool
+	key     string
+	text    string
+	loading bool
 }
 
-func (a *view) resolveWelcomeLine(c *ui.Context, m locales.Messages, sid string) welcomeLineState {
-	fallbackKey := "default"
-	fallbackText := m.WelcomeSubtitleDefault()
-	if curProj := a.ProjectForSession(sid); curProj != nil {
-		fallbackKey = "project-" + curProj.ID
-		fallbackText = m.WelcomeSubtitleProject(curProj.Name)
-	}
-	if _, ok := a.ActiveModel(); !ok {
-		return welcomeLineState{
-			key:        "connect",
-			text:       m.WelcomeSubtitleConnectMagpie(),
-			allowFadeY: true,
-		}
-	}
-
+func (a *view) resolveWelcomeLine(c *ui.Context) welcomeLineState {
 	if a.RT == nil || a.RT.Plugins == nil {
-		return welcomeLineState{key: fallbackKey, text: fallbackText, allowFadeY: true}
+		return welcomeLineState{}
 	}
 	wc := a.RT.Plugins.ActiveWelcomeLineContributor()
 	if wc == nil {
-		return welcomeLineState{key: fallbackKey, text: fallbackText, allowFadeY: true}
+		return welcomeLineState{}
 	}
 
-	locale := c.Locale()
+	locale := strings.TrimSpace(c.Locale())
+	if locale == "" && a.Host.ChosenLocale != nil {
+		locale = strings.TrimSpace(a.Host.ChosenLocale())
+	}
+	if locale == "" {
+		locale = strings.TrimSpace(i18n.Locale())
+	}
+	if locale == "" {
+		locale = "zh-Hans"
+	}
 	text, ready := wc.CurrentWelcomeLine(locale)
 	if !ready {
 		lifeCtx := a.RT.LifeCtx
@@ -57,39 +50,35 @@ func (a *view) resolveWelcomeLine(c *ui.Context, m locales.Messages, sid string)
 		wc.RefreshWelcomeLine(lifeCtx, locale)
 		return welcomeLineState{
 			key:     "quote-placeholder",
-			text:    "",
-			isQuote: true,
 			loading: true,
 		}
 	}
 	clean := strings.TrimSpace(text)
 	if clean == "" {
-		// 刷新失败或返回空值：回退到默认副标题。
-		return welcomeLineState{key: fallbackKey, text: fallbackText, allowFadeY: true}
+		return welcomeLineState{}
 	}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(clean))
 	return welcomeLineState{
-		key:     "quote-" + strconv.FormatUint(h.Sum64(), 36),
-		text:    clean,
-		isQuote: true,
+		key:  "quote-" + strconv.FormatUint(h.Sum64(), 36),
+		text: clean,
 	}
 }
 
-func (a *view) buildWelcomeSubtitleLine(c *ui.Context, p theme.Palette, cp *state.ChatPane, st welcomeLineState, subSize, subLH, subTracking float32, reduced bool) {
-	// 始终保留 1lh 最小高度，占位态留空不把下方输入框顶跳，返回后原地淡入。
-	ui.Box(paneKey(cp, c, "welcome-line-slot")).FillWidth().MinHeight(subSize * subLH).Children(func() {
+func (a *view) buildWelcomeQuoteLine(c *ui.Context, p theme.Palette, cp *state.ChatPane, st welcomeLineState, subSize, subLH, subTracking float32, reduced bool) {
+	if !st.loading && st.text == "" {
+		return
+	}
+	// 始终保留 1lh 最小高度，加载占位与语录到达之间零跳动，就绪后居中原地淡入。
+	ui.Column(paneKey(cp, c, "welcome-line-slot")).FillWidth().MinHeight(subSize * subLH).AlignItems(ui.Center).Children(func() {
 		if st.loading || st.text == "" {
 			return
 		}
 		line := ui.Text(paneKey(cp, c, "welcome-line-"+st.key), st.text).
-			FontSize(subSize).LineHeight(subLH).LetterSpacing(subTracking).TextColor(p.InkMuted)
+			FontSize(subSize).LineHeight(subLH).LetterSpacing(subTracking).
+			TextColor(p.InkMuted).TextAlign(ui.Center)
 		if !reduced {
-			from := ui.Pose{Fade: 1}
-			if st.allowFadeY {
-				from.Y = 6
-			}
-			anim.AnimateFrom(c, line, from, ui.Pose{}, ui.Animation{
+			anim.AnimateFrom(c, line, ui.Pose{Fade: 1}, ui.Pose{}, ui.Animation{
 				Duration: anim.PlumeDurationSlow,
 				Ease:     anim.EasePlumeOut,
 			})

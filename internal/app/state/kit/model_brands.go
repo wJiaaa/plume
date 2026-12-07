@@ -2,8 +2,15 @@
 package kit
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -104,11 +111,204 @@ func BrandDisplayName(m locales.Messages, brand ModelBrand) string {
 func BuildModelBrandIcon(c *ui.Context, brand ModelBrand, size float32, p theme.Palette) ui.Element {
 	spec, ok := BrandMarks[brand]
 	if !ok || spec.SVG == nil {
-		return ui.Icon(c, icons.Box).Size(size, size).TextColor(p.InkFaint).Shrink(0)
+		return ui.Icon(c, icons.Box).Size(size, size).TextColor(p.Icon).Shrink(0)
 	}
-	img := ui.Image(c, spec.SVG).Size(size, size).Shrink(0)
 	if spec.Mono {
-		img.TextColor(p.Ink)
+		return ui.Icon(c, spec.SVG).Size(size, size).TextColor(p.Ink).Shrink(0)
 	}
-	return img
+	return ui.Image(c, spec.SVG).Size(size, size).Shrink(0)
+}
+
+var (
+	plumeBrandMarkOnce  sync.Once
+	plumeBrandMarkLight *ui.Bitmap
+	plumeBrandMarkDark  *ui.Bitmap
+)
+
+func plumeBrandMarkBitmaps() (light, dark *ui.Bitmap) {
+	plumeBrandMarkOnce.Do(func() {
+		src, err := png.Decode(bytes.NewReader(assets.BrandLogoPNG()))
+		if err != nil {
+			return
+		}
+		plumeBrandMarkLight = encodePlumeBrandMarkBitmap(src, false)
+		plumeBrandMarkDark = encodePlumeBrandMarkBitmap(src, true)
+	})
+	return plumeBrandMarkLight, plumeBrandMarkDark
+}
+
+func encodePlumeBrandMarkBitmap(src image.Image, dark bool) *ui.Bitmap {
+	b := src.Bounds()
+	minY, maxY := b.Max.Y, b.Min.Y
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			_, _, _, a := src.At(x, y).RGBA()
+			if a > 0x0400 {
+				minY = min(minY, y)
+				maxY = max(maxY, y)
+			}
+		}
+	}
+	if minY >= maxY {
+		minY, maxY = b.Min.Y, b.Max.Y-1
+	}
+	spanY := float64(max(1, maxY-minY))
+	topR, topG, topB, botR, botG, botB := 52.0, 56.0, 64.0, 112.0, 118.0, 128.0
+	lumaWeight := 28.0
+	if dark {
+		topR, topG, topB, botR, botG, botB = 244.0, 245.0, 248.0, 184.0, 190.0, 200.0
+		lumaWeight = 26.0
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	clamp := func(v float64) uint8 {
+		if v <= 0 {
+			return 0
+		}
+		if v >= 255 {
+			return 255
+		}
+		return uint8(math.Round(v))
+	}
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		ty := math.Min(1, math.Max(0, float64(y-minY)/spanY))
+		baseR, baseG, baseB := topR+(botR-topR)*ty, topG+(botG-topG)*ty, topB+(botB-topB)*ty
+		alphaMul := 0.98 - 0.18*ty
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r16, g16, b16, a16 := src.At(x, y).RGBA()
+			if a16 == 0 {
+				continue
+			}
+			fa := float64(a16)
+			luma := 0.299*(float64(r16)/fa) + 0.587*(float64(g16)/fa) + 0.114*(float64(b16)/fa)
+			shade := (luma - 0.52) * lumaWeight
+			if outA := clamp((fa / 65535.0) * alphaMul * 255.0); outA > 0 {
+				dst.SetNRGBA(x-b.Min.X, y-b.Min.Y, color.NRGBA{
+					R: clamp(baseR + shade), G: clamp(baseG + shade), B: clamp(baseB + shade), A: outA,
+				})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, dst); err != nil {
+		return nil
+	}
+	bmp, err := ui.DecodeBitmap(buf.Bytes())
+	if err != nil {
+		return nil
+	}
+	return bmp
+}
+
+func plumeBrandMarkTransform(elapsed time.Duration, active, hovered, reduced bool) (dy, rotDeg, scale, opacity float32) {
+	if reduced {
+		return 0, 0, 1, 1
+	}
+	if active {
+		const cycleMs = 1800.0
+		ms := math.Mod(float64(max(time.Duration(0), elapsed).Milliseconds()), cycleMs)
+		phase := (ms / cycleMs) * 2 * math.Pi
+		wave := float32(math.Sin(phase))
+		sway := float32(math.Sin(phase - 0.65))
+		breath := float32(0.5 + 0.5*math.Sin(phase-math.Pi/2))
+		dy = -1.2 * wave
+		rotDeg = 4.8 * sway
+		scale = 1.0 + 0.042*wave
+		opacity = 0.74 + 0.26*breath
+		if hovered {
+			scale += 0.04
+			opacity = 1
+		}
+		return dy, rotDeg, scale, opacity
+	}
+	if hovered {
+		return -1.0, -6.0, 1.09, 1
+	}
+	return 0, 0, 1, 1
+}
+
+// DrawPlumeBrandMark 渲染无圆圈底、纯透明本体的 Plume 双瓣羽毛微动效徽标（自动按 DarkMix 平滑切换明暗）。
+func DrawPlumeBrandMark(c *ui.Context, key string, size float32, active, hovered bool, p theme.Palette, reduced bool) ui.Element {
+	if size <= 0 {
+		size = 20
+	}
+	host := ui.Box(c.Key(key)).Size(size, size).Shrink(0).Center().Label("Plume")
+	t0 := *ui.Local(host, "brand-t0", func() time.Time { return c.Now() })
+	lightBmp, darkBmp := plumeBrandMarkBitmaps()
+	d := p.DarkMix
+	dy, rotDeg, scale, opacity := plumeBrandMarkTransform(max(time.Duration(0), c.Now().Sub(t0)), active, hovered, reduced)
+	if active && !reduced {
+		c.After(16 * time.Millisecond)
+	}
+	host.Children(func() {
+		iconSide := max(float32(15), size*0.86)
+		mark := ui.Box(c.Key(key+"-mark")).Size(iconSide, iconSide).Shrink(0).Center()
+		pose := ui.Pose{Y: dy, Rotate: rotDeg, Scale: scale, Fade: max(float32(0), 1-opacity)}
+		theme.AnimatePoseOrInstant(mark, pose, ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.06}}, reduced || active)
+		mark.Children(func() {
+			if lightBmp != nil && d < 0.999 {
+				ui.Image(c.Key(key+"-light"), lightBmp).Absolute().Fill().Fit(ui.Contain).Opacity(1 - d)
+			}
+			if darkBmp != nil && d > 0.001 {
+				ui.Image(c.Key(key+"-dark"), darkBmp).Absolute().Fill().Fit(ui.Contain).Opacity(d)
+			}
+		})
+	})
+	return host
+}
+
+// DrawModelBrandMark 按当前消息/会话实际使用的模型动态渲染对应的官方厂商微动效徽标（透明无圆圈底）；
+// 未识别出具体模型厂商时自动回退至纯净 Plume 羽毛微动效徽标。
+func DrawModelBrandMark(c *ui.Context, key, modelID, displayName string, size float32, active, hovered bool, p theme.Palette, reduced bool) ui.Element {
+	brand := BrandOfModel(modelID, displayName)
+	spec, ok := BrandMarks[brand]
+	if !ok || spec.SVG == nil {
+		return DrawPlumeBrandMark(c, key, size, active, hovered, p, reduced)
+	}
+	if size <= 0 {
+		size = 20
+	}
+	host := ui.Box(c.Key(key)).Size(size, size).Shrink(0).Center().Label(spec.Name)
+	t0 := *ui.Local(host, "model-brand-t0", func() time.Time { return c.Now() })
+	elapsed := max(time.Duration(0), c.Now().Sub(t0))
+	var dy, rotDeg, scale, opacity float32
+	if brand == BrandOpenAI || brand == BrandClaude {
+		// 放射星芒/花瓣对称徽标：活跃时优雅慢旋配合细腻呼吸，完成后平滑归位。
+		if reduced {
+			dy, rotDeg, scale, opacity = 0, 0, 1, 1
+		} else if active {
+			const spinMs, breathMs = 5400.0, 1800.0
+			spinPhase := math.Mod(float64(elapsed.Milliseconds()), spinMs) / spinMs
+			breathPhase := (math.Mod(float64(elapsed.Milliseconds()), breathMs) / breathMs) * 2 * math.Pi
+			rotDeg = float32(spinPhase * 360.0)
+			scale = 1.0 + 0.036*float32(math.Sin(breathPhase))
+			opacity = 0.84 + 0.16*float32(0.5+0.5*math.Sin(breathPhase-math.Pi/2))
+			if hovered {
+				scale += 0.05
+				opacity = 1
+			}
+		} else if hovered {
+			dy, rotDeg, scale, opacity = 0, 18, 1.09, 1
+		} else {
+			dy, rotDeg, scale, opacity = 0, 0, 1, 1
+		}
+	} else {
+		dy, rotDeg, scale, opacity = plumeBrandMarkTransform(elapsed, active, hovered, reduced)
+	}
+	if active && !reduced {
+		c.After(16 * time.Millisecond)
+	}
+	host.Children(func() {
+		iconSide := max(float32(15), size*0.82)
+		mark := ui.Box(c.Key(key+"-mark")).Size(iconSide, iconSide).Shrink(0).Center()
+		pose := ui.Pose{Y: dy, Rotate: rotDeg, Scale: scale, Fade: max(float32(0), 1-opacity)}
+		theme.AnimatePoseOrInstant(mark, pose, ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.06}}, reduced || active)
+		mark.Children(func() {
+			if spec.Mono {
+				ui.Icon(c.Key(key+"-svg"), spec.SVG).Size(iconSide, iconSide).TextColor(p.Ink)
+				return
+			}
+			ui.Image(c.Key(key+"-svg"), spec.SVG).Absolute().Fill().Fit(ui.Contain)
+		})
+	})
+	return host
 }

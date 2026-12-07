@@ -40,6 +40,21 @@ func (a *view) buildAppearancePage(c *ui.Context, p theme.Palette, m locales.Mes
 				a.host.ApplySkinStudioID(nil)
 			})
 		})
+	} else {
+		ui.Row(c.Key("settings-skin-entry")).FillWidth().Wrap().Padding(10, 12).GapX(10).GapY(8).AlignItems(ui.Center).
+			Radius(p.RCard).Border(1, p.LineFloat).Background(p.Card).Children(func() {
+			ui.Icon(c, icons.Palette).Size(16, 16).TextColor(p.Icon).Shrink(0)
+			ui.Column(c).Grow(1).Basis(200).MinWidth(0).MaxWidthPercent(100).Gap(2).Children(func() {
+				ui.Text(c, m.SkinStudioTitle()).FontSize(13).FontWeight(theme.WeightMedium).TextColor(p.Ink).SingleLine()
+				ui.Text(c, m.SkinStudioDesc()).FontSize(12).TextColor(p.InkMuted)
+			})
+			kit.SettingsButton(c, "settings-skin-open", m.SkinStudioOpenPanel(), p, func() {
+				a.Settings.SettingsOpen = false
+				if a.host.OpenSkinStudio != nil {
+					a.host.OpenSkinStudio(c)
+				}
+			})
+		})
 	}
 
 	a.buildThemeAndColorsSections(c, p, m)

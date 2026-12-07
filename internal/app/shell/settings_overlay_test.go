@@ -3,13 +3,17 @@ package shell
 import (
 	"bytes"
 	"image"
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
+	"plume/internal/ui/atoms/action"
 )
 
 func regionPix(img *image.RGBA, r image.Rectangle) []byte {
@@ -169,9 +173,9 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	skinBtnRect, ok := h.tester.Find("换肤工坊")
+	searchBtnRect, ok := h.tester.Find("搜索")
 	if !ok {
-		t.Fatal("找不到活动栏换肤工坊按钮")
+		t.Fatal("找不到顶栏搜索按钮")
 	}
 
 	// 1. 从模型入口打开设置（打开前先聚焦消息输入框）：焦点应落在当前选中章节「模型」，关闭后应归还给输入框。
@@ -222,10 +226,10 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatal("关闭子弹窗时不得把底层设置弹窗一起关掉")
 	}
 
-	// 4. 点击磨砂遮罩上覆盖在活动栏「换肤工坊」按钮的位置：
-	// 按下即关闭设置，且彻底拦截点击不穿透到底层换肤工坊按钮。
-	clickX := skinBtnRect.X + skinBtnRect.W/2
-	clickY := skinBtnRect.Y + skinBtnRect.H/2
+	// 4. 点击磨砂遮罩上覆盖在顶栏「搜索」按钮的位置：
+	// 按下即关闭设置，且彻底拦截点击不穿透到底层搜索按钮。
+	clickX := searchBtnRect.X + searchBtnRect.W/2
+	clickY := searchBtnRect.Y + searchBtnRect.H/2
 	h.tester.Press(clickX, clickY)
 	h.tester.Frame()
 	if h.app.Settings.SettingsOpen {
@@ -233,20 +237,20 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	}
 	h.tester.Release(clickX, clickY)
 	h.tester.Frame()
-	if h.app.SkinStudio.DialogOpen {
-		t.Fatal("点击设置磨砂遮罩关闭时不得穿透触发底层换肤工坊按钮")
+	if h.app.Overlays.CmdKOpen {
+		t.Fatal("点击设置磨砂遮罩关闭时不得穿透触发底层搜索按钮")
 	}
 
 	// 5. 退场 120ms 动画途中底层界面应立刻恢复可交互（不等待退场播完）。
 	h.tester.Advance(32 * time.Millisecond)
 	h.tester.Frame()
-	if err := h.tester.Click("换肤工坊"); err != nil {
-		t.Fatalf("退场动画期间应能立即点击底层活动栏按钮：%v", err)
+	if err := h.tester.Click("搜索"); err != nil {
+		t.Fatalf("退场动画期间应能立即点击底层顶栏按钮：%v", err)
 	}
-	if !h.app.SkinStudio.DialogOpen {
-		t.Fatal("退场动画期间点击底层换肤工坊按钮应立即打开弹窗")
+	if !h.app.Overlays.CmdKOpen {
+		t.Fatal("退场动画期间点击底层搜索按钮应立即打开命令面板")
 	}
-	h.app.SkinStudio.DialogOpen = false
+	h.app.Overlays.CmdKOpen = false
 	h.settle()
 
 	// 6. 紧凑导航断点对齐 compactWindowWidth (760px)，且窄屏打开设置自动收起侧栏抽屉。
@@ -301,9 +305,9 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	h.tester.SetDark(true)
 	h.settle()
 
-	skinBtnRect, ok := h.tester.Find("换肤工坊")
+	settingsBtnRect, ok := h.tester.Find("设置")
 	if !ok {
-		t.Fatal("找不到活动栏换肤工坊按钮")
+		t.Fatal("找不到侧栏左下角设置按钮")
 	}
 	// 打开前聚焦消息输入框，验证 Cmd+K 打开后聚焦搜索框、Esc 关闭后焦点准确归还给消息输入框。
 	if err := h.tester.Click("消息"); err != nil {
@@ -360,10 +364,10 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 		t.Fatal("关闭 Cmd+K 后焦点应归还给打开前聚焦的消息输入框")
 	}
 
-	// 3. 点击暗幕覆盖活动栏换肤工坊按钮处：按下即关闭 Cmd+K 且不穿透打开换肤工坊；退场途中底层按钮立即响应。
+	// 3. 点击暗幕覆盖侧栏左下角设置按钮处：按下即关闭 Cmd+K 且不穿透打开设置；退场途中底层按钮立即响应。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	cx, cy := skinBtnRect.X+skinBtnRect.W/2, skinBtnRect.Y+skinBtnRect.H/2
+	cx, cy := settingsBtnRect.X+settingsBtnRect.W/2, settingsBtnRect.Y+settingsBtnRect.H/2
 	h.tester.Press(cx, cy)
 	h.tester.Frame()
 	if h.app.Overlays.CmdKOpen {
@@ -371,18 +375,18 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	}
 	h.tester.Release(cx, cy)
 	h.tester.Frame()
-	if h.app.SkinStudio.DialogOpen {
-		t.Fatal("按下 Cmd+K 暗幕关闭时不得穿透触发底层换肤工坊按钮")
+	if h.app.Settings.SettingsOpen {
+		t.Fatal("按下 Cmd+K 暗幕关闭时不得穿透触发底层设置按钮")
 	}
 	h.tester.Advance(32 * time.Millisecond)
 	h.tester.Frame()
-	if err := h.tester.Click("换肤工坊"); err != nil {
-		t.Fatalf("Cmd+K 退场动画途中应立即可点击底层活动栏按钮：%v", err)
+	if err := h.tester.Click("设置"); err != nil {
+		t.Fatalf("Cmd+K 退场动画途中应立即可点击底层设置按钮：%v", err)
 	}
-	if !h.app.SkinStudio.DialogOpen {
-		t.Fatal("Cmd+K 退场途中点击底层换肤工坊按钮应打开弹窗")
+	if !h.app.Settings.SettingsOpen {
+		t.Fatal("Cmd+K 退场途中点击底层设置按钮应打开设置弹窗")
 	}
-	h.app.SkinStudio.DialogOpen = false
+	h.app.Settings.SettingsOpen = false
 	h.settle()
 
 	// 4. 应用内 ReduceMotion="on"：打开与关闭单帧瞬时落定。
@@ -460,5 +464,75 @@ func TestSettingsOverlayDarkBorderUsesLineSoft(t *testing.T) {
 	// 深色下 LineSoft 与 Sidebar 底色几乎齐平（差值 <= 3），而 LineFloat 会比 Sidebar 亮出 10+ 阶。
 	if int(borderPx.R)-int(sidebarPx.R) > 3 {
 		t.Fatalf("深色模式下设置弹窗外框不应明显亮于左侧栏底色（疑似误用 LineFloat）：border=%v sidebar=%v", borderPx, sidebarPx)
+	}
+}
+
+// TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons 验证设置弹窗左侧导航全部 21 项均具备专属 Lucide Animated 分段微动效、
+// 悬停时真实驱动左侧图标区部件动画，并可按需输出真机等效设置弹窗截图核验。
+func TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons(t *testing.T) {
+	// 1. 全量校验 SettingsNavGroups 每一项图标都已注册 Lucide Animated 专属分段图层。
+	for _, g := range state.SettingsNavGroups {
+		for _, item := range g.Items {
+			if !action.HasAnimatedLayers(item.Icon) {
+				t.Fatalf("设置导航项 %q 尚未注册 Lucide Animated 专属部件级分段图层", item.ID)
+			}
+		}
+	}
+
+	h := newHarness(t)
+	h.tester.SetDark(false)
+	h.app.Settings.SettingsSection = state.SecModels
+	h.app.Settings.SettingsOpen = true
+	h.settle()
+
+	if dir := os.Getenv("PLUME_SETTINGS_VISUAL_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("创建设置截图目录失败：%v", err)
+		}
+		saveShot := func(name string) {
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatalf("创建截图 %s 失败：%v", name, err)
+			}
+			_ = png.Encode(f, h.tester.Image())
+			_ = f.Close()
+		}
+		saveShot("01_settings_light_models_nav.png")
+
+		// 悬停到「智能体」推进弹簧动画至峰态，记录真实悬停帧。
+		if r, ok := h.tester.Find("智能体"); ok {
+			h.tester.Move(r.X+r.W/2, r.Y+r.H/2)
+			h.tester.Frame()
+			for range 6 {
+				h.tester.Advance(30 * time.Millisecond)
+				h.tester.Frame()
+			}
+			saveShot("02_settings_light_hover_agents.png")
+		}
+		h.tester.SetDark(true)
+		h.settle()
+		saveShot("03_settings_dark_models_nav.png")
+		h.tester.SetDark(false)
+		h.settle()
+	}
+
+	// 2. 真实悬停到多组代表性设置导航项，验证左侧图标槽位在动画推进期间真实产生帧间部件运动。
+	for _, label := range []string{"外观", "默认模型", "智能体", "网页搜索", "索引库", "项目脚本", "工作树"} {
+		r, ok := h.tester.Find(label)
+		if !ok {
+			t.Fatalf("设置导航中找不到 %q", label)
+		}
+		h.tester.Move(r.X+r.W/2, r.Y+r.H/2)
+		h.tester.Frame()
+		iconBox := image.Rect(int(r.X)+6, int(r.Y)+4, int(r.X)+30, int(r.Y+r.H)-4)
+		first := regionPix(h.tester.Image(), iconBox)
+		for range 6 {
+			h.tester.Advance(30 * time.Millisecond)
+			h.tester.Frame()
+		}
+		peak := regionPix(h.tester.Image(), iconBox)
+		if bytes.Equal(first, peak) {
+			t.Fatalf("设置导航项 %q 悬停后左侧图标区未观测到 Lucide Animated 部件弹簧帧变化", label)
+		}
 	}
 }

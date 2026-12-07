@@ -8,11 +8,73 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
 	"plume/internal/core/agent"
 )
+
+// isCanonicalMirrorOrigin 放行安全的同站规范镜像跳转（禁止 HTTPS→HTTP 降级、禁止私网/回环与任意兄弟子域）：
+// 1. 同一主机的 http→https 升级或裸域↔www. 切换；
+// 2. 必应官方区域镜像（www.bing.com / bing.com / cn.bing.com / global.bing.com）；
+// 3. 维基百科桌面端↔移动版（<lang>.wikipedia.org ↔ <lang>.m.wikipedia.org）。
+func isCanonicalMirrorOrigin(fromOrigin, toOrigin string) bool {
+	fromScheme, _, fromHost, ok1 := NormalizeOrigin(fromOrigin)
+	toScheme, _, toHost, ok2 := NormalizeOrigin(toOrigin)
+	if !ok1 || !ok2 || IsPrivateOrLoopbackHost(fromHost) || IsPrivateOrLoopbackHost(toHost) {
+		return false
+	}
+	if fromScheme == "https" && toScheme != "https" {
+		return false
+	}
+	fromURL, err1 := url.Parse(fromOrigin)
+	toURL, err2 := url.Parse(toOrigin)
+	if err1 != nil || err2 != nil || fromURL.Port() != toURL.Port() {
+		return false
+	}
+	if strings.TrimPrefix(fromHost, "www.") == strings.TrimPrefix(toHost, "www.") {
+		return true
+	}
+	if toScheme == "https" && isBingOfficialHost(fromHost) && isBingOfficialHost(toHost) {
+		return true
+	}
+	return toScheme == "https" && sameWikipediaLangHost(fromHost, toHost)
+}
+
+func isBingOfficialHost(host string) bool {
+	switch host {
+	case "bing.com", "www.bing.com", "cn.bing.com", "global.bing.com":
+		return true
+	default:
+		return false
+	}
+}
+
+func sameWikipediaLangHost(a, b string) bool {
+	normWiki := func(h string) (string, bool) {
+		if !strings.HasSuffix(h, ".wikipedia.org") {
+			return "", false
+		}
+		prefix := strings.TrimSuffix(strings.TrimSuffix(h, ".wikipedia.org"), ".m")
+		if prefix == "" || strings.Contains(prefix, ".") {
+			return "", false
+		}
+		return prefix, true
+	}
+	la, ok1 := normWiki(a)
+	lb, ok2 := normWiki(b)
+	return ok1 && ok2 && la == lb
+}
+
+func hasRealPageTitle(title, pageURL string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" || t == strings.TrimSpace(pageURL) {
+		return false
+	}
+	lower := strings.ToLower(t)
+	return !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://")
+}
 
 const (
 	// PluginID 是内置浏览器的保留插件标识（不可停用）。

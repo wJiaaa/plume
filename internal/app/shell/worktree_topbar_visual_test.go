@@ -14,9 +14,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
+	panelskinstudio "plume/internal/app/panel/skinstudio"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	vcsworktree "plume/internal/app/shell/builtin/vcs/worktree"
+	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -91,37 +94,59 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 
 	h.settle()
 
-	// 1. 关态：纯 28×28 图标方块，与项目签/分支签等高，无「工作树」文字。
-	if slices.Contains(h.tester.Texts(), locales.WtToggleLabel()) {
-		t.Fatalf("关态不应渲染「工作树」文字，texts=%v", h.tester.Texts())
+	// 极简主窗口输入框不再挂载工作区顶条，因此主窗口不应渲染工作树顶条开关；
+	// 下方用独立画布直接挂载 BuildComposerWorkspaceBarFor，完整保留 worktree 插件顶条 UI 回归验证。
+	if _, ok := h.tester.Find(locales.WtToggleTipOff()); ok {
+		t.Fatal("极简主窗口输入框不应再渲染顶部工作区/工作树顶条")
 	}
-	offRect, ok := h.tester.Find(locales.WtToggleTipOff())
+
+	barTester := ui.NewTester(func(c *ui.Context) {
+		p := panelskinstudio.ResolvedThemePalette(&h.app.App, &h.app.panels.skinstudio, c)
+		ui.Column(c).Fill().Background(p.Shell).Padding(16).Children(func() {
+			ui.Box(c).Grow(1)
+			sidebarproj.BuildComposerWorkspaceBarFor(&h.app.App, &h.app.sidebar.projects, c, p, h.app.ActivePane())
+		})
+	}, 860, 480)
+	barTester.SetDark(false)
+	settleBar := func() {
+		for range 4 {
+			barTester.Advance(16 * time.Millisecond)
+			barTester.Frame()
+		}
+	}
+	settleBar()
+
+	// 1. 关态：纯 24×24 图标方块，与项目签/分支签等高，无「工作树」文字。
+	if slices.Contains(barTester.Texts(), locales.WtToggleLabel()) {
+		t.Fatalf("关态不应渲染「工作树」文字，texts=%v", barTester.Texts())
+	}
+	offRect, ok := barTester.Find(locales.WtToggleTipOff())
 	if !ok {
-		t.Fatalf("未找到新对话工作树开关按钮，texts=%v", h.tester.Texts())
+		t.Fatalf("未找到新对话工作树开关按钮，texts=%v", barTester.Texts())
 	}
-	branchRect, ok := h.tester.Find("main")
+	branchRect, ok := barTester.Find("main")
 	if !ok {
-		t.Fatalf("新对话应同时展示 Git 分支签，texts=%v", h.tester.Texts())
+		t.Fatalf("新对话应同时展示 Git 分支签，texts=%v", barTester.Texts())
 	}
-	if math.Abs(float64(offRect.H-28)) > 1.5 || math.Abs(float64(offRect.W-28)) > 1.5 {
-		t.Fatalf("关态开关应为 28×28 纯图标方块，实际 rect=%+v (branchRect=%+v)", offRect, branchRect)
+	if math.Abs(float64(offRect.H-24)) > 1.5 || math.Abs(float64(offRect.W-24)) > 1.5 {
+		t.Fatalf("关态开关应为 24×24 纯图标方块，实际 rect=%+v (branchRect=%+v)", offRect, branchRect)
 	}
-	saveTopbarCropPNG(t, outDir, "01_light_toggle_off", h.tester.Image())
+	saveTopbarCropPNG(t, outDir, "01_light_toggle_off", barTester.Image())
 
 	// 2. 开启态：展开「工作树」文字与 AccentDim 底色，左沿 X 不横跳且不落盘到 Prefs。
-	if err := h.tester.Click(locales.WtToggleTipOff()); err != nil {
+	if err := barTester.Click(locales.WtToggleTipOff()); err != nil {
 		t.Fatalf("点击开启工作树开关失败：%v", err)
 	}
-	h.settle()
-	if !slices.Contains(h.tester.Texts(), locales.WtToggleLabel()) {
-		t.Fatalf("开启态应展开「工作树」文字，texts=%v", h.tester.Texts())
+	settleBar()
+	if !slices.Contains(barTester.Texts(), locales.WtToggleLabel()) {
+		t.Fatalf("开启态应展开「工作树」文字，texts=%v", barTester.Texts())
 	}
-	onRect, ok := h.tester.Find(locales.WtToggleTipOn())
+	onRect, ok := barTester.Find(locales.WtToggleTipOn())
 	if !ok {
-		t.Fatalf("开启态未找到工作树开关，texts=%v", h.tester.Texts())
+		t.Fatalf("开启态未找到工作树开关，texts=%v", barTester.Texts())
 	}
-	if math.Abs(float64(onRect.H-28)) > 1.5 || onRect.W <= 56 {
-		t.Fatalf("开启态开关应为 28px 高且展开文字宽度，实际 rect=%+v", onRect)
+	if math.Abs(float64(onRect.H-24)) > 1.5 || onRect.W <= 52 {
+		t.Fatalf("开启态开关应为 24px 高且展开文字宽度，实际 rect=%+v", onRect)
 	}
 	if math.Abs(float64(onRect.X-offRect.X)) > 1.5 {
 		t.Fatalf("开关切换前后左沿不得横向跳动：offX=%.1f onX=%.1f", offRect.X, onRect.X)
@@ -129,7 +154,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	if h.app.Prefs.WorktreeEnabledForProject(proj.ID) {
 		t.Fatal("新对话工作树开关不应持久化写入 Prefs")
 	}
-	saveTopbarCropPNG(t, outDir, "02_light_toggle_on", h.tester.Image())
+	saveTopbarCropPNG(t, outDir, "02_light_toggle_on", barTester.Image())
 
 	// 3. 首轮建树并进入工作树会话：开关自动复位、分支签互斥隐藏、工作树签显示 ↑1 ↓1 并弹出完整菜单。
 	rawPlugin, ok := h.app.RT.Plugins.Plugin(vcsworktree.PluginID)
@@ -175,9 +200,9 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	h.app.Workspace.GitStatus = &wtEntry.GitStatus
 
 	// 打开工作树签菜单触发异步实探并等待 ↑1 ↓1 就绪。
-	h.settle()
-	if err := h.tester.Click(wtBranch); err != nil {
-		t.Fatalf("点击工作树签打开菜单失败：%v (texts=%v)", err, h.tester.Texts())
+	settleBar()
+	if err := barTester.Click(wtBranch); err != nil {
+		t.Fatalf("点击工作树签打开菜单失败：%v (texts=%v)", err, barTester.Texts())
 	}
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
@@ -190,33 +215,33 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 			}
 		}
 	drained:
-		h.settle()
-		joined := strings.Join(h.tester.Texts(), "\n")
+		settleBar()
+		joined := strings.Join(barTester.Texts(), "\n")
 		if strings.Contains(joined, "↑1") && strings.Contains(joined, "↓1") {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	menuJoined := strings.Join(h.tester.Texts(), "\n")
+	menuJoined := strings.Join(barTester.Texts(), "\n")
 	if !strings.Contains(menuJoined, "↑1") || !strings.Contains(menuJoined, "↓1") {
-		t.Fatalf("工作树签应展示 ↑1 ↓1 距离标，texts=%v", h.tester.Texts())
+		t.Fatalf("工作树签应展示 ↑1 ↓1 距离标，texts=%v", barTester.Texts())
 	}
 	if !strings.Contains(menuJoined, locales.WtStatusCutFrom("main")) || !strings.Contains(menuJoined, locales.WtMenuMergeToBase("main")) {
-		t.Fatalf("工作树菜单应包含状态摘要与合并入口，texts=%v", h.tester.Texts())
+		t.Fatalf("工作树菜单应包含状态摘要与合并入口，texts=%v", barTester.Texts())
 	}
-	if slices.Contains(h.tester.Texts(), "main") {
-		t.Fatalf("工作树会话顶栏不应同时渲染常规 Git 分支签 main，texts=%v", h.tester.Texts())
+	if slices.Contains(barTester.Texts(), "main") {
+		t.Fatalf("工作树会话顶栏不应同时渲染常规 Git 分支签 main，texts=%v", barTester.Texts())
 	}
-	saveTopbarCropPNG(t, outDir, "03_light_wt_menu", h.tester.Image())
+	saveTopbarCropPNG(t, outDir, "03_light_wt_menu", barTester.Image())
 
 	// 切换暗黑模式再采一张，确认无硬切/无暗黑破损。
 	h.app.setThemeSource(mygo.ThemeDark)
-	h.tester.SetDark(true)
+	barTester.SetDark(true)
 	for range 25 {
-		h.tester.Advance(16 * time.Millisecond)
-		h.tester.Frame()
+		barTester.Advance(16 * time.Millisecond)
+		barTester.Frame()
 	}
-	saveTopbarCropPNG(t, outDir, "04_dark_wt_menu", h.tester.Image())
+	saveTopbarCropPNG(t, outDir, "04_dark_wt_menu", barTester.Image())
 
 	// 4. 建树失败态：常规分支签保留 + 右侧 28px 单图标按钮，点开展示轻量 Popover。
 	failSID := "wt-fail-12345678"
@@ -229,28 +254,28 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	_ = wtPlugin.Activate(nil)
 	h.app.CurrentID = failSID
 	h.app.setThemeSource(mygo.ThemeLight)
-	h.tester.SetDark(false)
+	barTester.SetDark(false)
 	for range 25 {
-		h.tester.Advance(16 * time.Millisecond)
-		h.tester.Frame()
+		barTester.Advance(16 * time.Millisecond)
+		barTester.Frame()
 	}
-	failRect, ok := h.tester.Find(locales.WtFailedTitle())
+	failRect, ok := barTester.Find(locales.WtFailedTitle())
 	if !ok {
-		t.Fatalf("建树失败会话应展示单图标提醒按钮，texts=%v", h.tester.Texts())
+		t.Fatalf("建树失败会话应展示单图标提醒按钮，texts=%v", barTester.Texts())
 	}
-	if math.Abs(float64(failRect.H-28)) > 1.5 || failRect.W > 40 {
-		t.Fatalf("建树失败提醒应为 28px 高单图标按钮，实际 rect=%+v", failRect)
+	if math.Abs(float64(failRect.H-24)) > 1.5 || failRect.W > 40 {
+		t.Fatalf("建树失败提醒应为 24px 高单图标按钮，实际 rect=%+v", failRect)
 	}
-	if !slices.Contains(h.tester.Texts(), "main") {
-		t.Fatalf("建树失败会话应保留常规 Git 分支签 main，texts=%v", h.tester.Texts())
+	if !slices.Contains(barTester.Texts(), "main") {
+		t.Fatalf("建树失败会话应保留常规 Git 分支签 main，texts=%v", barTester.Texts())
 	}
-	if err := h.tester.Click(locales.WtFailedTitle()); err != nil {
+	if err := barTester.Click(locales.WtFailedTitle()); err != nil {
 		t.Fatalf("点击建树失败图标按钮失败：%v", err)
 	}
-	h.settle()
-	failJoined := strings.Join(h.tester.Texts(), "\n")
+	settleBar()
+	failJoined := strings.Join(barTester.Texts(), "\n")
 	if !strings.Contains(failJoined, locales.WtFailedDetail()) || !strings.Contains(failJoined, "broken-base-branch") {
-		t.Fatalf("建树失败 Popover 应展示说明与 git 原话，texts=%v", h.tester.Texts())
+		t.Fatalf("建树失败 Popover 应展示说明与 git 原话，texts=%v", barTester.Texts())
 	}
-	saveTopbarCropPNG(t, outDir, "05_light_failed_popover", h.tester.Image())
+	saveTopbarCropPNG(t, outDir, "05_light_failed_popover", barTester.Image())
 }

@@ -490,18 +490,26 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	if got := h.tester.Clipboard(); got != "echo hi  \n\n" {
 		t.Fatalf("流式未闭合阶段复制代码异常，实际 %q", got)
 	}
-
-	// 继续流式写入更长的一行，观察复制按钮右缘（代码框右边界）平滑向右增长。
-	reply.Text += "echo 'streaming-code-block-width-growth-check-1234567890'"
-	var copyXs []float32
-	for range 30 {
-		h.tester.Advance(16 * time.Millisecond)
-		if r, found := h.tester.Find("复制代码"); found {
-			copyXs = append(copyXs, r.X)
-		}
+	// 点击「在终端运行」打开右侧终端面板后，记录当前面板布局下的代码块右缘基线。
+	copyRectAfterPanel, ok := h.tester.Find("复制代码")
+	if !ok {
+		t.Fatal("打开终端面板后找不到复制代码按钮")
 	}
 
-	// 收口围栏并结束流式，等待宽度过渡与淡入落定。
+	// 继续流式写入更长的一行，验证全宽代码块从流式阶段到围栏闭合全程保持稳定全宽，复制按钮右缘无横向跳动。
+	reply.Text += "echo 'streaming-code-block-width-growth-check-1234567890'"
+	for range 12 {
+		h.tester.Advance(16 * time.Millisecond)
+	}
+	copyRectLong, ok := h.tester.Find("复制代码")
+	if !ok {
+		t.Fatal("流式追加长行后找不到复制代码按钮")
+	}
+	if math.Abs(float64(copyRectLong.X-copyRectAfterPanel.X)) > 1.0 {
+		t.Fatalf("流式追加长行时全宽代码块右缘应保持稳定零跳动：baseX=%.1f longX=%.1f", copyRectAfterPanel.X, copyRectLong.X)
+	}
+
+	// 收口围栏并结束流式，等待淡入落定。
 	reply.Text += "\n```\n"
 	reply.Done = true
 	reply.FinishedAt = h.tester.Now()
@@ -514,18 +522,8 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	if !ok {
 		t.Fatal("流式结束后找不到复制代码按钮")
 	}
-	if copyRectFinal.X <= copyRect1.X+40 {
-		t.Fatalf("代码框增长后复制按钮应明显右移：startX=%.1f finalX=%.1f", copyRect1.X, copyRectFinal.X)
-	}
-	hasSmoothStep := false
-	for _, x := range copyXs {
-		if x > copyRect1.X+2 && x < copyRectFinal.X-2 {
-			hasSmoothStep = true
-			break
-		}
-	}
-	if !hasSmoothStep {
-		t.Fatalf("流式代码块宽度增长应存在平滑中间帧：startX=%.1f finalX=%.1f samples=%v", copyRect1.X, copyRectFinal.X, copyXs)
+	if math.Abs(float64(copyRectFinal.X-copyRectAfterPanel.X)) > 1.0 {
+		t.Fatalf("全宽代码块在流式写入与收口全程右缘应保持稳定零跳动：baseX=%.1f finalX=%.1f (unpaneledStartX=%.1f)", copyRectAfterPanel.X, copyRectFinal.X, copyRect1.X)
 	}
 
 	// 流式结束后「在终端运行」恢复可用，点击应打开终端面板并发送命令。

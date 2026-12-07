@@ -172,7 +172,7 @@ func Run() {
 			options.TitleBarHeight = int(kit.MainToolbarHeight)
 			options.TrafficLightPosition = &mygo.Point{X: 16, Y: 13}
 			if prefs.VibrancyEnabled() {
-				options.Vibrancy = mygo.VibrancyUnderWindow
+				options.Vibrancy = mygo.VibrancyHUD
 			}
 		} else if runtime.GOOS == "windows" {
 			// Windows 使用自绘三枚原生风控制钮，支持设置/弹窗遮罩打开时同步压暗按钮。
@@ -194,7 +194,7 @@ func Run() {
 		if runtime.GOOS == "darwin" {
 			a.Host.SetVibrancy = func(on bool) {
 				if on {
-					win.SetVibrancy(mygo.VibrancyUnderWindow)
+					win.SetVibrancy(mygo.VibrancyHUD)
 					return
 				}
 				win.SetVibrancy(mygo.VibrancyNone)
