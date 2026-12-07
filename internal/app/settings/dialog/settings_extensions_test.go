@@ -2,6 +2,10 @@
 package dialog
 
 import (
+	"context"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -9,11 +13,16 @@ import (
 	"plume/internal/app/settings/dialog/defaultmodels"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent"
 	toolsext "plume/internal/core/agent/tools/ext"
 	corememory "plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -179,4 +188,181 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 	if genTester.HasText(m.SettingsImageModelTitle()) {
 		t.Fatalf("常规页不应再渲染「%s」", m.SettingsImageModelTitle())
 	}
+}
+
+type dialogStubPlugin struct {
+	manifest stateplugins.BuiltinManifest
+}
+
+func (p *dialogStubPlugin) Manifest() stateplugins.BuiltinManifest  { return p.manifest }
+func (p *dialogStubPlugin) Activate(stateplugins.HostContext) error { return nil }
+func (p *dialogStubPlugin) Deactivate(context.Context) error        { return nil }
+func (p *dialogStubPlugin) AgentTools() []agent.Tool                { return nil }
+func (p *dialogStubPlugin) AgentHooks() []agent.Hook                { return nil }
+func (p *dialogStubPlugin) AllowToolForSession(_, _ string) bool    { return true }
+func (p *dialogStubPlugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, _ locales.Messages) {
+	display.Card(c, pal, display.CardSpec{Key: "stub-cfg-card"}, func() {
+		ui.Column(c).FillWidth().Padding(theme.Space16).Gap(theme.Space10).Children(func() {
+			ui.Text(c, "全局快捷键与截图保存位置").FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
+			ui.Text(c, "二级详情页独享 720px 设置页宽度，不再嵌在列表行折叠区内。").FontSize(theme.FontCaption).LineHeight(1.45).TextColor(pal.InkMuted)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				action.Button(c, pal, action.ButtonSpec{
+					Key:   "stub-cfg-btn",
+					Label: "测试配置操作",
+					Tone:  action.ToneOutline,
+					Size:  action.SizeSM,
+				})
+			})
+		})
+	})
+}
+
+func TestPluginsDetailDrillDownBreadcrumbAndVisualSnapshots(t *testing.T) {
+	reg := stateplugins.NewRegistry()
+	if err := reg.Register(&dialogStubPlugin{
+		manifest: stateplugins.BuiltinManifest{
+			ID:      "plume.demo-shot",
+			Version: "1.0.0",
+			Name:    func(locales.Messages) string { return "全局截屏" },
+			Desc: func(locales.Messages) string {
+				return "系统级热键定格截屏、自动选窗、放大镜取色、标注与桌面置顶钉图。"
+			},
+			Category:       stateplugins.CategoryWorkflow,
+			Icon:           icons.Camera,
+			DefaultEnabled: true,
+			CanDisable:     true,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.ActivateAll(nil); err != nil {
+		t.Fatal(err)
+	}
+	reg.SetExternalProvider(func() []stateplugins.PluginOverview {
+		return []stateplugins.PluginOverview{{
+			ID:           "com.plumeai.codex",
+			Name:         "Codex CLI",
+			Version:      "0.1.0",
+			Desc:         "使用本机 OpenAI Codex 原生 app-server 执行多步编程任务的外部引擎插件。",
+			Source:       stateplugins.SourceExternal,
+			Origin:       "local",
+			Runtime:      "native-bin",
+			Status:       stateplugins.StatusEnabled,
+			CanDisable:   true,
+			HasSettings:  true,
+			Capabilities: []string{"process.stdio", "approval.request", "human.request", "session_store.read", "ui.publish", "settings.write"},
+		}}
+	})
+	_ = reg.RegisterExternalContributor(stateplugins.ExternalContributor{
+		ID:          "com.plumeai.codex",
+		Contributor: dialogExtSettingsProvider{},
+		Enabled:     func() bool { return true },
+	})
+
+	app := newNarrowSettingsApp(t)
+	app.RT = &state.Runtime{Plugins: reg}
+	app.Settings.SettingsOpen = true
+	app.Settings.SettingsSection = state.SecPlugins
+
+	m := locales.In("zh-Hans")
+	dark := true
+	host := newNarrowSettingsHost()
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := theme.Compute(dark, theme.AccentBlue, 0.5)
+		p.Reduced = true
+		c.Root().Background(p.Shell)
+		BuildSettingsOverlay(app, host, c, p)
+	}, 1080, 760)
+	tester.SetDark(true)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	snapDir := os.Getenv("PLUME_PLUGINS_SNAPSHOT_DIR")
+	saveSnap := func(name string) {
+		if snapDir == "" {
+			return
+		}
+		if err := os.MkdirAll(snapDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(snapDir, name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tester.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	saveSnap("01_dark_plugins_list")
+
+	// 1. 点击「全局截屏」行尾「配置」按钮进入二级详情页，顶部应出现可点击面包屑「插件」与第三段「全局截屏」。
+	if err := tester.Click(m.SettingsPluginsConfigure()); err != nil {
+		t.Fatalf("点击插件配置按钮失败：%v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if !tester.HasText("全局快捷键与截图保存位置") || !tester.HasText(m.CommonBack()) {
+		t.Fatalf("进入二级详情页后缺少配置主体或返回按钮：%q", tester.Texts())
+	}
+	if tester.HasText("Codex CLI") {
+		t.Fatalf("进入单插件详情页后不应同时渲染其余插件列表：%q", tester.Texts())
+	}
+	saveSnap("02_dark_builtin_detail")
+
+	// 2. 点击顶部面包屑中的「插件」应退回列表页。
+	clickedCrumb := false
+	for _, info := range tester.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == m.SettingsNavPlugins() && info.Bounds.Y < 160 {
+			tester.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			clickedCrumb = true
+			break
+		}
+	}
+	if !clickedCrumb {
+		t.Fatalf("未在顶部栏找到可点击的「%s」面包屑按钮：%#v", m.SettingsNavPlugins(), tester.AccessAll())
+	}
+	tester.Frame()
+	tester.Frame()
+	if !tester.HasText("Codex CLI") || tester.HasText("全局快捷键与截图保存位置") {
+		t.Fatalf("点击顶部面包屑后应返回插件列表：%q", tester.Texts())
+	}
+
+	// 3. 深链进入外部插件详情页，验证展示全量权限签（含第 5/6 项），并支持暗/浅色渲染与 Esc 退回列表。
+	OpenPluginSettings(app, "com.plumeai.codex")
+	tester.Frame()
+	tester.Frame()
+	if !tester.HasText("Codex 引擎独立配置面板") || !tester.HasText("settings.write") {
+		t.Fatalf("外部插件详情页应渲染设置表单与完整权限签：%q", tester.Texts())
+	}
+	saveSnap("03_dark_external_detail")
+
+	dark = false
+	tester.SetDark(false)
+	tester.Frame()
+	tester.Frame()
+	saveSnap("04_light_external_detail")
+
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if !app.Settings.SettingsOpen || !tester.HasText("全局截屏") || tester.HasText("Codex 引擎独立配置面板") {
+		t.Fatalf("详情页按 Escape 应退回插件列表且保持设置弹窗打开：open=%v texts=%q", app.Settings.SettingsOpen, tester.Texts())
+	}
+}
+
+type dialogExtSettingsProvider struct{}
+
+func (dialogExtSettingsProvider) HasPluginSettings(pluginID string) bool {
+	return pluginID == "com.plumeai.codex"
+}
+
+func (dialogExtSettingsProvider) BuildPluginSettingsBody(c *ui.Context, p theme.Palette, _ string) {
+	display.Card(c, p, display.CardSpec{Key: "ext-codex-card"}, func() {
+		ui.Column(c).FillWidth().Padding(theme.Space16).Gap(theme.Space8).Children(func() {
+			ui.Text(c, "Codex 引擎独立配置面板").FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+			ui.Text(c, "支持完整宽度的原生表单或隔离 HTML 设置页。").FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+		})
+	})
 }

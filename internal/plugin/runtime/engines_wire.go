@@ -127,10 +127,11 @@ func (rt *Runtime) wireEngineHostCallbacks() {
 		return
 	}
 	rt.engineHub = extproviders.NewEngineHub(nil, rt.host)
-	rt.host.SetInstanceClosedCallback(func(pluginID, _ string) {
+	rt.host.SetInstanceClosedCallback(func(pluginID, instanceGen string) {
 		if rt.procMgr != nil {
 			rt.procMgr.ClosePlugin(pluginID)
 		}
+		rt.notifyInstanceClosed(pluginID, instanceGen)
 	})
 }
 

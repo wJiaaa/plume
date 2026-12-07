@@ -193,24 +193,7 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 		} else if !backdropPressed {
 			a.Settings.SettingsOverlay.SuppressBackdropPress = false
 		}
-		if !leaving && !hasChild {
-			if (backdropPressed && !a.Settings.SettingsOverlay.SuppressBackdropPress) || card.OverlayShortcut(0, ui.KeyEscape) {
-				a.Settings.SettingsOpen = false
-				c.Invalidate()
-			} else if !a.host.HasBlockingNavModal(true, true) {
-				if card.OverlayShortcut(ui.Cmd, ui.KeyK) {
-					a.Settings.SettingsOpen = false
-					a.host.ToggleCmdK(c)
-					c.Invalidate()
-				} else if card.OverlayShortcut(ui.Cmd, ui.KeyN) {
-					a.Settings.SettingsOpen = false
-					a.Overlays.CmdKOpen = false
-					a.CloseTransientPopovers()
-					a.host.OpenSession("")
-					c.Invalidate()
-				}
-			}
-		}
+		a.handleSettingsOverlayShortcuts(c, card, leaving, hasChild, backdropPressed)
 
 		card.Children(func() {
 			a.buildSettingsNav(c, p, m, compactNav, tightWindow, leaving)
@@ -223,9 +206,7 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 					header.DragWindow()
 				}
 				header.Children(func() {
-					ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.InkMuted).Shrink(0)
-					ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint).Shrink(0)
-					ui.Text(c, settingsSectionName(m, a.Settings.SettingsSection)).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+					a.buildSettingsBreadcrumb(c, p, m, leaving)
 					ui.Spacer(c)
 					kit.IconButton(c, p, kit.IconButtonSpec{
 						Key:      "settings-close",
@@ -387,6 +368,8 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 								}
 								if a.Settings.SettingsSection != id {
 									a.switchSettingsSection(id)
+								} else if id == state.SecPlugins && a.pluginsState().InDetail() {
+									a.closePluginDetail()
 								}
 							})
 						}

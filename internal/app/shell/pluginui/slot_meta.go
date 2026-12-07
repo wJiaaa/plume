@@ -3,11 +3,13 @@
 package pluginui
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
@@ -251,6 +253,59 @@ func clearPluginSlotMetaLocked(next *managerState, pluginID string) {
 			delete(next.slotMeta, k)
 		}
 	}
+}
+
+func clearPluginNativeMountsLocked(next *managerState, pluginID string) {
+	prefix := externalSlotPrefix + pluginID + ":"
+	for k := range next.nativeMounts {
+		if strings.HasPrefix(k, prefix) {
+			delete(next.nativeMounts, k)
+		}
+	}
+}
+
+// EnsureNativeSlotMounted 按 (surfaceID, generation) 去重异步触发一次 MountUI，唤醒 onDemand 原生轻槽位插件。
+func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceID string, kind pluginapi.UISlotKind) {
+	if m == nil || m.cfg.Runtime == nil || pluginID == "" || surfaceID == "" {
+		return
+	}
+	genKey := firstNonEmptyStr(generation, "gen0")
+	shouldMount := false
+	m.mutate(func(next *managerState) bool {
+		if next.closed || next.nativeMounts[surfaceID] == genKey {
+			return false
+		}
+		if next.nativeMounts == nil {
+			next.nativeMounts = map[string]string{}
+		}
+		next.nativeMounts[surfaceID] = genKey
+		shouldMount = true
+		return true
+	})
+	if !shouldMount {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(m.lifeCtx, mountRPCTimeout)
+		defer cancel()
+		_, err := m.cfg.Runtime.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
+			SurfaceID: surfaceID,
+			SlotID:    slotID,
+			Kind:      kind,
+		})
+		if err != nil {
+			m.mutate(func(next *managerState) bool {
+				if next.nativeMounts[surfaceID] != genKey {
+					return false
+				}
+				delete(next.nativeMounts, surfaceID)
+				return true
+			})
+			m.reportError(pluginID, err)
+			return
+		}
+		m.invalidate()
+	}()
 }
 
 func normalizeMetaKey(pluginID, target string) string {

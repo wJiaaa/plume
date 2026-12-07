@@ -3,7 +3,7 @@
 SHELL := /usr/bin/env bash
 export GOWORK := off
 
-.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout merge-parity snapshots install-hooks test test-nocache test-shell race race-changed build build-plugin-cli dev trim-cache clean
+.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout merge-parity snapshots install-hooks test test-nocache test-shell race race-changed build build-plugin-cli build-plugins build-plugins-all pack-plugins install-plugins test-plugins dev trim-cache clean
 
 help: ## 显示全部可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -100,6 +100,73 @@ build: ## 构建当前平台原生桌面安装包（跳过 DMG）
 
 build-plugin-cli: ## 构建当前平台纯 Go 开发者命令行工具 plume-plugin
 	CGO_ENABLED=0 go build -ldflags="-s -w" -o build/plume-plugin ./internal/plugin/cli/plume-plugin
+
+PLUGIN_DIRS ?= plugins/com.plumeai.acp plugins/com.plumeai.codex
+PLUGIN_ALL_TARGETS ?= darwin-arm64 darwin-amd64 linux-amd64 linux-arm64 windows-amd64 windows-arm64
+
+build-plugins: build-plugin-cli ## 构建全部官方原生 Go 插件的当前平台二进制并更新 manifest.json 哈希
+	@for dir in $(PLUGIN_DIRS); do \
+		[ -f "$$dir/manifest.json" ] || continue; \
+		./build/plume-plugin build "$$dir"; \
+		./build/plume-plugin check "$$dir"; \
+	done
+
+build-plugins-all: build-plugin-cli ## 为 6 大平台交叉构建官方原生插件并更新 manifest.json（发版用）
+	@for dir in $(PLUGIN_DIRS); do \
+		[ -f "$$dir/manifest.json" ] || continue; \
+		for target in $(PLUGIN_ALL_TARGETS); do \
+			os="$${target%%-*}"; arch="$${target#*-}"; \
+			./build/plume-plugin build -os "$$os" -arch "$$arch" "$$dir"; \
+		done; \
+		./build/plume-plugin check "$$dir"; \
+	done
+
+pack-plugins: build-plugin-cli ## 打包官方插件发版归档（可设 PLUME_SIGN_KEY 与 PLUME_SIGN_KEY_ID 自动签发 manifest.sig）
+	@for dir in $(PLUGIN_DIRS); do \
+		[ -f "$$dir/manifest.json" ] || continue; \
+		if [ -n "$${PLUME_SIGN_KEY:-}" ]; then \
+			./build/plume-plugin sign --key "$$PLUME_SIGN_KEY" --key-id "$${PLUME_SIGN_KEY_ID:-plume-official-v2}" "$$dir"; \
+		fi; \
+		./build/plume-plugin pack --out "build/plugin-releases/$$(basename "$$dir")" "$$dir"; \
+	done
+
+install-plugins: build-plugins ## 构建并原子安装全部官方原生插件至本地 <DataDir>/local-plugins
+	@for dir in $(PLUGIN_DIRS); do \
+		[ -f "$$dir/manifest.json" ] || continue; \
+		if [ -n "$${PLUME_DATA_DIR:-}" ]; then \
+			./build/plume-plugin install --data-dir "$$PLUME_DATA_DIR" "$$dir"; \
+		else \
+			./build/plume-plugin install "$$dir"; \
+		fi; \
+	done
+
+test-plugins: build-plugin-cli ## 并发运行全部官方插件的 go vet、-race 单元测试、6 平台编译检查与清单核验
+	@tmpdir="$$(mktemp -d "$${TMPDIR:-/tmp}/plume-plugins-test.XXXXXX")"; trap 'rm -rf "$$tmpdir"' EXIT; \
+	pids=(); names=(); \
+	for dir in $(PLUGIN_DIRS); do \
+		[ -f "$$dir/go.mod" ] || continue; \
+		slug="$$(basename "$$dir")"; \
+		( \
+			cd "$$dir" && \
+			CGO_ENABLED=0 go vet ./... && \
+			go test -race -count=1 ./... && \
+			for target in $(PLUGIN_ALL_TARGETS); do \
+				GOOS="$${target%%-*}" GOARCH="$${target#*-}" CGO_ENABLED=0 go build -o "$$tmpdir/$$slug-$$target" .; \
+			done \
+		) >"$$tmpdir/$$slug.log" 2>&1 & \
+		pids+=("$$!"); names+=("$$slug:$$dir"); \
+	done; \
+	rc=0; \
+	for i in "$${!pids[@]}"; do \
+		pair="$${names[$$i]}"; slug="$${pair%%:*}"; dir="$${pair#*:}"; \
+		if wait "$${pids[$$i]}"; then \
+			./build/plume-plugin check "$$dir"; \
+			echo "OK  $$slug (vet + -race + 6-platform build + check)"; \
+		else \
+			rc=1; echo "FAIL [$$slug]:" >&2; cat "$$tmpdir/$$slug.log" >&2; \
+		fi; \
+	done; \
+	exit $$rc
 
 dev: ## 启动本地开发模式桌面端
 	GOFLAGS="" go tool mygo dev

@@ -1,4 +1,4 @@
-// plugins_test.go 使用 ui.NewTester 无头验证「设置 › 插件」页的内置+外部列表展示、热启停开关、内联设置面板、空态与亮暗主题渲染。
+// plugins_test.go 使用 ui.NewTester 无头验证「设置 › 插件」页的内置+外部列表展示、二级配置详情页、热启停开关、空态与亮暗主题渲染。
 package plugins
 
 import (
@@ -143,6 +143,8 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 	m := locales.In("zh-Hans")
 	dark := false
 	toggleCalls := 0
+	var openedDetails []string
+	closedDetails := 0
 
 	host := Host{
 		Reduced: true,
@@ -162,6 +164,12 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 			}
 			sc.BuildSettingsBody(c, p, msg)
 			return true
+		},
+		OnOpenDetail: func(pluginID string) {
+			openedDetails = append(openedDetails, pluginID)
+		},
+		OnCloseDetail: func() {
+			closedDetails++
 		},
 	}
 
@@ -207,27 +215,51 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 		t.Fatalf("权限摘要应最多展示前 4 项并以 +N 折叠溢出，实际文本：%q", tester.Texts())
 	}
 
-	// 2. 点击「配置」展开 SettingsContributor 原生配置区，再次点击收起。
+	// 2. 点击「配置」进入单插件二级配置详情页，隐藏列表项；点击「返回」退回插件列表。
 	if tester.HasText("分屏默认比例配置表单") {
-		t.Fatal("未展开配置前不应渲染插件专属配置表单")
+		t.Fatal("列表页不应渲染插件专属配置表单")
 	}
 	if err := tester.Click(m.SettingsPluginsConfigure()); err != nil {
 		t.Fatalf("点击配置按钮失败: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("分屏默认比例配置表单") || !tester.HasText(m.SettingsPluginsConfigTitle()) {
-		t.Fatalf("展开配置后应渲染 SettingsContributor 内容，实际文本：%q", tester.Texts())
+	if !st.InDetail() || st.SelectedID() != "plume.split-view" || len(openedDetails) != 1 || openedDetails[0] != "plume.split-view" {
+		t.Fatalf("进入详情页状态异常: selected=%q opened=%v", st.SelectedID(), openedDetails)
 	}
-	if err := tester.Click(m.SettingsPluginsHideConfig()); err != nil {
-		t.Fatalf("点击收起配置失败: %v", err)
+	if !tester.HasText("分屏默认比例配置表单") || !tester.HasText(m.SettingsPluginsConfigTitle()) || !tester.HasText(m.CommonBack()) {
+		t.Fatalf("进入二级详情页后应渲染返回按钮与 SettingsContributor 内容，实际文本：%q", tester.Texts())
 	}
-	tester.Frame()
-	if tester.HasText("分屏默认比例配置表单") {
-		t.Fatal("收起配置后应隐藏插件专属配置表单")
+	if tester.HasText("核心安全底座") || tester.HasText("External Sandbox Tool") {
+		t.Fatalf("二级详情页不应同时保留其他插件列表行，实际文本：%q", tester.Texts())
 	}
 
-	// 3. 点击开关热停用内置插件，验证状态、偏好同步；再点击重新启用。
+	// 2b. 在详情页内停用内置插件，应展示停用提示而非空白；重新启用后恢复配置表单。
 	switchLabel := m.SettingsPluginsToggleLabel("双会话分屏")
+	if err := tester.Click(switchLabel); err != nil {
+		t.Fatalf("详情页点击内置插件开关失败: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText(m.SettingsPluginDisabledGeneric()) || tester.HasText("分屏默认比例配置表单") {
+		t.Fatalf("详情页停用内置插件后应显示停用提示并隐藏表单，实际文本：%q", tester.Texts())
+	}
+	if err := tester.Click(switchLabel); err != nil {
+		t.Fatalf("详情页重新启用内置插件失败: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("分屏默认比例配置表单") {
+		t.Fatalf("详情页重新启用后应恢复渲染插件配置表单，实际文本：%q", tester.Texts())
+	}
+
+	if err := tester.Click(m.CommonBack()); err != nil {
+		t.Fatalf("点击返回按钮失败: %v", err)
+	}
+	tester.Frame()
+	if st.InDetail() || closedDetails != 1 || tester.HasText("分屏默认比例配置表单") || !tester.HasText("核心安全底座") {
+		t.Fatalf("返回列表页失败: inDetail=%v closed=%d texts=%q", st.InDetail(), closedDetails, tester.Texts())
+	}
+	toggleCalls = 0
+
+	// 3. 点击开关热停用内置插件，验证状态、偏好同步；再点击重新启用。
 	if err := tester.Click(switchLabel); err != nil {
 		t.Fatalf("点击内置插件开关失败: %v", err)
 	}
@@ -312,7 +344,7 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 					CanDisable:   true,
 					HasSettings:  true,
 					ToolCount:    1,
-					Capabilities: []string{"settings.read", "store.read"},
+					Capabilities: []string{"settings.read", "store.read", "net.fetch", "workspace.read", "ui.publish"},
 				},
 				{
 					ID:      "vendor.quota-hit",
@@ -386,20 +418,30 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 		t.Fatalf("外部插件行不应出现只读徽标，实际文本：%q", tester.Texts())
 	}
 
-	// 验证外部插件内联配置区展开与收起。
+	// 验证外部插件点击「配置」进入二级详情页：渲染完整权限签与配置表单，点击返回退回列表。
+	if tester.HasText("ui.publish") {
+		t.Fatalf("列表页权限摘要应截断第 5 项权限，实际文本：%q", tester.Texts())
+	}
 	if err := tester.Click(m.SettingsPluginsConfigure()); err != nil {
 		t.Fatalf("点击外部插件配置按钮失败: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("外部插件内联设置表单") {
-		t.Fatalf("展开外部插件配置区失败，实际文本：%q", tester.Texts())
+	if !tester.HasText("外部插件内联设置表单") || !tester.HasText("ui.publish") || !tester.HasText("auth.service") {
+		t.Fatalf("外部插件二级详情页应渲染设置表单、完整权限签与诊断信息，实际文本：%q", tester.Texts())
 	}
-	if err := tester.Click(m.SettingsPluginsHideConfig()); err != nil {
-		t.Fatalf("收起外部插件配置区失败: %v", err)
+	if err := tester.Click(m.CommonBack()); err != nil {
+		t.Fatalf("点击外部插件详情返回失败: %v", err)
 	}
 	tester.Frame()
-	if tester.HasText("外部插件内联设置表单") {
-		t.Fatal("收起后不应再展示外部插件内联设置表单")
+	if tester.HasText("外部插件内联设置表单") || !tester.HasText("Quota Plugin") {
+		t.Fatalf("返回列表后应隐藏详情表单并恢复列表，实际文本：%q", tester.Texts())
+	}
+
+	// 验证选中了不存在的插件 ID 时自动回退回列表页。
+	st.OpenDetail("vendor.removed")
+	tester.Frame()
+	if st.InDetail() || !tester.HasText("Quota Plugin") {
+		t.Fatalf("不存在的插件 ID 应自动回退至列表页: selected=%q texts=%q", st.SelectedID(), tester.Texts())
 	}
 
 	// 验证外部插件开关点击调用 host.SetEnabled。

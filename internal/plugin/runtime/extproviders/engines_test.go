@@ -268,8 +268,8 @@ func TestEngineHubLifecycleModelConversionAndRegistrySync(t *testing.T) {
 	}
 	lite := coderCfg.Models[1]
 	if lite.ModelID != "coder-lite" || lite.Name != "coder-lite" ||
-		lite.ContextWindow != llm.DefaultContextWindow || lite.MaxOutputTokens != llm.DefaultMaxOutputTokens {
-		t.Fatalf("unexpected default fallback for coder-lite: %+v", lite)
+		lite.ContextWindow != 0 || lite.MaxOutputTokens != llm.DefaultMaxOutputTokens {
+		t.Fatalf("unexpected default fallback for coder-lite (want ContextWindow=0 without fake 128K): %+v", lite)
 	}
 
 	revCfg, ok := byID[reviewerProvID]

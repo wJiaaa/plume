@@ -148,7 +148,21 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 	a.Host.OpenAtLogin = mygo.App.OpenAtLogin
 	a.Host.SetOpenAtLogin = mygo.App.SetOpenAtLogin
 	a.Host.ChosenLocale = mygo.App.ChosenLocale
-	a.Host.SetLocale = mygo.App.SetLocale
+	resolvePluginLocale := func(chosen string) string {
+		if t := strings.TrimSpace(chosen); t != "" {
+			return t
+		}
+		return locales.ActiveLocale()
+	}
+	if pluginRT != nil {
+		pluginRT.SetLocale(resolvePluginLocale(mygo.App.ChosenLocale()))
+	}
+	a.Host.SetLocale = func(tag string) {
+		mygo.App.SetLocale(tag)
+		if pluginRT != nil {
+			pluginRT.SetLocale(resolvePluginLocale(tag))
+		}
+	}
 
 	openDeepLink := func(raw string) {
 		if sid, ok := ParseDeepLinkSessionID(raw); ok {

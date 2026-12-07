@@ -201,7 +201,7 @@ func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstanc
 		},
 		OnProviderChanged: func(body pluginapi.ProviderChangedBody) {
 			if cb := loadCallback(&host.cbMu, &host.onProviderChanged); cb != nil {
-				cb(p.id, body)
+				go cb(p.id, body) // 异步派发，严禁在 readStdoutLoop 内同步重入 RPC 导致自锁
 			}
 		},
 		OnStateSync: func(body pluginapi.StateSyncBody) {

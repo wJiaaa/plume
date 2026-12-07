@@ -1,4 +1,4 @@
-// page.go 渲染「设置 › 插件」页面总框架：页头、内联错误提示、内置插件分组与外部插件分组。
+// page.go 渲染「设置 › 插件」页面总框架：负责列表页（内置/外部插件分组）与单插件二级配置详情页之间的切换。
 package plugins
 
 import (
@@ -14,15 +14,24 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildPage 渲染「设置 › 插件」统一管理页，按内置插件与外部插件分节展示。
+// BuildPage 渲染「设置 › 插件」统一管理页；选中插件时渲染完整宽度的二级配置详情页，否则渲染内置与外部插件分组列表。
 func BuildPage(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host) {
 	if st == nil {
-		st = &State{Expanded: map[string]bool{}}
+		st = &State{}
 	}
 	var all []stateplugins.PluginOverview
 	if host.Catalog != nil {
 		all = host.Catalog(m)
 	}
+
+	if selectedID := st.SelectedID(); selectedID != "" {
+		if item, ok := findPluginByID(all, selectedID); ok && item.HasSettings && host.BuildSettingsBody != nil {
+			buildPluginDetailPage(c, p, m, st, host, item)
+			return
+		}
+		st.CloseDetail()
+	}
+
 	var builtins, externals []stateplugins.PluginOverview
 	for _, item := range all {
 		if item.Source == stateplugins.SourceExternal {
@@ -67,6 +76,15 @@ func BuildPage(c *ui.Context, p theme.Palette, m locales.Messages, st *State, ho
 			}
 		})
 	})
+}
+
+func findPluginByID(all []stateplugins.PluginOverview, id string) (stateplugins.PluginOverview, bool) {
+	for _, item := range all {
+		if item.ID == id {
+			return item, true
+		}
+	}
+	return stateplugins.PluginOverview{}, false
 }
 
 func buildPluginGroup(c *ui.Context, p theme.Palette, _ locales.Messages, key, title string, count int, body func()) {

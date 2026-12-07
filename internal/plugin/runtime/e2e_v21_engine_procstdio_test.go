@@ -1,5 +1,5 @@
 // e2e_v21_engine_procstdio_test.go 提供跨层真实 OS 沙箱端到端闭环测试：
-// 贯通真实 Go 宿主（Runtime）↔ 真实 OS 沙箱内打包插件（plugins/com.plumeai.acp/dist/index.mjs）
+// 贯通真实 Go 宿主（Runtime）↔ 真实 OS 沙箱内纯 Go 原生插件（plugins/com.plumeai.acp）
 // ↔ 真实宿主代管 procstdio ↔ 真实 OS 子进程 Mock agy，并验证零残留进程。
 package pluginruntime
 
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -26,6 +27,7 @@ import (
 	"plume/internal/core/workspace"
 	pluginhost "plume/internal/plugin/host"
 	pluginsandbox "plume/internal/plugin/sandbox"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
@@ -271,16 +273,43 @@ func e2eV21CopyACPPlugin(t *testing.T, dataDir string) string {
 		t.Skipf("bundled plugin %s not present at %s; skipping v2.1 real sandbox E2E test", e2eV21ACPPluginID, srcRoot)
 	}
 	dstRoot := filepath.Join(dataDir, "local-plugins", e2eV21ACPPluginID)
-	var distSHA string
-	for _, rel := range []string{"manifest.json", "dist/index.mjs", "ui/settings.css", "ui/settings.html", "ui/settings.js"} {
-		raw, rerr := os.ReadFile(filepath.Join(srcRoot, filepath.FromSlash(rel)))
-		e2eMust(t, rerr, "read bundled plugin file "+rel)
-		if rel == "dist/index.mjs" {
-			distSHA = e2eSHA256Hex(raw)
-		}
-		e2eWriteFile(t, filepath.Join(dstRoot, filepath.FromSlash(rel)), raw, 0o600)
+
+	rawManifest, err := os.ReadFile(filepath.Join(srcRoot, "manifest.json"))
+	e2eMust(t, err, "read acp manifest.json")
+	manifest, err := pluginapi.ParseManifest(rawManifest)
+	e2eMust(t, err, "parse acp manifest.json")
+	if manifest.Runtime != pluginapi.RuntimeNativeBin {
+		t.Fatalf("expected pure Go native-bin runtime for %s, got %q", e2eV21ACPPluginID, manifest.Runtime)
 	}
-	return distSHA
+	if len(manifest.UIAssets) != 0 {
+		t.Fatalf("expected zero HTML uiAssets for pure Go %s, got %d", e2eV21ACPPluginID, len(manifest.UIAssets))
+	}
+
+	target := runtime.GOOS + "-" + runtime.GOARCH
+	artRel := "bin/" + target + "/plugin"
+	if runtime.GOOS == "windows" {
+		artRel += ".exe"
+	}
+	dstBin := filepath.Join(dstRoot, filepath.FromSlash(artRel))
+	e2eMust(t, os.MkdirAll(filepath.Dir(dstBin), 0o700), "mkdir acp plugin bin dir")
+
+	buildCmd := exec.Command("go", "build", "-o", dstBin, ".")
+	buildCmd.Dir = srcRoot
+	buildCmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
+	if out, berr := buildCmd.CombinedOutput(); berr != nil {
+		t.Fatalf("go build pure Go %s failed: %v\n%s", e2eV21ACPPluginID, berr, string(out))
+	}
+	binBytes, err := os.ReadFile(dstBin)
+	e2eMust(t, err, "read built acp plugin binary")
+	binSHA := e2eSHA256Hex(binBytes)
+
+	manifest.Artifacts = map[string]pluginapi.Artifact{
+		target: {Path: artRel, SHA256: binSHA, Size: int64(len(binBytes))},
+	}
+	updatedManifest, err := json.MarshalIndent(manifest, "", "  ")
+	e2eMust(t, err, "marshal updated acp manifest")
+	e2eWriteFile(t, filepath.Join(dstRoot, "manifest.json"), append(updatedManifest, '\n'), 0o600)
+	return binSHA
 }
 
 func e2eV21FetchStatus(t *testing.T, ctx context.Context, rt *Runtime) e2eV21StatusPayload {
@@ -347,7 +376,11 @@ func e2eV21VerifyDiscoveryAndStatus(t *testing.T, ctx context.Context, rt *Runti
 	t.Helper()
 	provs := rt.EngineHub().ListEngineProviders(ctx)
 	if len(provs) != 1 || provs[0].Route != llm.ProviderRoutePluginEngine || !provs[0].ReadOnlyConnection || provs[0].ManagedBy != e2eV21ACPPluginID {
-		t.Fatalf("unexpected engine providers: %+v", provs)
+		stResp, stErr := rt.InvokeUIRPC(ctx, e2eV21ACPPluginID, pluginapi.UIRPCRequest{
+			SurfaceID: "acp-settings", Method: "getStatus", Args: json.RawMessage(`{}`),
+		})
+		modelsResp, mErr := rt.Host().ListEngineModels(ctx, e2eV21ACPPluginID, pluginapi.EngineModelsRequest{})
+		t.Fatalf("unexpected engine providers: %+v (listErr=%v listResp=%+v statusErr=%v status=%s)", provs, mErr, modelsResp, stErr, string(stResp.Result))
 	}
 	byID := make(map[string]llm.ProviderModel, len(provs[0].Models))
 	for _, m := range provs[0].Models {
@@ -636,27 +669,34 @@ func TestE2EV21EngineProcStdioRealSandboxFullFlow(t *testing.T) {
 	nodeSrcReal, err := filepath.EvalSymlinks(nodeSrc)
 	e2eMust(t, err, "resolve host node path")
 
-	// 1. 准备隔离目录、复制已打包的 com.plumeai.acp 插件并生成真实可执行 Mock agy。
+	// 1. 准备隔离目录、编译安装纯 Go native-bin com.plumeai.acp 插件并生成真实可执行 Mock agy。
 	dataDir, workDir, logDir, binDir := e2eEvalDir(t.TempDir()), e2eEvalDir(t.TempDir()), e2eEvalDir(t.TempDir()), e2eEvalDir(t.TempDir())
 	stagingDir, pidsLogPath, traceLogPath := filepath.Join(dataDir, ".plugin-staging"), filepath.Join(logDir, "pids.log"), filepath.Join(logDir, "trace.jsonl")
-	distSHA, mockAgyPath, nodeCopy := e2eV21CopyACPPlugin(t, dataDir), filepath.Join(binDir, "agy"), e2ePrepareManagedNode(t, nodeSrcReal)
+	binSHA, mockAgyPath := e2eV21CopyACPPlugin(t, dataDir), filepath.Join(binDir, "agy")
 	e2eWriteFile(t, mockAgyPath, buildE2EV21MockAgyScript(t, nodeSrcReal, pidsLogPath, traceLogPath), 0o755)
 
 	defaultSB := pluginsandbox.DefaultLauncher()
-	standaloneNode := runtime.GOOS != "darwin" || e2eIsStandaloneDarwinNode(nodeSrcReal)
-	launcher := &e2eTrackedLauncher{stagingRoot: filepath.Clean(stagingDir), wantHash: distSHA}
-	if defaultSB.Available() && standaloneNode {
+	launcher := &e2eTrackedLauncher{stagingRoot: filepath.Clean(stagingDir), wantHash: binSHA}
+	if defaultSB.Available() {
 		launcher = &e2eTrackedLauncher{base: defaultSB}
-		t.Logf("running v2.1 E2E under REAL OS sandbox (goos=%s node=%s)", runtime.GOOS, nodeSrcReal)
+		t.Logf("running v2.1 E2E under REAL OS sandbox (goos=%s runtime=native-bin)", runtime.GOOS)
 	} else {
-		t.Logf("WARNING: real OS sandbox unavailable (goos=%s sbAvail=%v standaloneNode=%v); using controlled launcher", runtime.GOOS, defaultSB.Available(), standaloneNode)
+		t.Logf("WARNING: real OS sandbox unavailable (goos=%s sbAvail=%v); using controlled launcher", runtime.GOOS, defaultSB.Available())
 	}
 
+	var (
+		surfMu   sync.Mutex
+		surfaces []pluginsurface.Surface
+	)
 	rt := NewWithConfig(pluginhost.Config{
 		DataDir: dataDir, PluginRoots: DefaultPluginRoots(dataDir), StagingDir: stagingDir,
 		Launcher: launcher, HostAPI: pluginapi.HostAPIRange,
-		NodeBinaryResolver: func(context.Context) (string, error) { return nodeCopy, nil },
 	}, func(fn func()) { fn() })
+	rt.Attach(func(items []pluginsurface.Surface) {
+		surfMu.Lock()
+		surfaces = append([]pluginsurface.Surface(nil), items...)
+		surfMu.Unlock()
+	})
 	t.Cleanup(func() { _ = rt.Close(context.Background()); launcher.assertZeroResidual(t) })
 
 	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync")
@@ -680,6 +720,22 @@ func TestE2EV21EngineProcStdioRealSandboxFullFlow(t *testing.T) {
 	if !saveOut.OK {
 		t.Fatalf("saveSettings failed: %+v", saveOut)
 	}
+
+	// 验证纯 Go 原生设置页（native_settings）可经 MountUI 唤醒并发布合法 uischema 文档。
+	_, err = rt.MountUI(ctx, e2eV21ACPPluginID, pluginapi.UIMountRequest{
+		SurfaceID: "ext:com.plumeai.acp:acp-settings", SlotID: "acp-settings", Kind: pluginapi.UISlotNativeSettings,
+	})
+	e2eMust(t, err, "MountUI native_settings")
+	e2eWaitUntil(t, 5*time.Second, "native_settings surface published", func() bool {
+		surfMu.Lock()
+		defer surfMu.Unlock()
+		for _, s := range surfaces {
+			if s.Owner == e2eV21ACPPluginID && s.Document.Slot == uischema.SlotNativeSettings {
+				return len(s.Document.Nodes) > 0
+			}
+		}
+		return false
+	})
 	_ = e2eV21FetchStatus(t, ctx, rt)
 
 	// 2. 白名单能力门禁拒绝非白名单程序（bash 与 other-cli）。
@@ -764,12 +820,12 @@ func e2eV21VerifyWave3UXFlows(t *testing.T, ctx context.Context, rt *Runtime, se
 	compactMu.Unlock()
 	var sawCompactEv bool
 	for _, ev := range gotCompactEvents {
-		if ev.Kind == "compaction" && ev.UsedTokens == 2048 && ev.WindowTokens == 1048576 {
+		if ev.Kind == "compaction" && ev.UsedTokens == 0 && ev.WindowTokens == 1048576 {
 			sawCompactEv = true
 		}
 	}
 	if !sawCompactEv {
-		t.Fatalf("expected compaction event with usedTokens=2048 windowTokens=1048576, got %+v", gotCompactEvents)
+		t.Fatalf("expected compaction event with usedTokens=0 (stale compaction usage ignored) windowTokens=1048576, got %+v", gotCompactEvents)
 	}
 	var sawCompactPrompt bool
 	for _, tr := range e2eV21ReadTrace(t, tracePath) {

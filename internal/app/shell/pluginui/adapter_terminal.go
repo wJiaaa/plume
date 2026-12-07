@@ -126,9 +126,10 @@ func (a *ExternalUIAdapter) HasTurnFooter(_ string) bool {
 	return a != nil && a.cfg.Surfaces != nil && a.cfg.Surfaces.HasSlot(uischema.SlotTurnFooter)
 }
 
-// RailMeters 将外部插件发布的 rail_meter 原生轻槽位快照映射为左侧活动栏环形指标项。
-// 空节点且非禁用、无错误提示的文档视为隐藏态（0px 不占位）；最多展示 4 项。
+// RailMeters 将外部插件发布的 rail_meter 原生轻槽位快照映射为左侧栏环形指标项。
+// 首次可见时幂等触发声明了 rail_meter 的外部插件挂载；空节点且非禁用、无错误提示的文档视为隐藏态（0px 不占位）；最多展示 4 项。
 func (a *ExternalUIAdapter) RailMeters() []stateplugins.RailMeterItem {
+	a.ensureRailMetersMounted()
 	surfaces := a.nativeSurfacesBySlot(uischema.SlotRailMeter, "")
 	if len(surfaces) == 0 {
 		return nil
@@ -154,7 +155,7 @@ func (a *ExternalUIAdapter) buildRailMeterItem(surf pluginsurface.Surface) (stat
 	var notice, noticeTone, refreshActionID string
 	collectRailMeterNodes(doc.Nodes, doc.Disabled, &rings, &details, &notice, &noticeTone, &refreshActionID)
 
-	if len(rings) == 0 && !doc.Disabled && notice == "" {
+	if len(doc.Nodes) == 0 && !doc.Disabled && strings.TrimSpace(doc.Badge) == "" {
 		return stateplugins.RailMeterItem{}, false
 	}
 
@@ -177,23 +178,32 @@ func (a *ExternalUIAdapter) buildRailMeterItem(surf pluginsurface.Surface) (stat
 			_ = surfaces.SubmitActionForRevision(owner, gen, docID, rev, actID)
 		}
 	}
+	var renderPopover func(c *ui.Context, p theme.Palette)
+	if a.cfg.Surfaces != nil {
+		surfaces := a.cfg.Surfaces
+		snap := surf
+		renderPopover = func(c *ui.Context, p theme.Palette) {
+			surfaces.BuildPopoverBody(c, p, snap)
+		}
+	}
 
 	return stateplugins.RailMeterItem{
-		ID:         externalSlotKey(surf.Owner, doc.ID),
-		PluginID:   surf.Owner,
-		SlotID:     doc.ID,
-		Title:      firstNonEmptyStr(doc.Title, surf.OwnerName, surf.Owner),
-		Subtitle:   doc.Subtitle,
-		Badge:      doc.Badge,
-		IconName:   strings.ToLower(strings.TrimSpace(iconName)),
-		Icon:       resolveSlotIcon(iconName),
-		Rings:      rings,
-		Details:    details,
-		Notice:     notice,
-		NoticeTone: noticeTone,
-		Disabled:   doc.Disabled || len(rings) == 0,
-		Order:      order,
-		OnRefresh:  onRefresh,
+		ID:            externalSlotKey(surf.Owner, doc.ID),
+		PluginID:      surf.Owner,
+		SlotID:        doc.ID,
+		Title:         firstNonEmptyStr(doc.Title, surf.OwnerName, surf.Owner),
+		Subtitle:      doc.Subtitle,
+		Badge:         doc.Badge,
+		IconName:      strings.ToLower(strings.TrimSpace(iconName)),
+		Icon:          resolveSlotIcon(iconName),
+		Rings:         rings,
+		Details:       details,
+		Notice:        notice,
+		NoticeTone:    noticeTone,
+		Disabled:      doc.Disabled || len(rings) == 0,
+		Order:         order,
+		OnRefresh:     onRefresh,
+		RenderPopover: renderPopover,
 	}, true
 }
 
@@ -325,5 +335,44 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(c *ui.Context, p theme.Palette,
 			ui.Text(c, title).FontSize(13).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine().MinWidth(0)
 		})
 		ui.Text(c, "等待插件推送侧栏内容…").FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkFaint).Padding(4, 4)
+	})
+}
+
+func (a *ExternalUIAdapter) ensureRailMetersMounted() {
+	if a == nil || a.cfg.Manager == nil {
+		return
+	}
+	slots := a.slotsByKind(pluginapi.UISlotRailMeter, "")
+	for _, e := range slots {
+		a.cfg.Manager.EnsureNativeSlotMounted(e.PluginID, e.Generation, e.Slot.ID, externalSlotKey(e.PluginID, e.Slot.ID), pluginapi.UISlotRailMeter)
+	}
+}
+
+func (a *ExternalUIAdapter) ensureNativeSettingsMounted(slots []ExternalSlotEntry) {
+	if a == nil || a.cfg.Manager == nil || len(slots) == 0 {
+		return
+	}
+	for _, e := range slots {
+		a.cfg.Manager.EnsureNativeSlotMounted(e.PluginID, e.Generation, e.Slot.ID, externalSlotKey(e.PluginID, e.Slot.ID), pluginapi.UISlotNativeSettings)
+	}
+}
+
+func (a *ExternalUIAdapter) renderNativeSettingsSection(
+	c *ui.Context, p theme.Palette, pluginID string, nativeSlots []ExternalSlotEntry, nativeDocs []pluginsurface.Surface,
+) {
+	if len(nativeDocs) > 0 && a.cfg.Surfaces != nil {
+		if pluginID != "" {
+			a.cfg.Surfaces.BuildNativeSettings(c, p, pluginID)
+		} else {
+			a.cfg.Surfaces.BuildSlot(c, p, uischema.SlotNativeSettings)
+		}
+		return
+	}
+	if len(nativeSlots) == 0 {
+		return
+	}
+	ui.Row(c.Key("ext-native-settings-loading-"+pluginID)).FillWidth().Padding(theme.Space10, theme.Space12).
+		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "正在加载原生配置…").FontSize(theme.FontCaption).TextColor(p.InkMuted)
 	})
 }

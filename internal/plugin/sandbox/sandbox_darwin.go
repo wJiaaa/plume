@@ -92,7 +92,7 @@ func (l *darwinSeatbeltLauncher) Launch(ctx context.Context, img pluginhost.Veri
 	targetArgs := buildDarwinTargetArgs(paths, rt, policy)
 	cmd := buildDarwinSandboxedCmdFor(l.seatbeltPath, profile, targetArgs, policy)
 	cmd.Dir = tempReal
-	cmd.Env = appendDarwinResourceEnv(buildMinimalEnv(img, tempReal, l.extraEnv), policy)
+	cmd.Env = appendPolicyLocaleEnv(appendDarwinResourceEnv(buildMinimalEnv(img, tempReal, l.extraEnv), policy), policy)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	killPG := func(pid int) error {

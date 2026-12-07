@@ -56,6 +56,11 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			}
 		})
 	})
+	pluginRT.SetOnInstanceClosedCallback(func(id, _ string) {
+		if a.pluginUIMgr != nil {
+			a.pluginUIMgr.ClearNativeMounts(id)
+		}
+	})
 }
 
 // wirePluginRuntimeV2 完成外部插件双层 UI、工具行求值、命令/提及、观察流、HostAction、会话清理及高阶能力网关接线，返回幂等反注册闭包。

@@ -4,6 +4,7 @@ package pluginsurface
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -12,7 +13,30 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// BuildPopoverBody 在宿主提供的浮层容器内直接渲染插件声明式文档节点（不重复包裹卡片外框与插件卡片头）。
+// 进度条节点的 Tooltip 会内联展示为次级说明行，按钮采用紧凑尺寸以贴合窄浮层排版。
+func (st *State) BuildPopoverBody(c *ui.Context, p Palette, s Surface) {
+	doc := s.Document
+	kp := surfaceKeyPrefix(s)
+	col := ui.Column(c.Key(kp+"-popover-body")).FillWidth().Padding(8, 12, 10, 12).Gap(theme.Space8)
+	if doc.Disabled {
+		col.Opacity(0.55)
+	}
+	col.Children(func() {
+		if len(doc.Nodes) > 0 {
+			st.buildNodesOpts(c, p, kp, s, doc.Nodes, false, true)
+		} else if tip := strings.TrimSpace(doc.Tooltip); tip != "" {
+			ui.Text(c, tip).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkMuted)
+		}
+		st.buildValidationSummary(c, p, s)
+	})
+}
+
 func (st *State) buildNodes(c *ui.Context, p Palette, keyPrefix string, s Surface, nodes []uischema.Node, compact bool) {
+	st.buildNodesOpts(c, p, keyPrefix, s, nodes, compact, false)
+}
+
+func (st *State) buildNodesOpts(c *ui.Context, p Palette, keyPrefix string, s Surface, nodes []uischema.Node, compact, popover bool) {
 	if len(nodes) == 0 {
 		return
 	}
@@ -28,7 +52,7 @@ func (st *State) buildNodes(c *ui.Context, p Palette, keyPrefix string, s Surfac
 		case uischema.NodeBadge:
 			renderBadgeNode(c, p, nKey, n)
 		case uischema.NodeButton:
-			st.renderButtonNode(c, p, nKey, s, n, compact)
+			st.renderButtonNode(c, p, nKey, s, n, compact || popover)
 		case uischema.NodeToggle:
 			renderToggleNode(c, p, nKey, s, n, draft, compact)
 		case uischema.NodeInput:
@@ -36,13 +60,13 @@ func (st *State) buildNodes(c *ui.Context, p Palette, keyPrefix string, s Surfac
 		case uischema.NodeSelect:
 			renderSelectNode(c, p, nKey, s, n, draft)
 		case uischema.NodeRow:
-			st.renderRowNode(c, p, nKey, s, n, compact)
+			st.renderRowNode(c, p, nKey, s, n, compact, popover)
 		case uischema.NodeStack:
-			st.renderStackNode(c, p, nKey, s, n, compact)
+			st.renderStackNode(c, p, nKey, s, n, compact, popover)
 		case uischema.NodeProgress:
-			renderProgressNode(c, p, nKey, n)
+			renderProgressNode(c, p, nKey, n, popover)
 		case uischema.NodeCallout:
-			st.renderCalloutNode(c, p, nKey, s, n)
+			st.renderCalloutNode(c, p, nKey, s, n, popover)
 		case uischema.NodeDivider:
 			renderDividerNode(c, p, nKey, n)
 		case uischema.NodeKV:
@@ -83,7 +107,7 @@ func renderBadgeNode(c *ui.Context, p Palette, key string, n uischema.Node) {
 	}
 }
 
-func (st *State) renderRowNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, compact bool) {
+func (st *State) renderRowNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, compact, popover bool) {
 	gap := theme.Space8
 	if compact {
 		gap = theme.Space6
@@ -100,11 +124,11 @@ func (st *State) renderRowNode(c *ui.Context, p Palette, key string, s Surface, 
 	}
 	applyRowAlign(row, n.Align)
 	row.Children(func() {
-		st.buildNodes(c, p, key, s, n.Children, compact)
+		st.buildNodesOpts(c, p, key, s, n.Children, compact, popover)
 	})
 }
 
-func (st *State) renderStackNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, compact bool) {
+func (st *State) renderStackNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, compact, popover bool) {
 	gap := theme.Space6
 	if n.Gap > 0 {
 		gap = float32(n.Gap)
@@ -112,14 +136,14 @@ func (st *State) renderStackNode(c *ui.Context, p Palette, key string, s Surface
 	col := ui.Column(c.Key(key)).FillWidth().Gap(gap)
 	applyStackAlign(col, n.Align)
 	col.Children(func() {
-		st.buildNodes(c, p, key, s, n.Children, compact)
+		st.buildNodesOpts(c, p, key, s, n.Children, compact, popover)
 	})
 }
 
-func renderProgressNode(c *ui.Context, p Palette, key string, n uischema.Node) {
+func renderProgressNode(c *ui.Context, p Palette, key string, n uischema.Node, inlineCaption bool) {
 	fillCol := progressToneColor(p, n.Tone)
 	col := ui.Column(c.Key(key)).FillWidth().Gap(theme.Space4)
-	if n.Tooltip != "" {
+	if !inlineCaption && n.Tooltip != "" {
 		col.Tooltip(n.Tooltip)
 	}
 	col.Children(func() {
@@ -134,6 +158,9 @@ func renderProgressNode(c *ui.Context, p Palette, key string, n uischema.Node) {
 				ui.Box(c.Key(key + "-indet")).Height(6).WidthPercent(36).Radius(3).
 					Background(fillCol.Alpha(theme.Lerp(0.55, 0.70, p.DarkMix)))
 			})
+			if inlineCaption && strings.TrimSpace(n.Tooltip) != "" {
+				ui.Text(c, n.Tooltip).FontSize(theme.FontMicro).LineHeight(1.35).TextColor(p.InkFaint)
+			}
 			return
 		}
 		val, _ := n.NumberValue()
@@ -158,10 +185,13 @@ func renderProgressNode(c *ui.Context, p Palette, key string, n uischema.Node) {
 		ui.Box(c.Key(key + "-track")).FillWidth().Height(6).Radius(3).Background(p.Line).Clip().Children(func() {
 			ui.Box(c.Key(key + "-fill")).Height(6).WidthPercent(ratio * 100).Radius(3).Background(fillCol)
 		})
+		if inlineCaption && strings.TrimSpace(n.Tooltip) != "" {
+			ui.Text(c, n.Tooltip).FontSize(theme.FontMicro).LineHeight(1.35).TextColor(p.InkFaint)
+		}
 	})
 }
 
-func (st *State) renderCalloutNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node) {
+func (st *State) renderCalloutNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, popover bool) {
 	accent, bg, border := calloutColors(p, n.EffectiveTone())
 	ui.Row(c.Key(key)).FillWidth().Padding(theme.Space8, theme.Space10).Gap(theme.Space8).
 		AlignItems(ui.Start).Radius(p.RBtn).Background(bg).Border(1, border).Children(func() {
@@ -174,7 +204,7 @@ func (st *State) renderCalloutNode(c *ui.Context, p Palette, key string, s Surfa
 				ui.Text(c, n.Text).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
 			}
 			if len(n.Children) > 0 {
-				st.buildNodes(c, p, key, s, n.Children, false)
+				st.buildNodesOpts(c, p, key, s, n.Children, false, popover)
 			}
 		})
 	})

@@ -162,7 +162,7 @@ func buildWindowsLaunchCommand(rt pluginapi.RuntimeKind, stagedReal, nodeReal st
 }
 
 func buildWindowsMinimalEnv(img pluginhost.VerifiedImage, tempReal string, rt pluginapi.RuntimeKind, policy pluginhost.LaunchPolicy, extra []string) []string {
-	env := append(buildMinimalEnv(img, tempReal, extra), "APPDATA="+tempReal, "LOCALAPPDATA="+tempReal)
+	env := append(appendPolicyLocaleEnv(buildMinimalEnv(img, tempReal, extra), policy), "APPDATA="+tempReal, "LOCALAPPDATA="+tempReal)
 	for _, key := range []string{"SystemRoot", "SystemDrive"} {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" && !hasControlChar(val) {
 			env = append(env, key+"="+val)

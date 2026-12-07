@@ -70,7 +70,7 @@ func OpenCommandsSettings(a *state.App) {
 	(&view{App: a}).openCommandsSettings()
 }
 
-// OpenPluginSettings 打开设置弹窗定位到「插件」页，并展开指定插件的配置面板。
+// OpenPluginSettings 打开设置弹窗定位到「插件」页，并直接进入指定插件的二级配置详情页。
 func OpenPluginSettings(a *state.App, pluginID string) {
 	(&view{App: a}).openPluginSettings(pluginID)
 }

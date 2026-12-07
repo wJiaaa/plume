@@ -387,10 +387,11 @@ func (a *view) buildPluginEngineModelsSection(c *ui.Context, prov llm.ProviderCo
 						}
 					})
 					btn.OnClick(func() { setproviders.SetDefaultModelID(a.App, a.host.Providers, fullID) })
-					winText := kit.FormatWindow(mod.ContextWindow)
-					ui.Row(c).Width(48).Height(20).Shrink(0).Radius(p.RXS).Background(p.Shell).Border(1, p.LineSoft).Center().Tooltip(m.SettingsModelsContextSuffix(winText)).Children(func() {
-						ui.Text(c, winText).Font("monospace").FontFeatures("tnum").FontSize(theme.FontMicro).TextColor(p.InkMuted).SingleLine()
-					})
+					if winText := kit.FormatWindow(mod.ContextWindow); winText != "" {
+						ui.Row(c).Width(48).Height(20).Shrink(0).Radius(p.RXS).Background(p.Shell).Border(1, p.LineSoft).Center().Tooltip(m.SettingsModelsContextSuffix(winText)).Children(func() {
+							ui.Text(c, winText).Font("monospace").FontFeatures("tnum").FontSize(theme.FontMicro).TextColor(p.InkMuted).SingleLine()
+						})
+					}
 				})
 			}
 		})

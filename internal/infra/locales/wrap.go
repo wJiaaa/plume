@@ -1,6 +1,15 @@
 package locales
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/egoist/mygo/i18n"
+)
+
+// ActiveLocale 返回当前应用已解析的界面语言标签（如 zh-Hans 或 en）。
+func ActiveLocale() string {
+	return i18n.Locale()
+}
 
 type wrappedError struct {
 	msg string

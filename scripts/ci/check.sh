@@ -113,6 +113,25 @@ run_pkg_vet() {
 	echo "OK  pkg go vet 通过"
 }
 
+run_plugins_vet_and_check() {
+	local found=0
+	local cli_bin="$TMP_DIR/plume-plugin"
+	for pdir in plugins/*; do
+		[ -f "$pdir/go.mod" ] && [ -f "$pdir/manifest.json" ] || continue
+		found=1
+		(cd "$pdir" && CGO_ENABLED=0 go vet ./...)
+	done
+	if [ "$found" -eq 0 ]; then
+		return 0
+	fi
+	CGO_ENABLED=0 go build -o "$cli_bin" ./internal/plugin/cli/plume-plugin
+	for pdir in plugins/*; do
+		[ -f "$pdir/go.mod" ] && [ -f "$pdir/manifest.json" ] || continue
+		"$cli_bin" check "$pdir"
+	done
+	echo "OK  外部 Go 插件 go vet 与 plume-plugin check 通过"
+}
+
 maybe_trim_go_cache() {
 	python3 scripts/ci/lib/trim_go_cache.py --auto || true
 }
@@ -121,6 +140,7 @@ launch_p1 "gofmt" run_gofmt
 launch_p1 "mygo-vet" env CGO_ENABLED=0 go tool mygo vet .
 launch_p1 "mygo-i18n" env CGO_ENABLED=0 go tool mygo i18n check
 launch_p1 "pkg-vet" run_pkg_vet
+launch_p1 "plugins-vet-check" run_plugins_vet_and_check
 launch_p1 "check-imports" bash scripts/ci/check-imports.sh
 launch_p1 "check-theme" bash scripts/ci/check-theme-transitions.sh
 launch_p1 "check-pitfalls" bash scripts/ci/check-mygo-pitfalls.sh
@@ -194,6 +214,23 @@ run_pkg_tests() {
 	fi
 }
 
+run_plugins_tests() {
+	local count=0
+	for pdir in plugins/*; do
+		[ -f "$pdir/go.mod" ] && [ -f "$pdir/manifest.json" ] || continue
+		count=$((count + 1))
+		if [ "${#test_flags[@]}" -gt 0 ]; then
+			(cd "$pdir" && CGO_ENABLED=0 go test "${test_flags[@]}" -p "$TEST_P" ./...)
+		else
+			(cd "$pdir" && CGO_ENABLED=0 go test -p "$TEST_P" ./...)
+		fi
+		(cd "$pdir" && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...)
+	done
+	if [ "$count" -gt 0 ]; then
+		echo "OK  全部 ${count} 个外部 Go 插件无头测试与 Windows 交叉编译通过"
+	fi
+}
+
 run_non_shell_tests() {
 	if [ "${#test_flags[@]}" -gt 0 ]; then
 		CGO_ENABLED=0 go test "${test_flags[@]}" -p "$TEST_P" "${non_shell_pkgs[@]}"
@@ -225,6 +262,7 @@ launch_p2() {
 }
 
 launch_p2 "pkg-tests" run_pkg_tests
+launch_p2 "plugins-tests" run_plugins_tests
 launch_p2 "root-tests" run_non_shell_tests
 launch_p2 "shell-tests" python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell --shards "$SHELL_SHARDS"
 
@@ -238,7 +276,7 @@ for i in "${!p2_pids[@]}"; do
 	log="${p2_logs[$i]}"
 	if wait "${p2_pids[$i]}"; then
 		case "$name" in
-			shell-tests|windows-cross)
+			shell-tests|windows-cross|plugins-tests)
 				[ -s "$log" ] && cat "$log"
 				;;
 			pkg-tests)

@@ -81,6 +81,7 @@ func cmdCheck(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	strictSig := fs.Bool("require-sig", false, "require valid manifest.sig syntax")
+	strictI18n := fs.Bool("strict-i18n", false, "fail check when hardcoded Chinese strings are found outside messages catalogs")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -95,6 +96,16 @@ func cmdCheck(args []string, stdout io.Writer) error {
 	sum, err := checkPluginDir(absDir, *strictSig)
 	if err != nil {
 		return err
+	}
+	violations, ierr := CheckPluginI18n(absDir)
+	if ierr != nil {
+		return ierr
+	}
+	if verr := formatI18nViolations(violations); verr != nil {
+		if *strictI18n {
+			return verr
+		}
+		fmt.Fprintf(stdout, "WARN i18n: %v\n", verr)
 	}
 	fmt.Fprintf(stdout, "OK  %s@%s（runtime=%s，已核验 %d 个产物、%d 个 UI 资源）\n",
 		sum.Manifest.ID, sum.Manifest.Version, sum.Manifest.Runtime, sum.VerifiedArtifacts, sum.VerifiedUIAssets)

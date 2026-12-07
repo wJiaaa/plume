@@ -129,6 +129,9 @@ func TestPluginEngineRouteNormalization(t *testing.T) {
 	if got := string(provs[0].Models[0].ThinkingOptions); got != string(thinkingRaw) {
 		t.Fatalf("ThinkingOptions 未完整保留：got=%s want=%s", got, string(thinkingRaw))
 	}
+	if provs[1].Models[0].ContextWindow != 0 {
+		t.Fatalf("未声明 ContextWindow 的外部引擎模型不应回填默认 128K，got=%d", provs[1].Models[0].ContextWindow)
+	}
 }
 
 func TestPluginEngineRouteSaveProtection(t *testing.T) {

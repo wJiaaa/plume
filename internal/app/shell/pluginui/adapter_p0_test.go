@@ -344,3 +344,101 @@ func TestPopoutPanelWebViewFactoryAndToolCardPayloadFallback(t *testing.T) {
 		t.Fatalf("expected ResolveDocumentFile to succeed for mounted document_viewer, got %q ok=%v", got, ok)
 	}
 }
+
+func TestNativeSettingsSlotHasSettingsAndDeduplicatedMount(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	surfaces := pluginsurface.NewState(nil)
+	slots := []ExternalSlotEntry{
+		{
+			PluginID: "com.demo.native", DisplayName: "NativePlugin", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotNativeSettings, ID: "settings", Title: "Native Settings"},
+		},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		Surfaces:  surfaces,
+		CatalogFn: func() []ExternalSlotEntry { return slots },
+	})
+	if !adapter.HasPluginSettings("com.demo.native") {
+		t.Fatal("expected HasPluginSettings=true for declared native_settings slot before first publish")
+	}
+
+	// 同代际重复触发 EnsureNativeSlotMounted 仅发送一次 MountUI。
+	adapter.ensureNativeSettingsMounted(slots)
+	adapter.ensureNativeSettingsMounted(slots)
+	select {
+	case req := <-rt.mountCh:
+		if req.Kind != pluginapi.UISlotNativeSettings || req.SlotID != "settings" || req.SurfaceID != "ext:com.demo.native:settings" {
+			t.Fatalf("unexpected native_settings MountUI request: %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for native_settings MountUI")
+	}
+	select {
+	case extra := <-rt.mountCh:
+		t.Fatalf("expected deduplicated MountUI, got extra %+v", extra)
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// 停用卸载后应清空去重状态，允许重新挂载。
+	mgr.UnmountPlugin("com.demo.native")
+	adapter.ensureNativeSettingsMounted(slots)
+	select {
+	case req := <-rt.mountCh:
+		if req.Kind != pluginapi.UISlotNativeSettings || req.SlotID != "settings" {
+			t.Fatalf("unexpected re-mount request after UnmountPlugin: %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for native_settings re-mount after UnmountPlugin")
+	}
+
+	// 实例异常退出/空闲回收触发 ClearNativeMounts 后，同代际也应清理去重标记并允许自动重挂，避免永久卡在加载中。
+	mgr.ClearNativeMounts("com.demo.native")
+	adapter.ensureNativeSettingsMounted(slots)
+	select {
+	case req := <-rt.mountCh:
+		if req.Kind != pluginapi.UISlotNativeSettings || req.SlotID != "settings" {
+			t.Fatalf("unexpected re-mount request after ClearNativeMounts: %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for native_settings re-mount after ClearNativeMounts")
+	}
+}
+
+func TestExternalUIAdapterDecorateSidebarRowBySessionMark(t *testing.T) {
+	mgr, _, _ := newTestHarness(t)
+	surfState := pluginsurface.NewState(nil)
+	surfState.SetSurfaces([]pluginsurface.Surface{
+		{
+			Owner:     "com.demo.cards",
+			OwnerName: "Demo Cards",
+			Document: uischema.Document{
+				SchemaVersion: uischema.SchemaVersion,
+				Slot:          uischema.SlotSessionMark,
+				ID:            "row:sess-done",
+				Badge:         "02:27",
+				Icon:          "check",
+				Nodes:         []uischema.Node{{Kind: uischema.NodeBadge, Label: "done", Tone: uischema.ToneSuccess}},
+			},
+		},
+	})
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:  mgr,
+		Surfaces: surfState,
+	})
+	pal := theme.Compute(true, ui.Hex("#339cff"), 0.5)
+	m := locales.Messages{}
+
+	// 1. 匹配目标会话 ID 时返回绿色描边卡片与 02:27 胶囊，且不重复出现在 SessionBadges。
+	dec := adapter.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{SessionID: "sess-done"}, pal, m)
+	if !dec.Active || !dec.HasBackground || dec.BorderWidth != 1 || dec.Pill == nil || dec.Pill.Text != "02:27" {
+		t.Fatalf("expected external row decoration for sess-done, got %+v", dec)
+	}
+	if badges := adapter.SessionBadges(stateplugins.SidebarSessionReq{SessionID: "sess-done"}, pal, m); len(badges) != 0 {
+		t.Fatalf("row:-prefixed session_mark must not duplicate in SessionBadges, got %+v", badges)
+	}
+	// 2. 不匹配其他会话 ID。
+	if other := adapter.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{SessionID: "sess-other"}, pal, m); other.Active {
+		t.Fatalf("unrelated session must not be decorated, got %+v", other)
+	}
+}

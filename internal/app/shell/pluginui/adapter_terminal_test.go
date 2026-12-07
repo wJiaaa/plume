@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -338,6 +339,122 @@ func TestExternalUIAdapterPageSidebarContributor(t *testing.T) {
 	testerLive.Frame()
 	if gotOwner != "com.acme.ops" || gotGen != "g1" || gotDocID != "ops-sidebar" || gotRev != 4 || gotAction != "connect-prod" {
 		t.Fatalf("unexpected page_sidebar action dispatch: owner=%q gen=%q doc=%q rev=%d act=%q",
+			gotOwner, gotGen, gotDocID, gotRev, gotAction)
+	}
+}
+
+func TestRailMetersDeduplicatedAutoMountAndRemount(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	surfaces := pluginsurface.NewState(nil)
+	slots := []ExternalSlotEntry{
+		{
+			PluginID: "com.plumeai.acp", DisplayName: "Antigravity (ACP)", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotRailMeter, ID: "acp-quota", Title: "Antigravity 配额"},
+		},
+		{
+			PluginID: "com.plumeai.codex", DisplayName: "Codex CLI", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotRailMeter, ID: "codex-quota", Title: "Codex 配额"},
+		},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		Surfaces:  surfaces,
+		CatalogFn: func() []ExternalSlotEntry { return slots },
+	})
+
+	// 首次与同代际重复读取 RailMeters，每个插件应且仅应触发一次 rail_meter ui.mount。
+	_ = adapter.RailMeters()
+	_ = adapter.RailMeters()
+	got := map[string]pluginapi.UIMountRequest{}
+	for len(got) < 2 {
+		select {
+		case req := <-rt.mountCh:
+			got[req.SurfaceID] = req
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for 2 rail_meter MountUI requests, got=%+v", got)
+		}
+	}
+	for _, want := range []struct {
+		surfID string
+		slotID string
+	}{
+		{surfID: "ext:com.plumeai.acp:acp-quota", slotID: "acp-quota"},
+		{surfID: "ext:com.plumeai.codex:codex-quota", slotID: "codex-quota"},
+	} {
+		req, ok := got[want.surfID]
+		if !ok || req.Kind != pluginapi.UISlotRailMeter || req.SlotID != want.slotID {
+			t.Fatalf("unexpected rail_meter MountUI for %s: %+v", want.surfID, req)
+		}
+	}
+	select {
+	case extra := <-rt.mountCh:
+		t.Fatalf("expected deduplicated rail_meter MountUI, got extra %+v", extra)
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// 插件重启清理挂载态后，下次读取 RailMeters 应自动重挂。
+	mgr.ClearNativeMounts("com.plumeai.acp")
+	_ = adapter.RailMeters()
+	select {
+	case req := <-rt.mountCh:
+		if req.Kind != pluginapi.UISlotRailMeter || req.SlotID != "acp-quota" || req.SurfaceID != "ext:com.plumeai.acp:acp-quota" {
+			t.Fatalf("unexpected remount request after ClearNativeMounts: %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for rail_meter remount after ClearNativeMounts")
+	}
+}
+
+func TestExternalUIAdapterRailMeterPopoverRendersArbitraryPluginNodes(t *testing.T) {
+	var gotOwner, gotGen, gotDocID, gotAction string
+	var gotRev uint64
+	surfaces := pluginsurface.NewState(func(owner, gen string, ev uischema.ActionEvent) error {
+		gotOwner, gotGen, gotDocID, gotRev, gotAction = owner, gen, ev.DocumentID, ev.Revision, ev.ActionID
+		return nil
+	})
+	surfaces.SetSurfaces([]pluginsurface.Surface{{
+		Owner: "com.acme.proxy", OwnerName: "Local Proxy", Generation: "g-proxy", Revision: 7,
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotRailMeter,
+			ID:            "proxy-status",
+			Title:         "Local Proxy",
+			Subtitle:      "SOCKS5",
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeProgress, Label: "连接池", Value: 65.0, Max: 100, Tooltip: "65/100 活跃连接"},
+				{Kind: uischema.NodeKV, Key: "监听地址", Value: "127.0.0.1:7890", Mono: true},
+				{Kind: uischema.NodeButton, ID: "restart-svc", Label: "重启代理", Style: uischema.StyleGhost},
+			},
+		},
+	}})
+
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Surfaces: surfaces})
+	items := adapter.RailMeters()
+	if len(items) != 1 || items[0].RenderPopover == nil {
+		t.Fatalf("expected 1 rail_meter item with RenderPopover populated, got %+v", items)
+	}
+
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(280).Children(func() {
+			items[0].RenderPopover(c, pal)
+		})
+	}, 300, 320)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	for _, want := range []string{"连接池", "65/100 活跃连接", "127.0.0.1:7890", "重启代理"} {
+		if !tester.HasText(want) {
+			t.Fatalf("插件浮层主体缺少期望文案 %q，got=%v", want, tester.Texts())
+		}
+	}
+	if err := tester.Click("重启代理"); err != nil {
+		t.Fatalf("点击插件渲染的自定义按钮失败: %v", err)
+	}
+	tester.Frame()
+	if gotOwner != "com.acme.proxy" || gotGen != "g-proxy" || gotDocID != "proxy-status" || gotRev != 7 || gotAction != "restart-svc" {
+		t.Fatalf("unexpected custom popover action dispatch: owner=%q gen=%q doc=%q rev=%d act=%q",
 			gotOwner, gotGen, gotDocID, gotRev, gotAction)
 	}
 }

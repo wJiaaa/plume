@@ -52,17 +52,22 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 	if lastUsage == nil && estTotal == 0 {
 		return state.ContextUsageInfo{}, false
 	}
-	used := estTotal
-	measured := false
+	used, measured := estTotal, false
 	var inTok, outTok, crTok, cwTok int
 	if lastUsage != nil && !compactedAfterUsage {
 		extra := 0
 		for i := lastUsageIdx + 1; i < len(view.Messages); i++ {
+			if model.Route == llm.ProviderRoutePluginEngine && view.ContextEstimate != nil && view.ContextEstimate.At > 0 && view.Messages[i].CreatedAt.UnixMilli() <= view.ContextEstimate.At {
+				continue
+			}
 			extra += chatrun.EstimateTokens(view.Messages[i].Text)
 		}
+		// 外部引擎单回合可能含多次工具调用，Usage.Total 为整轮累计消耗，实时上下文水位以 ContextEstimate 为准。
 		used = lastUsage.Total + extra
-		segments = mergePostUsageDelta(segments, extra)
-		measured = true
+		if model.Route == llm.ProviderRoutePluginEngine && estTotal > 0 {
+			used = estTotal + extra
+		}
+		segments, measured = mergePostUsageDelta(segments, extra), true
 		inTok, outTok, crTok, cwTok = lastUsage.Input, lastUsage.Output, lastUsage.CacheRead, lastUsage.CacheWrite
 	}
 	sort.SliceStable(segments, func(i, j int) bool { return segments[i].Tokens > segments[j].Tokens })

@@ -90,6 +90,7 @@ type LaunchPolicy struct {
 	TempDir        string
 	PluginDataDir  string
 	NodeBinaryPath string
+	Locale         string
 	MaxMemoryBytes int64
 	MaxOpenFiles   int
 	AllowNetwork   bool

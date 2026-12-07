@@ -58,6 +58,7 @@ type Runtime struct {
 	setSurfaces         func([]pluginsurface.Surface)
 	onError             func(error)
 	onPluginDisabled    func(pluginID string)
+	onInstanceClosed    func(pluginID, instanceGen string)
 	onCatalogChanged    func()
 	htmlEventCb         func(pluginID, surfaceID, topic string, payload any)
 	uiBridge            uiBridgeCallbacks
@@ -302,6 +303,16 @@ func (rt *Runtime) SetErrorCallback(fn func(error)) {
 	}
 	rt.mu.Lock()
 	rt.onError = fn
+	rt.mu.Unlock()
+}
+
+// SetOnInstanceClosedCallback 注册插件子进程实例退出（异常崩溃、超时强杀或空闲回收）时的回调通知。
+func (rt *Runtime) SetOnInstanceClosedCallback(fn func(pluginID, instanceGen string)) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.onInstanceClosed = fn
 	rt.mu.Unlock()
 }
 

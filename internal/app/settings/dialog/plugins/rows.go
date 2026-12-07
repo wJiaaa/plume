@@ -1,4 +1,4 @@
-// rows.go 渲染内置与外部插件交互行（启停开关、内联设置区、运行时/来源/权限摘要徽标与外部错误诊断）。
+// rows.go 渲染内置与外部插件列表行（启停开关、进入详情配置按钮、运行时/来源/权限摘要徽标与外部错误诊断）。
 package plugins
 
 import (
@@ -19,7 +19,6 @@ import (
 const maxCapabilityBadges = 4
 
 func buildBuiltinPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
-	expanded := item.HasSettings && st.IsExpanded(item.ID)
 	entry := ui.Column(c.Key("plugin-item-" + item.ID)).FillWidth()
 	if topDivider {
 		entry.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
@@ -49,7 +48,7 @@ func buildBuiltinPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, s
 
 			ui.Row(c.Key("plugin-acts-" + item.ID)).AlignItems(ui.Center).Gap(theme.Space8).Shrink(0).Children(func() {
 				if item.HasSettings && host.BuildSettingsBody != nil {
-					buildPluginConfigButton(c, p, m, st, item, expanded)
+					buildPluginConfigButton(c, p, m, st, host, item)
 				}
 				if item.CanDisable {
 					buildPluginToggleSwitch(c, p, m, st, host, item)
@@ -61,15 +60,10 @@ func buildBuiltinPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, s
 				}
 			})
 		})
-
-		if expanded && host.BuildSettingsBody != nil {
-			buildPluginSettingsBody(c, p, m, host, item)
-		}
 	})
 }
 
 func buildExternalPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
-	expanded := item.HasSettings && st.IsExpanded(item.ID)
 	entry := ui.Column(c.Key("plugin-ext-item-" + item.ID)).FillWidth()
 	if topDivider {
 		entry.BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft)
@@ -91,7 +85,7 @@ func buildExternalPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, 
 					if desc := strings.TrimSpace(item.Desc); desc != "" {
 						ui.Text(c, desc).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
 					}
-					buildCapabilityBadges(c, p, item.ID, item.Capabilities)
+					buildCapabilityBadges(c, p, item.ID, item.Capabilities, maxCapabilityBadges)
 					buildExternalDiagnosticLine(c, p, m, item)
 				})
 			})
@@ -100,7 +94,7 @@ func buildExternalPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, 
 			if hasSettings || item.CanDisable {
 				ui.Row(c.Key("plugin-ext-acts-" + item.ID)).AlignItems(ui.Center).Gap(theme.Space8).Shrink(0).Children(func() {
 					if hasSettings {
-						buildPluginConfigButton(c, p, m, st, item, expanded)
+						buildPluginConfigButton(c, p, m, st, host, item)
 					}
 					if item.CanDisable {
 						buildPluginToggleSwitch(c, p, m, st, host, item)
@@ -108,31 +102,22 @@ func buildExternalPluginRow(c *ui.Context, p theme.Palette, m locales.Messages, 
 				})
 			}
 		})
-
-		if expanded && host.BuildSettingsBody != nil {
-			buildPluginSettingsBody(c, p, m, host, item)
-		}
 	})
 }
 
-func buildPluginConfigButton(c *ui.Context, p theme.Palette, m locales.Messages, st *State, item stateplugins.PluginOverview, expanded bool) {
-	cfgLabel := m.SettingsPluginsConfigure()
-	cfgIcon := icons.ChevronDown
-	cfgTone := action.ToneOutline
-	if expanded {
-		cfgLabel = m.SettingsPluginsHideConfig()
-		cfgIcon = icons.ChevronUp
-		cfgTone = action.ToneSecondary
-	}
+func buildPluginConfigButton(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
 	id := item.ID
 	action.Button(c, p, action.ButtonSpec{
-		Key:   "plugin-cfg-" + id,
-		Label: cfgLabel,
-		Icon:  cfgIcon,
-		Tone:  cfgTone,
-		Size:  action.SizeSM,
+		Key:          "plugin-cfg-" + id,
+		Label:        m.SettingsPluginsConfigure(),
+		TrailingIcon: icons.Chevron,
+		Tone:         action.ToneOutline,
+		Size:         action.SizeSM,
 		OnClick: func() {
-			st.ToggleExpanded(id)
+			st.OpenDetail(id)
+			if host.OnOpenDetail != nil {
+				host.OnOpenDetail(id)
+			}
 		},
 	})
 }
@@ -147,19 +132,6 @@ func buildPluginToggleSwitch(c *ui.Context, p theme.Palette, m locales.Messages,
 		if err := host.SetEnabled(id, on); err != nil {
 			st.Error = m.SettingsPluginsToggleFailed(err.Error())
 		}
-	})
-}
-
-func buildPluginSettingsBody(c *ui.Context, p theme.Palette, m locales.Messages, host Host, item stateplugins.PluginOverview) {
-	bodyBg := p.Elevated.Alpha(theme.Lerp(0.50, 0.36, p.DarkMix))
-	ui.Column(c.Key("plugin-settings-"+item.ID)).FillWidth().
-		Padding(theme.Space12, theme.Space16).Gap(theme.Space10).
-		Background(bodyBg).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			ui.Icon(c, icons.Sliders).Size(13, 13).TextColor(p.InkMuted)
-			ui.Text(c, m.SettingsPluginsConfigTitle()).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(p.InkMuted)
-		})
-		host.BuildSettingsBody(item.ID, c, p, m)
 	})
 }
 
@@ -202,7 +174,7 @@ func buildPluginTitleLine(c *ui.Context, p theme.Palette, m locales.Messages, it
 	})
 }
 
-func buildCapabilityBadges(c *ui.Context, p theme.Palette, pluginID string, caps []string) {
+func buildCapabilityBadges(c *ui.Context, p theme.Palette, pluginID string, caps []string, maxCount int) {
 	valid := make([]string, 0, len(caps))
 	for _, raw := range caps {
 		if capName := strings.TrimSpace(raw); capName != "" {
@@ -214,9 +186,9 @@ func buildCapabilityBadges(c *ui.Context, p theme.Palette, pluginID string, caps
 	}
 	shown := valid
 	extra := 0
-	if len(valid) > maxCapabilityBadges {
-		shown = valid[:maxCapabilityBadges]
-		extra = len(valid) - maxCapabilityBadges
+	if maxCount > 0 && len(valid) > maxCount {
+		shown = valid[:maxCount]
+		extra = len(valid) - maxCount
 	}
 	ui.Row(c.Key("plugin-caps-" + pluginID)).FillWidth().AlignItems(ui.Center).Gap(theme.Space4).Wrap().Children(func() {
 		for idx, capName := range shown {

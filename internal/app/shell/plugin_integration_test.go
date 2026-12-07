@@ -17,6 +17,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
+	setdialog "plume/internal/app/settings/dialog"
 	setstorage "plume/internal/app/settings/storage"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/pluginui"
@@ -226,7 +227,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		t.Fatalf("InitWithPlugins failed: %v", err)
 	}
 
-	// 1. 打开设置并切到「插件」页，验证导航项、内置插件与展开设置面板、热切换开关。
+	// 1. 打开设置并切到「插件」页，验证导航项、列表、二级详情页、面包屑与 Esc 返回、热切换开关及深链直达。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecPlugins
 	h.settle()
@@ -240,8 +241,11 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		t.Fatalf("点击插件配置按钮失败: %v", err)
 	}
 	h.settle()
-	if !h.tester.HasText("壳层插件专属配置内容") {
-		t.Fatalf("展开插件配置后应呈现专属表单，实际文本：%q", h.tester.Texts())
+	if !h.tester.HasText("壳层插件专属配置内容") || !h.tester.HasText(m.CommonBack()) {
+		t.Fatalf("进入插件二级详情页后应呈现专属表单与返回按钮，实际文本：%q", h.tester.Texts())
+	}
+	if h.tester.HasText(m.SettingsPluginsEmptyExternal()) {
+		t.Fatalf("进入插件二级详情页后不应同时展示列表分组，实际文本：%q", h.tester.Texts())
 	}
 	if err := h.tester.Click(m.SettingsPluginsToggleLabel("壳层演示插件")); err != nil {
 		t.Fatalf("点击插件开关失败: %v", err)
@@ -257,8 +261,32 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	if !h.app.RT.Plugins.IsEnabled("plume.shell-demo") {
 		t.Fatal("重新启用插件后应恢复启用态")
 	}
+	// Esc 在详情页先退回列表页，不关闭整个设置弹窗。
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if !h.app.Settings.SettingsOpen || !h.tester.HasText(m.SettingsPluginsEmptyExternal()) || h.tester.HasText("壳层插件专属配置内容") {
+		t.Fatalf("详情页按 Esc 应先返回插件列表: open=%v texts=%q", h.app.Settings.SettingsOpen, h.tester.Texts())
+	}
+	// 深链 OpenPluginSettings 应直接进入目标插件二级详情页，且点击「返回」或二次 Esc 可退出。
 	h.app.Settings.SettingsOpen = false
 	h.settle()
+	setdialog.OpenPluginSettings(&h.app.App, "plume.shell-demo")
+	h.settle()
+	if !h.app.Settings.SettingsOpen || !h.tester.HasText("壳层插件专属配置内容") {
+		t.Fatalf("OpenPluginSettings 深链应直达插件二级详情页: open=%v texts=%q", h.app.Settings.SettingsOpen, h.tester.Texts())
+	}
+	if err := h.tester.Click(m.CommonBack()); err != nil {
+		t.Fatalf("深链详情页点击返回失败: %v", err)
+	}
+	h.settle()
+	if !h.tester.HasText(m.SettingsPluginsEmptyExternal()) {
+		t.Fatalf("点击返回后应回到插件列表，实际文本：%q", h.tester.Texts())
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if h.app.Settings.SettingsOpen {
+		t.Fatal("插件列表页按 Esc 应关闭设置弹窗")
+	}
 
 	// 2. 验证主壳会话打开/关闭/归档事件通过 a.RT.Plugins 广播到订阅者。
 	s1, err := h.store.Create(context.Background())

@@ -259,13 +259,13 @@ func ValidateProvider(p ProviderConfig) (ProviderConfig, error) {
 		if m.Name == "" {
 			m.Name = m.ModelID
 		}
-		if m.ContextWindow <= 0 {
+		if m.ContextWindow <= 0 && p.Route != ProviderRoutePluginEngine {
 			m.ContextWindow = DefaultContextWindow
 		}
 		if m.MaxOutputTokens <= 0 {
 			m.MaxOutputTokens = DefaultMaxOutputTokens
 		}
-		if m.MaxOutputTokens > m.ContextWindow {
+		if m.ContextWindow > 0 && m.MaxOutputTokens > m.ContextWindow {
 			m.MaxOutputTokens = m.ContextWindow
 		}
 		m.Pricing = SanitizePricing(m.Pricing)

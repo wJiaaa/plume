@@ -94,7 +94,7 @@ func (l *linuxBwrapLauncher) Launch(ctx context.Context, img pluginhost.Verified
 	args := buildLinuxBwrapArgs(stagedReal, tempReal, nodeReal, dataReal, rt, policy)
 	cmd := buildLinuxSandboxedCmd(l.bwrapPath, args, policy)
 	cmd.Dir = tempReal
-	cmd.Env = appendLinuxResourceEnv(buildMinimalEnv(img, tempReal, l.extraEnv), policy)
+	cmd.Env = appendPolicyLocaleEnv(appendLinuxResourceEnv(buildMinimalEnv(img, tempReal, l.extraEnv), policy), policy)
 	cmd.ExtraFiles = []*os.File{seccompR}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 

@@ -4,7 +4,7 @@
 机械强制以下 6 项不变量（无任何豁免基线）：
 1. 根目录仅允许 main.go（≤ 30 行）与 automation_e2e.go（≤ 15 行）；
 2. resources/ 仅允许应用图标源 icon.png；
-3. 根目录外全部 Go 代码只能落在 internal/ 与 pkg/；
+3. 根目录外全部 Go 代码只能落在 internal/、pkg/ 或独立外部插件模块 plugins/<plugin-id>/（含 go.mod 与 manifest.json）；
 4. internal/ 顶层仅允许 5 大域目录 {infra, core, plugin, ui, app}，且 internal/ 与 internal/app/ 根目录禁止平铺 .go 文件；
 5. internal/ 与 pkg/ 下任意非叶子代码目录直接子目录扇出宽度严格 ≤ 7；
 6. 全仓任意 Go 包手写生产 .go 文件数严格 ≤ 12（自动排除 // Code generated ... DO NOT EDIT.）。
@@ -20,12 +20,24 @@ MAX_ROOT_MAIN_LINES = 30
 MAX_ROOT_E2E_LINES = 15
 ALLOWED_RESOURCES_ENTRIES = {"icon.png"}
 ALLOWED_TOP_GO_DIRS = {"internal", "pkg"}
+EXTERNAL_PLUGINS_DIR = "plugins"
 ALLOWED_INTERNAL_DOMAINS = {"infra", "core", "plugin", "ui", "app"}
 FORBIDDEN_FLAT_GO_DIRS = {"internal", "internal/app"}
 MAX_DIR_FANOUT = 7
 MAX_PKG_PROD_FILES = 12
 SKIP_DIRS = {".git", ".mygo", "build", "node_modules", "vendor", ".agents", "testdata"}
 RE_GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
+
+
+def is_external_go_plugin_dir(root: str, rel_dir: str) -> bool:
+    """判定 rel_dir 是否位于 plugins/<plugin-id>/ 独立 Go 插件模块内（同时包含 go.mod 与 manifest.json）。"""
+    parts = rel_dir.split("/")
+    if len(parts) < 2 or parts[0] != EXTERNAL_PLUGINS_DIR:
+        return False
+    plugin_root = os.path.join(root, parts[0], parts[1])
+    return os.path.isfile(os.path.join(plugin_root, "go.mod")) and os.path.isfile(
+        os.path.join(plugin_root, "manifest.json")
+    )
 
 
 def is_generated_go_file(path: str) -> bool:
@@ -127,7 +139,8 @@ def main() -> int:
             continue
         top = rel_dir.split("/", 1)[0]
 
-        if top in ALLOWED_TOP_GO_DIRS:
+        in_ext_plugin = is_external_go_plugin_dir(root, rel_dir)
+        if top in ALLOWED_TOP_GO_DIRS or in_ext_plugin:
             if len(dirnames) > max_fanout_seen:
                 max_fanout_seen = len(dirnames)
             if len(dirnames) > MAX_DIR_FANOUT:
@@ -136,7 +149,7 @@ def main() -> int:
         go_names = [n for n in sorted(filenames) if n.endswith(".go")]
         if not go_names:
             continue
-        if top not in ALLOWED_TOP_GO_DIRS:
+        if top not in ALLOWED_TOP_GO_DIRS and not in_ext_plugin:
             bad_top_go_dirs.add(rel_dir)
             continue
         if rel_dir in FORBIDDEN_FLAT_GO_DIRS:

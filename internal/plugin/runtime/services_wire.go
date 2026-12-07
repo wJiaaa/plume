@@ -60,6 +60,9 @@ func (rt *Runtime) wireHostCallbacks() {
 		return rt.svcRouter.Route(ctx, caller, inject, req)
 	})
 	rt.host.SetProviderChangedCallback(func(pluginID string, body pluginapi.ProviderChangedBody) {
+		if rt.baseCtx != nil && rt.baseCtx.Err() != nil {
+			return
+		}
 		rt.mu.RLock()
 		ph := rt.providerHub
 		rt.mu.RUnlock()
@@ -69,7 +72,9 @@ func (rt *Runtime) wireHostCallbacks() {
 		if rt.engineHub != nil {
 			rt.engineHub.OnProviderChanged(pluginID)
 		}
-		rt.notifyProvidersChanged(pluginID)
+		if rt.baseCtx == nil || rt.baseCtx.Err() == nil {
+			rt.notifyProvidersChanged(pluginID)
+		}
 	})
 	rt.host.SetStateSyncCallback(rt.handlePluginStateSync)
 	rt.host.SetDiagnosticCallback(func(op, pluginID string, err error) {
@@ -305,4 +310,16 @@ func (rt *Runtime) closeSubsystems() {
 	}
 	rt.closeEngineAndProcSubsystems()
 	rt.clearServiceLifecycleQueue()
+}
+
+func (rt *Runtime) notifyInstanceClosed(pluginID, instanceGen string) {
+	if rt == nil {
+		return
+	}
+	rt.mu.RLock()
+	fn := rt.onInstanceClosed
+	rt.mu.RUnlock()
+	if fn != nil {
+		fn(pluginID, instanceGen)
+	}
 }

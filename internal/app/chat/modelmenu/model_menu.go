@@ -168,6 +168,16 @@ func (a *view) composerModelTriggerLabelFor(cp *state.ChatPane) (state.ComposerM
 	return model, label
 }
 
+func modelTriggerTooltip(m locales.Messages, model state.ComposerModel) string {
+	if strings.TrimSpace(model.Window) != "" {
+		return m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
+	}
+	if strings.TrimSpace(model.Provider) != "" {
+		return model.Provider + " · " + model.Name
+	}
+	return model.Name
+}
+
 // sessionMotionScopeFor 返回触发器槽位的会话隔离键：切换会话或切换空白页项目时换新槽位跳过翻落与宽度弹簧，
 // 同会话内手动切换模型时保持不变以保留原有切换动效。
 func (a *view) sessionMotionScopeFor(cp *state.ChatPane) string {
@@ -182,7 +192,7 @@ func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool
 	m := locales.In(c.Locale())
 	model, label := a.composerModelTriggerLabelFor(cp)
 	brand := modelBrandOf(model)
-	tip := m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
+	tip := modelTriggerTooltip(m, model)
 	keyCtx := func(name string) *ui.Context {
 		if cp != nil {
 			return cp.Key(c, name)
@@ -272,7 +282,7 @@ func (a *view) buildReadOnlyModelBadgeFor(c *ui.Context, p theme.Palette, cp *st
 	}
 	brand := modelBrandOf(model)
 	if strings.TrimSpace(tip) == "" {
-		tip = m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
+		tip = modelTriggerTooltip(m, model)
 	}
 	keyCtx := func(name string) *ui.Context {
 		if cp != nil {

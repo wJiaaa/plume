@@ -266,6 +266,7 @@ func (p *externalPlugin) runSingleflightStart(
 		TempDir:        childTmp,
 		PluginDataDir:  pluginDataDir,
 		NodeBinaryPath: nodeBinPath,
+		Locale:         h.CurrentLocale(),
 		MaxMemoryBytes: int64(memMB) * 1024 * 1024,
 		MaxOpenFiles:   128,
 		AllowNetwork:   false,

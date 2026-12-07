@@ -213,6 +213,7 @@ type Host struct {
 	nodeBinaryResolver func(context.Context) (string, error)
 
 	closed atomic.Bool
+	locale atomic.Value
 
 	mu               sync.RWMutex
 	snapshotSeq      uint64

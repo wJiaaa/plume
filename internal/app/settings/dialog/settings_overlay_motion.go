@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -85,4 +86,104 @@ func (a *view) hasSettingsChildOverlay() bool {
 		a.Overlays.Lightbox != nil ||
 		a.Settings.ColorPickerKey != "" ||
 		a.Settings.StorageDatePickerOpen
+}
+
+func (a *view) handleSettingsOverlayShortcuts(c *ui.Context, card ui.Element, leaving, hasChild, backdropPressed bool) {
+	if leaving || hasChild {
+		return
+	}
+	if backdropPressed && !a.Settings.SettingsOverlay.SuppressBackdropPress {
+		a.Settings.SettingsOpen = false
+		c.Invalidate()
+		return
+	}
+	if card.OverlayShortcut(0, ui.KeyEscape) {
+		if a.Settings.SettingsSection == state.SecPlugins && a.pluginsState().InDetail() {
+			a.closePluginDetail()
+		} else {
+			a.Settings.SettingsOpen = false
+		}
+		c.Invalidate()
+		return
+	}
+	if a.host.HasBlockingNavModal(true, true) {
+		return
+	}
+	if card.OverlayShortcut(ui.Cmd, ui.KeyK) {
+		a.Settings.SettingsOpen = false
+		a.host.ToggleCmdK(c)
+		c.Invalidate()
+	} else if card.OverlayShortcut(ui.Cmd, ui.KeyN) {
+		a.Settings.SettingsOpen = false
+		a.Overlays.CmdKOpen = false
+		a.CloseTransientPopovers()
+		a.host.OpenSession("")
+		c.Invalidate()
+	}
+}
+
+func (a *view) resetPluginSettingsOverlays() {
+	if a.RT == nil || a.RT.Plugins == nil {
+		return
+	}
+	for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
+		soc.ResetSettingsOverlays()
+	}
+}
+
+func (a *view) closePluginDetail() {
+	a.pluginsState().CloseDetail()
+	a.Settings.SettingsScroll = ui.ScrollState{}
+	a.resetPluginSettingsOverlays()
+}
+
+func (a *view) activePluginDetailName(m locales.Messages) string {
+	if a.Settings.SettingsSection != state.SecPlugins || a.RT == nil || a.RT.Plugins == nil {
+		return ""
+	}
+	selectedID := a.pluginsState().SelectedID()
+	if selectedID == "" {
+		return ""
+	}
+	for _, item := range a.RT.Plugins.Catalog(m) {
+		if item.ID == selectedID {
+			if !item.HasSettings {
+				return ""
+			}
+			return item.Name
+		}
+	}
+	return ""
+}
+
+func (a *view) buildSettingsBreadcrumb(c *ui.Context, p theme.Palette, m locales.Messages, leaving bool) {
+	ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.InkMuted).Shrink(0)
+	ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint).Shrink(0)
+	secName := settingsSectionName(m, a.Settings.SettingsSection)
+	detailName := a.activePluginDetailName(m)
+	if detailName == "" {
+		ui.Text(c, secName).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+		return
+	}
+	crumb := ui.ButtonBase(c.Key("settings-breadcrumb-plugins")).Height(24).Padding(0, theme.Space6).
+		Radius(p.RSM).Center().Cursor(ui.CursorPointer).Shrink(0).Label(secName)
+	bg, fg := ui.Transparent, p.InkMuted
+	if crumb.Pressed() {
+		bg, fg = p.Elevated, p.Ink
+	} else if crumb.Hovered() {
+		bg, fg = p.CardHover, p.Ink
+	}
+	p.Hover(crumb.Background(bg))
+	crumb.Children(func() {
+		ui.Text(c, secName).FontSize(14).FontWeight(500).TextColor(fg).SingleLine()
+	})
+	crumb.OnClick(func() {
+		if leaving {
+			return
+		}
+		a.closePluginDetail()
+		c.Invalidate()
+	})
+	ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint).Shrink(0)
+	ui.Text(c, detailName).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
 }

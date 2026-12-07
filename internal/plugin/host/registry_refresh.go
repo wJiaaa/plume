@@ -3,6 +3,7 @@ package pluginhost
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"sync"
 
@@ -348,5 +349,46 @@ func (h *Host) stopInstancesAsync(toCancels []context.CancelFunc, toStop []*runn
 			}(inst)
 		}
 		stopWG.Wait()
+	}
+}
+
+// CurrentLocale 返回宿主当前解析后的界面语言（zh-Hans 或 en），供新启动插件注入 PLUME_LOCALE。
+func (h *Host) CurrentLocale() string {
+	if h != nil {
+		if v, ok := h.locale.Load().(string); ok && v != "" {
+			return v
+		}
+	}
+	return pluginapi.LocaleZhHans
+}
+
+// SetLocale 更新宿主当前界面语言，并向全部已运行的外部插件单向广播 state.sync(scope="locale")，绝不冷启未运行插件。
+func (h *Host) SetLocale(ctx context.Context, locale string) {
+	if h == nil || h.closed.Load() {
+		return
+	}
+	norm := pluginapi.NormalizeLocale(locale)
+	h.locale.Store(norm)
+	raw, err := json.Marshal(struct {
+		Locale string `json:"locale"`
+	}{Locale: norm})
+	if err != nil {
+		return
+	}
+	body := pluginapi.StateSyncBody{Scope: pluginapi.StateScopeLocale, Data: raw}
+	h.mu.RLock()
+	insts := make([]*runningInstance, 0, len(h.externals))
+	for _, ep := range h.externals {
+		ep.mu.Lock()
+		if ep.state == StateReady && ep.activeInst != nil {
+			insts = append(insts, ep.activeInst)
+		}
+		ep.mu.Unlock()
+	}
+	h.mu.RUnlock()
+	for _, inst := range insts {
+		if inst.transport != nil {
+			_ = inst.transport.SendStateSync(ctx, body)
+		}
 	}
 }

@@ -27,26 +27,24 @@ func (a *ExternalUIAdapter) BuildSettingsBody(c *ui.Context, p theme.Palette, _ 
 	a.BuildPluginSettingsBody(c, p, "")
 }
 
-// HasPluginSettings 报告目标外部插件是否声明了 HTML 设置槽位或原生轻设置表单。
+// HasPluginSettings 报告目标外部插件是否声明了 HTML 设置槽位、原生设置槽位或已发布原生轻设置表单。
 func (a *ExternalUIAdapter) HasPluginSettings(pluginID string) bool {
-	return len(a.slotsByKind(pluginapi.UISlotSettings, pluginID)) > 0 || len(a.nativeSurfacesBySlot(uischema.SlotNativeSettings, pluginID)) > 0
+	return len(a.slotsByKind(pluginapi.UISlotSettings, pluginID)) > 0 ||
+		len(a.slotsByKind(pluginapi.UISlotNativeSettings, pluginID)) > 0 ||
+		len(a.nativeSurfacesBySlot(uischema.SlotNativeSettings, pluginID)) > 0
 }
 
 // BuildPluginSettingsBody 渲染指定外部插件（pluginID 为空则全部）的 HTML 设置页与原生轻设置表单。
 func (a *ExternalUIAdapter) BuildPluginSettingsBody(c *ui.Context, p theme.Palette, pluginID string) {
 	htmlSlots := a.slotsByKind(pluginapi.UISlotSettings, pluginID)
+	nativeSlots := a.slotsByKind(pluginapi.UISlotNativeSettings, pluginID)
 	nativeDocs := a.nativeSurfacesBySlot(uischema.SlotNativeSettings, pluginID)
-	if c == nil || (len(htmlSlots) == 0 && len(nativeDocs) == 0) {
+	if c == nil || (len(htmlSlots) == 0 && len(nativeSlots) == 0 && len(nativeDocs) == 0) {
 		return
 	}
+	a.ensureNativeSettingsMounted(nativeSlots)
 	ui.Column(c.Key("ext-settings-" + pluginID)).FillWidth().Gap(theme.Space12).Children(func() {
-		if len(nativeDocs) > 0 && a.cfg.Surfaces != nil {
-			if pluginID != "" {
-				a.cfg.Surfaces.BuildNativeSettings(c, p, pluginID)
-			} else {
-				a.cfg.Surfaces.BuildSlot(c, p, uischema.SlotNativeSettings)
-			}
-		}
+		a.renderNativeSettingsSection(c, p, pluginID, nativeSlots, nativeDocs)
 		for _, e := range htmlSlots {
 			sid := externalSlotKey(e.PluginID, e.Slot.ID)
 			a.BuildHTMLSurface(c, p, descriptorFromEntry(e, sid, uischema.SlotSettings, ""), 0, a.cfg.Manager.SurfaceHeight(sid, defaultSettingsHeight))
@@ -72,9 +70,12 @@ func (a *ExternalUIAdapter) EnvironmentSections(_ stateplugins.EnvironmentSectio
 	return out
 }
 
-// SessionBadges 返回外部插件通过 session_mark 轻槽位发布的会话角标。
+// SessionBadges 返回外部插件通过 session_mark 轻槽位发布的会话角标（row:<sessionID> 交由 DecorateSidebarRow 渲染）。
 func (a *ExternalUIAdapter) SessionBadges(_ stateplugins.SidebarSessionReq, p theme.Palette, _ locales.Messages) (out []stateplugins.SidebarBadge) {
 	for _, s := range a.nativeSurfacesBySlot(uischema.SlotSessionMark, "") {
+		if strings.HasPrefix(s.Document.ID, "row:") {
+			continue
+		}
 		if lbl := firstNonEmptyStr(s.Document.Badge, s.Document.Title); lbl != "" {
 			out = append(out, stateplugins.SidebarBadge{
 				Key: externalSlotKey(s.Owner, s.Document.ID), Label: lbl, Tooltip: s.Document.Tooltip,

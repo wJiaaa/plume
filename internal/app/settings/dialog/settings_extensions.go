@@ -272,22 +272,20 @@ func (a *view) pluginsState() *pluginsview.State {
 func (a *view) openPluginSettings(pluginID string) {
 	a.Settings.SettingsOpen = true
 	a.Settings.SettingsSection = state.SecPlugins
+	a.Settings.SettingsScroll = ui.ScrollState{}
 	a.AgentRuntime.SettingsPluginsActive = true
 	st := a.pluginsState()
 	st.ResetTransient()
+	a.resetPluginSettingsOverlays()
 	if id := strings.TrimSpace(pluginID); id != "" {
-		st.Expanded[id] = true
+		st.OpenDetail(id)
 	}
 }
 
 func (a *view) deactivatePluginsSettings() {
 	a.AgentRuntime.SettingsPluginsActive = false
 	a.pluginsState().ResetTransient()
-	if a.RT != nil && a.RT.Plugins != nil {
-		for _, soc := range a.RT.Plugins.AllSettingsOverlayContributors() {
-			soc.ResetSettingsOverlays()
-		}
-	}
+	a.resetPluginSettingsOverlays()
 }
 
 func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
@@ -323,6 +321,13 @@ func (a *view) pluginsHost(c *ui.Context) pluginsview.Host {
 			}
 			sc.BuildSettingsBody(ctx, p, m)
 			return true
+		},
+		OnOpenDetail: func(string) {
+			a.Settings.SettingsScroll = ui.ScrollState{}
+			a.resetPluginSettingsOverlays()
+		},
+		OnCloseDetail: func() {
+			a.closePluginDetail()
 		},
 	}
 }

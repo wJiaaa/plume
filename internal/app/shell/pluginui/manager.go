@@ -49,6 +49,7 @@ type managerState struct {
 	gestures               map[string]gestureRecord
 	gestureRates           map[string][]time.Time
 	slotMeta               map[string]SlotMeta
+	nativeMounts           map[string]string
 }
 
 func newManagerState() *managerState {
@@ -64,6 +65,7 @@ func newManagerState() *managerState {
 		gestures:     map[string]gestureRecord{},
 		gestureRates: map[string][]time.Time{},
 		slotMeta:     map[string]SlotMeta{},
+		nativeMounts: map[string]string{},
 	}
 }
 
@@ -75,6 +77,7 @@ func (s *managerState) clone() *managerState {
 	out.gestures = maps.Clone(s.gestures)
 	out.gestureRates = maps.Clone(s.gestureRates)
 	out.slotMeta = maps.Clone(s.slotMeta)
+	out.nativeMounts = maps.Clone(s.nativeMounts)
 	return &out
 }
 
@@ -101,6 +104,23 @@ func (m *Manager) BindProtocol() { RegisterProtocol(); SetBridgeReceiver(m) }
 
 // HasRuntime 报告管理器是否已注入外部插件运行时门面。
 func (m *Manager) HasRuntime() bool { return m != nil && m.cfg.Runtime != nil }
+
+// ClearNativeMounts 在插件实例意外退出或空闲回收后清理其原生槽位挂载去重标记，使可见槽位自动重新触发 MountUI。
+func (m *Manager) ClearNativeMounts(pluginID string) {
+	if m == nil || pluginID == "" {
+		return
+	}
+	changed := false
+	m.mutate(func(next *managerState) bool {
+		before := len(next.nativeMounts)
+		clearPluginNativeMountsLocked(next, pluginID)
+		changed = len(next.nativeMounts) != before
+		return changed
+	})
+	if changed {
+		m.invalidate()
+	}
+}
 
 func (m *Manager) now() time.Time {
 	if m != nil && m.nowFn != nil {

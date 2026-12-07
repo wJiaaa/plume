@@ -381,8 +381,8 @@ func engineModelToProviderModel(m pluginapi.EngineModel) (llm.ProviderModel, boo
 	if mid == "" {
 		return llm.ProviderModel{}, false
 	}
-	ctxWin := cmp.Or(max(m.ContextWindow, 0), llm.DefaultContextWindow)
-	maxOut := min(cmp.Or(max(m.MaxOutputTokens, 0), llm.DefaultMaxOutputTokens), ctxWin)
+	ctxWin, rawOut := max(m.ContextWindow, 0), cmp.Or(max(m.MaxOutputTokens, 0), llm.DefaultMaxOutputTokens)
+	maxOut := min(rawOut, cmp.Or(ctxWin, rawOut))
 	pm := llm.ProviderModel{
 		ModelID: mid, Name: cmp.Or(strings.TrimSpace(m.Name), mid), ContextWindow: ctxWin, MaxOutputTokens: maxOut,
 		SupportsThinking: m.SupportsThinking, SupportsImages: m.SupportsImages, SupportsTools: m.SupportsTools, Pricing: llm.ZeroPricing(),

@@ -307,6 +307,19 @@ func (rt *Runtime) sendStateSyncToPlugin(ctx context.Context, pluginID string, b
 	return nil
 }
 
+// SetLocale 更新外部插件宿主当前解析后的界面语言，并在后台向已运行的外部插件广播语言切换通知。
+func (rt *Runtime) SetLocale(locale string) {
+	if rt == nil || rt.host == nil {
+		return
+	}
+	parent := rt.workerBaseCtx()
+	go func() {
+		ctx, cancel := context.WithTimeout(parent, stateSyncSendTimeout)
+		defer cancel()
+		rt.host.SetLocale(ctx, locale)
+	}()
+}
+
 // handlePluginStateSync 接收插件主动推送的 state.sync 通知并单向同步至前端 HTML 视图事件回调，
 // 绝不回写 capimpl 存储，从而避免触发 OnStateChanged 形成死循环回环。
 func (rt *Runtime) handlePluginStateSync(pluginID string, body pluginapi.StateSyncBody) {

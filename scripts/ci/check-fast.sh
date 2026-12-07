@@ -61,6 +61,7 @@ changed_files+="$(git ls-files --others --exclude-standard)"$'\n'
 
 internal_pkgs=()
 pkg_subpkgs=()
+plugin_dirs=()
 need_smoke="${PLUME_FAST_SMOKE:-0}"
 pkg_touched=0
 shell_touched=0
@@ -112,8 +113,22 @@ while IFS= read -r f; do
 		pkg/go.mod|pkg/go.sum)
 			pkg_touched=1
 			;;
+		plugins/*/*)
+			pdir="$(printf '%s' "$f" | cut -d/ -f1-2)"
+			if [ -f "$pdir/go.mod" ] && [ -f "$pdir/manifest.json" ] && [[ ! " ${plugin_dirs[*]-} " == *" $pdir "* ]]; then
+				plugin_dirs+=("$pdir")
+			fi
+			;;
 	esac
 done <<< "$changed_files"
+
+if [ "$pkg_touched" -eq 1 ]; then
+	for pdir in plugins/*; do
+		if [ -f "$pdir/go.mod" ] && [ -f "$pdir/manifest.json" ] && [[ ! " ${plugin_dirs[*]-} " == *" $pdir "* ]]; then
+			plugin_dirs+=("$pdir")
+		fi
+	done
+fi
 
 # 无任何改动（干净工作区）时仍跑一次真渲染冒烟，确保基础可用。
 if [ -z "$(printf '%s' "$changed_files" | tr -d '[:space:]')" ]; then
@@ -171,6 +186,21 @@ run_internal_tests() {
 	fi
 }
 
+run_plugin_tests() {
+	local pdir="$1"
+	(
+		cd "$pdir"
+		CGO_ENABLED=0 go vet ./...
+		if [ "$RUN_RACE" = "1" ]; then
+			go test -race "${test_flags[@]}" ./...
+		elif [ "${#test_flags[@]}" -gt 0 ]; then
+			CGO_ENABLED=0 go test "${test_flags[@]}" ./...
+		else
+			CGO_ENABLED=0 go test ./...
+		fi
+	)
+}
+
 run_smoke() {
 	if [ "${#test_flags[@]}" -gt 0 ]; then
 		CGO_ENABLED=0 go test "${test_flags[@]}" -run '^TestRegressionSmoke' ./internal/app/shell
@@ -214,6 +244,13 @@ if [ "${#internal_pkgs[@]}" -gt 0 ]; then
 	launch_task "internal-tests" run_internal_tests
 fi
 
+for pdir in "${plugin_dirs[@]-}"; do
+	[ -z "$pdir" ] && continue
+	pslug="$(basename "$pdir")"
+	echo "-> 检测到外部插件改动（${pdir}，并行执行 vet 与单测）"
+	launch_task "plugin-${pslug}" run_plugin_tests "$pdir"
+done
+
 if [ "$RUN_RACE" = "1" ]; then
 	launch_task "race-changed" bash scripts/ci/race-changed.sh
 fi
@@ -236,7 +273,7 @@ for i in "${!task_pids[@]}"; do
 			smoke)
 				echo "OK  TestRegressionSmoke 真渲染冒烟通过"
 				;;
-			pkg-tests|internal-tests)
+			pkg-tests|internal-tests|plugin-*)
 				echo "OK  $name 通过"
 				;;
 		esac

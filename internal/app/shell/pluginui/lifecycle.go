@@ -197,10 +197,11 @@ func (m *Manager) UnmountPlugin(pluginID string) {
 				changed = true
 			}
 		}
-		beforeG, beforeM := len(next.gestures), len(next.slotMeta)
+		beforeG, beforeM, beforeN := len(next.gestures), len(next.slotMeta), len(next.nativeMounts)
 		clearPluginGesturesLocked(next, pluginID)
 		clearPluginSlotMetaLocked(next, pluginID)
-		return changed || len(next.gestures) != beforeG || len(next.slotMeta) != beforeM
+		clearPluginNativeMountsLocked(next, pluginID)
+		return changed || len(next.gestures) != beforeG || len(next.slotMeta) != beforeM || len(next.nativeMounts) != beforeN
 	})
 	if len(removed) > 0 {
 		m.teardownAll(removed, "plugin_disabled")
@@ -229,7 +230,7 @@ func (m *Manager) Close() {
 			}
 		}
 		next.instances, next.boundPages = map[string]*surfaceInstance{}, map[*mygo.Page]pageBinding{}
-		next.heights, next.slotMeta = map[string]float32{}, map[string]SlotMeta{}
+		next.heights, next.slotMeta, next.nativeMounts = map[string]float32{}, map[string]SlotMeta{}, map[string]string{}
 		next.gestures, next.gestureRates = map[string]gestureRecord{}, map[string][]time.Time{}
 		return true
 	})

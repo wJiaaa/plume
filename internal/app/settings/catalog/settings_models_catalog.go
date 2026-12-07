@@ -302,12 +302,13 @@ func (a *view) buildProviderModelRow(
 				// 生图模型没有上下文窗口，仅保留列宽，让右侧操作对齐。
 				windowSlot := ui.Row(c).Width(48).Height(20).Shrink(0)
 				if !isImage {
-					winText := kit.FormatWindow(mod.ContextWindow)
-					windowSlot.Radius(p.RXS).Background(p.Shell).Border(1, p.LineSoft).
-						Center().Tooltip(m.SettingsModelsContextSuffix(winText)).Children(func() {
-						ui.Text(c, winText).Font("monospace").FontFeatures("tnum").FontSize(theme.FontMicro).
-							TextColor(p.InkMuted).SingleLine()
-					})
+					if winText := kit.FormatWindow(mod.ContextWindow); winText != "" {
+						windowSlot.Radius(p.RXS).Background(p.Shell).Border(1, p.LineSoft).
+							Center().Tooltip(m.SettingsModelsContextSuffix(winText)).Children(func() {
+							ui.Text(c, winText).Font("monospace").FontFeatures("tnum").FontSize(theme.FontMicro).
+								TextColor(p.InkMuted).SingleLine()
+						})
+					}
 				}
 
 				if !selecting {

@@ -242,7 +242,7 @@ func collectManifestEngines(engines []pluginapi.EngineDecl) []string {
 
 func hasManifestSettingsSlot(slots []pluginapi.UISlotDecl) bool {
 	for _, s := range slots {
-		if s.Kind == pluginapi.UISlotSettings || string(s.Kind) == "native_settings" {
+		if s.Kind == pluginapi.UISlotSettings || s.Kind == pluginapi.UISlotNativeSettings {
 			return true
 		}
 	}

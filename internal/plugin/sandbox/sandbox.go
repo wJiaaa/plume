@@ -167,6 +167,10 @@ func buildMinimalEnv(img pluginhost.VerifiedImage, tempDir string, extra []strin
 	return env
 }
 
+func appendPolicyLocaleEnv(env []string, policy pluginhost.LaunchPolicy) []string {
+	return append(env, pluginapi.EnvPluginLocale+"="+pluginapi.NormalizeLocale(policy.Locale))
+}
+
 func isForbiddenExtraEnvKey(upper string) bool {
 	if strings.HasPrefix(upper, "DYLD_") || strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "PLUME_") {
 		return true

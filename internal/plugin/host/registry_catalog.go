@@ -215,7 +215,7 @@ func normalizeDisabledReason(cand *trust.DiscoveredPlugin) string {
 
 func hasSettingsSlot(slots []pluginapi.UISlotDecl) bool {
 	for _, s := range slots {
-		if s.Kind == pluginapi.UISlotSettings || string(s.Kind) == "native_settings" {
+		if s.Kind == pluginapi.UISlotSettings || s.Kind == pluginapi.UISlotNativeSettings {
 			return true
 		}
 	}

@@ -373,3 +373,28 @@ func setBoxHeight(el ui.Element, height float32) ui.Element {
 func resolveSlotIcon(name string) *ui.SVG {
 	return cmp.Or(slotIconMap[strings.ToLower(strings.TrimSpace(name))], icons.Puzzle)
 }
+
+func buildExternalSidebarRowDecoration(doc uischema.Document, p theme.Palette) stateplugins.SidebarRowDecoration {
+	col := p.Accent
+	if len(doc.Nodes) > 0 {
+		switch doc.Nodes[0].EffectiveTone() {
+		case uischema.ToneSuccess:
+			col = p.Ok
+		case uischema.ToneWarning:
+			col = p.Warning
+		case uischema.ToneDanger:
+			col = p.Danger
+		}
+	}
+	var pill *stateplugins.SidebarRowPill
+	if lbl := firstNonEmptyStr(doc.Badge, doc.Title); lbl != "" {
+		pill = &stateplugins.SidebarRowPill{
+			Text: lbl, Tooltip: doc.Tooltip, Icon: resolveSlotIcon(doc.Icon), TextColor: col,
+			BgColor: col.Alpha(theme.Lerp(0.10, 0.16, p.DarkMix)), BorderColor: col.Alpha(theme.Lerp(0.36, 0.48, p.DarkMix)), Mono: true,
+		}
+	}
+	return stateplugins.SidebarRowDecoration{
+		Active: true, HasBackground: true, Background: col.Alpha(theme.Lerp(0.08, 0.14, p.DarkMix)),
+		BorderColor: col.Alpha(theme.Lerp(0.30, 0.42, p.DarkMix)), BorderWidth: 1, Radius: p.RBtn, HideLeadingStatus: true, HideUpdatedAt: true, Pill: pill,
+	}
+}

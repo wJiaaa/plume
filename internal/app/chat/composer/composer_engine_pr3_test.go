@@ -28,7 +28,7 @@ func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
 					{Mine: false, Done: true, Usage: &llm.Usage{Input: 400000, Output: 124288, Total: 524288}},
 				},
 				ContextEstimate: &session.ContextEstimate{
-					Messages:     500000,
+					Messages:     524288,
 					WindowTokens: 1048576,
 				},
 			},
@@ -64,6 +64,68 @@ func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
 	info3, ok := ContextUsageForSession(a, nil, "s1")
 	if !ok || info3.WindowTotal != 200000 {
 		t.Fatalf("WindowTokens=0 时应回退 model.ContextTokens=200000，ok=%v info=%+v", ok, info3)
+	}
+}
+
+func TestContextUsagePluginEngineUsesEstimateInsteadOfCumulativeUsage(t *testing.T) {
+	estAt := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC)
+	a := &state.App{
+		CurrentID: "s-codex",
+		Models: []state.ComposerModel{
+			{Id: "eng-com-plumeai-codex-codex/gpt-6.2-sol", ProviderID: "eng-com-plumeai-codex-codex", ModelID: "gpt-6.2-sol", Name: "GPT-6.2-Sol", ContextTokens: 0, Route: llm.ProviderRoutePluginEngine},
+		},
+		ModelIdx: 0,
+		Views: map[string]*state.SessionView{
+			"s-codex": {
+				Id: "s-codex",
+				Messages: []*state.ChatMessage{
+					{Mine: true, Text: "梳理架构", CreatedAt: estAt.Add(-10 * time.Second)},
+					{
+						Mine: false, Done: true, CreatedAt: estAt, FinishedAt: estAt.Add(time.Second),
+						// 模拟 Codex 多步工具调用后的整轮累计消耗（远大于单次窗口上限 380K）。
+						Usage: &llm.Usage{Input: 85928, Output: 3937, CacheRead: 508928, Total: 598793},
+					},
+				},
+				ContextEstimate: &session.ContextEstimate{
+					Messages:     87917,
+					WindowTokens: 380000,
+					At:           estAt.UnixMilli(),
+				},
+			},
+		},
+	}
+
+	info, ok := ContextUsageForSession(a, nil, "s-codex")
+	if !ok {
+		t.Fatal("外部引擎有实时 ContextEstimate 时应正常展示上下文用量")
+	}
+	if info.UsedTokens != 87917 || info.WindowTotal != 380000 {
+		t.Fatalf("外部引擎应使用单步实时水位 87917/380000 而非整轮累计 598793，got=%d/%d", info.UsedTokens, info.WindowTotal)
+	}
+	wantRatio := 87917.0 / 380000.0
+	if math.Abs(info.Ratio-wantRatio) > 1e-6 {
+		t.Fatalf("占比应为 %.6f，got=%.6f", wantRatio, info.Ratio)
+	}
+	if !info.Measured || info.CacheRead != 508928 || info.Input != 85928 {
+		t.Fatalf("应保留 Measured 与本轮缓存命中统计，got=%+v", info)
+	}
+
+	// 新发用户消息（晚于 estAt）应作为增量叠加，而早于 estAt 的消息绝不重复计入。
+	a.Views["s-codex"].Messages = append(a.Views["s-codex"].Messages,
+		&state.ChatMessage{Mine: true, Text: "already included", CreatedAt: estAt.Add(-time.Second)},
+		&state.ChatMessage{Mine: true, Text: "follow-up question after estimate", CreatedAt: estAt.Add(5 * time.Second)},
+	)
+	infoDelta, ok := ContextUsageForSession(a, nil, "s-codex")
+	if !ok || infoDelta.UsedTokens <= 87917 || infoDelta.UsedTokens >= 90000 {
+		t.Fatalf("晚于 estAt 的追加消息应累加小幅增量，got=%d", infoDelta.UsedTokens)
+	}
+
+	// 若外部引擎未提供 ContextEstimate.Messages，回退采用 lastUsage.Total。
+	a.Views["s-codex"].Messages = a.Views["s-codex"].Messages[:2]
+	a.Views["s-codex"].ContextEstimate.Messages = 0
+	infoFallback, ok := ContextUsageForSession(a, nil, "s-codex")
+	if !ok || infoFallback.UsedTokens != 598793 {
+		t.Fatalf("ContextEstimate.Messages=0 时应回退 lastUsage.Total=598793，got=%d ok=%v", infoFallback.UsedTokens, ok)
 	}
 }
 
