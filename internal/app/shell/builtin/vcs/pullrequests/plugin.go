@@ -20,7 +20,6 @@ import (
 	"plume/internal/infra/storage/vault"
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -28,10 +27,6 @@ import (
 const (
 	pluginPriority        = 35
 	railPageOrder         = 25
-	defaultListPaneWidth  = float32(300)
-	minListPaneWidth      = float32(240)
-	maxListPaneWidth      = float32(520)
-	narrowBreakWidth      = float32(760)
 	visibleRefreshPeriod  = 45 * time.Second
 	staleRefreshThreshold = 45 * time.Second
 	rowHighlightDuration  = 3 * time.Second
@@ -41,6 +36,7 @@ var (
 	_ stateplugins.BuiltinPlugin                 = (*Plugin)(nil)
 	_ stateplugins.Prioritized                   = (*Plugin)(nil)
 	_ stateplugins.RailPageContributor           = (*Plugin)(nil)
+	_ stateplugins.RailPageSidebarContributor    = (*Plugin)(nil)
 	_ stateplugins.RailPageOverlayContributor    = (*Plugin)(nil)
 	_ stateplugins.EnvironmentSectionContributor = (*Plugin)(nil)
 	_ stateplugins.AgentContributor              = (*Plugin)(nil)
@@ -138,23 +134,18 @@ type Plugin struct {
 	lastVisibleAt  time.Time
 	highlightUntil map[string]time.Time
 
-	listWidth      float32
-	listResizer    layout.EdgeResizerState
-	listScroll     ui.ScrollState
-	detailScroll   ui.ScrollState
-	codeScroll     ui.ScrollState
-	listFilter     string // "all" | "reviewing" | "authored"
-	detailTab      string // "summary" | "code"
-	expanded       bool   // 展开占满右栏，隐藏左栏
-	filterAccount  string
-	filterQuery    string
-	acctMenuOpen   bool
-	acctMenuAnchor ui.Handle
-	searchHandle   ui.Handle
+	listScroll    ui.ScrollState
+	drawerScroll  ui.ScrollState
+	detailScroll  ui.ScrollState
+	codeScroll    ui.ScrollState
+	listFilter    string // "all" | "reviewing" | "authored"
+	detailTab     string // "summary" | "code"
+	filterAccount string
+	filterQuery   string
+	searchHandle  ui.Handle
 
 	groupCollapsed  map[forge.PRGroup]bool
 	selectedKey     string
-	narrowInDetail  bool
 	details         map[string]*detailCacheEntry
 	detailGen       int
 	detailOpenedKey string
@@ -194,7 +185,7 @@ func New(a *state.App, h *Host) *Plugin {
 	}
 	return &Plugin{
 		app: a, shellHost: h.orEmpty(), dataDir: dataDir,
-		listWidth: defaultListPaneWidth, listFilter: "all", detailTab: "summary",
+		listFilter: "all", detailTab: "summary",
 		highlightUntil: map[string]time.Time{}, groupCollapsed: map[forge.PRGroup]bool{},
 		details: map[string]*detailCacheEntry{}, summaryOpen: true,
 		activityItemExp: map[string]bool{}, diffOpenFiles: map[string]bool{},
@@ -325,7 +316,9 @@ func (p *Plugin) Deactivate(ctx context.Context) error {
 		}
 	}
 
-	p.acctMenuOpen = false
+	p.filterAccount = ""
+	p.filterQuery = ""
+	clear(p.groupCollapsed)
 	p.pendingConfirm = nil
 	p.accountEditor = nil
 	p.deleteTarget = nil

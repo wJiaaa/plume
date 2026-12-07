@@ -27,7 +27,7 @@ func (p *Plugin) buildEmptyDetailPane(c *ui.Context, pal theme.Palette, m locale
 	})
 }
 
-func (p *Plugin) buildDetailPane(c *ui.Context, pal theme.Palette, m locales.Messages, pr forge.PRSummary, paneWidth float32, narrow bool) {
+func (p *Plugin) buildDetailPane(c *ui.Context, pal theme.Palette, m locales.Messages, pr forge.PRSummary, paneWidth float32) {
 	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
 	key := pr.Key()
 
@@ -82,23 +82,9 @@ func (p *Plugin) buildDetailPane(c *ui.Context, pal theme.Palette, m locales.Mes
 	}
 
 	ui.Column(c.Key("pr-detail-pane-" + key)).Grow(1).MinWidth(0).FillHeight().Background(pal.Shell).Children(func() {
-		// 1. 详情顶栏（44px，无底横线）：窄窗返回 + 展开占满标题 + 摘要/代码 Tab + 4 个紧凑图标钮
+		// 1. 详情顶栏（44px，无底横线）：摘要/代码 Tab + 刷新/浏览器打开/Agent 审查图标钮
 		ui.Row(c.Key("pr-detail-hdr-"+key)).Shrink(0).FillWidth().Height(44).
 			Padding(0, theme.Space12).Gap(theme.Space4).AlignItems(ui.Center).Children(func() {
-			if narrow {
-				action.IconButton(c, pal, action.IconSpec{
-					Key: "pr-narrow-back", Icon: icons.ArrowLeft, Label: m.PrBack(), Tooltip: m.PrBack(),
-					Size: 26, IconSize: 14, Radius: pal.RBtn, ShrinkZero: true,
-					OnClick: func() {
-						p.narrowInDetail = false
-						c.Invalidate()
-					},
-				})
-			}
-			if p.expanded && !narrow {
-				ui.Text(c, curSummary.Title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-					TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0).Padding(0, theme.Space8, 0, 0)
-			}
 			buildSubtlePillButton(c, pal, "pr-tab-summary", m.PrSectionSummary(), activeTab == "summary", func() {
 				p.detailTab = "summary"
 				c.Invalidate()
@@ -107,9 +93,7 @@ func (p *Plugin) buildDetailPane(c *ui.Context, pal theme.Palette, m locales.Mes
 				p.detailTab = "code"
 				c.Invalidate()
 			})
-			if !p.expanded || narrow {
-				ui.Spacer(c)
-			}
+			ui.Spacer(c)
 			action.IconButton(c, pal, action.IconSpec{
 				Key: "pr-detail-reload-btn", Icon: icons.RefreshCw, Label: m.PrReload(), Tooltip: m.PrReload(),
 				Size: 26, IconSize: 13, Radius: pal.RBtn, Disabled: loading, ShrinkZero: true,
@@ -130,20 +114,6 @@ func (p *Plugin) buildDetailPane(c *ui.Context, pal theme.Palette, m locales.Mes
 				Size: 26, IconSize: 13, Radius: pal.RBtn, ShrinkZero: true,
 				OnClick: func() { p.handoffPRToAgent(c, m, curSummary, detail, true) },
 			})
-			if !narrow {
-				expIcon, expTip := icons.Maximize2, m.PrFillWidth()
-				if p.expanded {
-					expIcon, expTip = icons.Minimize2, m.PrShowList()
-				}
-				action.IconButton(c, pal, action.IconSpec{
-					Key: "pr-expand-btn", Icon: expIcon, Label: expTip, Tooltip: expTip,
-					Size: 26, IconSize: 13, Radius: pal.RBtn, ShrinkZero: true,
-					OnClick: func() {
-						p.expanded = !p.expanded
-						c.Invalidate()
-					},
-				})
-			}
 		})
 
 		if errText != "" {
@@ -323,4 +293,51 @@ func firstBodyLine(body string) string {
 		}
 	}
 	return strings.TrimSpace(body)
+}
+
+func prVerdictLabel(m locales.Messages, st string) string {
+	switch strings.ToUpper(st) {
+	case "APPROVED":
+		return m.PrVerdictApproved()
+	case "CHANGES_REQUESTED":
+		return m.PrActionRequestChanges()
+	case "REQUESTED":
+		return m.PrVerdictRequested()
+	case "DISMISSED":
+		return m.PrVerdictDismissed()
+	default:
+		return m.PrVerdictCommented()
+	}
+}
+
+func prVerdictColor(pal theme.Palette, st string) ui.Color {
+	switch strings.ToUpper(st) {
+	case "APPROVED":
+		return pal.Ok
+	case "CHANGES_REQUESTED":
+		return pal.Danger
+	default:
+		return pal.InkFaint
+	}
+}
+
+// buildSubtlePillButton 渲染详情顶栏摘要/代码切换按钮。
+func buildSubtlePillButton(c *ui.Context, pal theme.Palette, key, label string, active bool, onClick func()) {
+	btn := ui.ButtonBase(c.Key(key)).Height(26).Padding(0, theme.Space10).Radius(pal.RBtn).
+		Center().Cursor(ui.CursorPointer).Shrink(0).Label(label)
+	bg, fg := ui.Transparent, pal.InkMuted
+	if active {
+		bg, fg = pal.CardHover, pal.Ink
+	} else if btn.Pressed() {
+		bg, fg = pal.Elevated, pal.Ink
+	} else if btn.Hovered() {
+		bg, fg = pal.CardHover, pal.Ink
+	}
+	pal.Hover(btn.Background(bg))
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(theme.FontSmall).FontWeight(theme.WeightRegular).TextColor(fg).SingleLine()
+	})
+	if onClick != nil {
+		btn.OnClick(onClick)
+	}
 }

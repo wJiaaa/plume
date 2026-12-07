@@ -915,6 +915,7 @@ ALLOWED_MATRIX = {
     },
     "plume/internal/app/shell/builtin/vcs/pullrequests": {
         "plume/internal/app/state",
+        "plume/internal/app/state/anim",
         "plume/internal/app/state/environment",
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/app/state/kit",

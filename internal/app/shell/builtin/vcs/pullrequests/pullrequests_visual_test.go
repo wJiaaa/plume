@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
@@ -127,11 +128,25 @@ func TestPRVisualRenderParity(t *testing.T) {
 
 	msg := locales.In("zh-Hans")
 	darkMode := false
+	showSidebar := true
 	winW, winH := 1200, 780
 	tester := ui.NewTester(func(c *ui.Context) {
 		pal := theme.Compute(darkMode, theme.AccentBlue, 0.5)
-		c.Root().Background(pal.Shell)
-		p.BuildRailPage(c, pal, msg, domain.RailPageID, float32(winW), float32(winH))
+		c.Root().Background(pal.WindowBg)
+		ui.Row(c).Fill().Children(func() {
+			sideW := float32(0)
+			if showSidebar {
+				sideW = 248
+				ui.Column(c).Width(sideW).Shrink(0).FillHeight().Background(pal.WindowBg).Children(func() {
+					p.BuildRailPageSidebar(c, pal, msg, stateplugins.PageSidebarReq{
+						PageID: domain.RailPageID, Width: sideW, StickyBg: pal.WindowBg,
+					})
+				})
+			}
+			ui.Box(c).Grow(1).MinWidth(0).FillHeight().Background(pal.Shell).Children(func() {
+				p.BuildRailPage(c, pal, msg, domain.RailPageID, float32(winW)-sideW, float32(winH))
+			})
+		})
 	}, winW, winH)
 
 	stepFrames := func(n int) {
@@ -141,14 +156,12 @@ func TestPRVisualRenderParity(t *testing.T) {
 		}
 	}
 
-	// 1. 浅色宽屏摘要：验证左/右双栏同为纯平 Shell 底色，且 Markdown 链接已真正渲染（无原始 URL 语法裸露）
+	// 1. 浅色宽屏摘要：验证左自定义侧栏 + 右纯平详情主舞台，且 Markdown 链接已真正渲染（无原始 URL 语法裸露）
 	stepFrames(6)
 	lightImg := tester.Image()
 	maybeWritePRShot(t, "01-light-summary", lightImg)
-	leftBg := lightImg.RGBAAt(180, 12)
-	rightBg := lightImg.RGBAAt(600, 12)
-	if leftBg != rightBg {
-		t.Fatalf("浅色双栏顶栏底色应同为 Shell 无割裂色差: left=%+v right=%+v", leftBg, rightBg)
+	if !tester.HasText(msg.PrGroupWaitingReview()) || !tester.HasText(msg.PrGroupAuthored()) {
+		t.Fatalf("左侧自定义主侧栏应渲染 PR 分组标题，texts=%q", tester.Texts())
 	}
 	if tester.HasText("](https://flows.example.com/tasks/97659)") {
 		t.Fatalf("PR 描述 Markdown 不得原样输出未渲染链接语法，texts=%q", tester.Texts())
@@ -191,14 +204,14 @@ func TestPRVisualRenderParity(t *testing.T) {
 		t.Fatalf("代码 Tab 应渲染文件变更列表，texts=%q", tester.Texts())
 	}
 
-	// 5. 窄屏详情模式（520px < 760px）
+	// 5. 窄屏主舞台模式（520px，隐藏常驻侧栏由宿主抽屉承载列表）
 	p.detailTab = "summary"
-	p.narrowInDetail = true
+	showSidebar = false
 	winW, winH = 520, 760
 	tester.SetSize(winW, winH)
 	stepFrames(8)
 	maybeWritePRShot(t, "05-narrow-detail", tester.Image())
-	if !tester.HasText(msg.PrBack()) {
-		t.Fatalf("窄屏详情顶栏应呈现返回按钮，texts=%q", tester.Texts())
+	if !tester.HasText("feat(commerce):提供修改商城会员积分接口-南讯") || tester.HasText(msg.PrSearchPlaceholder()) {
+		t.Fatalf("窄屏主舞台应全宽展示 PR 详情且不自绘二级列表栏，texts=%q", tester.Texts())
 	}
 }

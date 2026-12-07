@@ -33,7 +33,6 @@ func (p *Plugin) OpenPullRequestsPage(c *ui.Context, selectPRKey string) {
 	}
 	if k := strings.TrimSpace(selectPRKey); k != "" {
 		p.selectedKey = k
-		p.narrowInDetail = true
 		if svc := p.Service(); svc != nil {
 			for _, item := range svc.Snapshot().Items {
 				if item.Key() == k {

@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"image/png"
 	"math"
 	"os"
@@ -9,9 +10,12 @@ import (
 	"time"
 
 	builtinssh "plume/internal/app/shell/builtin/ops/ssh"
+	builtinpr "plume/internal/app/shell/builtin/vcs/pullrequests"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	domainssh "plume/internal/plugin/builtin/ops/ssh"
+	domainpr "plume/internal/plugin/builtin/vcs/pullrequests"
+	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
 )
 
 func dumpSSHSidebarShot(t *testing.T, h *harness, name string) {
@@ -166,6 +170,158 @@ func TestSSHCustomSidebarFullShellE2EAndVisual(t *testing.T) {
 	}
 	h.settle()
 	if h.app.Overlays.ActivePluginRailPage != "" || !h.tester.HasText(m.MenuNewChat()) || !h.tester.HasText("运维巡检记录") {
+		t.Fatalf("切回主页后应完整恢复默认会话侧栏，page=%q texts=%v", h.app.Overlays.ActivePluginRailPage, h.tester.Texts())
+	}
+}
+
+type e2eMockForgeClient struct {
+	prs     []forge.PRSummary
+	details map[int]forge.PRDetail
+}
+
+func (c *e2eMockForgeClient) Platform() forge.Platform { return forge.PlatformGitHub }
+func (c *e2eMockForgeClient) Verify(context.Context) (forge.Identity, error) {
+	return forge.Identity{Username: "reviewer", DisplayName: "Reviewer"}, nil
+}
+func (c *e2eMockForgeClient) ListPRs(context.Context, string) ([]forge.PRSummary, error) {
+	return append([]forge.PRSummary(nil), c.prs...), nil
+}
+func (c *e2eMockForgeClient) GetDetail(_ context.Context, _ string, num int, _, _ bool) (forge.PRDetail, error) {
+	return c.details[num], nil
+}
+func (c *e2eMockForgeClient) SubmitReview(context.Context, forge.ReviewRequest) error { return nil }
+
+func TestPullRequestsCustomSidebarFullShellE2E(t *testing.T) {
+	h := newSplitE2EHarness(t)
+	h.app.setGateway(testGateway)
+	h.app.SidebarOpen = true
+	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", domainpr.RailPageID})
+	h.tester.SetSize(1280, 760)
+	h.tester.SetLocale("zh-Hans")
+
+	now := time.Now().UnixMilli()
+	s1 := seedTestSession(t, h, "日常聊天记录", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "你好"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "收到"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	h.app.sessions.OpenSession(s1.ID)
+	h.applyUntil("加载测试会话", func() bool {
+		v := h.app.Views[s1.ID]
+		return v != nil && !v.Loading
+	})
+	h.settle()
+
+	m := locales.In("zh-Hans")
+	newChatRect, okNewChat := h.tester.Find(m.MenuNewChat())
+	if !okNewChat {
+		t.Fatalf("默认主页应渲染「新对话」胶囊，texts=%v", h.tester.Texts())
+	}
+
+	// 1. 点击顶部横向导航胶囊「拉取请求」切入独立页（未配置账号态）。
+	if err := h.tester.Click(m.PrPageTitle()); err != nil {
+		t.Fatalf("点击顶部导航「拉取请求」失败: %v", err)
+	}
+	h.settle()
+	if h.app.Overlays.ActivePluginRailPage != domainpr.RailPageID {
+		t.Fatalf("期望激活拉取请求独立页，实际=%q", h.app.Overlays.ActivePluginRailPage)
+	}
+	if h.tester.HasText(m.MenuNewChat()) || h.tester.HasText("日常聊天记录") {
+		t.Fatalf("切入拉取请求页后默认会话侧栏内容应已被替换，texts=%v", h.tester.Texts())
+	}
+	addAcctRect, okAddAcct := h.tester.Find(m.PrEmptyAddAccount())
+	if !okAddAcct {
+		t.Fatalf("未登录态 PR 自定义侧栏应展示「添加托管账号」胶囊，texts=%v", h.tester.Texts())
+	}
+	if math.Abs(float64(addAcctRect.Y-newChatRect.Y)) > 1.5 {
+		t.Fatalf("PR 侧栏首行主胶囊应与默认侧栏「新对话」垂直像素对齐：newChatY=%.2f prTopY=%.2f", newChatRect.Y, addAcctRect.Y)
+	}
+	if !h.tester.HasText(m.SettingsTitle()) {
+		t.Fatalf("切入拉取请求页应保留底部「设置」栏，texts=%v", h.tester.Texts())
+	}
+
+	// 2. 向内置 plume.pull-requests 注入 mock 账号与 PR，验证已登录侧栏刷新胶囊齐平、分组列表与选中切换。
+	rawPlug, ok := h.app.RT.Plugins.Plugin(domainpr.PluginID)
+	if !ok {
+		t.Fatal("未找到已注册的 plume.pull-requests 内置插件")
+	}
+	prPlug, ok := rawPlug.(*builtinpr.Plugin)
+	if !ok {
+		t.Fatalf("plume.pull-requests 插件类型不符: %T", rawPlug)
+	}
+	mc := &e2eMockForgeClient{}
+	prPlug.SetTestOverrides(func(forge.ClientOptions) (forge.Client, error) { return mc, nil }, nil, time.Now)
+	if err := prPlug.Activate(nil); err != nil {
+		t.Fatalf("重新激活 pullrequests 失败: %v", err)
+	}
+	acct, err := prPlug.Service().VerifyAndSaveAccount(context.Background(), domainpr.AccountDraft{
+		Platform: forge.PlatformGitHub, BaseURL: "https://github.com", Token: "pat_e2e_ok", Label: "公司 GitHub",
+	})
+	if err != nil {
+		t.Fatalf("保存 mock 托管账号失败: %v", err)
+	}
+	tNow := time.Now().UTC()
+	pr1 := forge.PRSummary{
+		AccountID: acct.ID, AccountLabel: "公司 GitHub", Platform: forge.PlatformGitHub, BaseURL: "https://github.com",
+		RepoFullName: "acme/core", Number: 101, Title: "Fix sidebar alignment", Author: "alice",
+		HeadBranch: "fix/sidebar", BaseBranch: "main", WebURL: "https://github.com/acme/core/pull/101",
+		UpdatedAt: tNow, Groups: []forge.PRGroup{forge.GroupWaitingReview}, Checks: forge.CheckSuccess,
+	}
+	pr2 := forge.PRSummary{
+		AccountID: acct.ID, AccountLabel: "公司 GitHub", Platform: forge.PlatformGitHub, BaseURL: "https://github.com",
+		RepoFullName: "acme/ui", Number: 102, Title: "Add PR sidebar", Author: "reviewer",
+		HeadBranch: "feat/pr-sidebar", BaseBranch: "main", WebURL: "https://github.com/acme/ui/pull/102",
+		UpdatedAt: tNow.Add(-time.Minute), Groups: []forge.PRGroup{forge.GroupAuthored}, Checks: forge.CheckPending,
+	}
+	mc.prs = []forge.PRSummary{pr1, pr2}
+	mc.details = map[int]forge.PRDetail{
+		101: {Summary: pr1, Body: "Alignment fix details."},
+		102: {Summary: pr2, Body: "PR sidebar details."},
+	}
+	prPlug.Service().RefreshAll(context.Background())
+	h.settle()
+	h.applyUntil("加载首个 PR 详情", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText("Alignment fix details.")
+	})
+
+	refreshRect, okRef := h.tester.Find(m.PrRefresh())
+	if !okRef {
+		t.Fatalf("已登录态 PR 自定义侧栏应展示顶部刷新胶囊，texts=%v", h.tester.Texts())
+	}
+	if math.Abs(float64(refreshRect.Y-newChatRect.Y)) > 1.5 {
+		t.Fatalf("已登录态 PR 顶部刷新胶囊应与「新对话」垂直像素对齐：newChatY=%.2f refreshY=%.2f", newChatRect.Y, refreshRect.Y)
+	}
+	for _, want := range []string{m.PrGroupWaitingReview(), m.PrGroupAuthored(), "Fix sidebar alignment", "Add PR sidebar", "Alignment fix details."} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("PR 联合页面缺少预期文本 %q，texts=%v", want, h.tester.Texts())
+		}
+	}
+
+	// 折叠/展开「等你审查」分组
+	if err := h.tester.Click(m.PrGroupWaitingReview()); err != nil {
+		t.Fatalf("点击「等你审查」分组折叠失败: %v", err)
+	}
+	h.settle()
+	if err := h.tester.Click(m.PrGroupWaitingReview()); err != nil {
+		t.Fatalf("再次点击「等你审查」分组展开失败: %v", err)
+	}
+	h.settle()
+
+	// 点击第二条 PR，主舞台切换到对应详情。
+	if err := h.tester.Click("Add PR sidebar"); err != nil {
+		t.Fatalf("点击第二条 PR 失败: %v", err)
+	}
+	h.applyUntil("加载第二条 PR 详情", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText("PR sidebar details.")
+	})
+
+	// 3. 点击顶部「主页」返回默认会话侧栏。
+	if err := h.tester.Click("主页"); err != nil {
+		t.Fatalf("点击「主页」返回失败: %v", err)
+	}
+	h.settle()
+	if h.app.Overlays.ActivePluginRailPage != "" || !h.tester.HasText(m.MenuNewChat()) || !h.tester.HasText("日常聊天记录") {
 		t.Fatalf("切回主页后应完整恢复默认会话侧栏，page=%q texts=%v", h.app.Overlays.ActivePluginRailPage, h.tester.Texts())
 	}
 }

@@ -1,350 +1,362 @@
-// page_list.go 渲染拉取请求左侧列表栏：三态筛选顶栏、多账号 Pill 切换、无框搜索框、三分组折叠与状态图标叠加圆点行。
+// page_list.go 实现 plume.pull-requests 的 RailPageSidebarContributor：以与 Plume 左侧主侧边栏及 SSH 主机同源的
+// 极简无框风格渲染顶部刷新/设置胶囊、轻量融底搜索框、三态筛选条、多账号切换与吸顶可折叠 PR 分组列表。
 package pullrequests
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildListPane(
-	c *ui.Context, pal theme.Palette, m locales.Messages,
-	accounts []domain.AccountView, snap domain.Snapshot, grouped domain.GroupedPRs,
-	selectedKey string, fixedW float32, fullWidth bool,
-) {
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
-	refreshing := p.refreshing.Load()
-	signedOut := len(accounts) == 0
+// HasRailPageSidebar 报告 plume.pull-requests 为其独立页提供自定义左侧主侧边栏。
+func (p *Plugin) HasRailPageSidebar(pageID string) bool {
+	return p.enabled.Load() && pageID == domain.RailPageID
+}
 
+// BuildRailPageSidebar 在宿主左侧主侧栏主体区（顶部导航胶囊栏下方、底部系统栏上方）渲染同风格拉取请求列表。
+func (p *Plugin) BuildRailPageSidebar(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.PageSidebarReq) {
+	if c == nil || !p.enabled.Load() || req.PageID != domain.RailPageID {
+		return
+	}
+	svc := p.Service()
+	if svc == nil {
+		return
+	}
+	kp := req.KeyPrefix
+	reduced := req.ReducedMotion || pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
+	scroll := &p.listScroll
+	if kp != "" {
+		scroll = &p.drawerScroll
+	}
+	accounts := svc.Store().List()
+	snap := svc.Snapshot()
+	signedOut := len(accounts) == 0
 	var enabledAccounts []domain.AccountView
 	for _, a := range accounts {
 		if a.Enabled {
 			enabledAccounts = append(enabledAccounts, a)
 		}
 	}
+	grouped := domain.FilterAndGroup(snap.Items, domain.FilterOptions{AccountID: p.filterAccount, Query: p.filterQuery})
+	visibleGrouped := filterGroupedByTab(grouped, p.listFilter)
 
-	col := ui.Column(c.Key("pr-list-pane")).FillHeight().MinHeight(0).Background(pal.Shell)
-	if fullWidth || fixedW <= 0 {
-		col.Grow(1).MinWidth(0)
-	} else {
-		col.Width(fixedW).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.LineSoft)
-	}
-
-	col.Children(func() {
-		// 1. 列表顶栏（44px，无底横线）：三态筛选按钮 + Spacer + 刷新/设置图标钮
-		ui.Row(c.Key("pr-list-hdr")).Shrink(0).FillWidth().Height(44).
-			Padding(0, theme.Space12).Gap(theme.Space2).AlignItems(ui.Center).Children(func() {
-			if !signedOut {
-				cur := p.listFilter
-				if cur == "" {
-					cur = "all"
-				}
-				buildSubtlePillButton(c, pal, "pr-filter-all", m.PrFilterAll(), cur == "all", func() {
-					p.listFilter = "all"
-					c.Invalidate()
-				})
-				buildSubtlePillButton(c, pal, "pr-filter-reviewing", m.PrFilterReviewing(), cur == "reviewing", func() {
-					p.listFilter = "reviewing"
-					c.Invalidate()
-				})
-				buildSubtlePillButton(c, pal, "pr-filter-authored", m.PrGroupAuthored(), cur == "authored", func() {
-					p.listFilter = "authored"
-					c.Invalidate()
-				})
-			}
-			ui.Spacer(c)
-			if !signedOut {
-				tip := m.PrRefresh()
-				if refreshing {
-					tip = m.PrRefreshing()
-				}
-				action.IconButton(c, pal, action.IconSpec{
-					Key: "pr-refresh-btn", Icon: icons.RefreshCw, Label: tip, Tooltip: tip,
-					Size: 26, IconSize: 13, Radius: pal.RBtn, Disabled: refreshing, ShrinkZero: true,
-					OnClick: func() {
-						p.triggerRefreshAsync(true)
-						c.Invalidate()
-					},
-				})
-				action.IconButton(c, pal, action.IconSpec{
-					Key: "pr-settings-btn", Icon: icons.Settings2, Label: m.SettingsNavHosting(), Tooltip: m.SettingsNavHosting(),
-					Size: 26, IconSize: 13, Radius: pal.RBtn, ShrinkZero: true,
-					OnClick: func() { p.openHostingSettings(c) },
-				})
-			}
-		})
-
+	// 1. 顶部固定区：padTop=0 与默认侧栏「新对话」及 SSH「新建主机」保持 0px 垂直像素对齐，左右 10px 同轴。
+	ui.Column(c.Key(kp+"pr-sidebar-top")).FillWidth().Shrink(0).Padding(0, 10, 4, 10).Gap(6).Children(func() {
 		if signedOut {
-			ui.Column(c.Key("pr-list-signed-out")).Grow(1).FillWidth().Padding(theme.Space24).
-				Gap(theme.Space12).Center().Children(func() {
-				ui.Text(c, m.PrEmptyNoAccountsTitle()).FontSize(theme.FontTitle).FontWeight(theme.WeightMedium).
-					TextColor(pal.Ink).TextAlign(ui.Center)
-				ui.Text(c, m.PrHostsSupported()).FontSize(theme.FontCaption).TextColor(pal.InkFaint).TextAlign(ui.Center)
-				action.Button(c, pal, action.ButtonSpec{
-					Key: "pr-open-hosting-settings", Label: m.PrEmptyAddAccount(), Icon: icons.UserPlus,
-					Tone: action.ToneOutline, Size: action.SizeMD, OnClick: func() { p.openHostingSettings(c) },
-				})
-			})
+			p.buildAddAccountCapsule(c, pal, m, kp, reduced)
 			return
 		}
-
-		// 2. 仅当已启用账号数 ≥ 2 时展示横向账号切换条
+		p.buildSidebarTopActionRow(c, pal, m, kp, reduced)
+		p.buildSidebarSearchBox(c, pal, m, kp)
+		p.buildSidebarFilterBar(c, pal, m, kp, reduced)
 		if len(enabledAccounts) > 1 {
-			p.buildAccountPillStrip(c, pal, m, enabledAccounts, snap.AccountErrors)
+			p.buildSidebarAccountPills(c, pal, m, kp, enabledAccounts, snap.AccountErrors, reduced)
 		}
+	})
 
-		// 3. 无描边圆角搜索框（对齐 .plume-field）
-		p.buildListSearchBar(c, pal, m)
-
-		// 4. 列表滚动区
-		layout.NativeScroll(c, pal, "pr-list-scroll", &p.listScroll, layout.NativeScrollOptions{
-			Reduced: reduced, TopInset: 2, BottomInset: 10,
-		}, func() {
-			ui.Column(c.Key("pr-list-body")).FillWidth().Padding(0, theme.Space8, theme.Space12, theme.Space8).Children(func() {
-				for _, msg := range snap.AccountErrors {
-					ui.Box(c.Key("pr-acct-err-notice")).FillWidth().Margin(theme.Space4, theme.Space4, theme.Space8, theme.Space4).
-						Padding(theme.Space8, theme.Space12).Radius(pal.RBtn).Border(1, pal.Line).Children(func() {
-						ui.Text(c, msg).FontSize(theme.FontCaption).TextColor(pal.Danger).LineHeight(1.45)
-					})
-					break
-				}
-				if grouped.Total() == 0 {
-					ui.Box(c.Key("pr-empty-filtered")).FillWidth().Padding(48, theme.Space12).Center().Children(func() {
-						ui.Text(c, m.PrEmptyListTitle()).FontSize(theme.FontSmall).TextColor(pal.InkFaint).TextAlign(ui.Center)
-					})
+	// 2. 中部可滚动区：复用主侧栏与 SSH 同款吸顶毛玻璃底板、可折叠分组与悬停操作浮现动效。
+	var scrollTopY float32
+	applyStickyBg := func(el ui.Element) {
+		if !req.VibrantOuter {
+			el.Background(req.StickyBg)
+			return
+		}
+		pinned := scroll != nil && scroll.Y > 1 && el.Bounds().H > 0 && el.Bounds().Y <= scrollTopY+14
+		target := float32(0)
+		if pinned {
+			target = 1
+		}
+		if alpha := anim.AnimateToOrJump(el, "pr-sticky-pin-bg", target, anim.HoverFadeAnimation(), reduced); alpha > 0.005 {
+			el.Radius(pal.RBtn).Background(pal.WindowBg.Alpha(theme.Lerp(0.84, 0.86, pal.DarkMix) * alpha))
+		}
+	}
+	anim.NativeScroll(c, pal, kp+"pr-list-scroll", scroll, anim.NativeScrollOptions{
+		Reduced: reduced, TopInset: 4, BottomInset: 4,
+		OnScrollElement: func(sc ui.Element) { scrollTopY = sc.Bounds().Y },
+	}, func() {
+		ui.Column(c.Key(kp+"pr-list-body")).FillWidth().Padding(6, 10, 8, 10).Children(func() {
+			if signedOut {
+				ui.Column(c.Key(kp+"pr-sidebar-signed-out")).FillWidth().Padding(24, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, m.PrEmptyNoAccountsTitle()).FontSize(13).LineHeight(1.5).TextColor(pal.InkFaint).TextAlign(ui.Center)
+					ui.Text(c, m.PrHostsSupported()).FontSize(11.5).LineHeight(1.45).TextColor(pal.InkFaint).TextAlign(ui.Center)
+				})
+				return
+			}
+			for _, msg := range snap.AccountErrors {
+				ui.Box(c.Key(kp+"pr-acct-err-notice")).FillWidth().Margin(0, 0, 8, 0).
+					Padding(6, 10).Radius(pal.RBtn).Border(1, pal.Line).Children(func() {
+					ui.Text(c, msg).FontSize(11.5).TextColor(pal.Danger).LineHeight(1.45)
+				})
+				break
+			}
+			if visibleGrouped.Total() == 0 {
+				ui.Column(c.Key(kp+"pr-sidebar-empty")).FillWidth().Padding(24, 8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, m.PrEmptyListTitle()).FontSize(13).LineHeight(1.625).TextColor(pal.InkFaint).TextAlign(ui.Center)
+				})
+				return
+			}
+			firstSection := true
+			emit := func(group forge.PRGroup, title string, items []forge.PRSummary, emphasize bool) {
+				if len(items) == 0 {
 					return
 				}
-				firstSection := true
-				emit := func(group forge.PRGroup, title string, items []forge.PRSummary, showUnread bool) {
-					if len(items) == 0 {
-						return
-					}
-					p.buildPRGroupSection(c, pal, m, group, title, items, selectedKey, showUnread, firstSection, reduced)
-					firstSection = false
-				}
-				emit(forge.GroupWaitingReview, m.PrGroupWaitingReview(), grouped.WaitingReview, true)
-				emit(forge.GroupAuthored, m.PrGroupAuthored(), grouped.Authored, false)
-				emit(forge.GroupReviewed, m.PrGroupReviewed(), grouped.Reviewed, false)
-			})
+				p.buildPRGroupSection(c, pal, m, kp, group, title, items, p.selectedKey, emphasize, firstSection, applyStickyBg, reduced)
+				firstSection = false
+			}
+			emit(forge.GroupWaitingReview, m.PrGroupWaitingReview(), visibleGrouped.WaitingReview, true)
+			emit(forge.GroupAuthored, m.PrGroupAuthored(), visibleGrouped.Authored, false)
+			emit(forge.GroupReviewed, m.PrGroupReviewed(), visibleGrouped.Reviewed, false)
 		})
 	})
 }
 
-func (p *Plugin) buildAccountPillStrip(c *ui.Context, pal theme.Palette, m locales.Messages, accounts []domain.AccountView, acctErrs map[string]string) {
-	ui.Row(c.Key("pr-acct-tabs")).Shrink(0).FillWidth().Padding(0, theme.Space12, theme.Space6, theme.Space12).
-		Gap(theme.Space4).AlignItems(ui.Center).Wrap().Children(func() {
-		buildSubtlePillButton(c, pal, "pr-acct-tab-all", m.PrFilterAll(), p.filterAccount == "", func() {
-			p.filterAccount = ""
+func sidebarCapsuleBg(pal theme.Palette, disabled, hovered, pressed bool) ui.Color {
+	switch {
+	case disabled:
+		return pal.Ink.Alpha(theme.Lerp(0.045, 0.06, pal.DarkMix))
+	case pressed:
+		return pal.Elevated
+	case hovered:
+		return pal.Ink.Alpha(theme.Lerp(0.08, 0.11, pal.DarkMix))
+	default:
+		return pal.Ink.Alpha(theme.Lerp(0.045, 0.06, pal.DarkMix))
+	}
+}
+
+func (p *Plugin) buildAddAccountCapsule(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, reduced bool) {
+	row := ui.ButtonBase(c.Key(kp+"pr-add-account-btn")).FillWidth().Height(32).Padding(0, 10).Radius(pal.RBtn).
+		Cursor(ui.CursorPointer).Label(m.PrEmptyAddAccount())
+	pal.Hover(row.Background(sidebarCapsuleBg(pal, false, row.Hovered(), row.Pressed())).TextColor(pal.Ink))
+	theme.ApplyPressMotion(row, row.Pressed(), reduced)
+	row.Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			kit.AnimatedIcon(c, kp+"pr-add-account-ic", icons.UserPlus, 15, pal.Ink, row.Hovered(), reduced)
+			ui.Text(c, m.PrEmptyAddAccount()).FontSize(13.5).FontWeight(theme.WeightMedium).TextColor(pal.Ink).SingleLine()
+		})
+	})
+	row.OnClick(func() { p.openHostingSettings(c) })
+}
+
+func (p *Plugin) buildSidebarTopActionRow(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, reduced bool) {
+	refreshing := p.refreshing.Load()
+	refreshLabel := m.PrRefresh()
+	if refreshing {
+		refreshLabel = m.PrRefreshing()
+	}
+	ui.Row(c.Key(kp + "pr-sidebar-top-row")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		refBtn := ui.ButtonBase(c.Key(kp+"pr-refresh-btn")).Grow(1).MinWidth(0).Height(32).Padding(0, 10).Radius(pal.RBtn).
+			Cursor(ui.CursorPointer).Disabled(refreshing).Label(refreshLabel)
+		fg := pal.Ink
+		if refreshing {
+			fg = pal.InkMuted
+		}
+		pal.Hover(refBtn.Background(sidebarCapsuleBg(pal, refreshing, refBtn.Hovered(), refBtn.Pressed())).TextColor(fg))
+		theme.ApplyPressMotion(refBtn, refBtn.Pressed() && !refreshing, reduced)
+		refBtn.Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				kit.AnimatedIcon(c, kp+"pr-refresh-ic", icons.RefreshCw, 14.5, fg, refBtn.Hovered() && !refreshing, reduced)
+				ui.Text(c, refreshLabel).FontSize(13.5).FontWeight(theme.WeightMedium).TextColor(fg).SingleLine().MinWidth(0)
+			})
+		})
+		refBtn.OnClick(func() {
+			p.triggerRefreshAsync(true)
 			c.Invalidate()
 		})
-		for _, acct := range accounts {
-			a := acct
-			active := p.filterAccount == a.ID
-			btn := ui.ButtonBase(c.Key("pr-acct-tab-"+a.ID)).Height(26).MaxWidth(140).
-				Padding(0, theme.Space8).Radius(pal.RBtn).Cursor(ui.CursorPointer).Shrink(0).Label(a.DisplayTitle())
-			bg, fg := ui.Transparent, pal.InkMuted
-			if active || btn.Hovered() {
+
+		setBtn := ui.ButtonBase(c.Key(kp+"pr-settings-btn")).Size(32, 32).Radius(pal.RBtn).Center().Shrink(0).
+			Cursor(ui.CursorPointer).Label(m.SettingsNavHosting())
+		theme.AttachTooltip(c, setBtn, m.SettingsNavHosting(), theme.TooltipBottom)
+		sfg := pal.Icon
+		if setBtn.Hovered() || setBtn.Pressed() {
+			sfg = pal.Ink
+		}
+		pal.Hover(setBtn.Background(sidebarCapsuleBg(pal, false, setBtn.Hovered(), setBtn.Pressed())))
+		theme.ApplyPressMotion(setBtn, setBtn.Pressed(), reduced)
+		setBtn.Children(func() {
+			kit.AnimatedIcon(c, kp+"pr-settings-ic", icons.Settings2, 14.5, sfg, setBtn.Hovered(), reduced)
+		})
+		setBtn.OnClick(func() { p.openHostingSettings(c) })
+	})
+}
+
+func (p *Plugin) buildSidebarSearchBox(c *ui.Context, pal theme.Palette, m locales.Messages, kp string) {
+	box := ui.Row(c.Key(kp+"pr-search-box")).FillWidth().Height(30).Padding(0, 8).Gap(6).
+		Radius(pal.RBtn).AlignItems(ui.Center)
+	bg := pal.Ink.Alpha(theme.Lerp(0.035, 0.08, pal.DarkMix))
+	if p.searchHandle.Focused(c) {
+		bg = pal.Ink.Alpha(theme.Lerp(0.06, 0.12, pal.DarkMix))
+		box.Border(1, pal.Accent.Alpha(theme.Lerp(0.45, 0.55, pal.DarkMix)))
+	} else if box.Hovered() {
+		bg = pal.Ink.Alpha(theme.Lerp(0.05, 0.105, pal.DarkMix))
+	}
+	pal.Hover(box.Background(bg))
+	box.Children(func() {
+		ui.Icon(c, icons.Search).Size(13.5, 13.5).TextColor(pal.InkFaint).Shrink(0)
+		in := ui.TextInputBase(c.Key(kp+"pr-search-input"), &p.filterQuery).
+			Label(m.PrSearchPlaceholder()).Placeholder(m.PrSearchPlaceholder()).PlaceholderColor(pal.InkFaint).
+			FontSize(12.5).TextColor(pal.Ink).Grow(1).MinWidth(0).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		if kp == "" {
+			in.Bind(&p.searchHandle)
+		}
+		if in.Shortcut(0, ui.KeyEscape) && p.filterQuery != "" {
+			p.filterQuery = ""
+			c.Invalidate()
+		}
+		if p.filterQuery != "" {
+			kit.SidebarSmallIconButton(c, kp+"pr-search-clear", m.CommonCancel(), m.CommonCancel(), icons.Close, false, pal, func() {
+				p.filterQuery = ""
+				c.Invalidate()
+			}, nil)
+		}
+	})
+}
+
+func (p *Plugin) buildSidebarFilterBar(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, reduced bool) {
+	cur := p.listFilter
+	if cur == "" {
+		cur = "all"
+	}
+	items := []struct{ id, label string }{
+		{"all", m.PrFilterAll()},
+		{"reviewing", m.PrFilterReviewing()},
+		{"authored", m.PrGroupAuthored()},
+	}
+	ui.Row(c.Key(kp + "pr-filter-bar")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+		for _, it := range items {
+			f, active := it, cur == it.id
+			btn := ui.ButtonBase(c.Key(kp+"pr-filter-"+f.id)).Grow(1).MinWidth(0).Height(28).
+				Padding(0, 6).Radius(pal.RBtn).Center().Cursor(ui.CursorPointer).Label(f.label)
+			bg, fg, weight := pal.Ink.Alpha(theme.Lerp(0.025, 0.065, pal.DarkMix)), pal.InkMuted, theme.WeightRegular
+			switch {
+			case btn.Pressed():
+				bg, fg = pal.Elevated, pal.Ink
+			case active:
+				bg, fg, weight = pal.Ink.Alpha(theme.Lerp(0.08, 0.13, pal.DarkMix)), pal.Ink, theme.WeightMedium
+			case btn.Hovered():
 				bg, fg = pal.CardHover, pal.Ink
 			}
-			pal.Hover(btn.Background(bg))
+			pal.Hover(btn.Background(bg).TextColor(fg))
+			theme.ApplyPressMotion(btn, btn.Pressed(), reduced)
 			btn.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).MinWidth(0).Children(func() {
-					p.buildAvatar(c, pal, a.Username, a.AvatarURL, a.BaseURL, 14)
-					ui.Text(c, a.DisplayTitle()).FontSize(theme.FontLabel).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
-					if acctErrs[a.ID] != "" {
-						ui.Box(c).Size(5, 5).Radius(3).Background(pal.Danger).Shrink(0)
-					}
-				})
+				ui.Text(c, f.label).FontSize(12).FontWeight(weight).TextColor(fg).SingleLine().MinWidth(0)
 			})
 			btn.OnClick(func() {
-				p.filterAccount = a.ID
+				p.listFilter = f.id
 				c.Invalidate()
 			})
 		}
 	})
 }
 
-func (p *Plugin) buildListSearchBar(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	ui.Box(c.Key("pr-search-wrap")).Shrink(0).FillWidth().Padding(theme.Space4, theme.Space12, theme.Space8, theme.Space12).Children(func() {
-		box := ui.Row(c.Key("pr-search-box")).FillWidth().Height(theme.HeightDefault).
-			Padding(0, theme.Space10).Gap(theme.Space6).Radius(pal.RBtn).AlignItems(ui.Center)
-		bg := pal.Card
-		if p.searchHandle.Focused(c) || box.Hovered() {
-			bg = pal.CardHover
-		}
-		pal.Hover(box.Background(bg))
-		box.Children(func() {
-			ui.Icon(c, icons.Search).Size(13, 13).TextColor(pal.InkFaint).Shrink(0)
-			inp := ui.TextInputBase(c.Key("pr-search-input"), &p.filterQuery).
-				Label(m.PrSearchPlaceholder()).Placeholder(m.PrSearchPlaceholder()).
-				PlaceholderColor(pal.InkFaint).FontSize(theme.FontSmall).TextColor(pal.Ink).
-				Grow(1).MinWidth(0).Bind(&p.searchHandle).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-			inp.OnTextKey(func(key ui.TextKey) bool {
-				if key.Key == ui.KeyEscape && key.Mods == 0 && p.filterQuery != "" {
-					p.filterQuery = ""
-					c.Invalidate()
-					return true
-				}
-				return false
-			})
-			if p.filterQuery != "" {
-				action.IconButton(c, pal, action.IconSpec{
-					Key: "pr-search-clear", Icon: icons.Close, Label: m.CommonCancel(),
-					Size: 18, IconSize: 10.5, Radius: 9, ShrinkZero: true,
-					OnClick: func() {
-						p.filterQuery = ""
-						c.Invalidate()
-					},
-				})
+func (p *Plugin) buildSidebarAccountPills(
+	c *ui.Context, pal theme.Palette, m locales.Messages, kp string,
+	accounts []domain.AccountView, acctErrs map[string]string, reduced bool,
+) {
+	ui.Row(c.Key(kp + "pr-acct-tabs")).FillWidth().Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
+		emitPill := func(key, label string, active bool, maxW float32, onClick func(), inner func(fg ui.Color)) {
+			btn := ui.ButtonBase(c.Key(key)).Height(24).Padding(0, 7).Radius(pal.RBtn).Cursor(ui.CursorPointer).Shrink(0).Label(label)
+			if maxW > 0 {
+				btn.MaxWidth(maxW)
 			}
+			bg, fg := ui.Transparent, pal.InkMuted
+			if active {
+				bg, fg = pal.Ink.Alpha(theme.Lerp(0.07, 0.12, pal.DarkMix)), pal.Ink
+			} else if btn.Hovered() {
+				bg, fg = pal.CardHover, pal.Ink
+			}
+			pal.Hover(btn.Background(bg))
+			theme.ApplyPressMotion(btn, btn.Pressed(), reduced)
+			btn.Children(func() { inner(fg) })
+			btn.OnClick(onClick)
+		}
+		emitPill(kp+"pr-acct-tab-all", m.PrFilterAll(), p.filterAccount == "", 0, func() {
+			p.filterAccount = ""
+			c.Invalidate()
+		}, func(fg ui.Color) {
+			ui.Text(c, m.PrFilterAll()).FontSize(11.5).TextColor(fg).SingleLine()
 		})
+		for _, acct := range accounts {
+			a := acct
+			emitPill(kp+"pr-acct-tab-"+a.ID, a.DisplayTitle(), p.filterAccount == a.ID, 132, func() {
+				p.filterAccount = a.ID
+				c.Invalidate()
+			}, func(fg ui.Color) {
+				ui.Row(c).AlignItems(ui.Center).Gap(5).MinWidth(0).Children(func() {
+					p.buildAvatar(c, pal, a.Username, a.AvatarURL, a.BaseURL, 13)
+					ui.Text(c, a.DisplayTitle()).FontSize(11.5).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
+					if acctErrs[a.ID] != "" {
+						ui.Box(c).Size(5, 5).Radius(2.5).Background(pal.Danger).Shrink(0)
+					}
+				})
+			})
+		}
 	})
 }
 
 func (p *Plugin) buildPRGroupSection(
-	c *ui.Context, pal theme.Palette, m locales.Messages, group forge.PRGroup,
-	title string, items []forge.PRSummary, selectedKey string, showUnreadDot, isFirst, reduced bool,
+	c *ui.Context, pal theme.Palette, m locales.Messages, kp string,
+	group forge.PRGroup, title string, items []forge.PRSummary,
+	selectedKey string, emphasize, isFirst bool, applyStickyBg func(ui.Element), reduced bool,
 ) {
-	open := strings.TrimSpace(p.filterQuery) != "" || !p.groupCollapsed[group]
-	topPad := theme.Space8
-	if isFirst {
-		topPad = theme.Space4
+	searching := strings.TrimSpace(p.filterQuery) != ""
+	open := searching || !p.groupCollapsed[group]
+	wrap := ui.Column(c.Key(kp + "pr-sec-wrap-" + string(group))).FillWidth()
+	if !isFirst {
+		wrap.Padding(14, 0, 0, 0)
 	}
-	ui.Column(c.Key("pr-grp-"+string(group))).FillWidth().Padding(topPad, 0, 0, 0).Gap(theme.Space2).Children(func() {
-		head := ui.ButtonBase(c.Key("pr-grp-hd-"+string(group))).FillWidth().Height(26).
-			Padding(0, theme.Space8).Radius(pal.RBtn).Cursor(ui.CursorPointer).Expanded(open).Label(title)
-		bg := ui.Transparent
-		if head.Pressed() {
-			bg = pal.Elevated
-		} else if head.Hovered() {
-			bg = pal.CardHover
+	wrap.Children(func() {
+		secKey := kp + "pr-grp-hd-" + string(group)
+		hdrBox := ui.Box(c.Key("box-" + secKey)).FillWidth().Sticky().Top(0).ZIndex(20)
+		if applyStickyBg != nil {
+			applyStickyBg(hdrBox)
 		}
-		pal.Hover(head.Background(bg))
-		head.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-				ui.Text(c, title).FontSize(theme.FontCaption).TextColor(pal.InkFaint).SingleLine().Shrink(0)
-				chev := icons.Chevron
-				if open {
-					chev = icons.ChevronDown
-				}
-				ui.Icon(c, chev).Size(11, 11).TextColor(pal.InkFaint).Shrink(0)
-				ui.Spacer(c)
-				ui.Text(c, fmt.Sprintf("%d", len(items))).FontSize(theme.FontLabel).FontFeatures("tnum").
-					TextColor(pal.InkFaint).SingleLine().Shrink(0)
-			})
-		})
-		head.OnClick(func() {
-			p.groupCollapsed[group] = !p.groupCollapsed[group]
-			c.Invalidate()
-		})
-		display.CollapsibleBlock(c, "pr-grp-body-"+string(group), open, reduced, func() {
-			ui.Column(c).FillWidth().Gap(theme.Space2).Children(func() {
-				for _, item := range items {
-					p.buildPRListRow(c, pal, m, group, item, item.Key() == selectedKey, showUnreadDot)
-				}
-			})
-		})
-	})
-}
-
-func (p *Plugin) buildPRListRow(
-	c *ui.Context, pal theme.Palette, m locales.Messages,
-	group forge.PRGroup, item forge.PRSummary, selected, unreadDot bool,
-) {
-	key := item.Key()
-	now := p.now()
-	exp, hasHL := p.highlightUntil[key]
-	if hasHL && !now.Before(exp) {
-		delete(p.highlightUntil, key)
-		hasHL = false
-	}
-	if hasHL {
-		c.After(exp.Sub(now))
-	}
-
-	btn := ui.ButtonBase(c.Key(fmt.Sprintf("pr-row-%s-%s", group, key))).FillWidth().
-		Padding(theme.Space6, theme.Space8).Radius(pal.RBtn).Cursor(ui.CursorPointer).
-		Label(fmt.Sprintf("%s #%d %s", item.RepoFullName, item.Number, item.Title))
-
-	bg, dotRingBg := ui.Transparent, pal.Shell
-	if btn.Pressed() {
-		bg, dotRingBg = pal.Elevated, pal.Elevated
-	} else if selected || btn.Hovered() {
-		bg, dotRingBg = pal.CardHover, pal.CardHover
-	} else if hasHL {
-		alpha := theme.Lerp(0.10, 0.16, pal.DarkMix)
-		bg = pal.Accent.Alpha(alpha)
-		dotRingBg = pal.Shell.MixOklab(pal.Accent, alpha)
-	}
-	pal.Hover(btn.Background(bg))
-
-	stIcon, stColor := prStatusIconAndColor(pal, item)
-	relTime := ""
-	if !item.UpdatedAt.IsZero() {
-		relTime = kit.SessionAgeFor(m, item.UpdatedAt, now)
-	}
-
-	btn.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Children(func() {
-			// 左侧 22×22 状态图标 + 右下角检查圆点（带行底色描边）
-			ui.Box(c).Size(22, 22).Center().Shrink(0).Children(func() {
-				ui.Icon(c, stIcon).Size(14, 14).TextColor(stColor)
-				if item.Checks != forge.CheckNone {
-					ui.Box(c).Absolute().Right(-2).Bottom(-2).Size(10, 10).Radius(5).
-						Background(dotRingBg).Center().Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(prCheckDotColor(pal, item.Checks))
+		hovered := hdrBox.Hovered()
+		fg := pal.InkFaint
+		if hovered {
+			fg = pal.InkMuted
+		}
+		hdrBox.Children(func() {
+			hdr := ui.ButtonBase(c.Key(secKey)).FillWidth().Height(28).Padding(0, 8).Radius(pal.RBtn).
+				Cursor(ui.CursorPointer).Expanded(open).Label(title)
+			hdr.Children(func() {
+				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().MinWidth(0)
+					if !searching {
+						anim.RotatingChevronReveal(c, open, hovered, 12, fg, reduced)
+					}
+					ui.Spacer(c)
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+						if emphasize {
+							ui.Box(c).Size(6, 6).Radius(3).Background(pal.Accent).Shrink(0)
+						}
+						ui.Text(c, strconv.Itoa(len(items))).FontSize(11.5).FontFeatures("tnum").TextColor(fg).SingleLine()
 					})
+				})
+			})
+			hdr.OnClick(func() {
+				if !searching {
+					p.groupCollapsed[group] = !p.groupCollapsed[group]
+					c.Invalidate()
 				}
 			})
-
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					ui.Text(c, item.Title).FontSize(theme.FontSmall).FontWeight(theme.WeightRegular).
-						TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-					if unreadDot && hasHL {
-						ui.Box(c).Size(5, 5).Radius(3).Background(pal.Accent).Shrink(0)
-					}
-					if relTime != "" {
-						ui.Text(c, relTime).FontSize(theme.FontLabel).FontFeatures("tnum").
-							TextColor(pal.InkFaint).SingleLine().Shrink(0)
-					}
-				})
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					p.buildAvatar(c, pal, item.Author, item.AuthorAvatar, item.BaseURL, 13)
-					ui.Text(c, item.RepoFullName).FontSize(theme.FontCaption).TextColor(pal.InkFaint).
-						SingleLine().MaxWidthPercent(46).Shrink(0)
-					if item.HeadBranch != "" {
-						ui.Text(c, item.HeadBranch).Font("monospace").FontSize(theme.FontLabel).
-							TextColor(pal.InkFaint).SingleLine().Grow(1).MinWidth(0)
-					} else {
-						ui.Spacer(c)
-					}
-					switch strings.ToUpper(item.ReviewState) {
-					case "APPROVED":
-						ui.Icon(c, icons.Check).Size(11, 11).TextColor(pal.Ok).Shrink(0)
-					case "CHANGES_REQUESTED":
-						ui.Icon(c, icons.TriangleAlert).Size(11, 11).TextColor(pal.Danger).Shrink(0)
-					}
-					if item.Additions > 0 || item.Deletions > 0 {
-						display.DiffStat(c, pal, item.Additions, item.Deletions, theme.FontLabel, 4, false, false)
-					}
-				})
+		})
+		anim.PlumeCollapse(c, kp+"pr-col-"+string(group), open, reduced, func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				for _, item := range items {
+					p.buildSidebarPRRow(c, pal, m, kp, group, item, item.Key() == selectedKey, emphasize, reduced)
+				}
 			})
 		})
 	})
-
-	prCopy := item
-	btn.OnClick(func() { p.selectPR(c, prCopy, true) })
 }

@@ -122,11 +122,20 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 		t.Fatalf("expected 1 rail page with badge 1, got %+v", pages)
 	}
 
-	// 2. 宽窗无头渲染：验证三分组、摘要（描述+失败检查自动展开）、展开活动与切换代码 Tab 均正确呈现
+	// 2. 宽窗联合无头渲染（左侧自定义主侧栏 + 右侧主舞台）：验证三分组、摘要（描述+失败检查自动展开）、展开活动与切换代码 Tab 均正确呈现
 	pal := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	pal.Reduced = true
 	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(pal.Shell)
-		p.BuildRailPage(c, pal, msg, domain.RailPageID, 1080, 720)
+		ui.Row(c).Fill().Children(func() {
+			ui.Column(c).Width(248).FillHeight().Background(pal.WindowBg).Children(func() {
+				p.BuildRailPageSidebar(c, pal, msg, stateplugins.PageSidebarReq{
+					PageID: domain.RailPageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
+				})
+			})
+			ui.Box(c).Grow(1).FillHeight().Background(pal.Shell).Children(func() {
+				p.BuildRailPage(c, pal, msg, domain.RailPageID, 832, 720)
+			})
+		})
 	}, 1080, 720)
 	tester.Frame()
 
@@ -202,15 +211,20 @@ func TestPRPageReviewIsolationConfirmFailurePreservesDraftAndAgentHandoff(t *tes
 		t.Fatalf("expected preserved draft + tool args, got input=%q set=%v", a.Composer.Input, a.Composer.PendingDraftSet)
 	}
 
-	// 5. 窄窗模式应展示返回按钮
-	narrowTester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(pal.Shell)
-		p.BuildRailPage(c, pal, msg, domain.RailPageID, 520, 720)
-	}, 520, 720)
-	p.selectPR(nil, pr10, true)
-	narrowTester.Frame()
-	if !narrowTester.HasText(msg.PrBack()) {
-		t.Fatalf("narrow detail view must render back button, texts=%q", narrowTester.Texts())
+	// 5. 窄窗抽屉模式点击 PR 选中并自动收起宿主侧栏抽屉
+	a.SidebarOpen = true
+	drawerTester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(pal.SidebarSurface)
+		p.BuildRailPageSidebar(c, pal, msg, stateplugins.PageSidebarReq{
+			PageID: domain.RailPageID, KeyPrefix: "drawer-", Width: 248, StickyBg: pal.SidebarSurface, ReducedMotion: true,
+		})
+	}, 248, 720)
+	drawerTester.Frame()
+	if err := drawerTester.Click("Add cache"); err != nil {
+		t.Fatalf("drawer click PR row failed: %v", err)
+	}
+	if p.selectedKey != pr11.Key() || a.SidebarOpen {
+		t.Fatalf("clicking PR in narrow drawer must select it and close drawer, selected=%q sidebarOpen=%v", p.selectedKey, a.SidebarOpen)
 	}
 }
 
@@ -365,11 +379,6 @@ func TestPRRefreshVisibilityAtomicZeroRaceAndOverlayContributor(t *testing.T) {
 	if ov.HasRailPageOverlay() {
 		t.Fatal("初始无浮层时 HasRailPageOverlay 应为 false")
 	}
-	p.acctMenuOpen = true
-	if !ov.HasRailPageOverlay() {
-		t.Fatal("账号筛选菜单打开时 HasRailPageOverlay 应为 true")
-	}
-	p.acctMenuOpen = false
 	p.pendingConfirm = &domain.ReviewSubmission{Number: 1}
 	if !ov.HasRailPageOverlay() {
 		t.Fatal("提交确认弹窗打开时 HasRailPageOverlay 应为 true")
