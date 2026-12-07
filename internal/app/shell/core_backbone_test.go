@@ -20,6 +20,7 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -118,8 +119,8 @@ func TestProjectsSidebarGroupingMultiFolderAndTerminalCWD(t *testing.T) {
 	if h.app.CurrentProject() == nil || h.app.CurrentProject().Name != "alpha-repo" {
 		t.Fatalf("添加项目后当前项目应切换为 alpha-repo，实际=%+v", h.app.CurrentProject())
 	}
-	if _, ok := h.tester.Find("项目：alpha-repo"); ok {
-		t.Fatalf("极简单层输入框不应再渲染顶部工作区项目签，当前文本：%q", h.tester.Texts())
+	if r, ok := h.tester.Find("项目：alpha-repo"); ok && r.Y > kit.MainToolbarHeight {
+		t.Fatalf("极简单层输入框不应再渲染顶部工作区项目签，rect=%+v 当前文本：%q", r, h.tester.Texts())
 	}
 	if h.tester.HasText("要在 alpha-repo 里开发什么？") {
 		t.Fatalf("欢迎页不应再展示旧副标题，当前文本：%q", h.tester.Texts())
@@ -688,8 +689,8 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 	if h.app.Workspace.GitStatus.Branch != "main" {
 		t.Fatalf("当前仓库分支应为 main，实际 %q", h.app.Workspace.GitStatus.Branch)
 	}
-	if _, ok := h.tester.Find("项目：" + filepath.Base(repo)); ok {
-		t.Fatal("极简单层输入框选中项目后也不应渲染顶部项目签")
+	if r, ok := h.tester.Find("项目：" + filepath.Base(repo)); ok && r.Y > kit.MainToolbarHeight {
+		t.Fatalf("极简单层输入框选中项目后也不应渲染顶部项目签，rect=%+v", r)
 	}
 	if _, ok := h.tester.Find("打开项目文件"); ok {
 		t.Fatal("选中项目后输入框不应出现「打开项目文件」按钮")

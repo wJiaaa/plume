@@ -107,7 +107,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	if !h.app.sessions.HasActiveChatTitle() {
 		t.Fatal("项目内新建对话页顶栏应显示项目名称与新对话")
 	}
-	projRect, okProj := findTopBarText(h, projGrid.Name)
+	projRect, okProj := findTopBarText(h, m.WorkspaceProjectLabel(projGrid.Name))
 	slashRect, okSlash := findTopBarText(h, "/")
 	newChatRect, okTitle := findTopBarText(h, m.MenuNewChat())
 	if !okProj || !okSlash || !okTitle {
@@ -119,7 +119,15 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	if _, hasMore := h.tester.Find(m.SidebarSessionActions()); hasMore {
 		t.Fatal("未落库的项目新建对话不应显示「⋯」会话操作按钮")
 	}
+	// 移开指针收起侧栏悬停卡片后拍默认态，再悬停顶栏项目名拍悬停与路径 Tooltip 态。
+	h.tester.Move(700, 400)
+	h.settle()
 	saveTitlebarShot(t, h, shotDir, "01-new-project-chat-light.png")
+
+	h.tester.Move(projRect.X+projRect.W/2, projRect.Y+projRect.H/2)
+	h.tester.Advance(600 * time.Millisecond)
+	h.settle()
+	saveTitlebarShot(t, h, shotDir, "02-new-project-chat-hover-light.png")
 
 	// 3. 点击顶栏项目名称：应在顶栏正下方弹出项目切换器，且点击另一个项目即时切换顶栏名称。
 	if err := h.tester.Click(m.WorkspaceProjectLabel(projGrid.Name)); err != nil {
@@ -136,20 +144,50 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	if pickerRect.Y < projRect.Y+projRect.H {
 		t.Fatalf("顶栏触发的项目选择器应向下弹出而非向上截断：proj=%v picker=%v", projRect, pickerRect)
 	}
-	saveTitlebarShot(t, h, shotDir, "02-project-picker-open-light.png")
+	saveTitlebarShot(t, h, shotDir, "03-project-picker-open-light.png")
 
-	if err := h.tester.Click(projPlume.Name); err != nil {
-		t.Fatalf("在项目选择器切换至 plume 失败: %v", err)
+	var plumeItem ui.Rect
+	foundPlumeItem := false
+	for _, info := range h.tester.AccessAll() {
+		if info.Name == projPlume.Name &&
+			info.Bounds.X >= pickerRect.X && info.Bounds.X < pickerRect.X+pickerRect.W &&
+			info.Bounds.Y >= pickerRect.Y && info.Bounds.Y < pickerRect.Y+pickerRect.H {
+			plumeItem = info.Bounds
+			foundPlumeItem = true
+			break
+		}
 	}
+	if !foundPlumeItem {
+		t.Fatalf("项目选择器浮层中找不到 %q 菜单项，picker=%v", projPlume.Name, pickerRect)
+	}
+	h.tester.ClickAt(plumeItem.X+plumeItem.W/2, plumeItem.Y+plumeItem.H/2)
 	h.settle()
 	if h.app.Workspace.ProjectPickerOpen || h.app.Prefs.SelectedProjectID != projPlume.ID {
 		t.Fatalf("选择 plume 后应关闭选择器并切换项目：open=%v selected=%q", h.app.Workspace.ProjectPickerOpen, h.app.Prefs.SelectedProjectID)
 	}
-	if _, ok := findTopBarText(h, projPlume.Name); !ok {
+	if _, ok := findTopBarText(h, m.WorkspaceProjectLabel(projPlume.Name)); !ok {
 		t.Fatalf("切换项目后顶栏应立即更新为 plume，texts=%q", h.tester.Texts())
 	}
 
-	// 4. 点击侧栏顶部「+ 新对话」按钮：应清空项目选中态并回归无项目欢迎页。
+	// 3b. 再次点开顶栏项目名并点击「不在项目中工作」：应退出项目并回归无项目欢迎页。
+	if err := h.tester.Click(m.WorkspaceProjectLabel(projPlume.Name)); err != nil {
+		t.Fatalf("再次点击顶栏项目名失败: %v", err)
+	}
+	h.settle()
+	if err := h.tester.Click(m.WorkspaceNoProject()); err != nil {
+		t.Fatalf("点击「不在项目中工作」失败: %v", err)
+	}
+	h.settle()
+	if h.app.Prefs.SelectedProjectID != "" || h.app.sessions.HasActiveChatTitle() {
+		t.Fatalf("选择不在项目中工作后应回到无项目空白欢迎页：selected=%q hasTitle=%v", h.app.Prefs.SelectedProjectID, h.app.sessions.HasActiveChatTitle())
+	}
+
+	// 4. 先重新选中 plume 新建会话，再点击侧栏顶部「+ 新对话」按钮：应清空项目选中态并回归无项目欢迎页。
+	h.app.Prefs.SelectedProjectID = projPlume.ID
+	h.settle()
+	if !h.app.sessions.HasActiveChatTitle() {
+		t.Fatal("选中 plume 项目后顶栏应显示项目面包屑")
+	}
 	if err := h.tester.Click(m.MenuNewChat()); err != nil {
 		t.Fatalf("点击侧栏顶部新对话按钮失败: %v", err)
 	}
@@ -171,12 +209,12 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	if !(pRect.X+pRect.W <= sRect.X+1 && sRect.X+sRect.W <= tRect.X+1 && tRect.X+tRect.W <= moreRect.X+1) {
 		t.Fatalf("项目已有会话顶栏顺序错乱：proj=%v slash=%v title=%v more=%v", pRect, sRect, tRect, moreRect)
 	}
-	saveTitlebarShot(t, h, shotDir, "03-existing-project-chat-light.png")
+	saveTitlebarShot(t, h, shotDir, "04-existing-project-chat-light.png")
 
 	// 深色模式渲染校验。
 	h.tester.SetDark(true)
 	h.settle()
-	saveTitlebarShot(t, h, shotDir, "04-existing-project-chat-dark.png")
+	saveTitlebarShot(t, h, shotDir, "05-existing-project-chat-dark.png")
 	h.tester.SetDark(false)
 	h.settle()
 
@@ -221,5 +259,5 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	if longTitleRect.X+longTitleRect.W > longMoreRect.X+0.5 {
 		t.Fatalf("窄窗口下长标题应截断让位给按钮：title=%v more=%v", longTitleRect, longMoreRect)
 	}
-	saveTitlebarShot(t, h, shotDir, "05-narrow-long-breadcrumb.png")
+	saveTitlebarShot(t, h, shotDir, "06-narrow-long-breadcrumb.png")
 }

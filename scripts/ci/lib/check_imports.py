@@ -1008,6 +1008,7 @@ ALLOWED_MATRIX = {
         "plume/internal/app/state/kit/pane",
         "plume/internal/core/llm",
         "plume/internal/core/session",
+        "plume/internal/core/workspace/project",
         "plume/internal/infra/locales",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
