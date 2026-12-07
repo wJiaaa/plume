@@ -23,53 +23,45 @@ import (
 // 所有后台持久化、Agent 与并发运行时服务统一收敛在不可变指针 RT (*Runtime) 中，后台通过 RT.Dispatch 回流主线程。
 type App struct {
 	// 后台并发运行时唯一入口（构造期一次建齐）
-	RT *Runtime
+	RT      *Runtime
+	Signals kit.UISignals
 
 	// 数据目录、偏好与模型网关（主线程独占）
-	DataDir             string
-	AgentRuntime        AgentRuntimeState
-	NewModel            ModelFactory
-	ErrorText           string
-	PendingToasts       []ui.Toast
-	Prefs               Preferences
-	Gateway             magpie.Gateway
-	GatewayError        string
-	MagpieFallback      providers.MagpieFallbackTracker
-	Providers           []llm.ProviderConfig
-	ChatgptProviders    []llm.ProviderConfig
-	PluginProviders     []llm.ProviderConfig
-	ProviderRegistry    *providers.Registry
-	ChatgptAccountLabel string
-	ProviderStore       *providers.Store
-	ChatgptSource       *providers.ChatGPTSource
-	ProviderHTTPClient  *http.Client
-	OpenExternalURL     func(string) error
-	LegacyHomeDir       string
-	NewProviderModel    func(ComposerModel) agent.Model
-	Models              []ComposerModel
-	ModelIdx            int
+	DataDir, ErrorText, GatewayError, ChatgptAccountLabel, LegacyHomeDir string
+	AgentRuntime                                                         AgentRuntimeState
+	NewModel                                                             ModelFactory
+	PendingToasts                                                        []ui.Toast
+	Prefs                                                                Preferences
+	Gateway                                                              magpie.Gateway
+	MagpieFallback                                                       providers.MagpieFallbackTracker
+	Providers, ChatgptProviders, PluginProviders                         []llm.ProviderConfig
+	ProviderRegistry                                                     *providers.Registry
+	ProviderStore                                                        *providers.Store
+	ChatgptSource                                                        *providers.ChatGPTSource
+	ProviderHTTPClient                                                   *http.Client
+	OpenExternalURL                                                      func(string) error
+	NewProviderModel                                                     func(ComposerModel) agent.Model
+	Models                                                               []ComposerModel
+	ModelIdx                                                             int
 
 	// 会话列表、视图缓存与导航历史
-	Sessions   []session.Summary
-	Projects   []project.Project
-	Views      map[string]*SessionView
-	Draft      *SessionView
-	Drafts     map[string]SessionDraft
-	CurrentID  string
-	History    []string
-	HistoryIdx int
-	NextMsgID  int
+	Sessions               []session.Summary
+	Projects               []project.Project
+	Views                  map[string]*SessionView
+	Draft                  *SessionView
+	Drafts                 map[string]SessionDraft
+	CurrentID              string
+	History                []string
+	HistoryIdx, NextMsgID  int
 
 	// 侧栏与主内容列宽布局
-	SidebarOpen             bool
-	SidebarResizer          kit.EdgeResizerState
-	SidebarScroll           ui.ScrollState
-	SidebarDrawerScroll     ui.ScrollState
-	SessionList             SessionListState
-	SessionMenuAnchorHandle ui.Handle
-	ChatTitleMenuHandle     ui.Handle
-	ChatPaneHandle          ui.Handle
-	ChatSplit               ChatSplitState
+	SidebarOpen                                           bool
+	SidebarResizer                                        kit.EdgeResizerState
+	SidebarScroll, SidebarDrawerScroll                    *ui.ScrollState
+	SessionList                                           SessionListState
+	SessionMenuAnchorHandle, ChatTitleMenuHandle          ui.Element
+	ChatPaneHandle                                        ui.Element
+	ChatSplit                                             ChatSplitState
 
 	// 命名子域状态（显式命名字段，取消匿名嵌入）
 	Host      HostBridgeState
@@ -79,11 +71,9 @@ type App struct {
 	Composer  ComposerUIState
 	Overlays  OverlayUIState
 
-	// 声明式插件 UI 表面快照（仅消费不可变 uischema 快照与纯值回调，不持有 pluginhost 引用）
+	// 声明式插件 UI 表面快照（仅消费不可变 uischema 快照与纯值回调）与换肤工坊内置扩展状态
 	PluginSurfaces *pluginsurface.State
-
-	// 换肤工坊内置扩展状态（皮肤库、主题覆写缓存与面板弹窗）
-	SkinStudio SkinStudioState
+	SkinStudio     SkinStudioState
 }
 
 // SessionUIEntry 汇总单个会话在多窗口与双会话分屏间共享的 UI 单一事实源（草稿、面板态、滚动位等）。
@@ -94,90 +84,69 @@ type SessionUIEntry struct {
 
 // WorkspaceCacheEntry 缓存单个工作目录的 Git 状态与项目级安全配置快照，避免分屏不同项目时互相覆盖。
 type WorkspaceCacheEntry struct {
-	GitStatus        gitutil.Status
-	HasGit           bool
-	GitStatusLoading bool
-	ProjectCfg       project.ProjectConfig
-	HasCfg           bool
-	CfgLoading       bool
-	CfgSnapSig       uint64
-	Branches         gitutil.BranchList
-	HasBranch        bool
-	BranchLoading    bool
-	GitFiles         []string
-	GitFilesLoaded   bool
-	GitFilesLoading  bool
+	GitStatus                         gitutil.Status
+	HasGit, GitStatusLoading          bool
+	ProjectCfg                        project.ProjectConfig
+	HasCfg, CfgLoading                bool
+	CfgSnapSig                        uint64
+	Branches                          gitutil.BranchList
+	HasBranch, BranchLoading          bool
+	GitFiles                          []string
+	GitFilesLoaded, GitFilesLoading   bool
 }
 
 // HostBridgeState 封装主线程调用的宿主原生桌面回调（零并发原语）。
 type HostBridgeState struct {
-	SetVibrancy              func(bool)
-	SetFontSmoothing         func(bool)
-	ApplyThemeSource         func(mygo.ThemeSource)
-	NotifyDesktop            func(sessionID, title, body string)
-	SetKeepAwake             func(active bool)
-	MainWindowBounds         func() mygo.Rectangle
-	IsWindowFocused          func() bool
-	FocusMainWindow          func()
-	MinimizeMainWindow       func()
-	ToggleMaximizeMainWindow func()
-	CloseMainWindow          func()
-	RefreshTray              func()
-	OpenAtLogin              func() bool
-	SetOpenAtLogin           func(bool) error
-	ChosenLocale             func() string
-	SetLocale                func(string)
-	Updater                  AppUpdater
-	Upd                      UpdateState
-	NewPopoutWindow          PopoutWindowFactory
-	NewWebView               func(opts mygo.WebViewOptions) (*mygo.WebView, error)
-	OpenFileDialog           func(opts mygo.OpenDialogOptions) ([]string, error)
-	OpenDirDialog            func(opts mygo.OpenDialogOptions) ([]string, error)
-	SaveFileDialog           func(opts mygo.SaveDialogOptions) (string, error)
-	ReadClipboardImage       func() []byte
-	ReadClipboardFiles       func() ([]string, error)
-	WriteClipboardText       func(string)
-	WriteClipboardImage      func([]byte) error
-	OpenPathFn               func(path string) error
-	OpenCommandFileFn        func(path string) error
-	TrashPathFn              func(path string) error
-	KeepAwakeActive          bool
+	SetVibrancy, SetFontSmoothing                      func(bool)
+	ApplyThemeSource                                   func(mygo.ThemeSource)
+	NotifyDesktop                                      func(sessionID, title, body string)
+	SetKeepAwake                                       func(active bool)
+	MainWindowBounds                                   func() mygo.Rectangle
+	IsWindowFocused                                    func() bool
+	FocusMainWindow, MinimizeMainWindow                func()
+	ToggleMaximizeMainWindow, CloseMainWindow          func()
+	RefreshTray                                        func()
+	OpenAtLogin                                        func() bool
+	SetOpenAtLogin                                     func(bool) error
+	ChosenLocale                                       func() string
+	SetLocale                                          func(string)
+	Updater                                            AppUpdater
+	Upd                                                UpdateState
+	NewPopoutWindow                                    PopoutWindowFactory
+	NewWebView                                         func(opts mygo.WebViewOptions) (*mygo.WebView, error)
+	OpenFileDialog, OpenDirDialog                      func(opts mygo.OpenDialogOptions) ([]string, error)
+	SaveFileDialog                                     func(opts mygo.SaveDialogOptions) (string, error)
+	ReadClipboardImage                                 func() []byte
+	ReadClipboardFiles                                 func() ([]string, error)
+	WriteClipboardText                                 func(string)
+	WriteClipboardImage                                func([]byte) error
+	OpenPathFn, OpenCommandFileFn, TrashPathFn         func(path string) error
+	KeepAwakeActive                                    bool
 }
 
 // WorkspaceUIState 封装项目菜单、多源目录、Git 分支状态、项目配置与按目录索引的 WorkspaceCache。
 type WorkspaceUIState struct {
-	ProjectMenu             *ProjectMenuState
-	ProjectMenuAnchorHandle ui.Handle
-	ProjectPickerOpen       bool
-	ProjectPickerHandle     ui.Handle
-	ProjectPickerQuery      string
-	ProjectSearchHandle     ui.Handle
-	ProjectPickerScroll     ui.ScrollState
-	ProjectFoldersModal     string
-	ProjectEditName         string
-	ProjectEditInput        ui.Handle
-	ProjectRemoveConfirm    *ProjectRemoveState
-	ProjectCreate           *ProjectCreateState
-	BranchMenuOpen          bool
-	BranchChipHandle        ui.Handle
-	BranchMenuQuery         string
-	BranchSearchHandle      ui.Handle
-	BranchMenuScroll        ui.ScrollState
-	BranchSwitching         bool
-	BranchCache             map[string]gitutil.BranchList
-	BranchLoadingCWD        string
-	BranchLoadGen           int
-	GitStatusPath           string
-	GitStatus               *gitutil.Status
-	GitStatusCache          map[string]gitutil.Status
-	GitStatusBusy           bool
-	GitStatusGen            int
-	EnvCommitState          *GitPanelState
-	ProjectCfgCWD           string
-	ProjectCfgLoaded        bool
-	ProjectCfg              project.ProjectConfig
-	ProjectCfgGen           int
-	WorkspaceCache          map[string]*WorkspaceCacheEntry
+	ProjectMenu                                        *ProjectMenuState
+	ProjectMenuAnchorHandle, ProjectPickerHandle       ui.Element
+	ProjectPickerOpen                                  bool
+	ProjectPickerQuery, ProjectFoldersModal            string
+	ProjectSearchHandle, ProjectEditInput              ui.Element
+	ProjectPickerScroll, BranchMenuScroll              *ui.ScrollState
+	ProjectEditName                                    string
+	ProjectRemoveConfirm                               *ProjectRemoveState
+	ProjectCreate                                      *ProjectCreateState
+	BranchMenuOpen, BranchSwitching                    bool
+	BranchChipHandle, BranchSearchHandle               ui.Element
+	BranchMenuQuery, BranchLoadingCWD                  string
+	BranchCache                                        map[string]gitutil.BranchList
+	BranchLoadGen, GitStatusGen, ProjectCfgGen         int
+	GitStatusPath, ProjectCfgCWD                       string
+	GitStatus                                          *gitutil.Status
+	GitStatusCache                                     map[string]gitutil.Status
+	GitStatusBusy, ProjectCfgLoaded                    bool
+	EnvCommitState                                     *GitPanelState
+	ProjectCfg                                         project.ProjectConfig
+	WorkspaceCache                                     map[string]*WorkspaceCacheEntry
 }
 
 func (a *App) WorkspaceCacheEntryFor(cwd string) *WorkspaceCacheEntry {
@@ -269,22 +238,33 @@ func (a *App) EnqueueToast(t ui.Toast) {
 		for i := range a.PendingToasts {
 			if a.PendingToasts[i].ID == id {
 				a.PendingToasts[i] = t
+				a.Signals.Notify(kit.DomainOverlays)
 				return
 			}
 		}
 	}
 	a.PendingToasts = append(a.PendingToasts, t)
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+// currentUIContext 返回当前渲染/事件回调绑定的窗口上下文，在无头纯逻辑调用中无活跃窗口时安全返回 nil。
+func currentUIContext() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
 }
 
 // ReduceMotion 返回当前上下文生效的三态「减少动态效果」布尔值。
-func (a *App) ReduceMotion(c *ui.Context) bool {
+func (a *App) ReduceMotion() bool {
 	switch a.Prefs.ReduceMotionMode() {
 	case "on":
 		return true
 	case "off":
 		return false
 	default:
-		return c.Preferences().ReduceMotion
+		if c := currentUIContext(); c != nil {
+			return c.Preferences().ReduceMotion
+		}
+		return false
 	}
 }
 
@@ -328,10 +308,8 @@ func (a *App) CloseTransientPopovers() {
 	a.Workspace.ProjectMenu = nil
 	a.SessionList.ProjectSortMenuOpen, a.Workspace.ProjectPickerOpen, a.Workspace.BranchMenuOpen = false, false, false
 	a.SessionList.Shortcuts.CloseTransient()
-	a.Overlays.PermMenuOpen = false
-	a.Overlays.ModelMenuOpen = false
-	a.Overlays.NotifyMenuOpen = false
-	a.Overlays.ContextMenuOpen = false
+	a.Overlays.PermMenuOpen, a.Overlays.ModelMenuOpen = false, false
+	a.Overlays.NotifyMenuOpen, a.Overlays.ContextMenuOpen = false, false
 	a.Overlays.ThinkingMenuOpen, a.Overlays.ThinkingHelpOpen = false, false
 	a.SkinStudio.DismissQuickPopover()
 	a.ClosePanelAddMenu()
@@ -345,6 +323,7 @@ func (a *App) CloseTransientPopovers() {
 	if v := a.CurrentView(); v != nil {
 		v.SelQuote.Dismiss()
 	}
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // ResolvedCodeFont 返回带中文回退链的最终生效代码字体栈。
@@ -362,37 +341,57 @@ func (a *App) OpenImageLightbox(images []LightboxImage, index int) {
 }
 
 // CloseImageLightbox 关闭当前图片灯箱。
-func (a *App) CloseImageLightbox() { a.Overlays.Lightbox = nil }
+func (a *App) CloseImageLightbox() {
+	a.Overlays.Lightbox = nil
+	a.Signals.Notify(kit.DomainOverlays)
+}
 
-type popoutWindowBinding struct{ sw *SessionPopoutWindow }
-type popoutWindowCtxKey struct{}
-
-// BindWindowPopout 将独立会话弹出窗口绑定到窗口根元素，供该窗口帧内按上下文读取，避免跨窗口写全局字段。
-func BindWindowPopout(c *ui.Context, sw *SessionPopoutWindow) {
-	if c != nil {
-		ui.Local(c.Root(), popoutWindowCtxKey{}, func() popoutWindowBinding { return popoutWindowBinding{} }).sw = sw
+// BindWindowPopout 将当前渲染窗口的 ui.Context 绑定到独立会话弹出窗口，供帧内跨组件识别所在窗口。
+func (a *App) BindWindowPopout(sw *SessionPopoutWindow) {
+	c := ui.Current()
+	if a == nil || sw == nil || c == nil {
+		return
 	}
+	sw.UICtx = c
+	if a.Panels.SessionWindows == nil {
+		a.Panels.SessionWindows = map[string]*SessionPopoutWindow{}
+	}
+	if _, ok := a.Panels.SessionWindows[sw.SessionID]; !ok {
+		a.Panels.SessionWindows[sw.SessionID] = sw
+	}
+	ui.OnCleanup(func() {
+		if sw.UICtx == c {
+			sw.UICtx = nil
+		}
+	})
 }
 
 // WindowPopout 返回当前渲染窗口绑定的独立会话弹出窗口；主窗口返回 nil。
-func WindowPopout(c *ui.Context) *SessionPopoutWindow {
+func (a *App) WindowPopout() *SessionPopoutWindow {
+	if a == nil || len(a.Panels.SessionWindows) == 0 {
+		return nil
+	}
+	c := currentUIContext()
 	if c == nil {
 		return nil
 	}
-	return ui.Local(c.Root(), popoutWindowCtxKey{}, func() popoutWindowBinding { return popoutWindowBinding{} }).sw
-}
-
-// WindowPopoutPane 返回当前渲染窗口所属的独立会话窗格；主窗口返回 nil。
-func WindowPopoutPane(c *ui.Context) *ChatPane {
-	if sw := WindowPopout(c); sw != nil {
-		return sw.EnsurePane()
+	for _, sw := range a.Panels.SessionWindows {
+		if sw != nil && sw.UICtx == c {
+			return sw
+		}
 	}
 	return nil
 }
 
-// WindowPopoutPaneID 返回当前渲染窗口所属的独立会话窗格 ID；主窗口返回空串。
-func WindowPopoutPaneID(c *ui.Context) string {
-	if cp := WindowPopoutPane(c); cp != nil {
+// WindowPopoutPane 与 WindowPopoutPaneID 返回当前渲染窗口所属的独立会话窗格及其 ID；主窗口返回空值。
+func (a *App) WindowPopoutPane() *ChatPane {
+	if sw := a.WindowPopout(); sw != nil {
+		return sw.EnsurePane()
+	}
+	return nil
+}
+func (a *App) WindowPopoutPaneID() string {
+	if cp := a.WindowPopoutPane(); cp != nil {
 		return cp.ID
 	}
 	return ""

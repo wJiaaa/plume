@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
@@ -40,11 +41,11 @@ type PanelHostState struct {
 	PanelOpen            bool
 	PanelResizer         kit.EdgeResizerState
 	PanelLastBodyW       float32
-	PanelHandle          ui.Handle
+	PanelHandle          ui.Element
 	PanelRect            ui.Rect
 	FilesDropHandler     func(st *FilesPanelState, paths []string) bool
 	PanelTabs            []*PanelTab
-	PanelTabScroll       ui.ScrollState
+	PanelTabScroll       *ui.ScrollState
 	PanelTabScrollToID   int
 	PanelHeader          PanelHeaderState
 	ActivePanelTabID     int
@@ -52,8 +53,8 @@ type PanelHostState struct {
 	NextTerminalNum      int
 	PanelAddMenuOpen     bool
 	PanelAddMenuIdx      int
-	PanelAddBtnHandle    ui.Handle
-	PanelAddMenuHandle   ui.Handle
+	PanelAddBtnHandle    ui.Element
+	PanelAddMenuHandle   ui.Element
 	StartPane            StartPaneState
 	SessionPanels        map[string]*SessionPanelState
 	SessionWindows       map[string]*SessionPopoutWindow
@@ -84,10 +85,10 @@ const (
 type PanelTab struct {
 	Id     int
 	Kind   PanelTabKind
-	Handle ui.Handle
+	Handle ui.Element
 
 	// 开始页滚动状态
-	StartScroll ui.ScrollState
+	StartScroll *ui.ScrollState
 
 	// 终端标签字段
 	Number             int
@@ -103,12 +104,12 @@ type PanelTab struct {
 	SearchOpen         bool
 	SearchFocusPending bool
 	SearchQuery        string
-	SearchHandle       ui.Handle
+	SearchHandle       ui.Element
 	SearchStatus       terminal.SearchStatus
 	TermDarkMix        float32
 	TermDarkMixSet     bool
-	TermThemeBg        ui.Color
-	TermThemeFg        ui.Color
+	TermThemeBg        s.Color
+	TermThemeFg        s.Color
 	TermFontFamily     string
 	TermFontSize       float32
 
@@ -144,7 +145,7 @@ type FilesPanelState struct {
 	SelectedPaths     map[string]bool
 	AnchorPath        string
 	PendingFocusPath  string
-	FocusHandle       ui.Handle
+	FocusHandle       ui.Element
 	Query             string
 	PrevQuery         string
 	SearchScope       string
@@ -153,22 +154,22 @@ type FilesPanelState struct {
 	SearchGen         int
 	SearchCancel      context.CancelFunc
 	SearchTimer       *time.Timer
-	SearchInputHandle ui.Handle
+	SearchInputHandle ui.Element
 	TreeGen           int
-	TreeListState     ui.ListState
-	SearchListState   ui.ListState
-	TreeScroll        ui.ScrollState
-	SearchScroll      ui.ScrollState
+	TreeScrollTo      func(int)
+	SearchScrollTo    func(int)
+	TreeScroll        *ui.ScrollState
+	SearchScroll      *ui.ScrollState
 
 	CreatingFile  bool
 	CreatingDir   bool
 	CreateBaseDir string
 	NewFileDraft  string
-	NewFileInput  ui.Handle
+	NewFileInput  ui.Element
 
 	RenamingPath       string
 	RenameDraft        string
-	RenameInput        ui.Handle
+	RenameInput        ui.Element
 	RenameFocusPending bool
 
 	Clipboard       FileClipboard
@@ -340,7 +341,7 @@ type TerminalCloseConfirmState struct {
 type TerminalRenameState struct {
 	TabID        int
 	Draft        string
-	InputHandle  ui.Handle
+	InputHandle  ui.Element
 	FocusPending bool
 }
 
@@ -356,21 +357,21 @@ type SkinStudioState struct {
 
 	DialogOpen            bool
 	SuppressBackdropPress bool
-	RailBtnHandle         ui.Handle
+	RailBtnHandle         ui.Element
 	RailHovered           bool
 	QuickPopoverOpen      bool
 	QuickSuppressed       bool
 	QuickHoverSince       time.Time
 	QuickLeaveSince       time.Time
-	QuickScroll           ui.ScrollState
-	Scroll                ui.ScrollState
+	QuickScroll           *ui.ScrollState
+	Scroll                *ui.ScrollState
 	SaveDialogOpen        bool
 	SaveName              string
-	SaveInputHandle       ui.Handle
+	SaveInputHandle       ui.Element
 	SaveFocusPending      bool
 	ImportDialogOpen      bool
 	ImportSource          string
-	ImportInputHandle     ui.Handle
+	ImportInputHandle     ui.Element
 	ImportFocusPend       bool
 	RemoveConfirm         *skinstudio.StudioSkin
 }

@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit/pane"
 )
@@ -140,5 +142,37 @@ func TestPopoutFocusAtomicStateConcurrent(t *testing.T) {
 	wg.Wait()
 	if a.HasFocusedPopoutAtomic() {
 		t.Fatal("并发收尾后全部弹出窗均已清零，应返回 false")
+	}
+}
+
+func TestWindowPopoutBindingAndStreamSignals(t *testing.T) {
+	a := &App{}
+	sw := &SessionPopoutWindow{SessionID: "s-pop"}
+	var gotID string
+	var gotPane *ChatPane
+	tt := ui.NewTester(func() {
+		a.BindWindowPopout(sw)
+		gotID = a.WindowPopoutPaneID()
+		gotPane = a.WindowPopoutPane()
+		ui.Text("popout")
+	}, 200, 120)
+	tt.Frame()
+	if gotID != pane.PopoutPrefix+"s-pop" || gotPane == nil {
+		t.Fatalf("BindWindowPopout 应绑定当前 ui.Context：id=%q pane=%v", gotID, gotPane)
+	}
+	if a.WindowPopout() != nil {
+		t.Fatalf("窗口作用域外 WindowPopout 应返回 nil")
+	}
+
+	msg := &ChatMessage{Text: "hello", Thinking: "step1"}
+	ss := msg.EnsureStream()
+	if ss == nil || ss.Text.Peek() != "hello" || ss.Thinking.Peek() != "step1" || ss.Done.Peek() {
+		t.Fatalf("EnsureStream 初始信号值异常")
+	}
+	msg.Text = "hello world"
+	msg.Done = true
+	msg.SyncStream(true)
+	if ss.Text.Peek() != "hello world" || !ss.Done.Peek() || ss.Progress.Peek() != 1 {
+		t.Fatalf("SyncStream 应增量同步流式信号")
 	}
 }

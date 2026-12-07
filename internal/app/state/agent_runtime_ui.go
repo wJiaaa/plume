@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
@@ -290,8 +291,8 @@ func (a *App) ResolveDesktopNotifySessionID(sessionID string) (string, bool) {
 }
 
 // DrawActionSpinner 绘制动作按钮与状态条的统一旋转指示器，并自动遵循当前减弱动效偏好。
-func (a *App) DrawActionSpinner(c *ui.Context, size float32, col ui.Color) {
-	anim.DrawActionSpinner(c, size, col, a.ReduceMotion(c))
+func (a *App) DrawActionSpinner(size float32, col s.Color) {
+	anim.DrawActionSpinner(size, col, a.ReduceMotion())
 }
 
 // WrapWebViewFactory 将返回 (*mygo.WebView, error) 的宿主工厂统一包装为外部插件槽位所需的无错工厂。
@@ -327,9 +328,9 @@ func ExtractPopoutWebViewFactory(win PopoutWindow) func(mygo.WebViewOptions) *my
 }
 
 // ResolveSessionWebViewTarget 解析当前对话流/审批/代码块所属窗口（主窗或独立会话弹出窗）及其 WebView 构造工厂。
-func ResolveSessionWebViewTarget(a *App, c *ui.Context, cp *ChatPane) (popout bool, windowID string, newWV func(mygo.WebViewOptions) *mygo.WebView) {
+func ResolveSessionWebViewTarget(a *App, cp *ChatPane) (popout bool, windowID string, newWV func(mygo.WebViewOptions) *mygo.WebView) {
 	windowID = "main"
-	if sw := WindowPopout(c); sw != nil {
+	if sw := a.WindowPopout(); sw != nil {
 		return true, "session-" + sw.SessionID, ExtractPopoutWebViewFactory(sw.Win)
 	}
 	if a != nil {
@@ -385,7 +386,7 @@ func ResolvePanelWebViewTarget(a *App, tab *PanelTab, override func(mygo.WebView
 type RailMeterPopoverState struct {
 	HoveredID, ShownID, Suppressed string
 	HoverSince, LeaveSince         time.Time
-	Handles                        map[string]ui.Handle
+	Handles                        map[string]ui.Element
 }
 
 // 侧栏环形指标与自定义页侧栏纯值类型别名，供 sidebar/rail 域直接消费而无需引用插件扩展注册表包。

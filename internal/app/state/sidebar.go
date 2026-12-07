@@ -32,7 +32,7 @@ type ProjectRemoveState struct{ ProjectID, Name, Path string }
 type ProjectCreateState struct {
 	Name      string
 	Folders   []string
-	NameInput ui.Handle
+	NameInput ui.Element
 }
 
 type SessionActivity string
@@ -51,7 +51,7 @@ type SessionMenuState struct {
 	Point               ui.Point
 	Mode                string // "" 主菜单 | "projects" 原地切换的项目页
 	OpenInSubmenu       bool
-	OpenInAnchorHandle  ui.Handle
+	OpenInAnchorHandle  ui.Element
 	OpenInLeaveAt       time.Time
 	OpenInPointerInside bool
 	OpenInRowWasHovered bool
@@ -62,7 +62,7 @@ type SessionRenameState struct {
 	Draft     string
 	Saving    bool
 	ErrText   string
-	Input     ui.Handle
+	Input     ui.Element
 }
 
 type SessionDeleteState struct {
@@ -125,7 +125,7 @@ type SessionListState struct {
 	ConfirmDelete *SessionDeleteState
 
 	ProjectSortMenuOpen  bool
-	ProjectSortBtnHandle ui.Handle
+	ProjectSortBtnHandle ui.Element
 	ShownByProject       map[string]int
 
 	ProjDrag  SidebarProjectDragState
@@ -163,8 +163,8 @@ type SidebarShortcutsUIState struct {
 	LongPressID, LongPressSlot                        string
 	PickerClosedAt, TopNavPickerClosedAt              time.Time
 	TopMoreClosedAt, ListMoreClosedAt, LongPressSince time.Time
-	TopAnchorHandle, TopNavAnchorHandle               ui.Handle
-	TopMoreHandle, ListMoreHandle                     ui.Handle
+	TopAnchorHandle, TopNavAnchorHandle               ui.Element
+	TopMoreHandle, ListMoreHandle                     ui.Element
 	ContextMenu                                       *SidebarShortcutMenuState
 	Drag, TopNavDrag                                  SidebarShortcutDragState
 	ItemRects, TopNavRects                            map[string]ui.Rect

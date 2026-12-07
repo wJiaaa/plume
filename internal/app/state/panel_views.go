@@ -62,7 +62,7 @@ type GitPanelState struct {
 	Worktrees      []gitutil.WorktreeRef
 	SubRepos       []string
 	RepoMenuOpen   bool
-	RepoMenuAnchor ui.Handle
+	RepoMenuAnchor ui.Element
 
 	SyncKind          string // "", "pull", "push", "fetch"
 	SyncCancel        context.CancelFunc
@@ -75,7 +75,7 @@ type GitPanelState struct {
 	OpenUnstaged  map[string]bool
 	CollapsedDirs map[string]bool
 	DiffCache     map[string]*GitDiffEntry
-	ChangesScroll ui.ScrollState
+	ChangesScroll *ui.ScrollState
 
 	// 改动视图派生缓存（仅在 status 实际写入时递增 statusRev，避免异步刷新期间用新 gen 锁死旧缓存）。
 	StatusRev             int
@@ -93,17 +93,17 @@ type GitPanelState struct {
 	// 提交与推送弹窗状态（对齐 Electron CommitPushDialog）。
 	CommitDialogOpen      bool
 	CommitMsg             string
-	CommitInput           ui.Handle
+	CommitInput           ui.Element
 	CommitIncludeUnstaged bool
 	CommitTargetNew       bool
 	CommitNewBranch       string
-	CommitNewBranchInput  ui.Handle
+	CommitNewBranchInput  ui.Element
 	CommitBranchMenuOpen  bool
-	CommitBranchAnchor    ui.Handle
+	CommitBranchAnchor    ui.Element
 	CommitAction          string // "", "commit", "commitAndPush", "push"
 	CommitLang            string // "", "zh-Hans", "en"
 	CommitLangMenuOpen    bool
-	CommitLangAnchor      ui.Handle
+	CommitLangAnchor      ui.Element
 
 	// 危险操作确认弹窗状态。
 	DiscardConfirm      *gitutil.FileChange
@@ -120,7 +120,7 @@ type GitPanelState struct {
 	CachedGraphHeadSHA string
 	CachedGraphRows    []gitutil.GraphRow
 	CachedGraphWidths  []float32
-	HistoryScroll      ui.ScrollState
+	HistoryScroll      *ui.ScrollState
 	ExpandedCommit     string
 	CommitFilesLoading bool
 	CommitFilesGen     int
@@ -132,10 +132,10 @@ type GitPanelState struct {
 	BranchesLoading  bool
 	BranchesGen      int
 	Branches         gitutil.BranchList
-	BranchesScroll   ui.ScrollState
+	BranchesScroll   *ui.ScrollState
 	CreatingBranch   bool
 	NewBranchName    string
-	NewBranchInput   ui.Handle
+	NewBranchInput   ui.Element
 	CompareBase      string
 	CompareHead      string
 	CompareLoading   bool
@@ -231,7 +231,7 @@ type PreviewPanelState struct {
 	ImgW, ImgH             int
 	ImgScaled              bool                  // 图片位图是否已按预览上限降采样
 	ImgView                PreviewImageViewState // 图片缩放/平移/矢量/最近邻交互状态
-	ImgViewportHandle      ui.Handle
+	ImgViewportHandle      ui.Element
 	FallbackReason         PreviewFallbackReason // PreviewBinary 模式下的细分原因
 	TextTruncated          bool                  // 大文本是否仅加载部分窗口
 	TextSlice              PreviewTextSlice      // 大文本当前展示片段（开头/末尾/完整）
@@ -262,13 +262,13 @@ type PreviewPanelState struct {
 	RevealAt               time.Time // 跳行高亮开始计时点（零值在首次渲染时以 c.Now() 初始化，适配虚拟时钟）
 	ModTime                time.Time // 最近一次成功加载时磁盘文件的 ModTime，用于零 FD 外部改动检测
 	PendingScrollY         float32
-	ScrollState            ui.ScrollState
+	ScrollState            *ui.ScrollState
 	// md 按预览标签页持久保留 Markdown 选项与图片缓存，避免每帧新建触发重复读盘重绘死循环。
 	Md markdown.Options
 
 	// 顶栏文件名旁的快捷文件树下拉浮层（不启动文件系统 watcher，仅按需读取目录）。
 	TreePopoverOpen  bool
-	TreeAnchorHandle ui.Handle
+	TreeAnchorHandle ui.Element
 	TreeState        *FilesPanelState
 }
 
@@ -394,5 +394,3 @@ func CleanupChatWorkspaces(configuredRoot, dataDir string, dirs []string, remove
 		}
 	}
 }
-
-// panelHeaderState 聚合右侧面板顶栏的瞬态交互状态：全屏开关、自动滚入视野、横滚渐隐同步、普通滚轮平滑与中键关闭。
