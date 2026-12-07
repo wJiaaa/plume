@@ -77,13 +77,13 @@ type TerminalRunReq struct {
 // CodeBlockContributor 允许插件接管指定围栏语言代码块的渲染（未接管或失败时调用 BuildFallback）。
 type CodeBlockContributor interface {
 	MatchCodeBlock(req CodeBlockReq) bool
-	BuildCodeBlock(c *ui.Context, p theme.Palette, req CodeBlockReq) bool
+	BuildCodeBlock(p theme.Palette, req CodeBlockReq) bool
 }
 
 // DocumentViewerContributor 允许插件接管指定扩展名本地文件的只读文档预览。
 type DocumentViewerContributor interface {
 	MatchDocumentViewer(req DocumentViewerReq) bool
-	BuildDocumentViewer(c *ui.Context, p theme.Palette, req DocumentViewerReq) bool
+	BuildDocumentViewer(p theme.Palette, req DocumentViewerReq) bool
 }
 
 // DocumentViewerCleanupContributor 允许文档查看器贡献者在关闭预览页签、切换源码或切走文件时主动卸载 WebView。
@@ -94,7 +94,7 @@ type DocumentViewerCleanupContributor interface {
 // RequestCardContributor 允许插件接管普通人工审批、Plan 审批或提问卡片的呈现（提权与 DataDir 写入由调用方硬拦截）。
 type RequestCardContributor interface {
 	MatchRequestCard(req RequestCardReq) bool
-	BuildRequestCard(c *ui.Context, p theme.Palette, req RequestCardReq) bool
+	BuildRequestCard(p theme.Palette, req RequestCardReq) bool
 }
 
 // RequestCardCleanupContributor 允许请求卡片贡献者在审批/提问/计划结算或取消时立即卸载对应 WebView。
@@ -105,21 +105,21 @@ type RequestCardCleanupContributor interface {
 // ConversationCardContributor 允许插件向对话流尾部贡献独立富卡片视图。
 type ConversationCardContributor interface {
 	HasConversationCards(sessionID string) bool
-	BuildConversationCards(c *ui.Context, p theme.Palette, req ConversationCardReq) bool
+	BuildConversationCards(p theme.Palette, req ConversationCardReq) bool
 }
 
 // ComposerSlotContributor 允许插件向聊天输入框工具栏项（composer_item）与提示区（composer_hint）贡献原生轻 UI。
 type ComposerSlotContributor interface {
 	HasComposerHint(sessionID string) bool
-	BuildComposerItems(c *ui.Context, p theme.Palette, sessionID string) bool
-	BuildComposerHint(c *ui.Context, p theme.Palette, sessionID string) bool
+	BuildComposerItems(p theme.Palette, sessionID string) bool
+	BuildComposerHint(p theme.Palette, sessionID string) bool
 }
 
 // TurnSlotContributor 允许插件向助手回复页脚（turn_footer）与回复操作条（reply_action）贡献原生轻 UI。
 type TurnSlotContributor interface {
 	HasTurnFooter(sessionID string) bool
-	BuildTurnFooter(c *ui.Context, p theme.Palette, sessionID string) bool
-	BuildReplyActions(c *ui.Context, p theme.Palette, sessionID string) bool
+	BuildTurnFooter(p theme.Palette, sessionID string) bool
+	BuildReplyActions(p theme.Palette, sessionID string) bool
 }
 
 // TerminalOpenerContributor 允许插件接管「新建终端」打开动作；返回 handled=false 时回退到内置终端面板。
@@ -186,5 +186,5 @@ type PageSidebarReq struct {
 // 切入声明了自定义侧栏的独立页时由宿主自动切换渲染，切回主页/扩展中心或其他页面时自动还原默认会话侧栏。
 type RailPageSidebarContributor interface {
 	HasRailPageSidebar(pageID string) bool
-	BuildRailPageSidebar(c *ui.Context, p theme.Palette, m locales.Messages, req PageSidebarReq)
+	BuildRailPageSidebar(p theme.Palette, m locales.Messages, req PageSidebarReq)
 }

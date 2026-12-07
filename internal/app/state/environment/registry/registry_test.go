@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
@@ -119,8 +120,9 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 
 	envSt := &environment.State{}
 	rt := &RuntimeState{}
-	prefs := environment.Prefs{Open: true}
-	var openedURL, ranScriptID string
+	prefsSig := ui.NewSignalFunc(environment.Prefs{Open: true}, nil)
+	ctxRev := ui.NewSignal(uint64(0))
+	var openedURL, ranScriptID, editedScriptID string
 	var traceOpened bool
 
 	ctx := ProviderContext{
@@ -133,9 +135,9 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 			CWD:        "/repo/plume",
 			HasProject: true,
 			Reduced:    true,
-			Prefs:      prefs,
+			PrefsFunc:  prefsSig.Get,
 			OnSavePrefs: func(next environment.Prefs) {
-				prefs = next
+				prefsSig.Set(next)
 			},
 		},
 		ProjectID: "proj-1",
@@ -145,8 +147,9 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 				return nil
 			},
 		},
-		OnRunScript: func(sc scripts.ProjectScript) { ranScriptID = sc.ID },
-		OnOpenTrace: func(string) { traceOpened = true },
+		OnRunScript:  func(sc scripts.ProjectScript) { ranScriptID = sc.ID },
+		OnEditScript: func(sc scripts.ProjectScript) { editedScriptID = sc.ID },
+		OnOpenTrace:  func(string) { traceOpened = true },
 		Jobs: []bgjobs.JobSnapshot{
 			{
 				ID:          "job-1",
@@ -166,11 +169,13 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 		CompactionCount: 2,
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ctx.Host.Prefs = prefs
-		c.Root().Background(p.Shell)
-		secs := reg.BuildCard(c, p, ctx, 420)
-		reg.BuildOverlays(c, p, ctx, secs)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.DynamicOn(ctxRev.Get, func(uint64) {
+			snapCtx := ctx
+			secs := reg.BuildCard(p, snapCtx, 420)
+			reg.BuildOverlays(p, snapCtx, secs)
+		})
 	}, 460, 640)
 
 	// 1. scripts 未配置态：展示「添加项目脚本」；jobs/wakeups/compactions 均可见且无「全部停止」按钮。
@@ -188,16 +193,31 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 		t.Fatal("点击压缩记录行应触发 OnOpenTrace")
 	}
 
-	// 2. scripts 停止态（已配置）：左半点击直接运行主脚本。
+	// 2. scripts 停止态（已配置）：左半点击直接运行主脚本，右半下拉菜单可弹出并点击编辑。
 	ctx.Scripts = []scripts.ProjectScript{
 		{ID: "dev", Name: "启动开发", Command: "pnpm dev", Icon: scripts.IconPlay},
 	}
+	ctxRev.Set(ctxRev.Peek() + 1)
 	tester.Frame()
 	if err := tester.Click("启动开发"); err != nil {
 		t.Fatalf("点击已配置主脚本失败：%v", err)
 	}
 	if ranScriptID != "dev" {
 		t.Fatalf("点击主脚本应运行 dev，got=%q", ranScriptID)
+	}
+	if err := tester.Click(DefaultLabels().ScriptActions); err != nil {
+		t.Fatalf("点击脚本菜单下拉按钮失败：%v", err)
+	}
+	tester.Frame()
+	if !rt.ScriptsMenuOpen {
+		t.Fatalf("点击下拉按钮应打开脚本菜单")
+	}
+	if err := tester.Click(DefaultLabels().EditScriptLabel("启动开发")); err != nil {
+		t.Fatalf("点击脚本下拉菜单中的编辑按钮失败：%v", err)
+	}
+	tester.Frame()
+	if editedScriptID != "dev" || rt.ScriptsMenuOpen {
+		t.Fatalf("点击编辑应回调 OnEditScript 并关闭菜单，edited=%q open=%v", editedScriptID, rt.ScriptsMenuOpen)
 	}
 
 	// 3. scripts 运行中 + 端口态：点击经 URLOpener 打开预览地址。
@@ -207,6 +227,7 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 		Port:     5173,
 		URL:      "http://127.0.0.1:5173/",
 	}
+	ctxRev.Set(ctxRev.Peek() + 1)
 	tester.Frame()
 	if _, ok := tester.Find(":5173"); !ok {
 		t.Fatalf("运行中脚本应显示端口签 :5173，texts=%v", tester.Texts())
@@ -219,11 +240,94 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 	}
 
 	// 4. 全部注册分节均隐藏时，必须仍保留「选择显示的内容」恢复管理入口。
+	nextPrefs := prefsSig.Peek()
 	for _, prov := range reg.Providers() {
-		prefs = prefs.ToggleHidden(prov.ID())
+		nextPrefs = nextPrefs.ToggleHidden(prov.ID())
 	}
+	prefsSig.Set(nextPrefs)
 	tester.Frame()
 	if _, ok := tester.Find(m.EnvChooseSections()); !ok {
 		t.Fatalf("全部分节隐藏后必须保留管理入口 %q，texts=%v", m.EnvChooseSections(), tester.Texts())
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tester.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
+
+func TestWakeupsSectionLiveTimerTicksAndCleansUpOnUnmount(t *testing.T) {
+	reg := NewDefaultRegistry()
+	m := locales.In("zh-Hans")
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	envSt := &environment.State{}
+	rt := &RuntimeState{}
+	prefsSig := ui.NewSignalFunc(environment.Prefs{Open: true}, nil)
+	baseNow := time.Unix(1_000_000, 0)
+
+	ctx := ProviderContext{
+		Messages: m,
+		EnvState: envSt,
+		Runtime:  rt,
+		// 刻意保留 Now 为零值，验证 Retained Mode 下整秒定时器驱动刷新与卸载清理。
+		Host: environment.Host{
+			SessionID:   "s-live-wake",
+			CWD:         "/repo/plume",
+			HasProject:  true,
+			Reduced:     true,
+			PrefsFunc:   prefsSig.Get,
+			OnSavePrefs: func(next environment.Prefs) { prefsSig.Set(next) },
+		},
+		Wakeups: []wakeups.Entry{
+			{
+				ID:        "wake-live",
+				Kind:      wakeups.KindWakeup,
+				Reason:    "定时轮询",
+				CreatedAt: baseNow.Add(-38 * time.Second),
+				NextAt:    baseNow.Add(62 * time.Second),
+			},
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		secs := reg.BuildCard(p, ctx, 420)
+		reg.BuildOverlays(p, ctx, secs)
+	}, 460, 480)
+
+	tester.Frame()
+	if _, ok := tester.Find("定时轮询"); !ok {
+		t.Fatalf("展开态应显示定时唤醒项，texts=%v", tester.Texts())
+	}
+	if tester.Timers() == 0 {
+		t.Fatalf("存在活跃倒计时且未注入固定时钟时应注册整秒刷新定时器")
+	}
+
+	// 推进时钟 3 秒，触发多次整秒刷新并跨过 60s 紧迫阈值，确认无追踪异常。
+	for range 3 {
+		tester.Advance(time.Second)
+		tester.Frame()
+	}
+
+	// 隐藏 wakeups 分节后组件卸载，OnCleanup 必须取消定时器。
+	prefsSig.Set(prefsSig.Peek().ToggleHidden(SectionWakeups))
+	tester.Frame()
+	if tester.Timers() != 0 {
+		t.Fatalf("隐藏 wakeups 分节卸载后应取消整秒刷新定时器，got timers=%d", tester.Timers())
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tester.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
 	}
 }

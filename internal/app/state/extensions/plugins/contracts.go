@@ -41,7 +41,7 @@ type PaneRenderReq struct {
 type StageHeaderSlot struct {
 	ShowClose bool
 	CloseTip  string
-	OnClose   func(c *ui.Context)
+	OnClose   func()
 }
 
 // StagePaneTopRowReq 描述分屏窗格在窗口顶行（macOS）或卡片首行（Windows/Linux）的标题栏渲染上下文。
@@ -56,7 +56,7 @@ type StagePaneTopRowReq struct {
 	PadLeft   float32
 	PadRight  float32
 	CloseTip  string
-	OnClose   func(c *ui.Context)
+	OnClose   func()
 	OnFocus   func()
 }
 
@@ -64,7 +64,7 @@ type StagePaneTopRowReq struct {
 // 并报告当前帧在给定舞台宽度下是否实际并排渲染双屏。
 type StageTopRowContributor interface {
 	IsSplitRendered(winW, stageW float32) bool
-	BuildStageTopRow(c *ui.Context, p theme.Palette, width, stageH, leftPad, rightPad float32, renderTitle func(req StagePaneTopRowReq)) bool
+	BuildStageTopRow(p theme.Palette, width, stageH, leftPad, rightPad float32, renderTitle func(req StagePaneTopRowReq)) bool
 }
 
 // 2. StageLayoutContributor 接管主聊天舞台的多窗格布局渲染、可见会话查询与当前激活会话解析。
@@ -72,7 +72,7 @@ type StageLayoutContributor interface {
 	IsStageActive() bool
 	ActiveSessionID() string
 	VisibleSessionIDs() []string
-	BuildStageBody(c *ui.Context, p theme.Palette, width, height float32, renderPane func(req PaneRenderReq)) bool
+	BuildStageBody(p theme.Palette, width, height float32, renderPane func(req PaneRenderReq)) bool
 }
 
 // SidebarBadge 描述侧边栏单条会话行右侧展示的语义角标（如分屏左/右标识或协作状态）。
@@ -102,7 +102,7 @@ type SidebarMenuItem struct {
 	TrailingText string
 	Disabled     bool
 	Danger       bool
-	OnClick      func(c *ui.Context)
+	OnClick      func()
 }
 
 // SidebarSessionReq 描述侧边栏渲染单条会话行或构建会话菜单时的纯值上下文。
@@ -122,7 +122,7 @@ type SidebarSessionReq struct {
 type SidebarContributor interface {
 	SessionBadges(req SidebarSessionReq, p theme.Palette, m locales.Messages) []SidebarBadge
 	SessionMenuItems(req SidebarSessionReq, m locales.Messages) []SidebarMenuItem
-	InterceptSessionClick(c *ui.Context, sessionID string, mods ui.Modifiers) bool
+	InterceptSessionClick(sessionID string, mods ui.Modifiers) bool
 }
 
 // ToolCardReq 描述对话流内渲染单条工具调用卡片时的纯值上下文。
@@ -169,9 +169,9 @@ type DeliveryRowReq struct {
 // 4. ChatCardContributor 在聊天消息流中自定义工具卡片与后台投递行的渲染。
 type ChatCardContributor interface {
 	MatchToolCard(req ToolCardReq) bool
-	BuildToolCard(c *ui.Context, p theme.Palette, m locales.Messages, req ToolCardReq)
+	BuildToolCard(p theme.Palette, m locales.Messages, req ToolCardReq)
 	MatchDeliveryRow(req DeliveryRowReq) bool
-	BuildDeliveryRow(c *ui.Context, p theme.Palette, m locales.Messages, req DeliveryRowReq)
+	BuildDeliveryRow(p theme.Palette, m locales.Messages, req DeliveryRowReq)
 }
 
 // 5. PanelTabContributor 及相关面板契约定义于 contracts_panel.go。
@@ -184,14 +184,14 @@ type PluginCmdKEntry struct {
 	Subtitle string
 	Keywords []string
 	Icon     *ui.SVG
-	Run      func(c *ui.Context)
+	Run      func()
 }
 
 // 6. CommandContributor 向 Cmd+K 命令面板、斜杠命令列表与全局快捷键路由贡献扩展能力。
 type CommandContributor interface {
 	CmdKEntries(sessionID string, m locales.Messages) []PluginCmdKEntry
 	SlashCommands(m locales.Messages) []commands.Entry
-	HandleGlobalShortcut(c *ui.Context, activeSessionID string) bool
+	HandleGlobalShortcut(activeSessionID string) bool
 }
 
 // SlashCommandExecutor 可由实现了 CommandContributor 的插件按需实现，用于拦截并执行插件自注册斜杠命令。
@@ -238,7 +238,7 @@ type SelectionActionItem struct {
 	Label   string
 	Tooltip string
 	Icon    *ui.SVG
-	OnClick func(c *ui.Context)
+	OnClick func()
 }
 
 // 8. SelectionActionContributor 向聊天正文划选悬浮气泡追加扩展动作按钮。
@@ -261,7 +261,7 @@ type QueueActionItem struct {
 	Label    string
 	Icon     *ui.SVG
 	Disabled bool
-	OnClick  func(c *ui.Context)
+	OnClick  func()
 }
 
 // 9. QueueActionContributor 向主会话排队条菜单追加扩展动作。
@@ -281,7 +281,7 @@ type ComposerAboveReq struct {
 
 // 10. ComposerAboveContributor 在聊天输入框上方按需渲染状态条或交互确认条。
 type ComposerAboveContributor interface {
-	BuildComposerAbove(c *ui.Context, p theme.Palette, m locales.Messages, req ComposerAboveReq)
+	BuildComposerAbove(p theme.Palette, m locales.Messages, req ComposerAboveReq)
 }
 
 // EnvironmentSectionReq 描述会话右上角环境卡片采集扩展分区时的纯值上下文。
@@ -312,7 +312,7 @@ type RailPageSpec struct {
 // 12. RailPageContributor 向左侧活动栏注册并渲染独立主舞台页面。
 type RailPageContributor interface {
 	RailPages(m locales.Messages) []RailPageSpec
-	BuildRailPage(c *ui.Context, p theme.Palette, m locales.Messages, pageID string, width, height float32)
+	BuildRailPage(p theme.Palette, m locales.Messages, pageID string, width, height float32)
 }
 
 // RailPageOverlayContributor 可由 RailPageContributor 按需实现，报告独立主舞台页面内是否正展示模态弹窗或下拉菜单，
@@ -330,7 +330,7 @@ type NotificationItem struct {
 	Color     s.Color
 	Unread    bool
 	Priority  int
-	OnClick   func(c *ui.Context)
+	OnClick   func()
 }
 
 // 13. NotificationContributor 向活动栏通知菜单与未读角标计数贡献扩展条目。
@@ -340,19 +340,19 @@ type NotificationContributor interface {
 
 // 14. SettingsContributor 在「设置 › 插件」或对应独立设置页中为当前插件渲染专属原生配置表单。
 type SettingsContributor interface {
-	BuildSettingsBody(c *ui.Context, p theme.Palette, m locales.Messages)
+	BuildSettingsBody(p theme.Palette, m locales.Messages)
 }
 
 // GeneralSettingsContributor 允许内置插件向「设置 › 常规」行为分组贡献原生配置行（对齐 Electron page: "general"）。
 type GeneralSettingsContributor interface {
-	BuildGeneralSettingsRows(c *ui.Context, p theme.Palette, m locales.Messages)
+	BuildGeneralSettingsRows(p theme.Palette, m locales.Messages)
 }
 
 // SettingsOverlayContributor 是 SettingsContributor 的可选扩展，用于将插件设置页的下拉浮层、
 // 模态编辑器与确认弹窗挂载到宿主顶层 Overlay，防止外侧点击或 Escape 误关外层设置弹窗。
 type SettingsOverlayContributor interface {
 	HasSettingsOverlay() bool
-	BuildSettingsOverlays(c *ui.Context, p theme.Palette, m locales.Messages)
+	BuildSettingsOverlays(p theme.Palette, m locales.Messages)
 	ResetSettingsOverlays()
 }
 
@@ -383,11 +383,11 @@ type DeleteNoteContributor interface {
 
 // ComposerChipContributor 允许内置或外部插件在输入框工具区渲染状态小签。
 type ComposerChipContributor interface {
-	BuildComposerChips(c *ui.Context, p theme.Palette, sessionID string)
+	BuildComposerChips(p theme.Palette, sessionID string)
 }
 
 // ExternalSettingsProvider 允许宿主外部插件 UI 适配器按 pluginID 按需提供外部插件的设置页渲染。
 type ExternalSettingsProvider interface {
 	HasPluginSettings(pluginID string) bool
-	BuildPluginSettingsBody(c *ui.Context, p theme.Palette, pluginID string)
+	BuildPluginSettingsBody(p theme.Palette, pluginID string)
 }

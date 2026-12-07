@@ -112,13 +112,13 @@ func TestV2SlotContributorsDispatchAndTerminalPrecedence(t *testing.T) {
 	if reg.FindRequestCardContributor(RequestCardReq{ToolName: "bash"}) == nil {
 		t.Fatal("expected RequestCardContributor match")
 	}
-	if !reg.HasConversationCards("s1") || !reg.BuildConversationCards(nil, theme.Palette{}, ConversationCardReq{SessionID: "s1"}) {
+	if !reg.HasConversationCards("s1") || !reg.BuildConversationCards(theme.Palette{}, ConversationCardReq{SessionID: "s1"}) {
 		t.Fatal("expected ConversationCardContributor rendered")
 	}
-	if !reg.BuildComposerItems(nil, theme.Palette{}, "s1") || !reg.BuildComposerHint(nil, theme.Palette{}, "s1") {
+	if !reg.BuildComposerItems(theme.Palette{}, "s1") || !reg.BuildComposerHint(theme.Palette{}, "s1") {
 		t.Fatal("expected ComposerSlotContributor rendered")
 	}
-	if !reg.BuildTurnFooter(nil, theme.Palette{}, "s1") || !reg.BuildReplyActions(nil, theme.Palette{}, "s1") {
+	if !reg.BuildTurnFooter(theme.Palette{}, "s1") || !reg.BuildReplyActions(theme.Palette{}, "s1") {
 		t.Fatal("expected TurnSlotContributor rendered")
 	}
 

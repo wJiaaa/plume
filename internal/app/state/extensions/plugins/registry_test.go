@@ -678,7 +678,7 @@ func TestRegistryStandardSlotsPriorityAndExternalContributors(t *testing.T) {
 	collectChipIDs := func() []string {
 		chipTrace = nil
 		for _, ch := range reg.ComposerChipContributors() {
-			ch.BuildComposerChips(nil, theme.Palette{}, "s")
+			ch.BuildComposerChips(theme.Palette{}, "s")
 		}
 		return slices.Clone(chipTrace)
 	}

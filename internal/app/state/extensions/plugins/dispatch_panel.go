@@ -5,8 +5,6 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -91,7 +89,7 @@ func (r *Registry) PanelTabMeta(tabID int, kind string, m locales.Messages) (Pan
 }
 
 // InterceptClosePanelTab 询问目标面板类型贡献者是否接管顶层标签页关闭动作（如弹出关闭确认框）。
-func (r *Registry) InterceptClosePanelTab(tabID int, kind string, confirmClose func(c *ui.Context)) bool {
+func (r *Registry) InterceptClosePanelTab(tabID int, kind string, confirmClose func()) bool {
 	pc := r.PanelTabContributorFor(kind, locales.Messages{})
 	if pc == nil {
 		return false

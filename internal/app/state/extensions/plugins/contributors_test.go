@@ -191,7 +191,7 @@ func TestExternalContributorsMergedDispatchAndSettingsAndCleanup(t *testing.T) {
 	if sc == nil {
 		t.Fatal("expected external SettingsContributorFor match")
 	}
-	sc.BuildSettingsBody(nil, theme.Palette{}, locales.Messages{})
+	sc.BuildSettingsBody(theme.Palette{}, locales.Messages{})
 	if !slices.Equal(ext.renderedPlugin, []string{"vendor.ext"}) {
 		t.Fatalf("expected BuildPluginSettingsBody called with vendor.ext, got %v", ext.renderedPlugin)
 	}
