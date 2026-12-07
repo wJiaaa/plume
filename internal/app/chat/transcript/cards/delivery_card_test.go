@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -99,16 +100,18 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	a.Sessions = []session.Summary{{ID: "sess-vis", CWD: ws}}
 
 	host := &Host{
-		OpenReviewPanel:     func(*ui.Context, string, string, string, string, string, filechanges.Summary) {},
+		OpenReviewPanel:     func(string, string, string, string, string, filechanges.Summary) {},
 		RequestDeliveryUndo: func(string, string, string, string, []string) {},
 	}
-	dark := false
+	darkSig := ui.NewSignal(false)
 	turnMsgs := view.Messages[1:]
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.PlumePalette(dark, theme.AccentBlue, 0)
-		ui.Column(c).Fill().Background(p.Shell).Padding(240, 28, 24, 28).Children(func() {
-			BuildDeliveryCard(a, host, c, view, "delivery-t1-3", turnMsgs, p)
+	tt := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			p := kit.PlumePalette(darkSig.Get(), theme.AccentBlue, 0)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(240, 28, 24, 28)).Children(func() {
+				BuildDeliveryCard(a, host, view, "delivery-t1-3", turnMsgs, p)
+			})
 		})
 	}, 720, 480)
 	tt.Frame()
@@ -131,7 +134,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	if !okRow {
 		t.Fatalf("找不到首行 README.md，texts=%q", tt.Texts())
 	}
-	tt.Move(firstRow.X+firstRow.W/2, firstRow.Y+firstRow.H/2)
+	tt.MoveTo(ui.Point{X: firstRow.X + firstRow.W/2, Y: firstRow.Y + firstRow.H/2})
 	tt.Frame()
 	tt.Advance(750 * time.Millisecond)
 	tt.Frame()
@@ -146,7 +149,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 		t.Fatalf("Diff 预览弹层应弹在文件行正上方，popUndo=%+v row=%+v", popUndo, firstRow)
 	}
 	// 移走鼠标关闭弹层，避免挡住后续展开按钮点击。
-	tt.Move(2, 2)
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 
@@ -158,7 +161,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	tt.Frame()
 	saveDeliveryTestPNG(t, outDir, "03_light_expanded", tt)
 
-	dark = true
+	darkSig.Set(true)
 	tt.SetDark(true)
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
@@ -170,6 +173,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.AgentRuntime.Workflow.Delivery.Bump()
+	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	saveDeliveryTestPNG(t, outDir, "05_dark_no_undo", tt)
 	if tt.HasText(m.DeliveryUndoButton()) {
@@ -178,6 +182,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	if !tt.HasText(m.DeliveryReviewButton()) {
 		t.Fatalf("存在不可撤销文件时顶栏应保留「审核」，texts=%q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
 
 	// 零净文件变更但含警告时，BuildDeliveryCard 必须不渲染任何内容。
 	warnMsgs := []*state.ChatMessage{
@@ -191,12 +196,13 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 			},
 		},
 	}
-	ttWarn := ui.NewTester(func(c *ui.Context) {
+	ttWarn := ui.NewTester(func() {
 		p := kit.PlumePalette(false, theme.AccentBlue, 0)
-		BuildDeliveryCard(a, host, c, view, "delivery-warn-only", warnMsgs, p)
+		BuildDeliveryCard(a, host, view, "delivery-warn-only", warnMsgs, p)
 	}, 640, 200)
 	ttWarn.Frame()
 	if len(ttWarn.Texts()) != 0 {
 		t.Fatalf("零净文件变更但带警告时不应渲染交付卡，texts=%q", ttWarn.Texts())
 	}
+	assertCleanReactive(t, ttWarn)
 }

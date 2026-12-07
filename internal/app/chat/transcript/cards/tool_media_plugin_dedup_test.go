@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -37,14 +38,13 @@ func TestBuildToolMediaStripExcludesPluginHandledImages(t *testing.T) {
 		}},
 	}
 	app := &state.App{}
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("root")).Fill().Children(func() {
+	tester := ui.NewTester(func() {
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			BuildToolMediaStripForGroupExcluding(
 				app,
 				nil,
-				c,
 				view,
 				nil,
 				"s1",
@@ -65,4 +65,5 @@ func TestBuildToolMediaStripExcludesPluginHandledImages(t *testing.T) {
 	if !nonHandledRendered {
 		t.Fatalf("non-plugin tool image should still render in tool media strip; texts=%q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }

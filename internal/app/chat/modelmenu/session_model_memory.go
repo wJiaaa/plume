@@ -171,6 +171,7 @@ func (a *view) syncSessionModelAndEffortOnSwitch() {
 		options = kit.ThinkingOptionsForModel(m.SupportsThinking, m.ThinkingOptions)
 	}
 	a.Overlays.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) sessionIsConnectingOrRetrying(sessionID string) bool {
@@ -270,6 +271,7 @@ func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
 			ModelID:   chosen.Id,
 			ModelName: chosen.Name,
 		}
+		a.Signals.Notify(kit.DomainOverlays)
 		return
 	}
 	if cp == nil || a.IsActivePane(cp) {
@@ -277,9 +279,11 @@ func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
 	}
 	if targetSID == "" {
 		a.Composer.DraftModelID = chosen.Id
+		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		return
 	}
 	a.persistSessionModelOrEffort(targetSID, chosen.Id, "")
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) chooseThinkingEffortForCurrent(nextEffort llm.ThinkingEffort) {
@@ -290,7 +294,9 @@ func (a *view) chooseThinkingEffortForPane(cp *state.ChatPane, nextEffort llm.Th
 	targetSID := a.paneSessionID(cp)
 	if targetSID == "" {
 		a.Composer.DraftThinkingEffort = string(nextEffort)
+		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		return
 	}
 	a.persistSessionModelOrEffort(targetSID, "", string(nextEffort))
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }

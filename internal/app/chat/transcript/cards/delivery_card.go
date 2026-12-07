@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
@@ -19,11 +20,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	deliveryDefaultRows    = 3
-	deliveryHoverOpenDelay = 700 * time.Millisecond
-	deliveryHoverHideDelay = 160 * time.Millisecond
-)
+const deliveryDefaultRows = 3
 
 type deliveryCtxMenuState struct {
 	Open        bool
@@ -33,8 +30,16 @@ type deliveryCtxMenuState struct {
 	Point       ui.Point
 }
 
+type deliveryRenderKey struct {
+	sig        string
+	fileCount  int
+	undoing    bool
+	allCanUndo bool
+	undoCount  int
+}
+
 // BuildDeliveryCard 在最末已结算回合底部渲染「文件交付卡」（样式与交互对齐旧版 plume.delivery）。
-func BuildDeliveryCard(a *state.App, h *Host, c *ui.Context, view *state.SessionView, turnKey string, turnMsgs []*state.ChatMessage, p theme.Palette) {
+func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey string, turnMsgs []*state.ChatMessage, p theme.Palette) {
 	host := h.orEmpty()
 	if a == nil || view == nil || len(turnMsgs) == 0 {
 		return
@@ -44,140 +49,154 @@ func BuildDeliveryCard(a *state.App, h *Host, c *ui.Context, view *state.Session
 	if mgr == nil {
 		return
 	}
-	refs, rawSig := collectTurnChangeRefs(turnMsgs, a.AgentRuntime.Workflow.Delivery.Revision)
-	if len(refs) == 0 {
-		return
-	}
-	cwd := a.SessionCWD(view.Id)
-	sig := view.Id + "|" + cwd + "|" + rawSig
 	cacheKey := view.UiKey() + ":" + turnKey
-	entry := a.AgentRuntime.Workflow.Delivery.Entry(cacheKey)
-	if entry.Signature != sig {
-		if !a.RT.HasDispatch() {
-			entry.Summary = mgr.CollectTurnSummary(view.Id, cwd, refs)
-			entry.Signature = sig
-			entry.PendingSig = ""
-			entry.SessionID = view.Id
-			entry.CWD = cwd
-			entry.PreviewDiff = nil
-		} else if entry.PendingSig != sig {
-			// 在后台协程异步采集文件快照摘要，严禁在 UI 渲染主线程同步读盘。
-			entry.PendingSig = sig
-			entry.SessionID = view.Id
-			entry.CWD = cwd
-			sid := view.Id
-			refsCopy := append([]*llm.FileChangeRef(nil), refs...)
-			rt := a.RT
-			rt.Spawn(func() {
-				collected := mgr.CollectTurnSummary(sid, cwd, refsCopy)
-				rt.Dispatch(func() {
-					if entry.PendingSig != sig {
-						return
-					}
-					entry.Summary = collected
-					entry.Signature = sig
-					entry.PendingSig = ""
-					entry.SessionID = sid
-					entry.CWD = cwd
-					entry.PreviewDiff = nil
+
+	resolveKey := func() deliveryRenderKey {
+		_ = a.Signals.Watch(kit.DomainChat)
+		refs, rawSig := collectTurnChangeRefs(turnMsgs, a.AgentRuntime.Workflow.Delivery.Revision)
+		if len(refs) == 0 {
+			return deliveryRenderKey{}
+		}
+		cwd := a.SessionCWD(view.Id)
+		sig := view.Id + "|" + cwd + "|" + rawSig
+		entry := a.AgentRuntime.Workflow.Delivery.Entry(cacheKey)
+		if entry.Signature != sig {
+			if !a.RT.HasDispatch() {
+				entry.Summary, entry.Signature, entry.PendingSig = mgr.CollectTurnSummary(view.Id, cwd, refs), sig, ""
+				entry.SessionID, entry.CWD, entry.PreviewDiff = view.Id, cwd, nil
+			} else if entry.PendingSig != sig {
+				// 在后台协程异步采集文件快照摘要，严禁在 UI 渲染主线程同步读盘。
+				entry.PendingSig, entry.SessionID, entry.CWD = sig, view.Id, cwd
+				sid, rt := view.Id, a.RT
+				refsCopy := append([]*llm.FileChangeRef(nil), refs...)
+				rt.Spawn(func() {
+					collected := mgr.CollectTurnSummary(sid, cwd, refsCopy)
+					rt.Dispatch(func() {
+						if entry.PendingSig != sig {
+							return
+						}
+						entry.Summary, entry.Signature, entry.PendingSig = collected, sig, ""
+						entry.SessionID, entry.CWD, entry.PreviewDiff = sid, cwd, nil
+						a.Signals.Notify(kit.DomainChat)
+					})
 				})
-			})
+			}
+		}
+		sum := entry.Summary
+		if len(sum.Files) == 0 {
+			return deliveryRenderKey{}
+		}
+		allCanUndo, undoCount := true, 0
+		for _, f := range sum.Files {
+			if f.CanUndo {
+				undoCount += len(f.ChangeIDs)
+			} else {
+				allCanUndo = false
+			}
+		}
+		return deliveryRenderKey{
+			sig:        entry.Signature,
+			fileCount:  len(sum.Files),
+			undoing:    entry.Undoing,
+			allCanUndo: allCanUndo,
+			undoCount:  undoCount,
 		}
 	}
-	sum := entry.Summary
-	if len(sum.Files) == 0 {
-		return
-	}
 
+	ui.DynamicOn(resolveKey, func(rk deliveryRenderKey) {
+		if rk.fileCount == 0 {
+			return
+		}
+		entry := a.AgentRuntime.Workflow.Delivery.Entry(cacheKey)
+		sum := entry.Summary
+		if len(sum.Files) == 0 {
+			return
+		}
+		buildDeliveryCardContent(a, host, view, entry, cacheKey, sum, rk.allCanUndo, p)
+	})
+}
+
+func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, sum filechanges.Summary, allCanUndo bool, p theme.Palette) {
+	c := ui.Current()
 	m := locales.In(c.Locale())
-	now := c.Now()
 	uiSize := a.Prefs.FontSizeValue()
 	detailSize := max(float32(11.5), uiSize-1)
 	captionSize := max(float32(10.5), uiSize-2)
 
 	var undoableIDs []string
-	allCanUndo := true
 	for _, f := range sum.Files {
 		if f.CanUndo {
 			undoableIDs = append(undoableIDs, f.ChangeIDs...)
-		} else {
-			allCanUndo = false
 		}
 	}
 
-	card := ui.Column(c.Key("delivery-card-"+cacheKey)).FillWidth().
-		Radius(p.RCard).Background(p.Card.Alpha(0.30)).Border(1, p.Line).Clip()
-	ctxMenu := ui.Local(card, "ctx-menu", func() deliveryCtxMenuState { return deliveryCtxMenuState{} })
-	diffCacheKey := ui.Local(card, "diff-cache-key", func() string { return "" })
+	ctrl := newDeliveryHoverCtrl(c, entry)
+	ui.OnCleanup(ctrl.stopTimers)
+	expandedSig := ui.NewSignal(entry.Expanded)
+	diffCacheKey := ""
 
-	var hoveredFile string
-	var focusedFile string
-	card.Children(func() {
-		buildDeliveryHeader(a, host, c, entry, sum, allCanUndo, undoableIDs, detailSize, captionSize, p, m)
+	ui.Column().Key("delivery-card-"+cacheKey).Style(
+		s.Width(s.Fill), s.Radius(p.RCard), s.Background(p.Card.Alpha(0.30)),
+		s.BorderWidth(1), s.BorderColor(p.Line), s.Overflow(s.Clip),
+	).Children(func() {
+		buildDeliveryHeader(a, host, ctrl, entry, sum, allCanUndo, undoableIDs, detailSize, captionSize, p, m)
 
-		ui.Column(c).FillWidth().Padding(3).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(3)).Children(func() {
 			baseCount := min(len(sum.Files), deliveryDefaultRows)
 			for idx, item := range sum.Files[:baseCount] {
-				f := item
-				hov, foc := buildDeliveryFileRow(a, host, c, entry, cacheKey, idx, f, ctxMenu, detailSize, captionSize, p)
-				if hov {
-					hoveredFile = f.Path
-				}
-				if foc {
-					focusedFile = f.Path
-				}
+				buildDeliveryFileRow(a, host, ctrl, entry, cacheKey, idx, item, detailSize, captionSize, p)
 			}
 			if len(sum.Files) > deliveryDefaultRows {
-				reduced := a.ReduceMotion(c)
-				extraShown := anim.PlumeCollapse(c, "delivery-extra-"+cacheKey, entry.Expanded, reduced, func() {
+				reduced := a.ReduceMotion()
+				extraShown := anim.PlumeCollapse("delivery-extra-"+cacheKey, expandedSig, reduced, func() {
 					for idx, item := range sum.Files[deliveryDefaultRows:] {
-						f := item
-						hov, foc := buildDeliveryFileRow(a, host, c, entry, cacheKey, deliveryDefaultRows+idx, f, ctxMenu, detailSize, captionSize, p)
-						if hov {
-							hoveredFile = f.Path
-						}
-						if foc {
-							focusedFile = f.Path
-						}
+						buildDeliveryFileRow(a, host, ctrl, entry, cacheKey, deliveryDefaultRows+idx, item, detailSize, captionSize, p)
 					}
 				})
-				buildDeliveryExpandFooter(a, c, view, entry, cacheKey, len(sum.Files)-deliveryDefaultRows, extraShown, captionSize, reduced, p, m)
+				buildDeliveryExpandFooter(a, view, ctrl, entry, expandedSig, cacheKey, len(sum.Files)-deliveryDefaultRows, extraShown, captionSize, reduced, p, m)
 			}
 		})
 	})
 
-	if ctxMenu.Open {
-		clearDeliveryHover(entry)
-	} else {
-		updateDeliveryHoverState(c, entry, hoveredFile, focusedFile, now)
-	}
-	if entry.PreviewPath != "" {
-		if target, ok := findChangedFile(sum.Files, entry.PreviewPath); ok {
-			buildDeliveryDiffPopover(a, host, c, entry, target, diffCacheKey, now, detailSize, captionSize, p, m)
-		} else {
-			entry.PreviewPath = ""
+	ui.DynamicOn(ctrl.previewPathSig.Get, func(previewPath string) {
+		if previewPath == "" {
+			return
 		}
-	}
-	if ctxMenu.Open {
-		buildDeliveryContextMenu(a, host, c, cacheKey, ctxMenu, p, m)
-	}
+		target, ok := findChangedFile(sum.Files, previewPath)
+		if !ok {
+			entry.PreviewPath = ""
+			return
+		}
+		buildDeliveryDiffPopover(a, host, ctrl, entry, target, &diffCacheKey, detailSize, captionSize, p, m)
+	})
+
+	ui.DynamicOn(ctrl.ctxMenuSig.Get, func(st deliveryCtxMenuState) {
+		if !st.Open {
+			return
+		}
+		buildDeliveryContextMenu(host, ctrl, cacheKey, st, p, m)
+	})
 }
 
-func buildDeliveryHeader(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, sum filechanges.Summary, allCanUndo bool, undoableIDs []string, detailSize, captionSize float32, p theme.Palette, m locales.Messages) {
-	popoutPane := activePopoutPane(c)
+func buildDeliveryHeader(a *state.App, h *Host, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, sum filechanges.Summary, allCanUndo bool, undoableIDs []string, detailSize, captionSize float32, p theme.Palette, m locales.Messages) {
+	popoutPane := a.WindowPopoutPane()
 	// 左内边距 9px 配合 15px FileDiff SVG 内缩 ~1.9px，与下方文件行 3+8=11px 文字左缘严格光学齐平。
-	ui.Row(c.Key("delivery-hd-"+entry.TurnKey)).FillWidth().MinHeight(36).Padding(4, 6, 4, 9).
-		Gap(8).AlignItems(ui.Center).Background(p.Ink.Alpha(0.025)).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Icon(c, icons.FileDiff).Size(15, 15).TextColor(p.InkMuted).Shrink(0)
-		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, m.DeliveryCardTitle(len(sum.Files))).FontSize(detailSize).FontWeight(theme.WeightMedium).
-				TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
-			buildDeliveryCounts(c, p, sum.TotalAdded, sum.TotalRemoved, captionSize)
+	ui.Row().Key("delivery-hd-"+entry.TurnKey).Style(
+		s.Width(s.Fill), s.MinHeight(36), s.Padding(4, 6, 4, 9),
+		s.Gap(8), s.Align(s.Center), s.Background(p.Ink.Alpha(0.025)),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+	).Children(func() {
+		ui.Icon(icons.FileDiff).Style(s.Width(15), s.Height(15), s.TextColor(p.InkMuted), s.Shrink(0))
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(m.DeliveryCardTitle(len(sum.Files))).Style(
+				s.FontSize(detailSize), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink),
+				s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			)
+			buildDeliveryCounts(p, sum.TotalAdded, sum.TotalRemoved, captionSize)
 		})
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+		ui.Row().Style(s.Shrink(0), s.Align(s.Center), s.Gap(4)).Children(func() {
 			if allCanUndo && len(undoableIDs) > 0 && h.RequestDeliveryUndo != nil {
-				buildDeliveryHeadButton(c, p, deliveryHeadBtnSpec{
+				buildDeliveryHeadButton(p, deliveryHeadBtnSpec{
 					Key:      "delivery-undo-all-" + entry.TurnKey,
 					Label:    m.DeliveryUndoButton(),
 					Tooltip:  m.DeliveryUndoAllTip(),
@@ -186,14 +205,14 @@ func buildDeliveryHeader(a *state.App, h *Host, c *ui.Context, entry *statewf.De
 					Soft:     false,
 					Loading:  entry.Undoing,
 					OnClick: func() {
-						clearDeliveryHover(entry)
+						ctrl.clear()
 						markConfirmTargetForPane(a, popoutPane, entry.SessionID)
 						h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, "", undoableIDs)
 					},
 				})
 			}
 			if h.OpenReviewPanel != nil {
-				buildDeliveryHeadButton(c, p, deliveryHeadBtnSpec{
+				buildDeliveryHeadButton(p, deliveryHeadBtnSpec{
 					Key:      "delivery-review-" + entry.TurnKey,
 					Label:    m.DeliveryReviewButton(),
 					Tooltip:  m.DeliveryReviewTab(),
@@ -201,8 +220,8 @@ func buildDeliveryHeader(a *state.App, h *Host, c *ui.Context, entry *statewf.De
 					FontSize: captionSize,
 					Soft:     true,
 					OnClick: func() {
-						clearDeliveryHover(entry)
-						h.OpenReviewPanel(c, entry.SessionID, entry.CWD, entry.TurnKey, m.DeliveryReviewTab(), "", sum)
+						ctrl.clear()
+						h.OpenReviewPanel(entry.SessionID, entry.CWD, entry.TurnKey, m.DeliveryReviewTab(), "", sum)
 						focusMainFromPopoutPane(a, popoutPane)
 					},
 				})
@@ -223,39 +242,35 @@ type deliveryHeadBtnSpec struct {
 }
 
 // buildDeliveryHeadButton 对齐旧版 Electron Button size="sm"（26px 高、RBtn 圆角、12px 水平内边距、13px 图标与 caption 字号）。
-func buildDeliveryHeadButton(c *ui.Context, p theme.Palette, spec deliveryHeadBtnSpec) {
-	btn := ui.ButtonBase(c.Key(spec.Key)).Height(theme.HeightCompact).Padding(0, theme.Space12).
-		Radius(p.RBtn).Center().Label(spec.Label).Disabled(spec.Loading)
-	if !spec.Loading {
-		btn.Cursor(ui.CursorPointer)
-	}
-	if spec.Tooltip != "" {
-		btn.Tooltip(spec.Tooltip)
-	}
-	hovered := btn.Hovered()
-	pressed := btn.Pressed()
-	bg, fg := ui.Transparent, p.InkMuted
+func buildDeliveryHeadButton(p theme.Palette, spec deliveryHeadBtnSpec) {
+	bg, fg := s.Transparent, p.InkMuted
 	if spec.Soft {
 		bg, fg = p.Card, p.Ink
 	}
-	if !spec.Loading {
-		if pressed {
-			bg = p.Elevated
-			fg = p.Ink
-		} else if hovered {
-			bg = p.CardHover
-			fg = p.Ink
-		}
-	} else {
-		btn.Opacity(0.6)
+	attrs := []s.Attr{
+		s.Height(theme.HeightCompact), s.Padding(0, theme.Space12),
+		s.Radius(p.RBtn), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(bg), s.TextColor(fg), theme.HoverAttr(p.Animating),
 	}
-	p.Hover(btn.Background(bg))
+	if !spec.Loading {
+		attrs = append(attrs,
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+			s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+		)
+	} else {
+		attrs = append(attrs, s.Opacity(0.6))
+	}
+	btn := ui.ButtonBase().Key(spec.Key).Style(attrs...).Label(spec.Label).Disabled(spec.Loading)
+	if spec.Tooltip != "" {
+		btn.Tooltip(spec.Tooltip)
+	}
 	btn.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 			if spec.Icon != nil {
-				ui.Icon(c, spec.Icon).Size(13, 13).TextColor(fg).Shrink(0)
+				ui.Icon(spec.Icon).Style(s.Width(13), s.Height(13), s.Shrink(0))
 			}
-			ui.Text(c, spec.Label).FontSize(spec.FontSize).TextColor(fg).SingleLine()
+			ui.Text(spec.Label).Style(s.FontSize(spec.FontSize), s.SingleLine(true))
 		})
 	})
 	if !spec.Loading && spec.OnClick != nil {
@@ -263,92 +278,89 @@ func buildDeliveryHeadButton(c *ui.Context, p theme.Palette, spec deliveryHeadBt
 	}
 }
 
-func buildDeliveryFileRow(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, cacheKey string, idx int, f filechanges.ChangedFile, ctxMenu *deliveryCtxMenuState, detailSize, captionSize float32, p theme.Palette) (hovered, focused bool) {
-	popoutPane := activePopoutPane(c)
+func buildDeliveryFileRow(a *state.App, h *Host, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, cacheKey string, idx int, f filechanges.ChangedFile, detailSize, captionSize float32, p theme.Palette) {
+	popoutPane := a.WindowPopoutPane()
 	if entry.RowHandles == nil {
-		entry.RowHandles = map[string]*ui.Handle{}
-	}
-	handle := entry.RowHandles[f.Path]
-	if handle == nil {
-		handle = &ui.Handle{}
-		entry.RowHandles[f.Path] = handle
+		entry.RowHandles = map[string]*ui.Element{}
 	}
 	rowKey := fmt.Sprintf("delivery-row-%s-%d", cacheKey, idx)
-	row := ui.Row(c.Key(rowKey)).Bind(handle).FillWidth().Height(theme.HeightMD).Padding(0, theme.Space8).
-		Gap(theme.Space10).Radius(p.RSM).AlignItems(ui.Center).Focusable().Cursor(ui.CursorPointer)
-	hovered = row.Hovered()
-	focused = row.Focused()
-	pressed := row.Pressed()
-	bg := ui.Transparent
-	if pressed {
-		bg = p.Elevated
-	} else if hovered || focused || entry.PreviewPath == f.Path {
-		bg = p.CardHover
-	}
-	p.Hover(row.Background(bg))
-	if pressed {
-		clearDeliveryHover(entry)
-	}
-	if row.RightClicked() {
-		clearDeliveryHover(entry)
-		pt := ui.Point{}
-		if px, py, ok := row.PointerPosition(); ok {
-			pt = ui.Point{X: px, Y: py}
-		} else {
-			b := row.Bounds()
-			pt = ui.Point{X: b.X + 16, Y: b.Y + b.H}
+	row := ui.Row().Key(rowKey).Focusable().Style(
+		s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space8),
+		s.Gap(theme.Space10), s.Radius(p.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			if ctrl.previewPathSig.Get() == f.Path {
+				return p.CardHover
+			}
+			return s.Transparent
+		}),
+		s.Hover(s.Background(p.CardHover)),
+		s.Focused(s.Background(p.CardHover)),
+		s.Pressed(s.Background(p.Elevated)),
+		theme.HoverAttr(p.Animating),
+	)
+	anchor := row
+	entry.RowHandles[f.Path] = &anchor
+
+	row.OnHover(func(in bool) { ctrl.setRowHover(f.Path, in) })
+	row.OnFocus(func(in bool) { ctrl.setRowFocus(f.Path, in) })
+	row.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 {
+			ctrl.clear()
 		}
-		*ctxMenu = deliveryCtxMenuState{Open: true, Path: f.Path, DisplayPath: f.DisplayPath, IsDeleted: f.IsDeleted, Point: pt}
-	}
-	if row.Clicked() && h.OpenReviewPanel != nil {
-		clearDeliveryHover(entry)
-		h.OpenReviewPanel(c, entry.SessionID, entry.CWD, entry.TurnKey, filepath.Base(f.DisplayPath), f.Path, entry.Summary)
-		focusMainFromPopoutPane(a, popoutPane)
+	})
+	row.OnMenuPress(func(at ui.Point) {
+		if at.X == 0 && at.Y == 0 {
+			b := row.Bounds()
+			at = ui.Point{X: b.X + 16, Y: b.Y + b.H}
+		}
+		ctrl.openContextMenu(f, at)
+	})
+	if h.OpenReviewPanel != nil {
+		row.OnClick(func() {
+			ctrl.clear()
+			h.OpenReviewPanel(entry.SessionID, entry.CWD, entry.TurnKey, filepath.Base(f.DisplayPath), f.Path, entry.Summary)
+			focusMainFromPopoutPane(a, popoutPane)
+		})
 	}
 
 	row.Children(func() {
-		buildDeliveryFileName(c, f.DisplayPath, detailSize, p)
-		buildDeliveryCounts(c, p, f.Added, f.Removed, captionSize)
+		buildDeliveryFileName(f.DisplayPath, detailSize, p)
+		buildDeliveryCounts(p, f.Added, f.Removed, captionSize)
 	})
-	return hovered, focused
 }
 
-func buildDeliveryExpandFooter(a *state.App, c *ui.Context, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, hiddenCount int, extraShown, captionSize float32, reduced bool, p theme.Palette, m locales.Messages) {
-	popoutPane := activePopoutPane(c)
-	label := m.DeliveryCollapseFiles()
-	if !entry.Expanded {
-		label = m.DeliveryShowMoreFiles(hiddenCount)
+func buildDeliveryExpandFooter(a *state.App, view *state.SessionView, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, expandedSig *ui.Signal[bool], cacheKey string, hiddenCount int, extraShown ui.Reader[float32], captionSize float32, reduced bool, p theme.Palette, m locales.Messages) {
+	popoutPane := a.WindowPopoutPane()
+	labelFn := func() string {
+		if expandedSig.Get() {
+			return m.DeliveryCollapseFiles()
+		}
+		return m.DeliveryShowMoreFiles(hiddenCount)
 	}
-	btn := ui.ButtonBase(c.Key("delivery-expand-"+cacheKey)).FillWidth().Height(theme.HeightSM).
-		Padding(0, theme.Space8).Gap(theme.Space4).Radius(p.RSM).Justify(ui.Center).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Label(label).Expanded(entry.Expanded)
-	hovered := btn.Hovered()
-	pressed := btn.Pressed()
-	bg := ui.Transparent
-	if pressed {
-		bg = p.Elevated
-	} else if hovered {
-		bg = p.CardHover
-	}
-	fg := p.InkMuted
-	if hovered || pressed {
-		fg = p.Ink
-	}
-	p.Hover(btn.Background(bg)).Children(func() {
-		ui.Text(c, label).FontSize(captionSize).TextColor(fg).SingleLine()
-		anim.RotatingDropdownChevron(c, entry.Expanded, 13, fg, reduced)
+	btn := ui.ButtonBase().Key("delivery-expand-"+cacheKey).Style(
+		s.Width(s.Fill), s.Height(theme.HeightSM), s.Padding(0, theme.Space8), s.Gap(theme.Space4),
+		s.Radius(p.RSM), s.Justify(s.Center), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(s.Transparent), s.TextColor(p.InkMuted),
+		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+		s.Pressed(s.Background(p.Elevated), s.TextColor(p.Ink)),
+		theme.HoverAttr(p.Animating),
+	).Label(labelFn).Expanded(expandedSig)
+	btn.Children(func() {
+		ui.Text(labelFn).Style(s.FontSize(captionSize), s.SingleLine(true))
+		anim.RotatingDropdownChevron(expandedSig, 13, p.InkMuted, reduced)
 	})
 	btn.OnClick(func() {
-		clearDeliveryHover(entry)
-		next := !entry.Expanded
+		ctrl.clear()
+		next := !expandedSig.Peek()
 		shrinking := float32(0)
-		if !next {
-			shrinking = extraShown
+		if !next && extraShown != nil {
+			shrinking = extraShown.Peek()
 		}
 		if view != nil {
-			a.HoldTranscriptFor(popoutPane, view, c.Now(), shrinking)
+			a.HoldTranscriptFor(popoutPane, view, ui.Current().Now(), shrinking)
 		}
 		entry.Expanded = next
+		expandedSig.Set(next)
 	})
 }
 

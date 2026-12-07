@@ -20,6 +20,7 @@ func (a *view) confirmModelSwitchAndResend() {
 		return
 	}
 	a.Overlays.ModelSwitchConfirm = nil
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
 	idx := a.ModelIndexByID(st.ModelID)
 	if idx < 0 {
 		return
@@ -166,25 +167,36 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 	})
 }
 
-func (a *view) buildModelSwitchConfirmDialog(c *ui.Context, p theme.Palette) {
-	st := a.Overlays.ModelSwitchConfirm
-	if st == nil {
-		return
-	}
-	m := locales.In(c.Locale())
-	kit.ConfirmDialog(c, p, kit.ConfirmDialogSpec{
-		BackdropKey:  "mswitch-backdrop",
-		DialogKey:    "mswitch-dialog",
-		Width:        400,
-		EstHeight:    176,
-		Title:        m.ModelSwitchResendTitle(),
-		Detail:       m.ModelSwitchResendDetail(st.ModelName),
-		CancelKey:    "mswitch-cancel",
-		ConfirmKey:   "mswitch-confirm",
-		ConfirmLabel: m.ModelSwitchResendConfirm(),
-		ConfirmTone:  kit.DialogTonePrimary,
-		OnCancel:     func() { a.Overlays.ModelSwitchConfirm = nil },
-		OnConfirm:    a.confirmModelSwitchAndResend,
+func (a *view) buildModelSwitchConfirmDialog(p theme.Palette) {
+	confirmMemo := ui.NewMemoFunc(func() *state.ModelSwitchConfirmState {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Overlays.ModelSwitchConfirm
+	}, func(x, y *state.ModelSwitchConfirmState) bool {
+		return x == y
+	})
+
+	ui.DynamicOn(confirmMemo.Get, func(st *state.ModelSwitchConfirmState) {
+		if st == nil {
+			return
+		}
+		m := locales.In(ui.Current().Locale())
+		kit.ConfirmDialog(p, kit.ConfirmDialogSpec{
+			BackdropKey:  "mswitch-backdrop",
+			DialogKey:    "mswitch-dialog",
+			Width:        400,
+			EstHeight:    176,
+			Title:        m.ModelSwitchResendTitle(),
+			Detail:       m.ModelSwitchResendDetail(st.ModelName),
+			CancelKey:    "mswitch-cancel",
+			ConfirmKey:   "mswitch-confirm",
+			ConfirmLabel: m.ModelSwitchResendConfirm(),
+			ConfirmTone:  kit.DialogTonePrimary,
+			OnCancel: func() {
+				a.Overlays.ModelSwitchConfirm = nil
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: a.confirmModelSwitchAndResend,
+		})
 	})
 }
 

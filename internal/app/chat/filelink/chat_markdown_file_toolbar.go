@@ -1,11 +1,13 @@
-// file_actions.go 负责文件签出口条的悬停宽限、键盘焦点和原生图标按钮。
+// chat_markdown_file_toolbar.go 负责文件签出口条的悬停宽限、键盘焦点和原生图标按钮（MyGo 1.0 Retained Mode）。
 package filelink
 
 import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -19,138 +21,377 @@ const (
 	fileActionHeight = 28
 )
 
-type fileActionStateKey struct{ start int }
-type fileActionState struct {
-	since, left, shown       time.Time
-	offset, anchorX          float32
-	rowTop, rowBottom        float32
-	below, keyboard, wrapped bool
+type fileActionKey struct{ start int }
+type fileActionMode struct{ visible, below bool }
+type fileActionGeom struct{ left, top float32 }
+
+type fileActionBar struct {
+	c       *ui.Context
+	link    ui.Element
+	actions []markdown.FileLinkAction
+	start   int
+	lineH   float32
+	width   float32
+	p       theme.Palette
+	reduced bool
+
+	triggerSig, probeSig *ui.Signal[bool]
+	modeSig              *ui.Signal[fileActionMode]
+	geomSig              *ui.Signal[fileActionGeom]
+	alphaSig             *ui.Signal[float32]
+
+	linkActive, barHover, linkKeyFocus bool
+	btnKeyFocus                        int
+	hasPtr, wrapped, below             bool
+	ptrX, ptrY, rowTop, rowBot         float32
+	offset, anchorX                    float32
+	showing, fadingOut, disposed       bool
+	repositionQueued                   bool
+	settleCancel, lingerCancel         func()
+	fadeLoop                           *ui.FrameLoop
 }
 
-func MarkdownFileActionBar(c *ui.Context, link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32, p theme.Palette, reduced bool) markdown.FileActionPlacement {
-	s := ui.Local(link, fileActionStateKey{start}, func() fileActionState { return fileActionState{} })
-	now := c.Now()
-	bounds := link.Bounds()
-	linkHovered := link.Hovered()
-	keyFocus := link.FocusVisible() || s.keyboard
-	// 仅在链接正被悬停或浮条处于展示/宽限期时读取 PointerPosition，避免给页内全部静止文件签永久挂上 flagTrackPointer。
-	var x, y float32
-	var over bool
-	if linkHovered || !s.shown.IsZero() || !s.since.IsZero() {
-		x, y, over = link.PointerPosition()
+// MarkdownFileActionBar 在 Retained Mode 链接元素挂载时绑定悬停/键盘聚焦出口条，并返回可供路径提示查询的避让定位器。
+func MarkdownFileActionBar(link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32, p theme.Palette, reduced bool) markdown.FileActionPlacement {
+	if len(actions) == 0 {
+		return markdown.FileActionPlacement{}
 	}
-	// 跨行链接的 PointerPosition 覆盖整个联合包围盒；结合 Hovered 确保只在真实文字碎片上触发。
-	hovered := over && linkHovered
-	width := float32(24*len(actions) + 4)
-	const clearance = fileActionHeight + fileActionGap
-	if hovered && !s.since.IsZero() && s.wrapped && (y < s.rowTop || y >= s.rowBottom) {
-		s.since = time.Time{}
-		s.shown = time.Time{}
+	ctrl := &fileActionBar{
+		c: ui.Current(), link: link, actions: actions, start: start, lineH: lineH,
+		width: float32(24*len(actions) + 4), p: p, reduced: reduced || p.Reduced,
+		triggerSig: ui.NewSignal(false), probeSig: ui.NewSignal(false),
+		modeSig: ui.NewSignal(fileActionMode{}), geomSig: ui.NewSignal(fileActionGeom{}),
+		alphaSig: ui.NewSignal[float32](0),
 	}
-	bridgeY := s.rowTop - clearance
-	if s.below {
-		bridgeY = s.rowBottom
+	ctrl.bind()
+	return markdown.FileActionPlacement{Resolve: ctrl.placement}
+}
+
+func (b *fileActionBar) placement() markdown.FileActionPlacement {
+	below, wrapped, rowTop, rowBot, anchorX := b.below, b.wrapped, b.rowTop, b.rowBot, b.anchorX
+	if !b.showing {
+		// RichText 键盘聚焦时 tips.update() 先于 cards.moved() 触发，此处纯计算即将展开的操作条位置供路径提示避让。
+		below, wrapped, rowTop, rowBot, _, anchorX, _ = b.calcGeom(b.hasPtr, b.ptrX, b.ptrY)
 	}
-	// PointerPosition 包含子按钮的实际位置；不能用父行 Hovered 与可点击子节点争抢命中。
-	bridge := ui.Rect{X: s.offset, Y: bridgeY, W: width, H: clearance}
-	inside := hovered || keyFocus || !s.shown.IsZero() && bridge.Contains(x, y)
-	if inside {
-		s.left = time.Time{}
-		if s.since.IsZero() {
-			s.since = now
-			winW, winH := c.Size()
-			localY := float32(0)
-			if hovered {
-				localY = y
-			}
-			s.rowTop, s.rowBottom, s.wrapped = markdown.LinkRowBounds(bounds, lineH, localY)
-			winRowTop := bounds.Y + s.rowTop
-			winRowBottom := bounds.Y + s.rowBottom
-			s.below = winRowTop < clearance && winRowTop < winH-winRowBottom
-			s.offset = max(0, bounds.W-width)
-			if hovered {
-				s.offset = min(s.offset, max(0, x-width/2))
-			}
-			s.offset = max(-bounds.X, min(s.offset, winW-bounds.X-width))
-			if hovered {
-				s.anchorX = x
-			} else {
-				s.anchorX = s.offset + width/2
-			}
-		}
-		if s.shown.IsZero() {
-			if wait := fileActionSettle - now.Sub(s.since); wait > 0 && !keyFocus {
-				c.After(wait)
-				return markdown.FileActionPlacement{}
-			}
-			s.shown = now
-		}
+	return markdown.FileActionPlacement{
+		Below: below, Clearance: fileActionHeight + fileActionGap,
+		Wrapped: wrapped, RowTop: rowTop, RowBottom: rowBot, AnchorX: anchorX,
+	}
+}
+
+func (b *fileActionBar) active() bool {
+	return b.linkActive || b.barHover || b.linkKeyFocus || b.btnKeyFocus > 0
+}
+
+func cancelFn(fn *func()) {
+	if *fn != nil {
+		(*fn)()
+		*fn = nil
+	}
+}
+
+func (b *fileActionBar) stopTimers(settle, linger, fade bool) {
+	if settle {
+		cancelFn(&b.settleCancel)
+	}
+	if linger {
+		cancelFn(&b.lingerCancel)
+	}
+	if fade && b.fadeLoop != nil {
+		b.fadeLoop.Stop()
+		b.fadeLoop = nil
+	}
+}
+
+func (b *fileActionBar) calcGeom(usePtr bool, x, y float32) (below, wrapped bool, rowTop, rowBot, offset, anchorX, top float32) {
+	const clearance = float32(fileActionHeight + fileActionGap)
+	bounds := b.link.Bounds()
+	win := b.c.Size().Peek()
+	localY := float32(0)
+	if usePtr {
+		localY = y
+	}
+	rowTop, rowBot, wrapped = markdown.LinkRowBounds(bounds, b.lineH, localY)
+	winTop, winBot := bounds.Y+rowTop, bounds.Y+rowBot
+	below = winTop < clearance && winTop < win.Height-winBot
+	offset = max(float32(0), bounds.W-b.width)
+	if usePtr {
+		offset = min(offset, max(float32(0), x-b.width/2))
+	}
+	offset = max(-bounds.X, min(offset, win.Width-bounds.X-b.width))
+	if usePtr {
+		anchorX = x
 	} else {
-		if s.shown.IsZero() {
-			s.since = time.Time{}
-			return markdown.FileActionPlacement{}
+		anchorX = offset + b.width/2
+	}
+	top = bounds.Y + rowTop - clearance
+	if below {
+		top = bounds.Y + rowBot
+	}
+	return below, wrapped, rowTop, rowBot, offset, anchorX, top
+}
+
+func (b *fileActionBar) computeGeom(usePtr bool, x, y float32) {
+	below, wrapped, rowTop, rowBot, offset, anchorX, top := b.calcGeom(usePtr, x, y)
+	b.below, b.wrapped, b.rowTop, b.rowBot, b.offset, b.anchorX = below, wrapped, rowTop, rowBot, offset, anchorX
+	b.geomSig.Set(fileActionGeom{left: b.link.Bounds().X + offset, top: top})
+}
+
+func (b *fileActionBar) show(instant bool) {
+	if b.disposed {
+		return
+	}
+	b.stopTimers(true, true, false)
+	b.fadingOut = false
+	b.showing = true
+	b.modeSig.Set(fileActionMode{visible: true, below: b.below})
+	if instant || b.reduced {
+		b.stopTimers(false, false, true)
+		b.alphaSig.Set(1)
+		return
+	}
+	b.fade(true)
+}
+
+func (b *fileActionBar) hide() {
+	b.stopTimers(true, true, true)
+	b.showing, b.fadingOut, b.hasPtr = false, false, false
+	b.alphaSig.Set(0)
+	b.modeSig.Set(fileActionMode{})
+}
+
+func (b *fileActionBar) fade(in bool) {
+	b.stopTimers(false, false, true)
+	startAlpha := b.alphaSig.Peek()
+	if in && startAlpha >= 1 {
+		b.alphaSig.Set(1)
+		return
+	}
+	if !in && startAlpha <= 0 {
+		b.hide()
+		return
+	}
+	startAt := b.c.Now()
+	b.fadeLoop = ui.OnFrame(func(f ui.Frame) bool {
+		if b.disposed || (in && (!b.showing || b.fadingOut)) || (!in && !b.fadingOut) {
+			return false
 		}
-		if s.left.IsZero() {
-			s.left = now
-		}
-	}
-	alpha := float32(1)
-	if !reduced && !keyFocus {
-		alpha = min(1, float32(now.Sub(s.shown))/float32(fileActionFade))
-	}
-	if !s.left.IsZero() {
-		age := now.Sub(s.left) - fileActionLinger
-		if age < 0 {
-			c.After(-age)
-		} else if reduced || age >= fileActionFade {
-			*s = fileActionState{}
-			return markdown.FileActionPlacement{}
-		} else {
-			alpha = min(alpha, 1-float32(age)/float32(fileActionFade))
-		}
-	}
-	if alpha < 1 {
-		c.AnimationFrame()
-	}
-	ui.Overlay(c, func() {
-		barWrap := ui.Column(c.Key(fileActionStateKey{start})).Width(width).Height(clearance).Opacity(alpha)
-		delta := 3 * (1 - alpha)
-		if s.wrapped {
-			if s.below {
-				barWrap.Absolute().Left(bounds.X+s.offset).Top(bounds.Y+s.rowBottom).Padding(fileActionGap, 0, 0, 0)
-				delta = -delta
-			} else {
-				barWrap.Absolute().Left(bounds.X+s.offset).Top(bounds.Y+s.rowTop-clearance).Padding(0, 0, fileActionGap, 0)
+		elapsed := f.Now.Sub(startAt)
+		if in {
+			next := min(float32(1), startAlpha+float32(elapsed)/float32(fileActionFade))
+			b.alphaSig.Set(next)
+			if next >= 1 {
+				b.fadeLoop = nil
+				return false
 			}
-			barWrap.Translate(0, delta)
-		} else {
-			if s.below {
-				barWrap.AttachTo(link, ui.AnchorBottomLeft, ui.AnchorTopLeft).Padding(fileActionGap, 0, 0, 0)
-				delta = -delta
-			} else {
-				barWrap.AttachTo(link, ui.AnchorTopLeft, ui.AnchorBottomLeft).Padding(0, 0, fileActionGap, 0)
-			}
-			barWrap.Margin(0, 0, 0, s.offset).Translate(0, delta)
+			return true
 		}
-		s.keyboard = false
-		barWrap.Children(func() {
-			bar := ui.Row(c).Size(width, fileActionHeight).Padding(2).Gap(2).AlignItems(ui.Center).Justify(ui.Center).Radius(8).Background(p.Float).Border(1, p.LineFloat)
-			p.ApplyPopoverShadow(bar).Children(func() {
-				for i, item := range actions {
-					btn := action.IconButton(c, p, action.IconSpec{Key: strconv.Itoa(i), Icon: item.Icon, Label: item.Label, TooltipBelow: s.below, Size: 22, IconSize: 14, Radius: 6, OnClick: item.OnClick})
-					if btn.FocusVisible() {
-						s.keyboard = true
-					}
-				}
+		if elapsed >= fileActionFade {
+			b.fadeLoop = nil
+			b.hide()
+			return false
+		}
+		b.alphaSig.Set(min(startAlpha, max(float32(0), 1-float32(elapsed)/float32(fileActionFade))))
+		return true
+	})
+}
+
+func (b *fileActionBar) scheduleSettle() {
+	if b.showing || b.settleCancel != nil {
+		return
+	}
+	b.settleCancel = b.c.After(fileActionSettle, func() {
+		b.settleCancel = nil
+		if b.disposed || !b.active() {
+			return
+		}
+		b.computeGeom(b.hasPtr, b.ptrX, b.ptrY)
+		b.show(b.linkKeyFocus || b.btnKeyFocus > 0)
+	})
+}
+
+func (b *fileActionBar) maybeLinger() {
+	if b.active() {
+		return
+	}
+	b.stopTimers(true, false, false)
+	if !b.showing {
+		b.hasPtr = false
+		return
+	}
+	if b.lingerCancel != nil || b.fadingOut {
+		return
+	}
+	b.lingerCancel = b.c.After(fileActionLinger, func() {
+		b.lingerCancel = nil
+		if b.disposed || b.active() {
+			return
+		}
+		if b.reduced {
+			b.hide()
+			return
+		}
+		b.fadingOut = true
+		b.fade(false)
+	})
+}
+
+func (b *fileActionBar) resumeIfFading() {
+	b.stopTimers(false, true, false)
+	if !b.showing || !b.fadingOut {
+		return
+	}
+	b.fadingOut = false
+	if b.reduced {
+		b.stopTimers(false, false, true)
+		b.alphaSig.Set(1)
+	} else {
+		b.fade(true)
+	}
+}
+
+func (b *fileActionBar) onProbeHit(lx, ly float32) {
+	b.hasPtr, b.ptrX, b.ptrY = true, lx, ly
+	if !b.linkActive || !b.showing || !b.wrapped || (ly >= b.rowTop && ly < b.rowBot) || b.repositionQueued {
+		return
+	}
+	b.repositionQueued = true
+	b.c.Post(func() {
+		b.repositionQueued = false
+		if b.disposed || !b.linkActive || !b.showing || !b.wrapped || (b.ptrY >= b.rowTop && b.ptrY < b.rowBot) {
+			return
+		}
+		px, py := b.ptrX, b.ptrY
+		b.hide()
+		b.hasPtr, b.ptrX, b.ptrY = true, px, py
+		b.computeGeom(true, px, py)
+		b.scheduleSettle()
+	})
+}
+
+func (b *fileActionBar) bind() {
+	_ = ui.Untrack(b.c.KeysDown)
+	ui.OnCleanup(func() { b.disposed = true; b.stopTimers(true, true, true) })
+
+	ui.PreviewCardBase(b.link, func(panel ui.Element) {
+		panel.Style(s.Width(0), s.Height(0)).PassThrough(true)
+	}, ui.PreviewCardOptions{Delay: -1, CloseDelay: -1, Open: b.triggerSig})
+
+	ui.Watch(b.triggerSig.Get, func(on, _ bool) {
+		b.linkActive = on
+		if !on {
+			b.linkKeyFocus = false
+			b.probeSig.Set(false)
+			b.maybeLinger()
+			return
+		}
+		b.resumeIfFading()
+		if len(b.c.KeysDown()) > 0 {
+			b.linkKeyFocus = true
+			if !b.showing {
+				b.computeGeom(false, 0, 0)
+				b.show(true)
+			}
+			return
+		}
+		b.probeSig.Set(true)
+		if !b.showing {
+			b.computeGeom(b.hasPtr, b.ptrX, b.ptrY)
+			b.scheduleSettle()
+		}
+	})
+
+	ui.Show(b.probeSig, func() {
+		bounds := b.link.Bounds()
+		if bounds.W <= 0 || bounds.H <= 0 {
+			return
+		}
+		ui.Overlay(func() {
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Left(bounds.X), s.Top(bounds.Y), s.Width(bounds.W), s.Height(bounds.H),
+			).AccessHidden(true).HitTest(func(x, y float32, r ui.Rect) bool {
+				b.onProbeHit(x-r.X, y-r.Y)
+				return false
 			})
 		})
 	})
-	return markdown.FileActionPlacement{
-		Below:     s.below,
-		Clearance: clearance,
-		Wrapped:   s.wrapped,
-		RowTop:    s.rowTop,
-		RowBottom: s.rowBottom,
-		AnchorX:   s.anchorX,
+
+	ui.DynamicOn(b.modeSig.Get, func(mode fileActionMode) {
+		if mode.visible {
+			ui.Overlay(func() { b.buildBar(mode) })
+		}
+	})
+}
+
+func (b *fileActionBar) buildBar(mode fileActionMode) {
+	const clearance = float32(fileActionHeight + fileActionGap)
+	pad := s.Edges{Bottom: fileActionGap}
+	if mode.below {
+		pad = s.Edges{Top: fileActionGap}
 	}
+	wrap := ui.Column().Key(fileActionKey{b.start}).Style(
+		s.Position(s.Absolute),
+		s.Left(func() s.Length { return s.Px(b.geomSig.Get().left) }),
+		s.Top(func() s.Length { return s.Px(b.geomSig.Get().top) }),
+		s.Width(b.width), s.Height(clearance), s.Padding(pad), ui.LiveOpacity(b.alphaSig),
+		ui.LivePose(func() s.Transform {
+			delta := 3 * (1 - b.alphaSig.Get())
+			if mode.below {
+				delta = -delta
+			}
+			return s.Transform{Y: delta}
+		}),
+	).OnHover(func(in bool) {
+		b.barHover = in
+		if in {
+			b.resumeIfFading()
+		} else {
+			b.maybeLinger()
+		}
+	})
+	ui.OnCleanup(func() { b.barHover, b.btnKeyFocus = false, 0 })
+	wrap.Children(func() {
+		bar := ui.Row().Style(
+			s.Width(b.width), s.Height(fileActionHeight), s.Padding(2), s.Gap(2),
+			s.Align(s.Center), s.Justify(s.Center), s.Radius(8),
+			s.Background(b.p.Float), s.BorderWidth(1), s.BorderColor(b.p.LineFloat),
+		)
+		b.p.ApplyPopoverShadow(bar).Children(func() {
+			for i, item := range b.actions {
+				btn := action.IconButton(b.p, action.IconSpec{
+					Key: strconv.Itoa(i), Icon: item.Icon, Label: item.Label,
+					NoTooltip: mode.below, Size: 22, IconSize: 14, Radius: 6, OnClick: item.OnClick,
+				})
+				if mode.below {
+					attachBelowTooltip(btn, item.Label)
+				}
+				focused := false
+				btn.OnFocus(func(in bool) {
+					if in && btn.FocusVisible() {
+						if !focused {
+							focused, b.btnKeyFocus = true, b.btnKeyFocus+1
+						}
+						b.resumeIfFading()
+					} else if !in && focused {
+						focused, b.btnKeyFocus = false, max(0, b.btnKeyFocus-1)
+						b.maybeLinger()
+					}
+				})
+			}
+		})
+	})
+}
+
+// attachBelowTooltip 用 MyGo 原生 TooltipBase 同时承接悬停与键盘聚焦，并将气泡固定锚定在按钮正下方。
+func attachBelowTooltip(anchor ui.Element, label string) {
+	if label == "" {
+		return
+	}
+	ui.TooltipBase(anchor, label, func(tip ui.Element) {
+		tip.Style(s.Width(0), s.Height(0)).AccessHidden(true)
+		ui.Box()
+		ui.AttachTo(anchor, ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 6, EdgeMargin: 6}, func(below ui.Element) {
+			below.Role(ui.RoleTooltip).IgnoreInput(true).Style(s.MaxWidth(320), s.Padding(5, 8), s.Radius(5), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText), s.FontSize(12), s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)})).Children(func() { ui.Text(label) })
+		})
+	})
 }

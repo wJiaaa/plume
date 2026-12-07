@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -116,29 +117,31 @@ func isLiveCompactionStatus(status string) bool {
 // BuildCompactionRow 根据自动/手动与当前阶段渲染压缩状态行：
 // - 手动 /compact 渲染用户气泡 + 下方进度/结果行；
 // - 自动压缩进行中/等重试/本地降级/失败渲染紧凑状态行，压完（done）转为分隔线。
-func BuildCompactionRow(c *ui.Context, p theme.Palette, m locales.Messages, key string, run *session.CompactionRun, reduced bool) {
-	if c == nil || run == nil {
+func BuildCompactionRow(p theme.Palette, m locales.Messages, key string, run *session.CompactionRun, reduced bool) {
+	if run == nil {
 		return
 	}
 	if run.Manual {
-		ui.Column(c.Key(key + "-manual")).FillWidth().Gap(8).Children(func() {
+		ui.Column().Key(key+"-manual").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			cmdText := "/compact"
 			if note := strings.TrimSpace(run.Note); note != "" {
 				cmdText += " " + note
 			}
-			ui.Row(c.Key(key + "-bubble-row")).FillWidth().Justify(ui.End).Children(func() {
-				ui.Box(c.Key(key+"-bubble")).Padding(8, 14).Radius(min(2*p.RBtn, 16)).Background(p.BubbleUserBg).Children(func() {
-					ui.Text(c, cmdText).FontSize(13.5).TextColor(p.Ink).Selectable()
+			ui.Row().Key(key+"-bubble-row").Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+				ui.Box().Key(key+"-bubble").Style(
+					s.Padding(8, 14), s.Radius(min(2*p.RBtn, 16)), s.Background(p.BubbleUserBg),
+				).Children(func() {
+					ui.Text(cmdText).Style(s.FontSize(13.5), s.TextColor(p.Ink)).Selectable()
 				})
 			})
-			buildCompactionStatusOrDivider(c, p, m, key, run, reduced)
+			buildCompactionStatusOrDivider(p, m, key, run, reduced)
 		})
 		return
 	}
-	buildCompactionStatusOrDivider(c, p, m, key, run, reduced)
+	buildCompactionStatusOrDivider(p, m, key, run, reduced)
 }
 
-func buildCompactionStatusOrDivider(c *ui.Context, p theme.Palette, m locales.Messages, key string, run *session.CompactionRun, reduced bool) {
+func buildCompactionStatusOrDivider(p theme.Palette, m locales.Messages, key string, run *session.CompactionRun, reduced bool) {
 	status := strings.ToLower(strings.TrimSpace(run.Status))
 	detail := strings.TrimSpace(run.Note)
 	if run.Manual {
@@ -146,24 +149,28 @@ func buildCompactionStatusOrDivider(c *ui.Context, p theme.Palette, m locales.Me
 	}
 	switch status {
 	case "running":
-		buildCompactionLiveRow(c, p, key, m.CompactRunning(), detail, reduced)
+		buildCompactionLiveRow(p, key, m.CompactRunning(), detail, reduced)
 	case "retrying":
 		attempt := max(1, run.Retries)
 		text := fmt.Sprintf("压缩上下文重试中（第 %d 次）…", attempt)
 		if errMsg := strings.TrimSpace(run.Error); errMsg != "" {
 			detail = errMsg
 		}
-		buildCompactionLiveRow(c, p, key, text, detail, reduced)
+		buildCompactionLiveRow(p, key, text, detail, reduced)
 	case "fallback_local":
-		buildCompactionLiveRow(c, p, key, "正在切换本地降级压缩上下文…", detail, reduced)
+		buildCompactionLiveRow(p, key, "正在切换本地降级压缩上下文…", detail, reduced)
 	case "failed":
 		text := m.CompactFailed(run.Error)
-		ui.Row(c.Key(key+"-failed")).FillWidth().Padding(4, 2).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.CircleAlert).Size(13, 13).TextColor(p.Danger).Shrink(0)
-			ui.Text(c, text).FontSize(12.5).TextColor(p.Danger).SingleLine().Shrink(1).MinWidth(0).Tooltip(text)
+		ui.Row().Key(key+"-failed").Style(
+			s.Width(s.Fill), s.Padding(4, 2), s.Gap(6), s.Align(s.Center),
+		).Children(func() {
+			ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(p.Danger), s.Shrink(0))
+			ui.Text(text).Style(
+				s.FontSize(12.5), s.TextColor(p.Danger), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			).Tooltip(text)
 		})
 	case "cancelled", "canceled":
-		display.DividerRow(c, p, display.DividerRowSpec{
+		display.DividerRow(p, display.DividerRowSpec{
 			Key:    key,
 			Icon:   icons.Minimize2,
 			Text:   m.CompactCancelled(),
@@ -175,7 +182,7 @@ func buildCompactionStatusOrDivider(c *ui.Context, p theme.Palette, m locales.Me
 		if run.Via == "fallback" || run.Via == "dropped" {
 			text = m.CompactDoneLocal(run.BeforeMsgs, run.AfterMsgs)
 		}
-		display.DividerRow(c, p, display.DividerRowSpec{
+		display.DividerRow(p, display.DividerRowSpec{
 			Key:    key,
 			Icon:   icons.Minimize2,
 			Text:   text,
@@ -185,12 +192,19 @@ func buildCompactionStatusOrDivider(c *ui.Context, p theme.Palette, m locales.Me
 	}
 }
 
-func buildCompactionLiveRow(c *ui.Context, p theme.Palette, key, text, detail string, reduced bool) {
-	ui.Row(c.Key(key+"-live")).FillWidth().Padding(4, 2).Gap(8).AlignItems(ui.Center).Children(func() {
-		anim.DrawStatusSpinner(c, 13, p.Accent, reduced)
-		ui.Text(c, text).FontSize(12.5).TextColor(p.InkMuted).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0).Tooltip(text)
+func buildCompactionLiveRow(p theme.Palette, key, text, detail string, reduced bool) {
+	ui.Row().Key(key+"-live").Style(
+		s.Width(s.Fill), s.Padding(4, 2), s.Gap(8), s.Align(s.Center),
+	).Children(func() {
+		anim.DrawStatusSpinner(13, p.Accent, reduced)
+		ui.Text(text).Style(
+			s.FontSize(12.5), s.TextColor(p.InkMuted), s.FontFeatures("tnum"),
+			s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+		).Tooltip(text)
 		if detail != "" {
-			ui.Text(c, detail).FontSize(12).TextColor(p.InkFaint).SingleLine().Shrink(1).MinWidth(0).Tooltip(detail)
+			ui.Text(detail).Style(
+				s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			).Tooltip(detail)
 		}
 	})
 }

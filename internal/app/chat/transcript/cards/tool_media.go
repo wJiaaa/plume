@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -53,12 +54,12 @@ type toolMediaImage struct {
 }
 
 // BuildToolMediaStripForGroup 按工具组内调用 ID 精确匹配关联消息的 ToolImages，并渲染缩略图与 MCP 文档预览卡。
-func BuildToolMediaStripForGroup(a *state.App, h *Host, c *ui.Context, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, p theme.Palette) {
-	BuildToolMediaStripForGroupExcluding(a, h, c, view, cp, sid, groupKey, members, nil, p)
+func BuildToolMediaStripForGroup(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, p theme.Palette) {
+	BuildToolMediaStripForGroupExcluding(a, h, view, cp, sid, groupKey, members, nil, p)
 }
 
 // BuildToolMediaStripForGroupExcluding 按工具组匹配关联消息的 ToolImages，并排除已由插件卡片自绘的图片路径。
-func BuildToolMediaStripForGroupExcluding(a *state.App, h *Host, c *ui.Context, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members, handled []state.ToolGroupMember, p theme.Palette) {
+func BuildToolMediaStripForGroupExcluding(a *state.App, h *Host, view *state.SessionView, cp *state.ChatPane, sid, groupKey string, members, handled []state.ToolGroupMember, p theme.Palette) {
 	skip := collectHandledPluginImagePaths(handled)
 	var msgImages []llm.Content
 	if view != nil && len(members) > 0 {
@@ -91,7 +92,7 @@ func BuildToolMediaStripForGroupExcluding(a *state.App, h *Host, c *ui.Context, 
 			}
 		}
 	}
-	BuildToolMediaStrip(a, h, c, cp, sid, groupKey, members, msgImages, p)
+	BuildToolMediaStrip(a, h, cp, sid, groupKey, members, msgImages, p)
 }
 
 func collectHandledPluginImagePaths(members []state.ToolGroupMember) map[string]bool {
@@ -127,8 +128,8 @@ func collectHandledPluginImagePaths(members []state.ToolGroupMember) map[string]
 }
 
 // BuildToolMediaStrip 在工具组下方渲染工具结果图片缩略图与 MCP 嵌入文档预览卡；无媒体/文档时零开销返回。
-func BuildToolMediaStrip(a *state.App, h *Host, c *ui.Context, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, msgImages []llm.Content, p theme.Palette) {
-	if a == nil || c == nil {
+func BuildToolMediaStrip(a *state.App, h *Host, cp *state.ChatPane, sid, groupKey string, members []state.ToolGroupMember, msgImages []llm.Content, p theme.Palette) {
+	if a == nil {
 		return
 	}
 	host := h.orEmpty()
@@ -145,12 +146,12 @@ func BuildToolMediaStrip(a *state.App, h *Host, c *ui.Context, cp *state.ChatPan
 		keyPrefix = cp.ScopedKey(keyPrefix)
 	}
 
-	ui.Column(c.Key(keyPrefix)).FillWidth().Padding(6, 0, 0, 0).Gap(6).Children(func() {
+	ui.Column().Key(keyPrefix).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0), s.Gap(6)).Children(func() {
 		if len(images) > 0 {
-			buildToolImageThumbRow(a, host, c, paneID, keyPrefix, images, p)
+			buildToolImageThumbRow(a, host, paneID, keyPrefix, images, p)
 		}
 		if len(docs) > 0 {
-			buildToolDocumentCards(a, host, c, cp, sid, keyPrefix, docs, p)
+			buildToolDocumentCards(a, host, cp, sid, keyPrefix, docs, p)
 		}
 	})
 }
@@ -217,27 +218,30 @@ func collectToolMediaItems(members []state.ToolGroupMember, msgImages []llm.Cont
 	return images, docs
 }
 
-func buildToolImageThumbRow(a *state.App, h *Host, c *ui.Context, paneID, keyPrefix string, images []toolMediaImage, p theme.Palette) {
+func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, images []toolMediaImage, p theme.Palette) {
 	lbImages := make([]state.LightboxImage, len(images))
 	for i, img := range images {
 		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path, Data: img.Data, FromBubble: true}
 	}
-	ui.Row(c.Key(keyPrefix + "-imgs")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key(keyPrefix+"-imgs").Style(
+		s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center),
+	).Children(func() {
 		for idx, item := range images {
 			img := item
 			imgIdx := idx
-			tile := ui.ButtonBase(c.Key(fmt.Sprintf("%s-img-%d", keyPrefix, idx))).Size(76, 76).Radius(p.RBtn).
-				Border(1, p.Line).Background(p.Card).Clip().Cursor(ui.CursorPointer).Center().
-				Label(img.Title).Tooltip(img.Title)
-			if tile.Hovered() {
-				tile.Border(1, p.LineFloat).Opacity(0.92)
-			}
-			src := resolveToolMediaImageSource(h, tile, img)
+			tile := ui.ButtonBase().Key(fmt.Sprintf("%s-img-%d", keyPrefix, idx)).Style(
+				s.Width(76), s.Height(76), s.Radius(p.RBtn),
+				s.BorderWidth(1), s.BorderColor(p.Line), s.Background(p.Card), s.Overflow(s.Clip),
+				s.Cursor(s.CursorPointer), s.Align(s.Center), s.Justify(s.Center),
+				s.Hover(s.BorderColor(p.LineFloat), s.Opacity(0.92)),
+				theme.HoverAttr(p.Animating),
+			).Label(img.Title).Tooltip(img.Title)
+			src := resolveToolMediaImageSource(h, img)
 			tile.Children(func() {
 				if src != nil {
-					ui.Image(c, src).Fill().Fit(ui.Cover)
+					ui.Image(func() ui.ImageSource { return src }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				} else {
-					ui.Icon(c, icons.Image).Size(18, 18).TextColor(p.InkMuted)
+					ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(p.InkMuted))
 				}
 			})
 			tile.OnClick(func() {
@@ -249,25 +253,12 @@ func buildToolImageThumbRow(a *state.App, h *Host, c *ui.Context, paneID, keyPre
 	})
 }
 
-func resolveToolMediaImageSource(h *Host, el ui.Element, img toolMediaImage) ui.ImageSource {
+func resolveToolMediaImageSource(h *Host, img toolMediaImage) ui.ImageSource {
 	if img.Path != "" && !filepath.IsAbs(img.Path) && h.MediaThumbBitmapState != nil {
 		if bmp, _ := h.MediaThumbBitmapState(img.Path, state.MediaThumbLargeMax); bmp != nil {
 			return bmp
 		}
 	}
-	type localImgCache struct {
-		sig string
-		src ui.ImageSource
-	}
-	cache := ui.Local(el, "tool-img-src", func() localImgCache { return localImgCache{} })
-	sig := img.Path
-	if sig == "" {
-		sig = fmt.Sprintf("b64:%d", len(img.Data))
-	}
-	if cache.sig == sig {
-		return cache.src
-	}
-	cache.sig = sig
 	var raw []byte
 	if img.Path != "" && filepath.IsAbs(img.Path) {
 		if info, err := os.Stat(img.Path); err == nil && info.Mode().IsRegular() && info.Size() <= 10<<20 {
@@ -281,23 +272,21 @@ func resolveToolMediaImageSource(h *Host, el ui.Element, img toolMediaImage) ui.
 	}
 	if strings.Contains(strings.ToLower(img.MediaType), "svg") || strings.EqualFold(filepath.Ext(img.Path), ".svg") {
 		if svg, err := ui.ParseSVG(raw); err == nil {
-			cache.src = svg
 			return svg
 		}
 	}
 	if bmp, err := ui.DecodeBitmap(raw); err == nil {
-		cache.src = bmp
 		return bmp
 	}
 	return nil
 }
 
-func buildToolDocumentCards(a *state.App, h *Host, c *ui.Context, cp *state.ChatPane, sid, keyPrefix string, docs []mcpDocumentItem, p theme.Palette) {
-	popoutPane := activePopoutPane(c)
+func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyPrefix string, docs []mcpDocumentItem, p theme.Palette) {
+	popoutPane := a.WindowPopoutPane()
 	if popoutPane == nil && cp != nil && cp.IsPopout() {
 		popoutPane = cp
 	}
-	ui.Column(c.Key(keyPrefix + "-docs")).FillWidth().Gap(4).Children(func() {
+	ui.Column().Key(keyPrefix+"-docs").Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 		for idx, item := range docs {
 			doc := item
 			name := strings.TrimSpace(doc.Name)
@@ -308,16 +297,23 @@ func buildToolDocumentCards(a *state.App, h *Host, c *ui.Context, cp *state.Chat
 			rowKey := fmt.Sprintf("%s-doc-%d", keyPrefix, idx)
 			docPath := resolveMCPDocumentPath(a.DataDir, sid, doc.ID)
 
-			row := ui.Row(c.Key(rowKey)).FillWidth().MinHeight(34).Padding(5, 10).Gap(8).
-				Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center)
-			p.Hover(row)
+			row := ui.Row().Key(rowKey).Style(
+				s.Width(s.Fill), s.MinHeight(34), s.Padding(5, 10), s.Gap(8),
+				s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+				s.Align(s.Center), theme.HoverAttr(p.Animating),
+			)
 			row.Children(func() {
-				ui.Icon(c, icons.FileText).Size(14, 14).TextColor(p.Accent).Shrink(0)
-				ui.Text(c, name).FontSize(12.5).FontWeight(500).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0).Tooltip(name)
+				ui.Icon(icons.FileText).Style(s.Width(14), s.Height(14), s.TextColor(p.Accent), s.Shrink(0))
+				ui.Text(name).Style(
+					s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.Ink),
+					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				).Tooltip(name)
 				if sizeText != "" {
-					ui.Text(c, sizeText).FontSize(11.5).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
+					ui.Text(sizeText).Style(
+						s.FontSize(11.5), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(0),
+					)
 				}
-				action.Button(c, p, action.ButtonSpec{
+				action.Button(p, action.ButtonSpec{
 					Key:      rowKey + "-preview",
 					Label:    "预览",
 					Icon:     icons.Eye,
@@ -330,12 +326,12 @@ func buildToolDocumentCards(a *state.App, h *Host, c *ui.Context, cp *state.Chat
 							return
 						}
 						if h.OpenFilePreview != nil {
-							h.OpenFilePreview(c, docPath)
+							h.OpenFilePreview(docPath)
 							focusMainFromPopoutPane(a, popoutPane)
 						}
 					},
 				})
-				action.IconButton(c, p, action.IconSpec{
+				action.IconButton(p, action.IconSpec{
 					Key:        rowKey + "-open",
 					Icon:       icons.ExternalLink,
 					Label:      "打开",

@@ -1,11 +1,13 @@
-// model_menu_rows.go 渲染模型菜单分组标题与单条可选/可收藏模型行。
+// model_menu_rows.go 渲染模型菜单虚拟列表可见行、分组折叠头及可收藏单条模型行（MyGo 1.0 Retained Mode）。
 package modelmenu
 
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -13,176 +15,319 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildModelSectionHead 对齐 Plume SectionHead：收藏列表是一行带实心星的小标题；供应商的标题也是它的折叠开关，
-// 折起来时数量仍然显示，只有箭头会动。显式高度保证虚拟列表行偏移计算精确无抖动。
-func (a *view) buildModelSectionHead(c *ui.Context, section modelMenuSection, folded bool, rowRadius float32, p theme.Palette) {
-	count := fmt.Sprintf("%d", len(section.models))
-	if !section.foldable {
-		ui.Row(c).FillWidth().Height(modelMenuFavHeadHeight).Padding(2, 8, 0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.StarFilled).Size(10, 10).TextColor(p.InkFaint).Shrink(0)
-			ui.Text(c, section.title).FontSize(12).TextColor(p.InkFaint)
-			ui.Text(c, count).FontSize(12).TextColor(p.InkFaint.Alpha(0.7)).FontFeatures("tnum")
+type visibleMenuRow struct {
+	key          string
+	isHead       bool
+	foldable     bool
+	sectionKey   string
+	sectionTitle string
+	sectionCount int
+	modelIndex   int
+	modelID      string
+	modelName    string
+	displayLabel string
+	window       string
+	brand        kit.ModelBrand
+	flatIdx      int
+	topGap       float32
+	shortcut     int
+}
+
+type visibleMenuWindow struct {
+	topSpacer    float32
+	bottomSpacer float32
+	rows         []visibleMenuRow
+}
+
+func sameVisibleMenuWindow(a, b visibleMenuWindow) bool {
+	if a.topSpacer != b.topSpacer || a.bottomSpacer != b.bottomSpacer || len(a.rows) != len(b.rows) {
+		return false
+	}
+	for i := range a.rows {
+		if a.rows[i] != b.rows[i] {
+			return false
+		}
+	}
+	return true
+}
+
+type menuSnapshot struct {
+	sections    []modelMenuSection
+	layout      modelMenuLayout
+	selectedIdx int
+	clashes     map[string]bool
+	query       string
+}
+
+type menuRenderCtx struct {
+	a            *view
+	p            theme.Palette
+	m            locales.Messages
+	targetPane   *state.ChatPane
+	rowRadius    float32
+	searchable   bool
+	reduced      bool
+	querySig     *ui.Signal[string]
+	keyedSig     *ui.Signal[bool]
+	collapseRev  *ui.Signal[int]
+	snapMemo     *ui.Memo[menuSnapshot]
+	activeSel    *ui.Selector[int]
+	pointerMoved func() bool
+	onRowHover   func(flatIdx int)
+	chooseModel  func(modelIndex int)
+}
+
+func buildVisibleMenuWindow(a *view, snap menuSnapshot, searchable bool, scrollY, viewH float32) visibleMenuWindow {
+	items := snap.layout.items
+	if len(items) == 0 {
+		return visibleMenuWindow{}
+	}
+	clampedY := min(max(float32(0), snap.layout.totalH-viewH), max(float32(0), scrollY))
+	startIdx, endIdx := visibleModelMenuRange(items, clampedY, viewH, modelMenuOverscan)
+	if startIdx >= endIdx {
+		return visibleMenuWindow{topSpacer: snap.layout.totalH}
+	}
+	rows := make([]visibleMenuRow, 0, endIdx-startIdx)
+	for i := startIdx; i < endIdx; i++ {
+		item := items[i]
+		sec := snap.sections[item.sectionIdx]
+		if item.isHead {
+			rows = append(rows, visibleMenuRow{
+				key:          "model-section-" + sec.key,
+				isHead:       true,
+				foldable:     sec.foldable,
+				sectionKey:   sec.key,
+				sectionTitle: sec.title,
+				sectionCount: len(sec.models),
+			})
+			continue
+		}
+		topGap := item.topGap
+		if i == startIdx {
+			topGap = 0
+		}
+		shortcut := 0
+		if !searchable && snap.query == "" && item.flatIdx < modelMenuShortcuts {
+			shortcut = item.flatIdx + 1
+		}
+		model := a.Models[item.modelIndex]
+		displayLabel := model.Name
+		if snap.clashes[modelLowerName(model)] {
+			displayLabel = model.Name + " · " + model.Provider
+		}
+		rows = append(rows, visibleMenuRow{
+			key:          fmt.Sprintf("model-row-%s-%d", sec.key, item.modelIndex),
+			sectionKey:   sec.key,
+			modelIndex:   item.modelIndex,
+			modelID:      model.Id,
+			modelName:    model.Name,
+			displayLabel: displayLabel,
+			window:       model.Window,
+			brand:        modelBrandOf(model),
+			flatIdx:      item.flatIdx,
+			topGap:       topGap,
+			shortcut:     shortcut,
+		})
+	}
+	last := items[endIdx-1]
+	return visibleMenuWindow{
+		topSpacer:    items[startIdx].top,
+		bottomSpacer: max(float32(0), snap.layout.totalH-(last.top+last.height)),
+		rows:         rows,
+	}
+}
+
+// buildModelSectionHead 渲染收藏列表小标题或可折叠供应商分组头。
+func buildModelSectionHead(rc *menuRenderCtx, row visibleMenuRow) {
+	p := rc.p
+	count := fmt.Sprintf("%d", row.sectionCount)
+	if !row.foldable {
+		ui.Row().Key(row.key).Style(
+			s.Width(s.Fill), s.Height(modelMenuFavHeadHeight),
+			s.Padding(2, 8, 0, 8), s.Gap(6), s.Align(s.Center),
+		).Children(func() {
+			ui.Icon(icons.StarFilled).Style(s.Width(10), s.Height(10), s.TextColor(p.InkFaint), s.NoShrink(true))
+			ui.Text(row.sectionTitle).Style(s.FontSize(12), s.TextColor(p.InkFaint))
+			ui.Text(count).Style(s.FontSize(12), s.TextColor(p.InkFaint.Alpha(0.7)), s.FontFeatures("tnum"))
 		})
 		return
 	}
 
-	head := ui.ButtonBase(c.Key("model-section-"+section.key)).FillWidth().Height(modelMenuSectionHeadHeight).Padding(0, 8).Gap(6).Radius(rowRadius).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Expanded(!folded)
-	color := p.InkFaint
-	background := ui.Transparent
-	if head.Hovered() {
-		color = p.InkMuted
-		background = p.CardHover
+	openFn := func() bool {
+		_ = rc.collapseRev.Get()
+		return rc.querySig.Get() != "" || !rc.a.Overlays.ModelMenuCollapsed[row.sectionKey]
 	}
-	reduced := a.ReduceMotion(c)
-	color = p.AnimateColor(head, "color", color, anim.HoverFadeAnimation())
-	p.Hover(head.Background(background))
+	head := ui.ButtonBase().Key(row.key).Group().Style(
+		s.Width(s.Fill), s.Height(modelMenuSectionHeadHeight), s.Padding(0, 8), s.Gap(6),
+		s.Radius(rc.rowRadius), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)),
+		theme.HoverAttr(p.Animating),
+	).Expanded(openFn)
+
 	head.Children(func() {
-		anim.RotatingChevron(c, !folded, 11, color, 0, reduced)
-		ui.Text(c, section.title).FontSize(12).TextColor(color).SingleLine().Grow(1).MinWidth(0)
-		ui.Text(c, count).FontSize(12).TextColor(color).FontFeatures("tnum").Shrink(0)
+		anim.RotatingChevron(openFn, 11, p.InkFaint, 0, rc.reduced).Style(
+			s.GroupHover(s.TextColor(p.InkMuted)),
+			theme.HoverAttr(p.Animating),
+		)
+		ui.Text(row.sectionTitle).Style(
+			s.FontSize(12), s.TextColor(p.InkFaint), s.GroupHover(s.TextColor(p.InkMuted)),
+			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			theme.HoverAttr(p.Animating),
+		)
+		ui.Text(count).Style(
+			s.FontSize(12), s.TextColor(p.InkFaint), s.GroupHover(s.TextColor(p.InkMuted)),
+			s.FontFeatures("tnum"), s.NoShrink(true),
+			theme.HoverAttr(p.Animating),
+		)
 	})
-	if head.Clicked() {
-		if a.Overlays.ModelMenuCollapsed == nil {
-			a.Overlays.ModelMenuCollapsed = map[string]bool{}
+	head.OnClick(func() {
+		folded := rc.querySig.Peek() == "" && rc.a.Overlays.ModelMenuCollapsed[row.sectionKey]
+		if rc.a.Overlays.ModelMenuCollapsed == nil {
+			rc.a.Overlays.ModelMenuCollapsed = map[string]bool{}
 		}
-		a.Overlays.ModelMenuCollapsed[section.key] = !folded
-	}
+		rc.a.Overlays.ModelMenuCollapsed[row.sectionKey] = !folded
+		rc.collapseRev.Set(rc.collapseRev.Peek() + 1)
+	})
 }
 
-// buildModelMenuRow 对齐 Plume ModelItem + models.css：28px 一行，厂商标 · 名字（渐隐+悬停滚读）· 可选数字 · 上下文/收藏星。
-// 返回这一行有没有被选中（点在星上不算）。
-func (a *view) buildModelMenuRow(
-	c *ui.Context,
-	sectionKey string,
-	modelIndex int,
-	selectedIdx int,
-	flatIdx int,
-	activeIdx int,
-	topGap float32,
-	searchable bool,
-	pointerMoved bool,
-	clashes map[string]bool,
-	shortcut int,
-	rowRadius float32,
-	p theme.Palette,
-) bool {
-	m := locales.In(c.Locale())
-	model := a.Models[modelIndex]
-	selected := selectedIdx == modelIndex
-	key := fmt.Sprintf("model-row-%s-%d", sectionKey, modelIndex)
-
-	row := ui.Row(c.Key(key)).FillWidth().Height(modelMenuRowHeight).Radius(rowRadius).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	if topGap > 0 {
-		row.Margin(topGap, 0, 0, 0)
-	}
-	hovered := row.Hovered()
-	if pointerMoved && hovered {
-		if a.Overlays.ModelMenuActive != flatIdx {
-			a.Overlays.ModelMenuActive = flatIdx
-			c.Invalidate()
-		}
-		a.Overlays.ModelMenuKeyed = false
-		activeIdx = flatIdx
-	}
-	isActive := (searchable || a.Overlays.ModelMenuKeyed) && flatIdx == activeIdx
-
-	background := ui.Transparent
-	if searchable || a.Overlays.ModelMenuKeyed {
+func modelRowBackground(p theme.Palette, selected, isActive, hovered, useActive bool) s.Color {
+	if useActive {
 		switch {
 		case selected && isActive:
-			background = p.Accent.Alpha(0.20)
+			return p.Accent.Alpha(0.20)
 		case selected:
-			background = p.Accent.Alpha(0.12)
+			return p.Accent.Alpha(0.12)
 		case isActive:
-			background = p.CardHover
+			return p.CardHover
 		}
-	} else {
-		switch {
-		case selected && hovered:
-			background = p.Accent.Alpha(0.20)
-		case selected:
-			background = p.Accent.Alpha(0.12)
-		case hovered:
-			background = p.CardHover
+		return s.Transparent
+	}
+	switch {
+	case selected && hovered:
+		return p.Accent.Alpha(0.20)
+	case selected:
+		return p.Accent.Alpha(0.12)
+	case hovered:
+		return p.CardHover
+	}
+	return s.Transparent
+}
+
+// buildModelMenuRow 渲染 28px 单条模型行（厂商标、滚读名、数字快捷键、悬停窗口↔收藏星交换）。
+func buildModelMenuRow(rc *menuRenderCtx, row visibleMenuRow) {
+	p := rc.p
+	hovered := ui.NewSignal(false)
+	isSelected := func() bool { return rc.snapMemo.Get().selectedIdx == row.modelIndex }
+	attrs := []s.Attr{
+		s.Width(s.Fill), s.Height(modelMenuRowHeight), s.Radius(rc.rowRadius),
+		s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			useAct := rc.searchable || rc.keyedSig.Get()
+			return modelRowBackground(p, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)
+		}),
+		theme.HoverAttr(p.Animating),
+	}
+	if row.topGap > 0 {
+		attrs = append(attrs, s.Margin(row.topGap, 0, 0, 0))
+	}
+
+	rowEl := ui.Row().Key(row.key).Style(attrs...).Role(ui.RoleMenuItem).Label(row.displayLabel)
+	rowEl.OnHover(func(in bool) {
+		hovered.Set(in)
+		if in && rc.pointerMoved() {
+			rc.onRowHover(row.flatIdx)
 		}
-	}
+	})
+	rowEl.OnPointerMove(func(float32, float32) {
+		if rc.pointerMoved() {
+			rc.onRowHover(row.flatIdx)
+		}
+	})
+	rowEl.OnClick(func() {
+		rc.chooseModel(row.modelIndex)
+	})
 
-	p.Hover(row.Background(background))
-	reduced := a.ReduceMotion(c)
-	// 悬停时上下文窗口往上淡出、收藏星从下面浮进来；用姿态做，只重绘。
-	swapAnim := anim.HoverFadeAnimation()
-	windowPose := ui.Pose{}
-	starPose := ui.Pose{Y: 4, Fade: 1}
-	if hovered {
-		windowPose = ui.Pose{Y: -4, Fade: 1}
-		starPose = ui.Pose{}
-	}
+	swapProg := anim.AnimateToOrJump(func() float32 {
+		if hovered.Get() {
+			return 1
+		}
+		return 0
+	}, anim.HoverFadeAnimation(), func() bool { return rc.reduced })
 
-	displayLabel := model.Name
-	if clashes[modelLowerName(model)] {
-		displayLabel = model.Name + " · " + model.Provider
-	}
-	brand := modelBrandOf(model)
-	starred := a.IsModelStarred(model.Id)
+	starredMemo := ui.NewMemo(func() bool {
+		_ = rc.a.Signals.Watch(kit.DomainOverlays)
+		return rc.a.IsModelStarred(row.modelID)
+	})
+	starTipMemo := ui.NewMemo(func() string {
+		if starredMemo.Get() {
+			return rc.m.ModelMenuUnfavoriteTooltip()
+		}
+		return rc.m.ModelMenuFavoriteTooltip()
+	})
 
-	starClicked := false
-	row.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).FillHeight().Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
-				kit.BuildModelBrandIcon(c, brand, 14, p)
+	rowEl.Children(func() {
+		ui.Row().Style(
+			s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+			s.Padding(0, 4, 0, 8), s.Gap(8), s.Align(s.Center),
+		).Children(func() {
+			ui.Box().Style(s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				kit.BuildModelBrandIcon(row.brand, 14, p)
 			})
-			anim.PlumeScrollText(c, key+"-name", displayLabel, 14, 400, p.Ink, hovered, reduced)
+			anim.PlumeScrollText(row.key+"-name", row.displayLabel, 14, 400, p.Ink, hovered, rc.reduced)
 		})
 
-		if !searchable && a.Overlays.ModelMenuQuery == "" {
+		if !rc.searchable && rc.querySig.Peek() == "" {
 			digit := ""
-			if shortcut > 0 {
-				digit = fmt.Sprintf("%d", shortcut)
+			if row.shortcut > 0 {
+				digit = fmt.Sprintf("%d", row.shortcut)
 			}
-			ui.Box(c).Width(13).FillHeight().Shrink(0).Center().Children(func() {
+			ui.Box().Style(s.Width(13), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				if digit != "" {
-					ui.Text(c, digit).Font("monospace").FontSize(12).TextColor(p.InkFaint)
+					ui.Text(digit).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.InkFaint))
 				}
 			})
 		}
 
-		// 一格两用：宽度由窗口那几个字决定，星叠在上面，每行右边缘仍在一条线上。
-		ui.Box(c).FillHeight().Shrink(0).Padding(0, 12, 0, 10).Justify(ui.Center).Children(func() {
-			anim.AnimatePoseOrInstant(
-				ui.Text(c, model.Window).Font("monospace").FontSize(12).TextColor(p.InkFaint).IgnoreInput(true),
-				windowPose, swapAnim, reduced,
-			)
+		// 一格两用：窗口宽度占位，收藏星叠放，悬停时原地错位淡换。
+		ui.Box().Style(s.Height(s.Fill), s.NoShrink(true), s.Padding(0, 12, 0, 10), s.Justify(s.Center)).Children(func() {
+			ui.Text(row.window).Style(
+				s.Font("monospace"), s.FontSize(12), s.TextColor(p.InkFaint),
+				ui.LivePose(func() s.Transform { return s.Transform{Y: -4 * swapProg.Get()} }),
+				ui.LiveOpacity(func() float32 { return 1 - swapProg.Get() }),
+			).IgnoreInput(true)
 
-			tip := m.ModelMenuFavoriteTooltip()
-			if starred {
-				tip = m.ModelMenuUnfavoriteTooltip()
-			}
-			star := ui.ButtonBase(c.Key(key+"-star")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(p.RSM).
-				Padding(0, 12, 0, 0).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer).
-				Label(tip + " " + model.Name).Tooltip(tip)
-			anim.AnimatePoseOrInstant(star, starPose, swapAnim, reduced)
-			if !hovered {
-				star.IgnoreInput(true)
-			}
-			starColor := p.InkFaint
-			if starred {
-				starColor = p.Accent
-			} else if star.Hovered() {
-				starColor = p.Ink
-			}
-			starIcon := icons.Star
-			if starred {
-				starIcon = icons.StarFilled
-			}
+			starHovered := ui.NewSignal(false)
+			star := ui.ButtonBase().Key(row.key+"-star").Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				s.Radius(p.RSM), s.Padding(0, 12, 0, 0),
+				s.Align(s.Center), s.Justify(s.End), s.Cursor(s.CursorPointer),
+				ui.LivePose(func() s.Transform { return s.Transform{Y: 4 * (1 - swapProg.Get())} }),
+				ui.LiveOpacity(swapProg),
+			).Label(func() string { return starTipMemo.Get() + " " + row.modelName }).
+				Tooltip(starTipMemo).IgnoreInput(func() bool { return !hovered.Get() })
+			star.OnHover(starHovered.Set)
 			star.Children(func() {
-				ui.Icon(c, starIcon).Size(12.5, 12.5).TextColor(starColor)
+				ui.Icon(func() *ui.SVG {
+					if starredMemo.Get() {
+						return icons.StarFilled
+					}
+					return icons.Star
+				}).Style(
+					s.Width(12.5), s.Height(12.5),
+					s.TextColor(func() s.Color {
+						if starredMemo.Get() {
+							return p.Accent
+						}
+						if starHovered.Get() {
+							return p.Ink
+						}
+						return p.InkFaint
+					}),
+				)
 			})
-			if star.Clicked() {
-				a.toggleModelStar(model.Id)
-				starClicked = true
-			}
+			star.OnClick(func() {
+				rc.a.toggleModelStar(row.modelID)
+			})
 		})
 	})
-	return row.Clicked() && !starClicked
 }

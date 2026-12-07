@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -34,7 +36,8 @@ type PeerLetterSpec struct {
 	OnOpenSource  func(sessionID string)
 }
 
-func isEnglishUI(c *ui.Context) bool {
+func isEnglishUI() bool {
+	c := ui.Current()
 	return c != nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Locale())), "en")
 }
 
@@ -47,7 +50,7 @@ func firstNonEmptyLine(raw string) string {
 	return ""
 }
 
-func collabStatusColor(status string, p theme.Palette) ui.Color {
+func collabStatusColor(status string, p theme.Palette) s.Color {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "waiting", "held", "approval", "pending":
 		return p.Warning
@@ -63,11 +66,8 @@ func collabStatusColor(status string, p theme.Palette) ui.Color {
 }
 
 // BuildPeerLetterRow 渲染可折叠的「来自 X」跨会话来信行，支持展开阅读全文与行尾 ArrowUpRight 跳转来源会话。
-func BuildPeerLetterRow(c *ui.Context, p theme.Palette, _ locales.Messages, spec PeerLetterSpec) {
-	if c == nil {
-		return
-	}
-	en := isEnglishUI(c)
+func BuildPeerLetterRow(p theme.Palette, _ locales.Messages, spec PeerLetterSpec) {
+	en := isEnglishUI()
 	fromLabel := strings.TrimSpace(spec.FromLabel)
 	if fromLabel == "" {
 		fromLabel = strings.TrimSpace(spec.FromSessionID)
@@ -98,81 +98,91 @@ func BuildPeerLetterRow(c *ui.Context, p theme.Palette, _ locales.Messages, spec
 	}
 	hasBody := bodyText != ""
 
-	card := ui.Column(c.Key(rowKey)).FillWidth().Radius(p.RCard).
-		Background(p.Card).Border(1, p.LineSoft).Clip()
-	open := ui.Local(card, "open", func() bool { return spec.DefaultOpen })
+	openSig := ui.NewSignal(spec.DefaultOpen)
+	hotSig := ui.NewSignal(false)
+	palSig := ui.NewSignal(p)
+	chevCol := theme.AnimateColorTo(palSig, func() s.Color {
+		if (hasBody && hotSig.Get()) || openSig.Get() {
+			return p.InkMuted
+		}
+		return p.InkFaint
+	}, ui.Animation{Duration: collabChevronAnimDur, Ease: theme.EasePlumeOut, NonMotion: true})
+	chevDeg := anim.AnimateToOrJump(func() float32 {
+		if openSig.Get() {
+			return 90
+		}
+		return 0
+	}, ui.Animation{Duration: collabChevronAnimDur, Ease: theme.EasePlumeOut}, func() bool { return reduced })
 
+	card := ui.Column().Key(rowKey).Style(
+		s.Width(s.Fill), s.Radius(p.RCard),
+		s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+	)
 	card.Children(func() {
-		hdrRow := ui.Row(c.Key(rowKey+"-hdr")).FillWidth().MinHeight(32).Padding(0, 6, 0, 4).
-			AlignItems(ui.Center).Gap(4)
-		hdrRow.Children(func() {
-			toggle := ui.ButtonBase(c.Key(rowKey+"-toggle")).Grow(1).MinWidth(0).MinHeight(30).
-				Padding(4, 6).Radius(p.RSM).AlignItems(ui.Center).
-				Label(headline).Expanded(*open).Disabled(!hasBody).DimDisabled(false)
+		ui.Row().Key(rowKey+"-hdr").Style(
+			s.Width(s.Fill), s.MinHeight(32), s.Padding(0, 6, 0, 4), s.Align(s.Center), s.Gap(4),
+		).Children(func() {
+			attrs := []s.Attr{
+				s.Grow(1), s.MinWidth(0), s.MinHeight(30),
+				s.Padding(4, 6), s.Radius(p.RSM), s.Align(s.Center),
+				s.Background(s.Transparent), theme.HoverAttr(p.Animating),
+			}
 			if hasBody {
-				toggle.Cursor(ui.CursorPointer)
+				attrs = append(attrs,
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(p.CardHover)),
+					s.Focused(s.Background(p.CardHover)),
+					s.Pressed(s.Background(p.Elevated)),
+				)
 			}
-			hot := hasBody && (toggle.Hovered() || toggle.Focused())
-			bg := ui.Transparent
-			if hasBody && toggle.Pressed() {
-				bg = p.Elevated
-			} else if hot {
-				bg = p.CardHover
+			toggle := ui.ButtonBase().Key(rowKey + "-toggle").Style(attrs...).
+				Label(headline).Expanded(openSig).Disabled(!hasBody).DimDisabled(false)
+			if hasBody {
+				var hovered, focused bool
+				syncHot := func() { hotSig.Set(hovered || focused) }
+				toggle.OnHover(func(in bool) { hovered = in; syncHot() })
+				toggle.OnFocus(func(in bool) { focused = in; syncHot() })
+				toggle.OnClick(func() { openSig.Set(!openSig.Peek()) })
 			}
-			p.Hover(toggle.Background(bg))
-
-			chevTarget := p.InkFaint
-			if hot || *open {
-				chevTarget = p.InkMuted
-			}
-			chevCol := p.AnimateColor(toggle, "peer-chev-col", chevTarget, ui.Animation{
-				Duration:  collabChevronAnimDur,
-				Ease:      theme.EasePlumeOut,
-				NonMotion: true,
-			})
-
 			toggle.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 					if hasBody {
-						deg := float32(0)
-						if *open {
-							deg = 90
+						ui.Icon(icons.Chevron).Key(rowKey+"-chev").Style(
+							s.Width(12), s.Height(12), s.TextColor(chevCol.Get), s.Shrink(0),
+							ui.LivePose(func() s.Transform { return s.Transform{Rotate: chevDeg.Get()} }),
+						)
+					}
+					ui.Icon(func() *ui.SVG {
+						if openSig.Get() {
+							return icons.MailOpen
 						}
-						chev := ui.Icon(c.Key(rowKey+"-chev"), icons.Chevron).Size(12, 12).TextColor(chevCol).Shrink(0)
-						theme.AnimatePoseOrInstant(chev, ui.Pose{Rotate: deg}, ui.Animation{
-							Duration: collabChevronAnimDur,
-							Ease:     theme.EasePlumeOut,
-						}, reduced)
-					}
-					mailIcon := icons.Mail
-					if *open {
-						mailIcon = icons.MailOpen
-					}
-					ui.Icon(c, mailIcon).Size(12.5, 12.5).TextColor(p.InkMuted).Shrink(0)
-					ui.Text(c, headline).FontSize(12.5).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(0)
-					if !*open && preview != "" {
-						ui.Text(c, preview).FontSize(12).TextColor(p.InkMuted).SingleLine().Grow(1).MinWidth(0)
-					} else {
-						ui.Spacer(c).MinWidth(4)
-					}
+						return icons.Mail
+					}).Style(s.Width(12.5), s.Height(12.5), s.TextColor(p.InkMuted), s.Shrink(0))
+					ui.Text(headline).Style(
+						s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(0),
+					)
+					ui.Show(func() bool { return !openSig.Get() && preview != "" }, func() {
+						ui.Text(preview).Style(
+							s.FontSize(12), s.TextColor(p.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						)
+					}, func() {
+						ui.Spacer().Style(s.MinWidth(4))
+					})
 					if st := strings.TrimSpace(spec.Status); st != "" {
 						stCol := collabStatusColor(st, p)
-						ui.Box(c.Key(rowKey+"-status")).Height(16).Padding(0, 5).Radius(4).Shrink(0).Center().
-							Background(stCol.Alpha(0.12)).Children(func() {
-							ui.Text(c, st).FontSize(10.5).FontWeight(500).TextColor(stCol).SingleLine()
+						ui.Box().Key(rowKey+"-status").Style(
+							s.Height(16), s.Padding(0, 5), s.Radius(4), s.Shrink(0),
+							s.Align(s.Center), s.Justify(s.Center), s.Background(stCol.Alpha(0.12)),
+						).Children(func() {
+							ui.Text(st).Style(s.FontSize(10.5), s.FontWeight(500), s.TextColor(stCol), s.SingleLine(true))
 						})
 					}
 				})
 			})
-			if hasBody {
-				toggle.OnClick(func() {
-					*open = !*open
-				})
-			}
 
 			if spec.OnOpenSource != nil && strings.TrimSpace(spec.FromSessionID) != "" {
 				targetID := strings.TrimSpace(spec.FromSessionID)
-				action.IconButton(c, p, action.IconSpec{
+				action.IconButton(p, action.IconSpec{
 					Key:        rowKey + "-jump",
 					Icon:       icons.ArrowUpRight,
 					Label:      openTip,
@@ -187,10 +197,12 @@ func BuildPeerLetterRow(c *ui.Context, p theme.Palette, _ locales.Messages, spec
 		})
 
 		if hasBody {
-			display.Collapse(c, rowKey+"-body", *open, reduced, func() {
-				ui.Column(c.Key(rowKey+"-body-inner")).FillWidth().
-					Padding(8, 12, 10, 26).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-					ui.Text(c, bodyText).FontSize(12.5).LineHeight(1.5).TextColor(p.Ink).Selectable()
+			display.Collapse(rowKey+"-body", openSig, reduced, func() {
+				ui.Column().Key(rowKey+"-body-inner").Style(
+					s.Width(s.Fill), s.Padding(8, 12, 10, 26),
+					s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.LineSoft),
+				).Children(func() {
+					ui.Text(bodyText).Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(p.Ink)).Selectable()
 				})
 			})
 		}

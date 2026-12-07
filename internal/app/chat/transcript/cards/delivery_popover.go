@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -23,188 +24,253 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func updateDeliveryHoverState(c *ui.Context, entry *statewf.DeliveryEntry, hoveredFile, focusedFile string, now time.Time) {
-	if focusedFile == "" || focusedFile != entry.DismissedFocusPath {
-		entry.DismissedFocusPath = ""
-	}
-	if focusedFile != "" {
-		if focusedFile != entry.DismissedFocusPath {
-			entry.PreviewPath = focusedFile
-			entry.PreviewFocus = true
-			entry.LeaveSince = time.Time{}
-		}
-		return
-	}
-	if entry.PreviewFocus {
-		entry.PreviewFocus = false
-		entry.PreviewPath = ""
-	}
-	if hoveredFile != "" {
-		entry.LeaveSince = time.Time{}
-		if entry.HoverPath != hoveredFile {
-			entry.HoverPath = hoveredFile
-			entry.HoverSince = now
-		}
-		if entry.PreviewPath != hoveredFile {
-			elapsed := now.Sub(entry.HoverSince)
-			if elapsed >= deliveryHoverOpenDelay {
-				entry.PreviewPath = hoveredFile
-			} else {
-				c.After(deliveryHoverOpenDelay - elapsed)
-			}
-		}
-		return
-	}
-	entry.HoverPath = ""
-	entry.HoverSince = time.Time{}
+const (
+	deliveryHoverOpenDelay = 700 * time.Millisecond
+	deliveryHoverHideDelay = 160 * time.Millisecond
+)
+
+type deliveryHoverCtrl struct {
+	c              *ui.Context
+	entry          *statewf.DeliveryEntry
+	previewPathSig *ui.Signal[string]
+	ctxMenuSig     *ui.Signal[deliveryCtxMenuState]
+	popHovered     bool
+	openCancel     func()
+	hideCancel     func()
 }
 
-func buildDeliveryDiffPopover(a *state.App, h *Host, c *ui.Context, entry *statewf.DeliveryEntry, f filechanges.ChangedFile, diffCacheKey *string, now time.Time, detailSize, captionSize float32, p theme.Palette, m locales.Messages) {
-	anchor := entry.RowHandles[f.Path]
-	if anchor == nil {
+func newDeliveryHoverCtrl(c *ui.Context, entry *statewf.DeliveryEntry) *deliveryHoverCtrl {
+	return &deliveryHoverCtrl{
+		c: c, entry: entry,
+		previewPathSig: ui.NewSignal(entry.PreviewPath),
+		ctxMenuSig:     ui.NewSignal(deliveryCtxMenuState{}),
+	}
+}
+
+func cancelFn(fn *func()) {
+	if *fn != nil {
+		(*fn)()
+		*fn = nil
+	}
+}
+
+func (d *deliveryHoverCtrl) stopTimers() {
+	cancelFn(&d.openCancel)
+	cancelFn(&d.hideCancel)
+}
+
+func (d *deliveryHoverCtrl) clear() {
+	d.stopTimers()
+	d.popHovered = false
+	if d.entry != nil {
+		d.entry.HoverPath, d.entry.PreviewPath, d.entry.PreviewFocus = "", "", false
+		d.entry.HoverSince, d.entry.LeaveSince = time.Time{}, time.Time{}
+	}
+	d.previewPathSig.Set("")
+}
+
+func (d *deliveryHoverCtrl) setRowHover(path string, in bool) {
+	if d.entry == nil {
 		return
 	}
-	anchorEl := c.Resolve(*anchor)
-	if !anchorEl.Valid() {
+	if in {
+		if d.ctxMenuSig.Peek().Open {
+			return
+		}
+		cancelFn(&d.hideCancel)
+		d.entry.LeaveSince = time.Time{}
+		d.entry.HoverPath, d.entry.HoverSince = path, d.c.Now()
+		if d.previewPathSig.Peek() == path || d.entry.PreviewFocus {
+			return
+		}
+		cancelFn(&d.openCancel)
+		d.openCancel = d.c.After(deliveryHoverOpenDelay, func() {
+			d.openCancel = nil
+			if d.entry.HoverPath == path && !d.ctxMenuSig.Peek().Open {
+				d.entry.PreviewPath = path
+				d.previewPathSig.Set(path)
+			}
+		})
+		return
+	}
+	if d.entry.HoverPath == path {
+		d.entry.HoverPath, d.entry.HoverSince = "", time.Time{}
+		cancelFn(&d.openCancel)
+	}
+	d.maybeScheduleHide()
+}
+
+func (d *deliveryHoverCtrl) setPopHover(in bool) {
+	d.popHovered = in
+	if in {
+		cancelFn(&d.hideCancel)
+		if d.entry != nil {
+			d.entry.LeaveSince = time.Time{}
+		}
+		return
+	}
+	d.maybeScheduleHide()
+}
+
+func (d *deliveryHoverCtrl) setRowFocus(path string, in bool) {
+	if d.entry == nil {
+		return
+	}
+	if in {
+		if !d.ctxMenuSig.Peek().Open && path != d.entry.DismissedFocusPath {
+			d.entry.DismissedFocusPath = ""
+			d.stopTimers()
+			d.entry.PreviewFocus, d.entry.PreviewPath, d.entry.LeaveSince = true, path, time.Time{}
+			d.previewPathSig.Set(path)
+		}
+		return
+	}
+	if d.entry.DismissedFocusPath == path {
+		d.entry.DismissedFocusPath = ""
+	}
+	if d.entry.PreviewFocus && d.entry.PreviewPath == path {
+		d.entry.PreviewFocus = false
+		if d.entry.HoverPath != path {
+			d.entry.PreviewPath = ""
+			d.previewPathSig.Set("")
+		}
+	}
+}
+
+func (d *deliveryHoverCtrl) dismissEscape(path string) {
+	if d.entry != nil {
+		if d.entry.PreviewFocus {
+			d.entry.DismissedFocusPath = path
+		}
+		d.entry.PreviewPath, d.entry.PreviewFocus = "", false
+	}
+	d.stopTimers()
+	d.popHovered = false
+	d.previewPathSig.Set("")
+}
+
+func (d *deliveryHoverCtrl) openContextMenu(f filechanges.ChangedFile, pt ui.Point) {
+	d.clear()
+	d.ctxMenuSig.Set(deliveryCtxMenuState{
+		Open: true, Path: f.Path, DisplayPath: f.DisplayPath, IsDeleted: f.IsDeleted, Point: pt,
+	})
+}
+
+func (d *deliveryHoverCtrl) closeContextMenu() { d.ctxMenuSig.Set(deliveryCtxMenuState{}) }
+
+func (d *deliveryHoverCtrl) maybeScheduleHide() {
+	if d.entry == nil || d.entry.PreviewFocus || d.popHovered || d.hideCancel != nil {
+		return
+	}
+	cur := d.previewPathSig.Peek()
+	if cur == "" || d.entry.HoverPath == cur {
+		return
+	}
+	d.entry.LeaveSince = d.c.Now()
+	d.hideCancel = d.c.After(deliveryHoverHideDelay, func() {
+		d.hideCancel = nil
+		if d.entry == nil || d.entry.PreviewFocus || d.popHovered || d.entry.HoverPath == cur {
+			return
+		}
+		d.entry.PreviewPath, d.entry.LeaveSince = "", time.Time{}
+		d.previewPathSig.Set("")
+	})
+}
+
+func buildDeliveryDiffPopover(a *state.App, h *Host, ctrl *deliveryHoverCtrl, entry *statewf.DeliveryEntry, f filechanges.ChangedFile, diffCacheKey *string, detailSize, captionSize float32, p theme.Palette, m locales.Messages) {
+	anchor := entry.RowHandles[f.Path]
+	if anchor == nil || !anchor.Valid() {
 		return
 	}
 	wantKey := f.Path + ":" + entry.Signature
 	if entry.PreviewDiff == nil || *diffCacheKey != wantKey {
-		entry.PreviewDiff = buildCompactDiffState(f)
-		*diffCacheKey = wantKey
+		entry.PreviewDiff, *diffCacheKey = buildCompactDiffState(f), wantKey
 	}
 	ds := entry.PreviewDiff
 	if h.PlumeEditorTheme != nil {
 		ds.Theme = h.PlumeEditorTheme(p, p.Float)
 	}
-	ds.Font = ui.Font{Family: a.ResolvedCodeFont(), Size: max(float32(11), a.Prefs.CodeFontSizeValue()-1.5)}
+	ds.Font = editor.Font{Family: a.ResolvedCodeFont(), Size: max(float32(11), a.Prefs.CodeFontSizeValue()-1.5)}
 	ds.LineHeight = a.Prefs.CodeLineHeightValue()
 	ds.Indicators = a.Prefs.DiffIndicators()
 	ds.Wrap = a.Prefs.DiffWrapEnabled()
 
-	popW := anchorEl.Bounds().W
+	popW := anchor.Bounds().W
 	if popW <= 0 {
 		popW = 480
 	}
 
-	ui.Overlay(c, func() {
-		pop := ui.Column(c.Key("delivery-pop-"+entry.TurnKey)).Width(popW).MaxHeight(420).
-			Radius(p.RCard).Background(p.Float).Border(1, p.LineFloat).Clip().
-			AttachTo(anchorEl, ui.AnchorTopStart, ui.AnchorBottomStart).
-			AttachEdgeMargin(kit.PopoverEdgeMargin).AttachedOrigin().Margin(0, 0, 6, 0)
+	ui.AttachTo(*anchor, ui.Placement{
+		Side: ui.SideTop, Align: s.Start, Offset: 6, EdgeMargin: kit.PopoverEdgeMargin,
+	}, func(panel ui.Element) {
+		panel.OnHover(ctrl.setPopHover)
+		panel.OverlayShortcut(0, ui.KeyEscape, func() { ctrl.dismissEscape(f.Path) })
+		ui.OnCleanup(func() { ctrl.popHovered = false })
+
+		pop := ui.Column().Key("delivery-pop-"+entry.TurnKey).Style(
+			s.Width(popW), s.MaxHeight(420), s.Radius(p.RCard),
+			s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Overflow(s.Clip),
+		)
 		p.Motion(pop, kit.PopoverMotion(kit.PopoverTop))
 		kit.ApplyPopoverShadow(pop, p)
 
-		popHovered := pop.Hovered()
-		if pop.OverlayShortcut(0, ui.KeyEscape) {
-			if entry.PreviewFocus {
-				entry.DismissedFocusPath = f.Path
-			}
-			entry.PreviewPath = ""
-			entry.PreviewFocus = false
-			return
-		}
-		if !popHovered && entry.HoverPath != f.Path && !entry.PreviewFocus {
-			if entry.LeaveSince.IsZero() {
-				entry.LeaveSince = now
-			}
-			elapsed := now.Sub(entry.LeaveSince)
-			if elapsed >= deliveryHoverHideDelay {
-				entry.PreviewPath = ""
-				entry.LeaveSince = time.Time{}
-				return
-			}
-			c.After(deliveryHoverHideDelay - elapsed)
-		} else {
-			entry.LeaveSince = time.Time{}
-		}
-
 		pop.Children(func() {
-			ui.Row(c).Shrink(0).FillWidth().Padding(8, 12).Gap(12).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-				buildDeliveryFileName(c, f.DisplayPath, detailSize, p)
-				buildDeliveryCounts(c, p, f.Added, f.Removed, captionSize)
+			ui.Row().Style(
+				s.Shrink(0), s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Align(s.Center),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+			).Children(func() {
+				buildDeliveryFileName(f.DisplayPath, detailSize, p)
+				buildDeliveryCounts(p, f.Added, f.Removed, captionSize)
 				if h.RequestDeliveryUndo != nil {
 					tip := m.DeliveryUndoFileTip()
 					if !f.CanUndo && f.UndoReason != "" {
 						tip = f.UndoReason
 					}
-					action.IconButton(c, p, action.IconSpec{
-						Key:        "delivery-pop-undo-" + entry.TurnKey,
-						Icon:       icons.Undo2,
-						Label:      m.DeliveryUndoButton(),
-						Tooltip:    tip,
-						Size:       22,
-						IconSize:   14,
-						Radius:     p.RBtn,
-						Disabled:   entry.Undoing || !f.CanUndo,
-						ShrinkZero: true,
+					action.IconButton(p, action.IconSpec{
+						Key: "delivery-pop-undo-" + entry.TurnKey, Icon: icons.Undo2,
+						Label: m.DeliveryUndoButton(), Tooltip: tip,
+						Size: 22, IconSize: 14, Radius: p.RBtn,
+						Disabled: entry.Undoing || !f.CanUndo, ShrinkZero: true,
 						OnClick: func() {
-							clearDeliveryHover(entry)
+							ctrl.clear()
 							h.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
 						},
 					})
 				}
 			})
-			layout.NativeScroll(c, p, "delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
-				MaxHeight:   372,
-				GuardNested: true,
-				TopInset:    4,
-				BottomInset: 4,
+			layout.NativeScroll(p, "delivery-pop-scroll-"+entry.TurnKey, nil, layout.NativeScrollOptions{
+				MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: 4,
 			}, func() {
-				editor.DiffView(c.Key("delivery-pop-diff-"+entry.TurnKey), ds).FillWidth()
+				editor.DiffView(ds).Key("delivery-pop-diff-" + entry.TurnKey).Style(s.Width(s.Fill))
 			})
 		})
 	})
 }
 
-func buildDeliveryContextMenu(a *state.App, h *Host, c *ui.Context, cacheKey string, st *deliveryCtxMenuState, p theme.Palette, m locales.Messages) {
-	overlay.ContextMenu(c, p, overlay.ContextMenuSpec{
-		Key:     "delivery-ctx-" + cacheKey,
-		Point:   st.Point,
-		Label:   st.DisplayPath,
-		OnClose: func() { st.Open = false },
+func buildDeliveryContextMenu(h *Host, ctrl *deliveryHoverCtrl, cacheKey string, st deliveryCtxMenuState, p theme.Palette, m locales.Messages) {
+	overlay.ContextMenu(p, overlay.ContextMenuSpec{
+		Key: "delivery-ctx-" + cacheKey, Point: st.Point, Label: st.DisplayPath, OnClose: ctrl.closeContextMenu,
 		Body: func() {
 			if h.OpenFilePreview != nil && !st.IsDeleted {
-				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-					Key:   "dctx-open",
-					Icon:  icons.ExternalLink,
-					Label: m.MdContextOpenInFiles(),
-					OnClick: func() {
-						st.Open = false
-						h.OpenFilePreview(c, st.Path)
-					},
+				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+					Key: "dctx-open", Icon: icons.ExternalLink, Label: m.MdContextOpenInFiles(),
+					OnClick: func() { ctrl.closeContextMenu(); h.OpenFilePreview(st.Path) },
 				})
 			}
 			if !st.IsDeleted {
-				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-					Key:   "dctx-reveal",
-					Icon:  icons.FolderOpen,
-					Label: m.SettingsRevealInFinder(),
-					OnClick: func() {
-						st.Open = false
-						mygo.Shell.ShowItemInFolder(st.Path)
-					},
+				kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+					Key: "dctx-reveal", Icon: icons.FolderOpen, Label: m.SettingsRevealInFinder(),
+					OnClick: func() { ctrl.closeContextMenu(); mygo.Shell.ShowItemInFolder(st.Path) },
 				})
 			}
-			kit.PopoverMenuSeparator(c, p)
-			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-				Key:   "dctx-copy-rel",
-				Icon:  icons.Copy,
-				Label: m.MdContextCopyRelPath(),
-				OnClick: func() {
-					st.Open = false
-					c.Services().WriteClipboard(st.DisplayPath)
-				},
+			kit.PopoverMenuSeparator(p)
+			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				Key: "dctx-copy-rel", Icon: icons.Copy, Label: m.MdContextCopyRelPath(),
+				OnClick: func() { ctrl.closeContextMenu(); ui.Current().WriteClipboard(st.DisplayPath) },
 			})
-			kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-				Key:   "dctx-copy-abs",
-				Icon:  icons.Copy,
-				Label: m.MdContextCopyAbsPath(),
-				OnClick: func() {
-					st.Open = false
-					c.Services().WriteClipboard(st.Path)
-				},
+			kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+				Key: "dctx-copy-abs", Icon: icons.Copy, Label: m.MdContextCopyAbsPath(),
+				OnClick: func() { ctrl.closeContextMenu(); ui.Current().WriteClipboard(st.Path) },
 			})
 		},
 	})
@@ -218,19 +284,14 @@ func buildCompactDiffState(f filechanges.ChangedFile) *editor.DiffState {
 	if f.After != nil {
 		newText = *f.After
 	}
-	oldBuf := editor.NewBuffer(oldText)
-	newBuf := editor.NewBuffer(newText)
+	oldBuf, newBuf := editor.NewBuffer(oldText), editor.NewBuffer(newText)
 	if lang := editor.LanguageFor(filepath.Base(f.Path)); lang != nil {
 		oldBuf.SetLanguage(lang)
 		newBuf.SetLanguage(lang)
 	}
 	return &editor.DiffState{
-		Old:          oldBuf,
-		New:          newBuf,
-		Layout:       editor.DiffUnified,
-		Inline:       editor.DiffInlineWordAlt,
-		ContextLines: 2,
-		FitContent:   true,
+		Old: oldBuf, New: newBuf, Layout: editor.DiffUnified,
+		Inline: editor.DiffInlineWordAlt, ContextLines: 2, FitContent: true,
 	}
 }
 
@@ -244,48 +305,32 @@ func findChangedFile(files []filechanges.ChangedFile, path string) (filechanges.
 }
 
 // buildDeliveryFileName 按旧版 FileName 渲染「dir/」(InkMuted) +「name」(Ink) 紧密拼接的单行路径。
-func buildDeliveryFileName(c *ui.Context, displayPath string, fontSize float32, p theme.Palette) {
+func buildDeliveryFileName(displayPath string, fontSize float32, p theme.Palette) {
 	dir, name := splitFileDisplay(displayPath)
-	ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Clip().Children(func() {
+	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
 		if dir != "" {
-			ui.Text(c, dir+"/").FontSize(fontSize).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
-			ui.Text(c, name).FontSize(fontSize).TextColor(p.Ink).SingleLine().Shrink(0)
+			ui.Text(dir+"/").Style(s.FontSize(fontSize), s.TextColor(p.InkMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(0))
 		} else {
-			ui.Text(c, name).FontSize(fontSize).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(p.Ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		}
 	})
 }
 
 // buildDeliveryCounts 按旧版 Counts 渲染界面字体 + tnum 的 +added / −removed 统计。
-func buildDeliveryCounts(c *ui.Context, p theme.Palette, added, removed int, fontSize float32) {
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(5).Children(func() {
-		ui.Text(c, fmt.Sprintf("+%d", added)).FontSize(fontSize).FontFeatures("tnum").TextColor(p.Ok).SingleLine()
-		ui.Text(c, fmt.Sprintf("−%d", removed)).FontSize(fontSize).FontFeatures("tnum").TextColor(p.Danger).SingleLine()
+func buildDeliveryCounts(p theme.Palette, added, removed int, fontSize float32) {
+	ui.Row().Style(s.Shrink(0), s.Align(s.Center), s.Gap(5)).Children(func() {
+		ui.Text(fmt.Sprintf("+%d", added)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(p.Ok), s.SingleLine(true))
+		ui.Text(fmt.Sprintf("−%d", removed)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(p.Danger), s.SingleLine(true))
 	})
-}
-
-func clearDeliveryHover(entry *statewf.DeliveryEntry) {
-	if entry == nil {
-		return
-	}
-	entry.HoverPath = ""
-	entry.HoverSince = time.Time{}
-	entry.LeaveSince = time.Time{}
-	entry.PreviewPath = ""
-	entry.PreviewFocus = false
 }
 
 func splitFileDisplay(rel string) (dir, name string) {
 	slash := filepath.ToSlash(rel)
-	idx := strings.LastIndex(slash, "/")
-	if idx < 0 {
-		return "", slash
+	if idx := strings.LastIndex(slash, "/"); idx >= 0 {
+		return slash[:idx], slash[idx+1:]
 	}
-	return slash[:idx], slash[idx+1:]
-}
-
-func activePopoutPane(c *ui.Context) *state.ChatPane {
-	return state.WindowPopoutPane(c)
+	return "", slash
 }
 
 func focusMainFromPopoutPane(a *state.App, popoutPane *state.ChatPane) {

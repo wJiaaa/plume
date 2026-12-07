@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -38,9 +39,9 @@ func TestToolMediaInlineDataOnlyImageOpensLightbox(t *testing.T) {
 		{Type: "image", Name: "纯内联图", MediaType: "image/png", Data: b64},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			BuildToolMediaStrip(a, nil, c, cp, "s1", "grp-1", nil, msgImages, p)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildToolMediaStrip(a, nil, cp, "s1", "grp-1", nil, msgImages, p)
 		})
 	}, 480, 220)
 	tester.SetLocale("zh-Hans")
@@ -58,4 +59,5 @@ func TestToolMediaInlineDataOnlyImageOpensLightbox(t *testing.T) {
 	if len(a.Overlays.Lightbox.Images) != 1 || a.Overlays.Lightbox.Images[0].Path != "" || a.Overlays.Lightbox.Images[0].Data != b64 {
 		t.Fatalf("灯箱项未完整透传内联 Data：got=%+v", a.Overlays.Lightbox.Images)
 	}
+	assertCleanReactive(t, tester)
 }

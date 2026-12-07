@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 )
@@ -236,14 +235,18 @@ func buildModelMenuLayout(sections []modelMenuSection, opened func(modelMenuSect
 	return out
 }
 
-func modelMenuViewportHeight(c *ui.Context, scroll *ui.ScrollState, searchable bool) float32 {
-	if scroll != nil {
-		if b := scroll.Handle.Bounds(c); b.H > 20 {
-			return b.H
+func modelMenuViewportHeight(cardH float32, searchable bool) float32 {
+	if cardH > 60 {
+		overhead := float32(14)
+		if searchable {
+			// 卡片上下边框 2 + 搜索头 34 + 搜索底线 1 + 滚动区上下外边距 12 = 49。
+			overhead = 49
+		}
+		if h := cardH - overhead; h > 20 {
+			return h
 		}
 	}
 	if searchable {
-		// 固定卡片 420 - 上下边框 2 - 搜索头 34 - 搜索底线 1 - 滚动区上下外边距 12 = 371。
 		return modelMenuMaxHeight - 49
 	}
 	return modelMenuMaxHeight - 14
@@ -276,17 +279,16 @@ func (a *view) scrollModelMenuActiveIntoView(layout modelMenuLayout, viewH float
 	}
 	active := clampModelMenuActive(a.Overlays.ModelMenuActive, len(layout.reachable))
 	if active < 0 || active >= len(layout.activeToItem) {
-		a.Overlays.ModelMenuKeyed = false
 		return
 	}
+	scroll := kit.EnsureScroll(&a.Overlays.ModelMenuScroll)
 	item := layout.items[layout.activeToItem[active]]
 	maxScroll := max(float32(0), layout.totalH-viewH)
-	y := min(maxScroll, max(float32(0), a.Overlays.ModelMenuScroll.Y))
+	y := min(maxScroll, max(float32(0), scroll.Y()))
 	if item.top < y {
 		y = item.top
 	} else if item.top+item.height > y+viewH {
 		y = item.top + item.height - viewH
 	}
-	a.Overlays.ModelMenuScroll.Y = min(maxScroll, max(float32(0), y))
-	a.Overlays.ModelMenuKeyed = false
+	scroll.ScrollTo(0, min(maxScroll, max(float32(0), y)))
 }

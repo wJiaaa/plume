@@ -1,4 +1,4 @@
-// model_menu.go 管理模型元数据分组、收藏过滤、检索逻辑以及输入框/设置页模型触发器。
+// model_menu.go 管理模型元数据分组、收藏过滤、检索逻辑以及输入框/设置页模型触发器（MyGo 1.0 Retained Mode）。
 package modelmenu
 
 import (
@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -37,22 +38,24 @@ type modelMenuSection struct {
 
 // toggleModelStar 对齐 Plume toggleFavourite：加在末尾、取消保序，避免重排常用列表。
 func (a *view) toggleModelStar(id string) {
-	for i, s := range a.Prefs.StarredModels {
-		if s == id {
+	for i, st := range a.Prefs.StarredModels {
+		if st == id {
 			a.Prefs.StarredModels = append(a.Prefs.StarredModels[:i], a.Prefs.StarredModels[i+1:]...)
 			a.SavePreferences()
+			a.Signals.Notify(kit.DomainOverlays)
 			return
 		}
 	}
 	a.Prefs.StarredModels = append(a.Prefs.StarredModels, id)
 	a.SavePreferences()
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
-func normalizeModelSearch(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
+func normalizeModelSearch(str string) string {
+	str = strings.ToLower(strings.TrimSpace(str))
 	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
+	b.Grow(len(str))
+	for _, r := range str {
 		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '_' || r == '-' {
 			continue
 		}
@@ -119,7 +122,7 @@ func (a *view) favouriteIndices(groups []state.ModelGroup, starred []string) []i
 	return rows
 }
 
-func (a *view) openModelMenuFor(c *ui.Context, cp *state.ChatPane) {
+func (a *view) openModelMenuFor(cp *state.ChatPane) {
 	a.CloseTransientPopovers()
 	a.Overlays.ModelMenuOpen = true
 	a.SetAnchorPane(cp)
@@ -128,25 +131,19 @@ func (a *view) openModelMenuFor(c *ui.Context, cp *state.ChatPane) {
 	a.Overlays.ModelMenuPick = state.RailPickAll
 	a.Overlays.ModelMenuActive = 0
 	a.Overlays.ModelMenuKeyed = false
-	a.Overlays.ModelMenuScroll = ui.ScrollState{}
+	kit.EnsureScroll(&a.Overlays.ModelMenuScroll).ScrollTo(0, 0)
 	a.Overlays.ModelMenuPtrInit = false
 	a.Overlays.ModelMenuLastPtr = ui.Point{X: -1, Y: -1}
-	if len(a.Models) >= modelMenuSearchFrom {
-		a.Overlays.ModelSearchHandle.Focus(c)
-	}
-	c.Invalidate()
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
-func (a *view) closeModelMenu(c *ui.Context) {
+func (a *view) closeModelMenu() {
 	if !a.Overlays.ModelMenuOpen {
 		return
 	}
 	a.Overlays.ModelMenuOpen = false
 	a.ClearAnchorPane()
-	if c != nil {
-		a.Overlays.ModelSearchHandle.CancelFocus(c)
-		c.Invalidate()
-	}
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // composerModelTriggerLabel 返回当前激活窗格生效模型及其展示名称（重名时带供应商前缀）。
@@ -168,127 +165,191 @@ func (a *view) composerModelTriggerLabelFor(cp *state.ChatPane) (state.ComposerM
 	return model, label
 }
 
-// buildModelTriggerFor 为指定 ChatPane 画模型切换触发器并隔离按钮 Key 与锚点句柄。
-func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool, cp *state.ChatPane) {
+func paneScopedKey(cp *state.ChatPane, name string) string {
+	if cp != nil {
+		return cp.ScopedKey(name)
+	}
+	return name
+}
+
+type triggerModelSnap struct {
+	id    string
+	label string
+	brand kit.ModelBrand
+}
+
+// buildModelTriggerFor 为指定 ChatPane 画模型切换触发器并隔离按钮 Key 与锚点元素引用。
+func (a *view) buildModelTriggerFor(p theme.Palette, compact bool, cp *state.ChatPane) {
+	c := ui.Current()
 	m := locales.In(c.Locale())
-	model, label := a.composerModelTriggerLabelFor(cp)
-	brand := modelBrandOf(model)
-	tip := m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
-	keyCtx := func(name string) *ui.Context {
-		if cp != nil {
-			return cp.Key(c, name)
-		}
-		return c.Key(name)
+
+	modelSnapMemo := ui.NewMemo(func() triggerModelSnap {
+		_ = a.Signals.Watch(kit.DomainComposer)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		model, label := a.composerModelTriggerLabelFor(cp)
+		return triggerModelSnap{id: model.Id, label: label, brand: modelBrandOf(model)}
+	})
+	tipMemo := ui.NewMemo(func() string {
+		_ = a.Signals.Watch(kit.DomainComposer)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		model, _ := a.composerModelTriggerLabelFor(cp)
+		return m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
+	})
+	openHereMemo := ui.NewMemo(func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Overlays.ModelMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
+	})
+	isReduced := func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainComposer)
+		return a.ReduceMotion() || p.Reduced
 	}
 
-	// ButtonBase 默认 Shrink(0)；输入框变窄时由模型名先截断让位，并设 MinWidth(0)+Clip() 防止极窄时挤出发送按钮或图标叠绘。
-	btn := ui.ButtonBase(keyCtx("composer-model-btn")).Height(28).Shrink(1).MinWidth(0).MaxWidth(260).Clip().Radius(p.RBtn).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip)
+	hovered := ui.NewSignal(false)
+	padEdges := s.Edges{Left: 7, Right: 6}
+	outerGap, innerGap, padH := float32(4), float32(5), float32(13)
+	if compact {
+		padEdges = s.Edges{Left: 4, Right: 4}
+		outerGap, innerGap, padH = 3, 3, 8
+	}
+
+	btn := ui.ButtonBase().Key(paneScopedKey(cp, "composer-model-btn")).Style(
+		s.Height(28), s.Shrink(1), s.MinWidth(0), s.MaxWidth(260), s.Overflow(s.Clip),
+		s.Radius(p.RBtn), s.Padding(padEdges), s.Gap(outerGap),
+		s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(p.CardHover)),
+		s.When(openHereMemo, s.Background(p.CardHover)),
+		theme.HoverAttr(p.Animating),
+	).Tooltip(tipMemo)
+	btn.OnHover(hovered.Set)
 	if cp != nil {
-		btn.Bind(&cp.ModelBtnHandle)
+		cp.ModelBtnHandle = btn
 	}
 	if cp == nil || a.IsLegacyPrimaryPane(cp) {
-		btn.Bind(&a.Overlays.ModelBtnHandle)
+		a.Overlays.ModelBtnHandle = btn
 	}
-	if compact {
-		btn.Padding(0, 4, 0, 4).Gap(3)
-	} else {
-		btn.Padding(0, 6, 0, 7).Gap(4)
-	}
-	menuOpenHere := a.Overlays.ModelMenuOpen && (a.Overlays.AnchorPaneID == "" || cp == nil || a.Overlays.AnchorPaneID == cp.ID)
-	background := ui.Transparent
-	if menuOpenHere || btn.Hovered() {
-		background = p.CardHover
-	}
-	p.Hover(btn.Background(background))
 
-	// 厂商标和名字按模型换 key：外层宽度以无过冲临界阻尼弹簧平滑伸缩，内部先轻快退旧再接力落新，丝滑高级且零重影。
+	// 厂商标和名字按模型换 key：外层宽度以无过冲临界阻尼弹簧平滑伸缩，内部先轻快退旧再接力落新，丝滑且零重影。
 	roll := anim.VerticalRollTransition()
-	innerGap := float32(5)
-	padH := float32(13) // PaddingLeft(7) + PaddingRight(6)
-	outerGap := float32(4)
-	if compact {
-		innerGap = 3
-		padH = 8
-		outerGap = 3
-	}
+	textStyle := s.Of(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium))
+	maxSlotW := float32(260) - padH - outerGap - 12
+	targetSlotWMemo := ui.NewMemo(func() float32 {
+		lbl := modelSnapMemo.Get().label
+		textW := c.ShapeText(lbl, textStyle, 0).Width
+		return min(maxSlotW, 14+innerGap+textW+2)
+	})
+	animW := anim.AnimateToOrJump(targetSlotWMemo.Get, ui.Animation{
+		Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0},
+	}, isReduced)
+
 	chevKey := "composer-model-chev"
 	if cp != nil && cp.ID != "" {
 		chevKey = cp.ID + ":" + chevKey
 	}
-	reduced := a.ReduceMotion(c)
-	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: theme.FontControl, Weight: theme.WeightMedium})
-	maxSlotW := float32(260) - padH - outerGap - 12
-	targetSlotW := min(maxSlotW, 14+innerGap+textW+2)
+
 	btn.Children(func() {
-		slot := ui.Box(keyCtx("composer-model-slot")).Height(24).Shrink(1).MinWidth(0).Justify(ui.Center).AlignItems(ui.Start).Clip()
-		animW := anim.AnimateToOrJump(slot, "model-slot-w", targetSlotW, ui.Animation{
-			Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0},
-		}, reduced)
-		slot.Width(animW)
-		movingW := !reduced && math.Abs(float64(animW-targetSlotW)) > 0.5
+		slot := ui.Box().Key(paneScopedKey(cp, "composer-model-slot")).Style(
+			s.Height(24), s.Shrink(1), s.MinWidth(0), s.Justify(s.Center), s.Align(s.Start), s.Overflow(s.Clip),
+			s.Width(func() s.Length { return s.Px(animW.Get()) }),
+		)
 		slot.Children(func() {
-			row := ui.Row(keyCtx("composer-model-" + model.Id)).FillWidth().Height(24).Gap(innerGap).AlignItems(ui.Center)
-			if !reduced {
-				p.Motion(row, roll)
-			}
-			row.Children(func() {
-				kit.BuildModelBrandIcon(c, brand, 14, p)
-				txt := ui.Text(c, label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
-				if movingW {
-					txt.NoWrap()
-				} else {
-					txt.SingleLine().Shrink(1).MinWidth(0)
-				}
+			ui.DynamicOn(modelSnapMemo.Get, func(ms triggerModelSnap) {
+				row := ui.Row().Key(paneScopedKey(cp, "composer-model-"+ms.id)).Style(
+					s.Width(s.Fill), s.Height(24), s.Gap(innerGap), s.Align(s.Center),
+					s.Dynamic(func() s.Attr {
+						if isReduced() {
+							return ui.Animate(nil)
+						}
+						return theme.MotionAttr(roll)
+					}),
+				)
+				row.Children(func() {
+					kit.BuildModelBrandIcon(ms.brand, 14, p)
+					ui.Text(ms.label).Style(
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink),
+						s.Dynamic(func() s.Attr {
+							movingW := !isReduced() && math.Abs(float64(animW.Get()-targetSlotWMemo.Get())) > 0.5
+							if movingW {
+								return s.NoWrap(true)
+							}
+							return s.Of(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+						}),
+					)
+				})
 			})
 		})
-		kit.AnimatedIcon(c, chevKey, icons.ChevronDown, 12, p.IconMuted, menuOpenHere || btn.Hovered(), reduced)
+		kit.AnimatedIcon(chevKey, icons.ChevronDown, 12, p.IconMuted, func() bool {
+			return openHereMemo.Get() || hovered.Get()
+		}, p.Reduced)
 	})
-	if btn.Clicked() {
-		if menuOpenHere {
-			a.closeModelMenu(c)
+
+	btn.OnClick(func() {
+		if openHereMemo.Peek() {
+			a.closeModelMenu()
 		} else {
-			a.openModelMenuFor(c, cp)
+			a.openModelMenuFor(cp)
 		}
-	}
+	})
+}
+
+type readOnlyBadgeSnap struct {
+	label      string
+	brand      kit.ModelBrand
+	tip        string
+	thinkLabel string
+	disabled   bool
 }
 
 // buildReadOnlyModelBadgeFor 渲染子智能体插话输入框右下角的只读模型徽章（对齐 Electron ChildComposer ModelBadge）。
-func (a *view) buildReadOnlyModelBadgeFor(c *ui.Context, p theme.Palette, cp *state.ChatPane, tip string) {
-	m := locales.In(c.Locale())
-	model, label := a.composerModelTriggerLabelFor(cp)
-	if strings.TrimSpace(label) == "" {
-		return
-	}
-	brand := modelBrandOf(model)
-	if strings.TrimSpace(tip) == "" {
-		tip = m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
-	}
-	keyCtx := func(name string) *ui.Context {
-		if cp != nil {
-			return cp.Key(c, name)
+func (a *view) buildReadOnlyModelBadgeFor(p theme.Palette, cp *state.ChatPane, tip string) {
+	m := locales.In(ui.Current().Locale())
+	badgeMemo := ui.NewMemo(func() readOnlyBadgeSnap {
+		_ = a.Signals.Watch(kit.DomainComposer)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		model, label := a.composerModelTriggerLabelFor(cp)
+		if strings.TrimSpace(label) == "" {
+			return readOnlyBadgeSnap{}
 		}
-		return c.Key(name)
-	}
-	var thinkLabel string
-	if model.SupportsThinking {
-		effort := a.thinkingEffortForPane(cp)
-		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-		if idx := kit.ThinkingOptionIndex(effort, options); idx >= 0 && idx < len(options) && effort != "" && effort != "off" {
-			thinkLabel = options[idx].Label(m)
+		t := strings.TrimSpace(tip)
+		if t == "" {
+			t = m.ModelTooltipWithWindow(model.Provider, model.Name, model.Window)
 		}
-	}
-	row := ui.Row(keyCtx("composer-model-readonly")).Height(28).Shrink(1).MinWidth(0).MaxWidth(240).
-		Padding(0, 8, 0, 8).Gap(5).AlignItems(ui.Center).Clip().Tooltip(tip)
-	if cp != nil && cp.Child.ComposerDisabled {
-		row.Opacity(0.55)
-	}
-	row.Children(func() {
-		kit.BuildModelBrandIcon(c, brand, 13, p)
-		ui.Text(c, label).FontSize(13).FontWeight(400).TextColor(p.InkMuted).SingleLine().Shrink(1).MinWidth(0)
-		if thinkLabel != "" {
-			ui.Text(c, "·").FontSize(12).TextColor(p.InkFaint).SingleLine().Shrink(0)
-			ui.Text(c, thinkLabel).FontSize(12).TextColor(p.InkFaint).SingleLine().Shrink(0)
+		var thinkLabel string
+		if model.SupportsThinking {
+			effort := a.thinkingEffortForPane(cp)
+			options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
+			if idx := kit.ThinkingOptionIndex(effort, options); idx >= 0 && idx < len(options) && effort != "" && effort != "off" {
+				thinkLabel = options[idx].Label(m)
+			}
 		}
+		return readOnlyBadgeSnap{
+			label:      label,
+			brand:      modelBrandOf(model),
+			tip:        t,
+			thinkLabel: thinkLabel,
+			disabled:   cp != nil && cp.Child.ComposerDisabled,
+		}
+	})
+
+	ui.DynamicOn(badgeMemo.Get, func(snap readOnlyBadgeSnap) {
+		if snap.label == "" {
+			return
+		}
+		attrs := []s.Attr{
+			s.Height(28), s.Shrink(1), s.MinWidth(0), s.MaxWidth(240),
+			s.Padding(0, 8), s.Gap(5), s.Align(s.Center), s.Overflow(s.Clip),
+		}
+		if snap.disabled {
+			attrs = append(attrs, s.Opacity(0.55))
+		}
+		ui.Row().Key(paneScopedKey(cp, "composer-model-readonly")).Style(attrs...).Tooltip(snap.tip).Children(func() {
+			kit.BuildModelBrandIcon(snap.brand, 13, p)
+			ui.Text(snap.label).Style(s.FontSize(13), s.FontWeight(400), s.TextColor(p.InkMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			if snap.thinkLabel != "" {
+				ui.Text("·").Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(snap.thinkLabel).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
+			}
+		})
 	})
 }
