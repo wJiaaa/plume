@@ -80,8 +80,8 @@ func TestR2PosterActivationNoGestureAndSingleUseSend(t *testing.T) {
 	pal.Reduced = true
 
 	// 1. 点击静帧激活卡片 -> 严禁授予用户手势，模拟 WebView onload 立即调 OnBridgeSend 必须被拒！
-	tester := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tester := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-poster", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
@@ -92,6 +92,7 @@ func TestR2PosterActivationNoGestureAndSingleUseSend(t *testing.T) {
 		t.Fatalf("failed to click poster activate button: %v", err)
 	}
 	tester.Frame()
+	assertCleanPreviewSignals(t, tester)
 
 	if err := p.OnBridgeSend(snap.ID, "onload-injected-message"); err == nil {
 		t.Fatal("OnBridgeSend immediately after poster click activation MUST be rejected")
@@ -140,7 +141,7 @@ func TestR2PopoutPreviewOpenInRightPanelDoesNotCloneMainTab(t *testing.T) {
 	a.Panels.PanelTabs = nil
 	a.Panels.PanelOpen = false
 
-	p.openInRightPanel(nil, snap)
+	p.openInRightPanel(snap)
 
 	if len(a.Panels.PanelTabs) != 0 {
 		t.Fatalf("openInRightPanel must NOT clone duplicate tab into main a.Panels.PanelTabs when popout exists, got %d", len(a.Panels.PanelTabs))
@@ -207,8 +208,8 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	}
 
 	// 1. 主窗激活卡片 -> 使用主窗工厂创建 chatWV #1。
-	tMain := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tMain := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: false, WindowID: "main",
 		})
@@ -219,6 +220,7 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 		t.Fatalf("click activate in main window failed: %v", err)
 	}
 	tMain.Frame()
+	assertCleanPreviewSignals(t, tMain)
 
 	mu.Lock()
 	if len(created) != 1 || created[0].IsDestroyed() {
@@ -232,14 +234,15 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 
 	// 2. 切到独立会话窗（通过 ToolCardReq.Popout/WindowID/NewWebView）：销毁旧 chatWV 并用弹出窗工厂重建 chatWV #2。
 	popFactory1 := makeSharedClosurePreviewFactory("pop-1", &popCalls)
-	tPop := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tPop := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-1", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: true, WindowID: "session-win-1", NewWebView: popFactory1,
 		})
 	}, 600, 500)
 	tPop.SetLocale("zh-Hans")
 	tPop.Frame()
+	assertCleanPreviewSignals(t, tPop)
 
 	if !firstWV.IsDestroyed() {
 		t.Fatal("old main-window chatWV must be destroyed when moving to session popout window")
@@ -254,14 +257,15 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	// 3. R2-L2-07: 同闭包代码指针、同 Popout=true，仅 WindowID 变为 session-win-2 -> 仍必须识别切换并重建 chatWV #3。
 	var popCalls2 atomic.Int32
 	popFactory2 := makeSharedClosurePreviewFactory("pop-2", &popCalls2)
-	tPop2 := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tPop2 := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-2", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: true, WindowID: "session-win-2", NewWebView: popFactory2,
 		})
 	}, 600, 500)
 	tPop2.SetLocale("zh-Hans")
 	tPop2.Frame()
+	assertCleanPreviewSignals(t, tPop2)
 
 	if !secondWV.IsDestroyed() {
 		t.Fatal("chatWV must be destroyed when WindowID changes even if closure code pointer matches")
@@ -283,14 +287,15 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 		"sess-p1": popWinRec,
 	}
 	a.Overlays.RenderPane = popWinRec.EnsurePane()
-	tFallback := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tFallback := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "pop-fb", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520,
 		})
 	}, 600, 500)
 	tFallback.SetLocale("zh-Hans")
 	tFallback.Frame()
+	assertCleanPreviewSignals(t, tFallback)
 
 	if !thirdWV.IsDestroyed() {
 		t.Fatal("previous chatWV must be destroyed when switching to session popout fallback window")
@@ -308,14 +313,15 @@ func TestR2ChatCardCrossWindowRebuildAndSessionPopoutFallback(t *testing.T) {
 	// 5. 收回主窗（RenderPane 与 SessionWindows 清空、Popout=false、WindowID="main"）：销毁弹出窗 chatWV 并用主窗工厂重建 chatWV #5。
 	a.Overlays.RenderPane = nil
 	a.Panels.SessionWindows = nil
-	tBackMain := ui.NewTester(func(c *ui.Context) {
-		p.BuildToolCard(c, pal, mZH, stateplugins.ToolCardReq{
+	tBackMain := ui.NewTester(func() {
+		p.BuildToolCard(pal, mZH, stateplugins.ToolCardReq{
 			PaneID: "main", SessionID: "sess-p1", CallID: "call-xw", ToolName: domain.ToolName,
 			Details: detailsRaw, Done: true, Width: 520, Popout: false, WindowID: "main",
 		})
 	}, 600, 500)
 	tBackMain.SetLocale("zh-Hans")
 	tBackMain.Frame()
+	assertCleanPreviewSignals(t, tBackMain)
 
 	if !fourthWV.IsDestroyed() {
 		t.Fatal("popout chatWV must be destroyed when returning to main window")

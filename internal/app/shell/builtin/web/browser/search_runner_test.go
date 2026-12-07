@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -113,8 +114,8 @@ func runLiveMainThreadVerify() int {
 			Width:  1024,
 			Height: 720,
 			Hidden: true,
-			Content: ui.View(func(c *ui.Context) {
-				ui.Box(c).Fill()
+			Content: ui.View(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 			}),
 		})
 		app := &state.App{DataDir: tmpDir}

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -59,6 +60,7 @@ type detailCacheEntry struct {
 
 type prReviewDraft struct {
 	body       string
+	bodySig    *ui.Signal[string]
 	errText    string
 	submitting bool
 }
@@ -81,17 +83,21 @@ type accountEditorState struct {
 	verifying   bool
 	errText     string
 	platOpen    bool
-	platAnchor  ui.Handle
-	urlHandle   ui.Handle
-	tokenHandle ui.Handle
-	labelHandle ui.Handle
+	baseURLSig  *ui.Signal[string]
+	tokenSig    *ui.Signal[string]
+	labelSig    *ui.Signal[string]
+	platOpenSig *ui.Signal[bool]
+	platAnchor  ui.Element
+	urlEl       ui.Element
+	tokenEl     ui.Element
+	labelEl     ui.Element
 }
 
 // Host 定义多平台拉取请求内置插件对主壳层的显式回调依赖。
 type Host struct {
 	NewChatInProject func(projectID string)
 	OpenURL          func(rawURL, sessionID string, forceExternal bool) error
-	PlumeEditorTheme func(pal theme.Palette, bg ui.Color) *editor.Theme
+	PlumeEditorTheme func(pal theme.Palette, bg s.Color) *editor.Theme
 }
 
 func (h *Host) orEmpty() *Host {
@@ -134,52 +140,27 @@ type Plugin struct {
 	lastNetworkErr atomic.Bool
 
 	// 以下均为 UI 主线程独占状态（零锁）。
-	wasFocused     bool
-	lastVisibleAt  time.Time
-	highlightUntil map[string]time.Time
-
-	listWidth      float32
-	listResizer    layout.EdgeResizerState
-	listScroll     ui.ScrollState
-	detailScroll   ui.ScrollState
-	codeScroll     ui.ScrollState
-	listFilter     string // "all" | "reviewing" | "authored"
-	detailTab      string // "summary" | "code"
-	expanded       bool   // 展开占满右栏，隐藏左栏
-	filterAccount  string
-	filterQuery    string
-	acctMenuOpen   bool
-	acctMenuAnchor ui.Handle
-	searchHandle   ui.Handle
-
-	groupCollapsed  map[forge.PRGroup]bool
-	selectedKey     string
-	narrowInDetail  bool
-	details         map[string]*detailCacheEntry
-	detailGen       int
-	detailOpenedKey string
-
-	summaryOpen     bool
-	checksOpen      bool
-	activityOpen    bool
-	activityItemExp map[string]bool
-	diffOpenFiles   map[string]bool
-	diffStates      map[string]*editor.DiffState
-	diffSplit       bool
-	diffWrap        bool
-
-	avatarBitmaps map[string]*ui.Bitmap
-	avatarAsked   map[string]bool
-
-	draftsByPR     map[string]*prReviewDraft
-	pendingConfirm *domain.ReviewSubmission
-
-	envRepoCache map[string]*envRepoCacheEntry
-
-	// 设置页子浮层态
-	accountEditor *accountEditorState
-	deleteTarget  *domain.AccountView
-	settingsErr   string
+	wasFocused, expanded, narrowInDetail, summaryOpen, checksOpen, activityOpen, diffSplit, diffWrap, acctMenuOpen, inBuild bool
+	lastVisibleAt                                                                                                           time.Time
+	highlightUntil                                                                                                          map[string]time.Time
+	pageRev, settingsRev                                                                                                    *ui.Signal[uint64]
+	filterQuerySig                                                                                                          *ui.Signal[string]
+	listWidth                                                                                                               float32
+	listResizer                                                                                                             layout.EdgeResizerState
+	listScroll, detailScroll, codeScroll                                                                                    *ui.ScrollState
+	listFilter, detailTab, filterAccount, filterQuery, selectedKey, detailOpenedKey, settingsErr                            string
+	acctMenuAnchor, searchEl                                                                                                ui.Element
+	groupCollapsed                                                                                                          map[forge.PRGroup]bool
+	details                                                                                                                 map[string]*detailCacheEntry
+	detailGen                                                                                                               int
+	activityItemExp, diffOpenFiles, avatarAsked                                                                             map[string]bool
+	diffStates                                                                                                              map[string]*editor.DiffState
+	avatarBitmaps                                                                                                           map[string]*ui.Bitmap
+	draftsByPR                                                                                                              map[string]*prReviewDraft
+	pendingConfirm                                                                                                          *domain.ReviewSubmission
+	envRepoCache                                                                                                            map[string]*envRepoCacheEntry
+	accountEditor                                                                                                           *accountEditorState
+	deleteTarget                                                                                                            *domain.AccountView
 }
 
 // New 构造绑定指定应用状态内核的多平台拉取请求内置插件。
@@ -194,6 +175,7 @@ func New(a *state.App, h *Host) *Plugin {
 	}
 	return &Plugin{
 		app: a, shellHost: h.orEmpty(), dataDir: dataDir,
+		pageRev: ui.NewSignal[uint64](0), settingsRev: ui.NewSignal[uint64](0), filterQuerySig: ui.NewSignal(""),
 		listWidth: defaultListPaneWidth, listFilter: "all", detailTab: "summary",
 		highlightUntil: map[string]time.Time{}, groupCollapsed: map[forge.PRGroup]bool{},
 		details: map[string]*detailCacheEntry{}, summaryOpen: true,
@@ -331,6 +313,7 @@ func (p *Plugin) Deactivate(ctx context.Context) error {
 	p.deleteTarget = nil
 	p.settingsErr = ""
 	clear(p.envRepoCache)
+	p.bumpAll()
 
 	if host != nil {
 		host.RequestRepaint()

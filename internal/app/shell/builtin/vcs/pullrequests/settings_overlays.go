@@ -4,7 +4,9 @@ package pullrequests
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
@@ -32,8 +34,13 @@ func (p *Plugin) openAccountEditor(existing *domain.AccountView) {
 		// 严禁把明文令牌回显到表单：编辑时 token 输入框始终留空，仅在重填时更新。
 		ed.token = ""
 	}
+	ed.baseURLSig = ui.NewSignal(ed.baseURL)
+	ed.tokenSig = ui.NewSignal("")
+	ed.labelSig = ui.NewSignal(ed.label)
+	ed.platOpenSig = ui.NewSignal(false)
 	p.accountEditor = ed
 	p.settingsErr = ""
+	p.bumpSettings()
 }
 
 // HasSettingsOverlay 报告代码托管设置页当前是否展开添加/编辑模态窗或删除确认框。
@@ -45,42 +52,49 @@ func (p *Plugin) HasSettingsOverlay() bool {
 func (p *Plugin) ResetSettingsOverlays() {
 	if p.accountEditor != nil {
 		p.accountEditor.token = ""
+		if p.accountEditor.tokenSig != nil && !p.inBuild {
+			p.accountEditor.tokenSig.Set("")
+		}
 	}
 	p.accountEditor = nil
 	p.deleteTarget = nil
+	p.bumpSettings()
 }
 
 // BuildSettingsOverlays 渲染代码托管设置页的顶层模态窗与确认弹窗。
-func (p *Plugin) BuildSettingsOverlays(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil {
-		return
-	}
-	ed := p.accountEditor
-	del := p.deleteTarget
+func (p *Plugin) BuildSettingsOverlays(pal theme.Palette, m locales.Messages) {
+	p.ensureSignals()
+	ui.DynamicOn(p.settingsRev.Get, func(uint64) {
+		p.inBuild = true
+		defer func() { p.inBuild = false }()
 
-	if ed != nil {
-		p.buildAccountEditorModal(c, pal, m, ed)
-		if ed.platOpen {
-			p.buildPlatformPickerPopover(c, pal, m, ed)
+		ed := p.accountEditor
+		del := p.deleteTarget
+
+		if ed != nil {
+			p.buildAccountEditorModal(pal, m, ed)
+			if ed.platOpen {
+				p.buildPlatformPickerPopover(pal, m, ed)
+			}
 		}
-	}
-	if del != nil {
-		p.buildAccountDeleteConfirm(c, pal, m, *del)
-	}
+		if del != nil {
+			p.buildAccountDeleteConfirm(pal, m, *del)
+		}
+	})
 }
 
-func (p *Plugin) buildAccountEditorModal(c *ui.Context, pal theme.Palette, m locales.Messages, ed *accountEditorState) {
+func (p *Plugin) buildAccountEditorModal(pal theme.Palette, m locales.Messages, ed *accountEditorState) {
 	title := m.PrSettingsAddAccount()
 	if ed.isEdit {
 		title = m.PrSettingsEditAccount()
 	}
 	meta := forge.MetaFor(ed.platform)
 	scopes := meta.ScopesZH
-	if strings.HasPrefix(strings.ToLower(c.Locale()), "en") {
+	if strings.HasPrefix(strings.ToLower(ui.Current().Locale()), "en") {
 		scopes = meta.ScopesEN
 	}
 
-	overlay.ModalDialog(c, pal, overlay.ModalDialogSpec{
+	overlay.ModalDialog(pal, overlay.ModalDialogSpec{
 		BackdropKey: "pr-acct-ed-backdrop",
 		DialogKey:   "pr-acct-ed-dialog",
 		Label:       title,
@@ -88,17 +102,16 @@ func (p *Plugin) buildAccountEditorModal(c *ui.Context, pal theme.Palette, m loc
 		EstHeight:   470,
 		BlockClose:  ed.verifying,
 		BlockEscape: ed.platOpen || ed.verifying,
-		OnClose: func() {
-			p.ResetSettingsOverlays()
-			c.Invalidate()
-		},
+		OnClose:     p.ResetSettingsOverlays,
 		Body: func() {
-			ui.Column(c.Key("pr-acct-ed-body")).FillWidth().Padding(theme.Space20).Gap(theme.Space12).Children(func() {
+			ui.Column().Key("pr-acct-ed-body").Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				// 弹窗标题栏
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).
-						TextColor(pal.Ink).Grow(1).MinWidth(0)
-					action.IconButton(c, pal, action.IconSpec{
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+					ui.Text(title).Style(
+						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold),
+						s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
+					)
+					action.IconButton(pal, action.IconSpec{
 						Key:        "pr-acct-ed-close",
 						Icon:       icons.Close,
 						Label:      m.PrConfirmCancel(),
@@ -107,77 +120,74 @@ func (p *Plugin) buildAccountEditorModal(c *ui.Context, pal theme.Palette, m loc
 						Radius:     pal.RBtn,
 						Disabled:   ed.verifying,
 						ShrinkZero: true,
-						OnClick: func() {
-							p.ResetSettingsOverlays()
-							c.Invalidate()
-						},
+						OnClick:    p.ResetSettingsOverlays,
 					})
 				})
 
 				// 1. 平台选择
-				form.Field(c, pal, form.FieldSpec{
+				form.Field(pal, form.FieldSpec{
 					Key:      "pr-ed-fld-plat",
 					Label:    m.PrSettingsPlatform(),
 					Required: true,
 				}, func() {
-					form.Select(c, pal, form.SelectSpec{
+					form.Select(pal, form.SelectSpec{
 						Key:       "pr-ed-plat-sel",
 						Label:     m.PrSettingsPlatform(),
 						Value:     meta.DisplayName,
 						FillWidth: true,
-						Open:      ed.platOpen,
+						Open:      ed.platOpenSig,
 						Disabled:  ed.verifying || ed.isEdit,
-						Anchor:    &ed.platAnchor,
+						Ref:       &ed.platAnchor,
 						OnClick: func() {
 							ed.platOpen = !ed.platOpen
-							c.Invalidate()
+							if ed.platOpenSig != nil {
+								ed.platOpenSig.Set(ed.platOpen)
+							}
+							p.bumpSettings()
 						},
 					})
 				})
 
 				// 2. 实例地址
-				form.Field(c, pal, form.FieldSpec{
+				form.Field(pal, form.FieldSpec{
 					Key:      "pr-ed-fld-url",
 					Label:    m.PrSettingsBaseURL(),
 					Required: true,
 				}, func() {
-					form.TextField(c, pal, form.TextFieldSpec{
+					form.TextField(pal, form.TextFieldSpec{
 						BoxKey:      "pr-ed-url-box",
 						InputKey:    "pr-ed-url-in",
-						Value:       &ed.baseURL,
+						Value:       ed.baseURLSig,
 						Label:       m.PrSettingsBaseURL(),
 						Placeholder: meta.DefaultBaseURL,
 						Disabled:    ed.verifying,
-						Handle:      &ed.urlHandle,
+						Ref:         &ed.urlEl,
+						OnChange:    func(v string) { ed.baseURL = v },
 					})
 				})
 
 				// 3. 个人访问令牌（密码掩码、零回显）
-				form.Field(c, pal, form.FieldSpec{
+				form.Field(pal, form.FieldSpec{
 					Key:      "pr-ed-fld-tok",
 					Label:    m.PrSettingsToken(),
 					Hint:     m.PrSettingsTokenHint(),
 					Required: !ed.isEdit,
 				}, func() {
-					_, tokIn := form.TextField(c, pal, form.TextFieldSpec{
-						BoxKey:      "pr-ed-tok-box",
-						InputKey:    "pr-ed-tok-in",
-						Value:       &ed.token,
-						Label:       m.PrSettingsToken(),
-						Placeholder: "ghp_... / glpat-... / ...",
-						Disabled:    ed.verifying,
-						Handle:      &ed.tokenHandle,
-					})
-					tokIn.Password()
+					buildPRPasswordField(pal, ed, m.PrSettingsToken())
 				})
 
 				// 4. 所需权限与创建令牌链接
-				ui.Column(c.Key("pr-ed-scopes-box")).FillWidth().Padding(theme.Space10, theme.Space12).
-					Gap(theme.Space6).Radius(pal.RSM).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, m.PrSettingsScopesLabel()).FontSize(theme.FontLabel).
-							FontWeight(theme.WeightMedium).TextColor(pal.Ink).Grow(1).MinWidth(0)
-						action.Button(c, pal, action.ButtonSpec{
+				ui.Column().Key("pr-ed-scopes-box").Style(
+					s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12),
+					s.Gap(theme.Space6), s.Radius(pal.RSM), s.Background(pal.Card),
+					s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+				).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+						ui.Text(m.PrSettingsScopesLabel()).Style(
+							s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+							s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
+						)
+						action.Button(pal, action.ButtonSpec{
 							Key:   "pr-ed-create-tok-link",
 							Label: m.PrSettingsCreateTokenLink(),
 							Icon:  icons.ExternalLink,
@@ -188,38 +198,38 @@ func (p *Plugin) buildAccountEditorModal(c *ui.Context, pal theme.Palette, m loc
 							},
 						})
 					})
-					ui.Text(c, scopes).FontSize(11.5).LineHeight(1.45).TextColor(pal.InkMuted)
+					ui.Text(scopes).Style(s.FontSize(11.5), s.LineHeight(1.45), s.TextColor(pal.InkMuted))
 				})
 
 				// 5. 账号标签（可选）
-				form.Field(c, pal, form.FieldSpec{
+				form.Field(pal, form.FieldSpec{
 					Key:   "pr-ed-fld-lbl",
 					Label: m.PrSettingsLabel(),
 					Error: ed.errText,
 				}, func() {
-					form.TextField(c, pal, form.TextFieldSpec{
+					form.TextField(pal, form.TextFieldSpec{
 						BoxKey:      "pr-ed-lbl-box",
 						InputKey:    "pr-ed-lbl-in",
-						Value:       &ed.label,
+						Value:       ed.labelSig,
 						Label:       m.PrSettingsLabel(),
 						Placeholder: meta.DisplayName,
 						Disabled:    ed.verifying,
-						Handle:      &ed.labelHandle,
+						Ref:         &ed.labelEl,
+						OnChange:    func(v string) { ed.label = v },
 					})
 				})
 
 				// 底部按钮：取消 + 验证并保存（主按钮居右下角最右侧）
-				ui.Row(c).FillWidth().Justify(ui.End).Gap(theme.Space8).Padding(theme.Space4, 0, 0, 0).Children(func() {
-					overlay.DialogActionButton(c, pal, "pr-ed-cancel", m.PrConfirmCancel(), overlay.DialogToneSecondary, ed.verifying, func() {
-						p.ResetSettingsOverlays()
-						c.Invalidate()
-					})
+				ui.Row().Style(
+					s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space8), s.Padding(theme.Space4, 0, 0, 0),
+				).Children(func() {
+					overlay.DialogActionButton(pal, "pr-ed-cancel", m.PrConfirmCancel(), overlay.DialogToneSecondary, ed.verifying, p.ResetSettingsOverlays)
 					saveLabel := m.PrSettingsVerifyAndSave()
 					if ed.verifying {
 						saveLabel = m.PrSettingsVerifying()
 					}
-					overlay.DialogActionButton(c, pal, "pr-ed-save", saveLabel, overlay.DialogTonePrimary, ed.verifying, func() {
-						p.submitAccountEditor(c, m, ed)
+					overlay.DialogActionButton(pal, "pr-ed-save", saveLabel, overlay.DialogTonePrimary, ed.verifying, func() {
+						p.submitAccountEditor(m, ed)
 					})
 				})
 			})
@@ -227,25 +237,53 @@ func (p *Plugin) buildAccountEditorModal(c *ui.Context, pal theme.Palette, m loc
 	})
 }
 
-func (p *Plugin) buildPlatformPickerPopover(c *ui.Context, pal theme.Palette, m locales.Messages, ed *accountEditorState) {
-	overlay.Popover(c, pal, overlay.PopoverSpec{
-		Key:          "pr-ed-plat-pop",
-		AnchorHandle: ed.platAnchor,
-		Placement:    overlay.PlacementBottom,
-		Align:        overlay.AlignStart,
-		Width:        240,
-		Surface:      overlay.SurfaceMenu,
-		Role:         ui.RoleMenu,
-		Label:        m.PrSettingsPlatform(),
+func buildPRPasswordField(pal theme.Palette, ed *accountEditorState, label string) {
+	box := ui.Row().Key("pr-ed-tok-box").Style(
+		s.Width(s.Fill), s.Height(theme.HeightDefault), s.Padding(0, theme.Space8),
+		s.Gap(theme.Space6), s.Radius(pal.RBtn), s.Background(pal.Input),
+		s.BorderWidth(1), s.BorderColor(pal.Line), s.Align(s.Center),
+		s.Hover(s.BorderColor(pal.InkFaint)), s.FocusWithin(s.BorderColor(pal.Accent)),
+		theme.HoverWithAttr(motion.FieldFocusSpec(), pal.Animating),
+	)
+	box.Children(func() {
+		tokIn := ui.TextInputBase(ed.tokenSig).
+			Placeholder("ghp_... / glpat-... / ...").
+			Password(true).
+			OnChange(func() { ed.token = ed.tokenSig.Peek() })
+		tokIn.Key("pr-ed-tok-in").
+			Label(label).
+			Disabled(ed.verifying).
+			Ref(&ed.tokenEl).
+			Style(
+				s.Grow(1), s.MinWidth(0), s.FontSize(theme.FontControl),
+				s.TextColor(pal.Ink), s.CaretColor(pal.Ink), s.PlaceholderColor(pal.InkFaint),
+			).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+	})
+}
+
+func (p *Plugin) buildPlatformPickerPopover(pal theme.Palette, m locales.Messages, ed *accountEditorState) {
+	overlay.Popover(pal, overlay.PopoverSpec{
+		Key:       "pr-ed-plat-pop",
+		Anchor:    ed.platAnchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     240,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     m.PrSettingsPlatform(),
 		OnClose: func() {
 			ed.platOpen = false
-			c.Invalidate()
+			if ed.platOpenSig != nil {
+				ed.platOpenSig.Set(false)
+			}
+			p.bumpSettings()
 		},
 		Body: func(_ ui.Element) {
 			for _, plat := range forge.AllPlatforms {
 				pl := plat
 				pm := forge.MetaFor(pl)
-				overlay.MenuItem(c, pal, overlay.MenuItemSpec{
+				overlay.MenuItem(pal, overlay.MenuItemSpec{
 					Key:      "pr-ed-plat-opt-" + string(pl),
 					Title:    pm.DisplayName,
 					Subtitle: pm.DefaultBaseURL,
@@ -255,10 +293,16 @@ func (p *Plugin) buildPlatformPickerPopover(c *ui.Context, pal theme.Palette, m 
 						ed.platform = pl
 						if strings.TrimSpace(ed.baseURL) == "" || strings.TrimSpace(ed.baseURL) == prevDefault {
 							ed.baseURL = pm.DefaultBaseURL
+							if ed.baseURLSig != nil {
+								ed.baseURLSig.Set(ed.baseURL)
+							}
 						}
 						ed.platOpen = false
+						if ed.platOpenSig != nil {
+							ed.platOpenSig.Set(false)
+						}
 						ed.errText = ""
-						c.Invalidate()
+						p.bumpSettings()
 					},
 				})
 			}
@@ -266,7 +310,7 @@ func (p *Plugin) buildPlatformPickerPopover(c *ui.Context, pal theme.Palette, m 
 	})
 }
 
-func (p *Plugin) submitAccountEditor(c *ui.Context, m locales.Messages, ed *accountEditorState) {
+func (p *Plugin) submitAccountEditor(m locales.Messages, ed *accountEditorState) {
 	svc := p.Service()
 	if svc == nil || ed == nil || ed.verifying {
 		return
@@ -281,9 +325,7 @@ func (p *Plugin) submitAccountEditor(c *ui.Context, m locales.Messages, ed *acco
 	}
 	ed.verifying = true
 	ed.errText = ""
-	if c != nil {
-		c.Invalidate()
-	}
+	p.bumpSettings()
 
 	run := func() {
 		acct, err := svc.VerifyAndSaveAccount(p.activeCtx(), draft)
@@ -300,6 +342,9 @@ func (p *Plugin) submitAccountEditor(c *ui.Context, m locales.Messages, ed *acco
 			// 验证并保存成功后立即清空内存中的明文令牌草稿，绝不留存。
 			if cur == ed {
 				cur.token = ""
+				if cur.tokenSig != nil {
+					cur.tokenSig.Set("")
+				}
 				p.accountEditor = nil
 			}
 
@@ -316,8 +361,8 @@ func (p *Plugin) submitAccountEditor(c *ui.Context, m locales.Messages, ed *acco
 	run()
 }
 
-func (p *Plugin) buildAccountDeleteConfirm(c *ui.Context, pal theme.Palette, m locales.Messages, acct domain.AccountView) {
-	overlay.ConfirmDialog(c, pal, overlay.ConfirmDialogSpec{
+func (p *Plugin) buildAccountDeleteConfirm(pal theme.Palette, m locales.Messages, acct domain.AccountView) {
+	overlay.ConfirmDialog(pal, overlay.ConfirmDialogSpec{
 		BackdropKey:  "pr-acct-del-backdrop",
 		DialogKey:    "pr-acct-del-dialog",
 		Label:        m.PrSettingsDeleteTitle(),
@@ -330,7 +375,7 @@ func (p *Plugin) buildAccountDeleteConfirm(c *ui.Context, pal theme.Palette, m l
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			p.deleteTarget = nil
-			c.Invalidate()
+			p.bumpSettings()
 		},
 		OnConfirm: func() {
 			svc := p.Service()
@@ -346,7 +391,7 @@ func (p *Plugin) buildAccountDeleteConfirm(c *ui.Context, pal theme.Palette, m l
 					p.triggerRefreshAsync(true)
 				}
 			}
-			c.Invalidate()
+			p.bumpSettings()
 		},
 	})
 }

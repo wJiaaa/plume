@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	stateplugins "plume/internal/app/state/extensions/plugins"
 	domain "plume/internal/plugin/builtin/web/preview"
 )
 
@@ -360,41 +359,4 @@ func (h *WebViewHost) StorePoster(snapID string, pngBytes []byte) {
 		next.cards[snapID] = rt
 		return true
 	})
-}
-
-// resolveChatWebViewTarget 解析对话流交互卡片所属窗口的弹出态、WindowID 与 WebView 工厂；
-// 当 ToolCardReq 未直接携带 NewWebView 且当前正处于独立会话窗渲染（a.Overlays.RenderPane.IsPopout()）时，
-// 通过 a.Panels.SessionWindows[rp.SessionID] 自动兜底取该独立会话窗的 WebView 工厂。
-func resolveChatWebViewTarget(a *state.App, req stateplugins.ToolCardReq) (popout bool, windowID string, factory func(mygo.WebViewOptions) *mygo.WebView) {
-	popout = req.Popout
-	windowID = strings.TrimSpace(req.WindowID)
-	factory = req.NewWebView
-	if factory == nil && a != nil {
-		if rp := a.Overlays.RenderPane; rp != nil && rp.IsPopout() {
-			sid := strings.TrimSpace(rp.SessionID)
-			if sw := a.Panels.SessionWindows[sid]; sw != nil && sw.Win != nil {
-				popout = true
-				if windowID == "" && sid != "" {
-					windowID = "session-popout:" + sid
-				}
-				switch w := any(sw.Win).(type) {
-				case interface {
-					NewWebView(mygo.WebViewOptions) *mygo.WebView
-				}:
-					factory = w.NewWebView
-				case interface {
-					NewWebView(mygo.WebViewOptions) (*mygo.WebView, error)
-				}:
-					factory = func(opts mygo.WebViewOptions) *mygo.WebView {
-						wv, err := w.NewWebView(opts)
-						if err != nil {
-							return nil
-						}
-						return wv
-					}
-				}
-			}
-		}
-	}
-	return popout, windowID, factory
 }

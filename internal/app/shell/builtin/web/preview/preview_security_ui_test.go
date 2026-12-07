@@ -277,14 +277,15 @@ func TestPreviewPopoutFactorySwitchAndHasAnyWindowFocused(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
 
-	p.openInRightPanel(nil, snap)
+	p.openInRightPanel(snap)
 	// 主窗首帧绑定。
-	t1 := ui.NewTester(func(c *ui.Context) {
-		p.BuildPanelBody(c, pal, mZH, stateplugins.PanelBodyReq{
+	t1 := ui.NewTester(func() {
+		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
 			TabID: 30, Kind: domain.PanelKind, SessionID: "sess-p1", PanelW: 500, PanelH: 600, Shown: true, Popout: false,
 		})
 	}, 500, 600)
 	t1.Frame()
+	assertCleanPreviewSignals(t, t1)
 
 	mu.Lock()
 	if len(created) != 1 || created[0].IsDestroyed() {
@@ -298,12 +299,13 @@ func TestPreviewPopoutFactorySwitchAndHasAnyWindowFocused(t *testing.T) {
 		factoryCalls.Add(1)
 		return nil
 	}
-	t2 := ui.NewTester(func(c *ui.Context) {
-		p.BuildPanelBody(c, pal, mZH, stateplugins.PanelBodyReq{
+	t2 := ui.NewTester(func() {
+		p.BuildPanelBody(pal, mZH, stateplugins.PanelBodyReq{
 			TabID: 30, Kind: domain.PanelKind, SessionID: "sess-p1", PanelW: 500, PanelH: 600, Shown: true, Popout: true, NewWebView: popoutFactory,
 		})
 	}, 500, 600)
 	t2.Frame()
+	assertCleanPreviewSignals(t, t2)
 
 	if !firstHandle.IsDestroyed() {
 		t.Fatal("old main-window panelWV must be destroyed when switching to popout window")

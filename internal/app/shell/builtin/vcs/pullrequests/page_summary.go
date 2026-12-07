@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
@@ -20,63 +21,68 @@ import (
 )
 
 func (p *Plugin) buildSummaryView(
-	c *ui.Context, pal theme.Palette, m locales.Messages,
+	pal theme.Palette, m locales.Messages,
 	key string, pr forge.PRSummary, detail *forge.PRDetail, loading, reduced bool,
 ) {
 	now := p.now()
-	layout.NativeScroll(c, pal, "pr-detail-scroll-"+key, &p.detailScroll, layout.NativeScrollOptions{
+	layout.NativeScroll(pal, "pr-detail-scroll-"+key, kit.EnsureScroll(&p.detailScroll), layout.NativeScrollOptions{
 		Reduced: reduced, TopInset: 4, BottomInset: 10,
 	}, func() {
-		ui.Column(c.Key("pr-summary-body-"+key)).FillWidth().
-			Padding(theme.Space4, theme.Space20, theme.Space24, theme.Space20).Children(func() {
+		ui.Column().Key("pr-summary-body-"+key).Style(
+			s.Width(s.Fill), s.Padding(theme.Space4, theme.Space20, theme.Space24, theme.Space20),
+		).Children(func() {
 			// 1. H1 标题
-			ui.Text(c, pr.Title).FontSize(18).FontWeight(theme.WeightSemibold).LineHeight(1.35).
-				TextColor(pal.Ink).Selectable()
+			ui.Text(pr.Title).Style(
+				s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.35), s.TextColor(pal.Ink),
+			).Selectable()
 
 			// 2. Byline：头像 + 作者 + · + 相对时间 + 仓库 #编号
-			ui.Row(c.Key("pr-byline-"+key)).FillWidth().Padding(theme.Space8, 0, theme.Space16, 0).
-				Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-				p.buildAvatar(c, pal, pr.Author, pr.AuthorAvatar, pr.BaseURL, 17)
+			ui.Row().Key("pr-byline-"+key).Style(
+				s.Width(s.Fill), s.Padding(theme.Space8, 0, theme.Space16, 0), s.Gap(theme.Space8), s.Align(s.Center),
+			).Children(func() {
+				p.buildAvatar(pal, pr.Author, pr.AuthorAvatar, pr.BaseURL, 17)
 				if pr.Author != "" {
-					ui.Text(c, pr.Author).FontSize(theme.FontCaption).TextColor(pal.InkMuted).SingleLine().Shrink(0)
+					ui.Text(pr.Author).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.SingleLine(true), s.NoShrink(true))
 				}
 				at := pr.CreatedAt
 				if at.IsZero() {
 					at = pr.UpdatedAt
 				}
 				if !at.IsZero() {
-					ui.Text(c, "·").FontSize(theme.FontCaption).TextColor(pal.InkFaint).SingleLine().Shrink(0)
-					ui.Text(c, kit.SessionAgeFor(m, at, now)).FontSize(theme.FontCaption).TextColor(pal.InkFaint).SingleLine().Shrink(0)
+					ui.Text("·").Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(kit.SessionAgeFor(m, at, now)).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
 				}
-				ui.Text(c, fmt.Sprintf("%s #%d", pr.RepoFullName, pr.Number)).FontSize(theme.FontCaption).
-					FontFeatures("tnum").TextColor(pal.InkFaint).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(fmt.Sprintf("%s #%d", pr.RepoFullName, pr.Number)).Style(
+					s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+					s.TextColor(pal.InkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+				)
 			})
 
 			// 3. 5 行对齐元数据（分支 / 审查者 / 评论 / 检查 / 状态）
-			p.buildMetaGrid(c, pal, m, pr, detail)
+			p.buildMetaGrid(pal, m, pr, detail)
 
 			if loading && detail == nil {
-				ui.Box(c).FillWidth().Padding(theme.Space16, 0).Children(func() {
-					ui.Text(c, m.PrRefreshing()).FontSize(theme.FontSmall).TextColor(pal.InkFaint)
+				ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space16, 0)).Children(func() {
+					ui.Text(m.PrRefreshing()).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkFaint))
 				})
 				return
 			}
 
 			// 4. Flat 折叠分区（零背景卡片，仅区与区之间 1px LineSoft 顶线）
-			ui.Column(c.Key("pr-summary-sections-"+key)).FillWidth().Margin(theme.Space16, 0, theme.Space12, 0).Children(func() {
-				buildFlatDisclosure(c, pal, "pr-sec-desc-"+key, m.PrSectionDescription(), "", true, p.summaryOpen, reduced, nil, func() {
+			ui.Column().Key("pr-summary-sections-"+key).Style(s.Width(s.Fill), s.Margin(theme.Space16, 0, theme.Space12, 0)).Children(func() {
+				buildFlatDisclosure(pal, "pr-sec-desc-"+key, m.PrSectionDescription(), "", true, p.summaryOpen, reduced, nil, func() {
 					p.summaryOpen = !p.summaryOpen
-					c.Invalidate()
+					p.bumpPage()
 				}, func() {
 					body := ""
 					if detail != nil {
 						body = strings.TrimSpace(detail.Body)
 					}
 					if body == "" {
-						ui.Text(c, m.PrNoDescription()).FontSize(theme.FontSmall).TextColor(pal.InkFaint)
+						ui.Text(m.PrNoDescription()).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkFaint))
 						return
 					}
-					p.buildPRMarkdown(c, pal, "pr-desc-md-"+key, body)
+					p.buildPRMarkdown(pal, "pr-desc-md-"+key, body)
 				})
 
 				var checks []forge.CheckItem
@@ -84,11 +90,11 @@ func (p *Plugin) buildSummaryView(
 					checks = detail.Checks
 				}
 				if len(checks) > 0 {
-					buildFlatDisclosure(c, pal, "pr-sec-checks-"+key, m.PrSectionChecks(), fmt.Sprintf("%d", len(checks)), false, p.checksOpen, reduced, nil, func() {
+					buildFlatDisclosure(pal, "pr-sec-checks-"+key, m.PrSectionChecks(), fmt.Sprintf("%d", len(checks)), false, p.checksOpen, reduced, nil, func() {
 						p.checksOpen = !p.checksOpen
-						c.Invalidate()
+						p.bumpPage()
 					}, func() {
-						p.buildChecksList(c, pal, m, key, checks)
+						p.buildChecksList(pal, m, key, checks)
 					})
 				}
 
@@ -97,35 +103,35 @@ func (p *Plugin) buildSummaryView(
 					var trailing func()
 					if pr.WebURL != "" {
 						trailing = func() {
-							action.IconButton(c, pal, action.IconSpec{
+							action.IconButton(pal, action.IconSpec{
 								Key: "pr-act-ext-" + key, Icon: icons.ExternalLink, Label: m.PrAllInBrowser(), Tooltip: m.PrAllInBrowser(),
 								Size: 22, IconSize: 12, Radius: pal.RSM, ShrinkZero: true,
 								OnClick: func() { p.openURL(pr.WebURL) },
 							})
 						}
 					}
-					buildFlatDisclosure(c, pal, "pr-sec-activity-"+key, m.PrSectionActivity(), fmt.Sprintf("%d", len(entries)), false, p.activityOpen, reduced, trailing, func() {
+					buildFlatDisclosure(pal, "pr-sec-activity-"+key, m.PrSectionActivity(), fmt.Sprintf("%d", len(entries)), false, p.activityOpen, reduced, trailing, func() {
 						p.activityOpen = !p.activityOpen
-						c.Invalidate()
+						p.bumpPage()
 					}, func() {
-						p.buildActivityList(c, pal, m, key, pr.BaseURL, entries, now, reduced)
+						p.buildActivityList(pal, m, key, pr.BaseURL, entries, now, reduced)
 					})
 				}
 			})
 
 			// 5. 底部轻量「询问 Agent」按钮
-			ui.Row(c).FillWidth().Children(func() {
-				action.Button(c, pal, action.ButtonSpec{
+			ui.Row().Style(s.Width(s.Fill)).Children(func() {
+				action.Button(pal, action.ButtonSpec{
 					Key: "pr-ask-agent-btn", Label: m.PrAskAgent(), Icon: icons.MessageSquare, IconSize: 13,
 					Tone: action.ToneGhost, Size: action.SizeSM,
-					OnClick: func() { p.handoffPRToAgent(c, m, pr, detail, false) },
+					OnClick: func() { p.handoffPRToAgent(m, pr, detail, false) },
 				})
 			})
 		})
 	})
 }
 
-func (p *Plugin) buildMetaGrid(c *ui.Context, pal theme.Palette, m locales.Messages, pr forge.PRSummary, detail *forge.PRDetail) {
+func (p *Plugin) buildMetaGrid(pal theme.Palette, m locales.Messages, pr forge.PRSummary, detail *forge.PRDetail) {
 	var checks []forge.CheckItem
 	var reviewers []forge.PRReviewer
 	commentCount, fileCount := pr.CommentCount, pr.ChangedFiles
@@ -141,99 +147,106 @@ func (p *Plugin) buildMetaGrid(c *ui.Context, pal theme.Palette, m locales.Messa
 		}
 	}
 
-	ui.Column(c.Key("pr-meta-" + pr.Key())).FillWidth().Gap(theme.Space10).Children(func() {
-		buildMetaRow(c, pal, icons.GitBranch, m.PrMetaBranch(), func() {
+	ui.Column().Key("pr-meta-"+pr.Key()).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
+		buildMetaRow(pal, icons.GitBranch, m.PrMetaBranch(), func() {
 			if pr.HeadBranch != "" {
-				ui.Text(c, pr.HeadBranch).Font("monospace").FontSize(theme.FontCaption).TextColor(pal.Ink).SingleLine()
+				ui.Text(pr.HeadBranch).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(pal.Ink), s.SingleLine(true))
 			}
 			if pr.BaseBranch != "" {
-				ui.Text(c, "›").FontSize(theme.FontCaption).TextColor(pal.InkFaint).SingleLine()
-				ui.Text(c, pr.BaseBranch).Font("monospace").FontSize(theme.FontCaption).TextColor(pal.InkMuted).SingleLine()
+				ui.Text("›").Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true))
+				ui.Text(pr.BaseBranch).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.SingleLine(true))
 			}
 			if pr.Additions > 0 || pr.Deletions > 0 {
-				display.DiffStat(c, pal, pr.Additions, pr.Deletions, theme.FontCaption, 5, false, false)
+				display.DiffStat(pal, pr.Additions, pr.Deletions, theme.FontCaption, 5, false, false)
 			}
 			if fileCount > 0 {
-				ui.Text(c, m.PrMetaFiles(fileCount)).FontSize(theme.FontCaption).TextColor(pal.InkFaint).SingleLine()
+				ui.Text(m.PrMetaFiles(fileCount)).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true))
 			}
 		})
 
-		buildMetaRow(c, pal, icons.Users, m.PrMetaReviewers(), func() {
+		buildMetaRow(pal, icons.Users, m.PrMetaReviewers(), func() {
 			if len(reviewers) == 0 {
-				ui.Text(c, m.PrMetaNoReviewers()).FontSize(theme.FontCaption).TextColor(pal.InkFaint).SingleLine()
+				ui.Text(m.PrMetaNoReviewers()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true))
 				return
 			}
 			for _, rv := range reviewers {
-				ui.Row(c).Shrink(0).Padding(theme.Space2, theme.Space6).Gap(theme.Space4).Radius(pal.RSM).
-					Background(pal.Card).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, rv.Login).FontSize(theme.FontCaption).TextColor(pal.Ink).SingleLine()
-					ui.Text(c, prVerdictLabel(m, rv.State)).FontSize(theme.FontCaption).
-						TextColor(prVerdictColor(pal, rv.State)).SingleLine()
+				ui.Row().Style(
+					s.NoShrink(true), s.Padding(theme.Space2, theme.Space6), s.Gap(theme.Space4),
+					s.Radius(pal.RSM), s.Background(pal.Card), s.Align(s.Center),
+				).Children(func() {
+					ui.Text(rv.Login).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink), s.SingleLine(true))
+					ui.Text(prVerdictLabel(m, rv.State)).Style(
+						s.FontSize(theme.FontCaption), s.TextColor(prVerdictColor(pal, rv.State)), s.SingleLine(true),
+					)
 				})
 			}
 		})
 
-		buildMetaRow(c, pal, icons.MessageSquare, m.PrMetaComments(), func() {
-			ui.Text(c, m.PrMetaCommentCount(commentCount)).FontSize(theme.FontCaption).TextColor(pal.Ink).SingleLine()
+		buildMetaRow(pal, icons.MessageSquare, m.PrMetaComments(), func() {
+			ui.Text(m.PrMetaCommentCount(commentCount)).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink), s.SingleLine(true))
 		})
 
-		buildMetaRow(c, pal, icons.Circle, m.PrSectionChecks(), func() {
+		buildMetaRow(pal, icons.Circle, m.PrSectionChecks(), func() {
 			label, col := prChecksSummaryText(pal, m, pr.Checks, checks)
-			ui.Text(c, label).FontSize(theme.FontCaption).TextColor(col).SingleLine()
+			ui.Text(label).Style(s.FontSize(theme.FontCaption), s.TextColor(col), s.SingleLine(true))
 		})
 
-		buildMetaRow(c, pal, icons.GitPullRequest, m.PrMetaStatus(), func() {
-			ui.Text(c, prMergeStatusLabel(m, pr)).FontSize(theme.FontCaption).TextColor(pal.Ink).SingleLine()
+		buildMetaRow(pal, icons.GitPullRequest, m.PrMetaStatus(), func() {
+			ui.Text(prMergeStatusLabel(m, pr)).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Ink), s.SingleLine(true))
 			for _, lb := range pr.Labels {
-				ui.Box(c).Shrink(0).Padding(theme.Space2, theme.Space6).Radius(pal.RSM).Background(pal.Card).Children(func() {
-					ui.Text(c, lb).FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine()
+				ui.Box().Style(
+					s.NoShrink(true), s.Padding(theme.Space2, theme.Space6), s.Radius(pal.RSM), s.Background(pal.Card),
+				).Children(func() {
+					ui.Text(lb).Style(s.FontSize(theme.FontLabel), s.TextColor(pal.InkMuted), s.SingleLine(true))
 				})
 			}
 		})
 	})
 }
 
-func buildMetaRow(c *ui.Context, pal theme.Palette, icon *ui.SVG, label string, value func()) {
-	ui.Row(c).FillWidth().Gap(theme.Space12).AlignItems(ui.Start).Children(func() {
-		ui.Row(c).Width(104).Shrink(0).Padding(1, 0, 0, 0).Gap(theme.Space8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon).Size(13, 13).TextColor(pal.InkFaint).Shrink(0)
-			ui.Text(c, label).FontSize(theme.FontCaption).TextColor(pal.InkFaint).SingleLine()
+func buildMetaRow(pal theme.Palette, icon *ui.SVG, label string, value func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Start)).Children(func() {
+		ui.Row().Style(s.Width(104), s.NoShrink(true), s.Padding(1, 0, 0, 0), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+			ui.Icon(icon).Style(s.Width(13), s.Height(13), s.TextColor(pal.InkFaint), s.NoShrink(true))
+			ui.Text(label).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.SingleLine(true))
 		})
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(theme.Space6).AlignItems(ui.Center).Children(value)
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(value)
 	})
 }
 
 func buildFlatDisclosure(
-	c *ui.Context, pal theme.Palette, key, title, count string,
+	pal theme.Palette, key, title, count string,
 	isFirst, open, reduced bool, trailing, onToggle, body func(),
 ) {
-	sec := ui.Column(c.Key(key)).FillWidth()
+	secAttrs := []s.Attr{s.Width(s.Fill)}
 	if !isFirst {
-		sec.BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft)
+		secAttrs = append(secAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft))
 	}
-	sec.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
+	ui.Column().Key(key).Style(secAttrs...).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
 			// 对齐旧版 Disclosure：悬停不铺底色，仅加深箭头与标题色
-			btn := ui.ButtonBase(c.Key(key+"-toggle")).Grow(1).MinWidth(0).
-				Padding(theme.Space10, theme.Space6, theme.Space10, 0).Cursor(ui.CursorPointer).Expanded(open).Label(title)
-			chevCol, titleCol := pal.InkFaint, pal.InkMuted
-			if btn.Hovered() {
-				chevCol, titleCol = pal.InkMuted, pal.Ink
-			}
+			btn := ui.ButtonBase().Key(key+"-toggle").Group().Style(
+				s.Grow(1), s.MinWidth(0), s.Padding(theme.Space10, theme.Space6, theme.Space10, 0), s.Cursor(s.CursorPointer),
+			).Expanded(open).Label(title)
 			btn.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 					chev := icons.Chevron
 					if open {
 						chev = icons.ChevronDown
 					}
-					ui.Icon(c, chev).Size(13, 13).TextColor(chevCol).Shrink(0)
-					ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
-						TextColor(titleCol).SingleLine().Shrink(0)
+					ui.Icon(chev).Style(s.Width(13), s.Height(13), s.TextColor(pal.InkFaint), s.GroupHover(s.TextColor(pal.InkMuted)), s.NoShrink(true))
+					ui.Text(title).Style(
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
+						s.TextColor(pal.InkMuted), s.GroupHover(s.TextColor(pal.Ink)),
+						s.SingleLine(true), s.NoShrink(true),
+					)
 					if count != "" {
-						ui.Text(c, count).FontSize(theme.FontLabel).FontFeatures("tnum").
-							TextColor(pal.InkFaint).SingleLine().Shrink(0)
+						ui.Text(count).Style(
+							s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
+							s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true),
+						)
 					}
-					ui.Spacer(c)
+					ui.Spacer()
 				})
 			})
 			btn.OnClick(onToggle)
@@ -241,13 +254,13 @@ func buildFlatDisclosure(
 				trailing()
 			}
 		})
-		display.CollapsibleBlock(c, key+"-body", open, reduced, func() {
-			ui.Box(c).FillWidth().Padding(0, 0, theme.Space12, 0).Children(body)
+		display.CollapsibleBlock(key+"-body", open, reduced, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space12, 0)).Children(body)
 		})
 	})
 }
 
-func (p *Plugin) buildChecksList(c *ui.Context, pal theme.Palette, m locales.Messages, prKey string, raw []forge.CheckItem) {
+func (p *Plugin) buildChecksList(pal theme.Palette, m locales.Messages, prKey string, raw []forge.CheckItem) {
 	checks := append([]forge.CheckItem(nil), raw...)
 	rank := func(st forge.CheckState) int {
 		switch st {
@@ -267,54 +280,52 @@ func (p *Plugin) buildChecksList(c *ui.Context, pal theme.Palette, m locales.Mes
 		return checks[i].Name < checks[j].Name
 	})
 
-	ui.Column(c).FillWidth().Children(func() {
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
 		for i, ch := range checks {
 			item := ch
-			row := ui.Row(c.Key(fmt.Sprintf("pr-chk-%s-%d", prKey, i))).FillWidth().Height(32).
-				Padding(0, theme.Space4).Gap(theme.Space10).AlignItems(ui.Center).Radius(pal.RSM)
-			hovered := row.Hovered()
-			bg := ui.Transparent
-			if hovered {
-				bg = pal.CardHover
-			}
-			pal.Hover(row.Background(bg))
+			row := ui.Row().Key(fmt.Sprintf("pr-chk-%s-%d", prKey, i)).Group().Style(
+				s.Width(s.Fill), s.Height(32), s.Padding(0, theme.Space4), s.Gap(theme.Space10),
+				s.Align(s.Center), s.Radius(pal.RSM),
+				s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)),
+			)
+			pal.Hover(row)
 
 			ic, col, stText := prCheckItemLook(pal, m, item.Conclusion)
 			row.Children(func() {
-				ui.Icon(c, ic).Size(13, 13).TextColor(col).Shrink(0)
-				ui.Text(c, item.Name).FontSize(theme.FontSmall).TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-				if item.URL != "" && hovered {
-					action.IconButton(c, pal, action.IconSpec{
-						Key: fmt.Sprintf("pr-chk-url-%s-%d", prKey, i), Icon: icons.ExternalLink,
-						Label: m.PrOpenExternal(), Tooltip: m.PrOpenExternal(), Size: 22, IconSize: 12, Radius: pal.RSM, ShrinkZero: true,
-						OnClick: func() { p.openURL(item.URL) },
+				ui.Icon(ic).Style(s.Width(13), s.Height(13), s.TextColor(col), s.NoShrink(true))
+				ui.Text(item.Name).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				if item.URL != "" {
+					ui.Box().Style(s.Opacity(0), s.GroupHover(s.Opacity(1)), s.NoShrink(true)).Children(func() {
+						action.IconButton(pal, action.IconSpec{
+							Key: fmt.Sprintf("pr-chk-url-%s-%d", prKey, i), Icon: icons.ExternalLink,
+							Label: m.PrOpenExternal(), Tooltip: m.PrOpenExternal(), Size: 22, IconSize: 12, Radius: pal.RSM, ShrinkZero: true,
+							OnClick: func() { p.openURL(item.URL) },
+						})
 					})
 				}
-				ui.Text(c, stText).FontSize(theme.FontCaption).TextColor(col).SingleLine().Shrink(0)
+				ui.Text(stText).Style(s.FontSize(theme.FontCaption), s.TextColor(col), s.SingleLine(true), s.NoShrink(true))
 			})
 		}
 	})
 }
 
-func (p *Plugin) buildPRMarkdown(c *ui.Context, pal theme.Palette, key, body string) {
-	wrap := ui.Box(c.Key(key)).FillWidth()
-	holder := ui.Local(wrap, "pr-md-opts", func() struct{ opts markdown.Options } { return struct{ opts markdown.Options }{} })
-	holder.opts.Theme = &markdown.Theme{
-		FontSize: theme.FontSmall, LineHeight: 1.55,
-		Text: pal.Ink, Muted: pal.InkMuted, Link: pal.Accent, Strong: pal.Ink,
-		Code: pal.Ink, CodeBackground: pal.Card, CodeBlockBackground: pal.CodeBg, CodeBlockBorder: pal.LineSoft,
-		Rule: pal.LineSoft, QuoteBar: pal.Line, QuoteText: pal.InkMuted,
-		TableBorder: pal.LineSoft, TableHeader: pal.Card,
+func (p *Plugin) buildPRMarkdown(pal theme.Palette, key, body string) {
+	opts := &markdown.Options{
+		Theme: &markdown.Theme{
+			FontSize: theme.FontSmall, LineHeight: 1.55,
+			Text: pal.Ink, Muted: pal.InkMuted, Link: pal.Accent, Strong: pal.Ink,
+			Code: pal.Ink, CodeBackground: pal.Card, CodeBlockBackground: pal.CodeBg, CodeBlockBorder: pal.LineSoft,
+			Rule: pal.LineSoft, QuoteBar: pal.Line, QuoteText: pal.InkMuted,
+			TableBorder: pal.LineSoft, TableHeader: pal.Card,
+		},
+		OnLink: func(raw string) { p.openURL(raw) },
 	}
-	if holder.opts.OnLink == nil {
-		holder.opts.OnLink = func(raw string) { p.openURL(raw) }
-	}
-	wrap.Children(func() {
-		markdown.View(c.Key(key+"-v"), body, &holder.opts)
+	ui.Box().Key(key).Style(s.Width(s.Fill)).Children(func() {
+		markdown.View(body, opts).Key(key + "-v")
 	})
 }
 
-func prCheckItemLook(pal theme.Palette, m locales.Messages, st forge.CheckState) (*ui.SVG, ui.Color, string) {
+func prCheckItemLook(pal theme.Palette, m locales.Messages, st forge.CheckState) (*ui.SVG, s.Color, string) {
 	switch st {
 	case forge.CheckSuccess:
 		return icons.Check, pal.Ok, m.PrCheckPassed()
@@ -325,7 +336,7 @@ func prCheckItemLook(pal theme.Palette, m locales.Messages, st forge.CheckState)
 	}
 }
 
-func prChecksSummaryText(pal theme.Palette, m locales.Messages, agg forge.CheckState, checks []forge.CheckItem) (string, ui.Color) {
+func prChecksSummaryText(pal theme.Palette, m locales.Messages, agg forge.CheckState, checks []forge.CheckItem) (string, s.Color) {
 	if len(checks) == 0 {
 		switch agg {
 		case forge.CheckFailure:

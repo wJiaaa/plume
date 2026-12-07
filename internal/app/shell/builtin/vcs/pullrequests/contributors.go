@@ -6,11 +6,13 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -27,7 +29,7 @@ const (
 )
 
 // OpenPullRequestsPage 导航至活动栏「拉取请求」页面，并可选直接定位选中指定 PR 键。
-func (p *Plugin) OpenPullRequestsPage(c *ui.Context, selectPRKey string) {
+func (p *Plugin) OpenPullRequestsPage(selectPRKey string) {
 	if p == nil || !p.enabled.Load() {
 		return
 	}
@@ -45,12 +47,10 @@ func (p *Plugin) OpenPullRequestsPage(c *ui.Context, selectPRKey string) {
 	}
 	if p.app != nil {
 		p.app.OpenPluginRailPage(domain.RailPageID)
+		p.app.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
 	}
 	p.syncPageVisibleFromUI()
 	p.requestRepaint()
-	if c != nil {
-		c.Invalidate()
-	}
 }
 
 // --- AgentContributor ---
@@ -95,8 +95,8 @@ func (p *Plugin) CmdKEntries(_ string, m locales.Messages) []stateplugins.Plugin
 			Subtitle: m.PrCmdOpenSub(),
 			Keywords: []string{"pr", "pull request", "mr", "merge request", "review", "拉取请求", "代码审查", "托管"},
 			Icon:     icons.GitPullRequestArrow,
-			Run: func(c *ui.Context) {
-				p.OpenPullRequestsPage(c, "")
+			Run: func() {
+				p.OpenPullRequestsPage("")
 			},
 		},
 	}
@@ -106,7 +106,7 @@ func (p *Plugin) CmdKEntries(_ string, m locales.Messages) []stateplugins.Plugin
 func (p *Plugin) SlashCommands(_ locales.Messages) []commands.Entry { return nil }
 
 // HandleGlobalShortcut 拉取请求插件不抢占全局快捷键。
-func (p *Plugin) HandleGlobalShortcut(_ *ui.Context, _ string) bool { return false }
+func (p *Plugin) HandleGlobalShortcut(_ string) bool { return false }
 
 // --- EnvironmentSectionContributor ---
 
@@ -148,28 +148,29 @@ func (p *Plugin) EnvironmentSections(req stateplugins.EnvironmentSectionReq, m l
 			HasContent: true,
 			Running:    targetPR.Checks == forge.CheckPending,
 			Attention:  attention,
-			Render: func(c *ui.Context, pal theme.Palette) {
-				row := ui.ButtonBase(c.Key("env-pr-row-"+targetPR.Key())).FillWidth().
-					Padding(theme.Space6, theme.Space8).Radius(pal.RSM).Cursor(ui.CursorPointer).
-					Label(fmt.Sprintf("#%d %s", targetPR.Number, targetPR.Title))
-				bg := ui.Transparent
-				if row.Hovered() {
-					bg = pal.CardHover
-				}
-				pal.Hover(row.Background(bg))
+			Render: func(pal theme.Palette) {
+				row := ui.ButtonBase().Key("env-pr-row-"+targetPR.Key()).Style(
+					s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8),
+					s.Radius(pal.RSM), s.Cursor(s.CursorPointer),
+					s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)),
+				).Label(fmt.Sprintf("#%d %s", targetPR.Number, targetPR.Title))
+				pal.Hover(row)
 				row.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-						ui.Icon(c, icons.GitPullRequestArrow).Size(13, 13).TextColor(pal.Accent).Shrink(0)
-						ui.Text(c, fmt.Sprintf("#%d %s", targetPR.Number, targetPR.Title)).
-							FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
-							TextColor(pal.Ink).SingleLine().Grow(1).MinWidth(0)
-						feedback.StatusDot(c, 6, checkStateColor(pal, targetPR.Checks), targetPR.Checks == forge.CheckNone)
-						ui.Text(c, checkLabel).FontSize(11).TextColor(checkStateColor(pal, targetPR.Checks)).
-							SingleLine().Shrink(0)
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+						ui.Icon(icons.GitPullRequestArrow).Style(s.Width(13), s.Height(13), s.TextColor(pal.Accent), s.NoShrink(true))
+						ui.Text(fmt.Sprintf("#%d %s", targetPR.Number, targetPR.Title)).Style(
+							s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+							s.TextColor(pal.Ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						)
+						feedback.StatusDot(6, checkStateColor(pal, targetPR.Checks), targetPR.Checks == forge.CheckNone)
+						ui.Text(checkLabel).Style(
+							s.FontSize(11), s.TextColor(checkStateColor(pal, targetPR.Checks)),
+							s.SingleLine(true), s.NoShrink(true),
+						)
 					})
 				})
 				row.OnClick(func() {
-					p.OpenPullRequestsPage(c, targetPR.Key())
+					p.OpenPullRequestsPage(targetPR.Key())
 				})
 			},
 		},
@@ -231,7 +232,7 @@ func envCheckLabel(m locales.Messages, st forge.CheckState) string {
 	}
 }
 
-func checkStateColor(pal theme.Palette, st forge.CheckState) ui.Color {
+func checkStateColor(pal theme.Palette, st forge.CheckState) s.Color {
 	switch st {
 	case forge.CheckSuccess:
 		return pal.Ok

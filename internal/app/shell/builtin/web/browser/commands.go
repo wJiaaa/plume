@@ -3,18 +3,158 @@
 package browser
 
 import (
-	"runtime"
+	"context"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/ui/tokens/icons"
 )
+
+type browserUIWatcher struct {
+	id  uint64
+	ctx *ui.Context
+	fn  func()
+}
+
+// browserUINotifier 提供零互斥锁跨线程 UI 版本通知，通过 ui.Context.Post 安全切回主线程刷新 Retained 视图。
+type browserUINotifier struct {
+	rev      atomic.Uint64
+	seq      atomic.Uint64
+	watchers atomic.Pointer[[]browserUIWatcher]
+}
+
+func (n *browserUINotifier) Version() uint64 {
+	if n == nil {
+		return 0
+	}
+	return n.rev.Load()
+}
+
+func (n *browserUINotifier) Watch(c *ui.Context, fn func()) func() {
+	if n == nil || c == nil || fn == nil {
+		return func() {}
+	}
+	id := n.seq.Add(1)
+	for {
+		cur := n.watchers.Load()
+		var next []browserUIWatcher
+		if cur != nil {
+			next = make([]browserUIWatcher, len(*cur)+1)
+			copy(next, *cur)
+			next[len(*cur)] = browserUIWatcher{id: id, ctx: c, fn: fn}
+		} else {
+			next = []browserUIWatcher{{id: id, ctx: c, fn: fn}}
+		}
+		if n.watchers.CompareAndSwap(cur, &next) {
+			break
+		}
+	}
+	return func() {
+		for {
+			cur := n.watchers.Load()
+			if cur == nil || len(*cur) == 0 {
+				return
+			}
+			next := make([]browserUIWatcher, 0, len(*cur))
+			removed := false
+			for _, w := range *cur {
+				if w.id == id {
+					removed = true
+					continue
+				}
+				next = append(next, w)
+			}
+			if !removed || n.watchers.CompareAndSwap(cur, &next) {
+				return
+			}
+		}
+	}
+}
+
+func (n *browserUINotifier) Notify() {
+	if n == nil {
+		return
+	}
+	n.rev.Add(1)
+	if cur := n.watchers.Load(); cur != nil {
+		for _, w := range *cur {
+			if w.ctx != nil && w.fn != nil {
+				w.ctx.Post(w.fn)
+			}
+		}
+	}
+}
+
+func (n *browserUINotifier) Clear() {
+	if n != nil {
+		n.watchers.Store(nil)
+	}
+}
+
+func (p *Plugin) ensureSignals() {
+	if p == nil {
+		return
+	}
+	if p.panelRev == nil {
+		p.panelRev = ui.NewSignal[uint64](0)
+	}
+	if p.settingsRev == nil {
+		p.settingsRev = ui.NewSignal[uint64](0)
+	}
+}
+
+func (p *Plugin) bumpPanel() {
+	if p == nil || p.inBuild {
+		return
+	}
+	if p.panelRev != nil {
+		p.panelRev.Set(p.panelRev.Peek() + 1)
+	}
+	if p.app != nil {
+		p.app.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
+	}
+}
+
+func (p *Plugin) bumpSettings() {
+	if p == nil || p.inBuild {
+		return
+	}
+	if p.settingsRev != nil {
+		p.settingsRev.Set(p.settingsRev.Peek() + 1)
+	}
+	if p.app != nil {
+		p.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	}
+}
+
+func (p *Plugin) addrDraftSig(sessionID, fallback string) *ui.Signal[string] {
+	if sig, ok := p.addrDraftSigs[sessionID]; ok && sig != nil {
+		return sig
+	}
+	initVal, has := p.addrDrafts[sessionID]
+	if !has {
+		initVal = fallback
+		p.addrDrafts[sessionID] = initVal
+	}
+	sig := ui.NewSignal(initVal)
+	p.addrDraftSigs[sessionID] = sig
+	return sig
+}
+
+func (p *Plugin) setAddrDraft(sessionID, val string) {
+	p.addrDrafts[sessionID] = val
+	if sig, ok := p.addrDraftSigs[sessionID]; ok && sig != nil && !p.inBuild {
+		sig.Set(val)
+	}
+}
 
 // CmdKEntries 向 Cmd+K 命令面板贡献内置浏览器相关快捷动作。
 func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugins.PluginCmdKEntry {
@@ -32,11 +172,9 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Title:    m.BrowserCmdOpen(),
 			Keywords: []string{"browser", "web", "url", "浏览器"},
 			Icon:     icons.Compass,
-			Run: func(c *ui.Context) {
+			Run: func() {
 				p.ensurePanelOpen(sid)
-				if c != nil {
-					c.Invalidate()
-				}
+				p.bumpPanel()
 			},
 		},
 		{
@@ -45,8 +183,8 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Title:    m.BrowserCmdNewTab(),
 			Keywords: []string{"browser", "tab", "new tab", "标签页"},
 			Icon:     icons.Plus,
-			Run: func(c *ui.Context) {
-				p.startNewBlankTab(c, sid)
+			Run: func() {
+				p.startNewBlankTab(sid)
 			},
 		},
 		{
@@ -55,7 +193,7 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Title:    m.BrowserCmdToggleDevTools(),
 			Keywords: []string{"devtools", "inspector", "开发者工具"},
 			Icon:     icons.Code2,
-			Run: func(_ *ui.Context) {
+			Run: func() {
 				p.toggleActiveDevTools(sid)
 			},
 		},
@@ -65,13 +203,11 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 			Title:    m.BrowserCmdOpenSettings(),
 			Keywords: []string{"browser", "settings", "bookmarks", "cookies", "浏览器设置"},
 			Icon:     icons.Settings,
-			Run: func(c *ui.Context) {
+			Run: func() {
 				if p.app != nil {
 					p.app.Settings.SettingsSection = state.SecBrowser
 					p.app.Settings.SettingsOpen = true
-					if c != nil {
-						c.Invalidate()
-					}
+					p.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				}
 			},
 		},
@@ -81,28 +217,8 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 // SlashCommands 内置浏览器不注册斜杠命令。
 func (*Plugin) SlashCommands(locales.Messages) []commands.Entry { return nil }
 
-// HandleGlobalShortcut 拦截 ⌘T（macOS）/ Ctrl+T（Windows/Linux）并在浏览器面板激活时新建空白标签页。
-func (p *Plugin) HandleGlobalShortcut(c *ui.Context, activeSessionID string) bool {
-	if !p.enabled.Load() || c == nil || p.app == nil {
-		return false
-	}
-	if !p.isBrowserPanelFocusedOrActive() {
-		return false
-	}
-	mod := ui.Cmd
-	if runtime.GOOS != "darwin" {
-		mod = ui.Ctrl
-	}
-	if c.Shortcut(mod, ui.KeyT) {
-		targetSID := activeSessionID
-		if popSID := p.focusedBrowserPopoutSession(); popSID != "" {
-			targetSID = popSID
-		}
-		p.startNewBlankTab(c, targetSID)
-		return true
-	}
-	return false
-}
+// HandleGlobalShortcut 在 MyGo 1.0 下由 BuildPanelBody 挂载的窗口级 ui.Shortcut(⌘T / Ctrl+T) 声明式接管，此处返回 false。
+func (p *Plugin) HandleGlobalShortcut(_ string) bool { return false }
 
 func (p *Plugin) isBrowserPanelFocusedOrActive() bool {
 	if p.app == nil {
@@ -133,18 +249,16 @@ func (p *Plugin) focusedBrowserPopoutSession() string {
 	return ""
 }
 
-func (p *Plugin) startNewBlankTab(c *ui.Context, sessionID string) {
+func (p *Plugin) startNewBlankTab(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" && p.app != nil {
 		sid = p.app.ActiveSessionID()
 	}
 	p.ensurePanelOpen(sid)
-	p.addrDrafts[sid] = ""
+	p.setAddrDraft(sid, "")
 	p.addrFocused[sid] = true
 	p.pendingNewTab[sid] = true
-	if c != nil {
-		c.Invalidate()
-	}
+	p.bumpPanel()
 }
 
 func (p *Plugin) toggleActiveDevTools(sessionID string) {
@@ -212,6 +326,7 @@ func (p *Plugin) ensurePanelOpen(sessionID string) {
 		if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 			p.shellHost.SyncCurrentSessionPanelPersistence()
 		}
+		a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 		return
 	}
 	a.Panels.NextPanelTabID++
@@ -225,4 +340,28 @@ func (p *Plugin) ensurePanelOpen(sessionID string) {
 	if p.shellHost.SyncCurrentSessionPanelPersistence != nil {
 		p.shellHost.SyncCurrentSessionPanelPersistence()
 	}
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+}
+
+func (p *Plugin) runAsyncIfEnabled(fn func(context.Context)) {
+	runCtx := p.lifeCtx()
+	go func() {
+		if !p.enabled.Load() || runCtx.Err() != nil {
+			return
+		}
+		fn(runCtx)
+		p.requestRepaint()
+	}()
+}
+
+func searchEngineLabel(id string) string {
+	for _, e := range domain.BuiltinSearchEngines() {
+		if e.ID == id {
+			return e.Name
+		}
+	}
+	if strings.EqualFold(id, "custom") {
+		return "Custom URL"
+	}
+	return "Bing"
 }

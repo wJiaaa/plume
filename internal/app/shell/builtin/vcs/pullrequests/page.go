@@ -10,10 +10,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/plugin/builtin/vcs/pullrequests/forge"
@@ -44,95 +46,110 @@ func (p *Plugin) RailPages(m locales.Messages) []stateplugins.RailPageSpec {
 }
 
 // BuildRailPage 渲染活动栏「拉取请求」主舞台页：对齐旧版 Electron 双栏纯平结构、展开占满与窄窗切换。
-func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messages, pageID string, width, _ float32) {
-	if c == nil || !p.enabled.Load() || pageID != domain.RailPageID {
+func (p *Plugin) BuildRailPage(pal theme.Palette, m locales.Messages, pageID string, width, _ float32) {
+	if !p.enabled.Load() || pageID != domain.RailPageID {
 		return
 	}
 	svc := p.Service()
 	if svc == nil {
 		return
 	}
-	p.observePageVisibilityAndFocus()
+	p.ensureSignals()
 
-	accounts := svc.Store().List()
-	snap := svc.Snapshot()
-	narrow := width > 0 && width < narrowBreakWidth
+	ui.Row().Key("pr-page").Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Background(pal.Shell),
+	).Children(func() {
+		ui.DynamicOn(p.pageRev.Get, func(uint64) {
+			p.inBuild = true
+			defer func() { p.inBuild = false }()
 
-	listW := p.listWidth
-	if listW < minListPaneWidth || listW > maxListPaneWidth {
-		listW = defaultListPaneWidth
-		p.listWidth = listW
-	}
-	curW := listW
-	if width > 0 && curW > width-340 {
-		curW = max(minListPaneWidth, width-340)
-	}
+			p.observePageVisibilityAndFocus()
 
-	grouped := domain.FilterAndGroup(snap.Items, domain.FilterOptions{AccountID: p.filterAccount, Query: p.filterQuery})
-	visibleGrouped := filterGroupedByTab(grouped, p.listFilter)
+			accounts := svc.Store().List()
+			snap := svc.Snapshot()
+			narrow := width > 0 && width < narrowBreakWidth
 
-	var selectedPR *forge.PRSummary
-	if p.selectedKey != "" {
-		for i := range snap.Items {
-			if snap.Items[i].Key() == p.selectedKey {
-				cp := snap.Items[i]
-				selectedPR = &cp
-				break
+			listW := p.listWidth
+			if listW < minListPaneWidth || listW > maxListPaneWidth {
+				listW = defaultListPaneWidth
+				p.listWidth = listW
 			}
-		}
-	}
-	if selectedPR == nil && !narrow && len(accounts) > 0 {
-		if first, ok := firstVisiblePR(visibleGrouped); ok {
-			p.selectPR(c, first, false)
-			cp := first
-			selectedPR = &cp
-		}
-	}
+			curW := listW
+			if width > 0 && curW > width-340 {
+				curW = max(minListPaneWidth, width-340)
+			}
 
-	root := ui.Row(c.Key("pr-page")).Fill().MinWidth(0).MinHeight(0).Background(pal.Shell)
-	root.Children(func() {
-		if narrow {
-			if p.narrowInDetail && selectedPR != nil {
-				p.buildDetailPane(c, pal, m, *selectedPR, width, true)
+			grouped := domain.FilterAndGroup(snap.Items, domain.FilterOptions{AccountID: p.filterAccount, Query: p.filterQuery})
+			visibleGrouped := filterGroupedByTab(grouped, p.listFilter)
+
+			var selectedPR *forge.PRSummary
+			if p.selectedKey != "" {
+				for i := range snap.Items {
+					if snap.Items[i].Key() == p.selectedKey {
+						cp := snap.Items[i]
+						selectedPR = &cp
+						break
+					}
+				}
+			}
+			if selectedPR == nil && !narrow && len(accounts) > 0 {
+				if first, ok := firstVisiblePR(visibleGrouped); ok {
+					p.selectPR(first, false)
+					cp := first
+					selectedPR = &cp
+				}
+			}
+
+			if narrow {
+				if p.narrowInDetail && selectedPR != nil {
+					p.buildDetailPane(pal, m, *selectedPR, width, true)
+				} else {
+					p.buildListPane(pal, m, accounts, snap, p.selectedKey, 0, true)
+				}
+				return
+			}
+			if !p.expanded {
+				p.buildListPane(pal, m, accounts, snap, p.selectedKey, curW, false)
+			}
+			detailW := width
+			if !p.expanded {
+				detailW = width - curW
+			}
+			if detailW < 320 {
+				detailW = 320
+			}
+			if selectedPR != nil {
+				p.buildDetailPane(pal, m, *selectedPR, detailW, false)
 			} else {
-				p.buildListPane(c, pal, m, accounts, snap, visibleGrouped, p.selectedKey, 0, true)
+				p.buildEmptyDetailPane(pal, m)
 			}
-			return
-		}
-		if !p.expanded {
-			p.buildListPane(c, pal, m, accounts, snap, visibleGrouped, p.selectedKey, curW, false)
-		}
-		detailW := width
-		if !p.expanded {
-			detailW = width - curW
-		}
-		if detailW < 320 {
-			detailW = 320
-		}
-		if selectedPR != nil {
-			p.buildDetailPane(c, pal, m, *selectedPR, detailW, false)
-		} else {
-			p.buildEmptyDetailPane(c, pal, m)
-		}
-		if !p.expanded {
-			nextW, _ := layout.EdgeResizer(c, &p.listResizer, layout.EdgeResizerSpec{
-				Key: "pr-list-resizer", Label: m.PrPageTitle(), Enabled: true,
-				CurWidth: curW, MinWidth: minListPaneWidth, MaxWidth: maxListPaneWidth, DefaultWidth: defaultListPaneWidth,
-				PrefWidth: &p.listWidth, LeftX: func(w float32) float32 { return w - 4 },
-				OnReset: func() {
-					p.listWidth = defaultListPaneWidth
-					c.Invalidate()
-				},
-			})
-			if nextW >= minListPaneWidth && nextW <= maxListPaneWidth {
-				p.listWidth = nextW
+			if !p.expanded {
+				layout.EdgeResizer(&p.listResizer, layout.EdgeResizerSpec{
+					Key: "pr-list-resizer", Label: m.PrPageTitle(), Enabled: true,
+					CurWidth: curW, MinWidth: minListPaneWidth, MaxWidth: maxListPaneWidth, DefaultWidth: defaultListPaneWidth,
+					PrefWidth: &p.listWidth, LeftX: func(w float32) float32 { return w - 4 },
+					OnChange: func(nextW float32) {
+						if nextW >= minListPaneWidth && nextW <= maxListPaneWidth {
+							p.listWidth = nextW
+							p.bumpPage()
+						}
+					},
+					OnReset: func() {
+						p.listWidth = defaultListPaneWidth
+						p.bumpPage()
+					},
+				})
 			}
-		}
+		})
 	})
-	p.buildReviewConfirmDialog(c, pal, m)
+	ui.DynamicOn(p.pageRev.Get, func(uint64) {
+		p.inBuild = true
+		defer func() { p.inBuild = false }()
+		p.buildReviewConfirmDialog(pal, m)
+	})
 }
 
-func (p *Plugin) selectPR(c *ui.Context, pr forge.PRSummary, fromUser bool) {
+func (p *Plugin) selectPR(pr forge.PRSummary, fromUser bool) {
 	key := pr.Key()
 	changed := p.selectedKey != key
 	p.selectedKey = key
@@ -140,8 +157,8 @@ func (p *Plugin) selectPR(c *ui.Context, pr forge.PRSummary, fromUser bool) {
 		p.narrowInDetail = true
 	}
 	if changed {
-		p.detailScroll = ui.ScrollState{}
-		p.codeScroll = ui.ScrollState{}
+		p.detailScroll = nil
+		p.codeScroll = nil
 		p.detailOpenedKey = ""
 		p.summaryOpen = true
 		p.checksOpen = false
@@ -149,9 +166,7 @@ func (p *Plugin) selectPR(c *ui.Context, pr forge.PRSummary, fromUser bool) {
 		clear(p.activityItemExp)
 	}
 	p.loadPRDetailAsync(pr, false)
-	if c != nil {
-		c.Invalidate()
-	}
+	p.bumpPage()
 }
 
 // HasRailPageOverlay 报告拉取请求主舞台页内当前是否有确认弹窗或下拉浮层，
@@ -163,49 +178,52 @@ func (p *Plugin) HasRailPageOverlay() bool {
 	return p.pendingConfirm != nil || p.acctMenuOpen
 }
 
-func (p *Plugin) openHostingSettings(c *ui.Context) {
+func (p *Plugin) openHostingSettings() {
 	if p.app == nil {
 		return
 	}
 	p.app.Settings.SettingsOpen = true
 	p.app.Settings.SettingsSection = state.SecHosting
-	p.app.Settings.SettingsScroll = ui.ScrollState{}
+	p.app.Settings.SettingsScroll = nil
 	p.syncPageVisibleFromUI()
-	if c != nil {
-		c.Invalidate()
-	}
+	p.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	p.requestRepaint()
 }
 
 // buildSubtlePillButton 渲染对齐旧版 Electron button.variant.subtle + pressed 风格的顶栏/分组切换按钮。
-func buildSubtlePillButton(c *ui.Context, pal theme.Palette, key, label string, active bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(26).Padding(0, theme.Space10).Radius(pal.RBtn).
-		Center().Cursor(ui.CursorPointer).Shrink(0).Label(label)
-	bg, fg := ui.Transparent, pal.InkMuted
+func buildSubtlePillButton(pal theme.Palette, key, label string, active bool, onClick func()) {
+	bg, fg := s.Transparent, pal.InkMuted
 	if active {
 		bg, fg = pal.CardHover, pal.Ink
-	} else if btn.Pressed() {
-		bg, fg = pal.Elevated, pal.Ink
-	} else if btn.Hovered() {
-		bg, fg = pal.CardHover, pal.Ink
 	}
-	pal.Hover(btn.Background(bg))
+	btn := ui.ButtonBase().Key(key).Group().Style(
+		s.Height(26), s.Padding(0, theme.Space10), s.Radius(pal.RBtn),
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.NoShrink(true),
+		s.Background(bg), s.Hover(s.Background(pal.CardHover)), s.Pressed(s.Background(pal.Elevated)),
+	).Label(label)
+	pal.Hover(btn)
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(theme.FontSmall).FontWeight(theme.WeightRegular).TextColor(fg).SingleLine()
+		ui.Text(label).Style(
+			s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightRegular),
+			s.TextColor(fg), s.GroupHover(s.TextColor(pal.Ink)), s.SingleLine(true),
+		)
 	})
 	if onClick != nil {
 		btn.OnClick(onClick)
 	}
 }
 
-func (p *Plugin) buildAvatar(c *ui.Context, pal theme.Palette, name, avatarURL, baseURL string, size float32) {
+func (p *Plugin) buildAvatar(pal theme.Palette, name, avatarURL, baseURL string, size float32) {
 	if bmp := p.cachedAvatarBitmap(avatarURL, baseURL); bmp != nil {
-		ui.Box(c).Size(size, size).Radius(size / 2).Background(pal.Card).Clip().Shrink(0).Children(func() {
-			ui.Image(c, bmp).Fill().Fit(ui.Cover)
+		ui.Box().Style(
+			s.Width(size), s.Height(size), s.Radius(size/2), s.Background(pal.Card),
+			s.Overflow(s.Clip), s.NoShrink(true),
+		).Children(func() {
+			ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
 		return
 	}
-	buildInitialAvatar(c, pal, name, size)
+	buildInitialAvatar(pal, name, size)
 }
 
 func (p *Plugin) cachedAvatarBitmap(avatarURL, baseURL string) *ui.Bitmap {
@@ -243,18 +261,24 @@ func (p *Plugin) cachedAvatarBitmap(avatarURL, baseURL string) *ui.Bitmap {
 	return nil
 }
 
-func buildInitialAvatar(c *ui.Context, pal theme.Palette, name string, size float32) {
+func buildInitialAvatar(pal theme.Palette, name string, size float32) {
 	initial := "?"
 	if trimmed := strings.TrimSpace(name); trimmed != "" {
 		r, _ := utf8.DecodeRuneInString(trimmed)
 		initial = strings.ToUpper(string(r))
 	}
-	ui.Box(c).Size(size, size).Radius(size / 2).Background(pal.Card).Center().Shrink(0).Children(func() {
-		ui.Text(c, initial).FontSize(max(float32(9), size*0.54)).FontWeight(theme.WeightMedium).TextColor(pal.InkFaint).SingleLine()
+	ui.Box().Style(
+		s.Width(size), s.Height(size), s.Radius(size/2), s.Background(pal.Card),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	).Children(func() {
+		ui.Text(initial).Style(
+			s.FontSize(max(float32(9), size*0.54)), s.FontWeight(theme.WeightMedium),
+			s.TextColor(pal.InkFaint), s.SingleLine(true),
+		)
 	})
 }
 
-func prStatusIconAndColor(pal theme.Palette, item forge.PRSummary) (*ui.SVG, ui.Color) {
+func prStatusIconAndColor(pal theme.Palette, item forge.PRSummary) (*ui.SVG, s.Color) {
 	switch strings.ToUpper(item.State) {
 	case "MERGED":
 		return icons.GitMerge, pal.Violet
@@ -268,7 +292,7 @@ func prStatusIconAndColor(pal theme.Palette, item forge.PRSummary) (*ui.SVG, ui.
 	}
 }
 
-func prCheckDotColor(pal theme.Palette, st forge.CheckState) ui.Color {
+func prCheckDotColor(pal theme.Palette, st forge.CheckState) s.Color {
 	switch st {
 	case forge.CheckSuccess:
 		return pal.Ok
@@ -294,7 +318,7 @@ func prVerdictLabel(m locales.Messages, st string) string {
 	}
 }
 
-func prVerdictColor(pal theme.Palette, st string) ui.Color {
+func prVerdictColor(pal theme.Palette, st string) s.Color {
 	switch strings.ToUpper(st) {
 	case "APPROVED":
 		return pal.Ok

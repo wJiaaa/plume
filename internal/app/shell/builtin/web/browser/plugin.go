@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/web/browser"
@@ -70,16 +71,21 @@ type Plugin struct {
 
 	life    atomic.Pointer[browserLifecycle]
 	enabled atomic.Bool
+	uiNotif browserUINotifier
 
 	// 以下均为 UI 主线程独占状态（零锁）。
+	inBuild          bool
+	panelRev         *ui.Signal[uint64]
+	settingsRev      *ui.Signal[uint64]
 	addrDrafts       map[string]string // sessionID -> 地址栏输入草稿
+	addrDraftSigs    map[string]*ui.Signal[string]
 	addrFocused      map[string]bool
 	pendingNewTab    map[string]bool // sessionID -> ⌘T/+ 新建标签待回车以 newTab=true 打开
-	addrHandles      map[string]*ui.Handle
-	emptyAddrHandles map[string]*ui.Handle
+	addrEls          map[string]*ui.Element
+	emptyAddrEls     map[string]*ui.Element
 	popoutState      map[int]bool // tabID -> 上一帧是否独立窗（变化时卸载该会话句柄按新工厂重建）
 	viewportMenuOpen bool
-	viewportAnchor   ui.Handle
+	viewportAnchor   ui.Element
 	inspectActive    bool
 	inspectCard      *InspectCapture
 	inspectSession   string
@@ -95,15 +101,18 @@ func New(a *state.App, h *Host) *Plugin {
 	sh := h.orEmpty()
 	st := domain.NewSettingsStore(dataDir)
 	p := &Plugin{
-		app:              a,
-		shellHost:        sh,
-		settings:         st,
-		addrDrafts:       map[string]string{},
-		addrFocused:      map[string]bool{},
-		pendingNewTab:    map[string]bool{},
-		addrHandles:      map[string]*ui.Handle{},
-		emptyAddrHandles: map[string]*ui.Handle{},
-		popoutState:      map[int]bool{},
+		app:           a,
+		shellHost:     sh,
+		settings:      st,
+		panelRev:      ui.NewSignal[uint64](0),
+		settingsRev:   ui.NewSignal[uint64](0),
+		addrDrafts:    map[string]string{},
+		addrDraftSigs: map[string]*ui.Signal[string]{},
+		addrFocused:   map[string]bool{},
+		pendingNewTab: map[string]bool{},
+		addrEls:       map[string]*ui.Element{},
+		emptyAddrEls:  map[string]*ui.Element{},
+		popoutState:   map[int]bool{},
 	}
 	p.driver = NewMyGoDriver(a, sh.MainWindow, p.openBackgroundTab, p.requestRepaint)
 	p.mgr = domain.NewManager(p.driver, st)
@@ -222,6 +231,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.mgr.CloseAll()
 	RevokeAllLocalHTML()
 	p.driver.Close()
+	p.uiNotif.Clear()
 	return nil
 }
 
@@ -327,10 +337,12 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 		RevokeLocalHTMLBySession(ev.SessionID)
 		p.driver.ClearSessionFactory(ev.SessionID)
 		delete(p.addrDrafts, ev.SessionID)
+		delete(p.addrDraftSigs, ev.SessionID)
 		delete(p.addrFocused, ev.SessionID)
 		delete(p.pendingNewTab, ev.SessionID)
-		delete(p.addrHandles, ev.SessionID)
-		delete(p.emptyAddrHandles, ev.SessionID)
+		delete(p.addrEls, ev.SessionID)
+		delete(p.emptyAddrEls, ev.SessionID)
+		p.bumpPanel()
 	}
 }
 
@@ -350,12 +362,15 @@ func (p *Plugin) lifeCtx() context.Context {
 }
 
 func (p *Plugin) requestRepaint() {
+	p.uiNotif.Notify()
 	if st := p.life.Load(); st != nil && st.host != nil {
 		st.host.RequestRepaint()
 		return
 	}
-	if p.app != nil && p.app.RT != nil {
-		p.app.RT.PostUI(func() {})
+	if p.app != nil && p.app.RT != nil && p.app.RT.HasDispatch() {
+		p.app.RT.PostUI(func() {
+			p.app.Signals.Notify(kit.DomainPanel, kit.DomainSettings, kit.DomainPlugins)
+		})
 	}
 }
 

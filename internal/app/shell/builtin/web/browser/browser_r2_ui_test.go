@@ -120,7 +120,7 @@ func TestR2PopoutBrowserEnsurePanelOpenDoesNotCloneMainPanelTab(t *testing.T) {
 	a.Panels.PanelOpen = false
 
 	// 1. 弹出窗激活时触发 ⌘T (startNewBlankTab) -> 严禁向主窗 a.Panels.PanelTabs 克隆新标签，而是聚焦并刷新弹出窗。
-	p.startNewBlankTab(nil, "sess-ui-1")
+	p.startNewBlankTab("sess-ui-1")
 	if len(a.Panels.PanelTabs) != 0 {
 		t.Fatalf("startNewBlankTab must NOT clone tab into main a.Panels.PanelTabs when popout exists, got %d", len(a.Panels.PanelTabs))
 	}

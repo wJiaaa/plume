@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -29,38 +31,39 @@ func (p *Plugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 func (*Plugin) MatchDeliveryRow(_ stateplugins.DeliveryRowReq) bool { return false }
 
 // BuildDeliveryRow 无操作。
-func (*Plugin) BuildDeliveryRow(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ stateplugins.DeliveryRowReq) {
+func (*Plugin) BuildDeliveryRow(_ theme.Palette, _ locales.Messages, _ stateplugins.DeliveryRowReq) {
 }
 
 // BuildToolCard 根据流式草稿 / 离屏预检 / 已发布交互卡片三种阶段渲染对应原生卡片。
-func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
-	if c == nil || !p.enabled.Load() {
+func (p *Plugin) BuildToolCard(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
+	if !p.enabled.Load() {
 		return
 	}
+	p.ensureSignals()
 	p.RefreshSessionStatesOnMain()
 	cardKey := fmt.Sprintf("preview-card-%s-%s", req.PaneID, req.CallID)
 
 	// 1. 流式参数生成期：展示无脚本静态草稿，绝不执行任何脚本或拉起 WebView。
 	if req.Pending && !req.Done {
-		p.buildStreamingDraftCard(c, pal, m, cardKey, req)
+		p.buildStreamingDraftCard(pal, m, cardKey, req)
 		return
 	}
 
 	var details domain.CardDetails
 	_ = json.Unmarshal(req.Details, &details)
 	if details.Check {
-		p.buildCheckDiagnosticCard(c, pal, m, cardKey, details, req)
+		p.buildCheckDiagnosticCard(pal, m, cardKey, details, req)
 		return
 	}
 	snap, ok := p.store.Get(details.SnapshotID)
 	if !ok {
-		p.buildFallbackSummaryCard(c, pal, m, cardKey, details.Title, req.Summary, req.IsError)
+		p.buildFallbackSummaryCard(pal, m, cardKey, details.Title, req.Summary, req.IsError)
 		return
 	}
-	p.buildPublishedCard(c, pal, m, cardKey, snap, req)
+	p.buildPublishedCard(pal, m, cardKey, snap, req)
 }
 
-func (p *Plugin) buildStreamingDraftCard(c *ui.Context, pal theme.Palette, m locales.Messages, cardKey string, req stateplugins.ToolCardReq) {
+func (p *Plugin) buildStreamingDraftCard(pal theme.Palette, m locales.Messages, cardKey string, req stateplugins.ToolCardReq) {
 	raw := strings.TrimSpace(req.Partial)
 	if raw == "" {
 		raw = strings.TrimSpace(string(req.Input))
@@ -75,50 +78,54 @@ func (p *Plugin) buildStreamingDraftCard(c *ui.Context, pal theme.Palette, m loc
 	}
 	safeText := domain.StripScriptsForDraft(htmlFrag, 320)
 
-	ui.Column(c.Key(cardKey+"-draft")).FillWidth().Padding(theme.Space12).Gap(theme.Space8).
-		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Icon(c, icons.LayoutGrid).Size(14, 14).TextColor(pal.Accent).Shrink(0)
-			ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(pal.Ink).Grow(1).MinWidth(0)
-			display.Badge(c, pal, display.BadgeSpec{Key: cardKey + "-draft-badge", Text: m.PreviewWebDraftBadge(), Tone: display.BadgeInfo, Dot: true})
+	ui.Column().Key(cardKey+"-draft").Style(
+		s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8),
+		s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+			ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.TextColor(pal.Accent), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0))
+			display.Badge(pal, display.BadgeSpec{Key: cardKey + "-draft-badge", Text: m.PreviewWebDraftBadge(), Tone: display.BadgeInfo, Dot: true})
 		})
 		if safeText != "" {
-			ui.Text(c, safeText).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(pal.InkMuted)
+			ui.Text(safeText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(pal.InkMuted))
 		}
 	})
 }
 
-func (p *Plugin) buildCheckDiagnosticCard(c *ui.Context, pal theme.Palette, m locales.Messages, cardKey string, details domain.CardDetails, req stateplugins.ToolCardReq) {
+func (p *Plugin) buildCheckDiagnosticCard(pal theme.Palette, m locales.Messages, cardKey string, details domain.CardDetails, req stateplugins.ToolCardReq) {
 	tone := display.BadgeSuccess
 	badgeText := m.PreviewWebCheckPassed()
 	if !details.CheckedOK || req.IsError {
 		tone = display.BadgeDanger
 		badgeText = m.PreviewWebCheckFailed()
 	}
-	ui.Column(c.Key(cardKey+"-check")).FillWidth().Padding(theme.Space10, theme.Space12).Gap(theme.Space6).
-		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Icon(c, icons.LayoutGrid).Size(14, 14).TextColor(pal.InkMuted).Shrink(0)
+	ui.Column().Key(cardKey+"-check").Style(
+		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6),
+		s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+	).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+			ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.TextColor(pal.InkMuted), s.NoShrink(true))
 			title := strings.TrimSpace(details.Title)
 			if title == "" {
 				title = details.SnapshotID
 			}
-			ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink).Grow(1).MinWidth(0)
-			display.Badge(c, pal, display.BadgeSpec{Key: cardKey + "-chk-badge", Text: badgeText, Tone: tone, Dot: true})
+			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0))
+			display.Badge(pal, display.BadgeSpec{Key: cardKey + "-chk-badge", Text: badgeText, Tone: tone, Dot: true})
 		})
 		for i, errMsg := range append(append([]string(nil), details.Exceptions...), details.ConsoleErrors...) {
 			if i >= 4 {
 				break
 			}
-			ui.Text(c, "• "+errMsg).FontSize(theme.FontCaption).TextColor(pal.Danger)
+			ui.Text("• "+errMsg).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Danger))
 		}
 	})
 }
 
-func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.Messages, cardKey string, snap domain.Snapshot, req stateplugins.ToolCardReq) {
+func (p *Plugin) buildPublishedCard(pal theme.Palette, m locales.Messages, cardKey string, initialSnap domain.Snapshot, req stateplugins.ToolCardReq) {
 	sid := strings.TrimSpace(req.SessionID)
 	if sid == "" {
-		sid = strings.TrimSpace(snap.SessionID)
+		sid = strings.TrimSpace(initialSnap.SessionID)
 	}
 	if sid == "" && p.app != nil {
 		sid = p.app.ActiveSessionID()
@@ -126,100 +133,131 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 	sessionSnaps := p.store.ListForSession(sid)
 	snapIDs := make([]string, 0, len(sessionSnaps)+1)
 	seenSelf := false
-	for _, s := range sessionSnaps {
-		snapIDs = append(snapIDs, s.ID)
-		if s.ID == snap.ID {
+	for _, sn := range sessionSnaps {
+		snapIDs = append(snapIDs, sn.ID)
+		if sn.ID == initialSnap.ID {
 			seenSelf = true
 		}
 	}
 	if !seenSelf {
-		snapIDs = append(snapIDs, snap.ID)
+		snapIDs = append(snapIDs, initialSnap.ID)
 	}
 	popout, windowID, reqFactory := resolveChatWebViewTarget(p.app, req)
-	factoryChanged := p.hostMgr.SyncChatFactory(sid, popout, windowID, reqFactory, snapIDs)
+	pendingFactoryRebuild := p.hostMgr.SyncChatFactory(sid, popout, windowID, reqFactory, snapIDs)
 
-	// 宽度拖动 0.14s 防抖重排。
-	effW, debouncing := p.hostMgr.ResolveDebouncedWidth(snap.ID, false, req.Width, c.Now())
-	if debouncing {
-		c.AnimationFrame()
-	}
+	notifVer := ui.NewSignal(p.uiNotif.Version())
+	ui.OnCleanup(p.uiNotif.Watch(ui.Current(), func() { notifVer.Set(p.uiNotif.Version()) }))
 
-	blurred := p.hostMgr.IsAppBlurred()
-	rt := p.hostMgr.cardSnapshot(snap.ID)
-	movedToPanel := rt.movedToPanel
-	activeInChat := rt.activeInChat
-	chatWV := rt.chatWV
-	posterBmp := rt.posterBmp
-	tweakOpen := rt.tweakOpen
-	lastErr := rt.lastErr
+	ui.DynamicOn(func() [2]uint64 {
+		return [2]uint64{p.uiRev.Get(), notifVer.Get()}
+	}, func([2]uint64) {
+		p.inBuild = true
+		defer func() { p.inBuild = false }()
 
-	// 应用失焦时暂停实时 WebView 渲染并保留静帧缓存；跨主窗/独立会话窗切换时按目标窗工厂重建。
-	if blurred && chatWV != nil && !chatWV.IsDestroyed() {
-		p.hostMgr.DeactivateChatToPoster(snap.ID, true)
-		chatWV = nil
-	} else if !blurred && activeInChat && !movedToPanel && (factoryChanged || chatWV == nil || chatWV.IsDestroyed()) {
-		p.hostMgr.ActivateInChatForSession(sid, snap.ID)
-		chatWV = p.hostMgr.cardSnapshot(snap.ID).chatWV
-	}
+		snap := initialSnap
+		if latest, ok := p.store.Get(initialSnap.ID); ok {
+			snap = latest
+		}
 
-	cardH := float32(max(snap.Height, 320))
-	if cardH > 640 {
-		cardH = 640
-	}
-	hasTweaks := snap.Tweak != nil && len(snap.Tweak.Groups) > 0
+		// 宽度拖动 0.14s 防抖重排。
+		now := time.Now()
+		if cur := ui.Current(); cur != nil {
+			now = cur.Now()
+		}
+		effW, debouncing := p.hostMgr.ResolveDebouncedWidth(snap.ID, false, req.Width, now)
+		if debouncing {
+			if cur := ui.Current(); cur != nil {
+				ui.OnCleanup(cur.After(domain.ResizeDebounce, func() { p.bumpUI() }))
+			}
+		}
 
-	col := ui.Column(c.Key(cardKey)).FillWidth().Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Clip()
-	if effW > 0 && debouncing {
-		col.Width(effW)
-	}
-	col.Children(func() {
-		// 卡片顶栏：标题 + 参数旋钮开关 + 移入右侧面板 + 复制整页 + 刷新。
-		ui.Row(c.Key(cardKey+"-hdr")).FillWidth().Height(36).Padding(0, theme.Space10).Gap(theme.Space6).
-			AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Icon(c, icons.LayoutGrid).Size(14, 14).TextColor(pal.Accent).Shrink(0)
-			ui.Text(c, snap.Title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-				TextColor(pal.Ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if hasTweaks {
-				action.Button(c, pal, action.ButtonSpec{
-					Key: cardKey + "-tweak-btn", Label: m.PreviewWebTweakToggle(),
-					Icon: icons.Sliders, Tone: action.ToneGhost, Size: action.SizeXS,
-					OnClick: func() {
-						p.hostMgr.setTweakOpen(snap.ID, !tweakOpen)
-						c.Invalidate()
-					},
+		blurred := p.hostMgr.IsAppBlurred()
+		rt := p.hostMgr.cardSnapshot(snap.ID)
+		movedToPanel := rt.movedToPanel
+		activeInChat := rt.activeInChat
+		chatWV := rt.chatWV
+		posterBmp := rt.posterBmp
+		tweakOpen := rt.tweakOpen
+		lastErr := rt.lastErr
+
+		// 应用失焦时暂停实时 WebView 渲染并保留静帧缓存；跨主窗/独立会话窗切换时按目标窗工厂重建。
+		factoryChanged := pendingFactoryRebuild
+		pendingFactoryRebuild = false
+		if blurred && chatWV != nil && !chatWV.IsDestroyed() {
+			p.hostMgr.DeactivateChatToPoster(snap.ID, true)
+			chatWV = nil
+		} else if !blurred && activeInChat && !movedToPanel && (factoryChanged || chatWV == nil || chatWV.IsDestroyed()) {
+			p.hostMgr.ActivateInChatForSession(sid, snap.ID)
+			chatWV = p.hostMgr.cardSnapshot(snap.ID).chatWV
+		}
+
+		cardH := float32(max(snap.Height, 320))
+		if cardH > 640 {
+			cardH = 640
+		}
+		hasTweaks := snap.Tweak != nil && len(snap.Tweak.Groups) > 0
+
+		colAttrs := []s.Attr{
+			s.Width(s.Fill), s.Radius(pal.RCard), s.Background(pal.Card),
+			s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Overflow(s.Clip),
+		}
+		if effW > 0 && debouncing {
+			colAttrs = append(colAttrs, s.Width(effW))
+		}
+		ui.Column().Key(cardKey).Style(colAttrs...).Children(func() {
+			// 卡片顶栏：标题 + 参数旋钮开关 + 复制整页 + 移入右侧面板。
+			ui.Row().Key(cardKey+"-hdr").Style(
+				s.Width(s.Fill), s.Height(36), s.Padding(0, theme.Space10), s.Gap(theme.Space6),
+				s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
+			).Children(func() {
+				ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.TextColor(pal.Accent), s.NoShrink(true))
+				ui.Text(snap.Title).Style(
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
+					s.TextColor(pal.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+				)
+				if hasTweaks {
+					action.Button(pal, action.ButtonSpec{
+						Key: cardKey + "-tweak-btn", Label: m.PreviewWebTweakToggle(),
+						Icon: icons.Sliders, Tone: action.ToneGhost, Size: action.SizeXS,
+						OnClick: func() {
+							p.hostMgr.setTweakOpen(snap.ID, !tweakOpen)
+							p.bumpUI()
+						},
+					})
+				}
+				action.IconButton(pal, action.IconSpec{
+					Key: cardKey + "-copy-png", Icon: icons.Copy,
+					Label: m.PreviewWebCopyFullPage(), Tooltip: m.PreviewWebCopyFullPage(),
+					Size: theme.HeightSM, IconSize: 13, ShrinkZero: true,
+					OnClick: func() { p.copyFullPageAsync(snap.ID, m) },
+				})
+				action.IconButton(pal, action.IconSpec{
+					Key: cardKey + "-move-panel", Icon: icons.SquareArrowOutUpRight,
+					Label: m.PreviewWebMoveToPanel(), Tooltip: m.PreviewWebMoveToPanel(),
+					Size: theme.HeightSM, IconSize: 13, ShrinkZero: true,
+					OnClick: func() { p.openInRightPanel(snap) },
+				})
+			})
+
+			// 卡片主体：移入右侧面板态 / 实时激活 WebView / 静帧点击激活态。
+			p.buildCardStage(pal, m, cardKey, sid, snap, cardH, movedToPanel, blurred, activeInChat, chatWV, posterBmp)
+
+			if lastErr != "" {
+				ui.Row().Key(cardKey+"-err").Style(
+					s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10),
+					s.Background(pal.Danger.Alpha(0.10)),
+				).Children(func() {
+					ui.Text(lastErr).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Danger))
 				})
 			}
-			action.IconButton(c, pal, action.IconSpec{
-				Key: cardKey + "-copy-png", Icon: icons.Copy,
-				Label: m.PreviewWebCopyFullPage(), Tooltip: m.PreviewWebCopyFullPage(),
-				Size: theme.HeightSM, IconSize: 13, ShrinkZero: true,
-				OnClick: func() { p.copyFullPageAsync(snap.ID, m) },
-			})
-			action.IconButton(c, pal, action.IconSpec{
-				Key: cardKey + "-move-panel", Icon: icons.SquareArrowOutUpRight,
-				Label: m.PreviewWebMoveToPanel(), Tooltip: m.PreviewWebMoveToPanel(),
-				Size: theme.HeightSM, IconSize: 13, ShrinkZero: true,
-				OnClick: func() { p.openInRightPanel(c, snap) },
-			})
+			if hasTweaks && tweakOpen && !movedToPanel {
+				p.buildTweakBar(pal, m, cardKey, snap)
+			}
 		})
-
-		// 卡片主体：移入右侧面板态 / 实时激活 WebView / 静帧点击激活态。
-		p.buildCardStage(c, pal, m, cardKey, sid, snap, cardH, movedToPanel, blurred, activeInChat, chatWV, posterBmp)
-
-		if lastErr != "" {
-			ui.Row(c.Key(cardKey+"-err")).FillWidth().Padding(theme.Space6, theme.Space10).
-				Background(pal.Danger.Alpha(0.10)).Children(func() {
-				ui.Text(c, lastErr).FontSize(theme.FontCaption).TextColor(pal.Danger)
-			})
-		}
-		if hasTweaks && tweakOpen && !movedToPanel {
-			p.buildTweakBar(c, pal, m, cardKey, snap)
-		}
 	})
 }
 
 func (p *Plugin) buildCardStage(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	cardKey string,
@@ -231,16 +269,18 @@ func (p *Plugin) buildCardStage(
 	posterBmp *ui.Bitmap,
 ) {
 	if movedToPanel {
-		ui.Row(c.Key(cardKey + "-moved")).FillWidth().Padding(theme.Space16).Gap(theme.Space10).
-			AlignItems(ui.Center).Background(pal.Sidebar).Children(func() {
-			ui.Icon(c, icons.Columns).Size(16, 16).TextColor(pal.Accent).Shrink(0)
-			ui.Text(c, m.PreviewWebMovedToPanelNotice()).FontSize(theme.FontCaption).TextColor(pal.InkMuted).Grow(1).MinWidth(0)
-			action.Button(c, pal, action.ButtonSpec{
+		ui.Row().Key(cardKey+"-moved").Style(
+			s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10),
+			s.Align(s.Center), s.Background(pal.Sidebar),
+		).Children(func() {
+			ui.Icon(icons.Columns).Style(s.Width(16), s.Height(16), s.TextColor(pal.Accent), s.NoShrink(true))
+			ui.Text(m.PreviewWebMovedToPanelNotice()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted), s.Grow(1), s.MinWidth(0))
+			action.Button(pal, action.ButtonSpec{
 				Key: cardKey + "-return", Label: m.PreviewWebReturnToChat(),
 				Tone: action.ToneOutline, Size: action.SizeXS,
 				OnClick: func() {
 					p.hostMgr.ReturnFromPanel(snap.ID)
-					c.Invalidate()
+					p.bumpUI()
 				},
 			})
 		})
@@ -249,51 +289,55 @@ func (p *Plugin) buildCardStage(
 
 	if activeInChat && !blurred && chatWV != nil && !chatWV.IsDestroyed() {
 		if nativeWV := chatWV.WebView(); nativeWV != nil {
-			hostBox := ui.Column(c.Key(cardKey + "-wv-wrap")).FillWidth().Height(cardH)
-			hostBox.ObserveInput(func(ev ui.InputEvent) {
+			markGesture := func(ev ui.InputEvent) {
 				if isRealGestureEvent(ev) {
 					p.hostMgr.MarkUserGesture(snap.ID)
 				}
-			})
-			if hostBox.PressedInside() || hostBox.Pressed() || hostBox.Clicked() {
-				p.hostMgr.MarkUserGesture(snap.ID)
 			}
-			hostBox.Children(func() {
-				wvEl := ui.WebView(c.Key(cardKey+"-wv"), nativeWV).FillWidth().Height(cardH)
-				if wvEl.PressedInside() || wvEl.Pressed() || wvEl.Clicked() {
-					p.hostMgr.MarkUserGesture(snap.ID)
-				}
-			})
+			ui.Column().Key(cardKey+"-wv-wrap").
+				Style(s.Width(s.Fill), s.Height(cardH)).
+				ObserveInput(markGesture).
+				Children(func() {
+					ui.WebView(nativeWV).Key(cardKey+"-wv").
+						Style(s.Width(s.Fill), s.Height(cardH)).
+						ObserveInput(markGesture)
+				})
 			return
 		}
 	}
 
 	// 未激活、窗口失焦或无原生 WebView：展示静帧 Bitmap 或简洁静态卡片，点击即激活实时交互。
-	stage := ui.ButtonBase(c.Key(cardKey + "-poster")).FillWidth().Height(min(cardH, 300)).
-		Background(pal.Sidebar).Center().Cursor(ui.CursorPointer).Label(m.PreviewWebClickToActivate())
+	stageH := min(cardH, 300)
+	stage := ui.ButtonBase().Key(cardKey+"-poster").Style(
+		s.Width(s.Fill), s.Height(stageH),
+		s.Background(pal.Sidebar), s.Justify(s.Center), s.Align(s.Center),
+		s.Cursor(s.CursorPointer),
+	).Label(m.PreviewWebClickToActivate()).OnClick(func() {
+		// 静帧激活仅拉起 WebView，绝不授予用户手势；真正交互点击由活 WebView 的 ObserveInput 触发。
+		p.hostMgr.ActivateInChatForSession(sessionID, snap.ID)
+		p.bumpUI()
+	})
 	pal.Hover(stage)
 	stage.Children(func() {
 		if posterBmp != nil {
-			ui.Image(c, posterBmp).FillWidth().Height(min(cardH, 300))
+			ui.Image(posterBmp).Style(s.Width(s.Fill), s.Height(stageH))
 		}
-		ui.Column(c).AlignItems(ui.Center).Gap(theme.Space6).Padding(theme.Space12, theme.Space16).
-			Radius(pal.RBtn).Background(pal.Card.Alpha(0.92)).Border(1, pal.LineSoft).Children(func() {
+		ui.Column().Style(
+			s.Align(s.Center), s.Gap(theme.Space6), s.Padding(theme.Space12, theme.Space16),
+			s.Radius(pal.RBtn), s.Background(pal.Card.Alpha(0.92)),
+			s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+		).Children(func() {
 			label := m.PreviewWebClickToActivate()
 			if blurred && activeInChat {
 				label = m.PreviewWebPausedBlur()
 			} else if !mygo.WebViewAvailable() {
 				label = m.PreviewWebUnavailable()
 			}
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Icon(c, icons.Play).Size(13, 13).TextColor(pal.Accent)
-				ui.Text(c, label).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+				ui.Icon(icons.Play).Style(s.Width(13), s.Height(13), s.TextColor(pal.Accent))
+				ui.Text(label).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
 			})
 		})
-	})
-	stage.OnClick(func() {
-		// 静帧激活仅拉起 WebView，绝不授予用户手势；真正交互点击由活 WebView 的 wvEl.PressedInside() 触发。
-		p.hostMgr.ActivateInChatForSession(sessionID, snap.ID)
-		c.Invalidate()
 	})
 }
 
@@ -308,7 +352,7 @@ func isRealGestureEvent(ev ui.InputEvent) bool {
 	}
 }
 
-func (p *Plugin) buildFallbackSummaryCard(c *ui.Context, pal theme.Palette, m locales.Messages, cardKey, title, summary string, isErr bool) {
+func (p *Plugin) buildFallbackSummaryCard(pal theme.Palette, m locales.Messages, cardKey, title, summary string, isErr bool) {
 	if strings.TrimSpace(title) == "" {
 		title = m.PreviewWebPanelTitle()
 	}
@@ -316,55 +360,13 @@ func (p *Plugin) buildFallbackSummaryCard(c *ui.Context, pal theme.Palette, m lo
 	if isErr {
 		col = pal.Danger
 	}
-	ui.Column(c.Key(cardKey+"-fb")).FillWidth().Padding(theme.Space10, theme.Space12).Gap(theme.Space4).
-		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
+	ui.Column().Key(cardKey+"-fb").Style(
+		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space4),
+		s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+	).Children(func() {
+		ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
 		if summary != "" {
-			ui.Text(c, summary).FontSize(theme.FontCaption).TextColor(col)
+			ui.Text(summary).Style(s.FontSize(theme.FontCaption), s.TextColor(col))
 		}
 	})
-}
-
-func extractPartialStringField(raw, field string) string {
-	needle := `"` + field + `"`
-	idx := strings.Index(raw, needle)
-	if idx < 0 {
-		return ""
-	}
-	rest := raw[idx+len(needle):]
-	colon := strings.IndexByte(rest, ':')
-	if colon < 0 {
-		return ""
-	}
-	rest = strings.TrimSpace(rest[colon+1:])
-	if len(rest) == 0 || rest[0] != '"' {
-		return ""
-	}
-	rest = rest[1:]
-	var b strings.Builder
-	escaped := false
-	for i := 0; i < len(rest); i++ {
-		ch := rest[i]
-		if escaped {
-			switch ch {
-			case 'n':
-				b.WriteByte('\n')
-			case 't':
-				b.WriteByte('\t')
-			default:
-				b.WriteByte(ch)
-			}
-			escaped = false
-			continue
-		}
-		if ch == '\\' {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			break
-		}
-		b.WriteByte(ch)
-	}
-	return b.String()
 }
