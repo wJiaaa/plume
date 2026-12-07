@@ -21,7 +21,7 @@ type PendingHooksState struct {
 	Selected     map[string]bool
 	Busy         bool
 	Error        string
-	Scroll       ui.ScrollState
+	Scroll       *ui.ScrollState
 }
 
 // EnsureInit 惰性初始化勾选集合。
@@ -32,6 +32,15 @@ func (s *PendingHooksState) EnsureInit() {
 	if s.Selected == nil {
 		s.Selected = map[string]bool{}
 	}
+	ensureScroll(&s.Scroll)
+}
+
+// ScrollState 返回待审核钩子弹窗的非空滚动状态（首次访问时惰性创建）。
+func (s *PendingHooksState) ScrollState() *ui.ScrollState {
+	if s == nil {
+		return ui.NewScrollState()
+	}
+	return ensureScroll(&s.Scroll)
 }
 
 // SyncWorkspace 将当前工作树最新的待审核项目钩子同步到状态；若工作树发生变化则重置弹窗与勾选态。
@@ -51,7 +60,7 @@ func (s *PendingHooksState) SyncWorkspace(workspaceDir, configPath string, pendi
 		s.Selected = map[string]bool{}
 		s.Busy = false
 		s.Error = ""
-		s.Scroll.Y = 0
+		resetScroll(&s.Scroll)
 		return
 	}
 	// 仅保留仍在待审核列表中的指纹勾选态。
@@ -178,10 +187,10 @@ type HookRunsModalState struct {
 	FilterEvent  hooks.Event
 	FilterStatus hooks.RunStatus
 	Query        string
-	SearchHandle ui.Handle
+	SearchHandle ui.Element
 	FocusField   string
 	ExpandedIDs  map[string]bool
-	Scroll       ui.ScrollState
+	Scroll       *ui.ScrollState
 }
 
 // EnsureInit 惰性初始化展开记录集合。
@@ -192,6 +201,15 @@ func (s *HookRunsModalState) EnsureInit() {
 	if s.ExpandedIDs == nil {
 		s.ExpandedIDs = map[string]bool{}
 	}
+	ensureScroll(&s.Scroll)
+}
+
+// ScrollState 返回钩子运行记录弹窗的非空滚动状态（首次访问时惰性创建）。
+func (s *HookRunsModalState) ScrollState() *ui.ScrollState {
+	if s == nil {
+		return ui.NewScrollState()
+	}
+	return ensureScroll(&s.Scroll)
 }
 
 // Show 打开指定会话的钩子运行记录查看弹窗。
@@ -203,7 +221,7 @@ func (s *HookRunsModalState) Show(sessionID string) {
 	if s.SessionID != sessionID {
 		s.SessionID = sessionID
 		s.ExpandedIDs = map[string]bool{}
-		s.Scroll.Y = 0
+		resetScroll(&s.Scroll)
 	}
 	s.Open = true
 	s.FocusField = "dialog"

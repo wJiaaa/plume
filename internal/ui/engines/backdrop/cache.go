@@ -6,6 +6,7 @@ import (
 	"math"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -178,7 +179,7 @@ func (c *Cache) put(k string, ent *cacheEntry) {
 
 // BuildBackdropOverlay 在当前父容器内挂载一个 IgnoreInput(true) 的绝对定位全铺背景与/或磨砂层。
 // 必须挂载在内容层之前（底层），绝不拦截鼠标与键盘事件。
-func BuildBackdropOverlay(c *ui.Context, key string, src ui.ImageSource, bmp *ui.Bitmap, spec LayerSpec, darkMix float32) {
+func BuildBackdropOverlay(key string, src ui.ImageSource, bmp *ui.Bitmap, spec LayerSpec, darkMix float32) {
 	hasImage := src != nil || bmp != nil
 	if !hasImage && !spec.Grain {
 		return
@@ -187,11 +188,11 @@ func BuildBackdropOverlay(c *ui.Context, key string, src ui.ImageSource, bmp *ui
 	if strength <= 0 {
 		strength = 0.24
 	}
-	layer := ui.Box(c.Key(key)).Absolute().Fill().Clip().IgnoreInput(true)
+	layer := ui.Box().Key(key).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).IgnoreInput(true)
 	if hasImage && spec.Fit != FitTile && src != nil {
 		// Cover 模式下优先使用 ui.Image 节点：既支持动图 GIF 逐帧驱动，又支持 GPU 平滑裁剪。
 		layer.Children(func() {
-			ui.Image(c.Key(key+"-img"), src).Absolute().Fill().Fit(ui.Cover).Opacity(strength).IgnoreInput(true)
+			ui.Image(func() ui.ImageSource { return src }).Fit(ui.Cover).Key(key+"-img").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(strength)).IgnoreInput(true)
 		})
 	}
 	layer.DrawOver(func(painter *ui.Painter, r ui.Rect) {
@@ -249,7 +250,7 @@ func drawTiledBitmap(painter *ui.Painter, r ui.Rect, bmp *ui.Bitmap, opacity flo
 		return
 	}
 	srcRect := ui.Rect{W: float32(bw), H: float32(bh)}
-	tint := ui.RGBA(255, 255, 255, opacity)
+	tint := s.RGBA(255, 255, 255, opacity)
 	painter.Clip(r, 0, func() {
 		drawn := 0
 		for y := r.Y; y < r.Y+r.H; y += th {

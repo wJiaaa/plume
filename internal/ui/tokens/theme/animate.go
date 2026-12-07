@@ -1,9 +1,11 @@
+// animate.go 提供 MyGo 1.0 响应式主题解析器（Resolver），统一驱动明暗、强调色、对比度、自定义基底色与皮肤的 Oklab 平滑插值。
 package theme
 
 import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 )
@@ -19,34 +21,265 @@ const (
 	SnapEpsilon = float32(0.001)
 )
 
-type accentTrack struct {
-	initialized bool
-	from        ui.Color
-	to          ui.Color
-	shown       ui.Color
+// Target 描述窗口期望的目标主题配置（由偏好信号、系统外观与皮肤覆写汇总生成）。
+type Target struct {
+	Dark     bool
+	Accent   s.Color
+	Contrast float64
+	Base     BaseColors
+	Skin     *SkinOverride
+	Reduced  bool
+	UIFont   string
 }
 
-type epochTrack struct {
-	initialized  bool
-	wasAnimating bool
-	lastDark     bool
-	lastAccent   ui.Color
-	lastContrast float64
-	lastBase     BaseColors
-	epoch        uint64
+type targetSnapshot struct {
+	dark      bool
+	accent    s.Color
+	contrast  float64
+	contrastQ int32
+	base      BaseColors
+	hasSkin   bool
+	skin      SkinOverride
+	reduced   bool
+	uiFont    string
 }
 
-type baseColorsTrack struct {
-	initialized bool
-	from        BaseColors
-	to          BaseColors
-	shown       BaseColors
+func snapshotTarget(t Target) targetSnapshot {
+	if t.Accent.A == 0 {
+		t.Accent = AccentBlue
+	}
+	snap := targetSnapshot{
+		dark:      t.Dark,
+		accent:    t.Accent,
+		contrast:  t.Contrast,
+		contrastQ: int32(math.Round(t.Contrast * 1000)),
+		base:      t.Base,
+		reduced:   t.Reduced,
+		uiFont:    t.UIFont,
+	}
+	if t.Skin != nil {
+		snap.hasSkin = true
+		snap.skin = *t.Skin
+		if snap.skin.Accent.A == 0 {
+			snap.skin.Accent = t.Accent
+		}
+	}
+	return snap
 }
 
-// paletteEndpointCache 在根节点缓存当前 (accent, contrast, base) 对应的浅/深端点调色板，
-// 稳态与明暗过渡期间无需每帧重算 50+ 路 Oklab 衍生色。
+func sameTargetVisual(a, b targetSnapshot) bool {
+	return a.dark == b.dark &&
+		a.accent == b.accent &&
+		a.contrastQ == b.contrastQ &&
+		a.base == b.base &&
+		a.hasSkin == b.hasSkin &&
+		a.skin == b.skin
+}
+
+func computeSteadyPalette(t targetSnapshot) Palette {
+	var p Palette
+	if t.hasSkin {
+		p = ApplySkin(Compute(t.skin.Dark, t.skin.Accent, t.contrast), t.skin)
+	} else {
+		p = ComputeWithColors(t.dark, t.accent, t.contrast, t.base)
+	}
+	p.Reduced = t.reduced
+	return p
+}
+
+// Resolver 是窗口级响应式主题解析器：在视图挂载期创建一次，通过 MyGo 1.0 Animated 数值与信号
+// 驱动明暗、强调色、对比度、自定义基底色与换肤工坊的 Oklab 平滑插值，并自动同步原生 ui.Theme。
+type Resolver struct {
+	palette *ui.Memo[Palette]
+	epoch   *ui.Signal[uint64]
+	syncer  *contextThemeSyncer
+}
+
+// Get 返回当前帧的响应式 Palette 并订阅变更。
+func (r *Resolver) Get() Palette { return r.palette.Get() }
+
+// Peek 无订阅地读取当前 Palette。
+func (r *Resolver) Peek() Palette { return r.palette.Peek() }
+
+// NewResolver 在当前窗口上下文中创建响应式主题解析器，跟随 target 信号平滑过渡并同步 ui.Theme。
+func NewResolver(target func() Target) *Resolver {
+	initT := snapshotTarget(ui.Untrack(target))
+	initPal := computeSteadyPalette(initT)
+	c := ui.Current()
+
+	darkAnimSpec := ui.Animation{Duration: DarkDuration, Ease: motion.EaseOutStrong, NonMotion: true}
+	accentAnimSpec := ui.Animation{Duration: AccentDuration, Ease: motion.EaseOutStrong, NonMotion: true}
+	contrastAnimSpec := ui.Animation{Duration: ContrastDuration, Ease: motion.EaseOut, NonMotion: true}
+
+	wantDark := float32(0)
+	if initT.dark {
+		wantDark = 1
+	}
+	darkMixAnim := ui.NewAnimated(wantDark, darkAnimSpec)
+	contrastAnim := ui.NewAnimated(float32(initT.contrast), contrastAnimSpec)
+	progressAnim := ui.NewAnimated(1, darkAnimSpec)
+
+	fromPal := initPal
+	toPal := initPal
+	shownPal := initPal
+	curTarget := initT
+	useFullMix := initT.hasSkin
+	wasMoving := false
+
+	epochSig := ui.NewSignal(uint64(0))
+	revSig := ui.NewSignal(uint64(0))
+	var epCache paletteEndpointCache
+
+	ui.Watch(func() targetSnapshot {
+		return snapshotTarget(target())
+	}, func(next, _ targetSnapshot) {
+		visualChanged := !sameTargetVisual(curTarget, next)
+		fontChanged := curTarget.uiFont != next.uiFont
+		reducedChanged := curTarget.reduced != next.reduced
+		if !visualChanged && !fontChanged && !reducedChanged {
+			return
+		}
+		prev := curTarget
+		curTarget = next
+		if !visualChanged {
+			shownPal.Reduced = next.reduced
+			revSig.Set(revSig.Peek() + 1)
+			return
+		}
+
+		nextPal := computeSteadyPalette(next)
+		if next.reduced {
+			fromPal = nextPal
+			toPal = nextPal
+			shownPal = nextPal
+			useFullMix = next.hasSkin
+			wd := float32(0)
+			if next.dark {
+				wd = 1
+			}
+			darkMixAnim.Jump(wd)
+			contrastAnim.Jump(float32(next.contrast))
+			progressAnim.Jump(1)
+			wasMoving = false
+			epochSig.Set(epochSig.Peek() + 1)
+			revSig.Set(revSig.Peek() + 1)
+			return
+		}
+
+		// 若涉及皮肤、强调色或自定义基底色变化，统一走全色板 Oklab 插值；纯明暗/对比度走精确双轨。
+		onlyDarkOrContrast := !prev.hasSkin && !next.hasSkin &&
+			prev.accent == next.accent && prev.base == next.base && !useFullMix
+		if onlyDarkOrContrast {
+			wd := float32(0)
+			if next.dark {
+				wd = 1
+			}
+			if prev.dark != next.dark {
+				darkMixAnim.Animate(wd, darkAnimSpec)
+			}
+			if prev.contrastQ != next.contrastQ {
+				contrastAnim.Animate(float32(next.contrast), contrastAnimSpec)
+			}
+			toPal = nextPal
+			wasMoving = true
+			revSig.Set(revSig.Peek() + 1)
+			return
+		}
+
+		fromPal = shownPal
+		toPal = nextPal
+		useFullMix = true
+		durSpec := darkAnimSpec
+		if !prev.hasSkin && !next.hasSkin && prev.dark == next.dark {
+			durSpec = accentAnimSpec
+		}
+		progressAnim.Jump(0)
+		progressAnim.Animate(1, durSpec)
+		wasMoving = true
+		revSig.Set(revSig.Peek() + 1)
+	})
+
+	palMemo := ui.NewMemo(func() Palette {
+		_ = revSig.Get()
+		ep := epochSig.Get()
+		t := curTarget
+
+		var p Palette
+		moving := false
+		if useFullMix {
+			k := progressAnim.Get()
+			if k >= 1-SnapEpsilon || progressAnim.Settled() {
+				p = toPal
+			} else {
+				p = Mix(fromPal, toPal, max(0, k))
+				p.HasCustomColors = fromPal.HasCustomColors || toPal.HasCustomColors
+				moving = true
+			}
+		} else {
+			dm := min(float32(1), max(float32(0), darkMixAnim.Get()))
+			ct := contrastAnim.Get()
+			wd := float32(0)
+			if t.dark {
+				wd = 1
+			}
+			darkMoving := !darkMixAnim.Settled() && math.Abs(float64(dm-wd)) > float64(SnapEpsilon)
+			contrastMoving := !contrastAnim.Settled() && math.Abs(float64(ct)-t.contrast) > 0.002
+			moving = darkMoving || contrastMoving
+			switch {
+			case dm <= SnapEpsilon:
+				p = epCache.get(false, t.accent, ct, t.base)
+			case dm >= 1-SnapEpsilon:
+				p = epCache.get(true, t.accent, ct, t.base)
+			default:
+				light := epCache.get(false, t.accent, ct, t.base)
+				dark := epCache.get(true, t.accent, ct, t.base)
+				p = Mix(light, dark, dm)
+				p.HasCustomColors = t.base.HasCustom()
+			}
+		}
+		p.Animating = moving
+		p.Reduced = t.reduced
+		p.Epoch = ep
+		shownPal = p
+		return p
+	})
+
+	// 监听插值落定：从 moving→settled 时同步底层轨道并递增 Epoch，防止组件层旧色回闪。
+	ui.Watch(func() bool {
+		return palMemo.Get().Animating
+	}, func(nowMoving, _ bool) {
+		if wasMoving && !nowMoving {
+			wasMoving = false
+			if useFullMix && !curTarget.hasSkin {
+				useFullMix = false
+				wd := float32(0)
+				if curTarget.dark {
+					wd = 1
+				}
+				darkMixAnim.Jump(wd)
+				contrastAnim.Jump(float32(curTarget.contrast))
+			}
+			epochSig.Set(epochSig.Peek() + 1)
+		} else {
+			wasMoving = nowMoving
+		}
+	})
+
+	syncer := &contextThemeSyncer{}
+	ui.Effect(func() {
+		p := palMemo.Get()
+		font := curTarget.uiFont
+		ui.Untrack(func() struct{} {
+			syncer.apply(c, p, font)
+			return struct{}{}
+		})
+	})
+
+	return &Resolver{palette: palMemo, epoch: epochSig, syncer: syncer}
+}
+
 type paletteEndpointCache struct {
-	accent   ui.Color
+	accent   s.Color
 	contrast float32
 	base     BaseColors
 	hasLight bool
@@ -55,7 +288,7 @@ type paletteEndpointCache struct {
 	dark     Palette
 }
 
-func (c *paletteEndpointCache) get(dark bool, accent ui.Color, contrast float32, base BaseColors) Palette {
+func (c *paletteEndpointCache) get(dark bool, accent s.Color, contrast float32, base BaseColors) Palette {
 	if c.accent != accent || c.contrast != contrast || c.base != base {
 		c.accent = accent
 		c.contrast = contrast
@@ -75,276 +308,4 @@ func (c *paletteEndpointCache) get(dark bool, accent ui.Color, contrast float32,
 		c.hasLight = true
 	}
 	return c.light
-}
-
-func mixOptionalColor(a, b ui.Color, t float32, dark bool, isFg bool) ui.Color {
-	fallback := func(c ui.Color) ui.Color {
-		if c.A > 0 {
-			return c
-		}
-		bg, fg := (BaseColors{}).ResolvePair(dark)
-		if isFg {
-			return fg
-		}
-		return bg
-	}
-	return fallback(a).MixOklab(fallback(b), t)
-}
-
-func mixBaseColors(a, b BaseColors, t float32) BaseColors {
-	if !a.HasCustom() && !b.HasCustom() {
-		return BaseColors{}
-	}
-	return BaseColors{
-		LightBg: mixOptionalColor(a.LightBg, b.LightBg, t, false, false),
-		LightFg: mixOptionalColor(a.LightFg, b.LightFg, t, false, true),
-		DarkBg:  mixOptionalColor(a.DarkBg, b.DarkBg, t, true, false),
-		DarkFg:  mixOptionalColor(a.DarkFg, b.DarkFg, t, true, true),
-	}
-}
-
-// Resolve 在窗口根节点驱动明暗、强调色与界面对比度的平滑 Oklab 插值。
-func Resolve(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, reduced bool) Palette {
-	return ResolveWithColors(c, targetDark, targetAccent, targetContrast, BaseColors{}, reduced)
-}
-
-// ResolveWithColors 在 Resolve 基础上增加自定义浅/深背景与前景色的平滑 Oklab 插值与 Epoch 世代同步。
-func ResolveWithColors(c *ui.Context, targetDark bool, targetAccent ui.Color, targetContrast float64, targetBase BaseColors, reduced bool) Palette {
-	if targetAccent.A == 0 {
-		targetAccent = ui.Hex("#339cff")
-	}
-	root := c.Root()
-	wantDark := float32(0)
-	if targetDark {
-		wantDark = 1
-	}
-
-	var darkMix float32
-	if reduced {
-		darkMix = root.Jump("plume-theme-dark", wantDark)
-	} else {
-		darkMix = root.AnimateTo("plume-theme-dark", wantDark, ui.Animation{
-			Duration:  DarkDuration,
-			Ease:      motion.EaseOutStrong,
-			NonMotion: true,
-		})
-	}
-	darkMix = min(float32(1), max(float32(0), darkMix))
-
-	var contrast float32
-	if reduced {
-		contrast = root.Jump("plume-theme-contrast", float32(targetContrast))
-	} else {
-		contrast = root.AnimateTo("plume-theme-contrast", float32(targetContrast), ui.Animation{
-			Duration:  ContrastDuration,
-			Ease:      motion.EaseOut,
-			NonMotion: true,
-		})
-	}
-
-	accTrack := ui.Local(root, "plume-theme-accent-track", func() accentTrack { return accentTrack{} })
-	accent := targetAccent
-	accentMoving := false
-	if !accTrack.initialized || reduced {
-		accTrack.initialized = true
-		accTrack.from = targetAccent
-		accTrack.to = targetAccent
-		accTrack.shown = targetAccent
-		root.Jump("plume-theme-accent-k", 1)
-	} else {
-		if targetAccent != accTrack.to {
-			accTrack.from = accTrack.shown
-			accTrack.to = targetAccent
-			root.Jump("plume-theme-accent-k", 0)
-		}
-		k := root.AnimateTo("plume-theme-accent-k", 1, ui.Animation{
-			Duration:  AccentDuration,
-			Ease:      motion.EaseOutStrong,
-			NonMotion: true,
-		})
-		if k >= 1-SnapEpsilon {
-			accTrack.from = accTrack.to
-			accTrack.shown = accTrack.to
-		} else {
-			accTrack.shown = accTrack.from.MixOklab(accTrack.to, max(0, k))
-			accentMoving = true
-		}
-		accent = accTrack.shown
-	}
-
-	baseTrack := ui.Local(root, "plume-theme-base-track", func() baseColorsTrack { return baseColorsTrack{} })
-	shownBase := targetBase
-	baseMoving := false
-	if !baseTrack.initialized || reduced {
-		baseTrack.initialized = true
-		baseTrack.from = targetBase
-		baseTrack.to = targetBase
-		baseTrack.shown = targetBase
-		root.Jump("plume-theme-base-k", 1)
-	} else {
-		if targetBase != baseTrack.to {
-			baseTrack.from = baseTrack.shown
-			baseTrack.to = targetBase
-			root.Jump("plume-theme-base-k", 0)
-		}
-		k := root.AnimateTo("plume-theme-base-k", 1, ui.Animation{
-			Duration:  AccentDuration,
-			Ease:      motion.EaseOutStrong,
-			NonMotion: true,
-		})
-		if k >= 1-SnapEpsilon {
-			baseTrack.from = baseTrack.to
-			baseTrack.shown = baseTrack.to
-		} else {
-			baseTrack.shown = mixBaseColors(baseTrack.from, baseTrack.to, max(0, k))
-			baseMoving = true
-		}
-		shownBase = baseTrack.shown
-	}
-
-	darkMoving := math.Abs(float64(darkMix-wantDark)) > float64(SnapEpsilon)
-	contrastMoving := math.Abs(float64(contrast)-targetContrast) > 0.002
-	animating := darkMoving || accentMoving || contrastMoving || baseMoving
-
-	ep := ui.Local(root, "plume-theme-epoch-track", func() epochTrack { return epochTrack{} })
-	if !ep.initialized {
-		ep.initialized = true
-		ep.lastDark = targetDark
-		ep.lastAccent = targetAccent
-		ep.lastContrast = targetContrast
-		ep.lastBase = targetBase
-	} else if ep.wasAnimating && !animating {
-		ep.epoch++
-		ep.lastDark = targetDark
-		ep.lastAccent = targetAccent
-		ep.lastContrast = targetContrast
-		ep.lastBase = targetBase
-	} else if !animating && (targetDark != ep.lastDark || targetAccent != ep.lastAccent || targetBase != ep.lastBase || math.Abs(targetContrast-ep.lastContrast) > 0.002) {
-		ep.epoch++
-		ep.lastDark = targetDark
-		ep.lastAccent = targetAccent
-		ep.lastContrast = targetContrast
-		ep.lastBase = targetBase
-	}
-	ep.wasAnimating = animating
-
-	palCache := ui.Local(root, "plume-theme-palette-cache", func() paletteEndpointCache { return paletteEndpointCache{} })
-	var p Palette
-	switch {
-	case darkMix <= SnapEpsilon:
-		p = palCache.get(false, accent, contrast, shownBase)
-	case darkMix >= 1-SnapEpsilon:
-		p = palCache.get(true, accent, contrast, shownBase)
-	default:
-		light := palCache.get(false, accent, contrast, shownBase)
-		dark := palCache.get(true, accent, contrast, shownBase)
-		p = Mix(light, dark, darkMix)
-		p.HasCustomColors = shownBase.HasCustom()
-	}
-	p.Animating = animating
-	p.Reduced = reduced
-	p.Epoch = ep.epoch
-	return p
-}
-
-var (
-	nativeLightTheme = ui.LightTheme()
-	nativeDarkTheme  = ui.DarkTheme()
-)
-
-type appliedThemeCache struct {
-	valid     bool
-	base      ui.Theme
-	uiFont    string
-	custom    bool
-	qMix      float32
-	shell     ui.Color
-	card      ui.Color
-	cardHover ui.Color
-	elevated  ui.Color
-	line      ui.Color
-	ink       ui.Color
-	inkMuted  ui.Color
-	accent    ui.Color
-	onAccent  ui.Color
-	theme     ui.Theme
-}
-
-// ApplyContext 同步原生 ui.Theme 语义色与滚动条宽度（不改动 UI 字体）。
-func ApplyContext(c *ui.Context, p Palette) {
-	ApplyContextWithFont(c, p, "")
-}
-
-// ApplyContextWithFont 在 ApplyContext 基础上同步全局 UI 字体栈，并在皮肤激活或自定义基底色下同步原生控件色板。
-func ApplyContextWithFont(c *ui.Context, p Palette, uiFont string) {
-	cache := ui.Local(c.Root(), "plume-applied-theme", func() appliedThemeCache { return appliedThemeCache{} })
-	cur := *c.Theme()
-	custom := p.HasSkin || p.HasCustomColors
-	qMix := QuantizedDarkMix(p.DarkMix)
-	sameInputs := cache.valid &&
-		cache.uiFont == uiFont &&
-		cache.custom == custom &&
-		cache.qMix == qMix &&
-		(!custom || (cache.shell == p.Shell &&
-			cache.card == p.Card &&
-			cache.cardHover == p.CardHover &&
-			cache.elevated == p.Elevated &&
-			cache.line == p.Line &&
-			cache.ink == p.Ink &&
-			cache.inkMuted == p.InkMuted &&
-			cache.accent == p.Accent &&
-			cache.onAccent == p.OnAccent))
-	if sameInputs && cur == cache.theme {
-		return
-	}
-	if sameInputs && cur == cache.base {
-		c.SetTheme(&cache.theme)
-		return
-	}
-	th := cur
-	th.ScrollbarStyle.TrackWidth = 8
-	th.ScrollbarStyle.ThumbWidth = 4
-	th.Font = uiFont
-	if custom {
-		th.Background = p.Shell
-		th.Surface = p.Card
-		th.SurfaceHover = p.CardHover
-		th.SurfacePressed = p.Elevated
-		th.Border = p.Line
-		th.Text = p.Ink
-		th.TextMuted = p.InkMuted
-		th.Accent = p.Accent
-		th.AccentText = p.OnAccent
-		th.Inverse = p.Ink
-		th.InverseText = p.Shell
-		th.Scrollbar = p.Ink.Alpha(Lerp(0.24, 0.30, p.DarkMix))
-	} else if qMix > 0 && qMix < 1 {
-		lt, dt := nativeLightTheme, nativeDarkTheme
-		th.Background = lt.Background.MixOklab(dt.Background, qMix)
-		th.Surface = lt.Surface.MixOklab(dt.Surface, qMix)
-		th.SurfaceHover = lt.SurfaceHover.MixOklab(dt.SurfaceHover, qMix)
-		th.SurfacePressed = lt.SurfacePressed.MixOklab(dt.SurfacePressed, qMix)
-		th.Border = lt.Border.MixOklab(dt.Border, qMix)
-		th.Text = lt.Text.MixOklab(dt.Text, qMix)
-		th.TextMuted = lt.TextMuted.MixOklab(dt.TextMuted, qMix)
-		th.Inverse = lt.Inverse.MixOklab(dt.Inverse, qMix)
-		th.InverseText = lt.InverseText.MixOklab(dt.InverseText, qMix)
-		th.Scrollbar = lt.Scrollbar.MixOklab(dt.Scrollbar, qMix)
-	}
-	cache.valid = true
-	cache.base = cur
-	cache.uiFont = uiFont
-	cache.custom = custom
-	cache.qMix = qMix
-	cache.shell = p.Shell
-	cache.card = p.Card
-	cache.cardHover = p.CardHover
-	cache.elevated = p.Elevated
-	cache.line = p.Line
-	cache.ink = p.Ink
-	cache.inkMuted = p.InkMuted
-	cache.accent = p.Accent
-	cache.onAccent = p.OnAccent
-	cache.theme = th
-	c.SetTheme(&cache.theme)
 }

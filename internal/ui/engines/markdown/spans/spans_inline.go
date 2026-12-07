@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
@@ -132,7 +133,7 @@ func (sb *Builder) inlines(from, to int, s Style) {
 					if imageLink < 0 {
 						imageLink = k
 					}
-					pc := sb.pushSpan(imageLink, ui.Span{Text: "\uFFFC", Size: size, ObjectWidth: object.Width, ObjectHeight: object.Height, ObjectDescent: object.Depth})
+					pc := sb.pushSpan(imageLink, ui.Span{Text: "\uFFFC", ObjectWidth: object.Width, ObjectHeight: object.Height, ObjectDescent: object.Depth, Style: style.FontSize(size)})
 					sb.p.Objects = append(sb.p.Objects, MathObject{Rune: sb.p.Runes, Src: n.Start, End: n.End, Draw: object.Draw})
 					sb.p.Marks = append(sb.p.Marks, RunMark{Rune: sb.p.Runes, Src: n.Start, End: n.End})
 					sb.p.Runes++
@@ -206,7 +207,7 @@ func (sb *Builder) addLinkIcon(n *parser.Inline, s Style, k int) {
 	}
 	p := sb.p
 	p.Objects = append(p.Objects, MathObject{Rune: p.Runes, Src: n.Start, End: n.Start, Draw: o.Draw})
-	sp := ui.Span{Text: "\uFFFC", Size: size, ObjectWidth: o.Width, ObjectHeight: max(o.Height, 0), ObjectDescent: max(o.Depth, 0)}
+	sp := ui.Span{Text: "\uFFFC", ObjectWidth: o.Width, ObjectHeight: max(o.Height, 0), ObjectDescent: max(o.Depth, 0), Style: style.FontSize(size)}
 	if sb.Fade != nil {
 		p.Fading = p.Fading || sb.Fade(n.Start) < 1
 	}
@@ -235,7 +236,7 @@ func (sb *Builder) mathObject(n *parser.Inline, s Style, link int) bool {
 	}
 	p := sb.p
 	p.Objects = append(p.Objects, MathObject{Rune: p.Runes, Src: n.Start, End: n.End, Draw: o.Draw})
-	sp := ui.Span{Text: "\uFFFC", Size: size, ObjectWidth: o.Width, ObjectHeight: max(o.Height, 0), ObjectDescent: max(o.Depth, 0)}
+	sp := ui.Span{Text: "\uFFFC", ObjectWidth: o.Width, ObjectHeight: max(o.Height, 0), ObjectDescent: max(o.Depth, 0), Style: style.FontSize(size)}
 	if sb.Fade != nil {
 		sb.p.Fading = sb.p.Fading || sb.Fade(n.Start) < 1
 	}

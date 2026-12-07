@@ -110,9 +110,9 @@ func (r *Registry) SidebarMenuItems(req SidebarSessionReq, m locales.Messages) [
 }
 
 // InterceptSidebarClick 依次询问侧栏贡献者是否接管本次会话行点击，首个返回 true 即短路。
-func (r *Registry) InterceptSidebarClick(c *ui.Context, sessionID string, mods ui.Modifiers) bool {
+func (r *Registry) InterceptSidebarClick(sessionID string, mods ui.Modifiers) bool {
 	for _, sc := range r.SidebarContributors() {
-		if sc.InterceptSessionClick(c, sessionID, mods) {
+		if sc.InterceptSessionClick(sessionID, mods) {
 			return true
 		}
 	}
@@ -170,9 +170,9 @@ func (r *Registry) SlashCommands(m locales.Messages) []commands.Entry {
 }
 
 // HandleGlobalShortcut 按确定性顺序派发全局快捷键，首个返回 true 的贡献者消费该快捷键。
-func (r *Registry) HandleGlobalShortcut(c *ui.Context, activeSessionID string) bool {
+func (r *Registry) HandleGlobalShortcut(activeSessionID string) bool {
 	for _, cc := range r.CommandContributors() {
-		if cc.HandleGlobalShortcut(c, activeSessionID) {
+		if cc.HandleGlobalShortcut(activeSessionID) {
 			return true
 		}
 	}
@@ -257,9 +257,9 @@ func (r *Registry) ComposerAboveContributors() []ComposerAboveContributor {
 }
 
 // BuildComposerAbove 按确定性顺序渲染聊天输入框上方的全部插件扩展条。
-func (r *Registry) BuildComposerAbove(c *ui.Context, p theme.Palette, m locales.Messages, req ComposerAboveReq) {
+func (r *Registry) BuildComposerAbove(p theme.Palette, m locales.Messages, req ComposerAboveReq) {
 	for _, cc := range r.ComposerAboveContributors() {
-		cc.BuildComposerAbove(c, p, m, req)
+		cc.BuildComposerAbove(p, m, req)
 	}
 }
 

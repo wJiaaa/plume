@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -176,7 +177,7 @@ type PageSidebarReq struct {
 	PageID        string
 	KeyPrefix     string // 外置常驻侧栏为 ""，窄窗抽屉为 "drawer-"，用于隔离控件状态键
 	Width         float32
-	StickyBg      ui.Color
+	StickyBg      s.Color
 	VibrantOuter  bool
 	ReducedMotion bool
 }

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -25,7 +23,7 @@ type stubV2SlotsContributor struct {
 }
 
 func (s *stubV2SlotsContributor) MatchCodeBlock(req CodeBlockReq) bool { return req.Language == s.lang }
-func (s *stubV2SlotsContributor) BuildCodeBlock(_ *ui.Context, _ theme.Palette, _ CodeBlockReq) bool {
+func (s *stubV2SlotsContributor) BuildCodeBlock(_ theme.Palette, _ CodeBlockReq) bool {
 	s.renderedFlags["code_block"]++
 	return true
 }
@@ -33,7 +31,7 @@ func (s *stubV2SlotsContributor) BuildCodeBlock(_ *ui.Context, _ theme.Palette, 
 func (s *stubV2SlotsContributor) MatchDocumentViewer(req DocumentViewerReq) bool {
 	return req.FilePath == s.ext
 }
-func (s *stubV2SlotsContributor) BuildDocumentViewer(_ *ui.Context, _ theme.Palette, _ DocumentViewerReq) bool {
+func (s *stubV2SlotsContributor) BuildDocumentViewer(_ theme.Palette, _ DocumentViewerReq) bool {
 	s.renderedFlags["document_viewer"]++
 	return true
 }
@@ -41,33 +39,33 @@ func (s *stubV2SlotsContributor) BuildDocumentViewer(_ *ui.Context, _ theme.Pale
 func (s *stubV2SlotsContributor) MatchRequestCard(req RequestCardReq) bool {
 	return req.ToolName == s.tool
 }
-func (s *stubV2SlotsContributor) BuildRequestCard(_ *ui.Context, _ theme.Palette, _ RequestCardReq) bool {
+func (s *stubV2SlotsContributor) BuildRequestCard(_ theme.Palette, _ RequestCardReq) bool {
 	s.renderedFlags["request_card"]++
 	return true
 }
 
 func (s *stubV2SlotsContributor) HasConversationCards(string) bool { return s.hasCards }
-func (s *stubV2SlotsContributor) BuildConversationCards(_ *ui.Context, _ theme.Palette, _ ConversationCardReq) bool {
+func (s *stubV2SlotsContributor) BuildConversationCards(_ theme.Palette, _ ConversationCardReq) bool {
 	s.renderedFlags["conversation_card"]++
 	return s.hasCards
 }
 
 func (s *stubV2SlotsContributor) HasComposerHint(_ string) bool { return true }
-func (s *stubV2SlotsContributor) BuildComposerItems(_ *ui.Context, _ theme.Palette, _ string) bool {
+func (s *stubV2SlotsContributor) BuildComposerItems(_ theme.Palette, _ string) bool {
 	s.renderedFlags["composer_item"]++
 	return true
 }
-func (s *stubV2SlotsContributor) BuildComposerHint(_ *ui.Context, _ theme.Palette, _ string) bool {
+func (s *stubV2SlotsContributor) BuildComposerHint(_ theme.Palette, _ string) bool {
 	s.renderedFlags["composer_hint"]++
 	return true
 }
 
 func (s *stubV2SlotsContributor) HasTurnFooter(_ string) bool { return true }
-func (s *stubV2SlotsContributor) BuildTurnFooter(_ *ui.Context, _ theme.Palette, _ string) bool {
+func (s *stubV2SlotsContributor) BuildTurnFooter(_ theme.Palette, _ string) bool {
 	s.renderedFlags["turn_footer"]++
 	return true
 }
-func (s *stubV2SlotsContributor) BuildReplyActions(_ *ui.Context, _ theme.Palette, _ string) bool {
+func (s *stubV2SlotsContributor) BuildReplyActions(_ theme.Palette, _ string) bool {
 	s.renderedFlags["reply_action"]++
 	return true
 }

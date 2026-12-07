@@ -18,8 +18,8 @@ type ServerVarRow struct {
 	Secret      bool
 	Filled      bool
 	Changed     bool
-	NameHandle  ui.Handle
-	ValueHandle ui.Handle
+	NameHandle  ui.Element
+	ValueHandle ui.Element
 }
 
 // ServerEditorState 维护添加/编辑 MCP 服务器模态弹窗的全部表单字段、开关与 FocusBind 状态。
@@ -40,10 +40,10 @@ type ServerEditorState struct {
 	Error         string
 
 	FocusField    string
-	NameHandle    ui.Handle
-	CommandHandle ui.Handle
-	ArgsHandle    ui.Handle
-	URLHandle     ui.Handle
+	NameHandle    ui.Element
+	CommandHandle ui.Element
+	ArgsHandle    ui.Element
+	URLHandle     ui.Element
 }
 
 // OpenNew 打开新建 MCP 服务器表单弹窗，默认 stdio 传输与用户作用域。

@@ -4,6 +4,7 @@ package spans
 import (
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,7 +26,7 @@ func ChunkFading(lines []string, offs, pads []int, chunkLines, k, n int, fade fu
 }
 
 // AppendCodeSpan 将单个代码片段追加到 spans；流式淡入期间按每字节在源码中的偏移切分并应用透明度。
-func AppendCodeSpan(spans []ui.Span, sp ui.Span, lineOff, lineStart, pad int, fade func(int) float32, fallback ui.Color) ([]ui.Span, bool) {
+func AppendCodeSpan(spans []ui.Span, sp ui.Span, lineOff, lineStart, pad int, fade func(int) float32, fallback s.Color) ([]ui.Span, bool) {
 	if fade == nil || len(sp.Text) == 0 {
 		return append(spans, sp), false
 	}
@@ -58,11 +59,9 @@ func AppendCodeSpan(spans []ui.Span, sp ui.Span, lineOff, lineStart, pad int, fa
 		seg.Text = text[:cut]
 		if a < 1 {
 			fading = true
-			col := seg.Color
-			if col.A == 0 {
-				col = fallback
+			if fallback.IsSet() {
+				seg.Style = s.Of(sp.Style, s.TextColor(fallback.Alpha(max(a, 0.02))))
 			}
-			seg.Color = col.Alpha(max(a, 0.02))
 		}
 		spans = append(spans, seg)
 		text = text[cut:]

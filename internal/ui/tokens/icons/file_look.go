@@ -5,18 +5,19 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // FileLook 描述单个文件或目录在文件树、预览顶栏与搜索结果中的图标与浅/深双色端点。
 type FileLook struct {
 	Icon  *ui.SVG
-	Light ui.Color
-	Dark  ui.Color
+	Light s.Color
+	Dark  s.Color
 }
 
 // Color 按当前连续明暗插值因子 darkMix（0=浅色，1=深色）在 Oklab 空间平滑计算图标前景色。
-func (l FileLook) Color(darkMix float32) ui.Color {
+func (l FileLook) Color(darkMix float32) s.Color {
 	if darkMix <= 0 {
 		return l.Light
 	}
@@ -27,7 +28,7 @@ func (l FileLook) Color(darkMix float32) ui.Color {
 }
 
 func look(ic *ui.SVG, lightHex, darkHex string) FileLook {
-	return FileLook{Icon: ic, Light: ui.Hex(lightHex), Dark: ui.Hex(darkHex)}
+	return FileLook{Icon: ic, Light: s.Hex(lightHex), Dark: s.Hex(darkHex)}
 }
 
 var (

@@ -1,7 +1,12 @@
 // tooltip.go 提供可控锚定方向（上/下/右/左）的统一 Tooltip 附加原语，避免边缘按钮遮挡系统红绿灯或相邻控件。
 package theme
 
-import "github.com/egoist/mygo/ui"
+import (
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // TooltipPlacement 定义 Tooltip 相对锚点控件的优先弹出方向。
 type TooltipPlacement uint8
@@ -17,8 +22,18 @@ const (
 	TooltipLeft
 )
 
+var tooltipCardStyle = s.Of(
+	s.MaxWidth(320),
+	s.Padding(5, 8),
+	s.Radius(5),
+	s.Background(s.Palette.Inverse),
+	s.TextColor(s.Palette.InverseText),
+	s.FontSize(12),
+	s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}),
+)
+
 // AttachTooltip 为锚点控件附加统一视觉样式与指定优先方向的 Tooltip，并同步写入无障碍描述。
-func AttachTooltip(c *ui.Context, anchor ui.Element, text string, placement TooltipPlacement) ui.Element {
+func AttachTooltip(anchor ui.Element, text string, placement TooltipPlacement) ui.Element {
 	if text == "" {
 		return anchor
 	}
@@ -26,30 +41,46 @@ func AttachTooltip(c *ui.Context, anchor ui.Element, text string, placement Tool
 		return anchor.Tooltip(text)
 	}
 	anchor.Description(text)
-	t := c.Theme()
-	fill, fg := t.Inverse, t.InverseText
-	if fill == ui.Transparent {
-		fill = t.Text
+	place := ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 6, EdgeMargin: 6}
+	switch placement {
+	case TooltipRight:
+		place = ui.Placement{Side: ui.SideRight, Align: s.Center, Offset: 8, EdgeMargin: 6}
+	case TooltipLeft:
+		place = ui.Placement{Side: ui.SideLeft, Align: s.Center, Offset: 8, EdgeMargin: 6}
 	}
-	if fg == ui.Transparent {
-		fg = t.Background
-	}
-	ui.TooltipBase(c, anchor, func(tip ui.Element) {
-		tip.MaxWidth(t.Space(80)).Padding(t.Space(1.25), t.Space(2)).Radius(t.Space(1.25)).
-			Background(fill).TextColor(fg).FontSize(t.FontSize-1).
-			Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2)).
-			AttachEdgeMargin(6)
-		tip.Children(func() { ui.Text(c, text) })
-		switch placement {
-		case TooltipBottom:
-			tip.AttachTo(anchor, ui.AnchorBottom, ui.AnchorTop).Margin(t.Space(1.5), 0, 0, 0)
-		case TooltipRight:
-			tip.AttachTo(anchor, ui.AnchorRight, ui.AnchorLeft).Margin(0, 0, 0, t.Space(2))
-		case TooltipLeft:
-			tip.AttachTo(anchor, ui.AnchorLeft, ui.AnchorRight).Margin(0, t.Space(2), 0, 0)
-		default:
-			tip.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, t.Space(1.5), 0)
+	open := ui.NewSignal(false)
+	c := ui.Current()
+	var cancel func()
+	stopTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
 		}
+	}
+	ui.OnCleanup(stopTimer)
+	anchor.OnHover(func(in bool) {
+		stopTimer()
+		if !in {
+			open.Set(false)
+			return
+		}
+		delay := c.Theme().TooltipDelay
+		if delay <= 0 {
+			delay = 600 * time.Millisecond
+		}
+		cancel = c.After(delay, func() { open.Set(true) })
+	}).OnPress(func(down bool) {
+		if down {
+			stopTimer()
+			open.Set(false)
+		}
+	})
+	ui.Show(open, func() {
+		ui.AttachTo(anchor, place, func(tip ui.Element) {
+			tip.Role(ui.RoleTooltip).IgnoreInput(true).Style(tooltipCardStyle).Children(func() {
+				ui.Text(text)
+			})
+		})
 	})
 	return anchor
 }

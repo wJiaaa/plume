@@ -6,6 +6,7 @@ import (
 	"image"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -81,7 +82,7 @@ func DrawGrain(painter *ui.Painter, r ui.Rect, darkMix float32) {
 	}
 	// 浅色微低、深色微增，保证双主题细腻无脏感且明暗过渡平滑。
 	alpha := 0.28 + (0.38-0.28)*clamp01f(darkMix)
-	tint := ui.RGBA(255, 255, 255, alpha)
+	tint := style.RGBA(255, 255, 255, alpha)
 	tile := float32(grainTileSize)
 	painter.Clip(r, 0, func() {
 		for y := r.Y; y < r.Y+r.H; y += tile {
@@ -102,14 +103,14 @@ func DrawEffectOverlay(painter *ui.Painter, r ui.Rect, eff Effect, strength floa
 	shade := uint8(24 + (232-24)*clamp01f(darkMix) + 0.5)
 	switch eff {
 	case EffectScanlines:
-		lineCol := ui.RGBA(shade, shade, shade, 0.10+0.14*s)
+		lineCol := style.RGBA(shade, shade, shade, 0.10+0.14*s)
 		painter.Clip(r, 0, func() {
 			for y := r.Y; y < r.Y+r.H; y += 4 {
 				painter.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 1}, lineCol, 0)
 			}
 		})
 	case EffectGrid:
-		lineCol := ui.RGBA(shade, shade, shade, 0.08+0.12*s)
+		lineCol := style.RGBA(shade, shade, shade, 0.08+0.12*s)
 		const step float32 = 24
 		painter.Clip(r, 0, func() {
 			for x := r.X; x < r.X+r.W; x += step {

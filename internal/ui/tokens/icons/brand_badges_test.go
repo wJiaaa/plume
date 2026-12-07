@@ -4,6 +4,7 @@ package icons
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,10 +28,10 @@ func TestBrandBadgesResolveDomainsFilesAndTools(t *testing.T) {
 
 func TestBrandBadgesRenderTrueMulticolorPixels(t *testing.T) {
 	for _, b := range []*BrandBadge{BadgePostgreSQL, BadgeGoogle, BadgeWeather, BadgeGit, BadgeGo, BadgeTypeScript} {
-		tester := ui.NewTester(func(c *ui.Context) {
+		tester := ui.NewTester(func() {
 			// 在显式带纯黑 TextColor 的父容器内使用 ui.Image 渲染，验证绝不会被单色蒙版糊黑。
-			ui.Box(c).Fill().Background(ui.Hex("#ffffff")).TextColor(ui.Hex("#000000")).Center().Children(func() {
-				ui.Image(c, b.SVGFor(false)).Size(18, 18).Fit(ui.Contain)
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#ffffff")), s.TextColor(s.Hex("#000000")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Image(b.SVGFor(false)).Fit(ui.Contain).Style(s.Width(18), s.Height(18))
 			})
 		}, 32, 32)
 		tester.Frame()

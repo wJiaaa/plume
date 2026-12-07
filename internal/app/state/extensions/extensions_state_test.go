@@ -340,3 +340,50 @@ func TestElicitationFIFOQueueCancelByTokenAndSessionCleanup(t *testing.T) {
 		t.Fatalf("队列清空后应完全重置状态：active=%+v tok=%d queued=%d", st.Active, st.ActiveToken(), st.QueuedCount)
 	}
 }
+
+func TestScrollStateAndElementHandlesSafeInit(t *testing.T) {
+	var elicit ElicitationState
+	h1 := elicit.HandleFor("env")
+	if h1 == nil || elicit.HandleFor("env") != h1 {
+		t.Fatal("ElicitationState.HandleFor 应惰性创建并复用同一 *ui.Element 槽位")
+	}
+	if sc := elicit.ScrollState(); sc == nil || elicit.Scroll != sc || sc.Y() != 0 {
+		t.Fatal("ElicitationState.ScrollState 应安全返回非 nil 实例")
+	}
+	elicit.Close()
+	if elicit.Scroll == nil || elicit.Scroll.Y() != 0 {
+		t.Fatal("ElicitationState.Close 应安全复位 Scroll")
+	}
+
+	var ph PendingHooksState
+	ph.SyncWorkspace("/repo/a", "/repo/a/.plume/config.json", nil)
+	if ph.Scroll == nil || ph.ScrollState() != ph.Scroll || ph.Scroll.Y() != 0 {
+		t.Fatal("PendingHooksState.SyncWorkspace 与 ScrollState 应安全初始化")
+	}
+
+	var runs HookRunsModalState
+	runs.Show("s1")
+	if runs.Scroll == nil || runs.ScrollState() != runs.Scroll || runs.Scroll.Y() != 0 {
+		t.Fatal("HookRunsModalState.Show 与 ScrollState 应安全初始化")
+	}
+
+	var hub HubState
+	if hub.SearchHandleFor(TabSkills) != &hub.SkillsSearchHandle ||
+		hub.SearchHandleFor(TabConnectors) != &hub.ConnectorsSearchHandle ||
+		hub.SearchHandleFor(TabPlugins) != &hub.PluginsSearchHandle {
+		t.Fatal("SearchHandleFor 应按页签返回对应 *ui.Element 字段地址")
+	}
+	hub.SetTab(TabConnectors)
+	hub.EnterCollection("c1")
+	hub.ExitCollection()
+	if hub.HubScroll == nil || hub.HubScrollState() != hub.HubScroll || hub.HubScroll.Y() != 0 {
+		t.Fatal("HubState 切换页签与下钻应安全初始化并复位 HubScroll")
+	}
+
+	var mem MemoryPreviewState
+	mem.Show(memory.MemoryFileRef{Kind: "user", Path: "/tmp/u.md"}, "", "hi")
+	mem.Close()
+	if mem.Scroll == nil || mem.ScrollState() != mem.Scroll || mem.Scroll.Y() != 0 {
+		t.Fatal("MemoryPreviewState Show/Close/ScrollState 应安全初始化并复位")
+	}
+}

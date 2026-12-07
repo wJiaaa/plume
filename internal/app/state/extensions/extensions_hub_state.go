@@ -103,13 +103,13 @@ type HubState struct {
 
 	// 三类各自独立搜索状态与 FocusBind 句柄，切页时互不覆盖、互不串扰。
 	SkillsQuery            string
-	SkillsSearchHandle     ui.Handle
+	SkillsSearchHandle     ui.Element
 	SkillsFocusField       string
 	ConnectorsQuery        string
-	ConnectorsSearchHandle ui.Handle
+	ConnectorsSearchHandle ui.Element
 	ConnectorsFocusField   string
 	PluginsQuery           string
-	PluginsSearchHandle    ui.Handle
+	PluginsSearchHandle    ui.Element
 	PluginsFocusField      string
 
 	ExpandedCollections map[string]bool
@@ -127,7 +127,7 @@ type HubState struct {
 	ServerEditor       ServerEditorState
 	DeleteServerTarget *mcp.ServerConfig
 
-	NewPluginMenuAnchor    ui.Handle
+	NewPluginMenuAnchor    ui.Element
 	LocalUpload            LocalPluginUploadState
 	StewardConfirmPluginID string
 	StewardConfirmName     string
@@ -135,7 +135,7 @@ type HubState struct {
 
 	ActionError  string
 	ActionNotice string
-	HubScroll    ui.ScrollState
+	HubScroll    *ui.ScrollState
 	Market       HubMarketState
 }
 
@@ -170,6 +170,7 @@ func (s *HubState) EnsureInit() {
 	if s.InlineSettingsOpen == nil {
 		s.InlineSettingsOpen = map[string]bool{}
 	}
+	ensureScroll(&s.HubScroll)
 }
 
 // SetTab 切换扩展中心分类页签；离开技能页时退出合集下钻，退出详情页并保留三类各自独立搜索词与筛选态。
@@ -190,7 +191,7 @@ func (s *HubState) SetTab(tab HubTab) {
 	if next != TabSkills {
 		s.DrillCollectionID = ""
 	}
-	s.HubScroll.Y = 0
+	resetScroll(&s.HubScroll)
 }
 
 // QueryPtr 返回指定分类页签对应的独立搜索字符串指针。
@@ -221,8 +222,8 @@ func (s *HubState) SetQuery(tab HubTab, query string) {
 	*s.QueryPtr(tab) = query
 }
 
-// SearchHandleFor 返回指定分类页签对应的搜索输入框 ui.Handle。
-func (s *HubState) SearchHandleFor(tab HubTab) *ui.Handle {
+// SearchHandleFor 返回指定分类页签对应的搜索输入框 ui.Element 引用。
+func (s *HubState) SearchHandleFor(tab HubTab) *ui.Element {
 	switch NormalizeHubTab(tab) {
 	case TabConnectors:
 		return &s.ConnectorsSearchHandle
@@ -316,7 +317,7 @@ func (s *HubState) EnterCollection(collectionID string) {
 	s.EnsureInit()
 	s.ActiveTab = TabSkills
 	s.DrillCollectionID = strings.TrimSpace(collectionID)
-	s.HubScroll.Y = 0
+	resetScroll(&s.HubScroll)
 }
 
 // ExitCollection 退出技能合集下钻视图，回到技能全览。
@@ -325,7 +326,7 @@ func (s *HubState) ExitCollection() {
 		return
 	}
 	s.DrillCollectionID = ""
-	s.HubScroll.Y = 0
+	resetScroll(&s.HubScroll)
 }
 
 // OpenLocalUploadReview 打开本地插件权限审阅与 SHA-256 指纹确认弹窗。

@@ -57,7 +57,7 @@ type JobOutputCache struct {
 	Loaded    bool
 	Done      bool
 	UpdatedAt time.Time
-	Scroll    ui.ScrollState
+	Scroll    *ui.ScrollState
 }
 
 // ForceKillConfirm 保存停止中后台任务再次触发强停前的二次确认上下文。
@@ -86,7 +86,7 @@ type JobsPanelState struct {
 	FullLogTruncated  bool
 	FullLogError      string
 	FullLogLoading    bool
-	FullLogScroll     ui.ScrollState
+	FullLogScroll     *ui.ScrollState
 
 	Endpoints          map[string][]bgjobs.ServiceEndpoint
 	EndpointsSessionID string
@@ -103,7 +103,7 @@ type JobsPanelState struct {
 	HighlightUntil time.Time
 	LocateMissing  string
 
-	Scroll ui.ScrollState
+	Scroll *ui.ScrollState
 }
 
 // EnsureInit 惰性初始化内部字典与默认折叠开关（已结束分组默认展开）。
@@ -124,6 +124,8 @@ func (s *JobsPanelState) EnsureInit() {
 	if s.Endpoints == nil {
 		s.Endpoints = map[string][]bgjobs.ServiceEndpoint{}
 	}
+	ensureScroll(&s.Scroll)
+	ensureScroll(&s.FullLogScroll)
 }
 
 // ResetForSession 在切换会话时幂等清理失效的展开态、端口发现缓存、完整日志抽屉与强停确认框。
@@ -152,7 +154,7 @@ func (s *JobsPanelState) ResetForSession(sessionID string) {
 	s.HighlightJobID = ""
 	s.HighlightUntil = time.Time{}
 	s.LocateMissing = ""
-	s.Scroll.Y = 0
+	resetScroll(&s.Scroll)
 }
 
 // ToggleExpanded 切换指定任务卡片的展开状态，展开时同步设为选中任务。
@@ -181,12 +183,12 @@ func (s *JobsPanelState) IsExpanded(jobID string) bool {
 // OutputCacheFor 返回指定任务的输出缓存槽位，不存在时自动创建。
 func (s *JobsPanelState) OutputCacheFor(jobID string) *JobOutputCache {
 	if s == nil || jobID == "" {
-		return &JobOutputCache{}
+		return &JobOutputCache{Scroll: ui.NewScrollState()}
 	}
 	s.EnsureInit()
 	c, ok := s.Outputs[jobID]
 	if !ok {
-		c = &JobOutputCache{}
+		c = &JobOutputCache{Scroll: ui.NewScrollState()}
 		s.Outputs[jobID] = c
 	}
 	return c
@@ -265,7 +267,7 @@ func (s *JobsPanelState) OpenFullLog(job bgjobs.JobSnapshot) {
 	s.FullLogTruncated = false
 	s.FullLogError = ""
 	s.FullLogLoading = true
-	s.FullLogScroll.Y = 0
+	resetScroll(&s.FullLogScroll)
 }
 
 // SetFullLogResult 写入 ≤2MiB 完整日志读取结果。
@@ -292,7 +294,7 @@ func (s *JobsPanelState) CloseFullLog() {
 	s.FullLogTruncated = false
 	s.FullLogError = ""
 	s.FullLogLoading = false
-	s.FullLogScroll.Y = 0
+	resetScroll(&s.FullLogScroll)
 }
 
 // RequestForceKill 在任务处于 StatusStopping 时进入强停二次确认态；非停止中任务拒绝直接弹窗。

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
@@ -80,7 +81,7 @@ type SidebarBadge struct {
 	Label   string
 	Tooltip string
 	Icon    *ui.SVG
-	Color   ui.Color
+	Color   s.Color
 	Muted   bool
 }
 
@@ -326,7 +327,7 @@ type NotificationItem struct {
 	SessionID string
 	Title     string
 	Status    string
-	Color     ui.Color
+	Color     s.Color
 	Unread    bool
 	Priority  int
 	OnClick   func(c *ui.Context)

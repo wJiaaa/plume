@@ -94,7 +94,7 @@ func (p *fullStubPlugin) AllowToolForSession(sessionID, _ string) bool {
 func (p *fullStubPlugin) IsStageActive() bool         { return p.stageActive }
 func (p *fullStubPlugin) ActiveSessionID() string     { return p.activeSessID }
 func (p *fullStubPlugin) VisibleSessionIDs() []string { return slices.Clone(p.visibleSess) }
-func (p *fullStubPlugin) BuildStageBody(_ *ui.Context, _ theme.Palette, _, _ float32, _ func(PaneRenderReq)) bool {
+func (p *fullStubPlugin) BuildStageBody(_ theme.Palette, _, _ float32, _ func(PaneRenderReq)) bool {
 	return p.stageActive
 }
 
@@ -106,17 +106,17 @@ func (p *fullStubPlugin) SessionMenuItems(_ SidebarSessionReq, _ locales.Message
 	return []SidebarMenuItem{{Key: p.manifest.ID, Placement: SidebarMenuOpenIn, Title: p.manifest.ID}}
 }
 
-func (p *fullStubPlugin) InterceptSessionClick(_ *ui.Context, _ string, _ ui.Modifiers) bool {
+func (p *fullStubPlugin) InterceptSessionClick(_ string, _ ui.Modifiers) bool {
 	return false
 }
 
 func (p *fullStubPlugin) MatchToolCard(req ToolCardReq) bool { return req.ToolName == p.manifest.ID }
-func (p *fullStubPlugin) BuildToolCard(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ ToolCardReq) {
+func (p *fullStubPlugin) BuildToolCard(_ theme.Palette, _ locales.Messages, _ ToolCardReq) {
 }
 func (p *fullStubPlugin) MatchDeliveryRow(req DeliveryRowReq) bool {
 	return req.DeliveryKind == p.manifest.ID
 }
-func (p *fullStubPlugin) BuildDeliveryRow(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ DeliveryRowReq) {
+func (p *fullStubPlugin) BuildDeliveryRow(_ theme.Palette, _ locales.Messages, _ DeliveryRowReq) {
 }
 
 func (p *fullStubPlugin) PanelSpecs(_ locales.Messages) []PluginPanelSpec {
@@ -125,10 +125,10 @@ func (p *fullStubPlugin) PanelSpecs(_ locales.Messages) []PluginPanelSpec {
 	}
 	return []PluginPanelSpec{{Kind: p.panelKind, Title: p.manifest.ID, Order: p.priority}}
 }
-func (p *fullStubPlugin) BuildPanelBody(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ PanelBodyReq) {
+func (p *fullStubPlugin) BuildPanelBody(_ theme.Palette, _ locales.Messages, _ PanelBodyReq) {
 }
-func (p *fullStubPlugin) CleanupPanelTab(_ int, _ string)                         {}
-func (p *fullStubPlugin) PanelConsumesEscape(_ *ui.Context, _ int, _ string) bool { return false }
+func (p *fullStubPlugin) CleanupPanelTab(_ int, _ string)          {}
+func (p *fullStubPlugin) PanelConsumesEscape(_ int, _ string) bool { return false }
 
 func (p *fullStubPlugin) CmdKEntries(_ string, _ locales.Messages) []PluginCmdKEntry {
 	return []PluginCmdKEntry{{ID: p.manifest.ID, Title: p.manifest.ID}}
@@ -136,7 +136,7 @@ func (p *fullStubPlugin) CmdKEntries(_ string, _ locales.Messages) []PluginCmdKE
 func (p *fullStubPlugin) SlashCommands(_ locales.Messages) []commands.Entry {
 	return []commands.Entry{{Name: p.manifest.ID}}
 }
-func (p *fullStubPlugin) HandleGlobalShortcut(_ *ui.Context, _ string) bool { return false }
+func (p *fullStubPlugin) HandleGlobalShortcut(_ string) bool { return false }
 
 func (p *fullStubPlugin) MentionItems(_ MentionQuery, _ locales.Messages) []MentionItem {
 	return []MentionItem{{ID: p.manifest.ID, InsertText: "@" + p.manifest.ID, Priority: p.priority}}
@@ -147,7 +147,7 @@ func (p *fullStubPlugin) SelectionActions(_ SelectionActionReq, _ locales.Messag
 func (p *fullStubPlugin) QueueActions(_ QueueActionReq, _ locales.Messages) []QueueActionItem {
 	return []QueueActionItem{{Key: p.manifest.ID, Label: p.manifest.ID}}
 }
-func (p *fullStubPlugin) BuildComposerAbove(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ ComposerAboveReq) {
+func (p *fullStubPlugin) BuildComposerAbove(_ theme.Palette, _ locales.Messages, _ ComposerAboveReq) {
 }
 func (p *fullStubPlugin) EnvironmentSections(_ EnvironmentSectionReq, _ locales.Messages) []environment.SectionSnapshot {
 	return []environment.SectionSnapshot{{ID: environment.SectionID(p.manifest.ID), Place: environment.PlaceBackground}}
@@ -158,12 +158,12 @@ func (p *fullStubPlugin) RailPages(_ locales.Messages) []RailPageSpec {
 	}
 	return []RailPageSpec{{ID: p.railPageID, Title: p.manifest.ID, Order: p.priority}}
 }
-func (p *fullStubPlugin) BuildRailPage(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ string, _, _ float32) {
+func (p *fullStubPlugin) BuildRailPage(_ theme.Palette, _ locales.Messages, _ string, _, _ float32) {
 }
 func (p *fullStubPlugin) NotificationItems(_ theme.Palette, _ locales.Messages) []NotificationItem {
 	return []NotificationItem{{ID: p.manifest.ID, Title: p.manifest.ID, Priority: p.priority}}
 }
-func (p *fullStubPlugin) BuildSettingsBody(_ *ui.Context, _ theme.Palette, _ locales.Messages) {}
+func (p *fullStubPlugin) BuildSettingsBody(_ theme.Palette, _ locales.Messages) {}
 
 func (p *fullStubPlugin) OnSessionEvent(ev SessionEvent) {
 	p.mu.Lock()
@@ -605,7 +605,7 @@ func (s *slotStubContributor) SessionDeleteNote(_ string) (SessionDeleteNote, bo
 	return s.note, s.hasNote
 }
 
-func (s *slotStubContributor) BuildComposerChips(_ *ui.Context, _ theme.Palette, sessionID string) {
+func (s *slotStubContributor) BuildComposerChips(_ theme.Palette, sessionID string) {
 	if s.chipTrace != nil {
 		*s.chipTrace = append(*s.chipTrace, s.id+":"+sessionID)
 	}

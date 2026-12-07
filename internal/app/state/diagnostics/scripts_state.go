@@ -42,13 +42,13 @@ type ScriptEditorForm struct {
 	StopOnArchive       bool
 
 	IconMenuOpen bool
-	IconAnchor   ui.Handle
+	IconAnchor   ui.Element
 
 	// FocusField 绑定到全部文本输入框的 FocusBind（"name" | "command" | "preview" | ""），支持按 Esc 真正失焦。
 	FocusField    string
-	NameHandle    ui.Handle
-	CommandHandle ui.Handle
-	PreviewHandle ui.Handle
+	NameHandle    ui.Element
+	CommandHandle ui.Element
+	PreviewHandle ui.Element
 
 	Error  string
 	Saving bool
@@ -159,7 +159,7 @@ type ScriptsSettingsState struct {
 	Scope             ScriptScopeKind
 	SelectedProjectID string
 	ScopeMenuOpen     bool
-	ScopeAnchor       ui.Handle
+	ScopeAnchor       ui.Element
 
 	Editor ScriptEditorForm
 	Import RepoImportState
@@ -168,7 +168,7 @@ type ScriptsSettingsState struct {
 	DeleteTarget *scripts.ProjectScript
 	ActionError  string
 
-	Scroll ui.ScrollState
+	Scroll *ui.ScrollState
 }
 
 // EnsureInit 保证默认作用域有效（缺省为 ScopeGlobal）。
@@ -182,6 +182,7 @@ func (s *ScriptsSettingsState) EnsureInit() {
 	if s.Scope == ScopeGlobal {
 		s.SelectedProjectID = ""
 	}
+	ensureScroll(&s.Scroll)
 }
 
 // SelectGlobal 切换到全局默认作用域并重置项目专属导入状态与浮层。

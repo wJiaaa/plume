@@ -62,7 +62,7 @@ const (
 // TraceExportState 记录调用轨迹导出菜单与最近一次 JSON/Markdown 导出反馈。
 type TraceExportState struct {
 	MenuOpen       bool
-	MenuAnchor     ui.Handle
+	MenuAnchor     ui.Element
 	LastFormat     string // "json" | "md"
 	LastCount      int
 	LastBytes      int
@@ -90,7 +90,7 @@ type TracePanelState struct {
 
 	Query           string
 	FocusField      string // 经 ui.FocusBind 支持搜索框按 Esc 真正失焦
-	SearchHandle    ui.Handle
+	SearchHandle    ui.Element
 	SelectedSources map[corediag.Source]bool
 	SelectedStatus  corediag.Status
 	TimeRange       *TimeRange
@@ -111,18 +111,18 @@ type TracePanelState struct {
 	DetailResizing    bool
 	DetailDragStartW  float32
 	DetailDragAccumX  float32
-	DetailResizeFocus ui.Handle
+	DetailResizeFocus ui.Element
 
 	LoadedRequestID   string
 	LoadedRequestJSON string
 	LoadedRequestErr  string
 
 	FilterMenuOpen   bool
-	FilterMenuAnchor ui.Handle
+	FilterMenuAnchor ui.Element
 	Export           TraceExportState
 
-	ListScroll   ui.ScrollState
-	DetailScroll ui.ScrollState
+	ListScroll   *ui.ScrollState
+	DetailScroll *ui.ScrollState
 }
 
 // EnsureInit 惰性初始化内部集合、默认详情宽（380px）与跟随最新开关。
@@ -148,6 +148,8 @@ func (s *TracePanelState) EnsureInit() {
 		s.FollowLatest = true
 		s.followInit = true
 	}
+	ensureScroll(&s.ListScroll)
+	ensureScroll(&s.DetailScroll)
 }
 
 // SwitchSession 切换活动会话：保留各会话已缓存的时间线，仅重置当前面板的选中、框选与浮层态。
@@ -169,8 +171,8 @@ func (s *TracePanelState) SwitchSession(sessionID string) {
 	s.LoadedRequestID = ""
 	s.LoadedRequestJSON = ""
 	s.LoadedRequestErr = ""
-	s.ListScroll.Y = 0
-	s.DetailScroll.Y = 0
+	resetScroll(&s.ListScroll)
+	resetScroll(&s.DetailScroll)
 }
 
 // SessionCache 返回指定会话的时间线缓存槽位（不存在则新建）。
@@ -290,7 +292,7 @@ func (s *TracePanelState) SelectEntry(e corediag.Entry) {
 		s.LoadedRequestJSON = ""
 		s.LoadedRequestErr = ""
 	}
-	s.DetailScroll.Y = 0
+	resetScroll(&s.DetailScroll)
 }
 
 // ClearSelection 关闭详情抽屉并清理选中状态。

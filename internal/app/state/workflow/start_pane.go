@@ -7,16 +7,16 @@ import "github.com/egoist/mygo/ui"
 type StartPaneState struct {
 	SessionID           string
 	Query               string
-	QueryHandle         ui.Handle
+	QueryHandle         ui.Element
 	ExpandedSections    map[string]bool
 	CustomizeMenuOpen   bool
 	CustomizeMenuIdx    int
-	CustomizeBtnHandle  ui.Handle
-	CustomizeMenuHandle ui.Handle
+	CustomizeBtnHandle  ui.Element
+	CustomizeMenuHandle ui.Element
 	PluginsMenuOpen     bool
 	PluginsMenuIdx      int
-	PluginsBtnHandle    ui.Handle
-	PluginsMenuHandle   ui.Handle
+	PluginsBtnHandle    ui.Element
+	PluginsMenuHandle   ui.Element
 
 	CacheSessionID string
 	CacheSignature string

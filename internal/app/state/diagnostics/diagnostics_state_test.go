@@ -185,3 +185,48 @@ func TestScriptEditorFormAndSetupStatusBar(t *testing.T) {
 		t.Fatal("停用后不应再激活或触发回调")
 	}
 }
+
+func TestScrollStateLazyInitAndSafeReset(t *testing.T) {
+	var jobs JobsPanelState
+	jobs.ResetForSession("s1")
+	if jobs.Scroll == nil || jobs.Scroll.Y() != 0 {
+		t.Fatalf("ResetForSession 应安全初始化并复位 Scroll，got=%v", jobs.Scroll)
+	}
+	jobs.OpenFullLog(bgjobs.JobSnapshot{ID: "j1"})
+	if jobs.FullLogScroll == nil || jobs.FullLogScroll.Y() != 0 {
+		t.Fatalf("OpenFullLog 应安全初始化 FullLogScroll，got=%v", jobs.FullLogScroll)
+	}
+	jobs.CloseFullLog()
+	if got := jobs.ScrollState(); got != jobs.Scroll || got.Y() != 0 {
+		t.Fatalf("ScrollState 应复用已初始化的实例")
+	}
+	if got := jobs.FullLogScrollState(); got != jobs.FullLogScroll || got.Y() != 0 {
+		t.Fatalf("FullLogScrollState 应复用已初始化的实例")
+	}
+	cache := jobs.OutputCacheFor("j1")
+	if cache.Scroll == nil || cache.ScrollState() != cache.Scroll || cache.Scroll.Y() != 0 {
+		t.Fatalf("OutputCacheFor 应初始化有效 ScrollState")
+	}
+	var zeroCache JobOutputCache
+	if sc := zeroCache.ScrollState(); sc == nil || zeroCache.Scroll != sc || sc.Y() != 0 {
+		t.Fatalf("零值 JobOutputCache.ScrollState 应惰性初始化有效实例")
+	}
+
+	var scriptsSt ScriptsSettingsState
+	if sc := scriptsSt.ScrollState(); sc == nil || scriptsSt.Scroll != sc || sc.Y() != 0 {
+		t.Fatalf("ScriptsSettingsState.ScrollState 应惰性初始化有效实例")
+	}
+
+	var trace TracePanelState
+	trace.SwitchSession("s1")
+	if trace.ListScroll == nil || trace.DetailScroll == nil {
+		t.Fatalf("SwitchSession 应安全初始化 ListScroll 与 DetailScroll")
+	}
+	trace.SelectEntry(corediag.Entry{ID: "e1", Turn: 1})
+	if trace.ListScrollState() != trace.ListScroll || trace.DetailScrollState() != trace.DetailScroll {
+		t.Fatalf("TracePanelState ScrollState 访问器应复用已初始化实例")
+	}
+	if trace.ListScroll.Y() != 0 || trace.DetailScroll.Y() != 0 {
+		t.Fatalf("复位后滚动位置应为 0")
+	}
+}
