@@ -1,7 +1,7 @@
-// Package ssh 实现 plume.ssh SSH/SFTP 三栏运维台与独立 AI 运维助手的 L3 原生 MyGo UI。
+// Package ssh 实现 plume.ssh SSH/SFTP 三栏运维台与独立 AI 运维助手的 L3 原生 MyGo 1.0 UI。
 // 严禁反向导入 plume/internal/app/shell，亦严禁调用 terminal.UseTheme 或在界面/模型中回显密码。
 //
-// plugin.go 定义 Plugin 主体、Manifest/Activate/Deactivate、RailPage/Notification/Agent/SessionEvent 契约接线。
+// plugin.go 定义 Plugin 主体、Manifest/Activate/Deactivate、RailPage/Notification/Settings/Agent/SessionEvent 契约接线。
 package ssh
 
 import (
@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/shell/builtin/childchat"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -49,6 +50,7 @@ var (
 	_ stateplugins.RailPageSidebarContributor = (*Plugin)(nil)
 	_ stateplugins.RailPageOverlayContributor = (*Plugin)(nil)
 	_ stateplugins.NotificationContributor    = (*Plugin)(nil)
+	_ stateplugins.SettingsContributor        = (*Plugin)(nil)
 	_ stateplugins.AgentContributor           = (*Plugin)(nil)
 	_ stateplugins.SessionEventSubscriber     = (*Plugin)(nil)
 )
@@ -80,18 +82,19 @@ type Plugin struct {
 	rightOpen       bool
 	sftpOpen        bool
 	hostSearch      string
-	hostSearchH     ui.Handle
+	hostSearchEl    ui.Element
 	collapsedGroups map[string]bool
-	hostsScroll     ui.ScrollState
-	drawerScroll    ui.ScrollState
-	sftpScroll      ui.ScrollState
+	hostsScroll     *ui.ScrollState
+	drawerScroll    *ui.ScrollState
+	sftpScroll      *ui.ScrollState
 	childPane       *childchat.ChildPane
+
+	// MyGo 1.0 细粒度响应式信号（仅主线程读写）
+	ui sshUISignals
 
 	// 审批卡编辑草稿（按 approvalID 保存操作员改写的命令）
 	approvalDrafts map[string]string
-
-	// SFTP 抽屉状态
-	sftpState sftpUIState
+	sftpState      sftpUIState
 
 	// 模态弹窗状态
 	hostModal   *hostFormModal
@@ -159,12 +162,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 
 	p.store.Store(st)
 	old := p.life.Swap(&sshLifecycle{
-		host:      ctx,
-		pool:      pool,
-		gate:      gate,
-		poller:    poller,
-		runCtx:    runCtx,
-		runCancel: cancel,
+		host: ctx, pool: pool, gate: gate, poller: poller, runCtx: runCtx, runCancel: cancel,
 	})
 	if old != nil {
 		if old.gate != nil {
@@ -197,6 +195,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 停用 SSH 运维台插件：拒绝滞留审批、停止监控、关闭所有 SSH/SFTP 连接并完整清空全部界面与弹窗态。
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
+	p.ui.mounted.Store(false)
 	p.onSSHPage.Store(false)
 	p.windowFocused.Store(false)
 
@@ -228,6 +227,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.importModal = nil
 	p.batchModal = nil
 	p.approvalDrafts = map[string]string{}
+	p.ui.reset()
 	if pool != nil {
 		pool.CloseAll()
 	}
@@ -241,9 +241,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 }
 
 // Store 返回当前已打开的加密主机库（供单测与内部组件访问）。
-func (p *Plugin) Store() *domain.Store {
-	return p.store.Load()
-}
+func (p *Plugin) Store() *domain.Store { return p.store.Load() }
 
 // Pool 返回当前活跃的 SSH 连接池。
 func (p *Plugin) Pool() *domain.Pool {
@@ -275,7 +273,6 @@ func (p *Plugin) RailPages(m locales.Messages) []stateplugins.RailPageSpec {
 	if !p.enabled.Load() {
 		return nil
 	}
-	// 每帧活动栏渲染均同步一次页面可见与焦点态，确保切离 SSH 页时立即暂停 5s 监控轮询。
 	p.syncMetricsActive()
 	badge := 0
 	if g := p.Gate(); g != nil {
@@ -292,9 +289,7 @@ func (p *Plugin) RailPages(m locales.Messages) []stateplugins.RailPageSpec {
 }
 
 // HasRailPageOverlay 报告 SSH 独立页内是否打开模态弹窗，阻止宿主 Escape 绕过页内弹窗直接离开 SSH 页。
-func (p *Plugin) HasRailPageOverlay() bool {
-	return p.HasAnyModal()
-}
+func (p *Plugin) HasRailPageOverlay() bool { return p.HasAnyModal() }
 
 // --- NotificationContributor ---
 
@@ -323,16 +318,14 @@ func (p *Plugin) NotificationItems(pal theme.Palette, m locales.Messages) []stat
 			Color:     pal.Danger,
 			Unread:    !onSSHPage,
 			Priority:  1,
-			OnClick: func(c *ui.Context) {
+			OnClick: func() {
 				if p.app != nil {
 					p.app.OpenPluginRailPage(domain.RailPageID)
 					p.app.Overlays.NotifyMenuOpen = false
+					p.app.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins, kit.DomainSidebar, kit.DomainSettings)
 				}
-				p.rightOpen = true
+				p.setRightOpen(true)
 				p.requestRepaint()
-				if c != nil {
-					c.Invalidate()
-				}
 			},
 		})
 	}
@@ -356,10 +349,7 @@ func (p *Plugin) AgentTools() []agent.Tool {
 
 // AgentHooks 注册仅针对 SSH 运维助手会话生效的系统提示词钩子。
 func (p *Plugin) AgentHooks() []agent.Hook {
-	return []agent.Hook{{
-		Name:       "ssh-ops-assistant",
-		PromptHook: sshPromptHook{p: p},
-	}}
+	return []agent.Hook{{Name: "ssh-ops-assistant", PromptHook: sshPromptHook{p: p}}}
 }
 
 // AllowToolForSession 严格限制仅本插件独立运维助手会话允许使用 ssh_sessions 与 ssh_run，主对话与其他子会话一律禁止。
@@ -386,7 +376,11 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	}
 	switch ev.Kind {
 	case stateplugins.EventPaneFocusChanged:
-		p.dispatchUI(p.syncMetricsActive)
+		p.dispatchUI(func() {
+			if p.syncMetricsActive() {
+				p.notifyMetrics()
+			}
+		})
 	case stateplugins.EventSessionDeleted:
 		if p.isAssistantSession(ev.SessionID) {
 			p.clearAssistantIDIf(ev.SessionID)

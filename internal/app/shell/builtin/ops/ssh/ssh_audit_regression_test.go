@@ -143,7 +143,7 @@ func TestDeactivateCleanupOverlayContributorImportGenAndMetricsFocus(t *testing.
 	plug.hostModal = nil
 
 	// 2. openImportDialog 世代防复活：打开后用户立刻关闭弹窗，迟到的文件解析回调绝不可复活弹窗。
-	plug.openImportDialog(nil, locales.In("zh-Hans"))
+	plug.openImportDialog(locales.In("zh-Hans"))
 	<-dialogStarted
 	dispatchMu.Lock()
 	plug.importGen++
@@ -276,8 +276,8 @@ func TestSFTPRenameTraversalGuardCancelChainAndTofuNoOverwrite(t *testing.T) {
 	}
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		plug.buildTofuModal(c, pal, locales.In("zh-Hans"))
+	tester := ui.NewTester(func() {
+		plug.buildTofuModal(pal, locales.In("zh-Hans"))
 	}, 900, 600)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -285,6 +285,7 @@ func TestSFTPRenameTraversalGuardCancelChainAndTofuNoOverwrite(t *testing.T) {
 		t.Fatalf("点击 TOFU 信任按钮失败: %v", err)
 	}
 	tester.Frame()
+	assertCleanSSHSignals(t, tester)
 	if kh, _ := plug.Store().KnownHost("10.9.9.9:22"); kh.Fingerprint != "SHA256:original" {
 		t.Fatalf("TOFU 确认不得覆写既有不同指纹，got=%+v", kh)
 	}
@@ -544,10 +545,11 @@ func TestR2L204_MetricsProbeReadsAtomicFocusWithoutOffUIWindowMapRace(t *testing
 	windows["main"] = true
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		plug.BuildRailPage(c, pal, locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
+	tester := ui.NewTester(func() {
+		plug.BuildRailPage(pal, locales.In("zh-Hans"), domain.RailPageID, 1280, 760)
 	}, 1280, 760)
 	tester.Frame()
+	assertCleanSSHSignals(t, tester)
 	if !plug.windowFocused.Load() || !plug.metricsPoller().IsActive() {
 		t.Fatal("BuildRailPage 同步恢复聚焦后 windowFocused 与 poller.IsActive 应为 true")
 	}

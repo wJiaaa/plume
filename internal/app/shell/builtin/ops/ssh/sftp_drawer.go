@@ -4,9 +4,11 @@ package ssh
 import (
 	"path"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/atoms/action"
@@ -16,52 +18,81 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildSFTPDrawer(c *ui.Context, pal theme.Palette, m locales.Messages, totalH float32) {
+func (p *Plugin) buildSFTPDrawer(pal theme.Palette, m locales.Messages, totalH float32) {
 	drawerH := float32(236)
 	if totalH > 0 {
 		drawerH = min(float32(280), max(float32(180), totalH*0.36))
 	}
-	reduced := p.app != nil && p.app.ReduceMotion(c)
+	reduced := pal.Reduced || p.reduceMotion()
+	dragOver := ui.NewSignal(false)
 
-	drawer := ui.Column(c.Key("ssh-sftp-drawer")).FillWidth().Height(drawerH).Shrink(0).
-		Background(pal.Sidebar).BorderWidth(1, 0, 0, 0).BorderColor(pal.Line).Clip()
+	drawer := ui.Column().Key("ssh-sftp-drawer").Style(
+		s.Width(s.Fill), s.Height(drawerH), s.NoShrink(true),
+		s.Background(pal.Sidebar), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.Line),
+		s.Overflow(s.Clip),
+	)
 
 	// 支持从本地文件系统直接拖入文件上传（覆盖远端同名文件，拒绝文件夹与非常规文件）。
-	if dropped := drawer.DroppedFiles(); len(dropped) > 0 {
-		p.uploadLocalPathsAsync(dropped)
-	}
-	dragOver := drawer.FileDragOver()
+	drawer.OnFileDragOver(func(over bool) {
+		dragOver.Set(over)
+	}).OnFileDrop(func(files []string) {
+		dragOver.Set(false)
+		if len(files) > 0 {
+			p.uploadLocalPathsAsync(files)
+		}
+	})
 
 	// F2 触发选中条目原位改名；Delete / Backspace 删除选中文件或空目录。
-	if sel, ok := p.selectedSFTPEntry(); ok && p.sftpState.renamingPath == "" {
-		if drawer.Shortcut(0, ui.KeyF2) {
-			p.sftpState.renamingPath = sel.Path
-			p.sftpState.renameDraft = sel.Name
-			c.Invalidate()
+	triggerDelete := func() {
+		if p.sftpState.renamingPath != "" || p.sftpState.client == nil {
+			return
 		}
-		if drawer.Shortcut(0, ui.KeyDelete) || drawer.Shortcut(0, ui.KeyBackspace) {
-			if p.sftpState.client != nil {
-				p.sftpState.pendingDelete = &pendingSFTPDelete{
-					sessionID: p.sftpState.sessionID,
-					client:    p.sftpState.client,
-					entry:     sel,
-				}
-				c.Invalidate()
+		if sel, ok := p.selectedSFTPEntry(); ok {
+			p.sftpState.pendingDelete = &pendingSFTPDelete{
+				sessionID: p.sftpState.sessionID,
+				client:    p.sftpState.client,
+				entry:     sel,
 			}
+			p.notifyModals()
 		}
 	}
+	drawer.OnShortcut(0, ui.KeyF2, func() {
+		if p.sftpState.renamingPath != "" {
+			return
+		}
+		if sel, ok := p.selectedSFTPEntry(); ok {
+			p.sftpState.renamingPath = sel.Path
+			p.sftpState.renameDraft = sel.Name
+			p.notifySFTP()
+		}
+	})
+	drawer.OnShortcut(0, ui.KeyDelete, triggerDelete)
+	drawer.OnShortcut(0, ui.KeyBackspace, triggerDelete)
 
 	drawer.Children(func() {
 		// 1. 顶部工具栏
-		ui.Row(c.Key("ssh-sftp-bar")).FillWidth().Height(34).Padding(0, theme.Space10).Gap(theme.Space6).
-			AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Text(c, m.SshSftpTitle()).FontSize(theme.FontLabel).FontWeight(theme.WeightSemibold).TextColor(pal.Ink).NoWrap().Shrink(0)
-			ui.Text(c, p.sftpState.cwd).FontSize(theme.FontMicro).TextColor(pal.InkMuted).Grow(1).MinWidth(0).SingleLine().TruncateStart().Tooltip(p.sftpState.cwd)
-			action.Button(c, pal, action.ButtonSpec{
+		ui.Row().Key("ssh-sftp-bar").Style(
+			s.Width(s.Fill), s.Height(34), s.NoShrink(true),
+			s.Padding(0, theme.Space10), s.Gap(theme.Space6),
+			s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
+		).Children(func() {
+			ui.Text(m.SshSftpTitle()).Style(
+				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold),
+				s.TextColor(pal.Ink), s.SingleLine(true), s.NoShrink(true),
+			)
+			cwdReader := func() string {
+				_ = p.watchSFTP()
+				return p.sftpState.cwd
+			}
+			ui.Text(cwdReader).Style(
+				s.FontSize(theme.FontMicro), s.TextColor(pal.InkMuted),
+				s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+			).TruncateStart().Tooltip(cwdReader)
+			action.Button(pal, action.ButtonSpec{
 				Key: "ssh-sftp-home", Label: m.SshSftpHome(), Tone: action.ToneGhost, Size: action.SizeXS,
 				OnClick: func() { p.openSFTPForActiveTab() },
 			})
-			action.Button(c, pal, action.ButtonSpec{
+			action.Button(pal, action.ButtonSpec{
 				Key: "ssh-sftp-up", Label: m.SshSftpUp(), Tone: action.ToneGhost, Size: action.SizeXS,
 				OnClick: func() {
 					if p.sftpState.cwd != "" && p.sftpState.cwd != "/" {
@@ -69,67 +100,89 @@ func (p *Plugin) buildSFTPDrawer(c *ui.Context, pal theme.Palette, m locales.Mes
 					}
 				},
 			})
-			action.Button(c, pal, action.ButtonSpec{
+			action.Button(pal, action.ButtonSpec{
 				Key: "ssh-sftp-refresh", Label: m.SshSftpRefresh(), Icon: icons.RefreshCw, Tone: action.ToneGhost, Size: action.SizeXS,
 				OnClick: func() { p.refreshSFTPDir(p.sftpState.cwd) },
 			})
-			action.Button(c, pal, action.ButtonSpec{
+			action.Button(pal, action.ButtonSpec{
 				Key: "ssh-sftp-upload", Label: m.SshSftpUpload(), Icon: icons.CloudUpload, Tone: action.ToneOutline, Size: action.SizeXS,
 				OnClick: func() { p.pickAndUploadSFTP(m) },
 			})
-			if p.sftpState.transferring && p.sftpState.opCancel != nil {
-				action.Button(c, pal, action.ButtonSpec{
-					Key: "ssh-sftp-cancel", Label: m.CommonCancel(), Icon: icons.Close, Tone: action.ToneDangerOutline, Size: action.SizeXS,
-					OnClick: func() {
-						p.cancelSFTPOperation()
-						c.Invalidate()
-					},
+			ui.Show(func() bool {
+				_ = p.watchSFTP()
+				return p.sftpState.transferring && p.sftpState.opCancel != nil
+			}, func() {
+				action.Button(pal, action.ButtonSpec{
+					Key: "ssh-sftp-cancel", Label: m.CommonCancel(), Icon: icons.Close,
+					Tone: action.ToneDangerOutline, Size: action.SizeXS,
+					OnClick: func() { p.cancelSFTPOperation() },
 				})
-			}
+			})
 		})
 
-		if p.sftpState.errText != "" {
-			ui.Text(c, p.sftpState.errText).FontSize(theme.FontMicro).TextColor(pal.Danger).Padding(theme.Space4, theme.Space10)
-		}
-		if dragOver {
-			ui.Row(c.Key("ssh-sftp-drop-banner")).FillWidth().Padding(theme.Space6, theme.Space10).Background(pal.AccentDim).Children(func() {
-				ui.Text(c, m.SshSftpDropHint()).FontSize(theme.FontCaption).TextColor(pal.Accent)
+		ui.Show(func() bool {
+			_ = p.watchSFTP()
+			return p.sftpState.errText != ""
+		}, func() {
+			ui.Text(func() string {
+				_ = p.watchSFTP()
+				return p.sftpState.errText
+			}).Style(s.FontSize(theme.FontMicro), s.TextColor(pal.Danger), s.Padding(theme.Space4, theme.Space10))
+		})
+
+		ui.Show(dragOver, func() {
+			ui.Row().Key("ssh-sftp-drop-banner").Style(
+				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Background(pal.AccentDim),
+			).Children(func() {
+				ui.Text(m.SshSftpDropHint()).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Accent))
 			})
-		}
+		})
 
 		// 2. 文件列表
-		anim.NativeScroll(c, pal, "ssh-sftp-scroll", &p.sftpScroll, anim.NativeScrollOptions{Reduced: reduced}, func() {
-			ui.Column(c.Key("ssh-sftp-list")).FillWidth().Padding(theme.Space6, theme.Space10).Gap(theme.Space2).Children(func() {
-				if len(p.sftpState.entries) == 0 && !p.sftpState.busy {
-					ui.Text(c, m.SshSftpEmpty()).FontSize(theme.FontCaption).TextColor(pal.InkFaint).Padding(theme.Space8, 0)
-					return
-				}
-				for _, ent := range p.sftpState.entries {
-					p.buildSFTPRow(c, pal, m, ent)
-				}
+		anim.NativeScroll(pal, "ssh-sftp-scroll", kit.EnsureScroll(&p.sftpScroll), anim.NativeScrollOptions{Reduced: reduced}, func() {
+			ui.Column().Key("ssh-sftp-list").Style(s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space2)).Children(func() {
+				ui.Dynamic(func() {
+					_ = p.watchSFTP()
+					if len(p.sftpState.entries) == 0 && !p.sftpState.busy {
+						ui.Text(m.SshSftpEmpty()).Style(
+							s.FontSize(theme.FontCaption), s.TextColor(pal.InkFaint), s.Padding(theme.Space8, 0),
+						)
+						return
+					}
+					for _, ent := range p.sftpState.entries {
+						p.buildSFTPRow(pal, m, ent)
+					}
+				})
 			})
 		})
 	})
 }
 
-func (p *Plugin) buildSFTPRow(c *ui.Context, pal theme.Palette, m locales.Messages, ent domain.SFTPEntry) {
+func (p *Plugin) buildSFTPRow(pal theme.Palette, m locales.Messages, ent domain.SFTPEntry) {
 	selected := p.sftpState.selectedPath == ent.Path
 	renaming := p.sftpState.renamingPath == ent.Path
 
-	row := ui.Row(c.Key("ssh-sftp-row-"+ent.Path)).FillWidth().Height(theme.HeightMD).Padding(0, theme.Space8).
-		Gap(theme.Space8).Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	rowAttrs := []s.Attr{
+		s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space8),
+		s.Gap(theme.Space8), s.Radius(pal.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		theme.HoverAttr(pal.Animating),
+	}
 	if selected {
-		row.Background(pal.AccentDim)
-	} else if row.Hovered() {
-		row.Background(pal.CardHover)
+		rowAttrs = append(rowAttrs, s.Background(pal.AccentDim))
+	} else {
+		rowAttrs = append(rowAttrs, s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)))
 	}
-	pal.Hover(row)
-	if row.Clicked() {
+	row := ui.Row().Key("ssh-sftp-row-" + ent.Path).Style(rowAttrs...)
+	row.OnClick(func() {
 		p.sftpState.selectedPath = ent.Path
-		c.Invalidate()
-	}
-	if row.DoubleClicked() && ent.IsDir {
-		p.refreshSFTPDir(ent.Path)
+		p.notifySFTP()
+	})
+	if ent.IsDir {
+		row.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+				p.refreshSFTPDir(ent.Path)
+			}
+		})
 	}
 
 	row.Children(func() {
@@ -139,37 +192,46 @@ func (p *Plugin) buildSFTPRow(c *ui.Context, pal theme.Palette, m locales.Messag
 			ic = icons.Folder
 			icCol = theme.FolderIconColor(pal.DarkMix)
 		}
-		ui.Icon(c, ic).Size(14, 14).TextColor(icCol).Shrink(0)
+		ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(icCol), s.NoShrink(true))
 		if renaming {
-			box, in := form.TextField(c, pal, form.TextFieldSpec{
-				InputKey: "ssh-sftp-ren-in", Value: &p.sftpState.renameDraft, Height: theme.HeightXS, Handle: &p.sftpState.renameH,
+			renSig := ui.NewSignal(p.sftpState.renameDraft)
+			box, _ := form.TextField(pal, form.TextFieldSpec{
+				InputKey:  "ssh-sftp-ren-in",
+				Value:     renSig,
+				Height:    theme.HeightXS,
+				AutoFocus: true,
+				Ref:       &p.sftpState.renameEl,
+				OnChange:  func(v string) { p.sftpState.renameDraft = v },
+				OnSubmit:  func() { p.commitSFTPRename(ent) },
+				OnTextKey: func(k ui.TextKey) bool {
+					if k.Mods == 0 && k.Key == ui.KeyEscape {
+						p.sftpState.renamingPath = ""
+						p.notifySFTP()
+						return true
+					}
+					return false
+				},
 			})
-			box.Grow(1).MinWidth(0)
-			if in.Submitted() {
-				p.commitSFTPRename(ent)
-			}
-			if in.Shortcut(0, ui.KeyEscape) {
-				p.sftpState.renamingPath = ""
-			}
+			box.Style(s.Grow(1), s.MinWidth(0))
 		} else {
-			ui.Text(c, ent.Name).FontSize(theme.FontSmall).TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(ent.Name).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		}
 		if !ent.IsDir {
-			ui.Text(c, formatBytes(ent.Size)).FontSize(theme.FontMicro).TextColor(pal.InkFaint).NoWrap().Shrink(0)
-			action.IconButton(c, pal, action.IconSpec{
+			ui.Text(formatBytes(ent.Size)).Style(s.FontSize(theme.FontMicro), s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true))
+			action.IconButton(pal, action.IconSpec{
 				Key: "ssh-sftp-dl-" + ent.Path, Icon: icons.Download, Label: m.SshSftpDownload(), Size: 20, IconSize: 12,
 				OnClick: func() { p.downloadSFTPEntryAsync(ent) },
 			})
 		}
-		action.IconButton(c, pal, action.IconSpec{
+		action.IconButton(pal, action.IconSpec{
 			Key: "ssh-sftp-ren-" + ent.Path, Icon: icons.Pencil, Label: m.SshSftpRename(), Size: 20, IconSize: 11.5,
 			OnClick: func() {
 				p.sftpState.renamingPath = ent.Path
 				p.sftpState.renameDraft = ent.Name
-				c.Invalidate()
+				p.notifySFTP()
 			},
 		})
-		action.IconButton(c, pal, action.IconSpec{
+		action.IconButton(pal, action.IconSpec{
 			Key: "ssh-sftp-del-" + ent.Path, Icon: icons.Trash2, Label: m.SshSftpDelete(), Size: 20, IconSize: 11.5, Tone: action.IconToneDangerHover,
 			OnClick: func() {
 				if p.sftpState.client != nil {
@@ -178,14 +240,14 @@ func (p *Plugin) buildSFTPRow(c *ui.Context, pal theme.Palette, m locales.Messag
 						client:    p.sftpState.client,
 						entry:     ent,
 					}
-					c.Invalidate()
+					p.notifyModals()
 				}
 			},
 		})
 	})
 }
 
-func (p *Plugin) buildSFTPDeleteModal(c *ui.Context, pal theme.Palette, m locales.Messages) {
+func (p *Plugin) buildSFTPDeleteModal(pal theme.Palette, m locales.Messages) {
 	pending := p.sftpState.pendingDelete
 	if pending == nil {
 		return
@@ -196,7 +258,7 @@ func (p *Plugin) buildSFTPDeleteModal(c *ui.Context, pal theme.Palette, m locale
 		return
 	}
 	target := *pending
-	overlay.ConfirmDialog(c, pal, overlay.ConfirmDialogSpec{
+	overlay.ConfirmDialog(pal, overlay.ConfirmDialogSpec{
 		DialogKey:    "ssh-sftp-delete-dialog",
 		Width:        420,
 		Title:        m.SshSftpDelete(),
@@ -208,10 +270,11 @@ func (p *Plugin) buildSFTPDeleteModal(c *ui.Context, pal theme.Palette, m locale
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			p.sftpState.pendingDelete = nil
-			c.Invalidate()
+			p.notifyModals()
 		},
 		OnConfirm: func() {
 			p.sftpState.pendingDelete = nil
+			p.notifyModals()
 			p.deleteSFTPEntryAsync(target.sessionID, target.client, target.entry)
 		},
 	})

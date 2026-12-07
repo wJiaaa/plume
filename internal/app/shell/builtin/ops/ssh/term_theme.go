@@ -3,7 +3,7 @@ package ssh
 
 import (
 	"github.com/egoist/mygo/plugins/terminal"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
@@ -24,7 +24,7 @@ func buildSSHTerminalTheme(pal theme.Palette) *terminal.Theme {
 	magenta := theme.AccentViolet
 	cyan := theme.AccentBlue.MixOklab(theme.AccentEmerald, 0.50)
 
-	bright := func(base ui.Color) ui.Color {
+	bright := func(base s.Color) s.Color {
 		return base.MixOklab(fg, theme.Lerp(0.14, 0.22, mix))
 	}
 
@@ -34,7 +34,7 @@ func buildSSHTerminalTheme(pal theme.Palette) *terminal.Theme {
 		Cursor:     fg,
 		CursorText: bg,
 		Selection:  sel,
-		Palette: [16]ui.Color{
+		Palette: [16]s.Color{
 			bg.MixOklab(fg, 0.22), red, green, yellow,
 			blue, magenta, cyan, pal.InkMuted,
 			pal.InkFaint, bright(red), bright(green), bright(yellow),

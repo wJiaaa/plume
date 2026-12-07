@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -32,8 +34,8 @@ type hostFormModal struct {
 	ErrText   string
 }
 
-func (p *Plugin) groupHostsForSidebar(hosts []domain.PublicHost, m locales.Messages) []hostSection {
-	if strings.TrimSpace(p.hostSearch) != "" {
+func (p *Plugin) groupHostsForSidebar(hosts []domain.PublicHost, query string, m locales.Messages) []hostSection {
+	if strings.TrimSpace(query) != "" {
 		return []hostSection{{
 			Key:         sshSecSearch,
 			Title:       fmt.Sprintf("%s (%d)", m.SshHostsTitle(), len(hosts)),
@@ -76,136 +78,160 @@ func (p *Plugin) groupHostsForSidebar(hosts []domain.PublicHost, m locales.Messa
 	return out
 }
 
-func (p *Plugin) buildSidebarHostRow(c *ui.Context, pal theme.Palette, m locales.Messages, kp string, item domain.PublicHost, reduced bool) {
+func (p *Plugin) buildSidebarHostRow(pal theme.Palette, m locales.Messages, kp string, item domain.PublicHost, reduced bool) {
 	connected := p.isHostConnected(item.ID)
 	active := p.isHostActiveTab(item.ID)
 	rowKey := kp + "ssh-host-row-" + item.ID
 
-	shell := ui.Box(c.Key(rowKey)).FillWidth().Radius(pal.RBtn)
-	hovered := shell.Hovered()
-	focusWithin := shell.FocusWithin()
-	reveal := hovered || focusWithin
+	hoveredSig := ui.NewSignal(false)
+	pressedSig := ui.NewSignal(false)
+	var shell ui.Element
+	revealMemo := ui.NewMemo(func() bool {
+		return hoveredSig.Get() || (shell.Valid() && shell.FocusWithin())
+	})
 
-	pressed := false
+	shell = ui.Box().Key(rowKey).Ref(&shell).Style(
+		s.Width(s.Fill), s.Radius(pal.RBtn),
+		s.Background(func() s.Color {
+			hov := hoveredSig.Get()
+			switch {
+			case pressedSig.Get():
+				return pal.Elevated
+			case active && hov:
+				return pal.Ink.Alpha(theme.Lerp(0.085, 0.14, pal.DarkMix))
+			case active:
+				return pal.Ink.Alpha(theme.Lerp(0.06, 0.11, pal.DarkMix))
+			case hov:
+				return pal.CardHover
+			default:
+				return s.Transparent
+			}
+		}),
+		theme.HoverAttr(pal.Animating),
+	)
+	shell.OnHover(func(in bool) { hoveredSig.Set(in) })
+
+	tip := formatHostRowTooltip(item)
 	shell.Children(func() {
-		rightPad := float32(8)
-		if reveal {
-			// 3 颗 22px 悬停操作按钮 + 间距，防与主机名/地址叠字。
-			rightPad = 78
-		}
-		mainBtn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Padding(6, rightPad, 6, 10).Radius(pal.RBtn).
-			Cursor(ui.CursorPointer).Label(item.Name)
-		pressed = mainBtn.Pressed()
-		theme.ApplyPressMotion(mainBtn, pressed, reduced)
-
-		subtitle := fmt.Sprintf("%s@%s", item.User, item.Endpoint())
-		if !reveal && len(item.Tags) > 0 {
-			subtitle += " · " + item.Tags[0]
-		}
-		tip := fmt.Sprintf("%s@%s", item.User, item.Endpoint())
-		if item.Group != "" {
-			tip += " · " + item.Group
-		}
-		if len(item.Tags) > 0 {
-			tip += " [" + strings.Join(item.Tags, ", ") + "]"
-		}
-		if item.Notes != "" {
-			tip += "\n" + item.Notes
-		}
-		theme.AttachTooltip(c, mainBtn, tip, theme.TooltipRight)
-
-		mainBtn.Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				if connected {
-					ui.Box(c).Size(7, 7).Radius(3.5).Background(pal.Ok).Shrink(0)
-				} else {
-					ui.Box(c).Size(7, 7).Radius(3.5).Border(1.2, pal.InkFaint.Alpha(0.55)).Shrink(0)
+		mainBtn := ui.ButtonBase().Key(rowKey+"-btn").Style(
+			s.Width(s.Fill),
+			s.Dynamic(func() s.Attr {
+				rightPad := float32(8)
+				if revealMemo.Get() {
+					// 3 颗 22px 悬停操作按钮 + 间距，防与主机名/地址叠字。
+					rightPad = 78
 				}
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+				return s.Padding(6, rightPad, 6, 10)
+			}),
+			s.Radius(pal.RBtn), s.Cursor(s.CursorPointer), theme.PressMotionAttr(reduced),
+		).Label(item.Name)
+		mainBtn.OnPress(func(down bool) { pressedSig.Set(down) })
+		theme.AttachTooltip(mainBtn, tip, theme.TooltipRight)
+
+		baseSub := fmt.Sprintf("%s@%s", item.User, item.Endpoint())
+		mainBtn.Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				if connected {
+					ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(pal.Ok), s.NoShrink(true))
+				} else {
+					ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.BorderWidth(1.2), s.BorderColor(pal.InkFaint.Alpha(0.55)), s.NoShrink(true))
+				}
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
 						weight := theme.WeightRegular
 						if active {
 							weight = theme.WeightMedium
 						}
-						ui.Text(c, item.Name).FontSize(13.5).FontWeight(weight).
-							TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
-						if !reveal && item.Favorite {
-							ui.Icon(c, icons.StarFilled).Size(10.5, 10.5).TextColor(pal.Warning.Alpha(0.85)).Shrink(0)
+						ui.Text(item.Name).Style(
+							s.FontSize(13.5), s.FontWeight(weight),
+							s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+						)
+						if item.Favorite {
+							ui.Show(func() bool { return !revealMemo.Get() }, func() {
+								ui.Icon(icons.StarFilled).Style(
+									s.Width(10.5), s.Height(10.5), s.TextColor(pal.Warning.Alpha(0.85)), s.NoShrink(true),
+								)
+							})
 						}
 					})
-					ui.Text(c, subtitle).FontSize(11.5).TextColor(pal.InkMuted).SingleLine().MinWidth(0)
+					ui.Text(func() string {
+						if !revealMemo.Get() && len(item.Tags) > 0 {
+							return baseSub + " · " + item.Tags[0]
+						}
+						return baseSub
+					}).Style(s.FontSize(11.5), s.TextColor(pal.InkMuted), s.SingleLine(true), s.MinWidth(0))
 				})
 			})
 		})
 		mainBtn.OnClick(func() {
-			if p.focusConnectedHostTab(item.ID) {
-				c.Invalidate()
-				return
+			if !p.focusConnectedHostTab(item.ID) {
+				p.connectHostAsync(item.ID, pal)
 			}
-			p.connectHostAsync(item.ID, pal)
 		})
 
-		if reveal {
+		ui.Show(revealMemo, func() {
 			pal.Motion(
-				ui.Row(c.Key(rowKey+"-hover-actions")).Absolute().Right(6).Top(0).Bottom(0).AlignItems(ui.Center).Gap(2),
+				ui.Row().Key(rowKey+"-hover-actions").Style(
+					s.Position(s.Absolute), s.Right(6), s.Top(0), s.Bottom(0), s.Align(s.Center), s.Gap(2),
+				),
 				anim.HoverRevealTransition(),
 			).Children(func() {
 				connTip := m.SshHostConnect()
 				if connected {
 					connTip = "新建连接"
 				}
-				kit.SidebarSmallIconButton(c, kp+"ssh-conn-"+item.ID, connTip, connTip, icons.Terminal, false, pal, func() {
+				kit.SidebarSmallIconButton(kp+"ssh-conn-"+item.ID, connTip, connTip, icons.Terminal, false, pal, func() {
 					p.connectHostAsync(item.ID, pal)
 				}, nil)
 				starIcon, starLabel := icons.Star, "收藏"
 				if item.Favorite {
 					starIcon, starLabel = icons.StarFilled, "取消收藏"
 				}
-				kit.SidebarSmallIconButton(c, kp+"ssh-star-"+item.ID, starLabel, starLabel, starIcon, item.Favorite, pal, func() {
+				kit.SidebarSmallIconButton(kp+"ssh-star-"+item.ID, starLabel, starLabel, starIcon, item.Favorite, pal, func() {
 					if st := p.Store(); st != nil {
 						_, _ = st.ToggleFavorite(item.ID)
-						c.Invalidate()
+						p.notifyHosts()
 					}
 				}, nil)
-				kit.SidebarSmallIconButton(c, kp+"ssh-edit-"+item.ID, m.SshHostEditTitle(), m.SshHostEditTitle(), icons.Pencil, false, pal, func() {
+				kit.SidebarSmallIconButton(kp+"ssh-edit-"+item.ID, m.SshHostEditTitle(), m.SshHostEditTitle(), icons.Pencil, false, pal, func() {
 					p.openEditHostModal(item)
-					c.Invalidate()
 				}, nil)
 			})
-		}
+		})
 	})
+}
 
-	bg := ui.Transparent
-	switch {
-	case pressed:
-		bg = pal.Elevated
-	case active && hovered:
-		bg = pal.Ink.Alpha(theme.Lerp(0.085, 0.14, pal.DarkMix))
-	case active:
-		bg = pal.Ink.Alpha(theme.Lerp(0.06, 0.11, pal.DarkMix))
-	case hovered:
-		bg = pal.CardHover
+func formatHostRowTooltip(item domain.PublicHost) string {
+	tip := fmt.Sprintf("%s@%s", item.User, item.Endpoint())
+	if item.Group != "" {
+		tip += " · " + item.Group
 	}
-	pal.Hover(shell.Background(bg))
+	if len(item.Tags) > 0 {
+		tip += " [" + strings.Join(item.Tags, ", ") + "]"
+	}
+	if item.Notes != "" {
+		tip += "\n" + item.Notes
+	}
+	return tip
 }
 
 func (p *Plugin) openNewHostModal(group string) {
 	p.hostModal = &hostFormModal{Port: "22", Group: group}
+	p.notifyModals()
 }
 
 func (p *Plugin) openEditHostModal(item domain.PublicHost) {
 	p.hostModal = &hostFormModal{
-		EditingID: item.ID,
-		Name:      item.Name,
-		Group:     item.Group,
-		Address:   item.Address,
-		Port:      strconv.Itoa(item.Port),
-		User:      item.User,
-		Password:  "", // 密码绝不回显界面！
-		Tags:      strings.Join(item.Tags, ", "),
-		Notes:     item.Notes,
-		Favorite:  item.Favorite,
+		EditingID: item.ID, Name: item.Name, Group: item.Group, Address: item.Address,
+		Port: strconv.Itoa(item.Port), User: item.User, Password: "", // 密码绝不回显界面！
+		Tags: strings.Join(item.Tags, ", "), Notes: item.Notes, Favorite: item.Favorite,
 	}
+	p.notifyModals()
+}
+
+func (p *Plugin) closeHostModal() {
+	p.hostModal = nil
+	p.notifyModals()
 }
 
 func (p *Plugin) isHostSectionCollapsed(key string) bool {
@@ -242,13 +268,37 @@ func (p *Plugin) focusConnectedHostTab(hostID string) bool {
 			if p.sftpOpen {
 				p.openSFTPForActiveTab()
 			}
+			p.notifyTabs()
+			p.notifyHosts()
+			p.notifyMetrics()
 			return true
 		}
 	}
 	return false
 }
 
-func (p *Plugin) buildHostFormModal(c *ui.Context, pal theme.Palette, m locales.Messages) {
+// buildPasswordTextField 渲染与 form.TextField 同源外观的密码掩码输入框，严格调用 .Password(true) 阻止回显与复制。
+func buildPasswordTextField(pal theme.Palette, inputKey string, val *ui.Signal[string], label, placeholder string, onChange func(string)) {
+	ui.Row().Key(inputKey+"-box").Style(
+		s.Width(s.Fill), s.Height(theme.HeightDefault), s.Padding(0, theme.Space8), s.Gap(theme.Space6),
+		s.Radius(pal.RBtn), s.Background(pal.Input), s.BorderWidth(1), s.BorderColor(pal.Line),
+		s.Align(s.Center),
+		s.Hover(s.BorderColor(pal.InkFaint.Alpha(0.55))),
+		s.FocusWithin(s.BorderColor(pal.InkFaint.Alpha(0.55))),
+		theme.HoverWithAttr(motion.FieldFocusSpec(), pal.Animating),
+	).Children(func() {
+		ti := ui.TextInputBase(val).Placeholder(placeholder).Password(true)
+		if onChange != nil {
+			ti.OnChange(func() { onChange(val.Peek()) })
+		}
+		ti.Key(inputKey).Label(label).Style(
+			s.PlaceholderColor(pal.InkFaint), s.FontSize(theme.FontControl),
+			s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
+		).ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+	})
+}
+
+func (p *Plugin) buildHostFormModal(pal theme.Palette, m locales.Messages) {
 	d := p.hostModal
 	if d == nil {
 		return
@@ -257,63 +307,64 @@ func (p *Plugin) buildHostFormModal(c *ui.Context, pal theme.Palette, m locales.
 	if d.EditingID != "" {
 		title = m.SshHostEditTitle()
 	}
-	closeFn := func() {
-		p.hostModal = nil
-		c.Invalidate()
+	errSig := ui.NewSignal(d.ErrText)
+	closeFn := func() { p.closeHostModal() }
+	addField := func(key string, dst *string, label, placeholder string) ui.Element {
+		sig := ui.NewSignal(*dst)
+		box, _ := form.TextField(pal, form.TextFieldSpec{
+			InputKey: key, Value: sig, Label: label, Placeholder: placeholder,
+			OnChange: func(v string) { *dst = v },
+		})
+		return box
 	}
 
-	overlay.ModalDialog(c, pal, overlay.ModalDialogSpec{
-		DialogKey: "ssh-host-form-dialog",
-		Label:     title,
-		Width:     460,
-		OnClose:   closeFn,
+	overlay.ModalDialog(pal, overlay.ModalDialogSpec{
+		DialogKey: "ssh-host-form-dialog", Label: title, Width: 460, OnClose: closeFn,
 		Body: func() {
-			ui.Column(c.Key("ssh-host-form-body")).FillWidth().Padding(theme.Space16).Gap(theme.Space10).Children(func() {
-				ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
-				form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-name", Value: &d.Name, Label: m.SshHostFieldName(), Placeholder: m.SshHostFieldName()})
-				ui.Row(c).FillWidth().Gap(theme.Space8).Children(func() {
-					b1, _ := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-addr", Value: &d.Address, Label: m.SshHostFieldAddress(), Placeholder: "10.0.0.10"})
-					b1.Grow(3).MinWidth(0)
-					b2, _ := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-port", Value: &d.Port, Label: m.SshHostFieldPort(), Placeholder: "22"})
-					b2.Grow(1).MinWidth(68)
+			ui.Column().Key("ssh-host-form-body").Style(s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10)).Children(func() {
+				ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(pal.Ink))
+				addField("ssh-f-name", &d.Name, m.SshHostFieldName(), m.SshHostFieldName())
+				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+					addField("ssh-f-addr", &d.Address, m.SshHostFieldAddress(), "10.0.0.10").Style(s.Grow(3), s.MinWidth(0))
+					addField("ssh-f-port", &d.Port, m.SshHostFieldPort(), "22").Style(s.Grow(1), s.MinWidth(68))
 				})
-				form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-user", Value: &d.User, Label: m.SshHostFieldUser(), Placeholder: "root"})
+				addField("ssh-f-user", &d.User, m.SshHostFieldUser(), "root")
 
-				// 密码输入：严格调用 .Password() 掩码，编辑已有主机时绝不回显旧密码。
+				// 密码输入：严格调用 .Password(true) 掩码，编辑已有主机时绝不回显旧密码。
 				pwdPh := m.SshHostFieldPassword()
 				if d.EditingID != "" {
 					pwdPh = m.SshHostPasswordKeepHint()
 				}
-				_, pwdIn := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-pwd", Value: &d.Password, Label: m.SshHostFieldPassword(), Placeholder: pwdPh})
-				pwdIn.Password()
+				pwdSig := ui.NewSignal(d.Password)
+				buildPasswordTextField(pal, "ssh-f-pwd", pwdSig, m.SshHostFieldPassword(), pwdPh, func(v string) { d.Password = v })
 
-				ui.Row(c).FillWidth().Gap(theme.Space8).Children(func() {
-					g1, _ := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-group", Value: &d.Group, Label: m.SshHostFieldGroup(), Placeholder: m.SshHostFieldGroup()})
-					g1.Grow(1).MinWidth(0)
-					t1, _ := form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-tags", Value: &d.Tags, Label: m.SshHostFieldTags(), Placeholder: "web, prod"})
-					t1.Grow(1).MinWidth(0)
+				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+					addField("ssh-f-group", &d.Group, m.SshHostFieldGroup(), m.SshHostFieldGroup()).Style(s.Grow(1), s.MinWidth(0))
+					addField("ssh-f-tags", &d.Tags, m.SshHostFieldTags(), "web, prod").Style(s.Grow(1), s.MinWidth(0))
 				})
-				form.TextField(c, pal, form.TextFieldSpec{InputKey: "ssh-f-notes", Value: &d.Notes, Label: m.SshHostFieldNotes(), Placeholder: m.SshHostFieldNotes()})
-				if d.ErrText != "" {
-					ui.Text(c, d.ErrText).FontSize(theme.FontCaption).TextColor(pal.Danger)
-				}
+				addField("ssh-f-notes", &d.Notes, m.SshHostFieldNotes(), m.SshHostFieldNotes())
+				ui.Show(func() bool { return errSig.Get() != "" }, func() {
+					ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Danger))
+				})
 
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Padding(theme.Space6, 0, 0, 0).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Padding(theme.Space6, 0, 0, 0)).Children(func() {
 					if d.EditingID != "" {
-						overlay.DialogActionButton(c, pal, "ssh-host-del", m.SshHostDelete(), overlay.DialogToneDanger, false, func() {
+						overlay.DialogActionButton(pal, "ssh-host-del", m.SshHostDelete(), overlay.DialogToneDanger, false, func() {
 							if st := p.Store(); st != nil {
 								_ = st.Delete(d.EditingID)
 							}
 							p.hostModal = nil
-							c.Invalidate()
+							p.notifyModals()
+							p.notifyHosts()
 						})
 					}
-					ui.Box(c).Grow(1)
-					overlay.DialogActionButton(c, pal, "ssh-host-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeFn)
-					overlay.DialogActionButton(c, pal, "ssh-host-save", m.SshHostSave(), overlay.DialogTonePrimary, false, func() {
+					ui.Box().Style(s.Grow(1))
+					overlay.DialogActionButton(pal, "ssh-host-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeFn)
+					overlay.DialogActionButton(pal, "ssh-host-save", m.SshHostSave(), overlay.DialogTonePrimary, false, func() {
 						port, err := strconv.Atoi(strings.TrimSpace(d.Port))
 						if err != nil || port < 1 || port > 65535 {
 							d.ErrText = "端口须为 1-65535"
+							errSig.Set(d.ErrText)
 							return
 						}
 						st := p.Store()
@@ -326,10 +377,12 @@ func (p *Plugin) buildHostFormModal(c *ui.Context, pal theme.Palette, m locales.
 							Tags: strings.Split(d.Tags, ","), Favorite: d.Favorite, Notes: d.Notes,
 						}); uerr != nil {
 							d.ErrText = uerr.Error()
+							errSig.Set(d.ErrText)
 							return
 						}
 						p.hostModal = nil
-						c.Invalidate()
+						p.notifyModals()
+						p.notifyHosts()
 					})
 				})
 			})

@@ -1,21 +1,31 @@
-// approval_card.go 渲染挂载在 AI 运维助手输入框上方的 ssh_run 强制审批卡（支持人工编辑实际执行命令，不可绕过）。
+// approval_card.go 渲染 ssh_run 强制审批卡（支持人工编辑实际执行命令）与 TOFU 首次主机指纹确认弹窗。
 package ssh
 
 import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildRunApprovalCards(c *ui.Context, pal theme.Palette, m locales.Messages) {
+type tofuConfirmModal struct {
+	HostID      string
+	Addr        string
+	KeyType     string
+	Fingerprint string
+	Pal         theme.Palette
+}
+
+func (p *Plugin) buildRunApprovalCards(pal theme.Palette, m locales.Messages) {
 	gate := p.Gate()
 	if gate == nil {
 		return
@@ -25,38 +35,52 @@ func (p *Plugin) buildRunApprovalCards(c *ui.Context, pal theme.Palette, m local
 		return
 	}
 
-	ui.Column(c.Key("ssh-approval-stack")).FillWidth().Padding(theme.Space8, theme.Space10).Gap(theme.Space8).
-		BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
+	ui.Column().Key("ssh-approval-stack").Style(
+		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space8),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+	).Children(func() {
 		for _, item := range pending {
 			req := item
-			if _, ok := p.approvalDrafts[req.ID]; !ok {
-				p.approvalDrafts[req.ID] = req.Command
+			initDraft := req.Command
+			if saved, ok := p.approvalDrafts[req.ID]; ok {
+				initDraft = saved
+			} else {
+				p.approvalDrafts[req.ID] = initDraft
 			}
-			draft := p.approvalDrafts[req.ID]
+			draftSig := ui.NewSignal(initDraft)
 
-			ui.Column(c.Key("ssh-apr-card-"+req.ID)).FillWidth().Padding(theme.Space10).Gap(theme.Space6).
-				Radius(pal.RCard).Background(pal.Card).Border(1, pal.Warning).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					ui.Icon(c, icons.ShieldAlert).Size(15, 15).TextColor(pal.Warning).Shrink(0)
-					ui.Text(c, m.SshApprovalTitle()).FontSize(theme.FontSmall).FontWeight(theme.WeightSemibold).
-						TextColor(pal.Ink).Grow(1).MinWidth(0).SingleLine()
+			ui.Column().Key("ssh-apr-card-"+req.ID).Style(
+				s.Width(s.Fill), s.Padding(theme.Space10), s.Gap(theme.Space6),
+				s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.Warning),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+					ui.Icon(icons.ShieldAlert).Style(s.Width(15), s.Height(15), s.TextColor(pal.Warning), s.NoShrink(true))
+					ui.Text(m.SshApprovalTitle()).Style(
+						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold),
+						s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+					)
 				})
-				ui.Text(c, fmt.Sprintf("%s (%s@%s) · %s", req.HostName, req.User, req.Addr, clipRunes(req.Fingerprint, 28))).
-					FontSize(theme.FontMicro).TextColor(pal.InkMuted).SingleLine()
-				ui.Text(c, m.SshApprovalNotice()).FontSize(theme.FontMicro).LineHeight(1.4).TextColor(pal.InkFaint)
+				ui.Text(fmt.Sprintf("%s (%s@%s) · %s", req.HostName, req.User, req.Addr, clipRunes(req.Fingerprint, 28))).Style(
+					s.FontSize(theme.FontMicro), s.TextColor(pal.InkMuted), s.SingleLine(true),
+				)
+				ui.Text(m.SshApprovalNotice()).Style(
+					s.FontSize(theme.FontMicro), s.LineHeight(1.4), s.TextColor(pal.InkFaint),
+				)
 
-				form.TextField(c, pal, form.TextFieldSpec{
+				form.TextField(pal, form.TextFieldSpec{
 					InputKey:    "ssh-apr-cmd-" + req.ID,
-					Value:       &draft,
+					Value:       draftSig,
 					Label:       m.SshApprovalCommandLabel(),
 					Placeholder: req.Command,
 					Height:      theme.HeightMD,
 					FontSize:    theme.FontCaption,
+					OnChange: func(v string) {
+						p.approvalDrafts[req.ID] = v
+					},
 				})
-				p.approvalDrafts[req.ID] = draft
 
-				ui.Row(c).FillWidth().Justify(ui.End).Gap(theme.Space6).Children(func() {
-					action.Button(c, pal, action.ButtonSpec{
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(theme.Space6)).Children(func() {
+					action.Button(pal, action.ButtonSpec{
 						Key:   "ssh-apr-deny-" + req.ID,
 						Label: m.SshApprovalReject(),
 						Tone:  action.ToneDangerOutline,
@@ -64,27 +88,77 @@ func (p *Plugin) buildRunApprovalCards(c *ui.Context, pal theme.Palette, m local
 						OnClick: func() {
 							delete(p.approvalDrafts, req.ID)
 							gate.Resolve(req.ID, domain.ApprovalDecision{Approved: false})
-							c.Invalidate()
+							p.notifyApprovals()
 						},
 					})
-					action.Button(c, pal, action.ButtonSpec{
+					action.Button(pal, action.ButtonSpec{
 						Key:   "ssh-apr-ok-" + req.ID,
 						Label: m.SshApprovalApprove(),
 						Icon:  icons.Check,
 						Tone:  action.TonePrimary,
 						Size:  action.SizeSM,
 						OnClick: func() {
-							edited := strings.TrimSpace(p.approvalDrafts[req.ID])
+							edited := strings.TrimSpace(draftSig.Peek())
 							delete(p.approvalDrafts, req.ID)
 							gate.Resolve(req.ID, domain.ApprovalDecision{
 								Approved:      true,
 								EditedCommand: edited,
 							})
-							c.Invalidate()
+							p.notifyApprovals()
 						},
 					})
 				})
 			})
 		}
+	})
+}
+
+func (p *Plugin) buildTofuModal(pal theme.Palette, m locales.Messages) {
+	d := p.tofuModal
+	if d == nil {
+		return
+	}
+	overlay.ConfirmDialog(pal, overlay.ConfirmDialogSpec{
+		DialogKey:    "ssh-tofu-dialog",
+		Label:        m.SshTofuTitle(),
+		Icon:         icons.ShieldCheck,
+		IconColor:    pal.Accent,
+		Title:        m.SshTofuTitle(),
+		Detail:       m.SshTofuDetail(),
+		CancelKey:    "ssh-tofu-cancel",
+		CancelLabel:  m.CommonCancel(),
+		ConfirmKey:   "ssh-tofu-trust",
+		ConfirmLabel: m.SshTofuTrust(),
+		ConfirmTone:  overlay.DialogTonePrimary,
+		Body: func() {
+			ui.Column().Key("ssh-tofu-fp-box").Style(
+				s.Width(s.Fill), s.Padding(theme.Space10), s.Gap(theme.Space4),
+				s.Radius(pal.RBtn), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+			).Children(func() {
+				ui.Text(fmt.Sprintf("%s (%s)", d.Addr, d.KeyType)).Style(
+					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink),
+				)
+				ui.Text(d.Fingerprint).Style(s.FontSize(theme.FontCaption), s.TextColor(pal.Accent))
+			})
+		},
+		OnCancel: func() {
+			p.tofuModal = nil
+			p.notifyModals()
+		},
+		OnConfirm: func() {
+			st := p.Store()
+			if st != nil {
+				if err := st.TrustHostKeyIfAbsent(d.Addr, d.KeyType, d.Fingerprint); err != nil {
+					p.notifyToast(err.Error(), true)
+					p.tofuModal = nil
+					p.notifyModals()
+					return
+				}
+			}
+			hostID := d.HostID
+			p.tofuModal = nil
+			p.notifyModals()
+			p.connectHostAsync(hostID, pal)
+		},
 	})
 }
