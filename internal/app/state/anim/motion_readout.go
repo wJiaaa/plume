@@ -2,99 +2,102 @@
 package anim
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	"plume/internal/ui/tokens/theme"
 )
 
 // readoutEase 是 Tailwind 的 ease-out（cubic-bezier(0, 0, 0.2, 1)），旧版 Readout 开合用它。
 var readoutEase = ui.CubicBezier(0, 0, 0.2, 1)
 
-// plumeReadoutSeparator 返回画读数前那个分隔点的函数。
-func PlumeReadoutSeparator(c *ui.Context, p theme.Palette) func() {
+// PlumeReadoutSeparator 返回画读数前分隔点的函数。
+func PlumeReadoutSeparator(p theme.Palette) func() {
 	return func() {
-		ui.Text(c, "·").FontSize(13).TextColor(p.InkFaint).Shrink(0)
+		ui.Text("·").Style(s.FontSize(13), s.TextColor(p.InkFaint), s.NoShrink(true))
 	}
 }
 
-// readoutState 记一段读数开着并且已经缓到位了没有：缓到位以后宽度直接跟着内容走。
-type readoutState struct {
-	settled bool
-	// natural 是里面那层内容上一帧排出来的自然宽。
-	natural float32
-	// collapsed：收完卸掉了内容，再打开时要从 0 缓开；挂上时就开着的照原样出现，不演。
-	collapsed bool
-}
+// PlumeReadout 画一段可开合读数：开合时宽度与透明度同步走 300ms 缓动，稳态时跟随内容自然宽度；
+// 收起完毕后自动卸载内部内容，避免看不见的心电图/扫光继续每帧重绘。
+func PlumeReadout[O, S ui.BoolValue](p theme.Palette, key string, open O, separated S, sep func(), reduced bool, content func()) {
+	_ = p
+	readOpen, staticOpen, openStatic := boolValueReader(open)
+	readSep, _, _ := boolValueReader(separated)
 
-// plumeReadout 画一段读数：开合时宽度和透明度一起走 300ms，后面的读数被推过去而不是跳过去。
-// 间距和分隔点画在它里面，关着时一起收成 0，不在行里留一道空。
-//
-// 宽度显式缓（AnimateTo）而不交给布局过渡：布局过渡只缓这一格自己的样子，后面的读数还是按终点排，照样一下跳过去。
-// 缓向的宽是内容上一帧排出来的自然宽（内容不缩、被这一格裁着，缓的途中字不会被挤成省略号）；
-// 开着、缓到位以后宽度直接跟着内容走（对齐 grid 1fr：秒数、token 数变宽不缓）。
-// 收起的那一阵内容照样画着（有东西可演），收完就不再画：看不见的心电图、扫光不该还每帧请求重画。
-func PlumeReadout(c *ui.Context, p theme.Palette, key string, open, separated bool, sep func(), reduced bool, content func()) {
-	box := ui.Row(c.Key(key)).Shrink(0).Clip().AlignItems(ui.Center)
-	st := ui.Local(box, "readout", func() readoutState { return readoutState{} })
-	natural := st.natural
-
-	target := float32(0)
-	if open {
-		target = 1
-	}
-	switch {
-	case reduced:
-		box.Jump("readout-alpha", target)
-		if !open {
-			return
+	renderInner := func(onInner func(ui.Element)) {
+		inner := ui.Row().Key(key+"-in").Style(
+			s.NoShrink(true), s.Gap(8), s.Padding(0, 0, 0, 8), s.Align(s.Center),
+		)
+		if onInner != nil {
+			onInner(inner)
 		}
-	case open && natural <= 0:
-		// 内容还没排过：这一帧按内容排出来，下一帧量到了再定。收起后重新打开的从 0 缓开，挂上时就开着的直接是全宽。
-		c.AnimationFrame()
-		if st.collapsed {
-			box.Jump("readout-w", 0)
-			box.Width(0)
-		} else {
-			st.settled = true
-		}
-	default:
-		st.collapsed = false
-		width := natural
-		if !open {
-			width = 0
-			st.settled = false
-		}
-		if open && st.settled {
-			// 只记下宽度给收起时起步用，不钉：钉的是上一帧的宽，秒数变宽的那一帧会被裁掉一截。
-			box.Jump("readout-w", width)
-			break
-		}
-		w := box.AnimateTo("readout-w", width, ui.Animation{Duration: PlumeDurationSlow, Ease: readoutEase})
-		st.settled = open && w >= width-0.5
-		box.Width(w)
-	}
-	alpha := target
-	if !reduced {
-		alpha = box.AnimateTo("readout-alpha", target, ui.Animation{Duration: PlumeDurationSlow, Ease: readoutEase})
-	}
-	if alpha < 1 {
-		box.Opacity(alpha)
-	}
-	if !open {
-		if alpha <= 0 && box.Bounds().W <= 0.5 {
-			st.collapsed, st.natural = true, 0
-			return
-		}
-		// 收的途中每帧都要再排一次：收到底以后还要一帧才卸得掉内容。
-		c.AnimationFrame()
-	}
-	box.Children(func() {
-		inner := ui.Row(c.Key(key+"-in")).Shrink(0).Gap(8).Padding(0, 0, 0, 8).AlignItems(ui.Center)
-		st.natural = inner.Bounds().W
 		inner.Children(func() {
-			if separated {
-				sep()
+			ui.Show(readSep, func() {
+				if sep != nil {
+					sep()
+				}
+			})
+			if content != nil {
+				content()
 			}
-			content()
 		})
+	}
+
+	if openStatic {
+		if !staticOpen {
+			return
+		}
+		ui.Row().Key(key).Style(s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
+			renderInner(nil)
+		})
+		return
+	}
+
+	if reduced {
+		ui.Show(readOpen, func() {
+			ui.Row().Key(key).Style(s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
+				renderInner(nil)
+			})
+		})
+		return
+	}
+
+	grow := theme.AnimateToOrJump(func() float32 {
+		if readOpen() {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Duration: PlumeDurationSlow, Ease: readoutEase, NonMotion: true}, func() bool { return false })
+
+	mounted := ui.NewMemo(func() bool {
+		return readOpen() || grow.Get() > 0.001
+	})
+
+	ui.Show(mounted, func() {
+		var innerSize ui.Reader[ui.Size]
+		box := ui.Row().Key(key).Style(s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center))
+		box.Children(func() {
+			renderInner(func(inner ui.Element) {
+				innerSize = inner.Size()
+			})
+		})
+		box.Style(
+			ui.LiveOpacity(grow),
+			s.Dynamic(func() s.Attr {
+				g := grow.Get()
+				if g >= 0.999 && readOpen() {
+					return s.Attr{}
+				}
+				if innerSize == nil {
+					return s.Width(0)
+				}
+				w := innerSize.Get().Width
+				if w <= 0 {
+					return s.Attr{}
+				}
+				return s.Width(g * w)
+			}),
+		)
 	})
 }

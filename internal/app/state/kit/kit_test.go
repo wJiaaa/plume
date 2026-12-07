@@ -2,10 +2,16 @@ package kit
 
 import (
 	"testing"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestBrandRecognitionAndThinkingOptions(t *testing.T) {
@@ -98,5 +104,101 @@ func TestMergeEngineSlashCommands(t *testing.T) {
 	})
 	if len(fallback) != 1 || fallback[0].Name != "audit" || fallback[0].Source != "engine" || fallback[0].Action != commands.ActionNone {
 		t.Fatalf("空 base 与空标签回退行为异常：%+v", fallback)
+	}
+}
+
+func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	activeSig := ui.NewSignal(true)
+	hoverSig := ui.NewSignal(false)
+	openDlgSig := ui.NewSignal(false)
+	checkedSig := ui.NewSignal(false)
+	querySig := ui.NewSignal("")
+	widthSig := ui.NewSignal(float32(280))
+	var resizerState EdgeResizerState
+	var dlgMounted, dlgAnimating ui.Reader[bool]
+	var copiedSig *ui.Signal[bool]
+
+	tt := ui.NewTester(func() {
+		var track *theme.DialogMotionTrack
+		track, dlgMounted, dlgAnimating = DialogOverlayMotion(openDlgSig, false)
+		ui.Column().Style(s.Width(420), s.Height(320), s.Gap(6)).Children(func() {
+			ui.Show(dlgMounted.Get, func() {
+				card := ui.Box().Key("dlg-card").Style(s.Width(120), s.Height(60), s.Background(p.Float))
+				ui.Effect(func() {
+					if dlgAnimating.Get() {
+						card.Effect(DialogOverlayEffect(track, 0, true))
+					} else {
+						card.Effect(nil)
+					}
+				})
+			})
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				BuildModelBrandIcon(BrandClaude, 16, p)
+				DrawPlumeBrandMark("plume-mark", 20, activeSig, hoverSig, p, false)
+				DrawModelBrandMark("openai-mark", "gpt-5.4", "GPT-5.4", 20, activeSig, hoverSig, p, false)
+				_, copiedSig = CopyIconButton(p, CopyButtonSpec{Key: "kit-copy", Text: "hello"})
+				PlumeSwitch("kit-sw", "Toggle", checkedSig, false, p, nil)
+				SplitPaneToggleButton("kit-split", "Sidebar", "Sidebar", activeSig, false, false, p, nil)
+				StatusDot(6, p.Ok, false)
+				MarkNumber(p, 1)
+				DiffStat(p, 5, 2, 12, 4, true, false)
+			})
+			BuildCommandArgHintRow(p, "cmd-hint", 8, "plan", "[goal]")
+			BuildPopoverSearchBar("pop-search", querySig, nil, "Search...", p, nil)
+			BuildProviderFieldRow("Model", "Hint", p, func() {
+				ui.Text("gpt-5.4")
+			})
+			sc := ui.ScrollView().Style(s.Width(200), s.Height(60))
+			GuardNestedScroll(sc)
+			sc.Children(func() {
+				ui.Box().Style(s.Width(200), s.Height(240))
+			})
+			BuildEdgeResizer(&resizerState, EdgeResizerSpec{
+				Key:          "kit-resizer",
+				Label:        "Resize",
+				Enabled:      true,
+				Width:        widthSig,
+				MinWidth:     200,
+				MaxWidth:     400,
+				DefaultWidth: 280,
+				LeftX:        func(w float32) float32 { return w },
+			})
+			MiniActionButton("kit-mini", icons.Plus, "Add", p, nil)
+		})
+	}, 460, 360)
+
+	if dlgMounted.Peek() || dlgAnimating.Peek() {
+		t.Fatalf("初始关闭弹窗不应挂载或处于动画态")
+	}
+	openDlgSig.Set(true)
+	tt.Advance(40 * time.Millisecond)
+	if !dlgMounted.Peek() || !dlgAnimating.Peek() {
+		t.Fatalf("打开弹窗 40ms 应挂载并处于入场动画期")
+	}
+	tt.Advance(260 * time.Millisecond)
+	if !dlgMounted.Peek() || dlgAnimating.Peek() {
+		t.Fatalf("打开 300ms 后应进入稳态（挂载且停止动画）")
+	}
+	openDlgSig.Set(false)
+	tt.Advance(200 * time.Millisecond)
+	if dlgMounted.Peek() {
+		t.Fatalf("关闭弹窗 200ms 后应完成退场并卸载")
+	}
+	activeSig.Set(false)
+	hoverSig.Set(true)
+	tt.Advance(32 * time.Millisecond)
+
+	if copiedSig == nil {
+		t.Fatalf("CopyIconButton 应返回非空反馈信号")
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tt.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
 	}
 }

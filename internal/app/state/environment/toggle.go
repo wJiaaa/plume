@@ -4,6 +4,7 @@ package environment
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -21,73 +22,90 @@ const (
 
 // BuildToggle 渲染 28×28 的环境卡片开关按钮：
 // 卡片收起且存在未隐藏分区提醒时，将提醒短语以「 · 」拼接到无障碍标签与悬停提示，并在图标右上角叠加 6×6 强调色圆点。
-func BuildToggle(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
-	BuildToggleScoped(c, p, m, st, host, sections, "", true)
+func BuildToggle(p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot) {
+	BuildToggleScoped(p, m, st, host, sections, "", true)
 }
 
 // BuildToggleScoped 按指定键前缀渲染环境卡片开关按钮，支持双分屏左右顶栏并行渲染而不发生键碰撞。
-func BuildToggleScoped(c *ui.Context, p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot, keyPrefix string, bindHandle bool) {
+func BuildToggleScoped(p theme.Palette, m locales.Messages, st *State, host Host, sections []SectionSnapshot, keyPrefix string, bindHandle bool) {
 	if st == nil {
 		return
 	}
-	effectiveOpen := st.IsEffectiveOpen(host.Mode, host.Prefs)
-	var noted []string
-	if !effectiveOpen {
-		noted = CollectAttention(host.Prefs, sections)
-	}
-	label := buildToggleLabel(m.EnvToggleLabel(), noted)
-
-	var handle *ui.Handle
+	wrap := ui.Box().Key(keyPrefix+"env-toggle-wrap").Style(s.Width(theme.HeightMD), s.Height(theme.HeightMD), s.NoShrink(true))
 	if bindHandle {
-		handle = &st.ToggleBtn
-	}
-	wrap := ui.Box(c.Key(keyPrefix+"env-toggle-wrap")).Size(theme.HeightMD, theme.HeightMD).Shrink(0)
-	if bindHandle {
-		st.TogglePressedInside = wrap.PressedInside()
+		// 捕获阶段记录按下态，确保点击顶栏开关关闭窄屏悬浮卡片时不被卡片 OnPressOutside 抢关重开。
+		wrap.ObserveInput(func(ev ui.InputEvent) {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				st.TogglePressedInside = true
+			case ui.InputPointerUp:
+				st.TogglePressedInside = false
+			}
+		})
 	}
 	wrap.Children(func() {
-		action.IconButton(c, p, action.IconSpec{
-			Key:         keyPrefix + "env-toggle",
-			Icon:        icons.SquareMenu,
-			Label:       label,
-			Tooltip:     label,
-			Size:        theme.HeightMD,
-			IconSize:    toggleIconSize,
-			Radius:      p.RBtn,
-			Active:      effectiveOpen,
-			Expanded:    effectiveOpen,
-			HasExpanded: true,
-			ShrinkZero:  true,
-			Handle:      handle,
-			OnClick: func() {
-				if host.Mode == ModeOverlay {
-					st.OverlayOpen = !st.OverlayOpen
-					if !st.OverlayOpen {
+		ui.Dynamic(func() {
+			_ = st.Version()
+			prefs := host.currentPrefs()
+			effectiveOpen := st.IsEffectiveOpen(host.Mode, prefs)
+			var noted []string
+			if !effectiveOpen {
+				noted = CollectAttention(prefs, sections)
+			}
+			label := buildToggleLabel(m.EnvToggleLabel(), noted)
+
+			var ref *ui.Element
+			if bindHandle {
+				ref = &st.ToggleBtn
+			}
+			action.IconButton(p, action.IconSpec{
+				Key:         keyPrefix + "env-toggle",
+				Icon:        icons.SquareMenu,
+				Label:       label,
+				Tooltip:     label,
+				Size:        theme.HeightMD,
+				IconSize:    toggleIconSize,
+				Radius:      p.RBtn,
+				Active:      effectiveOpen,
+				Expanded:    effectiveOpen,
+				HasExpanded: true,
+				ShrinkZero:  true,
+				Ref:         ref,
+				OnClick: func() {
+					st.TogglePressedInside = false
+					if host.Mode == ModeOverlay {
+						st.OverlayOpen = !st.OverlayOpen
+						if !st.OverlayOpen {
+							st.CloseMenus()
+							if host.OnCloseSubMenus != nil {
+								host.OnCloseSubMenus()
+							}
+						}
+						st.Touch()
+						return
+					}
+					next := host.currentPrefs().Normalized()
+					next.Open = !next.Open
+					if !next.Open {
 						st.CloseMenus()
 						if host.OnCloseSubMenus != nil {
 							host.OnCloseSubMenus()
 						}
 					}
-					return
-				}
-				next := host.Prefs.Normalized()
-				next.Open = !next.Open
-				if !next.Open {
-					st.CloseMenus()
-					if host.OnCloseSubMenus != nil {
-						host.OnCloseSubMenus()
+					if host.OnSavePrefs != nil {
+						host.OnSavePrefs(next)
 					}
-				}
-				if host.OnSavePrefs != nil {
-					host.OnSavePrefs(next)
-				}
-			},
+					st.Touch()
+				},
+			})
+			if len(noted) > 0 {
+				ui.Box().Key(keyPrefix+"env-toggle-dot").Style(
+					s.Position(s.Absolute), s.Top(toggleDotTop), s.Right(toggleDotRight),
+					s.Width(toggleDotSize), s.Height(toggleDotSize), s.Radius(toggleDotSize/2),
+					s.Background(p.Accent),
+				).IgnoreInput(true)
+			}
 		})
-		if len(noted) > 0 {
-			ui.Box(c.Key(keyPrefix+"env-toggle-dot")).Absolute().Top(toggleDotTop).Right(toggleDotRight).
-				Size(toggleDotSize, toggleDotSize).Radius(toggleDotSize / 2).
-				Background(p.Accent).IgnoreInput(true)
-		}
 	})
 }
 
@@ -99,4 +117,33 @@ func buildToggleLabel(base string, noted []string) string {
 	parts = append(parts, base)
 	parts = append(parts, noted...)
 	return strings.Join(parts, " · ")
+}
+
+func buildEmptySectionsPrompt(p theme.Palette, m locales.Messages, st *State) {
+	hoverAnim := theme.HoverAttr(p.Animating)
+	ui.Column().Key("env-card-empty").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space6)).Children(func() {
+		label := m.EnvChooseSections()
+		btn := ui.ButtonBase().Key("env-card-choose-sections").Group().Style(
+			s.Width(s.Fill), s.MinHeight(theme.HeightForm),
+			s.Padding(0, theme.Space10), s.Radius(p.RBtn), s.Cursor(s.CursorPointer),
+			s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), s.Pressed(s.Background(p.Elevated)),
+			s.TextColor(p.InkFaint), s.Hover(s.TextColor(p.InkMuted)), s.Pressed(s.TextColor(p.InkMuted)),
+			hoverAnim,
+		).Label(label).Ref(&st.SectionsAnchor)
+		btn.OnClick(func() {
+			wasOpen := st.SectionsMenu && !st.UsePointAnchor
+			st.CloseMenus()
+			if !wasOpen {
+				st.SectionsMenu = true
+				st.UsePointAnchor = false
+				st.Touch()
+			}
+		})
+		btn.Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(theme.HeightForm), s.Gap(theme.Space10), s.Align(s.Center)).Children(func() {
+				ui.Icon(icons.Settings2).Style(s.Width(14), s.Height(14), s.NoShrink(true))
+				ui.Text(label).Style(s.FontSize(theme.FontCaption), s.SingleLine(true))
+			})
+		})
+	})
 }

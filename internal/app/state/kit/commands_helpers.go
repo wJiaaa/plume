@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -171,10 +172,10 @@ func ResolveCommandArgHint(m locales.Messages, raw string, cmds []commands.DiskC
 }
 
 // BuildCommandArgHintRow 渲染输入框上方轻提示行（/命令 + argument-hint）。
-func BuildCommandArgHintRow(c *ui.Context, p theme.Palette, key string, padX float32, name, hint string) {
-	ui.Row(c.Key(key)).FillWidth().Padding(0, padX, 6, padX).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icons.SquareTerminal).Size(12, 12).TextColor(p.InkFaint).Shrink(0)
-		ui.Text(c, "/"+name+" "+hint).Font("monospace").FontSize(12).TextColor(p.InkFaint).SingleLine().Grow(1).MinWidth(0)
+func BuildCommandArgHintRow(p theme.Palette, key string, padX float32, name, hint string) {
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.Padding(0, padX, 6, padX), s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Icon(icons.SquareTerminal).Style(s.Width(12), s.Height(12), s.TextColor(p.InkFaint), s.NoShrink(true))
+		ui.Text("/"+name+" "+hint).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 	})
 }
 
@@ -287,6 +288,6 @@ func MatchComposerCommandTokens(m locales.Messages, cmds []commands.DiskCommand,
 }
 
 // ContextSegmentColor 返回上下文用量多色分段条、图例与缓存复用条共享的主题语义色（委托给 theme 唯一事实源）。
-func ContextSegmentColor(key string, p theme.Palette) ui.Color {
+func ContextSegmentColor(key string, p theme.Palette) s.Color {
 	return theme.ContextSegmentColor(key, p)
 }

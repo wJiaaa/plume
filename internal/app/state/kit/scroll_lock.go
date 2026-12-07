@@ -29,27 +29,40 @@ type NestedScrollLock struct {
 	posInit         bool
 }
 
-// GuardNestedScroll 为标准 ui.Scroll 容器附加防穿透滚动锁。
-func GuardNestedScroll(sc ui.Element) {
-	st := ui.Local(sc, "scroll-state", func() ui.ScrollState { return ui.ScrollState{} })
-	sc.TrackScroll(st)
-	lock := ui.Local(sc, "scroll-lock", func() NestedScrollLock { return NestedScrollLock{} })
-	sc.HandleInput(func(ev ui.InputEvent) bool {
-		return lock.HandleScroll(ev, float64(st.Y), float64(st.MaxY))
+// GuardNestedScroll 为标准 ui.ScrollView 容器附加防穿透滚动锁（可选传入外部已绑定的 *ui.ScrollState）。
+func GuardNestedScroll(sc ui.Element, state ...*ui.ScrollState) {
+	var st *ui.ScrollState
+	if len(state) > 0 && state[0] != nil {
+		st = state[0]
+	} else {
+		st = ui.NewScrollState()
+		sc.TrackScroll(st)
+	}
+	c := ui.Current()
+	lock := &NestedScrollLock{}
+	sc.OnScroll(func(ev ui.ScrollEvent) bool {
+		return lock.HandleScroll(ev, c.Now(), float64(st.Y()), float64(st.MaxY()))
 	})
 }
 
 // GuardNestedEditorScroll 为带独立滚动偏移的编辑器或 Diff 视图附加防穿透滚动锁。
-func GuardNestedEditorScroll(c *ui.Context, box ui.Element, scrollY func() float64) {
-	lock := ui.Local(box, "scroll-lock", func() NestedScrollLock { return NestedScrollLock{} })
-	lock.ObservePosition(c.Now(), scrollY())
-	box.HandleInput(func(ev ui.InputEvent) bool {
-		return lock.HandleBubbledScroll(ev, scrollY())
+func GuardNestedEditorScroll(box ui.Element, scrollY func() float64) {
+	c := ui.Current()
+	lock := &NestedScrollLock{}
+	if scrollY != nil {
+		lock.ObservePosition(c.Now(), scrollY())
+	}
+	box.OnScroll(func(ev ui.ScrollEvent) bool {
+		pos := 0.0
+		if scrollY != nil {
+			pos = scrollY()
+		}
+		return lock.HandleBubbledScroll(ev, c.Now(), pos)
 	})
 }
 
-func isVerticalScrollInput(ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputScroll || ev.DY == 0 {
+func isVerticalScrollEvent(ev ui.ScrollEvent) bool {
+	if ev.DY == 0 {
 		return false
 	}
 	// Shift + 滚轮在 MyGo 内会被转成横向滚动，不纳入竖向边界锁。
@@ -60,8 +73,8 @@ func isVerticalScrollInput(ev ui.InputEvent) bool {
 }
 
 // HandleScroll 处理标准滚动容器的滚轮事件，返回 true 表示由内层吞掉、不向外层冒泡。
-func (l *NestedScrollLock) HandleScroll(ev ui.InputEvent, pos, maxY float64) bool {
-	if !isVerticalScrollInput(ev) {
+func (l *NestedScrollLock) HandleScroll(ev ui.ScrollEvent, now time.Time, pos, maxY float64) bool {
+	if !isVerticalScrollEvent(ev) {
 		return false
 	}
 	if maxY <= 0.5 {
@@ -75,7 +88,7 @@ func (l *NestedScrollLock) HandleScroll(ev ui.InputEvent, pos, maxY float64) boo
 	}
 
 	effectivePos := pos
-	if !ev.Precise && l.glideDir == dir && ev.Time.Before(l.glideUntil) {
+	if !ev.Precise && l.glideDir == dir && now.Before(l.glideUntil) {
 		if dir > 0 && l.glideTarget > effectivePos {
 			effectivePos = l.glideTarget
 		} else if dir < 0 && l.glideTarget < effectivePos {
@@ -86,19 +99,19 @@ func (l *NestedScrollLock) HandleScroll(ev ui.InputEvent, pos, maxY float64) boo
 	canMove := (dir > 0 && effectivePos < maxY-0.5) || (dir < 0 && effectivePos > 0.5)
 	if canMove {
 		l.lockDir = dir
-		l.lastEventAt = ev.Time
+		l.lastEventAt = now
 		l.lastWasMomentum = ev.Momentum
 		if !ev.Precise {
 			l.glideDir = dir
 			l.glideTarget = max(0, min(effectivePos+float64(ev.DY), maxY))
-			l.glideUntil = ev.Time.Add(nestedScrollWheelGlideWindow)
+			l.glideUntil = now.Add(nestedScrollWheelGlideWindow)
 		} else {
 			l.glideDir = 0
 		}
 		return false
 	}
 
-	return l.handleBoundaryHit(ev, dir)
+	return l.handleBoundaryHit(ev, now, dir)
 }
 
 // ObservePosition 追踪子编辑器外部滚动位置变化以推断最近一次主动滑动方向。
@@ -123,29 +136,29 @@ func (l *NestedScrollLock) ObservePosition(now time.Time, pos float64) {
 }
 
 // HandleBubbledScroll 在子编辑器滚动冒泡到外层前决定是否拦截惯性或紧邻边界帧。
-func (l *NestedScrollLock) HandleBubbledScroll(ev ui.InputEvent, pos float64) bool {
-	if !isVerticalScrollInput(ev) {
+func (l *NestedScrollLock) HandleBubbledScroll(ev ui.ScrollEvent, now time.Time, pos float64) bool {
+	if !isVerticalScrollEvent(ev) {
 		return false
 	}
-	l.ObservePosition(ev.Time, pos)
+	l.ObservePosition(now, pos)
 	dir := 1
 	if ev.DY < 0 {
 		dir = -1
 	}
-	return l.handleBoundaryHit(ev, dir)
+	return l.handleBoundaryHit(ev, now, dir)
 }
 
-func (l *NestedScrollLock) handleBoundaryHit(ev ui.InputEvent, dir int) bool {
+func (l *NestedScrollLock) handleBoundaryHit(ev ui.ScrollEvent, now time.Time, dir int) bool {
 	if l.lockDir != dir {
 		l.lockDir = 0
 		l.lastWasMomentum = false
 		l.glideDir = 0
 		return false
 	}
-	gap := ev.Time.Sub(l.lastEventAt)
+	gap := now.Sub(l.lastEventAt)
 	if ev.Momentum {
 		if gap < nestedScrollMomentumGap {
-			l.lastEventAt = ev.Time
+			l.lastEventAt = now
 			l.lastWasMomentum = true
 			return true
 		}
@@ -160,7 +173,7 @@ func (l *NestedScrollLock) handleBoundaryHit(ev ui.InputEvent, dir int) bool {
 		l.glideDir = 0
 		return false
 	}
-	l.lastEventAt = ev.Time
+	l.lastEventAt = now
 	l.lastWasMomentum = false
 	return true
 }

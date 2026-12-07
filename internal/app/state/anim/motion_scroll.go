@@ -4,41 +4,24 @@ package anim
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
+// PlumeScrollbarStyle 透传 layout.ScrollbarStyle。
 func PlumeScrollbarStyle(p theme.Palette) ui.ScrollbarStyle {
 	return layout.ScrollbarStyle(p)
 }
 
-func applyPlumeThemeContext(c *ui.Context, p theme.Palette) {
-	ApplyPlumeThemeContextWithFont(c, p, "")
+// ApplyPlumeThemeContextWithFont 透传 theme.ApplyContextWithFont 同步窗口主题与字体。
+func ApplyPlumeThemeContextWithFont(p theme.Palette, uiFont string) {
+	theme.ApplyContextWithFont(p, uiFont)
 }
 
-func ApplyPlumeThemeContextWithFont(c *ui.Context, p theme.Palette, uiFont string) {
-	theme.ApplyContextWithFont(c, p, uiFont)
-	*ui.Local(c.Root(), "plume-shell-bg", func() ui.Color { return p.Shell }) = p.Shell
-}
-
-// plumeCurrentShellColor 返回当前帧对话主画布底色，供纯 GPU 边缘渐隐条贴合背景（单测未设时回退主题背景）。
-func plumeCurrentShellColor(c *ui.Context) ui.Color {
-	bg := *ui.Local(c.Root(), "plume-shell-bg", func() ui.Color { return ui.Color{} })
-	if bg.A != 0 {
-		return bg
-	}
-	return c.Theme().Background
-}
-
-func applyPlumeScrollbarWidth(c *ui.Context) {
-	th := *c.Theme()
-	th.ScrollbarStyle.TrackWidth = 8
-	th.ScrollbarStyle.ThumbWidth = 4
-	c.SetTheme(&th)
-}
-
+// PlumeSubtleScrollbarStyle 透传 layout.SubtleScrollbarStyle。
 func PlumeSubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.ScrollbarStyle {
 	return layout.SubtleScrollbarStyle(p, trackWidth)
 }
@@ -75,89 +58,127 @@ func SetScrollGestureResolver(fn ScrollGestureResolver) func() {
 type OverlayScrollbarSpec = layout.OverlayScrollbarSpec
 
 // NativeScroll 构建带 macOS 原生滚动物理与独立统一 Overlay 滚动条的竖向滚动容器。
-func NativeScroll(c *ui.Context, p theme.Palette, key string, st *ui.ScrollState, opts NativeScrollOptions, children func()) ui.Element {
-	return layout.NativeScroll(c, p, key, st, opts, children)
+func NativeScroll(p theme.Palette, key string, st *ui.ScrollState, opts NativeScrollOptions, children func()) ui.Element {
+	return layout.NativeScroll(p, key, st, opts, children)
 }
 
-// AttachNativeHorizontalPhysics 为横向滚动容器挂载「触控板橡皮筋回弹 + 鼠标滚轮零回弹」物理，返回水平越界位移。
-func AttachNativeHorizontalPhysics(c *ui.Context, sc ui.Element, st *ui.ScrollState, opts NativeScrollHorizontalOptions) float32 {
-	return layout.AttachNativeHorizontalPhysics(c, sc, st, opts)
+// AttachNativeHorizontalPhysics 为横向滚动容器挂载「触控板橡皮筋回弹 + 鼠标滚轮零回弹」物理，返回水平越界位移 Reader。
+func AttachNativeHorizontalPhysics(sc ui.Element, st *ui.ScrollState, opts NativeScrollHorizontalOptions) ui.Reader[float32] {
+	return layout.AttachNativeHorizontalPhysics(sc, st, opts)
 }
 
 // NativeScrollHorizontal 构建带横向原生滚动物理的水平滚动容器。
-func NativeScrollHorizontal(c *ui.Context, key string, st *ui.ScrollState, opts NativeScrollHorizontalOptions, configure func(sc ui.Element), children func()) ui.Element {
-	return layout.NativeScrollHorizontal(c, key, st, opts, configure, children)
+func NativeScrollHorizontal(key string, st *ui.ScrollState, opts NativeScrollHorizontalOptions, configure func(sc ui.Element), children func()) ui.Element {
+	return layout.NativeScrollHorizontal(key, st, opts, configure, children)
 }
 
 // AttachNativeListPhysics 为虚拟列表（ui.List）挂载纯 GPU 橡皮筋弹性回弹、平滑滚轮与独立 Overlay 滚动条。
-func AttachNativeListPhysics(c *ui.Context, p theme.Palette, key string, wrap, listEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions) float32 {
-	return layout.AttachNativeListPhysics(c, p, key, wrap, listEl, st, opts)
+func AttachNativeListPhysics(p theme.Palette, key string, wrap, listEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions) ui.Reader[float32] {
+	return layout.AttachNativeListPhysics(p, key, wrap, listEl, st, opts)
 }
 
-// ProtectInnerScroll 为嵌在原生滚动容器内的可滚控件（如 TextAreaBase）声明滚动优先权，避免被外层橡皮筋抢跑。
-func ProtectInnerScroll(c *ui.Context, el ui.Element) {
-	layout.ProtectInnerScroll(c, el)
+// ProtectInnerScroll 为嵌在原生滚动容器内的可滚控件（如 TextAreaBase）声明滚动优先权。
+func ProtectInnerScroll(el ui.Element) {
+	layout.ProtectInnerScroll(el)
 }
 
 // OverlayScrollbar 独立绘制全端统一 Overlay 滚动条与滚动块。
-func OverlayScrollbar(c *ui.Context, p theme.Palette, spec OverlayScrollbarSpec) {
-	layout.OverlayScrollbar(c, p, spec)
+func OverlayScrollbar(p theme.Palette, spec OverlayScrollbarSpec) {
+	layout.OverlayScrollbar(p, spec)
 }
 
-func PlumeScrollThumb(c *ui.Context, key string, st *ui.ScrollState, viewH float32, hostHovered, reduced bool, p theme.Palette) {
-	layout.VerticalScrollThumb(c, p, key, st, viewH, hostHovered, reduced)
+// PlumeScrollThumb 委托绘制统一竖向 Overlay 滚动滑块。
+func PlumeScrollThumb[V layout.Float32Value, H ui.BoolValue](p theme.Palette, key string, st *ui.ScrollState, viewH V, hostHovered H, reduced bool) {
+	layout.VerticalScrollThumb(p, key, st, viewH, hostHovered, reduced)
 }
 
-func PlumeEdgeFadeGradient(base ui.Color, angle float32) ui.LinearGradient {
+// PlumeEdgeFadeGradient 透传 layout.EdgeFadeGradient。
+func PlumeEdgeFadeGradient(base s.Color, angle float32) ui.LinearGradient {
 	return layout.EdgeFadeGradient(base, angle)
 }
 
-// PaintVerticalEdgeFade 在可滚动容器（含 editor.View / DiffView）上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。
-func PaintVerticalEdgeFade(c *ui.Context, key string, bg ui.Color, fadeH float32, showTop, showBottom, reduced bool) {
-	layout.VerticalEdgeFade(c, key, bg, fadeH, showTop, showBottom, reduced)
+// PaintVerticalEdgeFade 在可滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐条。
+func PaintVerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B, reduced bool) {
+	layout.VerticalEdgeFade(key, bg, fadeH, showTop, showBottom, reduced)
 }
 
-type heldKeyState struct {
-	shown   string
-	since   time.Time
-	pending string
+// PlumeHeldKey 对齐旧 Plume useHeldKey：短语变化后至少保持 hold（650ms）再切，避免连续快工具引起运行行/组标题频闪。
+// 返回响应式 Reader[string]，在组件卸载时自动取消挂起定时器。
+func PlumeHeldKey[T ui.StringValue](current T, hold time.Duration, reduced bool) ui.Reader[string] {
+	readCurrent, staticCurrent, isStatic := stringValueReader(current)
+	if isStatic || hold <= 0 || reduced {
+		if isStatic {
+			return ui.NewSignal(staticCurrent)
+		}
+		return ui.NewMemo(readCurrent)
+	}
+	c := ui.Current()
+	initVal := ui.Untrack(readCurrent)
+	shown := ui.NewSignal(initVal)
+	since := c.Now()
+	pending := ""
+	var cancel func()
+	stopTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	ui.OnCleanup(stopTimer)
+
+	ui.Watch(readCurrent, func(next, _ string) {
+		now := c.Now()
+		cur := shown.Peek()
+		if cur == "" || next == "" {
+			stopTimer()
+			pending = ""
+			since = now
+			shown.Set(next)
+			return
+		}
+		if next == cur {
+			stopTimer()
+			pending = ""
+			return
+		}
+		elapsed := now.Sub(since)
+		if elapsed >= hold {
+			stopTimer()
+			pending = ""
+			since = now
+			shown.Set(next)
+			return
+		}
+		pending = next
+		stopTimer()
+		cancel = c.After(hold-elapsed, func() {
+			cancel = nil
+			since = c.Now()
+			shown.Set(pending)
+			pending = ""
+		})
+	})
+	return shown
 }
 
-// plumeHeldKey 对齐旧 Plume useHeldKey：短语变化后至少保持 hold（650ms）再切，避免连续快工具引起运行行/组标题频闪。
-func PlumeHeldKey(c *ui.Context, el ui.Element, slot, current string, hold time.Duration, reduced bool) string {
-	st := ui.Local(el, slot, func() heldKeyState { return heldKeyState{} })
-	now := c.Now()
-	if st.shown == "" || current == "" || hold <= 0 || reduced {
-		st.shown = current
-		st.since = now
-		st.pending = ""
-		return current
+// PlumeCountUp 对齐旧 Plume useCountUp：驱动 token 数单调缓走（520ms）与 tok/s 双向缓走（240ms）。
+func PlumeCountUp[V layout.Float32Value](target V, dur time.Duration, bidirectional, reduced bool) ui.Reader[float32] {
+	readTarget, staticTarget, isStatic := float32ValueReader(target)
+	if isStatic || reduced || dur <= 0 {
+		if isStatic {
+			return ui.NewSignal(staticTarget)
+		}
+		return ui.NewMemo(readTarget)
 	}
-	if current == st.shown {
-		st.pending = ""
-		return st.shown
-	}
-	elapsed := now.Sub(st.since)
-	if elapsed >= hold {
-		st.shown = current
-		st.since = now
-		st.pending = ""
-		return st.shown
-	}
-	st.pending = current
-	c.After(hold - elapsed)
-	return st.shown
-}
-
-// plumeCountUp 对齐旧 Plume useCountUp：驱动 token 数单调缓走（520ms）与 tok/s 双向缓走（240ms）。
-func PlumeCountUp(c *ui.Context, el ui.Element, slot string, target float32, dur time.Duration, bidirectional, reduced bool) float32 {
-	if reduced || dur <= 0 {
-		return target
-	}
-	prev := ui.Local(el, slot+"-max", func() float32 { return target })
-	if !bidirectional && target < *prev {
-		target = *prev
-	}
-	*prev = target
-	return el.AnimateTo(slot, target, ui.Animation{Duration: dur, Ease: EasePlumeOut})
+	high := ui.Untrack(readTarget)
+	return theme.AnimateToOrJump(func() float32 {
+		v := readTarget()
+		if !bidirectional {
+			if v < high {
+				return high
+			}
+			high = v
+		}
+		return v
+	}, ui.Animation{Duration: dur, Ease: EasePlumeOut, NonMotion: true}, func() bool { return false })
 }

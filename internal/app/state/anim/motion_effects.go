@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
@@ -12,7 +13,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// plumeGlidePhase 返回全局同步的 2.6s 线性循环相位 [0, 1)，保证换句或同行元素扫光连续不断光。
+// plumeGlidePhase 返回全局同步的 1.8s 线性循环相位 [0, 1)，保证换句或同行元素扫光连续不断光。
 func plumeGlidePhase(now time.Time) float32 {
 	ms := math.Mod(float64(now.UnixMilli()), PlumeGlidePeriodMs)
 	if ms < 0 {
@@ -21,10 +22,7 @@ func plumeGlidePhase(now time.Time) float32 {
 	return float32(ms / PlumeGlidePeriodMs)
 }
 
-// plumeGlideShader 逐像素复刻旧 Plume .plume-glide 的 background-clip:text 扫光：
-// linear-gradient(100deg, faint 0%, faint 42%, ink 50%, faint 58%, faint 100%)，渐变图宽 3 个字宽、横向平铺，
-// 2.6s 平移 6 个字宽。亮度沿 100deg 的渐变线在亮峰两侧各 8% 线长内线性过渡，
-// 线长按 CSS 算：图宽·sin100° + 行高·|cos100°|。线性而不是钟形：钟形峰更尖，光带看着是一条细线。
+// PlumeGlideShader 逐像素复刻旧 Plume .plume-glide 的 background-clip:text 扫光。
 var PlumeGlideShader = shader.MustCompile(`package main
 
 var BaseColor vec4
@@ -69,10 +67,10 @@ var (
 	plumeGlideSpanWidth = PlumeGlideShader.Uniform("SpanWidth")
 )
 
-// drawPlumeBreathe 画会话在跑时的呼吸点：2.4s 双波纹（错开半周期，scale 0.3→1，opacity 0.55→0）
+// DrawPlumeBreathe 画会话在跑时的呼吸点：2.4s 双波纹（错开半周期，scale 0.3→1，opacity 0.55→0）
 // + 核心微胀（0.58→0.62）+ accent ↔ violet 色相流动。
-func DrawPlumeBreathe(c *ui.Context, size float32, accent, violet ui.Color, reduced bool) {
-	ui.Box(c).Size(size, size).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
+func DrawPlumeBreathe(size float32, accent, violet s.Color, reduced bool) {
+	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true)).Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		if reduced {
 			coreR := size * 0.29
@@ -83,7 +81,6 @@ func DrawPlumeBreathe(c *ui.Context, size float32, accent, violet ui.Color, redu
 		t := float32(math.Mod(float64(painter.Now().UnixMilli()), 2400.0) / 2400.0)
 		col := accent.MixOklab(violet, plumeBreatheHueMix(t))
 
-		// 两道差半周期（0.5）的扩散波纹（固定数组避免每帧堆切片）。
 		offsets := [2]float32{0, 0.5}
 		for _, offset := range offsets {
 			wt := t + offset
@@ -95,16 +92,15 @@ func DrawPlumeBreathe(c *ui.Context, size float32, accent, violet ui.Color, redu
 			waveAlpha := 0.55 * (1.0 - k)
 			if waveAlpha > 0.01 {
 				waveCol := accent.MixOklab(violet, plumeBreatheHueMix(wt))
-				painter.Stroke(
+				painter.Border(
 					ui.Rect{X: cx - waveR, Y: cy - waveR, W: waveR * 2, H: waveR * 2},
 					waveCol.Alpha(waveAlpha),
-					waveR,
 					1.35,
+					waveR,
 				)
 			}
 		}
 
-		// 核心微胀：0.58 -> 0.62 (33%) -> 0.60 (66%) -> 0.58
 		var coreScale float32
 		switch {
 		case t < 0.33:
@@ -139,62 +135,105 @@ func plumeGlideBandParams(spanW, h, phase float32) (tile, half, center float32, 
 	half = 0.08 * (tile*0.98480775 + hh*0.17364818)
 	center = 0.5*w + 6.0*w*phase
 	center -= tile * float32(math.Floor(float64(center/tile)))
-	// 100° 倾斜在整行高度上的最大水平偏移为 0.5*h*tan(10°)，保守放大到 0.2*h 绝不漏亮任何边界像素。
 	reachX := half/0.98480775 + 0.2*hh
 	hits = center <= w+reachX || center >= tile-reachX
 	return tile, half, center, hits
 }
 
-// plumeGlideText 画扫光文字（每 1.3s 一道，见 plumeGlideShader），支持缩窄裁切并与相邻 ui.Text 精确垂直居中对齐。
-func PlumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCol ui.Color, reduced bool) {
+// PlumeGlideText 画扫光文字（见 PlumeGlideShader），支持静态或响应式文本、缩窄裁切并与相邻 ui.Text 垂直居中对齐。
+func PlumeGlideText[T ui.StringValue](text T, fontSize float32, baseCol, litCol s.Color, reduced bool) {
 	if reduced {
-		ui.Text(c, text).FontSize(fontSize).TextColor(baseCol).SingleLine().Shrink(1).MinWidth(0)
+		ui.Text(text).Style(s.FontSize(fontSize), s.TextColor(baseCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		return
 	}
-	// 先按稳定占位建框并按 (text, fontSize) 缓存 MeasureText 结果，避免每帧重复测字。
-	box := ui.Box(c).Shrink(1).MinWidth(0).Clip().Role(ui.RoleText).Label(text)
-	gc := ui.Local(box, "glide-measure", func() textGlyphRunCache { return textGlyphRunCache{} })
-	gc.ensure(c, text, fontSize, 0)
-	textW, textH := gc.width, gc.height
-	h := max(textH, fontSize*1.45)
-	boxW := float32(0)
-	if textW > 0 {
-		boxW = textW + 2
+	readText, staticText, isStatic := stringValueReader(text)
+	textStyle := s.FontSize(fontSize)
+	c := ui.Current()
+	measure := func(str string) (float32, float32) {
+		if str == "" {
+			return 0, fontSize * 1.45
+		}
+		l := c.ShapeText(str, textStyle, 0)
+		return l.Width, max(l.Height, fontSize*1.45)
 	}
-	box.Size(boxW, h)
 
-	values := *ui.Local(box, "glide-values", PlumeGlideShader.NewValues)
+	initStr := staticText
+	if !isStatic {
+		initStr = ui.Untrack(readText)
+	}
+	initW, initH := measure(initStr)
+	curText := initStr
+	boxWFor := func(w float32) float32 {
+		if w > 0 {
+			return w + 2
+		}
+		return 0
+	}
+
+	box := ui.Box().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Role(ui.RoleText).Label(text)
+	if isStatic {
+		box.Style(s.Width(boxWFor(initW)), s.Height(initH))
+	} else {
+		dimSig := ui.NewSignal([2]float32{boxWFor(initW), initH})
+		box.Style(
+			s.Width(func() s.Length { return s.Px(dimSig.Get()[0]) }),
+			s.Height(func() s.Length { return s.Px(dimSig.Get()[1]) }),
+		)
+		ui.Watch(readText, func(next, _ string) {
+			w, h := measure(next)
+			curText = next
+			dimSig.Set([2]float32{boxWFor(w), h})
+			box.Repaint()
+		})
+	}
+
+	gc := &textGlyphRunCache{}
+	values := PlumeGlideShader.NewValues()
+	var cachedLayout = c.ShapeText(initStr, textStyle, 0)
+	cachedStr := initStr
+	cachedFont := ""
+	if th := c.Theme(); th != nil {
+		cachedFont = th.Font
+	}
+
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if text == "" || r.W <= 0 {
+		str := curText
+		if str == "" || r.W <= 0 {
 			return
 		}
+		font := ""
+		if th := painter.Theme(); th != nil {
+			font = th.Font
+		}
+		if cachedLayout == nil || cachedStr != str || cachedFont != font {
+			cachedLayout = painter.ShapeText(str, textStyle, 0)
+			cachedStr, cachedFont = str, font
+		}
+		textW, textH := cachedLayout.Width, cachedLayout.Height
 		painter.AnimationFrameRate(DecorativeFrameRate)
 		phase := plumeGlidePhase(painter.Now())
 		drawY := r.Y + (r.H-textH)/2
 		spanW := max(float32(1), min(r.W, textW))
 		tile, half, center, hits := plumeGlideBandParams(spanW, max(textH, 1), phase)
 		if !hits {
-			// 周期中约 55% 时间光带完全位于字区之外，直接走原生单次 Text 零着色器开销且逐像素等价。
-			painter.Text(r.X, drawY, text, fontSize, baseCol)
+			painter.Text(cachedLayout, r.X, drawY, baseCol)
 			return
 		}
 		if painter.Accelerated() {
 			values.Color(plumeGlideBaseColor, baseCol).Color(plumeGlideLitColor, litCol).
 				Float(plumeGlidePhaseVar, phase).Float(plumeGlideSpanWidth, spanW)
 			PlumeGlideShader.Fill(painter, ui.Rect{X: r.X, Y: drawY, W: spanW, H: max(textH, 1)}, shader.Options{Values: values}, func() {
-				painter.Text(r.X, drawY, text, fontSize, baseCol)
+				painter.Text(cachedLayout, r.X, drawY, baseCol)
 			})
 			return
 		}
-		// 软件后端按字符中心精确计算光带亮度并合并连续同色 Span，绕开 Kage CPU 字节码解释器。
-		gc.ensureRuneMids(painter)
-		spans := gc.spans[:0]
+		gc.ensureRuneMids(painter, str, fontSize, 0)
 		invHalf := float32(1.0) / max(half, 1e-4)
-		n := len(gc.midX)
-		runStart := 0
-		var runCol ui.Color
-		for i := 0; i < n; i++ {
-			dx := gc.midX[i] - center
+		painter.TextColored(cachedLayout, r.X, drawY, baseCol, func(runeIdx int) (s.Color, bool) {
+			if runeIdx < 0 || runeIdx >= len(gc.midX) {
+				return baseCol, false
+			}
+			dx := gc.midX[runeIdx] - center
 			if dx > 0.5*tile {
 				dx -= tile
 			} else if dx < -0.5*tile {
@@ -207,35 +246,16 @@ func PlumeGlideText(c *ui.Context, text string, fontSize float32, baseCol, litCo
 				glow = 1
 			}
 			glow = glow * glow * (3.0 - 2.0*glow)
-			col := lerpColorSRGB(baseCol, litCol, glow)
-			if i == 0 {
-				runCol = col
-				continue
-			}
-			if col != runCol {
-				spans = append(spans, ui.Span{Text: text[gc.byteOffs[runStart]:gc.byteOffs[i]], Size: fontSize, Color: runCol})
-				runStart = i
-				runCol = col
-			}
-		}
-		if n > 0 {
-			spans = append(spans, ui.Span{Text: text[gc.byteOffs[runStart]:], Size: fontSize, Color: runCol})
-		}
-		gc.spans = spans
-		painter.RichText(r.X, drawY, 0, spans...)
+			return lerpColorSRGB(baseCol, litCol, glow), true
+		})
 	})
 }
 
-// drawThinkingOrb 画运行行的 20px 点阵思考球，默认使用 breathing 情绪。
-func drawThinkingOrb(c *ui.Context, size float32, p theme.Palette, reduced bool) {
-	DrawThinkingOrbForMood(c, size, "breathing", p, reduced)
-}
-
-// drawThinkingOrbForMood 使用完整移植的 thinking-orbs@0.3.2 引擎画 9 种 Mood 的纯单色思考球。
-func DrawThinkingOrbForMood(c *ui.Context, size float32, mood string, p theme.Palette, reduced bool) {
-	box := ui.Box(c).Size(size, size).Shrink(0)
-	origin := *ui.Local(box, "orb-t0", func() time.Time { return c.Now() })
-	scratch := ui.Local(box, "orb-scratch", func() thinking.RenderScratch { return thinking.RenderScratch{} })
+// DrawThinkingOrbForMood 使用完整移植的 thinking-orbs@0.3.2 引擎画 9 种 Mood 的纯单色思考球。
+func DrawThinkingOrbForMood(size float32, mood string, p theme.Palette, reduced bool) {
+	box := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true))
+	origin := ui.Current().Now()
+	scratch := &thinking.RenderScratch{}
 	resolved := thinking.ResolvePreset(mood, float64(size))
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		orbSize := float64(min(r.W, r.H))
@@ -254,17 +274,17 @@ func DrawThinkingOrbForMood(c *ui.Context, size float32, mood string, p theme.Pa
 }
 
 // paintActionSpinner 负责 ActionSpinner 的双路径绘制：GPU 走 SDF 着色器，软件后端走矢量描边。
-func paintActionSpinner(painter *ui.Painter, r ui.Rect, col ui.Color, reduced bool, values *shader.Values) {
+func paintActionSpinner(painter *ui.Painter, r ui.Rect, col s.Color, reduced bool, values *shader.Values) {
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 	boxSize := min(r.W, r.H)
 	strokeW := max(float32(1.2), boxSize*(2.0/24.0))
 	rad := max(float32(1), boxSize*(10.0/24.0))
 	trackRect := ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}
 	if reduced {
-		painter.Stroke(trackRect, col.Alpha(0.5), rad, strokeW)
+		painter.Border(trackRect, col.Alpha(0.5), strokeW, rad)
 		return
 	}
-	painter.Stroke(trackRect, col.Alpha(0.18), rad, strokeW)
+	painter.Border(trackRect, col.Alpha(0.18), strokeW, rad)
 	painter.AnimationFrameRate(thinking.FrameRate)
 	ms := math.Mod(float64(painter.Now().UnixMilli()), 1100.0)
 	if ms < 0 {
@@ -288,14 +308,13 @@ func paintActionSpinner(painter *ui.Painter, r ui.Rect, col ui.Color, reduced bo
 	painter.StrokePath(arc, strokeW, col)
 }
 
-// drawStatusSpinner 对齐原版 Plume StatusSpinner（motion.css .plume-dash）：
-// 6 段等分圆头等亮度虚线环，1100ms 匀速旋转（无渐亮旋转头）；减少动态效果时切为 0.5 透明度实线圆。
-// GPU 后端走纯 SDF 着色器避免每帧污染 MaskAtlas，软件后端走原生矢量描边绕开 Kage 解释器。
-func DrawStatusSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) {
-	box := ui.Box(c).Size(size, size).Shrink(0)
+// DrawStatusSpinner 对齐原版 Plume StatusSpinner：6 段等分圆头等亮度虚线环，1100ms 匀速旋转；
+// reduced 时切为 0.5 透明度实线圆。GPU 走纯 SDF 着色器，软件后端走原生矢量描边。
+func DrawStatusSpinner(size float32, col s.Color, reduced bool) {
+	box := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true))
 	var values *shader.Values
 	if !reduced {
-		values = *ui.Local(box, "status-spinner-values", spinnerRingShader.NewValues)
+		values = spinnerRingShader.NewValues()
 	}
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
@@ -304,7 +323,7 @@ func DrawStatusSpinner(c *ui.Context, size float32, col ui.Color, reduced bool) 
 		rad := max(float32(1), boxSize*(10.0/24.0))
 		if reduced {
 			trackRect := ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}
-			painter.Stroke(trackRect, col.Alpha(0.5), rad, strokeW)
+			painter.Border(trackRect, col.Alpha(0.5), strokeW, rad)
 			return
 		}
 		painter.AnimationFrameRate(thinking.FrameRate)

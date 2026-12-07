@@ -4,6 +4,7 @@ package anim
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,6 +23,29 @@ type TextArrival struct {
 	chars int
 }
 
+// ArrivalsValue 接受静态流式到达切片，或函数、信号与 Memo，供 DrawStreamTrace 响应式重绘。
+type ArrivalsValue interface {
+	[]TextArrival | func() []TextArrival | *ui.Signal[[]TextArrival] | *ui.Memo[[]TextArrival]
+}
+
+func arrivalsValueReader[A ArrivalsValue](v A) (read func() []TextArrival, staticVal []TextArrival, isStatic bool) {
+	switch x := any(v).(type) {
+	case []TextArrival:
+		return func() []TextArrival { return x }, x, true
+	case func() []TextArrival:
+		if x == nil {
+			return func() []TextArrival { return nil }, nil, true
+		}
+		return x, nil, false
+	case *ui.Signal[[]TextArrival]:
+		return x.Get, nil, false
+	case *ui.Memo[[]TextArrival]:
+		return x.Get, nil, false
+	default:
+		return func() []TextArrival { return nil }, nil, true
+	}
+}
+
 // AppendTextArrival 裁剪过期时间窗并追加本次字符到达记录。
 func AppendTextArrival(arrivals []TextArrival, now time.Time, chars int) []TextArrival {
 	cutoff := now.Add(-(streamTraceSpan + streamTraceBin))
@@ -34,16 +58,23 @@ func AppendTextArrival(arrivals []TextArrival, now time.Time, chars int) []TextA
 	return append(kept, TextArrival{at: now, chars: chars})
 }
 
-type streamTraceScratch struct {
-	snapshot []TextArrival
-}
-
 // DrawStreamTrace 画回复流式到达时的心电图脉冲条（在 Draw 内按 painter.Now() 推进，只重绘不重排）。
-func DrawStreamTrace(c *ui.Context, arrivals []TextArrival, accent ui.Color, reduced bool) {
-	box := ui.Box(c).Size(streamTraceWidth, streamTraceHeight).Shrink(0).Clip()
-	st := ui.Local(box, "stream-trace-buf", func() streamTraceScratch { return streamTraceScratch{} })
-	st.snapshot = append(st.snapshot[:0], arrivals...)
-	snapshot := st.snapshot
+func DrawStreamTrace[A ArrivalsValue](arrivals A, accent s.Color, reduced bool) {
+	readArrivals, staticArrivals, isStatic := arrivalsValueReader(arrivals)
+	box := ui.Box().Style(s.Width(streamTraceWidth), s.Height(streamTraceHeight), s.NoShrink(true), s.Overflow(s.Clip))
+
+	var snapshot []TextArrival
+	if isStatic {
+		snapshot = append(snapshot, staticArrivals...)
+	} else {
+		snapshot = append(snapshot, ui.Untrack(readArrivals)...)
+		ui.Effect(func() {
+			next := readArrivals()
+			snapshot = append(snapshot[:0], next...)
+			box.Repaint()
+		})
+	}
+
 	box.Draw(func(painter *ui.Painter, r ui.Rect) {
 		if !reduced {
 			painter.AnimationFrameRate(DecorativeFrameRate)
@@ -55,7 +86,7 @@ func DrawStreamTrace(c *ui.Context, arrivals []TextArrival, accent ui.Color, red
 		spanMs := streamTraceSpan.Milliseconds()
 		binMs := streamTraceBin.Milliseconds()
 		maxBin := nowMs / binMs
-		// 窗口最多跨越 spanMs/binMs + 2 格（默认 40+2=42 <= 64），用固定栈数组彻底消除每帧 map 堆分配。
+		// 窗口最多跨越 spanMs/binMs + 2 格（默认 20+2=22 <= 64），固定栈数组零堆分配。
 		const maxBuckets = 64
 		var counts [maxBuckets]int
 		for _, a := range snapshot {

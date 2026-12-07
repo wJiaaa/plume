@@ -135,8 +135,8 @@ func FormatByteSize(n int64) string {
 }
 
 // PanelActionButton 渲染右侧面板空态与底部提示条使用的标准卡片操作按钮。
-func PanelActionButton(c *ui.Context, key, label string, p theme.Palette, onClick func()) {
-	ActionButton(c, p, ActionButtonSpec{
+func PanelActionButton(key, label string, p theme.Palette, onClick func()) {
+	ActionButton(p, ActionButtonSpec{
 		Key:     key,
 		Label:   label,
 		Tone:    ActionToneCard,
@@ -146,8 +146,8 @@ func PanelActionButton(c *ui.Context, key, label string, p theme.Palette, onClic
 }
 
 // PanelHeaderIconButton 渲染面板次级工具栏使用的 24px 图标按钮。
-func PanelHeaderIconButton(c *ui.Context, key, label, tip string, icon *ui.SVG, p theme.Palette, onClick func()) {
-	IconButton(c, p, IconButtonSpec{
+func PanelHeaderIconButton(key, label, tip string, icon *ui.SVG, p theme.Palette, onClick func()) {
+	IconButton(p, IconButtonSpec{
 		Key:        key,
 		Icon:       icon,
 		Label:      label,
@@ -161,8 +161,8 @@ func PanelHeaderIconButton(c *ui.Context, key, label, tip string, icon *ui.SVG, 
 }
 
 // MiniActionButton 渲染消息栏与工具条使用的 26px 紧凑图标按钮。
-func MiniActionButton(c *ui.Context, key string, icon *ui.SVG, tip string, p theme.Palette, onClick func()) {
-	MiniActionButtonDisabled(c, key, icon, tip, tip, false, false, p, onClick)
+func MiniActionButton(key string, icon *ui.SVG, tip string, p theme.Palette, onClick func()) {
+	MiniActionButtonDisabled(key, icon, tip, tip, false, false, p, onClick)
 }
 
 // MaxPreviewImagePixel 限制标准图片解码像素总数上限（64M，防高压缩比解压炸弹 OOM）。
@@ -179,8 +179,8 @@ func IsImageDimensionsSafe(raw []byte) bool {
 }
 
 // MiniActionButtonDisabled 渲染支持禁用态与 90° 旋转的 26px 紧凑图标按钮。
-func MiniActionButtonDisabled(c *ui.Context, key string, icon *ui.SVG, label, tip string, disabled, rotate90 bool, p theme.Palette, onClick func()) {
-	IconButton(c, p, IconButtonSpec{
+func MiniActionButtonDisabled(key string, icon *ui.SVG, label, tip string, disabled, rotate90 bool, p theme.Palette, onClick func()) {
+	IconButton(p, IconButtonSpec{
 		Key:      key,
 		Icon:     icon,
 		Label:    label,
@@ -196,7 +196,6 @@ func MiniActionButtonDisabled(c *ui.Context, key string, icon *ui.SVG, label, ti
 
 // SidebarSmallIconButton 渲染侧栏行内 22×22 紧凑图标按钮。
 func SidebarSmallIconButton(
-	c *ui.Context,
 	key, label, tip string,
 	icon *ui.SVG,
 	active bool,
@@ -204,7 +203,7 @@ func SidebarSmallIconButton(
 	onClick func(),
 	onRightClick func(ui.Element),
 ) ui.Element {
-	return IconButton(c, p, IconButtonSpec{
+	return IconButton(p, IconButtonSpec{
 		Key:          key,
 		Icon:         icon,
 		Label:        label,
@@ -321,8 +320,8 @@ func LiveThinkingWordFor(m locales.Messages, elapsed time.Duration) string {
 }
 
 // SmallPillButton 渲染审批条与工具条复用的紧凑卡片胶囊按钮。
-func SmallPillButton(c *ui.Context, key, label string, p theme.Palette, disabled bool, onClick func()) {
-	ActionButton(c, p, ActionButtonSpec{
+func SmallPillButton(key, label string, p theme.Palette, disabled bool, onClick func()) {
+	ActionButton(p, ActionButtonSpec{
 		Key:      key,
 		Label:    label,
 		Tone:     ActionToneCard,

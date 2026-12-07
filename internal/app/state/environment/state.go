@@ -24,7 +24,6 @@ const (
 
 const (
 	// DockMinStageWidth 是对话窗格允许环境卡片并排停靠在右侧独立栏位的最小净宽。
-	// 小于该宽度时环境卡片切换为按需悬浮浮层，避免挤压消息流或遮挡正文。
 	DockMinStageWidth float32 = 1000
 	// DockLaneWidth 是宽屏并排停靠态下右侧环境卡片栏占用的净宽（280px 卡宽 + 12px 右侧外距）。
 	DockLaneWidth float32 = cardLaneMaxWidth + cardLaneInset
@@ -86,10 +85,7 @@ type GitWorkState struct {
 
 // Busy 报告当前是否有任一 Git 环境操作或提交说明生成正在执行。
 func (g *GitWorkState) Busy() bool {
-	if g == nil {
-		return false
-	}
-	return g.Initializing || g.Switching || g.ProgressLabel != "" || g.GeneratingMsg || g.Committing
+	return g != nil && (g.Initializing || g.Switching || g.ProgressLabel != "" || g.GeneratingMsg || g.Committing)
 }
 
 // ResetForCWD 清理工作目录变更后失效的行内反馈、提交弹窗与默认分支确认态。
@@ -97,12 +93,8 @@ func (g *GitWorkState) ResetForCWD() {
 	if g == nil {
 		return
 	}
-	g.InlineSuccess = ""
-	g.SuccessUntil = time.Time{}
-	g.CommitOpen = false
-	g.CommitMessage = ""
-	g.CommitError = ""
-	g.ConfirmDefault = nil
+	g.InlineSuccess, g.SuccessUntil = "", time.Time{}
+	g.CommitOpen, g.CommitMessage, g.CommitError, g.ConfirmDefault = false, "", "", nil
 }
 
 // OpenTarget 表示「打开方式」下拉菜单中的单个目标应用或文件管理器入口。
@@ -134,26 +126,26 @@ type ApprovedPlanRef struct {
 // State 维护环境卡片全部瞬态 UI 状态（开关动效轨迹、主体滚动、子浮层菜单、分支筛选与 Git 工作态）。
 type State struct {
 	Motion     theme.DialogMotionTrack
-	BodyScroll ui.ScrollState
+	BodyScroll *ui.ScrollState
 
-	ToggleBtn      ui.Handle
+	ToggleBtn      ui.Element
 	SectionsMenu   bool
-	SectionsAnchor ui.Handle
+	SectionsAnchor ui.Element
 	SectionsPoint  ui.Point
 	UsePointAnchor bool
 
 	OpenInMenu   bool
-	OpenInAnchor ui.Handle
+	OpenInAnchor ui.Element
 
 	BranchMenu   bool
-	BranchAnchor ui.Handle
-	BranchSearch ui.Handle
+	BranchAnchor ui.Element
+	BranchSearch ui.Element
 	BranchQuery  string
-	BranchScroll ui.ScrollState
+	BranchScroll *ui.ScrollState
 	BranchFocus  bool
 
 	GitActionsMenu   bool
-	GitActionsAnchor ui.Handle
+	GitActionsAnchor ui.Element
 
 	GitWork GitWorkState
 
@@ -168,15 +160,90 @@ type State struct {
 	LastStageWidth      float32
 	lastCanDockKnown    bool
 	lastCanDock         bool
+
+	rev            *ui.Signal[uint64]
+	branchQuerySig *ui.Signal[string]
 }
 
-// CloseTransient 同时关闭环境卡片内全部子菜单与窄屏瞬态悬浮展开态（不影响宽屏持久化偏好）。
+// EnsureBodyScroll 惰性初始化并返回主体滚动状态，避免 1.0 零值 ScrollState。
+func (s *State) EnsureBodyScroll() *ui.ScrollState {
+	if s == nil {
+		return nil
+	}
+	if s.BodyScroll == nil {
+		s.BodyScroll = ui.NewScrollState()
+	}
+	return s.BodyScroll
+}
+
+// EnsureBranchScroll 惰性初始化并返回分支菜单滚动状态，避免 1.0 零值 ScrollState。
+func (s *State) EnsureBranchScroll() *ui.ScrollState {
+	if s == nil {
+		return nil
+	}
+	if s.BranchScroll == nil {
+		s.BranchScroll = ui.NewScrollState()
+	}
+	return s.BranchScroll
+}
+
+// RevSignal 返回内部瞬态修订号信号（惰性初始化），供 1.0 Retained 视图响应子菜单与瞬态开关变化。
+func (s *State) RevSignal() *ui.Signal[uint64] {
+	if s == nil {
+		return nil
+	}
+	if s.rev == nil {
+		s.rev = ui.NewSignal(uint64(0))
+	}
+	return s.rev
+}
+
+// Version 读取并订阅环境卡片瞬态状态修订号。
+func (s *State) Version() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.RevSignal().Get()
+}
+
+// Touch 通知订阅了环境卡片瞬态状态的 1.0 响应式视图更新。
+func (s *State) Touch() {
+	if s != nil {
+		sig := s.RevSignal()
+		sig.Set(sig.Peek() + 1)
+	}
+}
+
+// BranchQuerySignal 返回与 BranchQuery 字段同步的分支搜索词信号（惰性初始化）。
+func (s *State) BranchQuerySignal() *ui.Signal[string] {
+	if s == nil {
+		return nil
+	}
+	if s.branchQuerySig == nil {
+		s.branchQuerySig = ui.NewSignal(s.BranchQuery)
+	}
+	return s.branchQuerySig
+}
+
+// SetBranchQuery 更新分支搜索词并同步推送至内部信号，供搜索框与测试调用。
+func (s *State) SetBranchQuery(query string) {
+	if s == nil {
+		return
+	}
+	s.BranchQuery = query
+	if s.branchQuerySig != nil {
+		s.branchQuerySig.Set(query)
+	}
+}
+
+// CloseTransient 同时关闭子菜单与窄屏瞬态悬浮展开态（不影响宽屏持久化偏好）。
 func (s *State) CloseTransient() {
 	if s == nil {
 		return
 	}
 	s.CloseMenus()
 	s.OverlayOpen = false
+	s.Touch()
 }
 
 // IsEffectiveOpen 返回当前展示形态下环境卡片是否应处于展开态。
@@ -200,10 +267,10 @@ func (s *State) SyncStageWidth(stageWidth float32) bool {
 		s.OverlayOpen = false
 		s.CloseMenus()
 		if !canDock {
-			// 宽屏切窄屏时清零悬浮开合动效轨迹，让右栏经由平滑弹簧收起而非跳出悬浮残影。
 			s.Motion = theme.DialogMotionTrack{}
 			s.OverlayVisible = false
 		}
+		s.Touch()
 	}
 	s.lastCanDockKnown = true
 	s.lastCanDock = canDock
@@ -212,18 +279,12 @@ func (s *State) SyncStageWidth(stageWidth float32) bool {
 
 // HasOpenMenu 报告当前是否有任一环境卡片子浮层菜单处于打开状态。
 func (s *State) HasOpenMenu() bool {
-	if s == nil {
-		return false
-	}
-	return s.SectionsMenu || s.OpenInMenu || s.BranchMenu || s.GitActionsMenu
+	return s != nil && (s.SectionsMenu || s.OpenInMenu || s.BranchMenu || s.GitActionsMenu)
 }
 
 // HasOpenOverlay 报告当前是否有环境卡片子菜单或默认分支确认弹窗处于打开状态。
 func (s *State) HasOpenOverlay() bool {
-	if s == nil {
-		return false
-	}
-	return s.HasOpenMenu() || s.GitWork.ConfirmDefault != nil
+	return s != nil && (s.HasOpenMenu() || s.GitWork.ConfirmDefault != nil)
 }
 
 // CloseMenus 关闭环境卡片内所有已展开的子浮层菜单。
@@ -231,12 +292,16 @@ func (s *State) CloseMenus() {
 	if s == nil {
 		return
 	}
+	changed := s.SectionsMenu || s.UsePointAnchor || s.OpenInMenu || s.BranchMenu || s.BranchFocus || s.GitActionsMenu
 	s.SectionsMenu = false
 	s.UsePointAnchor = false
 	s.OpenInMenu = false
 	s.BranchMenu = false
 	s.BranchFocus = false
 	s.GitActionsMenu = false
+	if changed && s.rev != nil {
+		s.Touch()
+	}
 }
 
 // ResetForSession 在切换会话或变更会话工作目录时幂等重置失效的浮层、滚动、引用展开与 Git 瞬态。
@@ -252,10 +317,14 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 		s.OverlayOpen = false
 		s.DockedActive = false
 		s.OverlayVisible = false
-		s.BodyScroll.Y = 0
+		if s.BodyScroll != nil {
+			s.BodyScroll.ScrollTo(0, 0)
+		}
 		s.AllReferences = false
-		s.BranchQuery = ""
-		s.BranchScroll.Y = 0
+		s.SetBranchQuery("")
+		if s.BranchScroll != nil {
+			s.BranchScroll.ScrollTo(0, 0)
+		}
 		s.LastCardHeight = 0
 	}
 	if s.ActiveCWD != cwd {
@@ -263,8 +332,10 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 		s.BranchMenu = false
 		s.BranchFocus = false
 		s.GitActionsMenu = false
-		s.BranchQuery = ""
-		s.BranchScroll.Y = 0
+		s.SetBranchQuery("")
+		if s.BranchScroll != nil {
+			s.BranchScroll.ScrollTo(0, 0)
+		}
 		s.GitWork.ResetForCWD()
 	}
 	s.ActiveSessionID = sessionID
@@ -280,6 +351,7 @@ type Host struct {
 	Reduced    bool
 
 	Prefs       Prefs
+	PrefsFunc   func() Prefs // 可选响应式偏好读取器（1.0 Retained 视图优先读取，确保折叠/显隐平滑过渡）
 	OnSavePrefs func(Prefs)
 
 	Mode            CardMode
@@ -293,6 +365,7 @@ type Host struct {
 
 	GitStatus            *gitutil.Status
 	GitBranches          *gitutil.BranchList
+	GitBranchesFunc      func() *gitutil.BranchList
 	GitRepoChecked       bool
 	GitIsRepo            bool
 	GitRepoProblem       string
@@ -314,4 +387,11 @@ type Host struct {
 	OnOpenFile    func(path string)
 	OnOpenImage   func(index int)
 	OnOpenPlan    func(plan ApprovedPlanRef)
+}
+
+func (h Host) currentPrefs() Prefs {
+	if h.PrefsFunc != nil {
+		return h.PrefsFunc()
+	}
+	return h.Prefs
 }

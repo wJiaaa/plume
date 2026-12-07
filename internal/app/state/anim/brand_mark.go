@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -44,11 +45,11 @@ func PlumeBrandMarkTransform(elapsed time.Duration, active, hovered, reduced boo
 }
 
 // ArcPressPose 返回对齐 Arc UI 按钮按压微动效的缩放姿态（按下 scale(0.94)，松手回弹 1.0）。
-func ArcPressPose(pressed bool) ui.Pose {
+func ArcPressPose(pressed bool) s.Transform {
 	if pressed {
-		return ui.Pose{Scale: 0.94}
+		return s.Transform{Scale: 0.94}
 	}
-	return ui.Pose{Scale: 1}
+	return s.Transform{Scale: 1}
 }
 
 // ArcPressAnim 返回按压 100ms 干脆落指、松手 320ms 柔和回弹的动画参数。
@@ -61,12 +62,12 @@ func ArcPressAnim(pressed bool) ui.Animation {
 
 // AnimateArcStaggerItem 为展开面板内首屏前 6 项施加轻盈微交错上浮淡入（每项间隔 18ms，最高 90ms），
 // 超出首屏视野的后续项直接就位，避免长列表在展开途中出现大面积空白空洞与集体骤闪。
-func AnimateArcStaggerItem(c *ui.Context, el ui.Element, idx int, reduced bool) {
+func AnimateArcStaggerItem(el ui.Element, idx int, reduced bool) {
 	if reduced || idx >= 6 {
 		return
 	}
 	delay := time.Duration(idx) * 18 * time.Millisecond
-	AnimateFrom(c, el, ui.Pose{Y: 3, Fade: 0.45}, ui.Pose{}, ui.Animation{
+	AnimateFrom(el, s.Transform{Y: 3}, s.Transform{}, 0.55, 1, ui.Animation{
 		Duration: 160 * time.Millisecond,
 		Delay:    delay,
 		Ease:     ui.CubicBezier(0.22, 1, 0.36, 1),

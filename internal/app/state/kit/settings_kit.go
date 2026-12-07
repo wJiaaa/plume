@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -21,23 +22,23 @@ var (
 )
 
 // SettingsSectionBlock 渲染设置页分组标题与内容卡片容器。
-func SettingsSectionBlock(c *ui.Context, title string, p theme.Palette, rows func()) {
-	table.SectionBlock(c, p, title, rows)
+func SettingsSectionBlock(title string, p theme.Palette, rows func()) {
+	table.SectionBlock(p, title, rows)
 }
 
 // SettingsRow 渲染设置页标准「标题/说明 + 右侧控件」行。
-func SettingsRow(c *ui.Context, title, detail string, p theme.Palette, control func()) {
-	table.SettingRow(c, p, title, detail, control)
+func SettingsRow(title, detail string, p theme.Palette, control func()) {
+	table.SettingRow(p, title, detail, control)
 }
 
 // SettingsSwitch 渲染设置页开关控件。
-func SettingsSwitch(c *ui.Context, key, label string, checked, reduceMotion bool, p theme.Palette, onChange func(bool)) {
-	PlumeSwitch(c, key, label, checked, reduceMotion, p, onChange)
+func SettingsSwitch(key, label string, checked *ui.Signal[bool], reduceMotion bool, p theme.Palette, onChange func(bool)) ui.Element {
+	return PlumeSwitch(key, label, checked, reduceMotion, p, onChange)
 }
 
 // SettingsButton 渲染设置页常规轮廓按钮。
-func SettingsButton(c *ui.Context, key, label string, p theme.Palette, onClick func()) {
-	ActionButton(c, p, ActionButtonSpec{
+func SettingsButton(key, label string, p theme.Palette, onClick func()) {
+	ActionButton(p, ActionButtonSpec{
 		Key:     key,
 		Label:   label,
 		Tone:    ActionToneOutline,
@@ -47,8 +48,8 @@ func SettingsButton(c *ui.Context, key, label string, p theme.Palette, onClick f
 }
 
 // SettingsDangerButton 渲染设置页危险操作轮廓按钮。
-func SettingsDangerButton(c *ui.Context, key, label string, p theme.Palette, onClick func()) {
-	ActionButton(c, p, ActionButtonSpec{
+func SettingsDangerButton(key, label string, p theme.Palette, onClick func()) {
+	ActionButton(p, ActionButtonSpec{
 		Key:     key,
 		Label:   label,
 		Tone:    ActionToneDangerOutline,
@@ -86,20 +87,22 @@ func SettingsModelsLayoutWidths(winW float32) (modelsW, detailW float32, narrow 
 }
 
 // BuildProviderFieldRow 渲染供应商与模型弹窗的定宽左标签表单行；窄宽容器下自动换为上下堆叠。
-func BuildProviderFieldRow(c *ui.Context, label, note string, p theme.Palette, control func()) {
-	ui.Row(c).FillWidth().Wrap().Padding(theme.Space12, theme.Space16).
-		GapX(theme.Space12).GapY(theme.Space6).AlignItems(ui.Start).Children(func() {
-		ui.Row(c).Width(84).MinHeight(theme.HeightForm).Shrink(0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+func BuildProviderFieldRow(label, note string, p theme.Palette, control func()) {
+	ui.Row().Style(
+		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
+		s.GapX(theme.Space12), s.GapY(theme.Space6), s.Align(s.Start),
+	).Children(func() {
+		ui.Row().Style(s.Width(84), s.MinHeight(theme.HeightForm), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+			ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(p.Ink))
 		})
-		ui.Column(c).Grow(1).Basis(320).MinWidth(0).MaxWidthPercent(100).Gap(theme.Space6).Children(func() {
-			ui.Row(c).FillWidth().MinHeight(theme.HeightForm).MinWidth(0).AlignItems(ui.Center).Children(control)
+		ui.Column().Style(s.Grow(1), s.Basis(320), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(theme.Space6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(theme.HeightForm), s.MinWidth(0), s.Align(s.Center)).Children(control)
 			if note != "" {
 				noteColor := p.InkFaint
 				if label == "API Key" {
 					noteColor = p.Danger
 				}
-				ui.Text(c, note).FontSize(theme.FontLabel).LineHeight(1.4).TextColor(noteColor)
+				ui.Text(note).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(noteColor))
 			}
 		})
 	})
