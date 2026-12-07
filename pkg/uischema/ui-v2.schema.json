@@ -24,6 +24,7 @@
       "anyOf": [
         {"required": ["title"]},
         {"required": ["badge"]},
+        {"required": ["icon"]},
         {"required": ["nodes"]}
       ]
     },
@@ -125,7 +126,8 @@
             "value": {"type": "boolean"},
             "required": {"type": "boolean"},
             "disabled": {"type": "boolean"},
-            "tooltip": {"$ref": "#/$defs/tooltip"}
+            "tooltip": {"$ref": "#/$defs/tooltip"},
+            "submitOnChange": {"type": "boolean"}
           }
         },
         {
@@ -155,7 +157,23 @@
             "options": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/option"}},
             "required": {"type": "boolean"},
             "disabled": {"type": "boolean"},
-            "tooltip": {"$ref": "#/$defs/tooltip"}
+            "tooltip": {"$ref": "#/$defs/tooltip"},
+            "submitOnChange": {"type": "boolean"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "id", "label"],
+          "properties": {
+            "kind": {"const": "shortcut"},
+            "id": {"$ref": "#/$defs/id"},
+            "label": {"$ref": "#/$defs/label"},
+            "value": {"$ref": "#/$defs/label"},
+            "placeholder": {"$ref": "#/$defs/tooltip"},
+            "tone": {"$ref": "#/$defs/tone"},
+            "disabled": {"type": "boolean"},
+            "tooltip": {"$ref": "#/$defs/tooltip"},
+            "submitOnChange": {"type": "boolean"}
           }
         },
         {

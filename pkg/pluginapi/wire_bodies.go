@@ -137,7 +137,7 @@ func DecodeStateSyncBody(raw json.RawMessage) (StateSyncBody, error) {
 	if r.Err != nil {
 		return StateSyncBody{}, NewError(CodeInvalidArgument, "state.sync: "+r.Err.Error())
 	}
-	if (out.Scope != "settings" && out.Scope != "store" && out.Scope != "sessionStore" && out.Scope != StateScopeLocale) || (out.SessionID != "" && !isValidOpaqueRef(out.SessionID)) {
+	if (out.Scope != "settings" && out.Scope != "store" && out.Scope != "sessionStore" && out.Scope != StateScopeLocale && out.Scope != StateScopeShortcut) || (out.SessionID != "" && !isValidOpaqueRef(out.SessionID)) {
 		return StateSyncBody{}, NewError(CodeInvalidArgument, "invalid state.sync scope or sessionId")
 	}
 	if rn := root.Get("revision"); rn != nil {

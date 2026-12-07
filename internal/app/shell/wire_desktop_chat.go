@@ -189,7 +189,6 @@ func (a *app) wireChatHosts() {
 			}
 			return roots
 		},
-		OpenGlobalScreenshot:     func() { shellbuiltin.OpenGlobalScreenshot(s) },
 		SelectSettingsProvider:   bind1(s, setproviders.SelectSettingsProvider),
 		OpenCommandsSettings:     bind0(s, setdialog.OpenCommandsSettings),
 		EngineSlashCommands:      a.engineSlashCommands,

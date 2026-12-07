@@ -8,6 +8,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
+	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
 type harnessConfig struct {
@@ -181,6 +182,11 @@ func WithProcessStdioHandler(fn func(context.Context, string, json.RawMessage) (
 // WithEngineEventHandler 注册实时监听插件 engine.turn_event 流式通知的测试回调。
 func WithEngineEventHandler(fn func(pluginapi.EngineTurnEvent)) Option {
 	return func(c *harnessConfig) { c.onEngineEvent = fn }
+}
+
+// WithHostActionHandler 注册自定义 ui.host_action 处理回调，可返回自定义响应 JSON（如 pickDirectory 路径）。
+func WithHostActionHandler(fn func(context.Context, uischema.HostAction) (json.RawMessage, error)) Option {
+	return func(c *harnessConfig) { c.backend.hostActionFn = fn }
 }
 
 // WorkspaceFile 读取虚拟工作区中当前文件内容及其 CAS FileStamp。

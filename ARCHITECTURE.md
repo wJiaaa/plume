@@ -24,14 +24,14 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | `pkg/{pluginapi,uischema,pluginsdk}` | L0 契约 | 3 | 独立纯标准库 Go 契约子模块（`module github.com/wJiaaa/plume/pkg`，`go 1.22.0`，零第三方依赖与 cgo） |
 | `internal/infra/` | L0 底座 | 9 | 零业务、零 GUI 基础设施原子层：`assets/`、`doctext/`、`locales/`（2,883 双语词条）、`platform/{.,screencap}`、`redact/`、`storage/{applog,prefs,vault}` |
 | `internal/core/` | L1 领域 | 48 | 零 GUI 核心业务领域层：`llm/{.,catalog,transfer,anthropic,openai,ops,images}`（7）、`providers/{.,magpie}`（2）、`workspace/{.,approval,filechanges,gitutil/{.,worktree},project/{.,scripts},resources,sandbox,scratch}`（11）、`session/`（1，Schema v5）、`agent/{.,compaction,delivery,guard,prompt,workflow,tools/{.,ext,runtime},runtime/{bgjobs,diagnostics,hooks,lsp/{.,transport},mcp/{.,content,oauth,store,transport},wakeups,websearch}}`（20）、`commands/{.,market,memory,skills,symbols}`（5）、`skinstudio/{.,background}`（2） |
-| `internal/plugin/` | L1/L3 插件 | 26 | 内置与外部原生插件微内核：`builtin/{collab/{review,sessions,sidechat,spawnsession,subagents},documents,ops/{dailyquote,image,nativeui,screenshot,ssh,usage},scheduled,splitview,vcs/pullrequests/{.,forge},web/{browser,preview}}`（18，零 GUI）、`host/{.,uibatch,trust,transport}`（4，纯标准库 + 契约包）、`sandbox/`（1）、`runtime/`（1，含热重载与生产拒绝型沙箱注入）、`cli/{.,plume-plugin}`（2） |
+| `internal/plugin/` | L1/L3 插件 | 25 | 内置与外部原生插件微内核：`builtin/{collab/{review,sessions,sidechat,spawnsession,subagents},documents,ops/{image,nativeui,screenshot,ssh,usage},scheduled,splitview,vcs/pullrequests/{.,forge},web/{browser,preview}}`（17，零 GUI）、`host/{.,uibatch,trust,transport}`（4，纯标准库 + 契约包）、`sandbox/`（1）、`runtime/`（1，含热重载与生产拒绝型沙箱注入）、`cli/{.,plume-plugin}`（2） |
 | `internal/ui/` | L2 UI | 23 | 四级原子设计原生 UI 体系（零 `*app`、零业务依赖）：`tokens/{theme,icons,codetheme}`（3）→ `atoms/{layout,action,feedback,display}`（4）→ `molecules/{form,table,overlay,diffstream,docgrid}`（5）→ `engines/{annotate,backdrop,thinking,pluginsurface,richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}`（11） |
 | `internal/app/state/` | L3 状态内核 | 12 | 共享状态内核与动作契约：`state`（含 `state.Bus` 事件总线与弹出窗原子焦点态）、`anim`、`diagnostics`、`environment/{.,registry}`、`extensions/{.,plugins}`、`kit/{.,modelpicker,pane}`、`prefs`、`workflow` |
 | `internal/app/panel/` | L3 右侧面板 | 8 | 6 个零互引叶子面板包（`terminal`、`files`、`preview`（含 Office/SQLite 与 MCP 内存预览）、`git`（含图片 Diff 与行段评论）、`plan`、`skinstudio`（含背景图/磨砂））+ 单向组合外壳 `frame/{.,diagnostics}` |
 | `internal/app/settings/` | L3 设置中心 | 13 | 5 组 20 章节设置：`providers`、`appearance`、`storage`、`commands` → `catalog` → `models` → `dialog/{.,hooks,memory,personalization,plugins,scripts,searchindex}`（并经 `SettingsContributor` 委托渲染 Worktree/托管/浏览器/统计/截图页） |
 | `internal/app/desktop/` | L3 桌面宿主 | 6 | `annotate`（8 工具看图标注弹窗与回流）、`bridge`（菜单/托盘/深链/拖放/防休眠/失焦通知）、`media`、`updater`、`overlays`、`windows`（独立会话窗与弹出面板窗，含跨窗 `WindowID` 与 `NewWebView` 工厂透传） |
 | `internal/app/sidebar/` | L3 侧栏与市场 | 5 | `sessions` → `projects`（含 Worktree 开关与状态签委托）→ `rail`（多独立页主活动栏）+ `extensions/{.,market}` |
-| `internal/app/chat/` | L3 对话引擎 | 8 | 无环 DAG：`filelink`、`modelmenu` → `markdown`（含公式/Mermaid/`nativeui` 原生界面块）→ `tools` → `running`（含「每日一句」）→ `composer`（富高亮/`:followup`/截图钮）→ `transcript/{.,cards}` |
+| `internal/app/chat/` | L3 对话引擎 | 8 | 无环 DAG：`filelink`、`modelmenu` → `markdown`（含公式/Mermaid/`nativeui` 原生界面块）→ `tools` → `running`（含欢迎页 `welcome_line` 扩展槽）→ `composer`（富高亮/`:followup`/截图钮）→ `transcript/{.,cards}` |
 | `internal/app/shell/` | L3 应用主壳 | 23 | 唯一全仓装配点：`shell`（主壳与 `bus_wire.go`）、`turnhost/{.,marketops,sessionops}`、`builtin/{.,childchat,collab/*,ops/*,scheduled,splitview,vcs/*,web/*}`（17 大内置插件 L3 UI 适配器与内嵌子会话窗格） |
 | `scripts/ci/`、`.github/workflows/` | 工程治理 | — | 并发 L1/L2/L3 校验脚本、`shell` 多进程分片测试、`race-changed.sh` 定向竞态、12 项仓库外 SDK 反例与全平台签发 Release 工作流 |
 
@@ -67,7 +67,7 @@ plume (main.go + automation_e2e.go)
 ## 核心能力全景
 
 - **多窗格与多窗口工作台**：48px 固定活动栏 + 合体圆角卡片（侧栏、对话主区、双会话分屏、右侧多标签面板、双层插件 UI 槽位），窄窗口自动切换侧栏抽屉与上下堆叠面板；独立会话窗完整复用主窗 `BuildChatPaneFor` / `BuildComposerFor` 与独立 `TranscriptViewport` / `EnvCard`，双分屏隔离焦点与模型/思考档位。
-- **Agent 主循环与 17 大内置插件生态**：支持 200 步自愈、首轮 Prompt 冻结、步骤边界 Steer 插话、分档 90% 自动/手动上下文压缩、轨迹与请求体去重落库、7 类 `scheme://` 统一只读资源路由、Git/Worktree 全套防 RCE 隔离、文档预览远程图抗 SSRF，以及 **17 大可热启停内置插件**（协作分屏 `subagents`/`side-chat`/`spawn-session`/`sessions`/`review`/`scheduled`/`split-view` + 工程运维与体验 `worktree`/`pull-requests`/`native-ui`/`browser`/`preview`/`ssh`/`usage`/`daily-quote`/`image`/`screenshot`）。
+- **Agent 主循环与内置插件生态**：支持 200 步自愈、首轮 Prompt 冻结、步骤边界 Steer 插话、分档 90% 自动/手动上下文压缩、轨迹与请求体去重落库、7 类 `scheme://` 统一只读资源路由、Git/Worktree 全套防 RCE 隔离、文档预览远程图抗 SSRF，以及可热启停内置插件（协作分屏 `subagents`/`side-chat`/`spawn-session`/`sessions`/`review`/`scheduled`/`split-view` + 工程运维与体验 `worktree`/`pull-requests`/`native-ui`/`browser`/`preview`/`ssh`/`usage`/`session-status-cards`/`image`/`screenshot`）。
 - **扩展生态与发布更新**：插件市场、Skills、MCP（含 OAuth 取消与世代防竞态、`.mcp.json` 变量槽）、Hooks 审批、长期记忆自动整理、LSP 与符号索引；目录热重载、v2 协议、Node/Go 双轨、跨平台硬沙箱与 Steward 代管及 `plume-plugin` CLI；独立更新弹窗支持断点暂停/继续、多语更新日志与签名发布。
 - **数据目录**：`~/.plume-mygo`（可用 `PLUME_MYGO_HOME` 覆盖），不读写旧 Electron 版的 `~/.plume`。
 

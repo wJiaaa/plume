@@ -37,7 +37,7 @@ func (st *State) renderButtonNode(c *ui.Context, p Palette, key string, s Surfac
 	})
 }
 
-func renderToggleNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, draft *draftState, compact bool) {
+func (st *State) renderToggleNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, draft *draftState, compact bool) {
 	disabled := s.Document.Disabled || n.Disabled
 	val := false
 	if draft != nil {
@@ -86,11 +86,14 @@ func renderToggleNode(c *ui.Context, p Palette, key string, s Surface, n uischem
 		})
 	})
 	if !disabled && draft != nil {
-		fldID := n.ID
+		owner, gen, docID, rev, fldID, submit := s.Owner, s.Generation, s.Document.ID, s.Revision, n.ID, n.SubmitOnChange
 		row.OnClick(func() {
 			draft.boolValues[fldID] = !draft.boolValues[fldID]
 			delete(draft.fieldErrors, fldID)
 			draft.validationError = ""
+			if submit {
+				_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
+			}
 		})
 	}
 }
@@ -164,7 +167,7 @@ func renderInputNode(c *ui.Context, p Palette, key string, s Surface, n uischema
 	})
 }
 
-func renderSelectNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, draft *draftState) {
+func (st *State) renderSelectNode(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, draft *draftState) {
 	disabled := s.Document.Disabled || n.Disabled
 	cur := ""
 	var fieldErr string
@@ -182,7 +185,7 @@ func renderSelectNode(c *ui.Context, p Palette, key string, s Surface, n uischem
 		Error:    fieldErr,
 	}, func() {
 		ui.Row(c.Key(key + "-opts-" + n.ID)).FillWidth().Wrap().Gap(theme.Space6).Children(func() {
-			fldID := n.ID
+			owner, gen, docID, rev, fldID, submit := s.Owner, s.Generation, s.Document.ID, s.Revision, n.ID, n.SubmitOnChange
 			for _, opt := range n.Options {
 				optID := opt.ID
 				var onClick func()
@@ -191,6 +194,9 @@ func renderSelectNode(c *ui.Context, p Palette, key string, s Surface, n uischem
 						draft.selectValues[fldID] = optID
 						delete(draft.fieldErrors, fldID)
 						draft.validationError = ""
+						if submit {
+							_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
+						}
 					}
 				}
 				action.Chip(c, p, action.ChipSpec{

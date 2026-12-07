@@ -1,11 +1,11 @@
-// capture_annotate.go 实现原地选区标注阶段的 UI 装配：
-// 选区开窗标注画布、双线选区边框、4 条 14px 边带移动、8 个 10px 圆形手柄拉伸、
-// 围绕选区自动定位/可拖动的深色玻璃浮动工具条以及屏幕坐标映射辅助。
-package screenshot
+// capture_annotate.go 实现全屏采集覆盖窗的原地选区标注阶段：
+// 选区开窗标注画布、双线边框、4 条边带移动、8 手柄拉伸、深色玻璃浮动工具条与无损 PNG 合成导出。
+package screenhost
 
 import (
 	"image"
 	"math"
+	"os"
 
 	"github.com/egoist/mygo/ui"
 
@@ -15,7 +15,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildAnnotatePhase(c *ui.Context, root ui.Element, pal theme.Palette, m locales.Messages, sess *captureSession) {
+func (s *Service) buildAnnotatePhase(c *ui.Context, root ui.Element, pal theme.Palette, m locales.Messages, sess *captureSession) {
 	if sess.doc == nil {
 		enterAnnotatePhase(sess)
 	}
@@ -40,15 +40,22 @@ func (p *Plugin) buildAnnotatePhase(c *ui.Context, root ui.Element, pal theme.Pa
 		drawCutoutDim(painter, r, curSel, ui.RGBA(0, 0, 0, 0.30))
 	})
 
-	estBarW := eng.EstimateToolbarWidth(sess.doc.SelectedID != 0, true, true, true, true)
+	estBarW := eng.EstimateToolbarWidth(sess.doc.SelectedID != 0, true, sess.allowPin, sess.allowSave, true)
 	tbPos := sess.toolbar.resolve(selR, estBarW, eng.ToolbarHeightPx, eng.BubbleReservePx, max(float32(320), bounds.W), max(float32(240), bounds.H))
 	fullMap := eng.ViewportMapping{
 		ImgRect: bounds,
 		Scale:   float64(max(float32(1), bounds.W)) / max(1.0, float64(imgB.Dx())),
 	}
 
+	var onPin, onDownload func()
+	if sess.allowPin {
+		onPin = func() { s.completeCaptureAction(sess, "pin") }
+	}
+	if sess.allowSave {
+		onDownload = func() { s.completeCaptureAction(sess, "save") }
+	}
+
 	root.Children(func() {
-		// 1. 原地选区开窗：整屏坐标标注画布按选区裁切透出，挪动/缩放选区时已画标记稳稳钉在原位置。
 		ui.Box(c.Key("shot-sel-cutout")).Absolute().Left(selR.X).Top(selR.Y).Width(selR.W).Height(selR.H).Clip().Children(func() {
 			eng.BuildCanvasWithOptions(c, "shot-ann-canvas", sess.fullBmp, sess.doc, &sess.canvas, pal, m.AnnotateTextPlaceholder(), eng.CanvasOptions{
 				SrcImg:       sess.res.Image,
@@ -58,27 +65,24 @@ func (p *Plugin) buildAnnotatePhase(c *ui.Context, root ui.Element, pal theme.Pa
 			})
 		})
 
-		// 2. 选区双线边框（内 1px Accent + 外 1px 半透黑，压在浅色屏幕上也清晰可见）
 		ui.Box(c.Key("shot-sel-frame")).Absolute().Left(selR.X).Top(selR.Y).Width(selR.W).Height(selR.H).
 			IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
 			painter.Stroke(ui.Rect{X: r.X - 1, Y: r.Y - 1, W: r.W + 2, H: r.H + 2}, ui.RGBA(0, 0, 0, 0.35), 0, 1)
 			painter.Stroke(r, pal.Accent, 0, 1)
 		})
 
-		// 3. 四条 14px 边带（拖动整体平移选区）与 8 个 10px 圆形调整手柄
-		p.buildSelectionEdgeAndHandles(c, pal, sess, selR, bounds, imgB)
+		buildSelectionEdgeAndHandles(c, pal, sess, selR, bounds, imgB)
 
-		// 4. 围绕选区自动定位、可拖动的深色玻璃浮动工具条 + 指向性属性气泡
 		ui.Box(c.Key("shot-toolbar-anchor")).Absolute().Left(tbPos.X).Top(tbPos.Y).Cursor(ui.CursorDefault).Children(func() {
 			eng.BuildFloatingToolbar(c, "shot-ann-tb", sess.doc, pal, eng.ToolbarConfig{
-				Labels:          screenshotToolbarLabels(m),
+				Labels:          overlayToolbarLabels(m),
 				BubbleSide:      tbPos.BubbleSide,
 				ViewportW:       bounds.W,
 				BarLeft:         tbPos.X,
-				OnPin:           func() { p.pinCurrentCapture(m, sess) },
-				OnDownload:      func() { p.downloadCaptureToDesktop(m, sess) },
-				OnCancel:        func() { p.closeCaptureWindow() },
-				OnConfirm:       func() { p.finishCaptureToClipboard(m, sess) },
+				OnPin:           onPin,
+				OnDownload:      onDownload,
+				OnCancel:        func() { s.closeCaptureWindow(captureOutcome{action: "cancel"}) },
+				OnConfirm:       func() { s.completeCaptureAction(sess, "copy") },
 				Grabbing:        sess.toolbar.dragging,
 				OnSelectMutated: func() { sess.canvas.SyncTextSelection(sess.doc) },
 				OnBarDrag: func(dx, dy float32, held, canceled bool) {
@@ -86,14 +90,10 @@ func (p *Plugin) buildAnnotatePhase(c *ui.Context, root ui.Element, pal theme.Pa
 				},
 			})
 		})
-
-		if sess.toast != nil {
-			buildOverlayToastCard(c, sess.toast)
-		}
 	})
 }
 
-func (p *Plugin) buildSelectionEdgeAndHandles(c *ui.Context, pal theme.Palette, sess *captureSession, selR, bounds ui.Rect, imgB image.Rectangle) {
+func buildSelectionEdgeAndHandles(c *ui.Context, pal theme.Palette, sess *captureSession, selR, bounds ui.Rect, imgB image.Rectangle) {
 	half := edgeGrabPx / 2
 	edges := [4]struct {
 		key string
@@ -110,7 +110,6 @@ func (p *Plugin) buildSelectionEdgeAndHandles(c *ui.Context, pal theme.Palette, 
 		applySelMoveDrag(sess, dx, dy, held, el.PressCanceled(), selR, bounds, imgB)
 	}
 
-	// 四边手柄先放、四角手柄后放，确保小选区角手柄叠在上层优先命中。
 	order := []SelHandle{HandleN, HandleE, HandleS, HandleW, HandleNW, HandleNE, HandleSE, HandleSW}
 	for _, h := range order {
 		hnd := h
@@ -209,8 +208,6 @@ func overlayRectToImg(r, bounds ui.Rect, imgB image.Rectangle) image.Rectangle {
 	).Canon().Intersect(imgB)
 }
 
-// pickWindowRectInImage 将图像局部像素点叠加虚拟桌面起点偏移 res.Bounds.Min 与缩放映射回桌面逻辑坐标选窗，
-// 再把命中的窗口矩形减回 Min 偏移并缩放回图像像素空间，修复 Windows 左侧负坐标副屏与 Retina 错位。
 func pickWindowRectInImage(res *screencap.CaptureResult, imgX, imgY float32) (image.Rectangle, bool) {
 	if res == nil || res.Image == nil {
 		return image.Rectangle{}, false
@@ -262,11 +259,38 @@ func enterAnnotatePhase(sess *captureSession) {
 	}
 	sess.canvas.ResetDrag()
 	sess.toolbar.reset()
-	sess.toast = nil
 	sess.phase = phaseAnnotate
 }
 
-func screenshotToolbarLabels(m locales.Messages) eng.ToolbarLabels {
+func exportSessionPNG(sess *captureSession) ([]byte, *image.NRGBA, error) {
+	if sess == nil || sess.res == nil || sess.res.Image == nil {
+		return nil, nil, os.ErrInvalid
+	}
+	if sess.doc != nil {
+		sess.canvas.FlushText(sess.doc)
+	}
+	crop := sess.selection.Canon().Intersect(sess.res.Image.Bounds())
+	if crop.Empty() {
+		if sess.croppedImg != nil {
+			composed := eng.Composite(sess.croppedImg, sess.doc)
+			raw, err := screencap.EncodePNG(composed)
+			return raw, composed, err
+		}
+		return nil, nil, os.ErrInvalid
+	}
+	if sess.doc != nil && sess.doc.Width == sess.res.Image.Bounds().Dx() && sess.doc.Height == sess.res.Image.Bounds().Dy() {
+		return eng.ExportRegionPNG(sess.res.Image, sess.doc, crop)
+	}
+	cropped := screencap.CropImage(sess.res.Image, crop)
+	if cropped == nil {
+		return nil, nil, os.ErrInvalid
+	}
+	composed := eng.Composite(cropped, sess.doc)
+	raw, err := screencap.EncodePNG(composed)
+	return raw, composed, err
+}
+
+func overlayToolbarLabels(m locales.Messages) eng.ToolbarLabels {
 	return eng.ToolbarLabels{
 		Pen:            m.AnnotateToolPen(),
 		Arrow:          m.AnnotateToolArrow(),

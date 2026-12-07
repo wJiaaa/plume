@@ -54,11 +54,13 @@ func (st *State) buildNodesOpts(c *ui.Context, p Palette, keyPrefix string, s Su
 		case uischema.NodeButton:
 			st.renderButtonNode(c, p, nKey, s, n, compact || popover)
 		case uischema.NodeToggle:
-			renderToggleNode(c, p, nKey, s, n, draft, compact)
+			st.renderToggleNode(c, p, nKey, s, n, draft, compact)
 		case uischema.NodeInput:
 			renderInputNode(c, p, nKey, s, n, draft)
 		case uischema.NodeSelect:
-			renderSelectNode(c, p, nKey, s, n, draft)
+			st.renderSelectNode(c, p, nKey, s, n, draft)
+		case uischema.NodeShortcut:
+			st.renderShortcutNode(c, p, nKey, s, n, draft)
 		case uischema.NodeRow:
 			st.renderRowNode(c, p, nKey, s, n, compact, popover)
 		case uischema.NodeStack:

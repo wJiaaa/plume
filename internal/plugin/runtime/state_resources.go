@@ -320,6 +320,30 @@ func (rt *Runtime) SetLocale(locale string) {
 	}()
 }
 
+// SendShortcutTriggered 在后台向指定已运行的外部插件单向投递全局快捷键触发通知（绝不阻塞主线程或热键回调）。
+func (rt *Runtime) SendShortcutTriggered(pluginID string, ev pluginapi.ShortcutTriggeredEvent) {
+	if rt == nil || strings.TrimSpace(pluginID) == "" || strings.TrimSpace(ev.ID) == "" {
+		return
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	parent := rt.workerBaseCtx()
+	pid := strings.TrimSpace(pluginID)
+	body := pluginapi.StateSyncBody{
+		Scope: pluginapi.StateScopeShortcut,
+		Data:  raw,
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(parent, stateSyncSendTimeout)
+		defer cancel()
+		if err := rt.sendStateSyncToPlugin(ctx, pid, body); err != nil {
+			rt.reportError("shortcut.sync:"+pid, err)
+		}
+	}()
+}
+
 // handlePluginStateSync 接收插件主动推送的 state.sync 通知并单向同步至前端 HTML 视图事件回调，
 // 绝不回写 capimpl 存储，从而避免触发 OnStateChanged 形成死循环回环。
 func (rt *Runtime) handlePluginStateSync(pluginID string, body pluginapi.StateSyncBody) {

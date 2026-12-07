@@ -239,3 +239,50 @@ func findExternalSettingsContributor(r *Registry, pluginID string) SettingsContr
 	}
 	return nil
 }
+
+// SettingsNavEntry 描述外部插件动态注册到「设置」左侧导航栏与 Cmd+K 设置直达列表的分组条目。
+type SettingsNavEntry struct {
+	SectionID string
+	PluginID  string
+	GroupID   string
+	Title     string
+	Subtitle  string
+	Icon      *ui.SVG
+	Order     int
+}
+
+// SettingsNavContributor 由可将已启用插件注册进设置左侧导航分组的扩展适配器实现。
+type SettingsNavContributor interface {
+	SettingsNavEntries(m locales.Messages) []SettingsNavEntry
+}
+
+// SettingsNavEntries 汇总所有已启用扩展动态声明的设置左侧导航条目，去重并按 Order、Title、PluginID 确定性排序。
+func (r *Registry) SettingsNavEntries(m locales.Messages) []SettingsNavEntry {
+	contributors := collectMergedContributors[SettingsNavContributor](r, false)
+	if len(contributors) == 0 {
+		return nil
+	}
+	var out []SettingsNavEntry
+	seen := make(map[string]struct{})
+	for _, contrib := range contributors {
+		for _, entry := range contrib.SettingsNavEntries(m) {
+			if entry.SectionID == "" || entry.GroupID == "" {
+				continue
+			}
+			if _, dup := seen[entry.SectionID]; dup {
+				continue
+			}
+			seen[entry.SectionID] = struct{}{}
+			out = append(out, entry)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b SettingsNavEntry) int {
+		return cmp.Or(
+			cmp.Compare(a.Order, b.Order),
+			cmp.Compare(a.Title, b.Title),
+			cmp.Compare(a.PluginID, b.PluginID),
+			cmp.Compare(a.SectionID, b.SectionID),
+		)
+	})
+	return out
+}

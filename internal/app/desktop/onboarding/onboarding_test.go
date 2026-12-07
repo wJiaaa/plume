@@ -43,9 +43,9 @@ func TestPureLiquidGlassLaunchFlowAndScreenshotRestore(t *testing.T) {
 		t.Fatalf("Open 应直接进入 PhaseLaunch: open=%v phase=%v", app.Overlays.OnboardingOpen, st.Phase)
 	}
 
-	screenshotSuspended := true
+	shortcutsSuspended := true
 	host := &Host{
-		SetScreenshotSuspended: func(s bool) { screenshotSuspended = s },
+		SetGlobalShortcutsSuspended: func(s bool) { shortcutsSuspended = s },
 	}
 
 	tester := ui.NewTester(func(c *ui.Context) {
@@ -68,7 +68,7 @@ func TestPureLiquidGlassLaunchFlowAndScreenshotRestore(t *testing.T) {
 		}
 	}
 
-	// 触发自动滑入 -> Opening -> 亮蓝 ✓ -> 全屏液态玻璃波面横扫 -> 完成并恢复截图插件
+	// 触发自动滑入 -> Opening -> 亮蓝 ✓ -> 全屏液态玻璃波面横扫 -> 完成并恢复全局热键
 	st.Slide.TriggerAutoSlide(tester.Now())
 	for range 260 {
 		tester.Advance(25 * time.Millisecond)
@@ -83,8 +83,8 @@ func TestPureLiquidGlassLaunchFlowAndScreenshotRestore(t *testing.T) {
 	if !app.Prefs.OnboardingCompleted {
 		t.Fatal("完成开始页后应持久化 Prefs.OnboardingCompleted=true")
 	}
-	if screenshotSuspended {
-		t.Fatal("开始页关闭后应恢复截图插件热键挂起状态为 false")
+	if shortcutsSuspended {
+		t.Fatal("开始页关闭后应恢复全局热键挂起状态为 false")
 	}
 	if st.Slide.Phase != liquidglass.SlideSweepTriggered {
 		t.Fatalf("期望滑块达到 SlideSweepTriggered，实际 %v", st.Slide.Phase)

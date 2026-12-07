@@ -170,8 +170,3 @@ func (p *Preferences) SetWorktreeForProject(projectID string, enabled bool) {
 	}
 	p.WorktreeByProject[id] = true
 }
-
-// ShowScreenshotInComposer 返回输入框底部是否展示截图快捷按钮。
-func (p Preferences) ShowScreenshotInComposer() bool {
-	return p.ScreenshotInComposer != nil && *p.ScreenshotInComposer
-}

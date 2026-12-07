@@ -287,7 +287,21 @@ func (h *Harness) handlePluginRequest(ctx context.Context, env pluginapi.Envelop
 		h.mu.Lock()
 		h.hostActions = append(h.hostActions, act)
 		h.mu.Unlock()
-		h.writePluginResponse(env.ID, json.RawMessage(`{}`), nil)
+		h.backend.mu.Lock()
+		fn := h.backend.hostActionFn
+		h.backend.mu.Unlock()
+		resp := json.RawMessage(`{}`)
+		if fn != nil {
+			out, fnErr := fn(ctx, act)
+			if fnErr != nil {
+				h.writePluginResponse(env.ID, nil, toPluginAPIError(fnErr, pluginapi.CodeHandlerError))
+				return
+			}
+			if len(out) > 0 {
+				resp = out
+			}
+		}
+		h.writePluginResponse(env.ID, resp, nil)
 
 	case pluginapi.OpServiceCall:
 		var req pluginapi.ServiceCallRequest

@@ -163,6 +163,7 @@ type Deps struct {
 	ResourceBridge ResourceBridge
 	GitOps         GitOps
 	ChangesOps     ChangesOps
+	DesktopOps     DesktopOps
 	TrashFn        func(ctx context.Context, path string) error
 	DataDir        string
 }
@@ -175,4 +176,5 @@ func RegisterAll(r *capimpl.Router, deps Deps) {
 	registerSessionHandlers(r, deps)
 	registerStewardHandlers(r, deps)
 	registerModelMediaExtHandlers(r, deps)
+	registerDesktopHandlers(r, deps)
 }

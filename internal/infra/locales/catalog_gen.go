@@ -25143,26 +25143,6 @@ func (msgs Messages) BackdropDialogTitle() string {
 	return Catalog.Format(msgs.locale, "backdropDialogTitle", nil)
 }
 
-// DailyQuotePluginName says "每日一句"
-// in the language the app shows.
-func DailyQuotePluginName() string { return In(i18n.Locale()).DailyQuotePluginName() }
-
-// DailyQuotePluginName says "每日一句"
-// in the language of msgs.
-func (msgs Messages) DailyQuotePluginName() string {
-	return Catalog.Format(msgs.locale, "dailyQuotePluginName", nil)
-}
-
-// DailyQuotePluginDesc says "在新对话欢迎页问候下方展示温和的每日灵感语录。"
-// in the language the app shows.
-func DailyQuotePluginDesc() string { return In(i18n.Locale()).DailyQuotePluginDesc() }
-
-// DailyQuotePluginDesc says "在新对话欢迎页问候下方展示温和的每日灵感语录。"
-// in the language of msgs.
-func (msgs Messages) DailyQuotePluginDesc() string {
-	return Catalog.Format(msgs.locale, "dailyQuotePluginDesc", nil)
-}
-
 // AnnotateTitle says "标注图片"
 // in the language the app shows.
 func AnnotateTitle() string { return In(i18n.Locale()).AnnotateTitle() }

@@ -61,7 +61,7 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 	}
 	budgetMs := defaultCapabilityBudget
 	switch capability {
-	case pluginapi.CapHumanRequest:
+	case pluginapi.CapHumanRequest, pluginapi.CapScreenCapture:
 		budgetMs = defaultHumanRequestBudget
 	case pluginapi.CapApprovalRequest:
 		budgetMs = defaultApprovalRequestBudget
@@ -174,15 +174,21 @@ func (h *Host) PublishDocument(ctx context.Context, revision uint64, doc uischem
 
 // HostAction 校验并经 ui.host_action 请求宿主执行通知、导航或尺寸调整动作。
 func (h *Host) HostAction(ctx context.Context, action uischema.HostAction) error {
+	_, err := h.HostActionWithResult(ctx, action)
+	return err
+}
+
+// HostActionWithResult 校验并经 ui.host_action 请求宿主执行动作，同时返回宿主响应 JSON 载荷（如 pickDirectory 的路径结果）。
+func (h *Host) HostActionWithResult(ctx context.Context, action uischema.HostAction) (json.RawMessage, error) {
 	if h == nil || h.peer == nil {
-		return pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
 	}
 	if err := action.Validate(); err != nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())
 	}
 	rawAction, err := json.Marshal(action)
 	if err != nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to marshal host action")
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to marshal host action")
 	}
 	req := pluginapi.UIHostActionRequest{
 		Action:       string(action.Kind),
@@ -195,10 +201,13 @@ func (h *Host) HostAction(ctx context.Context, action uischema.HostAction) error
 	}
 	reqBody, err := json.Marshal(req)
 	if err != nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode ui.host_action request")
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode ui.host_action request")
 	}
-	_, err = h.peer.sendRequest(ctx, pluginapi.OpUIHostAction, reqBody, defaultCapabilityBudget)
-	return err
+	budgetMs := defaultCapabilityBudget
+	if action.Kind == uischema.HostActionPickDirectory {
+		budgetMs = defaultHumanRequestBudget
+	}
+	return h.peer.sendRequest(ctx, pluginapi.OpUIHostAction, reqBody, budgetMs)
 }
 
 // SyncTools 经 tools.sync 向宿主运行期动态同步工具列表。
@@ -308,6 +317,18 @@ func (h *Host) Media() *MediaClient { return &MediaClient{host: h} }
 
 // ProcessStdio 返回绑定到当前 Host 的受控子进程 stdio 能力客户端（process.stdio）。
 func (h *Host) ProcessStdio() *ProcessStdioClient { return &ProcessStdioClient{host: h} }
+
+// Shortcuts 返回绑定到当前 Host 的全局快捷键能力客户端（global.shortcut）。
+func (h *Host) Shortcuts() *ShortcutsClient { return &ShortcutsClient{host: h} }
+
+// Screen 返回绑定到当前 Host 的原生截屏与贴图窗口能力客户端（screen.capture / screen.pin）。
+func (h *Host) Screen() *ScreenClient { return &ScreenClient{host: h} }
+
+// Clipboard 返回绑定到当前 Host 的受控剪贴板写入客户端（clipboard.write）。
+func (h *Host) Clipboard() *ClipboardClient { return &ClipboardClient{host: h} }
+
+// FilesExport 返回绑定到当前 Host 的用户授权目录受控导出客户端（files.export）。
+func (h *Host) FilesExport() *FilesExportClient { return &FilesExportClient{host: h} }
 
 func (h *Host) callCapabilityJSON(ctx context.Context, cap pluginapi.Capability, action, callID, sessionID string, reqVal any, respDst any) error {
 	var rawReq json.RawMessage

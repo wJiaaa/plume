@@ -189,6 +189,16 @@ func validatePayloadValue(v any, depth int) error {
 		return nil
 	case int, int32, int64, uint, uint32, uint64:
 		return nil
+	case []string:
+		if len(x) > MaxHostActionArrayLen {
+			return fmt.Errorf("array exceeds %d elements", MaxHostActionArrayLen)
+		}
+		for i, elem := range x {
+			if !isValidText(elem) {
+				return fmt.Errorf("[%d]: invalid string value", i)
+			}
+		}
+		return nil
 	case []any:
 		if len(x) > MaxHostActionArrayLen {
 			return fmt.Errorf("array exceeds %d elements", MaxHostActionArrayLen)

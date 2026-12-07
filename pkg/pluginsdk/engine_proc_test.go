@@ -82,8 +82,8 @@ func TestEngineRegistrationValidation(t *testing.T) {
 	srvRun := New(pluginapi.Identity{ID: "fixture.englive", Version: "1.0.0"})
 	h := startServer(t, srvRun)
 	hr := h.handshakeAPI("fixture.englive", "1.0.0", pluginapi.HostAPIRange, 2)
-	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 1}) {
-		t.Fatalf("expected negotiated version 2.1, got %+v", hr.Selected)
+	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 2}) {
+		t.Fatalf("expected negotiated version 2.2, got %+v", hr.Selected)
 	}
 	if err := srvRun.Engine("late", noopEngineHandler()); err == nil {
 		t.Fatal("expected registering engine while serving to fail")

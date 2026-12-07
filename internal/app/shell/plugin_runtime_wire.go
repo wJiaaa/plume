@@ -47,9 +47,13 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		OnError:            func(pluginID string, err error) { log.Printf("pluginui %s error: %v", pluginID, err) },
 		OnErrorToast:       func(msg string) { a.RT.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) }) },
 	})
+	a.initScreenHost(pluginRT, dataDir)
 	a.pluginUIMgr.BindProtocol()
 	pluginRT.SetUIHTMLPublishEventCallback(a.pluginUIMgr.DispatchHTMLEvent)
 	pluginRT.SetOnPluginDisabledCallback(func(id string) {
+		if a.screenHost != nil {
+			a.screenHost.ClosePlugin(id)
+		}
 		a.RT.Dispatch(func() {
 			if a.pluginUIMgr != nil {
 				a.pluginUIMgr.UnmountPlugin(id)
@@ -57,6 +61,9 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		})
 	})
 	pluginRT.SetOnInstanceClosedCallback(func(id, _ string) {
+		if a.screenHost != nil {
+			a.screenHost.ClosePlugin(id)
+		}
 		if a.pluginUIMgr != nil {
 			a.pluginUIMgr.ClearNativeMounts(id)
 		}
@@ -233,6 +240,9 @@ func (a *app) handlePluginHostAction(ctx context.Context, pluginID string, act u
 		if len(paths) > 0 {
 			picked = paths[0]
 		}
+		if picked != "" && a.screenHost != nil {
+			_ = a.screenHost.AllowExportDir(pluginID, picked)
+		}
 		return marshalHostActionJSON(map[string]any{"path": picked, "paths": paths, "cancelled": picked == ""})
 	}
 	res, actErr := map[string]any{"ok": true}, error(nil)
@@ -255,7 +265,7 @@ func (a *app) handlePluginHostAction(ctx context.Context, pluginID string, act u
 		case uischema.HostActionClosePanel:
 			a.closeHostPanelTarget(pluginID, cmp.Or(target, pstr("panel", "kind")))
 		case uischema.HostActionDraftInSession:
-			a.applyComposerDraft(sid, pstr("text"), act.Payload["append"] == true, nil)
+			a.handleDraftInSessionHostAction(sid, pstr("text"), act)
 			res["sessionId"] = sid
 		case uischema.HostActionSend:
 			if text := pstr("text"); text == "" {

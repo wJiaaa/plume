@@ -16,10 +16,8 @@ import (
 	collabsidechat "plume/internal/app/shell/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/app/shell/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/app/shell/builtin/collab/subagents"
-	"plume/internal/app/shell/builtin/ops/dailyquote"
 	opsimage "plume/internal/app/shell/builtin/ops/image"
 	opsnativeui "plume/internal/app/shell/builtin/ops/nativeui"
-	"plume/internal/app/shell/builtin/ops/screenshot"
 	"plume/internal/app/shell/builtin/ops/sessioncards"
 	opsssh "plume/internal/app/shell/builtin/ops/ssh"
 	opsusage "plume/internal/app/shell/builtin/ops/usage"
@@ -96,7 +94,7 @@ func (h *Host) orEmpty() *Host {
 }
 
 // defaultBuiltinPlugins 返回随桌面端启动自动注册的进程内原生内置插件清单：
-// 涵盖协作/分屏/定时任务、工作树/拉取请求与浏览器/交互网页/SSH/统计/每日一句/生图画廊/全局截屏分组。
+// 涵盖协作/分屏/定时任务、工作树/拉取请求与浏览器/交互网页/SSH/统计/生图画廊分组。
 func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 	sh := h.orEmpty()
 	// 仅在宿主实际提供回调时按 sh 指针动态转发：既保留 nil 语义使可选回退（如 SubmitComposer）生效，
@@ -202,7 +200,6 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 			SendMessageToViewWithDelivery:      sendWithDelivery,
 			SyncCurrentSessionPanelPersistence: sh.SyncCurrentSessionPanelPersistence,
 		}),
-		dailyquote.New(a),
 		sessioncards.New(a),
 		opsimage.New(a, &opsimage.Host{
 			AllDisplayProviders:           sh.AllDisplayProviders,
@@ -217,11 +214,6 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 			OpenSession:                   sh.OpenSession,
 			SendMessageToViewWithDelivery: sendWithDelivery,
 			StopSession:                   sh.StopSession,
-		}),
-		screenshot.New(a, &screenshot.Host{
-			NotifyPopoutWindows: sh.NotifyPopoutWindows,
-			ApplyComposerDraft:  sh.ApplyComposerDraft,
-			MainWindow:          sh.MainWindow,
 		}),
 	}
 }

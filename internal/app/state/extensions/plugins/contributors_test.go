@@ -2,6 +2,7 @@
 package plugins
 
 import (
+	"context"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -215,5 +216,45 @@ func TestExternalContributorsMergedDispatchAndSettingsAndCleanup(t *testing.T) {
 	reg.CleanupPanelTab(42, "ext:vendor.ext:board")
 	if !slices.Equal(ext.cleanedTabs, []string{"ext:vendor.ext:board"}) {
 		t.Fatalf("expected CleanupPanelTab to notify external contributor even when disabled, got %v", ext.cleanedTabs)
+	}
+}
+
+type stubExternalWelcomeLine struct {
+	has  bool
+	text string
+}
+
+func (s *stubExternalWelcomeLine) HasWelcomeLine() bool                       { return s.has }
+func (s *stubExternalWelcomeLine) CurrentWelcomeLine(string) (string, bool)   { return s.text, true }
+func (s *stubExternalWelcomeLine) RefreshWelcomeLine(context.Context, string) {}
+
+func TestExternalWelcomeLineContributorMergedAndToggleable(t *testing.T) {
+	reg := NewRegistry()
+	if reg.ActiveWelcomeLineContributor() != nil {
+		t.Fatal("expected nil ActiveWelcomeLineContributor on empty registry")
+	}
+	var enabled atomic.Bool
+	enabled.Store(true)
+	ext := &stubExternalWelcomeLine{has: true, text: "Stay calm"}
+	unreg := reg.RegisterExternalContributor(ExternalContributor{
+		ID:          "plume.external-ui-adapter",
+		Contributor: ext,
+		Enabled:     enabled.Load,
+	})
+	wc := reg.ActiveWelcomeLineContributor()
+	if wc == nil {
+		t.Fatal("expected external WelcomeLineContributor included in ActiveWelcomeLineContributor")
+	}
+	if got, ready := wc.CurrentWelcomeLine("en"); !ready || got != "Stay calm" {
+		t.Fatalf("unexpected external welcome line: got=%q ready=%v", got, ready)
+	}
+	enabled.Store(false)
+	if reg.ActiveWelcomeLineContributor() != nil {
+		t.Fatal("disabled external WelcomeLineContributor must be excluded")
+	}
+	enabled.Store(true)
+	unreg()
+	if reg.ActiveWelcomeLineContributor() != nil {
+		t.Fatal("unregistered external WelcomeLineContributor must be excluded")
 	}
 }

@@ -226,8 +226,8 @@ func (v *view) startWaveAndComplete(c *ui.Context, origin ui.Point) {
 	v.st.Wave.Start(origin, c.Now(), func() {
 		v.Overlays.OnboardingOpen = false
 		v.st.Phase = PhaseLaunch
-		if v.host.SetScreenshotSuspended != nil {
-			v.host.SetScreenshotSuspended(false)
+		if v.host.SetGlobalShortcutsSuspended != nil {
+			v.host.SetGlobalShortcutsSuspended(false)
 		}
 	})
 	c.AnimationFrame()

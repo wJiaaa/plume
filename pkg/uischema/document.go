@@ -105,13 +105,14 @@ const (
 	NodeCallout  NodeKind = "callout"
 	NodeDivider  NodeKind = "divider"
 	NodeKV       NodeKind = "kv"
+	NodeShortcut NodeKind = "shortcut"
 )
 
-// Valid 报告节点类型是否属于 v2 支持的 12 类原生组件。
+// Valid 报告节点类型是否属于 v2 支持的 13 类原生组件。
 func (k NodeKind) Valid() bool {
 	switch k {
 	case NodeText, NodeBadge, NodeButton, NodeToggle, NodeInput, NodeSelect,
-		NodeRow, NodeStack, NodeProgress, NodeCallout, NodeDivider, NodeKV:
+		NodeRow, NodeStack, NodeProgress, NodeCallout, NodeDivider, NodeKV, NodeShortcut:
 		return true
 	default:
 		return false
@@ -121,7 +122,7 @@ func (k NodeKind) Valid() bool {
 // IsControl 报告节点是否为带全局唯一 ID 的交互控件。
 func (k NodeKind) IsControl() bool {
 	switch k {
-	case NodeButton, NodeToggle, NodeInput, NodeSelect:
+	case NodeButton, NodeToggle, NodeInput, NodeSelect, NodeShortcut:
 		return true
 	default:
 		return false
@@ -183,6 +184,7 @@ type Node struct {
 	Multiline       bool        `json:"multiline,omitempty"`
 	Secret          bool        `json:"secret,omitempty"`
 	RequiresGesture bool        `json:"requiresGesture,omitempty"`
+	SubmitOnChange  bool        `json:"submitOnChange,omitempty"`
 	Gap             int         `json:"gap,omitempty"`
 	Align           string      `json:"align,omitempty"`
 	Wrap            bool        `json:"wrap,omitempty"`

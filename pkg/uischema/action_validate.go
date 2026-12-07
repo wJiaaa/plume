@@ -11,6 +11,7 @@ import (
 
 type collectedControls struct {
 	buttons map[string]Node
+	autoSub map[string]Node
 	fields  []Node
 }
 
@@ -19,8 +20,11 @@ func collectDocumentControls(nodes []Node, out *collectedControls) {
 		switch nd.Kind {
 		case NodeButton:
 			out.buttons[nd.ID] = nd
-		case NodeInput, NodeToggle, NodeSelect:
+		case NodeInput, NodeToggle, NodeSelect, NodeShortcut:
 			out.fields = append(out.fields, nd)
+			if nd.SubmitOnChange {
+				out.autoSub[nd.ID] = nd
+			}
 		}
 		if len(nd.Children) > 0 {
 			collectDocumentControls(nd.Children, out)
@@ -50,34 +54,42 @@ func ValidateAction(doc Document, event ActionEvent) error {
 		return fmt.Errorf("action gestureToken is invalid")
 	}
 
-	ctrl := collectedControls{buttons: make(map[string]Node)}
+	ctrl := collectedControls{
+		buttons: make(map[string]Node),
+		autoSub: make(map[string]Node),
+	}
 	collectDocumentControls(doc.Nodes, &ctrl)
 
-	if err := validateActionTarget(doc, event, ctrl.buttons); err != nil {
+	if err := validateActionTarget(doc, event, ctrl.buttons, ctrl.autoSub); err != nil {
 		return err
 	}
 	return validateActionValues(ctrl.fields, event.Values)
 }
 
-func validateActionTarget(doc Document, event ActionEvent, buttons map[string]Node) error {
-	if len(buttons) == 0 {
-		// 无按钮子节点的极简轻槽位（如 composer_chip / reply_action）允许直接触发文档自身 ID。
+func validateActionTarget(doc Document, event ActionEvent, buttons, autoSub map[string]Node) error {
+	if btn, ok := buttons[event.ActionID]; ok {
+		if btn.Disabled {
+			return fmt.Errorf("action button %q is disabled", event.ActionID)
+		}
+		if btn.RequiresGesture && event.GestureToken == "" {
+			return fmt.Errorf("action button %q requires non-empty gestureToken", event.ActionID)
+		}
+		return nil
+	}
+	if ctl, ok := autoSub[event.ActionID]; ok {
+		if ctl.Disabled {
+			return fmt.Errorf("action control %q is disabled", event.ActionID)
+		}
+		return nil
+	}
+	if len(buttons) == 0 && len(autoSub) == 0 {
+		// 无按钮与即时提交子节点的极简轻槽位（如 composer_item / composer_chip / reply_action）允许直接触发文档自身 ID。
 		if event.ActionID != doc.ID {
 			return fmt.Errorf("unknown actionId %q", event.ActionID)
 		}
 		return nil
 	}
-	btn, ok := buttons[event.ActionID]
-	if !ok {
-		return fmt.Errorf("unknown actionId %q", event.ActionID)
-	}
-	if btn.Disabled {
-		return fmt.Errorf("action button %q is disabled", event.ActionID)
-	}
-	if btn.RequiresGesture && event.GestureToken == "" {
-		return fmt.Errorf("action button %q requires non-empty gestureToken", event.ActionID)
-	}
-	return nil
+	return fmt.Errorf("unknown actionId %q", event.ActionID)
 }
 
 func validateActionValues(fields []Node, values map[string]json.RawMessage) error {
@@ -126,6 +138,14 @@ func validateActionValues(fields []Node, values map[string]json.RawMessage) erro
 			}
 			if !validOpt {
 				return fmt.Errorf("select %q value %q is not a declared option", fld.ID, s)
+			}
+		case NodeShortcut:
+			s, err := valNode.AsString()
+			if err != nil {
+				return fmt.Errorf("shortcut %q requires string value", fld.ID)
+			}
+			if s != "" && !isValidLabel(s) {
+				return fmt.Errorf("shortcut %q value invalid", fld.ID)
 			}
 		}
 	}

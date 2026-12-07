@@ -327,6 +327,7 @@ func catalogFingerprint(raw []ExternalSlotEntry) uint64 {
 		putStr(e.Slot.Title)
 		putStr(e.Slot.Entry)
 		putStr(e.Slot.Icon)
+		putStr(string(e.Slot.SettingsNavGroup))
 		putU64(uint64(e.Slot.Order))
 		putU64(e.EnabledOrder)
 		putU64(uint64(e.BadgeCount))
@@ -373,4 +374,22 @@ func descriptorFromEntry(e ExternalSlotEntry, surfaceID string, slot uischema.Sl
 		Entry: e.Slot.Entry, Title: firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID), Icon: e.Slot.Icon,
 		SessionID: sessionID, Order: e.Slot.Order, MultiInstance: e.Slot.MultiInstance,
 	}
+}
+
+func sanitizeSurfaceSegment(s string) string {
+	var b strings.Builder
+	b.Grow(min(len(s), 48))
+	for i := 0; i < len(s) && b.Len() < 48; i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), ".")
+	if out == "" || out == "." || out == ".." || strings.Contains(out, "..") {
+		return "item"
+	}
+	return out
 }

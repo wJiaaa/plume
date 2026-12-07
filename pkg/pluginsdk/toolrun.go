@@ -131,3 +131,245 @@ func (r ToolRun) Service(ctx context.Context, service, method string, payload js
 		Payload:   payload,
 	})
 }
+
+// StartedHandler 在 v2 hello 握手完成后异步触发，供 onStartup 插件注册全局快捷键或发布初始原生 UI。
+type StartedHandler func(context.Context, *Host)
+
+// ShortcutHandler 处理宿主投递的全局快捷键触发事件（state.sync scope="shortcut"）。
+type ShortcutHandler func(context.Context, pluginapi.ShortcutTriggeredEvent, *Host) error
+
+// OnStarted 注册握手完成后的初始化回调（onStartup 插件用于启动期注册全局快捷键与轻槽位 UI）。
+func (s *Server) OnStarted(fn StartedHandler) error {
+	return s.registerOnce("started handler", fn == nil, func() bool {
+		if s.onStarted != nil {
+			return false
+		}
+		s.onStarted = fn
+		return true
+	})
+}
+
+// OnShortcutTriggered 注册全局快捷键触发回调（state.sync scope="shortcut"）。
+func (s *Server) OnShortcutTriggered(fn ShortcutHandler) error {
+	return s.registerOnce("shortcut handler", fn == nil, func() bool {
+		if s.onShortcut != nil {
+			return false
+		}
+		s.onShortcut = fn
+		return true
+	})
+}
+
+func (p *peer) dispatchStateSync(body pluginapi.StateSyncBody) {
+	switch body.Scope {
+	case pluginapi.StateScopeLocale:
+		var payload struct {
+			Locale string `json:"locale"`
+		}
+		if json.Unmarshal(body.Data, &payload) == nil {
+			loc := pluginapi.NormalizeLocale(payload.Locale)
+			changed := p.server.setLocale(loc)
+			p.server.mu.RLock()
+			fn := p.server.onLocaleChanged
+			p.server.mu.RUnlock()
+			if changed && fn != nil {
+				_ = fn(p.sessionCtx, loc, p.host)
+			}
+		}
+	case pluginapi.StateScopeShortcut:
+		var ev pluginapi.ShortcutTriggeredEvent
+		if json.Unmarshal(body.Data, &ev) == nil && ev.ID != "" {
+			p.server.mu.RLock()
+			fn := p.server.onShortcut
+			p.server.mu.RUnlock()
+			if fn != nil {
+				_ = fn(p.sessionCtx, ev, p.host)
+			}
+		}
+	default:
+		p.server.mu.RLock()
+		fn := p.server.onStateSync
+		p.server.mu.RUnlock()
+		if fn != nil {
+			_ = fn(p.sessionCtx, body)
+		}
+	}
+}
+
+// ShortcutRegisterRequest 描述注册或更新全局快捷键的请求（global.shortcut/register）。
+type ShortcutRegisterRequest struct {
+	ID          string `json:"id"`
+	Accelerator string `json:"accelerator"`
+}
+
+// ShortcutStatusResult 描述全局快捷键的注册与冲突状态。
+type ShortcutStatusResult struct {
+	Registered  bool   `json:"registered"`
+	Conflict    bool   `json:"conflict,omitempty"`
+	Invalid     bool   `json:"invalid,omitempty"`
+	Suspended   bool   `json:"suspended,omitempty"`
+	Accelerator string `json:"accelerator,omitempty"`
+	Message     string `json:"message,omitempty"`
+}
+
+// ShortcutsClient 封装全局快捷键注册、注销与状态查询能力（global.shortcut）。
+type ShortcutsClient struct {
+	host *Host
+}
+
+// Register 注册或替换指定 ID 的全局快捷键；Accelerator 为空等价于注销。
+func (c *ShortcutsClient) Register(ctx context.Context, req ShortcutRegisterRequest) (ShortcutStatusResult, error) {
+	var out ShortcutStatusResult
+	return out, c.host.callCapabilityJSON(ctx, pluginapi.CapGlobalShortcut, "register", "", "", req, &out)
+}
+
+// Unregister 注销指定 ID 的全局快捷键。
+func (c *ShortcutsClient) Unregister(ctx context.Context, id string) error {
+	return c.host.callCapabilityJSON(ctx, pluginapi.CapGlobalShortcut, "unregister", "", "", map[string]string{"id": id}, nil)
+}
+
+// Status 查询指定 ID 的全局快捷键当前注册与冲突状态。
+func (c *ShortcutsClient) Status(ctx context.Context, id string) (ShortcutStatusResult, error) {
+	var out ShortcutStatusResult
+	return out, c.host.callCapabilityJSON(ctx, pluginapi.CapGlobalShortcut, "status", "", "", map[string]string{"id": id}, &out)
+}
+
+// ScreenRect 描述以屏幕逻辑坐标表示的矩形区域。
+type ScreenRect struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+	W int `json:"w"`
+	H int `json:"h"`
+}
+
+// ScreenPermissionResult 描述宿主的录屏系统权限状态（macOS 屏幕录制权限等）。
+type ScreenPermissionResult struct {
+	Granted   bool   `json:"granted"`
+	Platform  string `json:"platform,omitempty"`
+	GuideText string `json:"guideText,omitempty"`
+}
+
+// ScreenCaptureRequest 描述一次无状态交互式原生截屏会话的选项（screen.capture/interactive）。
+type ScreenCaptureRequest struct {
+	ShowLoupe     *bool `json:"showLoupe,omitempty"`
+	AllowAnnotate *bool `json:"allowAnnotate,omitempty"`
+	AllowPin      *bool `json:"allowPin,omitempty"`
+	AllowSave     *bool `json:"allowSave,omitempty"`
+}
+
+// ScreenCaptureResult 是交互式截屏结束后的结构化输出（含 media:// 引用、区域坐标与短期手势令牌）。
+type ScreenCaptureResult struct {
+	Action       string      `json:"action"` // copy | save | pin | color | cancel
+	MediaRef     string      `json:"mediaRef,omitempty"`
+	Width        int         `json:"width,omitempty"`
+	Height       int         `json:"height,omitempty"`
+	Bounds       *ScreenRect `json:"bounds,omitempty"`
+	ColorHex     string      `json:"colorHex,omitempty"`
+	GestureToken string      `json:"gestureToken,omitempty"`
+}
+
+// OverlayToastRequest 描述桌面居中穿透毛玻璃确认浮卡（screen.capture/toast）。
+type OverlayToastRequest struct {
+	Title      string `json:"title"`
+	Subtitle   string `json:"subtitle,omitempty"`
+	Icon       string `json:"icon,omitempty"`
+	DurationMs int    `json:"durationMs,omitempty"`
+}
+
+// ScreenPinOpenRequest 描述在桌面上打开一张无边框置顶贴图窗口（screen.pin/open）。
+type ScreenPinOpenRequest struct {
+	MediaRef string `json:"mediaRef"`
+	X        int    `json:"x"`
+	Y        int    `json:"y"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	Title    string `json:"title,omitempty"`
+}
+
+// ScreenPinOpenResult 返回新打开贴图窗口的句柄 ID。
+type ScreenPinOpenResult struct {
+	PinID string `json:"pinId"`
+}
+
+// ScreenClient 封装宿主原生屏幕权限检查、交互式选区标注、确认浮卡与桌面置顶贴图能力。
+type ScreenClient struct {
+	host *Host
+}
+
+// PermissionCheck 检查当前系统是否已授予屏幕录制权限。
+func (c *ScreenClient) PermissionCheck(ctx context.Context) (ScreenPermissionResult, error) {
+	var out ScreenPermissionResult
+	return out, c.host.callCapabilityJSON(ctx, pluginapi.CapScreenCapture, "permission_check", "", "", nil, &out)
+}
+
+// PermissionGuide 打开系统录屏权限设置并触发系统授权引导。
+func (c *ScreenClient) PermissionGuide(ctx context.Context) (ScreenPermissionResult, error) {
+	var out ScreenPermissionResult
+	return out, c.host.callCapabilityJSON(ctx, pluginapi.CapScreenCapture, "permission_guide", "", "", nil, &out)
+}
+
+// CaptureInteractive 启动一次原生全屏交互式选区/取色/标注采集会话。
+func (c *ScreenClient) CaptureInteractive(ctx context.Context, req ScreenCaptureRequest) (ScreenCaptureResult, error) {
+	var out ScreenCaptureResult
+	return out, c.host.callCapabilityJSON(ctx, pluginapi.CapScreenCapture, "interactive", "", "", req, &out)
+}
+
+// ShowOverlayToast 在桌面居中展示短暂穿透毛玻璃确认卡片。
+func (c *ScreenClient) ShowOverlayToast(ctx context.Context, req OverlayToastRequest) error {
+	return c.host.callCapabilityJSON(ctx, pluginapi.CapScreenCapture, "toast", "", "", req, nil)
+}
+
+// PinOpen 将 media:// 图片作为无边框置顶窗口贴在桌面指定位置。
+func (c *ScreenClient) PinOpen(ctx context.Context, req ScreenPinOpenRequest) (ScreenPinOpenResult, error) {
+	var out ScreenPinOpenResult
+	return out, c.host.callCapabilityJSON(ctx, pluginapi.CapScreenPin, "open", "", "", req, &out)
+}
+
+// PinClose 关闭指定 ID 的桌面贴图窗口。
+func (c *ScreenClient) PinClose(ctx context.Context, pinID string) error {
+	return c.host.callCapabilityJSON(ctx, pluginapi.CapScreenPin, "close", "", "", map[string]string{"pinId": pinID}, nil)
+}
+
+// PinCloseAll 关闭当前插件打开的全部桌面贴图窗口。
+func (c *ScreenClient) PinCloseAll(ctx context.Context) error {
+	return c.host.callCapabilityJSON(ctx, pluginapi.CapScreenPin, "close_all", "", "", nil, nil)
+}
+
+// ClipboardClient 封装受控剪贴板写入能力（clipboard.write）。
+type ClipboardClient struct {
+	host *Host
+}
+
+// WriteText 将纯文本写入系统剪贴板。
+func (c *ClipboardClient) WriteText(ctx context.Context, text string) error {
+	return c.host.callCapabilityJSON(ctx, pluginapi.CapClipboardWrite, "text", "", "", map[string]string{"text": text}, nil)
+}
+
+// WriteImage 将 media:// 引用指向的 PNG 图像写入系统剪贴板。
+func (c *ClipboardClient) WriteImage(ctx context.Context, mediaRef string) error {
+	return c.host.callCapabilityJSON(ctx, pluginapi.CapClipboardWrite, "image", "", "", map[string]string{"mediaRef": mediaRef}, nil)
+}
+
+// FileExportRequest 描述将 media:// 资产写入用户已授权导出目录的请求（files.export/save）。
+type FileExportRequest struct {
+	MediaRef string `json:"mediaRef"`
+	Dir      string `json:"dir,omitempty"`
+	Filename string `json:"filename,omitempty"`
+}
+
+// FileExportResult 描述导出落盘后的目标路径与字节数。
+type FileExportResult struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// FilesExportClient 封装向桌面或用户已通过 pickDirectory 授权的目录导出文件的能力（files.export）。
+type FilesExportClient struct {
+	host *Host
+}
+
+// Save 将 media:// 图像写入指定授权目录（Dir 为空时默认写入桌面目录）。
+func (c *FilesExportClient) Save(ctx context.Context, req FileExportRequest) (FileExportResult, error) {
+	var out FileExportResult
+	return out, c.host.callCapabilityJSON(ctx, pluginapi.CapFilesExport, "save", "", "", req, &out)
+}

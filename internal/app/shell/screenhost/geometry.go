@@ -1,10 +1,11 @@
-// geometry.go 实现与旧版 screenshot-geometry.ts / useToolbarPlacement.ts 1:1 对齐的纯几何计算：
-// 选区 8 手柄顺序与光标、边带抓取、无缩水边界平移、跨对边翻转拉伸，以及工具栏下→上→内自动翻转定位与拖动钳制。
-package screenshot
+// geometry.go 实现屏幕选区 8 手柄顺序与光标、边带抓取、无缩水边界平移、跨对边翻转拉伸、
+// 浮动工具条自动翻转定位与选区逻辑屏幕坐标换算。
+package screenhost
 
 import (
 	"math"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	eng "plume/internal/ui/engines/annotate"
@@ -12,7 +13,6 @@ import (
 
 const (
 	minSelectionPx float32 = 10 // 拖动不足 10px 视为单击选窗
-	handleGrabPx   float32 = 10 // 8 手柄切比雪夫命中半径
 	edgeGrabPx     float32 = 14 // 选区 4 条边移动抓取带宽度
 	toolbarGapPx   float32 = 12 // 工具条与选区之间的间距
 	screenMarginPx float32 = 12 // 工具条距屏幕四边的最小留白
@@ -33,13 +33,6 @@ const (
 	HandleW    SelHandle = "w"
 )
 
-// allSelHandles 严格保持四角优先于四边的命中顺序。
-var allSelHandles = []SelHandle{
-	HandleNW, HandleNE, HandleSE, HandleSW,
-	HandleN, HandleE, HandleS, HandleW,
-}
-
-// selHandleCursor 返回对应选区手柄的调整光标。
 func selHandleCursor(h SelHandle) ui.Cursor {
 	switch h {
 	case HandleNW, HandleSE:
@@ -55,7 +48,6 @@ func selHandleCursor(h SelHandle) ui.Cursor {
 	}
 }
 
-// selHandlePoint 返回指定手柄在选区坐标系中的锚点。
 func selHandlePoint(r ui.Rect, h SelHandle) (float32, float32) {
 	midX := r.X + r.W/2
 	midY := r.Y + r.H/2
@@ -81,38 +73,12 @@ func selHandlePoint(r ui.Rect, h SelHandle) (float32, float32) {
 	}
 }
 
-// hitSelHandle 使用切比雪夫方形容差检测点 (px, py) 命中的选区手柄（四角优先）。
-func hitSelHandle(r ui.Rect, px, py, tol float32) SelHandle {
-	for _, h := range allSelHandles {
-		hx, hy := selHandlePoint(r, h)
-		if float32(math.Abs(float64(px-hx))) <= tol && float32(math.Abs(float64(py-hy))) <= tol {
-			return h
-		}
-	}
-	return HandleNone
-}
-
-func insideRect(r ui.Rect, px, py float32) bool {
-	return px >= r.X && px <= r.X+r.W && py >= r.Y && py <= r.Y+r.H
-}
-
-// onSelectionEdge 判断点是否落在选区四条边的抓取带内（含外扩半宽）。
-func onSelectionEdge(r ui.Rect, px, py, grab float32) bool {
-	half := grab / 2
-	outer := ui.Rect{X: r.X - half, Y: r.Y - half, W: r.W + grab, H: r.H + grab}
-	if !insideRect(outer, px, py) {
-		return false
-	}
-	return (px-r.X) <= half || (r.X+r.W-px) <= half || (py-r.Y) <= half || (r.Y+r.H-py) <= half
-}
-
 func rectFromTwo(x0, y0, x1, y1 float32) ui.Rect {
 	minX, maxX := min(x0, x1), max(x0, x1)
 	minY, maxY := min(y0, y1), max(y0, y1)
 	return ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
 }
 
-// clampRectToViewport 将选区裁回 [0, vpW] × [0, vpH]。
 func clampRectToViewport(r ui.Rect, vpW, vpH float32) ui.Rect {
 	x0 := min(vpW, max(float32(0), r.X))
 	y0 := min(vpH, max(float32(0), r.Y))
@@ -121,7 +87,6 @@ func clampRectToViewport(r ui.Rect, vpW, vpH float32) ui.Rect {
 	return ui.Rect{X: x0, Y: y0, W: max(float32(0), x1-x0), H: max(float32(0), y1-y0)}
 }
 
-// moveSelectionRect 按位移 (dx, dy) 平移选区并夹紧在视口内，保持选区宽高不变。
 func moveSelectionRect(orig ui.Rect, dx, dy, vpW, vpH float32) ui.Rect {
 	maxX := max(float32(0), vpW-orig.W)
 	maxY := max(float32(0), vpH-orig.H)
@@ -133,7 +98,6 @@ func moveSelectionRect(orig ui.Rect, dx, dy, vpW, vpH float32) ui.Rect {
 	}
 }
 
-// resizeSelectionRect 按手柄拖拽更新对应边并规范化（拖过对边自动翻转，永不产生负宽高）。
 func resizeSelectionRect(orig ui.Rect, h SelHandle, px, py float32) ui.Rect {
 	x0, y0 := orig.X, orig.Y
 	x1, y1 := orig.X+orig.W, orig.Y+orig.H
@@ -165,9 +129,6 @@ type ToolbarPos struct {
 	BubbleSide eng.BubbleSide
 }
 
-// computeToolbarPosition 对齐旧版 screenshot-geometry.ts 的 toolbarPosition：
-// 水平右对齐选区右侧并钳制在屏幕 12px 留白内；垂直按「选区下方 → 选区上方 → 选区内部底边」优先摆放，
-// 始终预留属性气泡高度（确保切工具不跳动），气泡朝背离选区的方向展开。
 func computeToolbarPosition(sel ui.Rect, barW, barH, bubbleH, vpW, vpH float32) ToolbarPos {
 	maxX := max(screenMarginPx, vpW-barW-screenMarginPx)
 	x := min(max(screenMarginPx, sel.X+sel.W-barW), maxX)
@@ -178,24 +139,18 @@ func computeToolbarPosition(sel ui.Rect, barW, barH, bubbleH, vpW, vpH float32) 
 	}
 	stack := barH + extra
 
-	// 1. 优先放选区下方，气泡向下开（背离选区）。
 	below := sel.Y + sel.H + toolbarGapPx
 	if below+stack <= vpH-screenMarginPx {
 		return ToolbarPos{X: x, Y: below, BubbleSide: eng.BubbleBelow}
 	}
-
-	// 2. 下方放不下整摞，翻到选区上方，气泡向上开（背离选区）。
 	above := sel.Y - barH - toolbarGapPx
 	if above-extra >= screenMarginPx {
 		return ToolbarPos{X: x, Y: above, BubbleSide: eng.BubbleAbove}
 	}
-
-	// 3. 上下都放不下（如整屏选区），贴底叠放于选区内部，气泡向上开。
 	overY := max(screenMarginPx, vpH-barH-screenMarginPx)
 	return ToolbarPos{X: x, Y: overY, BubbleSide: eng.BubbleAbove}
 }
 
-// clampToolbarPos 将手动拖动后的工具条坐标钳制在屏幕内，顶边为属性气泡留出空间。
 func clampToolbarPos(x, y, barW, barH, bubbleH, vpW, vpH float32) (float32, float32) {
 	maxX := max(screenMarginPx, vpW-barW-screenMarginPx)
 	minY := max(screenMarginPx, bubbleH)
@@ -203,7 +158,6 @@ func clampToolbarPos(x, y, barW, barH, bubbleH, vpW, vpH float32) (float32, floa
 	return min(max(screenMarginPx, x), maxX), min(max(minY, y), maxY)
 }
 
-// toolbarPlacementState 管理工具条围绕选区自动摆放与用户手动拖离后的解绑状态。
 type toolbarPlacementState struct {
 	manual   bool
 	manualX  float32
@@ -216,9 +170,7 @@ type toolbarPlacementState struct {
 	lastPos  ToolbarPos
 }
 
-func (s *toolbarPlacementState) reset() {
-	*s = toolbarPlacementState{}
-}
+func (s *toolbarPlacementState) reset() { *s = toolbarPlacementState{} }
 
 func (s *toolbarPlacementState) resolve(sel ui.Rect, barW, barH, bubbleH, vpW, vpH float32) ToolbarPos {
 	if s.manual {
@@ -262,4 +214,26 @@ func (s *toolbarPlacementState) handleDrag(dx, dy float32, held, canceled bool, 
 		s.dragging = false
 		s.accumX, s.accumY = 0, 0
 	}
+}
+
+func computeSelectionLogicalBounds(sess *captureSession, fallbackW, fallbackH int) mygo.Rectangle {
+	if sess == nil || sess.res == nil || sess.res.Image == nil {
+		return mygo.Rectangle{X: 100, Y: 100, Width: max(1, fallbackW), Height: max(1, fallbackH)}
+	}
+	imgB := sess.res.Image.Bounds()
+	capB := sess.res.Bounds
+	if capB.Empty() {
+		capB = imgB
+	}
+	sel := sess.selection.Canon().Intersect(imgB)
+	if sel.Empty() {
+		return mygo.Rectangle{X: capB.Min.X, Y: capB.Min.Y, Width: max(1, fallbackW), Height: max(1, fallbackH)}
+	}
+	logPerImgX := float64(capB.Dx()) / max(1.0, float64(imgB.Dx()))
+	logPerImgY := float64(capB.Dy()) / max(1.0, float64(imgB.Dy()))
+	x := capB.Min.X + int(math.Round(float64(sel.Min.X)*logPerImgX))
+	y := capB.Min.Y + int(math.Round(float64(sel.Min.Y)*logPerImgY))
+	w := max(1, int(math.Round(float64(sel.Dx())*logPerImgX)))
+	h := max(1, int(math.Round(float64(sel.Dy())*logPerImgY)))
+	return mygo.Rectangle{X: x, Y: y, Width: w, Height: h}
 }

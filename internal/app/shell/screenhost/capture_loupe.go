@@ -1,7 +1,5 @@
-// capture_loupe.go 实现对齐旧版 ScreenshotLoupe.tsx 与 screenshot.css 的视觉组件：
-// 17×17 像素放大镜（132×132 镜片 + Accent 十字准线与中心格 + 三行读数）、
-// 选区外四块挖空压暗、悬停窗口尺寸胶囊与屏幕居中 144×144 毛玻璃确认 Toast。
-package screenshot
+// capture_loupe.go 实现屏幕选区 17×17 像素放大镜、选区外四块挖空压暗、悬停窗口尺寸胶囊与 144×144 毛玻璃确认浮卡。
+package screenhost
 
 import (
 	"fmt"
@@ -32,7 +30,6 @@ type overlayToast struct {
 	failed bool
 }
 
-// drawCutoutDim 用四块矩形精确挖空 hole 区域并对外部施加半透压暗，保留 hole 内部 100% 原始清晰度。
 func drawCutoutDim(painter *ui.Painter, full, hole ui.Rect, dimColor ui.Color) {
 	if hole.W <= 0 || hole.H <= 0 {
 		painter.Fill(full, dimColor, 0)
@@ -58,7 +55,6 @@ func drawCutoutDim(painter *ui.Painter, full, hole ui.Rect, dimColor ui.Color) {
 	}
 }
 
-// drawWindowSizePill 在悬停窗口顶部居中绘制深色毛玻璃尺寸胶囊（W × H），贴近屏幕上沿时自动落入框内防裁切。
 func drawWindowSizePill(painter *ui.Painter, full, winRect ui.Rect) {
 	label := fmt.Sprintf("%d × %d", int(math.Round(float64(winRect.W))), int(math.Round(float64(winRect.H))))
 	const fs float32 = 11.5
@@ -76,7 +72,6 @@ func drawWindowSizePill(painter *ui.Painter, full, winRect ui.Rect) {
 	painter.Text(px+(pillW-textW)/2, py+4, label, fs, ui.RGB(255, 255, 255))
 }
 
-// drawColorLoupe 绘制对齐旧版 ScreenshotLoupe.tsx 的 17×17 像素放大镜与三行读数卡片。
 func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, py int, pal theme.Palette, m locales.Messages, copied bool) {
 	if painter == nil || src == nil {
 		return
@@ -106,7 +101,6 @@ func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, p
 	painter.Shadow(outer, 8, 0, 8, 28, 0, ui.RGBA(0, 0, 0, 0.45))
 	painter.Fill(outer, ui.RGBA(0, 0, 0, 0.80), 8)
 
-	// 17×17 放大镜片区：用外框圆角裁切再以镜片矩形裁切，确保顶部圆角贴合外框、底边与读数区平直无缝。
 	glassRect := ui.Rect{X: lx, Y: ly, W: boxW, H: loupeGlassPx}
 	cellPx := boxW / float32(loupeSpan)
 	half := loupeSpan / 2
@@ -127,7 +121,6 @@ func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, p
 					}, ui.RGB(cr, cg, cb), 0)
 				}
 			}
-			// 十字准线与中心像素高亮框
 			crossCol := pal.Accent.Alpha(0.90)
 			midY := ly + loupeGlassPx/2
 			midX := lx + boxW/2
@@ -143,7 +136,6 @@ func drawColorLoupe(painter *ui.Painter, bounds ui.Rect, src *image.NRGBA, px, p
 	})
 	painter.Fill(ui.Rect{X: lx, Y: ly + loupeGlassPx, W: boxW, H: 1}, ui.RGBA(255, 255, 255, 0.12), 0)
 
-	// 底部三行读数：坐标 / 色值 + 10px 色块 / 复制快捷键提示
 	ry := ly + loupeGlassPx + 5
 	keyCol := ui.RGBA(255, 255, 255, 0.50)
 	valCol := ui.RGBA(255, 255, 255, 0.88)
@@ -181,8 +173,6 @@ func copyColorHintText(m locales.Messages, copied bool) string {
 	return hint
 }
 
-// buildPickOverlayLayer 渲染独立于底图的压暗、窗口蓝框/尺寸胶囊与 17×17 放大镜层，
-// 对齐旧版 .shot-layer：隐身首帧保持 0 透明度，上屏后按 150ms ease-out 平滑淡入（减少动效时瞬切）。
 func buildPickOverlayLayer(c *ui.Context, sess *captureSession, imgB, hoverWinImg image.Rectangle, pal theme.Palette, m locales.Messages, reduced bool) {
 	pickLayer := ui.Box(c.Key("shot-pick-layer")).Absolute().Fill().IgnoreInput(true)
 	enterAlpha := float32(1)
@@ -211,8 +201,6 @@ func buildPickOverlayLayer(c *ui.Context, sess *captureSession, imgB, hoverWinIm
 	})
 }
 
-// drawPickOverlayLayer 在独立遮罩层绘制选区/悬停窗口压暗、强调色边框、尺寸胶囊与 17×17 放大镜，
-// 供选区进入阶段与底图解耦做 150ms 平滑淡入。
 func drawPickOverlayLayer(painter *ui.Painter, r ui.Rect, sess *captureSession, imgB, hoverWinImg image.Rectangle, pal theme.Palette, m locales.Messages) {
 	switch {
 	case sess.dragging && !sess.selection.Empty():
@@ -228,12 +216,11 @@ func drawPickOverlayLayer(painter *ui.Painter, r ui.Rect, sess *captureSession, 
 	default:
 		painter.Fill(r, ui.RGBA(0, 0, 0, 0.25), 0)
 	}
-	if !sess.dragging && sess.hasHover {
+	if sess.showLoupe && !sess.dragging && sess.hasHover {
 		drawColorLoupe(painter, r, sess.res.Image, int(sess.hoverX), int(sess.hoverY), pal, m, sess.loupeCopied)
 	}
 }
 
-// buildOverlayToastCard 在屏幕正中绘制旧版 144×144 深色毛玻璃确认卡（成功为 44px 对勾，失败为自适应警告卡）。
 func buildOverlayToastCard(c *ui.Context, toast *overlayToast) {
 	if toast == nil {
 		return

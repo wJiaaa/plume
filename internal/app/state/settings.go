@@ -82,7 +82,6 @@ const (
 	SecHosting         SettingsSectionID = "hosting"         // 代码托管（拉取请求）
 	SecBrowser         SettingsSectionID = "browser"         // 内置浏览器
 	SecUsage           SettingsSectionID = "usage"           // 使用统计
-	SecScreenshot      SettingsSectionID = "screenshot"      // 全局截屏
 	SecStorage         SettingsSectionID = "storage"         // 本地存储与清理
 	SecArchived        SettingsSectionID = "archived"        // 已归档会话
 	SecAbout           SettingsSectionID = "about"           // 关于与更新
@@ -378,7 +377,6 @@ var SettingsNavGroups = []SettingsNavGroup{
 		{ID: SecWebSearch, Label: func(m locales.Messages) string { return m.SettingsNavWebSearch() }, Icon: icons.Globe},
 		{ID: SecIndex, Label: func(m locales.Messages) string { return m.SettingsNavIndex() }, Icon: icons.Code2},
 		{ID: SecBrowser, Label: func(m locales.Messages) string { return m.SettingsNavBrowser() }, Icon: icons.Compass},
-		{ID: SecScreenshot, Label: func(m locales.Messages) string { return m.SettingsNavScreenshot() }, Icon: icons.Camera},
 		{ID: SecPlugins, Label: func(m locales.Messages) string { return m.SettingsNavPlugins() }, Icon: icons.Box},
 	}},
 	{ID: "vcs", Title: func(m locales.Messages) string { return m.SettingsNavGroupVCS() }, Items: []SettingsNavItem{

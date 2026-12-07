@@ -39,6 +39,7 @@ import (
 	setstorage "plume/internal/app/settings/storage"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnhost"
@@ -122,6 +123,7 @@ type app struct {
 	builtinHost            shellbuiltin.Host
 	pluginUIMgr            *pluginui.Manager
 	extUI                  *pluginui.ExternalUIAdapter
+	screenHost             *screenhost.Service
 	visiblePluginCards     map[string]map[string]struct{}
 	frameVisibleCodeBlocks map[string]map[string]struct{}
 	pluginRT               atomic.Pointer[pluginruntime.Runtime]
@@ -275,6 +277,9 @@ func (a *app) close() {
 		a.AgentRuntime.ExtensionsHub.CancelAllOAuth()
 		a.SessionList.HoverCard.CancelLoad()
 	}, func() {
+		if a.screenHost != nil {
+			a.screenHost.CloseAll()
+		}
 		if a.RT.Plugins != nil {
 			shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
 			if err := shellbuiltin.Shutdown(shutCtx, &a.App); err != nil {
@@ -352,7 +357,7 @@ func (a *app) installedPluginMetaMap() map[string]turnhost.InstalledPluginMeta {
 	for _, e := range entries {
 		out[e.ID] = turnhost.InstalledPluginMeta{
 			ID: e.ID, Dir: e.Dir, Origin: e.Origin, Runtime: e.Runtime,
-			Observe: e.Observe, Manage: e.Manage,
+			Status: e.Status, Reason: e.Reason, Observe: e.Observe, Manage: e.Manage,
 			Capabilities: append([]string(nil), e.Capabilities...),
 			HasSettings:  e.HasSettings, LocalTrustPending: e.LocalTrustPending,
 		}

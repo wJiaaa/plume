@@ -357,28 +357,6 @@ func (a *view) buildConnectMagpieButtonFor(c *ui.Context, pc paneComposer, p the
 	})
 }
 
-func (a *view) showScreenshotInComposer(isChild bool) bool {
-	return !isChild && a.Prefs.ShowScreenshotInComposer() && a.host.OpenGlobalScreenshot != nil &&
-		(a.RT == nil || a.RT.Plugins == nil || a.RT.Plugins.IsEnabled("plume.screenshot"))
-}
-
-func (a *view) buildComposerScreenshotButtonFor(c *ui.Context, pc paneComposer, p theme.Palette, m locales.Messages) {
-	shotBtn := ui.ButtonBase(pc.key(c, "composer-screenshot")).Size(28, 28).Shrink(0).Radius(14).Center().
-		Cursor(ui.CursorPointer).Label(m.SettingsNavScreenshot()).Tooltip(m.ShotTriggerNow())
-	p.Hover(shotBtn)
-	fg := p.InkMuted
-	if shotBtn.Hovered() {
-		shotBtn.Background(p.CardHover)
-		fg = p.Ink
-	}
-	shotBtn.Children(func() { ui.Icon(c, icons.Camera).Size(15, 15).TextColor(fg) })
-	shotBtn.OnClick(func() {
-		if a.host.OpenGlobalScreenshot != nil {
-			a.host.OpenGlobalScreenshot()
-		}
-	})
-}
-
 func (a *view) openSentAttachmentExternal(m locales.Messages, target kit.SentAttachment) {
 	if !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
 		return

@@ -177,8 +177,8 @@ func (d Document) Validate() error {
 			return fmt.Errorf("native_settings document requires at least one node")
 		}
 	}
-	if d.Title == "" && d.Badge == "" && len(d.Nodes) == 0 {
-		return fmt.Errorf("document must provide at least title, badge, or nodes")
+	if d.Title == "" && d.Badge == "" && d.Icon == "" && len(d.Nodes) == 0 {
+		return fmt.Errorf("document must provide at least title, badge, icon, or nodes")
 	}
 
 	st := &docValidateState{controlIDs: make(map[string]struct{})}

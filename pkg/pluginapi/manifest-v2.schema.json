@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:plume:pluginapi:v2:manifest",
-  "title": "Plume plugin manifest 2.1",
+  "title": "Plume plugin manifest 2.2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -309,7 +309,8 @@
             "sessions.read", "sessions.write", "sessions.subsession", "session.observe.all", "session.manage",
             "model.complete", "model.image", "usage.scan",
             "media.rw", "resources.register", "net.fetch", "system.trash",
-            "ui.publish", "ui.host_action"
+            "ui.publish", "ui.host_action",
+            "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export"
           ]
         },
         "scope": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -359,6 +360,7 @@
         "toolbar": { "type": "boolean" },
         "navPlacement": { "enum": ["any", "top_bar", "shortcut_list"] },
         "defaultNavSlot": { "enum": ["top_bar", "shortcut_list"] },
+        "settingsNavGroup": { "enum": ["basic", "agent", "vcs", "data", "about"] },
         "toolLine": { "type": "object" },
         "skin": { "type": "object" },
         "replyTransform": { "type": "object" }

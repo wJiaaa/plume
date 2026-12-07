@@ -442,3 +442,75 @@ func TestExternalUIAdapterDecorateSidebarRowBySessionMark(t *testing.T) {
 		t.Fatalf("unrelated session must not be decorated, got %+v", other)
 	}
 }
+
+func TestWelcomeLineSlotOnDemandMountAndDisabled(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	surfaces := pluginsurface.NewState(nil)
+	slots := []ExternalSlotEntry{
+		{
+			PluginID: "com.demo.welcome", DisplayName: "Welcome", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotWelcomeLine, ID: "daily", Title: "Welcome Line"},
+		},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		Surfaces:  surfaces,
+		CatalogFn: func() []ExternalSlotEntry { return slots },
+	})
+
+	// 1. 已声明槽位但尚未推送首份文档：HasWelcomeLine=true，CurrentWelcomeLine 返回 ("", false) 留占位。
+	if !adapter.HasWelcomeLine() {
+		t.Fatal("expected HasWelcomeLine=true for declared welcome_line slot before first publish")
+	}
+	if text, ready := adapter.CurrentWelcomeLine("zh-Hans"); ready || text != "" {
+		t.Fatalf("expected pending placeholder before first publish, got text=%q ready=%v", text, ready)
+	}
+
+	// 2. 连续调用 RefreshWelcomeLine 应按 (surfaceID, generation) 去重仅发送一次 MountUI。
+	adapter.RefreshWelcomeLine(context.Background(), "zh-Hans")
+	adapter.RefreshWelcomeLine(context.Background(), "zh-Hans")
+	select {
+	case req := <-rt.mountCh:
+		if req.Kind != pluginapi.UISlotWelcomeLine || req.SlotID != "daily" || req.SurfaceID != "ext:com.demo.welcome:daily" {
+			t.Fatalf("unexpected welcome_line MountUI request: %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for welcome_line MountUI")
+	}
+	select {
+	case extra := <-rt.mountCh:
+		t.Fatalf("expected deduplicated welcome_line MountUI, got extra %+v", extra)
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// 3. 插件推送文案后返回就绪文本。
+	surfaces.SetSurfaces([]pluginsurface.Surface{{
+		Owner: "com.demo.welcome", OwnerName: "Welcome", Generation: "g1", Revision: 1,
+		Document: uischema.Document{SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotWelcomeLine, ID: "daily", Title: "Stay calm"},
+	}})
+	if text, ready := adapter.CurrentWelcomeLine("zh-Hans"); !ready || text != "Stay calm" {
+		t.Fatalf("expected published welcome_line text, got text=%q ready=%v", text, ready)
+	}
+
+	// 4. 插件显式推送 Disabled 文档时视为已就绪且留空，不再卡在 loading 占位态。
+	surfaces.SetSurfaces([]pluginsurface.Surface{{
+		Owner: "com.demo.welcome", OwnerName: "Welcome", Generation: "g1", Revision: 2,
+		Document: uischema.Document{SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotWelcomeLine, ID: "daily", Badge: "hidden", Icon: "sparkles", Disabled: true},
+	}})
+	if text, ready := adapter.CurrentWelcomeLine("zh-Hans"); !ready || text != "" {
+		t.Fatalf("expected disabled welcome_line to return ready empty, got text=%q ready=%v", text, ready)
+	}
+
+	// 5. 空闲回收或停用清态后应允许再次挂载。
+	surfaces.SetSurfaces(nil)
+	mgr.ClearNativeMounts("com.demo.welcome")
+	adapter.RefreshWelcomeLine(context.Background(), "zh-Hans")
+	select {
+	case req := <-rt.mountCh:
+		if req.Kind != pluginapi.UISlotWelcomeLine || req.SlotID != "daily" {
+			t.Fatalf("unexpected re-mount request after ClearNativeMounts: %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for welcome_line re-mount after ClearNativeMounts")
+	}
+}

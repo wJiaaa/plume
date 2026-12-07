@@ -131,7 +131,9 @@ func (a *app) wireSettingsHosts() {
 		OpenHookRunsModal: bind1(s, turnhost.OpenHookRunsModal),
 		OpenOnboarding: func() {
 			deskonboarding.Open(s, &a.onboarding, time.Now())
-			shellbuiltin.SetScreenshotSuspended(s, true)
+			if a.screenHost != nil {
+				a.screenHost.SetShortcutsSuspended(true)
+			}
 		},
 		OpenSession:                       a.sessions.OpenSession,
 		OpenSessionDeleteConfirm:          func(sum session.Summary) { sidebarsess.OpenSessionDeleteConfirm(s, &a.sidebar.sessions, sum) },

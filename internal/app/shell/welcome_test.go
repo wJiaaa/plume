@@ -8,12 +8,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/uischema"
 	chatcomposer "plume/internal/app/chat/composer"
 	chatrun "plume/internal/app/chat/running"
 	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/pluginui"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	dailyquotedomain "plume/internal/plugin/builtin/ops/dailyquote"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 func TestWelcomeGreetingPromptLocalizedByTimeOfDay(t *testing.T) {
@@ -406,50 +409,88 @@ func colorDiff(a, b color.RGBA) int {
 	return abs(int(a.R)-int(b.R)) + abs(int(a.G)-int(b.G)) + abs(int(a.B)-int(b.B))
 }
 
-func TestWelcomeDailyQuoteRestoredAndToggleable(t *testing.T) {
+func TestWelcomeExternalWelcomeLineSlotAndToggle(t *testing.T) {
 	h := newHarness(t)
 	if err := shellbuiltin.Init(&h.app.App, nil, &h.app.builtinHost); err != nil {
 		t.Fatalf("shellbuiltin.Init 失败：%v", err)
 	}
 	h.app.setGateway(testGateway)
-	h.tester.Frame()
-
-	wantQuote := dailyquotedomain.PickBuiltin("zh-Hans", time.Now())
-	if wantQuote == "" {
-		t.Fatal("内置中文每日一句不应为空")
-	}
-	h.applyUntil("每日一句异步就绪并请求重绘", func() bool {
-		if wc := h.app.RT.Plugins.ActiveWelcomeLineContributor(); wc != nil {
-			txt, ready := wc.CurrentWelcomeLine("zh-Hans")
-			return ready && txt != ""
-		}
-		return false
-	})
 	h.settle()
 
-	if !h.tester.HasText(wantQuote) {
-		t.Fatalf("启用每日一句插件后欢迎页应显示当日语录 %q，画面上是 %q", wantQuote, h.tester.Texts())
+	// 1. 未安装任何占用 welcome_line 的外部插件时，欢迎页保持极简空白且不冒出旧副标题。
+	if h.app.RT.Plugins.ActiveWelcomeLineContributor() != nil {
+		t.Fatal("未安装外部 welcome_line 插件时不应存在默认欢迎页副标题贡献者")
+	}
+	if h.tester.HasText("想聊点什么？") {
+		t.Fatalf("未安装外部 welcome_line 插件时不应显示旧副标题，画面上是 %q", h.tester.Texts())
+	}
+
+	// 2. 挂载通用 ExternalUIAdapter 并投递外部 welcome_line 文档，验证居中渲染于问候语下方、输入框上方。
+	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
+		Surfaces: h.app.PluginSurfaces,
+	})
+	unreg := h.app.RT.Plugins.RegisterExternalContributor(stateplugins.ExternalContributor{
+		ID:          "plume.external-ui-adapter",
+		Contributor: adapter,
+	})
+	t.Cleanup(unreg)
+
+	const wantLine = "少即是多，安静的工具更能陪你走得远。"
+	h.app.PluginSurfaces.SetSurfaces([]pluginsurface.Surface{{
+		Owner:      "com.demo.welcome",
+		OwnerName:  "Welcome Line",
+		Generation: "g1",
+		Revision:   1,
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotWelcomeLine,
+			ID:            "welcome-main",
+			Title:         wantLine,
+		},
+	}})
+	h.settle()
+
+	if !h.tester.HasText(wantLine) {
+		t.Fatalf("外部插件发布 welcome_line 后欢迎页应显示 %q，画面上是 %q", wantLine, h.tester.Texts())
 	}
 	greetRect, okG := h.tester.Find(chatrun.Greeting(h.tester.Now()))
-	quoteRect, okQ := h.tester.Find(wantQuote)
+	quoteRect, okQ := h.tester.Find(wantLine)
 	inputRect, okI := h.tester.Find("消息")
 	if !okG || !okQ || !okI {
-		t.Fatalf("应同时定位问候语/每日一句/输入框：okG=%v okQ=%v okI=%v", okG, okQ, okI)
+		t.Fatalf("应同时定位问候语/欢迎页扩展行/输入框：okG=%v okQ=%v okI=%v", okG, okQ, okI)
 	}
 	if quoteRect.Y <= greetRect.Y+greetRect.H-1 || quoteRect.Y+quoteRect.H >= inputRect.Y {
-		t.Fatalf("每日一句应位于问候语下方且在输入框上方：greet=%+v quote=%+v input=%+v", greetRect, quoteRect, inputRect)
+		t.Fatalf("欢迎页扩展行应位于问候语下方且在输入框上方：greet=%+v line=%+v input=%+v", greetRect, quoteRect, inputRect)
 	}
 	paneCenter := (kit.SidebarDefaultWidth + (1240 - kit.CardInset)) / 2
 	if math.Abs(float64((quoteRect.X+quoteRect.W/2)-paneCenter)) > 5 {
-		t.Fatalf("每日一句应在对话区水平居中：paneCenter=%.1f quote=%+v", paneCenter, quoteRect)
+		t.Fatalf("欢迎页扩展行应在对话区水平居中：paneCenter=%.1f line=%+v", paneCenter, quoteRect)
 	}
 
-	// 热停用每日一句后，语录立即隐藏且不冒出旧副标题。
-	if err := h.app.RT.Plugins.SetEnabled(dailyquotedomain.PluginID, false, nil); err != nil {
-		t.Fatalf("停用每日一句插件失败：%v", err)
-	}
+	// 3. 外部插件通过 Disabled 文档隐藏展示时，文案立即消失且不回退旧副标题。
+	h.app.PluginSurfaces.SetSurfaces([]pluginsurface.Surface{{
+		Owner:      "com.demo.welcome",
+		OwnerName:  "Welcome Line",
+		Generation: "g1",
+		Revision:   2,
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotWelcomeLine,
+			ID:            "welcome-main",
+			Badge:         "hidden",
+			Icon:          "sparkles",
+			Disabled:      true,
+		},
+	}})
 	h.settle()
-	if h.tester.HasText(wantQuote) || h.tester.HasText("想聊点什么？") {
-		t.Fatalf("停用每日一句插件后不应再显示语录或旧副标题，画面上是 %q", h.tester.Texts())
+	if h.tester.HasText(wantLine) || h.tester.HasText("想聊点什么？") {
+		t.Fatalf("welcome_line 置为 Disabled 后不应再显示文案或旧副标题，画面上是 %q", h.tester.Texts())
+	}
+
+	// 4. 外部插件停用/卸载清空快照后，欢迎页同样保持极简空白。
+	h.app.PluginSurfaces.SetSurfaces(nil)
+	h.settle()
+	if h.tester.HasText(wantLine) || h.tester.HasText("想聊点什么？") {
+		t.Fatalf("移除外部 welcome_line 后不应再显示文案或旧副标题，画面上是 %q", h.tester.Texts())
 	}
 }

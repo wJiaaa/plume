@@ -56,10 +56,10 @@ var (
 	_ stateplugins.RailPageSidebarContributor       = (*ExternalUIAdapter)(nil)
 
 	slotIconMap = map[string]*ui.SVG{
-		"grid": icons.LayoutGrid, "code": icons.Code2, "terminal": icons.Terminal, "git": icons.GitBranch,
-		"settings": icons.Settings, "search": icons.Search, "bell": icons.Bell, "clock": icons.Clock,
-		"file": icons.FileText, "globe": icons.Globe, "sparkles": icons.Sparkles, "wrench": icons.Wrench,
-		"house": icons.House, "home": icons.House, "server": icons.Server, "images": icons.Images,
+		"grid": icons.LayoutGrid, "code": icons.Code2, "terminal": icons.Terminal, "git": icons.GitBranch, "camera": icons.Camera, "scissors": icons.Scissors,
+		"settings": icons.Settings, "search": icons.Search, "bell": icons.Bell, "clock": icons.Clock, "folder": icons.FolderOpen, "pin": icons.Pin,
+		"file": icons.FileText, "globe": icons.Globe, "sparkles": icons.Sparkles, "wrench": icons.Wrench, "download": icons.Download, "eraser": icons.Eraser,
+		"house": icons.House, "home": icons.House, "server": icons.Server, "images": icons.Images, "rotate-ccw": icons.RotateCcw,
 	}
 	envPositionMap = map[uischema.EnvPosition]environment.Place{
 		uischema.EnvPositionTop: environment.PlaceHead, uischema.EnvPositionBeforeTools: environment.PlaceVCS,

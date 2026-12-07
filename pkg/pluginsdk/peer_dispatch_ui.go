@@ -295,28 +295,7 @@ func (p *peer) dispatchNotify(env pluginapi.Envelope, ch channelKind) {
 		if err != nil {
 			return
 		}
-		if body.Scope == pluginapi.StateScopeLocale {
-			var payload struct {
-				Locale string `json:"locale"`
-			}
-			if json.Unmarshal(body.Data, &payload) == nil {
-				loc := pluginapi.NormalizeLocale(payload.Locale)
-				changed := p.server.setLocale(loc)
-				p.server.mu.RLock()
-				fn := p.server.onLocaleChanged
-				p.server.mu.RUnlock()
-				if changed && fn != nil {
-					_ = fn(p.sessionCtx, loc, p.host)
-				}
-			}
-			return
-		}
-		p.server.mu.RLock()
-		fn := p.server.onStateSync
-		p.server.mu.RUnlock()
-		if fn != nil {
-			_ = fn(p.sessionCtx, body)
-		}
+		p.dispatchStateSync(body)
 	case pluginapi.OpUIMount:
 		var req pluginapi.UIMountRequest
 		if err := decodeStrictStruct(env.Body, &req); err != nil || req.SurfaceID == "" || req.SlotID == "" || !pluginapi.ValidUISlotKind(req.Kind) {

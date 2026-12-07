@@ -664,16 +664,13 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 		"plume.usage",
 		"plume.browser",
 		"plume.preview",
-		"plume.daily-quote",
 		"plume.session-status-cards",
 		"plume.image",
-		"plume.screenshot",
 	}
 	noSettingsIDs := map[string]bool{
-		"plume.split-view":  true,
-		"plume.preview":     true,
-		"plume.daily-quote": true,
-		"plume.image":       true,
+		"plume.split-view": true,
+		"plume.preview":    true,
+		"plume.image":      true,
 	}
 	// 挂载到「设置 › 常规」行为分组而非插件独立设置页的内置插件。
 	generalSettingsIDs := map[string]bool{
@@ -733,8 +730,8 @@ func TestInitRegistersDefaultSplitViewPlugin(t *testing.T) {
 	if len(reg.RailPageContributors()) != 4 {
 		t.Fatalf("expected 4 RailPageContributors (plume.scheduled + plume.pull-requests + plume.ssh + plume.image), got %d", len(reg.RailPageContributors()))
 	}
-	if reg.ActiveWelcomeLineContributor() == nil {
-		t.Fatal("expected ActiveWelcomeLineContributor (plume.daily-quote) enabled after Init")
+	if reg.ActiveWelcomeLineContributor() != nil {
+		t.Fatal("expected nil ActiveWelcomeLineContributor when no external welcome_line plugin is enabled")
 	}
 }
 

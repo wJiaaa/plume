@@ -24,13 +24,13 @@ func (st *State) BuildSlot(c *ui.Context, p Palette, slot uischema.SlotKind) boo
 		return false
 	}
 	switch slot {
-	case uischema.SlotComposerChip,
-		uischema.SlotComposerItem,
-		uischema.SlotSessionToolbar,
-		uischema.SlotTurnFooter,
-		uischema.SlotReplyAction:
+	case uischema.SlotComposerChip, uischema.SlotComposerItem, uischema.SlotSessionToolbar, uischema.SlotTurnFooter, uischema.SlotReplyAction:
+		visible := visibleInlineSurfaces(items)
+		if len(visible) == 0 {
+			return false
+		}
 		ui.Row(c.Key("pslot-" + string(slot))).Wrap().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-			for _, s := range items {
+			for _, s := range visible {
 				st.buildInlineSurface(c, p, s)
 			}
 		})
@@ -147,6 +147,10 @@ func (st *State) buildInlineSurface(c *ui.Context, p Palette, s Surface) {
 	doc := s.Document
 	keyPrefix := surfaceKeyPrefix(s)
 	if len(doc.Nodes) == 0 {
+		if isIconOnlySurface(doc) {
+			st.renderIconOnlyComposerButton(c, p, keyPrefix, s)
+			return
+		}
 		label := inlineLabel(doc)
 		if label == "" {
 			return

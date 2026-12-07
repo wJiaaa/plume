@@ -45,8 +45,11 @@ func (a *view) deactivateExtSettings() {
 }
 
 func isPluginSettingsSection(sec state.SettingsSectionID) bool {
+	if strings.HasPrefix(string(sec), externalSettingsSectionPrefix) {
+		return true
+	}
 	switch sec {
-	case state.SecAgents, state.SecPlugins, state.SecWorktree, state.SecHosting, state.SecBrowser, state.SecUsage, state.SecScreenshot:
+	case state.SecAgents, state.SecPlugins, state.SecWorktree, state.SecHosting, state.SecBrowser, state.SecUsage:
 		return true
 	default:
 		return false

@@ -236,7 +236,11 @@ func (a *app) wireDesktopHosts() {
 		ApplyComposerDraft: a.applyComposerDraft,
 	}
 	a.desktop.onboarding = deskonboarding.Host{
-		SetScreenshotSuspended: bind1(s, shellbuiltin.SetScreenshotSuspended),
+		SetGlobalShortcutsSuspended: func(suspended bool) {
+			if a.screenHost != nil {
+				a.screenHost.SetShortcutsSuspended(suspended)
+			}
+		},
 		BuildWindowsCaptionButtons: func(c *ui.Context, p theme.Palette, h float32) {
 			deskbridge.BuildWindowsCaptionButtons(s, &a.desktop.bridge, c, p, h)
 		},

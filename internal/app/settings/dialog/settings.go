@@ -4,6 +4,7 @@ package dialog
 import (
 	"math"
 	"runtime"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -281,12 +282,14 @@ func (a *view) buildSettingsOverlayBody(c *ui.Context, p theme.Palette, track *t
 									a.buildPluginDrivenSettingsPage(c, p, m, "plume.browser", m.SettingsNavBrowser(), m.SettingsBrowserIntro(), icons.Compass)
 								case state.SecUsage:
 									a.buildPluginDrivenSettingsPage(c, p, m, "plume.usage", m.SettingsNavUsage(), m.SettingsUsageIntro(), icons.BarChart3)
-								case state.SecScreenshot:
-									a.buildPluginDrivenSettingsPage(c, p, m, "plume.screenshot", m.SettingsNavScreenshot(), m.SettingsScreenshotIntro(), icons.Camera)
 								case state.SecStorage:
 									storage.BuildStoragePage(a.App, a.host.Storage, c, p, m)
 								case state.SecAbout:
 									storage.BuildAboutPage(a.App, a.host.Storage, c, p, m)
+								default:
+									if pluginID, ok := strings.CutPrefix(string(a.Settings.SettingsSection), externalSettingsSectionPrefix); ok && pluginID != "" {
+										a.buildExternalPluginSettingsPage(c, p, m, pluginID)
+									}
 								}
 							})
 						})
@@ -315,6 +318,57 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {
+			dynByGroup := a.externalSettingsNavByGroup(m)
+			renderNavItem := func(id state.SettingsSectionID, label string, icon *ui.SVG) {
+				selected := a.Settings.SettingsSection == id
+				button := ui.ButtonBase(c.Key("snav-" + string(id))).Height(theme.HeightForm).FillWidth().Radius(p.RBtn).Clip().
+					Cursor(ui.CursorPointer).Label(label)
+				if selected && a.Settings.SettingsOverlay.FocusStage == 2 && !leaving {
+					button.Focus()
+					a.Settings.SettingsOverlay.FocusStage = 0
+				}
+				if compact {
+					button.Center().Tooltip(label)
+				} else {
+					button.Padding(0, theme.Space8)
+					if tight {
+						button.Tooltip(label)
+					}
+				}
+				background, iconFg, labelWeight := ui.Transparent, p.Icon, theme.WeightRegular
+				if button.Pressed() {
+					background, iconFg = p.Elevated, p.Ink
+				} else if selected || button.Hovered() {
+					background, iconFg = p.CardHover, p.Ink
+				}
+				if selected {
+					labelWeight = theme.WeightMedium
+				}
+				reduced := a.ReduceMotion(c)
+				p.Hover(button.Background(background))
+				theme.ApplyPressMotion(button, button.Pressed(), reduced)
+				hovered := !leaving && button.Hovered()
+				button.Children(func() {
+					if compact {
+						kit.AnimatedIcon(c, "snav-ic-"+string(id), icon, 16, iconFg, hovered, reduced)
+						return
+					}
+					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
+						kit.AnimatedIcon(c, "snav-ic-"+string(id), icon, 16, iconFg, hovered, reduced)
+						ui.Text(c, label).FontSize(fontSize).FontWeight(labelWeight).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+					})
+				})
+				button.OnClick(func() {
+					if !a.Settings.SettingsOpen {
+						return
+					}
+					if a.Settings.SettingsSection != id {
+						a.switchSettingsSection(id)
+					} else if id == state.SecPlugins && a.pluginsState().InDetail() {
+						a.closePluginDetail()
+					}
+				})
+			}
 			ui.Column(c).Padding(padTop, padX, theme.Space16, padX).Gap(theme.Space8).Children(func() {
 				for _, group := range SettingsNavGroups {
 					ui.Column(c.Key("sgrp-" + group.ID)).Gap(1).Children(func() {
@@ -322,56 +376,10 @@ func (a *view) buildSettingsNav(c *ui.Context, p theme.Palette, m locales.Messag
 							ui.Text(c, group.Title(m)).FontSize(fontSize-2).FontWeight(theme.WeightRegular).LineHeight(1.45).TextColor(p.InkMuted).Padding(theme.Space12, 0, theme.Space6, 0)
 						}
 						for _, item := range group.Items {
-							label := item.Label(m)
-							selected := a.Settings.SettingsSection == item.ID
-							button := ui.ButtonBase(c.Key("snav-" + string(item.ID))).Height(theme.HeightForm).FillWidth().Radius(p.RBtn).Clip().
-								Cursor(ui.CursorPointer).Label(label)
-							if selected && a.Settings.SettingsOverlay.FocusStage == 2 && !leaving {
-								button.Focus()
-								a.Settings.SettingsOverlay.FocusStage = 0
-							}
-							if compact {
-								button.Center().Tooltip(label)
-							} else {
-								button.Padding(0, theme.Space8)
-								if tight {
-									button.Tooltip(label)
-								}
-							}
-							background, iconFg, labelWeight := ui.Transparent, p.Icon, theme.WeightRegular
-							if button.Pressed() {
-								background, iconFg = p.Elevated, p.Ink
-							} else if selected || button.Hovered() {
-								background, iconFg = p.CardHover, p.Ink
-							}
-							if selected {
-								labelWeight = theme.WeightMedium
-							}
-							reduced := a.ReduceMotion(c)
-							p.Hover(button.Background(background))
-							theme.ApplyPressMotion(button, button.Pressed(), reduced)
-							hovered := !leaving && button.Hovered()
-							button.Children(func() {
-								if compact {
-									kit.AnimatedIcon(c, "snav-ic-"+string(item.ID), item.Icon, 16, iconFg, hovered, reduced)
-									return
-								}
-								ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-									kit.AnimatedIcon(c, "snav-ic-"+string(item.ID), item.Icon, 16, iconFg, hovered, reduced)
-									ui.Text(c, label).FontSize(fontSize).FontWeight(labelWeight).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
-								})
-							})
-							id := item.ID
-							button.OnClick(func() {
-								if !a.Settings.SettingsOpen {
-									return
-								}
-								if a.Settings.SettingsSection != id {
-									a.switchSettingsSection(id)
-								} else if id == state.SecPlugins && a.pluginsState().InDetail() {
-									a.closePluginDetail()
-								}
-							})
+							renderNavItem(item.ID, item.Label(m), item.Icon)
+						}
+						for _, entry := range dynByGroup[group.ID] {
+							renderNavItem(state.SettingsSectionID(entry.SectionID), entry.Title, entry.Icon)
 						}
 					})
 				}

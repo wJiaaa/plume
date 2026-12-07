@@ -159,8 +159,6 @@ type Preferences struct {
 	ChatBackground *ChatBackgroundPrefs `json:"chatBackground,omitempty"`
 	// WorktreeByProject 按项目 ID 记忆新对话是否默认开启 Git Worktree 隔离。
 	WorktreeByProject map[string]bool `json:"worktreeByProject,omitempty"`
-	// ScreenshotInComposer 控制输入框底部是否显示全局截图快捷相机按钮（缺省 nil 表示关闭）。
-	ScreenshotInComposer *bool `json:"screenshotInComposer,omitempty"`
 	// OnboardingCompleted 记录首次使用三步欢迎引导是否已完成或跳过。
 	OnboardingCompleted bool `json:"onboardingCompleted,omitempty"`
 }

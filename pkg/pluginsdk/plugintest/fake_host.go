@@ -52,6 +52,7 @@ type fakeBackend struct {
 	gitFn           func(context.Context, pluginsdk.GitRequest) (pluginsdk.GitResult, error)
 	modelCompleteFn func(context.Context, pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error)
 	processStdioFn  func(context.Context, string, json.RawMessage) (json.RawMessage, error)
+	hostActionFn    func(context.Context, uischema.HostAction) (json.RawMessage, error)
 	serviceFns      map[string]func(context.Context, pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
 	capFns          map[pluginapi.Capability]func(context.Context, pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error)
 }

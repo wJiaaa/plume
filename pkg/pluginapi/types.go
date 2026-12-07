@@ -72,7 +72,7 @@ var V2_0Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}
 var V2_1Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}
 
 // HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_1Range
+var HostAPIRange = V2_2Range
 
 // Version 表示协商后的主次协议版本。
 type Version struct {
@@ -282,7 +282,8 @@ func ValidCapability(c Capability) bool {
 		CapSessionsRead, CapSessionsWrite, CapSessionsSubsession, CapSessionObserveAll, CapSessionManage,
 		CapModelComplete, CapModelImage, CapUsageScan,
 		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,
-		CapUIPublish, CapUIHostAction:
+		CapUIPublish, CapUIHostAction,
+		CapGlobalShortcut, CapScreenCapture, CapScreenPin, CapClipboardWrite, CapFilesExport:
 		return true
 	default:
 		return false

@@ -20,6 +20,9 @@ import (
 // ImageGenMediaSessionID 是未指定会话的图像生成结果默认归属媒体槽。
 const ImageGenMediaSessionID = "_imagegen"
 
+// ScreenCaptureMediaSessionID 是屏幕采集结果默认归属媒体槽。
+const ScreenCaptureMediaSessionID = "_screencap"
+
 // SessionAttachmentMediaNamespace 是宿主向沙箱内插件只读暴露 `<DataDir>/session-media/<file>` 的命名空间。
 const SessionAttachmentMediaNamespace = "_session"
 
@@ -161,7 +164,7 @@ func (m PluginMediaStore) parseReadTarget(sid, mediaRef string) (string, string,
 			if !isSafeMediaSegment(refSID) || !isSafeMediaSegment(file) {
 				return "", "", os.ErrPermission
 			}
-			allowedRef := refSID == ImageGenMediaSessionID || refSID == SessionAttachmentMediaNamespace || (cleanSID != "" && refSID == cleanSID)
+			allowedRef := refSID == ImageGenMediaSessionID || refSID == ScreenCaptureMediaSessionID || refSID == SessionAttachmentMediaNamespace || (cleanSID != "" && refSID == cleanSID)
 			if !allowedRef {
 				return "", "", os.ErrPermission
 			}

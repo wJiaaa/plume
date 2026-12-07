@@ -281,7 +281,21 @@ func (p *peer) handleHello(env pluginapi.Envelope) error {
 	p.limits[channelTool] = negotiated
 	p.handshaked = true
 	p.mu.Unlock()
-	return p.sendOK(env.ID, respBody, true, nil)
+	if err := p.sendOK(env.ID, respBody, true, nil); err != nil {
+		return err
+	}
+	p.server.mu.RLock()
+	onStarted := p.server.onStarted
+	p.server.mu.RUnlock()
+	if onStarted != nil {
+		p.businessWG.Add(1)
+		go func() {
+			defer p.businessWG.Done()
+			defer func() { _ = recover() }()
+			onStarted(p.sessionCtx, p.host)
+		}()
+	}
+	return nil
 }
 
 func (p *peer) flushAndFailHello(reqID string, perr *pluginapi.Error) {

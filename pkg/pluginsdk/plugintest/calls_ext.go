@@ -286,3 +286,15 @@ func (h *Harness) EmitProcessStdioEvent(ev pluginapi.ProcessStdioEvent) error {
 	}
 	return h.sendNotify(pluginapi.OpProcessStdioEvent, raw)
 }
+
+// EmitShortcutTriggered 向插件推送全局快捷键触发通知（state.sync scope="shortcut"）。
+func (h *Harness) EmitShortcutTriggered(ev pluginapi.ShortcutTriggeredEvent) error {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	return h.EmitStateSync(pluginapi.StateSyncBody{
+		Scope: pluginapi.StateScopeShortcut,
+		Data:  raw,
+	})
+}

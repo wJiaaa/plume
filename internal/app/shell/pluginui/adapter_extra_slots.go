@@ -299,23 +299,34 @@ func (a *ExternalUIAdapter) BuildDeleteNote(c *ui.Context, p theme.Palette, _ st
 	return a.BuildNativeSlot(c, p, uischema.SlotDeleteNote)
 }
 
-// HasWelcomeLine 实现 WelcomeLineContributor：报告当前是否存在外部插件发布的 welcome_line 原生文案。
+// HasWelcomeLine 实现 WelcomeLineContributor：报告当前是否存在已发布或已声明 welcome_line 槽位的外部插件。
 func (a *ExternalUIAdapter) HasWelcomeLine() bool {
-	return len(a.nativeSurfacesBySlot(uischema.SlotWelcomeLine, "")) > 0
+	return len(a.nativeSurfacesBySlot(uischema.SlotWelcomeLine, "")) > 0 ||
+		len(a.slotsByKind(pluginapi.UISlotWelcomeLine, "")) > 0
 }
 
-// CurrentWelcomeLine 实现 WelcomeLineContributor：返回优先级最高的外部 welcome_line 文本。
+// CurrentWelcomeLine 实现 WelcomeLineContributor：返回优先级最高的外部 welcome_line 文本；
+// 已声明槽位但尚未首推时返回 ("", false) 以保留占位并触发按需挂载；插件显式推送 Disabled 文档时视为已就绪留空。
 func (a *ExternalUIAdapter) CurrentWelcomeLine(_ string) (string, bool) {
-	for _, s := range a.nativeSurfacesBySlot(uischema.SlotWelcomeLine, "") {
+	surfaces := a.nativeSurfacesBySlot(uischema.SlotWelcomeLine, "")
+	for _, s := range surfaces {
+		if s.Document.Disabled {
+			continue
+		}
 		if text := firstNonEmptyStr(s.Document.Title, s.Document.Subtitle, firstNodeSummaryText(s.Document.Nodes)); text != "" {
 			return text, true
 		}
 	}
+	if len(surfaces) > 0 || len(a.slotsByKind(pluginapi.UISlotWelcomeLine, "")) == 0 {
+		return "", true
+	}
 	return "", false
 }
 
-// RefreshWelcomeLine 实现 WelcomeLineContributor（外部原生轻槽位由插件按需主动 ui.publish，宿主无需轮询）。
-func (*ExternalUIAdapter) RefreshWelcomeLine(_ context.Context, _ string) {}
+// RefreshWelcomeLine 实现 WelcomeLineContributor：按 (surfaceID, generation) 去重异步触发声明了 welcome_line 槽位的外部插件挂载。
+func (a *ExternalUIAdapter) RefreshWelcomeLine(_ context.Context, _ string) {
+	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotWelcomeLine, ""), pluginapi.UISlotWelcomeLine)
+}
 
 func (a *ExternalUIAdapter) matchRequestCard(req stateplugins.RequestCardReq) (ExternalSlotEntry, bool) {
 	entries := a.slotsByKind(pluginapi.UISlotRequestCard, "")
@@ -378,22 +389,4 @@ func (a *ExternalUIAdapter) matchConversationCard(req stateplugins.ConversationC
 		}
 	}
 	return ExternalSlotEntry{}, false
-}
-
-func sanitizeSurfaceSegment(s string) string {
-	var b strings.Builder
-	b.Grow(min(len(s), 48))
-	for i := 0; i < len(s) && b.Len() < 48; i++ {
-		c := s[i]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' {
-			b.WriteByte(c)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	out := strings.Trim(b.String(), ".")
-	if out == "" || out == "." || out == ".." || strings.Contains(out, "..") {
-		return "item"
-	}
-	return out
 }

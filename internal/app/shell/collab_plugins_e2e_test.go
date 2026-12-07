@@ -26,7 +26,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	reg := h.app.RT.Plugins
 	agentReg := h.app.RT.Agent.Registry()
 
-	// 1. 校验 shellbuiltin.Init 默认注册并激活全部 17 个内置插件。
+	// 1. 校验 shellbuiltin.Init 默认注册并激活全部内置插件。
 	wantPlugins := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -42,10 +42,8 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.usage",
 		"plume.browser",
 		"plume.preview",
-		"plume.daily-quote",
 		"plume.session-status-cards",
 		"plume.image",
-		"plume.screenshot",
 	}
 	cat := reg.Catalog(m)
 	if len(cat) != len(wantPlugins) {

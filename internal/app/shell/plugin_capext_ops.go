@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
 	setproviders "plume/internal/app/settings/providers"
@@ -39,7 +40,8 @@ func (a *app) bindPluginExtendedCapabilities(pluginRT *pluginruntime.Runtime, st
 	deps := capext.Deps{
 		Store: store, DataDir: a.DataDir, SessionOps: h, StewardOps: capextStewardOps{h},
 		ModelOps: h, MediaOps: sessionops.PluginMediaStore{DataDir: a.DataDir}, GitOps: capextGitOps{}, ChangesOps: h,
-		TrashFn: func(_ context.Context, path string) error { return mygo.Shell.TrashItem(path) },
+		DesktopOps: a.screenHost,
+		TrashFn:    func(_ context.Context, path string) error { return mygo.Shell.TrashItem(path) },
 	}
 	if a.RT.Agent != nil {
 		deps.Resources = a.RT.Agent.ResourceRouter()
@@ -372,4 +374,25 @@ func findPendingApproval(list []*state.PendingApproval, sid, id string) *state.P
 		}
 	}
 	return nil
+}
+
+func (a *app) handleDraftInSessionHostAction(sid, text string, act uischema.HostAction) {
+	var attachPaths []string
+	if rawRefs, ok := act.Payload["attachMediaRefs"].([]any); ok && len(rawRefs) > 0 {
+		ms := sessionops.PluginMediaStore{DataDir: a.DataDir}
+		for _, item := range rawRefs {
+			if ref, _ := item.(string); strings.TrimSpace(ref) != "" {
+				if absPath, _, err := ms.ResolveMediaFile(ref); err == nil {
+					attachPaths = append(attachPaths, absPath)
+				}
+			}
+		}
+	}
+	a.applyComposerDraft(sid, text, act.Payload["append"] == true, attachPaths)
+	if act.Payload["focusWindow"] == true {
+		if win := a.mainWin.Load(); win != nil {
+			win.Show()
+			win.Focus()
+		}
+	}
 }

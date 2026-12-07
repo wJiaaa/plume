@@ -37,7 +37,7 @@ type Host struct {
 	BuildSetupStatusBar, BuildComposerExtWidgets, BuildComposerWorkspaceBar func(c *ui.Context, p theme.Palette)
 	EffectivePermissionLabelFor                                             func(m locales.Messages, cwd string) string
 	AddAttachmentsFromDialogFor                                             func(cp *pane.ChatPane)
-	AddAttachmentsFromDialog, OpenGlobalScreenshot, OpenCommandsSettings    func()
+	AddAttachmentsFromDialog, OpenCommandsSettings                          func()
 	NotifyPopoutWindows, StopCurrent                                        func()
 	TryPasteClipboardImageFor                                               func(cp *pane.ChatPane) bool
 	TryPasteClipboardImage                                                  func() bool

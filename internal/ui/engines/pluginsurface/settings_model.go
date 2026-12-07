@@ -201,7 +201,7 @@ func isGroupHeaderRow(n uischema.Node) bool {
 				return false
 			}
 			hasBtn = true
-		case uischema.NodeInput, uischema.NodeToggle, uischema.NodeSelect:
+		case uischema.NodeInput, uischema.NodeToggle, uischema.NodeSelect, uischema.NodeShortcut:
 			return false
 		}
 	}
@@ -259,7 +259,7 @@ func draftIsDirty(nodes []uischema.Node, draft *draftState) bool {
 	}
 	for _, n := range nodes {
 		switch n.Kind {
-		case uischema.NodeInput:
+		case uischema.NodeInput, uischema.NodeShortcut:
 			orig, _ := n.StringValue()
 			if ptr := draft.textValues[n.ID]; ptr != nil && *ptr != orig {
 				return true
@@ -304,7 +304,7 @@ func resetDraftToDoc(nodes []uischema.Node, draft *draftState) {
 func resetDraftNodes(nodes []uischema.Node, draft *draftState) {
 	for _, n := range nodes {
 		switch n.Kind {
-		case uischema.NodeInput:
+		case uischema.NodeInput, uischema.NodeShortcut:
 			orig, _ := n.StringValue()
 			if ptr := draft.textValues[n.ID]; ptr != nil {
 				*ptr = orig

@@ -39,7 +39,7 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	reg := h.app.RT.Plugins
 	plg := lookupScheduledPlugin(t, &h.app.App)
 
-	// 1. 校验全部 17 个默认内置插件注册激活并在「设置 › 插件」页渲染呈现。
+	// 1. 校验全部默认内置插件注册激活并在「设置 › 插件」页渲染呈现。
 	want7 := []string{
 		"plume.split-view",
 		"plume.subagents",
@@ -55,10 +55,8 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 		"plume.usage",
 		"plume.browser",
 		"plume.preview",
-		"plume.daily-quote",
 		"plume.session-status-cards",
 		"plume.image",
-		"plume.screenshot",
 	}
 	cat := reg.Catalog(m)
 	if len(cat) != len(want7) {

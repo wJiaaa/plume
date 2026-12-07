@@ -28,6 +28,8 @@ const (
 	maxRailMeterRings  = 2
 )
 
+var _ stateplugins.SettingsNavContributor = (*ExternalUIAdapter)(nil)
+
 // OpenTerminal 将「新建终端」请求依次路由给声明了 terminal_opener 槽位的已启用外部插件（ui.rpc "terminal.open"）。
 // 仅当插件明确返回 handled=true 时短路接管；超时、错误或 handled=false 自动回退至下一个或内置终端面板。
 func (a *ExternalUIAdapter) OpenTerminal(req stateplugins.TerminalOpenReq) (bool, error) {
@@ -38,11 +40,7 @@ func (a *ExternalUIAdapter) OpenTerminal(req stateplugins.TerminalOpenReq) (bool
 	if len(entries) == 0 {
 		return false, nil
 	}
-	args, err := marshalRaw(map[string]any{
-		"sessionId": req.SessionID,
-		"cwd":       req.CWD,
-		"title":     req.Title,
-	})
+	args, err := marshalRaw(map[string]any{"sessionId": req.SessionID, "cwd": req.CWD, "title": req.Title})
 	if err != nil {
 		return false, nil
 	}
@@ -59,11 +57,7 @@ func (a *ExternalUIAdapter) RunInTerminal(req stateplugins.TerminalRunReq) (bool
 	if len(entries) == 0 {
 		return false, nil
 	}
-	args, err := marshalRaw(map[string]any{
-		"sessionId": req.SessionID,
-		"cwd":       req.CWD,
-		"command":   req.Command,
-	})
+	args, err := marshalRaw(map[string]any{"sessionId": req.SessionID, "cwd": req.CWD, "command": req.Command})
 	if err != nil {
 		return false, nil
 	}
@@ -233,18 +227,11 @@ func collectRailMeterNodes(
 			}
 		case uischema.NodeKV:
 			if val, ok := nd.StringValue(); ok {
-				*details = append(*details, stateplugins.RailMeterKV{
-					Key:   nd.Key,
-					Value: val,
-					Mono:  nd.Mono,
-				})
+				*details = append(*details, stateplugins.RailMeterKV{Key: nd.Key, Value: val, Mono: nd.Mono})
 			}
 		case uischema.NodeText:
 			if strings.TrimSpace(nd.Text) != "" {
-				*details = append(*details, stateplugins.RailMeterKV{
-					Value: nd.Text,
-					Mono:  nd.Mono,
-				})
+				*details = append(*details, stateplugins.RailMeterKV{Value: nd.Text, Mono: nd.Mono})
 			}
 		case uischema.NodeCallout:
 			if *notice == "" {
@@ -338,23 +325,21 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(c *ui.Context, p theme.Palette,
 	})
 }
 
-func (a *ExternalUIAdapter) ensureRailMetersMounted() {
-	if a == nil || a.cfg.Manager == nil {
-		return
-	}
-	slots := a.slotsByKind(pluginapi.UISlotRailMeter, "")
-	for _, e := range slots {
-		a.cfg.Manager.EnsureNativeSlotMounted(e.PluginID, e.Generation, e.Slot.ID, externalSlotKey(e.PluginID, e.Slot.ID), pluginapi.UISlotRailMeter)
-	}
-}
-
-func (a *ExternalUIAdapter) ensureNativeSettingsMounted(slots []ExternalSlotEntry) {
+func (a *ExternalUIAdapter) ensureNativeSlotsMounted(slots []ExternalSlotEntry, kind pluginapi.UISlotKind) {
 	if a == nil || a.cfg.Manager == nil || len(slots) == 0 {
 		return
 	}
 	for _, e := range slots {
-		a.cfg.Manager.EnsureNativeSlotMounted(e.PluginID, e.Generation, e.Slot.ID, externalSlotKey(e.PluginID, e.Slot.ID), pluginapi.UISlotNativeSettings)
+		a.cfg.Manager.EnsureNativeSlotMounted(e.PluginID, e.Generation, e.Slot.ID, externalSlotKey(e.PluginID, e.Slot.ID), kind)
 	}
+}
+
+func (a *ExternalUIAdapter) ensureRailMetersMounted() {
+	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotRailMeter, ""), pluginapi.UISlotRailMeter)
+}
+
+func (a *ExternalUIAdapter) ensureNativeSettingsMounted(slots []ExternalSlotEntry) {
+	a.ensureNativeSlotsMounted(slots, pluginapi.UISlotNativeSettings)
 }
 
 func (a *ExternalUIAdapter) renderNativeSettingsSection(
@@ -375,4 +360,33 @@ func (a *ExternalUIAdapter) renderNativeSettingsSection(
 		Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "正在加载原生配置…").FontSize(theme.FontCaption).TextColor(p.InkMuted)
 	})
+}
+
+// SettingsNavEntries 返回声明了 settingsNavGroup 的已启用外部插件设置左侧导航条目。
+func (a *ExternalUIAdapter) SettingsNavEntries(_ locales.Messages) []stateplugins.SettingsNavEntry {
+	var out []stateplugins.SettingsNavEntry
+	seen := make(map[string]struct{})
+	for _, kind := range []pluginapi.UISlotKind{pluginapi.UISlotNativeSettings, pluginapi.UISlotSettings} {
+		for _, e := range a.slotsByKind(kind, "") {
+			if e.Slot.SettingsNavGroup == "" {
+				continue
+			}
+			if _, dup := seen[e.PluginID]; dup {
+				continue
+			}
+			seen[e.PluginID] = struct{}{}
+			title, sub := firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID), ""
+			if kind == pluginapi.UISlotNativeSettings {
+				if docs := a.nativeSurfacesBySlot(uischema.SlotNativeSettings, e.PluginID); len(docs) > 0 {
+					title = firstNonEmptyStr(docs[0].Document.Title, title)
+					sub = strings.TrimSpace(docs[0].Document.Subtitle)
+				}
+			}
+			out = append(out, stateplugins.SettingsNavEntry{
+				SectionID: "ext-settings:" + e.PluginID, PluginID: e.PluginID, GroupID: string(e.Slot.SettingsNavGroup),
+				Title: title, Subtitle: sub, Icon: resolveSlotIcon(e.Slot.Icon), Order: e.Slot.Order,
+			})
+		}
+	}
+	return out
 }

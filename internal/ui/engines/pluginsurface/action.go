@@ -67,7 +67,7 @@ func (st *State) syncDraft(key string, s Surface) {
 func initDraftNodes(draft *draftState, nodes []uischema.Node) {
 	for _, n := range nodes {
 		switch n.Kind {
-		case uischema.NodeInput:
+		case uischema.NodeInput, uischema.NodeShortcut:
 			v, _ := n.StringValue()
 			val := v
 			draft.textValues[n.ID] = &val
@@ -189,7 +189,7 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 	}
 	for _, n := range nodes {
 		switch n.Kind {
-		case uischema.NodeInput:
+		case uischema.NodeInput, uischema.NodeShortcut:
 			val := ""
 			if ptr := draft.textValues[n.ID]; ptr != nil {
 				val = *ptr
@@ -219,7 +219,7 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 func collectDraftValues(nodes []uischema.Node, draft *draftState, values map[string]json.RawMessage) error {
 	for _, n := range nodes {
 		switch n.Kind {
-		case uischema.NodeInput:
+		case uischema.NodeInput, uischema.NodeShortcut:
 			val := ""
 			if draft != nil && draft.textValues[n.ID] != nil {
 				val = *draft.textValues[n.ID]

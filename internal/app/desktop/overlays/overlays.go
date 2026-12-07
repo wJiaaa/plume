@@ -295,6 +295,19 @@ func (a *view) cmdKEntries(m locales.Messages, query string) []CmdKEntry {
 			}, "settings")
 		}
 	}
+	if a.RT != nil && a.RT.Plugins != nil {
+		for _, dyn := range a.RT.Plugins.SettingsNavEntries(m) {
+			entry := dyn
+			add(CmdKEntry{
+				ID: "set-" + entry.SectionID, Group: m.CmdKGroupSettings(), Title: m.CmdKSettingsPrefix(entry.Title), Icon: entry.Icon,
+				Run: func(_ *ui.Context) {
+					a.SkinStudio.DialogOpen = false
+					a.Settings.SettingsSection = state.SettingsSectionID(entry.SectionID)
+					a.Settings.SettingsOpen = true
+				},
+			}, "settings", entry.PluginID, entry.Title)
+		}
+	}
 
 	return entries
 }

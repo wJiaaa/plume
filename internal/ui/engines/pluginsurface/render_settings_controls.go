@@ -21,11 +21,21 @@ func (st *State) renderSettingsNodeRow(
 ) {
 	switch n.Kind {
 	case uischema.NodeToggle:
-		renderSettingsToggleRow(c, p, key, s, n, draft)
+		st.renderSettingsToggleRow(c, p, key, s, n, draft)
 	case uischema.NodeSelect:
-		renderSettingsSelectRow(c, p, key, stableKey, s, n, draft)
+		st.renderSettingsSelectRow(c, p, key, stableKey, s, n, draft)
 	case uischema.NodeInput:
 		renderSettingsInputRow(c, p, key, s, n, draft)
+	case uischema.NodeShortcut:
+		st.renderSettingsShortcutRow(c, p, key, stableKey, s, n, draft)
+	case uischema.NodeRow:
+		if n.Align == "between" {
+			st.renderSettingsActionRow(c, p, key, s, n)
+			return
+		}
+		ui.Column(c.Key(key+"-wrap")).FillWidth().Padding(theme.Space10, theme.Space16).Gap(theme.Space6).Children(func() {
+			st.buildNodes(c, p, key, s, []uischema.Node{n}, false)
+		})
 	case uischema.NodeKV:
 		if id, tags, ok := splitModelKV(n); ok {
 			renderSettingsModelRow(c, p, key, n, id, tags)
@@ -43,7 +53,7 @@ func (st *State) renderSettingsNodeRow(
 	}
 }
 
-func renderSettingsToggleRow(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, draft *draftState) {
+func (st *State) renderSettingsToggleRow(c *ui.Context, p Palette, key string, s Surface, n uischema.Node, draft *draftState) {
 	disabled := s.Document.Disabled || n.Disabled
 	val := false
 	if draft != nil {
@@ -73,15 +83,16 @@ func renderSettingsToggleRow(c *ui.Context, p Palette, key string, s Surface, n 
 		})
 		var onChange func(bool)
 		if !disabled && draft != nil {
-			fldID := n.ID
-			lblBtn.OnClick(func() {
-				draft.boolValues[fldID] = !draft.boolValues[fldID]
-				draft.clearFieldError(fldID)
-			})
-			onChange = func(on bool) {
+			owner, gen, docID, rev, fldID, submit := s.Owner, s.Generation, s.Document.ID, s.Revision, n.ID, n.SubmitOnChange
+			commit := func(on bool) {
 				draft.boolValues[fldID] = on
 				draft.clearFieldError(fldID)
+				if submit {
+					_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
+				}
 			}
+			lblBtn.OnClick(func() { commit(!draft.boolValues[fldID]) })
+			onChange = commit
 		}
 		sw := form.Switch(c, p, key+"-tgl-sw-"+n.ID, n.Label, val, p.Reduced, onChange)
 		if disabled {
@@ -90,7 +101,7 @@ func renderSettingsToggleRow(c *ui.Context, p Palette, key string, s Surface, n 
 	})
 }
 
-func renderSettingsSelectRow(
+func (st *State) renderSettingsSelectRow(
 	c *ui.Context, p Palette, key, stableKey string, s Surface, n uischema.Node, draft *draftState,
 ) {
 	disabled := s.Document.Disabled || n.Disabled
@@ -103,7 +114,7 @@ func renderSettingsSelectRow(
 	}
 
 	if shouldUseSegmentedSelect(n) {
-		renderSettingsSegmentedSelect(c, p, key, stableKey, n, cur, fieldErr, disabled, draft)
+		st.renderSettingsSegmentedSelect(c, p, key, stableKey, s, n, cur, fieldErr, disabled, draft)
 		return
 	}
 
@@ -114,7 +125,7 @@ func renderSettingsSelectRow(
 	col.Children(func() {
 		renderSettingsFieldHeader(c, p, n.Label, n.Tooltip, n.Required)
 		ui.Row(c.Key(key + "-sel-chips-" + n.ID)).FillWidth().Wrap().Gap(theme.Space6).Children(func() {
-			fldID := n.ID
+			owner, gen, docID, rev, fldID, submit := s.Owner, s.Generation, s.Document.ID, s.Revision, n.ID, n.SubmitOnChange
 			for _, opt := range n.Options {
 				optID := opt.ID
 				var onClick func()
@@ -122,6 +133,9 @@ func renderSettingsSelectRow(
 					onClick = func() {
 						draft.selectValues[fldID] = optID
 						draft.clearFieldError(fldID)
+						if submit {
+							_ = st.submitUIAction(owner, gen, docID, rev, fldID, false)
+						}
 					}
 				}
 				action.Chip(c, p, action.ChipSpec{
@@ -136,8 +150,8 @@ func renderSettingsSelectRow(
 	})
 }
 
-func renderSettingsSegmentedSelect(
-	c *ui.Context, p Palette, key, stableKey string, n uischema.Node,
+func (st *State) renderSettingsSegmentedSelect(
+	c *ui.Context, p Palette, key, stableKey string, s Surface, n uischema.Node,
 	cur, fieldErr string, disabled bool, draft *draftState,
 ) {
 	labels := make([]string, len(n.Options))
@@ -180,6 +194,9 @@ func renderSettingsSegmentedSelect(
 			!disabled && draft != nil && segIdx >= 0 && segIdx < len(n.Options) {
 			draft.selectValues[n.ID] = n.Options[segIdx].ID
 			draft.clearFieldError(n.ID)
+			if n.SubmitOnChange {
+				_ = st.submitUIAction(s.Owner, s.Generation, s.Document.ID, s.Revision, n.ID, false)
+			}
 		}
 	})
 }

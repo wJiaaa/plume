@@ -1,5 +1,5 @@
-// welcome_quote.go 接入 WelcomeLineContributor（如内置「每日一句」插件）：
-// 启用时在欢迎问候语下方保留 1 行空占位防输入框跳动，异步返回后居中原地淡入；未启用或空值时保持极简空白。
+// welcome_quote.go 接入通用 WelcomeLineContributor（如外部插件声明的 welcome_line 轻槽位）：
+// 启用时在欢迎问候语下方保留 1 行空占位防输入框跳动，内容就绪后居中原地淡入；无插件提供或空值时保持极简空白。
 package running
 
 import (

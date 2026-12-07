@@ -15,8 +15,8 @@ import (
 
 // Host 封装开始页所需的最小跨大域回调，由 internal/app/shell 统一装配。
 type Host struct {
-	SetScreenshotSuspended     func(suspended bool)
-	BuildWindowsCaptionButtons func(c *ui.Context, p theme.Palette, height float32)
+	SetGlobalShortcutsSuspended func(suspended bool)
+	BuildWindowsCaptionButtons  func(c *ui.Context, p theme.Palette, height float32)
 }
 
 func (h *Host) orEmpty() *Host {

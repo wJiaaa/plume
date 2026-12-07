@@ -2,9 +2,11 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -21,12 +23,15 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	setproviders "plume/internal/app/settings/providers"
 	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/shell/screenhost"
+	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -345,4 +350,38 @@ func (a *app) renderBackdropLayer(c *ui.Context, p theme.Palette, scope string) 
 
 func (a *app) openURL(rawURL, sessionID string, forceExternal bool) error {
 	return shellbuiltin.OpenURL(&a.App, rawURL, sessionID, forceExternal, a.defaultOpenExternalURL)
+}
+
+func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
+	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
+	a.screenHost = screenhost.New(screenhost.Config{
+		DataDir:      dataDir,
+		LifeCtx:      func() context.Context { return a.RT.LifeCtx },
+		PostUI:       a.RT.PostUI,
+		ReduceMotion: a.ReduceMotion,
+		SaveMedia: func(ctx context.Context, mime string, data []byte) (string, error) {
+			return mediaStore.Save(ctx, sessionops.ScreenCaptureMediaSessionID, mime, data)
+		},
+		ReadMedia: func(_ context.Context, mediaRef string) (string, []byte, error) {
+			absPath, mimeType, err := mediaStore.ResolveMediaFile(mediaRef)
+			if err != nil {
+				return "", nil, err
+			}
+			info, err := os.Stat(absPath)
+			if err != nil {
+				return "", nil, err
+			}
+			if info.Size() > sessionops.MaxPluginMediaBytes {
+				return "", nil, errors.New("media object exceeds 16 MiB limit")
+			}
+			raw, err := os.ReadFile(absPath)
+			return mimeType, raw, err
+		},
+		WriteClipboardText:  a.Host.WriteClipboardText,
+		WriteClipboardImage: a.Host.WriteClipboardImage,
+		OnShortcutTriggered: pluginRT.SendShortcutTriggered,
+	})
+	if a.Overlays.OnboardingOpen {
+		a.screenHost.SetShortcutsSuspended(true)
+	}
 }

@@ -148,6 +148,9 @@ func ValidNavPlacement(p NavPlacement) bool {
 }
 
 func validateUISlotNav(s UISlotDecl) error {
+	if err := validateUISlotSettingsNav(s); err != nil {
+		return err
+	}
 	if s.NavPlacement == "" && s.DefaultNavSlot == "" {
 		return nil
 	}
@@ -163,6 +166,62 @@ func validateUISlotNav(s UISlotDecl) error {
 	if (s.NavPlacement == NavPlacementTopBar && s.DefaultNavSlot == NavSlotShortcutList) ||
 		(s.NavPlacement == NavPlacementShortcutList && s.DefaultNavSlot == NavSlotTopBar) {
 		return fmt.Errorf("uiSlot %q navPlacement %q conflicts with defaultNavSlot %q", s.ID, s.NavPlacement, s.DefaultNavSlot)
+	}
+	return nil
+}
+
+// V2_2Range 是 Plume v2.2 协议版本区间 [2.0, 2.2]（向后兼容 v2.0/v2.1 插件）。
+var V2_2Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 2}
+
+// v2.2 通用桌面交互、全局快捷键、屏幕采集/贴图、剪贴板与受控导出能力枚举。
+const (
+	CapGlobalShortcut Capability = "global.shortcut"
+	CapScreenCapture  Capability = "screen.capture"
+	CapScreenPin      Capability = "screen.pin"
+	CapClipboardWrite Capability = "clipboard.write"
+	CapFilesExport    Capability = "files.export"
+)
+
+// StateScopeShortcut 是 state.sync 用于向注册插件投递全局快捷键触发通知的作用域标识。
+const StateScopeShortcut = "shortcut"
+
+// ShortcutTriggeredEvent 是宿主在用户按下全局快捷键后经 state.sync(scope="shortcut") 下发的载荷。
+type ShortcutTriggeredEvent struct {
+	ID           string `json:"id"`
+	Accelerator  string `json:"accelerator,omitempty"`
+	GestureToken string `json:"gestureToken,omitempty"`
+}
+
+// SettingsNavGroup 表示插件设置页在宿主设置弹窗左侧导航栏中的分组位置。
+type SettingsNavGroup string
+
+const (
+	SettingsNavBasic SettingsNavGroup = "basic"
+	SettingsNavAgent SettingsNavGroup = "agent"
+	SettingsNavVCS   SettingsNavGroup = "vcs"
+	SettingsNavData  SettingsNavGroup = "data"
+	SettingsNavAbout SettingsNavGroup = "about"
+)
+
+// ValidSettingsNavGroup 报告 g 是否为合法的设置弹窗左侧导航分组枚举。
+func ValidSettingsNavGroup(g SettingsNavGroup) bool {
+	switch g {
+	case SettingsNavBasic, SettingsNavAgent, SettingsNavVCS, SettingsNavData, SettingsNavAbout:
+		return true
+	default:
+		return false
+	}
+}
+
+func validateUISlotSettingsNav(s UISlotDecl) error {
+	if s.SettingsNavGroup == "" {
+		return nil
+	}
+	if s.Kind != UISlotNativeSettings && s.Kind != UISlotSettings {
+		return fmt.Errorf("uiSlot %q (%s) must not declare settingsNavGroup", s.ID, s.Kind)
+	}
+	if !ValidSettingsNavGroup(s.SettingsNavGroup) {
+		return fmt.Errorf("uiSlot %q has invalid settingsNavGroup %q", s.ID, s.SettingsNavGroup)
 	}
 	return nil
 }

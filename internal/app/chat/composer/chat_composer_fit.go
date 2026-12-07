@@ -17,7 +17,6 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/state/kit/pane"
 )
 
 const (
@@ -41,7 +40,7 @@ const (
 
 type ComposerFitMetrics struct {
 	InnerW, PermFullW, PermIconW, ExternalLeftW float32
-	ShowScreenshot, HasMeter, HasModel          bool
+	HasMeter, HasModel                          bool
 	ModelNameW, ModelChromeW                    float32
 	ModelCompactChromeW                         float32
 	ThinkingW, ThinkingIconW, ConnectMagpieW    float32
@@ -74,7 +73,7 @@ func composerFitTightAt(m ComposerFitMetrics, level int) bool {
 }
 
 func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
-	// 左侧组：附件按钮 + 截图快捷（Level 2 收起）+ 模型非文字部分与推理强度（或连接引导按钮）。
+	// 左侧组：附件按钮 + 外部插件按钮（Level 2 收起）+ 模型非文字部分与推理强度（或连接引导按钮）。
 	leftW := ComposerBarButtonSize
 	addLeft := func(w float32) {
 		if w <= 0 {
@@ -82,10 +81,9 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 		}
 		leftW += composerBarGap + w
 	}
-	if m.ShowScreenshot && level < ComposerFitNoMeter {
-		addLeft(ComposerBarButtonSize)
+	if level < ComposerFitNoMeter {
+		addLeft(m.ExternalLeftW)
 	}
-	addLeft(m.ExternalLeftW)
 	if m.HasModel {
 		chromeW := m.ModelChromeW
 		thinkW := m.ThinkingW
@@ -140,14 +138,12 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 		permLabel = a.host.EffectivePermissionLabelFor(m, pc.cwd)
 	}
 	permTextW, _ := c.MeasureText(0, ui.Span{Text: permLabel, Size: theme.FontControl})
-	isChild := pc.cp.Mode == pane.ModeChild
 
 	metrics := ComposerFitMetrics{
 		// 内卡片左右各 1px 边框 + 工具栏 Padding(2, 16, 10, 12) 左右共 28px。
 		InnerW:              cardW - 2 - 28,
 		PermFullW:           48 + permTextW, // padX(14) + icon(14) + 2*gap(8) + chevron(12)
 		PermIconW:           ComposerBarButtonSize,
-		ShowScreenshot:      a.showScreenshotInComposer(isChild),
 		ExternalLeftW:       extLeftW,
 		HasMeter:            hasCtx,
 		HasModel:            hasModel,
@@ -170,10 +166,9 @@ func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW 
 }
 
 // buildComposerToolbarFor 为目标 ChatPane 渲染输入框底部工具栏：
-// 左侧排附件、截图、模型与推理强度（窄栏时由模型名截断让位）；右侧排权限策略、计划模式、上下文圆环与正圆主发送按钮。
+// 左侧排附件、外部插件按钮、模型与推理强度（窄栏时由模型名截断让位）；右侧排权限策略、计划模式、上下文圆环与正圆主发送按钮。
 func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneComposer, cardW float32, hasModel, running, canSend bool, submit func()) {
 	m := locales.In(c.Locale())
-	isChild := pc.cp.Mode == pane.ModeChild
 	ctxInfo, hasCtx := a.contextUsageForPane(pc)
 	bar := ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(2, 16, 10, 12).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(composerBarGap)
@@ -220,10 +215,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 				kit.AnimatedIcon(c, pc.scoped("composer-attach-plus"), icons.Plus, 15, attFg, !disabled && attBtn.Hovered(), reduced)
 			})
 
-			if !steer {
-				if showMeter && a.showScreenshotInComposer(isChild) {
-					a.buildComposerScreenshotButtonFor(c, pc, p, m)
-				}
+			if !steer && showMeter {
 				*extItemsW = a.buildExternalComposerItemsFor(c, p, pc)
 			}
 			if hasModel && pc.cp.Child.ReadOnlyModelBadge {

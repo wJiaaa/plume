@@ -141,7 +141,7 @@ func greetingFor(m locales.Messages, now time.Time) string {
 }
 
 // buildWelcomeFor 渲染极简新对话欢迎页：
-// 柔灰渐变 Plume 双瓣羽毛 Logo、个性化问候语、可选居中「每日一句」与极简单层输入框整体光学垂直居中；
+// 柔灰渐变 Plume 双瓣羽毛 Logo、个性化问候语、可选居中欢迎页扩展行与极简单层输入框整体光学垂直居中；
 // 矮窗或多行草稿超出视口时由外层 NativeScroll 接管平滑纵向滚动。
 func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPane, buildComposer func()) {
 	m := locales.In(c.Locale())

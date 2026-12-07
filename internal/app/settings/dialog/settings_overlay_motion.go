@@ -3,17 +3,23 @@
 package dialog
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-const settingsOverlayEpsilon = kit.DialogOverlayEpsilon
+const (
+	settingsOverlayEpsilon        = kit.DialogOverlayEpsilon
+	externalSettingsSectionPrefix = "ext-settings:"
+)
 
 // settingsPrewarmDelay 让预热避开启动期的加载帧，又早于用户通常第一次打开设置的时机。
 const settingsPrewarmDelay = 3 * time.Second
@@ -159,7 +165,7 @@ func (a *view) activePluginDetailName(m locales.Messages) string {
 func (a *view) buildSettingsBreadcrumb(c *ui.Context, p theme.Palette, m locales.Messages, leaving bool) {
 	ui.Text(c, m.SettingsTitle()).FontSize(14).FontWeight(500).TextColor(p.InkMuted).Shrink(0)
 	ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint).Shrink(0)
-	secName := settingsSectionName(m, a.Settings.SettingsSection)
+	secName := a.settingsSectionTitle(m, a.Settings.SettingsSection)
 	detailName := a.activePluginDetailName(m)
 	if detailName == "" {
 		ui.Text(c, secName).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
@@ -186,4 +192,69 @@ func (a *view) buildSettingsBreadcrumb(c *ui.Context, p theme.Palette, m locales
 	})
 	ui.Text(c, "/").FontSize(14).TextColor(p.InkFaint).Shrink(0)
 	ui.Text(c, detailName).FontSize(14).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(1).MinWidth(0)
+}
+
+func (a *view) externalSettingsNavByGroup(m locales.Messages) map[string][]stateplugins.SettingsNavEntry {
+	if a.RT == nil || a.RT.Plugins == nil {
+		return nil
+	}
+	entries := a.RT.Plugins.SettingsNavEntries(m)
+	if len(entries) == 0 {
+		return nil
+	}
+	grouped := make(map[string][]stateplugins.SettingsNavEntry, len(entries))
+	for _, entry := range entries {
+		grouped[entry.GroupID] = append(grouped[entry.GroupID], entry)
+	}
+	return grouped
+}
+
+func (a *view) findExternalSettingsNavEntry(m locales.Messages, pluginID string) (stateplugins.SettingsNavEntry, bool) {
+	if a.RT == nil || a.RT.Plugins == nil || pluginID == "" {
+		return stateplugins.SettingsNavEntry{}, false
+	}
+	for _, entry := range a.RT.Plugins.SettingsNavEntries(m) {
+		if entry.PluginID == pluginID {
+			return entry, true
+		}
+	}
+	return stateplugins.SettingsNavEntry{}, false
+}
+
+func (a *view) settingsSectionTitle(m locales.Messages, id state.SettingsSectionID) string {
+	if name := settingsSectionName(m, id); name != "" {
+		return name
+	}
+	if pluginID, ok := strings.CutPrefix(string(id), externalSettingsSectionPrefix); ok && pluginID != "" {
+		if entry, found := a.findExternalSettingsNavEntry(m, pluginID); found && entry.Title != "" {
+			return entry.Title
+		}
+		return pluginID
+	}
+	return ""
+}
+
+func (a *view) buildExternalPluginSettingsPage(c *ui.Context, p theme.Palette, m locales.Messages, pluginID string) {
+	title, intro, icon := pluginID, "", icons.Puzzle
+	if entry, found := a.findExternalSettingsNavEntry(m, pluginID); found {
+		title, intro = entry.Title, entry.Subtitle
+		if entry.Icon != nil {
+			icon = entry.Icon
+		}
+	}
+	if a.RT != nil && a.RT.Plugins != nil {
+		if sc := a.RT.Plugins.SettingsContributorFor(pluginID); sc != nil {
+			ui.Column(c.Key("plugin-settings-page-" + pluginID)).FillWidth().Gap(theme.Space24).Children(func() {
+				ui.Column(c.Key("plugin-settings-header-" + pluginID)).FillWidth().Gap(theme.Space4).Children(func() {
+					ui.Text(c, title).FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
+					if intro != "" {
+						ui.Text(c, intro).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkMuted)
+					}
+				})
+				sc.BuildSettingsBody(c, p, m)
+			})
+			return
+		}
+	}
+	a.buildPluginDrivenSettingsPageWithDisabled(c, p, m, pluginID, title, intro, m.SettingsPluginDisabledGeneric(), icon)
 }

@@ -101,8 +101,8 @@ func TestHarnessEngineModelsTurnEventsSteerAndCancel(t *testing.T) {
 		}),
 	)
 
-	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 1}) {
-		t.Fatalf("expected v2.1 negotiation, got %+v", h.Hello().Selected)
+	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 2}) {
+		t.Fatalf("expected v2.2 negotiation, got %+v", h.Hello().Selected)
 	}
 
 	modelsResp, err := h.ListEngineModels("")

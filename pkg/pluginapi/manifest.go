@@ -184,23 +184,24 @@ func ValidUISlotKind(k UISlotKind) bool {
 
 // UISlotDecl 描述清单中声明的单个 UI 槽位扩展点。
 type UISlotDecl struct {
-	Kind           UISlotKind      `json:"kind"`
-	ID             string          `json:"id"`
-	Title          string          `json:"title,omitempty"`
-	Entry          string          `json:"entry,omitempty"`
-	Icon           string          `json:"icon,omitempty"`
-	PageID         string          `json:"pageId,omitempty"`
-	Extensions     []string        `json:"extensions,omitempty"`
-	Languages      []string        `json:"languages,omitempty"`
-	Tools          []string        `json:"tools,omitempty"`
-	Order          int             `json:"order,omitempty"`
-	MultiInstance  bool            `json:"multiInstance,omitempty"`
-	Toolbar        bool            `json:"toolbar,omitempty"`
-	NavPlacement   NavPlacement    `json:"navPlacement,omitempty"`
-	DefaultNavSlot NavSlot         `json:"defaultNavSlot,omitempty"`
-	ToolLine       json.RawMessage `json:"toolLine,omitempty"`
-	Skin           json.RawMessage `json:"skin,omitempty"`
-	ReplyTransform json.RawMessage `json:"replyTransform,omitempty"`
+	Kind             UISlotKind       `json:"kind"`
+	ID               string           `json:"id"`
+	Title            string           `json:"title,omitempty"`
+	Entry            string           `json:"entry,omitempty"`
+	Icon             string           `json:"icon,omitempty"`
+	PageID           string           `json:"pageId,omitempty"`
+	Extensions       []string         `json:"extensions,omitempty"`
+	Languages        []string         `json:"languages,omitempty"`
+	Tools            []string         `json:"tools,omitempty"`
+	Order            int              `json:"order,omitempty"`
+	MultiInstance    bool             `json:"multiInstance,omitempty"`
+	Toolbar          bool             `json:"toolbar,omitempty"`
+	NavPlacement     NavPlacement     `json:"navPlacement,omitempty"`
+	DefaultNavSlot   NavSlot          `json:"defaultNavSlot,omitempty"`
+	SettingsNavGroup SettingsNavGroup `json:"settingsNavGroup,omitempty"`
+	ToolLine         json.RawMessage  `json:"toolLine,omitempty"`
+	Skin             json.RawMessage  `json:"skin,omitempty"`
+	ReplyTransform   json.RawMessage  `json:"replyTransform,omitempty"`
 }
 
 // ResourceLimits 描述插件申请的并发度（1–8）与内存上限（≤ 512 MiB）。

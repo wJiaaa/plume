@@ -8,7 +8,6 @@ import (
 
 	collabsidechat "plume/internal/app/shell/builtin/collab/sidechat"
 	opsnativeui "plume/internal/app/shell/builtin/ops/nativeui"
-	"plume/internal/app/shell/builtin/ops/screenshot"
 	vcsworktree "plume/internal/app/shell/builtin/vcs/worktree"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -50,20 +49,6 @@ func OpenURL(
 		return fallback(rawURL, sessionID, forceExternal)
 	}
 	return nil
-}
-
-// OpenGlobalScreenshot 触发已启用的全局截屏插件。
-func OpenGlobalScreenshot(a *state.App) {
-	if sp, ok := enabledPlugin[*screenshot.Plugin](a, "plume.screenshot"); ok {
-		sp.TriggerCapture()
-	}
-}
-
-// SetScreenshotSuspended 在首次欢迎引导等全屏流程期间临时挂起或恢复全局截屏热键绑定。
-func SetScreenshotSuspended(a *state.App, suspended bool) {
-	if sp, ok := enabledPlugin[*screenshot.Plugin](a, "plume.screenshot"); ok {
-		sp.SetSuspended(suspended)
-	}
 }
 
 // RecordNativeUIDiagnostic 向已启用的原生界面块插件记录单条诊断。

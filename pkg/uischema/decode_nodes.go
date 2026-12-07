@@ -15,9 +15,10 @@ var nodeAllowedFields = map[NodeKind]map[string]bool{
 	NodeText:     {"kind": true, "text": true, "tone": true, "muted": true, "mono": true, "href": true, "tooltip": true},
 	NodeBadge:    {"kind": true, "text": true, "tone": true, "icon": true, "tooltip": true},
 	NodeButton:   {"kind": true, "id": true, "label": true, "style": true, "icon": true, "tooltip": true, "disabled": true, "href": true, "requiresGesture": true},
-	NodeToggle:   {"kind": true, "id": true, "label": true, "value": true, "required": true, "disabled": true, "tooltip": true},
+	NodeToggle:   {"kind": true, "id": true, "label": true, "value": true, "required": true, "disabled": true, "tooltip": true, "submitOnChange": true},
 	NodeInput:    {"kind": true, "id": true, "label": true, "value": true, "placeholder": true, "required": true, "disabled": true, "multiline": true, "secret": true, "tooltip": true},
-	NodeSelect:   {"kind": true, "id": true, "label": true, "value": true, "options": true, "required": true, "disabled": true, "tooltip": true},
+	NodeSelect:   {"kind": true, "id": true, "label": true, "value": true, "options": true, "required": true, "disabled": true, "tooltip": true, "submitOnChange": true},
+	NodeShortcut: {"kind": true, "id": true, "label": true, "value": true, "placeholder": true, "tone": true, "disabled": true, "tooltip": true, "submitOnChange": true},
 	NodeRow:      {"kind": true, "gap": true, "align": true, "wrap": true, "children": true},
 	NodeStack:    {"kind": true, "gap": true, "align": true, "children": true},
 	NodeProgress: {"kind": true, "label": true, "value": true, "max": true, "tone": true, "indeterminate": true, "tooltip": true},
@@ -85,7 +86,7 @@ func decodeNode(n *strictjson.Node, depth int, st *nodeDecodeState) (Node, error
 	switch kind {
 	case NodeText, NodeBadge, NodeDivider, NodeKV, NodeProgress:
 		return decodeDisplayNode(n, nd)
-	case NodeButton, NodeToggle, NodeInput, NodeSelect:
+	case NodeButton, NodeToggle, NodeInput, NodeSelect, NodeShortcut:
 		return decodeControlNode(n, nd)
 	case NodeRow, NodeStack, NodeCallout:
 		return decodeContainerNode(n, nd, depth, st)
@@ -157,11 +158,11 @@ func decodeControlNode(n *strictjson.Node, nd Node) (Node, error) {
 			return Node{}, fmt.Errorf("toggle value must be boolean")
 		}
 		nd.Value = bv
-	case NodeInput:
+	case NodeInput, NodeShortcut:
 		if vn := n.Get("value"); vn != nil {
 			sv, err := vn.AsString()
 			if err != nil {
-				return Node{}, fmt.Errorf("input value must be string")
+				return Node{}, fmt.Errorf("%s value must be string", nd.Kind)
 			}
 			nd.Value = sv
 		} else {
@@ -317,6 +318,7 @@ func decodeCommonBoolProps(n *strictjson.Node, nd *Node) error {
 		{"secret", &nd.Secret},
 		{"indeterminate", &nd.Indeterminate},
 		{"requiresGesture", &nd.RequiresGesture},
+		{"submitOnChange", &nd.SubmitOnChange},
 		{"wrap", &nd.Wrap},
 	}
 	for _, p := range pairs {

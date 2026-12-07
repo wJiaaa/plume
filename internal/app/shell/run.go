@@ -121,6 +121,9 @@ func Run() {
 	}
 	linkBundledPluginCLI(dataDir)
 	defer func() {
+		if a.screenHost != nil {
+			a.screenHost.CloseAll()
+		}
 		if a.pluginUIMgr != nil {
 			a.pluginUIMgr.Close()
 		}

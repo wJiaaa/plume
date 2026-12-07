@@ -84,6 +84,8 @@ func validateNode(n Node, depth int, path string, st *docValidateState) error {
 		return validateInputNode(n, path)
 	case NodeSelect:
 		return validateSelectNode(n, path)
+	case NodeShortcut:
+		return validateShortcutNode(n, path)
 	case NodeRow, NodeStack:
 		return validateLayoutNode(n, depth, path, st)
 	case NodeProgress:
@@ -132,6 +134,22 @@ func validateInputNode(n Node, path string) error {
 		s, ok := n.Value.(string)
 		if !ok || !isValidText(s) {
 			return fmt.Errorf("%s: input %q value must be valid string", path, n.ID)
+		}
+	}
+	return nil
+}
+
+func validateShortcutNode(n Node, path string) error {
+	if !isValidLabel(n.Label) {
+		return fmt.Errorf("%s: shortcut %q invalid label", path, n.ID)
+	}
+	if n.Placeholder != "" && !isValidTooltip(n.Placeholder) {
+		return fmt.Errorf("%s: shortcut %q invalid placeholder", path, n.ID)
+	}
+	if n.Value != nil {
+		s, ok := n.Value.(string)
+		if !ok || (s != "" && !isValidLabel(s)) {
+			return fmt.Errorf("%s: shortcut %q value must be valid accelerator string", path, n.ID)
 		}
 	}
 	return nil
@@ -251,6 +269,7 @@ func checkDisallowedNodeFields(n Node, path string) error {
 		{"multiline", n.Multiline},
 		{"secret", n.Secret},
 		{"requiresGesture", n.RequiresGesture},
+		{"submitOnChange", n.SubmitOnChange},
 		{"gap", n.Gap != 0},
 		{"align", n.Align != ""},
 		{"wrap", n.Wrap},

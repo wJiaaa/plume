@@ -6403,8 +6403,6 @@
   "backdropSavedToast": "已应用全局背景图",
   "backdropClearedToast": "已清除全局背景图",
   "backdropDialogTitle": "选择首页背景图",
-  "dailyQuotePluginName": "每日一句",
-  "dailyQuotePluginDesc": "在新对话欢迎页问候下方展示温和的每日灵感语录。",
   "annotateTitle": "标注图片",
   "annotateButton": "标注",
   "annotateButtonTooltip": "在图片上绘制标注",
