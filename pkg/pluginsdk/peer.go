@@ -18,6 +18,7 @@ type peer struct {
 	server *Server
 	writer *boundedWriter
 	host   *Host
+	v21    *engineProcState
 
 	sessionCtx    context.Context
 	cancelSession context.CancelFunc
@@ -51,6 +52,7 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 
 	p := &peer{
 		server:          server,
+		v21:             newEngineProcState(),
 		sessionCtx:      sctx,
 		cancelSession:   cancel,
 		activeInbound:   make(map[string]context.CancelFunc),
@@ -338,6 +340,12 @@ func (p *peer) handleInboundNotify(env pluginapi.Envelope) error {
 			cancel()
 		}
 		return nil
+	}
+	if env.Op == pluginapi.OpEngineTurnCancel {
+		return p.handleEngineTurnCancel(env, draining)
+	}
+	if env.Op == pluginapi.OpProcessStdioEvent {
+		return p.handleProcessStdioEvent(env, draining)
 	}
 
 	ch, ok := inboundNotifyChannel(env.Op)

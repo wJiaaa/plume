@@ -32,6 +32,10 @@ func CollectChangeRefsFromSeq(view *state.SessionView, fromSeq int) ([]*llm.File
 		if m == nil || (m.Seq >= 0 && m.Seq < fromSeq) {
 			continue
 		}
+		if m.FileChanges != nil {
+			refs = append(refs, m.FileChanges)
+			ids = append(ids, m.FileChanges.IDs...)
+		}
 		for _, tc := range m.ToolCalls {
 			if tc == nil || tc.Changes == nil {
 				continue
@@ -211,7 +215,7 @@ func ExecuteRevertWithFiles(
 	runningCWDs := RunningCWDs(a, st.SessionID)
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	rt := a.RT
-	store, presets, lifeCtx := rt.Store, rt.PromptPresets, rt.LifeCtx
+	store, presets, lifeCtx, onTruncated := rt.Store, rt.PromptPresets, rt.LifeCtx, rt.OnSessionTruncated
 	sid, cwd, seq := st.SessionID, st.CWD, st.Seq
 	isEdit := st.IsEditResend
 	editedText := st.EditedText
@@ -253,6 +257,9 @@ func ExecuteRevertWithFiles(
 			if err := commitTrunc(); err != nil {
 				log.Printf("plume: revert truncate error for session %q: %v", sid, err)
 			}
+		}
+		if undoErr == nil && truncErr == nil && onTruncated != nil && sid != "" {
+			onTruncated(sid)
 		}
 		apply := func() {
 			view.Truncating = false

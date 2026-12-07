@@ -82,6 +82,15 @@ func (r *Registry) StepBudgetForSession(sessionID string) int {
 	return 0
 }
 
+// IsSessionReadOnly 判断目标会话是否绑定了只读子智能体角色，供外部引擎和宿主安全门控复用。
+func (r *Registry) IsSessionReadOnly(sessionID string) bool {
+	if r == nil {
+		return false
+	}
+	role, _, isSub := r.lookupRoleForSession(strings.TrimSpace(sessionID))
+	return isSub && role.ReadOnly
+}
+
 // NewPromptHook 构造绑定指定调度器的会话提示词钩子。
 func NewPromptHook(reg *Registry) *PromptHook {
 	return &PromptHook{reg: reg}
@@ -106,6 +115,7 @@ func (r *Registry) AgentHook() agent.Hook {
 		Name:            PluginID,
 		PromptHook:      NewPromptHook(r),
 		SessionMaxSteps: r.StepBudgetForSession,
+		SessionReadOnly: r.IsSessionReadOnly,
 		AfterTool: func(_ context.Context, tc *agent.ToolContext, call llm.Content, out agent.ToolOutput) agent.ToolOutput {
 			if tc == nil || !tc.IsTopLevel || tc.SessionID == "" {
 				return out

@@ -1,0 +1,194 @@
+// composer_engine_pr3_test.go 验证上下文 1M 实时窗口优先计量与外部引擎 `/` 斜杠命令补全过滤。
+package composer
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"plume/internal/app/state"
+	"plume/internal/core/commands"
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+)
+
+func TestContextUsagePrefersEstimateWindowTokens(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s1",
+		Models: []state.ComposerModel{
+			{Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro", ContextTokens: 200000, Route: llm.ProviderRoutePluginEngine},
+		},
+		ModelIdx: 0,
+		Views: map[string]*state.SessionView{
+			"s1": {
+				Id: "s1",
+				Messages: []*state.ChatMessage{
+					{Mine: true, Text: "hello"},
+					{Mine: false, Done: true, Usage: &llm.Usage{Input: 400000, Output: 124288, Total: 524288}},
+				},
+				ContextEstimate: &session.ContextEstimate{
+					Messages:     500000,
+					WindowTokens: 1048576,
+				},
+			},
+		},
+	}
+
+	info, ok := ContextUsageForSession(a, nil, "s1")
+	if !ok {
+		t.Fatal("有实时 WindowTokens 时应正常计算上下文用量")
+	}
+	if info.WindowTotal != 1048576 {
+		t.Fatalf("应优先采用 ContextEstimate.WindowTokens=1048576，got=%d", info.WindowTotal)
+	}
+	if math.Abs(info.Ratio-0.5) > 1e-6 {
+		t.Fatalf("524288/1048576 占比应为 0.5，got=%.6f", info.Ratio)
+	}
+
+	// 模型自身未声明 ContextTokens 时，只要 WindowTokens > 0 仍可展示。
+	a.Models[0].ContextTokens = 0
+	info2, ok := ContextUsageForSession(a, nil, "s1")
+	if !ok || info2.WindowTotal != 1048576 {
+		t.Fatalf("model.ContextTokens=0 但 WindowTokens>0 时应继续展示，ok=%v info=%+v", ok, info2)
+	}
+
+	// 两者皆 <= 0 时隐藏上下文用量。
+	a.Views["s1"].ContextEstimate.WindowTokens = 0
+	if _, ok := ContextUsageForSession(a, nil, "s1"); ok {
+		t.Fatal("model.ContextTokens<=0 且 WindowTokens<=0 时必须隐藏上下文用量")
+	}
+
+	// WindowTokens 为 0 且模型声明了窗口时回退至模型窗口。
+	a.Models[0].ContextTokens = 200000
+	info3, ok := ContextUsageForSession(a, nil, "s1")
+	if !ok || info3.WindowTotal != 200000 {
+		t.Fatalf("WindowTokens=0 时应回退 model.ContextTokens=200000，ok=%v info=%+v", ok, info3)
+	}
+}
+
+func TestContextUsageUsesTargetAPIModelWindowOnSwitch(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s1",
+		Models: []state.ComposerModel{
+			{Id: "eng-vendor-coder/pro", ProviderID: "eng-vendor-coder", ModelID: "pro", Name: "Pro", ContextTokens: 200000, Route: llm.ProviderRoutePluginEngine},
+			{Id: "openai/gpt-mini", ProviderID: "openai", ModelID: "gpt-mini", Name: "GPT Mini", ContextTokens: 128000, Route: ""},
+			{Id: "custom/unknown", ProviderID: "custom", ModelID: "unknown", Name: "Unknown", ContextTokens: 0, Route: ""},
+		},
+		ModelIdx: 1, // 切回 128K 普通 API 模型
+		Views: map[string]*state.SessionView{
+			"s1": {
+				Id: "s1",
+				Messages: []*state.ChatMessage{
+					{Mine: true, Text: "hello"},
+					{Mine: false, Done: true, Usage: &llm.Usage{Input: 50000, Output: 14000, Total: 64000}},
+				},
+				ContextEstimate: &session.ContextEstimate{
+					Messages:     64000,
+					WindowTokens: 1048576, // 上一轮外部引擎留下的 1M 窗口估算
+				},
+			},
+		},
+	}
+
+	info, ok := ContextUsageForSession(a, nil, "s1")
+	if !ok {
+		t.Fatal("切回普通 API 模型时应正常计算上下文用量")
+	}
+	if info.WindowTotal != 128000 {
+		t.Fatalf("切回小窗口普通 API 模型时应立即采用目标模型窗口 128000，got=%d", info.WindowTotal)
+	}
+	if math.Abs(info.Ratio-0.5) > 1e-6 {
+		t.Fatalf("64000/128000 占比应为 0.5，got=%.6f", info.Ratio)
+	}
+
+	// 普通 API 模型未声明 ContextTokens（<=0）时，允许继续回落使用 ContextEstimate.WindowTokens。
+	a.ModelIdx = 2
+	infoFallback, ok := ContextUsageForSession(a, nil, "s1")
+	if !ok || infoFallback.WindowTotal != 1048576 {
+		t.Fatalf("普通 API 模型 ContextTokens<=0 时应回落至 WindowTokens=1048576，ok=%v info=%+v", ok, infoFallback)
+	}
+}
+
+func TestAutocompleteMergesEngineSlashCommandsOnlyForPluginEngineModel(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s1",
+		Models: []state.ComposerModel{
+			{
+				Id:         "eng-vendor-coder/pro",
+				ProviderID: "eng-vendor-coder",
+				ModelID:    "pro",
+				Name:       "Pro",
+				Provider:   "Coder CLI",
+				Route:      llm.ProviderRoutePluginEngine,
+				ManagedBy:  "com.vendor.coder",
+			},
+			{
+				Id:         "openai/gpt-5",
+				ProviderID: "openai",
+				ModelID:    "gpt-5",
+				Name:       "GPT-5",
+				Provider:   "OpenAI",
+				Route:      "",
+			},
+		},
+		ModelIdx: 0,
+	}
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s1"
+
+	called := 0
+	host := &Host{
+		EngineSlashCommands: func(providerID, managedBy string) []commands.Entry {
+			called++
+			if providerID != "eng-vendor-coder" || managedBy != "com.vendor.coder" {
+				t.Fatalf("unexpected EngineSlashCommands args: providerID=%q managedBy=%q", providerID, managedBy)
+			}
+			return []commands.Entry{
+				{Name: "compact", Description: "should be ignored"},
+				{Name: "plan", Description: "should be ignored"},
+				{Name: "review", Description: "审查当前分支改动", ArgumentHint: "[branch]"},
+				{Name: "REVIEW", Description: "duplicate"},
+				{Name: "audit", Description: "执行静态检查"},
+			}
+		},
+	}
+
+	m := locales.In("")
+	trig := state.ComposerTrigger{Kind: state.TriggerSlash, StartRune: 0, EndRune: 1, Query: ""}
+	items := BuildAutocompleteItems(a, host, m, trig, time.Now())
+	if called != 1 {
+		t.Fatalf("外部引擎模型应调用 1 次 EngineSlashCommands，got=%d", called)
+	}
+
+	byCmd := map[string]state.AcItem{}
+	compactCount := 0
+	for _, it := range items {
+		byCmd[it.CommandName] = it
+		if it.CommandName == "compact" {
+			compactCount++
+		}
+	}
+	if compactCount != 1 {
+		t.Fatalf("内置 /compact 不得被外部引擎重复覆盖，count=%d", compactCount)
+	}
+	rev, ok := byCmd["review"]
+	if !ok || rev.Badge != "Coder CLI" || rev.Title != "/review" || rev.Insert != "/review" {
+		t.Fatalf("外部引擎 /review 候选缺失或展示不符：ok=%v item=%+v", ok, rev)
+	}
+	if _, ok := byCmd["audit"]; !ok {
+		t.Fatalf("外部引擎 /audit 候选缺失，items=%+v", items)
+	}
+
+	// 切换回普通 API 模型后，绝不拉取也不显示任何外部引擎命令。
+	a.ModelIdx = 1
+	apiItems := BuildAutocompleteItems(a, host, m, trig, time.Now())
+	if called != 1 {
+		t.Fatalf("普通 API 模型不应调用 EngineSlashCommands，called=%d", called)
+	}
+	for _, it := range apiItems {
+		if it.CommandName == "review" || it.CommandName == "audit" {
+			t.Fatalf("切换到普通 API 模型后不应残留外部引擎命令：%+v", it)
+		}
+	}
+}

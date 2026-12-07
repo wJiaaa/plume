@@ -20,10 +20,11 @@ import (
 )
 
 const (
-	extMaxModelTokens   = 16384
-	extMaxPromptBytes   = 64 * 1024
-	extMaxMediaBytes    = 16 * 1024 * 1024
-	extMaxMediaB64Bytes = ((extMaxMediaBytes + 2) / 3) * 4
+	extMaxModelTokens      = 16384
+	extMaxPromptBytes      = 64 * 1024
+	extMaxMediaBytes       = 16 * 1024 * 1024
+	extMaxMediaB64Bytes    = ((extMaxMediaBytes + 2) / 3) * 4
+	extMediaReadChunkBytes = pluginapi.MaxStdioChunkBytes
 )
 
 type extGateway struct {
@@ -296,23 +297,60 @@ func extMediaSave(ctx context.Context, ops MediaOps, sessionID string, payload j
 	return marshalResult(ctx, map[string]any{"mediaRef": ref, "uri": ref, "mime": mediaType, "mimeType": mediaType, "size": len(data)}, "{}", err)
 }
 
+type mediaRangeReader interface {
+	ReadRange(ctx context.Context, sessionID, mediaRef string, offset, maxBytes int) (mimeType string, chunk []byte, totalSize int, err error)
+}
+
 func extMediaRead(ctx context.Context, ops MediaOps, sessionID string, payload json.RawMessage) (json.RawMessage, error) {
-	var in struct{ MediaRef, URI string }
+	var in struct {
+		MediaRef, URI    string
+		Offset, MaxBytes int
+	}
 	if err := DecodePayload(payload, &in); err != nil {
 		return nil, err
 	}
 	ref := strings.TrimSpace(pickFirst(in.MediaRef, in.URI))
-	if !strings.HasPrefix(ref, "media://") || !pluginapi.IsSafeRelativePath(strings.TrimPrefix(ref, "media://")) {
-		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "media.read requires safe media:// ref")
+	if !strings.HasPrefix(ref, "media://") || !pluginapi.IsSafeRelativePath(strings.TrimPrefix(ref, "media://")) || in.Offset < 0 || in.MaxBytes < 0 {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "media.read requires safe media:// ref and non-negative range")
 	}
-	mediaType, data, err := ops.Read(ctx, sessionID, ref)
+	var (
+		mediaType string
+		chunk     []byte
+		total     int
+		err       error
+	)
+	if in.Offset > 0 || in.MaxBytes > 0 {
+		limit := in.MaxBytes
+		if limit <= 0 || limit > extMediaReadChunkBytes {
+			limit = extMediaReadChunkBytes
+		}
+		if rr, ok := ops.(mediaRangeReader); ok {
+			mediaType, chunk, total, err = rr.ReadRange(ctx, sessionID, ref, in.Offset, limit)
+		} else {
+			mediaType, chunk, err = ops.Read(ctx, sessionID, ref)
+			if err == nil {
+				total = len(chunk)
+				start := min(in.Offset, total)
+				chunk = chunk[start:min(start+limit, total)]
+			}
+		}
+	} else {
+		mediaType, chunk, err = ops.Read(ctx, sessionID, ref)
+		total = len(chunk)
+	}
 	if err != nil {
 		return nil, MapErr(ctx, err)
 	}
-	if len(data) > extMaxMediaBytes {
+	if total > extMaxMediaBytes {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "media object exceeds 16 MiB limit")
 	}
-	return marshalResult(ctx, map[string]any{"mediaRef": ref, "uri": ref, "mime": mediaType, "mimeType": mediaType, "dataBase64": base64.StdEncoding.EncodeToString(data), "size": len(data)}, "{}", nil)
+	start := min(in.Offset, total)
+	nextOffset := start + len(chunk)
+	return marshalResult(ctx, map[string]any{
+		"mediaRef": ref, "uri": ref, "mime": mediaType, "mimeType": mediaType,
+		"dataBase64": base64.StdEncoding.EncodeToString(chunk), "size": total,
+		"offset": start, "chunkBytes": len(chunk), "nextOffset": nextOffset, "eof": nextOffset >= total,
+	}, "{}", nil)
 }
 
 func extValidateMediaMIME(raw string) (string, error) {

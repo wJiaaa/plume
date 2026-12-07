@@ -197,6 +197,7 @@ func buildBasePluginEntry(cand *trust.DiscoveredPlugin) PluginEntry {
 		Resources:    slices.Clone(m.Resources),
 		Provides:     slices.Clone(m.Provides),
 		Inject:       slices.Clone(m.Inject),
+		Engines:      slices.Clone(m.Engines),
 		Providers:    m.Providers,
 		HasSettings:  hasSettingsSlot(m.UISlots),
 	}
@@ -228,6 +229,16 @@ func hasCapabilityGrant(grants []pluginapi.CapabilityGrant, target pluginapi.Cap
 		}
 	}
 	return false
+}
+
+func checkEngineDecl(engines []pluginapi.EngineDecl, engineID string) *pluginapi.Error {
+	if len(engines) == 0 {
+		return pluginapi.NewError(pluginapi.CodeUnsupported, "plugin does not declare engines")
+	}
+	if engineID != "" && !slices.ContainsFunc(engines, func(e pluginapi.EngineDecl) bool { return e.ID == engineID }) {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "engine not declared by plugin")
+	}
+	return nil
 }
 
 func isIdentityStillTrusted(
@@ -324,6 +335,7 @@ func cloneCapabilityGrants(grants []pluginapi.CapabilityGrant) []pluginapi.Capab
 	for i, g := range grants {
 		cp := g
 		cp.Domains = slices.Clone(g.Domains)
+		cp.Binaries = slices.Clone(g.Binaries)
 		out[i] = cp
 	}
 	return out
@@ -380,6 +392,7 @@ func cloneCatalog(c Catalog) Catalog {
 		cp.Resources = slices.Clone(p.Resources)
 		cp.Provides = slices.Clone(p.Provides)
 		cp.Inject = slices.Clone(p.Inject)
+		cp.Engines = slices.Clone(p.Engines)
 		out.Plugins[i] = cp
 	}
 	return out

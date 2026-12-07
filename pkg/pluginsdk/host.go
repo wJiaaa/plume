@@ -82,6 +82,29 @@ func (h *Host) ToolProgress(ctx context.Context, progress pluginapi.ToolProgress
 	return h.peer.sendNotify(pluginapi.OpToolProgress, raw, false)
 }
 
+// EngineTurnEvent 向宿主发送 v2.1 engine.turn_event 外部引擎回合流式事件通知。
+func (h *Host) EngineTurnEvent(ctx context.Context, ev pluginapi.EngineTurnEvent) error {
+	if h == nil || h.peer == nil {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	if scope := scopeFromContext(ctx); scope != nil && scope.active.Load() {
+		if ev.TurnID == "" {
+			ev.TurnID = scope.callID
+		}
+		if ev.SessionID == "" {
+			ev.SessionID = scope.sessionID
+		}
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode engine.turn_event")
+	}
+	if _, err := pluginapi.DecodeEngineTurnEvent(raw); err != nil {
+		return err
+	}
+	return h.peer.sendNotify(pluginapi.OpEngineTurnEvent, raw, false)
+}
+
 // PublishUI 向宿主发送 ui.publish 通知（原生轻槽位文档快照或 HTML 视图增量事件）。
 func (h *Host) PublishUI(ctx context.Context, body pluginapi.UIPublishBody) error {
 	if h == nil || h.peer == nil {
@@ -271,6 +294,9 @@ func (h *Host) Model() *ModelClient { return &ModelClient{host: h} }
 
 // Media 返回绑定到当前 Host 的会话媒体读写客户端。
 func (h *Host) Media() *MediaClient { return &MediaClient{host: h} }
+
+// ProcessStdio 返回绑定到当前 Host 的受控子进程 stdio 能力客户端（process.stdio）。
+func (h *Host) ProcessStdio() *ProcessStdioClient { return &ProcessStdioClient{host: h} }
 
 func (h *Host) callCapabilityJSON(ctx context.Context, cap pluginapi.Capability, action, callID, sessionID string, reqVal any, respDst any) error {
 	var rawReq json.RawMessage

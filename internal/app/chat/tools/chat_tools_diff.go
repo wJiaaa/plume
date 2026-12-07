@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -205,7 +206,8 @@ func SummarizeToolInput(name string, raw json.RawMessage) string {
 		}
 		return cmd
 	default:
-		return ""
+		return cmp.Or(ExtractToolJSONString(raw, "path"), SummarizeToolInput("bash", raw),
+			ExtractToolJSONString(raw, "pattern"), ExtractToolJSONString(raw, "query"), ExtractToolJSONString(raw, "label"))
 	}
 }
 

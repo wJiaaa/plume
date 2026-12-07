@@ -2,6 +2,7 @@
 package pluginruntime
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -89,5 +90,60 @@ func TestInspectLocalDirValidationAndFingerprints(t *testing.T) {
 	}
 	if _, err := InspectLocalDir(""); err == nil {
 		t.Fatal("expected empty dir to be rejected")
+	}
+}
+
+func TestInspectLocalDirV21EnginesAndProcessStdio(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "v21-engine-demo")
+	jsBytes := []byte("export default {};\n")
+	jsSHA := e2eSHA256Hex(jsBytes)
+	e2eWriteFile(t, filepath.Join(dir, "dist", "index.mjs"), jsBytes, 0o600)
+
+	manifest := pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              "vendor.v21engine",
+		Version:         "2.1.0",
+		DisplayName:     "External Engine Plugin",
+		Description:     "Declares v2.1 engines and process.stdio allowlist",
+		API:             pluginapi.V2_1Range,
+		Runtime:         pluginapi.RuntimeNode,
+		Artifacts:       map[string]pluginapi.Artifact{"any": {Path: "dist/index.mjs", SHA256: jsSHA, Size: int64(len(jsBytes))}},
+		Engines: []pluginapi.EngineDecl{
+			{ID: "alpha-eng", DisplayName: "Alpha Engine", Description: "Primary engine"},
+			{ID: "beta-eng", DisplayName: "beta-eng"},
+		},
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapProcessStdio, Binaries: []string{"z-runner", "a-runner"}},
+			{Name: pluginapi.CapNetFetch, Domains: []string{"api.example.com"}},
+		},
+	}
+	e2eWriteManifest(t, filepath.Join(dir, "manifest.json"), manifest)
+
+	got, err := InspectLocalDir(dir)
+	e2eMust(t, err, "InspectLocalDir v2.1")
+	if !slices.Equal(got.Engines, []string{"Alpha Engine (alpha-eng)", "beta-eng"}) {
+		t.Fatalf("unexpected Engines: %v", got.Engines)
+	}
+	if !slices.Equal(got.ProcessBinaries, []string{"a-runner", "z-runner"}) {
+		t.Fatalf("unexpected ProcessBinaries: %v", got.ProcessBinaries)
+	}
+	if !slices.Equal(got.Capabilities, []string{"process.stdio", "net.fetch"}) {
+		t.Fatalf("unexpected Capabilities: %v", got.Capabilities)
+	}
+	if !slices.Equal(got.Domains, []string{"api.example.com"}) {
+		t.Fatalf("unexpected Domains: %v", got.Domains)
+	}
+
+	// 声明禁用的通用 Shell 解释器必须被 InspectLocalDir 清单校验拦截。
+	badDir := filepath.Join(t.TempDir(), "v21-bad-shell")
+	e2eWriteFile(t, filepath.Join(badDir, "dist", "index.mjs"), jsBytes, 0o600)
+	manifest.Capabilities = []pluginapi.CapabilityGrant{
+		{Name: pluginapi.CapProcessStdio, Binaries: []string{"bash"}},
+	}
+	badRaw, err := json.Marshal(manifest)
+	e2eMust(t, err, "marshal bad manifest")
+	e2eWriteFile(t, filepath.Join(badDir, "manifest.json"), badRaw, 0o600)
+	if _, err := InspectLocalDir(badDir); err == nil {
+		t.Fatal("expected banned shell binary in process.stdio to be rejected")
 	}
 }

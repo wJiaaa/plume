@@ -239,6 +239,7 @@ type Hook struct {
 	SystemPrompt          func(cwd string, extraRoots []string) string
 	PromptHook            SessionPromptHook
 	SessionMaxSteps       func(sessionID string) int
+	SessionReadOnly       func(sessionID string) bool
 	BeforePromptSubmit    func(ctx context.Context, in PromptSubmitInput) (PromptSubmitResult, error)
 	TransformModelContext func(ctx context.Context, in ModelContextInput) (ModelContextResult, error)
 	BeforeToolApprove     func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error)
@@ -340,6 +341,9 @@ func (r *Registry) Lookup(name string) (Tool, bool) {
 func (r *Registry) Hooks() []Hook {
 	return r.enabledHooks()
 }
+
+// SessionToolFilter 返回 Agent 当前生效的会话级工具过滤器，供外部引擎工具桥复用。
+func (a *Agent) SessionToolFilter() SessionToolFilter { return a.effectiveToolFilter(nil) }
 
 func newApprovalID() string {
 	var b [8]byte

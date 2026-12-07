@@ -82,28 +82,29 @@ type Runtime struct {
 	Plugins        *stateplugins.Registry
 
 	// Phase 5/6 后台运行时引擎（主线程初始化后只读指针）
-	BgJobs            *bgjobs.Manager
-	Wakeups           *wakeups.Manager
-	Diagnostics       *corediag.Store
-	Scripts           *corescripts.Store
-	WorktreeInit      corescripts.WorktreeInitRunner
-	TermExec          bgjobs.TerminalExecutor
-	EnvRegistry       *envreg.Registry
-	ExtBundle         *toolsext.Bundle
-	MarketClient      *market.Client
-	MarketStore       *market.Store
-	MarketAutoUpdater *market.AutoUpdater
-	IsStewardActiveFn func() bool
-	dispatchMu        sync.Mutex
-	dispatch          func(fn func())
-	pendingDispatch   []func()
-	asyncUI           bool
-	dispatchClosed    bool
-	closedCh          chan struct{}
-	config            atomic.Pointer[RuntimeConfig]
-	currentSessionID  atomic.Value
-	turnWG            sync.WaitGroup
-	closeOnce         sync.Once
+	BgJobs             *bgjobs.Manager
+	Wakeups            *wakeups.Manager
+	Diagnostics        *corediag.Store
+	Scripts            *corescripts.Store
+	WorktreeInit       corescripts.WorktreeInitRunner
+	TermExec           bgjobs.TerminalExecutor
+	EnvRegistry        *envreg.Registry
+	ExtBundle          *toolsext.Bundle
+	MarketClient       *market.Client
+	MarketStore        *market.Store
+	MarketAutoUpdater  *market.AutoUpdater
+	IsStewardActiveFn  func() bool
+	OnSessionTruncated func(sessionID string)
+	dispatchMu         sync.Mutex
+	dispatch           func(fn func())
+	pendingDispatch    []func()
+	asyncUI            bool
+	dispatchClosed     bool
+	closedCh           chan struct{}
+	config             atomic.Pointer[RuntimeConfig]
+	currentSessionID   atomic.Value
+	turnWG             sync.WaitGroup
+	closeOnce          sync.Once
 }
 
 const maxPendingStartupDispatches = 256

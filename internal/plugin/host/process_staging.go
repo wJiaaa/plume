@@ -42,8 +42,10 @@ const (
 	defaultResourceTimeoutMs         = 5000
 	defaultServiceTimeoutMs          = 5000
 	defaultUIMountTimeoutMs          = 5000
-	defaultUIRPCTimeoutMs            = 5000
+	defaultUIRPCTimeoutMs            = 30000
 	defaultUIActionTimeoutMs         = 5000
+	defaultEngineModelsTimeoutMs     = 30000
+	defaultEngineSteerTimeoutMs      = 5000
 	defaultHookChannelConcurrency    = 4
 	defaultUIEventChannelConcurrency = 8
 )

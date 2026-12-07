@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"os"
 	"path/filepath"
@@ -18,6 +19,12 @@ import (
 
 // ImageGenMediaSessionID 是未指定会话的图像生成结果默认归属媒体槽。
 const ImageGenMediaSessionID = "_imagegen"
+
+// SessionAttachmentMediaNamespace 是宿主向沙箱内插件只读暴露 `<DataDir>/session-media/<file>` 的命名空间。
+const SessionAttachmentMediaNamespace = "_session"
+
+// MaxPluginMediaBytes 是单个插件可读媒体文件的硬上限（16 MiB），超限时在读盘前立即拒收。
+const MaxPluginMediaBytes = 16 * 1024 * 1024
 
 // PluginMediaStore 封装 `<DataDir>/media/<sessionID>/<file>` 的安全持久化与只读解析，直接满足 capext.MediaOps 契约。
 type PluginMediaStore struct {
@@ -50,6 +57,22 @@ func (m PluginMediaStore) mediaRoot() (string, error) {
 			return "", os.ErrPermission
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return root, nil
+}
+
+func (m PluginMediaStore) sessionAttachmentRoot() (string, error) {
+	base := strings.TrimSpace(m.DataDir)
+	if base == "" {
+		return "", errors.New("media data directory is unavailable")
+	}
+	root := filepath.Join(filepath.Clean(base), "session-media")
+	if info, err := os.Lstat(root); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", os.ErrPermission
+		}
+	} else {
 		return "", err
 	}
 	return root, nil
@@ -94,6 +117,9 @@ func verifyPathWithinRoot(root, target string) error {
 // Save 将媒体字节内容原子写入 `<DataDir>/media/<sid>/<hash><ext>` 并返回 `media://<sid>/<name>` 引用。
 func (m PluginMediaStore) Save(_ context.Context, sid, mimeType string, data []byte) (string, error) {
 	cleanSID := strings.TrimSpace(sid)
+	if cleanSID == SessionAttachmentMediaNamespace {
+		return "", os.ErrPermission
+	}
 	root, dir, err := m.sessionDir(cleanSID)
 	if err != nil {
 		return "", err
@@ -125,8 +151,7 @@ func (m PluginMediaStore) Save(_ context.Context, sid, mimeType string, data []b
 	return "media://" + cleanSID + "/" + name, nil
 }
 
-// Read 按安全两段规则读取目标会话或 `_imagegen` 媒体文件，严禁跨会话越权、路径穿越与软链逃逸。
-func (m PluginMediaStore) Read(_ context.Context, sid, mediaRef string) (string, []byte, error) {
+func (m PluginMediaStore) parseReadTarget(sid, mediaRef string) (string, string, error) {
 	cleanSID := strings.TrimSpace(sid)
 	trimmed := strings.TrimSpace(mediaRef)
 	targetSID, fileName := cleanSID, ""
@@ -134,10 +159,11 @@ func (m PluginMediaStore) Read(_ context.Context, sid, mediaRef string) (string,
 		rest := strings.TrimPrefix(trimmed, "media://")
 		if refSID, file, hasSlash := strings.Cut(rest, "/"); hasSlash {
 			if !isSafeMediaSegment(refSID) || !isSafeMediaSegment(file) {
-				return "", nil, os.ErrPermission
+				return "", "", os.ErrPermission
 			}
-			if cleanSID != "" && refSID != cleanSID && refSID != ImageGenMediaSessionID {
-				return "", nil, os.ErrPermission
+			allowedRef := refSID == ImageGenMediaSessionID || refSID == SessionAttachmentMediaNamespace || (cleanSID != "" && refSID == cleanSID)
+			if !allowedRef {
+				return "", "", os.ErrPermission
 			}
 			targetSID, fileName = refSID, file
 		} else {
@@ -148,15 +174,66 @@ func (m PluginMediaStore) Read(_ context.Context, sid, mediaRef string) (string,
 	} else {
 		fileName = trimmed
 	}
-	absPath, mimeType, err := m.resolveSegmentFile(targetSID, fileName)
+	return targetSID, fileName, nil
+}
+
+// Read 按安全两段规则读取目标会话、`_imagegen` 或只读 `_session` 媒体文件，严禁跨会话越权、路径穿越与软链逃逸。
+func (m PluginMediaStore) Read(_ context.Context, sid, mediaRef string) (string, []byte, error) {
+	targetSID, fileName, err := m.parseReadTarget(sid, mediaRef)
 	if err != nil {
 		return "", nil, err
+	}
+	absPath, mimeType, size, err := m.resolveSegmentFileWithSize(targetSID, fileName)
+	if err != nil {
+		return "", nil, err
+	}
+	if size > MaxPluginMediaBytes {
+		return "", nil, errors.New("media object exceeds 16 MiB limit")
 	}
 	data, err := os.ReadFile(absPath)
 	if err != nil {
 		return "", nil, err
 	}
 	return mimeType, data, nil
+}
+
+// ReadRange 按字节范围读取目标媒体文件分片，避免大图片在分片传输时重复全量读盘。
+func (m PluginMediaStore) ReadRange(_ context.Context, sid, mediaRef string, offset, maxBytes int) (string, []byte, int, error) {
+	if offset < 0 || maxBytes <= 0 {
+		return "", nil, 0, errors.New("invalid media read range")
+	}
+	targetSID, fileName, err := m.parseReadTarget(sid, mediaRef)
+	if err != nil {
+		return "", nil, 0, err
+	}
+	absPath, mimeType, size, err := m.resolveSegmentFileWithSize(targetSID, fileName)
+	if err != nil {
+		return "", nil, 0, err
+	}
+	if size > MaxPluginMediaBytes {
+		return "", nil, 0, errors.New("media object exceeds 16 MiB limit")
+	}
+	total := int(size)
+	if offset >= total {
+		return mimeType, []byte{}, total, nil
+	}
+	f, err := os.Open(absPath)
+	if err != nil {
+		return "", nil, 0, err
+	}
+	defer func() { _ = f.Close() }()
+	if offset > 0 {
+		if _, err := f.Seek(int64(offset), io.SeekStart); err != nil {
+			return "", nil, 0, err
+		}
+	}
+	want := min(maxBytes, total-offset)
+	buf := make([]byte, want)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", nil, 0, err
+	}
+	return mimeType, buf[:n], total, nil
 }
 
 // ResolveMediaFile 将标准 `media://<sid>/<file>` 引用安全解析为本地常规文件绝对路径与 MIME 类型。
@@ -173,26 +250,40 @@ func (m PluginMediaStore) ResolveMediaFile(mediaRef string) (string, string, err
 }
 
 func (m PluginMediaStore) resolveSegmentFile(targetSID, fileName string) (string, string, error) {
+	absPath, mimeType, _, err := m.resolveSegmentFileWithSize(targetSID, fileName)
+	return absPath, mimeType, err
+}
+
+func (m PluginMediaStore) resolveSegmentFileWithSize(targetSID, fileName string) (string, string, int64, error) {
 	if !isSafeMediaSegment(targetSID) || !isSafeMediaSegment(fileName) {
-		return "", "", os.ErrPermission
+		return "", "", 0, os.ErrPermission
 	}
-	root, dir, err := m.sessionDir(targetSID)
+	var (
+		root, dir string
+		err       error
+	)
+	if targetSID == SessionAttachmentMediaNamespace {
+		root, err = m.sessionAttachmentRoot()
+		dir = root
+	} else {
+		root, dir, err = m.sessionDir(targetSID)
+	}
 	if err != nil {
-		return "", "", err
+		return "", "", 0, err
 	}
 	target := filepath.Join(dir, fileName)
 	info, err := os.Lstat(target)
 	if err != nil {
-		return "", "", err
+		return "", "", 0, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return "", "", os.ErrPermission
+		return "", "", 0, os.ErrPermission
 	}
 	if err := verifyPathWithinRoot(root, target); err != nil {
-		return "", "", err
+		return "", "", 0, err
 	}
 	mt := cmp.Or(mime.TypeByExtension(filepath.Ext(fileName)), "application/octet-stream")
-	return target, mt, nil
+	return target, mt, info.Size(), nil
 }
 
 // List 列出目标会话媒体目录下的全部常规媒体文件引用。

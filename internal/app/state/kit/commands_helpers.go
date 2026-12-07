@@ -76,6 +76,57 @@ func SlashCommandEntries(m locales.Messages, disk []commands.DiskCommand) []comm
 	return commands.DedupeEntries(BuiltinCommandEntries(m), diskEntries)
 }
 
+// EngineSlashCommandSpec 描述待合并进斜杠命令补全菜单的单条外部引擎命令元数据。
+type EngineSlashCommandSpec struct {
+	Name         string
+	Description  string
+	ArgumentHint string
+}
+
+// MergeEngineSlashCommands 将外部引擎暴露的斜杠命令追加至已有候选列表之后。
+// 自动规范化命令名、按小写去重，并始终跳过空名称及内置/已有重名条目（特别是 clear/commands/compact/plan）。
+func MergeEngineSlashCommands(base []commands.Entry, engineLabel string, extra []EngineSlashCommandSpec) []commands.Entry {
+	if len(extra) == 0 {
+		return base
+	}
+	source := strings.TrimSpace(engineLabel)
+	if source == "" {
+		source = "engine"
+	}
+	out := make([]commands.Entry, len(base), len(base)+len(extra))
+	copy(out, base)
+	seen := map[string]struct{}{
+		"clear":    {},
+		"commands": {},
+		"compact":  {},
+		"plan":     {},
+	}
+	for _, e := range base {
+		if key := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(e.Name), "/")); key != "" {
+			seen[key] = struct{}{}
+		}
+	}
+	for _, spec := range extra {
+		name := strings.TrimPrefix(strings.TrimSpace(spec.Name), "/")
+		key := strings.ToLower(name)
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, commands.Entry{
+			Name:         name,
+			Description:  strings.TrimSpace(spec.Description),
+			ArgumentHint: strings.TrimSpace(spec.ArgumentHint),
+			Source:       source,
+			Action:       commands.ActionNone,
+		})
+	}
+	return out
+}
+
 // IsLocalBuiltinSlashCommand 判断原始输入是否为无需模型即可执行的内置斜杠命令（/clear、/commands 或无参 /plan）。
 func IsLocalBuiltinSlashCommand(text string) bool {
 	inv, ok := commands.ParseInvocation(strings.TrimSpace(text))

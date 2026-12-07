@@ -29,6 +29,8 @@ type LocalInspectInfo struct {
 	Manage          string
 	Capabilities    []string
 	Domains         []string
+	Engines         []string
+	ProcessBinaries []string
 	ManifestSHA256  string
 	ArtifactPath    string
 	ArtifactSHA256  string
@@ -112,6 +114,8 @@ func InspectLocalDirAsync(s *state.App, deps Deps, dir string) {
 				ProtocolVersion: info.ProtocolVersion,
 				Capabilities:    caps,
 				NetworkDomains:  append([]string(nil), info.Domains...),
+				Engines:         append([]string(nil), info.Engines...),
+				ProcessBinaries: append([]string(nil), info.ProcessBinaries...),
 				Observe:         info.Observe,
 				Manage:          info.Manage,
 				ManifestSHA256:  info.ManifestSHA256,

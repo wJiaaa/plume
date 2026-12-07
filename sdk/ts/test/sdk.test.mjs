@@ -12,13 +12,33 @@ import test from "node:test";
 import {
   DEFAULT_BUSY_RETRY_AFTER_MS,
   DEFAULT_HUMAN_REQUEST_TIMEOUT_MS,
+  ENGINE_TURN_ACTIONS,
+  ENGINE_TURN_EVENT_KINDS,
+  MAX_ASK_HUMAN_ACTION_LABEL_LEN,
+  MAX_ASK_HUMAN_ACTION_URL_LEN,
+  MAX_BINARIES_PER_CAP,
+  MAX_ENGINES_PER_MANIFEST,
+  MAX_ENGINE_DIFF_BYTES,
+  MAX_ENGINE_DIFF_PATH_BYTES,
+  MAX_ENGINE_SLASH_COMMANDS,
+  MAX_STDIO_CHUNK_BYTES,
   MAX_TIMEOUT_MS,
+  NOTIFY_OPS,
+  OPS,
   PROTOCOL_VERSION,
   PluginError,
   V2_0_RANGE,
+  V2_1_RANGE,
   decodeFrame,
   definePlugin,
   encodeFrame,
+  isNotifyOp,
+  isValidAllowedBinaryName,
+  isValidCapability,
+  isValidEngineTurnAction,
+  isValidEngineTurnEventKind,
+  isValidOp,
+  validateAskHumanAction,
 } from "../src/index.ts";
 import { createTestHarness } from "../src/testing.ts";
 
@@ -1055,5 +1075,1891 @@ test("testing.ts enforces capability permission_denied and workspace CAS busy co
   } finally {
     proceed.resolve();
     await harness.close();
+  }
+});
+
+test("v2.1 protocol constants, ops, process.stdio capability, and isValidAllowedBinaryName", () => {
+  assert.deepEqual(V2_1_RANGE, { major: 2, minMinor: 0, maxMinor: 1 });
+  assert.equal(MAX_ENGINES_PER_MANIFEST, 8);
+  assert.equal(MAX_BINARIES_PER_CAP, 16);
+  assert.equal(MAX_STDIO_CHUNK_BYTES, 180 * 1024);
+
+  const newOps = [
+    "engine.models",
+    "engine.turn_start",
+    "engine.turn_steer",
+    "engine.turn_cancel",
+    "engine.turn_event",
+    "process.stdio_event",
+  ];
+  for (const op of newOps) {
+    assert.equal(OPS.includes(op), true, `OPS should include ${op}`);
+    assert.equal(isValidOp(op), true, `isValidOp(${op})`);
+  }
+
+  for (const op of ["engine.turn_cancel", "engine.turn_event", "process.stdio_event"]) {
+    assert.equal(NOTIFY_OPS.includes(op), true, `NOTIFY_OPS should include ${op}`);
+    assert.equal(isNotifyOp(op), true, `isNotifyOp(${op})`);
+    const encoded = encodeFrame({ v: 2, kind: "notify", op, body: { ok: true } });
+    const decoded = decodeFrame(encoded.subarray(0, encoded.byteLength - 1));
+    assert.equal(decoded.kind, "notify");
+    assert.equal(decoded.op, op);
+  }
+  assert.equal(isNotifyOp("engine.models"), false);
+  assert.equal(isNotifyOp("engine.turn_start"), false);
+  assert.equal(isNotifyOp("engine.turn_steer"), false);
+  assert.equal(isValidCapability("process.stdio"), true);
+
+  // 合法 binary 名校验
+  for (const okName of [
+    "node",
+    "python3",
+    "git",
+    "my-cli_v1.2",
+    "tool.exe",
+    "sh-wrapper",
+    "A1",
+    `a${"b".repeat(63)}`,
+  ]) {
+    assert.equal(isValidAllowedBinaryName(okName), true, `expected valid binary name: ${okName}`);
+  }
+
+  // 非法格式或路径穿越
+  for (const badName of [
+    "",
+    "-flag",
+    "_leading",
+    ".hidden",
+    "a..b",
+    "trailing.",
+    "dir/bin",
+    "dir\\bin",
+    "with space",
+    "colon:bin",
+    `a${"b".repeat(64)}`,
+  ]) {
+    assert.equal(isValidAllowedBinaryName(badName), false, `expected invalid binary name: ${badName}`);
+  }
+
+  // 19 个受禁 shell / 脚本解释器必须大小写不敏感拒绝
+  const forbidden = [
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "dash",
+    "ksh",
+    "csh",
+    "tcsh",
+    "cmd",
+    "cmd.exe",
+    "powershell",
+    "powershell.exe",
+    "pwsh",
+    "pwsh.exe",
+    "osascript",
+    "wscript",
+    "wscript.exe",
+    "cscript",
+    "cscript.exe",
+  ];
+  for (const name of forbidden) {
+    assert.equal(isValidAllowedBinaryName(name), false, `must reject ${name}`);
+    assert.equal(isValidAllowedBinaryName(name.toUpperCase()), false, `must reject ${name.toUpperCase()}`);
+    const mixed = name[0].toUpperCase() + name.slice(1);
+    assert.equal(isValidAllowedBinaryName(mixed), false, `must reject ${mixed}`);
+  }
+});
+
+test("v2.1 hello version negotiation: default 2.0, explicit V2_1_RANGE, and auto-upgrade when engine is registered", async () => {
+  const v20Plugin = definePlugin({
+    id: "com.example.v20",
+    version: "1.0.0",
+    setup() {},
+  });
+  const h20 = await createTestHarness(v20Plugin);
+  try {
+    assert.deepEqual(h20.hello.selected, { major: 2, minor: 0 });
+  } finally {
+    await h20.close();
+  }
+
+  const explicitV21Plugin = definePlugin({
+    id: "com.example.v21explicit",
+    version: "1.0.0",
+    api: V2_1_RANGE,
+    setup() {},
+  });
+  const hExplicit = await createTestHarness(explicitV21Plugin);
+  try {
+    assert.deepEqual(hExplicit.hello.selected, { major: 2, minor: 1 });
+  } finally {
+    await hExplicit.close();
+  }
+
+  // 未显式传 api 但异步 setup 中注册了 engine，自动升级到 V2_1_RANGE（与 v2.1 宿主协商 2.1，与 v2.0 宿主降级 2.0）。
+  const makeEnginePlugin = () =>
+    definePlugin({
+      id: "com.example.v21engine",
+      version: "1.0.0",
+      async setup(ctx) {
+        await Promise.resolve();
+        ctx.engine("demo", {
+          listModels: () => [],
+          runTurn: async () => ({ stopReason: "done" }),
+        });
+      },
+    });
+
+  const hAuto = await createTestHarness(makeEnginePlugin());
+  try {
+    assert.deepEqual(hAuto.hello.selected, { major: 2, minor: 1 });
+  } finally {
+    await hAuto.close();
+  }
+
+  const hDowngrade = await createTestHarness(makeEnginePlugin(), { api: V2_0_RANGE });
+  try {
+    assert.deepEqual(hDowngrade.hello.selected, { major: 2, minor: 0 });
+  } finally {
+    await hDowngrade.close();
+  }
+});
+
+test("v2.1 engine models, streaming events, live steer without blocking on tool concurrency, and run state clients", async () => {
+  const turnStarted = createDeferred();
+  const steered = createDeferred();
+  const receivedSteers = [];
+
+  const plugin = definePlugin({
+    id: "com.example.engine",
+    version: "2.1.0",
+    concurrency: { tool: 1 },
+    setup(ctx) {
+      ctx.engine("alpha", {
+        listModels: () => [
+          {
+            engineId: "alpha",
+            modelId: "alpha-pro",
+            name: "Alpha Pro",
+            contextWindow: 200_000,
+            maxOutputTokens: 16_384,
+            supportsThinking: true,
+            supportsImages: true,
+            supportsTools: true,
+            thinkingOptions: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High", isDefault: true },
+            ],
+          },
+        ],
+        async runTurn(req, run) {
+          await run.emit({ kind: "step_start" });
+          await run.emit({ kind: "thinking", text: `planning:${req.modelId}` });
+          await run.settings.set("lastModel", req.modelId);
+          await run.store.set("turnCount", 1);
+          await run.sessionStore.set("lastTurnId", run.turnId);
+          const sealed = await run.secrets.seal("tok-1");
+          const plain = await run.secrets.unseal(sealed);
+
+          await run.emit({
+            kind: "tool_use_start",
+            toolCallId: "tc-1",
+            toolName: "read_file",
+            toolInput: { path: "README.md" },
+          });
+          await run.emit({ kind: "tool_start", toolCallId: "tc-1", toolName: "read_file" });
+          await run.emit({ kind: "tool_output_delta", toolCallId: "tc-1", toolOutput: "line1\n" });
+          await run.emit({ kind: "tool_done", toolCallId: "tc-1", toolOutput: "line1\n", isError: false });
+
+          turnStarted.resolve(run.turnId);
+          const steerText = await steered.promise;
+
+          await run.emit({ kind: "context_estimate", usedTokens: 1500, windowTokens: 200_000 });
+          await run.emit({ kind: "text", text: `reply:${req.text}:${steerText}:${plain}` });
+
+          return {
+            stopReason: "done",
+            text: `reply:${req.text}:${steerText}:${plain}`,
+            thinking: `planning:${req.modelId}`,
+            inputTokens: 1200,
+            outputTokens: 300,
+            cacheReadTokens: 400,
+            cacheWriteTokens: 50,
+          };
+        },
+        steerTurn(req) {
+          receivedSteers.push(req);
+          steered.resolve(req.text);
+          return { accepted: true, message: "queued" };
+        },
+      });
+
+      ctx.engine("beta", {
+        listModels: () => ({
+          models: [{ engineId: "beta", modelId: "beta-fast", name: "Beta Fast" }],
+        }),
+        runTurn: async () => ({ stopReason: "done", text: "beta-ok" }),
+      });
+    },
+  });
+
+  const harness = await createTestHarness(plugin, {
+    allowAllCapabilities: true,
+    sessionId: "sess-eng-1",
+  });
+  try {
+    assert.deepEqual(harness.hello.selected, { major: 2, minor: 1 });
+
+    // 1. engine.models 全量与按 engineId 过滤查询
+    const allModels = await harness.listEngineModels();
+    assert.equal(allModels.models.length, 2);
+    assert.deepEqual(
+      allModels.models.map((m) => m.modelId).sort(),
+      ["alpha-pro", "beta-fast"],
+    );
+    const alphaOnly = await harness.listEngineModels({ engineId: "alpha" });
+    assert.equal(alphaOnly.models.length, 1);
+    assert.equal(alphaOnly.models[0].thinkingOptions?.length, 2);
+
+    await assert.rejects(
+      () => harness.listEngineModels({ engineId: "unknown" }),
+      (err) => err instanceof PluginError && err.code === "not_found",
+    );
+
+    // 2. 启动 turn（占满 tool=1 并发槽）并在运行期间实时 steer
+    const turnPromise = harness.runEngineTurn({
+      turnId: "turn-alpha-1",
+      engineId: "alpha",
+      modelId: "alpha-pro",
+      text: "hello",
+      thinkingEffort: "high",
+    });
+
+    const activeTurnId = await turnStarted.promise;
+    assert.equal(activeTurnId, "turn-alpha-1");
+
+    const steerResp = await harness.steerEngineTurn({
+      turnId: "turn-alpha-1",
+      text: "focus on tests",
+    });
+    assert.deepEqual(steerResp, { accepted: true, message: "queued" });
+    assert.equal(receivedSteers.length, 1);
+    assert.equal(receivedSteers[0].engineId, "alpha");
+
+    const outcome = await turnPromise;
+    assert.equal(outcome.turnId, "turn-alpha-1");
+    assert.equal(outcome.result.stopReason, "done");
+    assert.equal(outcome.result.text, "reply:hello:focus on tests:tok-1");
+    assert.equal(outcome.result.inputTokens, 1200);
+    assert.equal(outcome.result.outputTokens, 300);
+    assert.equal(outcome.result.cacheReadTokens, 400);
+    assert.equal(outcome.result.cacheWriteTokens, 50);
+
+    assert.deepEqual(
+      outcome.events.map((e) => e.kind),
+      [
+        "step_start",
+        "thinking",
+        "tool_use_start",
+        "tool_start",
+        "tool_output_delta",
+        "tool_done",
+        "context_estimate",
+        "text",
+      ],
+    );
+    for (const ev of outcome.events) {
+      assert.equal(ev.turnId, "turn-alpha-1");
+      assert.equal(ev.sessionId, "sess-eng-1");
+    }
+
+    assert.equal(harness.getSetting("lastModel"), "alpha-pro");
+    assert.equal(harness.getStoreValue("turnCount"), 1);
+    assert.equal(harness.getSessionStoreValue("sess-eng-1", "lastTurnId"), "turn-alpha-1");
+
+    // 未实现 steerTurn 的引擎返回 accepted: false
+    const betaSteer = await harness.steerEngineTurn({
+      turnId: "turn-beta-1",
+      engineId: "beta",
+      text: "noop",
+    });
+    assert.equal(betaSteer.accepted, false);
+  } finally {
+    steered.resolve("cleanup");
+    await harness.close();
+  }
+});
+
+test("v2.1 engine run.approve and run.askHuman forward callId=turnId, sessionId, and 30m askHuman timeout", async () => {
+  const plugin = definePlugin({
+    id: "com.example.engwire",
+    version: "2.1.0",
+    setup(ctx) {
+      ctx.engine("runner", {
+        listModels: () => [{ engineId: "runner", modelId: "m1" }],
+        async runTurn(_req, run) {
+          const ap = await run.approve({ title: "Apply patch", action: "write", risk: "medium" });
+          const ans = await run.askHuman({ question: "Continue deployment?", options: ["yes", "no"] });
+          return {
+            stopReason: "done",
+            text: `${ap.approved}:${ans.answered}:${ans.answer ?? ""}`,
+          };
+        },
+      });
+    },
+  });
+
+  // 1. 原始线协议帧核对（精确校验 callId、sessionId 与 30 分钟超时透传）
+  const session = createRawSession(plugin);
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:1",
+    op: "hello",
+    timeoutMs: 3_000,
+    body: {
+      pluginId: "com.example.engwire",
+      pluginVersion: "2.1.0",
+      manifestSha256: TEST_SHA,
+      api: { ...V2_1_RANGE },
+      nonce: TEST_NONCE,
+      concurrency: 4,
+    },
+  });
+  const helloResp = await session.read();
+  assert.equal(helloResp.ok, true);
+  assert.deepEqual(helloResp.body.selected, { major: 2, minor: 1 });
+
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:2",
+    op: "engine.turn_start",
+    timeoutMs: MAX_TIMEOUT_MS,
+    body: {
+      turnId: "turn-wire-99",
+      sessionId: "sess-wire-7",
+      engineId: "runner",
+      modelId: "m1",
+      text: "go",
+    },
+  });
+
+  const approveFrame = await session.read();
+  assert.equal(approveFrame.kind, "request");
+  assert.equal(approveFrame.op, "capability.request");
+  assert.equal(approveFrame.body.capability, "approval.request");
+  assert.equal(approveFrame.body.action, "request");
+  assert.equal(approveFrame.body.callId, "turn-wire-99");
+  assert.equal(approveFrame.body.sessionId, "sess-wire-7");
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "response",
+    id: approveFrame.id,
+    ok: true,
+    body: { data: { approved: true, always: false } },
+  });
+
+  const askFrame = await session.read();
+  assert.equal(askFrame.kind, "request");
+  assert.equal(askFrame.op, "capability.request");
+  assert.equal(askFrame.body.capability, "human.request");
+  assert.equal(askFrame.body.action, "ask");
+  assert.equal(askFrame.body.callId, "turn-wire-99");
+  assert.equal(askFrame.body.sessionId, "sess-wire-7");
+  assert.ok(
+    askFrame.timeoutMs > 600_000 && askFrame.timeoutMs <= 1_800_000,
+    `expected 30m askHuman timeout, got ${askFrame.timeoutMs}`,
+  );
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "response",
+    id: askFrame.id,
+    ok: true,
+    body: { data: { answered: true, answer: "yes" } },
+  });
+
+  const turnResp = await session.read();
+  assert.equal(turnResp.id, "h:2");
+  assert.equal(turnResp.ok, true);
+  assert.equal(turnResp.body.stopReason, "done");
+  assert.equal(turnResp.body.text, "true:true:yes");
+  await session.shutdown("h:3");
+
+  // 2. TestHarness meta 透传核对
+  const capturedMetas = [];
+  const harness = await createTestHarness(plugin, {
+    capabilities: ["approval.request", "human.request"],
+    sessionId: "sess-meta",
+    handlers: {
+      approve: (_req, _sig, meta) => {
+        capturedMetas.push({ kind: "approve", ...meta });
+        return { approved: true };
+      },
+      askHuman: (_req, _sig, meta) => {
+        capturedMetas.push({ kind: "askHuman", ...meta });
+        return { answered: true, answer: "ok" };
+      },
+    },
+  });
+  try {
+    const out = await harness.runEngineTurn({
+      turnId: "turn-meta-42",
+      engineId: "runner",
+      modelId: "m1",
+      text: "hi",
+    });
+    assert.equal(out.result.text, "true:true:ok");
+    assert.deepEqual(capturedMetas, [
+      { kind: "approve", callId: "turn-meta-42", sessionId: "sess-meta" },
+      { kind: "askHuman", callId: "turn-meta-42", sessionId: "sess-meta" },
+    ]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("v2.1 engine.turn_cancel and generic cancel both immediately abort run.signal and allow processStdio kill cleanup", async () => {
+  const started1 = createDeferred();
+  const cancelHookCalled = createDeferred();
+  const killedProcs = [];
+
+  const plugin = definePlugin({
+    id: "com.example.engcancel",
+    version: "2.1.0",
+    setup(ctx) {
+      ctx.engine("cancellable", {
+        listModels: () => [{ engineId: "cancellable", modelId: "m1" }],
+        async runTurn(req, run) {
+          const spawned = await run.processStdio.spawn({ binary: "demo-cli", args: ["--serve"] });
+          started1.resolve(run.turnId);
+          try {
+            await new Promise((_resolve, reject) => {
+              if (run.signal.aborted) {
+                reject(run.signal.reason ?? new Error("aborted"));
+                return;
+              }
+              run.signal.addEventListener("abort", () => reject(run.signal.reason ?? new Error("aborted")), {
+                once: true,
+              });
+            });
+            return { stopReason: "done" };
+          } catch (err) {
+            if (req.text === "throw-on-cancel") {
+              throw err;
+            }
+            return { stopReason: "aborted", errorMessage: "stopped cleanly" };
+          } finally {
+            // 即便 run.signal 已经 aborted，收尾路径中的 kill 仍必须成功发往宿主。
+            await run.processStdio.kill({ procId: spawned.procId, force: true });
+          }
+        },
+        cancelTurn(body) {
+          cancelHookCalled.resolve(body);
+        },
+      });
+    },
+  });
+
+  const harness = await createTestHarness(plugin, {
+    capabilities: ["process.stdio"],
+    sessionId: "sess-cancel",
+  });
+  harness.onProcessStdio({
+    spawn: () => ({ procId: "proc-c1", pid: 2001, resolvedCwd: "/workspace" }),
+    kill: (req) => {
+      killedProcs.push(req);
+      return { ok: true, exited: true, exitCode: 137 };
+    },
+  });
+
+  try {
+    // 1. engine.turn_cancel 通知立即中止 run.signal 并触发 cancelTurn 回调
+    const p1 = harness.runEngineTurn({
+      turnId: "turn-c-1",
+      engineId: "cancellable",
+      modelId: "m1",
+      text: "return-aborted",
+    });
+    await started1.promise;
+    harness.cancelEngineTurn({ turnId: "turn-c-1", sessionId: "sess-cancel", reason: "user_stop" });
+
+    const [outcome1, cancelBody] = await Promise.all([p1, cancelHookCalled.promise]);
+    assert.equal(outcome1.result.stopReason, "aborted");
+    assert.equal(cancelBody.turnId, "turn-c-1");
+    assert.equal(cancelBody.reason, "user_stop");
+    assert.deepEqual(killedProcs, [{ procId: "proc-c1", force: true }]);
+  } finally {
+    await harness.close();
+  }
+
+  // 2. 通用 cancel 通知（按 requestId）同样立即中止 run.signal
+  const started2 = createDeferred();
+  const plugin2 = definePlugin({
+    id: "com.example.engcancel2",
+    version: "2.1.0",
+    setup(ctx) {
+      ctx.engine("waiter", {
+        listModels: () => [{ engineId: "waiter", modelId: "m1" }],
+        async runTurn(_req, run) {
+          started2.resolve();
+          await new Promise((_resolve, reject) => {
+            if (run.signal.aborted) {
+              reject(new Error("aborted"));
+              return;
+            }
+            run.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          });
+          return { stopReason: "done" };
+        },
+      });
+    },
+  });
+
+  const session = createRawSession(plugin2);
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:1",
+    op: "hello",
+    timeoutMs: 3_000,
+    body: {
+      pluginId: "com.example.engcancel2",
+      pluginVersion: "2.1.0",
+      manifestSha256: TEST_SHA,
+      api: { ...V2_1_RANGE },
+      nonce: TEST_NONCE,
+      concurrency: 2,
+    },
+  });
+  await session.read();
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:2",
+    op: "engine.turn_start",
+    timeoutMs: 10_000,
+    body: {
+      turnId: "turn-c-2",
+      sessionId: "sess-2",
+      engineId: "waiter",
+      modelId: "m1",
+      text: "wait",
+    },
+  });
+  await started2.promise;
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "notify",
+    op: "cancel",
+    body: { requestId: "h:2" },
+  });
+  const cancelResp = await session.read();
+  assert.equal(cancelResp.id, "h:2");
+  assert.equal(cancelResp.ok, false);
+  assert.equal(cancelResp.error.code, "cancelled");
+  await session.shutdown("h:3");
+});
+
+test("v2.1 process.stdio permission guard, automatic chunked base64 write, and ordered event fanout with unsubscribe", async () => {
+  const proc1Events = [];
+  const anyEvents = [];
+  const burstDone = createDeferred();
+  const afterUnsubObserved = [];
+  let unsubProc1 = null;
+  let unsubAny = null;
+
+  const largePayload = Buffer.alloc(MAX_STDIO_CHUNK_BYTES * 2 + 1_234);
+  for (let i = 0; i < largePayload.byteLength; i++) {
+    largePayload[i] = i % 251;
+  }
+
+  const plugin = definePlugin({
+    id: "com.example.stdio",
+    version: "2.1.0",
+    api: V2_1_RANGE,
+    setup(ctx) {
+      ctx.tool("run_stdio", async (input) => {
+        if (input.mode === "bad_binary") {
+          await ctx.processStdio.resolve({ binary: "bash" });
+          return { content: "unreachable" };
+        }
+        const resolved = await ctx.processStdio.resolve({
+          binary: "demo-cli",
+          overridePath: "/opt/bin/demo-cli",
+        });
+        const spawned = await ctx.processStdio.spawn({
+          binary: "demo-cli",
+          args: ["--stdio"],
+          cwd: "/workspace/sub",
+          cwdMode: "workspace",
+          env: { FOO: "bar" },
+          stripEnv: ["SECRET_TOKEN"],
+          sandboxMode: "workspace-write",
+          allowWriteDirs: ["/workspace/sub"],
+          tempDir: true,
+          tempDirEnvKey: "DEMO_TMPDIR",
+        });
+
+        unsubProc1 = ctx.processStdio.onEvent(spawned.procId, (ev) => {
+          proc1Events.push(ev);
+          if (ev.kind === "exit") {
+            burstDone.resolve();
+          }
+        });
+        unsubAny = ctx.processStdio.onAnyEvent((ev) => {
+          anyEvents.push(ev);
+        });
+
+        // 1. Uint8Array 大数据自动按 MAX_STDIO_CHUNK_BYTES 分块写入（2 * 180 KiB + 1234 -> 3 块）
+        const writeBinRes = await ctx.processStdio.write(spawned.procId, largePayload);
+        // 2. 请求对象形式（含超限 dataBase64）同样自动分块写入
+        const writeObjRes = await ctx.processStdio.write({
+          procId: spawned.procId,
+          dataBase64: largePayload.toString("base64"),
+        });
+        const closeRes = await ctx.processStdio.closeStdin(spawned.procId);
+        const killRes = await ctx.processStdio.kill(spawned.procId, true);
+
+        return {
+          output: {
+            resolved,
+            spawned,
+            writeBinRes,
+            writeObjRes,
+            closeRes,
+            killRes,
+          },
+        };
+      });
+
+      ctx.tool("unsub_and_check", async () => {
+        unsubProc1?.();
+        unsubAny?.();
+        const lateUnsub = ctx.processStdio.onEvent("proc-after", (ev) => {
+          afterUnsubObserved.push(ev);
+        });
+        lateUnsub();
+        return { content: "unsubscribed" };
+      });
+    },
+  });
+
+  // 1. 未授权 process.stdio 能力必须返回 permission_denied
+  const deniedHarness = await createTestHarness(plugin);
+  try {
+    await assert.rejects(
+      () => deniedHarness.callTool("run_stdio", {}),
+      (err) => err instanceof PluginError && err.code === "permission_denied",
+    );
+  } finally {
+    await deniedHarness.close();
+  }
+
+  // 2. 完整 process.stdio 闭环：mock 校验、分块重组、非法 binary 拒绝、突发 40+ 事件保序不丢帧与退订生效
+  const writtenChunks = [];
+  const spawnReqs = [];
+  const closeReqs = [];
+  const killReqs = [];
+
+  const harness = await createTestHarness(plugin, {
+    capabilities: ["process.stdio"],
+  });
+  harness.onProcessStdio({
+    resolve: (req) => ({
+      found: true,
+      path: req.overridePath || `/usr/local/bin/${req.binary}`,
+      fingerprint: "sha256:demo",
+      sshEnvVar: "SSH_AUTH_SOCK",
+      platform: "darwin-arm64",
+    }),
+    spawn: (req) => {
+      spawnReqs.push(req);
+      return {
+        procId: "proc-live-1",
+        pid: 4242,
+        resolvedCwd: req.cwd || "/workspace",
+        tempDir: req.tempDir ? "/tmp/demo-run-1" : undefined,
+      };
+    },
+    write: (req) => {
+      const raw = Buffer.from(req.dataBase64, "base64");
+      assert.ok(
+        raw.byteLength <= MAX_STDIO_CHUNK_BYTES,
+        `each chunk must be <= ${MAX_STDIO_CHUNK_BYTES} bytes, got ${raw.byteLength}`,
+      );
+      writtenChunks.push(raw);
+      return { bytesWritten: raw.byteLength };
+    },
+    closeStdin: (req) => {
+      closeReqs.push(req);
+      return { ok: true };
+    },
+    kill: (req) => {
+      killReqs.push(req);
+      return { ok: true, exited: true, exitCode: 0 };
+    },
+  });
+
+  try {
+    // 禁止的 shell binary 必须被假宿主拒绝
+    await assert.rejects(
+      () => harness.callTool("run_stdio", { mode: "bad_binary" }),
+      (err) => err instanceof PluginError && err.code === "invalid_argument",
+    );
+
+    const { result } = await harness.callTool("run_stdio", {});
+    const out = result.output;
+    assert.equal(out.resolved.found, true);
+    assert.equal(out.resolved.fingerprint, "sha256:demo");
+    assert.equal(out.resolved.sshEnvVar, "SSH_AUTH_SOCK");
+    assert.equal(out.spawned.procId, "proc-live-1");
+    assert.equal(out.spawned.tempDir, "/tmp/demo-run-1");
+    assert.equal(spawnReqs[0].tempDirEnvKey, "DEMO_TMPDIR");
+    assert.deepEqual(spawnReqs[0].stripEnv, ["SECRET_TOKEN"]);
+
+    // 两次大写入各拆成 3 块（总计 6 块），逐字节拼接后与原数据完全一致
+    assert.equal(writtenChunks.length, 6);
+    assert.equal(out.writeBinRes.bytesWritten, largePayload.byteLength);
+    assert.equal(out.writeObjRes.bytesWritten, largePayload.byteLength);
+    assert.deepEqual(Buffer.concat(writtenChunks.slice(0, 3)), largePayload);
+    assert.deepEqual(Buffer.concat(writtenChunks.slice(3, 6)), largePayload);
+    assert.deepEqual(closeReqs, [{ procId: "proc-live-1" }]);
+    assert.deepEqual(killReqs, [{ procId: "proc-live-1", force: true }]);
+
+    // 突发 40 条 stdout + 1 条其他进程事件 + stderr + exit，验证严格 FIFO 且零丢帧
+    for (let i = 0; i < 40; i++) {
+      harness.emitProcessStdioEvent({
+        procId: "proc-live-1",
+        kind: "stdout",
+        dataBase64: Buffer.from(`chunk-${i}\n`, "utf8").toString("base64"),
+        text: `chunk-${i}\n`,
+      });
+    }
+    harness.emitProcessStdioEvent({
+      procId: "proc-other-2",
+      kind: "stdout",
+      text: "other-proc\n",
+    });
+    harness.emitProcessStdioEvent({
+      procId: "proc-live-1",
+      kind: "stderr",
+      text: "warn\n",
+    });
+    harness.emitProcessStdioEvent({
+      procId: "proc-live-1",
+      kind: "exit",
+      exitCode: 0,
+    });
+
+    await burstDone.promise;
+    assert.equal(proc1Events.length, 42);
+    for (let i = 0; i < 40; i++) {
+      assert.equal(proc1Events[i].kind, "stdout");
+      assert.equal(proc1Events[i].text, `chunk-${i}\n`);
+    }
+    assert.equal(proc1Events[40].kind, "stderr");
+    assert.equal(proc1Events[41].kind, "exit");
+    assert.equal(proc1Events[41].exitCode, 0);
+
+    // onAnyEvent 收到全部 43 条事件（含 proc-other-2）
+    assert.equal(anyEvents.length, 43);
+    assert.equal(anyEvents[40].procId, "proc-other-2");
+
+    // 退订后不再接收新事件
+    await harness.callTool("unsub_and_check", {});
+    harness.emitProcessStdioEvent({ procId: "proc-live-1", kind: "stdout", text: "after-unsub" });
+    harness.emitProcessStdioEvent({ procId: "proc-after", kind: "error", message: "late" });
+    await harness.ping();
+    assert.equal(proc1Events.length, 42);
+    assert.equal(anyEvents.length, 43);
+    assert.equal(afterUnsubObserved.length, 0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("v2.1 engine.turn_start forwards systemPromptAppend, briefing, mcpServers, mediaUri and exposes run.media.read", async () => {
+  let receivedReq = null;
+  let readMediaObj = null;
+
+  const plugin = definePlugin({
+    id: "com.example.engine-context",
+    version: "1.0.0",
+    api: V2_1_RANGE,
+    setup(ctx) {
+      ctx.engine("ctx-engine", {
+        listModels: () => [],
+        async runTurn(req, run) {
+          receivedReq = req;
+          const ref = req.attachments?.[0]?.mediaUri;
+          if (ref) {
+            readMediaObj = await run.media.read(ref);
+          }
+          await run.emit({ kind: "text", text: "ok" });
+          return { stopReason: "done", text: "ok" };
+        },
+      });
+    },
+  });
+
+  const pngBase64 = Buffer.from("fake-png-bytes").toString("base64");
+  const harness = await createTestHarness(plugin, {
+    capabilities: ["media.rw"],
+    media: {
+      "media://_session/shot.png": {
+        uri: "media://_session/shot.png",
+        mimeType: "image/png",
+        dataBase64: pngBase64,
+        size: 14,
+      },
+    },
+  });
+
+  try {
+    const out = await harness.runEngineTurn({
+      turnId: "t-ctx-1",
+      sessionId: "s-ctx-1",
+      engineId: "ctx-engine",
+      modelId: "demo-1",
+      text: "check image",
+      attachments: [
+        {
+          uri: "/data/session-media/shot.png",
+          mediaUri: "media://_session/shot.png",
+          mimeType: "image/png",
+          alt: "shot.png",
+        },
+      ],
+      systemPromptAppend: "Follow strict review rules.",
+      briefing: "Forked history summary.",
+      mcpServers: [
+        {
+          name: "plume",
+          url: "http://127.0.0.1:43210/mcp/r1",
+          headers: { Authorization: "Bearer secret-tok" },
+        },
+      ],
+    });
+    assert.equal(out.result.stopReason, "done");
+    assert.equal(receivedReq?.systemPromptAppend, "Follow strict review rules.");
+    assert.equal(receivedReq?.briefing, "Forked history summary.");
+    assert.deepEqual(receivedReq?.mcpServers, [
+      {
+        name: "plume",
+        url: "http://127.0.0.1:43210/mcp/r1",
+        headers: { Authorization: "Bearer secret-tok" },
+      },
+    ]);
+    assert.equal(readMediaObj?.mimeType, "image/png");
+    assert.equal(readMediaObj?.dataBase64, pngBase64);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("v2.1 engine.models normalizes and forwards optional slash commands", async () => {
+  const plugin = definePlugin({
+    id: "com.example.engine-commands",
+    version: "2.1.0",
+    api: V2_1_RANGE,
+    setup(ctx) {
+      ctx.engine("alpha", {
+        listModels: () => ({
+          models: [{ engineId: "alpha", modelId: "alpha-1", name: "Alpha One" }],
+          commands: [
+            {
+              name: "review",
+              description: "Review pending changes",
+              argumentHint: "[path]",
+            },
+            {
+              engineId: "custom-alpha",
+              name: "compact",
+            },
+            {
+              name: "   ",
+              description: "ignored blank command",
+            },
+          ],
+        }),
+        runTurn: async () => ({ stopReason: "done" }),
+      });
+
+      ctx.engine("beta", {
+        listModels: () => ({
+          models: [{ engineId: "beta", modelId: "beta-1" }],
+          commands: [{ name: "plan", description: "Draft a step-by-step plan" }],
+        }),
+        runTurn: async () => ({ stopReason: "done" }),
+      });
+
+      ctx.engine("gamma", {
+        listModels: () => [{ engineId: "gamma", modelId: "gamma-1" }],
+        runTurn: async () => ({ stopReason: "done" }),
+      });
+    },
+  });
+
+  const harness = await createTestHarness(plugin);
+  try {
+    const gammaOnly = await harness.listEngineModels({ engineId: "gamma" });
+    assert.equal(gammaOnly.models.length, 1);
+    assert.equal("commands" in gammaOnly, false);
+
+    const alphaOnly = await harness.listEngineModels({ engineId: "alpha" });
+    assert.equal(alphaOnly.models.length, 1);
+    assert.deepEqual(alphaOnly.commands, [
+      {
+        engineId: "alpha",
+        name: "review",
+        description: "Review pending changes",
+        argumentHint: "[path]",
+      },
+      {
+        engineId: "custom-alpha",
+        name: "compact",
+      },
+    ]);
+
+    const all = await harness.listEngineModels();
+    assert.equal(all.models.length, 3);
+    assert.deepEqual(all.commands, [
+      {
+        engineId: "alpha",
+        name: "review",
+        description: "Review pending changes",
+        argumentHint: "[path]",
+      },
+      {
+        engineId: "custom-alpha",
+        name: "compact",
+      },
+      {
+        engineId: "beta",
+        name: "plan",
+        description: "Draft a step-by-step plan",
+      },
+    ]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("v2.1 engine.turn_start forwards action and resetSession, and emit forwards diff fields, compaction, and session_title", async () => {
+  assert.equal(ENGINE_TURN_EVENT_KINDS.includes("compaction"), true);
+  assert.equal(ENGINE_TURN_EVENT_KINDS.includes("session_title"), true);
+  assert.equal(isValidEngineTurnEventKind("compaction"), true);
+  assert.equal(isValidEngineTurnEventKind("session_title"), true);
+  assert.equal(isValidEngineTurnEventKind("unknown_kind"), false);
+
+  const receivedReqs = [];
+  const plugin = definePlugin({
+    id: "com.example.engine-v21-ux",
+    version: "2.1.0",
+    api: V2_1_RANGE,
+    setup(ctx) {
+      ctx.engine("ux-engine", {
+        listModels: () => [{ engineId: "ux-engine", modelId: "ux-1" }],
+        async runTurn(req, run) {
+          receivedReqs.push(req);
+          if (req.action === "compact") {
+            await run.emit({
+              kind: "compaction",
+              text: "Compacted 16 messages into summary",
+              usedTokens: 4200,
+              windowTokens: 200_000,
+            });
+            return { stopReason: "done", text: "compacted" };
+          }
+          if (req.action === "title") {
+            await run.emit({
+              kind: "session_title",
+              text: "Fix streaming diff rendering",
+            });
+            return { stopReason: "done", text: "Fix streaming diff rendering" };
+          }
+          await run.emit({
+            kind: "tool_done",
+            toolCallId: "tc-edit-1",
+            toolName: "edit_file",
+            toolOutput: "updated src/app.ts",
+            diffPath: "src/app.ts",
+            diffOld: "const count = 1;\n",
+            diffNew: "const count = 2;\n",
+          });
+          await run.emit({
+            kind: "tool_done",
+            toolCallId: "tc-create-2",
+            toolName: "write_file",
+            toolOutput: "created src/new.ts",
+            diffPath: "src/new.ts",
+            diffOld: "",
+            diffNew: "export const ready = true;\n",
+          });
+          await run.emit({
+            kind: "session_title",
+            text: "Update counter module",
+          });
+          return { stopReason: "done", text: "applied" };
+        },
+      });
+    },
+  });
+
+  const harness = await createTestHarness(plugin, { sessionId: "sess-ux-1" });
+  try {
+    const mainTurn = await harness.runEngineTurn({
+      turnId: "t-ux-1",
+      engineId: "ux-engine",
+      modelId: "ux-1",
+      text: "update counter",
+      resetSession: true,
+      systemPromptAppend: "Keep diffs minimal.",
+      briefing: "Previous work summary.",
+      mcpServers: [{ name: "local", url: "http://127.0.0.1:4100/mcp" }],
+    });
+    assert.equal(mainTurn.result.stopReason, "done");
+    assert.equal(receivedReqs[0].resetSession, true);
+    assert.equal(receivedReqs[0].action, undefined);
+    assert.equal(receivedReqs[0].systemPromptAppend, "Keep diffs minimal.");
+    assert.equal(receivedReqs[0].briefing, "Previous work summary.");
+    assert.deepEqual(receivedReqs[0].mcpServers, [{ name: "local", url: "http://127.0.0.1:4100/mcp" }]);
+    assert.deepEqual(
+      mainTurn.events.map((e) => e.kind),
+      ["tool_done", "tool_done", "session_title"],
+    );
+    assert.equal(mainTurn.events[0].diffPath, "src/app.ts");
+    assert.equal(mainTurn.events[0].diffOld, "const count = 1;\n");
+    assert.equal(mainTurn.events[0].diffNew, "const count = 2;\n");
+    assert.equal(mainTurn.events[1].diffPath, "src/new.ts");
+    assert.equal(mainTurn.events[1].diffOld, "");
+    assert.equal(mainTurn.events[1].diffNew, "export const ready = true;\n");
+    assert.equal(mainTurn.events[2].text, "Update counter module");
+
+    const compactTurn = await harness.runEngineTurn({
+      turnId: "t-ux-2",
+      engineId: "ux-engine",
+      action: "compact",
+      resetSession: false,
+    });
+    assert.equal(compactTurn.result.text, "compacted");
+    assert.equal(receivedReqs[1].action, "compact");
+    assert.equal(receivedReqs[1].resetSession, false);
+    assert.equal(compactTurn.events.length, 1);
+    assert.equal(compactTurn.events[0].kind, "compaction");
+    assert.equal(compactTurn.events[0].text, "Compacted 16 messages into summary");
+    assert.equal(compactTurn.events[0].usedTokens, 4200);
+    assert.equal(compactTurn.events[0].windowTokens, 200_000);
+
+    const titleTurn = await harness.runEngineTurn({
+      turnId: "t-ux-3",
+      engineId: "ux-engine",
+      action: "title",
+    });
+    assert.equal(titleTurn.result.text, "Fix streaming diff rendering");
+    assert.equal(receivedReqs[2].action, "title");
+    assert.equal(titleTurn.events[0].kind, "session_title");
+    assert.equal(titleTurn.events[0].text, "Fix streaming diff rendering");
+
+    const emptyActionTurn = await harness.runEngineTurn({
+      turnId: "t-ux-4",
+      engineId: "ux-engine",
+      action: "",
+    });
+    assert.equal(emptyActionTurn.result.stopReason, "done");
+    assert.equal(receivedReqs[3].action, undefined);
+
+    const beforeInvalidCount = receivedReqs.length;
+    for (const badAction of ["invalid", "sync_state", "COMPACT"]) {
+      await assert.rejects(
+        () =>
+          harness.runEngineTurn({
+            turnId: `t-ux-bad-${badAction}`,
+            engineId: "ux-engine",
+            action: badAction,
+          }),
+        (err) => err instanceof PluginError && err.code === "invalid_argument",
+      );
+    }
+    assert.equal(receivedReqs.length, beforeInvalidCount);
+
+    const allEvents = harness.engineEvents();
+    assert.equal(allEvents.filter((e) => e.kind === "compaction").length, 1);
+    assert.equal(allEvents.filter((e) => e.kind === "session_title").length, 3);
+  } finally {
+    await harness.close();
+  }
+
+  // 非法类型校验：action 非字符串或 resetSession 非布尔必须返回 invalid_argument。
+  const session = createRawSession(plugin);
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:1",
+    op: "hello",
+    timeoutMs: 3_000,
+    body: {
+      pluginId: "com.example.engine-v21-ux",
+      pluginVersion: "2.1.0",
+      manifestSha256: TEST_SHA,
+      api: { ...V2_1_RANGE },
+      nonce: TEST_NONCE,
+      concurrency: 2,
+    },
+  });
+  await session.read();
+
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:2",
+    op: "engine.turn_start",
+    timeoutMs: 5_000,
+    body: {
+      turnId: "t-bad-action",
+      sessionId: "sess-ux-1",
+      engineId: "ux-engine",
+      action: 42,
+    },
+  });
+  const badActionResp = await session.read();
+  assert.equal(badActionResp.ok, false);
+  assert.equal(badActionResp.error.code, "invalid_argument");
+
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:3",
+    op: "engine.turn_start",
+    timeoutMs: 5_000,
+    body: {
+      turnId: "t-bad-reset",
+      sessionId: "sess-ux-1",
+      engineId: "ux-engine",
+      resetSession: "yes",
+    },
+  });
+  const badResetResp = await session.read();
+  assert.equal(badResetResp.ok, false);
+  assert.equal(badResetResp.error.code, "invalid_argument");
+
+  await session.shutdown("h:4");
+});
+
+test("v2.1 run.askHuman and ctx.askHuman forward actionUrl and actionLabel end-to-end", async () => {
+  const plugin = definePlugin({
+    id: "com.example.ask-action",
+    version: "2.1.0",
+    api: V2_1_RANGE,
+    setup(ctx) {
+      ctx.engine("auth-engine", {
+        listModels: () => [{ engineId: "auth-engine", modelId: "m1" }],
+        async runTurn(_req, run) {
+          const res = await run.askHuman({
+            question: "Complete device sign-in in browser",
+            options: ["Completed", "Cancel"],
+            actionUrl: "https://example.com/device?code=ABCD",
+            actionLabel: "Open Sign-in Page",
+          });
+          return { stopReason: "done", text: res.answer ?? "" };
+        },
+      });
+
+      ctx.tool("confirm_link", async (_input, run) => {
+        const res = await run.askHuman({
+          question: "Verify release checklist",
+          actionUrl: "https://example.com/releases/2.1",
+          actionLabel: "View Checklist",
+        });
+        return { content: res.answer ?? "" };
+      });
+
+      ctx.onCommand("login", async () => {
+        const res = await ctx.askHuman({
+          question: "Authorize CLI session",
+          actionUrl: "https://example.com/oauth/start",
+          actionLabel: "Authorize",
+        });
+        return { handled: true, output: res.answer ?? "" };
+      });
+    },
+  });
+
+  // 1. TestHarness 端到端往返（EngineTurnRun.askHuman、ToolRunContext.askHuman、PluginContext.askHuman）
+  const captured = [];
+  const harness = await createTestHarness(plugin, {
+    capabilities: ["human.request"],
+    sessionId: "sess-ask-1",
+    handlers: {
+      askHuman: (req, _sig, meta) => {
+        captured.push({ req, meta });
+        return { answered: true, answer: `ok:${req.actionLabel ?? ""}` };
+      },
+    },
+  });
+
+  try {
+    const turnOut = await harness.runEngineTurn({
+      turnId: "turn-ask-1",
+      engineId: "auth-engine",
+      modelId: "m1",
+      text: "sign in",
+    });
+    assert.equal(turnOut.result.text, "ok:Open Sign-in Page");
+
+    const toolOut = await harness.callTool("confirm_link", {}, { callId: "call-ask-2" });
+    assert.equal(toolOut.result.content, "ok:View Checklist");
+
+    const cmdOut = await harness.execCommand({ command: "login", prefix: "/" });
+    assert.equal(cmdOut.handled, true);
+    assert.equal(cmdOut.output, "ok:Authorize");
+
+    assert.equal(captured.length, 3);
+    assert.deepEqual(captured[0], {
+      req: {
+        question: "Complete device sign-in in browser",
+        options: ["Completed", "Cancel"],
+        actionUrl: "https://example.com/device?code=ABCD",
+        actionLabel: "Open Sign-in Page",
+      },
+      meta: { callId: "turn-ask-1", sessionId: "sess-ask-1" },
+    });
+    assert.deepEqual(captured[1], {
+      req: {
+        question: "Verify release checklist",
+        actionUrl: "https://example.com/releases/2.1",
+        actionLabel: "View Checklist",
+      },
+      meta: { callId: "call-ask-2", sessionId: "sess-ask-1" },
+    });
+    assert.deepEqual(captured[2], {
+      req: {
+        question: "Authorize CLI session",
+        actionUrl: "https://example.com/oauth/start",
+        actionLabel: "Authorize",
+      },
+      meta: { callId: undefined, sessionId: "sess-ask-1" },
+    });
+
+    assert.deepEqual(harness.humanRequests(), [
+      captured[0].req,
+      captured[1].req,
+      captured[2].req,
+    ]);
+  } finally {
+    await harness.close();
+  }
+
+  // 2. 原始线协议帧校验 ctx.askHuman 的 payload 与 30 分钟超时预算
+  const session = createRawSession(plugin);
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:1",
+    op: "hello",
+    timeoutMs: 3_000,
+    body: {
+      pluginId: "com.example.ask-action",
+      pluginVersion: "2.1.0",
+      manifestSha256: TEST_SHA,
+      api: { ...V2_1_RANGE },
+      nonce: TEST_NONCE,
+      concurrency: 2,
+    },
+  });
+  await session.read();
+
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:2",
+    op: "command.exec",
+    timeoutMs: MAX_TIMEOUT_MS,
+    body: { command: "login", prefix: "/", sessionId: "sess-raw-ask" },
+  });
+  const askFrame = await session.read();
+  assert.equal(askFrame.kind, "request");
+  assert.equal(askFrame.op, "capability.request");
+  assert.equal(askFrame.body.capability, "human.request");
+  assert.equal(askFrame.body.action, "ask");
+  assert.equal(askFrame.body.sessionId, "sess-raw-ask");
+  assert.deepEqual(askFrame.body.payload, {
+    question: "Authorize CLI session",
+    actionUrl: "https://example.com/oauth/start",
+    actionLabel: "Authorize",
+  });
+  assert.ok(
+    askFrame.timeoutMs > 600_000 && askFrame.timeoutMs <= 1_800_000,
+    `expected 30m ctx.askHuman timeout, got ${askFrame.timeoutMs}`,
+  );
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "response",
+    id: askFrame.id,
+    ok: true,
+    body: { data: { answered: true, answer: "authorized" } },
+  });
+  const cmdResp = await session.read();
+  assert.equal(cmdResp.id, "h:2");
+  assert.equal(cmdResp.ok, true);
+  assert.equal(cmdResp.body.output, "authorized");
+  await session.shutdown("h:3");
+});
+
+test("v2.1 media.read throws invalid_result when chunk stream stalls before EOF", async () => {
+  const plugin = definePlugin({
+    id: "com.example.media-stall",
+    version: "2.1.0",
+    setup(ctx) {
+      ctx.tool("read_stalled", {
+        description: "read stalled chunked media",
+        inputSchema: { type: "object", properties: {} },
+        async run(_input, callCtx) {
+          await callCtx.media.read("media://_session/stalled.png");
+          return { content: "should-not-succeed" };
+        },
+      });
+    },
+  });
+
+  const session = createRawSession(plugin);
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:1",
+    op: "hello",
+    timeoutMs: 3_000,
+    body: {
+      pluginId: "com.example.media-stall",
+      pluginVersion: "2.1.0",
+      manifestSha256: TEST_SHA,
+      api: { ...V2_1_RANGE },
+      nonce: TEST_NONCE,
+      concurrency: 2,
+    },
+  });
+  await session.read();
+
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "request",
+    id: "h:2",
+    op: "tool.call",
+    timeoutMs: 5_000,
+    body: { callId: "c-stall", sessionId: "s-stall", tool: "read_stalled", input: {} },
+  });
+
+  const firstReq = await session.read();
+  assert.equal(firstReq.op, "capability.request");
+  assert.equal(firstReq.body.capability, "media.rw");
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "response",
+    id: firstReq.id,
+    ok: true,
+    body: {
+      data: {
+        uri: "media://_session/stalled.png",
+        mimeType: "image/png",
+        dataBase64: Buffer.from("part1").toString("base64"),
+        size: 100,
+        eof: false,
+        nextOffset: 5,
+      },
+    },
+  });
+
+  const secondReq = await session.read();
+  assert.equal(secondReq.op, "capability.request");
+  session.send({
+    v: PROTOCOL_VERSION,
+    kind: "response",
+    id: secondReq.id,
+    ok: true,
+    body: {
+      data: {
+        uri: "media://_session/stalled.png",
+        mimeType: "image/png",
+        dataBase64: "",
+        size: 100,
+        eof: false,
+        nextOffset: 5, // 停滞的 nextOffset：不得静默返回截断字节
+      },
+    },
+  });
+
+  const toolResp = await session.read();
+  assert.equal(toolResp.id, "h:2");
+  assert.equal(toolResp.ok, false);
+  assert.equal(toolResp.error.code, "invalid_result");
+  await session.shutdown("h:3");
+});
+
+function createRawFakePlugin(onRequest) {
+  return {
+    identity: {
+      id: "com.example.raw-peer",
+      version: "2.1.0",
+      api: { ...V2_1_RANGE },
+    },
+    serve(input, output) {
+      return new Promise((resolve) => {
+        let buf = Buffer.alloc(0);
+        const send = (env) => {
+          output.write(encodeFrame(env));
+        };
+        const onEnd = () => resolve();
+        input.on("data", (chunk) => {
+          const incoming = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+          buf = buf.byteLength === 0 ? incoming : Buffer.concat([buf, incoming]);
+          while (true) {
+            const nl = buf.indexOf(0x0a);
+            if (nl < 0) break;
+            const line = buf.subarray(0, nl);
+            buf = buf.subarray(nl + 1);
+            const env = decodeFrame(line);
+            if (env.kind !== "request") continue;
+            if (env.op === "hello") {
+              send({
+                v: PROTOCOL_VERSION,
+                kind: "response",
+                id: env.id,
+                ok: true,
+                body: {
+                  pluginId: env.body.pluginId,
+                  pluginVersion: env.body.pluginVersion,
+                  manifestSha256: env.body.manifestSha256,
+                  selected: { major: 2, minor: 1 },
+                  nonce: env.body.nonce,
+                  concurrency: 4,
+                  features: ["channels-v2"],
+                },
+              });
+              continue;
+            }
+            if (env.op === "shutdown") {
+              send({ v: PROTOCOL_VERSION, kind: "response", id: env.id, ok: true, body: {} });
+              continue;
+            }
+            onRequest(env, send);
+          }
+        });
+        input.on("end", onEnd);
+        input.on("close", onEnd);
+      });
+    },
+  };
+}
+
+test("v2.1 protocol alignment constants, action whitelist, and validateAskHumanAction edge cases", () => {
+  assert.equal(MAX_ENGINE_DIFF_BYTES, 256 * 1024);
+  assert.equal(MAX_ENGINE_DIFF_PATH_BYTES, 4096);
+  assert.equal(MAX_ENGINE_SLASH_COMMANDS, 128);
+  assert.equal(MAX_ASK_HUMAN_ACTION_URL_LEN, 2048);
+  assert.equal(MAX_ASK_HUMAN_ACTION_LABEL_LEN, 80);
+  assert.deepEqual(ENGINE_TURN_ACTIONS, ["compact", "title"]);
+
+  assert.equal(isValidEngineTurnAction(""), true);
+  assert.equal(isValidEngineTurnAction("compact"), true);
+  assert.equal(isValidEngineTurnAction("title"), true);
+  assert.equal(isValidEngineTurnAction("invalid"), false);
+  assert.equal(isValidEngineTurnAction("COMPACT"), false);
+
+  const exactUrl = `https://example.com/${"p".repeat(MAX_ASK_HUMAN_ACTION_URL_LEN - "https://example.com/".length)}`;
+  const exactLabel = "验".repeat(MAX_ASK_HUMAN_ACTION_LABEL_LEN);
+  assert.doesNotThrow(() => validateAskHumanAction(undefined, undefined));
+  assert.doesNotThrow(() => validateAskHumanAction("", ""));
+  assert.doesNotThrow(() => validateAskHumanAction(exactUrl, exactLabel));
+  assert.doesNotThrow(() => validateAskHumanAction("https://example.com/@user?email=a@b.com", "Open Sign-in"));
+  assert.doesNotThrow(() => validateAskHumanAction("https://[::1]:8443/auth", "Sign in"));
+
+  const badUrls = [
+    "http://example.com/auth",
+    "HTTPS://example.com/auth",
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+    "https:///only-path",
+    "https://:443/no-host",
+    "https://user:pass@example.com/auth",
+    "https://user@example.com/auth",
+    "https://@example.com/auth",
+    "https://:@example.com/auth",
+    "https://example.com\\@evil.com",
+    "https://example.com/a\nb",
+    "https://example.com/a\x00b",
+    "https://example.com/a b",
+    "https://example.com/a\tb",
+    `${exactUrl}x`,
+    `https://example.com/${"中".repeat(680)}`,
+  ];
+  for (const url of badUrls) {
+    assert.throws(
+      () => validateAskHumanAction(url, "Open"),
+      (err) => err instanceof PluginError && err.code === "invalid_argument",
+      `expected actionUrl to be rejected: ${url.slice(0, 64)}`,
+    );
+  }
+
+  const badLabels = [
+    "验".repeat(MAX_ASK_HUMAN_ACTION_LABEL_LEN + 1),
+    "a".repeat(MAX_ASK_HUMAN_ACTION_LABEL_LEN + 1),
+    "   ",
+    "bad\nlabel",
+    "bad\tlabel",
+    "bad\x00label",
+  ];
+  for (const label of badLabels) {
+    assert.throws(
+      () => validateAskHumanAction("https://example.com/ok", label),
+      (err) => err instanceof PluginError && err.code === "invalid_argument",
+      `expected actionLabel to be rejected: ${JSON.stringify(label.slice(0, 32))}`,
+    );
+  }
+});
+
+test("v2.1 engine.turn_event diff limits enforced in EngineTurnRun.emit and testing.ts fake host", async () => {
+  const plugin = definePlugin({
+    id: "com.example.diff-bounds",
+    version: "2.1.0",
+    api: V2_1_RANGE,
+    setup(ctx) {
+      ctx.engine("diff-engine", {
+        listModels: () => [{ engineId: "diff-engine", modelId: "m1" }],
+        async runTurn(req, run) {
+          switch (req.text) {
+            case "exact":
+              await run.emit({
+                kind: "tool_done",
+                toolCallId: "tc-exact",
+                toolName: "edit_file",
+                diffPath: "a".repeat(MAX_ENGINE_DIFF_PATH_BYTES),
+                diffOld: "o".repeat(MAX_ENGINE_DIFF_BYTES),
+                diffNew: "n".repeat(MAX_ENGINE_DIFF_BYTES),
+              });
+              return { stopReason: "done", text: "exact-ok" };
+            case "diffOld-over":
+              await run.emit({
+                kind: "tool_done",
+                diffPath: "src/app.ts",
+                diffOld: "o".repeat(MAX_ENGINE_DIFF_BYTES + 1),
+              });
+              return { stopReason: "done" };
+            case "diffOld-utf8-over":
+              await run.emit({
+                kind: "tool_done",
+                diffPath: "src/app.ts",
+                diffOld: "中".repeat(Math.floor(MAX_ENGINE_DIFF_BYTES / 3) + 1),
+              });
+              return { stopReason: "done" };
+            case "diffNew-over":
+              await run.emit({
+                kind: "tool_done",
+                diffPath: "src/app.ts",
+                diffNew: "n".repeat(MAX_ENGINE_DIFF_BYTES + 1),
+              });
+              return { stopReason: "done" };
+            case "diffPath-over":
+              await run.emit({
+                kind: "tool_done",
+                diffPath: "a".repeat(MAX_ENGINE_DIFF_PATH_BYTES + 1),
+              });
+              return { stopReason: "done" };
+            case "diffPath-nul":
+              await run.emit({
+                kind: "tool_done",
+                diffPath: "src/a\0.ts",
+              });
+              return { stopReason: "done" };
+            default:
+              return { stopReason: "done" };
+          }
+        },
+      });
+    },
+  });
+
+  const harness = await createTestHarness(plugin, { sessionId: "sess-diff" });
+  try {
+    const exactOut = await harness.runEngineTurn({
+      engineId: "diff-engine",
+      text: "exact",
+    });
+    assert.equal(exactOut.result.text, "exact-ok");
+    assert.equal(exactOut.events.length, 1);
+    assert.equal(exactOut.events[0].diffPath.length, MAX_ENGINE_DIFF_PATH_BYTES);
+    assert.equal(exactOut.events[0].diffOld.length, MAX_ENGINE_DIFF_BYTES);
+    assert.equal(exactOut.events[0].diffNew.length, MAX_ENGINE_DIFF_BYTES);
+
+    for (const mode of [
+      "diffOld-over",
+      "diffOld-utf8-over",
+      "diffNew-over",
+      "diffPath-over",
+      "diffPath-nul",
+    ]) {
+      await assert.rejects(
+        () => harness.runEngineTurn({ engineId: "diff-engine", text: mode }),
+        (err) => err instanceof PluginError && err.code === "invalid_argument",
+        `expected emit failure for ${mode}`,
+      );
+    }
+  } finally {
+    await harness.close();
+  }
+
+  // testing.ts 假宿主拦截原始帧绕过：超限 diffOld/diffNew/diffPath 与 NUL 均被丢弃，仅合法事件入列。
+  const rawPeer = createRawFakePlugin((env, send) => {
+    if (env.op === "engine.turn_start") {
+      const turnId = env.body.turnId;
+      const sessionId = env.body.sessionId;
+      send({
+        v: PROTOCOL_VERSION,
+        kind: "notify",
+        op: "engine.turn_event",
+        body: { turnId, sessionId, kind: "tool_done", diffOld: "o".repeat(MAX_ENGINE_DIFF_BYTES + 1) },
+      });
+      send({
+        v: PROTOCOL_VERSION,
+        kind: "notify",
+        op: "engine.turn_event",
+        body: { turnId, sessionId, kind: "tool_done", diffNew: "n".repeat(MAX_ENGINE_DIFF_BYTES + 1) },
+      });
+      send({
+        v: PROTOCOL_VERSION,
+        kind: "notify",
+        op: "engine.turn_event",
+        body: { turnId, sessionId, kind: "tool_done", diffPath: "a".repeat(MAX_ENGINE_DIFF_PATH_BYTES + 1) },
+      });
+      send({
+        v: PROTOCOL_VERSION,
+        kind: "notify",
+        op: "engine.turn_event",
+        body: { turnId, sessionId, kind: "tool_done", diffPath: "bad\0path" },
+      });
+      send({
+        v: PROTOCOL_VERSION,
+        kind: "notify",
+        op: "engine.turn_event",
+        body: { turnId, sessionId, kind: "text", text: "valid-event" },
+      });
+      send({
+        v: PROTOCOL_VERSION,
+        kind: "response",
+        id: env.id,
+        ok: true,
+        body: { stopReason: "done", text: "ok" },
+      });
+    }
+  });
+
+  const rawHarness = await createTestHarness(rawPeer, { sessionId: "sess-raw-diff" });
+  try {
+    const out = await rawHarness.runEngineTurn({ engineId: "raw", text: "go" });
+    assert.equal(out.result.stopReason, "done");
+    assert.equal(out.events.length, 1);
+    assert.equal(out.events[0].kind, "text");
+    assert.equal(out.events[0].text, "valid-event");
+    assert.equal(rawHarness.engineEvents().length, 1);
+  } finally {
+    await rawHarness.close();
+  }
+});
+
+test("v2.1 askHuman rejects invalid actionUrl and actionLabel in both server.ts and testing.ts fake host", async () => {
+  const exactUrl = `https://example.com/${"p".repeat(MAX_ASK_HUMAN_ACTION_URL_LEN - "https://example.com/".length)}`;
+  const exactLabel = "验".repeat(MAX_ASK_HUMAN_ACTION_LABEL_LEN);
+
+  const plugin = definePlugin({
+    id: "com.example.ask-guard",
+    version: "2.1.0",
+    api: V2_1_RANGE,
+    setup(ctx) {
+      ctx.engine("guard-engine", {
+        listModels: () => [{ engineId: "guard-engine", modelId: "m1" }],
+        async runTurn(req, run) {
+          const payload = JSON.parse(req.text);
+          const res = await run.askHuman({
+            question: "Please confirm",
+            actionUrl: payload.actionUrl,
+            actionLabel: payload.actionLabel,
+          });
+          return { stopReason: "done", text: res.answer ?? "" };
+        },
+      });
+
+      // 通过底层 ctx.capability 直接发送原始 human.request 帧，验证 testing.ts 假宿主独立拦截能力。
+      ctx.tool("raw_human_cap", async (input) => {
+        const res = await ctx.capability("human.request", "ask", {
+          question: "Raw wire ask",
+          ...(input.actionUrl !== undefined ? { actionUrl: input.actionUrl } : {}),
+          ...(input.actionLabel !== undefined ? { actionLabel: input.actionLabel } : {}),
+        });
+        return { output: res.data };
+      });
+    },
+  });
+
+  let hostCalls = 0;
+  const harness = await createTestHarness(plugin, {
+    capabilities: ["human.request"],
+    sessionId: "sess-ask-guard",
+    handlers: {
+      askHuman: () => {
+        hostCalls++;
+        return { answered: true, answer: "confirmed" };
+      },
+    },
+  });
+
+  try {
+    const okOut = await harness.runEngineTurn({
+      engineId: "guard-engine",
+      text: JSON.stringify({ actionUrl: exactUrl, actionLabel: exactLabel }),
+    });
+    assert.equal(okOut.result.text, "confirmed");
+    assert.equal(hostCalls, 1);
+    assert.equal(harness.humanRequests().length, 1);
+
+    const invalidCases = [
+      { actionUrl: "http://example.com/auth" },
+      { actionUrl: "javascript:alert(1)" },
+      { actionUrl: "https://user:pass@example.com/auth" },
+      { actionUrl: "https://@example.com/auth" },
+      { actionUrl: `${exactUrl}x` },
+      { actionUrl: "https://example.com/a\nb" },
+      { actionUrl: "https://example.com/a b" },
+      { actionLabel: "验".repeat(MAX_ASK_HUMAN_ACTION_LABEL_LEN + 1) },
+      { actionLabel: "   " },
+      { actionLabel: "bad\nlabel" },
+    ];
+
+    for (const bad of invalidCases) {
+      await assert.rejects(
+        () => harness.runEngineTurn({ engineId: "guard-engine", text: JSON.stringify(bad) }),
+        (err) => err instanceof PluginError && err.code === "invalid_argument",
+        `run.askHuman should reject ${JSON.stringify(bad)}`,
+      );
+      await assert.rejects(
+        () => harness.callTool("raw_human_cap", bad),
+        (err) => err instanceof PluginError && err.code === "invalid_argument",
+        `testing.ts fake host should reject raw wire human.request ${JSON.stringify(bad)}`,
+      );
+    }
+    // 非法请求不得进入假宿主处理函数或记录列表。
+    assert.equal(hostCalls, 1);
+    assert.equal(harness.humanRequests().length, 1);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("v2.1 engine.models commands 128 cap and strict validation in server.ts and testing.ts fake host", async () => {
+  // 1. server.ts 安全规范化：过滤非法 name、裁剪超长 description/argumentHint，单引擎与多引擎汇总均不超过 128 条。
+  const plugin = definePlugin({
+    id: "com.example.cmd-limits",
+    version: "2.1.0",
+    api: V2_1_RANGE,
+    setup(ctx) {
+      ctx.engine("eng-a", {
+        listModels: () => {
+          const commands = [
+            { name: "has space", description: "invalid name with space" },
+            { name: "bad\tcmd", description: "invalid name with tab" },
+            { name: "a".repeat(65), description: "invalid name > 64 chars" },
+            { name: "   ", description: "blank" },
+            {
+              engineId: "BadEngineId",
+              name: "sanitized",
+              description: `${"d".repeat(255)}x\nmore-overflow`,
+              argumentHint: "h".repeat(150),
+            },
+          ];
+          for (let i = 0; i < 135; i++) {
+            commands.push({ name: `cmd-a-${i}`, description: `desc ${i}` });
+          }
+          return {
+            models: [{ engineId: "eng-a", modelId: "m-a" }],
+            commands,
+          };
+        },
+        runTurn: async () => ({ stopReason: "done" }),
+      });
+
+      ctx.engine("eng-b", {
+        listModels: () => {
+          const commands = [];
+          for (let i = 0; i < 80; i++) {
+            commands.push({ name: `cmd-b-${i}` });
+          }
+          return {
+            models: [{ engineId: "eng-b", modelId: "m-b" }],
+            commands,
+          };
+        },
+        runTurn: async () => ({ stopReason: "done" }),
+      });
+    },
+  });
+
+  const harness = await createTestHarness(plugin);
+  try {
+    const aRes = await harness.listEngineModels({ engineId: "eng-a" });
+    assert.equal(aRes.commands.length, MAX_ENGINE_SLASH_COMMANDS);
+    assert.equal(aRes.commands[0].name, "sanitized");
+    assert.equal(aRes.commands[0].engineId, "eng-a");
+    assert.equal(aRes.commands[0].description.length, 256);
+    assert.equal(aRes.commands[0].argumentHint.length, 128);
+    assert.equal(aRes.commands[1].name, "cmd-a-0");
+    assert.equal(aRes.commands[127].name, "cmd-a-126");
+
+    const allRes = await harness.listEngineModels();
+    assert.equal(allRes.commands.length, MAX_ENGINE_SLASH_COMMANDS);
+  } finally {
+    await harness.close();
+  }
+
+  // 2. testing.ts 假宿主严格校验原始 engine.models 响应（对齐 Go DecodeEngineModelsResponse）。
+  let nextRespBody = { models: [], commands: [] };
+  const rawPeer = createRawFakePlugin((env, send) => {
+    if (env.op === "engine.models") {
+      send({
+        v: PROTOCOL_VERSION,
+        kind: "response",
+        id: env.id,
+        ok: true,
+        body: nextRespBody,
+      });
+    }
+  });
+
+  const rawHarness = await createTestHarness(rawPeer);
+  try {
+    const exact128 = Array.from({ length: MAX_ENGINE_SLASH_COMMANDS }, (_, i) => ({ name: `c-${i}` }));
+    nextRespBody = { models: [], commands: exact128 };
+    const okRes = await rawHarness.listEngineModels();
+    assert.equal(okRes.commands.length, MAX_ENGINE_SLASH_COMMANDS);
+
+    const invalidResponses = [
+      { models: [], commands: [...exact128, { name: "overflow-129" }] },
+      { models: [], commands: [{ name: "" }] },
+      { models: [], commands: [{ name: "has space" }] },
+      { models: [], commands: [{ name: "bad\ncmd" }] },
+      { models: [], commands: [{ name: "a".repeat(65) }] },
+      { models: [], commands: [{ engineId: "BadEngine", name: "ok" }] },
+      { models: [], commands: [{ name: "ok", description: "d".repeat(257) }] },
+      { models: [], commands: [{ name: "ok", argumentHint: "h".repeat(129) }] },
+      { models: [], commands: [{ name: "ok", extra: true }] },
+    ];
+    for (const badBody of invalidResponses) {
+      nextRespBody = badBody;
+      await assert.rejects(
+        () => rawHarness.listEngineModels(),
+        (err) => err instanceof PluginError && err.code === "invalid_result",
+      );
+    }
+  } finally {
+    await rawHarness.close();
   }
 });

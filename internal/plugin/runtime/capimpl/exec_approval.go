@@ -70,6 +70,8 @@ type humanReqPayload struct {
 	Options     json.RawMessage `json:"options,omitempty"`
 	Multiline   bool            `json:"multiline,omitempty"`
 	Payload     json.RawMessage `json:"payload,omitempty"`
+	ActionURL   string          `json:"actionUrl,omitempty"`
+	ActionLabel string          `json:"actionLabel,omitempty"`
 }
 
 type humanRespResult struct {
@@ -209,13 +211,16 @@ func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (j
 	if title == "" {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "human.request requires question or title")
 	}
+	if err := pluginapi.ValidateAskHumanAction(in.ActionURL, in.ActionLabel); err != nil {
+		return nil, err
+	}
 	kind := workflow.HumanKindQuestion
 	if strings.EqualFold(strings.TrimSpace(in.Kind), string(workflow.HumanKindPlan)) {
 		kind = workflow.HumanKindPlan
 	}
-	payload := in.Payload
-	if len(bytes.TrimSpace(payload)) == 0 {
-		payload = cloneRaw(req.Payload)
+	payload, err := buildHumanRequestPayload(req.Payload, in, kind, title)
+	if err != nil {
+		return nil, err
 	}
 
 	askCtx, cancel := context.WithTimeout(ctx, humanRequestMaxBudget)
@@ -248,4 +253,96 @@ func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (j
 	}
 	out.Answered = !out.Declined && !out.Expired
 	return marshalJSON(out)
+}
+
+func buildHumanRequestPayload(rawReq json.RawMessage, in humanReqPayload, kind workflow.HumanRequestKind, title string) (json.RawMessage, error) {
+	base := in.Payload
+	if len(bytes.TrimSpace(base)) == 0 {
+		base = cloneRaw(rawReq)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(base, &obj); err != nil || obj == nil {
+		if in.ActionURL != "" || in.ActionLabel != "" {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "human.request payload must be a JSON object")
+		}
+		return base, nil
+	}
+	nestedURL, err := decodeOptionalJSONString(obj, "actionUrl")
+	if err != nil {
+		return nil, err
+	}
+	nestedLabel, err := decodeOptionalJSONString(obj, "actionLabel")
+	if err != nil {
+		return nil, err
+	}
+	if err := pluginapi.ValidateAskHumanAction(nestedURL, nestedLabel); err != nil {
+		return nil, err
+	}
+	changed := false
+	if in.ActionURL != "" {
+		encoded, err := json.Marshal(in.ActionURL)
+		if err != nil {
+			return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode human.request actionUrl")
+		}
+		obj["actionUrl"] = encoded
+		changed = true
+	}
+	if in.ActionLabel != "" {
+		encoded, err := json.Marshal(in.ActionLabel)
+		if err != nil {
+			return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode human.request actionLabel")
+		}
+		obj["actionLabel"] = encoded
+		changed = true
+	}
+	if kind == workflow.HumanKindQuestion {
+		if rawQ, hasQ := obj["question"]; !hasQ || len(bytes.TrimSpace(rawQ)) == 0 || bytes.Equal(bytes.TrimSpace(rawQ), []byte(`""`)) {
+			if encoded, err := json.Marshal(title); err == nil {
+				obj["question"] = encoded
+				changed = true
+			}
+		}
+		if rawOpts, hasOpts := obj["options"]; hasOpts {
+			var strOpts []string
+			if json.Unmarshal(rawOpts, &strOpts) == nil {
+				type askOpt struct {
+					Label string `json:"label"`
+				}
+				opts := make([]askOpt, 0, len(strOpts))
+				for _, s := range strOpts {
+					if trimmed := strings.TrimSpace(s); trimmed != "" {
+						opts = append(opts, askOpt{Label: trimmed})
+					}
+				}
+				if encoded, err := json.Marshal(opts); err == nil {
+					obj["options"] = encoded
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return base, nil
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode human.request payload")
+	}
+	return out, nil
+}
+
+func decodeOptionalJSONString(obj map[string]json.RawMessage, key string) (string, error) {
+	raw, exists := obj[key]
+	if !exists {
+		return "", nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "human.request "+key+" must be a string")
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err != nil {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "human.request "+key+" must be a string")
+	}
+	return s, nil
 }

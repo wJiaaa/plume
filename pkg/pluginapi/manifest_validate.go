@@ -46,20 +46,17 @@ func (m Manifest) validateInner() error {
 	if err != nil {
 		return err
 	}
-	if m.Activation.Mode != "" && !ValidActivationMode(m.Activation.Mode) {
-		return fmt.Errorf("unsupported activation mode %q", m.Activation.Mode)
-	}
-	if m.Activation.Reason != "" && !isValidDisplayText(m.Activation.Reason, 1, 256) {
-		return fmt.Errorf("activation reason invalid")
-	}
-	if !ValidStewardObserveScope(m.Observe) || !ValidStewardManageScope(m.Manage) {
-		return fmt.Errorf("unsupported observe or manage scope")
+	if (m.Activation.Mode != "" && !ValidActivationMode(m.Activation.Mode)) ||
+		(m.Activation.Reason != "" && !isValidDisplayText(m.Activation.Reason, 1, 256)) ||
+		!ValidStewardObserveScope(m.Observe) || !ValidStewardManageScope(m.Manage) {
+		return fmt.Errorf("invalid activation, observe, or manage field")
 	}
 	checks := []error{
 		validateManifestServices(m.Inject, m.Provides),
 		validateManifestTools(m.Tools),
 		validateManifestHooks(m.Events, m.Interceptors),
 		validateManifestCommandsAndResources(m.Commands, m.Resources),
+		validateManifestEngines(m.Engines),
 		validateManifestCapabilities(m.Capabilities),
 		validateManifestUISlots(m.UISlots, uiAssetSet),
 		validateManifestLimits(m.Limits),
@@ -309,6 +306,9 @@ func validateManifestCapabilities(caps []CapabilityGrant) error {
 		} else if len(cg.Domains) > 0 {
 			return fmt.Errorf("capability %q must not declare domains", cg.Name)
 		}
+		if err := validateProcessStdioGrant(cg); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -355,40 +355,34 @@ func validateManifestUISlots(slots []UISlotDecl, uiAssets map[string]struct{}) e
 				return fmt.Errorf("uiSlot %q has invalid tool ref %q", s.ID, tool)
 			}
 		}
-		for _, it := range [3]struct {
-			want  UISlotKind
-			field string
-			raw   json.RawMessage
-		}{{"", "toolLine", s.ToolLine}, {UISlotSkin, "skin", s.Skin}, {UISlotReplyTransform, "replyTransform", s.ReplyTransform}} {
-			if len(it.raw) == 0 {
-				if it.want != "" && s.Kind == it.want {
-					return fmt.Errorf("uiSlot %q (%s) requires %s object", s.ID, it.want, it.field)
-				}
-				continue
-			}
-			if it.want != "" && s.Kind != it.want {
-				return fmt.Errorf("uiSlot %q (%s) must not declare %s", s.ID, s.Kind, it.field)
-			}
-			if len(it.raw) > MaxPayloadBytes {
-				return fmt.Errorf("uiSlot %q %s exceeds %d byte limit", s.ID, it.field, MaxPayloadBytes)
-			}
-			if node, err := strictjson.Parse(it.raw, MaxJSONDepth); err != nil || node.Kind != strictjson.KindObject {
-				return fmt.Errorf("uiSlot %q %s must be a valid JSON object", s.ID, it.field)
-			}
+		if err := validateSlotPayloads(s); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func validateManifestLimits(lim *ResourceLimits) error {
-	if lim == nil {
-		return nil
-	}
-	if lim.MaxToolConcurrency != 0 && (lim.MaxToolConcurrency < MinToolConcurrency || lim.MaxToolConcurrency > MaxToolConcurrency) {
-		return fmt.Errorf("limits.maxToolConcurrency must be in %d..%d", MinToolConcurrency, MaxToolConcurrency)
-	}
-	if lim.MaxMemoryMB != 0 && (lim.MaxMemoryMB < 1 || lim.MaxMemoryMB > MaxMemoryMB) {
-		return fmt.Errorf("limits.maxMemoryMB must be in 1..%d", MaxMemoryMB)
+func validateSlotPayloads(s UISlotDecl) error {
+	for _, it := range []struct {
+		want  UISlotKind
+		field string
+		raw   json.RawMessage
+	}{{"", "toolLine", s.ToolLine}, {UISlotSkin, "skin", s.Skin}, {UISlotReplyTransform, "replyTransform", s.ReplyTransform}} {
+		if it.want != "" && s.Kind == it.want && len(it.raw) == 0 {
+			return fmt.Errorf("uiSlot %q (%s) requires %s object", s.ID, it.want, it.field)
+		}
+		if len(it.raw) == 0 {
+			continue
+		}
+		if it.want != "" && s.Kind != it.want {
+			return fmt.Errorf("uiSlot %q (%s) must not declare %s", s.ID, s.Kind, it.field)
+		}
+		if len(it.raw) > MaxPayloadBytes {
+			return fmt.Errorf("uiSlot %q %s exceeds %d byte limit", s.ID, it.field, MaxPayloadBytes)
+		}
+		if node, err := strictjson.Parse(it.raw, MaxJSONDepth); err != nil || node.Kind != strictjson.KindObject {
+			return fmt.Errorf("uiSlot %q %s must be a valid JSON object", s.ID, it.field)
+		}
 	}
 	return nil
 }

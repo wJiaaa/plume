@@ -4,8 +4,11 @@ package turnhost
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -52,6 +55,7 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 		} else {
 			var ap statewf.AskUserPayload
 			if len(req.Payload) > 0 && json.Unmarshal(req.Payload, &ap) == nil {
+				sanitizeAskUserAction(&ap)
 				askPayload = &ap
 			}
 		}
@@ -321,4 +325,44 @@ func SaveNativeUIState(a *state.App, sessionID, blockKey string, stateJSON json.
 		return
 	}
 	task()
+}
+
+const (
+	maxAskActionURLLen   = 2048
+	maxAskActionLabelLen = 80
+)
+
+// sanitizeAskUserAction 在请求入队前复核 ask_user 外部操作链接，拦截非 https、含凭证、含控制字符/空白或超长链接。
+func sanitizeAskUserAction(ap *statewf.AskUserPayload) {
+	if ap == nil {
+		return
+	}
+	if !isSafeAskActionURL(ap.ActionURL) {
+		ap.ActionURL = ""
+		ap.ActionLabel = ""
+		return
+	}
+	label := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, ap.ActionLabel))
+	if runes := []rune(label); len(runes) > maxAskActionLabelLen {
+		label = strings.TrimSpace(string(runes[:maxAskActionLabelLen]))
+	}
+	ap.ActionLabel = label
+}
+
+func isSafeAskActionURL(rawURL string) bool {
+	if rawURL == "" || len(rawURL) > maxAskActionURLLen || !strings.HasPrefix(rawURL, "https://") || !utf8.ValidString(rawURL) {
+		return false
+	}
+	for _, r := range rawURL {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	u, err := url.Parse(rawURL)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.Hostname() != "" && u.User == nil
 }

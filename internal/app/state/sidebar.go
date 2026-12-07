@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
@@ -153,8 +154,26 @@ type SessionListState struct {
 	SessRects map[string]ui.Rect
 
 	HoverCard   SidebarHoverCardState
+	RailMeter   RailMeterPopoverState
 	GroupsCache SidebarGroupsCache
 }
+
+// RailMeterPopoverState 记录左侧活动栏环形配额指示器的悬停详情卡状态（主线程独占，零锁）。
+type RailMeterPopoverState struct {
+	HoveredID  string
+	HoverSince time.Time
+	ShownID    string
+	LeaveSince time.Time
+	Suppressed string
+	Handles    map[string]ui.Handle
+}
+
+// 左侧活动栏环形指标纯值类型别名，供 sidebar/rail 域直接消费而无需引用插件扩展注册表包。
+type (
+	RailMeterRing = stateplugins.RailMeterRing
+	RailMeterKV   = stateplugins.RailMeterKV
+	RailMeterItem = stateplugins.RailMeterItem
+)
 
 type SidebarHoverCardKind int
 
@@ -225,6 +244,10 @@ func (a *App) DismissSidebarHoverCard() {
 	hc.Leaving = false
 	hc.LeaveSince = time.Time{}
 	hc.MeasuredH = 0
+	rm := &a.SessionList.RailMeter
+	rm.ShownID = ""
+	rm.HoverSince = time.Time{}
+	rm.LeaveSince = time.Time{}
 }
 
 // CloseSessionMenu 关闭侧栏会话右键菜单。

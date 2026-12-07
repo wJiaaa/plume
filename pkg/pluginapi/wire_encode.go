@@ -38,9 +38,10 @@ type ToolsSyncBody struct {
 	Tools []ToolDef `json:"tools"`
 }
 
-// MediaRef 表示经外置存储引用的媒体对象（如 media://<id> 或 artifact://<id>）。
+// MediaRef 表示经外置存储引用的媒体对象（如本地路径或 media://<id>）。
 type MediaRef struct {
 	URI      string `json:"uri"`
+	MediaURI string `json:"mediaUri,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`
 	Alt      string `json:"alt,omitempty"`
 }

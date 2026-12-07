@@ -59,6 +59,7 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 		a.buildNotifyMenu(c, p)
 	}
 	callOverlay(b.BuildSkinStudioQuickPopover, c, p)
+	callOverlay(b.BuildRailMeterPopover, c, p)
 	if !anchorInPopout && a.Overlays.ContextMenuOpen {
 		a.buildContextPopover(c, p)
 	}

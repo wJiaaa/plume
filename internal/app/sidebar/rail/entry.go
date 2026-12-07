@@ -19,6 +19,7 @@ type Host struct {
 	HasModalBackdropOpen          func() bool
 	HasUpdateIndicator            func() bool
 	IsSessionHighlightedInSidebar func(sessionID string) bool
+	OpenPluginSettings            func(pluginID string)
 	OpenSession                   func(sessionID string)
 	OpenSkinStudio                func(c *ui.Context)
 	OpenUpdateDialog              func()
@@ -44,6 +45,11 @@ type view struct {
 
 func BuildRail(a *state.App, h *Host, c *ui.Context, p theme.Palette, topSpacerH float32) {
 	(&view{App: a, host: h.orEmpty()}).buildRail(c, p, topSpacerH)
+}
+
+// BuildRailMeterPopover 渲染左侧活动栏环形配额指示器的右侧悬停详情浮层。
+func BuildRailMeterPopover(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
+	(&view{App: a, host: h.orEmpty()}).buildRailMeterPopover(c, p)
 }
 
 func BuildSessionTreeNodes(a *state.App, h *Host, c *ui.Context, keyPrefix string, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time, p theme.Palette) {

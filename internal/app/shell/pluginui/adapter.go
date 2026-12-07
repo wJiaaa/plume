@@ -52,6 +52,7 @@ var (
 	_ stateplugins.TurnSlotContributor              = (*ExternalUIAdapter)(nil)
 	_ stateplugins.TerminalOpenerContributor        = (*ExternalUIAdapter)(nil)
 	_ stateplugins.TerminalRunnerContributor        = (*ExternalUIAdapter)(nil)
+	_ stateplugins.RailMeterContributor             = (*ExternalUIAdapter)(nil)
 
 	slotIconMap = map[string]*ui.SVG{
 		"grid": icons.LayoutGrid, "code": icons.Code2, "terminal": icons.Terminal, "git": icons.GitBranch,

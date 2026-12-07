@@ -296,13 +296,8 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 	}
 	cb.OnToolOutputDelta = func(id, chunk string) {
 		d.UpdateAndNotify(func() {
-			for _, tc := range (*d.CurReply).ToolCalls {
-				if tc.Id == id {
-					if len(tc.LiveOutput) < 24*1024 {
-						tc.LiveOutput += chunk
-					}
-					return
-				}
+			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, id); tc != nil && len(tc.LiveOutput) < 24*1024 {
+				tc.LiveOutput += chunk
 			}
 		})
 	}
@@ -314,22 +309,22 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 
 func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	cur := *d.CurReply
-	var target *state.ToolCallEntry
-	for _, tc := range cur.ToolCalls {
-		if tc.Id == call.ID {
-			target = tc
-			break
-		}
-	}
+	owner, target := sessionops.FindTurnToolCall(d.View, cur, call.ID)
 	if target == nil {
+		owner = cur
 		target = &state.ToolCallEntry{Id: call.ID, Name: call.Name, Input: call.Input}
 		cur.ToolCalls = append(cur.ToolCalls, target)
+	}
+	if len(call.Input) > 0 {
+		target.Input = call.Input
+	}
+	if call.Name != "" {
+		target.Name = call.Name
 	}
 	target.Pending, target.Done, target.FinishedAt = false, true, time.Now()
 	target.Summary, target.Result, target.IsError, target.Status, target.DurationMs = tr.Summary, tr.Result, tr.IsError, tr.Status, tr.DurationMs
 	target.DiffPath, target.DiffOld, target.DiffNew = tr.DiffPath, tr.DiffOld, tr.DiffNew
-	target.Changes = tr.Changes
-	target.Details = tr.Details
+	target.Changes, target.Details = tr.Changes, tr.Details
 	if tr.Changes != nil {
 		d.App.AgentRuntime.Workflow.EnsureInit()
 		d.App.AgentRuntime.Workflow.Delivery.Bump()
@@ -337,13 +332,13 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	if tr.DiffPath != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
 		target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(tr.DiffOld, tr.DiffNew)
 	}
-	if len(tr.Images) > 0 {
-		cur.ToolImages = append(cur.ToolImages, tr.Images...)
+	if len(tr.Images) > 0 && owner != nil {
+		owner.ToolImages = append(owner.ToolImages, tr.Images...)
 	}
 	d.View.LastToolName, d.View.LastToolSummary, d.View.LastToolFinishedAt = call.Name, chattools.SummarizeToolInput(call.Name, call.Input), target.FinishedAt
 	d.RecordTouchedFile(d.View, d.ScopeCWD, call.Name, call.Input, tr.DiffPath)
 
-	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash") {
+	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash" || tr.DiffPath != "" || (tr.Changes != nil && len(tr.Changes.IDs) > 0)) {
 		touchedPath := tr.DiffPath
 		if touchedPath == "" && (call.Name == "write" || call.Name == "edit") {
 			touchedPath = chattools.ExtractToolJSONString(call.Input, "path")

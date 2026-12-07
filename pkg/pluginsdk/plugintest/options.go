@@ -11,11 +11,12 @@ import (
 )
 
 type harnessConfig struct {
-	timeout     time.Duration
-	sessionID   string
-	cwd         string
-	concurrency int
-	backend     *fakeBackend
+	timeout       time.Duration
+	sessionID     string
+	cwd           string
+	concurrency   int
+	onEngineEvent func(pluginapi.EngineTurnEvent)
+	backend       *fakeBackend
 }
 
 // Option 配置纯内存假宿主 Harness 的初始状态与能力 stub。
@@ -170,6 +171,16 @@ func WithServiceHandler(service string, fn func(context.Context, pluginapi.Servi
 // WithCapabilityHandler 覆盖指定能力的默认内存后端实现。
 func WithCapabilityHandler(cap pluginapi.Capability, fn func(context.Context, pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error)) Option {
 	return func(c *harnessConfig) { c.backend.capFns[cap] = fn }
+}
+
+// WithProcessStdioHandler 注册自定义受控子进程 stdio 能力 stub（process.stdio）。
+func WithProcessStdioHandler(fn func(context.Context, string, json.RawMessage) (json.RawMessage, error)) Option {
+	return func(c *harnessConfig) { c.backend.processStdioFn = fn }
+}
+
+// WithEngineEventHandler 注册实时监听插件 engine.turn_event 流式通知的测试回调。
+func WithEngineEventHandler(fn func(pluginapi.EngineTurnEvent)) Option {
+	return func(c *harnessConfig) { c.onEngineEvent = fn }
 }
 
 // WorkspaceFile 读取虚拟工作区中当前文件内容及其 CAS FileStamp。

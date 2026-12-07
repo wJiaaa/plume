@@ -252,6 +252,8 @@ type AskHumanRequest struct {
 	Placeholder string   `json:"placeholder,omitempty"`
 	Options     []string `json:"options,omitempty"`
 	Multiline   bool     `json:"multiline,omitempty"`
+	ActionURL   string   `json:"actionUrl,omitempty"`
+	ActionLabel string   `json:"actionLabel,omitempty"`
 }
 
 // AskHumanResult 是人工提问通道返回的用户回答。

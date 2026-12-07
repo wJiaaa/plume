@@ -1,6 +1,6 @@
 // contracts_v2_slots.go 定义 Plugin v2 新增的 HTML 卡片/查看器槽位（code_block、document_viewer、request_card、
-// conversation_card）、原生轻槽位（composer_item、composer_hint、turn_footer、reply_action）以及终端接管槽位
-// （terminal_opener、terminal_runner）的纯值请求结构体与标准 Contributor 接口。
+// conversation_card）、原生轻槽位（composer_item、composer_hint、turn_footer、reply_action、rail_meter）
+// 以及终端接管槽位（terminal_opener、terminal_runner）的纯值请求结构体与标准 Contributor 接口。
 package plugins
 
 import (
@@ -128,4 +128,42 @@ type TerminalOpenerContributor interface {
 // TerminalRunnerContributor 允许插件接管「在终端中运行命令」动作；返回 handled=false 时回退到内置 PTY 终端。
 type TerminalRunnerContributor interface {
 	RunInTerminal(req TerminalRunReq) (handled bool, err error)
+}
+
+// RailMeterRing 描述左侧活动栏环形指示器中的单条同心环数据（外环先、内环后，最多 2 环）。
+type RailMeterRing struct {
+	Label            string  // 窗口名称，如「每周配额」「5 小时配额」
+	RemainingPercent float64 // 剩余比例 [0, 100]
+	ResetText        string  // 重置说明文案
+}
+
+// RailMeterKV 描述环形指示器悬停详情卡内的补充键值信息行。
+type RailMeterKV struct {
+	Key   string
+	Value string
+	Mono  bool
+}
+
+// RailMeterItem 描述单个插件发布到左侧活动栏底部的原生环形指标项。
+type RailMeterItem struct {
+	ID         string
+	PluginID   string
+	SlotID     string
+	Title      string
+	Subtitle   string
+	Badge      string
+	IconName   string
+	Icon       *ui.SVG
+	Rings      []RailMeterRing
+	Details    []RailMeterKV
+	Notice     string
+	NoticeTone string
+	Disabled   bool
+	Order      int
+	OnRefresh  func()
+}
+
+// RailMeterContributor 允许插件向左侧活动栏底部贡献原生环形指标（rail_meter 轻槽位）。
+type RailMeterContributor interface {
+	RailMeters() []RailMeterItem
 }

@@ -79,3 +79,46 @@ func TestRegistry_StepBudgetForSessionTracksCheckpointAndSalvage(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistry_AgentHookSessionReadOnly(t *testing.T) {
+	runner := &stubStepRunner{}
+	reg := NewRegistry(RegistryOptions{Runner: runner})
+	hook := reg.AgentHook()
+	if hook.SessionReadOnly == nil {
+		t.Fatal("AgentHook.SessionReadOnly must be wired")
+	}
+	if hook.SessionReadOnly("parent-1") {
+		t.Fatal("parent session must not be marked read-only")
+	}
+
+	roRec, err := reg.Dispatch(context.Background(), DispatchRequest{
+		ParentID:    "parent-1",
+		Agent:       "plan",
+		Description: "read-only plan",
+		Prompt:      "plan files",
+		IsTopLevel:  true,
+	})
+	if err != nil {
+		t.Fatalf("dispatch plan failed: %v", err)
+	}
+	if !hook.SessionReadOnly(roRec.SessionID) {
+		t.Fatalf("plan subagent session %q must be marked read-only", roRec.SessionID)
+	}
+
+	runner.nextID = 10
+	rwRunner := &stubStepRunner{}
+	rwReg := NewRegistry(RegistryOptions{Runner: rwRunner})
+	rwRec, err := rwReg.Dispatch(context.Background(), DispatchRequest{
+		ParentID:    "parent-1",
+		Agent:       "general",
+		Description: "writable edit",
+		Prompt:      "edit files",
+		IsTopLevel:  true,
+	})
+	if err != nil {
+		t.Fatalf("dispatch general failed: %v", err)
+	}
+	if rwReg.AgentHook().SessionReadOnly(rwRec.SessionID) {
+		t.Fatalf("general subagent session %q must remain writable", rwRec.SessionID)
+	}
+}

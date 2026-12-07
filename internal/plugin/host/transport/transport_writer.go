@@ -26,6 +26,7 @@ const (
 	defaultResourceBudgetMs = 10000
 	defaultServiceBudgetMs  = 10000
 	defaultUIBudgetMs       = 5000
+	defaultUIRPCBudgetMs    = 30000
 )
 
 type hostTombstones struct {

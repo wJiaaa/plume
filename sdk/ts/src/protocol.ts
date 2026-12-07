@@ -15,6 +15,14 @@ export const MAX_NODE_BUNDLE_BYTES = 32 * 1024 * 1024;
 export const MAX_UI_ASSETS_TOTAL_BYTES = 32 * 1024 * 1024;
 export const MAX_BINARY_BYTES = 256 * 1024 * 1024;
 export const MAX_JSON_DEPTH = 16;
+export const MAX_ENGINES_PER_MANIFEST = 8;
+export const MAX_BINARIES_PER_CAP = 16;
+export const MAX_STDIO_CHUNK_BYTES = 180 * 1024;
+export const MAX_ENGINE_DIFF_BYTES = 256 * 1024;
+export const MAX_ENGINE_DIFF_PATH_BYTES = 4096;
+export const MAX_ENGINE_SLASH_COMMANDS = 128;
+export const MAX_ASK_HUMAN_ACTION_URL_LEN = 2048;
+export const MAX_ASK_HUMAN_ACTION_LABEL_LEN = 80;
 
 export const MAX_ERROR_MESSAGE_RUNES = 256;
 export const MIN_TIMEOUT_MS = 1;
@@ -53,6 +61,12 @@ export const V2_0_RANGE: Readonly<VersionRange> = Object.freeze({
   maxMinor: 0,
 });
 
+export const V2_1_RANGE: Readonly<VersionRange> = Object.freeze({
+  major: 2,
+  minMinor: 0,
+  maxMinor: 1,
+});
+
 export interface Identity {
   id: string;
   version: string;
@@ -66,7 +80,7 @@ export type StewardManageScope = "" | "sessions";
 
 export type FrameKind = "request" | "response" | "notify";
 
-/** Plume v2 线协议冻结的全部 29 个操作名。 */
+/** Plume v2.1 线协议冻结的全部 35 个操作名。 */
 export const OPS = [
   "hello",
   "ping",
@@ -97,6 +111,12 @@ export const OPS = [
   "ui.publish",
   "ui.action",
   "ui.host_action",
+  "engine.models",
+  "engine.turn_start",
+  "engine.turn_steer",
+  "engine.turn_cancel",
+  "engine.turn_event",
+  "process.stdio_event",
 ] as const;
 
 export type Op = (typeof OPS)[number];
@@ -114,6 +134,9 @@ export const NOTIFY_OPS = [
   "ui.mount",
   "ui.unmount",
   "ui.publish",
+  "engine.turn_cancel",
+  "engine.turn_event",
+  "process.stdio_event",
 ] as const;
 
 export type NotifyOp = (typeof NOTIFY_OPS)[number];
@@ -281,7 +304,7 @@ export function isValidInterceptorHook(h: string): h is InterceptorHook {
 
 export type InterceptorPhase = "before" | "after" | "both";
 
-/** 全部 42 个受控宿主能力声明枚举（覆盖 12 类能力域）。 */
+/** 全部 43 个受控宿主能力声明枚举（覆盖 12 类能力域）。 */
 export const CAPABILITIES = [
   "tools.list",
   "tools.sync",
@@ -299,6 +322,7 @@ export const CAPABILITIES = [
   "changes.manage",
   "process.exec",
   "process.escalate",
+  "process.stdio",
   "bgjobs.track",
   "wakeups.schedule",
   "delivery.send",
@@ -334,7 +358,7 @@ export function isValidCapability(cap: string): cap is Capability {
   return CAPABILITY_SET.has(cap);
 }
 
-/** 隔离 HTML 视图槽位（9 类）与原生轻槽位/菜单/接管者（21 类）完整枚举。 */
+/** 隔离 HTML 视图槽位（9 类）与原生轻槽位/菜单/接管者（22 类）完整枚举。 */
 export const UI_SLOT_KINDS = [
   "page",
   "panel",
@@ -366,6 +390,7 @@ export const UI_SLOT_KINDS = [
   "link_opener",
   "terminal_opener",
   "terminal_runner",
+  "rail_meter",
 ] as const;
 
 export type UISlotKind = (typeof UI_SLOT_KINDS)[number];
@@ -434,10 +459,17 @@ export interface ResourceSchemeDecl {
   readOnly?: boolean;
 }
 
+export interface EngineDecl {
+  id: string;
+  displayName: string;
+  description?: string;
+}
+
 export interface CapabilityGrant {
   name: Capability;
   scope?: string;
   domains?: string[];
+  binaries?: string[];
   reason?: string;
 }
 
@@ -511,6 +543,7 @@ export interface ManifestV2 {
   commands?: CommandDecl[];
   resources?: ResourceSchemeDecl[];
   providers?: boolean;
+  engines?: EngineDecl[];
   capabilities?: CapabilityGrant[];
   uiSlots?: UISlotDecl[];
   limits?: ResourceLimits;
@@ -702,6 +735,7 @@ export interface ToolsSyncBody {
 
 export interface MediaRef {
   uri: string;
+  mediaUri?: string;
   mimeType?: string;
   alt?: string;
 }
@@ -997,6 +1031,8 @@ export interface AskHumanRequest {
   placeholder?: string;
   options?: string[];
   multiline?: boolean;
+  actionUrl?: string;
+  actionLabel?: string;
 }
 
 export interface AskHumanResult {
@@ -1123,10 +1159,269 @@ export interface MediaObject {
   size?: number;
 }
 
+/** v2.1 外部对话引擎协议类型（engine.*）。 */
+export interface EngineThinkingOption {
+  id: string;
+  label?: string;
+  isDefault?: boolean;
+}
+
+export interface EngineModel {
+  engineId: string;
+  modelId: string;
+  name?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  supportsThinking?: boolean;
+  supportsImages?: boolean;
+  supportsTools?: boolean;
+  thinkingOptions?: EngineThinkingOption[];
+}
+
+export interface EngineSlashCommand {
+  engineId?: string;
+  name: string;
+  description?: string;
+  argumentHint?: string;
+}
+
+export interface EngineModelsRequest {
+  engineId?: string;
+}
+
+export interface EngineModelsResponse {
+  models: EngineModel[];
+  commands?: EngineSlashCommand[];
+}
+
+export interface EngineMCPServer {
+  name: string;
+  url: string;
+  headers?: Record<string, string>;
+}
+
+export const ENGINE_TURN_ACTIONS = ["compact", "title"] as const;
+
+export type EngineTurnAction = "" | "compact" | "title";
+const ENGINE_TURN_ACTION_SET: ReadonlySet<string> = new Set<string>(ENGINE_TURN_ACTIONS);
+
+export function isValidEngineTurnAction(action: string): action is EngineTurnAction {
+  return action === "" || ENGINE_TURN_ACTION_SET.has(action);
+}
+
+export interface EngineTurnRequest {
+  turnId: string;
+  sessionId: string;
+  engineId: string;
+  modelId: string;
+  text: string;
+  displayText?: string;
+  cwd?: string;
+  permissionMode?: string;
+  readOnly?: boolean;
+  thinkingEffort?: string;
+  continue?: boolean;
+  attachments?: MediaRef[];
+  systemPromptAppend?: string;
+  briefing?: string;
+  mcpServers?: EngineMCPServer[];
+  action?: EngineTurnAction;
+  resetSession?: boolean;
+}
+
+export interface EngineTurnSteerRequest {
+  turnId: string;
+  sessionId: string;
+  engineId?: string;
+  text: string;
+}
+
+export interface EngineTurnSteerResponse {
+  accepted: boolean;
+  message?: string;
+}
+
+export interface EngineTurnCancelBody {
+  turnId: string;
+  sessionId?: string;
+  reason?: string;
+}
+
+export const ENGINE_TURN_EVENT_KINDS = [
+  "thinking",
+  "text",
+  "tool_use_start",
+  "tool_use_delta",
+  "tool_start",
+  "tool_output_delta",
+  "tool_done",
+  "retry",
+  "context_estimate",
+  "step_start",
+  "compaction",
+  "session_title",
+] as const;
+
+export type EngineTurnEventKind = (typeof ENGINE_TURN_EVENT_KINDS)[number];
+const ENGINE_TURN_EVENT_KIND_SET: ReadonlySet<string> = new Set<string>(ENGINE_TURN_EVENT_KINDS);
+
+export function isValidEngineTurnEventKind(kind: string): kind is EngineTurnEventKind {
+  return ENGINE_TURN_EVENT_KIND_SET.has(kind);
+}
+
+export interface EngineTurnEvent {
+  turnId: string;
+  sessionId?: string;
+  kind: EngineTurnEventKind;
+  text?: string;
+  toolCallId?: string;
+  toolName?: string;
+  toolInput?: Record<string, unknown>;
+  toolOutput?: string;
+  isError?: boolean;
+  attempt?: number;
+  maxAttempts?: number;
+  retryAfterMs?: number;
+  usedTokens?: number;
+  windowTokens?: number;
+  diffPath?: string;
+  diffOld?: string;
+  diffNew?: string;
+}
+
+export const ENGINE_STOP_REASONS = [
+  "done",
+  "aborted",
+  "error",
+  "max_turns",
+  "stalled",
+] as const;
+
+export type EngineStopReason = (typeof ENGINE_STOP_REASONS)[number];
+const ENGINE_STOP_REASON_SET: ReadonlySet<string> = new Set<string>(ENGINE_STOP_REASONS);
+
+export function isValidEngineStopReason(reason: string): reason is EngineStopReason {
+  return ENGINE_STOP_REASON_SET.has(reason);
+}
+
+export interface EngineTurnResult {
+  stopReason: EngineStopReason;
+  errorMessage?: string;
+  text?: string;
+  thinking?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+}
+
+/** v2.1 长生命周期受控子进程 stdio 协议类型（process.stdio / process.stdio_event）。 */
+export type ProcessStdioEventKind = "stdout" | "stderr" | "exit" | "error";
+
+export interface ProcessStdioEvent {
+  procId: string;
+  kind: ProcessStdioEventKind;
+  dataBase64?: string;
+  text?: string;
+  exitCode?: number;
+  signal?: string;
+  message?: string;
+}
+
+export interface ProcessStdioResolveRequest {
+  binary: string;
+  overridePath?: string;
+}
+
+export interface ProcessStdioResolveResponse {
+  found: boolean;
+  path?: string;
+  fingerprint?: string;
+  sshEnvVar?: string;
+  platform?: string;
+  protectedDirs?: string[];
+}
+
+export interface ProcessStdioSpawnRequest {
+  binary: string;
+  overridePath?: string;
+  args?: string[];
+  cwd?: string;
+  cwdMode?: string;
+  env?: Record<string, string>;
+  stripEnv?: string[];
+  sandboxMode?: string;
+  allowWriteDirs?: string[];
+  tempDir?: boolean;
+  tempDirEnvKey?: string;
+}
+
+export interface ProcessStdioSpawnResponse {
+  procId: string;
+  pid: number;
+  resolvedCwd: string;
+  tempDir?: string;
+}
+
+export interface ProcessStdioWriteRequest {
+  procId: string;
+  dataBase64: string;
+}
+
+export interface ProcessStdioWriteResponse {
+  bytesWritten: number;
+}
+
+export interface ProcessStdioCloseStdinRequest {
+  procId: string;
+}
+
+export interface ProcessStdioCloseStdinResponse {
+  ok: boolean;
+}
+
+export interface ProcessStdioKillRequest {
+  procId: string;
+  force?: boolean;
+}
+
+export interface ProcessStdioKillResponse {
+  ok: boolean;
+  exited: boolean;
+  exitCode?: number;
+}
+
 const REQUEST_ID_RE = /^([hp]):([1-9][0-9]*)$/;
 const PLUGIN_ID_RE = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/;
 const SEMVER_RE = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
 const LOCAL_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
+const TAG_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const WHITESPACE_OR_CONTROL_RE = /[\x00-\x1f\x7f\p{Cc}\s]/u;
+const MAX_ENGINE_SLASH_COMMAND_NAME_LEN = 64;
+const MAX_ENGINE_SLASH_COMMAND_DESC_LEN = 256;
+const MAX_ENGINE_SLASH_COMMAND_HINT_LEN = 128;
+const ALLOWED_BINARY_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const FORBIDDEN_BINARY_NAMES: ReadonlySet<string> = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "fish",
+  "dash",
+  "ksh",
+  "csh",
+  "tcsh",
+  "cmd",
+  "cmd.exe",
+  "powershell",
+  "powershell.exe",
+  "pwsh",
+  "pwsh.exe",
+  "osascript",
+  "wscript",
+  "wscript.exe",
+  "cscript",
+  "cscript.exe",
+]);
 const LOWER_HEX_64_RE = /^[0-9a-f]{64}$/;
 const LOWER_HEX_32_RE = /^[0-9a-f]{32}$/;
 
@@ -1140,6 +1435,207 @@ export function isValidSemver(version: string): boolean {
 
 export function isValidLocalName(name: string): boolean {
   return LOCAL_NAME_RE.test(name);
+}
+
+export function isValidTagName(name: string): boolean {
+  return typeof name === "string" && TAG_NAME_RE.test(name);
+}
+
+function hasLoneSurrogate(s: string): boolean {
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp >= 0xd800 && cp <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 校验展示文本不含控制字符/孤立代理项，且 Unicode 码点数位于 [minRunes, maxRunes] 闭区间。 */
+export function isValidDisplayText(s: string, minRunes: number, maxRunes: number): boolean {
+  if (typeof s !== "string") return false;
+  let count = 0;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (
+      cp < 0x20 ||
+      cp === 0x7f ||
+      (cp >= 0x80 && cp <= 0x9f) ||
+      (cp >= 0xd800 && cp <= 0xdfff)
+    ) {
+      return false;
+    }
+    count++;
+    if (count > maxRunes) {
+      return false;
+    }
+  }
+  return count >= minRunes;
+}
+
+/** 清理展示文本中的控制字符与孤立代理项并按 Unicode 码点安全裁剪上限。 */
+export function sanitizeDisplayText(text: string, maxRunes: number): string {
+  if (typeof text !== "string" || !text || maxRunes <= 0) return "";
+  const out: string[] = [];
+  let count = 0;
+  for (const ch of text) {
+    if (count >= maxRunes) break;
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp >= 0xd800 && cp <= 0xdfff) {
+      continue;
+    }
+    if (cp < 0x20 || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f)) {
+      if (cp === 0x0a || cp === 0x0d || cp === 0x09) {
+        out.push(" ");
+        count++;
+      }
+      continue;
+    }
+    out.push(ch);
+    count++;
+  }
+  return out.join("").trim();
+}
+
+/** 校验引擎斜杠命令名（1..64 码点，禁止空白字符与控制字符，对齐 pkg/pluginapi）。 */
+export function isValidEngineSlashCommandName(name: string): boolean {
+  if (!isValidDisplayText(name, 1, MAX_ENGINE_SLASH_COMMAND_NAME_LEN)) {
+    return false;
+  }
+  return !WHITESPACE_OR_CONTROL_RE.test(name);
+}
+
+/** 严格校验单条 engine.models 斜杠命令元数据（对齐 pkg/pluginapi DecodeEngineModelsResponse）。 */
+export function validateEngineSlashCommand(item: unknown): void {
+  if (!isPlainObject(item)) {
+    throw new PluginError("invalid_result", "invalid engine.models slash command entry");
+  }
+  for (const key of Object.keys(item)) {
+    if (key !== "engineId" && key !== "name" && key !== "description" && key !== "argumentHint") {
+      throw new PluginError("invalid_result", `unknown engine.models slash command field: ${key}`);
+    }
+  }
+  if (typeof item.name !== "string" || !isValidEngineSlashCommandName(item.name)) {
+    throw new PluginError("invalid_result", "invalid engine.models slash command name");
+  }
+  if (item.engineId !== undefined) {
+    if (typeof item.engineId !== "string" || (item.engineId !== "" && !isValidTagName(item.engineId))) {
+      throw new PluginError("invalid_result", "invalid engine.models slash command engineId");
+    }
+  }
+  if (item.description !== undefined) {
+    if (
+      typeof item.description !== "string" ||
+      (item.description !== "" && !isValidDisplayText(item.description, 1, MAX_ENGINE_SLASH_COMMAND_DESC_LEN))
+    ) {
+      throw new PluginError("invalid_result", "invalid engine.models slash command description");
+    }
+  }
+  if (item.argumentHint !== undefined) {
+    if (
+      typeof item.argumentHint !== "string" ||
+      (item.argumentHint !== "" && !isValidDisplayText(item.argumentHint, 1, MAX_ENGINE_SLASH_COMMAND_HINT_LEN))
+    ) {
+      throw new PluginError("invalid_result", "invalid engine.models slash command argumentHint");
+    }
+  }
+}
+
+/** 校验 engine.turn_event 的 diffPath/diffOld/diffNew 尺寸与空字节边界（对齐 pkg/pluginapi DecodeEngineTurnEvent）。 */
+export function validateEngineTurnEventDiff(event: {
+  diffPath?: unknown;
+  diffOld?: unknown;
+  diffNew?: unknown;
+}): void {
+  if (event.diffPath !== undefined) {
+    if (
+      typeof event.diffPath !== "string" ||
+      event.diffPath.includes("\0") ||
+      Buffer.byteLength(event.diffPath, "utf8") > MAX_ENGINE_DIFF_PATH_BYTES
+    ) {
+      throw new PluginError("invalid_argument", "invalid engine.turn_event diffPath");
+    }
+  }
+  if (event.diffOld !== undefined) {
+    if (
+      typeof event.diffOld !== "string" ||
+      Buffer.byteLength(event.diffOld, "utf8") > MAX_ENGINE_DIFF_BYTES
+    ) {
+      throw new PluginError("invalid_argument", "engine.turn_event diffOld exceeds 256 KiB limit");
+    }
+  }
+  if (event.diffNew !== undefined) {
+    if (
+      typeof event.diffNew !== "string" ||
+      Buffer.byteLength(event.diffNew, "utf8") > MAX_ENGINE_DIFF_BYTES
+    ) {
+      throw new PluginError("invalid_argument", "engine.turn_event diffNew exceeds 256 KiB limit");
+    }
+  }
+}
+
+/** 严格校验 human.request 的可选外部操作链接（仅允许无凭证 https:// 且 ≤ 2048 字节）与按钮文案（1..80 字符）。 */
+export function validateAskHumanAction(actionUrl?: string, actionLabel?: string): void {
+  if (actionUrl !== undefined) {
+    if (typeof actionUrl !== "string") {
+      throw new PluginError("invalid_argument", "invalid human.request actionUrl");
+    }
+    if (actionUrl.length > 0) {
+      if (
+        Buffer.byteLength(actionUrl, "utf8") > MAX_ASK_HUMAN_ACTION_URL_LEN ||
+        !actionUrl.startsWith("https://") ||
+        hasLoneSurrogate(actionUrl) ||
+        WHITESPACE_OR_CONTROL_RE.test(actionUrl)
+      ) {
+        throw new PluginError("invalid_argument", "invalid human.request actionUrl");
+      }
+      // WHATWG URL 会静默吞掉 `https://@host` 空 userinfo 与 `https:///path` 空 host，须先按 authority 严格拦截。
+      const rest = actionUrl.slice("https://".length);
+      const authEnd = rest.search(/[/?#]/);
+      const authority = authEnd === -1 ? rest : rest.slice(0, authEnd);
+      if (authority.length === 0 || authority.includes("@") || authority.includes("\\")) {
+        throw new PluginError("invalid_argument", "invalid human.request actionUrl");
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(actionUrl);
+      } catch {
+        throw new PluginError("invalid_argument", "invalid human.request actionUrl");
+      }
+      if (
+        parsed.protocol !== "https:" ||
+        !parsed.hostname ||
+        parsed.username !== "" ||
+        parsed.password !== ""
+      ) {
+        throw new PluginError("invalid_argument", "invalid human.request actionUrl");
+      }
+    }
+  }
+  if (actionLabel !== undefined) {
+    if (typeof actionLabel !== "string") {
+      throw new PluginError("invalid_argument", "invalid human.request actionLabel");
+    }
+    if (actionLabel.length > 0) {
+      if (
+        !isValidDisplayText(actionLabel, 1, MAX_ASK_HUMAN_ACTION_LABEL_LEN) ||
+        actionLabel.trim().length === 0
+      ) {
+        throw new PluginError("invalid_argument", "invalid human.request actionLabel");
+      }
+    }
+  }
+}
+
+/** 校验 `process.stdio` 白名单可执行文件名，拒绝路径段、尾部点号及常见交互式 shell/脚本解释器。 */
+export function isValidAllowedBinaryName(name: string): boolean {
+  if (typeof name !== "string" || !ALLOWED_BINARY_NAME_RE.test(name)) {
+    return false;
+  }
+  if (name.includes("..") || name.endsWith(".")) {
+    return false;
+  }
+  return !FORBIDDEN_BINARY_NAMES.has(name.toLowerCase());
 }
 
 export function isLowerHex64(s: string): boolean {

@@ -103,7 +103,7 @@ func ConfirmRevertMessage(a *state.App, c *ui.Context) {
 		a.RT.Agent.DeliveryBus().CancelIdle(st.SessionID)
 	}
 	rt, store, sid, seq := a.RT, a.RT.Store, st.SessionID, st.Seq
-	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
+	presets, lifeCtx, onTruncated := rt.PromptPresets, rt.LifeCtx, rt.OnSessionTruncated
 	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
@@ -111,6 +111,9 @@ func ConfirmRevertMessage(a *state.App, c *ui.Context) {
 		updated, err := store.TruncateFrom(context.Background(), sid, seq)
 		var ctxRec session.ContextRecord
 		if err == nil {
+			if onTruncated != nil && sid != "" {
+				onTruncated(sid)
+			}
 			ctxRec, _ = store.Context(context.Background(), sid)
 			if updated.MessageCount == 0 && presets != nil {
 				presets.Forget(sid)
@@ -194,6 +197,21 @@ func TruncateAndRunTurn(
 	startTurn StartTurnFn,
 	fileRefs ...llm.FileAttachment,
 ) {
+	TruncateAndRunTurnWithHook(a, view, fromSeq, text, images, model, startTurn, nil, fileRefs...)
+}
+
+// TruncateAndRunTurnWithHook 原子截断目标会话记录并启动新回合；写库成功后回调 onTruncated 通知外部状态清理，写库失败时完整回滚内存消息。
+func TruncateAndRunTurnWithHook(
+	a *state.App,
+	view *state.SessionView,
+	fromSeq int,
+	text string,
+	images []llm.Content,
+	model state.ComposerModel,
+	startTurn StartTurnFn,
+	onTruncated func(sessionID string),
+	fileRefs ...llm.FileAttachment,
+) {
 	if a == nil || a.RT.Store == nil || view == nil || view.Disposed || view.Truncating || view.Compacting || view.Cancel != nil {
 		return
 	}
@@ -211,6 +229,9 @@ func TruncateAndRunTurn(
 	}
 	rt, store, sid := a.RT, a.RT.Store, view.Id
 	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
+	if onTruncated == nil {
+		onTruncated = rt.OnSessionTruncated
+	}
 	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
@@ -218,6 +239,9 @@ func TruncateAndRunTurn(
 		updated, err := store.TruncateFrom(context.Background(), sid, fromSeq)
 		var ctxRec session.ContextRecord
 		if err == nil {
+			if onTruncated != nil && sid != "" {
+				onTruncated(sid)
+			}
 			ctxRec, _ = store.Context(context.Background(), sid)
 			if updated.MessageCount == 0 && presets != nil {
 				presets.Forget(sid)

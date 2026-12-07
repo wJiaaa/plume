@@ -1,5 +1,5 @@
 // adapter_terminal.go 实现 ExternalUIAdapter 的终端接管槽位（terminal_opener/terminal_runner）、
-// v2 视图主动卸载（request_card/document_viewer）、轻槽位存在性判定与视口卡片 SurfaceID 统一计算。
+// 左侧栏环形指标轻槽位（rail_meter）、v2 视图主动卸载与视口卡片 SurfaceID 统一计算。
 package pluginui
 
 import (
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -15,9 +16,14 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
-const terminalRPCTimeout = 500 * time.Millisecond
+const (
+	terminalRPCTimeout = 500 * time.Millisecond
+	maxRailMeters      = 4
+	maxRailMeterRings  = 2
+)
 
 // OpenTerminal 将「新建终端」请求依次路由给声明了 terminal_opener 槽位的已启用外部插件（ui.rpc "terminal.open"）。
 // 仅当插件明确返回 handled=true 时短路接管；超时、错误或 handled=false 自动回退至下一个或内置终端面板。
@@ -115,6 +121,133 @@ func (a *ExternalUIAdapter) HasComposerHint(_ string) bool {
 // HasTurnFooter 报告当前是否存在已投影的 turn_footer 原生轻槽位快照。
 func (a *ExternalUIAdapter) HasTurnFooter(_ string) bool {
 	return a != nil && a.cfg.Surfaces != nil && a.cfg.Surfaces.HasSlot(uischema.SlotTurnFooter)
+}
+
+// RailMeters 将外部插件发布的 rail_meter 原生轻槽位快照映射为左侧活动栏环形指标项。
+// 空节点且非禁用、无错误提示的文档视为隐藏态（0px 不占位）；最多展示 4 项。
+func (a *ExternalUIAdapter) RailMeters() []stateplugins.RailMeterItem {
+	surfaces := a.nativeSurfacesBySlot(uischema.SlotRailMeter, "")
+	if len(surfaces) == 0 {
+		return nil
+	}
+	out := make([]stateplugins.RailMeterItem, 0, min(len(surfaces), maxRailMeters))
+	for _, surf := range surfaces {
+		item, visible := a.buildRailMeterItem(surf)
+		if !visible {
+			continue
+		}
+		out = append(out, item)
+		if len(out) >= maxRailMeters {
+			break
+		}
+	}
+	return out
+}
+
+func (a *ExternalUIAdapter) buildRailMeterItem(surf pluginsurface.Surface) (stateplugins.RailMeterItem, bool) {
+	doc := surf.Document
+	var rings []stateplugins.RailMeterRing
+	var details []stateplugins.RailMeterKV
+	var notice, noticeTone, refreshActionID string
+	collectRailMeterNodes(doc.Nodes, doc.Disabled, &rings, &details, &notice, &noticeTone, &refreshActionID)
+
+	if len(rings) == 0 && !doc.Disabled && notice == "" {
+		return stateplugins.RailMeterItem{}, false
+	}
+
+	iconName := doc.Icon
+	order := doc.Priority
+	if slotEntry, ok := a.findSlot(pluginapi.UISlotRailMeter, externalSlotKey(surf.Owner, doc.ID)); ok {
+		if iconName == "" {
+			iconName = slotEntry.Slot.Icon
+		}
+		if order == 0 {
+			order = slotEntry.Slot.Order
+		}
+	}
+	var onRefresh func()
+	if refreshActionID != "" && !doc.Disabled && a.cfg.Surfaces != nil {
+		owner, gen, docID, rev, actID := surf.Owner, surf.Generation, doc.ID, surf.Revision, refreshActionID
+		surfaces := a.cfg.Surfaces
+		onRefresh = func() {
+			// 旧修订点击由 SubmitActionForRevision 静默拦截，正常提交失败由 runtime.OnAction 诊断通道上报。
+			_ = surfaces.SubmitActionForRevision(owner, gen, docID, rev, actID)
+		}
+	}
+
+	return stateplugins.RailMeterItem{
+		ID:         externalSlotKey(surf.Owner, doc.ID),
+		PluginID:   surf.Owner,
+		SlotID:     doc.ID,
+		Title:      firstNonEmptyStr(doc.Title, surf.OwnerName, surf.Owner),
+		Subtitle:   doc.Subtitle,
+		Badge:      doc.Badge,
+		IconName:   strings.ToLower(strings.TrimSpace(iconName)),
+		Icon:       resolveSlotIcon(iconName),
+		Rings:      rings,
+		Details:    details,
+		Notice:     notice,
+		NoticeTone: noticeTone,
+		Disabled:   doc.Disabled || len(rings) == 0,
+		Order:      order,
+		OnRefresh:  onRefresh,
+	}, true
+}
+
+func collectRailMeterNodes(
+	nodes []uischema.Node,
+	docDisabled bool,
+	rings *[]stateplugins.RailMeterRing,
+	details *[]stateplugins.RailMeterKV,
+	notice, noticeTone, refreshActionID *string,
+) {
+	for _, nd := range nodes {
+		switch nd.Kind {
+		case uischema.NodeProgress:
+			if len(*rings) < maxRailMeterRings {
+				if val, ok := nd.NumberValue(); ok {
+					maxVal := nd.EffectiveMax()
+					pct := 0.0
+					if maxVal > 0 {
+						pct = math.Min(100, math.Max(0, (val/maxVal)*100))
+					}
+					*rings = append(*rings, stateplugins.RailMeterRing{
+						Label:            nd.Label,
+						RemainingPercent: pct,
+						ResetText:        nd.Tooltip,
+					})
+				}
+			}
+		case uischema.NodeKV:
+			if val, ok := nd.StringValue(); ok {
+				*details = append(*details, stateplugins.RailMeterKV{
+					Key:   nd.Key,
+					Value: val,
+					Mono:  nd.Mono,
+				})
+			}
+		case uischema.NodeText:
+			if strings.TrimSpace(nd.Text) != "" {
+				*details = append(*details, stateplugins.RailMeterKV{
+					Value: nd.Text,
+					Mono:  nd.Mono,
+				})
+			}
+		case uischema.NodeCallout:
+			if *notice == "" {
+				*notice = firstNonEmptyStr(nd.Text, nd.Title)
+				*noticeTone = string(nd.EffectiveTone())
+			}
+		case uischema.NodeButton:
+			if *refreshActionID == "" && !nd.Disabled && !docDisabled {
+				*refreshActionID = nd.ID
+			}
+		case uischema.NodeRow, uischema.NodeStack:
+			if len(nd.Children) > 0 {
+				collectRailMeterNodes(nd.Children, docDisabled, rings, details, notice, noticeTone, refreshActionID)
+			}
+		}
+	}
 }
 
 // CollectVisibleCardSurfaceIDs 按与 BuildToolCard/BuildDeliveryRow/BuildConversationCard/BuildCodeBlock 严格一致的规则

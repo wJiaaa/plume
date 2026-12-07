@@ -385,3 +385,195 @@ func TestStorageOnStateChangedCallback(t *testing.T) {
 		}
 	}
 }
+
+func TestClearSessionStoreMultiPluginAndStateSync(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	type stateEvent struct {
+		pluginID, scope, sessionID, key string
+	}
+	var events []stateEvent
+	var r *Router
+	r = New(Config{
+		DataDir: dataDir,
+		OnStateChanged: func(pluginID, scope, sessionID, key string) {
+			events = append(events, stateEvent{pluginID: pluginID, scope: scope, sessionID: sessionID, key: key})
+			// 验证回调在文件锁释放后触发：重入查询 session_store 不会死锁。
+			if scope == "sessionStore" {
+				_, _ = r.Invoke(ctx, capgate.Request{
+					Caller: capgate.CallerIdentity{PluginID: pluginID}, Capability: pluginapi.CapSessionStoreRead, Action: "list", SessionID: sessionID,
+				})
+			}
+		},
+	})
+	callerA := capgate.CallerIdentity{PluginID: "com.example.alpha"}
+	callerB := capgate.CallerIdentity{PluginID: "com.example.beta"}
+	callerC := capgate.CallerIdentity{PluginID: "com.example.gamma"}
+
+	for _, req := range []struct {
+		caller capgate.CallerIdentity
+		sid    string
+		key    string
+	}{
+		{callerA, "sess-target", "cursor"},
+		{callerA, "sess-keep", "cursor"},
+		{callerB, "sess-target", "thread"},
+		{callerC, "sess-keep", "other"},
+	} {
+		if _, err := r.Invoke(ctx, capgate.Request{
+			Caller: req.caller, Capability: pluginapi.CapSessionStoreWrite, Action: "set", SessionID: req.sid,
+			Payload: mustRaw(t, map[string]any{"key": req.key, "value": "v1"}),
+		}); err != nil {
+			t.Fatalf("session_store.set %s/%s: %v", req.caller.PluginID, req.sid, err)
+		}
+	}
+	events = nil
+
+	affected, err := r.ClearSessionStore(ctx, "sess-target")
+	if err != nil {
+		t.Fatalf("ClearSessionStore: %v", err)
+	}
+	if len(affected) != 2 || affected[0] != callerA.PluginID || affected[1] != callerB.PluginID {
+		t.Fatalf("affected = %v, want [%s %s]", affected, callerA.PluginID, callerB.PluginID)
+	}
+	wantEvents := []stateEvent{
+		{pluginID: callerA.PluginID, scope: "sessionStore", sessionID: "sess-target", key: ""},
+		{pluginID: callerB.PluginID, scope: "sessionStore", sessionID: "sess-target", key: ""},
+	}
+	if len(events) != len(wantEvents) || events[0] != wantEvents[0] || events[1] != wantEvents[1] {
+		t.Fatalf("OnStateChanged events = %+v, want %+v", events, wantEvents)
+	}
+	for _, pid := range []string{callerA.PluginID, callerB.PluginID} {
+		if _, err := os.Stat(filepath.Join(dataDir, "plugin-data", pid, "session-store", "sess-target.json")); !os.IsNotExist(err) {
+			t.Fatalf("expected sess-target.json removed for %s, err=%v", pid, err)
+		}
+	}
+	for _, pid := range []string{callerA.PluginID, callerC.PluginID} {
+		if _, err := os.Stat(filepath.Join(dataDir, "plugin-data", pid, "session-store", "sess-keep.json")); err != nil {
+			t.Fatalf("expected sess-keep.json preserved for %s, err=%v", pid, err)
+		}
+	}
+
+	// 二次清理同一会话应幂等返回空列表且不重复触发回调。
+	events = nil
+	affectedAgain, err := r.ClearSessionStore(ctx, "sess-target")
+	if err != nil || len(affectedAgain) != 0 || len(events) != 0 {
+		t.Fatalf("second ClearSessionStore = (%v, %v) events=%+v, want empty", affectedAgain, err, events)
+	}
+
+	if _, err := r.ClearSessionStore(ctx, "../escape"); err == nil {
+		t.Fatal("expected invalid sessionId rejected")
+	} else {
+		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument)
+	}
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := r.ClearSessionStore(cancelCtx, "sess-keep"); err == nil {
+		t.Fatal("expected cancelled context rejected")
+	} else {
+		assertPluginErrCode(t, err, pluginapi.CodeCancelled)
+	}
+}
+
+func TestHumanRequestActionURLAndLabelValidation(t *testing.T) {
+	ctx := context.Background()
+	r := New(Config{DataDir: t.TempDir()})
+	caller := capgate.CallerIdentity{PluginID: "com.example.verify"}
+
+	var seenReqs []workflow.HumanRequest
+	tc := &agent.ToolContext{
+		SessionID: "sess-human",
+		CallID:    "call-human",
+		HumanRequester: func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
+			seenReqs = append(seenReqs, req)
+			return workflow.HumanResponse{Payload: mustRaw(t, map[string]any{"answer": "done"})}, nil
+		},
+	}
+	r.BindCall(tc.CallID, tc)
+	defer r.UnbindCall(tc.CallID)
+
+	// 1. 顶层合法 actionUrl + actionLabel 与字符串选项一起规范化写入 AskUserPayload JSON。
+	raw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapHumanRequest, Action: "ask", CallID: tc.CallID,
+		Payload: mustRaw(t, map[string]any{
+			"question":    "Complete browser sign-in",
+			"options":     []string{"Completed", "Cancel"},
+			"actionUrl":   "https://auth.example.com/device?code=ABCD",
+			"actionLabel": "Open verification page",
+		}),
+	})
+	if err != nil || !strings.Contains(string(raw), `"answered":true`) {
+		t.Fatalf("human.request valid action failed: %s err=%v", raw, err)
+	}
+	if len(seenReqs) != 1 {
+		t.Fatalf("expected 1 human request, got %d", len(seenReqs))
+	}
+	var gotPayload struct {
+		Question    string `json:"question"`
+		ActionURL   string `json:"actionUrl"`
+		ActionLabel string `json:"actionLabel"`
+		Options     []struct {
+			Label string `json:"label"`
+		} `json:"options"`
+	}
+	if err := json.Unmarshal(seenReqs[0].Payload, &gotPayload); err != nil {
+		t.Fatalf("unmarshal forwarded payload: %v raw=%s", err, seenReqs[0].Payload)
+	}
+	if gotPayload.Question != "Complete browser sign-in" ||
+		gotPayload.ActionURL != "https://auth.example.com/device?code=ABCD" ||
+		gotPayload.ActionLabel != "Open verification page" ||
+		len(gotPayload.Options) != 2 || gotPayload.Options[0].Label != "Completed" {
+		t.Fatalf("unexpected forwarded AskUserPayload: %+v", gotPayload)
+	}
+
+	// 2. 顶层 actionUrl/actionLabel 写入嵌套 payload 对象。
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapHumanRequest, Action: "ask", CallID: tc.CallID,
+		Payload: mustRaw(t, map[string]any{
+			"question":    "Verify account",
+			"actionUrl":   "https://example.com/verify",
+			"actionLabel": "Verify",
+			"payload": map[string]any{
+				"question":      "Verify account",
+				"selectionMode": "single",
+				"options":       []map[string]any{{"label": "Done"}},
+			},
+		}),
+	}); err != nil {
+		t.Fatalf("human.request nested payload merge failed: %v", err)
+	}
+	var merged struct {
+		SelectionMode string `json:"selectionMode"`
+		ActionURL     string `json:"actionUrl"`
+		ActionLabel   string `json:"actionLabel"`
+	}
+	if err := json.Unmarshal(seenReqs[1].Payload, &merged); err != nil ||
+		merged.SelectionMode != "single" || merged.ActionURL != "https://example.com/verify" || merged.ActionLabel != "Verify" {
+		t.Fatalf("unexpected merged payload: %+v raw=%s err=%v", merged, seenReqs[1].Payload, err)
+	}
+
+	// 3. 顶层或嵌套非法 actionUrl / actionLabel 必须在进入 HumanRequester 前拒绝。
+	beforeBad := len(seenReqs)
+	badPayloads := []map[string]any{
+		{"question": "q", "actionUrl": "http://example.com/auth"},
+		{"question": "q", "actionUrl": "https://user:pass@example.com/auth"},
+		{"question": "q", "actionUrl": "https:///no-host"},
+		{"question": "q", "actionUrl": "https://example.com/a\r\nb"},
+		{"question": "q", "actionUrl": "https://example.com/" + strings.Repeat("a", 2040)},
+		{"question": "q", "actionLabel": strings.Repeat("x", 81)},
+		{"question": "q", "actionLabel": "bad\nlabel"},
+		{"question": "q", "payload": map[string]any{"question": "q", "actionUrl": "javascript:alert(1)"}},
+		{"question": "q", "payload": map[string]any{"question": "q", "actionUrl": 123}},
+		{"question": "q", "payload": map[string]any{"question": "q", "actionLabel": strings.Repeat("y", 81)}},
+	}
+	for i, bp := range badPayloads {
+		_, err := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapHumanRequest, Action: "ask", CallID: tc.CallID,
+			Payload: mustRaw(t, bp),
+		})
+		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument)
+		if len(seenReqs) != beforeBad {
+			t.Fatalf("invalid payload #%d must not reach HumanRequester", i)
+		}
+	}
+}

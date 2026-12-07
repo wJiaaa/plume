@@ -92,6 +92,11 @@ func (m *Manager) BeginCommandObservation(ctx context.Context, sessionID, cwd, d
 	return obs, nil
 }
 
+// IsActive 返回本次命令观测是否处于有效 Git 脏区采样状态（非 Git 目录或超限降级时返回 false）。
+func (o *CommandObserver) IsActive() bool {
+	return o != nil && o.active
+}
+
 // Finish 在命令彻底退出后对比前后快照、写入 SourceCommand 记录并释放全局 ChangeLock。
 func (o *CommandObserver) Finish(ctx context.Context) *llm.FileChangeRef {
 	if o == nil {
@@ -169,7 +174,7 @@ func (o *CommandObserver) Finish(ctx context.Context) *llm.FileChangeRef {
 		if equalStrPtr(beforeEnt.content, afterEnt.content) {
 			continue
 		}
-		id, err := o.store.Record(o.sessionID, abs, beforeEnt.content, afterEnt.content, SourceCommand, nil, nil)
+		id, err := o.store.Record(o.sessionID, abs, beforeEnt.content, afterEnt.content, SourceCommand, beforeEnt.stat, afterEnt.stat)
 		if err != nil {
 			o.warnings = append(o.warnings, "保存命令文件快照失败")
 			continue

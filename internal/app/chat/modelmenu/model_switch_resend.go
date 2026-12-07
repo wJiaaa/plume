@@ -121,12 +121,15 @@ func (a *view) executeModelResend(view *state.SessionView, req *state.PendingMod
 	}
 	rt := a.RT
 	store, update, sid, seq := rt.Store, rt.DispatchFn(), view.Id, req.Seq
-	presets, lifeCtx := rt.PromptPresets, rt.LifeCtx
+	presets, lifeCtx, onTruncated := rt.PromptPresets, rt.LifeCtx, rt.OnSessionTruncated
 	rt.Spawn(func() {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
 			return
 		}
 		updated, err := store.TruncateFrom(context.Background(), sid, seq)
+		if err == nil && onTruncated != nil && sid != "" {
+			onTruncated(sid)
+		}
 		ctxRec, ctxErr := store.Context(context.Background(), sid)
 		if err == nil && updated.MessageCount == 0 && presets != nil {
 			presets.Forget(sid)

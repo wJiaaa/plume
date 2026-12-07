@@ -52,18 +52,20 @@ type Harness struct {
 	sessionID string
 	cwd       string
 
-	mu               sync.Mutex
-	closed           bool
-	nextHostSeq      uint64
-	nextCallSeq      uint64
-	pendingHost      map[string]chan hostRPCResp
-	activePluginReqs map[string]context.CancelFunc
-	progressByCall   map[string][]pluginapi.ToolProgress
-	publishedUIs     []pluginapi.UIPublishBody
-	hostActions      []uischema.HostAction
-	syncedTools      [][]pluginapi.ToolDef
-	providerChanges  []pluginapi.ProviderChangedBody
-	stateSyncs       []pluginapi.StateSyncBody
+	mu                 sync.Mutex
+	closed             bool
+	nextHostSeq        uint64
+	nextCallSeq        uint64
+	pendingHost        map[string]chan hostRPCResp
+	activePluginReqs   map[string]context.CancelFunc
+	progressByCall     map[string][]pluginapi.ToolProgress
+	engineEventsByTurn map[string][]pluginapi.EngineTurnEvent
+	onEngineEvent      func(pluginapi.EngineTurnEvent)
+	publishedUIs       []pluginapi.UIPublishBody
+	hostActions        []uischema.HostAction
+	syncedTools        [][]pluginapi.ToolDef
+	providerChanges    []pluginapi.ProviderChangedBody
+	stateSyncs         []pluginapi.StateSyncBody
 
 	backend *fakeBackend
 }
@@ -88,28 +90,31 @@ func New(t testing.TB, srv *pluginsdk.Server, opts ...Option) *Harness {
 			opt(&cfg)
 		}
 	}
+	cfg.backend.defaultCWD = cfg.cwd
 
 	h2pR, h2pW := io.Pipe()
 	p2hR, p2hW := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 
 	h := &Harness{
-		tb:               t,
-		srv:              srv,
-		ctx:              ctx,
-		cancel:           cancel,
-		hostW:            h2pW,
-		hostR:            bufio.NewReaderSize(p2hR, 64*1024),
-		p2hR:             p2hR,
-		serveDone:        make(chan struct{}),
-		readDone:         make(chan struct{}),
-		timeout:          cfg.timeout,
-		sessionID:        cfg.sessionID,
-		cwd:              cfg.cwd,
-		pendingHost:      make(map[string]chan hostRPCResp),
-		activePluginReqs: make(map[string]context.CancelFunc),
-		progressByCall:   make(map[string][]pluginapi.ToolProgress),
-		backend:          cfg.backend,
+		tb:                 t,
+		srv:                srv,
+		ctx:                ctx,
+		cancel:             cancel,
+		hostW:              h2pW,
+		hostR:              bufio.NewReaderSize(p2hR, 64*1024),
+		p2hR:               p2hR,
+		serveDone:          make(chan struct{}),
+		readDone:           make(chan struct{}),
+		timeout:            cfg.timeout,
+		sessionID:          cfg.sessionID,
+		cwd:                cfg.cwd,
+		pendingHost:        make(map[string]chan hostRPCResp),
+		activePluginReqs:   make(map[string]context.CancelFunc),
+		progressByCall:     make(map[string][]pluginapi.ToolProgress),
+		engineEventsByTurn: make(map[string][]pluginapi.EngineTurnEvent),
+		onEngineEvent:      cfg.onEngineEvent,
+		backend:            cfg.backend,
 	}
 
 	go func() {
@@ -131,7 +136,7 @@ func New(t testing.TB, srv *pluginsdk.Server, opts ...Option) *Harness {
 		PluginID:       id.ID,
 		PluginVersion:  id.Version,
 		ManifestSHA256: defaultManifestSHA,
-		API:            pluginapi.V2_0Range,
+		API:            pluginapi.HostAPIRange,
 		Nonce:          defaultHelloNonce,
 		Concurrency:    cfg.concurrency,
 	})
@@ -223,5 +228,18 @@ func (h *Harness) StateSyncs() []pluginapi.StateSyncBody {
 	defer h.mu.Unlock()
 	out := make([]pluginapi.StateSyncBody, len(h.stateSyncs))
 	copy(out, h.stateSyncs)
+	return out
+}
+
+// EngineTurnEvents 返回指定引擎回合已收到的全部 engine.turn_event 流式事件拷贝。
+func (h *Harness) EngineTurnEvents(turnID string) []pluginapi.EngineTurnEvent {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	list := h.engineEventsByTurn[turnID]
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]pluginapi.EngineTurnEvent, len(list))
+	copy(out, list)
 	return out
 }

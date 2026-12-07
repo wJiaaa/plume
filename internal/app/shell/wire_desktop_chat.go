@@ -189,6 +189,7 @@ func (a *app) wireChatHosts() {
 		OpenGlobalScreenshot:     func() { shellbuiltin.OpenGlobalScreenshot(s) },
 		SelectSettingsProvider:   bind1(s, setproviders.SelectSettingsProvider),
 		OpenCommandsSettings:     bind0(s, setdialog.OpenCommandsSettings),
+		EngineSlashCommands:      a.engineSlashCommands,
 		DisposeSessionView:       a.sessions.DisposeSessionView,
 		ShowSession:              a.sessions.ShowSession,
 		OpenSession:              a.sessions.OpenSession,

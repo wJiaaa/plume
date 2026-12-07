@@ -67,6 +67,7 @@ type Host struct {
 	SendQueueItemNow              func(v *state.SessionView, itemID string)
 	RemoveQueueItem               func(v *state.SessionView, itemID string)
 	EditQueueItem                 func(c *ui.Context, v *state.SessionView, itemID string)
+	EngineSlashCommands           func(providerID, managedBy string) []commands.Entry
 }
 
 func (h *Host) sendMessage(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool) {

@@ -262,6 +262,12 @@ func TestDefaultClientBlocksSSRFAndSchemeDowngrade(t *testing.T) {
 	if _, err := newSingleTargetManager(t.TempDir(), target, noHashArt, srv.Client(), nil).Resolve(context.Background()); err == nil {
 		t.Fatal("expected empty ArchiveSHA256 to be rejected")
 	}
+
+	literalFakeIPArt := baseArt
+	literalFakeIPArt.ArchiveURL = "https://198.18.1.104/node.tar.gz"
+	if _, err := newSingleTargetManager(t.TempDir(), target, literalFakeIPArt, nil, nil).Resolve(context.Background()); err == nil || !strings.Contains(err.Error(), "SSRF") {
+		t.Fatalf("expected literal 198.18.1.104 ArchiveURL to remain blocked by SSRF check, got %v", err)
+	}
 }
 
 func TestResolveNeverFallsBackToPATH(t *testing.T) {

@@ -156,6 +156,8 @@ type Message struct {
 	StartedAt   int64 `json:"startedAt,omitempty"`
 	FirstWordAt int64 `json:"firstWordAt,omitempty"`
 	FinishedAt  int64 `json:"finishedAt,omitempty"`
+	// FileChanges 记录回合级观测到的文件变更快照索引（仅本地持久化，不发给上游模型 API）。
+	FileChanges *FileChangeRef `json:"fileChanges,omitempty"`
 }
 
 // Text 把消息里的文本段连起来。

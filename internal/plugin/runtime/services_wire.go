@@ -28,6 +28,7 @@ func (rt *Runtime) initSubsystems(cfg *pluginhost.Config) {
 		})
 		if cfg.NodeBinaryResolver == nil {
 			cfg.NodeBinaryResolver = rt.nodeRT.Resolver()
+			rt.managedNodeActive = true
 		}
 	}
 	rt.svcReg = services.NewRegistry()
@@ -42,6 +43,7 @@ func (rt *Runtime) initSubsystems(cfg *pluginhost.Config) {
 			}
 		}
 	})
+	rt.initEngineAndProcSubsystems()
 }
 
 func (rt *Runtime) wireHostCallbacks() {
@@ -51,6 +53,7 @@ func (rt *Runtime) wireHostCallbacks() {
 	rt.svcRouter = services.NewRouter(rt.svcReg, rt.host)
 	rt.cmdHub = extproviders.NewCommandHub(rt.host)
 	rt.mentionHub = extproviders.NewMentionHub(rt.host)
+	rt.wireEngineHostCallbacks()
 
 	rt.host.SetServiceCallCallback(func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error) {
 		inject := rt.pluginInjectList(caller.PluginID)
@@ -62,6 +65,9 @@ func (rt *Runtime) wireHostCallbacks() {
 		rt.mu.RUnlock()
 		if ph != nil {
 			ph.OnProviderChanged(pluginID, body)
+		}
+		if rt.engineHub != nil {
+			rt.engineHub.OnProviderChanged(pluginID)
 		}
 		rt.notifyProvidersChanged(pluginID)
 	})
@@ -102,6 +108,9 @@ func (rt *Runtime) BindProviderRegistry(reg *providers.Registry) {
 	rt.mu.Lock()
 	rt.providerHub = ph
 	rt.mu.Unlock()
+	if rt.engineHub != nil {
+		rt.engineHub.BindRegistry(reg)
+	}
 	rt.syncSubsystems()
 }
 
@@ -177,6 +186,7 @@ func effectiveBridgeCapabilities(entry pluginhost.PluginEntry, cap pluginapi.Cap
 	for i, g := range entry.Capabilities {
 		cp := g
 		cp.Domains = slices.Clone(g.Domains)
+		cp.Binaries = slices.Clone(g.Binaries)
 		grants[i] = cp
 		if g.Name == cap {
 			hasCap = true
@@ -293,5 +303,6 @@ func (rt *Runtime) closeSubsystems() {
 	if rt.obsHub != nil {
 		rt.obsHub.Close()
 	}
+	rt.closeEngineAndProcSubsystems()
 	rt.clearServiceLifecycleQueue()
 }

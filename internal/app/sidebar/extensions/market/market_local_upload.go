@@ -94,11 +94,16 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 		Runtime         string `json:"runtime"`
 		Observe         string `json:"observe"`
 		Manage          string `json:"manage"`
-		Capabilities    []struct {
-			Name    string   `json:"name"`
-			Scope   string   `json:"scope"`
-			Domains []string `json:"domains"`
-			Reason  string   `json:"reason"`
+		Engines         []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"displayName"`
+		} `json:"engines"`
+		Capabilities []struct {
+			Name     string   `json:"name"`
+			Scope    string   `json:"scope"`
+			Domains  []string `json:"domains"`
+			Binaries []string `json:"binaries"`
+			Reason   string   `json:"reason"`
 		} `json:"capabilities"`
 	}
 	if err := json.Unmarshal(rawManifest, &doc); err != nil {
@@ -117,6 +122,7 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 	}
 
 	domainSet := map[string]struct{}{}
+	binarySet := map[string]struct{}{}
 	caps := make([]stateext.LocalPluginCapPreview, 0, len(doc.Capabilities))
 	for _, capItem := range doc.Capabilities {
 		name := strings.TrimSpace(capItem.Name)
@@ -130,16 +136,34 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 				domainSet[clean] = struct{}{}
 			}
 		}
+		if name == "process.stdio" {
+			for _, b := range capItem.Binaries {
+				if clean := strings.TrimSpace(b); clean != "" {
+					binarySet[clean] = struct{}{}
+				}
+			}
+		}
 		caps = append(caps, stateext.LocalPluginCapPreview{
 			Name: name, Scope: strings.TrimSpace(capItem.Scope),
 			Domains: domains, Reason: strings.TrimSpace(capItem.Reason),
 		})
 	}
-	domains := make([]string, 0, len(domainSet))
-	for d := range domainSet {
-		domains = append(domains, d)
+	var engines []string
+	engineSet := map[string]bool{}
+	for _, eng := range doc.Engines {
+		engID, disp := strings.TrimSpace(eng.ID), strings.TrimSpace(eng.DisplayName)
+		label := engID
+		if disp != "" && disp != engID {
+			label = disp
+			if engID != "" {
+				label = disp + " (" + engID + ")"
+			}
+		}
+		if label != "" && !engineSet[label] {
+			engineSet[label] = true
+			engines = append(engines, label)
+		}
 	}
-	sort.Strings(domains)
 
 	name := strings.TrimSpace(doc.DisplayName)
 	if name == "" {
@@ -155,11 +179,25 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 		Runtime:         rt,
 		ProtocolVersion: doc.ManifestVersion,
 		Capabilities:    caps,
-		NetworkDomains:  domains,
+		NetworkDomains:  sortedSetKeys(domainSet),
+		Engines:         engines,
+		ProcessBinaries: sortedSetKeys(binarySet),
 		Observe:         strings.TrimSpace(doc.Observe),
 		Manage:          strings.TrimSpace(doc.Manage),
 		ManifestSHA256:  hex.EncodeToString(sumManifest[:]),
 	}, nil
+}
+
+func sortedSetKeys(set map[string]struct{}) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func readBoundedManifestNoSymlink(baseDir string) ([]byte, error) {
@@ -297,7 +335,11 @@ func buildLocalUploadPermissions(c *ui.Context, p theme.Palette, pv stateext.Loc
 					if capItem.Scope != "" {
 						txt += " (" + capItem.Scope + ")"
 					}
-					display.Badge(c, p, display.BadgeSpec{Key: fmt.Sprintf("local-cap-%d", idx), Text: txt, Tone: display.BadgeNeutral, Outlined: true})
+					spec := display.BadgeSpec{Key: fmt.Sprintf("local-cap-%d", idx), Text: txt, Tone: display.BadgeNeutral, Outlined: true}
+					if capItem.Name == "process.stdio" {
+						spec = display.BadgeSpec{Key: spec.Key, Text: txt, Tone: display.BadgeWarning, Dot: true}
+					}
+					display.Badge(c, p, spec)
 				}
 			}
 			if strings.EqualFold(pv.Observe, "all") {
@@ -307,13 +349,26 @@ func buildLocalUploadPermissions(c *ui.Context, p theme.Palette, pv stateext.Loc
 				display.Badge(c, p, display.BadgeSpec{Key: "local-manage-sessions", Text: "manage: sessions（会话代管）", Tone: display.BadgeDanger, Dot: true})
 			}
 		})
-		if len(pv.NetworkDomains) > 0 {
-			ui.Row(c).FillWidth().Wrap().Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "网络域名白名单：").FontSize(theme.FontCaption).TextColor(p.InkMuted)
-				for idx, d := range pv.NetworkDomains {
-					display.Badge(c, p, display.BadgeSpec{Key: fmt.Sprintf("local-dom-%d", idx), Text: d, Tone: display.BadgeInfo, Outlined: true})
-				}
+		buildLocalBadgeRow(c, p, "网络域名白名单：", "local-dom", pv.NetworkDomains, display.BadgeInfo)
+		buildLocalBadgeRow(c, p, "外部执行引擎：", "local-engine", pv.Engines, display.BadgeWarning)
+		buildLocalBadgeRow(c, p, "宿主代管程序白名单：", "local-bin", pv.ProcessBinaries, display.BadgeDanger)
+		if len(pv.ProcessBinaries) > 0 {
+			feedback.Banner(c, p, feedback.BannerSpec{
+				Key: "market-local-procstdio-warn", Tone: feedback.BannerDanger, Icon: icons.ShieldAlert,
+				Detail: "高危权限提示：该插件声明了 process.stdio 能力，信任后可请求宿主启动并与上述白名单内的本机程序通信，请仅信任来源可靠的插件。",
 			})
+		}
+	})
+}
+
+func buildLocalBadgeRow(c *ui.Context, p theme.Palette, label, keyPrefix string, items []string, tone display.BadgeTone) {
+	if len(items) == 0 {
+		return
+	}
+	ui.Row(c).FillWidth().Wrap().Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).FontSize(theme.FontCaption).TextColor(p.InkMuted)
+		for idx, item := range items {
+			display.Badge(c, p, display.BadgeSpec{Key: fmt.Sprintf("%s-%d", keyPrefix, idx), Text: item, Tone: tone, Outlined: true})
 		}
 	})
 }

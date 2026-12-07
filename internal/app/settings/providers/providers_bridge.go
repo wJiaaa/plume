@@ -380,7 +380,7 @@ func ResolveImageModelEndpoint(a *state.App, h *Host, want string) (baseURL, api
 		w = v.effectiveImageModelID()
 	}
 	for _, p := range v.allDisplayProviders() {
-		if !p.Enabled {
+		if !p.Enabled || p.Route == llm.ProviderRoutePluginEngine {
 			continue
 		}
 		for _, md := range p.Models {

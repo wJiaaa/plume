@@ -1,9 +1,11 @@
-// clients_extra.go 定义会话、模型推理/生图/花销统计与媒体存储能力的类型化客户端。
+// clients_extra.go 定义会话、模型推理/生图/花销统计、媒体存储与受控子进程 stdio 能力的类型化客户端。
 package pluginsdk
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -208,4 +210,128 @@ func (c *MediaClient) Read(ctx context.Context, uri string) (MediaObject, error)
 	var out MediaObject
 	err := c.host.callCapabilityJSON(ctx, pluginapi.CapMediaRW, "read", c.callID, c.sessionID, map[string]string{"uri": uri}, &out)
 	return out, err
+}
+
+// ProcessResolveRequest 描述探测白名单可执行文件位置的请求（process.stdio/resolve）。
+type ProcessResolveRequest struct {
+	Binary       string `json:"binary"`
+	OverridePath string `json:"overridePath,omitempty"`
+}
+
+// ProcessResolveResult 是受控子进程二进制探测结果。
+type ProcessResolveResult struct {
+	Found       bool   `json:"found"`
+	Path        string `json:"path,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	SSHEnvVar   string `json:"sshEnvVar,omitempty"`
+	Platform    string `json:"platform,omitempty"`
+}
+
+// ProcessSpawnRequest 描述拉起受控长生命周期子进程的请求（process.stdio/spawn）。
+type ProcessSpawnRequest struct {
+	Binary         string            `json:"binary"`
+	OverridePath   string            `json:"overridePath,omitempty"`
+	Args           []string          `json:"args,omitempty"`
+	CWD            string            `json:"cwd,omitempty"`
+	CWDMode        string            `json:"cwdMode,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
+	StripEnv       []string          `json:"stripEnv,omitempty"`
+	SandboxMode    string            `json:"sandboxMode,omitempty"`
+	AllowWriteDirs []string          `json:"allowWriteDirs,omitempty"`
+	TempDir        bool              `json:"tempDir,omitempty"`
+	TempDirEnvKey  string            `json:"tempDirEnvKey,omitempty"`
+}
+
+// ProcessSpawnResult 是受控子进程拉起成功后的句柄与环境信息。
+type ProcessSpawnResult struct {
+	ProcID      string `json:"procId"`
+	PID         int    `json:"pid"`
+	ResolvedCWD string `json:"resolvedCwd"`
+	TempDir     string `json:"tempDir,omitempty"`
+}
+
+// ProcessWriteResult 是向受控子进程 stdin 写入字节后的返回结果。
+type ProcessWriteResult struct {
+	BytesWritten int `json:"bytesWritten"`
+}
+
+// ProcessKillResult 是终止受控子进程后的退出状态结果。
+type ProcessKillResult struct {
+	OK       bool `json:"ok"`
+	Exited   bool `json:"exited"`
+	ExitCode int  `json:"exitCode,omitempty"`
+}
+
+// ProcessStdioClient 封装宿主受控子进程 stdio 能力（process.stdio）与保序事件订阅。
+type ProcessStdioClient struct {
+	host      *Host
+	callID    string
+	sessionID string
+}
+
+func (c *ProcessStdioClient) call(ctx context.Context, action string, req, dst any) error {
+	if c == nil {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	return c.host.callCapabilityJSON(ctx, pluginapi.CapProcessStdio, action, c.callID, c.sessionID, req, dst)
+}
+
+// Resolve 探测白名单内可执行文件的宿主解析路径与环境指纹。
+func (c *ProcessStdioClient) Resolve(ctx context.Context, req ProcessResolveRequest) (ProcessResolveResult, error) {
+	if req.Binary == "" {
+		return ProcessResolveResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "process.stdio resolve requires binary")
+	}
+	var out ProcessResolveResult
+	return out, c.call(ctx, "resolve", req, &out)
+}
+
+// Spawn 拉起白名单内的受控长生命周期子进程并返回 procId。
+func (c *ProcessStdioClient) Spawn(ctx context.Context, req ProcessSpawnRequest) (ProcessSpawnResult, error) {
+	if req.Binary == "" {
+		return ProcessSpawnResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "process.stdio spawn requires binary")
+	}
+	var out ProcessSpawnResult
+	return out, c.call(ctx, "spawn", req, &out)
+}
+
+// Write 向指定受控子进程 stdin 写入单块原始字节（自动 Base64 编码，且受 MaxStdioChunkBytes 限制）。
+func (c *ProcessStdioClient) Write(ctx context.Context, procID string, data []byte) (ProcessWriteResult, error) {
+	if procID == "" {
+		return ProcessWriteResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "process.stdio write requires procId")
+	}
+	if len(data) > pluginapi.MaxStdioChunkBytes {
+		return ProcessWriteResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("process.stdio write chunk exceeds %d bytes", pluginapi.MaxStdioChunkBytes))
+	}
+	req := map[string]string{"procId": procID, "dataBase64": base64.StdEncoding.EncodeToString(data)}
+	var out ProcessWriteResult
+	return out, c.call(ctx, "write", req, &out)
+}
+
+// CloseStdin 关闭指定受控子进程的 stdin 管道。
+func (c *ProcessStdioClient) CloseStdin(ctx context.Context, procID string) error {
+	if procID == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "process.stdio close_stdin requires procId")
+	}
+	return c.call(ctx, "close_stdin", map[string]string{"procId": procID}, nil)
+}
+
+// Kill 终止指定受控子进程（force=true 时强制结束）。
+func (c *ProcessStdioClient) Kill(ctx context.Context, procID string, force bool) (ProcessKillResult, error) {
+	if procID == "" {
+		return ProcessKillResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "process.stdio kill requires procId")
+	}
+	req := struct {
+		ProcID string `json:"procId"`
+		Force  bool   `json:"force,omitempty"`
+	}{ProcID: procID, Force: force}
+	var out ProcessKillResult
+	return out, c.call(ctx, "kill", req, &out)
+}
+
+// OnEvent 为指定 procId 注册同步保序的 process.stdio_event 监听器，返回幂等注销函数。
+func (c *ProcessStdioClient) OnEvent(procID string, fn func(pluginapi.ProcessStdioEvent)) func() {
+	if c == nil || c.host == nil || c.host.peer == nil || procID == "" || fn == nil {
+		return func() {}
+	}
+	return c.host.peer.v21.subscribeProc(procID, fn)
 }

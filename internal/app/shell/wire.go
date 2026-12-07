@@ -126,6 +126,7 @@ func (a *app) wireHosts() {
 		BuildFileCandidatesPopover:           bindOverlay2(s, &a.chat.filelink, chatfilelink.BuildFileCandidatesPopover),
 		BuildModelSwitchConfirmDialog:        bindOverlay2(s, &a.chat.modelmenu, chatmodelmenu.BuildModelSwitchConfirmDialog),
 		BuildSkinStudioQuickPopover:          bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioQuickPopover),
+		BuildRailMeterPopover:                bindOverlay2(s, &a.sidebar.rail, sidebarrail.BuildRailMeterPopover),
 		BuildSkinStudioOverlay:               bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioOverlay),
 		BuildSkinStudioDialogs:               bindOverlay2(s, &a.panels.skinstudio, panelskinstudio.BuildSkinStudioDialogs),
 		BuildSidebarHoverCard:                bindOverlay3(s, &a.sidebar.sessions, sidebarsess.BuildSidebarHoverCard),

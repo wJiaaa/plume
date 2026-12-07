@@ -42,6 +42,7 @@ type managerState struct {
 	seq                    uint64
 	themeCSS               string
 	themeHash              string
+	bgColor                string
 	instances              map[string]*surfaceInstance
 	boundPages             map[*mygo.Page]pageBinding
 	heights                map[string]float32
@@ -51,10 +52,12 @@ type managerState struct {
 }
 
 func newManagerState() *managerState {
-	initialCSS := BuildPaletteCSS(theme.Compute(false, ui.Color{}, 0.5))
+	initialPal := theme.Compute(false, ui.Color{}, 0.5)
+	initialCSS := BuildPaletteCSS(initialPal)
 	return &managerState{
 		themeCSS:     initialCSS,
 		themeHash:    hashThemeCSS(initialCSS),
+		bgColor:      strings.ToLower(theme.ColorToHex(initialPal.Shell)),
 		instances:    map[string]*surfaceInstance{},
 		boundPages:   map[*mygo.Page]pageBinding{},
 		heights:      map[string]float32{},

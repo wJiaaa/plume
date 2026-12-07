@@ -322,7 +322,7 @@ func (t *HostTransport) InvokeUIRPC(ctx context.Context, req pluginapi.UIRPCRequ
 	if err != nil {
 		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode ui.rpc")
 	}
-	budget := EffectiveBudgetMs(ctx, defaultUIBudgetMs)
+	budget := EffectiveBudgetMs(ctx, defaultUIRPCBudgetMs)
 	if budget <= 0 {
 		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "ui.rpc deadline exceeded")
 	}

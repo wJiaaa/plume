@@ -380,3 +380,18 @@ func (h *Host) StartAutoPlugins(ctx context.Context) {
 		}
 	}
 }
+
+// CancelEngineTurn 向当前活跃引擎插件发送回合取消通知，插件未运行时静默返回 nil。
+func (h *Host) CancelEngineTurn(pluginID string, body pluginapi.EngineTurnCancelBody) error {
+	if h == nil || h.closed.Load() {
+		return nil
+	}
+	inst, err := h.activePluginInst(pluginID, "", false, false)
+	if err != nil || inst == nil {
+		return err
+	}
+	if err := checkEngineDecl(inst.manifest.Engines, ""); err != nil {
+		return err
+	}
+	return inst.transport.CancelEngineTurn(body)
+}

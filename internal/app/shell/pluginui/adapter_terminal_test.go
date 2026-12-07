@@ -10,6 +10,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -159,5 +160,101 @@ func TestExternalUIAdapterCleanupRequestCardAndDocumentViewer(t *testing.T) {
 	adapter.CleanupDocumentViewer("tab-7")
 	if _, ok := mgr.Instance(docSID); ok {
 		t.Fatalf("expected document_viewer %q unmounted by CleanupDocumentViewer", docSID)
+	}
+}
+
+func TestExternalUIAdapterRailMetersMappingHiddenAndCap(t *testing.T) {
+	var gotOwner, gotGen, gotAction string
+	var gotDocID string
+	var gotRev uint64
+	surfaces := pluginsurface.NewState(func(owner, gen string, ev uischema.ActionEvent) error {
+		gotOwner, gotGen, gotDocID, gotRev, gotAction = owner, gen, ev.DocumentID, ev.Revision, ev.ActionID
+		return nil
+	})
+	surfaces.SetSurfaces([]pluginsurface.Surface{
+		{
+			Owner: "com.plumeai.codex", OwnerName: "Codex CLI", Generation: "g-codex", Revision: 3,
+			Document: uischema.Document{
+				SchemaVersion: uischema.SchemaVersion,
+				Slot:          uischema.SlotRailMeter,
+				ID:            "codex-quota",
+				Title:         "Codex CLI",
+				Subtitle:      "Pro",
+				Icon:          "openai",
+				Priority:      10,
+				Nodes: []uischema.Node{
+					{Kind: uischema.NodeProgress, Label: "每周配额", Value: 72.0, Max: 100, Tooltip: "3d 4h 后重置"},
+					{Kind: uischema.NodeProgress, Label: "5 小时配额", Value: 41.0, Max: 100, Tooltip: "1h 20m 后重置"},
+					{Kind: uischema.NodeKV, Key: "余额", Value: "$12.50", Mono: true},
+					{Kind: uischema.NodeButton, ID: "refresh", Label: "刷新配额"},
+				},
+			},
+		},
+		{
+			// 第三方/无配额时发布空节点非禁用文档，应完全隐藏。
+			Owner: "com.thirdparty.hidden", OwnerName: "Hidden", Generation: "g-hide", Revision: 1,
+			Document: uischema.Document{
+				SchemaVersion: uischema.SchemaVersion,
+				Slot:          uischema.SlotRailMeter,
+				ID:            "hidden-quota",
+				Title:         "Hidden",
+				Icon:          "openai",
+				Priority:      15,
+			},
+		},
+		{
+			// 瞬时错误降级态：无环但有 callout，应灰显并保留可点击刷新动作。
+			Owner: "com.anthropic.claude", OwnerName: "Claude", Generation: "g-claude", Revision: 2,
+			Document: uischema.Document{
+				SchemaVersion: uischema.SchemaVersion,
+				Slot:          uischema.SlotRailMeter,
+				ID:            "claude-quota",
+				Title:         "Claude",
+				Icon:          "claude",
+				Priority:      20,
+				Nodes: []uischema.Node{
+					{Kind: uischema.NodeCallout, Text: "配额接口暂时超时", Tone: uischema.ToneWarning},
+					{Kind: uischema.NodeButton, ID: "refresh", Label: "重试"},
+				},
+			},
+		},
+		{
+			Owner: "com.acme.m3", Generation: "g3", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotRailMeter, ID: "m3", Title: "M3", Priority: 30, Nodes: []uischema.Node{{Kind: uischema.NodeProgress, Label: "W", Value: 80.0, Max: 100}}},
+		},
+		{
+			Owner: "com.acme.m4", Generation: "g4", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotRailMeter, ID: "m4", Title: "M4", Priority: 40, Nodes: []uischema.Node{{Kind: uischema.NodeProgress, Label: "W", Value: 60.0, Max: 100}}},
+		},
+		{
+			Owner: "com.acme.m5", Generation: "g5", Revision: 1,
+			Document: uischema.Document{SchemaVersion: 2, Slot: uischema.SlotRailMeter, ID: "m5", Title: "M5", Priority: 50, Nodes: []uischema.Node{{Kind: uischema.NodeProgress, Label: "W", Value: 50.0, Max: 100}}},
+		},
+	})
+
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Surfaces: surfaces})
+	items := adapter.RailMeters()
+	if len(items) != 4 {
+		t.Fatalf("expected 4 visible capped rail meters (empty hidden, 5th capped), got %d", len(items))
+	}
+	if items[0].PluginID != "com.plumeai.codex" || items[0].IconName != "openai" || len(items[0].Rings) != 2 || items[0].Disabled {
+		t.Fatalf("unexpected codex rail meter item: %+v", items[0])
+	}
+	if items[0].Rings[0].RemainingPercent != 72 || items[0].Rings[1].RemainingPercent != 41 {
+		t.Fatalf("unexpected codex ring percentages: %+v", items[0].Rings)
+	}
+	if len(items[0].Details) != 1 || items[0].Details[0].Key != "余额" || items[0].Details[0].Value != "$12.50" {
+		t.Fatalf("unexpected codex details: %+v", items[0].Details)
+	}
+	if items[0].OnRefresh == nil {
+		t.Fatal("expected codex rail meter to expose OnRefresh callback")
+	}
+	items[0].OnRefresh()
+	if gotOwner != "com.plumeai.codex" || gotGen != "g-codex" || gotDocID != "codex-quota" || gotRev != 3 || gotAction != "refresh" {
+		t.Fatalf("unexpected refresh dispatch: owner=%q gen=%q doc=%q rev=%d act=%q", gotOwner, gotGen, gotDocID, gotRev, gotAction)
+	}
+
+	if items[1].PluginID != "com.anthropic.claude" || items[1].IconName != "claude" || !items[1].Disabled || items[1].Notice != "配额接口暂时超时" || items[1].OnRefresh == nil {
+		t.Fatalf("unexpected degraded claude rail meter: %+v", items[1])
 	}
 }

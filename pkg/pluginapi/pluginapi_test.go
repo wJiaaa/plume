@@ -151,8 +151,10 @@ func TestV2ConstantsAndSignatureDomain(t *testing.T) {
 	if ManifestVersion != 2 || ProtocolVersion != 2 {
 		t.Fatalf("expected v2 versions, got manifest=%d protocol=%d", ManifestVersion, ProtocolVersion)
 	}
-	if V2_0Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}) || HostAPIRange != V2_0Range {
-		t.Fatalf("unexpected v2 ranges: V2_0Range=%+v HostAPIRange=%+v", V2_0Range, HostAPIRange)
+	if V2_0Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}) ||
+		V2_1Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}) ||
+		HostAPIRange != V2_1Range {
+		t.Fatalf("unexpected v2 ranges: V2_0Range=%+v V2_1Range=%+v HostAPIRange=%+v", V2_0Range, V2_1Range, HostAPIRange)
 	}
 	if ManifestSignatureDomainV2 != "plume.plugin.manifest.v2\x00" {
 		t.Fatalf("unexpected signature domain: %q", ManifestSignatureDomainV2)

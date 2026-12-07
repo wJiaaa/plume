@@ -311,6 +311,7 @@ func (a *app) inspectLocalPluginDir(dir string) (turnhost.LocalInspectInfo, erro
 		Description: res.Description, Runtime: res.Runtime, ProtocolVersion: res.ProtocolVersion,
 		Observe: res.Observe, Manage: res.Manage,
 		Capabilities: append([]string(nil), res.Capabilities...), Domains: append([]string(nil), res.Domains...),
+		Engines: append([]string(nil), res.Engines...), ProcessBinaries: append([]string(nil), res.ProcessBinaries...),
 		ManifestSHA256: res.ManifestSHA256, ArtifactPath: res.ArtifactPath,
 		ArtifactSHA256: res.ArtifactSHA256, UIAssetsDigest: res.UIAssetsDigest, HasSettings: res.HasSettings,
 	}, nil

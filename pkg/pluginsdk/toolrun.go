@@ -86,6 +86,9 @@ func (r ToolRun) AskHuman(ctx context.Context, req AskHumanRequest) (AskHumanRes
 	if r.Host == nil {
 		return AskHumanResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "tool run has nil host")
 	}
+	if err := pluginapi.ValidateAskHumanAction(req.ActionURL, req.ActionLabel); err != nil {
+		return AskHumanResult{}, err
+	}
 	var out AskHumanResult
 	err := r.Host.callCapabilityJSON(ctx, pluginapi.CapHumanRequest, "ask", r.Call.CallID, r.Call.SessionID, req, &out)
 	return out, err

@@ -3,8 +3,10 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -175,5 +177,42 @@ func TestStoreDemoteSteeredOrderForkRemapAndAtomicRejectOnTruncate(t *testing.T)
 	)
 	if err != nil || applied {
 		t.Fatalf("会话已被截断后 AppendCompactionAtomic 必须原子拒绝过期压缩结果，applied=%v err=%v", applied, err)
+	}
+}
+
+func TestContextEstimateWindowTokensPersistence(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	s, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 零值时应省略 windowTokens 字段，保持向后兼容。
+	zeroRaw, err := json.Marshal(ContextEstimate{Messages: 320})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(zeroRaw), "windowTokens") {
+		t.Fatalf("WindowTokens 为 0 时应由 omitempty 省略，got=%s", zeroRaw)
+	}
+
+	// 正整数窗口上限应准确落盘并读回。
+	if err := st.UpdateContext(ctx, s.ID, func(cur *ContextRecord) {
+		cur.Estimate = &ContextEstimate{Messages: 4096, WindowTokens: 1048576}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Context(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Estimate == nil || got.Estimate.Messages != 4096 || got.Estimate.WindowTokens != 1048576 {
+		t.Fatalf("WindowTokens 落盘读回不匹配，got=%+v", got.Estimate)
 	}
 }

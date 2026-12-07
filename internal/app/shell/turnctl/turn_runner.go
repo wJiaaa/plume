@@ -93,7 +93,7 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 	}
 
 	store, turnAgent, update := rt.Store, rt.Agent, rt.Dispatch
-	turnModel := setproviders.CreateTurnModel(a, model)
+	turnModel := t.createTurnModelIfNeeded(model)
 	rt.PublishConfig(state.RuntimeConfig{RetryPolicy: a.Prefs.ResolvedRetryPolicy()})
 	activeEffort := chatmodelmenu.ThinkingEffortForSession(a, t.ChatModelMenu, view.Id)
 	supportsThinking := model.SupportsThinking
@@ -112,12 +112,14 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 	var titleProv, titleModID string
 	var titlePricing *llm.ModelPricing
 	wantAutoTitle := false
+	wantEngineAutoTitle := false
 	titleText := text
 	if displayText != "" {
 		titleText = displayText
 	}
 	if wasFirstTurn {
 		titleModel, titleProv, titleModID, titlePricing, wantAutoTitle = t.ResolveAutoTitleTarget(sessionID, titleText, model)
+		wantEngineAutoTitle = !wantAutoTitle && t.shouldStartEngineAutoTitle(sessionID, titleText, model)
 	}
 	modelSnap := model
 	chosenFullModelID := model.Id
@@ -225,6 +227,8 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 
 		if ctx.Err() == nil && wantAutoTitle && titleModel != nil {
 			t.StartAutoTitleAsync(view, turnAgent, titleModel, sessionID, titleText, titleProv, titleModID, titlePricing, updateAndNotify)
+		} else if ctx.Err() == nil && wantEngineAutoTitle {
+			t.StartEngineAutoTitleAsync(view, sessionID, titleText, modelSnap, updateAndNotify)
 		}
 
 		// 发送前实时按目标会话目录的 `.plume/config.json` 计算收紧后的权限、个性化覆写与重试策略。
@@ -276,7 +280,8 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 				sessionops.RemoveQueueItemMemory(view, itemID)
 			},
 		}
-		res, err := turnAgent.SendTurn(ctx, turnModel, agent.TurnRequest{
+		effReadOnly := resolveEffectiveTurnReadOnly(ctx, store, turnAgent, sessionID, planModeSnap)
+		res, err := t.executeTurn(ctx, store, turnAgent, turnModel, modelSnap, agent.TurnRequest{
 			SessionID:           sessionID,
 			Text:                text,
 			DisplayText:         displayText,
@@ -291,7 +296,7 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 			Prompt:              promptCfg,
 			WindowTokens:        modelSnap.ContextTokens,
 			Waiters:             waitersSnap,
-			Approver:            turnhost.WrapExtensionsApprover(rt, sessionID, scopeSnap, effPerm, planModeSnap, turnhost.BuildApprover(deps)),
+			Approver:            turnhost.WrapExtensionsApprover(rt, sessionID, scopeSnap, effPerm, effReadOnly, turnhost.BuildApprover(deps)),
 			HumanRequester:      turnhost.BuildHumanRequester(a, t.TurnHost, sessionID),
 			LaunchPlanSession:   turnhost.BuildPlanSessionLauncher(a, t.TurnHost, t.StartTurn),
 			OnPlanApproved: func(enableAuto bool) {
@@ -370,7 +375,7 @@ func (t *Controller) ScheduleIdleCompactionForView(view *state.SessionView) {
 		return
 	}
 	mdl, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id)
-	if !ok {
+	if !ok || mdl.Route == llm.ProviderRoutePluginEngine {
 		return
 	}
 	used := 0

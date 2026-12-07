@@ -1,6 +1,6 @@
 {
   "name": "@plumeai/plugin-sdk",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Official zero-dependency TypeScript/Node v2 SDK, window.plume bridge types, and in-memory test harness for Plume plugins (direct TS execution requires Node >=22.18.0; published plugins are bundled via esbuild into single-file dist/index.mjs).",
   "type": "module",
   "license": "MIT",

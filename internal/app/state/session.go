@@ -102,6 +102,8 @@ type ChatMessage struct {
 	ToolCalls     []*ToolCallEntry
 	ToolImages    []llm.Content
 	ToolsExpanded bool
+	// FileChanges 存本轮外部执行引擎观测到的回合级文件变更快照，独立于 ToolCalls。
+	FileChanges *llm.FileChangeRef
 	// done 为假时回复还在流，用 markdown.Stream 画。
 	Done bool
 	// pace 是这条回复每个字的放出时间线（对齐旧 Plume stream-pace.ts），换会话、重挂后接着原时间线演。

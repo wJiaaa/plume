@@ -297,7 +297,46 @@ func StoredMessage(a *state.App, rec session.Record) *state.ChatMessage {
 		m.Usage = &u
 		m.OutputTokens = msg.Usage.Output
 	}
+	if msg.FileChanges != nil {
+		fc := *msg.FileChanges
+		m.FileChanges = &fc
+	}
 	return m
+}
+
+// FindTurnToolCall 在当前步及本轮前置助手消息中按 callID 逆序定位已注册的工具调用条目，支持并发/跨步回填。
+func FindTurnToolCall(view *state.SessionView, cur *state.ChatMessage, callID string) (*state.ChatMessage, *state.ToolCallEntry) {
+	if callID == "" {
+		return cur, nil
+	}
+	if cur != nil {
+		for _, tc := range cur.ToolCalls {
+			if tc != nil && tc.Id == callID {
+				return cur, tc
+			}
+		}
+	}
+	if view == nil {
+		return cur, nil
+	}
+	for i := len(view.Messages) - 1; i >= 0; i-- {
+		m := view.Messages[i]
+		if m == nil || m == cur {
+			continue
+		}
+		if m.Mine {
+			if !m.Steered && m.Delivery == nil && m.Peer == nil {
+				break
+			}
+			continue
+		}
+		for _, tc := range m.ToolCalls {
+			if tc != nil && tc.Id == callID {
+				return m, tc
+			}
+		}
+	}
+	return cur, nil
 }
 
 // ReloadSessions 异步重读侧栏会话列表，并在更新后刷新托盘与弹出窗口。

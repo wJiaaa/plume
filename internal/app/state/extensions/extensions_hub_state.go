@@ -63,6 +63,8 @@ type LocalPluginPreview struct {
 	ProtocolVersion int
 	Capabilities    []LocalPluginCapPreview
 	NetworkDomains  []string
+	Engines         []string
+	ProcessBinaries []string
 	Observe         string
 	Manage          string
 	ManifestSHA256  string

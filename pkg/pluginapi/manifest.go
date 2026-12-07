@@ -3,6 +3,7 @@ package pluginapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
@@ -115,10 +116,11 @@ type ResourceSchemeDecl struct {
 
 // CapabilityGrant 描述插件申请的单个受控宿主能力及作用域约束。
 type CapabilityGrant struct {
-	Name    Capability `json:"name"`
-	Scope   string     `json:"scope,omitempty"`
-	Domains []string   `json:"domains,omitempty"`
-	Reason  string     `json:"reason,omitempty"`
+	Name     Capability `json:"name"`
+	Scope    string     `json:"scope,omitempty"`
+	Domains  []string   `json:"domains,omitempty"`
+	Binaries []string   `json:"binaries,omitempty"`
+	Reason   string     `json:"reason,omitempty"`
 }
 
 // UISlotKind 表示 v2 插件可声明的隔离 HTML 槽位与原生轻槽位类型。
@@ -158,6 +160,7 @@ const (
 	UISlotLinkOpener         UISlotKind = "link_opener"
 	UISlotTerminalOpener     UISlotKind = "terminal_opener"
 	UISlotTerminalRunner     UISlotKind = "terminal_runner"
+	UISlotRailMeter          UISlotKind = "rail_meter"
 )
 
 // ValidUISlotKind 报告 k 是否为合法的 v2 界面槽位类型。
@@ -169,7 +172,8 @@ func ValidUISlotKind(k UISlotKind) bool {
 		UISlotTurnFooter, UISlotReplyAction, UISlotEnvironmentSection, UISlotSessionMark,
 		UISlotWelcomeLine, UISlotComposerHint, UISlotDeleteNote, UISlotSessionMenuItem,
 		UISlotQueueAction, UISlotQuoteAction, UISlotMentions, UISlotToolLine, UISlotSkin,
-		UISlotReplyTransform, UISlotLinkOpener, UISlotTerminalOpener, UISlotTerminalRunner:
+		UISlotReplyTransform, UISlotLinkOpener, UISlotTerminalOpener, UISlotTerminalRunner,
+		UISlotRailMeter:
 		return true
 	default:
 		return false
@@ -200,6 +204,19 @@ type ResourceLimits struct {
 	MaxMemoryMB        int `json:"maxMemoryMB,omitempty"`
 }
 
+func validateManifestLimits(lim *ResourceLimits) error {
+	if lim == nil {
+		return nil
+	}
+	if lim.MaxToolConcurrency != 0 && (lim.MaxToolConcurrency < MinToolConcurrency || lim.MaxToolConcurrency > MaxToolConcurrency) {
+		return fmt.Errorf("limits.maxToolConcurrency must be in %d..%d", MinToolConcurrency, MaxToolConcurrency)
+	}
+	if lim.MaxMemoryMB != 0 && (lim.MaxMemoryMB < 1 || lim.MaxMemoryMB > MaxMemoryMB) {
+		return fmt.Errorf("limits.maxMemoryMB must be in 1..%d", MaxMemoryMB)
+	}
+	return nil
+}
+
 // Manifest 描述符合 manifest-v2.schema.json 的 Plume v2 插件清单。
 type Manifest struct {
 	ManifestVersion int                  `json:"manifestVersion"`
@@ -221,6 +238,7 @@ type Manifest struct {
 	Interceptors    []InterceptorDecl    `json:"interceptors,omitempty"`
 	Commands        []CommandDecl        `json:"commands,omitempty"`
 	Resources       []ResourceSchemeDecl `json:"resources,omitempty"`
+	Engines         []EngineDecl         `json:"engines,omitempty"`
 	Providers       bool                 `json:"providers,omitempty"`
 	Capabilities    []CapabilityGrant    `json:"capabilities,omitempty"`
 	UISlots         []UISlotDecl         `json:"uiSlots,omitempty"`
@@ -251,7 +269,7 @@ var (
 	manifestOptionalFields = []string{
 		"description", "uiAssets", "activation", "observe", "manage",
 		"inject", "provides", "tools", "events", "interceptors",
-		"commands", "resources", "providers", "capabilities", "uiSlots", "limits",
+		"commands", "resources", "engines", "providers", "capabilities", "uiSlots", "limits",
 	}
 )
 

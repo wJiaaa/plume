@@ -337,6 +337,15 @@ func (a *Agent) newTurnToolContext(ctx context.Context, req *TurnRequest, perm *
 	return tc
 }
 
+// NewExternalToolContext 为外部执行引擎构造与原生 SendTurn 等价的工具执行上下文（含注册表、永久授权、产物库与计划审批联动）。
+func (a *Agent) NewExternalToolContext(ctx context.Context, req TurnRequest, effReadOnly, isTopLevel bool) *ToolContext {
+	if a == nil {
+		return nil
+	}
+	perm := NormalizePermissionMode(req.Permission)
+	return a.newTurnToolContext(ctx, &req, &perm, effReadOnly, isTopLevel)
+}
+
 // handleAbnormalReply 处理输出截断（纯文本续写/工具调用截断拆小）与完全空回复自愈。
 func (a *Agent) handleAbnormalReply(
 	ctx context.Context, req TurnRequest, reply llm.Message, calls []llm.Content,

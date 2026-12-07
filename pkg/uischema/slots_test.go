@@ -21,7 +21,7 @@ func TestSlotKindClassification(t *testing.T) {
 	nativeSlots := []SlotKind{
 		SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
-		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings,
+		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings, SlotRailMeter,
 	}
 	for _, s := range nativeSlots {
 		if s.IsHTMLSurface() || !s.IsNativeSlot() || !s.Valid() {
@@ -265,5 +265,55 @@ func TestHostActionGestureAndDecode(t *testing.T) {
 	// 非有限数值 payload 拒绝。
 	if err := (HostAction{Kind: HostActionNotify, Payload: map[string]any{"score": math.NaN()}}).Validate(); err == nil {
 		t.Fatal("expected NaN payload to fail Validate")
+	}
+}
+
+func TestRailMeterDocumentDecodeAndRefreshAction(t *testing.T) {
+	activeRaw := `{
+		"schemaVersion": 2,
+		"slot": "rail_meter",
+		"id": "codex-quota",
+		"title": "Codex CLI",
+		"subtitle": "Pro",
+		"icon": "openai",
+		"priority": 10,
+		"nodes": [
+			{"kind": "progress", "label": "每周配额", "value": 80, "max": 100, "tooltip": "3 天后重置"},
+			{"kind": "progress", "label": "5 小时配额", "value": 65, "max": 100, "tooltip": "2 小时后重置"},
+			{"kind": "kv", "key": "积分余额", "value": "$24.50", "mono": true},
+			{"kind": "button", "id": "refresh", "label": "刷新配额", "style": "ghost"}
+		]
+	}`
+	doc, err := DecodeDocument([]byte(activeRaw))
+	if err != nil {
+		t.Fatalf("DecodeDocument active rail_meter failed: %v", err)
+	}
+	if doc.Slot != SlotRailMeter || len(doc.Nodes) != 4 {
+		t.Fatalf("unexpected decoded rail_meter doc: %+v", doc)
+	}
+	if err := ValidateAction(doc, ActionEvent{
+		DocumentID: "codex-quota",
+		Slot:       SlotRailMeter,
+		Revision:   1,
+		ActionID:   "refresh",
+	}); err != nil {
+		t.Fatalf("ValidateAction refresh on rail_meter failed: %v", err)
+	}
+
+	hiddenRaw := `{
+		"schemaVersion": 2,
+		"slot": "rail_meter",
+		"id": "codex-quota",
+		"title": "Codex CLI",
+		"icon": "openai",
+		"priority": 10,
+		"nodes": []
+	}`
+	hiddenDoc, err := DecodeDocument([]byte(hiddenRaw))
+	if err != nil {
+		t.Fatalf("DecodeDocument hidden rail_meter failed: %v", err)
+	}
+	if len(hiddenDoc.Nodes) != 0 || hiddenDoc.Disabled {
+		t.Fatalf("unexpected hidden rail_meter doc: %+v", hiddenDoc)
 	}
 }

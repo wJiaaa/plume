@@ -44,6 +44,14 @@ type activeToolCall struct {
 	renewCh    chan struct{}
 }
 
+type activeEngineTurn struct {
+	reqID      string
+	sessionID  string
+	onEvent    func(pluginapi.EngineTurnEvent)
+	renewCh    chan struct{}
+	activeCaps int
+}
+
 // Callbacks 配置宿主传输层在收到致命故障、能力请求、动态同步与双层 UI 通知时的回调。
 type Callbacks struct {
 	PluginID          string
@@ -86,6 +94,7 @@ type HostTransport struct {
 	lastPluginSeq   uint64
 	pending         map[string]chan hostCallResult
 	toolCalls       map[string]*activeToolCall
+	engineTurns     map[string]*activeEngineTurn
 	tombstones      *hostTombstones
 	cancelGraces    map[string]*cancelGraceEntry
 	inboundCaps     map[string]context.CancelFunc
@@ -111,6 +120,7 @@ func NewHostTransport(child Child, cb Callbacks) *HostTransport {
 		closedCh:        make(chan struct{}),
 		pending:         make(map[string]chan hostCallResult),
 		toolCalls:       make(map[string]*activeToolCall),
+		engineTurns:     make(map[string]*activeEngineTurn),
 		tombstones:      newHostTombstones(),
 		cancelGraces:    make(map[string]*cancelGraceEntry),
 		inboundCaps:     make(map[string]context.CancelFunc),
@@ -235,6 +245,7 @@ func (t *HostTransport) closeInternal(err error, protocolFault bool, notifyFatal
 		cancel()
 	}
 	clear(t.toolCalls)
+	clear(t.engineTurns)
 	t.mu.Unlock()
 
 	// 在释放 transport.mu (L4) 后再触发取消确认回调，严格遵守 L1->L2->L3->L4 锁序防 ABBA 死锁。

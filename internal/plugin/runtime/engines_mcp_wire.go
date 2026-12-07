@@ -1,0 +1,78 @@
+// engines_mcp_wire.go 将按会话隔离的本地回环 HTTP MCP 工具桥（mcpbridge.Server）接入插件运行时，
+// 在外部引擎回合期间按需绑定/解绑活跃工具上下文，并在会话删除或应用退出时同步回收路由与端口。
+package pluginruntime
+
+import (
+	"context"
+	"time"
+
+	"plume/internal/core/agent"
+	"plume/internal/plugin/runtime/mcpbridge"
+)
+
+func (rt *Runtime) initMCPBridge() {
+	if rt == nil {
+		return
+	}
+	rt.mcpBridge = mcpbridge.NewServer(mcpbridge.ServerConfig{})
+}
+
+func (rt *Runtime) closeMCPBridge() {
+	if rt == nil || rt.mcpBridge == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := rt.mcpBridge.Close(ctx); err != nil {
+		rt.reportError("mcpbridge:close", err)
+	}
+}
+
+// BindMCPBridgeAgent 将主 Agent 的注册表、会话级工具过滤器与单工具执行管线绑定到本地 HTTP MCP 工具桥，
+// 供所有外部执行引擎复用 Plume 协作、记忆、文档、插件及已鉴权 MCP 工具。
+func (rt *Runtime) BindMCPBridgeAgent(ag *agent.Agent) {
+	if rt == nil || rt.mcpBridge == nil || ag == nil {
+		return
+	}
+	rt.mcpBridge.SetAgent(ag.Registry(), ag.SessionToolFilter)
+	rt.mcpBridge.SetExecutor(ag.ExecuteExternalTool)
+}
+
+// BindTurnMCPBridge 为外部引擎活跃回合分配或复用按会话鉴权的回环 HTTP MCP 端点。
+// 若经会话过滤器与只读门控裁剪后可用工具数为 0，返回 ok=false 且不启动监听。
+func (rt *Runtime) BindTurnMCPBridge(sessionID, turnID string, isTopLevel, readOnly bool, tc *agent.ToolContext) (EngineMCPServer, bool, error) {
+	if rt == nil || rt.mcpBridge == nil {
+		return EngineMCPServer{}, false, nil
+	}
+	ep, ok, err := rt.mcpBridge.BindTurn(mcpbridge.TurnBinding{
+		SessionID:  sessionID,
+		TurnID:     turnID,
+		IsTopLevel: isTopLevel,
+		ReadOnly:   readOnly,
+		ToolCtx:    tc,
+	})
+	if err != nil || !ok {
+		return EngineMCPServer{}, false, err
+	}
+	return EngineMCPServer{
+		Name:    ep.Name,
+		URL:     ep.URL,
+		Headers: ep.Headers,
+	}, true, nil
+}
+
+// UnbindTurnMCPBridge 在外部引擎回合结束后立即清空该会话的活跃回合槽，空闲期所有工具调用一律 fail-closed。
+func (rt *Runtime) UnbindTurnMCPBridge(sessionID, turnID string) {
+	if rt == nil || rt.mcpBridge == nil {
+		return
+	}
+	rt.mcpBridge.UnbindTurn(sessionID, turnID)
+}
+
+// DeleteSessionMCPBridge 在 Plume 会话删除时立即移除该会话路由并使旧 Bearer 令牌失效。
+func (rt *Runtime) DeleteSessionMCPBridge(sessionID string) {
+	if rt == nil || rt.mcpBridge == nil {
+		return
+	}
+	rt.mcpBridge.DeleteSession(sessionID)
+}

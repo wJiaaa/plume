@@ -1,4 +1,4 @@
-// policy.go 实现插件能力访问控制策略、net.fetch 域名白名单匹配与每插件滑动窗口限流器。
+// policy.go 实现插件能力访问控制策略、net.fetch 域名与 process.stdio 白名单匹配，以及每插件滑动窗口限流器。
 package capgate
 
 import (
@@ -17,11 +17,12 @@ const (
 	DefaultQuotaMaxRequests = 60
 	// DefaultQuotaWindow 是能力限流器的默认滑动窗口长度。
 	DefaultQuotaWindow = time.Second
+	// processStdioWriteQuotaMultiplier 是 process.stdio/write 独立流式写桶相对普通配额的倍率（默认 600 req/s）。
+	processStdioWriteQuotaMultiplier = 10
 )
 
 // CheckAccess 校验插件身份是否具备目标能力的清单授权及运行态作用域约束。
 func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string, payload json.RawMessage) error {
-	_ = action
 	if !pluginapi.ValidCapability(cap) {
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("unknown capability %q", cap))
 	}
@@ -34,6 +35,8 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 	switch cap {
 	case pluginapi.CapNetFetch:
 		return checkNetFetchAccess(grant, payload)
+	case pluginapi.CapProcessStdio:
+		return checkProcessStdioAccess(grant, action, payload)
 	case pluginapi.CapSessionManage:
 		if caller.Manage != pluginapi.StewardManageSessions || !caller.StewardActive {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "session.manage requires manage=sessions scope and active steward state")
@@ -91,6 +94,66 @@ func checkNetFetchAccess(grant pluginapi.CapabilityGrant, payload json.RawMessag
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("net.fetch host %q is not in allowed domains", host))
 	}
 	return nil
+}
+
+func checkProcessStdioAccess(grant pluginapi.CapabilityGrant, action string, payload json.RawMessage) error {
+	if len(grant.Binaries) == 0 {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "process.stdio requires non-empty binaries allowlist")
+	}
+	switch action {
+	case "resolve", "spawn":
+		if len(payload) == 0 {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("process.stdio %s payload is empty", action))
+		}
+		var req struct {
+			Binary string `json:"binary"`
+		}
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("process.stdio %s payload must be a JSON object with string binary", action))
+		}
+		if req.Binary == "" {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("process.stdio %s binary is missing", action))
+		}
+		if !pluginapi.IsValidAllowedBinaryName(req.Binary) {
+			return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("process.stdio binary %q is invalid or disallowed", req.Binary))
+		}
+		if !matchAllowedBinary(req.Binary, grant.Binaries) {
+			return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("process.stdio binary %q is not in allowed binaries", req.Binary))
+		}
+		return nil
+	case "write", "close_stdin", "kill":
+		if len(payload) == 0 {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("process.stdio %s payload is empty", action))
+		}
+		var req struct {
+			ProcID string `json:"procId"`
+		}
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("process.stdio %s payload must be a JSON object with string procId", action))
+		}
+		if strings.TrimSpace(req.ProcID) == "" {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("process.stdio %s requires non-empty procId", action))
+		}
+		return nil
+	default:
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported process.stdio action %q", action))
+	}
+}
+
+func matchAllowedBinary(binary string, allowed []string) bool {
+	if !pluginapi.IsValidAllowedBinaryName(binary) || len(allowed) == 0 {
+		return false
+	}
+	for _, raw := range allowed {
+		// 白名单条目本身亦须通过合法文件名与禁 Shell 校验，防止绕过清单解析注入非法项。
+		if !pluginapi.IsValidAllowedBinaryName(raw) {
+			continue
+		}
+		if strings.EqualFold(binary, raw) {
+			return true
+		}
+	}
+	return false
 }
 
 // MatchDomain 判断目标主机名是否命中白名单中的精确域名或 *.suffix 通配模式（不区分大小写）。
@@ -175,8 +238,9 @@ type QuotaLimiter struct {
 	window      time.Duration
 	now         func() time.Time
 
-	mu      sync.Mutex
-	buckets map[string][]time.Time
+	mu            sync.Mutex
+	buckets       map[string][]time.Time
+	streamBuckets map[string][]time.Time
 }
 
 // NewQuotaLimiter 按给定配置构造每插件滑动窗口限流器，非正配置回退为默认 60 req / 1s。
@@ -190,10 +254,11 @@ func NewQuotaLimiter(cfg QuotaConfig) *QuotaLimiter {
 		win = DefaultQuotaWindow
 	}
 	return &QuotaLimiter{
-		maxRequests: maxReq,
-		window:      win,
-		now:         time.Now,
-		buckets:     make(map[string][]time.Time),
+		maxRequests:   maxReq,
+		window:        win,
+		now:           time.Now,
+		buckets:       make(map[string][]time.Time),
+		streamBuckets: make(map[string][]time.Time),
 	}
 }
 
@@ -204,13 +269,39 @@ func (l *QuotaLimiter) Allow(pluginID string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.buckets == nil {
+		l.buckets = make(map[string][]time.Time)
+	}
+	return l.allowLocked(l.buckets, pluginID, l.maxRequests)
+}
 
+// AllowCapability 按能力与动作选择限流桶：process.stdio/write 走独立高吞吐流式桶（默认 600 req/s，按配置等比缩放），其余能力沿用普通配额桶。
+func (l *QuotaLimiter) AllowCapability(pluginID string, cap pluginapi.Capability, action string) error {
+	if l == nil {
+		return nil
+	}
+	if cap == pluginapi.CapProcessStdio && action == "write" {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.streamBuckets == nil {
+			l.streamBuckets = make(map[string][]time.Time)
+		}
+		limit := l.maxRequests * processStdioWriteQuotaMultiplier
+		if limit <= 0 || limit < l.maxRequests {
+			limit = DefaultQuotaMaxRequests * processStdioWriteQuotaMultiplier
+		}
+		return l.allowLocked(l.streamBuckets, pluginID, limit)
+	}
+	return l.Allow(pluginID)
+}
+
+func (l *QuotaLimiter) allowLocked(buckets map[string][]time.Time, pluginID string, limit int) error {
 	nowFn := l.now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	now := nowFn()
-	hits := l.buckets[pluginID]
+	hits := buckets[pluginID]
 
 	drop := 0
 	for drop < len(hits) && now.Sub(hits[drop]) >= l.window {
@@ -221,8 +312,8 @@ func (l *QuotaLimiter) Allow(pluginID string) error {
 		hits = hits[:len(hits)-drop]
 	}
 
-	if len(hits) >= l.maxRequests {
-		l.buckets[pluginID] = hits
+	if len(hits) >= limit {
+		buckets[pluginID] = hits
 		rem := l.window - now.Sub(hits[0])
 		if rem > l.window {
 			rem = l.window
@@ -235,16 +326,17 @@ func (l *QuotaLimiter) Allow(pluginID string) error {
 	}
 
 	hits = append(hits, now)
-	l.buckets[pluginID] = hits
+	buckets[pluginID] = hits
 	return nil
 }
 
-// Reset 清除指定插件的限流滑动窗口计数状态。
+// Reset 清除指定插件的限流滑动窗口计数状态（含普通桶与流式写桶）。
 func (l *QuotaLimiter) Reset(pluginID string) {
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	delete(l.buckets, pluginID)
+	delete(l.streamBuckets, pluginID)
 	l.mu.Unlock()
 }

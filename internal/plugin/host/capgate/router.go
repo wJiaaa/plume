@@ -65,7 +65,7 @@ func (g *Gate) Invoke(ctx context.Context, req Request) (json.RawMessage, error)
 		return nil, err
 	}
 	if g.limiter != nil {
-		if err := g.limiter.Allow(req.Caller.PluginID); err != nil {
+		if err := g.limiter.AllowCapability(req.Caller.PluginID, req.Capability, req.Action); err != nil {
 			return nil, err
 		}
 	}

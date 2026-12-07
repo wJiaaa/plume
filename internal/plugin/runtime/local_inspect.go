@@ -32,6 +32,8 @@ type LocalInspectResult struct {
 	Manage          string
 	Capabilities    []string
 	Domains         []string
+	Engines         []string
+	ProcessBinaries []string
 	ManifestSHA256  string
 	ArtifactPath    string
 	ArtifactSHA256  string
@@ -90,7 +92,8 @@ func InspectLocalDir(dir string) (LocalInspectResult, error) {
 	}
 
 	artPath := resolveLocalArtifactPath(manifest)
-	caps, domains := collectManifestCapabilitiesAndDomains(manifest.Capabilities)
+	caps, domains, binaries := collectManifestCapabilities(manifest.Capabilities)
+	engines := collectManifestEngines(manifest.Engines)
 	displayName := strings.TrimSpace(manifest.DisplayName)
 	if displayName == "" {
 		displayName = manifest.ID
@@ -107,6 +110,8 @@ func InspectLocalDir(dir string) (LocalInspectResult, error) {
 		Manage:          string(manifest.Manage),
 		Capabilities:    caps,
 		Domains:         domains,
+		Engines:         engines,
+		ProcessBinaries: binaries,
 		ManifestSHA256:  manifestSHA,
 		ArtifactPath:    artPath,
 		ArtifactSHA256:  verified.ArtifactSHA256,
@@ -159,12 +164,13 @@ func resolveLocalArtifactPath(m pluginapi.Manifest) string {
 	return m.Artifacts[pluginhost.CurrentPlatform()].Path
 }
 
-func collectManifestCapabilitiesAndDomains(grants []pluginapi.CapabilityGrant) (caps []string, domains []string) {
+func collectManifestCapabilities(grants []pluginapi.CapabilityGrant) (caps, domains, binaries []string) {
 	if len(grants) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	caps = make([]string, 0, len(grants))
 	domainSet := make(map[string]struct{})
+	binarySet := make(map[string]struct{})
 	for _, g := range grants {
 		if name := strings.TrimSpace(string(g.Name)); name != "" {
 			caps = append(caps, name)
@@ -174,18 +180,64 @@ func collectManifestCapabilitiesAndDomains(grants []pluginapi.CapabilityGrant) (
 				domainSet[clean] = struct{}{}
 			}
 		}
+		if g.Name == pluginapi.CapProcessStdio {
+			for _, b := range g.Binaries {
+				if clean := strings.TrimSpace(b); clean != "" {
+					binarySet[clean] = struct{}{}
+				}
+			}
+		}
 	}
 	if len(caps) == 0 {
 		caps = nil
 	}
-	if len(domainSet) > 0 {
-		domains = make([]string, 0, len(domainSet))
-		for d := range domainSet {
-			domains = append(domains, d)
-		}
-		sort.Strings(domains)
+	domains = sortedStringSet(domainSet)
+	binaries = sortedStringSet(binarySet)
+	return caps, domains, binaries
+}
+
+func sortedStringSet(set map[string]struct{}) []string {
+	if len(set) == 0 {
+		return nil
 	}
-	return caps, domains
+	out := make([]string, 0, len(set))
+	for item := range set {
+		out = append(out, item)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func collectManifestEngines(engines []pluginapi.EngineDecl) []string {
+	if len(engines) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(engines))
+	out := make([]string, 0, len(engines))
+	for _, eng := range engines {
+		id := strings.TrimSpace(eng.ID)
+		disp := strings.TrimSpace(eng.DisplayName)
+		label := id
+		if disp != "" && disp != id {
+			if id != "" {
+				label = disp + " (" + id + ")"
+			} else {
+				label = disp
+			}
+		}
+		if label == "" {
+			continue
+		}
+		if _, dup := seen[label]; dup {
+			continue
+		}
+		seen[label] = struct{}{}
+		out = append(out, label)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func hasManifestSettingsSlot(slots []pluginapi.UISlotDecl) bool {

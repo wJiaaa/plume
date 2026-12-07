@@ -1,7 +1,8 @@
-// stage_view.go 负责主窗口对话舞台宽度计算与多窗格分屏顶栏/内容渲染器。
+// stage_view.go 负责主窗口对话舞台宽度计算、多窗格分屏顶栏/内容渲染器及壳层外部引擎运行器。
 package shell
 
 import (
+	"context"
 	"math"
 	"runtime"
 
@@ -9,10 +10,13 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	deskoverlays "plume/internal/app/desktop/overlays"
+	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -291,4 +295,90 @@ func (a *app) makeStagePaneRenderer(c *ui.Context, p theme.Palette, rightPad flo
 			})
 		})
 	}
+}
+
+type pluginEngineBackend interface {
+	ResolveEngineProvider(providerID, managedBy string) (string, string, bool)
+	BindTurnToolContext(turnID string, tc *agent.ToolContext)
+	UnbindTurnToolContext(turnID string)
+	RunEngineTurn(ctx context.Context, pluginID string, in pluginruntime.EngineTurnInput, onEvent func(pluginruntime.EngineTurnEvent)) (pluginruntime.EngineTurnOutput, error)
+	SteerEngineTurn(ctx context.Context, pluginID string, in pluginruntime.EngineTurnSteerInput) (bool, string, error)
+	CancelEngineTurn(pluginID, turnID, sessionID, reason string) error
+	BindTurnMCPBridge(sessionID, turnID string, isTopLevel, readOnly bool, tc *agent.ToolContext) (pluginruntime.EngineMCPServer, bool, error)
+	UnbindTurnMCPBridge(sessionID, turnID string)
+	ClearPluginSessionStore(ctx context.Context, sessionID string) error
+}
+
+var (
+	_ pluginEngineBackend           = (*pluginruntime.Runtime)(nil)
+	_ turnctl.EngineRunner          = (*pluginEngineRunner)(nil)
+	_ turnctl.EngineMCPBridge       = (*pluginEngineRunner)(nil)
+	_ turnctl.EngineActionRunner    = (*pluginEngineRunner)(nil)
+	_ turnctl.EngineSessionResetter = (*pluginEngineRunner)(nil)
+)
+
+type pluginEngineRunner struct{ rt pluginEngineBackend }
+
+func newPluginEngineRunner(rt *pluginruntime.Runtime) turnctl.EngineRunner {
+	if rt == nil {
+		return nil
+	}
+	return &pluginEngineRunner{rt: rt}
+}
+func (r *pluginEngineRunner) ResolveEngine(p, m string) (string, string, bool) {
+	return r.rt.ResolveEngineProvider(p, m)
+}
+func (r *pluginEngineRunner) BindTurnToolContext(id string, tc *agent.ToolContext) {
+	r.rt.BindTurnToolContext(id, tc)
+}
+func (r *pluginEngineRunner) UnbindTurnToolContext(id string) { r.rt.UnbindTurnToolContext(id) }
+func (r *pluginEngineRunner) RunEngineTurn(ctx context.Context, pid string, req turnctl.EngineTurnRequest, onEv func(turnctl.EngineTurnEvent)) (turnctl.EngineTurnResult, error) {
+	atts := make([]pluginruntime.EngineMediaRef, len(req.Attachments))
+	for i, a := range req.Attachments {
+		atts[i] = pluginruntime.EngineMediaRef(a)
+	}
+	mcps := make([]pluginruntime.EngineMCPServer, len(req.MCPServers))
+	for i, s := range req.MCPServers {
+		mcps[i] = pluginruntime.EngineMCPServer(s)
+	}
+	var emit func(pluginruntime.EngineTurnEvent)
+	if onEv != nil {
+		emit = func(ev pluginruntime.EngineTurnEvent) {
+			onEv(turnctl.EngineTurnEvent{
+				TurnID: ev.TurnID, SessionID: ev.SessionID, Kind: ev.Kind, Text: ev.Text,
+				ToolCallID: ev.ToolCallID, ToolName: ev.ToolName, ToolInput: ev.ToolInput, ToolOutput: ev.ToolOutput,
+				DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew, IsError: ev.IsError,
+				Attempt: ev.Attempt, MaxAttempts: ev.MaxAttempts, RetryAfterMs: ev.RetryAfterMs,
+				UsedTokens: ev.UsedTokens, WindowTokens: ev.WindowTokens,
+			})
+		}
+	}
+	res, err := r.rt.RunEngineTurn(ctx, pid, pluginruntime.EngineTurnInput{
+		TurnID: req.TurnID, SessionID: req.SessionID, EngineID: req.EngineID, ModelID: req.ModelID,
+		Text: req.Text, DisplayText: req.DisplayText, CWD: req.CWD, PermissionMode: req.PermissionMode,
+		ThinkingEffort: req.ThinkingEffort, ReadOnly: req.ReadOnly, Continue: req.Continue,
+		Action: req.Action, ResetSession: req.ResetSession, Attachments: atts,
+		SystemPromptAppend: req.SystemPromptAppend, Briefing: req.Briefing, MCPServers: mcps,
+	}, emit)
+	return turnctl.EngineTurnResult(res), err
+}
+func (r *pluginEngineRunner) RunEngineActionTurn(ctx context.Context, pid string, req turnctl.EngineTurnRequest, action string, resetSession bool, onEv func(turnctl.EngineTurnEvent)) (turnctl.EngineTurnResult, error) {
+	req.Action, req.ResetSession = action, resetSession
+	return r.RunEngineTurn(ctx, pid, req, onEv)
+}
+func (r *pluginEngineRunner) ClearPluginSessionStore(ctx context.Context, sessionID string) error {
+	return r.rt.ClearPluginSessionStore(ctx, sessionID)
+}
+func (r *pluginEngineRunner) SteerEngineTurn(ctx context.Context, pid string, req turnctl.EngineTurnSteerRequest) (bool, string, error) {
+	return r.rt.SteerEngineTurn(ctx, pid, pluginruntime.EngineTurnSteerInput(req))
+}
+func (r *pluginEngineRunner) CancelEngineTurn(pid, tid, sid, reason string) error {
+	return r.rt.CancelEngineTurn(pid, tid, sid, reason)
+}
+func (r *pluginEngineRunner) BindTurnMCPBridge(sid, tid string, top, ro bool, tc *agent.ToolContext) (turnctl.EngineMCPServer, bool, error) {
+	srv, ok, err := r.rt.BindTurnMCPBridge(sid, tid, top, ro, tc)
+	return turnctl.EngineMCPServer(srv), ok, err
+}
+func (r *pluginEngineRunner) UnbindTurnMCPBridge(sid, tid string) {
+	r.rt.UnbindTurnMCPBridge(sid, tid)
 }

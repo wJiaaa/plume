@@ -1,0 +1,49 @@
+// Package mcpbridge 提供纯 Go 标准库、零第三方依赖的本地回环 Streamable HTTP MCP（JSON-RPC 2.0）工具桥，
+// 用于在单次回合内将 Plume 的 agent.Registry 工具安全暴露给外部执行引擎，并透传审批与人工提问上下文。
+package mcpbridge
+
+import (
+	"context"
+	"encoding/json"
+
+	"plume/internal/core/agent"
+)
+
+const (
+	// DefaultServerName 是 MCP initialize 响应中的默认服务端名称。
+	DefaultServerName = "plume"
+	// DefaultServerVersion 是 MCP initialize 响应中的默认服务端版本号。
+	DefaultServerVersion = "1.0.0"
+	// MaxRequestBodyBytes 限制单次 HTTP JSON-RPC 请求体的最大字节数（4 MiB）。
+	MaxRequestBodyBytes = 4 * 1024 * 1024
+)
+
+// ToolExecutor 注入宿主原生单工具执行管线（如 (*agent.Agent).ExecuteExternalTool），
+// 保证外部引擎调用与原生工具调用共用 BeforeTool/AfterTool、JSON Schema 参数校验与只读门控。
+type ToolExecutor func(ctx context.Context, tc *agent.ToolContext, name string, argsRaw json.RawMessage) agent.ToolOutput
+
+// ServerConfig 配置本地 MCP 工具桥服务器的注册表、会话过滤源、执行管线与身份元数据。
+type ServerConfig struct {
+	Registry          *agent.Registry
+	SessionToolFilter func() agent.SessionToolFilter
+	ToolExecutor      ToolExecutor
+	ServerName        string
+	ServerVersion     string
+}
+
+// TurnBinding 描述单个会话活跃回合在工具桥中的执行上下文与访问边界。
+type TurnBinding struct {
+	SessionID  string
+	TurnID     string
+	IsTopLevel bool
+	ReadOnly   bool
+	ToolCtx    *agent.ToolContext
+}
+
+// Endpoint 描述可下发给外部执行引擎的回环 Streamable HTTP MCP 接入点配置。
+type Endpoint struct {
+	Name      string
+	URL       string
+	Headers   map[string]string
+	ToolCount int
+}

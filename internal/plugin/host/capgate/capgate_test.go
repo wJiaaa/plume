@@ -139,6 +139,92 @@ func TestCheckAccessCapabilitiesAndScopes(t *testing.T) {
 	}
 }
 
+func TestCheckAccessCapProcessStdio(t *testing.T) {
+	caller := CallerIdentity{
+		PluginID: "com.example.engine",
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapProcessStdio, Binaries: []string{"my-cli", "Helper.exe"}},
+		},
+	}
+
+	// 1. 白名单命中（精确与大小写不敏感）放行 resolve / spawn。
+	for _, action := range []string{"resolve", "spawn"} {
+		for _, payload := range []string{`{"binary":"my-cli"}`, `{"binary":"MY-CLI"}`, `{"binary":"helper.exe"}`} {
+			if err := CheckAccess(caller, pluginapi.CapProcessStdio, action, json.RawMessage(payload)); err != nil {
+				t.Fatalf("expected %s %s to pass, got %v", action, payload, err)
+			}
+		}
+	}
+
+	// 2. 未授权 binary、通用 Shell 解释器、路径穿越与通配符全部拒绝。
+	deniedBinaries := []string{
+		"other-cli",
+		"bash",
+		"sh",
+		"zsh",
+		"cmd.exe",
+		"powershell.exe",
+		"BASH",
+		"../foo",
+		"/bin/foo",
+		`dir\foo`,
+		"foo..bar",
+		"*",
+		"my-*",
+		" my-cli ",
+	}
+	for _, action := range []string{"resolve", "spawn"} {
+		for _, bin := range deniedBinaries {
+			raw, err := json.Marshal(map[string]string{"binary": bin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertPluginCode(t, CheckAccess(caller, pluginapi.CapProcessStdio, action, raw), pluginapi.CodePermissionDenied)
+		}
+	}
+
+	// 3. 白名单本身混入非法项（如绕过清单校验注入 bash / ../evil / *）亦不得放行。
+	tamperedCaller := CallerIdentity{
+		PluginID: "com.example.tampered",
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapProcessStdio, Binaries: []string{"bash", "../evil", "*"}},
+		},
+	}
+	for _, bin := range []string{"bash", "../evil", "*"} {
+		raw, _ := json.Marshal(map[string]string{"binary": bin})
+		assertPluginCode(t, CheckAccess(tamperedCaller, pluginapi.CapProcessStdio, "spawn", raw), pluginapi.CodePermissionDenied)
+	}
+
+	// 4. resolve / spawn 空载荷、非法 JSON、缺失 binary 返回 CodeInvalidArgument。
+	for _, action := range []string{"resolve", "spawn"} {
+		for _, bad := range []json.RawMessage{nil, json.RawMessage(``), json.RawMessage(`{invalid`), json.RawMessage(`{}`), json.RawMessage(`{"binary":123}`)} {
+			assertPluginCode(t, CheckAccess(caller, pluginapi.CapProcessStdio, action, bad), pluginapi.CodeInvalidArgument)
+		}
+	}
+
+	// 5. write / close_stdin / kill 有合法 procId 放行，缺省/空白/非法 JSON 拒绝。
+	for _, action := range []string{"write", "close_stdin", "kill"} {
+		if err := CheckAccess(caller, pluginapi.CapProcessStdio, action, json.RawMessage(`{"procId":"proc-1"}`)); err != nil {
+			t.Fatalf("expected %s with valid procId to pass, got %v", action, err)
+		}
+		for _, bad := range []json.RawMessage{nil, json.RawMessage(``), json.RawMessage(`{invalid`), json.RawMessage(`{}`), json.RawMessage(`{"procId":""}`), json.RawMessage(`{"procId":"   "}`)} {
+			assertPluginCode(t, CheckAccess(caller, pluginapi.CapProcessStdio, action, bad), pluginapi.CodeInvalidArgument)
+		}
+	}
+
+	// 6. 非法 action 拒绝；空白名单或未授权能力返回 CodePermissionDenied。
+	for _, badAction := range []string{"", "exec", "read"} {
+		assertPluginCode(t, CheckAccess(caller, pluginapi.CapProcessStdio, badAction, json.RawMessage(`{"binary":"my-cli"}`)), pluginapi.CodeInvalidArgument)
+	}
+	emptyBinCaller := CallerIdentity{
+		PluginID:     "com.example.emptybin",
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapProcessStdio}},
+	}
+	assertPluginCode(t, CheckAccess(emptyBinCaller, pluginapi.CapProcessStdio, "resolve", json.RawMessage(`{"binary":"my-cli"}`)), pluginapi.CodePermissionDenied)
+	assertPluginCode(t, CheckAccess(emptyBinCaller, pluginapi.CapProcessStdio, "write", json.RawMessage(`{"procId":"proc-1"}`)), pluginapi.CodePermissionDenied)
+	assertPluginCode(t, CheckAccess(CallerIdentity{PluginID: "com.example.nogrant"}, pluginapi.CapProcessStdio, "resolve", json.RawMessage(`{"binary":"my-cli"}`)), pluginapi.CodePermissionDenied)
+}
+
 func TestQuotaLimiterSlidingWindowAndIsolation(t *testing.T) {
 	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	lim := NewQuotaLimiter(QuotaConfig{MaxRequests: 3, Window: time.Second})
@@ -289,4 +375,81 @@ func TestGateConcurrentSafety(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestQuotaLimiterProcessStdioWriteStreamBucket(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	gate := NewGate(nil, QuotaConfig{})
+	gate.limiter.now = func() time.Time { return now }
+	gate.Register(pluginapi.CapProcessStdio, func(_ context.Context, _ Request) (json.RawMessage, error) {
+		return json.RawMessage(`{"bytesWritten":4}`), nil
+	})
+	gate.Register(pluginapi.CapStoreRead, func(_ context.Context, _ Request) (json.RawMessage, error) {
+		return json.RawMessage(`{"found":true}`), nil
+	})
+
+	caller := CallerIdentity{
+		PluginID: "com.example.streamer",
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapProcessStdio, Binaries: []string{"demo-cli"}},
+			{Name: pluginapi.CapStoreRead},
+		},
+	}
+
+	// 1. 高频 process.stdio/write 走独立 600 req/s 流式写桶，超过 60 次仍放行，第 601 次触发限流。
+	writeLimit := DefaultQuotaMaxRequests * processStdioWriteQuotaMultiplier
+	for i := 0; i < writeLimit; i++ {
+		if _, err := gate.Invoke(context.Background(), Request{
+			Caller:     caller,
+			Capability: pluginapi.CapProcessStdio,
+			Action:     "write",
+			Payload:    json.RawMessage(`{"procId":"proc-1"}`),
+		}); err != nil {
+			t.Fatalf("process.stdio/write call %d failed unexpectedly: %v", i, err)
+		}
+	}
+	_, writeOverErr := gate.Invoke(context.Background(), Request{
+		Caller:     caller,
+		Capability: pluginapi.CapProcessStdio,
+		Action:     "write",
+		Payload:    json.RawMessage(`{"procId":"proc-1"}`),
+	})
+	assertPluginCode(t, writeOverErr, pluginapi.CodeQuotaExceeded)
+
+	// 2. 普通能力（含 store.read 与 process.stdio/resolve）保持独立 60 req/s 上限，不被 write 桶耗尽也不突破 60。
+	for i := 0; i < DefaultQuotaMaxRequests; i++ {
+		capName, action, payload := pluginapi.CapStoreRead, "get", json.RawMessage(`{}`)
+		if i%2 == 1 {
+			capName, action, payload = pluginapi.CapProcessStdio, "resolve", json.RawMessage(`{"binary":"demo-cli"}`)
+		}
+		if _, err := gate.Invoke(context.Background(), Request{
+			Caller:     caller,
+			Capability: capName,
+			Action:     action,
+			Payload:    payload,
+		}); err != nil {
+			t.Fatalf("ordinary capability call %d failed: %v", i, err)
+		}
+	}
+	_, ordOverErr := gate.Invoke(context.Background(), Request{
+		Caller:     caller,
+		Capability: pluginapi.CapStoreRead,
+		Action:     "get",
+		Payload:    json.RawMessage(`{}`),
+	})
+	assertPluginCode(t, ordOverErr, pluginapi.CodeQuotaExceeded)
+
+	// 3. 显式配置较小 MaxRequests=2 时，process.stdio/write 按比例限制在 20 次，不绕过限流。
+	small := NewQuotaLimiter(QuotaConfig{MaxRequests: 2, Window: time.Second})
+	small.now = func() time.Time { return now }
+	for i := 0; i < 20; i++ {
+		if err := small.AllowCapability("p.small", pluginapi.CapProcessStdio, "write"); err != nil {
+			t.Fatalf("small write bucket call %d failed: %v", i, err)
+		}
+	}
+	assertPluginCode(t, small.AllowCapability("p.small", pluginapi.CapProcessStdio, "write"), pluginapi.CodeQuotaExceeded)
+	small.Reset("p.small")
+	if err := small.AllowCapability("p.small", pluginapi.CapProcessStdio, "write"); err != nil {
+		t.Fatalf("expected Reset to clear stream write bucket: %v", err)
+	}
 }

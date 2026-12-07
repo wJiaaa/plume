@@ -50,6 +50,7 @@ type OverlayBuilders struct {
 	BuildFileCandidatesPopover           func(c *ui.Context, p theme.Palette)
 	BuildModelSwitchConfirmDialog        func(c *ui.Context, p theme.Palette)
 	BuildSkinStudioQuickPopover          func(c *ui.Context, p theme.Palette)
+	BuildRailMeterPopover                func(c *ui.Context, p theme.Palette)
 	BuildSkinStudioOverlay               func(c *ui.Context, p theme.Palette)
 	BuildSkinStudioDialogs               func(c *ui.Context, p theme.Palette)
 	BuildSidebarHoverCard                func(c *ui.Context, p theme.Palette, topInset float32)

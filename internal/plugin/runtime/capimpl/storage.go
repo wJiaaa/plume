@@ -108,29 +108,54 @@ func (r *Router) handleSessionStore(_ context.Context, req capgate.Request) (jso
 
 // DeleteSessionData 在会话删除时清理所有插件下对应的 session-store/<sessionID>.json 文件。
 func (r *Router) DeleteSessionData(sessionID string) error {
+	_, err := r.removeSessionStoreFiles(context.Background(), sessionID)
+	return err
+}
+
+// ClearSessionStore 清理指定 sessionID 下所有插件持久化在 session_store 中的条目，返回受影响的 pluginID 列表，
+// 并在释放文件锁后对每个受影响插件触发 onStateChanged(pluginID, "sessionStore", sessionID, "")。
+func (r *Router) ClearSessionStore(ctx context.Context, sessionID string) ([]string, error) {
+	affected, err := r.removeSessionStoreFiles(ctx, sessionID)
+	if r != nil && r.onStateChanged != nil {
+		for _, pluginID := range affected {
+			r.onStateChanged(pluginID, "sessionStore", sessionID, "")
+		}
+	}
+	return affected, err
+}
+
+func (r *Router) removeSessionStoreFiles(ctx context.Context, sessionID string) ([]string, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
 	if r == nil || r.dataDir == "" {
-		return nil
+		return nil, nil
 	}
 	if !isSafeSessionID(sessionID) {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId")
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId")
 	}
 	root := filepath.Join(r.dataDir, pluginDataDirName)
 	info, err := os.Lstat(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin-data root is not a regular directory")
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin-data root is not a regular directory")
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var affected []string
 	var errs []error
 	for _, entry := range entries {
+		if err := contextError(ctx); err != nil {
+			errs = append(errs, err)
+			break
+		}
 		name := entry.Name()
 		if !isSafePluginID(name) || entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
 			continue
@@ -149,12 +174,25 @@ func (r *Router) DeleteSessionData(sessionID string) error {
 		}
 		target := filepath.Join(sessDir, sessionID+".json")
 		unlock := r.lockStore(target)
-		if rErr := os.Remove(target); rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
-			errs = append(errs, rErr)
+		tInfo, tErr := os.Lstat(target)
+		switch {
+		case errors.Is(tErr, os.ErrNotExist):
+		case tErr != nil:
+			errs = append(errs, tErr)
+		case tInfo.Mode()&os.ModeSymlink != 0:
+			errs = append(errs, pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing symlink target"))
+		default:
+			if rErr := os.Remove(target); rErr != nil {
+				if !errors.Is(rErr, os.ErrNotExist) {
+					errs = append(errs, rErr)
+				}
+			} else {
+				affected = append(affected, name)
+			}
 		}
 		unlock()
 	}
-	return errors.Join(errs...)
+	return affected, errors.Join(errs...)
 }
 
 func (r *Router) handleSecretsSeal(_ context.Context, req capgate.Request) (json.RawMessage, error) {

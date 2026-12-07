@@ -1,8 +1,11 @@
 // dispatch_v2_slots.go 提供 Plugin v2 扩展槽（code_block、document_viewer、request_card、conversation_card、
-// composer_item/hint、turn_footer/reply_action 与 terminal_opener/runner）在 Registry 上的统一聚合与派发方法。
+// composer_item/hint、turn_footer/reply_action、rail_meter 与 terminal_opener/runner）在 Registry 上的统一聚合与派发方法。
 package plugins
 
 import (
+	"cmp"
+	"slices"
+
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -227,4 +230,28 @@ func (r *Registry) RunInTerminal(req TerminalRunReq) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// RailMeterContributors 返回全部已启用的左侧栏环形指标贡献者（含内置与外部）。
+func (r *Registry) RailMeterContributors() []RailMeterContributor {
+	return collectMergedContributors[RailMeterContributor](r, false)
+}
+
+// RailMeters 汇总全部已启用贡献者发布的左侧栏环形指标，按 Order 升序稳定排列。
+func (r *Registry) RailMeters() []RailMeterItem {
+	contribs := r.RailMeterContributors()
+	if len(contribs) == 0 {
+		return nil
+	}
+	var out []RailMeterItem
+	for _, c := range contribs {
+		out = append(out, c.RailMeters()...)
+	}
+	slices.SortStableFunc(out, func(a, b RailMeterItem) int {
+		if c := cmp.Compare(a.Order, b.Order); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out
 }

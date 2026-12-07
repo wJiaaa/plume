@@ -177,6 +177,9 @@ func (a *view) rebuildModels() {
 // createTurnModel 根据当前模型所属供应商与协议构造对应的 agent.Model 客户端。
 // Magpie 网关模型继续走 a.newModel，保证已有测试替身与行为完全兼容。
 func (a *view) createTurnModel(model state.ComposerModel) agent.Model {
+	if model.Route == llm.ProviderRoutePluginEngine {
+		return nil
+	}
 	if model.ProviderID == MagpieVirtualProviderID || model.ManagedBy == "Magpie" {
 		return a.NewModel(a.Gateway, model.ModelID)
 	}

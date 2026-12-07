@@ -39,9 +39,10 @@ func DefaultHTTPClient() *http.Client {
 
 func newDownloadHTTPClient(allowLoopback bool) *http.Client {
 	return netguard.NewClient(netguard.Options{
-		MaxRedirects:  maxRedirects,
-		AllowHTTP:     false,
-		AllowLoopback: allowLoopback,
+		MaxRedirects:      maxRedirects,
+		AllowHTTP:         false,
+		AllowLoopback:     allowLoopback,
+		AllowTunnelFakeIP: true, // 官方锁定域名经本机 TUN Fake-IP 代理下载时放行 198.18.0.0/15，仍强校验 TLS 证书与硬编码 SHA-256
 	})
 }
 

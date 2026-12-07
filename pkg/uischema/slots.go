@@ -59,6 +59,7 @@ const (
 	SlotComposerHint   SlotKind = "composer_hint"
 	SlotDeleteNote     SlotKind = "delete_note"
 	SlotNativeSettings SlotKind = "native_settings"
+	SlotRailMeter      SlotKind = "rail_meter"
 )
 
 // IsHTMLSurface 报告该槽位是否属于第一层隔离 HTML 大页槽位。
@@ -77,7 +78,7 @@ func (s SlotKind) IsNativeSlot() bool {
 	switch s {
 	case SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
-		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings:
+		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings, SlotRailMeter:
 		return true
 	default:
 		return false

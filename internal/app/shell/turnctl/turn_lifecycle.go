@@ -189,6 +189,15 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		reply.Usage = &u
 		reply.OutputTokens = stored.Usage.Output
 	}
+	if stored.FileChanges != nil {
+		fc := *stored.FileChanges
+		reply.FileChanges = &fc
+		a.AgentRuntime.Workflow.EnsureInit()
+		a.AgentRuntime.Workflow.Delivery.Bump()
+		if len(fc.IDs) > 0 && view.Id != "" {
+			turnhost.RefreshWorkspaceAfterDiskChange(a, t.TurnHost, a.SessionCWD(view.Id), "")
+		}
+	}
 	if reply.Thinking != "" {
 		reply.ThinkingOpen = false
 	}

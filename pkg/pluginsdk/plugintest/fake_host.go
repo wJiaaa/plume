@@ -42,6 +42,8 @@ type fakeBackend struct {
 	mediaSeq      int
 	sessions      map[string]pluginsdk.SessionSummary
 	subsessionSeq int
+	procSeq       int
+	defaultCWD    string
 
 	approveFn       func(context.Context, pluginsdk.ApproveRequest) (pluginsdk.ApproveResult, error)
 	askHumanFn      func(context.Context, pluginsdk.AskHumanRequest) (pluginsdk.AskHumanResult, error)
@@ -49,6 +51,7 @@ type fakeBackend struct {
 	execFn          func(context.Context, pluginsdk.ExecRequest) (pluginsdk.ExecResult, error)
 	gitFn           func(context.Context, pluginsdk.GitRequest) (pluginsdk.GitResult, error)
 	modelCompleteFn func(context.Context, pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error)
+	processStdioFn  func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 	serviceFns      map[string]func(context.Context, pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
 	capFns          map[pluginapi.Capability]func(context.Context, pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error)
 }
@@ -99,9 +102,14 @@ func (b *fakeBackend) handleCapability(ctx context.Context, req pluginapi.Capabi
 		return b.handleWorkspace(ctx, req)
 	case pluginapi.CapProcessExec:
 		return b.handleExec(ctx, req.Payload)
+	case pluginapi.CapProcessStdio:
+		return b.handleProcessStdio(ctx, req)
 	case pluginapi.CapApprovalRequest, pluginapi.CapApprovalAskLayer:
 		return b.handleApprove(ctx, req.Payload)
 	case pluginapi.CapHumanRequest:
+		if _, err := pluginapi.DecodeAskHumanRequest(req.Payload); err != nil {
+			return pluginapi.CapabilityResult{}, err
+		}
 		return b.handleAskHuman(ctx, req.Payload)
 	case pluginapi.CapNetFetch:
 		return b.handleFetch(ctx, req.Payload)
@@ -234,4 +242,84 @@ func marshalCapData(v any) (pluginapi.CapabilityResult, error) {
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode capability data")
 	}
 	return pluginapi.CapabilityResult{Data: b}, nil
+}
+
+func (b *fakeBackend) handleProcessStdio(ctx context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	b.mu.Lock()
+	fn := b.processStdioFn
+	defaultCWD := b.defaultCWD
+	b.mu.Unlock()
+	if fn != nil {
+		raw, err := fn(ctx, req.Action, req.Payload)
+		if err != nil {
+			return pluginapi.CapabilityResult{}, err
+		}
+		if len(raw) == 0 {
+			raw = json.RawMessage(`{}`)
+		}
+		return pluginapi.CapabilityResult{Data: raw}, nil
+	}
+	switch req.Action {
+	case "resolve":
+		var in pluginsdk.ProcessResolveRequest
+		if err := json.Unmarshal(req.Payload, &in); err != nil || !pluginapi.IsValidAllowedBinaryName(in.Binary) {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid or disallowed process.stdio binary")
+		}
+		path := in.OverridePath
+		if path == "" {
+			path = "/usr/bin/" + in.Binary
+		}
+		return marshalCapData(pluginsdk.ProcessResolveResult{Found: true, Path: path, Platform: "test"})
+	case "spawn":
+		var in pluginsdk.ProcessSpawnRequest
+		if err := json.Unmarshal(req.Payload, &in); err != nil || !pluginapi.IsValidAllowedBinaryName(in.Binary) {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid or disallowed process.stdio binary")
+		}
+		b.mu.Lock()
+		b.procSeq++
+		seq := b.procSeq
+		b.mu.Unlock()
+		procID := fmt.Sprintf("proc:%d", seq)
+		cwd := in.CWD
+		if cwd == "" {
+			cwd = defaultCWD
+		}
+		res := pluginsdk.ProcessSpawnResult{ProcID: procID, PID: 10000 + seq, ResolvedCWD: cwd}
+		if in.TempDir {
+			res.TempDir = "/tmp/plume-test-" + procID
+		}
+		return marshalCapData(res)
+	case "write":
+		var in struct {
+			ProcID     string `json:"procId"`
+			DataBase64 string `json:"dataBase64"`
+		}
+		if err := json.Unmarshal(req.Payload, &in); err != nil || in.ProcID == "" {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "process.stdio write requires procId")
+		}
+		raw, err := base64.StdEncoding.DecodeString(in.DataBase64)
+		if err != nil || len(raw) > pluginapi.MaxStdioChunkBytes {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid process.stdio write payload")
+		}
+		return marshalCapData(pluginsdk.ProcessWriteResult{BytesWritten: len(raw)})
+	case "close_stdin":
+		var in struct {
+			ProcID string `json:"procId"`
+		}
+		if err := json.Unmarshal(req.Payload, &in); err != nil || in.ProcID == "" {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "process.stdio close_stdin requires procId")
+		}
+		return marshalCapData(map[string]bool{"ok": true})
+	case "kill":
+		var in struct {
+			ProcID string `json:"procId"`
+			Force  bool   `json:"force"`
+		}
+		if err := json.Unmarshal(req.Payload, &in); err != nil || in.ProcID == "" {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "process.stdio kill requires procId")
+		}
+		return marshalCapData(pluginsdk.ProcessKillResult{OK: true, Exited: true, ExitCode: 0})
+	default:
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unknown process.stdio action")
+	}
 }

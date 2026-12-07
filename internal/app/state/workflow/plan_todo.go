@@ -35,6 +35,8 @@ type AskUserPayload struct {
 	AllowSkip          bool            `json:"allowSkip"`
 	DefaultOptionIndex *int            `json:"defaultOptionIndex,omitempty"`
 	ChildTitle         string          `json:"childTitle,omitempty"`
+	ActionURL          string          `json:"actionUrl,omitempty"`
+	ActionLabel        string          `json:"actionLabel,omitempty"`
 }
 
 // AskUserReply 表示用户在 ask_user 卡片上的作答。

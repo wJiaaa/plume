@@ -141,6 +141,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	pluginRT.SetHostActionBridge(a.handlePluginHostAction)
 	if cr := pluginRT.CapRouter(); store != nil && cr != nil {
 		store.OnDeleted(func(sessionID string) {
+			pluginRT.DeleteSessionMCPBridge(sessionID)
 			if err := cr.DeleteSessionData(sessionID); err != nil {
 				log.Printf("plugin session data cleanup %s warning: %v", sessionID, err)
 			}
@@ -162,6 +163,12 @@ func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
 		}
 	})
 	pluginRT.BindProviderRegistry(provReg)
+	if rt != nil && rt.Agent != nil {
+		pluginRT.BindMCPBridgeAgent(rt.Agent)
+	}
+	if a.turns != nil {
+		a.turns.EngineRunner = newPluginEngineRunner(pluginRT)
+	}
 	setproviders.SyncPluginProviders(&a.App, &a.settings.providers)
 }
 

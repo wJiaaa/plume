@@ -77,6 +77,7 @@ type PluginEntry struct {
 	Resources         []pluginapi.ResourceSchemeDecl
 	Provides          []pluginapi.ServiceDecl
 	Inject            []string
+	Engines           []pluginapi.EngineDecl
 	Providers         bool
 	HasSettings       bool
 	UserDisabled      bool

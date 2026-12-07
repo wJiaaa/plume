@@ -649,3 +649,58 @@ func TestExternalUIAdapterZeroOutputAndDualLayerSlots(t *testing.T) {
 		t.Fatalf("unexpected EnvironmentSections: %+v", secs)
 	}
 }
+
+func TestCreateIsolatedWebViewOmitsAboutBlankAndLocksNavigation(t *testing.T) {
+	mgr, _, created := newTestHarness(t)
+	darkPal := theme.Compute(true, ui.Color{}, 0.5)
+	mgr.SyncTheme(darkPal)
+
+	_, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+		PluginID: "com.plumeai.codex", SurfaceID: "ext:com.plumeai.codex:codex-settings",
+		Slot: uischema.SlotSettings, Entry: "ui/settings.html",
+	})
+	if err != nil {
+		t.Fatalf("mount settings surface: %v", err)
+	}
+	if len(*created) != 1 {
+		t.Fatalf("expected 1 webview created, got %d", len(*created))
+	}
+	fw := (*created)[0]
+	if fw.opts.URL != "" {
+		t.Fatalf("isolated webview initial opts.URL must be empty to avoid about:blank programmatic race, got %q", fw.opts.URL)
+	}
+	wantBg := strings.ToLower(theme.ColorToHex(darkPal.Shell))
+	if fw.opts.BackgroundColor != wantBg {
+		t.Fatalf("isolated webview BackgroundColor = %q, want %q", fw.opts.BackgroundColor, wantBg)
+	}
+	wantURL := SurfaceURL("com.plumeai.codex", "ext:com.plumeai.codex:codex-settings", "ui/settings.html")
+	if got := fw.lastURL(); got != wantURL {
+		t.Fatalf("loaded URL = %q, want %q", got, wantURL)
+	}
+
+	for _, allowed := range []string{
+		wantURL,
+		"PLUME-PLUGIN-UI://COM.PLUMEAI.CODEX/ext:com.plumeai.codex:codex-settings/ui/settings.html",
+	} {
+		if !isAllowedSurfaceNavigation("com.plumeai.codex", allowed) {
+			t.Fatalf("expected same-plugin URL %q allowed", allowed)
+		}
+	}
+	for _, blocked := range []string{
+		"",
+		"about:blank",
+		"https://example.com/",
+		"http://127.0.0.1/",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		"plume-plugin-ui://com.other.plugin/surf/ui/index.html",
+		"plume-preview://snap-1/index.html",
+	} {
+		if isAllowedSurfaceNavigation("com.plumeai.codex", blocked) {
+			t.Fatalf("expected URL %q blocked", blocked)
+		}
+	}
+	if isAllowedSurfaceNavigation("", wantURL) {
+		t.Fatal("empty pluginID must reject all navigations")
+	}
+}

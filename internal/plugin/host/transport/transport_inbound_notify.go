@@ -1,4 +1,4 @@
-// transport_inbound_notify.go 处理插件发往宿主的全部入站通知（cancel / tool.progress / tools.sync / provider.changed / state.sync / ui.publish）。
+// transport_inbound_notify.go 处理插件发往宿主的全部入站通知（cancel / tool.progress / tools.sync / provider.changed / state.sync / ui.publish / engine.turn_event）。
 package transport
 
 import (
@@ -54,6 +54,10 @@ func (t *HostTransport) handlePluginNotify(env pluginapi.Envelope) error {
 
 	case pluginapi.OpUIPublish:
 		t.handleUIPublish(env.Body)
+		return nil
+
+	case pluginapi.OpEngineTurnEvent:
+		t.handleEngineTurnEvent(env.Body)
 		return nil
 
 	default:

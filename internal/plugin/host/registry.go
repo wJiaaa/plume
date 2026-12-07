@@ -102,6 +102,7 @@ type Config struct {
 	OnServiceCall      func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
 	OnProviderChanged  func(pluginID string, body pluginapi.ProviderChangedBody)
 	OnStateSync        func(pluginID string, body pluginapi.StateSyncBody)
+	OnInstanceClosed   func(pluginID, instanceGen string)
 	OnDiagnostic       func(op, pluginID string, err error)
 	InitialEnabledFn   func(pluginID string) bool
 	NodeBinaryResolver func(context.Context) (string, error)
@@ -171,10 +172,14 @@ type hostDynamicRouter struct {
 	host *Host
 }
 
+func loadCallback[T any](mu *sync.RWMutex, p *T) T {
+	mu.RLock()
+	defer mu.RUnlock()
+	return *p
+}
+
 func (r hostDynamicRouter) Invoke(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	r.host.cbMu.RLock()
-	downstream := r.host.capRouter
-	r.host.cbMu.RUnlock()
+	downstream := loadCallback(&r.host.cbMu, &r.host.capRouter)
 	if downstream == nil {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "capability router is not configured")
 	}
@@ -203,6 +208,7 @@ type Host struct {
 	onServiceCall      func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
 	onProviderChanged  func(pluginID string, body pluginapi.ProviderChangedBody)
 	onStateSync        func(pluginID string, body pluginapi.StateSyncBody)
+	onInstanceClosed   func(pluginID, instanceGen string)
 	onDiagnostic       func(op, pluginID string, err error)
 	nodeBinaryResolver func(context.Context) (string, error)
 
@@ -280,7 +286,7 @@ func New(cfg Config) *Host {
 		cfg.Clock = uibatch.RealClock{}
 	}
 	if cfg.HostAPI.Major == 0 {
-		cfg.HostAPI = pluginapi.V2_0Range
+		cfg.HostAPI = pluginapi.HostAPIRange
 	}
 	if cfg.Target == "" {
 		cfg.Target = CurrentPlatform()
@@ -337,6 +343,7 @@ func New(cfg Config) *Host {
 		onServiceCall:      cfg.OnServiceCall,
 		onProviderChanged:  cfg.OnProviderChanged,
 		onStateSync:        cfg.OnStateSync,
+		onInstanceClosed:   cfg.OnInstanceClosed,
 		onDiagnostic:       cfg.OnDiagnostic,
 		nodeBinaryResolver: cfg.NodeBinaryResolver,
 		externals:          make(map[string]*externalPlugin),
@@ -362,6 +369,16 @@ func (h *Host) SetDiagnosticCallback(fn func(op, pluginID string, err error)) {
 	h.cbMu.Unlock()
 }
 
+// SetInstanceClosedCallback 注册插件实例退出收尾回调（在释放全部宿主锁后精确触发一次）。
+func (h *Host) SetInstanceClosedCallback(fn func(pluginID, instanceGen string)) {
+	if h == nil {
+		return
+	}
+	h.cbMu.Lock()
+	h.onInstanceClosed = fn
+	h.cbMu.Unlock()
+}
+
 func (h *Host) reportDiagnostic(op, pluginID string, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
@@ -374,10 +391,7 @@ func (h *Host) reportDiagnostic(op, pluginID string, err error) {
 	if h == nil {
 		return
 	}
-	h.cbMu.RLock()
-	cb := h.onDiagnostic
-	h.cbMu.RUnlock()
-	if cb != nil {
+	if cb := loadCallback(&h.cbMu, &h.onDiagnostic); cb != nil {
 		cb(op, pluginID, err)
 	}
 }

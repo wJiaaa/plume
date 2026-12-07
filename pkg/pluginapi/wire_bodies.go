@@ -4,6 +4,7 @@ package pluginapi
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
@@ -251,13 +252,16 @@ func DecodeToolResult(raw json.RawMessage) (ToolResult, error) {
 }
 
 func decodeMediaRefNode(n *strictjson.Node) (MediaRef, error) {
-	if err := n.CheckObjectFields([]string{"uri"}, []string{"mimeType", "alt"}); err != nil {
+	if err := n.CheckObjectFields([]string{"uri"}, []string{"mediaUri", "mimeType", "alt"}); err != nil {
 		return MediaRef{}, err
 	}
 	r := strictjson.FieldReader{Node: n}
-	m := MediaRef{URI: r.ReqStr("uri"), MimeType: r.OptStr("mimeType"), Alt: r.OptStr("alt")}
+	m := MediaRef{URI: r.ReqStr("uri"), MediaURI: r.OptStr("mediaUri"), MimeType: r.OptStr("mimeType"), Alt: r.OptStr("alt")}
 	if r.Err != nil || !isValidDisplayText(m.URI, 1, 512) {
 		return MediaRef{}, fmt.Errorf("invalid media ref")
+	}
+	if m.MediaURI != "" && (!strings.HasPrefix(m.MediaURI, "media://") || len(m.MediaURI) > 512 || !IsSafeRelativePath(strings.TrimPrefix(m.MediaURI, "media://"))) {
+		return MediaRef{}, fmt.Errorf("invalid media ref mediaUri")
 	}
 	return m, nil
 }

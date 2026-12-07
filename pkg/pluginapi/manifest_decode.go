@@ -60,6 +60,9 @@ func decodeManifestBody(root *strictjson.Node, m *Manifest) error {
 	if m.Resources, err = strictjson.DecodeArrayField(root, "resources", decodeResourceSchemeNode); err != nil {
 		return err
 	}
+	if m.Engines, err = strictjson.DecodeArrayField(root, "engines", decodeEngineDeclNode); err != nil {
+		return err
+	}
 	if m.Capabilities, err = strictjson.DecodeArrayField(root, "capabilities", decodeCapabilityGrantNode); err != nil {
 		return err
 	}
@@ -225,16 +228,30 @@ func decodeResourceSchemeNode(n *strictjson.Node) (ResourceSchemeDecl, error) {
 	return res, r.Err
 }
 
+func decodeEngineDeclNode(n *strictjson.Node) (EngineDecl, error) {
+	if err := n.CheckObjectFields([]string{"id", "displayName"}, []string{"description"}); err != nil {
+		return EngineDecl{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	eng := EngineDecl{
+		ID:          r.ReqStr("id"),
+		DisplayName: r.ReqStr("displayName"),
+		Description: r.OptStr("description"),
+	}
+	return eng, r.Err
+}
+
 func decodeCapabilityGrantNode(n *strictjson.Node) (CapabilityGrant, error) {
-	if err := n.CheckObjectFields([]string{"name"}, []string{"scope", "domains", "reason"}); err != nil {
+	if err := n.CheckObjectFields([]string{"name"}, []string{"scope", "domains", "binaries", "reason"}); err != nil {
 		return CapabilityGrant{}, err
 	}
 	r := strictjson.FieldReader{Node: n}
 	cg := CapabilityGrant{
-		Name:    Capability(r.ReqStr("name")),
-		Scope:   r.OptStr("scope"),
-		Domains: r.OptStrs("domains"),
-		Reason:  r.OptStr("reason"),
+		Name:     Capability(r.ReqStr("name")),
+		Scope:    r.OptStr("scope"),
+		Domains:  r.OptStrs("domains"),
+		Binaries: r.OptStrs("binaries"),
+		Reason:   r.OptStr("reason"),
 	}
 	return cg, r.Err
 }

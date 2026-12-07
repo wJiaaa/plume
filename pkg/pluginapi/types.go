@@ -17,10 +17,12 @@ const (
 	ManifestSignatureDomainV2 = "plume.plugin.manifest.v2\x00"
 
 	// 清单、签名、载荷、线帧与运行产物大小硬上限。
-	MaxManifestBytes      = 128 * 1024
-	MaxSigBytes           = 1024
-	MaxPayloadBytes       = 256 * 1024
-	MaxToolPayloadBytes   = MaxPayloadBytes
+	MaxManifestBytes    = 128 * 1024
+	MaxSigBytes         = 1024
+	MaxPayloadBytes     = 256 * 1024
+	MaxToolPayloadBytes = MaxPayloadBytes
+	// MaxStdioChunkBytes 为 process.stdio 单块原始字节上限（180 KiB 对应 base64 240 KiB < 256 KiB MaxPayloadBytes）。
+	MaxStdioChunkBytes    = 180 * 1024
 	MaxFrameBytes         = 1024 * 1024
 	MaxNodeBundleBytes    = 32 * 1024 * 1024
 	MaxUIAssetsTotalBytes = 32 * 1024 * 1024
@@ -55,13 +57,22 @@ const (
 	MaxResourcesPerManifest    = 16
 	MaxServicesPerManifest     = 16
 	MaxInjectPerManifest       = 16
+	MaxEnginesPerManifest      = 8
+	MaxBinariesPerCap          = 16
+	MaxEngineSystemPromptBytes = 64 * 1024
+	MaxEngineBriefingBytes     = 128 * 1024
+	MaxEngineMCPServers        = 16
+	MaxEngineMCPHeaders        = 16
 )
 
 // V2_0Range 是 Plume v2.0 协议版本区间 [2.0, 2.0]。
 var V2_0Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}
 
-// HostAPIRange 是当前宿主支持的唯一 v2 API 版本区间。
-var HostAPIRange = V2_0Range
+// V2_1Range 是 Plume v2.1 协议版本区间 [2.0, 2.1]（向后兼容 v2.0 插件）。
+var V2_1Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}
+
+// HostAPIRange 是当前宿主支持的 v2 API 版本区间。
+var HostAPIRange = V2_1Range
 
 // Version 表示协商后的主次协议版本。
 type Version struct {
@@ -229,6 +240,7 @@ const (
 	CapChangesManage      Capability = "changes.manage"
 	CapProcessExec        Capability = "process.exec"
 	CapProcessEscalate    Capability = "process.escalate"
+	CapProcessStdio       Capability = "process.stdio"
 	CapBgJobsTrack        Capability = "bgjobs.track"
 	CapWakeupsSchedule    Capability = "wakeups.schedule"
 	CapDeliverySend       Capability = "delivery.send"
@@ -263,7 +275,7 @@ func ValidCapability(c Capability) bool {
 	case CapToolsList, CapToolsSync, CapApprovalRequest, CapApprovalAskLayer, CapHumanRequest,
 		CapWorkspaceRead, CapWorkspaceWrite, CapWorkspaceFileLock, CapWorkspaceFileWrite, CapWorkspaceGit,
 		CapScratchWrite, CapArtifactSpill, CapChangesInclude, CapChangesManage,
-		CapProcessExec, CapProcessEscalate,
+		CapProcessExec, CapProcessEscalate, CapProcessStdio,
 		CapBgJobsTrack, CapWakeupsSchedule, CapDeliverySend, CapParentEnqueue,
 		CapSettingsRead, CapSettingsWrite, CapStoreRead, CapStoreWrite, CapSessionStoreRead, CapSessionStoreWrite,
 		CapSecretsSeal, CapSecretsUnseal,

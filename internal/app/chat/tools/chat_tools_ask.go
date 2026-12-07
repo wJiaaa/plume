@@ -233,6 +233,7 @@ func (a *view) buildAskUserCardFor(c *ui.Context, cp *state.ChatPane, pa *state.
 			}, func() {
 				ui.Column(c).FillWidth().Padding(8, 16).Children(func() {
 					ui.Text(c, ap.Question).FontSize(14).LineHeight(1.5).TextColor(p.Ink)
+					buildAskActionURLRow(c, cp, a, pa, p)
 					if len(ap.Options) > 0 {
 						ui.Column(c).FillWidth().Margin(12, 0, 0, 0).Gap(6).Children(func() {
 							for idx, opt := range ap.Options {

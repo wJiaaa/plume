@@ -316,3 +316,38 @@ func TestNewClient_RedirectStripsCrossOriginCredentialsAndValidatesHost(t *testi
 		t.Fatalf("expected HostValidator error on redirect hop, got %v", err)
 	}
 }
+
+func TestValidateDialIP_AllowTunnelFakeIPScopedToHostnameOnly(t *testing.T) {
+	strictOpts := Options{AllowLoopback: false, AllowTunnelFakeIP: false}
+	fakeIPOpts := Options{AllowLoopback: false, AllowTunnelFakeIP: true}
+
+	for _, fakeIP := range []string{"198.18.0.1", "198.18.1.104", "198.19.255.254", "::ffff:198.18.1.104"} {
+		addr := netip.MustParseAddr(fakeIP)
+		if err := validateDialIP(addr, strictOpts, true); err == nil {
+			t.Fatalf("AllowTunnelFakeIP=false must reject %s", fakeIP)
+		}
+		if err := validateDialIP(addr, fakeIPOpts, false); err == nil {
+			t.Fatalf("literal IP %s must still be rejected even with AllowTunnelFakeIP=true", fakeIP)
+		}
+		if err := validateDialIP(addr, fakeIPOpts, true); err != nil {
+			t.Fatalf("hostname-resolved TUN Fake-IP %s should be allowed when AllowTunnelFakeIP=true: %v", fakeIP, err)
+		}
+	}
+
+	// 即使开启 AllowTunnelFakeIP，非 Fake-IP 保留/私网/回环/云元数据与带 Zone 地址仍必须无条件拦截。
+	for _, blocked := range []string{
+		"127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1",
+		"169.254.169.254", "100.100.100.200", "::1", "fc00::1", "fe80::1",
+		"::ffff:198.18.1.104%utun0",
+	} {
+		if err := validateDialIP(netip.MustParseAddr(blocked), fakeIPOpts, true); err == nil {
+			t.Fatalf("AllowTunnelFakeIP=true must still block %s", blocked)
+		}
+	}
+
+	// URL 字面写 198.18.x.x 仍由 ValidateURL / safeDialContext 在拨号前阻断。
+	c := NewClient(Options{Timeout: time.Second, AllowTunnelFakeIP: true})
+	if _, err := c.Get("https://198.18.1.104/node.tar.gz"); err == nil || !strings.Contains(err.Error(), "SSRF") {
+		t.Fatalf("expected literal Fake-IP URL to be blocked by SSRF check, got %v", err)
+	}
+}

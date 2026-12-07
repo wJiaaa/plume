@@ -46,6 +46,7 @@ type runningInstance struct {
 
 	releaseGlobalOnce sync.Once
 	releaseGlobal     func()
+	closedNotifyOnce  sync.Once
 
 	waitDone chan struct{}
 	waitErr  error
@@ -132,6 +133,7 @@ func newRunningInstance(
 	// 唯一 Wait 协程：对每个子进程恰调用一次 Wait()，完成后才释放原子预留的全局进程名额。
 	go func() {
 		defer func() {
+			inst.notifyClosed()
 			if inst.tempDir != "" {
 				_ = os.RemoveAll(inst.tempDir)
 			}
@@ -176,10 +178,7 @@ func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstanc
 			host.applyToolsSync(p.id, inst, tools)
 		},
 		OnUIHTMLPublish: func(body pluginapi.UIPublishBody) {
-			host.cbMu.RLock()
-			cb := host.onUIHTMLPublish
-			host.cbMu.RUnlock()
-			if cb != nil {
+			if cb := loadCallback(&host.cbMu, &host.onUIHTMLPublish); cb != nil {
 				cb(p.id, body)
 			}
 		},
@@ -187,36 +186,26 @@ func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstanc
 			if !hasCapabilityGrant(inst.manifest.Capabilities, pluginapi.CapUIHostAction) {
 				return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "ui.host_action capability is not granted")
 			}
-			host.cbMu.RLock()
-			cb := host.onHostAction
-			host.cbMu.RUnlock()
+			cb := loadCallback(&host.cbMu, &host.onHostAction)
 			if cb == nil {
 				return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "ui.host_action handler not configured")
 			}
 			return cb(ctx, p.id, req)
 		},
 		OnServiceCall: func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error) {
-			host.cbMu.RLock()
-			cb := host.onServiceCall
-			host.cbMu.RUnlock()
+			cb := loadCallback(&host.cbMu, &host.onServiceCall)
 			if cb == nil {
 				return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "service.call router not configured")
 			}
 			return cb(ctx, caller, req)
 		},
 		OnProviderChanged: func(body pluginapi.ProviderChangedBody) {
-			host.cbMu.RLock()
-			cb := host.onProviderChanged
-			host.cbMu.RUnlock()
-			if cb != nil {
+			if cb := loadCallback(&host.cbMu, &host.onProviderChanged); cb != nil {
 				cb(p.id, body)
 			}
 		},
 		OnStateSync: func(body pluginapi.StateSyncBody) {
-			host.cbMu.RLock()
-			cb := host.onStateSync
-			host.cbMu.RUnlock()
-			if cb != nil {
+			if cb := loadCallback(&host.cbMu, &host.onStateSync); cb != nil {
 				cb(p.id, body)
 			}
 		},
@@ -335,9 +324,76 @@ func (inst *runningInstance) terminate(graceful bool, grace time.Duration) error
 			}
 		default:
 		}
+		inst.notifyClosed()
 	})
 	if err := inst.cleanupErr(); err != nil {
 		return err
 	}
 	return waitTimeoutErr
+}
+
+func (inst *runningInstance) notifyClosed() {
+	inst.closedNotifyOnce.Do(func() {
+		if cb := loadCallback(&inst.host.cbMu, &inst.host.onInstanceClosed); cb != nil {
+			cb(inst.plugin.id, inst.instanceGen)
+		}
+	})
+}
+
+func (h *Host) activePluginInst(pluginID, engineID string, checkEngine, requireRunning bool) (*runningInstance, error) {
+	ep, err := h.lookupExternal(pluginID)
+	if err != nil {
+		return nil, err
+	}
+	ep.mu.Lock()
+	defer ep.mu.Unlock()
+	if checkEngine {
+		if cand, cerr := ep.checkCallableLocked(); cerr != nil {
+			return nil, cerr
+		} else if cerr = checkEngineDecl(cand.Manifest.Engines, engineID); cerr != nil {
+			return nil, cerr
+		}
+	}
+	if ep.state == StateReady && ep.activeInst != nil && ep.activeInst.transport != nil {
+		return ep.activeInst, nil
+	}
+	if requireRunning {
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance is not running")
+	}
+	return nil, nil
+}
+
+// StartEngineTurn 在工具通道按需拉起插件并发起外部引擎流式回合执行（engine.turn_start）。
+func (h *Host) StartEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+	if req.TurnID == "" || req.SessionID == "" || req.EngineID == "" {
+		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "turnId, sessionId and engineId are required")
+	}
+	if _, err := h.activePluginInst(pluginID, req.EngineID, true, false); err != nil {
+		return pluginapi.EngineTurnResult{}, err
+	}
+	return dispatchChannelRPC(h, ctx, pluginID, slotTool, pluginapi.MaxTimeoutMs, "engt", func(c context.Context, inst *runningInstance) (pluginapi.EngineTurnResult, error) {
+		return inst.transport.StartEngineTurn(c, req, onEvent)
+	})
+}
+
+// SteerEngineTurn 向运行中外部引擎回合追加指令，经同步钩子并发通道避免被当前回合工具槽阻塞。
+func (h *Host) SteerEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (pluginapi.EngineTurnSteerResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if req.TurnID == "" || req.SessionID == "" || req.EngineID == "" || req.Text == "" {
+		return pluginapi.EngineTurnSteerResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "turnId, sessionId, engineId and text are required")
+	}
+	inst, err := h.activePluginInst(pluginID, req.EngineID, true, true)
+	if err != nil {
+		return pluginapi.EngineTurnSteerResponse{}, err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, time.Duration(defaultEngineSteerTimeoutMs)*time.Millisecond)
+	defer cancel()
+	if err := inst.acquireHook(callCtx); err != nil {
+		return pluginapi.EngineTurnSteerResponse{}, err
+	}
+	resp, callErr := inst.transport.SteerEngineTurn(callCtx, req)
+	inst.releaseHook(callErr == nil)
+	return resp, callErr
 }

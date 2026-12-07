@@ -378,3 +378,22 @@ func (h *Host) EmitSessionEventTo(pluginID string, body pluginapi.SessionEventBo
 	}
 	return nil
 }
+
+// ListEngineModels 在同步钩子通道按需拉起插件并查询外部引擎模型列表（engine.models）。
+func (h *Host) ListEngineModels(ctx context.Context, pluginID string, req pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, error) {
+	if _, err := h.activePluginInst(pluginID, req.EngineID, true, false); err != nil {
+		return pluginapi.EngineModelsResponse{}, err
+	}
+	return dispatchChannelRPC(h, ctx, pluginID, slotHook, defaultEngineModelsTimeoutMs, "engm", func(c context.Context, inst *runningInstance) (pluginapi.EngineModelsResponse, error) {
+		return inst.transport.ListEngineModels(c, req)
+	})
+}
+
+// SendProcessStdioEvent 向当前活跃插件实例推送受控子进程 stdio 流式事件，未运行时返回 process_exited。
+func (h *Host) SendProcessStdioEvent(pluginID string, ev pluginapi.ProcessStdioEvent) error {
+	inst, err := h.activePluginInst(pluginID, "", false, true)
+	if err != nil {
+		return err
+	}
+	return inst.transport.SendProcessStdioEvent(ev)
+}

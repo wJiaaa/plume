@@ -351,6 +351,47 @@ func TestMediaRWSaveReadListAndValidation(t *testing.T) {
 		})
 		extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
 	}
+
+	// 验证分片读取（chunked read）能安全突破单帧 256 KiB MaxPayloadBytes 传输大图片。
+	bigPayload := bytes.Repeat([]byte("ABCDEFGH"), 64*1024) // 512 KiB
+	mediaOps.items[saveResp.MediaRef] = extFakeMediaItem{mime: "image/png", data: bigPayload}
+	var combined []byte
+	for offset := 0; ; {
+		chunkRaw, cerr := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapMediaRW, Action: "read", CallID: "call-media",
+			Payload: extMustJSON(t, map[string]any{"uri": saveResp.MediaRef, "offset": offset, "maxBytes": pluginapi.MaxStdioChunkBytes}),
+		})
+		if cerr != nil {
+			t.Fatalf("chunked media.read offset=%d failed: %v", offset, cerr)
+		}
+		if len(chunkRaw) > pluginapi.MaxPayloadBytes {
+			t.Fatalf("chunked media.read frame exceeded MaxPayloadBytes: %d", len(chunkRaw))
+		}
+		var chunkResp struct {
+			DataBase64 string `json:"dataBase64"`
+			Size       int    `json:"size"`
+			NextOffset int    `json:"nextOffset"`
+			EOF        bool   `json:"eof"`
+		}
+		if err := json.Unmarshal(chunkRaw, &chunkResp); err != nil {
+			t.Fatalf("decode chunk response failed: %v", err)
+		}
+		part, err := base64.StdEncoding.DecodeString(chunkResp.DataBase64)
+		if err != nil {
+			t.Fatalf("decode chunk base64 failed: %v", err)
+		}
+		combined = append(combined, part...)
+		if chunkResp.EOF {
+			if chunkResp.Size != len(bigPayload) {
+				t.Fatalf("chunk size mismatch: got=%d want=%d", chunkResp.Size, len(bigPayload))
+			}
+			break
+		}
+		offset = chunkResp.NextOffset
+	}
+	if !bytes.Equal(combined, bigPayload) {
+		t.Fatal("chunked media.read reassembled payload mismatch")
+	}
 }
 
 func TestResourcesRegisterRouterAndIsolation(t *testing.T) {

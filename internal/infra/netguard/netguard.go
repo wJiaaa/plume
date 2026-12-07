@@ -26,6 +26,9 @@ const (
 	defaultIdleConnTimeout       = 30 * time.Second
 )
 
+// tunnelFakeIPPrefix 为 RFC 2544 基准测试网段，常见于本机 TUN 代理（Clash/Mihomo/Surge）Fake-IP 虚拟地址池。
+var tunnelFakeIPPrefix = netip.MustParsePrefix("198.18.0.0/15")
+
 // blockedPrefixes 覆盖全部保留、私有、CGNAT（含云元数据）、链路本地、组播、文档与 NAT64 非公网网段。
 var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
@@ -36,7 +39,7 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("192.168.0.0/16"),
-	netip.MustParsePrefix("198.18.0.0/15"),
+	tunnelFakeIPPrefix,
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("224.0.0.0/4"),
@@ -52,13 +55,16 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("ff00::/8"),
 }
 
-// Options 配置统一抗 SSRF / DNS Rebinding HTTP 客户端的超时、重定向、协议、回环与主机白名单策略。
+// Options 配置统一抗 SSRF / DNS Rebinding HTTP 客户端的超时、重定向、协议、回环、TUN Fake-IP 与主机白名单策略。
 type Options struct {
 	Timeout       time.Duration
 	MaxRedirects  int
 	AllowHTTP     bool
 	AllowLoopback bool
-	HostValidator func(host string) error
+	// AllowTunnelFakeIP 仅允许已通过域名校验的主机经系统 DNS 解析为 198.18.0.0/15（本机 TUN 代理 Fake-IP）时拨号；
+	// 绝不放行 URL 字面 IP 或任何回环/私网/链路本地/云元数据网段，仅限强 TLS + 哈希校验的官方固定制品下载开启。
+	AllowTunnelFakeIP bool
+	HostValidator     func(host string) error
 }
 
 // NewClient 构造禁用环境代理、强制 TLS 1.2+、解析后逐 IP 复检直连（抗 DNS Rebinding）
@@ -175,6 +181,17 @@ func ValidateIP(ip netip.Addr, allowLoopback bool) error {
 	return nil
 }
 
+func validateDialIP(ip netip.Addr, opts Options, fromHostname bool) error {
+	err := ValidateIP(ip, opts.AllowLoopback)
+	if err == nil {
+		return nil
+	}
+	if fromHostname && opts.AllowTunnelFakeIP && ip.IsValid() && ip.Zone() == "" && tunnelFakeIPPrefix.Contains(ip.Unmap()) {
+		return nil
+	}
+	return err
+}
+
 func safeDialContext(ctx context.Context, dialer *net.Dialer, network, addr string, opts Options) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -190,7 +207,7 @@ func safeDialContext(ctx context.Context, dialer *net.Dialer, network, addr stri
 	}
 	norm := normalizeHost(host)
 	if ip, err := netip.ParseAddr(norm); err == nil {
-		if err := ValidateIP(ip, opts.AllowLoopback); err != nil {
+		if err := validateDialIP(ip, opts, false); err != nil {
 			return nil, err
 		}
 		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
@@ -204,7 +221,7 @@ func safeDialContext(ctx context.Context, dialer *net.Dialer, network, addr stri
 	}
 	allowed := make([]netip.Addr, 0, len(ips))
 	for _, ip := range ips {
-		if err := ValidateIP(ip, opts.AllowLoopback); err != nil {
+		if err := validateDialIP(ip, opts, true); err != nil {
 			return nil, fmt.Errorf("netguard: host %q resolved to disallowed IP: %w", host, err)
 		}
 		allowed = append(allowed, ip.Unmap())

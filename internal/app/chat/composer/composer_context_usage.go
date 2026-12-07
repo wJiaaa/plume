@@ -35,12 +35,16 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 	if sessionID == "" {
 		sessionID = a.CurrentID
 	}
-	model, ok := a.contextTargetModel(sessionID)
-	if !ok || model.ContextTokens <= 0 {
-		return state.ContextUsageInfo{}, false
-	}
 	view := a.Views[sessionID]
 	if view == nil || len(view.Messages) == 0 {
+		return state.ContextUsageInfo{}, false
+	}
+	model, _ := a.contextTargetModel(sessionID)
+	winTotal := model.ContextTokens
+	if (model.Route == llm.ProviderRoutePluginEngine || winTotal <= 0) && view.ContextEstimate != nil && view.ContextEstimate.WindowTokens > 0 {
+		winTotal = view.ContextEstimate.WindowTokens
+	}
+	if winTotal <= 0 {
 		return state.ContextUsageInfo{}, false
 	}
 	lastUsageIdx, lastUsage := latestMeasuredUsage(view.Messages)
@@ -69,17 +73,10 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 		}
 	}
 	return state.ContextUsageInfo{
-		UsedTokens:      used,
-		WindowTotal:     model.ContextTokens,
-		Ratio:           float64(used) / float64(model.ContextTokens),
-		Measured:        measured,
-		CompactionCount: compactionCount,
-		Input:           inTok,
-		Output:          outTok,
-		CacheRead:       crTok,
-		CacheWrite:      cwTok,
-		Segments:        segments,
-		MemoryFiles:     memFiles,
+		UsedTokens: used, WindowTotal: winTotal, Ratio: float64(used) / float64(winTotal),
+		Measured: measured, CompactionCount: compactionCount,
+		Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok,
+		Segments: segments, MemoryFiles: memFiles,
 	}, true
 }
 

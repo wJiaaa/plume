@@ -22,7 +22,9 @@ import (
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/plugin/runtime/extproviders"
+	"plume/internal/plugin/runtime/mcpbridge"
 	"plume/internal/plugin/runtime/noderuntime"
+	"plume/internal/plugin/runtime/procstdio"
 	pluginsandbox "plume/internal/plugin/sandbox"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -41,6 +43,9 @@ type Runtime struct {
 	svcRouter  *services.Router
 	cmdHub     *extproviders.CommandHub
 	mentionHub *extproviders.MentionHub
+	engineHub  *extproviders.EngineHub
+	procMgr    *procstdio.Manager
+	mcpBridge  *mcpbridge.Server
 	obsHub     *capext.ObservationHub
 	dataDir    string
 	baseCtx    context.Context
@@ -69,11 +74,13 @@ type Runtime struct {
 	needAutoStart       bool
 	stateSyncFn         func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
 
-	catalogVersion atomic.Uint64
-	stateSyncSeq   atomic.Uint64
-	hookSeq        atomic.Uint64
-	hookOnce       sync.Once
-	hookCh         chan pluginapi.HookEvent
+	catalogVersion    atomic.Uint64
+	stateSyncSeq      atomic.Uint64
+	hookSeq           atomic.Uint64
+	hookOnce          sync.Once
+	hookCh            chan pluginapi.HookEvent
+	managedNodeActive bool
+	nodePrewarming    atomic.Bool
 }
 
 // DefaultPluginRoots 按固定优先级（PLUME_PLUGIN_PATHS > <DataDir>/local-plugins > <DataDir>/plugins）
@@ -119,7 +126,7 @@ func NewWithOptions(dataDir string, update func(fn func()), initialEnabled func(
 		PluginRoots:      DefaultPluginRoots(dataDir),
 		Launcher:         pluginsandbox.DefaultLauncher(),
 		TrustPolicy:      pluginhost.ReleaseTrustPolicy(),
-		HostAPI:          pluginapi.V2_0Range,
+		HostAPI:          pluginapi.HostAPIRange,
 		InitialEnabledFn: initialEnabled,
 	}, update)
 }
@@ -133,7 +140,7 @@ func NewWithConfig(cfg pluginhost.Config, update func(fn func())) *Runtime {
 		baseCancel: baseCancel,
 	}
 	if cfg.HostAPI.Major == 0 {
-		cfg.HostAPI = pluginapi.V2_0Range
+		cfg.HostAPI = pluginapi.HostAPIRange
 	}
 	var v *vault.Vault
 	if rt.dataDir != "" {
@@ -182,6 +189,9 @@ func (rt *Runtime) BindAgent(reg *agent.Registry) {
 	rt.agentBridge = br
 	rt.hookAdapter = ha
 	rt.mu.Unlock()
+	if rt.mcpBridge != nil {
+		rt.mcpBridge.SetRegistry(reg)
+	}
 	rt.SyncAgentTools()
 }
 

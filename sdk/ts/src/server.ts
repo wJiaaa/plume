@@ -16,8 +16,11 @@ import {
   DEFAULT_SYNC_HOOK_CONCURRENCY,
   DEFAULT_TOOL_CONCURRENCY,
   DEFAULT_UI_EVENT_CONCURRENCY,
+  MAX_ENGINES_PER_MANIFEST,
+  MAX_ENGINE_SLASH_COMMANDS,
   MAX_FRAME_BYTES,
   MAX_PAYLOAD_BYTES,
+  MAX_STDIO_CHUNK_BYTES,
   MAX_TIMEOUT_MS,
   MAX_TOOL_CONCURRENCY,
   MIN_TIMEOUT_MS,
@@ -25,6 +28,7 @@ import {
   PROTOCOL_VERSION,
   PluginError,
   V2_0_RANGE,
+  V2_1_RANGE,
   createWireError,
   decodeFrame,
   encodeFrame,
@@ -33,14 +37,22 @@ import {
   isLowerHex64,
   isPlainObject,
   isValidCapability,
+  isValidEngineSlashCommandName,
+  isValidEngineStopReason,
+  isValidEngineTurnAction,
+  isValidEngineTurnEventKind,
   isValidEventHook,
   isValidInterceptorHook,
   isValidLocalName,
   isValidPluginId,
   isValidSemver,
+  isValidTagName,
   isValidUISlotKind,
   negotiateVersion,
   parseRequestId,
+  sanitizeDisplayText,
+  validateAskHumanAction,
+  validateEngineTurnEventDiff,
   validateHostAction,
 } from "./protocol.ts";
 import type {
@@ -55,6 +67,17 @@ import type {
   CommandDecl,
   CommandExecRequest,
   CommandExecResponse,
+  EngineMCPServer,
+  EngineModel,
+  EngineModelsRequest,
+  EngineModelsResponse,
+  EngineSlashCommand,
+  EngineTurnCancelBody,
+  EngineTurnEvent,
+  EngineTurnRequest,
+  EngineTurnResult,
+  EngineTurnSteerRequest,
+  EngineTurnSteerResponse,
   Envelope,
   EventHook,
   ExecRequest,
@@ -80,6 +103,7 @@ import type {
   InterceptorPhase,
   JSONSchema,
   MediaObject,
+  MediaRef,
   MediaSaveRequest,
   MentionQueryRequest,
   MentionQueryResponse,
@@ -87,6 +111,17 @@ import type {
   ModelCompleteResult,
   NotifyOp,
   Op,
+  ProcessStdioCloseStdinRequest,
+  ProcessStdioCloseStdinResponse,
+  ProcessStdioEvent,
+  ProcessStdioKillRequest,
+  ProcessStdioKillResponse,
+  ProcessStdioResolveRequest,
+  ProcessStdioResolveResponse,
+  ProcessStdioSpawnRequest,
+  ProcessStdioSpawnResponse,
+  ProcessStdioWriteRequest,
+  ProcessStdioWriteResponse,
   ProviderFailedRequest,
   ProviderInfo,
   ProviderRemoveRequest,
@@ -205,6 +240,83 @@ export interface MediaClient {
   read(uri: string): Promise<MediaObject>;
 }
 
+export interface ProcessStdioCallOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export type ProcessStdioEventHandler = (event: ProcessStdioEvent) => void | Promise<void>;
+
+export interface ProcessStdioClient {
+  resolve(
+    req: ProcessStdioResolveRequest,
+    opts?: ProcessStdioCallOptions,
+  ): Promise<ProcessStdioResolveResponse>;
+  spawn(
+    req: ProcessStdioSpawnRequest,
+    opts?: ProcessStdioCallOptions,
+  ): Promise<ProcessStdioSpawnResponse>;
+  write(
+    procId: string,
+    data: string | Uint8Array,
+    opts?: ProcessStdioCallOptions,
+  ): Promise<ProcessStdioWriteResponse>;
+  write(
+    req: ProcessStdioWriteRequest,
+    opts?: ProcessStdioCallOptions,
+  ): Promise<ProcessStdioWriteResponse>;
+  closeStdin(
+    procIdOrReq: string | ProcessStdioCloseStdinRequest,
+    opts?: ProcessStdioCallOptions,
+  ): Promise<ProcessStdioCloseStdinResponse>;
+  kill(
+    procIdOrReq: string | ProcessStdioKillRequest,
+    forceOrOpts?: boolean | ProcessStdioCallOptions,
+    opts?: ProcessStdioCallOptions,
+  ): Promise<ProcessStdioKillResponse>;
+  onEvent(procId: string, fn: ProcessStdioEventHandler): () => void;
+  onAnyEvent(fn: ProcessStdioEventHandler): () => void;
+}
+
+export type EngineTurnEmitInput = Omit<EngineTurnEvent, "turnId" | "sessionId"> & {
+  turnId?: string;
+  sessionId?: string;
+};
+
+export interface EngineTurnRun {
+  readonly turnId: string;
+  readonly sessionId: string;
+  readonly signal: AbortSignal;
+  emit(event: EngineTurnEmitInput): Promise<void>;
+  approve(
+    req: ApproveRequest,
+    opts?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<ApproveResult>;
+  askHuman(
+    req: AskHumanRequest,
+    opts?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<AskHumanResult>;
+  readonly processStdio: ProcessStdioClient;
+  readonly sessionStore: SessionStoreClient;
+  readonly settings: SettingsClient;
+  readonly store: StoreClient;
+  readonly secrets: SecretsClient;
+  readonly media: MediaClient;
+}
+
+export interface EngineHandler {
+  listModels(
+    req: EngineModelsRequest,
+    signal: AbortSignal,
+  ): EngineModel[] | EngineModelsResponse | Promise<EngineModel[] | EngineModelsResponse>;
+  runTurn(req: EngineTurnRequest, run: EngineTurnRun): EngineTurnResult | Promise<EngineTurnResult>;
+  steerTurn?(
+    req: EngineTurnSteerRequest,
+    signal: AbortSignal,
+  ): EngineTurnSteerResponse | Promise<EngineTurnSteerResponse>;
+  cancelTurn?(body: EngineTurnCancelBody): void | Promise<void>;
+}
+
 export interface ToolRunContext {
   readonly call: ToolCall;
   readonly callId: string;
@@ -299,6 +411,7 @@ export interface PluginContext {
     name: string,
     handlerOrDef: ToolHandler<TInput> | ToolRegistration<TInput>,
   ): void;
+  engine(engineId: string, handler: EngineHandler): void;
   onHook(event: EventHook, handler: HookHandler): void;
   onIntercept(hook: InterceptorHook, phase: InterceptorPhase, handler: InterceptHandler): void;
   onCommand(name: string, handler: CommandHandler): void;
@@ -326,7 +439,12 @@ export interface PluginContext {
   readonly sessions: SessionsClient;
   readonly model: ModelClient;
   readonly media: MediaClient;
+  readonly processStdio: ProcessStdioClient;
 
+  askHuman(
+    req: AskHumanRequest,
+    opts?: { callId?: string; sessionId?: string; timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<AskHumanResult>;
   publishUI(body: UIPublishBody): Promise<void>;
   hostAction(action: HostAction): Promise<void>;
   syncTools(tools: ToolDefV2[]): Promise<void>;
@@ -515,6 +633,10 @@ class PeerSession {
     uiEvent: 0,
   };
   private readonly activeInbound = new Map<string, AbortController>();
+  private readonly activeTurns = new Map<
+    string,
+    { engineId: string; sessionId: string; controller: AbortController }
+  >();
   private readonly pendingOutbound = new Map<string, PendingOutbound>();
   private readonly tombstones = new TombstoneRing();
   private readonly activeTasks = new Set<Promise<void>>();
@@ -549,6 +671,25 @@ class PeerSession {
         parentSignal.addEventListener("abort", () => this.finishGracefully(), { once: true });
       }
     }
+  }
+
+  get sessionSignal(): AbortSignal {
+    return this.sessionAbort.signal;
+  }
+
+  registerActiveTurn(turnId: string, engineId: string, sessionId: string, controller: AbortController): void {
+    if (this.activeTurns.has(turnId)) {
+      throw new PluginError("invalid_argument", `engine turn ${turnId} is already active`);
+    }
+    this.activeTurns.set(turnId, { engineId, sessionId, controller });
+  }
+
+  unregisterActiveTurn(turnId: string): void {
+    this.activeTurns.delete(turnId);
+  }
+
+  getActiveTurnEngineId(turnId: string): string | undefined {
+    return this.activeTurns.get(turnId)?.engineId;
   }
 
   async run(input: Readable): Promise<void> {
@@ -946,6 +1087,18 @@ class PeerSession {
       return;
     }
 
+    if (env.op === "engine.turn_cancel") {
+      this.handleEngineTurnCancel(env.body);
+      return;
+    }
+
+    if (env.op === "process.stdio_event") {
+      if (!this.draining) {
+        this.server.dispatchProcessStdioEvent(env.body);
+      }
+      return;
+    }
+
     const ch = inboundNotifyChannel(env.op);
     if (!ch) {
       this.failSession(new PluginError("protocol_error", "invalid host-to-plugin notify op"));
@@ -960,6 +1113,30 @@ class PeerSession {
     this.inFlight[ch]++;
 
     const task = this.dispatchNotify(env.op, env.body, ch);
+    this.activeTasks.add(task);
+    void task.finally(() => {
+      this.activeTasks.delete(task);
+    });
+  }
+
+  private handleEngineTurnCancel(body: Record<string, unknown>): void {
+    const turnId = typeof body.turnId === "string" ? body.turnId : "";
+    if (!turnId) return;
+    const cancelBody: EngineTurnCancelBody = {
+      turnId,
+      sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined,
+      reason: typeof body.reason === "string" ? body.reason : undefined,
+    };
+    const active = this.activeTurns.get(turnId);
+    if (active && !active.controller.signal.aborted) {
+      active.controller.abort(new PluginError("cancelled", cancelBody.reason || "turn cancelled by host"));
+    }
+    if (this.draining) return;
+    const task = this.server
+      .dispatchEngineTurnCancel(cancelBody, active?.engineId)
+      .catch(() => {
+        // 异步取消回调异常不打断协议会话。
+      });
     this.activeTasks.add(task);
     void task.finally(() => {
       this.activeTasks.delete(task);
@@ -1073,6 +1250,10 @@ class PeerSession {
       this.activeInbound.delete(id);
       ctrl.abort(new PluginError("process_exited", "connection closed"));
     }
+    for (const [turnId, active] of this.activeTurns) {
+      this.activeTurns.delete(turnId);
+      active.controller.abort(new PluginError("process_exited", "connection closed"));
+    }
     this.sessionAbort.abort(err);
     this.markFinished();
   }
@@ -1082,6 +1263,10 @@ class PeerSession {
     for (const [id, ctrl] of this.activeInbound) {
       this.activeInbound.delete(id);
       ctrl.abort(new PluginError("cancelled", "plugin shutting down"));
+    }
+    for (const [turnId, active] of this.activeTurns) {
+      this.activeTurns.delete(turnId);
+      active.controller.abort(new PluginError("cancelled", "plugin shutting down"));
     }
     for (const [id, pending] of this.pendingOutbound) {
       this.pendingOutbound.delete(id);
@@ -1102,7 +1287,8 @@ class PeerSession {
 }
 
 export class PluginServer {
-  readonly identity: Identity;
+  private readonly explicitApi: boolean;
+  private identityValue: Identity;
   readonly toolConcurrency: number;
   readonly syncHookConcurrency: number;
   readonly uiEventConcurrency: number;
@@ -1111,6 +1297,9 @@ export class PluginServer {
   private readonly scopeStorage = new AsyncLocalStorage<CallScope>();
   private readonly tools = new Map<string, ToolHandler>();
   private readonly toolAliases = new Map<string, string>();
+  private readonly engines = new Map<string, EngineHandler>();
+  private readonly processStdioListeners = new Map<string, Set<ProcessStdioEventHandler>>();
+  private readonly processStdioAnyListeners = new Set<ProcessStdioEventHandler>();
   private readonly hooks = new Map<EventHook, HookHandler>();
   private readonly interceptors = new Map<string, InterceptHandler>();
   private readonly commands = new Map<string, CommandHandler>();
@@ -1143,7 +1332,8 @@ export class PluginServer {
     if (api.major !== PROTOCOL_VERSION || api.minMinor > api.maxMinor) {
       throw new PluginError("incompatible", "plugin API range must target v2");
     }
-    this.identity = Object.freeze({ id: def.id, version: def.version, api: Object.freeze({ ...api }) });
+    this.explicitApi = Boolean(def.api);
+    this.identityValue = Object.freeze({ id: def.id, version: def.version, api: Object.freeze({ ...api }) });
 
     const toolConc = def.concurrency?.tool ?? DEFAULT_TOOL_CONCURRENCY;
     const syncConc = def.concurrency?.syncHook ?? DEFAULT_SYNC_HOOK_CONCURRENCY;
@@ -1167,6 +1357,10 @@ export class PluginServer {
     if (maybePromise && typeof (maybePromise as Promise<void>).then === "function") {
       this.setupPromise = maybePromise;
     }
+  }
+
+  get identity(): Identity {
+    return this.identityValue;
   }
 
   get droppedEvents(): number {
@@ -1261,6 +1455,12 @@ export class PluginServer {
         return this.execUIAction(env, signal, deadlineMs);
       case "hook.event":
         return this.execHookEventRequest(env, signal, deadlineMs);
+      case "engine.models":
+        return this.execEngineModels(env, signal, deadlineMs);
+      case "engine.turn_start":
+        return this.execEngineTurnStart(peer, env, signal, deadlineMs);
+      case "engine.turn_steer":
+        return this.execEngineTurnSteer(peer, env, signal, deadlineMs);
       default:
         throw new PluginError("unsupported", "unsupported operation");
     }
@@ -1729,6 +1929,314 @@ export class PluginServer {
     return {};
   }
 
+  private async execEngineModels(
+    env: RequestEnvelope,
+    signal: AbortSignal,
+    deadlineMs: number,
+  ): Promise<Record<string, unknown>> {
+    if (this.engines.size === 0) {
+      throw new PluginError("unsupported", "no engine handlers registered");
+    }
+    const engineId = typeof env.body.engineId === "string" ? env.body.engineId : undefined;
+    const scope: CallScope = { requestId: env.id, signal, deadlineMs };
+
+    const normalizeModels = (raw: EngineModel[] | EngineModelsResponse, fallbackEngineId: string): EngineModel[] => {
+      const list: EngineModel[] = Array.isArray(raw)
+        ? raw
+        : isPlainObject(raw) && Array.isArray(raw.models)
+          ? (raw.models as EngineModel[])
+          : [];
+      return list.map((m) => ({
+        ...m,
+        engineId: m.engineId || fallbackEngineId,
+        name: m.name || m.modelId,
+        ...(Array.isArray(m.thinkingOptions)
+          ? {
+              thinkingOptions: m.thinkingOptions.map((o) => ({
+                ...o,
+                label: o.label || o.id,
+              })),
+            }
+          : {}),
+      }));
+    };
+
+    const normalizeCommands = (
+      raw: EngineModel[] | EngineModelsResponse,
+      fallbackEngineId: string,
+    ): EngineSlashCommand[] | undefined => {
+      if (Array.isArray(raw) || !isPlainObject(raw) || !Array.isArray(raw.commands)) {
+        return undefined;
+      }
+      const list: EngineSlashCommand[] = [];
+      for (const item of raw.commands) {
+        if (list.length >= MAX_ENGINE_SLASH_COMMANDS) break;
+        if (!isPlainObject(item)) continue;
+        const name = typeof item.name === "string" ? item.name.trim() : "";
+        if (!isValidEngineSlashCommandName(name)) continue;
+        const rawEngineId = typeof item.engineId === "string" ? item.engineId.trim() : "";
+        const resolvedEngineId = isValidTagName(rawEngineId)
+          ? rawEngineId
+          : isValidTagName(fallbackEngineId)
+            ? fallbackEngineId
+            : "";
+        const cmd: EngineSlashCommand = resolvedEngineId ? { engineId: resolvedEngineId, name } : { name };
+        if (typeof item.description === "string") {
+          const desc = sanitizeDisplayText(item.description, 256);
+          if (desc.length > 0) {
+            cmd.description = desc;
+          }
+        }
+        if (typeof item.argumentHint === "string") {
+          const hint = sanitizeDisplayText(item.argumentHint, 128);
+          if (hint.length > 0) {
+            cmd.argumentHint = hint;
+          }
+        }
+        list.push(cmd);
+      }
+      return list;
+    };
+
+    if (engineId) {
+      const handler = this.engines.get(engineId);
+      if (!handler) {
+        throw new PluginError("not_found", `engine ${engineId} not registered`);
+      }
+      const req: EngineModelsRequest = { engineId };
+      const out = await this.scopeStorage.run(scope, () => handler.listModels(req, signal));
+      const cmds = normalizeCommands(out, engineId);
+      const resp: EngineModelsResponse =
+        cmds !== undefined
+          ? { models: normalizeModels(out, engineId), commands: cmds }
+          : { models: normalizeModels(out, engineId) };
+      return resp as unknown as Record<string, unknown>;
+    }
+
+    const all: EngineModel[] = [];
+    const allCommands: EngineSlashCommand[] = [];
+    let hasCommands = false;
+    for (const [id, handler] of this.engines) {
+      const out = await this.scopeStorage.run(scope, () => handler.listModels({ engineId: id }, signal));
+      all.push(...normalizeModels(out, id));
+      const cmds = normalizeCommands(out, id);
+      if (cmds !== undefined) {
+        hasCommands = true;
+        const remaining = MAX_ENGINE_SLASH_COMMANDS - allCommands.length;
+        if (remaining > 0) {
+          allCommands.push(...cmds.slice(0, remaining));
+        }
+      }
+    }
+    const resp: EngineModelsResponse = hasCommands
+      ? { models: all, commands: allCommands }
+      : { models: all };
+    return resp as unknown as Record<string, unknown>;
+  }
+
+  private async execEngineTurnStart(
+    peer: PeerSession,
+    env: RequestEnvelope,
+    signal: AbortSignal,
+    deadlineMs: number,
+  ): Promise<Record<string, unknown>> {
+    const raw = env.body;
+    const turnId = typeof raw.turnId === "string" ? raw.turnId : "";
+    const sessionId = typeof raw.sessionId === "string" ? raw.sessionId : "";
+    const engineId = typeof raw.engineId === "string" ? raw.engineId : "";
+    if (
+      !turnId ||
+      !sessionId ||
+      !engineId ||
+      (raw.modelId !== undefined && typeof raw.modelId !== "string") ||
+      (raw.text !== undefined && typeof raw.text !== "string") ||
+      (raw.action !== undefined && typeof raw.action !== "string") ||
+      (raw.resetSession !== undefined && typeof raw.resetSession !== "boolean")
+    ) {
+      throw new PluginError("invalid_argument", "invalid engine.turn_start request");
+    }
+    const rawAction = typeof raw.action === "string" ? raw.action : "";
+    if (!isValidEngineTurnAction(rawAction)) {
+      throw new PluginError("invalid_argument", `invalid engine.turn_start action: ${rawAction}`);
+    }
+    const modelId = typeof raw.modelId === "string" ? raw.modelId : "";
+    const text = typeof raw.text === "string" ? raw.text : "";
+    const handler = this.engines.get(engineId);
+    if (!handler) {
+      throw new PluginError("not_found", `engine ${engineId} not registered`);
+    }
+
+    const req: EngineTurnRequest = {
+      turnId,
+      sessionId,
+      engineId,
+      modelId,
+      text,
+      displayText: typeof raw.displayText === "string" ? raw.displayText : undefined,
+      cwd: typeof raw.cwd === "string" ? raw.cwd : undefined,
+      permissionMode: typeof raw.permissionMode === "string" ? raw.permissionMode : undefined,
+      readOnly: typeof raw.readOnly === "boolean" ? raw.readOnly : undefined,
+      thinkingEffort: typeof raw.thinkingEffort === "string" ? raw.thinkingEffort : undefined,
+      continue: typeof raw.continue === "boolean" ? raw.continue : undefined,
+      attachments: Array.isArray(raw.attachments) ? (raw.attachments as MediaRef[]) : undefined,
+      systemPromptAppend:
+        typeof raw.systemPromptAppend === "string" ? raw.systemPromptAppend : undefined,
+      briefing: typeof raw.briefing === "string" ? raw.briefing : undefined,
+      mcpServers: Array.isArray(raw.mcpServers)
+        ? (raw.mcpServers as EngineMCPServer[])
+        : undefined,
+      action: rawAction === "" ? undefined : rawAction,
+      resetSession: typeof raw.resetSession === "boolean" ? raw.resetSession : undefined,
+    };
+
+    const turnController = new AbortController();
+    const onReqAbort = () => {
+      if (!turnController.signal.aborted) {
+        turnController.abort(signal.reason ?? new PluginError("cancelled", "turn cancelled"));
+      }
+    };
+    if (signal.aborted) {
+      onReqAbort();
+    } else {
+      signal.addEventListener("abort", onReqAbort, { once: true });
+    }
+
+    peer.registerActiveTurn(turnId, engineId, sessionId, turnController);
+    const scope: CallScope = {
+      requestId: env.id,
+      callId: turnId,
+      sessionId,
+      signal: turnController.signal,
+      deadlineMs,
+    };
+    const runCtx = this.createEngineTurnRun(peer, req, turnController.signal);
+    try {
+      let result: EngineTurnResult;
+      try {
+        result = await this.scopeStorage.run(scope, () => handler.runTurn(req, runCtx));
+      } catch (err) {
+        if (err instanceof PluginError) {
+          throw err;
+        }
+        if (turnController.signal.aborted) {
+          throw abortReasonToPluginError(turnController.signal);
+        }
+        throw err;
+      }
+      if (!isPlainObject(result) || typeof result.stopReason !== "string" || !isValidEngineStopReason(result.stopReason)) {
+        throw new PluginError("invalid_result", "engine turn result must be an object with valid stopReason");
+      }
+      return result as unknown as Record<string, unknown>;
+    } finally {
+      signal.removeEventListener("abort", onReqAbort);
+      peer.unregisterActiveTurn(turnId);
+    }
+  }
+
+  private async execEngineTurnSteer(
+    peer: PeerSession,
+    env: RequestEnvelope,
+    signal: AbortSignal,
+    deadlineMs: number,
+  ): Promise<Record<string, unknown>> {
+    const raw = env.body;
+    const turnId = typeof raw.turnId === "string" ? raw.turnId : "";
+    const sessionId = typeof raw.sessionId === "string" ? raw.sessionId : "";
+    const engineId = typeof raw.engineId === "string" && raw.engineId ? raw.engineId : undefined;
+    if (!turnId || !sessionId || typeof raw.text !== "string") {
+      throw new PluginError("invalid_argument", "invalid engine.turn_steer request");
+    }
+
+    const resolvedEngineId =
+      engineId ??
+      peer.getActiveTurnEngineId(turnId) ??
+      (this.engines.size === 1 ? this.engines.keys().next().value : undefined);
+    const handler = resolvedEngineId ? this.engines.get(resolvedEngineId) : undefined;
+    if (!handler) {
+      throw new PluginError("not_found", "engine handler not found for turn steer");
+    }
+    if (!handler.steerTurn) {
+      const fallback: EngineTurnSteerResponse = {
+        accepted: false,
+        message: "engine does not support steering",
+      };
+      return fallback as unknown as Record<string, unknown>;
+    }
+
+    const req: EngineTurnSteerRequest = {
+      turnId,
+      sessionId,
+      engineId: resolvedEngineId,
+      text: raw.text,
+    };
+    const scope: CallScope = {
+      requestId: env.id,
+      callId: turnId,
+      sessionId,
+      signal,
+      deadlineMs,
+    };
+    const res = await this.scopeStorage.run(scope, () => handler.steerTurn!(req, signal));
+    const normalized: EngineTurnSteerResponse = {
+      accepted: Boolean(res?.accepted),
+      message: typeof res?.message === "string" ? res.message : undefined,
+    };
+    return normalized as unknown as Record<string, unknown>;
+  }
+
+  async dispatchEngineTurnCancel(body: EngineTurnCancelBody, engineId?: string): Promise<void> {
+    if (engineId) {
+      const handler = this.engines.get(engineId);
+      if (handler?.cancelTurn) {
+        await this.scopeStorage.run({ callId: body.turnId, sessionId: body.sessionId }, () =>
+          handler.cancelTurn!(body),
+        );
+      }
+      return;
+    }
+    for (const handler of this.engines.values()) {
+      if (!handler.cancelTurn) continue;
+      await this.scopeStorage.run({ callId: body.turnId, sessionId: body.sessionId }, () =>
+        handler.cancelTurn!(body),
+      );
+    }
+  }
+
+  dispatchProcessStdioEvent(body: Record<string, unknown>): void {
+    const procId = typeof body.procId === "string" ? body.procId : "";
+    const kind = body.kind;
+    if (!procId || (kind !== "stdout" && kind !== "stderr" && kind !== "exit" && kind !== "error")) {
+      return;
+    }
+    const ev: ProcessStdioEvent = {
+      procId,
+      kind,
+      dataBase64: typeof body.dataBase64 === "string" ? body.dataBase64 : undefined,
+      text: typeof body.text === "string" ? body.text : undefined,
+      exitCode: typeof body.exitCode === "number" ? body.exitCode : undefined,
+      signal: typeof body.signal === "string" ? body.signal : undefined,
+      message: typeof body.message === "string" ? body.message : undefined,
+    };
+    const perProc = this.processStdioListeners.get(procId);
+    const snapshot: ProcessStdioEventHandler[] = [];
+    if (perProc) {
+      for (const fn of perProc) snapshot.push(fn);
+    }
+    for (const fn of this.processStdioAnyListeners) {
+      snapshot.push(fn);
+    }
+    for (const fn of snapshot) {
+      try {
+        const ret = fn(ev);
+        if (ret && typeof (ret as Promise<void>).catch === "function") {
+          (ret as Promise<void>).catch(() => {});
+        }
+      } catch {
+        // 单个监听器异常不阻断其他订阅者与协议循环。
+      }
+    }
+  }
+
   private requirePeer(): PeerSession {
     if (!this.activePeer) {
       throw new PluginError("process_exited", "host transport is not initialized");
@@ -1988,9 +2496,335 @@ export class PluginServer {
         return res.data as MediaObject;
       },
       read: async (uri: string): Promise<MediaObject> => {
-        const res = await this.callCapability("media.rw", "read", { uri }, fixed);
-        return res.data as MediaObject;
+        const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
+        const firstRes = await this.callCapability(
+          "media.rw",
+          "read",
+          { uri, offset: 0, maxBytes: MAX_STDIO_CHUNK_BYTES },
+          fixed,
+        );
+        const first = (firstRes.data ?? {}) as MediaObject & {
+          mime?: string;
+          eof?: boolean;
+          nextOffset?: number;
+        };
+        const declaredSize =
+          typeof first.size === "number" && Number.isFinite(first.size) ? first.size : 0;
+        if (declaredSize > MAX_MEDIA_BYTES) {
+          throw new PluginError("invalid_result", "media object exceeds 16 MiB limit");
+        }
+        if (first.eof !== false || typeof first.nextOffset !== "number") {
+          const b64 = typeof first.dataBase64 === "string" ? first.dataBase64 : "";
+          const rawBuf = b64 ? Buffer.from(b64, "base64") : Buffer.alloc(0);
+          if (rawBuf.byteLength > MAX_MEDIA_BYTES) {
+            throw new PluginError("invalid_result", "media object exceeds 16 MiB limit");
+          }
+          return {
+            uri: typeof first.uri === "string" && first.uri ? first.uri : uri,
+            mimeType: first.mimeType ?? first.mime,
+            dataBase64: b64,
+            size: declaredSize || rawBuf.byteLength,
+          };
+        }
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        const pushChunk = (b64: unknown): void => {
+          if (typeof b64 !== "string" || b64.length === 0) return;
+          const buf = Buffer.from(b64, "base64");
+          totalBytes += buf.byteLength;
+          if (totalBytes > MAX_MEDIA_BYTES) {
+            throw new PluginError("invalid_result", "media object exceeds 16 MiB limit");
+          }
+          chunks.push(buf);
+        };
+        pushChunk(first.dataBase64);
+        let offset = first.nextOffset;
+        if (offset <= 0) {
+          throw new PluginError("invalid_result", "media.read returned non-advancing nextOffset before EOF");
+        }
+        let guard = 0;
+        let reachedEof = false;
+        while (guard < 256) {
+          guard += 1;
+          const nextRes = await this.callCapability(
+            "media.rw",
+            "read",
+            { uri, offset, maxBytes: MAX_STDIO_CHUNK_BYTES },
+            fixed,
+          );
+          const part = (nextRes.data ?? {}) as MediaObject & {
+            eof?: boolean;
+            nextOffset?: number;
+          };
+          pushChunk(part.dataBase64);
+          if (part.eof !== false) {
+            reachedEof = true;
+            break;
+          }
+          if (
+            typeof part.nextOffset !== "number" ||
+            !Number.isFinite(part.nextOffset) ||
+            part.nextOffset <= offset
+          ) {
+            throw new PluginError("invalid_result", "media.read chunk stream stalled before EOF");
+          }
+          offset = part.nextOffset;
+        }
+        if (!reachedEof) {
+          throw new PluginError("invalid_result", "media.read exceeded maximum chunk count before EOF");
+        }
+        const combined = Buffer.concat(chunks);
+        return {
+          uri: typeof first.uri === "string" && first.uri ? first.uri : uri,
+          mimeType: first.mimeType ?? first.mime,
+          dataBase64: combined.toString("base64"),
+          size: declaredSize || combined.byteLength,
+        };
       },
+    };
+  }
+
+  private createProcessStdioClient(
+    fixed?: { callId?: string; sessionId?: string; signal?: AbortSignal },
+  ): ProcessStdioClient {
+    const resolveCallOpts = (opts?: ProcessStdioCallOptions) => ({
+      callId: fixed?.callId,
+      sessionId: fixed?.sessionId,
+      signal: opts?.signal ?? fixed?.signal,
+      timeoutMs: opts?.timeoutMs,
+    });
+
+    const write = (async (
+      procIdOrReq: string | ProcessStdioWriteRequest,
+      dataOrOpts?: string | Uint8Array | ProcessStdioCallOptions,
+      maybeOpts?: ProcessStdioCallOptions,
+    ): Promise<ProcessStdioWriteResponse> => {
+      let procId: string;
+      let buf: Buffer;
+      let callOpts: ProcessStdioCallOptions | undefined;
+
+      if (typeof procIdOrReq === "string") {
+        procId = procIdOrReq;
+        if (typeof dataOrOpts === "string") {
+          buf = Buffer.from(dataOrOpts, "utf8");
+        } else if (dataOrOpts instanceof Uint8Array) {
+          buf = Buffer.from(dataOrOpts.buffer, dataOrOpts.byteOffset, dataOrOpts.byteLength);
+        } else {
+          throw new PluginError("invalid_argument", "process.stdio write requires string or Uint8Array data");
+        }
+        callOpts = maybeOpts;
+      } else if (isPlainObject(procIdOrReq)) {
+        procId = typeof procIdOrReq.procId === "string" ? procIdOrReq.procId : "";
+        if (typeof procIdOrReq.dataBase64 !== "string") {
+          throw new PluginError("invalid_argument", "process.stdio write requires dataBase64");
+        }
+        buf = Buffer.from(procIdOrReq.dataBase64, "base64");
+        callOpts = isPlainObject(dataOrOpts) ? (dataOrOpts as ProcessStdioCallOptions) : undefined;
+      } else {
+        throw new PluginError("invalid_argument", "invalid process.stdio write arguments");
+      }
+
+      if (!procId) {
+        throw new PluginError("invalid_argument", "process.stdio write requires procId");
+      }
+
+      const opts = resolveCallOpts(callOpts);
+      if (buf.byteLength === 0) {
+        const res = await this.callCapability("process.stdio", "write", { procId, dataBase64: "" }, opts);
+        const obj = isPlainObject(res.data) ? res.data : {};
+        return { bytesWritten: typeof obj.bytesWritten === "number" ? obj.bytesWritten : 0 };
+      }
+
+      let totalBytes = 0;
+      for (let offset = 0; offset < buf.byteLength; offset += MAX_STDIO_CHUNK_BYTES) {
+        const chunk = buf.subarray(offset, Math.min(offset + MAX_STDIO_CHUNK_BYTES, buf.byteLength));
+        const res = await this.callCapability(
+          "process.stdio",
+          "write",
+          { procId, dataBase64: chunk.toString("base64") },
+          opts,
+        );
+        const obj = isPlainObject(res.data) ? res.data : {};
+        totalBytes += typeof obj.bytesWritten === "number" ? obj.bytesWritten : chunk.byteLength;
+      }
+      return { bytesWritten: totalBytes };
+    }) as ProcessStdioClient["write"];
+
+    return {
+      resolve: async (
+        req: ProcessStdioResolveRequest,
+        opts?: ProcessStdioCallOptions,
+      ): Promise<ProcessStdioResolveResponse> => {
+        if (!req || typeof req.binary !== "string" || !req.binary) {
+          throw new PluginError("invalid_argument", "process.stdio resolve requires binary");
+        }
+        const res = await this.callCapability(
+          "process.stdio",
+          "resolve",
+          req as unknown as Record<string, unknown>,
+          resolveCallOpts(opts),
+        );
+        return res.data as ProcessStdioResolveResponse;
+      },
+      spawn: async (
+        req: ProcessStdioSpawnRequest,
+        opts?: ProcessStdioCallOptions,
+      ): Promise<ProcessStdioSpawnResponse> => {
+        if (!req || typeof req.binary !== "string" || !req.binary) {
+          throw new PluginError("invalid_argument", "process.stdio spawn requires binary");
+        }
+        const res = await this.callCapability(
+          "process.stdio",
+          "spawn",
+          req as unknown as Record<string, unknown>,
+          resolveCallOpts(opts),
+        );
+        return res.data as ProcessStdioSpawnResponse;
+      },
+      write,
+      closeStdin: async (
+        procIdOrReq: string | ProcessStdioCloseStdinRequest,
+        opts?: ProcessStdioCallOptions,
+      ): Promise<ProcessStdioCloseStdinResponse> => {
+        const procId =
+          typeof procIdOrReq === "string"
+            ? procIdOrReq
+            : isPlainObject(procIdOrReq) && typeof procIdOrReq.procId === "string"
+              ? procIdOrReq.procId
+              : "";
+        if (!procId) {
+          throw new PluginError("invalid_argument", "process.stdio close_stdin requires procId");
+        }
+        const res = await this.callCapability("process.stdio", "close_stdin", { procId }, resolveCallOpts(opts));
+        return res.data as ProcessStdioCloseStdinResponse;
+      },
+      kill: async (
+        procIdOrReq: string | ProcessStdioKillRequest,
+        forceOrOpts?: boolean | ProcessStdioCallOptions,
+        maybeOpts?: ProcessStdioCallOptions,
+      ): Promise<ProcessStdioKillResponse> => {
+        let req: ProcessStdioKillRequest;
+        let callOpts: ProcessStdioCallOptions | undefined;
+        if (typeof procIdOrReq === "string") {
+          if (typeof forceOrOpts === "boolean") {
+            req = { procId: procIdOrReq, force: forceOrOpts };
+            callOpts = maybeOpts;
+          } else {
+            req = { procId: procIdOrReq };
+            callOpts = forceOrOpts;
+          }
+        } else if (isPlainObject(procIdOrReq)) {
+          const procId = typeof procIdOrReq.procId === "string" ? procIdOrReq.procId : "";
+          const force = typeof procIdOrReq.force === "boolean" ? procIdOrReq.force : undefined;
+          req = force !== undefined ? { procId, force } : { procId };
+          callOpts = isPlainObject(forceOrOpts) ? (forceOrOpts as ProcessStdioCallOptions) : maybeOpts;
+        } else {
+          throw new PluginError("invalid_argument", "invalid process.stdio kill arguments");
+        }
+        if (!req.procId || typeof req.procId !== "string") {
+          throw new PluginError("invalid_argument", "process.stdio kill requires procId");
+        }
+        const res = await this.callCapability(
+          "process.stdio",
+          "kill",
+          req as unknown as Record<string, unknown>,
+          {
+            callId: fixed?.callId,
+            sessionId: fixed?.sessionId,
+            // 取消收尾常在 turn signal 已 abort 的 finally 中调用 kill，默认改用会话级 signal 避免误拒。
+            signal: callOpts?.signal ?? this.activePeer?.sessionSignal,
+            timeoutMs: callOpts?.timeoutMs,
+          },
+        );
+        return res.data as ProcessStdioKillResponse;
+      },
+      onEvent: (procId: string, fn: ProcessStdioEventHandler): (() => void) => {
+        if (!procId || typeof fn !== "function") {
+          throw new PluginError("invalid_argument", "process.stdio onEvent requires procId and callback");
+        }
+        let bucket = this.processStdioListeners.get(procId);
+        if (!bucket) {
+          bucket = new Set<ProcessStdioEventHandler>();
+          this.processStdioListeners.set(procId, bucket);
+        }
+        bucket.add(fn);
+        return () => {
+          const cur = this.processStdioListeners.get(procId);
+          if (!cur) return;
+          cur.delete(fn);
+          if (cur.size === 0) {
+            this.processStdioListeners.delete(procId);
+          }
+        };
+      },
+      onAnyEvent: (fn: ProcessStdioEventHandler): (() => void) => {
+        if (typeof fn !== "function") {
+          throw new PluginError("invalid_argument", "process.stdio onAnyEvent requires callback");
+        }
+        this.processStdioAnyListeners.add(fn);
+        return () => {
+          this.processStdioAnyListeners.delete(fn);
+        };
+      },
+    };
+  }
+
+  private createEngineTurnRun(peer: PeerSession, req: EngineTurnRequest, signal: AbortSignal): EngineTurnRun {
+    const fixed = { callId: req.turnId, sessionId: req.sessionId, signal };
+    return {
+      turnId: req.turnId,
+      sessionId: req.sessionId,
+      signal,
+      emit: async (event: EngineTurnEmitInput): Promise<void> => {
+        if (!event || typeof event.kind !== "string" || !isValidEngineTurnEventKind(event.kind)) {
+          throw new PluginError("invalid_argument", "invalid engine.turn_event kind");
+        }
+        validateEngineTurnEventDiff(event);
+        const body: EngineTurnEvent = {
+          ...event,
+          turnId: event.turnId || req.turnId,
+          sessionId: event.sessionId || req.sessionId,
+        };
+        await peer.sendNotify("engine.turn_event", body as unknown as Record<string, unknown>, false);
+      },
+      approve: async (
+        approveReq: ApproveRequest,
+        opts?: { timeoutMs?: number; signal?: AbortSignal },
+      ): Promise<ApproveResult> => {
+        const res = await this.callCapability(
+          "approval.request",
+          "request",
+          approveReq as unknown as Record<string, unknown>,
+          {
+            ...fixed,
+            signal: opts?.signal ?? fixed.signal,
+            timeoutMs: opts?.timeoutMs,
+          },
+        );
+        return res.data as ApproveResult;
+      },
+      askHuman: async (
+        askReq: AskHumanRequest,
+        opts?: { timeoutMs?: number; signal?: AbortSignal },
+      ): Promise<AskHumanResult> => {
+        const res = await this.callCapability(
+          "human.request",
+          "ask",
+          buildAskHumanPayload(askReq),
+          {
+            ...fixed,
+            signal: opts?.signal ?? fixed.signal,
+            timeoutMs: opts?.timeoutMs ?? DEFAULT_HUMAN_REQUEST_BUDGET_MS,
+          },
+        );
+        return res.data as AskHumanResult;
+      },
+      processStdio: this.createProcessStdioClient(fixed),
+      sessionStore: this.createSessionStoreClient(fixed),
+      settings: this.createSettingsClient(fixed),
+      store: this.createStoreClient(fixed),
+      secrets: this.createSecretsClient(fixed),
+      media: this.createMediaClient(fixed),
     };
   }
 
@@ -2044,7 +2878,7 @@ export class PluginServer {
         const res = await this.callCapability(
           "human.request",
           "ask",
-          req as unknown as Record<string, unknown>,
+          buildAskHumanPayload(req),
           {
             ...fixed,
             signal: opts?.signal ?? fixed.signal,
@@ -2118,6 +2952,29 @@ export class PluginServer {
           }
         }
       },
+      engine: (engineId: string, handler: EngineHandler): void => {
+        if (typeof engineId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(engineId)) {
+          throw new PluginError("invalid_argument", `invalid engine id: ${engineId}`);
+        }
+        if (
+          !handler ||
+          typeof handler.listModels !== "function" ||
+          typeof handler.runTurn !== "function"
+        ) {
+          throw new PluginError("invalid_argument", `engine ${engineId} requires listModels and runTurn handlers`);
+        }
+        if (!this.engines.has(engineId) && this.engines.size >= MAX_ENGINES_PER_MANIFEST) {
+          throw new PluginError("invalid_argument", `engines exceeds ${MAX_ENGINES_PER_MANIFEST} limit`);
+        }
+        this.engines.set(engineId, handler);
+        if (!this.explicitApi && this.identityValue.api.maxMinor < V2_1_RANGE.maxMinor) {
+          this.identityValue = Object.freeze({
+            id: this.identityValue.id,
+            version: this.identityValue.version,
+            api: V2_1_RANGE,
+          });
+        }
+      },
       onHook: (event, handler) => {
         if (!isValidEventHook(event)) {
           throw new PluginError("invalid_argument", `unsupported event hook: ${event}`);
@@ -2182,7 +3039,25 @@ export class PluginServer {
       sessions: this.createSessionsClient(),
       model: this.createModelClient(),
       media: this.createMediaClient(),
+      processStdio: this.createProcessStdioClient(),
 
+      askHuman: async (
+        req: AskHumanRequest,
+        opts?: { callId?: string; sessionId?: string; timeoutMs?: number; signal?: AbortSignal },
+      ): Promise<AskHumanResult> => {
+        const res = await this.callCapability(
+          "human.request",
+          "ask",
+          buildAskHumanPayload(req),
+          {
+            callId: opts?.callId,
+            sessionId: opts?.sessionId,
+            signal: opts?.signal,
+            timeoutMs: opts?.timeoutMs ?? DEFAULT_HUMAN_REQUEST_BUDGET_MS,
+          },
+        );
+        return res.data as AskHumanResult;
+      },
       publishUI: async (body: UIPublishBody): Promise<void> => {
         const scope = this.currentScope();
         const surfaceId = body.surfaceId || scope?.surfaceId || "";
@@ -2274,7 +3149,10 @@ function requestChannel(op: Op): ChannelKind | null {
   switch (op) {
     case "tool.call":
     case "command.exec":
+    case "engine.turn_start":
       return "tool";
+    case "engine.turn_steer":
+      return "control";
     case "hook.intercept":
     case "mention.query":
     case "command.list":
@@ -2282,6 +3160,7 @@ function requestChannel(op: Op): ChannelKind | null {
     case "provider.save":
     case "provider.remove":
     case "provider.failed":
+    case "engine.models":
       return "syncHook";
     case "ui.mount":
     case "ui.unmount":
@@ -2300,6 +3179,8 @@ function requestChannel(op: Op): ChannelKind | null {
 function inboundNotifyChannel(op: NotifyOp): ChannelKind | null {
   switch (op) {
     case "state.sync":
+    case "engine.turn_cancel":
+    case "process.stdio_event":
       return "control";
     case "hook.event":
     case "session.event":
@@ -2340,6 +3221,29 @@ function mapHandlerError(signal: AbortSignal, err: unknown): WireError {
   }
   // 严禁把未分类异常原文、路径或堆栈发上协议线。
   return createWireError("handler_error", "plugin handler failed");
+}
+
+function buildAskHumanPayload(req: AskHumanRequest): Record<string, unknown> {
+  validateAskHumanAction(req.actionUrl, req.actionLabel);
+  const payload: Record<string, unknown> = {
+    question: req.question,
+  };
+  if (req.placeholder !== undefined) {
+    payload.placeholder = req.placeholder;
+  }
+  if (req.options !== undefined) {
+    payload.options = req.options;
+  }
+  if (req.multiline !== undefined) {
+    payload.multiline = req.multiline;
+  }
+  if (typeof req.actionUrl === "string" && req.actionUrl.length > 0) {
+    payload.actionUrl = req.actionUrl;
+  }
+  if (typeof req.actionLabel === "string" && req.actionLabel.length > 0) {
+    payload.actionLabel = req.actionLabel;
+  }
+  return payload;
 }
 
 function wrapFetchResponse(raw: FetchResult): FetchResponse {

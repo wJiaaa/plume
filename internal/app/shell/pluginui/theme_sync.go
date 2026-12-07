@@ -21,16 +21,17 @@ import (
 )
 
 func (m *Manager) createIsolatedWebView(win *mygo.Window, desc SurfaceDescriptor) (WebViewHandle, error) {
+	// 初始 URL 留空，避免先加载 about:blank 再立刻 LoadURL 消耗 MyGo 单布尔 programmatic 标志导致 Untrusted 导航被取消。
 	opts := mygo.WebViewOptions{
-		URL:  "about:blank",
-		Page: mygo.PageOptions{Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled},
+		BackgroundColor: m.loadState().bgColor,
+		Page:            mygo.PageOptions{Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled},
 	}
 	if desc.NewWebView != nil {
 		wv := desc.NewWebView(opts)
 		if wv == nil {
 			return nil, ErrWebViewUnavailable
 		}
-		hardenWebViewPage(wv)
+		hardenWebViewPage(wv, desc.PluginID, m.reportError)
 		return realWebViewHandle{wv: wv}, nil
 	}
 	if desc.Popout {
@@ -49,7 +50,7 @@ func (m *Manager) createIsolatedWebView(win *mygo.Window, desc SurfaceDescriptor
 	if err != nil || wv == nil {
 		return nil, err
 	}
-	hardenWebViewPage(wv)
+	hardenWebViewPage(wv, desc.PluginID, m.reportError)
 	return realWebViewHandle{wv: wv}, nil
 }
 
@@ -97,18 +98,20 @@ func (m *Manager) SyncTheme(p theme.Palette) {
 	}
 	css := BuildPaletteCSS(p)
 	hash := hashThemeCSS(css)
+	bgColor := strings.ToLower(theme.ColorToHex(p.Shell))
 	type evalTarget struct {
 		pluginID string
 		handle   WebViewHandle
 	}
-	var changed bool
+	var changed, bgChanged bool
 	var targets []evalTarget
 	m.mutate(func(next *managerState) bool {
-		changed, targets = false, targets[:0]
-		if next.closed || next.themeHash == hash {
+		changed, bgChanged, targets = false, false, targets[:0]
+		if next.closed || (next.themeHash == hash && next.bgColor == bgColor) {
 			return false
 		}
-		next.themeCSS, next.themeHash, changed = css, hash, true
+		bgChanged = next.bgColor != bgColor
+		next.themeCSS, next.themeHash, next.bgColor, changed = css, hash, bgColor, true
 		for _, inst := range next.instances {
 			if inst != nil && inst.handle != nil && !inst.handle.IsDestroyed() {
 				targets = append(targets, evalTarget{pluginID: inst.desc.PluginID, handle: inst.handle})
@@ -121,6 +124,11 @@ func (m *Manager) SyncTheme(p theme.Palette) {
 	}
 	js := BuildThemeUpdateJS(css)
 	for _, t := range targets {
+		if bgChanged {
+			if wv := t.handle.WebView(); wv != nil {
+				_ = wv.SetBackgroundColor(bgColor) // 同步 WebView 底色防深浅切换闪白，失败不阻断脚本刷新
+			}
+		}
 		if err := t.handle.Eval(js); err != nil {
 			m.reportError(t.pluginID, err)
 		}

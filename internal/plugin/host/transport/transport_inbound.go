@@ -165,6 +165,11 @@ func (t *HostTransport) execCapabilityRequest(ctx context.Context, raw json.RawM
 	if t.cb.CapabilityRouter == nil {
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "capability router not configured")
 	}
+	if req.CallID != "" {
+		if turnEntry := t.beginEngineTurnCap(req.CallID); turnEntry != nil {
+			defer t.endEngineTurnCap(turnEntry)
+		}
+	}
 	data, err := t.cb.CapabilityRouter.Invoke(ctx, capgate.Request{
 		Caller:     t.callerIdentity(),
 		Capability: req.Capability,

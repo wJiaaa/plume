@@ -74,6 +74,10 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking, block
 		h = kit.FnvMixUint64(h, uint64(m.FirstWordAt.UnixNano()))
 		h = kit.FnvMixUint64(h, uint64(m.FinishedAt.UnixNano()))
 		h = kit.FnvMixUint64(h, uint64(m.OutputTokens))
+		if m.FileChanges != nil {
+			h = kit.FnvMixUint64(h, uint64(len(m.FileChanges.IDs)))
+			h = kit.FnvMixString(h, m.FileChanges.Warning)
+		}
 		h = kit.FnvMixUint64(h, uint64(len(m.ToolCalls)))
 		for _, tc := range m.ToolCalls {
 			h = kit.FnvMixString(h, tc.Id)
@@ -301,6 +305,9 @@ func hasVisibleRetryRows(m *state.ChatMessage) bool {
 
 func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
 	for _, m := range turnMsgs {
+		if m.FileChanges != nil && len(m.FileChanges.IDs) > 0 {
+			return true
+		}
 		for _, tc := range m.ToolCalls {
 			if tc != nil && tc.Changes != nil && len(tc.Changes.IDs) > 0 {
 				return true

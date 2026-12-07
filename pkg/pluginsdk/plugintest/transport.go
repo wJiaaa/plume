@@ -193,6 +193,19 @@ func (h *Harness) handlePluginNotify(env pluginapi.Envelope) {
 		}
 		h.mu.Unlock()
 
+	case pluginapi.OpEngineTurnEvent:
+		ev, err := pluginapi.DecodeEngineTurnEvent(env.Body)
+		if err != nil {
+			return
+		}
+		h.mu.Lock()
+		h.engineEventsByTurn[ev.TurnID] = append(h.engineEventsByTurn[ev.TurnID], ev)
+		cb := h.onEngineEvent
+		h.mu.Unlock()
+		if cb != nil {
+			cb(ev)
+		}
+
 	case pluginapi.OpUIPublish:
 		pb, err := pluginapi.DecodeUIPublishBody(env.Body)
 		if err != nil {

@@ -7,22 +7,30 @@
  */
 
 import { createHash } from "node:crypto";
+import process from "node:process";
 import { PassThrough } from "node:stream";
 
 import {
   DEFAULT_TOOL_CONCURRENCY,
+  MAX_ENGINE_SLASH_COMMANDS,
   MAX_FRAME_BYTES,
+  MAX_PAYLOAD_BYTES,
   MAX_TIMEOUT_MS,
   MIN_TIMEOUT_MS,
   PROTOCOL_VERSION,
   PluginError,
-  V2_0_RANGE,
+  V2_1_RANGE,
   createWireError,
   decodeFrame,
   encodeFrame,
   formatRequestId,
   isPlainObject,
+  isValidAllowedBinaryName,
+  isValidEngineTurnEventKind,
   isValidHostActionKind,
+  validateAskHumanAction,
+  validateEngineSlashCommand,
+  validateEngineTurnEventDiff,
   validateHostAction,
 } from "./protocol.ts";
 import type {
@@ -37,6 +45,14 @@ import type {
   CommandExecRequest,
   CommandExecResponse,
   CommandListResponse,
+  EngineModelsRequest,
+  EngineModelsResponse,
+  EngineTurnCancelBody,
+  EngineTurnEvent,
+  EngineTurnRequest,
+  EngineTurnResult,
+  EngineTurnSteerRequest,
+  EngineTurnSteerResponse,
   Envelope,
   ExecRequest,
   ExecResult,
@@ -64,6 +80,17 @@ import type {
   ModelCompleteResult,
   NotifyOp,
   Op,
+  ProcessStdioCloseStdinRequest,
+  ProcessStdioCloseStdinResponse,
+  ProcessStdioEvent,
+  ProcessStdioKillRequest,
+  ProcessStdioKillResponse,
+  ProcessStdioResolveRequest,
+  ProcessStdioResolveResponse,
+  ProcessStdioSpawnRequest,
+  ProcessStdioSpawnResponse,
+  ProcessStdioWriteRequest,
+  ProcessStdioWriteResponse,
   ProviderChangedBody,
   ProviderFailedRequest,
   ProviderListResponse,
@@ -94,6 +121,7 @@ import type {
   UIUnmountBody,
   UsageScanRequest,
   UsageScanResult,
+  VersionRange,
   WireError,
 } from "./protocol.ts";
 import type { PluginServer } from "./server.ts";
@@ -105,11 +133,58 @@ const FAKE_SEAL_PREFIX = "plume-test-sealed-v2:";
 const MAX_ARTIFACTS_PER_SESSION = 30;
 const INITIAL_VIRTUAL_MTIME_NS = 1_700_000_000_000_000_000;
 
+export type ProcessStdioAction = "resolve" | "spawn" | "write" | "close_stdin" | "kill";
+
+export interface ProcessStdioMockHandlers {
+  resolve?: (
+    req: ProcessStdioResolveRequest,
+    signal: AbortSignal,
+  ) => ProcessStdioResolveResponse | Promise<ProcessStdioResolveResponse>;
+  spawn?: (
+    req: ProcessStdioSpawnRequest,
+    signal: AbortSignal,
+  ) => ProcessStdioSpawnResponse | Promise<ProcessStdioSpawnResponse>;
+  write?: (
+    req: ProcessStdioWriteRequest,
+    signal: AbortSignal,
+  ) => ProcessStdioWriteResponse | Promise<ProcessStdioWriteResponse>;
+  closeStdin?: (
+    req: ProcessStdioCloseStdinRequest,
+    signal: AbortSignal,
+  ) => ProcessStdioCloseStdinResponse | Promise<ProcessStdioCloseStdinResponse>;
+  kill?: (
+    req: ProcessStdioKillRequest,
+    signal: AbortSignal,
+  ) => ProcessStdioKillResponse | Promise<ProcessStdioKillResponse>;
+}
+
+export type ProcessStdioMockFn = (
+  action: ProcessStdioAction,
+  payload: Record<string, unknown>,
+  signal: AbortSignal,
+) => unknown | Promise<unknown>;
+
+export type ProcessStdioMock = ProcessStdioMockHandlers | ProcessStdioMockFn;
+
+export interface CapabilityCallMeta {
+  callId?: string;
+  sessionId?: string;
+}
+
 export interface TestHarnessHandlers {
-  approve?: (req: ApproveRequest, signal: AbortSignal) => ApproveResult | Promise<ApproveResult>;
-  askHuman?: (req: AskHumanRequest, signal: AbortSignal) => AskHumanResult | Promise<AskHumanResult>;
+  approve?: (
+    req: ApproveRequest,
+    signal: AbortSignal,
+    meta?: CapabilityCallMeta,
+  ) => ApproveResult | Promise<ApproveResult>;
+  askHuman?: (
+    req: AskHumanRequest,
+    signal: AbortSignal,
+    meta?: CapabilityCallMeta,
+  ) => AskHumanResult | Promise<AskHumanResult>;
   fetch?: (req: FetchRequest, signal: AbortSignal) => FetchResult | Promise<FetchResult>;
   exec?: (req: ExecRequest, signal: AbortSignal) => ExecResult | Promise<ExecResult>;
+  processStdio?: ProcessStdioMock;
   git?: (req: GitRequest, signal: AbortSignal) => GitResult | Promise<GitResult>;
   modelComplete?: (
     req: ModelCompleteRequest,
@@ -140,6 +215,8 @@ export interface TestHarnessHandlers {
 }
 
 export interface TestHarnessOptions {
+  /** 假宿主在 `hello` 握手中声明的协议版本区间（默认 `V2_1_RANGE`，兼容 v2.0 与 v2.1 插件）。 */
+  api?: VersionRange;
   /** 授予插件的受控宿主能力列表（默认空集合，未授权一律返回 `permission_denied`）。 */
   capabilities?: Capability[];
   /** 放行全部能力鉴权，便于聚焦业务主路径测试。 */
@@ -162,6 +239,8 @@ export interface TestHarnessOptions {
   workspaceFiles?: Record<string, string>;
   /** 预置可供 `sessions.read` 查询的会话摘要列表。 */
   sessions?: SessionSummary[];
+  /** 预置可供 `media.rw` 读取的媒体对象（uri -> MediaObject）。 */
+  media?: Record<string, MediaObject>;
   /** 外部交互与网络/命令/服务能力 stub 处理器。 */
   handlers?: TestHarnessHandlers;
 }
@@ -169,6 +248,12 @@ export interface TestHarnessOptions {
 export interface ToolCallOutcome {
   result: ToolResult;
   progress: ToolProgress[];
+}
+
+export interface EngineTurnOutcome {
+  turnId: string;
+  result: EngineTurnResult;
+  events: EngineTurnEvent[];
 }
 
 interface VirtualFile {
@@ -195,6 +280,7 @@ export class TestHarness {
   private readonly allowAllCaps: boolean;
   private readonly grantedCaps: Set<Capability>;
   private readonly handlers: TestHarnessHandlers;
+  private processStdioMock: ProcessStdioMock | undefined;
 
   private readonly settings = new Map<string, unknown>();
   private readonly store = new Map<string, unknown>();
@@ -204,11 +290,15 @@ export class TestHarness {
   private readonly artifacts = new Map<string, string>();
   private readonly artifactCount = new Map<string, number>();
   private readonly media = new Map<string, MediaObject>();
+  private readonly mediaDecoded = new Map<string, Buffer>();
   private readonly sessions = new Map<string, SessionSummary>();
 
   private readonly pendingHost = new Map<string, PendingHostRPC>();
   private readonly activePluginReqs = new Map<string, AbortController>();
   private readonly progressByCall = new Map<string, ToolProgress[]>();
+  private readonly engineEventsByTurn = new Map<string, EngineTurnEvent[]>();
+  private readonly engineEventList: EngineTurnEvent[] = [];
+  private readonly humanRequestList: AskHumanRequest[] = [];
   private readonly publishedUIList: UIPublishBody[] = [];
   private readonly hostActionList: HostAction[] = [];
   private readonly syncedToolsList: ToolDefV2[][] = [];
@@ -218,6 +308,8 @@ export class TestHarness {
   private clockNano = INITIAL_VIRTUAL_MTIME_NS;
   private nextHostSeq = 0;
   private nextCallSeq = 0;
+  private nextTurnSeq = 0;
+  private procSeq = 0;
   private mediaSeq = 0;
   private subsessionSeq = 0;
   private closed = false;
@@ -238,6 +330,7 @@ export class TestHarness {
     this.allowAllCaps = Boolean(opts.allowAllCapabilities);
     this.grantedCaps = new Set<Capability>(opts.capabilities ?? []);
     this.handlers = opts.handlers ?? {};
+    this.processStdioMock = opts.handlers?.processStdio;
     this.hello = {
       pluginId: "",
       pluginVersion: "",
@@ -275,6 +368,11 @@ export class TestHarness {
         if (s.id) this.sessions.set(s.id, { ...s });
       }
     }
+    if (opts.media) {
+      for (const [uri, obj] of Object.entries(opts.media)) {
+        if (uri) this.media.set(uri, { ...obj, uri: obj.uri || uri });
+      }
+    }
 
     this.attachReader();
   }
@@ -294,7 +392,7 @@ export class TestHarness {
       pluginId: id.id,
       pluginVersion: id.version,
       manifestSha256: DEFAULT_MANIFEST_SHA,
-      api: { ...V2_0_RANGE },
+      api: opts.api ? { ...opts.api } : { ...V2_1_RANGE },
       nonce: DEFAULT_HELLO_NONCE,
       concurrency: opts.concurrency ?? DEFAULT_TOOL_CONCURRENCY,
     };
@@ -438,6 +536,78 @@ export class TestHarness {
     await this.sendRequest("ui.action", merged as unknown as Record<string, unknown>);
   }
 
+  onProcessStdio(mock: ProcessStdioMock): void {
+    this.processStdioMock = mock;
+  }
+
+  async listEngineModels(req: EngineModelsRequest = {}): Promise<EngineModelsResponse> {
+    const body: Record<string, unknown> = {};
+    if (req.engineId) {
+      body.engineId = req.engineId;
+    }
+    const resp = await this.sendRequest("engine.models", body);
+    return validateEngineModelsResponse(resp);
+  }
+
+  async runEngineTurn(
+    req: Omit<EngineTurnRequest, "turnId" | "sessionId" | "modelId" | "text"> & {
+      turnId?: string;
+      sessionId?: string;
+      modelId?: string;
+      text?: string;
+    },
+    opts?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<EngineTurnOutcome> {
+    this.nextTurnSeq++;
+    const turnId = req.turnId || `turn:${this.nextTurnSeq}`;
+    const full: EngineTurnRequest = {
+      ...req,
+      turnId,
+      sessionId: req.sessionId ?? this.sessionId,
+      modelId: req.modelId ?? "",
+      text: req.text ?? "",
+      cwd: req.cwd ?? this.cwd,
+    };
+    this.engineEventsByTurn.set(turnId, []);
+    try {
+      const resp = await this.sendRequest("engine.turn_start", full as unknown as Record<string, unknown>, {
+        timeoutMs: opts?.timeoutMs,
+        signal: opts?.signal,
+      });
+      const events = [...(this.engineEventsByTurn.get(turnId) ?? [])];
+      return {
+        turnId,
+        result: resp as unknown as EngineTurnResult,
+        events,
+      };
+    } finally {
+      this.engineEventsByTurn.delete(turnId);
+    }
+  }
+
+  async steerEngineTurn(
+    req: Omit<EngineTurnSteerRequest, "sessionId"> & { sessionId?: string },
+  ): Promise<EngineTurnSteerResponse> {
+    const merged: EngineTurnSteerRequest = {
+      ...req,
+      sessionId: req.sessionId ?? this.sessionId,
+    };
+    const resp = await this.sendRequest("engine.turn_steer", merged as unknown as Record<string, unknown>);
+    return resp as unknown as EngineTurnSteerResponse;
+  }
+
+  cancelEngineTurn(body: EngineTurnCancelBody): void {
+    const full: EngineTurnCancelBody = {
+      ...body,
+      sessionId: body.sessionId || this.sessionId,
+    };
+    this.sendNotify("engine.turn_cancel", full as unknown as Record<string, unknown>);
+  }
+
+  emitProcessStdioEvent(ev: ProcessStdioEvent): void {
+    this.sendNotify("process.stdio_event", ev as unknown as Record<string, unknown>);
+  }
+
   emitHook(ev: Omit<HookEvent, "eventId" | "sessionId"> & { eventId?: string; sessionId?: string }): void {
     const full: HookEvent = {
       ...ev,
@@ -515,6 +685,14 @@ export class TestHarness {
 
   stateSyncs(): StateSyncBody[] {
     return this.stateSyncList.map((item) => cloneValue(item) as StateSyncBody);
+  }
+
+  engineEvents(): EngineTurnEvent[] {
+    return this.engineEventList.map((item) => cloneValue(item) as EngineTurnEvent);
+  }
+
+  humanRequests(): AskHumanRequest[] {
+    return this.humanRequestList.map((item) => cloneValue(item) as AskHumanRequest);
   }
 
   /** 发送 `shutdown` 优雅关闭插件并释放内存流与计时器。 */
@@ -740,6 +918,19 @@ export class TestHarness {
       case "state.sync":
         this.stateSyncList.push(cloneValue(env.body) as StateSyncBody);
         return;
+      case "engine.turn_event": {
+        if (!isValidEngineTurnEventBody(env.body)) {
+          return;
+        }
+        const ev = cloneValue(env.body) as EngineTurnEvent;
+        this.engineEventList.push(ev);
+        const turnId = typeof ev.turnId === "string" ? ev.turnId : "";
+        const list = this.engineEventsByTurn.get(turnId);
+        if (list) {
+          list.push(ev);
+        }
+        return;
+      }
       case "cancel": {
         const reqId = typeof env.body.requestId === "string" ? env.body.requestId : "";
         const ctrl = this.activePluginReqs.get(reqId);
@@ -837,18 +1028,34 @@ export class TestHarness {
         if (!this.handlers.exec) throw new PluginError("unsupported", "no process.exec stub configured");
         return { data: await this.handlers.exec(inReq, signal) };
       }
+      case "process.stdio":
+        return this.handleProcessStdio(req, signal);
       case "approval.request":
       case "approval.ask_layer": {
         const inReq = req.payload as unknown as ApproveRequest;
         if (this.handlers.approve) {
-          return { data: await this.handlers.approve(inReq, signal) };
+          return {
+            data: await this.handlers.approve(inReq, signal, { callId: req.callId, sessionId: req.sessionId }),
+          };
         }
         return { data: { approved: true } };
       }
       case "human.request": {
         const inReq = req.payload as unknown as AskHumanRequest;
+        if (
+          !inReq ||
+          typeof inReq.question !== "string" ||
+          (inReq.actionUrl !== undefined && typeof inReq.actionUrl !== "string") ||
+          (inReq.actionLabel !== undefined && typeof inReq.actionLabel !== "string")
+        ) {
+          throw new PluginError("invalid_argument", "invalid human.request payload");
+        }
+        validateAskHumanAction(inReq.actionUrl, inReq.actionLabel);
+        this.humanRequestList.push(cloneValue(inReq));
         if (this.handlers.askHuman) {
-          return { data: await this.handlers.askHuman(inReq, signal) };
+          return {
+            data: await this.handlers.askHuman(inReq, signal, { callId: req.callId, sessionId: req.sessionId }),
+          };
         }
         return { data: { answered: false, declined: true } };
       }
@@ -936,6 +1143,99 @@ export class TestHarness {
         return this.handleMedia(req);
       default:
         throw new PluginError("unsupported", `capability "${req.capability}" has no fake backend`);
+    }
+  }
+
+  private async handleProcessStdio(
+    req: CapabilityRequest,
+    signal: AbortSignal,
+  ): Promise<CapabilityResult> {
+    const action = req.action;
+    if (
+      action !== "resolve" &&
+      action !== "spawn" &&
+      action !== "write" &&
+      action !== "close_stdin" &&
+      action !== "kill"
+    ) {
+      throw new PluginError("invalid_argument", `unknown process.stdio action: ${String(action ?? "")}`);
+    }
+
+    if (typeof this.processStdioMock === "function") {
+      const out = await this.processStdioMock(action, req.payload, signal);
+      return { data: out ?? {} };
+    }
+
+    const mock = this.processStdioMock;
+    switch (action) {
+      case "resolve": {
+        const inReq = req.payload as unknown as ProcessStdioResolveRequest;
+        if (!inReq || typeof inReq.binary !== "string" || !isValidAllowedBinaryName(inReq.binary)) {
+          throw new PluginError("invalid_argument", "invalid or disallowed process.stdio binary");
+        }
+        if (mock?.resolve) {
+          return { data: await mock.resolve(inReq, signal) };
+        }
+        const out: ProcessStdioResolveResponse = {
+          found: true,
+          path: inReq.overridePath || `/usr/bin/${inReq.binary}`,
+          platform: process.platform,
+        };
+        return { data: out };
+      }
+      case "spawn": {
+        const inReq = req.payload as unknown as ProcessStdioSpawnRequest;
+        if (!inReq || typeof inReq.binary !== "string" || !isValidAllowedBinaryName(inReq.binary)) {
+          throw new PluginError("invalid_argument", "invalid or disallowed process.stdio binary");
+        }
+        if (mock?.spawn) {
+          return { data: await mock.spawn(inReq, signal) };
+        }
+        this.procSeq++;
+        const procId = `proc:${this.procSeq}`;
+        const out: ProcessStdioSpawnResponse = {
+          procId,
+          pid: 10_000 + this.procSeq,
+          resolvedCwd: inReq.cwd || this.cwd,
+          ...(inReq.tempDir ? { tempDir: `/tmp/plume-test-${procId}` } : {}),
+        };
+        return { data: out };
+      }
+      case "write": {
+        const inReq = req.payload as unknown as ProcessStdioWriteRequest;
+        if (!inReq || typeof inReq.procId !== "string" || !inReq.procId || typeof inReq.dataBase64 !== "string") {
+          throw new PluginError("invalid_argument", "process.stdio write requires procId and dataBase64");
+        }
+        if (mock?.write) {
+          return { data: await mock.write(inReq, signal) };
+        }
+        const out: ProcessStdioWriteResponse = {
+          bytesWritten: Buffer.from(inReq.dataBase64, "base64").byteLength,
+        };
+        return { data: out };
+      }
+      case "close_stdin": {
+        const inReq = req.payload as unknown as ProcessStdioCloseStdinRequest;
+        if (!inReq || typeof inReq.procId !== "string" || !inReq.procId) {
+          throw new PluginError("invalid_argument", "process.stdio close_stdin requires procId");
+        }
+        if (mock?.closeStdin) {
+          return { data: await mock.closeStdin(inReq, signal) };
+        }
+        const out: ProcessStdioCloseStdinResponse = { ok: true };
+        return { data: out };
+      }
+      case "kill": {
+        const inReq = req.payload as unknown as ProcessStdioKillRequest;
+        if (!inReq || typeof inReq.procId !== "string" || !inReq.procId) {
+          throw new PluginError("invalid_argument", "process.stdio kill requires procId");
+        }
+        if (mock?.kill) {
+          return { data: await mock.kill(inReq, signal) };
+        }
+        const out: ProcessStdioKillResponse = { ok: true, exited: true, exitCode: 0 };
+        return { data: out };
+      }
     }
   }
 
@@ -1076,13 +1376,47 @@ export class TestHarness {
         size: typeof inReq.dataBase64 === "string" ? inReq.dataBase64.length : 0,
       };
       this.media.set(uri, obj);
+      this.mediaDecoded.delete(uri);
       return { data: { ...obj } };
     }
     const uri = typeof req.payload.uri === "string" ? req.payload.uri : "";
     if (!uri) throw new PluginError("invalid_argument", "media.read requires uri");
     const found = this.media.get(uri);
     if (!found) throw new PluginError("not_found", "media object not found");
-    return { data: { ...found } };
+    const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
+    let rawBuf = this.mediaDecoded.get(uri);
+    if (!rawBuf) {
+      rawBuf = Buffer.from(typeof found.dataBase64 === "string" ? found.dataBase64 : "", "base64");
+      this.mediaDecoded.set(uri, rawBuf);
+    }
+    const totalSize = Math.max(rawBuf.byteLength, typeof found.size === "number" ? found.size : 0);
+    if (totalSize > MAX_MEDIA_BYTES) {
+      throw new PluginError("invalid_result", "media object exceeds 16 MiB limit");
+    }
+    const offset = typeof req.payload.offset === "number" ? Math.trunc(req.payload.offset) : 0;
+    const maxBytes = typeof req.payload.maxBytes === "number" ? Math.trunc(req.payload.maxBytes) : 0;
+    if (offset < 0 || maxBytes < 0) {
+      throw new PluginError("invalid_argument", "media.read requires non-negative range");
+    }
+    if (offset > 0 || maxBytes > 0) {
+      const limit = maxBytes > 0 ? Math.min(maxBytes, 180 * 1024) : 180 * 1024;
+      const start = Math.min(offset, rawBuf.byteLength);
+      const end = Math.min(start + limit, rawBuf.byteLength);
+      const chunk = rawBuf.subarray(start, end);
+      return {
+        data: {
+          uri: found.uri,
+          mimeType: found.mimeType,
+          dataBase64: chunk.toString("base64"),
+          size: rawBuf.byteLength,
+          offset: start,
+          chunkBytes: chunk.byteLength,
+          nextOffset: end,
+          eof: end >= rawBuf.byteLength,
+        },
+      };
+    }
+    return { data: { ...found, size: rawBuf.byteLength, nextOffset: rawBuf.byteLength, eof: true } };
   }
 
   private parseAndValidateHostAction(body: Record<string, unknown>): HostAction {
@@ -1122,6 +1456,55 @@ export function createTestHarness(
   opts?: TestHarnessOptions,
 ): Promise<TestHarness> {
   return TestHarness.create(plugin, opts);
+}
+
+function validateEngineModelsResponse(raw: Record<string, unknown>): EngineModelsResponse {
+  if (!Array.isArray(raw.models) || raw.models.length > 256) {
+    throw new PluginError("invalid_result", "invalid engine.models response models");
+  }
+  if (raw.commands !== undefined) {
+    if (!Array.isArray(raw.commands) || raw.commands.length > MAX_ENGINE_SLASH_COMMANDS) {
+      throw new PluginError(
+        "invalid_result",
+        `invalid engine.models response commands (max ${MAX_ENGINE_SLASH_COMMANDS})`,
+      );
+    }
+    for (const item of raw.commands) {
+      validateEngineSlashCommand(item);
+    }
+  }
+  return raw as unknown as EngineModelsResponse;
+}
+
+function isValidEngineTurnEventBody(body: Record<string, unknown>): boolean {
+  if (
+    typeof body.turnId !== "string" ||
+    !body.turnId ||
+    typeof body.sessionId !== "string" ||
+    !body.sessionId ||
+    typeof body.kind !== "string" ||
+    !isValidEngineTurnEventKind(body.kind)
+  ) {
+    return false;
+  }
+  if (
+    body.text !== undefined &&
+    (typeof body.text !== "string" || Buffer.byteLength(body.text, "utf8") > MAX_PAYLOAD_BYTES)
+  ) {
+    return false;
+  }
+  if (
+    body.toolOutput !== undefined &&
+    (typeof body.toolOutput !== "string" || Buffer.byteLength(body.toolOutput, "utf8") > MAX_PAYLOAD_BYTES)
+  ) {
+    return false;
+  }
+  try {
+    validateEngineTurnEventDiff(body);
+  } catch {
+    return false;
+  }
+  return true;
 }
 
 function cloneValue<T>(value: T): T {

@@ -124,6 +124,7 @@ func (rt *Runtime) syncPluginSubsystems(
 			rt.obsHub.Unsubscribe(p.ID)
 		}
 	}
+	rt.syncPluginEngine(p.ID, active, p.Runtime, p.Engines)
 	rt.syncToolLineRules(p.ID, active, p.UISlots)
 	rt.syncSkinManifests(p.ID, active, p.UISlots)
 	rt.syncReplyTransformRules(p.ID, active, p.UISlots)
@@ -167,6 +168,7 @@ func (rt *Runtime) pruneRemovedSubsystems(
 		if rt.obsHub != nil {
 			rt.obsHub.Unsubscribe(id)
 		}
+		rt.prunePluginEngine(id)
 	}
 }
 

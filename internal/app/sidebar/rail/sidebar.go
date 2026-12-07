@@ -89,6 +89,7 @@ func (a *view) buildRail(c *ui.Context, p theme.Palette, topSpacerH float32) {
 			a.buildRailPluginPages(c, p, m)
 		})
 		ui.Column(c.Key("rail-bottom")).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(6, 0, 8, 0).Gap(6).Children(func() {
+			a.buildRailMeters(c, p)
 			a.railIconButton(c, "rail-search", m.RailSearch(), m.RailCommandPaletteTooltip(kit.ShortcutLabel("K")), icons.Search, a.Overlays.CmdKOpen, p, func() {
 				a.host.ToggleCmdK(c)
 			})

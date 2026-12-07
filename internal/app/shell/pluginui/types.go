@@ -9,7 +9,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/fnv"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -197,13 +199,38 @@ func (r realWebViewHandle) Destroy() {
 	}
 }
 
-func hardenWebViewPage(wv *mygo.WebView) {
+func isAllowedSurfaceNavigation(pluginID, rawURL string) bool {
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, PluginUIScheme) && strings.EqualFold(u.Host, pid)
+}
+
+func hardenWebViewPage(wv *mygo.WebView, pluginID string, onError func(string, error)) {
 	if wv == nil {
 		return
 	}
 	if pg := wv.Page(); pg != nil {
 		pg.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 		pg.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+		// 显式锁定同源导航，既防止 Untrusted 页面跳转外站，也避免 MyGo 单布尔 programmatic 竞态误取消首屏加载。
+		pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
+			if e != nil && !isAllowedSurfaceNavigation(pluginID, e.URL) {
+				e.PreventDefault()
+			}
+		})
+		if onError != nil {
+			pg.OnDidFailLoad(func(loadErr *mygo.LoadError) {
+				if loadErr != nil {
+					onError(pluginID, fmt.Errorf("webview load failed (%d): %s (%s)", loadErr.Code, loadErr.Description, loadErr.URL))
+				}
+			})
+		}
 	}
 }
 

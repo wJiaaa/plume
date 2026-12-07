@@ -99,6 +99,7 @@ type Server struct {
 	providers        *ProviderHandlers
 	resources        map[string]ResourceHandlers
 	services         map[string]ServiceHandler
+	engines          map[string]EngineHandler
 	onSessionEvent   SessionEventHandler
 	onStateSync      StateSyncHandler
 	onUIMount        UIMountHandler
@@ -110,10 +111,10 @@ type Server struct {
 }
 
 // New 构造绑定编译期插件身份与 v2 协议版本范围的 Server。
-// 当 identity.API 为零值时自动补齐为 pluginapi.V2_0Range。
+// 当 identity.API 为零值时自动补齐为 pluginapi.V2_1Range（向后兼容 v2.0 宿主）。
 func New(identity pluginapi.Identity) *Server {
 	if identity.API == (pluginapi.VersionRange{}) {
-		identity.API = pluginapi.V2_0Range
+		identity.API = pluginapi.V2_1Range
 	}
 	return &Server{
 		identity:            identity,
@@ -129,6 +130,7 @@ func New(identity pluginapi.Identity) *Server {
 		commands:            make(map[string]CommandHandler),
 		resources:           make(map[string]ResourceHandlers),
 		services:            make(map[string]ServiceHandler),
+		engines:             make(map[string]EngineHandler),
 	}
 }
 
