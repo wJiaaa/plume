@@ -4,14 +4,12 @@ package docgrid
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/feedback"
-	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -48,15 +46,63 @@ type Labels struct {
 	ReadOnlyBadge  string
 }
 
-// State 持有单份文档预览网格的标签选中态、双向滚动位置与列宽缓存。
+// State 持有单份文档预览网格的标签选中信号、1.0 双向滚动状态与列宽缓存。
 type State struct {
-	ActiveTab    int
-	TabScroll    ui.ScrollState
-	VScroll      ui.ScrollState
-	HScroll      ui.ScrollState
-	colWidthTab  int
-	colWidthCols int
-	colWidths    []float32
+	ActiveTab     *ui.Signal[int]
+	TabScroll     *ui.ScrollState
+	VScroll       *ui.ScrollState
+	HScroll       *ui.ScrollState
+	colWidthCache map[int][]float32
+}
+
+// NewState 创建已初始化全部信号与滚动状态的文档预览网格状态对象。
+func NewState() *State {
+	return &State{
+		ActiveTab: ui.NewSignal(0),
+		TabScroll: ui.NewScrollState(),
+		VScroll:   ui.NewScrollState(),
+		HScroll:   ui.NewScrollState(),
+	}
+}
+
+func (st *State) ensureInit() {
+	if st.ActiveTab == nil {
+		st.ActiveTab = ui.NewSignal(0)
+	}
+	if st.TabScroll == nil {
+		st.TabScroll = ui.NewScrollState()
+	}
+	if st.VScroll == nil {
+		st.VScroll = ui.NewScrollState()
+	}
+	if st.HScroll == nil {
+		st.HScroll = ui.NewScrollState()
+	}
+}
+
+// SetActiveTab 切换当前激活表索引并重置双向滚动位置至表头起点。
+func (st *State) SetActiveTab(idx int) {
+	st.ensureInit()
+	if st.ActiveTab.Peek() == idx {
+		return
+	}
+	st.ActiveTab.Set(idx)
+	st.VScroll.ScrollTo(0, 0)
+	st.HScroll.ScrollTo(0, 0)
+}
+
+func (st *State) resolveColWidths(tabIdx int, tbl TableData) []float32 {
+	if st.colWidthCache != nil {
+		if cached, ok := st.colWidthCache[tabIdx]; ok && len(cached) == len(tbl.Headers) {
+			return cached
+		}
+	}
+	w := ComputeColumnWidths(tbl.Headers, tbl.Rows)
+	if st.colWidthCache == nil {
+		st.colWidthCache = make(map[int][]float32)
+	}
+	st.colWidthCache[tabIdx] = w
+	return w
 }
 
 // Spec 配置虚拟化只读数据网格的输入数据与外观选项。
@@ -69,20 +115,35 @@ type Spec struct {
 	Labels          Labels
 }
 
-// Build 渲染完整的只读数据网格：表切换标签栏 + 双向虚拟化网格（layout.NativeScroll + 水平滚动）+ 底部统计条。
-func Build(c *ui.Context, p theme.Palette, st *State, spec Spec) {
-	if c == nil {
-		return
-	}
+var (
+	dgRootBaseStyle    = s.Of(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+	dgTabBarBaseStyle  = s.Of(s.NoShrink(true), s.Width(s.Fill), s.Height(34), s.BorderWidth(0, 0, 1, 0), s.Align(s.Center), s.Overflow(s.Clip))
+	dgTabScrollStyle   = s.Of(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
+	dgTabListStyle     = s.Of(s.Height(s.Fill), s.Padding(0, 8), s.Gap(2), s.Align(s.Center))
+	dgTabBtnBaseStyle  = s.Of(s.Height(26), s.Padding(0, 10), s.NoShrink(true), s.Align(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1))
+	dgTabContentStyle  = s.Of(s.Align(s.Center), s.Gap(5))
+	dgTabIconStyle     = s.Of(s.Width(12), s.Height(12), s.NoShrink(true))
+	dgTabLabelStyle    = s.Of(s.FontSize(12), s.SingleLine(true))
+	dgFooterBaseStyle  = s.Of(s.NoShrink(true), s.Width(s.Fill), s.Height(28), s.Padding(0, 12), s.Gap(10), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0))
+	dgFooterCountStyle = s.Of(s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+	dgFooterDotStyle   = s.Of(s.FontSize(11.5), s.NoShrink(true))
+	dgFooterNoteStyle  = s.Of(s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+	dgFooterBadgeStyle = s.Of(s.FontSize(11), s.SingleLine(true), s.NoShrink(true))
+)
+
+// Build 渲染完整的只读数据网格：表切换标签栏 + 双向虚拟化网格（layout.NativeScroll + ui.For 窗口切片）+ 底部统计条。
+func Build(p theme.Palette, st *State, spec Spec) {
 	if st == nil {
-		st = &State{}
+		st = NewState()
+	} else {
+		st.ensureInit()
 	}
 	if len(spec.Tables) == 0 {
 		emptyText := spec.Labels.EmptyNoTables
 		if emptyText == "" {
 			emptyText = "No sheets or tables found"
 		}
-		feedback.EmptyState(c, p, feedback.EmptySpec{
+		feedback.EmptyState(p, feedback.EmptySpec{
 			Key:      spec.Key + "-empty-all",
 			Icon:     icons.FileSpreadsheet,
 			Title:    emptyText,
@@ -90,230 +151,89 @@ func Build(c *ui.Context, p theme.Palette, st *State, spec Spec) {
 		})
 		return
 	}
-	if st.ActiveTab < 0 || st.ActiveTab >= len(spec.Tables) {
-		st.ActiveTab = 0
-	}
-	active := spec.Tables[st.ActiveTab]
-	colWidths := resolveCachedColWidths(st, active)
 
-	ui.Column(c.Key(spec.Key)).Grow(1).MinHeight(0).FillWidth().Background(p.Shell).Children(func() {
-		// 1. 工作表 / 数据库表切换标签栏
-		buildTabStrip(c, p, st, spec)
+	activeIdx := ui.NewMemo(func() int {
+		idx := st.ActiveTab.Get()
+		if idx < 0 || idx >= len(spec.Tables) {
+			return 0
+		}
+		return idx
+	})
 
-		// 2. 主网格视口（支持水平与垂直双向滚动，垂直强制使用 layout.NativeScroll，行窗口虚拟化）
-		buildGridViewport(c, p, st, spec, active, colWidths)
+	ui.Column().Key(spec.Key).Style(dgRootBaseStyle, s.Background(p.Shell)).Children(func() {
+		// 1. 工作表 / 数据库表切换标签栏（保留挂载不随切表重建）
+		buildTabStrip(p, st, spec, activeIdx)
 
-		// 3. 底部行数统计与只读截断提示条
-		buildFooterBar(c, p, spec, active)
+		// 2. 当前激活表的主网格视口与底部统计条
+		ui.DynamicOn(activeIdx.Get, func(tabIdx int) {
+			active := spec.Tables[tabIdx]
+			colWidths := st.resolveColWidths(tabIdx, active)
+			buildGridViewport(p, st, spec, tabIdx, active, colWidths)
+			buildFooterBar(p, spec, active)
+		})
 	})
 }
 
-func resolveCachedColWidths(st *State, tbl TableData) []float32 {
-	if st.colWidthTab == st.ActiveTab && st.colWidthCols == len(tbl.Headers) && len(st.colWidths) == len(tbl.Headers) {
-		return st.colWidths
-	}
-	w := ComputeColumnWidths(tbl.Headers, tbl.Rows)
-	st.colWidthTab = st.ActiveTab
-	st.colWidthCols = len(tbl.Headers)
-	st.colWidths = w
-	return w
-}
+func buildTabStrip(p theme.Palette, st *State, spec Spec, activeIdx *ui.Memo[int]) {
+	hoverAnim := theme.HoverAttr(p.Animating)
+	baseTabAttr := s.Of(
+		dgTabBtnBaseStyle,
+		s.Radius(p.RSM),
+		s.Background(s.Transparent),
+		s.BorderColor(s.Transparent),
+		s.TextColor(p.InkMuted),
+		s.FontWeight(theme.WeightRegular),
+		s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)),
+		hoverAnim,
+	)
+	selectedTabAttr := s.Of(
+		s.Background(p.Card),
+		s.BorderColor(p.LineSoft),
+		s.TextColor(p.Ink),
+		s.FontWeight(theme.WeightMedium),
+		s.Hover(s.Background(p.Card), s.TextColor(p.Ink)),
+	)
 
-func buildTabStrip(c *ui.Context, p theme.Palette, st *State, spec Spec) {
-	strip := ui.Row(c.Key(spec.Key+"-tabs-bar")).Shrink(0).FillWidth().Height(34).
-		Background(p.Sidebar).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).
-		AlignItems(ui.Center).Clip()
+	strip := ui.Row().Key(spec.Key+"-tabs-bar").Style(
+		dgTabBarBaseStyle,
+		s.Background(p.Sidebar),
+		s.BorderColor(p.LineSoft),
+	)
 	strip.Children(func() {
-		sc := ui.ScrollHorizontal(c.Key(spec.Key + "-tabs-scroll")).Grow(1).MinWidth(0).FillHeight().
-			Scrollbars(false).TrackScroll(&st.TabScroll)
+		sc := ui.ScrollView().Key(spec.Key + "-tabs-scroll").Scrollbars(false).TrackScroll(st.TabScroll).Style(dgTabScrollStyle)
 		sc.Children(func() {
-			ui.Row(c).FillHeight().Padding(0, 8).Gap(2).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(dgTabListStyle).Children(func() {
 				for idx, tbl := range spec.Tables {
 					i := idx
-					selected := i == st.ActiveTab
 					label := tbl.Name
 					if strings.TrimSpace(label) == "" {
 						label = fmt.Sprintf("Table %d", i+1)
 					}
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-tab-%d", spec.Key, i))).Height(26).
-						Padding(0, 10).Radius(p.RSM).Shrink(0).AlignItems(ui.Center).
-						Cursor(ui.CursorPointer).Label(label)
-					bg := ui.Transparent
-					fg := p.InkMuted
-					weight := theme.WeightRegular
-					if selected {
-						bg = p.Card
-						fg = p.Ink
-						weight = theme.WeightMedium
-					} else if btn.Hovered() {
-						bg = p.CardHover
-						fg = p.Ink
+					ic := icons.FileSpreadsheet
+					if tbl.Kind == "table" || tbl.Kind == "view" {
+						ic = icons.Database
 					}
-					if selected {
-						btn.Border(1, p.LineSoft)
-					}
-					p.Hover(btn.Background(bg))
+					btn := ui.ButtonBase().Key(fmt.Sprintf("%s-tab-%d", spec.Key, i)).Style(
+						baseTabAttr,
+						s.When(func() bool { return activeIdx.Get() == i }, selectedTabAttr),
+					).Label(label).OnClick(func() {
+						st.SetActiveTab(i)
+					})
 					btn.Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-							ic := icons.FileSpreadsheet
-							if tbl.Kind == "table" || tbl.Kind == "view" {
-								ic = icons.Database
-							}
-							ui.Icon(c, ic).Size(12, 12).TextColor(fg).Shrink(0)
-							ui.Text(c, label).FontSize(12).FontWeight(weight).TextColor(fg).SingleLine()
+						ui.Row().Style(dgTabContentStyle).Children(func() {
+							ui.Icon(ic).Style(dgTabIconStyle)
+							ui.Text(label).Style(dgTabLabelStyle)
 						})
 					})
-					btn.OnClick(func() {
-						if st.ActiveTab != i {
-							st.ActiveTab = i
-							st.VScroll = ui.ScrollState{}
-							st.HScroll = ui.ScrollState{}
-							st.colWidthTab = -1
-							c.Invalidate()
-						}
-					})
 				}
 			})
 		})
 	})
 }
 
-func buildGridViewport(c *ui.Context, p theme.Palette, st *State, spec Spec, tbl TableData, colWidths []float32) {
-	if len(tbl.Headers) == 0 || len(tbl.Rows) == 0 {
-		emptyText := spec.Labels.EmptyTable
-		if emptyText == "" {
-			emptyText = "Empty"
-		}
-		ui.Column(c.Key(spec.Key + "-empty-body")).Grow(1).MinHeight(0).FillWidth().Center().Children(func() {
-			ui.Text(c, emptyText).FontSize(13).TextColor(p.InkFaint)
-		})
-		return
-	}
-
-	var totalW float32
-	if tbl.ShowRowNumbers {
-		totalW += RowNumColWidth
-	}
-	for _, w := range colWidths {
-		totalW += w
-	}
-
-	host := ui.Box(c.Key(spec.Key + "-grid-host")).Grow(1).MinHeight(0).FillWidth().Clip()
-	viewH := host.Bounds().H
-	if viewH <= HeaderHeight+8 {
-		viewH = 560
-	}
-	bodyViewH := viewH - HeaderHeight
-
-	host.Children(func() {
-		hsc := ui.ScrollHorizontal(c.Key(spec.Key + "-hscroll")).Fill().Scrollbars(false).TrackScroll(&st.HScroll)
-		hsc.Children(func() {
-			ui.Column(c.Key(spec.Key + "-hinner")).MinWidthPercent(100).Width(totalW).FillHeight().Children(func() {
-				// 固定列头（0 竖线，仅 1px 底横线）
-				buildHeaderRow(c, p, spec.Key, tbl, colWidths, totalW)
-
-				// 竖向滚动正文：使用全站统一 layout.NativeScroll + 虚拟化窗口切片
-				layout.NativeScroll(c, p, fmt.Sprintf("%s-vscroll-%d", spec.Key, st.ActiveTab), &st.VScroll, layout.NativeScrollOptions{
-					Reduced:     spec.Reduced,
-					TopInset:    4,
-					BottomInset: 10,
-				}, func() {
-					start, end := VisibleRange(st.VScroll.Y, bodyViewH, RowHeight, len(tbl.Rows), VirtualOverscan)
-					topH := float32(start) * RowHeight
-					botH := float32(len(tbl.Rows)-end) * RowHeight
-					ui.Column(c.Key(fmt.Sprintf("%s-vrows-%d", spec.Key, st.ActiveTab))).Width(totalW).Children(func() {
-						if topH > 0 {
-							ui.Box(c.Key("dg-sp-top")).Width(totalW).Height(topH).Shrink(0)
-						}
-						for rIdx := start; rIdx < end; rIdx++ {
-							buildDataRow(c, p, spec.Key, st.ActiveTab, rIdx, tbl, colWidths, totalW)
-						}
-						if botH > 0 {
-							ui.Box(c.Key("dg-sp-bot")).Width(totalW).Height(botH).Shrink(0)
-						}
-					})
-				})
-			})
-		})
-		table.HorizontalScrollThumb(c, p, spec.Key+"-hthumb", &st.HScroll, hsc.Bounds().W, totalW, host.Hovered(), spec.Reduced)
-	})
-}
-
-func buildHeaderRow(c *ui.Context, p theme.Palette, key string, tbl TableData, colWidths []float32, totalW float32) {
-	ui.Row(c.Key(key+"-hdr")).Shrink(0).Width(totalW).Height(HeaderHeight).
-		Background(p.Sidebar).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).
-		AlignItems(ui.Center).Children(func() {
-		if tbl.ShowRowNumbers {
-			ui.Row(c).Width(RowNumColWidth).Shrink(0).Padding(0, 10, 0, 8).Justify(ui.End).Children(func() {
-				ui.Text(c, "#").FontSize(11.5).FontWeight(theme.WeightMedium).FontFeatures("tnum").
-					TextColor(p.InkFaint).SingleLine()
-			})
-		}
-		for i, h := range tbl.Headers {
-			w := colWidths[i]
-			ui.Row(c.Key(fmt.Sprintf("%s-hc-%d", key, i))).Width(w).Shrink(0).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, h).FontSize(12).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).
-					SingleLine().Tooltip(h)
-			})
-		}
-	})
-}
-
-func buildDataRow(c *ui.Context, p theme.Palette, key string, tabIdx, rIdx int, tbl TableData, colWidths []float32, totalW float32) {
-	rowNum := rIdx + 1
-	if rIdx < len(tbl.RowNumbers) && tbl.RowNumbers[rIdx] > 0 {
-		rowNum = tbl.RowNumbers[rIdx]
-	}
-	cells := tbl.Rows[rIdx]
-	rowEl := ui.Row(c.Key(fmt.Sprintf("%s-r-%d-%d", key, tabIdx, rIdx))).Width(totalW).Height(RowHeight).Shrink(0).
-		AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft)
-	bg := ui.Transparent
-	if rowEl.Hovered() {
-		bg = p.CardHover
-	}
-	p.Hover(rowEl.Background(bg))
-	rowEl.Children(func() {
-		if tbl.ShowRowNumbers {
-			ui.Row(c).Width(RowNumColWidth).Shrink(0).Padding(0, 10, 0, 8).Justify(ui.End).Children(func() {
-				ui.Text(c, strconv.Itoa(rowNum)).FontSize(11.5).FontFeatures("tnum").
-					TextColor(p.InkFaint).SingleLine()
-			})
-		}
-		for cIdx, w := range colWidths {
-			var cell Cell
-			if cIdx < len(cells) {
-				cell = cells[cIdx]
-			}
-			cellRow := ui.Row(c.Key(fmt.Sprintf("%s-c-%d-%d-%d", key, tabIdx, rIdx, cIdx))).Width(w).Shrink(0).
-				Padding(0, 10).AlignItems(ui.Center)
-			if cell.Numeric {
-				cellRow.Justify(ui.End)
-			} else {
-				cellRow.Justify(ui.Start)
-			}
-			cellRow.Children(func() {
-				if cell.Text == "" {
-					return
-				}
-				fg := p.Ink
-				if cell.Null {
-					fg = p.InkFaint
-				}
-				txt := ui.Text(c, cell.Text).FontSize(12.5).TextColor(fg).SingleLine()
-				if cell.Numeric {
-					txt.FontFeatures("tnum")
-				}
-			})
-		}
-	})
-}
-
-func buildFooterBar(c *ui.Context, p theme.Palette, spec Spec, tbl TableData) {
+func buildFooterBar(p theme.Palette, spec Spec, tbl TableData) {
 	shownRows := len(tbl.Rows)
-	totalRows := tbl.TotalRows
-	if totalRows < shownRows {
-		totalRows = shownRows
-	}
+	totalRows := max(tbl.TotalRows, shownRows)
 	var countLabel string
 	if tbl.TruncatedRows || totalRows > shownRows {
 		if spec.Labels.RowPartialText != nil {
@@ -321,12 +241,10 @@ func buildFooterBar(c *ui.Context, p theme.Palette, spec Spec, tbl TableData) {
 		} else {
 			countLabel = fmt.Sprintf("显示 %d / %d 行", shownRows, totalRows)
 		}
+	} else if spec.Labels.RowCountText != nil {
+		countLabel = spec.Labels.RowCountText(shownRows)
 	} else {
-		if spec.Labels.RowCountText != nil {
-			countLabel = spec.Labels.RowCountText(shownRows)
-		} else {
-			countLabel = fmt.Sprintf("%d 行", shownRows)
-		}
+		countLabel = fmt.Sprintf("%d 行", shownRows)
 	}
 
 	var notes []string
@@ -345,16 +263,19 @@ func buildFooterBar(c *ui.Context, p theme.Palette, spec Spec, tbl TableData) {
 		}
 	}
 
-	ui.Row(c.Key(spec.Key+"-footer")).Shrink(0).FillWidth().Height(28).Padding(0, 12).Gap(10).
-		AlignItems(ui.Center).Background(p.Sidebar).BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Children(func() {
-		ui.Text(c, countLabel).FontSize(11.5).FontFeatures("tnum").TextColor(p.InkMuted).SingleLine().Shrink(0)
+	ui.Row().Key(spec.Key+"-footer").Style(
+		dgFooterBaseStyle,
+		s.Background(p.Sidebar),
+		s.BorderColor(p.LineSoft),
+	).Children(func() {
+		ui.Text(countLabel).Style(dgFooterCountStyle, s.TextColor(p.InkMuted))
 		for _, note := range notes {
-			ui.Text(c, "·").FontSize(11.5).TextColor(p.InkFaint).Shrink(0)
-			ui.Text(c, note).FontSize(11.5).FontFeatures("tnum").TextColor(p.InkFaint).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text("·").Style(dgFooterDotStyle, s.TextColor(p.InkFaint))
+			ui.Text(note).Style(dgFooterNoteStyle, s.TextColor(p.InkFaint))
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 		if spec.Labels.ReadOnlyBadge != "" {
-			ui.Text(c, spec.Labels.ReadOnlyBadge).FontSize(11).TextColor(p.InkFaint).SingleLine().Shrink(0)
+			ui.Text(spec.Labels.ReadOnlyBadge).Style(dgFooterBadgeStyle, s.TextColor(p.InkFaint))
 		}
 	})
 }

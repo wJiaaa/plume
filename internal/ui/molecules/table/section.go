@@ -2,49 +2,66 @@
 package table
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
 
+var (
+	sectionOuterStyle       = s.Of(s.Width(s.Fill), s.Gap(theme.Space8))
+	sectionHeadRowStyle     = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, theme.Space2), s.Gap(theme.Space8))
+	sectionTitleBaseStyle   = s.Of(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0))
+	sectionActionWrapStyle  = s.NoShrink(true)
+	sectionCardBaseStyle    = s.Of(s.Width(s.Fill), s.BorderWidth(1), s.Gap(1), s.Overflow(s.Clip))
+	settingRowStyle         = s.Of(s.Width(s.Fill), s.Wrap(true), s.Padding(14, theme.Space16), s.GapX(theme.Space16), s.GapY(theme.Space10), s.Align(s.Center))
+	settingMetaStyle        = s.Of(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(3))
+	settingTitleBaseStyle   = s.Of(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium))
+	settingDetailBaseStyle  = s.FontSize(theme.FontCaption)
+	settingControlWrapStyle = s.Of(s.NoShrink(true), s.MaxWidth(s.Percent(100)))
+)
+
 // SectionBlock 渲染带分组标题的设置/详情列表容器，内部子行自动带 1px 细腻分隔线。
-func SectionBlock(c *ui.Context, p theme.Palette, title string, rows func()) {
-	SectionBlockWithAction(c, p, title, nil, rows)
+func SectionBlock(p theme.Palette, title string, rows func()) {
+	SectionBlockWithAction(p, title, nil, rows)
 }
 
 // SectionBlockWithAction 渲染带分组标题与可选右侧头部操作（如独立「恢复默认」）的设置分组容器。
-func SectionBlockWithAction(c *ui.Context, p theme.Palette, title string, headerAction func(), rows func()) {
-	ui.Column(c).FillWidth().Gap(theme.Space8).Children(func() {
+func SectionBlockWithAction(p theme.Palette, title string, headerAction func(), rows func()) {
+	ui.Column().Style(sectionOuterStyle).Children(func() {
 		if title != "" || headerAction != nil {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, theme.Space2).Gap(theme.Space8).Children(func() {
+			ui.Row().Style(sectionHeadRowStyle).Children(func() {
 				if title != "" {
-					ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).Grow(1).MinWidth(0)
+					ui.Text(title).Style(sectionTitleBaseStyle, s.TextColor(p.InkMuted))
 				} else {
-					ui.Spacer(c)
+					ui.Spacer()
 				}
 				if headerAction != nil {
-					ui.Box(c).Shrink(0).Children(headerAction)
+					ui.Box().Style(sectionActionWrapStyle).Children(headerAction)
 				}
 			})
 		}
-		ui.Column(c).FillWidth().Radius(p.RCard).Background(p.Card).Border(1, p.LineSoft).
-			Dividers(1, p.LineSoft).Gap(1).Clip().Children(rows)
+		ui.Column().Style(
+			sectionCardBaseStyle,
+			s.Radius(p.RCard),
+			s.Background(p.Card),
+			s.BorderColor(p.LineSoft),
+		).Dividers(s.Rule{Width: 1, Color: p.LineSoft}).Children(rows)
 	})
 }
 
 // SettingRow 渲染设置分组中的标准项：左侧标题+可选可复制说明，右侧紧凑控件槽。
 // 容器过窄时保留左侧最低可读宽度，右侧控件自动换至下一行，避免正文被压成竖条或顶出卡片。
-func SettingRow(c *ui.Context, p theme.Palette, title, detail string, control func()) {
-	ui.Row(c).FillWidth().Wrap().Padding(14, theme.Space16).
-		GapX(theme.Space16).GapY(theme.Space10).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).Basis(180).MinWidth(0).MaxWidthPercent(100).Gap(3).Children(func() {
-			ui.Text(c, title).FontSize(theme.FontBody).FontWeight(theme.WeightMedium).TextColor(p.Ink)
+func SettingRow(p theme.Palette, title, detail string, control func()) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Column().Style(settingMetaStyle).Children(func() {
+			ui.Text(title).Style(settingTitleBaseStyle, s.TextColor(p.Ink))
 			if detail != "" {
-				ui.Text(c, detail).FontSize(theme.FontCaption).TextColor(p.InkFaint).Selectable()
+				ui.Text(detail).Style(settingDetailBaseStyle, s.TextColor(p.InkFaint)).Selectable()
 			}
 		})
 		if control != nil {
-			ui.Box(c).Shrink(0).MaxWidthPercent(100).Children(control)
+			ui.Box().Style(settingControlWrapStyle).Children(control)
 		}
 	})
 }

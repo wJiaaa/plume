@@ -1,11 +1,11 @@
-// env_row.go 提供环境卡片共享的通用行原语 EnvironmentRow 与分体/整行下拉原语 EnvironmentSplitRow。
-// 本文件零 *app 与业务包依赖，严格通过 theme.Palette 门面管理悬停颜色过渡与明暗连续插值。
+// env_row.go 提供环境卡片标准行原语 EnvironmentRow 及与分体行共享的 1.0 样式包与图标绘制辅助。
+// 本文件零 *app 与业务包依赖，使用包级 s.Of 样式包与零绑定 s.Hover/s.GroupHover 优化高频列表行。
 package table
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -19,6 +19,33 @@ const (
 	envRowBusyAlpha     float32 = 0.60
 )
 
+var (
+	envRowBaseStyle       = s.Of(s.Width(s.Fill), s.MinHeight(theme.HeightForm), s.Overflow(s.Clip))
+	envSplitRowBaseStyle  = s.Of(envRowBaseStyle, s.Align(s.Center))
+	envInnerRowStyle      = s.Of(s.Width(s.Fill), s.MinHeight(theme.HeightForm), s.Align(s.Center))
+	envMainBaseStyle      = s.Of(s.Grow(1), s.MinWidth(0), s.MinHeight(theme.HeightForm))
+	envSelectMainRowStyle = s.Of(envMainBaseStyle, s.Padding(0, theme.Space10), s.Gap(theme.Space10), s.Align(s.Center))
+	envSplitMainBaseStyle = s.Of(envMainBaseStyle, s.Padding(0, theme.Space10))
+	envSplitMainInStyle   = s.Of(envInnerRowStyle, s.Gap(theme.Space10))
+	envSplitMenuBaseStyle = s.Of(s.Width(theme.HeightForm), s.Height(theme.HeightForm), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
+	envIconBoxBaseStyle   = s.Of(s.Width(envRowIconBoxSize), s.Height(envRowIconBoxSize), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
+	envIconBoxStackStyle  = s.Of(envIconBoxBaseStyle, s.Margin(theme.Space2, 0, 0, 0))
+	envIconSVGStyle       = s.Of(s.Width(envRowIconSVGSize), s.Height(envRowIconSVGSize))
+	envIconBitmapStyle    = s.Of(s.Width(envRowIconBoxSize), s.Height(envRowIconBoxSize))
+	envStackedColStyle    = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2))
+	envTitleBaseStyle     = s.Of(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.Ellipsis("…"))
+	envTitleGrowStyle     = s.Of(envTitleBaseStyle, s.Grow(1), s.MinWidth(0))
+	envTitleFillStyle     = s.Of(envTitleBaseStyle, s.Width(s.Fill))
+	envDetailBaseStyle    = s.Of(s.FontSize(theme.FontCaption), s.SingleLine(true), s.Ellipsis("…"), s.Width(s.Fill))
+	envFactWrapStyle      = s.Of(s.NoShrink(true), s.Padding(0, theme.Space10, 0, 0))
+	envFactBaseStyle      = s.Of(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.SingleLine(true))
+	envSplitSepBaseStyle  = s.Of(s.Width(1), s.Height(16), s.NoShrink(true))
+	envActionBaseStyle    = s.Of(s.Position(s.Absolute), s.Right(theme.Space8), s.Height(theme.HeightXS), s.Padding(0, theme.Space8), s.Align(s.Center), s.Justify(s.Center))
+	envActionTextStyle    = s.Of(s.FontSize(theme.FontCaption), s.SingleLine(true))
+	envDisabledStyle      = s.Opacity(envRowDisabledAlpha)
+	envBusyStyle          = s.Opacity(envRowBusyAlpha)
+)
+
 // EnvironmentRowSpec 描述环境卡片内标准行的图标、文本、运行绿点、底部进度条与悬停动作按钮。
 type EnvironmentRowSpec struct {
 	Key            string
@@ -28,7 +55,7 @@ type EnvironmentRowSpec struct {
 	Detail         string
 	Fact           string
 	Running        bool
-	RingColor      ui.Color // 运行绿点外圈描边底色；零值时回退 p.Float
+	RingColor      s.Color  // 运行绿点外圈描边底色；零值时回退 p.Float
 	Progress       *float32 // 0..1 行底 2px 进度细线；nil 时不绘制
 	Urgent         bool     // 强调色高亮图标、fact 与进度线
 	Tip            string
@@ -39,28 +66,63 @@ type EnvironmentRowSpec struct {
 }
 
 // EnvironmentRow 渲染环境卡片标准行（32px 最小行高、16×16 图标列、可选运行绿点/双行说明/底部进度条与悬停动作按钮）。
-func EnvironmentRow(c *ui.Context, p theme.Palette, spec EnvironmentRowSpec) ui.Element {
+func EnvironmentRow(p theme.Palette, spec EnvironmentRowSpec) ui.Element {
 	stacked := spec.Detail != ""
 	hasAction := spec.ActionLabel != "" && spec.OnAction != nil
 	hasProgress := spec.Progress != nil
 	interactive := spec.OnClick != nil || hasAction
+	hoverAnim := theme.HoverAttr(p.Animating)
 
-	row := ui.Box(envKeyCtx(c, spec.Key)).FillWidth().MinHeight(theme.HeightForm).Radius(p.RBtn).Clip()
-	hovered := row.Hovered() || row.FocusWithin()
-	hot := interactive && hovered
+	rowAttrs := make([]s.Attr, 0, 7)
+	rowAttrs = append(rowAttrs, envRowBaseStyle, s.Radius(p.RBtn), s.Background(s.Transparent))
+	if interactive {
+		rowAttrs = append(rowAttrs,
+			s.Hover(s.Background(p.CardHover)),
+			s.FocusWithin(s.Background(p.CardHover)),
+			hoverAnim,
+		)
+	}
+	row := applyKey(ui.Box(), spec.Key).Style(rowAttrs...)
+	if interactive {
+		row.Group()
+	}
 
-	p.Hover(row.Background(envSelectColor(hot, p.CardHover, ui.Transparent)))
-	titleCol := envSelectColor(hot, p.Ink, p.Ink.Alpha(0.85))
-	iconCol := envSelectColor(spec.Urgent, p.Accent, envSelectColor(hot, p.InkMuted, p.InkFaint))
+	var rowActive *ui.Memo[bool]
+	var rowHoveredSig *ui.Signal[bool]
+	if hasAction {
+		rowHoveredSig = ui.NewSignal(false)
+		rowActive = ui.NewMemo(func() bool { return rowHoveredSig.Get() || row.FocusWithin() })
+	}
+
+	titleAttr := envInteractiveTextAttr(p.Ink.Alpha(0.85), p.Ink, interactive, true)
+	iconBase := p.InkFaint
+	iconHover := p.InkMuted
+	if spec.Urgent {
+		iconBase, iconHover = p.Accent, p.Accent
+	}
+	iconAttr := envInteractiveTextAttr(iconBase, iconHover, interactive && !spec.Urgent, true)
 	factCol := envSelectColor(spec.Urgent, p.Accent, p.InkFaint)
 
 	ringCol := spec.RingColor
-	if ringCol.A == 0 {
+	if !ringCol.IsSet() {
 		ringCol = p.Float
 	}
-	if hot {
-		// 悬停态行底叠加一层前景微灰，绿点描边同步混合避免亮边割裂。
-		ringCol = ringCol.Mix(p.Ink, theme.Lerp(0.05, 0.075, p.DarkMix))
+	hoverRingCol := ringCol.Mix(p.Ink, theme.Lerp(0.05, 0.075, p.DarkMix))
+	var iconHot bool
+	var iconBox ui.Element
+
+	if hasAction || (spec.Running && interactive) {
+		row.OnHover(func(in bool) {
+			if rowHoveredSig != nil {
+				rowHoveredSig.Set(in)
+			}
+			if spec.Running && interactive && iconHot != in {
+				iconHot = in
+				if iconBox.Valid() {
+					iconBox.Repaint()
+				}
+			}
+		})
 	}
 
 	padTop, padBottom := theme.Space6, theme.Space6
@@ -72,48 +134,67 @@ func EnvironmentRow(c *ui.Context, p theme.Palette, spec EnvironmentRowSpec) ui.
 	}
 
 	row.Children(func() {
-		ui.Row(c).FillWidth().MinHeight(theme.HeightForm).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(envInnerRowStyle).Children(func() {
 			var mainEl ui.Element
 			if spec.OnClick != nil {
-				mainBtn := ui.ButtonBase(c.Key("main")).Grow(1).MinWidth(0).MinHeight(theme.HeightForm).
-					Radius(p.RBtn).Cursor(ui.CursorPointer).Label(spec.Title)
-				p.Hover(mainBtn.Background(envSelectColor(mainBtn.Pressed(), p.Elevated, ui.Transparent)))
-				mainBtn.OnClick(spec.OnClick)
+				mainBtn := ui.ButtonBase().Key("main").Style(
+					envMainBaseStyle,
+					s.Radius(p.RBtn),
+					s.Cursor(s.CursorPointer),
+					s.Background(s.Transparent),
+					s.Pressed(s.Background(p.Elevated)),
+					hoverAnim,
+				).Label(spec.Title).OnClick(spec.OnClick)
+				if spec.Running {
+					mainBtn.OnFocus(func(bool) {
+						if iconBox.Valid() {
+							iconBox.Repaint()
+						}
+					})
+				}
 				mainEl = mainBtn
 			} else {
-				mainEl = ui.Box(c.Key("main")).Grow(1).MinWidth(0).MinHeight(theme.HeightForm)
+				mainEl = ui.Box().Key("main").Style(envMainBaseStyle)
 			}
 			if spec.Tip != "" {
 				mainEl.Tooltip(spec.Tip)
 			}
 			mainEl.Children(func() {
-				align := ui.Center
+				align := s.Center
 				if stacked {
-					align = ui.Start
+					align = s.Start
 				}
-				ui.Row(c).FillWidth().Padding(padTop, theme.Space10, padBottom, theme.Space10).
-					Gap(theme.Space10).AlignItems(align).Children(func() {
-					renderEnvIcon(c, p, spec.Icon, spec.IconBitmap, iconCol, spec.Running, ringCol, stacked)
+				ui.Row().Style(s.Width(s.Fill), s.Padding(padTop, theme.Space10, padBottom, theme.Space10), s.Gap(theme.Space10), s.Align(align)).Children(func() {
+					iconBox = renderEnvIcon(p, spec.Icon, spec.IconBitmap, iconAttr, spec.Running, ringCol, hoverRingCol, stacked, func() bool {
+						return iconHot || (interactive && ui.Untrack(row.FocusWithin))
+					})
 					if stacked {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-							envRowTitleText(c, spec.Title, titleCol).FillWidth()
-							ui.Text(c, spec.Detail).FontSize(theme.FontCaption).
-								TextColor(p.InkFaint).SingleLine().Ellipsis("…").FillWidth()
+						ui.Column().Style(envStackedColStyle).Children(func() {
+							ui.Text(spec.Title).Style(envTitleFillStyle, titleAttr)
+							ui.Text(spec.Detail).Style(envDetailBaseStyle, s.TextColor(p.InkFaint))
 						})
 					} else {
-						envRowTitleText(c, spec.Title, titleCol).Grow(1).MinWidth(0)
+						ui.Text(spec.Title).Style(envTitleGrowStyle, titleAttr)
 					}
 				})
 			})
-			if !(hasAction && hovered) && spec.Fact != "" {
-				ui.Box(c).Shrink(0).Padding(0, theme.Space10, 0, 0).Children(func() {
-					ui.Text(c, spec.Fact).FontSize(theme.FontCaption).FontFeatures("tnum").
-						TextColor(factCol).SingleLine()
-				})
+			if spec.Fact != "" {
+				renderFact := func() {
+					ui.Box().Style(envFactWrapStyle).Children(func() {
+						ui.Text(spec.Fact).Style(envFactBaseStyle, s.TextColor(factCol))
+					})
+				}
+				if hasAction {
+					ui.Show(func() bool { return !rowActive.Get() }, renderFact)
+				} else {
+					renderFact()
+				}
 			}
 		})
-		if hasAction && hovered {
-			renderEnvRowAction(c, p, spec.ActionLabel, spec.ActionDisabled, stacked, spec.OnAction)
+		if hasAction {
+			ui.Show(rowActive, func() {
+				renderEnvRowAction(p, spec.ActionLabel, spec.ActionDisabled, stacked, spec.OnAction)
+			})
 		}
 	})
 
@@ -123,173 +204,22 @@ func EnvironmentRow(c *ui.Context, p theme.Palette, spec EnvironmentRowSpec) ui.
 	return row
 }
 
-// EnvironmentSplitRowSpec 描述环境卡片分体操作行或整行下拉触发按钮的状态与回调。
-type EnvironmentSplitRowSpec struct {
-	Key          string
-	Icon         *ui.SVG
-	IconBitmap   *ui.Bitmap
-	Title        string
-	Tip          string
-	AriaLabel    string
-	Disabled     bool
-	Busy         bool
-	Working      bool
-	Feedback     bool
-	Open         bool
-	HideMenu     bool
-	MenuDisabled bool
-	MenuLabel    string
-	MenuTip      string
-	Anchor       *ui.Handle
-	OnClick      func()
-	OnMenuClick  func()
-	OnHover      func()
+func renderEnvIconTitle(p theme.Palette, svg *ui.SVG, bmp *ui.Bitmap, title string, iconAttr, titleAttr s.Attr) {
+	renderEnvIcon(p, svg, bmp, iconAttr, false, s.Transparent, s.Transparent, false, nil)
+	ui.Text(title).Style(envTitleGrowStyle, titleAttr)
 }
 
-// EnvironmentSplitRow 渲染分体操作行或整行下拉按钮：
-// 当 OnClick == nil 且 OnMenuClick != nil 时渲染整行下拉按钮；其余情况渲染左半主按钮 + 悬停/展开竖线 + 右半 32px 下拉箭头。
-func EnvironmentSplitRow(c *ui.Context, p theme.Palette, spec EnvironmentSplitRowSpec) ui.Element {
-	if spec.OnClick == nil && spec.OnMenuClick != nil {
-		return renderEnvSelectRow(c, p, spec)
-	}
-	return renderEnvSplitButtons(c, p, spec)
-}
-
-func renderEnvSelectRow(c *ui.Context, p theme.Palette, spec EnvironmentSplitRowSpec) ui.Element {
-	disabled := spec.Disabled || spec.MenuDisabled
-	label := envFirstNonEmpty(spec.AriaLabel, spec.Title)
-	btn := ui.ButtonBase(envKeyCtx(c, spec.Key)).FillWidth().MinHeight(theme.HeightForm).Radius(p.RBtn).
-		Clip().Label(label).Expanded(spec.Open).Disabled(disabled).DimDisabled(false)
-	if spec.Anchor != nil {
-		btn.Bind(spec.Anchor)
-	}
-	if spec.Tip != "" {
-		btn.Tooltip(spec.Tip)
-	}
-	if disabled {
-		btn.Opacity(envRowDisabledAlpha)
-	} else {
-		btn.Cursor(ui.CursorPointer).OnClick(spec.OnMenuClick)
-		if spec.Busy {
-			btn.Opacity(envRowBusyAlpha)
-		}
-	}
-
-	hovered := btn.Hovered() || btn.FocusWithin()
-	trackEnvHoverEnter(btn, hovered, spec.OnHover)
-	active := (!disabled && hovered) || spec.Open
-	lit := active || spec.Working
-	p.Hover(btn.Background(envPressOrHoverBg(p, !disabled && btn.Pressed(), lit)))
-	iconCol := envSelectColor(lit, p.Ink, p.InkFaint)
-	titleCol := envSelectColor(lit, p.Ink, p.Ink.Alpha(0.85))
-	btn.Children(func() {
-		ui.Row(c).FillWidth().MinHeight(theme.HeightForm).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).MinHeight(theme.HeightForm).
-				Padding(0, theme.Space10).Gap(theme.Space10).AlignItems(ui.Center).Children(func() {
-				renderEnvIconTitle(c, p, spec.Icon, spec.IconBitmap, spec.Title, iconCol, titleCol)
-			})
-			if !spec.HideMenu {
-				renderEnvSplitSep(c, p, active)
-				ui.Box(c).Size(theme.HeightForm, theme.HeightForm).Shrink(0).Center().Children(func() {
-					ui.Icon(c, icons.ChevronDown).Size(envRowIconSVGSize, envRowIconSVGSize).TextColor(iconCol)
-				})
-			}
-		})
-	})
-	return btn
-}
-
-func renderEnvSplitButtons(c *ui.Context, p theme.Palette, spec EnvironmentSplitRowSpec) ui.Element {
-	row := ui.Row(envKeyCtx(c, spec.Key)).FillWidth().MinHeight(theme.HeightForm).Radius(p.RBtn).
-		Clip().AlignItems(ui.Center)
-	if spec.Anchor != nil {
-		row.Bind(spec.Anchor)
-	}
-	if spec.AriaLabel != "" {
-		row.Label(spec.AriaLabel)
-	}
-	hovered := row.Hovered() || row.FocusWithin()
-	trackEnvHoverEnter(row, hovered, spec.OnHover)
-
-	mainLocked := spec.Working || spec.Feedback
-	mainDisabled := mainLocked || spec.Disabled
-	showMenu := !spec.HideMenu && spec.OnMenuClick != nil
-	p.Hover(row.Background(envSelectColor(spec.Open || spec.Working || hovered, p.CardHover, ui.Transparent)))
-	row.Children(func() {
-		mainBtn := ui.ButtonBase(c.Key("main")).Grow(1).MinWidth(0).MinHeight(theme.HeightForm).
-			Padding(0, theme.Space10).Disabled(mainDisabled).DimDisabled(false)
-		mainBtn.Label(envFirstNonEmpty(envIfString(!showMenu, spec.AriaLabel), spec.Title))
-		if spec.Tip != "" {
-			mainBtn.Tooltip(spec.Tip)
-		}
-		if !mainDisabled && spec.OnClick != nil {
-			mainBtn.Cursor(ui.CursorPointer).OnClick(spec.OnClick)
-		}
-		if !mainLocked && spec.Disabled {
-			mainBtn.Opacity(envRowDisabledAlpha)
-		}
-		mainHovered := !mainDisabled && mainBtn.Hovered()
-		p.Hover(mainBtn.Background(envPressOrHoverBg(p, !mainDisabled && mainBtn.Pressed(), mainHovered)))
-		lit := mainLocked || mainHovered
-		iconCol := envSelectColor(lit, p.Ink, p.InkFaint)
-		titleCol := envSelectColor(lit, p.Ink, p.Ink.Alpha(0.85))
-		mainBtn.Children(func() {
-			ui.Row(c).FillWidth().MinHeight(theme.HeightForm).Gap(theme.Space10).AlignItems(ui.Center).Children(func() {
-				renderEnvIconTitle(c, p, spec.Icon, spec.IconBitmap, spec.Title, iconCol, titleCol)
-			})
-		})
-		if showMenu {
-			renderEnvSplitSep(c, p, hovered || spec.Open)
-			renderEnvSplitMenuButton(c, p, spec)
-		}
-	})
-	return row
-}
-
-func renderEnvSplitMenuButton(c *ui.Context, p theme.Palette, spec EnvironmentSplitRowSpec) {
-	menuBtn := ui.ButtonBase(c.Key("menu")).Size(theme.HeightForm, theme.HeightForm).
-		Shrink(0).Center().Expanded(spec.Open).Disabled(spec.MenuDisabled).DimDisabled(false)
-	if spec.MenuLabel != "" {
-		menuBtn.Label(spec.MenuLabel)
-	}
-	if tip := envFirstNonEmpty(spec.MenuTip, spec.MenuLabel); tip != "" {
-		menuBtn.Tooltip(tip)
-	}
-	if spec.MenuDisabled {
-		menuBtn.Opacity(envRowDisabledAlpha)
-	} else {
-		menuBtn.Cursor(ui.CursorPointer).OnClick(spec.OnMenuClick)
-	}
-
-	menuHovered := !spec.MenuDisabled && menuBtn.Hovered()
-	lit := spec.Open || menuHovered
-	p.Hover(menuBtn.Background(envPressOrHoverBg(p, !spec.MenuDisabled && menuBtn.Pressed(), lit)))
-	caretCol := envSelectColor(lit, p.Ink, p.InkFaint)
-	menuBtn.Children(func() {
-		ui.Icon(c, icons.ChevronDown).Size(envRowIconSVGSize, envRowIconSVGSize).TextColor(caretCol)
-	})
-}
-
-func renderEnvIconTitle(c *ui.Context, p theme.Palette, svg *ui.SVG, bmp *ui.Bitmap, title string, iconCol, titleCol ui.Color) {
-	renderEnvIcon(c, p, svg, bmp, iconCol, false, ui.Transparent, false)
-	envRowTitleText(c, title, titleCol).Grow(1).MinWidth(0)
-}
-
-func envRowTitleText(c *ui.Context, title string, col ui.Color) ui.Element {
-	return ui.Text(c, title).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).
-		TextColor(col).SingleLine().Ellipsis("…")
-}
-
-func renderEnvIcon(c *ui.Context, p theme.Palette, svg *ui.SVG, bmp *ui.Bitmap, iconCol ui.Color, running bool, ringCol ui.Color, stacked bool) {
-	box := ui.Box(c).Size(envRowIconBoxSize, envRowIconBoxSize).Shrink(0).Center()
+func renderEnvIcon(p theme.Palette, svg *ui.SVG, bmp *ui.Bitmap, iconAttr s.Attr, running bool, ringCol, hoverRingCol s.Color, stacked bool, isHot func() bool) ui.Element {
+	boxStyle := envIconBoxBaseStyle
 	if stacked {
-		box.Margin(theme.Space2, 0, 0, 0)
+		boxStyle = envIconBoxStackStyle
 	}
+	box := ui.Box().Style(boxStyle)
 	box.Children(func() {
 		if bmp != nil {
-			ui.Image(c, bmp).Size(envRowIconBoxSize, envRowIconBoxSize).Fit(ui.Contain)
+			ui.Image(bmp).Fit(ui.Contain).Style(envIconBitmapStyle)
 		} else if svg != nil {
-			ui.Icon(c, svg).Size(envRowIconSVGSize, envRowIconSVGSize).TextColor(iconCol)
+			ui.Icon(svg).Style(envIconSVGStyle, iconAttr)
 		}
 	})
 	if running {
@@ -297,35 +227,42 @@ func renderEnvIcon(c *ui.Context, p theme.Palette, svg *ui.SVG, bmp *ui.Bitmap, 
 		box.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			dotR := ui.Rect{X: r.X + r.W - (envRowDotSize - 2), Y: r.Y + r.H - (envRowDotSize - 1), W: envRowDotSize, H: envRowDotSize}
 			ringR := ui.Rect{X: dotR.X - envRowDotRingWidth, Y: dotR.Y - envRowDotRingWidth, W: dotR.W + envRowDotRingWidth*2, H: dotR.H + envRowDotRingWidth*2}
-			painter.Fill(ringR, ringCol, ringR.W/2)
+			curRing := ringCol
+			if isHot != nil && isHot() {
+				curRing = hoverRingCol
+			}
+			painter.Fill(ringR, curRing, ringR.W/2)
 			painter.Fill(dotR, dotCol, dotR.W/2)
 		})
 	}
+	return box
 }
 
-func renderEnvRowAction(c *ui.Context, p theme.Palette, label string, disabled, stacked bool, onAction func()) {
+func renderEnvRowAction(p theme.Palette, label string, disabled, stacked bool, onAction func()) {
 	top := float32(5)
 	if stacked {
 		top = theme.Space6
 	}
-	btn := ui.ButtonBase(c.Key("action")).Absolute().Top(top).Right(theme.Space8).
-		Height(theme.HeightXS).Padding(0, theme.Space8).Radius(p.RXS).Center().
-		Label(label).Disabled(disabled).DimDisabled(false)
-
-	bg, fg := p.Elevated, p.Ink
+	attrs := make([]s.Attr, 0, 9)
+	attrs = append(attrs,
+		envActionBaseStyle, s.Top(top), s.Radius(p.RXS),
+		s.Background(p.Elevated), s.TextColor(p.Ink), theme.HoverAttr(p.Animating),
+	)
 	if disabled {
-		btn.Opacity(envRowDisabledAlpha)
+		attrs = append(attrs, envDisabledStyle)
 	} else {
-		btn.Cursor(ui.CursorPointer).OnClick(onAction)
-		if btn.Pressed() {
-			bg, fg = p.Danger.Alpha(0.15), p.Danger
-		} else if btn.Hovered() {
-			fg = p.Danger
-		}
+		attrs = append(attrs,
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.TextColor(p.Danger)),
+			s.Pressed(s.Background(p.Danger.Alpha(0.15)), s.TextColor(p.Danger)),
+		)
 	}
-	p.Hover(btn.Background(bg))
+	btn := ui.ButtonBase().Key("action").Style(attrs...).Label(label).Disabled(disabled).DimDisabled(false)
+	if !disabled {
+		btn.OnClick(onAction)
+	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(theme.FontCaption).TextColor(fg).SingleLine()
+		ui.Text(label).Style(envActionTextStyle)
 	})
 }
 
@@ -346,55 +283,19 @@ func attachEnvRowProgress(row ui.Element, p theme.Palette, progress float32, urg
 	})
 }
 
-func renderEnvSplitSep(c *ui.Context, p theme.Palette, visible bool) {
-	p.Hover(ui.Box(c).Size(1, 16).Shrink(0).Background(envSelectColor(visible, p.LineFloat, ui.Transparent)))
+func envInteractiveTextAttr(base, hot s.Color, interactive, includeFocus bool) s.Attr {
+	if !interactive {
+		return s.TextColor(base)
+	}
+	if includeFocus {
+		return s.Of(s.TextColor(base), s.GroupHover(s.TextColor(hot)), s.GroupFocusWithin(s.TextColor(hot)))
+	}
+	return s.Of(s.TextColor(base), s.GroupHover(s.TextColor(hot)))
 }
 
-func trackEnvHoverEnter(el ui.Element, hovered bool, onHover func()) {
-	if onHover == nil {
-		return
-	}
-	prev := ui.Local(el, "env-split-hovered", func() bool { return false })
-	if hovered && !*prev {
-		onHover()
-	}
-	*prev = hovered
-}
-
-func envPressOrHoverBg(p theme.Palette, pressed, highlighted bool) ui.Color {
-	if pressed {
-		return p.Elevated
-	}
-	if highlighted {
-		return p.CardHover
-	}
-	return ui.Transparent
-}
-
-func envSelectColor(cond bool, whenTrue, whenFalse ui.Color) ui.Color {
+func envSelectColor(cond bool, whenTrue, whenFalse s.Color) s.Color {
 	if cond {
 		return whenTrue
 	}
 	return whenFalse
-}
-
-func envFirstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-func envIfString(cond bool, s string) string {
-	if cond {
-		return s
-	}
-	return ""
-}
-
-func envKeyCtx(c *ui.Context, key string) *ui.Context {
-	if key != "" {
-		return c.Key(key)
-	}
-	return c
 }
