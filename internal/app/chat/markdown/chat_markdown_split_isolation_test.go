@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/filelink"
@@ -23,7 +24,7 @@ func waitIndexed(t *testing.T, app *state.App, cwd, sid, file string) {
 	defer ticker.Stop()
 	deadline := time.After(3 * time.Second)
 	for {
-		if ref := filelink.ResolveWorkspaceFileRefFor(app, cwd, sid, file, ui.Services{}); ref.Ok {
+		if ref := filelink.ResolveWorkspaceFileRefFor(app, cwd, sid, file, nil); ref.Ok {
 			return
 		}
 		select {
@@ -97,16 +98,16 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		},
 	}
 	host := &Host{
-		OpenFilePreviewAtLine: func(_ *ui.Context, filePath string, line int) {
+		OpenFilePreviewAtLine: func(filePath string, line int) {
 			previews = append(previews, previewEvent{path: filePath, line: line})
 		},
 		OpenMarkdownImageLightbox: func(_, _, cwd string, msgID int, url, title string) {
 			lightboxes = append(lightboxes, lightboxEvent{cwd: cwd, msgID: msgID, url: url, title: title})
 		},
-		SendChoiceCardMessage: func(_ *ui.Context, cardKey, text string) {
+		SendChoiceCardMessage: func(cardKey, text string) {
 			sentChoicesFallback = append(sentChoicesFallback, choiceEvent{cardKey: cardKey, text: text})
 		},
-		SendChoiceCardMessageFor: func(_ *ui.Context, sessionID, cardKey, text string) {
+		SendChoiceCardMessageFor: func(sessionID, cardKey, text string) {
 			sentChoicesFor = append(sentChoicesFor, choiceEvent{sessionID: sessionID, cardKey: cardKey, text: text})
 		},
 		DismissChoiceCard: func(sessionID, cardKey string) {
@@ -128,26 +129,26 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 	waitIndexed(t, app, dirA, "sess-A", "readme.go")
 	waitIndexed(t, app, dirB, "sess-B", "readme.go")
 
-	pal := kit.PlumePalette(false, ui.RGB(37, 99, 235), 0)
+	pal := kit.PlumePalette(false, s.RGB(37, 99, 235), 0)
 	var optsA, optsB, sessOptsA, sessOptsB *uimd.Options
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		optsA = OptionsForPane(app, host, c, paneA, pal, dirA, 101, KindReply)
-		optsB = OptionsForPane(app, host, c, paneB, pal, dirB, 202, KindReply)
-		sessOptsA = OptionsForSession(app, host, c, pal, dirA, "sess-A", 101, KindReply)
-		sessOptsB = OptionsForSession(app, host, c, pal, dirB, "sess-B", 202, KindReply)
-		childOpts := OptionsForPane(app, host, c, childPane, pal, dirB, 202, KindReply)
+	tester := ui.NewTester(func() {
+		optsA = OptionsForPane(app, host, paneA, pal, dirA, 101, KindReply)
+		optsB = OptionsForPane(app, host, paneB, pal, dirB, 202, KindReply)
+		sessOptsA = OptionsForSession(app, host, pal, dirA, "sess-A", 101, KindReply)
+		sessOptsB = OptionsForSession(app, host, pal, dirB, "sess-B", 202, KindReply)
+		childOpts := OptionsForPane(app, host, childPane, pal, dirB, 202, KindReply)
 
-		ui.Row(c).Fill().Children(func() {
-			ui.Column(paneA.Key(c, "col")).Width(420).Children(func() {
-				uimd.View(paneA.Key(c, "md-101"), choicesA, optsA)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Key(paneA.ScopedKey("col")).Style(s.Width(420)).Children(func() {
+				uimd.View(choicesA, optsA).Key(paneA.ScopedKey("md-101"))
 			})
-			ui.Column(paneB.Key(c, "col")).Width(420).Children(func() {
-				uimd.View(paneB.Key(c, "md-202"), choicesB, optsB)
+			ui.Column().Key(paneB.ScopedKey("col")).Style(s.Width(420)).Children(func() {
+				uimd.View(choicesB, optsB).Key(paneB.ScopedKey("md-202"))
 			})
 			// 子窗格不应渲染顶层 choices 交互卡（按普通代码块显示）。
-			ui.Column(childPane.Key(c, "col")).Width(220).Children(func() {
-				uimd.View(childPane.Key(c, "md-child"), "```choices\n{\"question\":\"子窗格不应成卡\",\"choices\":[{\"label\":\"禁显选项一\",\"send\":\"no1\"},{\"label\":\"禁显选项二\",\"send\":\"no2\"}]}\n```", childOpts)
+			ui.Column().Key(childPane.ScopedKey("col")).Style(s.Width(220)).Children(func() {
+				uimd.View("```choices\n{\"question\":\"子窗格不应成卡\",\"choices\":[{\"label\":\"禁显选项一\",\"send\":\"no1\"},{\"label\":\"禁显选项二\",\"send\":\"no2\"}]}\n```", childOpts).Key(childPane.ScopedKey("md-child"))
 			})
 		})
 	}, 1100, 640)
@@ -255,4 +256,5 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 	if len(dismissed) != 0 {
 		t.Fatalf("尚未点击关闭不应触发 DismissChoiceCard：%+v", dismissed)
 	}
+	assertCleanReactive(t, tester)
 }

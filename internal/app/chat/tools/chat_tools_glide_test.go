@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
@@ -15,16 +16,32 @@ import (
 	"plume/internal/app/state/kit"
 )
 
+func assertCleanReactiveExt(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("Untracked signal reads: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("OwnedWrites detected: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("StaticEffects detected: %v", got)
+	}
+}
+
 // 已经画在屏幕上的汇总接到新工具，只有数字和扫光变化，不能重播整组入场。
 func TestToolGroupAlreadyVisibleDoesNotFadeOnAppend(t *testing.T) {
 	a, v := &state.App{}, &state.SessionView{}
-	p := kit.PlumePalette(false, ui.Hex("#339cff"), 0)
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 	var members []state.ToolGroupMember
 	for i, name := range []string{"read", "read", "read", "read", "read", "read", "read", "read", "read", "grep", "ls", "ls", "ls", "bash"} {
 		members = append(members, state.ToolGroupMember{Call: &state.ToolCallEntry{Id: fmt.Sprint(i), Name: name, Done: true}})
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Padding(8).Children(func() { chattools.BuildToolGroup(a, &chattools.Host{}, c, v, "same", members, len(members) > 14, p) })
+	membersSig := ui.NewSignalFunc(members, nil)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroupLive(a, &chattools.Host{}, v, "same", membersSig.Get, func() bool { return len(membersSig.Get()) > 14 }, p)
+		})
 	}, 520, 44)
 	ink := func() int {
 		img := tt.Image()
@@ -38,7 +55,8 @@ func TestToolGroupAlreadyVisibleDoesNotFadeOnAppend(t *testing.T) {
 	if before == 0 || !tt.HasText("查看 9 个文件") {
 		t.Fatal("初始汇总未显示")
 	}
-	members = append(members, state.ToolGroupMember{Call: &state.ToolCallEntry{Id: "added", Name: "read"}})
+	next := append(append([]state.ToolGroupMember(nil), members...), state.ToolGroupMember{Call: &state.ToolCallEntry{Id: "added", Name: "read"}})
+	membersSig.Set(next)
 	tt.Frame()
 	for frame := 0; frame < 5; frame++ {
 		if !tt.HasText("查看 10 个文件") || ink() < before/3 {
@@ -46,20 +64,25 @@ func TestToolGroupAlreadyVisibleDoesNotFadeOnAppend(t *testing.T) {
 		}
 		tt.Advance(17 * time.Millisecond)
 	}
+	assertCleanReactiveExt(t, tt)
 }
 
 // 用真实字形测中间和左边：亮带到正中时只允许中间变色，两端仍是原字色。
 func TestGlideLightsOnlyPartOfText(t *testing.T) {
 	const label = "查看 9 个文件，搜索 1 次，浏览 3 个目录，运行 1 个命令"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Background(ui.RGB(255, 255, 255)).Children(func() { anim.PlumeGlideText(c, label, 14, ui.Hex("#999999"), ui.Hex("#111111"), false) })
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
+			anim.PlumeGlideText(label, 14, s.Hex("#999999"), s.Hex("#111111"), false)
+		})
 	}, 520, 32)
 	r, ok := tt.Find(label)
 	if !ok || r.W < 100 {
 		t.Fatal("未找到汇总文字")
 	}
 	sample := func(phase float64) *image.RGBA {
-		delta := phase*anim.PlumeGlidePeriodMs - math.Mod(float64(tt.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
+		delta := phase*anim.PlumeGlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
 		if delta <= 0 {
 			delta += anim.PlumeGlidePeriodMs
 		}
@@ -80,6 +103,7 @@ func TestGlideLightsOnlyPartOfText(t *testing.T) {
 	if !equal(0, 0.14) || equal(0.43, 0.57) || !equal(0.86, 1) {
 		t.Fatal("光带到正中时应只改变中段文字，两端不能同时闪烁")
 	}
+	assertCleanReactiveExt(t, tt)
 }
 
 func cloneRGBA(src *image.RGBA) *image.RGBA {

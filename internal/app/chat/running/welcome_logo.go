@@ -9,6 +9,7 @@ import (
 	"math"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -42,12 +43,8 @@ func decodeTintedLogo(src image.Image, dark bool) *ui.Bitmap {
 		for x := b.Min.X; x < b.Max.X; x++ {
 			_, _, _, a := src.At(x, y).RGBA()
 			if a > 0x0400 {
-				if y < minY {
-					minY = y
-				}
-				if y > maxY {
-					maxY = y
-				}
+				minY = min(minY, y)
+				maxY = max(maxY, y)
 			}
 		}
 	}
@@ -59,13 +56,11 @@ func decodeTintedLogo(src image.Image, dark bool) *ui.Bitmap {
 	// 顶部清晰柔灰、底部轻盈渐隐，复刻极简高阶工作台欢迎页的哑光压印质感。
 	topR, topG, topB := 172.0, 176.0, 184.0
 	botR, botG, botB := 228.0, 231.0, 236.0
-	alphaTop, alphaBot := 0.94, 0.38
-	lumaWeight := 20.0
+	alphaTop, alphaBot, lumaWeight := 0.94, 0.38, 20.0
 	if dark {
 		topR, topG, topB = 148.0, 152.0, 162.0
 		botR, botG, botB = 72.0, 76.0, 84.0
-		alphaTop, alphaBot = 0.90, 0.34
-		lumaWeight = 18.0
+		alphaTop, alphaBot, lumaWeight = 0.90, 0.34, 18.0
 	}
 
 	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
@@ -84,12 +79,8 @@ func decodeTintedLogo(src image.Image, dark bool) *ui.Bitmap {
 			}
 			// 还原非预乘亮度，保留双瓣羽毛上下片之间细微的立体层次。
 			fa := float64(a16)
-			rn := float64(r16) / fa
-			gn := float64(g16) / fa
-			bn := float64(b16) / fa
-			luma := 0.299*rn + 0.587*gn + 0.114*bn
+			luma := 0.299*(float64(r16)/fa) + 0.587*(float64(g16)/fa) + 0.114*(float64(b16)/fa)
 			shade := (luma - 0.55) * lumaWeight
-
 			outA := clampByte((fa / 65535.0) * alphaMul * 255.0)
 			if outA == 0 {
 				continue
@@ -124,18 +115,21 @@ func clampByte(v float64) uint8 {
 	return uint8(math.Round(v))
 }
 
-func buildWelcomeBrandMark(c *ui.Context, p theme.Palette, cp *state.ChatPane, size float32) {
+func buildWelcomeBrandMark(p theme.Palette, cp *state.ChatPane, size func() s.Length) {
 	lightBmp, darkBmp := welcomeLogoBitmaps()
 	d := p.DarkMix
-	ui.Box(paneKey(cp, c, "welcome-brand-logo")).Size(size, size).Shrink(0).
-		Label("Plume Logo").Children(func() {
+	ui.Box().Key(paneScopedKey(cp, "welcome-brand-logo")).Style(
+		s.Width(size), s.Height(size), s.NoShrink(true),
+	).Label("Plume Logo").Children(func() {
 		if lightBmp != nil && d < 0.999 {
-			ui.Image(paneKey(cp, c, "welcome-logo-light"), lightBmp).
-				Absolute().Fill().Fit(ui.Contain).Opacity(1 - d)
+			ui.Image(lightBmp).Fit(ui.Contain).Key(paneScopedKey(cp, "welcome-logo-light")).Style(
+				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(1-d),
+			)
 		}
 		if darkBmp != nil && d > 0.001 {
-			ui.Image(paneKey(cp, c, "welcome-logo-dark"), darkBmp).
-				Absolute().Fill().Fit(ui.Contain).Opacity(d)
+			ui.Image(darkBmp).Fit(ui.Contain).Key(paneScopedKey(cp, "welcome-logo-dark")).Style(
+				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(d),
+			)
 		}
 	})
 }

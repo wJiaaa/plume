@@ -4,8 +4,10 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	chatrun "plume/internal/app/chat/running"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 )
@@ -15,15 +17,15 @@ import (
 func TestThinkingOrbMonochromeRenderAndMotion(t *testing.T) {
 	moods := []string{"breathing", "working", "searching", "solving", "listening", "connecting", "weaving", "composing", "shaping"}
 	for _, dark := range []bool{true, false} {
-		p := kit.PlumePalette(dark, ui.Hex("#339cff"), 0)
-		bg := ui.Hex("#191919")
+		p := kit.PlumePalette(dark, s.Hex("#339cff"), 0)
+		bg := s.Hex("#191919")
 		if !dark {
-			bg = ui.Hex("#ffffff")
+			bg = s.Hex("#ffffff")
 		}
 		for _, mood := range moods {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Background(bg).Center().Children(func() {
-					anim.DrawThinkingOrbForMood(c.Key(mood), 20, mood, p, false)
+			tt := ui.NewTester(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					anim.DrawThinkingOrbForMood(20, mood, p, false)
 				})
 			}, 28, 28)
 			tt.SetScale(2)
@@ -70,14 +72,15 @@ func TestThinkingOrbMonochromeRenderAndMotion(t *testing.T) {
 			if diff == 0 {
 				t.Errorf("dark=%v mood=%s 推进 300ms 后像素未发生变化", dark, mood)
 			}
+			assertCleanReactiveExt(t, tt)
 		}
 	}
 
 	// ReduceMotion 下应冻结在 0.6s 代表帧，推进时间像素不变。
-	p := kit.PlumePalette(true, ui.Hex("#339cff"), 0)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ui.Hex("#191919")).Center().Children(func() {
-			anim.DrawThinkingOrbForMood(c.Key("reduced"), 20, "working", p, true)
+	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#191919")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			anim.DrawThinkingOrbForMood(20, "working", p, true)
 		})
 	}, 28, 28)
 	tt.SetScale(2)
@@ -89,6 +92,7 @@ func TestThinkingOrbMonochromeRenderAndMotion(t *testing.T) {
 			t.Fatalf("ReduceMotion 下思考球不应随时间变化（字节 %d: %d != %d）", i, a[i], b[i])
 		}
 	}
+	assertCleanReactiveExt(t, tt)
 }
 
 // TestRunningMoodAndSpinnerAlignment 验证 9 种 Mood 映射（含 weaving 与词边界测试识别）
@@ -126,10 +130,10 @@ func TestRunningMoodAndSpinnerAlignment(t *testing.T) {
 
 	// 验证 StatusSpinner 与 ActionSpinner 在正常与 ReduceMotion 下都能正常绘制且 ReduceMotion 静止。
 	for _, reduced := range []bool{false, true} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Row(c).Gap(8).Padding(4).Background(ui.Hex("#191919")).Children(func() {
-				anim.DrawStatusSpinner(c, 14, ui.Hex("#eeeeee"), reduced)
-				anim.DrawActionSpinner(c, 14, ui.Hex("#eeeeee"), reduced)
+		tt := ui.NewTester(func() {
+			ui.Row().Style(s.Gap(8), s.Padding(4), s.Background(s.Hex("#191919"))).Children(func() {
+				anim.DrawStatusSpinner(14, s.Hex("#eeeeee"), reduced)
+				anim.DrawActionSpinner(14, s.Hex("#eeeeee"), reduced)
 			})
 		}, 48, 24)
 		tt.SetScale(2)
@@ -148,5 +152,62 @@ func TestRunningMoodAndSpinnerAlignment(t *testing.T) {
 		if !reduced && diff == 0 {
 			t.Error("reduced=false 时加载器应随时间旋转")
 		}
+		assertCleanReactiveExt(t, tt)
 	}
+}
+
+// TestRunningIndicatorAndEffortMenuReactiveLifecycle 实测运行状态指示行（运行态→计时→等待审批→结束）
+// 与推理强度按钮/点阵滑杆弹层在 MyGo 1.0 Retained 下的完整交互及零信号违规。
+func TestRunningIndicatorAndEffortMenuReactiveLifecycle(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s-run-smoke",
+		Models: []state.ComposerModel{{
+			Id: "anthropic/claude-sonnet-4", ModelID: "claude-sonnet-4", Name: "Claude Sonnet",
+			Provider: "Anthropic", SupportsThinking: true,
+		}},
+		ModelIdx: 0,
+	}
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s-run-smoke"
+	sv := &state.SessionView{Id: "s-run-smoke"}
+	msg := &state.ChatMessage{Id: 101, Thinking: "analyzing problem"}
+	turnSig := ui.NewSignalFunc([]*state.ChatMessage{msg}, nil)
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, turnSig.Get, func() *state.ChatMessage { return msg }, p)
+			chatrun.BuildThinkingTriggerFor(a, &chatrun.Host{}, p, false, cp)
+			chatrun.BuildThinkingMenu(a, &chatrun.Host{}, p)
+		})
+	}, 640, 480)
+	tt.Frame()
+	tt.Advance(1500 * time.Millisecond)
+
+	// 推进时钟后应渲染估算 token 或秒表，且点击思考触发器可打开点阵滑杆弹层。
+	if !tt.HasText("tokens") && !tt.HasText("1s") {
+		t.Fatalf("运行指示行推进 1.5s 后应显示计时或 token，实际 texts=%q", tt.Texts())
+	}
+	if err := tt.Click("推理强度"); err != nil {
+		// 触发器无障碍标签含当前档位名，改按前缀按钮查找。
+		for _, acc := range tt.AccessAll() {
+			if acc.Role == ui.RoleButton && acc.Bounds.W > 0 {
+				tt.ClickAt(acc.Bounds.Center())
+				break
+			}
+		}
+	}
+	tt.Advance(160 * time.Millisecond)
+	if !a.Overlays.ThinkingMenuOpen {
+		t.Fatalf("点击推理强度按钮后应打开思考档位菜单")
+	}
+
+	// 消息结束后应切换为透明占位槽且不残留运行读数。
+	msg.Done = true
+	a.Signals.Notify(kit.DomainChat)
+	tt.Frame()
+	if tt.HasText("tokens") {
+		t.Fatalf("消息完成后运行指示行应隐藏为透明槽，实际 texts=%q", tt.Texts())
+	}
+	assertCleanReactiveExt(t, tt)
 }

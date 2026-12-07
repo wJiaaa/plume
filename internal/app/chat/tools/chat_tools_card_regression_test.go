@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -40,20 +42,8 @@ func TestCollectGroupBrandBadgesSkipsNonWebToolResultURLs(t *testing.T) {
 	readIn, _ := json.Marshal(map[string]any{"path": "main.go"})
 	bashIn, _ := json.Marshal(map[string]any{"command": "ls -1"})
 	calls := []*state.ToolCallEntry{
-		{
-			Id:     "tc-read",
-			Name:   "read",
-			Input:  readIn,
-			Result: "package main\nimport \"github.com/egoist/mygo/ui\"\n",
-			Done:   true,
-		},
-		{
-			Id:     "tc-bash",
-			Name:   "bash",
-			Input:  bashIn,
-			Result: "main.go\ngo.mod\n",
-			Done:   true,
-		},
+		{Id: "tc-read", Name: "read", Input: readIn, Result: "package main\nimport \"github.com/egoist/mygo/ui\"\n", Done: true},
+		{Id: "tc-bash", Name: "bash", Input: bashIn, Result: "main.go\ngo.mod\n", Done: true},
 	}
 	badges := CollectGroupBrandBadges(calls, 4)
 	for _, b := range badges {
@@ -65,11 +55,7 @@ func TestCollectGroupBrandBadgesSkipsNonWebToolResultURLs(t *testing.T) {
 	// 联网工具仍应正确提取正文中的网站品牌。
 	webIn, _ := json.Marshal(map[string]any{"query": "mygo github"})
 	webBadges := CollectGroupBrandBadges([]*state.ToolCallEntry{{
-		Id:     "tc-web",
-		Name:   "web_search",
-		Input:  webIn,
-		Result: "https://github.com/egoist/mygo",
-		Done:   true,
+		Id: "tc-web", Name: "web_search", Input: webIn, Result: "https://github.com/egoist/mygo", Done: true,
 	}}, 4)
 	foundGH := false
 	for _, b := range webBadges {
@@ -110,22 +96,20 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 	tcBash := &state.ToolCallEntry{Id: "tc-bash", Name: "bash", Input: bashIn, Result: "[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]\n12586269025", Done: true}
 	tcFail := &state.ToolCallEntry{Id: "tc-fail", Name: "bash", Input: failIn, Result: "cat: /nonexistent/file.txt: No such file or directory\nexit status 1", Done: true, IsError: true}
 
-	members := []state.ToolGroupMember{
-		{Call: tcLS},
-		{Call: tcBash},
-		{Call: tcFail},
-	}
+	members := []state.ToolGroupMember{{Call: tcLS}, {Call: tcBash}, {Call: tcFail}}
 	sv := &state.SessionView{Id: "s-tools-card"}
 	sv.SetGroupOpen("grp-demo", true)
 	tcBash.Expanded = true
-	dark := false
+	darkSig := ui.NewSignal(false)
 
 	v := &view{App: a}
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
-		theme.ApplyContextWithFont(c, p, "")
-		ui.Column(c).Fill().Padding(24).Background(p.Shell).Children(func() {
-			v.buildToolGroupFor(c, sv, a.Composer.Panes.Primary, "grp-demo", members, false, p)
+	tester := ui.NewTester(func() {
+		ui.DynamicOn(darkSig.Get, func(isDark bool) {
+			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
+			theme.ApplyContextWithFont(p, "")
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Background(p.Shell)).Children(func() {
+				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-demo", members, false, p)
+			})
 		})
 	}, 900, 760)
 
@@ -145,7 +129,7 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 	// 悬停行右侧空白区（x=700）不应命中工具行高亮（与基准态像素一致）。
 	baseImg := tester.Image()
 	basePix := append([]byte(nil), baseImg.Pix...)
-	tester.Move(700, rowRect.Y+rowRect.H/2)
+	tester.MoveTo(ui.Point{X: 700, Y: rowRect.Y + rowRect.H/2})
 	for range 4 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
@@ -180,13 +164,14 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 	// 3. 同步展开目录列表与失败卡片，保存浅色完整展开态截图。
 	tcLS.Expanded = true
 	tcFail.Expanded = true
+	a.Signals.Notify(kit.DomainChat)
 	for range 15 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
 	}
 	saveToolVisualPNG(t, "05_tools_light_all_cards", tester)
 
-	// 4. 测量折叠中间帧（110ms）：验证平滑收起中内容仍在、无瞬间空白断层，260ms 后干净卸载。
+	// 4. 测量折叠中间帧（110ms）：验证平滑收起中内容仍在、无瞬间空白断层，310ms 后干净卸载。
 	if err := tester.Click("运行脚本验证输出"); err != nil {
 		t.Fatalf("点击收起 bash 失败: %v", err)
 	}
@@ -204,13 +189,15 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 
 	// 5. 切深色主题重新展开验证深色质感。
 	tcBash.Expanded = true
-	dark = true
+	a.Signals.Notify(kit.DomainChat)
+	darkSig.Set(true)
 	tester.SetDark(true)
 	for range 15 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
 	}
 	saveToolVisualPNG(t, "07_tools_dark_all_cards", tester)
+	assertCleanReactive(t, tester)
 	_ = fmt.Sprintf("verified %d calls", len(members))
 }
 
@@ -228,23 +215,16 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 			})
 			members = append(members, state.ToolGroupMember{
 				Call: &state.ToolCallEntry{
-					Id:      fmt.Sprintf("tc-long-%02d", i),
-					Name:    "bash",
-					Input:   in,
-					Result:  fmt.Sprintf("step-%02d\n/Users/demo/project", i),
-					Done:    true,
-					IsError: i == 9,
+					Id: fmt.Sprintf("tc-long-%02d", i), Name: "bash", Input: in,
+					Result: fmt.Sprintf("step-%02d\n/Users/demo/project", i), Done: true, IsError: i == 9,
 				},
 			})
 		} else {
 			in, _ := json.Marshal(map[string]any{"path": fmt.Sprintf("internal/pkg/module_%02d.go", i)})
 			members = append(members, state.ToolGroupMember{
 				Call: &state.ToolCallEntry{
-					Id:     fmt.Sprintf("tc-long-%02d", i),
-					Name:   "read",
-					Input:  in,
-					Result: "1: package pkg\n2: func Init() {}\n",
-					Done:   true,
+					Id: fmt.Sprintf("tc-long-%02d", i), Name: "read", Input: in,
+					Result: "1: package pkg\n2: func Init() {}\n", Done: true,
 				},
 			})
 		}
@@ -252,15 +232,17 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 
 	sv := &state.SessionView{Id: "s-long-grp"}
 	sv.SetGroupOpen("grp-long", true)
-	dark := false
+	darkSig := ui.NewSignal(false)
 	v := &view{App: a}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
-		theme.ApplyContextWithFont(c, p, "")
-		ui.Column(c).Fill().Padding(28).Gap(10).Background(p.Shell).Children(func() {
-			v.buildToolGroupFor(c, sv, a.Composer.Panes.Primary, "grp-long", members, false, p)
-			ui.Text(c, "BELOW_REPLY_SENTINEL: 助手正文应清晰可见且不被 24 条工具顶出视口。").FontSize(14).TextColor(p.Ink)
+	tester := ui.NewTester(func() {
+		ui.DynamicOn(darkSig.Get, func(isDark bool) {
+			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
+			theme.ApplyContextWithFont(p, "")
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(28), s.Gap(10), s.Background(p.Shell)).Children(func() {
+				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-long", members, false, p)
+				ui.Text("BELOW_REPLY_SENTINEL: 助手正文应清晰可见且不被 24 条工具顶出视口。").Style(s.FontSize(14), s.TextColor(p.Ink))
+			})
 		})
 	}, 900, 1080)
 
@@ -310,16 +292,18 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 
 	// 3. 收起再重新展开：核验 80ms 中间帧（原 Bug 黑屏空洞期）首屏即有充足非背景文字像素，绝无空白空洞。
 	sv.SetGroupOpen("grp-long", false)
+	a.Signals.Notify(kit.DomainChat)
 	for range 14 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
 	}
 	sv.SetGroupOpen("grp-long", true)
+	a.Signals.Notify(kit.DomainChat)
 	tester.Frame()
 	tester.Advance(80 * time.Millisecond)
 	tester.Frame()
 	reopenImg := tester.Image()
-	pLight := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	pLight := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	nonBg := 0
 	for y := 70; y < 230; y++ {
 		for x := 32; x < 340; x++ {
@@ -338,13 +322,14 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 	}
 
 	// 4. 在深色模式下展开一条详情，验证无滚动条原地自然伸展推动下方正文。
-	dark = true
+	darkSig.Set(true)
 	tester.SetDark(true)
 	for range 12 {
 		tester.Advance(16 * time.Millisecond)
 		tester.Frame()
 	}
 	members[2].Call.Expanded = true
+	a.Signals.Notify(kit.DomainChat)
 	for range 16 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
@@ -354,6 +339,7 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 		t.Fatalf("展开单条详情时应原地自然展开推动下方正文：collapsedY=%.1f expandedDetailY=%.1f", sentinelTop.Y, sentinelWithDetail.Y)
 	}
 	saveToolVisualPNG(t, "11_long_group_dark_detail_expanded", tester)
+	assertCleanReactive(t, tester)
 }
 
 func absInt(v int) int {

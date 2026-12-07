@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -13,6 +14,19 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("Untracked signal reads: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("OwnedWrites detected: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("StaticEffects detected: %v", got)
+	}
+}
 
 func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 	const targetURL = "https://accounts.google.com/signin/continue?plt=tok123&continue=https%3A%2F%2Fdevelopers.google.com%2Fgemini-code-assist%2Fauth%2Fauth_success_gemini"
@@ -48,12 +62,12 @@ func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 		},
 	}
 	v := &view{App: a, host: &Host{}}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-ask-1"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		v.buildApprovalBannerFor(c, p, cp)
+	tt := ui.NewTester(func() {
+		v.buildApprovalBannerFor(p, cp)
 	}, 760, 480)
 	tt.Frame()
 
@@ -86,6 +100,7 @@ func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 	if len(a.PendingToasts) != 1 || !strings.Contains(a.PendingToasts[0].Title, "browser unavailable") {
 		t.Fatalf("OpenExternalURL 失败时应推送包含错误信息的 Toast，got=%+v", a.PendingToasts)
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestAskUserCardActionURLFallbackLabel(t *testing.T) {
@@ -117,12 +132,12 @@ func TestAskUserCardActionURLFallbackLabel(t *testing.T) {
 		},
 	}
 	v := &view{App: a, host: &Host{}}
-	p := kit.PlumePalette(true, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(true, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-ask-fallback"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		v.buildApprovalBannerFor(c, p, cp)
+	tt := ui.NewTester(func() {
+		v.buildApprovalBannerFor(p, cp)
 	}, 760, 480)
 	tt.SetDark(true)
 	tt.Frame()
@@ -133,6 +148,7 @@ func TestAskUserCardActionURLFallbackLabel(t *testing.T) {
 	if opened != targetURL {
 		t.Fatalf("OpenExternalURL = %q, want %q", opened, targetURL)
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
@@ -151,7 +167,7 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 		{name: "overlength", actionURL: "https://accounts.google.com/" + strings.Repeat("a", 2048)},
 	}
 
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
@@ -184,8 +200,8 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 			cp := a.EnsurePanes().Primary
 			cp.SessionID = "s-unsafe"
 
-			tt := ui.NewTester(func(c *ui.Context) {
-				v.buildApprovalBannerFor(c, p, cp)
+			tt := ui.NewTester(func() {
+				v.buildApprovalBannerFor(p, cp)
 			}, 760, 480)
 			tt.Frame()
 
@@ -199,6 +215,73 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 			if called {
 				t.Fatalf("非法 ActionURL %q 不应触发 OpenExternalURL", tc.actionURL)
 			}
+			assertCleanReactive(t, tt)
 		})
 	}
+}
+
+func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
+	var resolvedPlan statewf.PlanReply
+	var resolvedPlanID string
+	a := &state.App{
+		CurrentID: "s-plan-1",
+		Models: []state.ComposerModel{
+			{Id: "openai/gpt-5", ModelID: "gpt-5", Name: "GPT-5", Provider: "OpenAI"},
+		},
+	}
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s-plan-1"
+	pa := &state.PendingApproval{
+		Kind: statewf.RequestKindPlan,
+		Req:  agent.ApprovalRequest{ID: "plan-req-1", SessionID: "s-plan-1", Title: "实施方案"},
+		PlanPayload: &statewf.PlanPayload{
+			Title: "升级 MyGo 1.0",
+			Plan:  "# 升级 MyGo 1.0\n\n- 迁移 Retained 视图\n",
+		},
+		ExpiresAt: time.Now().Add(15 * time.Minute),
+	}
+	h := &Host{
+		ResolvePlanApproval: func(id string, reply statewf.PlanReply) {
+			resolvedPlanID, resolvedPlan = id, reply
+		},
+	}
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			BuildPlanApprovalCardFor(a, h, cp, pa, 0, p)
+			BuildPermissionTriggerFor(a, h, p, false, cp)
+			BuildPermissionMenu(a, h, p)
+			BuildFullAccessConfirmDialog(a, h, p)
+		})
+	}, 800, 620)
+	tt.Frame()
+
+	// 点击修订进入修订态、取消修订、点击接受批准计划。
+	if err := tt.Click("修改…"); err != nil {
+		t.Fatalf("点击计划卡修订按钮失败: %v (texts=%q)", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("点击取消修订失败: %v (texts=%q)", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click("接受"); err != nil {
+		t.Fatalf("点击批准计划失败: %v (texts=%q)", err, tt.Texts())
+	}
+	if resolvedPlanID != "plan-req-1" || !resolvedPlan.Accept {
+		t.Fatalf("批准计划回调不匹配: id=%q reply=%+v", resolvedPlanID, resolvedPlan)
+	}
+
+	// 打开权限菜单并尝试切换完全访问，验证弹出确认框。
+	a.Overlays.PermMenuOpen = true
+	a.SetAnchorPane(cp)
+	a.Signals.Notify(kit.DomainOverlays)
+	tt.Advance(120 * time.Millisecond)
+	RequestPermissionModeChange(a, h, agent.PermissionFull)
+	tt.Advance(120 * time.Millisecond)
+	if !a.Overlays.FullAccessConfirm {
+		t.Fatal("切换到完全访问模式应打开确认弹窗")
+	}
+	assertCleanReactive(t, tt)
 }

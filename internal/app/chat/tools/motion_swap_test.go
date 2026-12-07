@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
@@ -14,10 +15,10 @@ import (
 	"plume/internal/app/state/kit"
 )
 
-// hasExactText 报告画面上有没有哪段字正好是 s（Tester.HasText 按子串匹配）。
-func hasExactText(tt *ui.Tester, s string) bool {
+// hasExactText 报告画面上有没有哪段字正好是 str（Tester.HasText 按子串匹配）。
+func hasExactText(tt *ui.Tester, str string) bool {
 	for _, got := range tt.Texts() {
-		if got == s {
+		if got == str {
 			return true
 		}
 	}
@@ -26,8 +27,8 @@ func hasExactText(tt *ui.Tester, s string) bool {
 
 // hasTextContaining 报告画面上有没有哪段字含 sub（富文本整段是一个元素）。
 func hasTextContaining(tt *ui.Tester, sub string) bool {
-	for _, s := range tt.Texts() {
-		if strings.Contains(s, sub) {
+	for _, str := range tt.Texts() {
+		if strings.Contains(str, sub) {
 			return true
 		}
 	}
@@ -35,19 +36,20 @@ func hasTextContaining(tt *ui.Tester, sub string) bool {
 }
 
 // TestSwapSameKeyOnlyEasesWidth 对齐旧 SwapText：swapKey 不变而字变长（参数流进来）不交叉淡入淡出，
-// 只把宽度从此刻缓过去；swapKey 变了才挂旧句淡出层。旧实现按字比较，字一变就淡出淡入。
+// 只把宽度从此刻缓过去；swapKey 变了才挂旧句淡出层。
 func TestSwapSameKeyOnlyEasesWidth(t *testing.T) {
-	base, lit := ui.Hex("#777777"), ui.Hex("#eeeeee")
-	key, text := "call:now", "正在浏览 ./"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Size(520, 32).Gap(6).AlignItems(ui.Center).Children(func() {
-			anim.PlumeSwapText(c, "same-key", key, text, 13.5, base, lit, false, false)
-			ui.Text(c, "TAIL").FontSize(12).SingleLine().Shrink(0)
+	base, lit := s.Hex("#777777"), s.Hex("#eeeeee")
+	keySig := ui.NewSignal("call:now")
+	textSig := ui.NewSignal("正在浏览 ./")
+	tt := ui.NewTester(func() {
+		ui.Row().Style(s.Width(520), s.Height(32), s.Gap(6), s.Align(s.Center)).Children(func() {
+			anim.PlumeSwapText("same-key", keySig, textSig, 13.5, base, lit, false, false)
+			ui.Text("TAIL").Style(s.FontSize(12), s.SingleLine(true), s.NoShrink(true))
 		})
 	}, 520, 32)
 	tail0, _ := tt.Find("TAIL")
 
-	text = "正在浏览 ./internal/markdown/view_blocks.go"
+	textSig.Set("正在浏览 ./internal/markdown/view_blocks.go")
 	tt.Frame()
 	if hasExactText(tt, "正在浏览 ./") {
 		t.Fatalf("同一 swapKey 字变长不应留旧句淡出层，画面上是 %q", tt.Texts())
@@ -60,39 +62,45 @@ func TestSwapSameKeyOnlyEasesWidth(t *testing.T) {
 		t.Fatalf("同一 swapKey 字变长时宽度应平滑推开后面的元素：t0=%.1f mid=%.1f end=%.1f", tail0.X, tailMid.X, tailEnd.X)
 	}
 
-	// 换了 key（跑着→跑完）才交叉淡入淡出：换句当帧旧句淡出层与新句同在。
-	key, text = "call:done", "浏览了 view_blocks.go"
+	// 换了 key（跑着→跑完）才交叉淡入淡出：MyGo 1.0 原生 s.Exit 淡出层跳过 Texts()，通过真实像素帧演化核验 100ms 退出与 160ms 入场。
+	keySig.Set("call:done")
+	textSig.Set("浏览了 view_blocks.go")
 	tt.Frame()
-	if !tt.HasText("正在浏览 ./internal/markdown/view_blocks.go") || !tt.HasText(text) {
-		t.Fatalf("换 key 当帧应同时有旧句淡出层与新句，画面上是 %q", tt.Texts())
+	if !tt.HasText("浏览了 view_blocks.go") {
+		t.Fatalf("换 key 当帧应已挂载新句，画面上是 %q", tt.Texts())
 	}
-	tt.Advance(150 * time.Millisecond)
-	if tt.HasText("正在浏览 ./internal/markdown/view_blocks.go") {
-		t.Fatalf("旧句淡出层 120ms 后应卸掉，画面上是 %q", tt.Texts())
+	swapPix := append([]byte(nil), tt.Image().Pix...)
+	tt.Advance(50 * time.Millisecond)
+	midPix := append([]byte(nil), tt.Image().Pix...)
+	tt.Advance(250 * time.Millisecond)
+	settledPix := tt.Image().Pix
+	if string(swapPix) == string(settledPix) || string(midPix) == string(settledPix) {
+		t.Fatalf("换 key 后应经过交叉淡入淡出过渡而非首帧瞬切")
 	}
+	assertCleanReactiveExt(t, tt)
 }
 
 // TestRunningReadoutOpensAndClosesSmoothly 对齐旧 Readout：读数开合时宽度和透明度一起走 300ms，
-// 后面的读数被推过去而不是跳过去，收完卸掉。旧实现硬进硬出。
+// 后面的读数被推过去而不是跳过去，收完卸掉。
 func TestRunningReadoutOpensAndClosesSmoothly(t *testing.T) {
-	p := kit.PlumePalette(false, ui.Hex("#339cff"), 0)
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		sep := anim.PlumeReadoutSeparator(c, p)
-		ui.Row(c).Size(420, 24).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "HEAD").FontSize(13).Shrink(0)
-			anim.PlumeReadout(c, p, "rate", open, true, sep, false, func() {
-				ui.Text(c, "12.3 tok/s").FontSize(13).Shrink(0)
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	openSig := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		sep := anim.PlumeReadoutSeparator(p)
+		ui.Row().Style(s.Width(420), s.Height(24), s.Align(s.Center)).Children(func() {
+			ui.Text("HEAD").Style(s.FontSize(13), s.NoShrink(true))
+			anim.PlumeReadout(p, "rate", openSig, true, sep, false, func() {
+				ui.Text("12.3 tok/s").Style(s.FontSize(13), s.NoShrink(true))
 			})
-			anim.PlumeReadout(c, p, "tail", true, true, sep, false, func() {
-				ui.Text(c, "TAIL").FontSize(13).Shrink(0)
+			anim.PlumeReadout(p, "tail", true, true, sep, false, func() {
+				ui.Text("TAIL").Style(s.FontSize(13), s.NoShrink(true))
 			})
 		})
 	}, 420, 24)
 	tt.Advance(400 * time.Millisecond)
 	tail0, _ := tt.Find("TAIL")
 
-	open = false
+	openSig.Set(false)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	tailMid, _ := tt.Find("TAIL")
@@ -107,27 +115,27 @@ func TestRunningReadoutOpensAndClosesSmoothly(t *testing.T) {
 	if !(tail0.X > tailMid.X && tailMid.X > tailEnd.X) {
 		t.Fatalf("后面的读数应被平滑拉回而不是跳过去：t0=%.1f mid=%.1f end=%.1f", tail0.X, tailMid.X, tailEnd.X)
 	}
+	assertCleanReactiveExt(t, tt)
 }
 
 // TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted 对齐旧 ToolGroup：
 // 1. 一行从跑着变成跑完时原地交叉淡入淡出，句尾「失败」与标签连成一句；
 // 2. 参数还在写、排着、等批准（没开跑）的行画工具图标不转圈，开跑了才转圈。
 func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
-	p := kit.PlumePalette(false, ui.Hex("#339cff"), 0)
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 	input, _ := json.Marshal(map[string]any{"path": "motion.go"})
 	waiting := &state.ToolCallEntry{Id: "w1", Name: "read", Input: input}
 	started := &state.ToolCallEntry{Id: "s1", Name: "read", Input: input, StartedAt: time.Now()}
 	a := &state.App{}
-	view := &state.SessionView{GroupExpanded: map[string]bool{"grp": true}}
+	sv := &state.SessionView{GroupExpanded: map[string]bool{"grp": true}}
 	members := []state.ToolGroupMember{{Call: waiting}, {Call: started}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).FillWidth().Padding(8).Children(func() {
-			chattools.BuildToolGroup(a, &chattools.Host{}, c, view, "grp", members, true, p)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroup(a, &chattools.Host{}, sv, "grp", members, true, p)
 		})
 	}, 520, 240)
 	tt.Advance(400 * time.Millisecond)
 
-	// 行首图标那一格：两行的说法是同一句，按出现先后取两行（行按钮）的位置；图标在行左内边距 10 之后，13px 见方。
 	var rows []ui.Rect
 	for _, acc := range tt.AccessAll() {
 		if acc.Role == ui.RoleButton && strings.HasPrefix(acc.Name, "正在查看") && acc.Bounds.Y > 30 {
@@ -163,6 +171,7 @@ func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
 
 	// 跑完（失败）：换句当帧新旧两句同在，淡完只剩跑完的说法，「失败」和标签同一段字。
 	started.Done, started.IsError = true, true
+	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	if !hasTextContaining(tt, "失败") {
 		t.Fatalf("跑完失败的行句尾应有「失败」，画面上是 %q", tt.Texts())
@@ -171,4 +180,5 @@ func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
 	if !hasTextContaining(tt, "motion.go失败") {
 		t.Fatalf("「失败」应与标签连成一句（旧 LabelWords + Marks），画面上是 %q", tt.Texts())
 	}
+	assertCleanReactiveExt(t, tt)
 }

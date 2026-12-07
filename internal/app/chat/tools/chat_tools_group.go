@@ -6,387 +6,394 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/codeview"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// buildToolGroupFor 按目标 ChatPane 隔离控件 key 与会话 CWD，支持工作流聚合与后台运行态徽标。
-func (a *view) buildToolGroupFor(c *ui.Context, view *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
-	if len(members) == 0 {
-		return
+const toolGroupSummaryKey = "summary"
+
+var toolRowHoverSpec = motion.Spec{Transition: ui.Transition{Animation: ui.Animation{Duration: 65 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}}
+
+func (a *view) buildToolGroupFor(sv *state.SessionView, cp *state.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, p theme.Palette) {
+	if len(members) > 0 {
+		a.buildToolGroupReactive(sv, cp, groupKey, func() []state.ToolGroupMember { return members }, func() bool { return tailLive }, p)
 	}
-	sid := ""
-	if view != nil && view.Id != "" {
-		sid = view.Id
-	} else {
-		sid = paneSessionID(a.App, cp)
+}
+
+// buildToolGroupReactive 按目标 ChatPane 隔离控件 key 与会话 CWD，在成员追加与状态切换期间保持动画连续。
+func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool, p theme.Palette) {
+	c := ui.Current()
+	loc, reduced, sid := c.Locale(), a.ReduceMotion() || p.Reduced, paneSessionID(a.App, cp)
+	if sv != nil && sv.Id != "" {
+		sid = sv.Id
 	}
-	cwd := a.SessionCWD(sid)
-	var calls []*state.ToolCallEntry
-	var tailLiveThink *state.ChatMessage
-	completedThoughts := 0
-	for _, mb := range members {
-		if mb.Call != nil && !IsUnclassifiedPendingTool(mb.Call) {
-			calls = append(calls, mb.Call)
-		} else if mb.Call == nil && mb.ThinkingMsg != nil {
-			if mb.ThinkingLive {
-				tailLiveThink = mb.ThinkingMsg
-			} else {
-				completedThoughts++
-			}
-		}
-	}
-	if len(calls) == 0 {
-		if tailLiveThink != nil && a.host.BuildThinkingBlock != nil {
+	m, cwd := locales.In(loc), a.SessionCWD(sid)
+	snapMemo := ui.NewMemoFunc(func() toolGroupSnap {
+		_ = a.Signals.Watch(kit.DomainChat)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.computeToolGroupSnap(sv, sid, groupKey, readMembers(), readTailLive != nil && readTailLive())
+	}, nil)
+
+	ui.Show(func() bool {
+		sn := snapMemo.Get()
+		return len(sn.calls) == 0 && sn.tailLiveThink != nil && a.host.BuildThinkingBlock != nil
+	}, func() {
+		if sn := ui.Untrack(snapMemo.Get); sn.tailLiveThink != nil && a.host.BuildThinkingBlock != nil {
 			prev := a.Overlays.RenderPane
 			a.Overlays.RenderPane = cp
-			a.host.BuildThinkingBlock(c, view, tailLiveThink, true, p)
+			a.host.BuildThinkingBlock(sv, sn.tailLiveThink, true, p)
 			a.Overlays.RenderPane = prev
+		}
+	})
+	ui.Show(func() bool { return len(snapMemo.Get().calls) > 0 }, func() {
+		a.renderToolGroupWrap(c, sv, cp, groupKey, sid, cwd, loc, m, p, reduced, snapMemo)
+	})
+}
+
+func (a *view) resolveGroupHead(sid, cwd string, m locales.Messages, sn toolGroupSnap, hk string) (cur *state.ToolCallEntry, glide bool, headline, swKey string, lbl ToolCallLabel, marks toolMarks) {
+	if len(sn.calls) == 0 {
+		return nil, false, "", toolGroupSummaryKey, ToolCallLabel{}, toolMarks{}
+	}
+	if hk != toolGroupSummaryKey {
+		cur = sn.calls[len(sn.calls)-1]
+		for _, tc := range sn.calls {
+			if "call:"+tc.Id == hk {
+				cur = tc
+			}
+		}
+	}
+	marks = toolMarks{added: sn.totalAdded, removed: sn.totalRemoved}
+	if cur != nil {
+		marks.status = a.effectiveToolCallStatus(sid, cur)
+		if cur.IsRealFailure() {
+			marks.status = "failed"
+		}
+		glide = !cur.Done || (sn.single && sn.singleBgLive)
+		lbl = FormatToolCallLabelFor(m, cur, glide, cwd)
+		headline, swKey = lbl.plainText(), toolSwapKey(cur.Id, glide, lbl)
+		if glide {
+			marks = toolMarks{}
 		}
 		return
 	}
-
-	runningCount, failedCount, stoppedCount, deniedCount, totalAdded, totalRemoved := 0, 0, 0, 0, 0, 0
-	for _, tc := range calls {
-		if !tc.Done {
-			runningCount++
-		}
-		st := a.effectiveToolCallStatus(sid, tc)
-		if st == "stopped" {
-			stoppedCount++
-		} else if st == "denied" {
-			deniedCount++
-		} else if tc.IsRealFailure() {
-			failedCount++
-		}
-		totalAdded += tc.DiffAdded
-		totalRemoved += tc.DiffRemoved
-	}
-	single := len(calls) == 1 && completedThoughts == 0 && tailLiveThink == nil
-	singleBgJob, singleBgLive := bgjobs.JobSnapshot{}, false
-	if single {
-		singleBgJob, singleBgLive = a.activeBgJobForCall(view.Id, calls[0])
-	}
-	isLive := tailLive || runningCount > 0 || tailLiveThink != nil || singleBgLive
-	expandable := (!single || !calls[0].Pending || calls[0].Done) && !(single && calls[0].Name == "yield")
-	open := expandable && (view.IsGroupOpen(groupKey) || (single && calls[0].Expanded))
-	m, reduced := locales.In(c.Locale()), a.ReduceMotion(c)
-	const summaryKey = "summary"
-	want := summaryKey
-	if single || (isLive && len(calls) == 1) {
-		want = "call:" + calls[0].Id
-	}
-	wrap := ui.Column(paneKey(cp, c, "toolgrp-"+groupKey)).FillWidth()
-	if arriving := ui.Local(wrap, "arriving", func() bool { return isLive && !reduced }); *arriving {
-		anim.AnimateArrivalFade(c, wrap, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
-	}
-	// 说单次和说总的之间切换时，每一句至少挂 650ms（useHeldKey 按 key 不按字）：总的那句里数在长不算换句。
-	heldKey := anim.PlumeHeldKey(c, wrap, "grp-headline", want, 650*time.Millisecond, reduced)
-	var current *state.ToolCallEntry
-	if heldKey != summaryKey {
-		current = calls[len(calls)-1]
-		for _, tc := range calls {
-			if "call:"+tc.Id == heldKey {
-				current = tc
-			}
-		}
-	}
-	marks := toolMarks{added: totalAdded, removed: totalRemoved}
-	if current != nil {
-		if current.IsRealFailure() {
-			marks.status = "failed"
-		} else {
-			marks.status = a.effectiveToolCallStatus(sid, current)
-		}
-	} else if stoppedCount > 0 && stoppedCount == len(calls) {
+	glide, swKey = sn.tailLive, toolGroupSummaryKey
+	headline = ToolGroupHeadlineWithThoughtsFor(m, sn.calls, sn.completedThoughts, len(sn.members) > 0 && sn.members[0].ThinkingMsg != nil)
+	if sn.stoppedCount > 0 && sn.stoppedCount == len(sn.calls) {
 		marks.status = "stopped"
-	} else if deniedCount > 0 && deniedCount == len(calls) {
+	} else if sn.deniedCount > 0 && sn.deniedCount == len(sn.calls) {
 		marks.status = "denied"
 	}
-	var shownHeadline, swapKey string
-	var currentLbl ToolCallLabel
-	// 汇总说的是这一步：调用都回来了，模型还在接着做，它仍是本轮的末尾；单条调用则跟自己的状态。
-	headGlide := tailLive
-	if current != nil {
-		headGlide = !current.Done || (single && singleBgLive)
-		currentLbl = FormatToolCallLabelFor(m, current, headGlide, cwd)
-		shownHeadline = currentLbl.plainText()
-		swapKey = toolSwapKey(current.Id, headGlide, currentLbl)
-		if headGlide {
-			marks = toolMarks{}
+	return
+}
+
+func (a *view) renderToolGroupWrap(c *ui.Context, sv *state.SessionView, cp *state.ChatPane, groupKey, sid, cwd, loc string, m locales.Messages, p theme.Palette, reduced bool, snapMemo *ui.Memo[toolGroupSnap]) {
+	wrap := ui.Column().Key(paneScopedKey(cp, "toolgrp-"+groupKey)).Style(s.Width(s.Fill))
+	if initSn := ui.Untrack(snapMemo.Get); initSn.isLive && !reduced {
+		anim.AnimateArrivalFade(wrap, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
+	}
+	heldKey := anim.PlumeHeldKey(func() string { return snapMemo.Get().want }, 650*time.Millisecond, reduced)
+	openMemo, expMemo, hdrHovered := ui.NewMemo(func() bool { return snapMemo.Get().open }), ui.NewMemo(func() bool { return snapMemo.Get().expandable }), ui.NewSignal(false)
+	baseFg := func() s.Color {
+		if sn := snapMemo.Get(); sn.open || (sn.expandable && hdrHovered.Get()) || sn.singleBgLive {
+			return p.Ink
 		}
-	} else {
-		shownHeadline = ToolGroupHeadlineWithThoughtsFor(m, calls, completedThoughts, members[0].ThinkingMsg != nil)
-		swapKey = summaryKey
+		return p.InkMuted
+	}
+	chipBg := func() s.Color {
+		if sn := snapMemo.Get(); sn.open {
+			return p.Ink.Alpha(theme.Lerp(0.065, 0.095, p.DarkMix))
+		} else if (sn.expandable && hdrHovered.Get()) || sn.singleBgLive {
+			return p.Ink.Alpha(theme.Lerp(0.075, 0.10, p.DarkMix))
+		}
+		return p.Ink.Alpha(theme.Lerp(0.04, 0.06, p.DarkMix))
 	}
 
+	var hdr ui.Element
+	var cardShown ui.Reader[float32]
 	wrap.Children(func() {
-		var hdr ui.Element
-		renderHead := func() {
-			pillRadius := min(p.RPill, float32(14))
-			hdr = ui.ButtonBase(paneKey(cp, c, "toolgrp-hdr-"+groupKey)).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(26).
-				Padding(3, 10, 3, 9).Radius(pillRadius).AlignItems(ui.Center).Label(shownHeadline).Disabled(!expandable).DimDisabled(false)
-			if expandable {
-				hdr.Cursor(ui.CursorPointer).Expanded(open)
-			}
-			hovered := expandable && hdr.Hovered()
-			baseFg := p.InkMuted
-			chipBg := p.Ink.Alpha(theme.Lerp(0.04, 0.06, p.DarkMix))
-			chipBorder := ui.Transparent
-			if open {
-				chipBg = p.Ink.Alpha(theme.Lerp(0.065, 0.095, p.DarkMix))
-				chipBorder = p.LineSoft.Alpha(0.75)
-				baseFg = p.Ink
-			} else if hovered || singleBgLive {
-				chipBg = p.Ink.Alpha(theme.Lerp(0.075, 0.10, p.DarkMix))
-				baseFg = p.Ink
-			}
-			p.Hover(hdr.Background(chipBg).Border(1, chipBorder))
-			if expandable {
-				theme.ApplyPressMotion(hdr, hdr.Pressed(), reduced)
-			}
-			badges := CollectGroupBrandBadges(calls, 4)
-			webSources := 0
-			for _, tc := range calls {
-				if tc.Name == "web_search" || tc.Name == "web_fetch" {
-					webSources = countDistinctWebSources(calls)
-					break
-				}
-			}
-			ringBg := chipBg.Over(p.Shell)
-			hdr.Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
-					activeSpin := singleBgLive || (runningCount > 0 && (!single || !calls[0].StartedAt.IsZero()))
-					switch {
-					case activeSpin:
-						anim.DrawStatusSpinner(c, 12.5, p.Icon, reduced)
-					case failedCount > 0 && failedCount == len(calls):
-						ui.Icon(c, icons.CircleAlert).Size(13.5, 13.5).TextColor(p.Danger).Shrink(0)
-					case len(badges) == 1:
-						renderColoredBadge(c, badges[0], 14, p.DarkMix)
-					default:
-						// 多品牌聚合时，左端展示语义动作图标、文案后紧跟彩色官方品牌聚合簇，避免首图标与聚合簇重复。
-						ui.Icon(c, ToolSemanticIcon(calls[0].Name)).Size(13.5, 13.5).TextColor(p.Icon).Shrink(0)
+		ui.Row().Key(paneScopedKey(cp, "toolgrp-headrow-"+groupKey)).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			hdr = ui.ButtonBase().Key(paneScopedKey(cp, "toolgrp-hdr-"+groupKey)).Style(
+				s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(26),
+				s.Padding(3, 10, 3, 9), s.Radius(min(p.RPill, float32(14))), s.Align(s.Center),
+				s.BorderWidth(1), theme.HoverAttr(p.Animating),
+				s.When(expMemo.Get, s.Cursor(s.CursorPointer)), s.When(expMemo.Get, theme.PressMotionAttr(reduced)),
+				s.Dynamic(func() s.Attr {
+					border := s.Transparent
+					if openMemo.Get() {
+						border = p.LineSoft.Alpha(0.75)
 					}
-					var words []ui.Span
-					if !headGlide {
-						if current != nil {
-							words = toolLabelSpans(currentLbl, baseFg, p.Ink, p.InkFaint, 12.5)
-						} else {
-							words = []ui.Span{{Text: shownHeadline, Size: 12.5, Color: baseFg}}
-						}
-					}
-					toolWordsSwap(c, paneScopedKey(cp, "grp-swap-"+groupKey), swapKey, shownHeadline, headGlide, words,
-						toolMarkSpans(m, marks, 12.5, p), 12.5, p, reduced)
-					if !headGlide && len(badges) > 1 {
-						renderBrandBadgeCluster(c, badges, ringBg, p.DarkMix)
-					}
-					if !headGlide && webSources > 0 {
-						srcText := fmt.Sprintf("%d 个来源", webSources)
-						if strings.HasPrefix(strings.ToLower(string(c.Locale())), "en") {
-							srcText = fmt.Sprintf("%d sources", webSources)
-						}
-						ui.Text(c, srcText).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
-					}
-					if tailLiveThink != nil && runningCount == 0 {
-						a.buildTailLiveThought(c, cp, groupKey, tailLiveThink, p, reduced)
-					}
-					if expandable {
-						anim.ToolChevron(c, paneScopedKey(cp, "toolgrp-chev-"+groupKey), open, true, baseFg, reduced)
-					}
-				})
-			})
-		}
-		if singleBgLive {
-			ui.Row(paneKey(cp, c, "toolgrp-bgrow-"+groupKey)).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				renderHead()
-				a.buildSingleBgJobBadge(c, cp, groupKey, singleBgJob, calls[0].StartedAt, p)
-			})
-		} else {
-			renderHead()
-		}
+					return s.Of(s.Background(chipBg()), s.BorderColor(border))
+				}),
+			).Label(func() string {
+				_, _, text, _, _, _ := a.resolveGroupHead(sid, cwd, m, snapMemo.Get(), heldKey.Get())
+				return text
+			}).
+				Disabled(func() bool { return !expMemo.Get() }).DimDisabled(false).Expanded(openMemo.Get).OnHover(hdrHovered.Set)
 
-		if expandable {
-			var cardShown float32
-			hdr.OnClick(func() {
-				next, shrinking := !open, float32(0)
-				if !next {
-					shrinking = cardShown
-				}
-				a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
-				view.SetGroupOpen(groupKey, next)
-				if single {
-					calls[0].Expanded = next
-				}
-			})
-			cardShown = anim.PlumeCollapse(c, paneScopedKey(cp, "toolgrp-body-"+groupKey), open, reduced, func() {
-				ui.Box(c).FillWidth().Padding(6, 0, 0, 0).Children(func() {
-					if single {
-						ui.Box(c).FillWidth().Padding(6, 0, 8, 0).Children(func() { a.buildToolCallDetail(c, sid, paneScopedKey(cp, groupKey+"-single"), calls[0], cwd, p) })
-						return
-					}
-					// 展开即随主对话流完整铺开，不嵌套内部滚动条，点击顶部胶囊一键收起。
-					card := ui.Column(paneKey(cp, c, "toolgrp-card-"+groupKey)).FillWidth().Gap(2).Padding(2, 0, 4, 0)
-					card.Children(func() {
-						a.buildToolGroupRows(c, view, cp, card, groupKey, members, open && isLive, cwd, p, reduced)
+			hdr.Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
+					ui.DynamicOn(func() string { return groupLeadingIconKey(snapMemo.Get()) }, func(ik string) {
+						if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 {
+							var badge *icons.BrandBadge
+							if badges := CollectGroupBrandBadges(sn.calls, 4); len(badges) == 1 {
+								badge = badges[0]
+							}
+							renderToolLeadingIcon(ik, sn.calls[0].Name, badge, p, reduced)
+						}
+					})
+					toolWordsSwap(paneScopedKey(cp, "grp-swap-"+groupKey), func() toolWordsState {
+						cur, glide, text, swKey, lbl, marks := a.resolveGroupHead(sid, cwd, m, snapMemo.Get(), heldKey.Get())
+						fg := baseFg()
+						var words []ui.Span
+						if !glide {
+							if cur != nil {
+								words = toolLabelSpans(lbl, fg, p.Ink, p.InkFaint, 12.5)
+							} else {
+								words = []ui.Span{{Text: text, Style: s.Of(s.FontSize(12.5), s.TextColor(fg))}}
+							}
+						}
+						return toolWordsState{swapKey: swKey, plain: text, glide: glide, words: words, marks: toolMarkSpans(m, marks, 12.5, p)}
+					}, 12.5, p, reduced)
+					ui.Dynamic(func() {
+						sn := snapMemo.Get()
+						if _, glide, _, _, _, _ := a.resolveGroupHead(sid, cwd, m, sn, heldKey.Get()); glide || len(sn.calls) == 0 {
+							return
+						}
+						if badges := CollectGroupBrandBadges(sn.calls, 4); len(badges) > 1 {
+							renderBrandBadgeCluster(badges, chipBg().Over(p.Shell), p.DarkMix)
+						}
+						for _, tc := range sn.calls {
+							if tc.Name == "web_search" || tc.Name == "web_fetch" {
+								if ws := countDistinctWebSources(sn.calls); ws > 0 {
+									srcText := fmt.Sprintf("%d 个来源", ws)
+									if strings.HasPrefix(strings.ToLower(loc), "en") {
+										srcText = fmt.Sprintf("%d sources", ws)
+									}
+									ui.Text(srcText).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+								}
+								break
+							}
+						}
+					})
+					ui.Show(func() bool { sn := snapMemo.Get(); return sn.tailLiveThink != nil && sn.runningCount == 0 }, func() {
+						if sn := ui.Untrack(snapMemo.Get); sn.tailLiveThink != nil {
+							a.buildTailLiveThought(cp, groupKey, sn.tailLiveThink, p, reduced)
+						}
+					})
+					ui.Show(expMemo.Get, func() {
+						anim.ToolChevron(paneScopedKey(cp, "toolgrp-chev-"+groupKey), openMemo, true, p.InkMuted, reduced).Style(s.TextColor(baseFg))
 					})
 				})
 			})
-		}
-	})
-}
-
-func (a *view) buildToolGroupRows(c *ui.Context, view *state.SessionView, cp *state.ChatPane, card ui.Element, groupKey string, members []state.ToolGroupMember, revealLive bool, cwd string, p theme.Palette, reduced bool) {
-	const defaultVisibleRows = 8
-	rowsAtOpen := ui.Local(card, "rows-at-open", func() int { return -1 })
-	showAll := ui.Local(card, "rows-show-all", func() bool { return false })
-	visible := make([]state.ToolGroupMember, 0, len(members))
-	for _, mb := range members {
-		if (mb.Call != nil && !IsUnclassifiedPendingTool(mb.Call)) || (mb.Call == nil && mb.ThinkingMsg != nil) {
-			visible = append(visible, mb)
-		}
-	}
-	hasOverflow := len(visible) > defaultVisibleRows
-	shown := visible
-	if hasOverflow && !*showAll {
-		if revealLive {
-			// 实时运行中始终展示最新一组，避免正在执行的工具被折叠隐藏。
-			shown = visible[len(visible)-defaultVisibleRows:]
-		} else {
-			shown = visible[:defaultVisibleRows]
-		}
-	}
-	anim.PlumeRevealRows(c, paneScopedKey(cp, "toolgrp-rows-"+groupKey), len(shown), revealLive, reduced, func() {
-		for idx, mb := range shown {
-			rowWrap := ui.Column(paneKey(cp, c, fmt.Sprintf("toolgrp-row-%s-%d", groupKey, idx))).FillWidth()
-			if revealLive && *rowsAtOpen >= 0 && idx >= *rowsAtOpen {
-				anim.AnimateArrivalFade(c, rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
-			} else {
-				anim.AnimateArcStaggerItem(c, rowWrap, idx, reduced)
+			ui.Show(func() bool { return snapMemo.Get().singleBgLive }, func() {
+				if sn := ui.Untrack(snapMemo.Get); sn.single && len(sn.calls) > 0 {
+					a.buildSingleBgJobBadge(cp, groupKey, sn.singleBgJob, sn.calls[0].StartedAt, p)
+				}
+			})
+		})
+		hdr.OnClick(func() {
+			sn := snapMemo.Peek()
+			if !sn.expandable {
+				return
 			}
-			rowWrap.Children(func() {
-				if mb.Call != nil {
-					a.buildToolCallRow(c, view, cp, groupKey, idx, mb.Call, cwd, p)
-				} else {
-					a.buildInlineGroupThought(c, view, cp, groupKey, idx, mb.ThinkingMsg, mb.ThinkingLive, p)
-				}
-			})
-		}
-	})
-	if hasOverflow {
-		lb := codeviewLabelsForLocale(c.Locale())
-		toggleLabel := fmt.Sprintf(lb.ExpandAllItemsFmt, len(visible))
-		if *showAll {
-			toggleLabel = lb.Collapse
-		}
-		codeview.BuildExpandToggleBar(c, p, paneScopedKey(cp, "toolgrp-more-"+groupKey), toggleLabel, *showAll, false, reduced, func() {
-			*showAll = !*showAll
+			next, shrinking := !sn.open, float32(0)
+			if !next && cardShown != nil {
+				shrinking = cardShown.Peek()
+			}
+			a.HoldTranscriptFor(cp, sv, c.Now(), shrinking)
+			if sv != nil {
+				sv.SetGroupOpen(groupKey, next)
+			}
+			if sn.single && len(sn.calls) > 0 {
+				sn.calls[0].Expanded = next
+			}
+			a.Signals.Notify(kit.DomainChat)
 		})
-	}
-	if *rowsAtOpen < 0 {
-		*rowsAtOpen = len(shown)
-	}
-}
-
-func (a *view) buildToolCallRow(c *ui.Context, view *state.SessionView, cp *state.ChatPane, groupKey string, idx int, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
-	itemKey := paneScopedKey(cp, fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.Id))
-	live := !tc.Done
-	bgLiveJobID := ""
-	if snap, ok := a.activeBgJobForCall(view.Id, tc); ok {
-		live, bgLiveJobID = true, snap.ID
-	}
-	// 开跑了、还没结果的才算在跑：参数还在写、排着、等批准的照它自己的图标画，不转圈、不计秒、不提亮（对齐 ToolGroup.tsx running）。
-	running := live && (!tc.StartedAt.IsZero() || bgLiveJobID != "")
-	expandable := !tc.Pending || tc.Done
-	m := locales.In(c.Locale())
-	lbl := FormatToolCallLabelFor(m, tc, live, cwd)
-	reduced := a.ReduceMotion(c)
-
-	item := ui.Column(c.Key(itemKey)).FillWidth()
-	item.Children(func() {
-		// 左右内边距 10px 与顶部胶囊（1px 边框 + 9px 左内边距）精确一致，悬停背景外缘齐平 0px，行首图标与胶囊图标垂直成线。
-		row := ui.ButtonBase(c.Key(itemKey+"-row")).AlignSelf(ui.Start).MaxWidthPercent(100).MinHeight(32).Padding(4, 10).Radius(p.RSM).
-			AlignItems(ui.Center).Label(lbl.plainText()).Disabled(!expandable).DimDisabled(false)
-		p.HoverWith(row, ui.ElementTransition{Duration: 65 * time.Millisecond, Ease: ui.EaseOut, Colors: true})
-		if expandable {
-			row.Cursor(ui.CursorPointer).Expanded(tc.Expanded)
-		}
-		hovered := expandable && row.Hovered()
-		if hovered {
-			row.Background(p.CardHover)
-		}
-		verbCol, subjectCol := p.InkMuted, p.Ink
-		if running || tc.Expanded || hovered {
-			verbCol, subjectCol = p.Ink, p.Ink
-		}
-
-		row.Children(func() {
-			ui.Row(c).MaxWidthPercent(100).Gap(6).AlignItems(ui.Center).Children(func() {
-				if running {
-					anim.DrawStatusSpinner(c, 12.5, p.Icon, reduced)
-				} else if tc.IsRealFailure() {
-					ui.Icon(c, icons.CircleAlert).Size(13.5, 13.5).TextColor(p.Danger).Shrink(0)
-				} else if badge := ToolCallColoredBadge(tc); badge != nil {
-					renderColoredBadge(c, badge, 14, p.DarkMix)
-				} else {
-					ui.Icon(c, ToolSemanticIcon(tc.Name)).Size(13.5, 13.5).TextColor(p.Icon).Shrink(0)
-				}
-				var marks []ui.Span
-				if !live {
-					statusMark := a.effectiveToolCallStatus(view.Id, tc)
-					if tc.IsRealFailure() {
-						statusMark = "failed"
+		cardShown = anim.PlumeCollapse(paneScopedKey(cp, "toolgrp-body-"+groupKey), openMemo, reduced, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(func() {
+				ui.DynamicOn(func() bool { return snapMemo.Get().single }, func(isSingle bool) {
+					sn := ui.Untrack(snapMemo.Get)
+					if len(sn.calls) == 0 {
+						return
 					}
-					marks = toolMarkSpans(m, toolMarks{status: statusMark, added: tc.DiffAdded, removed: tc.DiffRemoved}, 13, p)
-				}
-				toolWordsSwap(c, itemKey+"-swap", toolSwapKey("row", live, lbl), lbl.plainText(), live,
-					toolLabelSpans(lbl, verbCol, subjectCol, p.InkFaint, 13), marks, 13, p, reduced)
-				if live && a.hasPendingApprovalForCall(tc.Id) {
-					ui.Text(c, m.ApprovalWaitingTag()).FontSize(12).FontWeight(500).TextColor(p.Warning).SingleLine().Shrink(0)
-				}
-				anim.ToolChevron(c, itemKey+"-chev", tc.Expanded, expandable, verbCol, reduced)
-				if running && !tc.StartedAt.IsZero() {
-					elapsed := max(time.Duration(0), c.Now().Sub(tc.StartedAt))
-					c.After(time.Second - elapsed%time.Second)
-					ui.Text(c, kit.FormatElapsed(elapsed)).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-			})
-		})
-		if expandable {
-			var detailShown float32
-			row.OnClick(func() {
-				if bgLiveJobID != "" && a.host.OpenTasksPanel != nil {
-					a.host.OpenTasksPanel(c, bgLiveJobID)
-					if cp != nil && cp.IsPopout() {
-						if a.RT.HasDispatch() {
-							a.RT.Dispatch(func() {})
-						}
-						if a.Host.FocusMainWindow != nil {
-							a.Host.FocusMainWindow()
-						}
+					if isSingle {
+						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() { a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd, p) })
+						return
 					}
-					return
-				}
-				shrinking := float32(0)
-				if tc.Expanded {
-					shrinking = detailShown
-				}
-				a.HoldTranscriptFor(cp, view, c.Now(), shrinking)
-				tc.Expanded = !tc.Expanded
-			})
-			detailShown = anim.PlumeCollapse(c, itemKey+"-body", tc.Expanded, reduced, func() {
-				ui.Box(c).FillWidth().Padding(6, 0, 10, 0).Children(func() {
-					a.buildToolCallDetail(c, view.Id, itemKey, tc, cwd, p)
+					ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 4, 0)).Children(func() { a.buildToolGroupRows(sv, cp, groupKey, loc, cwd, p, reduced, snapMemo) })
 				})
 			})
+		})
+	})
+}
+
+func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, groupKey, loc, cwd string, p theme.Palette, reduced bool, snapMemo *ui.Memo[toolGroupSnap]) {
+	const defaultVisibleRows = 8
+	showAll := ui.NewSignal(false)
+	type rowsView struct {
+		total int
+		shown []indexedToolMember
+	}
+	rowsMemo := ui.NewMemoFunc(func() (res rowsView) {
+		sn := snapMemo.Get()
+		vis := make([]state.ToolGroupMember, 0, len(sn.members))
+		for _, mb := range sn.members {
+			if (mb.Call != nil && !IsUnclassifiedPendingTool(mb.Call)) || (mb.Call == nil && mb.ThinkingMsg != nil) {
+				vis = append(vis, mb)
+			}
 		}
+		start, end := 0, len(vis)
+		if end > defaultVisibleRows && !showAll.Get() {
+			if sn.open && sn.isLive {
+				start = end - defaultVisibleRows
+			} else {
+				end = defaultVisibleRows
+			}
+		}
+		res.total, res.shown = len(vis), make([]indexedToolMember, 0, end-start)
+		for i, mb := range vis[start:end] {
+			res.shown = append(res.shown, indexedToolMember{idx: i, mb: mb})
+		}
+		return res
+	}, nil)
+	rowsAtOpen, initSn := len(ui.Untrack(rowsMemo.Get).shown), ui.Untrack(snapMemo.Get)
+	anim.PlumeRevealRows(paneScopedKey(cp, "toolgrp-rows-"+groupKey), func() int { return len(rowsMemo.Get().shown) }, initSn.open && initSn.isLive, reduced, func() {
+		ui.For(func() []indexedToolMember { return rowsMemo.Get().shown }, memberStableKey, func(item indexedToolMember) {
+			rowWrap := ui.Column().Key(paneScopedKey(cp, "toolgrp-row-"+groupKey+"-"+memberStableKey(item))).Style(s.Width(s.Fill))
+			if snNow := ui.Untrack(snapMemo.Get); snNow.open && snNow.isLive && item.idx >= rowsAtOpen {
+				anim.AnimateArrivalFade(rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
+			} else {
+				anim.AnimateArcStaggerItem(rowWrap, item.idx, reduced)
+			}
+			rowWrap.Children(func() {
+				if item.mb.Call != nil {
+					a.buildToolCallRow(sv, cp, groupKey, item.idx, item.mb.Call, cwd, p)
+				} else if item.mb.ThinkingMsg != nil {
+					a.buildInlineGroupThought(sv, cp, groupKey, item.idx, item.mb.ThinkingMsg, item.mb.ThinkingLive, p)
+				}
+			})
+		})
+	})
+	ui.Show(func() bool { return rowsMemo.Get().total > defaultVisibleRows }, func() {
+		lb := codeviewLabelsForLocale(loc)
+		codeview.BuildExpandToggleBar(p, paneScopedKey(cp, "toolgrp-more-"+groupKey), func() string {
+			if showAll.Get() {
+				return lb.Collapse
+			}
+			return fmt.Sprintf(lb.ExpandAllItemsFmt, rowsMemo.Get().total)
+		}, showAll, false, reduced, func() { showAll.Set(!showAll.Peek()) })
+	})
+}
+
+func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, groupKey string, idx int, tc *state.ToolCallEntry, cwd string, p theme.Palette) {
+	c := ui.Current()
+	m, reduced, sid := locales.In(c.Locale()), a.ReduceMotion() || p.Reduced, ""
+	if sv != nil {
+		sid = sv.Id
+	}
+	itemKey, rowHovered := paneScopedKey(cp, fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.Id)), ui.NewSignal(false)
+	type rowSnap struct {
+		live, running, expandable, expanded, waitingApproval bool
+		bgLiveJobID, statusMark, iconKey                     string
+		added, removed                                       int
+		lbl                                                  ToolCallLabel
+	}
+	rMemo := ui.NewMemo(func() rowSnap {
+		_ = a.Signals.Watch(kit.DomainChat)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		live, bgID := !tc.Done, ""
+		if snap, ok := a.activeBgJobForCall(sid, tc); ok {
+			live, bgID = true, snap.ID
+		}
+		running, realFail, stMark, ik := live && (!tc.StartedAt.IsZero() || bgID != ""), tc.IsRealFailure(), "", "icon:"+tc.Name
+		if !live {
+			if stMark = a.effectiveToolCallStatus(sid, tc); realFail {
+				stMark = "failed"
+			}
+		}
+		if running {
+			ik = "spin"
+		} else if realFail {
+			ik = "fail"
+		} else if b := ToolCallColoredBadge(tc); b != nil {
+			ik = "badge:" + b.ID
+		}
+		return rowSnap{live, running, !tc.Pending || tc.Done, tc.Expanded, live && a.hasPendingApprovalForCall(tc.Id), bgID, stMark, ik, tc.DiffAdded, tc.DiffRemoved, FormatToolCallLabelFor(m, tc, live, cwd)}
+	})
+	verbCol := func() s.Color {
+		if rs := rMemo.Get(); rs.running || rs.expanded || (rs.expandable && rowHovered.Get()) {
+			return p.Ink
+		}
+		return p.InkMuted
+	}
+	ui.Column().Key(itemKey).Style(s.Width(s.Fill)).Children(func() {
+		row := ui.ButtonBase().Key(itemKey+"-row").Style(
+			s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinHeight(32), s.Padding(4, 10), s.Radius(p.RSM), s.Align(s.Center),
+			theme.HoverWithAttr(toolRowHoverSpec, p.Animating), s.When(func() bool { return rMemo.Get().expandable }, s.Cursor(s.CursorPointer)),
+			s.Dynamic(func() s.Attr {
+				if rMemo.Get().expandable && rowHovered.Get() {
+					return s.Background(p.CardHover)
+				}
+				return s.Background(s.Transparent)
+			}),
+		).Label(func() string { return rMemo.Get().lbl.plainText() }).Disabled(func() bool { return !rMemo.Get().expandable }).DimDisabled(false).
+			Expanded(func() bool { return rMemo.Get().expanded }).OnHover(rowHovered.Set)
+
+		row.Children(func() {
+			ui.Row().Style(s.MaxWidth(s.Percent(100)), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.DynamicOn(func() string { return rMemo.Get().iconKey }, func(ik string) { renderToolLeadingIcon(ik, tc.Name, ToolCallColoredBadge(tc), p, reduced) })
+				toolWordsSwap(itemKey+"-swap", func() toolWordsState {
+					rs := rMemo.Get()
+					var marks []ui.Span
+					if !rs.live {
+						marks = toolMarkSpans(m, toolMarks{status: rs.statusMark, added: rs.added, removed: rs.removed}, 13, p)
+					}
+					return toolWordsState{swapKey: toolSwapKey("row", rs.live, rs.lbl), plain: rs.lbl.plainText(), glide: rs.live, words: toolLabelSpans(rs.lbl, verbCol(), p.Ink, p.InkFaint, 13), marks: marks}
+				}, 13, p, reduced)
+				ui.Show(func() bool { return rMemo.Get().waitingApproval }, func() {
+					ui.Text(m.ApprovalWaitingTag()).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.Warning), s.SingleLine(true), s.NoShrink(true))
+				})
+				anim.ToolChevron(itemKey+"-chev", func() bool { return rMemo.Get().expanded }, func() bool { return rMemo.Get().expandable }, p.InkMuted, reduced).Style(s.TextColor(verbCol))
+				ui.Show(func() bool { return rMemo.Get().running && !tc.StartedAt.IsZero() }, func() {
+					ui.Text(elapsedClockSignal(tc.StartedAt).Get).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+				})
+			})
+		})
+		var detailShown ui.Reader[float32]
+		row.OnClick(func() {
+			rs := rMemo.Peek()
+			if !rs.expandable {
+				return
+			}
+			if rs.bgLiveJobID != "" && a.host.OpenTasksPanel != nil {
+				a.host.OpenTasksPanel(rs.bgLiveJobID)
+				if cp != nil && cp.IsPopout() && a.Host.FocusMainWindow != nil {
+					if a.RT.HasDispatch() {
+						a.RT.Dispatch(func() {})
+					}
+					a.Host.FocusMainWindow()
+				}
+				return
+			}
+			shrinking := float32(0)
+			if tc.Expanded && detailShown != nil {
+				shrinking = detailShown.Peek()
+			}
+			a.HoldTranscriptFor(cp, sv, c.Now(), shrinking)
+			tc.Expanded = !tc.Expanded
+			a.Signals.Notify(kit.DomainChat)
+		})
+		detailShown = anim.PlumeCollapse(itemKey+"-body", func() bool { rs := rMemo.Get(); return rs.expandable && rs.expanded }, reduced, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 10, 0)).Children(func() { a.buildToolCallDetail(sid, itemKey, tc, cwd, p) })
+		})
 	})
 }

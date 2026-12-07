@@ -4,11 +4,12 @@ package markdown
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
@@ -17,88 +18,102 @@ import (
 
 // buildMarkdownDetails 对单块完整闭合的 <details>...</details> HTMLBlock 渲染轻量折叠卡片
 // （对齐旧 Plume Disclosure variant="framed"）。被空行拆分成多块的片段返回 false 交由默认渲染。
-func (a *view) buildMarkdownDetails(c *ui.Context, d *parser.Document, blockIdx int, opts *markdown.Options, p theme.Palette, msgID int, sessionID, paneID string) bool {
+func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *markdown.Options, p theme.Palette, msgID int, sessionID, paneID string) bool {
 	b := d.Block(blockIdx)
 	raw := strings.TrimRight(d.Lines(blockIdx), "\n")
 	summary, body, defaultOpen, ok := ParseDetailsHTML(raw)
 	if !ok {
 		return false
 	}
-	if summary == "" {
-		summary = locales.In(c.Locale()).MarkdownDetailsDefaultSummary()
+	c := ui.Current()
+	locale := ""
+	if c != nil {
+		locale = c.Locale()
 	}
-	reduced := a.ReduceMotion(c)
-	now := c.Now()
+	if summary == "" {
+		summary = locales.In(locale).MarkdownDetailsDefaultSummary()
+	}
+	reduced := a.ReduceMotion() || p.Reduced
 	detailsKey := fmt.Sprintf("%d:%d", msgID, b.Start)
 	if paneID != "" {
 		detailsKey = fmt.Sprintf("%s:%d:%d", paneID, msgID, b.Start)
 	}
 
-	card := ui.Column(c.Key("mddetails-"+detailsKey)).FillWidth().Margin(2, 0).
-		Radius(p.RBtn).Border(1, p.LineSoft).Clip()
-	open := ui.Local(card, "details-open", func() bool { return defaultOpen })
+	open := ui.NewSignal(defaultOpen)
+	hovered := ui.NewSignal(false)
+	arrowCol := anim.ChevronHoverColor(nil, hovered,
+		func(theme.Palette) s.Color { return p.InkFaint },
+		func(theme.Palette) s.Color { return p.InkMuted },
+	)
+
+	card := ui.Column().Key("mddetails-"+detailsKey).Style(
+		s.Width(s.Fill), s.Margin(2, 0),
+		s.Radius(p.RBtn), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Overflow(s.Clip),
+	)
 	card.Children(func() {
-		hdr := ui.ButtonBase(c.Key("mddetails-hdr-"+detailsKey)).FillWidth().
-			Padding(8, 12).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(summary).Expanded(*open)
-		arrowCol := anim.ChevronHoverColor(p, hdr, "mddetails-chev-col", hdr.Hovered(), p.InkFaint, p.InkMuted)
+		hdr := ui.ButtonBase().Key("mddetails-hdr-"+detailsKey).Style(
+			s.Width(s.Fill), s.Padding(8, 12), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		).Label(summary).Expanded(open).OnHover(hovered.Set)
 		hdr.Children(func() {
-			anim.RotatingChevron(c, *open, 13, arrowCol, 0, reduced)
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				markdown.View(c.Key("mddetails-summary-md-"+detailsKey), summary, opts)
+			anim.RotatingChevron(open, 13, p.InkFaint, 0, reduced).Style(s.TextColor(arrowCol.Get))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				markdown.View(summary, opts).Key("mddetails-summary-md-" + detailsKey)
 			})
 		})
-		activePane := state.WindowPopoutPane(c)
-		var bodyShown float32
-		hdr.OnClick(func() {
-			next := !*open
-			shrinking := float32(0)
-			if !next {
-				shrinking = bodyShown
-			}
-			if msgID > 0 {
-				if view := a.resolveSessionView(sessionID); view != nil {
-					a.HoldTranscriptFor(activePane, view, now, shrinking)
-				}
-			}
-			*open = next
-		})
-		bodyShown = anim.PlumeCollapse(c, "mddetails-body-"+detailsKey, *open, reduced, func() {
+		bodyShown := anim.PlumeCollapse("mddetails-body-"+detailsKey, open, reduced, func() {
 			if body == "" {
 				return
 			}
-			ui.Column(c).FillWidth().Padding(0, 12, 12, 12).Children(func() {
-				markdown.View(c.Key("mddetails-md-"+detailsKey), body, opts)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 12, 12, 12)).Children(func() {
+				markdown.View(body, opts).Key("mddetails-md-" + detailsKey)
 			})
+		})
+		hdr.OnClick(func() {
+			next := !open.Peek()
+			shrinking := float32(0)
+			if !next && bodyShown != nil {
+				shrinking = bodyShown.Peek()
+			}
+			if msgID > 0 {
+				if view := a.resolveSessionView(sessionID); view != nil {
+					now := time.Now()
+					if cur := activeUICtx(c); cur != nil {
+						now = cur.Now()
+					}
+					a.HoldTranscriptFor(a.WindowPopoutPane(), view, now, shrinking)
+				}
+			}
+			open.Set(next)
 		})
 	})
 	return true
 }
 
 // buildMarkdownHTMLContainer renders a safe block-level HTML container as nested Markdown.
-func (a *view) buildMarkdownHTMLContainer(c *ui.Context, d *parser.Document, blockIdx int, opts *markdown.Options) bool {
+func (a *view) buildMarkdownHTMLContainer(d *parser.Document, blockIdx int, opts *markdown.Options) bool {
 	raw := strings.TrimRight(d.Lines(blockIdx), "\n")
 	container, ok := markdown.ParseHTMLContainer(raw)
 	if !ok {
 		return false
 	}
-	box := ui.Column(c).FillWidth()
+	attrs := []s.Attr{s.Width(s.Fill)}
 	switch container.Align {
 	case markdown.HTMLAlignCenter:
-		box.TextAlign(ui.Center)
+		attrs = append(attrs, s.TextAlign(s.Center))
 	case markdown.HTMLAlignRight:
-		box.TextAlign(ui.End)
+		attrs = append(attrs, s.TextAlign(s.End))
 	case markdown.HTMLAlignLeft:
-		box.TextAlign(ui.Start)
+		attrs = append(attrs, s.TextAlign(s.Start))
 	}
-	box.Children(func() {
+	ui.Column().Style(attrs...).Children(func() {
 		if strings.TrimSpace(container.Body) != "" {
-			markdown.View(c.Key(fmt.Sprintf("mdhtml-%d", blockIdx)), container.Body, opts)
+			markdown.View(container.Body, opts).Key(fmt.Sprintf("mdhtml-%d", blockIdx))
 		}
 	})
 	return true
 }
 
-// parseDetailsHTML 仅解析完整闭合在同一 HTMLBlock 内的单个 <details>...</details> 块。
+// ParseDetailsHTML 仅解析完整闭合在同一 HTMLBlock 内的单个 <details>...</details> 块。
 // 按 CommonMark Type 6 规则，中间含空行的 <details> 会被解析器拆成多个块，此类片段返回 ok=false。
 func ParseDetailsHTML(raw string) (summary, body string, defaultOpen, ok bool) {
 	parsed, ok := markdown.ParseHTMLDetails(raw)

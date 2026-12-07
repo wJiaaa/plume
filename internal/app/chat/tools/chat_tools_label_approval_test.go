@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -104,7 +105,7 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 
 func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 	m := locales.In("")
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 
 	// 1. ask_user 区分「已取消」(denied) 与「没人回答」(unanswered)，均非错误。
 	deniedSpans := toolMarkSpans(m, toolMarks{status: "denied"}, 12, p)
@@ -197,18 +198,19 @@ func TestApprovalCardUsesSyntaxHighlightedJSONForNonBashTools(t *testing.T) {
 		},
 	}
 	v := &view{App: a, host: &Host{}}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		v.buildApprovalBannerFor(c, p, cp)
+	tt := ui.NewTester(func() {
+		v.buildApprovalBannerFor(p, cp)
 	}, 760, 420)
 	tt.Frame()
 	joined := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(joined, `"repo": "plume"`) || !strings.Contains(joined, `"title": "修复渲染"`) {
 		t.Fatalf("非 bash/非 diff 审批卡应渲染格式化 JSON 语法高亮代码框，画面=%q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {

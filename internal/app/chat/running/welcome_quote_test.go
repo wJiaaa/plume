@@ -6,12 +6,27 @@ import (
 	"sync"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("Untracked signal reads: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("OwnedWrites detected: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("StaticEffects detected: %v", got)
+	}
+}
 
 type stubWelcomePlugin struct {
 	mu           sync.Mutex
@@ -63,24 +78,25 @@ func TestWelcomeQuotePlaceholderFadeInAndDisable(t *testing.T) {
 		ModelIdx: 0,
 	}
 
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
-	var composerY float32
-	var composerHandle ui.Handle
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	host := &Host{
-		BuildComposer: func(c *ui.Context, _ theme.Palette, _ bool) {
-			ui.Box(c.Key("test-composer")).FillWidth().Height(80).Bind(&composerHandle)
+		BuildComposer: func(_ theme.Palette, _ bool) {
+			ui.Box().Key("test-composer").Style(s.Width(s.Fill), s.Height(80)).Label("test-composer-box")
 		},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		BuildWelcome(app, host, c, p)
-		composerY = composerHandle.Bounds(c).Y
+	tester := ui.NewTester(func() {
+		BuildWelcome(app, host, p)
 	}, 900, 680)
 
 	// 1. 未就绪态：留 1 行空占位防输入框跳动，同时触发 RefreshWelcomeLine。
 	tester.Frame()
 	tester.Frame()
-	yLoading := composerY
+	rectLoading, ok := tester.Find("test-composer-box")
+	if !ok {
+		t.Fatal("未找到欢迎页居中输入框占位元素")
+	}
+	yLoading := rectLoading.Y
 	stub.mu.Lock()
 	calls := stub.refreshCalls
 	stub.mu.Unlock()
@@ -93,15 +109,16 @@ func TestWelcomeQuotePlaceholderFadeInAndDisable(t *testing.T) {
 	stub.text = "Keep the surface calm."
 	stub.ready = true
 	stub.mu.Unlock()
+	app.Signals.Notify(kit.DomainPlugins)
 
 	tester.Frame()
 	tester.Frame()
 	if !tester.HasText("Keep the surface calm.") {
 		t.Fatalf("expected quote text rendered in welcome view, texts=%q", tester.Texts())
 	}
-	yReady := composerY
-	if math.Abs(float64(yReady-yLoading)) > 1.0 {
-		t.Fatalf("composer jumped vertically on quote arrival: loadingY=%.2f readyY=%.2f", yLoading, yReady)
+	rectReady, _ := tester.Find("test-composer-box")
+	if math.Abs(float64(rectReady.Y-yLoading)) > 1.0 {
+		t.Fatalf("composer jumped vertically on quote arrival: loadingY=%.2f readyY=%.2f", yLoading, rectReady.Y)
 	}
 
 	// 3. 语录为空或插件停用：不回退渲染冗余旧副标题「想聊点什么？」。
@@ -109,8 +126,10 @@ func TestWelcomeQuotePlaceholderFadeInAndDisable(t *testing.T) {
 	stub.text = "   "
 	stub.ready = true
 	stub.mu.Unlock()
+	app.Signals.Notify(kit.DomainPlugins)
 	tester.Frame()
 	if tester.HasText("想聊点什么？") || tester.HasText("Keep the surface calm.") {
 		t.Fatalf("empty quote should stay clean without legacy fallback, texts=%q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }

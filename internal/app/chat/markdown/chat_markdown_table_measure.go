@@ -1,7 +1,10 @@
-// chat_markdown_table_measure.go 维护 Markdown 表格单元格自然宽度测量与多维版本失效缓存。
+// chat_markdown_table_measure.go 维护 Markdown 表格单元格自然宽度测量、多维版本失效缓存与跨块重建运行时槽位。
 package markdown
 
 import (
+	"sync"
+	"sync/atomic"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
@@ -34,9 +37,46 @@ type TableMeasureCache struct {
 	cellsFlat   []int
 }
 
+type tableRuntimeKey struct {
+	opts  *markdown.Options
+	start int
+}
+
+type tableRuntimeState struct {
+	measure TableMeasureCache
+	grow    tableGrowState
+	scroll  *ui.ScrollState
+}
+
+const tableRuntimeCap = 256
+
+var (
+	tableRuntimeMap   sync.Map
+	tableRuntimeCount atomic.Int32
+)
+
+func lookupTableRuntime(opts *markdown.Options, start int) *tableRuntimeState {
+	if opts == nil {
+		return &tableRuntimeState{scroll: ui.NewScrollState()}
+	}
+	key := tableRuntimeKey{opts: opts, start: start}
+	if raw, ok := tableRuntimeMap.Load(key); ok {
+		return raw.(*tableRuntimeState)
+	}
+	if tableRuntimeCount.Load() >= tableRuntimeCap {
+		tableRuntimeMap.Clear()
+		tableRuntimeCount.Store(0)
+	}
+	fresh := &tableRuntimeState{scroll: ui.NewScrollState()}
+	actual, loaded := tableRuntimeMap.LoadOrStore(key, fresh)
+	if !loaded {
+		tableRuntimeCount.Add(1)
+	}
+	return actual.(*tableRuntimeState)
+}
+
 func (a *view) measureMarkdownTable(
-	c *ui.Context,
-	wrapBox ui.Element,
+	cache *TableMeasureCache,
 	d *parser.Document,
 	tableIdx int,
 	th *markdown.Theme,
@@ -44,12 +84,11 @@ func (a *view) measureMarkdownTable(
 	cwd string,
 	imageRev uint64,
 ) *TableMeasureCache {
-	return a.measureMarkdownTableFor(c, wrapBox, d, tableIdx, th, padX, minCellW, cwd, a.ActiveSessionID(), imageRev)
+	return a.measureMarkdownTableFor(cache, d, tableIdx, th, padX, minCellW, cwd, a.ActiveSessionID(), imageRev)
 }
 
 func (a *view) measureMarkdownTableFor(
-	c *ui.Context,
-	wrapBox ui.Element,
+	mc *TableMeasureCache,
 	d *parser.Document,
 	tableIdx int,
 	th *markdown.Theme,
@@ -57,9 +96,11 @@ func (a *view) measureMarkdownTableFor(
 	cwd, sessionID string,
 	imageRev uint64,
 ) *TableMeasureCache {
+	if mc == nil {
+		mc = &TableMeasureCache{}
+	}
 	b := d.Block(tableIdx)
 	cols := len(b.Align)
-	mc := ui.Local(wrapBox, "mdtbl-measure", func() TableMeasureCache { return TableMeasureCache{} })
 	src := d.Source()[b.Start:b.End]
 	resolveRev := filelink.WorkspaceResolveRevisionFor(a.App, sessionID)
 	linkIconRev := filelink.MarkdownWorkspaceIndexes.Revision.Load()
@@ -95,7 +136,7 @@ func (a *view) measureMarkdownTableFor(
 		}
 		k := 0
 		for cell := r + 1; cell < rb.Next && k < cols; cell = d.Block(cell).Next {
-			w := markdown.MeasureCell(c, cell, rb.Header)
+			w := markdown.MeasureCell(cell, rb.Header)
 			mc.cellsFlat[base+k] = cell
 			mc.ColWidths[k] = max(mc.ColWidths[k], w+2*padX+2)
 			k++
