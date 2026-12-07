@@ -469,3 +469,33 @@ func TestAnnotateRetainedInteractions(t *testing.T) {
 	_ = dragEvents
 	_ = lastDragDX
 }
+
+func TestFloatingToolbarBubbleAboveClickable(t *testing.T) {
+	doc := NewDocument(300, 200)
+	doc.ActiveTool = ToolPen
+	origWidth := doc.StrokeWidth
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			BuildFloatingToolbar("tb-above", doc, p, ToolbarConfig{
+				BubbleSide: BubbleAbove,
+				Labels: ToolbarLabels{
+					Pen: "Pen", Thick: "Thick", ColorBlue: "Blue",
+				},
+			})
+		})
+	}, 640, 260)
+	tester.Frame()
+
+	if err := tester.Click("Thick"); err != nil {
+		t.Fatalf("BubbleAbove 线宽按钮应可点击（不得被 s.Px 钳零遮挡）: %v", err)
+	}
+	if err := tester.Click("Blue"); err != nil {
+		t.Fatalf("BubbleAbove 颜色按钮应可点击: %v", err)
+	}
+	if doc.StrokeWidth <= origWidth || doc.Color != PresetColors[1] {
+		t.Fatalf("点击 BubbleAbove 气泡后属性未更新: width=%v (orig=%v) color=%v", doc.StrokeWidth, origWidth, doc.Color)
+	}
+}

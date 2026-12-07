@@ -91,8 +91,8 @@ func buildPropertiesBubble(key string, doc *Document, p theme.Palette, cfg Toolb
 	var bubble ui.Element
 	bubble = ui.Row().Key(key).Ref(&bubble).Style(
 		s.Position(s.Absolute),
-		s.Left(func() s.Length { return s.Px(metrics.Get().left) }),
-		s.Top(func() s.Length { return s.Px(metrics.Get().top) }),
+		s.Left(func() s.Length { return s.Offset(metrics.Get().left) }),
+		s.Top(func() s.Length { return s.Offset(metrics.Get().top) }),
 		s.Height(bubbleHeight), s.Padding(6, 10), s.Gap(6), s.Radius(12),
 		s.Background(bubbleGlassBg), s.BorderWidth(1), s.BorderColor(glassBorder),
 		s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 32, Spread: 0, Color: glassShadow}),

@@ -125,7 +125,7 @@ func HorizontalScrollThumb[V layout.Float32Value, C layout.Float32Value, H ui.Bo
 		var dragStartWinX, dragStartX, dragStartTravel, dragStartMaxX float32
 		grab := applyKey(ui.Box(), key).Style(
 			hThumbGrabBaseStyle,
-			s.Left(func() s.Length { return s.Px(metrics.Get().left - 4) }),
+			s.Left(func() s.Length { return s.Offset(metrics.Get().left - 4) }),
 			s.Width(func() s.Length { return s.Px(metrics.Get().thumbW + 8) }),
 		).IgnoreInput(func() bool {
 			return !draggingSig.Get() && !readHostHov() && opacityAnim.Get() <= 0.05
@@ -162,7 +162,7 @@ func HorizontalScrollThumb[V layout.Float32Value, C layout.Float32Value, H ui.Bo
 		grab.Children(func() {
 			ui.Box().Style(
 				hThumbPillBaseStyle,
-				s.Bottom(func() s.Length { return s.Px(2 - (heightAnim.Get()-4)/2) }),
+				s.Bottom(func() s.Length { return s.Offset(2 - (heightAnim.Get()-4)/2) }),
 				s.Width(func() s.Length { return s.Px(metrics.Get().thumbW) }),
 				s.Height(func() s.Length { return s.Px(heightAnim.Get()) }),
 				s.Radius(func() float32 { return heightAnim.Get() / 2 }),
