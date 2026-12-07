@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -27,6 +28,19 @@ import (
 	domain "plume/internal/plugin/builtin/collab/spawnsession"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取 Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在视图/绑定内写信号 OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无依赖副作用 StaticEffects=%v", se)
+	}
+}
 
 type memPrefStore struct {
 	mu  sync.Mutex
@@ -240,14 +254,18 @@ func TestSpawnCardPendingWorktreeInheritedAndHandOffCard(t *testing.T) {
 		Details: hoDet, Done: true,
 	}
 
-	dark := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.6)
-		p.Reduced = true
-		ui.Column(c.Key("cards-root")).Fill().Padding(12).Gap(10).Background(p.Shell).Children(func() {
-			h.plugin.BuildToolCard(c, p, m, pendingReq)
-			h.plugin.BuildToolCard(c, p, m, inheritedReq)
-			h.plugin.BuildToolCard(c, p, m, hoReq)
+	darkSig := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			p := theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.6)
+			p.Reduced = true
+			ui.Column().Key("cards-root").Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(10), s.Background(p.Shell),
+			).Children(func() {
+				h.plugin.BuildToolCard(p, m, pendingReq)
+				h.plugin.BuildToolCard(p, m, inheritedReq)
+				h.plugin.BuildToolCard(p, m, hoReq)
+			})
 		})
 	}, 720, 620)
 	tester.SetLocale("zh-Hans")
@@ -305,12 +323,13 @@ func TestSpawnCardPendingWorktreeInheritedAndHandOffCard(t *testing.T) {
 
 	// 明暗双主题切换渲染零 panic 且像素变化。
 	lightPx := tester.Image().RGBAAt(4, 4)
-	dark = true
+	darkSig.Set(true)
 	tester.Frame()
 	darkPx := tester.Image().RGBAAt(4, 4)
 	if lightPx == darkPx {
 		t.Fatalf("expected light and dark background colors to differ: %v == %v", lightPx, darkPx)
 	}
+	assertCleanReactive(t, tester)
 }
 
 func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
@@ -397,25 +416,30 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 		t.Fatal("plugin must match RequestKindOffer via RequestCardContributor")
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	envRev := ui.NewSignal[uint64](0)
+	tester := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		p.Reduced = true
-		ui.Column(c.Key("strips-env-root")).Fill().Padding(12).Gap(10).Background(p.Shell).Children(func() {
+		ui.Column().Key("strips-env-root").Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(10), s.Background(p.Shell),
+		).Children(func() {
 			// BuildComposerAbove 在 Offer 已入审批队列时必须跳过，避免与审批栏叠层重复渲染。
-			h.plugin.BuildComposerAbove(c, p, m, stateplugins.ComposerAboveReq{
+			h.plugin.BuildComposerAbove(p, m, stateplugins.ComposerAboveReq{
 				PaneID: "primary", SessionID: h.origin.ID, Width: 680, Focused: true,
 			})
-			h.plugin.BuildRequestCard(c, p, reqCard)
-			secs := h.plugin.EnvironmentSections(stateplugins.EnvironmentSectionReq{
-				SessionID: h.origin.ID, CWD: h.origin.CWD,
-			}, m)
-			for _, sec := range secs {
-				ui.Text(c, sec.Label).FontSize(12).TextColor(p.Ink)
-				if sec.Render != nil {
-					sec.Render(c, p)
+			h.plugin.BuildRequestCard(p, reqCard)
+			ui.DynamicOn(envRev.Get, func(uint64) {
+				secs := h.plugin.EnvironmentSections(stateplugins.EnvironmentSectionReq{
+					SessionID: h.origin.ID, CWD: h.origin.CWD,
+				}, m)
+				for _, sec := range secs {
+					ui.Text(sec.Label).Style(s.FontSize(12), s.TextColor(p.Ink))
+					if sec.Render != nil {
+						sec.Render(p)
+					}
 				}
-			}
-			h.plugin.BuildGeneralSettingsRows(c, p, m)
+			})
+			h.plugin.BuildGeneralSettingsRows(p, m)
 		})
 	}, 720, 760)
 	tester.SetLocale("zh-Hans")
@@ -511,7 +535,7 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	if len(entries) < 3 {
 		t.Fatalf("expected view-linked + 2 session entries in CmdK, got %d", len(entries))
 	}
-	entries[0].Run(nil)
+	entries[0].Run()
 	opened := h.hostCtx.openedCopy()
 	if len(opened) == 0 || opened[len(opened)-1] != waitChild.ID {
 		t.Fatalf("CmdK view-linked should prioritize waiting session %s, got %v", waitChild.ID, opened)
@@ -579,10 +603,12 @@ func TestOfferBarHandedOffStripEnvSectionSettingsAndDeactivate(t *testing.T) {
 	if len(h.plugin.CmdKEntries(h.origin.ID, m)) != 0 || len(h.plugin.AgentTools()) != 0 {
 		t.Fatal("disabled plugin must expose no CmdK entries or AgentTools")
 	}
+	envRev.Update(func(v uint64) uint64 { return v + 1 })
 	tester.Frame()
 	if tester.HasText("关联会话") || tester.HasText("跑单测会话") {
 		t.Fatalf("disabled plugin should withdraw strips & env section, got %q", tester.Texts())
 	}
+	assertCleanReactive(t, tester)
 }
 
 func initTempGitRepoUI(t *testing.T) string {

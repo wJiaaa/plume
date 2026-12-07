@@ -28,6 +28,20 @@ type Deps struct {
 	ApproveLocalTrust            func(ctx context.Context, pluginID string, devMode bool) error
 	RevokeLocalTrust             func(ctx context.Context, pluginID string) error
 	OnPluginUninstalled          func(pluginID string)
+	SyncHubState                 func()
+}
+
+func notifyAppSignals(s *state.App) {
+	if s != nil {
+		s.Signals.Notify()
+	}
+}
+
+func notifyMarketUI(s *state.App, deps Deps) {
+	if deps.SyncHubState != nil {
+		deps.SyncHubState()
+	}
+	notifyAppSignals(s)
 }
 
 func postUI(s *state.App, fn func()) {
@@ -91,6 +105,7 @@ func StartPromptInNewChat(s *state.App, deps Deps, promptText string) {
 	s.Composer.PendingDraftSet = true
 	s.Composer.PendingFocus = true
 	s.Composer.PendingFocusEnd = true
+	notifyMarketUI(s, deps)
 }
 
 // ClearIconNegativeCache 清理图标加载失败负缓存，并按需清除本地 file: 图标缓存。
@@ -109,6 +124,7 @@ func ClearIconNegativeCache(s *state.App, clearLocalFiles bool) {
 			}
 		}
 	}
+	notifyAppSignals(s)
 }
 
 func refreshAfterMutation(s *state.App, deps Deps, toast string) {
@@ -118,6 +134,7 @@ func refreshAfterMutation(s *state.App, deps Deps, toast string) {
 	if deps.InvalidateAutocompleteCaches != nil {
 		deps.InvalidateAutocompleteCaches()
 	}
+	notifyMarketUI(s, deps)
 	s.PushToast(ui.Toast{Title: toast, Type: "info"})
 }
 
@@ -136,7 +153,9 @@ func SyncAutoUpdateResult(s *state.App, deps Deps, sum coremarket.UpdateAllSumma
 	}
 	if len(sum.Updated) > 0 {
 		refreshAfterMutation(s, deps, fmt.Sprintf("已更新 %d 项扩展", len(sum.Updated)))
+		return
 	}
+	notifyMarketUI(s, deps)
 }
 
 // RunUpdateAllAsync 异步触发市场全量扩展更新检查与安装。
@@ -168,6 +187,7 @@ func EnsureCatalogAsync(s *state.App, force bool) {
 			snap.Installed = s.RT.MarketStore.ListInstalled()
 		}
 		s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+		notifyAppSignals(s)
 		EnsureMissingIconsAsync(s, snap.Entries)
 		return
 	}
@@ -175,6 +195,7 @@ func EnsureCatalogAsync(s *state.App, force bool) {
 		ClearIconNegativeCache(s, true)
 	}
 	s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = true
+	notifyAppSignals(s)
 	client, mktStore, pctx := s.RT.MarketClient, s.RT.MarketStore, lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		snap, _ := client.FetchCatalog(pctx, force)
@@ -184,6 +205,7 @@ func EnsureCatalogAsync(s *state.App, force bool) {
 		postUI(s, func() {
 			s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = false
 			s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
+			notifyAppSignals(s)
 			EnsureMissingIconsAsync(s, snap.Entries)
 		})
 	})
@@ -200,6 +222,7 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry) {
 	}
 	s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading = entry.ID
 	s.AgentRuntime.ExtensionsHub.Market.ReadmeError = ""
+	notifyAppSignals(s)
 	client, pctx := s.RT.MarketClient, lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		text, err := client.FetchReadme(pctx, entry)
@@ -209,10 +232,12 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry) {
 			}
 			if err != nil {
 				s.AgentRuntime.ExtensionsHub.Market.ReadmeError = err.Error()
+				notifyAppSignals(s)
 				return
 			}
 			s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
 			s.AgentRuntime.ExtensionsHub.Market.Readmes[key] = text
+			notifyAppSignals(s)
 		})
 	})
 }
@@ -224,6 +249,7 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 	}
 	s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = entry.ID
 	s.AgentRuntime.ExtensionsHub.ActionError = ""
+	notifyMarketUI(s, deps)
 	client, mktStore, pctx := s.RT.MarketClient, s.RT.MarketStore, lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		res, err := mktStore.Install(pctx, client, entry)
@@ -238,11 +264,13 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 			s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = installed
 			if err != nil {
 				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				notifyMarketUI(s, deps)
 				return
 			}
 			if entry.Kind == coremarket.KindConnector && len(res.MCPServers) > 0 && deps.UpsertMCPServers != nil {
 				if err := deps.UpsertMCPServers(s, res.MCPServers); err != nil {
 					s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+					notifyMarketUI(s, deps)
 					return
 				}
 			}
@@ -259,6 +287,7 @@ func UninstallEntry(s *state.App, deps Deps, entry coremarket.Entry) {
 	it, err := s.RT.MarketStore.Uninstall(entry.ID)
 	if err != nil {
 		s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+		notifyMarketUI(s, deps)
 		return
 	}
 	if it.Kind == coremarket.KindConnector && deps.DeleteMCPServer != nil {

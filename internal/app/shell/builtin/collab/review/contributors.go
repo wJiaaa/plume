@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -61,14 +62,14 @@ func (p *Plugin) CmdKEntries(sessionID string, m locales.Messages) []stateplugin
 		Subtitle: fmt.Sprintf("/review · %s", effortLabel(t, eff)),
 		Keywords: []string{"review", "code review", "pr", "diff", "audit", "审阅", "代码审阅", "评审"},
 		Icon:     icons.FileSearch,
-		Run: func(_ *ui.Context) {
+		Run: func() {
 			p.ExecuteSlashCommand(sid, "review", "")
 		},
 	}}
 }
 
 // HandleGlobalShortcut 代码审阅不占用全局快捷键。
-func (p *Plugin) HandleGlobalShortcut(_ *ui.Context, _ string) bool {
+func (p *Plugin) HandleGlobalShortcut(_ string) bool {
 	return false
 }
 
@@ -195,49 +196,69 @@ func (p *Plugin) deliverReviewPrompt(sessionID, promptText string) bool {
 // --- SettingsContributor ---
 
 // BuildSettingsBody 在「设置 › 插件 › 代码审阅」渲染默认审阅力度三档切换、当前力度说明与命令提示。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil {
-		return
-	}
-	t := textForUI(c, m)
+func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
+	t := textForUI(m)
 	cur := p.DefaultEffort()
-	selected := effortIndex(cur)
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
+	selectedSig := ui.NewSignal(effortIndex(cur))
+	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
 
 	labels := []string{
 		t.EffortLow,
 		t.EffortMedium,
 		t.EffortHigh,
 	}
+	effortForIndex := func(idx int) reviewdomain.Effort {
+		if idx >= 0 && idx < len(effortOrder) {
+			return effortOrder[idx]
+		}
+		return reviewdomain.DefaultEffort
+	}
 
-	ui.Column(c.Key("review-settings")).FillWidth().Gap(theme.Space12).Children(func() {
+	ui.Column().Key("review-settings").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		// 1. 默认审阅力度切换行（low / medium / high）。
-		ui.Row(c.Key("review-settings-effort")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Wrap().Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space8).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, t.EffortLabel).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
-				display.Badge(c, pal, display.BadgeSpec{
-					Key:  "review-effort-badge",
-					Text: effortLabel(t, cur),
-					Tone: display.BadgeNeutral,
+		ui.Row().Key("review-settings-effort").Style(
+			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.Wrap(true),
+		).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text(t.EffortLabel).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink))
+				ui.DynamicOn(selectedSig.Get, func(idx int) {
+					display.Badge(pal, display.BadgeSpec{
+						Key:  "review-effort-badge",
+						Text: effortLabel(t, effortForIndex(idx)),
+						Tone: display.BadgeNeutral,
+					})
 				})
 			})
 
-			if form.Segmented(c, pal, "review-effort-seg", &selected, labels, true, reduced) {
-				if selected >= 0 && selected < len(effortOrder) {
-					_ = p.SetDefaultEffort(effortOrder[selected])
+			form.Segmented(pal, "review-effort-seg", selectedSig, labels, true, reduced, func(idx int) {
+				if idx >= 0 && idx < len(effortOrder) {
+					_ = p.SetDefaultEffort(effortOrder[idx])
 				}
-			}
+			})
 		})
 
 		// 2. 当前力度说明 + 命令用法提示。
-		ui.Column(c.Key("review-settings-desc")).FillWidth().Gap(theme.Space6).
-			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Text(c, effortDesc(t, cur)).FontSize(theme.FontLabel).LineHeight(1.45).TextColor(pal.InkMuted)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-				ui.Text(c, t.UsageLabel).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(pal.InkFaint).SingleLine()
-				ui.Box(c).Height(theme.HeightXS).Padding(0, theme.Space6).Radius(pal.RXS).
-					Background(pal.Card).Border(1, pal.LineSoft).Center().Shrink(0).Children(func() {
-					ui.Text(c, t.UsageHint).Font("monospace").FontSize(theme.FontMicro).TextColor(pal.Ink).SingleLine()
+		ui.Column().Key("review-settings-desc").Style(
+			s.Width(s.Fill), s.Gap(theme.Space6),
+			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+		).Children(func() {
+			ui.Text(func() string {
+				return effortDesc(t, effortForIndex(selectedSig.Get()))
+			}).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(pal.InkMuted))
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
+				ui.Text(t.UsageLabel).Style(
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+					s.TextColor(pal.InkFaint), s.SingleLine(true),
+				)
+				ui.Box().Style(
+					s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Radius(pal.RXS),
+					s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				).Children(func() {
+					ui.Text(t.UsageHint).Style(
+						s.Font("monospace"), s.FontSize(theme.FontMicro),
+						s.TextColor(pal.Ink), s.SingleLine(true),
+					)
 				})
 			})
 		})

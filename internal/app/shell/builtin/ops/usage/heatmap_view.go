@@ -4,6 +4,7 @@ package usage
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -11,10 +12,10 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func heatmapLevelColors(pal theme.Palette) [5]ui.Color {
+func heatmapLevelColors(pal theme.Palette) [5]s.Color {
 	empty := pal.Ink.Alpha(theme.Lerp(0.06, 0.09, pal.DarkMix))
 	base := pal.Accent
-	return [5]ui.Color{
+	return [5]s.Color{
 		empty,
 		base.Alpha(theme.Lerp(0.24, 0.28, pal.DarkMix)),
 		base.Alpha(theme.Lerp(0.46, 0.50, pal.DarkMix)),
@@ -23,45 +24,90 @@ func heatmapLevelColors(pal theme.Palette) [5]ui.Color {
 	}
 }
 
-func (p *Plugin) buildHeatmapCard(c *ui.Context, pal theme.Palette, m locales.Messages) {
+type shapedMonthLabel struct {
+	week int
+	draw func(pt *ui.Painter, x, y float32, col s.Color)
+}
+
+func (p *Plugin) buildHeatmapCard(pal theme.Palette, m locales.Messages) {
 	hm := p.report.Heatmap
 	lvlCols := heatmapLevelColors(pal)
 
-	ui.Column(c.Key("usage-heatmap-card")).FillWidth().Padding(theme.Space16).Gap(theme.Space10).
-		Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Row(c.Key("usage-heatmap-hdr")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(theme.Space2).Children(func() {
-				ui.Text(c, m.UsageHeatmapTitle()).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
-				ui.Text(c, m.UsageHeatmapNote()).FontSize(theme.FontMicro).TextColor(pal.InkFaint)
+	ui.Column().Key("usage-heatmap-card").Style(
+		s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space10),
+		s.Radius(pal.RCard), s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+	).Children(func() {
+		ui.Row().Key("usage-heatmap-hdr").Style(
+			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true),
+		).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
+				ui.Text(m.UsageHeatmapTitle()).Style(
+					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(pal.Ink),
+				)
+				ui.Text(m.UsageHeatmapNote()).Style(s.FontSize(theme.FontMicro), s.TextColor(pal.InkFaint))
 			})
 			// 悬停单日明细读数条
-			if p.hoveredHeatIdx >= 0 && p.hoveredHeatIdx < len(hm.Cells) {
-				cell := hm.Cells[p.hoveredHeatIdx]
-				if !cell.InFuture {
-					ui.Text(c, fmt.Sprintf("%s · %s tok · %s · %d req",
-						cell.Date, formatCompactInt(cell.Tokens), formatCost(cell.Cost, false), cell.Requests,
-					)).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(pal.Ink).NoWrap()
+			ui.DynamicOn(p.hoveredHeatSig.Get, func(idx int) {
+				if idx < 0 || idx >= len(hm.Cells) {
+					return
 				}
-			}
+				cell := hm.Cells[idx]
+				if cell.InFuture {
+					return
+				}
+				ui.Text(fmt.Sprintf("%s · %s tok · %s · %d req",
+					cell.Date, formatCompactInt(cell.Tokens), formatCost(cell.Cost, false), cell.Requests,
+				)).Style(
+					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+					s.TextColor(pal.Ink), s.NoWrap(true),
+				)
+			})
 		})
 
 		// 53×7 自绘网格画布
-		canvas := ui.Box(c.Key("usage-heatmap-canvas")).FillWidth().Height(112).Cursor(ui.CursorPointer)
-		if px, py, over := canvas.PointerPosition(); over {
+		canvas := ui.Box().Key("usage-heatmap-canvas").Style(
+			s.Width(s.Fill), s.Height(112), s.Cursor(s.CursorPointer),
+		)
+		canvas.OnPointerMove(func(px, py float32) {
 			if b := canvas.Bounds(); b.W > 0 && b.H > 0 {
-				p.hoveredHeatIdx = hitTestHeatmapCell(px, py, b, hm.Weeks)
+				idx := hitTestHeatmapCell(px, py, b, hm.Weeks)
+				if idx != p.hoveredHeatIdx {
+					p.hoveredHeatIdx = idx
+					p.hoveredHeatSig.Set(idx)
+				}
 			}
-		} else {
-			p.hoveredHeatIdx = -1
-		}
+		})
+		canvas.OnHover(func(in bool) {
+			if !in && p.hoveredHeatIdx != -1 {
+				p.hoveredHeatIdx = -1
+				p.hoveredHeatSig.Set(-1)
+			}
+		})
+		ui.Watch(p.hoveredHeatSig.Get, func(_, _ int) {
+			canvas.Repaint()
+		})
 
-		hoveredIdx := p.hoveredHeatIdx
 		hiddenLevels := map[int]bool{}
 		for lvl, h := range p.hiddenHeatLvl {
 			hiddenLevels[lvl] = h
 		}
 		monthInk := pal.InkFaint
 		hoverRing := pal.Ink
+
+		c := ui.Current()
+		monthLayouts := make([]shapedMonthLabel, 0, len(hm.MonthLabels))
+		if c != nil {
+			labelStyle := s.FontSize(theme.FontMicro)
+			for _, ml := range hm.MonthLabels {
+				layout := c.ShapeText(fmt.Sprintf("%dM", ml.Month), labelStyle, 0)
+				monthLayouts = append(monthLayouts, shapedMonthLabel{
+					week: ml.Week,
+					draw: func(pt *ui.Painter, x, y float32, col s.Color) {
+						pt.Text(layout, x, y, col)
+					},
+				})
+			}
+		}
 
 		canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
 			if hm.Weeks <= 0 || len(hm.Cells) == 0 || r.W <= 0 || r.H <= 0 {
@@ -79,11 +125,12 @@ func (p *Plugin) buildHeatmapCard(c *ui.Context, pal theme.Palette, m locales.Me
 			}
 			stepY := cellSize + gap
 
-			for _, ml := range hm.MonthLabels {
-				mx := r.X + float32(ml.Week)*stepX
-				pt.Text(mx, r.Y+11, fmt.Sprintf("%dM", ml.Month), theme.FontMicro, monthInk)
+			for _, ml := range monthLayouts {
+				mx := r.X + float32(ml.week)*stepX
+				ml.draw(pt, mx, r.Y+1, monthInk)
 			}
 
+			hoveredIdx := p.hoveredHeatSig.Peek()
 			for idx, cell := range hm.Cells {
 				if cell.InFuture {
 					continue
@@ -97,31 +144,35 @@ func (p *Plugin) buildHeatmapCard(c *ui.Context, pal theme.Palette, m locales.Me
 				}
 				pt.Fill(cr, col, 2)
 				if idx == hoveredIdx {
-					pt.Stroke(cr, hoverRing, 2, 1.2)
+					pt.Border(cr, hoverRing, 1.2, 2)
 				}
 			}
 		})
 
 		// 热度层级图例（支持点击切换显隐高亮）
-		ui.Row(c.Key("usage-heatmap-legend")).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+		ui.Row().Key("usage-heatmap-legend").Style(
+			s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space6),
+		).Children(func() {
 			for lvl := 0; lvl < len(lvlCols); lvl++ {
 				level := lvl
 				hidden := p.hiddenHeatLvl[level]
-				btn := ui.ButtonBase(c.Key(fmt.Sprintf("usage-heat-lvl-%d", level))).
-					Height(theme.HeightXS).Padding(0, theme.Space6).Gap(theme.Space4).Radius(pal.RSM).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(fmt.Sprintf("L%d", level))
+				attrs := []s.Attr{
+					s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.Gap(theme.Space4),
+					s.Radius(pal.RSM), s.Align(s.Center), s.Cursor(s.CursorPointer),
+					s.Background(s.Transparent), s.Hover(s.Background(pal.CardHover)),
+				}
 				if hidden {
-					btn.Opacity(0.35)
+					attrs = append(attrs, s.Opacity(0.35))
 				}
-				pal.Hover(btn)
-				btn.Children(func() {
-					ui.Box(c).Size(10, 10).Radius(2).Background(lvlCols[level])
-					ui.Text(c, fmt.Sprintf("L%d", level)).FontSize(theme.FontMicro).TextColor(pal.InkFaint)
+				btn := ui.ButtonBase().Key(fmt.Sprintf("usage-heat-lvl-%d", level)).Style(attrs...).Label(fmt.Sprintf("L%d", level))
+				pal.Hover(btn).Children(func() {
+					ui.Box().Style(s.Width(10), s.Height(10), s.Radius(2), s.Background(lvlCols[level]))
+					ui.Text(fmt.Sprintf("L%d", level)).Style(s.FontSize(theme.FontMicro), s.TextColor(pal.InkFaint))
 				})
-				if btn.Clicked() {
+				btn.OnClick(func() {
 					p.hiddenHeatLvl[level] = !p.hiddenHeatLvl[level]
-					c.Invalidate()
-				}
+					p.bumpUI()
+				})
 			}
 		})
 	})

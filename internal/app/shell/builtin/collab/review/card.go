@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -30,11 +31,8 @@ func (p *Plugin) MatchToolCard(req stateplugins.ToolCardReq) bool {
 }
 
 // BuildToolCard 渲染 ReviewBriefCard：展示审阅简报背景、关注点、涉及文件数与已批准计划标签，并支持一键打开右侧预览。
-func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
-	if c == nil {
-		return
-	}
-	t := textForUI(c, m)
+func (p *Plugin) BuildToolCard(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
+	t := textForUI(m)
 	det := parseBriefDetails(req)
 	if det.Path != "" && req.Done && !req.IsError {
 		p.recordSessionBrief(req.SessionID, det)
@@ -52,33 +50,43 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 	canPreview := !req.IsError && strings.TrimSpace(det.Path) != ""
 	statusLabel, statusTone, leadIcon, iconCol := briefCardVisualState(t, pal, req)
 
-	ui.Column(c.Key(cardKey)).FillWidth().Radius(pal.RCard).
-		Background(pal.Card).Border(1, pal.LineSoft).Clip().Children(func() {
+	ui.Column().Key(cardKey).Style(
+		s.Width(s.Fill), s.Radius(pal.RCard),
+		s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Overflow(s.Clip),
+	).Children(func() {
 		// 1. 头部行：图标 + 标题 + 状态/文件数/计划标签 + 预览按钮。
-		ui.Row(c.Key(cardKey+"-hdr")).FillWidth().Padding(theme.Space8, theme.Space12).
-			AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Box(c).Size(24, 24).Radius(pal.RSM).Background(pal.Elevated).Border(1, pal.LineSoft).
-				Center().Shrink(0).Children(func() {
-				ui.Icon(c, leadIcon).Size(13.5, 13.5).TextColor(iconCol)
+		ui.Row().Key(cardKey+"-hdr").Style(
+			s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12),
+			s.Align(s.Center), s.Gap(theme.Space8),
+		).Children(func() {
+			ui.Box().Style(
+				s.Width(24), s.Height(24), s.Radius(pal.RSM),
+				s.Background(pal.Elevated), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			).Children(func() {
+				ui.Icon(leadIcon).Style(s.Width(13.5), s.Height(13.5), s.TextColor(iconCol))
 			})
 
-			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(theme.Space6).Wrap().Children(func() {
-				ui.Text(c, t.BriefTitle).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink).SingleLine()
-				display.Badge(c, pal, display.BadgeSpec{
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
+				ui.Text(t.BriefTitle).Style(
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
+					s.TextColor(pal.Ink), s.SingleLine(true),
+				)
+				display.Badge(pal, display.BadgeSpec{
 					Key:  cardKey + "-status",
 					Text: statusLabel,
 					Tone: statusTone,
 					Dot:  true,
 				})
 				if det.FileCount > 0 {
-					display.Badge(c, pal, display.BadgeSpec{
+					display.Badge(pal, display.BadgeSpec{
 						Key:  cardKey + "-files-cnt",
 						Text: fileCountLabel(t, det.FileCount),
 						Tone: display.BadgeNeutral,
 					})
 				}
 				if det.HasApprovedPlan {
-					display.Badge(c, pal, display.BadgeSpec{
+					display.Badge(pal, display.BadgeSpec{
 						Key:  cardKey + "-plan",
 						Text: t.BriefPlanBadge,
 						Tone: display.BadgeInfo,
@@ -88,7 +96,7 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 
 			if canPreview {
 				intentPath := det.Path
-				action.Button(c, pal, action.ButtonSpec{
+				action.Button(pal, action.ButtonSpec{
 					Key:     cardKey + "-preview",
 					Label:   t.PreviewIntentBtn,
 					Tooltip: t.PreviewIntentTip,
@@ -96,7 +104,7 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 					Tone:    action.ToneOutline,
 					Size:    action.SizeSM,
 					OnClick: func() {
-						p.openIntentPreview(c, intentPath)
+						p.openIntentPreview(intentPath)
 					},
 				})
 			}
@@ -109,9 +117,11 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 				errText = strings.TrimSpace(req.Summary)
 			}
 			if errText != "" {
-				ui.Column(c.Key(cardKey+"-err")).FillWidth().Padding(theme.Space8, theme.Space12).
-					BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-					ui.Text(c, errText).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(pal.Danger)
+				ui.Column().Key(cardKey+"-err").Style(
+					s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12),
+					s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+				).Children(func() {
+					ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(pal.Danger))
 				})
 			}
 			return
@@ -121,16 +131,18 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 		if !hasBody {
 			return
 		}
-		ui.Column(c.Key(cardKey+"-body")).FillWidth().Padding(theme.Space8, theme.Space12).Gap(theme.Space8).
-			BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
+		ui.Column().Key(cardKey+"-body").Style(
+			s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8),
+			s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+		).Children(func() {
 			if det.Background != "" {
-				buildBriefFieldRow(c, pal, cardKey+"-bg", t.BriefBackground, clipRunes(det.Background, briefCardMaxBgRunes))
+				buildBriefFieldRow(pal, cardKey+"-bg", t.BriefBackground, clipRunes(det.Background, briefCardMaxBgRunes))
 			}
 			if det.Focus != "" {
-				buildBriefFieldRow(c, pal, cardKey+"-focus", t.BriefFocus, clipRunes(det.Focus, briefCardMaxFocusRunes))
+				buildBriefFieldRow(pal, cardKey+"-focus", t.BriefFocus, clipRunes(det.Focus, briefCardMaxFocusRunes))
 			}
 			if len(det.Files) > 0 {
-				buildBriefFilesRow(c, pal, cardKey+"-files", t.BriefFiles, det.Files)
+				buildBriefFilesRow(pal, cardKey+"-files", t.BriefFiles, det.Files)
 			}
 			if canPreview {
 				intentPath := det.Path
@@ -138,24 +150,25 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 				if strings.TrimSpace(relLabel) == "" {
 					relLabel = reviewdomain.IntentRelPath
 				}
-				link := ui.ButtonBase(c.Key(cardKey+"-path-link")).FillWidth().Padding(theme.Space4, theme.Space6).
-					Radius(pal.RSM).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(relLabel)
-				bg := ui.Transparent
-				if link.Pressed() {
-					bg = pal.Elevated
-				} else if link.Hovered() || link.Focused() {
-					bg = pal.CardHover
-				}
-				pal.Hover(link.Background(bg))
-				link.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-						ui.Icon(c, icons.FileText).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
-						ui.Text(c, relLabel).Font("monospace").FontSize(theme.FontLabel).TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
-						ui.Icon(c, icons.ArrowUpRight).Size(12, 12).TextColor(pal.InkFaint).Shrink(0)
+				link := ui.ButtonBase().Key(cardKey+"-path-link").Style(
+					s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6), s.Radius(pal.RSM),
+					s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
+					s.Hover(s.Background(pal.CardHover)),
+					s.Focused(s.Background(pal.CardHover)),
+					s.Pressed(s.Background(pal.Elevated)),
+				).Label(relLabel)
+				pal.Hover(link).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+						ui.Icon(icons.FileText).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkFaint), s.NoShrink(true))
+						ui.Text(relLabel).Style(
+							s.Font("monospace"), s.FontSize(theme.FontLabel),
+							s.TextColor(pal.InkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						)
+						ui.Icon(icons.ArrowUpRight).Style(s.Width(12), s.Height(12), s.TextColor(pal.InkFaint), s.NoShrink(true))
 					})
 				})
 				link.OnClick(func() {
-					p.openIntentPreview(c, intentPath)
+					p.openIntentPreview(intentPath)
 				})
 			}
 		})
@@ -168,18 +181,18 @@ func (p *Plugin) MatchDeliveryRow(_ stateplugins.DeliveryRowReq) bool {
 }
 
 // BuildDeliveryRow 代码审阅插件不自定义后台投递行。
-func (p *Plugin) BuildDeliveryRow(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ stateplugins.DeliveryRowReq) {
+func (p *Plugin) BuildDeliveryRow(_ theme.Palette, _ locales.Messages, _ stateplugins.DeliveryRowReq) {
 }
 
-func (p *Plugin) openIntentPreview(c *ui.Context, intentPath string) {
+func (p *Plugin) openIntentPreview(intentPath string) {
 	clean := filepath.FromSlash(strings.TrimSpace(intentPath))
 	if clean == "" || p.app == nil || p.shellHost.OpenFilePreview == nil {
 		return
 	}
-	p.shellHost.OpenFilePreview(c, clean)
+	p.shellHost.OpenFilePreview(clean)
 }
 
-func briefCardVisualState(t uiText, pal theme.Palette, req stateplugins.ToolCardReq) (string, display.BadgeTone, *ui.SVG, ui.Color) {
+func briefCardVisualState(t uiText, pal theme.Palette, req stateplugins.ToolCardReq) (string, display.BadgeTone, *ui.SVG, s.Color) {
 	if req.IsError {
 		return t.BriefFailed, display.BadgeDanger, icons.CircleAlert, pal.Danger
 	}
@@ -189,33 +202,43 @@ func briefCardVisualState(t uiText, pal theme.Palette, req stateplugins.ToolCard
 	return t.BriefReady, display.BadgeSuccess, icons.FileSearch, pal.InkMuted
 }
 
-func buildBriefFieldRow(c *ui.Context, pal theme.Palette, key, label, value string) {
-	ui.Column(c.Key(key)).FillWidth().Gap(theme.Space2).Children(func() {
-		ui.Text(c, label).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(pal.InkFaint)
-		ui.Text(c, value).FontSize(theme.FontCaption).LineHeight(1.45).TextColor(pal.Ink)
+func buildBriefFieldRow(pal theme.Palette, key, label, value string) {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+		ui.Text(label).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(pal.InkFaint))
+		ui.Text(value).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(pal.Ink))
 	})
 }
 
-func buildBriefFilesRow(c *ui.Context, pal theme.Palette, key, label string, files []string) {
+func buildBriefFilesRow(pal theme.Palette, key, label string, files []string) {
 	shown := files
 	overflow := 0
 	if len(shown) > briefCardMaxFilesShown {
 		overflow = len(shown) - briefCardMaxFilesShown
 		shown = shown[:briefCardMaxFilesShown]
 	}
-	ui.Column(c.Key(key)).FillWidth().Gap(theme.Space4).Children(func() {
-		ui.Text(c, label).FontSize(theme.FontLabel).FontWeight(theme.WeightMedium).TextColor(pal.InkFaint)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space4).Wrap().Children(func() {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		ui.Text(label).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(pal.InkFaint))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4), s.Wrap(true)).Children(func() {
 			for idx, f := range shown {
-				ui.Box(c.Key(fmt.Sprintf("%s-item-%d", key, idx))).Padding(theme.Space2, theme.Space6).
-					Radius(pal.RXS).Background(pal.Elevated).Border(1, pal.LineSoft).Shrink(0).Children(func() {
-					ui.Text(c, filepath.Base(f)).Font("monospace").FontSize(theme.FontMicro).TextColor(pal.InkMuted).SingleLine()
+				ui.Box().Key(fmt.Sprintf("%s-item-%d", key, idx)).Style(
+					s.Padding(theme.Space2, theme.Space6), s.Radius(pal.RXS),
+					s.Background(pal.Elevated), s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.NoShrink(true),
+				).Children(func() {
+					ui.Text(filepath.Base(f)).Style(
+						s.Font("monospace"), s.FontSize(theme.FontMicro),
+						s.TextColor(pal.InkMuted), s.SingleLine(true),
+					)
 				})
 			}
 			if overflow > 0 {
-				ui.Box(c.Key(key+"-more")).Padding(theme.Space2, theme.Space6).
-					Radius(pal.RXS).Background(pal.Elevated).Shrink(0).Children(func() {
-					ui.Text(c, fmt.Sprintf("+%d", overflow)).Font("monospace").FontSize(theme.FontMicro).TextColor(pal.InkFaint).SingleLine()
+				ui.Box().Key(key+"-more").Style(
+					s.Padding(theme.Space2, theme.Space6), s.Radius(pal.RXS),
+					s.Background(pal.Elevated), s.NoShrink(true),
+				).Children(func() {
+					ui.Text(fmt.Sprintf("+%d", overflow)).Style(
+						s.Font("monospace"), s.FontSize(theme.FontMicro),
+						s.TextColor(pal.InkFaint), s.SingleLine(true),
+					)
 				})
 			}
 		})

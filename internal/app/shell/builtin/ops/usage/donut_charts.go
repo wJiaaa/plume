@@ -4,6 +4,7 @@ package usage
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
 
@@ -12,21 +13,30 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildDonutChartsRow(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	ui.Row(c.Key("usage-donuts-row")).FillWidth().Wrap().Gap(theme.Space12).AlignItems(ui.Stretch).Children(func() {
-		p.buildTokenPartsDonut(c, pal, m)
-		p.buildTimingDonut(c, pal, m)
+func (p *Plugin) buildDonutChartsRow(pal theme.Palette, m locales.Messages) {
+	ui.Row().Key("usage-donuts-row").Style(
+		s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space12), s.Align(s.Stretch),
+	).Children(func() {
+		p.buildTokenPartsDonut(pal, m)
+		p.buildTimingDonut(pal, m)
 	})
 }
 
-func (p *Plugin) buildTokenPartsDonut(c *ui.Context, pal theme.Palette, m locales.Messages) {
+func (p *Plugin) buildTokenPartsDonut(pal theme.Palette, m locales.Messages) {
 	tb := p.report.TokenParts
-	ui.Column(c.Key("usage-token-donut-card")).Grow(1).Basis(300).MinWidth(260).
-		Padding(theme.Space16).Gap(theme.Space12).Radius(pal.RCard).
-		Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Row(c.Key("usage-token-donut-hdr")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-			ui.Text(c, m.UsageTokenPartsTitle()).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(pal.Ink).Grow(1).MinWidth(0)
-			display.Badge(c, pal, display.BadgeSpec{
+	ui.Column().Key("usage-token-donut-card").Style(
+		s.Grow(1), s.Basis(300), s.MinWidth(260),
+		s.Padding(theme.Space16), s.Gap(theme.Space12), s.Radius(pal.RCard),
+		s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+	).Children(func() {
+		ui.Row().Key("usage-token-donut-hdr").Style(
+			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8),
+		).Children(func() {
+			ui.Text(m.UsageTokenPartsTitle()).Style(
+				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
+				s.TextColor(pal.Ink), s.Grow(1), s.MinWidth(0),
+			)
+			display.Badge(pal, display.BadgeSpec{
 				Key:  "usage-cache-share-badge",
 				Text: fmt.Sprintf("%s %.1f%%", m.UsageCacheInputShare(), tb.CacheInputShare*100),
 				Tone: display.BadgeSuccess,
@@ -34,7 +44,7 @@ func (p *Plugin) buildTokenPartsDonut(c *ui.Context, pal theme.Palette, m locale
 		})
 
 		values := make([]float64, 0, len(tb.Slices))
-		colors := make([]ui.Color, 0, len(tb.Slices))
+		colors := make([]s.Color, 0, len(tb.Slices))
 		var visibleTotal float64
 		for i, sl := range tb.Slices {
 			if p.hiddenTokenPart[sl.Key] || sl.Value <= 0 {
@@ -45,16 +55,20 @@ func (p *Plugin) buildTokenPartsDonut(c *ui.Context, pal theme.Palette, m locale
 			visibleTotal += sl.Value
 		}
 
-		ui.Row(c.Key("usage-token-donut-body")).FillWidth().Gap(theme.Space12).AlignItems(ui.Center).Children(func() {
-			drawDonut(c, pal, "usage-token-ring", values, colors, formatCompactFloat(visibleTotal))
-			ui.Column(c.Key("usage-token-legend")).Grow(1).MinWidth(0).Gap(theme.Space4).Children(func() {
+		ui.Row().Key("usage-token-donut-body").Style(
+			s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center),
+		).Children(func() {
+			drawDonut(pal, "usage-token-ring", values, colors, formatCompactFloat(visibleTotal))
+			ui.Column().Key("usage-token-legend").Style(
+				s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4),
+			).Children(func() {
 				for i, sl := range tb.Slices {
 					key := sl.Key
 					label := tokenPartLabel(m, key)
 					valStr := fmt.Sprintf("%s (%.0f%%)", formatCompactFloat(sl.Value), sl.Share*100)
-					buildLegendToggle(c, pal, "usage-tp-"+key, label, valStr, seriesColorAt(pal, i), p.hiddenTokenPart[key], func() {
+					buildLegendToggle(pal, "usage-tp-"+key, label, valStr, seriesColorAt(pal, i), p.hiddenTokenPart[key], func() {
 						p.hiddenTokenPart[key] = !p.hiddenTokenPart[key]
-						c.Invalidate()
+						p.bumpUI()
 					})
 				}
 			})
@@ -62,16 +76,20 @@ func (p *Plugin) buildTokenPartsDonut(c *ui.Context, pal theme.Palette, m locale
 	})
 }
 
-func (p *Plugin) buildTimingDonut(c *ui.Context, pal theme.Palette, m locales.Messages) {
+func (p *Plugin) buildTimingDonut(pal theme.Palette, m locales.Messages) {
 	tm := p.report.Timing
-	ui.Column(c.Key("usage-timing-donut-card")).Grow(1).Basis(300).MinWidth(260).
-		Padding(theme.Space16).Gap(theme.Space12).Radius(pal.RCard).
-		Background(pal.Card).Border(1, pal.LineSoft).Children(func() {
-		ui.Text(c, m.UsageTimingTitle()).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(pal.Ink)
+	ui.Column().Key("usage-timing-donut-card").Style(
+		s.Grow(1), s.Basis(300), s.MinWidth(260),
+		s.Padding(theme.Space16), s.Gap(theme.Space12), s.Radius(pal.RCard),
+		s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+	).Children(func() {
+		ui.Text(m.UsageTimingTitle()).Style(
+			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(pal.Ink),
+		)
 
-		stageCols := []ui.Color{theme.AccentAmber, theme.AccentViolet, theme.AccentBlue, theme.AccentEmerald}
+		stageCols := []s.Color{theme.AccentAmber, theme.AccentViolet, theme.AccentBlue, theme.AccentEmerald}
 		values := make([]float64, 0, len(tm.Slices))
-		colors := make([]ui.Color, 0, len(tm.Slices))
+		colors := make([]s.Color, 0, len(tm.Slices))
 		var visibleTotal float64
 		for i, sl := range tm.Slices {
 			if p.hiddenTiming[sl.Key] || sl.Value <= 0 {
@@ -82,35 +100,41 @@ func (p *Plugin) buildTimingDonut(c *ui.Context, pal theme.Palette, m locales.Me
 			visibleTotal += sl.Value
 		}
 
-		ui.Row(c.Key("usage-timing-donut-body")).FillWidth().Gap(theme.Space12).AlignItems(ui.Center).Children(func() {
-			drawDonut(c, pal, "usage-timing-ring", values, colors, formatDurationMS(int64(visibleTotal)))
-			ui.Column(c.Key("usage-timing-legend")).Grow(1).MinWidth(0).Gap(theme.Space6).Children(func() {
+		ui.Row().Key("usage-timing-donut-body").Style(
+			s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center),
+		).Children(func() {
+			drawDonut(pal, "usage-timing-ring", values, colors, formatDurationMS(int64(visibleTotal)))
+			ui.Column().Key("usage-timing-legend").Style(
+				s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6),
+			).Children(func() {
 				for i, sl := range tm.Slices {
 					key := sl.Key
 					label := timingStageLabel(m, key)
 					valStr := fmt.Sprintf("%s (%.0f%%)", formatDurationMS(int64(sl.Value)), sl.Share*100)
-					buildLegendToggle(c, pal, "usage-tm-"+key, label, valStr, stageCols[i%len(stageCols)], p.hiddenTiming[key], func() {
+					buildLegendToggle(pal, "usage-tm-"+key, label, valStr, stageCols[i%len(stageCols)], p.hiddenTiming[key], func() {
 						p.hiddenTiming[key] = !p.hiddenTiming[key]
-						c.Invalidate()
+						p.bumpUI()
 					})
 				}
 			})
 		})
 
 		// 会话数（含归档）/ 轮次 / 工具数
-		ui.Row(c.Key("usage-timing-meta")).FillWidth().Wrap().Gap(theme.Space8).
-			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-			display.Badge(c, pal, display.BadgeSpec{
+		ui.Row().Key("usage-timing-meta").Style(
+			s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8),
+			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+		).Children(func() {
+			display.Badge(pal, display.BadgeSpec{
 				Key:  "usage-meta-sessions",
 				Text: fmt.Sprintf("%s %d (%d)", m.UsageStatSessions(), tm.SessionCount, tm.ArchivedSessions),
 				Tone: display.BadgeNeutral,
 			})
-			display.Badge(c, pal, display.BadgeSpec{
+			display.Badge(pal, display.BadgeSpec{
 				Key:  "usage-meta-turns",
 				Text: fmt.Sprintf("%s %d", m.UsageStatTurns(), tm.TotalTurns),
 				Tone: display.BadgeNeutral,
 			})
-			display.Badge(c, pal, display.BadgeSpec{
+			display.Badge(pal, display.BadgeSpec{
 				Key:  "usage-meta-tools",
 				Text: fmt.Sprintf("%s %d", m.UsageStatTools(), tm.TotalTools),
 				Tone: display.BadgeNeutral,
@@ -119,10 +143,13 @@ func (p *Plugin) buildTimingDonut(c *ui.Context, pal theme.Palette, m locales.Me
 	})
 }
 
-func drawDonut(c *ui.Context, pal theme.Palette, key string, values []float64, colors []ui.Color, centerText string) {
+func drawDonut(pal theme.Palette, key string, values []float64, colors []s.Color, centerText string) {
 	slices := chart.Pie(values, 0.03)
 	trackCol := pal.Ink.Alpha(0.08)
-	box := ui.Box(c.Key(key)).Size(124, 124).Shrink(0).Center()
+	box := ui.Box().Key(key).Style(
+		s.Width(124), s.Height(124), s.NoShrink(true),
+		s.Align(s.Center), s.Justify(s.Center),
+	)
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		outer := min(r.W, r.H) * 0.46
@@ -140,7 +167,10 @@ func drawDonut(c *ui.Context, pal theme.Palette, key string, values []float64, c
 		}
 	})
 	box.Children(func() {
-		ui.Text(c, centerText).FontSize(theme.FontLabel).FontWeight(theme.WeightSemibold).TextColor(pal.Ink).NoWrap()
+		ui.Text(centerText).Style(
+			s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold),
+			s.TextColor(pal.Ink), s.NoWrap(true),
+		)
 	})
 }
 

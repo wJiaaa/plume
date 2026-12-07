@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -61,8 +62,8 @@ type Plugin struct {
 	groupIdx          int
 	refreshIdx        int // 0=手刷, 1=5s, 2=30s, 3=60s
 	refreshSec        atomic.Int64
-	searchHandle      ui.Handle
-	providerBtnHandle ui.Handle
+	searchHandle      ui.Element
+	providerBtnHandle ui.Element
 	providerMenuOpen  bool
 	datePickerOpen    bool
 	exportBusy        bool
@@ -76,6 +77,22 @@ type Plugin struct {
 	hoveredHeatIdx  int
 	report          domain.Report
 	reportSig       uint64
+
+	// 1.0 响应式信号（主线程独占，惰性初始化，零锁）
+	revSig              *ui.Signal[uint64]
+	rangeSig            *ui.Signal[int]
+	metricSig           *ui.Signal[int]
+	groupSig            *ui.Signal[int]
+	refreshSig          *ui.Signal[int]
+	querySig            *ui.Signal[string]
+	startDateSig        *ui.Signal[string]
+	endDateSig          *ui.Signal[string]
+	datePickerOpenSig   *ui.Signal[bool]
+	providerMenuOpenSig *ui.Signal[bool]
+	loadingSig          *ui.Signal[bool]
+	exportBusySig       *ui.Signal[bool]
+	stackedSelectedSig  *ui.Signal[int]
+	hoveredHeatSig      *ui.Signal[int]
 }
 
 // New 构造绑定应用共享状态内核的使用统计内置插件实例。
@@ -149,6 +166,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
 	p.pageVisible.Store(false)
 	p.ResetSettingsOverlays()
+	p.bumpUI()
 
 	old := p.life.Swap(nil)
 	if old != nil {
@@ -265,7 +283,7 @@ func (p *Plugin) ensureLoaded() {
 	}
 }
 
-func (p *Plugin) recomputeReport() {
+func (p *Plugin) computeReportData() {
 	f := p.filter
 	if f.Now.IsZero() {
 		f.Now = time.Now()
@@ -274,6 +292,11 @@ func (p *Plugin) recomputeReport() {
 	if p.stackedSelected >= len(p.report.Stacked.Buckets) {
 		p.stackedSelected = -1
 	}
+}
+
+func (p *Plugin) recomputeReport() {
+	p.computeReportData()
+	p.syncSignals()
 }
 
 func (p *Plugin) exportCSVAsync(m locales.Messages) {
@@ -287,6 +310,9 @@ func (p *Plugin) exportCSVAsync(m locales.Messages) {
 		return
 	}
 	p.exportBusy = true
+	if p.exportBusySig != nil {
+		p.exportBusySig.Set(true)
+	}
 	defaultName := "plume-usage-" + time.Now().Format("20060102-150405") + ".csv"
 	go func() {
 		path, err := saveFn(mygo.SaveDialogOptions{
@@ -311,6 +337,9 @@ func (p *Plugin) exportCSVAsync(m locales.Messages) {
 		}
 		rt.PostUI(func() {
 			p.exportBusy = false
+			if p.exportBusySig != nil {
+				p.exportBusySig.Set(false)
+			}
 			if err != nil {
 				p.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				return
@@ -328,31 +357,39 @@ func (p *Plugin) exportCSVAsync(m locales.Messages) {
 }
 
 // BuildSettingsBody 在「设置 › 使用统计」渲染完整工具条、KPI、堆叠柱状图、双环图、缓存未命中分析与 53 周热力图。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
+func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
 	p.syncPageVisible()
-	if c == nil || !p.enabled.Load() {
+	if !p.enabled.Load() {
 		return
 	}
 	p.ensureLoaded()
 	if p.report.Filter.Range == "" {
-		p.recomputeReport()
+		p.computeReportData()
 	}
+	p.ensureSignals()
 
-	ui.Column(c.Key("usage-settings-body")).FillWidth().Gap(theme.Space16).Children(func() {
-		p.buildToolbar(c, pal, m)
-		if p.report.KPI.RequestCount == 0 && p.report.Heatmap.ActiveDays == 0 {
-			feedback.EmptyState(c, pal, feedback.EmptySpec{
-				Key:      "usage-empty-state",
-				Icon:     icons.BarChart3,
-				Title:    m.UsageEmpty(),
-				Subtitle: m.SettingsUsageIntro(),
+	ui.Show(func() bool {
+		_ = p.revSig.Get()
+		return p.enabled.Load()
+	}, func() {
+		ui.Column().Key("usage-settings-body").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
+			p.buildToolbar(pal, m)
+			ui.DynamicOn(p.revSig.Get, func(uint64) {
+				if p.report.KPI.RequestCount == 0 && p.report.Heatmap.ActiveDays == 0 {
+					feedback.EmptyState(pal, feedback.EmptySpec{
+						Key:      "usage-empty-state",
+						Icon:     icons.BarChart3,
+						Title:    m.UsageEmpty(),
+						Subtitle: m.SettingsUsageIntro(),
+					})
+					return
+				}
+				p.buildKPIGrid(pal, m)
+				p.buildStackedChartCard(pal, m)
+				p.buildDonutChartsRow(pal, m)
+				p.buildCacheMissCard(pal, m)
+				p.buildHeatmapCard(pal, m)
 			})
-			return
-		}
-		p.buildKPIGrid(c, pal, m)
-		p.buildStackedChartCard(c, pal, m)
-		p.buildDonutChartsRow(c, pal, m)
-		p.buildCacheMissCard(c, pal, m)
-		p.buildHeatmapCard(c, pal, m)
+		})
 	})
 }

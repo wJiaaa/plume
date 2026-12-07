@@ -43,7 +43,7 @@ type Settings struct {
 
 // Host 定义代码审阅插件对主壳层的显式回调依赖。
 type Host struct {
-	OpenFilePreview               func(c *ui.Context, path string)
+	OpenFilePreview               func(path string)
 	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
 	SubmitComposer                func(raw string, later bool, setText func(string))
 }

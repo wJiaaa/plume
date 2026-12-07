@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -42,7 +43,7 @@ func (p *Plugin) MatchDeliveryRow(_ stateplugins.DeliveryRowReq) bool {
 }
 
 // BuildDeliveryRow 是未匹配投递行时的空实现。
-func (p *Plugin) BuildDeliveryRow(_ *ui.Context, _ theme.Palette, _ locales.Messages, _ stateplugins.DeliveryRowReq) {
+func (p *Plugin) BuildDeliveryRow(_ theme.Palette, _ locales.Messages, _ stateplugins.DeliveryRowReq) {
 }
 
 // ResolveSentStatus 结合实时 LetterLedger 回执与工具调用状态解析 SentRow 的五态与附加原因。
@@ -81,15 +82,23 @@ func mapFateToSentStatus(fate delivery.LetterFate) SentStatus {
 	}
 }
 
-// BuildToolCard 渲染发信回执状态行 SentRow：
-// 实时读取 LetterLedger 显示「排队中 / 等对方开口 / 已送达 / 已回复 / 未送达」，行尾提供 ArrowUpRight 跳转目标会话。
-func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
-	if c == nil || !p.enabled.Load() {
-		return
-	}
-	msg := messagesFor(c, m)
-	det, inputTo, inputBody := parseSendMessageCardData(req)
+type sentRowSnapshot struct {
+	enabled       bool
+	status        SentStatus
+	statusText    string
+	statusTone    display.BadgeTone
+	targetID      string
+	headline      string
+	bodyText      string
+	preview       string
+	reasonDisplay string
+	hasExpandable bool
+}
 
+func (p *Plugin) sampleSentRow(msg uiMessages, req stateplugins.ToolCardReq, det sessionsdomain.SendMessageDetails, inputTo, inputBody string) sentRowSnapshot {
+	if !p.enabled.Load() {
+		return sentRowSnapshot{}
+	}
 	var receipt *delivery.LetterReceipt
 	if ledger := p.ledger(); ledger != nil && det.LetterID != "" {
 		if r, ok := ledger.Get(det.LetterID); ok {
@@ -118,12 +127,39 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 		preview = firstNonEmptyLine(bodyText)
 	}
 	reasonDisplay := msg.reasonLabel(reason)
-	hasExpandable := bodyText != "" || reasonDisplay != ""
+	return sentRowSnapshot{
+		enabled:       true,
+		status:        status,
+		statusText:    statusText,
+		statusTone:    statusTone,
+		targetID:      targetID,
+		headline:      msg.SentToPrefix + targetLabel,
+		bodyText:      bodyText,
+		preview:       preview,
+		reasonDisplay: reasonDisplay,
+		hasExpandable: bodyText != "" || reasonDisplay != "",
+	}
+}
 
-	headline := msg.SentToPrefix + targetLabel
+// BuildToolCard 渲染发信回执状态行 SentRow：
+// 实时读取 LetterLedger 显示「排队中 / 等对方开口 / 已送达 / 已回复 / 未送达」，行尾提供 ArrowUpRight 跳转目标会话。
+func (p *Plugin) BuildToolCard(pal theme.Palette, m locales.Messages, req stateplugins.ToolCardReq) {
+	if !p.enabled.Load() {
+		return
+	}
+	msg := messagesFor(m)
+	det, inputTo, inputBody := parseSendMessageCardData(req)
+	revSig := p.mountUISignal()
+	openSig := ui.NewSignal(false)
+
+	snapMemo := ui.NewMemo(func() sentRowSnapshot {
+		_ = revSig.Get()
+		return p.sampleSentRow(msg, req, det, inputTo, inputBody)
+	})
+
 	rowKey := "sent-row-" + req.CallID
 	if strings.TrimSpace(req.CallID) == "" {
-		rowKey = "sent-row-" + det.LetterID + "-" + targetID
+		rowKey = "sent-row-" + det.LetterID + "-" + strings.TrimSpace(det.ToSession)
 	}
 	if req.PaneID != "" {
 		rowKey = req.PaneID + ":" + rowKey
@@ -131,110 +167,140 @@ func (p *Plugin) BuildToolCard(c *ui.Context, pal theme.Palette, m locales.Messa
 
 	reduced := pal.Reduced
 	if p.app != nil {
-		reduced = reduced || p.app.ReduceMotion(c)
+		reduced = reduced || p.app.ReduceMotion()
 	}
 
-	card := ui.Column(c.Key(rowKey)).FillWidth().Radius(pal.RCard).
-		Background(pal.Card).Border(1, pal.LineSoft).Clip()
-	open := ui.Local(card, "open", func() bool { return false })
+	ui.Show(func() bool { return snapMemo.Get().enabled }, func() {
+		card := ui.Column().Key(rowKey).Style(
+			s.Width(s.Fill), s.Radius(pal.RCard),
+			s.Background(pal.Card), s.BorderWidth(1), s.BorderColor(pal.LineSoft), s.Overflow(s.Clip),
+		)
+		card.Children(func() {
+			ui.Row().Key(rowKey+"-hdr").Style(
+				s.Width(s.Fill), s.MinHeight(32), s.Padding(0, theme.Space6, 0, theme.Space4),
+				s.Align(s.Center), s.Gap(theme.Space4),
+			).Children(func() {
+				canExpand := func() bool { return snapMemo.Get().hasExpandable }
+				toggle := ui.ButtonBase().Key(rowKey+"-toggle").Group().Style(
+					s.Grow(1), s.MinWidth(0), s.MinHeight(theme.HeightDefault),
+					s.Padding(theme.Space4, theme.Space6), s.Radius(pal.RSM), s.Align(s.Center),
+					s.Background(s.Transparent),
+					s.When(canExpand,
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(pal.CardHover)),
+						s.Focused(s.Background(pal.CardHover)),
+						s.Pressed(s.Background(pal.Elevated)),
+					),
+				).Label(func() string { return snapMemo.Get().headline }).
+					Expanded(openSig.Get).
+					Disabled(func() bool { return !snapMemo.Get().hasExpandable }).
+					DimDisabled(false)
+				pal.Hover(toggle)
 
-	card.Children(func() {
-		ui.Row(c.Key(rowKey+"-hdr")).FillWidth().MinHeight(32).Padding(0, theme.Space6, 0, theme.Space4).
-			AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-			toggle := ui.ButtonBase(c.Key(rowKey+"-toggle")).Grow(1).MinWidth(0).MinHeight(theme.HeightDefault).
-				Padding(theme.Space4, theme.Space6).Radius(pal.RSM).AlignItems(ui.Center).
-				Label(headline).Expanded(*open).Disabled(!hasExpandable).DimDisabled(false)
-			if hasExpandable {
-				toggle.Cursor(ui.CursorPointer)
-			}
-			hot := hasExpandable && (toggle.Hovered() || toggle.Focused())
-			bg := ui.Transparent
-			if hasExpandable && toggle.Pressed() {
-				bg = pal.Elevated
-			} else if hot {
-				bg = pal.CardHover
-			}
-			pal.Hover(toggle.Background(bg))
-
-			chevTarget := pal.InkFaint
-			if hot || *open {
-				chevTarget = pal.InkMuted
-			}
-			chevCol := pal.AnimateColor(toggle, "sent-chev-col", chevTarget, ui.Animation{
-				Duration:  sentRowChevronAnimDur,
-				Ease:      theme.EasePlumeOut,
-				NonMotion: true,
-			})
-
-			toggle.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-					if hasExpandable {
-						deg := float32(0)
-						if *open {
-							deg = 90
-						}
-						chev := ui.Icon(c.Key(rowKey+"-chev"), icons.Chevron).Size(12, 12).TextColor(chevCol).Shrink(0)
-						theme.AnimatePoseOrInstant(chev, ui.Pose{Rotate: deg}, ui.Animation{
-							Duration: sentRowChevronAnimDur,
-							Ease:     theme.EasePlumeOut,
-						}, reduced)
+				toggle.Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+						ui.Show(canExpand, func() {
+							rot := theme.AnimateToOrJump(func() float32 {
+								if openSig.Get() {
+									return 90
+								}
+								return 0
+							}, ui.Animation{
+								Duration: sentRowChevronAnimDur,
+								Ease:     theme.EasePlumeOut,
+							}, func() bool { return reduced })
+							ui.Icon(icons.Chevron).Key(rowKey+"-chev").Style(
+								s.Width(12), s.Height(12), s.NoShrink(true),
+								s.TextColor(pal.InkFaint),
+								s.GroupHover(s.TextColor(pal.InkMuted)),
+								s.GroupFocusWithin(s.TextColor(pal.InkMuted)),
+								s.When(openSig.Get, s.TextColor(pal.InkMuted)),
+								theme.HoverAttr(pal.Animating),
+								ui.LivePose(ui.AnimatedPose{Rotate: rot}),
+							)
+						})
+						ui.Icon(icons.Send).Style(s.Width(12.5), s.Height(12.5), s.TextColor(pal.InkMuted), s.NoShrink(true))
+						ui.Text(func() string { return snapMemo.Get().headline }).Style(
+							s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
+							s.TextColor(pal.Ink), s.SingleLine(true), s.NoShrink(true),
+						)
+						ui.Show(func() bool {
+							return !openSig.Get() && snapMemo.Get().preview != ""
+						}, func() {
+							ui.Text(func() string { return snapMemo.Get().preview }).Style(
+								s.FontSize(theme.FontCaption), s.TextColor(pal.InkMuted),
+								s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+							)
+						}, func() {
+							ui.Spacer().Style(s.MinWidth(theme.Space4))
+						})
+						ui.Dynamic(func() {
+							cur := snapMemo.Get()
+							display.Badge(pal, display.BadgeSpec{
+								Key:      rowKey + "-status",
+								Text:     cur.statusText,
+								Tone:     cur.statusTone,
+								Dot:      true,
+								FontSize: theme.FontMicro,
+							})
+						})
+					})
+				})
+				toggle.OnClick(func() {
+					if snapMemo.Peek().hasExpandable {
+						openSig.Update(func(v bool) bool { return !v })
 					}
-					ui.Icon(c, icons.Send).Size(12.5, 12.5).TextColor(pal.InkMuted).Shrink(0)
-					ui.Text(c, headline).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink).SingleLine().Shrink(0)
-					if !*open && preview != "" {
-						ui.Text(c, preview).FontSize(theme.FontCaption).TextColor(pal.InkMuted).SingleLine().Grow(1).MinWidth(0)
-					} else {
-						ui.Spacer(c).MinWidth(theme.Space4)
-					}
-					display.Badge(c, pal, display.BadgeSpec{
-						Key:      rowKey + "-status",
-						Text:     statusText,
-						Tone:     statusTone,
-						Dot:      true,
-						FontSize: theme.FontMicro,
+				})
+
+				ui.Show(func() bool { return snapMemo.Get().targetID != "" }, func() {
+					action.IconButton(pal, action.IconSpec{
+						Key:        rowKey + "-jump",
+						Icon:       icons.ArrowUpRight,
+						Label:      msg.OpenTargetSession,
+						Tooltip:    msg.OpenTargetSession,
+						Size:       theme.HeightXS,
+						IconSize:   12.5,
+						Radius:     pal.RSM,
+						ShrinkZero: true,
+						OnClick: func() {
+							if tid := snapMemo.Peek().targetID; tid != "" {
+								p.openTargetSession(tid)
+							}
+						},
 					})
 				})
 			})
-			if hasExpandable {
-				toggle.OnClick(func() { *open = !*open })
-			}
 
-			if targetID != "" {
-				jumpID := targetID
-				action.IconButton(c, pal, action.IconSpec{
-					Key:        rowKey + "-jump",
-					Icon:       icons.ArrowUpRight,
-					Label:      msg.OpenTargetSession,
-					Tooltip:    msg.OpenTargetSession,
-					Size:       theme.HeightXS,
-					IconSize:   12.5,
-					Radius:     pal.RSM,
-					ShrinkZero: true,
-					OnClick:    func() { p.openTargetSession(jumpID) },
-				})
-			}
-		})
-
-		if hasExpandable {
-			display.Collapse(c, rowKey+"-body", *open, reduced, func() {
-				ui.Column(c.Key(rowKey+"-body-inner")).FillWidth().Gap(theme.Space6).
-					Padding(theme.Space8, theme.Space12, theme.Space10, theme.Space24).
-					BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-					if bodyText != "" {
-						ui.Text(c, bodyText).FontSize(theme.FontSmall).LineHeight(1.5).TextColor(pal.Ink).Selectable()
-					}
-					if reasonDisplay != "" {
-						noteCol := pal.InkMuted
-						if status == SentHeld {
-							noteCol = pal.Warning
-						} else if status == SentUndelivered {
-							noteCol = pal.Danger
-						}
-						ui.Text(c, reasonDisplay).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(noteCol)
-					}
+			ui.Show(func() bool { return snapMemo.Get().hasExpandable }, func() {
+				display.Collapse(rowKey+"-body", openSig, reduced, func() {
+					ui.Dynamic(func() {
+						cur := snapMemo.Get()
+						ui.Column().Key(rowKey+"-body-inner").Style(
+							s.Width(s.Fill), s.Gap(theme.Space6),
+							s.Padding(theme.Space8, theme.Space12, theme.Space10, theme.Space24),
+							s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+						).Children(func() {
+							if cur.bodyText != "" {
+								ui.Text(cur.bodyText).Style(
+									s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(pal.Ink),
+								).Selectable()
+							}
+							if cur.reasonDisplay != "" {
+								noteCol := pal.InkMuted
+								if cur.status == SentHeld {
+									noteCol = pal.Warning
+								} else if cur.status == SentUndelivered {
+									noteCol = pal.Danger
+								}
+								ui.Text(cur.reasonDisplay).Style(
+									s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(noteCol),
+								)
+							}
+						})
+					})
 				})
 			})
-		}
+		})
 	})
 }
 

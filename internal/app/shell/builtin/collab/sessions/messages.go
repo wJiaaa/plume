@@ -147,11 +147,17 @@ var enMessages = uiMessages{
 	},
 }
 
-func isEnglishLocale(c *ui.Context, m locales.Messages) bool {
-	if c != nil {
-		if loc := strings.ToLower(strings.TrimSpace(c.Locale())); loc != "" {
-			return strings.HasPrefix(loc, "en")
-		}
+func currentUILocale() (loc string) {
+	defer func() { _ = recover() }()
+	if c := ui.Current(); c != nil {
+		return strings.ToLower(strings.TrimSpace(c.Locale()))
+	}
+	return ""
+}
+
+func isEnglishLocale(m locales.Messages) bool {
+	if loc := currentUILocale(); loc != "" {
+		return strings.HasPrefix(loc, "en")
 	}
 	return isEnglishMessages(m)
 }
@@ -160,8 +166,8 @@ func isEnglishMessages(m locales.Messages) bool {
 	return strings.EqualFold(strings.TrimSpace(m.MenuFile()), "File")
 }
 
-func messagesFor(c *ui.Context, m locales.Messages) uiMessages {
-	if isEnglishLocale(c, m) {
+func messagesFor(m locales.Messages) uiMessages {
+	if isEnglishLocale(m) {
 		return enMessages
 	}
 	return zhMessages

@@ -127,14 +127,20 @@ func textForMessages(m locales.Messages) uiText {
 	return zhText
 }
 
-func textForUI(c *ui.Context, m locales.Messages) uiText {
-	if c != nil {
-		if loc := strings.TrimSpace(c.Locale()); loc != "" {
-			if isEnglishLocaleTag(loc) {
-				return enText
-			}
-			return zhText
+func currentUILocale() (loc string) {
+	defer func() { _ = recover() }()
+	if c := ui.Current(); c != nil {
+		return strings.TrimSpace(c.Locale())
+	}
+	return ""
+}
+
+func textForUI(m locales.Messages) uiText {
+	if loc := currentUILocale(); loc != "" {
+		if isEnglishLocaleTag(loc) {
+			return enText
 		}
+		return zhText
 	}
 	return textForMessages(m)
 }
