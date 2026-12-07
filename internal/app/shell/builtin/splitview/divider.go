@@ -1,9 +1,10 @@
-// divider.go 渲染双分屏 9px 拖拽热区、指针跟随 3×30px 握把、双击复位及键盘微调（严格遵守 MyGo v0.10.0 拖拽清态契约）。
+// divider.go 渲染双分屏 9px 拖拽热区、指针跟随 3×30px 握把、双击复位及键盘微调（MyGo 1.0 OnPointer + Signals）。
 package splitview
 
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
@@ -18,133 +19,175 @@ const (
 )
 
 // buildDividerHitZone 渲染 9px 分割线拖拽热区（左 1px + 右 8px 避让左屏滚动条），
-// 完整遵守 MyGo v0.10.0 Dragged() 0px 单击防误触、!held 与 PressCanceled() 双路径清态契约。
+// 使用 1.0 OnPointer 完整处理 0px 单击、拖拽改比例、双击复位 0.5 与 PointerCancel 回滚清态。
 func (p *Plugin) buildDividerHitZone(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
-	lay splitdomain.Layout,
-	stageW float32,
+	layMemo *ui.Memo[splitdomain.Layout],
+	stageW func() float32,
 	reduced bool,
 ) {
-	hitLeft := max(float32(0), lay.DividerX-splitdomain.DragHitLeft)
-	// 对齐 Electron ResizeHandle.tsx：仅保留 RoleSplitter 与无障碍 Label，不弹悬浮 Tooltip 遮挡指针握把。
-	hit := ui.Box(c.Key("split-divider-hit")).Absolute().Left(hitLeft).Top(0).Bottom(0).
-		Width(splitdomain.DragHitWidth).ZIndex(25).Cursor(ui.CursorResizeColumn).
-		Focusable().Role(ui.RoleSplitter).Label(m.SplitDividerLabel()).
-		Bind(&p.drag.handle)
+	hoveredSig := ui.NewSignal(false)
+	focusedSig := ui.NewSignal(false)
+	draggingSig := ui.NewSignal(false)
 
-	hovered := hit.Hovered()
-	focused := hit.Focused()
-	doubleClicked := hit.DoubleClicked()
-	canceled := hit.PressCanceled()
-	dx, _, held := hit.Dragged()
+	hit := ui.Box().Key("split-divider-hit").Ref(&p.drag.handle).Style(
+		s.Position(s.Absolute),
+		s.Left(func() s.Length {
+			return s.Offset(max(float32(0), layMemo.Get().DividerX-splitdomain.DragHitLeft))
+		}),
+		s.Top(0), s.Bottom(0),
+		s.Width(splitdomain.DragHitWidth),
+		s.ZIndex(25),
+		s.Cursor(s.CursorResizeColumn),
+	).Focusable().Role(ui.RoleSplitter).Label(m.SplitDividerLabel())
 
-	if _, py, ok := hit.PointerPosition(); ok {
+	hit.OnHover(func(in bool) {
+		hoveredSig.Set(in)
+		hit.Repaint()
+	})
+	hit.OnFocus(func(in bool) {
+		focusedSig.Set(in)
+		hit.Repaint()
+	})
+	hit.OnPointerMove(func(_, py float32) {
 		p.drag.pointerY = py
 		p.drag.hasPointerY = true
-	}
-
-	dragSuppressed := false
-	switch {
-	case canceled:
-		if p.drag.active && p.drag.dirty {
-			// 被失焦或弹窗打断的拖拽回滚至起点内存比例。
-			p.setMemoryShare(p.drag.startShare)
-		}
-		p.drag.reset()
-		dragSuppressed = true
-	case doubleClicked:
-		p.drag.reset()
-		p.setMemoryShare(splitdomain.DefaultShare)
-		dragSuppressed = true
-	case held:
-		if !p.drag.active {
+		hit.Repaint()
+	})
+	hit.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			p.drag.pointerY = ev.Y
+			p.drag.hasPointerY = true
+			if ev.Clicks >= 2 {
+				p.drag.reset()
+				draggingSig.Set(false)
+				p.setMemoryShare(splitdomain.DefaultShare)
+				return
+			}
+			curLay := ui.Untrack(layMemo.Get)
 			p.drag.active = true
 			p.drag.started = false
 			p.drag.dirty = false
-			p.drag.startLeftW = lay.LeftWidth
-			p.drag.startShare = lay.Share
+			p.drag.startWinX = ev.Window.X
+			p.drag.startLeftW = curLay.LeftWidth
+			p.drag.startShare = curLay.Share
 			p.drag.deltaX = 0
-		}
-		p.drag.deltaX += dx
-		if !p.drag.started && math.Abs(float64(p.drag.deltaX)) > 1 {
-			p.drag.started = true
-		}
-		if p.drag.started {
-			next := p.ctrl.ApplyDrag(p.drag.startLeftW, p.drag.deltaX, stageW)
-			p.drag.dirty = true
-			if p.app != nil {
-				p.app.ChatSplit.Share = next
+		case ui.PointerMove:
+			if !p.drag.active {
+				return
 			}
-		}
-	default:
-		// !held 是 MyGo v0.10.0 0px 单击与正常拖拽松手的必经清态路径。
-		if p.drag.active {
+			p.drag.pointerY = ev.Y
+			p.drag.hasPointerY = true
+			p.drag.deltaX = ev.Window.X - p.drag.startWinX
+			if !p.drag.started && math.Abs(float64(p.drag.deltaX)) > 1 {
+				p.drag.started = true
+				draggingSig.Set(true)
+			}
+			if p.drag.started {
+				next := p.ctrl.ApplyDrag(p.drag.startLeftW, p.drag.deltaX, stageW())
+				p.drag.dirty = true
+				if p.app != nil {
+					p.app.ChatSplit.Share = next
+				}
+				p.bumpUI()
+				hit.Repaint()
+			}
+		case ui.PointerRelease:
+			if !p.drag.active {
+				return
+			}
 			wasStarted := p.drag.started
 			wasDirty := p.drag.dirty
 			p.drag.reset()
-			if wasStarted {
-				dragSuppressed = true
-			}
+			draggingSig.Set(false)
 			if wasDirty {
 				p.setMemoryShare(p.ctrl.Share())
 			}
+			if !wasStarted {
+				hit.Focus()
+			}
+			hit.Repaint()
+		case ui.PointerCancel:
+			if p.drag.active && p.drag.dirty {
+				p.setMemoryShare(p.drag.startShare)
+			}
+			p.drag.reset()
+			draggingSig.Set(false)
+			hit.Repaint()
 		}
-	}
+	})
+	ui.OnCleanup(func() {
+		p.drag.reset()
+	})
 
-	if !dragSuppressed && hit.Clicked() {
-		p.drag.handle.Focus(c)
-	}
-
-	if focused {
+	hit.OnKey(func(ev ui.KeyEvent) bool {
+		if !focusedSig.Peek() {
+			return false
+		}
+		w := stageW()
 		switch {
-		case hit.Shortcut(ui.Shift, ui.KeyLeft):
-			p.stepMemoryShare(stageW, -splitdomain.KeyboardFastStepPx)
-		case hit.Shortcut(0, ui.KeyLeft):
-			p.stepMemoryShare(stageW, -splitdomain.KeyboardStepPx)
-		case hit.Shortcut(ui.Shift, ui.KeyRight):
-			p.stepMemoryShare(stageW, splitdomain.KeyboardFastStepPx)
-		case hit.Shortcut(0, ui.KeyRight):
-			p.stepMemoryShare(stageW, splitdomain.KeyboardStepPx)
-		case hit.Shortcut(0, ui.KeyHome):
+		case ev.Mods == ui.Shift && ev.Key == ui.KeyLeft:
+			p.stepMemoryShare(w, -splitdomain.KeyboardFastStepPx)
+			return true
+		case ev.Mods == 0 && ev.Key == ui.KeyLeft:
+			p.stepMemoryShare(w, -splitdomain.KeyboardStepPx)
+			return true
+		case ev.Mods == ui.Shift && ev.Key == ui.KeyRight:
+			p.stepMemoryShare(w, splitdomain.KeyboardFastStepPx)
+			return true
+		case ev.Mods == 0 && ev.Key == ui.KeyRight:
+			p.stepMemoryShare(w, splitdomain.KeyboardStepPx)
+			return true
+		case ev.Mods == 0 && ev.Key == ui.KeyHome:
 			p.setMemoryShare(splitdomain.DefaultShare)
+			return true
+		default:
+			return false
 		}
-	}
+	})
 
-	dragging := p.drag.active && p.drag.started
-	gripTarget := float32(0)
-	if hovered || dragging || focused {
-		gripTarget = 1
-	}
-	gripAlpha := theme.AnimateToOrJump(hit, "split-grip-alpha", gripTarget, anim.HoverFadeAnimation(), reduced)
-	if gripAlpha > 0.005 {
-		gripColor := pal.InkFaint.Alpha(theme.Lerp(0.42, 0.52, pal.DarkMix) * gripAlpha)
-		if dragging || focused {
-			gripColor = pal.Accent.Alpha(gripAlpha)
+	gripAlpha := theme.AnimateToOrJump(func() float32 {
+		if hoveredSig.Get() || draggingSig.Get() || focusedSig.Get() {
+			return 1
 		}
-		hasPtrY := p.drag.hasPointerY
-		ptrY := p.drag.pointerY
-		hit.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			centerY := r.Y + r.H/2
-			if hasPtrY {
-				centerY = r.Y + ptrY
-			}
-			minY := r.Y + splitGripHeight/2 + 8
-			maxY := r.Y + r.H - splitGripHeight/2 - 8
-			if maxY >= minY {
-				centerY = min(max(centerY, minY), maxY)
-			}
-			gripX := r.X + splitdomain.DragHitLeft + (splitdomain.DividerWidth-splitGripWidth)/2
-			gripRect := ui.Rect{
-				X: gripX,
-				Y: centerY - splitGripHeight/2,
-				W: splitGripWidth,
-				H: splitGripHeight,
-			}
-			painter.Fill(gripRect, gripColor, splitGripWidth/2)
-		})
-	}
+		return 0
+	}, anim.HoverFadeAnimation(), func() bool { return reduced })
+	ui.Watch(gripAlpha.Get, func(_, _ float32) {
+		hit.Repaint()
+	})
+
+	hit.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		alpha := gripAlpha.Peek()
+		if alpha <= 0.005 {
+			return
+		}
+		gripColor := pal.InkFaint.Alpha(theme.Lerp(0.42, 0.52, pal.DarkMix) * alpha)
+		if draggingSig.Peek() || focusedSig.Peek() {
+			gripColor = pal.Accent.Alpha(alpha)
+		}
+		centerY := r.Y + r.H/2
+		if p.drag.hasPointerY {
+			centerY = r.Y + p.drag.pointerY
+		}
+		minY := r.Y + splitGripHeight/2 + 8
+		maxY := r.Y + r.H - splitGripHeight/2 - 8
+		if maxY >= minY {
+			centerY = min(max(centerY, minY), maxY)
+		}
+		gripX := r.X + splitdomain.DragHitLeft + (splitdomain.DividerWidth-splitGripWidth)/2
+		gripRect := ui.Rect{
+			X: gripX,
+			Y: centerY - splitGripHeight/2,
+			W: splitGripWidth,
+			H: splitGripHeight,
+		}
+		painter.Fill(gripRect, gripColor, splitGripWidth/2)
+	})
 }
 
 func (p *Plugin) stepMemoryShare(stageW, deltaPx float32) {

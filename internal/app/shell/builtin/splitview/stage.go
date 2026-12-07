@@ -4,7 +4,9 @@ package splitview
 
 import (
 	"runtime"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
@@ -12,7 +14,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	splitdomain "plume/internal/plugin/builtin/splitview"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -81,124 +82,38 @@ func (p *Plugin) IsSplitRendered(winW, stageW float32) bool {
 	return p.ctrl.ComputeLayout(p.app.CurrentID, winW, stageW).SplitRendered
 }
 
-// BuildStageTopRow 在 macOS 窗口顶行绘制左右双屏标题栏与居中 20px 竖向分隔线；
-// 窄屏退化单屏时返回 false，由宿主回落到标准单屏顶行（避免出现双层标题栏）。
-func (p *Plugin) BuildStageTopRow(
-	c *ui.Context,
-	pal theme.Palette,
-	width, stageH, leftPad, rightPad float32,
-	renderTitle func(req stateplugins.StagePaneTopRowReq),
-) bool {
-	if !p.enabled.Load() || !p.ctrl.Active() || p.app == nil {
-		return false
-	}
-	winW := p.windowWidth(c)
-	if winW <= 0 {
-		winW = width
-	}
-	lay := p.ctrl.ComputeLayout(p.app.CurrentID, winW, width)
-	if !lay.SplitRendered || len(lay.Panes) < 2 {
-		return false
-	}
-	m := p.messages(c)
-	ui.Row(c.Key("split-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Stretch).Children(func() {
-		p.buildTopRowPane(c, pal, m, lay.Panes[0], stageH, leftPad, 10, renderTitle)
-		ui.Box(c.Key("split-top-divider")).Width(splitdomain.DividerWidth).Shrink(0).FillHeight().Center().Children(func() {
-			ui.Box(c).Width(splitdomain.DividerWidth).Height(splitTopDividerHeight).Background(pal.LineFloat)
-		})
-		p.buildTopRowPane(c, pal, m, lay.Panes[1], stageH, 10, rightPad, renderTitle)
-	})
-	return true
+func layoutEqual(a, b splitdomain.Layout) bool {
+	return a.SplitRendered == b.SplitRendered &&
+		a.DividerX == b.DividerX &&
+		a.LeftWidth == b.LeftWidth &&
+		a.RightWidth == b.RightWidth &&
+		a.Share == b.Share &&
+		slices.Equal(a.Panes, b.Panes)
 }
 
-func (p *Plugin) buildTopRowPane(
-	c *ui.Context,
-	pal theme.Palette,
-	m locales.Messages,
-	slot splitdomain.PaneSlot,
-	stageH, padLeft, padRight float32,
-	renderTitle func(req stateplugins.StagePaneTopRowReq),
-) {
-	slotID := slot.PaneID
-	sessionID := slot.SessionID
-	row := ui.Row(c.Key("split-top-" + slotID)).FillHeight().AlignItems(ui.Stretch)
-	if renderTitle == nil {
-		row.AlignItems(ui.Center).Gap(theme.Space6).Padding(0, padRight, 0, padLeft).DragWindow()
-	}
-	if slot.Side == splitdomain.SideLeft {
-		row.Width(slot.Width).Shrink(0)
-	} else {
-		row.Grow(1).MinWidth(0)
-	}
-	focusPane := func() {
-		p.FocusPane(nil, slotID)
-	}
-	if !slot.Focused {
-		row.Opacity(splitHeaderDimOpacity)
-		row.ObserveInput(func(ev ui.InputEvent) {
-			if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
-				focusPane()
-			}
-		})
-	}
-	req := stateplugins.StagePaneTopRowReq{
-		PaneID:    sideToPaneID(slot.Side),
-		SessionID: sessionID,
-		Focused:   slot.Focused,
-		Split:     true,
-		Side:      slot.Side.String(),
-		Width:     slot.Width,
-		Height:    stageH,
-		PadLeft:   padLeft,
-		PadRight:  padRight,
-		CloseTip:  m.SplitClosePane(),
-		OnClose: func(ctx *ui.Context) {
-			p.CloseScreen(ctx, sessionID)
-		},
-		OnFocus: focusPane,
-	}
-	row.Children(func() {
-		if renderTitle != nil {
-			renderTitle(req)
-			return
+func slotForSide(lay splitdomain.Layout, side splitdomain.Side) (splitdomain.PaneSlot, bool) {
+	for _, sl := range lay.Panes {
+		if sl.Side == side {
+			return sl, true
 		}
-		p.buildFallbackTopTitle(c, pal, m, slot, req)
-	})
+	}
+	return splitdomain.PaneSlot{}, false
 }
 
-func (p *Plugin) buildFallbackTopTitle(
-	c *ui.Context,
-	pal theme.Palette,
-	m locales.Messages,
-	slot splitdomain.PaneSlot,
-	req stateplugins.StagePaneTopRowReq,
-) {
-	if slot.SessionID != "" {
-		ui.Icon(c, icons.Folder).Size(15, 15).TextColor(pal.Icon).Shrink(0)
+func (p *Plugin) reactiveWindowWidth(fallback float32) float32 {
+	if c := tryCurrentUI(); c != nil {
+		if sz := c.Size().Get(); sz.Width > 0 {
+			return sz.Width
+		}
 	}
-	ui.Text(c, p.resolveSessionTitle(slot.SessionID, m)).FontSize(theme.FontControl).FontWeight(theme.WeightMedium).
-		TextColor(pal.Ink).SingleLine().Shrink(1).MinWidth(0)
-	ui.Spacer(c).MinWidth(4)
-	kit.IconButton(c, pal, kit.IconButtonSpec{
-		Key:        "split-close-" + slot.PaneID,
-		Icon:       icons.Close,
-		Label:      req.CloseTip,
-		Tooltip:    req.CloseTip,
-		Size:       28,
-		IconSize:   13,
-		Radius:     pal.RBtn,
-		ShrinkZero: true,
-		OnClick: func() {
-			if req.OnClose != nil {
-				req.OnClose(nil)
-			}
-		},
-	})
+	if p.app != nil && p.app.Overlays.LastWinW > 0 {
+		return p.app.Overlays.LastWinW
+	}
+	return fallback
 }
 
 // BuildStageBody 接管主聊天舞台布局：渲染稳定键控左右双屏、1px 竖线 + 9px 拖拽热区与非焦点纯色压淡蒙层。
 func (p *Plugin) BuildStageBody(
-	c *ui.Context,
 	pal theme.Palette,
 	width, height float32,
 	renderPane func(req stateplugins.PaneRenderReq),
@@ -207,79 +122,126 @@ func (p *Plugin) BuildStageBody(
 		return false
 	}
 	p.setRecordedStageW(width)
-	winW := p.windowWidth(c)
-	if winW <= 0 {
-		winW = width
-	}
-	lay := p.ctrl.ComputeLayout(p.app.CurrentID, winW, width)
 	p.syncPanesFromController()
 
-	m := p.messages(c)
-	reduced := p.app.ReduceMotion(c)
-
-	if !lay.SplitRendered {
-		p.drag.reset()
-		if len(lay.Panes) == 0 {
-			return false
+	rev := p.ensureRev()
+	stageBox := ui.Box().Key("split-stage").Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.Background(pal.Shell),
+	)
+	stageSize := stageBox.Size()
+	layMemo := ui.NewMemoFunc(func() splitdomain.Layout {
+		rev.Get()
+		ww := p.reactiveWindowWidth(width)
+		w := stageSize.Get().Width
+		if w <= 0 {
+			w = width
 		}
-		slot := lay.Panes[0]
-		ui.Box(c.Key("split-stage")).Fill().Grow(1).MinWidth(0).Background(pal.Shell).Children(func() {
-			ui.Row(c.Key("split-row")).Fill().AlignItems(ui.Stretch).Children(func() {
-				p.buildSplitPane(c, pal, m, slot, height, false, reduced, renderPane)
+		p.setRecordedStageW(w)
+		return p.ctrl.ComputeLayout(p.app.CurrentID, ww, w)
+	}, layoutEqual)
+
+	m := p.messages()
+	reduced := p.app.ReduceMotion()
+
+	showLeft := ui.NewMemo(func() bool {
+		_, ok := slotForSide(layMemo.Get(), splitdomain.SideLeft)
+		return ok
+	})
+	showRight := ui.NewMemo(func() bool {
+		_, ok := slotForSide(layMemo.Get(), splitdomain.SideRight)
+		return ok
+	})
+	showSplit := ui.NewMemo(func() bool {
+		return layMemo.Get().SplitRendered
+	})
+
+	stageBox.Children(func() {
+		ui.Row().Key("split-row").Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch),
+		).Children(func() {
+			ui.Show(showLeft, func() {
+				p.buildSplitPane(pal, m, splitdomain.SideLeft, layMemo, height, reduced, renderPane)
+			})
+			ui.Show(showSplit, func() {
+				ui.Box().Key("split-divider-line").Style(
+					s.Width(splitdomain.DividerWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(pal.LineFloat),
+				)
+			})
+			ui.Show(showRight, func() {
+				p.buildSplitPane(pal, m, splitdomain.SideRight, layMemo, height, reduced, renderPane)
 			})
 		})
-		return true
-	}
-
-	ui.Box(c.Key("split-stage")).Fill().Grow(1).MinWidth(0).Background(pal.Shell).Children(func() {
-		ui.Row(c.Key("split-row")).Fill().AlignItems(ui.Stretch).Children(func() {
-			p.buildSplitPane(c, pal, m, lay.Panes[0], height, true, reduced, renderPane)
-			ui.Box(c.Key("split-divider-line")).Width(splitdomain.DividerWidth).Shrink(0).FillHeight().Background(pal.LineFloat)
-			p.buildSplitPane(c, pal, m, lay.Panes[1], height, true, reduced, renderPane)
+		ui.Show(showSplit, func() {
+			p.buildDividerHitZone(pal, m, layMemo, func() float32 {
+				if w := ui.Untrack(stageSize.Get).Width; w > 0 {
+					return w
+				}
+				return width
+			}, reduced)
 		})
-		p.buildDividerHitZone(c, pal, m, lay, width, reduced)
 	})
 	return true
 }
 
 func (p *Plugin) buildSplitPane(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
-	slot splitdomain.PaneSlot,
+	side splitdomain.Side,
+	layMemo *ui.Memo[splitdomain.Layout],
 	totalH float32,
-	isSplit bool,
 	reduced bool,
 	renderPane func(req stateplugins.PaneRenderReq),
 ) {
-	paneKey := "split-pane-" + slot.PaneID
-	paneBox := ui.Column(c.Key(paneKey)).FillHeight().Background(pal.Shell).Clip()
-	if isSplit && slot.Side == splitdomain.SideLeft {
-		paneBox.Width(slot.Width).Shrink(0)
-	} else {
-		paneBox.Grow(1).MinWidth(0)
+	slotMemo := ui.NewMemo(func() splitdomain.PaneSlot {
+		sl, _ := slotForSide(layMemo.Get(), side)
+		return sl
+	})
+	initLay := ui.Untrack(layMemo.Get)
+	initSlot := ui.Untrack(slotMemo.Get)
+	slotID := initSlot.PaneID
+	if slotID == "" {
+		if side == splitdomain.SideRight {
+			slotID = splitdomain.PaneRightID
+		} else {
+			slotID = splitdomain.PaneLeftID
+		}
 	}
+	paneID := sideToPaneID(side)
 
-	targetVeil := float32(0)
-	if isSplit && !slot.Focused {
-		targetVeil = 1
+	var paneAttrs []s.Attr
+	paneAttrs = append(paneAttrs, s.Height(s.Fill), s.Background(pal.Shell), s.Overflow(s.Clip))
+	if side == splitdomain.SideLeft {
+		paneAttrs = append(paneAttrs,
+			s.Width(func() s.Length {
+				lay := layMemo.Get()
+				if lay.SplitRendered {
+					return s.Px(slotMemo.Get().Width)
+				}
+				return s.Fill
+			}),
+			s.Shrink(func() float32 {
+				if layMemo.Get().SplitRendered {
+					return 0
+				}
+				return 1
+			}),
+		)
+	} else {
+		paneAttrs = append(paneAttrs, s.Grow(1), s.MinWidth(0))
 	}
-	veilProgress := theme.AnimateToOrJump(paneBox, "split-veil-progress", targetVeil, ui.Animation{
+	paneBox := ui.Column().Key("split-pane-" + slotID).Style(paneAttrs...)
+
+	veilProgress := theme.AnimateToOrJump(func() float32 {
+		lay := layMemo.Get()
+		sl := slotMemo.Get()
+		if lay.SplitRendered && !sl.Focused {
+			return 1
+		}
+		return 0
+	}, ui.Animation{
 		Duration: anim.PlumeDurationBase,
 		Ease:     anim.EasePlumeOut,
-	}, reduced)
-	veilAlpha := theme.Lerp(0, splitUnfocusedVeilMax, veilProgress)
-
-	paneID := sideToPaneID(slot.Side)
-	slotID := slot.PaneID
-	sessionID := slot.SessionID
-	headerSlot := stateplugins.StageHeaderSlot{
-		ShowClose: isSplit,
-		CloseTip:  m.SplitClosePane(),
-		OnClose: func(ctx *ui.Context) {
-			p.CloseScreen(ctx, sessionID)
-		},
-	}
+	}, func() bool { return reduced })
 
 	inCardHeaderH := float32(0)
 	if runtime.GOOS != "darwin" {
@@ -288,36 +250,50 @@ func (p *Plugin) buildSplitPane(
 
 	paneBox.Children(func() {
 		bodyH := max(float32(0), totalH-inCardHeaderH)
-		bodyWrap := ui.Box(c.Key("split-body-" + slotID)).Grow(1).MinHeight(0).FillWidth()
-		if isSplit && !slot.Focused {
-			// 非焦点屏通过捕获阶段输入监听切换焦点（不靠被动 Focus 避免弹窗关闭误抢焦）。
-			bodyWrap.ObserveInput(func(ev ui.InputEvent) {
-				if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
-					p.FocusPane(nil, slotID)
-				}
-			})
-		}
+		bodyWrap := ui.Box().Key("split-body-"+slotID).Style(
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+		)
+		bodyWrap.ObserveInput(func(ev ui.InputEvent) {
+			lay := ui.Untrack(layMemo.Get)
+			sl := ui.Untrack(slotMemo.Get)
+			if lay.SplitRendered && !sl.Focused && (ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown) {
+				p.FocusPane(slotID)
+			}
+		})
 
 		bodyWrap.Children(func() {
+			sessionID := initSlot.SessionID
 			renderPane(stateplugins.PaneRenderReq{
-				PaneID:     paneID,
-				SessionID:  sessionID,
-				Focused:    slot.Focused,
-				Split:      isSplit,
-				IsChild:    false,
-				Width:      slot.Width,
-				Height:     bodyH,
-				HeaderSlot: headerSlot,
+				PaneID:    paneID,
+				SessionID: sessionID,
+				Focused:   initSlot.Focused,
+				Split:     initLay.SplitRendered,
+				IsChild:   false,
+				Width:     initSlot.Width,
+				Height:    bodyH,
+				HeaderSlot: stateplugins.StageHeaderSlot{
+					ShowClose: initLay.SplitRendered,
+					CloseTip:  m.SplitClosePane(),
+					OnClose: func() {
+						p.CloseScreen(ui.Untrack(slotMemo.Get).SessionID)
+					},
+				},
 				OnFocus: func() {
-					p.FocusPane(nil, slotID)
+					p.FocusPane(slotID)
 				},
 			})
 
 			// 非焦点纯色压淡蒙层：macOS 覆满整个分屏卡片身子，Windows/Linux 覆在卡片首行标题栏下方。
-			if veilAlpha > 0.002 {
-				ui.Box(c.Key("split-veil-" + slotID)).Absolute().Left(0).Top(inCardHeaderH).Right(0).Bottom(0).
-					Background(pal.Shell.Alpha(veilAlpha)).IgnoreInput(true).AccessHidden(true)
-			}
+			ui.Box().Key("split-veil-"+slotID).Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(inCardHeaderH), s.Right(0), s.Bottom(0),
+				s.Background(func() s.Color {
+					a := theme.Lerp(0, splitUnfocusedVeilMax, veilProgress.Get())
+					if a <= 0.002 {
+						return s.Transparent
+					}
+					return pal.Shell.Alpha(a)
+				}),
+			).IgnoreInput(true).AccessHidden(true)
 		})
 	})
 }
