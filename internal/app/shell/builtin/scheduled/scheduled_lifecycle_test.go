@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	domain "plume/internal/plugin/builtin/scheduled"
 )
@@ -120,5 +121,52 @@ func TestScheduledFastFailPreservesFailedStatus(t *testing.T) {
 	}
 	if got.LastError != "fast fail boom" {
 		t.Fatalf("expected fast-fail error preserved, got %q", got.LastError)
+	}
+}
+
+func TestScheduledRequestRepaintRespectsAsyncUIAndShutdown(t *testing.T) {
+	h := newUIHarness(t)
+	h.plugin.ensureUISignals()
+	pluginsSig := h.app.Signals.Signal(kit.DomainPlugins)
+	baseUI := h.plugin.uiRev.Peek()
+	baseDomain := pluginsSig.Peek()
+
+	// 1. 生产异步启动期（未 BindDispatch，HasDispatch()==false）：后台 requestRepaint 必须进入 PostUI 启动缓冲，绝不越界直写 UI 信号。
+	h.app.RT.ExpectAsyncDispatch()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.plugin.requestRepaint()
+	}()
+	<-done
+	if got := h.plugin.uiRev.Peek(); got != baseUI {
+		t.Fatalf("expected startup async requestRepaint buffered instead of mutating uiRev inline: got=%d want=%d", got, baseUI)
+	}
+	if got := pluginsSig.Peek(); got != baseDomain {
+		t.Fatalf("expected startup async requestRepaint buffered instead of mutating DomainPlugins inline: got=%d want=%d", got, baseDomain)
+	}
+
+	// 2. 窗口就绪绑定主线程调度器后，启动期缓冲的 notifyUI 按 FIFO 安全回放。
+	h.app.RT.BindDispatch(func(fn func()) { fn() })
+	if got := h.plugin.uiRev.Peek(); got != baseUI+1 {
+		t.Fatalf("expected buffered requestRepaint flushed on BindDispatch: uiRev got=%d want=%d", got, baseUI+1)
+	}
+	if got := pluginsSig.Peek(); got != baseDomain+1 {
+		t.Fatalf("expected buffered requestRepaint flushed on BindDispatch: DomainPlugins got=%d want=%d", got, baseDomain+1)
+	}
+
+	// 3. Runtime 关停后，后台 requestRepaint 必须安全丢弃，绝不回退为后台同步直调 notifyUI。
+	h.app.RT.Close(time.Second, nil, nil)
+	doneAfterClose := make(chan struct{})
+	go func() {
+		defer close(doneAfterClose)
+		h.plugin.requestRepaint()
+	}()
+	<-doneAfterClose
+	if got := h.plugin.uiRev.Peek(); got != baseUI+1 {
+		t.Fatalf("expected post-close requestRepaint dropped: uiRev got=%d want=%d", got, baseUI+1)
+	}
+	if got := pluginsSig.Peek(); got != baseDomain+1 {
+		t.Fatalf("expected post-close requestRepaint dropped: DomainPlugins got=%d want=%d", got, baseDomain+1)
 	}
 }

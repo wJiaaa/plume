@@ -41,8 +41,7 @@ type bridgeKey[K comparable] struct {
 }
 
 type stateBridge[K comparable, V any] struct {
-	mu sync.Mutex
-	m  map[bridgeKey[K]]*bridgeEntry[V]
+	m sync.Map // map[bridgeKey[K]]*bridgeEntry[V]（零互斥锁，按 ui.Context 与状态指针隔离）
 }
 
 type bridgeEntry[V any] struct {
@@ -52,37 +51,32 @@ type bridgeEntry[V any] struct {
 
 func (b *stateBridge[K, V]) acquire(key K, initFn func() V) V {
 	bk := bridgeKey[K]{ctx: ui.Current(), key: key}
-	b.mu.Lock()
-	if b.m == nil {
-		b.m = map[bridgeKey[K]]*bridgeEntry[V]{}
-	}
-	ent, ok := b.m[bk]
-	if !ok {
-		ent = &bridgeEntry[V]{val: initFn()}
-		b.m[bk] = ent
+	var ent *bridgeEntry[V]
+	if raw, ok := b.m.Load(bk); ok {
+		ent = raw.(*bridgeEntry[V])
+	} else {
+		cand := &bridgeEntry[V]{val: initFn()}
+		actual, _ := b.m.LoadOrStore(bk, cand)
+		ent = actual.(*bridgeEntry[V])
 	}
 	ent.refs++
-	b.mu.Unlock()
 	ui.OnCleanup(func() {
-		b.mu.Lock()
 		ent.refs--
-		if ent.refs <= 0 && b.m[bk] == ent {
-			delete(b.m, bk)
+		if ent.refs <= 0 {
+			b.m.CompareAndDelete(bk, ent)
 		}
-		b.mu.Unlock()
 	})
 	return ent.val
 }
 
 func (b *stateBridge[K, V]) forEach(key K, fn func(V)) {
-	b.mu.Lock()
 	var list []V
-	for bk, ent := range b.m {
-		if bk.key == key {
-			list = append(list, ent.val)
+	b.m.Range(func(k, v any) bool {
+		if k.(bridgeKey[K]).key == key {
+			list = append(list, v.(*bridgeEntry[V]).val)
 		}
-	}
-	b.mu.Unlock()
+		return true
+	})
 	for _, v := range list {
 		fn(v)
 	}

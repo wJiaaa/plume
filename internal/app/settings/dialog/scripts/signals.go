@@ -24,16 +24,14 @@ type stateSignals struct {
 	syncEditor    func()
 }
 
-var (
-	signalsMu  sync.Mutex
-	signalsMap = map[*statediag.ScriptsSettingsState]*stateSignals{}
-)
+var signalsMap sync.Map // map[*statediag.ScriptsSettingsState]*stateSignals（主线程按状态指针共享信号，零互斥锁）
 
 func bindSignals(st *statediag.ScriptsSettingsState) *stateSignals {
-	signalsMu.Lock()
-	sig, ok := signalsMap[st]
-	if !ok {
-		sig = &stateSignals{
+	var sig *stateSignals
+	if raw, ok := signalsMap.Load(st); ok {
+		sig = raw.(*stateSignals)
+	} else {
+		cand := &stateSignals{
 			pageRev:       ui.NewSignal(uint64(0)),
 			scopeMenuSig:  ui.NewSignal(st.ScopeMenuOpen),
 			editorOpenSig: ui.NewSignal(st.Editor.Open),
@@ -42,19 +40,15 @@ func bindSignals(st *statediag.ScriptsSettingsState) *stateSignals {
 			deleteOpenSig: ui.NewSignal(st.DeleteTarget != nil),
 			deleteRev:     ui.NewSignal(uint64(0)),
 		}
-		signalsMap[st] = sig
+		actual, _ := signalsMap.LoadOrStore(st, cand)
+		sig = actual.(*stateSignals)
 	}
 	sig.refs++
-	signalsMu.Unlock()
 
 	ui.OnCleanup(func() {
-		signalsMu.Lock()
-		defer signalsMu.Unlock()
-		if cur, exists := signalsMap[st]; exists && cur == sig {
-			cur.refs--
-			if cur.refs <= 0 {
-				delete(signalsMap, st)
-			}
+		sig.refs--
+		if sig.refs <= 0 {
+			signalsMap.CompareAndDelete(st, sig)
 		}
 	})
 	return sig
@@ -64,10 +58,10 @@ func lookupSignals(st *statediag.ScriptsSettingsState) *stateSignals {
 	if st == nil {
 		return nil
 	}
-	signalsMu.Lock()
-	sig := signalsMap[st]
-	signalsMu.Unlock()
-	return sig
+	if raw, ok := signalsMap.Load(st); ok {
+		return raw.(*stateSignals)
+	}
+	return nil
 }
 
 // Notify 将外部对 *statediag.ScriptsSettingsState 的字段变更同步到当前挂载的 MyGo 1.0 信号，

@@ -72,10 +72,7 @@ type hubSigKey struct {
 	st  *stateext.HubState
 }
 
-var (
-	hubSigMu  sync.Mutex
-	hubSigMap = map[hubSigKey]*HubSignals{}
-)
+var hubSigMap sync.Map // map[hubSigKey]*HubSignals（零互斥锁，按 ui.Context 与 HubState 共享主线程信号）
 
 // AcquireHubSignals 获取或创建与当前 ui.Context 及 st 关联的 1.0 信号协调器，并在当前组件卸载时自动递减引用计数回收。
 func AcquireHubSignals(st *stateext.HubState) (*HubSignals, bool) {
@@ -83,12 +80,13 @@ func AcquireHubSignals(st *stateext.HubState) (*HubSignals, bool) {
 		return nil, false
 	}
 	key := hubSigKey{ctx: ui.Current(), st: st}
-	hubSigMu.Lock()
-	sig, ok := hubSigMap[key]
+	var sig *HubSignals
 	created := false
-	if !ok {
+	if raw, ok := hubSigMap.Load(key); ok {
+		sig = raw.(*HubSignals)
+	} else {
 		st.EnsureInit()
-		sig = &HubSignals{
+		cand := &HubSignals{
 			st:                  st,
 			Rev:                 ui.NewSignal[uint64](0),
 			ActiveTab:           ui.NewSignal(st.ActiveTab),
@@ -129,19 +127,20 @@ func AcquireHubSignals(st *stateext.HubState) (*HubSignals, bool) {
 			ScrollContentTop:    ui.NewSignal(st.Market.ScrollContentTop),
 			ScrollContentReady:  ui.NewSignal(st.Market.ScrollContentReady),
 		}
-		hubSigMap[key] = sig
-		created = true
+		if actual, loaded := hubSigMap.LoadOrStore(key, cand); loaded {
+			sig = actual.(*HubSignals)
+		} else {
+			sig = cand
+			created = true
+		}
 	}
 	sig.refs++
-	hubSigMu.Unlock()
 
 	ui.OnCleanup(func() {
-		hubSigMu.Lock()
 		sig.refs--
-		if sig.refs <= 0 && hubSigMap[key] == sig {
-			delete(hubSigMap, key)
+		if sig.refs <= 0 {
+			hubSigMap.CompareAndDelete(key, sig)
 		}
-		hubSigMu.Unlock()
 	})
 	return sig, created
 }
@@ -246,14 +245,13 @@ func SyncHubState(st *stateext.HubState) {
 	if st == nil {
 		return
 	}
-	hubSigMu.Lock()
 	var list []*HubSignals
-	for k, sig := range hubSigMap {
-		if k.st == st {
-			list = append(list, sig)
+	hubSigMap.Range(func(k, v any) bool {
+		if k.(hubSigKey).st == st {
+			list = append(list, v.(*HubSignals))
 		}
-	}
-	hubSigMu.Unlock()
+		return true
+	})
 	for _, sig := range list {
 		sig.SyncFromState()
 	}

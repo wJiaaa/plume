@@ -48,18 +48,18 @@ type traceBridge struct {
 }
 
 var (
-	bridgeMu     sync.Mutex
-	tasksBridges = map[*statediag.JobsPanelState]*tasksBridge{}
-	traceBridges = map[*statediag.TracePanelState]*traceBridge{}
+	tasksBridges sync.Map // map[*statediag.JobsPanelState]*tasksBridge（主线程按状态指针共享信号，零互斥锁）
+	traceBridges sync.Map // map[*statediag.TracePanelState]*traceBridge（主线程按状态指针共享信号，零互斥锁）
 )
 
 func acquireTasksBridge(st *statediag.JobsPanelState, initNow time.Time) (*tasksBridge, bool) {
-	bridgeMu.Lock()
-	b, ok := tasksBridges[st]
+	var b *tasksBridge
 	created := false
-	if !ok {
+	if raw, ok := tasksBridges.Load(st); ok {
+		b = raw.(*tasksBridge)
+	} else {
 		st.EnsureInit()
-		b = &tasksBridge{
+		cand := &tasksBridge{
 			st:             st,
 			rev:            ui.NewSignal[uint64](0),
 			filter:         ui.NewSignal(int(st.Filter)),
@@ -71,19 +71,20 @@ func acquireTasksBridge(st *statediag.JobsPanelState, initNow time.Time) (*tasks
 			highlightJobID: ui.NewSignal(st.HighlightJobID),
 			tick:           ui.NewSignal(initNow),
 		}
-		tasksBridges[st] = b
-		created = true
+		if actual, loaded := tasksBridges.LoadOrStore(st, cand); loaded {
+			b = actual.(*tasksBridge)
+		} else {
+			b = cand
+			created = true
+		}
 	}
 	b.refs++
-	bridgeMu.Unlock()
 
 	ui.OnCleanup(func() {
-		bridgeMu.Lock()
 		b.refs--
-		if b.refs <= 0 && tasksBridges[st] == b {
-			delete(tasksBridges, st)
+		if b.refs <= 0 {
+			tasksBridges.CompareAndDelete(st, b)
 		}
-		bridgeMu.Unlock()
 	})
 	return b, created
 }
@@ -117,21 +118,19 @@ func SyncTasksState(st *statediag.JobsPanelState) {
 	if st == nil {
 		return
 	}
-	bridgeMu.Lock()
-	b := tasksBridges[st]
-	bridgeMu.Unlock()
-	if b != nil {
-		b.syncFromState()
+	if raw, ok := tasksBridges.Load(st); ok {
+		raw.(*tasksBridge).syncFromState()
 	}
 }
 
 func acquireTraceBridge(st *statediag.TracePanelState) (*traceBridge, bool) {
-	bridgeMu.Lock()
-	b, ok := traceBridges[st]
+	var b *traceBridge
 	created := false
-	if !ok {
+	if raw, ok := traceBridges.Load(st); ok {
+		b = raw.(*traceBridge)
+	} else {
 		st.EnsureInit()
-		b = &traceBridge{
+		cand := &traceBridge{
 			st:             st,
 			rev:            ui.NewSignal[uint64](0),
 			query:          ui.NewSignal(st.Query),
@@ -145,19 +144,20 @@ func acquireTraceBridge(st *statediag.TracePanelState) (*traceBridge, bool) {
 			filterMenuOpen: ui.NewSignal(st.FilterMenuOpen),
 			exportMenuOpen: ui.NewSignal(st.Export.MenuOpen),
 		}
-		traceBridges[st] = b
-		created = true
+		if actual, loaded := traceBridges.LoadOrStore(st, cand); loaded {
+			b = actual.(*traceBridge)
+		} else {
+			b = cand
+			created = true
+		}
 	}
 	b.refs++
-	bridgeMu.Unlock()
 
 	ui.OnCleanup(func() {
-		bridgeMu.Lock()
 		b.refs--
-		if b.refs <= 0 && traceBridges[st] == b {
-			delete(traceBridges, st)
+		if b.refs <= 0 {
+			traceBridges.CompareAndDelete(st, b)
 		}
-		bridgeMu.Unlock()
 	})
 	return b, created
 }
@@ -234,11 +234,8 @@ func SyncTraceState(st *statediag.TracePanelState) {
 	if st == nil {
 		return
 	}
-	bridgeMu.Lock()
-	b := traceBridges[st]
-	bridgeMu.Unlock()
-	if b != nil {
-		b.syncFromState()
+	if raw, ok := traceBridges.Load(st); ok {
+		raw.(*traceBridge).syncFromState()
 	}
 }
 

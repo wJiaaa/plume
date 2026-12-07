@@ -162,14 +162,8 @@ func (p *Plugin) requestRepaint() {
 	if host != nil {
 		host.RequestRepaint()
 	}
-	if p.app != nil && p.app.RT.HasDispatch() {
-		p.app.RT.PostUI(p.notifyUI)
-		return
-	}
-	// 无头测试（未绑定 Dispatch）直接内联递增信号；仅在 UI 信号已初始化时更新。
-	if p.uiRev != nil {
-		p.notifyUI()
-	}
+	// 统一经受控调度器 dispatchUI 切回主线程（生产异步期/关停期绝不在后台协程直接触碰 UI 信号）。
+	p.dispatchUI(p.notifyUI)
 }
 
 func (p *Plugin) notifyToast(text string, isError bool) {
