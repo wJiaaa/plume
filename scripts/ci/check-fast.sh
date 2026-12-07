@@ -120,7 +120,7 @@ if [ -z "$(printf '%s' "$changed_files" | tr -d '[:space:]')" ]; then
 	need_smoke=1
 fi
 
-test_flags=()
+test_flags=("-trimpath=false")
 if [ "${PLUME_NO_CACHE:-0}" = "1" ] || [ -n "${CI:-}" ]; then
 	test_flags+=("-count=1")
 fi

@@ -30,7 +30,7 @@ DEFAULT_P=$(( CPUS > 8 ? 8 : CPUS ))
 [ "$DEFAULT_P" -lt 2 ] && DEFAULT_P=2
 TEST_P="${PLUME_TEST_P:-$DEFAULT_P}"
 
-race_flags=("-race" "-p" "$TEST_P")
+race_flags=("-trimpath=false" "-race" "-p" "$TEST_P")
 if [ "${PLUME_NO_CACHE:-0}" = "1" ] || [ -n "${CI:-}" ]; then
 	race_flags+=("-count=1")
 fi

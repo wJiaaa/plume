@@ -76,7 +76,7 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="plume-shard-test-") as tmp_dir:
         bin_path = os.path.join(tmp_dir, "pkg.test")
-        build_cmd = ["go", "test", "-c", "-o", bin_path]
+        build_cmd = ["go", "test", "-trimpath=false", "-c", "-o", bin_path]
         if args.race:
             build_cmd.append("-race")
         build_cmd.append(args.package)

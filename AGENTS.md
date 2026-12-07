@@ -54,17 +54,19 @@
    - 遵循 Satin 去 AI 味视觉原则：颜色只表达状态、卡片无浮层阴影且悬停不上浮、表格 0 竖线 + 1px 行横线、表单错误内联展示、字阶/间距/高度取自 `internal/ui/tokens/theme/tokens.go`。
 2. **主题过渡与离屏缓存四条红线（`scripts/ci/check-theme-transitions.sh` 自动检查）**
    所有 UI 生产代码（`internal/app/**` 与 `internal/ui/**`，除 `internal/ui/tokens/theme/` 外）必须遵守：
-   - **悬停/聚焦颜色过渡**：使用 `p.Hover(el)` / `p.HoverWith(el, tr)`，禁止裸调 `el.Transition(motion.HoverColors())`。
-   - **结构性出入场过渡（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）**：使用 `p.Motion(el, tr)` 或 `theme.ApplyMotion(el, tr)`，禁止裸调 `el.Transition(...)`。
+   - **悬停/聚焦颜色过渡**：使用 `theme.HoverAttr(p.Animating)` / `p.Hover(el)` / `p.HoverWith(el, tr)`，禁止裸调 `s.Transition(...)` 或 `el.Transition(...)`。
+   - **结构性出入场过渡（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）**：使用 `theme.MotionAttr(sp)` / `p.Motion(el, tr)` / `theme.ApplyMotion(el, tr)`，禁止裸调 `Transition(...)`。
    - **离屏 GPU 缓存**：使用 `p.CacheLayer(el)`，禁止裸调 `el.Cache()`（避免明暗渐变期逐帧重建离屏纹理）。
-   - **局部前景/图标色动画与明暗插值**：使用 `p.AnimateColor(el, key, target, anim)`（带 `Epoch` 世代防回闪）以及连续 `p.DarkMix` + `theme.Lerp`，禁止裸调 `el.AnimateColor(...)` 或使用 `p.Dark` 布尔硬切。
-3. **MyGo v0.10.0 API 契约与防回归红线（`scripts/ci/check-mygo-pitfalls.sh` 自动检查）**
-   所有 UI 与桌面壳层生产代码必须遵守以下已实证的 MyGo 底层契约，杜绝隐式退化与真机破损：
-   - **终端主题同步**：带 `terminal.View` 的终端必须同时配置 `Options.Theme` 与 `Options.DarkTheme`，动态换肤或明暗过渡期调用 `term.SetTheme(light, dark)`；严禁调用 `term.UseTheme(...)`（仅供无 View 服务端终端，会被 `terminal/view.go` 每帧用默认浅色覆写）。
-   - **减弱动效瞬切**：MyGo 的 `ui.Animation{}`（`Duration == 0` 且无 `Spring`）会静默退化为 **500ms 默认 Smooth 弹簧** 而非瞬切！严禁向 `AnimateTo`/`AnimatePose`/`ScrollTo` 传入零值 `ui.Animation{}` 或使用无 `Spring` 的 `Duration: 0`；瞬切必须改用 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（滚动瞬跳直接设 `ScrollState.Y`）。
-   - **Overlay 层级与 Toast 防误关**：`ui.ToastViewportBase` 位于 `coreOverlay` 内部，Toast 卡片内严禁对按钮调用 `.Tooltip(...)` 触发嵌套 Overlay；全屏暗幕模态弹窗已有 `backdropPressed := backdrop.Pressed()` 时严禁叠写 `card.PressedOutside()`，否则点击浮在最上层的 Toast 会误关弹窗。
-   - **列表内拖拽与单击清态**：鼠标拖动期间 `rt.hover` 冻结在按下瞬间、`Dragged()` 仅返回单帧位移增量，且**普通 0px 单击按下时 `Dragged()` 即返回 `true`、原地松手时 `DragEnded()` 与 `PressCanceled()` 均为 `false`**；列表内拖拽必须累计位移、每帧刷新并校验 X/Y `Bounds()`，并以 `Dragged()` 的 `!held` 作为必经清态收尾路径（配合 `PressCanceled()` 兜底），同时用行内同步 `dragSuppressed && el.Clicked()` 替代易被覆盖的跨阶段点击抑制标志。
-   - **托盘菜单契约**：`mygo.Tray.OnClick` 仅在无 `Menu` 时生效，配置了 `Menu:` 的托盘严禁注册 `OnClick`。
+   - **局部前景/图标色动画与明暗插值**：使用 `theme.AnimateColorTo` / `p.AnimateColor` 以及连续 `p.DarkMix` + `theme.Lerp`，禁止裸调 `el.AnimateColor(...)` 或使用 `p.Dark` 布尔硬切。
+3. **MyGo v1.0.0-beta.4 Retained Mode API 契约与防回归红线（`scripts/ci/check-mygo-pitfalls.sh` 与 `go tool mygo vet .` 自动检查）**
+   所有 UI 与桌面壳层生产代码必须遵守以下已实证的 MyGo 1.0 底层契约，杜绝隐式退化与真机破损：
+   - **构建与测试参数**：所有 Go 命令显式设置 `GOWORK=off`，所有 `go test` 显式携带 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份定位与无头测试稳定）。
+   - **响应式信号与 `mygo vet` 红线**：严禁在视图构建体或 `ui.Effect` 中调用 `Signal.Set`（改用 `ui.NewMemo` 或 `ui.Watch` 回调写信号）；严禁在 `Draw`/`DrawOver` 回调内调用 `Signal.Get()`（改用 `Peek()` + `ui.Effect`/`ui.Watch` 调 `el.Repaint()`）；元素 `.Size()` 必须在构建期绑定 `sz := el.Size()`，严禁在闭包内直接连调 `el.Size().Get()` 反复分配测量信号。
+   - **样式与主题契约**：严禁裸写非零 `style.Color{R:...}` 字面量（统一用 `style.RGB`/`RGBA`/`Hex` 或 `theme.Palette`）；严禁向 `s.Left/Top/Right/Bottom` 传负值 `s.Px(-...)`（视觉偏移用 `s.X`/`s.Y`）；严禁调用 `c.SetTheme(...)` 锁死单主题；带 `terminal.View` 的终端必须配置 `Options.Theme` 与 `Options.DarkTheme` 并调用 `term.SetTheme(light, dark)`，严禁调用 `term.UseTheme(...)`。
+   - **减弱动效瞬切与根树稳定**：MyGo 零值 `ui.Animation{}`（`Duration == 0` 且无 `Spring`）会退化为 **500ms 默认 Smooth 弹簧**，瞬切必须使用 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（滚动瞬跳直接设 `ScrollState.Y`）。根视图 `ui.DynamicOn` 键应忽略 `p.Reduced` 避免热切「减弱动态效果」销毁重建 `ui.List` 与滚动状态，局部组件通过 `CollapseDynamic` / `NativeScrollOptions.ReducedFn` / `a.ReduceMotion()` 实时热响应。
+   - **`ui.OnFrame`、`ui.Watch` 与 `Placer` 滚动契约**：`ui.OnFrame` 回调返回 `false` 时即使内部调用了 `loop.Start()` 也会被帧循环强制 `Stop()`，正确范式是挂载期单次创建 `loop` 并以 `needNextFrame` 返回值续帧；`ui.Watch` 不会对初始值触发回调，依赖初值同步的逻辑须在挂载期显式执行一次；`editor.View`/`DiffView` 因调用 `Placer` 滚动分发落在 Pass 2、晚于外层普通容器 `OnScroll`（Pass 1），嵌套防穿透锁须用 `kit.GuardNestedEditorScroll`。
+   - **Overlay、Tooltip、Modal 与 Toast 防误关**：`ui.ToastViewportBase` 位于 `coreOverlay` 内部，Toast 卡片内严禁调用 `.Tooltip(...)`；全屏暗幕模态弹窗已有 `backdrop.OnPress` 时严禁叠写 `card.OnPressOutside`（避免点击上层 Toast 误关弹窗）；`Modal()` 会让底层整棵树 inert 并屏蔽无障碍与 Hover，预热帧/退场不可见态绝不可挂 `.Modal()` 且必须挂载透明离屏效果；MyGo 1.0 `Tooltip` 带 `layerEscape` 且依赖稳定 `nodeID`，交互开关按钮不得在点击后通过 `ui.Dynamic` 销毁重建；内嵌于模态窗的浮层统一使用 `overlay.Popover`（基于 `ui.AttachTo` + `OnPressOutside`，避免 `ui.PopoverBase` 无 `layerSwallow` 穿透误关底层弹窗）。
+   - **拖拽与托盘契约**：状态化拖拽使用 `DragEnded()` 时必须配套 `PressCanceled()` 清态，禁止对单帧位移做 `dx*dx+dy*dy` 阈值判断；`mygo.Tray.OnClick` 仅在无 `Menu` 时生效，配置了 `Menu:` 的托盘严禁注册 `OnClick`。
 
 ---
 
