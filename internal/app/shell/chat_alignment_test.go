@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -534,8 +535,11 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.Overlays.Lightbox == nil || !h.tester.HasText("1 / 2") || !h.tester.HasText("shot-1.png") {
+	if h.app.Overlays.Lightbox == nil || h.app.Overlays.Lightbox.Index != 0 || !h.tester.HasText("1 / 2") {
 		t.Fatalf("点击缩略图应打开全屏看图器并显示页码，画面上是 %q", h.tester.Texts())
+	}
+	if slices.Contains(h.tester.Texts(), "shot-1.png") {
+		t.Fatalf("全屏看图器放大时不应显示图片名称，画面上是 %q", h.tester.Texts())
 	}
 	// 点击屏幕中央图片区不应误关看图器。
 	h.tester.ClickAt(620, 380)
@@ -548,8 +552,11 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.tester.HasText("2 / 2") || !h.tester.HasText("shot-2.png") {
+	if h.app.Overlays.Lightbox == nil || h.app.Overlays.Lightbox.Index != 1 || !h.tester.HasText("2 / 2") {
 		t.Fatalf("点击下一张应切到第 2 张，画面上是 %q", h.tester.Texts())
+	}
+	if slices.Contains(h.tester.Texts(), "shot-2.png") {
+		t.Fatalf("切换图片后全屏看图器仍不应显示图片名称，画面上是 %q", h.tester.Texts())
 	}
 	// Esc 关闭看图器。
 	h.tester.Key(0, ui.KeyEscape)

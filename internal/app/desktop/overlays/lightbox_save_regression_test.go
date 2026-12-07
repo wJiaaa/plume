@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -146,5 +147,72 @@ func TestLightboxLoadsAndExportsAbsoluteLocalImageAndInlineDataImage(t *testing.
 	b64SVG := base64.StdEncoding.EncodeToString(svgBytes)
 	if src, loading := v.inlineImageSourceState(b64SVG); src == nil || loading {
 		t.Fatalf("纯 Data SVG 应在灯箱成功解析：src=%v loading=%v", src, loading)
+	}
+}
+
+func TestLightboxHidesImageTitleAndKeepsTopRightToolbar(t *testing.T) {
+	dir := t.TempDir()
+	a := &state.App{DataDir: dir}
+	a.Prefs.ReduceMotion = "on"
+
+	srcImg := image.NewRGBA(image.Rect(0, 0, 640, 400))
+	for y := 0; y < 400; y++ {
+		for x := 0; x < 640; x++ {
+			srcImg.Set(x, y, color.RGBA{R: 30, G: 225, B: 60, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, srcImg); err != nil {
+		t.Fatal(err)
+	}
+	att, err := deskmedia.SaveImageAttachment(a, "hero.png", buf.Bytes(), "image/png")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+		p.Reduced = true
+		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255)).Children(func() {
+			(&view{App: a}).buildImageLightbox(c, p)
+		})
+	}, 1000, 700)
+	tester.SetLocale("zh-Hans")
+
+	const title = "剪贴板图片.png"
+	a.OpenImageLightbox([]state.LightboxImage{{Title: title, Path: att.MediaPath}}, 0)
+	tester.Frame()
+
+	if slices.Contains(tester.Texts(), title) {
+		t.Fatalf("图片放大灯箱不应渲染文件名文本节点 %q，当前文本=%q", title, tester.Texts())
+	}
+	// 真渲染像素校验：左上角（原顶栏文件名区域 X∈[0,400), Y∈[0,60)）应仅有均匀暗幕，不得出现亮色文字像素。
+	rendered := tester.Image()
+	bgPx := rendered.RGBAAt(2, 2)
+	brightCount := 0
+	for y := 0; y < 60; y++ {
+		for x := 0; x < 400; x++ {
+			px := rendered.RGBAAt(x, y)
+			if int(px.R) > int(bgPx.R)+20 || int(px.G) > int(bgPx.G)+20 || int(px.B) > int(bgPx.B)+20 {
+				brightCount++
+			}
+		}
+	}
+	if brightCount != 0 {
+		t.Fatalf("灯箱左上角应无文件名文字渲染，但检测到 %d 个亮像素（背景色=%+v）", brightCount, bgPx)
+	}
+	closeRect, ok := tester.Find("关闭图片预览")
+	if !ok {
+		t.Fatal("图片放大灯箱右上角关闭按钮未渲染")
+	}
+	if closeRect.X <= 800 || closeRect.Y >= 80 {
+		t.Fatalf("右上角工具条位置异常，关闭按钮矩形=%+v", closeRect)
+	}
+	if err := tester.Click("关闭图片预览"); err != nil {
+		t.Fatalf("点击关闭按钮失败: %v", err)
+	}
+	tester.Frame()
+	if a.Overlays.Lightbox != nil {
+		t.Fatal("点击关闭按钮后应关闭灯箱")
 	}
 }

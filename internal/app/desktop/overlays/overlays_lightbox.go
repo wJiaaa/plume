@@ -162,10 +162,8 @@ func (a *view) buildImageLightbox(c *ui.Context, p theme.Palette) {
 			btn.OnClick(onClick)
 		}
 
-		// 顶栏：左侧文件名，右侧毛玻璃工具条（复制图片、另存为、关闭）。
-		ui.Row(c.Key("lightbox-topbar")).Absolute().Top(16).Left(20).Right(20).AlignItems(ui.Center).Gap(12).PassThrough().Children(func() {
-			ui.Text(c, cur.Title).FontSize(13.5).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine().Shrink(1).MinWidth(0)
-			ui.Spacer(c)
+		// 顶栏：右上角毛玻璃工具条（标注、复制图片、另存为、关闭）。
+		ui.Row(c.Key("lightbox-topbar")).Absolute().Top(16).Right(20).AlignItems(ui.Center).PassThrough().Children(func() {
 			ui.Row(c.Key("lightbox-toolbar")).Padding(4).Gap(2).Radius(19).
 				Background(glassPillBg).Border(1, glassPillBorder).AlignItems(ui.Center).Children(func() {
 				cpIcon, cpCol := icons.Copy, ui.RGB(255, 255, 255)
