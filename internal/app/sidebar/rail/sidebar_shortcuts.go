@@ -9,7 +9,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -22,15 +21,12 @@ var (
 	shortcutRowMotionAnim = shortcutEditCloseAnim
 )
 
-// buildSidebarTopNavOnly 在插件自定义接管左侧主侧栏主体区时，仅保留最顶部入口一横向胶囊导航栏，
-// 与默认侧栏顶栏保持 0px 像素对齐，确保用户随时可切回主页或其他插件入口。
-func (a *view) buildSidebarTopNavOnly(c *ui.Context, p theme.Palette, keyPrefix string, availW float32) {
-	m := locales.In(c.Locale())
-	catalog := a.buildShortcutCatalog(m)
-	topNavPinned, _ := a.resolveDualNavPinned(catalog)
+// buildSidebarTopNavOnly 渲染固定于侧栏最上方的入口一横向胶囊导航栏（总高 46px），
+// 不随下方主体滑轨移动，确保用户随时可切回主页或其他插件入口。
+func (a *view) buildSidebarTopNavOnly(c *ui.Context, p theme.Palette, keyPrefix string, availW float32, topNavPinned []sidebarShortcutItem) {
 	st := &a.SessionList.Shortcuts
 	if st.TopNavRects == nil {
-		st.TopNavRects = make(map[string]ui.Rect, len(catalog))
+		st.TopNavRects = make(map[string]ui.Rect, len(topNavPinned))
 	}
 	reduced := p.Reduced || a.ReduceMotion(c)
 	topNavEditOpen := st.TopNavEditMode || st.TopNavPickerOpen
@@ -39,15 +35,13 @@ func (a *view) buildSidebarTopNavOnly(c *ui.Context, p theme.Palette, keyPrefix 
 	})
 }
 
-// buildSidebarTopZone 渲染侧栏顶部固定区：入口一（顶部横向胶囊导航栏）、「新对话」主按钮、稳锚虚线自定义编辑槽与入口二（快捷列表及溢出更多行）。
-func (a *view) buildSidebarTopZone(c *ui.Context, p theme.Palette, keyPrefix string, availW float32) {
-	m := locales.In(c.Locale())
-	catalog := a.buildShortcutCatalog(m)
+// buildSidebarDefaultTopArea 渲染默认会话侧栏主体顶部的「新对话」主按钮、稳锚虚线编辑槽与入口二快捷列表。
+// 顶部内边距为 0px，与上方 46px 固定顶栏衔接后保持 0px 像素对齐。
+func (a *view) buildSidebarDefaultTopArea(c *ui.Context, p theme.Palette, keyPrefix string, catalog, listPinned []sidebarShortcutItem) {
 	byID := make(map[string]sidebarShortcutItem, len(catalog))
 	for _, it := range catalog {
 		byID[it.ID] = it
 	}
-	topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
 	st := &a.SessionList.Shortcuts
 	if st.ItemRects == nil {
 		st.ItemRects = make(map[string]ui.Rect, len(catalog))
@@ -57,7 +51,6 @@ func (a *view) buildSidebarTopZone(c *ui.Context, p theme.Palette, keyPrefix str
 	}
 
 	reduced := p.Reduced || a.ReduceMotion(c)
-	topNavEditOpen := st.TopNavEditMode || st.TopNavPickerOpen
 	listEditOpen := st.EditMode || st.PickerOpen
 
 	visibleList, overflowList := partitionShortcutListItems(listPinned, state.SidebarShortcutMaxVisible, listEditOpen)
@@ -75,9 +68,7 @@ func (a *view) buildSidebarTopZone(c *ui.Context, p theme.Palette, keyPrefix str
 	st.OrderTrack = syncShortcutOrderTrack(st.OrderTrack, pinnedIDs, catalog, st.LeavingCollapses)
 	canDrag := len(visibleList) > 1
 
-	ui.Column(c.Key(keyPrefix+"sidebar-top-zone")).FillWidth().Shrink(0).Padding(4, 10, 4, 10).Children(func() {
-		a.buildSidebarTopNavBar(c, p, keyPrefix, availW, topNavPinned, topNavEditOpen, reduced)
-		ui.Box(c.Key(keyPrefix + "topnav-gap")).FillWidth().Height(4).Shrink(0)
+	ui.Column(c.Key(keyPrefix+"sidebar-default-top")).FillWidth().Shrink(0).Padding(0, 10, 4, 10).Children(func() {
 		a.newChatRow(c, p)
 
 		// 固定在「新对话」正下方的 0px 稳定锚点：无论下方增删多少项或虚线槽展开到何处，右侧「自定义快捷列表」浮层始终纹丝不动。

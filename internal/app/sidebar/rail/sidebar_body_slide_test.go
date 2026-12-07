@@ -1,0 +1,437 @@
+// sidebar_body_slide_test.go 验证侧栏主体「物理滑轨」左右方向感切换、同主体零位移、连点打断/折返、减弱动效瞬切及抽屉隔离。
+package rail
+
+import (
+	"fmt"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+// slideStubSidebarPlugin 为滑轨行为测试提供带可点击满宽按钮的自定义侧栏插件桩。
+type slideStubSidebarPlugin struct {
+	stubShortcutPlugin
+	sidebarPageID string
+	headerText    string
+	actionLabel   string
+	clicked       int
+}
+
+func (s *slideStubSidebarPlugin) HasRailPageSidebar(pageID string) bool {
+	return pageID == s.sidebarPageID
+}
+
+func (s *slideStubSidebarPlugin) BuildRailPageSidebar(c *ui.Context, p theme.Palette, _ locales.Messages, req state.PageSidebarReq) {
+	ui.Column(c.Key(req.KeyPrefix+"slide-stub-"+s.sidebarPageID)).Grow(1).FillWidth().Padding(8, 10).Gap(6).Children(func() {
+		ui.Text(c, s.headerText).FontSize(13).TextColor(p.Ink)
+		btn := ui.ButtonBase(c.Key(req.KeyPrefix+"slide-stub-btn-"+s.sidebarPageID)).FillWidth().Height(32).
+			Padding(0, 10).Radius(p.RBtn).Cursor(ui.CursorPointer).Label(s.actionLabel)
+		btn.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, s.actionLabel).FontSize(13).TextColor(p.Ink).SingleLine()
+			})
+		})
+		btn.OnClick(func() { s.clicked++ })
+	})
+}
+
+type slideTestFixture struct {
+	app    *state.App
+	host   *Host
+	pr     *slideStubSidebarPlugin
+	ssh    *slideStubSidebarPlugin
+	opened string
+}
+
+func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
+	t.Helper()
+	reg := stateplugins.NewRegistry()
+	pr := &slideStubSidebarPlugin{
+		stubShortcutPlugin: stubShortcutPlugin{
+			id:    "plume.pr",
+			specs: []stateplugins.RailPageSpec{{ID: "pull-requests", Title: "拉取请求", Tooltip: "拉取请求", Icon: icons.GitPullRequestArrow, Order: 10}},
+		},
+		sidebarPageID: "pull-requests", headerText: "PR 侧栏头部", actionLabel: "PR 侧栏操作",
+	}
+	ssh := &slideStubSidebarPlugin{
+		stubShortcutPlugin: stubShortcutPlugin{
+			id:    "plume.ssh",
+			specs: []stateplugins.RailPageSpec{{ID: "ssh", Title: "SSH 主机", Tooltip: "SSH 主机", Icon: icons.Server, Order: 20}},
+		},
+		sidebarPageID: "ssh", headerText: "SSH 侧栏头部", actionLabel: "SSH 侧栏操作",
+	}
+	sched := &stubShortcutPlugin{
+		id:    "plume.scheduled",
+		specs: []stateplugins.RailPageSpec{{ID: "scheduled", Title: "定时任务", Tooltip: "定时任务", Icon: icons.Clock, Order: 30}},
+	}
+	for _, plug := range []stateplugins.BuiltinPlugin{pr, ssh, sched} {
+		if err := reg.Register(plug); err != nil {
+			t.Fatalf("注册插件失败: %v", err)
+		}
+	}
+	if err := reg.ActivateAll(nil); err != nil {
+		t.Fatalf("激活插件失败: %v", err)
+	}
+
+	sessions := make([]session.Summary, 0, max(1, sessionCount))
+	for i := range max(1, sessionCount) {
+		sessions = append(sessions, session.Summary{
+			ID:        fmt.Sprintf("s%d", i+1),
+			Title:     fmt.Sprintf("常规聊天会话 %d", i+1),
+			UpdatedAt: int64(1700000000 - i*60),
+		})
+	}
+	fx := &slideTestFixture{pr: pr, ssh: ssh}
+	fx.app = &state.App{SidebarOpen: true, RT: &state.Runtime{Plugins: reg}, Sessions: sessions}
+	fx.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, "pull-requests", "ssh", "scheduled"})
+	fx.app.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions})
+	fx.host = &Host{
+		Sessions:    &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		OpenSession: func(id string) { fx.opened = id },
+	}
+	return fx
+}
+
+func newPermanentSidebarTester(a *state.App, h *Host, reduced bool, sidebarW float32) *ui.Tester {
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = reduced
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.WindowBg)
+		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			BuildSidebar(a, h, c, p, sidebarW, 1, 40)
+		})
+	}, 920, 560)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	return tester
+}
+
+func mustFind(t *testing.T, tester *ui.Tester, label string) ui.Rect {
+	t.Helper()
+	r, ok := tester.Find(label)
+	if !ok {
+		t.Fatalf("未找到控件 %q，当前文本=%q", label, tester.Texts())
+	}
+	return r
+}
+
+func mustClick(t *testing.T, tester *ui.Tester, label string) {
+	t.Helper()
+	if err := tester.Click(label); err != nil {
+		t.Fatalf("点击 %q 失败: %v", label, err)
+	}
+}
+
+func stepFrame(tester *ui.Tester, d time.Duration) {
+	if d > 0 {
+		tester.Advance(d)
+	}
+	tester.Frame()
+}
+
+// assertShiftedLeft 断言经视口 Clip 裁切后的满宽控件正处于向左偏移态（左缘裁切且右缘显著左移）。
+func assertShiftedLeft(t *testing.T, label string, cur, rest ui.Rect) {
+	t.Helper()
+	shift := (cur.X + cur.W) - (rest.X + rest.W)
+	if cur.W <= 0 || shift >= -15 || cur.X >= rest.X {
+		t.Fatalf("%s 应向左滑出（shift < -15 且左缘裁切）：cur=%+v rest=%+v shift=%.1f", label, cur, rest, shift)
+	}
+}
+
+// assertShiftedRight 断言经视口 Clip 裁切后的满宽控件正处于向右偏移态（左缘显著右移且仍在栏宽内）。
+func assertShiftedRight(t *testing.T, label string, cur, rest ui.Rect, clipRight float32) {
+	t.Helper()
+	shift := cur.X - rest.X
+	if cur.W <= 0 || shift <= 15 || cur.X >= clipRight {
+		t.Fatalf("%s 应向右偏移（shift > 15 且 X < %.1f）：cur=%+v rest=%+v shift=%.1f", label, clipRight, cur, rest, shift)
+	}
+}
+
+func assertRectNear(t *testing.T, label string, got, want ui.Rect, tol float64) {
+	t.Helper()
+	if math.Abs(float64(got.X-want.X)) > tol || math.Abs(float64(got.Y-want.Y)) > tol || math.Abs(float64(got.W-want.W)) > tol {
+		t.Fatalf("%s 坐标应归位/静止：got=%+v want=%+v tol=%.1f", label, got, want, tol)
+	}
+}
+
+func TestSidebarBodySlideDirectionAndStaticChrome(t *testing.T) {
+	const sidebarW = float32(248)
+	fx := newSlideTestFixture(t, 24)
+	tester := newPermanentSidebarTester(fx.app, fx.host, false, sidebarW)
+	stepFrame(tester, 400*time.Millisecond)
+
+	m := locales.In("zh-Hans")
+	homeRest := mustFind(t, tester, "主页")
+	newChatRest := mustFind(t, tester, m.MenuNewChat())
+	settingsRest := mustFind(t, tester, m.SettingsTitle())
+	if math.Abs(float64(newChatRest.X-10)) > 0.5 || math.Abs(float64(newChatRest.Y-86)) > 0.5 {
+		t.Fatalf("默认主体「新对话」应与原位置 0px 齐平（X=10, Y=86），实际=%+v", newChatRest)
+	}
+	// 验证绝对定位面板内的默认会话列表可正常滚轮滚动且可点击。
+	firstSess := mustFind(t, tester, "常规聊天会话 1")
+	tester.Wheel(firstSess.X+firstSess.W/2, firstSess.Y+firstSess.H/2, 0, 120)
+	stepFrame(tester, 300*time.Millisecond)
+	if fx.app.SidebarScroll.Y <= 0 {
+		t.Fatalf("默认主体内 NativeScroll 应可正常滚动，scrollY=%v", fx.app.SidebarScroll.Y)
+	}
+	mustClick(t, tester, "常规聊天会话 5")
+	if fx.opened != "s5" {
+		t.Fatalf("默认主体滚动后点击会话应正常打开 s5，实际=%q", fx.opened)
+	}
+
+	assertChromeStatic := func(phase string) {
+		t.Helper()
+		homeNow := mustFind(t, tester, "主页")
+		if math.Abs(float64(homeNow.X-homeRest.X)) > 0.5 || math.Abs(float64(homeNow.Y-homeRest.Y)) > 0.5 {
+			t.Fatalf("%s 顶部导航胶囊坐标不应移动：rest=%+v now=%+v", phase, homeRest, homeNow)
+		}
+		assertRectNear(t, phase+" 底部设置栏", mustFind(t, tester, m.SettingsTitle()), settingsRest, 0.5)
+	}
+
+	// 1. 向右切：主页(0) -> pr(1)
+	mustClick(t, tester, "拉取请求")
+	stepFrame(tester, 80*time.Millisecond)
+	outDefault, inPR := mustFind(t, tester, m.MenuNewChat()), mustFind(t, tester, "PR 侧栏操作")
+	assertShiftedLeft(t, "主页->PR 退场层", outDefault, newChatRest)
+	assertShiftedRight(t, "主页->PR 入场层", inPR, newChatRest, sidebarW)
+	if outDefault.X+outDefault.W >= inPR.X {
+		t.Fatalf("向右切时退场层应严格位于入场层左侧：out=%+v in=%+v", outDefault, inPR)
+	}
+	assertChromeStatic("主页->PR 中段")
+
+	stepFrame(tester, 450*time.Millisecond)
+	if _, still := tester.Find(m.MenuNewChat()); still {
+		t.Fatal("主页->PR 收敛后默认退场层应彻底移除")
+	}
+	prRest := mustFind(t, tester, "PR 侧栏操作")
+	if math.Abs(float64(prRest.X-10)) > 0.5 || math.Abs(float64(prRest.W-newChatRest.W)) > 0.5 {
+		t.Fatalf("PR 收敛后应归位到 X=10 且满宽：got=%+v wantW=%v", prRest, newChatRest.W)
+	}
+	mustClick(t, tester, "PR 侧栏操作")
+	if fx.pr.clicked != 1 {
+		t.Fatalf("PR 收敛后点击交互应正常，clicked=%d", fx.pr.clicked)
+	}
+
+	// 2. 继续向右切：pr(1) -> ssh(2)
+	mustClick(t, tester, "SSH 主机")
+	stepFrame(tester, 80*time.Millisecond)
+	assertShiftedLeft(t, "PR->SSH 退场层", mustFind(t, tester, "PR 侧栏操作"), prRest)
+	assertShiftedRight(t, "PR->SSH 入场层", mustFind(t, tester, "SSH 侧栏操作"), prRest, sidebarW)
+	assertChromeStatic("PR->SSH 中段")
+
+	stepFrame(tester, 450*time.Millisecond)
+	if _, still := tester.Find("PR 侧栏操作"); still {
+		t.Fatal("PR->SSH 收敛后 PR 退场层应彻底移除")
+	}
+	sshRest := mustFind(t, tester, "SSH 侧栏操作")
+	if math.Abs(float64(sshRest.X-10)) > 0.5 {
+		t.Fatalf("SSH 收敛后应归位到 X=10：got=%+v", sshRest)
+	}
+
+	// 3. 向左切回：ssh(2) -> 主页(0)
+	mustClick(t, tester, "主页")
+	stepFrame(tester, 80*time.Millisecond)
+	outSSH, inDefault := mustFind(t, tester, "SSH 侧栏操作"), mustFind(t, tester, m.MenuNewChat())
+	assertShiftedRight(t, "SSH->主页 退场层", outSSH, sshRest, sidebarW)
+	assertShiftedLeft(t, "SSH->主页 入场层", inDefault, newChatRest)
+	if inDefault.X+inDefault.W >= outSSH.X {
+		t.Fatalf("向左切时入场层应严格位于退场层左侧：in=%+v out=%+v", inDefault, outSSH)
+	}
+	assertChromeStatic("SSH->主页 中段")
+
+	stepFrame(tester, 450*time.Millisecond)
+	if _, still := tester.Find("SSH 侧栏操作"); still {
+		t.Fatal("SSH->主页 收敛后 SSH 退场层应彻底移除")
+	}
+	assertRectNear(t, "SSH->主页 收敛归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
+}
+
+func TestSidebarBodySlideSkipsSameBodyAndTracksNavOrder(t *testing.T) {
+	const sidebarW = float32(248)
+	fx := newSlideTestFixture(t, 1)
+	tester := newPermanentSidebarTester(fx.app, fx.host, false, sidebarW)
+	stepFrame(tester, 400*time.Millisecond)
+
+	m := locales.In("zh-Hans")
+	newChatRest := mustFind(t, tester, m.MenuNewChat())
+
+	// 主页(0) -> 定时任务(3) -> 插件市场(列表) -> 定时任务(3)：同为默认主体，全程零位移。
+	for _, target := range []string{"定时任务", "插件市场", "定时任务"} {
+		mustClick(t, tester, target)
+		for _, step := range []time.Duration{0, 40 * time.Millisecond, 80 * time.Millisecond, 200 * time.Millisecond} {
+			stepFrame(tester, step)
+			assertRectNear(t, "同主体切换("+target+")新对话静止", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
+		}
+	}
+
+	// 停在定时任务(order=3)后点左侧 SSH 主机(order=2)：因 navOrder 已同步为 3，应向左切（SSH 从左入，默认向右出）。
+	mustClick(t, tester, "SSH 主机")
+	stepFrame(tester, 80*time.Millisecond)
+	assertShiftedRight(t, "定时任务->SSH 退场默认层", mustFind(t, tester, m.MenuNewChat()), newChatRest, sidebarW)
+	assertShiftedLeft(t, "定时任务->SSH 入场 SSH 层", mustFind(t, tester, "SSH 侧栏操作"), newChatRest)
+}
+
+func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
+	const sidebarW = float32(248)
+	fx := newSlideTestFixture(t, 1)
+	tester := newPermanentSidebarTester(fx.app, fx.host, false, sidebarW)
+	stepFrame(tester, 400*time.Millisecond)
+
+	m := locales.In("zh-Hans")
+	newChatRest := mustFind(t, tester, m.MenuNewChat())
+
+	// 1. 三页连点打断：主页(0) -> pr(1) -> [80ms] -> ssh(2)
+	mustClick(t, tester, "拉取请求")
+	stepFrame(tester, 80*time.Millisecond)
+	prMid := mustFind(t, tester, "PR 侧栏操作")
+	if prMid.X <= newChatRest.X+20 {
+		t.Fatalf("中段 PR 应在右侧滑入中：rect=%+v", prMid)
+	}
+
+	mustClick(t, tester, "SSH 主机")
+	prInterrupt := mustFind(t, tester, "PR 侧栏操作")
+	if math.Abs(float64(prInterrupt.X-prMid.X)) > 2 {
+		t.Fatalf("三页连点打断瞬间 PR 应承接当前中段位置而非闪回 0：mid=%+v interrupt=%+v", prMid, prInterrupt)
+	}
+	stepFrame(tester, 80*time.Millisecond)
+	prOutMid, sshInMid := mustFind(t, tester, "PR 侧栏操作"), mustFind(t, tester, "SSH 侧栏操作")
+	assertShiftedRight(t, "连点后 SSH 入场层", sshInMid, newChatRest, sidebarW)
+	if prOutMid.X+prOutMid.W >= sshInMid.X {
+		t.Fatalf("三页连点中段退场 PR 应严格位于入场 SSH 左侧（零重叠）：pr=%+v ssh=%+v", prOutMid, sshInMid)
+	}
+
+	stepFrame(tester, 450*time.Millisecond)
+	if _, hasDef := tester.Find(m.MenuNewChat()); hasDef {
+		t.Fatal("三页连点收敛后不应残留默认层")
+	}
+	if _, hasPR := tester.Find("PR 侧栏操作"); hasPR {
+		t.Fatal("三页连点收敛后不应残留 PR 层")
+	}
+	sshDone := mustFind(t, tester, "SSH 侧栏操作")
+	if math.Abs(float64(sshDone.X-10)) > 0.5 || math.Abs(float64(sshDone.W-newChatRest.W)) > 0.5 {
+		t.Fatalf("三页连点收敛后 SSH 应精准归位：got=%+v", sshDone)
+	}
+
+	// 2. 快速折返打断（A -> B -> A）：先回到主页收敛，再点 SSH 推进 80ms 立即折返主页。
+	mustClick(t, tester, "主页")
+	stepFrame(tester, 450*time.Millisecond)
+
+	mustClick(t, tester, "SSH 主机")
+	stepFrame(tester, 80*time.Millisecond)
+	sshMid2, defMid2 := mustFind(t, tester, "SSH 侧栏操作"), mustFind(t, tester, m.MenuNewChat())
+
+	mustClick(t, tester, "主页")
+	sshRev0, defRev0 := mustFind(t, tester, "SSH 侧栏操作"), mustFind(t, tester, m.MenuNewChat())
+	if math.Abs(float64(sshRev0.X-sshMid2.X)) > 2 || math.Abs(float64((defRev0.X+defRev0.W)-(defMid2.X+defMid2.W))) > 2 {
+		t.Fatalf("折返瞬间两层均应承接原位零跳变：ssh %+v->%+v, def %+v->%+v", sshMid2, sshRev0, defMid2, defRev0)
+	}
+
+	stepFrame(tester, 60*time.Millisecond)
+	sshRev60, defRev60 := mustFind(t, tester, "SSH 侧栏操作"), mustFind(t, tester, m.MenuNewChat())
+	if !(sshRev60.X > sshRev0.X+5 && (defRev60.X+defRev60.W) > (defRev0.X+defRev0.W)+5) {
+		t.Fatalf("折返 60ms 应反向推回原位：sshX %v->%v, defRight %v->%v",
+			sshRev0.X, sshRev60.X, defRev0.X+defRev0.W, defRev60.X+defRev60.W)
+	}
+
+	stepFrame(tester, 450*time.Millisecond)
+	if _, stillSSH := tester.Find("SSH 侧栏操作"); stillSSH {
+		t.Fatal("折返收敛后 SSH 退场层应彻底消失")
+	}
+	assertRectNear(t, "折返收敛默认面板归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
+}
+
+func TestSidebarBodySlideReducedMotionInstantCut(t *testing.T) {
+	const sidebarW = float32(248)
+	fx := newSlideTestFixture(t, 1)
+	tester := newPermanentSidebarTester(fx.app, fx.host, true, sidebarW)
+
+	m := locales.In("zh-Hans")
+	newChatRest := mustFind(t, tester, m.MenuNewChat())
+
+	mustClick(t, tester, "拉取请求")
+	tester.Frame()
+	if _, still := tester.Find(m.MenuNewChat()); still {
+		t.Fatal("减弱动效切换后不应残留默认退场层")
+	}
+	prNow := mustFind(t, tester, "PR 侧栏操作")
+	if math.Abs(float64(prNow.X-10)) > 0.5 || math.Abs(float64(prNow.W-newChatRest.W)) > 0.5 {
+		t.Fatalf("减弱动效切换后 PR 应即刻满宽归位：got=%+v wantW=%v", prNow, newChatRest.W)
+	}
+
+	mustClick(t, tester, "主页")
+	tester.Frame()
+	if _, still := tester.Find("PR 侧栏操作"); still {
+		t.Fatal("减弱动效切回主页后不应残留 PR 退场层")
+	}
+	assertRectNear(t, "减弱动效切回主页归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
+}
+
+func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
+	const sidebarW = float32(248)
+	fx := newSlideTestFixture(t, 1)
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = false
+
+	permTester := newPermanentSidebarTester(fx.app, fx.host, false, sidebarW)
+	drawerTester := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(p.WindowBg)
+		BuildSidebarDrawer(fx.app, fx.host, c, p, 40)
+	}, 520, 560)
+	drawerTester.SetLocale("zh-Hans")
+	drawerTester.Frame()
+
+	stepFrame(permTester, 400*time.Millisecond)
+	stepFrame(drawerTester, 400*time.Millisecond)
+
+	m := locales.In("zh-Hans")
+	mustFind(t, permTester, m.MenuNewChat())
+	drawerRest := mustFind(t, drawerTester, m.MenuNewChat())
+	drawerClipRight := kit.CardInset + kit.SidebarDefaultWidth
+
+	// 切换至 PR 页：常驻侧栏先推进至收敛，抽屉按自身独立时钟仍停留在 80ms 双层中段，验证零状态串扰。
+	fx.app.OpenPluginRailPage("pull-requests")
+	permTester.Frame()
+	drawerTester.Frame()
+
+	stepFrame(permTester, 500*time.Millisecond)
+	if _, still := permTester.Find(m.MenuNewChat()); still {
+		t.Fatal("常驻侧栏 500ms 后应已收敛")
+	}
+
+	stepFrame(drawerTester, 80*time.Millisecond)
+	assertShiftedLeft(t, "抽屉向右切退场层", mustFind(t, drawerTester, m.MenuNewChat()), drawerRest)
+	assertShiftedRight(t, "抽屉向右切入场层", mustFind(t, drawerTester, "PR 侧栏操作"), drawerRest, drawerClipRight)
+
+	stepFrame(drawerTester, 450*time.Millisecond)
+	if _, still := drawerTester.Find(m.MenuNewChat()); still {
+		t.Fatal("抽屉收敛后退场层应消失")
+	}
+	drawerPRDone := mustFind(t, drawerTester, "PR 侧栏操作")
+	if math.Abs(float64(drawerPRDone.X-drawerRest.X)) > 0.5 || math.Abs(float64(drawerPRDone.W-drawerRest.W)) > 0.5 {
+		t.Fatalf("抽屉收敛后 PR 面板应归位到抽屉左内边距：got=%+v rest=%+v", drawerPRDone, drawerRest)
+	}
+
+	// 抽屉切回主页（向左切）：验证独立反向滑轨与收敛归位。
+	fx.app.LeavePluginRailPage()
+	drawerTester.Frame()
+	stepFrame(drawerTester, 80*time.Millisecond)
+	assertShiftedRight(t, "抽屉切回退场 PR 层", mustFind(t, drawerTester, "PR 侧栏操作"), drawerPRDone, drawerClipRight)
+	assertShiftedLeft(t, "抽屉切回入场默认层", mustFind(t, drawerTester, m.MenuNewChat()), drawerRest)
+
+	stepFrame(drawerTester, 450*time.Millisecond)
+	if _, still := drawerTester.Find("PR 侧栏操作"); still {
+		t.Fatal("抽屉切回收敛后 PR 退场层应消失")
+	}
+	assertRectNear(t, "抽屉切回收敛默认面板归位", mustFind(t, drawerTester, m.MenuNewChat()), drawerRest, 0.5)
+}

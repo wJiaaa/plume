@@ -90,7 +90,7 @@ func (a *view) toolbarIconButton(c *ui.Context, key, label, tip string, icon *ui
 	})
 }
 
-// buildSidebarInner 画侧栏顶部双自定义导航区、中部可滚动会话列表与底部左下角「设置」入口，供外置常驻侧栏与窄窗抽屉共用。
+// buildSidebarInner 画固定顶栏导航、中部可滑动主体（默认会话列表或插件自定义侧栏）与底部「设置」栏，供常驻侧栏与窄窗抽屉共用。
 func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix string, scroll *ui.ScrollState, stickyBg ui.Color, vibrantOuter bool, sidebarW float32) {
 	sidebarsess.BeginSidebarHoverCardFrame(a.App, a.host.Sessions)
 	if a.SessionList.ProjDrag.Active {
@@ -104,29 +104,33 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 		}
 	}
 	m := locales.In(c.Locale())
-	reduced := a.ReduceMotion(c)
-	if customSidebar, pageID := a.activePageSidebar(m); customSidebar != nil {
+	reduced := p.Reduced || a.ReduceMotion(c)
+	catalog := a.buildShortcutCatalog(m)
+	topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
+
+	a.buildSidebarTopNavOnly(c, p, keyPrefix, max(float32(0), sidebarW-20), topNavPinned)
+	customSidebar, pageID := a.activePageSidebar(m)
+	if customSidebar != nil {
 		// 切入自定义侧栏页时收起默认会话侧栏入口二编辑浮层，仅保留入口一顶部胶囊栏与底部系统栏。
 		a.SessionList.Shortcuts.EditMode = false
 		a.SessionList.Shortcuts.PickerOpen = false
 		a.SessionList.Shortcuts.ListMoreOpen = false
-		a.buildSidebarTopNavOnly(c, p, keyPrefix, max(float32(0), sidebarW-20))
-		ui.Column(c.Key(keyPrefix + "plugin-sidebar-body")).Grow(1).MinHeight(0).FillWidth().Clip().Children(func() {
-			customSidebar.BuildRailPageSidebar(c, p, m, state.PageSidebarReq{
-				PageID:        pageID,
-				KeyPrefix:     keyPrefix,
-				Width:         sidebarW,
-				StickyBg:      stickyBg,
-				VibrantOuter:  vibrantOuter,
-				ReducedMotion: reduced,
-			})
-		})
-		ui.Column(c.Key(keyPrefix+"sidebar-footer")).Shrink(0).FillWidth().Padding(4, 10, 10, 10).Children(func() {
-			a.settingsFooterRow(c, p, keyPrefix)
-		})
-		return
 	}
-	a.buildSidebarTopZone(c, p, keyPrefix, max(float32(0), sidebarW-20))
+	a.buildSidebarBodySlide(c, p, m, sidebarBodySlideReq{
+		keyPrefix: keyPrefix, sidebarW: sidebarW, reduced: reduced,
+		scroll: scroll, stickyBg: stickyBg, vibrantOuter: vibrantOuter,
+		catalog: catalog, topNavPinned: topNavPinned, listPinned: listPinned,
+		customSidebar: customSidebar, pageID: pageID,
+	})
+	ui.Column(c.Key(keyPrefix+"sidebar-footer")).Shrink(0).FillWidth().Padding(4, 10, 10, 10).Children(func() {
+		a.settingsFooterRow(c, p, keyPrefix)
+	})
+}
+
+// buildSidebarDefaultBody 渲染默认会话侧栏主体：顶部「新对话」与快捷列表 + 下方原生滚动会话树。
+func (a *view) buildSidebarDefaultBody(c *ui.Context, p theme.Palette, m locales.Messages, req sidebarBodySlideReq) {
+	keyPrefix, scroll, stickyBg, vibrantOuter, reduced := req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter, req.reduced
+	a.buildSidebarDefaultTopArea(c, p, keyPrefix, req.catalog, req.listPinned)
 	// 两头都不渐隐：顶上有吸顶的「聊天」标题盖住滚过去的行（对齐旧 Plume Sidebar.tsx）。
 	var scrollTopY float32
 	applyStickyBg := func(el ui.Element) {
@@ -235,9 +239,6 @@ func (a *view) buildSidebarInner(c *ui.Context, p theme.Palette, keyPrefix strin
 				})
 			}
 		})
-	})
-	ui.Column(c.Key(keyPrefix+"sidebar-footer")).Shrink(0).FillWidth().Padding(4, 10, 10, 10).Children(func() {
-		a.settingsFooterRow(c, p, keyPrefix)
 	})
 }
 
