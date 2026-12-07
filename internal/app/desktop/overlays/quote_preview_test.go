@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -23,14 +24,16 @@ func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	v := &view{App: a}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(p.Shell).Children(func() {
-			v.buildQuotePreviewPopover(c, p)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			v.buildQuotePreviewPopover(p)
 		})
 	}, 640, 360)
+	tt.SetLocale("zh-Hans")
 	for range 3 {
 		tt.Frame()
 	}
+	assertReactiveClean(t, tt)
 
 	if !tt.HasText("第二行补充细节") {
 		t.Fatalf("引文预览弹窗应展示完整引文：texts=%q", tt.Texts())
@@ -60,14 +63,16 @@ func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 	aSingle.Composer.QuotePreviewID = "q-s"
 	aSingle.Composer.QuoteChips.AnchorRect = anchor
 	vSingle := &view{App: aSingle}
-	ttSingle := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(p.Shell).Children(func() {
-			vSingle.buildQuotePreviewPopover(c, p)
+	ttSingle := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			vSingle.buildQuotePreviewPopover(p)
 		})
 	}, 640, 260)
+	ttSingle.SetLocale("zh-Hans")
 	for range 3 {
 		ttSingle.Frame()
 	}
+	assertReactiveClean(t, ttSingle)
 	if dir := os.Getenv("PLUME_QUOTE_SNAPSHOT_DIR"); dir != "" {
 		if f, err := os.Create(filepath.Join(dir, "quote-07-dark-preview-single.png")); err == nil {
 			_ = png.Encode(f, ttSingle.Image())
@@ -80,6 +85,7 @@ func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 		t.Fatalf("点击预览弹窗内移除按钮失败：%v", err)
 	}
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	if len(a.Composer.Quotes) != 0 || a.Composer.QuotePreviewID != "" {
 		t.Fatalf("点击移除应删掉引文并关闭预览：quotes=%+v preview=%q", a.Composer.Quotes, a.Composer.QuotePreviewID)
 	}

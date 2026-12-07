@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -42,7 +43,7 @@ func (p *stubOverlayPlugin) ActiveSessionID() string {
 	return ""
 }
 func (p *stubOverlayPlugin) VisibleSessionIDs() []string { return append([]string(nil), p.stageVis...) }
-func (p *stubOverlayPlugin) BuildStageBody(*ui.Context, theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
+func (p *stubOverlayPlugin) BuildStageBody(theme.Palette, float32, float32, func(stateplugins.PaneRenderReq)) bool {
 	return false
 }
 func (p *stubOverlayPlugin) CmdKEntries(sessionID string, _ locales.Messages) []stateplugins.PluginCmdKEntry {
@@ -55,12 +56,12 @@ func (p *stubOverlayPlugin) CmdKEntries(sessionID string, _ locales.Messages) []
 			Subtitle: "⌘\\",
 			Keywords: []string{"splitview", "dual-pane"},
 			Icon:     icons.Box,
-			Run:      func(*ui.Context) { p.ran++ },
+			Run:      func() { p.ran++ },
 		},
 	}
 }
 func (p *stubOverlayPlugin) SlashCommands(locales.Messages) []commands.Entry { return nil }
-func (p *stubOverlayPlugin) HandleGlobalShortcut(*ui.Context, string) bool   { return false }
+func (p *stubOverlayPlugin) HandleGlobalShortcut(string) bool                { return false }
 
 func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	reg := stateplugins.NewRegistry()
@@ -72,14 +73,16 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "sess-active",
+		Prefs:     state.Preferences{ReduceMotion: "on"},
 		RT:        &state.Runtime{Plugins: reg},
 	}
 	h := &Host{ProjectNameForSession: func(session.Summary) string { return "" }}
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			(&view{App: a, host: h}).buildCmdKOverlay(c, p)
+	p.Reduced = true
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			(&view{App: a, host: h}).buildCmdKOverlay(p)
 		})
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
@@ -87,6 +90,7 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	// 1. 打开 Cmd+K 并按插件自定义关键字过滤，点击执行。
 	a.Overlays.CmdKOpen = true
 	a.Overlays.CmdKQuery = "dual-pane"
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	tester.Frame()
 	if stub.lastSID != "sess-active" {
@@ -107,6 +111,7 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	a.Overlays.CmdKOpen = true
 	a.Overlays.CmdKQuery = "splitview"
 	a.Overlays.CmdKActive = 0
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	tester.Frame()
 	tester.Frame()
@@ -115,6 +120,7 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	if stub.ran != 2 || a.Overlays.CmdKOpen {
 		t.Fatalf("回车应执行插件 Cmd+K 条目并关闭面板：ran=%d open=%v", stub.ran, a.Overlays.CmdKOpen)
 	}
+	assertReactiveClean(t, tester)
 }
 
 func TestNotificationSuppressesSplitVisibleSessions(t *testing.T) {
@@ -205,8 +211,8 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 				Order:      90,
 				Label:      "靠后协作分区",
 				HasContent: true,
-				Render: func(c *ui.Context, pal theme.Palette) {
-					ui.Text(c, "靠后分区内容").FontSize(12).TextColor(pal.Ink)
+				Render: func(pal theme.Palette) {
+					ui.Text("靠后分区内容").Style(s.FontSize(12), s.TextColor(pal.Ink))
 				},
 			},
 			{
@@ -216,8 +222,8 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 				Label:      "靠前协作分区",
 				HasContent: true,
 				Attention:  "2 个子会话在跑",
-				Render: func(c *ui.Context, pal theme.Palette) {
-					ui.Text(c, "靠前分区内容").FontSize(12).TextColor(pal.Ink)
+				Render: func(pal theme.Palette) {
+					ui.Text("靠前分区内容").Style(s.FontSize(12), s.TextColor(pal.Ink))
 				},
 			},
 		},
@@ -227,7 +233,7 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 	}
 	reg.ConfigureEnabled(func(string, bool) bool { return true })
 
-	open := true
+	openSig := ui.NewSignal(true)
 	a := &state.App{
 		CurrentID: "sess-1",
 		Prefs: state.Preferences{
@@ -245,14 +251,14 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 	a.Overlays.EnvCard.SectionsMenu = false
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			if !open {
-				BuildEnvironmentToggle(a, h, c, p)
-				return
-			}
-			BuildEnvironmentCard(a, h, c, a.Views["sess-1"], 1040, p)
-			BuildEnvironmentOverlays(a, h, c, p)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Show(openSig.Get, func() {
+				BuildEnvironmentCard(a, h, a.Views["sess-1"], 1040, p)
+				BuildEnvironmentOverlays(a, h, p)
+			}, func() {
+				BuildEnvironmentToggle(a, h, p)
+			})
 		})
 	}, 1040, 640)
 	tester.SetLocale("zh-Hans")
@@ -278,8 +284,8 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 	}
 
 	// 2. 卡片收起：开关按钮应聚合插件分区的 Attention 文案并点亮提醒。
-	open = false
 	a.Prefs.EnvironmentCard = &envview.Prefs{Open: false}
+	openSig.Set(false)
 	tester.Frame()
 	foundAttention := false
 	for _, info := range tester.AccessAll() {
@@ -291,15 +297,16 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 	if !foundAttention {
 		t.Fatalf("收起态环境开关应聚合插件分区 Attention 文案，AccessAll=%+v", tester.AccessAll())
 	}
+	assertReactiveClean(t, tester)
 }
 
-func containsSubstr(s, sub string) bool {
-	return len(sub) > 0 && len(s) >= len(sub) && indexSubstr(s, sub) >= 0
+func containsSubstr(str, sub string) bool {
+	return len(sub) > 0 && len(str) >= len(sub) && indexSubstr(str, sub) >= 0
 }
 
-func indexSubstr(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
+func indexSubstr(str, sub string) int {
+	for i := 0; i+len(sub) <= len(str); i++ {
+		if str[i:i+len(sub)] == sub {
 			return i
 		}
 	}
@@ -316,7 +323,7 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 			Status:   "1 项待处理",
 			Unread:   true,
 			Priority: -2,
-			OnClick:  func(*ui.Context) { plug.pluginClicked++ },
+			OnClick:  func() { plug.pluginClicked++ },
 		},
 		{
 			ID:        "sub-msg",
@@ -368,7 +375,6 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 	}
 
 	entries := NotificationEntries(a, h, m, p)
-	// 预期 3 条：priority -2 插件 cron-alert、priority -1 归并至 parent-top（压过 parent-top 自身 running 优先级 2）、priority 5 插件 sub-msg（SessionID 也归一化至 parent-top）。
 	if len(entries) != 3 {
 		t.Fatalf("通知条目数不符，want=3 got=%+v", entries)
 	}
@@ -383,10 +389,10 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 
 	// 渲染通知菜单并分别点击插件通知项与归并后的父会话通知项。
 	a.Overlays.NotifyMenuOpen = true
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			ui.Box(c.Key("notify-btn")).Size(28, 28).Bind(&a.Overlays.NotifyBtnHandle)
-			(&view{App: a, host: h}).buildNotifyMenu(c, p)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Key("notify-btn").Style(s.Width(28), s.Height(28)).Ref(&a.Overlays.NotifyBtnHandle)
+			(&view{App: a, host: h}).buildNotifyMenu(p)
 		})
 	}, 640, 480)
 	tester.SetLocale("zh-Hans")
@@ -400,6 +406,7 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 	}
 
 	a.Overlays.NotifyMenuOpen = true
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.Click("父顶层会话 · " + m.NotifyStatusApproval()); err != nil {
 		t.Fatalf("点击子会话归并后的父会话通知项失败: %v", err)
@@ -407,4 +414,5 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 	if len(opened) != 1 || opened[0] != "parent-top" {
 		t.Fatalf("点击归并通知应导航到父顶层会话 parent-top，实际 %v", opened)
 	}
+	assertReactiveClean(t, tester)
 }

@@ -2,6 +2,7 @@
 package overlays
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
@@ -11,248 +12,324 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type cmdKOverlayState struct {
-	wasOpen    bool
-	focusStage uint8
-	ptrInit    bool
-	lastPtr    ui.Point
+func (a *view) buildCmdKOverlay(p theme.Palette) {
+	reduced := a.ReduceMotion() || p.Reduced
+	openReader := func() bool {
+		a.Signals.Watch(kit.DomainOverlays)
+		return a.Overlays.CmdKOpen
+	}
+	track, mounted, animating := kit.DialogOverlayMotion(openReader, reduced)
+	ui.Show(mounted.Get, func() {
+		a.buildCmdKOverlayBody(p, track, openReader, animating, reduced)
+	})
 }
 
-func (a *view) buildCmdKOverlay(c *ui.Context, p theme.Palette) {
-	reduced := a.ReduceMotion(c)
-	track, progress, moving := kit.DialogOverlayMotion(c, "cmdk-overlay-open", a.Overlays.CmdKOpen, reduced)
-	st := ui.Local(c.Root(), "cmdk-overlay-state", func() cmdKOverlayState { return cmdKOverlayState{} })
-	if a.Overlays.CmdKOpen && !st.wasOpen {
-		st.wasOpen = true
-		st.focusStage = 1
-		if reduced {
-			c.Invalidate()
-		} else {
-			// 仅多触发一帧视图重建让 focusStage 从 1 推进到 2 并落焦，其余入场帧走纯重绘。
-			c.AnimationFrame()
-		}
-	} else if a.Overlays.CmdKOpen && st.focusStage == 1 {
-		st.focusStage = 2
-	} else if !a.Overlays.CmdKOpen {
-		st.wasOpen = false
-		st.focusStage = 0
-		st.ptrInit = false
-	}
-	if !a.Overlays.CmdKOpen && !moving && progress <= kit.DialogOverlayEpsilon {
-		return
-	}
-	a.buildCmdKOverlayBody(c, p, st, track, progress, moving)
-}
-
-func (a *view) buildCmdKOverlayBody(c *ui.Context, p theme.Palette, st *cmdKOverlayState, track *theme.DialogMotionTrack, progress float32, moving bool) {
-	leaving := !a.Overlays.CmdKOpen
+func (a *view) buildCmdKOverlayBody(p theme.Palette, track *theme.DialogMotionTrack, openReader func() bool, animating ui.Reader[bool], reduced bool) {
+	c := ui.Current()
+	winSize := c.Size()
 	m := locales.In(c.Locale())
-	winW, winH := c.Size()
-	panelW := min(float32(560), max(float32(320), winW-40))
-	maxListH := min(float32(420), max(float32(180), winH*0.55))
-
-	if a.Overlays.CmdKQuery != a.Overlays.CmdKPrevQuery {
-		a.Overlays.CmdKPrevQuery = a.Overlays.CmdKQuery
-		a.Overlays.CmdKActive = 0
-	}
-	entries := a.cmdKEntries(m, a.Overlays.CmdKQuery)
-	if len(entries) == 0 {
-		a.Overlays.CmdKActive = 0
-	} else if a.Overlays.CmdKActive >= len(entries) {
-		a.Overlays.CmdKActive = len(entries) - 1
-	} else if a.Overlays.CmdKActive < 0 {
-		a.Overlays.CmdKActive = 0
-	}
-
-	// 对齐旧版 Overlay 暗幕浓度（浅色 40% / 深色 50%）。
 	scrimAlpha := kit.LerpFloat32(0.40, 0.50, p.DarkMix)
+	leavingReader := func() bool { return !openReader() }
 
-	ui.Overlay(c, func() {
-		backdrop := ui.Box(c.Key("cmdk-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		backdropPressed := false
-		if leaving {
-			backdrop.IgnoreInput(true).AccessHidden(true)
-		} else {
-			backdropPressed = backdrop.Pressed()
+	querySig := ui.NewSignal(a.Overlays.CmdKQuery)
+	activeSig := ui.NewSignal(a.Overlays.CmdKActive)
+	scrollSt := kit.EnsureScroll(&a.Overlays.CmdKScroll)
+
+	closeCmdK := func() {
+		if !a.Overlays.CmdKOpen {
+			return
 		}
+		a.Overlays.CmdKOpen = false
+		a.Signals.Notify(kit.DomainOverlays)
+	}
+
+	entriesMemo := ui.NewMemoFunc(func() []CmdKEntry {
+		a.Signals.Watch(kit.DomainOverlays)
+		return a.cmdKEntries(m, querySig.Get())
+	}, nil)
+
+	execEntry := func(e CmdKEntry) {
+		if !a.Overlays.CmdKOpen {
+			return
+		}
+		a.Overlays.CmdKOpen = false
+		a.Signals.Notify(kit.DomainOverlays)
+		if e.Run != nil {
+			e.Run()
+		}
+	}
+
+	panelWFn := func() s.Length {
+		winW := winSize.Get().Width
+		return s.Px(min(float32(560), max(float32(320), winW-40)))
+	}
+	maxCardHFn := func() s.Length {
+		winH := winSize.Get().Height
+		return s.Px(max(float32(220), winH-32))
+	}
+	maxListHVal := func() float32 {
+		winH := winSize.Peek().Height
+		return min(float32(420), max(float32(180), winH*0.55))
+	}
+	maxListHFn := func() s.Length {
+		winH := winSize.Get().Height
+		return s.Px(min(float32(420), max(float32(180), winH*0.55)))
+	}
+
+	scrollActiveIntoView := func(idx int) {
+		const estRowH float32 = 38
+		listH := maxListHVal()
+		top := float32(idx) * estRowH
+		bot := top + estRowH
+		curY := scrollSt.Y()
+		if top < curY {
+			scrollSt.ScrollTo(0, top)
+		} else if bot > curY+listH-16 {
+			scrollSt.ScrollTo(0, max(float32(0), bot-(listH-16)))
+		}
+	}
+
+	ptrInit := false
+	ptrMoved := false
+	var lastPtr ui.Point
+
+	ui.Overlay(func() {
+		backdrop := ui.Box().Key("cmdk-backdrop").Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+		).IgnoreInput(leavingReader).AccessHidden(leavingReader)
+		backdrop.OnPress(func(down bool) {
+			if down && a.Overlays.CmdKOpen {
+				closeCmdK()
+			}
+		})
 		backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
-			cur, anim, _ := track.Sample(painter.Now())
-			if anim {
-				painter.AnimationFrame()
+			cur, moving, _ := track.Sample(painter.Now())
+			if moving {
+				painter.RepaintNext()
 			}
 			if cur <= kit.DialogOverlayEpsilon {
 				return
 			}
-			painter.Fill(r, ui.RGBA(0, 0, 0, scrimAlpha*cur), 0)
+			painter.Fill(r, s.RGBA(0, 0, 0, scrimAlpha*cur), 0)
 		})
 
-		host := ui.Box(c.Key("cmdk-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Center().PassThrough()
-		if leaving {
-			host.IgnoreInput(true).AccessHidden(true)
-		}
-		var card ui.Element
-		host.Children(func() {
-			card = ui.Column(c.Key("cmdk-card")).Width(panelW).MaxHeight(max(float32(220), winH-32)).
-				Radius(p.RDialog).Background(p.Float).Border(1, p.LineFloat).Clip().
-				Role(ui.RoleDialog).Label(m.MenuCommandPalette())
-			if leaving {
-				card.IgnoreInput(true).AccessHidden(true)
-			} else {
-				card.Modal()
-			}
-			fx := kit.DialogOverlayEffect(track, progress, moving)
-			p.CacheLayerIf(card, fx != nil)
-			kit.ApplyDialogShadow(card, p)
-			card.Effect(fx)
+		host := ui.Box().Key("cmdk-host").Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			s.Align(s.Center), s.Justify(s.Center),
+		).PassThrough(true).IgnoreInput(leavingReader).AccessHidden(leavingReader)
 
-			execEntry := func(e CmdKEntry) {
-				if leaving {
+		host.Children(func() {
+			card := ui.Column().Key("cmdk-card").Style(
+				s.Width(panelWFn), s.MaxHeight(maxCardHFn),
+				s.Radius(p.RDialog), s.Background(p.Float),
+				s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Overflow(s.Clip),
+				theme.DialogShadowAttr(p.DarkMix),
+			).Modal().Role(ui.RoleDialog).Label(m.MenuCommandPalette()).
+				IgnoreInput(leavingReader).AccessHidden(leavingReader)
+
+			ui.Effect(func() {
+				if animating.Get() {
+					card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
+				} else {
+					card.Effect(nil)
+				}
+			})
+
+			// backdrop 覆盖整屏拦截卡片外点击；严禁叠写 card.OnPressOutside，避免点击上层 Toast 时误关命令面板。
+			card.OverlayShortcut(0, ui.KeyEscape, closeCmdK)
+			card.OverlayShortcut(ui.Cmd, ui.KeyK, closeCmdK)
+
+			card.OnPointerMove(func(px, py float32) {
+				if !a.Overlays.CmdKOpen || animating.Peek() {
 					return
 				}
-				a.Overlays.CmdKOpen = false
-				e.Run(c)
-			}
-
-			pointerMoved := false
-			if !leaving && !moving && progress >= 0.99 {
-				if px, py, over := card.PointerPosition(); over {
-					if !st.ptrInit {
-						st.lastPtr = ui.Point{X: px, Y: py}
-						st.ptrInit = true
-					} else if dx, dy := px-st.lastPtr.X, py-st.lastPtr.Y; dx > 0.5 || dx < -0.5 || dy > 0.5 || dy < -0.5 {
-						st.lastPtr = ui.Point{X: px, Y: py}
-						pointerMoved = true
-					}
+				if !ptrInit {
+					lastPtr = ui.Point{X: px, Y: py}
+					ptrInit = true
+					return
 				}
-			}
-			scrollActiveIntoView := func() {
-				const estRowH float32 = 38
-				top := float32(a.Overlays.CmdKActive) * estRowH
-				bot := top + estRowH
-				if top < a.Overlays.CmdKScroll.Y {
-					a.Overlays.CmdKScroll.Y = top
-				} else if bot > a.Overlays.CmdKScroll.Y+maxListH-16 {
-					a.Overlays.CmdKScroll.Y = max(float32(0), bot-(maxListH-16))
+				if dx, dy := px-lastPtr.X, py-lastPtr.Y; dx > 0.5 || dx < -0.5 || dy > 0.5 || dy < -0.5 {
+					lastPtr = ui.Point{X: px, Y: py}
+					ptrMoved = true
 				}
-			}
+			})
 
 			card.Children(func() {
-				ui.Row(c.Key("cmdk-search-row")).FillWidth().Height(46).Padding(0, 14).Gap(10).AlignItems(ui.Center).
-					BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-					ui.Icon(c, icons.Search).Size(15, 15).TextColor(p.InkFaint).Shrink(0)
-					in := ui.TextInputBase(c.Key("cmdk-input"), &a.Overlays.CmdKQuery).
-						Label(m.CmdKSearchLabel()).Placeholder(m.CmdKSearchPlaceholder()).
-						PlaceholderColor(p.InkFaint).FontSize(14).TextColor(p.Ink).
-						Grow(1).MinWidth(0).Bind(&a.Overlays.CmdKInputHandle).
-						ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-					// 延后一帧聚焦搜索框，让 coreOverlay 先记录打开前焦点（对齐旧版 CommandPalette.tsx），关闭后焦点准确归还。
-					if st.focusStage == 2 && !leaving {
-						in.Focus()
-						st.focusStage = 0
-					}
+				ui.Row().Key("cmdk-search-row").Style(
+					s.Width(s.Fill), s.Height(46), s.Padding(0, 14), s.Gap(10), s.Align(s.Center),
+					s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+				).Children(func() {
+					ui.Icon(icons.Search).Style(s.Width(15), s.Height(15), s.TextColor(p.InkFaint), s.NoShrink(true))
+					in := ui.TextInputBase(querySig)
+					in.Placeholder(m.CmdKSearchPlaceholder())
+					in.Key("cmdk-input").Label(m.CmdKSearchLabel()).Ref(&a.Overlays.CmdKInputHandle).Style(
+						s.FontSize(14), s.TextColor(p.Ink), s.PlaceholderColor(p.InkFaint),
+						s.Grow(1), s.MinWidth(0),
+					)
+					in.OnChange(func() {
+						q := querySig.Peek()
+						a.Overlays.CmdKQuery = q
+						if q != a.Overlays.CmdKPrevQuery {
+							a.Overlays.CmdKPrevQuery = q
+							a.Overlays.CmdKActive = 0
+							activeSig.Set(0)
+							scrollSt.ScrollTo(0, 0)
+						}
+					})
 					in.OnTextKey(func(k ui.TextKey) bool {
-						if leaving {
+						if !a.Overlays.CmdKOpen {
 							return false
 						}
+						entries := entriesMemo.Peek()
 						switch k.Key {
 						case ui.KeyDown:
 							if len(entries) > 0 {
-								a.Overlays.CmdKActive = (a.Overlays.CmdKActive + 1) % len(entries)
-								scrollActiveIntoView()
+								next := (activeSig.Peek() + 1) % len(entries)
+								a.Overlays.CmdKActive = next
+								activeSig.Set(next)
+								ptrMoved = false
+								scrollActiveIntoView(next)
 							}
 							return true
 						case ui.KeyUp:
 							if len(entries) > 0 {
-								a.Overlays.CmdKActive = (a.Overlays.CmdKActive - 1 + len(entries)) % len(entries)
-								scrollActiveIntoView()
+								next := (activeSig.Peek() - 1 + len(entries)) % len(entries)
+								a.Overlays.CmdKActive = next
+								activeSig.Set(next)
+								ptrMoved = false
+								scrollActiveIntoView(next)
 							}
 							return true
 						case ui.KeyEnter:
-							if len(entries) > 0 && a.Overlays.CmdKActive >= 0 && a.Overlays.CmdKActive < len(entries) {
-								execEntry(entries[a.Overlays.CmdKActive])
+							idx := activeSig.Peek()
+							if len(entries) > 0 && idx >= 0 && idx < len(entries) {
+								execEntry(entries[idx])
 							}
 							return true
 						case ui.KeyEscape:
-							a.Overlays.CmdKOpen = false
+							closeCmdK()
 							return true
 						}
 						return false
 					})
-					ui.Text(c, "Esc").FontSize(11).TextColor(p.InkFaint).Padding(2, 5).Radius(p.RXS).Border(1, p.LineSoft)
+					// 延后一帧聚焦搜索框，让 coreOverlay 先记录打开前焦点（对齐旧版 CommandPalette.tsx），关闭后焦点准确归还。
+					if a.Overlays.CmdKOpen {
+						focusLoop := ui.OnFrame(func(ui.Frame) bool {
+							if a.Overlays.CmdKOpen && in.Valid() {
+								in.Focus()
+							}
+							return false
+						})
+						ui.OnCleanup(focusLoop.Stop)
+					}
+					ui.Text("Esc").Style(
+						s.FontSize(11), s.TextColor(p.InkFaint), s.Padding(2, 5),
+						s.Radius(p.RXS), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.NoShrink(true),
+					)
 				})
 
-				ui.Box(c.Key("cmdk-list-wrap")).FillWidth().Height(maxListH).Children(func() {
-					anim.NativeScroll(c, p, "cmdk-scroll", &a.Overlays.CmdKScroll, anim.NativeScrollOptions{
-						Height:      maxListH,
-						Reduced:     a.ReduceMotion(c),
+				ui.Box().Key("cmdk-list-wrap").Style(s.Width(s.Fill), s.Height(maxListHFn)).Children(func() {
+					anim.NativeScroll(p, "cmdk-scroll", scrollSt, anim.NativeScrollOptions{
+						Height:      maxListHVal(),
+						Reduced:     reduced,
 						TopInset:    4,
 						BottomInset: 4,
 					}, func() {
-						ui.Column(c).FillWidth().Padding(6, 6, 14, 6).Gap(2).Children(func() {
-							if len(entries) == 0 {
-								ui.Box(c).FillWidth().Padding(24, 12).Center().Children(func() {
-									ui.Text(c, m.CmdKEmpty()).FontSize(13).TextColor(p.InkFaint)
-								})
-								return
-							}
-							lastGroup := ""
-							for i, item := range entries {
-								entry := item
-								idx := i
-								if entry.Group != lastGroup {
-									lastGroup = entry.Group
-									topPad := float32(6)
-									if idx == 0 {
-										topPad = 2
+						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 6, 14, 6), s.Gap(2)).Children(func() {
+							ui.Dynamic(func() {
+								entries := entriesMemo.Get()
+								if len(entries) == 0 {
+									ui.Box().Style(s.Width(s.Fill), s.Padding(24, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+										ui.Text(m.CmdKEmpty()).Style(s.FontSize(13), s.TextColor(p.InkFaint))
+									})
+									return
+								}
+								lastGroup := ""
+								for i, item := range entries {
+									entry := item
+									idx := i
+									if entry.Group != lastGroup {
+										lastGroup = entry.Group
+										topPad := float32(6)
+										if idx == 0 {
+											topPad = 2
+										}
+										ui.Text(entry.Group).Style(
+											s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.InkFaint),
+											s.Padding(topPad, 8, 2, 8),
+										)
 									}
-									ui.Text(c, entry.Group).FontSize(11.5).FontWeight(500).TextColor(p.InkFaint).Padding(topPad, 8, 2, 8)
-								}
-								selected := idx == a.Overlays.CmdKActive
-								row := ui.ButtonBase(c.Key("cmdk-row-"+entry.ID)).FillWidth().Height(34).Padding(0, 10).
-									Radius(p.RBtn).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(entry.Title)
-								if !leaving && pointerMoved && row.Hovered() {
-									if a.Overlays.CmdKActive != idx {
-										a.Overlays.CmdKActive = idx
-										c.Invalidate()
+									hoveredSig := ui.NewSignal(false)
+									isSelected := func() bool {
+										cur := activeSig.Get()
+										if cur >= len(entries) {
+											cur = len(entries) - 1
+										}
+										if cur < 0 {
+											cur = 0
+										}
+										return idx == cur
 									}
-									selected = true
-								}
-								bg, icCol := ui.Transparent, p.Icon
-								if selected {
-									bg, icCol = p.CardHover, p.Ink
-								}
-								p.Hover(row.Background(bg)).Children(func() {
-									ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-										kit.AnimatedIcon(c, "cmdk-ic-"+entry.ID, entry.Icon, 15, icCol, !leaving && (selected || row.Hovered()), a.ReduceMotion(c))
-										ui.Text(c, entry.Title).FontSize(13.5).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
-										if entry.Subtitle != "" {
-											ui.Text(c, entry.Subtitle).FontSize(12).TextColor(p.InkFaint).SingleLine().Shrink(0)
+									row := ui.ButtonBase().Key("cmdk-row-"+entry.ID).Style(
+										s.Width(s.Fill), s.Height(34), s.Padding(0, 10), s.Radius(p.RBtn),
+										s.Align(s.Center), s.Cursor(s.CursorPointer),
+										s.Background(func() s.Color {
+											if isSelected() {
+												return p.CardHover
+											}
+											return s.Transparent
+										}),
+										s.TextColor(func() s.Color {
+											if isSelected() {
+												return p.Ink
+											}
+											return p.Icon
+										}),
+									).Label(entry.Title)
+									row.OnHover(func(in bool) {
+										hoveredSig.Set(in)
+										if in && a.Overlays.CmdKOpen && ptrMoved && activeSig.Peek() != idx {
+											a.Overlays.CmdKActive = idx
+											activeSig.Set(idx)
 										}
 									})
-								})
-								row.OnClick(func() { execEntry(entry) })
-							}
+									p.Hover(row).Children(func() {
+										ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+											kit.AnimatedIcon("cmdk-ic-"+entry.ID, entry.Icon, 15, s.Color{}, func() bool {
+												return !leavingReader() && (isSelected() || hoveredSig.Get())
+											}, reduced)
+											ui.Text(entry.Title).Style(
+												s.FontSize(13.5), s.TextColor(p.Ink),
+												s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+											)
+											if entry.Subtitle != "" {
+												ui.Text(entry.Subtitle).Style(
+													s.FontSize(12), s.TextColor(p.InkFaint),
+													s.SingleLine(true), s.NoShrink(true),
+												)
+											}
+										})
+									})
+									row.OnClick(func() { execEntry(entry) })
+								}
+							})
 						})
 					})
-					if a.Overlays.CmdKScroll.MaxY > 2 && a.Overlays.CmdKScroll.Y < a.Overlays.CmdKScroll.MaxY-2 {
-						ui.Box(c.Key("cmdk-fade-bottom")).Absolute().Left(0).Right(0).Bottom(0).Height(22).PassThrough().
-							Draw(func(painter *ui.Painter, r ui.Rect) {
-								painter.FillGradient(r, ui.LinearGradient{
-									From:  p.Float.Alpha(0),
-									To:    p.Float,
-									Angle: 180,
-								}, 0)
-							})
-					}
+					ui.Show(func() bool {
+						return scrollSt.MaxY() > 2 && scrollSt.Y() < scrollSt.MaxY()-2
+					}, func() {
+						ui.Box().Key("cmdk-fade-bottom").Style(
+							s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(22),
+						).PassThrough(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+							painter.FillGradient(r, ui.LinearGradient{
+								From:  p.Float.Alpha(0),
+								To:    p.Float,
+								Angle: 180,
+							}, 0)
+						})
+					})
 				})
 			})
 		})
-
-		// backdrop 覆盖整屏拦截卡片外点击；不用 card.PressedOutside()，避免点击上层 Toast 时误关命令面板。
-		if !leaving && (backdropPressed || card.OverlayShortcut(0, ui.KeyEscape) || card.OverlayShortcut(ui.Cmd, ui.KeyK)) {
-			a.Overlays.CmdKOpen = false
-			c.Invalidate()
-		}
 	})
 }

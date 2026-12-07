@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 )
 
@@ -239,6 +240,7 @@ func (a *view) cleanupSessionWindowOverlays(sw *state.SessionPopoutWindow) {
 	if a.Overlays.Lightbox != nil && a.Overlays.Lightbox.PaneID == id {
 		a.CloseImageLightbox()
 	}
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 func panelPopoutPaneID(pw *state.PanelPopoutWindow) string {
@@ -288,6 +290,7 @@ func (a *view) pushSessionWindowToast(sw *state.SessionPopoutWindow, t ui.Toast)
 		return
 	}
 	sw.PendingToasts = append(sw.PendingToasts, t)
+	a.Signals.Notify(kit.DomainOverlays)
 	if sw.Win != nil {
 		sw.Win.Update(func() {})
 	}

@@ -395,4 +395,5 @@ func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index 
 	cp := make([]LightboxImage, len(images))
 	copy(cp, images)
 	a.Overlays.Lightbox = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
+	a.Signals.Notify(kit.DomainOverlays)
 }

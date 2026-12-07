@@ -29,7 +29,7 @@ func (a *view) ensureEnvRegistry() *envreg.Registry {
 	return a.RT.EnvRegistry
 }
 
-func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host envview.Host, envState *envview.State, envRt *envreg.RuntimeState, includeDetails bool) envreg.ProviderContext {
+func (a *view) environmentProviderCtx(m locales.Messages, host envview.Host, envState *envview.State, envRt *envreg.RuntimeState, includeDetails bool) envreg.ProviderContext {
 	if envState == nil {
 		envState = &a.Overlays.EnvCard
 	}
@@ -111,10 +111,10 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 	if len(jobs) > 0 && a.host.TriggerEndpointDiscovery != nil {
 		a.host.TriggerEndpointDiscovery(sid)
 	}
-	fromPopout := state.WindowPopout(c) != nil
+	fromPopout := a.WindowPopout() != nil
 	ctx.OnRunScript = func(sc corescripts.ProjectScript) {
 		if a.host.RunProjectScript != nil {
-			a.host.RunProjectScript(c, sid, projectID, host.CWD, sc.ID)
+			a.host.RunProjectScript(sid, projectID, host.CWD, sc.ID)
 		}
 	}
 	ctx.OnStopScript = func(info envreg.RunningScriptInfo) {
@@ -159,7 +159,7 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 			}
 		}
 		if a.host.OpenTasksPanel != nil {
-			a.host.OpenTasksPanel(c, jobID)
+			a.host.OpenTasksPanel(jobID)
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
@@ -174,7 +174,7 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 		if a.RT != nil && a.RT.Wakeups != nil {
 			if _, ok := a.RT.Wakeups.Delete(targetSID, wakeID); !ok {
 				msg := "Failed to cancel scheduled wakeup: task not found or already finished"
-				if strings.HasPrefix(strings.ToLower(c.Locale()), "zh") {
+				if strings.HasPrefix(strings.ToLower(currentLocaleSafe()), "zh") {
 					msg = "取消定时唤醒失败：任务不存在或已结束"
 				}
 				a.PushToast(ui.Toast{Title: msg, Type: "error"})
@@ -183,7 +183,7 @@ func (a *view) environmentProviderCtx(c *ui.Context, m locales.Messages, host en
 	}
 	ctx.OnOpenTrace = func(targetSID string) {
 		if a.host.OpenTracePanel != nil {
-			a.host.OpenTracePanel(c, targetSID)
+			a.host.OpenTracePanel(targetSID)
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
@@ -281,22 +281,22 @@ func mergeEnvironmentSections(base, extra []envview.SectionSnapshot) []envview.S
 	return envview.SortSections(merged)
 }
 
-func (a *view) buildEnvironmentToggle(c *ui.Context, p theme.Palette) {
-	a.buildEnvironmentToggleFor(c, p, a.CurrentID, "", true)
+func (a *view) buildEnvironmentToggle(p theme.Palette) {
+	a.buildEnvironmentToggleFor(p, a.CurrentID, "", true)
 }
 
-func (a *view) buildEnvironmentToggleFor(c *ui.Context, p theme.Palette, sessionID, keyPrefix string, focused bool) {
-	a.buildEnvironmentToggleWithState(c, p, sessionID, keyPrefix, focused, &a.Overlays.EnvCard, &a.AgentRuntime.EnvRuntime)
+func (a *view) buildEnvironmentToggleFor(p theme.Palette, sessionID, keyPrefix string, focused bool) {
+	a.buildEnvironmentToggleWithState(p, sessionID, keyPrefix, focused, &a.Overlays.EnvCard, &a.AgentRuntime.EnvRuntime)
 }
 
-func (a *view) buildEnvironmentToggleForPane(c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+func (a *view) buildEnvironmentToggleForPane(p theme.Palette, cp *state.ChatPane) {
 	if cp == nil || cp.SessionID == "" {
 		return
 	}
-	a.buildEnvironmentToggleWithState(c, p, cp.SessionID, cp.ID+"-", true, a.EnvCardStateFor(cp), a.EnvRuntimeStateFor(cp))
+	a.buildEnvironmentToggleWithState(p, cp.SessionID, cp.ID+"-", true, a.EnvCardStateFor(cp), a.EnvRuntimeStateFor(cp))
 }
 
-func (a *view) buildEnvironmentToggleWithState(c *ui.Context, p theme.Palette, sessionID, keyPrefix string, focused bool, envState *envview.State, envRt *envreg.RuntimeState) {
+func (a *view) buildEnvironmentToggleWithState(p theme.Palette, sessionID, keyPrefix string, focused bool, envState *envview.State, envRt *envreg.RuntimeState) {
 	if sessionID == "" {
 		return
 	}
@@ -306,17 +306,17 @@ func (a *view) buildEnvironmentToggleWithState(c *ui.Context, p theme.Palette, s
 	if envRt == nil {
 		envRt = &a.AgentRuntime.EnvRuntime
 	}
-	m := locales.In(c.Locale())
+	m := locales.In(ui.Current().Locale())
 	var sv *state.SessionView
 	if a.Views != nil {
 		sv = a.Views[sessionID]
 	}
-	host := a.environmentHostFor(c, m, sessionID, sv, envState, envRt, false)
-	ctx := a.environmentProviderCtx(c, m, host, envState, envRt, false)
+	host := a.environmentHostFor(m, sessionID, sv, envState, envRt, false)
+	ctx := a.environmentProviderCtx(m, host, envState, envRt, false)
 	reg := a.ensureEnvRegistry()
 	extra := a.pluginEnvironmentSections(m, host, ctx.ProjectID)
 	if len(extra) == 0 && keyPrefix == "" && focused && envState == &a.Overlays.EnvCard {
-		reg.BuildToggle(c, p, ctx)
+		reg.BuildToggle(p, ctx)
 		return
 	}
 	ordered := reg.Providers()
@@ -331,10 +331,10 @@ func (a *view) buildEnvironmentToggleWithState(c *ui.Context, p theme.Palette, s
 		})
 	}
 	snaps = mergeEnvironmentSections(snaps, extra)
-	envview.BuildToggleScoped(c, p, m, envState, host, snaps, keyPrefix, focused)
+	envview.BuildToggleScoped(p, m, envState, host, snaps, keyPrefix, focused)
 }
 
-func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {
+func (a *view) buildEnvironmentCard(sv *state.SessionView, width float32, p theme.Palette) {
 	sid := a.CurrentID
 	if a.Overlays.RenderPane != nil && a.Overlays.RenderPane.SessionID != "" {
 		sid = a.Overlays.RenderPane.SessionID
@@ -350,7 +350,7 @@ func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width 
 	prefs := a.Prefs.EnvironmentCardPrefs()
 	mode := envview.ResolveCardMode(envState.LastStageWidth)
 	if !envState.DockedActive && !envState.IsEffectiveOpen(mode, prefs) {
-		progress, moving, _ := envState.Motion.Sample(c.Now())
+		progress, moving, _ := envState.Motion.Sample(ui.Current().Now())
 		if !moving && progress <= 0.001 {
 			envState.ResetForSession(sid, a.SessionCWD(sid))
 			envState.LastCardHeight = 0
@@ -359,25 +359,25 @@ func (a *view) buildEnvironmentCard(c *ui.Context, sv *state.SessionView, width 
 			return
 		}
 	}
-	m := locales.In(c.Locale())
-	host := a.environmentHostFor(c, m, sid, sv, envState, envRt, true)
+	m := locales.In(ui.Current().Locale())
+	host := a.environmentHostFor(m, sid, sv, envState, envRt, true)
 	host.Mode = mode
-	ctx := a.environmentProviderCtx(c, m, host, envState, envRt, true)
+	ctx := a.environmentProviderCtx(m, host, envState, envRt, true)
 	reg := a.ensureEnvRegistry()
-	sections := mergeEnvironmentSections(reg.BuildSections(c, p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
-	envview.BuildCard(c, p, m, envState, host, width, sections)
+	sections := mergeEnvironmentSections(reg.BuildSections(p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
+	envview.BuildCard(p, m, envState, host, width, sections)
 }
 
-func (a *view) buildEnvironmentOverlays(c *ui.Context, p theme.Palette) {
+func (a *view) buildEnvironmentOverlays(p theme.Palette) {
 	if a.CurrentID == "" {
 		a.Overlays.EnvCard.CloseMenus()
 		a.AgentRuntime.EnvRuntime.CloseMenus()
 		return
 	}
-	a.buildEnvironmentOverlaysFor(c, p, a.ActivePane())
+	a.buildEnvironmentOverlaysFor(p, a.ActivePane())
 }
 
-func (a *view) buildEnvironmentOverlaysFor(c *ui.Context, p theme.Palette, cp *state.ChatPane) {
+func (a *view) buildEnvironmentOverlaysFor(p theme.Palette, cp *state.ChatPane) {
 	sid := a.CurrentID
 	if cp != nil && cp.SessionID != "" {
 		sid = cp.SessionID
@@ -388,10 +388,10 @@ func (a *view) buildEnvironmentOverlaysFor(c *ui.Context, p theme.Palette, cp *s
 		return
 	}
 	sv := a.Views[sid]
-	m := locales.In(c.Locale())
-	host := a.environmentHostFor(c, m, sid, sv, envState, envRt, true)
-	ctx := a.environmentProviderCtx(c, m, host, envState, envRt, true)
+	m := locales.In(ui.Current().Locale())
+	host := a.environmentHostFor(m, sid, sv, envState, envRt, true)
+	ctx := a.environmentProviderCtx(m, host, envState, envRt, true)
 	reg := a.ensureEnvRegistry()
-	sections := mergeEnvironmentSections(reg.BuildSections(c, p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
-	reg.BuildOverlays(c, p, ctx, sections)
+	sections := mergeEnvironmentSections(reg.BuildSections(p, ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
+	reg.BuildOverlays(p, ctx, sections)
 }

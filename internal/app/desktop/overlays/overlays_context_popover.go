@@ -4,6 +4,7 @@ package overlays
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -34,47 +35,23 @@ const (
 	ctxSwatchCircle
 )
 
-type ctxPopoverHoverState struct {
-	mainRowHandles  map[string]*ui.Handle
-	cacheRowHandles map[string]*ui.Handle
-	mainBarHandle   ui.Handle
-	cacheBarHandle  ui.Handle
-	memoryFilesOpen bool
-}
-
-func (s *ctxPopoverHoverState) handleFor(cache bool, key string) *ui.Handle {
-	m := &s.mainRowHandles
-	if cache {
-		m = &s.cacheRowHandles
-	}
-	if *m == nil {
-		*m = map[string]*ui.Handle{}
-	}
-	h, ok := (*m)[key]
-	if !ok {
-		h = &ui.Handle{}
-		(*m)[key] = h
-	}
-	return h
-}
-
 type ctxPopoverView struct {
-	p           theme.Palette
-	m           locales.Messages
-	st          *ctxPopoverHoverState
-	info        state.ContextUsageInfo
-	reduced     bool
-	onOpenFile  func(path, title string)
-	mainSegs    []display.BarSegment
-	cacheReused int
-	newInput    int
-	stepTotal   int
-	cacheSegs   []display.BarSegment
-	activeMain  string
-	activeCache string
+	p               theme.Palette
+	m               locales.Messages
+	info            state.ContextUsageInfo
+	reduced         bool
+	onOpenFile      func(path, title string)
+	mainSegs        []display.BarSegment
+	cacheReused     int
+	newInput        int
+	stepTotal       int
+	cacheSegs       []display.BarSegment
+	activeMain      *ui.Signal[string]
+	activeCache     *ui.Signal[string]
+	memoryFilesOpen *ui.Signal[bool]
 }
 
-func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
+func (a *view) buildContextPopover(p theme.Palette) {
 	if !a.Overlays.ContextMenuOpen {
 		return
 	}
@@ -91,39 +68,42 @@ func (a *view) buildContextPopover(c *ui.Context, p theme.Palette) {
 		a.ClearAnchorPane()
 		return
 	}
-	m := locales.In(c.Locale())
-	reduced := a.ReduceMotion(c)
+	m := locales.In(ui.Current().Locale())
+	reduced := a.ReduceMotion() || p.Reduced
 
-	kit.Popover(c, p, kit.PopoverSpec{
-		Key:          "context-popover",
-		AnchorHandle: state.AnchorButtonHandle(a.App, func(p *state.ChatPane) ui.Handle { return p.ContextBtnHandle }, a.Overlays.ContextBtnHandle),
-		ColumnHandle: state.AnchorPaneHandle(a.App),
-		Placement:    kit.PopoverTop,
-		Align:        kit.PopoverAlignCenter,
-		Width:        kit.PopoverWidthPanel,
-		MaxHeight:    520,
-		Surface:      kit.PopoverSurfacePanel,
-		Role:         ui.RoleDialog,
-		Label:        m.ContextMenuLabel(),
+	kit.Popover(p, kit.PopoverSpec{
+		Key:       "context-popover",
+		Anchor:    state.AnchorButtonHandle(a.App, func(pane *state.ChatPane) ui.Element { return pane.ContextBtnHandle }, a.Overlays.ContextBtnHandle),
+		Column:    state.AnchorPaneHandle(a.App),
+		Placement: kit.PopoverTop,
+		Align:     kit.PopoverAlignCenter,
+		Width:     kit.PopoverWidthPanel,
+		MaxHeight: 520,
+		Surface:   kit.PopoverSurfacePanel,
+		Role:      ui.RoleDialog,
+		Label:     m.ContextMenuLabel(),
 		OnClose: func() {
 			a.Overlays.ContextMenuOpen = false
 			a.ClearAnchorPane()
+			a.Signals.Notify(kit.DomainOverlays)
 		},
-		Body: func(card ui.Element) {
-			st := ui.Local(card, "ctx-popover-hover", func() ctxPopoverHoverState { return ctxPopoverHoverState{} })
+		Body: func(_ ui.Element) {
 			v := &ctxPopoverView{
-				p: p, m: m, st: st, info: info, reduced: reduced,
+				p: p, m: m, info: info, reduced: reduced,
+				activeMain:      ui.NewSignal(""),
+				activeCache:     ui.NewSignal(""),
+				memoryFilesOpen: ui.NewSignal(false),
 				onOpenFile: func(path, title string) {
 					if a.host.OpenMemoryFilePreview != nil {
 						a.Overlays.ContextMenuOpen = false
 						a.ClearAnchorPane()
+						a.Signals.Notify(kit.DomainOverlays)
 						a.host.OpenMemoryFilePreview(path, title)
 					}
 				},
 			}
 			v.prepareSegments()
-			v.resolveHoverTargets(c, card)
-			v.render(c, card)
+			v.render()
 		},
 	})
 }
@@ -166,217 +146,233 @@ func (v *ctxPopoverView) prepareSegments() {
 	}
 }
 
-// resolveHoverTargets 在本帧构建前用指针坐标命中上一帧提交的几何边界，
-// 使上方分段条与图例行、下方缓存条与图例行在同一帧零延迟联动高亮，且上下两区焦点相互独立。
-func (v *ctxPopoverView) resolveHoverTargets(c *ui.Context, card ui.Element) {
-	px, py, over := card.PointerPosition()
-	if !over {
-		return
-	}
-	cr := card.Bounds()
-	wx, wy := cr.X+px, cr.Y+py
-
-	mainKeys := make([]string, 0, len(v.info.Segments)+2)
-	if len(v.info.Segments) > 0 {
-		for _, seg := range v.info.Segments {
-			mainKeys = append(mainKeys, seg.Key)
-		}
-	} else {
-		mainKeys = append(mainKeys, "used")
-	}
-	mainKeys = append(mainKeys, "free")
-	for _, k := range mainKeys {
-		if h, ok := v.st.mainRowHandles[k]; ok && pointInRect(wx, wy, h.Bounds(c)) {
-			v.activeMain = k
-			break
-		}
-	}
-	if v.activeMain == "" {
-		if br := v.st.mainBarHandle.Bounds(c); pointInRect(wx, wy, br) {
-			if key, hit := display.HitTestSegmentedBar(br.W, ctxMainBarGap, float32(max(1, v.info.WindowTotal)), v.mainSegs, wx-br.X); hit {
-				v.activeMain = key
-			} else {
-				v.activeMain = "free"
-			}
-		}
-	}
-
-	if v.info.Measured && v.stepTotal > 0 {
-		for _, k := range []string{"cacheReuse", "newInput"} {
-			if h, ok := v.st.cacheRowHandles[k]; ok && pointInRect(wx, wy, h.Bounds(c)) {
-				v.activeCache = k
-				break
-			}
-		}
-		if v.activeCache == "" {
-			if br := v.st.cacheBarHandle.Bounds(c); pointInRect(wx, wy, br) {
-				if key, hit := display.HitTestSegmentedBar(br.W, ctxCacheBarGap, float32(v.stepTotal), v.cacheSegs, wx-br.X); hit {
-					v.activeCache = key
-				}
-			}
-		}
-	}
-}
-
-func (v *ctxPopoverView) render(c *ui.Context, card ui.Element) {
-	ui.Column(c).FillWidth().Padding(16, 8, 14, 8).Gap(theme.Space12).Children(func() {
-		v.renderSummaryHeader(c, card)
-		v.renderLegendList(c)
+func (v *ctxPopoverView) render() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(16, 8, 14, 8), s.Gap(theme.Space12)).Children(func() {
+		v.renderSummaryHeader()
+		v.renderLegendList()
 		if v.info.Measured && v.stepTotal > 0 {
-			v.renderCacheSection(c, card)
+			v.renderCacheSection()
 		}
 		if v.info.Ratio >= 0.80 {
-			ui.Box(c.Key("ctx-near-limit")).FillWidth().Padding(theme.Space6, 8, 0, 8).
-				BorderWidth(1, 0, 0, 0).BorderColor(v.p.LineSoft).Children(func() {
-				ui.Text(c, v.m.ContextNearLimit()).FontSize(theme.FontCaption).TextColor(v.p.Warning).Wrap()
+			ui.Box().Key("ctx-near-limit").Style(
+				s.Width(s.Fill), s.Padding(theme.Space6, 8, 0, 8),
+				s.BorderWidth(1, 0, 0, 0), s.BorderColor(v.p.LineSoft),
+			).Children(func() {
+				ui.Text(v.m.ContextNearLimit()).Style(s.FontSize(theme.FontCaption), s.TextColor(v.p.Warning))
 			})
 		}
 	})
 }
 
-func (v *ctxPopoverView) renderSummaryHeader(c *ui.Context, card ui.Element) {
+func (v *ctxPopoverView) renderSummaryHeader() {
 	pctText := fmt.Sprintf("%.1f", min(max(v.info.Ratio, 0), 1)*100)
-	ui.Column(c).FillWidth().Padding(0, 8).Gap(theme.Space6).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, v.m.ContextWindowTitle()).FontSize(theme.FontCaption).TextColor(v.p.InkMuted).SingleLine()
-			ui.Spacer(c)
+	ui.Column().Style(s.Width(s.Fill), s.Padding(0, 8), s.Gap(theme.Space6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+			ui.Text(v.m.ContextWindowTitle()).Style(s.FontSize(theme.FontCaption), s.TextColor(v.p.InkMuted), s.SingleLine(true))
+			ui.Spacer()
 			if v.info.CompactionCount > 0 {
-				ui.Box(c.Key("ctx-compact-badge")).Height(20).Padding(0, 8).Radius(10).
-					Background(v.p.Ink.Alpha(theme.Lerp(0.06, 0.08, v.p.DarkMix))).Center().Children(func() {
-					ui.Text(c, v.m.ContextCompactedCount(v.info.CompactionCount)).
-						FontSize(theme.FontMicro).TextColor(v.p.InkMuted).FontFeatures("tnum").SingleLine()
+				ui.Box().Key("ctx-compact-badge").Style(
+					s.Height(20), s.Padding(0, 8), s.Radius(10),
+					s.Background(v.p.Ink.Alpha(theme.Lerp(0.06, 0.08, v.p.DarkMix))),
+					s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					ui.Text(v.m.ContextCompactedCount(v.info.CompactionCount)).Style(
+						s.FontSize(theme.FontMicro), s.TextColor(v.p.InkMuted),
+						s.FontFeatures("tnum"), s.SingleLine(true),
+					)
 				})
 			}
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Baseline).Gap(theme.Space8).Children(func() {
-			ui.Text(c, v.m.ContextUsedPercentDecimal(pctText)).
-				FontSize(theme.FontH2).FontWeight(theme.WeightSemibold).TextColor(v.p.Ink).FontFeatures("tnum").SingleLine()
-			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf("%s / %s", kit.FormatTokens(v.info.UsedTokens), kit.FormatTokens(v.info.WindowTotal))).
-				FontSize(theme.FontCaption).TextColor(v.p.InkMuted).FontFeatures("tnum").SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Baseline), s.Gap(theme.Space8)).Children(func() {
+			ui.Text(v.m.ContextUsedPercentDecimal(pctText)).Style(
+				s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold),
+				s.TextColor(v.p.Ink), s.FontFeatures("tnum"), s.SingleLine(true),
+			)
+			ui.Spacer()
+			ui.Text(fmt.Sprintf("%s / %s", kit.FormatTokens(v.info.UsedTokens), kit.FormatTokens(v.info.WindowTotal))).Style(
+				s.FontSize(theme.FontCaption), s.TextColor(v.p.InkMuted),
+				s.FontFeatures("tnum"), s.SingleLine(true),
+			)
 		})
-		ui.Box(c).FillWidth().Padding(theme.Space4, 0, 0, 0).Children(func() {
-			trackTarget := theme.Lerp(0.09, 0.11, v.p.DarkMix)
-			if v.activeMain == "free" {
-				trackTarget = theme.Lerp(0.18, 0.22, v.p.DarkMix)
+		barWrap := ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space4, 0, 0, 0))
+		barWrap.OnPointerMove(func(x, _ float32) {
+			w := barWrap.Bounds().W
+			if key, hit := display.HitTestSegmentedBar(w, ctxMainBarGap, float32(max(1, v.info.WindowTotal)), v.mainSegs, x); hit {
+				v.activeMain.Set(key)
+			} else {
+				v.activeMain.Set("free")
 			}
-			trackAlpha := anim.AnimateToOrJump(card, "ctx-main-bar-track", trackTarget, anim.HoverFadeAnimation(), v.reduced)
-			display.SegmentedBar(c, v.p, display.SegmentedBarSpec{
-				Key:        "ctx-pop-segbar",
-				Height:     ctxMainBarHeight,
-				Gap:        ctxMainBarGap,
-				TrackColor: v.p.Ink.Alpha(trackAlpha),
-				Total:      float32(max(1, v.info.WindowTotal)),
-				Segments:   v.animateBarOpacities(card, "ctx-main-bar-", v.mainSegs, v.activeMain),
-			}).Bind(&v.st.mainBarHandle)
+		})
+		barWrap.OnHover(func(in bool) {
+			if !in {
+				v.activeMain.Set("")
+			}
+		})
+		barWrap.Children(func() {
+			ui.Dynamic(func() {
+				active := v.activeMain.Get()
+				trackAlpha := theme.Lerp(0.09, 0.11, v.p.DarkMix)
+				if active == "free" {
+					trackAlpha = theme.Lerp(0.18, 0.22, v.p.DarkMix)
+				}
+				display.SegmentedBar(v.p, display.SegmentedBarSpec{
+					Key:        "ctx-pop-segbar",
+					Height:     ctxMainBarHeight,
+					Gap:        ctxMainBarGap,
+					TrackColor: v.p.Ink.Alpha(trackAlpha),
+					Total:      float32(max(1, v.info.WindowTotal)),
+					Segments:   dimBarSegments(v.mainSegs, active),
+				})
+			})
 		})
 	})
 }
 
-func (v *ctxPopoverView) renderLegendList(c *ui.Context) {
+func (v *ctxPopoverView) renderLegendList() {
 	remaining := max(0, v.info.WindowTotal-v.info.UsedTokens)
-	ui.Column(c).FillWidth().Gap(1).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
 		if len(v.info.Segments) > 0 {
 			for _, seg := range v.info.Segments {
 				if seg.Key == "memoryFiles" && len(v.info.MemoryFiles) > 0 {
-					v.renderMemoryFilesSegment(c, seg.Tokens)
+					v.renderMemoryFilesSegment(seg.Tokens)
 					continue
 				}
-				v.renderMetricRow(c, "ctx-seg-"+seg.Key, v.st.handleFor(false, seg.Key),
+				v.renderMetricRow("ctx-seg-"+seg.Key,
 					ctxSwatchSquare, kit.ContextSegmentColor(seg.Key, v.p),
 					popoverSegmentLabel(v.m, seg.Key), seg.Tokens, v.info.WindowTotal, v.activeMain, seg.Key)
 			}
 		} else {
-			v.renderMetricRow(c, "ctx-seg-used", v.st.handleFor(false, "used"),
+			v.renderMetricRow("ctx-seg-used",
 				ctxSwatchSquare, kit.ContextSegmentColor("messages", v.p),
 				v.m.ContextUsedLabel(), v.info.UsedTokens, v.info.WindowTotal, v.activeMain, "used")
 		}
-		v.renderMetricRow(c, "ctx-seg-free", v.st.handleFor(false, "free"),
-			ctxSwatchFreeSquare, ui.Color{},
+		v.renderMetricRow("ctx-seg-free",
+			ctxSwatchFreeSquare, s.Color{},
 			v.m.ContextSegFree(), remaining, v.info.WindowTotal, v.activeMain, "free")
 	})
 }
 
-func (v *ctxPopoverView) renderCacheSection(c *ui.Context, card ui.Element) {
+func (v *ctxPopoverView) renderCacheSection() {
 	reuseCol := kit.ContextSegmentColor("cacheReuse", v.p)
 	newCol := kit.ContextSegmentColor("newInput", v.p)
-	ui.Column(c.Key("ctx-cache-section")).FillWidth().Gap(theme.Space8).Children(func() {
-		ui.Box(c).FillWidth().Padding(0, 8).Children(func() {
-			ui.Box(c).FillWidth().Padding(theme.Space10, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(v.p.LineSoft).Children(func() {
-				display.SegmentedBar(c, v.p, display.SegmentedBarSpec{
-					Key:      "ctx-pop-cachebar",
-					Height:   ctxMainBarHeight,
-					Gap:      ctxCacheBarGap,
-					Total:    float32(v.stepTotal),
-					Segments: v.animateBarOpacities(card, "ctx-cache-bar-", v.cacheSegs, v.activeCache),
-				}).Bind(&v.st.cacheBarHandle)
+	ui.Column().Key("ctx-cache-section").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Padding(0, 8)).Children(func() {
+			barWrap := ui.Box().Style(
+				s.Width(s.Fill), s.Padding(theme.Space10, 0, 0, 0),
+				s.BorderWidth(1, 0, 0, 0), s.BorderColor(v.p.LineSoft),
+			)
+			barWrap.OnPointerMove(func(x, _ float32) {
+				w := barWrap.Bounds().W
+				if key, hit := display.HitTestSegmentedBar(w, ctxCacheBarGap, float32(v.stepTotal), v.cacheSegs, x); hit {
+					v.activeCache.Set(key)
+				} else {
+					v.activeCache.Set("")
+				}
+			})
+			barWrap.OnHover(func(in bool) {
+				if !in {
+					v.activeCache.Set("")
+				}
+			})
+			barWrap.Children(func() {
+				ui.Dynamic(func() {
+					active := v.activeCache.Get()
+					display.SegmentedBar(v.p, display.SegmentedBarSpec{
+						Key:      "ctx-pop-cachebar",
+						Height:   ctxMainBarHeight,
+						Gap:      ctxCacheBarGap,
+						Total:    float32(v.stepTotal),
+						Segments: dimBarSegments(v.cacheSegs, active),
+					})
+				})
 			})
 		})
-		ui.Column(c).FillWidth().Gap(1).Children(func() {
-			v.renderMetricRow(c, "ctx-cache-reuse", v.st.handleFor(true, "cacheReuse"),
+		ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+			v.renderMetricRow("ctx-cache-reuse",
 				ctxSwatchCircle, reuseCol, v.m.ContextCacheReuse(), v.cacheReused, v.stepTotal, v.activeCache, "cacheReuse")
-			v.renderMetricRow(c, "ctx-cache-new", v.st.handleFor(true, "newInput"),
+			v.renderMetricRow("ctx-cache-new",
 				ctxSwatchCircle, newCol, v.m.ContextNewInput(), v.newInput, v.stepTotal, v.activeCache, "newInput")
 		})
 	})
 }
 
-func (v *ctxPopoverView) animateBarOpacities(card ui.Element, prefix string, segs []display.BarSegment, activeKey string) []display.BarSegment {
+func dimBarSegments(segs []display.BarSegment, activeKey string) []display.BarSegment {
 	if len(segs) == 0 {
 		return nil
 	}
 	out := make([]display.BarSegment, len(segs))
 	for i, seg := range segs {
-		target := float32(1)
+		seg.Opacity = 1
 		if activeKey != "" && activeKey != seg.Key {
-			target = ctxDimBarOpacity
+			seg.Opacity = ctxDimBarOpacity
 		}
-		seg.Opacity = anim.AnimateToOrJump(card, prefix+seg.Key, target, anim.HoverFadeAnimation(), v.reduced)
 		out[i] = seg
 	}
 	return out
 }
 
-func (v *ctxPopoverView) renderMetricRow(c *ui.Context, key string, handle *ui.Handle, kind ctxSwatchKind, col ui.Color, label string, tokens, total int, activeKey, selfKey string) {
-	v.renderMetricRowEl(c, key, handle, kind, col, label, tokens, total, activeKey, selfKey, false)
+func (v *ctxPopoverView) renderMetricRow(key string, kind ctxSwatchKind, col s.Color, label string, tokens, total int, activeSig *ui.Signal[string], selfKey string) {
+	v.renderMetricRowEl(key, kind, col, label, tokens, total, activeSig, selfKey, false)
 }
 
-func (v *ctxPopoverView) renderMetricRowEl(c *ui.Context, key string, handle *ui.Handle, kind ctxSwatchKind, col ui.Color, label string, tokens, total int, activeKey, selfKey string, expandable bool) ui.Element {
-	row := ui.Row(c.Key(key)).FillWidth().Padding(5, 8).Radius(v.p.RBtn).AlignItems(ui.Center).Gap(theme.Space8).Bind(handle)
+func (v *ctxPopoverView) renderMetricRowEl(key string, kind ctxSwatchKind, col s.Color, label string, tokens, total int, activeSig *ui.Signal[string], selfKey string, expandable bool) ui.Element {
+	reducedFn := func() bool { return v.reduced }
+	opAnim := anim.AnimateToOrJump(func() float32 {
+		act := activeSig.Get()
+		if act != "" && act != selfKey {
+			return ctxDimRowOpacity
+		}
+		return 1
+	}, anim.HoverFadeAnimation(), reducedFn)
+
+	attrs := []s.Attr{
+		s.Width(s.Fill), s.Padding(5, 8), s.Radius(v.p.RBtn),
+		s.Align(s.Center), s.Gap(theme.Space8),
+		ui.LiveOpacity(opAnim),
+		s.Background(func() s.Color {
+			if activeSig.Get() == selfKey {
+				return v.p.Ink.Alpha(theme.Lerp(0.06, 0.085, v.p.DarkMix))
+			}
+			return s.Transparent
+		}),
+	}
 	if expandable {
-		row.Cursor(ui.CursorPointer)
+		attrs = append(attrs, s.Cursor(s.CursorPointer))
 	}
-
-	opTarget := float32(1)
-	if activeKey != "" && activeKey != selfKey {
-		opTarget = ctxDimRowOpacity
-	}
-	row.Opacity(anim.AnimateToOrJump(row, "op", opTarget, anim.HoverFadeAnimation(), v.reduced))
-
-	bgTarget := float32(0)
-	if activeKey == selfKey {
-		bgTarget = theme.Lerp(0.06, 0.085, v.p.DarkMix)
-	}
-	if bgAlpha := anim.AnimateToOrJump(row, "bg", bgTarget, anim.HoverFadeAnimation(), v.reduced); bgAlpha > 0.002 {
-		row.Background(v.p.Ink.Alpha(bgAlpha))
-	}
+	row := ui.Row().Key(key).Style(attrs...)
+	v.p.Hover(row)
+	row.OnHover(func(in bool) {
+		if in {
+			activeSig.Set(selfKey)
+		} else if activeSig.Peek() == selfKey {
+			activeSig.Set("")
+		}
+	})
 
 	row.Children(func() {
-		buildContextSwatch(c, v.p, kind, col)
-		ui.Text(c, label).FontSize(theme.FontControl).TextColor(v.p.Ink).SingleLine()
+		buildContextSwatch(v.p, kind, col)
+		ui.Text(label).Style(s.FontSize(theme.FontControl), s.TextColor(v.p.Ink), s.SingleLine(true))
 		if expandable {
-			ic := icons.Chevron
-			if v.st.memoryFilesOpen {
-				ic = icons.ChevronDown
-			}
-			ui.Icon(c, ic).Size(12, 12).TextColor(v.p.InkFaint).Shrink(0)
+			ui.Dynamic(func() {
+				ic := icons.Chevron
+				if v.memoryFilesOpen.Get() {
+					ic = icons.ChevronDown
+				}
+				ui.Icon(ic).Style(s.Width(12), s.Height(12), s.TextColor(v.p.InkFaint), s.NoShrink(true))
+			})
 		}
-		ui.Spacer(c)
-		ui.Row(c).Width(ctxTokenColWidth).Justify(ui.End).Shrink(0).Children(func() {
-			ui.Text(c, kit.FormatTokens(tokens)).FontSize(theme.FontSmall).TextColor(v.p.InkMuted).FontFeatures("tnum").SingleLine()
+		ui.Spacer()
+		ui.Row().Style(s.Width(ctxTokenColWidth), s.Justify(s.End), s.NoShrink(true)).Children(func() {
+			ui.Text(kit.FormatTokens(tokens)).Style(
+				s.FontSize(theme.FontSmall), s.TextColor(v.p.InkMuted),
+				s.FontFeatures("tnum"), s.SingleLine(true),
+			)
 		})
-		ui.Row(c).Width(ctxPctColWidth).Justify(ui.End).Shrink(0).Children(func() {
-			ui.Text(c, formatContextPercent(tokens, total)).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).TextColor(v.p.Ink).FontFeatures("tnum").SingleLine()
+		ui.Row().Style(s.Width(ctxPctColWidth), s.Justify(s.End), s.NoShrink(true)).Children(func() {
+			ui.Text(formatContextPercent(tokens, total)).Style(
+				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
+				s.TextColor(v.p.Ink), s.FontFeatures("tnum"), s.SingleLine(true),
+			)
 		})
 	})
 	return row

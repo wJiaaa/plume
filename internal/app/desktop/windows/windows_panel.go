@@ -6,21 +6,20 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/desktop/bridge"
-	"plume/internal/app/state/anim"
+	"plume/internal/app/desktop/overlays"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
-
-	"plume/internal/app/desktop/overlays"
-	"plume/internal/app/state"
 )
 
 // --- 面板独立窗口（弹出 / 收回主窗口）---
-func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
+func (a *view) popoutPanelTab(tabID int) {
 	idx := -1
 	for i, tab := range a.Panels.PanelTabs {
 		if tab.Id == tabID {
@@ -61,7 +60,7 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 		MinHeight:      300,
 		TitleBarStyle:  mygo.TitleBarHidden,
 		TitleBarHeight: 32,
-		Content:        ui.View(func(vc *ui.Context) { a.buildPanelWindowView(vc, pw) }),
+		Content:        ui.View(func() { a.buildPanelWindowView(pw) }),
 	}
 	if runtime.GOOS == "darwin" {
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
@@ -109,6 +108,7 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 					Title:  a.host.PanelTabLabel(pw.Tab),
 					Popout: pw,
 				}
+				a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
 				if a.Host.FocusMainWindow != nil {
 					a.Host.FocusMainWindow()
 				}
@@ -126,11 +126,10 @@ func (a *view) popoutPanelTab(c *ui.Context, tabID int) {
 			if !pw.Docking && a.host.CleanupPanelTab != nil {
 				a.host.CleanupPanelTab(pw.Tab)
 			}
+			a.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
 		})
 	})
-	if c != nil {
-		c.Invalidate()
-	}
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 }
 
 func (a *view) removePanelWindow(target *state.PanelPopoutWindow) {
@@ -162,6 +161,7 @@ func (a *view) closePanelWindow(pw *state.PanelPopoutWindow, cleanup bool) {
 	if cleanup && a.host.CleanupPanelTab != nil {
 		a.host.CleanupPanelTab(pw.Tab)
 	}
+	a.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
 }
 
 func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
@@ -223,6 +223,7 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 		}
 		a.Prefs.PanelSessions[""] = a.panelStateForSave(st.Open, st.Width, st.Tabs, st.ActiveTabID)
 		a.SavePreferences()
+		a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 		a.notifyAndFocusMainWindow()
 		return
 	}
@@ -238,6 +239,7 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 	a.InsertPanelTab(tab)
 	a.Panels.ActivePanelTabID = tab.Id
 	a.syncCurrentSessionPanelPersistence()
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	a.notifyAndFocusMainWindow()
 }
 
@@ -255,71 +257,90 @@ func isSingletonPanelKind(kind state.PanelTabKind) bool {
 		kind == state.PanelPlan || kind == state.PanelReview
 }
 
-func (a *view) buildPanelWindowView(c *ui.Context, pw *state.PanelPopoutWindow) {
+func (a *view) buildPanelWindowView(pw *state.PanelPopoutWindow) {
+	c := ui.Current()
 	paneID := panelPopoutPaneID(pw)
-	overlays.BindPanelPopoutPaneID(c, paneID)
+	overlays.BindPanelPopoutPaneID(paneID)
 
-	p, uiFont := a.resolvedWindowPaletteAndFont(c)
-	anim.ApplyPlumeThemeContextWithFont(c, p, uiFont)
-	c.Root().Background(p.Shell).ObserveInput(func(ev ui.InputEvent) {
+	palReader := a.windowPaletteReader()
+	c.Root().Style(s.Background(func() s.Color { return palReader.Get().Shell })).ObserveInput(func(ev ui.InputEvent) {
 		a.Overlays.ShiftHeld = ev.Mods&ui.Shift != 0
 	})
-	a.dispatchPanelWindowShortcuts(c, pw)
+	a.dispatchPanelWindowShortcuts(pw)
+	a.watchPopoutPendingToasts(c, &pw.PendingToasts)
 
 	headerH, leftPad, rightPad := float32(32), float32(12), float32(10)
+	barReader := c.TitleBar()
 	if runtime.GOOS == "darwin" {
 		headerH = 40
-		bar := c.TitleBar()
-		leftPad = max(bar.Left+10, float32(76))
 	} else if runtime.GOOS == "windows" {
 		rightPad = 0
 	}
+	leftPadAttr := s.PaddingLeft(leftPad)
+	if runtime.GOOS == "darwin" {
+		leftPadAttr = s.PaddingLeft(func() float32 {
+			return max(barReader.Get().Left+10, float32(76))
+		})
+	}
 
-	m := locales.In(c.Locale())
-	ui.Column(c.Key(fmt.Sprintf("pw-root-%d", pw.Id))).Fill().Background(p.Shell).Children(func() {
-		ui.Row(c.Key(fmt.Sprintf("pw-hdr-%d", pw.Id))).Height(headerH).Shrink(0).FillWidth().
-			Padding(0, rightPad, 0, leftPad).Gap(8).AlignItems(ui.Center).
-			BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).DragWindow().Children(func() {
-			ui.Icon(c, a.host.PanelTabIcon(pw.Tab)).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
-			ui.Text(c, a.host.PanelTabLabelFor(pw.Tab, m)).FontSize(13.5).FontWeight(600).TextColor(p.Ink).SingleLine().Grow(1).MinWidth(0)
+	pinnedSig := ui.NewSignal(pw.AlwaysOnTop)
+	ui.Dynamic(func() {
+		p := palReader.Get()
+		m := locales.In(c.Locale())
+		ui.Column().Key(fmt.Sprintf("pw-root-%d", pw.Id)).Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell),
+		).Children(func() {
+			ui.Row().Key(fmt.Sprintf("pw-hdr-%d", pw.Id)).Style(
+				s.Height(headerH), s.NoShrink(true), s.Width(s.Fill),
+				s.Padding(0, rightPad, 0, leftPad), leftPadAttr, s.Gap(8), s.Align(s.Center),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+			).DragWindow().Children(func() {
+				ui.Icon(a.host.PanelTabIcon(pw.Tab)).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
+				ui.Text(a.host.PanelTabLabelFor(pw.Tab, m)).Style(
+					s.FontSize(13.5), s.FontWeight(600), s.TextColor(p.Ink),
+					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				)
 
-			pinTip, pinIcon := m.WindowPin(), icons.Pin
-			if pw.AlwaysOnTop {
-				pinTip, pinIcon = m.WindowUnpin(), icons.PinOff
-			}
-			a.popoutHeaderButton(c, fmt.Sprintf("pw-pin-%d", pw.Id), pinTip, pinIcon, pw.AlwaysOnTop, p, func() {
-				pw.AlwaysOnTop = !pw.AlwaysOnTop
-				if pw.Win != nil {
-					pw.Win.SetAlwaysOnTop(pw.AlwaysOnTop)
+				ui.Dynamic(func() {
+					pinned := pinnedSig.Get()
+					pinTip, pinIcon := m.WindowPin(), icons.Pin
+					if pinned {
+						pinTip, pinIcon = m.WindowUnpin(), icons.PinOff
+					}
+					a.popoutHeaderButton(fmt.Sprintf("pw-pin-%d", pw.Id), pinTip, pinIcon, pinned, p, func() {
+						pw.AlwaysOnTop = !pw.AlwaysOnTop
+						pinnedSig.Set(pw.AlwaysOnTop)
+						if pw.Win != nil {
+							pw.Win.SetAlwaysOnTop(pw.AlwaysOnTop)
+						}
+					})
+				})
+
+				a.popoutHeaderButton(fmt.Sprintf("pw-dock-%d", pw.Id), m.WindowDockToMain(), icons.CornerDownLeft, false, p, func() {
+					a.dockPanelWindow(pw)
+				})
+				if runtime.GOOS == "windows" {
+					onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(pw.Win)
+					bridge.BuildWindowsCaptionButtonsFor(a.App, p, headerH, fmt.Sprintf("pw-%d", pw.Id), a.host.PanelTabHasGitDialog(pw.Tab), onMin, onMax, onClose)
 				}
 			})
 
-			a.popoutHeaderButton(c, fmt.Sprintf("pw-dock-%d", pw.Id), m.WindowDockToMain(), icons.CornerDownLeft, false, p, func() {
-				a.dockPanelWindow(pw)
+			ui.Column().Key(fmt.Sprintf("pw-body-%d", pw.Id)).Style(
+				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+			).Children(func() {
+				if a.host.BuildSinglePanelTabContent != nil {
+					a.host.BuildSinglePanelTabContent(pw.Tab, p, 0)
+				}
 			})
-			if runtime.GOOS == "windows" {
-				onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(pw.Win)
-				bridge.BuildWindowsCaptionButtonsFor(a.App, c, p, headerH, fmt.Sprintf("pw-%d", pw.Id), a.host.PanelTabHasGitDialog(pw.Tab), onMin, onMax, onClose)
-			}
 		})
-
-		ui.Column(c.Key(fmt.Sprintf("pw-body-%d", pw.Id))).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			a.host.BuildSinglePanelTabContent(c, pw.Tab, p, 0)
-		})
+		a.buildPanelWindowExtras(pw, p, m)
+		overlays.BuildPanelWindowLightbox(a.App, a.host.Overlays, p, paneID)
+		overlays.BuildToastViewportAt(a.App, p, headerH+8)
 	})
-	a.buildPanelWindowExtras(c, pw, p, m)
-	overlays.BuildPanelWindowLightbox(a.App, a.host.Overlays, c, p, paneID)
-	if len(pw.PendingToasts) > 0 {
-		for _, t := range pw.PendingToasts {
-			c.AddToast(t)
-		}
-		pw.PendingToasts = pw.PendingToasts[:0]
-	}
-	overlays.BuildToastViewportAt(a.App, c, p, headerH+8)
 }
 
-func (a *view) popoutHeaderButton(c *ui.Context, key, tip string, icon *ui.SVG, active bool, p theme.Palette, onClick func()) {
-	kit.IconButton(c, p, kit.IconButtonSpec{
+func (a *view) popoutHeaderButton(key, tip string, icon *ui.SVG, active bool, p theme.Palette, onClick func()) {
+	kit.IconButton(p, kit.IconButtonSpec{
 		Key:      key,
 		Icon:     icon,
 		Label:    tip,

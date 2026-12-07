@@ -9,16 +9,32 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+var panelPopoutByCtx sync.Map
+
+func currentUIContextSafe() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func currentLocaleSafe() string {
+	if c := currentUIContextSafe(); c != nil {
+		return c.Locale()
+	}
+	return ""
+}
 
 func (a *view) readMediaImageBytes(relOrAbs string) ([]byte, error) {
 	if relOrAbs == "" {
@@ -68,34 +84,46 @@ func (a *view) saveLightboxImageWithBytes(cur state.LightboxImage, raw []byte) {
 	}()
 }
 
-type panelPopoutBinding struct{ paneID string }
-type panelPopoutCtxKey struct{}
-
-// BindPanelPopoutPaneID 将独立面板窗的归属窗格 ID 绑定到窗口根元素，供弹出预览面板内的图片灯箱识别所属独立窗。
-func BindPanelPopoutPaneID(c *ui.Context, paneID string) {
-	if c != nil {
-		ui.Local(c.Root(), panelPopoutCtxKey{}, func() panelPopoutBinding { return panelPopoutBinding{} }).paneID = paneID
+// BindPanelPopoutPaneID 将独立面板窗的归属窗格 ID 绑定到当前渲染窗口上下文，供弹出预览面板内的图片灯箱识别所属独立窗。
+func BindPanelPopoutPaneID(paneID string) {
+	c := currentUIContextSafe()
+	if c == nil {
+		return
 	}
+	panelPopoutByCtx.Store(c, paneID)
+	ui.OnCleanup(func() {
+		panelPopoutByCtx.Delete(c)
+	})
 }
 
 // WindowOverlayPaneID 返回当前渲染窗口的独立窗格 ID（同时支持独立会话窗与独立面板窗），主窗口返回空串。
-func WindowOverlayPaneID(c *ui.Context) string {
-	if id := state.WindowPopoutPaneID(c); id != "" {
-		return id
+func WindowOverlayPaneID(a *state.App) string {
+	if a != nil {
+		if id := a.WindowPopoutPaneID(); id != "" {
+			return id
+		}
 	}
+	c := currentUIContextSafe()
 	if c == nil {
 		return ""
 	}
-	return ui.Local(c.Root(), panelPopoutCtxKey{}, func() panelPopoutBinding { return panelPopoutBinding{} }).paneID
+	if v, ok := panelPopoutByCtx.Load(c); ok {
+		if id, ok := v.(string); ok {
+			return id
+		}
+	}
+	return ""
 }
 
 // BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口的全屏图片灯箱，并保留常驻 Overlay 节点以确保退场动画完整。
-func BuildPanelWindowLightbox(a *state.App, h *Host, c *ui.Context, p theme.Palette, paneID string) {
-	ui.Overlay(c, func() {})
-	if a == nil || paneID == "" || a.Overlays.Lightbox == nil || len(a.Overlays.Lightbox.Images) == 0 || a.Overlays.Lightbox.PaneID != paneID {
+func BuildPanelWindowLightbox(a *state.App, h *Host, p theme.Palette, paneID string) {
+	ui.Overlay(func() {})
+	if a == nil || paneID == "" {
 		return
 	}
-	(&view{App: a, host: h.orEmpty()}).buildImageLightbox(c, p)
+	(&view{App: a, host: h.orEmpty()}).buildImageLightboxFor(p, func(lb *state.ImageLightboxState) bool {
+		return lb != nil && len(lb.Images) > 0 && lb.PaneID == paneID
+	})
 }
 
 func (a *view) readLightboxImageBytes(image state.LightboxImage) ([]byte, error) {
@@ -123,25 +151,26 @@ func (a *view) readLightboxImageBytes(image state.LightboxImage) ([]byte, error)
 }
 
 // openSingleMarkdownImageLightbox 打开已校验的单张工作区/文档图片灯箱，按窗口上下文自动归属独立会话窗或独立面板窗。
-func (a *view) openSingleMarkdownImageLightbox(c *ui.Context, root, path, title string) {
+func (a *view) openSingleMarkdownImageLightbox(root, path, title string) {
 	if strings.TrimSpace(path) == "" {
 		return
 	}
-	a.OpenImageLightboxFor(WindowOverlayPaneID(c), []state.LightboxImage{{Title: title, Path: path, Root: root}}, 0)
+	a.OpenImageLightboxFor(WindowOverlayPaneID(a.App), []state.LightboxImage{{Title: title, Path: path, Root: root}}, 0)
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // openContentImagesLightbox 从一组去重后的会话/工具图片块构造灯箱列表并定位到 index，按窗口上下文自动归属独立窗。
-func (a *view) openContentImagesLightbox(c *ui.Context, imgs []llm.Content, index int) {
-	a.openContentImagesLightboxFor(c, WindowOverlayPaneID(c), imgs, index)
+func (a *view) openContentImagesLightbox(imgs []llm.Content, index int) {
+	a.openContentImagesLightboxFor(WindowOverlayPaneID(a.App), imgs, index)
 }
 
-func (a *view) openContentImagesLightboxFor(c *ui.Context, paneID string, imgs []llm.Content, index int) {
+func (a *view) openContentImagesLightboxFor(paneID string, imgs []llm.Content, index int) {
 	if len(imgs) == 0 {
 		return
 	}
 	fallback := locales.ChatImageAttachmentFallback()
-	if c != nil {
-		fallback = locales.In(c.Locale()).ChatImageAttachmentFallback()
+	if loc := currentLocaleSafe(); loc != "" {
+		fallback = locales.In(loc).ChatImageAttachmentFallback()
 	}
 	lbImages := make([]state.LightboxImage, 0, len(imgs))
 	for _, img := range imgs {
@@ -158,9 +187,28 @@ func (a *view) openContentImagesLightboxFor(c *ui.Context, paneID string, imgs [
 	}
 	if paneID != "" {
 		a.OpenImageLightboxFor(paneID, lbImages, index)
-		return
+	} else {
+		a.OpenImageLightbox(lbImages, index)
 	}
-	a.OpenImageLightbox(lbImages, index)
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+func (a *view) resolveLightboxSource(cur state.LightboxImage) (ui.ImageSource, bool) {
+	var source ui.ImageSource
+	var loading bool
+	if cur.Path == "" && cur.Data != "" {
+		source, loading = a.inlineImageSourceState(cur.Data)
+	} else if cur.Root != "" || filepath.IsAbs(cur.Path) {
+		source, loading = a.markdownImageSourceState(cur.Root, cur.Path)
+	} else {
+		var bmp *ui.Bitmap
+		bmp, loading = media.MediaBitmapState(a.App, cur.Path)
+		source = bmp
+	}
+	if source == nil && !loading && cur.Path != "" && cur.Data != "" {
+		source, loading = a.inlineImageSourceState(cur.Data)
+	}
+	return source, loading
 }
 
 func (a *view) markdownImageSourceState(root, path string) (source ui.ImageSource, loading bool) {
@@ -196,14 +244,15 @@ func (a *view) markdownImageSourceState(root, path string) (source ui.ImageSourc
 	update := a.RT.Dispatch
 	go func() {
 		raw, err := os.ReadFile(clean)
-		var source ui.ImageSource
+		var src ui.ImageSource
 		if err == nil {
-			source, err = ui.DecodeImage(raw)
+			src, err = ui.DecodeImage(raw)
 		}
 		update(func() {
 			entry.Loading = false
-			entry.Source = source
-			entry.Failed = source == nil || err != nil
+			entry.Source = src
+			entry.Failed = src == nil || err != nil
+			a.Signals.Notify(kit.DomainOverlays)
 		})
 	}()
 	return nil, true
@@ -284,7 +333,10 @@ func (a *view) inlineImageBitmapState(data string) (*ui.Bitmap, bool) {
 		update, payload := a.RT.Dispatch, data
 		go func() {
 			bmp, err := decode(payload)
-			update(func() { media.FinishMediaBitmapLoad(a.App, key, bmp, err) })
+			update(func() {
+				media.FinishMediaBitmapLoad(a.App, key, bmp, err)
+				a.Signals.Notify(kit.DomainOverlays)
+			})
 		}()
 	}
 	return nil, true

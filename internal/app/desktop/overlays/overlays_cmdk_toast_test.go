@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -41,7 +42,7 @@ func (p *stubCmdKRailPlugin) RailPages(locales.Messages) []stateplugins.RailPage
 		{ID: "scheduled", Title: "定时任务", Tooltip: "自动周期任务", Icon: icons.Clock, Order: 10},
 	}
 }
-func (p *stubCmdKRailPlugin) BuildRailPage(*ui.Context, theme.Palette, locales.Messages, string, float32, float32) {
+func (p *stubCmdKRailPlugin) BuildRailPage(theme.Palette, locales.Messages, string, float32, float32) {
 }
 
 func TestCmdKPlacesGroupAndStudioSkinHidesThemeEntries(t *testing.T) {
@@ -92,15 +93,15 @@ func TestCmdKPlacesGroupAndStudioSkinHidesThemeEntries(t *testing.T) {
 	}
 
 	// 执行「去处」入口动作。
-	extEntry.Run(nil)
+	extEntry.Run()
 	if !a.AgentRuntime.SidebarNav.IsExtensions() {
 		t.Fatal("执行「扩展」入口应切换到扩展中心页")
 	}
-	railEntry.Run(nil)
+	railEntry.Run()
 	if a.Overlays.ActivePluginRailPage != "scheduled" || a.AgentRuntime.SidebarNav.IsExtensions() {
 		t.Fatalf("执行插件页入口应打开 scheduled 并离开扩展页：page=%q ext=%v", a.Overlays.ActivePluginRailPage, a.AgentRuntime.SidebarNav.IsExtensions())
 	}
-	setEntry.Run(nil)
+	setEntry.Run()
 	if !a.Settings.SettingsOpen {
 		t.Fatal("执行「设置」入口应打开设置页")
 	}
@@ -133,27 +134,27 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
-	var injected bool
-	tester := ui.NewTester(func(c *ui.Context) {
-		if !injected {
-			injected = true
-			PushTroubleshootErrorToast(a, h, c, "err-1", "上游鉴权失败", "Bearer secret_token_1234567890 sk-abcdefghijklmno https://alice:pass123@example.com/api")
-			for _, pt := range a.PendingToasts {
-				c.AddToast(pt)
-			}
-			a.PendingToasts = nil
-			c.AddToast(ui.Toast{
-				ID:     "ok-1",
-				Title:  "已导出文件",
-				Type:   "success",
-				Action: "在文件夹中显示",
-			})
-		}
-		BuildToastViewportAt(a, c, p, 20)
+	var ctx *ui.Context
+	tester := ui.NewTester(func() {
+		ctx = ui.Current()
+		BuildToastViewportAt(a, p, 20)
 	}, 640, 320)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
+	PushTroubleshootErrorToast(a, h, "err-1", "上游鉴权失败", "Bearer secret_token_1234567890 sk-abcdefghijklmno https://alice:pass123@example.com/api")
+	for _, pt := range a.PendingToasts {
+		ctx.AddToast(pt)
+	}
+	a.PendingToasts = nil
+	ctx.AddToast(ui.Toast{
+		ID:     "ok-1",
+		Title:  "已导出文件",
+		Type:   "success",
+		Action: "在文件夹中显示",
+	})
 	tester.Frame()
+	tester.Frame()
+	assertReactiveClean(t, tester)
 
 	// 1. 动作区按钮均为 22×22 图标按钮且绝不挂 Tooltip。
 	folderRect, ok := tester.Find("在文件夹中显示")
@@ -178,6 +179,7 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 		t.Fatalf("点击「排查此错误」失败: %v", err)
 	}
 	tester.Frame()
+	assertReactiveClean(t, tester)
 
 	if openedSID != "" || a.CurrentID != "" {
 		t.Fatalf("点击排查后应打开空白新对话页，actual opened=%q cur=%q", openedSID, a.CurrentID)
@@ -201,10 +203,10 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "s1", CWD: dir}},
 	}
 	h := &Host{
-		TogglePanelKindShortcut: func(_ *ui.Context, kind state.PanelTabKind) { called["term"] = kind == state.PanelTerminal },
-		OpenFilesPanel:          func(*ui.Context) { called["files"] = true },
-		OpenGitPanel:            func(*ui.Context) { called["git"] = true },
-		OpenSkinStudio:          func(*ui.Context) { called["skin"] = true },
+		TogglePanelKindShortcut: func(kind state.PanelTabKind) { called["term"] = kind == state.PanelTerminal },
+		OpenFilesPanel:          func() { called["files"] = true },
+		OpenGitPanel:            func() { called["git"] = true },
+		OpenSkinStudio:          func() { called["skin"] = true },
 		ProjectNameForSession:   func(session.Summary) string { return "" },
 	}
 	v := &view{App: a, host: h}
@@ -222,7 +224,7 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 		}
 		a.AgentRuntime.SidebarNav.SwitchTo("extensions")
 		a.Overlays.ActivePluginRailPage = "usage"
-		e.Run(nil)
+		e.Run()
 		if a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "" {
 			t.Fatalf("执行 Cmd+K 动作 %q 后必须离开扩展页与插件独立页：ext=%v rail=%q",
 				id, a.AgentRuntime.SidebarNav.IsExtensions(), a.Overlays.ActivePluginRailPage)
@@ -237,7 +239,7 @@ func TestCmdKPanelActionsLeaveStandalonePages(t *testing.T) {
 	}
 	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
 	a.Overlays.ActivePluginRailPage = "usage"
-	skinEntry.Run(nil)
+	skinEntry.Run()
 	if !a.AgentRuntime.SidebarNav.IsExtensions() || a.Overlays.ActivePluginRailPage != "usage" {
 		t.Fatalf("打开换肤工坊弹窗不应强制离开当前独立页：ext=%v rail=%q",
 			a.AgentRuntime.SidebarNav.IsExtensions(), a.Overlays.ActivePluginRailPage)
@@ -281,14 +283,15 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 			gotFromBubble = fromBubble
 		},
 	}
-	p := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
-	tester := ui.NewTester(func(c *ui.Context) {
-		(&view{App: a, host: h}).buildImageLightbox(c, p)
+	p := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	tester := ui.NewTester(func() {
+		(&view{App: a, host: h}).buildImageLightbox(p)
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
 
 	// 1. 生图画廊图片（Root == "" 且 FromBubble == false）：不得再因 Root == "" 误判为气泡图。
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "gallery.png", Path: insideImg, FromBubble: false}}, 0)
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.Click("标注"); err != nil {
 		t.Fatalf("点击标注按钮失败: %v", err)
@@ -300,6 +303,7 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 
 	// 2. 气泡图片（FromBubble == true）：正确透传 fromBubble=true。
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "bubble.png", Path: insideImg, FromBubble: true}}, 0)
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.Click("标注"); err != nil {
 		t.Fatalf("点击气泡图标注失败: %v", err)
@@ -312,6 +316,7 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 	// 3. 携带 Root 的图片若 Path 越界出 Root：必须拦截并弹错，绝不调用 OpenLightboxAnnotate。
 	a.PendingToasts = nil
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "escape.png", Path: outsideImg, Root: root, FromBubble: false}}, 0)
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.Click("标注"); err != nil {
 		t.Fatalf("点击越界图标注按钮失败: %v", err)
@@ -320,4 +325,5 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 	if annotateCalls != 2 || len(a.PendingToasts) == 0 || a.PendingToasts[0].Type != "error" {
 		t.Fatalf("越界 Root 路径必须被校验拦截并报错：calls=%d toasts=%+v gotSrc=%q", annotateCalls, a.PendingToasts, gotSrc)
 	}
+	assertReactiveClean(t, tester)
 }

@@ -1,10 +1,11 @@
-// windows_panel_helpers.go 承载独立面板弹出窗的预览资源重置、浮层/对话框挂载、插件快捷键派发与焦点同步辅助。
+// windows_panel_helpers.go 承载独立面板弹出窗的预览资源重置、浮层/对话框挂载、插件快捷键派发、Toast 排空与焦点同步辅助。
 package windows
 
 import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -34,26 +35,53 @@ func resetPreviewPopoutState(st *state.PreviewPanelState) {
 	st.NewWebView = nil
 }
 
-// dispatchPanelWindowShortcuts 在独立面板弹出窗内派发已启用插件的全局快捷键（如弹出浏览器窗 ⌘T 新建标签页）。
-func (a *view) dispatchPanelWindowShortcuts(c *ui.Context, pw *state.PanelPopoutWindow) {
-	if a == nil || a.App == nil || c == nil || pw == nil || a.RT == nil || a.RT.Plugins == nil {
+// dispatchPanelWindowShortcuts 在独立面板弹出窗内挂载已启用插件的全局快捷键（如弹出浏览器窗 ⌘T 新建标签页）。
+func (a *view) dispatchPanelWindowShortcuts(pw *state.PanelPopoutWindow) {
+	if a == nil || a.App == nil || pw == nil || a.RT == nil || a.RT.Plugins == nil {
 		return
 	}
 	sid := pw.OwnerSessionID
 	if sid == "" {
 		sid = a.ActiveSessionID()
 	}
-	a.RT.Plugins.HandleGlobalShortcut(c, sid)
+	a.RT.Plugins.HandleGlobalShortcut(sid)
 }
 
 // buildPanelWindowExtras 为独立面板弹出窗挂载插件面板关闭确认浮层。
-func (a *view) buildPanelWindowExtras(c *ui.Context, pw *state.PanelPopoutWindow, p theme.Palette, m locales.Messages) {
-	if a == nil || a.App == nil || c == nil || pw == nil {
+func (a *view) buildPanelWindowExtras(pw *state.PanelPopoutWindow, p theme.Palette, m locales.Messages) {
+	if a == nil || a.App == nil || pw == nil {
 		return
 	}
 	if a.RT != nil && a.RT.Plugins != nil {
-		a.RT.Plugins.BuildPanelTabOverlays(c, p, m)
+		a.RT.Plugins.BuildPanelTabOverlays(p, m)
 	}
+}
+
+// watchPopoutPendingToasts 在独立弹出窗的帧回调与浮层信号变化时将待展示 Toast 排空到当前窗口上下文。
+func (a *view) watchPopoutPendingToasts(c *ui.Context, pending *[]ui.Toast) {
+	if c == nil || pending == nil {
+		return
+	}
+	flush := func() {
+		if len(*pending) == 0 {
+			return
+		}
+		items := append([]ui.Toast(nil), (*pending)...)
+		*pending = (*pending)[:0]
+		for _, t := range items {
+			c.AddToast(t)
+		}
+	}
+	if len(*pending) > 0 {
+		loop := ui.OnFrame(func(ui.Frame) bool {
+			flush()
+			return false
+		})
+		ui.OnCleanup(loop.Stop)
+	}
+	ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
+		flush()
+	})
 }
 
 // attachPopoutFocusRefresh 监听独立会话弹出窗获焦/失焦事件，同步原子聚焦态并触发主窗重绘。

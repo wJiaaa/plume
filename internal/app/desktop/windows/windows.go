@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state"
 )
 
@@ -47,7 +48,10 @@ func (a *view) panelStateForSave(open bool, width float32, tabs []*state.PanelTa
 			if tab.Preview == nil || tab.Preview.Path == "" {
 				continue
 			}
-			scrollY := tab.Preview.ScrollState.Y
+			var scrollY float32
+			if tab.Preview.ScrollState != nil {
+				scrollY = ui.Untrack(tab.Preview.ScrollState.Y)
+			}
 			if tab.Preview.Ed != nil && (tab.Preview.Mode == state.PreviewCode || (tab.Preview.Mode == state.PreviewMarkdown && tab.Preview.ShowSource)) {
 				scrollY = float32(tab.Preview.Ed.ScrollY())
 			}
