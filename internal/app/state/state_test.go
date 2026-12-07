@@ -142,3 +142,63 @@ func TestPopoutFocusAtomicStateConcurrent(t *testing.T) {
 		t.Fatal("并发收尾后全部弹出窗均已清零，应返回 false")
 	}
 }
+
+func TestSessionDraftHasContentAndAppLookup(t *testing.T) {
+	if (SessionDraft{}).HasContent() {
+		t.Fatal("空草稿不应判定为有内容")
+	}
+	if (SessionDraft{Text: " \t\n "}).HasContent() {
+		t.Fatal("仅空白字符的草稿不应判定为有内容")
+	}
+	if !(SessionDraft{Text: "待发送草稿"}).HasContent() {
+		t.Fatal("非空文本草稿应判定为有内容")
+	}
+	if !(SessionDraft{Attachments: []PendingAttachment{{Name: "notes.md"}}}).HasContent() {
+		t.Fatal("仅含附件的草稿应判定为有内容")
+	}
+	if !(SessionDraft{Quotes: []DraftQuote{{Id: "q-1", Text: "quoted"}}}).HasContent() {
+		t.Fatal("仅含引用的草稿应判定为有内容")
+	}
+
+	var nilApp *App
+	if nilApp.HasSessionDraft("s-1") {
+		t.Fatal("nil App 不应报告存在草稿")
+	}
+
+	a := &App{
+		Drafts: map[string]SessionDraft{
+			"s-text":       {Text: "未发送内容"},
+			"s-ws":         {Text: "   \n\t"},
+			"s-att":        {Attachments: []PendingAttachment{{Name: "a.png", IsImage: true}}},
+			"s-quote":      {Quotes: []DraftQuote{{Id: "q-1", Text: "ref"}}},
+			"s-empty-over": {},
+		},
+		Composer: ComposerUIState{
+			SessionUIStore: map[string]*SessionUIEntry{
+				"s-store-only": {Draft: SessionDraft{Text: "来自 SessionUIStore 的草稿"}},
+				"s-store-ws":   {Draft: SessionDraft{Text: "   "}},
+				"s-store-nil":  nil,
+				"s-empty-over": {Draft: SessionDraft{Text: "旧存储残留"}},
+			},
+		},
+	}
+
+	if a.HasSessionDraft("") {
+		t.Fatal("空 sessionID 不应报告存在草稿")
+	}
+	if !a.HasSessionDraft("s-text") || !a.HasSessionDraft("s-att") || !a.HasSessionDraft("s-quote") {
+		t.Fatal("Drafts 中含文本/附件/引用的会话应返回 true")
+	}
+	if a.HasSessionDraft("s-ws") {
+		t.Fatal("Drafts 中仅含空白字符的会话应返回 false")
+	}
+	if !a.HasSessionDraft("s-store-only") {
+		t.Fatal("Drafts 未命中时应回落检查 SessionUIStore")
+	}
+	if a.HasSessionDraft("s-store-ws") || a.HasSessionDraft("s-store-nil") || a.HasSessionDraft("s-missing") {
+		t.Fatal("SessionUIStore 空白/nil/缺失条目应返回 false")
+	}
+	if a.HasSessionDraft("s-empty-over") {
+		t.Fatal("Drafts 已显式存在空条目时应以其为准，不再回落 SessionUIStore")
+	}
+}

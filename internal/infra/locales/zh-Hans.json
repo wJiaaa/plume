@@ -689,6 +689,7 @@
   "sidebarStatusDoneUnread": "已完成 · 未查看",
   "sidebarStatusRunning": "正在执行",
   "sidebarStatusUnread": "未读",
+  "sidebarStatusDraft": "未发送草稿",
   "sidebarPinSession": "置顶会话",
   "sidebarPinSessionLabel": "置顶会话「{title}」",
   "@sidebarPinSessionLabel": {

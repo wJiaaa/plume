@@ -383,7 +383,7 @@ func (a *view) shouldShowSessionInSidebar(s session.Summary) bool {
 	if st := a.sessionStatusRollup(s.ID); st.WaitingCount > 0 || st.RunningCount > 0 {
 		return true
 	}
-	if d, ok := a.Drafts[s.ID]; ok && (strings.TrimSpace(d.Text) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0) {
+	if a.HasSessionDraft(s.ID) {
 		return true
 	}
 	return false

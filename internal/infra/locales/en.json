@@ -290,6 +290,7 @@
   "sidebarStatusDoneUnread": "Completed · unread",
   "sidebarStatusRunning": "Running",
   "sidebarStatusUnread": "Unread",
+  "sidebarStatusDraft": "Unsent draft",
   "sidebarPinSession": "Pin chat",
   "sidebarPinSessionLabel": "Pin chat \"{title}\"",
   "sidebarUnpinSessionLabel": "Unpin \"{title}\"",

@@ -238,17 +238,15 @@ type SelectionQuoteSnapshot struct {
 // MyGo v0.10.0 的 SelectedTexts 仅提供文本范围不含屏幕矩形，因此用指针起止点加滚动内容坐标
 // 锚定选区位置，并通过 Overlay + AttachTo 在顶边空间不足时自动翻到选区下方。
 type SelectionQuoteState struct {
-	ListRect     ui.Rect
-	CardWidth    float32
-	ClickingCard bool
-	PrevSnapshot SelectionQuoteSnapshot
-
-	Pressing   bool
-	Clicks     int
-	DownMods   ui.Modifiers
-	DownLocalX float32
-	DownDocY   float32
-
+	ListRect        ui.Rect
+	CardWidth       float32
+	ClickingCard    bool
+	PrevSnapshot    SelectionQuoteSnapshot
+	Pressing        bool
+	Clicks          int
+	DownMods        ui.Modifiers
+	DownLocalX      float32
+	DownDocY        float32
 	HasAnchor       bool
 	AnchorLocalX    float32
 	AnchorTopDocY   float32
@@ -383,4 +381,20 @@ func (a *App) ChatWorkspaceRoot() string {
 // IsChatWorkspacePath 判断指定路径是否属于散聊临时工作区目录。
 func (a *App) IsChatWorkspacePath(path string) bool {
 	return workspace.IsChatWorkspacePath(a.Prefs.ChatWorkspaceRoot, a.DataDir, path)
+}
+
+// HasContent 判断草稿是否包含非空白文本、附件或引用。
+func (d SessionDraft) HasContent() bool {
+	return strings.TrimSpace(d.Text) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0
+}
+
+// HasSessionDraft 判断指定会话是否存有未发送的输入草稿。
+func (a *App) HasSessionDraft(sessionID string) bool {
+	if a == nil || sessionID == "" {
+		return false
+	}
+	if d, ok := a.Drafts[sessionID]; ok {
+		return d.HasContent()
+	}
+	return a.Composer.SessionUIStore[sessionID] != nil && a.Composer.SessionUIStore[sessionID].Draft.HasContent()
 }

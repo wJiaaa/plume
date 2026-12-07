@@ -3107,6 +3107,16 @@ func (msgs Messages) SidebarStatusUnread() string {
 	return Catalog.Format(msgs.locale, "sidebarStatusUnread", nil)
 }
 
+// SidebarStatusDraft says "未发送草稿"
+// in the language the app shows.
+func SidebarStatusDraft() string { return In(i18n.Locale()).SidebarStatusDraft() }
+
+// SidebarStatusDraft says "未发送草稿"
+// in the language of msgs.
+func (msgs Messages) SidebarStatusDraft() string {
+	return Catalog.Format(msgs.locale, "sidebarStatusDraft", nil)
+}
+
 // SidebarPinSession says "置顶会话"
 // in the language the app shows.
 func SidebarPinSession() string { return In(i18n.Locale()).SidebarPinSession() }

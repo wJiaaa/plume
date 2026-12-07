@@ -168,3 +168,53 @@ func TestApplyLoadedSessionMergesConcurrentQueueAndRespectsPlanModeRev(t *testin
 		t.Fatal("未发生并发修改时应正常应用磁盘 PlanMode=true")
 	}
 }
+
+func TestOpenSessionDraftIndicatorLifecycle(t *testing.T) {
+	rt := state.NewRuntime(state.RuntimeOptions{})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{
+		RT:        rt,
+		CurrentID: "s-1",
+		Sessions: []session.Summary{
+			{ID: "s-1", Title: "会话一", MessageCount: 1},
+			{ID: "s-2", Title: "会话二", MessageCount: 1},
+		},
+		Views: map[string]*state.SessionView{
+			"s-1": {Id: "s-1"},
+			"s-2": {Id: "s-2"},
+		},
+		Drafts: map[string]state.SessionDraft{},
+		Composer: state.ComposerUIState{
+			InputHistoryCursor: -1,
+			SessionUIStore:     map[string]*state.SessionUIEntry{},
+		},
+	}
+	ctrl := New(a)
+
+	// 在 s-1 输入未发送草稿并切走，应记录 s-1 有草稿且清空当前输入框。
+	a.Composer.Input = "还没发出去的消息"
+	ctrl.OpenSession("s-2")
+	if a.CurrentID != "s-2" {
+		t.Fatalf("OpenSession 应切换到 s-2，got=%q", a.CurrentID)
+	}
+	if !a.HasSessionDraft("s-1") {
+		t.Fatal("输入草稿并切离 s-1 后，HasSessionDraft(s-1) 应为 true")
+	}
+	if a.HasSessionDraft("s-2") {
+		t.Fatal("未输入内容的 s-2 不应报告存在草稿")
+	}
+	if a.Composer.Input != "" {
+		t.Fatalf("切到无草稿的 s-2 后输入框应为空，got=%q", a.Composer.Input)
+	}
+
+	// 切回 s-1 恢复草稿，清空后再次切离 s-2，应清除 s-1 的草稿标记。
+	ctrl.OpenSession("s-1")
+	if a.Composer.Input != "还没发出去的消息" {
+		t.Fatalf("切回 s-1 应恢复原草稿，got=%q", a.Composer.Input)
+	}
+	a.Composer.Input = ""
+	ctrl.OpenSession("s-2")
+	if a.HasSessionDraft("s-1") {
+		t.Fatal("清空草稿并切离 s-1 后，HasSessionDraft(s-1) 应变为 false")
+	}
+}

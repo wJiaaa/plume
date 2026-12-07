@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -27,7 +28,7 @@ func (a *view) buildSidebarRowTrailing(
 	rowKey string,
 	summary session.Summary,
 	opts sessionRowOpts,
-	collapsed bool,
+	selected, collapsed bool,
 	dec stateplugins.SidebarRowDecoration,
 	reduced bool,
 	now time.Time,
@@ -48,7 +49,13 @@ func (a *view) buildSidebarRowTrailing(
 	if dec.Active && dec.TrailingWidget != nil {
 		dec.TrailingWidget(c, p, reduced)
 	}
-	if (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
+	showDraft := !selected && a.HasSessionDraft(summary.ID)
+	if showDraft {
+		tip := m.SidebarStatusDraft()
+		ui.Box(c.Key(rowKey+"-draft")).Size(14, 14).Shrink(0).Center().Label(tip).Tooltip(tip).Children(func() {
+			ui.Icon(c, icons.PenLine).Size(13, 13).TextColor(p.InkMuted)
+		})
+	} else if (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
 		at := time.UnixMilli(summary.UpdatedAt)
 		ui.Text(c, kit.SessionAgeFor(m, at, now)).FontSize(12).TextColor(p.InkMuted).SingleLine().Shrink(0).Tooltip(sidebarsess.SessionExactTime(at))
 	}

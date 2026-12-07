@@ -241,7 +241,7 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 				}
 				anim.PlumeScrollTextWithClear(c, rowKey+"-title", title, 14, 400, titleColor, hovered && !menuOpen, reveal, hoverClear, reduced)
 				if !reveal {
-					a.buildSidebarRowTrailing(c, rowKey, summary, opts, collapsed, dec, reduced, now, p, m)
+					a.buildSidebarRowTrailing(c, rowKey, summary, opts, selected, collapsed, dec, reduced, now, p, m)
 				}
 			})
 		})
