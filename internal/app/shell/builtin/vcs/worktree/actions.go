@@ -54,6 +54,7 @@ func (p *Plugin) setMenuNoteOnUI(sessionID string, note *composerMenuNote) {
 		} else if p.composer.menuNote != nil && p.composer.menuNote.sessionID == sessionID {
 			p.composer.menuNote = nil
 		}
+		p.notifyMenuUI()
 	})
 }
 
@@ -163,6 +164,7 @@ func (p *Plugin) runAbortSync(sessionID string) {
 		p.pushToast(locales.WtChipRunningDisabled(), "warning")
 		if p.composer.menuOpen && p.composer.menuSessionID == sessionID {
 			p.composer.menuNote = &composerMenuNote{sessionID: sessionID, tone: "warn", text: locales.WtRefusedRunning()}
+			p.notifyMenuUI()
 		}
 		return
 	}

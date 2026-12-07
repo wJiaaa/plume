@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -39,7 +41,7 @@ type pluginRailPageOpener interface {
 }
 
 // OpenScheduledPage 打开左侧活动栏中的「定时任务」独立主舞台页面。
-func (p *Plugin) OpenScheduledPage(c *ui.Context) {
+func (p *Plugin) OpenScheduledPage() {
 	if p == nil || !p.enabled.Load() {
 		return
 	}
@@ -51,6 +53,7 @@ func (p *Plugin) OpenScheduledPage(c *ui.Context) {
 		if opener, ok := any(p.app).(pluginRailPageOpener); ok {
 			opener.OpenPluginRailPage(domain.RailPageID)
 		}
+		p.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
 	}
 	p.mu.RLock()
 	onOpen := p.onOpenRailPage
@@ -59,93 +62,110 @@ func (p *Plugin) OpenScheduledPage(c *ui.Context) {
 		onOpen(domain.RailPageID)
 	}
 	p.requestRepaint()
-	if c != nil {
-		c.Invalidate()
-	}
 }
 
 // --- ComposerAboveContributor (ScheduledAlert) ---
 
+type alertViewState struct {
+	open bool
+	has  bool
+	snap alertSnapshot
+}
+
 // BuildComposerAbove 在存在未查看失败的定时任务时，于主输入框上方渲染与旧版 Electron 对齐的单行折叠提醒条。
 // 点击「查看」打开定时任务页并将对应卡片滚入视野与高亮边框，同时标为已看；点击叉号「知道了」收起提醒。
-func (p *Plugin) BuildComposerAbove(c *ui.Context, pal theme.Palette, m locales.Messages, req stateplugins.ComposerAboveReq) {
-	if c == nil || !p.enabled.Load() || req.IsChild {
+func (p *Plugin) BuildComposerAbove(pal theme.Palette, m locales.Messages, req stateplugins.ComposerAboveReq) {
+	if !p.enabled.Load() || req.IsChild {
 		return
 	}
 	st := p.Store()
 	if st == nil {
 		return
 	}
-	t := textForUI(c, m)
-	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion(c))
-	unseen := st.UnseenFailures()
-	open := len(unseen) > 0
-	if open {
-		latest := unseen[0]
-		p.alertShown = &alertSnapshot{
-			taskID:  latest.ID,
-			message: t.failureLine(latest),
-			others:  len(unseen) - 1,
-		}
-	}
-	if !open && p.alertShown == nil {
-		return
-	}
+	t := textForUI(m)
+	reduced := pal.Reduced || (p.app != nil && p.app.ReduceMotion())
 
 	panePfx := ""
 	if pid := strings.TrimSpace(req.PaneID); pid != "" {
 		panePfx = pid + "-"
 	}
-	shown := p.alertShown
 	alertBg := pal.Shell.MixOklab(pal.Card, 0.60)
 
-	display.Collapse(c, panePfx+"scheduled-alert-collapse", open, reduced, func() {
-		if shown == nil {
-			return
-		}
-		ui.Row(c.Key(panePfx+"scheduled-alert-banner")).FillWidth().AlignItems(ui.Center).
-			Gap(theme.Space8).Padding(theme.Space2, theme.Space8).
-			Radius(pal.RBtn).Background(alertBg).Border(1, pal.LineSoft).Children(func() {
-			ui.Icon(c, icons.Clock).Size(13, 13).TextColor(pal.Danger).Shrink(0)
-
-			ui.Box(c).Grow(1).MinWidth(0).Padding(theme.Space4, 0).Tooltip(shown.message).Children(func() {
-				ui.Text(c, shown.message).FontSize(theme.FontSmall).TextColor(pal.InkMuted).SingleLine()
-			})
-
-			if shown.others > 0 {
-				ui.Text(c, t.otherFailures(shown.others)).FontSize(theme.FontCaption).
-					FontFeatures("tnum").TextColor(pal.InkFaint).SingleLine().Shrink(0)
+	stateMemo := ui.NewMemo(func() alertViewState {
+		_ = p.watchUI()
+		unseen := st.UnseenFailures()
+		if len(unseen) > 0 {
+			latest := unseen[0]
+			snap := alertSnapshot{
+				taskID:  latest.ID,
+				message: t.failureLine(latest),
+				others:  len(unseen) - 1,
 			}
+			p.alertShown = &snap
+			return alertViewState{open: true, has: true, snap: snap}
+		}
+		if p.alertShown != nil {
+			return alertViewState{open: false, has: true, snap: *p.alertShown}
+		}
+		return alertViewState{}
+	})
 
-			targetID := shown.taskID
-			action.Button(c, pal, action.ButtonSpec{
-				Key:   panePfx + "scheduled-alert-look",
-				Label: t.LookBtn,
-				Tone:  action.ToneGhost,
-				Size:  action.SizeSM,
-				OnClick: func() {
-					p.focusTaskID = targetID
-					_, _ = st.MarkAllSeen()
-					p.OpenScheduledPage(c)
-					c.Invalidate()
-				},
-			})
+	display.Collapse(panePfx+"scheduled-alert-collapse", func() bool {
+		return stateMemo.Get().open
+	}, reduced, func() {
+		ui.DynamicOn(stateMemo.Get, func(vs alertViewState) {
+			if !vs.has {
+				return
+			}
+			shown := vs.snap
+			ui.Row().Key(panePfx+"scheduled-alert-banner").Style(
+				s.Width(s.Fill), s.Align(s.Center),
+				s.Gap(theme.Space8), s.Padding(theme.Space2, theme.Space8),
+				s.Radius(pal.RBtn), s.Background(alertBg),
+				s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+			).Children(func() {
+				ui.Icon(icons.Clock).Style(s.Width(13), s.Height(13), s.TextColor(pal.Danger), s.NoShrink(true))
 
-			action.IconButton(c, pal, action.IconSpec{
-				Key:        panePfx + "scheduled-alert-dismiss",
-				Icon:       icons.Close,
-				Label:      t.DismissFailures,
-				Tooltip:    t.DismissFailures,
-				Size:       theme.HeightXS,
-				IconSize:   12,
-				Radius:     pal.RBtn,
-				Tone:       action.IconToneGhost,
-				ShrinkZero: true,
-				OnClick: func() {
-					_, _ = st.MarkAllSeen()
-					p.requestRepaint()
-					c.Invalidate()
-				},
+				ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Padding(theme.Space4, 0)).Tooltip(shown.message).Children(func() {
+					ui.Text(shown.message).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkMuted), s.SingleLine(true))
+				})
+
+				if shown.others > 0 {
+					ui.Text(t.otherFailures(shown.others)).Style(
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+						s.TextColor(pal.InkFaint), s.SingleLine(true), s.NoShrink(true),
+					)
+				}
+
+				targetID := shown.taskID
+				action.Button(pal, action.ButtonSpec{
+					Key:   panePfx + "scheduled-alert-look",
+					Label: t.LookBtn,
+					Tone:  action.ToneGhost,
+					Size:  action.SizeSM,
+					OnClick: func() {
+						p.focusTaskID = targetID
+						_, _ = st.MarkAllSeen()
+						p.OpenScheduledPage()
+						p.notifyUI()
+					},
+				})
+
+				action.IconButton(pal, action.IconSpec{
+					Key:        panePfx + "scheduled-alert-dismiss",
+					Icon:       icons.Close,
+					Label:      t.DismissFailures,
+					Tooltip:    t.DismissFailures,
+					Size:       theme.HeightXS,
+					IconSize:   12,
+					Radius:     pal.RBtn,
+					Tone:       action.IconToneGhost,
+					ShrinkZero: true,
+					OnClick: func() {
+						_, _ = st.MarkAllSeen()
+						p.requestRepaint()
+					},
+				})
 			})
 		})
 	})
@@ -178,16 +198,17 @@ func (p *Plugin) NotificationItems(pal theme.Palette, m locales.Messages) []stat
 			Color:     pal.Danger,
 			Unread:    true,
 			Priority:  1,
-			OnClick: func(c *ui.Context) {
+			OnClick: func() {
 				_, _ = st.MarkSeen(task.ID)
 				if p.app != nil {
 					p.app.Overlays.NotifyMenuOpen = false
+					p.app.Signals.Notify(kit.DomainOverlays)
 				}
 				if strings.TrimSpace(task.LastSessionID) != "" {
 					p.openSession(task.LastSessionID)
 				} else {
 					p.focusTaskID = task.ID
-					p.OpenScheduledPage(c)
+					p.OpenScheduledPage()
 				}
 				p.requestRepaint()
 			},
@@ -218,8 +239,8 @@ func (p *Plugin) CmdKEntries(_ string, m locales.Messages) []stateplugins.Plugin
 			Subtitle: formatPageSummary(t, total, enabledCount),
 			Keywords: []string{"scheduled", "schedule", "cron", "timer", "tasks", "定时", "定时任务", "计划任务"},
 			Icon:     icons.Clock,
-			Run: func(c *ui.Context) {
-				p.OpenScheduledPage(c)
+			Run: func() {
+				p.OpenScheduledPage()
 			},
 		},
 		{
@@ -229,7 +250,7 @@ func (p *Plugin) CmdKEntries(_ string, m locales.Messages) []stateplugins.Plugin
 			Subtitle: t.CmdKCheckNowSub,
 			Keywords: []string{"scheduled", "check", "run", "trigger", "定时", "检查定时任务", "立即检查"},
 			Icon:     icons.RefreshCw,
-			Run: func(_ *ui.Context) {
+			Run: func() {
 				p.triggerCheckDueFromUI()
 			},
 		},
@@ -242,67 +263,76 @@ func (p *Plugin) SlashCommands(_ locales.Messages) []commands.Entry {
 }
 
 // HandleGlobalShortcut 定时任务不占用全局快捷键。
-func (p *Plugin) HandleGlobalShortcut(_ *ui.Context, _ string) bool {
+func (p *Plugin) HandleGlobalShortcut(_ string) bool {
 	return false
 }
 
 // --- SettingsContributor ---
 
 // BuildSettingsBody 在「设置 › 插件 › 定时任务」展示任务总数/启用数/未看失败数、补跑策略说明与快捷打开按钮。
-func (p *Plugin) BuildSettingsBody(c *ui.Context, pal theme.Palette, m locales.Messages) {
-	if c == nil {
-		return
-	}
-	t := textForUI(c, m)
-	total, enabledCount, unseenCount := p.taskStats()
+func (p *Plugin) BuildSettingsBody(pal theme.Palette, m locales.Messages) {
+	t := textForUI(m)
+	ui.Dynamic(func() {
+		_ = p.watchUI()
+		total, enabledCount, unseenCount := p.taskStats()
 
-	enabledTone := display.BadgeNeutral
-	if enabledCount > 0 {
-		enabledTone = display.BadgeSuccess
-	}
-	unseenTone := display.BadgeNeutral
-	if unseenCount > 0 {
-		unseenTone = display.BadgeDanger
-	}
+		enabledTone := display.BadgeNeutral
+		if enabledCount > 0 {
+			enabledTone = display.BadgeSuccess
+		}
+		unseenTone := display.BadgeNeutral
+		if unseenCount > 0 {
+			unseenTone = display.BadgeDanger
+		}
 
-	ui.Column(c.Key("scheduled-settings")).FillWidth().Gap(theme.Space12).Children(func() {
-		ui.Row(c.Key("scheduled-settings-stats")).FillWidth().AlignItems(ui.Center).Gap(theme.Space8).Wrap().Children(func() {
-			display.Badge(c, pal, display.BadgeSpec{
-				Key:  "scheduled-stat-total",
-				Text: fmt.Sprintf("%s %d", t.SettingsTotalLabel, total),
-				Tone: display.BadgeNeutral,
+		ui.Column().Key("scheduled-settings").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
+			ui.Row().Key("scheduled-settings-stats").Style(
+				s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true),
+			).Children(func() {
+				display.Badge(pal, display.BadgeSpec{
+					Key:  "scheduled-stat-total",
+					Text: fmt.Sprintf("%s %d", t.SettingsTotalLabel, total),
+					Tone: display.BadgeNeutral,
+				})
+				display.Badge(pal, display.BadgeSpec{
+					Key:  "scheduled-stat-enabled",
+					Text: fmt.Sprintf("%s %d", t.SettingsEnabledLbl, enabledCount),
+					Tone: enabledTone,
+					Dot:  enabledCount > 0,
+				})
+				display.Badge(pal, display.BadgeSpec{
+					Key:  "scheduled-stat-unseen",
+					Text: fmt.Sprintf("%s %d", t.SettingsUnseenLbl, unseenCount),
+					Tone: unseenTone,
+					Dot:  unseenCount > 0,
+				})
 			})
-			display.Badge(c, pal, display.BadgeSpec{
-				Key:  "scheduled-stat-enabled",
-				Text: fmt.Sprintf("%s %d", t.SettingsEnabledLbl, enabledCount),
-				Tone: enabledTone,
-				Dot:  enabledCount > 0,
-			})
-			display.Badge(c, pal, display.BadgeSpec{
-				Key:  "scheduled-stat-unseen",
-				Text: fmt.Sprintf("%s %d", t.SettingsUnseenLbl, unseenCount),
-				Tone: unseenTone,
-				Dot:  unseenCount > 0,
-			})
-		})
 
-		ui.Column(c.Key("scheduled-settings-policy")).FillWidth().Gap(theme.Space4).
-			Padding(theme.Space8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Text(c, t.SettingsPolicyTitle).FontSize(theme.FontSmall).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
-			ui.Text(c, t.SettingsPolicyDesc).FontSize(theme.FontLabel).LineHeight(1.45).TextColor(pal.InkMuted)
-		})
+			ui.Column().Key("scheduled-settings-policy").Style(
+				s.Width(s.Fill), s.Gap(theme.Space4),
+				s.Padding(theme.Space8, 0, 0, 0),
+				s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.LineSoft),
+			).Children(func() {
+				ui.Text(t.SettingsPolicyTitle).Style(
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(pal.Ink),
+				)
+				ui.Text(t.SettingsPolicyDesc).Style(
+					s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(pal.InkMuted),
+				)
+			})
 
-		ui.Row(c.Key("scheduled-settings-actions")).FillWidth().AlignItems(ui.Center).Children(func() {
-			action.Button(c, pal, action.ButtonSpec{
-				Key:      "scheduled-settings-open-btn",
-				Label:    t.SettingsOpenPageBtn,
-				Icon:     icons.Clock,
-				Tone:     action.ToneOutline,
-				Size:     action.SizeSM,
-				Disabled: !p.enabled.Load(),
-				OnClick: func() {
-					p.OpenScheduledPage(c)
-				},
+			ui.Row().Key("scheduled-settings-actions").Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				action.Button(pal, action.ButtonSpec{
+					Key:      "scheduled-settings-open-btn",
+					Label:    t.SettingsOpenPageBtn,
+					Icon:     icons.Clock,
+					Tone:     action.ToneOutline,
+					Size:     action.SizeSM,
+					Disabled: !p.enabled.Load(),
+					OnClick: func() {
+						p.OpenScheduledPage()
+					},
+				})
 			})
 		})
 	})

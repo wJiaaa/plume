@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -72,7 +73,7 @@ func TestCardGeneratingMultiCanvasProgressAndRetryCaption(t *testing.T) {
 	app := &state.App{DataDir: t.TempDir()}
 	plg := New(app, nil)
 	plg.enabled.Store(true)
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 
 	startedAt := time.Now().Add(-15 * time.Second).UnixMilli()
@@ -94,19 +95,21 @@ func TestCardGeneratingMultiCanvasProgressAndRetryCaption(t *testing.T) {
 		Retry:       &domain.RetryInfo{Attempt: 1, DelayMs: 1200, Reason: "502"},
 	})
 
-	retrying := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		live := string(progBytes) + "\n"
-		if retrying {
-			live += string(retryBytes) + "\n"
-		}
-		ui.Column(c.Key("root")).Fill().Padding(12).Children(func() {
-			plg.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
-				CallID:     "call-gen",
-				ToolName:   domain.ToolName,
-				Done:       false,
-				LiveOutput: live,
-				Width:      900,
+	retrying := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			ui.Dynamic(func() {
+				live := string(progBytes) + "\n"
+				if retrying.Get() {
+					live += string(retryBytes) + "\n"
+				}
+				plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
+					CallID:     "call-gen",
+					ToolName:   domain.ToolName,
+					Done:       false,
+					LiveOutput: live,
+					Width:      900,
+				})
 			})
 		})
 	}, 960, 360)
@@ -121,11 +124,12 @@ func TestCardGeneratingMultiCanvasProgressAndRetryCaption(t *testing.T) {
 		t.Fatalf("normal pending state must not show retry caption, texts=%q", texts)
 	}
 
-	retrying = true
+	retrying.Set(true)
 	tester.Frame()
 	if !tester.HasText(m.ImgGenRetrying()) {
 		t.Fatalf("retrying state should switch caption to %q, texts=%q", m.ImgGenRetrying(), tester.Texts())
 	}
+	assertCleanImageSignals(t, tester)
 }
 
 func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testing.T) {
@@ -192,19 +196,19 @@ func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testi
 		ErrorInfo: &domain.ErrorInfo{Hint: domain.ErrorHintBilling, RetryAfterMs: 12 * 60_000, Detail: "quota raw detail"},
 	})
 
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
 	fallbackBuilt := false
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("root")).Fill().Padding(12).Gap(16).Children(func() {
-			plg.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
+	tester := ui.NewTester(func() {
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(16)).Children(func() {
+			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
 				CallID: "c-single-partial", ToolName: domain.ToolName, Done: true, Details: detSingleBytes, Width: 880,
 			})
-			plg.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
 				CallID: "c-quota", ToolName: domain.ToolName, Done: true, IsError: true, Details: detQuotaBytes, Width: 880,
 			})
-			plg.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
+			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
 				CallID: "c-fallback", ToolName: domain.ToolName, Done: true, IsError: true, Result: "generic error", Width: 880,
 				BuildFallback: func() { fallbackBuilt = true },
 			})
@@ -229,7 +233,7 @@ func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testi
 	if !ok {
 		t.Fatalf("expected clickable generated image, texts=%q", tester.Texts())
 	}
-	tester.Move(imgRect.X+20, imgRect.Y+20)
+	tester.MoveTo(ui.Point{X: imgRect.X + 20, Y: imgRect.Y + 20})
 	tester.Frame()
 	editRect, ok := tester.Find(m.ImgGenEditBtn())
 	if !ok {
@@ -238,8 +242,11 @@ func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testi
 	if editRect.Y < imgRect.Y+imgRect.H/2 {
 		t.Fatalf("hover edit button should sit at bottom half of image: img=%+v edit=%+v", imgRect, editRect)
 	}
-	tester.Click(m.ImgGenEditBtn())
+	if err := tester.Click(m.ImgGenEditBtn()); err != nil {
+		t.Fatalf("click edit button: %v", err)
+	}
 	tester.Frame()
+	assertCleanImageSignals(t, tester)
 
 	if annotateCalledSrc == "" || draftSID != "s1" || !draftAppend || len(draftAttach) != 1 {
 		t.Fatalf("expected annotate callback & append draft: src=%q sid=%q append=%v att=%v", annotateCalledSrc, draftSID, draftAppend, draftAttach)
@@ -258,9 +265,9 @@ func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testi
 	}
 
 	// 验证多图点击灯箱携带完整图集与点击索引，且定位闪烁不改变图片位置（零抖动）
-	multiTester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c.Key("mroot")).Fill().Padding(12).Children(func() {
-			plg.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
+	multiTester := ui.NewTester(func() {
+		ui.Column().Key("mroot").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			plg.BuildToolCard(pal, m, stateplugins.ToolCardReq{
 				CallID: "c-multi", ToolName: domain.ToolName, Done: true, Details: detMultiBytes, Width: 880,
 			})
 		})
@@ -277,6 +284,7 @@ func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testi
 	if !ok || beforeRect.X != afterRect.X || beforeRect.Y != afterRect.Y {
 		t.Fatalf("flash outline must not shift card layout: before=%+v after=%+v", beforeRect, afterRect)
 	}
+	assertCleanImageSignals(t, multiTester)
 
 	plg.openCardLightbox(m, []domain.Record{rec1, rec2}, 1)
 	if app.Overlays.Lightbox == nil || len(app.Overlays.Lightbox.Images) != 2 || app.Overlays.Lightbox.Index != 1 {

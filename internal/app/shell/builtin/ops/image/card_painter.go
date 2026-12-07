@@ -352,7 +352,7 @@ func drawCardFlashOutline(painter *ui.Painter, r ui.Rect, pal theme.Palette, rad
 	}
 	if alpha > 0.01 {
 		outRect := ui.Rect{X: r.X - 2, Y: r.Y - 2, W: r.W + 4, H: r.H + 4}
-		painter.Stroke(outRect, pal.Accent.Alpha(float32(alpha)), radius+2, 4)
+		painter.Border(outRect, pal.Accent.Alpha(float32(alpha)), 4, radius+2)
 	}
 	painter.AnimationFrame()
 }

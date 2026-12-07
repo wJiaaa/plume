@@ -19,6 +19,21 @@ import (
 	domain "plume/internal/plugin/builtin/ops/image"
 )
 
+func cloneProviderConfigs(src []llm.ProviderConfig) []llm.ProviderConfig {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]llm.ProviderConfig, len(src))
+	for i, prov := range src {
+		cp := prov
+		if len(prov.Models) > 0 {
+			cp.Models = append([]llm.ProviderModel(nil), prov.Models...)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
 func (p *Plugin) resolveModelEndpoint(ctx context.Context, requested string) (domain.ModelEndpoint, error) {
 	if p.app == nil {
 		return domain.ModelEndpoint{}, errors.New("app unavailable")
@@ -97,12 +112,12 @@ func (p *Plugin) openLightboxForRecord(rec domain.Record) {
 	}}, 0)
 }
 
-func (p *Plugin) copyRecordImage(c *ui.Context, m locales.Messages, rec domain.Record) {
+func (p *Plugin) copyRecordImage(m locales.Messages, rec domain.Record) {
 	if p.app == nil || strings.TrimSpace(rec.MediaPath) == "" {
 		return
 	}
-	if p.shellHost.CopyImageToClipboard != nil && c != nil {
-		if err := p.shellHost.CopyImageToClipboard(c.Services(), rec.MediaPath); err != nil {
+	if p.shellHost.CopyImageToClipboard != nil {
+		if err := p.shellHost.CopyImageToClipboard(rec.MediaPath); err != nil {
 			p.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			return
 		}
@@ -254,12 +269,8 @@ func (p *Plugin) openInGallery(rec domain.Record) {
 	if p.app == nil {
 		return
 	}
-	media := filepath.Base(strings.TrimSpace(rec.MediaPath))
-	if media == "." {
-		media = ""
-	}
-	p.openMedia = media
-	p.editDraft = ""
+	p.setOpenMedia(rec.MediaPath)
+	p.setEditDraft("")
 	p.clearDetailTransient()
 	p.app.AgentRuntime.LeaveExtensions()
 	p.app.Overlays.ActivePluginRailPage = galleryRailPageID
@@ -309,45 +320,6 @@ func (p *Plugin) openGalleryAnnotate(entry domain.GalleryEntry) {
 		return
 	}
 	p.openGalleryLightbox(entry)
-}
-
-func (p *Plugin) setMarkedImage(rawPNG []byte) {
-	if len(rawPNG) == 0 {
-		return
-	}
-	cp := append([]byte(nil), rawPNG...)
-	p.markedPNG = cp
-	bmp, err := ui.DecodeBitmapScaled(cp, 128)
-	if err != nil {
-		bmp, _ = ui.DecodeBitmap(cp)
-	}
-	p.markedBmp = bmp
-	p.requestRepaint()
-}
-
-func (p *Plugin) clearMarkedImage() {
-	p.markedPNG = nil
-	p.markedBmp = nil
-}
-
-func (p *Plugin) clearDetailTransient() {
-	p.clearMarkedImage()
-	p.copiedPromptUntil = time.Time{}
-}
-
-func (p *Plugin) openGalleryMedia(mediaPath string) {
-	wasClosed := p.openMedia == ""
-	p.openMedia = filepath.Base(strings.TrimSpace(mediaPath))
-	p.clearDetailTransient()
-	if wasClosed && p.openMedia != "" {
-		p.detailBackHandle.Focus()
-	}
-}
-
-func (p *Plugin) closeGalleryDetail() {
-	p.openMedia = ""
-	p.editDraft = ""
-	p.clearDetailTransient()
 }
 
 // ListStartPaneImages 返回当前会话产生的 AI 生图产物摘要（按最近优先），供开始页「产物」分区展示。

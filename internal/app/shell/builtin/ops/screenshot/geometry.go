@@ -5,6 +5,7 @@ package screenshot
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	eng "plume/internal/ui/engines/annotate"
@@ -40,18 +41,18 @@ var allSelHandles = []SelHandle{
 }
 
 // selHandleCursor 返回对应选区手柄的调整光标。
-func selHandleCursor(h SelHandle) ui.Cursor {
+func selHandleCursor(h SelHandle) s.CursorShape {
 	switch h {
 	case HandleNW, HandleSE:
-		return ui.CursorResizeNWSE
+		return s.CursorResizeNWSE
 	case HandleNE, HandleSW:
-		return ui.CursorResizeNESW
+		return s.CursorResizeNESW
 	case HandleN, HandleS:
-		return ui.CursorResizeNS
+		return s.CursorResizeNS
 	case HandleE, HandleW:
-		return ui.CursorResizeEW
+		return s.CursorResizeEW
 	default:
-		return ui.CursorDefault
+		return s.CursorDefault
 	}
 }
 

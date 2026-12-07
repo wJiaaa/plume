@@ -75,7 +75,9 @@ type Plugin struct {
 	enabled         atomic.Bool
 
 	// 以下字段仅在 UI 主线程读写。
-	pageScroll    ui.ScrollState
+	pageScroll    *ui.ScrollState
+	uiRev         *ui.Signal[uint64]
+	overlayRev    *ui.Signal[uint64]
 	focusTaskID   string
 	litTaskID     string
 	litUntil      time.Time
@@ -204,6 +206,7 @@ func (p *Plugin) Deactivate(ctx context.Context) error {
 	p.openTimeMenu = nil
 	p.alertShown = nil
 	clear(p.drafts)
+	p.notifyAllUI()
 
 	if host != nil {
 		host.RequestRepaint()

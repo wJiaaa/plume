@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	domain "plume/internal/plugin/builtin/scheduled"
 )
@@ -99,16 +100,75 @@ func (p *Plugin) dispatchUI(fn func()) {
 	fn()
 }
 
+func (p *Plugin) ensureUISignals() {
+	if p == nil {
+		return
+	}
+	if p.uiRev == nil {
+		p.uiRev = ui.NewSignal[uint64](0)
+	}
+	if p.overlayRev == nil {
+		p.overlayRev = ui.NewSignal[uint64](0)
+	}
+}
+
+func (p *Plugin) watchUI() uint64 {
+	p.ensureUISignals()
+	v := p.uiRev.Get()
+	if p.app != nil {
+		v ^= p.app.Signals.Watch(kit.DomainPlugins) << 1
+	}
+	return v
+}
+
+func (p *Plugin) watchOverlay() uint64 {
+	p.ensureUISignals()
+	return p.overlayRev.Get()
+}
+
+func (p *Plugin) notifyUI() {
+	if p == nil {
+		return
+	}
+	if p.uiRev != nil {
+		p.uiRev.Set(p.uiRev.Peek() + 1)
+	}
+	if p.app != nil {
+		p.app.Signals.Notify(kit.DomainPlugins)
+	}
+}
+
+func (p *Plugin) notifyOverlay() {
+	if p == nil {
+		return
+	}
+	if p.overlayRev != nil {
+		p.overlayRev.Set(p.overlayRev.Peek() + 1)
+	}
+	if p.app != nil {
+		p.app.Signals.Notify(kit.DomainOverlays)
+	}
+}
+
+func (p *Plugin) notifyAllUI() {
+	p.notifyUI()
+	p.notifyOverlay()
+}
+
 func (p *Plugin) requestRepaint() {
 	p.mu.RLock()
 	host := p.host
 	p.mu.RUnlock()
 	if host != nil {
 		host.RequestRepaint()
-		return
 	}
 	if p.app != nil && p.app.RT.HasDispatch() {
-		p.app.RT.Dispatch(func() {})
+		p.app.RT.PostUI(p.notifyUI)
+		return
+	}
+	// 无头测试（未绑定 Dispatch）直接内联递增信号；仅在 UI 信号已初始化时更新。
+	if p.uiRev != nil {
+		p.notifyUI()
 	}
 }
 

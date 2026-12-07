@@ -9,11 +9,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/image"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func (p *Plugin) fullMediaPath(mediaPath string) string {
@@ -148,7 +152,7 @@ func (p *Plugin) attachPathToSessionComposer(m locales.Messages, sessionID, full
 }
 
 // openCardImageInTab 在所属会话的文件预览标签页中打开托管图片。
-func (p *Plugin) openCardImageInTab(c *ui.Context, m locales.Messages, rec domain.Record) {
+func (p *Plugin) openCardImageInTab(m locales.Messages, rec domain.Record) {
 	if p.app == nil || strings.TrimSpace(rec.MediaPath) == "" {
 		return
 	}
@@ -157,8 +161,8 @@ func (p *Plugin) openCardImageInTab(c *ui.Context, m locales.Messages, rec domai
 		p.app.Overlays.ActivePluginRailPage = ""
 		p.shellHost.OpenSession(sid)
 	}
-	if p.shellHost.OpenFilePreview != nil && c != nil {
-		p.shellHost.OpenFilePreview(c, full)
+	if p.shellHost.OpenFilePreview != nil {
+		p.shellHost.OpenFilePreview(full)
 		return
 	}
 	p.openCardLightbox(m, []domain.Record{rec}, 0)
@@ -175,4 +179,45 @@ func (p *Plugin) revealCardImageInFileManager(rec domain.Record) {
 		return
 	}
 	mygo.Shell.ShowItemInFolder(full)
+}
+
+func buildCardHoverActionBar(pal theme.Palette, m locales.Messages, rec domain.Record, reduced bool, onEdit, onDownload func()) {
+	ui.Row().Key("imggen-hover-acts-"+rec.ID).Style(
+		s.Position(s.Absolute), s.Left(10), s.Right(10), s.Bottom(10),
+		s.Align(s.End), s.Justify(s.SpaceBetween),
+	).PassThrough(true).Children(func() {
+		editBtn := ui.ButtonBase().Key("imggen-h-edit-"+rec.ID).Group().
+			Label(m.ImgGenEditBtn()).
+			Style(
+				s.Height(32), s.Padding(0, 12), s.Radius(pal.RBtn),
+				s.Align(s.Center), s.Cursor(s.CursorPointer),
+				s.Background(s.RGBA(0, 0, 0, 0.42)),
+				s.Hover(s.Background(s.RGBA(0, 0, 0, 0.58))),
+				theme.HoverAttr(pal.Animating),
+			)
+		editBtn.Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				action.AnimatedIconGroup("imggen-h-edit-ic-"+rec.ID, icons.Pencil, 14, s.RGBA(255, 255, 255, 0.96), reduced)
+				ui.Text(m.ImgGenEditBtn()).Style(
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
+					s.TextColor(s.RGBA(255, 255, 255, 0.96)), s.SingleLine(true),
+				)
+			})
+		})
+		editBtn.OnClick(onEdit)
+
+		dlBtn := ui.ButtonBase().Key("imggen-h-dl-"+rec.ID).Group().
+			Label(m.ImgGenDownloadBtn()).Tooltip(m.ImgGenDownloadBtn()).
+			Style(
+				s.Width(32), s.Height(32), s.Radius(pal.RBtn),
+				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+				s.Background(s.RGBA(0, 0, 0, 0.42)),
+				s.Hover(s.Background(s.RGBA(0, 0, 0, 0.58))),
+				theme.HoverAttr(pal.Animating),
+			)
+		dlBtn.Children(func() {
+			action.AnimatedIconGroup("imggen-h-dl-ic-"+rec.ID, icons.Download, 15, s.RGBA(255, 255, 255, 0.96), reduced)
+		})
+		dlBtn.OnClick(onDownload)
+	})
 }

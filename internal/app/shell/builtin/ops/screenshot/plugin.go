@@ -95,7 +95,9 @@ type Plugin struct {
 	pinWins       sync.Map // uint64 -> WindowHandle
 
 	// 以下为 UI 主线程独占状态（零锁）。
-	recorder shortcutRecorderState
+	recorder    shortcutRecorderState
+	uiMounted   atomic.Bool
+	settingsRev *ui.Signal[uint64]
 }
 
 // New 构造绑定指定应用状态的全局截屏内置插件实例。
@@ -242,6 +244,7 @@ func (p *Plugin) Deactivate(context.Context) error {
 	for _, w := range pins {
 		w.Close()
 	}
+	p.uiMounted.Store(false)
 	return nil
 }
 
@@ -303,95 +306,4 @@ func (p *Plugin) TriggerCapture() {
 
 func (p *Plugin) isFakeCapturerActive() bool {
 	return os.Getenv("GO_TEST") != "" || strings.HasSuffix(filepath.Base(os.Args[0]), ".test")
-}
-
-func (p *Plugin) probePermissionAsync() {
-	if runtime.GOOS != "darwin" {
-		p.permChecked.Store(true)
-		p.permGranted.Store(true)
-		return
-	}
-	go func() {
-		granted := permissionflow.Allowed(permissionflow.ScreenRecording)
-		p.permChecked.Store(true)
-		p.permGranted.Store(granted)
-		p.requestRepaint()
-	}()
-}
-
-func (p *Plugin) openPermissionGuideAsync() {
-	if runtime.GOOS != "darwin" {
-		return
-	}
-	if !p.guideRunning.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		defer p.guideRunning.Store(false)
-		ctx, cancel := context.WithTimeout(p.lifeContext(), 2*time.Minute)
-		defer cancel()
-		st, _ := permissionflow.Guide(ctx, permissionflow.ScreenRecording, permissionflow.GuideOptions{Name: "Plume"})
-		p.permChecked.Store(true)
-		p.permGranted.Store(st == permissionflow.Granted)
-		p.requestRepaint()
-	}()
-}
-
-func (p *Plugin) lifeContext() context.Context {
-	if h := p.currentHost(); h != nil && h.Context() != nil {
-		return h.Context()
-	}
-	if p.app != nil && p.app.RT != nil && p.app.RT.LifeCtx != nil {
-		return p.app.RT.LifeCtx
-	}
-	return context.Background()
-}
-
-func (p *Plugin) saveSettings(cfg domain.Settings) {
-	if h := p.currentHost(); h != nil && h.Prefs() != nil {
-		_ = h.Prefs().Save(cfg)
-		return
-	}
-	if p.app != nil {
-		_ = p.app.Prefs.SavePluginSettings(domain.PluginID, cfg)
-		p.app.SavePreferences()
-	}
-}
-
-func (p *Plugin) dispatch(fn func()) {
-	if fn == nil {
-		return
-	}
-	if p.app != nil {
-		p.app.RT.PostUI(fn)
-		return
-	}
-	fn()
-}
-
-func (p *Plugin) requestRepaint() {
-	if h := p.currentHost(); h != nil {
-		h.RequestRepaint()
-		return
-	}
-	if p.app != nil && p.app.RT != nil {
-		p.app.RT.PostUI(func() {})
-	}
-}
-
-func (p *Plugin) notifyToast(text string, isError bool) {
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	if h := p.currentHost(); h != nil {
-		h.NotifyToast(text, isError)
-		return
-	}
-	if p.app != nil {
-		t := ui.Toast{Title: text}
-		if isError {
-			t.Type = "error"
-		}
-		p.dispatch(func() { p.app.PushToast(t) })
-	}
 }

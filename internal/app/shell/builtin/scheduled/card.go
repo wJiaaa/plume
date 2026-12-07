@@ -4,13 +4,12 @@
 package scheduled
 
 import (
-	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	domain "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/atoms/action"
@@ -21,345 +20,347 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildTaskCard(c *ui.Context, pal theme.Palette, t uiText, task domain.Task, now time.Time, reduced bool) {
-	draft := p.draftForTask(task)
-	keyPrefix := "sched-card-" + task.ID
+func (p *Plugin) buildTaskCard(pal theme.Palette, t uiText, initialTask domain.Task, reduced bool) {
+	c := ui.Current()
+	taskID := initialTask.ID
+	keyPrefix := "sched-card-" + taskID
 
-	// 处理名称与提示词的失焦即时保存与外部状态同步，并获取最新任务快照避免同帧覆盖。
-	task = p.syncAndCommitOnBlur(c, task, draft)
+	initialLit := false
+	focusNow := false
+	if p.focusTaskID == taskID {
+		p.focusTaskID = ""
+		p.litTaskID = taskID
+		p.litUntil = c.Now().Add(scheduledFocusLitDur)
+		initialLit = true
+		focusNow = true
+	} else if p.litTaskID == taskID && c.Now().Before(p.litUntil) {
+		initialLit = true
+	} else if p.litTaskID == taskID {
+		p.litTaskID = ""
+		p.litUntil = time.Time{}
+	}
 
-	waitingApproval := p.sessionHasPendingApproval(task.LastSessionID)
-	taskRunning := task.LastStatus == domain.StatusRunning ||
-		(task.LastSessionID != "" && p.app != nil && p.isSessionBusyOnUI(p.app, task.LastSessionID))
-	showStatus := waitingApproval || taskRunning
+	draft := p.mountDraftForTask(initialTask, c.Now(), initialLit)
+	var cancelLit func()
+	var cancelStart func()
+	stopTimers := func() {
+		if cancelLit != nil {
+			cancelLit()
+			cancelLit = nil
+		}
+		if cancelStart != nil {
+			cancelStart()
+			cancelStart = nil
+		}
+	}
+	ui.OnCleanup(stopTimers)
+
+	scheduleLitOff := func(rem time.Duration) {
+		if cancelLit != nil {
+			cancelLit()
+			cancelLit = nil
+		}
+		if rem <= 0 {
+			draft.litSig.Set(false)
+			if p.litTaskID == taskID {
+				p.litTaskID = ""
+				p.litUntil = time.Time{}
+			}
+			return
+		}
+		cancelLit = c.After(rem, func() {
+			cancelLit = nil
+			if p.litTaskID == taskID && !c.Now().Before(p.litUntil) {
+				p.litTaskID = ""
+				p.litUntil = time.Time{}
+			}
+			draft.litSig.Set(false)
+		})
+	}
+	if initialLit {
+		scheduleLitOff(p.litUntil.Sub(c.Now()))
+	}
+
+	scheduleStartOff := func(rem time.Duration) {
+		if cancelStart != nil {
+			cancelStart()
+			cancelStart = nil
+		}
+		if rem <= 0 {
+			draft.startingUntil = time.Time{}
+			draft.startingSig.Set(false)
+			return
+		}
+		cancelStart = c.After(rem, func() {
+			cancelStart = nil
+			draft.startingUntil = time.Time{}
+			draft.startingSig.Set(false)
+		})
+	}
+	if draft.startingSig.Peek() {
+		scheduleStartOff(draft.startingUntil.Sub(c.Now()))
+	}
 
 	cardBg := pal.Shell.MixOklab(pal.Card, 0.40)
-	card := ui.Column(c.Key(keyPrefix)).FillWidth().Radius(pal.RBtn).Background(cardBg).Clip()
+	palSig := ui.NewSignal(pal)
+	borderAnim := theme.AnimateColorTo(palSig, func() s.Color {
+		if draft.litSig.Get() {
+			return pal.Accent
+		}
+		return pal.Line
+	}, ui.Animation{
+		Duration: 300 * time.Millisecond,
+		Ease:     anim.EasePlumeSoft,
+	})
 
-	// 刚新建或从 ScheduledAlert「查看」跳转过来：滚入视野并亮起强调色边框 1200ms。
-	if p.focusTaskID == task.ID {
-		p.focusTaskID = ""
-		p.litTaskID = task.ID
-		p.litUntil = c.Now().Add(scheduledFocusLitDur)
-		p.scheduleRepaintAfter(scheduledFocusLitDur)
+	card := ui.Column().Key(keyPrefix).Style(
+		s.Width(s.Fill), s.Radius(pal.RBtn), s.Background(cardBg), s.Overflow(s.Clip),
+		s.BorderWidth(1), s.BorderColor(borderAnim.Get),
+	)
+
+	scrollIntoCard := func() {
 		var scrollAnim *ui.Animation
 		if !reduced {
 			smooth := ui.Smooth
 			scrollAnim = &smooth
 		}
 		card.ScrollIntoView(ui.ScrollIntoViewOptions{
-			Block:     ui.ScrollNearest,
 			Animation: scrollAnim,
 		})
 	}
-
-	isLit := p.litTaskID == task.ID && c.Now().Before(p.litUntil)
-	if p.litTaskID == task.ID && !isLit {
-		p.litTaskID = ""
-		p.litUntil = time.Time{}
+	if focusNow {
+		scrollIntoCard()
 	}
-	targetBorder := pal.Line
-	if isLit {
-		targetBorder = pal.Accent
-	}
-	borderCol := pal.AnimateColor(card, "sched-card-border", targetBorder, ui.Animation{
-		Duration: 300 * time.Millisecond,
-		Ease:     anim.EasePlumeSoft,
-	})
-	card.Border(1, borderCol)
 
 	if !reduced {
-		pal.Motion(card, ui.ElementTransition{
-			Duration: 120 * time.Millisecond,
-			Ease:     theme.EasePlumeOut,
-			Enter:    &ui.Motion{Y: 4, Opacity: 0},
+		pal.Motion(card, motion.Spec{
+			Transition: ui.Transition{
+				Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: theme.EasePlumeOut},
+				Opacity:   true,
+				Pose:      true,
+			},
+			Enter:    s.Of(s.Y(4), s.Opacity(0)),
+			HasEnter: true,
 		})
 	}
 
-	starting := !draft.startingUntil.IsZero() && c.Now().Before(draft.startingUntil)
-	if !draft.startingUntil.IsZero() && !starting {
-		draft.startingUntil = time.Time{}
-	}
+	// 同步外部存储变更（如调度器更新、聚焦跳转、或外部测试直接改字段）。
+	ui.Watch(p.watchUI, func(_, _ uint64) {
+		st := p.Store()
+		if st == nil {
+			return
+		}
+		if cur, ok := st.Get(taskID); ok {
+			p.syncDraftFromStore(cur, draft)
+		}
+		if p.focusTaskID == taskID {
+			p.focusTaskID = ""
+			p.litTaskID = taskID
+			p.litUntil = c.Now().Add(scheduledFocusLitDur)
+			draft.litSig.Set(true)
+			scheduleLitOff(scheduledFocusLitDur)
+			scrollIntoCard()
+		} else if p.litTaskID != taskID && draft.litSig.Peek() {
+			draft.litSig.Set(false)
+		}
+	})
 
 	card.Children(func() {
 		// 1. 卡片头部行：时钟图标 + 透明无框名称输入 + (运行中/等待处理状态) + ▶ 立即运行 + 开关 + 删除确认钮。
-		ui.Row(c.Key(keyPrefix+"-hdr")).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).
-			Padding(theme.Space10, theme.Space16).
-			BorderWidth(0, 0, 1, 0).BorderColor(pal.LineSoft).Children(func() {
-			ui.Icon(c, icons.Clock).Size(14, 14).TextColor(pal.InkMuted).Shrink(0)
+		ui.Row().Key(keyPrefix+"-hdr").Style(
+			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10),
+			s.Padding(theme.Space10, theme.Space16),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.LineSoft),
+		).Children(func() {
+			ui.Icon(icons.Clock).Style(s.Width(14), s.Height(14), s.TextColor(pal.InkMuted), s.NoShrink(true))
 
-			ui.TextInputBase(c.Key(keyPrefix+"-name"), &draft.name).
-				Grow(1).MinWidth(0).
-				FontSize(theme.FontBody).TextColor(pal.Ink).
+			ti := ui.TextInputBase(draft.nameSig)
+			ti.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEnter {
+					draft.nameSig.Set(k.Text())
+					draft.name = k.Text()
+					p.commitTextFields(taskID, draft)
+					draft.focusSig.Set("")
+					p.notifyUI()
+					return true
+				}
+				return false
+			})
+			ti.Key(keyPrefix+"-name").
+				Style(s.Grow(1), s.MinWidth(0), s.FontSize(theme.FontBody), s.TextColor(pal.Ink)).
 				Label(t.NameAriaLabel).
-				Bind(&draft.nameHandle).
+				Ref(&draft.nameEl).
+				FocusBind(draft.focusSig, "name").
 				ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
-				OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEnter {
-						draft.name = k.Text()
-						p.commitTextFields(task, draft)
-						draft.nameHandle.CancelFocus(c)
-						c.Invalidate()
-						return true
+				OnFocus(func(in bool) {
+					draft.nameFocused = in
+					if !in {
+						p.commitTextFields(taskID, draft)
+						p.notifyUI()
 					}
-					return false
 				})
 
-			if showStatus {
-				statusRow := ui.Row(c.Key(keyPrefix + "-status")).AlignItems(ui.Center).Gap(theme.Space6).Shrink(0)
+			// 运行中 / 等待处理状态指示。
+			ui.Dynamic(func() {
+				_ = p.watchUI()
+				cur := p.latestTask(taskID, initialTask)
+				waitingApproval := p.sessionHasPendingApproval(cur.LastSessionID)
+				taskRunning := cur.LastStatus == domain.StatusRunning ||
+					(cur.LastSessionID != "" && p.app != nil && p.isSessionBusyOnUI(p.app, cur.LastSessionID))
+				if !waitingApproval && !taskRunning {
+					return
+				}
+				statusRow := ui.Row().Key(keyPrefix+"-status").Style(
+					s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true),
+				)
 				if !reduced {
-					pal.Motion(statusRow, ui.ElementTransition{
-						Duration: 120 * time.Millisecond,
-						Ease:     theme.EasePlumeOut,
-						Enter:    &ui.Motion{Y: 4, Opacity: 0},
+					pal.Motion(statusRow, motion.Spec{
+						Transition: ui.Transition{
+							Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: theme.EasePlumeOut},
+							Opacity:   true,
+							Pose:      true,
+						},
+						Enter:    s.Of(s.Y(4), s.Opacity(0)),
+						HasEnter: true,
 					})
 				}
 				statusRow.Children(func() {
-					ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
+					ui.Box().Style(
+						s.Width(14), s.Height(14), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+					).Children(func() {
 						if waitingApproval {
-							feedback.StatusDot(c, 7, pal.Warning, false)
+							feedback.StatusDot(7, pal.Warning, false)
 						} else {
-							anim.DrawPlumeBreathe(c, 12, pal.Accent, pal.Violet, reduced)
+							anim.DrawPlumeBreathe(12, pal.Accent, pal.Violet, reduced)
 						}
 					})
 					statusText := t.Running
 					if waitingApproval {
 						statusText = t.Waiting
 					}
-					ui.Text(c, statusText).FontSize(theme.FontSmall).TextColor(pal.InkMuted).SingleLine()
+					ui.Text(statusText).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkMuted), s.SingleLine(true))
 				})
-			}
-
-			action.IconButton(c, pal, action.IconSpec{
-				Key:        keyPrefix + "-run",
-				Icon:       icons.PlayOutline,
-				Label:      t.RunNow,
-				Tooltip:    t.RunNow,
-				Size:       theme.HeightCompact,
-				IconSize:   12,
-				Radius:     pal.RBtn,
-				Tone:       action.IconToneGhost,
-				Disabled:   starting,
-				ShrinkZero: true,
-				OnClick: func() {
-					runTask := p.commitTextFields(task, draft)
-					draft.startingUntil = c.Now().Add(scheduledRunCooldownDur)
-					p.scheduleRepaintAfter(scheduledRunCooldownDur)
-					p.triggerRunNowFromUI(runTask)
-					c.Invalidate()
-				},
 			})
 
-			form.Switch(c, pal, keyPrefix+"-enabled", t.EnabledAriaLabel, task.Enabled, reduced, func(on bool) {
+			ui.DynamicOn(draft.startingSig.Get, func(starting bool) {
+				action.IconButton(pal, action.IconSpec{
+					Key:        keyPrefix + "-run",
+					Icon:       icons.PlayOutline,
+					Label:      t.RunNow,
+					Tooltip:    t.RunNow,
+					Size:       theme.HeightCompact,
+					IconSize:   12,
+					Radius:     pal.RBtn,
+					Tone:       action.IconToneGhost,
+					Disabled:   starting,
+					ShrinkZero: true,
+					OnClick: func() {
+						runTask := p.commitTextFields(taskID, draft)
+						draft.startingUntil = c.Now().Add(scheduledRunCooldownDur)
+						draft.startingSig.Set(true)
+						scheduleStartOff(scheduledRunCooldownDur)
+						p.triggerRunNowFromUI(runTask)
+						p.notifyUI()
+					},
+				})
+			})
+
+			form.Switch(pal, keyPrefix+"-enabled", t.EnabledAriaLabel, draft.enabledSig, reduced, func(on bool) {
 				if st := p.Store(); st != nil {
-					if updated, err := st.SetEnabled(task.ID, on); err == nil {
+					if updated, err := st.SetEnabled(taskID, on); err == nil {
 						draft.syncedUpdatedAt = updated.UpdatedAt
 					}
-					c.Invalidate()
+					p.notifyUI()
 				}
 			})
 
-			action.IconButton(c, pal, action.IconSpec{
-				Key:        keyPrefix + "-delete",
-				Icon:       icons.Trash2,
-				Label:      t.deleteOne(task.Name),
-				Tooltip:    t.deleteOne(task.Name),
-				Size:       theme.HeightXS,
-				IconSize:   13,
-				Radius:     pal.RBtn,
-				Tone:       action.IconToneDangerHover,
-				ShrinkZero: true,
-				OnClick: func() {
-					p.openTimeMenu = nil
-					p.confirmDelete = &pendingDeleteConfirm{
-						taskID:   task.ID,
-						taskName: task.Name,
-					}
-					c.Invalidate()
-				},
+			ui.Dynamic(func() {
+				_ = p.watchUI()
+				cur := p.latestTask(taskID, initialTask)
+				delLabel := t.deleteOne(cur.Name)
+				action.IconButton(pal, action.IconSpec{
+					Key:        keyPrefix + "-delete",
+					Icon:       icons.Trash2,
+					Label:      delLabel,
+					Tooltip:    delLabel,
+					Size:       theme.HeightXS,
+					IconSize:   13,
+					Radius:     pal.RBtn,
+					Tone:       action.IconToneDangerHover,
+					ShrinkZero: true,
+					OnClick: func() {
+						p.openTimeMenu = nil
+						p.confirmDelete = &pendingDeleteConfirm{
+							taskID:   cur.ID,
+							taskName: cur.Name,
+						}
+						p.notifyOverlay()
+					},
+				})
 			})
 		})
 
 		// 2. 卡片正文：提示词多行框 + 调度行（分段器 + 时间/间隔 + 工作区路径）+ 运行记录行。
-		ui.Column(c.Key(keyPrefix+"-body")).FillWidth().Gap(theme.Space12).
-			Padding(theme.Space12, theme.Space16).Children(func() {
-			// 2a. 提示词字段（.scheduled-field + .plume-textarea-shell，点击标签或留白均可聚焦输入区）。
-			ui.Column(c.Key(keyPrefix + "-prompt-wrap")).FillWidth().Gap(theme.Space6).Children(func() {
-				lbl := ui.Text(c, t.PromptLabel).FontSize(theme.FontSmall).TextColor(pal.InkMuted)
-				lbl.HandleInput(func(ev ui.InputEvent) bool {
-					if ev.Kind == ui.InputPointerDown {
-						draft.promptHandle.Focus(c)
-						return true
+		ui.Column().Key(keyPrefix+"-body").Style(
+			s.Width(s.Fill), s.Gap(theme.Space12), s.Padding(theme.Space12, theme.Space16),
+		).Children(func() {
+			// 2a. 提示词字段（点击标签或留白均可聚焦输入区）。
+			ui.Column().Key(keyPrefix+"-prompt-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+				lbl := ui.Text(t.PromptLabel).Style(s.FontSize(theme.FontSmall), s.TextColor(pal.InkMuted))
+				lbl.OnPress(func(down bool) {
+					if down {
+						draft.promptEl.Focus()
 					}
-					return false
 				})
-				pbox := ui.Box(c.Key(keyPrefix+"-prompt-box")).FillWidth().
-					Padding(theme.Space12, theme.Space16).Radius(pal.RBtn).Background(pal.Card)
-				pborder := pal.LineSoft
-				if draft.promptHandle.Focused(c) {
-					pborder = pal.InkFaint.Alpha(0.55)
-				}
-				pal.HoverWith(pbox.Border(1, pborder), motion.FieldFocus())
-				pbox.HandleInput(func(ev ui.InputEvent) bool {
-					if ev.Kind == ui.InputPointerDown && !draft.promptHandle.Focused(c) {
-						draft.promptHandle.Focus(c)
+				pbox := ui.Box().Key(keyPrefix+"-prompt-box").Style(
+					s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
+					s.Radius(pal.RBtn), s.Background(pal.Card),
+					s.BorderWidth(1), s.BorderColor(pal.LineSoft),
+					s.FocusWithin(s.BorderColor(pal.InkFaint.Alpha(0.55))),
+				)
+				pal.HoverWith(pbox, motion.FieldFocusSpec())
+				pbox.OnPress(func(down bool) {
+					if down && !draft.promptEl.Focused() {
+						draft.promptEl.Focus()
 					}
-					return false
 				})
 				pbox.Children(func() {
-					ta := ui.TextAreaBase(c.Key(keyPrefix+"-prompt"), &draft.prompt).
-						FillWidth().MinHeight(44).MaxHeight(140).
+					ta := ui.TextAreaBase(draft.promptSig)
+					ta.Key(keyPrefix+"-prompt").
+						Style(
+							s.Width(s.Fill), s.MinHeight(44), s.MaxHeight(140),
+							s.FontSize(theme.FontControl), s.LineHeight(1.625),
+							s.TextColor(pal.Ink),
+						).
 						Label(t.PromptLabel).
-						FontSize(theme.FontControl).LineHeight(1.625).
-						TextColor(pal.Ink).
-						Bind(&draft.promptHandle).
-						ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-					layout.ProtectInnerScroll(c, ta)
+						Ref(&draft.promptEl).
+						FocusBind(draft.focusSig, "prompt").
+						ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+						OnFocus(func(in bool) {
+							draft.promptFocused = in
+							if !in {
+								p.commitTextFields(taskID, draft)
+								p.notifyUI()
+							}
+						})
+					layout.ProtectInnerScroll(ta.Element)
 				})
 			})
 
-			// 2b. 调度配置 + 右侧只读工作区路径（.scheduled-row）。
-			p.buildScheduleRow(c, pal, t, keyPrefix, task, draft, reduced)
+			// 2b. 调度配置 + 右侧只读工作区路径。
+			p.buildScheduleRow(pal, t, keyPrefix, initialTask, draft, reduced)
 
 			// 2c. 运行记录行（上次运行 + 下次运行/已停用 + 打开上次会话图标钮 + 失败原因）。
-			ui.Row(c.Key(keyPrefix + "-runs")).FillWidth().Wrap().AlignItems(ui.Center).Gap(theme.Space12).Children(func() {
-				ui.Text(c, t.lastRunText(formatTimestampLocale(task.LastRunAt, now, t))).
-					FontSize(theme.FontSmall).TextColor(pal.InkFaint)
-
-				if nextStr, ok := describeNextRun(task, now, t); ok {
-					ui.Text(c, t.nextRunText(nextStr)).
-						FontSize(theme.FontSmall).TextColor(pal.InkFaint)
-				}
-
-				if task.LastSessionID != "" && p.lastSessionExists(task.LastSessionID) {
-					sid := task.LastSessionID
-					tid := task.ID
-					action.IconButton(c, pal, action.IconSpec{
-						Key:        keyPrefix + "-open-last",
-						Icon:       icons.ExternalLink,
-						Label:      t.OpenLast,
-						Tooltip:    t.OpenLast,
-						Size:       20,
-						IconSize:   13,
-						Radius:     pal.RSM,
-						Tone:       action.IconToneGhost,
-						ShrinkZero: true,
-						OnClick: func() {
-							if st := p.Store(); st != nil {
-								_, _ = st.MarkSeen(tid)
-							}
-							p.openSession(sid)
-						},
-					})
-				}
-
-				if errStr := strings.TrimSpace(task.LastError); errStr != "" {
-					ui.Text(c, t.failedBecause(errStr)).
-						FontSize(theme.FontSmall).TextColor(pal.Danger)
-				}
-			})
+			p.buildCardRunsRow(pal, t, keyPrefix, initialTask)
 		})
 	})
 }
 
-func (p *Plugin) lastSessionExists(sessionID string) bool {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return false
-	}
-	if p.app == nil {
-		return true
-	}
-	if _, ok := p.app.FindSession(sid); ok {
-		return true
-	}
-	return p.app.Views != nil && p.app.Views[sid] != nil
-}
-
-// isSessionBusyOnUI 判断定时任务目标会话是否仍未闲置（用于不叠跑守卫）：
-// 纳入主会话自身在跑、该会话未结束的子智能体以及运行中的一次性后台命令（排除 monitor、dev server 与 schedule_wakeup）。
-func (p *Plugin) isSessionBusyOnUI(a *state.App, sid string) bool {
-	cleanID := strings.TrimSpace(sid)
-	if a == nil || cleanID == "" {
-		return false
-	}
-	if a.IsRunning(cleanID) {
-		return true
-	}
-	if a.RT.ChildTasks != nil {
-		if cnt, _ := a.RT.ChildTasks.PendingSummary(cleanID); cnt > 0 {
-			return true
+func (p *Plugin) latestTask(taskID string, fallback domain.Task) domain.Task {
+	if st := p.Store(); st != nil {
+		if cur, ok := st.Get(taskID); ok {
+			return cur
 		}
 	}
-	if a.RT.Waiters != nil {
-		if cnt, _ := a.RT.Waiters.PendingSummary(cleanID); cnt > 0 {
-			return true
-		}
-	}
-	for _, s := range a.Sessions {
-		if s.ParentSessionID == cleanID && isSubagentSession(s.Owner, s.Kind) {
-			if a.IsRunning(s.ID) || p.isSessionTrackedRunning(s.ID) {
-				return true
-			}
-		}
-	}
-	if a.RT.BgJobs != nil {
-		for _, job := range a.RT.BgJobs.List(cleanID) {
-			if job.FinishedAt != nil {
-				continue
-			}
-			st := strings.ToLower(strings.TrimSpace(string(job.Status)))
-			if st != "running" && st != "stopping" {
-				continue
-			}
-			if job.Standing || strings.EqualFold(strings.TrimSpace(string(job.Kind)), "monitor") || len(job.Advertised) > 0 {
-				continue
-			}
-			if strings.Contains(strings.ToLower(job.Command), "schedule_wakeup") {
-				continue
-			}
-			return true
-		}
-	}
-	return false
-}
-
-// sessionHasPendingApproval 报告目标会话（或其直属子智能体）当前是否存在待处理的审批或问答请求。
-func (p *Plugin) sessionHasPendingApproval(sessionID string) bool {
-	sid := strings.TrimSpace(sessionID)
-	if p == nil || p.app == nil || sid == "" {
-		return false
-	}
-	a := p.app
-	matches := func(target string) bool {
-		if target == "" {
-			return false
-		}
-		if p.shellHost.HasPendingApprovalForSession != nil && p.shellHost.HasPendingApprovalForSession(target) {
-			return true
-		}
-		for _, pa := range a.Overlays.Approvals {
-			if pa == nil {
-				continue
-			}
-			if pa.Req.SessionID == target || (pa.HumanReq != nil && pa.HumanReq.SessionID == target) {
-				return true
-			}
-		}
-		return false
-	}
-	if matches(sid) {
-		return true
-	}
-	for _, s := range a.Sessions {
-		if s.ParentSessionID == sid && isSubagentSession(s.Owner, s.Kind) && matches(s.ID) {
-			return true
-		}
-	}
-	return false
-}
-
-func isSubagentSession(owner, kind string) bool {
-	return strings.EqualFold(strings.TrimSpace(owner), "plume.subagents") ||
-		strings.EqualFold(strings.TrimSpace(kind), "subagent")
+	return fallback
 }

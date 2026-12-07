@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -75,8 +76,8 @@ func TestScreenshotBubbleClicksAboveAndBelow(t *testing.T) {
 		selection: image.Rect(160, 80, 760, 320),
 	}
 	enterAnnotatePhase(sessBelow)
-	testerBelow := ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sessBelow)
+	testerBelow := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sessBelow)
 	}, 960, 640)
 	testerBelow.Frame()
 	if err := testerBelow.Click("蓝色"); err != nil {
@@ -93,6 +94,7 @@ func TestScreenshotBubbleClicksAboveAndBelow(t *testing.T) {
 	if sessBelow.doc.Weight != 1.8 {
 		t.Fatalf("点击 BubbleBelow 粗档位后权重未切换: got=%v want=1.8", sessBelow.doc.Weight)
 	}
+	assertCleanScreenshotSignals(t, testerBelow)
 
 	// 2. 选区靠下 -> 工具栏自动翻到选区上方，属性气泡向上展开（BubbleAbove）
 	sessAbove := &captureSession{
@@ -102,17 +104,19 @@ func TestScreenshotBubbleClicksAboveAndBelow(t *testing.T) {
 	}
 	enterAnnotatePhase(sessAbove)
 	sessAbove.doc.SetActiveTool(eng.ToolText)
-	testerAbove := ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sessAbove)
+	testerAbove := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sessAbove)
 	}, 960, 640)
 	testerAbove.Frame()
 	if err := testerAbove.Click("浅黄"); err != nil {
-		t.Fatalf("BubbleAbove 文字浅黄底色无法点击: %v", err)
+		r, ok := testerAbove.Find("浅黄")
+		t.Fatalf("BubbleAbove 文字浅黄底色无法点击 (find ok=%v rect=%+v): %v", ok, r, err)
 	}
 	testerAbove.Frame()
 	if sessAbove.doc.TextBg != eng.TextBgPresets[3] {
 		t.Fatalf("点击 BubbleAbove 浅黄底色未生效: got=%+v want=%+v", sessAbove.doc.TextBg, eng.TextBgPresets[3])
 	}
+	assertCleanScreenshotSignals(t, testerAbove)
 }
 
 func TestScreenshotColorCopyToastPassThroughAndInsertComposer(t *testing.T) {
@@ -147,8 +151,8 @@ func TestScreenshotColorCopyToastPassThroughAndInsertComposer(t *testing.T) {
 		hoverY:   60,
 	}
 	plg.activeCapture.Store(sess)
-	tester := ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sess)
+	tester := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sess)
 	}, 400, 300)
 	tester.Frame()
 	tester.Key(ui.Cmd, ui.KeyC)
@@ -159,6 +163,7 @@ func TestScreenshotColorCopyToastPassThroughAndInsertComposer(t *testing.T) {
 	if sess.phase != phaseToast || sess.toast == nil || !win.ignoreMouse {
 		t.Fatalf("expected phaseToast + SetIgnoreMouseEvents(true), phase=%v toast=%+v ignoreMouse=%v", sess.phase, sess.toast, win.ignoreMouse)
 	}
+	assertCleanScreenshotSignals(t, tester)
 
 	// 2. 开启自动插入输入框：完成截图应调用 ApplyComposerDraft 回填真实 PNG
 	plg.updateSettings(func(s *domain.Settings) {
@@ -207,20 +212,19 @@ func TestScreenshotPinWindowOpensAtSelectionLogicalBounds(t *testing.T) {
 }
 
 func TestScreenshotShortcutRecorderAndSettingsParity(t *testing.T) {
-	// 验证按键录制器组合键映射（含 macOS PhysicalKey 规避 Option 变音与 F10-F12）
-	got := recordAcceleratorFromEvent(ui.InputEvent{
-		Kind:        ui.InputKeyDown,
-		Key:         ui.KeyUnknown,
-		PhysicalKey: ui.KeyA,
-		Mods:        ui.Alt | ui.Shift,
+	// 验证按键录制器组合键映射（含 macOS Physical 规避 Option 变音与 F10-F12）
+	got := recordAcceleratorFromEvent(ui.KeyEvent{
+		Key:      ui.KeyUnknown,
+		Physical: ui.KeyA,
+		Mods:     ui.Alt | ui.Shift,
 	})
 	if got != "Alt+Shift+A" {
 		t.Fatalf("expected Alt+Shift+A, got %q", got)
 	}
-	if f12 := recordAcceleratorFromEvent(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyF12}); f12 != "F12" {
+	if f12 := recordAcceleratorFromEvent(ui.KeyEvent{Key: ui.KeyF12}); f12 != "F12" {
 		t.Fatalf("expected F12, got %q", f12)
 	}
-	if bare := recordAcceleratorFromEvent(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyA}); bare != "" {
+	if bare := recordAcceleratorFromEvent(ui.KeyEvent{Key: ui.KeyA}); bare != "" {
 		t.Fatalf("bare letter without modifier must be ignored, got %q", bare)
 	}
 
@@ -237,14 +241,15 @@ func TestScreenshotShortcutRecorderAndSettingsParity(t *testing.T) {
 		t.Fatalf("clearing shortcut must unbind active hotkey: active=%q bound=%v", plg.currentSettings().ActiveShortcut(), binder.bound)
 	}
 
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c.Key("settings-root")).Fill().Padding(20, 24).Background(pal.Shell).Children(func() {
-			plg.BuildSettingsBody(c, pal, m)
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.PaddingX(24), s.PaddingY(20), s.Background(pal.Shell)).Children(func() {
+			plg.BuildSettingsBody(pal, m)
 		})
 	}, 720, 860)
 	tester.Frame()
+	assertCleanScreenshotSignals(t, tester)
 }
 
 func TestGenerateScreenshotVisualSnapshots(t *testing.T) {
@@ -288,7 +293,7 @@ func TestGenerateScreenshotVisualSnapshots(t *testing.T) {
 		hoverX:   300,
 		hoverY:   240,
 	}
-	t1 := ui.NewTester(func(c *ui.Context) { plg.buildCaptureOverlayView(c, sPick) }, 960, 620)
+	t1 := ui.NewTester(func() { plg.buildCaptureOverlayView(sPick) }, 960, 620)
 	t1.Frame()
 	writePNG("01_pick_window_loupe.png", t1.Image())
 
@@ -309,7 +314,7 @@ func TestGenerateScreenshotVisualSnapshots(t *testing.T) {
 	sAnn.doc.AddItem(eng.Item{Kind: eng.ToolText, Color: eng.PresetColors[4], TextBg: eng.TextBgPresets[3], FontSize: 20, Start: eng.Point{X: 490, Y: 280}, Text: "原地对齐标注", TextWidth: 180})
 	sAnn.doc.SelectedID = 0
 	sAnn.doc.SetActiveTool(eng.ToolArrow)
-	t2 := ui.NewTester(func(c *ui.Context) { plg.buildCaptureOverlayView(c, sAnn) }, 960, 620)
+	t2 := ui.NewTester(func() { plg.buildCaptureOverlayView(sAnn) }, 960, 620)
 	t2.Frame()
 	writePNG("02_annotate_below_bubble.png", t2.Image())
 
@@ -322,7 +327,7 @@ func TestGenerateScreenshotVisualSnapshots(t *testing.T) {
 	enterAnnotatePhase(sAbove)
 	sAbove.doc.AddItem(eng.Item{Kind: eng.ToolRect, Color: eng.PresetColors[0], StrokeWidth: 4, Start: eng.Point{X: 200, Y: 340}, End: eng.Point{X: 460, Y: 480}})
 	sAbove.doc.SetActiveTool(eng.ToolText)
-	t3 := ui.NewTester(func(c *ui.Context) { plg.buildCaptureOverlayView(c, sAbove) }, 960, 620)
+	t3 := ui.NewTester(func() { plg.buildCaptureOverlayView(sAbove) }, 960, 620)
 	t3.Frame()
 	writePNG("03_annotate_above_text_bubble.png", t3.Image())
 
@@ -333,9 +338,9 @@ func TestGenerateScreenshotVisualSnapshots(t *testing.T) {
 		phase:   phaseToast,
 		toast:   &overlayToast{text: locales.In("zh-Hans").ShotToastColorCopied()},
 	}
-	t4 := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c.Key("bg")).Fill().Background(ui.RGB(232, 236, 244)).Children(func() {
-			plg.buildCaptureOverlayView(c, sToast)
+	t4 := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(232, 236, 244))).Children(func() {
+			plg.buildCaptureOverlayView(sToast)
 		})
 	}, 480, 320)
 	t4.Frame()
@@ -344,17 +349,17 @@ func TestGenerateScreenshotVisualSnapshots(t *testing.T) {
 	// 5. 钉图窗口（含悬停右上角 24px 深色圆形关闭钮与 1px 内描边）
 	cropped := screencap.CropImage(scene, image.Rect(120, 70, 520, 330))
 	pinBmp := ui.NewBitmap(cropped)
-	t5 := ui.NewTester(func(c *ui.Context) { plg.buildPinWindowView(c, pinBmp, func() {}) }, 400, 260)
-	t5.Move(200, 130)
+	t5 := ui.NewTester(func() { plg.buildPinWindowView(pinBmp, func() {}) }, 400, 260)
+	t5.MoveTo(ui.Point{X: 200, Y: 130})
 	t5.Frame()
 	writePNG("05_pinned_window_hover.png", t5.Image())
 
 	// 6. 双分区设置页（快捷键与入口 + 保存与动作 + 按键录制器）
-	palLight := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	palLight := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
-	t6 := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c.Key("set-bg")).Fill().Padding(20, 28).Background(palLight.Shell).Children(func() {
-			plg.BuildSettingsBody(c, palLight, m)
+	t6 := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.PaddingX(28), s.PaddingY(20), s.Background(palLight.Shell)).Children(func() {
+			plg.BuildSettingsBody(palLight, m)
 		})
 	}, 720, 860)
 	t6.Frame()
@@ -529,8 +534,8 @@ func TestCaptureOverlayFadeInFromZeroOnHiddenFirstFrame(t *testing.T) {
 		animateEnter: true,
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sess)
+	tester := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sess)
 	}, 400, 300)
 
 	// 1. 隐身首帧（!revealed）：底图 100% 原始亮度，窗口外像素无压暗
@@ -540,11 +545,11 @@ func TestCaptureOverlayFadeInFromZeroOnHiddenFirstFrame(t *testing.T) {
 		t.Fatalf("hidden first frame must not paint dim overlay (avoid flash), got outside R=%d", outHidden.R)
 	}
 
-	// 2. 上屏后推进 60ms（150ms 淡入中段）：窗外半压暗，窗内保持 100% 原始亮度
-	sess.revealed.Store(true)
+	// 2. 上屏后推进至 150ms 淡入中段（MyGo 1.0 Frame/Advance 各推进 16ms 刷新周期）：
+	// 窗外半压暗，窗内保持 100% 原始亮度。
+	sess.markRevealed()
 	tester.Frame()
-	tester.Advance(60 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(30 * time.Millisecond)
 	outMid := tester.Image().RGBAAt(20, 20)
 	inMid := tester.Image().RGBAAt(150, 120)
 	if outMid.R >= outHidden.R-5 || outMid.R <= 170 {
@@ -565,4 +570,5 @@ func TestCaptureOverlayFadeInFromZeroOnHiddenFirstFrame(t *testing.T) {
 	if inFinal.R < 235 {
 		t.Fatalf("hovered window interior must stay un-dimmed after fade settles, got R=%d", inFinal.R)
 	}
+	assertCleanScreenshotSignals(t, tester)
 }

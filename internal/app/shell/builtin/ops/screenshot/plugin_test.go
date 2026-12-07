@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -103,6 +104,19 @@ func (w *stubWin) OnClosed(fn func()) func() {
 	return func() {}
 }
 
+func assertCleanScreenshotSignals(t *testing.T, tr *ui.Tester) {
+	t.Helper()
+	if got := tr.Untracked(); len(got) > 0 {
+		t.Fatalf("expected zero Untracked signal reads, got %v", got)
+	}
+	if got := tr.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("expected zero OwnedWrites, got %v", got)
+	}
+	if got := tr.StaticEffects(); len(got) > 0 {
+		t.Fatalf("expected zero StaticEffects, got %v", got)
+	}
+}
+
 func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *testing.T) {
 	saveDir := t.TempDir()
 	img := image.NewNRGBA(image.Rect(0, 0, 120, 90))
@@ -125,12 +139,28 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 	var createdWins []*stubWin
 	openedCh := make(chan *stubWin, 4)
 
+	uiQ := make(chan func(), 16)
 	app := &state.App{
 		DataDir: t.TempDir(),
+		RT: state.NewRuntime(state.RuntimeOptions{
+			Dispatch: func(fn func()) {
+				uiQ <- fn
+			},
+		}),
 		Host: state.HostBridgeState{
 			WriteClipboardImage: func(b []byte) error { clipBytes = append([]byte(nil), b...); return nil },
 			WriteClipboardText:  func(string) {},
 		},
+	}
+	drainUI := func() {
+		for {
+			select {
+			case fn := <-uiQ:
+				fn()
+			default:
+				return
+			}
+		}
 	}
 	plg := New(app, nil)
 	binder := &stubHotkeyBinder{failErr: errors.New("Alt+A already taken")}
@@ -151,6 +181,7 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 	if err := reg.ActivateAll(nil); err != nil {
 		t.Fatalf("activate: %v", err)
 	}
+	drainUI()
 	// 首次冲突应记录冲突状态并弹出 Toast
 	if !plg.HotkeyStatus().Conflict || len(app.PendingToasts) == 0 {
 		t.Fatalf("expected hotkey conflict & toast, status=%+v toasts=%d", plg.HotkeyStatus(), len(app.PendingToasts))
@@ -160,11 +191,13 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 	}
 
 	// 验证设置页渲染不 panic
-	pal := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	m := locales.In("zh-Hans")
-	ui.NewTester(func(c *ui.Context) {
-		plg.BuildSettingsBody(c, pal, m)
-	}, 640, 480).Frame()
+	setTester := ui.NewTester(func() {
+		plg.BuildSettingsBody(pal, m)
+	}, 640, 480)
+	setTester.Frame()
+	assertCleanScreenshotSignals(t, setTester)
 
 	// 配置自动保存目录并触发全局截屏
 	plg.updateSettings(func(s *domain.Settings) {
@@ -173,6 +206,13 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 	})
 
 	plg.TriggerCapture()
+	select {
+	case fn := <-uiQ:
+		fn()
+		drainUI()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for capture overlay UI dispatch")
+	}
 	select {
 	case w := <-openedCh:
 		if !w.opts.Frameless || !w.opts.Transparent || !w.opts.Panel || !w.opts.AlwaysOnTop {
@@ -188,16 +228,20 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 		t.Fatal("expected active capture session")
 	}
 	sess.hasHover, sess.hoverX, sess.hoverY = true, 40, 40
-	ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sess)
-	}, 120, 90).Frame()
+	pickTester := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sess)
+	}, 120, 90)
+	pickTester.Frame()
+	assertCleanScreenshotSignals(t, pickTester)
 
 	sess.selection = image.Rect(10, 10, 90, 70)
 	enterAnnotatePhase(sess)
 	sess.doc.AddItem(eng.Item{Kind: eng.ToolArrow, Start: eng.Point{X: 5, Y: 5}, End: eng.Point{X: 60, Y: 40}})
-	ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sess)
-	}, 640, 480).Frame()
+	annTester := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sess)
+	}, 640, 480)
+	annTester.Frame()
+	assertCleanScreenshotSignals(t, annTester)
 
 	// 测试钉图小窗创建与渲染
 	plg.pinCurrentCapture(m, sess)
@@ -206,9 +250,11 @@ func TestScreenshotPluginHotkeyConflictCaptureAnnotateClipboardSaveAndPin(t *tes
 		if !pinW.opts.Frameless || !pinW.opts.AlwaysOnTop || !pinW.opts.Panel {
 			t.Fatalf("pin window must be frameless+alwaysOnTop+panel, got %+v", pinW.opts)
 		}
-		ui.NewTester(func(c *ui.Context) {
-			plg.buildPinWindowView(c, sess.croppedBmp, pinW.Close)
-		}, 200, 150).Frame()
+		pinTester := ui.NewTester(func() {
+			plg.buildPinWindowView(sess.croppedBmp, pinW.Close)
+		}, 200, 150)
+		pinTester.Frame()
+		assertCleanScreenshotSignals(t, pinTester)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timeout waiting for pin window")
 	}
@@ -321,10 +367,11 @@ func TestScreenshotAnnotateEditingTextShortcutsAndLoupeText(t *testing.T) {
 		hoverX:   20,
 		hoverY:   20,
 	}
-	pickTester := ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sessPick)
+	pickTester := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sessPick)
 	}, 320, 260)
 	pickTester.Frame()
+	assertCleanScreenshotSignals(t, pickTester)
 	shot := pickTester.Image()
 	// 对齐旧版 132×132 放大镜：位于 (lx=38, ly=38)，宽 132，镜片高 132，底部三行读数区在 x∈[44,164], y∈[170,224]。
 	brightPixels := 0
@@ -351,19 +398,13 @@ func TestScreenshotAnnotateEditingTextShortcutsAndLoupeText(t *testing.T) {
 	sessAnn.doc.SelectedID = added.ID
 	sessAnn.canvas.EditingTextID = added.ID
 
-	requestFocus := true
-	textFocused := false
-	annTester := ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sessAnn)
-		textFocused = sessAnn.canvas.TextHandle.Focused(c)
-		if requestFocus {
-			sessAnn.canvas.TextHandle.Focus(c)
-			requestFocus = false
-		}
+	annTester := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sessAnn)
 	}, 640, 480)
 	annTester.Frame()
+	sessAnn.canvas.FocusText()
 	annTester.Frame()
-	if !textFocused {
+	if !sessAnn.canvas.TextFocused() {
 		t.Fatal("expected text input to be focused before testing focused shortcut guard")
 	}
 
@@ -378,12 +419,12 @@ func TestScreenshotAnnotateEditingTextShortcutsAndLoupeText(t *testing.T) {
 		t.Fatalf("文本输入框聚焦时不应拦截 Enter/Cmd+Z/Delete：clipCount=%d items=%d", clipCount, len(sessAnn.doc.Items))
 	}
 
-	// 2b. 点击画布外空白区使文本输入框失焦（EditingTextID 仍 != 0，但 !TextHandle.Focused(c)）时，
+	// 2b. 点击画布外空白区使文本输入框失焦（EditingTextID 仍 != 0，但 !TextFocused()）时，
 	// Delete/Backspace 应能删除选中标注项，Cmd+Z 应能撤销，Enter 应能正常完成写剪贴板。
-	annTester.ClickAt(4, 4)
+	annTester.ClickAt(ui.Point{X: 4, Y: 4})
 	annTester.Frame()
-	if textFocused {
-		t.Fatal("expected clicking outside text input to blur TextHandle")
+	if sessAnn.canvas.TextFocused() {
+		t.Fatal("expected clicking outside text input to blur TextEl")
 	}
 	if sessAnn.canvas.EditingTextID == 0 {
 		t.Fatal("expected EditingTextID to stay non-zero while text item remains selected")
@@ -401,6 +442,7 @@ func TestScreenshotAnnotateEditingTextShortcutsAndLoupeText(t *testing.T) {
 	// 再测 Delete 键删除选中的非文本项
 	rectItem := sessAnn.doc.AddItem(eng.Item{Kind: eng.ToolRect, Start: eng.Point{X: 10, Y: 10}, End: eng.Point{X: 60, Y: 50}})
 	sessAnn.doc.SelectedID = rectItem.ID
+	sessAnn.bump()
 	annTester.Frame()
 	annTester.Key(0, ui.KeyDelete)
 	annTester.Frame()
@@ -413,6 +455,7 @@ func TestScreenshotAnnotateEditingTextShortcutsAndLoupeText(t *testing.T) {
 	if clipCount != 1 {
 		t.Fatalf("失焦态按 Enter 应触发完成写剪贴板，实际 clipCount=%d", clipCount)
 	}
+	assertCleanScreenshotSignals(t, annTester)
 }
 
 func TestScreenshotOverlayOriginZeroAvoidsMyGoAutoCenterAndUsesLogicalBounds(t *testing.T) {

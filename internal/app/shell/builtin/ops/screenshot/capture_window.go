@@ -5,11 +5,11 @@ package screenshot
 
 import (
 	"image"
-	"math"
 	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -47,15 +47,16 @@ type captureSession struct {
 	animateEnter bool        // 真窗开启时启用 150ms 压暗淡入；单测直接构造 session 时保持静态立现
 	revealed     atomic.Bool // 窗口已通过 OnReadyToShow 上屏
 
-	dragging   bool
-	dragKind   selDragKind
-	dragHandle SelHandle
-	dragStartX float32
-	dragStartY float32
-	dragOrig   ui.Rect
-	dragAccumX float32
-	dragAccumY float32
-	selection  image.Rectangle // 图像像素坐标选区（整屏坐标系单一事实源）
+	dragging     bool
+	dragKind     selDragKind
+	dragHandle   SelHandle
+	dragStartX   float32
+	dragStartY   float32
+	dragStartWin ui.Point
+	dragOrig     ui.Rect
+	dragAccumX   float32
+	dragAccumY   float32
+	selection    image.Rectangle // 图像像素坐标选区（整屏坐标系单一事实源）
 
 	croppedImg  *image.NRGBA
 	croppedBmp  *ui.Bitmap
@@ -64,6 +65,57 @@ type captureSession struct {
 	toolbar     toolbarPlacementState
 	toast       *overlayToast
 	downloading bool
+
+	phaseSig    *ui.Signal[capturePhase]
+	uiRev       *ui.Signal[uint64]
+	revealedSig *ui.Signal[bool]
+}
+
+func (sess *captureSession) ensureSignals() {
+	if sess == nil {
+		return
+	}
+	if sess.phaseSig == nil {
+		sess.phaseSig = ui.NewSignal(sess.phase)
+	}
+	if sess.uiRev == nil {
+		sess.uiRev = ui.NewSignal[uint64](0)
+	}
+	if sess.revealedSig == nil {
+		sess.revealedSig = ui.NewSignal(sess.revealed.Load())
+	}
+}
+
+func (sess *captureSession) watchUI() uint64 {
+	sess.ensureSignals()
+	return sess.uiRev.Get()
+}
+
+func (sess *captureSession) bump() {
+	if sess != nil && sess.uiRev != nil {
+		sess.uiRev.Set(sess.uiRev.Peek() + 1)
+	}
+}
+
+func (sess *captureSession) setPhase(ph capturePhase) {
+	if sess == nil {
+		return
+	}
+	sess.phase = ph
+	if sess.phaseSig != nil && sess.phaseSig.Peek() != ph {
+		sess.phaseSig.Set(ph)
+	}
+	sess.bump()
+}
+
+func (sess *captureSession) markRevealed() {
+	if sess == nil {
+		return
+	}
+	sess.revealed.Store(true)
+	if sess.revealedSig != nil && !sess.revealedSig.Peek() {
+		sess.revealedSig.Set(true)
+	}
 }
 
 func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
@@ -77,6 +129,7 @@ func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
 		phase:        phasePick,
 		animateEnter: true,
 	}
+	sess.ensureSignals()
 
 	bounds := res.Bounds
 	if bounds.Empty() {
@@ -105,7 +158,7 @@ func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
 		DisableMove:   true,
 		DisableShadow: true,
 		SkipTaskbar:   true,
-		Content:       ui.View(func(c *ui.Context) { p.buildCaptureOverlayView(c, sess) }),
+		Content:       ui.View(func() { p.buildCaptureOverlayView(sess) }),
 	}
 
 	factory := p.resolveWinFactory()
@@ -139,7 +192,7 @@ func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
 	p.scheduleWindowReveal(win, func() bool {
 		return p.activeCapture.Load() == sess
 	}, func() {
-		sess.revealed.Store(true)
+		sess.markRevealed()
 		if sh, ok := win.(interface{ Show() }); ok {
 			sh.Show()
 		}
@@ -158,11 +211,14 @@ func (p *Plugin) openCaptureOverlayWindow(res *screencap.CaptureResult) {
 	})
 }
 
-func (p *Plugin) reduceMotion(c *ui.Context) bool {
+func (p *Plugin) reduceMotion() bool {
 	if p != nil && p.app != nil {
-		return p.app.ReduceMotion(c)
+		return p.app.ReduceMotion()
 	}
-	return c.Preferences().ReduceMotion
+	if c := ui.Current(); c != nil {
+		return c.Preferences().ReduceMotion
+	}
+	return false
 }
 
 func (p *Plugin) closeCaptureWindow() {
@@ -179,8 +235,8 @@ func (p *Plugin) leaveCaptureWithToast(sess *captureSession, toast *overlayToast
 	if sess == nil {
 		return
 	}
-	sess.phase = phaseToast
 	sess.toast = toast
+	sess.setPhase(phaseToast)
 	if ref := p.captureWin.Load(); ref != nil && ref.win != nil {
 		if pt, ok := ref.win.(interface{ SetIgnoreMouseEvents(bool) }); ok {
 			pt.SetIgnoreMouseEvents(true)
@@ -209,173 +265,35 @@ func (p *Plugin) leaveCaptureWithToast(sess *captureSession, toast *overlayToast
 }
 
 // buildCaptureOverlayView 渲染定格选区、放大镜、原地标注画布与浮动工具条（同时供单测直接调用验证）。
-func (p *Plugin) buildCaptureOverlayView(c *ui.Context, sess *captureSession) {
+func (p *Plugin) buildCaptureOverlayView(sess *captureSession) {
 	if sess == nil || sess.res == nil || sess.res.Image == nil {
 		return
 	}
-	pal := theme.Compute(true, ui.RGB(59, 130, 246), 0.6)
+	c := ui.Current()
+	pal := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 	m := locales.In(c.Locale())
 
-	// MyGo 每帧默认把 c.Root() 背景设为 c.theme.Background（浅色模式下为纯白 #FFFFFF），
+	// MyGo 默认把 Root 背景设为当前主题 Background（浅色下为纯白 #FFFFFF），
 	// 透明浮层窗口必须显式清为 Transparent，避免任何阶段切换或 phaseToast 露出纯白整屏。
-	c.Root().Background(ui.Transparent)
+	c.Root().Style(s.Background(s.Transparent))
+	sess.ensureSignals()
 
-	root := ui.Box(c.Key("shot-overlay-root")).Fill()
-	if sess.phase == phaseToast {
-		root.IgnoreInput(true).Children(func() {
-			buildOverlayToastCard(c, sess.toast)
-		})
-		return
-	}
-
-	textInputFocused := sess.canvas.EditingTextID != 0 && sess.canvas.TextHandle.Focused(c)
-	if root.OverlayShortcut(0, ui.KeyEscape) {
-		if sess.phase == phaseAnnotate && textInputFocused {
-			sess.canvas.FlushText(sess.doc)
-			sess.canvas.TextHandle.CancelFocus(c)
-		} else if sess.phase == phaseAnnotate && sess.doc != nil && sess.doc.SelectedID != 0 {
-			sess.doc.SelectedID = 0
-			sess.canvas.SyncTextSelection(sess.doc)
-		} else {
-			p.closeCaptureWindow()
-			return
-		}
-	}
-
-	if sess.phase == phasePick {
-		if root.OverlayShortcut(ui.Cmd, ui.KeyC) || root.OverlayShortcut(ui.Ctrl, ui.KeyC) {
-			if _, _, _, hex, ok := screencap.SampleColor(sess.res.Image, int(sess.hoverX), int(sess.hoverY)); ok {
-				p.writeClipboardText(hex)
-				sess.loupeCopied = true
-				p.notifyToast(m.ShotColorCopied(hex), false)
-				p.leaveCaptureWithToast(sess, &overlayToast{text: m.ShotToastColorCopied()}, 700*time.Millisecond)
-				root.IgnoreInput(true).Children(func() {
-					buildOverlayToastCard(c, sess.toast)
+	var host ui.Element
+	host = ui.Box().Key("shot-overlay-host").Ref(&host).Style(s.Width(s.Fill), s.Height(s.Fill))
+	hostSize := host.Size()
+	host.Children(func() {
+		ui.DynamicOn(sess.phaseSig.Get, func(ph capturePhase) {
+			switch ph {
+			case phaseToast:
+				ui.Box().Key("shot-overlay-root").Style(s.Width(s.Fill), s.Height(s.Fill)).
+					IgnoreInput(true).Children(func() {
+					buildOverlayToastCard(sess.toast)
 				})
-				return
+			case phasePick:
+				p.buildPickPhase(pal, m, sess)
+			case phaseAnnotate:
+				p.buildAnnotatePhase(pal, m, sess, host, hostSize)
 			}
-		}
-		if p.buildPickPhase(c, root, pal, m, sess) {
-			p.buildAnnotatePhase(c, root, pal, m, sess)
-		}
-		return
-	}
-
-	p.handleAnnotateShortcuts(c, root, m, sess, textInputFocused)
-	p.buildAnnotatePhase(c, root, pal, m, sess)
-}
-
-func (p *Plugin) handleAnnotateShortcuts(c *ui.Context, root ui.Element, m locales.Messages, sess *captureSession, textInputFocused bool) {
-	if textInputFocused || sess.doc == nil {
-		return
-	}
-	if root.OverlayShortcut(ui.Cmd|ui.Shift, ui.KeyZ) || root.OverlayShortcut(ui.Ctrl, ui.KeyY) {
-		if sess.doc.Redo() {
-			sess.canvas.SyncTextSelection(sess.doc)
-		}
-	} else if root.OverlayShortcut(ui.Cmd, ui.KeyZ) {
-		if sess.doc.Undo() {
-			sess.canvas.SyncTextSelection(sess.doc)
-		}
-	}
-	if root.OverlayShortcut(0, ui.KeyDelete) || root.OverlayShortcut(0, ui.KeyBackspace) {
-		if sess.doc.DeleteSelected() {
-			sess.canvas.SyncTextSelection(sess.doc)
-		}
-	}
-	nudge := max(1.0, sess.doc.Unit)
-	if c.Modifiers()&ui.Shift != 0 {
-		nudge *= 10.0
-	}
-	switch {
-	case root.OverlayShortcut(0, ui.KeyLeft) || root.OverlayShortcut(ui.Shift, ui.KeyLeft):
-		sess.doc.NudgeSelected(-nudge, 0)
-	case root.OverlayShortcut(0, ui.KeyRight) || root.OverlayShortcut(ui.Shift, ui.KeyRight):
-		sess.doc.NudgeSelected(nudge, 0)
-	case root.OverlayShortcut(0, ui.KeyUp) || root.OverlayShortcut(ui.Shift, ui.KeyUp):
-		sess.doc.NudgeSelected(0, -nudge)
-	case root.OverlayShortcut(0, ui.KeyDown) || root.OverlayShortcut(ui.Shift, ui.KeyDown):
-		sess.doc.NudgeSelected(0, nudge)
-	}
-	if root.OverlayShortcut(0, ui.KeyEnter) {
-		p.finishCaptureToClipboard(m, sess)
-	}
-}
-
-func (p *Plugin) buildPickPhase(c *ui.Context, root ui.Element, pal theme.Palette, m locales.Messages, sess *captureSession) (enteredAnnotate bool) {
-	root.Cursor(ui.CursorCrosshair)
-	bounds := root.Bounds()
-	imgB := sess.res.Image.Bounds()
-	sx := float64(imgB.Dx()) / max(1.0, float64(bounds.W))
-	sy := float64(imgB.Dy()) / max(1.0, float64(bounds.H))
-	if bounds.W <= 0 || bounds.H <= 0 {
-		sx, sy = 1, 1
-	}
-
-	if px, py, over := root.PointerPosition(); over {
-		sess.hoverX = float32(float64(px) * sx)
-		sess.hoverY = float32(float64(py) * sy)
-		sess.hasHover = true
-		sess.loupeCopied = false
-	}
-
-	dx, dy, held := root.Dragged()
-	if root.PressCanceled() {
-		sess.dragging = false
-		sess.dragKind = selDragNone
-		sess.dragAccumX, sess.dragAccumY = 0, 0
-	} else if held {
-		if !sess.dragging {
-			sess.dragging = true
-			sess.dragKind = selDragCreate
-			sess.dragStartX, sess.dragStartY = sess.hoverX, sess.hoverY
-			sess.dragAccumX, sess.dragAccumY = 0, 0
-		} else {
-			sess.dragAccumX += dx
-			sess.dragAccumY += dy
-		}
-		curX := sess.dragStartX + float32(float64(sess.dragAccumX)*sx)
-		curY := sess.dragStartY + float32(float64(sess.dragAccumY)*sy)
-		sess.selection = image.Rect(int(sess.dragStartX), int(sess.dragStartY), int(curX), int(curY)).Canon().Intersect(imgB)
-	} else if sess.dragging {
-		minImgPx := int(math.Round(float64(minSelectionPx) * max(sx, sy)))
-		if math.Hypot(float64(sess.dragAccumX), float64(sess.dragAccumY)) < float64(minSelectionPx) {
-			if mapped, ok := pickWindowRectInImage(sess.res, sess.dragStartX, sess.dragStartY); ok {
-				sess.selection = mapped
-			} else {
-				sess.selection = image.Rectangle{}
-			}
-		}
-		sess.dragging = false
-		sess.dragKind = selDragNone
-		sess.dragAccumX, sess.dragAccumY = 0, 0
-		if sess.selection.Dx() >= max(8, minImgPx) && sess.selection.Dy() >= max(8, minImgPx) {
-			if !p.currentSettings().EffectiveOpenEditor() {
-				p.finishCaptureToClipboard(m, sess)
-				return false
-			}
-			enterAnnotatePhase(sess)
-			return true
-		}
-	}
-
-	var hoverWinImg image.Rectangle
-	if !sess.dragging && sess.hasHover {
-		if mapped, ok := pickWindowRectInImage(sess.res, sess.hoverX, sess.hoverY); ok {
-			hoverWinImg = mapped
-		}
-	}
-
-	// 底图：100% 不透明定格快照，与真实桌面 1:1 重合，不参与淡入。
-	root.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if sess.fullBmp != nil {
-			painter.ImageRegion(sess.fullBmp, ui.Rect{}, r, ui.ImageOptions{})
-		}
+		})
 	})
-	// 遮罩与高亮层：对齐旧版 .shot-layer，隐身首帧保持透明，上屏后 150ms 平滑淡入。
-	reduced := p.reduceMotion(c)
-	root.Children(func() {
-		buildPickOverlayLayer(c, sess, imgB, hoverWinImg, pal, m, reduced)
-	})
-	return false
 }

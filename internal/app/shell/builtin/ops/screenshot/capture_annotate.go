@@ -4,32 +4,96 @@
 package screenshot
 
 import (
-	"image"
-	"math"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
-	"plume/internal/infra/platform/screencap"
 	eng "plume/internal/ui/engines/annotate"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (p *Plugin) buildAnnotatePhase(c *ui.Context, root ui.Element, pal theme.Palette, m locales.Messages, sess *captureSession) {
+func (p *Plugin) buildAnnotatePhase(pal theme.Palette, m locales.Messages, sess *captureSession, host ui.Element, hostSize ui.Reader[ui.Size]) {
 	if sess.doc == nil {
 		enterAnnotatePhase(sess)
 	}
-	bounds := root.Bounds()
+	// 在 BuildCanvasWithOptions 惰性初始化 CanvasState 信号前先同步选中文本草稿，
+	// 避免 DynamicOn 挂载期先建信号再立刻写信号触发 OwnedWrites。
+	sess.canvas.SyncTextSelection(sess.doc)
 	imgB := sess.res.Image.Bounds()
-	selR := imgRectToOverlay(sess.selection, imgB, bounds)
-	if selR.W < 1 || selR.H < 1 {
-		selR = ui.Rect{X: 10, Y: 10, W: max(float32(100), bounds.W-20), H: max(float32(80), bounds.H-20)}
+	fallbackW := float32(sess.res.Bounds.Dx())
+	fallbackH := float32(sess.res.Bounds.Dy())
+	if fallbackW <= 0 {
+		fallbackW = float32(imgB.Dx())
+	}
+	if fallbackH <= 0 {
+		fallbackH = float32(imgB.Dy())
 	}
 
-	if sess.toolbar.dragging {
-		root.Cursor(ui.CursorGrabbing)
-	} else {
-		root.Cursor(ui.CursorNotAllowed)
+	var root ui.Element
+	root = ui.Box().Key("shot-overlay-root").Ref(&root).Style(
+		s.Width(s.Fill), s.Height(s.Fill),
+		s.Cursor(func() s.CursorShape {
+			_ = sess.watchUI()
+			if sess.toolbar.dragging {
+				return s.CursorGrabbing
+			}
+			return s.CursorNotAllowed
+		}),
+	)
+	p.bindAnnotateShortcuts(root, m, sess)
+	root.OnPress(func(down bool) {
+		if down && sess.canvas.TextFocused() {
+			sess.canvas.FlushText(sess.doc)
+			sess.canvas.BlurText()
+		}
+	})
+
+	rootSize := root.Size()
+	resolveBounds := func() ui.Rect {
+		hsz := hostSize.Get()
+		rsz := rootSize.Get()
+		b := root.Bounds()
+		if b.W <= 0 || b.H <= 0 {
+			hb := host.Bounds()
+			if hb.W > 0 && hb.H > 0 {
+				b = hb
+			}
+		}
+		if b.W <= 0 {
+			if rsz.Width > 0 {
+				b.W = rsz.Width
+			} else if hsz.Width > 0 {
+				b.W = hsz.Width
+			} else {
+				b.W = fallbackW
+			}
+		}
+		if b.H <= 0 {
+			if rsz.Height > 0 {
+				b.H = rsz.Height
+			} else if hsz.Height > 0 {
+				b.H = hsz.Height
+			} else {
+				b.H = fallbackH
+			}
+		}
+		return b
+	}
+	resolveSel := func() (ui.Rect, ui.Rect) {
+		bounds := resolveBounds()
+		selR := imgRectToOverlay(sess.selection, imgB, bounds)
+		if selR.W < 1 || selR.H < 1 {
+			selR = ui.Rect{X: 10, Y: 10, W: max(float32(100), bounds.W-20), H: max(float32(80), bounds.H-20)}
+		}
+		return selR, bounds
+	}
+	resolveToolbarPos := func() (ToolbarPos, ui.Rect, float32) {
+		_ = sess.watchUI()
+		_ = sess.doc.Rev()
+		selR, bounds := resolveSel()
+		estBarW := eng.EstimateToolbarWidth(sess.doc.SelectedID != 0, true, true, true, true)
+		tbPos := sess.toolbar.resolve(selR, estBarW, eng.ToolbarHeightPx, eng.BubbleReservePx, max(float32(320), bounds.W), max(float32(240), bounds.H))
+		return tbPos, bounds, estBarW
 	}
 
 	root.Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -37,264 +101,96 @@ func (p *Plugin) buildAnnotatePhase(c *ui.Context, root ui.Element, pal theme.Pa
 			painter.ImageRegion(sess.fullBmp, ui.Rect{}, r, ui.ImageOptions{})
 		}
 		curSel := imgRectToOverlay(sess.selection, imgB, r)
-		drawCutoutDim(painter, r, curSel, ui.RGBA(0, 0, 0, 0.30))
+		drawCutoutDim(painter, r, curSel, s.RGBA(0, 0, 0, 0.30))
 	})
-
-	estBarW := eng.EstimateToolbarWidth(sess.doc.SelectedID != 0, true, true, true, true)
-	tbPos := sess.toolbar.resolve(selR, estBarW, eng.ToolbarHeightPx, eng.BubbleReservePx, max(float32(320), bounds.W), max(float32(240), bounds.H))
-	fullMap := eng.ViewportMapping{
-		ImgRect: bounds,
-		Scale:   float64(max(float32(1), bounds.W)) / max(1.0, float64(imgB.Dx())),
-	}
+	ui.Effect(func() {
+		_ = sess.watchUI()
+		_ = rootSize.Get()
+		root.Repaint()
+	})
 
 	root.Children(func() {
 		// 1. 原地选区开窗：整屏坐标标注画布按选区裁切透出，挪动/缩放选区时已画标记稳稳钉在原位置。
-		ui.Box(c.Key("shot-sel-cutout")).Absolute().Left(selR.X).Top(selR.Y).Width(selR.W).Height(selR.H).Clip().Children(func() {
-			eng.BuildCanvasWithOptions(c, "shot-ann-canvas", sess.fullBmp, sess.doc, &sess.canvas, pal, m.AnnotateTextPlaceholder(), eng.CanvasOptions{
-				SrcImg:       sess.res.Image,
-				Viewport:     &fullMap,
+		ui.Box().Key("shot-sel-cutout").Style(
+			s.Position(s.Absolute), s.Overflow(s.Clip),
+			s.Dynamic(func() s.Attr {
+				_ = sess.watchUI()
+				selR, _ := resolveSel()
+				return s.Of(s.Left(selR.X), s.Top(selR.Y), s.Width(selR.W), s.Height(selR.H))
+			}),
+		).Children(func() {
+			eng.BuildCanvasWithOptions("shot-ann-canvas", sess.fullBmp, sess.doc, &sess.canvas, pal, m.AnnotateTextPlaceholder(), eng.CanvasOptions{
+				SrcImg: sess.res.Image,
+				ViewportFunc: func() eng.ViewportMapping {
+					bounds := ui.Untrack(resolveBounds)
+					return eng.ViewportMapping{
+						ImgRect: bounds,
+						Scale:   float64(max(float32(1), bounds.W)) / max(1.0, float64(imgB.Dx())),
+					}
+				},
 				HideBackdrop: true,
 				ShowMosaic:   true,
 			})
 		})
 
 		// 2. 选区双线边框（内 1px Accent + 外 1px 半透黑，压在浅色屏幕上也清晰可见）
-		ui.Box(c.Key("shot-sel-frame")).Absolute().Left(selR.X).Top(selR.Y).Width(selR.W).Height(selR.H).
-			IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-			painter.Stroke(ui.Rect{X: r.X - 1, Y: r.Y - 1, W: r.W + 2, H: r.H + 2}, ui.RGBA(0, 0, 0, 0.35), 0, 1)
-			painter.Stroke(r, pal.Accent, 0, 1)
+		ui.Box().Key("shot-sel-frame").Style(
+			s.Position(s.Absolute),
+			s.Dynamic(func() s.Attr {
+				_ = sess.watchUI()
+				selR, _ := resolveSel()
+				return s.Of(s.Left(selR.X), s.Top(selR.Y), s.Width(selR.W), s.Height(selR.H))
+			}),
+		).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+			painter.Border(ui.Rect{X: r.X - 1, Y: r.Y - 1, W: r.W + 2, H: r.H + 2}, s.RGBA(0, 0, 0, 0.35), 1, 0)
+			painter.Border(r, pal.Accent, 1, 0)
 		})
 
 		// 3. 四条 14px 边带（拖动整体平移选区）与 8 个 10px 圆形调整手柄
-		p.buildSelectionEdgeAndHandles(c, pal, sess, selR, bounds, imgB)
+		p.buildSelectionEdgeAndHandles(pal, sess, resolveSel, imgB)
 
 		// 4. 围绕选区自动定位、可拖动的深色玻璃浮动工具条 + 指向性属性气泡
-		ui.Box(c.Key("shot-toolbar-anchor")).Absolute().Left(tbPos.X).Top(tbPos.Y).Cursor(ui.CursorDefault).Children(func() {
-			eng.BuildFloatingToolbar(c, "shot-ann-tb", sess.doc, pal, eng.ToolbarConfig{
-				Labels:          screenshotToolbarLabels(m),
-				BubbleSide:      tbPos.BubbleSide,
-				ViewportW:       bounds.W,
-				BarLeft:         tbPos.X,
+		ui.Box().Key("shot-toolbar-anchor").Style(
+			s.Position(s.Absolute), s.Cursor(s.CursorDefault),
+			s.Dynamic(func() s.Attr {
+				tbPos, _, _ := resolveToolbarPos()
+				return s.Of(s.Left(tbPos.X), s.Top(tbPos.Y))
+			}),
+		).Children(func() {
+			eng.BuildFloatingToolbar("shot-ann-tb", sess.doc, pal, eng.ToolbarConfig{
+				Labels: screenshotToolbarLabels(m),
+				BubbleSideFunc: func() eng.BubbleSide {
+					tbPos, _, _ := resolveToolbarPos()
+					return tbPos.BubbleSide
+				},
+				ViewportWFunc: func() float32 {
+					_, bounds, _ := resolveToolbarPos()
+					return bounds.W
+				},
+				BarLeftFunc: func() float32 {
+					tbPos, _, _ := resolveToolbarPos()
+					return tbPos.X
+				},
 				OnPin:           func() { p.pinCurrentCapture(m, sess) },
 				OnDownload:      func() { p.downloadCaptureToDesktop(m, sess) },
 				OnCancel:        func() { p.closeCaptureWindow() },
 				OnConfirm:       func() { p.finishCaptureToClipboard(m, sess) },
-				Grabbing:        sess.toolbar.dragging,
-				OnSelectMutated: func() { sess.canvas.SyncTextSelection(sess.doc) },
+				GrabbingFunc:    func() bool { _ = sess.watchUI(); return sess.toolbar.dragging },
+				OnSelectMutated: func() { sess.canvas.SyncTextSelection(sess.doc); sess.bump() },
 				OnBarDrag: func(dx, dy float32, held, canceled bool) {
+					bounds := root.Bounds()
+					estBarW := eng.EstimateToolbarWidth(sess.doc.SelectedID != 0, true, true, true, true)
 					sess.toolbar.handleDrag(dx, dy, held, canceled, estBarW, eng.ToolbarHeightPx, eng.BubbleReservePx, bounds.W, bounds.H)
+					sess.bump()
 				},
 			})
 		})
 
-		if sess.toast != nil {
-			buildOverlayToastCard(c, sess.toast)
-		}
-	})
-}
-
-func (p *Plugin) buildSelectionEdgeAndHandles(c *ui.Context, pal theme.Palette, sess *captureSession, selR, bounds ui.Rect, imgB image.Rectangle) {
-	half := edgeGrabPx / 2
-	edges := [4]struct {
-		key string
-		r   ui.Rect
-	}{
-		{"shot-edge-t", ui.Rect{X: selR.X, Y: selR.Y - half, W: selR.W, H: edgeGrabPx}},
-		{"shot-edge-b", ui.Rect{X: selR.X, Y: selR.Y + selR.H - half, W: selR.W, H: edgeGrabPx}},
-		{"shot-edge-l", ui.Rect{X: selR.X - half, Y: selR.Y, W: edgeGrabPx, H: selR.H}},
-		{"shot-edge-r", ui.Rect{X: selR.X + selR.W - half, Y: selR.Y, W: edgeGrabPx, H: selR.H}},
-	}
-	for _, ed := range edges {
-		el := ui.Box(c.Key(ed.key)).Absolute().Left(ed.r.X).Top(ed.r.Y).Width(ed.r.W).Height(ed.r.H).Cursor(ui.CursorMove)
-		dx, dy, held := el.Dragged()
-		applySelMoveDrag(sess, dx, dy, held, el.PressCanceled(), selR, bounds, imgB)
-	}
-
-	// 四边手柄先放、四角手柄后放，确保小选区角手柄叠在上层优先命中。
-	order := []SelHandle{HandleN, HandleE, HandleS, HandleW, HandleNW, HandleNE, HandleSE, HandleSW}
-	for _, h := range order {
-		hnd := h
-		hx, hy := selHandlePoint(selR, hnd)
-		el := ui.Box(c.Key("shot-h-"+string(hnd))).Absolute().Left(hx-5).Top(hy-5).Size(10, 10).
-			Radius(5).Background(pal.Accent).Border(2, ui.RGB(255, 255, 255)).
-			Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.35)).Cursor(selHandleCursor(hnd))
-		dx, dy, held := el.Dragged()
-		applySelResizeDrag(sess, hnd, dx, dy, held, el.PressCanceled(), selR, bounds, imgB)
-	}
-}
-
-func applySelMoveDrag(sess *captureSession, dx, dy float32, held, canceled bool, curSel, bounds ui.Rect, imgB image.Rectangle) {
-	if canceled && sess.dragKind == selDragMove {
-		sess.selection = overlayRectToImg(sess.dragOrig, bounds, imgB)
-		sess.dragKind = selDragNone
-		sess.dragAccumX, sess.dragAccumY = 0, 0
-		return
-	}
-	if held {
-		if sess.dragKind != selDragMove {
-			sess.dragKind = selDragMove
-			sess.dragOrig = curSel
-			sess.dragAccumX, sess.dragAccumY = 0, 0
-		} else {
-			sess.dragAccumX += dx
-			sess.dragAccumY += dy
-			moved := moveSelectionRect(sess.dragOrig, sess.dragAccumX, sess.dragAccumY, bounds.W, bounds.H)
-			sess.selection = overlayRectToImg(moved, bounds, imgB)
-		}
-		return
-	}
-	if sess.dragKind == selDragMove {
-		sess.dragKind = selDragNone
-		sess.dragAccumX, sess.dragAccumY = 0, 0
-	}
-}
-
-func applySelResizeDrag(sess *captureSession, h SelHandle, dx, dy float32, held, canceled bool, curSel, bounds ui.Rect, imgB image.Rectangle) {
-	if canceled && sess.dragKind == selDragResize && sess.dragHandle == h {
-		sess.selection = overlayRectToImg(sess.dragOrig, bounds, imgB)
-		sess.dragKind = selDragNone
-		sess.dragHandle = HandleNone
-		sess.dragAccumX, sess.dragAccumY = 0, 0
-		return
-	}
-	if held {
-		if sess.dragKind != selDragResize || sess.dragHandle != h {
-			sess.dragKind = selDragResize
-			sess.dragHandle = h
-			sess.dragOrig = curSel
-			sess.dragAccumX, sess.dragAccumY = 0, 0
-		} else {
-			sess.dragAccumX += dx
-			sess.dragAccumY += dy
-			hx, hy := selHandlePoint(sess.dragOrig, h)
-			resized := clampRectToViewport(resizeSelectionRect(sess.dragOrig, h, hx+sess.dragAccumX, hy+sess.dragAccumY), bounds.W, bounds.H)
-			if resized.W >= minSelectionPx && resized.H >= minSelectionPx {
-				sess.selection = overlayRectToImg(resized, bounds, imgB)
+		ui.Dynamic(func() {
+			_ = sess.watchUI()
+			if sess.toast != nil {
+				buildOverlayToastCard(sess.toast)
 			}
-		}
-		return
-	}
-	if sess.dragKind == selDragResize && sess.dragHandle == h {
-		sess.dragKind = selDragNone
-		sess.dragHandle = HandleNone
-		sess.dragAccumX, sess.dragAccumY = 0, 0
-	}
-}
-
-func imgRectToOverlay(imgR, imgB image.Rectangle, bounds ui.Rect) ui.Rect {
-	if imgR.Empty() || imgB.Empty() || bounds.W <= 0 || bounds.H <= 0 {
-		return ui.Rect{}
-	}
-	sx := bounds.W / max(float32(1), float32(imgB.Dx()))
-	sy := bounds.H / max(float32(1), float32(imgB.Dy()))
-	return ui.Rect{
-		X: bounds.X + float32(imgR.Min.X-imgB.Min.X)*sx,
-		Y: bounds.Y + float32(imgR.Min.Y-imgB.Min.Y)*sy,
-		W: float32(imgR.Dx()) * sx,
-		H: float32(imgR.Dy()) * sy,
-	}
-}
-
-func overlayRectToImg(r, bounds ui.Rect, imgB image.Rectangle) image.Rectangle {
-	if bounds.W <= 0 || bounds.H <= 0 || imgB.Empty() {
-		return image.Rectangle{}
-	}
-	sx := float64(imgB.Dx()) / float64(bounds.W)
-	sy := float64(imgB.Dy()) / float64(bounds.H)
-	return image.Rect(
-		imgB.Min.X+int(math.Round(float64(r.X-bounds.X)*sx)),
-		imgB.Min.Y+int(math.Round(float64(r.Y-bounds.Y)*sy)),
-		imgB.Min.X+int(math.Round(float64(r.X+r.W-bounds.X)*sx)),
-		imgB.Min.Y+int(math.Round(float64(r.Y+r.H-bounds.Y)*sy)),
-	).Canon().Intersect(imgB)
-}
-
-// pickWindowRectInImage 将图像局部像素点叠加虚拟桌面起点偏移 res.Bounds.Min 与缩放映射回桌面逻辑坐标选窗，
-// 再把命中的窗口矩形减回 Min 偏移并缩放回图像像素空间，修复 Windows 左侧负坐标副屏与 Retina 错位。
-func pickWindowRectInImage(res *screencap.CaptureResult, imgX, imgY float32) (image.Rectangle, bool) {
-	if res == nil || res.Image == nil {
-		return image.Rectangle{}, false
-	}
-	imgB := res.Image.Bounds()
-	capB := res.Bounds
-	if capB.Empty() {
-		capB = imgB
-	}
-	logPerImgX := float64(capB.Dx()) / max(1.0, float64(imgB.Dx()))
-	logPerImgY := float64(capB.Dy()) / max(1.0, float64(imgB.Dy()))
-	screenX := capB.Min.X + int(math.Round(float64(imgX)*logPerImgX))
-	screenY := capB.Min.Y + int(math.Round(float64(imgY)*logPerImgY))
-	winRect, ok := screencap.PickWindowAt(res.Windows, screenX, screenY)
-	if !ok {
-		return image.Rectangle{}, false
-	}
-	rel := winRect.Bounds.Sub(capB.Min)
-	imgPerLogX := float64(imgB.Dx()) / max(1.0, float64(capB.Dx()))
-	imgPerLogY := float64(imgB.Dy()) / max(1.0, float64(capB.Dy()))
-	mapped := image.Rect(
-		int(math.Round(float64(rel.Min.X)*imgPerLogX)),
-		int(math.Round(float64(rel.Min.Y)*imgPerLogY)),
-		int(math.Round(float64(rel.Max.X)*imgPerLogX)),
-		int(math.Round(float64(rel.Max.Y)*imgPerLogY)),
-	).Intersect(imgB)
-	if mapped.Empty() {
-		return image.Rectangle{}, false
-	}
-	return mapped, true
-}
-
-func enterAnnotatePhase(sess *captureSession) {
-	if sess == nil || sess.res == nil || sess.res.Image == nil {
-		return
-	}
-	cropped := screencap.CropImage(sess.res.Image, sess.selection)
-	if cropped != nil {
-		sess.croppedImg = cropped
-		sess.croppedBmp = ui.NewBitmap(cropped)
-	}
-	imgB := sess.res.Image.Bounds()
-	scale := sess.res.Scale
-	if scale <= 0 {
-		scale = 1.0
-	}
-	if sess.doc == nil {
-		sess.doc = eng.NewDocumentWithUnit(imgB.Dx(), imgB.Dy(), scale)
-	}
-	sess.canvas.ResetDrag()
-	sess.toolbar.reset()
-	sess.toast = nil
-	sess.phase = phaseAnnotate
-}
-
-func screenshotToolbarLabels(m locales.Messages) eng.ToolbarLabels {
-	return eng.ToolbarLabels{
-		Pen:            m.AnnotateToolPen(),
-		Arrow:          m.AnnotateToolArrow(),
-		Line:           m.AnnotateToolLine(),
-		Rect:           m.AnnotateToolRect(),
-		Ellipse:        m.AnnotateToolEllipse(),
-		Step:           m.AnnotateToolStep(),
-		Text:           m.AnnotateToolText(),
-		Mosaic:         m.AnnotateToolMosaic(),
-		Undo:           m.AnnotateUndoShortcut(),
-		Redo:           m.AnnotateRedo(),
-		DeleteSelected: m.AnnotateDeleteSelected(),
-		Clear:          m.AnnotateClear(),
-		Pin:            m.ShotActionPinTip(),
-		Download:       m.ShotActionDownloadTip(),
-		Cancel:         m.ShotActionCancel(),
-		Confirm:        m.ShotActionDone(),
-		Thin:           m.AnnotateThin(),
-		Medium:         m.AnnotateMedium(),
-		Thick:          m.AnnotateThick(),
-		ColorRed:       m.AnnotateColorRed(),
-		ColorBlue:      m.AnnotateColorBlue(),
-		ColorGreen:     m.AnnotateColorGreen(),
-		ColorYellow:    m.AnnotateColorYellow(),
-		ColorBlack:     m.AnnotateColorBlack(),
-		BgTransparent:  m.AnnotateBgTransparent(),
-		BgWhite:        m.AnnotateBgWhite(),
-		BgBlack:        m.AnnotateBgBlack(),
-		BgPaleYellow:   m.AnnotateBgPaleYellow(),
-	}
+		})
+	})
 }

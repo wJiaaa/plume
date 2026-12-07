@@ -34,17 +34,17 @@ func TestDragSelectReleaseImmediatelyRendersAnnotateWithoutWhiteFrame(t *testing
 		phase:   phasePick,
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sess)
+	tester := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sess)
 	}, 640, 420)
 	tester.SetDark(false)
 	tester.Frame()
 
 	// 模拟框选拖拽并在松手后不再移动鼠标
-	tester.Move(60, 50)
-	tester.Press(60, 50)
-	tester.Move(340, 230)
-	tester.Release(340, 230)
+	tester.MoveTo(ui.Point{X: 60, Y: 50})
+	tester.Press(ui.Point{X: 60, Y: 50}, 0)
+	tester.MoveTo(ui.Point{X: 340, Y: 230})
+	tester.Release(ui.Point{X: 340, Y: 230})
 
 	if sess.phase != phaseAnnotate {
 		t.Fatalf("expected phaseAnnotate immediately after drag release, got %v", sess.phase)
@@ -59,6 +59,7 @@ func TestDragSelectReleaseImmediatelyRendersAnnotateWithoutWhiteFrame(t *testing
 	if outside.R > 45 || outside.B < 95 || outside.B > 135 {
 		t.Fatalf("mouse-up frame must render 30%% dimmed scene outside selection (not white screen), got %+v", outside)
 	}
+	assertCleanScreenshotSignals(t, tester)
 }
 
 func TestPhaseToastRootIsTransparentNotWhiteInLightMode(t *testing.T) {
@@ -72,8 +73,8 @@ func TestPhaseToastRootIsTransparentNotWhiteInLightMode(t *testing.T) {
 		toast:   &overlayToast{text: locales.In("zh-Hans").ShotToastColorCopied()},
 	}
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sess)
+	tester := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sess)
 	}, 400, 300)
 	tester.SetDark(false)
 	tester.Frame()
@@ -82,6 +83,7 @@ func TestPhaseToastRootIsTransparentNotWhiteInLightMode(t *testing.T) {
 	if corner.A != 0 {
 		t.Fatalf("phaseToast outside center card must stay transparent (A==0), got %+v", corner)
 	}
+	assertCleanScreenshotSignals(t, tester)
 }
 
 func TestEscDeselectInAnnotateDoesNotProduceBlankWhiteFrame(t *testing.T) {
@@ -97,8 +99,8 @@ func TestEscDeselectInAnnotateDoesNotProduceBlankWhiteFrame(t *testing.T) {
 	it := sess.doc.AddItem(eng.Item{Kind: eng.ToolRect, Start: eng.Point{X: 80, Y: 70}, End: eng.Point{X: 160, Y: 140}})
 	sess.doc.SelectedID = it.ID
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		plg.buildCaptureOverlayView(c, sess)
+	tester := ui.NewTester(func() {
+		plg.buildCaptureOverlayView(sess)
 	}, 640, 420)
 	tester.SetDark(false)
 	tester.Frame()
@@ -111,4 +113,5 @@ func TestEscDeselectInAnnotateDoesNotProduceBlankWhiteFrame(t *testing.T) {
 	if inside.R > 60 || inside.B < 140 {
 		t.Fatalf("Esc deselect frame must still render backdrop (not white screen), got %+v", inside)
 	}
+	assertCleanScreenshotSignals(t, tester)
 }

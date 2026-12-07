@@ -152,17 +152,18 @@ func TestGalleryVisualRenderParity(t *testing.T) {
 	}
 
 	m := locales.In("zh-Hans")
-	darkMode := false
-	winW, winH := 1100, 720
-	tester := ui.NewTester(func(c *ui.Context) {
-		pal := theme.Compute(darkMode, theme.AccentBlue, 0.6)
-		plg.BuildRailPage(c, pal, m, galleryRailPageID, float32(winW), float32(winH))
+	darkSig := ui.NewSignal(false)
+	winW, winH := float32(1100), float32(720)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			pal := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.6)
+			plg.BuildRailPage(pal, m, galleryRailPageID, winW, winH)
+		})
 	}, winW, winH)
 
 	stepFrames := func(n int) {
 		for range n {
 			tester.Advance(16 * time.Millisecond)
-			tester.Frame()
 		}
 	}
 
@@ -172,7 +173,7 @@ func TestGalleryVisualRenderParity(t *testing.T) {
 	if !ok {
 		t.Fatalf("相册未找到首张图块，texts=%v", tester.Texts())
 	}
-	tester.Move(firstTile.X+firstTile.W/2, firstTile.Y+firstTile.H/2)
+	tester.MoveTo(ui.Point{X: firstTile.X + firstTile.W/2, Y: firstTile.Y + firstTile.H/2})
 	stepFrames(16)
 	albumImg := tester.Image()
 	maybeWriteGalleryShot(t, "album-light", albumImg)
@@ -197,7 +198,7 @@ func TestGalleryVisualRenderParity(t *testing.T) {
 	}
 
 	// 3. 深色宽屏详情
-	darkMode = true
+	darkSig.Set(true)
 	tester.SetDark(true)
 	stepFrames(8)
 	detailDarkImg := tester.Image()
@@ -208,11 +209,11 @@ func TestGalleryVisualRenderParity(t *testing.T) {
 	}
 
 	// 4. 窄屏上下详情（620×760 < 760px 断点）
-	darkMode = false
+	darkSig.Set(false)
 	tester.SetDark(false)
 	plg.clearMarkedImage()
 	winW, winH = 620, 760
-	tester.SetSize(winW, winH)
+	tester.Resize(winW, winH)
 	stepFrames(8)
 	detailNarrowImg := tester.Image()
 	maybeWriteGalleryShot(t, "detail-narrow", detailNarrowImg)
@@ -229,4 +230,5 @@ func TestGalleryVisualRenderParity(t *testing.T) {
 	if diff := sessRect.X - locateRect.X; diff < -2 || diff > 2 {
 		t.Fatalf("会话标题必须与下方按钮左对齐: sess=%+v locate=%+v", sessRect, locateRect)
 	}
+	assertCleanImageSignals(t, tester)
 }

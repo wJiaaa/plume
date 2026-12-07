@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -21,22 +22,25 @@ import (
 )
 
 func (p *Plugin) buildGalleryEditBar(
-	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
 	entry domain.GalleryEntry,
-	running bool,
+	reduced bool,
 ) {
-	hasMarked := len(p.markedPNG) > 0
-	placeholder := m.GalleryEditPlaceholder()
-	if hasMarked {
-		placeholder = m.GalleryEditMarkedPlaceholder()
+	placeholderFn := func() string {
+		_ = p.markedRev.Get()
+		if len(p.markedPNG) > 0 {
+			return m.GalleryEditMarkedPlaceholder()
+		}
+		return m.GalleryEditPlaceholder()
 	}
-	ready := strings.TrimSpace(p.editDraft) != "" || hasMarked
 
-	ui.Row(c.Key("gallery-editbar")).FillWidth().MaxWidth(600).Padding(6, 6, 6, 8).Gap(6).
-		AlignItems(ui.Center).Radius(pal.RCard).Background(pal.Card).Border(1, pal.Line).Children(func() {
-		action.IconButton(c, pal, action.IconSpec{
+	ui.Row().Key("gallery-editbar").Style(
+		s.Width(s.Fill), s.MaxWidth(600), s.Padding(6, 6, 6, 8), s.Gap(6),
+		s.Align(s.Center), s.Radius(pal.RCard), s.Background(pal.Card),
+		s.BorderWidth(1), s.BorderColor(pal.Line),
+	).Children(func() {
+		action.IconButton(pal, action.IconSpec{
 			Key:        "gallery-annotate",
 			Icon:       icons.PenLine,
 			Size:       theme.HeightMD,
@@ -48,92 +52,133 @@ func (p *Plugin) buildGalleryEditBar(
 			OnClick:    func() { p.openGalleryAnnotate(entry) },
 		})
 
-		if hasMarked {
-			ui.Box(c.Key("gallery-marked-wrap")).Size(32, 32).Shrink(0).Children(func() {
-				ui.Box(c.Key("gallery-marked-img")).Size(32, 32).Radius(pal.RBtn).
-					Border(1, pal.Line).Background(pal.Elevated).Clip().Children(func() {
-					if p.markedBmp != nil {
-						ui.Image(c, p.markedBmp).Absolute().Fill().Fit(ui.Cover)
-					} else {
-						ui.Box(c).Absolute().Fill().Center().Children(func() {
-							ui.Icon(c, icons.Images).Size(14, 14).TextColor(pal.InkFaint)
+		ui.Show(func() bool {
+			_ = p.markedRev.Get()
+			return len(p.markedPNG) > 0
+		}, func() {
+			ui.Box().Key("gallery-marked-wrap").Style(s.Width(32), s.Height(32), s.NoShrink(true)).Children(func() {
+				ui.Box().Key("gallery-marked-img").Style(
+					s.Width(32), s.Height(32), s.Radius(pal.RBtn),
+					s.BorderWidth(1), s.BorderColor(pal.Line),
+					s.Background(pal.Elevated), s.Overflow(s.Clip),
+				).Children(func() {
+					ui.Dynamic(func() {
+						_ = p.markedRev.Get()
+						if p.markedBmp != nil {
+							ui.Image(p.markedBmp).Fit(ui.Cover).Style(
+								s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+							)
+							return
+						}
+						ui.Box().Style(
+							s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+							s.Align(s.Center), s.Justify(s.Center),
+						).Children(func() {
+							ui.Icon(icons.Images).Style(s.Width(14), s.Height(14), s.TextColor(pal.InkFaint))
 						})
-					}
+					})
 				})
-				unmark := ui.ButtonBase(c.Key("gallery-unmark")).Absolute().Top(-6).Right(-6).
-					Size(16, 16).Radius(8).Background(pal.Ink).Center().Cursor(ui.CursorPointer).
-					Label(m.GalleryUnmark()).Tooltip(m.GalleryUnmark())
+				unmark := ui.ButtonBase().Key("gallery-unmark").
+					Label(m.GalleryUnmark()).Tooltip(m.GalleryUnmark()).
+					Style(
+						s.Position(s.Absolute), s.Top(-6), s.Right(-6),
+						s.Width(16), s.Height(16), s.Radius(8), s.Background(pal.Ink),
+						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+					)
 				unmark.Children(func() {
-					ui.Icon(c, icons.Close).Size(10, 10).TextColor(pal.Shell)
+					ui.Icon(icons.Close).Style(s.Width(10), s.Height(10), s.TextColor(pal.Shell))
 				})
 				unmark.OnClick(p.clearMarkedImage)
 			})
-		}
+		})
 
-		inp := ui.TextInputBase(c.Key("gallery-edit-words"), &p.editDraft).
-			Grow(1).MinWidth(0).Padding(0, 6).
-			FontSize(theme.FontBody).TextColor(pal.Ink).PlaceholderColor(pal.InkFaint).
-			Placeholder(placeholder).Label(placeholder).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
-			Bind(&p.editHandle)
+		editFocusSig := ui.NewSignal(false)
+		inp := ui.TextInputBase(p.editDraftSig).Placeholder(placeholderFn).
+			OnChange(func() { p.editDraft = p.editDraftSig.Peek() })
+		inp.Key("gallery-edit-words").Ref(&p.editEl).
+			Label(placeholderFn).
+			FocusBind(editFocusSig, true).
+			Style(
+				s.Grow(1), s.MinWidth(0), s.Padding(0, 6),
+				s.FontSize(theme.FontBody), s.TextColor(pal.Ink), s.PlaceholderColor(pal.InkFaint),
+			).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		inp.OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods == 0 && k.Key == ui.KeyEscape {
-				p.editHandle.CancelFocus(c)
-				p.detailBackHandle.Focus(c)
+				editFocusSig.Set(false)
+				if p.detailBackEl.Valid() {
+					p.detailBackEl.Focus()
+				}
 				return true
 			}
 			if k.Mods == 0 && k.Key == ui.KeyEnter {
 				words := k.Text()
-				p.editDraft = words
+				p.setEditDraft(words)
 				if strings.TrimSpace(words) == "" && len(p.markedPNG) == 0 {
 					return true
 				}
 				if p.submitGalleryEdit(m, entry, words) {
 					k.SetText("")
-					p.editDraft = ""
+					p.setEditDraft("")
 				}
 				return true
 			}
 			return false
 		})
 
-		actBtn := ui.ButtonBase(c.Key("gallery-edit-action")).Size(28, 28).Radius(pal.RBtn).Shrink(0).Center()
-		switch {
-		case running:
-			bg := pal.Elevated
-			if actBtn.Hovered() {
-				bg = pal.CardHover
+		ui.Dynamic(func() {
+			_ = p.runningRev.Get()
+			_ = p.markedRev.Get()
+			draft := p.editDraftSig.Get()
+			running := p.isSessionRunning(entry.Record.SessionID)
+			ready := strings.TrimSpace(draft) != "" || len(p.markedPNG) > 0
+
+			switch {
+			case running:
+				actBtn := ui.ButtonBase().Key("gallery-edit-action").Group().
+					Label(m.CommonStop()).Tooltip(m.CommonStop()).
+					Style(
+						s.Width(28), s.Height(28), s.Radius(pal.RBtn), s.NoShrink(true),
+						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+						s.Background(pal.Elevated), s.Hover(s.Background(pal.CardHover)),
+						theme.HoverAttr(pal.Animating),
+					)
+				actBtn.Children(func() {
+					action.AnimatedIconGroup("gallery-edit-stop-ic", icons.Stop, 18, pal.Ink, reduced)
+				})
+				actBtn.OnClick(func() {
+					if p.shellHost.StopSession != nil && strings.TrimSpace(entry.Record.SessionID) != "" {
+						p.shellHost.StopSession(entry.Record.SessionID)
+					}
+				})
+			case ready:
+				actBtn := ui.ButtonBase().Key("gallery-edit-action").Group().
+					Label(m.GalleryEditSend()).Tooltip(m.GalleryEditSend()).
+					Style(
+						s.Width(28), s.Height(28), s.Radius(pal.RBtn), s.NoShrink(true),
+						s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+						s.Background(pal.Ink), s.Hover(s.Background(pal.Ink.Alpha(0.80))),
+						theme.HoverAttr(pal.Animating),
+					)
+				actBtn.Children(func() {
+					action.AnimatedIconGroup("gallery-edit-send-ic", icons.Send, 15, pal.Shell, reduced)
+				})
+				actBtn.OnClick(func() {
+					p.submitGalleryEdit(m, entry, p.editDraft)
+				})
+			default:
+				actBtn := ui.ButtonBase().Key("gallery-edit-action").Disabled(true).
+					Label(m.GalleryEditSend()).Tooltip(m.GalleryEditSend()).
+					Style(
+						s.Width(28), s.Height(28), s.Radius(pal.RBtn), s.NoShrink(true),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Background(pal.CardHover.Alpha(0.70)),
+					)
+				actBtn.Children(func() {
+					ui.Icon(icons.Send).Style(s.Width(15), s.Height(15), s.TextColor(pal.InkFaint))
+				})
 			}
-			pal.Hover(actBtn.Background(bg)).Cursor(ui.CursorPointer).
-				Label(m.CommonStop()).Tooltip(m.CommonStop())
-			actBtn.Children(func() {
-				ui.Icon(c, icons.Stop).Size(18, 18).TextColor(pal.Ink)
-			})
-			actBtn.OnClick(func() {
-				if p.shellHost.StopSession != nil && strings.TrimSpace(entry.Record.SessionID) != "" {
-					p.shellHost.StopSession(entry.Record.SessionID)
-				}
-			})
-		case ready:
-			bg := pal.Ink
-			if actBtn.Hovered() {
-				bg = pal.Ink.Alpha(0.80)
-			}
-			pal.Hover(actBtn.Background(bg)).Cursor(ui.CursorPointer).
-				Label(m.GalleryEditSend()).Tooltip(m.GalleryEditSend())
-			actBtn.Children(func() {
-				ui.Icon(c, icons.Send).Size(15, 15).TextColor(pal.Shell)
-			})
-			actBtn.OnClick(func() {
-				p.submitGalleryEdit(m, entry, p.editDraft)
-			})
-		default:
-			actBtn.Background(pal.CardHover.Alpha(0.70)).Disabled(true).
-				Label(m.GalleryEditSend()).Tooltip(m.GalleryEditSend())
-			actBtn.Children(func() {
-				ui.Icon(c, icons.Send).Size(15, 15).TextColor(pal.InkFaint)
-			})
-		}
+		})
 	})
 }
 
@@ -168,7 +213,7 @@ func (p *Plugin) submitGalleryEdit(m locales.Messages, entry domain.GalleryEntry
 	if text != "" && !p.sessionHasNonEmptyDraft(sid) && targetView != nil && !targetView.Loading && p.shellHost.SendMessageToViewWithDelivery != nil {
 		p.awaitEditFrom = entry.Record.MediaPath
 		p.awaitEditSince = time.Now()
-		p.editDraft = ""
+		p.setEditDraft("")
 		p.clearMarkedImage()
 		p.app.Overlays.ActivePluginRailPage = ""
 		if p.shellHost.OpenSession != nil {
@@ -186,7 +231,7 @@ func (p *Plugin) submitGalleryEdit(m locales.Messages, entry domain.GalleryEntry
 		return true
 	}
 
-	p.editDraft = ""
+	p.setEditDraft("")
 	p.clearMarkedImage()
 	p.app.Overlays.ActivePluginRailPage = ""
 	if p.shellHost.OpenSession != nil {

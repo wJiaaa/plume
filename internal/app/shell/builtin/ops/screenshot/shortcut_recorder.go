@@ -1,5 +1,5 @@
 // shortcut_recorder.go 实现对齐旧版 ShortcutRecorder.tsx 的实时按键录制控件：
-// 点击进入录制态并高亮提示，直接监听真实键盘组合键（优先读取 PhysicalKey 规避 macOS Option 变音），
+// 点击进入录制态并高亮提示，直接监听真实键盘组合键（优先读取 Physical 规避 macOS Option 变音），
 // 按 Esc 取消录制，按 Backspace / Delete 清空快捷键，失焦自动退出录制。
 package screenshot
 
@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -17,52 +18,67 @@ import (
 
 type shortcutRecorderState struct {
 	recording bool
-	handle    ui.Handle
+	el        ui.Element
+	recSig    *ui.Signal[bool]
+	focusSig  *ui.Signal[bool]
 }
 
-func buildShortcutRecorder(c *ui.Context, pal theme.Palette, m locales.Messages, st *shortcutRecorderState, value string, onChange func(string)) {
+func (st *shortcutRecorderState) stop() {
 	if st == nil {
 		return
 	}
-	if st.recording && !st.handle.Focused(c) {
-		st.recording = false
+	st.recording = false
+	if st.recSig != nil && st.recSig.Peek() {
+		st.recSig.Set(false)
+	}
+	if st.focusSig != nil && st.focusSig.Peek() {
+		st.focusSig.Set(false)
+	}
+}
+
+func buildShortcutRecorder(pal theme.Palette, m locales.Messages, st *shortcutRecorderState, value string, onChange func(string)) {
+	if st == nil {
+		return
+	}
+	recSig := ui.NewSignal(st.recording)
+	focusSig := ui.NewSignal(st.recording)
+	st.recSig = recSig
+	st.focusSig = focusSig
+
+	trimmed := strings.TrimSpace(value)
+	idleDisplay := m.ShotShortcutPress()
+	idleTextCol := pal.InkMuted
+	if trimmed != "" {
+		idleDisplay = domain.FormatShortcutLabel(trimmed, runtime.GOOS)
+		idleTextCol = pal.Ink
 	}
 
-	display := m.ShotShortcutPress()
-	textCol := pal.InkMuted
-	bg := pal.Input
-	borderCol := pal.Line
-	switch {
-	case st.recording:
-		display = m.ShotShortcutPressHint()
-		textCol = pal.Accent
-		bg = pal.AccentDim
-		borderCol = pal.Accent
-	case strings.TrimSpace(value) != "":
-		display = domain.FormatShortcutLabel(value, runtime.GOOS)
-		textCol = pal.Ink
-	}
+	btn := ui.ButtonBase().Key("shot-hk-recorder").Style(
+		s.MinWidth(148), s.Height(30), s.Padding(0, 12),
+		s.Radius(pal.RBtn), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(pal.Input), s.BorderWidth(1), s.BorderColor(pal.Line),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(pal.CardHover)),
+		s.When(recSig, s.Background(pal.AccentDim), s.BorderColor(pal.Accent)),
+	).Label(m.ShotShortcutPress()).Ref(&st.el).FocusBind(focusSig, true)
+	pal.Hover(btn)
 
-	btn := ui.ButtonBase(c.Key("shot-hk-recorder")).MinWidth(148).Height(30).Padding(0, 12).
-		Radius(pal.RBtn).Center().Background(bg).Border(1, borderCol).
-		Cursor(ui.CursorPointer).Label(m.ShotShortcutPress()).Bind(&st.handle)
-	if !st.recording && btn.Hovered() {
-		pal.Hover(btn.Background(pal.CardHover))
-	} else {
-		pal.Hover(btn)
-	}
-	btn.HandleInput(func(ev ui.InputEvent) bool {
-		if !st.recording || ev.Kind != ui.InputKeyDown {
+	btn.OnFocus(func(in bool) {
+		if !in && st.recording {
+			st.recording = false
+			recSig.Set(false)
+		}
+	})
+	btn.OnKey(func(ev ui.KeyEvent) bool {
+		if !st.recording {
 			return false
 		}
 		if ev.Key == ui.KeyEscape {
-			st.recording = false
-			st.handle.CancelFocus(c)
+			st.stop()
 			return true
 		}
 		if ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete {
-			st.recording = false
-			st.handle.CancelFocus(c)
+			st.stop()
 			if onChange != nil {
 				onChange("")
 			}
@@ -72,26 +88,39 @@ func buildShortcutRecorder(c *ui.Context, pal theme.Palette, m locales.Messages,
 		if acc == "" {
 			return true
 		}
-		st.recording = false
-		st.handle.CancelFocus(c)
+		st.stop()
 		if onChange != nil {
 			onChange(acc)
 		}
 		return true
 	})
 	btn.Children(func() {
-		ui.Text(c, display).FontSize(theme.FontCaption).FontFeatures("tnum").
-			FontWeight(theme.WeightMedium).TextColor(textCol).SingleLine()
+		ui.Text(func() string {
+			if recSig.Get() {
+				return m.ShotShortcutPressHint()
+			}
+			return idleDisplay
+		}).Style(
+			s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
+			s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+			s.TextColor(func() s.Color {
+				if recSig.Get() {
+					return pal.Accent
+				}
+				return idleTextCol
+			}),
+		)
 	})
 	btn.OnClick(func() {
 		st.recording = true
-		st.handle.Focus(c)
+		recSig.Set(true)
+		focusSig.Set(true)
 	})
 }
 
 // recordAcceleratorFromEvent 将真实按下事件转换为规范全局热键字符串（至少含一个修饰键，或 F1-F12 功能键）。
-func recordAcceleratorFromEvent(ev ui.InputEvent) string {
-	key := ev.PhysicalKey
+func recordAcceleratorFromEvent(ev ui.KeyEvent) string {
+	key := ev.Physical
 	if key == ui.KeyUnknown {
 		key = ev.Key
 	}

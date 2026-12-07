@@ -54,12 +54,12 @@ type Host struct {
 	AllDisplayProviders           func() []llm.ProviderConfig
 	ApplyComposerDraft            func(sessionID, text string, appendMode bool, attachPaths []string)
 	AttachFilePaths               func(paths []string)
-	CopyImageToClipboard          func(svc ui.Services, path string) error
+	CopyImageToClipboard          func(path string) error
 	HasAnnotateOpen               func() bool
 	MediaBitmapState              func(path string) (*ui.Bitmap, bool)
 	MediaThumbBitmapState         func(path string, maxSide int) (*ui.Bitmap, bool)
 	OpenAnnotateWithCallback      func(srcPath, sessionID string, onAttach func(rawPNG []byte))
-	OpenFilePreview               func(c *ui.Context, path string)
+	OpenFilePreview               func(path string)
 	OpenSession                   func(sessionID string)
 	RevealPath                    func(path string)
 	SendMessageToViewWithDelivery func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool)
@@ -84,33 +84,43 @@ type Plugin struct {
 	shellHost *Host
 	client    *imgclient.Client
 
-	rt       atomic.Pointer[imageRuntime]
-	store    atomic.Pointer[domain.Store]
-	hostSnap atomic.Pointer[hostConfigSnapshot]
-	running  sync.Map // sessionID -> struct{}
-	enabled  atomic.Bool
+	rt        atomic.Pointer[imageRuntime]
+	store     atomic.Pointer[domain.Store]
+	hostSnap  atomic.Pointer[hostConfigSnapshot]
+	running   sync.Map // sessionID -> struct{}
+	enabled   atomic.Bool
+	uiMounted atomic.Bool
 
 	// 以下为 UI 主线程独占状态（零锁）。
-	galleryScroll     ui.ScrollState
-	detailScroll      ui.ScrollState
+	galleryScroll     *ui.ScrollState
+	detailScroll      *ui.ScrollState
 	searchQuery       string
-	searchHandle      ui.Handle
-	searchFocused     bool
+	searchEl          ui.Element
 	openMedia         string
+	pendingDetailBack bool
 	panelWidth        float32
 	panelResizer      layout.EdgeResizerState
-	detailBackHandle  ui.Handle
+	detailBackEl      ui.Element
 	editDraft         string
-	editHandle        ui.Handle
+	editEl            ui.Element
 	markedPNG         []byte
 	markedBmp         *ui.Bitmap
-	copiedPromptUntil time.Time
 	awaitEditFrom     string
 	awaitEditSince    time.Time
 	flashCallID       string
 	flashMedia        string
 	flashUntil        time.Time
 	scrolledCall      string
+
+	// MyGo 1.0 响应式信号（仅 UI 主线程读写）。
+	uiRev           *ui.Signal[uint64]
+	searchQuerySig  *ui.Signal[string]
+	openMediaSig    *ui.Signal[string]
+	panelWidthSig   *ui.Signal[float32]
+	editDraftSig    *ui.Signal[string]
+	markedRev       *ui.Signal[uint64]
+	runningRev      *ui.Signal[uint64]
+	copiedPromptSig *ui.Signal[bool]
 }
 
 // New 构造绑定指定应用状态内核的 AI 生图与画廊内置插件实例。
@@ -173,6 +183,7 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 停用插件并清理瞬态 UI 状态。
 func (p *Plugin) Deactivate(context.Context) error {
 	p.enabled.Store(false)
+	p.uiMounted.Store(false)
 	old := p.rt.Swap(nil)
 	p.hostSnap.Store(nil)
 	p.running.Range(func(k, _ any) bool {
@@ -181,8 +192,8 @@ func (p *Plugin) Deactivate(context.Context) error {
 	})
 
 	p.openMedia = ""
+	p.pendingDetailBack = false
 	p.searchQuery = ""
-	p.searchFocused = false
 	p.editDraft = ""
 	p.clearDetailTransient()
 	p.awaitEditFrom = ""
@@ -247,15 +258,28 @@ func (p *Plugin) OnSessionEvent(ev stateplugins.SessionEvent) {
 	switch ev.Kind {
 	case stateplugins.EventTurnStarted:
 		p.running.Store(sid, struct{}{})
+		p.dispatchUI(p.bumpRunning)
 		p.requestRepaint()
 	case stateplugins.EventTurnFinished:
 		p.running.Delete(sid)
+		p.dispatchUI(p.bumpRunning)
 		p.requestRepaint()
 	case stateplugins.EventSessionDeleted:
 		p.running.Delete(sid)
 		if st := p.Store(); st != nil {
 			_, _ = st.DeleteBySession(sid)
 		}
+		p.dispatchUI(func() {
+			if p.openMedia != "" {
+				if st := p.Store(); st != nil {
+					idx := domain.IndexRecords(st.ListTopLevelRecords())
+					if _, ok := idx.ByMedia[p.openMedia]; !ok {
+						p.closeGalleryDetail()
+					}
+				}
+			}
+			p.bumpRunning()
+		})
 		p.requestRepaint()
 	}
 }
@@ -282,31 +306,6 @@ func (p *Plugin) resolveDataDir(ctx stateplugins.HostContext) string {
 		return p.app.DataDir
 	}
 	return ""
-}
-
-func (p *Plugin) requestRepaint() {
-	if rt := p.rt.Load(); rt != nil && rt.host != nil {
-		rt.host.RequestRepaint()
-		return
-	}
-	if p.app != nil && p.app.RT != nil {
-		p.app.RT.PostUI(func() {})
-	}
-}
-
-func cloneProviderConfigs(src []llm.ProviderConfig) []llm.ProviderConfig {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]llm.ProviderConfig, len(src))
-	for i, prov := range src {
-		cp := prov
-		if len(prov.Models) > 0 {
-			cp.Models = append([]llm.ProviderModel(nil), prov.Models...)
-		}
-		out[i] = cp
-	}
-	return out
 }
 
 // syncHostSnapshotOnUI 仅在 UI 主线程抓取生图所需的配置、供应商与会话元数据只读快照，

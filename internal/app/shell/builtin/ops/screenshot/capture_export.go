@@ -111,6 +111,7 @@ func (p *Plugin) downloadCaptureToDesktop(m locales.Messages, sess *captureSessi
 	if err != nil {
 		sess.downloading = false
 		sess.toast = &overlayToast{text: m.ShotToastSaveFailed(), detail: err.Error(), failed: true}
+		sess.bump()
 		p.requestRepaint()
 		return
 	}
@@ -119,12 +120,14 @@ func (p *Plugin) downloadCaptureToDesktop(m locales.Messages, sess *captureSessi
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		sess.downloading = false
 		sess.toast = &overlayToast{text: m.ShotToastSaveFailed(), detail: err.Error(), failed: true}
+		sess.bump()
 		p.requestRepaint()
 		return
 	}
 	if err := os.WriteFile(dst, raw, 0o644); err != nil {
 		sess.downloading = false
 		sess.toast = &overlayToast{text: m.ShotToastSaveFailed(), detail: err.Error(), failed: true}
+		sess.bump()
 		p.requestRepaint()
 		return
 	}
