@@ -100,6 +100,7 @@ type Plugin struct {
 	panelWidth        float32
 	panelResizer      layout.EdgeResizerState
 	detailBackHandle  ui.Handle
+	detailMotion      galleryDetailMotion
 	editDraft         string
 	editHandle        ui.Handle
 	markedPNG         []byte
@@ -181,6 +182,7 @@ func (p *Plugin) Deactivate(context.Context) error {
 	})
 
 	p.openMedia = ""
+	p.detailMotion.reset()
 	p.searchQuery = ""
 	p.searchFocused = false
 	p.editDraft = ""

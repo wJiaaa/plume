@@ -259,6 +259,7 @@ func (p *Plugin) openInGallery(rec domain.Record) {
 		media = ""
 	}
 	p.openMedia = media
+	p.detailMotion.settleOpen()
 	p.editDraft = ""
 	p.clearDetailTransient()
 	p.app.AgentRuntime.LeaveExtensions()
@@ -336,18 +337,11 @@ func (p *Plugin) clearDetailTransient() {
 }
 
 func (p *Plugin) openGalleryMedia(mediaPath string) {
-	wasClosed := p.openMedia == ""
-	p.openMedia = filepath.Base(strings.TrimSpace(mediaPath))
-	p.clearDetailTransient()
-	if wasClosed && p.openMedia != "" {
-		p.detailBackHandle.Focus()
-	}
+	p.openGalleryMediaSettled(mediaPath)
 }
 
 func (p *Plugin) closeGalleryDetail() {
-	p.openMedia = ""
-	p.editDraft = ""
-	p.clearDetailTransient()
+	p.closeGalleryDetailNow()
 }
 
 // ListStartPaneImages 返回当前会话产生的 AI 生图产物摘要（按最近优先），供开始页「产物」分区展示。

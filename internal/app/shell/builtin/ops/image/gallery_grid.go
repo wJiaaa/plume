@@ -69,6 +69,7 @@ func (p *Plugin) buildGalleryGrid(
 		targetH = galleryTargetN
 	}
 	now := c.Now()
+	p.detailMotion.beginTileFrame()
 
 	ui.Column(c.Key("gallery-grid")).FillWidth().Children(func() {
 		for _, sec := range sections {
@@ -121,11 +122,21 @@ func (p *Plugin) buildGalleryTile(
 	sessTitle := p.liveSessionTitle(entry.Record)
 	whiteText := ui.RGBA(255, 255, 255, 0.96)
 
+	tileBg := pal.Card
+	hideForFlight := p.detailMotion.hidesTile(media)
+	if hideForFlight {
+		tileBg = ui.Transparent
+	}
 	tile := ui.ButtonBase(c.Key("gtile-" + media)).Width(tileW).Height(tileH).Shrink(0).
-		Radius(pal.RBtn).Background(pal.Card).Clip().Cursor(ui.CursorPointer).Label(words)
-	hovered := tile.Hovered() || tile.FocusWithin()
+		Radius(pal.RBtn).Background(tileBg).Clip().Cursor(ui.CursorPointer).Label(words)
+	tileRect := tile.Bounds()
+	p.detailMotion.recordTileBounds(media, tileRect)
+	hovered := !hideForFlight && (tile.Hovered() || tile.FocusWithin())
 
 	tile.Children(func() {
+		if hideForFlight {
+			return
+		}
 		imgWrap := ui.Box(c.Key("gtile-img-" + media)).Absolute().Fill().IgnoreInput(true)
 		scale := float32(1.0)
 		if hovered {
@@ -185,6 +196,6 @@ func (p *Plugin) buildGalleryTile(
 	})
 
 	tile.OnClick(func() {
-		p.openGalleryMedia(media)
+		p.openGalleryMediaFrom(media, tileRect, pal.RBtn, c.Now(), reduced)
 	})
 }

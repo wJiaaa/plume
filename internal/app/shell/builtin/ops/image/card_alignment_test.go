@@ -285,4 +285,23 @@ func TestCardCompletedCaptionHoverAnnotateMultiLightboxAndErrorFallback(t *testi
 	if app.Overlays.Lightbox.Images[1].OnAttach == nil {
 		t.Fatal("expected lightbox image to carry OnAttach callback for annotation lineage")
 	}
+
+	// 独立会话窗内点击生图卡片必须把灯箱归属到独立窗格 PaneID，不得串弹到主窗。
+	app.Overlays.Lightbox = nil
+	popTester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c.Key("proot")).Fill().Padding(12).Children(func() {
+			plg.BuildToolCard(c, pal, m, stateplugins.ToolCardReq{
+				PaneID: "popout:s1", CallID: "c-pop", ToolName: domain.ToolName, Done: true, Details: detMultiBytes, Width: 880,
+			})
+		})
+	}, 960, 420)
+	popTester.SetLocale("zh-Hans")
+	popTester.Frame()
+	if err := popTester.Click(m.ImgGenMenuView()); err != nil {
+		t.Fatalf("click image card in popout failed: %v", err)
+	}
+	popTester.Frame()
+	if app.Overlays.Lightbox == nil || app.Overlays.Lightbox.PaneID != "popout:s1" || len(app.Overlays.Lightbox.Images) != 2 {
+		t.Fatalf("expected popout image card lightbox bound to popout:s1 with 2 images, got %+v", app.Overlays.Lightbox)
+	}
 }

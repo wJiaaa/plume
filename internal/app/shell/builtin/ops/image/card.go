@@ -140,7 +140,7 @@ func (p *Plugin) buildCompletedCard(c *ui.Context, pal theme.Palette, m locales.
 	fallbackRatio := parseRunningProgress(req, st.MountedAt).Ratio
 	row.Children(func() {
 		for i, rec := range det.Records {
-			p.buildCompletedShot(c, pal, m, req.CallID, i, det.Records, rec, fallbackRatio, maxW, st, flashing, reduced)
+			p.buildCompletedShot(c, pal, m, req.PaneID, req.CallID, i, det.Records, rec, fallbackRatio, maxW, st, flashing, reduced)
 		}
 	})
 }
@@ -149,7 +149,7 @@ func (p *Plugin) buildCompletedShot(
 	c *ui.Context,
 	pal theme.Palette,
 	m locales.Messages,
-	callID string,
+	paneID, callID string,
 	idx int,
 	allRecs []domain.Record,
 	rec domain.Record,
@@ -214,6 +214,7 @@ func (p *Plugin) buildCompletedShot(
 		}
 	})
 
+	tileRect := tile.Bounds()
 	hovered := tile.Hovered() || tile.FocusWithin()
 	tile.Children(func() {
 		if failed {
@@ -227,7 +228,7 @@ func (p *Plugin) buildCompletedShot(
 		openBtn := ui.ButtonBase(c.Key("imggen-open-" + rec.ID)).Absolute().Fill().
 			Cursor(ui.CursorPointer).Label(m.ImgGenMenuView())
 		openBtn.Children(func() {
-			if !loaded {
+			if !loaded || anim.LightboxOwnsSource(c, rec.MediaPath) {
 				return
 			}
 			if st.LoadedAt == nil {
@@ -259,7 +260,7 @@ func (p *Plugin) buildCompletedShot(
 				}
 			}
 		})
-		openBtn.OnClick(func() { p.openCardLightbox(m, allRecs, idx) })
+		openBtn.OnClick(func() { p.openCardLightboxFor(c, paneID, m, allRecs, idx, tileRect, pal.RCard) })
 
 		if loaded && hovered {
 			buildCardHoverActionBar(c, pal, m, rec, func() {

@@ -41,6 +41,15 @@ func cardRevealMenuLabel(m locales.Messages) string {
 
 // openCardLightbox 将本次调用的全部图片一并送入全屏灯箱（支持多图翻页与灯箱内标注回传血缘）。
 func (p *Plugin) openCardLightbox(m locales.Messages, recs []domain.Record, index int) {
+	p.openCardLightboxFor(nil, "", m, recs, index, ui.Rect{}, 0)
+}
+
+func (p *Plugin) openCardLightboxFrom(m locales.Messages, recs []domain.Record, index int, originRect ui.Rect, originRadius float32) {
+	p.openCardLightboxFor(nil, "", m, recs, index, originRect, originRadius)
+}
+
+// openCardLightboxFor 按触发窗格归属打开生图卡片多图灯箱（独立会话窗内自动归属独立窗，不串弹到主窗）。
+func (p *Plugin) openCardLightboxFor(c *ui.Context, paneID string, m locales.Messages, recs []domain.Record, index int, originRect ui.Rect, originRadius float32) {
 	if p.app == nil || len(recs) == 0 {
 		return
 	}
@@ -72,7 +81,13 @@ func (p *Plugin) openCardLightbox(m locales.Messages, recs []domain.Record, inde
 	if index >= len(imgs) {
 		index = 0
 	}
-	p.app.OpenImageLightbox(imgs, index)
+	imgs[index].OriginRect = originRect
+	imgs[index].OriginRadius = originRadius
+	targetPane := strings.TrimSpace(paneID)
+	if targetPane == "" && c != nil {
+		targetPane = state.WindowPopoutPaneID(c)
+	}
+	p.app.OpenImageLightboxFor(targetPane, imgs, index)
 }
 
 // editCardImageWithAnnotate 点击卡片悬停「编辑」时直达原图标注浮层；标注完成后回填来源会话输入框并建立谱系。
@@ -161,7 +176,7 @@ func (p *Plugin) openCardImageInTab(c *ui.Context, m locales.Messages, rec domai
 		p.shellHost.OpenFilePreview(c, full)
 		return
 	}
-	p.openCardLightbox(m, []domain.Record{rec}, 0)
+	p.openCardLightboxFor(c, "", m, []domain.Record{rec}, 0, ui.Rect{}, 0)
 }
 
 // revealCardImageInFileManager 在系统文件管理器（访达/资源管理器）中定位托管图片。

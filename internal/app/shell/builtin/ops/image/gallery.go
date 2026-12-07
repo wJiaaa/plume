@@ -100,9 +100,12 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 		p.searchQuery = ""
 	}
 
+	p.detailMotion.syncBuild(c, hasOpened, reduced)
+
 	ui.Box(c.Key("gallery-page")).Fill().Background(pal.Shell).Children(func() {
 		// 第一层：相册层始终挂载，打开详情时仅忽略输入以保留滚动位。
 		album := ui.Column(c.Key("gallery-album")).Absolute().Fill()
+		p.detailMotion.albumBounds = album.Bounds()
 		if hasOpened {
 			album.IgnoreInput(true)
 		}
@@ -129,9 +132,11 @@ func (p *Plugin) BuildRailPage(c *ui.Context, pal theme.Palette, m locales.Messa
 			})
 		})
 
-		// 第二层：全页作品详情覆盖层。
+		// 第二层：全页作品详情覆盖层（含关闭飞回缩略图阶段的只读退场层）。
 		if hasOpened {
-			p.buildGalleryDetail(c, pal, m, opened, idx, shown, narrow, width, height, reduced)
+			p.buildGalleryDetail(c, pal, m, opened, idx, shown, narrow, width, height, reduced, false)
+		} else if p.detailMotion.closingActive() {
+			p.buildGalleryDetail(c, pal, m, p.detailMotion.closingEntry, idx, shown, narrow, width, height, reduced, true)
 		}
 	})
 }
