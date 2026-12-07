@@ -23,6 +23,31 @@ func draftKey(owner, docID string) string {
 	return owner + "\x00" + docID
 }
 
+func (d *draftState) clearFieldError(id string) {
+	if d == nil {
+		return
+	}
+	delete(d.fieldErrors, id)
+	d.validationError = ""
+}
+
+func (d *draftState) textPtr(n uischema.Node) *string {
+	if d == nil {
+		v, _ := n.StringValue()
+		return &v
+	}
+	if d.textValues == nil {
+		d.textValues = make(map[string]*string)
+	}
+	ptr := d.textValues[n.ID]
+	if ptr == nil {
+		v, _ := n.StringValue()
+		ptr = &v
+		d.textValues[n.ID] = ptr
+	}
+	return ptr
+}
+
 func (st *State) syncDraft(key string, s Surface) {
 	draft := st.drafts[key]
 	if draft == nil || draft.generation != s.Generation || draft.revision != s.Revision {

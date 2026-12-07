@@ -88,9 +88,9 @@ func (st *State) BuildNativeSettings(c *ui.Context, p Palette, owner string) boo
 	if len(items) == 0 {
 		return false
 	}
-	ui.Column(c.Key("pslot-settings-" + owner)).FillWidth().Gap(theme.Space10).Children(func() {
+	ui.Column(c.Key("pslot-settings-" + owner)).FillWidth().Gap(theme.Space12).Children(func() {
 		for _, s := range items {
-			st.BuildSurfaceCard(c, p, s)
+			st.buildNativeSettingsSurface(c, p, s)
 		}
 	})
 	return true

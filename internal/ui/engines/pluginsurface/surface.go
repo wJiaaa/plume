@@ -1,6 +1,6 @@
 // Package pluginsurface 承载编译期隔离的原生轻槽位插件 UI 投影状态、渲染引擎与零 IPC 工具行求值器。
 // 本包仅依赖 mygo/ui、internal/ui/{tokens,atoms,molecules} 与 pkg/uischema，严禁引用 *app、业务领域包、plugin/host 或 pluginsdk；
-// 动作草稿与校验见 action.go，原生槽位与节点渲染见 render.go、render_nodes.go、render_controls.go，零 IPC 工具行求值见 toolline.go。
+// 动作草稿与校验见 action.go，原生槽位与节点渲染见 render.go、render_nodes.go、render_controls.go，原生设置页模型与渲染见 settings_model.go、render_settings.go、render_settings_controls.go，零 IPC 工具行求值见 toolline.go。
 package pluginsurface
 
 import (
@@ -32,6 +32,7 @@ type State struct {
 	surfaces          []Surface
 	bySlot            map[uischema.SlotKind][]Surface
 	drafts            map[string]*draftState
+	settingsUI        map[string]*nativeSettingsUIState
 	toolRulesByOwner  map[string][]uischema.ToolLineRule
 	toolRuleOwners    []string
 	toolRuleIndex     map[string]uischema.ToolLineRule
@@ -107,6 +108,7 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 		st.surfaces = nil
 		st.bySlot = nil
 		st.drafts = nil
+		st.settingsUI = nil
 		return
 	}
 	next := make([]Surface, len(surfaces))
@@ -131,8 +133,28 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 			delete(st.drafts, k)
 		}
 	}
+	for k := range st.settingsUI {
+		if _, ok := alive[k]; !ok {
+			delete(st.settingsUI, k)
+		}
+	}
 	st.surfaces = next
 	st.bySlot = bySlot
+}
+
+func (st *State) settingsUIState(key string) *nativeSettingsUIState {
+	if st == nil {
+		return &nativeSettingsUIState{}
+	}
+	if st.settingsUI == nil {
+		st.settingsUI = make(map[string]*nativeSettingsUIState)
+	}
+	uiSt := st.settingsUI[key]
+	if uiSt == nil {
+		uiSt = &nativeSettingsUIState{}
+		st.settingsUI[key] = uiSt
+	}
+	return uiSt
 }
 
 // Surfaces 返回当前已投影的全部原生轻槽位快照副本（按 Priority 升序 + Owner + Document.ID 排序）。
