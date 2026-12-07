@@ -15,6 +15,7 @@ import (
 	webbrowser "plume/internal/app/shell/builtin/web/browser"
 	webpreview "plume/internal/app/shell/builtin/web/preview"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
@@ -104,52 +105,50 @@ func CollectStartPanePlugins(a *state.App, sessionID, cwd string, m locales.Mess
 }
 
 // OpenBrowserOmnibox 将开始页搜索/网址输入交给内置浏览器打开或搜索，失败时通过 Toast 反馈。
-func OpenBrowserOmnibox(a *state.App, c *ui.Context, sessionID, cwd, raw string) {
+func OpenBrowserOmnibox(a *state.App, sessionID, cwd, raw string) {
 	if bp, ok := enabledPlugin[*webbrowser.Plugin](a, "plume.browser"); ok {
 		if err := bp.OpenOmniboxInPanel(sessionID, cwd, raw); err != nil && a != nil {
 			a.PushToast(ui.Toast{Title: fmt.Sprintf("%v", err), Type: "error"})
 		}
-		if c != nil {
-			c.Invalidate()
+		if a != nil {
+			a.Signals.Notify(kit.DomainPanel)
 		}
 	}
 }
 
 // OpenPullRequest 从开始页直达拉取请求页并选中指定 PR。
-func OpenPullRequest(a *state.App, c *ui.Context, prKey string) {
+func OpenPullRequest(a *state.App, prKey string) {
 	if prp, ok := enabledPlugin[*vcspullrequests.Plugin](a, "plume.pull-requests"); ok {
-		prp.OpenPullRequestsPage(c, prKey)
+		prp.OpenPullRequestsPage(prKey)
 	}
 }
 
 // OpenSubagentTask 从开始页直达子 Agent 面板并定位选中指定子任务。
-func OpenSubagentTask(a *state.App, c *ui.Context, sessionID, taskID string) {
+func OpenSubagentTask(a *state.App, sessionID, taskID string) {
 	if sap, ok := enabledPlugin[*collabsubagents.Plugin](a, "plume.subagents"); ok {
-		sap.OpenPanelForTask(c, sessionID, taskID)
+		sap.OpenPanelForTask(sessionID, taskID)
 	}
 }
 
 // OpenSideChatSession 从开始页激活或恢复打开绑定到指定侧边子会话 ID 的侧边聊天标签。
-func OpenSideChatSession(a *state.App, c *ui.Context, parentID, sideID string) {
+func OpenSideChatSession(a *state.App, parentID, sideID string) {
 	if scp, ok := enabledPlugin[*collabsidechat.Plugin](a, "plume.side-chat"); ok {
-		scp.OpenSideSession(c, parentID, sideID)
+		scp.OpenSideSession(parentID, sideID)
 	}
 }
 
 // OpenPreviewArtifact 从开始页在右侧交互预览面板中激活指定快照产物。
-func OpenPreviewArtifact(a *state.App, c *ui.Context, sessionID, snapID string) {
+func OpenPreviewArtifact(a *state.App, sessionID, snapID string) {
 	if pvp, ok := enabledPlugin[*webpreview.Plugin](a, "plume.preview"); ok {
-		pvp.OpenSnapshotInPanel(c, sessionID, snapID)
+		pvp.OpenSnapshotInPanel(sessionID, snapID)
 	}
 }
 
 // OpenRailPage 从开始页「插件 >」菜单导航到指定插件独立工作区页。
-func OpenRailPage(a *state.App, c *ui.Context, pageID string) {
+func OpenRailPage(a *state.App, pageID string) {
 	if a == nil || strings.TrimSpace(pageID) == "" {
 		return
 	}
 	a.OpenPluginRailPage(strings.TrimSpace(pageID))
-	if c != nil {
-		c.Invalidate()
-	}
+	a.Signals.Notify(kit.DomainLayout)
 }

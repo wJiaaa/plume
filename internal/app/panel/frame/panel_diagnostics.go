@@ -139,12 +139,6 @@ func (a *view) openSubagentFromTasks(sessionID, taskID string) {
 				opener.OpenPanelForTask(sessionID, taskID)
 				return
 			}
-			if opener, ok := plug.(interface {
-				OpenPanelForTask(*ui.Context, string, string)
-			}); ok {
-				opener.OpenPanelForTask(currentUIContext(), sessionID, taskID)
-				return
-			}
 		}
 	}
 	a.launchPluginPanelKind(state.PanelTabKind("subagents"))

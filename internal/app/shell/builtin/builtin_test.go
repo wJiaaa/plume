@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
@@ -765,7 +764,7 @@ func TestDefaultBuiltinPluginsPreserveNilHostCallbacks(t *testing.T) {
 type facadeSlotStub struct {
 	openFn func(rawURL, sessionID string, forceExternal bool) (bool, error)
 	noteFn func(sessionID string) (stateplugins.SessionDeleteNote, bool)
-	chipFn func(c *ui.Context, p theme.Palette, sessionID string)
+	chipFn func(p theme.Palette, sessionID string)
 }
 
 func (s *facadeSlotStub) OpenLink(rawURL, sessionID string, forceExternal bool) (bool, error) {
@@ -782,9 +781,9 @@ func (s *facadeSlotStub) SessionDeleteNote(sessionID string) (stateplugins.Sessi
 	return stateplugins.SessionDeleteNote{}, false
 }
 
-func (s *facadeSlotStub) BuildComposerChips(c *ui.Context, p theme.Palette, sessionID string) {
+func (s *facadeSlotStub) BuildComposerChips(p theme.Palette, sessionID string) {
 	if s.chipFn != nil {
-		s.chipFn(c, p, sessionID)
+		s.chipFn(p, sessionID)
 	}
 }
 
@@ -1043,7 +1042,7 @@ func TestBuildComposerChipsRendersAllActiveContributors(t *testing.T) {
 			priority: 25,
 		},
 		facadeSlotStub: facadeSlotStub{
-			chipFn: func(_ *ui.Context, _ theme.Palette, sid string) {
+			chipFn: func(_ theme.Palette, sid string) {
 				rendered = append(rendered, "plume.chip-main:"+sid)
 			},
 		},
@@ -1059,7 +1058,7 @@ func TestBuildComposerChipsRendersAllActiveContributors(t *testing.T) {
 			Priority: 5,
 			Enabled:  func() bool { return false },
 			Contributor: &facadeSlotStub{
-				chipFn: func(_ *ui.Context, _ theme.Palette, sid string) {
+				chipFn: func(_ theme.Palette, sid string) {
 					rendered = append(rendered, "ext.chip-off:"+sid)
 				},
 			},
@@ -1068,7 +1067,7 @@ func TestBuildComposerChipsRendersAllActiveContributors(t *testing.T) {
 			ID:       "ext.chip-first",
 			Priority: 10,
 			Contributor: &facadeSlotStub{
-				chipFn: func(_ *ui.Context, _ theme.Palette, sid string) {
+				chipFn: func(_ theme.Palette, sid string) {
 					rendered = append(rendered, "ext.chip-first:"+sid)
 				},
 			},
@@ -1077,21 +1076,21 @@ func TestBuildComposerChipsRendersAllActiveContributors(t *testing.T) {
 			ID:       "ext.chip-last",
 			Priority: 40,
 			Contributor: &facadeSlotStub{
-				chipFn: func(_ *ui.Context, _ theme.Palette, sid string) {
+				chipFn: func(_ theme.Palette, sid string) {
 					rendered = append(rendered, "ext.chip-last:"+sid)
 				},
 			},
 		},
 	)
 
-	BuildComposerChips(a, nil, theme.Palette{}, "sess-42")
+	BuildComposerChips(a, theme.Palette{}, "sess-42")
 	want := []string{"ext.chip-first:sess-42", "plume.chip-main:sess-42", "ext.chip-last:sess-42"}
 	if !slices.Equal(rendered, want) {
 		t.Fatalf("BuildComposerChips rendered = %v, want %v", rendered, want)
 	}
 
 	rendered = nil
-	BuildWorktreeComposerBar(a, nil, theme.Palette{}, "sess-99")
+	BuildWorktreeComposerBar(a, theme.Palette{}, "sess-99")
 	wantCompat := []string{"ext.chip-first:sess-99", "plume.chip-main:sess-99", "ext.chip-last:sess-99"}
 	if !slices.Equal(rendered, wantCompat) {
 		t.Fatalf("BuildWorktreeComposerBar rendered = %v, want %v", rendered, wantCompat)
@@ -1101,7 +1100,7 @@ func TestBuildComposerChipsRendersAllActiveContributors(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered = nil
-	BuildComposerChips(a, nil, theme.Palette{}, "sess-7")
+	BuildComposerChips(a, theme.Palette{}, "sess-7")
 	wantAfterDisable := []string{"ext.chip-first:sess-7", "ext.chip-last:sess-7"}
 	if !slices.Equal(rendered, wantAfterDisable) {
 		t.Fatalf("BuildComposerChips after disable = %v, want %v", rendered, wantAfterDisable)
