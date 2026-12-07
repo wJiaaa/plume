@@ -2,6 +2,7 @@
 package display
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -13,32 +14,32 @@ type DividerRowSpec struct {
 	Icon   *ui.SVG
 	Text   string
 	Detail string
-	Color  ui.Color
+	Color  s.Color
 }
 
 // DividerRow 渲染一行左右 1px 浅细线夹居中图标和简短标签的静音分隔条。
-func DividerRow(c *ui.Context, p theme.Palette, spec DividerRowSpec) ui.Element {
+func DividerRow(p theme.Palette, spec DividerRowSpec) ui.Element {
 	fg := spec.Color
-	if fg.A == 0 {
+	if !fg.IsSet() || fg.A == 0 {
 		fg = p.InkFaint
 	}
-	row := ui.Row(c.Key(spec.Key)).FillWidth().AlignItems(ui.Center).Gap(theme.Space10).Padding(theme.Space4, 0)
+	row := ui.Row().Key(spec.Key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.Padding(theme.Space4, 0))
 	row.Children(func() {
-		ui.Box(c).Grow(1).MinWidth(16).Height(1).Background(p.LineSoft)
-		ui.Row(c).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
+		ui.Box().Style(s.Grow(1), s.MinWidth(16), s.Height(1), s.Background(p.LineSoft))
+		ui.Row().Style(s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			if spec.Icon != nil {
-				ui.Icon(c, spec.Icon).Size(12, 12).TextColor(fg).Shrink(0)
+				ui.Icon(spec.Icon).Style(s.Width(12), s.Height(12), s.TextColor(fg), s.NoShrink(true))
 			}
 			tip := spec.Detail
 			if tip == "" {
 				tip = spec.Text
 			}
-			t := ui.Text(c, spec.Text).FontSize(11.5).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
+			t := ui.Text(spec.Text).Style(s.FontSize(11.5), s.TextColor(fg), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			if tip != "" {
 				t.Tooltip(tip)
 			}
 		})
-		ui.Box(c).Grow(1).MinWidth(16).Height(1).Background(p.LineSoft)
+		ui.Box().Style(s.Grow(1), s.MinWidth(16), s.Height(1), s.Background(p.LineSoft))
 	})
 	return row
 }

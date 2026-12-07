@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
@@ -12,7 +13,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func countDistinctPixels(img *image.RGBA, rect ui.Rect, bg ui.Color) int {
+func countDistinctPixels(img *image.RGBA, rect ui.Rect, bg s.Color) int {
 	if img == nil {
 		return 0
 	}
@@ -50,55 +51,58 @@ func TestInlineChipParagraphInteractCopyAndRender(t *testing.T) {
 	menuOpened := false
 	menuActionChosen := false
 
-	var paraID uint64
-	var chipMap map[uint64]map[int]string
-	dark := false
+	var paraEl ui.Element
+	var chipMap map[ui.Element]map[int]string
+	dark := ui.NewSignal(false)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(dark, theme.AccentBlue, 0)
-		c.Root().Background(p.Shell)
-		host := ui.Box(c.Key("host")).Width(360).Padding(12).Background(p.BubbleUserBg).Selectable()
-		chipMap = map[uint64]map[int]string{}
-		host.Children(func() {
-			el, m := InlineChipParagraph(c, p, InlineChipParagraphSpec{
-				Key:          "bubble-p",
-				FontSize:     14,
-				LineHeight:   24.0 / 14.0,
-				MaxChipW:     240,
-				TextColor:    p.Ink,
-				ReduceMotion: true,
-				Segments: []InlineChipSegment{
-					{Chip: &InlineChipItem{
-						Key:       "chip-folder",
-						Label:     "文件",
-						Icon:      icons.Folder,
-						IconColor: theme.AttachmentKindColor("folder", p),
-						OnClick:   func() { clicked = true },
-						ContextMenu: func(menu *ui.Menu) {
-							menuOpened = true
-							if menu.Item("打开").Chosen() {
-								menuActionChosen = true
-							}
-						},
-					}},
-					{Text: " 看下这个目录 "},
-					{Chip: &InlineChipItem{
-						Key:       "chip-zip",
-						Label:     "very-long-archive-name-for-truncation-verification.zip",
-						Tooltip:   "仅文件名",
-						Icon:      icons.FileArchive,
-						IconColor: theme.AttachmentKindColor("archive", p),
-						Muted:     true,
-					}},
-				},
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Dynamic(func() {
+			p := theme.Compute(dark.Get(), theme.AccentBlue, 0)
+			c.Root().Style(s.Background(p.Shell))
+			host := ui.Box().Key("host").Style(s.Width(360), s.Padding(12), s.Background(p.BubbleUserBg)).Selectable()
+			chipMap = map[ui.Element]map[int]string{}
+			host.Children(func() {
+				el, m := InlineChipParagraph(p, InlineChipParagraphSpec{
+					Key:          "bubble-p",
+					FontSize:     14,
+					LineHeight:   24.0 / 14.0,
+					MaxChipW:     240,
+					TextColor:    p.Ink,
+					ReduceMotion: true,
+					Segments: []InlineChipSegment{
+						{Chip: &InlineChipItem{
+							Key:       "chip-folder",
+							Label:     "文件",
+							Icon:      icons.Folder,
+							IconColor: theme.AttachmentKindColor("folder", p),
+							OnClick:   func() { clicked = true },
+							ContextMenu: func(menu *ui.Menu) {
+								menuOpened = true
+								menu.Item("打开").OnClick(func() {
+									menuActionChosen = true
+								})
+							},
+						}},
+						{Text: " 看下这个目录 "},
+						{Chip: &InlineChipItem{
+							Key:       "chip-zip",
+							Label:     "very-long-archive-name-for-truncation-verification.zip",
+							Tooltip:   "仅文件名",
+							Icon:      icons.FileArchive,
+							IconColor: theme.AttachmentKindColor("archive", p),
+							Muted:     true,
+						}},
+					},
+				})
+				paraEl = el
+				if len(m) > 0 {
+					chipMap[paraEl] = m
+				}
 			})
-			paraID = el.ID()
-			if len(m) > 0 {
-				chipMap[paraID] = m
-			}
-		})
-		host.CopyData(func(parts []ui.SelectedText) transfer.Data {
-			return CopyDataForSelection(parts, chipMap)
+			host.CopyData(func(parts []ui.SelectedText) transfer.Data {
+				return CopyDataForSelection(parts, chipMap)
+			})
 		})
 	}, 420, 160)
 
@@ -115,7 +119,7 @@ func TestInlineChipParagraphInteractCopyAndRender(t *testing.T) {
 		t.Fatal("左键单击内联芯片未触发 OnClick")
 	}
 
-	tt.RightClickAt(folderRect.X+folderRect.W/2, folderRect.Y+folderRect.H/2)
+	tt.RightClickAt(ui.Point{X: folderRect.X + folderRect.W/2, Y: folderRect.Y + folderRect.H/2})
 	tt.Frame()
 	if !menuOpened {
 		t.Fatal("右键内联芯片未弹出 ContextMenu")
@@ -131,8 +135,8 @@ func TestInlineChipParagraphInteractCopyAndRender(t *testing.T) {
 	// 2. 选区格式化：U+FFFC 按 chipMap 还原为【label】，普通链接 U+FFFC/U+2060 被剥离。
 	fullText := "\uFFFC 看下这个目录 \uFFFC"
 	formatted := FormatSelectedTexts([]ui.SelectedText{
-		{ID: paraID, Text: fullText, Start: 0, End: len([]rune(fullText))},
-		{ID: 999999, Text: "See \uFFFC\u2060docs", Start: 0, End: len([]rune("See \uFFFC\u2060docs"))},
+		{Element: paraEl, Text: fullText, Start: 0, End: len([]rune(fullText))},
+		{Element: ui.Element{}, Text: "See \uFFFC\u2060docs", Start: 0, End: len([]rune("See \uFFFC\u2060docs"))},
 	}, chipMap)
 	want := "【文件】 看下这个目录 【very-long-archive-name-for-truncation-verification.zip】\nSee docs"
 	if formatted != want {
@@ -140,14 +144,14 @@ func TestInlineChipParagraphInteractCopyAndRender(t *testing.T) {
 	}
 
 	// 3. 超长文件名中间截断必须保留 .zip 扩展名。
-	disp, _, _, _ := truncateInlineChipLabel("very-long-archive-name-for-truncation-verification.zip", 120, ui.Font{Size: 14, LineHeight: 1})
-	if !strings.HasSuffix(disp, ".zip") || !strings.Contains(disp, "…") {
-		t.Fatalf("超长文件名应中间截断并保留扩展名，got=%q", disp)
+	shaped := truncateInlineChipLabel("very-long-archive-name-for-truncation-verification.zip", 120, s.Of(s.FontSize(14), s.LineHeight(1)))
+	if !strings.HasSuffix(shaped.display, ".zip") || !strings.Contains(shaped.display, "…") {
+		t.Fatalf("超长文件名应中间截断并保留扩展名，got=%q", shaped.display)
 	}
 
 	// 4. 明暗双主题真渲染像素校验。
 	for _, isDark := range []bool{false, true} {
-		dark = isDark
+		dark.Set(isDark)
 		tt.SetDark(isDark)
 		tt.Frame()
 		pal := theme.Compute(isDark, theme.AccentBlue, 0)
@@ -159,14 +163,15 @@ func TestInlineChipParagraphInteractCopyAndRender(t *testing.T) {
 			t.Fatalf("dark=%v 芯片渲染像素过少: px=%d rect=%+v", isDark, px, rect)
 		}
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestInlineChipBaselineMatchesSurroundingText(t *testing.T) {
 	pal := theme.Compute(true, theme.AccentBlue, 0.5)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(pal.Shell).Padding(16).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Padding(10, 16).Radius(16).Background(pal.BubbleUserBg).Children(func() {
-				InlineChipParagraph(c, pal, InlineChipParagraphSpec{
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(16), s.Align(s.Start)).Children(func() {
+			ui.Column().Style(s.Padding(10, 16), s.Radius(16), s.Background(pal.BubbleUserBg)).Children(func() {
+				InlineChipParagraph(pal, InlineChipParagraphSpec{
 					Key:          "align-p",
 					FontSize:     14,
 					LineHeight:   24.0 / 14.0,
@@ -270,6 +275,7 @@ func TestInlineChipBaselineMatchesSurroundingText(t *testing.T) {
 	if absFloat(iconMid-bodyMid) > 1.5 {
 		t.Fatalf("芯片图标未与正文垂直居中对齐: iconMid=%.2f bodyMid=%.2f (2x px)", iconMid, bodyMid)
 	}
+	assertCleanReactive(t, tt)
 }
 
 func absInt(v int) int {
@@ -298,15 +304,15 @@ func TestInlineChipVisualCacheReusesLayoutAndRefreshesColor(t *testing.T) {
 	}
 
 	first := cache.get(chip, 180, 14, 24.0/14.0)
-	if first.layout == nil {
-		t.Fatal("首次测量应生成 TextLayout")
+	if first.layoutRef == nil || first.paintText == nil {
+		t.Fatal("首次测量应生成文本排版句柄")
 	}
-	// 切换主题色与 Muted 态但几何参数未变时，复用同一 *ui.TextLayout 指针并同步最新图标色。
+	// 切换主题色与 Muted 态但几何参数未变时，复用同一排版对象并同步最新图标色。
 	chip.IconColor = darkCol
 	chip.Muted = true
 	second := cache.get(chip, 180, 14, 24.0/14.0)
-	if second.layout != first.layout {
-		t.Fatal("参数未变时应复用已缓存的 *ui.TextLayout，避免每帧重复调 CoreText 整形")
+	if second.layoutRef != first.layoutRef {
+		t.Fatal("参数未变时应复用已缓存的文本排版对象，避免重复调 CoreText 整形")
 	}
 	if second.iconCol != darkCol || !second.muted {
 		t.Fatalf("命中缓存后应同步最新动态颜色与 Muted 状态: got col=%+v muted=%v", second.iconCol, second.muted)
@@ -319,7 +325,7 @@ func TestInlineChipVisualCacheReusesLayoutAndRefreshesColor(t *testing.T) {
 	}
 	// 字号或最大宽度变化后立即重新排版并清理旧条目。
 	third := cache.get(chip, 120, 14, 24.0/14.0)
-	if third.layout == first.layout || third.width >= first.width {
+	if third.layoutRef == first.layoutRef || third.width >= first.width {
 		t.Fatalf("MaxChipW 收窄后应重新截断排版: firstW=%v thirdW=%v", first.width, third.width)
 	}
 	if len(cache.entries) != 1 {

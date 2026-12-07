@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
@@ -233,17 +234,19 @@ func TestAgentAvatarRendersInLightAndDarkThemes(t *testing.T) {
 		AvatarMoodStopped,
 	}
 	for _, dark := range []bool{false, true} {
-		p := theme.Compute(dark, ui.Hex("#339cff"), 0.5)
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			ui.Row(c).Padding(12).Gap(8).Children(func() {
+		p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
 				for i, mood := range moods {
 					av := Avatar{Shape: AvatarShapes[i], Color: AvatarColors[i]}
 					size := float32(16 + i*4)
-					AgentAvatar(c, av, size, mood)
+					AgentAvatar(av, size, mood)
 				}
 			})
 		}, 480, 120)
 		tester.Frame()
+		assertCleanReactive(t, tester)
 	}
 }

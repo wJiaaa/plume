@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
@@ -62,7 +63,7 @@ func countInkPixels(img *image.RGBA, bgR, bgG, bgB uint8) int {
 // TestAnimatedIconHoverMotionAndReducedMode 验证全站 Lucide Animated 风格部件级分段微动效图标在静息态与原 Lucide 轮廓一致、
 // 悬停时真实驱动像素级部件联动、移出后精确复位，并在 reduced=true 时保持静态零位移。
 func TestAnimatedIconHoverMotionAndReducedMode(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	cases := []struct {
 		name         string
 		icon         *ui.SVG
@@ -194,9 +195,10 @@ func TestAnimatedIconHoverMotionAndReducedMode(t *testing.T) {
 			}
 
 			// 1. 静息态与原版 Lucide 图标像素轮廓应高度一致（零缺笔、零空绘）。
-			refTT := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(p.Shell).Center().Children(func() {
-					ui.Icon(c, tc.icon).Size(24, 24).TextColor(p.Ink)
+			refTT := ui.NewTester(func() {
+				c := ui.Current()
+				c.Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Icon(tc.icon).Style(s.Width(24), s.Height(24), s.TextColor(p.Ink))
 				})
 			}, 64, 64)
 			refTT.Frame()
@@ -205,10 +207,11 @@ func TestAnimatedIconHoverMotionAndReducedMode(t *testing.T) {
 				t.Fatalf("图标 %s 原版渲染为空", tc.name)
 			}
 
-			hovered := false
-			tt := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(p.Shell).Center().Children(func() {
-					AnimatedIcon(c, "anim-"+tc.name, tc.icon, 24, p.Ink, hovered, false)
+			hovered := ui.NewSignal(false)
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+				c.Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					AnimatedIcon("anim-"+tc.name, tc.icon, 24, p.Ink, hovered, false)
 				})
 			}, 64, 64)
 			tt.Frame()
@@ -223,58 +226,52 @@ func TestAnimatedIconHoverMotionAndReducedMode(t *testing.T) {
 			}
 
 			// 2. 悬停推进动画应真实驱动像素变化。
-			hovered = true
-			tt.Frame()
-			for range 6 {
-				tt.Advance(32 * time.Millisecond)
-				tt.Frame()
-			}
+			hovered.Set(true)
+			tt.Advance(160 * time.Millisecond)
 			hoverImg := cloneRGBA(tt.Image())
 			if d := diffPixels(idleImg, hoverImg); d == 0 {
 				t.Fatalf("图标 %s 悬停推进动画后像素未变化，微动效未生效", tc.name)
 			}
 
 			// 3. 移出悬停后精确回位到静息态。
-			hovered = false
-			tt.Frame()
-			for range 30 {
-				tt.Advance(50 * time.Millisecond)
-				tt.Frame()
-			}
+			hovered.Set(false)
+			tt.Advance(1500 * time.Millisecond)
 			restoredImg := tt.Image()
 			if d := diffPixels(idleImg, restoredImg); d != 0 {
 				t.Fatalf("图标 %s 移出悬停后未回位到静息态：残留差异像素=%d", tc.name, d)
 			}
+			assertCleanReactive(t, tt)
 
 			// 4. reduced=true 时悬停零位移。
-			hovered = false
-			ttReduced := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(p.Shell).Center().Children(func() {
-					AnimatedIcon(c, "anim-red-"+tc.name, tc.icon, 24, p.Ink, hovered, true)
+			hoveredRed := ui.NewSignal(false)
+			ttReduced := ui.NewTester(func() {
+				c := ui.Current()
+				c.Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					AnimatedIcon("anim-red-"+tc.name, tc.icon, 24, p.Ink, hoveredRed, true)
 				})
 			}, 64, 64)
 			ttReduced.Frame()
 			redIdle := cloneRGBA(ttReduced.Image())
-			hovered = true
-			ttReduced.Frame()
+			hoveredRed.Set(true)
 			ttReduced.Advance(200 * time.Millisecond)
-			ttReduced.Frame()
 			if d := diffPixels(redIdle, ttReduced.Image()); d != 0 {
 				t.Fatalf("图标 %s reduced=true 悬停时不应产生像素变化：diff=%d", tc.name, d)
 			}
+			assertCleanReactive(t, ttReduced)
 		})
 	}
 }
 
 // TestActionControlsDefaultEnableLucideAnimated 验证 IconButton、CopyButton 与带图标 Button 无需显式开关即可默认驱动 Lucide Animated 部件微动效。
 func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell).Padding(16).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				IconButton(c, p, IconSpec{Key: "def-trash", Icon: icons.Trash2, Label: "删除"})
-				CopyButton(c, p, CopySpec{Key: "def-copy", Label: "复制", Text: "hello"})
-				Button(c, p, ButtonSpec{Key: "def-allow", Label: "允许一次", Icon: icons.Check, Tone: TonePrimary})
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell), s.Padding(16), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+				IconButton(p, IconSpec{Key: "def-trash", Icon: icons.Trash2, Label: "删除"})
+				CopyButton(p, CopySpec{Key: "def-copy", Label: "复制", Text: "hello"})
+				Button(p, ButtonSpec{Key: "def-allow", Label: "允许一次", Icon: icons.Check, Tone: TonePrimary})
 			})
 		})
 	}, 320, 80)
@@ -287,13 +284,9 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 		if !ok {
 			t.Fatalf("找不到控件 %q", label)
 		}
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
-		tt.Frame()
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		first := cloneRGBA(tt.Image())
-		for range 5 {
-			tt.Advance(32 * time.Millisecond)
-			tt.Frame()
-		}
+		tt.Advance(160 * time.Millisecond)
 		after := tt.Image()
 		if d := diffPixels(first, after); d == 0 {
 			t.Fatalf("控件 %q 悬停后未观测到 Lucide Animated 弹簧帧过渡", label)
@@ -302,6 +295,7 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 			t.Fatalf("控件 %q 悬停态与静息态完全一致", label)
 		}
 	}
+	assertCleanReactive(t, tt)
 
 	if dir := os.Getenv("PLUME_ANIM_ICON_VISUAL_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -316,23 +310,25 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 			{"ThumbsUp", icons.ThumbsUp}, {"Send", icons.Send}, {"Brain", icons.Brain}, {"Shield", icons.Shield},
 			{"Bell", icons.Bell}, {"Clock", icons.Clock}, {"Sparkles", icons.Sparkles}, {"External", icons.ExternalLink},
 		}
-		hoverAll := false
-		st := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell).Padding(20).Gap(14).Children(func() {
-				ui.Text(c, "Lucide Animated Showcase — Row 1: Idle (Lucide 1.85px)  |  Row 2: Hovered (Part-level Spring)").
-					FontSize(12).TextColor(p.InkMuted)
+		hoverAll := ui.NewSignal(false)
+		st := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell), s.Padding(20), s.Gap(14)).Children(func() {
+				ui.Text("Lucide Animated Showcase — Row 1: Idle (Lucide 1.85px)  |  Row 2: Hovered (Part-level Spring)").
+					Style(s.FontSize(12), s.TextColor(p.InkMuted))
 				for _, isHov := range []bool{false, true} {
 					rowTag := "idle"
 					if isHov {
 						rowTag = "hov"
 					}
-					ui.Row(c.Key("row-" + rowTag)).Gap(12).AlignItems(ui.Center).Children(func() {
+					hovCond := func() bool { return isHov && hoverAll.Get() }
+					ui.Row().Key("row-"+rowTag).Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 						for _, item := range showcase {
-							ui.Column(c.Key(rowTag + "-" + item.label)).Width(44).Gap(4).AlignItems(ui.Center).Children(func() {
-								ui.Box(c).Size(34, 34).Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).Center().Children(func() {
-									AnimatedIcon(c, rowTag+"-ic-"+item.label, item.icon, 18, p.Icon, isHov && hoverAll, false)
+							ui.Column().Key(rowTag+"-"+item.label).Style(s.Width(44), s.Gap(4), s.Align(s.Center)).Children(func() {
+								ui.Box().Style(s.Width(34), s.Height(34), s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+									AnimatedIcon(rowTag+"-ic-"+item.label, item.icon, 18, p.Icon, hovCond, false)
 								})
-								ui.Text(c, item.label).FontSize(9).TextColor(p.InkFaint).SingleLine()
+								ui.Text(item.label).Style(s.FontSize(9), s.TextColor(p.InkFaint), s.SingleLine(true))
 							})
 						}
 					})
@@ -340,12 +336,8 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 			})
 		}, 940, 170)
 		st.Frame()
-		hoverAll = true
-		st.Frame()
-		for range 8 {
-			st.Advance(30 * time.Millisecond)
-			st.Frame()
-		}
+		hoverAll.Set(true)
+		st.Advance(240 * time.Millisecond)
 		f, err := os.Create(filepath.Join(dir, "lucide_animated_showcase.png"))
 		if err != nil {
 			t.Fatalf("写入 showcase 截图失败：%v", err)
@@ -364,22 +356,24 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 			{"截图", icons.Camera}, {"插件", icons.Box}, {"脚本", icons.PlayOutline}, {"工作树", icons.GitFork},
 			{"托管", icons.GitPullRequestArrow}, {"用量", icons.BarChart3}, {"存储", icons.HardDrive}, {"关于", icons.Info}, {"归档", icons.Archive},
 		}
-		hoverSettings := false
-		sst := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell).Padding(16).Gap(12).Children(func() {
-				ui.Text(c, "Settings Nav 21 Lucide Animated Icons — Row 1: Idle  |  Row 2: Hovered").FontSize(12).TextColor(p.InkMuted)
+		hoverSettings := ui.NewSignal(false)
+		sst := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell), s.Padding(16), s.Gap(12)).Children(func() {
+				ui.Text("Settings Nav 21 Lucide Animated Icons — Row 1: Idle  |  Row 2: Hovered").Style(s.FontSize(12), s.TextColor(p.InkMuted))
 				for _, isHov := range []bool{false, true} {
 					tag := "idle"
 					if isHov {
 						tag = "hov"
 					}
-					ui.Row(c.Key("srow-" + tag)).Gap(8).AlignItems(ui.Center).Children(func() {
+					hovCond := func() bool { return isHov && hoverSettings.Get() }
+					ui.Row().Key("srow-"+tag).Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 						for _, item := range settingsShowcase {
-							ui.Column(c.Key("s-" + tag + "-" + item.label)).Width(40).Gap(4).AlignItems(ui.Center).Children(func() {
-								ui.Box(c).Size(32, 32).Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).Center().Children(func() {
-									AnimatedIcon(c, "s-"+tag+"-ic-"+item.label, item.icon, 16, p.Icon, isHov && hoverSettings, false)
+							ui.Column().Key("s-"+tag+"-"+item.label).Style(s.Width(40), s.Gap(4), s.Align(s.Center)).Children(func() {
+								ui.Box().Style(s.Width(32), s.Height(32), s.Radius(p.RBtn), s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+									AnimatedIcon("s-"+tag+"-ic-"+item.label, item.icon, 16, p.Icon, hovCond, false)
 								})
-								ui.Text(c, item.label).FontSize(9).TextColor(p.InkFaint).SingleLine()
+								ui.Text(item.label).Style(s.FontSize(9), s.TextColor(p.InkFaint), s.SingleLine(true))
 							})
 						}
 					})
@@ -387,12 +381,8 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 			})
 		}, 1040, 160)
 		sst.Frame()
-		hoverSettings = true
-		sst.Frame()
-		for range 8 {
-			sst.Advance(30 * time.Millisecond)
-			sst.Frame()
-		}
+		hoverSettings.Set(true)
+		sst.Advance(240 * time.Millisecond)
 		sf, err := os.Create(filepath.Join(dir, "settings_nav_21_showcase.png"))
 		if err != nil {
 			t.Fatalf("写入 settings showcase 截图失败：%v", err)

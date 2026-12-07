@@ -8,6 +8,7 @@ import (
 	"sync"
 	"unicode/utf16"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -301,7 +302,7 @@ func AgentAvatarSVG(avatar Avatar, mood AvatarMood) *ui.SVG {
 }
 
 // AgentAvatar 渲染指定尺寸与表情的子智能体形象；waiting 与 stopped 分别按 Electron motion.css 淡化透明度（0.50 / 0.75）。
-func AgentAvatar(c *ui.Context, avatar Avatar, size float32, mood AvatarMood) ui.Element {
+func AgentAvatar(avatar Avatar, size float32, mood AvatarMood) ui.Element {
 	if size <= 0 {
 		size = 20
 	}
@@ -312,12 +313,12 @@ func AgentAvatar(c *ui.Context, avatar Avatar, size float32, mood AvatarMood) ui
 	case size <= 26:
 		tier = 1
 	}
-	el := ui.Image(c, agentAvatarSVGTier(avatar, mood, tier)).Size(size, size).Fit(ui.Contain).Shrink(0)
+	attrs := []style.Attr{style.Width(size), style.Height(size), style.NoShrink(true)}
 	switch mood {
 	case AvatarMoodWaiting:
-		el.Opacity(0.50)
+		attrs = append(attrs, style.Opacity(0.50))
 	case AvatarMoodStopped:
-		el.Opacity(0.75)
+		attrs = append(attrs, style.Opacity(0.75))
 	}
-	return el
+	return ui.Image(agentAvatarSVGTier(avatar, mood, tier)).Fit(ui.Contain).Style(attrs...)
 }

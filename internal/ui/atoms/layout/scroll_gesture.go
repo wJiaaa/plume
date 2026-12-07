@@ -31,7 +31,7 @@ func (p ScrollPhase) Ended() bool {
 	return p&(ScrollPhaseEnded|ScrollPhaseCancelled) != 0
 }
 
-// ScrollGestureInfo 描述当前 InputScroll 对应的底层设备手势语义。
+// ScrollGestureInfo 描述当前 ScrollEvent 对应的底层设备手势语义。
 type ScrollGestureInfo struct {
 	Known            bool        // OS 监听器是否命中本笔事件；false 表示无头测试或非 macOS 回退路径
 	Precise          bool        // 是否为像素级连续滚动（hasPreciseScrollingDeltas）
@@ -46,7 +46,7 @@ type ScrollGestureInfo struct {
 //     普通滚轮鼠标、Logi Options+/Mos/LinearMouse 平滑滚轮鼠标（Phase=0 && MomentumPhase=0）
 //     以及仅伪造 MomentumPhase 却从未发送触摸 Phase 的鼠标驱动一律禁止回弹。
 //   - 当未安装 OS 监听器（Known=false，如无头单测或非 macOS 平台）时，回退至 ev.Precise。
-func (g ScrollGestureInfo) AllowsBounce(ev ui.InputEvent) bool {
+func (g ScrollGestureInfo) AllowsBounce(ev ui.ScrollEvent) bool {
 	if !g.Known {
 		return ev.Precise
 	}
@@ -62,15 +62,15 @@ func (g ScrollGestureInfo) IsTouchEnded() bool {
 }
 
 // IsMomentum 返回本笔事件是否处于系统惯性滑行阶段。
-func (g ScrollGestureInfo) IsMomentum(ev ui.InputEvent) bool {
+func (g ScrollGestureInfo) IsMomentum(ev ui.ScrollEvent) bool {
 	if g.Known {
 		return g.MomentumPhase != ScrollPhaseNone
 	}
 	return ev.Momentum
 }
 
-// ScrollGestureResolver 根据当前 InputScroll 查询操作系统原生滚动手势元数据。
-type ScrollGestureResolver func(ev ui.InputEvent) ScrollGestureInfo
+// ScrollGestureResolver 根据当前 ScrollEvent 查询操作系统原生滚动手势元数据。
+type ScrollGestureResolver func(ev ui.ScrollEvent) ScrollGestureInfo
 
 var scrollGestureResolver atomic.Pointer[ScrollGestureResolver]
 
@@ -87,7 +87,7 @@ func SetScrollGestureResolver(fn ScrollGestureResolver) (restore func()) {
 	}
 }
 
-func resolveScrollGesture(ev ui.InputEvent) ScrollGestureInfo {
+func resolveScrollGesture(ev ui.ScrollEvent) ScrollGestureInfo {
 	if p := scrollGestureResolver.Load(); p != nil && *p != nil {
 		return (*p)(ev)
 	}

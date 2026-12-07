@@ -6,9 +6,8 @@ package action
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"plume/internal/ui/tokens/theme"
 )
 
 func animSVG(body string) *ui.SVG {
@@ -28,7 +27,7 @@ type iconMotionLayer struct {
 	originX  float32
 	originY  float32
 	hasOrig  bool
-	hoverPos ui.Pose
+	hoverPos s.Transform
 	anim     ui.Animation
 }
 
@@ -49,7 +48,7 @@ func HasAnimatedLayers(icon *ui.SVG) bool {
 }
 
 // scaleIconMotionPose 按实际图标渲染尺寸自适应缩放位移幅度，保证 11px 迷你钮到 24px 大图标位移比例统一和谐。
-func scaleIconMotionPose(p ui.Pose, size float32) ui.Pose {
+func scaleIconMotionPose(p s.Transform, size float32) s.Transform {
 	if p.X == 0 && p.Y == 0 {
 		return p
 	}
@@ -64,66 +63,102 @@ func scaleIconMotionPose(p ui.Pose, size float32) ui.Pose {
 	return p
 }
 
-// AnimatedIcon 渲染支持 Lucide Animated 风格悬停微动效的矢量图标。
-// 未触碰前以单层静态图标零开销绘制（与原 Lucide 100% 像素一致），首次悬停时按部件懒展开并从零位起播弹簧联动，
-// reduced 为 true 时始终退回单层静态绘制。
-func AnimatedIcon(c *ui.Context, key string, icon *ui.SVG, size float32, fg ui.Color, hovered, reduced bool) {
+// AnimatedIcon 渲染由显式悬停值（bool / func() bool / *ui.Signal[bool] / *ui.Memo[bool] / *ui.Async[bool]）
+// 驱动的 Lucide Animated 部件级分段弹簧微动效图标。
+// fg 为零值时继承父级 TextColor；reduced 为 true 时退回单层静态绘制。
+func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.Color, hovered H, reduced bool) {
+	renderAnimatedIcon(key, icon, size, fg, reduced, func(pose s.Transform) s.Attr {
+		return hoverWhenAttr(hovered, s.Pose(pose))
+	})
+}
+
+// AnimatedIconGroup 渲染跟随最近祖先 Element.Group() 悬停状态的 Lucide Animated 分段弹簧微动效图标。
+// 全程使用 MyGo 1.0 零绑定 s.GroupHover + ui.Animate，无需额外信号或 OnHover 回调；
+// fg 为零值时继承父级 TextColor；reduced 为 true 时退回单层静态绘制。
+func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color, reduced bool) {
+	renderAnimatedIcon(key, icon, size, fg, reduced, func(pose s.Transform) s.Attr {
+		return s.GroupHover(s.Pose(pose))
+	})
+}
+
+func hoverWhenAttr(hovered any, attrs ...s.Attr) s.Attr {
+	switch x := hovered.(type) {
+	case bool:
+		return s.When(x, attrs...)
+	case func() bool:
+		return s.When(x, attrs...)
+	case *ui.Signal[bool]:
+		return s.When(x, attrs...)
+	case *ui.Memo[bool]:
+		return s.When(x, attrs...)
+	case *ui.Async[bool]:
+		return s.When(x.Get, attrs...)
+	default:
+		return s.Attr{}
+	}
+}
+
+func optionalTextColor(fg s.Color) s.Attr {
+	if !fg.IsSet() {
+		return s.Attr{}
+	}
+	return s.TextColor(fg)
+}
+
+func renderAnimatedIcon(key string, icon *ui.SVG, size float32, fg s.Color, reduced bool, makeHover func(s.Transform) s.Attr) {
 	if icon == nil {
 		return
 	}
+	fgAttr := optionalTextColor(fg)
 	if reduced {
-		ui.Icon(c.Key(key+"-static"), icon).Size(size, size).TextColor(fg).Shrink(0)
+		ui.Icon(icon).Key(key+"-static").Style(s.Width(size), s.Height(size), fgAttr, s.NoShrink(true))
 		return
 	}
-	stage := ui.Box(c.Key(key+"-stage")).Size(size, size).Center().Shrink(0)
-	activated := ui.Local(stage, "anim-activated", func() bool { return false })
-	deactAt := ui.Local(stage, "anim-deact-at", func() time.Time { return time.Time{} })
-	justActivated := false
-	if hovered {
-		*deactAt = time.Time{}
-		if !*activated {
-			*activated = true
-			justActivated = true
-			c.AnimationFrame()
-		}
-	} else if *activated {
-		if deactAt.IsZero() {
-			*deactAt = c.Now().Add(650 * time.Millisecond)
-			c.After(650 * time.Millisecond)
-		} else if !c.Now().Before(*deactAt) {
-			*activated = false
-			*deactAt = time.Time{}
-		}
-	}
-	if !*activated {
-		stage.Children(func() {
-			ui.Icon(c.Key(key+"-idle"), icon).Size(size, size).TextColor(fg)
-		})
-		return
-	}
+	stage := ui.Box().Key(key+"-stage").Style(
+		s.Width(size), s.Height(size),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.NoShrink(true),
+		fgAttr,
+	)
 	layers := animatedIconLayers(icon)
 	if len(layers) == 0 {
+		hoverPose := scaleIconMotionPose(s.Transform{Y: -0.6, Scale: 1.06}, size)
 		stage.Children(func() {
-			ic := ui.Icon(c.Key(key+"-glyph"), icon).Size(size, size).TextColor(fg)
-			pose := ui.Pose{}
-			if hovered && !justActivated {
-				pose = scaleIconMotionPose(ui.Pose{Y: -0.6, Scale: 1.06}, size)
-			}
-			theme.AnimatePoseOrInstant(ic, pose, iconSpringSnappy, false)
+			ui.Icon(icon).Key(key+"-glyph").Style(
+				s.Width(size), s.Height(size),
+				makeHover(hoverPose),
+				ui.Animate(&ui.Transition{Animation: iconSpringSnappy, Pose: true}),
+			)
 		})
 		return
 	}
 	stage.Children(func() {
 		for _, layer := range layers {
-			el := ui.Icon(c.Key(key+"-"+layer.suffix), layer.svg).Absolute().Left(0).Top(0).Size(size, size).TextColor(fg)
+			attrs := make([]s.Attr, 0, 8)
+			attrs = append(attrs,
+				s.Position(s.Absolute),
+				s.Left(0),
+				s.Top(0),
+				s.Width(size),
+				s.Height(size),
+			)
 			if layer.hasOrig {
-				el.TransformOrigin(layer.originX, layer.originY)
+				attrs = append(attrs, s.Origin(layer.originX, layer.originY))
 			}
-			pose := ui.Pose{}
-			if hovered && !justActivated {
-				pose = scaleIconMotionPose(layer.hoverPos, size)
+			pose := scaleIconMotionPose(layer.hoverPos, size)
+			if pose != (s.Transform{}) {
+				// s.Pose 会覆写 Transform 全量字段，因此若图层声明了自定义枢轴，必须一并写入 pose。
+				if layer.hasOrig {
+					pose.OriginX = s.Frac(layer.originX)
+					pose.OriginY = s.Frac(layer.originY)
+				}
+				anim := layer.anim
+				attrs = append(attrs,
+					makeHover(pose),
+					ui.Animate(&ui.Transition{Animation: anim, Pose: true}),
+				)
 			}
-			theme.AnimatePoseOrInstant(el, pose, layer.anim, false)
+			ui.Icon(layer.svg).Key(key + "-" + layer.suffix).Style(attrs...)
 		}
 	})
 }

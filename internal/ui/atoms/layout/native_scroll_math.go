@@ -4,6 +4,7 @@ package layout
 
 import (
 	"math"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -27,22 +28,36 @@ const (
 	minMomentumImpactVel   = float32(160)           // 低于此速度静默停稳边界不弹跳
 )
 
-// innerScrollClaim 挂在根上下文上，在 Pass 1 由内向外遍历同一笔 InputScroll 时记录内层可滚控件认领。
+// innerScrollClaim 按窗口上下文隔离，在 Pass 1 由内向外遍历同一笔 ScrollEvent 时记录内层可滚控件认领。
 type innerScrollClaim struct {
 	at                time.Time
 	dx, dy            float32
 	precise, momentum bool
 }
 
-func (cl *innerScrollClaim) mark(ev ui.InputEvent) {
-	cl.at, cl.dx, cl.dy, cl.precise, cl.momentum = ev.Time, ev.DX, ev.DY, ev.Precise, ev.Momentum
+var scrollClaimsByCtx sync.Map // map[*ui.Context]*innerScrollClaim
+
+func sharedScrollClaim(c *ui.Context) *innerScrollClaim {
+	if c == nil {
+		return &innerScrollClaim{}
+	}
+	if v, ok := scrollClaimsByCtx.Load(c); ok {
+		return v.(*innerScrollClaim)
+	}
+	cl := &innerScrollClaim{}
+	actual, _ := scrollClaimsByCtx.LoadOrStore(c, cl)
+	return actual.(*innerScrollClaim)
 }
 
-func (cl *innerScrollClaim) matched(ev ui.InputEvent) bool {
+func (cl *innerScrollClaim) mark(now time.Time, ev ui.ScrollEvent) {
+	cl.at, cl.dx, cl.dy, cl.precise, cl.momentum = now, ev.DX, ev.DY, ev.Precise, ev.Momentum
+}
+
+func (cl *innerScrollClaim) matched(now time.Time, ev ui.ScrollEvent) bool {
 	if cl.at.IsZero() {
 		return false
 	}
-	d := ev.Time.Sub(cl.at)
+	d := now.Sub(cl.at)
 	return d >= 0 && d < innerScrollClaimWindow && cl.dx == ev.DX && cl.dy == ev.DY && cl.precise == ev.Precise && cl.momentum == ev.Momentum
 }
 
@@ -106,4 +121,8 @@ func stepCriticallyDamped(x0, v0, omega, dt float64) (x, v float64) {
 	x = (x0 + c2*dt) * e
 	v = (v0 - omega*c2*dt) * e
 	return x, v
+}
+
+func abs32(v float32) float32 {
+	return float32(math.Abs(float64(v)))
 }
