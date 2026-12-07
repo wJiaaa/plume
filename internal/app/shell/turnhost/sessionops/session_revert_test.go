@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
 
@@ -86,8 +87,14 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 			},
 		},
 	}
+	chatSig := a4.Signals.Signal(kit.DomainChat)
+	overlaySig := a4.Signals.Signal(kit.DomainOverlays)
+	beforeChat, beforeOverlay := chatSig.Peek(), overlaySig.Peek()
 	a4.Overlays.RevertConfirm = &state.RevertConfirmState{SessionID: s2.ID, Seq: 0, Restore: "msg-to-revert"}
-	ConfirmRevertMessage(a4, nil)
+	ConfirmRevertMessage(a4)
+	if chatSig.Peek() <= beforeChat || overlaySig.Peek() <= beforeOverlay {
+		t.Fatalf("ConfirmRevertMessage 应触发 Chat/Overlays 信号更新: chat=%d->%d overlay=%d->%d", beforeChat, chatSig.Peek(), beforeOverlay, overlaySig.Peek())
+	}
 
 	// 在异步写库失败回流前，用户修改了 s2 的草稿引用（正文仍为 msg-to-revert）。
 	d := a4.Drafts[s2.ID]

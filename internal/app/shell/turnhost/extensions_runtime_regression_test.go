@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
@@ -380,9 +381,26 @@ func TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit(t *testing.T) {
 	if err := os.WriteFile(bigPath, []byte(bigContent), 0o600); err != nil {
 		t.Fatalf("写入大记忆文件失败: %v", err)
 	}
+	overlaySig := s.Signals.Signal(kit.DomainOverlays)
+	pluginsSig := s.Signals.Signal(kit.DomainPlugins)
+	beforeOverlay := overlaySig.Peek()
 	OpenMemoryFilePreview(s, bigPath, "超大记忆")
-	if !s.AgentRuntime.MemoryPreview.Open {
-		t.Fatalf("OpenMemoryFilePreview 应打开弹窗")
+	if !s.AgentRuntime.MemoryPreview.Open || overlaySig.Peek() <= beforeOverlay {
+		t.Fatalf("OpenMemoryFilePreview 应打开弹窗并通知 DomainOverlays: open=%v rev=%d->%d", s.AgentRuntime.MemoryPreview.Open, beforeOverlay, overlaySig.Peek())
+	}
+	beforeHookModal := overlaySig.Peek()
+	OpenHookRunsModal(s, "s-demo")
+	if !s.AgentRuntime.HookRunsModal.Open || overlaySig.Peek() <= beforeHookModal {
+		t.Fatalf("OpenHookRunsModal 应打开弹窗并通知 DomainOverlays: open=%v rev=%d->%d", s.AgentRuntime.HookRunsModal.Open, beforeHookModal, overlaySig.Peek())
+	}
+	mktDeps := marketOpsDeps(s, nil)
+	if mktDeps.SyncHubState == nil {
+		t.Fatal("marketOpsDeps 必须注入 SyncHubState 以驱动 Retained Mode 插件市场刷新")
+	}
+	beforePlugins := pluginsSig.Peek()
+	mktDeps.SyncHubState()
+	if pluginsSig.Peek() <= beforePlugins {
+		t.Fatalf("marketOpsDeps.SyncHubState 应推进 DomainPlugins 修订号: %d->%d", beforePlugins, pluginsSig.Peek())
 	}
 	if !strings.Contains(s.AgentRuntime.MemoryPreview.Content, "已截断") {
 		t.Fatalf("超过 512KiB 的记忆预览必须包含截断提示")

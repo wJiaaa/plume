@@ -11,14 +11,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
-
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/shell/turnhost/marketops"
 	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	coremarket "plume/internal/core/commands/market"
@@ -45,8 +44,8 @@ type Host struct {
 	ApplyCompactionProgress       func(sv *state.SessionView, stage string, manual bool, via, reason string, attempt int, errText string, beforeMsgs, afterMsgs int, run *session.CompactionRun)
 	CreateTurnModel               func(m state.ComposerModel) agent.Model
 	InvalidateAutocompleteCaches  func()
-	OpenMemoryDocumentPreview     func(c *ui.Context, sessionID, docID, name string, raw []byte) error
-	OpenPlanPanel                 func(c *ui.Context, sid, reqID, title, filePath, md string)
+	OpenMemoryDocumentPreview     func(sessionID, docID, name string, raw []byte) error
+	OpenPlanPanel                 func(sid, reqID, title, filePath, md string)
 	OpenSession                   func(id string)
 	RebindFilesPanel              func(st *state.FilesPanelState, cwd string, extra []string, force bool)
 	RefreshGitPanel               func(st *state.GitPanelState)
@@ -197,11 +196,10 @@ func (sum *appMemorySummarizer) Summarize(ctx context.Context, req memory.Summar
 		return memory.SummarizeResult{Incomplete: true}, err
 	}
 	truncated := reply.StopReason == llm.StopLength
-	incomplete := reply.StopReason != "" && reply.StopReason != llm.StopDone && !truncated
 	return memory.SummarizeResult{
 		Content:    strings.TrimSpace(reply.Text()),
 		Truncated:  truncated,
-		Incomplete: incomplete,
+		Incomplete: reply.StopReason != "" && reply.StopReason != llm.StopDone && !truncated,
 	}, nil
 }
 
@@ -333,14 +331,7 @@ func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDe
 	h.OnPickLocalPluginDir = func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, cb) }
 	h.OnInspectLocalDir = func(dir string) { marketops.InspectLocalDirAsync(s, mktDeps, dir) }
 	h.OnConfirmLocalUpload = func(approval sidebarext.LocalUploadApproval) error {
-		return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval{
-			Dir:            approval.Dir,
-			PluginID:       approval.PluginID,
-			ManifestSHA256: approval.ManifestSHA256,
-			ArtifactSHA256: approval.ArtifactSHA256,
-			UIAssetsDigest: approval.UIAssetsDigest,
-			DevMode:        approval.DevMode,
-		})
+		return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval(approval))
 	}
 	h.OnInstallLocalPlugin = func(dir string) error {
 		return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval{Dir: dir})
@@ -373,9 +364,10 @@ func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDe
 		}
 		s.Settings.SettingsSection = state.SecPlugins
 		s.Settings.SettingsOpen = true
+		notifyDomains(s, kit.DomainSettings, kit.DomainOverlays)
 		notify()
 	}
-	h.BuildPluginInlineSettings = func(pluginID string, ctx *ui.Context, pal theme.Palette) bool {
+	h.BuildPluginInlineSettings = func(pluginID string, pal theme.Palette) bool {
 		if s.RT == nil || s.RT.Plugins == nil {
 			return false
 		}
@@ -383,11 +375,14 @@ func wirePluginHubCallbacks(s *state.App, th *Host, h *sidebarext.HubHost, mktDe
 		if sc == nil {
 			return false
 		}
-		sc.BuildSettingsBody(ctx, pal, locales.In(ctx.Locale()))
+		sc.BuildSettingsBody(pal, locales.In(currentUILocale()))
 		return true
 	}
-	if s.AgentRuntime.Steward.Active {
-		h.StewardActivePluginID = s.AgentRuntime.Steward.PluginID
-		h.StewardDisplayName = s.AgentRuntime.Steward.DisplayName
+	h.StewardActiveFunc = func() string {
+		if s.AgentRuntime.Steward.Active {
+			return s.AgentRuntime.Steward.PluginID
+		}
+		return ""
 	}
+	h.StewardDisplayNameFunc = func() string { return s.AgentRuntime.Steward.DisplayName }
 }

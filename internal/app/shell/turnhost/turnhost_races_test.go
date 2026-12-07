@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	chatfilelink "plume/internal/app/chat/filelink"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
@@ -55,14 +53,14 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 	}
 
 	// 1. 激活会话为 sess-a，显式点击非激活分屏 sess-b 的选择卡必须精确投递到 sess-b。
-	SendChoiceCardMessageFor(a, th, nil, "sess-b", "sess-b:seq:1:idx:0", "在副屏执行方案 B")
+	SendChoiceCardMessageFor(a, th, "sess-b", "sess-b:seq:1:idx:0", "在副屏执行方案 B")
 	if sentViewID != "sess-b" || sentText != "在副屏执行方案 B" {
 		t.Fatalf("SendChoiceCardMessageFor 应精确投递到 sess-b，got view=%q text=%q", sentViewID, sentText)
 	}
 
 	// 2. 显式传入不存在的会话 ID 时应记错并拒绝发送，绝不得静默回落到当前激活会话 sess-a。
 	sentViewID, sentText = "", ""
-	SendChoiceCardMessageFor(a, th, nil, "sess-missing", "sess-missing:seq:1:idx:0", "不应误发")
+	SendChoiceCardMessageFor(a, th, "sess-missing", "sess-missing:seq:1:idx:0", "不应误发")
 	if sentViewID != "" {
 		t.Fatalf("不存在的显式 sessionID 绝不得误发到激活会话，got view=%q", sentViewID)
 	}
@@ -71,7 +69,7 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 	}
 
 	// 3. 兼容旧签名 SendChoiceCardMessage 默认投递至 a.CurrentID（sess-a）。
-	SendChoiceCardMessage(a, th, nil, "sess-a:seq:1:idx:0", "主屏选项")
+	SendChoiceCardMessage(a, th, "sess-a:seq:1:idx:0", "主屏选项")
 	if sentViewID != "sess-a" || sentText != "主屏选项" {
 		t.Fatalf("旧签名 SendChoiceCardMessage 应回落到 CurrentID=sess-a，got view=%q text=%q", sentViewID, sentText)
 	}
@@ -96,7 +94,7 @@ func TestBuildHumanRequesterAutoOpensPlanPanelForVisibleSplitSession(t *testing.
 	})
 	var openedSessions []string
 	planHost := &Host{
-		OpenPlanPanel: func(_ *ui.Context, sid, _, _, _, _ string) {
+		OpenPlanPanel: func(sid, _, _, _, _ string) {
 			openedSessions = append(openedSessions, sid)
 		},
 	}
@@ -266,7 +264,7 @@ func TestPlanModeSerialDBWriterAndConcurrentSessionsRaceFree(t *testing.T) {
 	}
 
 	// 在主线程按目标 sessionID 切换 sB 为开、sA 为关，再并发触发多轮异步 context 写盘。
-	TogglePlanModeFor(a, nil, sB.ID) // sB: true
+	TogglePlanModeFor(a, sB.ID) // sB: true
 	if IsSessionPlanMode(a, sA.ID) {
 		t.Fatal("切换 sB 计划模式不得串改当前激活会话 sA")
 	}
@@ -279,7 +277,7 @@ func TestPlanModeSerialDBWriterAndConcurrentSessionsRaceFree(t *testing.T) {
 	if sentTask != "重构模块 A" || !IsSessionPlanMode(a, sA.ID) {
 		t.Fatalf("ExecuteSlashPlanFor 应强开 sA 计划模式并发送任务，got task=%q planA=%v", sentTask, IsSessionPlanMode(a, sA.ID))
 	}
-	TogglePlanModeFor(a, nil, sA.ID) // sA: false
+	TogglePlanModeFor(a, sA.ID) // sA: false
 
 	// 并发对 sA 与 sB 连续异步写入不同字段，验证经 Runtime.DBWriter 串行化在 -race 下零竞争且数据互不串改。
 	var wg sync.WaitGroup
@@ -405,11 +403,11 @@ func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
 
 	// 2. 对非激活会话 sB 发起连文件撤回并执行（Update==nil 同步路径）：
 	//    磁盘回滚 v1，sB 消息清空，草稿恢复到 sB 的 Drafts/SessionUIStore，激活会话 sA 丝毫不受污染。
-	RequestRevertWithFilesFor(a, nil, sB.ID, msgB, true, nil)
+	RequestRevertWithFilesFor(a, sB.ID, msgB, true, nil)
 	if a.AgentRuntime.Workflow.RevertModal == nil || a.AgentRuntime.Workflow.RevertModal.SessionID != sB.ID {
 		t.Fatalf("RevertModal 应绑定到非激活会话 sB，actual=%+v", a.AgentRuntime.Workflow.RevertModal)
 	}
-	ExecuteRevertWithFiles(a, nil, nil, true, nil)
+	ExecuteRevertWithFiles(a, nil, true, nil)
 
 	gotBytes, err := os.ReadFile(fileB)
 	if err != nil || string(gotBytes) != "package b\n// v1\n" {

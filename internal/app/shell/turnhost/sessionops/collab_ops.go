@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/scratch"
@@ -251,6 +252,9 @@ func ResolveDesktopNotifyTarget(a *state.App, sessionID string) (session.Summary
 
 // PrepareSessionSwitch 在切换主舞台会话前退出扩展页/插件独立页、收起临时弹层并清理跨会话确认框。
 func PrepareSessionSwitch(a *state.App, sessionID string) {
+	if a == nil {
+		return
+	}
 	a.AgentRuntime.LeaveExtensions()
 	a.LeavePluginRailPage()
 	a.CloseTransientPopovers()
@@ -264,6 +268,7 @@ func PrepareSessionSwitch(a *state.App, sessionID string) {
 	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != sessionID {
 		a.AgentRuntime.Workflow.UndoConfirm = nil
 	}
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainChat, kit.DomainPlugins)
 }
 
 // PrepareTurnWorktree 在新会话首轮发送前触发 Worktree 建树，或在已有会话发下轮前自动恢复缺失工作树目录，

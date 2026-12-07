@@ -11,6 +11,8 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -110,7 +112,7 @@ func SnapshotSessionDraft(a *state.App, sessionID string) state.SessionDraft {
 
 // RestoreSessionDraft 将撤回/编辑排队恢复出的草稿精准写回目标会话：
 // 命中当前激活会话时同步写入主输入框，否则仅写入该会话专属 Drafts/SessionUIStore 与独立会话窗，不污染激活会话。
-func RestoreSessionDraft(a *state.App, c *ui.Context, sessionID, text string, atts []state.PendingAttachment, focus bool) {
+func RestoreSessionDraft(a *state.App, sessionID, text string, atts []state.PendingAttachment, focus bool) {
 	if a == nil {
 		return
 	}
@@ -122,63 +124,44 @@ func RestoreSessionDraft(a *state.App, c *ui.Context, sessionID, text string, at
 		Quotes:      prev.Quotes,
 	})
 	if sessionID == a.CurrentID {
-		applyDraftToComposer(&a.Composer, c, text, clonedAtts, focus)
+		applyDraftState(&a.Composer.ComposerDraftState, &a.Composer.InputHistoryCursor, text, clonedAtts, focus)
 	}
 	if sessionID != "" {
 		if mgr := a.EnsurePanes(); mgr != nil {
-			if pane := mgr.PaneForSession(sessionID); pane != nil {
-				applyDraftToChatPane(pane, c, text, clonedAtts, focus)
+			if p := mgr.PaneForSession(sessionID); p != nil {
+				applyDraftState(&p.Composer.ComposerDraftState, &p.Composer.InputHistoryCursor, text, clonedAtts, focus)
 			}
 		}
 		for _, cp := range a.Composer.VisibleChildPanes {
 			if cp != nil && cp.SessionID == sessionID {
-				applyDraftToChatPane(cp, c, text, clonedAtts, focus)
+				applyDraftState(&cp.Composer.ComposerDraftState, &cp.Composer.InputHistoryCursor, text, clonedAtts, focus)
 			}
 		}
 		deskwin.PushDraftToSessionWindow(a, sessionID, text)
 	}
+	a.Signals.Notify(kit.DomainComposer)
 }
 
-func applyDraftToChatPane(cp *state.ChatPane, c *ui.Context, text string, atts []state.PendingAttachment, focus bool) {
-	if cp == nil {
+func applyDraftState(draft *pane.ComposerDraftState, historyCursor *int, text string, atts []state.PendingAttachment, focus bool) {
+	if draft == nil {
 		return
 	}
-	cp.Composer.InputHistoryCursor = -1
-	cp.Composer.InputHistoryBackup = ""
-	cp.Composer.Input = text
-	cp.Composer.PendingDraft = text
-	cp.Composer.PendingDraftSet = true
-	cp.Composer.PendingFocusEnd = true
-	cp.Composer.AttachmentChips.Reset()
-	cp.Composer.QuoteChips.Reset()
-	cp.Composer.Attachments = append([]state.PendingAttachment(nil), atts...)
-	if focus {
-		if c != nil {
-			cp.Composer.InputHandle.Focus(c)
-		} else {
-			cp.Composer.PendingFocus = true
-		}
+	if historyCursor != nil {
+		*historyCursor = -1
 	}
-}
-
-func applyDraftToComposer(comp *state.ComposerUIState, c *ui.Context, text string, atts []state.PendingAttachment, focus bool) {
-	if comp == nil {
-		return
-	}
-	comp.InputHistoryCursor = -1
-	comp.InputHistoryBackup = ""
-	comp.Input = text
-	comp.PendingDraft = text
-	comp.PendingDraftSet = true
-	comp.PendingFocusEnd = true
-	comp.AttachmentChips.Reset()
-	comp.QuoteChips.Reset()
-	comp.Attachments = append([]state.PendingAttachment(nil), atts...)
+	draft.InputHistoryBackup = ""
+	draft.Input = text
+	draft.PendingDraft = text
+	draft.PendingDraftSet = true
+	draft.PendingFocusEnd = true
+	draft.AttachmentChips.Reset()
+	draft.QuoteChips.Reset()
+	draft.Attachments = append([]state.PendingAttachment(nil), atts...)
 	if focus {
-		if c != nil {
-			comp.InputHandle.Focus(c)
+		if draft.InputHandle != (ui.Element{}) {
+			draft.InputHandle.Focus()
 		} else {
-			comp.PendingFocus = true
+			draft.PendingFocus = true
 		}
 	}
 }
@@ -250,7 +233,7 @@ func RetryLastTurnFor(a *state.App, modelMenu *chatmodelmenu.Host, sessionID str
 }
 
 // BeginInlineEditFor 让指定会话的目标用户消息在气泡原地切换为内嵌编辑框。
-func BeginInlineEditFor(a *state.App, c *ui.Context, sessionID string, msg *state.ChatMessage) {
+func BeginInlineEditFor(a *state.App, sessionID string, msg *state.ChatMessage) {
 	view := ResolveViewForMessage(a, sessionID, msg)
 	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
@@ -261,8 +244,11 @@ func BeginInlineEditFor(a *state.App, c *ui.Context, sessionID string, msg *stat
 	msg.InlineEditing = true
 	msg.InlineEditDraft = msg.SpokenText()
 	msg.InlineEditFocus = true
-	if c != nil {
-		msg.InlineEditHandle.Focus(c)
+	if msg.InlineEditHandle != (ui.Element{}) {
+		msg.InlineEditHandle.Focus()
+	}
+	if a != nil {
+		a.Signals.Notify(kit.DomainChat)
 	}
 }
 
@@ -287,6 +273,7 @@ func SubmitInlineEditFor(a *state.App, modelMenu *chatmodelmenu.Host, sessionID 
 	edited := strings.TrimSpace(msg.InlineEditDraft)
 	msg.InlineEditing = false
 	msg.InlineEditDraft = ""
+	a.Signals.Notify(kit.DomainChat)
 	if edited == "" && len(msg.Images) == 0 && len(msg.FileRefs) == 0 {
 		return
 	}
@@ -303,6 +290,7 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 		return
 	}
 	a.Overlays.ForkingSession = true
+	a.Signals.Notify(kit.DomainOverlays)
 	throughSeq := msg.Seq
 	var restoreMsg *state.ChatMessage
 	if msg.Mine {
@@ -336,9 +324,10 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 			if restoreMsg != nil {
 				draft, atts := deskmedia.RestoreAttachmentsFromMessage(a, restoreMsg)
 				if draft != "" || len(atts) > 0 {
-					RestoreSessionDraft(a, nil, forked.ID, draft, atts, true)
+					RestoreSessionDraft(a, forked.ID, draft, atts, true)
 				}
 			}
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar, kit.DomainChat)
 		}
 		if async {
 			rt.Dispatch(apply)

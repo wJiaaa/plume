@@ -15,6 +15,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
@@ -42,15 +43,17 @@ func RequestDeliveryUndo(a *state.App, sessionID, cwd, turnKey, singlePath strin
 		ChangeIDs: append([]string(nil), changeIDs...),
 		Single:    singlePath,
 	}
+	notifyDomains(a, kit.DomainOverlays)
 }
 
 // ExecuteDeliveryUndo 执行交付卡或审核面板确认后的单文件/整轮原子撤销，并联动审核面板锁定与结果刷新。
-func ExecuteDeliveryUndo(a *state.App, h *Host, _ *ui.Context) {
+func ExecuteDeliveryUndo(a *state.App, h *Host) {
 	req := a.AgentRuntime.Workflow.UndoConfirm
 	if req == nil {
 		return
 	}
 	a.AgentRuntime.Workflow.UndoConfirm = nil
+	notifyDomains(a, kit.DomainOverlays)
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	if mgr == nil || len(req.ChangeIDs) == 0 {
 		return
@@ -66,6 +69,7 @@ func ExecuteDeliveryUndo(a *state.App, h *Host, _ *ui.Context) {
 	}
 	entry.Undoing = true
 	setOpenReviewUndoing(a, req.SessionID, req.TurnKey, true)
+	notifyDomains(a, kit.DomainChat, kit.DomainPanel)
 	runningCWDs := RunningCWDs(a, req.SessionID)
 	rt := a.RT
 	sid, cwd, turnKey, ids := req.SessionID, req.CWD, req.TurnKey, append([]string(nil), req.ChangeIDs...)
@@ -75,6 +79,7 @@ func ExecuteDeliveryUndo(a *state.App, h *Host, _ *ui.Context) {
 			entry.Undoing = false
 			setOpenReviewUndoing(a, sid, turnKey, false)
 			a.AgentRuntime.Workflow.Delivery.Bump()
+			notifyDomains(a, kit.DomainChat, kit.DomainPanel)
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(err.Error()), Type: "error"})
 				return
@@ -160,6 +165,7 @@ func refreshOpenReviewPanelsAsync(a *state.App, mgr *filechanges.Manager, sid, c
 		if !a.RT.HasDispatch() {
 			rev.Summary = mergeMeta(mgr.CollectTurnSummary(sid, cwd, refs))
 			rev.DiffStates = map[string]*editor.DiffState{}
+			notifyDomains(a, kit.DomainPanel)
 			return
 		}
 		update := a.RT.Dispatch
@@ -170,6 +176,7 @@ func refreshOpenReviewPanelsAsync(a *state.App, mgr *filechanges.Manager, sid, c
 			update(func() {
 				rev.Summary = nextSum
 				rev.DiffStates = map[string]*editor.DiffState{}
+				notifyDomains(a, kit.DomainPanel)
 				deskwin.NotifyPopoutWindows(a)
 			})
 		}()
@@ -376,6 +383,7 @@ func persistSessionChatWorkspaceOnTouch(a *state.App, sessionID, scopeCWD string
 			for i := range a.Sessions {
 				if a.Sessions[i].ID == sid && a.Sessions[i].ProjectID == "" && a.Sessions[i].CWD == "" {
 					a.Sessions[i].CWD = cwd
+					notifyDomains(a, kit.DomainSidebar, kit.DomainPanel)
 					break
 				}
 			}

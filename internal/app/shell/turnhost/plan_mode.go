@@ -12,7 +12,9 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
+	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -62,17 +64,19 @@ func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	if sessionID == "" {
 		a.AgentRuntime.Workflow.PlanDraftMode = on
+		notifyDomains(a, kit.DomainComposer, kit.DomainChat)
 		return
 	}
 	a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = on
 	a.AgentRuntime.Workflow.PlanModeRev[sessionID]++
+	notifyDomains(a, kit.DomainComposer, kit.DomainChat)
 	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.PlanMode = on
 	})
 }
 
 // TogglePlanModeFor 切换指定会话（空 ID 表示未建会话草稿）的计划模式，并给出轻提示。
-func TogglePlanModeFor(a *state.App, _ *ui.Context, sessionID string) {
+func TogglePlanModeFor(a *state.App, sessionID string) {
 	if a == nil {
 		return
 	}
@@ -125,7 +129,7 @@ func ExecuteSlashPlanFor(
 	}
 	task := strings.TrimSpace(rest)
 	if task == "" {
-		TogglePlanModeFor(a, nil, sessionID)
+		TogglePlanModeFor(a, sessionID)
 		if clearDraft != nil {
 			clearDraft(setText)
 		}
@@ -220,6 +224,7 @@ func BuildPlanSessionLauncher(
 			view.Loading = false
 			a.RT.SpawnedReports.RegisterSibling(src.ID, created.ID, created.Title)
 			startTurn(view, req.Prompt, nil, false, model)
+			notifyDomains(a, kit.DomainSidebar, kit.DomainChat, kit.DomainComposer)
 			deskwin.NotifyPopoutWindows(a)
 			doneCh <- nil
 		})
@@ -272,4 +277,44 @@ func resolveHandoffModel(a *state.App, want string) (state.ComposerModel, bool) 
 		}
 	}
 	return state.ComposerModel{}, false
+}
+
+func notifyDomains(a *state.App, domains ...kit.UIDomain) {
+	if a != nil {
+		a.Signals.Notify(domains...)
+	}
+}
+
+func currentUILocale() (loc string) {
+	defer func() { _ = recover() }()
+	if cur := ui.Current(); cur != nil {
+		return cur.Locale()
+	}
+	return ""
+}
+
+func writeCurrentClipboard(text string) (ok bool) {
+	defer func() { _ = recover() }()
+	if cur := ui.Current(); cur != nil {
+		cur.WriteClipboard(text)
+		return true
+	}
+	return false
+}
+
+func syncExtensionsHub(s *state.App) {
+	if s == nil {
+		return
+	}
+	sidebarext.SyncHubState(&s.AgentRuntime.ExtensionsHub)
+	s.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
+}
+
+func cancelSessionElicitation(s *state.App, sessionID string) {
+	if s == nil {
+		return
+	}
+	s.AgentRuntime.Elicitation.CancelSession(sessionID)
+	sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
+	s.Signals.Notify(kit.DomainComposer)
 }

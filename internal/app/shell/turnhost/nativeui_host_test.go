@@ -55,7 +55,7 @@ func TestSendNativeUIMessageRejectedShowsToast(t *testing.T) {
 			"s1": {Id: "s1", Loading: true},
 		},
 	}
-	if ok := SendNativeUIMessage(a, nil, nil, "s1", "seq:1:idx:0", "提交", "提交"); ok {
+	if ok := SendNativeUIMessage(a, nil, "s1", "seq:1:idx:0", "提交", "提交"); ok {
 		t.Fatal("加载中会话发送原生界面消息应返回 false")
 	}
 	if len(a.PendingToasts) == 0 || a.PendingToasts[0].Type != "warning" {

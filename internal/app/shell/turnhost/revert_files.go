@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -67,28 +68,26 @@ func RunningCWDs(a *state.App, excludeSessionID string) []string {
 // RequestRevertWithFiles 处理用户消息撤回（兼容旧签名，自动按消息归属定位目标会话）。
 func RequestRevertWithFiles(
 	a *state.App,
-	c *ui.Context,
 	msg *state.ChatMessage,
 	isLastUser bool,
-	fallback func(c *ui.Context, msg *state.ChatMessage, isLastUser bool),
+	fallback func(msg *state.ChatMessage, isLastUser bool),
 ) {
-	var wrapped func(*ui.Context, string, *state.ChatMessage, bool)
+	var wrapped func(string, *state.ChatMessage, bool)
 	if fallback != nil {
-		wrapped = func(ctx *ui.Context, _ string, m *state.ChatMessage, last bool) {
-			fallback(ctx, m, last)
+		wrapped = func(_ string, m *state.ChatMessage, last bool) {
+			fallback(m, last)
 		}
 	}
-	RequestRevertWithFilesFor(a, c, "", msg, isLastUser, wrapped)
+	RequestRevertWithFilesFor(a, "", msg, isLastUser, wrapped)
 }
 
 // RequestRevertWithFilesFor 按目标 sessionID 处理用户消息撤回：若截断区间包含文件变更则异步预演并弹出双按钮确认框，否则回落到原有快捷撤回。
 func RequestRevertWithFilesFor(
 	a *state.App,
-	c *ui.Context,
 	sessionID string,
 	msg *state.ChatMessage,
 	isLastUser bool,
-	fallback func(c *ui.Context, sessionID string, msg *state.ChatMessage, isLastUser bool),
+	fallback func(sessionID string, msg *state.ChatMessage, isLastUser bool),
 ) {
 	view := sessionops.ResolveViewForMessage(a, sessionID, msg)
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
@@ -98,7 +97,7 @@ func RequestRevertWithFilesFor(
 	refs, ids := CollectChangeRefsFromSeq(view, msg.Seq)
 	if mgr == nil || len(refs) == 0 {
 		if fallback != nil {
-			fallback(c, view.Id, msg, isLastUser)
+			fallback(view.Id, msg, isLastUser)
 		}
 		return
 	}
@@ -117,6 +116,7 @@ func RequestRevertWithFilesFor(
 		Checking:    true,
 	}
 	a.AgentRuntime.Workflow.RevertModal = st
+	notifyDomains(a, kit.DomainOverlays)
 	computeRevertPlanAsync(a, mgr, st, refs)
 }
 
@@ -158,6 +158,7 @@ func RequestEditResendWithFilesFor(
 		Checking:       true,
 	}
 	a.AgentRuntime.Workflow.RevertModal = st
+	notifyDomains(a, kit.DomainOverlays)
 	computeRevertPlanAsync(a, mgr, st, refs)
 }
 
@@ -165,6 +166,7 @@ func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.
 	if !a.RT.HasDispatch() {
 		st.Plan = mgr.ComputeRevertPlan(st.SessionID, st.CWD, refs)
 		st.Checking = false
+		notifyDomains(a, kit.DomainOverlays)
 		return
 	}
 	update := a.RT.Dispatch
@@ -180,6 +182,7 @@ func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.
 			}
 			st.Plan = plan
 			st.Checking = false
+			notifyDomains(a, kit.DomainOverlays)
 		})
 	}()
 }
@@ -188,7 +191,6 @@ func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.
 func ExecuteRevertWithFiles(
 	a *state.App,
 	h *Host,
-	c *ui.Context,
 	undoFiles bool,
 	startTurn func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment),
 ) {
@@ -199,10 +201,12 @@ func ExecuteRevertWithFiles(
 	view := a.Views[st.SessionID]
 	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Store == nil {
 		a.AgentRuntime.Workflow.RevertModal = nil
+		notifyDomains(a, kit.DomainOverlays)
 		return
 	}
 	st.Submitting = true
 	view.Truncating = true
+	notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 
 	if a.RT.Agent != nil && st.SessionID != "" {
 		a.RT.Agent.DeliveryBus().CancelIdle(st.SessionID)
@@ -268,6 +272,7 @@ func ExecuteRevertWithFiles(
 				if a.AgentRuntime.Workflow.RevertModal == st {
 					a.AgentRuntime.Workflow.RevertModal = nil
 				}
+				notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 				return
 			}
 			if undoErr != nil {
@@ -279,10 +284,12 @@ func ExecuteRevertWithFiles(
 					st.Checking = true
 					computeRevertPlanAsync(a, mgr, st, refs)
 				}
+				notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 				return
 			}
 			if truncErr != nil {
 				a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(truncErr.Error()), Type: "error"})
+				notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 				return
 			}
 			if a.AgentRuntime.Workflow.RevertModal == st {
@@ -317,8 +324,9 @@ func ExecuteRevertWithFiles(
 				if targetMsg == nil {
 					restoredDraft = restoreFallback
 				}
-				sessionops.RestoreSessionDraft(a, c, sid, restoredDraft, restoredAtts, true)
+				sessionops.RestoreSessionDraft(a, sid, restoredDraft, restoredAtts, true)
 			}
+			notifyDomains(a, kit.DomainOverlays, kit.DomainChat, kit.DomainSidebar)
 			deskwin.NotifyPopoutWindows(a)
 		}
 		if async {

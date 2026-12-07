@@ -12,6 +12,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -20,11 +21,10 @@ import (
 // RequestRevertMessageSimpleFor 处理无文件变更的快捷撤回：最后一条立即确认，更早消息打开确认框。
 func RequestRevertMessageSimpleFor(
 	a *state.App,
-	c *ui.Context,
 	sessionID string,
 	msg *state.ChatMessage,
 	isLastUser bool,
-	confirmFn func(*ui.Context),
+	confirmFn func(),
 ) {
 	view := ResolveViewForMessage(a, sessionID, msg)
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
@@ -37,7 +37,7 @@ func RequestRevertMessageSimpleFor(
 			Restore:   msg.Text,
 		}
 		if confirmFn != nil {
-			confirmFn(c)
+			confirmFn()
 		}
 		return
 	}
@@ -60,15 +60,17 @@ func OpenRevertConfirmFor(a *state.App, sessionID string, msg *state.ChatMessage
 		Preview:   preview,
 		Restore:   msg.Text,
 	}
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // ConfirmRevertMessage 执行撤回确认：仅向目标会话恢复草稿，截断写库失败时按会话精确回滚内存与草稿。
-func ConfirmRevertMessage(a *state.App, c *ui.Context) {
+func ConfirmRevertMessage(a *state.App) {
 	if a == nil || a.Overlays.RevertConfirm == nil {
 		return
 	}
 	st := a.Overlays.RevertConfirm
 	a.Overlays.RevertConfirm = nil
+	a.Signals.Notify(kit.DomainOverlays)
 	view := a.Views[st.SessionID]
 	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Store == nil {
 		return
@@ -91,7 +93,8 @@ func ConfirmRevertMessage(a *state.App, c *ui.Context) {
 	if targetMsg == nil {
 		restoredDraft = st.Restore
 	}
-	RestoreSessionDraft(a, c, st.SessionID, restoredDraft, restoredAtts, true)
+	RestoreSessionDraft(a, st.SessionID, restoredDraft, restoredAtts, true)
+	a.Signals.Notify(kit.DomainChat)
 	restoredSnap := state.SessionDraft{
 		Text:        restoredDraft,
 		Attachments: append([]state.PendingAttachment(nil), restoredAtts...),
@@ -127,6 +130,7 @@ func ConfirmRevertMessage(a *state.App, c *ui.Context) {
 			if err != nil {
 				view.Messages = prevMessages
 				rollbackRevertedDraft(a, sid, restoredSnap, prevDraft)
+				a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 				deskwin.NotifyPopoutWindows(a)
 				a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
 				return
@@ -135,6 +139,7 @@ func ConfirmRevertMessage(a *state.App, c *ui.Context) {
 			view.ContextEstimate = ctxRec.Estimate
 			view.LastStop = updated.Stop
 			sidebarsess.ReplaceSessionSummary(a, updated)
+			a.Signals.Notify(kit.DomainChat)
 			deskwin.NotifyPopoutWindows(a)
 		}
 		if async {
@@ -224,6 +229,7 @@ func TruncateAndRunTurnWithHook(
 		}
 	}
 	view.Messages = kept
+	a.Signals.Notify(kit.DomainChat)
 	if a.RT.Agent != nil && view.Id != "" {
 		a.RT.Agent.DeliveryBus().CancelIdle(view.Id)
 	}
@@ -254,6 +260,7 @@ func TruncateAndRunTurnWithHook(
 			}
 			if err != nil {
 				view.Messages = prevMessages
+				a.Signals.Notify(kit.DomainChat)
 				deskwin.NotifyPopoutWindows(a)
 				a.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
 				return
@@ -262,6 +269,7 @@ func TruncateAndRunTurnWithHook(
 			view.ContextEstimate = ctxRec.Estimate
 			view.LastStop = updated.Stop
 			sidebarsess.ReplaceSessionSummary(a, updated)
+			a.Signals.Notify(kit.DomainChat)
 			if view.Cancel != nil || startTurn == nil {
 				return
 			}

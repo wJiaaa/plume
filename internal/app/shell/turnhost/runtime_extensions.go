@@ -15,7 +15,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/turnhost/marketops"
+	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
@@ -224,10 +226,12 @@ func RefreshPendingHooksForWorkspace(s *state.App, cwd string) {
 	dir := strings.TrimSpace(cwd)
 	if dir == "" {
 		s.AgentRuntime.PendingHooks.SyncWorkspace("", "", nil)
-		return
+	} else {
+		insp := s.RT.ExtBundle.HooksStore.InspectWorkspace(dir)
+		s.AgentRuntime.PendingHooks.SyncInspection(insp)
 	}
-	insp := s.RT.ExtBundle.HooksStore.InspectWorkspace(dir)
-	s.AgentRuntime.PendingHooks.SyncInspection(insp)
+	sidebarext.SyncPendingHooksState(&s.AgentRuntime.PendingHooks)
+	notifyDomains(s, kit.DomainComposer, kit.DomainOverlays)
 }
 
 func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitContext) (mcp.ElicitAnswer, error) {
@@ -251,6 +255,8 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 			return nil
 		})
 		tokVal.Store(tok)
+		sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
+		notifyDomains(s, kit.DomainComposer)
 	})
 	select {
 	case ans := <-ansCh:
@@ -260,6 +266,8 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		s.RT.Dispatch(func() {
 			if tok := tokVal.Load(); tok != 0 {
 				s.AgentRuntime.Elicitation.CancelByToken(tok)
+				sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
+				notifyDomains(s, kit.DomainComposer)
 			}
 		})
 		return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, ctx.Err()
@@ -276,7 +284,7 @@ func handleMCPDocumentPreview(s *state.App, host *Host, ctx context.Context, req
 	}
 	var openErr error
 	if !s.RT.CallUI(ctx, func() {
-		openErr = host.OpenMemoryDocumentPreview(nil, req.SessionID, req.Document.ID, req.Document.Name, raw)
+		openErr = host.OpenMemoryDocumentPreview(req.SessionID, req.Document.ID, req.Document.Name, raw)
 	}) {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
@@ -310,27 +318,28 @@ func loadSkillsForWorkspace(b *toolsext.Bundle, cwd string) skills.SkillLoadResu
 	return res
 }
 
-func marketOpsDeps(th *Host) marketops.Deps {
+func marketOpsDeps(s *state.App, th *Host) marketops.Deps {
 	host := th.orEmpty()
 	return marketops.Deps{
 		InvalidateCache:              InvalidateExtensionsHubCache,
 		InvalidateAutocompleteCaches: host.InvalidateAutocompleteCaches,
 		OpenSession:                  host.OpenSession,
 		UpsertMCPServers:             upsertMarketMCPServers,
-		DeleteMCPServer: func(s *state.App, sid string) error {
-			return deleteMCPServerByID(s, s.RT.ExtBundle, sid)
+		DeleteMCPServer: func(app *state.App, sid string) error {
+			return deleteMCPServerByID(app, app.RT.ExtBundle, sid)
 		},
 		RefreshPlugins:      host.RefreshPlugins,
 		InspectLocalDir:     host.InspectLocalDir,
 		ApproveLocalTrust:   host.ApproveLocalTrust,
 		RevokeLocalTrust:    host.RevokeLocalTrust,
 		OnPluginUninstalled: host.OnPluginUninstalled,
+		SyncHubState:        func() { syncExtensionsHub(s) },
 	}
 }
 
 // SyncMarketAutoUpdateResult 在主线程同步后台/手动批量市场更新结果（包含连接器 MCP 配置同步与缓存失效）。
 func SyncMarketAutoUpdateResult(s *state.App, h *Host, sum coremarket.UpdateAllSummary) {
-	marketops.SyncAutoUpdateResult(s, marketOpsDeps(h), sum)
+	marketops.SyncAutoUpdateResult(s, marketOpsDeps(s, h), sum)
 }
 
 func registerSessionResourceProvider(s *state.App) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -164,4 +165,55 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 			t.Fatalf("跨步事件不得污染当前正文步: got=%+v", step2.ToolCalls)
 		}
 	})
+}
+
+func TestStreamCallbacksSyncStreamAndChatSignals(t *testing.T) {
+	view := &state.SessionView{Id: "s-stream"}
+	reply := &state.ChatMessage{Id: 1}
+	stream := reply.EnsureStream()
+	curReply := reply
+	app := &state.App{
+		CurrentID: "s-stream",
+		Views:     map[string]*state.SessionView{"s-stream": view},
+	}
+	chatSig := app.Signals.Signal(kit.DomainChat)
+	cb := BuildTurnCallbacks(CallbackDeps{
+		App:             app,
+		View:            view,
+		CurReply:        &curReply,
+		SessionID:       "s-stream",
+		Update:          func(fn func()) { fn() },
+		UpdateAndNotify: func(fn func()) { fn() },
+		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
+			return &state.ChatMessage{Mine: mine, Text: text}
+		},
+		MarkWaitingRetries: func(*state.ChatMessage, string) {},
+		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
+	})
+
+	cb.OnThinking("step-1")
+	if stream.Thinking.Peek() != "step-1" || stream.Progress.Peek() == 0 {
+		t.Fatalf("OnThinking 应同步流式思考信号: thinking=%q progress=%d", stream.Thinking.Peek(), stream.Progress.Peek())
+	}
+	afterFirstThink := chatSig.Peek()
+	cb.OnThinking(" more")
+	if stream.Thinking.Peek() != "step-1 more" || chatSig.Peek() != afterFirstThink {
+		t.Fatalf("连续思考增量应走 StreamSignals 热路径，不触发无关全聊域重绘: rev=%d->%d", afterFirstThink, chatSig.Peek())
+	}
+
+	cb.OnText("hello")
+	afterFirstWord := chatSig.Peek()
+	if stream.Text.Peek() != "hello" || afterFirstWord <= afterFirstThink {
+		t.Fatalf("首字应同步 StreamSignals 并通知 DomainChat: text=%q rev=%d->%d", stream.Text.Peek(), afterFirstThink, afterFirstWord)
+	}
+	cb.OnText(" world")
+	if stream.Text.Peek() != "hello world" || chatSig.Peek() != afterFirstWord {
+		t.Fatalf("中间文本增量应仅推 StreamSignals: text=%q rev=%d->%d", stream.Text.Peek(), afterFirstWord, chatSig.Peek())
+	}
+
+	cb.OnStepStart(1, 2)
+	if !stream.Done.Peek() || chatSig.Peek() <= afterFirstWord || curReply == reply {
+		t.Fatalf("OnStepStart 应将旧步流式信号置 Done 并切换新步通知 DomainChat: done=%v rev=%d->%d", stream.Done.Peek(), afterFirstWord, chatSig.Peek())
+	}
 }

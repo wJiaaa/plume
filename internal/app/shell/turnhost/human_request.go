@@ -16,6 +16,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -87,9 +88,10 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 				// 窄窗口（< 760px）展开面板会盖住计划卡，改为在卡内渲染 Markdown 正文，不自动开板；
 				// 可见性统一走 deskwin.IsSessionVisible，兼容双会话分屏与独立会话窗。
 				if h != nil && h.OpenPlanPanel != nil && !a.IsCompactWindow() && (reqCopy.SessionID == "" || deskwin.IsSessionVisible(a, reqCopy.SessionID)) {
-					h.OpenPlanPanel(nil, reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
+					h.OpenPlanPanel(reqCopy.SessionID, reqCopy.ID, planPayload.Title, planPayload.File, planPayload.Plan)
 				}
 			}
+			notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 			if a.Host.NotifyDesktop != nil {
 				if targetID, ok := a.ResolveDesktopNotifySessionID(reqCopy.SessionID); ok {
 					title := locales.NotifyDesktopQuestionTitle()
@@ -138,6 +140,7 @@ func removePendingHumanRequest(a *state.App, id string) {
 		if a.AgentRuntime.Workflow.PlanReviews != nil {
 			delete(a.AgentRuntime.Workflow.PlanReviews, id)
 		}
+		notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 		deskwin.NotifyPopoutWindows(a)
 	})
 }
@@ -190,31 +193,29 @@ func settleHumanRequest(a *state.App, id string, resp workflow.HumanResponse) {
 			default:
 			}
 		}
+		notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 		deskwin.NotifyPopoutWindows(a)
 		return
 	}
 }
 
 // SendChoiceCardMessage 处理当前激活会话的决策选择卡点击发送（兼容旧签名，默认回落 a.CurrentID）。
-func SendChoiceCardMessage(a *state.App, h *Host, c *ui.Context, cardKey, text string) {
+func SendChoiceCardMessage(a *state.App, h *Host, cardKey, text string) {
 	if a == nil {
 		return
 	}
-	SendChoiceCardMessageFor(a, h, c, a.CurrentID, cardKey, text)
+	SendChoiceCardMessageFor(a, h, a.CurrentID, cardKey, text)
 }
 
 // SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送（对齐 Electron ChoiceCard.pick）：
 // 严格定位 a.Views[sessionID] 与 ModelForSession(sessionID)，运行中同样支持经 SendMessageToViewWithDelivery 正常排队发送；
 // 发送前校验失败时清除瞬时 picking 状态并写入 ChoiceError，允许用户立即重选。
-func SendChoiceCardMessageFor(a *state.App, h *Host, c *ui.Context, sessionID, cardKey, text string) {
+func SendChoiceCardMessageFor(a *state.App, h *Host, sessionID, cardKey, text string) {
 	if a == nil || strings.TrimSpace(text) == "" {
 		return
 	}
 	a.AgentRuntime.Workflow.EnsureInit()
 	nowMs := time.Now().UnixMilli()
-	if c != nil {
-		nowMs = c.Now().UnixMilli()
-	}
 	if prev, ok := a.AgentRuntime.Workflow.ChoicePicking[cardKey]; ok && prev.StartedAt > 0 && nowMs-prev.StartedAt < 1000 && prev.Send == text {
 		return
 	}
@@ -222,6 +223,7 @@ func SendChoiceCardMessageFor(a *state.App, h *Host, c *ui.Context, sessionID, c
 	if view == nil || view.Disposed || a.RT.Agent == nil || view.Loading || view.Truncating || view.Compacting || h == nil || h.SendMessageToViewWithDelivery == nil {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardSendFailed()
+		notifyDomains(a, kit.DomainChat)
 		return
 	}
 	targetSID := strings.TrimSpace(sessionID)
@@ -231,6 +233,7 @@ func SendChoiceCardMessageFor(a *state.App, h *Host, c *ui.Context, sessionID, c
 	if _, ok := chatmodelmenu.ModelForSession(a, h.ModelMenu, targetSID); !ok {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardNoModel()
+		notifyDomains(a, kit.DomainChat)
 		return
 	}
 	delete(a.AgentRuntime.Workflow.ChoiceError, cardKey)
@@ -243,6 +246,7 @@ func SendChoiceCardMessageFor(a *state.App, h *Host, c *ui.Context, sessionID, c
 	pick.SeenRun = view.Cancel != nil
 	pick.SettleAt = 0
 	a.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
+	notifyDomains(a, kit.DomainChat)
 	h.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
 }
 
@@ -254,6 +258,7 @@ func DismissChoiceCard(a *state.App, sessionID, cardKey string) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	merged := appendDismissedChoiceKey(a.AgentRuntime.Workflow.ChoiceDismissed[sessionID], cardKey)
 	a.AgentRuntime.Workflow.ChoiceDismissed[sessionID] = merged
+	notifyDomains(a, kit.DomainChat)
 	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.DismissedChoiceCard = appendDismissedChoiceKey(cur.DismissedChoiceCard, cardKey)
 	})
@@ -277,7 +282,7 @@ func appendDismissedChoiceKey(existing, key string) string {
 
 // SendNativeUIMessage 将 ```ui 原生界面块按钮触发的文本发送到目标会话：
 // 发给模型的 modelText 附带 <interface-values>，用户气泡展示由 startTurn / NewQueueItem 自动剥离为干净 displayText。
-func SendNativeUIMessage(a *state.App, h *Host, _ *ui.Context, sessionID, _ string, displayText, modelText string) bool {
+func SendNativeUIMessage(a *state.App, h *Host, sessionID, _ string, displayText, modelText string) bool {
 	if a == nil {
 		return false
 	}
