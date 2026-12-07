@@ -129,7 +129,7 @@ func (darwinCapturer) ListWindows(_ context.Context) ([]WindowRect, error) {
 			continue
 		}
 		title := readCFString(fnCFDictionaryGetValue(dict, keyName))
-		if title == "Plume Screenshot" {
+		if isInternalOverlayTitle(title) {
 			continue
 		}
 		x0 := int(math.Round(r.Origin.X))

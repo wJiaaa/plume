@@ -116,6 +116,9 @@ func enumWindowsCallback(hwnd uintptr, _ uintptr) uintptr {
 	if n > 0 {
 		title = windows.UTF16ToString(titleBuf[:n])
 	}
+	if isInternalOverlayTitle(title) {
+		return 1
+	}
 	*out = append(*out, WindowRect{
 		ID:     uint64(hwnd),
 		Title:  title,

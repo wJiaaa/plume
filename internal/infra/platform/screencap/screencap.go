@@ -237,3 +237,9 @@ func ScaleWindowsToPixels(wins []WindowRect, logicalW, logicalH, imgW, imgH int)
 	}
 	return scale, out
 }
+
+// isInternalOverlayTitle 判断窗口标题是否属于 Plume 自身截屏叠加层，
+// 避免枚举桌面窗口时将全屏遮罩或提示浮层误识别为可点击选中的目标窗口。
+func isInternalOverlayTitle(title string) bool {
+	return title == "Plume Screen Capture" || title == "Plume Overlay Toast"
+}

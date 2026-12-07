@@ -10,7 +10,7 @@ Plume 是一款基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的原
 - **原生双语国际化、Markdown 富排版与原生界面引擎**：内置 `internal/infra/locales/`（简体中文 / English 共 **2,883** 词条编译期强类型访问器，接入 `mygo i18n check` 门禁）、深度定制 `internal/ui/engines/markdown/`（流式尾部语法补全、纯 Go 离线矢量数学公式与 Mermaid 图表、本机/抗 SSRF 文档图片预览）、`internal/ui/engines/nativeui/`（```` ```ui ```` 22 原生交互组件与 SQLite Schema v5 持久化）与 `internal/ui/engines/richinput/`（实时 Markdown 富文本输入、`:followup` 幽灵建议与内联附件芯片）。
 - **多步编程 Agent、计划/问答与工作区安全边界**：内置读写/搜索/命令/回忆/计划/提问工具集，支持 200 步自愈循环、Prompt 首轮冻结、运行中步骤边界插话（Steer）、90% 上下文自动/手动分段压缩与诊断轨迹记录；提供 `ask_user` 问答卡、计划模式与右侧计划面板（划线评论双向同步）、按回合文件交付回退（Undo/Revert）、符号链接防逃逸、Git/Worktree 全套防恶意协议/合并驱动/filter/hook RCE 隔离、macOS Seatbelt fail-closed 沙箱及三档权限审批流。
 - **后台运行时、环境卡片与全能多面板工作台**：支持一次性后台命令/长驻监控、定时唤醒（`schedule_wakeup`）、项目脚本管理与端口发现、右上角宽屏并排/窄屏悬浮环境卡片；右侧多标签面板涵盖原生终端、虚拟化项目文件树与搜索、代码/多媒体与零 cgo Office（XLSX/XLS/ODS/DOCX/PPTX）/SQLite 只读预览、虚拟化 Git Diff（图片 Diff、行/段级评论、`$HOME` 风险防护与 Worktree 全生命周期）、内置浏览器、交互网页预览、计划/审核/诊断面板与 AI 换肤工坊，支持按会话持久化、窄窗自动底部堆叠以及独立会话窗与弹出面板窗。
-- **内置可热启停插件生态（Phase 7–9 全量完结）**：内置协作与分屏 7 插件（`subagents`、`side-chat`、`spawn-session`、`sessions`、`review`、`scheduled`、`split-view`）+ 工程与运维插件（`worktree`、`pull-requests` 4 平台拉取请求、`native-ui` 原生界面块、`browser` 内置浏览器与 Chrome Cookie 同步、`preview` 回复内交互网页、`ssh` 三栏 SSH/SFTP 运维台与 AI 助手、`usage` 使用统计与 `spend` 账本分析、`session-status-cards` 会话状态卡、`image` 生图与画廊、`screenshot` 零 cgo 全局截屏与 8 工具看图标注），均支持热启停与自动清理；每日一句等轻扩展已迁出至独立插件市场 `plume-plugins`。
+- **内置可热启停插件生态（Phase 7–9 全量完结）**：内置协作与分屏 7 插件（`subagents`、`side-chat`、`spawn-session`、`sessions`、`review`、`scheduled`、`split-view`）+ 工程与运维插件（`worktree`、`pull-requests` 4 平台拉取请求、`native-ui` 原生界面块、`browser` 内置浏览器与 Chrome Cookie 同步、`preview` 回复内交互网页、`ssh` 三栏 SSH/SFTP 运维台与 AI 助手、`usage` 使用统计与 `spend` 账本分析、`session-status-cards` 会话状态卡、`image` 生图与画廊），均支持热启停与自动清理；全局截屏等扩展已迁出至独立插件市场 `plume-plugins`。
 - **插件市场、MCP 连接器与插件体系 v2 生态**：统一「插件市场」支持 v2 在线目录（抗 SSRF、真实 PNG 图标并发流式解码与语义兜底）、本地插件上传与热重载、Skills / MCP 连接器（含 `.mcp.json` 启停、`${NAME}` 变量配置与可取消 OAuth 登录）/ Hooks / 长期记忆自动整理 / LSP / 符号索引；外部插件通过纯标准库 `pkg/`（`pluginapi` / `uischema` / `pluginsdk`）、Node 24 / Go 双轨运行时、双层 UI 槽位、Ed25519 验签、macOS Seatbelt / Linux `bwrap`+seccomp / Windows AppContainer+Job Object 三端硬沙箱、Steward 代管与 `plume-plugin` CLI 接入；内置应用内独立更新模态弹窗（下载/暂停/继续/取消、多语日志与一键重启）。
 
 ---
@@ -44,7 +44,7 @@ plume/
 │   │   └── skinstudio/{.,background}  AI 皮肤工作室引擎与首页背景图管理
 │   │
 │   ├── plugin/                      L1/L3 原生插件微内核与生态（26 包）
-│   │   ├── builtin/{collab/*,documents,ops/*,scheduled,splitview,vcs/*,web/*}  17 大内置能力纯 Go 领域内核（零 GUI）
+│   │   ├── builtin/{collab/*,documents,ops/*,scheduled,splitview,vcs/*,web/*}  16 大内置能力纯 Go 领域内核（零 GUI）
 │   │   ├── host/{.,uibatch,trust,transport}  纯标准库统一插件宿主（验签/staging/线协议/60Hz UI 合批）
 │   │   ├── sandbox/                 跨平台 OS 隔离启动器（macOS Seatbelt / Linux bwrap+seccomp / Windows AppContainer+Job Object）
 │   │   ├── runtime/                 桌面端插件运行时装配、目录热重载监听与安全沙箱注入

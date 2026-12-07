@@ -54,7 +54,6 @@ type Host struct {
 	MediaThumbBitmapState              func(path string, maxSide int) (*ui.Bitmap, bool)
 	ModelForSession                    func(sessionID string) (state.ComposerModel, bool)
 	NewChatInProject                   func(projectID string)
-	NotifyPopoutWindows                func()
 	OnWorkspaceChanged                 func()
 	OpenAnnotateWithCallback           func(srcPath, sessionID string, onAttach func(rawPNG []byte))
 	OpenExternal                       func(rawURL, sessionID string, forceExternal bool) error

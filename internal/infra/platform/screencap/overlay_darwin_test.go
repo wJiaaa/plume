@@ -9,7 +9,7 @@ func TestElevateScreenOverlayAndConfigurePinWindowSafeWithoutNSApp(t *testing.T)
 	if ElevateScreenOverlay("") {
 		t.Fatal("empty title must return false")
 	}
-	if ElevateScreenOverlay("Plume Screenshot") {
+	if ElevateScreenOverlay("Plume Screen Capture") {
 		t.Fatal("expected false when NSApp is not initialized in headless tests")
 	}
 	if ConfigurePinWindow("Plume Pin") {

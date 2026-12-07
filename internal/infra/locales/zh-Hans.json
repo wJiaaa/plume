@@ -5326,8 +5326,6 @@
   "settingsBrowserIntro": "配置内置浏览器链接分流、搜索引擎、书签与登录状态同步。",
   "settingsNavUsage": "使用统计",
   "settingsUsageIntro": "按区间与服务商分析 Token 构成、费用、缓存命中率、耗时与年度热力图。",
-  "settingsNavScreenshot": "截图",
-  "settingsScreenshotIntro": "配置全局区域截图快捷键、输入框快捷入口与保存偏好。",
   "settingsPluginDisabledGeneric": "该功能所属内置插件当前已停用。前往「插件」重新启用后可在此管理。",
   "sshPluginName": "SSH 运维台",
   "sshPluginDesc": "内置 SSH/SFTP 三栏运维台、加密主机库、实时监控、批量二次确认与独立 AI 运维助手。",
@@ -6597,68 +6595,8 @@
   "galleryFactDuration": "耗时",
   "galleryUnreadable": "读不到这张图，可能已经被删掉了",
   "galleryConversationGone": "没能打开这张图所在的对话",
-  "shotPluginName": "全局截屏",
-  "shotPluginDesc": "系统级热键定格截屏、自动选窗、放大镜取色、标注与桌面置顶钉图。",
-  "shotShortcutTitle": "全局截屏快捷键",
-  "shotShortcutDetail": "在任意应用中按下即可定格屏幕进入选区截屏（默认 Alt+A）",
-  "shotShortcutConflict": "快捷键冲突：{err}",
-  "@shotShortcutConflict": {
-    "placeholders": {
-      "err": {
-        "type": "String",
-        "example": "hotkey already registered"
-      }
-    }
-  },
-  "shotShortcutReset": "恢复默认",
-  "shotShortcutApply": "应用",
-  "shotComposerBtnTitle": "输入框显示截图按钮",
-  "shotComposerBtnDetail": "在聊天输入框底部显示快捷相机图标一键截屏",
-  "shotAutoSaveTitle": "截屏后自动保存文件",
-  "shotAutoSaveDetail": "完成截屏写入剪贴板的同时额外保存 PNG 到本地目录",
-  "shotSaveDirTitle": "默认保存目录",
-  "shotSaveDirDefault": "系统桌面（默认）",
-  "shotSaveDirChoose": "选择目录",
-  "shotSaveDirClear": "恢复默认",
-  "shotPermissionTitle": "屏幕录制权限",
-  "shotPermissionGranted": "已授权",
-  "shotPermissionDenied": "未授权，macOS 上需开启屏幕录制权限才能截取其他应用窗口",
-  "shotPermissionGuide": "打开权限引导",
-  "shotTriggerNow": "立即截屏",
-  "shotColorCopied": "已复制色值 {hex}",
-  "@shotColorCopied": {
-    "placeholders": {
-      "hex": {
-        "type": "String",
-        "example": "#1A2B3C"
-      }
-    }
-  },
-  "shotCopiedToast": "截屏已复制到剪贴板",
-  "shotSavedToast": "截屏已保存到 {path}",
-  "@shotSavedToast": {
-    "placeholders": {
-      "path": {
-        "type": "String",
-        "example": "Desktop/screenshot.png"
-      }
-    }
-  },
   "shotActionDone": "完成",
-  "shotActionDownload": "保存",
-  "shotActionPin": "钉在桌面",
   "shotActionCancel": "取消",
-  "shotHintPick": "拖拽框选或单击选窗 · ⌘C 复制色值 · Esc 取消",
-  "shotPinTooltip": "拖动移动 · Esc 关闭",
-  "shotFailedToast": "截屏失败：{err}",
-  "@shotFailedToast": {
-    "placeholders": {
-      "err": {
-        "type": "String",
-        "example": "permission denied"
-      }
-    }
-  },
   "richUiPluginName": "原生界面块与下一步建议",
   "richUiPluginDesc": "在助手回复中渲染交互式 ```ui 原生界面块（表格、图表、表单），并在输入框提供 :followup 下一步建议。",
   "richUiSettingsSummary": "启用后模型可按需调用 ui_help 工具输出 22 类原生交互界面块，并在轮末附带 Tab 一键填入的下一步建议；停用后所有 ```ui 块立即退回源码展示，:followup 指令原样显示。",
@@ -6708,55 +6646,10 @@
   "annotateBgWhite": "白色",
   "annotateBgBlack": "黑色",
   "annotateBgPaleYellow": "浅黄",
-  "shotSectionShortcut": "快捷键与入口",
-  "shotSectionSave": "保存与动作",
-  "shotEnableTitle": "启用屏幕截图",
-  "shotEnableDetail": "关闭后释放全局快捷键，方便使用其他截图工具。",
-  "shotShortcutPress": "点击设置快捷键",
-  "shotShortcutPressHint": "请按下快捷键…",
-  "shotShortcutClear": "清除",
-  "shotShortcutTaken": "这组快捷键被别的程序占用了，换一组试试。",
-  "shotShortcutInvalid": "这组快捷键不能用作全局快捷键，换一组试试。",
-  "shotTestTitle": "测试截图",
-  "shotTestDetail": "立即触发一次屏幕区域截图",
-  "shotSaveLocationTitle": "截图保存位置",
-  "shotSaveLocationEmpty": "未指定目录（仅保留在内存与剪贴板中，不占用磁盘文件）",
-  "shotSaveLocationTo": "已保存至: {path}",
-  "@shotSaveLocationTo": {
-    "placeholders": {
-      "path": {
-        "type": "String",
-        "example": "/Users/me/Screenshots"
-      }
-    }
-  },
-  "shotChooseSaveDir": "选择保存目录",
-  "shotChangeDir": "更改目录",
-  "shotDownloadDirTitle": "下载截图保存到",
-  "shotDownloadDirTo": "截图工具栏的「下载」按钮会存到: {path}",
-  "@shotDownloadDirTo": {
-    "placeholders": {
-      "path": {
-        "type": "String",
-        "example": "/Users/me/Downloads"
-      }
-    }
-  },
-  "shotDownloadDirDesktop": "截图工具栏的「下载」按钮会存到系统桌面",
-  "shotChooseDownloadDir": "选择下载目录",
-  "shotOpenEditorTitle": "截图后打开图片编辑/标注",
-  "shotOpenEditorDetail": "截取屏幕后立即打开图片标注工具，支持箭头、矩形、文字和画笔",
-  "shotAutoInsertTitle": "自动插入到对话框",
-  "shotAutoInsertDetail": "截图完成后将截图作为图片附件添加到当前的对话输入框（默认关闭）",
-  "shotCopyOnDoneTitle": "完成编辑后复制到剪贴板",
-  "shotCopyOnDoneDetail": "点击完成/保存标注时将图片写入系统剪贴板，方便随时 ⌘V 粘贴到其他应用",
   "shotLoupeCoord": "坐标",
   "shotLoupeColor": "色值",
   "shotLoupeCopyHint": "按 ⌘C 复制色值",
   "shotLoupeCopied": "已复制",
-  "shotToastColorCopied": "已复制色值",
-  "shotToastSaved": "已保存",
-  "shotToastSaveFailed": "保存失败",
   "shotPinnedClose": "关闭置顶截图",
   "shotActionDownloadTip": "下载截图",
   "shotActionPinTip": "置顶在桌面",

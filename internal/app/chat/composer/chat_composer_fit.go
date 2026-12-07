@@ -24,7 +24,7 @@ const (
 	ComposerFitAll = 0
 	// composerFitNoPermLabel 权限签收起文字与下拉箭头，仅保留图标与完整悬停提示。
 	ComposerFitNoPermLabel = 1
-	// composerFitNoMeter 在 Level 1 基础上进一步收起上下文圆环与截图快捷图标。
+	// composerFitNoMeter 在 Level 1 基础上进一步收起上下文圆环与外部插件按钮。
 	ComposerFitNoMeter = 2
 	// composerFitNoThinkLabel 在极窄三栏下收起推理强度文字，仅保留 28×28 大脑图标并收紧模型按钮内边距，确保发送按钮留在卡片内。
 	ComposerFitNoThinkLabel = 3
@@ -186,7 +186,7 @@ func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneCo
 
 	bar.Children(func() {
 		steer, disabled := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled
-		// 左侧工具栏：附件 +（非 Steer 时）截图/扩展项/模型与推理强度（或只读模型徽章），窄栏由模型名截断让位。
+		// 左侧工具栏：附件 +（非 Steer 时）外部插件扩展项/模型与推理强度（或只读模型徽章），窄栏由模型名截断让位。
 		ui.Row(pc.key(c, "composer-bar-left")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
 			attBtn := ui.ButtonBase(pc.key(c, "composer-attach")).Size(28, 28).Shrink(0).Radius(14).Center().
 				Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())

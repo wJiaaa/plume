@@ -209,7 +209,7 @@ func (v *view) buildBrandBadge(c *ui.Context, p theme.Palette, size float32, red
 	})
 }
 
-// startWaveAndComplete 持久化首次完成标记并从 origin 启动全屏液态玻璃波面横扫，揭开底层主界面并恢复截屏热键。
+// startWaveAndComplete 持久化首次完成标记并从 origin 启动全屏液态玻璃波面横扫，揭开底层主界面并恢复全局快捷键。
 func (v *view) startWaveAndComplete(c *ui.Context, origin ui.Point) {
 	if v.st.Wave.Active {
 		return

@@ -34,7 +34,7 @@ func TestShouldAutoShowRules(t *testing.T) {
 	}
 }
 
-func TestPureLiquidGlassLaunchFlowAndScreenshotRestore(t *testing.T) {
+func TestPureLiquidGlassLaunchFlowAndShortcutsRestore(t *testing.T) {
 	now := time.Date(2026, 12, 6, 13, 0, 0, 0, time.UTC)
 	app := &state.App{Prefs: state.DefaultPreferences()}
 	var st State

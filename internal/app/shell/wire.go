@@ -186,9 +186,8 @@ func (a *app) wireRuntimeHosts() {
 		ModelForSession: func(sid string) (state.ComposerModel, bool) {
 			return chatmodelmenu.ModelForSession(s, &a.chat.modelmenu, sid)
 		},
-		NewChatInProject:    func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
-		NotifyPopoutWindows: bind0(s, deskwin.NotifyPopoutWindows),
-		OnWorkspaceChanged:  func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
+		NewChatInProject:   func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
+		OnWorkspaceChanged: func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
 		OpenAnnotateWithCallback: func(srcPath, sessionID string, onAttach func(rawPNG []byte)) {
 			deskannotate.OpenWithCallback(s, &a.desktop.annotate, srcPath, sessionID, onAttach)
 		},

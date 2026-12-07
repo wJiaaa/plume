@@ -116,3 +116,16 @@ func TestScaleRectAndWindowsToLogicalHighDPI(t *testing.T) {
 		t.Fatalf("gotWins[0].Bounds = %v, want %v", gotWins[0].Bounds, wantWin)
 	}
 }
+
+func TestIsInternalOverlayTitle(t *testing.T) {
+	for _, title := range []string{"Plume Screen Capture", "Plume Overlay Toast"} {
+		if !isInternalOverlayTitle(title) {
+			t.Fatalf("expected internal overlay title %q to be filtered", title)
+		}
+	}
+	for _, title := range []string{"", "Plume", "Plume Pin", "Plume Screenshot", "Editor"} {
+		if isInternalOverlayTitle(title) {
+			t.Fatalf("unexpected filter for non-overlay title %q", title)
+		}
+	}
+}
