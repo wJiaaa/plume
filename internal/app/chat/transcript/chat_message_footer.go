@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chatrun "plume/internal/app/chat/running"
@@ -25,8 +26,7 @@ func computeTurnStats(turnMsgs []*state.ChatMessage) *state.TurnFooterStats {
 		return nil
 	}
 	var firstStart, lastEnd, prevEnd time.Time
-	var halted time.Duration
-	var modelSum, decodeSum time.Duration
+	var halted, modelSum, decodeSum time.Duration
 	var outTokens, reqCount int
 	for _, m := range turnMsgs {
 		if !m.StartedAt.IsZero() {
@@ -69,98 +69,122 @@ func computeTurnStats(turnMsgs []*state.ChatMessage) *state.TurnFooterStats {
 	if firstStart.IsZero() || lastEnd.IsZero() || !lastEnd.After(firstStart) {
 		return nil
 	}
-	total := lastEnd.Sub(firstStart) - halted
-	if total < modelSum {
-		total = modelSum
-	}
+	total := max(modelSum, lastEnd.Sub(firstStart)-halted)
 	return &state.TurnFooterStats{
-		TotalDuration:  total,
-		ModelDuration:  modelSum,
-		DecodeDuration: decodeSum,
-		OutputTokens:   outTokens,
-		RequestCount:   reqCount,
+		TotalDuration: total, ModelDuration: modelSum, DecodeDuration: decodeSum,
+		OutputTokens: outTokens, RequestCount: reqCount,
 	}
 }
 
-// buildTranscriptTailFor 在目标窗格转录最底部统一画运行行或停下/失败续写行（按会话 ID 派发续跑/重试）。
-func (a *view) buildTranscriptTailFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, turnMsgs []*state.ChatMessage, last *state.ChatMessage, running, revealed bool, p theme.Palette) {
-	sid := paneSessionID(cp, view)
-	hasBgWork := cards.HasBlockingBackgroundWork(a.App, sid)
-	aborted := isTurnAbortedOrCanceled(view, last)
-	var continueAction func()
-	if !hasBgWork {
-		continueAction = func() {
-			if sid != "" && a.host.ContinueSession != nil {
-				a.host.ContinueSession(sid)
-			} else if a.host.ContinueCurrent != nil {
-				a.host.ContinueCurrent()
+type tailRenderKey struct {
+	mode      uint8 // 0=none, 1=running, 2=failed, 3=resume
+	msgID     int
+	text      string
+	hint      string
+	hasBgWork bool
+	aborted   bool
+}
+
+// buildTranscriptTailFor 以静态快照渲染转录底部运行行或停下/失败续写行（供非列表单测直接调用）。
+func (a *view) buildTranscriptTailFor(view *state.SessionView, cp *pane.ChatPane, turnMsgs []*state.ChatMessage, last *state.ChatMessage, running, revealed bool, p theme.Palette) {
+	a.buildTranscriptTailLiveFor(view, cp, func() []*state.ChatMessage { return turnMsgs }, func() *state.ChatMessage { return last }, func() bool { return running }, func() bool { return revealed }, p)
+}
+
+// buildTranscriptTailLiveFor 在目标窗格转录最底部响应式渲染运行行或停下/失败续写行，
+// 运行态直连 chatrun.BuildRunningIndicatorForLive，跨步切换绝不卸载重挂。
+func (a *view) buildTranscriptTailLiveFor(view *state.SessionView, cp *pane.ChatPane, readTurnMsgs func() []*state.ChatMessage, readLast func() *state.ChatMessage, readRunning, readRevealed func() bool, p theme.Palette) {
+	sid, m := paneSessionID(cp, view), locales.In(ui.Current().Locale())
+	modeMemo := ui.NewMemo(func() tailRenderKey {
+		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+		last, running, revealed := readLast(), readRunning != nil && readRunning(), readRevealed == nil || readRevealed()
+		hasBgWork, aborted := cards.HasBlockingBackgroundWork(a.App, sid), isTurnAbortedOrCanceled(view, last)
+		if last == nil {
+			if !running {
+				if note := resumeNoteForStoppedTurn(m, view, nil); note != "" {
+					return tailRenderKey{mode: 3, text: note, hasBgWork: hasBgWork, aborted: aborted}
+				}
 			}
+			return tailRenderKey{}
 		}
-	}
-	var retryAction func()
-	if !aborted {
-		retryAction = func() {
-			a.SetConfirmTarget(paneID(cp), sid)
-			a.Overlays.RetryConfirm = true
+		if running || !last.Done || !revealed {
+			return tailRenderKey{mode: 1}
 		}
-	}
-	if last == nil {
-		if running {
+		if last.Failed != "" {
+			return tailRenderKey{mode: 2, msgID: last.Id, text: last.Failed, hint: last.FailedHint, hasBgWork: hasBgWork, aborted: aborted}
+		}
+		if note := resumeNoteForStoppedTurn(m, view, last); note != "" {
+			return tailRenderKey{mode: 3, msgID: last.Id, text: note, hasBgWork: hasBgWork, aborted: aborted}
+		}
+		return tailRenderKey{}
+	})
+
+	ui.DynamicOn(modeMemo.Get, func(tk tailRenderKey) {
+		switch tk.mode {
+		case 0:
+			return
+		case 1:
+			chatrun.BuildRunningIndicatorForLive(a.App, view, cp, readTurnMsgs, readLast, p)
 			return
 		}
-		m := locales.In(c.Locale())
-		if note := resumeNoteForStoppedTurn(m, view, nil); note != "" {
-			a.buildResumeRowFor(c, cp, note, 0, p, continueAction, retryAction)
+		var continueAction, retryAction func()
+		if !tk.hasBgWork {
+			continueAction = func() {
+				if sid != "" && a.host.ContinueSession != nil {
+					a.host.ContinueSession(sid)
+				} else if a.host.ContinueCurrent != nil {
+					a.host.ContinueCurrent()
+				}
+			}
 		}
-		return
-	}
-	if running || !last.Done || !revealed {
-		chatrun.BuildRunningIndicatorFor(a.App, c, view, cp, turnMsgs, last, p)
-		return
-	}
-
-	m := locales.In(c.Locale())
-	// 失败态：对齐 Arc .chat_error（微透淡红柔边 16px 圆角卡片 + 告警红图标 + 右侧恢复/重试入口）。
-	if last.Failed != "" {
-		errBg := p.Danger.Alpha(0.05).Over(p.Card)
-		errBorder := p.Danger.Alpha(0.26).Over(p.Line)
-		card := ui.Column(paneKey(cp, c, fmt.Sprintf("fail-card-%d", last.Id))).FillWidth().MaxWidth(560).
-			Padding(12, 14).Gap(6).Radius(p.RCard).Background(errBg).Border(1, errBorder)
-		card.Children(func() {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icons.CircleAlert).Size(15, 15).TextColor(p.Danger).Shrink(0)
-				ui.Text(c, last.Failed).FontSize(13.5).LineHeight(1.45).TextColor(p.Ink).Selectable().Grow(1).MinWidth(0)
-				if last.FailedHint == "check-key" || last.FailedHint == "check-model" {
-					tip := m.ChatOpenSettingsCheckKey()
-					if last.FailedHint == "check-model" {
-						tip = m.ChatOpenSettingsCheckModel()
-					}
-					a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-settings-%d", last.Id)), icons.Settings, m.ChatGoToSettings(), tip, p, func() {
-						a.Settings.SettingsSection = state.SecModels
-						a.Settings.SettingsOpen = true
-						if cp != nil && cp.IsPopout() {
-							if a.RT.HasDispatch() {
-								a.RT.Dispatch(func() {})
-							}
-							if a.Host.FocusMainWindow != nil {
-								a.Host.FocusMainWindow()
-							}
+		if !tk.aborted {
+			retryAction = func() {
+				a.SetConfirmTarget(paneID(cp), sid)
+				a.Overlays.RetryConfirm = true
+				a.Signals.Notify(kit.DomainOverlays)
+			}
+		}
+		if tk.mode == 2 {
+			errBg, errBorder := p.Danger.Alpha(0.05).Over(p.Card), p.Danger.Alpha(0.26).Over(p.Line)
+			ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("fail-card-%d", tk.msgID))).Style(
+				s.Width(s.Fill), s.MaxWidth(560), s.Padding(12, 14), s.Gap(6),
+				s.Radius(p.RCard), s.Background(errBg), s.BorderWidth(1), s.BorderColor(errBorder),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(p.Danger), s.NoShrink(true))
+					ui.Text(tk.text).Style(s.FontSize(13.5), s.LineHeight(1.45), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).Selectable()
+					if tk.hint == "check-key" || tk.hint == "check-model" {
+						tip := m.ChatOpenSettingsCheckKey()
+						if tk.hint == "check-model" {
+							tip = m.ChatOpenSettingsCheckModel()
 						}
-					})
-				}
-				if continueAction != nil {
-					a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-cont-%d", last.Id)), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, continueAction)
-				}
-				if retryAction != nil {
-					a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("fail-retry-%d", last.Id)), icons.RotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, retryAction)
-				}
+						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-settings-%d", tk.msgID)), icons.Settings, m.ChatGoToSettings(), tip, p, func() {
+							a.Settings.SettingsSection, a.Settings.SettingsOpen = state.SecModels, true
+							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+							a.focusMainIfPopout(cp)
+						})
+					}
+					if continueAction != nil {
+						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-cont-%d", tk.msgID)), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, continueAction)
+					}
+					if retryAction != nil {
+						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-retry-%d", tk.msgID)), icons.RotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, retryAction)
+					}
+				})
 			})
-		})
-		return
-	}
+			return
+		}
+		a.buildResumeRowFor(cp, tk.text, tk.msgID, p, continueAction, retryAction)
+	})
+}
 
-	if note := resumeNoteForStoppedTurn(m, view, last); note != "" {
-		a.buildResumeRowFor(c, cp, note, last.Id, p, continueAction, retryAction)
+func (a *view) focusMainIfPopout(cp *pane.ChatPane) {
+	if cp != nil && cp.IsPopout() {
+		if a.RT.HasDispatch() {
+			a.RT.Dispatch(func() {})
+		}
+		if a.Host.FocusMainWindow != nil {
+			a.Host.FocusMainWindow()
+		}
 	}
 }
 
@@ -181,7 +205,6 @@ func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last 
 	if view != nil && view.LastStop != nil {
 		switch view.LastStop.Reason {
 		case session.StopReasonDone, "":
-			// 正常结束继续检查待办是否还有未勾项
 		case session.StopReasonAborted:
 			return m.ResumeStoppedUser()
 		case session.StopReasonError:
@@ -213,61 +236,61 @@ func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last 
 }
 
 // buildResumeRowFor 对齐旧 Plume ResumeRow.tsx：页面上最安静的注脚（20px 轻量图标按钮，重试带目标会话确认弹窗）。
-func (a *view) buildResumeRowFor(c *ui.Context, cp *pane.ChatPane, note string, msgID int, p theme.Palette, continueAction, retryAction func()) {
-	m := locales.In(c.Locale())
-	ui.Row(paneKey(cp, c, fmt.Sprintf("resume-%d", msgID))).FillWidth().Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, note).FontSize(13).TextColor(p.InkFaint).SingleLine().Shrink(1).MinWidth(0).Tooltip(note)
+func (a *view) buildResumeRowFor(cp *pane.ChatPane, note string, msgID int, p theme.Palette, continueAction, retryAction func()) {
+	m := locales.In(ui.Current().Locale())
+	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("resume-%d", msgID))).Style(s.Width(s.Fill), s.Height(24), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(note).Style(s.FontSize(13), s.TextColor(p.InkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(note)
 		if continueAction != nil || retryAction != nil {
-			ui.Text(c, "·").FontSize(13).TextColor(p.Line).SingleLine().Shrink(0)
+			ui.Text("·").Style(s.FontSize(13), s.TextColor(p.Line), s.SingleLine(true), s.NoShrink(true))
 		}
 		if continueAction != nil {
-			a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, continueAction)
+			a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)), icons.Play, m.ChatContinue(), m.ChatContinueTooltip(), p, continueAction)
 		}
 		if retryAction != nil {
-			a.quietIconButton(c, paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)), icons.RotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, retryAction)
+			a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)), icons.RotateCcw, m.RetryConfirmButton(), m.ChatRegenerateTooltip(), p, retryAction)
 		}
 	})
 }
 
-func (a *view) quietIconButton(c *ui.Context, key string, icon *ui.SVG, label, tip string, p theme.Palette, onClick func()) {
-	kit.IconButton(c, p, kit.IconButtonSpec{
-		Key:      key,
-		Icon:     icon,
-		Label:    label,
-		Tooltip:  tip,
-		Size:     20,
-		IconSize: 11,
-		Radius:   p.RSM,
-		OnClick:  onClick,
+func (a *view) quietIconButton(key string, icon *ui.SVG, label, tip string, p theme.Palette, onClick func()) {
+	kit.IconButton(p, kit.IconButtonSpec{
+		Key: key, Icon: icon, Label: label, Tooltip: tip, Size: 20, IconSize: 11, Radius: p.RSM, OnClick: onClick,
 	})
 }
 
-// buildUserMessageActionsFor 对齐旧 Plume UserBubble.tsx，所有会话操作优先走目标会话 Bus 槽。
-func (a *view) buildUserMessageActionsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, isLastUser, sessionRunning bool, p theme.Palette) {
+// buildUserMessageActionsFor 对齐旧 Plume UserBubble.tsx，所有会话操作优先走目标会话回调。
+func (a *view) buildUserMessageActionsFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, targetHovered func() bool, isLastUser, sessionRunning bool, p theme.Palette) {
+	c := ui.Current()
 	msgs := locales.In(c.Locale())
 	sid := paneSessionID(cp, view)
-	reveal := anim.FadeRevealPose(hoverTarget.Hovered() || hoverTarget.FocusWithin() || c.Now().Before(m.CopiedUntil))
-	actions := anim.AnimatePoseOrInstant(
-		ui.Row(paneKey(cp, c, fmt.Sprintf("actions-%d", m.Id))).Height(30).Gap(6).AlignItems(ui.Center),
-		reveal, anim.HoverFadeAnimation(), a.ReduceMotion(c),
-	)
-	actions.Children(func() {
+	copiedSig := ui.NewSignal(false)
+	reduced := a.ReduceMotion() || p.Reduced
+	revealAlpha := anim.AnimateToOrJump(func() float32 {
+		copied := copiedSig.Get()
+		hov := targetHovered != nil && targetHovered()
+		vis := copied || hov || hoverTarget.FocusWithin()
+		return anim.FadeRevealOpacity(vis)
+	}, anim.HoverFadeAnimation(), func() bool { return reduced })
+	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id))).Style(
+		s.Height(30), s.Gap(6), s.Align(s.Center), ui.LiveOpacity(revealAlpha),
+	).Children(func() {
 		if !m.CreatedAt.IsZero() {
-			ui.Text(c, kit.FormatSentAtFor(msgs, m.CreatedAt, c.Now())).FontSize(12).TextColor(p.InkFaint).FontFeatures("tnum").
-				Tooltip(m.CreatedAt.Format("2006/01/02 15:04:05"))
+			ui.Text(kit.FormatSentAtFor(msgs, m.CreatedAt, c.Now())).Style(
+				s.FontSize(12), s.TextColor(p.InkFaint), s.FontFeatures("tnum"),
+			).Tooltip(m.CreatedAt.Format("2006/01/02 15:04:05"))
 		}
-		a.copyMiniButtonFor(c, view, cp, m, p)
+		a.copyMiniButtonWithTipFor(view, cp, m, "", copiedSig, p)
 		if m.Seq >= 0 {
 			undoTip := msgs.ChatRevertEditLabel()
 			if sessionRunning {
 				undoTip = msgs.ChatRevertDisabledRunning()
 			}
-			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)), icons.Undo, msgs.ChatRevertEditLabel(), undoTip, sessionRunning, false, p, func() {
+			kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)), icons.Undo, msgs.ChatRevertEditLabel(), undoTip, sessionRunning, false, p, func() {
 				a.SetConfirmTarget(paneID(cp), sid)
 				if sid != "" && a.host.RequestRevertMessageFor != nil {
-					a.host.RequestRevertMessageFor(c, sid, m, isLastUser)
+					a.host.RequestRevertMessageFor(sid, m, isLastUser)
 				} else if a.host.RequestRevertMessage != nil {
-					a.host.RequestRevertMessage(c, m, isLastUser)
+					a.host.RequestRevertMessage(m, isLastUser)
 				}
 			})
 
@@ -277,17 +300,18 @@ func (a *view) buildUserMessageActionsFor(c *ui.Context, view *state.SessionView
 			} else if !isLastUser {
 				editTip = msgs.ChatEditDisabledNotLast()
 			}
-			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)), icons.Pencil, msgs.ChatEditResendLabel(), editTip, sessionRunning || !isLastUser, false, p, func() {
+			kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)), icons.Pencil, msgs.ChatEditResendLabel(), editTip, sessionRunning || !isLastUser, false, p, func() {
 				if sid != "" && a.host.BeginInlineEditFor != nil {
-					a.host.BeginInlineEditFor(c, sid, m)
+					a.host.BeginInlineEditFor(sid, m)
 				} else if a.host.BeginInlineEdit != nil {
-					a.host.BeginInlineEdit(c, m)
+					a.host.BeginInlineEdit(m)
 				}
+				a.Signals.Notify(kit.DomainChat)
 			})
 
 			// 分叉不动原会话，运行中也允许（子会话隐藏分叉按钮，对齐 ForkAction.tsx）。
 			if cp == nil || !cp.IsChild() {
-				kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
+				kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)), icons.Split, msgs.ChatForkHere(), msgs.ChatForkHere(), false, true, p, func() {
 					if sid != "" && a.host.ForkAtMessageFor != nil {
 						a.host.ForkAtMessageFor(sid, m)
 					} else if a.host.ForkAtMessage != nil {
@@ -301,16 +325,29 @@ func (a *view) buildUserMessageActionsFor(c *ui.Context, view *state.SessionView
 
 // buildReplyActionsFor 完全对齐 Arc 参考图：最新回复常显、历史回复悬停/聚焦平滑淡入，
 // 仅保留纯净图标按钮（版本切换 / 复制 / 重试 / 赞 / 踩），将时间戳与耗时速率收进悬停提示，零灰字噪点。
-func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, userSeq int, isLastRound, turnHovered bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) {
+func (a *view) buildReplyActionsFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, hoverTarget ui.Element, targetHovered func() bool, userSeq int, isLastRound bool, turnHovered func() bool, stats *state.TurnFooterStats, sessionRunning bool, p theme.Palette) {
+	c := ui.Current()
 	msgs := locales.In(c.Locale())
 	sid := paneSessionID(cp, view)
 	_, verTotal := view.TurnVersionInfo(userSeq)
-	alwaysShow := isLastRound || verTotal >= 2 || m.Feedback != 0
-	visible := alwaysShow || turnHovered || hoverTarget.Hovered() || hoverTarget.FocusWithin() || c.Now().Before(m.CopiedUntil)
-	reveal := anim.FadeRevealPose(visible)
+	copiedSig := ui.NewSignal(false)
+	feedbackSig := ui.NewSignal(m.Feedback)
+	reduced := a.ReduceMotion() || p.Reduced
+	alwaysStatic := isLastRound || verTotal >= 2
+	var opacityAttr s.Attr
+	if !alwaysStatic {
+		revealAlpha := anim.AnimateToOrJump(func() float32 {
+			fb := feedbackSig.Get()
+			copied := copiedSig.Get()
+			hov := (targetHovered != nil && targetHovered()) || (turnHovered != nil && turnHovered())
+			vis := fb != 0 || hov || hoverTarget.FocusWithin() || copied
+			return anim.FadeRevealOpacity(vis)
+		}, anim.HoverFadeAnimation(), func() bool { return reduced })
+		opacityAttr = ui.LiveOpacity(revealAlpha)
+	}
+
 	badge, badgeTip := formatTurnStatsBadgeFor(msgs, stats)
-	var tipParts []string
-	tipParts = append(tipParts, msgs.ChatCopyMessageTooltip())
+	tipParts := []string{msgs.ChatCopyMessageTooltip()}
 	if !m.CreatedAt.IsZero() {
 		tipParts = append(tipParts, kit.FormatSentAtFor(msgs, m.CreatedAt, c.Now()))
 	}
@@ -327,55 +364,36 @@ func (a *view) buildReplyActionsFor(c *ui.Context, view *state.SessionView, cp *
 	if verTotal >= 2 {
 		leftOffset = -7
 	}
-	actions := anim.AnimatePoseOrInstant(
-		ui.Row(paneKey(cp, c, fmt.Sprintf("actions-%d", m.Id))).Height(30).Gap(4).Margin(0, 0, 0, leftOffset).AlignItems(ui.Center),
-		reveal, anim.HoverFadeAnimation(), a.ReduceMotion(c),
-	)
-	actions.Children(func() {
-		a.buildArcReplyCoreControlsFor(c, view, cp, m, sid, userSeq, isLastRound, sessionRunning, metaTip, p)
+	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id))).Style(
+		s.Height(30), s.Gap(4), s.Margin(0, 0, 0, leftOffset), s.Align(s.Center), opacityAttr,
+	).Children(func() {
+		a.buildArcReplyCoreControlsFor(view, cp, m, sid, userSeq, isLastRound, sessionRunning, metaTip, copiedSig, feedbackSig, p)
 		hookSID := sid
 		if hookSID == "" {
 			hookSID = a.CurrentID
 		}
 		if a.host.OpenHookRunsModal != nil && a.RT != nil && a.RT.ExtBundle != nil && a.RT.ExtBundle.Hooks != nil &&
 			a.RT.ExtBundle.Hooks.Records() != nil && len(a.RT.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
-			kit.MiniActionButtonDisabled(c, paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)), icons.Webhook, msgs.SettingsNavHooks(), msgs.SettingsNavHooks(), false, false, p, func() {
+			kit.MiniActionButtonDisabled(paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)), icons.Webhook, msgs.SettingsNavHooks(), msgs.SettingsNavHooks(), false, false, p, func() {
 				a.host.OpenHookRunsModal(hookSID)
-				if cp != nil && cp.IsPopout() {
-					if a.RT.HasDispatch() {
-						a.RT.Dispatch(func() {})
-					}
-					if a.Host.FocusMainWindow != nil {
-						a.Host.FocusMainWindow()
-					}
-				}
+				a.focusMainIfPopout(cp)
 			})
 		}
 		if a.RT != nil && a.RT.Plugins != nil {
-			a.RT.Plugins.BuildReplyActions(c, p, sid)
+			a.RT.Plugins.BuildReplyActions(p, sid)
 		}
 	})
-	a.buildExternalTurnFooterFor(c, cp, sid, m.Id, p)
+	a.buildExternalTurnFooterFor(cp, sid, m.Id, p)
 }
 
-func (a *view) copyMiniButtonFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, p theme.Palette) {
-	a.copyMiniButtonWithTipFor(c, view, cp, m, locales.In(c.Locale()).ChatCopyMessageTooltip(), p)
-}
-
-func (a *view) copyMiniButtonWithTipFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, tip string, p theme.Palette) {
-	msgs := locales.In(c.Locale())
+func (a *view) copyMiniButtonWithTipFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, tip string, copiedSig *ui.Signal[bool], p theme.Palette) {
+	msgs := locales.In(ui.Current().Locale())
 	if tip == "" {
 		tip = msgs.ChatCopyMessageTooltip()
 	}
-	copyText := a.formatMessageForCopy(view, cp, m)
-	kit.CopyIconButton(c, p, kit.CopyButtonSpec{
-		Key:      paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)),
-		Label:    msgs.CommonCopy(),
-		Tooltip:  tip,
-		Text:     copyText,
-		Until:    &m.CopiedUntil,
-		Size:     30,
-		IconSize: 15,
-		Radius:   p.RBtn,
+	kit.CopyIconButton(p, kit.CopyButtonSpec{
+		Key: paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)), Label: msgs.CommonCopy(), Tooltip: tip,
+		TextFunc: func() string { return a.formatMessageForCopy(view, cp, m) },
+		Copied:   copiedSig, Size: 30, IconSize: 15, Radius: p.RBtn,
 	})
 }

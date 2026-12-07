@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/commands"
 	"plume/internal/core/commands/skills"
@@ -62,7 +63,9 @@ func (a *view) finishAsyncComposerSend(originAc *state.ComposerAutocompleteState
 		return
 	}
 	a.clearComposerDraft(nil)
-	a.host.sendMessage(a.CurrentView(), true, res.Text, atts, qs, res.Deliver, later)
+	if a.host.SendMessageToViewWithDelivery != nil {
+		a.host.SendMessageToViewWithDelivery(a.CurrentView(), true, res.Text, atts, qs, res.Deliver, later)
+	}
 }
 
 func (a *view) captureComposerExpandSnapshot(raw string) (ComposerExpandSnapshot, bool) {
@@ -244,13 +247,7 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 		}
 	}
 
-	return ComposerExpandResult{
-		Text:    out,
-		Deliver: deliver,
-		Scanned: scanned,
-		Cmds:    cmds,
-		Skills:  skills,
-	}
+	return ComposerExpandResult{Text: out, Deliver: deliver, Scanned: scanned, Cmds: cmds, Skills: skills}
 }
 
 func (a *view) expandComposerForSessionAsync(sessionID, raw string, onDone func(text string, deliver commands.Delivery, errMsg string)) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
@@ -282,13 +279,10 @@ func (a *view) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCo
 	if extKey != wantKey {
 		return
 	}
-	a.Composer.Ac.ExtCacheKey = extKey
-	a.Composer.Ac.ExtCacheAt = time.Now()
-	a.Composer.Ac.ExtCacheLoading = false
-	a.Composer.Ac.Commands = cmds
-	a.Composer.Ac.Skills = skills
+	a.Composer.Ac.ExtCacheKey, a.Composer.Ac.ExtCacheAt, a.Composer.Ac.ExtCacheLoading = extKey, time.Now(), false
+	a.Composer.Ac.Commands, a.Composer.Ac.Skills, a.Composer.Ac.CachedItemsValid = cmds, skills, false
 	a.Composer.Ac.ExtCacheGen++
-	a.Composer.Ac.CachedItemsValid = false
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) applySessionProjectForClear(sessionID string) {
@@ -322,13 +316,17 @@ func (a *view) executeBuiltinClear(rest string, setText func(string)) bool {
 	if entry := a.Composer.SessionUIStore[""]; entry != nil {
 		entry.Draft = state.SessionDraft{}
 	}
-	a.host.disposeView(a.Draft)
+	if a.host.DisposeSessionView != nil {
+		a.host.DisposeSessionView(a.Draft)
+	}
 	a.Draft = nil
 	a.SyncKeepAwake()
 	if a.CurrentID == "" {
-		a.host.showSession("")
-	} else {
-		a.host.openSession("")
+		if a.host.ShowSession != nil {
+			a.host.ShowSession("")
+		}
+	} else if a.host.OpenSession != nil {
+		a.host.OpenSession("")
 	}
 	return true
 }
@@ -340,7 +338,9 @@ func (a *view) executeBuiltinManage(rest string, setText func(string)) bool {
 		return false
 	}
 	a.clearComposerTextOnly(setText)
-	a.host.openCommandsSettings()
+	if a.host.OpenCommandsSettings != nil {
+		a.host.OpenCommandsSettings()
+	}
 	return true
 }
 

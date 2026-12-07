@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
@@ -22,14 +23,18 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 		msg.ToolCalls = append(msg.ToolCalls, &state.ToolCallEntry{Id: fmt.Sprint(i), Name: name, Done: true})
 	}
 	v := &state.SessionView{Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
-	p := kit.PlumePalette(false, ui.Hex("#339cff"), 0)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(p.Shell).Children(func() { chattranscript.BuildTranscript(a, &chattranscript.Host{}, c, v, p) })
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v, p)
+		})
 	}, 720, 300)
 	const label = "搜索 4 次，查看 8 个文件"
 	ink := func(phase float64) []byte {
 		t.Helper()
-		delta := phase*anim.PlumeGlidePeriodMs - math.Mod(float64(tt.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
+		delta := phase*anim.PlumeGlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), anim.PlumeGlidePeriodMs)
 		if delta <= 0 {
 			delta += anim.PlumeGlidePeriodMs
 		}
@@ -51,6 +56,7 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 		t.Error("等待模型的末尾工具汇总失去了流光")
 	}
 	v.Messages = append(v.Messages, &state.ChatMessage{Id: 2, Text: "正文开始了", Done: true})
+	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	tt.Advance(time.Second)
 	if moving() {
@@ -58,9 +64,11 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 	}
 	v.Messages = v.Messages[:1]
 	v.Cancel = nil
+	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	tt.Advance(time.Second)
 	if moving() {
 		t.Error("历史工具组不应保持流光")
 	}
+	assertCleanReactiveExt(t, tt)
 }

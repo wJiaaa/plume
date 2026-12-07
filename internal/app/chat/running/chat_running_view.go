@@ -62,7 +62,7 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		sid = sv.Id
 	}
 
-	clockSig := ui.NewSignal(c.Now())
+	clockTick := ui.NewSignal(uint64(0))
 	var fallbackRun state.TurnRunMetrics
 	computeSnap := func(now time.Time) runningViewSnap {
 		turnMsgs, m := readTurnMsgs(), readMsg()
@@ -90,6 +90,7 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 		if sv != nil {
 			run = &sv.TurnRun
 		}
+		turnActive := sv != nil && sv.Cancel != nil
 		if !m.Done {
 			observeTurnProgress(run, turnMsgs, m, now)
 		}
@@ -103,7 +104,7 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 			proseQuiet = max(now.Sub(run.ProseAt), 0)
 		}
 		proseStalled := !m.Done && answering && proseQuiet >= runningRowStall
-		if m.Done || (answering && !proseStalled && !toolsBusy) {
+		if (m.Done && !turnActive) || (answering && !proseStalled && !toolsBusy) {
 			wake := time.Duration(0)
 			if !m.Done {
 				wake = max(runningRowStall-proseQuiet, 16*time.Millisecond)
@@ -174,36 +175,42 @@ func (a *view) buildRunningIndicatorReactive(sv *state.SessionView, cp *state.Ch
 	snapMemo := ui.NewMemoFunc(func() runningViewSnap {
 		_ = a.Signals.Watch(kit.DomainChat)
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		return computeSnap(clockSig.Get())
+		_ = clockTick.Get()
+		if m := readMsg(); m != nil {
+			_ = m.EnsureStream().Progress.Get()
+		}
+		return computeSnap(c.Now())
 	}, nil)
 
-	// 按需定时唤醒驱动秒表、短语轮换与静默计时，卸载时自动清理。
+	// 按需定时唤醒驱动秒表、短语轮换与静默计时；仅在无待触发定时或新到期更早时重设，避免高频流式更新饿死秒表。
 	var cancelTimer func()
-	var arm func(wait time.Duration)
-	arm = func(wait time.Duration) {
-		if cancelTimer != nil {
-			cancelTimer()
-			cancelTimer = nil
-		}
+	var timerDue time.Time
+	arm := func(wait time.Duration) {
 		if wait <= 0 {
+			if cancelTimer != nil {
+				cancelTimer()
+				cancelTimer, timerDue = nil, time.Time{}
+			}
 			return
 		}
+		due := c.Now().Add(wait)
+		if cancelTimer != nil && !due.Before(timerDue) {
+			return
+		}
+		if cancelTimer != nil {
+			cancelTimer()
+		}
+		timerDue = due
 		cancelTimer = c.After(wait, func() {
-			cancelTimer = nil
-			clockSig.Set(c.Now())
-			arm(snapMemo.Peek().nextWake)
+			cancelTimer, timerDue = nil, time.Time{}
+			clockTick.Set(clockTick.Peek() + 1)
 		})
 	}
-	arm(ui.Untrack(snapMemo.Get).nextWake)
-	ui.Watch(func() uint64 {
-		return a.Signals.Watch(kit.DomainChat) ^ (a.Signals.Watch(kit.DomainOverlays) << 1)
-	}, func(_, _ uint64) {
-		arm(snapMemo.Peek().nextWake)
-	})
+	ui.Effect(func() { arm(snapMemo.Get().nextWake) })
 	ui.OnCleanup(func() {
 		if cancelTimer != nil {
 			cancelTimer()
-			cancelTimer = nil
+			cancelTimer, timerDue = nil, time.Time{}
 		}
 	})
 

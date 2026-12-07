@@ -16,6 +16,7 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
@@ -40,22 +41,22 @@ type Host struct {
 	Tools    *chattools.Host
 	Cards    *cards.Host
 
-	AddQuote                func(c *ui.Context, rawText, from string)
+	AddQuote                func(rawText, from string)
 	SyncSessionWindowDraft  func(sessionID string)
 	HasModalBackdropOpen    func() bool
 	HasAnyOverlayOpen       func() bool
 	AttachFilePathsFor      func(cp *pane.ChatPane, paths []string)
 	AttachFilePaths         func(paths []string)
-	BuildBackdropLayer      func(c *ui.Context, p theme.Palette, scope string)
-	BuildEnvironmentCard    func(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette)
+	BuildBackdropLayer      func(p theme.Palette, scope string)
+	BuildEnvironmentCard    func(sv *state.SessionView, width float32, p theme.Palette)
 	OpenSession             func(id string)
 	ContinueSession         func(sessionID string)
 	ContinueCurrent         func()
 	RetryLastTurnFor        func(sessionID string)
-	RequestRevertMessageFor func(c *ui.Context, sessionID string, m *state.ChatMessage, isLastUser bool)
-	RequestRevertMessage    func(c *ui.Context, m *state.ChatMessage, isLastUser bool)
-	BeginInlineEditFor      func(c *ui.Context, sessionID string, m *state.ChatMessage)
-	BeginInlineEdit         func(c *ui.Context, m *state.ChatMessage)
+	RequestRevertMessageFor func(sessionID string, m *state.ChatMessage, isLastUser bool)
+	RequestRevertMessage    func(m *state.ChatMessage, isLastUser bool)
+	BeginInlineEditFor      func(sessionID string, m *state.ChatMessage)
+	BeginInlineEdit         func(m *state.ChatMessage)
 	ForkAtMessageFor        func(sessionID string, m *state.ChatMessage)
 	ForkAtMessage           func(m *state.ChatMessage)
 	OpenHookRunsModal       func(sessionID string)
@@ -83,38 +84,47 @@ func newView(a *state.App, h *Host) *view {
 	return &view{App: a, host: h.orEmpty()}
 }
 
-// BuildChatPane 为当前激活窗格渲染主对话区（等价于 BuildChatPaneFor(a, h, c, p, a.ActivePane())）。
-func BuildChatPane(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	newView(a, h).buildChatPaneFor(c, p, a.ActivePane())
+func (a *view) watchDomains(domains ...kit.UIDomain) {
+	if a == nil || a.App == nil {
+		return
+	}
+	for _, d := range domains {
+		_ = a.Signals.Watch(d)
+	}
+}
+
+// BuildChatPane 为当前激活窗格渲染主对话区（等价于 BuildChatPaneFor(a, h, p, a.ActivePane())）。
+func BuildChatPane(a *state.App, h *Host, p theme.Palette) {
+	newView(a, h).buildChatPaneFor(p, a.ActivePane())
 }
 
 // BuildChatPaneFor 为指定 ChatPane 渲染会话与键完全隔离的对话主窗格（供单屏、M1 双分屏与 M2 子会话复用）。
-func BuildChatPaneFor(a *state.App, h *Host, c *ui.Context, p theme.Palette, cp *pane.ChatPane) {
-	newView(a, h).buildChatPaneFor(c, p, cp)
+func BuildChatPaneFor(a *state.App, h *Host, p theme.Palette, cp *pane.ChatPane) {
+	newView(a, h).buildChatPaneFor(p, cp)
 }
 
 // BuildThinkingBlock 为当前渲染窗格（优先 a.Overlays.RenderPane，回落 ActivePane）绘制思考过程块。
-func BuildThinkingBlock(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
+func BuildThinkingBlock(a *state.App, h *Host, sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
 	cp := a.Overlays.RenderPane
 	if cp == nil {
 		cp = a.ActivePane()
 	}
-	newView(a, h).buildThinkingBlockFor(c, sv, cp, m, live, p)
+	newView(a, h).buildThinkingBlockFor(sv, cp, m, live, p)
 }
 
 // BuildThinkingBlockFor 为指定 ChatPane 绘制可折叠思考过程块。
-func BuildThinkingBlockFor(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
-	newView(a, h).buildThinkingBlockFor(c, sv, cp, m, live, p)
+func BuildThinkingBlockFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, live bool, p theme.Palette) {
+	newView(a, h).buildThinkingBlockFor(sv, cp, m, live, p)
 }
 
 // BuildTranscript 为当前激活窗格渲染消息流列表。
-func BuildTranscript(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, p theme.Palette) {
-	newView(a, h).buildTranscriptFor(c, sv, a.ActivePane(), p)
+func BuildTranscript(a *state.App, h *Host, sv *state.SessionView, p theme.Palette) {
+	newView(a, h).buildTranscriptFor(sv, a.ActivePane(), p)
 }
 
 // BuildTranscriptFor 为指定 ChatPane 渲染会话与键隔离的消息流列表。
-func BuildTranscriptFor(a *state.App, h *Host, c *ui.Context, sv *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
-	newView(a, h).buildTranscriptFor(c, sv, cp, p)
+func BuildTranscriptFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.ChatPane, p theme.Palette) {
+	newView(a, h).buildTranscriptFor(sv, cp, p)
 }
 
 // ObserveSelectionQuoteRootInput 将根指针事件分发到所有可见窗格的划词引用状态机。
@@ -148,13 +158,6 @@ func paneID(cp *pane.ChatPane) string {
 	return ""
 }
 
-func paneKey(cp *pane.ChatPane, c *ui.Context, name string) *ui.Context {
-	if cp != nil {
-		return cp.Key(c, name)
-	}
-	return c.Key(name)
-}
-
 func paneScopedKey(cp *pane.ChatPane, name string) string {
 	if cp != nil {
 		return cp.ScopedKey(name)
@@ -180,10 +183,10 @@ func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
 	return a.CurrentSessionCWD()
 }
 
-func (a *view) addQuoteForPane(c *ui.Context, cp *pane.ChatPane, rawText, from string) {
+func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 	if cp == nil || a.IsLegacyPrimaryPane(cp) {
 		if a.host.AddQuote != nil {
-			a.host.AddQuote(c, rawText, from)
+			a.host.AddQuote(rawText, from)
 		}
 		return
 	}
@@ -198,40 +201,31 @@ func (a *view) addQuoteForPane(c *ui.Context, cp *pane.ChatPane, rawText, from s
 		From:          from,
 		PendingInsert: true,
 	})
-	if c != nil {
-		cp.Composer.InputHandle.Focus(c)
+	if cp.Composer.InputHandle.Valid() {
+		cp.Composer.InputHandle.Focus()
 	}
+	a.Signals.Notify(kit.DomainComposer)
 	if cp.IsPopout() && cp.SessionID != "" && a.host.SyncSessionWindowDraft != nil {
 		a.host.SyncSessionWindowDraft(cp.SessionID)
 	}
 }
 
-// syncLegacyMarkdownOptions 仅在单屏主窗格兼容路径下把窗格级 Markdown 选项的公开字段镜像到 a.Md，
-// 避免拷贝内部 atomic 字段，同时确保双分屏与子会话绝不写入全局 a.Md。
+// syncLegacyMarkdownOptions 仅在单屏主窗格兼容路径下把窗格级 Markdown 选项的公开字段镜像到 a.Composer.Md，
+// 避免拷贝内部 sync.Mutex / sync.Map / atomic 字段，同时确保双分屏与子会话绝不写入全局 a.Composer.Md。
 func syncLegacyMarkdownOptions(dst, src *markdown.Options) {
 	if dst == nil || src == nil || dst == src {
 		return
 	}
-	dst.Theme = src.Theme
-	dst.Reveal = src.Reveal
-	dst.WrapCode = src.WrapCode
-	dst.ShareSelection = src.ShareSelection
-	dst.StripEmoji = src.StripEmoji
-	dst.OnLink = src.OnLink
-	dst.LinkMenu = src.LinkMenu
-	dst.LinkIcon = src.LinkIcon
-	dst.LinkIconRevision = src.LinkIconRevision
-	dst.CodeLink = src.CodeLink
-	dst.FileLink = src.FileLink
-	dst.LoadImage = src.LoadImage
-	dst.OnImageClick = src.OnImageClick
-	dst.OpenImage = src.OpenImage
-	dst.ImageScope = src.ImageScope
-	dst.ResolveRevision = src.ResolveRevision
-	dst.ResolveScope = src.ResolveScope
-	dst.CodeBlock = src.CodeBlock
-	dst.Block = src.Block
-	dst.BlockKinds = src.BlockKinds
+	dst.Theme, dst.Extensions, dst.Reveal = src.Theme, src.Extensions, src.Reveal
+	dst.WrapCode, dst.ShareSelection, dst.StripEmoji = src.WrapCode, src.ShareSelection, src.StripEmoji
+	dst.OnLink, dst.LinkMenu, dst.Preview = src.OnLink, src.LinkMenu, src.Preview
+	dst.LinkIcon, dst.LinkIconRevision, dst.LinkColor, dst.LinkTransition = src.LinkIcon, src.LinkIconRevision, src.LinkColor, src.LinkTransition
+	dst.Anchor, dst.AnchorBlock, dst.OnTask = src.Anchor, src.AnchorBlock, src.OnTask
+	dst.Resolve, dst.CodeLink, dst.FileLink, dst.FileActionBar = src.Resolve, src.CodeLink, src.FileLink, src.FileActionBar
+	dst.LoadImage, dst.OnImageClick, dst.OpenImage, dst.ImageScope = src.LoadImage, src.OnImageClick, src.OpenImage, src.ImageScope
+	dst.ResolveRevision, dst.ResolveScope = src.ResolveRevision, src.ResolveScope
+	dst.CodeBlock, dst.Code, dst.Math, dst.InlineMath = src.CodeBlock, src.Code, src.Math, src.InlineMath
+	dst.HTML, dst.Block, dst.BlockKinds = src.HTML, src.Block, src.BlockKinds
 }
 
 const userBubbleBudgetCapRunes = 600

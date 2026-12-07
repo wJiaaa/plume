@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -30,6 +31,7 @@ func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Mod
 			ac.Open = false
 			ac.SlashWasActive = false
 			a.ClearAnchorPane()
+			a.Signals.Notify(kit.DomainOverlays)
 			return true
 		}
 	case ui.KeyUp:
@@ -39,12 +41,14 @@ func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Mod
 				ac.Active = len(ac.Items) - 1
 			}
 			scrollAutocompleteActiveIntoViewFor(ac)
+			a.Signals.Notify(kit.DomainOverlays)
 			return true
 		}
 	case ui.KeyDown:
 		if mods == 0 && len(ac.Items) > 0 {
 			ac.Active = (ac.Active + 1) % len(ac.Items)
 			scrollAutocompleteActiveIntoViewFor(ac)
+			a.Signals.Notify(kit.DomainOverlays)
 			return true
 		}
 	case ui.KeyTab, ui.KeyEnter:
@@ -55,10 +59,6 @@ func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Mod
 		}
 	}
 	return false
-}
-
-func (a *view) handleAutocompleteTextKey(key ui.TextKey) bool {
-	return a.handleAutocompleteKeyFor(a.composerBinding(a.ActivePane()), key.Key, key.Mods)
 }
 
 func completionInsertText(item state.AcItem) string {
@@ -101,6 +101,7 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 	if nextTrig := ParseComposerTrigger(nextPlain, cur); nextTrig.Kind != state.TriggerNone {
 		pc.ac.Dismissed = nextTrig
 	}
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTrigger) {
@@ -110,6 +111,7 @@ func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTr
 	end := min(max(trig.EndRune, start), n)
 	pc.draft.ComposerField.ReplacePlainRange(start, end, "", start, &pc.draft.Input)
 	a.syncDraftCrossWindow(pc)
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item state.AcItem) {
@@ -119,6 +121,7 @@ func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item
 	ac.Items = nil
 	ac.SlashWasActive = false
 	a.ClearAnchorPane()
+	a.Signals.Notify(kit.DomainOverlays)
 
 	// Tab 始终仅补全填词（除本机文件选择动作外），不直接触发发送或内置命令动作。
 	if key == ui.KeyTab {
@@ -179,156 +182,156 @@ func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk
 	return all
 }
 
-func (a *view) applyAutocompleteFromClick(c *ui.Context, item state.AcItem) {
-	a.applyAutocompleteFromClickFor(c, a.composerBinding(state.AnchorPane(a.App)), item)
+func (a *view) applyAutocompleteFromClick(item state.AcItem) {
+	a.applyAutocompleteFromClickFor(a.composerBinding(state.AnchorPane(a.App)), item)
 }
 
-func (a *view) applyAutocompleteFromClickFor(c *ui.Context, pc paneComposer, item state.AcItem) {
-	ac := pc.ac
-	trig := ac.Trigger
-	ac.Open = false
-	ac.Items = nil
-	ac.SlashWasActive = false
+func (a *view) applyAutocompleteFromClickFor(pc paneComposer, item state.AcItem) {
+	ac, trig := pc.ac, pc.ac.Trigger
+	ac.Open, ac.Items, ac.SlashWasActive = false, nil, false
 	a.ClearAnchorPane()
-	switch item.Kind {
-	case state.AcKindPickFile:
+	if item.Kind == state.AcKindPickFile {
 		a.clearTriggerForPickFileFor(pc, trig)
 		pc.draft.PendingFocus = true
 		a.openAttachmentsDialogFor(pc)
-	default:
+	} else {
 		a.applyAutocompleteInsertRichFor(pc, trig, item)
 		pc.draft.PendingFocus = true
 	}
-	if c != nil {
-		pc.inputHandle.Focus(c)
+	if pc.inputEl != nil && pc.inputEl.Valid() {
+		pc.inputEl.Focus()
 	}
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
-func (a *view) buildComposerAutocompletePopover(c *ui.Context, p theme.Palette) {
+func (a *view) resolveAcPopoverPane() paneComposer {
 	pc := a.composerBinding(state.AnchorPane(a.App))
 	if !pc.ac.Open && a.Composer.Ac.Open {
 		pc = a.composerBinding(a.ActivePane())
 	}
-	ac := pc.ac
-	if !ac.Open {
-		return
-	}
-	m := locales.In(c.Locale())
-	headerTitle := m.AcHeaderRefs()
-	emptyText := m.AcEmptyRefs()
-	popWidth := float32(340)
-	maxH := float32(280)
-	switch ac.Trigger.Kind {
-	case state.TriggerSlash:
-		headerTitle = m.AcGroupCommands()
-		emptyText = m.AcEmptyCommands()
-		maxH = 340
-		if bw := pc.compHandle.Bounds(c).W; bw > 0 {
-			popWidth = bw
-		}
-	case state.TriggerDollar:
-		headerTitle = m.AcGroupSkills()
-		emptyText = m.AcEmptySkills()
-		maxH = 340
-		if bw := pc.compHandle.Bounds(c).W; bw > 0 {
-			popWidth = bw
-		}
-	case state.TriggerAt:
-		if ac.FileCacheLoading && len(ac.Items) == 0 {
-			emptyText = m.AcScanningWorkspace()
-		}
-	}
-	showGroups := ac.Trigger.Kind != state.TriggerSlash || ac.Trigger.Query == ""
+	return pc
+}
 
-	anchorHandle := *pc.compHandle
-	if anchorHandle == (ui.Handle{}) {
-		anchorHandle = a.Composer.ComposerHandle
+func (a *view) buildComposerAutocompletePopover(p theme.Palette) {
+	openMemo := ui.NewMemo(func() bool {
+		a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
+		return a.resolveAcPopoverPane().ac.Open
+	})
+	ui.Show(openMemo, func() { a.buildComposerAutocompletePopoverOpen(p) })
+}
+
+func (a *view) buildComposerAutocompletePopoverOpen(p theme.Palette) {
+	pc := a.resolveAcPopoverPane()
+	ac, m := pc.ac, locales.In(ui.Current().Locale())
+	headerTitle, popWidth, maxH := m.AcHeaderRefs(), float32(340), float32(280)
+	if ac.Trigger.Kind == state.TriggerSlash || ac.Trigger.Kind == state.TriggerDollar {
+		headerTitle, maxH = m.AcGroupSkills(), 340
+		if ac.Trigger.Kind == state.TriggerSlash {
+			headerTitle = m.AcGroupCommands()
+		}
+		if pc.compEl != nil && pc.compEl.Valid() {
+			if bw := pc.compEl.Bounds().W; bw > 0 {
+				popWidth = bw
+			}
+		}
 	}
-	kit.Popover(c, p, kit.PopoverSpec{
-		Key:          pc.scoped("composer-autocomplete"),
-		AnchorHandle: anchorHandle,
-		ColumnHandle: state.AnchorPaneHandle(a.App),
-		Placement:    kit.PopoverTop,
-		Align:        kit.PopoverAlignStart,
-		Width:        popWidth,
-		MaxHeight:    maxH,
-		Role:         ui.RoleMenu,
-		Label:        headerTitle,
-		ScrollState:  &ac.Scroll,
-		HandleEscape: pc.inputHandle.Focused(c),
+	var anchorEl ui.Element
+	if pc.compEl != nil && pc.compEl.Valid() {
+		anchorEl = *pc.compEl
+	} else if a.Composer.ComposerHandle.Valid() {
+		anchorEl = a.Composer.ComposerHandle
+	}
+	handleEsc := pc.inputEl != nil && pc.inputEl.Valid() && ui.Untrack(pc.inputEl.Focused)
+
+	kit.Popover(p, kit.PopoverSpec{
+		Key: pc.scoped("composer-autocomplete"), Anchor: anchorEl, Column: state.AnchorPaneHandle(a.App),
+		Placement: kit.PopoverTop, Align: kit.PopoverAlignStart, Width: popWidth, MaxHeight: maxH,
+		Role: ui.RoleMenu, Label: headerTitle, ScrollState: ac.EnsureScroll(), HandleEscape: handleEsc,
 		OnClose: func() {
-			ac.Dismissed = ac.Trigger
-			ac.Open = false
-			ac.SlashWasActive = false
+			ac.Dismissed, ac.Open, ac.SlashWasActive = ac.Trigger, false, false
 			a.ClearAnchorPane()
+			a.Signals.Notify(kit.DomainOverlays)
 		},
 		Header: func() {
-			ui.Row(pc.key(c, "ac-header")).FillWidth().Padding(8, 10, 6, 10).AlignItems(ui.Center).
-				BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-				ui.Text(c, headerTitle).FontSize(11.5).FontWeight(500).TextColor(p.InkFaint).SingleLine()
-				ui.Spacer(c)
-				ui.Text(c, m.AcFooterHints()).FontSize(11).TextColor(p.InkFaint).SingleLine()
+			ui.Row().Key(pc.scoped("ac-header")).Style(
+				s.Width(s.Fill), s.Padding(8, 10, 6, 10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineSoft),
+			).Children(func() {
+				ui.Text(func() string {
+					a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
+					switch ac.Trigger.Kind {
+					case state.TriggerSlash:
+						return m.AcGroupCommands()
+					case state.TriggerDollar:
+						return m.AcGroupSkills()
+					default:
+						return m.AcHeaderRefs()
+					}
+				}).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.InkFaint), s.SingleLine(true))
+				ui.Spacer()
+				ui.Text(m.AcFooterHints()).Style(s.FontSize(11), s.TextColor(p.InkFaint), s.SingleLine(true))
 			})
 		},
 		Body: func(card ui.Element) {
-			if len(ac.Items) == 0 {
-				kit.PopoverMenuEmpty(c, emptyText, p)
-				return
-			}
-			type acPtrState struct {
-				init    bool
-				trigger state.ComposerTrigger
-				last    ui.Point
-			}
-			ptrSt := ui.Local(card, "ac-ptr-state", func() acPtrState { return acPtrState{} })
-			if ptrSt.trigger != ac.Trigger {
-				ptrSt.init = false
-				ptrSt.trigger = ac.Trigger
-			}
-			pointerMoved := false
-			if px, py, over := card.PointerPosition(); over {
-				if !ptrSt.init {
-					ptrSt.last = ui.Point{X: px, Y: py}
-					ptrSt.init = true
-				} else if dx, dy := px-ptrSt.last.X, py-ptrSt.last.Y; dx > 0.5 || dx < -0.5 || dy > 0.5 || dy < -0.5 {
-					ptrSt.last = ui.Point{X: px, Y: py}
-					pointerMoved = true
+			var ptrInit, pointerMoved bool
+			var lastTrig state.ComposerTrigger
+			var lastPt ui.Point
+			card.OnPointerMove(func(px, py float32) {
+				if lastTrig != ac.Trigger {
+					ptrInit, lastTrig = false, ac.Trigger
 				}
-			}
-			lastGroupKey := ""
-			for i, item := range ac.Items {
-				idx := i
-				it := item
-				if showGroups && it.Group != "" && it.GroupKey != lastGroupKey {
-					lastGroupKey = it.GroupKey
-					topPad := float32(4)
-					if i > 0 {
-						topPad = 8
-					}
-					kit.PopoverMenuSectionLabel(c, pc.scoped("ac-grp-"+it.GroupKey), it.Group, topPad, p)
+				if !ptrInit {
+					lastPt, ptrInit = ui.Point{X: px, Y: py}, true
+					return
 				}
-				kit.PopoverMenuItem(c, p, kit.PopoverMenuItemSpec{
-					Key:                   pc.scoped("ac-item-" + it.Id),
-					Icon:                  it.Icon,
-					IconSize:              14,
-					IconSlotWidth:         -1,
-					Title:                 it.Title,
-					Subtitle:              it.Subtitle,
-					TitleSize:             13,
-					TitleWeight:           500,
-					Badge:                 it.Badge,
-					Active:                idx == ac.Active,
-					DisableHoverHighlight: true,
-					AccentIconActive:      true,
-					OnHover: func() {
-						if pointerMoved && ac.Active != idx {
-							ac.Active = idx
-							c.Invalidate()
+				if dx, dy := px-lastPt.X, py-lastPt.Y; dx > 0.5 || dx < -0.5 || dy > 0.5 || dy < -0.5 {
+					lastPt, pointerMoved = ui.Point{X: px, Y: py}, true
+				}
+			})
+			ui.Dynamic(func() {
+				a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
+				if lastTrig != ac.Trigger {
+					ptrInit, pointerMoved, lastTrig = false, false, ac.Trigger
+				}
+				if len(ac.Items) == 0 {
+					emptyText := m.AcEmptyRefs()
+					switch ac.Trigger.Kind {
+					case state.TriggerSlash:
+						emptyText = m.AcEmptyCommands()
+					case state.TriggerDollar:
+						emptyText = m.AcEmptySkills()
+					case state.TriggerAt:
+						if ac.FileCacheLoading {
+							emptyText = m.AcScanningWorkspace()
 						}
-					},
-					OnClick: func() { a.applyAutocompleteFromClickFor(c, pc, it) },
-				})
-			}
+					}
+					kit.PopoverMenuEmpty(emptyText, p)
+					return
+				}
+				showGroups, lastGroupKey := ac.Trigger.Kind != state.TriggerSlash || ac.Trigger.Query == "", ""
+				for i, item := range ac.Items {
+					idx, it := i, item
+					if showGroups && it.Group != "" && it.GroupKey != lastGroupKey {
+						lastGroupKey = it.GroupKey
+						topPad := float32(4)
+						if i > 0 {
+							topPad = 8
+						}
+						kit.PopoverMenuSectionLabel(pc.scoped("ac-grp-"+it.GroupKey), it.Group, topPad, p)
+					}
+					kit.PopoverMenuItem(p, kit.PopoverMenuItemSpec{
+						Key: pc.scoped("ac-item-" + it.Id), Icon: it.Icon, IconSize: 14, IconSlotWidth: -1,
+						Title: it.Title, Subtitle: it.Subtitle, TitleSize: 13, TitleWeight: 500, Badge: it.Badge,
+						Active: idx == ac.Active, DisableHoverHighlight: true, AccentIconActive: true,
+						OnHover: func() {
+							if pointerMoved && ac.Active != idx {
+								ac.Active = idx
+								a.Signals.Notify(kit.DomainOverlays)
+							}
+						},
+						OnClick: func() { a.applyAutocompleteFromClickFor(pc, it) },
+					})
+				}
+			})
 		},
 	})
 }
@@ -339,12 +342,14 @@ func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
 	if ac.Trigger.Kind == state.TriggerSlash || ac.Trigger.Kind == state.TriggerDollar {
 		viewH = 270
 	}
+	scroll := ac.EnsureScroll()
+	y := scroll.Y()
 	top := float32(ac.Active) * estRowH
 	bot := top + estRowH
-	if top < ac.Scroll.Y {
-		ac.Scroll.Y = top
-	} else if bot > ac.Scroll.Y+viewH {
-		ac.Scroll.Y = max(float32(0), bot-viewH)
+	if top < y {
+		scroll.ScrollTo(0, top)
+	} else if bot > y+viewH {
+		scroll.ScrollTo(0, max(float32(0), bot-viewH))
 	}
 }
 
@@ -385,15 +390,8 @@ func appendAtCompactItem(out []state.AcItem, m locales.Messages, q string) []sta
 		}
 	}
 	return append(out, state.AcItem{
-		Id:          "at-compact",
-		GroupKey:    "action",
-		Group:       m.CmdKGroupAction(),
-		Kind:        state.AcKindCommand,
-		Title:       "@compact",
-		Subtitle:    "压缩当前会话上下文",
-		Badge:       m.AcBadgeBuiltin(),
-		Insert:      "@compact",
-		CommandName: "compact",
-		Icon:        icons.Minimize2,
+		Id: "at-compact", GroupKey: "action", Group: m.CmdKGroupAction(), Kind: state.AcKindCommand,
+		Title: "@compact", Subtitle: "压缩当前会话上下文", Badge: m.AcBadgeBuiltin(),
+		Insert: "@compact", CommandName: "compact", Icon: icons.Minimize2,
 	})
 }

@@ -98,8 +98,13 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID))
 	styleComposerFloatCard(card, p, m.AskUserCardTitle())
 	openReader := func() bool { return !collapsedSig.Get() }
+	shortcutsOpen := func() bool {
+		_ = a.Signals.Watch(kit.DomainLayout)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return !collapsedSig.Get() && a.isHumanCardPaneActive(cp)
+	}
 	card.Children(func() {
-		ui.Show(openReader, func() { a.registerAskCardShortcuts(cp, reqID, ap, st, isMulti, submitAnswer) })
+		ui.Show(shortcutsOpen, func() { a.registerAskCardShortcuts(cp, reqID, ap, st, isMulti, submitAnswer) })
 		a.buildAskHeader(cp, reqID, headline, isMulti, extraCount, expiryReader, collapsedSig, collapsedPtr, pa.Answering, reduced, m, p)
 		anim.PlumeCollapsibleBlock(paneScopedKey(cp, "ask-collapse-"+reqID), openReader, reduced, func() {
 			if strings.TrimSpace(ap.ActionURL) != "" {

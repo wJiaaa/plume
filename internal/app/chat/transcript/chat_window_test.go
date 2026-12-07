@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -295,10 +296,7 @@ func TestTranscriptWindowQuestionNavCrossWindowJump(t *testing.T) {
 	}
 
 	// 跨窗跳转到第 0 问：触发 Reveal 与 PendingJumpMsgID，下一帧构建并消费 pending 滚动。
-	tt := ui.NewTester(func(c *ui.Context) {
-		jumpToNavQuestion(c, vp, qs[0], total, weights)
-	}, 400, 300)
-	tt.Frame()
+	jumpToNavQuestion(vp, qs[0], total, weights, nil)
 	if vp.PendingJumpMsgID != qs[0].msgID || !vp.Window.HasLater(total) {
 		t.Fatalf("跨窗跳转应设置 PendingJumpMsgID=%d 并重定位窗口，got id=%d win=%+v", qs[0].msgID, vp.PendingJumpMsgID, vp.Window)
 	}
@@ -323,13 +321,13 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 	if start != 5 || end != 25 {
 		t.Fatalf("展开后应为 (5,25)，got (%d,%d)", start, end)
 	}
-	syncTranscriptWindowTrim(nil, vp, items, start, end, total, weights, 600, 0, false)
+	syncTranscriptWindowTrim(vp, items, start, end, total, weights, 600, 0, false)
 	if vp.Window.Size != 20 || vp.WindowLeftBottom {
 		t.Fatalf("停在底部展开不应触发当场收回：win=%+v left=%v", vp.Window, vp.WindowLeftBottom)
 	}
 
 	// 2. 离底超过一屏 -> 记下 WindowLeftBottom=true。
-	syncTranscriptWindowTrim(nil, vp, items, start, end, total, weights, 600, 900, false)
+	syncTranscriptWindowTrim(vp, items, start, end, total, weights, 600, 900, false)
 	if !vp.WindowLeftBottom || vp.Window.Size != 20 {
 		t.Fatalf("离底超一屏应标记 WindowLeftBottom=true 且暂不收回：win=%+v left=%v", vp.Window, vp.WindowLeftBottom)
 	}
@@ -338,31 +336,32 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 	sv2 := makeMultiRoundView("win-trim-ui", 25, false)
 	a2 := &state.App{CurrentID: sv2.Id, Views: map[string]*state.SessionView{sv2.Id: sv2}}
 	vp2 := &sv2.TranscriptViewport
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a2.EnsurePanes().Primary
 	cp.SessionID = sv2.Id
 	cp.StageW = 860
-	tt := ui.NewTester(func(c *ui.Context) {
-		BuildTranscriptFor(a2, nil, c, sv2, cp, p)
+	tt := ui.NewTester(func() {
+		BuildTranscriptFor(a2, nil, sv2, cp, p)
 	}, 860, 480)
 	tt.Frame()
 	// 停在底部展开 10 轮：因为从未离底超一屏，不应被当场收回。
 	vp2.Window.Earlier(25)
+	a2.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	tt.Frame()
 	if vp2.Window.Size != 20 || vp2.WindowLeftBottom {
 		t.Fatalf("停在底部展开更早后不应被当场收回：win=%+v left=%v", vp2.Window, vp2.WindowLeftBottom)
 	}
 	// 滚到顶部（离底远超一屏 480px）：应标记 WindowLeftBottom=true 且保持已展开 20 轮。
-	vp2.ListState.HoldPlace()
-	vp2.ListState.ScrollTo(0, ui.Start)
+	vp2.ListEl.HoldPlace()
+	vp2.ListEl.ScrollTo(0, s.Start)
 	tt.Frame()
 	tt.Frame()
 	if !vp2.WindowLeftBottom || vp2.Window.Size != 20 {
 		t.Fatalf("滚离底部超一屏应标记 WindowLeftBottom=true 且保留 20 轮：win=%+v left=%v", vp2.Window, vp2.WindowLeftBottom)
 	}
 	// 滚回底部并停稳：应自动收回视口上方多余旧轮并复位 WindowLeftBottom=false。
-	vp2.ListState.ScrollToEnd()
+	vp2.ListEl.ScrollToEnd()
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
@@ -372,20 +371,21 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 	if vp2.WindowLeftBottom {
 		t.Fatal("自动收回后应重置 WindowLeftBottom=false")
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	sv := makeMultiRoundView("win-ui-22", 22, false)
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = sv.Id
 	cp.StageW = 860
 	msgs := locales.In("")
 	vp := &sv.TranscriptViewport
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		BuildTranscriptFor(a, nil, c, sv, cp, p)
+	tt := ui.NewTester(func() {
+		BuildTranscriptFor(a, nil, sv, cp, p)
 	}, 860, 560)
 	tt.Frame()
 	tt.Frame()
@@ -399,8 +399,8 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	}
 
 	// 滚到当前窗口顶部，应显示「显示更早的 10 轮（共 12 轮）」按钮。
-	vp.ListState.HoldPlace()
-	vp.ListState.ScrollTo(0, ui.Start)
+	vp.ListEl.HoldPlace()
+	vp.ListEl.ScrollTo(0, s.Start)
 	tt.Frame()
 	tt.Frame()
 	earlierLabel := msgs.ChatShowEarlier(kit.DefaultTranscriptWindowTurns, 12)
@@ -409,11 +409,11 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 		t.Fatalf("滚顶后应渲染 %q 按钮，画面=%q", earlierLabel, tt.Texts())
 	}
 	// 点击「显示更早」展开 10 轮，窗口从 (12,22) 变为 (2,22)，并锚定展开前的首条内容（第 13 轮）。
-	tt.ClickAt(btnRect.X+btnRect.W/2, btnRect.Y+btnRect.H/2)
+	tt.ClickAt(btnRect.Center())
 	tt.Frame()
 	tt.Frame()
-	if s, e := vp.Window.Bounds(22); s != 2 || e != 22 {
-		t.Fatalf("点击显示更早后窗口应变为 (2,22)，got (%d,%d)", s, e)
+	if st, ed := vp.Window.Bounds(22); st != 2 || ed != 22 {
+		t.Fatalf("点击显示更早后窗口应变为 (2,22)，got (%d,%d)", st, ed)
 	}
 	if !tt.HasText("第 13 轮提问") {
 		t.Fatalf("点击显示更早后视口应锚定在原顶部内容（第 13 轮），画面=%q", tt.Texts())
@@ -424,7 +424,7 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到左侧问题导航，画面=%q", tt.Texts())
 	}
-	tt.Move(navRect.X+navRect.W/2, navRect.Y+navRect.H/2)
+	tt.MoveTo(navRect.Center())
 	tt.Frame()
 	for step := 0; step < 6; step++ {
 		if _, found := tt.Find(msgs.ChatQuestionNavJump(1, "第 1 轮提问")); found {
@@ -434,18 +434,18 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 		if !hasUp {
 			break
 		}
-		tt.ClickAt(upRect.X+upRect.W/2, upRect.Y+upRect.H/2)
+		tt.ClickAt(upRect.Center())
 		tt.Frame()
 	}
 	mark1, ok := tt.Find(msgs.ChatQuestionNavJump(1, "第 1 轮提问"))
 	if !ok {
 		t.Fatalf("左侧问题导航翻页后应暴露窗外第 1 问刻痕，画面=%q", tt.Texts())
 	}
-	tt.ClickAt(mark1.X+mark1.W/2, mark1.Y+mark1.H/2)
+	tt.ClickAt(mark1.Center())
 	tt.Frame()
 	tt.Frame()
-	if s, e := vp.Window.Bounds(22); s != 0 || e != 10 {
-		t.Fatalf("点击第 1 问刻痕后窗口应跨窗切换为 (0,10)，got (%d,%d)", s, e)
+	if st, ed := vp.Window.Bounds(22); st != 0 || ed != 10 {
+		t.Fatalf("点击第 1 问刻痕后窗口应跨窗切换为 (0,10)，got (%d,%d)", st, ed)
 	}
 	if !tt.HasText("第 1 轮提问") {
 		t.Fatalf("跨窗跳到第 1 问后画面应展示第 1 轮提问，画面=%q", tt.Texts())
@@ -456,8 +456,8 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 
 	// 滚到当前历史窗口底部，断言出现「显示后面的 10 轮」按钮并验证点击后翻 10 轮且留在原阅读位置。
 	itemsNow, _, _, _, _ := sessionTranscriptItemsWindowedForApp(a, sv, vp, false, false, false)
-	vp.ListState.HoldPlace()
-	vp.ListState.ScrollTo(len(itemsNow)-1, ui.End)
+	vp.ListEl.HoldPlace()
+	vp.ListEl.ScrollTo(len(itemsNow)-1, s.End)
 	tt.Frame()
 	tt.Frame()
 	laterLabel := msgs.ChatShowLater(kit.DefaultTranscriptWindowTurns)
@@ -465,11 +465,11 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	if !ok {
 		t.Fatalf("历史窗口底部应渲染 %q 按钮，画面=%q", laterLabel, tt.Texts())
 	}
-	tt.ClickAt(laterRect.X+laterRect.W/2, laterRect.Y+laterRect.H/2)
+	tt.ClickAt(laterRect.Center())
 	tt.Frame()
 	tt.Frame()
-	if s, e := vp.Window.Bounds(22); s != 0 || e != 20 {
-		t.Fatalf("点击显示后面后窗口应扩至 (0,20)，got (%d,%d)", s, e)
+	if st, ed := vp.Window.Bounds(22); st != 0 || ed != 20 {
+		t.Fatalf("点击显示后面后窗口应扩至 (0,20)，got (%d,%d)", st, ed)
 	}
 	if !vp.Window.HasLater(22) {
 		t.Fatalf("后翻至 (0,20) 后仍应有 2 轮待展开，win=%+v", vp.Window)
@@ -480,7 +480,7 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到「回到最新」按钮，画面=%q", tt.Texts())
 	}
-	tt.ClickAt(backRect.X+backRect.W/2, backRect.Y+backRect.H/2)
+	tt.ClickAt(backRect.Center())
 	tt.Frame()
 	tt.Frame()
 	if vp.Window.HasLater(22) {
@@ -489,4 +489,49 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	if !tt.HasText("第 22 轮提问") {
 		t.Fatalf("点击「回到最新」后应恢复展示第 22 轮，画面=%q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
+}
+
+func TestTranscriptStreamingHotPathUsesStreamSignalsWithoutRebuildingHistory(t *testing.T) {
+	histUser := &state.ChatMessage{Id: 1, Seq: 1, Mine: true, Text: "历史第一问", Done: true}
+	histReply := &state.ChatMessage{Id: 2, Seq: 2, Mine: false, Text: "历史第一答内容稳定不变。", Done: true}
+	liveUser := &state.ChatMessage{Id: 3, Seq: 3, Mine: true, Text: "当前流式提问", Done: true}
+	liveReply := &state.ChatMessage{Id: 4, Seq: 4, Mine: false, Text: "正在流式输出：", Done: false}
+	sv := &state.SessionView{
+		Id:       "stream-hotpath",
+		Messages: []*state.ChatMessage{histUser, histReply, liveUser, liveReply},
+		Cancel:   func() {},
+	}
+	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
+	a.Prefs.ReduceMotion = "on"
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p.Reduced = true
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = sv.Id
+	cp.StageW = 860
+
+	tt := ui.NewTester(func() {
+		BuildTranscriptFor(a, nil, sv, cp, p)
+	}, 860, 560)
+	tt.Frame()
+	tt.Frame()
+
+	// 流式逐块追加文本：仅触发 liveReply.SyncStream(true)，完全不触碰 DomainChat！
+	for _, chunk := range []string{"第一段增量，", "第二段增量，", "最终收尾完成。"} {
+		liveReply.Text += chunk
+		liveReply.SyncStream(true)
+		tt.Frame()
+	}
+	liveReply.Done = true
+	sv.Cancel = nil
+	liveReply.SyncStream(true)
+	tt.Advance(200 * time.Millisecond)
+
+	if !tt.HasText("正在流式输出：第一段增量，第二段增量，最终收尾完成。") {
+		t.Fatalf("流式回复应通过 EnsureStream 信号完整增量呈现，画面=%q", tt.Texts())
+	}
+	if !tt.HasText("历史第一答内容稳定不变。") {
+		t.Fatalf("历史回复应保持可见，画面=%q", tt.Texts())
+	}
+	assertCleanReactive(t, tt)
 }

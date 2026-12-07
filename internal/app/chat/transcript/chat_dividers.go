@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
@@ -21,16 +22,16 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildCompactionRowFor(c *ui.Context, cp *pane.ChatPane, run *session.CompactionRun, p theme.Palette) {
+func (a *view) buildCompactionRowFor(cp *pane.ChatPane, run *session.CompactionRun, p theme.Palette) {
 	if run == nil {
 		return
 	}
-	cards.BuildCompactionRow(c, p, locales.In(c.Locale()), paneScopedKey(cp, "cmp-div-"+run.ID), run, a.ReduceMotion(c))
+	cards.BuildCompactionRow(p, locales.In(ui.Current().Locale()), paneScopedKey(cp, "cmp-div-"+run.ID), run, a.ReduceMotion() || p.Reduced)
 }
 
-func (a *view) buildModelSwitchRowFor(c *ui.Context, cp *pane.ChatPane, key, fromModel, toModel string, p theme.Palette) {
-	m := locales.In(c.Locale())
-	display.DividerRow(c, p, display.DividerRowSpec{
+func (a *view) buildModelSwitchRowFor(cp *pane.ChatPane, key, fromModel, toModel string, p theme.Palette) {
+	m := locales.In(ui.Current().Locale())
+	display.DividerRow(p, display.DividerRowSpec{
 		Key:   paneScopedKey(cp, "msw-div-"+key),
 		Icon:  icons.RefreshCw,
 		Text:  m.ModelSwitchDivider(fromModel, toModel),
@@ -38,31 +39,27 @@ func (a *view) buildModelSwitchRowFor(c *ui.Context, cp *pane.ChatPane, key, fro
 	})
 }
 
-func (a *view) buildPeerLetterMessageFor(c *ui.Context, cp *pane.ChatPane, msg *state.ChatMessage, p theme.Palette) {
+func (a *view) buildPeerLetterMessageFor(cp *pane.ChatPane, msg *state.ChatMessage, p theme.Palette) {
 	if msg == nil || msg.Peer == nil {
 		return
 	}
-	msgs := locales.In(c.Locale())
+	msgs := locales.In(ui.Current().Locale())
 	body := strings.TrimSpace(msg.SpokenText())
 	if body == "" {
 		body = strings.TrimSpace(msg.Text)
 	}
-	var onOpen func(string)
-	if a.host.OpenSession != nil {
-		onOpen = a.host.OpenSession
-	}
-	cards.BuildPeerLetterRow(c, p, msgs, cards.PeerLetterSpec{
+	cards.BuildPeerLetterRow(p, msgs, cards.PeerLetterSpec{
 		Key:           paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)),
 		FromSessionID: msg.Peer.FromSessionID,
 		FromLabel:     msg.Peer.FromLabel,
 		Body:          body,
 		SentAt:        msg.CreatedAt,
-		Reduced:       a.ReduceMotion(c),
-		OnOpenSource:  onOpen,
+		Reduced:       a.ReduceMotion() || p.Reduced,
+		OnOpenSource:  a.host.OpenSession,
 	})
 }
 
-func (a *view) buildDeliveryMessageFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32, p theme.Palette) {
+func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32, p theme.Palette) {
 	if msg == nil {
 		return
 	}
@@ -78,44 +75,29 @@ func (a *view) buildDeliveryMessageFor(c *ui.Context, view *state.SessionView, c
 	if parsedReport {
 		body = cleanBody
 	}
-	msgs := locales.In(c.Locale())
-	paneID := ""
-	if cp != nil {
-		paneID = cp.ID
-	}
+	msgs := locales.In(ui.Current().Locale())
 	sid := paneSessionID(cp, view)
-	var onOpen func(string)
-	if a.host.OpenSession != nil {
-		onOpen = a.host.OpenSession
-	}
 	spec := cards.DeliveryRowSpec{
 		Key:          paneScopedKey(cp, fmt.Sprintf("deliv-msg-%d", msg.Id)),
-		PaneID:       paneID,
+		PaneID:       paneID(cp),
 		SessionID:    sid,
 		MessageSeq:   msg.Seq,
 		Body:         body,
 		Width:        width,
-		Reduced:      a.ReduceMotion(c),
-		OnOpenSource: onOpen,
+		Reduced:      a.ReduceMotion() || p.Reduced,
+		OnOpenSource: a.host.OpenSession,
 	}
 	if msg.Delivery != nil {
-		spec.DeliveryKind = msg.Delivery.Kind
-		spec.SourceSession = msg.Delivery.SourceSession
-		spec.TargetSession = msg.Delivery.TargetSession
-		spec.ToolCallID = msg.Delivery.ToolCallID
-		spec.Status = msg.Delivery.Status
-		spec.Summary = msg.Delivery.Summary
-		spec.Details = msg.Delivery.Details
+		d := msg.Delivery
+		spec.DeliveryKind, spec.SourceSession, spec.TargetSession, spec.ToolCallID = d.Kind, d.SourceSession, d.TargetSession, d.ToolCallID
+		spec.Status, spec.Summary, spec.Details = d.Status, d.Summary, d.Details
 	} else {
-		spec.DeliveryKind = "spawned_report"
-		spec.Status = "done"
-		spec.Summary = parsedTitle
-		spec.Title = parsedTitle
+		spec.DeliveryKind, spec.Status, spec.Summary, spec.Title = "spawned_report", "done", parsedTitle, parsedTitle
 	}
-	if spec.Summary == "" && parsedTitle != "" {
+	if spec.Summary == "" {
 		spec.Summary = parsedTitle
 	}
-	if spec.Title == "" && parsedTitle != "" {
+	if spec.Title == "" {
 		spec.Title = parsedTitle
 	}
 	specs := cards.ExtractSpawnedReportSpecs(spec, rawBody)
@@ -125,67 +107,41 @@ func (a *view) buildDeliveryMessageFor(c *ui.Context, view *state.SessionView, c
 			if matchTitle == "" {
 				matchTitle = strings.TrimSpace(specs[i].Summary)
 			}
-			if matchTitle != "" {
-				for _, s := range a.Sessions {
-					if s.SpawnOriginID() != sid {
-						continue
-					}
-					if (s.SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(s.SpawnedFromMeta.Name), matchTitle)) ||
-						strings.EqualFold(strings.TrimSpace(s.Title), matchTitle) {
-						specs[i].SourceSession = s.ID
-						break
-					}
+			for _, sum := range a.Sessions {
+				if matchTitle == "" || sum.SpawnOriginID() != sid {
+					continue
+				}
+				if (sum.SpawnedFromMeta != nil && strings.EqualFold(strings.TrimSpace(sum.SpawnedFromMeta.Name), matchTitle)) ||
+					strings.EqualFold(strings.TrimSpace(sum.Title), matchTitle) {
+					specs[i].SourceSession = sum.ID
+					break
 				}
 			}
 		}
 	}
 	if len(specs) > 1 {
-		ui.Column(c.Key(spec.Key + "-multi")).FillWidth().Gap(4).Children(func() {
+		ui.Column().Key(spec.Key+"-multi").Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			for _, sp := range specs {
-				cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, sp)
+				cards.BuildDeliveryRow(a.App, a.host.Cards, p, msgs, sp)
 			}
 		})
 		return
 	}
-	cards.BuildDeliveryRow(a.App, a.host.Cards, c, p, msgs, specs[0])
+	cards.BuildDeliveryRow(a.App, a.host.Cards, p, msgs, specs[0])
 }
 
-func (a *view) buildToolCardReqFor(c *ui.Context, cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
-	paneID := ""
-	if cp != nil {
-		paneID = cp.ID
-	}
-	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.App, c, cp)
+func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
+	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.App, cp)
 	return stateplugins.ToolCardReq{
-		PaneID:     paneID,
-		SessionID:  sid,
-		CallID:     tc.Id,
-		ToolName:   tc.Name,
-		Input:      tc.EffectiveInput(),
-		Partial:    tc.PartialInput,
-		LiveOutput: tc.LiveOutput,
-		Result:     tc.Result,
-		Details:    tc.Details,
-		Summary:    tc.Summary,
-		Status:     tc.Status,
-		Pending:    tc.Pending,
-		Done:       tc.Done,
-		IsError:    tc.IsError,
-		DurationMs: tc.DurationMs,
-		StartedAt:  tc.StartedAt,
-		Width:      width,
-		Popout:     popout,
-		WindowID:   windowID,
-		NewWebView: newWebView,
+		PaneID: paneID(cp), SessionID: sid, CallID: tc.Id, ToolName: tc.Name,
+		Input: tc.EffectiveInput(), Partial: tc.PartialInput, LiveOutput: tc.LiveOutput,
+		Result: tc.Result, Details: tc.Details, Summary: tc.Summary, Status: tc.Status,
+		Pending: tc.Pending, Done: tc.Done, IsError: tc.IsError, DurationMs: tc.DurationMs, StartedAt: tc.StartedAt,
+		Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView,
 	}
 }
 
-// buildToolGroupOrPluginCardsFor 优先将匹配 ChatCardContributor 的工具调用交由插件自绘并附带 AnsweredBy 注脚；
-// 并在工具卡片下方统一挂载工具结果图片缩略图与 MCP 嵌入文档预览卡。
-func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, width float32, p theme.Palette) {
-	sid := paneSessionID(cp, view)
-	hasPlugin := false
-	hasAnsweredBy := false
+func (a *view) hasSpecialToolGroupMembers(cp *pane.ChatPane, sid string, members []state.ToolGroupMember, width float32) (hasPlugin, hasAnsweredBy bool) {
 	for _, mb := range members {
 		if mb.Call == nil {
 			continue
@@ -194,69 +150,108 @@ func (a *view) buildToolGroupOrPluginCardsFor(c *ui.Context, view *state.Session
 			hasAnsweredBy = true
 		}
 		if !hasPlugin && a.RT != nil && a.RT.Plugins != nil {
-			if a.RT.Plugins.FindToolCardContributor(a.buildToolCardReqFor(c, cp, sid, mb.Call, width)) != nil {
+			if a.RT.Plugins.FindToolCardContributor(a.buildToolCardReqFor(cp, sid, mb.Call, width)) != nil {
 				hasPlugin = true
 			}
 		}
 	}
-	if !hasPlugin && !hasAnsweredBy {
-		chattools.BuildToolGroupFor(a.App, a.host.Tools, c, view, cp, groupKey, members, tailLive, p)
-		cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, c, view, cp, sid, groupKey, members, p)
-		return
-	}
+	return hasPlugin, hasAnsweredBy
+}
 
-	msgs := locales.In(c.Locale())
-	ui.Column(paneKey(cp, c, "tgrp-collab-"+groupKey)).FillWidth().Gap(6).Children(func() {
-		var pending []state.ToolGroupMember
-		var nonPluginMembers []state.ToolGroupMember
-		var pluginMembers []state.ToolGroupMember
-		segIdx := 0
-		flushPending := func(isTail bool) {
-			if len(pending) == 0 {
-				return
-			}
-			subKey := groupKey
-			if hasPlugin || segIdx > 0 {
-				subKey = fmt.Sprintf("%s-seg-%d", groupKey, segIdx)
-			}
-			segIdx++
-			chattools.BuildToolGroupFor(a.App, a.host.Tools, c, view, cp, subKey, pending, isTail, p)
-			for _, pmb := range pending {
-				if pmb.Call != nil && strings.TrimSpace(pmb.Call.AnsweredBy) != "" {
-					cards.BuildAnsweredBy(c, p, msgs, pmb.Call.AnsweredBy)
-				}
-			}
-			pending = nil
+// buildToolGroupOrPluginCardsFor 以静态快照渲染工具组或插件工具卡（供非虚拟列表测试或局部复用）。
+func (a *view) buildToolGroupOrPluginCardsFor(view *state.SessionView, cp *pane.ChatPane, groupKey string, members []state.ToolGroupMember, tailLive bool, width float32, p theme.Palette) {
+	a.buildToolGroupOrPluginCardsLiveFor(
+		view, cp, groupKey,
+		func() []state.ToolGroupMember { return members },
+		func() bool { return tailLive },
+		func() float32 { return width },
+		p,
+	)
+}
+
+// buildToolGroupOrPluginCardsLiveFor 优先将常规工具组直连 tools.BuildToolGroupForLive 以保持流式跨步动画零重建，
+// 仅在命中插件 ChatCardContributor 或协作 AnsweredBy 注脚时按段落派发插件卡与媒体预览条。
+func (a *view) buildToolGroupOrPluginCardsLiveFor(
+	view *state.SessionView,
+	cp *pane.ChatPane,
+	groupKey string,
+	readMembers func() []state.ToolGroupMember,
+	readTailLive func() bool,
+	readWidth func() float32,
+	p theme.Palette,
+) {
+	sid := paneSessionID(cp, view)
+	specialMemo := ui.NewMemo(func() bool {
+		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+		hp, ha := a.hasSpecialToolGroupMembers(cp, sid, readMembers(), readWidth())
+		return hp || ha
+	})
+	ui.DynamicOn(specialMemo.Get, func(isSpecial bool) {
+		if !isSpecial {
+			chattools.BuildToolGroupForLive(a.App, a.host.Tools, view, cp, groupKey, readMembers, readTailLive, p)
+			ui.Dynamic(func() {
+				a.watchDomains(kit.DomainChat)
+				cards.BuildToolMediaStripForGroup(a.App, a.host.Cards, view, cp, sid, groupKey, readMembers(), p)
+			})
+			return
 		}
-
-		for idx, mb := range members {
-			if mb.Call != nil && a.RT != nil && a.RT.Plugins != nil {
-				req := a.buildToolCardReqFor(c, cp, sid, mb.Call, width)
-				if a.RT.Plugins.FindToolCardContributor(req) != nil {
-					flushPending(false)
-					pluginMembers = append(pluginMembers, mb)
-					singleMember := []state.ToolGroupMember{mb}
-					fbKey := fmt.Sprintf("%s-fb-%d", groupKey, idx)
-					req.BuildFallback = func() {
-						chattools.BuildToolGroupFor(a.App, a.host.Tools, c, view, cp, fbKey, singleMember, false, p)
+		ui.Dynamic(func() {
+			a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+			members := readMembers()
+			tailLive := readTailLive != nil && readTailLive()
+			width := readWidth()
+			hasPlugin, _ := a.hasSpecialToolGroupMembers(cp, sid, members, width)
+			msgs := locales.In(ui.Current().Locale())
+			ui.Column().Key(paneScopedKey(cp, "tgrp-collab-"+groupKey)).Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				var pending, nonPluginMembers, pluginMembers []state.ToolGroupMember
+				segIdx := 0
+				flushPending := func(isTail bool) {
+					if len(pending) == 0 {
+						return
 					}
-					cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
-					ui.Column(paneKey(cp, c, cardKey)).FillWidth().Children(func() {
-						cards.TryBuildPluginToolCard(a.App, c, p, msgs, req)
-						if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
-							cards.BuildAnsweredBy(c, p, msgs, mb.Call.AnsweredBy)
+					subKey := groupKey
+					if hasPlugin || segIdx > 0 {
+						subKey = fmt.Sprintf("%s-seg-%d", groupKey, segIdx)
+					}
+					segIdx++
+					chattools.BuildToolGroupFor(a.App, a.host.Tools, view, cp, subKey, pending, isTail, p)
+					for _, pmb := range pending {
+						if pmb.Call != nil && strings.TrimSpace(pmb.Call.AnsweredBy) != "" {
+							cards.BuildAnsweredBy(p, msgs, pmb.Call.AnsweredBy)
 						}
-					})
-					continue
+					}
+					pending = nil
 				}
-			}
-			pending = append(pending, mb)
-			nonPluginMembers = append(nonPluginMembers, mb)
-		}
-		flushPending(tailLive)
-		if len(nonPluginMembers) > 0 {
-			cards.BuildToolMediaStripForGroupExcluding(a.App, a.host.Cards, c, view, cp, sid, groupKey, nonPluginMembers, pluginMembers, p)
-		}
+				for idx, mb := range members {
+					if mb.Call != nil && a.RT != nil && a.RT.Plugins != nil {
+						req := a.buildToolCardReqFor(cp, sid, mb.Call, width)
+						if a.RT.Plugins.FindToolCardContributor(req) != nil {
+							flushPending(false)
+							pluginMembers = append(pluginMembers, mb)
+							singleMember := []state.ToolGroupMember{mb}
+							fbKey := fmt.Sprintf("%s-fb-%d", groupKey, idx)
+							req.BuildFallback = func() {
+								chattools.BuildToolGroupFor(a.App, a.host.Tools, view, cp, fbKey, singleMember, false, p)
+							}
+							cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
+							ui.Column().Key(paneScopedKey(cp, cardKey)).Style(s.Width(s.Fill)).Children(func() {
+								cards.TryBuildPluginToolCard(a.App, p, msgs, req)
+								if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
+									cards.BuildAnsweredBy(p, msgs, mb.Call.AnsweredBy)
+								}
+							})
+							continue
+						}
+					}
+					pending = append(pending, mb)
+					nonPluginMembers = append(nonPluginMembers, mb)
+				}
+				flushPending(tailLive)
+				if len(nonPluginMembers) > 0 {
+					cards.BuildToolMediaStripForGroupExcluding(a.App, a.host.Cards, view, cp, sid, groupKey, nonPluginMembers, pluginMembers, p)
+				}
+			})
+		})
 	})
 }
 
@@ -289,11 +284,11 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 }
 
 // buildTranscriptWindowButtonFor 渲染消息流顶部「显示更早」与底部「显示后面」窗口翻页按钮。
-func (a *view) buildTranscriptWindowButtonFor(c *ui.Context, cp *pane.ChatPane, vp *state.TranscriptViewport, it state.TranscriptItem, items []state.TranscriptItem, totalRounds int, roundWeights []int, p theme.Palette) {
+func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.TranscriptViewport, it state.TranscriptItem, readSnap func() transcriptSnap, bumpWindow func(), p theme.Palette) {
 	if vp == nil || it.WindowHiddenCount <= 0 {
 		return
 	}
-	msgs := locales.In(c.Locale())
+	msgs := locales.In(ui.Current().Locale())
 	step := it.WindowStepCount
 	if step <= 0 {
 		step = kit.DefaultTranscriptWindowTurns
@@ -304,49 +299,52 @@ func (a *view) buildTranscriptWindowButtonFor(c *ui.Context, cp *pane.ChatPane, 
 		if it.WindowHiddenCount > step {
 			label = msgs.ChatShowEarlier(step, it.WindowHiddenCount)
 		}
-		ui.Row(c).FillWidth().Justify(ui.Center).Padding(0, 0, 4, 0).Children(func() {
-			action.Button(c, p, action.ButtonSpec{
-				Key:      paneScopedKey(cp, "transcript-show-earlier"),
-				Label:    label,
-				Icon:     icons.ChevronUp,
-				IconSize: 14,
-				Tone:     action.ToneGhost,
-				Size:     action.SizeSM,
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 0, 4, 0)).Children(func() {
+			action.Button(p, action.ButtonSpec{
+				Key: paneScopedKey(cp, "transcript-show-earlier"), Label: label,
+				Icon: icons.ChevronUp, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
 				OnClick: func() {
-					if vp.Window.HasLater(totalRounds) || !vp.ListState.AtEnd() {
-						for _, row := range items {
+					sn := ui.Untrack(readSnap)
+					atEnd := vp.ListEl != nil && vp.ListEl.AtEnd()
+					if vp.Window.HasLater(sn.totalRounds) || !atEnd {
+						for _, row := range sn.items {
 							if row.Kind != state.ItemShowEarlier && row.Kind != state.ItemShowLater && row.Kind != state.ItemSlack {
 								vp.PendingAnchorKey = row.Key
 								break
 							}
 						}
 					}
-					if len(roundWeights) > 0 {
-						vp.Window.EarlierWithStep(roundWeights, step)
+					if len(sn.roundWeights) > 0 {
+						vp.Window.EarlierWithStep(sn.roundWeights, step)
 					} else {
-						vp.Window.Earlier(totalRounds)
+						vp.Window.Earlier(sn.totalRounds)
 					}
 					vp.Returning = false
+					if bumpWindow != nil {
+						bumpWindow()
+					}
 				},
 			})
 		})
 	case state.ItemShowLater:
 		step = min(step, it.WindowHiddenCount)
-		ui.Row(c).FillWidth().Justify(ui.Center).Padding(4, 0, 4, 0).Children(func() {
-			action.Button(c, p, action.ButtonSpec{
-				Key:      paneScopedKey(cp, "transcript-show-later"),
-				Label:    msgs.ChatShowLater(step),
-				Icon:     icons.ChevronDown,
-				IconSize: 14,
-				Tone:     action.ToneGhost,
-				Size:     action.SizeSM,
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(4, 0, 4, 0)).Children(func() {
+			action.Button(p, action.ButtonSpec{
+				Key: paneScopedKey(cp, "transcript-show-later"), Label: msgs.ChatShowLater(step),
+				Icon: icons.ChevronDown, IconSize: 14, Tone: action.ToneGhost, Size: action.SizeSM,
 				OnClick: func() {
+					sn := ui.Untrack(readSnap)
 					vp.Returning = false
-					vp.ListState.HoldPlace()
-					if len(roundWeights) > 0 {
-						vp.Window.LaterWithStep(roundWeights, step)
+					if vp.ListEl != nil {
+						vp.ListEl.HoldPlace()
+					}
+					if len(sn.roundWeights) > 0 {
+						vp.Window.LaterWithStep(sn.roundWeights, step)
 					} else {
-						vp.Window.Later(totalRounds)
+						vp.Window.Later(sn.totalRounds)
+					}
+					if bumpWindow != nil {
+						bumpWindow()
 					}
 				},
 			})
@@ -354,31 +352,31 @@ func (a *view) buildTranscriptWindowButtonFor(c *ui.Context, cp *pane.ChatPane, 
 	}
 }
 
-func (a *view) buildExternalTurnFooterFor(c *ui.Context, cp *pane.ChatPane, sid string, msgID int, p theme.Palette) {
+func (a *view) buildExternalTurnFooterFor(cp *pane.ChatPane, sid string, msgID int, p theme.Palette) {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.HasTurnFooter(sid) {
 		return
 	}
-	ui.Row(paneKey(cp, c, fmt.Sprintf("ext-turn-footer-%d", msgID))).FillWidth().Padding(2, 0, 0, 0).Children(func() {
-		a.RT.Plugins.BuildTurnFooter(c, p, sid)
+	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("ext-turn-footer-%d", msgID))).Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() {
+		a.RT.Plugins.BuildTurnFooter(p, sid)
 	})
 }
 
-func (a *view) buildConversationCardsFor(c *ui.Context, view *state.SessionView, cp *pane.ChatPane, width float32, p theme.Palette) {
+func (a *view) buildConversationCardsFor(view *state.SessionView, cp *pane.ChatPane, width float32, p theme.Palette) {
 	if cp != nil && cp.IsChild() && cp.Child.RenderTurnFooter != nil {
-		cp.Child.RenderTurnFooter(c, p, width)
+		cp.Child.RenderTurnFooter(p, width)
 		return
 	}
 	if a == nil || a.RT == nil || a.RT.Plugins == nil {
 		return
 	}
 	sid := paneSessionID(cp, view)
-	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.App, c, cp)
+	popout, windowID, newWebView := state.ResolveSessionWebViewTarget(a.App, cp)
 	cardID := sid
 	if cardID == "" && view != nil {
 		cardID = view.UiKey()
 	}
-	ui.Column(paneKey(cp, c, "plugin-conv-cards-"+cardID)).FillWidth().Padding(8, 0, 6, 0).Children(func() {
-		a.RT.Plugins.BuildConversationCards(c, p, stateplugins.ConversationCardReq{
+	ui.Column().Key(paneScopedKey(cp, "plugin-conv-cards-"+cardID)).Style(s.Width(s.Fill), s.Padding(8, 0, 6, 0)).Children(func() {
+		a.RT.Plugins.BuildConversationCards(p, stateplugins.ConversationCardReq{
 			SessionID: sid, CardID: cardID, Width: width,
 			Popout: popout, WindowID: windowID, NewWebView: newWebView,
 			BuildFallback: func() {},

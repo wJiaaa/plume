@@ -15,6 +15,7 @@ import (
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/codeview"
 	"plume/internal/ui/tokens/theme"
@@ -375,4 +376,21 @@ func (a *view) buildSpecializedToolMetaRows(sessionID, itemKey string, tc *state
 	}
 	a.renderToolMetaKVCard(itemKey, rows, p)
 	return true
+}
+
+func (a *view) buildPlanHandoffModelMenu(st *planCardState, p theme.Palette) {
+	opts := make([]modelpicker.Option, 0, len(a.Models))
+	for _, mdl := range a.Models {
+		if id := strings.TrimSpace(mdl.Id); id != "" {
+			opts = append(opts, modelpicker.Option{ID: id, ModelID: strings.TrimSpace(mdl.ModelID), Name: strings.TrimSpace(mdl.Name), Provider: strings.TrimSpace(mdl.Provider), Window: strings.TrimSpace(mdl.Window)})
+		}
+	}
+	closeMenu := func() { st.rev.ModelMenuOpen = false; st.mp.Close(); st.notify(a) }
+	modelpicker.BuildPopover(p, st.mp, modelpicker.Spec{
+		Key: paneScopedKey(st.cp, "plan-handoff-model-menu-"+st.reqID), Label: st.m.PlanHandoffModelAria(), PlainRowLabel: true,
+		AnchorOverride: &st.rev.ModelBtnHandle, ColumnHandle: paneColumnHandle(a.App, st.cp),
+		SelectedFunc: func() string { _ = st.revTick.Get(); return st.rev.HandoffModel }, Options: opts,
+		FollowDefaultLabel: st.m.PlanHandoffSameModel(), Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Reduced: st.reduced,
+		OnSelect: func(modelID string) { st.rev.HandoffModel = strings.TrimSpace(modelID); closeMenu() }, OnClose: closeMenu,
+	})
 }

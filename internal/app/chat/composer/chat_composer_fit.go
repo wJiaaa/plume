@@ -4,14 +4,13 @@ package composer
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
-	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 
@@ -74,47 +73,36 @@ func composerFitTightAt(m ComposerFitMetrics, level int) bool {
 }
 
 func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
-	// 左侧组：附件按钮 + 截图快捷（Level 2 收起）+ 模型非文字部分与推理强度（或连接引导按钮）。
-	leftW := ComposerBarButtonSize
+	leftW, rightW := ComposerBarButtonSize, float32(0)
 	addLeft := func(w float32) {
-		if w <= 0 {
-			return
+		if w > 0 {
+			leftW += composerBarGap + w
 		}
-		leftW += composerBarGap + w
+	}
+	addRight := func(w float32) {
+		if w > 0 {
+			if rightW > 0 {
+				rightW += composerBarGap
+			}
+			rightW += w
+		}
 	}
 	if m.ShowScreenshot && level < ComposerFitNoMeter {
 		addLeft(ComposerBarButtonSize)
 	}
 	addLeft(m.ExternalLeftW)
 	if m.HasModel {
-		chromeW := m.ModelChromeW
-		thinkW := m.ThinkingW
+		chromeW, thinkW := m.ModelChromeW, m.ThinkingW
 		if level >= ComposerFitNoThinkLabel {
 			if m.ModelCompactChromeW > 0 {
 				chromeW = m.ModelCompactChromeW
 			}
-			if m.ThinkingIconW > 0 {
-				thinkW = m.ThinkingIconW
-			} else {
-				thinkW = ComposerBarButtonSize
-			}
+			thinkW = max(ComposerBarButtonSize, m.ThinkingIconW)
 		}
 		addLeft(chromeW)
 		addLeft(thinkW)
 	} else {
 		addLeft(m.ConnectMagpieW)
-	}
-
-	// 右侧组：权限签（Level 1 起仅图标）+ 上下文圆环（Level 2 收起）+ 正圆发送按钮。
-	var rightW float32
-	addRight := func(w float32) {
-		if w <= 0 {
-			return
-		}
-		if rightW > 0 {
-			rightW += composerBarGap
-		}
-		rightW += w
 	}
 	permW := m.PermFullW
 	if level >= ComposerFitNoPermLabel {
@@ -125,272 +113,288 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 		addRight(ComposerBarButtonSize)
 	}
 	addRight(ComposerSendButtonSize)
-
 	return leftW + composerBarGap + rightW
 }
 
 // measureComposerFitLevelFor 根据当前帧目标窗格卡片宽度与各按钮文案实测宽度同步计算退让级别。
-func (a *view) measureComposerFitLevelFor(c *ui.Context, pc paneComposer, cardW float32, hasCtx, hasModel bool, extLeftW float32) int {
+func (a *view) measureComposerFitLevelFor(pc paneComposer, cardW float32, hasCtx, hasModel bool, extLeftW float32) int {
 	if cardW <= 0 {
 		return ComposerFitAll
 	}
+	c := ui.Current()
 	m := locales.In(c.Locale())
+	measureW := func(str string) float32 {
+		return c.ShapeText(str, s.FontSize(theme.FontControl), 0).Width
+	}
 	permLabel := chattools.PermissionModeLabelFor(m, a.Prefs.ResolvedPermissionMode())
 	if a.host.EffectivePermissionLabelFor != nil {
 		permLabel = a.host.EffectivePermissionLabelFor(m, pc.cwd)
 	}
-	permTextW, _ := c.MeasureText(0, ui.Span{Text: permLabel, Size: theme.FontControl})
-	isChild := pc.cp.Mode == pane.ModeChild
-
+	permTextW := measureW(permLabel)
 	metrics := ComposerFitMetrics{
-		// 内卡片左右各 1px 边框 + 工具栏 Padding(2, 16, 10, 12) 左右共 28px。
-		InnerW:              cardW - 2 - 28,
-		PermFullW:           48 + permTextW, // padX(14) + icon(14) + 2*gap(8) + chevron(12)
-		PermIconW:           ComposerBarButtonSize,
-		ShowScreenshot:      a.showScreenshotInComposer(isChild),
-		ExternalLeftW:       extLeftW,
-		HasMeter:            hasCtx,
-		HasModel:            hasModel,
-		ModelChromeW:        ComposerModelChromeWidth,
-		ModelCompactChromeW: ComposerModelCompactChromeWidth,
-		ThinkingIconW:       ComposerBarButtonSize,
+		InnerW: cardW - 30, PermFullW: 48 + permTextW, PermIconW: ComposerBarButtonSize,
+		ShowScreenshot: a.showScreenshotInComposer(pc.cp.Mode == pane.ModeChild), ExternalLeftW: extLeftW,
+		HasMeter: hasCtx, HasModel: hasModel, ModelChromeW: ComposerModelChromeWidth,
+		ModelCompactChromeW: ComposerModelCompactChromeWidth, ThinkingIconW: ComposerBarButtonSize,
 	}
 	if hasModel {
 		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.App, a.host.ModelMenu, pc.cp)
-		metrics.ModelNameW, _ = c.MeasureText(0, ui.Span{Text: modelLabel, Size: theme.FontControl})
+		metrics.ModelNameW = measureW(modelLabel)
 		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
 		opt := options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.App, a.host.ModelMenu, pc.cp), options)]
-		thinkTextW, _ := c.MeasureText(0, ui.Span{Text: opt.Label(m), Size: theme.FontControl})
-		metrics.ThinkingW = 44 + thinkTextW // padX(12) + icon(14) + 2*gap(6) + chevron(12)
+		metrics.ThinkingW = 44 + measureW(opt.Label(m))
 	} else {
-		connTextW, _ := c.MeasureText(0, ui.Span{Text: m.ChatConnectMagpie(), Size: theme.FontControl})
-		metrics.ConnectMagpieW = 34 + connTextW // padX(16) + icon(13) + gap(5)
+		metrics.ConnectMagpieW = 34 + measureW(m.ChatConnectMagpie())
 	}
 	return ComposerFitSettle(metrics)
 }
 
-// buildComposerToolbarFor 为目标 ChatPane 渲染输入框底部工具栏：
-// 左侧排附件、截图、模型与推理强度（窄栏时由模型名截断让位）；右侧排权限策略、计划模式、上下文圆环与正圆主发送按钮。
-func (a *view) buildComposerToolbarFor(c *ui.Context, p theme.Palette, pc paneComposer, cardW float32, hasModel, running, canSend bool, submit func()) {
-	m := locales.In(c.Locale())
-	isChild := pc.cp.Mode == pane.ModeChild
-	ctxInfo, hasCtx := a.contextUsageForPane(pc)
-	bar := ui.Row(pc.key(c, "composer-bar")).FillWidth().Padding(2, 16, 10, 12).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(composerBarGap)
-	extItemsW := ui.Local(bar, pc.scoped("composer-ext-items-w"), func() float32 { return 0 })
-	fitLevel := a.measureComposerFitLevelFor(c, pc, cardW, hasCtx, hasModel, *extItemsW)
-	permIconOnly := fitLevel >= ComposerFitNoPermLabel
-	showMeter := fitLevel < ComposerFitNoMeter
-	thinkIconOnly := fitLevel >= ComposerFitNoThinkLabel
-	if !showMeter && a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID) {
-		a.Overlays.ContextMenuOpen = false
+func bindPressState(el ui.Element, active func() bool, dst *ui.Signal[bool]) {
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && (active == nil || active()) {
+			dst.Set(true)
+		} else if ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
+			dst.Set(false)
+		}
+	})
+}
+
+func centerScalePose(sc *ui.Animated) s.Attr {
+	return ui.LivePose(func() s.Transform {
+		if v := sc.Get(); v != 1 {
+			return s.Transform{Scale: v, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
+		}
+		return s.Transform{}
+	})
+}
+
+func (a *view) buildComposerAttachBtn(p theme.Palette, pc paneComposer, m locales.Messages, disabled, reduced bool, microSpring ui.Animation) {
+	attHovered, attPressed := ui.NewSignal(false), ui.NewSignal(false)
+	attScale := anim.AnimateToOrJump(func() float32 {
+		switch {
+		case !disabled && attPressed.Get():
+			return theme.PressScaleDown
+		case !disabled && attHovered.Get():
+			return 1.04
+		default:
+			return 1
+		}
+	}, microSpring, func() bool { return reduced })
+	attAttrs := []s.Attr{s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14), s.Align(s.Center), s.Justify(s.Center), centerScalePose(attScale)}
+	if disabled {
+		attAttrs = append(attAttrs, s.Opacity(0.45))
+	} else {
+		attAttrs = append(attAttrs, s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating), s.Dynamic(func() s.Attr {
+			if attPressed.Get() {
+				return s.Background(p.Elevated)
+			}
+			if attHovered.Get() {
+				return s.Background(p.CardHover)
+			}
+			return s.Background(s.Transparent)
+		}))
 	}
+	btn := ui.ButtonBase().Key(pc.scoped("composer-attach")).Style(attAttrs...).Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip()).Disabled(disabled)
+	if !disabled {
+		btn.OnHover(attHovered.Set).OnClick(func() { a.openAttachmentsDialogFor(pc) })
+		bindPressState(btn, nil, attPressed)
+	}
+	btn.Children(func() {
+		kit.AnimatedIcon(pc.scoped("composer-attach-plus"), icons.Plus, 15, p.Icon, func() bool { return !disabled && attHovered.Get() }, reduced)
+	})
+}
 
-	reduced := a.ReduceMotion(c)
+// buildComposerToolbarFor 为目标 ChatPane 渲染 Retained 响应式底部工具栏（零输入框重建与失焦）。
+func (a *view) buildComposerToolbarFor(p theme.Palette, pc paneComposer, cardW func() float32, hasModelFn, runningFn, canSendFn func() bool, submit func()) {
+	m, isChild := locales.In(ui.Current().Locale()), pc.cp.Mode == pane.ModeChild
+	steer, disabled, reduced := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled, a.ReduceMotion() || p.Reduced
 	microSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0.22}}
+	extItemsW := ui.NewSignal(float32(0))
+	fitMemo := ui.NewMemo(func() int {
+		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainPlugins)
+		_, hasCtx := a.contextUsageForPane(pc)
+		return a.measureComposerFitLevelFor(pc, cardW(), hasCtx, hasModelFn(), extItemsW.Get())
+	})
+	ui.Watch(fitMemo.Get, func(level, _ int) {
+		if level >= ComposerFitNoMeter && a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID) {
+			a.Overlays.ContextMenuOpen = false
+			a.Signals.Notify(kit.DomainOverlays)
+		}
+	})
 
-	bar.Children(func() {
-		steer, disabled := pc.cp.Child.SteerMode, pc.cp.Child.ComposerDisabled
-		// 左侧工具栏：附件 +（非 Steer 时）截图/扩展项/模型与推理强度（或只读模型徽章），窄栏由模型名截断让位。
-		ui.Row(pc.key(c, "composer-bar-left")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
-			attBtn := ui.ButtonBase(pc.key(c, "composer-attach")).Size(28, 28).Shrink(0).Radius(14).Center().
-				Label(m.AppAttachDialogTitle()).Tooltip(m.ChatAttachTooltip())
-			attFg := p.Icon
-			attTargetScale := float32(1)
-			if disabled {
-				attBtn.Disabled(true).Opacity(0.45)
-			} else {
-				attBtn.Cursor(ui.CursorPointer)
-				p.Hover(attBtn)
-				if attBtn.Pressed() {
-					attBtn.Background(p.Elevated)
-					attFg = p.Ink
-					attTargetScale = theme.PressScaleDown
-				} else if attBtn.Hovered() {
-					attBtn.Background(p.CardHover)
-					attFg = p.Ink
-					attTargetScale = 1.04
-				}
-				attBtn.OnClick(func() { a.openAttachmentsDialogFor(pc) })
-			}
-			if s := anim.AnimateToOrJump(attBtn, "attach-scale", attTargetScale, microSpring, reduced); s != 1 {
-				attBtn.TransformOrigin(0.5, 0.5).Scale(s, s)
-			}
-			attBtn.Children(func() {
-				kit.AnimatedIcon(c, pc.scoped("composer-attach-plus"), icons.Plus, 15, attFg, !disabled && attBtn.Hovered(), reduced)
-			})
-
+	ui.Row().Key(pc.scoped("composer-bar")).Style(s.Width(s.Fill), s.Padding(2, 16, 10, 12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(composerBarGap)).Children(func() {
+		ui.Row().Key(pc.scoped("composer-bar-left")).Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center), s.Gap(composerBarGap)).Children(func() {
+			a.buildComposerAttachBtn(p, pc, m, disabled, reduced, microSpring)
 			if !steer {
-				if showMeter && a.showScreenshotInComposer(isChild) {
-					a.buildComposerScreenshotButtonFor(c, pc, p, m)
-				}
-				*extItemsW = a.buildExternalComposerItemsFor(c, p, pc)
-			}
-			if hasModel && pc.cp.Child.ReadOnlyModelBadge {
-				if pc.sid != "" {
-					modelmenu.BuildReadOnlyModelBadgeFor(a.App, a.host.ModelMenu, c, p, pc.cp, pc.cp.Child.ModelBadgeTip)
-				}
-			} else if hasModel && !steer {
-				modelmenu.BuildModelTriggerFor(a.App, a.host.ModelMenu, c, p, thinkIconOnly, pc.cp)
-				chatrun.BuildThinkingTriggerFor(a.App, a.host.Running, c, p, thinkIconOnly, pc.cp)
-			} else if !steer {
-				a.buildConnectMagpieButtonFor(c, pc, p)
-			}
-		})
-
-		// 右侧工具栏：固定不收缩，权限签、上下文圆环与正圆主操作按钮稳妥贴齐卡片右内边距。
-		ui.Row(pc.key(c, "composer-bar-right")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap).Children(func() {
-			if !steer {
-				chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, c, p, permIconOnly, pc.cp)
-			}
-			if hasCtx && (showMeter || (steer && pc.sid != "")) {
-				a.buildContextRingTriggerFor(c, pc, ctxInfo, p)
-			}
-
-			// 发送与停止共用右侧正圆形主操作按钮（SteerMode 下始终维持发送键，停止按钮在面板顶栏）。
-			action := ui.ButtonBase(pc.key(c, "send-stop")).Size(ComposerSendButtonSize, ComposerSendButtonSize).
-				Shrink(0).Radius(ComposerSendButtonSize / 2).Center()
-			p.Hover(action)
-			icon, iconSize, iconColor := icons.Send, float32(15), p.Float
-			sendTargetScale := float32(1)
-			switch {
-			case running && !steer:
-				bg := p.Ink
-				if action.Pressed() {
-					bg = p.Ink.Alpha(0.76)
-					sendTargetScale = 0.92
-				} else if action.Hovered() {
-					bg = p.Ink.Alpha(0.86)
-					sendTargetScale = 1.06
-				}
-				action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonStop()).Tooltip(m.CommonStop())
-				icon, iconSize, iconColor = icons.Stop, 12, p.Float
-				action.OnClick(func() {
-					if pc.sid != "" && a.host.StopSession != nil {
-						a.host.StopSession(pc.sid)
-					} else if a.host.StopCurrent != nil {
-						a.host.StopCurrent()
+				ui.Show(func() bool {
+					a.watchDomains(kit.DomainSettings, kit.DomainPlugins)
+					return fitMemo.Get() < ComposerFitNoMeter && a.showScreenshotInComposer(isChild)
+				}, func() { a.buildComposerScreenshotButtonFor(pc, p, m) })
+				a.buildExternalComposerItemsFor(p, pc, func(w float32) {
+					if extItemsW.Peek() != w {
+						extItemsW.Set(w)
 					}
 				})
-			case canSend && !disabled:
-				bg := p.Ink
-				if action.Pressed() {
-					bg = p.Ink.Alpha(0.76)
-					sendTargetScale = 0.92
-				} else if action.Hovered() {
-					bg = p.Ink.Alpha(0.86)
-					sendTargetScale = 1.06
+			}
+			type modelSlotKey struct{ hasModel, thinkIconOnly bool }
+			modelSlotMemo := ui.NewMemo(func() modelSlotKey { return modelSlotKey{hasModelFn(), fitMemo.Get() >= ComposerFitNoThinkLabel} })
+			ui.DynamicOn(modelSlotMemo.Get, func(mk modelSlotKey) {
+				if mk.hasModel && pc.cp.Child.ReadOnlyModelBadge {
+					if pc.sid != "" {
+						modelmenu.BuildReadOnlyModelBadgeFor(a.App, a.host.ModelMenu, p, pc.cp, pc.cp.Child.ModelBadgeTip)
+					}
+				} else if mk.hasModel && !steer {
+					modelmenu.BuildModelTriggerFor(a.App, a.host.ModelMenu, p, mk.thinkIconOnly, pc.cp)
+					chatrun.BuildThinkingTriggerFor(a.App, a.host.Running, p, mk.thinkIconOnly, pc.cp)
+				} else if !steer {
+					a.buildConnectMagpieButtonFor(pc, p)
 				}
-				action.Background(bg).Cursor(ui.CursorPointer).Label(m.CommonSend()).Tooltip(m.CommonSend())
-				action.OnClick(submit)
-			default:
-				action.Background(p.Ink.Alpha(0.14)).Disabled(true).Label(m.CommonSend()).Tooltip(m.CommonSend())
-				iconColor = p.Icon.Alpha(0.62)
-			}
-			if s := anim.AnimateToOrJump(action, "send-scale", sendTargetScale, microSpring, reduced); s != 1 {
-				action.TransformOrigin(0.5, 0.5).Scale(s, s)
-			}
-			action.Children(func() {
-				kit.AnimatedIcon(c, pc.scoped("send-stop-ico"), icon, iconSize, iconColor, ((running && !steer) || (canSend && !disabled)) && action.Hovered(), reduced)
 			})
+		})
+
+		ui.Row().Key(pc.scoped("composer-bar-right")).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(composerBarGap)).Children(func() {
+			if !steer {
+				permMemo := ui.NewMemo(func() bool { return fitMemo.Get() >= ComposerFitNoPermLabel })
+				ui.DynamicOn(permMemo.Get, func(iconOnly bool) { chattools.BuildPermissionTriggerFor(a.App, a.host.Tools, p, iconOnly, pc.cp) })
+			}
+			ui.Dynamic(func() {
+				a.watchDomains(kit.DomainChat, kit.DomainComposer)
+				if info, hasCtx := a.contextUsageForPane(pc); hasCtx && (fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid != "")) {
+					a.buildContextRingTriggerFor(pc, info, p)
+				}
+			})
+			a.buildComposerSendBtn(p, pc, m, steer, disabled, reduced, microSpring, runningFn, canSendFn, submit)
 		})
 	})
 }
 
-// applyComposerDockFlight 通过真实 FLIP 几何记录追踪用户在欢迎页发送首条消息后的过渡，
-// 以迅捷灵动的非线性物理弹簧曲线与极克制弹性张力将居中输入框连续飞落到底部停靠位（切换已有历史会话不误触发），并尊重 ReduceMotion。
-func (a *view) applyComposerDockFlight(c *ui.Context, outer ui.Element, pc paneComposer, centered, skip bool) {
+func (a *view) buildComposerSendBtn(p theme.Palette, pc paneComposer, m locales.Messages, steer, disabled, reduced bool, microSpring ui.Animation, runningFn, canSendFn func() bool, submit func()) {
+	actHovered, actPressed := ui.NewSignal(false), ui.NewSignal(false)
+	actMode := ui.NewMemo(func() uint8 {
+		if runningFn() && !steer {
+			return 1
+		}
+		if canSendFn() && !disabled {
+			return 2
+		}
+		return 0
+	})
+	sendScale := anim.AnimateToOrJump(func() float32 {
+		switch {
+		case actMode.Get() == 0:
+			return 1
+		case actPressed.Get():
+			return 0.92
+		case actHovered.Get():
+			return 1.06
+		default:
+			return 1
+		}
+	}, microSpring, func() bool { return reduced })
+	actLabel := func() string {
+		if actMode.Get() == 1 {
+			return m.CommonStop()
+		}
+		return m.CommonSend()
+	}
+	action := ui.ButtonBase().Key(pc.scoped("send-stop")).Style(
+		s.Width(ComposerSendButtonSize), s.Height(ComposerSendButtonSize), s.NoShrink(true), s.Radius(ComposerSendButtonSize/2),
+		s.Align(s.Center), s.Justify(s.Center), theme.HoverAttr(p.Animating), centerScalePose(sendScale),
+		s.Dynamic(func() s.Attr {
+			if actMode.Get() == 0 {
+				return s.Background(p.Ink.Alpha(0.14))
+			}
+			bg := p.Ink
+			if actPressed.Get() {
+				bg = p.Ink.Alpha(0.76)
+			} else if actHovered.Get() {
+				bg = p.Ink.Alpha(0.86)
+			}
+			return s.Of(s.Background(bg), s.Cursor(s.CursorPointer))
+		}),
+	).Disabled(func() bool { return actMode.Get() == 0 }).Label(actLabel).Tooltip(actLabel).OnHover(actHovered.Set).OnClick(func() {
+		switch actMode.Peek() {
+		case 1:
+			if pc.sid != "" && a.host.StopSession != nil {
+				a.host.StopSession(pc.sid)
+			} else if a.host.StopCurrent != nil {
+				a.host.StopCurrent()
+			}
+		case 2:
+			submit()
+		}
+	})
+	bindPressState(action, func() bool { return actMode.Peek() != 0 }, actPressed)
+	action.Children(func() {
+		ui.DynamicOn(actMode.Get, func(mode uint8) {
+			icon, iconSize, iconCol := icons.Send, float32(15), p.Float
+			if mode == 1 {
+				icon, iconSize = icons.Stop, 12
+			} else if mode == 0 {
+				iconCol = p.Icon.Alpha(0.62)
+			}
+			kit.AnimatedIcon(pc.scoped("send-stop-ico"), icon, iconSize, iconCol, func() bool { return mode != 0 && actHovered.Get() }, reduced)
+		})
+	})
+}
+
+// applyComposerDockFlight 通过 FLIP 几何记录追踪欢迎页发送首条消息后的过渡，以 LivePose + OnFrame 飞落至底部停靠位。
+func (a *view) applyComposerDockFlight(outer ui.Element, pc paneComposer, centered, skip bool) {
 	if skip {
-		pc.draft.ComposerFlightActive = false
-		pc.draft.ComposerFlightPending = false
+		pc.draft.ComposerFlightActive, pc.draft.ComposerFlightPending = false, false
 		return
 	}
-	reduced := a.ReduceMotion(c)
-	if !pc.draft.ComposerFlightActive {
-		if prev := pc.compHandle.Bounds(c); prev.H > 0 {
-			pc.draft.ComposerLastCardY = prev.Y
-			pc.draft.ComposerLastCardH = prev.H
+	c, reduced := ui.Current(), a.ReduceMotion()
+	if !pc.draft.ComposerFlightActive && pc.compEl != nil && pc.compEl.Valid() {
+		if prev := pc.compEl.Bounds(); prev.H > 0 {
+			pc.draft.ComposerLastCardY, pc.draft.ComposerLastCardH = prev.Y, prev.H
 		}
 	}
-
 	if centered != pc.draft.ComposerLastCentered {
-		prevY := pc.draft.ComposerLastCardY
-		pending := pc.draft.ComposerFlightPending
-		pc.draft.ComposerLastCentered = centered
-		pc.draft.ComposerFlightPending = false
+		prevY, pending := pc.draft.ComposerLastCardY, pc.draft.ComposerFlightPending
+		pc.draft.ComposerLastCentered, pc.draft.ComposerFlightPending = centered, false
 		if !centered && pending && !reduced && prevY > 0 {
-			paneRect := pc.paneHandle.Bounds(c)
-			paneTop, paneH := paneRect.Y, paneRect.H
-			if paneH <= 0 {
-				_, winH := c.Size()
-				paneTop = kit.MainToolbarHeight
-				paneH = max(float32(200), winH-kit.MainToolbarHeight-kit.CardInset-2)
-			}
-			// 欢迎页居中 → 对话底部停靠：预测落底单层卡片 Y，确保第 0 帧即精准起飞无跳闪。
-			estH := float32(86)
-			if len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
-				if pc.draft.ComposerLastCardH > estH {
-					estH = min(pc.draft.ComposerLastCardH, 168)
+			paneTop, paneH := kit.MainToolbarHeight, max(float32(200), c.Size().Peek().Height-kit.MainToolbarHeight-kit.CardInset-2)
+			if pc.paneEl != nil && pc.paneEl.Valid() {
+				if pr := pc.paneEl.Bounds(); pr.H > 0 {
+					paneTop, paneH = pr.Y, pr.H
 				}
 			}
-			toY := paneTop + paneH - 19 - estH
-			deltaY := prevY - toY
-			if deltaY > -24 {
-				deltaY = -44
+			estH := float32(86)
+			if (len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0) && pc.draft.ComposerLastCardH > estH {
+				estH = min(pc.draft.ComposerLastCardH, 168)
 			}
-			if deltaY < -540 {
-				deltaY = -540
-			}
-			pc.draft.ComposerFlightStart = c.Now()
-			pc.draft.ComposerFlightDeltaY = deltaY
-			pc.draft.ComposerFlightActive = true
+			pc.draft.ComposerFlightStart, pc.draft.ComposerFlightActive = c.Now(), true
+			pc.draft.ComposerFlightDeltaY = min(max(prevY-(paneTop+paneH-19-estH), float32(-540)), float32(-44))
 		} else {
 			pc.draft.ComposerFlightActive = false
 		}
 	} else if !centered {
 		pc.draft.ComposerFlightPending = false
 	}
-
-	if !pc.draft.ComposerFlightActive {
-		return
-	}
-	if reduced {
+	if !pc.draft.ComposerFlightActive || reduced {
 		pc.draft.ComposerFlightActive = false
 		return
 	}
-	y, sx, sy, done := anim.ComposerDockFlightTransform(c.Now().Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
-	if done {
+	y0, sx0, sy0, done0 := anim.ComposerDockFlightTransform(c.Now().Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
+	if done0 {
 		pc.draft.ComposerFlightActive = false
 		return
 	}
-	outer.TransformOrigin(0.5, 0.5).Scale(sx, sy).Translate(0, y)
-	c.AnimationFrame()
-}
-
-// activeFollowupSuggestionFor 提取当前顶层会话末条已完成且非工具调用助手回复的 :followup[…] 幽灵建议；
-// 子会话、插件停用、生成中或输入框已有草稿/附件/引文时返回空串。
-func (a *view) activeFollowupSuggestionFor(view *state.SessionView, pc *paneComposer, running bool) string {
-	if pc == nil || view == nil || running || pc.cp == nil || pc.cp.IsChild() || !a.IsNativeUIPluginEnabled() {
-		return ""
+	mkPose := func(y, sx, sy float32) s.Transform {
+		return s.Transform{Y: y, ScaleX: sx, ScaleY: sy, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
 	}
-	if pc.draft.Input != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
-		return ""
-	}
-	if pc.sid != "" {
-		if sum, ok := a.FindSession(pc.sid); ok && (sum.IsSubsession() || sum.IsChild()) {
-			return ""
+	poseSig := ui.NewSignal(mkPose(y0, sx0, sy0))
+	outer.Style(ui.LivePose(poseSig))
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		y, sx, sy, done := anim.ComposerDockFlightTransform(f.Now.Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
+		if done {
+			pc.draft.ComposerFlightActive = false
+			poseSig.Set(s.Transform{})
+			return false
 		}
-	}
-	if len(view.Messages) == 0 {
-		return ""
-	}
-	last := view.Messages[len(view.Messages)-1]
-	if last == nil || last.Mine || !last.Done || last.Stopped || last.Failed != "" || len(last.ToolCalls) > 0 {
-		return ""
-	}
-	_, sug, ok := nativeui.ExtractFollowup(last.Text)
-	if !ok {
-		return ""
-	}
-	return sug
+		poseSig.Set(mkPose(y, sx, sy))
+		return true
+	})
+	ui.OnCleanup(func() { loop.Stop(); pc.draft.ComposerFlightActive = false })
 }

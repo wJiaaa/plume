@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
@@ -108,14 +109,10 @@ func buildContextSegments(view *state.SessionView, lastUsageIdx int) (segments [
 	}
 	memFiles = est.MemoryFiles
 	rawSegs := []state.ContextSegment{
-		{Key: "messages", Tokens: est.Messages},
-		{Key: "tools", Tokens: est.Tools},
-		{Key: "memoryFiles", Tokens: est.Conventions + est.Memory},
-		{Key: "skills", Tokens: est.Skills},
-		{Key: "systemPrompt", Tokens: est.SystemPrompt},
-		{Key: "subagents", Tokens: est.Subagents},
-		{Key: "plugins", Tokens: est.Plugins},
-		{Key: "mcpTools", Tokens: est.MCPTools},
+		{Key: "messages", Tokens: est.Messages}, {Key: "tools", Tokens: est.Tools},
+		{Key: "memoryFiles", Tokens: est.Conventions + est.Memory}, {Key: "skills", Tokens: est.Skills},
+		{Key: "systemPrompt", Tokens: est.SystemPrompt}, {Key: "subagents", Tokens: est.Subagents},
+		{Key: "plugins", Tokens: est.Plugins}, {Key: "mcpTools", Tokens: est.MCPTools},
 	}
 	for _, s := range rawSegs {
 		if s.Tokens > 0 {
@@ -153,27 +150,35 @@ func mergePostUsageDelta(segments []state.ContextSegment, extra int) []state.Con
 }
 
 // buildContextRingTriggerFor 对齐旧 Plume ContextMeter.tsx：14px 圆环，hover 不铺灰底（仅提透明度防糊掉轨道），>=80% 切红。
-func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info state.ContextUsageInfo, p theme.Palette) {
-	m := locales.In(c.Locale())
+func (a *view) buildContextRingTriggerFor(pc paneComposer, info state.ContextUsageInfo, p theme.Palette) {
+	m := locales.In(ui.Current().Locale())
 	pct := int(math.Round(min(max(info.Ratio, 0), 1) * 100))
 	tip := m.ChatContextUsageTooltip(pct, kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))
-	btn := ui.ButtonBase(pc.key(c, "ctx-meter-btn")).Size(28, 28).Radius(p.RBtn).Center().
-		Label(m.ChatContextUsageLabel()).Tooltip(tip).
-		Bind(&pc.cp.ContextBtnHandle)
-	if pc.isLegacy {
-		btn.Bind(&a.Overlays.ContextBtnHandle)
+	disabled := pc.cp.Child.ComposerDisabled
+	hovered := ui.NewSignal(false)
+	menuOpenHere := func() bool {
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		return a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID)
 	}
-	menuOpenHere := a.Overlays.ContextMenuOpen && (a.Overlays.AnchorPaneID == "" || a.Overlays.AnchorPaneID == pc.cp.ID)
-	if pc.cp.Child.ComposerDisabled {
-		btn.Disabled(true).Opacity(0.45)
+	attrs := []s.Attr{s.Width(28), s.Height(28), s.Radius(p.RBtn), s.Align(s.Center), s.Justify(s.Center)}
+	if disabled {
+		attrs = append(attrs, s.Opacity(0.45))
 	} else {
-		btn.Cursor(ui.CursorPointer)
-		p.Hover(btn)
-		if menuOpenHere || btn.Hovered() {
-			btn.Opacity(1.0)
-		} else {
-			btn.Opacity(0.80)
-		}
+		attrs = append(attrs, s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating), s.Opacity(func() float32 {
+			if menuOpenHere() || hovered.Get() {
+				return 1.0
+			}
+			return 0.80
+		}))
+	}
+	btn := ui.ButtonBase().Key(pc.scoped("ctx-meter-btn")).Style(attrs...).
+		Label(m.ChatContextUsageLabel()).Tooltip(tip).Disabled(disabled).
+		Ref(&pc.cp.ContextBtnHandle)
+	if pc.isLegacy {
+		btn.Ref(&a.Overlays.ContextBtnHandle)
+	}
+	if !disabled {
+		btn.OnHover(hovered.Set)
 	}
 
 	ratio := float32(min(max(info.Ratio, 0), 1))
@@ -189,9 +194,9 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 			painter.StrokePath(circleFromTop(cx, cy, radius).Cap(ui.RoundCap).Trim(0, max(float32(0.03), ratio)), strokeW, arcCol)
 		}
 	})
-	if !pc.cp.Child.ComposerDisabled {
+	if !disabled {
 		btn.OnClick(func() {
-			open := !menuOpenHere
+			open := !ui.Untrack(menuOpenHere)
 			a.CloseTransientPopovers()
 			a.Overlays.ContextMenuOpen = open
 			if open {
@@ -199,6 +204,7 @@ func (a *view) buildContextRingTriggerFor(c *ui.Context, pc paneComposer, info s
 			} else {
 				a.ClearAnchorPane()
 			}
+			a.Signals.Notify(kit.DomainOverlays)
 		})
 	}
 }
@@ -228,13 +234,8 @@ func historyAttachmentsFromMessage(msg *state.ChatMessage) []state.PendingAttach
 	atts := make([]state.PendingAttachment, 0, len(msg.Images)+len(msg.FileRefs))
 	for _, img := range msg.Images {
 		atts = append(atts, state.PendingAttachment{
-			Name:       img.Name,
-			Label:      img.Label,
-			Kind:       kit.AttachmentKindImage,
-			IsImage:    true,
-			MediaType:  img.MediaType,
-			MediaPath:  img.Path,
-			SourcePath: img.SourcePath,
+			Name: img.Name, Label: img.Label, Kind: kit.AttachmentKindImage, IsImage: true,
+			MediaType: img.MediaType, MediaPath: img.Path, SourcePath: img.SourcePath,
 		})
 	}
 	for _, ref := range msg.FileRefs {
@@ -243,16 +244,9 @@ func historyAttachmentsFromMessage(msg *state.ChatMessage) []state.PendingAttach
 			kind = kit.DetectAttachmentKind(ref.Name, ref.MediaType)
 		}
 		atts = append(atts, state.PendingAttachment{
-			Name:       ref.Name,
-			Label:      ref.Label,
-			Kind:       kind,
-			IsFolder:   kind == kit.AttachmentKindFolder,
-			MediaType:  ref.MediaType,
-			SourcePath: ref.Path,
-			Truncated:  ref.Truncated,
-			TotalChars: ref.TotalChars,
-			Bodiless:   ref.Bodiless,
-			ImageOnly:  ref.ImageOnly,
+			Name: ref.Name, Label: ref.Label, Kind: kind, IsFolder: kind == kit.AttachmentKindFolder,
+			MediaType: ref.MediaType, SourcePath: ref.Path, Truncated: ref.Truncated,
+			TotalChars: ref.TotalChars, Bodiless: ref.Bodiless, ImageOnly: ref.ImageOnly,
 		})
 	}
 	return atts
@@ -312,8 +306,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 	applyHistory := func(entry composerHistoryEntry) {
 		pc.draft.AttachmentChips.Reset()
 		pc.draft.QuoteChips.Reset()
-		pc.draft.Quotes = nil
-		pc.draft.QuotePreviewID = ""
+		pc.draft.Quotes, pc.draft.QuotePreviewID = nil, ""
 		if len(entry.Attachments) > 0 {
 			restored := make([]state.PendingAttachment, len(entry.Attachments))
 			for i, att := range entry.Attachments {
@@ -327,6 +320,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		}
 		pc.draft.ComposerField.SetMarkdown(entry.Text, &pc.draft.Input)
 		a.syncDraftCrossWindow(pc)
+		a.Signals.Notify(kit.DomainComposer)
 	}
 	if key == ui.KeyUp && mods == 0 && (*pc.histCursor >= 0 || (len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 && strings.TrimSpace(curText) == "")) {
 		hist := a.userInputHistoryFor(targetView)
@@ -368,26 +362,39 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 	return false
 }
 
-func (a *view) buildExternalComposerItemsFor(c *ui.Context, p theme.Palette, pc paneComposer) float32 {
+func (a *view) buildExternalComposerItemsFor(p theme.Palette, pc paneComposer, onWidth func(float32)) {
 	if a == nil || a.RT == nil || a.RT.Plugins == nil || pc.cp.Mode == pane.ModeChild {
-		return 0
-	}
-	rendered := false
-	row := ui.Row(pc.key(c, "composer-ext-items")).Shrink(0).AlignItems(ui.Center).Gap(composerBarGap)
-	row.Children(func() {
-		rendered = a.RT.Plugins.BuildComposerItems(c, p, pc.sid)
-	})
-	if !rendered {
-		return 0
-	}
-	return row.Bounds().W
-}
-
-func (a *view) buildExternalComposerHintFor(c *ui.Context, p theme.Palette, pc paneComposer) {
-	if a == nil || a.RT == nil || a.RT.Plugins == nil || !a.RT.Plugins.HasComposerHint(pc.sid) {
+		if onWidth != nil {
+			onWidth(0)
+		}
 		return
 	}
-	ui.Column(pc.key(c, "composer-ext-hint")).FillWidth().Padding(0, 16, 6, 16).Children(func() {
-		a.RT.Plugins.BuildComposerHint(c, p, pc.sid)
+	row := ui.Row().Key(pc.scoped("composer-ext-items")).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(composerBarGap))
+	rendered := false
+	row.Children(func() { rendered = a.RT.Plugins.BuildComposerItems(p, pc.sid) })
+	if onWidth != nil {
+		if !rendered {
+			onWidth(0)
+			return
+		}
+		ui.Watch(func() float32 { return row.Size().Get().Width }, func(w, _ float32) { onWidth(w) })
+	}
+}
+
+func (a *view) buildExternalComposerHintFor(p theme.Palette, pc paneComposer) {
+	if a == nil || a.RT == nil || a.RT.Plugins == nil {
+		return
+	}
+	showMemo := ui.NewMemo(func() bool {
+		a.watchDomains(kit.DomainPlugins, kit.DomainComposer)
+		return a.RT.Plugins.HasComposerHint(pc.sid)
+	})
+	ui.Show(showMemo, func() {
+		ui.Column().Key(pc.scoped("composer-ext-hint")).Style(s.Width(s.Fill), s.Padding(0, 16, 6, 16)).Children(func() {
+			ui.Dynamic(func() {
+				a.watchDomains(kit.DomainPlugins, kit.DomainComposer)
+				a.RT.Plugins.BuildComposerHint(p, pc.sid)
+			})
+		})
 	})
 }

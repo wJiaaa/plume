@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -40,7 +41,7 @@ func (p *stubQueuePlugin) QueueActions(req stateplugins.QueueActionReq, _ locale
 		{
 			Key:   "side-" + req.ItemID,
 			Label: "转到侧边聊",
-			OnClick: func(_ *ui.Context) {
+			OnClick: func() {
 				p.clicks = append(p.clicks, req.ItemID)
 			},
 		},
@@ -60,14 +61,15 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 		CurrentID: "s1",
 	}
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		v.buildComposerFor(c, p, false, cp)
+	tt := ui.NewTester(func() {
+		v.buildComposerFor(p, false, cp)
 	}, 900, 320)
 	tt.Frame()
+	assertCleanReactive(t, tt)
 	if got := composerPlaceholderFor(locales.In(""), true, cp); got != "正在生成…（Enter 插进这一轮，⌘/Ctrl+Enter 排进下一轮，Esc 停止）" {
 		t.Fatalf("忙碌占位文案未更新为插话/排下一轮提示，got=%q", got)
 	}
@@ -97,14 +99,14 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 		},
 	}
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 	pc := v.composerBinding(cp)
 
 	// 无插件动作时直接展示编辑按钮，不显示「更多操作」。
-	tNoPlug := ui.NewTester(func(c *ui.Context) {
-		v.buildQueueStripFor(c, a.Views["s1"], pc, p)
+	tNoPlug := ui.NewTester(func() {
+		v.buildQueueStripFor(a.Views["s1"], pc, p)
 	}, 800, 240)
 	tNoPlug.Frame()
 	if tNoPlug.HasText("更多操作") {
@@ -113,6 +115,7 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	if !tNoPlug.HasText(locales.In("").ChatEditMessageLabel()) {
 		t.Fatalf("无插件动作时应直接显示编辑按钮，画面=%q", tNoPlug.Texts())
 	}
+	assertCleanReactive(t, tNoPlug)
 
 	// 注册插件动作后，编辑与插件动作收敛进「更多操作」弹层。
 	reg := stateplugins.NewRegistry()
@@ -122,14 +125,14 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	}
 	a.RT = &state.Runtime{Plugins: reg}
 	edited := false
-	v.host.EditQueueItem = func(_ *ui.Context, _ *state.SessionView, id string) {
+	v.host.EditQueueItem = func(_ *state.SessionView, id string) {
 		if id == "q1" {
 			edited = true
 		}
 	}
 
-	tPlug := ui.NewTester(func(c *ui.Context) {
-		v.buildQueueStripFor(c, a.Views["s1"], pc, p)
+	tPlug := ui.NewTester(func() {
+		v.buildQueueStripFor(a.Views["s1"], pc, p)
 	}, 800, 280)
 	tPlug.Frame()
 	if !tPlug.HasText("更多操作") {
@@ -162,6 +165,7 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	if !edited {
 		t.Fatalf("点击菜单内编辑后应触发 EditQueueItem")
 	}
+	assertCleanReactive(t, tPlug)
 }
 
 func TestComposerHistoryRestoresTextAndAttachments(t *testing.T) {
@@ -343,4 +347,118 @@ func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
 	if sentCount != 1 || sentDeliver != commands.DeliverySteer || sentLater {
 		t.Fatalf("SteerMode must force DeliverySteer with later=false, got count=%d deliver=%q later=%v", sentCount, sentDeliver, sentLater)
 	}
+}
+
+func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s1",
+		Prefs:     state.DefaultPreferences(),
+		Models: []state.ComposerModel{
+			{Id: "m1", Name: "Model One", SupportsThinking: true},
+			{Id: "m2", Name: "Model Two", SupportsThinking: true},
+		},
+		Views: map[string]*state.SessionView{
+			"s1": {Id: "s1", Cancel: func() {}},
+		},
+	}
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s1"
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	v := newView(a, nil)
+
+	tt := ui.NewTester(func() {
+		v.buildComposerFor(p, false, cp)
+	}, 920, 360)
+	tt.Frame()
+
+	inRect, ok := tt.Find("消息")
+	if !ok {
+		t.Fatalf("未找到输入框，texts=%q", tt.Texts())
+	}
+	tt.ClickAt(inRect.Center())
+	tt.Type("持续输入中")
+	tt.Frame()
+
+	initialHandle := a.Composer.InputHandle
+	if !initialHandle.Valid() {
+		t.Fatalf("期望输入框句柄已绑定且有效")
+	}
+	if !initialHandle.Focused() {
+		t.Fatalf("点击输入后输入框应保持聚焦")
+	}
+
+	// 变更模型列表、排队条、引用芯片与附件，验证 richinput 零重建、零失焦。
+	a.Models = append(a.Models, state.ComposerModel{Id: "m3", Name: "Model Three", SupportsThinking: true})
+	a.Views["s1"].Queue = []session.QueueItem{
+		{ID: "q1", Text: "排队第一条"},
+		{ID: "q2", Text: "排队第二条"},
+	}
+	a.Composer.Quotes = []state.DraftQuote{{Id: "qt1", Text: "引用片段", PendingInsert: true}}
+	a.Composer.Attachments = []state.PendingAttachment{{Id: "att1", Name: "spec.md", SourcePath: "/tmp/spec.md", Kind: "file"}}
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSettings)
+	tt.Frame()
+	tt.Frame()
+
+	if a.Composer.InputHandle != initialHandle || !initialHandle.Valid() {
+		t.Fatalf("变更工具栏/队列/引用/附件时 richinput 不应重建")
+	}
+	if !initialHandle.Focused() {
+		t.Fatalf("变更工具栏/队列/引用/附件后输入框不应失焦")
+	}
+	if !strings.Contains(a.Composer.Input, "持续输入中") {
+		t.Fatalf("已有输入文本不应丢失：got=%q", a.Composer.Input)
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestQueueStripPointerDragSortAndZeroPxClickCleanup(t *testing.T) {
+	sv := &state.SessionView{
+		Id: "s1",
+		Queue: []session.QueueItem{
+			{ID: "q1", Text: "第一条排队消息"},
+			{ID: "q2", Text: "第二条排队消息"},
+		},
+	}
+	a := &state.App{
+		CurrentID: "s1",
+		Views:     map[string]*state.SessionView{"s1": sv},
+	}
+	var movedID string
+	var movedDelta int
+	v := newView(a, &Host{
+		MoveQueueItem: func(_ *state.SessionView, id string, delta int) {
+			movedID, movedDelta = id, delta
+		},
+	})
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s1"
+	pc := v.composerBinding(cp)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+
+	tt := ui.NewTester(func() {
+		v.buildQueueStripFor(sv, pc, p)
+	}, 760, 220)
+	tt.Frame()
+
+	r1, ok1 := tt.Find("第一条排队消息")
+	r2, ok2 := tt.Find("第二条排队消息")
+	if !ok1 || !ok2 {
+		t.Fatalf("未找到排队条项：ok1=%v ok2=%v texts=%q", ok1, ok2, tt.Texts())
+	}
+
+	// 1. 0px 原地单击必须干净清态，不触发排序。
+	tt.ClickAt(r1.Center())
+	if sv.QueueDragID != "" || sv.QueueDragging || movedID != "" {
+		t.Fatalf("0px 单击后应彻底清态且不排序：dragID=%q dragging=%v moved=%q", sv.QueueDragID, sv.QueueDragging, movedID)
+	}
+
+	// 2. 从第一行拖到第二行释放：触发 MoveQueueItem("q1", +1) 并清态。
+	tt.Drag(r1.Center(), r2.Center())
+	if movedID != "q1" || movedDelta != 1 {
+		t.Fatalf("拖拽第一条到第二条应触发 MoveQueueItem(q1, +1)，got id=%q delta=%d", movedID, movedDelta)
+	}
+	if sv.QueueDragID != "" || sv.QueueDragging {
+		t.Fatalf("拖拽释放后应彻底清态：dragID=%q dragging=%v", sv.QueueDragID, sv.QueueDragging)
+	}
+	assertCleanReactive(t, tt)
 }

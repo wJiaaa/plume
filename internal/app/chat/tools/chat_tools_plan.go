@@ -26,15 +26,17 @@ const (
 	planCardMainPadX, planCardViewportMargin                   float32 = 14, 224 // 对齐 Electron calc(100dvh - 14rem)
 )
 
-type planVP struct {
-	compact          bool
-	maxCardH, stageW float32
-}
-type planMetrics struct {
-	actionsW float32
-	showKeys bool
-}
-type planRevSnap struct{ editing, hasFeedback bool }
+type (
+	planVP struct {
+		compact          bool
+		maxCardH, stageW float32
+	}
+	planMetrics struct {
+		actionsW float32
+		showKeys bool
+	}
+	planRevSnap struct{ editing, hasFeedback bool }
+)
 
 type planCardState struct {
 	cp                      *state.ChatPane
@@ -108,7 +110,11 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		return planMetrics{aw, sk}
 	})
 	card.Children(func() {
-		a.registerPlanCardShortcuts(st)
+		ui.Show(func() bool {
+			_ = a.Signals.Watch(kit.DomainLayout)
+			_ = a.Signals.Watch(kit.DomainOverlays)
+			return a.isHumanCardPaneActive(cp)
+		}, func() { a.registerPlanCardShortcuts(st) })
 		a.buildPlanCardHeader(st, p)
 		ui.Column().Key(paneScopedKey(cp, "plan-main-"+reqID)).Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.Padding(10, planCardMainPadX, 12, planCardMainPadX), s.Gap(10)).Children(func() {
 			ui.Show(func() bool { return vpMemo.Get().compact }, func() {
@@ -372,28 +378,14 @@ func (a *view) buildPlanHandoffSplit(st *planCardState, p theme.Palette, actions
 		mBtn.OnClick(func() {
 			a.CloseTransientPopovers()
 			st.rev.ModelMenuOpen = !st.rev.ModelMenuOpen
-			if st.rev.ModelMenuOpen && !st.mp.Open {
-				st.mp.Toggle()
-			} else if !st.rev.ModelMenuOpen {
+			if st.rev.ModelMenuOpen {
+				if !st.mp.Open {
+					st.mp.Toggle()
+				}
+			} else {
 				st.mp.Close()
 			}
 			st.notify(a)
 		})
-	})
-}
-func (a *view) buildPlanHandoffModelMenu(st *planCardState, p theme.Palette) {
-	opts := make([]modelpicker.Option, 0, len(a.Models))
-	for _, mdl := range a.Models {
-		if id := strings.TrimSpace(mdl.Id); id != "" {
-			opts = append(opts, modelpicker.Option{ID: id, ModelID: strings.TrimSpace(mdl.ModelID), Name: strings.TrimSpace(mdl.Name), Provider: strings.TrimSpace(mdl.Provider), Window: strings.TrimSpace(mdl.Window)})
-		}
-	}
-	closeMenu := func() { st.rev.ModelMenuOpen = false; st.mp.Close(); st.notify(a) }
-	modelpicker.BuildPopover(p, st.mp, modelpicker.Spec{
-		Key: paneScopedKey(st.cp, "plan-handoff-model-menu-"+st.reqID), Label: st.m.PlanHandoffModelAria(), PlainRowLabel: true,
-		AnchorOverride: &st.rev.ModelBtnHandle, ColumnHandle: paneColumnHandle(a.App, st.cp),
-		SelectedFunc: func() string { _ = st.revTick.Get(); return st.rev.HandoffModel }, Options: opts,
-		FollowDefaultLabel: st.m.PlanHandoffSameModel(), Placement: kit.PopoverTop, Align: kit.PopoverAlignEnd, Reduced: st.reduced,
-		OnSelect: func(modelID string) { st.rev.HandoffModel = strings.TrimSpace(modelID); closeMenu() }, OnClose: closeMenu,
 	})
 }

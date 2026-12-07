@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/transcript/cards"
@@ -34,17 +35,18 @@ func TestChildPaneHidesForkButton(t *testing.T) {
 			},
 		},
 	}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	childPane := pane.NewChatPane("side-pane", pane.ModeChild)
 	childPane.SessionID = "child-1"
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		BuildChatPaneFor(a, nil, c, p, childPane)
+	tt := ui.NewTester(func() {
+		BuildChatPaneFor(a, nil, p, childPane)
 	}, 840, 620)
 	tt.Frame()
 	if tt.HasText(locales.In("").ChatForkHere()) {
 		t.Fatalf("子会话窗格应隐藏「分叉」按钮，画面=%q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestTranscriptMergeConsecutiveBashOutputAndBgDeliveries(t *testing.T) {
@@ -323,7 +325,7 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 		Id:       "s1",
 		Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Mine: true, Text: "hi", Done: true}},
 	}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	m := locales.In("")
 
 	stages := []struct {
@@ -340,13 +342,14 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	for _, st := range stages {
 		cards.ApplyCompactionProgressToView(sv, st.stage, false, "auto", "", st.attempt, st.errText, 12, 4, nil)
 		run := sv.CompactionRuns[len(sv.CompactionRuns)-1]
-		tt := ui.NewTester(func(c *ui.Context) {
-			cards.BuildCompactionRow(c, p, m, "cmp-test", &run, false)
+		tt := ui.NewTester(func() {
+			cards.BuildCompactionRow(p, m, "cmp-test", &run, false)
 		}, 700, 120)
 		tt.Frame()
 		if !strings.Contains(strings.Join(tt.Texts(), " "), st.want) {
 			t.Fatalf("自动压缩阶段 %q 应包含 %q，画面=%q", st.stage, st.want, tt.Texts())
 		}
+		assertCleanReactive(t, tt)
 	}
 
 	cards.ApplyCompactionProgressToView(sv, "done", false, "summary", "", 0, "", 12, 4, &session.CompactionRun{
@@ -356,25 +359,27 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 		t.Fatalf("done 后应清除 Compacting 标志")
 	}
 	doneRun := sv.CompactionRuns[len(sv.CompactionRuns)-1]
-	ttDone := ui.NewTester(func(c *ui.Context) {
-		cards.BuildCompactionRow(c, p, m, "cmp-done", &doneRun, false)
+	ttDone := ui.NewTester(func() {
+		cards.BuildCompactionRow(p, m, "cmp-done", &doneRun, false)
 	}, 700, 120)
 	ttDone.Frame()
 	if !ttDone.HasText(m.CompactDoneSummary(12, 4)) {
 		t.Fatalf("压完后应转为分隔线形态，画面=%q", ttDone.Texts())
 	}
+	assertCleanReactive(t, ttDone)
 
 	svManual := &state.SessionView{Id: "s2", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Mine: true, Text: "hi", Done: true}}}
 	cards.ApplyCompactionProgressToView(svManual, "running", true, "manual", "", 0, "", 10, 3, &session.CompactionRun{Note: "保留接口设计"})
 	manRun := svManual.CompactionRuns[0]
-	ttMan := ui.NewTester(func(c *ui.Context) {
-		cards.BuildCompactionRow(c, p, m, "cmp-man", &manRun, false)
+	ttMan := ui.NewTester(func() {
+		cards.BuildCompactionRow(p, m, "cmp-man", &manRun, false)
 	}, 700, 140)
 	ttMan.Frame()
 	joined := strings.Join(ttMan.Texts(), " ")
 	if !strings.Contains(joined, "/compact 保留接口设计") || !strings.Contains(joined, m.CompactRunning()) {
 		t.Fatalf("手动 /compact 应渲染用户气泡与进度行，画面=%q", ttMan.Texts())
 	}
+	assertCleanReactive(t, ttMan)
 }
 
 func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
@@ -415,15 +420,15 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 		},
 	}
 	a := &state.App{CurrentID: "s1", DataDir: tmp, Views: map[string]*state.SessionView{"s1": sv}}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
 	v := newView(a, nil)
-	ttFoot := ui.NewTester(func(c *ui.Context) {
-		cards.BuildInlineTodoCard(a, nil, c, sv, 640, p)
-		v.buildTranscriptTailFor(c, sv, cp, sv.Messages, sv.Messages[1], false, true, p)
-		cards.BuildToolMediaStripForGroup(a, nil, c, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}}, p)
+	ttFoot := ui.NewTester(func() {
+		cards.BuildInlineTodoCard(a, nil, sv, 640, p)
+		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true, p)
+		cards.BuildToolMediaStripForGroup(a, nil, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}}, p)
 	}, 900, 480)
 	ttFoot.Frame()
 	joined := strings.Join(ttFoot.Texts(), " ")
@@ -432,18 +437,20 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 			t.Fatalf("应渲染 %q，画面=%q", want, ttFoot.Texts())
 		}
 	}
+	assertCleanReactive(t, ttFoot)
 
 	// 存在运行中子 Agent 时隐藏「继续」按钮。
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonMaxTurns}
 	a.Sessions = []session.Summary{{ID: "sub-2", ParentSessionID: "s1", Kind: "subagent"}}
 	a.Views["sub-2"] = &state.SessionView{Id: "sub-2", Cancel: func() {}}
-	ttBlocked := ui.NewTester(func(c *ui.Context) {
-		v.buildTranscriptTailFor(c, sv, cp, sv.Messages, sv.Messages[1], false, true, p)
+	ttBlocked := ui.NewTester(func() {
+		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true, p)
 	}, 800, 120)
 	ttBlocked.Frame()
 	if ttBlocked.HasText(locales.In("").ChatContinue()) {
 		t.Fatalf("有未完成子 Agent 时不应显示「继续」按钮，画面=%q", ttBlocked.Texts())
 	}
+	assertCleanReactive(t, ttBlocked)
 	delete(a.Views, "sub-2")
 	a.Sessions = nil
 
@@ -451,13 +458,14 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
 	abortedMsg := &state.ChatMessage{Id: 3, Seq: 3, Mine: false, Done: true, Stopped: true, Failed: "context canceled"}
 	sv.Messages = append(sv.Messages, abortedMsg)
-	ttAbort := ui.NewTester(func(c *ui.Context) {
-		v.buildTranscriptTailFor(c, sv, cp, sv.Messages, abortedMsg, false, true, p)
+	ttAbort := ui.NewTester(func() {
+		v.buildTranscriptTailFor(sv, cp, sv.Messages, abortedMsg, false, true, p)
 	}, 800, 120)
 	ttAbort.Frame()
 	if ttAbort.HasText(locales.In("").RetryConfirmButton()) {
 		t.Fatalf("请求被主动放弃时不应显示「重试」按钮，画面=%q", ttAbort.Texts())
 	}
+	assertCleanReactive(t, ttAbort)
 }
 
 func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
@@ -494,12 +502,12 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 		},
 	}
 	a := &state.App{CurrentID: "child-2", Views: map[string]*state.SessionView{"child-2": childSV}}
-	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	childPane := pane.NewChatPane("sub-pane", pane.ModeChild)
 	childPane.SessionID = "child-2"
 	briefByID := map[int]string{}
 	childPane.Child = pane.ChildHooks{
-		RenderFirstUserMsg: func(_ *ui.Context, _ theme.Palette, msgText string, msgID int, _ float32) bool {
+		RenderFirstUserMsg: func(_ theme.Palette, msgText string, msgID int, _ float32) bool {
 			briefByID[msgID] = msgText
 			return true
 		},
@@ -507,8 +515,8 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 			return ""
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		BuildChatPaneFor(a, nil, c, p, childPane)
+	tt := ui.NewTester(func() {
+		BuildChatPaneFor(a, nil, p, childPane)
 	}, 720, 480)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
@@ -518,6 +526,7 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 	if tt.HasText("复制") {
 		t.Fatalf("被 FilterReplyText 去重清空的回复不应留下孤立复制页脚，texts=%q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
 }
 
 func TestMidTurnDeliveryDoesNotSplitTranscriptRound(t *testing.T) {
