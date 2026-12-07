@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	// DefaultCatalogURL 是官方 plume-market GitHub Pages v2 市场索引地址。
-	DefaultCatalogURL = "https://wjiaaa.github.io/plume-market/registry-v2.json"
+	// DefaultCatalogURL 是官方 plume-plugins GitHub Pages v2 市场索引地址。
+	DefaultCatalogURL = "https://wjiaaa.github.io/plume-plugins/registry-v2.json"
 	// CacheTTL 是市场索引内存缓存有效期（5 分钟）。
 	CacheTTL = 5 * time.Minute
 

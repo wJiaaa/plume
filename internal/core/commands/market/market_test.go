@@ -66,7 +66,7 @@ func sha256Of(b []byte) string {
 }
 
 func TestAllowedURLPolicy(t *testing.T) {
-	if DefaultCatalogURL != "https://wjiaaa.github.io/plume-market/registry-v2.json" {
+	if DefaultCatalogURL != "https://wjiaaa.github.io/plume-plugins/registry-v2.json" {
 		t.Fatalf("DefaultCatalogURL 应指向全新 v2 索引，got=%q", DefaultCatalogURL)
 	}
 	if DefaultHostSDKVersion != "2.0.0" {
@@ -401,10 +401,10 @@ func TestParseCatalogV2StrictRejectsLegacyAndSelectsBuild(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("仅应保留 2 条合法条目，got=%d (%+v)", len(entries), entries)
 	}
-	if entries[0].ID != "prefer-target" || entries[0].BuildURL != "https://wjiaaa.github.io/plume-market/pkgs/win.tgz" {
+	if entries[0].ID != "prefer-target" || entries[0].BuildURL != "https://wjiaaa.github.io/plume-plugins/pkgs/win.tgz" {
 		t.Fatalf("builds[target] 必须优先于 builds[\"any\"]，got=%+v", entries[0])
 	}
-	if entries[1].ID != "fallback-any" || entries[1].BuildURL != "https://wjiaaa.github.io/plume-market/pkgs/any.tgz" {
+	if entries[1].ID != "fallback-any" || entries[1].BuildURL != "https://wjiaaa.github.io/plume-plugins/pkgs/any.tgz" {
 		t.Fatalf("缺省平台键时应回退 builds[\"any\"]，got=%+v", entries[1])
 	}
 }
