@@ -4,15 +4,131 @@ package sidechat
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
 )
+
+type uiMount struct {
+	ctx *ui.Context
+	rev *ui.Signal[uint64]
+}
+
+func (p *Plugin) mountUISignal() *ui.Signal[uint64] {
+	rev := ui.NewSignal[uint64](0)
+	c := currentUIContext()
+	if p == nil || c == nil {
+		return rev
+	}
+	m := &uiMount{ctx: c, rev: rev}
+	p.mu.Lock()
+	p.uiMounts = append(p.uiMounts, m)
+	p.mu.Unlock()
+	ui.OnCleanup(func() {
+		p.mu.Lock()
+		for i, cur := range p.uiMounts {
+			if cur == m {
+				p.uiMounts = slices.Delete(p.uiMounts, i, i+1)
+				break
+			}
+		}
+		p.mu.Unlock()
+	})
+	return rev
+}
+
+func (p *Plugin) notifyUIMounts() {
+	if p == nil {
+		return
+	}
+	p.mu.RLock()
+	var mounts []*uiMount
+	if len(p.uiMounts) > 0 {
+		mounts = append([]*uiMount(nil), p.uiMounts...)
+	}
+	p.mu.RUnlock()
+	for _, m := range mounts {
+		mount := m
+		if mount.ctx != nil {
+			mount.ctx.Post(func() {
+				mount.rev.Update(func(v uint64) uint64 { return v + 1 })
+			})
+		}
+	}
+}
+
+// notifyDomains 仅在 UI 主线程调用：唤醒已挂载的插件局部信号与宿主对应渲染域信号。
+// 若当前不在活跃窗口上下文中但已有挂载窗口，则经 Context.Post 切回窗口上下文通知，
+// 避免在窗口外同步 flush 触发外部订阅者内的 ui.Current() panic。
+func (p *Plugin) notifyDomains(domains ...kit.UIDomain) {
+	if p == nil {
+		return
+	}
+	p.mu.RLock()
+	var mounts []*uiMount
+	if len(p.uiMounts) > 0 {
+		mounts = append([]*uiMount(nil), p.uiMounts...)
+	}
+	p.mu.RUnlock()
+
+	curCtx := currentUIContext()
+	var postCtx *ui.Context
+	for _, m := range mounts {
+		mount := m
+		if mount.ctx != nil {
+			if postCtx == nil {
+				postCtx = mount.ctx
+			}
+			mount.ctx.Post(func() {
+				mount.rev.Update(func(v uint64) uint64 { return v + 1 })
+			})
+		}
+	}
+	if p.app == nil || len(domains) == 0 {
+		return
+	}
+	if curCtx != nil || postCtx == nil {
+		p.app.Signals.Notify(domains...)
+		return
+	}
+	copied := append([]kit.UIDomain(nil), domains...)
+	postCtx.Post(func() {
+		if p.app != nil {
+			p.app.Signals.Notify(copied...)
+		}
+	})
+}
+
+// requestRepaint 可从任意后台协程安全调用：经 Context.Post 唤醒已挂载视图并请求宿主重绘。
+func (p *Plugin) requestRepaint() {
+	if p == nil {
+		return
+	}
+	p.notifyUIMounts()
+	p.mu.RLock()
+	host := p.host
+	p.mu.RUnlock()
+	if host != nil {
+		host.RequestRepaint()
+	}
+}
+
+func (p *Plugin) handleChildTaskChange(_ delivery.ChildTask) {
+	if !p.enabled.Load() {
+		return
+	}
+	p.requestRepaint()
+}
 
 // lookupSessionUI 仅在 UI 主线程调用：优先读取内存最新标题（a.Sessions），未命中再查 SQLite Store。
 func (p *Plugin) lookupSessionUI(sessionID string) (session.Summary, bool) {
@@ -245,14 +361,10 @@ func (p *Plugin) cancelInFlightTasksOnParentTruncated(parentID string) {
 				kept = append(kept, it)
 			}
 			v.Queue = kept
+			p.notifyDomains(kit.DomainChat, kit.DomainPanel)
 		})
 	}
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil {
-		host.RequestRepaint()
-	}
+	p.requestRepaint()
 }
 
 func (p *Plugin) cancelTasksForSideTruncatedCalls(parentID, sideID string, removedCallIDs []string) {
@@ -275,5 +387,6 @@ func (p *Plugin) cancelTasksForSideTruncatedCalls(parentID, sideID string, remov
 		for _, tid := range taskIDs {
 			p.cancelDispatchedTask(parentID, tid)
 		}
+		p.notifyDomains(kit.DomainChat, kit.DomainPanel)
 	})
 }

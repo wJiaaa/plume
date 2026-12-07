@@ -8,11 +8,10 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/shell/builtin/childchat"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
@@ -52,32 +51,6 @@ func (pr PluginPrefs) confirmCloseEnabled() bool {
 	return *pr.ConfirmCloseTab
 }
 
-type closeTabConfirmState struct {
-	PanelTabID   int
-	BindingTabID string
-	ParentID     string
-	SideID       string
-	Title        string
-	DontAsk      bool
-	ConfirmClose func(c *ui.Context)
-}
-
-type dispatchCardUIState struct {
-	Destination     string // "" | "main" | "existing" | "new" | "here"
-	BusyDest        string // "" | "main" | "existing:<id>" | "new" | "here"
-	TargetSessionID string
-	TargetTitle     string
-	ReportBack      bool
-	ModelID         string
-	ModelMenuOpen   bool
-	ModelBtnHandle  ui.Handle
-	ThinkingEffort  string
-	EffortMenuOpen  bool
-	EffortBtnHandle ui.Handle
-	LaunchError     string
-	DispatchedTask  string
-}
-
 // Plugin 是 plume.side-chat 侧边聊天内置插件的 L3 原生宿主适配器。
 // Host 定义侧边聊天插件对主壳层的显式回调依赖。
 type Host struct {
@@ -104,9 +77,10 @@ type Plugin struct {
 	shellHost *Host
 	childPane *childchat.ChildPane
 
-	// 以下字段跨主线程与 store.OnTruncated / AgentHooks 后台回调共享，由 mu 保护。
+	// 以下字段跨主线程与 store.OnTruncated / AgentHooks / ChildTasks 后台回调共享，由 mu 保护。
 	mu          sync.RWMutex
 	host        stateplugins.HostContext
+	uiMounts    []*uiMount
 	bindings    *sidechatdomain.BindingStore
 	marks       *sidechatdomain.MarkStore
 	changes     *sidechatdomain.ChangeTracker
@@ -199,6 +173,9 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 	if p.app != nil {
 		p.reconcileLiveSessions()
 		p.hookStoreTruncation()
+		if p.app.RT != nil && p.app.RT.ChildTasks != nil {
+			p.app.RT.ChildTasks.SetOnChange(p.handleChildTaskChange)
+		}
 	}
 	p.enabled.Store(true)
 	return nil
@@ -207,6 +184,9 @@ func (p *Plugin) Activate(ctx stateplugins.HostContext) error {
 // Deactivate 热停用侧边聊天插件：立即释放所有审批认领、清理弹窗态并退场右侧面板标签。
 func (p *Plugin) Deactivate(_ context.Context) error {
 	p.enabled.Store(false)
+	if p.app != nil && p.app.RT != nil && p.app.RT.ChildTasks != nil {
+		p.app.RT.ChildTasks.SetOnChange(nil)
+	}
 	p.childPane.ReleaseAll()
 
 	p.closeConfirm = nil
@@ -217,6 +197,7 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.mu.Unlock()
 
 	p.pruneOwnPanelTabs()
+	p.notifyDomains(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays, kit.DomainPlugins)
 	if host != nil {
 		host.RequestRepaint()
 	}
@@ -317,6 +298,7 @@ func (p *Plugin) forgetSessionState(sessionID string) {
 		p.app.RT.ApprovalClaims.ForgetSession(sessionID)
 	}
 	p.SyncApprovalClaims()
+	p.notifyDomains(kit.DomainPanel, kit.DomainOverlays, kit.DomainPlugins)
 }
 
 func (p *Plugin) handleTurnFinished(sessionID string) {
@@ -324,12 +306,8 @@ func (p *Plugin) handleTurnFinished(sessionID string) {
 	if ok && sum.IsChild() && sum.Owner == sidechatdomain.OwnerID {
 		if !p.isSideSessionVisibleOnScreen(sum.ParentSessionID, sum.ID) {
 			p.unreadSideIDs[sum.ID] = true
-			p.mu.RLock()
-			host := p.host
-			p.mu.RUnlock()
-			if host != nil {
-				host.RequestRepaint()
-			}
+			p.notifyDomains(kit.DomainPanel, kit.DomainPlugins)
+			p.requestRepaint()
 		}
 		return
 	}

@@ -6,12 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
@@ -57,20 +57,6 @@ func (p *Plugin) allSessions(ctx context.Context) []session.Summary {
 	out := make([]session.Summary, len(p.app.Sessions))
 	copy(out, p.app.Sessions)
 	return out
-}
-
-func (p *Plugin) nextTabID(parentID string) string {
-	p.tabSeq++
-	return fmt.Sprintf("sc-%s-%d", strings.TrimSpace(parentID), p.tabSeq)
-}
-
-func (p *Plugin) savePrefs() {
-	p.mu.RLock()
-	host := p.host
-	p.mu.RUnlock()
-	if host != nil && host.Prefs() != nil {
-		_ = host.Prefs().Save(p.prefs)
-	}
 }
 
 // lookupSessionBg 优先查并发安全 SQLite Store，绝不在后台无锁遍历 a.Sessions。
@@ -232,6 +218,7 @@ func (c *appParentController) EnqueueFromChild(ctx context.Context, parentID, ch
 					a.RT.ChildTasks.MarkRunning(startedID)
 				}
 			}
+			c.plugin.notifyDomains(kit.DomainChat, kit.DomainPanel)
 		}
 	})
 	return item, nil
@@ -280,6 +267,9 @@ func (c *appParentController) ClearChildQueue(ctx context.Context, parentID stri
 			kept = append(kept, it)
 		}
 		v.Queue = kept
+		if memCleared > 0 {
+			c.plugin.notifyDomains(kit.DomainChat, kit.DomainPanel)
+		}
 	})
 	if !ok {
 		if ctx != nil && ctx.Err() != nil {
@@ -373,7 +363,6 @@ func (p *Plugin) hookStoreTruncation() {
 	}
 	p.truncHooked = true
 	p.mu.Unlock()
-
 	store := p.app.RT.Store
 	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 		sum, err := store.Get(context.Background(), sessionID)
