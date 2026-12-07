@@ -138,12 +138,6 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 	popout, windowID, reqFactory := resolveChatWebViewTarget(p.app, req)
 	factoryChanged := p.hostMgr.SyncChatFactory(sid, popout, windowID, reqFactory, snapIDs)
 
-	// 宽度拖动 0.14s 防抖重排。
-	effW, debouncing := p.hostMgr.ResolveDebouncedWidth(snap.ID, false, req.Width, c.Now())
-	if debouncing {
-		c.AnimationFrame()
-	}
-
 	blurred := p.hostMgr.IsAppBlurred()
 	rt := p.hostMgr.cardSnapshot(snap.ID)
 	movedToPanel := rt.movedToPanel
@@ -162,6 +156,21 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 		chatWV = p.hostMgr.cardSnapshot(snap.ID).chatWV
 	}
 
+	// 仅对活跃的实时 WebView 执行 0.14s 拖宽防抖重排；外层卡片与非活 WebView 状态始终贴合对话列宽，杜绝滞后与横向溢出。
+	liveChatWV := activeInChat && !blurred && !movedToPanel && chatWV != nil && !chatWV.IsDestroyed() && chatWV.WebView() != nil
+	var (
+		effW       float32
+		debouncing bool
+	)
+	if liveChatWV {
+		effW, debouncing = p.hostMgr.ResolveDebouncedWidth(snap.ID, false, req.Width, c.Now())
+		if debouncing {
+			c.AnimationFrame()
+		}
+	} else {
+		p.hostMgr.CommitWidth(snap.ID, false, req.Width)
+	}
+
 	cardH := float32(max(snap.Height, 320))
 	if cardH > 640 {
 		cardH = 640
@@ -169,9 +178,6 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 	hasTweaks := snap.Tweak != nil && len(snap.Tweak.Groups) > 0
 
 	col := ui.Column(c.Key(cardKey)).FillWidth().Radius(pal.RCard).Background(pal.Card).Border(1, pal.LineSoft).Clip()
-	if effW > 0 && debouncing {
-		col.Width(effW)
-	}
 	col.Children(func() {
 		// 卡片顶栏：标题 + 参数旋钮开关 + 移入右侧面板 + 复制整页 + 刷新。
 		ui.Row(c.Key(cardKey+"-hdr")).FillWidth().Height(36).Padding(0, theme.Space10).Gap(theme.Space6).
@@ -204,7 +210,7 @@ func (p *Plugin) buildPublishedCard(c *ui.Context, pal theme.Palette, m locales.
 		})
 
 		// 卡片主体：移入右侧面板态 / 实时激活 WebView / 静帧点击激活态。
-		p.buildCardStage(c, pal, m, cardKey, sid, snap, cardH, movedToPanel, blurred, activeInChat, chatWV, posterBmp)
+		p.buildCardStage(c, pal, m, cardKey, sid, snap, cardH, effW, debouncing, movedToPanel, blurred, activeInChat, chatWV, posterBmp)
 
 		if lastErr != "" {
 			ui.Row(c.Key(cardKey+"-err")).FillWidth().Padding(theme.Space6, theme.Space10).
@@ -225,8 +231,8 @@ func (p *Plugin) buildCardStage(
 	cardKey string,
 	sessionID string,
 	snap domain.Snapshot,
-	cardH float32,
-	movedToPanel, blurred, activeInChat bool,
+	cardH, effW float32,
+	debouncing, movedToPanel, blurred, activeInChat bool,
 	chatWV wvHandle,
 	posterBmp *ui.Bitmap,
 ) {
@@ -249,7 +255,7 @@ func (p *Plugin) buildCardStage(
 
 	if activeInChat && !blurred && chatWV != nil && !chatWV.IsDestroyed() {
 		if nativeWV := chatWV.WebView(); nativeWV != nil {
-			hostBox := ui.Column(c.Key(cardKey + "-wv-wrap")).FillWidth().Height(cardH)
+			hostBox := ui.Column(c.Key(cardKey + "-wv-wrap")).FillWidth().Height(cardH).Clip()
 			hostBox.ObserveInput(func(ev ui.InputEvent) {
 				if isRealGestureEvent(ev) {
 					p.hostMgr.MarkUserGesture(snap.ID)
@@ -259,7 +265,12 @@ func (p *Plugin) buildCardStage(
 				p.hostMgr.MarkUserGesture(snap.ID)
 			}
 			hostBox.Children(func() {
-				wvEl := ui.WebView(c.Key(cardKey+"-wv"), nativeWV).FillWidth().Height(cardH)
+				wvEl := ui.WebView(c.Key(cardKey+"-wv"), nativeWV).Height(cardH)
+				if effW > 0 && debouncing {
+					wvEl.Width(effW)
+				} else {
+					wvEl.FillWidth()
+				}
 				if wvEl.PressedInside() || wvEl.Pressed() || wvEl.Clicked() {
 					p.hostMgr.MarkUserGesture(snap.ID)
 				}
@@ -268,15 +279,16 @@ func (p *Plugin) buildCardStage(
 		}
 	}
 
-	// 未激活、窗口失焦或无原生 WebView：展示静帧 Bitmap 或简洁静态卡片，点击即激活实时交互。
-	stage := ui.ButtonBase(c.Key(cardKey + "-poster")).FillWidth().Height(min(cardH, 300)).
-		Background(pal.Sidebar).Center().Cursor(ui.CursorPointer).Label(m.PreviewWebClickToActivate())
+	// 未激活、窗口失焦或无原生 WebView：以绝对铺底静帧 Bitmap + 居中悬浮激活胶囊呈现，防止横向挤出按钮。
+	stageH := min(cardH, 300)
+	stage := ui.ButtonBase(c.Key(cardKey + "-poster")).FillWidth().Height(stageH).
+		Background(pal.Sidebar).Center().Clip().Cursor(ui.CursorPointer).Label(m.PreviewWebClickToActivate())
 	pal.Hover(stage)
 	stage.Children(func() {
 		if posterBmp != nil {
-			ui.Image(c, posterBmp).FillWidth().Height(min(cardH, 300))
+			ui.Image(c, posterBmp).Absolute().Fill().Fit(ui.Contain).ZIndex(-1).IgnoreInput(true)
 		}
-		ui.Column(c).AlignItems(ui.Center).Gap(theme.Space6).Padding(theme.Space12, theme.Space16).
+		ui.Column(c).ZIndex(1).AlignItems(ui.Center).Gap(theme.Space6).Padding(theme.Space12, theme.Space16).
 			Radius(pal.RBtn).Background(pal.Card.Alpha(0.92)).Border(1, pal.LineSoft).Children(func() {
 			label := m.PreviewWebClickToActivate()
 			if blurred && activeInChat {
@@ -285,7 +297,7 @@ func (p *Plugin) buildCardStage(
 				label = m.PreviewWebUnavailable()
 			}
 			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
-				ui.Icon(c, icons.Play).Size(13, 13).TextColor(pal.Accent)
+				ui.Icon(c, icons.Play).Size(13, 13).TextColor(pal.Accent).Shrink(0)
 				ui.Text(c, label).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(pal.Ink)
 			})
 		})

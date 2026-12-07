@@ -305,11 +305,7 @@ func (s *hostState) chatFactoryFor(a *state.App, sessionID string) (func(mygo.We
 	return resolveWindowFactory(s.chatFactories, a, sessionID)
 }
 
-func resolveWindowFactory(
-	table map[string]windowFactoryEntry,
-	a *state.App,
-	sessionID string,
-) (func(mygo.WebViewOptions) (*mygo.WebView, error), uint64) {
+func resolveWindowFactory(table map[string]windowFactoryEntry, a *state.App, sessionID string) (func(mygo.WebViewOptions) (*mygo.WebView, error), uint64) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		sid = "_default"
@@ -378,4 +374,24 @@ func (h *WebViewHost) ResolveDebouncedWidth(snapID string, inPanel bool, width f
 		return true
 	})
 	return effective, waiting
+}
+
+// CommitWidth 在无活跃 WebView 时即时同步容器宽度，避免切回静帧或后续激活残留旧宽度。
+func (h *WebViewHost) CommitWidth(snapID string, inPanel bool, width float32) {
+	if width <= 0 {
+		return
+	}
+	h.mutate(func(next *hostState) bool {
+		rt := next.ensureCard(snapID)
+		st := &rt.chatResize
+		if inPanel {
+			st = &rt.panelResize
+		}
+		if !st.debouncing && math.Abs(float64(st.committedW-width)) < 0.5 {
+			return false
+		}
+		st.committedW, st.pendingW, st.debouncing = width, width, false
+		next.cards[snapID] = rt
+		return true
+	})
 }

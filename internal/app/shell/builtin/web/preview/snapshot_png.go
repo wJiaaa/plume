@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/web/preview"
 )
@@ -35,7 +37,14 @@ func (p *Plugin) CaptureFullPagePNG(ctx context.Context, snapID string) ([]byte,
 	if ephemeral {
 		defer p.hostMgr.destroyHandle(wv)
 	}
-	return captureWebViewFullPage(ctx, wv)
+	pngBytes, err := captureWebViewFullPage(ctx, wv)
+	if err != nil && ephemeral && ctx.Err() == nil &&
+		!errors.Is(err, domain.ErrSnapshotTooTall) && !errors.Is(err, domain.ErrSnapshotTooLarge) {
+		if rt := p.hostMgr.cardSnapshot(snapID); len(rt.posterPNG) > 0 {
+			return append([]byte(nil), rt.posterPNG...), nil
+		}
+	}
+	return pngBytes, err
 }
 
 // computeFullPageScrollOffsets 计算安全的分段滚屏纵向偏移列表，强校验宽/高/总像素面积/最小步长(≥100)/最大切片数(≤64)。
@@ -127,11 +136,18 @@ func captureWebViewFullPage(ctx context.Context, wv wvHandle) ([]byte, error) {
 	return domain.StitchFullPagePNG(dims.Width, dims.Height, slices)
 }
 
-func (p *Plugin) copyFullPageAsync(snapID string, m locales.Messages) {
-	var writeClip func([]byte) error
-	if p.app != nil {
-		writeClip = p.app.Host.WriteClipboardImage
+func (p *Plugin) resolveClipboardImageWriter() func([]byte) error {
+	if p.app != nil && p.app.Host.WriteClipboardImage != nil {
+		return p.app.Host.WriteClipboardImage
 	}
+	if mygo.App.IsReady() {
+		return mygo.Clipboard.WriteImage
+	}
+	return nil
+}
+
+func (p *Plugin) copyFullPageAsync(snapID string, m locales.Messages) {
+	writeClip := p.resolveClipboardImageWriter()
 	go func() {
 		pngBytes, err := p.CaptureFullPagePNG(p.lifeCtx(), snapID)
 		if err != nil {
@@ -142,11 +158,13 @@ func (p *Plugin) copyFullPageAsync(snapID string, m locales.Messages) {
 			}
 			return
 		}
-		if writeClip != nil {
-			if cErr := writeClip(pngBytes); cErr != nil {
-				p.notifyToast(cErr.Error(), true)
-				return
-			}
+		if writeClip == nil {
+			p.notifyToast("preview: clipboard image writer unavailable", true)
+			return
+		}
+		if cErr := writeClip(pngBytes); cErr != nil {
+			p.notifyToast(cErr.Error(), true)
+			return
 		}
 		p.notifyToast(m.PreviewWebCopySuccess(), false)
 	}()

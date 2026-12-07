@@ -94,6 +94,13 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	assertAllFuncFieldsWired(t, "chat.transcript.Host", reflect.ValueOf(a.chat.transcript))
 	assertAllFuncFieldsWired(t, "turnhost.Host", reflect.ValueOf(a.turnHost))
 	assertAllFuncFieldsWired(t, "builtin.Host", reflect.ValueOf(a.builtinHost))
+
+	if a.Host.ReadClipboardImage == nil || a.Host.ReadClipboardFiles == nil ||
+		a.Host.WriteClipboardText == nil || a.Host.WriteClipboardImage == nil {
+		t.Fatalf("newApp 必须装配全部剪贴板宿主桥接：readImg=%v readFiles=%v writeText=%v writeImg=%v",
+			a.Host.ReadClipboardImage != nil, a.Host.ReadClipboardFiles != nil,
+			a.Host.WriteClipboardText != nil, a.Host.WriteClipboardImage != nil)
+	}
 }
 
 type fakePluginEngineBackend struct {
