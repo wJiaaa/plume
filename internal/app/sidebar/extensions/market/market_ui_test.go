@@ -414,8 +414,8 @@ func TestMarketHeaderAndFilterBarElectronTypographyParity(t *testing.T) {
 	if !okP || !okS || !okC {
 		t.Fatalf("三类大标题应全部渲染：ok=(%v,%v,%v)", okP, okS, okC)
 	}
-	if tabPlugins.H < 32 {
-		t.Fatalf("顶栏三类标题应使用 30px display 字号（高度 >= 32px），got H=%.1f", tabPlugins.H)
+	if tabPlugins.H < 22 || tabPlugins.H > 32 {
+		t.Fatalf("顶栏三类标题应使用 20px FontH1 字号（高度在 22~32px），got H=%.1f", tabPlugins.H)
 	}
 	if tabPlugins.Y != tabSkills.Y || tabSkills.Y != tabConn.Y {
 		t.Fatalf("顶栏三类标题应水平对齐：Y=(%.1f, %.1f, %.1f)", tabPlugins.Y, tabSkills.Y, tabConn.Y)

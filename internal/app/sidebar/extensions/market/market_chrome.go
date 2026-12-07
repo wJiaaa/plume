@@ -3,6 +3,8 @@
 package market
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -13,10 +15,15 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// 插件市场字阶（1:1 对齐 Electron theme.css 默认 --plume-ui-size: 14px 体系）：
-// display=30、heading=21、label/body=14、detail=13、caption=12。
+var marketKindTabColorAnim = ui.Animation{
+	Duration:  200 * time.Millisecond,
+	Ease:      ui.CubicBezier(0.165, 0.84, 0.44, 1),
+	NonMotion: true,
+}
+
+// 插件市场字阶（主分类页签对齐全站独立页 FontH1=20，详情标题=21，正文=14，辅助=13，说明=12）。
 const (
-	marketFontDisplay float32 = 30
+	marketFontDisplay float32 = theme.FontH1
 	marketFontHeading float32 = 21
 	marketFontLabel   float32 = theme.FontTitle
 	marketFontDetail  float32 = theme.FontControl
@@ -114,19 +121,21 @@ func BuildKindHeader(c *ui.Context, p theme.Palette, st *stateext.HubState, spec
 	}
 
 	ui.Row(c.Key("market-kind-header")).FillWidth().Wrap().AlignItems(ui.Center).
-		Gap(theme.Space16).Padding(theme.Space24, 0, theme.Space20, 0).Children(func() {
-		ui.Row(c.Key("market-kind-tabs")).AlignItems(ui.Center).Gap(theme.Space24).Shrink(0).Children(func() {
+		Gap(theme.Space16).Padding(theme.Space20, 0, theme.Space16, 0).Children(func() {
+		ui.Row(c.Key("market-kind-tabs")).AlignItems(ui.Center).Gap(theme.Space20).Shrink(0).Children(func() {
 			for _, t := range tabs {
 				tab := t
 				active := st.ActiveTab == tab.id
 				btn := ui.ButtonBase(c.Key("market-kind-tab-"+string(tab.id))).
 					Padding(theme.Space2, 0).Cursor(ui.CursorPointer).Label(tab.label)
-				fg := p.InkFaint
+				targetFg := p.InkFaint
 				if active {
-					fg = p.Ink
-				} else if btn.Hovered() {
-					fg = p.InkMuted
+					targetFg = p.Ink
+				} else if btn.Hovered() || btn.Pressed() {
+					targetFg = p.InkMuted
 				}
+				fg := p.AnimateColor(btn, "market-kind-tab-fg", targetFg, marketKindTabColorAnim)
+				theme.ApplyPressMotion(btn, btn.Pressed(), p.Reduced)
 				btn.OnClick(func() {
 					st.SetTab(tab.id)
 					if spec.OnSelectTab != nil {

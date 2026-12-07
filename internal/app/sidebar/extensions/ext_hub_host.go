@@ -168,6 +168,7 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 	lbl := host.Labels.Resolve()
 	ic := host.Icons.Resolve()
 	reduced := host.Reduced || p.Reduced
+	p.Reduced = reduced
 
 	if host.OnEnsureMarketCatalog != nil && !st.Market.Catalog.Loaded && !st.Market.CatalogLoading && st.Market.Catalog.CatalogError == "" {
 		host.OnEnsureMarketCatalog(false)
@@ -198,8 +199,7 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 				}
 			},
 		}, func() {
-			center := ui.Column(c.Key("ext-hub-center")).FillWidth().AlignItems(ui.Center).
-				Padding(0, theme.Space24, theme.Space32+theme.Space16, theme.Space24)
+			center := ui.Column(c.Key("ext-hub-center")).FillWidth().AlignItems(ui.Center)
 			if cb := center.LayoutBounds(); cb.H > 0 {
 				st.Market.ScrollContentTop = cb.Y
 				st.Market.ScrollContentReady = true
@@ -209,44 +209,45 @@ func BuildHubPage(c *ui.Context, p theme.Palette, st *stateext.HubState, host Hu
 			center.Children(func() {
 				if focusedID := strings.TrimSpace(st.Market.FocusedEntryID); focusedID != "" {
 					if entry, ok := resolveDetailEntry(st, host, focusedID); ok {
-						buildHubNotices(c, p, st, ic)
-						readme := lookupDetailReadme(st, entry)
-						extmarket.BuildDetailView(c, p, st, entry, readme, st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError, "其他", detailCallbacksFor(st, host, entry))
+						ui.Column(c.Key("ext-hub-detail-wrap")).FillWidth().AlignItems(ui.Center).
+							Padding(0, theme.Space24, theme.Space32+theme.Space16, theme.Space24).Children(func() {
+							buildHubNotices(c, p, st, ic)
+							readme := lookupDetailReadme(st, entry)
+							extmarket.BuildDetailView(c, p, st, entry, readme, st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError, "其他", detailCallbacksFor(st, host, entry))
+						})
 						return
 					}
 					st.Market.CloseDetail()
 				}
 
-				ui.Column(c.Key("ext-hub-container")).FillWidth().MaxWidth(1040).Children(func() {
+				extmarket.BuildTabSlideLayout(c, st.ActiveTab, st.Market.LastWidth, st.Market.ScrollViewH, reduced, func() {
 					buildMarketKindHeader(c, p, st, host, lbl)
-					extmarket.BuildTabFilterBar(c, p, st, "已安装", "全部分类", "更多", "其他")
-					buildHubNotices(c, p, st, ic)
-
-					switch st.ActiveTab {
+				}, func(tab stateext.HubTab, interactive bool) {
+					extmarket.BuildTabFilterBarFor(c, p, st, tab, interactive, "已安装", "全部分类", "更多", "其他")
+					if interactive {
+						buildHubNotices(c, p, st, ic)
+					}
+					switch tab {
 					case stateext.TabSkills:
-						if st.Market.IsInstalledView(stateext.TabSkills) {
+						if st.Market.IsInstalledView(tab) {
 							buildSkillsTab(c, p, st, host, cols, lbl, ic, reduced)
 						} else {
 							entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindSkill)
-							extmarket.BuildCatalogView(c, p, st, stateext.TabSkills, cols, entries, st.SkillsQuery, "其他", catalogCallbacks(st, host))
+							extmarket.BuildCatalogView(c, p, st, tab, cols, entries, st.SkillsQuery, "其他", catalogCallbacks(st, host))
 						}
 					case stateext.TabConnectors:
-						if st.Market.IsInstalledView(stateext.TabConnectors) {
+						if st.Market.IsInstalledView(tab) {
 							buildConnectorsTab(c, p, st, host, cols, lbl, ic, reduced)
 						} else {
 							entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindConnector)
-							extmarket.BuildCatalogView(c, p, st, stateext.TabConnectors, cols, entries, st.ConnectorsQuery, "其他", catalogCallbacks(st, host))
+							extmarket.BuildCatalogView(c, p, st, tab, cols, entries, st.ConnectorsQuery, "其他", catalogCallbacks(st, host))
 						}
 					default:
-						if st.Market.IsInstalledView(stateext.TabPlugins) {
+						entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindPlugin)
+						if st.Market.IsInstalledView(tab) || (len(entries) == 0 && !st.Market.CatalogLoading) {
 							buildPluginsReserveTab(c, p, st, host, cols, lbl, ic)
 						} else {
-							entries := coremarket.EntriesByKind(st.Market.Catalog.Entries, coremarket.KindPlugin)
-							if len(entries) == 0 && !st.Market.CatalogLoading {
-								buildPluginsReserveTab(c, p, st, host, cols, lbl, ic)
-							} else {
-								extmarket.BuildCatalogView(c, p, st, stateext.TabPlugins, cols, entries, st.PluginsQuery, "其他", catalogCallbacks(st, host))
-							}
+							extmarket.BuildCatalogView(c, p, st, tab, cols, entries, st.PluginsQuery, "其他", catalogCallbacks(st, host))
 						}
 					}
 				})

@@ -21,7 +21,15 @@ func BuildTabFilterBar(c *ui.Context, p theme.Palette, st *stateext.HubState, in
 	if st == nil {
 		return
 	}
-	tab := stateext.NormalizeHubTab(st.ActiveTab)
+	BuildTabFilterBarFor(c, p, st, stateext.NormalizeHubTab(st.ActiveTab), true, installedLabel, allLabel, moreLabel, otherLabel)
+}
+
+// BuildTabFilterBarFor 为指定一级分类渲染筛选条；interactive 为 false（滑轨退场层）时跳过共享句柄绑定与弹层渲染。
+func BuildTabFilterBarFor(c *ui.Context, p theme.Palette, st *stateext.HubState, tab stateext.HubTab, interactive bool, installedLabel, allLabel, moreLabel, otherLabel string) {
+	if st == nil {
+		return
+	}
+	tab = stateext.NormalizeHubTab(tab)
 	kind := coremarket.KindPlugin
 	if tab == stateext.TabSkills {
 		kind = coremarket.KindSkill
@@ -39,13 +47,20 @@ func BuildTabFilterBar(c *ui.Context, p theme.Palette, st *stateext.HubState, in
 	} else if st.Market.LastWidth > 0 && st.Market.LastWidth < 960 {
 		maxInline = 4
 	}
-	BuildFilterBar(c, p, st, tab, names, installedLabel, allLabel, moreLabel, otherLabel, maxInline)
+	buildFilterBar(c, p, st, tab, names, installedLabel, allLabel, moreLabel, otherLabel, maxInline, interactive)
 }
 
 // BuildFilterBar 渲染单行筛选条：「已安装」（Blocks 图标）｜「全部分类」（LayoutGrid 图标）+ 货架签（超出收进「更多」）。
 func BuildFilterBar(
 	c *ui.Context, p theme.Palette, st *stateext.HubState, tab stateext.HubTab,
 	shelves []string, installedLabel, allLabel, moreLabel, otherLabel string, maxInline int,
+) {
+	buildFilterBar(c, p, st, tab, shelves, installedLabel, allLabel, moreLabel, otherLabel, maxInline, true)
+}
+
+func buildFilterBar(
+	c *ui.Context, p theme.Palette, st *stateext.HubState, tab stateext.HubTab,
+	shelves []string, installedLabel, allLabel, moreLabel, otherLabel string, maxInline int, interactive bool,
 ) {
 	if st == nil {
 		return
@@ -97,18 +112,23 @@ func BuildFilterBar(
 					break
 				}
 			}
-			btn := ui.ButtonBase(c.Key("market-f-more-"+string(tab))).Bind(&st.Market.MoreShelvesAnchor).
+			btn := ui.ButtonBase(c.Key("market-f-more-"+string(tab))).
 				Height(theme.HeightForm).Padding(0, 14).Radius(16).
 				Cursor(ui.CursorPointer).Label(moreText)
+			if interactive {
+				btn.Bind(&st.Market.MoreShelvesAnchor)
+			}
 			bg, fg, icFg, weight := ui.Transparent, p.InkMuted, p.Icon, theme.WeightRegular
 			if moreActive {
 				bg, fg, icFg, weight = p.CardHover, p.Ink, p.Ink, theme.WeightMedium
-			} else if btn.Hovered() {
+			} else if interactive && btn.Hovered() {
 				bg, fg, icFg = p.CardHover.Alpha(0.6), p.Ink, p.Ink
 			}
 			p.Hover(btn.Background(bg))
-			btn.OnClick(func() { st.Market.ToggleMenu("more-shelves") })
-			moreHov := btn.Hovered() || st.Market.OpenMenu == "more-shelves"
+			if interactive {
+				btn.OnClick(func() { st.Market.ToggleMenu("more-shelves") })
+			}
+			moreHov := interactive && (btn.Hovered() || st.Market.OpenMenu == "more-shelves")
 			btn.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(theme.Space6).Children(func() {
 					action.AnimatedIcon(c, "market-f-more-ico-"+string(tab), moreIcon, 15, icFg, moreHov, p.Reduced)
@@ -116,7 +136,7 @@ func BuildFilterBar(
 					action.AnimatedIcon(c, "market-f-more-chev-"+string(tab), icons.ChevronDown, 13, p.IconMuted, moreHov, p.Reduced)
 				})
 			})
-			if st.Market.OpenMenu == "more-shelves" {
+			if interactive && st.Market.OpenMenu == "more-shelves" {
 				overlay.Popover(c, p, overlay.PopoverSpec{
 					Key: "market-more-shelves-pop", AnchorHandle: st.Market.MoreShelvesAnchor,
 					Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
