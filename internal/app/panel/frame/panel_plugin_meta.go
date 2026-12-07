@@ -1,4 +1,4 @@
-// panel_plugin_meta.go 提供面板可用性上下文过滤、插件标签动态标题/未读点查询与关闭确认浮层桥接。
+// panel_plugin_meta.go 提供面板可用性上下文过滤、插件标签动态标题/未读点查询、焦点安全读写与关闭确认浮层桥接。
 package frame
 
 import (
@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -14,6 +15,50 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+// currentUIContext 返回当前渲染/事件回调绑定的窗口上下文，在无头纯逻辑或外部快捷键调用中无活跃窗口时安全返回 nil。
+func currentUIContext() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
+func currentLocale() string {
+	if c := currentUIContext(); c != nil {
+		return c.Locale()
+	}
+	return ""
+}
+
+func isElementFocused(el ui.Element) bool {
+	if !el.Valid() {
+		return false
+	}
+	return ui.Untrack(el.Focused)
+}
+
+func isElementFocusWithin(el ui.Element) bool {
+	if !el.Valid() {
+		return false
+	}
+	return ui.Untrack(el.FocusWithin)
+}
+
+func focusElementDeferred(ref *ui.Element) {
+	if ref == nil {
+		return
+	}
+	if ref.Valid() {
+		ref.Focus()
+		return
+	}
+	if c := currentUIContext(); c != nil {
+		c.Post(func() {
+			if ref.Valid() {
+				ref.Focus()
+			}
+		})
+	}
+}
 
 func (a *view) currentPanelSessionID() string {
 	if a == nil || a.App == nil {
@@ -83,15 +128,11 @@ func (a *view) isPanelKindAvailable(sid string, kind state.PanelTabKind, m local
 	return true
 }
 
-func (a *view) canOpenPanelKind(c *ui.Context, kind state.PanelTabKind) bool {
+func (a *view) canOpenPanelKind(kind state.PanelTabKind) bool {
 	if a.FindPanelTabByKind(kind) != nil {
 		return true
 	}
-	loc := ""
-	if c != nil {
-		loc = c.Locale()
-	}
-	return a.isPanelKindAvailable(a.currentPanelSessionID(), kind, locales.In(loc))
+	return a.isPanelKindAvailable(a.currentPanelSessionID(), kind, locales.In(currentLocale()))
 }
 
 func (a *view) panelTabMeta(tab *state.PanelTab, m locales.Messages) (stateplugins.PanelTabMeta, bool) {
@@ -109,47 +150,56 @@ func (a *view) panelTabUnread(tab *state.PanelTab, m locales.Messages) bool {
 }
 
 // buildPanelTabIconWithBadge 绘制面板标签图标并在存在未读状态时于左上角叠加 6px 强调色圆点（对齐 Electron TabIcon）。
-func (a *view) buildPanelTabIconWithBadge(c *ui.Context, tab *state.PanelTab, fg ui.Color, unread, hovered bool, p theme.Palette) {
+func (a *view) buildPanelTabIconWithBadge(tab *state.PanelTab, fg s.Color, unread bool, hovered *ui.Signal[bool], p theme.Palette) {
 	icon := a.panelTabIcon(tab)
 	icoKey := fmt.Sprintf("panel-tab-ico-%d", tab.Id)
-	reduced := a.ReduceMotion(c)
+	reduced := p.Reduced || a.ReduceMotion()
 	if !unread {
-		kit.AnimatedIcon(c, icoKey, icon, 13, fg, hovered, reduced)
+		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered, reduced)
 		return
 	}
-	ui.Box(c).Size(13, 13).Shrink(0).Children(func() {
-		kit.AnimatedIcon(c, icoKey, icon, 13, fg, hovered, reduced)
-		ui.Box(c).Absolute().Top(-2).Left(-2).Size(6, 6).Radius(3).Background(p.Accent)
+	ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Children(func() {
+		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered, reduced)
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Top(s.Offset(-2)), s.Left(s.Offset(-2)),
+			s.Width(6), s.Height(6), s.Radius(3), s.Background(p.Accent),
+		)
 	})
 }
 
-func (a *view) interceptPluginPanelClose(c *ui.Context, tab *state.PanelTab) bool {
+func (a *view) interceptPluginPanelClose(tab *state.PanelTab) bool {
 	if tab == nil || isBuiltinPanelKind(tab.Kind) || a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
 		return false
 	}
 	tabID := tab.Id
-	return a.RT.Plugins.InterceptClosePanelTab(c, tabID, string(tab.Kind), func(confirmCtx *ui.Context) {
-		a.forceClosePanelTab(confirmCtx, tabID)
+	return a.RT.Plugins.InterceptClosePanelTab(tabID, string(tab.Kind), func() {
+		a.forceClosePanelTab(tabID)
 	})
 }
 
-func (a *view) buildPluginPanelOverlays(c *ui.Context, p theme.Palette) {
-	if a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) || c == nil {
+func (a *view) buildPluginPanelOverlays(p theme.Palette) {
+	if a == nil || a.App == nil || (a.RT == nil || a.RT.Plugins == nil) {
 		return
 	}
-	a.RT.Plugins.BuildPanelTabOverlays(c, p, locales.In(c.Locale()))
+	ui.Dynamic(func() {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		a.RT.Plugins.BuildPanelTabOverlays(p, locales.In(currentLocale()))
+	})
 }
 
 // focusActivePaneComposer 将焦点归还当前激活窗格的输入框（单屏兼容主窗格或无窗格时回落 a.InputHandle）。
-func (a *view) focusActivePaneComposer(c *ui.Context) {
-	if c == nil {
-		return
-	}
+func (a *view) focusActivePaneComposer() {
 	if cp := a.ActivePane(); cp != nil && !a.IsLegacyPrimaryPane(cp) {
-		cp.Composer.InputHandle.Focus(c)
+		if cp.Composer.InputHandle.Valid() {
+			cp.Composer.InputHandle.Focus()
+		}
 		return
 	}
-	a.Composer.InputHandle.Focus(c)
+	if a.Composer.InputHandle.Valid() {
+		a.Composer.InputHandle.Focus()
+	}
 }
 
 // pruneDisabledSessionPanelTabs 同步清理全部历史会话持久化面板态中已停用插件的残余标签，防止切回会话时幽灵标签复现。
@@ -256,7 +306,7 @@ func (a *view) resolvePanelSessionContext(tab *state.PanelTab) (sessionID, owner
 }
 
 // pruneDisabledPopoutPanelWindows 遍历关闭已停用插件对应的独立弹出面板窗并清理其句柄与标签资源。
-func (a *view) pruneDisabledPopoutPanelWindows(c *ui.Context) bool {
+func (a *view) pruneDisabledPopoutPanelWindows() bool {
 	if a == nil || a.App == nil || len(a.Panels.PanelWindows) == 0 {
 		return false
 	}
@@ -274,8 +324,8 @@ func (a *view) pruneDisabledPopoutPanelWindows(c *ui.Context) bool {
 		return false
 	}
 	for _, pw := range stale {
-		if c != nil && pw.Tab != nil {
-			pw.Tab.Handle.CancelFocus(c)
+		if pw.Tab != nil {
+			pw.Tab.Handle = ui.Element{}
 		}
 		if a.host != nil && a.host.ClosePanelWindow != nil {
 			a.host.ClosePanelWindow(pw, true)

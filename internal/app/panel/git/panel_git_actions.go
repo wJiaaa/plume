@@ -131,22 +131,16 @@ func (a *view) loadGitDiffCacheEntry(st *state.GitPanelState, key, displayPath s
 	update := a.RT.Dispatch
 	go func() {
 		detail, err := loader(context.Background(), root)
-		var ds *editor.DiffState
 		var oldBmp, newBmp *ui.Bitmap
 		var oldW, oldH, newW, newH int
 		var oldSz, newSz int64
 		var imgTooLarge bool
-		fit := true
-		if err == nil {
-			if detail.IsImage && detail.ImageData != nil {
-				img := detail.ImageData
-				oldSz, newSz = img.OldSize, img.NewSize
-				imgTooLarge = img.OldTooLarge || img.NewTooLarge
-				oldBmp, oldW, oldH = decodeGitDiffBitmap(img.OldBytes)
-				newBmp, newW, newH = decodeGitDiffBitmap(img.NewBytes)
-			} else {
-				ds, fit = buildGitEditorDiff(displayPath, detail)
-			}
+		if err == nil && detail.IsImage && detail.ImageData != nil {
+			img := detail.ImageData
+			oldSz, newSz = img.OldSize, img.NewSize
+			imgTooLarge = img.OldTooLarge || img.NewTooLarge
+			oldBmp, oldW, oldH = decodeGitDiffBitmap(img.OldBytes)
+			newBmp, newW, newH = decodeGitDiffBitmap(img.NewBytes)
 		}
 		update(func() {
 			if entry.Gen != gen {
@@ -158,6 +152,11 @@ func (a *view) loadGitDiffCacheEntry(st *state.GitPanelState, key, displayPath s
 				entry.DiffState = nil
 				a.Signals.Notify(kit.DomainPanel)
 				return
+			}
+			var ds *editor.DiffState
+			fit := true
+			if !detail.IsImage {
+				ds, fit = buildGitEditorDiff(displayPath, detail)
 			}
 			entry.Binary, entry.SizeBytes, entry.IsDir = detail.Binary, detail.SizeBytes, detail.IsDir
 			entry.IsImage, entry.ImageTooLarge = detail.IsImage, imgTooLarge

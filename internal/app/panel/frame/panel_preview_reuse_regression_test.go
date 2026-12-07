@@ -32,7 +32,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
 	codePath := filepath.Join(root, "sidebar_shell.go")
@@ -56,7 +56,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	loadingText := m.PreviewLoading()
 
 	// 配对正向检查：首次冷打开尚未加载的文件时，异步完成前确应处于 PreviewLoading 并渲染「正在读取文件...」，证明下方负向断言有效。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, nil, codePath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, codePath)
 	codeTab := h.app.ActivePanelTab()
 	if codeTab == nil || codeTab.Preview == nil {
 		t.Fatal("冷打开代码文件后应创建预览标签")
@@ -80,7 +80,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	codeGenBefore := codeSt.LoadGen
 	codeEdBefore := codeSt.Ed
 	for click := 1; click <= 3; click++ {
-		panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, nil, codePath)
+		panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, codePath)
 		h.tester.Frame()
 		if codeSt.Mode != state.PreviewCode {
 			t.Fatalf("第 %d 次重复点击同一代码文件后 Mode 异常切为 %v（期望保持 PreviewCode）", click, codeSt.Mode)
@@ -104,7 +104,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	}
 
 	// 2. 重复点击同一图片文件：不得闪烁加载态，且保留用户缩放与平移偏移。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, nil, imgPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, imgPath)
 	h.applyUntil("图片预览首次加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewImage && tab.Preview.Bitmap != nil
@@ -119,7 +119,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	h.tester.Frame()
 	imgGenBefore := imgSt.LoadGen
 
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, nil, imgPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, imgPath)
 	h.tester.Frame()
 	if imgSt.Mode != state.PreviewImage || h.tester.HasText(loadingText) {
 		t.Fatalf("重复点击同一图片不应闪烁加载态：mode=%v texts=%q", imgSt.Mode, h.tester.Texts())
@@ -132,7 +132,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	}
 
 	// 3. 切回代码标签并在磁盘改动后再次点击同一文件：应无缝热刷新（全程不落回 PreviewLoading），并保留滚动位。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, nil, codePath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, codePath)
 	h.tester.Frame()
 	if h.app.ActivePanelTab() != codeTab || codeSt.Mode != state.PreviewCode {
 		t.Fatalf("切回已有代码标签应直接激活且不重置：active=%v mode=%v", h.app.ActivePanelTab(), codeSt.Mode)
@@ -146,7 +146,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, nil, codePath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, codePath)
 	waitUntilWithoutLoadingFlash(t, h, codeSt, loadingText, "磁盘改动后复点热刷新", func() bool {
 		return strings.Contains(codeSt.Text, "UPDATED_ON_RECLICK")
 	})
@@ -165,7 +165,9 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	if err := os.Chtimes(codePath, future2, future2); err != nil {
 		t.Fatal(err)
 	}
-	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.previewHost, nil, codePath, 12)
+	h.runInWindow(func() {
+		panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.previewHost, codePath, 12)
+	})
 	waitUntilWithoutLoadingFlash(t, h, codeSt, loadingText, "磁盘改动后带行号复点热刷新", func() bool {
 		return strings.Contains(codeSt.Text, "targetLine12Updated")
 	})
@@ -174,7 +176,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	}
 
 	// 5. 处于 PreviewError 的标签在文件恢复后再次点击，仍可正常重试加载成功。
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, nil, missingPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, missingPath)
 	h.applyUntil("缺失文件进入 PreviewError", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewError
@@ -183,7 +185,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	if err := os.WriteFile(missingPath, []byte("package pending\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, nil, missingPath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, missingPath)
 	h.applyUntil("PreviewError 标签复点后应重试恢复为代码预览", func() bool {
 		return errSt.Mode == state.PreviewCode && strings.Contains(errSt.Text, "package pending")
 	})
@@ -194,7 +196,7 @@ func TestPreviewSeamlessManualReloadDoesNotFlashLoading(t *testing.T) {
 	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
-	h.tester.SetSize(1200, 760)
+	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
 	codePath := filepath.Join(root, "manual_reload.go")
@@ -211,7 +213,7 @@ func TestPreviewSeamlessManualReloadDoesNotFlashLoading(t *testing.T) {
 	h.app.Sessions = []session.Summary{{ID: "s-man", ProjectID: "p-man", CWD: root, Title: "man-test"}}
 	h.app.CurrentID = "s-man"
 
-	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, nil, codePath)
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, codePath)
 	h.applyUntil("初始代码加载完成", func() bool {
 		tab := h.app.ActivePanelTab()
 		return tab != nil && tab.Preview != nil && tab.Preview.Mode == state.PreviewCode && tab.Preview.Ed != nil

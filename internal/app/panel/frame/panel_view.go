@@ -1,48 +1,77 @@
-// panel_view.go 渲染右侧面板外框、窗格路由、极简开始页入口列表与面板内二级工具栏按钮。
+// panel_view.go 渲染右侧面板外框、窗格路由、会话默认宽度计算与激活标签响应式切换。
 package frame
 
 import (
 	"math"
+	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/files"
-	"plume/internal/app/state/kit"
-	"plume/internal/ui/tokens/theme"
-
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
+
+type panelPaneIdentity struct {
+	open       bool
+	tabID      int
+	kind       state.PanelTabKind
+	pluginOK   bool
+	startSID   string
+	startCWD   string
+	catalogSig string
+}
 
 // buildPanel 画合体圆角卡片右半边的侧边面板：常规与展开/折叠过渡期间按动画进度裁宽度并平滑淡隐左侧 1px 分隔线，
 // 拖拽或展开滑行期间冻结终端宽度以避免反复触发 SIGWINCH；完全落位全屏态后撑满工作区且隐藏左侧分隔线。
-func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
-	a.pruneDisabledPluginTabs(c)
+func (a *view) buildPanel(p theme.Palette, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
+	a.pruneDisabledPluginTabs(false)
 	fullyMaximized := maxProgress >= 1 && panelProgress >= 1 && a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
 	maxMoving := maxProgress > 0 && !fullyMaximized
 	fullInnerW := kit.SplitShellWidth(innerPanelW, 1)
 	width := kit.SplitShellWidth(innerPanelW, panelProgress)
 	if !fullyMaximized && width < 0.5 && !a.Panels.PanelOpen {
 		a.Panels.PanelLastBodyW = 0
-		ui.Box(c.Key("panel-shell")).Width(0).Shrink(0).FillHeight().Clip().Bind(&a.Panels.PanelHandle)
+		ui.Box().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(
+			s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip),
+		)
 		return
 	}
 	bodyW := max(float32(0), fullInnerW-1)
 	if fullyMaximized {
 		bodyW = max(float32(0), fullInnerW)
 	}
-	shell := ui.Row(c.Key("panel-shell")).FillHeight().AlignItems(ui.Stretch).
-		Background(p.Shell).Clip().Bind(&a.Panels.PanelHandle)
+	shellAttrs := []s.Attr{
+		s.Height(s.Fill), s.Align(s.Stretch), s.Background(p.Shell), s.Overflow(s.Clip),
+	}
 	if fullyMaximized {
-		shell.Grow(1).MinWidth(0)
+		shellAttrs = append(shellAttrs, s.Grow(1), s.MinWidth(0))
 	} else {
 		borderAlpha := max(float32(0), 1-maxProgress)
-		shell.Width(width).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(p.LineFloat.Alpha(borderAlpha))
+		shellAttrs = append(shellAttrs,
+			s.Width(width), s.NoShrink(true),
+			s.BorderWidth(0, 0, 0, 1), s.BorderColor(p.LineFloat.Alpha(borderAlpha)),
+		)
 	}
-	a.Panels.PanelRect = shell.Bounds()
+	shell := ui.Row().Key("panel-shell").Ref(&a.Panels.PanelHandle).Style(shellAttrs...)
+	shellSize := shell.Size()
+	ui.Effect(func() {
+		_ = shellSize.Get()
+		if shell.Valid() {
+			a.Panels.PanelRect = shell.Bounds()
+			if fullyMaximized && a.Panels.PanelRect.W > 0 {
+				a.Panels.PanelLastBodyW = a.Panels.PanelRect.W
+			}
+		}
+	})
+
 	frozenTermW := float32(0)
 	if fullyMaximized {
 		if a.Panels.PanelRect.W > 0 {
@@ -55,14 +84,19 @@ func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProg
 	} else {
 		a.Panels.PanelLastBodyW = bodyW
 	}
+
 	shell.Children(func() {
-		body := ui.Column(c.Key("panel-body")).FillHeight().Background(p.Shell)
+		bodyAttrs := []s.Attr{s.Height(s.Fill), s.Background(p.Shell)}
 		if fullyMaximized {
-			body.Grow(1).MinWidth(0).FillWidth()
+			bodyAttrs = append(bodyAttrs, s.Grow(1), s.MinWidth(0), s.Width(s.Fill))
 		} else {
-			body.Width(bodyW).Shrink(0)
+			bodyAttrs = append(bodyAttrs, s.Width(bodyW), s.NoShrink(true))
 		}
-		// 面板底色是不透明的 p.shell：用 DrawOver 盖同色半透明遮罩与整组 Opacity 视觉等价，
+		body := ui.Column().Key("panel-body").Style(bodyAttrs...).IgnoreInput(func() bool {
+			_ = a.Signals.Watch(kit.DomainPanel)
+			return !a.Panels.PanelOpen
+		})
+		// 面板底色是不透明的 p.Shell：用 DrawOver 盖同色半透明遮罩与整组 Opacity 视觉等价，
 		// 同时彻底消除滑行期间每帧重建离屏 Canvas/Metal 纹理的显存与内存抖动。
 		if !fullyMaximized && panelProgress < 0.999 {
 			scrim := p.Shell.Alpha(1 - panelProgress)
@@ -70,17 +104,17 @@ func (a *view) buildPanel(c *ui.Context, p theme.Palette, innerPanelW, panelProg
 				painter.Fill(r, scrim, 0)
 			})
 		}
-		if !a.Panels.PanelOpen {
-			body.IgnoreInput(true)
-		}
 		body.Children(func() {
 			if inCardHeader {
-				ui.Row(c.Key("panel-top-row")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).
-					Padding(0, toggleRightPad, 0, 10).BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat).Children(func() {
-					a.buildPanelHeaderControls(c, p, compact, p.Shell, maxMoving)
+				ui.Row().Key("panel-top-row").Style(
+					s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
+					s.Align(s.Center), s.Padding(0, toggleRightPad, 0, 10),
+					s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat),
+				).Children(func() {
+					a.buildPanelHeaderControls(p, compact, p.Shell, maxMoving)
 				})
 			}
-			a.buildPanelPane(c, p, bodyW, frozenTermW)
+			a.buildPanelPane(p, bodyW, frozenTermW)
 		})
 	})
 }
@@ -152,40 +186,91 @@ func (a *view) ensureSessionPanelWidthSlot(sid string) *state.SessionPanelState 
 	return st
 }
 
-func (a *view) buildPanelPane(c *ui.Context, p theme.Palette, bodyW, frozenTermW float32) {
-	tab := a.ActivePanelTab()
-	if tab == nil {
-		if !a.Panels.PanelOpen {
-			ui.Box(c.Key("panel-empty")).Grow(1).MinHeight(0).FillWidth()
-			return
+func (a *view) startCatalogSignature(sid string) string {
+	entries := a.availablePanelCatalog(sid, locales.In(currentLocale()))
+	var sb strings.Builder
+	for i, e := range entries {
+		if i > 0 {
+			sb.WriteByte(',')
 		}
-		a.buildPanelStartPane(c, nil, p)
-		return
+		sb.WriteString(string(e.kind))
 	}
-	a.buildSinglePanelTabContent(c, tab, p, bodyW, frozenTermW)
+	return sb.String()
 }
 
-func (a *view) buildSinglePanelTabContent(c *ui.Context, tab *state.PanelTab, p theme.Palette, bodyW, frozenTermW float32) {
+func (a *view) buildPanelPane(p theme.Palette, bodyW, frozenTermW float32) {
+	ui.DynamicOn(func() panelPaneIdentity {
+		_ = a.Signals.Watch(kit.DomainPanel)
+		_ = a.Signals.Watch(kit.DomainPlugins)
+		a.pruneDisabledPluginTabs(false)
+		tab := a.ActivePanelTab()
+		if tab == nil {
+			if !a.Panels.PanelOpen {
+				return panelPaneIdentity{open: false}
+			}
+			sid := a.currentPanelSessionID()
+			return panelPaneIdentity{
+				open:       true,
+				kind:       state.PanelStart,
+				startSID:   sid,
+				startCWD:   a.SessionCWD(sid),
+				catalogSig: a.startCatalogSignature(sid),
+			}
+		}
+		id := panelPaneIdentity{
+			open:     a.Panels.PanelOpen,
+			tabID:    tab.Id,
+			kind:     tab.Kind,
+			pluginOK: true,
+		}
+		if tab.Kind == state.PanelStart {
+			sid := a.currentPanelSessionID()
+			id.startSID = sid
+			id.startCWD = a.SessionCWD(sid)
+			id.catalogSig = a.startCatalogSignature(sid)
+		} else if !isBuiltinPanelKind(tab.Kind) {
+			id.pluginOK = a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.PanelTabContributorFor(string(tab.Kind), locales.Messages{}) != nil
+		}
+		return id
+	}, func(id panelPaneIdentity) {
+		if !id.open && id.tabID == 0 {
+			ui.Box().Key("panel-empty").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+			return
+		}
+		tab := a.ActivePanelTab()
+		if tab == nil {
+			if !a.Panels.PanelOpen {
+				ui.Box().Key("panel-empty").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+				return
+			}
+			a.buildPanelStartPane(nil, p)
+			return
+		}
+		a.buildSinglePanelTabContent(tab, p, bodyW, frozenTermW)
+	})
+}
+
+func (a *view) buildSinglePanelTabContent(tab *state.PanelTab, p theme.Palette, bodyW, frozenTermW float32) {
 	switch tab.Kind {
 	case state.PanelStart:
-		a.buildPanelStartPane(c, tab, p)
+		a.buildPanelStartPane(tab, p)
 	case state.PanelFiles:
-		files.BuildFilesPane(a.App, a.host.Files, c, tab, p)
+		files.BuildFilesPane(a.App, a.host.Files, tab, p)
 	case state.PanelPreview:
-		preview.BuildPreviewPane(a.App, a.host.Preview, c, tab, p)
+		preview.BuildPreviewPane(a.App, a.host.Preview, tab, p)
 	case state.PanelGit:
-		git.BuildGitPane(a.App, a.host.Git, c, tab, p)
+		git.BuildGitPane(a.App, a.host.Git, tab, p)
 	case state.PanelReview:
-		preview.BuildReviewPane(a.App, a.host.Preview, c, tab, p)
+		preview.BuildReviewPane(a.App, a.host.Preview, tab, p)
 	case state.PanelPlan:
-		plan.BuildPlanPane(a.App, a.host.Plan, c, tab, p)
+		plan.BuildPlanPane(a.App, a.host.Plan, tab, p)
 	case state.PanelTasks:
-		a.buildTasksPane(c, p)
+		a.buildTasksPane(p)
 	case state.PanelTrace:
-		a.buildTracePane(c, p, bodyW)
+		a.buildTracePane(p, bodyW)
 	case state.PanelTerminal, "":
-		terminal.BuildTerminalPane(a.App, a.host.Terminal, c, tab, p, frozenTermW)
+		terminal.BuildTerminalPane(a.App, a.host.Terminal, tab, p, frozenTermW)
 	default:
-		a.buildPluginPanelTabContent(c, tab, p, bodyW)
+		a.buildPluginPanelTabContent(tab, p, bodyW)
 	}
 }

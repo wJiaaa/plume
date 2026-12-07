@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -55,12 +56,12 @@ func (p *stubPluginPanel) Deactivate(context.Context) error        { return nil 
 func (p *stubPluginPanel) PanelSpecs(locales.Messages) []stateplugins.PluginPanelSpec {
 	return []stateplugins.PluginPanelSpec{{Kind: "test-wv-kind", Title: "WV Panel"}}
 }
-func (p *stubPluginPanel) BuildPanelBody(c *ui.Context, _ theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
+func (p *stubPluginPanel) BuildPanelBody(_ theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
 	p.lastReq = req
-	ui.Box(c.Key("wv-body")).Fill()
+	ui.Box().Key("wv-body").Style(s.Width(s.Fill), s.Height(s.Fill))
 }
-func (p *stubPluginPanel) CleanupPanelTab(int, string)                       {}
-func (p *stubPluginPanel) PanelConsumesEscape(*ui.Context, int, string) bool { return false }
+func (p *stubPluginPanel) CleanupPanelTab(int, string)          {}
+func (p *stubPluginPanel) PanelConsumesEscape(int, string) bool { return false }
 
 var _ stateplugins.PanelTabContributor = (*stubPluginPanel)(nil)
 
@@ -90,15 +91,16 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 		},
 	}
 
-	pal := kit.PlumePalette(false, ui.RGB(51, 156, 255), 0.5)
+	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
 
 	// 1. 主窗渲染：透传主窗 NewWebView 与当前会话 ID。
 	mainTab := &state.PanelTab{Id: 1, Kind: "test-wv-kind"}
 	a.Panels.PanelTabs = []*state.PanelTab{mainTab}
-	tester := ui.NewTester(func(c *ui.Context) {
-		(&view{App: a}).buildPluginPanelTabContent(c, mainTab, pal, 0)
+	tester := ui.NewTester(func() {
+		(&view{App: a}).buildPluginPanelTabContent(mainTab, pal, 0)
 	}, 600, 400)
 	tester.Frame()
+	assertNoReactiveIssues(t, tester)
 
 	if plug.lastReq.Popout || plug.lastReq.OwnerSessionID != "sess-main" || plug.lastReq.WindowID != "main" || plug.lastReq.NewWebView == nil {
 		t.Fatalf("主窗 PanelBodyReq 字段异常：%+v", plug.lastReq)
@@ -114,10 +116,11 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	pw := &state.PanelPopoutWindow{Id: 9, OwnerSessionID: "sess-owner", Tab: popTab, Win: popWin}
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pw}
 
-	popTester := ui.NewTester(func(c *ui.Context) {
-		(&view{App: a}).buildPluginPanelTabContent(c, popTab, pal, 0)
+	popTester := ui.NewTester(func() {
+		(&view{App: a}).buildPluginPanelTabContent(popTab, pal, 0)
 	}, 600, 400)
 	popTester.Frame()
+	assertNoReactiveIssues(t, popTester)
 
 	wantPopWinID := fmt.Sprintf("panel-%p", popWin)
 	if !plug.lastReq.Popout || plug.lastReq.OwnerSessionID != "sess-owner" || plug.lastReq.WindowID != wantPopWinID || plug.lastReq.NewWebView == nil {
@@ -132,9 +135,11 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	noWinTab := &state.PanelTab{Id: 42, Kind: "test-wv-kind"}
 	pwNoWin := &state.PanelPopoutWindow{Id: 10, OwnerSessionID: "sess-owner", Tab: noWinTab, Win: nil}
 	a.Panels.PanelWindows = []*state.PanelPopoutWindow{pwNoWin}
-	ui.NewTester(func(c *ui.Context) {
-		(&view{App: a}).buildPluginPanelTabContent(c, noWinTab, pal, 0)
-	}, 600, 400).Frame()
+	noWinTester := ui.NewTester(func() {
+		(&view{App: a}).buildPluginPanelTabContent(noWinTab, pal, 0)
+	}, 600, 400)
+	noWinTester.Frame()
+	assertNoReactiveIssues(t, noWinTester)
 	if plug.lastReq.WindowID != "panel-tab-42" {
 		t.Fatalf("无 Win 弹出窗 WindowID 应回落 panel-tab-42，实际=%q", plug.lastReq.WindowID)
 	}
@@ -181,7 +186,7 @@ func TestPruneDisabledPluginTabsClosesPopoutPanelWindows(t *testing.T) {
 	if err := reg.SetEnabled("plume.test-wv-panel", false, func(string) stateplugins.HostContext { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	(&view{App: a, host: h}).pruneDisabledPluginTabs(nil)
+	(&view{App: a, host: h}).pruneDisabledPluginTabs(true)
 
 	if closedPW != pw || !cleaned || !popWin.closed || len(a.Panels.PanelWindows) != 0 {
 		t.Fatalf("停用插件后应关闭并清理其独立弹出窗：closedPW=%v cleaned=%v winClosed=%v remaining=%d",

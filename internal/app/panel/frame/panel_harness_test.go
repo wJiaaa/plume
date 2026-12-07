@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -25,6 +26,19 @@ import (
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现绑定/视图内非法写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
 
 var testGateway = magpie.Gateway{
 	Connected:    true,
@@ -49,7 +63,9 @@ type panelHarness struct {
 	t       *testing.T
 	app     *panelTestApp
 	tester  *ui.Tester
+	ctx     *ui.Context
 	updates chan func()
+	darkSig *ui.Signal[bool]
 }
 
 func (a *panelTestApp) setGateway(gw magpie.Gateway) {
@@ -69,6 +85,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 	h := &panelHarness{
 		t:       t,
 		updates: make(chan func(), 256),
+		darkSig: ui.NewSignal(false),
 	}
 	dir := t.TempDir()
 	rt := state.NewRuntime(state.RuntimeOptions{
@@ -91,7 +108,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 	}
 	h.app = a
 
-	plumeEditorTheme := func(p theme.Palette, bg ui.Color) *editor.Theme {
+	plumeEditorTheme := func(p theme.Palette, bg s.Color) *editor.Theme {
 		et := editor.DefaultTheme(&ui.Theme{Dark: p.Dark})
 		ct := codetheme.SyntaxColors(p, bg, a.Prefs.CodeLightThemeID(), a.Prefs.CodeDarkThemeID())
 		et.Background = ct.Background
@@ -100,15 +117,15 @@ func newPanelHarness(t *testing.T) *panelHarness {
 	}
 	a.filesHost = panelfiles.Host{
 		NotifyPopoutWindows: func() {},
-		OpenFilePreview: func(c *ui.Context, filePath string) {
-			panelpreview.OpenFilePreview(&a.App, &a.previewHost, c, filePath)
+		OpenFilePreview: func(filePath string) {
+			panelpreview.OpenFilePreview(&a.App, &a.previewHost, filePath)
 		},
 		SyncCurrentSessionPanelPersistence: func() {},
 	}
 	a.gitHost = panelgit.Host{
 		NotifyPopoutWindows: func() {},
-		OpenFilePreview: func(c *ui.Context, filePath string) {
-			panelpreview.OpenFilePreview(&a.App, &a.previewHost, c, filePath)
+		OpenFilePreview: func(filePath string) {
+			panelpreview.OpenFilePreview(&a.App, &a.previewHost, filePath)
 		},
 		PlumeEditorTheme:                   plumeEditorTheme,
 		RefreshGitStatusFor:                func(string, bool) {},
@@ -116,12 +133,12 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		SyncCurrentSessionPanelPersistence: func() {},
 	}
 	a.previewHost = panelpreview.Host{
-		BuildPreviewFileTree: func(c *ui.Context, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette) {
-			panelfiles.BuildPreviewFileTree(&a.App, &a.filesHost, c, keyPrefix, st, openPath, onPick, p)
+		BuildPreviewFileTree: func(keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette) {
+			panelfiles.BuildPreviewFileTree(&a.App, &a.filesHost, keyPrefix, st, openPath, onPick, p)
 		},
-		ConfigureDocumentMarkdownOptions: func(_ *ui.Context, _ *markdown.Options, _ theme.Palette, _ string) {},
+		ConfigureDocumentMarkdownOptions: func(_ *markdown.Options, _ theme.Palette, _ string) {},
 		NotifyPopoutWindows:              func() {},
-		OpenFilesPanel:                   func(c *ui.Context) { panelfiles.OpenFilesPanel(&a.App, &a.filesHost, c) },
+		OpenFilesPanel:                   func() { panelfiles.OpenFilesPanel(&a.App, &a.filesHost) },
 		PlumeEditorTheme:                 plumeEditorTheme,
 		PreparePreviewFileTree: func(st *state.FilesPanelState, cwd string, extra []string, openPath string) {
 			panelfiles.PreparePreviewFileTree(&a.App, &a.filesHost, st, cwd, extra, openPath)
@@ -135,47 +152,89 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		Files:                              &a.filesHost,
 		Git:                                &a.gitHost,
 		Preview:                            &a.previewHost,
-		PopoutPanelTab:                     func(*ui.Context, int) {},
+		PopoutPanelTab:                     func(int) {},
 		SessionTitleByID:                   func(string) string { return "" },
 		StopSession:                        func(string) {},
 		SyncCurrentSessionPanelPersistence: func() {},
 	}
 
-	h.tester = ui.NewTester(func(c *ui.Context) {
-		if len(a.PendingToasts) > 0 {
-			for _, toast := range a.PendingToasts {
-				c.AddToast(toast)
-			}
-			a.PendingToasts = a.PendingToasts[:0]
-		}
-		dark := c.Theme().Dark
-		if a.Prefs.Theme == string(mygo.ThemeDark) {
-			dark = true
-		} else if a.Prefs.Theme == string(mygo.ThemeLight) {
-			dark = false
-		}
-		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
-		p.Reduced = a.ReduceMotion(c)
-		panelW := a.Prefs.PanelWidth
-		if panelW <= 0 {
-			panelW = 520
-		}
-		ui.Row(c).Fill().Background(p.Shell).Children(func() {
-			if a.Panels.PanelOpen {
-				panelframe.BuildPanel(&a.App, &a.frameHost, c, p, panelW, 1, 0, false, false, 0)
-			}
+	type rootKey struct {
+		open   bool
+		dark   bool
+		panelW float32
+	}
+	localeReady := ui.NewSignal(false)
+	h.tester = ui.NewTester(func() {
+		c := ui.Current()
+		h.ctx = c
+		ui.Show(localeReady, func() {
+			ui.DynamicOn(func() rootKey {
+				_ = a.Signals.Watch(kit.DomainPanel)
+				_ = a.Signals.Watch(kit.DomainLayout)
+				_ = a.Signals.Watch(kit.DomainTheme)
+				dark := h.darkSig.Get()
+				if a.Prefs.Theme == string(mygo.ThemeDark) {
+					dark = true
+				} else if a.Prefs.Theme == string(mygo.ThemeLight) {
+					dark = false
+				}
+				panelW := a.Prefs.PanelWidth
+				if panelW <= 0 {
+					panelW = 520
+				}
+				return rootKey{open: a.Panels.PanelOpen, dark: dark, panelW: panelW}
+			}, func(rk rootKey) {
+				if len(a.PendingToasts) > 0 && c != nil {
+					for _, toast := range a.PendingToasts {
+						c.AddToast(toast)
+					}
+					a.PendingToasts = a.PendingToasts[:0]
+				}
+				p := kit.PlumePalette(rk.dark, state.AccentPresets[0].Color, 0.5)
+				p.Reduced = a.ReduceMotion()
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+					if rk.open {
+						panelframe.BuildPanel(&a.App, &a.frameHost, p, rk.panelW, 1, 0, false, false, 0)
+					}
+				})
+			})
 		})
 	}, 1200, 760)
 	h.tester.SetLocale("zh-Hans")
+	localeReady.Set(true)
 	a.Host.ApplyThemeSource = func(source mygo.ThemeSource) {
 		switch source {
 		case mygo.ThemeLight:
 			h.tester.SetDark(false)
+			h.darkSig.Set(false)
 		case mygo.ThemeDark:
 			h.tester.SetDark(true)
+			h.darkSig.Set(true)
 		}
+		a.Signals.Notify(kit.DomainTheme)
 	}
+	t.Cleanup(func() { assertNoReactiveIssues(t, h.tester) })
 	return h
+}
+
+func (h *panelHarness) setDark(dark bool) {
+	h.tester.SetDark(dark)
+	h.darkSig.Set(dark)
+	if dark {
+		h.app.Prefs.Theme = string(mygo.ThemeDark)
+	} else {
+		h.app.Prefs.Theme = string(mygo.ThemeLight)
+	}
+	h.app.Signals.Notify(kit.DomainTheme)
+}
+
+func (h *panelHarness) runInWindow(fn func()) {
+	h.t.Helper()
+	if h.ctx == nil {
+		h.tester.Frame()
+	}
+	h.ctx.Post(fn)
+	h.tester.Frame()
 }
 
 func (h *panelHarness) drain() {

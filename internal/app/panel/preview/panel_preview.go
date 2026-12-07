@@ -22,6 +22,11 @@ const (
 )
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
+func tryPreviewUI() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
 func (a *view) openFilePreview(filePath string) {
 	a.openFilePreviewAtLine(filePath, 0)
 }
@@ -67,7 +72,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 				if line > 0 && st.Ed != nil && st.TextSlice != state.PreviewSliceTail {
 					jumpEditorToLine(st.Ed, st.Text, line)
 					st.TargetLine = 0
-					if cur := ui.Current(); cur != nil {
+					if cur := tryPreviewUI(); cur != nil {
 						st.RevealAt = cur.Now()
 					}
 					a.refreshPreviewIfChangedAt(st, line)

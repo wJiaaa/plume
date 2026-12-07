@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -41,7 +42,7 @@ func (a *view) cachedPluginPanelMeta(kind string) (state.PluginPanelMeta, bool) 
 }
 
 func (a *view) syncPanelPersistence() {
-	if a != nil && a.App != nil && a.host.SyncCurrentSessionPanelPersistence != nil {
+	if a != nil && a.App != nil && a.host != nil && a.host.SyncCurrentSessionPanelPersistence != nil {
 		a.host.SyncCurrentSessionPanelPersistence()
 	}
 }
@@ -198,12 +199,8 @@ func (a *view) panelTabTooltipFor(tab *state.PanelTab, m locales.Messages) strin
 	return a.fallbackPluginPanelLabel(tab)
 }
 
-func (a *view) launchPluginPanelKind(c *ui.Context, kind state.PanelTabKind) {
-	loc := ""
-	if c != nil {
-		loc = c.Locale()
-	}
-	m := locales.In(loc)
+func (a *view) launchPluginPanelKind(kind state.PanelTabKind) {
+	m := locales.In(currentLocale())
 	_, spec, ok := a.findPluginPanel(string(kind), m)
 	if !ok {
 		return
@@ -221,12 +218,8 @@ func (a *view) launchPluginPanelKind(c *ui.Context, kind state.PanelTabKind) {
 			if spec.Icon != nil {
 				existing.Icon = spec.Icon
 			}
-			if a.host.SyncCurrentSessionPanelPersistence != nil {
-				a.host.SyncCurrentSessionPanelPersistence()
-			}
-			if c != nil {
-				c.Invalidate()
-			}
+			a.syncPanelPersistence()
+			a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 			return
 		}
 	}
@@ -239,21 +232,24 @@ func (a *view) launchPluginPanelKind(c *ui.Context, kind state.PanelTabKind) {
 	}
 	a.Panels.PanelOpen = true
 	a.InsertPanelTab(tab)
-	if a.host.SyncCurrentSessionPanelPersistence != nil {
-		a.host.SyncCurrentSessionPanelPersistence()
-	}
-	if c != nil {
-		c.Invalidate()
-	}
+	a.syncPanelPersistence()
+	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 }
 
-func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p theme.Palette, bodyW float32) {
-	m := locales.In(c.Locale())
+func (a *view) buildPluginPanelTabContent(tab *state.PanelTab, p theme.Palette, bodyW float32) {
+	m := locales.In(currentLocale())
 	sessionID, ownerSessionID, popout, windowID, newWebView := a.resolvePanelSessionContext(tab)
 	cwd := a.SessionCWD(sessionID)
 
-	host := ui.Column(c.Key(fmt.Sprintf("panel-plugin-host-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth().MinWidth(0)
+	host := ui.Column().Key(fmt.Sprintf("panel-plugin-host-%d", tab.Id)).Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
+	)
 	rect := host.Bounds()
+	var winW, winH float32
+	if c := currentUIContext(); c != nil {
+		sz := c.Size().Peek()
+		winW, winH = sz.Width, sz.Height
+	}
 	// 停靠面板优先使用当前帧已确定的 bodyW，避免展开/折叠或拖拽调宽时读到上一帧滞后的 host.Bounds().W 造成内容右溢或留黑边。
 	panelW := bodyW
 	if popout || panelW <= 0 {
@@ -261,7 +257,6 @@ func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 	}
 	if panelW <= 0 {
 		if popout {
-			winW, _ := c.Size()
 			panelW = winW
 		} else if a.Panels.PanelLastBodyW > 0 {
 			panelW = a.Panels.PanelLastBodyW
@@ -273,7 +268,6 @@ func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 	}
 	panelH := rect.H
 	if panelH <= 0 {
-		_, winH := c.Size()
 		if popout {
 			panelH = max(float32(0), winH-40)
 		} else if a.Panels.PanelRect.H > kit.MainToolbarHeight {
@@ -286,13 +280,15 @@ func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 	contrib, spec, ok := a.findPluginPanel(string(tab.Kind), m)
 	host.Children(func() {
 		if !ok || contrib == nil {
-			ui.Box(c.Key(fmt.Sprintf("panel-plugin-disabled-%d", tab.Id))).Grow(1).MinHeight(0).FillWidth()
+			ui.Box().Key(fmt.Sprintf("panel-plugin-disabled-%d", tab.Id)).Style(
+				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+			)
 			return
 		}
 		if title := strings.TrimSpace(spec.Title); title != "" {
 			tab.Title = title
 		}
-		contrib.BuildPanelBody(c, p, m, stateplugins.PanelBodyReq{
+		contrib.BuildPanelBody(p, m, stateplugins.PanelBodyReq{
 			TabID:          tab.Id,
 			Kind:           string(tab.Kind),
 			SessionID:      sessionID,
@@ -309,17 +305,18 @@ func (a *view) buildPluginPanelTabContent(c *ui.Context, tab *state.PanelTab, p 
 }
 
 // pruneDisabledPluginTabs 在插件热停用后平滑退场对应动态标签页与独立弹出窗，避免残余空标签、孤儿窗口或错误回落终端。
-func (a *view) pruneDisabledPluginTabs(c *ui.Context) {
+// notify=false 用于渲染构建路径中防御性清理，避免在 Retained 构建期写信号触发 OwnedWrites。
+func (a *view) pruneDisabledPluginTabs(notify bool) bool {
 	if a == nil || a.App == nil {
-		return
+		return false
 	}
 	a.pruneDisabledSessionPanelTabs()
-	closedPopout := a.pruneDisabledPopoutPanelWindows(c)
+	closedPopout := a.pruneDisabledPopoutPanelWindows()
 	if len(a.Panels.PanelTabs) == 0 {
-		if closedPopout && c != nil {
-			c.Invalidate()
+		if closedPopout && notify {
+			a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 		}
-		return
+		return closedPopout
 	}
 	var kept []*state.PanelTab
 	removedActive := false
@@ -337,37 +334,35 @@ func (a *view) pruneDisabledPluginTabs(c *ui.Context) {
 		if tab.Id == a.Panels.ActivePanelTabID {
 			removedActive = true
 		}
-		if c != nil {
-			tab.Handle.CancelFocus(c)
-		}
+		tab.Handle = ui.Element{}
 	}
 	if !removedAny {
-		return
+		if closedPopout && notify {
+			a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		}
+		return closedPopout
 	}
-	wasFocused := c != nil && a.panelFocusWithin(c)
+	wasFocused := a.panelFocusWithin()
 	a.Panels.PanelTabs = kept
 	if len(a.Panels.PanelTabs) == 0 {
 		a.Panels.ActivePanelTabID = 0
 		a.Panels.PanelOpen = false
 		a.Panels.PanelHeader.Maximized = false
-		if a.host.SyncCurrentSessionPanelPersistence != nil {
-			a.host.SyncCurrentSessionPanelPersistence()
+		a.syncPanelPersistence()
+		if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
+			a.focusActivePaneComposer()
 		}
-		if c != nil {
-			if wasFocused && !a.Settings.SettingsOpen && !a.Overlays.ModelMenuOpen && !a.HasSessionDialog() && !a.HasProjectDialog() {
-				a.focusActivePaneComposer(c)
-			}
-			c.Invalidate()
+		if notify {
+			a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
 		}
-		return
+		return true
 	}
 	if removedActive {
 		a.Panels.ActivePanelTabID = a.Panels.PanelTabs[0].Id
 	}
-	if a.host.SyncCurrentSessionPanelPersistence != nil {
-		a.host.SyncCurrentSessionPanelPersistence()
+	a.syncPanelPersistence()
+	if notify {
+		a.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
 	}
-	if c != nil {
-		c.Invalidate()
-	}
+	return true
 }

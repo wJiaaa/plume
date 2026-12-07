@@ -1,11 +1,6 @@
-// panel.go 定义右侧面板标签目录、元数据模型、终端配色主题与宽度拖拽控制。
+// panel.go 定义右侧面板标签目录、元数据模型、宽度计算与边缘拖拽控制。
 // 右侧边面板（对齐旧 Plume 的 PanelArea.tsx）：
-// 统一多类型标签页外壳，支持：
-// - 开始页（start）：打开面板且尚无标签时展示所有可用面板入口
-// - 终端（terminal）：默认在当前会话/项目的工作目录启动 shell
-// - 项目文件（files）：基于 MyGo ui.TreeBase + mygo.WatchFiles 的工作区文件树
-// - 文件预览（preview）：基于 MyGo ui/editor（只读代码高亮+查找）、ui/markdown、ui.Image
-// - Git 面板（git）：基于 internal/core/workspace/gitutil + MyGo editor.DiffView（统一/分栏 Diff、暂存、提交）
+// 统一多类型标签页外壳，支持开始页（start）、终端（terminal）、项目文件（files）、文件预览（preview）、Git（git）及诊断/插件动态面板。
 package frame
 
 import (
@@ -17,15 +12,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/files"
-	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/icons"
-
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 )
 
 // panelCatalogEntry 描述会在开始页与「+」添加面板菜单中列出的面板入口。
@@ -114,10 +108,12 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	}
 }
 
+// PanelTabLabel 使用当前全局语言返回指定面板标签的显示标题。
 func PanelTabLabel(tab *state.PanelTab) string {
 	return PanelTabLabelFor(tab, locales.In(i18n.Locale()))
 }
 
+// PanelTabLabelFor 使用给定语言包返回指定面板标签的显示标题。
 func PanelTabLabelFor(tab *state.PanelTab, m locales.Messages) string {
 	switch tab.Kind {
 	case state.PanelStart:
@@ -155,6 +151,7 @@ func PanelTabLabelFor(tab *state.PanelTab, m locales.Messages) string {
 	}
 }
 
+// PanelTabIcon 返回指定面板标签的 Lucide 矢量图标。
 func PanelTabIcon(tab *state.PanelTab) *ui.SVG {
 	switch tab.Kind {
 	case state.PanelStart:
@@ -263,14 +260,18 @@ func (a *view) finishPanelDrag() {
 
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：悬停切左右调宽光标，
 // 有会话时按当前会话独立改宽、双击回 40% 动态默认；空白页兼容沿用 Prefs.PanelWidth。
-func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32) (width float32, active bool) {
-	m := locales.In(c.Locale())
+func (a *view) buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
+	m := locales.In(currentLocale())
 	prefPtr := &a.Prefs.PanelWidth
 	defW := kit.PanelDefaultWidth
-	onCommit := a.SavePreferences
+	onCommit := func() {
+		a.SavePreferences()
+		a.Signals.Notify(kit.DomainLayout)
+	}
 	onReset := func() {
 		a.Prefs.PanelWidth = kit.PanelDefaultWidth
 		a.SavePreferences()
+		a.Signals.Notify(kit.DomainLayout)
 	}
 	if a.CurrentID != "" {
 		st := a.ensureSessionPanelWidthSlot(a.CurrentID)
@@ -278,15 +279,17 @@ func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanel
 		splitActive := a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
 		defaultTarget := defaultSessionPanelWidth(winW, splitActive)
 		defW = min(maxPanelW, max(minPanelW, defaultTarget))
-		onCommit = a.host.SyncCurrentSessionPanelPersistence
+		onCommit = func() {
+			a.syncPanelPersistence()
+			a.Signals.Notify(kit.DomainLayout)
+		}
 		onReset = func() {
 			st.Width = 0
-			if a.host.SyncCurrentSessionPanelPersistence != nil {
-				a.host.SyncCurrentSessionPanelPersistence()
-			}
+			a.syncPanelPersistence()
+			a.Signals.Notify(kit.DomainLayout)
 		}
 	}
-	return kit.BuildEdgeResizer(c, &a.Panels.PanelResizer, kit.EdgeResizerSpec{
+	return kit.BuildEdgeResizer(&a.Panels.PanelResizer, kit.EdgeResizerSpec{
 		Key:          "panel-resizer",
 		Label:        m.PanelResizeLabel(),
 		Enabled:      a.Panels.PanelOpen && !a.Panels.PanelHeader.Maximized && panelProgress >= 0.99 && maxProgress <= 0.01 && panelW >= 1 && maxPanelW > minPanelW,
@@ -295,23 +298,26 @@ func (a *view) buildPanelResizer(c *ui.Context, winW, sidebarW, panelW, minPanel
 		MinWidth:     minPanelW,
 		MaxWidth:     maxPanelW,
 		DefaultWidth: defW,
+		Width:        widthSig,
 		PrefWidth:    prefPtr,
+		Active:       activeSig,
 		InvertDelta:  true,
 		LeftX:        func(w float32) float32 { return winW - kit.CardInset - w - 4 },
 		Recompute: func() float32 {
 			w, _, _ := a.panelWidthFor(winW, sidebarW)
 			return w
 		},
+		OnChange: func(float32) { a.Signals.Notify(kit.DomainLayout) },
 		OnReset:  onReset,
 		OnCommit: onCommit,
 	})
 }
 
-func (a *view) panelFocusWithin(c *ui.Context) bool {
-	if a.Panels.PanelHandle.FocusWithin(c) {
+func (a *view) panelFocusWithin() bool {
+	if isElementFocusWithin(a.Panels.PanelHandle) {
 		return true
 	}
-	if tab := a.ActivePanelTab(); tab != nil && tab.Handle.Focused(c) {
+	if tab := a.ActivePanelTab(); tab != nil && isElementFocused(tab.Handle) {
 		return true
 	}
 	return false
