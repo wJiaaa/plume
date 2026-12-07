@@ -4,6 +4,7 @@ package form
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -15,7 +16,7 @@ import (
 type NumberFieldSpec struct {
 	Key          string
 	Label        string
-	Value        float64
+	Value        *ui.Signal[float64]
 	Empty        bool // true 时展示空串（例如「不限」禁用态）
 	Min          float64
 	Max          float64
@@ -28,25 +29,39 @@ type NumberFieldSpec struct {
 	OnChange     func(float64)
 }
 
-type numberFieldState struct {
-	initialized bool
-	draft       string
-	lastProp    string
-	wasFocused  bool
-}
-
 // NumberField 渲染数值输入控件：支持合法草稿过滤、上下方向键、微调步进按钮、回车与失焦自动钳制提交。
-func NumberField(c *ui.Context, p theme.Palette, spec NumberFieldSpec) ui.Element {
+func NumberField(p theme.Palette, spec NumberFieldSpec) ui.Element {
 	step := spec.Step
 	if step <= 0 {
 		step = 1
 	}
 	bounds := NumberBounds{Min: spec.Min, Max: spec.Max, Step: step}
 	decimals := DecimalsOf(step)
-	propText := ""
-	if !spec.Empty {
-		propText = FormatNumber(spec.Value, decimals)
+	val := spec.Value
+	if val == nil {
+		val = ui.NewSignal(spec.Min)
 	}
+
+	formatProp := func(v float64) string {
+		if spec.Empty {
+			return ""
+		}
+		return FormatNumber(v, decimals)
+	}
+	initDraft := formatProp(val.Peek())
+	draft := ui.NewSignal(initDraft)
+	lastLegal := initDraft
+	focused := false
+
+	ui.Watch(val.Get, func(next, _ float64) {
+		if spec.Empty || focused {
+			return
+		}
+		formatted := FormatNumber(next, decimals)
+		lastLegal = formatted
+		draft.Set(formatted)
+	})
+
 	width := spec.Width
 	if width <= 0 {
 		width = 82
@@ -56,136 +71,135 @@ func NumberField(c *ui.Context, p theme.Palette, spec NumberFieldSpec) ui.Elemen
 		height = theme.HeightDefault
 	}
 
-	row := ui.Row(c.Key(spec.Key + "-wrap")).AlignItems(ui.Center).Gap(theme.Space6)
-	st := ui.Local(row, "num-state", func() numberFieldState { return numberFieldState{} })
-	if !st.initialized {
-		st.initialized = true
-		st.draft = propText
-		st.lastProp = propText
-	}
-
-	commit := func(raw string) {
+	commit := func(raw string) string {
+		curProp := formatProp(val.Peek())
 		if spec.Disabled {
-			st.draft = propText
-			st.lastProp = propText
-			return
+			lastLegal = curProp
+			draft.Set(curProp)
+			return curProp
 		}
 		if next, ok := CommitNumberDraft(raw, bounds); ok {
 			formatted := FormatNumber(next, decimals)
-			st.draft = formatted
-			st.lastProp = formatted
-			if spec.OnChange != nil && (spec.Empty || math.Abs(next-spec.Value) > 1e-9) {
-				spec.OnChange(next)
+			lastLegal = formatted
+			draft.Set(formatted)
+			changed := spec.Empty || math.Abs(next-val.Peek()) > 1e-9
+			if changed {
+				val.Set(next)
+				if spec.OnChange != nil {
+					spec.OnChange(next)
+				}
 			}
-			return
+			return formatted
 		}
-		st.draft = propText
-		st.lastProp = propText
+		lastLegal = curProp
+		draft.Set(curProp)
+		return curProp
 	}
 
-	applyStep := func(delta float64) {
+	applyStep := func(delta float64) string {
 		if spec.Disabled || spec.Empty {
-			return
+			return draft.Peek()
 		}
-		base := spec.Value
-		if parsed, ok := CommitNumberDraft(st.draft, bounds); ok {
+		base := val.Peek()
+		if parsed, ok := CommitNumberDraft(draft.Peek(), bounds); ok {
 			base = parsed
 		}
 		next := StepNumber(base, delta, bounds)
 		formatted := FormatNumber(next, decimals)
-		st.draft = formatted
-		st.lastProp = formatted
-		if spec.OnChange != nil && math.Abs(next-spec.Value) > 1e-9 {
-			spec.OnChange(next)
+		lastLegal = formatted
+		draft.Set(formatted)
+		if math.Abs(next-val.Peek()) > 1e-9 {
+			val.Set(next)
+			if spec.OnChange != nil {
+				spec.OnChange(next)
+			}
 		}
+		return formatted
 	}
 
+	row := ui.Row().Key(spec.Key+"-wrap").Style(s.Align(s.Center), s.Gap(theme.Space6))
 	row.Children(func() {
-		box := ui.Row(c.Key(spec.Key+"-box")).Width(width).Height(height).
-			Padding(0, theme.Space4, 0, theme.Space8).Gap(theme.Space2).
-			Radius(p.RBtn).Background(p.Input).AlignItems(ui.Center)
-		border := p.Line
-		if !spec.Disabled && (st.wasFocused || box.Hovered()) {
-			border = p.InkFaint.Alpha(0.55)
+		boxAttrs := []s.Attr{
+			s.Width(width), s.Height(height),
+			s.Padding(0, theme.Space4, 0, theme.Space8), s.Gap(theme.Space2),
+			s.Radius(p.RBtn), s.Background(p.Input),
+			s.BorderWidth(1), s.BorderColor(p.Line),
+			s.Align(s.Center),
+			theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
 		}
-		p.HoverWith(box.Border(1, border), motion.FieldFocus())
 		if spec.Disabled {
-			box.Opacity(0.45)
+			boxAttrs = append(boxAttrs, s.Opacity(0.45))
+		} else {
+			boxAttrs = append(boxAttrs,
+				s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
+				s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))),
+			)
 		}
 
+		box := ui.Row().Key(spec.Key + "-box").Style(boxAttrs...)
 		box.Children(func() {
-			prevDraft := st.draft
-			input := ui.TextInputBase(c.Key(spec.Key), &st.draft).
-				Label(spec.Label).
-				FontSize(theme.FontControl).FontFeatures("tnum").TextColor(p.Ink).
-				Disabled(spec.Disabled).Grow(1).MinWidth(0).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-			input.OnTextKey(func(k ui.TextKey) bool {
+			ti := ui.TextInputBase(draft)
+			ti.OnChange(func() {
+				cur := draft.Peek()
+				if !IsLegalNumberDraft(cur, bounds) {
+					draft.Set(lastLegal)
+					return
+				}
+				lastLegal = cur
+			})
+			ti.OnTextKey(func(k ui.TextKey) bool {
 				switch k.Key {
 				case ui.KeyEnter:
-					commit(k.Text())
-					k.SetText(st.draft)
+					k.SetText(commit(k.Text()))
 					return true
 				case ui.KeyUp:
-					applyStep(step)
-					k.SetText(st.draft)
+					k.SetText(applyStep(step))
 					return true
 				case ui.KeyDown:
-					applyStep(-step)
-					k.SetText(st.draft)
+					k.SetText(applyStep(-step))
 					return true
 				}
 				return false
 			})
-
-			focused := input.Focused()
-			if st.draft != prevDraft {
-				if !IsLegalNumberDraft(st.draft, bounds) {
-					st.draft = prevDraft
+			input := ti.Key(spec.Key).
+				Label(spec.Label).
+				Style(s.FontSize(theme.FontControl), s.FontFeatures("tnum"), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+				Disabled(spec.Disabled).
+				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			input.OnFocus(func(in bool) {
+				focused = in
+				if !in {
+					commit(draft.Peek())
 				}
-			}
-			if st.wasFocused && !focused {
-				commit(st.draft)
-			} else if !focused && propText != st.lastProp {
-				st.draft = propText
-				st.lastProp = propText
-			}
-			st.wasFocused = focused
+			})
 
 			if !spec.HideSteppers && !spec.Disabled && !spec.Empty {
-				ui.Column(c).Shrink(0).Justify(ui.Center).Gap(1).Children(func() {
-					incBtn := ui.ButtonBase(c.Key(spec.Key+"-inc")).Size(16, 11).Radius(3).Center().
-						Cursor(ui.CursorPointer).Label(spec.Label + " +")
-					incBg := ui.Transparent
-					if incBtn.Hovered() {
-						incBg = p.CardHover
-					}
-					p.Hover(incBtn.Background(incBg))
-					incBtn.Children(func() {
-						ui.Icon(c, icons.ChevronUp).Size(10, 10).TextColor(p.InkMuted)
-					})
-					incBtn.OnClick(func() { applyStep(step) })
+				ui.Column().Style(s.NoShrink(true), s.Justify(s.Center), s.Gap(1)).Children(func() {
+					stepAttrs := s.Of(
+						s.Width(16), s.Height(11),
+						s.Radius(3), s.Align(s.Center), s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+						s.Background(s.Transparent),
+						s.Hover(s.Background(p.CardHover)),
+						theme.HoverAttr(p.Animating),
+					)
+					ui.ButtonBase().Key(spec.Key + "-inc").Style(stepAttrs).Label(spec.Label + " +").Children(func() {
+						ui.Icon(icons.ChevronUp).Style(s.Width(10), s.Height(10), s.TextColor(p.InkMuted))
+					}).OnClick(func() { applyStep(step) })
 
-					decBtn := ui.ButtonBase(c.Key(spec.Key+"-dec")).Size(16, 11).Radius(3).Center().
-						Cursor(ui.CursorPointer).Label(spec.Label + " -")
-					decBg := ui.Transparent
-					if decBtn.Hovered() {
-						decBg = p.CardHover
-					}
-					p.Hover(decBtn.Background(decBg))
-					decBtn.Children(func() {
-						ui.Icon(c, icons.ChevronDown).Size(10, 10).TextColor(p.InkMuted)
-					})
-					decBtn.OnClick(func() { applyStep(-step) })
+					ui.ButtonBase().Key(spec.Key + "-dec").Style(stepAttrs).Label(spec.Label + " -").Children(func() {
+						ui.Icon(icons.ChevronDown).Style(s.Width(10), s.Height(10), s.TextColor(p.InkMuted))
+					}).OnClick(func() { applyStep(-step) })
 				})
 			}
 		})
 
 		if spec.Unit != "" {
-			unit := ui.Text(c, spec.Unit).FontSize(theme.FontSmall).TextColor(p.InkFaint).Shrink(0)
+			unitAttrs := []s.Attr{s.FontSize(theme.FontSmall), s.TextColor(p.InkFaint), s.NoShrink(true)}
 			if spec.Disabled {
-				unit.Opacity(0.45)
+				unitAttrs = append(unitAttrs, s.Opacity(0.45))
 			}
+			ui.Text(spec.Unit).Style(unitAttrs...)
 		}
 	})
 	return row

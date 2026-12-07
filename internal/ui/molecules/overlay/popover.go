@@ -4,6 +4,7 @@ package overlay
 import (
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/kittors/satin-mygo/motion"
 
@@ -54,7 +55,7 @@ const (
 // PopoverSpec 描述锚点浮层的定位、尺寸、槽位与关闭行为。
 type PopoverSpec struct {
 	Key             string
-	AnchorHandle    ui.Handle
+	Anchor          ui.Element // 锚点元素（替代 0.x 的 ui.Handle，直接传持久 Element 或 .Ref 捕获值）
 	AnchorRect      ui.Rect
 	FromPoint       bool
 	Point           ui.Point
@@ -64,10 +65,10 @@ type PopoverSpec struct {
 	Width           float32
 	Height          float32
 	MaxHeight       float32
-	ColumnHandle    ui.Handle
+	Column          ui.Element // 可选水平列边界约束容器（替代 0.x 的 ColumnHandle）
 	Surface         PopoverSurface
 	NoScroll        bool
-	Role            ui.Role
+	Role            ui.AccessRole
 	Label           string
 	ScrollState     *ui.ScrollState
 	Header          func()
@@ -86,58 +87,48 @@ func PopoverRowRadius(p theme.Palette) float32 {
 	return max(float32(0), p.RCard-PopoverMenuInset)
 }
 
-func popoverAnchors(placement PopoverPlacement, align PopoverAlign) (at, self ui.Anchor) {
+func popoverPlacement(placement PopoverPlacement, align PopoverAlign, gap float32) ui.Placement {
+	side := ui.SideTop
 	switch placement {
 	case PlacementBottom:
-		switch align {
-		case AlignCenter:
-			return ui.AnchorBottom, ui.AnchorTop
-		case AlignEnd:
-			return ui.AnchorBottomEnd, ui.AnchorTopEnd
-		default:
-			return ui.AnchorBottomStart, ui.AnchorTopStart
-		}
+		side = ui.SideBottom
 	case PlacementRight:
-		switch align {
-		case AlignCenter:
-			return ui.AnchorEnd, ui.AnchorStart
-		case AlignEnd:
-			return ui.AnchorBottomEnd, ui.AnchorBottomStart
-		default:
-			return ui.AnchorTopEnd, ui.AnchorTopStart
-		}
-	default: // PlacementTop
-		switch align {
-		case AlignCenter:
-			return ui.AnchorTop, ui.AnchorBottom
-		case AlignEnd:
-			return ui.AnchorTopEnd, ui.AnchorBottomEnd
-		default:
-			return ui.AnchorTopStart, ui.AnchorBottomStart
-		}
+		side = ui.SideRight
+	}
+	al := style.Start
+	switch align {
+	case AlignCenter:
+		al = style.Center
+	case AlignEnd:
+		al = style.End
+	}
+	return ui.Placement{
+		Side:       side,
+		Align:      al,
+		Offset:     gap,
+		EdgeMargin: PopoverEdgeMargin,
 	}
 }
 
-// PopoverMotion 返回与首选方向匹配且可随 AttachTo 翻边自动镜像的浮层过渡参数。
+// PopoverMotion 返回与首选方向匹配且可随 AttachTo 翻边自动镜像的 MyGo 1.0 浮层过渡规格。
 // 显式关闭 Scale（保留位移与淡入淡出），避免宽屏大坐标下与 Opacity 离屏组叠加触发 CPU ClipMask 与 Metal 纹理堆积。
-func PopoverMotion(placement PopoverPlacement) ui.ElementTransition {
-	pop := motion.Popover()
-	enter, exit := *pop.Enter, *pop.Exit
-	enter.Flip, exit.Flip = true, true
-	enter.Scale, exit.Scale = 0, 0
+func PopoverMotion(placement PopoverPlacement) motion.Spec {
+	sp := motion.PopoverSpec()
+	sp.Transition.Flip = true
+	var offsetAttr style.Attr
 	switch placement {
 	case PlacementTop:
-		enter.X, exit.X = 0, 0
-		enter.Y, exit.Y = 6, 6
+		offsetAttr = style.Of(style.Y(6), style.Opacity(0))
 	case PlacementRight:
-		enter.X, exit.X = -6, -6
-		enter.Y, exit.Y = 0, 0
+		offsetAttr = style.Of(style.X(-6), style.Opacity(0))
 	default: // PlacementBottom
-		enter.X, exit.X = 0, 0
-		enter.Y, exit.Y = -6, -6
+		offsetAttr = style.Of(style.Y(-6), style.Opacity(0))
 	}
-	pop.Enter, pop.Exit = &enter, &exit
-	return pop
+	sp.Enter = offsetAttr
+	sp.Exit = offsetAttr
+	sp.HasEnter = true
+	sp.HasExit = true
+	return sp
 }
 
 func predictAttachAlongAxis(t0, tsize, at, self, size, limit, edge float32) float32 {
@@ -169,30 +160,19 @@ func alignFraction(align PopoverAlign) float32 {
 }
 
 // Popover 在顶层 Overlay 中渲染并精确定位一个锚点浮层。
-func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
+func Popover(p theme.Palette, spec PopoverSpec) {
+	c := ui.Current()
 	hasRectAnchor := !spec.FromPoint && spec.AnchorRect.W > 0 && spec.AnchorRect.H > 0
-	var anchorEl ui.Element
-	if !spec.FromPoint && !hasRectAnchor {
-		anchorEl = c.Resolve(spec.AnchorHandle)
-		if !anchorEl.Valid() {
-			if spec.OnClose != nil {
-				spec.OnClose()
-			}
-			return
+	anchorEl := spec.Anchor
+	if !spec.FromPoint && !hasRectAnchor && !anchorEl.Valid() {
+		if spec.OnClose != nil {
+			onClose := spec.OnClose
+			c.Post(onClose)
 		}
+		return
 	}
 
-	winW, winH := c.Size()
-	availW := max(float32(160), winW-PopoverEdgeMargin*2)
-	availH := max(float32(120), winH-PopoverEdgeMargin*2)
-	cardW := spec.Width
-	if cardW <= 0 && (spec.Role == 0 || spec.Role == ui.RoleMenu || spec.Role == ui.RoleList) {
-		cardW = PopoverWidthCompact
-	}
-	if cardW > 0 {
-		cardW = min(cardW, availW)
-	}
-
+	winSize := c.Size()
 	gap := PopoverGap
 	if spec.FromPoint || spec.NoGap {
 		gap = 0
@@ -203,87 +183,111 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 		role = ui.RoleMenu
 	}
 
-	at, self := popoverAnchors(spec.Placement, spec.Align)
-	popTrans := PopoverMotion(spec.Placement)
+	place := popoverPlacement(spec.Placement, spec.Align, gap)
+	popSpec := PopoverMotion(spec.Placement)
 	if spec.NoExit {
-		popTrans.Exit = nil
-		popTrans.ExitDuration = -1
+		popSpec.HasExit = false
+		popSpec.Exit = style.Attr{}
+		popSpec.Transition.ExitDuration = 0
 	}
 
-	ui.Overlay(c, func() {
-		target := anchorEl
+	// 坐标点或显式矩形锚点：先在独立 Overlay 放置不可交互锚盒，供紧随其后的 ui.AttachTo 统一自动翻边与贴边。
+	target := anchorEl
+	if spec.FromPoint || hasRectAnchor {
+		anchorKey, anchorRect := spec.Key+"-rect", spec.AnchorRect
 		if spec.FromPoint {
-			px := min(max(float32(0), spec.Point.X), max(float32(0), winW))
-			py := min(max(float32(0), spec.Point.Y), max(float32(0), winH))
-			target = ui.Box(c.Key(spec.Key+"-pt")).Absolute().Left(px).Top(py).Size(0, 0).IgnoreInput(true)
-		} else if hasRectAnchor {
-			rx := min(max(float32(0), spec.AnchorRect.X), max(float32(0), winW))
-			ry := min(max(float32(0), spec.AnchorRect.Y), max(float32(0), winH))
-			target = ui.Box(c.Key(spec.Key+"-rect")).Absolute().Left(rx).Top(ry).Size(spec.AnchorRect.W, spec.AnchorRect.H).IgnoreInput(true)
+			anchorKey = spec.Key + "-pt"
+			anchorRect = ui.Rect{X: spec.Point.X, Y: spec.Point.Y}
+		}
+		ui.Overlay(func() {
+			target = ui.Box().Key(anchorKey).Style(
+				style.Position(style.Absolute),
+				style.Left(func() style.Length {
+					return style.Px(min(max(float32(0), anchorRect.X), max(float32(0), winSize.Get().Width)))
+				}),
+				style.Top(func() style.Length {
+					return style.Px(min(max(float32(0), anchorRect.Y), max(float32(0), winSize.Get().Height)))
+				}),
+				style.Width(anchorRect.W), style.Height(anchorRect.H),
+			).IgnoreInput(true)
+		})
+	}
+
+	ui.AttachTo(target, place, func(card ui.Element) {
+		attrs := []style.Attr{
+			style.Direction(style.Vertical),
+			style.Align(style.Stretch),
+			style.Radius(p.RCard),
+			style.Background(p.Float),
+			style.BorderWidth(1),
+			style.BorderColor(p.LineFloat),
+			style.Overflow(style.Clip),
+			theme.PopoverShadowAttr(p.DarkMix),
+		}
+		if !p.Reduced {
+			attrs = append(attrs, theme.MotionAttr(popSpec))
 		}
 
-		card := p.Motion(ui.Column(c.Key(spec.Key)).
-			AlignItems(ui.Stretch).
-			AttachTo(target, at, self).
-			AttachEdgeMargin(PopoverEdgeMargin).
-			AttachedOrigin().
-			Radius(p.RCard).
-			Background(p.Float).
-			Border(1, p.LineFloat).
-			Clip().
-			Role(role).
-			Label(spec.Label), popTrans)
-		p.ApplyPopoverShadow(card)
-
-		if cardW > 0 {
-			card.Width(cardW)
+		wantW := spec.Width
+		if wantW <= 0 && (spec.Role == 0 || spec.Role == ui.RoleMenu || spec.Role == ui.RoleList) {
+			wantW = PopoverWidthCompact
+		}
+		if wantW > 0 {
+			attrs = append(attrs, style.Width(func() style.Length {
+				availW := max(float32(160), winSize.Get().Width-PopoverEdgeMargin*2)
+				return style.Px(min(wantW, availW))
+			}))
 		} else {
-			card.MaxWidth(availW)
+			attrs = append(attrs, style.MaxWidth(func() style.Length {
+				return style.Px(max(float32(160), winSize.Get().Width-PopoverEdgeMargin*2))
+			}))
 		}
 		if spec.Height > 0 {
-			card.Height(min(spec.Height, availH))
+			attrs = append(attrs, style.Height(func() style.Length {
+				availH := max(float32(120), winSize.Get().Height-PopoverEdgeMargin*2)
+				return style.Px(min(spec.Height, availH))
+			}))
 		} else if spec.MaxHeight > 0 {
-			card.MaxHeight(min(spec.MaxHeight, availH))
+			attrs = append(attrs, style.MaxHeight(func() style.Length {
+				availH := max(float32(120), winSize.Get().Height-PopoverEdgeMargin*2)
+				return style.Px(min(spec.MaxHeight, availH))
+			}))
 		}
-
-		if gap > 0 {
-			switch spec.Placement {
-			case PlacementTop:
-				card.Margin(0, 0, gap, 0)
-			case PlacementBottom:
-				card.Margin(gap, 0, 0, 0)
-			case PlacementRight:
-				bottomMargin := float32(0)
-				if spec.Align == AlignStart && spec.Surface == SurfaceMenu && spec.Header == nil {
-					bottomMargin = PopoverMenuInset + 1
+		if gap > 0 && spec.Placement == PlacementRight && spec.Align == AlignStart && spec.Surface == SurfaceMenu && spec.Header == nil {
+			attrs = append(attrs, style.Margin(0, 0, PopoverMenuInset+1, 0))
+		}
+		if !spec.FromPoint && spec.Placement != PlacementRight && wantW > 0 && spec.Column.Valid() {
+			attrs = append(attrs, style.Dynamic(func() style.Attr {
+				winW := winSize.Get().Width
+				availW := max(float32(160), winW-PopoverEdgeMargin*2)
+				cardW := min(wantW, availW)
+				col := spec.Column.Bounds()
+				t := target.Bounds()
+				if hasRectAnchor {
+					t = spec.AnchorRect
 				}
-				card.Margin(0, 0, bottomMargin, gap)
-			}
-		}
-
-		if !spec.FromPoint && spec.Placement != PlacementRight && cardW > 0 {
-			col := spec.ColumnHandle.Bounds(c)
-			t := target.Bounds()
-			if hasRectAnchor {
-				t = spec.AnchorRect
-			}
-			if col.W > 0 && t.W > 0 && col.W-8 >= cardW {
-				colLeft := max(PopoverEdgeMargin, col.X+4)
-				colRight := min(winW-PopoverEdgeMargin, col.X+col.W-4)
-				if colRight-colLeft >= cardW {
-					f := alignFraction(spec.Align)
-					predicted := predictAttachAlongAxis(t.X, t.W, f, f, cardW, winW, PopoverEdgeMargin)
-					want := min(max(colLeft, predicted), colRight-cardW)
-					if dx := want - predicted; math.Abs(float64(dx)) > 0.5 {
-						card.Left(dx)
+				if col.W > 0 && t.W > 0 && col.W-8 >= cardW {
+					colLeft := max(PopoverEdgeMargin, col.X+4)
+					colRight := min(winW-PopoverEdgeMargin, col.X+col.W-4)
+					if colRight-colLeft >= cardW {
+						f := alignFraction(spec.Align)
+						predicted := predictAttachAlongAxis(t.X, t.W, f, f, cardW, winW, PopoverEdgeMargin)
+						want := min(max(colLeft, predicted), colRight-cardW)
+						if dx := want - predicted; math.Abs(float64(dx)) > 0.5 {
+							return style.X(dx)
+						}
 					}
 				}
-			}
+				return style.Attr{}
+			}))
 		}
 
+		card.Key(spec.Key).Style(attrs...).Role(role).Label(spec.Label)
+
 		if spec.OnClose != nil {
-			if card.PressedOutside() || (!spec.HandleEscape && card.OverlayShortcut(0, ui.KeyEscape)) {
-				spec.OnClose()
+			card.OnPressOutside(spec.OnClose)
+			if !spec.HandleEscape {
+				card.OverlayShortcut(0, ui.KeyEscape, spec.OnClose)
 			}
 		}
 		if spec.OnCard != nil {
@@ -292,89 +296,101 @@ func Popover(c *ui.Context, p theme.Palette, spec PopoverSpec) {
 
 		scrollState := spec.ScrollState
 		if scrollState == nil {
-			scrollState = ui.Local(card, "popover-scroll", func() ui.ScrollState { return ui.ScrollState{} })
+			scrollState = ui.NewScrollState()
 		}
 
 		buildScrollBody := func() {
 			if spec.NoScroll {
-				ui.Column(c.Key(spec.Key + "-body")).FillWidth().Grow(1).Shrink(1).MinWidth(0).MinHeight(0).Children(func() {
+				ui.Column().Key(spec.Key+"-body").Style(style.Width(style.Fill), style.Grow(1), style.Shrink(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
 					if spec.Body != nil {
 						spec.Body(card)
 					}
 				})
 				return
 			}
-			scrollWrap := ui.Column(c.Key(spec.Key + "-scroll-wrap")).Grow(1).Shrink(1).MinWidth(0).MinHeight(0)
+			wrapAttrs := []style.Attr{style.Grow(1), style.Shrink(1), style.MinWidth(0), style.MinHeight(0)}
 			if spec.Surface == SurfaceMenu {
-				scrollWrap.Margin(PopoverMenuInset)
+				wrapAttrs = append(wrapAttrs, style.Margin(PopoverMenuInset))
 			}
-			overflowing := scrollState.MaxY > 0.5
-			var topFadeH, bottomFadeH float32
-			if spec.Surface == SurfaceMenu {
-				topFade := spec.Header == nil && scrollState.Y > 1
-				bottomFade := overflowing && spec.Footer == nil && (scrollState.MaxY-scrollState.Y) > 1
-				if wrapH := scrollWrap.Bounds().H; wrapH > 20 && (topFade || bottomFade) {
-					if topFade {
-						topFadeH = min(min(float32(36), wrapH/5), scrollState.Y)
-					}
-					if bottomFade {
-						bottomFadeH = min(min(float32(48), wrapH/5), scrollState.MaxY-scrollState.Y)
-					}
-				}
-			}
+			scrollWrap := ui.Column().Key(spec.Key + "-scroll-wrap").Style(wrapAttrs...)
+			wrapSize := scrollWrap.Size()
+			overflowing := ui.NewMemo(func() bool { return scrollState.MaxY() > 0.5 })
 
 			scrollWrap.Children(func() {
-				layout.NativeScroll(c, p, spec.Key+"-scroll", scrollState, layout.NativeScrollOptions{
+				layout.NativeScroll(p, spec.Key+"-scroll", scrollState, layout.NativeScrollOptions{
 					TopInset:    4,
 					BottomInset: 4,
 				}, func() {
-					content := ui.Column(c.Key(spec.Key + "-body")).FillWidth()
-					if spec.Surface == SurfaceMenu && overflowing {
-						content.Padding(0, 12, 0, 0)
+					bodyAttrs := []style.Attr{style.Width(style.Fill)}
+					if spec.Surface == SurfaceMenu {
+						bodyAttrs = append(bodyAttrs, style.When(overflowing, style.Padding(0, 12, 0, 0)))
 					}
-					content.Children(func() {
+					ui.Column().Key(spec.Key + "-body").Style(bodyAttrs...).Children(func() {
 						if spec.Body != nil {
 							spec.Body(card)
 						}
 					})
 				})
 				// 浮层底色 p.Float 恒为不透明，用纯 GPU 渐变叠加条替代 MaskLinearGradient，避免每帧触发 CPU ClipMask。
-				if topFadeH > 0.5 {
-					ui.Box(c.Key(spec.Key + "-fade-top")).Absolute().Top(0).Left(0).Right(0).Height(topFadeH).
-						IgnoreInput(true).ZIndex(10).Draw(func(painter *ui.Painter, r ui.Rect) {
-						painter.FillGradient(r, layout.EdgeFadeGradient(p.Float, 180), 0)
+				renderEdgeFade := func(fadeKey string, atTop bool, angle float32, heightMemo *ui.Memo[float32]) {
+					edgeAttr := style.Bottom(0)
+					if atTop {
+						edgeAttr = style.Top(0)
+					}
+					ui.Show(func() bool { return heightMemo.Get() > 0.5 }, func() {
+						ui.Box().Key(fadeKey).Style(
+							style.Position(style.Absolute), edgeAttr, style.Left(0), style.Right(0),
+							style.Height(func() style.Length { return style.Px(heightMemo.Get()) }),
+							style.ZIndex(10),
+						).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
+							painter.FillGradient(r, layout.EdgeFadeGradient(p.Float, angle), 0)
+						})
 					})
 				}
-				if bottomFadeH > 0.5 {
-					ui.Box(c.Key(spec.Key + "-fade-bottom")).Absolute().Bottom(0).Left(0).Right(0).Height(bottomFadeH).
-						IgnoreInput(true).ZIndex(10).Draw(func(painter *ui.Painter, r ui.Rect) {
-						painter.FillGradient(r, layout.EdgeFadeGradient(p.Float, 0), 0)
-					})
+				if spec.Surface == SurfaceMenu && spec.Header == nil {
+					renderEdgeFade(spec.Key+"-fade-top", true, 180, ui.NewMemo(func() float32 {
+						sy, wrapH := scrollState.Y(), wrapSize.Get().Height
+						if sy <= 1 || wrapH <= 20 {
+							return 0
+						}
+						return min(min(float32(36), wrapH/5), sy)
+					}))
+				}
+				if spec.Surface == SurfaceMenu && spec.Footer == nil {
+					renderEdgeFade(spec.Key+"-fade-bottom", false, 0, ui.NewMemo(func() float32 {
+						maxY, wrapH := scrollState.MaxY(), wrapSize.Get().Height
+						rem := maxY - scrollState.Y()
+						if maxY <= 0.5 || rem <= 1 || wrapH <= 20 {
+							return 0
+						}
+						return min(min(float32(48), wrapH/5), rem)
+					}))
 				}
 			})
 		}
 
-		card.Children(func() {
-			if spec.Header != nil {
-				hdr := ui.Column(c.Key(spec.Key + "-header")).FillWidth().Shrink(0)
-				if !spec.NoHeaderDivider {
-					hdr.BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat)
-				}
-				hdr.Children(spec.Header)
+		if spec.Header != nil {
+			hdrAttrs := []style.Attr{style.Width(style.Fill), style.NoShrink(true)}
+			if !spec.NoHeaderDivider {
+				hdrAttrs = append(hdrAttrs, style.BorderWidth(0, 0, 1, 0), style.BorderColor(p.LineFloat))
 			}
-			if spec.Aside != nil {
-				ui.Row(c.Key(spec.Key + "-middle")).FillWidth().Grow(1).Shrink(1).MinHeight(0).
-					AlignItems(ui.Stretch).Children(func() {
-					spec.Aside()
-					buildScrollBody()
-				})
-			} else {
+			ui.Column().Key(spec.Key + "-header").Style(hdrAttrs...).Children(spec.Header)
+		}
+		if spec.Aside != nil {
+			ui.Row().Key(spec.Key+"-middle").Style(style.Width(style.Fill), style.Grow(1), style.Shrink(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+				spec.Aside()
 				buildScrollBody()
-			}
-			if spec.Footer != nil {
-				ui.Column(c.Key(spec.Key+"-footer")).FillWidth().Shrink(0).
-					BorderWidth(1, 0, 0, 0).BorderColor(p.LineFloat).Children(spec.Footer)
-			}
-		})
+			})
+		} else {
+			buildScrollBody()
+		}
+		if spec.Footer != nil {
+			ui.Column().Key(spec.Key+"-footer").Style(
+				style.Width(style.Fill),
+				style.NoShrink(true),
+				style.BorderColor(p.LineFloat),
+				style.BorderWidth(1, 0, 0, 0),
+			).Children(spec.Footer)
+		}
 	})
 }

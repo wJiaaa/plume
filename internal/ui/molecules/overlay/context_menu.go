@@ -2,6 +2,7 @@
 package overlay
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -18,7 +19,7 @@ type ContextMenuSpec struct {
 }
 
 // ContextMenu 在 spec.Point 处渲染右键上下文菜单，自动避让窗口边界并响应 Esc/点外关闭。
-func ContextMenu(c *ui.Context, p theme.Palette, spec ContextMenuSpec) {
+func ContextMenu(p theme.Palette, spec ContextMenuSpec) {
 	if spec.Body == nil {
 		return
 	}
@@ -26,7 +27,7 @@ func ContextMenu(c *ui.Context, p theme.Palette, spec ContextMenuSpec) {
 	if w <= 0 {
 		w = PopoverWidthCompact
 	}
-	Popover(c, p, PopoverSpec{
+	Popover(p, PopoverSpec{
 		Key:       spec.Key,
 		FromPoint: true,
 		Point:     spec.Point,
@@ -38,7 +39,7 @@ func ContextMenu(c *ui.Context, p theme.Palette, spec ContextMenuSpec) {
 		Label:     spec.Label,
 		OnClose:   spec.OnClose,
 		Body: func(_ ui.Element) {
-			ui.Column(c).FillWidth().Gap(2).Children(spec.Body)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(spec.Body)
 		},
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -52,7 +53,7 @@ func FormatOutput(raw, toolHint string, isErr bool, maxRunes int, truncNotice, f
 			KindTag:   outputTagForFallback(isErr),
 			Text:      text,
 			LineCount: lineCount,
-			Spans:     []ui.Span{{Text: text, Font: fontFamily, Size: size, Color: col}},
+			Spans:     []ui.Span{{Text: text, Style: style.Of(style.Font(fontFamily), style.FontSize(size), style.TextColor(col))}},
 			Truncated: truncated,
 		}
 	}
@@ -115,36 +116,36 @@ func tokenizeDirectoryLines(lines []string, font string, size float32, sp syntax
 	out := make([]ui.Span, 0, len(lines)*3)
 	for i, line := range lines {
 		if i > 0 {
-			out = append(out, ui.Span{Text: "\n", Font: font, Size: size, Color: sp.text})
+			out = append(out, ui.Span{Text: "\n", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 		}
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
-			out = append(out, ui.Span{Text: line, Font: font, Size: size, Color: sp.text})
+			out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 			continue
 		}
 		lead := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 		if lead != "" {
-			out = append(out, ui.Span{Text: lead, Font: font, Size: size, Color: sp.text})
+			out = append(out, ui.Span{Text: lead, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 		}
 		entry := strings.TrimLeft(line, " \t")
 		switch {
 		case strings.HasSuffix(entry, "/"):
 			base := strings.TrimSuffix(entry, "/")
 			out = append(out,
-				ui.Span{Text: base, Font: font, Size: size, Weight: 500, Color: sp.cmd},
-				ui.Span{Text: "/", Font: font, Size: size, Color: sp.faint},
+				ui.Span{Text: base, Style: style.Of(style.Font(font), style.FontSize(size), style.FontWeight(500), style.TextColor(sp.cmd))},
+				ui.Span{Text: "/", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.faint))},
 			)
 		case strings.HasPrefix(entry, "."):
-			out = append(out, ui.Span{Text: entry, Font: font, Size: size, Color: sp.muted})
+			out = append(out, ui.Span{Text: entry, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.muted))})
 		default:
 			ext := filepath.Ext(entry)
 			if ext != "" && ext != entry {
 				out = append(out,
-					ui.Span{Text: entry[:len(entry)-len(ext)], Font: font, Size: size, Color: sp.text},
-					ui.Span{Text: ext, Font: font, Size: size, Color: sp.prop},
+					ui.Span{Text: entry[:len(entry)-len(ext)], Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))},
+					ui.Span{Text: ext, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.prop))},
 				)
 			} else {
-				out = append(out, ui.Span{Text: entry, Font: font, Size: size, Color: sp.text})
+				out = append(out, ui.Span{Text: entry, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 			}
 		}
 	}
@@ -155,19 +156,19 @@ func tokenizeGrepLines(lines []string, font string, size float32, sp syntaxPalet
 	out := make([]ui.Span, 0, len(lines)*5)
 	for i, line := range lines {
 		if i > 0 {
-			out = append(out, ui.Span{Text: "\n", Font: font, Size: size, Color: sp.text})
+			out = append(out, ui.Span{Text: "\n", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 		}
 		if pathPart, lineNo, body, ok := splitGrepLine(line); ok {
 			out = append(out,
-				ui.Span{Text: pathPart, Font: font, Size: size, Color: sp.cmd},
-				ui.Span{Text: ":", Font: font, Size: size, Color: sp.punc},
-				ui.Span{Text: lineNo, Font: font, Size: size, Color: sp.num},
-				ui.Span{Text: ":", Font: font, Size: size, Color: sp.punc},
-				ui.Span{Text: body, Font: font, Size: size, Color: sp.text},
+				ui.Span{Text: pathPart, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.cmd))},
+				ui.Span{Text: ":", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.punc))},
+				ui.Span{Text: lineNo, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.num))},
+				ui.Span{Text: ":", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.punc))},
+				ui.Span{Text: body, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))},
 			)
 			continue
 		}
-		out = append(out, ui.Span{Text: line, Font: font, Size: size, Color: sp.muted})
+		out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.muted))})
 	}
 	return out
 }
@@ -176,19 +177,19 @@ func tokenizeErrorLines(lines []string, font string, size float32, sp syntaxPale
 	out := make([]ui.Span, 0, len(lines)*3)
 	for i, line := range lines {
 		if i > 0 {
-			out = append(out, ui.Span{Text: "\n", Font: font, Size: size, Color: sp.danger})
+			out = append(out, ui.Span{Text: "\n", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.danger))})
 		}
 		if pathPart, lineNo, body, ok := splitGrepLine(line); ok {
 			out = append(out,
-				ui.Span{Text: pathPart, Font: font, Size: size, Color: sp.muted},
-				ui.Span{Text: ":", Font: font, Size: size, Color: sp.punc},
-				ui.Span{Text: lineNo, Font: font, Size: size, Color: sp.num},
-				ui.Span{Text: ":", Font: font, Size: size, Color: sp.punc},
-				ui.Span{Text: body, Font: font, Size: size, Color: sp.danger},
+				ui.Span{Text: pathPart, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.muted))},
+				ui.Span{Text: ":", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.punc))},
+				ui.Span{Text: lineNo, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.num))},
+				ui.Span{Text: ":", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.punc))},
+				ui.Span{Text: body, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.danger))},
 			)
 			continue
 		}
-		out = append(out, ui.Span{Text: line, Font: font, Size: size, Color: sp.danger})
+		out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.danger))})
 	}
 	return out
 }
@@ -197,46 +198,46 @@ func tokenizeTerminalLines(lines []string, font string, size float32, ct *editor
 	out := make([]ui.Span, 0, len(lines)*3)
 	for i, line := range lines {
 		if i > 0 {
-			out = append(out, ui.Span{Text: "\n", Font: font, Size: size, Color: sp.text})
+			out = append(out, ui.Span{Text: "\n", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 		}
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case trimmed == "":
-			out = append(out, ui.Span{Text: line, Font: font, Size: size, Color: sp.text})
+			out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 		case isSectionHeadingLine(trimmed):
-			out = append(out, ui.Span{Text: line, Font: font, Size: size, Weight: 600, Color: sp.keyword})
+			out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.FontWeight(600), style.TextColor(sp.keyword))})
 		case (strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) ||
 			(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")):
 			out = append(out, TokenizeJSON(line, font, size, ct, p)...)
 		case isNumericValue(trimmed):
-			out = append(out, ui.Span{Text: line, Font: font, Size: size, Color: sp.num})
+			out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.num))})
 		case isPurePathLine(trimmed):
-			out = append(out, ui.Span{Text: line, Font: font, Size: size, Color: sp.str})
+			out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.str))})
 		case strings.HasPrefix(trimmed, "PASS") || strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "OK "):
-			out = append(out, ui.Span{Text: line, Font: font, Size: size, Color: sp.ok})
+			out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.ok))})
 		case strings.HasPrefix(trimmed, "FAIL") || strings.HasPrefix(trimmed, "ERROR") || strings.HasPrefix(trimmed, "Error:") || strings.HasPrefix(trimmed, "panic:"):
-			out = append(out, ui.Span{Text: line, Font: font, Size: size, Color: sp.danger})
+			out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.danger))})
 		case strings.HasSuffix(trimmed, "/") && !strings.ContainsAny(trimmed, " \t"):
 			base := strings.TrimSuffix(line, "/")
 			out = append(out,
-				ui.Span{Text: base, Font: font, Size: size, Weight: 500, Color: sp.cmd},
-				ui.Span{Text: "/", Font: font, Size: size, Color: sp.faint},
+				ui.Span{Text: base, Style: style.Of(style.Font(font), style.FontSize(size), style.FontWeight(500), style.TextColor(sp.cmd))},
+				ui.Span{Text: "/", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.faint))},
 			)
 		case isSourceFilenameLine(trimmed):
 			ext := filepath.Ext(line)
 			out = append(out,
-				ui.Span{Text: line[:len(line)-len(ext)], Font: font, Size: size, Color: sp.text},
-				ui.Span{Text: ext, Font: font, Size: size, Color: sp.prop},
+				ui.Span{Text: line[:len(line)-len(ext)], Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))},
+				ui.Span{Text: ext, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.prop))},
 			)
 		default:
 			if k, sep, v, ok := splitKeyValueLine(line); ok {
 				out = append(out,
-					ui.Span{Text: k, Font: font, Size: size, Color: sp.prop},
-					ui.Span{Text: sep, Font: font, Size: size, Color: sp.punc},
-					ui.Span{Text: v, Font: font, Size: size, Color: sp.text},
+					ui.Span{Text: k, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.prop))},
+					ui.Span{Text: sep, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.punc))},
+					ui.Span{Text: v, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))},
 				)
 			} else {
-				out = append(out, ui.Span{Text: line, Font: font, Size: size, Color: sp.text})
+				out = append(out, ui.Span{Text: line, Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 			}
 		}
 	}
@@ -248,7 +249,7 @@ func tokenizeEditorLines(lines []string, tok editor.Tokenizer, font string, size
 	var state uint64
 	for i, line := range lines {
 		if i > 0 {
-			out = append(out, ui.Span{Text: "\n", Font: font, Size: size, Color: sp.text})
+			out = append(out, ui.Span{Text: "\n", Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 		}
 		toks, next := tok.Tokenize(line, state, nil)
 		state = next
@@ -269,12 +270,19 @@ func tokenizeEditorLines(lines []string, tok editor.Tokenizer, font string, size
 						italic = true
 					}
 				}
-				out = append(out, ui.Span{Text: line[pos:end], Font: font, Size: size, Color: col, Weight: weight, Italic: italic})
+				attrs := []style.Attr{style.Font(font), style.FontSize(size), style.TextColor(col)}
+				if weight > 0 {
+					attrs = append(attrs, style.FontWeight(style.Weight(weight)))
+				}
+				if italic {
+					attrs = append(attrs, style.Italic(true))
+				}
+				out = append(out, ui.Span{Text: line[pos:end], Style: style.Of(attrs...)})
 			}
 			pos = max(pos, end)
 		}
 		if pos < len(line) {
-			out = append(out, ui.Span{Text: line[pos:], Font: font, Size: size, Color: sp.text})
+			out = append(out, ui.Span{Text: line[pos:], Style: style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))})
 		}
 	}
 	return out

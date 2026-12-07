@@ -4,6 +4,7 @@ package diffstream
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -40,12 +41,12 @@ type ImageDiffSpec struct {
 }
 
 // ImageDiff 渲染图片视觉 Diff：按 Mode 决定单侧或并排卡片，若无有效位图则回落为二进制大小提示。
-func ImageDiff(c *ui.Context, p theme.Palette, spec ImageDiffSpec) {
+func ImageDiff(p theme.Palette, spec ImageDiffSpec) {
 	hasOld := spec.OldBmp != nil
 	hasNew := spec.NewBmp != nil
 	if !hasOld && !hasNew {
-		ui.Box(c.Key(spec.Key+"-bin-fallback")).FillWidth().Padding(14, 12).Center().Children(func() {
-			ui.Text(c, spec.BinaryFallbackText).FontSize(12.5).TextColor(p.InkFaint)
+		ui.Box().Key(spec.Key+"-bin-fallback").Style(s.Width(s.Fill), s.Padding(14, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Text(spec.BinaryFallbackText).Style(s.FontSize(12.5), s.TextColor(p.InkFaint))
 		})
 		return
 	}
@@ -63,48 +64,44 @@ func ImageDiff(c *ui.Context, p theme.Palette, spec ImageDiffSpec) {
 		emptyLbl = "—"
 	}
 
-	ui.Box(c.Key(spec.Key)).FillWidth().Padding(12).Background(p.CodeBg).Children(func() {
+	ui.Box().Key(spec.Key).Style(s.Width(s.Fill), s.Padding(12), s.Background(p.CodeBg)).Children(func() {
 		switch spec.Mode {
 		case ImageDiffAfterOnly:
-			buildImageDiffCard(c, p, spec.Key+"-after", afterLbl, spec.NewBmp, spec.NewWidth, spec.NewHeight, spec.NewSizeBytes, emptyLbl, p.Ok)
+			buildImageDiffCard(p, spec.Key+"-after", afterLbl, spec.NewBmp, spec.NewWidth, spec.NewHeight, spec.NewSizeBytes, emptyLbl, p.Ok)
 		case ImageDiffBeforeOnly:
-			buildImageDiffCard(c, p, spec.Key+"-before", beforeLbl, spec.OldBmp, spec.OldWidth, spec.OldHeight, spec.OldSizeBytes, emptyLbl, p.Danger)
+			buildImageDiffCard(p, spec.Key+"-before", beforeLbl, spec.OldBmp, spec.OldWidth, spec.OldHeight, spec.OldSizeBytes, emptyLbl, p.Danger)
 		default:
-			ui.Row(c.Key(spec.Key + "-pair")).FillWidth().Gap(10).Wrap().AlignItems(ui.Stretch).Children(func() {
-				ui.Column(c.Key(spec.Key + "-col-old")).Grow(1).Basis(180).MinWidth(140).Children(func() {
-					buildImageDiffCard(c, p, spec.Key+"-before", beforeLbl, spec.OldBmp, spec.OldWidth, spec.OldHeight, spec.OldSizeBytes, emptyLbl, p.Danger)
+			ui.Row().Key(spec.Key+"-pair").Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true), s.Align(s.Stretch)).Children(func() {
+				ui.Column().Key(spec.Key+"-col-old").Style(s.Grow(1), s.Basis(180), s.MinWidth(140)).Children(func() {
+					buildImageDiffCard(p, spec.Key+"-before", beforeLbl, spec.OldBmp, spec.OldWidth, spec.OldHeight, spec.OldSizeBytes, emptyLbl, p.Danger)
 				})
-				ui.Column(c.Key(spec.Key + "-col-new")).Grow(1).Basis(180).MinWidth(140).Children(func() {
-					buildImageDiffCard(c, p, spec.Key+"-after", afterLbl, spec.NewBmp, spec.NewWidth, spec.NewHeight, spec.NewSizeBytes, emptyLbl, p.Ok)
+				ui.Column().Key(spec.Key+"-col-new").Style(s.Grow(1), s.Basis(180), s.MinWidth(140)).Children(func() {
+					buildImageDiffCard(p, spec.Key+"-after", afterLbl, spec.NewBmp, spec.NewWidth, spec.NewHeight, spec.NewSizeBytes, emptyLbl, p.Ok)
 				})
 			})
 		}
 	})
 }
 
-func buildImageDiffCard(c *ui.Context, p theme.Palette, key, title string, bmp *ui.Bitmap, w, h int, sizeBytes int64, emptyLabel string, accent ui.Color) {
+func buildImageDiffCard(p theme.Palette, key, title string, bmp *ui.Bitmap, w, h int, sizeBytes int64, emptyLabel string, accent s.Color) {
 	frameBg := p.Shell.MixOklab(p.Card, 0.55)
 	borderCol := accent.Alpha(theme.Lerp(0.32, 0.42, p.DarkMix))
-	ui.Column(c.Key(key)).FillWidth().Radius(p.RBtn).Background(frameBg).Border(1, borderCol).Clip().Children(func() {
-		ui.Row(c.Key(key+"-hd")).FillWidth().Height(28).Padding(0, 10).Gap(6).AlignItems(ui.Center).
-			Background(accent.Alpha(theme.Lerp(0.06, 0.10, p.DarkMix))).
-			BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(accent).Shrink(0)
-			ui.Text(c, title).FontSize(11.5).FontWeight(500).TextColor(p.Ink).SingleLine().Shrink(0)
-			ui.Spacer(c).MinWidth(4)
-			meta := formatImageDiffMeta(w, h, sizeBytes)
-			if meta != "" {
-				ui.Text(c, meta).Font("monospace").FontSize(11).FontFeatures("tnum").
-					TextColor(p.InkFaint).SingleLine().Shrink(0)
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Radius(p.RBtn), s.Background(frameBg), s.BorderWidth(1), s.BorderColor(borderCol), s.Overflow(s.Clip)).Children(func() {
+		ui.Row().Key(key+"-hd").Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 10), s.Gap(6), s.Align(s.Center), s.Background(accent.Alpha(theme.Lerp(0.06, 0.10, p.DarkMix))), s.BorderColor(p.LineSoft), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(accent), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.Ink), s.SingleLine(true), s.NoShrink(true))
+			ui.Spacer().Style(s.MinWidth(4))
+			if meta := formatImageDiffMeta(w, h, sizeBytes); meta != "" {
+				ui.Text(meta).Style(s.Font("monospace"), s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(p.InkFaint), s.SingleLine(true), s.NoShrink(true))
 			}
 		})
 
-		ui.Box(c.Key(key + "-stage")).FillWidth().MinHeight(96).Padding(10).Center().Children(func() {
+		ui.Box().Key(key+"-stage").Style(s.Width(s.Fill), s.MinHeight(96), s.Padding(10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if bmp == nil {
-				ui.Text(c, emptyLabel).FontSize(12).TextColor(p.InkFaint)
+				ui.Text(emptyLabel).Style(s.FontSize(12), s.TextColor(p.InkFaint))
 				return
 			}
-			ui.Image(c, bmp).MaxWidthPercent(100).MaxHeight(240).Fit(ui.Contain)
+			ui.Image(bmp).Fit(ui.Contain).Style(s.MaxWidth(s.Percent(100)), s.MaxHeight(240))
 		})
 	})
 }

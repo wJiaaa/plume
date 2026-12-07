@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -23,31 +24,33 @@ func testSolidBitmap(w, h int) *ui.Bitmap {
 func TestSliderAndSelectComponents(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
-		sliderVal := 0.4
+		sliderVal := ui.NewSignal(0.4)
+		disabledVal := ui.NewSignal(0.5)
 		sliderChanged := false
 		disabledSliderChanged := false
 		selectClicked := false
-		tester := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(p.Shell)
-			ui.Column(c).FillWidth().Padding(16).Gap(10).Children(func() {
-				Slider(c, p, SliderSpec{
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
+				Slider(p, SliderSpec{
 					Key:      "sl-contrast",
 					Label:    "对比度",
 					Value:    sliderVal,
 					Min:      0,
 					Max:      1,
-					OnChange: func(v float64) { sliderVal = v; sliderChanged = true },
+					OnChange: func(float64) { sliderChanged = true },
 				})
-				Slider(c, p, SliderSpec{
+				Slider(p, SliderSpec{
 					Key:      "sl-disabled",
 					Label:    "禁用滑杆",
-					Value:    0.5,
+					Value:    disabledVal,
 					Min:      0,
 					Max:      1,
 					Disabled: true,
 					OnChange: func(float64) { disabledSliderChanged = true },
 				})
-				Select(c, p, SelectSpec{
+				Select(p, SelectSpec{
 					Key:          "sel-editor",
 					Label:        "默认编辑器",
 					Value:        "Zed",
@@ -57,7 +60,7 @@ func TestSliderAndSelectComponents(t *testing.T) {
 					OnClick:      func() { selectClicked = true },
 				})
 				var nilBitmap *ui.Bitmap
-				Select(c, p, SelectSpec{
+				Select(p, SelectSpec{
 					Key:          "sel-disabled",
 					Label:        "禁用选择框",
 					Placeholder:  "不可用",
@@ -113,5 +116,6 @@ func TestSliderAndSelectComponents(t *testing.T) {
 		if disabledSliderChanged {
 			t.Fatalf("dark=%v 禁用 Slider 不应触发 OnChange", dark)
 		}
+		assertNoReactiveIssues(t, tester)
 	}
 }

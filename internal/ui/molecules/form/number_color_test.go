@@ -3,6 +3,7 @@ package form
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -69,24 +70,27 @@ func TestCanonicalHexAndContrastingInk(t *testing.T) {
 			t.Errorf("CanonicalHex(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
 		}
 	}
-	if ink := ContrastingHexInk("#FFFFFF"); ink != ui.Hex("#1a1c1f") {
+	if ink := ContrastingHexInk("#FFFFFF"); ink != s.Hex("#1a1c1f") {
 		t.Fatalf("浅色底应配深字，实际=%+v", ink)
 	}
-	if ink := ContrastingHexInk("#191919"); ink != ui.Hex("#ffffff") {
+	if ink := ContrastingHexInk("#191919"); ink != s.Hex("#ffffff") {
 		t.Fatalf("深色底应配白字，实际=%+v", ink)
 	}
 }
 
 func TestNumberFieldAndColorFieldInteract(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.6)
-	fontSize := float64(14)
-	accent := "#339CFF"
+	p := theme.Compute(false, s.Hex("#339cff"), 0.6)
+	fontSize := ui.NewSignal(float64(14))
+	lastSize := float64(14)
+	accent := ui.NewSignal("#339CFF")
+	lastAccent := "#339CFF"
 	picked := false
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
-			NumberField(c, p, NumberFieldSpec{
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
+			NumberField(p, NumberFieldSpec{
 				Key:   "nf-size",
 				Label: "UI 字号",
 				Value: fontSize,
@@ -95,15 +99,15 @@ func TestNumberFieldAndColorFieldInteract(t *testing.T) {
 				Step:  1,
 				Unit:  "px",
 				OnChange: func(v float64) {
-					fontSize = v
+					lastSize = v
 				},
 			})
-			ColorField(c, p, ColorFieldSpec{
+			ColorField(p, ColorFieldSpec{
 				Key:   "cf-accent",
 				Label: "强调色",
 				Value: accent,
 				OnChange: func(hex string) {
-					accent = hex
+					lastAccent = hex
 				},
 				OnPickClick: func() {
 					picked = true
@@ -117,23 +121,24 @@ func TestNumberFieldAndColorFieldInteract(t *testing.T) {
 		t.Fatalf("点击步进加按钮失败：%v", err)
 	}
 	tester.Frame()
-	if fontSize != 15 {
-		t.Fatalf("步进加后字号应为 15，实际=%v", fontSize)
+	if fontSize.Peek() != 15 || lastSize != 15 {
+		t.Fatalf("步进加后字号应为 15，实际 sig=%v cb=%v", fontSize.Peek(), lastSize)
 	}
 
 	if err := tester.Click("UI 字号 -"); err != nil {
 		t.Fatalf("点击步进减按钮失败：%v", err)
 	}
 	tester.Frame()
-	if fontSize != 14 {
-		t.Fatalf("步进减后字号应为 14，实际=%v", fontSize)
+	if fontSize.Peek() != 14 || lastSize != 14 {
+		t.Fatalf("步进减后字号应为 14，实际 sig=%v cb=%v", fontSize.Peek(), lastSize)
 	}
 
 	if err := tester.Click("强调色 color"); err != nil {
 		t.Fatalf("点击 ColorField 色块触发器失败：%v", err)
 	}
 	tester.Frame()
-	if !picked {
-		t.Fatal("点击色块后应触发 OnPickClick")
+	if !picked || lastAccent != "#339CFF" {
+		t.Fatalf("点击色块后应触发 OnPickClick：picked=%v accent=%q", picked, lastAccent)
 	}
+	assertNoReactiveIssues(t, tester)
 }

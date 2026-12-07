@@ -2,7 +2,9 @@
 package form
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kittors/satin-mygo/motion"
 
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
@@ -14,7 +16,7 @@ type SearchBoxSpec struct {
 	BoxKey      string
 	InputKey    string
 	ClearKey    string
-	Query       *string
+	Query       *ui.Signal[string]
 	Label       string
 	Placeholder string
 	ClearLabel  string
@@ -22,11 +24,12 @@ type SearchBoxSpec struct {
 	FontSize    float32
 	IconSize    float32
 	PadX        float32
-	Handle      *ui.Handle
+	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
+	OnChange    func(string)
 }
 
 // SearchBox 渲染带左侧放大镜图标与条件清除按钮的卡片式搜索输入框。
-func SearchBox(c *ui.Context, p theme.Palette, spec SearchBoxSpec) ui.Element {
+func SearchBox(p theme.Palette, spec SearchBoxSpec) ui.Element {
 	h := spec.Height
 	if h <= 0 {
 		h = theme.HeightMD
@@ -47,20 +50,36 @@ func SearchBox(c *ui.Context, p theme.Palette, spec SearchBoxSpec) ui.Element {
 	if clearLabel == "" {
 		clearLabel = "Clear search"
 	}
+	query := spec.Query
+	if query == nil {
+		query = ui.NewSignal("")
+	}
 
-	field := ui.Row(c.Key(spec.BoxKey)).Grow(1).MinWidth(0).Height(h).Padding(0, padX).Gap(theme.Space6).
-		Radius(p.RBtn).Background(p.Card).Border(1, p.LineSoft).AlignItems(ui.Center)
+	field := ui.Row().Key(spec.BoxKey).Style(
+		s.Grow(1), s.MinWidth(0), s.Height(h),
+		s.Padding(0, padX), s.Gap(theme.Space6),
+		s.Radius(p.RBtn), s.Background(p.Card),
+		s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Hover(s.BorderColor(p.InkFaint.Alpha(0.55))),
+		s.FocusWithin(s.BorderColor(p.InkFaint.Alpha(0.55))),
+		theme.HoverWithAttr(motion.FieldFocusSpec(), p.Animating),
+		s.Align(s.Center),
+	)
 	field.Children(func() {
-		ui.Icon(c, icons.Search).Size(iconSize, iconSize).TextColor(p.InkFaint).Shrink(0)
-		in := ui.TextInputBase(c.Key(spec.InputKey), spec.Query).
-			Label(spec.Label).Placeholder(spec.Placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(fontSize).TextColor(p.Ink).Grow(1).MinWidth(0).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-		if spec.Handle != nil {
-			in.Bind(spec.Handle)
+		ui.Icon(icons.Search).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(p.InkFaint), s.NoShrink(true))
+		ti := ui.TextInputBase(query).Placeholder(spec.Placeholder)
+		if spec.OnChange != nil {
+			ti.OnChange(func() { spec.OnChange(query.Peek()) })
 		}
-		if spec.Query != nil && *spec.Query != "" {
-			action.IconButton(c, p, action.IconSpec{
+		in := ti.Key(spec.InputKey).
+			Label(spec.Label).
+			Style(s.PlaceholderColor(p.InkFaint), s.FontSize(fontSize), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		if spec.Ref != nil {
+			in.Ref(spec.Ref)
+		}
+		ui.Show(func() bool { return query.Get() != "" }, func() {
+			action.IconButton(p, action.IconSpec{
 				Key:      spec.ClearKey,
 				Icon:     icons.Close,
 				Label:    clearLabel,
@@ -68,13 +87,16 @@ func SearchBox(c *ui.Context, p theme.Palette, spec SearchBoxSpec) ui.Element {
 				IconSize: 11,
 				Radius:   p.RSM,
 				OnClick: func() {
-					*spec.Query = ""
-					if spec.Handle != nil {
-						spec.Handle.Focus(c)
+					query.Set("")
+					if spec.OnChange != nil {
+						spec.OnChange("")
+					}
+					if in.Valid() {
+						in.Focus()
 					}
 				},
 			})
-		}
+		})
 	})
 	return field
 }
@@ -84,19 +106,20 @@ type PopoverSearchSpec struct {
 	BarKey      string
 	InputKey    string
 	ClearKey    string
-	Query       *string
-	Handle      *ui.Handle
+	Query       *ui.Signal[string]
+	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
 	Placeholder string
 	ClearLabel  string
 	FontSize    float32
 	AutoFocus   bool
+	OnChange    func(string)
 	OnKey       func(ui.TextKey) bool // 返回 true 时吞掉按键
 	OnEscape    func()                // 查询为空按 Esc 时触发（仅在 OnKey 未拦截时）
 	OnClear     func()                // 清空搜索时的额外重置回调
 }
 
 // PopoverSearchBar 渲染浮层头部 34px 无内框搜索条，内置 Esc 先清空后关闭交互。
-func PopoverSearchBar(c *ui.Context, p theme.Palette, spec PopoverSearchSpec) {
+func PopoverSearchBar(p theme.Palette, spec PopoverSearchSpec) {
 	fontSize := spec.FontSize
 	if fontSize <= 0 {
 		fontSize = theme.FontBody
@@ -105,27 +128,30 @@ func PopoverSearchBar(c *ui.Context, p theme.Palette, spec PopoverSearchSpec) {
 	if clearLabel == "" {
 		clearLabel = "Clear search"
 	}
-	ui.Row(c.Key(spec.BarKey)).FillWidth().Height(theme.HeightLG).Shrink(0).Padding(0, theme.Space12).Gap(theme.Space8).
-		AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icons.Search).Size(13, 13).TextColor(p.InkFaint).Shrink(0)
-		in := ui.TextInputBase(c.Key(spec.InputKey), spec.Query).
-			Label(spec.Placeholder).Placeholder(spec.Placeholder).PlaceholderColor(p.InkFaint).
-			FontSize(fontSize).TextColor(p.Ink).Grow(1).MinWidth(0).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-		if spec.Handle != nil {
-			in.Bind(spec.Handle)
+	query := spec.Query
+	if query == nil {
+		query = ui.NewSignal("")
+	}
+	ui.Row().Key(spec.BarKey).Style(
+		s.Width(s.Fill), s.Height(theme.HeightLG), s.NoShrink(true),
+		s.Padding(0, theme.Space12), s.Gap(theme.Space8), s.Align(s.Center),
+	).Children(func() {
+		ui.Icon(icons.Search).Style(s.Width(13), s.Height(13), s.TextColor(p.InkFaint), s.NoShrink(true))
+		ti := ui.TextInputBase(query).Placeholder(spec.Placeholder)
+		if spec.OnChange != nil {
+			ti.OnChange(func() { spec.OnChange(query.Peek()) })
 		}
-		if spec.AutoFocus {
-			in.AutoFocus()
-		}
-		in.OnTextKey(func(k ui.TextKey) bool {
+		ti.OnTextKey(func(k ui.TextKey) bool {
 			if spec.OnKey != nil && spec.OnKey(k) {
 				return true
 			}
 			if k.Mods == 0 && k.Key == ui.KeyEscape {
-				if spec.Query != nil && *spec.Query != "" {
+				if query.Peek() != "" {
 					k.SetText("")
-					*spec.Query = ""
+					query.Set("")
+					if spec.OnChange != nil {
+						spec.OnChange("")
+					}
 					if spec.OnClear != nil {
 						spec.OnClear()
 					}
@@ -138,8 +164,18 @@ func PopoverSearchBar(c *ui.Context, p theme.Palette, spec PopoverSearchSpec) {
 			}
 			return false
 		})
-		if spec.Query != nil && *spec.Query != "" {
-			action.IconButton(c, p, action.IconSpec{
+		in := ti.Key(spec.InputKey).
+			Label(spec.Placeholder).
+			Style(s.PlaceholderColor(p.InkFaint), s.FontSize(fontSize), s.TextColor(p.Ink), s.Grow(1), s.MinWidth(0)).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		if spec.Ref != nil {
+			in.Ref(spec.Ref)
+		}
+		if spec.AutoFocus {
+			in.AutoFocus()
+		}
+		ui.Show(func() bool { return query.Get() != "" }, func() {
+			action.IconButton(p, action.IconSpec{
 				Key:      spec.ClearKey,
 				Icon:     icons.Close,
 				Label:    clearLabel,
@@ -147,15 +183,18 @@ func PopoverSearchBar(c *ui.Context, p theme.Palette, spec PopoverSearchSpec) {
 				IconSize: 11,
 				Radius:   p.RSM,
 				OnClick: func() {
-					*spec.Query = ""
+					query.Set("")
+					if spec.OnChange != nil {
+						spec.OnChange("")
+					}
 					if spec.OnClear != nil {
 						spec.OnClear()
 					}
-					if spec.Handle != nil {
-						spec.Handle.Focus(c)
+					if in.Valid() {
+						in.Focus()
 					}
 				},
 			})
-		}
+		})
 	})
 }

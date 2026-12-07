@@ -3,6 +3,7 @@
 package form
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -10,37 +11,46 @@ import (
 
 // FieldSpec 描述单个表单字段的元信息。
 type FieldSpec struct {
-	Key      string
-	Label    string
-	Required bool
-	Hint     string
-	Error    string
-	Gap      float32
+	Key       string
+	Label     string
+	Required  bool
+	Hint      string
+	Error     string
+	ErrorFunc func() string // 可选响应式内联错误文案，非空时优先于 Error
+	Gap       float32
 }
 
 // Field 渲染标准表单字段包装容器，将控件与标签、说明和内联错误统一对齐。
-func Field(c *ui.Context, p theme.Palette, spec FieldSpec, control func()) ui.Element {
+func Field(p theme.Palette, spec FieldSpec, control func()) ui.Element {
 	gap := spec.Gap
 	if gap <= 0 {
 		gap = theme.Space4
 	}
-	col := ui.Column(c.Key(spec.Key)).FillWidth().Gap(gap)
+	col := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.Gap(gap))
 	col.Children(func() {
 		if spec.Label != "" {
-			ui.Row(c).FillWidth().Gap(theme.Space4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, spec.Label).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(p.InkMuted)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space4), s.Align(s.Center)).Children(func() {
+				ui.Text(spec.Label).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted))
 				if spec.Required {
-					ui.Text(c, "*").FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).TextColor(p.Danger)
+					ui.Text("*").Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(p.Danger))
 				}
 			})
 		}
 		if control != nil {
 			control()
 		}
-		if spec.Error != "" {
-			ui.Text(c, spec.Error).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.Danger)
+		if spec.ErrorFunc != nil {
+			ui.Show(func() bool { return spec.ErrorFunc() != "" }, func() {
+				ui.Text(spec.ErrorFunc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Danger))
+			}, func() {
+				if spec.Hint != "" {
+					ui.Text(spec.Hint).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkFaint))
+				}
+			})
+		} else if spec.Error != "" {
+			ui.Text(spec.Error).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.Danger))
 		} else if spec.Hint != "" {
-			ui.Text(c, spec.Hint).FontSize(theme.FontCaption).LineHeight(1.4).TextColor(p.InkFaint)
+			ui.Text(spec.Hint).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(p.InkFaint))
 		}
 	})
 	return col

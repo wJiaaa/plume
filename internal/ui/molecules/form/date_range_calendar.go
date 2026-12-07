@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
@@ -26,12 +27,13 @@ func calendarStrings(locale string) calendarCopy {
 	return calendarCopy{"Select", "Previous month", "Next month", "Previous year", "Next year", "Today", "Clear", ""}
 }
 
-func calendarLocaleFormat(c *ui.Context) (i18n.Region, string) {
+func calendarLocaleFormat() (i18n.Region, string) {
+	c := ui.Current()
 	lang := c.Locale()
 	if lang == "" {
 		lang = "en"
 	}
-	reg := c.Region()
+	reg := c.Region().Peek()
 	if reg.HourCycle != 12 && reg.HourCycle != 24 {
 		reg = i18n.RegionFor(lang)
 		reg.Locale = ""
@@ -47,39 +49,32 @@ func shiftCalendarMonth(year int, month time.Month, delta int) (int, time.Month)
 // applyCalendarDayPick 按当前激活槽位写入起止日期：先选开始自动切到结束，结束早于开始时自动互换，选完结束自动收起弹层。
 func applyCalendarDayPick(st *dateRangeState, spec DateRangeSpec, day time.Time) (closeAfter bool) {
 	picked := formatISODate(day)
-	startVal, startOK := parseISODate(derefStr(spec.Start))
-	endVal, endOK := parseISODate(derefStr(spec.End))
+	startVal, startOK := parseISODate(st.start.Peek())
+	endVal, endOK := parseISODate(st.end.Peek())
 
 	switch {
-	case st.activeSlot == dateSlotStart:
-		if spec.Start != nil {
-			*spec.Start = picked
+	case st.activeSlot.Peek() == dateSlotStart:
+		st.start.Set(picked)
+		if endOK && endVal.Before(day) {
+			st.end.Set("")
 		}
-		if endOK && endVal.Before(day) && spec.End != nil {
-			*spec.End = ""
-		}
-		st.activeSlot = dateSlotEnd
+		st.activeSlot.Set(dateSlotEnd)
 	case !startOK:
-		if spec.Start != nil {
-			*spec.Start = picked
-		}
-		st.activeSlot = dateSlotEnd
+		st.start.Set(picked)
+		st.activeSlot.Set(dateSlotEnd)
 	default:
 		if day.Before(startVal) {
-			if spec.Start != nil {
-				*spec.Start = picked
-			}
-			if spec.End != nil {
-				*spec.End = formatISODate(startVal)
-			}
-		} else if spec.End != nil {
-			*spec.End = picked
+			st.start.Set(picked)
+			st.end.Set(formatISODate(startVal))
+		} else {
+			st.end.Set(picked)
 		}
 		closeAfter = true
 	}
 
-	st.viewYear, st.viewMonth = day.Year(), day.Month()
-	st.hoverISO = ""
+	st.viewYear.Set(day.Year())
+	st.viewMonth.Set(day.Month())
+	st.hoverISO.Set("")
 	if spec.OnChange != nil {
 		spec.OnChange()
 	}
@@ -87,309 +82,312 @@ func applyCalendarDayPick(st *dateRangeState, spec DateRangeSpec, day time.Time)
 }
 
 type calendarRenderCtx struct {
-	p                                  theme.Palette
-	spec                               DateRangeSpec
-	st                                 *dateRangeState
-	reg                                i18n.Region
-	fmtLocale, startLabel, endLabel    string
-	startStr, endStr                   string
-	startDate, endDate, hoverDate, now time.Time
-	hasStart, hasEnd, hasHover         bool
-	copy                               calendarCopy
-	setOpen                            func(bool)
+	p                             theme.Palette
+	spec                          DateRangeSpec
+	st                            *dateRangeState
+	reg                           i18n.Region
+	fmtLocale, startLabel, endLbl string
+	now                           time.Time
+	copy                          calendarCopy
+	setOpen                       func(bool)
 }
 
-func renderDateRangeCalendarPopover(c *ui.Context, p theme.Palette, spec DateRangeSpec, st *dateRangeState, startLabel, endLabel string, now time.Time, anchorPressed bool, setOpen func(bool)) {
-	reg, fmtLocale := calendarLocaleFormat(c)
-	startStr, endStr := strings.TrimSpace(derefStr(spec.Start)), strings.TrimSpace(derefStr(spec.End))
-	startDate, hasStart := parseISODate(startStr)
-	endDate, hasEnd := parseISODate(endStr)
-	hoverDate, hasHover := parseISODate(st.hoverISO)
-
+func renderDateRangeCalendarPopover(p theme.Palette, spec DateRangeSpec, st *dateRangeState, startLabel, endLabel string, now time.Time, setOpen func(bool)) {
+	c := ui.Current()
+	reg, fmtLocale := calendarLocaleFormat()
 	rc := &calendarRenderCtx{
 		p: p, spec: spec, st: st, reg: reg, fmtLocale: fmtLocale,
-		startLabel: startLabel, endLabel: endLabel, startStr: startStr, endStr: endStr,
-		startDate: startDate, endDate: endDate, hoverDate: hoverDate, now: now,
-		hasStart: hasStart, hasEnd: hasEnd, hasHover: hasHover,
+		startLabel: startLabel, endLbl: endLabel, now: now,
 		copy: calendarStrings(c.Locale()), setOpen: setOpen,
 	}
 
-	overlay.Popover(c, p, overlay.PopoverSpec{
-		Key: spec.Key + "-calendar-popover", AnchorHandle: st.anchor,
+	overlay.Popover(p, overlay.PopoverSpec{
+		Key: spec.Key + "-calendar-popover", Anchor: st.anchor,
 		Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
 		Width: 276, Surface: overlay.SurfacePanel, NoScroll: true,
-		Role: ui.RoleDialog, Label: startLabel + " – " + endLabel, HandleEscape: true,
-		OnCard: func(card ui.Element) {
-			if card.OverlayShortcut(0, ui.KeyEscape) {
-				setOpen(false)
-			}
-		},
-		OnClose: func() {
-			if !anchorPressed {
-				setOpen(false)
-			}
-		},
+		Role: ui.RoleDialog, Label: startLabel + " – " + endLabel,
+		OnClose: func() { setOpen(false) },
 		Body: func(_ ui.Element) {
-			ui.Column(c.Key(spec.Key + "-cal-body")).FillWidth().Padding(theme.Space12).Gap(theme.Space8).Children(func() {
-				rc.buildSlotTabs(c)
-				rc.buildNavHeader(c)
-				if st.monthGrid {
-					rc.buildMonthGrid(c)
-				} else {
-					rc.buildDayGrid(c)
-				}
-				rc.buildFooter(c)
+			ui.Column().Key(spec.Key+"-cal-body").Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8)).Children(func() {
+				rc.buildSlotTabs()
+				rc.buildNavHeader()
+				ui.Show(st.monthGrid, rc.buildMonthGrid, rc.buildDayGrid)
+				rc.buildFooter()
 			})
 		},
 	})
 }
 
-func (rc *calendarRenderCtx) buildSlotTabs(c *ui.Context) {
+func (rc *calendarRenderCtx) buildSlotTabs() {
 	p, st := rc.p, rc.st
-	renderTab := func(slot uint8, tabKey, title, value string) {
-		active := st.activeSlot == slot
-		display, valCol := value, p.Ink
-		if display == "" {
-			display, valCol = rc.copy.placeholder, p.InkFaint
-		}
-		tab := ui.ButtonBase(c.Key(tabKey)).Grow(1).MinWidth(0).
-			Padding(5, theme.Space8).Radius(p.RSM).Cursor(ui.CursorPointer).Label(title)
-		bg, border, titleCol := p.Input, p.LineSoft, p.InkFaint
-		if active {
-			bg = p.AccentDim
-			border = p.Accent.Alpha(theme.Lerp(0.45, 0.55, p.DarkMix))
-			titleCol = p.Accent
-		} else if tab.Hovered() {
-			bg, border = p.CardHover, p.Line
-		}
-		p.Hover(tab.Background(bg).Border(1, border)).Children(func() {
-			ui.Column(c).FillWidth().Gap(theme.Space2).Children(func() {
-				ui.Text(c, title).FontSize(theme.FontMicro).TextColor(titleCol).SingleLine()
-				ui.Text(c, display).FontSize(theme.FontCaption).FontWeight(theme.WeightMedium).
-					FontFeatures("tnum").TextColor(valCol).SingleLine()
-			})
-		})
-		tab.OnClick(func() {
-			st.activeSlot = slot
-			st.monthGrid = false
-			st.syncViewMonth(slot, rc.startStr, rc.endStr, rc.now)
-		})
-	}
-
-	ui.Row(c.Key(rc.spec.Key + "-cal-tabs")).FillWidth().Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
-		renderTab(dateSlotStart, rc.spec.Key+"-cal-tab-start", rc.startLabel, rc.startStr)
-		ui.Text(c, "→").FontSize(theme.FontCaption).TextColor(p.InkFaint).Shrink(0)
-		renderTab(dateSlotEnd, rc.spec.Key+"-cal-tab-end", rc.endLabel, rc.endStr)
-	})
-}
-
-func (rc *calendarRenderCtx) buildNavHeader(c *ui.Context) {
-	p, st, key := rc.p, rc.st, rc.spec.Key
-	prevLabel, nextLabel := rc.copy.prevMonth, rc.copy.nextMonth
-	monthStart := time.Date(st.viewYear, st.viewMonth, 1, 0, 0, 0, 0, time.Local)
-	title := i18n.FormatDate(rc.fmtLocale, monthStart, i18n.DateOptions{Skeleton: "yMMMM"})
-	toggleIcon := icons.ChevronDown
-	if st.monthGrid {
-		prevLabel, nextLabel = rc.copy.prevYear, rc.copy.nextYear
-		title = fmt.Sprintf("%d%s", st.viewYear, rc.copy.yearSuffix)
-		toggleIcon = icons.ChevronUp
-	}
-
-	ui.Row(c.Key(key + "-cal-nav")).FillWidth().AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-		action.IconButton(c, p, action.IconSpec{
-			Key: key + "-cal-prev", Icon: icons.ChevronLeft, Label: prevLabel,
-			Size: 26, IconSize: 14, Radius: p.RSM,
-			OnClick: func() {
-				if st.monthGrid {
-					st.viewYear--
-				} else {
-					st.viewYear, st.viewMonth = shiftCalendarMonth(st.viewYear, st.viewMonth, -1)
-				}
-			},
-		})
-		ui.Spacer(c)
-		titleBtn := ui.ButtonBase(c.Key(key+"-cal-title")).Height(26).Padding(0, theme.Space8).
-			Radius(p.RSM).Center().Cursor(ui.CursorPointer).Label(title)
-		bg := ui.Transparent
-		if titleBtn.Hovered() {
-			bg = p.CardHover
-		}
-		p.Hover(titleBtn.Background(bg)).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(theme.Space4).Children(func() {
-				ui.Text(c, title).FontSize(theme.FontControl).FontWeight(theme.WeightSemibold).
-					FontFeatures("tnum").TextColor(p.Ink).SingleLine()
-				ui.Icon(c, toggleIcon).Size(12, 12).TextColor(p.IconMuted).Shrink(0)
-			})
-		})
-		titleBtn.OnClick(func() { st.monthGrid = !st.monthGrid })
-		ui.Spacer(c)
-		action.IconButton(c, p, action.IconSpec{
-			Key: key + "-cal-next", Icon: icons.Chevron, Label: nextLabel,
-			Size: 26, IconSize: 14, Radius: p.RSM,
-			OnClick: func() {
-				if st.monthGrid {
-					st.viewYear++
-				} else {
-					st.viewYear, st.viewMonth = shiftCalendarMonth(st.viewYear, st.viewMonth, 1)
-				}
-			},
-		})
-	})
-}
-
-func (rc *calendarRenderCtx) buildMonthGrid(c *ui.Context) {
-	p, st, key := rc.p, rc.st, rc.spec.Key
-	ui.Column(c.Key(key+"-cal-months")).FillWidth().Gap(theme.Space6).Padding(theme.Space4, 0).Children(func() {
-		for row := range 4 {
-			ui.Row(c).FillWidth().Gap(theme.Space6).Children(func() {
-				for col := range 3 {
-					m := time.Month(row*3 + col + 1)
-					label := i18n.FormatDate(rc.fmtLocale, time.Date(st.viewYear, m, 1, 0, 0, 0, 0, time.Local), i18n.DateOptions{Skeleton: "MMM"})
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("%s-cal-m-%d", key, m))).
-						Grow(1).MinWidth(0).Height(32).Radius(p.RSM).Center().
-						Cursor(ui.CursorPointer).Label(label)
-					bg, fg, weight := ui.Transparent, p.Ink, theme.WeightRegular
-					if m == st.viewMonth {
-						bg, fg, weight = p.AccentDim, p.Accent, theme.WeightMedium
-					} else if btn.Hovered() {
-						bg = p.CardHover
+	activeBorder := p.Accent.Alpha(theme.Lerp(0.45, 0.55, p.DarkMix))
+	renderTab := func(slot uint8, tabKey, title string, valSig *ui.Signal[string]) {
+		isActive := func() bool { return st.activeSlot.Get() == slot }
+		ui.ButtonBase().Key(tabKey).Style(
+			s.Grow(1), s.MinWidth(0), s.Padding(5, theme.Space8), s.Radius(p.RSM), s.Cursor(s.CursorPointer),
+			s.Background(p.Input), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+			s.Hover(s.Background(p.CardHover), s.BorderColor(p.Line)),
+			s.When(isActive, s.Background(p.AccentDim), s.BorderColor(activeBorder), s.Hover(s.Background(p.AccentDim), s.BorderColor(activeBorder))),
+			theme.HoverAttr(p.Animating),
+		).Label(title).OnClick(func() {
+			st.activeSlot.Set(slot)
+			st.monthGrid.Set(false)
+			st.syncViewMonth(slot, rc.now)
+		}).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+				ui.Text(title).Style(s.FontSize(theme.FontMicro), s.SingleLine(true), s.TextColor(p.InkFaint), s.When(isActive, s.TextColor(p.Accent)))
+				ui.Text(func() string {
+					if v := strings.TrimSpace(valSig.Get()); v != "" {
+						return v
 					}
-					p.Hover(btn.Background(bg)).Children(func() {
-						ui.Text(c, label).FontSize(theme.FontSmall).FontWeight(weight).TextColor(fg).SingleLine()
-					})
-					choice := m
-					btn.OnClick(func() {
-						st.viewMonth = choice
-						st.monthGrid = false
-					})
-				}
+					return rc.copy.placeholder
+				}).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(func() s.Color {
+					if strings.TrimSpace(valSig.Get()) == "" {
+						return p.InkFaint
+					}
+					return p.Ink
+				}))
 			})
-		}
+		})
+	}
+	ui.Row().Key(rc.spec.Key+"-cal-tabs").Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+		renderTab(dateSlotStart, rc.spec.Key+"-cal-tab-start", rc.startLabel, st.start)
+		ui.Text("→").Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkFaint), s.NoShrink(true))
+		renderTab(dateSlotEnd, rc.spec.Key+"-cal-tab-end", rc.endLbl, st.end)
 	})
 }
 
-func (rc *calendarRenderCtx) activeRangeBand() (lo, hi time.Time, ok bool) {
-	if rc.hasStart && rc.hasEnd && !rc.endDate.Before(rc.startDate) {
-		return rc.startDate, rc.endDate, true
-	}
-	if rc.st.activeSlot == dateSlotEnd && rc.hasStart && rc.hasHover {
-		if rc.hoverDate.Before(rc.startDate) {
-			return rc.hoverDate, rc.startDate, true
+func (rc *calendarRenderCtx) buildNavHeader() {
+	p, st, key := rc.p, rc.st, rc.spec.Key
+	ui.DynamicOn(st.monthGrid.Get, func(inMonthGrid bool) {
+		prevLabel, nextLabel := rc.copy.prevMonth, rc.copy.nextMonth
+		toggleIcon := icons.ChevronDown
+		if inMonthGrid {
+			prevLabel, nextLabel = rc.copy.prevYear, rc.copy.nextYear
+			toggleIcon = icons.ChevronUp
 		}
-		return rc.startDate, rc.hoverDate, true
-	}
-	return time.Time{}, time.Time{}, false
+		titleFn := func() string {
+			y := st.viewYear.Get()
+			if inMonthGrid {
+				return fmt.Sprintf("%d%s", y, rc.copy.yearSuffix)
+			}
+			m := st.viewMonth.Get()
+			return i18n.FormatDate(rc.fmtLocale, time.Date(y, m, 1, 0, 0, 0, 0, time.Local), i18n.DateOptions{Skeleton: "yMMMM"})
+		}
+
+		ui.Row().Key(key+"-cal-nav").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+			action.IconButton(p, action.IconSpec{
+				Key: key + "-cal-prev", Icon: icons.ChevronLeft, Label: prevLabel, Size: 26, IconSize: 14, Radius: p.RSM,
+				OnClick: func() {
+					if inMonthGrid {
+						st.viewYear.Set(st.viewYear.Peek() - 1)
+						return
+					}
+					y, m := shiftCalendarMonth(st.viewYear.Peek(), st.viewMonth.Peek(), -1)
+					st.viewYear.Set(y)
+					st.viewMonth.Set(m)
+				},
+			})
+			ui.Spacer()
+			ui.ButtonBase().Key(key+"-cal-title").Style(
+				s.Height(26), s.Padding(0, theme.Space8), s.Radius(p.RSM),
+				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+				s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)), theme.HoverAttr(p.Animating),
+			).Label(titleFn).OnClick(func() { st.monthGrid.Set(!st.monthGrid.Peek()) }).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+					ui.Text(titleFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.TextColor(p.Ink), s.SingleLine(true))
+					ui.Icon(toggleIcon).Style(s.Width(12), s.Height(12), s.TextColor(p.IconMuted), s.NoShrink(true))
+				})
+			})
+			ui.Spacer()
+			action.IconButton(p, action.IconSpec{
+				Key: key + "-cal-next", Icon: icons.Chevron, Label: nextLabel, Size: 26, IconSize: 14, Radius: p.RSM,
+				OnClick: func() {
+					if inMonthGrid {
+						st.viewYear.Set(st.viewYear.Peek() + 1)
+						return
+					}
+					y, m := shiftCalendarMonth(st.viewYear.Peek(), st.viewMonth.Peek(), 1)
+					st.viewYear.Set(y)
+					st.viewMonth.Set(m)
+				},
+			})
+		})
+	})
 }
 
-func (rc *calendarRenderCtx) buildDayGrid(c *ui.Context) {
-	p, st := rc.p, rc.st
-	weekdays := i18n.Weekdays(rc.fmtLocale, i18n.Short, true)
-	first := int(rc.reg.FirstWeekday)
-	monthStart := time.Date(st.viewYear, st.viewMonth, 1, 0, 0, 0, 0, time.Local)
-	gridStart := monthStart.AddDate(0, 0, -((int(monthStart.Weekday()) - first + 7) % 7))
-	bandLo, bandHi, hasBand := rc.activeRangeBand()
-
-	nextHover := ""
-	ui.Column(c.Key(rc.spec.Key + "-cal-grid")).FillWidth().Gap(theme.Space2).Children(func() {
-		ui.Row(c).FillWidth().Children(func() {
-			for i := range 7 {
-				wd := weekdays[(first+i)%7]
-				ui.Box(c).Grow(1).MinWidth(0).Height(22).Center().Role(ui.RoleColumnHeader).Children(func() {
-					ui.Text(c, wd).FontSize(theme.FontLabel).TextColor(p.InkFaint).SingleLine()
+func (rc *calendarRenderCtx) buildMonthGrid() {
+	p, st, key := rc.p, rc.st, rc.spec.Key
+	ui.DynamicOn(st.viewYear.Get, func(year int) {
+		ui.Column().Key(key+"-cal-months").Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Padding(theme.Space4, 0)).Children(func() {
+			for row := range 4 {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+					for col := range 3 {
+						choice := time.Month(row*3 + col + 1)
+						label := i18n.FormatDate(rc.fmtLocale, time.Date(year, choice, 1, 0, 0, 0, 0, time.Local), i18n.DateOptions{Skeleton: "MMM"})
+						isCur := func() bool { return st.viewMonth.Get() == choice }
+						ui.ButtonBase().Key(fmt.Sprintf("%s-cal-m-%d", key, choice)).Style(
+							s.Grow(1), s.MinWidth(0), s.Height(32), s.Radius(p.RSM),
+							s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+							s.Background(s.Transparent), s.TextColor(p.Ink), s.FontWeight(theme.WeightRegular),
+							s.Hover(s.Background(p.CardHover)),
+							s.When(isCur,
+								s.Background(p.AccentDim), s.TextColor(p.Accent), s.FontWeight(theme.WeightMedium),
+								s.Hover(s.Background(p.AccentDim)),
+							),
+							theme.HoverAttr(p.Animating),
+						).Label(label).OnClick(func() {
+							st.viewMonth.Set(choice)
+							st.monthGrid.Set(false)
+						}).Children(func() {
+							ui.Text(label).Style(s.FontSize(theme.FontSmall), s.SingleLine(true))
+						})
+					}
 				})
 			}
 		})
+	})
+}
 
-		for week := range 6 {
-			ui.Row(c).FillWidth().Role(ui.RoleRow).Children(func() {
-				for col := range 7 {
-					day := gridStart.AddDate(0, 0, week*7+col)
-					iso := formatISODate(day)
-					inMonth := day.Month() == st.viewMonth
-					isToday := sameISODay(day, rc.now)
-					isEndpoint := (rc.hasStart && sameISODay(day, rc.startDate)) || (rc.hasEnd && sameISODay(day, rc.endDate))
-					inBand := hasBand && !day.Before(bandLo) && !day.After(bandHi)
+type calendarRangeState struct {
+	startDate, endDate time.Time
+	hasStart, hasEnd   bool
+	bandLo, bandHi     time.Time
+	hasBand            bool
+}
 
-					cell := ui.ButtonBase(c.Key(rc.spec.Key + "-day-" + iso)).
-						Grow(1).MinWidth(0).Height(28).Radius(p.RSM).Center().
-						Cursor(ui.CursorPointer).Label(iso)
-					hovered := cell.Hovered()
-					if hovered {
-						nextHover = iso
-					}
+func (rc *calendarRenderCtx) readRangeState() calendarRangeState {
+	st := rc.st
+	startDate, hasStart := parseISODate(st.start.Get())
+	endDate, hasEnd := parseISODate(st.end.Get())
+	hoverDate, hasHover := parseISODate(st.hoverISO.Get())
+	slot := st.activeSlot.Get()
 
-					bg, fg, weight := ui.Transparent, p.Ink, theme.WeightRegular
-					if !inMonth {
-						fg = p.InkFaint.Alpha(0.50)
-					}
-					switch {
-					case isEndpoint:
-						bg, fg, weight = p.Accent, p.OnAccent, theme.WeightMedium
-					case inBand:
-						bg = p.AccentDim
-						if inMonth {
-							fg = p.Ink
-						} else {
-							fg = p.InkMuted
-						}
-					case hovered:
-						bg, fg = p.CardHover, p.Ink
-					}
-					if isToday && !isEndpoint {
-						cell.Border(1, p.Accent.Alpha(0.55))
-						if inMonth {
-							fg, weight = p.Accent, theme.WeightMedium
-						}
-					}
-					p.Hover(cell.Background(bg)).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d", day.Day())).FontSize(theme.FontSmall).
-							FontWeight(weight).FontFeatures("tnum").TextColor(fg).SingleLine()
-					})
+	out := calendarRangeState{startDate: startDate, endDate: endDate, hasStart: hasStart, hasEnd: hasEnd}
+	if hasStart && hasEnd && !endDate.Before(startDate) {
+		out.bandLo, out.bandHi, out.hasBand = startDate, endDate, true
+	} else if slot == dateSlotEnd && hasStart && hasHover {
+		if hoverDate.Before(startDate) {
+			out.bandLo, out.bandHi, out.hasBand = hoverDate, startDate, true
+		} else {
+			out.bandLo, out.bandHi, out.hasBand = startDate, hoverDate, true
+		}
+	}
+	return out
+}
 
-					pickedDay := day
-					cell.OnClick(func() {
-						if applyCalendarDayPick(st, rc.spec, pickedDay) {
-							rc.setOpen(false)
-						}
+func (rc *calendarRenderCtx) dayCellAttr(day time.Time, inMonth, isToday bool, rs calendarRangeState) s.Attr {
+	p := rc.p
+	isEndpoint := (rs.hasStart && sameISODay(day, rs.startDate)) || (rs.hasEnd && sameISODay(day, rs.endDate))
+	inBand := rs.hasBand && !day.Before(rs.bandLo) && !day.After(rs.bandHi)
+	bg, fg, weight := s.Transparent, p.Ink, theme.WeightRegular
+	if !inMonth {
+		fg = p.InkFaint.Alpha(0.50)
+	}
+	attrs := make([]s.Attr, 0, 6)
+	switch {
+	case isEndpoint:
+		bg, fg, weight = p.Accent, p.OnAccent, theme.WeightMedium
+	case inBand:
+		bg, fg = p.AccentDim, p.InkMuted
+		if inMonth {
+			fg = p.Ink
+		}
+	default:
+		attrs = append(attrs, s.Hover(s.Background(p.CardHover), s.TextColor(p.Ink)))
+	}
+	if isToday && !isEndpoint {
+		attrs = append(attrs, s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.55)))
+		if inMonth {
+			fg, weight = p.Accent, theme.WeightMedium
+		}
+	}
+	return s.Of(append(attrs, s.Background(bg), s.TextColor(fg), s.FontWeight(weight))...)
+}
+
+func (rc *calendarRenderCtx) buildDayGrid() {
+	p, st := rc.p, rc.st
+	weekdays := i18n.Weekdays(rc.fmtLocale, i18n.Short, true)
+	first := int(rc.reg.FirstWeekday)
+	rangeMemo := ui.NewMemo(rc.readRangeState)
+
+	ui.DynamicOn(func() [2]int {
+		return [2]int{st.viewYear.Get(), int(st.viewMonth.Get())}
+	}, func(ym [2]int) {
+		viewYear, viewMonth := ym[0], time.Month(ym[1])
+		monthStart := time.Date(viewYear, viewMonth, 1, 0, 0, 0, 0, time.Local)
+		gridStart := monthStart.AddDate(0, 0, -((int(monthStart.Weekday()) - first + 7) % 7))
+
+		ui.Column().Key(rc.spec.Key+"-cal-grid").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill)).Children(func() {
+				for i := range 7 {
+					wd := weekdays[(first+i)%7]
+					ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(22), s.Align(s.Center), s.Justify(s.Center)).Role(ui.RoleColumnHeader).Children(func() {
+						ui.Text(wd).Style(s.FontSize(theme.FontLabel), s.TextColor(p.InkFaint), s.SingleLine(true))
 					})
 				}
 			})
-		}
+
+			for week := range 6 {
+				ui.Row().Style(s.Width(s.Fill)).Role(ui.RoleRow).Children(func() {
+					for col := range 7 {
+						day := gridStart.AddDate(0, 0, week*7+col)
+						iso := formatISODate(day)
+						inMonth, isToday := day.Month() == viewMonth, sameISODay(day, rc.now)
+						cell := ui.ButtonBase().Key(rc.spec.Key+"-day-"+iso).Style(
+							s.Grow(1), s.MinWidth(0), s.Height(28), s.Radius(p.RSM),
+							s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), theme.HoverAttr(p.Animating),
+							s.Dynamic(func() s.Attr { return rc.dayCellAttr(day, inMonth, isToday, rangeMemo.Get()) }),
+						).Label(iso).OnHover(func(in bool) {
+							if in {
+								st.hoverISO.Set(iso)
+							} else if st.hoverISO.Peek() == iso {
+								st.hoverISO.Set("")
+							}
+						}).OnClick(func() {
+							if applyCalendarDayPick(st, rc.spec, day) {
+								rc.setOpen(false)
+							}
+						})
+						cell.Children(func() {
+							ui.Textf("%d", day.Day()).Style(s.FontSize(theme.FontSmall), s.FontFeatures("tnum"), s.SingleLine(true))
+						})
+					}
+				})
+			}
+		})
 	})
-	st.hoverISO = nextHover
 }
 
-func (rc *calendarRenderCtx) buildFooter(c *ui.Context) {
+func (rc *calendarRenderCtx) buildFooter() {
 	p, st := rc.p, rc.st
-	ui.Row(c.Key(rc.spec.Key+"-cal-footer")).FillWidth().AlignItems(ui.Center).
-		BorderWidth(1, 0, 0, 0).BorderColor(p.LineSoft).Padding(theme.Space8, 0, 0, 0).Children(func() {
-		action.Button(c, p, action.ButtonSpec{
+	ui.Row().Key(rc.spec.Key+"-cal-footer").Style(s.Width(s.Fill), s.Align(s.Center), s.BorderColor(p.LineSoft), s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+		action.Button(p, action.ButtonSpec{
 			Key: rc.spec.Key + "-cal-today", Label: rc.copy.today, Tone: action.ToneGhost, Size: action.SizeSM,
 			OnClick: func() {
-				st.monthGrid = false
+				st.monthGrid.Set(false)
 				today := time.Date(rc.now.Year(), rc.now.Month(), rc.now.Day(), 0, 0, 0, 0, time.Local)
 				if applyCalendarDayPick(st, rc.spec, today) {
 					rc.setOpen(false)
 				}
 			},
 		})
-		ui.Spacer(c)
-		action.Button(c, p, action.ButtonSpec{
-			Key: rc.spec.Key + "-cal-clear", Label: rc.copy.clear, Tone: action.ToneGhost, Size: action.SizeSM,
-			Disabled: rc.startStr == "" && rc.endStr == "",
-			OnClick: func() {
-				if rc.spec.Start != nil {
-					*rc.spec.Start = ""
-				}
-				if rc.spec.End != nil {
-					*rc.spec.End = ""
-				}
-				st.activeSlot = dateSlotStart
-				st.hoverISO = ""
-				if rc.spec.OnChange != nil {
-					rc.spec.OnChange()
-				}
-			},
+		ui.Spacer()
+		ui.DynamicOn(func() bool {
+			return strings.TrimSpace(st.start.Get()) == "" && strings.TrimSpace(st.end.Get()) == ""
+		}, func(empty bool) {
+			action.Button(p, action.ButtonSpec{
+				Key: rc.spec.Key + "-cal-clear", Label: rc.copy.clear, Tone: action.ToneGhost, Size: action.SizeSM, Disabled: empty,
+				OnClick: func() {
+					st.start.Set("")
+					st.end.Set("")
+					st.activeSlot.Set(dateSlotStart)
+					st.hoverISO.Set("")
+					if rc.spec.OnChange != nil {
+						rc.spec.OnChange()
+					}
+				},
+			})
 		})
 	})
 }

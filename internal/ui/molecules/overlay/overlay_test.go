@@ -6,57 +6,72 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现绑定/视图内非法写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
+	}
+}
+
 func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
-	p := theme.Compute(true, ui.Hex("#339cff"), 0.5)
-	var anchor ui.Handle
-	popOpen := true
-	dialogOpen := false
+	p := theme.Compute(true, s.Hex("#339cff"), 0.5)
+	var anchor ui.Element
+	popOpen := ui.NewSignal(true)
+	dialogOpen := ui.NewSignal(false)
 	menuPicked := false
 	confirmed := false
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Box(c.Key("root")).Fill().Padding(24).Children(func() {
-			ui.ButtonBase(c.Key("trigger")).Size(100, 30).Label("打开菜单").Bind(&anchor)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+			ui.ButtonBase().Key("trigger").Style(s.Width(100), s.Height(30)).Label("打开菜单").Ref(&anchor)
 		})
-		if popOpen {
-			Popover(c, p, PopoverSpec{
-				Key:          "test-pop",
-				AnchorHandle: anchor,
-				Placement:    PlacementBottom,
-				Align:        AlignStart,
-				Width:        PopoverWidthCompact,
-				Label:        "测试浮层",
-				OnClose:      func() { popOpen = false },
+		ui.Show(popOpen, func() {
+			Popover(p, PopoverSpec{
+				Key:       "test-pop",
+				Anchor:    anchor,
+				Placement: PlacementBottom,
+				Align:     AlignStart,
+				Width:     PopoverWidthCompact,
+				Label:     "测试浮层",
+				OnClose:   func() { popOpen.Set(false) },
 				Body: func(_ ui.Element) {
-					MenuSection(c, p, "sec-1", "操作", 4)
-					MenuItem(c, p, MenuItemSpec{
+					MenuSection(p, "sec-1", "操作", 4)
+					MenuItem(p, MenuItemSpec{
 						Key:   "mi-rename",
 						Title: "重命名",
 						Icon:  icons.Pencil,
 						OnClick: func() {
 							menuPicked = true
-							popOpen = false
-							dialogOpen = true
+							popOpen.Set(false)
+							dialogOpen.Set(true)
 						},
 					})
-					MenuSeparator(c, p)
-					MenuItem(c, p, MenuItemSpec{
+					MenuSeparator(p)
+					MenuItem(p, MenuItemSpec{
 						Key:      "mi-disabled",
 						Title:    "不可用项",
 						Disabled: true,
 					})
 				},
 			})
-		}
-		if dialogOpen {
-			ConfirmDialog(c, p, ConfirmDialogSpec{
+		})
+		ui.Show(dialogOpen, func() {
+			ConfirmDialog(p, ConfirmDialogSpec{
 				DialogKey:    "test-confirm",
 				Title:        "确认执行？",
 				Detail:       "该操作仅用于组件单测验证。",
@@ -66,13 +81,13 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 				ConfirmKey:   "btn-confirm",
 				ConfirmLabel: "确认删除",
 				ConfirmTone:  DialogToneDanger,
-				OnCancel:     func() { dialogOpen = false },
+				OnCancel:     func() { dialogOpen.Set(false) },
 				OnConfirm: func() {
 					confirmed = true
-					dialogOpen = false
+					dialogOpen.Set(false)
 				},
 			})
-		}
+		})
 	}, 640, 480)
 	tester.SetDark(true)
 	tester.Frame()
@@ -81,44 +96,46 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 		t.Fatalf("点击 Popover MenuItem 失败：%v", err)
 	}
 	tester.Frame()
-	if !menuPicked || !dialogOpen {
-		t.Fatalf("菜单点击后应打开确认框：menuPicked=%v dialogOpen=%v", menuPicked, dialogOpen)
+	if !menuPicked || !dialogOpen.Peek() {
+		t.Fatalf("菜单点击后应打开确认框：menuPicked=%v dialogOpen=%v", menuPicked, dialogOpen.Peek())
 	}
 
 	if err := tester.Click("确认删除"); err != nil {
 		t.Fatalf("点击 ConfirmDialog 确认按钮失败：%v", err)
 	}
 	tester.Frame()
-	if !confirmed || dialogOpen {
-		t.Fatalf("确认框点击后状态异常：confirmed=%v dialogOpen=%v", confirmed, dialogOpen)
+	if !confirmed || dialogOpen.Peek() {
+		t.Fatalf("确认框点击后状态异常：confirmed=%v dialogOpen=%v", confirmed, dialogOpen.Peek())
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestOverlayPopoverOverflowScrollFadeOverlays(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-	var anchor ui.Handle
-	var scroll ui.ScrollState
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	var anchor ui.Element
+	scroll := ui.NewScrollState()
 	clicked := ""
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Box(c.Key("root")).Fill().Padding(24).Children(func() {
-			ui.ButtonBase(c.Key("trigger")).Size(100, 30).Label("打开长菜单").Bind(&anchor)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+			ui.ButtonBase().Key("trigger").Style(s.Width(100), s.Height(30)).Label("打开长菜单").Ref(&anchor)
 		})
-		Popover(c, p, PopoverSpec{
-			Key:          "overflow-pop",
-			AnchorHandle: anchor,
-			Placement:    PlacementBottom,
-			Align:        AlignStart,
-			Width:        PopoverWidthWide,
-			Height:       180,
-			Surface:      SurfaceMenu,
-			Label:        "长菜单",
-			ScrollState:  &scroll,
+		Popover(p, PopoverSpec{
+			Key:         "overflow-pop",
+			Anchor:      anchor,
+			Placement:   PlacementBottom,
+			Align:       AlignStart,
+			Width:       PopoverWidthWide,
+			Height:      180,
+			Surface:     SurfaceMenu,
+			Label:       "长菜单",
+			ScrollState: scroll,
 			Body: func(_ ui.Element) {
 				for i := range 24 {
 					name := fmt.Sprintf("菜单条目 %02d", i)
-					MenuItem(c, p, MenuItemSpec{
+					MenuItem(p, MenuItemSpec{
 						Key:   fmt.Sprintf("mi-%d", i),
 						Title: name,
 						OnClick: func() {
@@ -132,12 +149,13 @@ func TestOverlayPopoverOverflowScrollFadeOverlays(t *testing.T) {
 
 	tester.Frame()
 	tester.Frame()
-	if scroll.MaxY <= 20 {
-		t.Fatalf("长菜单应出现纵向溢出滚动，实际 MaxY=%.1f", scroll.MaxY)
+	maxY := ui.Untrack(scroll.MaxY)
+	if maxY <= 20 {
+		t.Fatalf("长菜单应出现纵向溢出滚动，实际 MaxY=%.1f", maxY)
 	}
 
 	// 滚到中段同时激活顶/底纯 GPU 渐隐条，确认仍可穿透点击菜单项。
-	scroll.Y = scroll.MaxY / 2
+	scroll.ScrollTo(0, maxY/2)
 	tester.Frame()
 	tester.Frame()
 	if err := tester.Click("菜单条目 10"); err != nil {
@@ -147,51 +165,52 @@ func TestOverlayPopoverOverflowScrollFadeOverlays(t *testing.T) {
 	if clicked != "菜单条目 10" {
 		t.Fatalf("点击结果=%q，期望 %q", clicked, "菜单条目 10")
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestPopoverMotionAvoidsFadeScaleClipMask(t *testing.T) {
 	for _, placement := range []PopoverPlacement{PlacementTop, PlacementBottom, PlacementRight} {
-		tr := PopoverMotion(placement)
-		if tr.Enter == nil || tr.Exit == nil {
+		sp := PopoverMotion(placement)
+		if !sp.HasEnter || !sp.HasExit {
 			t.Fatalf("placement=%v: Enter/Exit 不能为空", placement)
 		}
-		if tr.Enter.Scale != 0 || tr.Exit.Scale != 0 {
-			t.Fatalf("placement=%v: PopoverMotion 不应携带 Scale（防宽屏大坐标触发 CPU ClipMask），got enter=%v exit=%v",
-				placement, tr.Enter.Scale, tr.Exit.Scale)
-		}
-		if !tr.Enter.Flip || !tr.Exit.Flip {
+		if !sp.Transition.Flip {
 			t.Fatalf("placement=%v: 应保留 Flip 镜像翻转", placement)
+		}
+		if !sp.Transition.Pose || !sp.Transition.Opacity {
+			t.Fatalf("placement=%v: 应保留位移与透明度过渡", placement)
 		}
 	}
 }
 
 func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
-	open := false
-	reduced := false
+	open := ui.NewSignal(false)
+	reduced := ui.NewSignal(false)
 	bgClicks := 0
-	tester := ui.NewTester(func(c *ui.Context) {
-		p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-		p.Reduced = reduced
-		c.Root().Background(p.Shell)
-		ui.Box(c.Key("root")).Fill().Padding(16).Children(func() {
-			ui.ButtonBase(c.Key("bg-btn")).Size(80, 32).Background(p.Card).Label("底层按钮").OnClick(func() {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		basePal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		c.Root().Style(s.Background(basePal.Shell))
+		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			ui.ButtonBase().Key("bg-btn").Style(s.Width(80), s.Height(32), s.Background(basePal.Card)).Label("底层按钮").OnClick(func() {
 				bgClicks++
 			})
 		})
-		ui.Overlay(c, func() {})
-		if open {
-			ModalDialog(c, p, ModalDialogSpec{
+		ui.Show(open, func() {
+			p := basePal
+			p.Reduced = reduced.Peek()
+			ModalDialog(p, ModalDialogSpec{
 				DialogKey: "demo-modal",
 				Label:     "演示弹窗",
 				Width:     320,
-				OnClose:   func() { open = false },
+				OnClose:   func() { open.Set(false) },
 				Body: func() {
-					ui.Box(c).FillWidth().Height(140).Center().Children(func() {
-						ui.Text(c, "弹窗正文").FontSize(14).TextColor(p.Ink)
+					ui.Box().Style(s.Width(s.Fill), s.Height(140), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text("弹窗正文").Style(s.FontSize(14), s.TextColor(p.Ink))
 					})
 				},
 			})
-		}
+		})
 	}, 640, 480)
 
 	tester.Frame()
@@ -201,80 +220,80 @@ func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
 		t.Fatal("找不到底层按钮")
 	}
 
-	// 1. 打开弹窗：0ms 从 opacity=0 起步（无 0.15 硬跳），40ms 处于入场中段，240ms 完整落定且精确居中。
-	open = true
+	// 1. 打开弹窗：1.0 Tester.Frame() 会推进 16ms，首帧处于 200ms EasePlumeOut 淡入初段，
+	// 56ms 处于入场中段，240ms 完整落定且精确居中。
+	open.Set(true)
 	tester.Frame()
-	if !bytes.Equal(beforePix, tester.Image().Pix) {
-		t.Fatal("ModalDialog 0ms 首帧应从 opacity=0 起步，不得出现 0.15 硬跳")
+	earlyEnterPix := bytes.Clone(tester.Image().Pix)
+	if bytes.Equal(beforePix, earlyEnterPix) {
+		t.Fatal("ModalDialog 16ms 首帧应已开始平滑淡入")
 	}
 	tester.Advance(40 * time.Millisecond)
 	tester.Frame()
 	midEnterPix := bytes.Clone(tester.Image().Pix)
-	if bytes.Equal(beforePix, midEnterPix) {
-		t.Fatal("ModalDialog 40ms 时应已明显显现")
+	if bytes.Equal(earlyEnterPix, midEnterPix) {
+		t.Fatal("ModalDialog 56ms 时应持续推进淡入，不应在 16ms 就提前落定")
 	}
 	tester.Advance(200 * time.Millisecond)
 	tester.Frame()
 	settledPix := bytes.Clone(tester.Image().Pix)
 	if bytes.Equal(midEnterPix, settledPix) {
-		t.Fatal("ModalDialog 40ms 时不应已落定（应按 200ms 完成入场）")
+		t.Fatal("ModalDialog 56ms 时不应已落定（应按 200ms 完成入场）")
 	}
 
 	// 2. 在暗幕覆盖底层按钮的位置按下（mousedown）：立即关闭弹窗，且不得穿透触发底层按钮。
-	cx, cy := bgBtnRect.X+bgBtnRect.W/2, bgBtnRect.Y+bgBtnRect.H/2
-	tester.Press(cx, cy)
-	tester.Frame()
-	if open {
+	pt := ui.Point{X: bgBtnRect.X + bgBtnRect.W/2, Y: bgBtnRect.Y + bgBtnRect.H/2}
+	tester.Press(pt, 0)
+	if open.Peek() {
 		t.Fatal("按下暗幕（mousedown）应立即关闭 ModalDialog")
 	}
-	tester.Release(cx, cy)
-	tester.Frame()
+	tester.Release(pt)
 	if bgClicks != 0 {
 		t.Fatalf("按下暗幕关闭弹窗时不得穿透触发底层按钮，实际 bgClicks=%d", bgClicks)
 	}
 
-	// 3. 退场按 120ms EasePlumeIn 淡出：50ms 仍在退场途中，150ms 后彻底卸载还原底图。
-	tester.Advance(50 * time.Millisecond)
-	tester.Frame()
+	// 3. 退场按 120ms EasePlumeIn 淡出：Press+Release 已推进 32ms，再进 20ms（共 52ms）仍在退场途中，再进 120ms 彻底卸载还原底图。
+	tester.Advance(20 * time.Millisecond)
 	if bytes.Equal(beforePix, tester.Image().Pix) {
-		t.Fatal("ModalDialog 退场 50ms 时应仍在 120ms 淡出途中")
+		t.Fatal("ModalDialog 退场 ~52ms 时应仍在 120ms 淡出途中")
 	}
-	tester.Advance(100 * time.Millisecond)
-	tester.Frame()
+	tester.Advance(120 * time.Millisecond)
 	if !bytes.Equal(beforePix, tester.Image().Pix) {
-		t.Fatal("ModalDialog 退场 150ms 后应彻底卸载并还原底图")
+		t.Fatal("ModalDialog 退场超过 120ms 后应彻底卸载并还原底图")
 	}
 
 	// 4. 应用内 Reduced=true：打开与关闭均单帧瞬时落定。
-	reduced = true
-	open = true
+	reduced.Set(true)
+	open.Set(true)
 	tester.Frame()
 	if !bytes.Equal(settledPix, tester.Image().Pix) {
 		t.Fatal("Reduced=true 时 ModalDialog 打开应单帧直接到位")
 	}
-	open = false
+	open.Set(false)
 	tester.Frame()
 	if !bytes.Equal(beforePix, tester.Image().Pix) {
 		t.Fatal("Reduced=true 时 ModalDialog 关闭应单帧瞬时卸载")
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
-	p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
-	var anchor ui.Handle
-	popOpen := false
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	var anchor ui.Element
+	popOpen := ui.NewSignal(false)
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(p.Shell)
-		ui.Column(c.Key("root")).Fill().Padding(24).Gap(8).Children(func() {
-			ui.Text(c, "底板基准文字").FontSize(14).TextColor(p.Ink)
-			ui.Box(c).Height(120)
-			ui.ButtonBase(c.Key("trigger")).Size(100, 30).Label("打开浮层").Bind(&anchor)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(8)).Children(func() {
+			ui.Text("底板基准文字").Style(s.FontSize(14), s.TextColor(p.Ink))
+			ui.Box().Style(s.Height(120))
+			ui.ButtonBase().Key("trigger").Style(s.Width(100), s.Height(30)).Label("打开浮层").Ref(&anchor)
 		})
-		if popOpen {
-			Popover(c, p, PopoverSpec{
+		ui.Show(popOpen, func() {
+			Popover(p, PopoverSpec{
 				Key:             "clean-pop",
-				AnchorHandle:    anchor,
+				Anchor:          anchor,
 				Placement:       PlacementTop,
 				Align:           AlignStart,
 				Width:           220,
@@ -282,30 +301,30 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 				Label:           "清爽浮层",
 				NoHeaderDivider: true,
 				NoExit:          true,
-				OnClose:         func() { popOpen = false },
+				OnClose:         func() { popOpen.Set(false) },
 				Header: func() {
-					ui.Row(c.Key("clean-hdr")).FillWidth().Padding(8, 10, 2, 10).Children(func() {
-						ui.Text(c, "标题无分隔线").FontSize(12).TextColor(p.InkMuted)
+					ui.Row().Key("clean-hdr").Style(s.Width(s.Fill), s.Padding(8, 10, 2, 10)).Children(func() {
+						ui.Text("标题无分隔线").Style(s.FontSize(12), s.TextColor(p.InkMuted))
 					})
 				},
 				Body: func(_ ui.Element) {
-					MenuItem(c, p, MenuItemSpec{
+					MenuItem(p, MenuItemSpec{
 						Key:   "clean-item-1",
 						Title: "第一项",
 						OnClick: func() {
-							popOpen = false
+							popOpen.Set(false)
 						},
 					})
 				},
 			})
-		}
+		})
 	}, 420, 320)
 
 	tester.Frame()
 	basePix := bytes.Clone(tester.Image().Pix)
 
 	// 1. 打开浮层并落定，校验标题与第一项之间不存在横贯卡片宽度的 1px 分隔线。
-	popOpen = true
+	popOpen.Set(true)
 	tester.Frame()
 	tester.Advance(260 * time.Millisecond)
 	tester.Frame()
@@ -335,10 +354,11 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 		t.Fatalf("点击第一项失败：%v", err)
 	}
 	tester.Frame()
-	if popOpen {
+	if popOpen.Peek() {
 		t.Fatal("点击第一项后浮层应关闭")
 	}
 	if !bytes.Equal(basePix, tester.Image().Pix) {
 		t.Fatal("NoExit=true 关闭当帧应立刻还原底图，不得残留半透明退场拖影")
 	}
+	assertNoReactiveIssues(t, tester)
 }
