@@ -107,6 +107,7 @@ func Run() {
 				DisplayName: displayName,
 				RelayNotice: relayNotice,
 			}
+			a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
 		})
 	})
 	a.RT.IsStewardActiveFn = func() bool {
@@ -276,6 +277,7 @@ func Run() {
 		go watchGateway(appCtx, dataDir, a.RT, func(gateway magpie.Gateway, readErr error) {
 			if readErr != nil {
 				a.GatewayError = readErr.Error()
+				a.Signals.Notify(kit.DomainSettings, kit.DomainComposer, kit.DomainOverlays)
 				return
 			}
 			a.GatewayError = ""

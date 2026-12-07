@@ -6,8 +6,6 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
-
 	chatcomposer "plume/internal/app/chat/composer"
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
@@ -32,6 +30,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -41,9 +40,9 @@ import (
 func (a *app) wireChatHosts() {
 	s := &a.App
 	notifyPopout := bind0(s, deskwin.NotifyPopoutWindows)
-	openFilePreview := func(c *ui.Context, path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, c, path) }
-	openFilePreviewAtLine := func(c *ui.Context, filePath string, line int) {
-		panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, c, filePath, line)
+	openFilePreview := func(path string) { panelpreview.OpenFilePreview(s, &a.panels.preview, path) }
+	openFilePreviewAtLine := func(filePath string, line int) {
+		panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, filePath, line)
 	}
 	mediaThumb := bind2R2(s, deskmedia.MediaThumbBitmapState)
 	hasModalBackdrop := func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) }
@@ -52,11 +51,11 @@ func (a *app) wireChatHosts() {
 	reqEditResend := func(app *state.App, sid string, msg *state.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {
 		turnhost.RequestEditResendWithFilesFor(app, &a.turnHost, sid, msg, edited, fb)
 	}
-	simpleRevertFor := func(c *ui.Context, sid string, msg *state.ChatMessage, isLastUser bool) {
-		sessionops.RequestRevertMessageSimpleFor(s, c, sid, msg, isLastUser, func(c *ui.Context) { sessionops.ConfirmRevertMessage(s, c) })
+	simpleRevertFor := func(sid string, msg *state.ChatMessage, isLastUser bool) {
+		sessionops.RequestRevertMessageSimpleFor(s, sid, msg, isLastUser, func() { sessionops.ConfirmRevertMessage(s) })
 	}
-	reqRevertFor := func(c *ui.Context, sid string, msg *state.ChatMessage, isLastUser bool) {
-		turnhost.RequestRevertWithFilesFor(s, c, sid, msg, isLastUser, simpleRevertFor)
+	reqRevertFor := func(sid string, msg *state.ChatMessage, isLastUser bool) {
+		turnhost.RequestRevertWithFilesFor(s, sid, msg, isLastUser, simpleRevertFor)
 	}
 
 	a.chat.filelink = chatfilelink.Host{
@@ -88,60 +87,60 @@ func (a *app) wireChatHosts() {
 		OpenMarkdownImageLightbox: func(sid, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
 			deskmedia.OpenMarkdownImageLightbox(s, sid, paneID, cwd, msgID, clickedDest, clickedAlt)
 		},
-		OpenSingleMarkdownImageLightbox: bind4(s, deskoverlays.OpenSingleMarkdownImageLightbox),
+		OpenSingleMarkdownImageLightbox: bind3(s, deskoverlays.OpenSingleMarkdownImageLightbox),
 		OpenURL:                         a.openURL,
 		RecordNativeUIDiagnostic: func(sid, blockKey, message string) {
 			shellbuiltin.RecordNativeUIDiagnostic(s, sid, blockKey, message)
 		},
-		RunCommandInTerminal: func(c *ui.Context, raw string) { panelterminal.RunCommandInTerminal(s, &a.panels.terminal, c, raw) },
+		RunCommandInTerminal: func(raw string) { panelterminal.RunCommandInTerminal(s, &a.panels.terminal, raw) },
 		SaveNativeUIState:    bind3(s, turnhost.SaveNativeUIState),
-		SendChoiceCardMessage: func(c *ui.Context, cardKey, text string) {
-			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, c, s.CurrentID, cardKey, text)
+		SendChoiceCardMessage: func(cardKey, text string) {
+			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, s.CurrentID, cardKey, text)
 		},
-		SendChoiceCardMessageFor: func(c *ui.Context, sid, cardKey, text string) {
-			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, c, sid, cardKey, text)
+		SendChoiceCardMessageFor: func(sid, cardKey, text string) {
+			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, sid, cardKey, text)
 		},
-		SendNativeUIMessage: func(c *ui.Context, sid, key, disp, model string) bool {
-			return turnhost.SendNativeUIMessage(s, &a.turnHost, c, sid, key, disp, model)
+		SendNativeUIMessage: func(sid, key, disp, model string) bool {
+			return turnhost.SendNativeUIMessage(s, &a.turnHost, sid, key, disp, model)
 		},
 	}
 	a.chat.cards = chattranscript.CardsHost{
-		BuildMarkdown: func(c *ui.Context, key, text, docDir string, p theme.Palette) {
-			chatmd.BuildDocumentMarkdown(s, &a.chat.markdown, c, key, text, docDir, p)
+		BuildMarkdown: func(key, text, docDir string, p theme.Palette) {
+			chatmd.BuildDocumentMarkdown(s, &a.chat.markdown, key, text, docDir, p)
 		},
 		CarryOnSession:        a.turns.CarryOnSession,
 		ContinueCurrent:       continueCurrent,
 		ContinueSession:       continueSession,
 		MediaThumbBitmapState: mediaThumb,
 		OpenFilePreview:       openFilePreview,
-		OpenReviewPanel: func(c *ui.Context, sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
-			panelpreview.OpenReviewPanel(s, &a.panels.preview, c, sid, cwd, turnKey, title, singleFile, sum)
+		OpenReviewPanel: func(sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
+			panelpreview.OpenReviewPanel(s, &a.panels.preview, sid, cwd, turnKey, title, singleFile, sum)
 		},
 		OpenSession:      a.sessions.OpenSession,
 		PlumeEditorTheme: bind2R(s, chatmd.PlumeEditorTheme),
 		RequestDeliveryUndo: func(sid, cwd, turnKey, singlePath string, changeIDs []string) {
 			turnhost.RequestDeliveryUndo(s, sid, cwd, turnKey, singlePath, changeIDs)
 		},
-		RetryTurnFromTodo: func(_ *ui.Context) { a.Overlays.RetryConfirm = true },
+		RetryTurnFromTodo: func() { a.Overlays.RetryConfirm = true; a.Signals.Notify(kit.DomainOverlays) },
 		StopCurrent:       a.turns.StopCurrent,
 		StopSession:       a.turns.StopSession,
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown,
-		BuildThinkingBlock: func(c *ui.Context, sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
-			chattranscript.BuildThinkingBlock(s, &a.chat.transcript, c, sv, m, live, p)
+		BuildThinkingBlock: func(sv *state.SessionView, m *state.ChatMessage, live bool, p theme.Palette) {
+			chattranscript.BuildThinkingBlock(s, &a.chat.transcript, sv, m, live, p)
 		},
 		EffectivePermission:    bind0R3(s, sidebarproj.EffectivePermission),
 		EffectivePermissionFor: a.turns.EffectivePermissionFor,
 		HasAnyOverlayOpen:      a.hasAnyOverlayOpen,
 		HasModalBackdropOpen:   hasModalBackdrop,
 		OpenFilePreview:        openFilePreview,
-		OpenPlanPanel: func(c *ui.Context, sid, reqID, title, filePath, md string) {
-			panelplan.OpenPlanPanel(s, &a.panels.plan, c, sid, reqID, title, filePath, md)
+		OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
+			panelplan.OpenPlanPanel(s, &a.panels.plan, sid, reqID, title, filePath, md)
 		},
 		OpenSession:             a.sessions.OpenSession,
-		OpenTasksPanel:          func(c *ui.Context, id string) { panelframe.OpenTasksPanel(s, &a.panels.frame, c, id) },
-		PanelFocusWithin:        func(c *ui.Context) bool { return panelframe.PanelFocusWithin(s, c) },
+		OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(s, &a.panels.frame, id) },
+		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(s) },
 		RefreshProjectConfigFor: func(cwd string) { sidebarproj.RefreshProjectConfigFor(s, &a.sidebar.projects, cwd) },
 		ResolveAskUser:          func(id string, reply statewf.AskUserReply) { turnhost.ResolveAskUser(s, id, reply) },
 		ResolvePlanApproval:     func(id string, reply statewf.PlanReply) { turnhost.ResolvePlanApproval(s, id, reply) },
@@ -149,8 +148,8 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.running = chatrun.Host{
 		ModelMenu: &a.chat.modelmenu,
-		BuildComposer: func(c *ui.Context, p theme.Palette, centered bool) {
-			chatcomposer.BuildComposer(s, &a.chat.composer, c, p, centered)
+		BuildComposer: func(p theme.Palette, centered bool) {
+			chatcomposer.BuildComposer(s, &a.chat.composer, p, centered)
 		},
 	}
 	a.chat.composer = chatcomposer.Host{
@@ -158,8 +157,8 @@ func (a *app) wireChatHosts() {
 		Running:                   &a.chat.running,
 		Tools:                     &a.chat.tools,
 		Cards:                     &a.chat.cards,
-		BuildSetupStatusBar:       bind2(s, setdialog.BuildSetupStatusBar),
-		BuildComposerExtWidgets:   func(c *ui.Context, p theme.Palette) { turnhost.BuildComposerExtWidgets(s, &a.turnHost, c, p) },
+		BuildSetupStatusBar:       bind1(s, setdialog.BuildSetupStatusBar),
+		BuildComposerExtWidgets:   func(p theme.Palette) { turnhost.BuildComposerExtWidgets(s, &a.turnHost, p) },
 		BuildComposerWorkspaceBar: bindOverlay2(s, &a.sidebar.projects, sidebarproj.BuildComposerWorkspaceBar),
 		EffectivePermissionLabelFor: func(m locales.Messages, cwd string) string {
 			eff, _, _ := a.turns.EffectivePermissionFor(cwd)
@@ -172,7 +171,7 @@ func (a *app) wireChatHosts() {
 		RemoveQuote:                 a.sessions.RemoveQuote,
 		MediaThumbBitmapState:       mediaThumb,
 		OpenFilePreview:             openFilePreview,
-		CopyImageToClipboard:        bind2R(s, deskmedia.CopyMediaImageToClipboard),
+		CopyImageToClipboard:        a.copyMediaImageToClipboard,
 		CurrentScopeRoots: func() []string {
 			scope := sidebarproj.CurrentScope(s)
 			var roots []string
@@ -203,8 +202,8 @@ func (a *app) wireChatHosts() {
 		SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
 		StopSession:                   a.turns.StopSession,
 		StopCurrent:                   a.turns.StopCurrent,
-		TogglePlanModeFor:             bind2(s, turnhost.TogglePlanModeFor),
-		TogglePlanMode:                func(c *ui.Context) { turnhost.TogglePlanModeFor(s, c, s.CurrentID) },
+		TogglePlanModeFor:             bind1(s, turnhost.TogglePlanModeFor),
+		TogglePlanMode:                func() { turnhost.TogglePlanModeFor(s, s.CurrentID) },
 		MoveQueueItem:                 a.turns.MoveQueueItem,
 		PromoteQueueItemToSteer:       a.turns.PromoteQueueItemToSteer,
 		SendQueueItemNow:              a.turns.SendQueueItemNow,
@@ -224,8 +223,8 @@ func (a *app) wireChatHosts() {
 		HasAnyOverlayOpen:      a.hasAnyOverlayOpen,
 		AttachFilePathsFor:     a.sessions.AttachFilePathsFor,
 		AttachFilePaths:        a.sessions.AttachFilePaths,
-		BuildEnvironmentCard: func(c *ui.Context, sv *state.SessionView, width float32, p theme.Palette) {
-			deskoverlays.BuildEnvironmentCard(s, &a.desktop.overlays, c, sv, width, p)
+		BuildEnvironmentCard: func(sv *state.SessionView, width float32, p theme.Palette) {
+			deskoverlays.BuildEnvironmentCard(s, &a.desktop.overlays, sv, width, p)
 		},
 		OpenSession:     a.sessions.OpenSession,
 		ContinueSession: continueSession,
@@ -234,9 +233,9 @@ func (a *app) wireChatHosts() {
 			sessionops.RetryLastTurnFor(s, &a.chat.modelmenu, sid, a.turns.TruncateAndRunTurn)
 		},
 		RequestRevertMessageFor: reqRevertFor,
-		RequestRevertMessage:    func(c *ui.Context, msg *state.ChatMessage, isLastUser bool) { reqRevertFor(c, "", msg, isLastUser) },
-		BeginInlineEditFor:      func(c *ui.Context, sid string, msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, c, sid, msg) },
-		BeginInlineEdit:         func(c *ui.Context, msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, c, "", msg) },
+		RequestRevertMessage:    func(msg *state.ChatMessage, isLastUser bool) { reqRevertFor("", msg, isLastUser) },
+		BeginInlineEditFor:      func(sid string, msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, sid, msg) },
+		BeginInlineEdit:         func(msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, "", msg) },
 		ForkAtMessageFor: func(sid string, msg *state.ChatMessage) {
 			sessionops.ForkAtMessageFor(s, sid, msg, a.sessions.OpenSession)
 		},

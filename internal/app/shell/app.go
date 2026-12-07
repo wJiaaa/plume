@@ -47,6 +47,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
@@ -126,7 +127,7 @@ type app struct {
 	frameVisibleCodeBlocks map[string]map[string]struct{}
 	pluginRT               atomic.Pointer[pluginruntime.Runtime]
 	mainWin                atomic.Pointer[mygo.Window]
-	buildBackdropLayer     func(c *ui.Context, p theme.Palette, scope string)
+	buildBackdropLayer     func(p theme.Palette, scope string)
 	claimStewardFn         func(pluginID string) error
 	stopStewardFn          func()
 }
@@ -145,7 +146,10 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		OnPrefsWriteErr: func(err error) {
 			message := locales.ErrorPrefsSaveFailed(err.Error())
 			if a != nil && a.RT != nil {
-				a.RT.Dispatch(func() { a.ErrorText = message })
+				a.RT.Dispatch(func() {
+					a.ErrorText = message
+					a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+				})
 			}
 		},
 		InitialConfig: state.RuntimeConfig{
@@ -201,7 +205,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		a.MagpieFallback.Restore(setproviders.ParseModelRefString(pref.PreMagpieModel))
 	}
 	rt.AlwaysAllow.SetOnChange(func() {
-		rt.Dispatch(func() {})
+		rt.Dispatch(func() { a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays) })
 	})
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.FileChanges = rt.FileChanges
@@ -361,8 +365,8 @@ func (a *app) installedPluginMetaMap() map[string]turnhost.InstalledPluginMeta {
 
 func installScrollGestureBridge() func() {
 	stopMon := platform.InstallMacScrollPhaseMonitor()
-	restore := anim.SetScrollGestureResolver(func(ev ui.InputEvent) anim.ScrollGestureInfo {
-		m, ok := platform.LookupMacScrollWheelMeta(ev.Time, ev.DX, ev.DY, ev.Precise, ev.Momentum)
+	restore := anim.SetScrollGestureResolver(func(ev ui.ScrollEvent) anim.ScrollGestureInfo {
+		m, ok := platform.LookupMacScrollWheelMeta(time.Now(), ev.DX, ev.DY, ev.Precise, ev.Momentum)
 		if !ok {
 			return anim.ScrollGestureInfo{Precise: ev.Precise}
 		}

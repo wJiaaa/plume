@@ -25,6 +25,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -43,7 +44,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		ResolveRequestFn:   a.resolvePluginUIRequest,
 		ResolveMediaFileFn: func(_, _, mediaRef string) (string, string, error) { return mediaStore.ResolveMediaFile(mediaRef) },
 		SessionIDFn:        a.RT.CurrentSessionID,
-		OnInvalidate:       func() { a.RT.Dispatch(func() {}) },
+		OnInvalidate:       func() { a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainPlugins, kit.DomainPanel, kit.DomainChat) }) },
 		OnError:            func(pluginID string, err error) { log.Printf("pluginui %s error: %v", pluginID, err) },
 		OnErrorToast:       func(msg string) { a.RT.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) }) },
 	})
@@ -87,7 +88,10 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		cmdBridge.invalidate()
 		extUI.InvalidateCatalogCache()
 		if rt != nil {
-			rt.Dispatch(func() { turnhost.InvalidateExtensionsHubCache(&a.App) })
+			rt.Dispatch(func() {
+				turnhost.InvalidateExtensionsHubCache(&a.App)
+				a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar, kit.DomainSettings)
+			})
 		}
 	})
 	unregUI, unregCmd, unsubObs := func() {}, func() {}, func() {}
@@ -104,7 +108,10 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	}
 	pluginRT.AttachToolLineRules(func(owner string, rules []uischema.ToolLineRule) {
 		if copied := slices.Clone(rules); rt != nil {
-			rt.PostUI(func() { a.PluginSurfaces.SetToolLineRules(owner, copied) })
+			rt.PostUI(func() {
+				a.PluginSurfaces.SetToolLineRules(owner, copied)
+				a.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+			})
 		}
 	})
 	pluginRT.AttachSkinManifests(func(owner string, skins []uischema.SkinManifest) {
@@ -121,10 +128,16 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			converted = append(converted, items...)
 		}
 		a.SkinStudio.Store.SetExternalSkins(owner, converted)
+		if rt != nil {
+			rt.PostUI(func() { a.Signals.Notify(kit.DomainTheme, kit.DomainPlugins) })
+		}
 	})
 	pluginRT.AttachReplyTransformRules(func(owner string, rules []uischema.ReplyTransformRule) {
 		if copied := slices.Clone(rules); rt != nil {
-			rt.PostUI(func() { a.PluginSurfaces.SetReplyTransformRules(owner, copied) })
+			rt.PostUI(func() {
+				a.PluginSurfaces.SetReplyTransformRules(owner, copied)
+				a.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+			})
 		}
 	})
 	chattools.SetToolLineEvaluator(func(toolName, lang string, args, details map[string]any) (string, string, string, []chattools.ToolLineExpandField, bool) {
@@ -245,7 +258,7 @@ func (a *app) handlePluginHostAction(ctx context.Context, pluginID string, act u
 			actErr, res["url"] = a.openURL(rawURL, pstr("sessionId"), true), rawURL
 		case uischema.HostActionOpenPanel:
 			kind := a.resolveHostPanelKind(pluginID, cmp.Or(target, pstr("panel", "kind")))
-			panelframe.LaunchPanelKind(&a.App, &a.panels.frame, nil, kind)
+			panelframe.LaunchPanelKind(&a.App, &a.panels.frame, kind)
 			res["panel"] = string(kind)
 		case uischema.HostActionClosePanel:
 			a.closeHostPanelTarget(pluginID, cmp.Or(target, pstr("panel", "kind")))
@@ -327,12 +340,12 @@ func (a *app) resolveHostPanelKind(pluginID, target string) state.PanelTabKind {
 }
 func (a *app) closeHostPanelTarget(pluginID, target string) {
 	if target == "" && a.Panels.PanelOpen {
-		panelframe.TogglePanel(&a.App, &a.panels.frame, nil)
+		panelframe.TogglePanel(&a.App, &a.panels.frame)
 		return
 	}
 	for _, tab := range slices.Clone(a.Panels.PanelTabs) {
 		if tab != nil && (string(tab.Kind) == target || string(tab.Kind) == "ext:"+pluginID+":"+target) {
-			panelframe.ClosePanelTab(&a.App, &a.panels.frame, nil, tab.Id)
+			panelframe.ClosePanelTab(&a.App, &a.panels.frame, tab.Id)
 		}
 	}
 }
@@ -374,7 +387,7 @@ func (b *externalCommandMentionBridge) MentionItems(req stateplugins.MentionQuer
 				items = append(items, stateplugins.MentionItem{ID: "ext:" + r.PluginID + ":" + cmp.Or(r.ID, r.Label), InsertText: cmp.Or(r.InsertText, "@"+r.Label), Title: r.Label, Subtitle: cmp.Or(r.Description, r.PluginID), Category: cmp.Or(r.Kind, r.PluginID), Icon: icons.Puzzle, Priority: 100})
 			}
 			b.mentionCache.Store(&extMentionSnapshot{key: key, at: time.Now(), items: items})
-			rt.Dispatch(func() {})
+			rt.Dispatch(func() { b.app.Signals.Notify(kit.DomainComposer) })
 		})
 	}
 	if snap != nil && snap.key == key {

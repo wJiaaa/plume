@@ -1,10 +1,11 @@
-// view.go 负责主窗口根视图装配，协调活动栏、侧栏、对话主区、插件舞台布局、右侧面板与全局浮层。
+// view.go 负责主窗口根视图一次挂载装配，协调活动栏、侧栏、对话主区、插件舞台布局、右侧面板与全局浮层。
 package shell
 
 import (
 	"runtime"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
@@ -12,380 +13,386 @@ import (
 	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
+	panelskinstudio "plume/internal/app/panel/skinstudio"
 	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state/anim"
-	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
-func (a *app) view(c *ui.Context) {
-	a.ResetVisibleChildPanes()
-	panelframe.FlushPendingPanelHeaderActions(&a.App, &a.panels.frame, c)
+type shellLayoutSnap struct {
+	winW, winH, sidebarW, maxSidebarW, panelW, minPanelW, maxPanelW, panelToggleRight, panelTogglePad, topInsetH, headerStart, headerEnd, navStartX, collapsedPad float32
+	bar                                                                                                                                                           ui.TitleBar
+	narrowDrawer, inlineSidebarOpen, panelOpen, wantPanelMax, inExtensions, inStandalonePage                                                                      bool
+	railPageID                                                                                                                                                    string
+}
 
-	// 把后台或事件里排队的 Toast 冲进 MyGo 原生 Toast 管理器；首次欢迎引导期间暂缓展示后台告警 Toast。
-	if !a.Overlays.OnboardingOpen && len(a.PendingToasts) > 0 {
-		for _, t := range a.PendingToasts {
-			c.AddToast(t)
+type shellFrameGeom struct {
+	openProgress, inlineOpen, leftInset, curSidebarW, frameInnerW, stageW, stageH, chatPadRight, titlePadLeft, panelTopLeftPad float32
+	slide                                                                                                                      panelSlideLayout
+	geom                                                                                                                       panelHorizontalGeometry
+}
+
+type shellViewState struct {
+	hasHeaderBar                     bool
+	vibrancy                         ui.Reader[bool]
+	layoutMemo                       *ui.Memo[shellLayoutSnap]
+	geomMemo                         *ui.Memo[shellFrameGeom]
+	sidebarDragW, panelDragW         *ui.Signal[float32]
+	sidebarEdge, panelEdge           *ui.Signal[bool]
+	sidebarEdgeAlpha, panelEdgeAlpha ui.Reader[float32]
+}
+
+func (a *app) view() {
+	c := ui.Current()
+	palRes := panelskinstudio.NewThemeResolver(&a.App, &a.panels.skinstudio)
+
+	ui.Effect(func() {
+		a.watchDomains(kit.DomainOverlays)
+		if !a.Overlays.OnboardingOpen && len(a.PendingToasts) > 0 {
+			for _, t := range a.PendingToasts {
+				c.AddToast(t)
+			}
+			a.PendingToasts = a.PendingToasts[:0]
 		}
-		a.PendingToasts = a.PendingToasts[:0]
-	}
+	})
+	ui.Effect(func() {
+		a.watchDomains(kit.DomainPanel, kit.DomainPlugins)
+		panelframe.FlushPendingPanelHeaderActions(&a.App, &a.panels.frame)
+	})
+	ui.Effect(func() {
+		a.watchDomains(kit.DomainOverlays, kit.DomainSettings, kit.DomainPlugins, kit.DomainLayout)
+		a.syncPluginUIFrame(palRes.Get())
+	})
+	a.registerGlobalShortcuts()
 
-	p, uiFont := a.resolveWindowPaletteAndFont(c)
-	anim.ApplyPlumeThemeContextWithFont(c, p, uiFont)
-
-	m := locales.In(c.Locale())
-	railPage := a.resolveActiveRailPage(m)
-	prevRailPage := a.Overlays.ActivePluginRailPage
-	a.handleGlobalShortcuts(c)
-	if a.Overlays.ActivePluginRailPage != prevRailPage || a.AgentRuntime.SidebarNav.IsExtensions() {
-		railPage = a.resolveActiveRailPage(m)
-	}
-	// 先于所有页面分支（扩展中心/插件独立页/聊天/面板）同步主题与分层模态遮挡，避免首帧穿透与独立页漏同步。
-	a.syncPluginUIFrame(p)
-
-	// 窗口启用系统材质时外圈铺半透明 windowTint（过渡期柔和缓冲系统毛玻璃切换），避免在 app-root 上重复铺底把透明度叠深；
-	// 合体圆角卡片（sidebar + chat + panel）保持不透明。
-	outerBg := p.WindowOuterColor(c.Vibrancy())
-	rootEl := c.Root().Background(outerBg).ObserveInput(func(ev ui.InputEvent) {
+	vibrancy := c.Vibrancy()
+	rootEl := c.Root().Style(s.Background(func() s.Color { return palRes.Get().WindowOuterColor(vibrancy.Get()) })).ObserveInput(func(ev ui.InputEvent) {
 		a.Overlays.ShiftHeld = ev.Mods&ui.Shift != 0
 		chattranscript.ObserveSelectionQuoteRootInput(&a.App, ev)
 	})
-	if p.BackdropAlpha > kit.ThemeTransitionSnapEpsilon {
-		rootEl.Draw(func(painter *ui.Painter, r ui.Rect) {
+	rootEl.Draw(func(painter *ui.Painter, r ui.Rect) {
+		if p := palRes.Peek(); p.BackdropAlpha > kit.ThemeTransitionSnapEpsilon {
 			p.DrawWindowBackdrop(painter, r)
-		})
-	}
-	bar := c.TitleBar()
+		}
+	})
+	ui.Watch(func() float32 { return palRes.Get().BackdropAlpha }, func(_, _ float32) { rootEl.Repaint() })
+
+	vs := a.initShellViewState(c, palRes, vibrancy)
+	ui.Dynamic(func() {
+		p, m := palRes.Get(), locales.In(c.Locale())
+		a.buildShellBody(p, m, vs)
+		deskoverlays.BuildGlobalOverlays(&a.App, &a.desktop.overlays, p, vs.layoutMemo.Peek().topInsetH)
+		deskonboarding.BuildOnboardingLayer(&a.App, &a.desktop.onboarding, &a.onboarding, p)
+	})
+}
+
+func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy ui.Reader[bool]) *shellViewState {
 	hasHeaderBar := runtime.GOOS != "darwin"
-	winW, winH := c.Size()
-	a.Overlays.LastWinW = winW
-	var stage stateplugins.StageLayoutContributor
-	if a.RT.Plugins != nil {
-		stage = a.RT.Plugins.ActiveStageLayout()
-	}
-	narrowDrawer := winW > 0 && winW < kit.CompactWindowWidth
-	inlineSidebarOpen := a.SidebarOpen && !narrowDrawer
-	target := float32(0)
-	if inlineSidebarOpen {
-		target = 1
-	}
-	panelTarget := float32(0)
-	if a.Panels.PanelOpen {
-		panelTarget = 1
-	}
-	wantPanelMax := a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized
-	maxTarget := float32(0)
-	if wantPanelMax {
-		maxTarget = 1
-	}
-	sidebarW, maxSidebarW := sidebarrail.SidebarWidthFor(&a.App, winW)
-	panelToggleRight := max(kit.CardInset+8, bar.Right+8)
-	panelTogglePad := max(kit.PanelToggleRoom, bar.Right+8+28+6-kit.CardInset)
-	inExtensions := a.AgentRuntime.SidebarNav.IsExtensions()
-	inStandalonePage := inExtensions || railPage != nil
-	type standaloneDrawerGuard struct{ standalone, narrow bool }
-	guard := ui.Local(c.Root(), "standalone-drawer-guard", func() standaloneDrawerGuard { return standaloneDrawerGuard{} })
-	if inStandalonePage && narrowDrawer && (!guard.standalone || !guard.narrow) && a.SidebarOpen {
-		a.SidebarOpen = false
-	}
-	*guard = standaloneDrawerGuard{standalone: inStandalonePage, narrow: narrowDrawer}
-	pageToolbarFn := a.resolvePageToolbarFn(c, p, m, railPage)
-	effectiveInlineOpen := func(openProgress float32) float32 {
-		if narrowDrawer {
-			return 0
+	winSize, barSig := c.Size(), c.TitleBar()
+	sidebarDragW, sidebarEdge := ui.NewSignal(float32(0)), ui.NewSignal(false)
+	panelDragW, panelEdge := ui.NewSignal(float32(0)), ui.NewSignal(false)
+	inlineMetrics := func(ls shellLayoutSnap, openP float32) (inlineOpen, curSideW, leftInset float32) {
+		if !ls.narrowDrawer {
+			inlineOpen = openP
 		}
-		return openProgress
-	}
-	leftCardInset := func(inlineOpen float32) float32 {
-		return kit.CardInset * (1 - inlineOpen)
-	}
-	isSingleStacked := func(topInsetH, openProgress float32, maximized bool) bool {
-		if inStandalonePage || winW <= 0 {
-			return false
-		}
-		inlineOpen := effectiveInlineOpen(openProgress)
-		curSideW := kit.SplitShellWidth(sidebarW, inlineOpen)
-		leftInset := leftCardInset(inlineOpen)
-		return panelframe.ShouldStackSinglePanel(&a.App, max(float32(0), winW-curSideW-leftInset-kit.CardInset), max(float32(0), winH-topInsetH-kit.CardInset-2), maximized)
+		return inlineOpen, kit.SplitShellWidth(ls.sidebarW, inlineOpen), kit.CardInset * (1 - inlineOpen)
 	}
 
-	buildUnifiedFrame := func(topInsetH, sidebarWidth, openProgress float32, sidebarEdgeActive bool, panelWidth float32, slide panelSlideLayout, panelEdgeActive bool, chatPadRight float32, chatContent func()) {
-		inlineOpen := effectiveInlineOpen(openProgress)
-		leftInset := leftCardInset(inlineOpen)
-		curSidebarW := kit.SplitShellWidth(sidebarWidth, inlineOpen)
-		var frameInnerW, stageW, stageH float32
-		if winW > 0 {
-			frameInnerW = max(float32(1), winW-curSidebarW-leftInset-kit.CardInset-2)
+	layoutMemo := ui.NewMemo(func() shellLayoutSnap {
+		a.watchDomains(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins)
+		_, _ = sidebarDragW.Get(), panelDragW.Get()
+		sz, bar := winSize.Get(), barSig.Get()
+		winW, winH := sz.Width, sz.Height
+		narrowDrawer := winW > 0 && winW < kit.CompactWindowWidth
+		inlineOpen := a.SidebarOpen && !narrowDrawer
+		sidebarW, maxSidebarW := sidebarrail.SidebarWidthFor(&a.App, winW)
+		panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.App, winW, sidebarW*boolToFloat32(inlineOpen))
+		inExtensions := a.AgentRuntime.SidebarNav.IsExtensions()
+		railPage, railPageID := a.resolveActiveRailPage(locales.In(c.Locale())), ""
+		if railPage != nil {
+			railPageID = a.Overlays.ActivePluginRailPage
 		}
-		if slide.singleStacked {
-			panelEdgeActive = false
+		topBase := kit.MainToolbarHeight
+		if hasHeaderBar {
+			topBase = kit.NativeHeaderHeight
 		}
-		geom := slide.horizontalGeometry(frameInnerW, 0, panelWidth)
-		curPanelW := geom.curPanelW
-		if !slide.fullyMaximized && winW > 0 {
-			stageW = a.computeStageWidth(winW, curSidebarW, geom.basePanelW, leftInset)
-		}
-		if winH > 0 {
-			stageH = max(float32(1), winH-topInsetH-kit.CardInset-2)
-		}
-		columnSig := [6]float32{winW, sidebarWidth, curSidebarW, panelWidth, curPanelW, a.stageColumnSigSlot(stage != nil)}
-		if columnSig != a.ChatSplit.ColumnSig {
-			a.ChatSplit.ColumnSig = columnSig
-			c.AnimationFrame()
-		}
-		mainFrame := ui.Row(c.Key("main-frame")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).
-			Radius(p.RCard).Border(1, p.LineFloat).Background(p.Shell).Clip()
-		sidebarEdgeTarget, panelEdgeTarget := float32(0), float32(0)
-		if sidebarEdgeActive {
-			sidebarEdgeTarget = 1
-		}
-		if panelEdgeActive && !slide.wantMax && slide.maxProgress <= 0.01 && !slide.singleStacked {
-			panelEdgeTarget = 1
-		}
-		edgeAnim, reduced := anim.HoverFadeAnimation(), a.ReduceMotion(c)
-		sidebarEdgeAlpha := anim.AnimateToOrJump(mainFrame, "sidebar-resize-edge", sidebarEdgeTarget, edgeAnim, reduced)
-		panelEdgeAlpha := anim.AnimateToOrJump(mainFrame, "panel-resize-edge", panelEdgeTarget, edgeAnim, reduced)
-		showSidebarEdge := sidebarEdgeAlpha > 0.005 && curSidebarW >= 1
-		showPanelEdge := !slide.wantMax && slide.maxProgress <= 0.01 && !slide.singleStacked && panelEdgeAlpha > 0.005 && curPanelW >= 1
-		if showSidebarEdge || showPanelEdge {
-			maxAlpha := kit.LerpFloat32(0.14, 0.16, p.DarkMix)
-			mainFrame.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-				painter.Clip(r, p.RCard, func() {
-					if showSidebarEdge {
-						painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 2, H: r.H - 2}, p.Ink.Alpha(maxAlpha*sidebarEdgeAlpha), 0)
-					}
-					if showPanelEdge {
-						painter.Fill(ui.Rect{X: r.X + r.W - 2 - curPanelW, Y: r.Y + 1, W: 2, H: r.H - 2}, p.Ink.Alpha(maxAlpha*panelEdgeAlpha), 0)
-					}
-				})
-			})
-		}
-		mainFrame.Children(func() {
-			if inExtensions {
-				turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost, c, p)
-				return
-			}
-			if railPage != nil {
-				ui.Box(c.Key("plugin-rail-page-" + a.Overlays.ActivePluginRailPage)).Grow(1).MinWidth(0).FillHeight().Background(p.Shell).Children(func() {
-					railPage.BuildRailPage(c, p, m, a.Overlays.ActivePluginRailPage, frameInnerW, stageH)
-				})
-				return
-			}
-			if !slide.fullyMaximized {
-				freezeStage := !slide.singleStacked && slide.maxProgress > 0
-				a.buildStageBodySlot(c, p, stageW, freezeStage, slide.maxProgress, func() {
-					panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, c, p, stageH, slide.panelProgress, slide.maxProgress, slide.singleStacked, narrowDrawer, func() {
-						a.ChatSplit.StageW = stageW
-						if stage == nil || !stage.BuildStageBody(c, p, stageW, stageH, a.makeStagePaneRenderer(c, p, chatPadRight)) {
-							chatContent()
-						}
-						a.ChatSplit.StageW = 0
-					})
-				})
-			}
-			if !slide.singleStacked {
-				panelframe.BuildPanel(&a.App, &a.panels.frame, c, p, geom.targetInnerW, slide.panelProgress, slide.maxProgress, hasHeaderBar, narrowDrawer, panelTogglePad)
-			}
-		})
-	}
-
-	reduced := a.ReduceMotion(c)
-	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}}
-	resolvePanelSlide := func(root ui.Element, topInsetH, openProgress float32) panelSlideLayout {
-		return a.resolvePanelSlideLayout(root, panelTarget, maxTarget, wantPanelMax, isSingleStacked(topInsetH, openProgress, false), slideAnim, reduced)
-	}
-	buildEdgeResizers := func(topInset, openProgress float32, slide panelSlideLayout) (panelW float32, resizeEdgeActive, panelEdgeActive bool) {
-		targetSidebarW := float32(0)
-		if inlineSidebarOpen {
-			targetSidebarW = sidebarW
-		}
-		var minPanelW, maxPanelW float32
-		panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-		sidebarW, resizeEdgeActive = sidebarrail.BuildSidebarResizer(&a.App, c, winW, sidebarW, maxSidebarW, openProgress, topInset)
-		if inStandalonePage {
-			return panelW, resizeEdgeActive, false
-		}
-		if slide.singleStacked {
-			return 0, resizeEdgeActive, false
-		}
-		targetSidebarW = 0
-		if inlineSidebarOpen {
-			targetSidebarW = sidebarW
-		}
-		panelW, minPanelW, maxPanelW = panelframe.PanelWidthFor(&a.App, winW, targetSidebarW)
-		panelW, panelEdgeActive = panelframe.BuildPanelResizer(&a.App, &a.panels.frame, c, winW, targetSidebarW, panelW, minPanelW, maxPanelW, slide.panelProgress, slide.maxProgress, topInset)
-		return panelW, resizeEdgeActive, panelEdgeActive
-	}
-	if hasHeaderBar {
-		headerH := max(bar.Height, kit.NativeHeaderHeight)
-		headerStart := max(bar.Left, float32(12))
-		headerEnd := bar.Right
-
-		root := ui.Column(c.Key("app-root")).Fill()
-		openProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "sidebar-open", target, slideAnim, reduced), inlineSidebarOpen)
-		panelSlide := resolvePanelSlide(root, headerH, openProgress)
-
-		root.Children(func() {
-			if a.buildBackdropLayer != nil {
-				ui.Box(c.Key("backdrop-host-outer")).Absolute().Fill().ZIndex(-1).IgnoreInput(true).Children(func() {
-					a.buildBackdropLayer(c, p, "outer")
-				})
-			}
-			ui.Row(c.Key("window-header")).Height(headerH).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(2).
-				Padding(0, headerEnd, 0, headerStart).DragWindow().Children(func() {
-				sidebarrail.BuildTopToolbarControlsForPage(&a.App, &a.sidebar.rail, c, p, true, pageToolbarFn)
-				if runtime.GOOS == "windows" {
-					ui.Spacer(c)
-					deskbridge.BuildWindowsCaptionButtons(&a.App, &a.desktop.bridge, c, p, headerH)
-				}
-			})
-			ui.Row(c.Key("shell-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
-				panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(0, openProgress, panelSlide)
-				inlineOpen := effectiveInlineOpen(openProgress)
-				leftInset := leftCardInset(inlineOpen)
-				if !narrowDrawer {
-					sidebarrail.BuildSidebar(&a.App, &a.sidebar.rail, c, p, sidebarW, inlineOpen, 0)
-				}
-				ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().
-					Padding(0, kit.CardInset, kit.CardInset, leftInset).Children(func() {
-					chatPadRight := 14 + (1-panelSlide.panelProgress)*(panelTogglePad-14)
-					if panelSlide.singleStacked {
-						chatPadRight = panelTogglePad
-					}
-					buildUnifiedFrame(headerH, sidebarW, openProgress, resizeEdgeActive, panelW, panelSlide, panelEdgeActive, chatPadRight, func() {
-						showTitle := a.sessions.HasActiveChatTitle()
-						ui.Column(c.Key("chat-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
-							topRow := ui.Row(c.Key("chat-top-row")).Height(kit.MainToolbarHeight).Shrink(0).FillWidth().AlignItems(ui.Center).Gap(6).
-								Padding(0, chatPadRight, 0, 10)
-							if showTitle {
-								topRow.BorderWidth(0, 0, 1, 0).BorderColor(p.LineFloat)
-							}
-							topRow.Children(func() {
-								if showTitle {
-									a.Overlays.EnvCard.SyncStageWidth(a.ChatSplit.StageW)
-									a.sessions.BuildChatTitleControl(c, p)
-									ui.Spacer(c).MinWidth(4)
-									a.buildMainSessionToolbar(c, p, m)
-								}
-							})
-							ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-								chattranscript.BuildChatPane(&a.App, &a.chat.transcript, c, p)
-							})
-						})
-					})
-				})
-			})
-			if !inStandalonePage {
-				panelframe.BuildPanelToggle(&a.App, &a.panels.frame, c, p, headerH+(kit.MainToolbarHeight-28)/2, kit.CardInset+8)
-			}
-		})
-	} else {
-		topBarH := max(bar.Height, kit.MainToolbarHeight)
 		navStartX := float32(86)
 		if bar.Left > 0 {
 			navStartX = bar.Left + 10
 		}
-		collapsedPad := max(float32(10), navStartX+sidebarrail.TopToolbarWidth+10)
+		return shellLayoutSnap{
+			winW: winW, winH: winH, bar: bar, narrowDrawer: narrowDrawer, inlineSidebarOpen: inlineOpen,
+			sidebarW: sidebarW, maxSidebarW: maxSidebarW, panelW: panelW, minPanelW: minPanelW, maxPanelW: maxPanelW,
+			panelOpen: a.Panels.PanelOpen, wantPanelMax: a.Panels.PanelOpen && a.Panels.PanelHeader.Maximized,
+			inExtensions: inExtensions, railPageID: railPageID, inStandalonePage: inExtensions || railPage != nil,
+			panelToggleRight: max(kit.CardInset+8, bar.Right+8), panelTogglePad: max(kit.PanelToggleRoom, bar.Right+8+28+6-kit.CardInset),
+			topInsetH: max(bar.Height, topBase), headerStart: max(bar.Left, float32(12)), headerEnd: bar.Right,
+			navStartX: navStartX, collapsedPad: max(float32(10), navStartX+sidebarrail.TopToolbarWidth+10),
+		}
+	})
 
-		root := ui.Row(c.Key("app-root")).Fill().AlignItems(ui.Stretch)
-		openProgress, _ := snapSplitProgress(anim.AnimateToOrJump(root, "sidebar-open", target, slideAnim, reduced), inlineSidebarOpen)
-		panelSlide := resolvePanelSlide(root, topBarH, openProgress)
-		stageH := max(float32(1), winH-topBarH-kit.CardInset-2)
+	var prevStandalone, prevNarrow bool
+	ui.Effect(func() {
+		ls := layoutMemo.Get()
+		a.Overlays.LastWinW = ls.winW
+		if ls.inStandalonePage && ls.narrowDrawer && (!prevStandalone || !prevNarrow) && a.SidebarOpen {
+			a.SidebarOpen = false
+			a.Signals.Notify(kit.DomainSidebar, kit.DomainLayout)
+		}
+		prevStandalone, prevNarrow = ls.inStandalonePage, ls.narrowDrawer
+	})
 
-		root.Children(func() {
-			if a.buildBackdropLayer != nil {
-				ui.Box(c.Key("backdrop-host-outer")).Absolute().Fill().ZIndex(-1).IgnoreInput(true).Children(func() {
-					a.buildBackdropLayer(c, p, "outer")
-				})
+	reducedFn := func() bool { return a.ReduceMotion() || palRes.Get().Reduced }
+	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}}
+	sidebarOpenAnim := theme.AnimateToOrJump(func() float32 { return boolToFloat32(layoutMemo.Get().inlineSidebarOpen) }, slideAnim, reducedFn)
+	panelOpenAnim := theme.AnimateToOrJump(func() float32 { return boolToFloat32(layoutMemo.Get().panelOpen) }, slideAnim, reducedFn)
+	baseStackedAt := func(ls shellLayoutSnap, openP float32) bool {
+		if ls.inStandalonePage || ls.winW <= 0 {
+			return false
+		}
+		_, curSideW, leftInset := inlineMetrics(ls, openP)
+		return panelframe.ShouldStackSinglePanel(&a.App, max(float32(0), ls.winW-curSideW-leftInset-kit.CardInset), max(float32(0), ls.winH-ls.topInsetH-kit.CardInset-2), false)
+	}
+	panelMaxAnim := theme.AnimateToOrJump(func() float32 { return boolToFloat32(layoutMemo.Get().wantPanelMax) }, slideAnim, func() bool {
+		ls := layoutMemo.Get()
+		openP, _ := snapSplitProgress(sidebarOpenAnim.Peek(), ls.inlineSidebarOpen)
+		return reducedFn() || (!ls.panelOpen && baseStackedAt(ls, openP))
+	})
+
+	geomMemo := ui.NewMemo(func() shellFrameGeom {
+		ls := layoutMemo.Get()
+		openP, _ := snapSplitProgress(sidebarOpenAnim.Get(), ls.inlineSidebarOpen)
+		panelP, _ := snapSplitProgress(panelOpenAnim.Get(), ls.panelOpen)
+		maxP, maxMoving := snapSplitProgress(panelMaxAnim.Get(), ls.wantPanelMax)
+		fullyMax := ls.wantPanelMax && maxP >= 1 && panelP >= 1
+		stacked := baseStackedAt(ls, openP) && !fullyMax
+		slide := panelSlideLayout{open: ls.panelOpen, wantMax: ls.wantPanelMax, panelProgress: panelP, maxProgress: maxP, maxMoving: maxMoving, fullyMaximized: fullyMax, singleStacked: stacked}
+		inlineOpen, curSidebarW, leftInset := inlineMetrics(ls, openP)
+		var frameInnerW, stageW, stageH float32
+		if ls.winW > 0 {
+			frameInnerW = max(float32(1), ls.winW-curSidebarW-leftInset-kit.CardInset-2)
+		}
+		geom := slide.horizontalGeometry(frameInnerW, 0, ls.panelW)
+		if !fullyMax && ls.winW > 0 {
+			stageW = a.computeStageWidth(ls.winW, curSidebarW, geom.basePanelW, leftInset)
+		}
+		if ls.winH > 0 {
+			stageH = max(float32(1), ls.winH-ls.topInsetH-kit.CardInset-2)
+		}
+		chatPadRight, titlePadLeft, panelTopLeftPad := 14+(1-panelP)*(ls.panelTogglePad-14), 10+(1-inlineOpen)*(ls.collapsedPad-10), float32(10)
+		if stacked {
+			chatPadRight = ls.panelTogglePad
+		}
+		if fullyMax {
+			panelTopLeftPad = titlePadLeft
+		} else if maxP > 0 {
+			panelTopLeftPad = max(float32(10), titlePadLeft-geom.chatRemainingW)
+		}
+		return shellFrameGeom{
+			openProgress: openP, inlineOpen: inlineOpen, leftInset: leftInset, curSidebarW: curSidebarW,
+			frameInnerW: frameInnerW, stageW: stageW, stageH: stageH, slide: slide, geom: geom,
+			chatPadRight: chatPadRight, titlePadLeft: titlePadLeft, panelTopLeftPad: panelTopLeftPad,
+		}
+	})
+	return &shellViewState{
+		hasHeaderBar: hasHeaderBar, vibrancy: vibrancy, layoutMemo: layoutMemo, geomMemo: geomMemo,
+		sidebarDragW: sidebarDragW, sidebarEdge: sidebarEdge, panelDragW: panelDragW, panelEdge: panelEdge,
+		sidebarEdgeAlpha: theme.AnimateToOrJump(func() float32 { return boolToFloat32(sidebarEdge.Get()) }, anim.HoverFadeAnimation(), reducedFn),
+		panelEdgeAlpha: theme.AnimateToOrJump(func() float32 {
+			g := geomMemo.Get()
+			return boolToFloat32(panelEdge.Get() && !g.slide.wantMax && g.slide.maxProgress <= 0.01 && !g.slide.singleStacked)
+		}, anim.HoverFadeAnimation(), reducedFn),
+	}
+}
+
+func (a *app) buildShellBody(p theme.Palette, m locales.Messages, vs *shellViewState) {
+	buildResizersAndSidebar := func(topInset float32) {
+		ui.Dynamic(func() {
+			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
+			sidebarrail.BuildSidebarResizer(&a.App, ls.winW, ls.sidebarW, ls.maxSidebarW, g.openProgress, topInset, vs.sidebarDragW, vs.sidebarEdge)
+			if !ls.inStandalonePage && !g.slide.singleStacked {
+				panelframe.BuildPanelResizer(&a.App, &a.panels.frame, ls.winW, ls.sidebarW*boolToFloat32(ls.inlineSidebarOpen), ls.panelW, ls.minPanelW, ls.maxPanelW, g.slide.panelProgress, g.slide.maxProgress, topInset, vs.panelDragW, vs.panelEdge)
 			}
-			panelW, resizeEdgeActive, panelEdgeActive := buildEdgeResizers(topBarH, openProgress, panelSlide)
-			inlineOpen := effectiveInlineOpen(openProgress)
-			leftInset := leftCardInset(inlineOpen)
-			if !narrowDrawer {
-				sidebarrail.BuildSidebar(&a.App, &a.sidebar.rail, c, p, sidebarW, inlineOpen, topBarH)
-			}
-
-			ui.Column(c.Key("workspace-col")).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				titlePadLeft := 10 + (1-inlineOpen)*(collapsedPad-10)
-				titlePadRight := 14 + (1-panelSlide.panelProgress)*(panelTogglePad-14)
-				if panelSlide.singleStacked {
-					titlePadRight = panelTogglePad
-				}
-				ui.Row(c.Key("shell-top-row")).Height(topBarH).Shrink(0).FillWidth().
-					Padding(0, kit.CardInset, 0, 0).AlignItems(ui.Stretch).Children(func() {
-					if inStandalonePage {
-						ui.Row(c.Key("ext-top-drag")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).
-							Padding(0, 14, 0, titlePadLeft).DragWindow().Children(func() {
-							if pageToolbarFn != nil {
-								ui.Row(c.Key("page-toolbar-slot")).Height(28).AlignItems(ui.Center).Gap(4).Children(pageToolbarFn)
-							}
-						})
-						return
-					}
-					curSidebarW := kit.SplitShellWidth(sidebarW, inlineOpen)
-					var frameInnerW float32
-					if winW > 0 {
-						frameInnerW = max(float32(1), winW-curSidebarW-leftInset-kit.CardInset-2)
-					}
-					topGeom := panelSlide.horizontalGeometry(frameInnerW, 0, panelW)
-					topStageW := a.computeStageWidth(winW, curSidebarW, topGeom.basePanelW, leftInset)
-					topStage, hasTopStage := stage.(stateplugins.StageTopRowContributor)
-					splitRendered := hasTopStage && topStage.IsSplitRendered(winW, topStageW)
-					showTitle := a.sessions.HasActiveChatTitle() && (stage == nil || hasTopStage)
-					if !panelSlide.fullyMaximized {
-						freezeTop := !panelSlide.singleStacked && panelSlide.maxProgress > 0
-						baseTopW := topStageW
-						if curSidebarW < 0.5 {
-							baseTopW++
-						}
-						a.buildStageTopSlot(c, p, baseTopW, freezeTop, panelSlide.maxProgress, func() {
-							renderedSplitTop := false
-							if splitRendered {
-								renderedSplitTop = topStage.BuildStageTopRow(c, p, topStageW, stageH, titlePadLeft, titlePadRight, a.makeStageTitleRenderer(c, p))
-							}
-							if !renderedSplitTop {
-								ui.Row(c.Key("chat-top-row")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(6).
-									Padding(0, titlePadRight, 0, titlePadLeft).DragWindow().Children(func() {
-									if showTitle {
-										a.Overlays.EnvCard.SyncStageWidth(topStageW)
-										a.sessions.BuildChatTitleControl(c, p)
-										ui.Spacer(c).MinWidth(4)
-										a.buildMainSessionToolbar(c, p, m)
-									}
-								})
-							}
-						})
-					}
-					if !panelSlide.singleStacked {
-						panelTopLeftPad := float32(10)
-						if panelSlide.fullyMaximized {
-							panelTopLeftPad = titlePadLeft
-						} else if panelSlide.maxProgress > 0 {
-							panelTopLeftPad = max(float32(10), titlePadLeft-topGeom.chatRemainingW)
-						}
-						panelframe.BuildPanelTopRow(&a.App, &a.panels.frame, c, p, 1+topGeom.targetInnerW, panelSlide.panelProgress, panelSlide.maxProgress, panelTopLeftPad, panelTogglePad, narrowDrawer)
-					}
-				})
-				ui.Column(c.Key("frame-wrap")).Grow(1).MinHeight(0).FillWidth().
-					Padding(0, kit.CardInset, kit.CardInset, leftInset).Children(func() {
-					buildUnifiedFrame(topBarH, sidebarW, openProgress, resizeEdgeActive, panelW, panelSlide, panelEdgeActive, titlePadRight, func() {
-						chattranscript.BuildChatPane(&a.App, &a.chat.transcript, c, p)
-					})
-				})
-			})
-			sidebarrail.BuildTopToolbarForPage(&a.App, &a.sidebar.rail, c, p, navStartX, topBarH, true, nil)
-			if !inStandalonePage {
-				panelframe.BuildPanelToggle(&a.App, &a.panels.frame, c, p, (topBarH-28)/2, panelToggleRight)
+		})
+		ui.Dynamic(func() {
+			if ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get(); !ls.narrowDrawer {
+				sidebarrail.BuildSidebar(&a.App, &a.sidebar.rail, p, ls.sidebarW, g.inlineOpen, topInset)
 			}
 		})
 	}
-
-	drawerTop := max(bar.Height, kit.MainToolbarHeight)
-	if hasHeaderBar {
-		drawerTop = max(bar.Height, kit.NativeHeaderHeight)
+	outerBackdrop := func() {
+		if a.buildBackdropLayer != nil {
+			ui.Box().Key("backdrop-host-outer").Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(-1)).IgnoreInput(true).Children(func() { a.buildBackdropLayer(p, "outer") })
+		}
 	}
-	deskoverlays.BuildGlobalOverlays(&a.App, &a.desktop.overlays, c, p, drawerTop)
-	deskonboarding.BuildOnboardingLayer(&a.App, &a.desktop.onboarding, &a.onboarding, c, p)
+	framePad := s.Padding(func() s.Edges { return s.Pad(0, kit.CardInset, kit.CardInset, vs.geomMemo.Get().leftInset) })
+	buildPanelToggle := func() {
+		ui.Show(func() bool { return !vs.layoutMemo.Get().inStandalonePage }, func() {
+			ui.Dynamic(func() {
+				ls := vs.layoutMemo.Get()
+				top, right := (ls.topInsetH-28)/2, ls.panelToggleRight
+				if vs.hasHeaderBar {
+					top, right = ls.topInsetH+(kit.MainToolbarHeight-28)/2, kit.CardInset+8
+				}
+				panelframe.BuildPanelToggle(&a.App, &a.panels.frame, p, top, right)
+			})
+		})
+	}
+	if vs.hasHeaderBar {
+		ui.Column().Key("app-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			outerBackdrop()
+			ui.Dynamic(func() {
+				ls := vs.layoutMemo.Get()
+				ui.Row().Key("window-header").Style(
+					s.Height(ls.topInsetH), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(2), s.Padding(0, ls.headerEnd, 0, ls.headerStart),
+				).DragWindow().Children(func() {
+					sidebarrail.BuildTopToolbarControlsForPage(&a.App, &a.sidebar.rail, p, true, a.resolvePageToolbarFn(p, m, a.resolveActiveRailPage(m)))
+					if runtime.GOOS == "windows" {
+						ui.Spacer()
+						deskbridge.BuildWindowsCaptionButtons(&a.App, &a.desktop.bridge, p, ls.topInsetH)
+					}
+				})
+			})
+			ui.Row().Key("shell-body").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
+				buildResizersAndSidebar(0)
+				ui.Column().Key("workspace-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), framePad).Children(func() { a.buildMainFrame(p, m, vs, true) })
+			})
+			buildPanelToggle()
+		})
+		return
+	}
+	ui.Row().Key("app-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+		outerBackdrop()
+		buildResizersAndSidebar(vs.layoutMemo.Peek().topInsetH)
+		ui.Column().Key("workspace-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			a.buildMacTopRow(p, m, vs)
+			ui.Column().Key("frame-wrap").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), framePad).Children(func() { a.buildMainFrame(p, m, vs, false) })
+		})
+		ui.Dynamic(func() {
+			ls := vs.layoutMemo.Get()
+			sidebarrail.BuildTopToolbarForPage(&a.App, &a.sidebar.rail, p, ls.navStartX, ls.topInsetH, true, nil)
+		})
+		buildPanelToggle()
+	})
+}
+
+func (a *app) buildMainFrame(p theme.Palette, m locales.Messages, vs *shellViewState, inCardChatTop bool) {
+	mainFrame := ui.Row().Key("main-frame").Style(
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch),
+		s.Radius(p.RCard), s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Background(p.Shell), s.Overflow(s.Clip),
+	)
+	mainFrame.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		g, sAlpha, pAlpha := vs.geomMemo.Peek(), vs.sidebarEdgeAlpha.Peek(), vs.panelEdgeAlpha.Peek()
+		showSide := sAlpha > 0.005 && g.curSidebarW >= 1
+		showPanel := !g.slide.wantMax && g.slide.maxProgress <= 0.01 && !g.slide.singleStacked && pAlpha > 0.005 && g.geom.curPanelW >= 1
+		if !showSide && !showPanel {
+			return
+		}
+		maxAlpha := kit.LerpFloat32(0.14, 0.16, p.DarkMix)
+		painter.Clip(r, p.RCard, func() {
+			if showSide {
+				painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 2, H: r.H - 2}, p.Ink.Alpha(maxAlpha*sAlpha), 0)
+			}
+			if showPanel {
+				painter.Fill(ui.Rect{X: r.X + r.W - 2 - g.geom.curPanelW, Y: r.Y + 1, W: 2, H: r.H - 2}, p.Ink.Alpha(maxAlpha*pAlpha), 0)
+			}
+		})
+	})
+	ui.Watch(func() [2]float32 { return [2]float32{vs.sidebarEdgeAlpha.Get(), vs.panelEdgeAlpha.Get()} }, func(_, _ [2]float32) { mainFrame.Repaint() })
+
+	type pageKey struct{ mode, railID string }
+	pageMemo := ui.NewMemo(func() pageKey {
+		ls := vs.layoutMemo.Get()
+		if ls.inExtensions {
+			return pageKey{mode: "ext"}
+		}
+		if ls.railPageID != "" {
+			return pageKey{mode: "rail", railID: ls.railPageID}
+		}
+		return pageKey{mode: "chat"}
+	})
+	mainFrame.Children(func() {
+		ui.DynamicOn(pageMemo.Get, func(pk pageKey) {
+			switch pk.mode {
+			case "ext":
+				turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost, p)
+			case "rail":
+				ui.Dynamic(func() {
+					if g, rc := vs.geomMemo.Get(), a.resolveActiveRailPage(m); rc != nil {
+						ui.Box().Key("plugin-rail-page-"+pk.railID).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(p.Shell)).Children(func() { rc.BuildRailPage(p, m, pk.railID, g.frameInnerW, g.stageH) })
+					}
+				})
+			default:
+				ui.Show(func() bool { return !vs.geomMemo.Get().slide.fullyMaximized }, func() {
+					a.buildStageBodySlot(p, func() float32 { return vs.geomMemo.Get().stageW }, func() bool { g := vs.geomMemo.Get(); return !g.slide.singleStacked && g.slide.maxProgress > 0 }, func() float32 { return vs.geomMemo.Get().slide.maxProgress }, func() {
+						panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, p, panelframe.MainStageLayout{
+							StageH:        func() float32 { return vs.geomMemo.Get().stageH },
+							PanelProgress: func() float32 { return vs.geomMemo.Get().slide.panelProgress },
+							MaxProgress:   func() float32 { return vs.geomMemo.Get().slide.maxProgress },
+							Stacked:       func() bool { return vs.geomMemo.Get().slide.singleStacked },
+							Compact:       func() bool { return vs.layoutMemo.Get().narrowDrawer },
+						}, func() { a.buildChatStageContent(p, m, inCardChatTop, vs.geomMemo) })
+					})
+				})
+				ui.Show(func() bool { return !vs.geomMemo.Get().slide.singleStacked }, func() {
+					ui.Dynamic(func() {
+						ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
+						panelframe.BuildPanel(&a.App, &a.panels.frame, p, g.geom.targetInnerW, g.slide.panelProgress, g.slide.maxProgress, vs.hasHeaderBar, ls.narrowDrawer, ls.panelTogglePad)
+					})
+				})
+			}
+		})
+	})
+}
+
+func (a *app) buildChatStageContent(p theme.Palette, m locales.Messages, inCardChatTop bool, geomMemo *ui.Memo[shellFrameGeom]) {
+	singleChat := func() {
+		if !inCardChatTop {
+			chattranscript.BuildChatPane(&a.App, &a.chat.transcript, p)
+			return
+		}
+		ui.Column().Key("chat-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			showTitleMemo := ui.NewMemo(func() bool {
+				a.watchDomains(kit.DomainChat, kit.DomainSidebar, kit.DomainOverlays, kit.DomainPlugins)
+				return a.sessions.HasActiveChatTitle()
+			})
+			ui.Row().Key("chat-top-row").Style(
+				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(6),
+				s.Padding(func() s.Edges { return s.Pad(0, geomMemo.Get().chatPadRight, 0, 10) }),
+				s.When(showTitleMemo.Get, s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.LineFloat))),
+			).Children(func() {
+				ui.Show(showTitleMemo.Get, func() {
+					ui.Dynamic(func() {
+						a.watchDomains(kit.DomainChat, kit.DomainSidebar, kit.DomainOverlays, kit.DomainPlugins)
+						a.Overlays.EnvCard.SyncStageWidth(geomMemo.Peek().stageW)
+						a.sessions.BuildChatTitleControl(p)
+						ui.Spacer().Style(s.MinWidth(4))
+						a.buildMainSessionToolbar(p, m)
+					})
+				})
+			})
+			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() { chattranscript.BuildChatPane(&a.App, &a.chat.transcript, p) })
+		})
+	}
+	stageActiveMemo := ui.NewMemo(func() bool {
+		a.watchDomains(kit.DomainLayout, kit.DomainPlugins)
+		return a.RT != nil && a.RT.Plugins != nil && a.RT.Plugins.ActiveStageLayout() != nil
+	})
+	ui.DynamicOn(stageActiveMemo.Get, func(active bool) {
+		if active && a.RT != nil && a.RT.Plugins != nil {
+			if sl := a.RT.Plugins.ActiveStageLayout(); sl != nil {
+				g := geomMemo.Peek()
+				a.ChatSplit.StageW = g.stageW
+				ok := sl.BuildStageBody(p, g.stageW, g.stageH, a.makeStagePaneRenderer(p, g.chatPadRight))
+				a.ChatSplit.StageW = 0
+				if ok {
+					return
+				}
+			}
+		}
+		singleChat()
+	})
 }

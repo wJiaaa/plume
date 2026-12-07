@@ -24,6 +24,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
@@ -122,18 +123,31 @@ func (a *app) setGateway(gateway magpie.Gateway) {
 	}
 	setproviders.RebuildModels(&a.App, &a.settings.providers)
 	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&a.App, &a.chat.modelmenu)
+	a.Signals.Notify(kit.DomainComposer, kit.DomainSettings, kit.DomainChat)
+}
+
+func currentUIContext() (c *ui.Context) {
+	defer func() {
+		if recover() != nil {
+			c = nil
+		}
+	}()
+	return ui.Current()
 }
 
 // resolvedDarkTarget 返回本帧目标明暗：显式固定为浅色/深色时当帧零等待生效（不等 macOS AppKit 异步 KVO 回调），
-// 跟随系统时读取原生窗口主题 c.Theme().Dark。
-func (a *app) resolvedDarkTarget(c *ui.Context) bool {
+// 跟随系统时读取原生窗口主题。
+func (a *app) resolvedDarkTarget() bool {
 	switch mygo.ThemeSource(a.Prefs.Theme) {
 	case mygo.ThemeDark:
 		return true
 	case mygo.ThemeLight:
 		return false
 	default:
-		return c.Theme().Dark
+		if c := currentUIContext(); c != nil {
+			return c.Theme().Dark
+		}
+		return false
 	}
 }
 
@@ -144,6 +158,7 @@ func (a *app) setThemeSource(source mygo.ThemeSource) {
 		a.Host.ApplyThemeSource(source)
 	}
 	a.SavePreferences()
+	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 	deskwin.NotifyPopoutWindows(&a.App)
 }
 
@@ -158,6 +173,7 @@ func (a *app) setWindowVibrancy(on bool) {
 	if a.Host.SetVibrancy != nil {
 		a.Host.SetVibrancy(on)
 	}
+	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 }
 
 // setFontSmoothingPreference 切换 macOS 字体平滑偏好、同步应用域 NSUserDefaults 并提示重启生效。
@@ -174,6 +190,7 @@ func (a *app) setFontSmoothingPreference(on bool, restartToast string) {
 	if restartToast != "" {
 		a.PushToast(ui.Toast{Title: restartToast})
 	}
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 // validateSafeExternalURL 严格校验外链协议，仅放行具备有效 Host 的 http:// 与 https://，拦截 file://、smb://、UNC 与脚本协议。
@@ -310,7 +327,9 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 			a.SessionUIEntryFor(sid).Draft = snap
 		}
 		if a.RT != nil && a.RT.HasDispatch() {
-			a.RT.Dispatch(func() {})
+			a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainComposer) })
+		} else {
+			a.Signals.Notify(kit.DomainComposer)
 		}
 		return
 	}
@@ -333,14 +352,43 @@ func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attach
 	a.Drafts[sid] = d
 	a.SessionUIEntryFor(sid).Draft = d
 	if a.RT != nil && a.RT.HasDispatch() {
-		a.RT.Dispatch(func() {})
+		a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainComposer) })
+	} else {
+		a.Signals.Notify(kit.DomainComposer)
 	}
 }
 
-func (a *app) renderBackdropLayer(c *ui.Context, p theme.Palette, scope string) {
+func (a *app) renderBackdropLayer(p theme.Palette, scope string) {
 	if a.buildBackdropLayer != nil {
-		a.buildBackdropLayer(c, p, scope)
+		a.buildBackdropLayer(p, scope)
 	}
+}
+
+func (a *app) resolveActiveRailPage(m locales.Messages) stateplugins.RailPageContributor {
+	if a.AgentRuntime.SidebarNav.IsExtensions() {
+		a.Overlays.ActivePluginRailPage = ""
+		return nil
+	}
+	if a.Overlays.ActivePluginRailPage != "" && a.RT != nil && a.RT.Plugins != nil {
+		if rc := a.RT.Plugins.RailPageContributorFor(a.Overlays.ActivePluginRailPage, m); rc != nil {
+			return rc
+		}
+	}
+	a.Overlays.ActivePluginRailPage = ""
+	return nil
+}
+
+func (a *app) watchDomains(domains ...kit.UIDomain) {
+	for _, d := range domains {
+		_ = a.Signals.Watch(d)
+	}
+}
+
+func boolToFloat32(b bool) float32 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func (a *app) openURL(rawURL, sessionID string, forceExternal bool) error {
