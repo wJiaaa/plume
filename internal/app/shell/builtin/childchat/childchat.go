@@ -4,18 +4,22 @@
 package childchat
 
 import (
+	"slices"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
 	"plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
 
 const defaultPaneID = "child-pane"
 
-// Options 描述单帧渲染子会话聊天窗格的隔离标识、尺寸、只读/插话模式、可选插槽、输入框占位文案与审批认领钩子。
+// Options 描述子会话聊天窗格的隔离标识、尺寸、只读/插话模式、可选插槽、输入框占位文案与审批认领钩子。
 type Options struct {
 	PaneID             string
 	SessionID          string
@@ -28,11 +32,11 @@ type Options struct {
 	ModelBadgeTip      string
 	Popout             bool
 	Placeholder        string
-	HeaderSlot         func(c *ui.Context, p theme.Palette)
-	EmptySlot          func(c *ui.Context, p theme.Palette)
-	AboveComposerSlot  func(c *ui.Context, p theme.Palette)
-	RenderFirstUserMsg func(c *ui.Context, p theme.Palette, msgText string, msgID int, maxW float32) bool
-	RenderTurnFooter   func(c *ui.Context, p theme.Palette, maxW float32)
+	HeaderSlot         func(p theme.Palette)
+	EmptySlot          func(p theme.Palette)
+	AboveComposerSlot  func(p theme.Palette)
+	RenderFirstUserMsg func(p theme.Palette, msgText string, msgID int, maxW float32) bool
+	RenderTurnFooter   func(p theme.Palette, maxW float32)
 	FilterReplyText    func(msgID int, isLastReply bool, text string) string
 	ClaimApprovals     bool
 	OnClaim            func(sessionID, owner string) func()
@@ -114,18 +118,27 @@ func (cp *ChildPane) Lookup(paneID string) *pane.ChatPane {
 }
 
 // BuildMarkdown 复用主会话当前主题渲染静态只读 Markdown 正文（供子智能体任务简报与最终报告卡片使用）。
-func BuildMarkdown(a *state.App, c *ui.Context, key, text string) {
-	transcript.BuildStaticMarkdown(a, c, key, text)
+func BuildMarkdown(a *state.App, key, text string) {
+	transcript.BuildStaticMarkdown(a, key, text)
 }
 
 // FocusComposer 将键盘焦点移至指定 PaneID 对应的子会话输入框。
-func (cp *ChildPane) FocusComposer(c *ui.Context, paneID string) {
-	if cp == nil || c == nil {
+func (cp *ChildPane) FocusComposer(paneID string) {
+	if cp == nil {
 		return
 	}
-	if p := cp.Lookup(paneID); p != nil {
-		p.Composer.InputHandle.Focus(c)
+	if p := cp.Lookup(paneID); p != nil && p.Composer.InputHandle != (ui.Element{}) {
+		p.Composer.InputHandle.Focus()
 	}
+}
+
+func unregisterVisibleChildPane(a *state.App, target *pane.ChatPane) {
+	if a == nil || target == nil {
+		return
+	}
+	a.Composer.VisibleChildPanes = slices.DeleteFunc(a.Composer.VisibleChildPanes, func(existing *pane.ChatPane) bool {
+		return existing == target || (target.ID != "" && existing != nil && existing.ID == target.ID)
+	})
 }
 
 // Release 释放指定 PaneID 的审批认领句柄并移除其缓存的 ChatPane 状态。
@@ -144,8 +157,13 @@ func (cp *ChildPane) Release(paneID string) {
 		entry.claimRelease = nil
 		entry.claimedSID = ""
 	}
-	if appRef != nil && appRef.Overlays.AnchorPaneID == id {
-		appRef.ClearAnchorPane()
+	if appRef != nil {
+		if entry != nil {
+			unregisterVisibleChildPane(appRef, entry.pane)
+		}
+		if appRef.Overlays.AnchorPaneID == id {
+			appRef.ClearAnchorPane()
+		}
 	}
 	if release != nil {
 		release()
@@ -161,8 +179,11 @@ func (cp *ChildPane) ReleaseAll() {
 	var anchorClears []*state.App
 	for id, entry := range cp.panes {
 		if entry != nil {
-			if entry.app != nil && entry.app.Overlays.AnchorPaneID == id {
-				anchorClears = append(anchorClears, entry.app)
+			if entry.app != nil {
+				unregisterVisibleChildPane(entry.app, entry.pane)
+				if entry.app.Overlays.AnchorPaneID == id {
+					anchorClears = append(anchorClears, entry.app)
+				}
 			}
 			if entry.claimRelease != nil {
 				releases = append(releases, entry.claimRelease)
@@ -217,8 +238,8 @@ func (cp *ChildPane) syncClaim(a *state.App, entry *paneEntry, paneID string, op
 }
 
 // Build 以 pane.ModeChild 模式渲染子会话完整聊天区（含可选头部插槽、消息流、输入框上方插槽与富文本输入）。
-func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Options) {
-	if cp == nil || a == nil || c == nil {
+func (cp *ChildPane) Build(a *state.App, p theme.Palette, opts Options) {
+	if cp == nil || a == nil {
 		return
 	}
 	id := normalizePaneID(opts.PaneID)
@@ -242,73 +263,100 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 	}
 	cp.syncClaim(a, entry, id, opts)
 
-	root := ui.Column(c.Key("childchat-root-" + id)).Background(p.Shell).Clip()
+	rootAttrs := []s.Attr{s.Background(p.Shell), s.Overflow(s.Clip)}
 	// 仅在显式定宽高（独立定框测试）时锁定宽度；停靠面板与弹出窗由外层容器掌宽，避免单帧滞后引发右溢裁切或右侧空缝。
 	if opts.Width > 0 && opts.Height > 0 {
-		root.Width(opts.Width).Shrink(0)
+		rootAttrs = append(rootAttrs, s.Width(opts.Width), s.NoShrink(true))
 	} else {
-		root.Grow(1).MinWidth(0).FillWidth()
+		rootAttrs = append(rootAttrs, s.Grow(1), s.MinWidth(0), s.Width(s.Fill))
 	}
 	if opts.Height > 0 {
-		root.Height(opts.Height).Shrink(0)
+		rootAttrs = append(rootAttrs, s.Height(opts.Height), s.NoShrink(true))
 	} else {
-		root.Grow(1).MinHeight(0).FillHeight()
+		rootAttrs = append(rootAttrs, s.Grow(1), s.MinHeight(0), s.Height(s.Fill))
 	}
+	root := ui.Column().Key("childchat-root-" + id).Style(rootAttrs...)
 	if opts.Width <= 0 {
-		if b := root.Bounds(); b.W > 0 {
-			chatPane.StageW = b.W
-		}
+		root.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+			if r.W > 0 {
+				chatPane.StageW = r.W
+			}
+		})
+	}
+
+	canWrite := !opts.ReadOnly && !opts.ComposerDisabled
+	if canWrite && !opts.Popout {
+		a.RegisterVisibleChildPane(chatPane)
+		ui.OnCleanup(func() { unregisterVisibleChildPane(a, chatPane) })
+	} else {
+		unregisterVisibleChildPane(a, chatPane)
 	}
 
 	root.Children(func() {
 		if opts.HeaderSlot != nil {
-			ui.Column(chatPane.Key(c, "childchat-header")).FillWidth().Shrink(0).Children(func() {
-				opts.HeaderSlot(c, p)
+			ui.Column().Key(chatPane.ScopedKey("childchat-header")).Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+				opts.HeaderSlot(p)
 			})
 		}
 
 		// 默认读写模式且无额外空态或输入框上方插槽时直接委托 BuildChatPaneFor（完整复用拖放与 ModeChild 管线）。
-		if !opts.ReadOnly && !opts.ComposerDisabled && opts.EmptySlot == nil && opts.AboveComposerSlot == nil {
-			ui.Row(chatPane.Key(c, "childchat-body")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch).Children(func() {
-				transcript.BuildChatPaneFor(a, cp.host, c, p, chatPane)
+		if canWrite && opts.EmptySlot == nil && opts.AboveComposerSlot == nil {
+			ui.Row().Key(chatPane.ScopedKey("childchat-body")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
+				transcript.BuildChatPaneFor(a, cp.host, p, chatPane)
 			})
-			if !opts.Popout {
-				a.RegisterVisibleChildPane(chatPane)
-			}
 			return
 		}
 
-		paneEl := ui.Column(chatPane.Key(c, "childchat-pane")).Grow(1).MinHeight(0).FillWidth().Background(p.Shell).Bind(&chatPane.PaneHandle)
-		chatPane.PaneRect = paneEl.Bounds()
-		modalOpen := cp.host != nil && cp.host.HasModalBackdropOpen != nil && cp.host.HasModalBackdropOpen()
-		dragOver := false
-		if !opts.ReadOnly && !opts.ComposerDisabled {
-			if !opts.Popout {
-				a.RegisterVisibleChildPane(chatPane)
-			}
-			if !modalOpen {
-				if files := paneEl.DroppedFiles(); len(files) > 0 {
-					if cp.host != nil && cp.host.AttachFilePathsFor != nil {
-						cp.host.AttachFilePathsFor(chatPane, files)
-					} else if cp.host != nil && cp.host.AttachFilePaths != nil {
-						cp.host.AttachFilePaths(files)
-					}
-				}
-				dragOver = paneEl.FileDragOver()
-			}
+		dragOver := ui.NewSignal(false)
+		isModalOpen := func() bool {
+			return cp.host != nil && cp.host.HasModalBackdropOpen != nil && cp.host.HasModalBackdropOpen()
 		}
-		paneEl.Children(func() {
+		paneEl := ui.Column().Key(chatPane.ScopedKey("childchat-pane")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(p.Shell))
+		chatPane.PaneHandle = paneEl
+		paneEl.DrawOver(func(_ *ui.Painter, r ui.Rect) { chatPane.PaneRect = r })
+		if canWrite {
+			paneEl.OnFileDragOver(func(over bool) {
+				dragOver.Set(over && !isModalOpen())
+			}).OnFileDrop(func(files []string) {
+				dragOver.Set(false)
+				if isModalOpen() || len(files) == 0 {
+					return
+				}
+				if cp.host != nil && cp.host.AttachFilePathsFor != nil {
+					cp.host.AttachFilePathsFor(chatPane, files)
+				} else if cp.host != nil && cp.host.AttachFilePaths != nil {
+					cp.host.AttachFilePaths(files)
+				}
+			})
+		}
+
+		bodyMode := ui.NewMemo(func() int {
+			_ = a.Signals.Watch(kit.DomainChat)
 			sv := a.ViewForPane(chatPane)
 			if sv != nil && !sv.Loading && len(sv.Messages) > 0 {
-				transcript.BuildTranscriptFor(a, cp.host, c, sv, chatPane, p)
-			} else if opts.EmptySlot != nil && (sv == nil || !sv.Loading) {
-				opts.EmptySlot(c, p)
-			} else {
-				ui.Box(chatPane.Key(c, "transcript-wrap")).Grow(1).MinHeight(0).FillWidth()
+				return 2
 			}
+			if opts.EmptySlot != nil && (sv == nil || !sv.Loading) {
+				return 1
+			}
+			return 0
+		})
+		paneEl.Children(func() {
+			ui.DynamicOn(bodyMode.Get, func(mode int) {
+				switch mode {
+				case 2:
+					if sv := a.ViewForPane(chatPane); sv != nil {
+						transcript.BuildTranscriptFor(a, cp.host, sv, chatPane, p)
+					}
+				case 1:
+					opts.EmptySlot(p)
+				default:
+					ui.Box().Key(chatPane.ScopedKey("transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+				}
+			})
 			if opts.AboveComposerSlot != nil {
-				ui.Column(chatPane.Key(c, "above-composer-slot")).FillWidth().Shrink(0).Children(func() {
-					opts.AboveComposerSlot(c, p)
+				ui.Column().Key(chatPane.ScopedKey("above-composer-slot")).Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+					opts.AboveComposerSlot(p)
 				})
 			}
 			if !opts.ReadOnly {
@@ -316,11 +364,11 @@ func (cp *ChildPane) Build(a *state.App, c *ui.Context, p theme.Palette, opts Op
 				if cp.host != nil {
 					compHost = cp.host.Composer
 				}
-				composer.BuildComposerFor(a, compHost, c, p, chatPane)
+				composer.BuildComposerFor(a, compHost, p, chatPane)
 			}
-			if dragOver {
-				transcript.BuildFileDropOverlay(c, chatPane.Key(c, "chat-drop-overlay"), p)
-			}
+			ui.Show(dragOver, func() {
+				transcript.BuildFileDropOverlay(chatPane.ScopedKey("chat-drop-overlay"), p)
+			})
 		})
 	})
 }
