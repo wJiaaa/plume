@@ -155,3 +155,121 @@ func StatusDot(size float32, col s.Color, hollow bool) ui.Element {
 func MarkNumber(p theme.Palette, n int) ui.Element {
 	return display.MarkNumber(p, n)
 }
+
+// UIDomain 标识主窗口中可独立订阅的细粒度渲染域，状态变更仅触发对应域的保留模式子树更新。
+type UIDomain uint8
+
+const (
+	DomainAll UIDomain = iota
+	DomainTheme
+	DomainLayout
+	DomainSidebar
+	DomainChat
+	DomainComposer
+	DomainPanel
+	DomainSettings
+	DomainOverlays
+	DomainPlugins
+	domainCount
+)
+
+// UISignals 是主线程独占的分域版本号信号表（零锁、零值可用、按域惰性分配）。
+// 各大物理区域仅订阅自身域信号，实现流式输出与局部交互时的零无关重绘。
+type UISignals struct {
+	sigs [domainCount]*ui.Signal[uint64]
+	all  *ui.Signal[uint64]
+}
+
+// Signal 返回指定渲染域的单调递增版本号信号（首次读取时惰性创建）。
+func (u *UISignals) Signal(d UIDomain) *ui.Signal[uint64] {
+	if u == nil {
+		return nil
+	}
+	if d == DomainAll || d >= domainCount {
+		if u.all == nil {
+			u.all = ui.NewSignal[uint64](0)
+		}
+		return u.all
+	}
+	if u.sigs[d] == nil {
+		u.sigs[d] = ui.NewSignal[uint64](0)
+	}
+	return u.sigs[d]
+}
+
+// Watch 在当前响应式上下文中读取目标渲染域版本号以建立细粒度依赖，返回当前修订号。
+func (u *UISignals) Watch(d UIDomain) uint64 {
+	if sig := u.Signal(d); sig != nil {
+		return sig.Get()
+	}
+	return 0
+}
+
+// Notify 递增目标渲染域修订号；空参数或含 DomainAll 时唤醒全部已订阅域。
+func (u *UISignals) Notify(domains ...UIDomain) {
+	if u == nil {
+		return
+	}
+	all := len(domains) == 0
+	for _, d := range domains {
+		if d == DomainAll {
+			all = true
+			break
+		}
+	}
+	if all {
+		for i := UIDomain(1); i < domainCount; i++ {
+			if sig := u.sigs[i]; sig != nil {
+				sig.Set(sig.Peek() + 1)
+			}
+		}
+	} else {
+		for _, d := range domains {
+			if d > DomainAll && d < domainCount {
+				sig := u.Signal(d)
+				sig.Set(sig.Peek() + 1)
+			}
+		}
+	}
+	if u.all != nil {
+		u.all.Set(u.all.Peek() + 1)
+	}
+}
+
+// StreamSignals 承载单条流式助手消息的高频热路径细粒度信号，
+// 使模型逐 token 输出仅重绘当前 Markdown/Thinking 视图，不影响侧栏、面板与历史消息。
+type StreamSignals struct {
+	Text     *ui.Signal[string]
+	Thinking *ui.Signal[string]
+	Done     *ui.Signal[bool]
+	Progress *ui.Signal[uint64]
+}
+
+// NewStreamSignals 按当前快照初始化单条消息的流式响应式信号组。
+func NewStreamSignals(text, thinking string, done bool) *StreamSignals {
+	return &StreamSignals{
+		Text:     ui.NewSignal(text),
+		Thinking: ui.NewSignal(thinking),
+		Done:     ui.NewSignal(done),
+		Progress: ui.NewSignal[uint64](0),
+	}
+}
+
+// Sync 将文本、思考与完成态增量同步到信号，并按需递增局部进度修订号。
+func (st *StreamSignals) Sync(text, thinking string, done bool, bumpProgress bool) {
+	if st == nil {
+		return
+	}
+	if st.Text != nil && st.Text.Peek() != text {
+		st.Text.Set(text)
+	}
+	if st.Thinking != nil && st.Thinking.Peek() != thinking {
+		st.Thinking.Set(thinking)
+	}
+	if st.Done != nil && st.Done.Peek() != done {
+		st.Done.Set(done)
+	}
+	if bumpProgress && st.Progress != nil {
+		st.Progress.Set(st.Progress.Peek() + 1)
+	}
+}

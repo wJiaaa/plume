@@ -59,6 +59,7 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 			})
 			PlumeGlideText(textSig, 13, p.InkFaint, p.Ink, false)
 			PlumeScrollText("scroll-txt", textSig, 13, s.Regular, p.Ink, openSig, false)
+			PlumeScrollText("scroll-static", "Static marquee string without reactive source", 13, s.Regular, p.Ink, openSig, false)
 			PlumeSwapText("swap-txt", keySig, textSig, 13, p.InkFaint, p.Ink, false, false)
 			PlumeReadout(p, "readout-1", openSig, true, PlumeReadoutSeparator(p), false, func() {
 				ui.Text("42 tokens")

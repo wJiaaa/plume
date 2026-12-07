@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -52,7 +53,7 @@ type managerState struct {
 }
 
 func newManagerState() *managerState {
-	initialPal := theme.Compute(false, ui.Color{}, 0.5)
+	initialPal := theme.Compute(false, s.Color{}, 0.5)
 	initialCSS := BuildPaletteCSS(initialPal)
 	return &managerState{
 		themeCSS:     initialCSS,
@@ -86,6 +87,7 @@ type Manager struct {
 	lifeCancel context.CancelFunc
 	nowFn      func() time.Time
 	st         atomic.Pointer[managerState]
+	uiNotif    uiNotifier
 }
 
 // NewManager 构造隔离 HTML 插件 WebView 宿主管理器。
@@ -151,8 +153,27 @@ func (m *Manager) notifyErrorToast(label string, err error) {
 	m.cfg.OnErrorToast(err.Error())
 }
 
+// UIVersion 返回管理器视觉相关状态（遮挡、尺寸、卸载、动态元数据）的递增版本号，供 1.0 Retained 视图订阅。
+func (m *Manager) UIVersion() uint64 {
+	if m == nil {
+		return 0
+	}
+	return m.uiNotif.Version()
+}
+
+func (m *Manager) watchUI(c *ui.Context, fn func()) func() {
+	if m == nil {
+		return func() {}
+	}
+	return m.uiNotif.Watch(c, fn)
+}
+
 func (m *Manager) invalidate() {
-	if m != nil && m.cfg.OnInvalidate != nil {
+	if m == nil {
+		return
+	}
+	m.uiNotif.Notify()
+	if m.cfg.OnInvalidate != nil {
 		m.cfg.OnInvalidate()
 	}
 }

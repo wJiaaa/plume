@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -63,7 +63,7 @@ func BuildPaletteCSS(p theme.Palette) string {
 	}
 	colorVars := []struct {
 		name string
-		col  ui.Color
+		col  s.Color
 	}{
 		{"--plume-bg", p.Shell}, {"--plume-shell", p.Shell}, {"--plume-sidebar", p.Sidebar},
 		{"--plume-card", p.Card}, {"--plume-card-hover", p.CardHover}, {"--plume-elevated", p.Elevated},
@@ -262,7 +262,7 @@ func (m *Manager) ResolveMediaFile(pluginID, surfaceID, mediaRef string) (string
 	return clean, strings.TrimSpace(mimeType), nil
 }
 
-func formatCSSColor(c ui.Color) string {
+func formatCSSColor(c s.Color) string {
 	if c.A == 255 {
 		return strings.ToLower(theme.ColorToHex(c))
 	}

@@ -3,7 +3,13 @@
 // 统一复用共享 modelpicker 弹层，零 *state.App 与业务壳层耦合。
 package defaultmodels
 
-import "plume/internal/app/state/kit/modelpicker"
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/kit/modelpicker"
+)
 
 // Slot 标识当前页 5 个默认模型选择器各自的逻辑槽位。
 type Slot string
@@ -44,6 +50,7 @@ type Host struct {
 }
 
 // State 持有「设置 › 默认模型」页 5 个模型选择弹层的独立交互状态、记忆设置快照缓存与内联错误提示。
+// 内部以 MyGo 1.0 信号驱动视图增量刷新；若外部直接改写导出字段，请调用 Notify() 或 SyncHost(host) 同步信号。
 type State struct {
 	Chat              modelpicker.State
 	Image             modelpicker.State
@@ -54,6 +61,15 @@ type State struct {
 	MemoryModel       string
 	MemoryAutoEnabled bool
 	ActionError       string
+
+	// 内部 MyGo 1.0 细粒度响应式信号（随视图挂载惰性初始化，全部卸载后回收）。
+	activeViews      int
+	actionErrSig     *ui.Signal[string]
+	chatModelSig     *ui.Signal[string]
+	imageModelSig    *ui.Signal[string]
+	titleModelSig    *ui.Signal[string]
+	memoryModelSig   *ui.Signal[string]
+	sideChatModelSig *ui.Signal[string]
 }
 
 // StateFor 惰性初始化并从 *any 槽位取回强类型 *State。
@@ -67,6 +83,118 @@ func StateFor(slot *any) *State {
 	st := &State{}
 	*slot = st
 	return st
+}
+
+func (s *State) ensureSignals(host Host) {
+	if s == nil {
+		return
+	}
+	if s.actionErrSig == nil {
+		s.actionErrSig = ui.NewSignal(s.ActionError)
+	}
+	if s.chatModelSig == nil {
+		s.chatModelSig = ui.NewSignal(strings.TrimSpace(host.DefaultChatModel))
+		s.imageModelSig = ui.NewSignal(strings.TrimSpace(host.DefaultImageModel))
+		s.titleModelSig = ui.NewSignal(strings.TrimSpace(host.TitleModel))
+		s.memoryModelSig = ui.NewSignal(strings.TrimSpace(host.MemoryModel))
+		s.sideChatModelSig = ui.NewSignal(strings.TrimSpace(host.SideChatModel))
+	}
+}
+
+func (s *State) mount(host Host) {
+	s.ensureSignals(host)
+	s.activeViews++
+	ui.OnCleanup(func() {
+		if s.activeViews > 0 {
+			s.activeViews--
+		}
+		if s.activeViews == 0 {
+			s.actionErrSig = nil
+			s.chatModelSig = nil
+			s.imageModelSig = nil
+			s.titleModelSig = nil
+			s.memoryModelSig = nil
+			s.sideChatModelSig = nil
+		}
+	})
+}
+
+func setSignalIfChanged(sig *ui.Signal[string], value string) {
+	if sig != nil && sig.Peek() != value {
+		sig.Set(value)
+	}
+}
+
+// SetActionError 更新内联错误提示并同步内部 1.0 响应式信号。
+func (s *State) SetActionError(msg string) {
+	if s == nil {
+		return
+	}
+	s.ActionError = msg
+	setSignalIfChanged(s.actionErrSig, msg)
+}
+
+func (s *State) setChatModel(modelID string) {
+	if s == nil {
+		return
+	}
+	setSignalIfChanged(s.chatModelSig, strings.TrimSpace(modelID))
+}
+
+func (s *State) setImageModel(modelID string) {
+	if s == nil {
+		return
+	}
+	setSignalIfChanged(s.imageModelSig, strings.TrimSpace(modelID))
+}
+
+func (s *State) setTitleModel(modelID string) {
+	if s == nil {
+		return
+	}
+	setSignalIfChanged(s.titleModelSig, strings.TrimSpace(modelID))
+}
+
+func (s *State) setMemoryModel(modelID string) {
+	if s == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(modelID)
+	s.MemoryModel = trimmed
+	setSignalIfChanged(s.memoryModelSig, trimmed)
+}
+
+func (s *State) setSideChatModel(modelID string) {
+	if s == nil {
+		return
+	}
+	setSignalIfChanged(s.sideChatModelSig, strings.TrimSpace(modelID))
+}
+
+// SyncHost 将宿主最新的 5 项默认模型配置同步到当前已挂载视图的 1.0 信号（请在事件回调中调用）。
+func (s *State) SyncHost(host Host) {
+	if s == nil {
+		return
+	}
+	s.setChatModel(host.DefaultChatModel)
+	s.setImageModel(host.DefaultImageModel)
+	s.setTitleModel(host.TitleModel)
+	s.setMemoryModel(host.MemoryModel)
+	s.setSideChatModel(host.SideChatModel)
+}
+
+// Notify 将导出字段的最新变更同步到内部 1.0 信号，兼容直接修改 State 或子 modelpicker.State 字段的场景。
+func (s *State) Notify() {
+	if s == nil {
+		return
+	}
+	setSignalIfChanged(s.actionErrSig, s.ActionError)
+	setSignalIfChanged(s.memoryModelSig, strings.TrimSpace(s.MemoryModel))
+	s.Chat.Notify()
+	s.Image.Notify()
+	s.Title.Notify()
+	s.Memory.Notify()
+	s.SideChat.Notify()
 }
 
 // pickerFor 返回指定槽位对应的共享模型选择器状态指针。
@@ -143,5 +271,5 @@ func (s *State) ResetOverlays() {
 	}
 	s.ClosePickers()
 	s.MemoryLoaded = false
-	s.ActionError = ""
+	s.SetActionError("")
 }

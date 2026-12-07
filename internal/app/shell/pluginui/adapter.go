@@ -1,5 +1,5 @@
 // adapter.go 提供 ExternalUIAdapter 连接隔离 HTML 宿主 Manager 与原生轻槽位 pluginsurface.State，
-// 维护按 SlotKind 索引的无锁目录快照缓存，并实现主视图挂载、独立页与右侧面板（含副窗）接入。
+// 维护按 SlotKind 索引的无锁目录快照缓存，并实现 MyGo 1.0 Retained 主视图挂载、独立页与右侧面板（含副窗）接入。
 package pluginui
 
 import (
@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -81,7 +82,7 @@ type ExternalUIAdapterConfig struct {
 type panelClosePrompt struct {
 	pluginID, surfaceID, kind, title, message string
 	tabID                                     int
-	confirmClose                              func(c *ui.Context)
+	confirmClose                              func()
 }
 
 // ExternalUIAdapter 统一承接外部插件第一层隔离 HTML 视图与第二层原生轻槽位，按标准 Contributor 契约接入桌面壳层。
@@ -89,6 +90,7 @@ type ExternalUIAdapter struct {
 	cfg         ExternalUIAdapterConfig
 	catalog     atomic.Pointer[slotCatalogCache]
 	closePrompt atomic.Pointer[panelClosePrompt]
+	promptNotif uiNotifier
 }
 
 // NewExternalUIAdapter 构造外部插件双层 UI Contributor 适配器。
@@ -104,26 +106,48 @@ func (a *ExternalUIAdapter) InvalidateCatalogCache() {
 }
 
 // BuildHTMLSurface 挂载并渲染单个外部插件隔离 HTML 视图；按槽位分层判断遮挡（设置页不受自身弹窗遮挡）。
-func (a *ExternalUIAdapter) BuildHTMLSurface(c *ui.Context, p theme.Palette, desc SurfaceDescriptor, width, height float32) {
-	a.BuildHTMLSurfaceWithFallback(c, p, desc, width, height, nil)
+func (a *ExternalUIAdapter) BuildHTMLSurface(p theme.Palette, desc SurfaceDescriptor, width, height float32) {
+	a.BuildHTMLSurfaceWithFallback(p, desc, width, height, nil)
 }
 
-// BuildHTMLSurfaceWithFallback 挂载并渲染单个隔离 HTML 视图；若挂载失败且提供 fallback，则清晰回退至宿主原生视图。
-func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(c *ui.Context, p theme.Palette, desc SurfaceDescriptor, width, height float32, fallback func()) bool {
-	if c == nil || a == nil || a.cfg.Manager == nil {
+// BuildHTMLSurfaceWithFallback 挂载并渲染单个隔离 HTML 视图；自动响应模态遮挡切换，挂载失败时回退至 fallback 或空态占位。
+func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(p theme.Palette, desc SurfaceDescriptor, width, height float32, fallback func()) bool {
+	return a.buildHTMLSurface(p, desc, width, height, 0, false, fallback)
+}
+
+func (a *ExternalUIAdapter) buildHTMLSurface(p theme.Palette, desc SurfaceDescriptor, width, fixedH, fallbackH float32, dynamicH bool, fallback func()) bool {
+	if a == nil || a.cfg.Manager == nil {
 		if fallback != nil {
 			fallback()
 		}
 		return false
 	}
-	a.cfg.Manager.SyncTheme(p)
+	mgr := a.cfg.Manager
+	mgr.SyncTheme(p)
 	title := firstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID)
-	if !desc.Popout && a.cfg.Manager.IsOccludedFor(desc.Slot) {
-		box := p.CacheLayer(ui.Column(c.Key("ext-wv-occ-"+desc.SurfaceID)).FillWidth().
-			Background(p.Sidebar).Border(1, p.LineSoft).Radius(p.RCard).Center())
-		setBoxHeight(box, height).Children(func() {
-			ui.Text(c, title).FontSize(theme.FontCaption).
-				TextColor(p.InkMuted.Alpha(theme.Lerp(0.75, 0.85, p.DarkMix)))
+	ver := ui.NewSignal(mgr.UIVersion())
+	ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
+	heightAttr := surfaceHeightAttr(ver, mgr, desc.SurfaceID, fixedH, fallbackH, dynamicH)
+	initialOK, firstRun := false, true
+	ui.DynamicOn(func() bool { _ = ver.Get(); return !desc.Popout && mgr.IsOccludedFor(desc.Slot) }, func(occluded bool) {
+		ok := a.renderHTMLSurfaceBranch(p, mgr, desc, title, width, heightAttr, occluded, fallback)
+		if firstRun {
+			firstRun, initialOK = false, ok
+		}
+	})
+	return initialOK
+}
+
+func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
+	p theme.Palette, mgr *Manager, desc SurfaceDescriptor, title string,
+	width float32, heightAttr s.Attr, occluded bool, fallback func(),
+) bool {
+	if occluded {
+		p.CacheLayer(ui.Column().Key("ext-wv-occ-"+desc.SurfaceID).Style(
+			s.Width(s.Fill), heightAttr, s.Background(p.Sidebar), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+			s.Radius(p.RCard), s.Align(s.Center), s.Justify(s.Center),
+		)).Children(func() {
+			ui.Text(title).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted.Alpha(theme.Lerp(0.75, 0.85, p.DarkMix))))
 		})
 		return true
 	}
@@ -131,13 +155,13 @@ func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(c *ui.Context, p theme.
 	if !desc.Popout && a.cfg.WindowFn != nil {
 		win = a.cfg.WindowFn()
 	}
-	inst, err := a.cfg.Manager.EnsureMounted(win, desc)
+	inst, err := mgr.EnsureMounted(win, desc)
 	if err == nil && inst != nil && inst.WebView() != nil {
-		el := ui.WebView(c.Key("ext-wv-"+desc.SurfaceID), inst.WebView()).FillWidth()
+		wAttr := s.Width(s.Fill)
 		if width > 0 {
-			el.Width(width)
+			wAttr = s.Width(width)
 		}
-		setBoxHeight(el, height)
+		ui.WebView(inst.WebView()).Key("ext-wv-"+desc.SurfaceID).Style(wAttr, heightAttr)
 		return true
 	}
 	if fallback != nil {
@@ -148,10 +172,11 @@ func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(c *ui.Context, p theme.
 	if err != nil {
 		sub = err.Error()
 	}
-	box := ui.Column(c.Key("ext-wv-fb-"+desc.SurfaceID)).FillWidth().
-		Background(p.Card).Border(1, p.LineSoft).Radius(p.RCard).Clip()
-	setBoxHeight(box, height).Children(func() {
-		feedback.EmptyState(c, p, feedback.EmptySpec{
+	ui.Column().Key("ext-wv-fb-"+desc.SurfaceID).Style(
+		s.Width(s.Fill), heightAttr, s.Background(p.Card), s.BorderWidth(1), s.BorderColor(p.LineSoft),
+		s.Radius(p.RCard), s.Overflow(s.Clip),
+	).Children(func() {
+		feedback.EmptyState(p, feedback.EmptySpec{
 			Key: "ext-wv-empty-" + desc.SurfaceID, Icon: resolveSlotIcon(desc.Icon), Title: title, Subtitle: sub,
 		})
 	})
@@ -178,9 +203,9 @@ func (a *ExternalUIAdapter) RailPages(_ locales.Messages) (out []stateplugins.Ra
 }
 
 // BuildRailPage 渲染目标外部插件独立主舞台 HTML 页面。
-func (a *ExternalUIAdapter) BuildRailPage(c *ui.Context, p theme.Palette, _ locales.Messages, pageID string, width, height float32) {
-	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok && c != nil {
-		a.mountPane(c, p, "ext-rail-page-"+pageID, descriptorFromEntry(e, pageID, uischema.SlotPage, ""), width, height)
+func (a *ExternalUIAdapter) BuildRailPage(p theme.Palette, _ locales.Messages, pageID string, width, height float32) {
+	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
+		a.mountPane(p, "ext-rail-page-"+pageID, descriptorFromEntry(e, pageID, uischema.SlotPage, ""), width, height)
 	}
 }
 
@@ -201,12 +226,12 @@ func (a *ExternalUIAdapter) PanelSpecs(_ locales.Messages) (out []stateplugins.P
 }
 
 // BuildPanelBody 渲染右侧面板或独立副窗中的外部插件 HTML 标签页内容，尊重 req.Popout 与 req.NewWebView 工厂。
-func (a *ExternalUIAdapter) BuildPanelBody(c *ui.Context, p theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
-	if e, ok := a.findSlot(pluginapi.UISlotPanel, req.Kind); ok && c != nil && req.Shown {
+func (a *ExternalUIAdapter) BuildPanelBody(p theme.Palette, _ locales.Messages, req stateplugins.PanelBodyReq) {
+	if e, ok := a.findSlot(pluginapi.UISlotPanel, req.Kind); ok && req.Shown {
 		sid := panelSurfaceID(req.Kind, req.TabID, e.Slot.MultiInstance)
 		desc := descriptorFromEntry(e, sid, uischema.SlotPanel, firstNonEmptyStr(req.SessionID, req.OwnerSessionID))
 		desc.Popout, desc.WindowID, desc.NewWebView = req.Popout, strings.TrimSpace(req.WindowID), req.NewWebView
-		a.mountPane(c, p, "ext-panel-body-"+sid, desc, 0, req.PanelH)
+		a.mountPane(p, "ext-panel-body-"+sid, desc, 0, req.PanelH)
 	}
 }
 
@@ -216,7 +241,9 @@ func (a *ExternalUIAdapter) CleanupPanelTab(tabID int, kind string) {
 		return
 	}
 	if cur := a.closePrompt.Load(); cur != nil && cur.tabID == tabID && cur.kind == kind {
-		a.closePrompt.CompareAndSwap(cur, nil)
+		if a.closePrompt.CompareAndSwap(cur, nil) {
+			a.promptNotif.Notify()
+		}
 	}
 	if a.cfg.Manager != nil {
 		a.cfg.Manager.UnmountSurface(fmt.Sprintf("%s:%d", kind, tabID), "panel_closed")
@@ -225,7 +252,7 @@ func (a *ExternalUIAdapter) CleanupPanelTab(tabID int, kind string) {
 }
 
 // PanelConsumesEscape 在存在挂起关闭确认框时优先消费 Escape，避免直接关窗。
-func (a *ExternalUIAdapter) PanelConsumesEscape(_ *ui.Context, tabID int, kind string) bool {
+func (a *ExternalUIAdapter) PanelConsumesEscape(tabID int, kind string) bool {
 	if a == nil || !strings.HasPrefix(kind, externalSlotPrefix) {
 		return false
 	}
@@ -233,24 +260,21 @@ func (a *ExternalUIAdapter) PanelConsumesEscape(_ *ui.Context, tabID int, kind s
 	return cur != nil && cur.tabID == tabID && cur.kind == kind
 }
 
-func (a *ExternalUIAdapter) mountPane(c *ui.Context, p theme.Palette, key string, desc SurfaceDescriptor, w, h float32) {
-	ui.Column(c.Key(key)).FillWidth().Grow(1).MinHeight(0).Background(p.Shell).Clip().Children(func() {
-		a.BuildHTMLSurface(c, p, desc, w, h)
+func (a *ExternalUIAdapter) mountPane(p theme.Palette, key string, desc SurfaceDescriptor, w, h float32) {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Background(p.Shell), s.Overflow(s.Clip)).Children(func() {
+		a.BuildHTMLSurface(p, desc, w, h)
 	})
 }
 
 func (a *ExternalUIAdapter) mountExtraHTML(
-	c *ui.Context, p theme.Palette, e ExternalSlotEntry, sid string, slot uischema.SlotKind,
+	p theme.Palette, e ExternalSlotEntry, sid string, slot uischema.SlotKind,
 	sessionID, docPath string, popout bool, windowID string, newWV func(mygo.WebViewOptions) *mygo.WebView,
 	initCtx json.RawMessage, width, height, fallbackH float32, fallback func(),
 ) bool {
 	desc := descriptorFromEntry(e, sid, slot, sessionID)
 	desc.DocumentPath, desc.Popout, desc.WindowID = docPath, popout, strings.TrimSpace(windowID)
 	desc.NewWebView, desc.InitialContext = newWV, initCtx
-	if height <= 0 && a.cfg.Manager != nil {
-		height = a.cfg.Manager.SurfaceHeight(sid, fallbackH)
-	}
-	return a.BuildHTMLSurfaceWithFallback(c, p, desc, width, height, fallback)
+	return a.buildHTMLSurface(p, desc, width, height, fallbackH, height <= 0, fallback)
 }
 
 func (a *ExternalUIAdapter) catalogSnapshot() *slotCatalogCache {
@@ -355,19 +379,12 @@ func (a *ExternalUIAdapter) nativeSurfacesBySlot(slot uischema.SlotKind, pluginI
 	if pluginID == "" {
 		return items
 	}
-	for _, s := range items {
-		if s.Owner == pluginID {
-			out = append(out, s)
+	for _, item := range items {
+		if item.Owner == pluginID {
+			out = append(out, item)
 		}
 	}
 	return out
-}
-
-func setBoxHeight(el ui.Element, height float32) ui.Element {
-	if height > 0 {
-		return el.Height(height)
-	}
-	return el.Grow(1).MinHeight(0)
 }
 
 func resolveSlotIcon(name string) *ui.SVG {

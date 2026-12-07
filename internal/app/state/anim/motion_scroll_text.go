@@ -82,7 +82,7 @@ func plumeScrollTextCore[T ui.StringValue, A, R ui.BoolValue](
 	const startDelay = 300 * time.Millisecond
 	const leftFadeDur = 150 * time.Millisecond
 
-	readText, _, _ := stringValueReader(text)
+	readText, _, textStatic := stringValueReader(text)
 	readActive, _, _ := boolValueReader(active)
 	readReveal, _, _ := boolValueReader(reveal)
 
@@ -108,13 +108,15 @@ func plumeScrollTextCore[T ui.StringValue, A, R ui.BoolValue](
 	}
 	textWSig := ui.NewSignal(cachedLayout.Width)
 
-	ui.Watch(readText, func(next, _ string) {
-		curText = next
-		l := c.ShapeText(next, textStyle, 0)
-		cachedLayout, cachedStr = l, next
-		textWSig.Set(l.Width)
-		wrap.Repaint()
-	})
+	if !textStatic {
+		ui.Watch(readText, func(next, _ string) {
+			curText = next
+			l := c.ShapeText(next, textStyle, 0)
+			cachedLayout, cachedStr = l, next
+			textWSig.Set(l.Width)
+			wrap.Repaint()
+		})
+	}
 
 	clearAnim := theme.AnimateToOrJump(func() float32 {
 		boxW := wrapSize.Get().Width

@@ -1,5 +1,5 @@
-// slot_meta.go 维护外部插件动态面板与侧栏槽位元数据（setBadge/setTitle/setUnread）
-// 以及分层模态弹窗遮挡态（设置页不受自身弹窗遮挡，仅受二级弹窗遮挡），全部经 CAS 快照无锁更新。
+// slot_meta.go 维护外部插件动态面板与侧栏槽位元数据（setBadge/setTitle/setUnread）、
+// 分层模态弹窗遮挡态（设置页不受自身弹窗遮挡，仅受二级弹窗遮挡）及无锁 1.0 响应式通知器。
 package pluginui
 
 import (
@@ -7,9 +7,93 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
+
+type uiWatcher struct {
+	id  uint64
+	ctx *ui.Context
+	fn  func()
+}
+
+// uiNotifier 提供零互斥锁的跨线程 UI 版本通知器：后台或主线程触发 Notify 时，
+// 通过订阅视图捕获的 *ui.Context.Post 切回主线程更新本地 Signal，严格遵守 MyGo 1.0 线程契约。
+type uiNotifier struct {
+	rev      atomic.Uint64
+	seq      atomic.Uint64
+	watchers atomic.Pointer[[]uiWatcher]
+}
+
+func (n *uiNotifier) Version() uint64 {
+	if n == nil {
+		return 0
+	}
+	return n.rev.Load()
+}
+
+func (n *uiNotifier) Watch(c *ui.Context, fn func()) func() {
+	if n == nil || c == nil || fn == nil {
+		return func() {}
+	}
+	id := n.seq.Add(1)
+	for {
+		cur := n.watchers.Load()
+		var next []uiWatcher
+		if cur != nil {
+			next = make([]uiWatcher, len(*cur)+1)
+			copy(next, *cur)
+			next[len(*cur)] = uiWatcher{id: id, ctx: c, fn: fn}
+		} else {
+			next = []uiWatcher{{id: id, ctx: c, fn: fn}}
+		}
+		if n.watchers.CompareAndSwap(cur, &next) {
+			break
+		}
+	}
+	return func() {
+		for {
+			cur := n.watchers.Load()
+			if cur == nil || len(*cur) == 0 {
+				return
+			}
+			next := make([]uiWatcher, 0, len(*cur))
+			removed := false
+			for _, w := range *cur {
+				if w.id == id {
+					removed = true
+					continue
+				}
+				next = append(next, w)
+			}
+			if !removed || n.watchers.CompareAndSwap(cur, &next) {
+				return
+			}
+		}
+	}
+}
+
+func (n *uiNotifier) Notify() {
+	if n == nil {
+		return
+	}
+	n.rev.Add(1)
+	if cur := n.watchers.Load(); cur != nil {
+		for _, w := range *cur {
+			if w.ctx != nil && w.fn != nil {
+				w.ctx.Post(w.fn)
+			}
+		}
+	}
+}
+
+func (n *uiNotifier) Clear() {
+	if n != nil {
+		n.watchers.Store(nil)
+	}
+}
 
 // SetModalOccluded 协同主窗模态弹窗状态（向后兼容单参入口）：打开时同时遮挡全部槽位，关闭后恢复。
 func (m *Manager) SetModalOccluded(occluded bool) {
@@ -55,8 +139,7 @@ func (m *Manager) IsOccludedFor(slot uischema.SlotKind) bool {
 	return st.mainModalOpen || st.settingsModalOpen || st.secondaryAboveSettings
 }
 
-// SetSlotBadge 更新指定槽位或视图的实时角标计数（负值归零），并在值变化时触发宿主重绘。
-func (m *Manager) SetSlotBadge(pluginID, target string, count int) {
+func (m *Manager) mutateSlotMeta(pluginID, target string, update func(*SlotMeta) bool) {
 	if m == nil {
 		return
 	}
@@ -64,7 +147,7 @@ func (m *Manager) SetSlotBadge(pluginID, target string, count int) {
 	if key == "" {
 		return
 	}
-	count = max(0, count)
+	trimmedPID := strings.TrimSpace(pluginID)
 	var changed bool
 	m.mutate(func(next *managerState) bool {
 		changed = false
@@ -72,13 +155,12 @@ func (m *Manager) SetSlotBadge(pluginID, target string, count int) {
 			return false
 		}
 		cur := next.slotMeta[key]
-		if cur.HasBadge && cur.BadgeCount == count && (pluginID == "" || cur.PluginID == pluginID) {
+		if !update(&cur) && (trimmedPID == "" || cur.PluginID == trimmedPID) {
 			return false
 		}
-		if pluginID != "" {
-			cur.PluginID = strings.TrimSpace(pluginID)
+		if trimmedPID != "" {
+			cur.PluginID = trimmedPID
 		}
-		cur.BadgeCount, cur.HasBadge = count, true
 		next.slotMeta[key] = cur
 		changed = true
 		return true
@@ -86,72 +168,42 @@ func (m *Manager) SetSlotBadge(pluginID, target string, count int) {
 	if changed {
 		m.invalidate()
 	}
+}
+
+// SetSlotBadge 更新指定槽位或视图的实时角标计数（负值归零），并在值变化时触发宿主重绘。
+func (m *Manager) SetSlotBadge(pluginID, target string, count int) {
+	count = max(0, count)
+	m.mutateSlotMeta(pluginID, target, func(cur *SlotMeta) bool {
+		if cur.HasBadge && cur.BadgeCount == count {
+			return false
+		}
+		cur.BadgeCount, cur.HasBadge = count, true
+		return true
+	})
 }
 
 // SetSlotTitle 更新指定槽位或面板标签页的动态标题（空串清除覆写以恢复默认标题），并在值变化时触发宿主重绘。
 func (m *Manager) SetSlotTitle(pluginID, target, title string) {
-	if m == nil {
-		return
-	}
-	key := normalizeMetaKey(pluginID, target)
-	if key == "" {
-		return
-	}
 	trimmed := strings.TrimSpace(title)
 	hasTitle := trimmed != ""
-	var changed bool
-	m.mutate(func(next *managerState) bool {
-		changed = false
-		if next.closed {
+	m.mutateSlotMeta(pluginID, target, func(cur *SlotMeta) bool {
+		if cur.HasTitle == hasTitle && cur.Title == trimmed {
 			return false
-		}
-		cur := next.slotMeta[key]
-		if cur.HasTitle == hasTitle && cur.Title == trimmed && (pluginID == "" || cur.PluginID == pluginID) {
-			return false
-		}
-		if pluginID != "" {
-			cur.PluginID = strings.TrimSpace(pluginID)
 		}
 		cur.Title, cur.HasTitle = trimmed, hasTitle
-		next.slotMeta[key] = cur
-		changed = true
 		return true
 	})
-	if changed {
-		m.invalidate()
-	}
 }
 
 // SetSlotUnread 更新指定槽位或面板标签页的未读红点状态，并在值变化时触发宿主重绘。
 func (m *Manager) SetSlotUnread(pluginID, target string, unread bool) {
-	if m == nil {
-		return
-	}
-	key := normalizeMetaKey(pluginID, target)
-	if key == "" {
-		return
-	}
-	var changed bool
-	m.mutate(func(next *managerState) bool {
-		changed = false
-		if next.closed {
+	m.mutateSlotMeta(pluginID, target, func(cur *SlotMeta) bool {
+		if cur.HasUnread && cur.Unread == unread {
 			return false
-		}
-		cur := next.slotMeta[key]
-		if cur.HasUnread && cur.Unread == unread && (pluginID == "" || cur.PluginID == pluginID) {
-			return false
-		}
-		if pluginID != "" {
-			cur.PluginID = strings.TrimSpace(pluginID)
 		}
 		cur.Unread, cur.HasUnread = unread, true
-		next.slotMeta[key] = cur
-		changed = true
 		return true
 	})
-	if changed {
-		m.invalidate()
-	}
 }
 
 // SlotMeta 查询指定槽位或表面 ID 当前的动态元数据快照。
@@ -286,8 +338,8 @@ func extractBadgeCount(payload map[string]any) int {
 
 func extractPayloadString(payload map[string]any, keys ...string) string {
 	for _, k := range keys {
-		if s, ok := payload[k].(string); ok {
-			return strings.TrimSpace(s)
+		if v, ok := payload[k].(string); ok {
+			return strings.TrimSpace(v)
 		}
 	}
 	return ""

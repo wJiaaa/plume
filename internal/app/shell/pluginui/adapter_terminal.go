@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -309,8 +310,8 @@ func (a *ExternalUIAdapter) HasRailPageSidebar(pageID string) bool {
 }
 
 // BuildRailPageSidebar 在宿主左侧主侧栏主体区内零 WebView 渲染外部插件发布的 page_sidebar 原生轻槽位文档。
-func (a *ExternalUIAdapter) BuildRailPageSidebar(c *ui.Context, p theme.Palette, _ locales.Messages, req stateplugins.PageSidebarReq) {
-	if c == nil {
+func (a *ExternalUIAdapter) BuildRailPageSidebar(p theme.Palette, _ locales.Messages, req stateplugins.PageSidebarReq) {
+	if a == nil || a.cfg.Surfaces == nil {
 		return
 	}
 	entry, ok := a.findPageSidebarSlot(req.PageID)
@@ -319,11 +320,28 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(c *ui.Context, p theme.Palette,
 	}
 	scrollKey := req.KeyPrefix + "ext-page-sidebar-scroll-" + sanitizeSurfaceSegment(req.PageID)
 	title := firstNonEmptyStr(entry.Slot.Title, entry.DisplayName, entry.PluginID)
-	a.cfg.Surfaces.BuildPageSidebarPane(c, p, scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, req.ReducedMotion, func() {
-		ui.Row(c).FillWidth().Padding(4, 4).Gap(theme.Space6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, resolveSlotIcon(entry.Slot.Icon)).Size(14, 14).TextColor(p.InkMuted).Shrink(0)
-			ui.Text(c, title).FontSize(13).FontWeight(theme.WeightMedium).TextColor(p.InkMuted).SingleLine().MinWidth(0)
+	a.cfg.Surfaces.BuildPageSidebarPane(p, scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, req.ReducedMotion, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(4, 4), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+			ui.Icon(resolveSlotIcon(entry.Slot.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(p.InkMuted), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(p.InkMuted), s.SingleLine(true), s.MinWidth(0))
 		})
-		ui.Text(c, "等待插件推送侧栏内容…").FontSize(theme.FontCaption).LineHeight(1.45).TextColor(p.InkFaint).Padding(4, 4)
+		ui.Text("等待插件推送侧栏内容…").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(p.InkFaint), s.Padding(4, 4))
+	})
+}
+
+func boxHeightAttr(height float32) s.Attr {
+	if height > 0 {
+		return s.Height(height)
+	}
+	return s.Of(s.Grow(1), s.MinHeight(0))
+}
+
+func surfaceHeightAttr(ver *ui.Signal[uint64], mgr *Manager, surfaceID string, fixedH, fallbackH float32, dynamicH bool) s.Attr {
+	if !dynamicH {
+		return boxHeightAttr(fixedH)
+	}
+	return s.Dynamic(func() s.Attr {
+		_ = ver.Get()
+		return boxHeightAttr(mgr.SurfaceHeight(surfaceID, fallbackH))
 	})
 }

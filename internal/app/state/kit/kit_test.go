@@ -202,3 +202,32 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 		t.Fatalf("owned writes: %v", ow)
 	}
 }
+
+func TestUISignalsAndScrollHelpers(t *testing.T) {
+	var sc *ui.ScrollState
+	if ScrollY(sc) != 0 || ScrollMaxY(sc) != 0 {
+		t.Fatalf("nil ScrollState 应安全返回 0")
+	}
+	ensured := EnsureScroll(&sc)
+	if ensured == nil || EnsureScroll(&sc) != ensured {
+		t.Fatalf("EnsureScroll 应惰性初始化并稳定复用")
+	}
+
+	var bus UISignals
+	chatSig := bus.Signal(DomainChat)
+	sideSig := bus.Signal(DomainSidebar)
+	bus.Notify(DomainChat)
+	if chatSig.Peek() != 1 || sideSig.Peek() != 0 {
+		t.Fatalf("分域通知不应误触无关域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
+	}
+	bus.Notify(DomainAll)
+	if chatSig.Peek() != 2 || sideSig.Peek() != 1 {
+		t.Fatalf("全量通知应唤醒所有已订阅域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
+	}
+
+	ss := NewStreamSignals("hi", "", false)
+	ss.Sync("hi!", "plan", true, true)
+	if ss.Text.Peek() != "hi!" || ss.Thinking.Peek() != "plan" || !ss.Done.Peek() || ss.Progress.Peek() != 1 {
+		t.Fatalf("StreamSignals.Sync 状态不匹配")
+	}
+}

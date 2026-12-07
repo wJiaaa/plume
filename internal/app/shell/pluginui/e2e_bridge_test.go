@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -281,7 +281,7 @@ func TestE2EPluginUIBridgeWithRealRuntime(t *testing.T) {
 		},
 	})
 	t.Cleanup(mgr.Close)
-	mgr.SyncTheme(theme.Compute(true, ui.Hex("#339cff"), 0.5))
+	mgr.SyncTheme(theme.Compute(true, s.Hex("#339cff"), 0.5))
 
 	mountSurf := func(id string) *surfaceInstance {
 		inst, merr := mgr.EnsureMounted(nil, SurfaceDescriptor{

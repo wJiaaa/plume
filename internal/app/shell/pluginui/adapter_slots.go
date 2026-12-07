@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -40,7 +41,7 @@ func (a *ExternalUIAdapter) PanelTabMeta(tabID int, kind string, _ locales.Messa
 }
 
 // InterceptClosePanelTab 向运行中的外部插件面板触发 ui.rpc "panel.beforeClose"，按其返回决定拦截或放行关闭。
-func (a *ExternalUIAdapter) InterceptClosePanelTab(_ *ui.Context, tabID int, kind string, confirmClose func(c *ui.Context)) bool {
+func (a *ExternalUIAdapter) InterceptClosePanelTab(tabID int, kind string, confirmClose func()) bool {
 	if a == nil || a.cfg.Manager == nil || !a.cfg.Manager.HasRuntime() || !strings.HasPrefix(kind, externalSlotPrefix) {
 		return false
 	}
@@ -83,71 +84,92 @@ func (a *ExternalUIAdapter) InterceptClosePanelTab(_ *ui.Context, tabID int, kin
 		message:      firstNonEmptyStr(res.Message, res.Reason, "该插件面板存在未保存更改，确认关闭吗？"),
 		confirmClose: confirmClose,
 	})
+	a.promptNotif.Notify()
 	a.cfg.Manager.DispatchHTMLEvent(e.PluginID, sid, "beforeClose", map[string]any{"tabId": tabID, "surfaceId": sid})
 	return true
 }
 
-// BuildPanelTabOverlay 渲染外部插件面板关闭守卫挂起的原生确认对话框，遵循主题四红线与暗幕防误关契约。
-func (a *ExternalUIAdapter) BuildPanelTabOverlay(c *ui.Context, p theme.Palette, _ locales.Messages) {
-	if a == nil || c == nil {
+// BuildPanelTabOverlay 挂载外部插件面板关闭守卫的响应式原生确认对话框，遵循主题四红线与暗幕防误关契约。
+func (a *ExternalUIAdapter) BuildPanelTabOverlay(p theme.Palette, _ locales.Messages) {
+	if a == nil {
 		return
 	}
-	prompt := a.closePrompt.Load()
-	if prompt == nil {
-		return
-	}
-	winW, winH := c.Size()
-	dialogW, maxH := min(float32(380), max(float32(280), winW-32)), max(float32(180), winH-32)
-	scrimAlpha, dialogTr := theme.Lerp(0.40, 0.50, p.DarkMix), theme.DialogBackdropTransition(p.Reduced)
-	dismiss := func() { a.closePrompt.CompareAndSwap(prompt, nil) }
+	ver := ui.NewSignal(a.promptNotif.Version())
+	ui.OnCleanup(a.promptNotif.Watch(ui.Current(), func() { ver.Set(a.promptNotif.Version()) }))
+	ui.DynamicOn(ver.Get, func(uint64) {
+		if prompt := a.closePrompt.Load(); prompt != nil {
+			a.renderPanelCloseOverlay(p, prompt)
+		}
+	})
+}
 
-	ui.Overlay(c, func() {
-		backdrop := p.Motion(ui.Box(c.Key("ext-panel-close-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(ui.RGBA(0, 0, 0, scrimAlpha)), dialogTr)
-		backdropPressed := backdrop.Pressed()
-		host := p.Motion(ui.Box(c.Key("ext-panel-close-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough(), dialogTr)
-		var card ui.Element
-		host.Children(func() {
-			card = ui.Column(c.Key("ext-panel-close-dialog")).Width(dialogW).MaxHeight(maxH).Padding(theme.Space16).Gap(theme.Space12).
-				Radius(p.RDialog).Background(p.Float).Border(1, p.LineFloat).Clip().Modal().Role(ui.RoleDialog).Label(prompt.title)
-			p.ApplyDialogShadow(card)
+func (a *ExternalUIAdapter) renderPanelCloseOverlay(p theme.Palette, prompt *panelClosePrompt) {
+	winSize := ui.Current().Size()
+	scrimAlpha, backdropAttr := theme.Lerp(0.40, 0.50, p.DarkMix), theme.DialogBackdropAttr(p.Reduced)
+	dismiss := func() {
+		if a.closePrompt.CompareAndSwap(prompt, nil) {
+			a.promptNotif.Notify()
+		}
+	}
+
+	ui.Overlay(func() {
+		backdrop := ui.Box().Key("ext-panel-close-backdrop").Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			s.Background(s.RGBA(0, 0, 0, scrimAlpha)), backdropAttr,
+		)
+		backdrop.OnPress(func(down bool) {
+			if down {
+				dismiss()
+			}
+		})
+		ui.Box().Key("ext-panel-close-host").Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			s.Align(s.Center), s.Justify(s.Center), backdropAttr,
+		).PassThrough(true).Children(func() {
+			card := ui.Column().Key("ext-panel-close-dialog").Style(
+				s.Width(func() s.Length { return s.Px(min(float32(380), max(float32(280), winSize.Get().Width-32))) }),
+				s.MaxHeight(func() s.Length { return s.Px(max(float32(180), winSize.Get().Height-32)) }),
+				s.Padding(theme.Space16), s.Gap(theme.Space12), s.Radius(p.RDialog),
+				s.Background(p.Float), s.BorderWidth(1), s.BorderColor(p.LineFloat), s.Overflow(s.Clip),
+				theme.DialogShadowAttr(p.DarkMix),
+			).Modal().Role(ui.RoleDialog).Label(prompt.title)
+			theme.AttachDialogEnterScale(card, p.Reduced)
+			card.OverlayShortcut(0, ui.KeyEscape, dismiss)
 			card.Children(func() {
-				ui.Text(c, prompt.title).FontSize(theme.FontTitle).FontWeight(theme.WeightSemibold).TextColor(p.Ink)
-				ui.Text(c, prompt.message).FontSize(theme.FontControl).LineHeight(1.45).TextColor(p.InkMuted)
-				ui.Row(c.Key("ext-panel-close-actions")).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(theme.Space8).Children(func() {
-					buildCloseDialogBtn(c, p, "ext-panel-close-cancel", "取消", false, dismiss)
-					buildCloseDialogBtn(c, p, "ext-panel-close-confirm", "仍然关闭", true, func() {
+				ui.Text(prompt.title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+				ui.Text(prompt.message).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(p.InkMuted))
+				ui.Row().Key("ext-panel-close-actions").Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+					buildCloseDialogBtn(p, "ext-panel-close-cancel", "取消", false, dismiss)
+					buildCloseDialogBtn(p, "ext-panel-close-confirm", "仍然关闭", true, func() {
 						dismiss()
 						if prompt.confirmClose != nil {
-							prompt.confirmClose(c)
+							prompt.confirmClose()
 						}
 					})
 				})
 			})
 		})
-		if backdropPressed || card.OverlayShortcut(0, ui.KeyEscape) {
-			dismiss()
-		}
 	})
 }
 
-func buildCloseDialogBtn(c *ui.Context, p theme.Palette, key, label string, danger bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(theme.HeightDefault).Padding(0, theme.Space12).
-		Radius(p.RBtn).Center().Label(label).Cursor(ui.CursorPointer)
-	bg, fg, weight := p.Card, p.Ink, theme.WeightRegular
+func buildCloseDialogBtn(p theme.Palette, key, label string, danger bool, onClick func()) {
+	bg, hoverBg, fg, weight := p.Card, p.CardHover, p.Ink, theme.WeightRegular
 	if danger {
-		bg, fg, weight = p.Danger, p.OnAccent, theme.WeightMedium
-		if btn.Hovered() {
-			bg = p.Danger.Mix(ui.RGB(0, 0, 0), 0.12)
-		}
-	} else if btn.Hovered() {
-		bg = p.CardHover
+		bg, hoverBg, fg, weight = p.Danger, p.Danger.Mix(s.RGB(0, 0, 0), 0.12), p.OnAccent, theme.WeightMedium
 	}
-	p.Hover(btn.Background(bg))
+	attrs := []s.Attr{
+		s.Height(theme.HeightDefault), s.Padding(0, theme.Space12), s.Radius(p.RBtn),
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(bg), s.Hover(s.Background(hoverBg)),
+		theme.HoverAttr(p.Animating),
+	}
 	if !danger {
-		btn.Border(1, p.LineSoft)
+		attrs = append(attrs, s.BorderWidth(1), s.BorderColor(p.LineSoft))
 	}
-	btn.Children(func() { ui.Text(c, label).FontSize(theme.FontControl).FontWeight(weight).TextColor(fg).SingleLine() })
+	btn := ui.ButtonBase().Key(key).Style(attrs...).Label(label)
+	btn.Children(func() {
+		ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(weight), s.TextColor(fg), s.SingleLine(true))
+	})
 	btn.OnClick(onClick)
 }
 
@@ -189,11 +211,11 @@ func (a *ExternalUIAdapter) SessionDeleteNote(sessionID string) (stateplugins.Se
 	if a == nil {
 		return stateplugins.SessionDeleteNote{}, false
 	}
-	for _, s := range a.nativeSurfacesBySlot(uischema.SlotDeleteNote, "") {
-		title := firstNonEmptyStr(s.Document.Title, s.OwnerName, s.Owner)
-		detail := firstNonEmptyStr(s.Document.Subtitle, firstNodeSummaryText(s.Document.Nodes))
+	for _, surf := range a.nativeSurfacesBySlot(uischema.SlotDeleteNote, "") {
+		title := firstNonEmptyStr(surf.Document.Title, surf.OwnerName, surf.Owner)
+		detail := firstNonEmptyStr(surf.Document.Subtitle, firstNodeSummaryText(surf.Document.Nodes))
 		if title != "" || detail != "" {
-			return stateplugins.SessionDeleteNote{PluginID: s.Owner, Title: title, Detail: detail}, true
+			return stateplugins.SessionDeleteNote{PluginID: surf.Owner, Title: title, Detail: detail}, true
 		}
 	}
 	entries := a.slotsByKind(pluginapi.UISlotDeleteNote, "")
@@ -236,16 +258,16 @@ func (a *ExternalUIAdapter) MatchToolCard(req stateplugins.ToolCardReq) bool {
 }
 
 // BuildToolCard 渲染外部插件自定义工具调用 HTML 卡片，将 Input/Result/Details/Status 透传给 MountUI，挂载失败回退 BuildFallback。
-func (a *ExternalUIAdapter) BuildToolCard(c *ui.Context, p theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
+func (a *ExternalUIAdapter) BuildToolCard(p theme.Palette, _ locales.Messages, req stateplugins.ToolCardReq) {
 	e, ok := a.matchToolCard(req.ToolName)
-	if !ok || c == nil {
+	if !ok {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
 		}
 		return
 	}
 	sid := fmt.Sprintf("%s:%s", externalSlotKey(e.PluginID, e.Slot.ID), req.CallID)
-	a.mountExtraHTML(c, p, e, sid, uischema.SlotToolCard, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
+	a.mountExtraHTML(p, e, sid, uischema.SlotToolCard, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
 		buildToolCardContext(req), req.Width, 0, defaultCardHeight, req.BuildFallback)
 }
 
@@ -255,11 +277,11 @@ func (a *ExternalUIAdapter) MatchDeliveryRow(_ stateplugins.DeliveryRowReq) bool
 }
 
 // BuildDeliveryRow 渲染外部插件自定义后台投递 HTML 卡片并透传初始上下文载荷。
-func (a *ExternalUIAdapter) BuildDeliveryRow(c *ui.Context, p theme.Palette, _ locales.Messages, req stateplugins.DeliveryRowReq) {
-	if entries := a.slotsByKind(pluginapi.UISlotAgentDelivery, ""); len(entries) > 0 && c != nil {
+func (a *ExternalUIAdapter) BuildDeliveryRow(p theme.Palette, _ locales.Messages, req stateplugins.DeliveryRowReq) {
+	if entries := a.slotsByKind(pluginapi.UISlotAgentDelivery, ""); len(entries) > 0 {
 		e := entries[0]
 		sid := fmt.Sprintf("%s:%s:%d", externalSlotKey(e.PluginID, e.Slot.ID), req.SessionID, req.MessageSeq)
-		a.mountExtraHTML(c, p, e, sid, uischema.SlotAgentDelivery, req.SessionID, "", false, "", nil,
+		a.mountExtraHTML(p, e, sid, uischema.SlotAgentDelivery, req.SessionID, "", false, "", nil,
 			buildDeliveryRowContext(req), req.Width, 0, defaultCardHeight, nil)
 	}
 }
@@ -270,7 +292,7 @@ func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq
 		entry, t := e, firstNonEmptyStr(e.Slot.Title, e.Slot.ID)
 		out = append(out, stateplugins.SelectionActionItem{
 			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: t, Tooltip: t, Icon: resolveSlotIcon(entry.Slot.Icon),
-			OnClick: func(_ *ui.Context) {
+			OnClick: func() {
 				a.fireAction(entry, "quote", req.SessionID, map[string]any{"text": req.SelectedText})
 			},
 		})
@@ -284,7 +306,7 @@ func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq, _ loca
 		entry := e
 		out = append(out, stateplugins.QueueActionItem{
 			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: firstNonEmptyStr(entry.Slot.Title, entry.Slot.ID), Icon: resolveSlotIcon(entry.Slot.Icon),
-			OnClick: func(_ *ui.Context) {
+			OnClick: func() {
 				a.fireAction(entry, "queue", req.SessionID, map[string]any{"itemId": req.ItemID, "text": req.ItemText})
 			},
 		})
@@ -305,7 +327,7 @@ func (a *ExternalUIAdapter) CmdKEntries(sessionID string, _ locales.Messages) (o
 				ID: "ext-slot:" + entry.PluginID + ":" + entry.Slot.ID, Group: firstNonEmptyStr(entry.DisplayName, entry.PluginID),
 				Title: title, Subtitle: entry.PluginID, Keywords: []string{entry.Slot.ID, title, entry.PluginID, string(entry.Slot.Kind)},
 				Icon: resolveSlotIcon(entry.Slot.Icon),
-				Run:  func(_ *ui.Context) { a.fireAction(entry, "cmdk", sessionID, nil) },
+				Run:  func() { a.fireAction(entry, "cmdk", sessionID, nil) },
 			})
 		}
 	}

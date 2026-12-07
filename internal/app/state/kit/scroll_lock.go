@@ -177,3 +177,30 @@ func (l *NestedScrollLock) handleBoundaryHit(ev ui.ScrollEvent, now time.Time, d
 	l.lastWasMomentum = false
 	return true
 }
+
+// EnsureScroll 惰性初始化 *ui.ScrollState，避免 MyGo 1.0 零值 ScrollState 在首帧前访问触发 nil 信号解引用。
+func EnsureScroll(dst **ui.ScrollState) *ui.ScrollState {
+	if dst == nil {
+		return nil
+	}
+	if *dst == nil {
+		*dst = ui.NewScrollState()
+	}
+	return *dst
+}
+
+// ScrollY 安全读取滚动纵坐标（nil 时返回 0）。
+func ScrollY(st *ui.ScrollState) float32 {
+	if st == nil {
+		return 0
+	}
+	return st.Y()
+}
+
+// ScrollMaxY 安全读取滚动纵向最大可滚距离（nil 时返回 0）。
+func ScrollMaxY(st *ui.ScrollState) float32 {
+	if st == nil {
+		return 0
+	}
+	return st.MaxY()
+}
