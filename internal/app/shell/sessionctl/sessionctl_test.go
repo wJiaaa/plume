@@ -44,11 +44,11 @@ func TestQuotesAddRemoveAndTruncate(t *testing.T) {
 	a := &state.App{}
 	ctrl := New(a)
 
-	ctrl.AddQuote(nil, "   ", "user")
+	ctrl.AddQuote("   ", "user")
 	if len(a.Composer.Quotes) != 0 {
 		t.Fatalf("空白引用不应入列，got=%d", len(a.Composer.Quotes))
 	}
-	ctrl.AddQuote(nil, "hello world", "user")
+	ctrl.AddQuote("hello world", "user")
 	if len(a.Composer.Quotes) != 1 || a.Composer.Quotes[0].From != "user" || a.Composer.Quotes[0].Text != "hello world" {
 		t.Fatalf("引用内容异常: %+v", a.Composer.Quotes)
 	}

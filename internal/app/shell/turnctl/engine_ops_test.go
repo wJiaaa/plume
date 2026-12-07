@@ -554,7 +554,7 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		waitCond(t, updates, "文件回滚预演完成", func() bool {
 			return a.AgentRuntime.Workflow.RevertModal != nil && !a.AgentRuntime.Workflow.RevertModal.Checking
 		})
-		turnhost.ExecuteRevertWithFiles(a, tc.TurnHost, nil, true, tc.StartTurn)
+		turnhost.ExecuteRevertWithFiles(a, tc.TurnHost, true, tc.StartTurn)
 		waitCond(t, updates, "带文件变更编辑重发完成", func() bool {
 			return !view.Truncating && view.Cancel == nil && len(view.Messages) == 2 && view.Messages[1].Done && view.Messages[0].Text == "换个方案改 main.go"
 		})
@@ -603,7 +603,7 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		a.Views[sum.ID] = view
 		a.Overlays.RevertConfirm = &state.RevertConfirmState{SessionID: sum.ID, Seq: seq0, Restore: "旧消息"}
 
-		sessionops.ConfirmRevertMessage(a, nil)
+		sessionops.ConfirmRevertMessage(a)
 		waitCond(t, updates, "普通撤回截断完成", func() bool {
 			return !view.Truncating && len(view.Messages) == 0
 		})

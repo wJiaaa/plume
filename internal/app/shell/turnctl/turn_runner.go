@@ -73,10 +73,10 @@ func (t *Controller) startTurnCore(view *state.SessionView, text string, images 
 	}
 	reply := t.NewMessage(false, "", now)
 	reply.StartedAt = now
-	reply.ModelID = model.ModelID
-	reply.ThinkingOpen = false
+	reply.ModelID, reply.ThinkingOpen = model.ModelID, false
 	view.LastStop = nil
 	view.Messages = append(view.Messages, reply)
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 
 	rt := a.RT
 	parentCtx := rt.LifeCtx
@@ -365,10 +365,10 @@ func (t *Controller) UnsteerSessionQueue(view *state.SessionView, moveToTail boo
 
 // NotifyQueueChanged 通知主窗口与所有独立会话弹出窗口重绘排队条。
 func (t *Controller) NotifyQueueChanged() {
-	a := t.App
-	deskwin.NotifyPopoutWindows(a)
-	if a.RT != nil && a.RT.HasDispatch() {
-		a.RT.Dispatch(func() {})
+	t.App.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	deskwin.NotifyPopoutWindows(t.App)
+	if t.App.RT != nil && t.App.RT.HasDispatch() {
+		t.App.RT.Dispatch(func() {})
 	}
 }
 

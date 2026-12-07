@@ -109,7 +109,7 @@ func (t *Controller) RemoveQueueItem(view *state.SessionView, itemID string) {
 }
 
 // EditQueueItem 将队列项弹出并回填至输入框重新编辑。
-func (t *Controller) EditQueueItem(c *ui.Context, view *state.SessionView, itemID string) {
+func (t *Controller) EditQueueItem(view *state.SessionView, itemID string) {
 	a := t.App
 	picked, ok := t.TakeQueueItem(view, itemID)
 	if !ok {
@@ -118,7 +118,7 @@ func (t *Controller) EditQueueItem(c *ui.Context, view *state.SessionView, itemI
 	draft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(a, &state.ChatMessage{
 		Mine: true, Text: picked.Text, DisplayText: picked.DisplayText, Images: picked.Attachments, FileRefs: picked.FileRefs,
 	})
-	sessionops.RestoreSessionDraft(a, c, view.Id, draft, restoredAtts, true)
+	sessionops.RestoreSessionDraft(a, view.Id, draft, restoredAtts, true)
 }
 
 // MoveQueueItem 在允许区间内上下移动队列项顺序并持久化。
