@@ -92,9 +92,10 @@ func (a *view) buildThinkingTriggerFor(c *ui.Context, p theme.Palette, iconOnly 
 		})
 	} else {
 		roll := anim.VerticalRollTransition()
+		slotKey := "effort-trigger-slot:" + paneSessionMotionScope(a.App, cp)
 		btn.Children(func() {
 			kit.AnimatedIcon(c, paneScopedKey(cp, "effort-brain"), icons.Brain, 14, iconFg, activeHover, reduced)
-			ui.Box(paneKey(cp, c, "effort-trigger-slot")).Height(22).Justify(ui.Center).AlignItems(ui.Center).Clip().Children(func() {
+			ui.Box(paneKey(cp, c, slotKey)).Height(22).Justify(ui.Center).AlignItems(ui.Center).Clip().Children(func() {
 				lblBox := ui.Box(paneKey(cp, c, "effort-trigger-label-"+string(opt.Value)))
 				if !reduced {
 					p.Motion(lblBox, roll)

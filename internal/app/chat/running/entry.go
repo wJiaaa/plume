@@ -70,3 +70,20 @@ func paneScopedKey(cp *state.ChatPane, name string) string {
 	}
 	return name
 }
+
+// paneSessionMotionScope 返回触发器槽位的会话隔离键：切会话或切空白页项目时跳过翻落动效，同会话手动调整时保留。
+func paneSessionMotionScope(a *state.App, cp *state.ChatPane) string {
+	var sid string
+	if cp != nil {
+		sid = cp.SessionID
+	} else if a != nil {
+		sid = a.ActiveSessionID()
+	}
+	if sid != "" {
+		return sid
+	}
+	if a != nil {
+		return "blank:" + a.Prefs.SelectedProjectID
+	}
+	return "blank:"
+}

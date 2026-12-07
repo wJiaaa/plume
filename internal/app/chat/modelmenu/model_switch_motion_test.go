@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -169,5 +170,94 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	tester.Frame()
 	if tester.HasText("gpt-6-astra") || !tester.HasText("gpt-5.6-sol") {
 		t.Fatalf("ReduceMotion 下应单帧瞬切至 gpt-5.6-sol，texts=%q", tester.Texts())
+	}
+}
+
+func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
+	a := &state.App{
+		Models: []state.ComposerModel{
+			{Id: "qwen/qwen4", ProviderID: "qwen", Provider: "Qwen", ModelID: "qwen4", Name: "qwen4", ContextTokens: 128_000},
+			{Id: "openai/gpt-6-astra", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6-astra", Name: "gpt-6-astra", ContextTokens: 400_000},
+			{Id: "openai/gpt-5.6-sol", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.6-sol", Name: "gpt-5.6-sol", ContextTokens: 256_000},
+		},
+		Sessions: []session.Summary{
+			{ID: "s-short", Model: "qwen/qwen4"},
+			{ID: "s-long", Model: "openai/gpt-6-astra"},
+		},
+		CurrentID: "s-short",
+		ModelIdx:  0,
+	}
+	a.Prefs.ReduceMotion = "off"
+	a.EnsurePanes()
+	a.Composer.Panes.Primary.SessionID = "s-short"
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := theme.Compute(false, ui.Hex("#339cff"), 0.5)
+		p.Reduced = a.ReduceMotion(c)
+		theme.ApplyContextWithFont(c, p, "")
+		ui.Row(c).Fill().Padding(16).AlignItems(ui.Center).Gap(8).Children(func() {
+			BuildModelTriggerFor(a, nil, c, p, false, a.Composer.Panes.Primary)
+			ui.Text(c, "高").FontSize(13).TextColor(p.InkMuted).SingleLine().Shrink(0)
+		})
+		BuildModelMenu(a, nil, c, p)
+	}, 480, 120)
+
+	tester.Frame()
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+	tailShort, ok := tester.Find("高")
+	if !ok {
+		t.Fatalf("未找到右侧哨兵，texts=%q", tester.Texts())
+	}
+
+	// 1. 切换到使用不同模型的另一会话：当帧必须直接落到目标模型与目标宽度，不播放退旧翻落与宽度弹簧。
+	a.CurrentID = "s-long"
+	a.Composer.Panes.Primary.SessionID = "s-long"
+	SyncSessionModelAndEffortOnSwitch(a, nil)
+	tester.Frame()
+
+	if tester.HasText("qwen4") {
+		t.Fatalf("切换会话当帧不得残留旧模型 qwen4 的退场动画，texts=%q", tester.Texts())
+	}
+	if !tester.HasText("gpt-6-astra") {
+		t.Fatalf("切换会话当帧应直接显示目标会话模型 gpt-6-astra（不应被 AfterExits 延后），texts=%q", tester.Texts())
+	}
+	tailSwitch0, ok := tester.Find("高")
+	if !ok {
+		t.Fatalf("切换会话后未找到右侧哨兵，texts=%q", tester.Texts())
+	}
+	if tailSwitch0.X-tailShort.X < 24 {
+		t.Fatalf("切换会话当帧模型宽度应直接到位，不应从旧宽度起步弹簧伸缩：short=%.1f switch0=%.1f", tailShort.X, tailSwitch0.X)
+	}
+
+	tester.Advance(35 * time.Millisecond)
+	tester.Frame()
+	tailSwitch35, _ := tester.Find("高")
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	tailSwitchEnd, _ := tester.Find("高")
+	if tailSwitch0.X != tailSwitch35.X || tailSwitch35.X != tailSwitchEnd.X {
+		t.Fatalf("切换会话后右侧哨兵位置应全程静止，不应继续弹簧推移：t0=%.1f t35=%.1f end=%.1f",
+			tailSwitch0.X, tailSwitch35.X, tailSwitchEnd.X)
+	}
+
+	// 2. 停在当前会话内手动选择模型：仍应保留先退后进翻落与宽度弹簧。
+	ChooseModelForPane(a, nil, a.Composer.Panes.Primary, 0)
+	tester.Frame()
+	tester.Advance(35 * time.Millisecond)
+	tester.Frame()
+	tailManual35, _ := tester.Find("高")
+	if tester.HasText("qwen4") {
+		t.Fatalf("同会话手动切换模型 +35ms 时新项 qwen4 应由 AfterExits 延后入场，texts=%q", tester.Texts())
+	}
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	tailManualEnd, _ := tester.Find("高")
+	if !tester.HasText("qwen4") {
+		t.Fatalf("同会话手动切换模型落定后应显示 qwen4，texts=%q", tester.Texts())
+	}
+	if !(tailManual35.X > tailManualEnd.X && tailManual35.X < tailSwitchEnd.X) {
+		t.Fatalf("同会话手动切换模型仍应走宽度弹簧过渡：start=%.1f t35=%.1f end=%.1f",
+			tailSwitchEnd.X, tailManual35.X, tailManualEnd.X)
 	}
 }

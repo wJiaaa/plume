@@ -168,6 +168,15 @@ func (a *view) composerModelTriggerLabelFor(cp *state.ChatPane) (state.ComposerM
 	return model, label
 }
 
+// sessionMotionScopeFor 返回触发器槽位的会话隔离键：切换会话或切换空白页项目时换新槽位跳过翻落与宽度弹簧，
+// 同会话内手动切换模型时保持不变以保留原有切换动效。
+func (a *view) sessionMotionScopeFor(cp *state.ChatPane) string {
+	if sid := a.paneSessionID(cp); sid != "" {
+		return sid
+	}
+	return "blank:" + a.Prefs.SelectedProjectID
+}
+
 // buildModelTriggerFor 为指定 ChatPane 画模型切换触发器并隔离按钮 Key 与锚点句柄。
 func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool, cp *state.ChatPane) {
 	m := locales.In(c.Locale())
@@ -220,8 +229,9 @@ func (a *view) buildModelTriggerFor(c *ui.Context, p theme.Palette, compact bool
 	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: theme.FontControl, Weight: theme.WeightMedium})
 	maxSlotW := float32(260) - padH - outerGap - 12
 	targetSlotW := min(maxSlotW, 14+innerGap+textW+2)
+	slotKey := "composer-model-slot:" + a.sessionMotionScopeFor(cp)
 	btn.Children(func() {
-		slot := ui.Box(keyCtx("composer-model-slot")).Height(24).Shrink(1).MinWidth(0).Justify(ui.Center).AlignItems(ui.Start).Clip()
+		slot := ui.Box(keyCtx(slotKey)).Height(24).Shrink(1).MinWidth(0).Justify(ui.Center).AlignItems(ui.Start).Clip()
 		animW := anim.AnimateToOrJump(slot, "model-slot-w", targetSlotW, ui.Animation{
 			Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0},
 		}, reduced)
