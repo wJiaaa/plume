@@ -215,6 +215,8 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 	queryCalls := 0
 	var openedPath string
 	var openedLine int
+	var copiedText string
+	var copiedToast string
 
 	st := IndexStateFor(nil)
 	host := IndexHost{
@@ -228,6 +230,10 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 		OnOpenFileAtLine: func(filePath string, line int) {
 			openedPath = filePath
 			openedLine = line
+		},
+		OnCopyText: func(text, toastMsg string) {
+			copiedText = text
+			copiedToast = toastMsg
 		},
 		LSPLookPath: func(_ string, lang corelsp.Language, cand corelsp.ServerCandidate, _ []string) (string, bool) {
 			if lang == corelsp.LangGo && cand.Name == "gopls" {
@@ -250,7 +256,7 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 
 	tester.Frame()
 
-	// 1. 点击「重建索引」构建索引并验证统计与语言分布。
+	// 1. 点击「重建索引」构建索引并验证统计与语言占比图例。
 	if err := tester.Click("重建索引"); err != nil {
 		t.Fatalf("点击重建索引失败：%v", err)
 	}
@@ -258,8 +264,8 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 	if !st.HasStats || st.Stats.FileCount != 1 || st.Stats.SymbolCount < 3 {
 		t.Fatalf("重建索引统计异常：has=%v stats=%+v", st.HasStats, st.Stats)
 	}
-	if _, ok := tester.Find("go: 3"); !ok {
-		t.Fatalf("语言分布应显示 go: 3，texts=%v", tester.Texts())
+	if _, ok := tester.Find("3 (100.0%)"); !ok {
+		t.Fatalf("语言占比图例应显示 3 (100.0%%)，texts=%v", tester.Texts())
 	}
 
 	// 2. 试搜输入框 FocusBind 按 Esc 真失焦。
@@ -274,12 +280,11 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 		t.Fatalf("试搜框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, searchFocused)
 	}
 
-	// 3. 试搜 < 2 字符（"H"）：严格拦截，展示「请输入至少 2 个字符」，绝不触发 QuerySymbols！
+	// 3. 试搜 < 2 字符（"H"）：回车严格拦截，展示「请输入至少 2 个字符」，绝不触发 QuerySymbols！
 	st.Query = "H"
+	st.FocusField = "index-query"
 	tester.Frame()
-	if err := tester.Click("试搜"); err != nil {
-		t.Fatalf("点击试搜失败：%v", err)
-	}
+	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	if queryCalls != 0 {
 		t.Fatalf("查询不足 2 个字符严禁触发 QuerySymbols，got calls=%d", queryCalls)
@@ -288,12 +293,11 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 		t.Fatalf("不足 2 字符应提示「请输入至少 2 个字符」，texts=%v", tester.Texts())
 	}
 
-	// 4. 试搜 ≥ 2 字符（"Handle"）：触发查询并渲染结果，点击结果行触发 OnOpenFileAtLine。
+	// 4. 试搜 ≥ 2 字符（"Handle"）：回车触发查询并渲染结果，点击结果行触发 OnOpenFileAtLine。
 	st.Query = "Handle"
+	st.FocusField = "index-query"
 	tester.Frame()
-	if err := tester.Click("试搜"); err != nil {
-		t.Fatalf("点击试搜（>=2 字符）失败：%v", err)
-	}
+	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	if queryCalls != 1 {
 		t.Fatalf("查询 >= 2 字符应触发 1 次 QuerySymbols，got=%d", queryCalls)
@@ -308,12 +312,55 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 		t.Fatalf("点击结果行回调路径/行号异常：path=%q line=%d", openedPath, openedLine)
 	}
 
-	// 5. 验证 LSP 探测卡片展示 Go 已检测到路径与缺失语言安装指引。
+	// 5. 验证 LSP 方案 A 列表：汇总 1 / 5 已就绪、Go 复制路径、未安装项按需展开安装抽屉与一键复制命令。
+	if _, ok := tester.Find("1 / 5 已就绪"); !ok {
+		t.Fatalf("LSP 区块头应展示 1 / 5 已就绪，texts=%v", tester.Texts())
+	}
 	if _, ok := tester.Find("/usr/local/bin/gopls"); !ok {
 		t.Fatalf("LSP 卡片应展示 gopls 可执行路径，texts=%v", tester.Texts())
 	}
 	if _, ok := tester.Find("TypeScript / JavaScript"); !ok {
 		t.Fatalf("LSP 卡片应展示 TypeScript / JavaScript 探测项，texts=%v", tester.Texts())
+	}
+	if _, ok := tester.Find("npm install -g typescript-language-server typescript"); ok {
+		t.Fatal("未展开安装指引抽屉前不应直接倾倒长安装命令")
+	}
+
+	// 点击 Go 复制路径按钮
+	if err := tester.Click("复制路径 · Go"); err != nil {
+		t.Fatalf("点击 Go 复制路径失败：%v", err)
+	}
+	tester.Frame()
+	if copiedText != "/usr/local/bin/gopls" || copiedToast != DefaultLabels().CopyPathToast {
+		t.Fatalf("复制 Go 路径回调异常：text=%q toast=%q", copiedText, copiedToast)
+	}
+
+	// 点击展开 TS 安装指引并复制首选安装命令
+	if err := tester.Click("安装指引 · TypeScript / JavaScript"); err != nil {
+		t.Fatalf("点击展开 TS 安装指引失败：%v", err)
+	}
+	tester.Frame()
+	const tsCmd = "npm install -g typescript-language-server typescript"
+	if _, ok := tester.Find(tsCmd); !ok {
+		t.Fatalf("展开 TS 安装指引后应展示结构化安装命令，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("复制 · " + tsCmd); err != nil {
+		t.Fatalf("点击复制 TS 安装命令失败：%v", err)
+	}
+	tester.Frame()
+	if copiedText != tsCmd || copiedToast != DefaultLabels().CopyCmdToast {
+		t.Fatalf("复制 TS 命令回调异常：text=%q toast=%q", copiedText, copiedToast)
+	}
+	if _, ok := tester.Find("已复制"); !ok {
+		t.Fatalf("复制后按钮应切为「已复制」状态，texts=%v", tester.Texts())
+	}
+	// 再次点击收起抽屉
+	if err := tester.Click("安装指引 · TypeScript / JavaScript"); err != nil {
+		t.Fatalf("点击收起 TS 安装指引失败：%v", err)
+	}
+	tester.Frame()
+	if st.ExpandedLSP[corelsp.LangTypeScript] {
+		t.Fatal("再次点击后 TS 安装抽屉应收起")
 	}
 
 	// 6. 验证 40,000 符号上限截断告警渲染。

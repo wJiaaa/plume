@@ -155,6 +155,12 @@ func (a *view) indexSettingsHost(c *ui.Context) searchset.IndexHost {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
 		},
+		OnCopyText: func(text, toastMsg string) {
+			c.WriteClipboard(text)
+			if toastMsg != "" {
+				a.PushToast(ui.Toast{Title: toastMsg, Type: "success"})
+			}
+		},
 	}
 	if b := a.RT.ExtBundle; b != nil {
 		h.Indexer = b.Symbols

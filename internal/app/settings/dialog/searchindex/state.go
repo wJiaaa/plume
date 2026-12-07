@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/core/commands/symbols"
 )
@@ -113,9 +114,12 @@ type IndexState struct {
 	Result       symbols.SearchResult
 	HasResult    bool
 
-	LSPLoaded   bool
-	LSPProbing  bool
-	LSPStatuses []LSPProbeStatus
+	LSPLoaded      bool
+	LSPProbing     bool
+	LSPStatuses    []LSPProbeStatus
+	ExpandedLSP    map[lsp.Language]bool
+	LastCopiedText string
+	LastCopiedAt   time.Time
 
 	rebuildGen    uint64
 	rebuildCancel context.CancelFunc
@@ -161,6 +165,9 @@ func (s *IndexState) SelectWorkspace(rootPath string) {
 	s.SearchError = ""
 	s.LSPLoaded = false
 	s.LSPStatuses = nil
+	s.ExpandedLSP = nil
+	s.LastCopiedText = ""
+	s.LastCopiedAt = time.Time{}
 }
 
 // Invalidate 失效统计与 LSP 探测缓存，并取消在途旧探测。
@@ -206,11 +213,23 @@ func (s *IndexState) HasChildOverlay() bool {
 	return s != nil && s.ProjectMenuOpen
 }
 
-// ResetOverlays 关闭工作区下拉并取消试搜框聚焦。
+// ResetOverlays 关闭工作区下拉、收起 LSP 安装抽屉并取消试搜框聚焦。
 func (s *IndexState) ResetOverlays() {
 	if s == nil {
 		return
 	}
 	s.ProjectMenuOpen = false
 	s.FocusField = ""
+	s.ExpandedLSP = nil
+}
+
+// ToggleLSPExpanded 切换指定语言未安装指引抽屉的展开状态。
+func (s *IndexState) ToggleLSPExpanded(lang lsp.Language) {
+	if s == nil {
+		return
+	}
+	if s.ExpandedLSP == nil {
+		s.ExpandedLSP = make(map[lsp.Language]bool)
+	}
+	s.ExpandedLSP[lang] = !s.ExpandedLSP[lang]
 }
