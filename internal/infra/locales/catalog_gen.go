@@ -27434,3 +27434,73 @@ func OnboardingSlidePending() string { return In(i18n.Locale()).OnboardingSlideP
 func (msgs Messages) OnboardingSlidePending() string {
 	return Catalog.Format(msgs.locale, "onboardingSlidePending", nil)
 }
+
+// SessionCardsPluginName says "会话状态卡片"
+// in the language the app shows.
+func SessionCardsPluginName() string { return In(i18n.Locale()).SessionCardsPluginName() }
+
+// SessionCardsPluginName says "会话状态卡片"
+// in the language of msgs.
+func (msgs Messages) SessionCardsPluginName() string {
+	return Catalog.Format(msgs.locale, "sessionCardsPluginName", nil)
+}
+
+// SessionCardsPluginDesc says "为已完成的侧栏会话展示绿色描边卡片与耗时胶囊，运行中保持原生样式。"
+// in the language the app shows.
+func SessionCardsPluginDesc() string { return In(i18n.Locale()).SessionCardsPluginDesc() }
+
+// SessionCardsPluginDesc says "为已完成的侧栏会话展示绿色描边卡片与耗时胶囊，运行中保持原生样式。"
+// in the language of msgs.
+func (msgs Messages) SessionCardsPluginDesc() string {
+	return Catalog.Format(msgs.locale, "sessionCardsPluginDesc", nil)
+}
+
+// SessionCardsSettingsSection says "侧栏会话卡片"
+// in the language the app shows.
+func SessionCardsSettingsSection() string { return In(i18n.Locale()).SessionCardsSettingsSection() }
+
+// SessionCardsSettingsSection says "侧栏会话卡片"
+// in the language of msgs.
+func (msgs Messages) SessionCardsSettingsSection() string {
+	return Catalog.Format(msgs.locale, "sessionCardsSettingsSection", nil)
+}
+
+// SessionCardsShowTimerTitle says "显示完成耗时"
+// in the language the app shows.
+func SessionCardsShowTimerTitle() string { return In(i18n.Locale()).SessionCardsShowTimerTitle() }
+
+// SessionCardsShowTimerTitle says "显示完成耗时"
+// in the language of msgs.
+func (msgs Messages) SessionCardsShowTimerTitle() string {
+	return Catalog.Format(msgs.locale, "sessionCardsShowTimerTitle", nil)
+}
+
+// SessionCardsShowTimerDetail says "在绿色完成胶囊中显示本轮总耗时（MM:SS）"
+// in the language the app shows.
+func SessionCardsShowTimerDetail() string { return In(i18n.Locale()).SessionCardsShowTimerDetail() }
+
+// SessionCardsShowTimerDetail says "在绿色完成胶囊中显示本轮总耗时（MM:SS）"
+// in the language of msgs.
+func (msgs Messages) SessionCardsShowTimerDetail() string {
+	return Catalog.Format(msgs.locale, "sessionCardsShowTimerDetail", nil)
+}
+
+// SessionCardsClearOnViewTitle says "查看会话后清除完成绿框"
+// in the language the app shows.
+func SessionCardsClearOnViewTitle() string { return In(i18n.Locale()).SessionCardsClearOnViewTitle() }
+
+// SessionCardsClearOnViewTitle says "查看会话后清除完成绿框"
+// in the language of msgs.
+func (msgs Messages) SessionCardsClearOnViewTitle() string {
+	return Catalog.Format(msgs.locale, "sessionCardsClearOnViewTitle", nil)
+}
+
+// SessionCardsClearOnViewDetail says "关闭后，刚完成的会话在下次发送前会继续保留绿色完成卡片"
+// in the language the app shows.
+func SessionCardsClearOnViewDetail() string { return In(i18n.Locale()).SessionCardsClearOnViewDetail() }
+
+// SessionCardsClearOnViewDetail says "关闭后，刚完成的会话在下次发送前会继续保留绿色完成卡片"
+// in the language of msgs.
+func (msgs Messages) SessionCardsClearOnViewDetail() string {
+	return Catalog.Format(msgs.locale, "sessionCardsClearOnViewDetail", nil)
+}

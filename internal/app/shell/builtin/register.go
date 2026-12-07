@@ -20,6 +20,7 @@ import (
 	opsimage "plume/internal/app/shell/builtin/ops/image"
 	opsnativeui "plume/internal/app/shell/builtin/ops/nativeui"
 	"plume/internal/app/shell/builtin/ops/screenshot"
+	"plume/internal/app/shell/builtin/ops/sessioncards"
 	opsssh "plume/internal/app/shell/builtin/ops/ssh"
 	opsusage "plume/internal/app/shell/builtin/ops/usage"
 	"plume/internal/app/shell/builtin/scheduled"
@@ -202,6 +203,7 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 			SyncCurrentSessionPanelPersistence: sh.SyncCurrentSessionPanelPersistence,
 		}),
 		dailyquote.New(a),
+		sessioncards.New(a),
 		opsimage.New(a, &opsimage.Host{
 			AllDisplayProviders:           sh.AllDisplayProviders,
 			ApplyComposerDraft:            sh.ApplyComposerDraft,

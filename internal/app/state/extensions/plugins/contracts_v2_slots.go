@@ -187,3 +187,71 @@ type RailPageSidebarContributor interface {
 	HasRailPageSidebar(pageID string) bool
 	BuildRailPageSidebar(c *ui.Context, p theme.Palette, m locales.Messages, req PageSidebarReq)
 }
+
+// SidebarRowStatus 标识侧栏会话行经子会话树汇总后的当前运行状态。
+type SidebarRowStatus string
+
+const (
+	SidebarRowIdle     SidebarRowStatus = ""
+	SidebarRowRunning  SidebarRowStatus = "running"
+	SidebarRowApproval SidebarRowStatus = "approval"
+	SidebarRowDone     SidebarRowStatus = "done"
+	SidebarRowFailed   SidebarRowStatus = "failed"
+)
+
+// SidebarRowStyleReq 描述侧栏渲染单条会话行前向样式贡献者查询装饰方案的纯值上下文。
+type SidebarRowStyleReq struct {
+	SessionID       string
+	ParentID        string
+	ProjectID       string
+	Title           string
+	Status          SidebarRowStatus
+	ActiveRunCount  int
+	BackgroundCount int
+	WaitingCount    int
+	Selected        bool
+	Visible         bool
+	Hovered         bool
+	Pressed         bool
+	RevealActions   bool
+	Nested          bool
+	Pinned          bool
+	Unread          bool
+	HasChildren     bool
+	ReducedMotion   bool
+	Now             time.Time
+}
+
+// SidebarRowPill 描述侧栏会话行右侧由插件贡献的语义状态胶囊（如运行计时 00:45 或完成耗时 ✓ 02:27）。
+type SidebarRowPill struct {
+	Text        string
+	Tooltip     string
+	Icon        *ui.SVG
+	TextColor   ui.Color
+	BgColor     ui.Color
+	BorderColor ui.Color
+	Mono        bool
+}
+
+// SidebarRowDecoration 描述插件对单条侧栏会话行的外框底色、描边、右侧状态胶囊与尾部动效装饰。
+// Active 为 false 时宿主保持默认无框极简行渲染；所有零值字段均回退宿主默认样式。
+type SidebarRowDecoration struct {
+	Active            bool
+	Background        ui.Color
+	HasBackground     bool
+	BorderColor       ui.Color
+	BorderWidth       float32
+	Radius            float32
+	TitleColor        ui.Color
+	HideLeadingStatus bool
+	HideUpdatedAt     bool
+	HideDefaultBadges bool
+	Pill              *SidebarRowPill
+	TrailingWidget    func(c *ui.Context, p theme.Palette, reduced bool)
+	RefreshAfter      time.Duration
+}
+
+// SidebarRowStyleContributor 允许内置或外部插件自定义侧栏会话行的视觉外框、状态胶囊与尾部动效。
+type SidebarRowStyleContributor interface {
+	DecorateSidebarRow(req SidebarRowStyleReq, p theme.Palette, m locales.Messages) SidebarRowDecoration
+}

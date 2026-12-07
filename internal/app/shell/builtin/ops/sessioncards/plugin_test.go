@@ -1,0 +1,266 @@
+package sessioncards
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
+	"plume/internal/infra/locales"
+	domain "plume/internal/plugin/builtin/ops/sessioncards"
+)
+
+type memPrefStore struct {
+	mu  sync.Mutex
+	raw []byte
+}
+
+func (m *memPrefStore) Load(dst any) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.raw) == 0 {
+		return nil
+	}
+	return json.Unmarshal(m.raw, dst)
+}
+
+func (m *memPrefStore) Save(src any) error {
+	b, err := json.Marshal(src)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.raw = b
+	m.mu.Unlock()
+	return nil
+}
+
+type fakeHostCtx struct {
+	prefs    *memPrefStore
+	mu       sync.Mutex
+	repaints int
+}
+
+func (f *fakeHostCtx) Context() context.Context                            { return context.Background() }
+func (f *fakeHostCtx) PluginID() string                                    { return PluginID }
+func (f *fakeHostCtx) Prefs() stateplugins.PluginPrefStore                 { return f.prefs }
+func (f *fakeHostCtx) DataDir() string                                     { return "" }
+func (f *fakeHostCtx) IsPluginEnabled(string) bool                         { return true }
+func (f *fakeHostCtx) OpenSession(string, stateplugins.OpenSessionOptions) {}
+func (f *fakeHostCtx) EmitEvent(stateplugins.SessionEvent)                 {}
+func (f *fakeHostCtx) NotifyToast(string, bool)                            {}
+func (f *fakeHostCtx) RegisterAgentTool(agent.Tool)                        {}
+func (f *fakeHostCtx) RegisterAgentHook(agent.Hook)                        {}
+func (f *fakeHostCtx) RequestRepaint() {
+	f.mu.Lock()
+	f.repaints++
+	f.mu.Unlock()
+}
+
+func TestSessionCardsOnlyDecoratesCompletedRows(t *testing.T) {
+	a := &state.App{Views: map[string]*state.SessionView{}}
+	p := New(a)
+	hc := &fakeHostCtx{prefs: &memPrefStore{}}
+	if err := p.Activate(hc); err != nil {
+		t.Fatalf("Activate failed: %v", err)
+	}
+	defer p.Deactivate(context.Background())
+
+	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	msg := locales.In("zh-Hans")
+	t0 := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+
+	// 1. 运行中、待审批、失败、空闲均不接管，保持 Plume 原生样式。
+	p.OnSessionEvent(stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnStarted,
+		SessionID: "s-run",
+		Timestamp: t0,
+	})
+	for _, st := range []stateplugins.SidebarRowStatus{
+		stateplugins.SidebarRowIdle,
+		stateplugins.SidebarRowRunning,
+		stateplugins.SidebarRowApproval,
+		stateplugins.SidebarRowFailed,
+	} {
+		if dec := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+			SessionID: "s-run",
+			Status:    st,
+			Now:       t0.Add(45 * time.Second),
+		}, pal, msg); dec.Active {
+			t.Fatalf("状态 %q 不应触发卡片装饰: %+v", st, dec)
+		}
+	}
+
+	// 2. 完成未读会话：绿底绿框 + ✓ 02:27 定格胶囊。
+	p.OnSessionEvent(stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnFinished,
+		SessionID: "s-run",
+		Outcome:   "completed",
+		Timestamp: t0.Add(2*time.Minute + 27*time.Second),
+	})
+	doneDec := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID: "s-run",
+		Status:    stateplugins.SidebarRowDone,
+		Now:       t0.Add(3 * time.Minute),
+	}, pal, msg)
+	if !doneDec.Active || !doneDec.HasBackground || doneDec.BorderWidth <= 0 || !doneDec.HideLeadingStatus || !doneDec.HideUpdatedAt {
+		t.Fatalf("完成态装饰字段异常: %+v", doneDec)
+	}
+	if doneDec.Pill == nil || doneDec.Pill.Text != "02:27" || doneDec.Pill.Icon == nil || !doneDec.Pill.Mono {
+		t.Fatalf("完成态应展示带勾选图标的等宽 02:27 胶囊，实际=%+v", doneDec.Pill)
+	}
+	if doneDec.TrailingWidget != nil || doneDec.RefreshAfter != 0 {
+		t.Fatalf("完成态不应保留运行动画或秒级刷新: widget=%v refresh=%v", doneDec.TrailingWidget != nil, doneDec.RefreshAfter)
+	}
+
+	// 3. 热停用后立即恢复默认无装饰状态。
+	if err := p.Deactivate(context.Background()); err != nil {
+		t.Fatalf("Deactivate failed: %v", err)
+	}
+	if off := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID: "s-run",
+		Status:    stateplugins.SidebarRowDone,
+		Now:       t0.Add(4 * time.Minute),
+	}, pal, msg); off.Active {
+		t.Fatal("停用后不应再装饰侧栏行")
+	}
+}
+
+func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
+	t0 := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
+	a := &state.App{
+		Views: map[string]*state.SessionView{
+			"s-done": {
+				Id: "s-done",
+				Messages: []*state.ChatMessage{
+					{RunStartedAt: t0, FinishedAt: t0.Add(4*time.Minute + 16*time.Second), Done: true},
+				},
+			},
+		},
+	}
+	p := New(a)
+	hc := &fakeHostCtx{prefs: &memPrefStore{}}
+	if err := p.Activate(hc); err != nil {
+		t.Fatal(err)
+	}
+	defer p.Deactivate(context.Background())
+
+	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	msg := locales.In("zh-Hans")
+
+	// 热启用后已完成会话回退读取 View.Messages[].RunStartedAt/FinishedAt 得到 04:16。
+	dec := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID: "s-done",
+		Status:    stateplugins.SidebarRowDone,
+		Now:       t0.Add(5 * time.Minute),
+	}, pal, msg)
+	if !dec.Active || dec.Pill == nil || dec.Pill.Text != "04:16" {
+		t.Fatalf("回退读取完成耗时应得 04:16，实际=%+v", dec.Pill)
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			p.BuildSettingsBody(c, pal, msg)
+		})
+	}, 640, 480)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	if !tester.HasText(msg.SessionCardsShowTimerTitle()) || !tester.HasText(msg.SessionCardsClearOnViewTitle()) {
+		t.Fatalf("设置页应展示两项开关文案，实际文本=%q", tester.Texts())
+	}
+
+	// 关闭 ClearDoneOnView 后，已打开（Status=Idle）的刚完成会话也保留绿色完成态。
+	p.OnSessionEvent(stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnStarted,
+		SessionID: "s-done",
+		Timestamp: t0,
+	})
+	p.OnSessionEvent(stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnFinished,
+		SessionID: "s-done",
+		Outcome:   "completed",
+		Timestamp: t0.Add(5 * time.Minute),
+	})
+	p.updateSettings(func(s *domain.Settings) {
+		s.ClearDoneOnView = domain.BoolPtr(false)
+	})
+	kept := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID: "s-done",
+		Status:    stateplugins.SidebarRowIdle,
+		Selected:  true,
+		Visible:   true,
+		Now:       t0.Add(6 * time.Minute),
+	}, pal, msg)
+	if !kept.Active || kept.Pill == nil || kept.Pill.Text != "05:00" {
+		t.Fatalf("关闭查看清除后应保留绿色完成卡片 05:00，实际=%+v", kept)
+	}
+
+	// 关闭显示耗时后，保留绿色勾选图标胶囊且不显示数字。
+	p.updateSettings(func(s *domain.Settings) {
+		s.ShowTimer = domain.BoolPtr(false)
+	})
+	noTimer := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID: "s-done",
+		Status:    stateplugins.SidebarRowDone,
+		Now:       t0.Add(6 * time.Minute),
+	}, pal, msg)
+	if !noTimer.Active || noTimer.Pill == nil || noTimer.Pill.Text != "" || noTimer.Pill.Icon == nil {
+		t.Fatalf("关闭耗时后应保留纯勾选绿色胶囊，实际=%+v", noTimer)
+	}
+}
+
+func TestSessionCardsConcurrentEventAndDecorateRaceSafety(t *testing.T) {
+	a := &state.App{}
+	p := New(a)
+	hc := &fakeHostCtx{prefs: &memPrefStore{}}
+	if err := p.Activate(hc); err != nil {
+		t.Fatal(err)
+	}
+	defer p.Deactivate(context.Background())
+
+	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	msg := locales.In("en")
+	base := time.Now()
+
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 40; i++ {
+				p.OnSessionEvent(stateplugins.SessionEvent{
+					Kind:      stateplugins.EventTurnStarted,
+					SessionID: "s-race",
+					Timestamp: base.Add(time.Duration(i) * time.Second),
+				})
+				p.OnSessionEvent(stateplugins.SessionEvent{
+					Kind:      stateplugins.EventTurnFinished,
+					SessionID: "s-race",
+					Outcome:   "completed",
+					Timestamp: base.Add(time.Duration(i+5) * time.Second),
+				})
+				if i%7 == 0 {
+					p.OnSessionEvent(stateplugins.SessionEvent{
+						Kind:      stateplugins.EventSessionOpened,
+						SessionID: "s-race",
+					})
+				}
+			}
+		}()
+	}
+	for i := 0; i < 60; i++ {
+		_ = p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+			SessionID: "s-race",
+			Status:    stateplugins.SidebarRowDone,
+			Now:       base.Add(time.Duration(i+10) * time.Second),
+		}, pal, msg)
+	}
+	wg.Wait()
+}

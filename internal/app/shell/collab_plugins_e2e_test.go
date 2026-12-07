@@ -43,6 +43,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.browser",
 		"plume.preview",
 		"plume.daily-quote",
+		"plume.session-status-cards",
 		"plume.image",
 		"plume.screenshot",
 	}

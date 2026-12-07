@@ -1,0 +1,102 @@
+package shell
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	shellbuiltin "plume/internal/app/shell/builtin"
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/session"
+)
+
+func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
+	h := newSplitE2EHarness(t)
+	h.app.Prefs.Theme = "dark"
+	h.app.SidebarOpen = true
+	now := h.tester.Now()
+
+	h.app.Sessions = []session.Summary{
+		{ID: "sc-run-1", Title: "Codex 插件上下文限制问题", MessageCount: 2, UpdatedAt: now.UnixMilli()},
+		{ID: "sc-done-1", Title: "Codeany AGY Integration Analysis", MessageCount: 6, UpdatedAt: now.Add(-2 * time.Minute).UnixMilli()},
+		{ID: "sc-idle-1", Title: "常规历史会话", MessageCount: 3, UpdatedAt: now.Add(-20 * time.Minute).UnixMilli()},
+	}
+	h.app.CurrentID = "sc-idle-1"
+	h.app.Views["sc-run-1"] = &state.SessionView{Id: "sc-run-1", Cancel: func() {}}
+	h.app.SessionList.Activity["sc-done-1"] = state.ActivityDone
+
+	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnStarted,
+		SessionID: "sc-run-1",
+		Timestamp: now.Add(-45 * time.Second),
+	})
+	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnStarted,
+		SessionID: "sc-done-1",
+		Timestamp: now.Add(-3 * time.Minute),
+	})
+	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnFinished,
+		SessionID: "sc-done-1",
+		Outcome:   "completed",
+		Timestamp: now.Add(-33 * time.Second),
+	})
+
+	h.settle()
+	settledNow := h.tester.Now()
+	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnStarted,
+		SessionID: "sc-run-1",
+		Timestamp: settledNow.Add(-45 * time.Second),
+	})
+	h.tester.Frame()
+
+	// 仅已完成行展示绿色耗时胶囊 02:27，运行中行保持原生样式不显示计时胶囊。
+	if !h.tester.HasText("02:27") {
+		t.Fatalf("已完成会话未渲染绿色耗时胶囊 02:27，实际文本=%q", h.tester.Texts())
+	}
+	if h.tester.HasText("00:45") {
+		t.Fatalf("运行中会话不应渲染插件计时胶囊，实际文本=%q", h.tester.Texts())
+	}
+
+	img := h.tester.Image()
+	if outPath := os.Getenv("PLUME_SESSION_CARDS_PREVIEW"); outPath != "" {
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err == nil {
+			if f, err := os.Create(outPath); err == nil {
+				_ = png.Encode(f, img)
+				_ = f.Close()
+			}
+		}
+	}
+	doneRect, ok := h.tester.Find("Codeany AGY Integration Analysis")
+	if !ok {
+		t.Fatal("未找到已完成会话行")
+	}
+	doneGreenCount := 0
+	for y := int(doneRect.Y) - 6; y <= int(doneRect.Y+doneRect.H)+6; y++ {
+		for x := int(doneRect.X) - 10; x <= int(doneRect.X)+220; x++ {
+			if x < 0 || y < 0 || x >= img.Bounds().Dx() || y >= img.Bounds().Dy() {
+				continue
+			}
+			r, g, b, _ := img.At(x, y).RGBA()
+			if g>>8 > (r>>8)+18 && g>>8 > b>>8 {
+				doneGreenCount++
+			}
+		}
+	}
+	if doneGreenCount == 0 {
+		t.Fatal("已完成会话卡片应渲染绿色描边/底色像素")
+	}
+
+	// 热停用插件后，绿色完成胶囊立即消失并恢复默认侧栏样式。
+	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, "plume.session-status-cards", false); err != nil {
+		t.Fatalf("热停用 plume.session-status-cards 失败: %v", err)
+	}
+	h.settle()
+	if h.tester.HasText("02:27") {
+		t.Fatal("热停用后不应残留完成胶囊 02:27")
+	}
+}

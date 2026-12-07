@@ -2638,5 +2638,12 @@
   "settingsOnboardingReplay": "Open",
   "onboardingLaunchTitle": "Let thoughts take flight.",
   "onboardingSlideLabel": "Slide to begin",
-  "onboardingSlidePending": "Opening"
+  "onboardingSlidePending": "Opening",
+  "sessionCardsPluginName": "Session Status Cards",
+  "sessionCardsPluginDesc": "Highlights completed sidebar sessions with a green bordered card and duration pill while keeping running rows native.",
+  "sessionCardsSettingsSection": "Sidebar session cards",
+  "sessionCardsShowTimerTitle": "Show completion duration",
+  "sessionCardsShowTimerDetail": "Show the total turn duration (MM:SS) inside the green completion pill",
+  "sessionCardsClearOnViewTitle": "Clear green state after viewing",
+  "sessionCardsClearOnViewDetail": "When off, recently completed sessions keep their green card until the next turn"
 }

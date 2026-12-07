@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/sidebar/projects"
 	"plume/internal/app/state/anim"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -136,6 +137,7 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 
 	pressed := false
 	reveal := hovered || menuOpen
+	var rowDec stateplugins.SidebarRowDecoration
 	shell.Children(func() {
 		mainBtn := ui.ButtonBase(c.Key(rowKey+"-btn")).FillWidth().Height(32).Padding(0, 6, 0, 10).Radius(p.RBtn).
 			Cursor(ui.CursorPointer).Label(title)
@@ -215,35 +217,31 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 			}
 		}
 		reduced := a.ReduceMotion(c)
+		dec := a.resolveSidebarRowDecoration(c, summary, opts, selected, hovered, pressed, reveal, reduced, now, p, m)
+		if dec.Active && dec.Radius > 0 {
+			mainBtn.Radius(dec.Radius)
+		}
+		rowDec = dec
+		titleColor := sidebarRowTitleColor(dec, p)
 		mainBtn.Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				if opts.nested {
 					sidebarsess.DrawThreadBranchConnector(c, p.InkFaint)
 				}
-				statusWrap := ui.Box(c.Key(rowKey + "-status-wrap")).Shrink(0)
-				if hasChildren {
-					targetAlpha := float32(1)
-					if showFold {
-						targetAlpha = 0
+				if !dec.Active || !dec.HideLeadingStatus || hasChildren {
+					statusWrap := ui.Box(c.Key(rowKey + "-status-wrap")).Shrink(0)
+					if hasChildren {
+						targetAlpha := float32(1)
+						if showFold {
+							targetAlpha = 0
+						}
+						statusWrap.Opacity(anim.AnimateToOrJump(statusWrap, "status-alpha", targetAlpha, anim.HoverFadeAnimation(), reduced))
 					}
-					alpha := anim.AnimateToOrJump(statusWrap, "status-alpha", targetAlpha, anim.HoverFadeAnimation(), reduced)
-					statusWrap.Opacity(alpha)
+					statusWrap.Children(func() { a.sessionStatusMark(c, summary, p) })
 				}
-				statusWrap.Children(func() {
-					a.sessionStatusMark(c, summary, p)
-				})
-				anim.PlumeScrollTextWithClear(c, rowKey+"-title", title, 14, 400, p.Ink, hovered && !menuOpen, reveal, hoverClear, reduced)
-				if hasChildren && collapsed && !reveal {
-					sidebarsess.BuildThreadFoldedBadge(a.App, a.host.Sessions, c, opts.children, p, reduced)
-				}
-				if !reveal && a.RT != nil && a.RT.Plugins != nil {
-					if badges := a.RT.Plugins.SidebarBadges(sidebarsess.SidebarSessionReq(a.App, summary, false), p, m); len(badges) > 0 {
-						sidebarsess.BuildSidebarBadges(c, rowKey, badges, p)
-					}
-				}
-				if !reveal && summary.UpdatedAt > 0 {
-					at := time.UnixMilli(summary.UpdatedAt)
-					ui.Text(c, kit.SessionAgeFor(m, at, now)).FontSize(12).TextColor(p.InkMuted).SingleLine().Shrink(0).Tooltip(sidebarsess.SessionExactTime(at))
+				anim.PlumeScrollTextWithClear(c, rowKey+"-title", title, 14, 400, titleColor, hovered && !menuOpen, reveal, hoverClear, reduced)
+				if !reveal {
+					a.buildSidebarRowTrailing(c, rowKey, summary, opts, collapsed, dec, reduced, now, p, m)
 				}
 			})
 		})
@@ -310,13 +308,7 @@ func (a *view) sessionRow(c *ui.Context, keyPrefix string, summary session.Summa
 		}
 	})
 
-	background := ui.Transparent
-	if pressed {
-		background = p.Elevated
-	} else if selected || reveal {
-		background = p.CardHover
-	}
-	p.Hover(shell.Background(background))
+	applySidebarRowShellStyle(shell, rowDec, selected, reveal, pressed, p)
 }
 
 // sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽，并聚合隐藏子会话树冒泡状态：
