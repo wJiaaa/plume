@@ -1,125 +1,159 @@
-// view_lists.go 负责有序/无序列表、多级编号、任务复选框及脚注区渲染。
+// view_lists.go 负责有序/无序列表的多级编号、任务复选框、文末脚注区与文档锚点滚动。
 package markdown
 
 import (
 	"strings"
+	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-// list builds a list.
-func (st *viewState) list(c *ui.Context, i int, base spanStyle) ui.Element {
-	d := st.doc
-	th := &st.th
-	b := d.Block(i)
-	depth := st.listDepth
-	st.listDepth++
-	defer func() { st.listDepth-- }()
-	width := th.Em(th.ListIndent)
-	if b.Ordered {
-		count := st.countChildren(i)
-		widest := orderedMarker(b.Number, depth, b.Marker)
-		if count > 1 {
-			last := b.Number + count - 1
-			if depth < 2 {
-				widest = orderedMarker(last, depth, b.Marker)
+func (st *viewState) syncList(r *blockRow, j, listDepth int, base spanStyle) {
+	d, th, b := st.doc, &st.th, st.doc.Block(j)
+	if r.width == nil {
+		r.width = ui.NewSignal(th.Em(th.ListIndent))
+	}
+	items := st.kidsOf(r)
+	n := b.Number
+	for k := j + 1; k < b.Next; k = d.Block(k).Next {
+		item := st.rowOf(r, k, listDepth)
+		if item.number == nil {
+			item.number, item.task, item.label = ui.NewSignal(0), ui.NewSignal(parser.NoTask), ui.NewSignal("")
+		}
+		top := float32(0)
+		if items.n > 0 {
+			top = th.Em(th.ItemSpacing)
+		}
+		item.top.Set(top)
+		ib := d.Block(k)
+		a := float32(1)
+		if st.fade != nil {
+			a = st.fade(ib.Start)
+		}
+		item.alpha.Set(a)
+		item.number.Set(n)
+		item.task.Set(ib.Task)
+		item.line = lineAt(d.Source(), ib.Start)
+		if ib.Task != parser.NoTask {
+			item.label.Set(st.taskName(k))
+		}
+		itemBase := base
+		if ib.Task == parser.Checked {
+			itemBase.Color = th.TaskDone
+		}
+		st.syncKids(item, k, true, listDepth+1, itemBase)
+		items.add(item)
+		n++
+	}
+	st.setKids(r, &items)
+	if b.Ordered && (r.listOrderedCount != items.n || r.listOrderedStart != b.Number || r.listOrderedMarker != b.Marker) {
+		r.listOrderedCount, r.listOrderedStart, r.listOrderedMarker = items.n, b.Number, b.Marker
+		widest := orderedMarker(b.Number, listDepth, b.Marker)
+		if items.n > 1 {
+			last := b.Number + items.n - 1
+			if listDepth < 2 {
+				widest = orderedMarker(last, listDepth, b.Marker)
 			} else {
-				// 罗马数字长度非单调（如 viii 比 x 长），挑出最长标记再测一次宽。
 				for k := b.Number + 1; k <= last; k++ {
-					if m := orderedMarker(k, depth, b.Marker); len(m) > len(widest) {
+					if m := orderedMarker(k, listDepth, b.Marker); len(m) > len(widest) {
 						widest = m
 					}
 				}
 			}
 		}
-		w, _ := c.MeasureText(0, ui.Span{Text: widest, Font: th.Font, Size: th.FontSize, Features: "tnum"})
-		width = max(width, w+th.Em(0.5))
+		l := st.c.ShapeText(widest, style.Of(style.Font(th.Font), style.FontSize(th.FontSize), style.FontFeatures("tnum")), 0)
+		r.width.Set(max(th.Em(th.ListIndent), l.Width+th.Em(0.5)))
 	}
-	col := ui.Column(c).Role(ui.RoleList)
-	return col.Children(func() {
-		n := b.Number
-		first := true
-		for j := i + 1; j < d.Block(i).Next; j = d.Block(j).Next {
-			row := ui.Row(c).AlignItems(ui.Start).Role(ui.RoleListItem)
-			if !first {
-				row.Margin(th.Em(th.ItemSpacing), 0, 0, 0)
-			}
-			if st.scrollTo == j {
-				// An item an anchor named (Options.AnchorBlock).
-				row.ScrollIntoView()
-				st.scrollTo = -1
-			}
-			num := n
-			row.Children(func() {
-				st.marker(c, b, j, num, depth, width)
-				itemBase := base
-				if d.Block(j).Task == parser.Checked {
-					itemBase.Color = th.TaskDone
-				}
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					// Electron keeps loose-list sub-blocks in the same compact rhythm as its items.
-					st.blocks(c, j, true, itemBase)
-				})
+}
+
+func (st *viewState) taskName(j int) string {
+	d := st.doc
+	if k := j + 1; k < d.Block(j).Next && d.Block(k).Kind == parser.Paragraph {
+		return parser.PlainText(d.Inlines(k))
+	}
+	return ""
+}
+
+func (st *viewState) list(c *ui.Context, r *blockRow) {
+	depth, ordered, marker := r.key.listDepth, r.key.ordered, st.doc.Block(r.i).Marker
+	ui.Column().Role(ui.RoleList).Children(func() {
+		ui.For(r.kids, rowKey, func(item *blockRow) {
+			item.el = ui.Row().Role(ui.RoleListItem).Style(style.Dynamic(func() style.Attr {
+				return style.Of(style.Align(style.Start), style.Padding(item.top.Get(), 0, 0, 0))
+			}))
+			item.el.Children(func() {
+				st.marker(r, item, ordered, marker, depth)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() { st.blocks(c, item) })
 			})
-			n++
-			first = false
-		}
+		})
 	})
 }
 
-func (st *viewState) countChildren(i int) int {
-	n := 0
-	for j := i + 1; j < st.doc.Block(i).Next; j = st.doc.Block(j).Next {
-		n++
-	}
-	return n
+func (st *viewState) marker(list, item *blockRow, ordered bool, marker byte, depth int) {
+	th := &st.th
+	box := ui.Row().Style(style.Dynamic(func() style.Attr {
+		s := style.Of(style.Width(list.width.Get()), style.NoShrink(true))
+		if a := item.alpha.Get(); a < 1 {
+			s = style.Of(s, style.Opacity(a))
+		}
+		return s
+	})).Unselectable()
+	box.Children(func() {
+		ui.DynamicOn(func() bool { return item.task.Get() != parser.NoTask }, func(task bool) {
+			switch {
+			case task:
+				st.checkBox(item)
+			case ordered:
+				ui.Text(func() string { return orderedMarker(item.number.Get(), depth, marker) }).Style(style.Dynamic(func() style.Attr {
+					return style.Of(style.TextColor(th.Muted), style.Width(list.width.Get()-th.Em(0.4)), style.TextAlign(style.End), style.FontFeatures("tnum"))
+				}))
+			default:
+				bullets := [...]string{"•", "◦", "▪"}
+				ui.Text(bullets[min(depth, 2)]).Style(style.TextColor(th.Muted), style.Width(th.Em(th.ListIndent)-th.Em(0.5)), style.TextAlign(style.Center), style.FontFeatures("tnum"))
+			}
+		})
+	})
 }
 
-// marker builds the marker of item j of list: a bullet, its number, or its
-// check box.
-func (st *viewState) marker(c *ui.Context, list *parser.Block, j, n, depth int, width float32) {
+func (st *viewState) checkBox(item *blockRow) {
 	th := &st.th
-	item := st.doc.Block(j)
-	box := ui.Row(c).Width(width).Shrink(0).Unselectable()
-	if st.fade != nil {
-		if a := st.fade(item.Start); a < 1 {
-			box.Opacity(a)
-		}
+	size, borderW, borderCol := th.CheckboxSize, th.CheckboxBorderWidth, th.CheckboxBorder
+	if size <= 0 {
+		size = th.Em(0.95)
 	}
-	box.Children(func() {
-		switch {
-		case item.Task != parser.NoTask:
-			size := th.CheckboxSize
-			lineH := th.FontSize * th.LineHeight
-			checked := item.Task == parser.Checked
-			cb := ui.Box(c).Size(size, size).Radius(max(3, size/5)).Margin(max(0, (lineH-size)/2-1), 0, 0, 0).Role(ui.RoleCheckBox).Checked(checked)
-			if onTask := st.o.OnTask; onTask != nil {
-				// A control, named by its task, which asks the app for
-				// the other state: the source decides what it shows.
-				cb.Focusable().Label(st.taskName(j))
-				if cb.Clicked() {
-					onTask(lineAt(st.doc.Source(), item.Start), !checked)
-				}
-			} else {
-				cb.ReadOnly(true)
+	if borderW <= 0 {
+		borderW = 1.5
+	}
+	if !borderCol.IsSet() {
+		borderCol = th.Muted
+	}
+	lineH := th.FontSize * th.LineHeight
+	checked := func() bool { return item.task.Get() == parser.Checked }
+	ui.Column().Style(style.Padding(max(0, (lineH-size)/2-1), 0, 0, 0), style.NoShrink(true)).Children(func() {
+		cb := ui.Box().Style(style.Dynamic(func() style.Attr {
+			s := style.Of(style.Width(size), style.Height(size), style.Radius(max(3, size/5)), style.NoShrink(true))
+			if checked() {
+				return style.Of(s, style.Background(th.Checkbox))
 			}
-			if checked {
-				cb.Background(th.Checkbox).Draw(func(p *ui.Painter, r ui.Rect) {
-					path := &ui.Path{}
-					path.MoveTo(r.X+r.W*0.25, r.Y+r.H*0.52)
-					path.LineTo(r.X+r.W*0.43, r.Y+r.H*0.7)
-					path.LineTo(r.X+r.W*0.76, r.Y+r.H*0.32)
-					p.StrokePath(path, max(1.5, r.W/9), ui.RGB(255, 255, 255))
-				})
-			} else {
-				cb.Border(th.CheckboxBorderWidth, th.CheckboxBorder)
+			return style.Of(s, style.BorderWidth(borderW), style.BorderColor(borderCol))
+		})).Role(ui.RoleCheckBox).Checked(checked).Label(item.label)
+		cb.Draw(func(p *ui.Painter, r ui.Rect) {
+			if item.task.Peek() != parser.Checked {
+				return
 			}
-		case list.Ordered:
-			ui.Text(c, orderedMarker(n, depth, list.Marker)).TextColor(th.Muted).Width(width - th.Em(0.4)).TextAlign(ui.End).FontFeatures("tnum")
-		default:
-			bullets := [...]string{"•", "◦", "▪"}
-			ui.Text(c, bullets[min(depth, 2)]).TextColor(th.Muted).Width(width - th.Em(0.5)).TextAlign(ui.Center).FontFeatures("tnum")
+			var path ui.Path
+			path.MoveTo(r.X+r.W*0.25, r.Y+r.H*0.52)
+			path.LineTo(r.X+r.W*0.43, r.Y+r.H*0.7)
+			path.LineTo(r.X+r.W*0.76, r.Y+r.H*0.32)
+			p.StrokePath(&path, max(1.5, r.W/9), style.RGB(255, 255, 255))
+		})
+		ui.Watch(checked, func(bool, bool) { cb.Repaint() })
+		if onTask := st.o.OnTask; onTask != nil {
+			cb.Focusable().OnClick(func() { onTask(item.line, item.task.Peek() != parser.Checked) })
+		} else {
+			cb.ReadOnly(true)
 		}
 	})
 }
@@ -173,50 +207,19 @@ func lowerRoman(n int) string {
 	return b.String()
 }
 
-// taskLabel is the name of a task's check box: the text of its item's
-// first paragraph, kept while that paragraph stays as it was, so that a
-// steady frame does not make it again.
-type taskLabel struct {
-	start, end int
-	rev        uint32
-	ok         bool
-	text       string
-}
-
-// taskName returns the name of the check box of item j.
-func (st *viewState) taskName(j int) string {
-	d := st.doc
-	k := j + 1
-	if k >= d.Block(j).Next || d.Block(k).Kind != parser.Paragraph {
-		return ""
-	}
-	for len(st.tasks) < d.Len() {
-		st.tasks = append(st.tasks, taskLabel{})
-	}
-	in := d.Inlines(k) // their revision
-	b := d.Block(k)
-	tn := &st.tasks[j]
-	if !tn.ok || tn.start != b.Start || tn.end != b.End || tn.rev != b.Revision() {
-		*tn = taskLabel{b.Start, b.End, b.Revision(), true, parser.PlainText(in)}
-	}
-	return tn.text
-}
-
-// lineAt returns the line of src that byte off is on, from 1. Lines end
-// with \n, \r\n or \r, as CommonMark's do.
+// lineAt 返回 byte 偏移 off 在 src 中的 1-based 行号，兼容 \n、\r\n 与 \r。
 func lineAt(src string, off int) int {
 	s := src[:off]
 	n := 1 + strings.Count(s, "\n")
 	if strings.IndexByte(s, '\r') >= 0 {
 		n += strings.Count(s, "\r") - strings.Count(s, "\r\n")
 		if s[len(s)-1] == '\r' && off < len(src) && src[off] == '\n' {
-			n-- // off is within the line's end
+			n--
 		}
 	}
 	return n
 }
 
-// numberNotes numbers the footnotes by the order of their definitions.
 func (st *viewState) numberNotes() {
 	if st.notesVersion == st.docVersion && st.docVersion != 0 {
 		return
@@ -240,29 +243,136 @@ func (st *viewState) numberNotes() {
 
 func (st *viewState) noteNumber(label string) int { return st.notes[parser.NormalizeLabel(label)] }
 
-// footnotes builds the footnotes, below a rule, in order.
-func (st *viewState) footnotes(c *ui.Context) {
-	if len(st.notes) == 0 {
-		return
-	}
-	d := st.doc
-	th := &st.th
-	ui.Box(c).Height(1).Background(th.Rule).AlignSelf(ui.Stretch).Margin(th.Em(1.2), 0, th.Em(0.6), 0)
-	base := spanStyle{Color: th.Muted, Size: th.Em(0.875)}
+func (st *viewState) syncFootnotes() {
+	d, r := st.doc, st.footnotes
+	rows := st.kidsOf(r)
 	for i := 1; i < d.Len(); i++ {
 		b := d.Block(i)
 		if b.Kind != parser.FootnoteDefinition {
 			continue
 		}
-		num := st.notes[parser.NormalizeLabel(b.Label())]
-		row := ui.Row(c).AlignItems(ui.Start).Margin(th.Em(0.25), 0, 0, 0)
-		if st.scrollTo == i {
-			row.ScrollIntoView()
-			st.scrollTo = -1
+		if first, _ := d.Footnote(b.Label()); first != i {
+			continue
 		}
-		row.Children(func() {
-			ui.Text(c, itoa(num)+".").TextColor(th.Muted).FontSize(th.Em(0.875)).Width(th.Em(1.6)).Shrink(0).Unselectable()
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).TextColor(th.Muted).Children(func() { st.blocks(c, i, false, base) })
-		})
+		row := st.rowOf(r, i, 0)
+		if row.number == nil {
+			row.number = ui.NewSignal(0)
+		}
+		row.number.Set(st.notes[parser.NormalizeLabel(b.Label())])
+		row.top.Set(st.th.Em(0.25))
+		st.syncKids(row, i, false, 0, spanStyle{Color: st.th.Muted, Size: st.th.Em(0.875)})
+		rows.add(row)
 	}
+	st.setKids(r, &rows)
+}
+
+func (st *viewState) footnote(c *ui.Context, r *blockRow) {
+	th := &st.th
+	r.el = ui.Row().Style(style.Align(style.Start), style.Padding(th.Em(0.25), 0, 0, 0)).Children(func() {
+		ui.Textf("%d.", r.number).Style(style.TextColor(th.Muted), style.FontSize(th.Em(0.875)), style.Width(th.Em(1.6)), style.NoShrink(true)).Unselectable()
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.TextColor(th.Muted), style.FontSize(th.Em(0.875))).Children(func() {
+			st.blocks(c, r)
+		})
+	})
+}
+
+func (st *viewState) scrollToNote(label string) {
+	if i, ok := st.doc.Footnote(label); ok {
+		st.scrollToBlock(i)
+	}
+}
+
+func (st *viewState) scrollToAnchor(name string) bool {
+	name = strings.TrimPrefix(name, "#")
+	i := st.anchorNamed(name)
+	if i < 0 {
+		st.anchor = name
+		return false
+	}
+	st.anchor = ""
+	st.scrollToBlock(i)
+	return true
+}
+
+func (st *viewState) anchorNamed(name string) int {
+	d := st.doc
+	if find := st.o.AnchorBlock; find != nil {
+		if i := find(d, name); i > 0 && i < d.Len() {
+			for k := d.Block(i).Kind; k == parser.TableRow || k == parser.TableCell; k = d.Block(i).Kind {
+				i = d.Block(i).Parent
+			}
+			return i
+		}
+	}
+	return st.headingNamed(name)
+}
+
+func (st *viewState) headingNamed(name string) int {
+	d := st.doc
+	name = strings.ToLower(name)
+	seen := map[string]int{}
+	for i := 1; i < d.Len(); i++ {
+		if d.Block(i).Kind != parser.Heading {
+			continue
+		}
+		slug := Slug(parser.PlainText(d.Inlines(i)))
+		anchor := slug
+		for _, taken := seen[anchor]; taken; _, taken = seen[anchor] {
+			seen[slug]++
+			anchor = slug + "-" + itoa(seen[slug])
+		}
+		seen[anchor] = 0
+		if anchor == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func (st *viewState) scrollToBlock(i int) {
+	r := st.rowOfBlock(st.root, i)
+	if r == nil {
+		r = st.rowOfBlock(st.footnotes, i)
+	}
+	if r == nil {
+		return
+	}
+	if !r.el.Valid() {
+		st.c.After(0, func() {
+			if r.el.Valid() {
+				r.el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start})
+			}
+		})
+		return
+	}
+	r.el.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start})
+}
+
+func (st *viewState) rowOfBlock(r *blockRow, i int) *blockRow {
+	for _, k := range r.kids.Peek() {
+		if k.pass != st.pass {
+			continue
+		}
+		if k.i == i {
+			return k
+		}
+		if k.i < i && i < st.doc.Block(k.i).Next {
+			return st.rowOfBlock(k, i)
+		}
+	}
+	return nil
+}
+
+// Slug 返回按 GitHub 规则生成的标题锚点（小写、空格转连字符、去除标点）。
+func Slug(text string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(text)) {
+		switch {
+		case r == ' ':
+			b.WriteByte('-')
+		case r == '-' || r == '_' || isAlnum(r) || unicode.IsLetter(r) || unicode.IsDigit(r):
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,31 +24,27 @@ func TestViewLinkMenu(t *testing.T) {
 			Reveal:         &Reveal{Unit: AtOnce},
 			LinkMenu: func(m *ui.Menu, url string) {
 				asked = append(asked, url)
-				if m.Item("Copy Path").Chosen() {
-					copied = append(copied, url)
-				}
+				m.Item("Copy Path").OnClick(func() { copied = append(copied, url) })
 				m.Item("Reveal in Finder")
 				m.Separator()
 				m.EditItems()
 			},
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(10).Selectable().ContextMenu(func(m *ui.Menu) {
+		tt := ui.NewTester(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(10)).Selectable().ContextMenu(func(m *ui.Menu) {
 				m.Item("Quote")
 				m.Separator()
 				m.EditItems()
 			}).Children(func() {
 				if stream {
-					Stream(c, src, o)
+					Stream(src, false, o)
 				} else {
-					View(c, src, o)
+					View(src, o)
 				}
 			})
 		}, 600, 400)
 		for _, s := range []string{"plan.md", "notes"} {
-			if err := tt.RightClick(s); err != nil {
-				t.Fatal(err)
-			}
+			rightClickLink(t, tt, s)
 			if !slices.Equal(tt.Menu(), linkMenu) {
 				t.Errorf("stream %v: menu of %q %q, want %q", stream, s, tt.Menu(), linkMenu)
 			}
@@ -58,15 +55,25 @@ func TestViewLinkMenu(t *testing.T) {
 		if want := []string{"file:///proj/plan.md", "notes.md"}; !slices.Equal(copied, want) {
 			t.Errorf("stream %v: Copy Path got %q, want %q", stream, copied, want)
 		}
-		for _, s := range []string{"Intro text.", "up", "[1]", "half"} {
-			if s == "half" && !stream {
-				continue // only Stream has a link still being written
-			}
-			if err := tt.RightClick(s); err != nil {
-				t.Fatal(err)
-			}
+		// 静态段落与锚点/脚注/未闭合链接均保留外层容器的右键菜单。
+		if err := tt.RightClick("Intro text."); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(tt.Menu(), outer) {
+			t.Errorf("stream %v: menu of Intro text. %q, want %q", stream, tt.Menu(), outer)
+		}
+		tt.CloseMenu()
+		for _, s := range []string{"up", "[1]"} {
+			rightClickLink(t, tt, s)
 			if !slices.Equal(tt.Menu(), outer) {
 				t.Errorf("stream %v: menu of %q %q, want %q", stream, s, tt.Menu(), outer)
+			}
+			tt.CloseMenu()
+		}
+		if stream {
+			rightClickText(t, tt, "Now half", "half")
+			if !slices.Equal(tt.Menu(), outer) {
+				t.Errorf("stream %v: menu of half %q, want %q", stream, tt.Menu(), outer)
 			}
 			tt.CloseMenu()
 		}
@@ -75,5 +82,6 @@ func TestViewLinkMenu(t *testing.T) {
 				t.Errorf("stream %v: LinkMenu asked for %q", stream, url)
 			}
 		}
+		assertCleanTester(t, tt)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,8 +13,8 @@ func TestCompleteTailHeldCodeFadesFromZeroOnRelease(t *testing.T) {
 	opts := &Options{
 		Theme: &Theme{
 			FontSize: 15,
-			Text:     ui.RGB(255, 255, 255),
-			Code:     ui.RGB(255, 255, 255),
+			Text:     style.RGB(255, 255, 255),
+			Code:     style.RGB(255, 255, 255),
 		},
 		Reveal: &Reveal{
 			Unit:         ByCharacter,
@@ -25,12 +26,11 @@ func TestCompleteTailHeldCodeFadesFromZeroOnRelease(t *testing.T) {
 		},
 	}
 
-	src := "前缀 "
-	var revealed bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Padding(10).Children(func() {
-			root := Stream(c.Key("md"), src, opts)
-			revealed = Revealed(root)
+	src := ui.NewSignal("前缀 ")
+	var md *ViewElement
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGB(0, 0, 0)), style.Padding(10)).Children(func() {
+			md = Stream(src, false, opts)
 		})
 	}, 420, 80)
 
@@ -39,29 +39,30 @@ func TestCompleteTailHeldCodeFadesFromZeroOnRelease(t *testing.T) {
 
 	// 逐字流式输入未闭合行内代码：期间一直暂缓不出现在画面上。
 	for _, step := range []string{"`", "chat", ".go"} {
-		src += step
+		src.Set(src.Peek() + step)
 		tt.Frame()
 		tt.Advance(60 * time.Millisecond)
 		if strings.Contains(strings.Join(tt.Texts(), " "), "chat") {
-			t.Fatalf("未闭合行内代码 %q 不应提前露出，当前文本=%q", src, tt.Texts())
+			t.Fatalf("未闭合行内代码 %q 不应提前露出，当前文本=%q", src.Peek(), tt.Texts())
 		}
 	}
 
 	// 收口反引号到达瞬间：芯片应立刻出现且刚出生时处于低透明度淡入起点（而非 100% 闪实）。
-	src += "`"
+	src.Set(src.Peek() + "`")
 	tt.Frame()
 	if !strings.Contains(strings.Join(tt.Texts(), " "), "chat.go") {
 		t.Fatalf("闭合后应露出行内代码 chat.go，当前文本=%q", tt.Texts())
 	}
-	if revealed {
+	if md.Revealed().Peek() {
 		t.Fatal("刚闭合放出的行内代码应处于淡入期（Revealed 应为 false），不应瞬间实色蹦出")
 	}
 
 	// 推进穿过 400ms 淡入期后才完全落定。
 	tt.Advance(450 * time.Millisecond)
-	if !revealed {
+	if !md.Revealed().Peek() {
 		t.Fatal("推进 450ms 后行内代码应完成淡入")
 	}
+	assertCleanTester(t, tt)
 }
 
 func TestCompleteTailNoRawStarsForCJKBold(t *testing.T) {
@@ -77,18 +78,17 @@ func TestCompleteTailNoRawStarsForCJKBold(t *testing.T) {
 	}
 
 	full := "这里演示**中文加粗语法**在流式过程中绝不露星号。"
-	src := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		Stream(c.Key("md"), src, opts)
-	}, 420, 120)
+	src := ui.NewSignal("")
+	tt := ui.NewTester(func() { Stream(src, false, opts) }, 420, 120)
 
 	for _, r := range full {
-		src += string(r)
+		src.Set(src.Peek() + string(r))
 		tt.Frame()
 		tt.Advance(20 * time.Millisecond)
 		joined := strings.Join(tt.Texts(), " ")
 		if strings.Contains(joined, "*") {
-			t.Fatalf("流式输出到 %q 时泄露了原始星号：texts=%q", src, joined)
+			t.Fatalf("流式输出到 %q 时泄露了原始星号：texts=%q", src.Peek(), joined)
 		}
 	}
+	assertCleanTester(t, tt)
 }

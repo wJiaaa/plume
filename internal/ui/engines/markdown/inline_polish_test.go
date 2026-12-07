@@ -4,13 +4,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func inlineSpans(st *viewState) []ui.Span {
 	var spans []ui.Span
-	for _, cache := range st.paras {
-		for _, piece := range cache.p.Pieces {
+	for _, n := range st.elems {
+		if n.row == nil || n.row.pass != st.pass {
+			continue
+		}
+		for _, piece := range n.row.para.Pieces {
 			spans = append(spans, piece.Spans...)
 		}
 	}
@@ -29,16 +33,16 @@ func spanText(st *viewState, text string) *ui.Span {
 
 func TestInlineHTMLPolishStyles(t *testing.T) {
 	o := &Options{Theme: &Theme{
-		Deleted:     ui.RGB(180, 20, 30),
-		Mark:        ui.RGB(250, 220, 80),
-		Kbd:         ui.RGB(230, 230, 230),
+		Deleted:     style.RGB(180, 20, 30),
+		Mark:        style.RGB(250, 220, 80),
+		Kbd:         style.RGB(230, 230, 230),
 		KbdPaddingX: 4,
 	}}
-	var st *viewState
-	ui.NewTester(func(c *ui.Context) {
-		root := View(c, "<del>gone</del> <mark>marked</mark> <sup>2</sup> <sub>n</sub> <kbd>Cmd</kbd>", o)
-		st = *ui.Local(root, stateKey{}, newState)
+	var v *ViewElement
+	tt := ui.NewTester(func() {
+		v = View("<del>gone</del> <mark>marked</mark> <sup>2</sup> <sub>n</sub> <kbd>Cmd</kbd>", o)
 	}, 600, 120)
+	st := v.st
 
 	gone := spanText(st, "gone")
 	marked := spanText(st, "marked")
@@ -48,31 +52,37 @@ func TestInlineHTMLPolishStyles(t *testing.T) {
 	if gone == nil || marked == nil || sup == nil || sub == nil || kbd == nil {
 		t.Fatalf("missing styled spans: %v", inlineSpans(st))
 	}
-	if !gone.Strikethrough || gone.Color != o.Theme.Deleted {
+	rg := style.Resolve(gone.Style)
+	if !rg.Strikethrough() || rg.TextColor() != o.Theme.Deleted {
 		t.Errorf("deleted span = %+v", *gone)
 	}
-	if marked.Background != o.Theme.Mark || marked.Radius == 0 || marked.PaddingX == 0 {
+	rm := style.Resolve(marked.Style)
+	if rm.Background() != o.Theme.Mark || rm.Radius() == 0 || rm.Padding().Left == 0 {
 		t.Errorf("mark span = %+v", *marked)
 	}
-	if sup.BaselineShift <= 0 || sup.Size >= st.th.FontSize {
+	rsup := style.Resolve(sup.Style)
+	if rsup.BaselineShift() <= 0 || rsup.FontSize() >= st.th.FontSize {
 		t.Errorf("sup span = %+v", *sup)
 	}
-	if sub.BaselineShift >= 0 || sub.Size >= st.th.FontSize {
+	rsub := style.Resolve(sub.Style)
+	if rsub.BaselineShift() >= 0 || rsub.FontSize() >= st.th.FontSize {
 		t.Errorf("sub span = %+v", *sub)
 	}
-	if kbd.Background != o.Theme.Kbd || kbd.Size >= st.th.FontSize || kbd.PaddingX != o.Theme.KbdPaddingX {
+	rkbd := style.Resolve(kbd.Style)
+	if rkbd.Background() != o.Theme.Kbd || rkbd.FontSize() >= st.th.FontSize || rkbd.Padding().Left != o.Theme.KbdPaddingX {
 		t.Errorf("kbd span = %+v", *kbd)
 	}
+	assertCleanTester(t, tt)
 }
 
 func TestStripEmojiOnlyChangesOrdinaryText(t *testing.T) {
 	src := "🤖 ready 🎉\nnext → ✓ `keep 🎉` [docs 🎉](https://example.com/🎉)"
 	o := &Options{StripEmoji: true}
-	var st *viewState
-	ui.NewTester(func(c *ui.Context) {
-		root := View(c, src, o)
-		st = *ui.Local(root, stateKey{}, newState)
+	var v *ViewElement
+	tt := ui.NewTester(func() {
+		v = View(src, o)
 	}, 700, 160)
+	st := v.st
 	var got strings.Builder
 	for _, span := range inlineSpans(st) {
 		got.WriteString(span.Text)
@@ -95,24 +105,26 @@ func TestStripEmojiOnlyChangesOrdinaryText(t *testing.T) {
 	if !strings.Contains(got.String(), "→") || !strings.Contains(got.String(), "✓") {
 		t.Fatalf("typographic symbols were stripped: %q", got.String())
 	}
+	assertCleanTester(t, tt)
 }
 
 func TestHeadingInlineCodeUsesHeadingScale(t *testing.T) {
-	var st *viewState
-	ui.NewTester(func(c *ui.Context) {
-		root := View(c, "# **title** `code`", nil)
-		st = *ui.Local(root, stateKey{}, newState)
+	var v *ViewElement
+	tt := ui.NewTester(func() {
+		v = View("# **title** `code`", nil)
 	}, 500, 100)
+	st := v.st
 	title := spanText(st, "title")
 	code := spanText(st, "code")
 	if title == nil || code == nil {
 		t.Fatalf("missing heading spans: %v", inlineSpans(st))
 	}
-	if title.Weight != st.th.Headings[0].Weight {
-		t.Errorf("heading strong weight = %d, want %d", title.Weight, st.th.Headings[0].Weight)
+	if got := int(style.Resolve(title.Style).FontWeight()); got != st.th.Headings[0].Weight {
+		t.Errorf("heading strong weight = %d, want %d", got, st.th.Headings[0].Weight)
 	}
 	want := st.th.FontSize * st.th.Headings[0].Size * 0.85
-	if code.Size != want {
-		t.Errorf("heading code size = %v, want %v", code.Size, want)
+	if got := style.Resolve(code.Style).FontSize(); got != want {
+		t.Errorf("heading code size = %v, want %v", got, want)
 	}
+	assertCleanTester(t, tt)
 }

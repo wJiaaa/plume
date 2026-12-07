@@ -1,174 +1,75 @@
-// view.go 定义本地 Markdown 视图选项、公开渲染入口（View/Stream/Revealed）与视图状态容器。
+// view.go 定义 Markdown 1.0 Retained Mode 视图选项、公开渲染入口（View/Stream/ViewElement）与核心视图状态容器。
 package markdown
 
 import (
+	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-// Options are how views show Markdown: their theme, what links and images
-// do, how blocks render, and how text being written comes in. Keep one in
-// the app's state and give it to every view of a kind, as the messages of
-// a chat.
+// Options 配置 Markdown 视图的主题、链接与图片行为、块级自定义钩子与流式揭示节奏。
+// 在视图构建前配置并复用同一个 *Options；函数型字段可在内部读取 ui.Signal 自动触发响应。
 type Options struct {
-	// Theme is the look: DefaultTheme of the window's theme when nil,
-	// whose values those the theme leaves zero take.
-	Theme *Theme
-	// Extensions is the syntax read beyond CommonMark: Default when zero.
+	Theme      *Theme
 	Extensions parser.Extensions
 
-	// LinkMenu, when set, builds the context menu of a link, given its
-	// destination, as a chat's Copy Path and Reveal in Finder for a link
-	// to a file. The link's menu replaces the one around the view, as its
-	// Selectable container's, since the innermost element with a context
-	// menu gets the click; m.EditItems adds the text's Copy and Select
-	// All to it. Links to #a-heading, footnote references and a link
-	// whose destination is still coming keep the menu around them.
-	LinkMenu func(m *ui.Menu, url string)
-	// OnLink, when set, handles a click on a link, given its destination.
-	// Without it, links to http, https and mailto addresses open as a
-	// ui.Link opens them, a path without a scheme goes there in the
-	// router around the view, a link to #a-heading scrolls to that
-	// heading, and links of other schemes do nothing.
-	OnLink func(url string)
-	// LinkIcon, when set, makes an object at the start of a link's text,
-	// from its destination and the size of the text around it in DIPs:
-	// one on the baseline, inside the link, which stays on the line of
-	// the link's first word and copies as nothing. When it returns false,
-	// the link has none; a link still being written has none yet. It is
-	// asked again whenever the paragraph changes: keep what it makes.
-	LinkIcon func(dest string, size float32) (InlineObject, bool)
-	// LinkIconRevision 在异步索引发布后变化，允许未改动的链接重新取得图标。
-	LinkIconRevision uint64
-	// AnimateColor, when set, eases colors changed by interaction, such as
-	// a link underline becoming solid on hover. The app should pass its
-	// theme-aware color animation wrapper here.
-	AnimateColor func(el ui.Element, key any, target ui.Color) ui.Color
-	// StripEmoji leaves emoji pictographs and their following horizontal
-	// space out of ordinary text. Code, destinations and code blocks keep
-	// their source, while typographic symbols such as → and ✓ remain.
-	StripEmoji bool
-	// Anchor scrolls to the heading of this slug, with or without its "#",
-	// or to the block AnchorBlock finds for it, when the document first
-	// shows, when another document replaces it, and when Anchor changes:
-	// a docs reader opens guide.md#install at its heading. An OnLink that
-	// takes #a-heading links sets it.
-	Anchor string
-	// AnchorVersion scrolls to Anchor again when it changes, for the same
-	// heading asked for twice.
-	AnchorVersion uint64
-	// AnchorBlock, when set, finds the block an anchor names, given the
-	// view's document and the anchor without its "#", for Anchor and for
-	// the links to #an-anchor the view follows itself: a notes app finds
-	// the paragraph that ends in ^block-id. It returns the block's index,
-	// or -1 to look for the heading of that slug, as without it. A row or
-	// a cell of a table scrolls the table into view. The document is the
-	// view's: read it, never change it.
-	AnchorBlock func(d *parser.Document, name string) int
-	// OnTask, when set, makes the check boxes of task list items controls
-	// of the app's: a click on one, or Space or Enter while it has the
-	// focus, calls it with the item's line in the view's source, from 1,
-	// and the state asked for, the other one. The box keeps showing what
-	// the source says, so the app writes the change into its Markdown,
-	// which the view then shows. Without it, the boxes only show whether
-	// their tasks are done.
-	OnTask func(line int, checked bool)
-	// Resolve, when set, makes mentions (@octocat) and references to
-	// issues and pull requests (#123) links: it returns where one goes,
-	// which OnLink, or else the router or a ui.Link, opens, as a path of
-	// the app's to open it in place, or false to leave it text, as
-	// GitHub does for a person or an issue it does not know. Without it,
-	// they show as text. It is asked for each one shown whenever the view
-	// builds, so it looks up what the app has at hand, as in a map, and
-	// paragraphs follow when its answers change.
-	Resolve func(in parser.Inline) (dest string, ok bool)
-	// CodeLink, when set, makes code within text a link where it returns
-	// one: a chat links `src/app.go:12` to the file it names. It is asked
-	// for each piece of code shown whenever the view builds, as Resolve
-	// is, and paragraphs follow when its answers change. The code keeps
-	// its look; its source is untouched, so a document streaming in
-	// parses as it would without.
-	CodeLink func(code string) (dest string, ok bool)
-	// ResolveRevision 与 ResolveScope 在配置了工作区索引版本与目录作用域时，
-	// 允许稳定帧以 O(1) 跳过每段落的 sameResolved 重复查询；两者均为零值时维持逐帧检查。
-	ResolveRevision uint64
-	ResolveScope    string
-	// FileLink, when set, supplies the visible caption and native actions for
-	// a file destination. A non-empty Label replaces only path-like link text;
-	// explanatory Markdown labels remain unchanged. Choices make a repeated
-	// basename choose a concrete path from a native menu.
-	FileLink func(c *ui.Context, dest, label string) (FileLink, bool)
-	// FileActionBar 在文件签旁构建宿主提供的可交互出口条，并返回其所在侧、纵向占用高度与命中的行带。
-	FileActionBar func(c *ui.Context, link ui.Element, actions []FileLinkAction, start int, lineH float32) FileActionPlacement
-	// Preview, when set, returns what shows while the pointer rests on a
-	// link to dest, a mention's or a reference's included: a function
-	// filling the tip, as ui.TooltipBase does, or nil for the address
-	// alone. It runs as the view builds, so it shows what the app has at
-	// hand, fetching the rest in the background.
-	Preview func(c *ui.Context, dest string) func(tip ui.Element)
-	// LoadImage loads the image at url, on a goroutine of its own, for the
-	// views to show; until it has, they show its description. Without
-	// it, images show as their descriptions. FileImages loads files.
-	LoadImage func(url string) (ui.ImageSource, error)
-	// OnImageClick, when set, runs when a standalone loaded image is clicked
-	// (images nested inside links follow the enclosing link instead).
-	OnImageClick func(dest, alt string)
-	// ImageScope identifies the workspace/document owning relative image URLs.
-	// It is part of the image cache key so reused Options cannot alias workspaces.
-	ImageScope string
-	// OpenImage opens a ready Markdown image in the app's image viewer. The
-	// callback must revalidate info.URL before reading it from disk.
+	// 链接点击、右键菜单、悬停预览、图标与配色扩展。
+	OnLink           func(url string)
+	LinkMenu         func(m *ui.Menu, url string)
+	Preview          func(dest string) func(tip ui.Element)
+	LinkIcon         func(dest string, size float32) (InlineObject, bool)
+	LinkIconRevision func() uint64
+	LinkColor        func(dest string) (Color, bool)
+	LinkTransition   *ui.Transition
+	StripEmoji       bool
+
+	// 锚点滚动、任务清单、引用/代码链接解析与 O(1) 修订号门控。
+	Anchor          func() string
+	AnchorBlock     func(d *parser.Document, name string) int
+	OnTask          func(line int, checked bool)
+	Resolve         func(in parser.Inline) (dest string, ok bool)
+	CodeLink        func(code string) (dest string, ok bool)
+	ResolveRevision func() uint64
+	ResolveScope    func() string
+
+	// 文件签（短标题、重名选择菜单、悬停出口条）。
+	FileLink      func(dest, label string) (FileLink, bool)
+	FileActionBar func(link ui.Element, actions []FileLinkAction, start int, lineH float32) FileActionPlacement
+
+	// 图片异步加载、作用域缓存隔离与点击/灯箱回调。
+	LoadImage     func(url string) (ui.ImageSource, error)
+	OnImageClick  func(dest, alt string)
+	ImageScope    string
 	OpenImage     func(info ImageInfo)
 	imageRevision atomic.Uint64
 
-	// CodeBlock, when set, builds code blocks in place of DefaultCodeBlock,
-	// which it can call to wrap it; Code builds the code blocks of the
-	// languages it lists, as "mermaid", in place of either.
-	CodeBlock func(c *ui.Context, b *CodeBlockView)
-	Code      map[string]func(c *ui.Context, b *CodeBlockView)
-	// WrapCode wraps the lines of code blocks rather than scrolling them
-	// sideways.
-	WrapCode bool
-	// Math, when set, builds blocks of display math from their TeX, which
-	// show as their TeX without it; math within text shows as its TeX.
-	Math func(c *ui.Context, tex string)
-	// InlineMath, when set, makes math within text an object of the
-	// text, from its TeX and the size of the text around it in DIPs: one
-	// on the baseline, which wraps with the words and copies as its
-	// source, as $x_i$. When it returns false, the math shows as its
-	// TeX. It is asked again whenever the paragraph changes, as every
-	// frame of a paragraph streaming in: keep what it makes.
+	// 代码块、数学公式、HTML 与通用块级接管钩子（代码块钩子每块仅运行一次）。
+	CodeBlock  func(b *CodeBlockView)
+	Code       map[string]func(b *CodeBlockView)
+	WrapCode   bool
+	Math       func(tex string)
 	InlineMath func(tex string, size float32) (InlineObject, bool)
-	// HTML, when set, builds HTML blocks from their HTML, which show as
-	// their HTML without it; within text, the tags of formatting (<b>,
-	// <i>, <code>, <br>, <mark>, <sub>, …) apply, and other tags show as
-	// text.
-	HTML func(c *ui.Context, html string)
-	// Block, when set, is asked first for each block, and builds it in
-	// its place when it returns true.
-	Block func(c *ui.Context, d *parser.Document, i int) bool
-	// BlockKinds 非零时限制仅对位掩码命中的 parser.Kind 调用 Block 回调，
-	// 其余普通块跳过外层 ui.Column 包装以减少节点数与布局开销。
+	HTML       func(html string)
+	Block      func(d *parser.Document, i int) bool
 	BlockKinds uint32
 
-	// Reveal is how Stream shows text as it comes: DefaultReveal when nil.
-	Reveal *Reveal
-	// ShareSelection leaves the selection to a Selectable container around
-	// the view, as one across a chat's messages, rather than giving the
-	// view one of its own. Within another view, as a block Block builds,
-	// it shares that view's, whose Copy as Markdown copies its text as
-	// the Markdown of its own source.
+	// 流式揭示节奏与跨视图选区共享。
+	Reveal         *Reveal
 	ShareSelection bool
 
 	images     sync.Map // ImageScope + URL → *imageEntry
 	imageCount atomic.Int32
 	imageClock atomic.Int64
+	imgSubsMu  sync.Mutex
+	imgSubs    map[*viewState]func()
 }
 
-// ClearImages 清空已缓存的解码图片条目，在切换工作区或重载预览文件时释放内存并允许重试。
+// ClearImages 清空已缓存的解码图片条目，释放内存并唤醒关联视图重新加载。
 func (o *Options) ClearImages() {
 	if o == nil {
 		return
@@ -176,205 +77,304 @@ func (o *Options) ClearImages() {
 	o.images.Clear()
 	o.imageCount.Store(0)
 	o.imageRevision.Add(1)
+	o.notifyImageChange()
 }
 
-// FileLink is the renderer-owned visual and interaction data for one file link.
-// Callbacks run on the UI thread when their link or action is activated.
+func (o *Options) subscribeImageChange(st *viewState, fn func()) func() {
+	o.imgSubsMu.Lock()
+	if o.imgSubs == nil {
+		o.imgSubs = map[*viewState]func(){}
+	}
+	o.imgSubs[st] = fn
+	o.imgSubsMu.Unlock()
+	return func() {
+		o.imgSubsMu.Lock()
+		delete(o.imgSubs, st)
+		o.imgSubsMu.Unlock()
+	}
+}
+
+func (o *Options) notifyImageChange() {
+	o.imgSubsMu.Lock()
+	if len(o.imgSubs) == 0 {
+		o.imgSubsMu.Unlock()
+		return
+	}
+	fns := make([]func(), 0, len(o.imgSubs))
+	for _, fn := range o.imgSubs {
+		fns = append(fns, fn)
+	}
+	o.imgSubsMu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
+// FileLink 描述单个文件链接的可见标题、行号后缀、悬停提示、重名候选与悬停操作。
 type FileLink struct {
-	Label   string
-	Line    string
-	Tooltip string
-	Choices []FileLinkChoice
-	Actions []FileLinkAction
-	OnClick func()
+	Label, Line, Tooltip string
+	Choices              []FileLinkChoice
+	Actions              []FileLinkAction
+	OnClick              func()
 }
 
-// FileLinkChoice is one concrete path selected from duplicate file matches.
+// FileLinkChoice 表示重名文件候选菜单中的一条具体路径项。
 type FileLinkChoice struct {
 	Label   string
 	OnClick func()
 }
 
-// FileLinkAction is a button in a file link's hover action bar.
+// FileLinkAction 表示文件链接悬停出口条中的一个图标操作按钮。
 type FileLinkAction struct {
 	Label   string
 	Icon    *ui.SVG
 	OnClick func()
 }
 
-// FileActionPlacement describes the side, vertical clearance, and active row
-// band of a host file action bar so the link tooltip stays aligned and clear.
+// FileActionPlacement 描述宿主文件出口条的方位、垂直避让高度与命中行带，供链接提示定位避让。
 type FileActionPlacement struct {
-	Below     bool
-	Clearance float32
-	Wrapped   bool
-	RowTop    float32
-	RowBottom float32
-	AnchorX   float32
+	Below, Wrapped               bool
+	Clearance, RowTop, RowBottom float32
+	AnchorX                      float32
+	Resolve                      func() FileActionPlacement
 }
 
-// View shows src, finished Markdown, as it reads: CommonMark and what
-// Options.Extensions add, parsed again only where src changed since the
-// last frame. Its text is selectable, copied as text, as HTML, which
-// keeps its formatting where it is pasted (a rich text editor, mail, a
-// word processor), and as Markdown (transfer.Markdown), or, with the
-// context menu's Copy as Markdown (Shift+Cmd+C, Shift+Ctrl+C on Linux and
-// Windows), as Markdown's text. o may be nil.
-//
-//	markdown.View(c, app.readme, &app.md)
-func View(c *ui.Context, src string, o *Options) ui.Element {
-	return build(c, src, o, false)
+// ViewElement 是 View、Stream 或 ViewChunk 返回的 Retained Markdown 视图句柄。
+type ViewElement struct {
+	ui.Element
+	revealed *ui.Signal[bool]
+	st       *viewState
 }
 
-// Stream shows src, Markdown still being written, as a language model's
-// reply: text appended to src since the last frame is parsed alone, the
-// end shows what its half-written syntax will most likely become (see
-// Document.SetStreaming), and text comes in as Options.Reveal says,
-// smoothly, fading in. Show the message with View once it is complete,
-// in the same place, so that its parse carries on; what is still being
-// revealed then still comes in.
-//
-//	if msg.done {
-//		markdown.View(c, msg.text, &app.md)
-//	} else {
-//		markdown.Stream(c, msg.text, &app.md)
-//	}
-func Stream(c *ui.Context, src string, o *Options) ui.Element {
-	return build(c, src, o, true)
+// Revealed 返回响应式信号，报告视图是否已将当前全部源文本释出且完成淡入。
+func (v *ViewElement) Revealed() ui.Reader[bool] {
+	if v == nil || v.revealed == nil {
+		return nil
+	}
+	return v.revealed
 }
 
-// Revealed reports whether el, a view View or Stream returned this frame,
-// shows all of its source, done fading in. A chat shows a reply's time
-// and actions once its reply is complete and Revealed, not as its last
-// bytes arrive, while words still come in:
-//
-//	var md ui.Element
-//	if msg.done {
-//		md = markdown.View(c, msg.text, &app.md)
-//	} else {
-//		md = markdown.Stream(c, msg.text, &app.md)
-//	}
-//	if msg.done && markdown.Revealed(md) {
-//		ui.Text(c, msg.time)
-//	}
-//
-// It tells what this frame shows, so call it after View or Stream, and
-// build what it decides after them. The view asks for a frame each
-// refresh while it reveals or fades, so a caller that reads it every
-// frame sees it turn true without other input, once the last unit shows
-// and its fade ends. Text that shows at once (AtOnce, a View given text
-// no Stream left to reveal, an edit) is revealed in the frame it comes;
-// without a fade (Reveal.Fade negative, or the desktop's Reduce Motion),
-// text is revealed once its last unit shows. It turns false again when
-// more text comes. Of a Stream, it tells only that the text that came so
-// far shows: whether more is coming is the caller's to know, and text
-// held back for a sentence, a line or a paragraph to end keeps it false
-// until View shows it. It is false for an element neither returned.
-func Revealed(el ui.Element) bool {
-	st := ui.Local(el, stateKey{}, func() *viewState { return nil })
-	return st != nil && *st != nil && (*st).reveal.Revealed()
+// ScrollToAnchor 将外层滚动容器滚至指定锚点，返回当前文档是否已存在该锚点。
+func (v *ViewElement) ScrollToAnchor(name string) bool {
+	if v == nil || v.st == nil {
+		return false
+	}
+	return v.st.scrollToAnchor(name)
 }
 
-// stateKey keys a view's state among its root's.
-type stateKey struct{}
+// View 渲染静态或随信号更新的已完成 Markdown 文本 src。
+func View[V ui.StringValue](src V, o *Options) *ViewElement {
+	return build(ui.Current(), stringReader(src), func() bool { return false }, o)
+}
 
-// viewState is what a view keeps from frame to frame.
+// Stream 渲染持续流入的 Markdown 文本 src，直到 done 为 true；整个回复生命周期保持同一视图实例。
+func Stream[V ui.StringValue, D ui.BoolValue](src V, done D, o *Options) *ViewElement {
+	d := boolReader(done)
+	return build(ui.Current(), stringReader(src), func() bool { return !d() }, o)
+}
+
+func stringReader[V ui.StringValue](v V) func() string {
+	switch x := any(v).(type) {
+	case func() string:
+		return x
+	case *ui.Signal[string]:
+		return x.Get
+	case *ui.Memo[string]:
+		return x.Get
+	case *ui.Async[string]:
+		return x.Get
+	}
+	s := reflect.ValueOf(v).String()
+	return func() string { return s }
+}
+
+func boolReader[V ui.BoolValue](v V) func() bool {
+	switch x := any(v).(type) {
+	case func() bool:
+		return x
+	case *ui.Signal[bool]:
+		return x.Get
+	case *ui.Memo[bool]:
+		return x.Get
+	case *ui.Async[bool]:
+		return x.Get
+	}
+	b := reflect.ValueOf(v).Bool()
+	return func() bool { return b }
+}
+
+var defaultOptions Options
+
+type viewInput struct {
+	text      string
+	streaming bool
+	tick      int
+	imgTick   uint64
+	anchor    string
+}
+
 type viewState struct {
-	o     *Options
-	doc   *parser.Document
-	ext   parser.Extensions
-	uiTh  ui.Theme
-	def   *Theme
-	th    Theme
-	paras []paraCache
-	// tasks name the check boxes of tasks, by their items' blocks, while
-	// Options.OnTask makes them controls.
-	tasks []taskLabel
-	// elems notes, for copying, the block each paragraph's element shows,
-	// and, for a code block's, its first line.
-	elems   []elemInfo
-	reveal  revealState
-	lastRaw string
-	// 上游停顿期间，同一原文的淡入和滚动重画沿用已经修整过的文档。
-	tailCached bool
-	tailEnd    int
-	codes      map[int]*codeState
-	tables     map[int]*tableState
-	// scrollTo is a block to scroll into view, -1 for none.
-	scrollTo      int
-	anchor        string
-	anchorVersion uint64
-	notes         map[string]int
-	docVersion    uint64
-	notesVersion  uint64
-	sb            spanBuilder
-	fade          func(src int) float32
-	// nested are the views with ShareSelection built within this one's
-	// blocks, whose text this one's selection holds, for copying it as
-	// Markdown; cur is the block being built, which a nested view is
-	// noted in.
-	nested    []nestedView
-	cur       int
-	listDepth int
-	services  ui.Services
+	c                             *ui.Context
+	o                             *Options
+	doc                           *parser.Document
+	ext                           parser.Extensions
+	th                            Theme
+	gen, pass, tailEnd            int
+	docVersion, notesVersion      uint64
+	reveal                        revealState
+	lastRaw, anchor               string
+	lastAnchor                    string
+	tailCached, ticking           bool
+	sb                            spanBuilder
+	fade                          func(src int) float32
+	notes                         map[string]int
+	root, footnotes, cur          *blockRow
+	revealed                      *ui.Signal[bool]
+	tick, synced                  *ui.Signal[int]
+	imgTick                       *ui.Signal[uint64]
+	stopTick                      func()
+	elems                         map[uint64]elemNote
+	nested                        []*nestedView
+	texts                         []textRow
+	lastResolveRev                uint64
+	lastResolveScope              string
+	lastResolvers                 uint8
+	lastLinkIconRev, lastImageRev uint64
 }
 
-// nestedView is a view sharing the selection of the view around it,
-// built in its block.
+type textRow struct {
+	r *blockRow
+	j int
+}
+
 type nestedView struct {
-	st    *viewState
-	block int
+	st  *viewState
+	row *blockRow
 }
 
-// building maps a window's services to the view whose blocks are being
-// built in it, for the views within it that share its selection to note
-// themselves in it.
-// A plain map under a lock rather than a sync.Map, whose stores
-// allocate, so a steady frame stays free of allocations.
-var building struct {
-	sync.Mutex
-	m map[ui.Services]*viewState
+// building 指向当前正在主线程构建子块的视图，供 ShareSelection 子视图与 MeasureCell/RenderCell 归属定位。
+var building *viewState
+
+func (st *viewState) making(r *blockRow, fn func()) {
+	prev, cur := building, st.cur
+	building, st.cur = st, r
+	defer func() { building, st.cur = prev, cur }()
+	fn()
 }
 
-// outerView returns the view whose blocks are being built in c.
-func outerView(c *ui.Context) *viewState {
-	building.Lock()
-	defer building.Unlock()
-	return building.m[c.Services()]
-}
-
-// setBuilding notes st as the view whose blocks are being built in c,
-// or that none is when st is nil.
-func setBuilding(c *ui.Context, st *viewState) {
-	building.Lock()
-	defer building.Unlock()
-	key := c.Services()
-	if st == nil {
-		delete(building.m, key)
+func (st *viewState) mountRoot(c *ui.Context, root ui.Element) {
+	th := &st.th
+	root.BaseStyle(style.Of(
+		style.FontSize(th.FontSize), style.LineHeight(th.LineHeight), style.TextColor(th.Text),
+		optAttr(th.Font != "", style.Font(th.Font)),
+		optAttr(th.LetterSpacing != 0, style.LetterSpacing(th.Em(th.LetterSpacing))),
+	))
+	alive := true
+	unsubImg := st.o.subscribeImageChange(st, func() {
+		c.Post(func() {
+			if alive {
+				st.imgTick.Set(st.o.imageRevision.Load())
+			}
+		})
+	})
+	ui.OnCleanup(func() {
+		alive = false
+		unsubImg()
+		if st.ticking && st.stopTick != nil {
+			st.stopTick()
+			st.ticking = false
+		}
+	})
+	if st.o.ShareSelection {
+		if outer := building; outer != nil && outer.cur != nil {
+			n := &nestedView{st, outer.cur}
+			outer.nested = append(outer.nested, n)
+			ui.OnCleanup(func() {
+				if i := slices.Index(outer.nested, n); i >= 0 {
+					outer.nested = slices.Delete(outer.nested, i, i+1)
+				}
+			})
+		}
 		return
 	}
-	if building.m == nil {
-		building.m = map[ui.Services]*viewState{}
+	copyMarkdown := func() {
+		c.Clipboard().SetData(markdownData(st.copyMarkdown(root.SelectedTexts())))
 	}
-	building.m[key] = st
+	root.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods == ui.Cmd|ui.Shift && k.Key == ui.KeyC {
+			copyMarkdown()
+			return true
+		}
+		return false
+	})
+	root.ContextMenu(func(m *ui.Menu) {
+		m.EditItems()
+		m.Item(stringsForLocale(c.Locale()).CopyAsMarkdown()).OnClick(copyMarkdown)
+	})
+	root.Selectable().CopyData(st.copyData)
 }
 
-type paraCache struct {
-	start, end            int
-	imageRev, linkIconRev uint64
-	resolveRev            uint64
-	resolveScope          string
-	kind                  parser.Kind
-	rev                   uint32
-	base                  spanStyle
-	ok                    bool
-	p                     para
+func (st *viewState) mountChildren(c *ui.Context, root ui.Element) {
+	th := &st.th
+	root.Children(func() {
+		st.blocks(c, st.root)
+		ui.Show(func() bool { return len(st.footnotes.kids.Get()) > 0 }, func() {
+			ui.Column().Style(style.Padding(th.Em(1.2), 0, th.Em(0.6), 0)).Children(func() {
+				ui.Box().Style(style.Height(1), style.Background(th.Rule))
+			})
+			ui.For(st.footnotes.kids, rowKey, func(r *blockRow) { st.footnote(c, r) })
+		})
+	})
 }
 
-type elemInfo struct {
-	id    uint64
-	block int
-	line  int
+func build(c *ui.Context, src func() string, streaming func() bool, o *Options) *ViewElement {
+	if o == nil {
+		o = &defaultOptions
+	}
+	ext := o.Extensions
+	if ext == 0 {
+		ext = parser.Default
+	}
+	st := &viewState{
+		c: c, o: o, doc: parser.New(ext), ext: ext, th: resolve(o.Theme, DefaultTheme(c.Theme())),
+		root: newRow(blockKey{kind: parser.Root}), footnotes: newRow(blockKey{kind: parser.Root}),
+		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(o.imageRevision.Load()),
+	}
+	st.sb.Doc, st.sb.Theme = st.doc, &st.th
+	root := ui.Column()
+	st.mountRoot(c, root)
+	st.mountChildren(c, root)
+	st.followResolvers()
+
+	firstRun := true
+	ui.Watch(func() viewInput {
+		anchor := ""
+		if o.Anchor != nil {
+			anchor = o.Anchor()
+		}
+		return viewInput{text: src(), streaming: streaming(), tick: st.tick.Get(), imgTick: st.imgTick.Get(), anchor: anchor}
+	}, func(in, prev viewInput) {
+		onlyAnchor := !firstRun && in.text == prev.text && in.streaming == prev.streaming && in.tick == prev.tick && in.imgTick == prev.imgTick
+		firstRun = false
+		if onlyAnchor {
+			if in.anchor != "" {
+				st.scrollToAnchor(in.anchor)
+			}
+			st.lastAnchor = in.anchor
+			return
+		}
+		if in.anchor != "" && in.anchor != st.lastAnchor {
+			st.anchor = in.anchor
+		}
+		st.lastAnchor = in.anchor
+		st.update(in.text, in.streaming)
+	})
+	return &ViewElement{Element: root, revealed: st.revealed, st: st}
 }
 
-func newState() *viewState { return &viewState{scrollTo: -1} }
+func optAttr(ok bool, a style.Attr) style.Attr {
+	if ok {
+		return a
+	}
+	return style.Attr{}
+}

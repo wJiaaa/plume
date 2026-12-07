@@ -1,29 +1,21 @@
-// chunks.go 提供已完成长 Markdown 文档的一次性解析分块（PreparedDocument）与按块渲染入口（ViewChunk），
-// 配合外层 ui.List 实现块级虚拟化，同时保持跨块引用链接、脚注编号与标题/块间距逐像素一致。
+// chunks.go 提供已完成长 Markdown 文档的一次性解析分块（PreparedDocument）与 1.0 Retained 分块渲染入口（ViewChunk），
+// 配合外层虚拟列表实现块级虚拟化，同时保持跨块引用链接、脚注编号与标题/块间距逐像素一致。
 package markdown
 
 import (
+	"slices"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-const (
-	defaultBlockSpacingEm  float32 = 0.75
-	defaultHeadingTopEm    float32 = 1.4
-	defaultHeadingBottomEm float32 = 0.55
-)
-
-// BlockChunk 描述 PreparedDocument 中一个可独立挂载到 ui.List 的顶层块分组。
+// BlockChunk 描述 PreparedDocument 中一个可独立挂载到外层列表的顶层块分组。
 type BlockChunk struct {
-	// BlockIndices 是共享 parser.Document 中的顶层块索引序列。
-	BlockIndices []int
-	// PrevHeadingLevel 记录紧邻当前分块之前那一个顶层块的标题级别（非标题时为 0），用于计算精确块间距。
-	PrevHeadingLevel int
-	// FirstBlockKind 与 FirstHeadingLevel 记录本分块首块类型与标题级别。
+	BlockIndices      []int
+	PrevHeadingLevel  int
 	FirstBlockKind    parser.Kind
 	FirstHeadingLevel int
-	// IncludeFootnotes 为真时在该分块末尾绘制全文脚注列表（仅最后一个分块置真）。
-	IncludeFootnotes bool
+	IncludeFootnotes  bool
 }
 
 // PreparedDocument 保存已解析的静态 Markdown 语法树、预计算脚注序号和顶层块分组，
@@ -44,8 +36,6 @@ type chunkVisBlock struct {
 }
 
 // PrepareDocument 解析静态 Markdown 文本 src 并按权重切分为多个顶层 BlockChunk。
-// 当文本字节数小于 minBytes 或可见顶层块数小于 minBlocks 时保持为单个分块不切分；
-// 切分时会避免把标题孤立留在分块末尾。
 func PrepareDocument(src string, ext parser.Extensions, minBytes, minBlocks, targetWeight int) *PreparedDocument {
 	if ext == 0 {
 		ext = parser.Default
@@ -59,12 +49,7 @@ func PrepareDocument(src string, ext parser.Extensions, minBytes, minBlocks, tar
 
 	notes := collectDocNotes(doc)
 	vis := collectTopLevelBlocks(doc)
-	prep := &PreparedDocument{
-		src:   src,
-		ext:   ext,
-		doc:   doc,
-		notes: notes,
-	}
+	prep := &PreparedDocument{src: src, ext: ext, doc: doc, notes: notes}
 	if len(vis) == 0 {
 		if len(notes) > 0 {
 			prep.chunks = []BlockChunk{{IncludeFootnotes: true}}
@@ -121,9 +106,6 @@ func PrepareDocument(src string, ext parser.Extensions, minBytes, minBlocks, tar
 	return prep
 }
 
-// adjustTrailingHeadings 防止标题被孤立留在非末尾分块的尾部：
-// 若当前分块前面已有非标题内容，则把尾部连续标题退回下一分块；
-// 若当前分块全由标题组成且后面还有正文块，则顺手带入紧跟的一个正文块。
 func adjustTrailingHeadings(vis []chunkVisBlock, start, end int) int {
 	if end >= len(vis) || end <= start || vis[end-1].kind != parser.Heading {
 		return end
@@ -170,7 +152,7 @@ func collectTopLevelBlocks(doc *parser.Document) []chunkVisBlock {
 	rootNext := doc.Block(0).Next
 	for j := 1; j < rootNext; j = doc.Block(j).Next {
 		b := doc.Block(j)
-		if b.Kind == parser.FootnoteDefinition || (b.Kind == parser.Paragraph && doc.LineCount(j) == 0) {
+		if b.Kind == parser.FootnoteDefinition || b.Kind == parser.Frontmatter || (b.Kind == parser.Paragraph && doc.LineCount(j) == 0) {
 			continue
 		}
 		vis = append(vis, chunkVisBlock{
@@ -235,122 +217,81 @@ func (p *PreparedDocument) Chunk(idx int) BlockChunk {
 
 // ChunkTopGap 返回第 idx 个分块（idx > 0）与其前一分块之间的顶部像素间距，
 // 与完整 Markdown 视图在 view_blocks.go 中计算的块间距、标题上下间距完全一致。
-func (p *PreparedDocument) ChunkTopGap(c *ui.Context, idx int, th *Theme) float32 {
+func (p *PreparedDocument) ChunkTopGap(idx int, th *Theme) float32 {
 	if p == nil || idx <= 0 || idx >= len(p.chunks) {
 		return 0
 	}
 	ch := p.chunks[idx]
-	fontSize := float32(0)
-	blockSpacing := float32(0)
-	if th != nil {
-		fontSize = th.FontSize
-		blockSpacing = th.BlockSpacing
-	}
-	if fontSize == 0 {
-		if c != nil && c.Theme().FontSize > 0 {
-			fontSize = c.Theme().FontSize
-		} else {
-			fontSize = 14
-		}
-	}
-	if blockSpacing == 0 {
-		blockSpacing = defaultBlockSpacingEm
-	}
-	top := fontSize * blockSpacing
+	resolved := resolve(th, DefaultTheme(ui.Current().Theme()))
+	top := resolved.Em(resolved.BlockSpacing)
 	if ch.PrevHeadingLevel > 0 && ch.PrevHeadingLevel <= 6 {
-		bottom := float32(0)
-		if th != nil {
-			bottom = th.Headings[ch.PrevHeadingLevel-1].Bottom
-		}
-		if bottom == 0 {
-			bottom = defaultHeadingBottomEm
-		}
-		top = fontSize * bottom
+		top = resolved.Em(resolved.Headings[ch.PrevHeadingLevel-1].Bottom)
 	}
 	if ch.FirstBlockKind == parser.Heading && ch.FirstHeadingLevel > 0 && ch.FirstHeadingLevel <= 6 {
-		hTop := float32(0)
-		if th != nil {
-			hTop = th.Headings[ch.FirstHeadingLevel-1].Top
-		}
-		if hTop == 0 {
-			hTop = defaultHeadingTopEm
-		}
-		top = max(top, fontSize*hTop)
+		top = max(top, resolved.Em(resolved.Headings[ch.FirstHeadingLevel-1].Top))
 	}
 	return top
 }
 
-// ViewChunk 渲染 PreparedDocument 的第 chunkIdx 个分块。
-// 所有分块共享已解析的 parser.Document 与脚注编号；外层 ui.List 负责按视口挂载和卸载各分块，
-// 且与 ShareSelection 协同支持跨分块划词选择与复制。
-func ViewChunk(c *ui.Context, prep *PreparedDocument, chunkIdx int, o *Options) ui.Element {
+type chunkInput struct {
+	tick    int
+	imgTick uint64
+}
+
+// ViewChunk 渲染 PreparedDocument 的第 chunkIdx 个分块（1.0 Retained Mode），
+// 复用共享 parser.Document 与脚注编号，并与 ShareSelection 协同支持跨分块划词与复制。
+func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
+	c := ui.Current()
 	if prep == nil || chunkIdx < 0 || chunkIdx >= len(prep.chunks) {
-		return ui.Column(c)
+		return &ViewElement{Element: ui.Column(), revealed: ui.NewSignal(true)}
 	}
 	if o == nil {
 		o = &defaultOptions
 	}
 	ch := prep.chunks[chunkIdx]
-	root := ui.Column(c)
-	st := *ui.Local(root, stateKey{}, newState)
-	st.o = o
-	if st.doc != prep.doc {
-		st.doc = prep.doc
-		st.ext = prep.ext
-		st.paras, st.tasks = st.paras[:0], st.tasks[:0]
-		st.forget()
-		st.docVersion++
+	st := &viewState{
+		c:          c,
+		o:          o,
+		doc:        prep.doc,
+		ext:        prep.ext,
+		th:         resolve(o.Theme, DefaultTheme(c.Theme())),
+		docVersion: 1,
+		lastRaw:    prep.src,
+		notes:      prep.notes,
+		root:       newRow(blockKey{kind: parser.Root}),
+		footnotes:  newRow(blockKey{kind: parser.Root}),
+		revealed:   ui.NewSignal(true),
+		tick:       ui.NewSignal(0).OwnedWrite(),
+		imgTick:    ui.NewSignal(o.imageRevision.Load()),
 	}
 	st.reveal.SnapTo(prep.src)
-	st.fade = nil
-	st.lastRaw = prep.src
-	st.theme(c)
-	th := &st.th
+	st.sb.Doc, st.sb.Theme = st.doc, &st.th
+	root := ui.Column()
+	st.mountRoot(c, root)
+	st.mountChildren(c, root)
+	st.followResolvers()
 
-	root.FontSize(th.FontSize).LineHeight(th.LineHeight).TextColor(th.Text)
-	if th.Font != "" {
-		root.Font(th.Font)
-	}
-	if th.LetterSpacing != 0 {
-		root.LetterSpacing(th.Em(th.LetterSpacing))
-	}
-	if o.ShareSelection {
-		if outer := outerView(c); outer != nil {
-			outer.nested = append(outer.nested, nestedView{st, outer.cur})
-		}
-	} else {
-		root.Selectable()
-		root.CopyData(st.copyData)
-		root.ContextMenu(func(m *ui.Menu) {
-			m.EditItems()
-			if m.Item(stringsForLocale(c.Locale()).CopyAsMarkdown()).Chosen() {
-				c.Services().WriteClipboardData(markdownData(st.copyMarkdown(root.SelectedTexts())))
-			}
-		})
-		if root.FocusWithin() && root.Shortcut(ui.Cmd|ui.Shift, ui.KeyC) {
-			c.Services().WriteClipboardData(markdownData(st.copyMarkdown(root.SelectedTexts())))
-		}
-	}
-	st.elems = st.elems[:0]
-	clear(st.nested)
-	st.nested, st.cur, st.listDepth = st.nested[:0], 0, 0
-	// 只读复用预计算脚注映射，禁止在 ViewChunk 内写回 st.notes。
-	st.notes = prep.notes
-	root.Children(func() {
-		prev := outerView(c)
-		setBuilding(c, st)
-		defer setBuilding(c, prev)
-		st.buildBlockIndices(c, ch.BlockIndices, spanStyle{})
+	ui.Watch(func() chunkInput {
+		return chunkInput{tick: st.tick.Get(), imgTick: st.imgTick.Get()}
+	}, func(_, _ chunkInput) {
+		st.pass++
+		st.texts = st.texts[:0]
+		st.syncBlockIndices(ch.BlockIndices, spanStyle{})
 		if ch.IncludeFootnotes {
-			st.footnotes(c)
+			st.syncFootnotes()
+		}
+		st.snapshotResolvers()
+		if st.synced != nil {
+			st.synced.Set(st.pass)
 		}
 	})
-	return root
+	return &ViewElement{Element: root, revealed: st.revealed, st: st}
 }
 
-func (st *viewState) buildBlockIndices(c *ui.Context, indices []int, base spanStyle) {
+func (st *viewState) syncBlockIndices(indices []int, base spanStyle) {
 	d := st.doc
 	th := &st.th
+	kids := st.kidsOf(st.root)
 	first := true
 	prevHeading := 0
 	for _, j := range indices {
@@ -365,18 +306,53 @@ func (st *viewState) buildBlockIndices(c *ui.Context, indices []int, base spanSt
 				top = max(top, th.Em(th.Headings[b.Level-1].Top))
 			}
 		}
-		el := st.block(c, j, false, base)
-		if top > 0 {
-			el.Margin(top, 0, 0, 0)
-		}
-		if st.scrollTo == j {
-			el.ScrollIntoView()
-			st.scrollTo = -1
-		}
+		row := st.rowOf(st.root, j, 0)
+		row.top.Set(top)
+		st.syncRow(row, j, 0, base)
+		kids.add(row)
 		prevHeading = 0
 		if b.Kind == parser.Heading {
 			prevHeading = b.Level
 		}
 		first = false
+	}
+	st.setKids(st.root, &kids)
+}
+
+func rowSliceEqual(a, b []*blockRow) bool { return slices.Equal(a, b) }
+
+type kidList struct {
+	cur, out []*blockRow
+	n        int
+	changed  bool
+}
+
+func (st *viewState) kidsOf(r *blockRow) kidList { return kidList{cur: r.kids.Peek()} }
+
+func (k *kidList) add(row *blockRow) {
+	if !k.changed {
+		if k.n < len(k.cur) && k.cur[k.n] == row {
+			k.n++
+			return
+		}
+		k.out = make([]*blockRow, k.n, len(k.cur)+1)
+		copy(k.out, k.cur[:k.n])
+		k.changed = true
+	}
+	k.out = append(k.out, row)
+	k.n++
+}
+
+func (st *viewState) setKids(r *blockRow, kids *kidList) {
+	for k, row := range r.kidMap {
+		if row.pass != st.pass {
+			delete(r.kidMap, k)
+		}
+	}
+	switch {
+	case kids.changed:
+		r.kids.Set(kids.out)
+	case kids.n < len(kids.cur):
+		r.kids.Set(slices.Clone(kids.cur[:kids.n]))
 	}
 }

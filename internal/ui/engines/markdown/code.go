@@ -1,243 +1,127 @@
+// code.go 负责 Markdown 代码块的增量词法高亮、60KB 纯文本降级、流式分块淡入与 1.0 Retained 渲染。
 package markdown
 
 import (
+	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
 	"github.com/egoist/mygo/ui/editor"
+
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/engines/markdown/spans"
 )
 
-// CodeBlockView is a code block as Options.CodeBlock and Options.Code build
-// it.
+// CodeBlockView 是传递给 Options.CodeBlock 与 Options.Code 的代码块视图句柄。
+// 回调在代码块挂载时仅运行一次；请在绑定中读取 Code()、Open()、LineCount() 跟踪流式变化。
 type CodeBlockView struct {
-	// Language is the language its fence names, as "go", and Info the
-	// whole info string after the fence.
 	Language, Info string
-	// Open tells a block still being written, whose closing fence has not
-	// come: heavy renderers, as of diagrams, wait for it to close.
-	Open bool
-	// Index is the block's in the Document.
-	Index int
-
-	st *viewState
+	st             *viewState
+	r              *blockRow
+	cs             *codeState
 }
 
-// Code returns the block's code, its lines ending with newlines.
-func (b *CodeBlockView) Code() string { return b.st.doc.Lines(b.Index) }
+// Code 返回代码块全部文本（行尾带换行符）；在绑定中调用会自动订阅流式变更。
+func (b *CodeBlockView) Code() string { return b.cs.text.Get() }
 
-// LineCount 返回当前代码块的行数，供调用方按需逐行读取而不必每帧拼接整块代码字符串。
-func (b *CodeBlockView) LineCount() int { return b.st.doc.LineCount(b.Index) }
+// Open 报告代码围栏是否尚未闭合；在绑定中调用会自动订阅闭合事件。
+func (b *CodeBlockView) Open() bool { return b.cs.open.Get() }
 
-// Line 返回当前代码块第 k 行文本（不含换行符）。
+// LineCount 返回当前代码块的行数；在绑定中调用会自动订阅行数增长。
+func (b *CodeBlockView) LineCount() int { return b.cs.lineCount.Get() }
+
+// Line 返回第 k 行代码文本（不含换行符），按需读取避免拼接整块字符串。
 func (b *CodeBlockView) Line(k int) string {
-	line, _ := b.st.doc.Line(b.Index, k)
-	return line
+	_ = b.cs.lineCount.Get()
+	if k < 0 || k >= len(b.cs.lines) {
+		return ""
+	}
+	return b.cs.lines[k]
 }
 
-// SourceLine returns the line of the view's source the block starts on,
-// from 1: its opening fence, or indented code's first line. Line k of a
-// fenced block's Code, from 1, is line SourceLine()+k of the source, and
-// of indented code line SourceLine()+k-1: an app that builds the block as
-// a view of its own, as of the Markdown in it, maps that view's lines
-// (Options.OnTask's) back to the source so.
-func (b *CodeBlockView) SourceLine() int {
-	return lineAt(b.st.doc.Source(), b.st.doc.Block(b.Index).Start)
-}
+// SourceLine 返回代码块在 Markdown 源码中的 1-based 起始行号（围栏首行或缩进代码首行）。
+func (b *CodeBlockView) SourceLine() int { return lineAt(b.st.doc.Source(), b.r.key.start) }
 
-// codeState is what a view keeps of a code block: the tokens of its lines
-// and the spans of its chunks of lines, to highlight only what changed.
 type codeState struct {
-	lang       string
-	tok        editor.Tokenizer
-	lines      []string
-	offs       []int // 每行首字节在文档源码中的偏移
-	pads       []int // 每行开头因 tab 缩进补出的空格数（不在源码中）
-	ends       []uint64
-	toks       [][]editor.Token
-	chunks     []codeChunk
-	plain      bool // 总字节数超过 codeHighlightLimit 时跳过词法高亮
-	docVersion uint64
-	blockStart int
-	blockEnd   int
-	lineCount  int
-	copiedAt   time.Time
-	seen       bool
+	lang                            string
+	tok                             editor.Tokenizer
+	lines                           []string
+	offs, pads                      []int
+	ends                            []uint64
+	toks                            [][]editor.Token
+	chunks                          []*codeChunk
+	plain                           bool
+	docVersion                      uint64
+	blockStart, blockEnd, lineCache int
+	list                            *ui.Signal[[]*codeChunk]
+	text                            *ui.Signal[string]
+	open, copied                    *ui.Signal[bool]
+	lineCount                       *ui.Signal[int]
 }
 
-// codeChunk is chunkLines lines of a code block, laid out as one text, so
-// that a block growing as it streams lays out only its last chunk anew.
 type codeChunk struct {
-	spans  []ui.Span
-	n      int  // lines
-	ok     bool // spans 缓存是否有效（不含未淡完字符且未变更）
-	fading bool // 上次构建时该 chunk 内仍有未淡完字符，需每帧重算
+	spans      *ui.Signal[[]ui.Span]
+	n          int
+	ok, fading bool
 }
 
 const (
-	chunkLines = 32
-	// 超过 60KB 的单块代码跳过词法高亮，直接输出纯文本 spans，避免超长块同步分词卡帧（对齐旧 Plume HIGHLIGHT_LIMIT）。
+	chunkLines         = 32
 	codeHighlightLimit = 60_000
 )
 
-func (st *viewState) codeState(i int) *codeState {
-	b := st.doc.Block(i)
-	if st.codes == nil {
-		st.codes = map[int]*codeState{}
-	}
-	cs := st.codes[b.Start]
-	lang := b.Language()
-	if cs == nil || cs.lang != lang {
-		cs = &codeState{lang: lang}
+func (st *viewState) syncCode(r *blockRow, j int) {
+	d, b := st.doc, st.doc.Block(j)
+	cs, lang := r.code, b.Language()
+	langChanged := cs == nil || cs.lang != lang
+	if langChanged {
+		if cs == nil {
+			cs = &codeState{
+				list: ui.NewSignalFunc[[]*codeChunk](nil, slices.Equal), text: ui.NewSignal(""),
+				open: ui.NewSignal(false), lineCount: ui.NewSignal(0), copied: ui.NewSignal(false),
+			}
+			r.code = cs
+		}
+		cs.lang, cs.tok, cs.docVersion = lang, nil, 0
+		cs.lines, cs.offs, cs.pads, cs.ends, cs.toks = cs.lines[:0], cs.offs[:0], cs.pads[:0], cs.ends[:0], cs.toks[:0]
+		for _, ch := range cs.chunks {
+			ch.ok = false
+		}
 		if l := codeLanguage(lang); l != nil && lang != "" {
 			cs.tok = l.Tokenizer
 		}
-		st.codes[b.Start] = cs
 	}
-	cs.seen = true
-	return cs
+	n := d.LineCount(j)
+	sameRange := !langChanged && cs.docVersion != 0 && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCache == n
+	if sameRange && cs.open.Peek() == b.Open && st.fade == nil && !anyChunkDirty(cs.chunks) {
+		return
+	}
+	if !sameRange {
+		cs.text.Set(d.Lines(j))
+		cs.lineCount.Set(n)
+	}
+	cs.open.Set(b.Open)
+	st.highlight(cs, j, n)
 }
 
-// codeBlock builds code block i, through the hooks of the options.
-func (st *viewState) codeBlock(c *ui.Context, i int) ui.Element {
-	b := st.doc.Block(i)
-	cb := &CodeBlockView{Language: b.Language(), Info: b.Info(), Open: b.Open, Index: i, st: st}
-	if f := st.o.Code[cb.Language]; f != nil {
-		box := ui.Column(c)
-		return box.Children(func() { f(c, cb) })
-	}
-	if st.o.CodeBlock != nil {
-		box := ui.Column(c)
-		return box.Children(func() { st.o.CodeBlock(c, cb) })
-	}
-	return DefaultCodeBlock(c, cb)
-}
-
-// DefaultCodeBlock builds a code block as views do without hooks: a box
-// with the language and a copy button above the highlighted code.
-func DefaultCodeBlock(c *ui.Context, b *CodeBlockView) ui.Element {
-	th := &b.st.th
-	box := ui.Column(c).Direction(ui.LeftToRight).Background(th.CodeBlockBackground).Border(1, th.CodeBlockBorder).Radius(th.CodeBlockRadius).AlignSelf(ui.Stretch).Clip()
-	box.Role(ui.RoleGroup).Label(codeLabel(b.Language))
-	return box.Children(func() {
-		head := ui.Row(c).AlignItems(ui.Center).Padding(th.Em(0.35), th.Em(0.4), 0, th.Em(th.CodeBlockPadding))
-		head.Children(func() {
-			ui.Text(c, b.Language).FontSize(th.Em(0.8)).TextColor(th.Muted).Unselectable()
-			ui.Spacer(c)
-			b.CopyButton(c)
-		})
-		b.Body(c)
-	})
-}
-
-func codeLabel(lang string) string {
-	if lang == "" {
-		return "Code"
-	}
-	return "Code, " + lang
-}
-
-var (
-	copyIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.6V3.2A1.7 1.7 0 0 0 8.8 1.5H4.2A1.7 1.7 0 0 0 2.5 3.2v4.6a1.7 1.7 0 0 0 1.7 1.7h.4"/></svg>`))
-	checkIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>`))
-)
-
-// CopyButton builds a button copying the block's code, which shows that
-// it did for two seconds, and waits for a block being written to close.
-func (b *CodeBlockView) CopyButton(c *ui.Context) ui.Element {
-	st := b.st
-	th := &st.th
-	cs := st.codeState(b.Index)
-	copied := !cs.copiedAt.IsZero() && c.Now().Sub(cs.copiedAt) < 2*time.Second
-	tx := stringsForLocale(c.Locale())
-	btn := ui.ButtonBase(c).Padding(th.Em(0.2), th.Em(0.45)).Radius(5).Gap(th.Em(0.3)).Label(tx.CopyCode()).Disabled(b.Open)
-	if btn.Hovered() && !b.Open {
-		btn.Background(th.Text.Alpha(0.08))
-	}
-	btn.Children(func() {
-		icon, label := copyIcon, tx.Copy()
-		if copied {
-			icon, label = checkIcon, tx.Copied()
+func anyChunkDirty(chunks []*codeChunk) bool {
+	for _, ch := range chunks {
+		if !ch.ok || ch.fading {
+			return true
 		}
-		size := th.Em(0.95)
-		ui.Icon(c, icon).Size(size, size).TextColor(th.Muted)
-		ui.Text(c, label).FontSize(th.Em(0.8)).TextColor(th.Muted)
-	})
-	if btn.Clicked() {
-		c.WriteClipboard(b.Code())
-		cs.copiedAt = c.Now()
-		c.After(2 * time.Second)
 	}
-	return btn
+	return false
 }
 
-// Body 构建带高亮且可选中的代码块正文；除非 Options.WrapCode，否则横向滚动。
-func (b *CodeBlockView) Body(c *ui.Context) ui.Element {
-	return b.body(c, b.st.th.Em(b.st.th.CodeSize), b.st.th.Em(b.st.th.CodeBlockPadding))
-}
-
-// BodyWithFontSize 使用独立的绝对字号构建代码块正文，不改变同时供行内代码使用的 Theme.CodeSize。
-func (b *CodeBlockView) BodyWithFontSize(c *ui.Context, fontSize float32) ui.Element {
-	return b.body(c, fontSize, fontSize*b.st.th.CodeBlockPadding)
-}
-
-func (b *CodeBlockView) body(c *ui.Context, fontSize, padding float32) ui.Element {
-	st := b.st
-	th := &st.th
-	cs := st.codeState(b.Index)
-	st.highlight(cs, b.Index)
-	var outer ui.Element
-	var overX float32
-	if st.o.WrapCode {
-		outer = ui.Column(c)
-	} else {
-		outer = ui.ScrollHorizontal(c)
-		overX = layout.AttachNativeHorizontalPhysics(c, outer, nil, layout.NativeScrollHorizontalOptions{
-			Reduced: c.Preferences().ReduceMotion,
-		})
-	}
-	// 代码在从右到左的界面中也保持编辑器惯用的从左到右阅读方向。
-	outer.Direction(ui.LeftToRight).AlignSelf(ui.Stretch).Font(th.CodeFont).FontSize(fontSize).LineHeight(th.CodeLineHeight).LetterSpacing(0)
-	return outer.Children(func() {
-		col := ui.Column(c).Padding(fontSize*0.25, padding, padding, padding)
-		if !st.o.WrapCode {
-			col.Shrink(0)
-			if overX != 0 {
-				col.Translate(-overX, 0)
-			}
-		}
-		col.Children(func() {
-			for k := range cs.chunks {
-				ch := &cs.chunks[k]
-				el := ui.RichText(c, ch.spans...)
-				if !st.o.WrapCode {
-					el.NoWrap()
-				}
-				st.note(el.ID(), b.Index, k*chunkLines)
-			}
-		})
-	})
-}
-
-// highlight tokenizes the lines of code block i that changed, and makes
-// the spans of the chunks they are in anew.
-func (st *viewState) highlight(cs *codeState, i int) {
-	d := st.doc
-	b := d.Block(i)
-	n := d.LineCount(i)
+func (st *viewState) highlight(cs *codeState, i, n int) {
+	d, b := st.doc, st.doc.Block(i)
 	wantChunks := max((n+chunkLines-1)/chunkLines, 1)
-	if st.docVersion != 0 && cs.docVersion == st.docVersion && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCount == n && len(cs.chunks) == wantChunks {
-		// 文档版本与块范围未变：仅当存在主题切换导致的脏 chunk 或流式淡入时才重建对应 chunk spans。
+	if cs.docVersion != 0 && cs.blockStart == b.Start && cs.blockEnd == b.End && cs.lineCache == n && len(cs.chunks) == wantChunks {
 		st.rebuildDirtyCodeChunks(cs, n)
 		return
 	}
 	src := d.Source()
-	// 单次扫描计算总字节数与首个变更行，避免超长代码块分配整段字符串。
-	k0 := 0
-	samePrefix := true
-	totalBytes := 0
+	k0, totalBytes, samePrefix := 0, 0, true
 	for k := 0; k < n; k++ {
 		line, off := d.Line(i, k)
 		if k > 0 {
@@ -255,43 +139,37 @@ func (st *viewState) highlight(cs *codeState, i int) {
 	plain := totalBytes > codeHighlightLimit
 	plainChanged := plain != cs.plain
 	if plainChanged {
-		cs.plain = plain
-		k0 = 0
+		cs.plain, k0 = plain, 0
 	}
 	contentChanged := k0 < n || len(cs.lines) != n || plainChanged
 	if contentChanged {
 		cs.lines, cs.offs, cs.pads = cs.lines[:k0], cs.offs[:k0], cs.pads[:k0]
+		state := uint64(0)
 		if plain {
-			cs.ends = cs.ends[:0]
-			cs.toks = cs.toks[:0]
-			for k := k0; k < n; k++ {
-				line, off := d.Line(i, k)
-				cs.lines = append(cs.lines, line)
-				cs.offs = append(cs.offs, off)
-				cs.pads = append(cs.pads, linePad(src, line, off))
-			}
+			cs.ends, cs.toks = cs.ends[:0], cs.toks[:0]
 		} else {
 			cs.ends, cs.toks = cs.ends[:k0], cs.toks[:k0]
-			state := uint64(0)
 			if k0 > 0 {
 				state = cs.ends[k0-1]
 			}
-			for k := k0; k < n; k++ {
-				line, off := d.Line(i, k)
+		}
+		for k := k0; k < n; k++ {
+			line, off := d.Line(i, k)
+			cs.lines = append(cs.lines, line)
+			cs.offs = append(cs.offs, off)
+			cs.pads = append(cs.pads, linePad(src, line, off))
+			if !plain {
 				var toks []editor.Token
 				if cs.tok != nil {
 					toks, state = cs.tok.Tokenize(line, state, nil)
 				}
-				cs.lines = append(cs.lines, line)
-				cs.offs = append(cs.offs, off)
-				cs.pads = append(cs.pads, linePad(src, line, off))
 				cs.ends = append(cs.ends, state)
 				cs.toks = append(cs.toks, toks)
 			}
 		}
 	}
 	for len(cs.chunks) < wantChunks {
-		cs.chunks = append(cs.chunks, codeChunk{})
+		cs.chunks = append(cs.chunks, &codeChunk{spans: ui.NewSignalFunc[[]ui.Span](nil, nil)})
 	}
 	cs.chunks = cs.chunks[:wantChunks]
 	if contentChanged {
@@ -299,64 +177,195 @@ func (st *viewState) highlight(cs *codeState, i int) {
 			cs.chunks[k].ok = false
 		}
 	}
-	cs.docVersion = st.docVersion
-	cs.blockStart = b.Start
-	cs.blockEnd = b.End
-	cs.lineCount = n
+	cs.docVersion = max(st.docVersion, 1)
+	cs.blockStart, cs.blockEnd, cs.lineCache = b.Start, b.End, n
 	st.rebuildDirtyCodeChunks(cs, n)
+	if !slices.Equal(cs.list.Peek(), cs.chunks) {
+		cs.list.Set(slices.Clone(cs.chunks))
+	}
 }
 
 func (st *viewState) rebuildDirtyCodeChunks(cs *codeState, n int) {
 	ct := st.th.CodeColors
 	fallback := ct.Text
-	if fallback.A == 0 {
+	if !fallback.IsSet() {
 		fallback = st.th.Text
 	}
 	fade := st.fade
-	for k := range cs.chunks {
-		ch := &cs.chunks[k]
-		if ch.ok && !ch.fading && (fade == nil || !spans.ChunkFading(cs.lines, cs.offs, cs.pads, chunkLines, k, n, fade)) {
+	for k, ch := range cs.chunks {
+		if ch.ok && !ch.fading && (fade == nil || !chunkFading(cs.lines, cs.offs, cs.pads, chunkLines, k, n, fade)) {
 			continue
 		}
-		ch.spans = ch.spans[:0]
-		first := k * chunkLines
-		last := min(first+chunkLines, n)
-		chunkFading := false
+		first, last := k*chunkLines, min((k+1)*chunkLines, n)
+		buf := make([]ui.Span, 0, codeChunkSpanCap(cs, first, last))
+		fading := false
 		for l := first; l < last; l++ {
 			if l > first {
-				ch.spans = append(ch.spans, ui.Span{Text: "\n"})
+				buf = append(buf, ui.Span{Text: "\n"})
 			}
 			line, off, pad := cs.lines[l], cs.offs[l], cs.pads[l]
 			start := 0
 			if !cs.plain && l < len(cs.toks) {
 				for _, t := range cs.toks[l] {
-					end := min(t.End, len(line))
-					if end > start {
-						sp := ui.Span{Text: line[start:end], Color: ct.TokenColor(t.Kind)}
-						if s := ct.Tokens[t.Kind]; s.Bold {
-							sp.Weight = 600
-						} else if s.Italic {
-							sp.Italic = true
+					if end := min(t.End, len(line)); end > start {
+						tokCol := ct.TokenColor(t.Kind)
+						spStyle := style.TextColor(tokCol)
+						if ts := ct.Tokens[t.Kind]; ts.Bold {
+							spStyle = style.Of(spStyle, style.FontWeight(style.Semibold))
+						} else if ts.Italic {
+							spStyle = style.Of(spStyle, style.Italic(true))
 						}
 						var f bool
-						ch.spans, f = appendCodeSpan(ch.spans, sp, off, start, pad, fade, fallback)
-						chunkFading = chunkFading || f
+						buf, f = appendCodeSpan(buf, ui.Span{Text: line[start:end], Style: spStyle}, off, start, pad, fade, tokCol)
+						fading = fading || f
 					}
-					start = max(start, end)
+					start = max(start, min(t.End, len(line)))
 				}
 			}
 			if start < len(line) {
-				sp := ui.Span{Text: line[start:], Color: ct.Text}
 				var f bool
-				ch.spans, f = appendCodeSpan(ch.spans, sp, off, start, pad, fade, fallback)
-				chunkFading = chunkFading || f
+				buf, f = appendCodeSpan(buf, ui.Span{Text: line[start:], Style: style.TextColor(ct.Text)}, off, start, pad, fade, fallback)
+				fading = fading || f
 			}
 		}
-		if len(ch.spans) == 0 {
-			ch.spans = append(ch.spans, ui.Span{Text: " "})
+		if len(buf) == 0 {
+			buf = append(buf, ui.Span{Text: " "})
 		}
-		ch.n = last - first
-		ch.fading = chunkFading
-		ch.ok = !chunkFading
+		ch.n, ch.fading, ch.ok = last-first, fading, !fading
+		ch.spans.Set(buf)
 	}
+}
+
+func codeChunkSpanCap(cs *codeState, first, last int) int {
+	n := 1
+	for l := first; l < last; l++ {
+		if !cs.plain && l < len(cs.toks) {
+			n += len(cs.toks[l])
+		}
+		n += 2
+	}
+	return n
+}
+
+func (st *viewState) codeBlock(r *blockRow) {
+	b := st.doc.Block(r.i)
+	cb := &CodeBlockView{Language: b.Language(), Info: b.Info(), st: st, r: r, cs: r.code}
+	if f := st.o.Code[cb.Language]; f != nil {
+		f(cb)
+		return
+	}
+	if st.o.CodeBlock != nil {
+		st.o.CodeBlock(cb)
+		return
+	}
+	DefaultCodeBlock(cb)
+}
+
+// DefaultCodeBlock 构建默认代码块卡片：语言标签、复制按钮与高亮代码正文。
+func DefaultCodeBlock(b *CodeBlockView) ui.Element {
+	th := &b.st.th
+	box := ui.Column().Direction(ui.LeftToRight).Style(
+		style.Background(th.CodeBlockBackground), style.BorderWidth(1), style.BorderColor(th.CodeBlockBorder),
+		style.Radius(th.CodeBlockRadius), style.Overflow(style.Clip), style.AlignSelf(style.Stretch),
+	).Role(ui.RoleGroup).Label(codeLabel(b.Language))
+	return box.Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Padding(th.Em(0.35), th.Em(0.4), 0, th.Em(th.CodeBlockPadding))).Children(func() {
+			ui.Text(b.Language).Style(style.FontSize(th.Em(0.8)), style.TextColor(th.Muted)).Unselectable()
+			ui.Spacer()
+			b.CopyButton()
+		})
+		b.Body()
+	})
+}
+
+func codeLabel(lang string) string {
+	if lang == "" {
+		return "Code"
+	}
+	return "Code, " + lang
+}
+
+var (
+	copyIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.6V3.2A1.7 1.7 0 0 0 8.8 1.5H4.2A1.7 1.7 0 0 0 2.5 3.2v4.6a1.7 1.7 0 0 0 1.7 1.7h.4"/></svg>`))
+	checkIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>`))
+)
+
+// CopyButton 构建代码块复制按钮：代码围栏未闭合时禁用，点击后 2 秒内显示已复制反馈。
+func (b *CodeBlockView) CopyButton() ui.Element {
+	c, th, cs := ui.Current(), &b.st.th, b.cs
+	tx := stringsForLocale(c.Locale())
+	copyLabel, copiedLabel := tx.Copy(), tx.Copied()
+	btn := ui.Row().Style(
+		style.Align(style.Center), style.Padding(th.Em(0.2), th.Em(0.45)), style.Radius(5), style.Gap(th.Em(0.3)),
+		style.Cursor(style.CursorPointer), style.TextColor(th.Muted), style.FontSize(th.Em(0.8)),
+		style.Hover(style.Background(th.Text.Alpha(0.08))),
+		style.Disabled(style.Opacity(0.5), style.Background(style.Transparent)),
+	).Role(ui.RoleButton).Label(tx.CopyCode()).Focusable().Disabled(cs.open)
+	var cancel func()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	btn.OnClick(func() {
+		c.WriteClipboard(cs.text.Peek())
+		cs.copied.Set(true)
+		if cancel != nil {
+			cancel()
+		}
+		cancel = c.After(2*time.Second, func() { cs.copied.Set(false) })
+	})
+	return btn.Children(func() {
+		size := th.Em(0.95)
+		ui.Show(cs.copied, func() { ui.Icon(checkIcon).Style(style.Width(size), style.Height(size)) },
+			func() { ui.Icon(copyIcon).Style(style.Width(size), style.Height(size)) })
+		ui.Text(func() string {
+			if cs.copied.Get() {
+				return copiedLabel
+			}
+			return copyLabel
+		})
+	})
+}
+
+// Body 构建高亮可选中的代码块正文；未启用 Options.WrapCode 时支持原生横向滚动物理。
+func (b *CodeBlockView) Body() ui.Element {
+	return b.body(b.st.th.Em(b.st.th.CodeSize), b.st.th.Em(b.st.th.CodeBlockPadding))
+}
+
+// BodyWithFontSize 使用独立绝对字号构建代码块正文，不改变行内代码使用的 Theme.CodeSize。
+func (b *CodeBlockView) BodyWithFontSize(fontSize float32) ui.Element {
+	return b.body(fontSize, fontSize*b.st.th.CodeBlockPadding)
+}
+
+func (b *CodeBlockView) body(fontSize, padding float32) ui.Element {
+	st, th, c := b.st, &b.st.th, ui.Current()
+	base := style.Of(
+		style.AlignSelf(style.Stretch), style.Font(th.CodeFont), style.FontSize(fontSize),
+		style.LineHeight(th.CodeLineHeight), style.LetterSpacing(0), style.TabSize(4),
+	)
+	if st.o.WrapCode {
+		return ui.Column().Direction(ui.LeftToRight).Style(base).Children(func() {
+			ui.Column().Style(style.Padding(fontSize*0.25, padding, padding, padding)).Children(func() {
+				ui.For(b.cs.list, func(ch *codeChunk) *codeChunk { return ch }, func(ch *codeChunk) { st.note(ui.Spans(ch.spans), b.r, ch, 0) })
+			})
+		})
+	}
+	sc := ui.ScrollView().Direction(ui.LeftToRight).Style(style.Of(base, style.Direction(style.Horizontal), style.Overflow(style.ScrollX)))
+	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{Reduced: c.Preferences().ReduceMotion})
+	return sc.Children(func() {
+		ui.Column().Style(
+			style.Padding(fontSize*0.25, padding, padding, padding), style.NoShrink(true), style.Align(style.Start),
+			ui.LivePose(func() style.Transform {
+				if ox := overX.Get(); ox != 0 {
+					return style.Transform{X: -ox}
+				}
+				return style.Transform{}
+			}),
+		).Children(func() {
+			ui.For(b.cs.list, func(ch *codeChunk) *codeChunk { return ch }, func(ch *codeChunk) {
+				st.note(ui.Spans(ch.spans).Style(style.NoWrap(true)), b.r, ch, 0)
+			})
+		})
+	})
 }

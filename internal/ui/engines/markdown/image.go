@@ -1,4 +1,4 @@
-// image.go 负责 Markdown 图片的安全源读取、异步去重缓存和块级图片占位渲染。
+// image.go 负责 Markdown 图片的安全源读取、异步去重缓存（LRU 淘汰 + 信号通知）与块级/行内图片渲染。
 package markdown
 
 import (
@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
@@ -20,10 +21,10 @@ import (
 type ImageState uint8
 
 const (
-	ImageUnavailable ImageState = iota // 未配置图片加载器
-	ImageLoading                       // 异步加载中
-	ImageReady                         // 解码完成
-	ImageFailed                        // 加载失败
+	ImageUnavailable ImageState = iota
+	ImageLoading
+	ImageReady
+	ImageFailed
 )
 
 // ImageInfo 是图片渲染回调需要的只读信息（Source 仅在 ImageReady 时有效）。
@@ -42,14 +43,16 @@ type imageEntry struct {
 	lastUsed atomic.Int64
 }
 
+type imageRef struct {
+	dest, alt, title string
+	pending          bool
+}
+
 const (
-	// maxMarkdownImageBytes 限制本地图片单次读盘上限（20 MiB），防止畸形大文件耗尽内存。
-	maxMarkdownImageBytes = 20 << 20
-	// maxCachedMarkdownImages 限制单个 Options 缓存的本地图片条目数，防止长会话内存无限增长。
+	maxMarkdownImageBytes   = 20 << 20
 	maxCachedMarkdownImages = 64
 )
 
-// allowRemoteImagesKey 作为 Options.images 中的私有策略键，避免改动 view.go 即可按渲染场景区分远程图片策略。
 type allowRemoteImagesKey struct{}
 
 // SetAllowRemoteImages 控制是否在文档预览场景自动拉取 HTTPS 远程图片（默认关闭）。
@@ -93,9 +96,7 @@ func checkRegularImageFile(resolved string) (string, error) {
 	return resolved, nil
 }
 
-// FileImagePath resolves a Markdown image URL inside dir and returns its
-// real path. It applies the same traversal, symlink, regular-file and size checks
-// as FileImages, so a lightbox can reuse the already-validated path.
+// FileImagePath 解析 dir 内的相对图片路径并执行防穿越、软链逃逸与常规文件/大小校验。
 func FileImagePath(dir, rawURL string) (string, error) {
 	if dir == "" || strings.Contains(rawURL, "://") || strings.HasPrefix(rawURL, "data:") {
 		return "", os.ErrNotExist
@@ -122,9 +123,9 @@ func FileImagePath(dir, rawURL string) (string, error) {
 	return checkRegularImageFile(resolved)
 }
 
-func imageLoaderFromPath(resolve func(string) (string, error)) func(string) (ui.ImageSource, error) {
+func imageLoaderFromPath(resolveFn func(string) (string, error)) func(string) (ui.ImageSource, error) {
 	return func(rawURL string) (ui.ImageSource, error) {
-		resolved, err := resolve(rawURL)
+		resolved, err := resolveFn(rawURL)
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +133,7 @@ func imageLoaderFromPath(resolve func(string) (string, error)) func(string) (ui.
 	}
 }
 
-// FileImages returns a LoadImage for the files of directory dir.
+// FileImages 返回仅允许读取 dir 内相对路径图片的 LoadImage 加载器。
 func FileImages(dir string) func(url string) (ui.ImageSource, error) {
 	return imageLoaderFromPath(func(rawURL string) (string, error) { return FileImagePath(dir, rawURL) })
 }
@@ -210,18 +211,28 @@ func decodeLocalImageFile(resolved string) (ui.ImageSource, error) {
 	return ui.DecodeBitmap(data)
 }
 
-func (st *viewState) imageInfo(c *ui.Context, url, alt, title string, pending bool) ImageInfo {
-	return st.imageInfoWithServices(c.Services(), url, alt, title, pending)
+func (st *viewState) syncImages(r *blockRow, j int) {
+	in := st.doc.Inlines(j)
+	var refs []imageRef
+	for k := 0; k < len(in); k = in[k].Next {
+		if n := &in[k]; n.Kind == parser.Image {
+			refs = append(refs, imageRef{dest: n.Dest, alt: parser.PlainText(in[k+1 : n.Next]), title: n.Title, pending: n.Pending})
+		}
+	}
+	if r.imgs == nil {
+		r.imgs = ui.NewSignalFunc(refs, slices.Equal)
+		return
+	}
+	r.imgs.Set(refs)
 }
 
-func (st *viewState) imageInfoWithServices(services ui.Services, url, alt, title string, pending bool) ImageInfo {
-	info := ImageInfo{URL: url, Alt: alt, Title: title}
-	if pending || url == "" || st.o.LoadImage == nil {
-		info.State = ImageUnavailable
+func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInfo {
+	info := ImageInfo{URL: rawURL, Alt: alt, Title: title}
+	if pending || rawURL == "" || st.o.LoadImage == nil {
 		return info
 	}
 	o := st.o
-	cacheKey := o.ImageScope + "\x00" + url
+	cacheKey := o.ImageScope + "\x00" + rawURL
 	value, loaded := o.images.Load(cacheKey)
 	if !loaded {
 		if o.imageCount.Load() >= maxCachedMarkdownImages {
@@ -229,34 +240,33 @@ func (st *viewState) imageInfoWithServices(services ui.Services, url, alt, title
 		}
 		entry := &imageEntry{}
 		entry.lastUsed.Store(o.imageClock.Add(1))
-		value, loaded = o.images.LoadOrStore(cacheKey, entry)
-		if !loaded {
+		if value, loaded = o.images.LoadOrStore(cacheKey, entry); !loaded {
 			o.imageCount.Add(1)
 		}
 	}
 	entry := value.(*imageEntry)
 	entry.lastUsed.Store(o.imageClock.Add(1))
 	if !loaded {
-		load := st.o.LoadImage
-		revision := &st.o.imageRevision // 加载结果只更新发起请求时的缓存，不读取下一帧的视图状态。
+		load := o.LoadImage
 		go func() {
-			src, err := load(url)
+			src, err := load(rawURL)
 			entry.mu.Lock()
 			entry.src, entry.err, entry.done = src, err, true
 			entry.mu.Unlock()
-			revision.Add(1)
-			services.Invalidate()
+			o.imageRevision.Add(1)
+			o.notifyImageChange()
 		}()
 	}
 	entry.mu.Lock()
 	info.Source, info.Err = entry.src, entry.err
 	done := entry.done
 	entry.mu.Unlock()
-	if info.Source != nil {
+	switch {
+	case info.Source != nil:
 		info.State = ImageReady
-	} else if done {
+	case done:
 		info.State = ImageFailed
-	} else {
+	default:
 		info.State = ImageLoading
 	}
 	return info
@@ -296,7 +306,7 @@ func (o *Options) evictOldestImages(count int) {
 }
 
 func (st *viewState) inlineImage(n *parser.Inline, size float32) (InlineObject, bool) {
-	info := st.imageInfoWithServices(st.services, n.Dest, "", n.Title, n.Pending)
+	info := st.imageInfo(n.Dest, "", n.Title, n.Pending)
 	if info.State != ImageReady {
 		return InlineObject{}, false
 	}
@@ -304,26 +314,21 @@ func (st *viewState) inlineImage(n *parser.Inline, size float32) (InlineObject, 
 	if width <= 0 || height <= 0 {
 		return InlineObject{}, false
 	}
-	maxHeight := max(size*4, 1)
-	if height > maxHeight {
-		width *= maxHeight / height
-		height = maxHeight
+	if maxH := max(size*4, 1); height > maxH {
+		width *= maxH / height
+		height = maxH
 	}
-	return InlineObject{Width: width, Height: height, Draw: func(p *ui.Painter, r ui.Rect) {
-		p.Image(info.Source, r, ui.Contain)
-	}}, true
+	src := info.Source
+	return InlineObject{Width: width, Height: height, Draw: func(p *ui.Painter, r ui.Rect) { p.Image(src, r, ui.Contain) }}, true
 }
 
-func (st *viewState) imagePlaceholder(c *ui.Context, info ImageInfo) ui.Element {
-	th := &st.th
-	label := info.Alt
+func (st *viewState) imagePlaceholder(c *ui.Context, alt string) ui.Element {
+	th, label := &st.th, alt
 	if label == "" {
 		label = stringsForLocale(c.Locale()).Image()
 	}
-	ph := ui.Row(c).Padding(th.Em(0.5), th.Em(0.75)).Radius(th.Em(0.3)).Background(th.CodeBackground)
-	ph.Role(ui.RoleImage).Label(info.Alt)
-	ph.Children(func() { ui.Text(c, label).TextColor(th.Muted).FontSize(th.Em(0.875)) })
-	return ph
+	return ui.Row().Style(style.Padding(th.Em(0.5), th.Em(0.75)), style.Radius(th.Em(0.3)), style.Background(th.CodeBackground)).
+		Role(ui.RoleImage).Label(alt).Children(func() { ui.Text(label).Style(style.TextColor(th.Muted), style.FontSize(th.Em(0.875))) })
 }
 
 func isRemoteImageURL(dest string) bool {
@@ -335,64 +340,53 @@ func isHTTPSImageURL(dest string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(dest)), "https://")
 }
 
-// images builds a paragraph of images alone: each as large as it is, at
-// most as wide as the view, its description showing until it loads.
-func (st *viewState) images(c *ui.Context, i int) ui.Element {
+func (st *viewState) images(c *ui.Context, r *blockRow) {
 	th := &st.th
-	in := st.doc.Inlines(i)
-	row := ui.Row(c).Wrap().Gap(th.Em(0.5)).AlignSelf(ui.Stretch)
-	return row.Children(func() {
-		for k := 0; k < len(in); k = in[k].Next {
-			n := &in[k]
-			if n.Kind != parser.Image {
-				continue
-			}
-			alt, dest := parser.PlainText(in[k+1:n.Next]), n.Dest
-			// 对话回复中的远程图（及文档预览中的非 HTTPS 远程图）不自动发外网请求，保留可点击链接胶囊。
-			if !n.Pending && isRemoteImageURL(dest) && !(st.o.AllowsRemoteImages() && isHTTPSImageURL(dest)) {
-				label := alt
+	ui.Row().Style(style.Wrap(true), style.Gap(th.Em(0.5)), style.AlignSelf(style.Stretch)).Children(func() {
+		ui.For(r.imgs, func(ref imageRef) imageRef { return ref }, func(ref imageRef) {
+			if !ref.pending && isRemoteImageURL(ref.dest) && !(st.o.AllowsRemoteImages() && isHTTPSImageURL(ref.dest)) {
+				label := ref.alt
 				if label == "" {
-					label = dest
+					label = ref.dest
 				}
-				linkBtn := ui.ButtonBase(c.Key("md-remote-img-"+itoa(i)+"-"+itoa(k))).Padding(th.Em(0.35), th.Em(0.65)).Radius(th.Em(0.3)).
-					Background(th.CodeBackground).Cursor(ui.CursorPointer).Label(label).Tooltip(dest)
-				linkBtn.Children(func() { ui.Text(c, label).TextColor(th.Link).FontSize(th.Em(0.875)) })
-				if st.o.OnLink != nil && linkBtn.Clicked() {
-					st.o.OnLink(dest)
+				btn := ui.ButtonBase().Style(style.Padding(th.Em(0.35), th.Em(0.65)), style.Radius(th.Em(0.3)), style.Background(th.CodeBackground), style.Cursor(style.CursorPointer)).Label(label).Tooltip(ref.dest)
+				if st.o.OnLink != nil {
+					btn.OnClick(func() { st.o.OnLink(ref.dest) })
 				}
-				continue
+				btn.Children(func() { ui.Text(label).Style(style.TextColor(th.Link), style.FontSize(th.Em(0.875))) })
+				return
 			}
-			info := st.imageInfo(c, dest, alt, n.Title, n.Pending)
-			if info.State != ImageReady {
-				st.imagePlaceholder(c, info)
-				continue
-			}
-			w, h := ui.ImageSize(info.Source)
-			renderImg := func() ui.Element {
-				im := ui.Image(c, info.Source).Radius(th.Em(0.3)).MaxWidthPercent(100)
-				if w > 0 && h > 0 {
-					im.AspectRatio(w / h)
+			ui.DynamicOn(func() ImageState {
+				_ = st.imgTick.Get()
+				return st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State
+			}, func(state ImageState) {
+				info := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending)
+				if state != ImageReady || info.Source == nil {
+					st.imagePlaceholder(c, ref.alt)
+					return
 				}
-				if n.Title != "" {
-					im.Tooltip(n.Title)
+				w, h := ui.ImageSize(info.Source)
+				renderImg := func() ui.Element {
+					is := style.Of(style.MaxWidth(style.Percent(100)), style.Radius(th.Em(0.3)))
+					if w > 0 && h > 0 {
+						is = style.Of(is, style.Height(style.Auto), style.AspectRatio(w/h))
+					}
+					im := ui.Image(func() ui.ImageSource { return info.Source }).Fit(ui.Contain).Style(is)
+					if ref.title != "" {
+						im.Tooltip(ref.title)
+					}
+					return im
 				}
-				return im
-			}
-			if st.o.OpenImage != nil {
-				button := ui.ButtonBase(c.Key("md-image-" + itoa(i) + "-" + itoa(k))).Padding(0).Cursor(ui.CursorPointer).Role(ui.RoleImage).Label(alt).MaxWidthPercent(100)
-				button.Children(func() { renderImg() })
-				if button.Clicked() {
-					st.o.OpenImage(info)
+				if st.o.OpenImage != nil {
+					ui.ButtonBase().Style(style.Padding(0), style.Cursor(style.CursorPointer), style.MaxWidth(style.Percent(100))).
+						Role(ui.RoleImage).Label(ref.alt).OnClick(func() { st.o.OpenImage(info) }).Children(func() { renderImg() })
+					return
 				}
-				continue
-			}
-			img := renderImg().Label(alt)
-			if st.o.OnImageClick != nil {
-				img.Cursor(ui.CursorPointer)
-				if img.Clicked() {
-					st.o.OnImageClick(dest, alt)
+				img := renderImg().Label(ref.alt)
+				if st.o.OnImageClick != nil {
+					img.Style(style.Cursor(style.CursorPointer)).OnClick(func() { st.o.OnImageClick(ref.dest, ref.alt) })
 				}
-			}
-		}
+			})
+		})
 	})
 }
