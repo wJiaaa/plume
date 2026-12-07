@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
@@ -14,63 +15,72 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildSearchBar(
-	c *ui.Context,
-	p theme.Palette,
-	m locales.Messages,
-	st *State,
-	popKey string,
-	layout pickerLayout,
-	viewH float32,
-	choose func(optIdx int),
-) {
-	reachable := layout.reachable
+type pickerRenderCtx struct {
+	p             theme.Palette
+	m             locales.Messages
+	st            *State
+	popKey        string
+	rowGroupLabel string
+	rowRadius     float32
+	searchable    bool
+	reduced       bool
+	selectedMemo  *ui.Memo[string]
+	layoutMemo    *ui.Memo[pickerSnapshot]
+	activeSel     *ui.Selector[int]
+	choose        func(optIdx int)
+	moveActive    func(delta int)
+	commitActive  func()
+	closeMenu     func()
+	pointerMoved  func() bool
+	onRowHover    func(flatIdx int)
+}
+
+func buildSearchBar(rc *pickerRenderCtx) {
+	st := rc.st
+	querySig := st.QuerySignal()
 	resetList := func() {
 		st.PrevQuery = ""
-		st.Active = 0
-		st.Scroll.Y = 0
+		st.SetActive(0, false)
+		st.EnsureScroll().ScrollTo(0, 0)
 	}
-	kit.BuildPopoverSearchBarEx(c, p, kit.PopoverSearchBarSpec{
-		BarKey:      popKey + "-search-bar",
-		InputKey:    popKey + "-search-input",
-		ClearKey:    popKey + "-search-clear",
-		Query:       &st.Query,
-		Handle:      &st.SearchHandle,
-		Placeholder: m.ModelMenuSearchPlaceholder(),
-		ClearLabel:  m.ModelMenuClearSearch(),
+	kit.BuildPopoverSearchBarEx(rc.p, kit.PopoverSearchBarSpec{
+		BarKey:      rc.popKey + "-search-bar",
+		InputKey:    rc.popKey + "-search-input",
+		ClearKey:    rc.popKey + "-search-clear",
+		Query:       querySig,
+		Ref:         &st.SearchHandle,
+		Placeholder: rc.m.ModelMenuSearchPlaceholder(),
+		ClearLabel:  rc.m.ModelMenuClearSearch(),
 		FontSize:    14,
-		AutoFocus:   st.Open,
-		OnClear:     resetList,
+		AutoFocus:   true,
+		OnChange: func(q string) {
+			if st.Query != q || st.PrevQuery != q {
+				st.Query = q
+				st.PrevQuery = q
+				st.SetActive(0, false)
+				st.EnsureScroll().ScrollTo(0, 0)
+			}
+		},
+		OnClear:  resetList,
+		OnEscape: rc.closeMenu,
 		OnKey: func(k ui.TextKey) bool {
 			if k.Mods != 0 {
 				return false
 			}
-			cur := clampActive(st.Active, len(reachable))
 			switch k.Key {
 			case ui.KeyDown:
-				if len(reachable) > 0 {
-					st.Active = (cur + 1) % len(reachable)
-					st.Keyed = true
-					scrollActiveIntoView(st, layout, viewH)
-				}
+				rc.moveActive(1)
 				return true
 			case ui.KeyUp:
-				if len(reachable) > 0 {
-					st.Active = (cur + len(reachable) - 1) % len(reachable)
-					st.Keyed = true
-					scrollActiveIntoView(st, layout, viewH)
-				}
+				rc.moveActive(-1)
 				return true
 			case ui.KeyEnter:
-				if cur >= 0 && cur < len(reachable) {
-					choose(reachable[cur])
-				}
+				rc.commitActive()
 				return true
 			case ui.KeyEscape:
-				if k.Text() != "" {
+				if k.Text() != "" || querySig.Peek() != "" {
 					k.SetText("")
-					st.Query = ""
-					resetList()
+					st.SetQuery("")
 					return true
 				}
 				return false
@@ -80,83 +90,107 @@ func buildSearchBar(
 	})
 }
 
-func buildBrandRail(c *ui.Context, p theme.Palette, m locales.Messages, st *State, popKey string, houses []kit.ModelBrand, pick string) {
-	ui.Column(c.Key(popKey+"-rail")).Width(38).Shrink(0).FillHeight().BorderWidth(0, 1, 0, 0).BorderColor(p.LineFloat).Children(func() {
-		anim.NativeScroll(c, p, popKey+"-rail-scroll", nil, anim.NativeScrollOptions{
-			Reduced:       p.Reduced,
+func buildBrandRail(rc *pickerRenderCtx, housesMemo *ui.Memo[[]kit.ModelBrand], pickSel *ui.Selector[string]) {
+	p := rc.p
+	st := rc.st
+	ui.Column().Key(rc.popKey+"-rail").Style(
+		s.Width(38), s.NoShrink(true), s.Height(s.Fill),
+		s.BorderWidth(0, 1, 0, 0), s.BorderColor(p.LineFloat),
+	).Children(func() {
+		anim.NativeScroll(p, rc.popKey+"-rail-scroll", nil, anim.NativeScrollOptions{
+			Reduced:       rc.reduced,
 			HideScrollbar: true,
 			GuardNested:   true,
 		}, func() {
-			ui.Column(c).FillWidth().Padding(6).Gap(2).AlignItems(ui.Center).Children(func() {
-				buildRailButton(c, p, st, popKey+"-rail-all", m.ModelMenuAll(), pick == railPickAll, func(fg ui.Color) {
-					ui.Icon(c, icons.Grid2x2).Size(15, 15).TextColor(fg)
+			ui.Column().Style(s.Width(s.Fill), s.Padding(6), s.Gap(2), s.Align(s.Center)).Children(func() {
+				allActive := func() bool { return pickSel.Is(railPickAll) }
+				buildRailButton(p, st, rc.popKey+"-rail-all", rc.m.ModelMenuAll(), allActive, func() {
+					ui.Icon(icons.Grid2x2).Style(
+						s.Width(15), s.Height(15),
+						s.TextColor(p.InkFaint),
+						s.GroupHover(s.TextColor(p.Ink)),
+						s.When(allActive, s.TextColor(p.Ink)),
+						theme.HoverAttr(p.Animating),
+					)
 				}, func() {
-					st.Pick = railPickAll
+					st.SetPick(railPickAll)
 				})
-				ui.Box(c).Margin(4, 0).Size(20, 1).Shrink(0).Background(p.LineFloat)
-				for _, house := range houses {
-					h := house
-					buildRailButton(c, p, st, popKey+"-rail-"+string(h), kit.BrandDisplayName(m, h), pick == string(h), func(_ ui.Color) {
-						kit.BuildModelBrandIcon(c, h, 16, p)
+				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(p.LineFloat))
+				ui.For(housesMemo, func(h kit.ModelBrand) kit.ModelBrand { return h }, func(h kit.ModelBrand) {
+					key := string(h)
+					isActive := func() bool { return pickSel.Is(key) }
+					buildRailButton(p, st, rc.popKey+"-rail-"+key, kit.BrandDisplayName(rc.m, h), isActive, func() {
+						kit.BuildModelBrandIcon(h, 16, p)
 					}, func() {
-						st.Pick = string(h)
+						st.SetPick(key)
 					})
-				}
+				})
 			})
 		})
 	})
 }
 
-func buildRailButton(c *ui.Context, p theme.Palette, st *State, key, label string, active bool, icon func(fg ui.Color), onPress func()) {
-	btn := ui.ButtonBase(c.Key(key)).Size(26, 26).Radius(p.RBtn).Center().
-		Cursor(ui.CursorPointer).Label(label).Tooltip(label)
-	bg := ui.Transparent
-	fg := p.InkFaint
-	if active || btn.Hovered() {
-		bg = p.CardHover
-		fg = p.Ink
-	}
-	p.Hover(btn.Background(bg))
-	fg = p.AnimateColor(btn, "fg", fg, anim.HoverFadeAnimation())
-	btn.Children(func() { icon(fg) })
-	if btn.Clicked() {
+func buildRailButton(p theme.Palette, st *State, key, label string, isActive func() bool, icon func(), onPress func()) {
+	btn := ui.ButtonBase().Key(key).Group().Style(
+		s.Width(26), s.Height(26), s.Radius(p.RBtn),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Cursor(s.CursorPointer),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(p.CardHover)),
+		s.When(isActive, s.Background(p.CardHover)),
+		theme.HoverAttr(p.Animating),
+	).Label(label).Tooltip(label)
+	btn.Children(icon)
+	btn.OnClick(func() {
 		onPress()
-		st.Active = 0
-		st.Scroll.Y = 0
-		st.SearchHandle.Focus(c)
-	}
-}
-
-func buildSectionHead(c *ui.Context, p theme.Palette, st *State, popKey string, g pickerGroup, folded bool, rowRadius float32, reduced bool) {
-	title := g.provider
-	if title == "" {
-		title = locales.In(c.Locale()).ModelBrandOther()
-	}
-	head := ui.ButtonBase(c.Key(popKey+"-sec-"+title)).FillWidth().Height(pickerSectionHeadH).
-		Padding(0, 8).Gap(6).Radius(rowRadius).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Expanded(!folded)
-	color := p.InkFaint
-	bg := ui.Transparent
-	if head.Hovered() {
-		color = p.InkMuted
-		bg = p.CardHover
-	}
-	color = p.AnimateColor(head, "color", color, anim.HoverFadeAnimation())
-	p.Hover(head.Background(bg))
-	head.Children(func() {
-		anim.RotatingChevron(c, !folded, 11, color, 0, reduced)
-		ui.Text(c, title).FontSize(12).TextColor(color).SingleLine().Grow(1).MinWidth(0)
-		ui.Text(c, fmt.Sprintf("%d", len(g.indices))).FontSize(12).TextColor(color).FontFeatures("tnum").Shrink(0)
-	})
-	if head.Clicked() {
-		if st.Collapsed == nil {
-			st.Collapsed = map[string]bool{}
+		if st.SearchHandle.Valid() {
+			st.SearchHandle.Focus()
 		}
-		st.Collapsed[g.provider] = !folded
-	}
+	})
 }
 
-func rowBackground(p theme.Palette, selected, isActive, hovered, useActive bool) ui.Color {
+func buildSectionHead(rc *pickerRenderCtx, row visibleRow) {
+	p := rc.p
+	st := rc.st
+	title := row.provider
+	if title == "" {
+		title = rc.m.ModelBrandOther()
+	}
+	openFn := func() bool {
+		_ = st.collapseRev.Get()
+		return st.querySig.Get() != "" || !st.IsCollapsed(row.provider)
+	}
+	head := ui.ButtonBase().Key(row.key).Group().Style(
+		s.Width(s.Fill), s.Height(pickerSectionHeadH),
+		s.Padding(0, 8), s.Gap(6), s.Radius(rc.rowRadius), s.Align(s.Center),
+		s.Cursor(s.CursorPointer),
+		s.Background(s.Transparent), s.Hover(s.Background(p.CardHover)),
+		theme.HoverAttr(p.Animating),
+	).Expanded(openFn)
+
+	head.Children(func() {
+		anim.RotatingChevron(openFn, 11, p.InkFaint, 0, rc.reduced).Style(
+			s.GroupHover(s.TextColor(p.InkMuted)),
+			theme.HoverAttr(p.Animating),
+		)
+		ui.Text(title).Style(
+			s.FontSize(12), s.TextColor(p.InkFaint), s.GroupHover(s.TextColor(p.InkMuted)),
+			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			theme.HoverAttr(p.Animating),
+		)
+		ui.Text(fmt.Sprintf("%d", row.groupCount)).Style(
+			s.FontSize(12), s.TextColor(p.InkFaint), s.GroupHover(s.TextColor(p.InkMuted)),
+			s.FontFeatures("tnum"), s.NoShrink(true),
+			theme.HoverAttr(p.Animating),
+		)
+	})
+	head.OnClick(func() {
+		folded := st.querySig.Peek() == "" && st.IsCollapsed(row.provider)
+		st.SetCollapsed(row.provider, !folded)
+	})
+}
+
+func rowBackground(p theme.Palette, selected, isActive, hovered, useActive bool) s.Color {
 	if useActive {
 		switch {
 		case selected && isActive:
@@ -166,7 +200,7 @@ func rowBackground(p theme.Palette, selected, isActive, hovered, useActive bool)
 		case isActive:
 			return p.CardHover
 		}
-		return ui.Transparent
+		return s.Transparent
 	}
 	switch {
 	case selected && hovered:
@@ -176,121 +210,129 @@ func rowBackground(p theme.Palette, selected, isActive, hovered, useActive bool)
 	case hovered:
 		return p.CardHover
 	}
-	return ui.Transparent
+	return s.Transparent
 }
 
-func buildSpecialRow(
-	c *ui.Context,
-	p theme.Palette,
-	st *State,
-	key, groupLabel, title, hint string,
-	selected bool,
-	flatIdx, activeIdx int,
-	topGap float32,
-	searchable, pointerMoved bool,
-	rowRadius float32,
-) bool {
-	accessLabel := title
-	if groupLabel != "" {
-		accessLabel = groupLabel + " · " + title
+func buildSpecialRow(rc *pickerRenderCtx, row visibleRow) {
+	p := rc.p
+	st := rc.st
+	accessLabel := row.title
+	if rc.rowGroupLabel != "" {
+		accessLabel = rc.rowGroupLabel + " · " + row.title
 	}
-	row := ui.ButtonBase(c.Key(key)).FillWidth().Height(pickerRowHeight).Radius(rowRadius).
-		Padding(0, 10, 0, 8).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Role(ui.RoleMenuItem).Label(accessLabel)
-	if topGap > 0 {
-		row.Margin(topGap, 0, 0, 0)
-	}
-	hovered := row.Hovered()
-	if pointerMoved && hovered {
-		if st.Active != flatIdx {
-			st.Active = flatIdx
-			c.Invalidate()
+	isSelected := func() bool {
+		if row.kind == itemOrphanSaved {
+			return true
 		}
-		st.Keyed = false
-		activeIdx = flatIdx
+		return rc.selectedMemo.Get() == ""
 	}
-	isActive := (searchable || st.Keyed) && flatIdx == activeIdx
-	p.Hover(row.Background(rowBackground(p, selected, isActive, hovered, searchable || st.Keyed)))
-	row.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
-			ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
-				ui.Icon(c, icons.Sparkles).Size(13.5, 13.5).TextColor(p.InkMuted)
+	hovered := ui.NewSignal(false)
+	attrs := []s.Attr{
+		s.Width(s.Fill), s.Height(pickerRowHeight), s.Radius(rc.rowRadius),
+		s.Padding(0, 10, 0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			useAct := rc.searchable || st.keyedSig.Get()
+			return rowBackground(p, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)
+		}),
+		theme.HoverAttr(p.Animating),
+	}
+	if row.topGap > 0 {
+		attrs = append(attrs, s.Margin(row.topGap, 0, 0, 0))
+	}
+	btn := ui.ButtonBase().Key(row.key).Style(attrs...).Role(ui.RoleMenuItem).Label(accessLabel)
+	btn.OnHover(func(in bool) {
+		hovered.Set(in)
+		if in && rc.pointerMoved() {
+			rc.onRowHover(row.flatIdx)
+		}
+	})
+	btn.OnPointerMove(func(float32, float32) {
+		if rc.pointerMoved() {
+			rc.onRowHover(row.flatIdx)
+		}
+	})
+	btn.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
+			ui.Box().Style(s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Icon(icons.Sparkles).Style(s.Width(13.5), s.Height(13.5), s.TextColor(p.InkMuted))
 			})
-			ui.Text(c, title).FontSize(14).TextColor(p.Ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if h := strings.TrimSpace(hint); h != "" {
-				ui.Text(c, h).FontSize(12).TextColor(p.InkFaint).SingleLine().Ellipsis("…").MaxWidth(130).Shrink(1)
+			ui.Text(row.title).Style(s.FontSize(14), s.TextColor(p.Ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			if h := strings.TrimSpace(row.hint); h != "" {
+				ui.Text(h).Style(s.FontSize(12), s.TextColor(p.InkFaint), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(130), s.Shrink(1))
 			}
-			if selected {
-				ui.Icon(c, icons.Check).Size(13, 13).TextColor(p.Accent).Shrink(0)
-			}
+			ui.Show(isSelected, func() {
+				ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(p.Accent), s.NoShrink(true))
+			})
 		})
 	})
-	return row.Clicked()
+	btn.OnClick(func() {
+		rc.choose(row.optionIdx)
+	})
 }
 
-func buildModelRow(
-	c *ui.Context,
-	p theme.Palette,
-	st *State,
-	popKey, groupLabel string,
-	opt Option,
-	brand kit.ModelBrand,
-	selectedID string,
-	optionIdx, flatIdx, activeIdx int,
-	topGap float32,
-	searchable, pointerMoved bool,
-	clashes map[string]bool,
-	rowRadius float32,
-	reduced bool,
-) bool {
-	title := optionTitle(opt)
-	displayLabel := title
-	if clashes[strings.ToLower(title)] && strings.TrimSpace(opt.Provider) != "" {
-		displayLabel = title + " · " + strings.TrimSpace(opt.Provider)
+func buildModelRow(rc *pickerRenderCtx, row visibleRow) {
+	p := rc.p
+	st := rc.st
+	accessLabel := row.title
+	if rc.rowGroupLabel != "" {
+		accessLabel = rc.rowGroupLabel + " · " + row.title
 	}
-	accessLabel := title
-	if groupLabel != "" {
-		accessLabel = groupLabel + " · " + title
+	isSelected := func() bool {
+		return rc.selectedMemo.Get() == row.optionID
 	}
-	selected := strings.TrimSpace(opt.ID) == selectedID
-	key := fmt.Sprintf("%s-row-%d", popKey, optionIdx)
-
-	row := ui.ButtonBase(c.Key(key)).FillWidth().Height(pickerRowHeight).Radius(rowRadius).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Role(ui.RoleMenuItem).Label(accessLabel)
-	if topGap > 0 {
-		row.Margin(topGap, 0, 0, 0)
+	hovered := ui.NewSignal(false)
+	attrs := []s.Attr{
+		s.Width(s.Fill), s.Height(pickerRowHeight), s.Radius(rc.rowRadius),
+		s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(func() s.Color {
+			useAct := rc.searchable || st.keyedSig.Get()
+			return rowBackground(p, isSelected(), useAct && rc.activeSel.Is(row.flatIdx), hovered.Get(), useAct)
+		}),
+		theme.HoverAttr(p.Animating),
 	}
-	hovered := row.Hovered()
-	if pointerMoved && hovered {
-		if st.Active != flatIdx {
-			st.Active = flatIdx
-			c.Invalidate()
-		}
-		st.Keyed = false
-		activeIdx = flatIdx
+	if row.topGap > 0 {
+		attrs = append(attrs, s.Margin(row.topGap, 0, 0, 0))
 	}
-	isActive := (searchable || st.Keyed) && flatIdx == activeIdx
-	p.Hover(row.Background(rowBackground(p, selected, isActive, hovered, searchable || st.Keyed)))
-
-	row.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).FillHeight().Padding(0, 4, 0, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
-				kit.BuildModelBrandIcon(c, brand, 14, p)
-			})
-			anim.PlumeScrollText(c, key+"-name", displayLabel, 14, 400, p.Ink, hovered, reduced)
-		})
-		win := strings.TrimSpace(opt.Window)
-		if win != "" || selected {
-			ui.Row(c).FillHeight().Shrink(0).Padding(0, 10, 0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-				if win != "" {
-					ui.Text(c, win).Font("monospace").FontSize(12).TextColor(p.InkFaint)
-				}
-				if selected {
-					ui.Icon(c, icons.Check).Size(13, 13).TextColor(p.Accent).Shrink(0)
-				}
-			})
+	btn := ui.ButtonBase().Key(row.key).Style(attrs...).Role(ui.RoleMenuItem).Label(accessLabel)
+	btn.OnHover(func(in bool) {
+		hovered.Set(in)
+		if in && rc.pointerMoved() {
+			rc.onRowHover(row.flatIdx)
 		}
 	})
-	return row.Clicked()
+	btn.OnPointerMove(func(float32, float32) {
+		if rc.pointerMoved() {
+			rc.onRowHover(row.flatIdx)
+		}
+	})
+	btn.Children(func() {
+		ui.Row().Style(
+			s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+			s.Padding(0, 4, 0, 8), s.Gap(8), s.Align(s.Center),
+		).Children(func() {
+			ui.Box().Style(s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				kit.BuildModelBrandIcon(row.brand, 14, p)
+			})
+			anim.PlumeScrollText(row.key+"-name", func() string {
+				_ = st.openSig.Get()
+				return row.displayLabel
+			}, 14, 400, p.Ink, hovered, rc.reduced)
+		})
+		ui.Show(func() bool { return row.window != "" || isSelected() }, func() {
+			ui.Row().Style(
+				s.Height(s.Fill), s.NoShrink(true),
+				s.Padding(0, 10, 0, 8), s.Gap(6), s.Align(s.Center),
+			).Children(func() {
+				if row.window != "" {
+					ui.Text(row.window).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(p.InkFaint))
+				}
+				ui.Show(isSelected, func() {
+					ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(p.Accent), s.NoShrink(true))
+				})
+			})
+		})
+	})
+	btn.OnClick(func() {
+		rc.choose(row.optionIdx)
+	})
 }

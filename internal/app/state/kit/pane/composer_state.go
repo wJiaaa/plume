@@ -19,8 +19,8 @@ import (
 type ComposerDraftState struct {
 	Input              string
 	ComposerField      richinput.State
-	InputHandle        ui.Handle
-	ComposerHandle     ui.Handle
+	InputHandle        ui.Element
+	ComposerHandle     ui.Element
 	Attachments        []PendingAttachment
 	AttachmentChips    AttachmentChipSessionState
 	NextAttachmentID   int
@@ -37,7 +37,7 @@ type ComposerDraftState struct {
 	PendingFocusEnd        bool
 	PendingFocus           bool
 	WelcomeShown           int
-	WelcomeScroll          ui.ScrollState
+	WelcomeScroll          *ui.ScrollState
 	ComposerArriveAt       time.Time
 	ComposerLastCardY      float32
 	ComposerLastCardH      float32
@@ -50,6 +50,17 @@ type ComposerDraftState struct {
 	DraftThinkingEffort    string
 }
 
+// EnsureWelcomeScroll 惰性初始化并返回欢迎区滚动状态，避免 1.0 零值 ScrollState。
+func (d *ComposerDraftState) EnsureWelcomeScroll() *ui.ScrollState {
+	if d == nil {
+		return nil
+	}
+	if d.WelcomeScroll == nil {
+		d.WelcomeScroll = ui.NewScrollState()
+	}
+	return d.WelcomeScroll
+}
+
 // ComposerUIState 封装单个聊天窗格的输入框、附件、引文、历史翻阅、自动补全及窗格级 Markdown 选项绑定。
 type ComposerUIState struct {
 	ComposerDraftState
@@ -59,12 +70,20 @@ type ComposerUIState struct {
 	PlaceholderOverride string
 }
 
-// NewComposerUIState 返回带有默认游标初值的窗格级输入框状态。
-func NewComposerUIState() ComposerUIState {
-	return ComposerUIState{
-		InputHistoryCursor: -1,
-		Ac:                 ComposerAutocompleteState{PendingCursor: -1},
+// InitDefaults 原地初始化窗格级输入框状态的默认历史与补全游标，避免拷贝内嵌 markdown.Options 中的同步原语。
+func (s *ComposerUIState) InitDefaults() {
+	if s == nil {
+		return
 	}
+	s.InputHistoryCursor = -1
+	s.Ac.PendingCursor = -1
+}
+
+// NewComposerUIState 返回带有默认游标初值的窗格级输入框状态指针。
+func NewComposerUIState() *ComposerUIState {
+	st := &ComposerUIState{}
+	st.InitDefaults()
+	return st
 }
 
 // SharedComposerCaches 汇总同一窗口内各聊天窗格共享的媒体位图缓存、Markdown 主题缓存、
@@ -113,15 +132,31 @@ type AttachmentChipSessionState struct {
 	Detached    map[string]PendingAttachment
 	Inserted    map[string]bool
 	LastLocale  string
-	StripScroll ui.ScrollState
+	StripScroll *ui.ScrollState
 	Version     int
+}
+
+// EnsureStripScroll 惰性初始化并返回顶部附件图片条滚动状态，避免 1.0 零值 ScrollState。
+func (s *AttachmentChipSessionState) EnsureStripScroll() *ui.ScrollState {
+	if s == nil {
+		return nil
+	}
+	if s.StripScroll == nil {
+		s.StripScroll = ui.NewScrollState()
+	}
+	return s.StripScroll
 }
 
 // Reset 清空当前草稿内联芯片会话态（切会话或发送清空时调用）。
 func (s *AttachmentChipSessionState) Reset() {
+	if s == nil {
+		return
+	}
 	s.Detached = nil
 	s.Inserted = nil
-	s.StripScroll = ui.ScrollState{}
+	if s.StripScroll != nil {
+		s.StripScroll.ScrollTo(0, 0)
+	}
 	s.Version++
 }
 
@@ -166,7 +201,7 @@ type DraftQuote struct {
 	Id            string
 	Text          string
 	From          string // "user" | "assistant"
-	Handle        ui.Handle
+	Handle        ui.Element
 	PendingInsert bool
 }
 
@@ -292,7 +327,7 @@ type ComposerAutocompleteState struct {
 	Items          []AcItem
 	Active         int
 	LastTriggerKey string
-	Scroll         ui.ScrollState
+	Scroll         *ui.ScrollState
 	PendingCursor  int
 
 	// 帧间触发词与候选列表缓存：输入、光标与数据源版本号不变时直接复用，避免每帧对 2500 文件重排。
@@ -316,4 +351,15 @@ type ComposerAutocompleteState struct {
 	ExtCacheGen     int
 	Commands        []commands.DiskCommand
 	Skills          []LocalSkill
+}
+
+// EnsureScroll 惰性初始化并返回自动补全浮层滚动状态，避免 1.0 零值 ScrollState。
+func (s *ComposerAutocompleteState) EnsureScroll() *ui.ScrollState {
+	if s == nil {
+		return nil
+	}
+	if s.Scroll == nil {
+		s.Scroll = ui.NewScrollState()
+	}
+	return s.Scroll
 }

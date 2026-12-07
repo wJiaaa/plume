@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -173,35 +174,75 @@ func TestChatPaneScopedKeyAndWidgetIsolation(t *testing.T) {
 		t.Fatalf("子窗格键与模式异常：key=%q isChild=%v", child.ScopedKey("popover"), child.IsChild())
 	}
 
-	// 通过真实 MyGo Tester 在同一帧内用相同局部名 "counter" 挂载两个窗格控件，验证本地状态 100% 隔离。
-	var countA, countB int
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			btnA := ui.ButtonBase(p1.Key(c, "counter")).Size(120, 32).Label("PaneA")
-			localA := ui.Local(btnA, "clicks", func() int { return 0 })
-			btnA.OnClick(func() { *localA++ })
-			countA = *localA
+	// 通过真实 MyGo 1.0 Tester 用相同局部名 "counter" 挂载两个窗格控件，验证 ScopedKey、Ref 与局部信号 100% 隔离。
+	countA := ui.NewSignal(0)
+	countB := ui.NewSignal(0)
+	tester := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.ButtonBase().Key(p1.ScopedKey("counter")).Ref(&p1.PaneHandle).
+				Style(s.Width(120), s.Height(32)).Label("PaneA").
+				OnClick(func() { countA.Set(countA.Peek() + 1) })
 
-			btnB := ui.ButtonBase(p2.Key(c, "counter")).Size(120, 32).Label("PaneB")
-			localB := ui.Local(btnB, "clicks", func() int { return 0 })
-			btnB.OnClick(func() { *localB++ })
-			countB = *localB
+			ui.ButtonBase().Key(p2.ScopedKey("counter")).Ref(&p2.PaneHandle).
+				Style(s.Width(120), s.Height(32)).Label("PaneB").
+				OnClick(func() { countB.Set(countB.Peek() + 1) })
 		})
 	}, 400, 120)
 
 	tester.Frame()
+	if !p1.PaneHandle.Valid() || !p2.PaneHandle.Valid() {
+		t.Fatal("挂载后主副窗格 PaneHandle 均应有效")
+	}
 	if err := tester.Click("PaneA"); err != nil {
 		t.Fatalf("点击 PaneA 失败：%v", err)
 	}
 	tester.Frame()
-	if countA != 1 || countB != 0 {
-		t.Fatalf("点击 PaneA 后仅 PaneA 状态应递增，got countA=%d countB=%d", countA, countB)
+	if countA.Peek() != 1 || countB.Peek() != 0 {
+		t.Fatalf("点击 PaneA 后仅 PaneA 计数应递增，got countA=%d countB=%d", countA.Peek(), countB.Peek())
 	}
 	if err := tester.Click("PaneB"); err != nil {
 		t.Fatalf("点击 PaneB 失败：%v", err)
 	}
 	tester.Frame()
-	if countA != 1 || countB != 1 {
-		t.Fatalf("点击 PaneB 后应保持双方独立计数，got countA=%d countB=%d", countA, countB)
+	if countA.Peek() != 1 || countB.Peek() != 1 {
+		t.Fatalf("点击 PaneB 后应保持双方独立计数，got countA=%d countB=%d", countA.Peek(), countB.Peek())
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
+
+func TestPaneLazyScrollStatesAndReset(t *testing.T) {
+	cp := NewChatPane(PrimaryID, ModeFull)
+	if cp.Composer.InputHistoryCursor != -1 || cp.Composer.Ac.PendingCursor != -1 {
+		t.Fatalf("NewChatPane 应初始化默认游标：hist=%d ac=%d", cp.Composer.InputHistoryCursor, cp.Composer.Ac.PendingCursor)
+	}
+	if cp.Composer.WelcomeScroll != nil || cp.Composer.AttachmentChips.StripScroll != nil || cp.Composer.Ac.Scroll != nil {
+		t.Fatal("滚动状态默认应为 nil 并按需惰性创建")
+	}
+	w1 := cp.Composer.EnsureWelcomeScroll()
+	if w1 == nil || cp.Composer.EnsureWelcomeScroll() != w1 {
+		t.Fatal("EnsureWelcomeScroll 应幂等返回同一 *ui.ScrollState")
+	}
+	s1 := cp.Composer.AttachmentChips.EnsureStripScroll()
+	if s1 == nil || cp.Composer.AttachmentChips.EnsureStripScroll() != s1 {
+		t.Fatal("EnsureStripScroll 应幂等返回同一 *ui.ScrollState")
+	}
+	a1 := cp.Composer.Ac.EnsureScroll()
+	if a1 == nil || cp.Composer.Ac.EnsureScroll() != a1 {
+		t.Fatal("ComposerAutocompleteState.EnsureScroll 应幂等返回同一 *ui.ScrollState")
+	}
+
+	cp.Composer.AttachmentChips.Inserted = map[string]bool{"att-1": true}
+	cp.Composer.AttachmentChips.Reset()
+	if cp.Composer.AttachmentChips.Inserted != nil || cp.Composer.AttachmentChips.StripScroll != s1 || cp.Composer.AttachmentChips.Version != 1 {
+		t.Fatalf("AttachmentChipSessionState.Reset 状态异常：inserted=%v scrollSame=%v ver=%d",
+			cp.Composer.AttachmentChips.Inserted, cp.Composer.AttachmentChips.StripScroll == s1, cp.Composer.AttachmentChips.Version)
 	}
 }

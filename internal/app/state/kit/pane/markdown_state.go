@@ -2,6 +2,7 @@
 package pane
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -13,7 +14,7 @@ import (
 // MdAnimPaletteKey 标识明暗主题过渡期间量化色板的缓存键。
 type MdAnimPaletteKey struct {
 	Q        float32
-	Accent   ui.Color
+	Accent   s.Color
 	Contrast float64
 	Base     theme.BaseColors
 }
@@ -245,6 +246,7 @@ type WorkspacePathMatch struct {
 
 // MdOptionBinding 复用挂载在指定 markdown.Options 上的回调上下文，
 // 按窗格/会话独立持有 Cwd、SessionID、PaneID 与 MsgID，避免双分屏同帧渲染互相覆写。
+// Ctx 在 UI 线程通过 ui.Current() 捕获（替代 0.x ui.Services），供链接回调与后台工作区索引通过 Post 回推 UI 线程。
 type MdOptionBinding struct {
 	Bound        bool
 	P            theme.Palette
@@ -254,7 +256,7 @@ type MdOptionBinding struct {
 	ChildMode    bool
 	MsgID        int
 	Msgs         locales.Messages
-	Svc          ui.Services
+	Ctx          *ui.Context
 	Opts         *markdown.Options
 	OpenImageFn  func(markdown.ImageInfo)
 	LoadImageDir string
