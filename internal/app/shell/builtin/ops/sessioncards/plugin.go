@@ -1,5 +1,6 @@
 // Package sessioncards 实现 plume.session-status-cards 内置外观插件：
-// 通过 SidebarRowStyleContributor 仅为侧边栏已完成会话提供绿色描边卡片与耗时胶囊，运行中及其他状态保持原生样式。
+// 通过 SidebarRowStyleContributor 为侧边栏待审批会话提供琥珀色描边卡片与定格耗时胶囊、为已完成会话提供绿色描边卡片与耗时胶囊；
+// 运行中及其他状态保持原生样式。
 package sessioncards
 
 import (

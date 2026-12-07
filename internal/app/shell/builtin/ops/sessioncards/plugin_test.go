@@ -64,7 +64,7 @@ func (f *fakeHostCtx) RequestRepaint() {
 	f.mu.Unlock()
 }
 
-func TestSessionCardsOnlyDecoratesCompletedRows(t *testing.T) {
+func TestSessionCardsDecoratesApprovalAndCompletedRows(t *testing.T) {
 	a := &state.App{Views: map[string]*state.SessionView{}}
 	p := New(a)
 	hc := &fakeHostCtx{prefs: &memPrefStore{}}
@@ -77,7 +77,7 @@ func TestSessionCardsOnlyDecoratesCompletedRows(t *testing.T) {
 	msg := locales.In("zh-Hans")
 	t0 := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
 
-	// 1. 运行中、待审批、失败、空闲均不接管，保持 Plume 原生样式。
+	// 1. 运行中、失败、空闲保持 Plume 原生样式，不触发卡片装饰。
 	p.OnSessionEvent(stateplugins.SessionEvent{
 		Kind:      stateplugins.EventTurnStarted,
 		SessionID: "s-run",
@@ -86,7 +86,6 @@ func TestSessionCardsOnlyDecoratesCompletedRows(t *testing.T) {
 	for _, st := range []stateplugins.SidebarRowStatus{
 		stateplugins.SidebarRowIdle,
 		stateplugins.SidebarRowRunning,
-		stateplugins.SidebarRowApproval,
 		stateplugins.SidebarRowFailed,
 	} {
 		if dec := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
@@ -98,7 +97,50 @@ func TestSessionCardsOnlyDecoratesCompletedRows(t *testing.T) {
 		}
 	}
 
-	// 2. 完成未读会话：绿底绿框 + ✓ 02:27 定格胶囊。
+	// 2. 待审批会话：琥珀色描边卡片 + 定格等宽计时胶囊（01:43）+ 右侧问号图标，且等待期间计时保持冻结。
+	waitAt := t0.Add(time.Minute + 43*time.Second)
+	waitDec := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID:    "s-run",
+		Status:       stateplugins.SidebarRowApproval,
+		WaitingCount: 1,
+		Now:          waitAt,
+	}, pal, msg)
+	if !waitDec.Active || !waitDec.HasBackground || waitDec.BorderWidth <= 0 || !waitDec.HideLeadingStatus || !waitDec.HideUpdatedAt {
+		t.Fatalf("待审批态装饰字段异常: %+v", waitDec)
+	}
+	if waitDec.Pill == nil || waitDec.Pill.Text != "01:43" || waitDec.Pill.Icon != nil || !waitDec.Pill.Mono {
+		t.Fatalf("待审批态应展示无内置图标的等宽 01:43 胶囊，实际=%+v", waitDec.Pill)
+	}
+	if waitDec.TrailingWidget == nil || waitDec.RefreshAfter != 0 {
+		t.Fatalf("待审批态应提供右侧问号图标且不开启秒级空转刷新: widget=%v refresh=%v", waitDec.TrailingWidget != nil, waitDec.RefreshAfter)
+	}
+	waitLater := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID:    "s-run",
+		Status:       stateplugins.SidebarRowApproval,
+		WaitingCount: 1,
+		Now:          waitAt.Add(50 * time.Second),
+	}, pal, msg)
+	if waitLater.Pill == nil || waitLater.Pill.Text != "01:43" {
+		t.Fatalf("待审批持续期间计时应冻结在 01:43，实际=%+v", waitLater.Pill)
+	}
+
+	// 批准恢复运行后再遇审批，计时应重新按新耗时定格。
+	_ = p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID: "s-run",
+		Status:    stateplugins.SidebarRowRunning,
+		Now:       waitAt.Add(60 * time.Second),
+	}, pal, msg)
+	waitSecond := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID:    "s-run",
+		Status:       stateplugins.SidebarRowApproval,
+		WaitingCount: 1,
+		Now:          t0.Add(2*time.Minute + 10*time.Second),
+	}, pal, msg)
+	if waitSecond.Pill == nil || waitSecond.Pill.Text != "02:10" {
+		t.Fatalf("二次审批应重新定格为 02:10，实际=%+v", waitSecond.Pill)
+	}
+
+	// 3. 完成未读会话：绿底绿框 + ✓ 02:27 定格胶囊。
 	p.OnSessionEvent(stateplugins.SessionEvent{
 		Kind:      stateplugins.EventTurnFinished,
 		SessionID: "s-run",
@@ -120,16 +162,18 @@ func TestSessionCardsOnlyDecoratesCompletedRows(t *testing.T) {
 		t.Fatalf("完成态不应保留运行动画或秒级刷新: widget=%v refresh=%v", doneDec.TrailingWidget != nil, doneDec.RefreshAfter)
 	}
 
-	// 3. 热停用后立即恢复默认无装饰状态。
+	// 4. 热停用后立即恢复默认无装饰状态（待审批与已完成均不再装饰）。
 	if err := p.Deactivate(context.Background()); err != nil {
 		t.Fatalf("Deactivate failed: %v", err)
 	}
-	if off := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
-		SessionID: "s-run",
-		Status:    stateplugins.SidebarRowDone,
-		Now:       t0.Add(4 * time.Minute),
-	}, pal, msg); off.Active {
-		t.Fatal("停用后不应再装饰侧栏行")
+	for _, st := range []stateplugins.SidebarRowStatus{stateplugins.SidebarRowApproval, stateplugins.SidebarRowDone} {
+		if off := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+			SessionID: "s-run",
+			Status:    st,
+			Now:       t0.Add(4 * time.Minute),
+		}, pal, msg); off.Active {
+			t.Fatalf("停用后状态 %q 不应再装饰侧栏行", st)
+		}
 	}
 }
 
@@ -142,6 +186,10 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 				Messages: []*state.ChatMessage{
 					{RunStartedAt: t0, FinishedAt: t0.Add(4*time.Minute + 16*time.Second), Done: true},
 				},
+			},
+			"s-wait": {
+				Id:      "s-wait",
+				TurnRun: state.TurnRunMetrics{StartedAt: t0},
 			},
 		},
 	}
@@ -202,7 +250,18 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 		t.Fatalf("关闭查看清除后应保留绿色完成卡片 05:00，实际=%+v", kept)
 	}
 
-	// 关闭显示耗时后，保留绿色勾选图标胶囊且不显示数字。
+	// 热启用后待审批会话回退读取 View.RunMetrics.StartedAt 得到 01:43。
+	waitDec := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID:    "s-wait",
+		Status:       stateplugins.SidebarRowApproval,
+		WaitingCount: 1,
+		Now:          t0.Add(time.Minute + 43*time.Second),
+	}, pal, msg)
+	if !waitDec.Active || waitDec.Pill == nil || waitDec.Pill.Text != "01:43" || waitDec.TrailingWidget == nil {
+		t.Fatalf("热启用待审批会话应回退读取 01:43 并提供问号图标，实际=%+v", waitDec)
+	}
+
+	// 关闭显示耗时后，完成态保留绿色勾选图标胶囊且不显示数字；待审批态隐藏数字胶囊但保留琥珀色卡片与问号图标。
 	p.updateSettings(func(s *domain.Settings) {
 		s.ShowTimer = domain.BoolPtr(false)
 	})
@@ -213,6 +272,15 @@ func TestSessionCardsFallbackFinishedDurationAndSettingsToggle(t *testing.T) {
 	}, pal, msg)
 	if !noTimer.Active || noTimer.Pill == nil || noTimer.Pill.Text != "" || noTimer.Pill.Icon == nil {
 		t.Fatalf("关闭耗时后应保留纯勾选绿色胶囊，实际=%+v", noTimer)
+	}
+	noTimerWait := p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
+		SessionID:    "s-wait",
+		Status:       stateplugins.SidebarRowApproval,
+		WaitingCount: 1,
+		Now:          t0.Add(6 * time.Minute),
+	}, pal, msg)
+	if !noTimerWait.Active || noTimerWait.Pill != nil || noTimerWait.TrailingWidget == nil {
+		t.Fatalf("关闭耗时后待审批行应隐藏计时胶囊但保留问号图标，实际=%+v", noTimerWait)
 	}
 }
 
@@ -256,9 +324,13 @@ func TestSessionCardsConcurrentEventAndDecorateRaceSafety(t *testing.T) {
 		}()
 	}
 	for i := 0; i < 60; i++ {
+		st := stateplugins.SidebarRowDone
+		if i%2 == 0 {
+			st = stateplugins.SidebarRowApproval
+		}
 		_ = p.DecorateSidebarRow(stateplugins.SidebarRowStyleReq{
 			SessionID: "s-race",
-			Status:    stateplugins.SidebarRowDone,
+			Status:    st,
 			Now:       base.Add(time.Duration(i+10) * time.Second),
 		}, pal, msg)
 	}

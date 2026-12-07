@@ -38,13 +38,15 @@ func (s Settings) EffectiveClearDoneOnView() bool {
 
 // TimingSnapshot 是单条会话当前计时状态的只读快照。
 type TimingSnapshot struct {
-	Running      bool
-	StartedAt    time.Time
-	FinishedAt   time.Time
-	LastDuration time.Duration
-	HasDuration  bool
-	Outcome      string
-	Acknowledged bool
+	Running       bool
+	StartedAt     time.Time
+	FinishedAt    time.Time
+	LastDuration  time.Duration
+	HasDuration   bool
+	Paused        bool
+	PausedElapsed time.Duration
+	Outcome       string
+	Acknowledged  bool
 }
 
 // Tracker 并发安全地跟踪各会话的回合起止时间、完成耗时与已查看标记。
@@ -97,6 +99,8 @@ func (t *Tracker) MarkTurnFinished(sessionID, outcome string, ts time.Time) {
 	entry.Running = false
 	entry.FinishedAt = ts
 	entry.Outcome = outcome
+	entry.Paused = false
+	entry.PausedElapsed = 0
 	if !entry.StartedAt.IsZero() {
 		d := ts.Sub(entry.StartedAt)
 		if d < 0 {
@@ -172,6 +176,59 @@ func (t *Tracker) EnsureRunningStart(sessionID string, fallbackStart time.Time) 
 	entry.Running = true
 	entry.StartedAt = fallbackStart
 	return fallbackStart
+}
+
+// FreezeElapsed 在会话进入待审批态时冻结本轮已运行耗时并返回该定格值；
+// 审批持续期间重复调用保持同一冻结值不随时间增长，未记录起点时回退使用 fallbackStart。
+func (t *Tracker) FreezeElapsed(sessionID string, now, fallbackStart time.Time) time.Duration {
+	if t == nil || sessionID == "" {
+		return 0
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.entries == nil {
+		t.entries = map[string]*TimingSnapshot{}
+	}
+	entry := t.entries[sessionID]
+	if entry == nil {
+		entry = &TimingSnapshot{}
+		t.entries[sessionID] = entry
+	}
+	if entry.Paused {
+		return entry.PausedElapsed
+	}
+	start := entry.StartedAt
+	if start.IsZero() && !fallbackStart.IsZero() {
+		start = fallbackStart
+		entry.StartedAt = start
+		entry.Running = true
+	}
+	var elapsed time.Duration
+	if !start.IsZero() {
+		elapsed = now.Sub(start)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+	}
+	entry.Paused = true
+	entry.PausedElapsed = elapsed
+	return elapsed
+}
+
+// ClearPaused 在会话离开待审批态后解除耗时冻结，确保同一轮后续再次审批时重新按当前耗时定格。
+func (t *Tracker) ClearPaused(sessionID string) {
+	if t == nil || sessionID == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if entry := t.entries[sessionID]; entry != nil && entry.Paused {
+		entry.Paused = false
+		entry.PausedElapsed = 0
+	}
 }
 
 // FormatElapsed 将非负时长格式化为 MM:SS（满 1 小时起使用 H:MM:SS）。

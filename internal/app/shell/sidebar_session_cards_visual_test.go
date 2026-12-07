@@ -10,6 +10,7 @@ import (
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent"
 	"plume/internal/core/session"
 )
 
@@ -20,14 +21,24 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	now := h.tester.Now()
 
 	h.app.Sessions = []session.Summary{
+		{ID: "sc-wait-1", Title: "审批等待卡片示例任务", MessageCount: 4, UpdatedAt: now.UnixMilli()},
 		{ID: "sc-run-1", Title: "Codex 插件上下文限制问题", MessageCount: 2, UpdatedAt: now.UnixMilli()},
 		{ID: "sc-done-1", Title: "Codeany AGY Integration Analysis", MessageCount: 6, UpdatedAt: now.Add(-2 * time.Minute).UnixMilli()},
 		{ID: "sc-idle-1", Title: "常规历史会话", MessageCount: 3, UpdatedAt: now.Add(-20 * time.Minute).UnixMilli()},
 	}
 	h.app.CurrentID = "sc-idle-1"
+	h.app.Views["sc-wait-1"] = &state.SessionView{Id: "sc-wait-1", Cancel: func() {}}
 	h.app.Views["sc-run-1"] = &state.SessionView{Id: "sc-run-1", Cancel: func() {}}
+	h.app.Overlays.Approvals = []*state.PendingApproval{
+		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "sc-wait-1", ToolName: "bash"}},
+	}
 	h.app.SessionList.Activity["sc-done-1"] = state.ActivityDone
 
+	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnStarted,
+		SessionID: "sc-wait-1",
+		Timestamp: now.Add(-(time.Minute + 43*time.Second)),
+	})
 	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
 		Kind:      stateplugins.EventTurnStarted,
 		SessionID: "sc-run-1",
@@ -49,12 +60,20 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	settledNow := h.tester.Now()
 	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
 		Kind:      stateplugins.EventTurnStarted,
+		SessionID: "sc-wait-1",
+		Timestamp: settledNow.Add(-(time.Minute + 43*time.Second)),
+	})
+	shellbuiltin.PublishEvent(&h.app.App, stateplugins.SessionEvent{
+		Kind:      stateplugins.EventTurnStarted,
 		SessionID: "sc-run-1",
 		Timestamp: settledNow.Add(-45 * time.Second),
 	})
 	h.tester.Frame()
 
-	// 仅已完成行展示绿色耗时胶囊 02:27，运行中行保持原生样式不显示计时胶囊。
+	// 待审批行展示琥珀色定格胶囊 01:43，已完成行展示绿色耗时胶囊 02:27，运行中行保持原生样式不显示计时胶囊。
+	if !h.tester.HasText("01:43") {
+		t.Fatalf("待审批会话未渲染琥珀色定格计时胶囊 01:43，实际文本=%q", h.tester.Texts())
+	}
 	if !h.tester.HasText("02:27") {
 		t.Fatalf("已完成会话未渲染绿色耗时胶囊 02:27，实际文本=%q", h.tester.Texts())
 	}
@@ -71,6 +90,26 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 			}
 		}
 	}
+	waitRect, ok := h.tester.Find("审批等待卡片示例任务")
+	if !ok {
+		t.Fatal("未找到待审批会话行")
+	}
+	waitAmberCount := 0
+	for y := int(waitRect.Y) - 6; y <= int(waitRect.Y+waitRect.H)+6; y++ {
+		for x := int(waitRect.X) - 10; x <= int(waitRect.X)+220; x++ {
+			if x < 0 || y < 0 || x >= img.Bounds().Dx() || y >= img.Bounds().Dy() {
+				continue
+			}
+			r, g, b, _ := img.At(x, y).RGBA()
+			if r>>8 > (b>>8)+25 && g>>8 > (b>>8)+12 && r>>8 >= g>>8 {
+				waitAmberCount++
+			}
+		}
+	}
+	if waitAmberCount == 0 {
+		t.Fatal("待审批会话卡片应渲染琥珀色描边/底色像素")
+	}
+
 	doneRect, ok := h.tester.Find("Codeany AGY Integration Analysis")
 	if !ok {
 		t.Fatal("未找到已完成会话行")
@@ -91,12 +130,12 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 		t.Fatal("已完成会话卡片应渲染绿色描边/底色像素")
 	}
 
-	// 热停用插件后，绿色完成胶囊立即消失并恢复默认侧栏样式。
+	// 热停用插件后，待审批琥珀胶囊与绿色完成胶囊均立即消失并恢复默认侧栏样式。
 	if err := shellbuiltin.SetPluginEnabled(&h.app.App, &h.app.builtinHost, "plume.session-status-cards", false); err != nil {
 		t.Fatalf("热停用 plume.session-status-cards 失败: %v", err)
 	}
 	h.settle()
-	if h.tester.HasText("02:27") {
-		t.Fatal("热停用后不应残留完成胶囊 02:27")
+	if h.tester.HasText("01:43") || h.tester.HasText("02:27") {
+		t.Fatalf("热停用后不应残留待审批或完成胶囊，实际文本=%q", h.tester.Texts())
 	}
 }

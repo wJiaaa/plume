@@ -1,8 +1,11 @@
-// decorate.go 实现已完成会话的绿色描边卡片与绿色耗时完成胶囊，运行中及其他状态保持 Plume 原生样式。
+// decorate.go 实现待审批会话的琥珀色描边卡片与定格耗时胶囊、已完成会话的绿色描边卡片与绿色耗时胶囊；
+// 运行中及其他状态保持 Plume 原生样式。
 package sessioncards
 
 import (
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
@@ -11,7 +14,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// DecorateSidebarRow 仅为已完成会话返回绿色描边卡片与绿色 ✓ 耗时胶囊；运行中、待审批、失败与空闲行均保持原生渲染。
+// DecorateSidebarRow 为待审批会话返回琥珀色卡片（定格耗时胶囊 + 问号图标），为已完成会话返回绿色描边卡片与 ✓ 耗时胶囊；
+// 运行中、失败与空闲行保持原生渲染。
 func (p *Plugin) DecorateSidebarRow(
 	req stateplugins.SidebarRowStyleReq,
 	pal theme.Palette,
@@ -21,10 +25,103 @@ func (p *Plugin) DecorateSidebarRow(
 		return stateplugins.SidebarRowDecoration{}
 	}
 	cfg := p.currentSettings()
+	if req.Status == stateplugins.SidebarRowApproval {
+		return p.buildApprovalDecoration(req, pal, m, cfg)
+	}
+	if p.tracker != nil {
+		p.tracker.ClearPaused(req.SessionID)
+	}
 	if !p.isCompletedCard(req, cfg) {
 		return stateplugins.SidebarRowDecoration{}
 	}
 	return p.buildDoneDecoration(req, pal, m, cfg)
+}
+
+func (p *Plugin) buildApprovalDecoration(
+	req stateplugins.SidebarRowStyleReq,
+	pal theme.Palette,
+	m locales.Messages,
+	cfg domain.Settings,
+) stateplugins.SidebarRowDecoration {
+	warnCol := pal.Warning
+	textCol := warnCol.MixOklab(pal.Ink, theme.Lerp(0.12, 0, pal.DarkMix))
+	iconCol := warnCol.MixOklab(pal.Icon, theme.Lerp(0.18, 0.28, pal.DarkMix))
+	tip := m.SidebarStatusApproval()
+
+	var pill *stateplugins.SidebarRowPill
+	if cfg.EffectiveShowTimer() {
+		now := req.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		dur := p.approvalFrozenElapsed(req.SessionID, now)
+		pill = &stateplugins.SidebarRowPill{
+			Text:        domain.FormatElapsed(dur),
+			Tooltip:     tip,
+			TextColor:   textCol,
+			BgColor:     warnCol.Alpha(theme.Lerp(0.12, 0.18, pal.DarkMix)),
+			BorderColor: warnCol.Alpha(theme.Lerp(0.44, 0.56, pal.DarkMix)),
+			Mono:        true,
+		}
+	}
+
+	sessionID := req.SessionID
+	return stateplugins.SidebarRowDecoration{
+		Active:            true,
+		HasBackground:     true,
+		Background:        warnCol.Alpha(theme.Lerp(0.10, 0.15, pal.DarkMix)),
+		BorderColor:       warnCol.Alpha(theme.Lerp(0.38, 0.50, pal.DarkMix)),
+		BorderWidth:       1,
+		Radius:            pal.RBtn,
+		HideLeadingStatus: true,
+		HideUpdatedAt:     true,
+		Pill:              pill,
+		TrailingWidget: func(c *ui.Context, _ theme.Palette, _ bool) {
+			ui.Box(c.Key("sc-approval-icon-"+sessionID)).Size(14, 14).Shrink(0).Center().
+				Label(tip).Tooltip(tip).Children(func() {
+				ui.Icon(c, icons.CircleHelp).Size(14, 14).TextColor(iconCol)
+			})
+		},
+	}
+}
+
+func (p *Plugin) approvalFrozenElapsed(sessionID string, now time.Time) time.Duration {
+	fallbackStart := p.fallbackViewRunningStart(sessionID)
+	if p.tracker != nil {
+		return p.tracker.FreezeElapsed(sessionID, now, fallbackStart)
+	}
+	if !fallbackStart.IsZero() {
+		if d := now.Sub(fallbackStart); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+func (p *Plugin) fallbackViewRunningStart(sessionID string) time.Time {
+	if p.app == nil || p.app.Views == nil {
+		return time.Time{}
+	}
+	v := p.app.Views[sessionID]
+	if v == nil {
+		return time.Time{}
+	}
+	if !v.TurnRun.StartedAt.IsZero() {
+		return v.TurnRun.StartedAt
+	}
+	for i := len(v.Messages) - 1; i >= 0; i-- {
+		msg := v.Messages[i]
+		if msg == nil || msg.Done {
+			continue
+		}
+		if !msg.RunStartedAt.IsZero() {
+			return msg.RunStartedAt
+		}
+		if !msg.StartedAt.IsZero() {
+			return msg.StartedAt
+		}
+	}
+	return time.Time{}
 }
 
 func (p *Plugin) isCompletedCard(req stateplugins.SidebarRowStyleReq, cfg domain.Settings) bool {
