@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -197,22 +198,69 @@ func TestMarkdownMixedParagraphInlineImageOpensClickedNotFirst(t *testing.T) {
 		},
 	}
 
-	// 主窗 A 点击混排行内图 b.png，必须打开单图 b.png 而非回退到独立图集合的第 0 张 a.png。
+	// 主窗 A 点击混排行内图 b.png，必须收集同消息的全部两张图 [a.png, b.png] 并精准定位到被点的 b.png（Index=1）。
 	deskmedia.OpenMarkdownImageLightbox(a, "sess-a", "primary", cwd, 10, "b.png", "行内图B")
-	if a.Overlays.Lightbox == nil || len(a.Overlays.Lightbox.Images) != 1 || a.Overlays.Lightbox.Index != 0 {
-		t.Fatalf("主窗混排点击应回退单图灯箱，got=%+v", a.Overlays.Lightbox)
+	if a.Overlays.Lightbox == nil || len(a.Overlays.Lightbox.Images) != 2 || a.Overlays.Lightbox.Index != 1 {
+		t.Fatalf("主窗混排点击应收集同消息全部两张图并定位 b.png，got=%+v", a.Overlays.Lightbox)
 	}
-	if filepath.Base(a.Overlays.Lightbox.Images[0].Path) != "b.png" || a.Overlays.Lightbox.PaneID != "primary" {
-		t.Fatalf("主窗混排点击打开了错图或错窗格：got=%+v", a.Overlays.Lightbox)
+	if filepath.Base(a.Overlays.Lightbox.Images[0].Path) != "a.png" || filepath.Base(a.Overlays.Lightbox.Images[1].Path) != "b.png" || a.Overlays.Lightbox.PaneID != "primary" {
+		t.Fatalf("主窗混排点击图片顺序或窗格归属异常：got=%+v", a.Overlays.Lightbox)
 	}
 
-	// 独立窗/分屏 B 点击同消息混排行内图 b.png，同样必须精准打开 b.png 并归属 popout:sess-b。
+	// 独立窗/分屏 B 点击同消息混排行内图 b.png，同样必须收集两张图并定位 b.png、归属 popout:sess-b。
 	deskmedia.OpenMarkdownImageLightbox(a, "sess-b", "popout:sess-b", cwd, 20, "b.png", "行内图B")
-	if a.Overlays.Lightbox == nil || len(a.Overlays.Lightbox.Images) != 1 || a.Overlays.Lightbox.Index != 0 {
-		t.Fatalf("独立窗混排点击应回退单图灯箱，got=%+v", a.Overlays.Lightbox)
+	if a.Overlays.Lightbox == nil || len(a.Overlays.Lightbox.Images) != 2 || a.Overlays.Lightbox.Index != 1 {
+		t.Fatalf("独立窗混排点击应收集同消息全部两张图并定位 b.png，got=%+v", a.Overlays.Lightbox)
 	}
-	if filepath.Base(a.Overlays.Lightbox.Images[0].Path) != "b.png" || a.Overlays.Lightbox.PaneID != "popout:sess-b" {
-		t.Fatalf("独立窗混排点击打开了错图或错窗格：got=%+v", a.Overlays.Lightbox)
+	if filepath.Base(a.Overlays.Lightbox.Images[0].Path) != "a.png" || filepath.Base(a.Overlays.Lightbox.Images[1].Path) != "b.png" || a.Overlays.Lightbox.PaneID != "popout:sess-b" {
+		t.Fatalf("独立窗混排点击图片顺序或窗格归属异常：got=%+v", a.Overlays.Lightbox)
+	}
+}
+
+func TestMarkdownCollectsInlineHeadingTableAndDetailsImages(t *testing.T) {
+	cwd := t.TempDir()
+	names := []string{"head.png", "inline.png", "emph.png", "cell1.png", "cell2.png", "detail.png", "linked.png"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(cwd, name), encodeSolidPNG(t, 24, 24), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	md := strings.Join([]string{
+		"## 标题图 ![标题](head.png)",
+		"",
+		"段落混排 ![行内](inline.png) 以及 **![强调](emph.png)** 和 [![链图](linked.png)](https://example.com)",
+		"",
+		"| 列1 | 列2 |",
+		"| --- | --- |",
+		"| ![表一](cell1.png) | ![表二](cell2.png) |",
+		"",
+		"<details open><summary>展开</summary>",
+		"![折叠图](detail.png)",
+		"</details>",
+		"",
+		"![远程](https://example.com/remote.png)",
+	}, "\n")
+
+	a := &state.App{}
+	deskmedia.OpenMarkdownLocalImageLightbox(a, "popout:panel:3", cwd, md, "cell2.png", "表二")
+	lb := a.Overlays.Lightbox
+	if lb == nil {
+		t.Fatal("文档/正文多图灯箱应成功打开")
+	}
+	if lb.PaneID != "popout:panel:3" {
+		t.Fatalf("窗格归属错误：got=%q want=%q", lb.PaneID, "popout:panel:3")
+	}
+	want := []string{"head.png", "inline.png", "emph.png", "cell1.png", "cell2.png", "detail.png"}
+	if len(lb.Images) != len(want) {
+		t.Fatalf("应按文档顺序收集 6 张非链接本地图，got=%d (%+v)", len(lb.Images), lb.Images)
+	}
+	for i, w := range want {
+		if got := filepath.Base(lb.Images[i].Path); got != w {
+			t.Fatalf("第 %d 张图不符：got=%q want=%q", i, got, w)
+		}
+	}
+	if lb.Index != 4 {
+		t.Fatalf("点击 cell2.png 应定位到索引 4，got=%d", lb.Index)
 	}
 }
 

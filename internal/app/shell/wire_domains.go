@@ -152,8 +152,8 @@ func (a *app) wirePanelHosts() {
 	notifyPopout := bind0(s, deskwin.NotifyPopoutWindows)
 	editorTheme := bind2R(s, chatmd.PlumeEditorTheme)
 	replyMdTheme := bind1R(s, chatmd.ReplyMarkdownTheme)
-	docMdOpts := func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir string) {
-		chatmd.ConfigureDocumentMarkdownOptions(s, &a.chat.markdown, c, opts, p, docDir)
+	docMdOpts := func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir, docText string) {
+		chatmd.ConfigureDocumentMarkdownOptions(s, &a.chat.markdown, c, opts, p, docDir, docText)
 	}
 
 	a.panels.files = panelfiles.Host{

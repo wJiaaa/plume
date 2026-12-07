@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 // swapStyle 是一种换句动画的节奏：宽度缓多久、新句怎么进来。
@@ -171,4 +173,106 @@ func PlumeRollText(c *ui.Context, key, rollKey, text string, fontSize float32, b
 // 同一 swapKey 里字变了（参数流进来、汇总的数在长）只缓宽度，变宽裁切期间右沿以 fadeBg 柔化渐隐，防止推挤后续箭头与读数跳动。
 func PlumeSwapText(c *ui.Context, key, swapKey, text string, fontSize float32, baseCol, litCol, fadeBg ui.Color, glide, reduced bool) {
 	plumeAnimatedText(c, key, swapKey, text, fontSize, baseCol, litCol, fadeBg, glide, SwapStyleSwap, reduced)
+}
+
+const (
+	// LightboxSlideDuration 与 LightboxSlideGap 对齐旧版 Electron ImageViewer.tsx（300ms 横滑与 56px 间距）。
+	LightboxSlideDuration = 300 * time.Millisecond
+	LightboxSlideGap      = float32(56)
+)
+
+// ImageSlideTrack 驱动灯箱左右切图时旧图离场与新图入场的 300ms 同屏横滑轨迹（零 CPU ClipMask）。
+type ImageSlideTrack struct {
+	Active        bool
+	Dir           int
+	Span          float32
+	PartingSource ui.ImageSource
+	PartingStart  ui.Rect
+	PartingRadius float32
+	StartAt       time.Time
+	StartPending  bool
+	Duration      time.Duration
+}
+
+// Start 启动一次灯箱横滑切图；reduced 为 true 或参数无效时立即复位为瞬切。
+func (t *ImageSlideTrack) Start(now time.Time, dir int, span float32, partingSource ui.ImageSource, partingStart ui.Rect, partingRadius float32, reduced bool) {
+	if reduced || dir == 0 || partingSource == nil || partingStart.W <= 0 || partingStart.H <= 0 || span <= 0 {
+		t.Reset()
+		return
+	}
+	stepDir := 1
+	if dir < 0 {
+		stepDir = -1
+	}
+	*t = ImageSlideTrack{
+		Active:        true,
+		Dir:           stepDir,
+		Span:          span,
+		PartingSource: partingSource,
+		PartingStart:  partingStart,
+		PartingRadius: partingRadius,
+		StartAt:       now,
+		StartPending:  true,
+		Duration:      LightboxSlideDuration,
+	}
+}
+
+// Reset 彻底清空进行中的切图滑动轨迹。
+func (t *ImageSlideTrack) Reset() { *t = ImageSlideTrack{} }
+
+// Elapsed 返回距离横滑实际起点已经过的时长，并在首个更晚时刻完成首帧延后定锚。
+func (t *ImageSlideTrack) Elapsed(now time.Time) time.Duration {
+	if t == nil || !t.Active || t.Duration <= 0 {
+		return 0
+	}
+	if t.StartPending && now.After(t.StartAt) {
+		t.StartAt = now
+		t.StartPending = false
+	}
+	if !now.After(t.StartAt) {
+		return 0
+	}
+	return now.Sub(t.StartAt)
+}
+
+// Sample 按实时时钟采样当前横滑进度 k∈[0,1]、是否仍在运动及剩余时长。
+func (t *ImageSlideTrack) Sample(now time.Time) (k float32, moving bool, remaining time.Duration) {
+	if t == nil || !t.Active || t.Duration <= 0 {
+		return 1, false, 0
+	}
+	elapsed := t.Elapsed(now)
+	if elapsed <= 0 {
+		return 0, true, t.Duration
+	}
+	if elapsed >= t.Duration {
+		return 1, false, 0
+	}
+	u := float32(elapsed.Seconds() / t.Duration.Seconds())
+	return clamp01(theme.EasePlumeOut(u)), true, t.Duration - elapsed
+}
+
+// SampleOffsets 计算时刻 now 下离场旧图与入场新图各自的横向偏移（DIP）及是否仍在运动。
+func (t *ImageSlideTrack) SampleOffsets(now time.Time) (partingDX, enteringDX float32, moving bool) {
+	if t == nil || !t.Active {
+		return 0, 0, false
+	}
+	k, mov, _ := t.Sample(now)
+	d := float32(t.Dir)
+	return -d * t.Span * k, d * t.Span * (1 - k), mov
+}
+
+// SyncBuild 在视图构建阶段推进横滑状态机并在过渡期内调度落定重建。
+func (t *ImageSlideTrack) SyncBuild(c *ui.Context) bool {
+	if t == nil || !t.Active {
+		return false
+	}
+	_, moving, remaining := t.Sample(c.Now())
+	if !moving {
+		t.Reset()
+		return false
+	}
+	if remaining > 0 {
+		c.After(remaining)
+	}
+	return true
 }

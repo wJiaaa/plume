@@ -18,7 +18,7 @@ import (
 // Host 定义文件预览与交付审核面板所需的最小跨大域回调契约。
 type Host struct {
 	BuildPreviewFileTree               func(c *ui.Context, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette)
-	ConfigureDocumentMarkdownOptions   func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir string)
+	ConfigureDocumentMarkdownOptions   func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir, docText string)
 	NotifyPopoutWindows                func()
 	OpenFilesPanel                     func(c *ui.Context)
 	OpenURL                            func(rawURL, sessionID string, forceExternal bool) error

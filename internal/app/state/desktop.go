@@ -85,12 +85,13 @@ type OverlayUIState struct {
 	focusedPopoutCnt atomic.Int32
 }
 
-// lightboxImage 是全屏看图器中的一张图片（Root 为 workspace 根目录，Data 为可选内联 base64，FromBubble 标明来源）。
+// LightboxImage 是全屏看图器中的一张图片（Root 为 workspace 根目录，Data 为可选内联 base64，FromBubble 标明来源）。
 type LightboxImage struct {
 	Title, Path, Root, Data string
 	FromBubble              bool
-	// OnAttach 当设置回调时，看图器内完成标注会把合成 PNG 直接交回调用方而非写回对话输入框。
-	OnAttach func(rawPNG []byte)
+	OriginRect              ui.Rect
+	OriginRadius            float32
+	OnAttach                func(rawPNG []byte)
 }
 
 type ImageLightboxState struct {

@@ -194,7 +194,7 @@ func (a *view) buildDocumentMarkdown(c *ui.Context, key, text, docDir string, p 
 	opts.WrapCode = true
 	opts.ShareSelection = true
 	opts.Reveal = nil
-	a.configureDocumentMarkdownOptions(c, opts, p, docDir)
+	a.configureDocumentMarkdownOptions(c, opts, p, docDir, text)
 	wrap.Children(func() {
 		markdown.View(c.Key(key+"-md"), text, opts)
 	})

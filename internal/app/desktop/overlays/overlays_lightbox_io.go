@@ -15,6 +15,7 @@ import (
 
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -92,10 +93,122 @@ func WindowOverlayPaneID(c *ui.Context) string {
 // BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口的全屏图片灯箱，并保留常驻 Overlay 节点以确保退场动画完整。
 func BuildPanelWindowLightbox(a *state.App, h *Host, c *ui.Context, p theme.Palette, paneID string) {
 	ui.Overlay(c, func() {})
-	if a == nil || paneID == "" || a.Overlays.Lightbox == nil || len(a.Overlays.Lightbox.Images) == 0 || a.Overlays.Lightbox.PaneID != paneID {
+	if a == nil || paneID == "" {
 		return
 	}
-	(&view{App: a, host: h.orEmpty()}).buildImageLightbox(c, p)
+	(&view{App: a, host: h.orEmpty()}).buildImageLightboxForPane(c, p, paneID)
+}
+
+// lightboxMotionState 在窗口根节点追踪全屏灯箱的 FLIP 打开/关闭飞行状态，保证关闭后仍能流畅飞回缩略图。
+type lightboxMotionState struct {
+	wasOpen    bool
+	openedPtr  *state.ImageLightboxState
+	track      anim.ImageFlightTrack
+	slide      anim.ImageSlideTrack
+	lastImage  state.LightboxImage
+	lastSource ui.ImageSource
+	lastRest   ui.Rect
+	lastScale  float32
+	lastOffX   float32
+	lastOffY   float32
+	origin     anim.ImageFlightRect
+	originIdx  int
+	sourcePath string
+}
+
+func (a *view) resolveLightboxSource(cur state.LightboxImage) (source ui.ImageSource, loading bool) {
+	if cur.Path == "" && cur.Data != "" {
+		source, loading = a.inlineImageSourceState(cur.Data)
+	} else if cur.Root != "" || filepath.IsAbs(cur.Path) {
+		source, loading = a.markdownImageSourceState(cur.Root, cur.Path)
+	} else {
+		var bmp *ui.Bitmap
+		bmp, loading = media.MediaBitmapState(a.App, cur.Path)
+		if bmp == nil {
+			if thumb, _ := media.MediaThumbBitmapState(a.App, cur.Path, state.MediaThumbLargeMax); thumb != nil {
+				bmp = thumb
+			}
+		}
+		source = bmp
+	}
+	if source == nil && !loading && cur.Path != "" && cur.Data != "" {
+		source, loading = a.inlineImageSourceState(cur.Data)
+	}
+	return source, loading
+}
+
+func (a *view) syncLightboxMotion(c *ui.Context, p theme.Palette, paneID string) (st *lightboxMotionState, lb *state.ImageLightboxState, open, reduced bool) {
+	lb = a.Overlays.Lightbox
+	open = lb != nil && len(lb.Images) > 0 && ((paneID == "" && !a.IsPopoutPaneID(lb.PaneID)) || (paneID != "" && lb.PaneID == paneID))
+	st = ui.Local(c.Root(), "lightbox-motion", func() lightboxMotionState { return lightboxMotionState{} })
+	if !open && !st.wasOpen && st.track.Phase == anim.ImageFlightIdle {
+		anim.SetLightboxOwnedSource(c, "")
+		return st, nil, false, p.Reduced
+	}
+	reduced = p.Reduced || a.ReduceMotion(c)
+	if open {
+		if lb.Index < 0 || lb.Index >= len(lb.Images) {
+			lb.Index = 0
+		}
+		if lb.Scale <= 0 {
+			lb.Scale = 1
+		}
+		cur := lb.Images[lb.Index]
+		if !st.wasOpen || st.openedPtr != lb {
+			st.wasOpen = true
+			st.openedPtr = lb
+			st.originIdx = lb.Index
+			st.lastRest = ui.Rect{}
+			st.origin = anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}
+			st.sourcePath = cur.Path
+			st.slide.Reset()
+			st.track.StartOpen(c.Now(), st.origin, anim.LightboxFlightDuration, anim.ImageFlightFallbackEnterDuration, reduced)
+		} else if lb.Index != st.originIdx {
+			st.originIdx = lb.Index
+			st.origin = anim.ImageFlightRect{Rect: cur.OriginRect, Radius: cur.OriginRadius}
+			st.sourcePath = cur.Path
+			st.track.Settle()
+		}
+	} else if st.wasOpen {
+		st.wasOpen = false
+		st.openedPtr = nil
+		st.slide.Reset()
+		var start anim.ImageFlightRect
+		if st.track.Phase == anim.ImageFlightOpening {
+			if curBox, _, _, ok := st.track.SampleVisual(c.Now()); ok && curBox.Valid() {
+				start = curBox
+			}
+		}
+		if !start.Valid() && st.lastRest.W > 0 && st.lastRest.H > 0 {
+			start = anim.TransformedImageRect(st.lastRest, p.RCard, st.lastScale, st.lastOffX, st.lastOffY)
+		}
+		st.track.StartClose(c.Now(), start, st.origin, anim.LightboxFlightDuration, anim.ImageFlightFallbackExitDuration, reduced)
+	}
+	if reduced {
+		st.slide.Reset()
+		if open {
+			st.track.Phase = anim.ImageFlightSettled
+			st.track.StartPending = false
+			st.track.Duration = 0
+		} else {
+			st.track.Reset()
+		}
+	} else {
+		st.track.SyncBuild(c)
+		st.slide.SyncBuild(c)
+	}
+	if !open && st.track.Phase != anim.ImageFlightClosing {
+		st.lastSource = nil
+		st.sourcePath = ""
+		anim.SetLightboxOwnedSource(c, "")
+		return st, nil, false, reduced
+	}
+	if st.origin.Valid() && st.sourcePath != "" {
+		anim.SetLightboxOwnedSource(c, st.sourcePath)
+	} else {
+		anim.SetLightboxOwnedSource(c, "")
+	}
+	return st, lb, open, reduced
 }
 
 func (a *view) readLightboxImageBytes(image state.LightboxImage) ([]byte, error) {
@@ -120,14 +233,6 @@ func (a *view) readLightboxImageBytes(image state.LightboxImage) ([]byte, error)
 		return base64.StdEncoding.DecodeString(image.Data)
 	}
 	return raw, err
-}
-
-// openSingleMarkdownImageLightbox 打开已校验的单张工作区/文档图片灯箱，按窗口上下文自动归属独立会话窗或独立面板窗。
-func (a *view) openSingleMarkdownImageLightbox(c *ui.Context, root, path, title string) {
-	if strings.TrimSpace(path) == "" {
-		return
-	}
-	a.OpenImageLightboxFor(WindowOverlayPaneID(c), []state.LightboxImage{{Title: title, Path: path, Root: root}}, 0)
 }
 
 // openContentImagesLightbox 从一组去重后的会话/工具图片块构造灯箱列表并定位到 index，按窗口上下文自动归属独立窗。

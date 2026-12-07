@@ -119,7 +119,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		BuildPreviewFileTree: func(c *ui.Context, keyPrefix string, st *state.FilesPanelState, openPath string, onPick func(path string), p theme.Palette) {
 			panelfiles.BuildPreviewFileTree(&a.App, &a.filesHost, c, keyPrefix, st, openPath, onPick, p)
 		},
-		ConfigureDocumentMarkdownOptions: func(_ *ui.Context, _ *markdown.Options, _ theme.Palette, _ string) {},
+		ConfigureDocumentMarkdownOptions: func(_ *ui.Context, _ *markdown.Options, _ theme.Palette, _, _ string) {},
 		NotifyPopoutWindows:              func() {},
 		OpenFilesPanel:                   func(c *ui.Context) { panelfiles.OpenFilesPanel(&a.App, &a.filesHost, c) },
 		PlumeEditorTheme:                 plumeEditorTheme,

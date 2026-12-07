@@ -19,7 +19,7 @@ import (
 
 // configureDocumentMarkdownOptions 专供文件面板 Markdown 预览使用：保留代码块、表格、折叠块与相对图片，
 // 但刻意不注册 CodeLink / LinkIcon / FileLink（避免把对话行内代码文件签画进普通 Markdown 文件里）。
-func (a *view) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir string) {
+func (a *view) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir, docText string) {
 	msgs := locales.In(c.Locale())
 	svc := c.Services()
 	opts.StripEmoji = false
@@ -78,11 +78,17 @@ func (a *view) configureDocumentMarkdownOptions(c *ui.Context, opts *markdown.Op
 			svc.OpenURL(rawURL)
 			return
 		}
+		if a.host.OpenDocumentMarkdownImageLightbox != nil && strings.TrimSpace(docText) != "" {
+			a.host.OpenDocumentMarkdownImageLightbox(c, docDir, docText, rawURL, title)
+			return
+		}
 		resolved, err := markdown.LocalFileImagePath(docDir, rawURL, validate)
 		if err != nil {
 			return
 		}
-		a.host.OpenSingleMarkdownImageLightbox(c, docDir, resolved, title)
+		if a.host.OpenSingleMarkdownImageLightbox != nil {
+			a.host.OpenSingleMarkdownImageLightbox(c, docDir, resolved, title)
+		}
 	}
 	opts.OpenImage = func(info markdown.ImageInfo) {
 		title := info.Title

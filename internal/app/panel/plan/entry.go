@@ -12,7 +12,7 @@ import (
 
 // Host 定义计划面板所需的最小跨大域回调契约。
 type Host struct {
-	ConfigureDocumentMarkdownOptions   func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir string)
+	ConfigureDocumentMarkdownOptions   func(c *ui.Context, opts *markdown.Options, p theme.Palette, docDir, docText string)
 	NotifyPopoutWindows                func()
 	PlumeEditorTheme                   func(p theme.Palette, bg ui.Color) *editor.Theme
 	ReplyMarkdownTheme                 func(p theme.Palette) *markdown.Theme

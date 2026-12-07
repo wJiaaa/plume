@@ -160,9 +160,7 @@ func (a *view) buildGlobalOverlays(c *ui.Context, p theme.Palette, drawerTop flo
 	if a.SkinStudio.SaveDialogOpen || a.SkinStudio.ImportDialogOpen || a.SkinStudio.RemoveConfirm != nil {
 		callOverlay(b.BuildSkinStudioDialogs, c, p)
 	}
-	if a.Overlays.Lightbox != nil && len(a.Overlays.Lightbox.Images) > 0 && !a.IsPopoutPaneID(a.Overlays.Lightbox.PaneID) {
-		a.buildImageLightbox(c, p)
-	}
+	a.buildImageLightboxForPane(c, p, "")
 	if host.Annotate != nil && deskannotate.HasOpen(host.Annotate) {
 		deskannotate.BuildOverlay(a.App, host.Annotate, c, p)
 	}
@@ -240,9 +238,7 @@ func (a *view) buildSessionWindowOverlays(c *ui.Context, p theme.Palette, cp *st
 			callOverlay(b.BuildSessionDeleteDialog, c, p)
 		}
 	}
-	if a.Overlays.Lightbox != nil && len(a.Overlays.Lightbox.Images) > 0 && a.Overlays.Lightbox.PaneID == cp.ID {
-		a.buildImageLightbox(c, p)
-	}
+	a.buildImageLightboxForPane(c, p, cp.ID)
 }
 
 func (v *ctxPopoverView) renderMemoryFilesSegment(c *ui.Context, segTokens int) {

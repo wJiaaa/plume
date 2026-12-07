@@ -198,7 +198,7 @@ func (a *view) buildPlanPane(c *ui.Context, tab *state.PanelTab, p theme.Palette
 			if st.FilePath != "" {
 				docDir = filepath.Dir(st.FilePath)
 			}
-			a.host.ConfigureDocumentMarkdownOptions(c, mdOpts, p, docDir)
+			a.host.ConfigureDocumentMarkdownOptions(c, mdOpts, p, docDir, st.Markdown)
 		}
 
 		var docEl ui.Element

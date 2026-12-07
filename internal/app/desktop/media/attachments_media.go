@@ -1,4 +1,4 @@
-// attachments_media.go 实现 session-media 缩略图生成（800px / 128px，跳过 GIF）、原子文件写入、媒体孤儿 GC 与回复正文多图灯箱采集。
+// attachments_media.go 实现 session-media 缩略图生成（800px / 128px，跳过 GIF）、原子文件写入与媒体/临时目录孤儿 GC。
 package media
 
 import (
@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo/ui/markdown/parser"
 	"golang.org/x/image/draw"
 
 	"plume/internal/app/state"
@@ -254,94 +253,4 @@ func (a *view) forgetSessionScratchAsync(ids ...string) {
 			}
 		}
 	}()
-}
-
-// openMarkdownImageLightbox 打开回复正文内点击的本地图片灯箱，按显式会话定位同消息全部本地图并归属至触发窗格。
-func (a *view) openMarkdownImageLightbox(sessionID, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
-	resolvedClicked, ok := ResolveMarkdownLocalImagePath(a.App, cwd, clickedDest)
-	if !ok {
-		return
-	}
-	var images []state.LightboxImage
-	startIdx := 0
-	var targetView *state.SessionView
-	if sessionID != "" {
-		targetView = a.Views[sessionID]
-	}
-	if targetView == nil {
-		targetView = a.CurrentView()
-	}
-	if targetView != nil && msgID > 0 {
-		for _, msg := range targetView.Messages {
-			if msg.Id == msgID {
-				images = a.collectMessageMarkdownImages(cwd, msg.Text)
-				break
-			}
-		}
-	}
-	found := false
-	for i, img := range images {
-		if filepath.Clean(img.Path) == filepath.Clean(resolvedClicked) {
-			startIdx = i
-			found = true
-			break
-		}
-	}
-	if !found {
-		title := strings.TrimSpace(clickedAlt)
-		if title == "" {
-			title = filepath.Base(resolvedClicked)
-		}
-		images = []state.LightboxImage{{Title: title, Path: resolvedClicked, Root: cwd}}
-		startIdx = 0
-	}
-	a.OpenImageLightboxFor(paneID, images, startIdx)
-}
-
-// collectMessageMarkdownImages 从单条回复 Markdown 文本中按顺序采集所有非链接嵌套的独立本地图片。
-func (a *view) collectMessageMarkdownImages(cwd, mdText string) []state.LightboxImage {
-	if strings.TrimSpace(mdText) == "" {
-		return nil
-	}
-	doc := parser.Parse(mdText)
-	var out []state.LightboxImage
-	seen := map[string]bool{}
-	for i := 0; i < doc.Len(); i++ {
-		if doc.Block(i).Kind != parser.Paragraph {
-			continue
-		}
-		in := doc.Inlines(i)
-		// 与 markdown.imagesOnly 保持一致：仅独立图片段落进灯箱；超链接包裹的图片仍走链接跳转。
-		onlyImages, hasImg := true, false
-		for k := 0; k < len(in); k = in[k].Next {
-			switch in[k].Kind {
-			case parser.Image:
-				hasImg = true
-			case parser.SoftBreak, parser.LineBreak:
-			case parser.Text:
-				onlyImages = onlyImages && strings.TrimSpace(in[k].Text) == ""
-			default:
-				onlyImages = false
-			}
-		}
-		if !onlyImages || !hasImg {
-			continue
-		}
-		for k := 0; k < len(in); k = in[k].Next {
-			if in[k].Kind != parser.Image {
-				continue
-			}
-			abs, ok := ResolveMarkdownLocalImagePath(a.App, cwd, in[k].Dest)
-			if !ok || seen[abs] {
-				continue
-			}
-			seen[abs] = true
-			title := strings.TrimSpace(parser.PlainText(in[k+1 : in[k].Next]))
-			if title == "" {
-				title = filepath.Base(abs)
-			}
-			out = append(out, state.LightboxImage{Title: title, Path: abs, Root: cwd})
-		}
-	}
-	return out
 }

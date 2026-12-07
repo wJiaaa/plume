@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	deskannotate "plume/internal/app/desktop/annotate"
+	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/core/llm"
@@ -164,7 +165,15 @@ func NotificationEntries(a *state.App, h *Host, m locales.Messages, p theme.Pale
 
 // OpenSingleMarkdownImageLightbox 打开单张工作区/文档图片灯箱，自动识别当前窗口的独立窗格归属。
 func OpenSingleMarkdownImageLightbox(a *state.App, c *ui.Context, root, path, title string) {
-	(&view{App: a}).openSingleMarkdownImageLightbox(c, root, path, title)
+	if a == nil || path == "" {
+		return
+	}
+	a.OpenImageLightboxFor(WindowOverlayPaneID(c), []state.LightboxImage{{Title: title, Path: path, Root: root}}, 0)
+}
+
+// OpenDocumentMarkdownImageLightbox 打开文档预览 Markdown 内点击的本地图片灯箱，收集整篇文档的全部本地图片以支持左右切换。
+func OpenDocumentMarkdownImageLightbox(a *state.App, c *ui.Context, root, docText, clickedDest, clickedAlt string) {
+	media.OpenMarkdownLocalImageLightbox(a, WindowOverlayPaneID(c), root, docText, clickedDest, clickedAlt)
 }
 
 // OpenContentImagesLightbox 以灯箱预览消息内容块中的图片集合。

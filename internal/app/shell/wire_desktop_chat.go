@@ -88,6 +88,9 @@ func (a *app) wireChatHosts() {
 		OpenMarkdownImageLightbox: func(sid, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
 			deskmedia.OpenMarkdownImageLightbox(s, sid, paneID, cwd, msgID, clickedDest, clickedAlt)
 		},
+		OpenDocumentMarkdownImageLightbox: func(c *ui.Context, root, docText, clickedDest, clickedAlt string) {
+			deskoverlays.OpenDocumentMarkdownImageLightbox(s, c, root, docText, clickedDest, clickedAlt)
+		},
 		OpenSingleMarkdownImageLightbox: bind4(s, deskoverlays.OpenSingleMarkdownImageLightbox),
 		OpenURL:                         a.openURL,
 		RecordNativeUIDiagnostic: func(sid, blockKey, message string) {

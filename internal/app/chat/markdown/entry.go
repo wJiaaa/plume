@@ -17,18 +17,19 @@ import (
 type Host struct {
 	FileLink *filelink.Host
 
-	DismissChoiceCard               func(sessionID, cardKey string)
-	OpenFilePreviewAtLine           func(c *ui.Context, filePath string, line int)
-	OnPluginCodeBlockRendered       func(paneID, blockID string)
-	OpenMarkdownImageLightbox       func(sessionID, paneID, cwd string, msgID int, clickedDest, clickedAlt string)
-	OpenSingleMarkdownImageLightbox func(c *ui.Context, root, path, title string)
-	OpenURL                         func(rawURL, sessionID string, forceExternal bool) error
-	RecordNativeUIDiagnostic        func(sessionID, blockKey, message string)
-	RunCommandInTerminal            func(c *ui.Context, raw string)
-	SaveNativeUIState               func(sessionID, blockKey string, stateJSON json.RawMessage)
-	SendChoiceCardMessage           func(c *ui.Context, cardKey, text string)
-	SendChoiceCardMessageFor        func(c *ui.Context, sessionID, cardKey, text string)
-	SendNativeUIMessage             func(c *ui.Context, sessionID, blockKey, displayText, modelText string) bool
+	DismissChoiceCard                 func(sessionID, cardKey string)
+	OpenFilePreviewAtLine             func(c *ui.Context, filePath string, line int)
+	OnPluginCodeBlockRendered         func(paneID, blockID string)
+	OpenMarkdownImageLightbox         func(sessionID, paneID, cwd string, msgID int, clickedDest, clickedAlt string)
+	OpenDocumentMarkdownImageLightbox func(c *ui.Context, root, docText, clickedDest, clickedAlt string)
+	OpenSingleMarkdownImageLightbox   func(c *ui.Context, root, path, title string)
+	OpenURL                           func(rawURL, sessionID string, forceExternal bool) error
+	RecordNativeUIDiagnostic          func(sessionID, blockKey, message string)
+	RunCommandInTerminal              func(c *ui.Context, raw string)
+	SaveNativeUIState                 func(sessionID, blockKey string, stateJSON json.RawMessage)
+	SendChoiceCardMessage             func(c *ui.Context, cardKey, text string)
+	SendChoiceCardMessageFor          func(c *ui.Context, sessionID, cardKey, text string)
+	SendNativeUIMessage               func(c *ui.Context, sessionID, blockKey, displayText, modelText string) bool
 }
 
 func (h *Host) orEmpty() *Host {
@@ -51,8 +52,8 @@ func BuildDocumentMarkdown(a *state.App, h *Host, c *ui.Context, key, text, docD
 	(&view{App: a, host: h.orEmpty()}).buildDocumentMarkdown(c, key, text, docDir, p)
 }
 
-func ConfigureDocumentMarkdownOptions(a *state.App, h *Host, c *ui.Context, opts *markdown.Options, p theme.Palette, docDir string) {
-	(&view{App: a, host: h.orEmpty()}).configureDocumentMarkdownOptions(c, opts, p, docDir)
+func ConfigureDocumentMarkdownOptions(a *state.App, h *Host, c *ui.Context, opts *markdown.Options, p theme.Palette, docDir, docText string) {
+	(&view{App: a, host: h.orEmpty()}).configureDocumentMarkdownOptions(c, opts, p, docDir, docText)
 }
 
 func ConfigureMarkdownOptions(a *state.App, h *Host, c *ui.Context, opts *markdown.Options, p theme.Palette, cwd string, msgID int) {

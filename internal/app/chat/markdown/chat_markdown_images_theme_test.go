@@ -65,7 +65,7 @@ func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 	var replyOpts, docOpts uimd.Options
 	tt := ui.NewTester(func(c *ui.Context) {
 		v.configureMarkdownOptionsForSession(c, &replyOpts, p, t.TempDir(), "s1", 1, KindReply)
-		v.configureDocumentMarkdownOptions(c, &docOpts, p, t.TempDir())
+		v.configureDocumentMarkdownOptions(c, &docOpts, p, t.TempDir(), "")
 	}, 400, 200)
 	tt.Frame()
 	if replyOpts.AllowsRemoteImages() {
@@ -154,5 +154,47 @@ func TestCodeStylePreferencesConsumedByMarkdownTheme(t *testing.T) {
 	}
 	if thOn.CodeBackground == bgOff && thOn.CodeBlockBorder == borderOff {
 		t.Fatalf("开启 InlineCodeBorder 后行内代码/代码框边界视觉配置应生效")
+	}
+}
+
+func TestDocumentMarkdownOptionsOpensMultiImageLightboxForLocalImages(t *testing.T) {
+	dir := t.TempDir()
+	docMd := "# 图集\n\n![图一](a.svg)\n\n正文混排 ![图二](b.svg) 说明\n\n![远程图](https://example.com/r.svg)\n"
+	if err := os.WriteFile(filepath.Join(dir, "a.svg"), []byte(testSampleSVG), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.svg"), []byte(testSampleSVG), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotRoot, gotText, gotDest, gotAlt string
+	var openedURL string
+	v := &view{
+		App: &state.App{},
+		host: &Host{
+			OpenDocumentMarkdownImageLightbox: func(_ *ui.Context, root, text, dest, alt string) {
+				gotRoot, gotText, gotDest, gotAlt = root, text, dest, alt
+			},
+			OpenURL: func(rawURL, _ string, _ bool) error {
+				openedURL = rawURL
+				return nil
+			},
+		},
+	}
+	p := kit.PlumePalette(false, ui.Hex("#3b82f6"), 0)
+	var docOpts uimd.Options
+	tt := ui.NewTester(func(c *ui.Context) {
+		v.configureDocumentMarkdownOptions(c, &docOpts, p, dir, docMd)
+	}, 400, 200)
+	tt.Frame()
+
+	docOpts.OpenImage(uimd.ImageInfo{URL: "b.svg", Alt: "图二"})
+	if gotRoot != dir || gotText != docMd || gotDest != "b.svg" || gotAlt != "图二" {
+		t.Fatalf("文档预览点击本地图应携带完整文档正文走多图灯箱：root=%q dest=%q alt=%q textLen=%d", gotRoot, gotDest, gotAlt, len(gotText))
+	}
+
+	docOpts.OpenImage(uimd.ImageInfo{URL: "https://example.com/r.svg", Alt: "远程图"})
+	if openedURL != "" && openedURL != "https://example.com/r.svg" {
+		t.Fatalf("文档预览点击远程图不应走错 URL：got=%q", openedURL)
 	}
 }

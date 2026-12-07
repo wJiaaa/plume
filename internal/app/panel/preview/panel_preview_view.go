@@ -260,7 +260,7 @@ func (a *view) buildPreviewPane(c *ui.Context, tab *state.PanelTab, p theme.Pale
 				st.Md.ShareSelection = true
 				st.Md.Reveal = nil
 				if a.host.ConfigureDocumentMarkdownOptions != nil {
-					a.host.ConfigureDocumentMarkdownOptions(c, &st.Md, p, filepath.Dir(st.Path))
+					a.host.ConfigureDocumentMarkdownOptions(c, &st.Md, p, filepath.Dir(st.Path), st.Text)
 				}
 				layout.NativeScroll(c, p, fmt.Sprintf("prev-md-scroll-%d", tab.Id), &st.ScrollState, layout.NativeScrollOptions{
 					Reduced:     a.ReduceMotion(c),
