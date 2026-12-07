@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -248,7 +249,7 @@ func compileDesktopFixture(t *testing.T) ([]byte, string, string) {
 }
 
 func desktopTestPalette() pluginsurface.Palette {
-	return theme.Compute(false, ui.Hex("#339cff"), 0.6)
+	return theme.Compute(false, s.Hex("#339cff"), 0.6)
 }
 
 func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testing.T) {
@@ -349,8 +350,8 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 
 	var (
 		actionRPCs  atomic.Int64
-		streamText  string
-		chatScroll  ui.ScrollState
+		streamText  = ui.NewSignal("")
+		chatScroll  = ui.NewScrollState()
 		surfaceStat = pluginsurface.NewState(func(owner, generation string, ev uischema.ActionEvent) error {
 			actionRPCs.Add(1)
 			return rt.OnAction(owner, generation, ev)
@@ -359,15 +360,15 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 	rt.Attach(surfaceStat.SetSurfaces)
 
 	pal := desktopTestPalette()
-	tester := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(pal.Shell)
-		ui.Column(c.Key("desktop-plugin-root")).Fill().Children(func() {
-			ui.Scroll(c.Key("desktop-chat-scroll")).Grow(1).MinHeight(0).FillWidth().TrackScroll(&chatScroll).Children(func() {
-				ui.Column(c).Padding(16, 16, 16, 16).Children(func() {
-					ui.Text(c, streamText).FontSize(14).TextColor(pal.Ink)
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(pal.Shell))
+		ui.Column().Key("desktop-plugin-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.ScrollView().Key("desktop-chat-scroll").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).TrackScroll(chatScroll).Children(func() {
+				ui.Column().Style(s.Padding(16)).Children(func() {
+					ui.Text(streamText).Style(s.FontSize(14), s.TextColor(pal.Ink))
 				})
 			})
-			surfaceStat.BuildSlot(c, pal, uischema.SlotComposerAbove)
+			surfaceStat.BuildSlot(pal, uischema.SlotComposerAbove)
 		})
 	}, 1240, 760)
 	tester.Frame()
@@ -438,7 +439,7 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 		for i := 1; i <= 5; i++ {
 			part := fmt.Sprintf("流式片段%d ", i)
 			enqueueWindowUpdate(func() {
-				streamText += part
+				streamText.Set(streamText.Peek() + part)
 			})
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -446,10 +447,9 @@ func TestDesktopPluginProductionDenyAndEndToEndCoalescingNonBlockingUI(t *testin
 
 	for i := 0; i < 8; i++ {
 		drainWindowUpdates()
-		tester.Move(float32(500+i*15), float32(300+i*10))
-		tester.Scroll(600, 320, 0, -40)
+		tester.MoveTo(ui.Point{X: float32(500 + i*15), Y: float32(300 + i*10)})
+		tester.Scroll(ui.Point{X: 600, Y: 320}, 0, -40)
 		tester.Advance(16 * time.Millisecond)
-		tester.Frame()
 		time.Sleep(5 * time.Millisecond)
 	}
 	<-streamDone
