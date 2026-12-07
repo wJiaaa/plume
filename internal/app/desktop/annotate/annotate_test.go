@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -51,11 +52,20 @@ func TestBubbleImageAnnotateInsertsIntoComposer(t *testing.T) {
 	sess.Doc.AddItem(eng.Item{Kind: eng.ToolRect, Start: eng.Point{X: 4, Y: 4}, End: eng.Point{X: 40, Y: 30}})
 
 	// 验证真渲染不 panic
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
-	tester := ui.NewTester(func(c *ui.Context) {
-		BuildOverlay(app, h, c, p)
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
+	tester := ui.NewTester(func() {
+		BuildOverlay(app, h, p)
 	}, 900, 640)
 	tester.Frame()
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tester.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
 
 	// 提交气泡内标注 -> 必须以「标注图.png」回填至输入框附件
 	m := locales.In("zh-Hans")
@@ -181,20 +191,15 @@ func TestAnnotateTextBoxDeleteCmdZAndApplyComposerDraft(t *testing.T) {
 	added := sess.Doc.AddItem(eng.Item{Kind: eng.ToolText, Text: "标注文字", TextWidth: 120, Start: eng.Point{X: 10, Y: 10}})
 	sess.Doc.SelectedID = added.ID
 
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
-	focusInput := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		BuildOverlay(app, h, c, p)
-		if focusInput {
-			focusInput = false
-			sess.Canvas.TextHandle.Focus(c)
-		}
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
+	tester := ui.NewTester(func() {
+		BuildOverlay(app, h, p)
 	}, 900, 640)
 	tester.Frame()
 
 	// 1. 聚焦文字输入框（编字态）：Cmd+Z 必须放行给输入框，不得触发 Doc.Undo() 误删整个文字框。
-	focusInput = true
-	tester.Frame()
+	sess.Canvas.SyncTextSelection(sess.Doc)
+	sess.Canvas.FocusText()
 	tester.Frame()
 	tester.Key(ui.Cmd, ui.KeyZ)
 	tester.Frame()
@@ -203,10 +208,10 @@ func TestAnnotateTextBoxDeleteCmdZAndApplyComposerDraft(t *testing.T) {
 	}
 
 	// 2. 非聚焦输入框态选中文字框：按 Delete 应删除该文字框并清理 EditingTextID。
-	sess.Canvas.TextHandle.CancelFocus(nil)
-	tester.ClickAt(4, 4)
+	sess.Canvas.BlurText()
+	tester.ClickAt(ui.Point{X: 4, Y: 4})
 	tester.Frame()
-	tester.KeyDown(ui.KeyDelete)
+	tester.Key(0, ui.KeyDelete)
 	tester.Frame()
 	if len(sess.Doc.Items) != 0 || sess.Canvas.EditingTextID != 0 {
 		t.Fatalf("选中文字框且未聚焦输入框时按 Delete 应删除文字框：items=%d editing=%d", len(sess.Doc.Items), sess.Canvas.EditingTextID)
@@ -251,9 +256,9 @@ func TestOpenWithCallbackDeliversPNGWithoutTouchingComposer(t *testing.T) {
 	sess.Doc.AddItem(eng.Item{Kind: eng.ToolRect, Color: eng.PresetColors[0], StrokeWidth: 4, Start: eng.Point{X: 4, Y: 4}, End: eng.Point{X: 40, Y: 30}})
 
 	m := locales.In("zh-Hans")
-	p := theme.Compute(false, ui.RGB(59, 130, 246), 0.6)
-	tester := ui.NewTester(func(c *ui.Context) {
-		BuildOverlay(app, h, c, p)
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
+	tester := ui.NewTester(func() {
+		BuildOverlay(app, h, p)
 	}, 900, 640)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

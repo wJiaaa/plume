@@ -54,52 +54,63 @@ func buildToolbarLabels(m locales.Messages) eng.ToolbarLabels {
 	}
 }
 
-// handleModalShortcuts 处理看图器标注浮层的分层 Esc、Undo/Redo、删除选中与方向键微调；返回 true 表示应关闭弹窗。
-func handleModalShortcuts(c *ui.Context, backdrop ui.Element, sess *Session) bool {
-	textInputFocused := sess.Canvas.EditingTextID != 0 && sess.Canvas.TextHandle.Focused(c)
-	if backdrop.OverlayShortcut(0, ui.KeyEscape) {
-		if textInputFocused {
+// registerModalShortcuts 注册看图器标注浮层的分层 Esc、Undo/Redo、删除选中与方向键微调快捷键。
+func registerModalShortcuts(h *Host, sess *Session) {
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if sess.Canvas.TextFocused() {
 			sess.Canvas.FlushText(sess.Doc)
-			sess.Canvas.TextHandle.CancelFocus(c)
-			return false
+			sess.Canvas.BlurText()
+			return
 		}
 		if sess.Doc.SelectedID != 0 {
 			sess.Doc.SelectedID = 0
 			sess.Canvas.SyncTextSelection(sess.Doc)
-			return false
+			return
 		}
-		return true
-	}
-	if textInputFocused {
-		return false
-	}
-	if backdrop.OverlayShortcut(ui.Cmd|ui.Shift, ui.KeyZ) || backdrop.OverlayShortcut(ui.Ctrl, ui.KeyY) {
+		Close(h)
+	})
+	redo := func() {
+		if sess.Canvas.TextFocused() {
+			return
+		}
 		if sess.Doc.Redo() {
 			sess.Canvas.SyncTextSelection(sess.Doc)
 		}
-	} else if backdrop.OverlayShortcut(ui.Cmd, ui.KeyZ) {
+	}
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, redo)
+	ui.Shortcut(ui.Ctrl, ui.KeyY, redo)
+	ui.Shortcut(ui.Cmd, ui.KeyZ, func() {
+		if sess.Canvas.TextFocused() {
+			return
+		}
 		if sess.Doc.Undo() {
 			sess.Canvas.SyncTextSelection(sess.Doc)
 		}
-	}
-	if backdrop.OverlayShortcut(0, ui.KeyDelete) || backdrop.OverlayShortcut(0, ui.KeyBackspace) {
+	})
+	del := func() {
+		if sess.Canvas.TextFocused() {
+			return
+		}
 		if sess.Doc.DeleteSelected() && sess.Doc.FindItem(sess.Canvas.EditingTextID) == nil {
 			sess.Canvas.EditingTextID = 0
 		}
 	}
-	nudge := 1.0
-	if c.Modifiers()&ui.Shift != 0 {
-		nudge = 10.0
+	ui.Shortcut(0, ui.KeyDelete, del)
+	ui.Shortcut(0, ui.KeyBackspace, del)
+	nudge := func(dx, dy float64) func() {
+		return func() {
+			if sess.Canvas.TextFocused() {
+				return
+			}
+			sess.Doc.NudgeSelected(dx, dy)
+		}
 	}
-	switch {
-	case backdrop.OverlayShortcut(0, ui.KeyLeft) || backdrop.OverlayShortcut(ui.Shift, ui.KeyLeft):
-		sess.Doc.NudgeSelected(-nudge, 0)
-	case backdrop.OverlayShortcut(0, ui.KeyRight) || backdrop.OverlayShortcut(ui.Shift, ui.KeyRight):
-		sess.Doc.NudgeSelected(nudge, 0)
-	case backdrop.OverlayShortcut(0, ui.KeyUp) || backdrop.OverlayShortcut(ui.Shift, ui.KeyUp):
-		sess.Doc.NudgeSelected(0, -nudge)
-	case backdrop.OverlayShortcut(0, ui.KeyDown) || backdrop.OverlayShortcut(ui.Shift, ui.KeyDown):
-		sess.Doc.NudgeSelected(0, nudge)
-	}
-	return false
+	ui.Shortcut(0, ui.KeyLeft, nudge(-1, 0))
+	ui.Shortcut(ui.Shift, ui.KeyLeft, nudge(-10, 0))
+	ui.Shortcut(0, ui.KeyRight, nudge(1, 0))
+	ui.Shortcut(ui.Shift, ui.KeyRight, nudge(10, 0))
+	ui.Shortcut(0, ui.KeyUp, nudge(0, -1))
+	ui.Shortcut(ui.Shift, ui.KeyUp, nudge(0, -10))
+	ui.Shortcut(0, ui.KeyDown, nudge(0, 1))
+	ui.Shortcut(ui.Shift, ui.KeyDown, nudge(0, 10))
 }

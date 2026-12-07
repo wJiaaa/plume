@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -13,7 +14,32 @@ import (
 type Host struct {
 	ApplyComposerDraft func(sessionID, text string, appendMode bool, attachPaths []string)
 
-	session *Session
+	session    *Session
+	sessionSig *ui.Signal[*Session]
+	app        *state.App
+}
+
+func (h *Host) ensureSignal() *ui.Signal[*Session] {
+	if h.sessionSig == nil {
+		h.sessionSig = ui.NewSignal(h.session)
+	}
+	return h.sessionSig
+}
+
+func (h *Host) setSession(a *state.App, sess *Session) {
+	if h == nil {
+		return
+	}
+	if a != nil {
+		h.app = a
+	}
+	h.session = sess
+	if h.sessionSig != nil {
+		h.sessionSig.Set(sess)
+	}
+	if h.app != nil {
+		h.app.Signals.Notify(kit.DomainOverlays)
+	}
 }
 
 func (h *Host) orEmpty() *Host {
@@ -41,7 +67,7 @@ func Close(h *Host) {
 	if h == nil {
 		return
 	}
-	h.session = nil
+	h.setSession(nil, nil)
 }
 
 // Open 读取目标图片并打开看图器标注模态浮层。
@@ -70,6 +96,6 @@ func CommitSaveAs(a *state.App, h *Host, m locales.Messages) error {
 }
 
 // BuildOverlay 渲染全屏深色标注模态浮层（严禁同时检查 PressedOutside 与 backdrop.Pressed）。
-func BuildOverlay(a *state.App, h *Host, c *ui.Context, p theme.Palette) {
-	buildOverlay(a, h, c, p)
+func BuildOverlay(a *state.App, h *Host, p theme.Palette) {
+	buildOverlay(a, h, p)
 }
