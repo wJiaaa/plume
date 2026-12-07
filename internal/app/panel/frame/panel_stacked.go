@@ -69,14 +69,24 @@ func BuildMainStageLayout(a *state.App, h *Host, c *ui.Context, p theme.Palette,
 		}
 	}
 
+	var stackGap float32
+	if showPanel {
+		stackGap = float32(math.Round(float64(paneStackedGap * max(float32(0), 1-maxProgress))))
+	}
+	chatStageH := stageH
+	if stacked {
+		if maxProgress > 0 && baseChatH > 0 {
+			chatStageH = baseChatH
+		} else if showPanel {
+			chatStageH = max(float32(0), stageH-shownH-stackGap)
+		}
+	}
+
 	host := ui.Box(c.Key("single-stacked-host")).Grow(1).MinWidth(0).FillHeight()
 	host.Children(func() {
 		col := ui.Column(c.Key("single-stacked-col")).Fill()
-		if showPanel {
-			gap := float32(math.Round(float64(paneStackedGap * max(float32(0), 1-maxProgress))))
-			if gap > 0 {
-				col.Gap(gap)
-			}
+		if stackGap > 0 {
+			col.Gap(stackGap)
 		}
 		col.Children(func() {
 			chatClip := ui.Row(c.Key("single-stacked-chat")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Stretch)
@@ -94,7 +104,10 @@ func BuildMainStageLayout(a *state.App, h *Host, c *ui.Context, p theme.Palette,
 				} else {
 					chatInner.Grow(1).MinHeight(0)
 				}
+				prevStageH := a.ChatSplit.StageH
+				a.ChatSplit.StageH = chatStageH
 				chatInner.Children(chatContent)
+				a.ChatSplit.StageH = prevStageH
 			})
 			if showPanel {
 				bodyH := max(float32(0), kit.SplitShellWidth(targetH, 1)-1)

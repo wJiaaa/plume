@@ -16,9 +16,10 @@ import (
 // chatSplitState 跟踪分栏开合动画的列宽缓存以及当前帧对话列净宽。
 type ChatSplitState struct {
 	ColumnSig [6]float32
-	// stageW 是当前帧对话主区的实际布局宽（主区扣除侧栏、面板与插件停靠区后的净宽），
-	// 让消息流和输入框当帧就拿到准确留白，不必滞后一帧读 Bounds()。
+	// StageW/StageH 是当前帧对话主区的实际布局宽高（扣除侧栏、顶栏、堆叠面板与停靠区后的净尺寸），
+	// 让消息流、欢迎页与输入框首帧即拿到准确尺寸，不必滞后一帧读 Bounds()。
 	StageW float32
+	StageH float32
 	// Share 记录当前内存态分屏左屏占比（仅用于同帧布局签名检测，不持久化落盘）。
 	Share float32
 }

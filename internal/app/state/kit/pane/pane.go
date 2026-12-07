@@ -36,6 +36,7 @@ type ChatPane struct {
 	History             []string
 	HistoryIdx          int
 	StageW              float32
+	StageH              float32
 	PaneHandle          ui.Handle
 	PaneRect            ui.Rect
 	TitleMenuHandle     ui.Handle

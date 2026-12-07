@@ -114,3 +114,39 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 		t.Fatalf("empty welcome line should stay clean without legacy fallback, texts=%q", tester.Texts())
 	}
 }
+
+func TestWelcomeFirstFrameComposerDoesNotCollapse(t *testing.T) {
+	app := &state.App{
+		Models:   []state.ComposerModel{{Id: "m1", Name: "TestModel"}},
+		ModelIdx: 0,
+	}
+	app.ChatSplit.StageH = 680
+
+	p := theme.Compute(true, ui.RGB(59, 130, 246), 0.6)
+	var paintedYs []float32
+	host := &Host{
+		BuildComposer: func(c *ui.Context, _ theme.Palette, _ bool) {
+			box := ui.Box(c.Key("test-composer")).FillWidth().Height(86)
+			box.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+				paintedYs = append(paintedYs, r.Y)
+			})
+		},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		BuildWelcome(app, host, c, p)
+	}, 900, 680)
+	tester.Frame()
+
+	if len(paintedYs) == 0 {
+		t.Fatal("expected composer box to paint on mount")
+	}
+	firstY := paintedYs[0]
+	lastY := paintedYs[len(paintedYs)-1]
+	if math.Abs(float64(firstY-lastY)) > 1.0 {
+		t.Fatalf("welcome composer jumped on first frame: firstY=%.1f lastY=%.1f all=%v", firstY, lastY, paintedYs)
+	}
+	if firstY < 260 {
+		t.Fatalf("welcome composer collapsed near top on first frame: firstY=%.1f", firstY)
+	}
+}

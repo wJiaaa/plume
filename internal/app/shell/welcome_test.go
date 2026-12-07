@@ -7,14 +7,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 	chatcomposer "plume/internal/app/chat/composer"
 	chatrun "plume/internal/app/chat/running"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -493,4 +496,117 @@ func TestWelcomeExternalWelcomeLineSlotAndToggle(t *testing.T) {
 	if h.tester.HasText(wantLine) || h.tester.HasText("想聊点什么？") {
 		t.Fatalf("移除外部 welcome_line 后不应再显示文案或旧副标题，画面上是 %q", h.tester.Texts())
 	}
+}
+
+func TestWelcomeComposerFirstFrameNoVerticalJump(t *testing.T) {
+	runCase := func(name, reduceMotion string, setup func(h *harness), trigger func(h *harness)) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.app.setGateway(testGateway)
+			h.app.Prefs.Theme = string(mygo.ThemeDark)
+			h.app.Prefs.ReduceMotion = reduceMotion
+
+			var (
+				recording bool
+				paintedYs []float32
+			)
+			h.tester = ui.NewTester(func(c *ui.Context) {
+				h.app.view(c)
+				if !recording || h.app.CurrentID != "" || h.app.AgentRuntime.SidebarNav.IsExtensions() || h.app.Overlays.ActivePluginRailPage != "" {
+					return
+				}
+				if card := c.Resolve(h.app.Composer.ComposerHandle); card.Valid() {
+					card.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+						paintedYs = append(paintedYs, r.Y)
+					})
+				}
+			}, 1384, 860)
+			h.tester.SetDark(true)
+			h.settle()
+
+			recording = true
+			h.tester.Frame()
+			recording = false
+			if len(paintedYs) == 0 {
+				t.Fatal("稳态欢迎页未绘制输入框卡片")
+			}
+			steadyY := paintedYs[len(paintedYs)-1]
+			paintedYs = nil
+
+			if setup != nil {
+				setup(h)
+				h.settle()
+			}
+
+			recording = true
+			trigger(h)
+			recording = false
+
+			if len(paintedYs) == 0 {
+				t.Fatalf("%s 切回空白欢迎页后未采集到输入框绘制帧", name)
+			}
+			firstY := paintedYs[0]
+			lastY := paintedYs[len(paintedYs)-1]
+			minY, maxY := firstY, firstY
+			for _, y := range paintedYs[1:] {
+				if y < minY {
+					minY = y
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+			if maxY-minY > 1.0 || math.Abs(float64(firstY-steadyY)) > 1.0 {
+				t.Fatalf("%s 切回空白欢迎页首帧输入框发生垂直跳变：firstY=%.1f lastY=%.1f steadyY=%.1f minY=%.1f maxY=%.1f frames=%d",
+					name, firstY, lastY, steadyY, minY, maxY, len(paintedYs))
+			}
+		})
+	}
+
+	// 1. 从插件市场点击顶栏「主页」切回空白对话（含动效开启与减弱动态效果两档）。
+	for _, rm := range []string{"off", "on"} {
+		runCase("extensions_to_home_rm_"+rm, rm,
+			func(h *harness) { h.app.AgentRuntime.SidebarNav.SwitchTo("extensions") },
+			func(h *harness) {
+				btn, ok := h.tester.Find("主页")
+				if !ok {
+					t.Fatal("找不到顶栏主页按钮")
+				}
+				h.tester.ClickAt(btn.X+btn.W/2, btn.Y+btn.H/2)
+			},
+		)
+	}
+
+	// 2. 从已有消息会话点击「新对话」切回空白欢迎页。
+	runCase("session_to_new_chat", "off",
+		func(h *harness) {
+			s := session.Summary{ID: "s-welcome-jump", Title: "已有会话", MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}
+			h.app.Sessions = []session.Summary{s}
+			h.app.CurrentID = s.ID
+			h.app.Views[s.ID] = &state.SessionView{
+				Id: s.ID,
+				Messages: []*state.ChatMessage{
+					{Id: 1, Mine: true, Text: "你好", Done: true},
+					{Id: 2, Mine: false, Text: "你好！", Done: true},
+				},
+			}
+		},
+		func(h *harness) {
+			btn, ok := h.tester.Find("新对话")
+			if !ok {
+				t.Fatal("找不到新对话按钮")
+			}
+			h.tester.ClickAt(btn.X+btn.W/2, btn.Y+btn.H/2)
+		},
+	)
+
+	// 3. 在空白页点击「新对话」递增 WelcomeShown 重建 screenKey 时同样不能首帧塌缩。
+	runCase("welcome_shown_bump", "off",
+		nil,
+		func(h *harness) {
+			h.app.Composer.WelcomeShown++
+			h.tester.Frame()
+		},
+	)
 }

@@ -87,6 +87,7 @@ func (a *App) EnsurePanes() *pane.Manager {
 	if !a.Composer.Panes.IsSplit() && a.Composer.Panes.Primary != nil {
 		a.Composer.Panes.Primary.SessionID = a.CurrentID
 		a.Composer.Panes.Primary.StageW = a.ChatSplit.StageW
+		a.Composer.Panes.Primary.StageH = a.ChatSplit.StageH
 	}
 	return &a.Composer.Panes
 }

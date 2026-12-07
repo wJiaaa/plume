@@ -189,6 +189,7 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 		welcomeShown = cp.Composer.WelcomeShown
 		welcomeScroll = &cp.Composer.WelcomeScroll
 	}
+	fallbackH := a.resolveWelcomeViewportHeight(c, cp)
 	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
 	var viewportH float32
 	anim.NativeScroll(c, p, paneScopedKey(cp, screenKey), welcomeScroll, anim.NativeScrollOptions{
@@ -197,6 +198,9 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 		BottomInset:     6,
 		OnScrollElement: func(sc ui.Element) { viewportH = sc.Bounds().H },
 	}, func() {
+		if viewportH <= 0 {
+			viewportH = fallbackH
+		}
 		ui.Column(c).FillWidth().MinHeight(viewportH).AlignItems(ui.Center).Padding(0, 24, 24, 24).Children(func() {
 			// 上 9 / 下 11 光学居中，让品牌标志、问候语与极简输入框整体稳落画布视觉中心。
 			ui.Box(c).FillWidth().MinHeight(24).Grow(9)
@@ -234,4 +238,27 @@ func (a *view) buildWelcomeFor(c *ui.Context, p theme.Palette, cp *state.ChatPan
 			ui.Box(c).FillWidth().MinHeight(24).Grow(11)
 		})
 	})
+}
+
+// resolveWelcomeViewportHeight 在新挂载首帧 sc.Bounds().H 尚未提交（为 0）时，
+// 按「当前帧舞台净高 → 同窗格历史高度 → 窗口高度」优先级提供精确回退，避免 Grow(9) 塌缩引起输入框单帧跳闪。
+func (a *view) resolveWelcomeViewportHeight(c *ui.Context, cp *state.ChatPane) float32 {
+	if cp != nil && cp.StageH > 0 {
+		return cp.StageH
+	}
+	if (cp == nil || a.IsLegacyPrimaryPane(cp)) && a.ChatSplit.StageH > 0 {
+		return a.ChatSplit.StageH
+	}
+	if cp != nil && cp.PaneRect.H > 0 {
+		return cp.PaneRect.H
+	}
+	if cp != nil {
+		if h := cp.PaneHandle.Bounds(c).H; h > 0 {
+			return h
+		}
+	}
+	if _, winH := c.Size(); winH > 0 {
+		return winH
+	}
+	return 0
 }

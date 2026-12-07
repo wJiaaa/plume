@@ -205,6 +205,9 @@ func (a *app) resolveStagePane(req stateplugins.PaneRenderReq) *pane.ChatPane {
 	if req.Width > 0 {
 		cp.StageW = req.Width
 	}
+	if req.Height > 0 {
+		cp.StageH = req.Height
+	}
 	return cp
 }
 
@@ -256,15 +259,19 @@ func (a *app) makeStagePaneRenderer(c *ui.Context, p theme.Palette, rightPad flo
 		if req.SessionID != "" && a.Views[req.SessionID] == nil && a.RT != nil && a.RT.Store != nil {
 			a.sessions.ShowSession(req.SessionID)
 		}
-		prevRender, prevStageW := a.Overlays.RenderPane, a.ChatSplit.StageW
+		prevRender, prevStageW, prevStageH := a.Overlays.RenderPane, a.ChatSplit.StageW, a.ChatSplit.StageH
 		a.Overlays.RenderPane = cp
 		defer func() {
-			a.Overlays.RenderPane, a.ChatSplit.StageW = prevRender, prevStageW
+			a.Overlays.RenderPane, a.ChatSplit.StageW, a.ChatSplit.StageH = prevRender, prevStageW, prevStageH
 		}()
 
 		if req.Width > 0 {
 			cp.StageW = req.Width
 			a.ChatSplit.StageW = req.Width
+		}
+		if req.Height > 0 {
+			cp.StageH = req.Height
+			a.ChatSplit.StageH = req.Height
 		}
 		if !req.Split || runtime.GOOS == "darwin" {
 			chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, c, p, cp)

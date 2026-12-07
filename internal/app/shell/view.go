@@ -178,7 +178,7 @@ func (a *app) view(c *ui.Context) {
 				a.buildStageBodySlot(c, p, stageW, freezeStage, slide.maxProgress, func() {
 					panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, c, p, stageH, slide.panelProgress, slide.maxProgress, slide.singleStacked, narrowDrawer, func() {
 						a.ChatSplit.StageW = stageW
-						if stage == nil || !stage.BuildStageBody(c, p, stageW, stageH, a.makeStagePaneRenderer(c, p, chatPadRight)) {
+						if stage == nil || !stage.BuildStageBody(c, p, stageW, a.ChatSplit.StageH, a.makeStagePaneRenderer(c, p, chatPadRight)) {
 							chatContent()
 						}
 						a.ChatSplit.StageW = 0
@@ -274,6 +274,7 @@ func (a *app) view(c *ui.Context) {
 								}
 							})
 							ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+								a.ChatSplit.StageH = max(float32(0), a.ChatSplit.StageH-kit.MainToolbarHeight)
 								chattranscript.BuildChatPane(&a.App, &a.chat.transcript, c, p)
 							})
 						})
